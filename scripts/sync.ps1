@@ -16,8 +16,13 @@ try {
         return
     }
     git commit -m "sync: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -q
-    git push origin main -q
-    Write-Host "同步成功" -ForegroundColor Green
+    if ($null -ne (git remote)) {
+        git push origin main -q
+        Write-Host "同步成功" -ForegroundColor Green
+    }
+    else {
+        Write-Host "已提交到本地（无远端仓库）" -ForegroundColor Yellow
+    }
 }
 catch {
     Write-Host "同步失败，保留本地数据: $($_.Exception.Message)" -ForegroundColor Red
