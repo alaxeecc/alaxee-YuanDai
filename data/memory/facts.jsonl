@@ -1,0 +1,15 @@
+{
+  "fact_id": "tf-1",
+  "entity_id": "ornith-1.5-35b",
+  "machine_id": "cc7df1cd-36e1-4efa-9ce4-106ba3ff3173",
+  "name": "test",
+  "value": "v",
+  "unit": "",
+  "applies_to": "",
+  "current_status": "pending",
+  "source": "test",
+  "first_recorded": "2026-11-11T04:31:39Z",
+  "last_verified": "2026-11-11T04:31:39Z",
+  "verification_result": null,
+  "history": []
+}

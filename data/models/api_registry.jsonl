@@ -1,0 +1,6 @@
+{
+  "model_id": "Ornith-1.5-35B-A3B.Q4_K_M.gguf",
+  "exposed_at": "2026-11-11T04:16:51Z",
+  "source": "read_api",
+  "endpoint": "http://127.0.0.1:8686/v1/models"
+}

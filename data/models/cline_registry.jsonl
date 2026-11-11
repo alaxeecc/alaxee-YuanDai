@@ -1,0 +1,7 @@
+{
+  "registered_at": "2026-11-11T04:16:51Z",
+  "model_id": "C:\\AData\\AIModels\\Ornith-1.5-35B-A3B.Q4_K_M.gguf",
+  "source": "read_file",
+  "provider_base_url": "http://127.0.0.1:8686/v1",
+  "context_window": 60000
+}

@@ -1,0 +1,21 @@
+{
+  "file_size_bytes": 21713463072,
+  "recorded_at": "2026-11-11T04:16:51Z",
+  "locmodel_active": true,
+  "provenance": "user_confirmed",
+  "quantization": "Q4_K-M",
+  "cline_registered": true,
+  "source": "user_confirmed",
+  "streaming_verified": false,
+  "model_key": "ornith-1.5-35b",
+  "model_path": "C:\\AData\\AIModels\\Ornith-1.5-35B-A3B.Q4_K_M.gguf",
+  "locmodel_installed": true,
+  "locmodel_imported": true,
+  "backend": "llamacpp",
+  "locmodel_loadable": true,
+  "verified_at": "2026-11-11T04:16:51Z",
+  "file_present": true,
+  "api_exposed": true,
+  "tool_calling_verified": false,
+  "file_size_gib": 20.22
+}

@@ -1,0 +1,32 @@
+# Alaxee Personal Intelligence — .gitignore
+# 严禁提交任何凭据、密钥、Token、私钥
+# 严禁提交 GGUF 模型文件
+
+# 凭据与密钥
+credentials/
+*.env
+*.secret
+*.pem
+*.key
+private-keys/
+
+# 大型模型文件
+*.gguf
+*.bin
+*.pth
+*.onnx
+
+# 备份文件
+backups/
+
+# 操作系统
+.DS_Store
+Thumbs.db
+.vscode/
+
+# 编辑器
+.idea/
+*.swp
+
+# 本地 Machine ID（如生成）
+data/machine/machine_id.txt
