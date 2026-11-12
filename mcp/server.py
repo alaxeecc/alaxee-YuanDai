@@ -49,10 +49,32 @@ def _read_machine_id() -> str:
     return "unknown"
 
 
+def _extract_query(arg: Any):
+    """归一化 memory_search 查询词：接受字符串或 { query } / { q } 对象
+
+    空值返回 ''（空查询返回 count: 0）；错误类型返回 { status: 'error' }。
+    与 Node.js 版 extractQuery 语义一致。
+    """
+    if isinstance(arg, str):
+        return arg
+    if isinstance(arg, dict):
+        if isinstance(arg.get("query"), str):
+            return arg["query"]
+        if isinstance(arg.get("q"), str):
+            return arg["q"]
+        return {"status": "error", "message": "invalid query: expected string or { query }"}
+    return {"status": "error", "message": "invalid query: expected string or { query }"}
+
+
 # ============ 工具实现 ============
 
 def memory_search(query: str) -> dict:
     """搜索个人记忆"""
+    query = _extract_query(query)
+    if isinstance(query, dict):
+        return query
+    if not isinstance(query, str) or not query.strip():
+        return {"status": "ok", "count": 0, "results": []}
     results = []
     for f in MEMORY_DIR.rglob("*.jsonl"):
         for rec in _read_jsonl(f):
@@ -67,13 +89,18 @@ def memory_get(fact_id: str) -> dict:
         for rec in _read_jsonl(f):
             if rec.get("fact_id") == fact_id:
                 return {"status": "ok", "fact": rec}
-    return {"status": "not_found", "fact_id": fact_id}
+    return {"status": "not_found"}
 
 
 def memory_record(fact_id: str, entity_id: str, name: str, value: Any,
                   applies_to: str = "", source: str = "inference",
                   unit: str = "", current_status: str = "pending") -> dict:
     """写入一条新事实（追加式）"""
+    # 查重：fact_id 已存在时返回 duplicate，不追加、不修改原记录
+    # 并发安全：memory_get 与 _write_jsonl 之间无异步间隙，单进程内原子
+    existing = memory_get(fact_id)
+    if existing.get("status") == "ok":
+        return {"status": "duplicate", "fact_id": fact_id}
     rec = {
         "fact_id": fact_id,
         "entity_id": entity_id,
@@ -111,7 +138,7 @@ def memory_update(fact_id: str, new_value: Any, new_status: str = "") -> dict:
                 rec["value"] = new_value
                 _write_jsonl(f, rec)
                 return {"status": "ok", "fact_id": fact_id}
-    return {"status": "not_found", "fact_id": fact_id}
+    return {"status": "not_found"}
 
 
 def memory_history(fact_id: str) -> dict:
@@ -194,3 +221,4 @@ if __name__ == "__main__":
         tool = sys.argv[1]
         args = json.loads(sys.argv[2] if len(sys.argv) > 2 else "{}")
         print(json.dumps(TOOLS[tool](**args), ensure_ascii=False, indent=2))
+
