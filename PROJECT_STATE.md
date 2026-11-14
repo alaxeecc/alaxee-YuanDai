@@ -11,6 +11,8 @@
 - **本次交付分支：** `docs/personal-intelligence-master-plan`
 - **分支基线：** `docs/engineering-intelligence-roadmap`，基线 SHA：`9c6d117a17d2bf2b35f1417fd3147bee057f70dd`
 - **依赖：** Draft PR #2（Engineering Intelligence 子路线图）；本 PR 采用堆叠分支，必须先处理父 PR
+- **当前交付 PR：** [Draft PR #3](https://github.com/alaxee99/Alaxee-Personal-Intelligence/pull/3)，base 为 `docs/engineering-intelligence-roadmap`
+- **PR 初始 HEAD：** `12e9eb149d94be407e815b187f9e857b0352a8ea`；最新 HEAD 以 GitHub PR #3 元数据为准
 - **main 已核验基线：** `c2b7e34f999c4fd058a9d478ac14f570c9b4f930`
 
 ## 当前工作单元目标
@@ -73,7 +75,8 @@
 - 本次属于文档和治理基线工作，不涉及运行时代码、数据库或真实记忆数据。
 - 验证范围：仓库文件内容、阶段编号、文档相互引用、PR 依赖关系和 Git 交付状态。
 - 自动化代码测试：本单元不适用；不得将其描述为已运行或通过。
-- 远端分支和 Draft PR 状态以本次实际创建结果为准，提交 SHA 应由 PR/commit 元数据记录。
+- GitHub compare 核验显示功能分支相对父分支 ahead 7、behind 0；初次创建 PR 返回的 mergeable 状态随后复核为 true。
+- Draft PR #3 已创建，当前保持 open / draft；实际最新提交 SHA 以 PR 元数据为准。
 
 ## 下一步
 
