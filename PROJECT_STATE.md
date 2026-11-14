@@ -6,14 +6,14 @@
 ## 当前项目状态
 
 - **全局阶段：** PI-0 — 现有基础稳定化与项目治理
-- **当前工作单元：** PI-0.GOV — 建立全局 Master Plan、Agent 执行规则和项目状态基线
-- **状态：** 进行中（本 Draft PR）
+- **已完成工作单元：** PI-0.GOV — 建立全局 Master Plan、Agent 执行规则和项目状态基线（由 PR #3 交付）
+- **下一工作单元：** PI-0.1 — JSONL 读取兼容性与 Node.js/Python 行为核对
+- **状态：** PI-0.GOV 已完成；PI-0.1 等待 Plan 审查，不得提前 Act
 - **本次交付分支：** `docs/personal-intelligence-master-plan`
-- **分支基线：** `docs/engineering-intelligence-roadmap`，基线 SHA：`9c6d117a17d2bf2b35f1417fd3147bee057f70dd`
-- **依赖：** Draft PR #2（Engineering Intelligence 子路线图）；本 PR 采用堆叠分支，必须先处理父 PR
-- **当前交付 PR：** [Draft PR #3](https://github.com/alaxee99/Alaxee-Personal-Intelligence/pull/3)，base 为 `docs/engineering-intelligence-roadmap`
-- **PR 初始 HEAD：** `12e9eb149d94be407e815b187f9e857b0352a8ea`；最近一次复审时 HEAD：`bfbd99c21d7a7bfbb1dc82e353e518070c0c6481`；更新后的 HEAD 以 GitHub PR #3 元数据为准
-- **main 已核验基线：** `c2b7e34f999c4fd058a9d478ac14f570c9b4f930`
+- **PR #2：** 已合并至 `main`；父路线图提交 `9c6d117a17d2bf2b35f1417fd3147bee057f70dd` 已纳入主线
+- **本工作交付 PR：** [PR #3](https://github.com/alaxee99/Alaxee-Personal-Intelligence/pull/3)，已从堆叠分支改为直接以 `main` 为 base
+- **PR #3 最新复审 HEAD：** `27d985e78bb9a254b810c27e87d30f2bb613c114`
+- **PR #3 目标分支基线：** `0f1b9b07a1b5cbdd40024b0c530a6d216fef824a`（PR #2 合并后的 main）
 
 ## 当前工作单元目标
 
@@ -38,16 +38,16 @@
 
 - `main` 在本次检查时指向 `c2b7e34f999c4fd058a9d478ac14f570c9b4f930`。
 - Draft PR #1：`chore/harden-local-data-ignores`，SHA `0cbb86d0a0b7c5e9bb4beee77e60d175008f919b`，独立于当前工作。
-- Draft PR #2：`docs/engineering-intelligence-roadmap`，SHA `9c6d117a17d2bf2b35f1417fd3147bee057f70dd`，当前分支的父分支。
-- 两个已有 PR 均为 open、draft、未合并；本工作不更改它们。
+- PR #2：`docs/engineering-intelligence-roadmap`，SHA `9c6d117a17d2bf2b35f1417fd3147bee057f70dd`，已合并。
+- PR #1：`chore/harden-local-data-ignores`，仍为独立的 open Draft PR，本工作不更改它。
 - 当前可见代码基线中尚未确认存在云端长期记忆服务；Supabase 仅作为目标架构方向，须待 PI-1 设计和用户批准。
 
 ## 当前阶段与后续顺序
 
 | 顺序 | 工作单元 | 目标 | 状态 |
 |---|---|---|---|
-| 1 | PI-0.GOV | 建立 Master Plan、Agent 规则和项目状态基线 | 进行中（本 PR） |
-| 2 | PI-0.1 | 修复/明确现有 JSONL 读取兼容性与 Node/Python 行为 | 待开始；已有初步 Plan 审阅，尚未实施 |
+| 1 | PI-0.GOV | 建立 Master Plan、Agent 规则和项目状态基线 | 已完成（PR #3 合并后生效） |
+| 2 | PI-0.1 | 修复/明确现有 JSONL 读取兼容性与 Node/Python 行为 | 下一工作单元；待 Plan 复核，不得提前 Act |
 | 3 | PI-0.2 | 修复记忆更新、重复记录和写入完整性问题 | 待开始 |
 | 4 | PI-0 收尾 | 验证本地数据基线并更新检查点 | 待开始 |
 | 5 | PI-1 | 整体技术架构与云端数据契约设计 | 后续阶段 |
@@ -82,9 +82,9 @@
 - 本次属于文档和治理基线工作，不涉及运行时代码、数据库或真实记忆数据。
 - 验证范围：仓库文件内容、阶段编号、文档相互引用、PR 依赖关系和 Git 交付状态。
 - 自动化代码测试：本单元不适用；不得将其描述为已运行或通过。
-- GitHub compare 核验显示功能分支相对父分支 ahead 8、behind 0（截至复审 SHA `bfbd99c21d7a7bfbb1dc82e353e518070c0c6481`）；后续提交数以最新 compare 结果为准。
-- Draft PR #3 已创建，当前保持 open / draft；复审时 GitHub 显示 `mergeable=true`，最新提交 SHA 以 PR 元数据为准。
+- PR #2 已合并；PR #3 已改为以 `main` 为 base。
+- 本次复审时 PR #3 为 open / draft，HEAD 为 `27d985e78bb9a254b810c27e87d30f2bb613c114`，GitHub 显示 `mergeable=true`；PR #3 合并后 PI-0.GOV 完成。
 
 ## 下一步
 
-本 Draft PR 经实际 diff 审查并完成依赖处理后，按顺序进入 PI-0.1。PI-0.1 先以 Plan-only 检查现有数据读取行为和方案适用性；Plan 通过后由用户明确切换 Act，再实施和验证。
+PR #3 合并后，PI-0.GOV 正式完成。下一步仅启动 PI-0.1 的只读 Plan：检查现有 JSONL 读取行为、文件格式、Node.js/Python 实现差异及可用运行时；Plan 经审查批准后才能切换 Act。当前 Windows 工作站不得调用 Python 命令，Python 专属验证若无法在其他 CI 环境执行须如实标记未验证。
