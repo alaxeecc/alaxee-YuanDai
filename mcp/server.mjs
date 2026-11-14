@@ -24,42 +24,154 @@ const readMachineId = () => {
 const readJsonl = (path) => {
   let content;
   try {
-    content = readFileSync(path, 'utf-8').trim();
-    if (!content) return [];
-    // 整体解析（对象或数组）
-    const parsed = JSON.parse(content);
-    return Array.isArray(parsed) ? parsed : [parsed];
-  } catch {
-    if (content === undefined) return [];
-    // 按行解析（单行 JSONL）
-    try {
-      const lines = content.split('\n').filter(l => l.trim());
-      return lines.map(l => JSON.parse(l));
-    } catch {
-      // 多行格式化 JSON 追加式文件：逐对象扫描解析
-      const records = [];
-      let depth = 0, inStr = false, esc = false, start = -1;
-      for (let i = 0; i < content.length; i++) {
-        const ch = content[i];
-        if (inStr) {
-          if (esc) esc = false;
-          else if (ch === '\\') esc = true;
-          else if (ch === '"') inStr = false;
-          continue;
-        }
-        if (ch === '"') { inStr = true; continue; }
-        if (ch === '{') { if (depth === 0) start = i; depth++; }
-        else if (ch === '}') {
-          depth--;
-          if (depth === 0 && start >= 0) {
-            try { records.push(JSON.parse(content.slice(start, i + 1))); } catch {}
-            start = -1;
-          }
+    content = readFileSync(path, 'utf-8');
+  } catch (e) {
+    if (e.code === 'ENOENT') return [];
+    throw e;
+  }
+
+  const trimmed = content.trim();
+  if (trimmed.length === 0) return [];
+
+  const errors = [];
+
+  // === 策略 1：整体 JSON 解析 ===
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      const invalidIndices = [];
+      for (let i = 0; i < parsed.length; i++) {
+        const item = parsed[i];
+        if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+          invalidIndices.push(i);
         }
       }
-      return records;
+      if (invalidIndices.length > 0) {
+        throw new Error(`${path}: 顶层数组包含非对象元素: 索引 ${invalidIndices.join(', ')}`);
+      }
+      return parsed;
+    }
+    if (typeof parsed === 'object' && parsed !== null) {
+      return [parsed];
+    }
+    throw new Error(`${path}: 顶层值不是对象或数组，类型: ${typeof parsed}`);
+  } catch (e) {
+    if (e instanceof SyntaxError) {
+      errors.push(`整体 JSON 解析失败`);
+    } else {
+      throw e;
     }
   }
+
+  // === 策略 2：逐行 JSONL 解析 ===
+  const lines = trimmed.split('\n').filter(l => l.trim().length > 0);
+  const records = [];
+  let lineFailures = [];
+  for (let i = 0; i < lines.length; i++) {
+    try {
+      const parsed = JSON.parse(lines[i]);
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        throw new Error(`类型不是对象: ${typeof parsed}`);
+      }
+      records.push(parsed);
+    } catch (e) {
+      if (e instanceof SyntaxError) {
+        lineFailures.push(`第 ${i + 1} 行语法错误`);
+      } else {
+        throw new Error(`${path}: 第 ${i + 1} 行类型不合法: ${e.message}`);
+      }
+    }
+  }
+  if (records.length > 0) {
+    if (lineFailures.length > 0) {
+      throw new Error(`${path}: 逐行 JSONL 解析部分成功但存在失败: ${lineFailures.join('; ')}`);
+    }
+    return records;
+  }
+
+  // === 策略 3：多行 prettified JSON 对象扫描 ===
+  const multiLineRecords = [];
+  let depth = 0, inStr = false, esc = false, objectStart = -1;
+  let scanErrors = [];
+
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') { inStr = true; continue; }
+    if (ch === '{') { if (depth === 0) objectStart = i; depth++; }
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0 && objectStart >= 0) {
+        const candidate = trimmed.slice(objectStart, i + 1);
+        try {
+          const parsed = JSON.parse(candidate);
+          if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+            throw new Error(`类型不是对象`);
+          }
+          multiLineRecords.push(parsed);
+        } catch (e) {
+          if (e instanceof SyntaxError) {
+            scanErrors.push(`位置 ${objectStart}-${i + 1} 语法错误`);
+          } else {
+            throw new Error(`${path}: 扫描到对象但类型不合法: ${e.message}`);
+          }
+        }
+        objectStart = -1;
+      }
+    }
+  }
+
+  if (multiLineRecords.length > 0) {
+    // 完整覆盖检查：标记所有已解析对象覆盖的字符范围
+    const covered = new Uint8Array(trimmed.length);
+    let d2 = 0, s2 = false, esc2 = false, start2 = -1;
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+      if (s2) {
+        if (esc2) esc2 = false;
+        else if (ch === '\\') esc2 = true;
+        else if (ch === '"') s2 = false;
+        covered[i] = 1;
+        continue;
+      }
+      if (ch === '"') { s2 = true; covered[i] = 1; continue; }
+      if (ch === '{') { if (d2 === 0) start2 = i; d2++; }
+      else if (ch === '}') {
+        d2--;
+        if (d2 === 0 && start2 >= 0) {
+          for (let j = start2; j <= i; j++) covered[j] = 1;
+          start2 = -1;
+        }
+      }
+      if (!s2) covered[i] = 1;
+    }
+
+    // 检查是否有未覆盖的非空白字符
+    let uncoveredNonBlank = false;
+    for (let i = 0; i < trimmed.length; i++) {
+      if (covered[i] === 0 && trimmed[i].trim().length > 0) {
+        uncoveredNonBlank = true;
+        break;
+      }
+    }
+
+    if (uncoveredNonBlank) {
+      scanErrors.push(`存在未覆盖的非空白内容`);
+    }
+
+    if (scanErrors.length > 0) {
+      throw new Error(`${path}: 多行 JSON 扫描部分失败: ${scanErrors.join('; ')}`);
+    }
+    return multiLineRecords;
+  }
+
+  // === 所有策略都失败 ===
+  throw new Error(`${path}: 所有 JSON 解析策略均失败。尝试过: 整体解析、逐行 JSONL、多行对象扫描。错误: ${errors.join(', ')}`);
 };
 
 const writeJsonl = (path, record) => {
@@ -221,4 +333,4 @@ if (process.argv[1] && process.argv[1].endsWith('server.mjs') && process.argv[2]
   console.log(JSON.stringify(TOOLS[tool](args), null, 2));
 }
 
-export { handleRequest, TOOLS };
+export { handleRequest, TOOLS, readJsonl };

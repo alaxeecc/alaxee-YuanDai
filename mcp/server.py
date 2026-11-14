@@ -18,18 +18,114 @@ MACHINE_DIR = DATA_DIR / "machine"
 
 
 def _read_jsonl(path: Path) -> list[dict]:
-    if not path.exists():
+    """严格 JSONL 读取器：支持 prettified JSON、单行 JSONL、JSON 数组。
+
+    解析规则：
+    - 只有 ENOENT / FileNotFoundError 返回 []
+    - 权限错误及其他文件系统错误必须抛出
+    - 语法解析失败才尝试下一种格式
+    - 语法成功但类型不合法，直接报错
+    - 顶层对象转为一条记录
+    - 顶层数组允许，但每个元素都必须是对象
+    - 空数组合法
+    - 所有格式解析必须覆盖完整的非空白内容
+    """
+    try:
+        content = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return []
-    result = []
-    with path.open("r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                try:
-                    result.append(json.loads(line))
-                except json.JSONDecodeError:
-                    pass
-    return result
+    except PermissionError:
+        raise
+    except OSError as e:
+        raise
+
+    trimmed = content.strip()
+    if not trimmed:
+        return []
+
+    errors = []
+
+    # === 策略 1：整体 JSON 解析 ===
+    try:
+        parsed = json.loads(trimmed)
+        if isinstance(parsed, list):
+            invalid_indices = [i for i, item in enumerate(parsed) if not isinstance(item, dict)]
+            if invalid_indices:
+                raise ValueError(f"{path}: 顶层数组包含非对象元素: 索引 {', '.join(map(str, invalid_indices))}")
+            return parsed
+        if isinstance(parsed, dict):
+            return [parsed]
+        raise ValueError(f"{path}: 顶层值不是对象或数组，类型: {type(parsed).__name__}")
+    except json.JSONDecodeError as e:
+        errors.append(f"整体 JSON 解析失败 (行 {e.lineno} 列 {e.colno})")
+    except ValueError:
+        raise
+    except Exception as e:
+        raise
+
+    # === 策略 2：逐行 JSONL 解析 ===
+    decoder = json.JSONDecoder()
+    records = []
+    line_failures = []
+    lines = [l for l in trimmed.split('\n') if l.strip()]
+    for i, line in enumerate(lines, 1):
+        line_stripped = line.strip()
+        if not line_stripped:
+            continue
+        try:
+            obj, _ = decoder.raw_decode(line_stripped)
+            if not isinstance(obj, dict):
+                raise ValueError(f"类型不是对象: {type(obj).__name__}")
+            records.append(obj)
+        except json.JSONDecodeError:
+            line_failures.append(f"第 {i} 行语法错误")
+        except ValueError:
+            raise
+        except Exception:
+            raise
+
+    if records:
+        if line_failures:
+            raise ValueError(f"{path}: 逐行 JSONL 解析部分成功但存在失败: {'; '.join(line_failures)}")
+        return records
+
+    # === 策略 3：多行 prettified JSON 对象扫描 ===
+    multi_line_records = []
+    scan_errors = []
+    i = 0
+    n = len(trimmed)
+
+    while i < n:
+        while i < n and trimmed[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        if trimmed[i] != '{':
+            i += 1
+            continue
+        try:
+            obj, end_idx = decoder.raw_decode(trimmed, i)
+            if not isinstance(obj, dict):
+                raise ValueError(f"类型不是对象: {type(obj).__name__}")
+            multi_line_records.append(obj)
+            i = end_idx
+        except json.JSONDecodeError:
+            scan_errors.append(f"位置 {i} 语法错误")
+            i += 1
+        except ValueError:
+            raise
+        except Exception:
+            raise
+
+    if multi_line_records:
+        if i < n:
+            scan_errors.append(f"存在未覆盖的非空白内容（剩余 {n - i} 字符）")
+        if scan_errors:
+            raise ValueError(f"{path}: 多行 JSON 扫描部分失败: {'; '.join(scan_errors)}")
+        return multi_line_records
+
+    # === 所有策略都失败 ===
+    raise ValueError(f"{path}: 所有 JSON 解析策略均失败。尝试过: 整体解析、逐行 JSONL、多行对象扫描。错误: {'; '.join(errors)}")
 
 
 def _write_jsonl(path: Path, record: dict) -> None:
