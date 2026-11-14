@@ -1,32 +1,64 @@
 # Alaxee Personal Intelligence — .gitignore
-# 严禁提交任何凭据、密钥、Token、私钥
-# 严禁提交 GGUF 模型文件
+# Private repository. Keep credentials and machine-local runtime artifacts out of Git.
+# Personal knowledge and model registry data under data/ are intentionally synced
+# through this private repository; do not add a blanket data/ ignore rule.
 
-# 凭据与密钥
-credentials/
+# Credentials and secrets
+.env
+.env.*
+!.env.example
+!.env.template
 *.env
 *.secret
+*.secrets
+*.token
+credentials/
+secrets/
+private-keys/
 *.pem
 *.key
-private-keys/
+*.p12
+*.pfx
+*.keystore
+*.ppk
+id_rsa
+id_ed25519
+id_ecdsa
+id_dsa
+.npmrc
+.pypirc
+.netrc
+.aws/
+.ssh/
 
-# 大型模型文件
+# Large model artifacts
 *.gguf
 *.bin
 *.pth
 *.onnx
 
-# 备份文件
+# Local databases, logs, caches, and temporary runtime data
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+*.log
+logs/
+.cache/
+cache/
+tmp/
+temp/
 backups/
 
-# 操作系统
+# Operating systems and editors
 .DS_Store
 Thumbs.db
 .vscode/
-
-# 编辑器
 .idea/
 *.swp
 
-# 本地 Machine ID（如生成）
+# Local machine identity (generated per device)
 data/machine/machine_id.txt
