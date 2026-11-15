@@ -33,15 +33,14 @@ def _read_jsonl(path: Path) -> list[dict]:
     if not content:
         return []
 
-    # 策略 1: 整体 JSON 解析（对象或数组）
+    # 策略 1: 整体 JSON 解析（对象、数组或标量）
+    # 与 Node.js JSON.parse 行为一致：标量值被包装为单元素数组返回
     try:
         parsed = json.loads(content)
         if isinstance(parsed, list):
             return parsed
-        if isinstance(parsed, dict):
-            return [parsed]
-        # 顶层值为非对象/数组类型，返回空（与 Node.js 静默行为一致）
-        return []
+        # 顶层对象或标量（数字、字符串、布尔、null）均包装为单元素列表
+        return [parsed]
     except json.JSONDecodeError:
         pass
 
@@ -57,24 +56,25 @@ def _read_jsonl(path: Path) -> list[dict]:
         pass
 
     # 策略 3: 多行 prettified JSON 对象扫描
-    # 使用 json.JSONDecoder.raw_decode 逐对象解析
-    decoder = json.JSONDecoder()
+    # 与 Node.js 字符扫描行为一致：逐对象解析，只收集 dict 类型记录，
+    # 遇到非 JSON 文本时跳过并继续扫描后续对象。
     records = []
     idx = 0
     while idx < len(content):
-        # 跳过空白
-        while idx < len(content) and content[idx].isspace():
-            idx += 1
-        if idx >= len(content):
+        # 查找下一个 '{' 作为潜在对象起始
+        brace_pos = content.find('{', idx)
+        if brace_pos < 0:
             break
+        # 尝试从该位置解析一个完整对象
         try:
-            obj, end_idx = decoder.raw_decode(content, idx)
+            decoder = json.JSONDecoder()
+            obj, end_idx = decoder.raw_decode(content, brace_pos)
             if isinstance(obj, dict):
                 records.append(obj)
             idx = end_idx
         except json.JSONDecodeError:
-            # 解析失败，跳出循环
-            break
+            # 解析失败，从 '{' 之后继续搜索下一个 '{'
+            idx = brace_pos + 1
 
     return records
 
