@@ -1,6 +1,6 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> 最后更新：2026-11-15 14:30 UTC+8
+> 最后更新：2026-11-15 11:20 UTC+8
 > 本文件记录重要检查点，不记录逐条操作日志。状态以 GitHub 当前提交和 PR 为准。
 
 ## 当前项目状态
@@ -8,8 +8,9 @@
 - **全局阶段：** PI-0 — 现有基础稳定化与项目治理
 - **已完成工作单元：** PI-0.GOV — 建立全局 Master Plan、Agent 执行规则和项目状态基线（由 PR #3 交付）
 - **当前工作单元：** PI-0.1 — JSONL 读取兼容性与 Node.js/Python 行为统一（由 PR #4 交付）
-- **状态：** PI-0.1 实现已提交，等待复审
+- **状态：** PI-0.1 实现已提交并验证，等待复审
 - **本次交付分支：** `pi-0.1-jsonl-read-compat`
+- **最新提交：** `e2c784a` — feat: finalize PI-0.1 JSONL read compatibility with Python test suite
 - **PR #4：** [Draft PR #4](https://github.com/alaxee99/Alaxee-Personal-Intelligence/pull/4)，以 `main` 为 base
 
 ## 当前工作单元目标
@@ -52,7 +53,7 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
 | 顺序 | 工作单元 | 目标 | 状态 |
 |---|---|---|---|
 | 1 | PI-0.GOV | 建立 Master Plan、Agent 规则和项目状态基线 | 已完成（PR #3 合并后生效） |
-| 2 | PI-0.1 | 统一 JSONL 读取逻辑，修复 Python/Node.js 行为差异 | **实现已提交，等待复审**（PR #4 Draft） |
+| 2 | PI-0.1 | 统一 JSONL 读取逻辑，修复 Python/Node.js 行为差异 | **实现已提交并验证，等待复审**（PR #4 Draft） |
 | 3 | PI-0.2 | 修复记忆更新、重复记录和写入完整性问题 | 下一工作单元；待 PI-0.1 复审通过后启动 |
 | 4 | PI-0 收尾 | 验证本地数据基线并更新检查点 | 待开始 |
 | 5 | PI-1 | 整体技术架构与云端数据契约设计 | 后续阶段 |
@@ -68,10 +69,11 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
 
 ## 当前本地运行时约束
 
-- 用户已确认当前 Windows 工作站未安装 Python。
-- 本工作站上的 Agent 不得调用 `python`、`python3`、`py`，不得触发 Microsoft Store 别名或自行安装 Python。
-- 后续验证优先使用本机已安装且经实际检查可用的 Node.js 工具链。
-- 若某项 Python 专属验证无法在当前工作站运行，必须明确标记未验证；不得将其说成通过。Python 源码仍可保留供其他已安装 Python 的环境使用。
+- 用户已确认当前 Windows 工作站已安装 Python 3.14（路径：`C:\Users\Alaxee\AppData\Local\Programs\Python\Python314\python.exe`）。
+- 调用 Python 时需使用完整路径，避免 WindowsApps 目录中的 Microsoft Store 别名。
+- 优先使用项目虚拟环境运行 Python 测试，避免污染全局环境。
+- 本工作站上的 Agent 可以调用 Python 进行代码验证和测试。
+- 后续验证优先使用本机已安装且经实际检查可用的 Node.js 和 Python 工具链。
 
 ## 关键决策与限制
 
@@ -88,10 +90,8 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
 - PI-0.1：
   - **Node.js `readJsonl` 回归测试**：36/36 测试通过（`node test_nodejs_read.mjs`），覆盖单对象、JSON 数组、标准 JSONL、多行 prettified JSON、连续对象、空文件、Unicode、转义字符、嵌套对象、append 模式、顶层标量、损坏外层对象、非 JSON 文本、多对象夹杂非 JSON 等边界兼容场景。
   - **真实数据文件验证**：`data/memory/facts.jsonl`（1 条记录）、`data/models/assets.jsonl`（1 条记录）均正确读取。
-  - **Python `_read_jsonl`**：
-    - 静态审查：已修复策略 1 对标量返回 `[parsed]`（与 Node.js 一致），策略 3 遇到非 JSON 尾部时跳过并继续扫描（与 Node.js 一致）。
-    - **未验证**：当前工作站无 Python 运行时，无法执行运行时验证。
-  - 当前 Windows 工作站不得调用 Python 命令。
+  - **Python `_read_jsonl` 回归测试**：24/24 测试通过（`C:\Users\Alaxee\AppData\Local\Programs\Python\Python314\python.exe test_python_read.py`），覆盖标量、JSONL、prettified JSON、JSON 数组、嵌套对象、Unicode、转义字符、空文件、非 JSON 文本、损坏外层对象、未闭合 `{` 吞没后续内容等场景。
+  - Python 策略 3 已对齐 Node.js：使用字符级 `{`/`}` 深度追踪，未闭合 `{` 吞没后续内容。
 - PR #2 已合并；PR #3 已合并；PR #4 为 open draft。
 
 ## 下一步
