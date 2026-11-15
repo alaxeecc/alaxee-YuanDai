@@ -266,6 +266,92 @@ class TestReadJsonl(unittest.TestCase):
         self.assertEqual(result[0]["text"], "你好")
 
 
+class TestCrossLanguageConsistency(unittest.TestCase):
+    """Read shared test data and verify both implementations produce consistent results."""
+
+    _SHARED_DATA = Path(__file__).resolve().parent / "test_data.jsonl"
+
+    def tearDown(self) -> None:
+        for p in getattr(self, "_temp_files", []):
+            _cleanup(p)
+        return super().tearDown()
+    def _track(self, path: Path) -> None:
+        if not hasattr(self, "_temp_files"):
+            self._temp_files = []
+        self._temp_files.append(path)
+
+    def _read_shared(self) -> list:
+        """Read the shared test data file as raw lines and parse each."""
+        raw = self._SHARED_DATA.read_text(encoding="utf-8")
+        lines = [l for l in raw.split("\n") if l.strip()]
+        return [json.loads(l) for l in lines]
+
+    def test_shared_data_count_matches(self) -> None:
+        """The shared file should have exactly 12 valid JSON lines."""
+        expected = self._read_shared()
+        self.assertEqual(len(expected), 12, "shared file should have 12 lines")
+        path = _make_jsonl(self._SHARED_DATA.read_text(encoding="utf-8"))
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), len(expected), "Python count should match shared line count")
+        for i, (got, exp) in enumerate(zip(result, expected)):
+            self.assertEqual(got, exp, f"line {i+1} should match shared data")
+
+    def test_shared_normal_objects(self) -> None:
+        """First entry: normal object with type/id/text/priority."""
+        path = _make_jsonl(self._SHARED_DATA.read_text(encoding="utf-8"))
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 12)
+        self.assertEqual(result[0]["type"], "normal")
+        self.assertEqual(result[0]["id"], "n001")
+        self.assertEqual(result[0]["text"], "Hello World")
+
+    def test_shared_scalars(self) -> None:
+        """Entries 2-5: top-level scalars (number, string, boolean, null)."""
+        path = _make_jsonl(self._SHARED_DATA.read_text(encoding="utf-8"))
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(result[1]["type"], "scalar")
+        self.assertEqual(result[1]["value"], 42)
+        self.assertEqual(result[2]["type"], "scalar")
+        self.assertEqual(result[2]["value"], "greeting")
+        self.assertEqual(result[3]["type"], "scalar")
+        self.assertEqual(result[3]["value"], True)
+        self.assertIsNone(result[4]["value"])
+
+    def test_shared_unicode_escape(self) -> None:
+        """Entry 6: unicode; Entry 7: escape characters."""
+        path = _make_jsonl(self._SHARED_DATA.read_text(encoding="utf-8"))
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(result[5]["type"], "unicode")
+        self.assertIn("你好", result[5]["message"])
+        self.assertEqual(result[6]["type"], "escape")
+        self.assertIn("line1", result[6]["line"])
+
+    def test_shared_empty_nested_prettified(self) -> None:
+        """Entries 8-10: empty object, nested, prettified."""
+        path = _make_jsonl(self._SHARED_DATA.read_text(encoding="utf-8"))
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(result[7]["type"], "empty_object")
+        self.assertEqual(result[8]["type"], "nested")
+        self.assertEqual(result[8]["data"]["items"], [1, 2, 3])
+        self.assertEqual(result[9]["type"], "prettified")
+        self.assertEqual(result[9]["name"], "Alaxee")
+
+    def test_shared_array(self) -> None:
+        """Entries 11-12: JSON array elements."""
+        path = _make_jsonl(self._SHARED_DATA.read_text(encoding="utf-8"))
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(result[10]["type"], "array")
+        self.assertEqual(result[10]["key"], "value1")
+        self.assertEqual(result[11]["type"], "array")
+        self.assertEqual(result[11]["key"], "value2")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 

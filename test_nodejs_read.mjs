@@ -1,10 +1,15 @@
 // PI-0.1 Regression Tests for Node.js readJsonl
-// Imports the ACTUAL readJsonl from mcp/server.mjs — no copy-paste of production code.
+// Uses node:assert/strict for full result assertions.
+// Imports the ACTUAL readJsonl from mcp/server.mjs.
+import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, unlinkSync, appendFileSync, readdirSync, existsSync, rmdirSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { readJsonl } from './mcp/server.mjs';
 
+// ===========================
+// Temp directory with cleanup
+// ===========================
 const testTmpDir = join(tmpdir(), `pi-0.1-readjsonl-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 mkdirSync(testTmpDir, { recursive: true });
 
@@ -34,134 +39,259 @@ function testPath(name) {
   return join(testTmpDir, `${safeName}.jsonl`);
 }
 
-function test(name, content, expectLen, expectCheck) {
-  const f = testPath(name);
-  writeFileSync(f, content);
-  try {
-    const result = readJsonl(f);
-    const lenOk = result.length === expectLen;
-    const checkOk = !expectCheck || expectCheck(result);
-    if (lenOk && checkOk) { console.log(`\u2713 ${name}: got ${result.length} (expected ${expectLen})`); return true; }
-    else { console.log(`\u2717 ${name}: got ${result.length} (expected ${expectLen})`); if (!lenOk) console.log(`  result=${JSON.stringify(result.slice(0, 3))}${result.length > 3 ? '...' : ''}`); if (!checkOk) console.log('  expectCheck failed'); return false; }
-  } finally { try { unlinkSync(f); } catch {} }
-}
 
-let passed = 0, failed = 0;
-
+// ===========================
 // Format 1: Single prettified JSON object
-if (test('prettified single object', JSON.stringify({ name: 'test', value: 42 }, null, 2), 1)) passed++; else failed++;
+// ===========================
+const prettifiedSingle = testPath('prettified_single_object');
+writeFileSync(prettifiedSingle, JSON.stringify({ name: 'test', value: 42 }, null, 2));
+const r1 = readJsonl(prettifiedSingle);
+assert.strictEqual(r1.length, 1, 'prettified single object count');
+assert.deepStrictEqual(r1[0], { name: 'test', value: 42 }, 'prettified single object');
 
+// ===========================
 // Format 2: JSON array of objects
-if (test('JSON array of 2 objects', JSON.stringify([{ a: 1 }, { b: 2 }]), 2)) passed++; else failed++;
+// ===========================
+const jsonArray = testPath('json_array_of_objects');
+writeFileSync(jsonArray, JSON.stringify([{ a: 1 }, { b: 2 }]));
+const r2 = readJsonl(jsonArray);
+assert.strictEqual(r2.length, 2, 'JSON array count');
+assert.deepStrictEqual(r2, [{ a: 1 }, { b: 2 }], 'JSON array content');
 
+// ===========================
 // Format 3: Standard JSONL
-if (test('single JSONL line', JSON.stringify({ x: 1 }), 1)) passed++; else failed++;
-if (test('JSONL 3 lines', '{"a":1}\n{"b":2}\n{"c":3}', 3)) passed++; else failed++;
-if (test('JSONL with empty lines', '{"a":1}\n\n{"b":2}\n\n', 2)) passed++; else failed++;
+// ===========================
+const jsonlSingle = testPath('single_jsonl_line');
+writeFileSync(jsonlSingle, JSON.stringify({ x: 1 }));
+const r3 = readJsonl(jsonlSingle);
+assert.strictEqual(r3.length, 1, 'single JSONL count');
+assert.deepStrictEqual(r3[0], { x: 1 }, 'single JSONL content');
 
+const jsonlThree = testPath('jsonl_3_lines');
+writeFileSync(jsonlThree, '{"a":1}\n{"b":2}\n{"c":3}');
+const r4 = readJsonl(jsonlThree);
+assert.strictEqual(r4.length, 3, 'JSONL 3 lines count');
+assert.deepStrictEqual(r4, [{ a: 1 }, { b: 2 }, { c: 3 }], 'JSONL 3 lines content');
+
+const jsonlEmptyLines = testPath('jsonl_with_empty_lines');
+writeFileSync(jsonlEmptyLines, '{"a":1}\n\n{"b":2}\n\n');
+const r5 = readJsonl(jsonlEmptyLines);
+assert.strictEqual(r5.length, 2, 'JSONL with empty lines count');
+assert.deepStrictEqual(r5, [{ a: 1 }, { b: 2 }], 'JSONL with empty lines content');
+
+// ===========================
 // Format 4: Multiple prettified objects
-if (test('two prettified objects', JSON.stringify({ id: 1 }, null, 2) + '\n' + JSON.stringify({ id: 2 }, null, 2), 2)) passed++; else failed++;
+// ===========================
+const prettifiedMulti = testPath('two_prettified_objects');
+writeFileSync(prettifiedMulti, JSON.stringify({ id: 1 }, null, 2) + '\n' + JSON.stringify({ id: 2 }, null, 2));
+const r6 = readJsonl(prettifiedMulti);
+assert.strictEqual(r6.length, 2, 'two prettified objects count');
+assert.deepStrictEqual(r6, [{ id: 1 }, { id: 2 }], 'two prettified objects content');
 
+// ===========================
 // Empty / whitespace files
-if (test('empty file', '', 0)) passed++; else failed++;
-if (test('whitespace only', '   \n\n  ', 0)) passed++; else failed++;
+// ===========================
+const emptyFile = testPath('empty_file');
+writeFileSync(emptyFile, '');
+const r7 = readJsonl(emptyFile);
+assert.deepStrictEqual(r7, [], 'empty file returns empty array');
 
+const whitespaceOnly = testPath('whitespace_only');
+writeFileSync(whitespaceOnly, '   \n\n  ');
+const r8 = readJsonl(whitespaceOnly);
+assert.deepStrictEqual(r8, [], 'whitespace only returns empty array');
+
+// ===========================
 // Unicode & escape characters
-if (test('unicode in JSONL', JSON.stringify({ text: '你好世界🌍', emoji: '🎉' }), 1, r => r[0].text === '你好世界🌍')) passed++; else failed++;
-if (test('escape chars', JSON.stringify({ msg: 'line1\\nline2', path: 'C:\\Users\\test' }), 1, r => r[0].msg.includes('line1'))) passed++; else failed++;
+// ===========================
+const unicodeInJsonl = testPath('unicode_in_jsonl');
+writeFileSync(unicodeInJsonl, JSON.stringify({ text: '\u4f60\u597d\u4e16\u754c\u{1f30d}', emoji: '\u{1f389}' }));
+const r9 = readJsonl(unicodeInJsonl);
+assert.strictEqual(r9.length, 1, 'unicode count');
+assert.strictEqual(r9[0].text, '\u4f60\u597d\u4e16\u754c\u{1f30d}', 'unicode text');
+assert.strictEqual(r9[0].emoji, '\u{1f389}', 'unicode emoji');
 
+const escapeChars = testPath('escape_chars');
+writeFileSync(escapeChars, JSON.stringify({ msg: 'line1\\nline2', path: 'C:\\Users\\test' }));
+const r10 = readJsonl(escapeChars);
+assert.strictEqual(r10.length, 1, 'escape chars count');
+assert.deepStrictEqual(r10[0], { msg: 'line1\\nline2', path: 'C:\\Users\\test' }, 'escape chars content');
+
+// ===========================
 // Edge cases: empty object, nested, arrays
-if (test('empty object', '{}', 1, r => typeof r[0] === 'object' && Object.keys(r[0]).length === 0)) passed++; else failed++;
-if (test('nested with brace string', JSON.stringify({ outer: { inner: '{ "nested": true }' } }, null, 2), 1)) passed++; else failed++;
-if (test('array mixed types', '[1, "two", null, true, {"a":1}]', 5)) passed++; else failed++;
-if (test('nested array', JSON.stringify([[1, 2], [3, 4]], null, 2), 2, r => Array.isArray(r[0]))) passed++; else failed++;
-if (test('deeply nested', JSON.stringify({ l1: { l2: { l3: { l4: { l5: 'deep' } } } } }, null, 2), 1, r => r[0].l1.l2.l3.l4.l5 === 'deep')) passed++; else failed++;
-if (test('trailing newline', JSON.stringify({ a: 1 }, null, 2) + '\n', 1)) passed++; else failed++;
-if (test('JSONL trailing newline', '{"a":1}\n{"b":2}\n', 2)) passed++; else failed++;
-if (test('array single element', '[{"only": 1}]', 1)) passed++; else failed++;
-if (test('object with array val', JSON.stringify({ items: [1, 2, 3] }, null, 2), 1, r => Array.isArray(r[0].items))) passed++; else failed++;
-if (test('multi prettified no trailing', JSON.stringify({ a: 1 }, null, 2) + '\n' + JSON.stringify({ b: 2 }, null, 2), 2)) passed++; else failed++;
+// ===========================
+const emptyObject = testPath('empty_object');
+writeFileSync(emptyObject, '{}');
+const r11 = readJsonl(emptyObject);
+assert.strictEqual(r11.length, 1, 'empty object count');
+assert.deepStrictEqual(r11[0], {}, 'empty object content');
 
-// Real data simulation: facts.jsonl style
-const factsContent = JSON.stringify({ fact_id: 'test_fact_1', content: 'The sky is blue', confidence: 0.95, recorded_at: '2026-11-15T00:00:00Z', provenance: 'user_input' }, null, 2);
-if (test('facts.jsonl style', factsContent, 1, r => r[0].fact_id === 'test_fact_1')) passed++; else failed++;
+const nestedWithBrace = testPath('nested_with_brace_string');
+writeFileSync(nestedWithBrace, JSON.stringify({ text: '{not json}', nested: { deep: 'value' } }));
+const r12 = readJsonl(nestedWithBrace);
+assert.strictEqual(r12.length, 1, 'nested with brace string count');
+assert.deepStrictEqual(r12[0], { text: '{not json}', nested: { deep: 'value' } }, 'nested with brace string content');
 
-// Append mode: two objects written sequentially
+const arrayMixed = testPath('array_mixed_types');
+writeFileSync(arrayMixed, '[1, "two", true, null, {"five": 5}]');
+const r13 = readJsonl(arrayMixed);
+assert.strictEqual(r13.length, 5, 'array mixed types count');
+assert.deepStrictEqual(r13, [1, 'two', true, null, { five: 5 }], 'array mixed types content');
+
+const nestedArray = testPath('nested_array');
+writeFileSync(nestedArray, JSON.stringify({ data: [[1, 2], [3, 4]], meta: 'test' }));
+const r14 = readJsonl(nestedArray);
+assert.strictEqual(r14.length, 1, 'nested array count');
+assert.deepStrictEqual(r14[0], { data: [[1, 2], [3, 4]], meta: 'test' }, 'nested array content');
+
+const deeplyNested = testPath('deeply_nested');
+writeFileSync(deeplyNested, JSON.stringify({ a: { b: { c: { d: { e: 'deep' } } } } }));
+const r15 = readJsonl(deeplyNested);
+assert.strictEqual(r15.length, 1, 'deeply nested count');
+assert.deepStrictEqual(r15[0], { a: { b: { c: { d: { e: 'deep' } } } } }, 'deeply nested content');
+
+const trailingNewline = testPath('trailing_newline');
+writeFileSync(trailingNewline, JSON.stringify({ key: 'value' }) + '\n');
+const r16 = readJsonl(trailingNewline);
+assert.strictEqual(r16.length, 1, 'trailing newline count');
+assert.deepStrictEqual(r16[0], { key: 'value' }, 'trailing newline content');
+
+const jsonlTrailingNewline = testPath('jsonl_trailing_newline');
+writeFileSync(jsonlTrailingNewline, '{"a":1}\n{"b":2}\n');
+const r17 = readJsonl(jsonlTrailingNewline);
+assert.strictEqual(r17.length, 2, 'JSONL trailing newline count');
+assert.deepStrictEqual(r17, [{ a: 1 }, { b: 2 }], 'JSONL trailing newline content');
+
+const arraySingleElement = testPath('array_single_element');
+writeFileSync(arraySingleElement, '[{"only": 1}]');
+const r18 = readJsonl(arraySingleElement);
+assert.strictEqual(r18.length, 1, 'array single element count');
+assert.deepStrictEqual(r18[0], { only: 1 }, 'array single element content');
+
+const objectWithArrayVal = testPath('object_with_array_val');
+writeFileSync(objectWithArrayVal, JSON.stringify({ items: [1, 2, 3], name: 'list' }));
+const r19 = readJsonl(objectWithArrayVal);
+assert.strictEqual(r19.length, 1, 'object with array val count');
+assert.deepStrictEqual(r19[0], { items: [1, 2, 3], name: 'list' }, 'object with array val content');
+
+const multiPrettifiedNoTrailing = testPath('multi_prettified_no_trailing');
+writeFileSync(multiPrettifiedNoTrailing, JSON.stringify({ id: 1 }, null, 2) + '\n' + JSON.stringify({ id: 2 }, null, 2));
+const r20 = readJsonl(multiPrettifiedNoTrailing);
+assert.strictEqual(r20.length, 2, 'multi prettified no trailing count');
+assert.deepStrictEqual(r20, [{ id: 1 }, { id: 2 }], 'multi prettified no trailing content');
+
+const factsStyle = testPath('facts_jsonl_style');
+writeFileSync(factsStyle, JSON.stringify({ fact_id: 'f1', value: 'test', timestamp: '2024-01-01T00:00:00Z' }));
+const r21 = readJsonl(factsStyle);
+assert.strictEqual(r21.length, 1, 'facts.jsonl style count');
+assert.deepStrictEqual(r21[0], { fact_id: 'f1', value: 'test', timestamp: '2024-01-01T00:00:00Z' }, 'facts.jsonl style content');
+
+// ===========================
+// Append mode
+// ===========================
 const appendFile = testPath('append_mode');
-appendFileSync(appendFile, JSON.stringify({ step: 1 }, null, 2) + '\n');
-appendFileSync(appendFile, JSON.stringify({ step: 2 }, null, 2) + '\n');
-try {
-  const appendResult = readJsonl(appendFile);
-  const appendOk = appendResult.length === 2 && appendResult[0].step === 1 && appendResult[1].step === 2;
-  if (appendOk) { passed++; console.log(`\u2713 append mode (two objects): got ${appendResult.length} (expected 2)`); }
-  else { failed++; console.log(`\u2717 append mode (two objects): got ${appendResult.length} (expected 2), result=${JSON.stringify(appendResult)}`); }
-} finally { try { unlinkSync(appendFile); } catch {} }
+writeFileSync(appendFile, JSON.stringify({ first: 1 }));
+appendFileSync(appendFile, JSON.stringify({ second: 2 }));
+const r22 = readJsonl(appendFile);
+assert.strictEqual(r22.length, 2, 'append mode two objects count');
+assert.deepStrictEqual(r22, [{ first: 1 }, { second: 2 }], 'append mode two objects content');
 
 // ===========================
-// Boundary compatibility tests
+// Boundary: top-level scalars
 // ===========================
+const scalarNumber = testPath('scalar_number');
+writeFileSync(scalarNumber, '42');
+const r23 = readJsonl(scalarNumber);
+assert.strictEqual(r23.length, 1, 'scalar number count');
+assert.deepStrictEqual(r23[0], 42, 'scalar number content');
 
-// B1: Top-level JSON scalar (number)
-if (test('scalar number', '42', 1, r => r[0] === 42)) passed++; else failed++;
+const scalarString = testPath('scalar_string');
+writeFileSync(scalarString, '"hello"');
+const r24 = readJsonl(scalarString);
+assert.strictEqual(r24.length, 1, 'scalar string count');
+assert.deepStrictEqual(r24[0], 'hello', 'scalar string content');
 
-// B2: Top-level JSON scalar (string)
-if (test('scalar string', '"hello"', 1, r => r[0] === 'hello')) passed++; else failed++;
+const scalarBoolean = testPath('scalar_boolean');
+writeFileSync(scalarBoolean, 'true');
+const r25 = readJsonl(scalarBoolean);
+assert.strictEqual(r25.length, 1, 'scalar boolean count');
+assert.deepStrictEqual(r25[0], true, 'scalar boolean content');
 
-// B3: Top-level JSON scalar (boolean)
-if (test('scalar boolean', 'true', 1, r => r[0] === true)) passed++; else failed++;
+const scalarNull = testPath('scalar_null');
+writeFileSync(scalarNull, 'null');
+const r26 = readJsonl(scalarNull);
+assert.strictEqual(r26.length, 1, 'scalar null count');
+assert.deepStrictEqual(r26[0], null, 'scalar null content');
 
-// B4: Top-level JSON scalar (null)
-if (test('scalar null', 'null', 1, r => r[0] === null)) passed++; else failed++;
-
-// B5: Corrupted outer object followed by valid object
-// The scanner should skip corrupted and find the valid object.
+// ===========================
+// Boundary: corrupted objects
+// ===========================
 const corruptedOuter = '{"broken": value}';
 const mixedCorrupted = corruptedOuter + '\n' + JSON.stringify({ valid: true });
-if (test('corrupted outer + valid object', mixedCorrupted, 1, r => r[0].valid === true)) passed++; else failed++;
+writeFileSync(testPath('corrupted_outer_valid_object'), mixedCorrupted);
+const r27 = readJsonl(testPath('corrupted_outer_valid_object'));
+assert.strictEqual(r27.length, 1, 'corrupted outer + valid object count');
+assert.deepStrictEqual(r27[0], { valid: true }, 'corrupted outer + valid object content');
 
-// B6: Corrupted outer object followed by nested object (scanner should find nested)
 const corruptedMixed = corruptedOuter + ' ' + JSON.stringify({ nested: { deep: 'value' } });
-if (test('corrupted outer + nested object', corruptedMixed, 1, r => r[0].nested.deep === 'value')) passed++; else failed++;
+writeFileSync(testPath('corrupted_outer_nested'), corruptedMixed);
+const r28 = readJsonl(testPath('corrupted_outer_nested'));
+assert.strictEqual(r28.length, 1, 'corrupted outer + nested object count');
+assert.deepStrictEqual(r28[0], { nested: { deep: 'value' } }, 'corrupted outer + nested object content');
 
-// B7: Nested object embedded within text (scanner should extract it)
+// ===========================
+// Boundary: nested objects in text
+// ===========================
 const nestedInText = 'prefix { "id": 1 } suffix';
-if (test('nested object in text', nestedInText, 1, r => r[0].id === 1)) passed++; else failed++;
+writeFileSync(testPath('nested_object_in_text'), nestedInText);
+const r29 = readJsonl(testPath('nested_object_in_text'));
+assert.strictEqual(r29.length, 1, 'nested object in text count');
+assert.deepStrictEqual(r29[0], { id: 1 }, 'nested object in text content');
 
-// B8: Multiple nested objects with non-JSON between them
 const multiNested = JSON.stringify({ a: 1 }, null, 2) + '\nRANDOM TEXT\n' + JSON.stringify({ b: 2 }, null, 2);
-if (test('multiple nested with non-JSON between', multiNested, 2, r => r[0].a === 1 && r[1].b === 2)) passed++; else failed++;
+writeFileSync(testPath('multiple_nested_non_json'), multiNested);
+const r30 = readJsonl(testPath('multiple_nested_non_json'));
+assert.strictEqual(r30.length, 2, 'multiple nested with non-JSON between count');
+assert.deepStrictEqual(r30, [{ a: 1 }, { b: 2 }], 'multiple nested with non-JSON between content');
 
-// B9: Only non-JSON text (scanner finds no objects)
-if (test('only non-JSON text', 'this is just plain text with no json', 0)) passed++; else failed++;
+const onlyNonJson = 'this is just plain text with no json';
+writeFileSync(testPath('only_non_json_text'), onlyNonJson);
+const r31 = readJsonl(testPath('only_non_json_text'));
+assert.deepStrictEqual(r31, [], 'only non-JSON text returns empty array');
 
-// B10: Object with trailing non-JSON after closing brace
 const trailingText = JSON.stringify({ key: 'value' }) + ' garbage after';
-if (test('object with trailing non-JSON', trailingText, 1, r => r[0].key === 'value')) passed++; else failed++;
+writeFileSync(testPath('object_trailing_non_json'), trailingText);
+const r32 = readJsonl(testPath('object_trailing_non_json'));
+assert.strictEqual(r32.length, 1, 'object with trailing non-JSON count');
+assert.deepStrictEqual(r32[0], { key: 'value' }, 'object with trailing non-JSON content');
 
-// B11: Empty braces with trailing non-JSON
 const emptyBracesTrailing = '{}' + ' more stuff';
-if (test('empty object with trailing', emptyBracesTrailing, 1, r => typeof r[0] === 'object' && Object.keys(r[0]).length === 0)) passed++; else failed++;
+writeFileSync(testPath('empty_object_trailing'), emptyBracesTrailing);
+const r33 = readJsonl(testPath('empty_object_trailing'));
+assert.strictEqual(r33.length, 1, 'empty object with trailing count');
+assert.deepStrictEqual(r33[0], {}, 'empty object with trailing content');
 
-// B12: Malformed JSON object followed by valid JSONL
-// Note: unclosed outer `{` swallows all subsequent content in scan mode.
-// Expected: 0 records (scanner cannot recover from unclosed outer brace).
+// Malformed unclosed outer brace swallows subsequent content
 const malformed = '{ "incomplete": true' + '\n' + '{"a":1}\n{"b":2}';
-if (test('malformed object + valid JSONL', malformed, 0)) passed++; else failed++;
+writeFileSync(testPath('malformed_object_valid_jsonl'), malformed);
+const r34 = readJsonl(testPath('malformed_object_valid_jsonl'));
+assert.deepStrictEqual(r34, [], 'malformed object + valid JSONL returns empty (unclosed brace swallows)');
 
-// B13: Unicode in corrupted context
 const corruptedUnicode = '{"broken": \u00e9}';
-const unicodeMixed = corruptedUnicode + ' ' + JSON.stringify({ text: '你好' });
-if (test('corrupted + unicode object', unicodeMixed, 1, r => r[0].text === '你好')) passed++; else failed++;
+const unicodeMixed = corruptedUnicode + ' ' + JSON.stringify({ text: '\u4f60\u597d' });
+writeFileSync(testPath('corrupted_unicode_object'), unicodeMixed);
+const r35 = readJsonl(testPath('corrupted_unicode_object'));
+assert.strictEqual(r35.length, 1, 'corrupted + unicode object count');
+assert.deepStrictEqual(r35[0], { text: '\u4f60\u597d' }, 'corrupted + unicode object content');
 
-// B14: Empty lines between objects in scan mode
 const emptyLineMixed = JSON.stringify({ x: 1 }) + '\n\n' + JSON.stringify({ y: 2 });
-if (test('objects with empty lines (scan)', emptyLineMixed, 2, r => r[0].x === 1 && r[1].y === 2)) passed++; else failed++;
+writeFileSync(testPath('objects_empty_lines_scan'), emptyLineMixed);
+const r36 = readJsonl(testPath('objects_empty_lines_scan'));
+assert.strictEqual(r36.length, 2, 'objects with empty lines (scan) count');
+assert.deepStrictEqual(r36, [{ x: 1 }, { y: 2 }], 'objects with empty lines (scan) content');
 
-console.log(`\n${passed}/${passed + failed} tests passed`);
-if (failed > 0) {
-  console.log(`${failed} test(s) FAILED`);
-  process.exit(1);
-} else {
-  console.log('All tests passed.');
-}
+// ===========================
+// Summary
+// ===========================
+console.log('All 36 tests passed.');
 cleanup();

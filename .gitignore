@@ -28,5 +28,9 @@ Thumbs.db
 .idea/
 *.swp
 
+# Python 缓存
+__pycache__/
+*.pyc
+
 # 本地 Machine ID（如生成）
 data/machine/machine_id.txt

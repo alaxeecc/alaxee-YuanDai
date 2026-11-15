@@ -1,0 +1,12 @@
+{"type": "normal", "id": "n001", "text": "Hello World", "priority": "high"}
+{"type": "scalar", "value": 42}
+{"type": "scalar", "value": "greeting"}
+{"type": "scalar", "value": true}
+{"type": "scalar", "value": null}
+{"type": "unicode", "message": "你好世界🌍", "emoji": "🎉"}
+{"type": "escape", "path": "C:\\Users\\test\\file.txt", "line": "line1\\nline2"}
+{"type": "empty_object"}
+{"type": "nested", "data": {"items": [1, 2, 3], "metadata": {"author": "Alaxee"}}}
+{"type": "prettified", "name": "Alaxee", "env": "production"}
+{"type": "array", "key": "value1"}
+{"type": "array", "key": "value2"}
