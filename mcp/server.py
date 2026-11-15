@@ -18,18 +18,65 @@ MACHINE_DIR = DATA_DIR / "machine"
 
 
 def _read_jsonl(path: Path) -> list[dict]:
+    """读取 JSONL/JSON 文件，支持多种格式：
+
+    1. 单个 prettified JSON 对象
+    2. JSON 数组
+    3. 标准单行 JSONL
+    4. 多行 prettified JSON 对象（追加式文件）
+
+    与 Node.js `readJsonl` 行为一致。
+    """
     if not path.exists():
         return []
-    result = []
-    with path.open("r", encoding="utf-8") as f:
-        for line in f:
+    content = path.read_text(encoding="utf-8").strip()
+    if not content:
+        return []
+
+    # 策略 1: 整体 JSON 解析（对象或数组）
+    try:
+        parsed = json.loads(content)
+        if isinstance(parsed, list):
+            return parsed
+        if isinstance(parsed, dict):
+            return [parsed]
+        # 顶层值为非对象/数组类型，返回空（与 Node.js 静默行为一致）
+        return []
+    except json.JSONDecodeError:
+        pass
+
+    # 策略 2: 逐行 JSONL 解析
+    try:
+        result = []
+        for line in content.split("\n"):
             line = line.strip()
             if line:
-                try:
-                    result.append(json.loads(line))
-                except json.JSONDecodeError:
-                    pass
-    return result
+                result.append(json.loads(line))
+        return result
+    except json.JSONDecodeError:
+        pass
+
+    # 策略 3: 多行 prettified JSON 对象扫描
+    # 使用 json.JSONDecoder.raw_decode 逐对象解析
+    decoder = json.JSONDecoder()
+    records = []
+    idx = 0
+    while idx < len(content):
+        # 跳过空白
+        while idx < len(content) and content[idx].isspace():
+            idx += 1
+        if idx >= len(content):
+            break
+        try:
+            obj, end_idx = decoder.raw_decode(content, idx)
+            if isinstance(obj, dict):
+                records.append(obj)
+            idx = end_idx
+        except json.JSONDecodeError:
+            # 解析失败，跳出循环
+            break
+
+    return records
 
 
 def _write_jsonl(path: Path, record: dict) -> None:
