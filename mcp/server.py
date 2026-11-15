@@ -56,25 +56,39 @@ def _read_jsonl(path: Path) -> list[dict]:
         pass
 
     # 策略 3: 多行 prettified JSON 对象扫描
-    # 与 Node.js 字符扫描行为一致：逐对象解析，只收集 dict 类型记录，
-    # 遇到非 JSON 文本时跳过并继续扫描后续对象。
+    # 与 Node.js 字符扫描行为一致：逐字符追踪括号深度，遇到非 JSON 文本时跳过并继续扫描。
+    # 未闭合外层 `{` 会吞没后续所有对象（深度永不归零）。
     records = []
-    idx = 0
-    while idx < len(content):
-        # 查找下一个 '{' 作为潜在对象起始
-        brace_pos = content.find('{', idx)
-        if brace_pos < 0:
-            break
-        # 尝试从该位置解析一个完整对象
-        try:
-            decoder = json.JSONDecoder()
-            obj, end_idx = decoder.raw_decode(content, brace_pos)
-            if isinstance(obj, dict):
-                records.append(obj)
-            idx = end_idx
-        except json.JSONDecodeError:
-            # 解析失败，从 '{' 之后继续搜索下一个 '{'
-            idx = brace_pos + 1
+    depth = 0
+    in_str = False
+    esc = False
+    start = -1
+    for i, ch in enumerate(content):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == '\\':
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+            continue
+        if ch == '{':
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+            if depth == 0 and start >= 0:
+                try:
+                    obj = json.loads(content[start:i + 1])
+                    if isinstance(obj, dict):
+                        records.append(obj)
+                except json.JSONDecodeError:
+                    pass
+                start = -1
 
     return records
 
