@@ -39,9 +39,14 @@ class TestCrossLanguageJsonl(unittest.TestCase):
         return path
 
     def test_cross_language_jsonl(self):
-        """Run every test_data.jsonl entry through both parsers."""
+        """Run every test_data.jsonl entry through both parsers.
+        
+        NOTE: Loads mcp.server directly from the repository's mcp/server.py
+        (not from any installed package) via sys.path injection.
+        """
         root = Path(__file__).resolve().parent
         mcp_root = root / "mcp"
+        # Load the repo-local mcp/server.py module (not a pip-installed one)
         sys.path.insert(0, str(mcp_root))
 
         import importlib

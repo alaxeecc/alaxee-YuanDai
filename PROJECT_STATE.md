@@ -1,6 +1,6 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> 最后更新：2026-11-15 23:30 UTC+8
+> 最后更新：2026-11-15 23:45 UTC+8
 > 本文件记录重要检查点，不记录逐条操作日志。状态以 GitHub 当前提交和 PR 为准。
 
 ## 当前项目状态
@@ -10,7 +10,7 @@
 - **当前工作单元：** PI-0.1 — JSONL 读取兼容性与 Node.js/Python 行为统一（由 PR #4 交付）
 - **状态：** PI-0.1 已提交修正（38 测试双语言通过 + NaN/Infinity 严格解析 + 文档修正），等待复审
 - **本次交付分支：** `pi-0.1-jsonl-read-compat`
-- **最新提交：** 待推送后更新 SHA
+- **最新提交：** `5f99161`（已推送）
 - **PR #4：** [Draft PR #4](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/4)
 
 ## 当前工作单元目标
@@ -29,14 +29,10 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
 
 ### 本单元包含
 
-- 建立 `docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md`；
-- 建立根目录 `AGENTS.md` 作为共享 Agent 执行规则；
-- 建立本文件作为项目状态检查点；
-- 将 README 与 CLAUDE.md 接入统一规则和全局蓝图；
-- 将 Engineering Intelligence 路线图标识为子模块，并与 PI 全局阶段编号区分；
 - 建立 `test_data.jsonl` 作为跨语言数据驱动测试共享数据源；
 - 建立 `test_python_read.py`（unittest）和 `test_nodejs_read.mjs`（node:assert）作为测试执行框架；
-- 修正 `mcp/server.py` 中 `_read_jsonl` 的严格 JSON 解析（拒绝 NaN/Infinity）和类型标注。
+- 修正 `mcp/server.py` 中 `_read_jsonl` 的严格 JSON 解析（拒绝 NaN/Infinity）和类型标注；
+- 修正 Node.js 测试的异常捕获保护。
 
 ### 本单元不包含
 
