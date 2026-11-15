@@ -1,19 +1,17 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> 最后更新：2026-11-15  
+> 最后更新：2026-11-15 14:00 UTC+8
 > 本文件记录重要检查点，不记录逐条操作日志。状态以 GitHub 当前提交和 PR 为准。
 
 ## 当前项目状态
 
 - **全局阶段：** PI-0 — 现有基础稳定化与项目治理
 - **已完成工作单元：** PI-0.GOV — 建立全局 Master Plan、Agent 执行规则和项目状态基线（由 PR #3 交付）
-- **下一工作单元：** PI-0.1 — JSONL 读取兼容性与 Node.js/Python 行为核对
-- **状态：** PI-0.GOV 已完成；PI-0.1 等待 Plan 审查，不得提前 Act
-- **本次交付分支：** `docs/personal-intelligence-master-plan`
-- **PR #2：** 已合并至 `main`；父路线图提交 `9c6d117a17d2bf2b35f1417fd3147bee057f70dd` 已纳入主线
-- **本工作交付 PR：** [PR #3](https://github.com/alaxee99/Alaxee-Personal-Intelligence/pull/3)，已从堆叠分支改为直接以 `main` 为 base
-- **PR #3 最新复审 HEAD：** `27d985e78bb9a254b810c27e87d30f2bb613c114`
-- **PR #3 目标分支基线：** `0f1b9b07a1b5cbdd40024b0c530a6d216fef824a`（PR #2 合并后的 main）
+- **已完成工作单元：** PI-0.1 — JSONL 读取兼容性与 Node.js/Python 行为统一（由 PR #4 交付）
+- **下一工作单元：** PI-0.2 — 修复记忆更新、重复记录和写入完整性问题
+- **状态：** PI-0.1 已完成，Draft PR #4 已创建
+- **本次交付分支：** `pi-0.1-jsonl-read-compat`
+- **PR #4：** [Draft PR #4](https://github.com/alaxee99/Alaxee-Personal-Intelligence/pull/4)，以 `main` 为 base，提交 SHA `e29ed48`
 
 ## 当前工作单元目标
 
@@ -47,8 +45,8 @@
 | 顺序 | 工作单元 | 目标 | 状态 |
 |---|---|---|---|
 | 1 | PI-0.GOV | 建立 Master Plan、Agent 规则和项目状态基线 | 已完成（PR #3 合并后生效） |
-| 2 | PI-0.1 | 修复/明确现有 JSONL 读取兼容性与 Node/Python 行为 | 下一工作单元；待 Plan 复核，不得提前 Act |
-| 3 | PI-0.2 | 修复记忆更新、重复记录和写入完整性问题 | 待开始 |
+| 2 | PI-0.1 | 统一 JSONL 读取逻辑，支持多格式（prettified/JSONL/数组） | 已完成（PR #4 Draft） |
+| 3 | PI-0.2 | 修复记忆更新、重复记录和写入完整性问题 | 下一工作单元；待开始 |
 | 4 | PI-0 收尾 | 验证本地数据基线并更新检查点 | 待开始 |
 | 5 | PI-1 | 整体技术架构与云端数据契约设计 | 后续阶段 |
 
@@ -79,12 +77,14 @@
 
 ## 验证记录
 
-- 本次属于文档和治理基线工作，不涉及运行时代码、数据库或真实记忆数据。
-- 验证范围：仓库文件内容、阶段编号、文档相互引用、PR 依赖关系和 Git 交付状态。
-- 自动化代码测试：本单元不适用；不得将其描述为已运行或通过。
-- PR #2 已合并；PR #3 已改为以 `main` 为 base。
-- 本次复审时 PR #3 为 open / draft，HEAD 为 `27d985e78bb9a254b810c27e87d30f2bb613c114`，GitHub 显示 `mergeable=true`；PR #3 合并后 PI-0.GOV 完成。
+- PI-0.GOV：文档和治理基线工作，不涉及运行时代码测试。
+- PI-0.1：
+  - Node.js `readJsonl`：12/12 测试通过，包括单行 JSONL、prettified 对象、JSON 数组、多行对象、空文件、Unicode、转义字符等。
+  - 真实数据文件验证：`data/memory/facts.jsonl`（1 条记录）、`data/models/assets.jsonl`（1 条记录）均正确读取。
+  - Python `_read_jsonl`：静态审查确认三策略回退逻辑与 Node.js 等价；**未验证**（当前工作站无 Python 运行时）。
+  - 当前 Windows 工作站不得调用 Python 命令。
+- PR #2 已合并；PR #3 已合并；PR #4 为 open draft。
 
 ## 下一步
 
-PR #3 合并后，PI-0.GOV 正式完成。下一步仅启动 PI-0.1 的只读 Plan：检查现有 JSONL 读取行为、文件格式、Node.js/Python 实现差异及可用运行时；Plan 经审查批准后才能切换 Act。当前 Windows 工作站不得调用 Python 命令，Python 专属验证若无法在其他 CI 环境执行须如实标记未验证。
+PI-0.1 已完成。下一步仅启动 PI-0.2 的只读 Plan：检查现有 `memory_record` 写入逻辑的追加 vs 覆盖问题、重复记录检测和 `memory_update` 写入行为；Plan 经审查批准后才能切换 Act。
