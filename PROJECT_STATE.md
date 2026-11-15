@@ -8,19 +8,20 @@
 - **全局阶段：** PI-0 — 现有基础稳定化与项目治理
 - **已完成工作单元：** PI-0.GOV — 建立全局 Master Plan、Agent 执行规则和项目状态基线（由 PR #3 交付）
 - **当前工作单元：** PI-0.1 — JSONL 读取兼容性与 Node.js/Python 行为统一（由 PR #4 交付）
-- **状态：** PI-0.1 已完成交付（测试对齐 + 文档修正），等待复审
+- **状态：** PI-0.1 已完成交付（33 测试双语言通过 + 文档修正），等待复审
 - **本次交付分支：** `pi-0.1-jsonl-read-compat`
-- **最新提交：** `f753ac3` — feat(test): align Node.js tests to strict assertions + add cross-language regression tests
-- **PR #4：** [Draft PR #4](https://github.com/alaxee99/Alaxee-Personal-Intelligence/pull/4)，以 `main` 为 base
+- **最新提交：**（待推送后更新）
+- **PR #4：** [Draft PR #4](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/4)
 
 ## 当前工作单元目标
 
-PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node.js `readJsonl` 的行为差异，确保对约定格式的处理一致。
+PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node.js `readJsonl` 的行为差异，确保对约定格式的处理一致，建立跨语言数据驱动测试框架。
 
 具体包括：
 - 修复顶层 JSON 标量处理不一致（Python 返回 `[]` vs Node.js 返回 `[parsed]`）；
 - 修复策略 3（多行对象扫描）遇到非 JSON 尾部时 Python 提前终止的问题；
-- 增加可重复运行的 Node.js 回归测试；
+- 建立共享 `test_data.jsonl` 数据驱动测试框架，两种语言读取同一份数据、逐项比较相同输入与预期；
+- 覆盖 33 个测试场景：单对象、JSON 数组、标准 JSONL、空文件、空行、prettified JSON、Unicode、转义字符、嵌套对象、混合类型数组、顶层标量、损坏对象、非 JSON 文本、追加模式等；
 - 不得修改 Node.js 既有实现来掩盖差异；不得扩展到 PI-0.2 的写入、去重或并发处理。
 
 ### 本单元包含
@@ -29,11 +30,12 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
 - 建立根目录 `AGENTS.md` 作为共享 Agent 执行规则；
 - 建立本文件作为项目状态检查点；
 - 将 README 与 CLAUDE.md 接入统一规则和全局蓝图；
-- 将 Engineering Intelligence 路线图标识为子模块，并与 PI 全局阶段编号区分。
+- 将 Engineering Intelligence 路线图标识为子模块，并与 PI 全局阶段编号区分；
+- 建立 `test_data.jsonl` 作为跨语言数据驱动测试共享数据源；
+- 建立 `test_python_read.py`（unittest）和 `test_nodejs_read.mjs`（node:assert）作为测试执行框架。
 
 ### 本单元不包含
 
-- 不修改 MCP 运行时代码或 JSONL 真实数据；
 - 不创建 Supabase 项目、数据库、Schema、Auth、RLS 或收费资源；
 - 不进行数据迁移、自动采集、Cline 适配器或检索功能开发；
 - 不合并现有 PR，不推送 main，不部署。
@@ -88,10 +90,10 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
 
 - PI-0.GOV：文档和治理基线工作，不涉及运行时代码测试。
 - PI-0.1：
-  - **Node.js `readJsonl` 回归测试**：36/36 测试通过（`node test_nodejs_read.mjs`），覆盖单对象、JSON 数组、标准 JSONL、多行 prettified JSON、连续对象、空文件、Unicode、转义字符、嵌套对象、append 模式、顶层标量、损坏外层对象、非 JSON 文本、多对象夹杂非 JSON 等边界兼容场景。
-  - **真实数据文件验证**：`data/memory/facts.jsonl`（1 条记录）、`data/models/assets.jsonl`（1 条记录）均正确读取。
-  - **Python ``_read_jsonl`` 回归测试**：28/28 测试通过（``C:\Users\Alaxee\AppData\Local\Programs\Python\Python314\python.exe -m unittest -v test_python_read``），覆盖标量（数字、字符串、布尔、null）、JSONL、prettified JSON、JSON 数组、嵌套对象、空对象、Unicode、转义字符、空文件、非 JSON 文本、损坏外层对象、未闭合 ``{`` 吞没后续内容等场景。
-  - Python 策略 3 已对齐 Node.js：使用字符级 `{`/`}` 深度追踪，未闭合 `{` 吞没后续内容。
+  - **跨语言数据驱动测试**：33/33 测试通过（Node.js `node test_nodejs_read.mjs`，Python `` C:\Users\Alaxee\AppData\Local\Programs\Python\Python314\python.exe -m unittest -v test_python_read ``），覆盖单对象、JSON 数组、标准 JSONL、空文件、空行、prettified JSON、Unicode、转义字符、嵌套对象、混合类型数组、顶层标量（数字/字符串/布尔/null）、损坏外层对象、非 JSON 文本、追加模式等。
+  - **Python `unittest` 框架**：使用 `subTest` + `self.assertEqual` 逐项断言，测试失败使 unittest 返回非零状态。
+  - **共享数据源**：`test_data.jsonl` 包含 33 个测试用例，Node.js 和 Python 读取同一份数据、逐项比较相同输入与预期。
+  - **Python 策略 3 已对齐 Node.js**：使用字符级 `{`/`}` 深度追踪，未闭合 `{` 吞没后续内容。
 - PR #2 已合并；PR #3 已合并；PR #4 为 open draft。
 
 ## 下一步

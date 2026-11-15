@@ -2,20 +2,32 @@
 {"name": "json_array", "content": "[{\"a\":1},{\"b\":2}]", "expected": [{"a": 1}, {"b": 2}]}
 {"name": "standard_jsonl_3_lines", "content": "{\"x\":1}\n{\"y\":2}\n{\"z\":3}", "expected": [{"x": 1}, {"y": 2}, {"z": 3}]}
 {"name": "jsonl_with_empty_lines", "content": "{\"a\":1}\n\n{\"b\":2}\n\n", "expected": [{"a": 1}, {"b": 2}]}
-{"name": "prettified_two_objects", "content": "{\n  \"id\": 1\n}\n{\n  \"id\": 2\n}", "expected": [{"id": 1}, {"id": 2}]}
-{"name": "unclosed_outer_object", "content": "{\"incomplete\": true\n{\"valid\": true}", "expected": []}
-{"name": "corrupted_outer_with_valid_after", "content": "broken json { \"nested\": true } {\"valid\": true}", "expected": [{"nested": true}, {"valid": true}]}
-{"name": "non_json_between_objects", "content": "random text here {\"id\":1} more text {\"id\":2} even more", "expected": [{"id": 1}, {"id": 2}]}
+{"name": "two_prettified_objects", "content": "{\n  \"id\": 1\n}\n{\n  \"id\": 2\n}", "expected": [{"id": 1}, {"id": 2}]}
 {"name": "empty_file", "content": "", "expected": []}
 {"name": "whitespace_only", "content": "   \n\n   ", "expected": []}
-{"name": "object_with_trailing_non_json", "content": "{\"key\":\"value\"} garbage after", "expected": [{"key": "value"}]}
 {"name": "unicode_content", "content": "{\"message\":\"你好世界🌍\",\"emoji\":\"🎉\"}", "expected": [{"message": "你好世界🌍", "emoji": "🎉"}]}
 {"name": "escape_characters", "content": "{\"path\":\"C:\\\\Users\\\\test\\\\file.txt\",\"line\":\"line1\\nline2\"}", "expected": [{"path": "C:\\Users\\test\\file.txt", "line": "line1\nline2"}]}
-{"name": "nested_object", "content": "{\"data\":{\"items\":[1,2,3],\"meta\":{\"author\":\"Alaxee\"}}}", "expected": [{"data": {"items": [1, 2, 3], "meta": {"author": "Alaxee"}}}]}
 {"name": "empty_object", "content": "{}", "expected": [{}]}
+{"name": "nested_object_with_brace_string", "content": "{\"text\":\"{not json}\",\"nested\":{\"deep\":\"value\"}}", "expected": [{"text": "{not json}", "nested": {"deep": "value"}}]}
+{"name": "array_mixed_types", "content": "[1, \"two\", true, null, {\"five\": 5}]", "expected": [1, "two", true, null, {"five": 5}]}
+{"name": "nested_array", "content": "{\"data\":[[1,2],[3,4]],\"meta\":\"test\"}", "expected": [{"data": [[1, 2], [3, 4]], "meta": "test"}]}
+{"name": "deeply_nested", "content": "{\"a\":{\"b\":{\"c\":{\"d\":{\"e\":\"deep\"}}}}}", "expected": [{"a": {"b": {"c": {"d": {"e": "deep"}}}}}]}
+{"name": "trailing_newline_single", "content": "{\"key\":\"value\"}\n", "expected": [{"key": "value"}]}
+{"name": "jsonl_trailing_newline", "content": "{\"a\":1}\n{\"b\":2}\n", "expected": [{"a": 1}, {"b": 2}]}
+{"name": "array_single_element", "content": "[{\"only\":1}]", "expected": [{"only": 1}]}
+{"name": "object_with_array_val", "content": "{\"items\":[1,2,3],\"name\":\"list\"}", "expected": [{"items": [1, 2, 3], "name": "list"}]}
+{"name": "facts_style", "content": "{\"fact_id\":\"f1\",\"value\":\"test\",\"timestamp\":\"2024-01-01T00:00:00Z\"}", "expected": [{"fact_id": "f1", "value": "test", "timestamp": "2024-01-01T00:00:00Z"}]}
+{"name": "append_mode", "content": "{\"first\":1}\n{\"second\":2}", "expected": [{"first": 1}, {"second": 2}]}
 {"name": "top_level_scalar_number", "content": "42", "expected": [42]}
 {"name": "top_level_scalar_string", "content": "\"greeting\"", "expected": ["greeting"]}
 {"name": "top_level_scalar_boolean", "content": "true", "expected": [true]}
 {"name": "top_level_scalar_null", "content": "null", "expected": [null]}
-{"name": "two_prettified_objects", "content": "{\n  \"id\": 1\n}\n{\n  \"id\": 2\n}", "expected": [{"id": 1}, {"id": 2}]}
-{"name": "unclosed_outer_object", "content": "{\"incomplete\": true\n{\"valid\": true}", "expected": []}
+{"name": "corrupted_outer_with_valid_after", "content": "broken json { \"nested\": true } {\"valid\": true}", "expected": [{"nested": true}, {"valid": true}]}
+{"name": "corrupted_unicode_with_valid", "content": "{\"broken\": value} {\"text\":\"你好\"}", "expected": [{"text": "你好"}]}
+{"name": "empty_lines_between_objects", "content": "{\"x\":1}\n\n{\"y\":2}", "expected": [{"x": 1}, {"y": 2}]}
+{"name": "nested_object_in_text", "content": "prefix { \"id\": 1 } suffix", "expected": [{"id": 1}]}
+{"name": "multiple_nested_non_json", "content": "{\n  \"a\": 1\n}\nRANDOM TEXT\n{\n  \"b\": 2\n}", "expected": [{"a": 1}, {"b": 2}]}
+{"name": "only_non_json_text", "content": "this is just plain text with no json", "expected": []}
+{"name": "object_trailing_non_json", "content": "{\"key\":\"value\"} garbage after", "expected": [{"key": "value"}]}
+{"name": "empty_object_trailing", "content": "{} more stuff", "expected": [{}]}
+{"name": "malformed_object_valid_jsonl", "content": "{ \"incomplete\": true\n{\"a\":1}\n{\"b\":2}", "expected": []}
