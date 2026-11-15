@@ -10,7 +10,7 @@
 - **当前工作单元：** PI-0.1 — JSONL 读取兼容性与 Node.js/Python 行为统一（由 PR #4 交付）
 - **状态：** PI-0.1 实现已提交，等待复审
 - **本次交付分支：** `pi-0.1-jsonl-read-compat`
-- **PR #4：** [Draft PR #4](https://github.com/alaxee99/Alaxee-Personal-Intelligence/pull/4)，以 `main` 为 base，当前 HEAD SHA `ba4cf27`
+- **PR #4：** [Draft PR #4](https://github.com/alaxee99/Alaxee-Personal-Intelligence/pull/4)，以 `main` 为 base，当前 HEAD SHA `fd39b1a`
 
 ## 当前工作单元目标
 
