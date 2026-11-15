@@ -1,6 +1,6 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> 最后更新：2026-11-15 23:45 UTC+8
+> 最后更新：2026-11-16 00:15 UTC+8
 > 本文件记录重要检查点，不记录逐条操作日志。状态以 GitHub 当前提交和 PR 为准。
 
 ## 当前项目状态
@@ -8,9 +8,10 @@
 - **全局阶段：** PI-0 — 现有基础稳定化与项目治理
 - **已完成工作单元：** PI-0.GOV — 建立全局 Master Plan、Agent 执行规则和项目状态基线（由 PR #3 交付）
 - **当前工作单元：** PI-0.1 — JSONL 读取兼容性与 Node.js/Python 行为统一（由 PR #4 交付）
-- **状态：** PI-0.1 已提交修正（38 测试双语言通过 + NaN/Infinity 严格解析 + 文档修正），等待复审
+- **状态：** PI-0.1 已提交（38 测试双语言通过 + NaN/Infinity 严格解析 + 文档修正），等待复审
 - **本次交付分支：** `pi-0.1-jsonl-read-compat`
-- **最新提交：** `5f99161`（已推送）
+- **最近功能实现提交：** `5f99161`（严格 JSON 解析 + 5 个 NaN/Infinity 回归测试）
+- **本单元最终 HEAD：** `b7ddcbe`（PROJECT_STATE SHA/范围修正 + test_python_read importlib 重构），已推送
 - **PR #4：** [Draft PR #4](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/4)
 
 ## 当前工作单元目标

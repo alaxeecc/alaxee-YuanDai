@@ -3,10 +3,10 @@
 Reads test_data.jsonl, writes content to temp files,
 calls _read_jsonl, and asserts results against expected.
 """
+import importlib
 import json
 import os
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,19 +40,33 @@ class TestCrossLanguageJsonl(unittest.TestCase):
 
     def test_cross_language_jsonl(self):
         """Run every test_data.jsonl entry through both parsers.
-        
-        NOTE: Loads mcp.server directly from the repository's mcp/server.py
-        (not from any installed package) via sys.path injection.
+
+        NOTE: Uses importlib.util.spec_from_file_location to load the
+        repo-local mcp/server.py directly (not from any installed package
+        or PYTHONPATH pollution).
         """
         root = Path(__file__).resolve().parent
-        mcp_root = root / "mcp"
-        # Load the repo-local mcp/server.py module (not a pip-installed one)
-        sys.path.insert(0, str(mcp_root))
+        server_py = root / "mcp" / "server.py"
 
-        import importlib
-        import mcp.server
-        importlib.reload(mcp.server)
-        from mcp.server import _read_jsonl
+        # Load the repo-local mcp/server.py explicitly via importlib
+        spec = importlib.util.spec_from_file_location(
+            "_repo_local_mcp_server", server_py
+        )
+        self.assertIsNotNone(spec, f"server.py not found at {server_py}")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        # Verify __file__ points to the repo-local mcp/server.py
+        actual_file = Path(mod.__file__).resolve()
+        expected_file = server_py.resolve()
+        self.assertEqual(
+            actual_file,
+            expected_file,
+            f"Module __file__ {actual_file} does not match expected {expected_file}; "
+            "may have loaded from a pip-installed package instead of the repo",
+        )
+
+        _read_jsonl = mod._read_jsonl
 
         td_path = root / "test_data.jsonl"
         with open(td_path, "r", encoding="utf-8") as f:
