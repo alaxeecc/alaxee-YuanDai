@@ -1,12 +1,21 @@
-{"type": "normal", "id": "n001", "text": "Hello World", "priority": "high"}
-{"type": "scalar", "value": 42}
-{"type": "scalar", "value": "greeting"}
-{"type": "scalar", "value": true}
-{"type": "scalar", "value": null}
-{"type": "unicode", "message": "你好世界🌍", "emoji": "🎉"}
-{"type": "escape", "path": "C:\\Users\\test\\file.txt", "line": "line1\\nline2"}
-{"type": "empty_object"}
-{"type": "nested", "data": {"items": [1, 2, 3], "metadata": {"author": "Alaxee"}}}
-{"type": "prettified", "name": "Alaxee", "env": "production"}
-{"type": "array", "key": "value1"}
-{"type": "array", "key": "value2"}
+{"name": "single_prettified_object", "content": "{\n  \"id\": 1,\n  \"name\": \"test\"\n}", "expected": [{"id": 1, "name": "test"}]}
+{"name": "json_array", "content": "[{\"a\":1},{\"b\":2}]", "expected": [{"a": 1}, {"b": 2}]}
+{"name": "standard_jsonl_3_lines", "content": "{\"x\":1}\n{\"y\":2}\n{\"z\":3}", "expected": [{"x": 1}, {"y": 2}, {"z": 3}]}
+{"name": "jsonl_with_empty_lines", "content": "{\"a\":1}\n\n{\"b\":2}\n\n", "expected": [{"a": 1}, {"b": 2}]}
+{"name": "prettified_two_objects", "content": "{\n  \"id\": 1\n}\n{\n  \"id\": 2\n}", "expected": [{"id": 1}, {"id": 2}]}
+{"name": "unclosed_outer_object", "content": "{\"incomplete\": true\n{\"valid\": true}", "expected": []}
+{"name": "corrupted_outer_with_valid_after", "content": "broken json { \"nested\": true } {\"valid\": true}", "expected": [{"nested": true}, {"valid": true}]}
+{"name": "non_json_between_objects", "content": "random text here {\"id\":1} more text {\"id\":2} even more", "expected": [{"id": 1}, {"id": 2}]}
+{"name": "empty_file", "content": "", "expected": []}
+{"name": "whitespace_only", "content": "   \n\n   ", "expected": []}
+{"name": "object_with_trailing_non_json", "content": "{\"key\":\"value\"} garbage after", "expected": [{"key": "value"}]}
+{"name": "unicode_content", "content": "{\"message\":\"你好世界🌍\",\"emoji\":\"🎉\"}", "expected": [{"message": "你好世界🌍", "emoji": "🎉"}]}
+{"name": "escape_characters", "content": "{\"path\":\"C:\\\\Users\\\\test\\\\file.txt\",\"line\":\"line1\\nline2\"}", "expected": [{"path": "C:\\Users\\test\\file.txt", "line": "line1\nline2"}]}
+{"name": "nested_object", "content": "{\"data\":{\"items\":[1,2,3],\"meta\":{\"author\":\"Alaxee\"}}}", "expected": [{"data": {"items": [1, 2, 3], "meta": {"author": "Alaxee"}}}]}
+{"name": "empty_object", "content": "{}", "expected": [{}]}
+{"name": "top_level_scalar_number", "content": "42", "expected": [42]}
+{"name": "top_level_scalar_string", "content": "\"greeting\"", "expected": ["greeting"]}
+{"name": "top_level_scalar_boolean", "content": "true", "expected": [true]}
+{"name": "top_level_scalar_null", "content": "null", "expected": [null]}
+{"name": "two_prettified_objects", "content": "{\n  \"id\": 1\n}\n{\n  \"id\": 2\n}", "expected": [{"id": 1}, {"id": 2}]}
+{"name": "unclosed_outer_object", "content": "{\"incomplete\": true\n{\"valid\": true}", "expected": []}
