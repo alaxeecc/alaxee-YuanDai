@@ -1,6 +1,6 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> 最后更新：2026-11-16 00:15 UTC+8
+> 最后更新：2026-11-16 08:45 UTC+8
 > 本文件记录重要检查点，不记录逐条操作日志。状态以 GitHub 当前提交和 PR 为准。
 
 ## 当前项目状态
@@ -11,7 +11,7 @@
 - **状态：** PI-0.1 已提交（38 测试双语言通过 + NaN/Infinity 严格解析 + 文档修正），等待复审
 - **本次交付分支：** `pi-0.1-jsonl-read-compat`
 - **最近功能实现提交：** `5f99161`（严格 JSON 解析 + 5 个 NaN/Infinity 回归测试）
-- **本单元最终 HEAD：** `b7ddcbe`（PROJECT_STATE SHA/范围修正 + test_python_read importlib 重构），已推送
+- **本单元最终 HEAD：** `c3f63b3`（importlib 重构 + pr4_body.md 清理），已推送
 - **PR #4：** [Draft PR #4](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/4)
 
 ## 当前工作单元目标
@@ -92,7 +92,7 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
 
 - PI-0.GOV：文档和治理基线工作，不涉及运行时代码测试。
 - PI-0.1：
-  - **跨语言数据驱动测试**：38/38 测试通过（Node.js `node test_nodejs_read.mjs`，Python `& 'C:\Users\Alaxee\AppData\Local\Programs\Python\Python314\python.exe' -m unittest -v test_python_read`），覆盖单对象、JSON 数组、标准 JSONL、空文件、空行、prettified JSON、Unicode、转义字符、嵌套对象、混合类型数组、顶层标量（数字/字符串/布尔/null）、损坏外层对象、非 JSON 文本、顶层 NaN/Infinity/-Infinity、对象内 NaN/Infinity 值等。
+  - **跨语言数据驱动测试**：38/38 测试通过（Node.js `node test_nodejs_read.mjs`，Python `& 'C:\Users\Alaxee\AppData\Local\Programs\Python\Python314\python.exe' -m unittest -v test_python_read`），覆盖单对象、JSON 数组、标准 JSONL、空文件、空行、prettified JSON、Unicode、转义字符、嵌套对象、混合类型数组、顶层标量（数字/字符串/布尔/null）、损坏外层对象、非 JSON 文本、顶层 NaN/Infinity/-Infinity、对象内 NaN/Infinity 值等。**注意：本机测试结果不代表 CI 通过；本分支未配置 GitHub Actions 工作流，无 CI 运行记录。**
   - **Python `unittest` 框架**：1 个 `unittest.TestCase` 测试方法，内部使用 `subTest` 执行 38 个共享数据子测试，使用 `self.assertEqual` 逐项断言。测试失败使 unittest 返回非零状态。
   - **共享数据源**：`test_data.jsonl` 包含 38 个测试用例，Node.js 和 Python 读取同一份数据、逐项比较相同输入与预期。
   - **严格 JSON 解析**：Python `_read_jsonl` 已修正为拒绝 NaN、Infinity、-Infinity，与 Node.js `JSON.parse` 行为一致。
