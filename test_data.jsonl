@@ -17,7 +17,7 @@
 {"name": "array_single_element", "content": "[{\"only\":1}]", "expected": [{"only": 1}]}
 {"name": "object_with_array_val", "content": "{\"items\":[1,2,3],\"name\":\"list\"}", "expected": [{"items": [1, 2, 3], "name": "list"}]}
 {"name": "facts_style", "content": "{\"fact_id\":\"f1\",\"value\":\"test\",\"timestamp\":\"2024-01-01T00:00:00Z\"}", "expected": [{"fact_id": "f1", "value": "test", "timestamp": "2024-01-01T00:00:00Z"}]}
-{"name": "append_mode", "content": "{\"first\":1}\n{\"second\":2}", "expected": [{"first": 1}, {"second": 2}]}
+{"name": "jsonl_standard_two_lines", "content": "{\"first\":1}\n{\"second\":2}", "expected": [{"first": 1}, {"second": 2}]}
 {"name": "top_level_scalar_number", "content": "42", "expected": [42]}
 {"name": "top_level_scalar_string", "content": "\"greeting\"", "expected": ["greeting"]}
 {"name": "top_level_scalar_boolean", "content": "true", "expected": [true]}
@@ -31,3 +31,8 @@
 {"name": "object_trailing_non_json", "content": "{\"key\":\"value\"} garbage after", "expected": [{"key": "value"}]}
 {"name": "empty_object_trailing", "content": "{} more stuff", "expected": [{}]}
 {"name": "malformed_object_valid_jsonl", "content": "{ \"incomplete\": true\n{\"a\":1}\n{\"b\":2}", "expected": []}
+{"name": "top_level_nan", "content": "NaN", "expected": []}
+{"name": "top_level_infinity", "content": "Infinity", "expected": []}
+{"name": "top_level_negative_infinity", "content": "-Infinity", "expected": []}
+{"name": "object_with_nan_value", "content": "{\"nan\": NaN}", "expected": []}
+{"name": "object_with_infinity_value", "content": "{\"inf\": Infinity}", "expected": []}

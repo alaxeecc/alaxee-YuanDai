@@ -7,8 +7,22 @@ Alaxee Personal Intelligence — 本地 MCP 服务
 """
 import json
 import os
+from json import JSONDecodeError
 from pathlib import Path
 from typing import Any
+
+
+# 严格 JSON 解析器：拒绝 NaN、Infinity、-Infinity 等非标准 JSON 常量
+# 与 Node.js JSON.parse 行为一致
+def _strict_decode(s: str) -> Any:
+    """使用严格模式解析 JSON，非标准常量抛出 JSONDecodeError。"""
+    decoder = json.JSONDecoder(parse_constant=lambda c: (_raise_nonstandard(c), None)[1])  # type: ignore[arg-type]
+    return decoder.decode(s)
+
+
+def _raise_nonstandard(c: str) -> None:
+    """遇到 NaN、Infinity、-Infinity 时抛出异常。"""
+    raise JSONDecodeError(f"Non-standard JSON constant {c!r}", "", 0)
 
 # 个人知识库路径
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -17,7 +31,7 @@ MODELS_DIR = DATA_DIR / "models"
 MACHINE_DIR = DATA_DIR / "machine"
 
 
-def _read_jsonl(path: Path) -> list[dict]:
+def _read_jsonl(path: Path) -> list[Any]:
     """读取 JSONL/JSON 文件，支持多种格式：
 
     1. 单个 prettified JSON 对象
@@ -33,26 +47,26 @@ def _read_jsonl(path: Path) -> list[dict]:
     if not content:
         return []
 
-    # 策略 1: 整体 JSON 解析（对象、数组或标量）
-    # 与 Node.js JSON.parse 行为一致：标量值被包装为单元素数组返回
+    # 策略 1: 整体严格 JSON 解析（对象、数组或标量）
+    # 使用 _strict_decode 拒绝 NaN、Infinity、-Infinity 等非标准常量
     try:
-        parsed = json.loads(content)
+        parsed = _strict_decode(content)
         if isinstance(parsed, list):
             return parsed
         # 顶层对象或标量（数字、字符串、布尔、null）均包装为单元素列表
         return [parsed]
-    except json.JSONDecodeError:
+    except JSONDecodeError:
         pass
 
-    # 策略 2: 逐行 JSONL 解析
+    # 策略 2: 逐行严格 JSONL 解析
     try:
         result = []
         for line in content.split("\n"):
             line = line.strip()
             if line:
-                result.append(json.loads(line))
+                result.append(_strict_decode(line))
         return result
-    except json.JSONDecodeError:
+    except JSONDecodeError:
         pass
 
     # 策略 3: 多行 prettified JSON 对象扫描
@@ -83,10 +97,10 @@ def _read_jsonl(path: Path) -> list[dict]:
             depth -= 1
             if depth == 0 and start >= 0:
                 try:
-                    obj = json.loads(content[start:i + 1])
+                    obj = _strict_decode(content[start:i + 1])
                     if isinstance(obj, dict):
                         records.append(obj)
-                except json.JSONDecodeError:
+                except JSONDecodeError:
                     pass
                 start = -1
 

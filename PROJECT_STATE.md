@@ -1,6 +1,6 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> 最后更新：2026-11-15 14:00 UTC+8
+> 最后更新：2026-11-15 23:30 UTC+8
 > 本文件记录重要检查点，不记录逐条操作日志。状态以 GitHub 当前提交和 PR 为准。
 
 ## 当前项目状态
@@ -8,9 +8,9 @@
 - **全局阶段：** PI-0 — 现有基础稳定化与项目治理
 - **已完成工作单元：** PI-0.GOV — 建立全局 Master Plan、Agent 执行规则和项目状态基线（由 PR #3 交付）
 - **当前工作单元：** PI-0.1 — JSONL 读取兼容性与 Node.js/Python 行为统一（由 PR #4 交付）
-- **状态：** PI-0.1 已完成交付（33 测试双语言通过 + 文档修正），等待复审
+- **状态：** PI-0.1 已提交修正（38 测试双语言通过 + NaN/Infinity 严格解析 + 文档修正），等待复审
 - **本次交付分支：** `pi-0.1-jsonl-read-compat`
-- **最新提交：**（待推送后更新）
+- **最新提交：** 待推送后更新 SHA
 - **PR #4：** [Draft PR #4](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/4)
 
 ## 当前工作单元目标
@@ -21,7 +21,10 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
 - 修复顶层 JSON 标量处理不一致（Python 返回 `[]` vs Node.js 返回 `[parsed]`）；
 - 修复策略 3（多行对象扫描）遇到非 JSON 尾部时 Python 提前终止的问题；
 - 建立共享 `test_data.jsonl` 数据驱动测试框架，两种语言读取同一份数据、逐项比较相同输入与预期；
-- 覆盖 33 个测试场景：单对象、JSON 数组、标准 JSONL、空文件、空行、prettified JSON、Unicode、转义字符、嵌套对象、混合类型数组、顶层标量、损坏对象、非 JSON 文本、追加模式等；
+- 覆盖 38 个测试场景（含 5 个 NaN/Infinity 严格 JSON 回归测试）；
+- 修正 Python `_read_jsonl` 类型标注为 `list[Any]`；
+- 使 Python 拒绝 NaN、Infinity、-Infinity 等非标准 JSON 常量，与 Node.js `JSON.parse` 行为一致；
+- 修正 Node.js 测试的异常捕获保护；
 - 不得修改 Node.js 既有实现来掩盖差异；不得扩展到 PI-0.2 的写入、去重或并发处理。
 
 ### 本单元包含
@@ -32,12 +35,14 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
 - 将 README 与 CLAUDE.md 接入统一规则和全局蓝图；
 - 将 Engineering Intelligence 路线图标识为子模块，并与 PI 全局阶段编号区分；
 - 建立 `test_data.jsonl` 作为跨语言数据驱动测试共享数据源；
-- 建立 `test_python_read.py`（unittest）和 `test_nodejs_read.mjs`（node:assert）作为测试执行框架。
+- 建立 `test_python_read.py`（unittest）和 `test_nodejs_read.mjs`（node:assert）作为测试执行框架；
+- 修正 `mcp/server.py` 中 `_read_jsonl` 的严格 JSON 解析（拒绝 NaN/Infinity）和类型标注。
 
 ### 本单元不包含
 
 - 不创建 Supabase 项目、数据库、Schema、Auth、RLS 或收费资源；
 - 不进行数据迁移、自动采集、Cline 适配器或检索功能开发；
+- 不修改 `data/` 目录下的真实记忆数据文件；
 - 不合并现有 PR，不推送 main，不部署。
 
 ## 已确认的仓库基线
@@ -46,7 +51,7 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
 - Draft PR #1：`chore/harden-local-data-ignores`，独立于当前工作。
 - PR #2：`docs/engineering-intelligence-roadmap`，已合并。
 - PR #3：`docs/initial-project-governance`，已合并。
-- PR #4：`feat/pi-0.1-jsonl-read-compat`，open draft，当前工作单元。
+- PR #4：`pi-0.1-jsonl-read-compat`，open draft，当前工作单元。
 - PR #1：`chore/harden-local-data-ignores`，仍为独立的 open Draft PR，本工作不更改它。
 - 当前可见代码基线中尚未确认存在云端长期记忆服务；Supabase 仅作为目标架构方向，须待 PI-1 设计和用户批准。
 
@@ -90,10 +95,13 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
 
 - PI-0.GOV：文档和治理基线工作，不涉及运行时代码测试。
 - PI-0.1：
-  - **跨语言数据驱动测试**：33/33 测试通过（Node.js `node test_nodejs_read.mjs`，Python `` C:\Users\Alaxee\AppData\Local\Programs\Python\Python314\python.exe -m unittest -v test_python_read ``），覆盖单对象、JSON 数组、标准 JSONL、空文件、空行、prettified JSON、Unicode、转义字符、嵌套对象、混合类型数组、顶层标量（数字/字符串/布尔/null）、损坏外层对象、非 JSON 文本、追加模式等。
-  - **Python `unittest` 框架**：使用 `subTest` + `self.assertEqual` 逐项断言，测试失败使 unittest 返回非零状态。
-  - **共享数据源**：`test_data.jsonl` 包含 33 个测试用例，Node.js 和 Python 读取同一份数据、逐项比较相同输入与预期。
-  - **Python 策略 3 已对齐 Node.js**：使用字符级 `{`/`}` 深度追踪，未闭合 `{` 吞没后续内容。
+  - **跨语言数据驱动测试**：38/38 测试通过（Node.js `node test_nodejs_read.mjs`，Python `& 'C:\Users\Alaxee\AppData\Local\Programs\Python\Python314\python.exe' -m unittest -v test_python_read`），覆盖单对象、JSON 数组、标准 JSONL、空文件、空行、prettified JSON、Unicode、转义字符、嵌套对象、混合类型数组、顶层标量（数字/字符串/布尔/null）、损坏外层对象、非 JSON 文本、顶层 NaN/Infinity/-Infinity、对象内 NaN/Infinity 值等。
+  - **Python `unittest` 框架**：1 个 `unittest.TestCase` 测试方法，内部使用 `subTest` 执行 38 个共享数据子测试，使用 `self.assertEqual` 逐项断言。测试失败使 unittest 返回非零状态。
+  - **共享数据源**：`test_data.jsonl` 包含 38 个测试用例，Node.js 和 Python 读取同一份数据、逐项比较相同输入与预期。
+  - **严格 JSON 解析**：Python `_read_jsonl` 已修正为拒绝 NaN、Infinity、-Infinity，与 Node.js `JSON.parse` 行为一致。
+  - **类型标注修正**：`_read_jsonl` 返回类型从 `list[dict]` 修正为 `list[Any]`。
+  - **Node.js 异常保护**：测试中的 `readJsonl` 调用已放入 try/catch，异常时输出错误信息并继续执行。
+  - **GitHub Actions**：本分支未配置 GitHub Actions 工作流，无 CI 运行记录。
 - PR #2 已合并；PR #3 已合并；PR #4 为 open draft。
 
 ## 下一步

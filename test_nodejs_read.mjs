@@ -36,19 +36,24 @@ const cases = lines.map(l => JSON.parse(l));
 
 console.log(`Loaded ${cases.length} test cases from test_data.jsonl`);
 
-let passed = 0, failed = 0;
+let passed = 0, failed = 0, hadException = false;
 for (const tc of cases) {
   const p = makePath(tc.name);
-  writeFileSync(p, tc.content, 'utf-8');
-  const result = readJsonl(p);
   try {
+    writeFileSync(p, tc.content, 'utf-8');
+    const result = readJsonl(p);
     assert.deepStrictEqual(result, tc.expected);
     console.log(`  PASS: ${tc.name}`);
     passed++;
   } catch (e) {
     console.error(`  FAIL: ${tc.name}`);
     console.error(`    Expected: ${JSON.stringify(tc.expected)}`);
-    console.error(`    Got:      ${JSON.stringify(result)}`);
+    if (e instanceof assert.AssertionError) {
+      console.error(`    Got:      ${JSON.stringify(e.actual)}`);
+    } else {
+      console.error(`    Exception: ${e.message}`);
+      hadException = true;
+    }
     failed++;
   } finally {
     try { unlinkSync(p); } catch {}
