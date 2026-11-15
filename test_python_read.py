@@ -1,4 +1,3 @@
-# PI-0.1 Regression Tests for Python _read_jsonl
 import unittest
 import json
 import tempfile
@@ -8,128 +7,265 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mcp.server import _read_jsonl
 
-
-def test(name, content, expect_len, expect_check=None):
-    with tempfile.NamedTemporaryFile(mode='w', suffix='.jsonl', delete=False, dir=tempfile.gettempdir(), encoding='utf-8') as f:
+def _make_jsonl(content: str) -> Path:
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".jsonl", delete=False, dir=tempfile.gettempdir(), encoding="utf-8") as f:
         f.write(content)
         f.flush()
-        tmp_path = Path(f.name)
-    try:
-        result = _read_jsonl(tmp_path)
-        len_ok = len(result) == expect_len
-        check_ok = not expect_check or expect_check(result)
-        if len_ok and check_ok:
-            print(f'OK {name}: got {len(result)} (expected {expect_len})')
-            return True
-        else:
-            print(f'FAIL {name}: got {len(result)} (expected {expect_len})')
-            if not len_ok:
-                print(f'  result={json.dumps(result[:3])}...')
-            if not check_ok:
-                print('  expect_check failed')
-            return False
-    finally:
-        tmp_path.unlink(missing_ok=True)
+        return Path(f.name)
 
+def _cleanup(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 class TestReadJsonl(unittest.TestCase):
-    def setUp(self):
-        self.passed = 0
-        self.failed = 0
+    def tearDown(self) -> None:
+        for p in getattr(self, "_temp_files", []):
+            _cleanup(p)
+        return super().tearDown()
+    def _track(self, path: Path) -> None:
+        if not hasattr(self, "_temp_files"):
+            self._temp_files = []
+        self._temp_files.append(path)
 
-    def run_test(self, name, content, expect_len, expect_check=None):
-        if test(name, content, expect_len, expect_check):
-            self.passed += 1
-        else:
-            self.failed += 1
+    def test_single_prettified_object(self) -> None:
+        path = _make_jsonl(json.dumps({"name": "test", "value": 42}, indent=2))
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertIsInstance(result[0], dict)
+        self.assertEqual(result[0]["name"], "test")
+        self.assertEqual(result[0]["value"], 42)
 
-    def test_single_prettified_object(self):
-        self.run_test('prettified single object', json.dumps({"name": "test", "value": 42}, indent=2), 1)
+    def test_json_array_of_two_objects(self) -> None:
+        path = _make_jsonl(json.dumps([{"a": 1}, {"b": 2}]))
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[0], {"a": 1})
+        self.assertEqual(result[1], {"b": 2})
 
-    def test_json_array(self):
-        self.run_test('JSON array of 2 objects', json.dumps([{"a": 1}, {"b": 2}]), 2)
+    def test_single_jsonl_line(self) -> None:
+        path = _make_jsonl(json.dumps({"x": 1}))
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0], {"x": 1})
 
-    def test_single_jsonl_line(self):
-        self.run_test('single JSONL line', json.dumps({"x": 1}), 1)
+    def test_jsonl_3_lines(self) -> None:
+        content = json.dumps({"a": 1}) + '\n' + json.dumps({"b": 2}) + '\n' + json.dumps({"c": 3})
+        path = _make_jsonl(content)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 3)
+        self.assertEqual(result[0], {"a": 1})
+        self.assertEqual(result[1], {"b": 2})
+        self.assertEqual(result[2], {"c": 3})
 
-    def test_jsonl_3_lines(self):
-        self.run_test('JSONL 3 lines', '{"a":1}\n{"b":2}\n{"c":3}', 3)
+    def test_jsonl_with_empty_lines(self) -> None:
+        content = json.dumps({"a": 1}) + '\n\n' + json.dumps({"b": 2}) + '\n\n'
+        path = _make_jsonl(content)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[0], {"a": 1})
+        self.assertEqual(result[1], {"b": 2})
 
-    def test_jsonl_empty_lines(self):
-        self.run_test('JSONL with empty lines', '{"a":1}\n\n{"b":2}\n\n', 2)
-
-    def test_two_prettified_objects(self):
+    def test_two_prettified_objects(self) -> None:
         obj1 = json.dumps({"id": 1}, indent=2)
         obj2 = json.dumps({"id": 2}, indent=2)
-        self.run_test('two prettified objects', obj1 + '\n' + obj2, 2)
+        path = _make_jsonl(obj1 + '\n' + obj2)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[0], {"id": 1})
+        self.assertEqual(result[1], {"id": 2})
 
-    def test_empty_file(self):
-        self.run_test('empty file', '', 0)
+    def test_empty_file(self) -> None:
+        path = _make_jsonl("")
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 0)
+        self.assertEqual(result, [])
 
-    def test_whitespace_only(self):
-        self.run_test('whitespace only', '   \n\n  ', 0)
+    def test_whitespace_only(self) -> None:
+        path = _make_jsonl('   \n\n   ')
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 0)
+        self.assertEqual(result, [])
 
-    def test_unicode(self):
-        self.run_test('unicode in JSONL', json.dumps({"text": "你好世界🌍", "emoji": "🎉"}, ensure_ascii=False), 1)
+    def test_unicode_in_jsonl(self) -> None:
+        content = json.dumps({"text": "你好世畆", "emoji": "🎉"}, ensure_ascii=False)
+        path = _make_jsonl(content)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["text"], "你好世畆")
+        self.assertEqual(result[0]["emoji"], "🎉")
 
-    def test_escape_chars(self):
-        self.run_test('escape chars', json.dumps({"msg": "line1\\nline2"}), 1)
+    def test_escape_chars(self) -> None:
+        content = json.dumps({"msg": "line1\\nline2", "path": "C:\\\\Users\\\\test"})
+        path = _make_jsonl(content)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertIn("line1", result[0]["msg"])
+        self.assertIn("Users", result[0]["path"])
 
-    def test_empty_object(self):
-        self.run_test('empty object', '{}', 1, lambda r: isinstance(r[0], dict) and len(r[0]) == 0)
+    def test_empty_object(self) -> None:
+        path = _make_jsonl(chr(123) + chr(125))
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertIsInstance(result[0], dict)
+        self.assertEqual(len(result[0]), 0)
 
-    def test_nested_object(self):
-        self.run_test('nested object', json.dumps({"level1": {"level2": "deep"}}, indent=2), 1)
+    def test_nested_object(self) -> None:
+        content = json.dumps({"level1": {"level2": "deep"}}, indent=2)
+        path = _make_jsonl(content)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["level1"]["level2"], "deep")
 
-    def test_top_level_scalar_number(self):
-        self.run_test('scalar number', '42', 1, lambda r: r[0] == 42)
+    def test_top_level_scalar_number(self) -> None:
+        path = _make_jsonl("42")
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0], 42)
 
-    def test_top_level_scalar_string(self):
-        self.run_test('scalar string', '"hello"', 1, lambda r: r[0] == "hello")
+    def test_top_level_scalar_string(self) -> None:
+        path = _make_jsonl(chr(34) + "hello" + chr(34))
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0], "hello")
 
-    def test_top_level_scalar_boolean(self):
-        self.run_test('scalar boolean', 'true', 1, lambda r: r[0] is True)
+    def test_top_level_scalar_boolean_true(self) -> None:
+        path = _make_jsonl("true")
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertIs(result[0], True)
 
-    def test_top_level_scalar_null(self):
-        self.run_test('scalar null', 'null', 1, lambda r: r[0] is None)
+    def test_top_level_scalar_boolean_false(self) -> None:
+        path = _make_jsonl("false")
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertIs(result[0], False)
 
-    def test_corrupted_outer_with_nested(self):
-        corrupted = '{"broken": value}'
-        content = corrupted + '\n' + json.dumps({"nested": {"deep": "value"}})
-        self.run_test('corrupted outer + nested object', content, 1, lambda r: r[0]["nested"]["deep"] == "value")
+    def test_top_level_scalar_null(self) -> None:
+        path = _make_jsonl("null")
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertIsNone(result[0])
 
-    def test_corrupted_outer_followed_by_valid(self):
-        corrupted = '{"broken": value}'
-        content = corrupted + '\n' + json.dumps({"valid": True})
-        self.run_test('corrupted outer + valid object', content, 1, lambda r: r[0]["valid"] is True)
+    def test_corrupted_outer_object(self) -> None:
+        corrupted = chr(123) + chr(34) + "broken" + chr(34) + ": value" + chr(125)
+        path = _make_jsonl(corrupted)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 0)
+        self.assertEqual(result, [])
 
-    def test_unclosed_outer_followed_by_valid(self):
-        malformed = '{ "incomplete": true\n{"a":1}\n{"b":2}'
-        self.run_test('malformed object + valid JSONL', malformed, 0)
+    def test_corrupted_outer_followed_by_valid_object(self) -> None:
+        corrupted = chr(123) + chr(34) + "broken" + chr(34) + ": value" + chr(125)
+        content = corrupted + chr(10) + json.dumps({"valid": True})
+        path = _make_jsonl(content)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertTrue(result[0]["valid"])
 
-    def test_non_json_between_objects(self):
+    def test_corrupted_outer_followed_by_nested_object(self) -> None:
+        corrupted = chr(123) + chr(34) + "broken" + chr(34) + ": value" + chr(125)
+        content = corrupted + " " + json.dumps({"nested": {"deep": "value"}})
+        path = _make_jsonl(content)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["nested"]["deep"], "value")
+
+    def test_unclosed_outer_object_swallows_subsequent(self) -> None:
+        inner_a = chr(123) + chr(34) + "a" + chr(34) + ":1" + chr(125)
+        inner_b = chr(123) + chr(34) + "b" + chr(34) + ":2" + chr(125)
+        malformed = chr(123) + chr(34) + "incomplete" + chr(34) + ": true" + chr(10) + inner_a + chr(10) + inner_b
+        path = _make_jsonl(malformed)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 0)
+        self.assertEqual(result, [])
+
+    def test_nested_object_in_text(self) -> None:
+        content = "prefix " + chr(123) + chr(34) + "id" + chr(34) + ": 1 " + chr(125) + " suffix"
+        path = _make_jsonl(content)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["id"], 1)
+
+    def test_multiple_nested_with_non_json_between(self) -> None:
         obj1 = json.dumps({"a": 1}, indent=2)
         obj2 = json.dumps({"b": 2}, indent=2)
-        content = obj1 + '\nRANDOM TEXT\n' + obj2
-        self.run_test('multiple nested with non-JSON between', content, 2)
+        content = obj1 + chr(10) + "RANDOM TEXT" + chr(10) + obj2
+        path = _make_jsonl(content)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[0]["a"], 1)
+        self.assertEqual(result[1]["b"], 2)
 
-    def test_only_non_json(self):
-        self.run_test('only non-JSON text', 'this is just plain text with no json', 0)
+    def test_only_non_json_text(self) -> None:
+        content = "this is just plain text with no json"
+        path = _make_jsonl(content)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 0)
+        self.assertEqual(result, [])
 
-    def test_object_with_trailing_non_json(self):
-        content = json.dumps({"key": "value"}) + ' garbage after'
-        self.run_test('object with trailing non-JSON', content, 1)
+    def test_object_with_trailing_non_json(self) -> None:
+        content = json.dumps({"key": "value"}) + " garbage after"
+        path = _make_jsonl(content)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["key"], "value")
 
-    def test_empty_braces_with_trailing(self):
-        content = '{}' + ' more stuff'
-        self.run_test('empty object with trailing', content, 1)
+    def test_empty_object_with_trailing(self) -> None:
+        content = chr(123) + chr(125) + " more stuff"
+        path = _make_jsonl(content)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertIsInstance(result[0], dict)
+        self.assertEqual(len(result[0]), 0)
 
-    def test_objects_with_empty_lines_scan(self):
+    def test_objects_with_empty_lines_scan(self) -> None:
         obj1 = json.dumps({"x": 1})
         obj2 = json.dumps({"y": 2})
-        content = obj1 + '\n\n' + obj2
-        self.run_test('objects with empty lines (scan)', content, 2)
+        content = obj1 + chr(10) + chr(10) + obj2
+        path = _make_jsonl(content)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[0]["x"], 1)
+        self.assertEqual(result[1]["y"], 2)
+
+    def test_unicode_in_corrupted_context(self) -> None:
+        corrupted = chr(123) + chr(34) + "broken" + chr(34) + ": " + chr(233) + chr(125)
+        content = corrupted + " " + json.dumps({"text": "你好"})
+        path = _make_jsonl(content)
+        self._track(path)
+        result = _read_jsonl(path)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["text"], "你好")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main(verbosity=2)
+
