@@ -86,7 +86,7 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
 
 - PI-0.GOV：文档和治理基线工作，不涉及运行时代码测试。
 - PI-0.1：
-  - **Node.js `readJsonl` 回归测试**：22/22 测试通过（`node test_nodejs_read.mjs`），覆盖单对象、JSON 数组、标准 JSONL、多行 prettified JSON、连续对象、空文件、Unicode、转义字符、嵌套对象、append 模式等。
+  - **Node.js `readJsonl` 回归测试**：36/36 测试通过（`node test_nodejs_read.mjs`），覆盖单对象、JSON 数组、标准 JSONL、多行 prettified JSON、连续对象、空文件、Unicode、转义字符、嵌套对象、append 模式、顶层标量、损坏外层对象、非 JSON 文本、多对象夹杂非 JSON 等边界兼容场景。
   - **真实数据文件验证**：`data/memory/facts.jsonl`（1 条记录）、`data/models/assets.jsonl`（1 条记录）均正确读取。
   - **Python `_read_jsonl`**：
     - 静态审查：已修复策略 1 对标量返回 `[parsed]`（与 Node.js 一致），策略 3 遇到非 JSON 尾部时跳过并继续扫描（与 Node.js 一致）。
