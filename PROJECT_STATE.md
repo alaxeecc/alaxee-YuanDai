@@ -1,6 +1,6 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> 最后更新：2026-11-15 12:00 UTC+8
+> 最后更新：2026-11-15 12:10 UTC+8
 > 本文件记录重要检查点，不记录逐条操作日志。状态以 GitHub 当前提交和 PR 为准。
 
 ## 当前项目状态
@@ -10,7 +10,7 @@
 - **当前工作单元：** PI-0.1 — JSONL 读取兼容性与 Node.js/Python 行为统一（由 PR #4 交付）
 - **状态：** PI-0.1 实现已提交并验证，等待复审
 - **本次交付分支：** `pi-0.1-jsonl-read-compat`
-- **最新提交：** `4c4ae3c` — docs: update PROJECT_STATE.md with PI-0.1 Python test results and environment update
+- **最新提交：** ``25f3a8d`` — docs: finalize PI-0.1 with correct escaping, AGENTS.md Python rule, and PROJECT_STATE.md sync
 - **PR #4：** [Draft PR #4](https://github.com/alaxee99/Alaxee-Personal-Intelligence/pull/4)，以 `main` 为 base
 
 ## 当前工作单元目标
@@ -90,7 +90,7 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
 - PI-0.1：
   - **Node.js `readJsonl` 回归测试**：36/36 测试通过（`node test_nodejs_read.mjs`），覆盖单对象、JSON 数组、标准 JSONL、多行 prettified JSON、连续对象、空文件、Unicode、转义字符、嵌套对象、append 模式、顶层标量、损坏外层对象、非 JSON 文本、多对象夹杂非 JSON 等边界兼容场景。
   - **真实数据文件验证**：`data/memory/facts.jsonl`（1 条记录）、`data/models/assets.jsonl`（1 条记录）均正确读取。
-  - **Python `_read_jsonl` 回归测试**：24/24 测试通过（`C:\Users\Alaxee\AppData\Local\Programs\Python\Python314\python.exe test_python_read.py`），覆盖标量、JSONL、prettified JSON、JSON 数组、嵌套对象、Unicode、转义字符、空文件、非 JSON 文本、损坏外层对象、未闭合 `{` 吞没后续内容等场景。
+  - **Python ``_read_jsonl`` 回归测试**：28/28 测试通过（``C:\Users\Alaxee\AppData\Local\Programs\Python\Python314\python.exe -m unittest -v test_python_read``），覆盖标量（数字、字符串、布尔、null）、JSONL、prettified JSON、JSON 数组、嵌套对象、空对象、Unicode、转义字符、空文件、非 JSON 文本、损坏外层对象、未闭合 ``{`` 吞没后续内容等场景。
   - Python 策略 3 已对齐 Node.js：使用字符级 `{`/`}` 深度追踪，未闭合 `{` 吞没后续内容。
 - PR #2 已合并；PR #3 已合并；PR #4 为 open draft。
 
