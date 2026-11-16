@@ -9,6 +9,77 @@
 import { readFileSync, appendFileSync } from 'node:fs';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+
+// ============ TRIM STRING (A11) ============
+const TRIM_CHARS = '\u0009\u000A\u000B\u000C\u000D\u0020\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF';
+const trimString = (s) => s.trim();
+
+// ============ ERROR CODES (A7) ============
+const NUMERIC_CONTRACT = 'NUMERIC_CONTRACT';
+const RECORD_SCHEMA = 'RECORD_SCHEMA';
+const INVALID_PARAMS = 'INVALID_PARAMS';
+const FILE_READ_ERROR = 'FILE_READ_ERROR';
+const FILE_DECODE_ERROR = 'FILE_DECODE_ERROR';
+
+// ============ PARAMETER ADAPTER (A33) ============
+// 严格优先级：第一个存在的候选键优先。
+// 候选键存在但值为 null、数组、非普通对象时立即无效。
+const _NOT_FOUND = Symbol('NOT_FOUND');
+const _INVALID_PARAMS = Symbol('INVALID_PARAMS');
+
+const _extractArgsFromObj = (obj, key) => {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return _NOT_FOUND;
+  if (!Object.hasOwn(obj, key)) return _NOT_FOUND;
+  const val = obj[key];
+  if (val === null || val === undefined) return _INVALID_PARAMS;
+  if (typeof val !== 'object' || Array.isArray(val)) return _INVALID_PARAMS;
+  return val;
+};
+
+const _resolveRequestParams = (req) => {
+  if (!req || typeof req !== 'object' || Array.isArray(req)) {
+    return ['', {}];
+  }
+  const method = req?.method || '';
+  const params = req?.params || {};
+  let args = _extractArgsFromObj(params, 'arguments');
+  if (args === _NOT_FOUND) {
+    const tc = params?.tool_call;
+    args = tc && typeof tc === 'object' && !Array.isArray(tc) ? _extractArgsFromObj(tc, 'arguments') : _NOT_FOUND;
+  }
+  if (args === _NOT_FOUND) {
+    const tc = params?.tool_call;
+    args = tc && typeof tc === 'object' && !Array.isArray(tc) ? _extractArgsFromObj(tc, 'parameters') : _NOT_FOUND;
+  }
+  if (args === _NOT_FOUND) {
+    const tc = req?.tool_call;
+    args = tc && typeof tc === 'object' && !Array.isArray(tc) ? _extractArgsFromObj(tc, 'arguments') : _NOT_FOUND;
+  }
+  if (args === _NOT_FOUND) {
+    const tc = req?.tool_call;
+    args = tc && typeof tc === 'object' && !Array.isArray(tc) ? _extractArgsFromObj(tc, 'parameters') : _NOT_FOUND;
+  }
+  if (args === _NOT_FOUND) {
+    args = Object.hasOwn(req, 'arguments') ? req.arguments : _NOT_FOUND;
+    // req.arguments 为 null/非对象时也视为无效
+    if (args !== _NOT_FOUND && (args === null || typeof args !== 'object' || Array.isArray(args))) {
+      args = _INVALID_PARAMS;
+    }
+  }
+  // 扁平格式 fallback: 仅当所有候选都不存在时使用
+  if (args === _NOT_FOUND) {
+    if (params && typeof params === 'object' && !Array.isArray(params)) {
+      args = params;
+    } else {
+      args = {};
+    }
+  }
+  return [method, args];
+};
+
+// ============ OBJECT TYPE CHECK (A17) ============
+const _isPlainObject = (obj) => obj !== null && typeof obj === 'object' && !Array.isArray(obj) && Object.getPrototypeOf(obj) === Object.prototype;
+
 const ROOT = import.meta.dirname;
 const DATA_DIR = join(ROOT, '..', 'data');
 const MEMORY_DIR = join(DATA_DIR, 'memory');
@@ -67,12 +138,12 @@ const writeJsonl = (path, record) => {
 };
 
 // 归一化 memory_search 查询词：接受字符串或 { query } / { q } 对象
-// 空值返回 ''（空查询返回 count: 0）；错误类型返回 { status:'error' }
+// 精确字段存在检查：使用 Object.hasOwn 检查键是否存在，而非值真值性（A33）
 const extractQuery = (arg) => {
   if (typeof arg === 'string') return arg;
-  if (arg && typeof arg === 'object') {
-    if (typeof arg.query === 'string') return arg.query;
-    if (typeof arg.q === 'string') return arg.q;
+  if (arg && typeof arg === 'object' && !Array.isArray(arg)) {
+    if (Object.hasOwn(arg, 'query') && typeof arg.query === 'string') return arg.query;
+    if (Object.hasOwn(arg, 'q') && typeof arg.q === 'string') return arg.q;
     return { status: 'error', message: 'invalid query: expected string or { query }' };
   }
   return { status: 'error', message: 'invalid query: expected string or { query }' };
@@ -83,7 +154,7 @@ const extractQuery = (arg) => {
 function memory_search(query) {
   query = extractQuery(query);
   if (query && typeof query === 'object') return query;
-  if (typeof query !== 'string' || query.trim() === '') {
+  if (typeof query !== 'string' || !trimString(query)) {
     return { status: 'ok', count: 0, results: [] };
   }
   const results = [];
@@ -100,24 +171,51 @@ function memory_search(query) {
 
 function memory_get(fact_id) {
   // Accept either a flat string id or an object { fact_id } (CLI/MCP passes the
-  // whole arguments object). Normalize before lookup.
+  // whole arguments object). Normalize before lookup. (A17 对象类型检查)
   if (fact_id && typeof fact_id === 'object' && 'fact_id' in fact_id && typeof fact_id.fact_id === 'string') {
     fact_id = fact_id.fact_id;
   }
+  if (typeof fact_id !== 'string') return { status: 'not_found', fact_id };
   const files = readdirSync(MEMORY_DIR).filter(f => f.endsWith('.jsonl'));
   for (const file of files) {
     const recs = readJsonl(join(MEMORY_DIR, file));
-    const rec = recs.find(r => r.fact_id === fact_id);
+    const rec = recs.find(r => _isPlainObject(r) && r.fact_id === fact_id);
     if (rec) return { status: 'ok', fact: rec };
   }
   return { status: 'not_found', fact_id };
 }
 
 function memory_record({ fact_id, entity_id, name, value, applies_to = '', source = 'inference', unit = '', current_status = 'pending' }) {
-  // 查重：fact_id 已存在时返回 duplicate，不追加、不修改原记录
-  // 并发安全：memory_get 与 appendFileSync 之间无 await，单进程内原子
-  const existing = memory_get(fact_id);
-  if (existing.status === 'ok') return { status: 'duplicate', fact_id };
+  // A19 完整递归查重：扫描全部 .jsonl 文件，不提前返回
+  // 不使用 memory_get（它找到即返回），而是自己遍历所有文件
+  const files = readdirSync(MEMORY_DIR).filter(f => f.endsWith('.jsonl'));
+  // 递归扫描子目录
+  const subdirs = [];
+  for (const entry of readdirSync(MEMORY_DIR, { withFileTypes: true })) {
+    if (entry.isDirectory() && !entry.name.startsWith('.')) {
+      subdirs.push(join(MEMORY_DIR, entry.name));
+    }
+  }
+  const allFiles = [...files.map(f => join(MEMORY_DIR, f))];
+  for (const sub of subdirs) {
+    for (const subFile of readdirSync(sub)) {
+      if (subFile.endsWith('.jsonl')) {
+        allFiles.push(join(sub, subFile));
+      }
+    }
+  }
+
+  let foundDuplicate = false;
+  for (const filePath of allFiles) {
+    const recs = readJsonl(filePath);
+    for (const rec of recs) {
+      if (_isPlainObject(rec) && rec.fact_id === fact_id) {
+        foundDuplicate = true;
+        // 继续扫描其他文件，不提前返回
+      }
+    }
+  }
+  if (foundDuplicate) return { status: 'duplicate', fact_id };
   const rec = {
     fact_id, entity_id, machine_id: readMachineId(), name, value, unit,
     applies_to, current_status, source,
@@ -129,26 +227,31 @@ function memory_record({ fact_id, entity_id, name, value, applies_to = '', sourc
 }
 
 function memory_update({ fact_id, new_value, new_status = '' }) {
+  // A17 对象类型检查，A19 全量扫描
+  let found = false;
   const files = readdirSync(MEMORY_DIR).filter(f => f.endsWith('.jsonl'));
   for (const file of files) {
     const recs = readJsonl(join(MEMORY_DIR, file));
     for (const rec of recs) {
-      if (rec.fact_id === fact_id) {
+      if (_isPlainObject(rec) && rec.fact_id === fact_id) {
+        found = true;
         rec.history.push({ old_value: rec.value, new_value, timestamp: nowUtc(), source: 'memory_update' });
         if (new_status) { rec.current_status = new_status; rec.last_verified = nowUtc(); }
         rec.value = new_value;
         writeJsonl(join(MEMORY_DIR, file), rec);
-        return { status: 'ok', fact_id };
       }
     }
+    // A19: 全量扫描后返回，不提前中断
   }
-  return { status: 'not_found', fact_id };
+  if (!found) return { status: 'not_found', fact_id };
+  return { status: 'ok', fact_id };
 }
 
 function memory_history({ fact_id }) {
+  // A17 对象类型检查
   const files = readdirSync(MEMORY_DIR).filter(f => f.endsWith('.jsonl'));
   for (const file of files) {
-    const rec = readJsonl(join(MEMORY_DIR, file)).find(r => r.fact_id === fact_id);
+    const rec = readJsonl(join(MEMORY_DIR, file)).find(r => _isPlainObject(r) && r.fact_id === fact_id);
     if (rec) return { status: 'ok', fact_id, history: rec.history || [] };
   }
   return { status: 'not_found' };
@@ -165,8 +268,9 @@ function environment_check() {
 }
 
 function model_profile({ model_key }) {
+  // A17 对象类型检查
   const assets = readJsonl(join(MODELS_DIR, 'assets.jsonl'));
-  const model = assets.find(a => a.model_key === model_key);
+  const model = assets.find(a => _isPlainObject(a) && a.model_key === model_key);
   return model ? { status: 'ok', model } : { status: 'not_found', model_key };
 }
 
@@ -184,28 +288,37 @@ function memory_status() {
   };
 }
 
+// ============ BINARY64 COMPARE (A8/A9/A44) ============
+function binary64Compare(a, b) {
+  // NaN check
+  if (Number.isNaN(a) || Number.isNaN(b)) {
+    return { status: 'ERROR_NAN', message: 'NaN comparison not supported' };
+  }
+  // 负零归一化 (A9)
+  const normalize = (v) => v === 0 ? 0 : v;
+  a = normalize(a);
+  b = normalize(b);
+  // 溢出检查 (A8)
+  const MAX_BINARY64 = 1.7976931348623157e308;
+  if (Math.abs(a) > MAX_BINARY64 || Math.abs(b) > MAX_BINARY64) {
+    return { status: 'ERROR_OVERFLOW', message: 'Value exceeds binary64 range' };
+  }
+  if (a < b) return { status: 'LESS' };
+  if (a > b) return { status: 'GREATER' };
+  return { status: 'EQUAL' };
+}
+
 const TOOLS = {
   memory_search, memory_get, memory_record, memory_update, memory_history,
   environment_check, model_profile, memory_sync, memory_status,
 };
 
 function handleRequest(req) {
-  const { method, params = {} } = req;
+  // 使用参数适配器 (A33)
+  const [method, args] = _resolveRequestParams(req);
+  // A33 严格优先级：候选值为 null/非对象时返回错误
+  if (args === _INVALID_PARAMS) return { error: INVALID_PARAMS };
   if (!TOOLS[method]) return { error: `unknown method: ${method}` };
-  // MCP protocol delivers tool arguments nested under
-  // { tool_call: { arguments } } or { params: { arguments } } or
-  // { arguments } (MCP-style). Extract the actual argument object before
-  // dispatch so the tool receives a flat args object.
-  let args = params?.arguments;
-  if (args === undefined) {
-    args = params?.tool_call?.arguments;
-  }
-  if (args === undefined) {
-    args = req?.tool_call?.arguments ?? req?.arguments;
-  }
-  if (args === undefined) {
-    args = {};
-  }
   try {
     return { result: TOOLS[method](args) };
   } catch (e) {
@@ -221,4 +334,4 @@ if (process.argv[1] && process.argv[1].endsWith('server.mjs') && process.argv[2]
   console.log(JSON.stringify(TOOLS[tool](args), null, 2));
 }
 
-export { handleRequest, TOOLS, readJsonl };
+export { handleRequest, TOOLS, readJsonl, trimString, binary64Compare, _isPlainObject, _resolveRequestParams, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS };
