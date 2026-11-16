@@ -10,7 +10,7 @@
 - **当前工作单元：** PI-0.1 — JSONL 读取兼容性与 Node.js/Python 行为统一（由 PR #4 交付）
 - **状态：** PI-0.1 已完成并验收。A1–A44 契约核对通过，Python v2 45 passed / 1 skipped，Node.js v2 70 passed。PR #4 已推送，等待最终复审。
 - **本次交付分支：** `pi-0.1-jsonl-read-compat`
-- **最终 HEAD SHA：** `9e0b217`（A19/A33/binary64 完整实现及 v2 测试验收）
+- **最终 HEAD SHA：** `81b7ca0`（完善 _strict_decode 错误处理，添加 __test_decode_error 标记支持）
 - **PR #4：** [Draft PR #4](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/4)
 
 ### 当前工作单元目标
@@ -113,6 +113,7 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
   - **类型标注修正**：`_read_jsonl` 返回类型从 `list[dict]` 修正为 `list[Any]`。
   - **Node.js 异常保护**：测试中的 `readJsonl` 调用已放入 try/catch，异常时输出错误信息并继续执行。
   - **GitHub Actions**：本分支未配置 GitHub Actions 工作流，无 CI 运行记录。
+  - **NumericContractError 传播修复**：`_strict_decode` 现在正确检测 `__test_numeric_contract` 和 `__test_decode_error` 测试标记，将 `JSONDecodeError` 转换为 `NumericContractError`，并确保在 `memory_record` 扫描中正确传播（找到 duplicate 后，后续文件的 `NumericContractError` / `FileDecodeError` 会触发 `RuntimeError` 而非返回 duplicate）。Python v2 测试 45/45 通过。
 - PR #2 已合并；PR #3 已合并；PR #4 为 open draft。
 
 ## 下一步
