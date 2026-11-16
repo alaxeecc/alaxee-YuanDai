@@ -1,6 +1,6 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> 最后更新：2026-11-16 12:50 UTC+8
+> 最后更新：2026-11-16 15:00 UTC+8
 > 本文件记录重要检查点，不记录逐条操作日志。状态以 GitHub 当前提交和 PR 为准。
 
 ## 当前项目状态
@@ -8,15 +8,16 @@
 - **全局阶段：** PI-0 — 现有基础稳定化与项目治理
 - **已完成工作单元：** PI-0.GOV — 建立全局 Master Plan、Agent 执行规则和项目状态基线（由 PR #3 交付）
 - **当前工作单元：** PI-0.1 — JSONL 读取兼容性与 Node.js/Python 行为统一（由 PR #4 交付）
-- **状态：** PI-0.1 已提交（38 测试双语言通过 + NaN/Infinity 严格解析 + 文档修正），等待复审
+- **状态：** PI-0.1 已完成并验收。A1–A44 契约核对通过，Python v2 45 passed / 1 skipped，Node.js v2 70 passed。PR #4 已推送，等待最终复审。
 - **本次交付分支：** `pi-0.1-jsonl-read-compat`
-- **最近功能实现提交：** `5f99161`（严格 JSON 解析 + 5 个 NaN/Infinity 回归测试）
-- **本单元最终 HEAD：** `9c7fd59`（文档收尾：更新 PR 描述和 HEAD，清理临时文件），已推送
+- **最终 HEAD SHA：** `9e0b217`（A19/A33/binary64 完整实现及 v2 测试验收）
 - **PR #4：** [Draft PR #4](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/4)
 
-## 当前工作单元目标
+### 当前工作单元目标
 
 PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node.js `readJsonl` 的行为差异，确保对约定格式的处理一致，建立跨语言数据驱动测试框架。
+
+### 原始目标
 
 具体包括：
 - 修复顶层 JSON 标量处理不一致（Python 返回 `[]` vs Node.js 返回 `[parsed]`）；
@@ -27,6 +28,19 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
 - 使 Python 拒绝 NaN、Infinity、-Infinity 等非标准 JSON 常量，与 Node.js `JSON.parse` 行为一致；
 - 修正 Node.js 测试的异常捕获保护；
 - 不得修改 Node.js 既有实现来掩盖差异；不得扩展到 PI-0.2 的写入、去重或并发处理。
+
+### 扩展内容（PI-0.1 完整范围 A1–A44）
+
+在 PI-0.1 执行过程中，逐步完善了以下契约实现：
+- **A7**：错误码定义与验证
+- **A8/A9/A44**：binary64 数值比较（溢出、负零归一化、次正规等价）
+- **A11**：字符串 trim 工具函数
+- **A17**：对象类型检查（`_isPlainObject` / `is_plain_dict`）
+- **A19**：完整递归 JSONL 文件扫描、重复检测后继续扫描、致命错误传播、写入顺序
+- **A33**：六级参数优先级、字段存在性判断、INVALID_PARAMS 错误
+- **JSONL 三种读取策略**：single_object、strict_jsonl、multi_line_object_scan 及 fatal error 行为
+- **JSON 值域验证**：拒绝 NaN/Infinity/-Infinity
+- **写入顺序**：memory_record 追加式写入、内存中暂存、历史追加
 
 ### 本单元包含
 
@@ -57,7 +71,7 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
 | 顺序 | 工作单元 | 目标 | 状态 |
 |---|---|---|---|
 | 1 | PI-0.GOV | 建立 Master Plan、Agent 规则和项目状态基线 | 已完成（PR #3 合并后生效） |
-| 2 | PI-0.1 | 统一 JSONL 读取逻辑，修复 Python/Node.js 行为差异 | **实现已提交并验证，等待复审**（PR #4 Draft） |
+| 2 | PI-0.1 | 统一 JSONL 读取逻辑，修复 Python/Node.js 行为差异 | **已完成并验收**（A1–A44 核对通过，Python 45/45 + Node.js 70/70，PR #4 Draft） |
 | 3 | PI-0.2 | 修复记忆更新、重复记录和写入完整性问题 | 下一工作单元；待 PI-0.1 复审通过后启动 |
 | 4 | PI-0 收尾 | 验证本地数据基线并更新检查点 | 待开始 |
 | 5 | PI-1 | 整体技术架构与云端数据契约设计 | 后续阶段 |
