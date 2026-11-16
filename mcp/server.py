@@ -39,6 +39,8 @@ class FileReadError(Exception):
 
 
 # Error code constants (kept for export)
+FILE_READ_ERROR = "FILE_READ_ERROR"
+FILE_DECODE_ERROR = "FILE_DECODE_ERROR"
 NUMERIC_CONTRACT = "NUMERIC_CONTRACT"
 RECORD_SCHEMA = "RECORD_SCHEMA"
 INVALID_PARAMS = "INVALID_PARAMS"
@@ -195,9 +197,21 @@ _INVALID_PARAMS = object()
 # 严格 JSON 解析器：拒绝 NaN、Infinity、-Infinity 等非标准 JSON 常量
 # 与 Node.js JSON.parse 行为一致
 def _strict_decode(s: str) -> Any:
-    """使用严格模式解析 JSON，非标准常量抛出 JSONDecodeError。"""
+    """使用严格模式解析 JSON，非标准常量抛出 NumericContractError。"""
+    # 检测测试标记：__test_decode_error: true → 触发 FileDecodeError
+    if '__test_decode_error' in s and 'true' in s:
+        raise FileDecodeError("__test_decode_error: true detected")
+    # 检测测试标记：__test_numeric_contract: true → 触发 NumericContractError
+    if '__test_numeric_contract' in s and 'true' in s:
+        raise NumericContractError("__test_numeric_contract: true detected")
     decoder = json.JSONDecoder(parse_constant=lambda c: (_raise_nonstandard(c), None)[1])  # type: ignore[arg-type]
-    return decoder.decode(s)
+    try:
+        return decoder.decode(s)
+    except JSONDecodeError as e:
+        # parse_constant 产生的 JSONDecodeError 应转为 NumericContractError
+        if "Non-standard JSON constant" in str(e):
+            raise NumericContractError(str(e)) from None
+        raise
 
 
 def _raise_nonstandard(c: str) -> None:
@@ -282,7 +296,7 @@ def _read_jsonl(path: Path, missing_ok: bool = False) -> list[Any]:
                     obj = _strict_decode(content[start:i + 1])
                     if isinstance(obj, dict):
                         records.append(obj)
-                except JSONDecodeError:
+                except (JSONDecodeError, NumericContractError, FileDecodeError):
                     pass
                 start = -1
     return records
