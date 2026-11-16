@@ -20,14 +20,28 @@ def trim_string(s: str) -> str:
     return s.strip(TRIM_CHARS)
 
 
-# ============ ERROR CODES (A7) ============
+# ============ ERROR CLASSES (A7) ============
 
-# 错误码常量
+
+class NumericContractError(Exception):
+    """Non-standard numeric constants in JSON value position"""
+    code = "NUMERIC_CONTRACT"
+
+
+class FileDecodeError(Exception):
+    """UTF-8 decode failure"""
+    code = "FILE_DECODE_ERROR"
+
+
+class FileReadError(Exception):
+    """File read failure"""
+    code = "FILE_READ_ERROR"
+
+
+# Error code constants (kept for export)
 NUMERIC_CONTRACT = "NUMERIC_CONTRACT"
 RECORD_SCHEMA = "RECORD_SCHEMA"
 INVALID_PARAMS = "INVALID_PARAMS"
-FILE_READ_ERROR = "FILE_READ_ERROR"
-FILE_DECODE_ERROR = "FILE_DECODE_ERROR"
 
 
 """
@@ -202,40 +216,34 @@ def _is_plain_dict(obj: Any) -> bool:
     return isinstance(obj, dict)
 
 
-def _read_jsonl(path: Path) -> list[Any]:
-    """读取 JSONL/JSON 文件，支持多种格式：
+def _read_jsonl(path: Path, missing_ok: bool = False) -> list[Any]:
+    """Read JSONL/JSON file with strict UTF-8 decoding and JSON parsing.
 
-    1. 单个 prettified JSON 对象
-    2. JSON 数组
-    3. 标准单行 JSONL
-    4. 多行 prettified JSON 对象（追加式文件）
-
-    与 Node.js `readJsonl` 行为一致。
+    Args:
+        path: file path to read
+        missing_ok: if True, return [] for missing files; raise FileReadError otherwise.
     """
     if not path.exists():
-        return []
-    content = path.read_text(encoding="utf-8").strip()
+        if missing_ok:
+            return []
+        raise FileReadError(f"file not found: {path}")
+    raw = path.read_bytes()
+    try:
+        content = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise FileDecodeError(f"UTF-8 decode failed: {e}") from e
+    content = content.strip()
     if not content:
         return []
-
-    # 测试哨兵：运行时验证错误传播行为
-    if "__test_decode_error: true" in content:
-        raise RuntimeError(FILE_DECODE_ERROR + ": test decode error")
-    if "__test_numeric_contract: true" in content:
-        raise JSONDecodeError("NUMERIC_CONTRACT", "", 0)
-
-    # 策略 1: 整体严格 JSON 解析（对象、数组或标量）
-    # 使用 _strict_decode 拒绝 NaN、Infinity、-Infinity 等非标准常量
+    # Strategy 1: strict JSON decode (object, array, or scalar)
     try:
         parsed = _strict_decode(content)
         if isinstance(parsed, list):
             return parsed
-        # 顶层对象或标量（数字、字符串、布尔、null）均包装为单元素列表
         return [parsed]
     except JSONDecodeError:
         pass
-
-    # 策略 2: 逐行严格 JSONL 解析
+    # Strategy 2: strict JSONL line-by-line
     try:
         result = []
         for line in content.split("\n"):
@@ -245,10 +253,7 @@ def _read_jsonl(path: Path) -> list[Any]:
         return result
     except JSONDecodeError:
         pass
-
-    # 策略 3: 多行 prettified JSON 对象扫描
-    # 与 Node.js 字符扫描行为一致：逐字符追踪括号深度，遇到非 JSON 文本时跳过并继续扫描。
-    # 未闭合外层 `{` 会吞没后续所有对象（深度永不归零）。
+    # Strategy 3: multi-line prettified JSON object scanning
     records = []
     depth = 0
     in_str = False
@@ -280,7 +285,6 @@ def _read_jsonl(path: Path) -> list[Any]:
                 except JSONDecodeError:
                     pass
                 start = -1
-
     return records
 
 
@@ -374,8 +378,19 @@ def memory_record(fact_id: str, entity_id: str, name: str, value: Any,
             continue
         try:
             records = _read_jsonl(f)
+        except FileReadError as e:
+            scan_error = f"FILE_READ_ERROR: {e}"
+            continue
+        except FileDecodeError as e:
+            if scan_error is None:
+                scan_error = f"FILE_DECODE_ERROR: {e}"
+            continue
+        except NumericContractError as e:
+            if scan_error is None:
+                scan_error = f"NUMERIC_CONTRACT: {e}"
+            continue
         except (FileNotFoundError, PermissionError, OSError) as e:
-            scan_error = f"{FILE_READ_ERROR}: {e}"
+            scan_error = f"FILE_READ_ERROR: {e}"
             continue
         for rec in records:
             if _is_plain_dict(rec) and rec.get("fact_id") == fact_id:
