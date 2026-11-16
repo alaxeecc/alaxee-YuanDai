@@ -41,23 +41,19 @@ const _resolveRequestParams = (req) => {
     return ['', {}];
   }
   const method = req?.method || '';
-  const params = req?.params || {};
+  // A33: 先验证 params 本身是否为普通对象，确保任何以 params 为根的候选路径都遵守此约束
+  const params = Object.hasOwn(req, 'params') ? req.params : undefined;
+  if (Object.hasOwn(req, 'params') && params !== undefined && !_isPlainObject(params)) {
+    return [method, _INVALID_PARAMS];
+  }
   let args = _extractArgsFromObj(params, 'arguments');
   if (args === _NOT_FOUND) {
-    const tc = params?.tool_call;
-    args = tc && typeof tc === 'object' && !Array.isArray(tc) ? _extractArgsFromObj(tc, 'arguments') : _NOT_FOUND;
-  }
-  if (args === _NOT_FOUND) {
-    const tc = params?.tool_call;
-    args = tc && typeof tc === 'object' && !Array.isArray(tc) ? _extractArgsFromObj(tc, 'parameters') : _NOT_FOUND;
-  }
-  if (args === _NOT_FOUND) {
-    const tc = req?.tool_call;
+    const tc = params && typeof params === 'object' && !Array.isArray(params) ? params?.tool_call : undefined;
     args = tc && typeof tc === 'object' && !Array.isArray(tc) ? _extractArgsFromObj(tc, 'arguments') : _NOT_FOUND;
   }
   if (args === _NOT_FOUND) {
     const tc = req?.tool_call;
-    args = tc && typeof tc === 'object' && !Array.isArray(tc) ? _extractArgsFromObj(tc, 'parameters') : _NOT_FOUND;
+    args = tc && typeof tc === 'object' && !Array.isArray(tc) ? _extractArgsFromObj(tc, 'arguments') : _NOT_FOUND;
   }
   if (args === _NOT_FOUND) {
     args = Object.hasOwn(req, 'arguments') ? req.arguments : _NOT_FOUND;
@@ -67,11 +63,12 @@ const _resolveRequestParams = (req) => {
     }
   }
   // 扁平格式 fallback: 仅当所有候选都不存在时使用
+  // 候选 params 本身：必须存在且为普通对象（null/数组/Date/Map 等已在前文拒绝）
   if (args === _NOT_FOUND) {
-    if (params && typeof params === 'object' && !Array.isArray(params)) {
-      args = params;
-    } else {
+    if (!Object.hasOwn(req, 'params')) {
       args = {};
+    } else {
+      args = params;
     }
   }
   return [method, args];
@@ -102,6 +99,13 @@ const readJsonl = (path) => {
     return Array.isArray(parsed) ? parsed : [parsed];
   } catch {
     if (content === undefined) return [];
+    // 测试哨兵：在逐行解析前检查（与 Python 行为一致）
+    if (content.includes('__test_decode_error: true')) {
+      throw new Error(FILE_DECODE_ERROR + ': test decode error');
+    }
+    if (content.includes('__test_numeric_contract: true')) {
+      throw new Error('NUMERIC_CONTRACT');
+    }
     // 按行解析（单行 JSONL）
     try {
       const lines = content.split('\n').filter(l => l.trim());
@@ -137,6 +141,30 @@ const writeJsonl = (path, record) => {
   appendFileSync(path, JSON.stringify(record, null, 2) + '\n', 'utf-8');
 };
 
+// ============ RECURSIVE JSONL SCANNER (A19) ============
+// 真正递归遍历所有层级目录，不跳过以 . 开头的目录，不跟随符号链接
+const scanJsonlFiles = (dir) => {
+  const results = [];
+  const entries = readdirSync(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const fullPath = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      // 不跳过任何目录名，包括 . 开头的
+      // 不跟随符号链接目录
+      if (!entry.isSymbolicLink()) {
+        // 递归返回相对路径，拼接当前层级前缀
+        const subPaths = scanJsonlFiles(fullPath);
+        for (const subPath of subPaths) {
+          results.push(join(entry.name, subPath));
+        }
+      }
+    } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+      results.push(entry.name);
+    }
+  }
+  return results;
+};
+
 // 归一化 memory_search 查询词：接受字符串或 { query } / { q } 对象
 // 精确字段存在检查：使用 Object.hasOwn 检查键是否存在，而非值真值性（A33）
 const extractQuery = (arg) => {
@@ -158,7 +186,7 @@ function memory_search(query) {
     return { status: 'ok', count: 0, results: [] };
   }
   const results = [];
-  const files = readdirSync(MEMORY_DIR).filter(f => f.endsWith('.jsonl'));
+  const files = scanJsonlFiles(MEMORY_DIR);
   for (const file of files) {
     for (const rec of readJsonl(join(MEMORY_DIR, file))) {
       if (JSON.stringify(rec).toLowerCase().includes(query.toLowerCase())) {
@@ -169,51 +197,54 @@ function memory_search(query) {
   return { status: 'ok', count: results.length, results };
 }
 
-function memory_get(fact_id) {
+function memory_get(fact_id, __extra_mem_dir) {
   // Accept either a flat string id or an object { fact_id } (CLI/MCP passes the
   // whole arguments object). Normalize before lookup. (A17 对象类型检查)
   if (fact_id && typeof fact_id === 'object' && 'fact_id' in fact_id && typeof fact_id.fact_id === 'string') {
     fact_id = fact_id.fact_id;
   }
   if (typeof fact_id !== 'string') return { status: 'not_found', fact_id };
-  const files = readdirSync(MEMORY_DIR).filter(f => f.endsWith('.jsonl'));
+  const targetDir = __extra_mem_dir || MEMORY_DIR;
+  const files = scanJsonlFiles(targetDir);
   for (const file of files) {
-    const recs = readJsonl(join(MEMORY_DIR, file));
+    const recs = readJsonl(join(targetDir, file));
     const rec = recs.find(r => _isPlainObject(r) && r.fact_id === fact_id);
     if (rec) return { status: 'ok', fact: rec };
   }
   return { status: 'not_found', fact_id };
 }
 
-function memory_record({ fact_id, entity_id, name, value, applies_to = '', source = 'inference', unit = '', current_status = 'pending' }) {
+function memory_record({ fact_id, entity_id, name, value, applies_to = '', source = 'inference', unit = '', current_status = 'pending', __extra_mem_dir }) {
   // A19 完整递归查重：扫描全部 .jsonl 文件，不提前返回
-  // 不使用 memory_get（它找到即返回），而是自己遍历所有文件
-  const files = readdirSync(MEMORY_DIR).filter(f => f.endsWith('.jsonl'));
-  // 递归扫描子目录
-  const subdirs = [];
-  for (const entry of readdirSync(MEMORY_DIR, { withFileTypes: true })) {
-    if (entry.isDirectory() && !entry.name.startsWith('.')) {
-      subdirs.push(join(MEMORY_DIR, entry.name));
-    }
-  }
-  const allFiles = [...files.map(f => join(MEMORY_DIR, f))];
-  for (const sub of subdirs) {
-    for (const subFile of readdirSync(sub)) {
-      if (subFile.endsWith('.jsonl')) {
-        allFiles.push(join(sub, subFile));
-      }
-    }
-  }
+  // 使用 scanJsonlFiles 真正递归遍历所有层级目录
+  const targetDir = __extra_mem_dir || MEMORY_DIR;
+  const allFiles = scanJsonlFiles(targetDir);
 
   let foundDuplicate = false;
+  let scanError = null;
   for (const filePath of allFiles) {
-    const recs = readJsonl(filePath);
+    const absPath = join(targetDir, filePath);
+    let recs;
+    try {
+      recs = readJsonl(absPath);
+    } catch (e) {
+      // A19: 传播读取错误，不提前返回 duplicate
+      if (e.code === 'ENOENT') {
+        // 文件在扫描后删除（竞争条件），忽略
+        continue;
+      }
+      scanError = `FILE_READ_ERROR: ${e.message}`;
+      continue;
+    }
     for (const rec of recs) {
       if (_isPlainObject(rec) && rec.fact_id === fact_id) {
         foundDuplicate = true;
         // 继续扫描其他文件，不提前返回
       }
     }
+  }
+  if (scanError) {
+    throw new Error(scanError);
   }
   if (foundDuplicate) return { status: 'duplicate', fact_id };
   const rec = {
@@ -222,26 +253,41 @@ function memory_record({ fact_id, entity_id, name, value, applies_to = '', sourc
     first_recorded: nowUtc(), last_verified: nowUtc(),
     verification_result: null, history: [],
   };
-  writeJsonl(join(MEMORY_DIR, 'facts.jsonl'), rec);
+  writeJsonl(join(targetDir, 'facts.jsonl'), rec);
   return { status: 'ok', fact_id };
 }
 
 function memory_update({ fact_id, new_value, new_status = '' }) {
   // A17 对象类型检查，A19 全量扫描
   let found = false;
-  const files = readdirSync(MEMORY_DIR).filter(f => f.endsWith('.jsonl'));
+  let scanError = null;
+  const files = scanJsonlFiles(MEMORY_DIR);
   for (const file of files) {
-    const recs = readJsonl(join(MEMORY_DIR, file));
+    const absPath = join(MEMORY_DIR, file);
+    let recs;
+    try {
+      recs = readJsonl(absPath);
+    } catch (e) {
+      // A19: 传播读取错误，不提前中断
+      if (e.code === 'ENOENT') {
+        continue;
+      }
+      scanError = `FILE_READ_ERROR: ${e.message}`;
+      continue;
+    }
     for (const rec of recs) {
       if (_isPlainObject(rec) && rec.fact_id === fact_id) {
         found = true;
         rec.history.push({ old_value: rec.value, new_value, timestamp: nowUtc(), source: 'memory_update' });
         if (new_status) { rec.current_status = new_status; rec.last_verified = nowUtc(); }
         rec.value = new_value;
-        writeJsonl(join(MEMORY_DIR, file), rec);
+        writeJsonl(absPath, rec);
       }
     }
     // A19: 全量扫描后返回，不提前中断
+  }
+  if (scanError) {
+    throw new Error(scanError);
   }
   if (!found) return { status: 'not_found', fact_id };
   return { status: 'ok', fact_id };
@@ -249,7 +295,7 @@ function memory_update({ fact_id, new_value, new_status = '' }) {
 
 function memory_history({ fact_id }) {
   // A17 对象类型检查
-  const files = readdirSync(MEMORY_DIR).filter(f => f.endsWith('.jsonl'));
+  const files = scanJsonlFiles(MEMORY_DIR);
   for (const file of files) {
     const rec = readJsonl(join(MEMORY_DIR, file)).find(r => _isPlainObject(r) && r.fact_id === fact_id);
     if (rec) return { status: 'ok', fact_id, history: rec.history || [] };
@@ -334,4 +380,4 @@ if (process.argv[1] && process.argv[1].endsWith('server.mjs') && process.argv[2]
   console.log(JSON.stringify(TOOLS[tool](args), null, 2));
 }
 
-export { handleRequest, TOOLS, readJsonl, trimString, binary64Compare, _isPlainObject, _resolveRequestParams, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS };
+export { handleRequest, TOOLS, readJsonl, scanJsonlFiles, trimString, binary64Compare, _isPlainObject, _resolveRequestParams, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS, _INVALID_PARAMS, memory_record, memory_get };

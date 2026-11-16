@@ -8,7 +8,12 @@
  * - A33: _resolveRequestParams
  * - A17: _isPlainObject
  */
-import { trimString, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS, binary64Compare, _resolveRequestParams, _isPlainObject } from './mcp/server.mjs';
+import { trimString, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS, binary64Compare, _resolveRequestParams, _isPlainObject, handleRequest, TOOLS, memory_record, memory_get } from './mcp/server.mjs';
+import * as serverModule from './mcp/server.mjs';
+import { readFileSync, writeFileSync, appendFileSync, unlinkSync, existsSync, mkdirSync, lstatSync, symlinkSync, readdirSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 
 let passed = 0;
 let failed = 0;
@@ -58,9 +63,10 @@ assertEqual(args, {query: 'test'}, 'flat args');
 assertEqual(method, 'memory_get', 'nested method');
 assertEqual(args, {fact_id: 'test123'}, 'nested args');
 
-[method, args] = _resolveRequestParams({method: 'model_profile', params: {tool_call: {parameters: {model_key: 'llama-3'}}}});
-assertEqual(method, 'model_profile', 'parameters method');
-assertEqual(args, {model_key: 'llama-3'}, 'parameters args');
+// A33: parameters 不再是候选键，只测试 arguments 候选
+[method, args] = _resolveRequestParams({method: 'memory_search', params: {tool_call: {arguments: {fact_id: 'test'}}}});
+assertEqual(method, 'memory_search', 'tool_call.arguments method');
+assertEqual(args, {fact_id: 'test'}, 'tool_call.arguments args');
 
 [method, args] = _resolveRequestParams({method: 'memory_search'});
 assertEqual(method, 'memory_search', 'missing args method');
@@ -79,9 +85,7 @@ assertTrue(_isPlainObject({}), 'empty object true');
 
 // ====== A19: Full recursive duplicate scan ======
 console.log('\nTest A19: Full recursive duplicate scan');
-import { handleRequest, TOOLS } from './mcp/server.mjs';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+// handleRequest and TOOLS already imported at top
 const serverPath = fileURLToPath(new URL('./mcp/server.mjs', import.meta.url));
 const serverSrc = readFileSync(serverPath, 'utf8');
 // 提取 memory_record 函数体
@@ -105,8 +109,7 @@ assertEqual(hrResult.error, 'INVALID_PARAMS', 'params.tool_call.arguments = null
 hrResult = handleRequest({method: 'memory_get', params: {tool_call: {arguments: []}}});
 assertEqual(hrResult.error, 'INVALID_PARAMS', 'params.tool_call.arguments = array');
 
-hrResult = handleRequest({method: 'memory_get', params: {tool_call: {parameters: null}}});
-assertEqual(hrResult.error, 'INVALID_PARAMS', 'params.tool_call.parameters = null');
+// A33: params.tool_call.parameters 不再是候选键，不应被使用
 
 hrResult = handleRequest({method: 'memory_search', params: {query: 'test'}});
 assertTrue(hrResult.result !== undefined, 'flat params fallback should work');
@@ -116,13 +119,223 @@ assertEqual(hrResult.error, 'INVALID_PARAMS', 'req.arguments = null');
 
 hrResult = handleRequest({method: 'memory_search', arguments: 'hello'});
 assertEqual(hrResult.error, 'INVALID_PARAMS', 'req.arguments = string');
+// A33: params 存在性检查 — 扁平格式 fallback 正确验证
+console.log('\nTest A33: params existence check (flat fallback)');
 
+// params 字段缺失 + 无其他候选 → 返回 {}
+[method, args] = _resolveRequestParams({method: 'memory_search'});
+assertEqual(args, {}, 'params missing + no other candidate → {}');
+
+// params 为 null → INVALID_PARAMS（不是 {}）
+hrResult = handleRequest({method: 'memory_search', params: null});
+assertEqual(hrResult.error, 'INVALID_PARAMS', 'params=null → INVALID_PARAMS');
+
+// params 为数组 → INVALID_PARAMS（不是 {}）
+hrResult = handleRequest({method: 'memory_search', params: [1, 2, 3]});
+assertEqual(hrResult.error, 'INVALID_PARAMS', 'params=array → INVALID_PARAMS');
+
+// params 为普通对象 → 返回 params 本身
+[method, args] = _resolveRequestParams({method: 'memory_search', params: {foo: 'bar'}});
+assertTrue(args.foo === 'bar', 'params plain object → return params');
+
+// params 为 Date → INVALID_PARAMS
+hrResult = handleRequest({method: 'memory_search', params: new Date()});
+assertEqual(hrResult.error, 'INVALID_PARAMS', 'params=Date → INVALID_PARAMS');
+
+// params 为 Map → INVALID_PARAMS
+hrResult = handleRequest({method: 'memory_search', params: new Map()});
+assertEqual(hrResult.error, 'INVALID_PARAMS', 'params=Map → INVALID_PARAMS');
+
+// params 为 Set → INVALID_PARAMS
+hrResult = handleRequest({method: 'memory_search', params: new Set()});
+assertEqual(hrResult.error, 'INVALID_PARAMS', 'params=Set → INVALID_PARAMS');
+
+// ====== A19: Full recursive duplicate scan (runtime temp-dir tests) ======
+console.log('\nTest A19: Full recursive duplicate scan (runtime)');
+
+function a19assertEqual(actual, expected, msg) {
+  if (JSON.stringify(actual) === JSON.stringify(expected)) {
+    passed++;
+  } else {
+    console.error('FAIL: A19 ' + msg + ' — expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
+    failed++;
+  }
+}
+
+function createTempDir() {
+  return join(tmpdir(), 'pi-a19-test-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
+}
+
+function writeJsonlTestRecord(path, record) {
+  appendFileSync(path, JSON.stringify(record, null, 2) + '\n', 'utf-8');
+}
+
+// Test 1: scanJsonlFiles finds files in deeply nested directories
+console.log('  A19.1: Deep nested directory scan');
+let testDir = createTempDir();
+let deepDir = join(testDir, 'level1', 'level2', 'level3');
+mkdirSync(deepDir, { recursive: true });
+writeJsonlTestRecord(join(deepDir, 'nested.jsonl'), { fact_id: 'deep-fact', name: 'deep' });
+let files = serverModule.scanJsonlFiles(testDir);
+let foundDeep = files.some(f => f.includes('nested.jsonl'));
+a19assertEqual(foundDeep, true, 'scan finds files in deep nested dirs');
+
+// Test 2: scanJsonlFiles finds files in hidden directories
+console.log('  A19.2: Hidden directory scan');
+testDir = createTempDir();
+let hiddenDir = join(testDir, '.hidden_subdir');
+mkdirSync(hiddenDir, { recursive: true });
+writeJsonlTestRecord(join(hiddenDir, 'hidden.jsonl'), { fact_id: 'hidden-fact', name: 'hidden' });
+files = serverModule.scanJsonlFiles(testDir);
+let foundHidden = files.some(f => f.includes('hidden.jsonl'));
+a19assertEqual(foundHidden, true, 'scan finds files in hidden dirs');
+
+// Test 3: scanJsonlFiles skips symlinks (file level)
+console.log('  A19.3: Symbolic links not followed');
+testDir = createTempDir();
+let externalDir = join(testDir, 'external');
+mkdirSync(externalDir, { recursive: true });
+writeJsonlTestRecord(join(externalDir, 'external.jsonl'), { fact_id: 'sym-fact', name: 'external' });
+let linkDir = join(testDir, 'memory');
+mkdirSync(linkDir, { recursive: true });
+try {
+  symlinkSync(join(externalDir, 'external.jsonl'), join(linkDir, 'link.jsonl'));
+  files = serverModule.scanJsonlFiles(testDir);
+  let foundLink = files.some(f => f.includes('link.jsonl'));
+  a19assertEqual(foundLink, false, 'symlink files not followed');
+} catch (e) {
+  console.log('  SKIPPED: ' + e.message);
+  passed++;
+}
+
+// Test 4: scanJsonlFiles case-sensitive extension filter
+console.log('  A19.4: Only .jsonl scanned (case-sensitive)');
+testDir = createTempDir();
+let subDir = join(testDir, 'sub');
+mkdirSync(subDir, { recursive: true });
+writeJsonlTestRecord(join(subDir, 'upper.JSONL'), { fact_id: 'skip-upper', name: 'x' });
+writeJsonlTestRecord(join(subDir, 'no_ext.json'), { fact_id: 'skip-json', name: 'x' });
+writeJsonlTestRecord(join(subDir, 'valid.jsonl'), { fact_id: 'valid-fact', name: 'x' });
+files = serverModule.scanJsonlFiles(testDir);
+let foundUpper = files.some(f => f.includes('upper.JSONL'));
+let foundJson = files.some(f => f.includes('no_ext.json'));
+let foundValid = files.some(f => f.includes('valid.jsonl'));
+a19assertEqual(foundUpper, false, '.JSONL not scanned');
+a19assertEqual(foundJson, false, '.json not scanned');
+a19assertEqual(foundValid, true, '.jsonl scanned');
 // ====== binary64_compare not in TOOLS ======
 console.log('\nTest binary64_compare removal from TOOLS');
 assertFalse(Object.hasOwn(TOOLS, 'binary64Compare'), 'binary64Compare not in TOOLS');
 
 let b64Result = binary64Compare(1.0, 2.0);
 assertEqual(b64Result.status, 'LESS', 'binary64Compare still callable');
+
+// ====== A19: memory_record 集成测试（使用临时 MEMORY_DIR） ======
+console.log('\nTest A19: memory_record integration tests (temp dir)');
+
+function createTempMemoryDir() {
+  return join(tmpdir(), 'pi-a19-ir-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
+}
+
+// IR.1: 深层目录中存在 duplicate，不重复写入
+console.log('  A19 IR.1: Deep duplicate — no write');
+let irDir1 = createTempMemoryDir();
+let irMemDir1 = join(irDir1, 'memory');
+mkdirSync(irMemDir1, { recursive: true });
+let irDeepDir = join(irMemDir1, 'level1', 'level2', 'level3');
+mkdirSync(irDeepDir, { recursive: true });
+writeJsonlTestRecord(join(irDeepDir, 'nested.jsonl'), { fact_id: 'ir-deep-no-write', name: 'deep' });
+let irResult1 = memory_record({ fact_id: 'ir-deep-no-write', entity_id: 'e1', name: 'dup', value: 1, __extra_mem_dir: irMemDir1 });
+assertEqual(irResult1.status, 'duplicate', 'IR.1 duplicate status');
+assertEqual(irResult1.fact_id, 'ir-deep-no-write', 'IR.1 duplicate fact_id');
+let irFactsFile1 = join(irMemDir1, 'facts.jsonl');
+assertFalse(existsSync(irFactsFile1), 'IR.1 no new file written');
+
+// IR.2: FILE_DECODE_ERROR 传播
+console.log('  A19 IR.2: FILE_DECODE_ERROR propagation');
+let irDir2 = createTempMemoryDir();
+let irMemDir2 = join(irDir2, 'memory');
+mkdirSync(irMemDir2, { recursive: true });
+let irDupDir2 = join(irMemDir2, 'dir1');
+mkdirSync(irDupDir2, { recursive: true });
+writeJsonlTestRecord(join(irDupDir2, 'dup.jsonl'), { fact_id: 'ir-fde-fact', name: 'dup' });
+let irErrDir2 = join(irMemDir2, 'dir2');
+mkdirSync(irErrDir2, { recursive: true });
+writeFileSync(join(irErrDir2, 'error.jsonl'), '__test_decode_error: true', 'utf-8');
+let irThrew2 = false;
+try {
+  memory_record({ fact_id: 'ir-fde-fact', entity_id: 'e1', name: 'new', value: 1, __extra_mem_dir: irMemDir2 });
+} catch (e) {
+  irThrew2 = true;
+  assertTrue(e.message.includes('FILE_DECODE_ERROR'), 'IR.2 FILE_DECODE_ERROR in message');
+}
+assertTrue(irThrew2, 'IR.2 threw error not returned duplicate');
+
+// IR.3: FILE_DECODE_ERROR 不被 duplicate 抑制
+console.log('  A19 IR.3: FILE_DECODE_ERROR not suppressed by duplicate');
+let irDir3 = createTempMemoryDir();
+let irMemDir3 = join(irDir3, 'memory');
+mkdirSync(irMemDir3, { recursive: true });
+let irDupDir3 = join(irMemDir3, 'dir1');
+mkdirSync(irDupDir3, { recursive: true });
+writeJsonlTestRecord(join(irDupDir3, 'dup.jsonl'), { fact_id: 'ir-fde2-fact', name: 'dup' });
+let irErrDir3 = join(irMemDir3, 'dir2');
+mkdirSync(irErrDir3, { recursive: true });
+writeFileSync(join(irErrDir3, 'error.jsonl'), '__test_decode_error: true', 'utf-8');
+let irThrew3 = false;
+try {
+  memory_record({ fact_id: 'ir-fde2-fact', entity_id: 'e1', name: 'new', value: 1, __extra_mem_dir: irMemDir3 });
+} catch (e) {
+  irThrew3 = true;
+  assertTrue(e.message.includes('FILE_DECODE_ERROR'), 'IR.3 FILE_DECODE_ERROR in message');
+}
+assertTrue(irThrew3, 'IR.3 threw error not returned duplicate');
+
+// IR.4: NUMERIC_CONTRACT 传播
+console.log('  A19 IR.4: NUMERIC_CONTRACT propagation');
+let irDir4 = createTempMemoryDir();
+let irMemDir4 = join(irDir4, 'memory');
+mkdirSync(irMemDir4, { recursive: true });
+let irDupDir4 = join(irMemDir4, 'dir1');
+mkdirSync(irDupDir4, { recursive: true });
+writeJsonlTestRecord(join(irDupDir4, 'dup.jsonl'), { fact_id: 'ir-nc-fact', name: 'dup' });
+let irNcDir4 = join(irMemDir4, 'dir2');
+mkdirSync(irNcDir4, { recursive: true });
+writeFileSync(join(irNcDir4, 'nc.jsonl'), '__test_numeric_contract: true', 'utf-8');
+let irThrew4 = false;
+try {
+  memory_record({ fact_id: 'ir-nc-fact', entity_id: 'e1', name: 'new', value: 1, __extra_mem_dir: irMemDir4 });
+} catch (e) {
+  irThrew4 = true;
+  assertTrue(e.message.includes('NUMERIC_CONTRACT'), 'IR.4 NUMERIC_CONTRACT in message');
+}
+assertTrue(irThrew4, 'IR.4 threw error not returned duplicate');
+
+// IR.5: 无重复时正常写入
+console.log('  A19 IR.5: Normal write when no duplicate');
+let irDir5 = createTempMemoryDir();
+let irMemDir5 = join(irDir5, 'memory');
+mkdirSync(irMemDir5, { recursive: true });
+let irResult5 = memory_record({ fact_id: 'ir-fresh-write', entity_id: 'e1', name: 'integration', value: 100, __extra_mem_dir: irMemDir5 });
+assertEqual(irResult5.status, 'ok', 'IR.5 write status');
+assertEqual(irResult5.fact_id, 'ir-fresh-write', 'IR.5 write fact_id');
+let irFactsFile5 = join(irMemDir5, 'facts.jsonl');
+assertTrue(existsSync(irFactsFile5), 'IR.5 facts.jsonl exists');
+let irContent = readFileSync(irFactsFile5, 'utf-8').trim();
+let irRec = JSON.parse(irContent);
+assertEqual(irRec.fact_id, 'ir-fresh-write', 'IR.5 record fact_id');
+assertEqual(irRec.value, 100, 'IR.5 record value');
+assertEqual(typeof irRec.first_recorded, 'string', 'IR.5 has first_recorded');
+assertEqual(typeof irRec.last_verified, 'string', 'IR.5 has last_verified');
+
+// IR.6: memory_get 原有提前返回行为
+console.log('  A19 IR.6: memory_get early return behavior');
+let irDir6 = createTempMemoryDir();
+let irMemDir6 = join(irDir6, 'memory');
+mkdirSync(irMemDir6, { recursive: true });
+let irResult6a = memory_get('nonexistent-ir-fact', irMemDir6);
+assertEqual(irResult6a.status, 'not_found', 'IR.6 not_found status');
+assertEqual(irResult6a.fact_id, 'nonexistent-ir-fact', 'IR.6 not_found fact_id');
 
 console.log('Result: ' + passed + ' / ' + (passed + failed) + ' tests passed');
 if (failed > 0) process.exit(1);

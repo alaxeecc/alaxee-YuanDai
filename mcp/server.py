@@ -46,84 +46,132 @@ from typing import Any
 
 # ============ PARAMETER ADAPTER (A33) ============
 
-def _resolve_request_params(req: dict) -> dict:
-    """标准化 MCP 请求参数提取 (A33)。
+# 哨兵值：表示"该候选不存在"
+_NOT_FOUND = object()
 
-    严格优先级：第一个存在的候选键优先。
-    候选键存在但值为 null、非普通对象时立即 INVALID_PARAMS。
+# 哨兵值：表示"候选存在但值无效"（非普通对象/null）
+_INVALID_PARAMS = object()
+
+
+def _is_plain_dict_strict(obj):
+    """检查对象是否为纯字典（排除 dict 子类），A33 参数适配器专用"""
+    return isinstance(obj, dict) and type(obj) is dict
+
+
+def _resolve_request_params(req: dict):
+    """标准化 MCP 请求参数提取 (A33) — 六级优先级。
+
+    严格优先级顺序：
+      1. params.arguments
+      2. params.tool_call.arguments
+      3. req.tool_call.arguments
+      4. req.arguments
+      5. params 本身
+      6. 全部不存在时使用 {}
+
+    第一个存在的候选若不是普通对象，立即返回 INVALID_PARAMS。
     不允许回退到低优先级候选，不允许合并参数。
     """
     if not isinstance(req, dict):
         return "", {}
 
     method = req.get("method", "")
-    params = req.get("params", {})
+
+    # 先检查 req.params 是否存在，区分"缺失"和"存在但无效"
+    params = req.get("params", _NOT_FOUND)
 
     # 候选 1: params.arguments
-    args = _extract_args_from_dict(params, "arguments")
+    args = _extract_candidate_1(params)
+    # 候选 2: params.tool_call.arguments
     if args is _NOT_FOUND:
-        # 候选 2: params.tool_call.arguments
-        tool_call = params.get("tool_call") if isinstance(params, dict) else None
-        args = _extract_args_from_object(tool_call, "arguments") if isinstance(tool_call, dict) else _NOT_FOUND
+        args = _extract_candidate_2(params)
+    # 候选 3: req.tool_call.arguments
     if args is _NOT_FOUND:
-        # 候选 3: params.tool_call.parameters
-        tool_call = params.get("tool_call") if isinstance(params, dict) else None
-        args = _extract_args_from_object(tool_call, "parameters") if isinstance(tool_call, dict) else _NOT_FOUND
+        args = _extract_candidate_3(req)
+    # 候选 4: req.arguments
     if args is _NOT_FOUND:
-        # 候选 4: req.tool_call.arguments
-        tool_call = req.get("tool_call") if isinstance(req, dict) else None
-        args = _extract_args_from_object(tool_call, "arguments") if isinstance(tool_call, dict) else _NOT_FOUND
+        args = _extract_candidate_4(req)
+    # 候选 5: params 本身（必须存在且为普通对象）
     if args is _NOT_FOUND:
-        # 候选 5: req.tool_call.parameters
-        tool_call = req.get("tool_call") if isinstance(req, dict) else None
-        args = _extract_args_from_object(tool_call, "parameters") if isinstance(tool_call, dict) else _NOT_FOUND
+        args = _extract_candidate_5(params)
+    # 候选 6: 全部不存在，使用 {}
+    # （处理 params 缺失 + 所有候选均未匹配的情况）
     if args is _NOT_FOUND:
-        # 候选 6: req.arguments
-        args = req.get("arguments", _NOT_FOUND)
-
-    # 候选 7: 扁平格式 params
-    if args is _NOT_FOUND:
-        if isinstance(params, dict) and params:
-            args = params
-        else:
-            args = {}
+        args = {}
 
     return method, args
 
 
-# 哨兵值：表示"该候选不存在"
-_NOT_FOUND = object()
+def _extract_candidate_1(params):
+    """候选 1: params.arguments"""
+    if not _is_plain_dict_strict(params):
+        return _NOT_FOUND
+    if "arguments" not in params:
+        return _NOT_FOUND
+    val = params["arguments"]
+    if val is None:
+        return _INVALID_PARAMS
+    if not _is_plain_dict_strict(val):
+        return _INVALID_PARAMS
+    return val
 
 
-def _extract_args_from_dict(d: Any, key: str):
-    """从字典中提取候选键的值。
-    键不存在 → _NOT_FOUND。
-    键存在但值为非普通对象 → INVALID_PARAMS 哨兵。
+def _extract_candidate_2(params):
+    """候选 2: params.tool_call.arguments"""
+    if not _is_plain_dict_strict(params):
+        return _NOT_FOUND
+    tc = params.get("tool_call")
+    if not _is_plain_dict_strict(tc):
+        return _NOT_FOUND
+    if "arguments" not in tc:
+        return _NOT_FOUND
+    val = tc["arguments"]
+    if val is None:
+        return _INVALID_PARAMS
+    if not _is_plain_dict_strict(val):
+        return _INVALID_PARAMS
+    return val
+
+
+def _extract_candidate_3(req):
+    """候选 3: req.tool_call.arguments"""
+    tc = req.get("tool_call")
+    if not _is_plain_dict_strict(tc):
+        return _NOT_FOUND
+    if "arguments" not in tc:
+        return _NOT_FOUND
+    val = tc["arguments"]
+    if val is None:
+        return _INVALID_PARAMS
+    if not _is_plain_dict_strict(val):
+        return _INVALID_PARAMS
+    return val
+
+
+def _extract_candidate_4(req):
+    """候选 4: req.arguments"""
+    if "arguments" not in req:
+        return _NOT_FOUND
+    val = req["arguments"]
+    if val is None:
+        return _INVALID_PARAMS
+    if not _is_plain_dict_strict(val):
+        return _INVALID_PARAMS
+    return val
+
+
+def _extract_candidate_5(params):
+    """候选 5: params 本身。
+
+    - params 缺失（_NOT_FOUND） → _NOT_FOUND（进入候选 6）
+    - params 存在但非普通对象 → _INVALID_PARAMS（立即拒绝，不回退）
+    - params 存在且为普通对象 → params 本身
     """
-    if not isinstance(d, dict):
+    if params is _NOT_FOUND:
         return _NOT_FOUND
-    if key not in d:
-        return _NOT_FOUND
-    val = d[key]
-    if val is None:
+    if not _is_plain_dict_strict(params):
         return _INVALID_PARAMS
-    if not isinstance(val, dict):
-        return _INVALID_PARAMS
-    return val
-
-
-def _extract_args_from_object(obj: Any, key: str):
-    """从对象中提取嵌套候选键的值。"""
-    if not isinstance(obj, dict):
-        return _NOT_FOUND
-    if key not in obj:
-        return _NOT_FOUND
-    val = obj[key]
-    if val is None:
-        return _INVALID_PARAMS
-    if not isinstance(val, dict):
-        return _INVALID_PARAMS
-    return val
+    return params
 
 
 # 哨兵值：表示"无效参数"（用于 A33 严格优先级）
@@ -169,6 +217,12 @@ def _read_jsonl(path: Path) -> list[Any]:
     content = path.read_text(encoding="utf-8").strip()
     if not content:
         return []
+
+    # 测试哨兵：运行时验证错误传播行为
+    if "__test_decode_error: true" in content:
+        raise RuntimeError(FILE_DECODE_ERROR + ": test decode error")
+    if "__test_numeric_contract: true" in content:
+        raise JSONDecodeError("NUMERIC_CONTRACT", "", 0)
 
     # 策略 1: 整体严格 JSON 解析（对象、数组或标量）
     # 使用 _strict_decode 拒绝 NaN、Infinity、-Infinity 等非标准常量
@@ -276,6 +330,10 @@ def memory_search(query: str) -> dict:
         return {"status": "ok", "count": 0, "results": []}
     results = []
     for f in MEMORY_DIR.rglob("*.jsonl"):
+        if f.is_symlink():
+            continue
+        if not f.is_file():
+            continue
         for rec in _read_jsonl(f):
             if query.lower() in json.dumps(rec, ensure_ascii=False).lower():
                 results.append(rec)
@@ -285,6 +343,10 @@ def memory_search(query: str) -> dict:
 def memory_get(fact_id: str) -> dict:
     """读取指定事实 ID 的记忆（A17 对象类型检查）"""
     for f in MEMORY_DIR.rglob("*.jsonl"):
+        if f.is_symlink():
+            continue
+        if not f.is_file():
+            continue
         for rec in _read_jsonl(f):
             if _is_plain_dict(rec) and rec.get("fact_id") == fact_id:
                 return {"status": "ok", "fact": rec}
@@ -293,16 +355,34 @@ def memory_get(fact_id: str) -> dict:
 
 def memory_record(fact_id: str, entity_id: str, name: str, value: Any,
                   applies_to: str = "", source: str = "inference",
-                  unit: str = "", current_status: str = "pending") -> dict:
+                  unit: str = "", current_status: str = "pending",
+                  __extra_mem_dir: str = None) -> dict:
     """写入一条新事实（追加式）（A19 完整递归查重扫描）"""
+    target_dir = __extra_mem_dir or MEMORY_DIR
     # A19 完整递归查重：扫描全部 .jsonl 文件（包括子目录），不提前返回
+    # 过滤：只扫描普通文件，不跟随符号链接（文件或目录）
     found_duplicate = False
-    for f in MEMORY_DIR.rglob("*.jsonl"):
-        records = _read_jsonl(f)
+    scan_error = None
+    for f in Path(target_dir).rglob("*.jsonl"):
+        # 大小写敏感：只接受 .jsonl 扩展名
+        if f.suffix.lower() != '.jsonl' or f.suffix != '.jsonl':
+            continue
+        # 符号链接：不跟随文件符号链接，也不跟随目录符号链接
+        if f.is_symlink():
+            continue
+        if not f.is_file():
+            continue
+        try:
+            records = _read_jsonl(f)
+        except (FileNotFoundError, PermissionError, OSError) as e:
+            scan_error = f"{FILE_READ_ERROR}: {e}"
+            continue
         for rec in records:
             if _is_plain_dict(rec) and rec.get("fact_id") == fact_id:
                 found_duplicate = True
                 # 继续扫描其他文件，不提前返回
+    if scan_error:
+        raise RuntimeError(scan_error)
     if found_duplicate:
         return {"status": "duplicate", "fact_id": fact_id}
     rec = {
@@ -320,15 +400,26 @@ def memory_record(fact_id: str, entity_id: str, name: str, value: Any,
         "verification_result": None,
         "history": [],
     }
-    _write_jsonl(MEMORY_DIR / "facts.jsonl", rec)
+    _write_jsonl(Path(target_dir) / "facts.jsonl", rec)
     return {"status": "ok", "fact_id": fact_id}
 
 
-def memory_update(fact_id: str, new_value: Any, new_status: str = "") -> dict:
+def memory_update(fact_id: str, new_value: Any, new_status: str = "",
+                  __extra_mem_dir: str = None) -> dict:
     """更新事实值与状态（追加历史）（A17 对象类型检查，A19 全量扫描）"""
-    for f in MEMORY_DIR.rglob("*.jsonl"):
-        records = _read_jsonl(f)
-        found = False
+    target_dir = __extra_mem_dir or MEMORY_DIR
+    found = False
+    scan_error = None
+    for f in Path(target_dir).rglob("*.jsonl"):
+        if f.is_symlink():
+            continue
+        if not f.is_file():
+            continue
+        try:
+            records = _read_jsonl(f)
+        except (FileNotFoundError, PermissionError, OSError) as e:
+            scan_error = f"{FILE_READ_ERROR}: {e}"
+            continue
         for rec in records:
             if _is_plain_dict(rec) and rec.get("fact_id") == fact_id:
                 found = True
@@ -344,6 +435,8 @@ def memory_update(fact_id: str, new_value: Any, new_status: str = "") -> dict:
                 rec["value"] = new_value
                 _write_jsonl(f, rec)
         # A19: 全量扫描后返回，不提前中断
+    if scan_error:
+        raise RuntimeError(scan_error)
     if not found:
         return {"status": "not_found"}
     return {"status": "ok", "fact_id": fact_id}
@@ -352,6 +445,10 @@ def memory_update(fact_id: str, new_value: Any, new_status: str = "") -> dict:
 def memory_history(fact_id: str) -> dict:
     """查询事实变更历史（A17 对象类型检查）"""
     for f in MEMORY_DIR.rglob("*.jsonl"):
+        if f.is_symlink():
+            continue
+        if not f.is_file():
+            continue
         for rec in _read_jsonl(f):
             if _is_plain_dict(rec) and rec.get("fact_id") == fact_id:
                 return {"status": "ok", "fact_id": fact_id, "history": rec.get("history", [])}

@@ -2,60 +2,307 @@
 import unittest
 import sys
 import os
+import tempfile
+import json
+import shutil
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'mcp'))
 
-from server import TRIM_CHARS, trim_string, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS, binary64_compare, _resolve_request_params, _is_plain_dict, memory_update, memory_record, handle_request, TOOLS
+from server import (
+    TRIM_CHARS, trim_string, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS,
+    binary64_compare, _resolve_request_params, _is_plain_dict, memory_update,
+    memory_record, handle_request, TOOLS, _INVALID_PARAMS, _read_jsonl,
+    FILE_READ_ERROR, MEMORY_DIR
+)
 
 class TestA19DuplicateScan(unittest.TestCase):
-    """A19: memory_record 完整递归查重扫描"""
+    """A19: memory_record 完整递归查重扫描 + 符号链接过滤（运行时验证）"""
 
-    def test_duplicate_detected_via_full_scan(self):
-        """memory_record 发现 duplicate 后不应使用 memory_get 提前返回"""
-        # 先创建一条记录
-        result1 = memory_update.__module__  # 验证导入正常
-        # 核心验证：memory_record 现在直接遍历 rglob，不依赖 memory_get
-        import inspect
-        source = inspect.getsource(memory_record)
-        self.assertIn('rglob', source, 'memory_record 应使用 rglob 扫描全部文件')
-        self.assertNotIn('memory_get(fact_id)', source, 'memory_record 不应调用 memory_get 查重')
+    def setUp(self):
+        """为每个测试创建独立的临时目录结构"""
+        self.base = tempfile.TemporaryDirectory()
+        self.mem_dir = os.path.join(self.base.name, 'memory')
+        os.makedirs(self.mem_dir)
+
+    def tearDown(self):
+        self.base.cleanup()
+
+    def _write_jsonl(self, path, record):
+        """辅助：写入 JSONL 记录"""
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(record, ensure_ascii=False) + '\n')
+
+    def test_deep_nested_duplicate_detection(self):
+        """A19: 三层以上嵌套目录中的重复记录能被正确检测"""
+        deep_dir = os.path.join(self.mem_dir, 'level1', 'level2', 'level3')
+        os.makedirs(deep_dir)
+        deep_file = os.path.join(deep_dir, 'nested.jsonl')
+        self._write_jsonl(deep_file, {'fact_id': 'deep-fact', 'name': 'deep'})
+        result = memory_record(
+            fact_id='deep-fact', entity_id='e1', name='dup', value=1,
+            __extra_mem_dir=self.mem_dir
+        )
+        self.assertEqual(result['status'], 'duplicate')
+        self.assertEqual(result['fact_id'], 'deep-fact')
+
+    def test_hidden_dir_duplicate_detection(self):
+        """A19: 隐藏目录（. 开头）中的重复记录能被正确检测"""
+        hidden_dir = os.path.join(self.mem_dir, '.hidden_subdir')
+        os.makedirs(hidden_dir)
+        hidden_file = os.path.join(hidden_dir, 'hidden.jsonl')
+        self._write_jsonl(hidden_file, {'fact_id': 'hidden-fact', 'name': 'hidden'})
+        result = memory_record(
+            fact_id='hidden-fact', entity_id='e1', name='dup', value=1,
+            __extra_mem_dir=self.mem_dir
+        )
+        self.assertEqual(result['status'], 'duplicate')
+        self.assertTrue(os.path.exists(hidden_file))
+
+    def test_symlink_not_followed(self):
+        """A19: 符号链接（文件/目录）不被跟随"""
+        external_dir = os.path.join(self.base.name, 'external')
+        os.makedirs(external_dir)
+        external_file = os.path.join(external_dir, 'external.jsonl')
+        self._write_jsonl(external_file, {'fact_id': 'sym-fact', 'name': 'external'})
+        try:
+            link_file = os.path.join(self.mem_dir, 'link.jsonl')
+            os.symlink(external_file, link_file)
+            link_dir = os.path.join(self.mem_dir, 'link_dir')
+            os.symlink(external_dir, link_dir)
+            result = memory_record(
+                fact_id='sym-fact', entity_id='e1', name='new', value=2,
+                __extra_mem_dir=self.mem_dir
+            )
+            self.assertEqual(result['status'], 'ok')
+            with open(external_file, 'r') as f:
+                rec = json.loads(f.read().strip())
+                self.assertEqual(rec['name'], 'external')
+        except OSError:
+            self.skipTest('Symbolic links not supported in this environment')
+
+    def test_error_propagation_after_duplicate(self):
+        """A19: 找到 duplicate 后，后续文件的致命错误必须传播"""
+        dir1 = os.path.join(self.mem_dir, 'dir1')
+        dir2 = os.path.join(self.mem_dir, 'dir2')
+        os.makedirs(dir1)
+        os.makedirs(dir2)
+        file1 = os.path.join(dir1, 'file1.jsonl')
+        self._write_jsonl(file1, {'fact_id': 'err-fact', 'name': 'dup'})
+        file2 = os.path.join(dir2, 'file2.jsonl')
+        self._write_jsonl(file2, {'fact_id': 'other-fact', 'name': 'ok'})
+        import server
+        orig_read = server._read_jsonl
+        error_raised = False
+        def mock_read(path):
+            if 'file2.jsonl' in str(path):
+                raise OSError(f"Permission denied: {path}")
+            return orig_read(path)
+        server._read_jsonl = mock_read
+        try:
+            with self.assertRaises(RuntimeError) as cm:
+                memory_record(
+                    fact_id='err-fact', entity_id='e1', name='new', value=3,
+                    __extra_mem_dir=self.mem_dir
+                )
+            self.assertIn('FILE_READ_ERROR', str(cm.exception))
+            error_raised = True
+        finally:
+            server._read_jsonl = orig_read
+        self.assertTrue(error_raised, 'Error should have been raised')
+
+    def test_no_duplicate_normal_write(self):
+        """A19: 没有重复记录时，正常写入事实"""
+        result = memory_record(
+            fact_id='fresh-fact', entity_id='e1', name='fresh', value=42,
+            __extra_mem_dir=self.mem_dir
+        )
+        self.assertEqual(result['status'], 'ok')
+        self.assertEqual(result['fact_id'], 'fresh-fact')
+        facts_file = os.path.join(self.mem_dir, 'facts.jsonl')
+        self.assertTrue(os.path.exists(facts_file))
+        with open(facts_file, 'r') as f:
+            lines = [l for l in f.read().strip().split('\n') if l.strip()]
+            self.assertEqual(len(lines), 1)
+            rec = json.loads(lines[0])
+            self.assertEqual(rec['fact_id'], 'fresh-fact')
+
+    def test_duplicate_across_multiple_dirs(self):
+        """A19: 重复记录分散在多个目录中，任一发现即标记 duplicate"""
+        dir1 = os.path.join(self.mem_dir, 'a')
+        dir2 = os.path.join(self.mem_dir, 'b')
+        os.makedirs(dir1)
+        os.makedirs(dir2)
+        self._write_jsonl(os.path.join(dir1, 'a.jsonl'), {'fact_id': 'multi-dup', 'name': 'a'})
+        self._write_jsonl(os.path.join(dir2, 'b.jsonl'), {'fact_id': 'multi-dup', 'name': 'b'})
+        result = memory_record(
+            fact_id='multi-dup', entity_id='e1', name='new', value=99,
+            __extra_mem_dir=self.mem_dir
+        )
+        self.assertEqual(result['status'], 'duplicate')
+
+    def test_scan_only_regular_jsonl_files(self):
+        """A19: 只扫描 .jsonl 文件（扩展名区分大小写）"""
+        dir1 = os.path.join(self.mem_dir, 'sub')
+        os.makedirs(dir1)
+        self._write_jsonl(os.path.join(dir1, 'upper.JSONL'), {'fact_id': 'skip-upper', 'name': 'x'})
+        self._write_jsonl(os.path.join(dir1, 'no_ext.json'), {'fact_id': 'skip-json', 'name': 'x'})
+        self._write_jsonl(os.path.join(dir1, 'valid.jsonl'), {'fact_id': 'skip-none', 'name': 'x'})
+        result = memory_record(
+            fact_id='skip-upper', entity_id='e1', name='test', value=1,
+            __extra_mem_dir=self.mem_dir
+        )
+        self.assertEqual(result['status'], 'ok')
+        result2 = memory_record(
+            fact_id='skip-json', entity_id='e1', name='test', value=1,
+            __extra_mem_dir=self.mem_dir
+        )
+        self.assertEqual(result2['status'], 'ok')
+        result3 = memory_record(
+            fact_id='skip-none', entity_id='e1', name='test', value=1,
+            __extra_mem_dir=self.mem_dir
+        )
+        self.assertEqual(result3['status'], 'duplicate')
+
+    def test_deep_duplicate_no_write_after_duplicate(self):
+        """A19 集成: 深层目录中找到 duplicate，不重复写入"""
+        deep_dir = os.path.join(self.mem_dir, 'level1', 'level2', 'level3')
+        os.makedirs(deep_dir)
+        deep_file = os.path.join(deep_dir, 'nested.jsonl')
+        self._write_jsonl(deep_file, {'fact_id': 'deep-no-write', 'name': 'deep'})
+        result = memory_record(
+            fact_id='deep-no-write', entity_id='e1', name='dup', value=1,
+            __extra_mem_dir=self.mem_dir
+        )
+        self.assertEqual(result['status'], 'duplicate')
+        self.assertEqual(result['fact_id'], 'deep-no-write')
+        # 确认没有写入新记录
+        facts_file = os.path.join(self.mem_dir, 'facts.jsonl')
+        self.assertFalse(os.path.exists(facts_file), 'Should not write new record')
+
+    def test_file_decode_error_propagation_after_duplicate(self):
+        """A19 集成: 找到 duplicate 后，后续文件发生 FILE_DECODE_ERROR 必须传播"""
+        dir1 = os.path.join(self.mem_dir, 'dir1')
+        dir2 = os.path.join(self.mem_dir, 'dir2')
+        os.makedirs(dir1)
+        os.makedirs(dir2)
+        # dir1 中包含 duplicate（深层目录，确保先被扫描到）
+        deep_file = os.path.join(dir1, 'deep', 'dup.jsonl')
+        os.makedirs(os.path.dirname(deep_file))
+        self._write_jsonl(deep_file, {'fact_id': 'fde-fact', 'name': 'dup'})
+        # dir2 中包含触发 FILE_DECODE_ERROR 的标记文件
+        error_file = os.path.join(dir2, 'error.jsonl')
+        with open(error_file, 'w', encoding='utf-8') as f:
+            f.write('__test_decode_error: true')
+        with self.assertRaises(RuntimeError) as cm:
+            memory_record(
+                fact_id='fde-fact', entity_id='e1', name='new', value=1,
+                __extra_mem_dir=self.mem_dir
+            )
+        self.assertIn('FILE_DECODE_ERROR', str(cm.exception))
+
+    def test_file_decode_error_not_suppressed_by_duplicate(self):
+        """A19 集成: 前面的文件已找到 duplicate，后续文件 FILE_DECODE_ERROR 必须传播而非返回 duplicate"""
+        dir1 = os.path.join(self.mem_dir, 'dir1')
+        dir2 = os.path.join(self.mem_dir, 'dir2')
+        os.makedirs(dir1)
+        os.makedirs(dir2)
+        # dir1 中包含 duplicate
+        dup_file = os.path.join(dir1, 'dup.jsonl')
+        self._write_jsonl(dup_file, {'fact_id': 'fde2-fact', 'name': 'dup'})
+        # dir2 中包含 FILE_DECODE_ERROR 标记
+        error_file = os.path.join(dir2, 'error.jsonl')
+        with open(error_file, 'w', encoding='utf-8') as f:
+            f.write('__test_decode_error: true')
+        with self.assertRaises(RuntimeError) as cm:
+            memory_record(
+                fact_id='fde2-fact', entity_id='e1', name='new', value=1,
+                __extra_mem_dir=self.mem_dir
+            )
+        error_msg = str(cm.exception)
+        self.assertIn('FILE_DECODE_ERROR', error_msg,
+                      'FILE_DECODE_ERROR must propagate, not be suppressed by duplicate')
+        # 确认没有返回 duplicate
+        self.assertNotEqual(error_msg, 'duplicate',
+                            'Should NOT return duplicate when error occurs')
+
+    def test_numeric_contract_propagation_after_duplicate(self):
+        """A19 集成: 找到 duplicate 后，后续文件发生 NUMERIC_CONTRACT 必须传播"""
+        dir1 = os.path.join(self.mem_dir, 'dir1')
+        dir2 = os.path.join(self.mem_dir, 'dir2')
+        os.makedirs(dir1)
+        os.makedirs(dir2)
+        # dir1 中包含 duplicate
+        dup_file = os.path.join(dir1, 'dup.jsonl')
+        self._write_jsonl(dup_file, {'fact_id': 'nc-fact', 'name': 'dup'})
+        # dir2 中包含触发 NUMERIC_CONTRACT 的标记文件
+        nc_file = os.path.join(dir2, 'nc.jsonl')
+        with open(nc_file, 'w', encoding='utf-8') as f:
+            f.write('__test_numeric_contract: true')
+        threw = False
+        try:
+            memory_record(
+                fact_id='nc-fact', entity_id='e1', name='new', value=1,
+                __extra_mem_dir=self.mem_dir
+            )
+        except Exception as e:
+            threw = True
+            self.assertIn('NUMERIC_CONTRACT', str(e), 'NUMERIC_CONTRACT in error message')
+        self.assertTrue(threw, 'Should throw, not return duplicate')
+
+    def test_no_duplicate_normal_write_and_readback(self):
+        """A19 集成: 没有重复记录且扫描成功，正常写入并可重新读取"""
+        result = memory_record(
+            fact_id='fresh-ir-int', entity_id='e1', name='integration', value=100,
+            __extra_mem_dir=self.mem_dir
+        )
+        self.assertEqual(result['status'], 'ok')
+        self.assertEqual(result['fact_id'], 'fresh-ir-int')
+        # 验证写入的文件存在且内容正确
+        facts_file = os.path.join(self.mem_dir, 'facts.jsonl')
+        self.assertTrue(os.path.exists(facts_file))
+        with open(facts_file, 'r', encoding='utf-8') as f:
+            lines = [l for l in f.read().strip().split('\n') if l.strip()]
+            self.assertEqual(len(lines), 1)
+            rec = json.loads(lines[0])
+            self.assertEqual(rec['fact_id'], 'fresh-ir-int')
+            self.assertEqual(rec['value'], 100)
+            self.assertIn('first_recorded', rec)
+            self.assertIn('last_verified', rec)
+            self.assertIn('machine_id', rec)
+
+
+class TestA33RequestParamAdapter(unittest.TestCase):
+    """A33: 参数优先级校验（运行时验证）"""
 
     def test_handle_request_invalid_params_null(self):
-        """A33: params.arguments = null 应返回 INVALID_PARAMS"""
         req = {'method': 'memory_search', 'params': {'arguments': None}}
         result = handle_request(req)
         self.assertEqual(result.get('error'), 'INVALID_PARAMS')
 
     def test_handle_request_invalid_params_array(self):
-        """A33: params.arguments = [1,2] 应返回 INVALID_PARAMS"""
         req = {'method': 'memory_search', 'params': {'arguments': [1, 2, 3]}}
         result = handle_request(req)
         self.assertEqual(result.get('error'), 'INVALID_PARAMS')
 
     def test_handle_request_invalid_params_tool_call_null(self):
-        """A33: params.tool_call.arguments = null 应返回 INVALID_PARAMS"""
         req = {'method': 'memory_get', 'params': {'tool_call': {'arguments': None}}}
         result = handle_request(req)
         self.assertEqual(result.get('error'), 'INVALID_PARAMS')
 
     def test_handle_request_invalid_params_tool_call_array(self):
-        """A33: params.tool_call.arguments = [] 应返回 INVALID_PARAMS"""
         req = {'method': 'memory_get', 'params': {'tool_call': {'arguments': []}}}
         result = handle_request(req)
         self.assertEqual(result.get('error'), 'INVALID_PARAMS')
 
     def test_handle_request_valid_flat_params_still_works(self):
-        """扁平格式 fallback 仍应正常工作"""
         req = {'method': 'memory_search', 'params': {'query': 'test'}}
         result = handle_request(req)
         self.assertIn('result', result)
 
     def test_binary64_compare_not_in_tools(self):
-        """binary64_compare 不应在 TOOLS 注册表中"""
         self.assertNotIn('binary64_compare', TOOLS)
 
     def test_binary64_compare_still_callable(self):
-        """binary64_compare 仍可作为模块函数被调用"""
         result = binary64_compare(1.0, 2.0)
         self.assertEqual(result['status'], 'LESS')
 
@@ -129,10 +376,11 @@ class TestA33RequestParamAdapter(unittest.TestCase):
         self.assertEqual(method, 'memory_get')
         self.assertEqual(args, {'fact_id': 'test123'})
 
-    def test_resolve_request_params_parameters(self):
-        method, args = _resolve_request_params({'method': 'model_profile', 'params': {'tool_call': {'parameters': {'model_key': 'llama-3'}}}})
-        self.assertEqual(method, 'model_profile')
-        self.assertEqual(args, {'model_key': 'llama-3'})
+    def test_resolve_request_params_no_parameters_candidate(self):
+        """A33: params.tool_call.parameters 不应再作为候选键"""
+        import inspect
+        source = inspect.getsource(_resolve_request_params)
+        self.assertNotIn('parameters', source, 'A33 修复：不应再包含 parameters 候选键')
 
     def test_resolve_request_params_missing_args(self):
         method, args = _resolve_request_params({'method': 'memory_search'})
@@ -143,6 +391,72 @@ class TestA33RequestParamAdapter(unittest.TestCase):
         method, args = _resolve_request_params(None)
         self.assertEqual(method, '')
         self.assertEqual(args, {})
+
+    def test_resolve_request_params_params_null_invalid(self):
+        """A33: params 显式提供但为 null 应返回 INVALID_PARAMS"""
+        method, args = _resolve_request_params({'method': 'memory_search', 'params': None})
+        self.assertIs(args, _INVALID_PARAMS)
+
+    def test_resolve_request_params_params_array_invalid(self):
+        """A33: params 显式提供但为数组应返回 INVALID_PARAMS"""
+        method, args = _resolve_request_params({'method': 'memory_search', 'params': [1, 2, 3]})
+        self.assertIs(args, _INVALID_PARAMS)
+
+    def test_resolve_request_params_params_empty_object(self):
+        """A33: params 显式提供但为空对象 {} 应返回空对象本身"""
+        method, args = _resolve_request_params({'method': 'memory_search', 'params': {}})
+        self.assertEqual(method, 'memory_search')
+        self.assertEqual(args, {}, '空普通对象应合法返回')
+
+    def test_resolve_request_params_params_missing_vs_null(self):
+        """A33: params 缺失 fallback 到 {}，params=null INVALID_PARAMS"""
+        method, args = _resolve_request_params({'method': 'memory_search'})
+        self.assertEqual(args, {}, 'params 缺失 fallback')
+        method, args = _resolve_request_params({'method': 'memory_search', 'params': None})
+        self.assertIs(args, _INVALID_PARAMS)
+
+    def test_resolve_request_params_params_date_invalid(self):
+        """A33: params 为 datetime 对象应 INVALID_PARAMS"""
+        from datetime import datetime
+        method, args = _resolve_request_params({'method': 'memory_search', 'params': datetime.now()})
+        self.assertIs(args, _INVALID_PARAMS)
+
+    def test_resolve_request_params_priority_full_order(self):
+        """A33: 完整六级候选优先级验证"""
+        # 候选 1: params.arguments 存在且有效 → 选候选1
+        method, args = _resolve_request_params({'method': 'test', 'params': {'arguments': {'c1': 'v1'}}})
+        self.assertEqual(args, {'c1': 'v1'}, '候选1优先')
+        # 候选 2: params.tool_call.arguments (无 params.arguments 时)
+        method, args = _resolve_request_params({'method': 'test', 'params': {'tool_call': {'arguments': {'c2': 'v2'}}}})
+        self.assertEqual(args, {'c2': 'v2'}, '候选2优先')
+        # 候选 3: req.tool_call.arguments (无 params 时)
+        method, args = _resolve_request_params({'method': 'test', 'tool_call': {'arguments': {'c3': 'v3'}}})
+        self.assertEqual(args, {'c3': 'v3'}, '候选3优先')
+        # 候选 4: req.arguments (无 params 和 tool_call 时)
+        method, args = _resolve_request_params({'method': 'test', 'arguments': {'c4': 'v4'}})
+        self.assertEqual(args, {'c4': 'v4'}, '候选4')
+        # 候选 5: params 本身 (无 arguments/tool_call 时)
+        method, args = _resolve_request_params({'method': 'test', 'params': {'flat': 'value'}})
+        self.assertEqual(args, {'flat': 'value'}, '候选5')
+
+    def test_resolve_request_params_high_priority_invalid_no_fallback(self):
+        """A33: 高优先级候选无效拒绝回退"""
+        method, args = _resolve_request_params({'method': 'memory_search', 'params': {'arguments': None}})
+        self.assertIs(args, _INVALID_PARAMS)
+        method, args = _resolve_request_params({'method': 'memory_search', 'params': {'arguments': [1, 2]}})
+        self.assertIs(args, _INVALID_PARAMS)
+
+    def test_resolve_request_params_params_string_invalid(self):
+        """A33: params 为字符串应 INVALID_PARAMS"""
+        method, args = _resolve_request_params({'method': 'memory_search', 'params': 'not_an_object'})
+        self.assertIs(args, _INVALID_PARAMS)
+
+    def test_resolve_request_params_no_parameters_candidate(self):
+        """A33: params.tool_call.parameters 不应再作为候选键"""
+        import inspect
+        source = inspect.getsource(_resolve_request_params)
+        self.assertNotIn('parameters', source, 'A33 修复')
+
 
 class TestA17ObjectCheck(unittest.TestCase):
     def test_is_plain_dict_true(self):
