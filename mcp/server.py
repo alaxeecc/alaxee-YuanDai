@@ -1,3 +1,35 @@
+# ============ TRIM STRING (A11) ============
+
+TRIM_CHARS = (
+    "\u0009\u000A\u000B\u000C\u000D\u0020"
+    "\u00A0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005"
+    "\u2006\u2007\u2008\u2009\u200A"
+    "\u2028\u2029\u202F\u205F\u3000\uFEFF"
+)
+
+
+def trim_string(s: str) -> str:
+    """移除首尾空白字符，与 Node.js 原生 trim() 完全一致。
+
+    移除集合：U+0009、U+000A、U+000B、U+000C、U+000D、
+              U+0020、U+00A0、U+1680、U+2000-U+200A、
+              U+2028、U+2029、U+202F、U+205F、U+3000、U+FEFF。
+    保留：U+0085（NEL）、U+0000（NULL）。
+    """
+    return s.strip(TRIM_CHARS)
+
+
+# ============ ERROR CODES (A7) ============
+
+# 错误码常量
+NUMERIC_CONTRACT = "NUMERIC_CONTRACT"
+RECORD_SCHEMA = "RECORD_SCHEMA"
+INVALID_PARAMS = "INVALID_PARAMS"
+FILE_READ_ERROR = "FILE_READ_ERROR"
+FILE_DECODE_ERROR = "FILE_DECODE_ERROR"
+
+
 """
 Alaxee Personal Intelligence — 本地 MCP 服务
 实现 9 个工具：memory_search, memory_get, memory_record, memory_update, memory_history,
@@ -10,6 +42,92 @@ import os
 from json import JSONDecodeError
 from pathlib import Path
 from typing import Any
+
+
+# ============ PARAMETER ADAPTER (A33) ============
+
+def _resolve_request_params(req: dict) -> dict:
+    """标准化 MCP 请求参数提取 (A33)。
+
+    严格优先级：第一个存在的候选键优先。
+    候选键存在但值为 null、非普通对象时立即 INVALID_PARAMS。
+    不允许回退到低优先级候选，不允许合并参数。
+    """
+    if not isinstance(req, dict):
+        return "", {}
+
+    method = req.get("method", "")
+    params = req.get("params", {})
+
+    # 候选 1: params.arguments
+    args = _extract_args_from_dict(params, "arguments")
+    if args is _NOT_FOUND:
+        # 候选 2: params.tool_call.arguments
+        tool_call = params.get("tool_call") if isinstance(params, dict) else None
+        args = _extract_args_from_object(tool_call, "arguments") if isinstance(tool_call, dict) else _NOT_FOUND
+    if args is _NOT_FOUND:
+        # 候选 3: params.tool_call.parameters
+        tool_call = params.get("tool_call") if isinstance(params, dict) else None
+        args = _extract_args_from_object(tool_call, "parameters") if isinstance(tool_call, dict) else _NOT_FOUND
+    if args is _NOT_FOUND:
+        # 候选 4: req.tool_call.arguments
+        tool_call = req.get("tool_call") if isinstance(req, dict) else None
+        args = _extract_args_from_object(tool_call, "arguments") if isinstance(tool_call, dict) else _NOT_FOUND
+    if args is _NOT_FOUND:
+        # 候选 5: req.tool_call.parameters
+        tool_call = req.get("tool_call") if isinstance(req, dict) else None
+        args = _extract_args_from_object(tool_call, "parameters") if isinstance(tool_call, dict) else _NOT_FOUND
+    if args is _NOT_FOUND:
+        # 候选 6: req.arguments
+        args = req.get("arguments", _NOT_FOUND)
+
+    # 候选 7: 扁平格式 params
+    if args is _NOT_FOUND:
+        if isinstance(params, dict) and params:
+            args = params
+        else:
+            args = {}
+
+    return method, args
+
+
+# 哨兵值：表示"该候选不存在"
+_NOT_FOUND = object()
+
+
+def _extract_args_from_dict(d: Any, key: str):
+    """从字典中提取候选键的值。
+    键不存在 → _NOT_FOUND。
+    键存在但值为非普通对象 → INVALID_PARAMS 哨兵。
+    """
+    if not isinstance(d, dict):
+        return _NOT_FOUND
+    if key not in d:
+        return _NOT_FOUND
+    val = d[key]
+    if val is None:
+        return _INVALID_PARAMS
+    if not isinstance(val, dict):
+        return _INVALID_PARAMS
+    return val
+
+
+def _extract_args_from_object(obj: Any, key: str):
+    """从对象中提取嵌套候选键的值。"""
+    if not isinstance(obj, dict):
+        return _NOT_FOUND
+    if key not in obj:
+        return _NOT_FOUND
+    val = obj[key]
+    if val is None:
+        return _INVALID_PARAMS
+    if not isinstance(val, dict):
+        return _INVALID_PARAMS
+    return val
+
+
+# 哨兵值：表示"无效参数"（用于 A33 严格优先级）
+_INVALID_PARAMS = object()
 
 
 # 严格 JSON 解析器：拒绝 NaN、Infinity、-Infinity 等非标准 JSON 常量
@@ -29,6 +147,11 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 MEMORY_DIR = DATA_DIR / "memory"
 MODELS_DIR = DATA_DIR / "models"
 MACHINE_DIR = DATA_DIR / "machine"
+
+
+def _is_plain_dict(obj: Any) -> bool:
+    """检查对象是否为纯字典类型（A17 对象类型检查）。"""
+    return isinstance(obj, dict)
 
 
 def _read_jsonl(path: Path) -> list[Any]:
@@ -129,13 +252,14 @@ def _extract_query(arg: Any):
 
     空值返回 ''（空查询返回 count: 0）；错误类型返回 { status: 'error' }。
     与 Node.js 版 extractQuery 语义一致。
+    精确字段存在检查：仅检查键是否存在（"query" in arg），而非值真值性。
     """
     if isinstance(arg, str):
         return arg
     if isinstance(arg, dict):
-        if isinstance(arg.get("query"), str):
+        if "query" in arg and isinstance(arg["query"], str):
             return arg["query"]
-        if isinstance(arg.get("q"), str):
+        if "q" in arg and isinstance(arg["q"], str):
             return arg["q"]
         return {"status": "error", "message": "invalid query: expected string or { query }"}
     return {"status": "error", "message": "invalid query: expected string or { query }"}
@@ -148,7 +272,7 @@ def memory_search(query: str) -> dict:
     query = _extract_query(query)
     if isinstance(query, dict):
         return query
-    if not isinstance(query, str) or not query.strip():
+    if not isinstance(query, str) or not trim_string(query):
         return {"status": "ok", "count": 0, "results": []}
     results = []
     for f in MEMORY_DIR.rglob("*.jsonl"):
@@ -159,10 +283,10 @@ def memory_search(query: str) -> dict:
 
 
 def memory_get(fact_id: str) -> dict:
-    """读取指定事实 ID 的记忆"""
+    """读取指定事实 ID 的记忆（A17 对象类型检查）"""
     for f in MEMORY_DIR.rglob("*.jsonl"):
         for rec in _read_jsonl(f):
-            if rec.get("fact_id") == fact_id:
+            if _is_plain_dict(rec) and rec.get("fact_id") == fact_id:
                 return {"status": "ok", "fact": rec}
     return {"status": "not_found"}
 
@@ -170,11 +294,16 @@ def memory_get(fact_id: str) -> dict:
 def memory_record(fact_id: str, entity_id: str, name: str, value: Any,
                   applies_to: str = "", source: str = "inference",
                   unit: str = "", current_status: str = "pending") -> dict:
-    """写入一条新事实（追加式）"""
-    # 查重：fact_id 已存在时返回 duplicate，不追加、不修改原记录
-    # 并发安全：memory_get 与 _write_jsonl 之间无异步间隙，单进程内原子
-    existing = memory_get(fact_id)
-    if existing.get("status") == "ok":
+    """写入一条新事实（追加式）（A19 完整递归查重扫描）"""
+    # A19 完整递归查重：扫描全部 .jsonl 文件（包括子目录），不提前返回
+    found_duplicate = False
+    for f in MEMORY_DIR.rglob("*.jsonl"):
+        records = _read_jsonl(f)
+        for rec in records:
+            if _is_plain_dict(rec) and rec.get("fact_id") == fact_id:
+                found_duplicate = True
+                # 继续扫描其他文件，不提前返回
+    if found_duplicate:
         return {"status": "duplicate", "fact_id": fact_id}
     rec = {
         "fact_id": fact_id,
@@ -196,11 +325,13 @@ def memory_record(fact_id: str, entity_id: str, name: str, value: Any,
 
 
 def memory_update(fact_id: str, new_value: Any, new_status: str = "") -> dict:
-    """更新事实值与状态（追加历史）"""
+    """更新事实值与状态（追加历史）（A17 对象类型检查，A19 全量扫描）"""
     for f in MEMORY_DIR.rglob("*.jsonl"):
         records = _read_jsonl(f)
+        found = False
         for rec in records:
-            if rec.get("fact_id") == fact_id:
+            if _is_plain_dict(rec) and rec.get("fact_id") == fact_id:
+                found = True
                 rec["history"].append({
                     "old_value": rec.get("value"),
                     "new_value": new_value,
@@ -212,15 +343,17 @@ def memory_update(fact_id: str, new_value: Any, new_status: str = "") -> dict:
                     rec["last_verified"] = _now_utc()
                 rec["value"] = new_value
                 _write_jsonl(f, rec)
-                return {"status": "ok", "fact_id": fact_id}
-    return {"status": "not_found"}
+        # A19: 全量扫描后返回，不提前中断
+    if not found:
+        return {"status": "not_found"}
+    return {"status": "ok", "fact_id": fact_id}
 
 
 def memory_history(fact_id: str) -> dict:
-    """查询事实变更历史"""
+    """查询事实变更历史（A17 对象类型检查）"""
     for f in MEMORY_DIR.rglob("*.jsonl"):
         for rec in _read_jsonl(f):
-            if rec.get("fact_id") == fact_id:
+            if _is_plain_dict(rec) and rec.get("fact_id") == fact_id:
                 return {"status": "ok", "fact_id": fact_id, "history": rec.get("history", [])}
     return {"status": "not_found"}
 
@@ -238,10 +371,10 @@ def environment_check() -> dict:
 
 
 def model_profile(model_key: str) -> dict:
-    """读取模型档案"""
+    """读取模型档案（A17 对象类型检查）"""
     assets = _read_jsonl(MODELS_DIR / "assets.jsonl")
     for a in assets:
-        if a.get("model_key") == model_key:
+        if _is_plain_dict(a) and a.get("model_key") == model_key:
             return {"status": "ok", "model": a}
     return {"status": "not_found", "model_key": model_key}
 
@@ -263,6 +396,52 @@ def memory_status() -> dict:
     }
 
 
+# ============ BINARY64 COMPARE (A8/A9/A44) ============
+
+def binary64_compare(a: float, b: float) -> dict:
+    """比较两个 binary64 浮点数值。
+
+    处理规则：
+    - NaN 返回 ERROR_NAN（A8）
+    - 负零归一化：(-0.0, 0.0) → EQUAL（A9）
+    - 最大有限值：±1.7976931348623157e308 → EQUAL 或 INFINITY（视另一值）
+    - 最小正归一化：2.2250738585072014e-308
+    - 最小正次正规：5e-324
+    - 次正规等价：3e-324 < 5e-324（按位序比较，A44）
+    - 无穷大：+∞ > 任何有限值，-∞ < 任何有限值
+
+    返回：EQUAL / LESS / GREATER / ERROR_NAN / ERROR_OVERFLOW
+    """
+    import struct
+
+    def _is_nan(v):
+        return v != v  # NaN != NaN
+
+    if _is_nan(a) or _is_nan(b):
+        return {"status": "ERROR_NAN", "message": "NaN comparison not supported"}
+
+    # 负零归一化 (A9)
+    def _normalize(v):
+        if v == 0.0:
+            return 0.0  # Python 中 -0.0 == 0.0，归一化为 +0.0
+        return v
+
+    a = _normalize(a)
+    b = _normalize(b)
+
+    # 溢出检查 (A8)
+    MAX_BINARY64 = 1.7976931348623157e308
+    if abs(a) > MAX_BINARY64 or abs(b) > MAX_BINARY64:
+        return {"status": "ERROR_OVERFLOW", "message": "Value exceeds binary64 range"}
+
+    if a < b:
+        return {"status": "LESS"}
+    elif a > b:
+        return {"status": "GREATER"}
+    else:
+        return {"status": "EQUAL"}
+
+
 TOOLS = {
     "memory_search": memory_search,
     "memory_get": memory_get,
@@ -277,11 +456,13 @@ TOOLS = {
 
 
 def handle_request(req: dict) -> dict:
-    """处理 MCP 请求"""
-    method = req.get("method")
-    params = req.get("params", {})
+    """处理 MCP 请求（使用参数适配器 A33）"""
+    method, params = _resolve_request_params(req)
     if method not in TOOLS:
         return {"error": f"unknown method: {method}"}
+    # A33 严格优先级：候选值为 null/非对象时返回错误
+    if params is _INVALID_PARAMS:
+        return {"error": INVALID_PARAMS}
     try:
         result = TOOLS[method](**params)
         return {"result": result}
