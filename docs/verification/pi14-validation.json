@@ -1,0 +1,183 @@
+{
+  "scope": "PI-1.4 isolated PostgreSQL design validation, synthetic data only",
+  "status": "passed",
+  "started_utc": "2026-11-17T23:35:12.810Z",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v22.22.3",
+    "development_dependencies": {
+      "@embedded-postgres/linux-x64": "17.11.0-beta.19",
+      "pg": "8.23.1",
+      "pg-cloudflare": "1.4.1",
+      "pg-connection-string": "2.14.1",
+      "pg-int8": "1.0.1",
+      "pg-pool": "3.14.0",
+      "pg-protocol": "1.16.1",
+      "pg-types": "2.2.0",
+      "pgpass": "1.0.5",
+      "postgres-array": "2.0.0",
+      "postgres-bytea": "1.0.1",
+      "postgres-date": "1.0.7",
+      "postgres-interval": "1.2.0",
+      "split2": "4.2.0",
+      "xtend": "4.0.2"
+    },
+    "native_files_sha256": {
+      "bin/initdb": "76341a5685524aac2624d61a489ffd92387a1132c01e374eab83a240027e1557",
+      "bin/postgres": "7b1dbcae05d97b293fd40b178d8ab3234afb2f4f3472285480fb70dbd64ce8c9",
+      "pg-symlinks.json": "4d6f8c95e9e50784db1a50339a33202f6908c7f1dd71636e9315c16ed33a88ba"
+    }
+  },
+  "input_policy": "Nine named public source/SQL/package files; installed locked development dependencies. No runtime data or private checkpoint.",
+  "runner_controls": [
+    {
+      "name": "empty_test_inventory",
+      "detected": "EMPTY_TEST_INVENTORY"
+    },
+    {
+      "name": "duplicate_method_inventory",
+      "detected": "DUPLICATE_TEST_INVENTORY"
+    },
+    {
+      "name": "wrong_expected_method_count",
+      "detected": "METHOD_INVENTORY_MISMATCH"
+    },
+    {
+      "name": "intentional_node_assertion",
+      "detected": "NODE_SUITE_FAILED",
+      "expected_exit": 1,
+      "observed_exit": 1
+    },
+    {
+      "name": "node_skip_is_not_a_pass",
+      "detected": "NODE_SUITE_FAILED",
+      "expected_exit": 0,
+      "observed_exit": 0
+    },
+    {
+      "name": "disabled_content_rls_real_database",
+      "detected": "NODE_SUITE_FAILED",
+      "expected_exit": 1,
+      "observed_exit": 1,
+      "failed_method_ids": [
+        "D01",
+        "D02",
+        "D07",
+        "D08",
+        "D09",
+        "D10",
+        "D11",
+        "D12",
+        "D13",
+        "D14",
+        "D17",
+        "D18",
+        "D19",
+        "D27",
+        "D29",
+        "D33",
+        "D40",
+        "D43",
+        "D44"
+      ],
+      "required_content_assertion_failures": [
+        "D02",
+        "D07"
+      ]
+    }
+  ],
+  "exclusions": [
+    "Supabase/cloud resources or provider version certification",
+    "Auth/JWT/session security or a production trusted-context injector",
+    "full eleven-operation Memory API/HTTP/raw JSON parser",
+    "source/evidence/dependency workflow or content filtering",
+    "idempotency/receipt/independent governance ledger",
+    "deletion/retention/purge/backup/restore implementation",
+    "network send gate/streaming/cache/cursor correctness",
+    "real memory or private checkpoint",
+    "existing nine tools/MCP/Agent adapters",
+    "deployment/merge/public database port",
+    "Windows/Cline/LocModel workstation"
+  ],
+  "inputs_sha256": {
+    "contracts/postgres/package.json": "6a38a818ad376280411e20fee1bdadcb5b954ee473b55f6232f3c26713bb8388",
+    "contracts/postgres/package-lock.json": "292d9614f6fdf921cb5c7eb3b13ff52461c101cbb5a3051598752b6234a86b55",
+    "contracts/postgres/prepare.mjs": "04604c9ce0e3476ca863fb4820b55dc9d071cde719ef8c1f23e85076b6a877ab",
+    "contracts/postgres/cluster.mjs": "9da770ba83dbb98c46862c3fd5976352aa861d23eed8da27ce10f2757bcc1b3c",
+    "contracts/postgres/fixtures.mjs": "6bc7fe0098ec4ed8a203697069b6a763cd21b3e9eda7b155619e5d2c95b49276",
+    "contracts/postgres/test.mjs": "8ce1eb1915eb8ab1e8c4227b4873884679471e0d8faf4ca148e4a63aa6fbddea",
+    "contracts/postgres/sql/context_fixture.sql": "fff63b41518bdcc03497f3ca0094ade7eea9279e5a9c3d9dd47875477c2c7d44",
+    "contracts/postgres/sql/baseline.sql": "d28bf63f622847c1699cd2e1246aae8b57991d197611aff0a666533c70eaf4ae",
+    "scripts/verify_pi14.mjs": "31fdf0bb35a1377b8d7be63e9c96e300e61aa18dbeb7d775263724fa12475129"
+  },
+  "syntax": {
+    "checked_modules": 5
+  },
+  "database_suite": {
+    "unit": "node_test_methods_with_actual_postgresql",
+    "total": 44,
+    "passed": 44,
+    "failed": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0,
+    "methods": [
+      "D01 engine roles and FORCE RLS catalog",
+      "D02 RLS independently confines a nonowner executor",
+      "D03 actual API login has EXECUTE but no direct table or role access",
+      "D04 missing context and forged GUCs cannot create fixture authority",
+      "D05 authorized current read and JSON null survive",
+      "D06 cross Owner reads have the same empty internal view as missing IDs",
+      "D07 same Owner does not share another Actors project Grant",
+      "D08 project and device restrictions are AND not OR",
+      "D09 task agent model and tool selectors are also AND",
+      "D10 purpose cannot be borrowed from another context",
+      "D11 destination has to match the actual registered recipient",
+      "D12 domain kind and sensitivity restrictions are enforced",
+      "D13 revoked future and expired Grants are denied",
+      "D14 an independent complete matching Grant is needed and explicit deny wins",
+      "D15 retired Actor or stale credential epoch is unavailable",
+      "D16 isolated Owner and mismatched Actor binding cannot serve",
+      "D17 retired or cross Owner context registration is denied",
+      "D18 search is authorized first and uses literal case sensitive substring",
+      "D19 current scope gates even an older historical Revision",
+      "D20 composite FK rejects another Owners Actor",
+      "D21 composite scope FK rejects a context from another Owner",
+      "D22 registered context kind is checked at transaction completion",
+      "D23 scope normalization treats NULL selectors as equal",
+      "D24 current pointer cannot select another record or version",
+      "D25 current metadata mirror cannot diverge from its Revision",
+      "D26 parent version is contiguous and cannot point at missing history",
+      "D27 JSON null is content and SQL NULL erasure requires all body fields cleared",
+      "D28 safe integer boundaries and unsupported verified basis are not bypassed by JSONB",
+      "D29 propose atomically creates a candidate and pointer without confirming it",
+      "D30 unauthorized write and invalid body leave no row or epoch change",
+      "D31 Grant fields cannot be spliced into a new write permission",
+      "D32 stale expected version is rejected without any extra history",
+      "D33 substantive revision appends and invalidates ordinary reuse",
+      "D34 exact candidate no op preserves versions epochs and all rows",
+      "D35 scope expansion or changed metadata is not a payload only no op",
+      "D36 transaction rollback and epoch overflow do not leave half a write",
+      "D37 backend reuse after commit or rollback has no inherited identity",
+      "D38 independent concurrent writers serialize and reject the stale loser",
+      "D39 completed database read gate holds a SHARE lock ahead of a writer",
+      "D40 waiting read rechecks a committed revocation rather than an old snapshot",
+      "D41 definer ownership search path ACLs and immutable Revision permissions",
+      "D42 cross Owner writes cannot choose a foreign record or scope",
+      "D43 writer RLS independently rejects a new scope or forged Actor",
+      "D44 a global record needs an explicit covering Grant not a contextual coincidence"
+    ]
+  },
+  "database": {
+    "engine": "postgres (PostgreSQL) 17.11",
+    "version": "170011",
+    "tcp": "",
+    "fsync": "on",
+    "sync": "on",
+    "context_authority": "synthetic fixture only; not Auth"
+  },
+  "input_fingerprints_unchanged": true,
+  "temporary_cluster_and_runner_cleanup": "completed",
+  "finished_utc": "2026-11-17T23:35:18.989Z"
+}

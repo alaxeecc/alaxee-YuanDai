@@ -1,0 +1,50 @@
+# PI-1.4 — 隔离 PostgreSQL 设计验证
+
+> 开发实验，不是 Supabase 迁移、云端 Memory API 或本地记忆产品。仅支持本轮实测的 **非 root Linux x64 / Node 22+**。
+> 依据：[存储/安全设计](../../docs/architecture/PI_1_2_STORAGE_SECURITY.md)、[访问边界](../../docs/architecture/PI_1_ACCESS_LIFECYCLE.md)、[准入门禁](../../docs/architecture/PI_1_3_RELEASE_GATES.md)。实际证据与限制见[验证说明](../../docs/verification/PI_1_4_POSTGRES_VALIDATION.md)和[机器报告](../../docs/verification/pi14-validation.json)。
+
+## 1. 运行方式
+
+在仓库根目录，先用不启动程序的方式确认 `node` / `npm` 存在，再执行：
+
+```sh
+npm ci --prefix contracts/postgres --ignore-scripts --no-audit --no-fund
+node scripts/verify_pi14.mjs --report docs/verification/pi14-validation.json
+```
+
+- private 开发包精确 pin `@embedded-postgres/linux-x64@17.11.0-beta.19` 与 `pg@8.23.1`，lock 固定 15 个开发包。实测服务端为 **PostgreSQL 17.11**，不是从 npm 版本号推断成功。
+- 安装明确禁用生命周期脚本。原生包带 `postinstall`，本实验**不运行它或其 wrapper/download 脚本**；`prepare.mjs` 只校验并创建已审查 manifest 中的 14 个包内相对库链接，核对文件类型与执行权限。runner 不自动安装/下载。npm integrity、版本和输入哈希不是独立依赖/二进制安全审计。
+- 没有数据库 URL、数据目录或真实输入参数；仅可选写上述固定报告路径。不要手动把 `sql/` 或 fixture 脚本用于现有数据库，也不要把它们放进生产 migrations。
+- runner 仅复制九个明确的公开输入到本次拥有的短路径临时目录，链接已安装开发依赖；不复制 `data/`、私有检查点或用户 HOME。子进程环境用白名单重建，不继承 PG 设置、connection string、云凭据、NODE_OPTIONS/NODE_PATH、native 选择或 passfile。
+- 新集群使用随机、仅本次有效的假口令、SCRAM Unix socket、0700 目录/socket；`listen_addresses=''`、host HBA reject，**不监听 TCP，不开放公共数据库端口**。`fsync` / `synchronous_commit` 保持 on。每次验证重新 initdb；不采用已有服务，不连接 Supabase。
+- 正常/测试失败后关闭连接和服务、删除本次拥有的临时集群/副本；超时/中断时 verifier 终止自己的子进程组并清理。任何测试跳过、取消、发现数不符、进程异常或清理失败都不能记通过。强制关闭整个 sandbox/不可捕获的 SIGKILL 不属于清理保证，不提供自动清理他人目录的命令。
+
+## 2. 最小可执行切片
+
+| 文件 | 作用与边界 |
+|---|---|
+| `sql/context_fixture.sql` | 建七个受限角色和**测试专用** backend PID + transaction ID + session login 绑定；只有 fixture 管理员能建立上下文，API 不能用 GUC 自报身份 |
+| `sql/baseline.sql` | 七张 core 表的 Owner 复合 FK、scope 规范化/类型约束、当前 Revision/父版本/镜像约束、RLS、四个受控实验函数 |
+| `cluster.mjs` / `prepare.mjs` | 只启动新假集群、显式 socket 连接、核对引擎版本与关闭；不操作系统用户，不接受远程配置 |
+| `fixtures.mjs` / `test.mjs` | 两个虚构 Owner、三个 Actor、多种注册 context；实际 SQL 正反例、独立连接竞争、回滚和 runner 的故意破坏分支 |
+| `../../scripts/verify_pi14.mjs` | 语法/发现数/真实套件、单列反向控制、执行前后/副本指纹与固定报告 |
+
+API 登录 `pi14_api` 只有连接、入口 schema USAGE/函数 EXECUTE；没有内容/控制/上下文表 DML、DDL 或执行者角色 membership。内容/控制表均 ENABLE + FORCE RLS。read/write/policy/integrity/context-reader 执行者均非登录、非表 Owner、非 superuser、无 BYPASSRLS；SECURITY DEFINER 函数固定 `search_path=pg_catalog`、撤销 PUBLIC EXECUTE、使用静态/参数化 SQL。为 row-locking SELECT 所需，reader 仅有 principals 的 `data_epoch` 列 UPDATE 权限，其 UPDATE policy 的 WITH CHECK=false，不能实际改值；实际锁行为单独测试。
+
+**fixture 管理员是强权测试引导者，不是认证实现。**普通请求测试使用实际 `pi14_api` 登录；独立 RLS 测试由管理员绑定本次假事务后 `SET LOCAL ROLE` 到受限执行者，约束测试用管理员故意提交非法关系。管理员本身仍可越过 RLS/读取假数据；不能把这个实验描述成数据库管理员无法读取内容或已验证 Supabase Auth。生产可信上下文注入器、issuer/subject 映射、会话验证仍未实现。
+
+四个入口仅为数据库行为探针，不是 API 0.1 完整服务或 wire 错误映射：
+
+- `read_current` / `search_current`：Owner SHARE 锁后重读 Actor/Grant，默认仅 active 且未擦除的当前版。search 是大小写敏感 title 字面子串，需 read 与 search 权限，不提供 HTTP/分页/向量检索。无权/不存在返回相同内部空集，不证明所有错误/时间侧路等价。
+- `propose`：Owner UPDATE 锁后新建 candidate/unknown v1、当前指针并增加 data_epoch，不自动确认或让普通读取返回候选。
+- `revise`：旧/新范围均须许可，expected_version 必须匹配；追加 parent=version−1 的 candidate/unknown，更新当前指针和两个 epoch；精确 candidate no-op 不新增版/epoch。没有幂等键、receipt 或 Evidence 确认通道。
+
+allow 必须由**一个完整、当前匹配的 Grant**覆盖动作、domain/kind/sensitivity、scope、purpose、destination 和有效区间；显式 deny 优先。所有非空 scope 限制 AND 匹配，context 必须同 Owner、类型正确且 active；Grant 必须覆盖目标记录范围，不能以“这次请求来自项目甲”为由将项目许可升级成 user 全局读写。历史探针也经过 Item 的当前屏障；本切片只公开当前读取，不是完整历史 API。
+
+## 3. 不可外推
+
+- SQL 函数只接收本实验假数据，不完整重做 PI-1.2 的 JSON/Unicode/字节/递归预算及敏感过滤；禁止开放真实写入或直接当已安全的 Memory API 复用。
+- 不实现来源/Evidence/依赖、审核/删除/清理/保留、幂等/独立治理/已用键、备份/恢复/迁移或网络发送 gate。对 JSON null / SQL NULL 的验证不是实际删除证明；数据库 SHARE gate 的竞争结果也不是 HTTP/模型外发证明。
+- 模拟保留/会话期限若后来使用，只能是可调合成参数。本轮不配置或批准真实数据保留策略，不认证供应商能力。
+- 原九工具、PI-1.2 契约、PI-1.3 设计及旧报告不变；不读取真实记忆/历史私有检查点，不创建收费/云资源，不部署或合并。
+- C-01..06 与 R-01..08 仍需后续相应决定/验收；本实验只为部分数据库设计提供证据，**整个 PI-1 未验收、未进入 PI-2 云端实施**。目标仍是 Supabase PostgreSQL + 受控 MCP/统一 Memory API，不是本地 JSONL/Git 记忆同步。

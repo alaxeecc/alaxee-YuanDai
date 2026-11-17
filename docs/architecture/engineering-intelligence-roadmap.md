@@ -1,6 +1,6 @@
 # ALAXEE Personal Intelligence — 持续学习与工程智能路线图
 
-> 状态：EI-0 定向稳定化与限定收尾已交付 Draft；当前为 PI-1.3 安全/运维设计收口，持续学习/云端服务未实现\
+> 状态：EI-0 与 PI-1.1/1.2/1.3 前置已交付 Draft；当前 PI-1.4 隔离 PostgreSQL 假数据验证，持续学习/云端服务未实现\
 > 适用项目：ALAXEE Personal Intelligence  
 > 架构原则：云端优先、自动采集、证据驱动、跨 Agent 复用、最小化本地依赖
 
@@ -145,7 +145,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ### EI-0 — 保护现有数据完整性（PI-0 文件基础）
 
-状态：PI-0.1/PI-0.2 的定向实现、合成回归和假数据入口已交付 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，限定工程证据已复核，[工程收尾清单](../verification/PI_0_CLOSEOUT.md)已归档，未合并。PI-1.1/1.2 基础设计与可执行契约已另行交付，随后用户批准 PI-1.3 文档收口，当前工作以 [PROJECT_STATE](../../PROJECT_STATE.md) 为准。实现与公开证据见 [PI-0.2 说明](../verification/PI_0_2_UPDATE_INTEGRITY.md)。读视图去重与 no-op 控制不删除旧物理版本，也不代表整个 PI-0、真实资产迁移、Windows、云端或完整产品已验收。真实目标的历史单次检查汇总仍私有，本轮设计不重复读取。
+状态：PI-0.1/PI-0.2 的定向实现、合成回归和假数据入口已交付 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，限定工程证据已复核，[工程收尾清单](../verification/PI_0_CLOSEOUT.md)已归档，未合并。后续 PI-1.1/1.2/1.3 分别交付基础/契约/安全运维设计，本次单独批准 PI-1.4 临时假数据库验证，当前以 [PROJECT_STATE](../../PROJECT_STATE.md) 为准。实现与公开证据见 [PI-0.2 说明](../verification/PI_0_2_UPDATE_INTEGRITY.md)。读视图去重/no-op 不删除旧物理版本，数据库实验也不代表整个 PI-0、真实迁移、Windows、云端或产品已验收。真实目标历史单次检查汇总仍私有，本轮不重复读取。
 
 目标：确保现有 JSONL 系统的写入和更新不会制造重复记录或破坏文件。
 
@@ -159,7 +159,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ### EI-1 — 确定云端数据契约与安全基线
 
-状态：PI-1.1 的[统一知识契约](PI_1_FOUNDATION_CONTRACTS.md)、[访问/生命周期](PI_1_ACCESS_LIFECYCLE.md)和[legacy/恢复边界](PI_1_LEGACY_AND_RECOVERY.md)，以及 PI-1.2 的[可执行 API 契约](../../contracts/memory-api/README.md)、[最小物理/安全设计](PI_1_2_STORAGE_SECURITY.md)与[离线合成验证](../verification/PI_1_2_CONTRACT_VALIDATION.md)已交付。用户另行批准后，PI-1.3 形成[身份/用户控制](PI_1_3_IDENTITY_CONTROL.md)、[数据保护](PI_1_3_DATA_PROTECTION.md)与[准入/迁移验收](PI_1_3_RELEASE_GATES.md)规格；24 条新反例是静态设计，不是 Auth/RLS/备份测试。EI-1/整个 PI-1 尚待联合复审、产品参数/资源决定及后续实现验收；本轮不改代码、不创建资源。
+状态：PI-1.1 的[统一知识契约](PI_1_FOUNDATION_CONTRACTS.md)、[访问/生命周期](PI_1_ACCESS_LIFECYCLE.md)和[legacy/恢复边界](PI_1_LEGACY_AND_RECOVERY.md)，PI-1.2 的[可执行契约](../../contracts/memory-api/README.md)、[最小物理/安全设计](PI_1_2_STORAGE_SECURITY.md)与[离线验证](../verification/PI_1_2_CONTRACT_VALIDATION.md)，及 PI-1.3 的[身份/控制](PI_1_3_IDENTITY_CONTROL.md)、[数据保护](PI_1_3_DATA_PROTECTION.md)、[准入/迁移](PI_1_3_RELEASE_GATES.md)规格已交付。PI-1.3 的 24 条反例仍是静态设计；本次另获批准的 [PI-1.4 开发包](../../contracts/postgres/README.md)在 Arena 临时假 PostgreSQL 17.11 上实际通过 44 个数据库方法和 6 项单列 runner 对照，见[证据与限制](../verification/PI_1_4_POSTGRES_VALIDATION.md)。只补部分作用域/RLS/复合约束/版本/锁/回滚证据，不实现真实 Auth、完整 API、幂等/独立治理、删除/备份/恢复或迁移；没有公共数据库端口，临时服务已清理，九工具/真实数据不动。EI-1/整个 PI-1 尚待联合复审与 C-01..06 产品/资源决定；未进入 PI-2、不创建云资源、不部署/合并。
 
 目标：把普通记忆和工程经验纳入同一个可扩展的数据体系。
 
