@@ -1,0 +1,16 @@
+{"name":"all_candidates_first_wins","request":{"method":"echo","params":{"arguments":{"chosen":1},"tool_call":{"arguments":{"chosen":2}}},"tool_call":{"arguments":{"chosen":3}},"arguments":{"chosen":4}},"method":"echo","args":{"chosen":1}}
+{"name":"nested_params_arguments","request":{"method":"echo","params":{"tool_call":{"arguments":{"chosen":2}}},"tool_call":{"arguments":{"chosen":3}},"arguments":{"chosen":4}},"method":"echo","args":{"chosen":2}}
+{"name":"root_tool_call","request":{"method":"echo","tool_call":{"arguments":{"chosen":3}},"arguments":{"chosen":4}},"method":"echo","args":{"chosen":3}}
+{"name":"root_arguments","request":{"method":"echo","arguments":{"chosen":4}},"method":"echo","args":{"chosen":4}}
+{"name":"flat_params","request":{"method":"echo","params":{"chosen":5}},"method":"echo","args":{"chosen":5}}
+{"name":"missing_all","request":{"method":"echo"},"method":"echo","args":{}}
+{"name":"empty_object_does_not_fall_through","request":{"method":"echo","params":{"arguments":{}},"arguments":{"chosen":4}},"method":"echo","args":{}}
+{"name":"null_candidate_no_fallback","request":{"method":"echo","params":{"arguments":null},"arguments":{"chosen":4}},"method":"echo","invalid":true}
+{"name":"array_candidate_no_fallback","request":{"method":"echo","params":{"tool_call":{"arguments":[]}},"arguments":{"chosen":4}},"method":"echo","invalid":true}
+{"name":"root_arguments_null","request":{"method":"echo","arguments":null},"method":"echo","invalid":true}
+{"name":"params_null_without_other_candidate","request":{"method":"echo","params":null},"method":"echo","invalid":true}
+{"name":"params_array_without_other_candidate","request":{"method":"echo","params":[]},"method":"echo","invalid":true}
+{"name":"params_null_does_not_beat_root_arguments","request":{"method":"echo","params":null,"arguments":{"chosen":4}},"method":"echo","args":{"chosen":4}}
+{"name":"params_array_does_not_beat_root_call","request":{"method":"echo","params":[],"tool_call":{"arguments":{"chosen":3}}},"method":"echo","args":{"chosen":3}}
+{"name":"invalid_intermediate_container_is_not_a_candidate","request":{"method":"echo","params":{"tool_call":null},"arguments":{"chosen":4}},"method":"echo","args":{"chosen":4}}
+{"name":"parameters_is_not_a_candidate","request":{"method":"echo","params":{"tool_call":{"parameters":{"forbidden":true}}},"arguments":{"chosen":4}},"method":"echo","args":{"chosen":4}}

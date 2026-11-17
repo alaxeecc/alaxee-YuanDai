@@ -1,0 +1,112 @@
+{
+  "scope": "PI-0.1 local working-tree snapshot",
+  "started_utc": "2026-11-17T18:26:52.811Z",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v22.22.3",
+    "python": "Python 3.11.2"
+  },
+  "suites": {
+    "node_reader": {
+      "unit": "fixture_cases",
+      "total": 86,
+      "passed": 86,
+      "skipped": 0
+    },
+    "node_v2": {
+      "unit": "assertions",
+      "total": 97,
+      "passed": 97,
+      "skipped": 0
+    },
+    "node_safety": {
+      "unit": "tests",
+      "total": 29,
+      "passed": 29,
+      "skipped": 0
+    },
+    "python_discovery": {
+      "unit": "test_methods",
+      "total": 88,
+      "passed": 88,
+      "skipped": 0,
+      "methods_by_module": {
+        "test_python_read": 1,
+        "test_v2_python": 57,
+        "test_memory_safety": 30
+      }
+    }
+  },
+  "runner_controls": [
+    {
+      "name": "node_reader",
+      "exit_code": 1,
+      "expected_failure_detected": true
+    },
+    {
+      "name": "node_v2",
+      "exit_code": 1,
+      "expected_failure_detected": true
+    },
+    {
+      "name": "node_safety",
+      "exit_code": 1,
+      "expected_failure_detected": true
+    },
+    {
+      "name": "python_reader",
+      "exit_code": 1,
+      "expected_failure_detected": true
+    },
+    {
+      "name": "python_v2",
+      "exit_code": 1,
+      "expected_failure_detected": true
+    },
+    {
+      "name": "python_safety",
+      "exit_code": 1,
+      "expected_failure_detected": true
+    },
+    {
+      "name": "node_v2_skip_accounting",
+      "skipped": 1,
+      "counted_as_pass": false
+    },
+    {
+      "name": "python_v2_skip_accounting",
+      "unit": "test_methods",
+      "total": 57,
+      "passed": 56,
+      "skipped": 1,
+      "counted_as_pass": false
+    }
+  ],
+  "exclusions": [
+    "real runtime data",
+    "Windows validation",
+    "CI",
+    "concurrency/crash recovery",
+    "cloud/sync"
+  ],
+  "inputs_sha256": {
+    "mcp/server.mjs": "05489bcb4651d609ea27c9f9aa577f11ce14ca4d56467024acc6e7ac98e4e682",
+    "mcp/server.py": "5ed32c3a7731496d49102b19fb99a74fc4cb4bb512bfa56a5ef31c8a75b653de",
+    "test_data.jsonl": "bf7aeff8b5444f309c8b3ea1e186d98e09e5c67c42f4601e1a8721eb4fe2ee98",
+    "test_request_data.jsonl": "c590a802ad36a0b483156a8f74bc6308a1cd14c41480b04362ffac58d31f5ac5",
+    "test_nodejs_read.mjs": "0dff848c3aa6de6e04461feddfcae56db891838d3a002bd862e171fd1b21b740",
+    "test_v2_nodejs.mjs": "87efc7fb6e894a7d835ff3215c4868ef0eeb92cc01ef65b098a7dca8c89c8963",
+    "test_memory_safety.mjs": "161b592acab808e21a62c9a6d1fe9581b18a8d51726a4d617bc1523b49f902e5",
+    "test_python_read.py": "1c017cab971823f7325ee117228c20a4863cf8abe9af0520db486102e5952298",
+    "test_v2_python.py": "a797984d3dd2ef3d06b8e733c0f4ca77633973fe7ed7b52932a591ce46d7320b",
+    "test_memory_safety.py": "f34758b14f6c29da51d52deb079ab64348ff8f9529f53e1d43a1623958bc103d",
+    "scripts/verify_pi01.mjs": "255b7ee8bc2b3c5d68eb3547ec143b91e5259647a39bef28065bfb7206cec939"
+  },
+  "fixtures": {
+    "reader_cases": 86,
+    "parameter_cases": 16
+  },
+  "success": true,
+  "finished_utc": "2026-11-17T18:26:54.529Z"
+}
