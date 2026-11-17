@@ -1,8 +1,8 @@
 """Local memory tools / CLI, not a complete MCP transport.
 
-Storage roots are trusted initialization, never request parameters. PI-0.1 retains
-legacy append files and first-match reads; PI-0.2 owns version resolution and
-transaction/concurrency design. See docs/verification/PI_0_1_STABILIZATION.md.
+Storage roots are trusted initialization, never request parameters. PI-0.2 keeps
+a byte-preserving version log, current views, and atomic replacement under a
+cooperative Node/Python writer lock. It is not a cloud database or full MCP server.
 """
 import json
 import math
@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from json import JSONDecodeError
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 NUMERIC_CONTRACT = "NUMERIC_CONTRACT"
 RECORD_SCHEMA = "RECORD_SCHEMA"
@@ -19,6 +20,8 @@ INVALID_PARAMS = "INVALID_PARAMS"
 FILE_READ_ERROR = "FILE_READ_ERROR"
 FILE_DECODE_ERROR = "FILE_DECODE_ERROR"
 FILE_WRITE_ERROR = "FILE_WRITE_ERROR"
+MEMORY_CONFLICT = "MEMORY_CONFLICT"
+WRITE_BUSY = "WRITE_BUSY"
 
 
 class NumericContractError(Exception):
@@ -35,6 +38,14 @@ class FileDecodeError(Exception):
 
 class FileWriteError(Exception):
     code = FILE_WRITE_ERROR
+
+
+class MemoryConflictError(Exception):
+    code = MEMORY_CONFLICT
+
+
+class MemoryBusyError(Exception):
+    code = WRITE_BUSY
 
 
 class RecordSchemaError(Exception):
@@ -107,25 +118,37 @@ def _strict_decode(text: str) -> Any:
     return decoder.decode(text)
 
 
-def _read_text(path: Path) -> str:
+def _read_bytes(path):
     try:
-        raw = path.read_bytes()
+        return path.read_bytes()
     except OSError as error:
         raise FileReadError(f"Cannot read {path}: {error}") from error
+
+
+def _decode_bytes(raw, path):
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError as error:
         raise FileDecodeError(f"UTF-8 decode failed ({path}): {error}") from error
 
 
+def _read_text(path):
+    return _decode_bytes(_read_bytes(path), path)
+
+
 def _read_jsonl(path: Path, missing_ok: bool = False) -> list[Any]:
     path = Path(path)
     try:
-        content = trim_string(_read_text(path))
+        content = _read_text(path)
     except FileReadError as error:
         if missing_ok and isinstance(error.__cause__, FileNotFoundError):
             return []
         raise
+    return _parse_jsonl(content)
+
+
+def _parse_jsonl(content):
+    content = trim_string(content)
     if not content:
         return []
     try:
@@ -188,8 +211,8 @@ def _assert_directory(path: Path):
         raise FileReadError(f"Expected a non-symlink directory: {path}")
 
 
-def scan_jsonl_files(directory: Path) -> list[str]:
-    """Explicit fail-closed traversal: pathlib.rglob may suppress access errors."""
+def scan_jsonl_files(directory: Path, writer_root=None) -> list[str]:
+    """Fail-closed traversal; only memory catalogs exclude reserved writer scratch."""
     directory = Path(directory)
     _assert_directory(directory)
     try:
@@ -197,11 +220,18 @@ def scan_jsonl_files(directory: Path) -> list[str]:
             entries = sorted(iterator, key=lambda entry: entry.name)
         files = []
         for entry in entries:
+            # Skip before stat: these own-writer artifacts may disappear after
+            # scandir, unlike persistent JSONL inputs whose errors remain fatal.
+            if writer_root is not None and (
+                (directory == writer_root and entry.name == ".pi-write.lock")
+                or (entry.name.startswith(".pi-write-") and entry.name.endswith(".tmp"))
+            ):
+                continue
             info = entry.stat(follow_symlinks=False)
             if _is_link(info):
                 continue
             if stat.S_ISDIR(info.st_mode):
-                files.extend(f"{entry.name}/{name}" for name in scan_jsonl_files(Path(entry.path)))
+                files.extend(f"{entry.name}/{name}" for name in scan_jsonl_files(Path(entry.path), writer_root))
             elif stat.S_ISREG(info.st_mode) and entry.name.endswith(".jsonl"):
                 files.append(entry.name)
         return sorted(files)
@@ -269,15 +299,45 @@ def _now_utc():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _canonical(value):
+    def normalize(item):
+        if type(item) in (int, float):
+            return _checked_number(item)
+        if type(item) is list:
+            return [normalize(child) for child in item]
+        if type(item) is dict:
+            return {key: normalize(child) for key, child in item.items()}
+        return item
+    return json.dumps(normalize(value), sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+
+
+def _merge_history(entries):
+    # Ordered multiset union, preserving repeated identical events inside one
+    # cumulative history. Original legacy event contents are never rewritten.
+    merged, maximum = [], {}
+    for _, record in entries:
+        history = record.get("history", [])
+        if type(history) is not list:
+            raise RecordSchemaError("Matched record history must be an array")
+        counts = {}
+        for event in history:
+            key = _canonical(event)
+            occurrence = counts.get(key, 0) + 1
+            counts[key] = occurrence
+            if occurrence > maximum.get(key, 0):
+                merged.append(event)
+                maximum[key] = occurrence
+    return merged
+
+
 class _MemoryStore:
     def __init__(self, data_dir):
-        # No reads, writes or directory creation at import/initialization time.
         self.data_dir = Path(os.path.abspath(data_dir))
         self.memory_dir = self.data_dir / "memory"
 
     def _files(self):
         _assert_directory(self.data_dir)
-        return scan_jsonl_files(self.memory_dir)
+        return scan_jsonl_files(self.memory_dir, self.memory_dir)
 
     def _checked_file(self, path, root, allow_missing=False):
         try:
@@ -294,41 +354,150 @@ class _MemoryStore:
             info = path.lstat()
         except FileNotFoundError as error:
             if allow_missing:
-                return
+                return None
             raise FileReadError(f"Cannot inspect {path}: {error}") from error
         except OSError as error:
             raise FileReadError(f"Cannot inspect {path}: {error}") from error
         if _is_link(info) or not stat.S_ISREG(info.st_mode):
             raise FileReadError(f"Expected a regular non-symlink file: {path}")
+        return info
 
     def _read_memory(self, path):
         self._checked_file(path, self.memory_dir)
         return _read_jsonl(path)
 
-    def _append(self, path, record):
+    def _catalog(self, history_id=_NOT_FOUND):
+        by_id, records_by_path, entries = {}, {}, []
+        first_error = None
+        for filename in self._files():
+            path = self.memory_dir / filename
+            try:
+                records = self._read_memory(path)
+                records_by_path[path] = records
+                for record in records:
+                    entry = (path, record)
+                    entries.append(entry)
+                    if _is_plain_dict(record) and type(record.get("fact_id")) is str and trim_string(record["fact_id"]):
+                        if (history_id is True or record["fact_id"] == history_id) and "history" in record and type(record["history"]) is not list:
+                            raise RecordSchemaError("Matched record history must be an array")
+                        by_id.setdefault(record["fact_id"], []).append(entry)
+            except (FileReadError, FileDecodeError, NumericContractError, RecordSchemaError, OSError) as error:
+                if first_error is None:
+                    first_error = (path, error)
+        if first_error:
+            path, error = first_error
+            code = getattr(error, "code", FILE_READ_ERROR)
+            wrapped = RuntimeError(f"{code}: {path}: {error}")
+            wrapped.code = code
+            raise wrapped from error
+        return by_id, records_by_path, entries
+
+    def _current(self, store, fact_id, for_write=False):
+        entries = store[0].get(fact_id)
+        if not entries:
+            return None
+        per_file = {}
+        for path, record in entries:
+            per_file[path] = (path, record)
+        candidates = list(per_file.values())
+        if len(candidates) > 1 and (for_write or any(_canonical(record) != _canonical(candidates[0][1]) for _, record in candidates)):
+            raise MemoryConflictError(f"MEMORY_CONFLICT: {fact_id} has copies in multiple files; automatic overwrite refused")
+        path, record = candidates[0]
+        return path, {**record, "history": _merge_history(entries)}
+
+    def _current_records(self, store):
+        seen, records = set(), []
+        for _, record in store[2]:
+            fact_id = record.get("fact_id") if _is_plain_dict(record) else None
+            if type(fact_id) is str and fact_id in store[0]:
+                if fact_id in seen:
+                    continue
+                seen.add(fact_id)
+                records.append(self._current(store, fact_id)[1])
+            else:
+                records.append(record)
+        return records
+
+    def _with_write_lock(self, task):
+        _assert_directory(self.data_dir)
+        _assert_directory(self.memory_dir)
+        lock = self.memory_dir / ".pi-write.lock"
+        try:
+            lock.mkdir(mode=0o700)
+        except FileExistsError as error:
+            raise MemoryBusyError("WRITE_BUSY: another writer or an unrecovered lock exists") from error
+        except OSError as error:
+            raise FileWriteError(f"Cannot acquire write lock: {error}") from error
+        owner = lock.lstat()
+        result = failure = None
+        try:
+            result = task()
+        except BaseException as error:
+            failure = error
+        try:
+            info = lock.lstat()
+            if _is_link(info) or (info.st_dev, info.st_ino) != (owner.st_dev, owner.st_ino):
+                raise OSError("Write lock identity changed")
+            os.rmdir(lock)
+        except OSError as error:
+            if failure is not None:
+                failure.lock_cleanup_error = error
+            else:
+                result = {**result, "warning": "WRITE_LOCK_CLEANUP_REQUIRED"}
+        if failure is not None:
+            raise failure
+        return result
+
+    def _atomic_append(self, path, record, expected_records):
         _json_value(record)
         payload = json.dumps(record, ensure_ascii=True, allow_nan=False) + "\n"
         _strict_decode(payload)
-        # ASCII escapes also preserve JSON strings containing escaped lone surrogates.
-        encoded = payload.encode("utf-8")
-        self._checked_file(path, self.memory_dir, allow_missing=True)
-        descriptor = None
+        info = self._checked_file(path, self.memory_dir, allow_missing=True)
+        if info is not None and info.st_nlink != 1:
+            raise FileWriteError("Refusing a multiply linked file")
+        original = _read_bytes(path) if info is not None else b""
+        if _canonical(_parse_jsonl(_decode_bytes(original, path))) != _canonical(expected_records):
+            raise MemoryConflictError("MEMORY_CONFLICT: target changed since preflight")
+        separator = b"\n" if original and not original.endswith(b"\n") else b""
+        image = original + separator + payload.encode("utf8")
+        if _canonical(_parse_jsonl(_decode_bytes(image, path))) != _canonical([*expected_records, record]):
+            raise RecordSchemaError("RECORD_SCHEMA: legacy format cannot be safely extended; controlled conversion required")
+        temp = path.parent / (".pi-write-" + uuid4().hex + ".tmp")
+        descriptor, created = None, False
         try:
-            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-            descriptor = os.open(path, flags | getattr(os, "O_BINARY", 0), 0o600)
-            info = os.fstat(descriptor)
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise OSError("Refusing a special file or multiply linked file")
-            # A write error may have partial OS side effects. This unit guarantees
-            # no write on preflight failure, not crash-safe or concurrent transactions.
-            with os.fdopen(descriptor, "ab") as stream:
-                descriptor = None
-                stream.write(encoded)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+            descriptor = os.open(temp, flags, (info.st_mode & 0o777) if info is not None else 0o600)
+            created = True
+            temporary_info = os.fstat(descriptor)
+            if not stat.S_ISREG(temporary_info.st_mode) or temporary_info.st_nlink != 1:
+                raise OSError("Invalid temporary file")
+            offset = 0
+            while offset < len(image):
+                written = os.write(descriptor, image[offset:])
+                if written <= 0:
+                    raise OSError("Incomplete temporary write")
+                offset += written
+            os.fsync(descriptor)
+            os.close(descriptor)
+            descriptor = None
+            latest = self._checked_file(path, self.memory_dir, allow_missing=True)
+            if (latest is None) != (info is None) or (latest is not None and (latest.st_nlink != 1 or _read_bytes(path) != original)):
+                raise MemoryConflictError("MEMORY_CONFLICT: target changed before replacement")
+            os.replace(temp, path)
+        except (FileReadError, FileDecodeError, MemoryConflictError):
+            raise
         except OSError as error:
-            raise FileWriteError(f"Cannot append {path}: {error}") from error
+            raise FileWriteError(f"Cannot replace {path}: {error}") from error
         finally:
-            if descriptor is not None:
-                os.close(descriptor)
+            try:
+                if descriptor is not None:
+                    os.close(descriptor)
+            finally:
+                if created:
+                    try:
+                        temp.unlink()
+                    except FileNotFoundError:
+                        pass
 
     def _machine_id(self):
         root = self.data_dir / "machine"
@@ -348,32 +517,6 @@ class _MemoryStore:
         self._checked_file(path, root)
         return _read_jsonl(path)
 
-    def _scan(self, fact_id, stage=False):
-        duplicate = False
-        selected = first_error = None
-        for filename in self._files():
-            path = self.memory_dir / filename
-            try:
-                for record in self._read_memory(path):
-                    if _is_plain_dict(record) and record.get("fact_id") == fact_id:
-                        duplicate = True
-                        # Keep the first-match policy for PI-0.2; stage only one
-                        # append, and finish ALL reads before initiating it.
-                        if stage and selected is None:
-                            if type(record.get("history")) is not list:
-                                raise RecordSchemaError("Matched record history must be an array")
-                            selected = (path, record)
-            except (FileReadError, FileDecodeError, NumericContractError, RecordSchemaError, OSError) as error:
-                if first_error is None:
-                    first_error = (path, error)
-        if first_error:
-            path, error = first_error
-            code = getattr(error, "code", FILE_READ_ERROR)
-            wrapped = RuntimeError(f"{code}: {path}: {error}")
-            wrapped.code = code
-            raise wrapped from error
-        return duplicate, selected
-
     def memory_search(self, query=_NOT_FOUND, *, q=_NOT_FOUND):
         arg = query if query is not _NOT_FOUND else q
         if type(arg) is not str:
@@ -381,19 +524,16 @@ class _MemoryStore:
         if not trim_string(arg):
             return {"status": "ok", "count": 0, "results": []}
         results = []
-        for filename in self._files():
-            for record in self._read_memory(self.memory_dir / filename):
-                if arg.lower() in json.dumps(record, ensure_ascii=False, separators=(",", ":")).lower():
-                    results.append(record)
+        for record in self._current_records(self._catalog(True)):
+            searchable = {key: value for key, value in record.items() if key != "history"} if _is_plain_dict(record) else record
+            if arg.lower() in json.dumps(searchable, ensure_ascii=False, separators=(",", ":")).lower():
+                results.append(record)
         return {"status": "ok", "count": len(results), "results": results}
 
     def memory_get(self, fact_id):
         _text_field(fact_id, "fact_id", True)
-        for filename in self._files():
-            for record in self._read_memory(self.memory_dir / filename):
-                if _is_plain_dict(record) and record.get("fact_id") == fact_id:
-                    return {"status": "ok", "fact": record}
-        return {"status": "not_found", "fact_id": fact_id}
+        selected = self._current(self._catalog(fact_id), fact_id)
+        return {"status": "ok", "fact": selected[1]} if selected else {"status": "not_found", "fact_id": fact_id}
 
     def memory_record(self, fact_id, entity_id, name, value, applies_to="", source="inference", unit="", current_status="pending"):
         for key, val in {"fact_id": fact_id, "entity_id": entity_id, "name": name}.items():
@@ -401,39 +541,51 @@ class _MemoryStore:
         for key, val in {"applies_to": applies_to, "source": source, "unit": unit, "current_status": current_status}.items():
             _text_field(val, key)
         _json_value(value)
-        duplicate, _ = self._scan(fact_id)
-        if duplicate:
-            return {"status": "duplicate", "fact_id": fact_id}
-        self._append(self.memory_dir / "facts.jsonl", {
-            "fact_id": fact_id, "entity_id": entity_id, "machine_id": self._machine_id(),
-            "name": name, "value": value, "unit": unit, "applies_to": applies_to,
-            "current_status": current_status, "source": source, "first_recorded": _now_utc(),
-            "last_verified": _now_utc(), "verification_result": None, "history": [],
-        })
-        return {"status": "ok", "fact_id": fact_id}
+
+        def write():
+            store = self._catalog()
+            if fact_id in store[0]:
+                return {"status": "duplicate", "fact_id": fact_id}
+            path = self.memory_dir / "facts.jsonl"
+            self._atomic_append(path, {
+                "fact_id": fact_id, "entity_id": entity_id, "machine_id": self._machine_id(),
+                "name": name, "value": value, "unit": unit, "applies_to": applies_to,
+                "current_status": current_status, "source": source, "first_recorded": _now_utc(),
+                "last_verified": _now_utc(), "verification_result": None, "history": [],
+            }, store[1].get(path, []))
+            return {"status": "ok", "fact_id": fact_id}
+
+        return self._with_write_lock(write)
 
     def memory_update(self, fact_id, new_value, new_status=""):
         _text_field(fact_id, "fact_id", True)
         _text_field(new_status, "new_status")
         _json_value(new_value)
-        _, selected = self._scan(fact_id, stage=True)
-        if selected is None:
-            return {"status": "not_found", "fact_id": fact_id}
-        path, record = selected
-        updated = {**record, "value": new_value, "history": [*record["history"], {
-            "old_value": record.get("value"), "new_value": new_value,
-            "timestamp": _now_utc(), "source": "memory_update",
-        }]}
-        if new_status:
-            updated["current_status"] = new_status
-            updated["last_verified"] = _now_utc()
-        self._append(path, updated)
-        return {"status": "ok", "fact_id": fact_id}
+
+        def write():
+            store = self._catalog(fact_id)
+            selected = self._current(store, fact_id, for_write=True)
+            if selected is None:
+                return {"status": "not_found", "fact_id": fact_id}
+            path, record = selected
+            if "value" in record and _canonical(record["value"]) == _canonical(new_value) and (not new_status or new_status == record.get("current_status")):
+                return {"status": "unchanged", "fact_id": fact_id}
+            updated = {**record, "value": new_value, "history": [*record["history"], {
+                "old_value": record.get("value"), "new_value": new_value,
+                "timestamp": _now_utc(), "source": "memory_update",
+            }]}
+            if new_status:
+                updated["current_status"] = new_status
+                updated["last_verified"] = _now_utc()
+            self._atomic_append(path, updated, store[1][path])
+            return {"status": "ok", "fact_id": fact_id}
+
+        return self._with_write_lock(write)
 
     def memory_history(self, fact_id):
         found = self.memory_get(fact_id)
         if found["status"] == "ok":
-            return {"status": "ok", "fact_id": fact_id, "history": found["fact"].get("history", [])}
+            return {"status": "ok", "fact_id": fact_id, "history": found["fact"]["history"]}
         return {"status": "not_found"}
 
     def environment_check(self):
@@ -448,12 +600,13 @@ class _MemoryStore:
         return {"status": "not_found", "model_key": model_key}
 
     def memory_sync(self):
-        # Inert compatibility response. Never execute the historical script.
-        return {"status": "ok", "command": "scripts\\sync.ps1"}
+        return {"status": "ok", "command": "scripts\\sync.ps1"}  # Inert: never execute.
 
     def memory_status(self):
-        return {"status": "ok", "machine_id": self._machine_id(),
-                "facts_count": len(self._read_memory(self.memory_dir / "facts.jsonl")),
+        store = self._catalog(True)
+        for fact_id in store[0]:
+            self._current(store, fact_id)
+        return {"status": "ok", "machine_id": self._machine_id(), "facts_count": len(store[0]),
                 "models_count": len(self._model_file("assets.jsonl")), "data_dir": str(self.data_dir)}
 
 

@@ -137,9 +137,13 @@ class TestMemorySafety(unittest.TestCase):
         self.assertEqual(invoke("memory_sync"), {"status": "ok", "command": "scripts\\sync.ps1"})
         self.assertEqual(self.snapshot(), before_sync)
         invoke("memory_update", {"fact_id": "target", "new_value": 2})
-        # Known PI-0.2 limitation: first-match reads/history are not resolved here.
-        self.assertEqual(invoke("memory_get", {"fact_id": "target"})["fact"]["value"], 1)
-        self.assertEqual(invoke("memory_history", {"fact_id": "target"})["history"], [])
+        # PI-0.2 now verifies current readback rather than locking in the old bug.
+        self.assertEqual(invoke("memory_get", {"fact_id": "target"})["fact"]["value"], 2)
+        history = invoke("memory_history", {"fact_id": "target"})["history"]
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["old_value"], 1)
+        self.assertEqual(history[0]["new_value"], 2)
+        self.assertEqual(invoke("memory_status")["facts_count"], 1)
         self.assertEqual(server._read_jsonl(self.memory / "facts.jsonl")[-1]["value"], 2)
 
     def test_updates_append_one_version_not_every_historical_row(self):
@@ -153,13 +157,17 @@ class TestMemorySafety(unittest.TestCase):
             self.assertTrue(path.read_bytes().startswith(initial))
         self.assertEqual(counts, [1, 2, 3, 4, 5])
 
-    def test_historical_copies_in_multiple_files_do_not_multiply_appends(self):
+    def test_cross_file_ambiguity_cannot_overwrite_either_copy(self):
         first = self.write("a.jsonl", fact())
         other = self.write("nested/z.jsonl", fact("target", 9))
-        before = other.read_bytes()
-        self.tools["memory_update"]("target", 2)
-        self.assertEqual(len(server._read_jsonl(first)), 2)
-        self.assertEqual(other.read_bytes(), before)
+        before = self.snapshot()
+        with self.assertRaises(server.MemoryConflictError):
+            self.tools["memory_update"]("target", 2)
+        with self.assertRaises(server.MemoryConflictError):
+            self.tools["memory_get"]("target")
+        self.assertEqual(len(server._read_jsonl(first)), 1)
+        self.assertEqual(len(server._read_jsonl(other)), 1)
+        self.assertEqual(self.snapshot(), before)
 
     def _update_scan_error(self, kind, order):
         valid = self.write("z_valid.jsonl" if order == "before" else "a_valid.jsonl", fact())

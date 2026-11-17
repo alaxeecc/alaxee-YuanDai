@@ -132,9 +132,13 @@ test('all nine tool names retain their synthetic-store call paths', t => {
   assert.deepEqual(invoke('memory_sync'), { status: 'ok', command: 'scripts\\sync.ps1' });
   assert.deepEqual(tree(f.data), beforeSync);
   invoke('memory_update', { fact_id: 'target', new_value: 2 });
-  // Known PI-0.2 work, deliberately NOT claimed fixed by this stabilization.
-  assert.equal(invoke('memory_get', { fact_id: 'target' }).fact.value, 1);
-  assert.deepEqual(invoke('memory_history', { fact_id: 'target' }).history, []);
+  // PI-0.2 replaces the historical stale-read expectation with current behavior.
+  assert.equal(invoke('memory_get', { fact_id: 'target' }).fact.value, 2);
+  const history = invoke('memory_history', { fact_id: 'target' }).history;
+  assert.equal(history.length, 1);
+  assert.equal(history[0].old_value, 1);
+  assert.equal(history[0].new_value, 2);
+  assert.equal(invoke('memory_status').facts_count, 1);
   assert.equal(readJsonl(join(f.memory, 'facts.jsonl')).at(-1).value, 2);
 });
 
@@ -151,12 +155,14 @@ test('updates append at most one version per call, not every historical row', t 
   assert.deepEqual(counts, [1, 2, 3, 4, 5]);
 });
 
-test('historical copies across files do not cause multiple appends', t => {
+test('cross-file ambiguity is explicit and cannot overwrite either copy', t => {
   const f = fixture(t), first = f.write('a.jsonl', fact()), other = f.write('nested/z.jsonl', fact('target', 9));
-  const otherBefore = readFileSync(other);
-  f.tools.memory_update({ fact_id: 'target', new_value: 2 });
-  assert.equal(readJsonl(first).length, 2);
-  assert.deepEqual(readFileSync(other), otherBefore);
+  const before = tree(f.memory);
+  assert.throws(() => f.tools.memory_update({ fact_id: 'target', new_value: 2 }), { code: 'MEMORY_CONFLICT' });
+  assert.throws(() => f.tools.memory_get('target'), { code: 'MEMORY_CONFLICT' });
+  assert.equal(readJsonl(first).length, 1);
+  assert.equal(readJsonl(other).length, 1);
+  assert.deepEqual(tree(f.memory), before);
 });
 
 for (const kind of ['decode', 'numeric']) {
