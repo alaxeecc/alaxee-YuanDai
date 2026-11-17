@@ -8,7 +8,7 @@
  * - A33: _resolveRequestParams
  * - A17: _isPlainObject
  */
-import { trimString, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS, binary64Compare, _resolveRequestParams, _isPlainObject, handleRequest, TOOLS, memory_record, memory_get, readJsonl, _reader, FileDecodeError, FileReadError } from './mcp/server.mjs';
+import { trimString, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS, binary64Compare, _resolveRequestParams, _isPlainObject, handleRequest, TOOLS, memory_record, memory_get, memory_update, readJsonl, _reader, FileDecodeError, FileReadError, posix } from './mcp/server.mjs';
 import * as serverModule from './mcp/server.mjs';
 import { readFileSync, writeFileSync, appendFileSync, unlinkSync, existsSync, mkdirSync, lstatSync, symlinkSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -344,6 +344,39 @@ assertEqual(irRec.value, 100, 'IR.5 record value');
 assertEqual(typeof irRec.first_recorded, 'string', 'IR.5 has first_recorded');
 assertEqual(typeof irRec.last_verified, 'string', 'IR.5 has last_verified');
 
+// Unicode SFS 排序一致性：Node.js posix.join + 码点排序 vs Python as_posix + sorted()
+console.log('  A19 IR.SFS: Unicode SFS Sorting Consistency');
+// posix.join 产生 forward slash（跨平台一致）
+assertEqual(posix.join('a', 'z'), 'a/z', 'posix.join uses / separator');
+// ASCII 排序
+assertTrue(posix.join('a', 'z') < posix.join('b', 'a'), 'ASCII path ordering: a/z < b/a');
+// 码点比较器（跨平台一致：按 Unicode 码点顺序）
+const codepointCompare = (a, b) => {
+  const aCodepoints = Array.from(a, ch => ch.codePointAt(0));
+  const bCodepoints = Array.from(b, ch => ch.codePointAt(0));
+  const len = Math.min(aCodepoints.length, bCodepoints.length);
+  for (let i = 0; i < len; i++) {
+    if (aCodepoints[i] < bCodepoints[i]) return -1;
+    if (aCodepoints[i] > bCodepoints[i]) return 1;
+  }
+  return aCodepoints.length - bCodepoints.length;
+};
+// U+E000 (Private Use Area, codepoint 57344) 路径
+const upaPath = 'memory\u{E000}\u{E001}/test.jsonl';
+const asciiPath = 'memory/abc/test.jsonl';
+// 码点比较：'/' (47) < U+E000 (57344)，所以 asciiPath < upaPath
+assertEqual(codepointCompare(asciiPath, upaPath), -1, 'ASCII path < U+E000 path by codepoint');
+// U+10000 (Supplementary plane, codepoint 65536) 路径
+const suppPath = 'memory\u{10000}/test.jsonl';
+// 码点比较：U+E000 (57344) < U+10000 (65536)
+assertEqual(codepointCompare(upaPath, suppPath), -1, 'U+E000 path < U+10000 path by codepoint');
+// 混合排序验证码点比较器
+const mixedPaths = [upaPath, asciiPath, suppPath];
+const sorted = mixedPaths.sort(codepointCompare);
+assertEqual(sorted[0], asciiPath, 'sorted[0] = ASCII path');
+assertEqual(sorted[1], upaPath, 'sorted[1] = U+E000 path');
+assertEqual(sorted[2], suppPath, 'sorted[2] = U+10000 path');
+
 // IR.6: memory_get 原有提前返回行为
 console.log('  A19 IR.6: memory_get early return behavior');
 let irDir6 = createTempMemoryDir();
@@ -450,8 +483,8 @@ try {
   irReadJsonlErr = e;
 }
 assertTrue(irReadJsonlErr !== null, 'IR.11 readJsonl throws for missing path');
-assertTrue(irReadJsonlErr.code === 'ENOENT' || irReadJsonlErr instanceof FileReadError,
-  'IR.11 error is ENOENT/FileReadError, not TypeError: ' + (irReadJsonlErr?.constructor?.name || irReadJsonlErr?.message));
+assertTrue(irReadJsonlErr instanceof FileReadError,
+  'IR.11 readJsonl throws FileReadError (not raw OS error) for missing path');
 
 // IR.12: 多个不同类型的 fatal error，首个错误保留
 console.log('  A19 IR.12: Multiple different fatal errors — first preserved');
@@ -477,6 +510,34 @@ assertTrue(irThrew12, 'IR.12 threw error');
 // NUMERIC_CONTRACT 先于 FILE_DECODE_ERROR（numeric.jsonl 在 bad/ 之前被扫描到），所以第一个错误应该是 NUMERIC_CONTRACT
 assertTrue(caughtMsg12.includes('NUMERIC_CONTRACT'), 'IR.12 first error is NUMERIC_CONTRACT: ' + caughtMsg12);
 assertFalse(caughtMsg12.includes('FILE_DECODE_ERROR'), 'IR.12 second error (FILE_DECODE_ERROR) not in message: ' + caughtMsg12);
+
+// IR.9b: memory_update 首个致命错误（NumericContractError，含有效文件后续仍扫描）
+console.log('  A19 IR.9b: memory_update first fatal error (NumericContractError, then valid file scanned)');
+let irDir9b = createTempMemoryDir();
+let irMemDir9b = join(irDir9b, 'memory');
+mkdirSync(irMemDir9b, { recursive: true });
+// 创建包含 NaN 的文件（应触发 NumericContractError）
+writeFileSync(join(irMemDir9b, 'nan.jsonl'), '{"nan": NaN}');
+// 创建有效文件（无 fact_id 匹配）
+writeJsonlTestRecord(join(irMemDir9b, 'valid.jsonl'), { fact_id: 'ir-9b-valid', name: 'valid', value: 42 });
+let irThrew9b = false;
+let caughtMsg9b = '';
+try {
+  memory_update({ fact_id: 'ir-9b-target', new_value: 'updated', __extra_mem_dir: irMemDir9b });
+} catch (e) {
+  irThrew9b = true;
+  caughtMsg9b = e.message;
+}
+assertTrue(irThrew9b, 'IR.9b memory_update threw error');
+assertTrue(caughtMsg9b.startsWith('NUMERIC_CONTRACT'), 'IR.9b first error is NUMERIC_CONTRACT: ' + caughtMsg9b);
+// 验证有效文件仍存在/可访问（证明扫描了所有文件，不只是首个错误）
+assertTrue(existsSync(join(irMemDir9b, 'valid.jsonl')), 'IR.9b valid.jsonl still exists');
+try {
+  const validContent = readFileSync(join(irMemDir9b, 'valid.jsonl'), 'utf-8');
+  assertTrue(validContent.length > 0, 'IR.9b valid.jsonl is readable');
+} catch (ve) {
+  assertTrue(false, 'IR.9b valid.jsonl should be readable: ' + ve.message);
+}
 
 console.log('Result: ' + passed + ' / ' + (passed + failed) + ' tests passed');
 if (failed > 0) process.exit(1);

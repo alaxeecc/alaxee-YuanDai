@@ -8,7 +8,7 @@
  */
 import { readFileSync, appendFileSync } from 'node:fs';
 import { readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 
 // ============ TRIM STRING (A11) ============
 const TRIM_CHARS = '\u0009\u000A\u000B\u000C\u000D\u0020\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF';
@@ -206,11 +206,15 @@ const readJsonl = (path) => {
     if (e instanceof FileReadError || e instanceof FileDecodeError) {
       throw e;
     }
-    // File-level errors: ENOENT, EACCES, EPERM, etc.
-    if (e.code === 'ENOENT' || e.code === 'EACCES') {
-      throw new FileReadError(e.message);
+    // File-level errors: ENOENT, EACCES, EPERM, etc. — 统一映射为 FileReadError
+    if (e.code === 'ENOENT' || e.code === 'EACCES' || e.code === 'EPERM') {
+      throw new FileReadError(`File not found or not accessible (${path}): ${e.message}`);
     }
-    throw e;
+    throw new FileReadError(e.message);
+  }
+  // 空文件：返回空数组，不抛错
+  if (!content) {
+    return [];
   }
   try {
     // 整体解析（对象或数组）
@@ -294,14 +298,23 @@ const scanJsonlFiles = (dir) => {
       if (!entry.isSymbolicLink()) {
         const subPaths = scanJsonlFiles(fullPath);
         for (const subPath of subPaths) {
-          results.push(join(entry.name, subPath));
+          results.push(posix.join(entry.name, subPath));
         }
       }
     } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
       results.push(entry.name);
     }
   }
-  return results.sort();
+  return results.sort((a, b) => {
+    const aCodepoints = Array.from(a, ch => ch.codePointAt(0));
+    const bCodepoints = Array.from(b, ch => ch.codePointAt(0));
+    const len = Math.min(aCodepoints.length, bCodepoints.length);
+    for (let i = 0; i < len; i++) {
+      if (aCodepoints[i] < bCodepoints[i]) return -1;
+      if (aCodepoints[i] > bCodepoints[i]) return 1;
+    }
+    return aCodepoints.length - bCodepoints.length;
+  });
 };
 
 // 归一化 memory_search 查询词：接受字符串或 { query } / { q } 对象
@@ -367,11 +380,7 @@ function memory_record({ fact_id, entity_id, name, value, applies_to = '', sourc
     try {
       recs = readJsonl(absPath);
     } catch (e) {
-      // A19: 传播读取错误，不提前返回 duplicate
-      if (e.code === 'ENOENT') {
-        // 文件在扫描后删除（竞争条件），忽略
-        continue;
-      }
+      // A19: 传播读取错误，不提前返回 duplicate（readJsonl 已统一包装为 FileReadError）
       if (e instanceof NumericContractError) {
         if (!scanError) scanError = `NUMERIC_CONTRACT: ${e.message}`;
         continue;
@@ -408,21 +417,19 @@ function memory_record({ fact_id, entity_id, name, value, applies_to = '', sourc
   return { status: 'ok', fact_id };
 }
 
-function memory_update({ fact_id, new_value, new_status = '' }) {
+function memory_update({ fact_id, new_value, new_status = '', __extra_mem_dir }) {
   // A17 对象类型检查，A19 全量扫描
+  const targetDir = __extra_mem_dir || MEMORY_DIR;
   let found = false;
   let scanError = null;
-  const files = scanJsonlFiles(MEMORY_DIR);
+  const files = scanJsonlFiles(targetDir);
   for (const file of files) {
-    const absPath = join(MEMORY_DIR, file);
+    const absPath = join(targetDir, file);
     let recs;
     try {
       recs = readJsonl(absPath);
     } catch (e) {
-      // A19: 传播读取错误，不提前中断
-      if (e.code === 'ENOENT') {
-        continue;
-      }
+      // A19: 传播读取错误，不提前中断（readJsonl 已统一包装为 FileReadError）
       if (e instanceof NumericContractError) {
         if (!scanError) scanError = `NUMERIC_CONTRACT: ${e.message}`;
         continue;
@@ -544,7 +551,7 @@ if (process.argv[1] && process.argv[1].endsWith('server.mjs') && process.argv[2]
   console.log(JSON.stringify(TOOLS[tool](args), null, 2));
 }
 
-export { handleRequest, TOOLS, readJsonl, scanJsonlFiles, trimString, binary64Compare, _isPlainObject, _resolveRequestParams, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS, _INVALID_PARAMS, memory_record, memory_get, NumericContractError, FileDecodeError, FileReadError, _reader };
+export { handleRequest, TOOLS, readJsonl, scanJsonlFiles, trimString, binary64Compare, _isPlainObject, _resolveRequestParams, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS, _INVALID_PARAMS, memory_record, memory_get, memory_update, NumericContractError, FileDecodeError, FileReadError, _reader, posix };
 
 
 

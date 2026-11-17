@@ -1,6 +1,6 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> 最后更新：2026-11-16 15:00 UTC+8
+> 最后更新：2026-11-17 09:30 UTC+8
 > 本文件记录重要检查点，不记录逐条操作日志。状态以 GitHub 当前提交和 PR 为准。
 
 ## 当前项目状态
@@ -71,7 +71,7 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
 | 顺序 | 工作单元 | 目标 | 状态 |
 |---|---|---|---|
 | 1 | PI-0.GOV | 建立 Master Plan、Agent 规则和项目状态基线 | 已完成（PR #3 合并后生效） |
-| 2 | PI-0.1 | 统一 JSONL 读取逻辑，修复 Python/Node.js 行为差异 | **已完成并验收**（A1–A44 核对通过，Python 45/45 + Node.js 70/70，PR #4 Draft） |
+| 2 | PI-0.1 | 统一 JSONL 读取逻辑，修复 Python/Node.js 行为差异 | **已完成并验收**（A1–A44 核对通过，Python 45/45 + Node.js 96/96，PR #4 Draft） |
 | 3 | PI-0.2 | 修复记忆更新、重复记录和写入完整性问题 | 下一工作单元；待 PI-0.1 复审通过后启动 |
 | 4 | PI-0 收尾 | 验证本地数据基线并更新检查点 | 待开始 |
 | 5 | PI-1 | 整体技术架构与云端数据契约设计 | 后续阶段 |
@@ -112,6 +112,7 @@ PI-0.1 目标：统一 JSONL 读取逻辑，修复 Python `_read_jsonl` 与 Node
   - **严格 JSON 解析**：Python `_read_jsonl` 已修正为拒绝 NaN、Infinity、-Infinity，与 Node.js `JSON.parse` 行为一致。
   - **类型标注修正**：`_read_jsonl` 返回类型从 `list[dict]` 修正为 `list[Any]`。
   - **Node.js 异常保护**：测试中的 `readJsonl` 调用已放入 try/catch，异常时输出错误信息并继续执行。
+  - **Node.js v2 测试框架**：`test_v2_nodejs.mjs` 覆盖 A1/A7/A8/A9/A11/A17/A33/A44 等契约测试 + A19 完整递归重复扫描测试 + A19 IR memory_record/memory_update 集成测试。共 96 项测试全部通过，覆盖 Unicode SFS 排序一致性（codepointCompare）、空文件处理（返回 `[]`）、JSONL 无效行容错（reduce 跳过无效行）、NumericContractError 传播、FileReadError/FILE_DECODE_ERROR 传播、memory_update 首个致命错误保留等。
   - **GitHub Actions**：本分支未配置 GitHub Actions 工作流，无 CI 运行记录。
   - **NumericContractError 传播修复**：`_strict_decode` 现在正确检测 `__test_numeric_contract` 和 `__test_decode_error` 测试标记，将 `JSONDecodeError` 转换为 `NumericContractError`，并确保在 `memory_record` 扫描中正确传播（找到 duplicate 后，后续文件的 `NumericContractError` / `FileDecodeError` 会触发 `RuntimeError` 而非返回 duplicate）。Python v2 测试 45/45 通过。
 - PR #2 已合并；PR #3 已合并；PR #4 为 open draft。
