@@ -96,6 +96,7 @@ node scripts/verify_pi02.mjs --python /usr/bin/python3 --report docs/verificatio
 | 5 | PI-1 | 后续整体架构与云端数据契约；不提前创建资源 |
 
 - 用户决定方向/体验；Agent 自主负责技术实现、测试、隐私文件筛选和正确性判断，不向非技术用户分派这些工作。
+- **沟通约定：** 用户明确要求持续自主推进，不汇报常规方案、编码、测试或提交进度；证据继续维护在仓库与 Draft PR 中。仅在产品/阶段方向、权限、费用、真实数据、合并/部署等确实需要用户决策或授权时提问；不把静默推进解释为扩大已有权限，也不反复要求用户批准普通技术操作。
 - 目标仍是跨会话/Agent/设备复用受控个人记忆。GitHub 只存代码/文档/测试，不作运行时记忆权威源；Supabase PostgreSQL 为规划方向，未获资源实施授权。
 - 仅确认上述 Arena 运行时。历史 Windows 无 Python 与后续 PR 3.14 叙述均不是当前工作站事实；须按 `AGENTS.md` 先确认运行时，不试探 Store 别名/自行安装。
 - EI 子路线服从 [全局 Master Plan](docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md)，详见 [EI 路线图](docs/architecture/engineering-intelligence-roadmap.md)；不按旧文档摘要跳阶段。
