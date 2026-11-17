@@ -77,8 +77,22 @@ class TestCrossLanguageJsonl(unittest.TestCase):
         for tc in cases:
             with self.subTest(name=tc["name"]):
                 tmp_path = self._make_file(tc["name"], tc["content"])
-                result = _read_jsonl(tmp_path)
-                self.assertEqual(result, tc["expected"], f"result != expected for {tc['name']}")
+                if "expected_error" in tc:
+                    with self.assertRaises(Exception) as ctx:
+                        _read_jsonl(tmp_path)
+                    # Map expected_error codes to class name patterns
+                    error_name = str(type(ctx.exception).__name__)
+                    if tc["expected_error"] == "NUMERIC_CONTRACT":
+                        self.assertIn("NumericContract", error_name)
+                    elif tc["expected_error"] == "FILE_DECODE_ERROR":
+                        self.assertIn("FileDecode", error_name)
+                    elif tc["expected_error"] == "FILE_READ_ERROR":
+                        self.assertIn("FileRead", error_name)
+                    else:
+                        self.assertIn(tc["expected_error"], error_name)
+                else:
+                    result = _read_jsonl(tmp_path)
+                    self.assertEqual(result, tc["expected"], f"result != expected for {tc['name']}")
 
 
 if __name__ == "__main__":

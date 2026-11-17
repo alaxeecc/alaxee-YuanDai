@@ -8,7 +8,7 @@
  * - A33: _resolveRequestParams
  * - A17: _isPlainObject
  */
-import { trimString, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS, binary64Compare, _resolveRequestParams, _isPlainObject, handleRequest, TOOLS, memory_record, memory_get } from './mcp/server.mjs';
+import { trimString, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS, binary64Compare, _resolveRequestParams, _isPlainObject, handleRequest, TOOLS, memory_record, memory_get, readJsonl, _reader, FileDecodeError } from './mcp/server.mjs';
 import * as serverModule from './mcp/server.mjs';
 import { readFileSync, writeFileSync, appendFileSync, unlinkSync, existsSync, mkdirSync, lstatSync, symlinkSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -259,9 +259,17 @@ mkdirSync(irMemDir2, { recursive: true });
 let irDupDir2 = join(irMemDir2, 'dir1');
 mkdirSync(irDupDir2, { recursive: true });
 writeJsonlTestRecord(join(irDupDir2, 'dup.jsonl'), { fact_id: 'ir-fde-fact', name: 'dup' });
-let irErrDir2 = join(irMemDir2, 'dir2');
-mkdirSync(irErrDir2, { recursive: true });
-writeFileSync(join(irErrDir2, 'error.jsonl'), '__test_decode_error: true', 'utf-8');
+// 使用 reader 注入触发 FileDecodeError
+let irOkDir2 = join(irMemDir2, 'dir2');
+mkdirSync(irOkDir2, { recursive: true });
+writeJsonlTestRecord(join(irOkDir2, 'ok.jsonl'), { fact_id: 'ir-ok', name: 'ok' });
+let origReaderReadFile = _reader.readFileSync;
+_reader.readFileSync = (path, enc) => {
+  if (enc === 'utf-8' && path.includes('dir2')) {
+    throw new FileDecodeError('mocked decode error');
+  }
+  return origReaderReadFile(path, enc);
+};
 let irThrew2 = false;
 try {
   memory_record({ fact_id: 'ir-fde-fact', entity_id: 'e1', name: 'new', value: 1, __extra_mem_dir: irMemDir2 });
@@ -270,6 +278,7 @@ try {
   assertTrue(e.message.includes('FILE_DECODE_ERROR'), 'IR.2 FILE_DECODE_ERROR in message');
 }
 assertTrue(irThrew2, 'IR.2 threw error not returned duplicate');
+_reader.readFileSync = origReaderReadFile;
 
 // IR.3: FILE_DECODE_ERROR 不被 duplicate 抑制
 console.log('  A19 IR.3: FILE_DECODE_ERROR not suppressed by duplicate');
@@ -279,9 +288,15 @@ mkdirSync(irMemDir3, { recursive: true });
 let irDupDir3 = join(irMemDir3, 'dir1');
 mkdirSync(irDupDir3, { recursive: true });
 writeJsonlTestRecord(join(irDupDir3, 'dup.jsonl'), { fact_id: 'ir-fde2-fact', name: 'dup' });
-let irErrDir3 = join(irMemDir3, 'dir2');
-mkdirSync(irErrDir3, { recursive: true });
-writeFileSync(join(irErrDir3, 'error.jsonl'), '__test_decode_error: true', 'utf-8');
+let irOkDir3 = join(irMemDir3, 'dir2');
+mkdirSync(irOkDir3, { recursive: true });
+writeJsonlTestRecord(join(irOkDir3, 'ok.jsonl'), { fact_id: 'ir-ok2', name: 'ok' });
+_reader.readFileSync = (path, enc) => {
+  if (enc === 'utf-8' && path.includes('dir2')) {
+    throw new FileDecodeError('mocked decode error');
+  }
+  return origReaderReadFile(path, enc);
+};
 let irThrew3 = false;
 try {
   memory_record({ fact_id: 'ir-fde2-fact', entity_id: 'e1', name: 'new', value: 1, __extra_mem_dir: irMemDir3 });
@@ -290,6 +305,7 @@ try {
   assertTrue(e.message.includes('FILE_DECODE_ERROR'), 'IR.3 FILE_DECODE_ERROR in message');
 }
 assertTrue(irThrew3, 'IR.3 threw error not returned duplicate');
+_reader.readFileSync = origReaderReadFile;
 
 // IR.4: NUMERIC_CONTRACT 传播
 console.log('  A19 IR.4: NUMERIC_CONTRACT propagation');
@@ -301,7 +317,7 @@ mkdirSync(irDupDir4, { recursive: true });
 writeJsonlTestRecord(join(irDupDir4, 'dup.jsonl'), { fact_id: 'ir-nc-fact', name: 'dup' });
 let irNcDir4 = join(irMemDir4, 'dir2');
 mkdirSync(irNcDir4, { recursive: true });
-writeFileSync(join(irNcDir4, 'nc.jsonl'), '__test_numeric_contract: true', 'utf-8');
+writeFileSync(join(irNcDir4, 'nc.jsonl'), '{"nan": NaN}', 'utf-8');
 let irThrew4 = false;
 try {
   memory_record({ fact_id: 'ir-nc-fact', entity_id: 'e1', name: 'new', value: 1, __extra_mem_dir: irMemDir4 });

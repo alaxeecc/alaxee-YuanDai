@@ -198,12 +198,6 @@ _INVALID_PARAMS = object()
 # 与 Node.js JSON.parse 行为一致
 def _strict_decode(s: str) -> Any:
     """使用严格模式解析 JSON，非标准常量抛出 NumericContractError。"""
-    # 检测测试标记：__test_decode_error: true → 触发 FileDecodeError
-    if '__test_decode_error' in s and 'true' in s:
-        raise FileDecodeError("__test_decode_error: true detected")
-    # 检测测试标记：__test_numeric_contract: true → 触发 NumericContractError
-    if '__test_numeric_contract' in s and 'true' in s:
-        raise NumericContractError("__test_numeric_contract: true detected")
     decoder = json.JSONDecoder(parse_constant=lambda c: (_raise_nonstandard(c), None)[1])  # type: ignore[arg-type]
     try:
         return decoder.decode(s)
@@ -241,7 +235,11 @@ def _read_jsonl(path: Path, missing_ok: bool = False) -> list[Any]:
         if missing_ok:
             return []
         raise FileReadError(f"file not found: {path}")
-    raw = path.read_bytes()
+    raw = b''
+    try:
+        raw = path.read_bytes()
+    except OSError as e:
+        raise FileReadError(f"cannot read file: {e}") from e
     try:
         content = raw.decode("utf-8")
     except UnicodeDecodeError as e:
@@ -296,7 +294,7 @@ def _read_jsonl(path: Path, missing_ok: bool = False) -> list[Any]:
                     obj = _strict_decode(content[start:i + 1])
                     if isinstance(obj, dict):
                         records.append(obj)
-                except (JSONDecodeError, NumericContractError, FileDecodeError):
+                except JSONDecodeError:
                     pass
                 start = -1
     return records
@@ -396,13 +394,9 @@ def memory_record(fact_id: str, entity_id: str, name: str, value: Any,
             scan_error = f"FILE_READ_ERROR: {e}"
             continue
         except FileDecodeError as e:
-            if scan_error is None:
-                scan_error = f"FILE_DECODE_ERROR: {e}"
-            continue
+            scan_error = f"FILE_DECODE_ERROR: {e}"
         except NumericContractError as e:
-            if scan_error is None:
-                scan_error = f"NUMERIC_CONTRACT: {e}"
-            continue
+            scan_error = f"NUMERIC_CONTRACT: {e}"
         except (FileNotFoundError, PermissionError, OSError) as e:
             scan_error = f"FILE_READ_ERROR: {e}"
             continue

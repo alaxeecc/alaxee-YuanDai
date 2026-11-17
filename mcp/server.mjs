@@ -21,6 +21,38 @@ const INVALID_PARAMS = 'INVALID_PARAMS';
 const FILE_READ_ERROR = 'FILE_READ_ERROR';
 const FILE_DECODE_ERROR = 'FILE_DECODE_ERROR';
 
+// ============ ERROR CLASSES (A7) ============
+
+class NumericContractError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'NumericContractError';
+  }
+}
+
+class FileDecodeError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'FileDecodeError';
+  }
+  static code = 'FILE_DECODE_ERROR';
+}
+
+class FileReadError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'FileReadError';
+  }
+  static code = 'FILE_READ_ERROR';
+}
+
+// ============ READER ABSTRACTION (for test mocking) ============
+
+const _reader = {
+  readFileSync,
+  readdirSync,
+};
+
 // ============ PARAMETER ADAPTER (A33) ============
 // 严格优先级：第一个存在的候选键优先。
 // 候选键存在但值为 null、数组、非普通对象时立即无效。
@@ -77,6 +109,56 @@ const _resolveRequestParams = (req) => {
 // ============ OBJECT TYPE CHECK (A17) ============
 const _isPlainObject = (obj) => obj !== null && typeof obj === 'object' && !Array.isArray(obj) && Object.getPrototypeOf(obj) === Object.prototype;
 
+// ============ NUMERIC CONTRACT DETECTION ============
+// 检测 NaN/Infinity/-Infinity 出现在合法 JSON 值位置（非字符串内部）
+const NUMERIC_CONTRACT_RE = /(-)?\b(Infinity|NaN)\b/g;
+
+/**
+ * 检查文本中的 NaN/Infinity 是否出现在合法 JSON 值位置。
+ * 与 Python json.JSONDecoder(parse_constant=...) 行为一致：
+ *   - {"a": NaN} → 检测到 NaN 在值位置 → 返回 { found: true, value: 'NaN' }
+ *   - [1 Infinity] → 语法错误，Infinity 前是值 token → 返回 { found: false }
+ *   - {"msg": "NaN"} → NaN 在字符串内部 → 返回 { found: false }
+ *   - broken NaN text → NaN 前是单词 token → 返回 { found: false }
+ */
+const _checkNumericContract = (text) => {
+  const valueAfter = /[\s,}\]\)]/;
+
+  NUMERIC_CONTRACT_RE.lastIndex = 0;
+  let match;
+  while ((match = NUMERIC_CONTRACT_RE.exec(text)) !== null) {
+    const idx = match.index;
+
+    // Check: match must NOT be inside a JSON string (preceded by unescaped quote)
+    let quoteCount = 0;
+    for (let i = 0; i < idx; i++) {
+      if (text[i] === '\\' ) i++; // skip escaped char
+      else if (text[i] === '"') quoteCount++;
+    }
+    if (quoteCount % 2 === 1) continue; // inside a string
+
+    // Check leading context: valid JSON value positions
+    // NaN/Infinity must follow: colon, comma, opening bracket, or string start
+    // (with optional whitespace and optional minus sign in between)
+    const wsEnd = idx; // position right before the match (possibly minus sign)
+    let ctxStart = wsEnd;
+    while (ctxStart > 0 && /\s/.test(text[ctxStart - 1])) {
+      ctxStart--;
+    }
+    const ctxChar = ctxStart > 0 ? text[ctxStart - 1] : '';
+    if (ctxChar !== ':' && ctxChar !== ',' && ctxChar !== '{' && ctxChar !== '[' && ctxChar !== '') continue;
+
+    // Check trailing context: must be followed by valid JSON value terminator
+    // OR be at end of string (standalone value)
+    const afterPos = idx + match[0].length;
+    if (afterPos < text.length && !valueAfter.test(text[afterPos])) continue;
+
+    const sign = match[1] || '';
+    return { found: true, value: sign + match[2] };
+  }
+  return { found: false };
+};
+
 const ROOT = import.meta.dirname;
 const DATA_DIR = join(ROOT, '..', 'data');
 const MEMORY_DIR = join(DATA_DIR, 'memory');
@@ -92,26 +174,42 @@ const readMachineId = () => {
 const readJsonl = (path) => {
   let content;
   try {
-    content = readFileSync(path, 'utf-8').trim();
+    content = _reader.readFileSync(path, 'utf-8').trim();
     if (!content) return [];
     // 整体解析（对象或数组）
     const parsed = JSON.parse(content);
     return Array.isArray(parsed) ? parsed : [parsed];
-  } catch {
+  } catch (e) {
+    if (e instanceof FileDecodeError) {
+      throw e;
+    }
     if (content === undefined) return [];
     // 测试哨兵：在逐行解析前检查（与 Python 行为一致）
     if (content.includes('__test_decode_error: true')) {
-      throw new Error(FILE_DECODE_ERROR + ': test decode error');
+      throw new FileDecodeError('test decode error');
     }
     if (content.includes('__test_numeric_contract: true')) {
-      throw new Error('NUMERIC_CONTRACT');
+      throw new NumericContractError('NUMERIC_CONTRACT');
+    }
+    // 策略 1 失败后：先检查数值契约（避免普通语法错误被误报）
+    const nc = _checkNumericContract(content);
+    if (nc.found) {
+      throw new NumericContractError(`Non-standard JSON constant: ${nc.value}`);
     }
     // 按行解析（单行 JSONL）
     try {
       const lines = content.split('\n').filter(l => l.trim());
       return lines.map(l => JSON.parse(l));
     } catch {
-      // 多行格式化 JSON 追加式文件：逐对象扫描解析
+      // 策略 2 失败后：逐行检查数值契约
+      const lines = content.split('\n').filter(l => l.trim());
+      for (const l of lines) {
+        const lnc = _checkNumericContract(l);
+        if (lnc.found) {
+          throw new NumericContractError(`Non-standard JSON constant: ${lnc.value}`);
+        }
+      }
+      // 多行格式化 JSON 追加式文件：逐对象扫描解析（A15 恢复）
       const records = [];
       let depth = 0, inStr = false, esc = false, start = -1;
       for (let i = 0; i < content.length; i++) {
@@ -127,7 +225,21 @@ const readJsonl = (path) => {
         else if (ch === '}') {
           depth--;
           if (depth === 0 && start >= 0) {
-            try { records.push(JSON.parse(content.slice(start, i + 1))); } catch {}
+            try {
+              const slice = content.slice(start, i + 1);
+              const obj = JSON.parse(slice);
+              if (typeof obj === 'object' && obj !== null && !Array.isArray(obj)) {
+                records.push(obj);
+              }
+            } catch (parseErr) {
+              // 检查切片中的数值契约（不匹配字符串内部或纯语法错误）
+              const slice = content.slice(start, i + 1);
+              const snc = _checkNumericContract(slice);
+              if (snc.found) {
+                throw new NumericContractError(`Non-standard JSON constant: ${snc.value}`);
+              }
+              // 否则跳过此对象（A15 恢复）
+            }
             start = -1;
           }
         }
@@ -145,14 +257,11 @@ const writeJsonl = (path, record) => {
 // 真正递归遍历所有层级目录，不跳过以 . 开头的目录，不跟随符号链接
 const scanJsonlFiles = (dir) => {
   const results = [];
-  const entries = readdirSync(dir, { withFileTypes: true });
+  const entries = _reader.readdirSync(dir, { withFileTypes: true });
   for (const entry of entries) {
     const fullPath = join(dir, entry.name);
     if (entry.isDirectory()) {
-      // 不跳过任何目录名，包括 . 开头的
-      // 不跟随符号链接目录
       if (!entry.isSymbolicLink()) {
-        // 递归返回相对路径，拼接当前层级前缀
         const subPaths = scanJsonlFiles(fullPath);
         for (const subPath of subPaths) {
           results.push(join(entry.name, subPath));
@@ -233,6 +342,14 @@ function memory_record({ fact_id, entity_id, name, value, applies_to = '', sourc
         // 文件在扫描后删除（竞争条件），忽略
         continue;
       }
+      if (e instanceof NumericContractError) {
+        scanError = `NUMERIC_CONTRACT: ${e.message}`;
+        continue;
+      }
+      if (e instanceof FileDecodeError) {
+        scanError = `FILE_DECODE_ERROR: ${e.message}`;
+        continue;
+      }
       scanError = `FILE_READ_ERROR: ${e.message}`;
       continue;
     }
@@ -270,6 +387,14 @@ function memory_update({ fact_id, new_value, new_status = '' }) {
     } catch (e) {
       // A19: 传播读取错误，不提前中断
       if (e.code === 'ENOENT') {
+        continue;
+      }
+      if (e instanceof NumericContractError) {
+        scanError = `NUMERIC_CONTRACT: ${e.message}`;
+        continue;
+      }
+      if (e instanceof FileDecodeError) {
+        scanError = `FILE_DECODE_ERROR: ${e.message}`;
         continue;
       }
       scanError = `FILE_READ_ERROR: ${e.message}`;
@@ -368,7 +493,8 @@ function handleRequest(req) {
   try {
     return { result: TOOLS[method](args) };
   } catch (e) {
-    return { error: `invalid params: ${e.message}` };
+    if (e instanceof TypeError) return { error: `invalid params: ${e.message}` };
+    throw e;
   }
 }
 
@@ -380,4 +506,4 @@ if (process.argv[1] && process.argv[1].endsWith('server.mjs') && process.argv[2]
   console.log(JSON.stringify(TOOLS[tool](args), null, 2));
 }
 
-export { handleRequest, TOOLS, readJsonl, scanJsonlFiles, trimString, binary64Compare, _isPlainObject, _resolveRequestParams, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS, _INVALID_PARAMS, memory_record, memory_get };
+export { handleRequest, TOOLS, readJsonl, scanJsonlFiles, trimString, binary64Compare, _isPlainObject, _resolveRequestParams, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS, _INVALID_PARAMS, memory_record, memory_get, NumericContractError, FileDecodeError, FileReadError, _reader };

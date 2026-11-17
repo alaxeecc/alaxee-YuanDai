@@ -31,8 +31,8 @@
 {"name": "object_trailing_non_json", "content": "{\"key\":\"value\"} garbage after", "expected": [{"key": "value"}]}
 {"name": "empty_object_trailing", "content": "{} more stuff", "expected": [{}]}
 {"name": "malformed_object_valid_jsonl", "content": "{ \"incomplete\": true\n{\"a\":1}\n{\"b\":2}", "expected": []}
-{"name": "top_level_nan", "content": "NaN", "expected": []}
-{"name": "top_level_infinity", "content": "Infinity", "expected": []}
-{"name": "top_level_negative_infinity", "content": "-Infinity", "expected": []}
-{"name": "object_with_nan_value", "content": "{\"nan\": NaN}", "expected": []}
-{"name": "object_with_infinity_value", "content": "{\"inf\": Infinity}", "expected": []}
+{"name": "top_level_nan", "content": "NaN", "expected_error": "NUMERIC_CONTRACT"}
+{"name": "top_level_infinity", "content": "Infinity", "expected_error": "NUMERIC_CONTRACT"}
+{"name": "top_level_negative_infinity", "content": "-Infinity", "expected_error": "NUMERIC_CONTRACT"}
+{"name": "object_with_nan_value", "content": "{\"nan\": NaN}", "expected_error": "NUMERIC_CONTRACT"}
+{"name": "object_with_infinity_value", "content": "{\"inf\": Infinity}", "expected_error": "NUMERIC_CONTRACT"}

@@ -180,25 +180,36 @@ class TestA19DuplicateScan(unittest.TestCase):
         self.assertFalse(os.path.exists(facts_file), 'Should not write new record')
 
     def test_file_decode_error_propagation_after_duplicate(self):
-        """A19 集成: 找到 duplicate 后，后续文件发生 FILE_DECODE_ERROR 必须传播"""
+        """A19 集成: 找到 duplicate 后，后续文件的致命错误必须传播"""
         dir1 = os.path.join(self.mem_dir, 'dir1')
         dir2 = os.path.join(self.mem_dir, 'dir2')
         os.makedirs(dir1)
         os.makedirs(dir2)
-        # dir1 中包含 duplicate（深层目录，确保先被扫描到）
-        deep_file = os.path.join(dir1, 'deep', 'dup.jsonl')
-        os.makedirs(os.path.dirname(deep_file))
-        self._write_jsonl(deep_file, {'fact_id': 'fde-fact', 'name': 'dup'})
-        # dir2 中包含触发 FILE_DECODE_ERROR 的标记文件
-        error_file = os.path.join(dir2, 'error.jsonl')
-        with open(error_file, 'w', encoding='utf-8') as f:
-            f.write('__test_decode_error: true')
-        with self.assertRaises(RuntimeError) as cm:
-            memory_record(
-                fact_id='fde-fact', entity_id='e1', name='new', value=1,
-                __extra_mem_dir=self.mem_dir
-            )
-        self.assertIn('FILE_DECODE_ERROR', str(cm.exception))
+        # dir1 中包含 duplicate
+        dup_file = os.path.join(dir1, 'dup.jsonl')
+        self._write_jsonl(dup_file, {'fact_id': 'fde-fact', 'name': 'dup'})
+        # dir2 中写入合法文件
+        ok_file = os.path.join(dir2, 'ok.jsonl')
+        self._write_jsonl(ok_file, {'fact_id': 'other', 'name': 'ok'})
+        import server
+        orig_read = server._read_jsonl
+        error_raised = False
+        def mock_read(path):
+            if 'dir2' in str(path):
+                raise server.FileDecodeError("mocked decode error")
+            return orig_read(path)
+        server._read_jsonl = mock_read
+        try:
+            with self.assertRaises(RuntimeError) as cm:
+                memory_record(
+                    fact_id='fde-fact', entity_id='e1', name='new', value=1,
+                    __extra_mem_dir=self.mem_dir
+                )
+            self.assertIn('FILE_DECODE_ERROR', str(cm.exception))
+            error_raised = True
+        finally:
+            server._read_jsonl = orig_read
+        self.assertTrue(error_raised, 'Error should have been raised')
 
     def test_file_decode_error_not_suppressed_by_duplicate(self):
         """A19 集成: 前面的文件已找到 duplicate，后续文件 FILE_DECODE_ERROR 必须传播而非返回 duplicate"""
@@ -209,21 +220,32 @@ class TestA19DuplicateScan(unittest.TestCase):
         # dir1 中包含 duplicate
         dup_file = os.path.join(dir1, 'dup.jsonl')
         self._write_jsonl(dup_file, {'fact_id': 'fde2-fact', 'name': 'dup'})
-        # dir2 中包含 FILE_DECODE_ERROR 标记
-        error_file = os.path.join(dir2, 'error.jsonl')
-        with open(error_file, 'w', encoding='utf-8') as f:
-            f.write('__test_decode_error: true')
-        with self.assertRaises(RuntimeError) as cm:
-            memory_record(
-                fact_id='fde2-fact', entity_id='e1', name='new', value=1,
-                __extra_mem_dir=self.mem_dir
-            )
+        # dir2 中写入合法文件
+        ok_file = os.path.join(dir2, 'ok.jsonl')
+        self._write_jsonl(ok_file, {'fact_id': 'other', 'name': 'ok'})
+        import server
+        orig_read = server._read_jsonl
+        error_raised = False
+        def mock_read(path):
+            if 'dir2' in str(path):
+                raise server.FileDecodeError("mocked decode error")
+            return orig_read(path)
+        server._read_jsonl = mock_read
+        try:
+            with self.assertRaises(RuntimeError) as cm:
+                memory_record(
+                    fact_id='fde2-fact', entity_id='e1', name='new', value=1,
+                    __extra_mem_dir=self.mem_dir
+                )
+            error_raised = True
+        finally:
+            server._read_jsonl = orig_read
         error_msg = str(cm.exception)
         self.assertIn('FILE_DECODE_ERROR', error_msg,
                       'FILE_DECODE_ERROR must propagate, not be suppressed by duplicate')
-        # 确认没有返回 duplicate
         self.assertNotEqual(error_msg, 'duplicate',
                             'Should NOT return duplicate when error occurs')
+        self.assertTrue(error_raised, 'Error should have been raised')
 
     def test_numeric_contract_propagation_after_duplicate(self):
         """A19 集成: 找到 duplicate 后，后续文件发生 NUMERIC_CONTRACT 必须传播"""
@@ -234,10 +256,10 @@ class TestA19DuplicateScan(unittest.TestCase):
         # dir1 中包含 duplicate
         dup_file = os.path.join(dir1, 'dup.jsonl')
         self._write_jsonl(dup_file, {'fact_id': 'nc-fact', 'name': 'dup'})
-        # dir2 中包含触发 NUMERIC_CONTRACT 的标记文件
+        # dir2 中写入含 NaN 的文件以触发 NUMERIC_CONTRACT
         nc_file = os.path.join(dir2, 'nc.jsonl')
         with open(nc_file, 'w', encoding='utf-8') as f:
-            f.write('__test_numeric_contract: true')
+            f.write('{"nan": NaN}')
         threw = False
         try:
             memory_record(

@@ -41,20 +41,48 @@ for (const tc of cases) {
   const p = makePath(tc.name);
   try {
     writeFileSync(p, tc.content, 'utf-8');
-    const result = readJsonl(p);
-    assert.deepStrictEqual(result, tc.expected);
-    console.log(`  PASS: ${tc.name}`);
-    passed++;
-  } catch (e) {
-    console.error(`  FAIL: ${tc.name}`);
-    console.error(`    Expected: ${JSON.stringify(tc.expected)}`);
-    if (e instanceof assert.AssertionError) {
-      console.error(`    Got:      ${JSON.stringify(e.actual)}`);
+    if (tc.expected_error) {
+      // This test expects an error to be thrown
+      const result = readJsonl(p);
+      console.error(`  FAIL: ${tc.name}`);
+      console.error(`    Expected error: ${tc.expected_error}`);
+      console.error(`    Got result: ${JSON.stringify(result)}`);
+      failed++;
     } else {
-      console.error(`    Exception: ${e.message}`);
-      hadException = true;
+      const result = readJsonl(p);
+      assert.deepStrictEqual(result, tc.expected);
+      console.log(`  PASS: ${tc.name}`);
+      passed++;
     }
-    failed++;
+  } catch (e) {
+    if (tc.expected_error) {
+      // Exception was thrown as expected - check error type
+      const isMatch =
+        (tc.expected_error === "NUMERIC_CONTRACT" && e.constructor.name === "NumericContractError") ||
+        (tc.expected_error === "FILE_DECODE_ERROR" && e.constructor.name === "FileDecodeError") ||
+        (tc.expected_error === "FILE_READ_ERROR" && e.constructor.name === "FileReadError") ||
+        e.message.includes(tc.expected_error);
+      if (isMatch) {
+        console.log(`  PASS: ${tc.name}`);
+        passed++;
+      } else {
+        console.error(`  FAIL: ${tc.name}`);
+        console.error(`    Expected error containing: ${tc.expected_error}`);
+        console.error(`    Got exception: ${e.message}`);
+        hadException = true;
+        failed++;
+      }
+    } else {
+      console.error(`  FAIL: ${tc.name}`);
+      console.error(`    Expected: ${JSON.stringify(tc.expected)}`);
+      if (e instanceof assert.AssertionError) {
+        console.error(`    Got:      ${JSON.stringify(e.actual)}`);
+      } else {
+        console.error(`    Exception: ${e.message}`);
+        hadException = true;
+      }
+      failed++;
+    }
   } finally {
     try { unlinkSync(p); } catch {}
   }
