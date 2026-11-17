@@ -3,6 +3,7 @@
 > 日期：2026-11-17（UTC）。限定工程收尾记录，不是全平台、生产或整个产品验收。
 > 当前唯一工作单元及授权以 [PROJECT_STATE](../../PROJECT_STATE.md) 为准；[Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 不转 Ready、不合并。
 > 本文不发布真实记忆检查的状态、数量、问题列表、数据指纹或正文。
+> 归档说明：以下收尾判断与“当前”指 `a4e1fbc` 交付时点。此后用户另行批准 PI-1 只读 Plan 及 PI-1.1 文档 Act；最新工作单元见 PROJECT_STATE，不追认本页未覆盖的平台/产品验收。
 
 ## 1. 收尾判断
 

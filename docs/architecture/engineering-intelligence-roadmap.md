@@ -1,6 +1,6 @@
 # ALAXEE Personal Intelligence — 持续学习与工程智能路线图
 
-> 状态：EI-0 文件基础的定向稳定化已交付 Draft，PI-0 收尾中；后续持续学习/云端能力尚未实施\
+> 状态：EI-0 定向稳定化与限定收尾已交付 Draft；当前为 PI-1.1 基础契约设计，持续学习/云端能力未实现\
 > 适用项目：ALAXEE Personal Intelligence  
 > 架构原则：云端优先、自动采集、证据驱动、跨 Agent 复用、最小化本地依赖
 
@@ -145,7 +145,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ### EI-0 — 保护现有数据完整性（PI-0 文件基础）
 
-状态：PI-0.1/PI-0.2 的定向实现、合成回归和假数据入口已交付 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，限定工程证据已复核，未合并；当前仍为 [PROJECT_STATE](../../PROJECT_STATE.md) 中的 PI-0 收尾，[限定工程收尾清单](../verification/PI_0_CLOSEOUT.md)已就绪，尚未切换阶段。实现与公开证据见 [PI-0.2 说明](../verification/PI_0_2_UPDATE_INTEGRITY.md)。读视图去重与 no-op 控制不删除旧物理版本，也不代表整个 PI-0、真实资产迁移、Windows、云端或完整产品已验收。真实目标的检查权限独立取得，其汇总不进入公开仓库。
+状态：PI-0.1/PI-0.2 的定向实现、合成回归和假数据入口已交付 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，限定工程证据已复核，[工程收尾清单](../verification/PI_0_CLOSEOUT.md)已归档，未合并。用户在此基础上另行批准 PI-1.1 文档设计，当前工作以 [PROJECT_STATE](../../PROJECT_STATE.md) 为准。实现与公开证据见 [PI-0.2 说明](../verification/PI_0_2_UPDATE_INTEGRITY.md)。读视图去重与 no-op 控制不删除旧物理版本，也不代表整个 PI-0、真实资产迁移、Windows、云端或完整产品已验收。真实目标的历史单次检查汇总仍私有，本轮设计不重复读取。
 
 目标：确保现有 JSONL 系统的写入和更新不会制造重复记录或破坏文件。
 
@@ -158,6 +158,8 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 完成标准：更新后读取到最新值；同一目标事实不产生意外重复；历史顺序正确；写入失败时原始文件保持完整；两种实现行为一致。
 
 ### EI-1 — 确定云端数据契约与安全基线
+
+状态：用户已批准 PI-1.1 的基础设计文档 Act；本轮形成[统一知识契约](PI_1_FOUNDATION_CONTRACTS.md)、[访问/生命周期](PI_1_ACCESS_LIFECYCLE.md)和[legacy/恢复边界](PI_1_LEGACY_AND_RECOVERY.md)。仅设计交付，不代表 EI-1/整个 PI-1 完成；精确 API、物理/安全与运维契约仍需后续单元，不创建资源。
 
 目标：把普通记忆和工程经验纳入同一个可扩展的数据体系。
 
@@ -250,7 +252,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ## 11. 当前执行顺序与边界
 
-EI-0 是 Engineering Intelligence 子模块的数据完整性工作流，受全局 PI-0 管理。当前必须先完成全局 PI-0.GOV 治理基线，再按 PROJECT_STATE 的顺序完成 PI-0.1 读取兼容性工作；之后才进入与本子路线 EI-0 对应的写入/更新完整性修复。任一时刻只执行一个工作单元。
+EI-0 是受全局 PI-0 管理的文件完整性前置，依赖顺序仍为治理 → 读取兼容 → 更新/写入 → 限定收尾。前置交付与未验收项见 PROJECT_STATE；用户现已批准进入 PI-1.1 基础契约设计，仅在该文档单元推进 EI-1 相关语义，不把后续云端或持续学习能力混入本轮。任一时刻只执行一个工作单元。
 
 执行约束：
 
