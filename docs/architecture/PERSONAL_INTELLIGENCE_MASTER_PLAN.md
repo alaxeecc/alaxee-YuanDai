@@ -286,9 +286,9 @@ Plan 获批只表示方案可实施，不表示功能已实现。Agent 的口头
 
 截至 2026-11-17：
 
-- 本 Master Plan、Agent 规则和项目状态基线正在通过独立 Draft PR 建立。
-- Engineering Intelligence 路线图位于其独立 Draft PR；本工作分支以其为基线堆叠，不代表该 PR 已合并。
-- 当前处于全局 `PI-0`；本文件规定先完成治理基线，再处理现有 JSONL 读取兼容性与写入完整性。
+- Master Plan、`AGENTS.md` 和 `PROJECT_STATE.md` 的基础治理文件已进入 `main`；Engineering Intelligence 子路线图也已通过 PR #2 合并。
+- Personal Identity、Personal Intelligence Card 和 ALAXEE Companion 的长期产品方向现由 `PERSONAL_IDENTITY_AND_COMPANION.md` 专项记录，并通过独立文档分支/PR 提议补充至全局蓝图；在 PR 合并前，不将该文档分支视为 `main` 已有内容。
+- 当前仍处于全局 `PI-0`；PI-0.1 的代码工作在独立功能分支和 PR #4 中继续，本次文档工作不改变其分支、代码或验收状态。
 - 当前未确认已部署 Supabase 云端记忆服务；本文件中的 Supabase 是目标架构方向，而不是已完成的资源。
 - 不允许因此提前创建云端资源、迁移数据或开展后续阶段。
 
