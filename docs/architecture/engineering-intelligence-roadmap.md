@@ -4,7 +4,7 @@
 > 适用项目：ALAXEE Personal Intelligence  
 > 架构原则：云端优先、自动采集、证据驱动、跨 Agent 复用、最小化本地依赖
 
-本文件是整个 Personal Intelligence 产品中的 **Engineering Intelligence 子模块路线图**，必须服从 [全局 Master Plan](PERSONAL_INTELLIGENCE_MASTER_PLAN.md) 和 [PROJECT_STATE](../../PROJECT_STATE.md)。全局阶段统一使用 PI-0 至 PI-7；本子路线使用 EI-0 至 EI-6。EI 编号不是整个产品的全局阶段，不得据此跳过 PI 阶段依赖。
+本文件是整个 Personal Intelligence 产品中的 **Engineering Intelligence 子模块路线图**，必须服从 [全局 Master Plan](PERSONAL_INTELLIGENCE_MASTER_PLAN.md)、[统一系统架构](PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md) 和 [PROJECT_STATE](../../PROJECT_STATE.md)。全局阶段统一使用 PI-0 至 PI-7；本子路线使用 EI-0 至 EI-6。EI 编号只是工程智能内部工作主题，不是独立的全局阶段，不得据此跳过 PI 阶段依赖。
 
 ## 1. 产品目标
 
@@ -52,7 +52,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 7. **任务前检索**：开始相关任务时，按任务、项目、技术栈、工具、错误特征和语义相关性检索少量高价值经验。
 8. **应用与反馈**：Agent 使用经验后，记录是否解决问题、是否过时、是否不适用，必要时修订或废弃。
 
-流程应自动运行，但不能将“自动采集”理解为不加筛选地上传所有对话。MCP Server 本身不能天然读取任意 Agent 的完整对话；每个 Agent 都需要通过其真实支持的 Hook、事件或集成接口接入。不得编造 Hook、事件字段或配置格式。
+流程可在已授权的来源范围内自动运行，但不能将“自动采集”理解为不加筛选地上传所有对话。只有用户明确启用且 Agent/平台真实支持的 Hook、事件或集成接口才能作为采集来源；MCP Server 本身不能天然读取任意 Agent 的完整对话。不得编造 Hook、事件字段或配置格式。获准来源需先做凭据和敏感信息过滤，再按统一系统架构中的 Source Layer / Knowledge Layer / Index Layer 关系处理。
 
 第一阶段优先验证并接入当前主要开发环境 Cline。其他 Agent 在单独确认官方能力和真实版本后再添加适配器。
 
@@ -133,7 +133,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 1. 云端是长期记忆和工程经验的权威数据源；GitHub 仅保存源码、迁移文件和技术文档，不作为运行时个人记忆库。
 2. 密码、API Key、Token、私钥、Cookie、认证头和其他凭据禁止进入候选事件及长期存储。
 3. 在事件上传前执行敏感信息过滤；过滤失败或无法判断时，默认不上传原始内容。
-4. 不默认保存完整对话、完整 Shell 历史、完整文件或超出用途的个人信息。
+4. 不保存未经授权的完整会话、完整 Shell 历史、完整文件或超出用途的个人信息；对于明确启用并授权归档的会话来源，按统一系统架构中的来源授权、敏感过滤、保留和删除规则处理。
 5. 用户偏好与项目知识分开授权和分域；项目 A 的规则不能自动成为项目 B 的规则。
 6. 具有广泛影响的规则变更、低可信推断、互相冲突的事实或敏感信息，应保留为候选或请求确认，不得静默覆盖已确认记忆。
 7. 记录的更新、替代和废弃应保留历史，支持追溯与恢复。
@@ -143,7 +143,19 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 按工作单元推进，每一阶段都要交付可验证能力。避免一次性建设大量表、服务和 Agent 适配器。
 
-### EI-0 — 保护现有数据完整性（当前工作）
+EI-0 至 EI-6 与 PI-0 至 PI-7 的映射如下。EI 仅细化工程智能工作，不形成平行路线；详细边界以统一系统架构文档第 13.2 节为准。
+
+| EI 子工作 | 对应 PI 阶段 |
+|---|---|
+| EI-0：现有工程记忆读写数据完整性 | PI-0，尤其 PI-0.2 |
+| EI-1：工程经验契约和安全模型 | PI-1 |
+| EI-2：云端记忆核心与标准 MCP | PI-2 |
+| EI-3：工程知识模型与检索 | PI-3 / PI-4 |
+| EI-4：Cline 自动采集与候选提炼 | PI-5 |
+| EI-5：任务前应用与反馈闭环 | PI-4 / PI-6 |
+| EI-6：跨 Agent/设备与可靠性 | PI-7 |
+
+### EI-0 — 保护现有数据完整性（PI-0 子工作）
 
 目标：确保现有 JSONL 系统的写入和更新不会制造重复记录或破坏文件。
 
@@ -248,7 +260,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ## 11. 当前执行顺序与边界
 
-EI-0 是 Engineering Intelligence 子模块的数据完整性工作流，受全局 PI-0 管理。当前必须先完成全局 PI-0.GOV 治理基线，再按 PROJECT_STATE 的顺序完成 PI-0.1 读取兼容性工作；之后才进入与本子路线 EI-0 对应的写入/更新完整性修复。任一时刻只执行一个工作单元。
+EI-0 是 Engineering Intelligence 子模块中受全局 PI-0 管理的数据完整性工作主题，不是与 PI-0.1 并行的独立阶段。PI-0.GOV、PI-0.1、PI-0.2 和 PI-0 收尾的唯一执行顺序由 Master Plan 与 PROJECT_STATE 决定；EI-0 的写入/更新完整性范围只能在其依赖工作单元允许时执行。任一时刻只执行一个工作单元。
 
 执行约束：
 
@@ -259,7 +271,7 @@ EI-0 是 Engineering Intelligence 子模块的数据完整性工作流，受全�
 - 不合并现有 Draft PR，不推送 main；
 - 每个工作单元完成后，更新本路线图中的状态和必要的检查点。
 
-完成 EI-0 后，按全局 Master Plan 的依赖进入 EI-1 数据契约与安全设计。不得跳过认证、RLS、备份和回滚设计；未获批准不得创建收费资源或修改生产数据库。
+EI-1 的设计工作映射到 PI-1，必须与全局 Personal Intelligence 的统一数据契约、Personal Profile、Episodic Memory、Memory API、Card、Runtime 和授权模型一起设计。不得为 Engineering Intelligence 单独建立另一套记忆数据库或 API，也不得跳过认证、RLS、备份和回滚设计；未获批准不得创建收费资源或修改生产数据库。
 
 ## 12. 设计原则总结
 
@@ -267,4 +279,4 @@ EI-0 是 Engineering Intelligence 子模块的数据完整性工作流，受全�
 
 系统要记住的不只是“发生过什么”，还包括为什么发生、哪个解决办法有效、在什么环境和版本下有效、怎样提前避免、这条经验是否已经得到验证，以及它是否仍然适用。
 
-最终目标不是无条件保存所有错误，而是让有效经验能够持续积累、准确检索、跨 Agent 复用，并随着新证据不断修正。
+最终目标不是无条件保存所有错误，而是让有效经验进入同一 Personal Intelligence Core，持续积累、准确检索、按项目/工具/版本作用域应用、跨 Agent 授权复用，并随着新证据不断修正。
