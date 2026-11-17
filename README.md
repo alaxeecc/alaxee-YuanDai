@@ -4,8 +4,9 @@
 
 ## 产品总蓝图与当前进度
 
-- [Personal Intelligence Master Plan](docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md)：整个产品的唯一全局蓝图、统一架构方向、八个知识领域、共享能力、安全边界和 PI-0 至 PI-7 阶段路线图
-- [Personal Identity & Companion 产品与架构方向](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md)：个人画像、交互适应、长期经历、Personal Intelligence Card、模型无关 Runtime 和 ALAXEE Companion
+- [Personal Intelligence Master Plan](docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md)：唯一全局产品蓝图、八个知识领域和 PI-0 至 PI-7 阶段路线图
+- [Personal Intelligence 统一系统架构](docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md)：产品层次、公共数据模型、Memory API、Runtime、Personal Intelligence Card、权限治理和阶段依赖
+- [Personal Identity & Companion 产品与架构方向](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md)：个人画像、交互适应、长期经历和 ALAXEE Companion 的体验细化
 - [PROJECT_STATE.md](PROJECT_STATE.md)：当前阶段、唯一工作单元、分支/提交/PR、验证结果和下一步
 - [Agent Operating Rules](AGENTS.md)：所有 AI Agent 必须遵循的 Plan / Act、范围纪律、验证、Git 和安全规则
 - [Engineering Intelligence 子路线图](docs/architecture/engineering-intelligence-roadmap.md)：工程智能模块的详细路线，服从全局 Master Plan
