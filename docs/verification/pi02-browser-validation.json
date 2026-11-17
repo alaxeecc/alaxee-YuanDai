@@ -1,14 +1,21 @@
 {
   "scope": "PI-0.2 synthetic demo, local Chromium smoke only",
-  "started_utc": "2026-11-17T19:20:42.402Z",
+  "started_utc": "2026-11-17T19:56:23.859Z",
   "checks": [
     "initial example recorded and read through production tools",
     "real click updates current value and shows prior value/history",
     "reread retains new value; identical save creates no version/history",
     "second change grows history, not logical fact count",
-    "390px mobile viewport has no horizontal overflow and supports update clicks",
-    "reload restores only this tabs synthetic session",
-    "reset restores built-in initial state",
+    "current-session read-only inspection shows actual current/history totals and no write certification",
+    "conflict sample visibly blocks selection and shows unknown current total, not zero",
+    "lock sample warns without claiming the lock is stale or offering automatic repair",
+    "invalid UTF-8 sample displays incomplete status and unknown totals",
+    "legacy array sample warns that readable does not imply appendable",
+    "inspection samples leave the main example value, history and version counts unchanged",
+    "390px mobile viewport supports updates without overflow and invalidates previous inspection",
+    "390px inspection controls work and long conflict messages do not overflow",
+    "reload restores only this tabs synthetic session and does not reuse an old inspection",
+    "reset restores built-in initial state and clears inspection of the previous example",
     "no uncaught page errors or external page requests observed"
   ],
   "exclusions": [
@@ -19,9 +26,11 @@
   ],
   "inputs_sha256": {
     "mcp/server.mjs": "bf26c1688b13e322a874a7e7f721c44d858356bf7ad135f0723a719350149dd1",
-    "demo/server.mjs": "1d5c2871d6aa412165a39c29426f3e7b299ea831707f2927a8cf182ec48f89a5",
-    "demo/index.html": "289a483e89eae4e8c5bfe88ec38d484d5bfa10595a993a48b3ede3f2eee9dfe5",
-    "scripts/verify_demo_browser.mjs": "54de08e62402dba9ee4bd684672e8afaa6d844df8db10ffe16de2a52de0aabf9"
+    "mcp/inspect.mjs": "ac1ba16719ab213218e613830602c7b8fe83d286a9f148359f3ce999ebe8b94b",
+    "demo/server.mjs": "8e959cabe8955214fd7499a6eec74419e03797fc1725725118a075ef456b2940",
+    "demo/inspection_examples.mjs": "b9600d1383d931e2cedb0def57bc1370bbe18c50841b72b1e4e07ae4adbefbef",
+    "demo/index.html": "93493f0bc77344c47d00d3f9c360a00eefcc7193b9be463d6b4a32fee94624df",
+    "scripts/verify_demo_browser.mjs": "b18934d5b9a04dae2b88a7b9afc6f474f25bb2e84a1a535dd03adcb438115838"
   },
   "environment": {
     "platform": "linux",
@@ -31,5 +40,5 @@
     "test_only_local_chinese_font": true
   },
   "success": true,
-  "finished_utc": "2026-11-17T19:20:46.810Z"
+  "finished_utc": "2026-11-17T19:56:28.432Z"
 }

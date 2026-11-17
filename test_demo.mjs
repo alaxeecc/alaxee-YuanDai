@@ -30,6 +30,10 @@ test('visible page identifies fake data, uses relative APIs and remains iframe-e
   assert.match(data, /改过的记忆，真的记住了/);
   assert.match(data, /不接收你的个人信息/);
   assert.match(data, /request\('\/api\/update'/);
+  assert.match(data, /id="check"/);
+  assert.match(data, /id="inspection-example"/);
+  assert.match(data, /检查未完成，不能当作通过/);
+  assert.match(data, /不返回记忆正文、ID、文件名或存储路径/);
   assert.doesNotMatch(data, /https?:\/\/(?:localhost|127\.0\.0\.1)/);
   assert.equal(response.headers.has('x-frame-options'), false);
   assert.doesNotMatch(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
@@ -112,6 +116,50 @@ test('restart still works after the previous synthetic session expired', async t
   const restarted = await f.request('/api/reset', { token: old.session, body: {} });
   assert.equal(restarted.response.status, 200);
   assert.equal(restarted.data.state.history.length, 0);
+});
+
+test('inspection summarizes only this synthetic session and leaves state unchanged', async t => {
+  const f = await running(t), a = await f.session(), b = await f.session();
+  await f.request('/api/update', { token: a.session, body: { choice: 'concise' } });
+  const before = (await f.request('/api/state', { token: a.session })).data;
+  for (const [session, history, records] of [[a, 1, 2], [b, 0, 1]]) {
+    const { response, data } = await f.request('/api/check', { token: session.session });
+    assert.equal(response.status, 200); assert.equal(data.example, 'current'); assert.equal(data.demo, true);
+    assert.equal(data.report.status, 'clear'); assert.equal(data.report.read_only, true); assert.equal(data.report.write_certified, false);
+    assert.equal(data.report.counts.current_facts, 1); assert.equal(data.report.counts.history_events, history);
+    assert.equal(data.report.counts.physical_records, records);
+    for (const marker of ['demo-preference', '请优先用中文', '/tmp/', 'data_dir', 'dataDir']) assert.equal(JSON.stringify(data).includes(marker), false);
+  }
+  assert.deepEqual((await f.request('/api/state', { token: a.session })).data, before);
+});
+
+test('fixed inspection failure samples cannot change, evict or spend updates from the current example', async t => {
+  const f = await running(t, { maxSessions: 1, maxUpdates: 1 }), a = await f.session();
+  const before = (await f.request('/api/state', { token: a.session })).data;
+  for (const [example, status, code] of [
+    ['healthy', 'clear'], ['conflict', 'blocked', 'MEMORY_CONFLICT'], ['locked', 'attention', 'WRITE_LOCK_OBSERVED'],
+    ['invalid', 'incomplete', 'FILE_DECODE_ERROR'], ['legacy', 'attention', 'LEGACY_ARRAY_FORMAT'],
+  ]) {
+    const { response, data } = await f.request('/api/check?example=' + example, { token: a.session });
+    assert.equal(response.status, 200); assert.equal(data.report.status, status); assert.equal(data.example, example);
+    if (code) assert.ok(data.report.issues.some(issue => issue.code === code));
+    if (['conflict', 'invalid'].includes(example)) assert.equal(data.report.counts.current_facts, null);
+    for (const marker of ['synthetic-only', '示例 A', '示例 B', '/tmp/', 'stack']) assert.equal(JSON.stringify(data).includes(marker), false);
+    assert.deepEqual((await f.request('/api/state', { token: a.session })).data, before);
+  }
+  assert.equal((await f.request('/api/update', { token: a.session, body: { choice: 'concise' } })).response.status, 200);
+});
+
+test('inspection requires a session and accepts no arbitrary roots, tools, methods or duplicate queries', async t => {
+  const f = await running(t), a = await f.session();
+  assert.equal((await f.request('/api/check')).response.status, 404);
+  assert.equal((await f.request('/api/check', { token: a.session, body: {} })).response.status, 405);
+  assert.equal((await f.request('/api/check', { token: a.session, origin: 'https://unrelated.invalid' })).response.status, 403);
+  for (const query of ['dataDir=/arbitrary', 'example=current&dataDir=/arbitrary', 'example=../data', 'example=healthy&example=conflict', 'example=memory_sync', 'example=', 'tool=memory_status', 'example=__proto__']) {
+    const { response, data } = await f.request('/api/check?' + query, { token: a.session });
+    assert.equal(response.status, 400); assert.deepEqual(data, { error: 'BUILT_IN_EXAMPLES_ONLY' });
+  }
+  assert.deepEqual((await f.request('/api/state', { token: a.session })).data, a.state);
 });
 
 test('bounded sessions and updates do not create unbounded retained data', async t => {

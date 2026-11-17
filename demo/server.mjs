@@ -7,6 +7,8 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { createTools, readJsonl } from '../mcp/server.mjs';
+import { inspectMemory } from '../mcp/inspect.mjs';
+import { INSPECTION_EXAMPLES, runInspectionExample } from './inspection_examples.mjs';
 
 export const DEMO_CHOICES = Object.freeze([
   { id: 'chinese', label: '优先使用中文', value: '请优先用中文回答。' },
@@ -83,7 +85,7 @@ export function createDemoServer({ maxSessions = 32, maxUpdates = 40 } = {}) {
   }
   const server = createServer(async (req, res) => {
     try {
-      const path = new URL(req.url, 'http://demo.invalid').pathname;
+      const url = new URL(req.url, 'http://demo.invalid'), path = url.pathname;
       if (req.method === 'GET' && path === '/') {
         res.writeHead(200, { ...headers, 'Content-Type': 'text/html; charset=utf-8' });
         res.end(readFileSync(new URL('./index.html', import.meta.url))); return;
@@ -95,10 +97,10 @@ export function createDemoServer({ maxSessions = 32, maxUpdates = 40 } = {}) {
         const session = createSession();
         send(res, 201, { session: session.id, state: state(session) }); return;
       }
-      if (path !== '/api/state' && path !== '/api/update' && path !== '/api/reset') {
+      if (!['/api/state', '/api/update', '/api/reset', '/api/check'].includes(path)) {
         send(res, 404, { error: 'NOT_FOUND' }); return;
       }
-      if (req.method !== (path === '/api/state' ? 'GET' : 'POST')) {
+      if (req.method !== (['/api/state', '/api/check'].includes(path) ? 'GET' : 'POST')) {
         send(res, 405, { error: 'METHOD_NOT_ALLOWED' }); return;
       }
       const session = sessions.get(req.headers['x-demo-session']);
@@ -113,6 +115,14 @@ export function createDemoServer({ maxSessions = 32, maxUpdates = 40 } = {}) {
       if (!session) { send(res, 404, { error: 'DEMO_SESSION_EXPIRED' }); return; }
       session.touched = Date.now();
       if (path === '/api/state') { send(res, 200, state(session)); return; }
+      if (path === '/api/check') {
+        const query = [...url.searchParams], example = url.searchParams.get('example') ?? 'current';
+        if (query.length > 1 || (query.length && query[0][0] !== 'example') || !['current', ...INSPECTION_EXAMPLES].includes(example)) {
+          send(res, 400, { error: 'BUILT_IN_EXAMPLES_ONLY' }); return;
+        }
+        const report = example === 'current' ? inspectMemory({ dataDir: session.dir }) : runInspectionExample(example);
+        send(res, 200, { demo: true, example, report }); return;
+      }
       const body = await jsonBody(req);
       const choice = DEMO_CHOICES.find(item => item.id === body.choice);
       if (Object.keys(body).length !== 1 || !choice) { send(res, 400, { error: 'BUILT_IN_EXAMPLES_ONLY' }); return; }

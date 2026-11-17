@@ -16,10 +16,10 @@ import { spawnSync } from 'node:child_process';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const files = [
-  'mcp/server.mjs', 'mcp/server.py', 'test_data.jsonl', 'test_request_data.jsonl', 'test_update_data.jsonl',
-  'test_nodejs_read.mjs', 'test_v2_nodejs.mjs', 'test_memory_safety.mjs', 'test_memory_update.mjs', 'test_demo.mjs',
+  'mcp/server.mjs', 'mcp/server.py', 'mcp/inspect.mjs', 'test_data.jsonl', 'test_request_data.jsonl', 'test_update_data.jsonl',
+  'test_nodejs_read.mjs', 'test_v2_nodejs.mjs', 'test_memory_safety.mjs', 'test_memory_update.mjs', 'test_memory_inspection.mjs', 'test_demo.mjs',
   'test_python_read.py', 'test_v2_python.py', 'test_memory_safety.py', 'test_memory_update.py', 'test_cross_runtime.py',
-  'demo/server.mjs', 'demo/index.html',
+  'demo/server.mjs', 'demo/index.html', 'demo/inspection_examples.mjs', 'scripts/check_memory.mjs',
 ];
 const pythonModules = ['test_python_read', 'test_v2_python', 'test_memory_safety', 'test_memory_update', 'test_cross_runtime'];
 const hash = path => createHash('sha256').update(readFileSync(join(root, path))).digest('hex');
@@ -94,7 +94,7 @@ try {
   text = run(process.execPath, ['test_v2_nodejs.mjs']);
   match = requireMatch(text, /Result: (\d+) \/ (\d+) assertions passed; (\d+) skipped/, 'Node legacy regression');
   report.suites.node_v2 = { unit: 'assertions', total: Number(match[2]) + Number(match[3]), passed: Number(match[1]), skipped: Number(match[3]) };
-  for (const [name, file] of [['node_safety', 'test_memory_safety.mjs'], ['node_update', 'test_memory_update.mjs'], ['node_demo_http', 'test_demo.mjs']]) {
+  for (const [name, file] of [['node_safety', 'test_memory_safety.mjs'], ['node_update', 'test_memory_update.mjs'], ['node_inspection', 'test_memory_inspection.mjs'], ['node_demo_http', 'test_demo.mjs']]) {
     report.suites[name] = nodeSummary(run(process.execPath, nodeTests(file)));
   }
   if (python) {
@@ -159,6 +159,9 @@ print(json.dumps(result))`]);
     'assert.equal(Object.keys(tools).length, 9);', 'assert.equal(Object.keys(tools).length, -1);'),
   process.execPath, nodeTests('test_memory_safety.mjs'), /^# fail 1$/m);
   failControl('node_update', 'test_update_data.jsonl', wrongUpdate, process.execPath, nodeTests('test_memory_update.mjs'), /^# fail 1$/m);
+  failControl('node_inspection', 'test_memory_inspection.mjs', text => replaceOnce(text,
+    'assert.equal(report.counts.history_events, 2);', 'assert.equal(report.counts.history_events, -1);'),
+  process.execPath, nodeTests('test_memory_inspection.mjs'), /^# fail 1$/m);
   failControl('node_demo_http', 'test_demo.mjs', text => replaceOnce(text,
     "assert.equal(saved.data.state.current, '请优先用中文，回答简洁一些。');", "assert.equal(saved.data.state.current, 'deliberately wrong');"),
   process.execPath, nodeTests('test_demo.mjs'), /^# fail 1$/m);

@@ -145,7 +145,18 @@ node mcp/server.mjs <tool> '<arguments JSON>'
 node demo/server.mjs
 ```
 
-打开临时服务即可用三个预置假数据选项验证“记录 → 更新 → 重新读取 → 历史 → no-op”。服务只创建隔离临时存储，不接收自由文本/任意工具/真实存储路径；并非正式管理界面、部署或云端服务。
+打开临时服务即可用三个预置假数据选项验证“记录 → 更新 → 重新读取 → 历史 → no-op”。页面下方还可运行只读检查，或选择正常、跨文件冲突、写入锁、UTF-8 错误、旧数组格式五种固定样本；样本不修改上面的会话记忆。服务只创建隔离临时存储，不接收自由文本/任意工具/真实存储路径；并非正式管理界面、部署或云端服务。
+
+独立的 Node 只读验证入口（**不在九工具注册表内**）：
+
+```sh
+node scripts/check_memory.mjs --example healthy
+node scripts/check_memory.mjs --example conflict
+```
+
+`--example` 只创建/清理自己的合成临时目录；`mcp/inspect.mjs` 中的检查器只读取。返回 `clear` / `attention` / `blocked` / `incomplete`，未知总数为 `null`，不返回记忆内容、ID、文件名、路径或异常消息；不加写锁、不修复、不删锁、不转换格式、不上传。`clear` 退出 0，其余报告状态退出 1，参数错误退出 2；不传参数不会读取默认 `data/`。
+
+可信本地调用 `inspectMemory({dataDir, maxFiles?, maxBytes?})` 和 CLI 的 `--data-dir` 均需显式绝对数据根目录，不是可由工具/HTTP 请求选择的根目录。仅检查其中 `memory/`，不读取 Machine ID/模型；本轮仅在合成目录验证，未对真实存储执行。默认 1000 文件/16 MiB 观察预算**不是硬资源安全界限**；检查无一致性快照、写入许可或内容真实性认证，可能只报告首个当前视图错误。没有 Python 检查器或自动恢复功能，详细语义/限制见 [只读检查说明](../docs/verification/PI_0_2_UPDATE_INTEGRITY.md#41-只读检查的契约与边界)。
 
 标准库验证入口：
 
@@ -161,8 +172,8 @@ node scripts/verify_pi02.mjs --python /usr/bin/python3 --report docs/verificatio
 
 2026-11-17，Arena Linux x64，Node v22.22.3 / Python 3.11.2：
 
-- Node：reader 86 条 fixture；V2 97 条断言；安全 29、更新 36、演示 HTTP 9 个测试；全通过、正式 skip 0。
-- Python 自动发现 109 个方法：reader 1（含 86 subTest）+ V2 57 + 安全 30 + 更新 17（含 18 共享更新 subTest）+ 跨运行时 4；全通过、正式 skip 0。
-- 16 个共享请求用例包含在安全回归；10 类故意失败、2 项模拟 skip 的 runner 对照另列，不混入产品通过数。
-- 可选本地 Chromium 8 个页面流程检查通过；依赖不加入项目，命令和限制见 [PI-0.2 报告](../docs/verification/PI_0_2_UPDATE_INTEGRITY.md)。不等于用户浏览器/外部预览代理已验收。
+- Node：reader 86 条 fixture；V2 97 条断言；安全 29、更新 36、只读检查 30、演示 HTTP 12 个测试；全通过、正式 skip 0。
+- Python 自动发现 109 个方法：reader 1（含 86 subTest）+ V2 57 + 安全 30 + 更新 17（含 18 共享更新 subTest）+ 跨运行时 4；全通过、正式 skip 0。两语言读写实现本次未改动，完整入口已连同新增检查组重跑。
+- 16 个共享请求用例包含在安全回归；11 类故意失败、2 项模拟 skip 的 runner 对照另列，不混入产品通过数。Node-only 六组与 7 项对照也实际通过，未启动 Python。
+- 可选本地 Chromium 15 个页面流程检查通过，含故障样本和检查结果失效；依赖不加入项目，准确窗口、输入指纹、命令和限制见 [PI-0.2 报告](../docs/verification/PI_0_2_UPDATE_INTEGRITY.md)。用户已确认上一版假数据体验无功能问题，不等于本轮新增入口、Windows、外部预览链或整个产品已验收。
 - 未改真实数据，未做 Windows、完整 MCP/Cline、自动崩溃恢复、掉电持久化或云端验收。

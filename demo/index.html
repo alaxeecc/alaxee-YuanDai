@@ -5,6 +5,7 @@
 <title>ALAXEE · 记忆基础演示</title>
 <style>
 :root{--bg:#f6f7f3;--paper:#fff;--ink:#24372d;--muted:#748177;--line:#e3e9df;--green:#246b49;--pale:#edf5eb;--warm:#f5efdf;--shadow:0 12px 40px #293f2e06}*{box-sizing:border-box}body{margin:0;background:var(--bg);font:15px/1.65 ui-sans-serif,system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink)}button,input{font:inherit}button{cursor:pointer}button:disabled{cursor:wait;opacity:.5}button:focus-visible,input:focus-visible{outline:3px solid #9dc6a3;outline-offset:4px}header{height:86px;border-bottom:1px solid var(--line);background:#fafbf8}header>div{max-width:1160px;height:100%;margin:auto;display:flex;align-items:center;justify-content:space-between;padding:0 34px}.brand{display:flex;align-items:center;gap:12px;letter-spacing:.15em;font-weight:750;font-size:17px}.mark{display:grid;place-items:center;width:34px;height:34px;border-radius:11px;background:var(--ink);color:#eff5e9;font-family:Georgia,serif;font-size:24px;letter-spacing:0}.header-note{font-size:12px;color:var(--muted);letter-spacing:.06em}.dot{display:inline-block;width:7px;height:7px;background:#66a06e;border-radius:50%;margin-right:7px}.wrap{max-width:1160px;margin:auto;padding:40px 34px 26px}.notice{display:flex;gap:12px;align-items:center;border:1px solid #e5e5d6;background:#f3f2e7;padding:12px 17px;border-radius:10px;color:#747354;font-size:12px}.notice strong{font-size:11px;letter-spacing:.08em;background:#e8e7d6;border-radius:5px;padding:3px 8px;white-space:nowrap}.intro{display:flex;align-items:end;justify-content:space-between;gap:20px;margin:34px 0 29px}.eyebrow{font-size:11px;color:var(--green);font-weight:700;letter-spacing:.16em;margin:0 0 10px}h1{font-size:clamp(27px,3.2vw,38px);line-height:1.3;font-weight:650;letter-spacing:-.045em;margin:0 0 12px}.intro p:last-child{margin:0;color:var(--muted);font-size:13px}.quiet{border:1px solid var(--line);background:transparent;color:#66756a;padding:9px 14px;border-radius:8px;font-size:12px;white-space:nowrap}.quiet:hover{background:#edf1e9}.layout{display:grid;grid-template-columns:1.12fr 1fr;gap:24px;align-items:start}.card{background:var(--paper);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}.main-card{padding:25px 26px 22px}.section-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}.label{font-size:12px;font-weight:650;letter-spacing:.035em}.tag{font-size:10px;color:var(--green);background:var(--pale);padding:4px 9px;border-radius:5px;white-space:nowrap}.current{position:relative;padding:25px 22px 22px;border:1px solid #dce8d7;border-radius:10px;background:linear-gradient(115deg,#f4f8f0,#f8faf6);min-height:158px}.quote{font:36px/1 Georgia,serif;color:#a1b697;height:24px}.current-value{font-size:21px;line-height:1.7;letter-spacing:-.02em;font-weight:550;margin:3px 0 15px;min-height:36px}.current-foot{font-size:10px;color:#8a9787;display:flex;align-items:center;gap:6px}.current-foot svg{width:12px;height:12px}.divider{height:1px;background:var(--line);margin:25px 0 22px}.hint{font-size:11px;color:var(--muted);font-weight:400;display:block;margin-top:4px}.choices{display:grid;gap:9px;margin:17px 0 19px}.choice{display:flex;align-items:center;gap:11px;padding:12px 14px;border:1px solid var(--line);border-radius:9px;cursor:pointer;font-size:12px;transition:background .15s,border-color .15s}.choice:has(input:checked){border-color:#84ad80;background:#f5f9f2}.choice input{accent-color:var(--green);margin:0;width:14px;height:14px}.primary{width:100%;padding:12px 16px;color:white;background:var(--green);border:1px solid var(--green);border-radius:9px;font-size:13px;font-weight:600;letter-spacing:.035em;transition:background .15s}.primary:hover{background:#1d573b}.read{width:100%;border:0;background:none;color:var(--green);padding:13px 8px 0;font-size:11px}.read:hover{text-decoration:underline}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--line);margin-top:18px}.stat{background:#fbfcf9;padding:16px 14px;text-align:center}.stat strong{font-size:23px;line-height:1.2;font-weight:550;display:block;font-variant-numeric:tabular-nums}.stat span{font-size:10px;color:var(--muted);display:block;margin-top:5px}.history-card{padding:25px 25px 22px}.history-title{display:flex;gap:10px;align-items:center}.number{font-size:10px;padding:1px 7px;border:1px solid var(--line);border-radius:5px;color:var(--muted)}.history-description{font-size:11px;color:var(--muted);line-height:1.8;margin:0 0 22px}.timeline{min-height:270px;max-height:450px;overflow-y:auto;scrollbar-width:thin;padding-right:5px}.event{position:relative;padding:0 0 23px 24px;margin-left:4px;border-left:1px solid var(--line)}.event:before{content:"";position:absolute;left:-4px;top:5px;width:7px;height:7px;border-radius:50%;background:#b7cbb2;border:2px solid white;box-shadow:0 0 0 1px #b7cbb2}.event:first-child:before{background:var(--green);box-shadow:0 0 0 1px var(--green)}.event:last-child{padding-bottom:4px;border-color:transparent}.event-head{display:flex;justify-content:space-between;align-items:center;font-size:10px;color:var(--muted);margin-bottom:8px}.event-head strong{font-size:11px;color:#53734f;font-weight:600}.event-new{font-size:13px;line-height:1.7;margin:0 0 7px}.event-old{font-size:11px;color:#92998e;line-height:1.7;margin:0;padding:9px 11px;border-radius:6px;background:#f6f7f3}.event-old:before{content:"原来：";color:#b0b5a9}.empty{min-height:260px;display:flex;flex-direction:column;justify-content:center;align-items:center;border:1px dashed var(--line);border-radius:10px;text-align:center;color:#9ba493;padding:24px}.empty-icon{font-size:25px;margin-bottom:12px;color:#99ad91}.empty strong{font-size:12px;font-weight:500;color:#7d8b76}.empty p{font-size:11px;line-height:1.8;margin:7px 0 0;max-width:210px}.proof{border-top:1px solid var(--line);margin-top:22px;padding-top:17px;font-size:10px;color:#84927d;display:flex;gap:9px;align-items:start}.proof b{color:#6f8964;font-weight:500}.bottom{display:flex;justify-content:space-between;gap:20px;font-size:10px;color:#97a08f;margin:23px 2px 0}.bottom strong{font-weight:500;color:#768b6b}.toast{min-height:24px;font-size:11px;text-align:center;color:var(--green);margin-top:10px}.toast.error{color:#a14e3d}.loader{color:var(--muted)}@media(max-width:760px){header{height:69px}header>div{padding:0 21px}.header-note{font-size:10px}.wrap{padding:23px 19px}.notice{align-items:start;font-size:11px;padding:11px 12px;gap:9px}.intro{margin:27px 0 23px;align-items:start}.intro p:last-child{font-size:12px;max-width:240px}.intro .quiet{font-size:10px;padding:7px 9px;margin-top:4px}.layout{grid-template-columns:1fr;gap:19px}.main-card,.history-card{padding:21px}.current-value{font-size:19px}.timeline{min-height:0}.empty{min-height:180px}.bottom{flex-direction:column;gap:7px}.brand{font-size:14px}.mark{width:30px;height:30px;font-size:22px}}
+.inspection-card{padding:25px 26px;margin-top:24px}.inspection-description{font-size:12px;color:var(--muted);margin:-4px 0 19px;max-width:780px}.inspection-controls{display:flex;align-items:end;gap:12px}.inspection-controls label{display:grid;gap:6px;flex:1;font-size:11px;color:#66756a;min-width:0}.inspection-controls select{width:100%;min-width:0;background:#fbfcf9;border:1px solid var(--line);border-radius:8px;color:var(--ink);font:inherit;font-size:12px;padding:11px 12px}.inspection-controls .primary{width:auto;white-space:nowrap;padding:11px 20px}.inspection-controls select:focus-visible{outline:3px solid #9dc6a3;outline-offset:4px}.inspection-output{border-top:1px solid var(--line);margin-top:22px;padding-top:20px}.inspection-summary{display:flex;gap:11px;align-items:start}.inspection-icon{display:grid;place-items:center;flex:0 0 28px;height:28px;background:#f0f2ec;border-radius:8px;color:#819179;font-size:15px}.inspection-summary h2{font-size:14px;font-weight:600;line-height:1.5;margin:2px 0 4px}.inspection-summary p{font-size:11px;color:var(--muted);margin:0;line-height:1.8}.inspection-output[data-status="clear"] .inspection-icon{background:var(--pale);color:var(--green)}.inspection-output[data-status="attention"] .inspection-icon{background:#f6efdc;color:#96772e}.inspection-output[data-status="blocked"] .inspection-icon,.inspection-output[data-status="incomplete"] .inspection-icon{background:#faece6;color:#a15b45}.inspection-stats{display:flex;flex-wrap:wrap;gap:9px 22px;margin:17px 0;font-size:11px;color:var(--muted)}.inspection-stats b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;margin-left:5px}.inspection-checks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:0}.inspection-checks div{background:#f8faf5;border:1px solid var(--line);padding:10px 12px;border-radius:8px}.inspection-checks dt{font-size:10px;color:var(--muted)}.inspection-checks dd{font-size:11px;margin:4px 0 0;color:#52684a}.inspection-issues{list-style:none;padding:0;margin:14px 0 0;font-size:11px;color:#756951}.inspection-issues li{border-left:2px solid #dcccaa;padding:4px 0 4px 12px;margin:8px 0;overflow-wrap:anywhere}.inspection-issues code{display:block;font-size:9px;color:#97988a;margin-top:2px}.inspection-note{font-size:10px;color:#8b9583;line-height:1.9;margin:17px 0 0}.inspection-placeholder .inspection-stats,.inspection-placeholder .inspection-checks{display:none}@media(max-width:760px){.inspection-card{padding:21px;margin-top:19px}.inspection-controls{flex-direction:column;align-items:stretch;gap:12px}.inspection-controls .primary{width:100%}.inspection-checks{grid-template-columns:repeat(2,minmax(0,1fr))}.inspection-description{font-size:11px}.inspection-stats{gap:8px 14px}}
 </style>
 </head>
 <body>
@@ -33,7 +34,29 @@
       <div class="proof"><span>✓</span><div><b>这里检验的是能力，不是界面效果。</b><br>使用和记忆工具相同的读写代码，存储与真实记忆完全隔离。</div></div>
     </section>
   </div>
-  <footer class="bottom"><span><strong>当前可体验：</strong>修改 → 读回新值 → 查看历史 → 重复保存不增记录</span><span>示例仅保留在本次演示服务运行期间 · 无模型调用 · 无云端同步</span></footer>
+  <section class="card inspection-card" aria-labelledby="inspection-heading">
+    <div class="section-head"><span class="label" id="inspection-heading">04 &nbsp; 只读检查，先看清问题</span><span class="tag">不修改数据</span></div>
+    <p class="inspection-description">看看当前示例是否可读、版本有无冲突，也可以切换几种故障样本。检查不会修复文件、删除锁或猜测哪份内容正确。</p>
+    <div class="inspection-controls">
+      <label for="inspection-example">检查对象<select id="inspection-example" disabled>
+        <option value="current">当前示例记忆</option>
+        <option value="healthy">内置样本 · 正常版本与历史</option>
+        <option value="conflict">内置样本 · 多文件版本冲突</option>
+        <option value="locked">内置样本 · 观察到写入锁</option>
+        <option value="invalid">内置样本 · 无法按 UTF-8 读取</option>
+        <option value="legacy">内置样本 · 旧的数组格式</option>
+      </select></label>
+      <button class="primary" id="check" disabled>运行只读检查</button>
+    </div>
+    <div id="inspection-output" class="inspection-output inspection-placeholder" data-status="not_run" role="status" aria-live="polite">
+      <div class="inspection-summary"><span class="inspection-icon" id="inspection-icon" aria-hidden="true">?</span><div><h2 id="inspection-status">尚未检查</h2><p id="inspection-detail">只检查隔离的假数据，不会读取你的真实记忆。</p></div></div>
+      <div class="inspection-stats"><span>已读 / 发现文件<b id="inspection-files">—</b></span><span>当前可读记忆<b id="inspection-facts">—</b></span><span>可用历史条目<b id="inspection-history">—</b></span></div>
+      <dl class="inspection-checks" id="inspection-checks"></dl>
+      <ul class="inspection-issues" id="inspection-issues"></ul>
+    </div>
+    <p class="inspection-note">“未发现结构问题”不等于内容真实或允许写入；检查不是一致性快照。只报告汇总状态，不返回记忆正文、ID、文件名或存储路径。</p>
+  </section>
+  <footer class="bottom"><span><strong>当前可体验：</strong>修改 → 读回新值 → 查看历史 → 只读检查</span><span>示例仅保留在本次演示服务运行期间 · 无模型调用 · 无云端同步</span></footer>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -42,13 +65,14 @@ try { token = sessionStorage.getItem('alaxee-example-session') || ''; } catch {}
 function remember(value) { token = value; try { sessionStorage.setItem('alaxee-example-session', value); } catch {} }
 function message(text, error = false) { $('message').textContent = text; $('message').className = 'toast' + (error ? ' error' : ''); }
 function buttons() {
-  for (const id of ['save', 'reread']) $(id).disabled = busy || !currentState;
+  for (const id of ['save', 'reread', 'check', 'inspection-example']) $(id).disabled = busy || !currentState;
   $('reset').disabled = busy;
   for (const radio of $('choices').querySelectorAll('input')) radio.disabled = busy;
   $('save').textContent = currentState && currentState.choices.find(item => item.id === selected)?.value === currentState.current
     ? '再次保存（验证不会重复）' : '保存这次修改　→';
 }
 function render(state) {
+  clearInspection();
   currentState = state;
   $('current-value').textContent = state.current; $('current-value').classList.remove('loader');
   $('current-tag').textContent = '最新读回';
@@ -82,6 +106,61 @@ function render(state) {
   }
   buttons();
 }
+const inspectionStates = {
+  clear: ['✓', '本次未发现结构问题', '可读性与当前版本检查通过；这不是内容真实性或可写性认证。'],
+  attention: ['!', '有事项需要确认', '示例可以读取，但观察到需要留意的结构或写入状态。没有执行修复。'],
+  blocked: ['!', '发现阻断项，先不要改动', '不能据此选择正确版本或安全追加；没有覆盖、转换或删除任何记录。'],
+  incomplete: ['!', '检查未完成，不能当作通过', '无法得到完整、稳定的检查结果。未知数量显示为横线，不伪装成零。'],
+};
+const inspectionIssues = {
+  MEMORY_CONFLICT: '同一 ID 在多个文件中的当前版本不一致；不会猜测哪份正确。',
+  RECORD_SCHEMA: '历史字段不符合当前读取契约，需要单独核对。',
+  WRITE_LOCK_OBSERVED: '观察到写入锁，可能正在写入，也可能是中断遗留；不会自动删锁。',
+  WRITER_TEMP_OBSERVED: '观察到写入临时文件；不会读取或自动清理。',
+  MULTI_FILE_COPIES: '同一 ID 出现在多个文件；即便内容一致，现有工具也会拒绝自动更新。',
+  LEGACY_ARRAY_FORMAT: '发现旧的顶层数组格式；能读取不代表能直接追加，不会自动转换。',
+  LEGACY_RECOVERY_USED: '借助兼容读取恢复了旧格式；可能有未解析部分，需要另行核对。',
+  UNRECOVERED_CONTENT: '非空文件没有恢复出记录，不能当作正常的空记忆库。',
+  NON_FACT_RECORDS: '存在没有有效事实 ID 的记录；这里只提示，不补写 ID。',
+  HARDLINK_TARGETS: '观察到多重硬链接；现有写入工具会拒绝替换这类文件。',
+  FILE_READ_ERROR: '部分目录或文件无法读取，未生成完整结果。',
+  FILE_DECODE_ERROR: '有文件不是严格 UTF-8，未生成完整当前视图。',
+  NUMERIC_CONTRACT: '有数值超出当前 JSON 数值约定，未跳过错误继续。',
+  INSPECTION_LIMIT: '达到本次检查的文件数或字节限制；未检查部分不算通过。',
+  INSPECTION_CHANGED: '检查期间观察到文件变化，结果不能当作一致快照。',
+  INSPECTION_FAILED: '检查发生未分类错误；已隐藏路径与内容，没有执行修复。',
+};
+function clearInspection(title = '尚未检查', detail = '示例或检查对象变化后，请重新运行检查。') {
+  $('inspection-output').classList.add('inspection-placeholder'); $('inspection-output').dataset.status = 'not_run';
+  $('inspection-icon').textContent = '?'; $('inspection-status').textContent = title; $('inspection-detail').textContent = detail;
+  for (const id of ['inspection-files', 'inspection-facts', 'inspection-history']) $(id).textContent = '—';
+  $('inspection-checks').replaceChildren(); $('inspection-issues').replaceChildren();
+}
+function renderInspection(report) {
+  const [icon, title, detail] = inspectionStates[report.status] || inspectionStates.incomplete;
+  $('inspection-output').classList.remove('inspection-placeholder'); $('inspection-output').dataset.status = report.status;
+  $('inspection-icon').textContent = icon; $('inspection-status').textContent = title; $('inspection-detail').textContent = detail;
+  const quantity = value => value === null ? '—' : String(value);
+  $('inspection-files').textContent = quantity(report.counts.readable_files) + ' / ' + quantity(report.counts.files);
+  $('inspection-facts').textContent = quantity(report.counts.current_facts); $('inspection-history').textContent = quantity(report.counts.history_events);
+  const checks = [
+    ['可读性', 'readability', {pass:'已完成读取', fail:'未完整读取', not_run:'尚无法判断'}],
+    ['当前版本', 'current_view', {pass:'可构建读视图', fail:'存在阻断项', not_run:'尚无法判断'}],
+    ['写入锁', 'writer_lock', {pass:'未观察到锁', attention:'观察到锁', unknown:'尚无法判断'}],
+    ['文件结构', 'layout', {pass:'未发现结构提示', attention:'有结构提示', unknown:'尚无法判断'}],
+  ];
+  $('inspection-checks').replaceChildren();
+  for (const [name, key, labels] of checks) {
+    const item = document.createElement('div'), term = document.createElement('dt'), value = document.createElement('dd');
+    term.textContent = name; value.textContent = labels[report.checks[key]] || '尚无法判断'; item.append(term, value); $('inspection-checks').append(item);
+  }
+  $('inspection-issues').replaceChildren();
+  for (const issue of report.issues) {
+    const item = document.createElement('li'), code = document.createElement('code');
+    item.textContent = inspectionIssues[issue.code] || '发现未识别的检查项，请停止操作并核对验证说明。';
+    code.textContent = issue.code; item.append(code); $('inspection-issues').append(item);
+  }
+}
 async function request(path, body) {
   const options = { method: body === undefined ? 'GET' : 'POST', cache:'no-store', headers: { 'X-Demo-Session': token } };
   if (body !== undefined) { options.headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(body); }
@@ -93,7 +172,7 @@ async function request(path, body) {
   return result;
 }
 async function action(task) {
-  busy = true; buttons();
+  busy = true; clearInspection(); buttons();
   try { await task(); } catch (error) { message(error.message, true); }
   finally { busy = false; buttons(); }
 }
@@ -102,7 +181,15 @@ $('save').addEventListener('click', () => action(async () => {
   message(result.result.status === 'unchanged' ? '内容没有变化：未新增版本，也未重复记录历史。' : '修改已保存，并已从工具重新读到新内容。');
 }));
 $('reread').addEventListener('click', () => action(async () => { render(await request('/api/state')); message('已重新读取存储中的当前内容和完整可用历史。'); }));
-$('reset').addEventListener('click', () => action(async () => { const result = await request('/api/reset', {}); remember(result.session); render(result.state); message('仅本页的假数据已重置。真实记忆不受影响。'); }));
+$('reset').addEventListener('click', () => action(async () => { const result = await request('/api/reset', {}); remember(result.session); $('inspection-example').value = 'current'; render(result.state); message('仅本页的假数据已重置。真实记忆不受影响。'); }));
+$('inspection-example').addEventListener('change', () => clearInspection());
+$('check').addEventListener('click', () => action(async () => {
+  clearInspection('正在只读检查…', '不会获取写锁或执行自动修复。');
+  try {
+    const result = await request('/api/check?example=' + encodeURIComponent($('inspection-example').value)); renderInspection(result.report);
+    message('只读检查已完成，示例记忆未修改。');
+  } catch (error) { clearInspection('检查请求未完成', '不能把失败当作通过。请重试或重新开始示例。'); throw error; }
+}));
 action(async () => {
   if (token) { try { render(await request('/api/state')); message('已恢复本页的独立示例会话。'); return; } catch (error) { if (error.code !== 'DEMO_SESSION_EXPIRED') throw error; } }
   const result = await request('/api/session', {}); remember(result.session); render(result.state); message('示例已就绪。选择一项修改试试。');

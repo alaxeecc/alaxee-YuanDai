@@ -1,6 +1,6 @@
 {
   "scope": "PI-0.2 local working-tree snapshot; includes PI-0.1 regressions",
-  "started_utc": "2026-11-17T19:20:42.308Z",
+  "started_utc": "2026-11-17T19:55:49.091Z",
   "environment": {
     "platform": "linux",
     "arch": "x64",
@@ -32,10 +32,16 @@
       "passed": 36,
       "skipped": 0
     },
+    "node_inspection": {
+      "unit": "tests",
+      "total": 30,
+      "passed": 30,
+      "skipped": 0
+    },
     "node_demo_http": {
       "unit": "tests",
-      "total": 9,
-      "passed": 9,
+      "total": 12,
+      "passed": 12,
       "skipped": 0
     },
     "python_discovery": {
@@ -70,6 +76,11 @@
     },
     {
       "name": "node_update",
+      "exit_code": 1,
+      "expected_failure_detected": true
+    },
+    {
+      "name": "node_inspection",
       "exit_code": 1,
       "expected_failure_detected": true
     },
@@ -131,6 +142,7 @@
   "inputs_sha256": {
     "mcp/server.mjs": "bf26c1688b13e322a874a7e7f721c44d858356bf7ad135f0723a719350149dd1",
     "mcp/server.py": "684a8a8e55a0cf536baad8eb35f88e070fe334c8d9ad1f967b007f6ea42272dd",
+    "mcp/inspect.mjs": "ac1ba16719ab213218e613830602c7b8fe83d286a9f148359f3ce999ebe8b94b",
     "test_data.jsonl": "bf7aeff8b5444f309c8b3ea1e186d98e09e5c67c42f4601e1a8721eb4fe2ee98",
     "test_request_data.jsonl": "c590a802ad36a0b483156a8f74bc6308a1cd14c41480b04362ffac58d31f5ac5",
     "test_update_data.jsonl": "6680748311e7a11ca6132c6cefed3647b02e173ec655a3fdda42035ec7bca935",
@@ -138,15 +150,18 @@
     "test_v2_nodejs.mjs": "87efc7fb6e894a7d835ff3215c4868ef0eeb92cc01ef65b098a7dca8c89c8963",
     "test_memory_safety.mjs": "e9b768161c5ab69b8f07526745dbe5c6a8270fde5ca0456b0c03f67071493808",
     "test_memory_update.mjs": "4d8fed126471859779f2a8aff866783fec4fc2c74cc5e68ad71064c2474ce578",
-    "test_demo.mjs": "d09def6b5d3a2daf4d152aaff561b7bb5e00cb7642c7841cb919ab907b659968",
+    "test_memory_inspection.mjs": "5d467512517125e72613f463d9f12ef1f603af952781e5e2873b6ac6b10e9025",
+    "test_demo.mjs": "2ca3ddda93bbe22022ba2ea1fb0623fe9e5f8276d251d40e469d97811c610456",
     "test_python_read.py": "1c017cab971823f7325ee117228c20a4863cf8abe9af0520db486102e5952298",
     "test_v2_python.py": "a797984d3dd2ef3d06b8e733c0f4ca77633973fe7ed7b52932a591ce46d7320b",
     "test_memory_safety.py": "a38cfcff873e6e3cb674ed71f349c65c00175c7967d99db344c84351aa6a38a6",
     "test_memory_update.py": "0fd9d1c7319c49bc1da8aed87b4a45b60f15894d892b5c4e5999dcc4654b5353",
     "test_cross_runtime.py": "27b5730fc03635f43e634754d593809e1d81aa5be3e414c52c584cc1dea02ad9",
-    "demo/server.mjs": "1d5c2871d6aa412165a39c29426f3e7b299ea831707f2927a8cf182ec48f89a5",
-    "demo/index.html": "289a483e89eae4e8c5bfe88ec38d484d5bfa10595a993a48b3ede3f2eee9dfe5",
-    "scripts/verify_pi02.mjs": "3abae1ef9bbcaf0f973d63d62b1787b2fa48b77471ddc9656b8d84a015af103a"
+    "demo/server.mjs": "8e959cabe8955214fd7499a6eec74419e03797fc1725725118a075ef456b2940",
+    "demo/index.html": "93493f0bc77344c47d00d3f9c360a00eefcc7193b9be463d6b4a32fee94624df",
+    "demo/inspection_examples.mjs": "b9600d1383d931e2cedb0def57bc1370bbe18c50841b72b1e4e07ae4adbefbef",
+    "scripts/check_memory.mjs": "a07d6ee3a846d873422bed62236d2ff52a54cd62f5cf7526765be84acc6deb7b",
+    "scripts/verify_pi02.mjs": "57e8adb56a4107449d4ae64b78b6ba34e18530eba45436ec70c6c57e03e0140e"
   },
   "fixtures": {
     "reader_cases": 86,
@@ -161,5 +176,5 @@
     "test_cross_runtime": 4
   },
   "success": true,
-  "finished_utc": "2026-11-17T19:20:49.245Z"
+  "finished_utc": "2026-11-17T19:55:56.505Z"
 }
