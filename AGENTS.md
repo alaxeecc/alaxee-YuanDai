@@ -9,7 +9,8 @@
 2. `docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md`（全局目标、架构原则和阶段顺序）；
 3. `PROJECT_STATE.md`（当前唯一工作单元、分支、SHA、PR、验证和下一步）；
 4. 与当前工作单元直接相关的模块路线图；
-5. 相关代码、测试和客户端专属规则（例如 `CLAUDE.md`）。
+5. 当工作涉及个人画像、交互适应、长期经历归档、Personal Intelligence Card、模型迁移或 Companion 时，读取 `docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md`；
+6. 相关代码、测试和客户端专属规则（例如 `CLAUDE.md`）。
 
 随后核对 Git 当前分支、HEAD SHA、工作区状态和远端 PR。以仓库当前真实状态为准，不把旧对话、缓存摘要或 Agent 推测当作当前代码事实。
 
@@ -95,7 +96,7 @@ Draft PR 应清楚说明：目标与范围、主要改动、未做内容、验�
 - 严禁提交密码、API Key、Token、SSH 私钥、Cookie、认证头和其他凭据。
 - 严禁将 GGUF 等大型模型文件提交到 Git。
 - 不采集硬件序列号、MAC 地址等不必要硬件标识；Machine ID 使用随机 UUID。
-- 不默认上传完整聊天记录、完整 Shell 历史或整个项目文件。
+- 不得读取或上传未授权平台/会话的完整聊天记录。对用户明确启用并授权的会话归档来源，按 `PERSONAL_IDENTITY_AND_COMPANION.md` 的采集、敏感过滤、保留和删除策略处理；不得将完整 Shell 历史或整个项目文件作为默认来源。
 - 修改个人记忆文件前必须检查格式、备份/恢复方式和作用范围；未经明确批准不得删除、覆盖、批量迁移或重写真实数据。
 - 不得创建或修改 Supabase 生产项目、数据库 Schema、Auth、RLS、密钥、生产数据、DNS、线上环境变量或部署配置，除非用户对具体操作明确授权。
 - 任何持续费用、外部资源创建或不可逆操作都必须先取得明确批准。
@@ -120,6 +121,7 @@ Draft PR 应清楚说明：目标与范围、主要改动、未做内容、验�
 - `docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md`：唯一全局产品蓝图与 PI 阶段路线图。
 - `PROJECT_STATE.md`：当前真实进度检查点。
 - `docs/architecture/engineering-intelligence-roadmap.md`：Engineering Intelligence 子模块细化路线，不得替代全局 Master Plan。
+- `docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md`：个人身份、交互适应、长期经历、Personal Intelligence Card、模型无关 Runtime 和 Companion 产品方向。
 - `CLAUDE.md` 等文件：客户端特定补充规则，不得与共享规则冲突。
 
 **执行原则：先确认当前工作单元，再 Plan；Plan 获批后 Act；验证后交付 Draft PR；验收后才进入下一单元。**
