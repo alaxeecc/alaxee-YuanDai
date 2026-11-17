@@ -6,11 +6,12 @@
 
 按顺序读取：
 1. `AGENTS.md`（本文件）；
-2. `docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md`（全局目标、架构原则和阶段顺序）；
-3. `PROJECT_STATE.md`（当前唯一工作单元、分支、SHA、PR、验证和下一步）；
-4. 与当前工作单元直接相关的模块路线图；
-5. 当工作涉及个人画像、交互适应、长期经历归档、Personal Intelligence Card、模型迁移或 Companion 时，读取 `docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md`；
-6. 相关代码、测试和客户端专属规则（例如 `CLAUDE.md`）。
+2. `docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md`（全局产品目标、原则和 PI 阶段）；
+3. `docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md`（统一系统层次、数据关系、Memory API、Runtime 和权限模型）；
+4. `PROJECT_STATE.md`（当前唯一工作单元、分支、SHA、PR、验证和下一步）；
+5. 与当前工作单元直接相关的模块路线图；
+6. 当工作涉及个人画像、交互适应、长期经历归档、Personal Intelligence Card、模型迁移或 Companion 时，读取 `docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md`；
+7. 相关代码、测试和客户端专属规则（例如 `CLAUDE.md`）。
 
 随后核对 Git 当前分支、HEAD SHA、工作区状态和远端 PR。以仓库当前真实状态为准，不把旧对话、缓存摘要或 Agent 推测当作当前代码事实。
 
@@ -119,6 +120,7 @@ Draft PR 应清楚说明：目标与范围、主要改动、未做内容、验�
 ## 10. 核心文档职责
 
 - `docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md`：唯一全局产品蓝图与 PI 阶段路线图。
+- `docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md`：统一系统架构，包括产品层次、知识领域、数据关系、Memory API、Runtime、权限和阶段映射。
 - `PROJECT_STATE.md`：当前真实进度检查点。
 - `docs/architecture/engineering-intelligence-roadmap.md`：Engineering Intelligence 子模块细化路线，不得替代全局 Master Plan。
 - `docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md`：个人身份、交互适应、长期经历、Personal Intelligence Card、模型无关 Runtime 和 Companion 产品方向。
