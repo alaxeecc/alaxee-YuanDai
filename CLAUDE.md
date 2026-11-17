@@ -6,14 +6,16 @@
 
 1. 读取根目录 `AGENTS.md`；
 2. 读取 `docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md`；
-3. 读取 `PROJECT_STATE.md`；
-4. 读取当前工作单元涉及的模块路线图；
-5. 检查当前 Git 分支、HEAD SHA、工作区状态和相关 PR。
+3. 读取 `docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md`；
+4. 读取 `PROJECT_STATE.md`；
+5. 读取当前工作单元涉及的模块路线图；
+6. 检查当前 Git 分支、HEAD SHA、工作区状态和相关 PR。
 
 当前工作单元及阶段顺序以 `PROJECT_STATE.md` 和 Master Plan 为准。Plan 阶段只读；只有用户审查 Plan 并明确切换 Act 后才可实现。不得跳阶段、扩大范围、推送 main、合并 PR 或自行修改生产资源。
 
 ## 个人知识库
 
+- 涉及个人画像、长期经历、Personal Intelligence Card 或 Companion 时，额外读取 `docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md`。
 - `alaxee-personal-intelligence/` 为个人全局记忆（跨电脑）
 - 个人知识库是个人事实来源；涉及个人记忆时优先读取并检查适用范围
 - Machine ID 存储于 `data/machine/machine_id.txt`
