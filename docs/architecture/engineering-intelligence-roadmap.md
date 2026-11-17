@@ -1,6 +1,6 @@
 # ALAXEE Personal Intelligence — 持续学习与工程智能路线图
 
-> 状态：EI-0 定向稳定化与限定收尾已交付 Draft；当前为 PI-1.1 基础契约设计，持续学习/云端能力未实现\
+> 状态：EI-0 定向稳定化与限定收尾已交付 Draft；当前为 PI-1.2 可执行契约/最小存储安全设计，持续学习/云端服务未实现\
 > 适用项目：ALAXEE Personal Intelligence  
 > 架构原则：云端优先、自动采集、证据驱动、跨 Agent 复用、最小化本地依赖
 
@@ -145,7 +145,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ### EI-0 — 保护现有数据完整性（PI-0 文件基础）
 
-状态：PI-0.1/PI-0.2 的定向实现、合成回归和假数据入口已交付 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，限定工程证据已复核，[工程收尾清单](../verification/PI_0_CLOSEOUT.md)已归档，未合并。用户在此基础上另行批准 PI-1.1 文档设计，当前工作以 [PROJECT_STATE](../../PROJECT_STATE.md) 为准。实现与公开证据见 [PI-0.2 说明](../verification/PI_0_2_UPDATE_INTEGRITY.md)。读视图去重与 no-op 控制不删除旧物理版本，也不代表整个 PI-0、真实资产迁移、Windows、云端或完整产品已验收。真实目标的历史单次检查汇总仍私有，本轮设计不重复读取。
+状态：PI-0.1/PI-0.2 的定向实现、合成回归和假数据入口已交付 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，限定工程证据已复核，[工程收尾清单](../verification/PI_0_CLOSEOUT.md)已归档，未合并。PI-1.1 基础文档已另行交付，随后用户批准 PI-1.2 契约/设计与离线验证，当前工作以 [PROJECT_STATE](../../PROJECT_STATE.md) 为准。实现与公开证据见 [PI-0.2 说明](../verification/PI_0_2_UPDATE_INTEGRITY.md)。读视图去重与 no-op 控制不删除旧物理版本，也不代表整个 PI-0、真实资产迁移、Windows、云端或完整产品已验收。真实目标的历史单次检查汇总仍私有，本轮设计不重复读取。
 
 目标：确保现有 JSONL 系统的写入和更新不会制造重复记录或破坏文件。
 
@@ -159,7 +159,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ### EI-1 — 确定云端数据契约与安全基线
 
-状态：用户已批准 PI-1.1 的基础设计文档 Act；本轮形成[统一知识契约](PI_1_FOUNDATION_CONTRACTS.md)、[访问/生命周期](PI_1_ACCESS_LIFECYCLE.md)和[legacy/恢复边界](PI_1_LEGACY_AND_RECOVERY.md)。仅设计交付，不代表 EI-1/整个 PI-1 完成；精确 API、物理/安全与运维契约仍需后续单元，不创建资源。
+状态：PI-1.1 的[统一知识契约](PI_1_FOUNDATION_CONTRACTS.md)、[访问/生命周期](PI_1_ACCESS_LIFECYCLE.md)和[legacy/恢复边界](PI_1_LEGACY_AND_RECOVERY.md)已交付；用户批准后，PI-1.2 进一步形成[可执行 API 契约](../../contracts/memory-api/README.md)、[最小物理/安全设计](PI_1_2_STORAGE_SECURITY.md)与[离线合成验证](../verification/PI_1_2_CONTRACT_VALIDATION.md)。这是开发校验与设计，不是实际 Auth/RLS/事务实现；EI-1/整个 PI-1 尚未完成，可信控制入口、来源/备份/密钥与保留删除/迁移运维规格仍待后续单元，不创建资源。
 
 目标：把普通记忆和工程经验纳入同一个可扩展的数据体系。
 

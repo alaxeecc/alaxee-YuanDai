@@ -1,0 +1,16 @@
+{
+  "name": "@alaxee/memory-api-contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Development-only validation of the future cloud Memory API contract; not a server",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test --test-reporter=tap test.mjs",
+    "verify": "node ../../scripts/verify_pi12.mjs"
+  },
+  "devDependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1"
+  }
+}
