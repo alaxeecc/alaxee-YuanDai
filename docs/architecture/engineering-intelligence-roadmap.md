@@ -145,7 +145,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ### EI-0 — 保护现有数据完整性（PI-0 文件基础）
 
-状态：PI-0.1/PI-0.2 的定向实现、合成回归和假数据入口已交付 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，限定工程证据已复核，未合并；当前按 [PROJECT_STATE](../../PROJECT_STATE.md) 进行 PI-0 收尾。实现与公开证据见 [PI-0.2 说明](../verification/PI_0_2_UPDATE_INTEGRITY.md)。读视图去重与 no-op 控制不删除旧物理版本，也不代表真实资产迁移、Windows、云端或完整产品已验收。真实目标的检查权限独立取得，其汇总不进入公开仓库。
+状态：PI-0.1/PI-0.2 的定向实现、合成回归和假数据入口已交付 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，限定工程证据已复核，未合并；当前仍为 [PROJECT_STATE](../../PROJECT_STATE.md) 中的 PI-0 收尾，[限定工程收尾清单](../verification/PI_0_CLOSEOUT.md)已就绪，尚未切换阶段。实现与公开证据见 [PI-0.2 说明](../verification/PI_0_2_UPDATE_INTEGRITY.md)。读视图去重与 no-op 控制不删除旧物理版本，也不代表整个 PI-0、真实资产迁移、Windows、云端或完整产品已验收。真实目标的检查权限独立取得，其汇总不进入公开仓库。
 
 目标：确保现有 JSONL 系统的写入和更新不会制造重复记录或破坏文件。
 
