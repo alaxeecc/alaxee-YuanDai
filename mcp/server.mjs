@@ -53,6 +53,32 @@ const _reader = {
   readdirSync,
 };
 
+
+
+// File read wrapper: read raw bytes, decode UTF-8 strictly (fatal mode).
+// This matches Python's bytes.decode("utf-8") which is strict by default.
+// readFileSync(path, 'utf-8') is NOT used because Node.js silently replaces
+// invalid bytes with U+FFFD instead of throwing.
+const _textDecoder = new TextDecoder('utf-8', { fatal: true });
+const _readFileBuffer = (path) => {
+  let raw;
+  try {
+    raw = _reader.readFileSync(path);
+  } catch (e) {
+    // Let FileDecodeError pass through (for test mocking compatibility)
+    if (e instanceof FileDecodeError) {
+      throw e;
+    }
+    // File-level errors: ENOENT, EACCES, EPERM, etc.
+    throw new FileReadError(e.message);
+  }
+  // Strict UTF-8 decode — throws TypeError on invalid bytes (fatal mode set in constructor)
+  try {
+    return _textDecoder.decode(raw);
+  } catch (e) {
+    throw new FileDecodeError(`UTF-8 decode failed: ${e.message}`);
+  }
+};
 // ============ PARAMETER ADAPTER (A33) ============
 // 严格优先级：第一个存在的候选键优先。
 // 候选键存在但值为 null、数组、非普通对象时立即无效。
@@ -174,8 +200,7 @@ const readMachineId = () => {
 const readJsonl = (path) => {
   let content;
   try {
-    content = _reader.readFileSync(path, 'utf-8').trim();
-    if (!content) return [];
+    content = _readFileBuffer(path).trim();
     // 整体解析（对象或数组）
     const parsed = JSON.parse(content);
     return Array.isArray(parsed) ? parsed : [parsed];
@@ -499,3 +524,7 @@ if (process.argv[1] && process.argv[1].endsWith('server.mjs') && process.argv[2]
 }
 
 export { handleRequest, TOOLS, readJsonl, scanJsonlFiles, trimString, binary64Compare, _isPlainObject, _resolveRequestParams, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS, _INVALID_PARAMS, memory_record, memory_get, NumericContractError, FileDecodeError, FileReadError, _reader };
+
+
+
+

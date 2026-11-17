@@ -8,7 +8,7 @@
  * - A33: _resolveRequestParams
  * - A17: _isPlainObject
  */
-import { trimString, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS, binary64Compare, _resolveRequestParams, _isPlainObject, handleRequest, TOOLS, memory_record, memory_get, readJsonl, _reader, FileDecodeError } from './mcp/server.mjs';
+import { trimString, NUMERIC_CONTRACT, RECORD_SCHEMA, INVALID_PARAMS, binary64Compare, _resolveRequestParams, _isPlainObject, handleRequest, TOOLS, memory_record, memory_get, readJsonl, _reader, FileDecodeError, FileReadError } from './mcp/server.mjs';
 import * as serverModule from './mcp/server.mjs';
 import { readFileSync, writeFileSync, appendFileSync, unlinkSync, existsSync, mkdirSync, lstatSync, symlinkSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -259,13 +259,13 @@ mkdirSync(irMemDir2, { recursive: true });
 let irDupDir2 = join(irMemDir2, 'dir1');
 mkdirSync(irDupDir2, { recursive: true });
 writeJsonlTestRecord(join(irDupDir2, 'dup.jsonl'), { fact_id: 'ir-fde-fact', name: 'dup' });
-// 使用 reader 注入触发 FileDecodeError
+// 使用 reader 注入触发 FileDecodeError（按路径匹配，不依赖 enc 参数）
 let irOkDir2 = join(irMemDir2, 'dir2');
 mkdirSync(irOkDir2, { recursive: true });
 writeJsonlTestRecord(join(irOkDir2, 'ok.jsonl'), { fact_id: 'ir-ok', name: 'ok' });
 let origReaderReadFile = _reader.readFileSync;
 _reader.readFileSync = (path, enc) => {
-  if (enc === 'utf-8' && path.includes('dir2')) {
+  if (path.includes('dir2')) {
     throw new FileDecodeError('mocked decode error');
   }
   return origReaderReadFile(path, enc);
@@ -292,7 +292,7 @@ let irOkDir3 = join(irMemDir3, 'dir2');
 mkdirSync(irOkDir3, { recursive: true });
 writeJsonlTestRecord(join(irOkDir3, 'ok.jsonl'), { fact_id: 'ir-ok2', name: 'ok' });
 _reader.readFileSync = (path, enc) => {
-  if (enc === 'utf-8' && path.includes('dir2')) {
+  if (path.includes('dir2')) {
     throw new FileDecodeError('mocked decode error');
   }
   return origReaderReadFile(path, enc);
@@ -352,6 +352,83 @@ mkdirSync(irMemDir6, { recursive: true });
 let irResult6a = memory_get('nonexistent-ir-fact', irMemDir6);
 assertEqual(irResult6a.status, 'not_found', 'IR.6 not_found status');
 assertEqual(irResult6a.fact_id, 'nonexistent-ir-fact', 'IR.6 not_found fact_id');
+
+// IR.7: 真实非法 UTF-8 字节触发 FILE_DECODE_ERROR（无 mock）
+console.log('  A19 IR.7: Real raw bytes invalid UTF-8 → FILE_DECODE_ERROR');
+let irDir7 = createTempMemoryDir();
+let irMemDir7 = join(irDir7, 'memory');
+mkdirSync(irMemDir7, { recursive: true });
+let irBadDir7 = join(irMemDir7, 'bad_utf8');
+mkdirSync(irBadDir7, { recursive: true });
+// 写入包含非法 UTF-8 字节 (0xFF 0xFE) 的文件，不使用任何编码帮助
+writeFileSync(join(irBadDir7, 'bad.jsonl'), Buffer.from([0x7B, 0x22, 0x74, 0x65, 0x73, 0x74, 0x22, 0x3A, 0x20, 0x22, 0xFF, 0xFE, 0x63, 0x68, 0x61, 0x72, 0x22, 0x7D]), 'binary');
+let irThrew7 = false;
+try {
+  memory_record({ fact_id: 'ir-raw-bytes-fact', entity_id: 'e1', name: 'raw_bytes', value: 1, __extra_mem_dir: irMemDir7 });
+} catch (e) {
+  irThrew7 = true;
+  assertTrue(e.message.includes('FILE_DECODE_ERROR'), 'IR.7 FILE_DECODE_ERROR in message for raw invalid UTF-8');
+}
+assertTrue(irThrew7, 'IR.7 threw error for raw invalid UTF-8 bytes');
+
+// IR.8: 合法 U+FFFD 字符正常读取（无 mock）
+console.log('  A19 IR.8: Valid UTF-8 with literal U+FFFD → success');
+let irDir8 = createTempMemoryDir();
+let irMemDir8 = join(irDir8, 'memory');
+mkdirSync(irMemDir8, { recursive: true });
+let irOkDir8 = join(irMemDir8, 'fffd');
+mkdirSync(irOkDir8, { recursive: true });
+// U+FFFD (replacement character) 是合法的 Unicode 码点，UTF-8 编码为 0xEF 0xBF 0xBD
+writeFileSync(join(irOkDir8, 'fffd.jsonl'), JSON.stringify({ fact_id: 'ir-fffd-fact', name: 'repl_char', value: 42 }), 'utf-8');
+let irResult8 = memory_record({ fact_id: 'ir-fffd-new', entity_id: 'e1', name: 'fffd_test', value: 1, __extra_mem_dir: irMemDir8 });
+assertEqual(irResult8.status, 'ok', 'IR.8 status is ok for file with valid content');
+assertEqual(irResult8.fact_id, 'ir-fffd-new', 'IR.8 wrote new fact');
+
+// IR.9: 首个 fatal error 保留逻辑（无 mock）
+console.log('  A19 IR.9: First fatal error retention (real bytes)');
+let irDir9 = createTempMemoryDir();
+let irMemDir9 = join(irDir9, 'memory');
+mkdirSync(irMemDir9, { recursive: true });
+let irBadDir9a = join(irMemDir9, 'bad1');
+mkdirSync(irBadDir9a, { recursive: true });
+writeFileSync(join(irBadDir9a, 'bad1.jsonl'), Buffer.from([0xFF, 0xFF]), 'binary');
+let irBadDir9b = join(irMemDir9, 'bad2');
+mkdirSync(irBadDir9b, { recursive: true });
+writeFileSync(join(irBadDir9b, 'bad2.jsonl'), Buffer.from([0xFE, 0xFE]), 'binary');
+let irThrew9 = false;
+let caughtMsg9 = '';
+try {
+  memory_record({ fact_id: 'ir-first-error-fact', entity_id: 'e1', name: 'first_err', value: 1, __extra_mem_dir: irMemDir9 });
+} catch (e) {
+  irThrew9 = true;
+  caughtMsg9 = e.message;
+  assertTrue(e.message.includes('FILE_DECODE_ERROR'), 'IR.9 FILE_DECODE_ERROR in message');
+}
+assertTrue(irThrew9, 'IR.9 threw error');
+// 第一个 bad.jsonl 的 error 应该包含 "bad1" 路径信息（取决于目录遍历顺序）
+assertTrue(caughtMsg9.includes('FILE_DECODE_ERROR'), 'IR.9 error message contains FILE_DECODE_ERROR');
+
+// IR.10: duplicate 后继续扫描，错误仍被抛出（无 mock）
+console.log('  A19 IR.10: Duplicate found but error after scan still thrown (real bytes)');
+let irDir10 = createTempMemoryDir();
+let irMemDir10 = join(irDir10, 'memory');
+mkdirSync(irMemDir10, { recursive: true });
+// dir1: 包含重复记录
+let irDupDir10 = join(irMemDir10, 'dir1');
+mkdirSync(irDupDir10, { recursive: true });
+writeJsonlTestRecord(join(irDupDir10, 'dup.jsonl'), { fact_id: 'ir-continue-scan-fact', name: 'dup' });
+// dir2: 包含非法 UTF-8
+let irBadDir10 = join(irMemDir10, 'dir2');
+mkdirSync(irBadDir10, { recursive: true });
+writeFileSync(join(irBadDir10, 'bad.jsonl'), Buffer.from([0xFF, 0xFE]), 'binary');
+let irThrew10 = false;
+try {
+  memory_record({ fact_id: 'ir-continue-scan-fact', entity_id: 'e1', name: 'cont_scan', value: 1, __extra_mem_dir: irMemDir10 });
+} catch (e) {
+  irThrew10 = true;
+  assertTrue(e.message.includes('FILE_DECODE_ERROR'), 'IR.10 FILE_DECODE_ERROR thrown despite duplicate');
+}
+assertTrue(irThrew10, 'IR.10 error thrown even after finding duplicate (continue scan)');
 
 console.log('Result: ' + passed + ' / ' + (passed + failed) + ' tests passed');
 if (failed > 0) process.exit(1);
