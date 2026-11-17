@@ -395,8 +395,10 @@ def memory_record(fact_id: str, entity_id: str, name: str, value: Any,
             continue
         except FileDecodeError as e:
             scan_error = f"FILE_DECODE_ERROR: {e}"
+            continue
         except NumericContractError as e:
             scan_error = f"NUMERIC_CONTRACT: {e}"
+            continue
         except (FileNotFoundError, PermissionError, OSError) as e:
             scan_error = f"FILE_READ_ERROR: {e}"
             continue
@@ -442,6 +444,12 @@ def memory_update(fact_id: str, new_value: Any, new_status: str = "",
             records = _read_jsonl(f)
         except (FileNotFoundError, PermissionError, OSError) as e:
             scan_error = f"{FILE_READ_ERROR}: {e}"
+            continue
+        except FileDecodeError as e:
+            scan_error = f"FILE_DECODE_ERROR: {e}"
+            continue
+        except NumericContractError as e:
+            scan_error = f"NUMERIC_CONTRACT: {e}"
             continue
         for rec in records:
             if _is_plain_dict(rec) and rec.get("fact_id") == fact_id:

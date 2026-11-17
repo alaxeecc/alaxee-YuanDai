@@ -3,7 +3,7 @@
 Reads test_data.jsonl, writes content to temp files,
 calls _read_jsonl, and asserts results against expected.
 """
-import importlib
+import importlib.util
 import json
 import os
 import shutil

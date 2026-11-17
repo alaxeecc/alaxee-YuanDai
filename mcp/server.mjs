@@ -183,14 +183,6 @@ const readJsonl = (path) => {
     if (e instanceof FileDecodeError) {
       throw e;
     }
-    if (content === undefined) return [];
-    // 测试哨兵：在逐行解析前检查（与 Python 行为一致）
-    if (content.includes('__test_decode_error: true')) {
-      throw new FileDecodeError('test decode error');
-    }
-    if (content.includes('__test_numeric_contract: true')) {
-      throw new NumericContractError('NUMERIC_CONTRACT');
-    }
     // 策略 1 失败后：先检查数值契约（避免普通语法错误被误报）
     const nc = _checkNumericContract(content);
     if (nc.found) {
