@@ -34,7 +34,7 @@
 - 严禁提交 GGUF 等大型模型文件
 - 不采集硬件序列号、MAC 地址等不必要硬件标识
 - Machine ID 使用随机 UUID，不采集硬件信息
-- 不默认上传完整会话、完整 Shell 历史或无关项目文件
+- 不得读取或上传未授权来源的完整会话。对用户明确启用并授权的会话归档，按 `docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md` 的采集、敏感过滤、保留和删除策略处理；不得将完整 Shell 历史或无关项目文件作为默认来源。
 - 未获明确授权不得修改生产数据、数据库 Schema、Auth、RLS、密钥、DNS、部署配置或执行不可逆数据操作
 - 历史 `memory_sync` / `scripts/sync.ps1` 在完成安全重审前不得用于自动同步
 
