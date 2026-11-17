@@ -5,6 +5,7 @@
 ## 产品总蓝图与当前进度
 
 - [Personal Intelligence Master Plan](docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md)：整个产品的唯一全局蓝图、统一架构方向、八个知识领域、共享能力、安全边界和 PI-0 至 PI-7 阶段路线图
+- [Personal Identity & Companion 产品与架构方向](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md)：个人画像、交互适应、长期经历、Personal Intelligence Card、模型无关 Runtime 和 ALAXEE Companion
 - [PROJECT_STATE.md](PROJECT_STATE.md)：当前阶段、唯一工作单元、分支/提交/PR、验证结果和下一步
 - [Agent Operating Rules](AGENTS.md)：所有 AI Agent 必须遵循的 Plan / Act、范围纪律、验证、Git 和安全规则
 - [Engineering Intelligence 子路线图](docs/architecture/engineering-intelligence-roadmap.md)：工程智能模块的详细路线，服从全局 Master Plan
@@ -39,7 +40,7 @@ Engineering Intelligence 是 Personal Intelligence 的一个子模块，不代�
 - 严禁提交密码、API Key、Token、SSH 私钥、Cookie、认证头等凭据
 - 严禁提交 GGUF 等大型模型文件
 - 不采集不必要的硬件标识；Machine ID 使用随机 UUID
-- 不默认上传完整对话、完整 Shell 历史或无关文件
+- 仅归档用户明确启用并授权的对话来源；不无差别抓取未授权会话、完整 Shell 历史或无关文件
 - 不擅自修改生产数据库、Schema、Auth、RLS、密钥、DNS、部署配置或生产数据
 - 数据迁移、删除、覆盖、持续收费资源和不可逆操作须事先取得明确批准
 - 不直接向 main 推送，不绕过分支保护，不擅自合并 PR
