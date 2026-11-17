@@ -1,6 +1,6 @@
 # ALAXEE Personal Intelligence — 持续学习与工程智能路线图
 
-> 状态：已纳入产品目标与后续开发计划，尚未实施  
+> 状态：EI-0 文件基础的定向稳定化已交付 Draft，PI-0 收尾中；后续持续学习/云端能力尚未实施\
 > 适用项目：ALAXEE Personal Intelligence  
 > 架构原则：云端优先、自动采集、证据驱动、跨 Agent 复用、最小化本地依赖
 
@@ -143,7 +143,9 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 按工作单元推进，每一阶段都要交付可验证能力。避免一次性建设大量表、服务和 Agent 适配器。
 
-### EI-0 — 保护现有数据完整性（当前工作）
+### EI-0 — 保护现有数据完整性（PI-0 文件基础）
+
+状态：PI-0.1/PI-0.2 的定向实现、合成回归和假数据入口已交付 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，限定工程证据已复核，未合并；当前按 [PROJECT_STATE](../../PROJECT_STATE.md) 进行 PI-0 收尾。实现与公开证据见 [PI-0.2 说明](../verification/PI_0_2_UPDATE_INTEGRITY.md)。读视图去重与 no-op 控制不删除旧物理版本，也不代表真实资产迁移、Windows、云端或完整产品已验收。真实目标的检查权限独立取得，其汇总不进入公开仓库。
 
 目标：确保现有 JSONL 系统的写入和更新不会制造重复记录或破坏文件。
 
