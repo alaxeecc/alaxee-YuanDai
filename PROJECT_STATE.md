@@ -8,9 +8,9 @@
 - **全局阶段：** PI-0 — 现有基础稳定化与治理；整个 PI-0 尚未完成。
 - **当前单元：** PI-0.2 — 更新后的版本选择、累计历史、重复更新与写入完整性。
 - **前置交付：** PI-0.1 已在提交 `35a4a7a74b9c28571dc8513d63173b12e265fd33` 发布到 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，待复审，未合并/未宣称整体验收。
-- **当前状态：** PI-0.2 本地实现、完整隔离回归与可操作假数据页面验证通过，正在进行已授权的独立提交、推送和同一 Draft PR 更新；不是正式产品界面或云端服务。
+- **当前状态：** PI-0.2 实现、完整隔离回归与可操作假数据页面验证通过，已按授权独立提交并推送，同一 Draft PR #6 的标题/范围/证据已更新；保持 open/draft，待复审，未合并。演示不是正式产品界面或云端服务。
 - **当前分支：** `arena/ea1d33df-alaxee-personal-intelligence`；原始 main 基线 `1ca9286275e1cb671a9501f305a8f87608c5fad9`。
-- **当前 Git 发布锚点：** 已发布 HEAD 仍为上述 PI-0.1 提交；PI-0.2 现有源码由新报告的 18 个 SHA-256 锚定，提交/推送后补齐交付 SHA。Arena 分支固定，两个顺序单元用独立提交区分，不创建/切换分支。
+- **当前 Git 发布锚点：** PI-0.2 实现、测试、演示和验证证据提交 `b34a638d836212ab50cf8f226a1a3a7a05dce896` 已推送，报告的 18 个输入 SHA-256 与其源码一致。本检查点通过后续仅文档提交归档，因此 PR 最新 HEAD 可比实现提交更后；精确 HEAD 以 Git/PR Commits 为准。Arena 分支固定，顺序单元用独立提交区分，不创建/切换分支。
 - **授权：** 用户批准自主继续修稳基础，并选择“允许，只上传代码”；可以提交/推送审查后的源码、合成测试、文档并更新 Draft PR。普通编辑/测试不需反复请求批准。
 - **仍禁止：** 转 Ready、合并、推送 main、修改 PR #4/#5、强推/破坏历史、收费/云资源、Actions 触发、部署、同步、采集上传真实记忆或真实对话、数据库操作，以及真实数据迁移/覆盖/删除。
 
@@ -68,13 +68,13 @@ node scripts/verify_pi02.mjs --python /usr/bin/python3 --report docs/verificatio
 
 ## 已核对的远端和依赖
 
-以下为 **2026-11-17、PI-0.2 推送前最后只读快照**：
+以下为 **2026-11-17、PI-0.2 实现推送和 PR 更新后的只读快照**；表中实现 SHA 不随本检查点的纯文档归档而改变：
 
 | 对象 | 状态与精确版本 |
 |---|---|
 | main | `1ca9286275e1cb671a9501f305a8f87608c5fad9`，未更改 |
 | PI-0.GOV / PR #3 | 已合并；治理基线生效，PR #2 路线图亦已合并 |
-| [PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) | open/draft；base main；本 Arena 分支；HEAD `35a4a7a74b9c28571dc8513d63173b12e265fd33` |
+| [PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) | open/draft；base main；本 Arena 分支；PI-0.2 已发布实现 `b34a638d836212ab50cf8f226a1a3a7a05dce896`，包含前置 PI-0.1；标题为 `fix(memory): PI-0.1/0.2 稳定化与假数据交互验证` |
 | [PR #4](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/4) | open/draft；HEAD `61d8fee5030213592504b1ea0fac28b40652bdfb`；未更改 |
 | [PR #5](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/5) | open/draft；HEAD `7f07f0aa394461e34882e4b7dc3dd09ab97df693`；未更改 |
 
@@ -86,7 +86,7 @@ node scripts/verify_pi02.mjs --python /usr/bin/python3 --report docs/verificatio
 |---|---|---|
 | 1 | PI-0.GOV | 已完成，PR #3 已合并 |
 | 2 | PI-0.1 | 已发布 Draft PR #6，待复审，未合并 |
-| 3 | **PI-0.2** | **当前：实现/限定回归/假数据演示通过，Git 归档中，待复审** |
+| 3 | **PI-0.2** | **当前：实现/限定回归/假数据演示通过，已交付 Draft PR #6，待复审** |
 | 4 | PI-0 收尾 | 未开始：受控确认真实数据基线，继续保护授权边界 |
 | 5 | PI-1 | 后续整体架构与云端数据契约；不提前创建资源 |
 
@@ -97,4 +97,4 @@ node scripts/verify_pi02.mjs --python /usr/bin/python3 --report docs/verificatio
 
 ## 下一步
 
-完成本轮已授权的 PI-0.2 Git 提交/推送及现有 Draft PR #6 更新，核对远端 HEAD 并归档。保留假数据预览供体验；随后按 PI-0.1/PI-0.2 复审 → PI-0 收尾 → PI-1 顺序推进，不自行合并、部署或迁移真实数据。
+保留假数据预览供体验，并基于已发布实现与证据进行 PI-0.1/PI-0.2 复审；随后才是 PI-0 收尾 → PI-1。本轮没有进入真实数据基线操作，不自行合并、部署、迁移或上传真实数据；新的高风险权限另行确认。
