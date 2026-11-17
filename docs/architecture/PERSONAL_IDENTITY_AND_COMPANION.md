@@ -2,22 +2,24 @@
 
 > 版本：V1.0  
 > 建立日期：2026-11-17  
-> 状态：已确认的长期产品方向与后续架构设计基线；不是当前已实现能力  
-> 从属于：`docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md`
+> 状态：个人身份、长期经历与 Companion 的产品/体验专项说明；不是当前已实现能力  
+> 从属于：[PERSONAL_INTELLIGENCE_MASTER_PLAN.md](PERSONAL_INTELLIGENCE_MASTER_PLAN.md) 和 [PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md](PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md)
 
 ## 1. 文档目的与核心原则
 
-本文记录 ALAXEE Personal Intelligence 在个人身份、个性化适应、长期经历和陪伴式交互方面已经确认的产品方向，并定义后续架构设计范围。
+本文聚焦个人身份、个性化适应、长期经历和 ALAXEE Companion 的产品/体验要求。整个 Personal Intelligence 的层次结构、八个领域、公共数据模型、Memory API、Runtime、权限与阶段映射以 PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md 为统一技术架构依据；本文件不另行定义第二套 Core、API 或全局阶段。
 
 **核心原则：用户的身份、个性、沟通习惯、经历和长期上下文属于用户自己的数据资产，不属于任何单一 AI 模型。**
 
-模型负责提供推理和生成能力；Personal Intelligence Core 负责持有、治理和检索用户授权的个人知识；Personal Intelligence Runtime 负责把适量、相关、可追溯的个人上下文提供给当前模型或 Agent；应用层负责呈现不同的交互体验。
+模型负责提供推理和生成能力；Personal Intelligence Core 负责持有、治理和检索用户授权的个人知识；统一 Memory API 是受治理的读写入口；Personal Intelligence Runtime 负责把适量、相关、可追溯的个人上下文提供给当前模型或 Agent；应用层负责呈现不同的交互体验。各层职责和数据关系以统一系统架构文档为准。
 
 更换模型时，不应要求用户重新建立个人档案或重新积累历史。新模型通过标准适配器和运行时读取同一套授权资料，即可继承已有背景。实际表现仍取决于新模型的指令遵循、上下文和工具能力，因此必须通过模型切换回归测试，而不是承诺所有模型表现完全相同。
 
 本方向不要求先训练一个专属模型，也不把个人记忆绑定到模型权重。微调未来可以作为可选增强，但不能成为保存个人身份或经历的唯一方式。
 
 ## 2. 产品分层
+
+本节只说明个人身份和 Companion 模块与全局 Core/Runtime 的关系；完整分层见统一系统架构文档第 2 节。
 
 ### 2.1 Personal Intelligence Core — 个人智能核心
 
@@ -142,6 +144,8 @@ Card 可按用户授权和用途包含：
 
 ## 6. Personal Intelligence Runtime — 模型无关的个人上下文运行时
 
+本节从个人档案和 Companion 场景描述 Runtime 的使用方式。统一读取/写入流程、Context Bundle 结构、Memory API 契约和模型适配器职责以统一系统架构文档第 8–9 节为准。
+
 标准运行链路：
 
 1. 识别当前用户、客户端/Agent、任务和应用场景；
@@ -205,6 +209,8 @@ ALAXEE Companion 是建立在 Personal Intelligence Core 和 Runtime 之上的�
 阶段 A 是基础体验。阶段 B/C 不应反向决定或绑定核心记忆格式。实际建设顺序取决于 Core、Runtime、授权和可用技术的成熟度。
 
 ## 9. 建设依赖与当前边界
+
+PI-0 至 PI-7 的唯一阶段顺序和各工作包完成门槛以 Master Plan 与统一系统架构文档第 13 节为准。本节只说明个人身份和 Companion 的依赖，不建立独立的 Companion 阶段编号。
 
 本文件只记录已确认的长期产品方向和后续设计范围，不授权跳过当前工作单元，也不代表相关功能已经实现。
 
