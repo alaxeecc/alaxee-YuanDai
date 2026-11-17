@@ -292,6 +292,107 @@ class TestA19DuplicateScan(unittest.TestCase):
             self.assertIn('last_verified', rec)
             self.assertIn('machine_id', rec)
 
+    # IR.9–IR.12 测试（与 Node.js test_v2_nodejs.mjs IR.9–IR.12 对齐）
+
+    def test_first_fatal_error_retention(self):
+        """IR.9: 首个 fatal error 保留 — 验证不同路径的错误不被覆盖"""
+        dir1 = os.path.join(self.mem_dir, 'bad_alpha')
+        dir2 = os.path.join(self.mem_dir, 'bad_beta')
+        os.makedirs(dir1)
+        os.makedirs(dir2)
+        # bad_alpha/bad_alpha.jsonl 包含非法 UTF-8
+        with open(os.path.join(dir1, 'bad_alpha.jsonl'), 'wb') as f:
+            f.write(b'\xff\xfe')
+        # bad_beta/bad_beta.jsonl 也包含非法 UTF-8
+        with open(os.path.join(dir2, 'bad_beta.jsonl'), 'wb') as f:
+            f.write(b'\xfe\xff')
+        threw = False
+        error_msg = ''
+        try:
+            memory_record(
+                fact_id='ir-first-error-fact', entity_id='e1', name='first_err', value=1,
+                __extra_mem_dir=self.mem_dir
+            )
+        except RuntimeError as e:
+            threw = True
+            error_msg = str(e)
+        self.assertTrue(threw, 'Should throw RuntimeError')
+        self.assertIn('FILE_DECODE_ERROR', error_msg, 'FILE_DECODE_ERROR in message')
+        # 第一个 bad_alpha/bad_alpha.jsonl 的 error 应该包含 "bad_alpha" 路径信息
+        self.assertIn('bad_alpha', error_msg, 'FIRST error preserved (bad_alpha path)')
+        # bad_beta 路径信息不应出现在消息中
+        self.assertNotIn('bad_beta', error_msg, 'SECOND error NOT overwritten')
+
+    def test_file_read_error_propagation(self):
+        """IR.11: FILE_READ_ERROR 正确传播 — ENOENT 竞争条件下不抛出 TypeError"""
+        from pathlib import Path
+        # 直接测试 _read_jsonl 对不存在的文件抛出 FileReadError
+        threw = False
+        threw_type = None
+        try:
+            _read_jsonl(Path('/nonexistent/enoent_test.jsonl'), missing_ok=False)
+        except Exception as e:
+            threw = True
+            threw_type = type(e).__name__
+            # ENOENT 应该抛出 FileReadError 或 FileNotFoundError，而不是 TypeError
+            self.assertNotEqual(threw_type, 'TypeError',
+                f'Error should be FileReadError or FileNotFoundError, not TypeError: {e}')
+        self.assertTrue(threw, 'read_jsonl should throw for missing file')
+
+    def test_multiple_different_fatal_errors(self):
+        """IR.12: 多个不同类型的 fatal error，首个错误保留"""
+        dir1 = os.path.join(self.mem_dir, '0_numeric')
+        dir2 = os.path.join(self.mem_dir, 'bad')
+        os.makedirs(dir1)
+        os.makedirs(dir2)
+        # 0_numeric 中写入含 NaN 的文件以触发 NUMERIC_CONTRACT
+        with open(os.path.join(dir1, 'numeric.jsonl'), 'w', encoding='utf-8') as f:
+            f.write('{"value": NaN}')
+        # bad/bad.jsonl 包含非法 UTF-8 以触发 FILE_DECODE_ERROR
+        with open(os.path.join(dir2, 'bad.jsonl'), 'wb') as f:
+            f.write(b'\xff\xfe')
+        threw = False
+        error_msg = ''
+        try:
+            memory_record(
+                fact_id='ir-multi-error-fact', entity_id='e1', name='multi_err', value=1,
+                __extra_mem_dir=self.mem_dir
+            )
+        except RuntimeError as e:
+            threw = True
+            error_msg = str(e)
+        self.assertTrue(threw, 'Should throw RuntimeError')
+        # 0_numeric 目录（字母序在 bad/ 之前）含 NaN，所以首个错误应该是 NUMERIC_CONTRACT
+        self.assertIn('NUMERIC_CONTRACT', error_msg,
+            'First error should be NUMERIC_CONTRACT: ' + error_msg)
+        # FILE_DECODE_ERROR 不应出现在消息中（第二个错误被忽略）
+        self.assertNotIn('FILE_DECODE_ERROR', error_msg,
+            'Second error (FILE_DECODE_ERROR) not in message: ' + error_msg)
+
+    def test_duplicate_then_error_still_thrown(self):
+        """IR.10: duplicate 后继续扫描，错误仍被抛出"""
+        dir1 = os.path.join(self.mem_dir, 'dir1')
+        dir2 = os.path.join(self.mem_dir, 'dir2')
+        os.makedirs(dir1)
+        os.makedirs(dir2)
+        # dir1 中写入包含 duplicate 的文件
+        self._write_jsonl(os.path.join(dir1, 'dup.jsonl'),
+            {'fact_id': 'ir-dup-fact', 'entity_id': 'e1', 'name': 'dup', 'value': 1})
+        # dir2 中写入含非法 UTF-8 的文件
+        with open(os.path.join(dir2, 'error.jsonl'), 'wb') as f:
+            f.write(b'\xff\xfe')
+        threw = False
+        try:
+            memory_record(
+                fact_id='ir-dup-fact', entity_id='e1', name='new', value=1,
+                __extra_mem_dir=self.mem_dir
+            )
+        except RuntimeError as e:
+            threw = True
+            self.assertIn('FILE_DECODE_ERROR', str(e),
+                'FILE_DECODE_ERROR should be thrown despite duplicate found')
+        self.assertTrue(threw, 'Should throw error even after finding duplicate')
+
 
 class TestA33RequestParamAdapter(unittest.TestCase):
     """A33: 参数优先级校验（运行时验证）"""

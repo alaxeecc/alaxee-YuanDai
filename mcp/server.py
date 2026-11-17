@@ -345,7 +345,7 @@ def memory_search(query: str) -> dict:
     if not isinstance(query, str) or not trim_string(query):
         return {"status": "ok", "count": 0, "results": []}
     results = []
-    for f in MEMORY_DIR.rglob("*.jsonl"):
+    for f in sorted(MEMORY_DIR.rglob("*.jsonl"), key=lambda x: x.as_posix()):
         if f.is_symlink():
             continue
         if not f.is_file():
@@ -358,7 +358,7 @@ def memory_search(query: str) -> dict:
 
 def memory_get(fact_id: str) -> dict:
     """读取指定事实 ID 的记忆（A17 对象类型检查）"""
-    for f in MEMORY_DIR.rglob("*.jsonl"):
+    for f in sorted(MEMORY_DIR.rglob("*.jsonl"), key=lambda x: x.as_posix()):
         if f.is_symlink():
             continue
         if not f.is_file():
@@ -379,7 +379,7 @@ def memory_record(fact_id: str, entity_id: str, name: str, value: Any,
     # 过滤：只扫描普通文件，不跟随符号链接（文件或目录）
     found_duplicate = False
     scan_error = None
-    for f in Path(target_dir).rglob("*.jsonl"):
+    for f in sorted(Path(target_dir).rglob("*.jsonl"), key=lambda x: x.as_posix()):
         # 大小写敏感：只接受 .jsonl 扩展名
         if f.suffix.lower() != '.jsonl' or f.suffix != '.jsonl':
             continue
@@ -391,16 +391,20 @@ def memory_record(fact_id: str, entity_id: str, name: str, value: Any,
         try:
             records = _read_jsonl(f)
         except FileReadError as e:
-            scan_error = f"FILE_READ_ERROR: {e}"
+            if scan_error is None:
+                scan_error = f"FILE_READ_ERROR: {f}: {e}"
             continue
         except FileDecodeError as e:
-            scan_error = f"FILE_DECODE_ERROR: {e}"
+            if scan_error is None:
+                scan_error = f"FILE_DECODE_ERROR: {f}: {e}"
             continue
         except NumericContractError as e:
-            scan_error = f"NUMERIC_CONTRACT: {e}"
+            if scan_error is None:
+                scan_error = f"NUMERIC_CONTRACT: {f}: {e}"
             continue
         except (FileNotFoundError, PermissionError, OSError) as e:
-            scan_error = f"FILE_READ_ERROR: {e}"
+            if scan_error is None:
+                scan_error = f"FILE_READ_ERROR: {f}: {e}"
             continue
         for rec in records:
             if _is_plain_dict(rec) and rec.get("fact_id") == fact_id:
@@ -435,21 +439,36 @@ def memory_update(fact_id: str, new_value: Any, new_status: str = "",
     target_dir = __extra_mem_dir or MEMORY_DIR
     found = False
     scan_error = None
-    for f in Path(target_dir).rglob("*.jsonl"):
+    for f in sorted(Path(target_dir).rglob("*.jsonl"), key=lambda x: x.as_posix()):
         if f.is_symlink():
             continue
         if not f.is_file():
             continue
         try:
             records = _read_jsonl(f)
-        except (FileNotFoundError, PermissionError, OSError) as e:
-            scan_error = f"{FILE_READ_ERROR}: {e}"
+        except FileReadError as e:
+            if scan_error is None:
+                scan_error = f"FILE_READ_ERROR: {f}: {e}"
+            continue
+        except FileNotFoundError as e:
+            if scan_error is None:
+                scan_error = f"FILE_READ_ERROR: {f}: {e}"
+            continue
+        except PermissionError as e:
+            if scan_error is None:
+                scan_error = f"FILE_READ_ERROR: {f}: {e}"
+            continue
+        except OSError as e:
+            if scan_error is None:
+                scan_error = f"FILE_READ_ERROR: {f}: {e}"
             continue
         except FileDecodeError as e:
-            scan_error = f"FILE_DECODE_ERROR: {e}"
+            if scan_error is None:
+                scan_error = f"FILE_DECODE_ERROR: {f}: {e}"
             continue
         except NumericContractError as e:
-            scan_error = f"NUMERIC_CONTRACT: {e}"
+            if scan_error is None:
+                scan_error = f"NUMERIC_CONTRACT: {f}: {e}"
             continue
         for rec in records:
             if _is_plain_dict(rec) and rec.get("fact_id") == fact_id:
@@ -475,7 +494,7 @@ def memory_update(fact_id: str, new_value: Any, new_status: str = "",
 
 def memory_history(fact_id: str) -> dict:
     """查询事实变更历史（A17 对象类型检查）"""
-    for f in MEMORY_DIR.rglob("*.jsonl"):
+    for f in sorted(MEMORY_DIR.rglob("*.jsonl"), key=lambda x: x.as_posix()):
         if f.is_symlink():
             continue
         if not f.is_file():

@@ -76,7 +76,7 @@ const _readFileBuffer = (path) => {
   try {
     return _textDecoder.decode(raw);
   } catch (e) {
-    throw new FileDecodeError(`UTF-8 decode failed: ${e.message}`);
+    throw new FileDecodeError(`UTF-8 decode failed (${path}): ${e.message}`);
   }
 };
 // ============ PARAMETER ADAPTER (A33) ============
@@ -201,6 +201,18 @@ const readJsonl = (path) => {
   let content;
   try {
     content = _readFileBuffer(path).trim();
+  } catch (e) {
+    // Re-throw FileReadError and FileDecodeError immediately
+    if (e instanceof FileReadError || e instanceof FileDecodeError) {
+      throw e;
+    }
+    // File-level errors: ENOENT, EACCES, EPERM, etc.
+    if (e.code === 'ENOENT' || e.code === 'EACCES') {
+      throw new FileReadError(e.message);
+    }
+    throw e;
+  }
+  try {
     // 整体解析（对象或数组）
     const parsed = JSON.parse(content);
     return Array.isArray(parsed) ? parsed : [parsed];
@@ -275,6 +287,7 @@ const writeJsonl = (path, record) => {
 const scanJsonlFiles = (dir) => {
   const results = [];
   const entries = _reader.readdirSync(dir, { withFileTypes: true });
+  entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   for (const entry of entries) {
     const fullPath = join(dir, entry.name);
     if (entry.isDirectory()) {
@@ -288,7 +301,7 @@ const scanJsonlFiles = (dir) => {
       results.push(entry.name);
     }
   }
-  return results;
+  return results.sort();
 };
 
 // 归一化 memory_search 查询词：接受字符串或 { query } / { q } 对象
@@ -360,14 +373,18 @@ function memory_record({ fact_id, entity_id, name, value, applies_to = '', sourc
         continue;
       }
       if (e instanceof NumericContractError) {
-        scanError = `NUMERIC_CONTRACT: ${e.message}`;
+        if (!scanError) scanError = `NUMERIC_CONTRACT: ${e.message}`;
         continue;
       }
       if (e instanceof FileDecodeError) {
-        scanError = `FILE_DECODE_ERROR: ${e.message}`;
+        if (!scanError) scanError = `FILE_DECODE_ERROR: ${e.message}`;
         continue;
       }
-      scanError = `FILE_READ_ERROR: ${e.message}`;
+      if (e instanceof FileReadError) {
+        if (!scanError) scanError = `FILE_READ_ERROR: ${e.message}`;
+        continue;
+      }
+      if (!scanError) scanError = `FILE_READ_ERROR: ${e.message}`;
       continue;
     }
     for (const rec of recs) {
@@ -407,14 +424,18 @@ function memory_update({ fact_id, new_value, new_status = '' }) {
         continue;
       }
       if (e instanceof NumericContractError) {
-        scanError = `NUMERIC_CONTRACT: ${e.message}`;
+        if (!scanError) scanError = `NUMERIC_CONTRACT: ${e.message}`;
         continue;
       }
       if (e instanceof FileDecodeError) {
-        scanError = `FILE_DECODE_ERROR: ${e.message}`;
+        if (!scanError) scanError = `FILE_DECODE_ERROR: ${e.message}`;
         continue;
       }
-      scanError = `FILE_READ_ERROR: ${e.message}`;
+      if (e instanceof FileReadError) {
+        if (!scanError) scanError = `FILE_READ_ERROR: ${e.message}`;
+        continue;
+      }
+      if (!scanError) scanError = `FILE_READ_ERROR: ${e.message}`;
       continue;
     }
     for (const rec of recs) {
