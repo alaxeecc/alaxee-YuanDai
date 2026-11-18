@@ -1,6 +1,6 @@
 # ALAXEE Personal Intelligence — 持续学习与工程智能路线图
 
-> 状态：EI-0 与 PI-1.1–1.10 已按范围交付；当前 PI-1.11 为 raw→认证受控只读的实际合成组合，未启用 HTTP/持续采集/云服务
+> 状态：EI-0 与 PI-1.1–1.11 已按范围交付；当前 PI-1.12 为实际 Unix HTTP/1.1 受限只读边界，无 TCP/公网、持续采集或云服务
 > 适用项目：ALAXEE Personal Intelligence
 > 架构原则：云端优先、获准来源上的自动采集、证据驱动、跨 Agent 受控复用、最小化设备依赖
 
@@ -147,7 +147,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ### EI-0 — 保护现有数据完整性（PI-0 文件基础）
 
-状态：PI-0.1/PI-0.2 的定向实现、合成回归和假数据入口已交付 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，限定工程证据已复核，[工程收尾清单](../verification/PI_0_CLOSEOUT.md)已归档，未合并。随后 PI-1.1/1.2/1.3 交付基础/契约/安全运维设计，PI-1.4/1.5/1.6 交付临时假数据库、签名身份与两个已解析只读操作的隔离证据；前置 PI-1.7/1.8 分别交付文档与内部约束，前置 PI-1.9 已实现独立来源状态 View/引用披露投影，PI-1.10 已交付严格 raw JSON；当前 PI-1.11 组合 raw/分块、签名认证与受控只读假库，以 [PROJECT_STATE](../../PROJECT_STATE.md) 为准。实现与公开证据见 [PI-0.2 说明](../verification/PI_0_2_UPDATE_INTEGRITY.md)。读视图去重/no-op 不删除旧物理版本，数据库实验也不代表整个 PI-0、真实迁移、Windows、云端或产品已验收。真实目标历史单次检查汇总仍私有，本轮不重复读取。
+状态：PI-0.1/PI-0.2 的定向实现、合成回归和假数据入口已交付 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，限定工程证据已复核，[工程收尾清单](../verification/PI_0_CLOSEOUT.md)已归档，未合并。随后 PI-1.1/1.2/1.3 交付基础/契约/安全运维设计，PI-1.4/1.5/1.6 交付临时假数据库、签名身份与两个已解析只读操作的隔离证据；前置 PI-1.7/1.8 分别交付文档与内部约束，前置 PI-1.9 已实现独立来源状态 View/引用披露投影，PI-1.10 已交付严格 raw JSON；前置 PI-1.11 组合 raw/分块、签名认证与受控只读假库，当前 PI-1.12 补仅 Unix socket 的受限 HTTP/framing/故障边界，以 [PROJECT_STATE](../../PROJECT_STATE.md) 为准。实现与公开证据见 [PI-0.2 说明](../verification/PI_0_2_UPDATE_INTEGRITY.md)。读视图去重/no-op 不删除旧物理版本，数据库实验也不代表整个 PI-0、真实迁移、Windows、云端或产品已验收。真实目标历史单次检查汇总仍私有，本轮不重复读取。
 
 目标：确保现有 JSONL 系统的写入和更新不会制造重复记录或破坏文件。
 
@@ -163,7 +163,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 状态：PI-1.1 的[统一知识契约](PI_1_FOUNDATION_CONTRACTS.md)、[访问/生命周期](PI_1_ACCESS_LIFECYCLE.md)和[legacy/恢复边界](PI_1_LEGACY_AND_RECOVERY.md)，PI-1.2 的[可执行契约](../../contracts/memory-api/README.md)、[最小物理/安全设计](PI_1_2_STORAGE_SECURITY.md)与[离线验证](../verification/PI_1_2_CONTRACT_VALIDATION.md)，及 PI-1.3 的[身份/控制](PI_1_3_IDENTITY_CONTROL.md)、[数据保护](PI_1_3_DATA_PROTECTION.md)、[准入/迁移](PI_1_3_RELEASE_GATES.md)规格已交付。PI-1.3 的 24 条反例仍是静态设计；前置 [PI-1.4 开发包](../../contracts/postgres/README.md)在临时 PostgreSQL 17.11 上通过 44 个实际数据库方法/6 项单列对照，见[前置证据](../verification/PI_1_4_POSTGRES_VALIDATION.md)。前置独立批准的 [PI-1.5 身份实验包](../../contracts/identity/README.md)新增 jose 6.2.17 真实 ES256 验签与服务端身份→限权事务桥接，44 个 Node 身份方法/8 项对照实际通过，覆盖伪造、未到期会话撤销、跨用户及一连接复用，见[新证据与 TCB 限制](../verification/PI_1_5_IDENTITY_VALIDATION.md)；两组计量不相加，JWT 拒绝不冒充 SQL 测试。gateway 仍受信任，DB 不验签；未实现真实 Supabase 登录/配对/刷新、完整 API、幂等/独立治理、删除/备份/恢复或迁移。前置单独获批的 [PI-1.6 只读链路](../../contracts/identity/READ_API.md)复用原固定依赖/API 0.1，新增显式存储元数据、完整 Record/exchange 校验、权限先于过滤/排序的 get/search 与 32 随机字节安全游标；Owner/Actor/session/context/查询绑定、policy/data epoch 及无写入的预定可见性边界均实际验证。R01–R48 共 48 个方法/10 项单列对照通过，见[PI-1.6 证据](../verification/PI_1_6_READ_API_VALIDATION.md)；实际单后端终止暴露的连接 error 生命周期已修复。三组方法不相加，不倒填旧探针能力；没有 HTTP/raw JSON、完整 11 操作或来源/Evidence 授权，缺失元数据/未支持引用明确失败。无本单元公共端口、临时服务已清理，未安装依赖，九工具/真实数据/原契约/PI-1.3 三设计/前置可执行源/旧报告不动。云端仅做过获准元信息准备；用户确认 Free，但可用免费名额不足或未知，不借现有项目、不升级或腾挪资源。EI-1/整个 PI-1 尚待联合复审，C-01..05 未批准、C-06 零新增费用/无硬地域要求只部分澄清；未进入 PI-2、不创建云资源、不部署/合并。
 
-前置 PI-1.7 对齐设计与单一伙伴定位；当前 [PI-1.8](../../contracts/memory-api/provenance/README.md) 已将临时/选定长期、来源/独立确认及派生依赖做成内部可执行约束，[40 个方法/9 项单列对照](../verification/PI_1_8_PROVENANCE_VALIDATION.md)实际通过。不是新增数据库/认证/读取服务；不套用未批准 TTL，也不默认保存全部原始聊天，真实来源/期限仍待 C 项决定。
+前置 PI-1.7 对齐设计与单一伙伴定位；前置 [PI-1.8](../../contracts/memory-api/provenance/README.md) 已将临时/选定长期、来源/独立确认及派生依赖做成内部可执行约束，[40 个方法/9 项单列对照](../verification/PI_1_8_PROVENANCE_VALIDATION.md)实际通过。不是新增数据库/认证/读取服务；不套用未批准 TTL，也不默认保存全部原始聊天，真实来源/期限仍待 C 项决定。
 
 目标：把个人长期记忆与工程经验纳入同一可扩展体系；先按阶段建设必要个人领域，不因工程路线细就把个人经历和伴侣目标挤出。
 
@@ -256,9 +256,9 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ## 11. 当前执行顺序与边界
 
-EI-0 与 PI-1.1–1.10 前置结果和局限保留。用户要求持续开发并按具体预期/禁止行为核对目标，普通技术工作自主推进；当前唯一单元 **PI-1.11** 在 G03 内将严格 raw/分块接入既有认证受控 get/search，不重写前置实现/SQL，不接 HTTP/真实 Auth 或真实来源。必要引用无权时整条阻断，不开放采集、设备或云资源。
+EI-0 与 PI-1.1–1.11 前置结果和局限保留。用户要求持续开发并按具体预期/禁止行为核对目标，普通技术工作自主推进；当前唯一单元 **PI-1.12** 在 G03 内将实际 HTTP/1.1 接入既有 raw→认证受控 get/search，仅自有临时 Unix socket/合成库，不重写前置实现/SQL，不开放 TCP/公网或真实 Auth/来源。必要引用无权整条阻断，不开放采集、设备或云资源。
 
-前置 [PI-1.9](../../contracts/memory-api/knowledge-view/README.md) 与 [PI-1.10](../../contracts/memory-api/raw-json/README.md) 结果保留；当前 [PI-1.11](../../contracts/identity/RAW_READ_API.md) 的 36 方法/13 单列对照实际通过，计量不相加。无身份/会话撤销/独立身份借权在实际合成链路拒绝，仍非模型/伙伴或跨设备体验。下一按 G03 补受限传输/故障边界，再补写入/幂等/独立治理；非空来源引用仍禁用。EI-1 不因局部验证整体通过，不重跑未变套件，不用底层分数代替产品意图或个人记忆闭环；同一时间只有一个单元，实际状态以 PROJECT_STATE 为准。
+前置 [PI-1.9](../../contracts/memory-api/knowledge-view/README.md)、[PI-1.10](../../contracts/memory-api/raw-json/README.md) 与 [PI-1.11](../../contracts/identity/RAW_READ_API.md)（36 方法/13 对照）结果保留；当前 [PI-1.12](../../contracts/identity/HTTP_READ_API.md) 的 40 方法/16 单列对照实际通过，计量不相加。无身份/会话撤销/借权、不完整 HTTP 正文或迟到结果均拒绝；发送停滞/调度阻塞明确为受控故障，不证明自然背压/性能。超时不取消 SQL、不提前释放未结算额度，最终发送/撤权不原子化，finish 不确认客户端收到。仍非伙伴或跨设备体验，下一按 G03 收口可靠写入/幂等与独立治理的最小依赖，不自动放开另外九操作/非空来源引用。EI-1/整个 PI-1 不因局部通过，不重跑未变套件，未运行 M01–M10 不改成已通过；实际状态以 PROJECT_STATE 为准。
 
 执行约束：
 
