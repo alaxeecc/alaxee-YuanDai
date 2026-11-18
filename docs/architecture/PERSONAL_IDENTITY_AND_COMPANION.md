@@ -241,7 +241,7 @@ PI-0 至 PI-7 的唯一阶段顺序和各工作包完成门槛以 Master Plan �
 本文件只记录已确认的长期产品方向和后续设计范围，不授权跳过当前工作单元，也不代表相关功能已经实现。
 
 - **前置 PI-0**：文件完整性的限定交付与平台局限保留；原文“当前 PI-0 / PI-0.1”已是历史，不能覆盖现状。
-- **当前 PI-1，前置契约与隔离证据**：单一伙伴定位及 [PI-1.8](../../contracts/memory-api/provenance/README.md) / [PI-1.9](../../contracts/memory-api/knowledge-view/README.md) 的内部约束/独立来源状态 View 保留；[PI-1.10](../../contracts/memory-api/raw-json/README.md) / [PI-1.11](../../contracts/identity/RAW_READ_API.md) 有严格 JSON→验签/受控只读组合（36 方法/13 对照），[PI-1.12](../../contracts/identity/HTTP_READ_API.md) 有受限 Unix HTTP/1.1 framed EOF、单调期限/准入与发送故障边界（40/16）。[PI-1.13](../../contracts/memory-api/idempotency/README.md) 本身只离线计算 mutation 规范 SHA-256/版本化 HMAC/身份 tuple（30/17），不存键/发 receipt/执行写入；后续 PI-1.14–1.18 的实际合成存储与当前 PI-1.19 离线终态模型分开见第 12 节。没有真实登录/来源存储、完整 Episode 或 Profile/Card/Runtime，整个 PI-1 未验收。
+- **当前 PI-1，前置契约与隔离证据**：单一伙伴定位及 [PI-1.8](../../contracts/memory-api/provenance/README.md) / [PI-1.9](../../contracts/memory-api/knowledge-view/README.md) 的内部约束/独立来源状态 View 保留；[PI-1.10](../../contracts/memory-api/raw-json/README.md) / [PI-1.11](../../contracts/identity/RAW_READ_API.md) 有严格 JSON→验签/受控只读组合（36 方法/13 对照），[PI-1.12](../../contracts/identity/HTTP_READ_API.md) 有受限 Unix HTTP/1.1 framed EOF、单调期限/准入与发送故障边界（40/16）。[PI-1.13](../../contracts/memory-api/idempotency/README.md) 本身只离线计算 mutation 规范 SHA-256/版本化 HMAC/身份 tuple（30/17），不存键/发 receipt/执行写入；后续 PI-1.14–1.18 的实际合成存储、PI-1.19 离线终态模型与当前 PI-1.20 本地 journal 分开见第 12 节。没有真实登录/来源存储、完整 Episode 或 Profile/Card/Runtime，整个 PI-1 未验收。
 - **PI-2**：整体设计/资源门禁通过后才建云端基础，验证两个独立授权客户端联网访问同一记录、可靠写入、撤销与基本控制；真实数据/资源/费用另批。不把这项基础换设备体验延迟到 PI-7。
 - **PI-3 至 PI-6**：先按阶段建设必要个人事实/偏好/经历与 Profile，再检索/上下文、受支持候选采集、反馈和完整管理。首次真实持久化前已要有最小查看/纠正/拒绝/删除/撤权等基线，不能以 PI-6 在后为由先收集。
 - **PI-7**：扩展更多 Agent/设备、Card、离线与长期可靠性，不是首次提供跨设备联网访问。
@@ -305,7 +305,9 @@ PI-0 至 PI-7 的唯一阶段顺序和各工作包完成门槛以 Master Plan �
 
 前置 [PI-1.18](../../contracts/postgres/reconciliation/README.md)进一步补控制侧事务许可 / Owner 锁屏障及已提交 pending 的私有对账（39 方法/35 单列对照）：只读原完整本地提交证明、独立 digest、核对原 reservation 后精确确认，持本地 Owner 至控制 COMMIT；不调用效果执行或新预留。缺证明/实际回滚/未知仍隔离，不能按超时或旧快照 absence 清 pending；过期 marker 仅作内部治理，不重发 receipt/效果引用或权限。两侧 epoch 各自推进，不是原子切代/完整 generation 或独立当前性，宿主/connector/管理员仍可信；完整取消/恢复、真实 Auth/业务/HTTP/来源/伙伴体验未实现。新临时合成实验不新增真实数据/设备/云/费用许可，旧源/SQL/报告/pins 不改；后续按剩余 pending/连续历史与独立当前性依赖推进，不因局部通过跳入伙伴应用。
 
-当前 [PI-1.19 终态历史模型](../../contracts/governance/outcome-history/README.md)用独立版本区分“提交/封闭终止”和效果数量，终止不遗忘原 key，未知不放行；30 离线方法/25 对照及 9,216 条限定调度通过，**实际 PG 方法 0、无取消 API**。Owner 锁、COMMIT、权威当前原目标/注册与关闭证明是模型前提；一致旧历史仍不证明当前性/权限，同进程句柄不是远程证书/真实 Auth。下一仅将新 journal/原 intent 注册与严格关闭前提映射到新临时合成目标，不改旧 SQL/历史/generation/报告/pins，不新增真实数据/资源/费用或伙伴应用许可。这一步不让用户现在保存聊天或跨设备延续交流，不能用模型调度数替代体验。
+前置 [PI-1.19 终态历史模型](../../contracts/governance/outcome-history/README.md)区分“提交/封闭终止”和效果数，终止不遗忘原 key，未知不放行；30 离线方法/25 对照及 9,216 限定调度通过，实际 PG 方法 0。模型的锁/COMMIT/当前原目标不是认证/远程证书，一致旧历史仍不证明当前性。
+
+当前 [PI-1.20 本地 terminal journal](../../contracts/postgres/outcome-journal/README.md)在一个新临时合成 PG 实证原 intent 先 COMMIT、Owner-first live fence/原执行 epoch 不升级，以及原注册/完整历史/严格后继 fence 下的私有关闭，39 方法/32 对照通过。维护等真实结算；原提交效果不改成 aborted，原 key 保留，缺证明/超时/未知不关闭。只有本地组件，无控制确认/跨库清 pending/客户端 cancel/恢复，合成发行者/管理员仍可信，独立当前性/不同恢复域仍缺；下一先收敛新控制 terminal history/原终态精确确认与跨库配对。不改旧 SQL/历史/generation/报告/pins，无安装/真实数据/设备/云/费用或伙伴应用；这些不让用户现在保存聊天或跨设备延续交流，不以方法数替代体验。
 
 ---
 

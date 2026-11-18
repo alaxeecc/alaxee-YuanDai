@@ -70,11 +70,13 @@ PI-1.7 单一伙伴蓝图已交付；前置 [PI-1.8](contracts/memory-api/proven
 
 前置 **[PI-1.18 控制侧屏障 / 已提交 pending 对账](contracts/postgres/reconciliation/README.md)** 已发布 753b6d3，在新临时合成 PG 验证 **39 方法/35 单列对照**，见[报告](docs/verification/pi118-validation.json)：控制侧维护先 COMMIT 则旧许可连待回滚的预留/确认 DML 也不尝试；旧事务先持锁则等实际结算。私有对账只读完整原本地提交证明、独立重算 digest，在本地 Owner 锁内精确确认原 reservation 并等控制 COMMIT；没有效果执行/新预留路径。缺证明、实际回滚或未知都保留 pending/隔离；过期 marker 仅内部确认，不重发 receipt/效果引用。两侧 epoch 不是原子切代/独立当前性，宿主/connector/管理员仍可信，无真实 Auth/知识/HTTP/云/费用，原源/SQL/报告/pins 不改。
 
-当前 **[PI-1.19 独立终态历史模型](contracts/governance/outcome-history/README.md)** 用新版本内存状态机区分“提交/封闭终止”和效果数量：seq 1 提交、2 终止、3 提交仍连续，但只有两个效果；终止保留原 key，不因超时/查无行清 pending。**30 离线方法/25 单列对照**及限定 9,216 条调度通过，见[报告](docs/verification/pi119-validation.json)。锁、COMMIT、权威当前原目标与关闭证明是模型前提，实际 PG 方法 0、无取消 API；两份一致的旧历史也始终 currentness_proven=false/authorization_granted=false。不是实际取消/恢复、身份/授权或跨库证明，不改旧源/SQL/generation/报告/pins，无新依赖/真实数据/云/费用。
+前置 **[PI-1.19 独立终态历史模型](contracts/governance/outcome-history/README.md)** 已发布 114070c，30 离线方法/25 单列对照及限定 9,216 条调度通过，见[报告](docs/verification/pi119-validation.json)。分开 attempt_seq 与效果数量，终态保留原 key，未知不清 pending；本单元实际 PG 方法 0，Owner/COMMIT/当前原目标与注册/关闭证明是模型前提，一致旧历史也不证明当前性或权限。
+
+当前 **[PI-1.20 本地 terminal journal](contracts/postgres/outcome-journal/README.md)** 在一个新临时合成 PG 中补原 intent 注册/严格关闭的实际存储前提，**39 方法/32 单列对照通过**，见[报告](docs/verification/pi120-validation.json)。注册必须先 COMMIT，执行仍绑定原 epoch；维护等实际结算，只有原注册＋严格后继 live fence＋完整原证明/镜像才可关闭。原已提交效果不改成 aborted，原 key/seq 不复用；缺注册/证明、超时或未知不生成关闭证明。这里只是新本地组件，**没有控制确认、跨库清 pending、客户端取消或恢复入口**；合成 issuer/管理员仍可信，独立当前性/不同恢复域仍缺。不改旧源/SQL/generation/历史/报告/pins，没有安装或真实数据/云/费用操作。
 
 用户本轮仅确认删除正文后可为去重、防复活和恢复对账保留受保护最小 ID/版本/digest，不能含正文/聊天/凭据或用于召回/画像/模型；须安全退役与旧副本/队列对账后清理。其他保留天数、真实数据、资源和部署未批准。
 
-**前述 SQL/HTTP 是实际合成路径，当前终态模型则只离线运行；都不是长期伙伴体验**：尚不能真实登录、保存聊天、跨设备延续交流，没有伙伴页面或模型调用。行为、禁止行为与剩余限制见各单元说明；未来 M01–M10 仍未运行。下一依 G03 将新 terminal journal/原 intent 注册与严格关闭前提映射到新临时合成目标，再补完整切代/取消/恢复及真正独立当前性，与真实业务/来源/密钥门槛衔接；不把模型的原子动作或固定目标原型当完整可靠写入，不直接给旧工具加公网端口。
+**前述 SQL/HTTP 是实际合成路径，PI-1.19 只离线运行，PI-1.20 仅本地 journal；都不是长期伙伴体验**：尚不能真实登录、保存聊天、跨设备延续交流，没有伙伴页面或模型调用。行为、禁止行为与限制见各单元说明，M01–M10 未运行。下一依 G03 先收敛新控制侧 terminal history/精确原终态确认，与本地 journal 配对持锁至控制实际 COMMIT，再补完整代次/取消/恢复、独立当前性及真实业务/来源/密钥门槛；不改旧镜像腾槽，不直接给旧工具加公网端口。
 
 ## 产品知识领域
 

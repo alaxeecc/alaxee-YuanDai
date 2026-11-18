@@ -83,4 +83,10 @@ admission epoch 不等于 deployment generation/policy_epoch，不改原固定 g
 
 [模型契约](../governance/outcome-history/README.md) / [报告](../../docs/verification/pi119-validation.json)：旧控制 attempt-count=seq 与本地 effect-count=seq 不适合直接塞入取消行，因此新版本分开连续 attempt_seq 和效果计数；COMMITTED/ABORTED_FENCED 都保留原序号、key、预留与原执行 epoch。30 离线方法/25 单列对照、9,216 条限定调度通过，**实际 PG 方法 0，没有任何数据库操作或取消 API**；这里的 Owner/COMMIT/原当前目标和终止证明均是抽象前提，不替代前置实际锁/结算证据。
 
-本地终态不等于控制确认；回滚/未知仍阻断，双侧结构一致也始终不证明当前性或授权。模型无真实 Auth/Grant/issuer，不能用句柄/UUID/hash chain 当跨库证书；旧 source/SQL/报告/pins/generation/历史不改。下一仅按新目标验证 terminal journal、原 intent 注册/严格关闭的实际存储前提，不在线修改旧镜像，也不据此开启恢复、业务或 HTTP。
+本地终态不等于控制确认；回滚/未知仍阻断，双侧结构一致也始终不证明当前性或授权。模型无真实 Auth/Grant/issuer，不能用句柄/UUID/hash chain 当跨库证书；旧 source/SQL/报告/pins/generation/历史不改。相应本地实际存储前提由下一独立 PI-1.20 验证；不在线修改旧镜像，也不据此开启恢复、业务或 HTTP。
+
+## 10. 后续独立单元：PI-1.20 本地 terminal journal / 严格关闭
+
+[PI-1.20 说明](outcome-journal/README.md) / [报告](../../docs/verification/pi120-validation.json)：一个新自有临时 PG/Unix socket，39 实际方法/32 单列对照通过；新 profile 分开连续尝试与效果数，保护原 issue/注册/key/原 execution_epoch。注册先 COMMIT，Owner-first 后重读精确许可/live fence；维护等实际结算，严格后继 fence 与既存原注册/完整历史/镜像下才关闭。效果/used-key/提交 terminal/head 原子，ROLLBACK/COMMIT 故障不生成成功终态；私有 proof 等原事务真正结算，原 COMMITTED 不改成 aborted，终止 key 不复用。API 旧已安装效果入口撤权、无私有管理权限；维护角色无效果执行/DML 或新 issue/journal INSERT。
+
+这只是本地存储组件：issues 是合成发行者保护表，不是控制数据库；没有 reserve/confirm/跨库清 pending/客户端 cancel/恢复。旧协调器/SQL/历史/generation/报告/pins 不改，新目标请求前安装，不是 online cutover。J35 管理员重置全部假历史后仍能重复产生效果，明确缺外部当前性/不同恢复权限域；当前 Grant/credential/原 scope、issuer/管理员/合作锁可信边界保留。下一先收敛新控制 terminal history/精确原终态确认，与本地 proof 配对持 Owner 至控制 COMMIT，而非把局部 close 当完整取消。无安装/真实数据/云/公共端口/费用/HTTP 或产品验收。

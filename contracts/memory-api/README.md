@@ -89,7 +89,9 @@ Record 另有服务端 owner_id/record_id/revision_id/version、sensitivity、ev
 
 前置 [PI-1.18 控制侧屏障 / 已提交 pending 对账](../postgres/reconciliation/README.md)在新临时合成库补控制侧精确事务许可/Owner 锁屏障，并由私有角色只读已有本地完整提交证明、独立重算最小结果 digest、核对原 reservation 后精确确认，持本地 Owner 到控制 COMMIT（39 方法/35 单列对照）。不调用效果执行或分配新预留；缺证明/回滚/未知继续隔离，不靠超时清 pending。过期 marker 可作当前私有授权下的内部治理确认，**不重发效果引用/receipt、不延长期限，普通同键仍 IDEMPOTENCY_EXPIRED**。新结果 authorization_granted=false；不改 API 0.1 机器契约、只读入口、九个禁用操作或旧源/SQL/报告/pins。两侧 epoch 非原子切代/独立恢复域，控制 SQL 仍信任宿主/connector 核实另一 PG，完整取消/代次/恢复、真实 Auth/业务/HTTP 与资源门禁不变。
 
-当前 [PI-1.19 终态历史模型](../governance/outcome-history/README.md)是独立内部版本，30 离线方法/25 对照与 9,216 条限定调度验证连续 attempt_seq 不等于 effect_count、封闭终止保留原 key、未知不放行。**实际 PG 方法 0，无取消/receipt 或 wire API**；不改变本 API 的 11 操作、严格 raw、完整 fingerprint/唯一键、到期与授权语义。模型只收合成摘要形状，不计算真实 HMAC/业务证明；锁、COMMIT、当前原目标/注册和关闭证明是待实际验证的前提，两份一致旧历史也不证明当前性/权限。下一做新 journal/原 intent 注册与严格关闭的实际合成存储前提，不在旧表删 pending 或塞取消行。
+前置 [PI-1.19 终态历史模型](../governance/outcome-history/README.md)以 30 离线方法/25 对照、9,216 限定调度区分 attempt_seq/effect_count，终止不遗忘原 key；实际 PG 方法 0，模型的原子动作/当前原目标前提不证明身份、权限或跨库 COMMIT。
+
+当前 [PI-1.20 本地 terminal journal](../postgres/outcome-journal/README.md)在一个新临时合成 PG 验证实际原 intent 注册、Owner-first live fence、效果/键/终态/头同事务和严格关闭（39 方法/32 单列对照）。注册必须先 COMMIT，后继新许可不得升级原 execution_epoch；原注册/完整历史与严格后继 fence 缺一不关闭，已提交效果不谎称 aborted、原 key 不复用。实验入口摘要不发 receipt/效果引用且 authorization_granted=false，私有 proof 只在实际结算后读取。**没有控制库/确认、跨库清 pending、客户端取消或恢复**，合成发行者不是生产 Auth/远程预留证明，原目标权威当前性/不同恢复域仍缺。API 0.1 机器契约、11 操作/严格 raw/完整 fingerprint/到期与授权语义、只读入口和其余九操作不变；旧源/SQL/generation/报告/pins 保留。下一做新控制终态历史/精确确认的有界 Plan，不在旧表删 pending 或塞取消行。
 
 ## 5. 分页与查询
 

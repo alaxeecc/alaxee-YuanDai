@@ -1,0 +1,129 @@
+#!/usr/bin/env node
+/** PI-1.20: ONE owned synthetic PG local journal, NOT cross-store cancel/restore or Auth. */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createHash,randomBytes} from 'node:crypto';
+import {spawn} from 'node:child_process';
+const root=fileURLToPath(new URL('../',import.meta.url)),pg='contracts/postgres/',api='contracts/memory-api/';
+const sqlFile=pg+'outcome-journal/journal.sql',fixtureFile=pg+'outcome-journal/fixtures.mjs',tests=pg+'outcome-journal/test.mjs';
+const inputs=[...['package.json','package-lock.json','prepare.mjs','cluster.mjs','fixtures.mjs','sql/context_fixture.sql','sql/baseline.sql',
+  'idempotency/ledger.sql','idempotency/fixtures.mjs','outcome-journal/journal.sql','outcome-journal/fixtures.mjs','outcome-journal/test.mjs'].map(f=>pg+f),
+  ...['package.json','package-lock.json','validate.mjs','v0.1/schema.json','v0.1/operations.json','raw-json/decode.mjs','raw-json/request.mjs','raw-json/fixtures.mjs','idempotency/fingerprint.mjs'].map(f=>api+f),
+  'docs/architecture/PI_1_3_DATA_PROTECTION.md','contracts/governance/outcome-history/model.mjs','scripts/verify_pi120.mjs'];
+const groups=[[pg,{'@embedded-postgres/linux-x64':'17.11.0-beta.19',pg:'8.23.1'}],[api,{ajv:'8.20.0','ajv-formats':'3.0.1'}]];
+const ids=Array.from({length:39},(_,i)=>'J'+String(i+1).padStart(2,'0'));
+const hash=p=>createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+const fingerprints=where=>Object.fromEntries(inputs.map(f=>{const p=path.join(where,f);assert(fs.lstatSync(p).isFile(),'NONREGULAR_INPUT');return[f,hash(p)];}));
+const report={scope:'PI-1.20 new bounded local terminal journal: protected original issue, committed original-epoch registration before effect, Owner-first live admission/fence, atomic terminal/mirror and private strict-fenced close/read; ONE fresh synthetic PG only',
+  status:'running',started_utc:new Date().toISOString(),environment:{platform:process.platform,arch:process.arch,node:process.version,nonroot:process.getuid?.()!==0},
+  input_policy:'Twenty-four public inputs, two unchanged development package/lock pairs, existing locked manifests/JS/JSON/native and Node executable before/after hashes; no install/lifecycle, existing DB, real data, TCP or cloud. Protection specification and PI119 model are copied/hashed design sources only, not executed suites.',
+  evidence_policy:'J01-J39 are actual one-PG component methods. Superuser-issued tuples, backend/xid/login binding, trigger-bypassed corruption, fixture-wide reset/numeric boundary, targeted backend termination and intentionally discarded COMMIT acknowledgment are explicit controlled probes, NOT production Auth/issuer, natural network faults, backup/crash/WAL recovery or remote COMMIT/currentness proof. Nontransactional effect/journal sequences observe even rolled-back DML attempts.',
+  runner_controls:[],exclusions:['control database/reservation/confirmation, cross-store pending settlement/clearance, client cancellation or Memory API/HTTP/MCP wiring',
+    'existing database installation, online migration/cutover, legacy generations/history/SQL/source/reports/pins modifications or retroactive protection of arbitrary unfenced binaries',
+    'production identity/session/issue/admission/maintenance issuer or request-to-scope resolver; fixture administrator/host and nonlogin function-owner roles remain TCB',
+    'authoritative-current-original-target continuity, independent failure/recovery/permission domains or external anti-rollback/current-head anchor; whole synthetic reset remains possible',
+    'deployment generation switch/failover, backup/restore/crash/WAL recovery, arbitrary process/OS isolation or independent security/supply-chain audit',
+    'business content writes/expected-version/full no-op, Source/Evidence/user control/deletion, secret custody/rotation/cross-version continuity, production retention/compaction/retirement',
+    'receipt issuance/extension or client effect-reference disclosure; public component result is nonauthorizing local metadata, private proof retains protected original fields',
+    'real memory/private checkpoint/conversations/user devices/models/companion experience, cloud/resources/costs/Actions/Ready/merge/deploy/sync',
+    'performance/global resource guarantees, M01-M10/whole PI-1/G03/G07/P-03/R acceptance']};
+let staged,identity,marker,reportPath,activeChild,interrupted=false;
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{interrupted=true;if(activeChild?.pid)try{process.kill(-activeChild.pid,'SIGKILL');}catch(e){if(e.code!=='ESRCH')process.exitCode=1;}});
+function owned(){const s=fs.lstatSync(staged);assert(s.isDirectory()&&s.dev===identity.dev&&s.ino===identity.ino,'RUNNER_TEMP_CHANGED');assert.equal(fs.readFileSync(path.join(staged,'owned-by-this-run'),'utf8'),marker,'RUNNER_MARKER_CHANGED');}
+function inventory(source){const found=[...source.matchAll(/^test\('(J\d{2}) [^']+',async\(\)=>\{/gm)].map(m=>m[1]);assert(found.length,'EMPTY_INVENTORY');assert.equal(new Set(found).size,found.length,'DUPLICATE_INVENTORY');assert.deepEqual(found,ids,'INVENTORY_DRIFT');return found;}
+function summary(text,expected=ids,allowFailures=false){
+  const count=name=>{const found=[...text.matchAll(new RegExp(`^# ${name} (\\d+)$`,'gm') )];assert.equal(found.length,1,'MISSING_TAP_SUMMARY');return Number(found[0][1]);};
+  const s={unit:'node_actual_single_pg_local_outcome_journal_methods',total:count('tests'),passed:count('pass'),failed:count('fail'),cancelled:count('cancelled'),skipped:count('skipped'),todo:count('todo')};
+  assert.equal(s.total,expected.length,'TEST_COUNT_MISMATCH');assert.equal(s.cancelled+s.skipped+s.todo,0,'NONPASS_TESTS');assert.deepEqual([...text.matchAll(/^# Subtest: (J\d{2}) /gm)].map(m=>m[1]),expected,'DISCOVERY_MISMATCH');
+  assert.equal(s.passed+s.failed,s.total,'INCOMPLETE_TESTS');if(!allowFailures)assert.equal(s.failed,0,'TEST_SUITE_FAILED');return s;
+}
+function metadata(text){const found=[...text.matchAll(/^# PI120_META (.+)$/gm)];assert.equal(found.length,1,'ENGINE_METADATA_MISSING');return JSON.parse(found[0][1]);}
+async function run(args,expected=0){
+  owned();assert(!interrupted,'VERIFICATION_INTERRUPTED');
+  const env={PATH:path.dirname(process.execPath)+':/usr/bin:/bin',HOME:path.join(staged,'home'),TMPDIR:staged,LANG:'C',LC_ALL:'C',TZ:'UTC',NODE_OPTIONS:'',NODE_DISABLE_COMPILE_CACHE:'1'};
+  const child=spawn(process.execPath,args,{cwd:staged,env,detached:true,stdio:['ignore','pipe','pipe']});activeChild=child;let stdout='',stderr='',fault;
+  const kill=()=>{if(child.pid)try{process.kill(-child.pid,'SIGKILL');}catch(e){if(e.code!=='ESRCH')fault='PROCESS_GROUP_CLEANUP_FAILED';}};
+  const timer=setTimeout(()=>{fault='CHILD_TIMEOUT';kill();},90000);
+  const collect=(out,b)=>{if(out)stdout+=b.toString('utf8');else stderr+=b.toString('utf8');if(stdout.length+stderr.length>4*1024*1024){fault='CHILD_OUTPUT_BUDGET';kill();}};
+  child.stdout.on('data',b=>collect(true,b));child.stderr.on('data',b=>collect(false,b));
+  const result=await new Promise(resolve=>{child.once('error',()=>{fault='CHILD_SPAWN_FAILED';resolve({status:null,signal:null});});child.once('close',(status,signal)=>resolve({status,signal}));});clearTimeout(timer);activeChild=undefined;
+  if(child.pid)try{process.kill(-child.pid,0);fault??='CHILD_LEFT_PROCESS_GROUP';kill();}catch(e){if(e.code!=='ESRCH')fault??='PROCESS_GROUP_INSPECTION_FAILED';}
+  assert(!interrupted,'VERIFICATION_INTERRUPTED');assert.equal(fault,undefined,fault);if(result.signal||result.status!==expected)process.stderr.write(stdout+stderr);
+  assert.equal(result.signal,null,'CHILD_SIGNAL');assert.equal(result.status,expected,'CHILD_EXIT_MISMATCH');assert.equal(stderr,'','UNEXPECTED_CHILD_STDERR');return{...result,stdout};
+}
+function replaceOnce(text,from,to){assert.equal(text.split(from).length,2,'MUTATION_ANCHOR_DRIFT');return text.replace(from,to);}
+async function mutated(file,change,fn){owned();assert([sqlFile,fixtureFile].includes(file));const p=path.join(staged,file),original=fs.readFileSync(p,'utf8'),next=change(original);assert.notEqual(original,next);try{fs.writeFileSync(p,next);return await fn();}finally{owned();fs.writeFileSync(p,original);}}
+const installedPaths=[];
+function runtimeHashes(){const result={};function walk(dir){for(const name of fs.readdirSync(dir).sort()){const p=path.join(dir,name),s=fs.lstatSync(p);assert(!s.isSymbolicLink(),'DEPENDENCY_RUNTIME_LINK');if(s.isDirectory())walk(p);else if(s.isFile()&&/\.(?:js|mjs|cjs|json)$/.test(name)){result[path.relative(root,p)]=hash(p);assert(Object.keys(result).length<=4096,'DEPENDENCY_FILE_BUDGET');}}}for(const f of installedPaths)if(!f.includes('/@embedded-postgres/linux-x64/'))walk(path.dirname(path.join(root,f)));assert(Object.keys(result).length,'DEPENDENCY_RUNTIME_EMPTY');return result;}
+try{
+  if(process.argv.length===4&&process.argv[2]==='--report'){assert.equal(path.resolve(process.argv[3]),path.join(root,'docs/verification/pi120-validation.json'),'REPORT_PATH_NOT_ALLOWED');reportPath=path.resolve(process.argv[3]);}else assert.equal(process.argv.length,2,'USAGE_ERROR');
+  assert.equal(process.platform,'linux');assert.equal(process.arch,'x64');assert(Number(process.versions.node.split('.')[0])>=22);assert(process.getuid()!==0,'NONROOT_REQUIRED');fs.accessSync(process.execPath,fs.constants.X_OK);report.environment.node_executable_sha256=hash(process.execPath);
+  for(const dir of ['scripts','contracts',...groups.flatMap(([base])=>[base,base+'node_modules']),pg+'sql',pg+'idempotency',pg+'outcome-journal',api+'v0.1',api+'raw-json',api+'idempotency','contracts/governance/outcome-history','docs/architecture'])assert(fs.lstatSync(path.join(root,dir)).isDirectory(),'NONREGULAR_INPUT_DIRECTORY');
+  assert.equal(inputs.length,24);report.inputs_sha256=fingerprints(root);report.environment.existing_development_dependencies={};report.environment.installed_manifests_sha256={};
+  for(const[base,pins]of groups){const pkg=JSON.parse(fs.readFileSync(path.join(root,base,'package.json'),'utf8')),lock=JSON.parse(fs.readFileSync(path.join(root,base,'package-lock.json'),'utf8'));assert.equal(pkg.private,true);assert.equal(pkg.dependencies,undefined);assert.deepEqual(pkg.devDependencies,pins);assert.deepEqual(lock.packages[''].devDependencies,pins);
+    for(const[relative,spec]of Object.entries(lock.packages))if(relative){assert.match(relative,/^node_modules\/(?:@[^/]+\/)?[^/]+$/);assert.equal(spec.dev,true);assert(spec.resolved.startsWith('https://registry.npmjs.org/')&&spec.integrity.startsWith('sha512-'));assert.equal(Boolean(spec.hasInstallScript),relative==='node_modules/@embedded-postgres/linux-x64','UNREVIEWED_INSTALL_SCRIPT');
+      const f=base+relative+'/package.json';assert(fs.lstatSync(path.join(root,f)).isFile());const installed=JSON.parse(fs.readFileSync(path.join(root,f),'utf8'));assert.equal(installed.name,relative.slice('node_modules/'.length));assert.equal(installed.version,spec.version);installedPaths.push(f);report.environment.existing_development_dependencies[installed.name]=installed.version;report.environment.installed_manifests_sha256[f]=hash(path.join(root,f));
+      if(installed.name==='@embedded-postgres/linux-x64')assert.deepEqual(installed.scripts,{start:'tsc -w',build:'tsc',lint:'eslint ./src',download:'node scripts/download.js',postinstall:'node scripts/hydrate-symlinks.js'});
+    }
+  }
+  assert.equal(installedPaths.length,21);report.environment.dependency_runtime_sha256=runtimeHashes();const native=path.join(root,pg,'node_modules/@embedded-postgres/linux-x64/native');report.environment.native_files_sha256={};for(const f of ['bin/initdb','bin/postgres','pg-symlinks.json']){assert(fs.lstatSync(path.join(native,f)).isFile());report.environment.native_files_sha256[f]=hash(path.join(native,f));}
+  staged=fs.mkdtempSync('/tmp/pi120-verify-');fs.chmodSync(staged,0o700);identity=fs.lstatSync(staged);marker=randomBytes(24).toString('hex');fs.writeFileSync(path.join(staged,'owned-by-this-run'),marker,{mode:0o600,flag:'wx'});fs.mkdirSync(path.join(staged,'home'),{mode:0o700});
+  for(const f of inputs){const dest=path.join(staged,f);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.copyFileSync(path.join(root,f),dest);}for(const[base]of groups)fs.symlinkSync(path.join(root,base,'node_modules'),path.join(staged,base,'node_modules'),'dir');
+  const syntax=inputs.filter(f=>f.endsWith('.mjs'));for(const f of syntax)await run(['--check',f]);report.syntax={checked_modules:syntax.length};const source=fs.readFileSync(path.join(staged,tests),'utf8');inventory(source);
+  const args=['--test','--test-concurrency=1','--test-reporter=tap',tests],formal=await run(args);report.suite=summary(formal.stdout);report.database=metadata(formal.stdout);
+  for(const [key,value]of Object.entries({version:'170011',tcp:'',fsync:'on',sync:'on'}))assert.equal(report.database.local[key],value);
+  async function tiny(name,contents,expectedExit,expectedError,expectedIds=ids){const f=name+'.test.mjs';fs.writeFileSync(path.join(staged,f),contents);const child=await run(['--test','--test-reporter=tap',f],expectedExit);assert.throws(()=>summary(child.stdout,expectedIds),e=>e instanceof assert.AssertionError&&e.message.includes(expectedError));report.runner_controls.push({name,kind:'actual_node_process',observed_exit:child.status,detected:expectedError});}
+  await tiny('empty_test_discovery','',0,'TEST_COUNT_MISMATCH');assert.throws(()=>inventory(source+"\ntest('J01 duplicate method',async()=>{});\n"),e=>e.message.includes('DUPLICATE_INVENTORY'));report.runner_controls.push({name:'duplicate_literal_inventory',kind:'inventory_check_only',detected:'DUPLICATE_INVENTORY'});
+  await tiny('unexpected_test_count',"import test from 'node:test';test('synthetic one',()=>{});\n",0,'TEST_COUNT_MISMATCH');await tiny('failed_assertion_is_not_pass',"import test from 'node:test';import assert from 'node:assert/strict';test('J01 synthetic fail',()=>assert.fail());\n",1,'TEST_SUITE_FAILED',['J01']);await tiny('skip_is_not_pass',"import test from 'node:test';test.skip('J01 synthetic skip',()=>{});\n",0,'NONPASS_TESTS',['J01']);
+  async function negative(name,file,change,required){
+    report.in_progress_control={name};const child=await mutated(file,change,()=>run(args,1)),s=summary(child.stdout,ids,true);assert(s.failed>0,'MUTATION_SURVIVED');assert.deepEqual(metadata(child.stdout),report.database,'MUTATION_ENGINE_DRIFT');
+    const failedIds=[...child.stdout.matchAll(/^not ok \d+ - (J\d{2}) /gm)].map(m=>m[1]);report.in_progress_control.failed_method_ids=failedIds;report.in_progress_control.required_observations=[];
+    for(const id of required){const block=child.stdout.match(new RegExp(`^not ok \\d+ - ${id} [\\s\\S]*?(?=^# Subtest:|^1\\.\\.)`,'m'))?.[0];const code=block?.match(/^  code: '([A-Z0-9_]+)'$/m)?.[1]??'MISSING';
+      report.in_progress_control.required_observations.push({id,code});assert.equal(code,'ERR_ASSERTION','EXPECTED_CONTENT_ASSERTION_MISSING');
+    }
+    report.runner_controls.push({name,kind:file.endsWith('.sql')?'temporary_sql_mutation_actual_one_pg':'temporary_js_mutation_actual_one_pg',observed_exit:child.status,failed_methods:s.failed,failed_method_ids:failedIds,required_assertion_failures:required});delete report.in_progress_control;
+  }
+  const epochCondition='admitted IS NULL OR current_epoch IS NULL OR admitted<>current_epoch';
+  await negative('allow_missing_protected_admission',sqlFile,s=>replaceOnce(s,epochCondition,'current_epoch IS NULL OR admitted<>current_epoch'),['J10']);
+  await negative('ignore_live_epoch_mismatch',sqlFile,s=>replaceOnce(s,epochCondition,'admitted IS NULL OR current_epoch IS NULL'),['J07','J34']);
+  await negative('omit_admission_backend_binding',sqlFile,s=>replaceOnce(replaceOnce(s,'USING (backend_pid=pg_backend_pid() AND transaction_id=pg_current_xact_id()','USING (transaction_id=pg_current_xact_id()'),'WHERE x.backend_pid=pg_backend_pid() AND x.transaction_id=pg_current_xact_id()','WHERE x.transaction_id=pg_current_xact_id()'),['J11']);
+  await negative('omit_admission_xid_binding',sqlFile,s=>replaceOnce(replaceOnce(s,'AND transaction_id=pg_current_xact_id() ',' '),'AND x.transaction_id=pg_current_xact_id() ',' '),['J11','J12']);
+  await negative('omit_admission_login_binding',sqlFile,s=>replaceOnce(replaceOnce(s,' AND session_login=session_user\n','\n'),' AND x.session_login=session_user AND x.owner_id=o',' AND x.owner_id=o'),['J11']);
+  await negative('omit_admission_owner_actor_binding',sqlFile,s=>replaceOnce(replaceOnce(s,'\n  AND (owner_id,actor_id)=((pi14_fixture.current_context()).owner_id,(pi14_fixture.current_context()).actor_id));',');'),' AND x.owner_id=o AND x.actor_id=a;',';'),['J11']);
+  await negative('leave_legacy_effect_entry_executable',sqlFile,s=>replaceOnce(s,'REVOKE EXECUTE ON FUNCTION pi114_entry.apply_probe(uuid,uuid,text,text,text,text,text,text,uuid,timestamptz) FROM pi14_api;',''),['J01']);
+  const ownerLock="  PERFORM 1 FROM pi14_core.principals p WHERE p.owner_id=o FOR UPDATE;\n  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='PI120_UNAVAILABLE'; END IF;\n";
+  const fenceRead='  SELECT f.admission_epoch INTO current_epoch FROM pi120_core.fences f WHERE f.owner_id=o FOR SHARE;\n';
+  await negative('omit_owner_first_lock',sqlFile,s=>replaceOnce(s,ownerLock,''),['J37']);
+  await negative('cache_fence_before_owner_wait',sqlFile,s=>replaceOnce(replaceOnce(s,fenceRead,''),ownerLock,fenceRead.replace(' FOR SHARE','')+ownerLock),['J13']);
+  await negative('backfill_missing_intent_after_fence_switch',sqlFile,s=>replaceOnce(s,'IF r.execution_epoch<>current_epoch OR r.issued_xid=pg_current_xact_id() THEN','IF r.issued_xid=pg_current_xact_id() THEN'),['J05']);
+  await negative('upgrade_original_execution_epoch_with_new_permit',sqlFile,s=>replaceOnce(s,"  IF current_epoch<>j.execution_epoch THEN RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='PI120_FENCED'; END IF;\n",''),['J07']);
+  await negative('allow_uncommitted_original_registration',sqlFile,s=>replaceOnce(replaceOnce(s,"  IF j.registered_xid=pg_current_xact_id() THEN RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='PI120_REGISTRATION_NOT_SETTLED'; END IF;\n  IF NOT pi114_private.probe_allowed(c.owner_id,j.scope_id,CASE j.operation WHEN 'knowledge.propose' THEN 'propose' ELSE 'revise' END) THEN\n    RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='PI120_FORBIDDEN'; END IF;\n  IF j.state<>'PENDING' THEN RETURN QUERY SELECT 'EXISTING_TERMINAL'::text,j.state,j.terminal_digest,false; RETURN; END IF;\n  -- A NEW live admission", "  IF NOT pi114_private.probe_allowed(c.owner_id,j.scope_id,CASE j.operation WHEN 'knowledge.propose' THEN 'propose' ELSE 'revise' END) THEN\n    RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='PI120_FORBIDDEN'; END IF;\n  IF j.state<>'PENDING' THEN RETURN QUERY SELECT 'EXISTING_TERMINAL'::text,j.state,j.terminal_digest,false; RETURN; END IF;\n  -- A NEW live admission"),'IF OLD.registered_xid=pg_current_xact_id() OR NEW.terminal_xid IS DISTINCT FROM pg_current_xact_id() THEN','IF NEW.terminal_xid IS DISTINCT FROM pg_current_xact_id() THEN'),['J06']);
+  await negative('allow_uncommitted_protected_issue',sqlFile,s=>replaceOnce(s,'IF r.execution_epoch<>current_epoch OR r.issued_xid=pg_current_xact_id() THEN','IF r.execution_epoch<>current_epoch THEN'),['J39']);
+  await negative('omit_strict_successor_in_gate_and_constraint',sqlFile,s=>replaceOnce(replaceOnce(s,"  IF current_epoch<=j.execution_epoch THEN RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='PI120_NOT_FENCED'; END IF;\n",''),'closed_epoch>execution_epoch AND','closed_epoch>=execution_epoch AND'),['J03']);
+  await negative('return_private_proof_before_terminal_commit',sqlFile,s=>replaceOnce(s,"  IF j.terminal_xid=pg_current_xact_id() THEN RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='PI120_TERMINAL_NOT_SETTLED'; END IF;\n",''),['J03']);
+  const issueComparison=`IF NOT FOUND OR (j.owner_id,j.actor_id,j.operation,j.fingerprint_contract,j.api_version,j.key_version,j.key_digest,
+        j.request_digest,j.scope_id,j.history_id,j.local_target_id,j.control_target_id,j.generation,j.execution_epoch,j.attempt_seq,j.reservation_id,j.previous_digest)
+      IS DISTINCT FROM
+       (r.owner_id,r.actor_id,r.operation,r.fingerprint_contract,r.api_version,r.key_version,r.key_digest,
+        r.request_digest,r.scope_id,r.history_id,r.local_target_id,r.control_target_id,r.generation,r.execution_epoch,r.attempt_seq,r.reservation_id,r.previous_digest)
+      OR `;
+  await negative('omit_protected_original_issue_comparison',sqlFile,s=>replaceOnce(s,issueComparison,'IF NOT FOUND OR '),['J28']);
+  await negative('omit_sql_terminal_digest_recomputation',sqlFile,s=>replaceOnce(s,"      IF j.terminal_digest IS DISTINCT FROM pi120_private.terminal_digest(j) THEN\n        RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='PI120_INTEGRITY_ERROR'; END IF;\n",''),['J27']);
+  await negative('omit_head_tail_mirror',sqlFile,s=>replaceOnce(s,' OR tail<>h.tail_digest',''),['J27']);
+  const keyComparison=' OR (k.fingerprint_contract,k.api_version,k.key_version,k.request_digest,k.scope_id,k.effect_id,k.effect_version)\n            IS DISTINCT FROM (j.fingerprint_contract,j.api_version,j.key_version,j.request_digest,j.scope_id,j.effect_id,j.effect_version)';
+  await negative('omit_used_key_metadata_mirror',sqlFile,s=>replaceOnce(s,keyComparison,''),['J29']);
+  const effectExistence='\n          OR NOT EXISTS (SELECT 1 FROM pi114_core.effects x WHERE (x.owner_id,x.actor_id,x.operation,x.scope_id,x.effect_id,x.effect_version)\n            =(o,j.actor_id,j.operation,j.scope_id,j.effect_id,j.effect_version))';
+  await negative('omit_effect_existence_and_count_mirrors',sqlFile,s=>replaceOnce(replaceOnce(s,effectExistence,''),'\n    OR (SELECT count(*) FROM pi114_core.effects x WHERE x.owner_id=o)<>committed_count',''),['J29']);
+  await negative('omit_request_digest_from_terminal_framing',sqlFile,s=>replaceOnce(s,'j.operation,j.fingerprint_contract,j.api_version,j.key_version,j.key_digest,j.request_digest,j.scope_id::text,',"j.operation,j.fingerprint_contract,j.api_version,j.key_version,j.key_digest,'omitted',j.scope_id::text,"),['J02','J36']);
+  await negative('omit_monotonic_fence_guard',sqlFile,s=>replaceOnce(s,"IF TG_OP='DELETE' OR NEW.owner_id IS DISTINCT FROM OLD.owner_id OR OLD.admission_epoch>=9007199254740991\n    OR NEW.admission_epoch<>OLD.admission_epoch+1 THEN","IF TG_OP='DELETE' THEN"),['J31']);
+  await negative('disable_new_table_rls',sqlFile,s=>replaceOnce(s,"EXECUTE format('ALTER TABLE pi120_core.%I ENABLE ROW LEVEL SECURITY',n);","EXECUTE format('ALTER TABLE pi120_core.%I DISABLE ROW LEVEL SECURITY',n);"),['J01']);
+  await negative('ignore_conditional_expected_epoch',sqlFile,s=>replaceOnce(s,'IF current_epoch<>expected_epoch THEN','IF false THEN'),['J34']);
+  await negative('auto_upgrade_captured_host_admission',fixtureFile,s=>replaceOnce(s,'const b=bind_admission?await admit(db,client,context,epoch):',"const b=bind_admission?await admit(db,client,context,(await db.admin.query('SELECT admission_epoch FROM pi120_core.fences WHERE owner_id=$1',[context.owner_id])).rows[0]?.admission_epoch):"),['J07']);
+  await negative('omit_private_reader_owner_and_admission_gate',sqlFile,s=>replaceOnce(s,'  c:=pi14_fixture.current_context(); PERFORM pi120_private.lock_current(c.owner_id,c.actor_id);','  c:=pi14_fixture.current_context();'),['J21','J25']);
+  await negative('forget_aborted_lookup_key_in_gate_and_unique_constraint',sqlFile,s=>replaceOnce(replaceOnce(s,"  IF EXISTS (SELECT 1 FROM pi120_core.journal x WHERE (x.owner_id,x.actor_id,x.operation,x.key_digest)=(r.owner_id,r.actor_id,r.operation,r.key_digest)) THEN\n    RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='PI120_KEY_REUSED'; END IF;\n",''),'  UNIQUE (owner_id,actor_id,operation,key_digest), UNIQUE (owner_id,effect_id),','  UNIQUE (owner_id,effect_id),'),['J08','J09']);
+  assert.equal(report.runner_controls.length,32,'CONTROL_INVENTORY_DRIFT');assert.deepEqual(fingerprints(root),report.inputs_sha256,'SOURCE_CHANGED_DURING_VALIDATION');assert.deepEqual(fingerprints(staged),report.inputs_sha256,'STAGED_INPUT_CHANGED');assert.deepEqual(runtimeHashes(),report.environment.dependency_runtime_sha256,'DEPENDENCY_RUNTIME_CHANGED');
+  for(const[f,d]of Object.entries(report.environment.native_files_sha256))assert.equal(hash(path.join(native,f)),d,'NATIVE_INPUT_CHANGED');for(const[f,d]of Object.entries(report.environment.installed_manifests_sha256))assert.equal(hash(path.join(root,f)),d,'INSTALLED_MANIFEST_CHANGED');assert.equal(hash(process.execPath),report.environment.node_executable_sha256,'NODE_EXECUTABLE_CHANGED');report.input_fingerprints_unchanged=true;report.status='passed';
+}catch(e){report.status='failed';report.failure=e instanceof assert.AssertionError?e.message.split('\n')[0]:'VALIDATION_RUNNER_ERROR';process.exitCode=1;}
+finally{try{if(staged){owned();fs.rmSync(staged,{recursive:true});report.temporary_cluster_and_runner_cleanup='completed';}else report.temporary_cluster_and_runner_cleanup='not_started';}catch{report.status='failed';report.failure='TEMPORARY_CLEANUP_FAILED';process.exitCode=1;}report.finished_utc=new Date().toISOString();if(reportPath){assert(fs.lstatSync(path.dirname(reportPath)).isDirectory(),'REPORT_PARENT_LINK_NOT_ALLOWED');if(fs.existsSync(reportPath))assert(fs.lstatSync(reportPath).isFile(),'REPORT_LINK_NOT_ALLOWED');fs.writeFileSync(reportPath,JSON.stringify(report,null,2)+'\n');}console.log(JSON.stringify({status:report.status,suite:report.suite,controls:report.runner_controls.length,failure:report.failure,in_progress_control:report.in_progress_control,cleanup:report.temporary_cluster_and_runner_cleanup,started_utc:report.started_utc,finished_utc:report.finished_utc},null,2));}
