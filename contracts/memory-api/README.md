@@ -93,7 +93,9 @@ Record 另有服务端 owner_id/record_id/revision_id/version、sensitivity、ev
 
 前置 [PI-1.20 本地 terminal journal](../postgres/outcome-journal/README.md)在一个新临时合成 PG 验证实际原 intent 注册、Owner-first live fence、效果/键/终态/头同事务和严格关闭（39 方法/32 单列对照）。注册必须先 COMMIT，后继新许可不得升级原 execution_epoch；原注册/完整历史与严格后继 fence 缺一不关闭，已提交效果不谎称 aborted、原 key 不复用。实验入口摘要不发 receipt/效果引用且 authorization_granted=false，私有 proof 只在实际结算后读取。**没有控制库/确认、跨库清 pending、客户端取消或恢复**，合成发行者不是生产 Auth/远程预留证明，原目标权威当前性/不同恢复域仍缺。API 0.1 机器契约、11 操作/严格 raw/完整 fingerprint/到期与授权语义、只读入口和其余九操作不变；旧源/SQL/generation/报告/pins 保留。该单元本身不含控制确认，后续独立新控制 profile 见下；不在旧表删 pending 或塞取消行。
 
-当前 [PI-1.21 新控制终态历史/精确配对](../postgres/terminal-confirmation/README.md)仅在新临时合成双 PG/Unix socket 实证 42 方法/37 单列对照。原控制预留和本地终态先 COMMIT，再重取本地 Owner/完整原证明/当前头并独立重算 digest，持至控制实际 COMMIT/ROLLBACK，只登记原 COMMITTED/ABORTED_FENCED，不执行效果/新预留/关闭或补造注册。原 key/seq/epoch/预留保留，旧 terminal 不越过后来 pending；不可观测控制结算时保留连接/锁并封闭该实例，无自动恢复/释放接口。内部结果 authorization_granted=false、不发 receipt/效果引用；reserve 也只出原 tuple＋state，不出效果/xid。控制 SQL 仍信任宿主/合成桥接，缺独立当前性/不同恢复域及完整取消/恢复；进程/会话丢失不保证锁存活。旧 API 0.1/11 操作、raw/HMAC、只读/HTTP 和其余九操作不变，无真实业务/来源/身份/数据或资源许可。
+前置 [PI-1.21 新控制终态历史/精确配对](../postgres/terminal-confirmation/README.md)仅在新临时合成双 PG/Unix socket 实证 42 方法/37 单列对照。原控制预留和本地终态先 COMMIT，再重取本地 Owner/完整原证明/当前头并独立重算 digest，持至控制实际 COMMIT/ROLLBACK，只登记原 COMMITTED/ABORTED_FENCED，不执行效果/新预留/关闭或补造注册。原 key/seq/epoch/预留保留，旧 terminal 不越过后来 pending；不可观测控制结算时保留连接/锁并封闭该实例，无自动恢复/释放接口。内部结果 authorization_granted=false、不发 receipt/效果引用；reserve 也只出原 tuple＋state，不出效果/xid。控制 SQL 仍信任宿主/合成桥接，缺独立当前性/不同恢复域及完整取消/恢复；进程/会话丢失不保证锁存活。旧 API 0.1/11 操作、raw/HMAC、只读/HTTP 和其余九操作不变，无真实业务/来源/身份/数据或资源许可。
+
+当前 [PI-1.22 存活窗口内未知结算再观测/隔离资源安全退役](../postgres/settlement-observation/README.md)在新临时合成双PG/Unix socket首次正式36方法/30单列对照；只管理自身新建配对实例的原捕获，不接管旧实例。原本地同一会话/xid/Owner仍存活时，新控制会话验当前许可、同live目标/精确原事务状态/保护admission及完整原预留/终态/当前头，观测实际COMMIT后再次核原本地事务，才有序退役。原事务结束与原预留状态分开，ABORTED不改掉先前COMMITTED，不清pending或重执行；再观测不执行效果/确认/新预留/关闭。未知观测自身也保留且最多一条，不靠Owner空闲/timeout/absence推回滚；本地窗口丢失拒绝，不提供跨实例持久隔离/启动恢复或独立当前头。retired仅资源结算摘要、authorization_granted=false，无receipt/效果引用/业务许可；API0.1/11操作/raw/HMAC/只读/HTTP/其余九操作及旧源/SQL/报告/pins不改，无真实数据/资源/云/费用。
 
 ## 5. 分页与查询
 

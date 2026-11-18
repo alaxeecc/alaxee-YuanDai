@@ -256,7 +256,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ## 11. 当前执行顺序与边界
 
-EI-0 与 PI-1.1–1.20 前置结果/局限保留。用户要求持续开发并按具体行为核对目标，普通技术工作自主推进；前置指纹（30/17）、本地 ledger（44/16）和 [PI-1.15 控制存储](../../contracts/postgres/governance/README.md)（42/17）不相加。前置 **[PI-1.16](../../contracts/postgres/coordination/README.md)** 用两个新临时合成 PG/Unix socket 实际协调预留/本地绑定效果/确认各自 COMMIT，确认后再核数据侧授权与结果、持本地 Owner 锁做 live-head gate，34 方法/17 单列对照通过；同键重试不重复效果，已确认而本地证明丢失时零 INSERT 尝试。T21 确认后本地撤权缺陷真实复现并修复；同主机不是独立恢复域，双侧历史丢失仍缺外部锚点，无切代/fencing/取消/恢复/真实 Auth/业务或 HTTP 写入，新依赖/资源/数据许可不扩张。
+EI-0 与 PI-1.1–1.21 前置结果/局限保留。用户要求持续开发并按具体行为核对目标，普通技术工作自主推进；前置指纹（30/17）、本地 ledger（44/16）和 [PI-1.15 控制存储](../../contracts/postgres/governance/README.md)（42/17）不相加。前置 **[PI-1.16](../../contracts/postgres/coordination/README.md)** 用两个新临时合成 PG/Unix socket 实际协调预留/本地绑定效果/确认各自 COMMIT，确认后再核数据侧授权与结果、持本地 Owner 锁做 live-head gate，34 方法/17 单列对照通过；同键重试不重复效果，已确认而本地证明丢失时零 INSERT 尝试。T21 确认后本地撤权缺陷真实复现并修复；同主机不是独立恢复域，双侧历史丢失仍缺外部锚点，无切代/fencing/取消/恢复/真实 Auth/业务或 HTTP 写入，新依赖/资源/数据许可不扩张。
 
 前置 **[PI-1.17](../../contracts/postgres/fencing/README.md)** 在新临时合成目标建立独立 admission epoch / protected backend+xid+login+Owner/Actor / Owner 锁屏障，34 方法/20 单列对照通过。维护先 COMMIT 则旧许可零效果 INSERT 尝试；旧事务先持锁则维护必须等真正 COMMIT/ROLLBACK，已提交效果和原 pending 保留，新许可同键继续对账。JSON/GUC 不发行或自动升级许可，不改旧 deployment generation/历史，不清 pending；不是完整切代/取消/恢复或现有库 online cutover，没有新依赖/资源/真实数据/费用许可。反例验证中 E06 清理超时实际诊断并修复为先回滚后 DROP，未降低断言。
 
@@ -266,11 +266,13 @@ EI-0 与 PI-1.1–1.20 前置结果/局限保留。用户要求持续开发并�
 
 前置单元 **[PI-1.20 本地 terminal journal](../../contracts/postgres/outcome-journal/README.md)** 以一个新临时合成 PG 验证原 intent 先 COMMIT、Owner-first live admission/fence、原 execution_epoch 不升级、效果/键/终态/头同事务与严格关闭（39 方法/32 对照）。维护等实际结算，原注册/完整证明/严格后继 fence 缺一不关闭，原提交/终止 key 保留。无控制确认/跨库清 pending/客户端 cancel/恢复；合成 issuer/管理员仍可信，独立当前性/不同恢复域仍缺。不改旧源/SQL/历史/generation/报告/pins，无安装/真实数据/云/费用或持续采集许可。
 
-当前唯一单元 **[PI-1.21 新控制终态历史/原终态精确配对](../../contracts/postgres/terminal-confirmation/README.md)** 经只读 Plan 和用户明确批准 Act，在两个新自有临时合成PG/Unix socket通过42方法/37单列对照。原控制预留、本地注册/终态各自先COMMIT；重取本地Owner、完整原证明/当前头/独立digest，持至控制实际COMMIT/ROLLBACK，只登记原COMMITTED/ABORTED_FENCED，不执行效果/新预留/关闭或补注册，不删pending，原key/seq/epoch保留。未知结算保留连接/锁并封闭该实例，无自动恢复API或跨进程/会话丢失保证；宿主/桥接仍可信，整体假历史重置/特权伪造反例保留。无receipt/效果引用/业务授权，旧源/SQL/历史/报告/pins不改，无安装/真实数据/云/费用/HTTP或持续采集许可，未运行伙伴体验。
+前置单元 **[PI-1.21 新控制终态历史/原终态精确配对](../../contracts/postgres/terminal-confirmation/README.md)** 经只读 Plan 和用户明确批准 Act，在两个新自有临时合成PG/Unix socket通过42方法/37单列对照。原控制预留、本地注册/终态各自先COMMIT；重取本地Owner、完整原证明/当前头/独立digest，持至控制实际COMMIT/ROLLBACK，只登记原COMMITTED/ABORTED_FENCED，不执行效果/新预留/关闭或补注册，不删pending，原key/seq/epoch保留。未知结算保留连接/锁并封闭该实例，无自动恢复API或跨进程/会话丢失保证；宿主/桥接仍可信，整体假历史重置/特权伪造反例保留。无receipt/效果引用/业务授权，旧源/SQL/历史/报告/pins不改，无安装/真实数据/云/费用/HTTP或持续采集许可，未运行伙伴体验。
+
+当前唯一单元 **[PI-1.22 存活窗口内未知结算再观测/隔离资源安全退役](../../contracts/postgres/settlement-observation/README.md)** 经独立只读Plan与明确批准Act，在新临时合成双PG/Unix socket首次正式36方法/30单列对照。只捕获自身新配对实例，保持原本地同一会话/xid/Owner，新控制会话验同live目标、精确原xid8真实状态/保护admission、完整原预留/当前头与当前授权；观测实际COMMIT后再核本地、有序退役。Owner空闲/timeout/absence不是结算证明，原回滚不抹先前确认或清pending，再观测零效果/确认/新预留/关闭DML；最多原两连接＋一条观测，未知继续本实例隔离、退役不复活。原本地窗口丢失拒绝，无跨实例持久隔离/启动恢复或独立当前头/不同恢复权限域；live stamp不修复旧特权/整体回退限制，旧源/SQL/报告/pins冻结，无安装/真实数据/云/资源/费用/HTTP或伙伴体验。
 
 前置 [PI-1.9](../../contracts/memory-api/knowledge-view/README.md)、[PI-1.10](../../contracts/memory-api/raw-json/README.md) 与 [PI-1.11](../../contracts/identity/RAW_READ_API.md)（36 方法/13 对照）、[PI-1.12](../../contracts/identity/HTTP_READ_API.md)（40 方法/16 对照）结果保留，计量不相加。无身份/会话撤销/借权、不完整 HTTP 正文或迟到结果均拒绝；发送停滞/调度阻塞是受控故障，不证明自然背压/性能。超时不取消 SQL、不提前释放未结算额度，最终发送/撤权不原子化，finish 不确认客户端收到。
 
-用户只确认删除正文后可为去重/防复活/恢复对账保留受保护最小 ID/版本/digest：无正文/聊天/凭据、不用于召回/画像/模型；对应身份永久退役与受控旧副本/队列安全对账后清理。不是其他保留天数、真实数据或资源许可。下一按 G03 先有界只读 Plan 未知结算跨会话再观测/隔离生命周期与原目标当前性前提，再补缺注册/证明分支、完整代次/取消/恢复/真正独立当前性和不同恢复权限域，衔接真实业务/来源/密钥；缺权威当前头继续隔离，不把固定目标原型当完整写入或轮换保证，不自动放开另外九操作/非空来源引用。仍非伙伴或跨设备体验，EI-1/整个 PI-1 不因局部通过，不重跑未变套件，M01–M10 未运行；实际状态以 PROJECT_STATE 为准。
+用户只确认删除正文后可为去重/防复活/恢复对账保留受保护最小 ID/版本/digest：无正文/聊天/凭据、不用于召回/画像/模型；对应身份永久退役与受控旧副本/队列安全对账后清理。不是其他保留天数、真实数据或资源许可。下一按 G03 先有界只读 Plan 原本地会话/进程丢失后的跨实例不可服务门禁与原目标权威当前头/连续性最小依赖，再补缺注册/证明分支、完整代次/取消/恢复/真正独立当前性和不同恢复权限域，衔接真实业务/来源/密钥；缺权威当前头继续隔离，不把固定目标原型当完整写入或轮换保证，不自动放开另外九操作/非空来源引用。仍非伙伴或跨设备体验，EI-1/整个 PI-1 不因局部通过，不重跑未变套件，M01–M10 未运行；实际状态以 PROJECT_STATE 为准。
 
 执行约束：
 
