@@ -4,7 +4,7 @@
 > 适用项目：ALAXEE Personal Intelligence
 > 架构原则：云端优先、获准来源上的自动采集、证据驱动、跨 Agent 受控复用、最小化设备依赖
 
-本文件是整个 Personal Intelligence 产品中的 **Engineering Intelligence 子模块路线图**，必须服从 [全局 Master Plan](PERSONAL_INTELLIGENCE_MASTER_PLAN.md)、[统一系统架构](PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md)和 [PROJECT_STATE](../../PROJECT_STATE.md)。[长期记忆/个人身份/Companion 专项](PERSONAL_IDENTITY_AND_COMPANION.md)与工程智能共用 Core/API/Runtime，不是两套记忆库。用户目标不只工程经验，还包括个人长期经历、跨设备使用和未来伴侣形象。
+本文件是整个 Personal Intelligence 产品中的 **Engineering Intelligence 子模块路线图**，必须服从 [全局 Master Plan](PERSONAL_INTELLIGENCE_MASTER_PLAN.md)、[统一系统架构](PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md)和 [PROJECT_STATE](../../PROJECT_STATE.md)。[长期记忆/个人身份/Companion 专项](PERSONAL_IDENTITY_AND_COMPANION.md)明确同一伙伴兼具陪伴与助手能力；工程智能是这位伙伴的能力模块，复用 Core/API/Runtime，不是另一个角色或记忆库。外部开发 Agent 只是可选接入，不要求用户拥有两个智能体；个人经历、跨设备与未来形象仍是整体目标。
 
 全局阶段统一使用 PI-0 至 PI-7；本子路线使用 EI-0 至 EI-6，仅是子工作主题，不构成平行时序，映射见统一系统架构第 13.2 节。不得据此跳过 PI 阶段依赖，也不因 EI 文档更详细就挤占整体产品目标。
 
@@ -21,7 +21,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 5. 在新任务开始前，按任务相关性检索必要的规则和经验，而不是把全部历史塞进模型上下文。
 6. 所有长期数据以云端为权威来源；本地只保留运行所需的缓存和离线队列。
 
-本能力称为 **Engineering Intelligence（工程智能与持续学习）**，是 Personal Intelligence 的核心能力之一，不是单独维护的第二套产品。
+本能力称为 **Engineering Intelligence（工程智能与持续学习）**，是 Personal Intelligence 的核心能力之一，不是单独维护的第二套产品。成长需要来源质量、相关召回、验证、反馈纠正与过时停用，也受基础模型能力限制；不以存储量或模型自评证明更聪明，不自动修改权重。未来电脑工具属于同一伙伴的受限能力，须先有相应任务可靠性证据并另行授权，本轮不读取或操作用户设备。
 
 ## 2. 能力范围与知识分类
 
@@ -256,7 +256,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ## 11. 当前执行顺序与边界
 
-EI-0 的文件稳定化与 PI-1.1–1.6 各自交付已有证据，整体阶段和平台未验收项保持可见。当前 **PI-1.7 只获批八份文档整合**：迁入校对既有系统架构/Companion 设计，统一云端多设备、长期经历、实施检查点与缺口，不实现新服务、不重跑未变化的套件。
+EI-0 的文件稳定化与 PI-1.1–1.6 各自交付已有证据，整体阶段和平台未验收项保持可见。当前 **PI-1.7 只获批八份文档整合及同范围复审纠正**：迁入校对既有设计，统一云端多设备、长期经历、单一伙伴身份、成长与未来权限边界，不实现新服务或电脑控制，不重跑未变化套件。用户复审确认不构成新的采集、设备、代码或云端 Act。
 
 下一只读 Plan 优先核对获准来源、长期经历、来源可用性/依赖与 API 0.1 的最小契约差异；后续实现再按单一范围批准。EI-1 不因文档整合或局部验证宣告整体通过，不以继续堆底层测试替代个人长期记忆闭环；任一时刻只有一个工作单元，实际状态以 PROJECT_STATE 为准。
 

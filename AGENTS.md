@@ -14,6 +14,8 @@
 
 两份专项设计已从 PR #5 的固定公开版本校对整合到当前分支；它们是长期目标与依赖，不是已部署能力或额外数据/资源许可。不能只看 EI 子路线就把整个产品缩成工程记忆，也不能为 Companion 跳过阶段。每次以 Git/PR 与 PROJECT_STATE 确认实际进度。
 
+**产品解释约束：** 用户面对同一位兼具陪伴与助手能力的 AI 伙伴；同一身份与经历自然衔接日常交流和任务，不要求两个智能体。记忆/检索/工具是能力模块，外部 Agent 仅按需兼容；统一体验不合并 Owner/Actor/Client 等安全主体或放宽范围。积累资料不自动训练模型或证明可靠，未来电脑操作须先有相应可靠性实证并另行明确授权，不能从产品方向确认推导对用户电脑的读屏/文件/命令/后台监控许可。
+
 随后核对 Git 当前分支、HEAD SHA、工作区状态和远端 PR。以仓库当前真实状态为准，不把旧对话、缓存摘要或 Agent 推测当作当前代码事实。
 
 若核心文档缺失、互相冲突或项目状态无法确认，先报告具体冲突；不要自行改变阶段或猜测继续。
@@ -122,7 +124,7 @@ Draft PR 应清楚说明：目标与范围、主要改动、未做内容、验�
 
 - `docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md`：唯一全局产品蓝图与 PI 阶段路线图。
 - `docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md`：统一技术职责、云端/客户端边界、产品检查点与实现缺口；不另立全局阶段或修改精确契约。
-- `docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md`：个人身份、长期经历、模型可替换、文字/语音/形象体验专项；不是另一套记忆库。
+- `docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md`：单一伙伴的陪伴/助手一体体验、个人身份、长期经历及模型/形象可替换专项；不是另一角色或记忆库。
 - `PROJECT_STATE.md`：当前真实进度、证据与权限检查点；不能拿旧设计中的历史阶段覆盖它。
 - `docs/architecture/engineering-intelligence-roadmap.md`：Engineering Intelligence 子模块细化路线，不得替代整体产品或全局 Master Plan。
 - `CLAUDE.md` 等文件：客户端特定补充规则，不得与共享规则冲突。
