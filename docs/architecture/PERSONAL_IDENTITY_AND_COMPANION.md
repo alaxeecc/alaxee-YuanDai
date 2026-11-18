@@ -241,7 +241,7 @@ PI-0 至 PI-7 的唯一阶段顺序和各工作包完成门槛以 Master Plan �
 本文件只记录已确认的长期产品方向和后续设计范围，不授权跳过当前工作单元，也不代表相关功能已经实现。
 
 - **前置 PI-0**：文件完整性的限定交付与平台局限保留；原文“当前 PI-0 / PI-0.1”已是历史，不能覆盖现状。
-- **当前 PI-1 / PI-1.12**：单一伙伴定位与前置契约/隔离原型保留；[PI-1.8](../../contracts/memory-api/provenance/README.md) / [PI-1.9](../../contracts/memory-api/knowledge-view/README.md) 有内部约束及独立来源状态 View，[PI-1.10](../../contracts/memory-api/raw-json/README.md) / [PI-1.11](../../contracts/identity/RAW_READ_API.md) 有严格 JSON→验签/受控只读组合（前置 36 方法/13 对照）。当前 [PI-1.12](../../contracts/identity/HTTP_READ_API.md) 新增受限 Unix HTTP/1.1 framed EOF、单调期限/准入和发送故障边界，40 方法/16 单列对照实际通过；无 TCP/公网、真实登录/来源存储、完整 Episode 或 Profile/Card/Runtime，整个 PI-1 未验收。
+- **当前 PI-1 / PI-1.13**：单一伙伴定位与前置契约/隔离原型保留；[PI-1.8](../../contracts/memory-api/provenance/README.md) / [PI-1.9](../../contracts/memory-api/knowledge-view/README.md) 有内部约束及独立来源状态 View，[PI-1.10](../../contracts/memory-api/raw-json/README.md) / [PI-1.11](../../contracts/identity/RAW_READ_API.md) 有严格 JSON→验签/受控只读组合（前置 36 方法/13 对照）。前置 [PI-1.12](../../contracts/identity/HTTP_READ_API.md) 的受限 Unix HTTP/1.1 framed EOF、单调期限/准入和发送故障边界为 40 方法/16 单列对照。当前 [PI-1.13](../../contracts/memory-api/idempotency/README.md) 只离线计算 mutation 规范 SHA-256/版本化 HMAC/身份 tuple，30 方法/17 单列对照通过；没有 ledger/receipt/去重执行/写入或 HTTP 集成，也无新 DB/端口/依赖。无真实登录/来源存储、完整 Episode 或 Profile/Card/Runtime，整个 PI-1 未验收。
 - **PI-2**：整体设计/资源门禁通过后才建云端基础，验证两个独立授权客户端联网访问同一记录、可靠写入、撤销与基本控制；真实数据/资源/费用另批。不把这项基础换设备体验延迟到 PI-7。
 - **PI-3 至 PI-6**：先按阶段建设必要个人事实/偏好/经历与 Profile，再检索/上下文、受支持候选采集、反馈和完整管理。首次真实持久化前已要有最小查看/纠正/拒绝/删除/撤权等基线，不能以 PI-6 在后为由先收集。
 - **PI-7**：扩展更多 Agent/设备、Card、离线与长期可靠性，不是首次提供跨设备联网访问。
@@ -301,7 +301,7 @@ PI-0 至 PI-7 的唯一阶段顺序和各工作包完成门槛以 Master Plan �
 
 当前可复用的是基础契约和隔离原型，不是已经上线的长期记忆产品。尚无真实登录、多设备云端读写、来源/长期经历完整管理、Profile/Card、Runtime、文字伴侣、语音或角色渲染实现；PI-0 假数据页面不能充当这些能力的演示。当前单元/发布状态以 PROJECT_STATE 为准，云创建继续停在免费名额/权限门禁，零新增费用约束不变。
 
-近期已实现来源/记忆内部约束、独立 Knowledge View、严格 JSON→认证只读及受限 HTTP 子集；无身份/已撤销/独立身份借权、不完整 HTTP 正文和超时结果均拒绝。发送停滞/调度阻塞明确为受控故障，不是自然网络或性能实证；超时不取消 SQL，finish 不确认客户端收到，已发字节不能召回。它们不是长期伙伴体验：用户仍不能真实登录、跨设备保存聊天或与模型延续交流。预期/禁止行为、mock/故障注入、实际路径与未运行 M01–M10 分开，不靠测试数量判断目标；下一依 G03 收口写入/幂等与独立治理，再推进适用用户控制，不自动放开九操作或新数据/资源/电脑权限。
+近期已有来源/记忆内部约束、独立 Knowledge View、严格 JSON→认证只读、受限 HTTP 及离线请求指纹子集；无身份/已撤销/独立身份借权、不完整 HTTP 正文和超时结果均拒绝。发送停滞/调度阻塞明确为受控故障，不是自然网络或性能实证；超时不取消 SQL，finish 不确认客户端收到，已发字节不能召回。指纹不记录已用键或证明执行过，也不授予权限。用户另行只确认删除正文后为去重/防复活/恢复对账保留受保护最小 ID/版本/digest：不含正文/聊天/凭据、不用于召回/画像/模型，安全身份退役与受控旧副本/队列对账后清理，其他天数/真实存储仍未批准。它们不是长期伙伴体验：用户仍不能真实登录、跨设备保存聊天或与模型延续交流。预期/禁止行为、mock/故障注入、实际路径与未运行 M01–M10 分开，不靠测试数量判断目标；下一依 G03 补实际 ledger/receipt 与独立治理等依赖，不自动放开九操作或新数据/资源/电脑权限。
 
 ---
 

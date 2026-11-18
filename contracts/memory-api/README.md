@@ -13,6 +13,7 @@
 | [schema_source.mjs](schema_source.mjs)、[fixture_source.mjs](fixture_source.mjs) | 上述三个产物的审查用作者源；可 `--write` 再生、`--check` 对账，不是从被测校验器推导期望 |
 | [validate.mjs](validate.mjs) | Ajv 严格结构校验 + 有界 JSON、时间区间、页内顺序/唯一性与请求响应绑定；只返回固定诊断码 |
 | [test.mjs](test.mjs)、[verify_pi12.mjs](../../scripts/verify_pi12.mjs) | 单元测试；固定白名单副本、指纹和故意失败对照的离线 runner |
+| [idempotency/README.md](idempotency/README.md) | PI-1.13 新增严格 raw mutation 的 RFC 8785/SHA-256 与版本化 HMAC 元数据前置；无权限/ledger/receipt/写入或 HTTP 集成 |
 
 需要已确认存在的 **Node.js 22+ / npm**；以下从仓库根运行，仅下载公开的固定开发依赖。安装禁止 lifecycle scripts，不添加现有九工具的生产依赖。`node_modules/` 与 `.scratch/` 均被本目录忽略。
 
@@ -82,7 +83,7 @@ Record 另有服务端 owner_id/record_id/revision_id/version、sensitivity、ev
 5. 重放先检查**现行** Actor/Grant/目标/删除屏障，不能靠旧授权返回内容或复活记录。receipt 仅最小 ID/版本/结果，不缓存正文；删后仅当前有管理权限时允许最小删除 receipt，否则统一 NOT_FOUND。
 6. receipt 保留窗口是后续运维/隐私配置的上线门槛，本版**不承诺某个小时数**。窗口结束，已用键的最小受保护 digest ledger 仍阻止复用，并返回 IDEMPOTENCY_EXPIRED，不能当新请求再执行。ledger 只能在该 Actor 永久退役/Owner 注销、旧身份不可再认证且治理对账允许后清理；身份 ID 不重用。其保留、HMAC 密钥轮换与退出方案须在真实使用前批准。若无法提供该条件则不启用写入，不静默缩短语义。
 
-以上为设计语义。此包不计算服务端 canonical digest、不维护 receipt 库，也未测试真实并发或重试结果。
+以上执行/存储仍为设计语义。[PI-1.13 指纹前置](idempotency/README.md)已在严格 raw→原请求校验后离线计算上述 projection 的 canonical SHA-256 与明确 key_version 的 HMAC 元数据，30 方法/17 单列对照通过；没有权限授予、去重仲裁、receipt/ledger 库、跨版本查找、真实并发或重试执行，也未接入只读 HTTP。API 0.1 机器契约不变，不能把指纹当已用键或成功凭据。用户本轮仅另行确认删除正文后可为去重/防复活/恢复对账保留受保护最小标记的子规则，见该说明；其他保留窗口、密钥/退役运维、真实数据及上线门禁仍未通过。
 
 ## 5. 分页与查询
 
