@@ -1,0 +1,393 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:alaxee:provenance-constraints:0.1",
+  "title": "Internal provenance constraints 0.1; NOT Memory API 0.2, consent, or a transport DTO",
+  "$ref": "#/$defs/Assessment",
+  "$defs": {
+    "Target": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "knowledge",
+            "source",
+            "evidence",
+            "artifact"
+          ]
+        },
+        "id": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Id"
+        },
+        "version": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Version"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "Window": {
+      "type": "object",
+      "properties": {
+        "decision_ref": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/VersionRef"
+        },
+        "owner_id": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Id"
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "scope": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Scope"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "active",
+            "revoked",
+            "unknown"
+          ]
+        },
+        "starts_at": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Utc"
+        },
+        "ends_at": {
+          "anyOf": [
+            {
+              "$ref": "urn:alaxee:memory-api:0.1#/$defs/Utc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "decision_ref",
+        "owner_id",
+        "target",
+        "scope",
+        "state",
+        "starts_at",
+        "ends_at"
+      ],
+      "additionalProperties": false
+    },
+    "Source": {
+      "type": "object",
+      "properties": {
+        "source_ref": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/VersionRef"
+        },
+        "owner_id": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Id"
+        },
+        "scope": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Scope"
+        },
+        "availability": {
+          "type": "string",
+          "enum": [
+            "available",
+            "expired",
+            "deleted",
+            "unavailable"
+          ]
+        },
+        "retention": {
+          "$ref": "#/$defs/Window"
+        },
+        "use": {
+          "$ref": "#/$defs/Window"
+        }
+      },
+      "required": [
+        "source_ref",
+        "owner_id",
+        "scope",
+        "availability",
+        "retention",
+        "use"
+      ],
+      "additionalProperties": false
+    },
+    "Confirmation": {
+      "type": "object",
+      "properties": {
+        "evidence_ref": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/VersionRef"
+        },
+        "owner_id": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Id"
+        },
+        "scope": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Scope"
+        },
+        "record_ref": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/VersionRef"
+        },
+        "revision_id": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Id"
+        },
+        "method": {
+          "const": "user_review"
+        },
+        "outcome": {
+          "const": "confirmed"
+        },
+        "reviewed_at": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Utc"
+        },
+        "source_refs": {
+          "type": "array",
+          "maxItems": 0
+        },
+        "retention": {
+          "$ref": "#/$defs/Window"
+        },
+        "use": {
+          "$ref": "#/$defs/Window"
+        }
+      },
+      "required": [
+        "evidence_ref",
+        "owner_id",
+        "scope",
+        "record_ref",
+        "revision_id",
+        "method",
+        "outcome",
+        "reviewed_at",
+        "source_refs",
+        "retention",
+        "use"
+      ],
+      "additionalProperties": false
+    },
+    "Memory": {
+      "type": "object",
+      "properties": {
+        "record": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Record"
+        },
+        "retention_class": {
+          "type": "string",
+          "enum": [
+            "temporary",
+            "selected_long_term"
+          ]
+        },
+        "retention": {
+          "$ref": "#/$defs/Window"
+        },
+        "use": {
+          "$ref": "#/$defs/Window"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Source"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "independent_confirmation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Confirmation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "record",
+        "retention_class",
+        "retention",
+        "use",
+        "sources",
+        "independent_confirmation"
+      ],
+      "additionalProperties": false
+    },
+    "Dependency": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "knowledge"
+            },
+            "ref": {
+              "$ref": "urn:alaxee:memory-api:0.1#/$defs/VersionRef"
+            },
+            "revision_id": {
+              "$ref": "urn:alaxee:memory-api:0.1#/$defs/Id"
+            },
+            "snapshot": {
+              "$ref": "#/$defs/Memory"
+            }
+          },
+          "required": [
+            "kind",
+            "ref",
+            "revision_id",
+            "snapshot"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "source"
+            },
+            "ref": {
+              "$ref": "urn:alaxee:memory-api:0.1#/$defs/VersionRef"
+            },
+            "snapshot": {
+              "$ref": "#/$defs/Source"
+            }
+          },
+          "required": [
+            "kind",
+            "ref",
+            "snapshot"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Derived": {
+      "type": "object",
+      "properties": {
+        "artifact_ref": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/VersionRef"
+        },
+        "owner_id": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Id"
+        },
+        "scope": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Scope"
+        },
+        "retention_class": {
+          "type": "string",
+          "enum": [
+            "temporary",
+            "selected_long_term"
+          ]
+        },
+        "retention": {
+          "$ref": "#/$defs/Window"
+        },
+        "use": {
+          "$ref": "#/$defs/Window"
+        },
+        "generated_at": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Utc"
+        },
+        "generator": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "\\S"
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "\\S"
+            }
+          },
+          "required": [
+            "name",
+            "version"
+          ],
+          "additionalProperties": false
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Dependency"
+          },
+          "minItems": 1,
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "artifact_ref",
+        "owner_id",
+        "scope",
+        "retention_class",
+        "retention",
+        "use",
+        "generated_at",
+        "generator",
+        "dependencies"
+      ],
+      "additionalProperties": false
+    },
+    "Assessment": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "contract_version": {
+              "const": "0.1"
+            },
+            "at": {
+              "$ref": "urn:alaxee:memory-api:0.1#/$defs/Utc"
+            },
+            "kind": {
+              "const": "memory"
+            },
+            "snapshot": {
+              "$ref": "#/$defs/Memory"
+            }
+          },
+          "required": [
+            "contract_version",
+            "at",
+            "kind",
+            "snapshot"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "contract_version": {
+              "const": "0.1"
+            },
+            "at": {
+              "$ref": "urn:alaxee:memory-api:0.1#/$defs/Utc"
+            },
+            "kind": {
+              "const": "derived"
+            },
+            "snapshot": {
+              "$ref": "#/$defs/Derived"
+            }
+          },
+          "required": [
+            "contract_version",
+            "at",
+            "kind",
+            "snapshot"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

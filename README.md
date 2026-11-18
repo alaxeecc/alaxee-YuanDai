@@ -13,7 +13,7 @@
 - [Agent 共享规则](AGENTS.md)：必读顺序、Plan / Act、验证、Git 与隐私约束
 - [Engineering Intelligence 子路线](docs/architecture/engineering-intelligence-roadmap.md)：工程经验细化，服从总方案，不替代整体产品
 
-上述两份专项设计来自 PR #5 的既有公开方案，本次 PI-1.7 经批准在当前分支校对整合；不是新建平行路线，也不是合并或修改原 PR #5。
+上述两份专项设计来自 PR #5 的既有公开方案，前置 PI-1.7 经批准在当前分支整合并纠正为单一伙伴；不是新建平行路线，也不是合并或修改原 PR #5。
 
 ## 目标体验与交付检查点
 
@@ -52,7 +52,7 @@
 
 **全局仍为 PI-1，整个阶段尚未验收。** PI-0 限定稳定化、PI-1.1–1.3 设计/契约、PI-1.4 临时数据库、PI-1.5 签名身份、PI-1.6 已解析 get/search 只读链路均有各自交付证据；不能把这些局部结果相加当作产品完成度。
 
-本次 **PI-1.7 及其单一伙伴复审修订仅涉及八份文档与实施路线**，不新增功能或运行时测试；角色统一与未来电脑权限方向不等于能力已实现或权限已开放。现有 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 保持未合并、未部署；精确版本与后续单元以 PROJECT_STATE 和 Git/PR 为准。
+PI-1.7 单一伙伴蓝图已交付；当前 **[PI-1.8 来源与长期记忆治理模块](contracts/memory-api/provenance/README.md)** 已有可执行 schema/纯约束计算：区分临时与选定长期记忆，检查来源可用性、独立确认和派生输入版本。**40 个离线合成方法通过、9 项检错对照单列**，见[验证说明](docs/verification/PI_1_8_PROVENANCE_VALIDATION.md)。这不是实际授权或存储，不改 API 0.1，不开放真实来源/电脑权限。原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 保持未合并、未部署，精确版本以 PROJECT_STATE 和 Git/PR 为准。
 
 ## 产品知识领域
 
