@@ -68,11 +68,13 @@ PI-1.7 单一伙伴蓝图已交付；前置 [PI-1.8](contracts/memory-api/proven
 
 前置 **[PI-1.17 本地执行许可屏障](contracts/postgres/fencing/README.md)** 已发布 3a5b6d4，在另一次新临时合成 PG 中验证实际锁序，**34 方法/20 单列对照通过**，见[报告](docs/verification/pi117-validation.json)：维护先提交，旧许可在效果 INSERT 尝试前拒绝；旧事务先持锁，维护必须等它真正 COMMIT/ROLLBACK，已提交效果保留，新许可同键对账而不重执行。许可绑定 backend/xid/login/Owner/Actor，JSON/GUC 不能自发或升级；不是只比较编号。它是独立的本地 admission epoch，不改旧固定 generation/历史，不清 pending，不是完整切代/取消/恢复、真实身份/写入或 online cutover；没有新增依赖/费用。
 
-当前 **[PI-1.18 控制侧屏障 / 已提交 pending 对账](contracts/postgres/reconciliation/README.md)** 在新临时合成 PG 验证 **39 方法/35 单列对照**，见[报告](docs/verification/pi118-validation.json)：控制侧维护先 COMMIT 则旧许可连待回滚的预留/确认 DML 也不尝试；旧事务先持锁则等实际结算。私有对账只读完整原本地提交证明、独立重算 digest，在本地 Owner 锁内精确确认原 reservation 并等控制 COMMIT；没有效果执行/新预留路径。缺证明、实际回滚或未知都保留 pending/隔离；过期 marker 仅内部确认，不重发 receipt/效果引用。两侧 epoch 不是原子切代/独立当前性，宿主/connector/管理员仍可信，无真实 Auth/知识/HTTP/云/费用，原源/SQL/报告/pins 不改。
+前置 **[PI-1.18 控制侧屏障 / 已提交 pending 对账](contracts/postgres/reconciliation/README.md)** 已发布 753b6d3，在新临时合成 PG 验证 **39 方法/35 单列对照**，见[报告](docs/verification/pi118-validation.json)：控制侧维护先 COMMIT 则旧许可连待回滚的预留/确认 DML 也不尝试；旧事务先持锁则等实际结算。私有对账只读完整原本地提交证明、独立重算 digest，在本地 Owner 锁内精确确认原 reservation 并等控制 COMMIT；没有效果执行/新预留路径。缺证明、实际回滚或未知都保留 pending/隔离；过期 marker 仅内部确认，不重发 receipt/效果引用。两侧 epoch 不是原子切代/独立当前性，宿主/connector/管理员仍可信，无真实 Auth/知识/HTTP/云/费用，原源/SQL/报告/pins 不改。
+
+当前 **[PI-1.19 独立终态历史模型](contracts/governance/outcome-history/README.md)** 用新版本内存状态机区分“提交/封闭终止”和效果数量：seq 1 提交、2 终止、3 提交仍连续，但只有两个效果；终止保留原 key，不因超时/查无行清 pending。**30 离线方法/25 单列对照**及限定 9,216 条调度通过，见[报告](docs/verification/pi119-validation.json)。锁、COMMIT、权威当前原目标与关闭证明是模型前提，实际 PG 方法 0、无取消 API；两份一致的旧历史也始终 currentness_proven=false/authorization_granted=false。不是实际取消/恢复、身份/授权或跨库证明，不改旧源/SQL/generation/报告/pins，无新依赖/真实数据/云/费用。
 
 用户本轮仅确认删除正文后可为去重、防复活和恢复对账保留受保护最小 ID/版本/digest，不能含正文/聊天/凭据或用于召回/画像/模型；须安全退役与旧副本/队列对账后清理。其他保留天数、真实数据、资源和部署未批准。
 
-**这是实际合成链路，不是 mock 成功响应，也不是长期伙伴体验**：尚不能真实登录、保存聊天、跨设备延续交流，没有伙伴页面或模型调用。行为、禁止行为与剩余限制见各单元说明；未来 M01–M10 仍未运行。下一依 G03 先收敛缺证明/回滚 pending 的安全结算与连续历史模型，再补完整切代/取消/恢复及真正独立当前性，再与真实业务/来源/密钥门槛衔接；不把固定目标原型当完整可靠写入，不直接给旧工具加公网端口。
+**前述 SQL/HTTP 是实际合成路径，当前终态模型则只离线运行；都不是长期伙伴体验**：尚不能真实登录、保存聊天、跨设备延续交流，没有伙伴页面或模型调用。行为、禁止行为与剩余限制见各单元说明；未来 M01–M10 仍未运行。下一依 G03 将新 terminal journal/原 intent 注册与严格关闭前提映射到新临时合成目标，再补完整切代/取消/恢复及真正独立当前性，与真实业务/来源/密钥门槛衔接；不把模型的原子动作或固定目标原型当完整可靠写入，不直接给旧工具加公网端口。
 
 ## 产品知识领域
 

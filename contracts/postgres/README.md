@@ -78,3 +78,9 @@ admission epoch 不等于 deployment generation/policy_epoch，不改原固定 g
 [PI-1.18 说明](reconciliation/README.md) / [报告](../../docs/verification/pi118-validation.json)：仅新临时合成目标在请求前安装新 overlay，控制侧也以精确事务 admission / Owner-first live epoch 包住 reserve/confirm/matches，撤销三个旧入口 EXECUTE，条件维护等待实际结算；39 方法/35 单列对照通过。私有对账角色只读已提交的原效果/used-key/绑定/结果 digest/头，在本地 Owner→控制 Owner 锁序下独立重算并精确确认原 reservation，等控制实际 COMMIT 才释放本地 Owner。既不执行效果，也不新预留；原源/SQL/报告/依赖不改。
 
 缺证明、实际回滚、未知或头/原绑定不符继续隔离，不清 pending；过期 marker 只作私有治理核对，返回不含效果引用/receipt/授权。两侧 epoch 各自推进，不等于 deployment generation 或原子 cutover；控制 SQL 仍依赖可信宿主/connector 核实另一 PG，没有生产 Auth/issuer/远程证明、完整取消/切代/恢复/独立当前性或业务/HTTP/云端许可。新角色非登录/非表 Owner，私有 reader 无效果函数或效果 DML 权限；普通 API 无私有 proof/inspection/维护权限。整个 PI-1/G03/P-03/R 与 M01–M10 不因此验收。
+
+## 9. 后续独立设计：PI-1.19 终态历史离线模型（非 SQL）
+
+[模型契约](../governance/outcome-history/README.md) / [报告](../../docs/verification/pi119-validation.json)：旧控制 attempt-count=seq 与本地 effect-count=seq 不适合直接塞入取消行，因此新版本分开连续 attempt_seq 和效果计数；COMMITTED/ABORTED_FENCED 都保留原序号、key、预留与原执行 epoch。30 离线方法/25 单列对照、9,216 条限定调度通过，**实际 PG 方法 0，没有任何数据库操作或取消 API**；这里的 Owner/COMMIT/原当前目标和终止证明均是抽象前提，不替代前置实际锁/结算证据。
+
+本地终态不等于控制确认；回滚/未知仍阻断，双侧结构一致也始终不证明当前性或授权。模型无真实 Auth/Grant/issuer，不能用句柄/UUID/hash chain 当跨库证书；旧 source/SQL/报告/pins/generation/历史不改。下一仅按新目标验证 terminal journal、原 intent 注册/严格关闭的实际存储前提，不在线修改旧镜像，也不据此开启恢复、业务或 HTTP。
