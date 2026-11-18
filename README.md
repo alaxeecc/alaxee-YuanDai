@@ -72,11 +72,13 @@ PI-1.7 单一伙伴蓝图已交付；前置 [PI-1.8](contracts/memory-api/proven
 
 前置 **[PI-1.19 独立终态历史模型](contracts/governance/outcome-history/README.md)** 已发布 114070c，30 离线方法/25 单列对照及限定 9,216 条调度通过，见[报告](docs/verification/pi119-validation.json)。分开 attempt_seq 与效果数量，终态保留原 key，未知不清 pending；本单元实际 PG 方法 0，Owner/COMMIT/当前原目标与注册/关闭证明是模型前提，一致旧历史也不证明当前性或权限。
 
-当前 **[PI-1.20 本地 terminal journal](contracts/postgres/outcome-journal/README.md)** 在一个新临时合成 PG 中补原 intent 注册/严格关闭的实际存储前提，**39 方法/32 单列对照通过**，见[报告](docs/verification/pi120-validation.json)。注册必须先 COMMIT，执行仍绑定原 epoch；维护等实际结算，只有原注册＋严格后继 live fence＋完整原证明/镜像才可关闭。原已提交效果不改成 aborted，原 key/seq 不复用；缺注册/证明、超时或未知不生成关闭证明。这里只是新本地组件，**没有控制确认、跨库清 pending、客户端取消或恢复入口**；合成 issuer/管理员仍可信，独立当前性/不同恢复域仍缺。不改旧源/SQL/generation/历史/报告/pins，没有安装或真实数据/云/费用操作。
+前置 **[PI-1.20 本地 terminal journal](contracts/postgres/outcome-journal/README.md)** 在一个新临时合成 PG 中补原 intent 注册/严格关闭的实际存储前提，**39 方法/32 单列对照通过**，见[报告](docs/verification/pi120-validation.json)。注册必须先 COMMIT，执行仍绑定原 epoch；维护等实际结算，只有原注册＋严格后继 live fence＋完整原证明/镜像才可关闭。原已提交效果不改成 aborted，原 key/seq 不复用；缺注册/证明、超时或未知不生成关闭证明。这里只是新本地组件，**没有控制确认、跨库清 pending、客户端取消或恢复入口**；合成 issuer/管理员仍可信，独立当前性/不同恢复域仍缺。不改旧源/SQL/generation/历史/报告/pins，没有安装或真实数据/云/费用操作。
 
-用户本轮仅确认删除正文后可为去重、防复活和恢复对账保留受保护最小 ID/版本/digest，不能含正文/聊天/凭据或用于召回/画像/模型；须安全退役与旧副本/队列对账后清理。其他保留天数、真实数据、资源和部署未批准。
+当前 **[PI-1.21 新控制终态历史 / 精确配对确认](contracts/postgres/terminal-confirmation/README.md)** 经只读 Plan 与用户明确批准 Act，在两个新临时合成 PG/Unix socket 通过 **42 方法/37 单列对照**，见[报告](docs/verification/pi121-validation.json)。原控制预留、本地注册和本地终态各自先 COMMIT，再重取本地 Owner、核对完整原证明/当前头/独立 digest，持锁至控制实际 COMMIT/ROLLBACK；只精确登记原 COMMITTED 或 ABORTED_FENCED，不执行效果或新预留。3 个终态只有 2 效果，原键/序号保留；未知控制结算不靠 end 清理释放本地锁，而保留连接并封闭该实例。无 receipt/效果引用或业务授权；宿主/桥接仍可信，特权伪造和整体假历史重置仍有反例，不是完整取消/恢复或独立当前性。旧代码/SQL/历史/报告/pins 不改，无安装/真实数据/云/费用。
 
-**前述 SQL/HTTP 是实际合成路径，PI-1.19 只离线运行，PI-1.20 仅本地 journal；都不是长期伙伴体验**：尚不能真实登录、保存聊天、跨设备延续交流，没有伙伴页面或模型调用。行为、禁止行为与限制见各单元说明，M01–M10 未运行。下一依 G03 先收敛新控制侧 terminal history/精确原终态确认，与本地 journal 配对持锁至控制实际 COMMIT，再补完整代次/取消/恢复、独立当前性及真实业务/来源/密钥门槛；不改旧镜像腾槽，不直接给旧工具加公网端口。
+既有产品决定仅确认删除正文后可为去重、防复活和恢复对账保留受保护最小 ID/版本/digest，不能含正文/聊天/凭据或用于召回/画像/模型；须安全退役与旧副本/队列对账后清理。其他保留天数、真实数据、资源和部署未批准。
+
+**前述 SQL/HTTP 与 PI-1.20/21 是实际合成组件，PI-1.19 仅离线模型；都不是长期伙伴体验**：尚不能真实登录、保存聊天、跨设备延续交流，没有伙伴页面或模型调用，M01–M10 未运行。下一依 G03 先有界 Plan 未知结算的跨会话再观测/隔离生命周期与原目标当前性前提，再补完整代次/取消/恢复、真正独立治理及真实业务/来源/密钥；缺原注册/证明或权威当前头不明仍隔离，不改旧镜像腾槽，不直接给旧工具加公网端口。
 
 ## 产品知识领域
 

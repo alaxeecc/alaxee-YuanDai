@@ -90,3 +90,11 @@ admission epoch 不等于 deployment generation/policy_epoch，不改原固定 g
 [PI-1.20 说明](outcome-journal/README.md) / [报告](../../docs/verification/pi120-validation.json)：一个新自有临时 PG/Unix socket，39 实际方法/32 单列对照通过；新 profile 分开连续尝试与效果数，保护原 issue/注册/key/原 execution_epoch。注册先 COMMIT，Owner-first 后重读精确许可/live fence；维护等实际结算，严格后继 fence 与既存原注册/完整历史/镜像下才关闭。效果/used-key/提交 terminal/head 原子，ROLLBACK/COMMIT 故障不生成成功终态；私有 proof 等原事务真正结算，原 COMMITTED 不改成 aborted，终止 key 不复用。API 旧已安装效果入口撤权、无私有管理权限；维护角色无效果执行/DML 或新 issue/journal INSERT。
 
 这只是本地存储组件：issues 是合成发行者保护表，不是控制数据库；没有 reserve/confirm/跨库清 pending/客户端 cancel/恢复。旧协调器/SQL/历史/generation/报告/pins 不改，新目标请求前安装，不是 online cutover。J35 管理员重置全部假历史后仍能重复产生效果，明确缺外部当前性/不同恢复权限域；当前 Grant/credential/原 scope、issuer/管理员/合作锁可信边界保留。下一先收敛新控制 terminal history/精确原终态确认，与本地 proof 配对持 Owner 至控制 COMMIT，而非把局部 close 当完整取消。无安装/真实数据/云/公共端口/费用/HTTP 或产品验收。
+
+## 11. 当前独立单元：PI-1.21 新控制终态历史 / 精确配对确认
+
+[说明](terminal-confirmation/README.md) / [报告](../../docs/verification/pi121-validation.json)：经只读 Plan 和用户明确批准进入 Act，两个新自有临时合成 PG/Unix socket 通过42实际方法/37单列对照，旧源/SQL/历史/generation/报告/pins 不改。新控制 profile 保留原预留/key/seq/执行 epoch，连续终态数不等于效果数；原控制预留、本地注册/终态各自先 COMMIT。只读配对重新取得本地 Owner，完整原证明/当前本地头/独立 Node digest 与控制原预留/当前头精确一致，持本地锁到控制实际 COMMIT/ROLLBACK，再允许后续预留；不执行效果、不新预留或关闭、不补缺失注册，不删除 pending 行。
+
+COMMITTED/ABORTED_FENCED 都精确确认，3终态只有2效果、8次全 aborted 仍耗尽尝试上界；原提交不能改称取消，旧 terminal 不能越过后来 pending。控制未结算无法观测时保留连接/Owner 并封闭该实例，不拿 finally/end 冒充回滚；没有自动释放/恢复 API，也不保证锁跨进程/会话丢失存活。配对角色无效果权限；API 无私有确认/证明/维护，reserve 仅返回原17字段＋state，私有与公开结果分离，内部成功不发 receipt/效果引用或授权。
+
+控制仍信任宿主/connector/合成桥接，Q40 特权伪造可被控制 SQL 接受但配对自身缺本地证明就拒绝；Q39 管理员重置全部假历史后同键仍可再执行，是缺外部当前性反例，不是恢复通过。下一只读收敛未知结算跨会话再观测/隔离生命周期和原目标当前性前提，完整代次/取消/恢复/不同恢复权限域、生产身份/业务/来源/密钥仍缺。零安装/真实数据/云/费用/公共端口/HTTP/部署，整个PI-1/G03/G07/P-03/R与M01–M10未验收。

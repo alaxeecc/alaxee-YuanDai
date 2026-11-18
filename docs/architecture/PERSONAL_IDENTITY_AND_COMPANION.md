@@ -307,7 +307,9 @@ PI-0 至 PI-7 的唯一阶段顺序和各工作包完成门槛以 Master Plan �
 
 前置 [PI-1.19 终态历史模型](../../contracts/governance/outcome-history/README.md)区分“提交/封闭终止”和效果数，终止不遗忘原 key，未知不放行；30 离线方法/25 对照及 9,216 限定调度通过，实际 PG 方法 0。模型的锁/COMMIT/当前原目标不是认证/远程证书，一致旧历史仍不证明当前性。
 
-当前 [PI-1.20 本地 terminal journal](../../contracts/postgres/outcome-journal/README.md)在一个新临时合成 PG 实证原 intent 先 COMMIT、Owner-first live fence/原执行 epoch 不升级，以及原注册/完整历史/严格后继 fence 下的私有关闭，39 方法/32 对照通过。维护等真实结算；原提交效果不改成 aborted，原 key 保留，缺证明/超时/未知不关闭。只有本地组件，无控制确认/跨库清 pending/客户端 cancel/恢复，合成发行者/管理员仍可信，独立当前性/不同恢复域仍缺；下一先收敛新控制 terminal history/原终态精确确认与跨库配对。不改旧 SQL/历史/generation/报告/pins，无安装/真实数据/设备/云/费用或伙伴应用；这些不让用户现在保存聊天或跨设备延续交流，不以方法数替代体验。
+前置 [PI-1.20 本地 terminal journal](../../contracts/postgres/outcome-journal/README.md)在一个新临时合成 PG 实证原 intent 先 COMMIT、Owner-first live fence/原执行 epoch 不升级，以及原注册/完整历史/严格后继 fence 下的私有关闭，39 方法/32 对照通过。维护等真实结算；原提交效果不改成 aborted，原 key 保留，缺证明/超时/未知不关闭。只有本地组件，无控制确认/跨库清 pending/客户端 cancel/恢复，合成发行者/管理员仍可信，独立当前性/不同恢复域仍缺；本单元自身不含控制确认，后续独立组件见下。不改旧 SQL/历史/generation/报告/pins，无安装/真实数据/设备/云/费用或伙伴应用；这些不让用户现在保存聊天或跨设备延续交流，不以方法数替代体验。
+
+当前 [PI-1.21 新控制终态历史/精确配对](../../contracts/postgres/terminal-confirmation/README.md)只在新临时合成双PG/Unix socket 补原终态与控制实际结算的组件证据，42方法/37单列对照通过。原预留/注册/本地终态各自先 COMMIT，再重取本地 Owner，完整原证明/当前头/独立digest核对，持至控制实际 COMMIT/ROLLBACK；不执行效果/新预留/关闭或删除pending，原key/seq/epoch保留，3终态只有2效果。未知控制结算保留连接/锁并封闭该实例，不是自动恢复或锁跨会话/进程丢失保证；控制仍信任宿主/合成桥接，整体假历史重置/特权伪造反例说明独立当前性与不同恢复权限域仍缺。内部结果不授予权限/receipt/效果引用，没有真实身份/业务/来源/HTTP/聊天/跨设备或伙伴页面，旧源/报告/pins不改、无安装/云/费用。下一先只读收敛未知结算再观测/隔离生命周期与原目标当前性前提，不以方法数替代伙伴体验或扩大真实数据/设备权限。
 
 ---
 
