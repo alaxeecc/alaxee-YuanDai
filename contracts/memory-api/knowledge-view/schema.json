@@ -1,0 +1,223 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:alaxee:knowledge-view:0.1",
+  "title": "Standalone knowledge view 0.1; NOT a Memory API response or authorization",
+  "$ref": "#/$defs/KnowledgeView",
+  "$defs": {
+    "ReferenceDecision": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/VersionRef"
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "permitted",
+            "denied",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "ref",
+        "decision"
+      ],
+      "additionalProperties": false
+    },
+    "Release": {
+      "type": "object",
+      "properties": {
+        "assessed_at": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Utc"
+        },
+        "owner_id": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Id"
+        },
+        "record_ref": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/VersionRef"
+        },
+        "revision_id": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Id"
+        },
+        "record_read": {
+          "type": "string",
+          "enum": [
+            "permitted",
+            "denied",
+            "unknown"
+          ]
+        },
+        "source_metadata": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReferenceDecision"
+          },
+          "maxItems": 32
+        },
+        "evidence_metadata": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReferenceDecision"
+          },
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "assessed_at",
+        "owner_id",
+        "record_ref",
+        "revision_id",
+        "record_read",
+        "source_metadata",
+        "evidence_metadata"
+      ],
+      "additionalProperties": false
+    },
+    "ProjectionInput": {
+      "type": "object",
+      "properties": {
+        "view_contract": {
+          "const": "alaxee.knowledge-view"
+        },
+        "view_version": {
+          "const": "0.1"
+        },
+        "assessment": {
+          "type": "object",
+          "properties": {
+            "contract_version": {
+              "const": "0.1"
+            },
+            "at": {
+              "$ref": "urn:alaxee:memory-api:0.1#/$defs/Utc"
+            },
+            "kind": {
+              "const": "memory"
+            },
+            "snapshot": {
+              "$ref": "urn:alaxee:provenance-constraints:0.1#/$defs/Memory"
+            }
+          },
+          "required": [
+            "contract_version",
+            "at",
+            "kind",
+            "snapshot"
+          ],
+          "additionalProperties": false
+        },
+        "release": {
+          "$ref": "#/$defs/Release"
+        }
+      },
+      "required": [
+        "view_contract",
+        "view_version",
+        "assessment",
+        "release"
+      ],
+      "additionalProperties": false
+    },
+    "Support": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "sources"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "independent_user_review"
+            },
+            "evidence_ref": {
+              "$ref": "urn:alaxee:memory-api:0.1#/$defs/VersionRef"
+            }
+          },
+          "required": [
+            "kind",
+            "evidence_ref"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Provenance": {
+      "type": "object",
+      "properties": {
+        "retention_class": {
+          "type": "string",
+          "enum": [
+            "temporary",
+            "selected_long_term"
+          ]
+        },
+        "source_state": {
+          "type": "string",
+          "enum": [
+            "recheckable",
+            "not_recheckable",
+            "none"
+          ]
+        },
+        "support": {
+          "$ref": "#/$defs/Support"
+        }
+      },
+      "required": [
+        "retention_class",
+        "source_state",
+        "support"
+      ],
+      "additionalProperties": false
+    },
+    "KnowledgeView": {
+      "type": "object",
+      "properties": {
+        "view_contract": {
+          "const": "alaxee.knowledge-view"
+        },
+        "view_version": {
+          "const": "0.1"
+        },
+        "assessed_at": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Utc"
+        },
+        "recheck_at": {
+          "anyOf": [
+            {
+              "$ref": "urn:alaxee:memory-api:0.1#/$defs/Utc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "record": {
+          "$ref": "urn:alaxee:memory-api:0.1#/$defs/Record"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "required": [
+        "view_contract",
+        "view_version",
+        "assessed_at",
+        "recheck_at",
+        "record",
+        "provenance"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
