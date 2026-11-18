@@ -1,6 +1,6 @@
 # ALAXEE Personal Intelligence — 持续学习与工程智能路线图
 
-> 状态：EI-0 与 PI-1.1–1.19 前置限定结果保留；当前 PI-1.20 为单个新临时合成 PG 的本地 terminal journal（39 方法/32 对照），无控制确认/跨库清 pending/客户端取消/恢复或云服务；整个 PI-1 未验收
+> 状态：EI-0 与 PI-1.1–1.22 各自前置限定结果保留；当前 [PI-1.23](../../contracts/governance/recovery-admission/README.md) 仅恢复准入证据契约/有界离线 gate（28/28方法、120限定调度、22单列对照），非持久隔离或实际恢复。独立权威当前头/隔离连续性/旧执行者排除依据仍未提供，真实服务继续阻断；不新增数据库实验/安装/数据/云/资源/费用，整个 PI-1/G03/G07/P-03/R 未验收，M01–M10/W01–W08未运行
 > 适用项目：ALAXEE Personal Intelligence
 > 架构原则：云端优先、获准来源上的自动采集、证据驱动、跨 Agent 受控复用、最小化设备依赖
 

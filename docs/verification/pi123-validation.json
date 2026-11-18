@@ -1,0 +1,406 @@
+{
+  "scope": "PI-1.23 recovery-admission contract and bounded OFFLINE reference model only",
+  "status": "passed",
+  "started_utc": "2026-11-18T23:43:31.567Z",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v22.22.3",
+    "external_dependencies": [],
+    "install_or_lifecycle": false,
+    "node_executable_sha256": "e6ec2c188d83d813f81f2de8aea084d74dce603ac1abedd0a30ad941b10087b2"
+  },
+  "input_policy": "Four new Node modules plus two frozen PI119 model/fixture modules are copied and syntax checked; tests reuse those two modules. Eight public specifications/SQL/source context files are hashed/copied ONLY, never executed. No previous suite is rerun. README/integration docs are outside these 14 input hashes.",
+  "evidence_policy": "All A methods and the 120 explicit schedules are OFFLINE IN-MEMORY model evidence. Reconstructed objects share a retained synthetic authority; not real process restart, durable storage, cross-instance enforcement, independent-currentness attestation, old-executor fencing, actual recovery or API permission. A28 deliberately demonstrates that a lying privileged synthetic premise can model-check an obsolete root. All actual currentness/authorization/service flags remain false.",
+  "runner_controls": [
+    {
+      "name": "empty_discovery",
+      "kind": "actual_node_process",
+      "observed_exit": 0,
+      "detected": "TEST_COUNT_MISMATCH"
+    },
+    {
+      "name": "duplicate_literal_inventory",
+      "kind": "inventory_check_only",
+      "detected": "DUPLICATE_INVENTORY"
+    },
+    {
+      "name": "wrong_count",
+      "kind": "actual_node_process",
+      "observed_exit": 0,
+      "detected": "TEST_COUNT_MISMATCH"
+    },
+    {
+      "name": "failed_assertion",
+      "kind": "actual_node_process",
+      "observed_exit": 1,
+      "detected": "TEST_SUITE_FAILED"
+    },
+    {
+      "name": "skipped_test",
+      "kind": "actual_node_process",
+      "observed_exit": 0,
+      "detected": "NONPASS_TESTS"
+    },
+    {
+      "name": "rejected_report_path_never_written_even_in_finally",
+      "kind": "actual_node_process",
+      "observed_exit": 1,
+      "detected": "REPORT_PATH_NOT_ALLOWED",
+      "synthetic_sentinel_unchanged": true
+    },
+    {
+      "name": "new_authority_defaults_to_clean",
+      "kind": "temporary_new_model_js_mutation_only",
+      "observed_exit": 1,
+      "failed_methods": 28,
+      "failed_method_ids": [
+        "A01",
+        "A02",
+        "A03",
+        "A04",
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "A09",
+        "A10",
+        "A11",
+        "A12",
+        "A13",
+        "A14",
+        "A15",
+        "A16",
+        "A17",
+        "A18",
+        "A19",
+        "A20",
+        "A21",
+        "A22",
+        "A23",
+        "A24",
+        "A25",
+        "A26",
+        "A27",
+        "A28"
+      ],
+      "required_assertion_failures": [
+        "A01"
+      ]
+    },
+    {
+      "name": "promote_model_to_real_service_permission",
+      "kind": "temporary_new_model_js_mutation_only",
+      "observed_exit": 1,
+      "failed_methods": 28,
+      "failed_method_ids": [
+        "A01",
+        "A02",
+        "A03",
+        "A04",
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "A09",
+        "A10",
+        "A11",
+        "A12",
+        "A13",
+        "A14",
+        "A15",
+        "A16",
+        "A17",
+        "A18",
+        "A19",
+        "A20",
+        "A21",
+        "A22",
+        "A23",
+        "A24",
+        "A25",
+        "A26",
+        "A27",
+        "A28"
+      ],
+      "required_assertion_failures": [
+        "A01"
+      ]
+    },
+    {
+      "name": "omit_authority_availability",
+      "kind": "temporary_new_model_js_mutation_only",
+      "observed_exit": 1,
+      "failed_methods": 2,
+      "failed_method_ids": [
+        "A09",
+        "A27"
+      ],
+      "required_assertion_failures": [
+        "A09"
+      ]
+    },
+    {
+      "name": "omit_phase_gate",
+      "kind": "temporary_new_model_js_mutation_only",
+      "observed_exit": 1,
+      "failed_methods": 6,
+      "failed_method_ids": [
+        "A01",
+        "A10",
+        "A11",
+        "A12",
+        "A24",
+        "A27"
+      ],
+      "required_assertion_failures": [
+        "A11",
+        "A12"
+      ]
+    },
+    {
+      "name": "accept_matching_old_candidate_without_checkpoint_binding",
+      "kind": "temporary_new_model_js_mutation_only",
+      "observed_exit": 1,
+      "failed_methods": 6,
+      "failed_method_ids": [
+        "A04",
+        "A05",
+        "A06",
+        "A16",
+        "A27",
+        "A28"
+      ],
+      "required_assertion_failures": [
+        "A04",
+        "A05"
+      ]
+    },
+    {
+      "name": "bypass_structure_and_pending_gates_together",
+      "kind": "temporary_new_model_js_mutation_only",
+      "observed_exit": 1,
+      "failed_methods": 3,
+      "failed_method_ids": [
+        "A03",
+        "A08",
+        "A16"
+      ],
+      "required_assertion_failures": [
+        "A03",
+        "A08"
+      ]
+    },
+    {
+      "name": "allow_authority_binding_relabel",
+      "kind": "temporary_new_model_js_mutation_only",
+      "observed_exit": 1,
+      "failed_methods": 1,
+      "failed_method_ids": [
+        "A06"
+      ],
+      "required_assertion_failures": [
+        "A06"
+      ]
+    },
+    {
+      "name": "allow_checkpoint_rollback_and_rehashed_fork",
+      "kind": "temporary_new_model_js_mutation_only",
+      "observed_exit": 1,
+      "failed_methods": 2,
+      "failed_method_ids": [
+        "A19",
+        "A20"
+      ],
+      "required_assertion_failures": [
+        "A19",
+        "A20"
+      ]
+    },
+    {
+      "name": "allow_checkpoint_epoch_rollback",
+      "kind": "temporary_new_model_js_mutation_only",
+      "observed_exit": 1,
+      "failed_methods": 1,
+      "failed_method_ids": [
+        "A21"
+      ],
+      "required_assertion_failures": [
+        "A21"
+      ]
+    },
+    {
+      "name": "reuse_stale_prepared_revision",
+      "kind": "temporary_new_model_js_mutation_only",
+      "observed_exit": 1,
+      "failed_methods": 3,
+      "failed_method_ids": [
+        "A14",
+        "A15",
+        "A21"
+      ],
+      "required_assertion_failures": [
+        "A14"
+      ]
+    },
+    {
+      "name": "omit_final_candidate_recheck_together",
+      "kind": "temporary_new_model_js_mutation_only",
+      "observed_exit": 1,
+      "failed_methods": 3,
+      "failed_method_ids": [
+        "A16",
+        "A18",
+        "A23"
+      ],
+      "required_assertion_failures": [
+        "A16"
+      ]
+    },
+    {
+      "name": "reuse_consumed_ticket",
+      "kind": "temporary_new_model_js_mutation_only",
+      "observed_exit": 1,
+      "failed_methods": 3,
+      "failed_method_ids": [
+        "A02",
+        "A17",
+        "A18"
+      ],
+      "required_assertion_failures": [
+        "A02",
+        "A18"
+      ]
+    },
+    {
+      "name": "availability_roundtrip_keeps_old_revision",
+      "kind": "temporary_new_model_js_mutation_only",
+      "observed_exit": 1,
+      "failed_methods": 2,
+      "failed_method_ids": [
+        "A14",
+        "A22"
+      ],
+      "required_assertion_failures": [
+        "A14"
+      ]
+    },
+    {
+      "name": "new_gate_clears_quarantine",
+      "kind": "temporary_new_model_js_mutation_only",
+      "observed_exit": 1,
+      "failed_methods": 2,
+      "failed_method_ids": [
+        "A11",
+        "A27"
+      ],
+      "required_assertion_failures": [
+        "A11"
+      ]
+    },
+    {
+      "name": "observation_clears_quarantine",
+      "kind": "temporary_new_model_js_mutation_only",
+      "observed_exit": 1,
+      "failed_methods": 1,
+      "failed_method_ids": [
+        "A11"
+      ],
+      "required_assertion_failures": [
+        "A11"
+      ]
+    },
+    {
+      "name": "revision_exceeds_declared_bound",
+      "kind": "temporary_new_model_js_mutation_only",
+      "observed_exit": 1,
+      "failed_methods": 1,
+      "failed_method_ids": [
+        "A22"
+      ],
+      "required_assertion_failures": [
+        "A22"
+      ]
+    }
+  ],
+  "exclusions": [
+    "SQL/PG/database operations, network/services/cloud/resources/costs/install/lifecycle/Actions",
+    "real memory/private checkpoints/chat/devices/models/voice/perception or any new data/retention permission",
+    "actual cross-process persistence/restarts/locks/leases/CAS/fencing, independent failure/recovery/permission domains or authority authentication",
+    "real recovery/cancellation/pending settlement/reexecution/receipt issuance/production API or HTTP/MCP integration",
+    "unbounded/model formal proof, performance, hermetic sandbox, hard CPU/memory or supply-chain/security audit",
+    "M01-M10/W01-W08, whole PI-1/G03/G07/P-03/R acceptance, Ready/merge/main push/deploy/sync"
+  ],
+  "inputs_sha256": {
+    "contracts/governance/recovery-admission/model.mjs": "64c8aff49fcad4d36c9dc0995bc4f42c412678e7c24f3cb02d1ef8c13b95ec92",
+    "contracts/governance/recovery-admission/fixtures.mjs": "c29d06f40ab92c1fd156a9c1cc081cbf80156088f488fd63a7b305089a3d292d",
+    "contracts/governance/recovery-admission/test.mjs": "765ddfd06c4b2fecf00e43c0956bcfac265a06286074d8bcc2e597e5212af07a",
+    "scripts/verify_pi123.mjs": "5c602f594744b1d37bf4297c9cbec9decbb17f8356dfbeece96a6d9e5936df80",
+    "contracts/governance/outcome-history/model.mjs": "f4d755b801aa691fb30a0e6cad2c0c84d503ba2644a40976d59107c45d202d6c",
+    "contracts/governance/outcome-history/fixtures.mjs": "0a2bfda98883075ddb18f94e09fe7965d88f53eef95d49c84232528cda394017",
+    "docs/architecture/PI_1_3_DATA_PROTECTION.md": "6ed79dd62180cca78de7af0f36a312c0147b621068a8ca81d35341cef2207534",
+    "docs/architecture/PI_1_3_RELEASE_GATES.md": "823bdcc087d417191a6ae127c157aea61b509cc016827bdddd64fcc7747f6de3",
+    "contracts/postgres/terminal-confirmation/control.sql": "00b842a8b938a1cd16693ce1cc44d5dcccedeaccba3bb79ea8442711452b779c",
+    "contracts/postgres/terminal-confirmation/reconciler.mjs": "99f19f5a4f2f6b253eaf28f05df3127797c9ad0a5aa7dcb1314a30a7596d4aba",
+    "contracts/postgres/settlement-observation/supervisor.mjs": "679d8403b9e36e9a2c6d5649225ffe8a1efeb46ee112435198a29d13a0a5493f",
+    "contracts/postgres/settlement-observation/control.sql": "b2614c80e0396e6b081183632b68e8b64e73266f86a53978715792d370fd9b6a",
+    "contracts/postgres/settlement-observation/identity.sql": "07f31ad588a28427699f1a9c797e26c5908f13077a46a73552a43c5d0fd009fa",
+    "contracts/postgres/settlement-observation/local.sql": "af5f2dbd29c90934796ba35d1fbc42e505e318ff4c4940c69e32b40541102749"
+  },
+  "input_groups": {
+    "new_modules": [
+      "contracts/governance/recovery-admission/model.mjs",
+      "contracts/governance/recovery-admission/fixtures.mjs",
+      "contracts/governance/recovery-admission/test.mjs",
+      "scripts/verify_pi123.mjs"
+    ],
+    "frozen_modules_reused": [
+      "contracts/governance/outcome-history/model.mjs",
+      "contracts/governance/outcome-history/fixtures.mjs"
+    ],
+    "hashed_context_never_executed": [
+      "docs/architecture/PI_1_3_DATA_PROTECTION.md",
+      "docs/architecture/PI_1_3_RELEASE_GATES.md",
+      "contracts/postgres/terminal-confirmation/control.sql",
+      "contracts/postgres/terminal-confirmation/reconciler.mjs",
+      "contracts/postgres/settlement-observation/supervisor.mjs",
+      "contracts/postgres/settlement-observation/control.sql",
+      "contracts/postgres/settlement-observation/identity.sql",
+      "contracts/postgres/settlement-observation/local.sql"
+    ]
+  },
+  "syntax": {
+    "checked_modules": 6
+  },
+  "suite": {
+    "unit": "node_offline_recovery_admission_model_methods",
+    "total": 28,
+    "passed": 28,
+    "failed": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0
+  },
+  "model": {
+    "kind": "offline_recovery_admission_reference_model_only",
+    "max_revisions": 16,
+    "actual_postgres_methods": 0,
+    "actual_process_restart": false,
+    "actual_durable_quarantine": false,
+    "actual_recovery": false,
+    "currentness_proven": false,
+    "authorization_granted": false,
+    "service_allowed": false,
+    "enumeration": {
+      "schedules": 120,
+      "prepared": 60,
+      "blocked_prepare": 60,
+      "met": 15,
+      "blocked_finish": 105,
+      "restarts": 120
+    }
+  },
+  "input_fingerprints_unchanged": true,
+  "temporary_runner_cleanup": "completed",
+  "finished_utc": "2026-11-18T23:43:35.750Z"
+}

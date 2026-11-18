@@ -35,7 +35,7 @@
 - **数据与真实感边界：** 真实用户事实/共同交流、虚拟世界事件与真实任务结果分开；未实际运行的离线推演不冒充真实后台执行。世界日志若含个人信息仍受同一授权、保留与删除治理，不默认永久保存。
 - **注视不是监控：** 面向虚拟观察点的目光表现不表示看见了用户；摄像头、人脸/位置追踪、麦克风持续监听、读屏与电脑操作仍须单独设计、验证和授权，本次均不开启。
 
-详见[世界/表现职责](docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md#companion-world-architecture)、[贴屏体验](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#screen-world-experience)和[未来世界验收情景](docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md#screen-world-checks)。本次只更新五份文档，不选引擎/供应商，不制作角色资产、安装软件、创建资源或实现应用。
+详见[世界/表现职责](docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md#companion-world-architecture)、[贴屏体验](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#screen-world-experience)和[未来世界验收情景](docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md#screen-world-checks)。这项体验蓝图仅为文档，当前 PI-1.23 也不实现这些应用；不选引擎/供应商，不制作角色资产、安装软件或创建资源。
 
 ## 长期记忆不是全部聊天永久保存
 
@@ -89,11 +89,13 @@ PI-1.7 单一伙伴蓝图已交付；前置 [PI-1.8](contracts/memory-api/proven
 
 前置 **[PI-1.22 存活窗口内未知结算再观测/隔离资源安全退役](contracts/postgres/settlement-observation/README.md)** 经独立只读 Plan/明确批准 Act，首次正式 **36 方法/30 单列对照**，见[报告](docs/verification/pi122-validation.json)。新监督器只捕获自己新建的旧配对实例；原本地事务/Owner 必须存活，新控制会话核同一live目标、精确原xid8状态/保护admission、完整原预留/终态/当前头与当前许可，观测事务自身实际COMMIT后再核本地同一事务并有序退役。原事务回滚不删pending，也不抹此前确认；Owner空闲/timeout/absence不是结算证明。再观测零效果/确认/新预留/关闭DML，最多原两连接＋一条观测；未知继续本实例隔离，退役不复活。没有持久跨实例隔离或原本地会话/进程丢失恢复，live stamp不是独立当前头/不同恢复权限域；旧源/SQL/报告/pins冻结，无安装/真实数据/云/费用。
 
-前置五文档世界/生活线/贴屏蓝图已发布 `5d730ca`；当前按用户进一步澄清继续在同五文档中校正为**壁纸式世界场景优先、桌宠/独立窗口后续可选**，并修正未来W01，不把三种形式并列验收。不是应用、感知、原生壁纸集成或角色实现；PI-1.22的 `0545499` 与旧代码/SQL/契约/报告/pins不变，未重跑未变套件，整个PI-1与伙伴体验仍未验收。
+前置世界/生活线/贴屏蓝图 `5d730ca` 和壁纸优先级校正 `9807ab0` 已交付：**壁纸式世界场景优先、桌宠/独立窗口后续可选**，W01 不要求首版三外壳。不是应用、感知、原生壁纸集成或角色实现。
+
+当前 **[PI-1.23 恢复准入证据契约 / 有界离线 gate](contracts/governance/recovery-admission/README.md)** 经只读 Plan 与明确批准，**28/28离线方法、120条限定调度、22项单列对照通过**，见[报告](docs/verification/pi123-validation.json)。规定权威当前头、历史连续性、先行隔离和旧执行者排除的最低证据；新 authority 默认 UNVERIFIED，重建 gate/timeout/换标识不能清模型隔离。CLEAN 只来自显式合成前提，A28 反例保留“谎报合成旧根仍可抽象 MET”的局限；所有实际 currentness/authorization/service 标志仍 false。**独立可信当前性设施仍未提供，真实恢复继续阻断**；内存对象重建不是真实进程重启/持久隔离/恢复，不新增 PG 实验、安装、真实数据或资源。旧代码/SQL/契约/报告/pins冻结，未重跑未变套件，整个PI-1/G03/G07/P-03/R与伙伴体验仍未验收。
 
 既有产品决定仅确认删除正文后可为去重、防复活和恢复对账保留受保护最小 ID/版本/digest，不能含正文/聊天/凭据或用于召回/画像/模型；须安全退役与旧副本/队列对账后清理。其他保留天数、真实数据、资源和部署未批准。
 
-**前述 SQL/HTTP 与 PI-1.20–1.22 是实际合成组件，PI-1.19 仅离线模型；都不是长期伙伴体验**：尚不能真实登录、保存聊天、跨设备延续交流，没有伙伴页面或模型调用，M01–M10、W01–W08 均未运行。后续技术单元依 G03 先有界只读 Plan 原本地会话/进程丢失后的跨实例不可服务门禁、原目标权威当前头/连续性最小依赖，再补缺注册/证明分支、完整代次/取消/恢复、真正独立治理及真实业务/来源/密钥；缺原注册/证明或权威当前头不明仍隔离，不改旧镜像腾槽，不直接给旧工具加公网端口。
+**前述 SQL/HTTP 与 PI-1.20–1.22 是实际合成组件，PI-1.19/1.23 仅离线模型；都不是长期伙伴体验**：尚不能真实登录、保存聊天、跨设备延续交流，没有伙伴页面或模型调用，M01–M10、W01–W08 均未运行。下一先只读核实是否有现有且获准的独立权威当前头、隔离连续性和旧执行者排除依据；缺失就保持真实恢复不可服务，不把同宿主第二库/旧签名/更多测试数当作独立设施。后续缺注册/证明分支、完整代次/取消/恢复、真正独立治理及真实业务/来源/密钥依有界单元另行审批；不清 pending/遗忘已用 key/重执行效果，不直接给旧工具加公网端口。
 
 ## 产品知识领域
 
