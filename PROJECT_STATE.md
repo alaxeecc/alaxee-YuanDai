@@ -1,22 +1,39 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> 最新检查点：PI-1.10 — G03 严格有界原始 JSON/请求预校验，48 合成方法/13 单列对照；前置 PI-1.9 已提交 179a9a6，均未部署。
+> 当前检查点：PI-1.11 — G03 原始字节→认证→受控只读组合，36 方法/13 单列对照实际通过；无公网或真实数据入口。
 > 代码以当前 Git/工作区为准，运行证据按单元与输入指纹区分；远端快照不是 CI、合并或部署证明。
 
 ## 当前唯一工作单元
 
-- **全局阶段：** PI-1 — 架构与数据契约设计；PI-1.1–1.9 已各自交付，当前 PI-1.10 收口 G03 的原始 JSON 解码/请求校验子集。整个 PI-1 未验收，不追认整个 PI-0、Windows、完整 MCP 或产品可用，不进入 PI-2。
-- **当前单元：** PI-1.10 — 严格有界原始 JSON。先只读复核 Foundation/保护门禁、API 0.1、PI-1.6 与实际 Git/PR，再按用户持续开发指令实现独立字节解码、有界分块收集、冻结契约校验及合成证据；不改变旧契约/入口或扩为 HTTP/Auth/存储服务。
-- **前置交付：** PI-0 稳定化、PI-1.1–1.3 契约/保护设计、PI-1.4 SQL、PI-1.5 身份、PI-1.6 parsed get/search、PI-1.7 设计/单一伙伴修订、PI-1.8 来源/记忆约束、PI-1.9 独立 View 均在原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)按独立提交区分；旧实现和报告不动，不重跑未变套件。
-- **当前状态：** PI-1.10 代码及离线验证已完成，独立提交/原 Draft 交付的精确 HEAD 以 Git/PR 为准；不是 HTTP/Auth 或已集成分发。已有来源不可复验的独立 DTO，但未接入当前 API/客户端；没有真实来源/Evidence/披露授权核验、云端读写/多设备、持久化、Profile/Card/Runtime、伙伴或备份迁移服务。
+- **全局阶段：** PI-1 — 架构与数据契约设计；PI-1.1–1.10 已各自交付，当前 PI-1.11 组合 G03 的原始请求与认证只读子集。整个 PI-1 未验收，不追认整个 PI-0、Windows、完整 MCP 或产品可用，不进入 PI-2。
+- **当前单元：** PI-1.11 — 原始请求到认证受控只读。按用户继续开发指令，先只读复核产品目标/实际接口/规则/Git/依赖，再新增最小 raw/分块适配，不重写 PI-1.10/1.6。实际验收无身份不能读、未到期撤销不能读、独立身份/session 不借权；只读合成链路不冒充长期伙伴体验。
+- **前置交付：** PI-0 稳定化、PI-1.1–1.3 契约/保护设计、PI-1.4 SQL、PI-1.5 身份、PI-1.6 parsed get/search、PI-1.7 设计/单一伙伴修订、PI-1.8 来源/记忆约束、PI-1.9 独立 View、PI-1.10 raw JSON 均在原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)按独立提交区分；旧实现和报告不动，不重跑未变套件。
+- **当前状态：** PI-1.11 实现与合成链路验证完成，本分支独立提交/原 Draft 交付，精确 HEAD 以 Git/PR 为准；不是 HTTP 或真实账号入口。已有来源状态独立 DTO 仍未接入当前读入口；没有真实来源/Evidence/披露授权核验、云端读写/多设备、持久化、Profile/Card/Runtime、伙伴或备份迁移服务。
 - **当前分支：** `arena/ea1d33df-alaxee-personal-intelligence`；原始 main 基线 `1ca9286275e1cb671a9501f305a8f87608c5fad9`。Arena 分支固定，顺序单元用独立提交区分，不创建/切换分支。
-- **Git 发布锚点：** PI-0.2 原实现 `b34a638d836212ab50cf8f226a1a3a7a05dce896`，只读补充 `497e1dd3413f6a827c7450d38eb9b5a1411c88f8`、收尾 `a4e1fbca3871994f5c11c343b7c4937502557b55`；PI-1.1 `b7c3f20235fd988bca1e288205b25f0a299e614a`，PI-1.2 `5b337a9237b4f0c9e611e84926f349ee188266b4`，PI-1.3 `445efd83d81dcdefdf2dd98bda04e8a5eac047b1`，PI-1.4 `1f90c72db804c06279928a0ba758ced77ebf230b`，PI-1.5 `93d73fb6acc658a334fe3e74180da2d1a73dfaa4`，PI-1.6 `2e20d3b2da23fcb36e5540eecae831a4008309d4` 均已推送。PI-1.7 首版 `da37874e7f8dcd4261a054e5167287d93a4f6239`、单一伙伴复审 `aa06de773bc5362fe940a4f194133c8c2686eda6` 已推送；PI-1.8 `a3dff709ddd6f8be97776f9ead19dd7d6761c868` 已推送；PI-1.9 `179a9a698c198465cacfaf56742a16938602f2b4` 已推送；当前 PI-1.10 为后续独立提交，精确 HEAD/发布结果以 Git/PR 为准。
-- **本轮授权：** 用户在蓝图/单一伙伴复审后明确要求正式开启开发，无实质决策不必停下来。本单元按已排 G03 限定零新增费用的原始 JSON/请求预校验源码、现有依赖离线合成验证、隐私审查与原 Draft 交付；不是延用 PI-1.7 八文档授权，也不等于整个 PI-1 验收、全部后续 Act、真实数据/电脑/云资源许可或保留参数批准。技术取舍/测试由 Agent 负责；涉及产品保留承诺、真实来源、资源/费用、公开服务/部署或全局方向变化仍须决定。
+- **Git 发布锚点：** PI-0.2 原实现 `b34a638d836212ab50cf8f226a1a3a7a05dce896`，只读补充 `497e1dd3413f6a827c7450d38eb9b5a1411c88f8`、收尾 `a4e1fbca3871994f5c11c343b7c4937502557b55`；PI-1.1 `b7c3f20235fd988bca1e288205b25f0a299e614a`，PI-1.2 `5b337a9237b4f0c9e611e84926f349ee188266b4`，PI-1.3 `445efd83d81dcdefdf2dd98bda04e8a5eac047b1`，PI-1.4 `1f90c72db804c06279928a0ba758ced77ebf230b`，PI-1.5 `93d73fb6acc658a334fe3e74180da2d1a73dfaa4`，PI-1.6 `2e20d3b2da23fcb36e5540eecae831a4008309d4` 均已推送。PI-1.7 首版 `da37874e7f8dcd4261a054e5167287d93a4f6239`、单一伙伴复审 `aa06de773bc5362fe940a4f194133c8c2686eda6` 已推送；PI-1.8 `a3dff709ddd6f8be97776f9ead19dd7d6761c868` 已推送；PI-1.9 `179a9a698c198465cacfaf56742a16938602f2b4` 已推送；PI-1.10 `699528819aedaa1722c1f1a41b53c62a0f5203c8` 已推送；当前 PI-1.11 为后续独立提交，精确 HEAD/发布结果以 Git/PR 为准。
+- **本轮授权：** 用户在质疑“代码正确但产品方向可能错误”后同意具体行为核对，明确继续开发、无决策不必停止。本单元限定 G03 的 raw→现有认证受控只读源码、复用固定依赖和获准模式的新临时合成库验证、隐私审查与原 Draft 交付，零新增费用；不追溯扩大旧 PI-1.6 原始批准，也不是延用 PI-1.7 八文档授权。产品目标/许可/资源/费用/保留承诺变更仍须决定，技术选择/测试由 Agent 负责；不等于整个 PI-1 验收、真实数据/电脑/云资源或全部未来 Act 获准。
 - **云端停点：** 用户确认组织为 Free，但可用免费名额不足或未知，不据此断言额度耗尽；可建权限/区域/独立账单证据未确认。无硬性地域约束、零新增费用不是资源创建许可；不升级、不删除/暂停/转移旧项目腾名额、不借用已有项目做测试。
 - **历史单独数据授权（已执行，不延续到本轮）：** 用户选择“允许，仅只读检查”，限定当次 PI-0 收尾读取 **Arena 中本项目现有的 `data/memory`**，核对格式、版本冲突和历史结构。不输出正文或事实 ID、不修改记忆/删锁/上传/同步；汇总仅保存在 Git 忽略的 `backups/` 私有检查点，不提交到代码仓库。不包括用户电脑、其他存储根、模型/Machine ID、内容导出或任何写入；不能解释为长期、自动、重复或跨目标的采集许可。私有检查点不随 Git 克隆分发，其他环境不得假定它存在。
 - **仍禁止：** 转 Ready、合并、推送 main、修改 PR #4/#5、强推/破坏历史、收费/云资源创建或变更、Actions 触发、部署、同步、采集上传真实记忆/真实对话、连接现有或真实数据库、云业务行/用户/密钥/秘密读取，以及真实迁移/覆盖/删除。数据库执行仅限获批隔离实验中新建的临时合成集群；检查器/测试的存在不构成真实存储的读取授权。
 
-## PI-1.10 原始 JSON 严格有界解码与请求预校验交付
+## PI-1.11 原始请求到认证受控只读组合交付
+
+| 产物 | 实际能力与边界 |
+|---|---|
+| [行为/实现说明](contracts/identity/RAW_READ_API.md) / [raw-read-api.mjs](contracts/identity/raw-read-api.mjs) | 最小 raw/分块适配，复用原 decoder、validator 和签名只读链路；独立凭据、当前身份/Grant、完整输出校验，无监听端口 |
+| [测试](contracts/identity/raw-read-api-test.mjs) / [runner](scripts/verify_pi111.mjs) / [报告](docs/verification/pi111-validation.json) | Q01–Q36 正式 36/36；13 对照单列，13 模块语法、25 输入/副本、22 manifest、313 依赖分发文件、3 native 文件前后指纹匹配，临时集群与副本已清理 |
+
+- **行为实证而非产品分数：**授权请求读回真实保存的完整假 Record；无独立身份不能读，JWT 未到期但 session 已撤销仍拒绝；另一个独立 Owner/Actor/session 不能借用分页句柄，正文权限 claim 不改变服务端登记。各场景对应实际代码与假数据库，不用 mock 成功响应；不认证两台真实设备、模型或同一伙伴连续交流体验。
+- 分块 write 只收集，不认证/租连接；凭据到 finish 时独立传入并重新检查当前登记/Grant。finish 先同步终止后异步分发，双 finish 只一次，缺身份也消耗 body；abort/超限后不读前缀。finish 开始后的 abort 不取消已开始读取，不能召回返回对象/网络字节；没有网络/流式取消保证。
+- 正式命令 `NODE_DISABLE_COMPILE_CACHE=1 NODE_OPTIONS= node scripts/verify_pi111.mjs --report docs/verification/pi111-validation.json` 退出 0；运行器 UTC 2026-11-18T03:56:30.275Z–03:57:17.532Z；Arena Linux x64 / 非 root / Node v22.22.3，PG 17.11/170011、无 TCP。36 方法 fail/cancel/skip/todo 全 0，首次完整运行通过，无虚构失败或删除测试，不与前置各组相加。
+- 13 对照为 4 项实际 Node 发现/失败/skip 探针、1 项重复 literal 库存、6 项临时源码破坏、2 项异常注入。重复键/验签/会话撤销/cursor 绑定/双只读操作门/累计字节门破坏分别使 1/1/2/4/2/1 方法失败，指定 Q18/Q05/Q07+Q30/Q09+Q10+Q11+Q13/Q21/Q26 实际 ERR_ASSERTION。异常在 raw/分块入口均得到无任意文本的固定 UNAVAILABLE 或 INTEGRITY_ERROR。
+- 构造宿主/gateway/凭据/驱动/时钟仍是 TCB；DB binder 不验 JWT，独立 session 拒绝不代表 Bearer 防盗/设备硬件绑定。返回对象前的 SQL/COMMIT 不等于最终网络发送与撤销原子化。PI-1.6 非空 Source/Evidence/verification_at 仍整条 UNAVAILABLE，不把独立 View 摘成 Record 偷渡旧 API。
+- 只复用原 22 个固定开发包，无安装/锁变更/vendor lifecycle；白名单子进程环境、新临时合成库/自有 0700 Unix socket。313 文件含未运行测试/配置，指纹不是覆盖率、hermetic、OS 沙箱或独立安全审计；旧源码/契约/SQL/报告不改，不重跑旧套件。
+- 用户已同意具体预期/禁止行为核对与早期体验复审；Agent 负责技术正确性，不能把“一致实现了错误理解”的测试当意图证明。只在有实质产品/数据/资源/费用决定时中断，mock/原型、实际实现路径和未运行 M01–M10 分开报告。
+- 增量静态核对 11 文本路径（5 新增/6 必要检查点）、UTF-8/LF/尾换行/行尾空白/0644 通过；7 Markdown 的 168 本地链接/5 锚点/63 不同目标有效。18 旧验证文件、7 冻结规格及原 contracts/scripts 的 52 个 .mjs/.sql/.json/.jsonl 与父提交 6995288 相同；PI-1.11/1.10/1.9/1.8/1.6 的 25/10/14/11/21 输入哈希匹配。原文来源 2 项、未来 M01–M10 原行/G01–G08 标识保留；有限公开内容/凭据形状审阅不是秘密或安全审计。
+- **尚无能力：**真实登录/聊天保存/跨设备记忆/伙伴交流、HTTP/MCP wire/真实 EOF/framing/解压/全局资源治理、写入/幂等/独立治理、来源/用户控制、保留删除/备份恢复/迁移。没有公共端口、云/模型调用、真实记忆/检查点再读或用户设备操作，未进入 PI-2；C/R 与 Ready/合并/部署门禁保留。下一依 G03 补受限传输适配与故障边界，不直接开放公网。
+
+## PI-1.10 前置原始 JSON 严格有界解码与请求预校验交付（6995288）
 
 | 产物 | 实际能力与边界 |
 |---|---|
@@ -222,7 +239,7 @@ node scripts/verify_pi02.mjs --python /usr/bin/python3 --report docs/verificatio
 ## 用户现在能看到什么
 
 - 产品入口为 [README](README.md)、[Master Plan](docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md)、[统一架构](docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md)与[长期记忆/Companion](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md)。方向已有，当前交付覆盖和缺口可直接对照，不再要求用户重新定义同一目标。
-- 原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)：前置 PI-0–PI-1.9 与当前 PI-1.10 原始 JSON/请求预校验按提交区分；离线合成结果不等于真实授权/来源管理、云端伙伴、整个 PI-1 验收或记忆同步。
+- 原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)：前置 PI-0–PI-1.10 与当前 PI-1.11 原始请求/认证只读组合按提交区分；[行为对照](contracts/identity/RAW_READ_API.md)说明实际路径与禁止行为。真实登录、聊天保存、跨设备交流和模型伙伴仍不可用，合成安全证据不是产品验收或记忆同步。
 - PI-0 前置提供的 Arena 临时 LIVE PREVIEW「记忆基础 · 假数据体验」，`0.0.0.0:3000`；本轮未重启或重新验证其在线状态，刷新会重新建立假数据会话。本地复现为 `node demo/server.mjs`，无需 npm install；不在用户电脑后台自动运行，也不是正式部署。
 - 三个内置修改选项，及“04 只读检查”的当前会话/五种固定样本，无个人信息输入。默认最多 32 个临时会话、每会话 40 次实际更新、约 30 分钟不活跃回收；样本检查不消耗更新额度，重置只影响对应假数据。
 - 安全 CLI 示例 `node scripts/check_memory.mjs --example healthy`；无参数退出 2，不默认扫描真实根目录。上述页面与示例始终只用假数据，单独获授权的真实目标检查不是网页能力，私有结果不会发布到页面或 Git。
@@ -239,13 +256,13 @@ node scripts/verify_pi02.mjs --python /usr/bin/python3 --report docs/verificatio
 
 ## 已核对的远端和依赖
 
-PI-1.10 开始前已核对本地干净工作区、HEAD 179a9a6/父 a3dff70 及 PR #6 open/draft/head 179a9a6/base main 1ca9286；PI-1.9 发布时 14 个远端 blob 已比对；PR #5 open/draft/head 7f07f0a、main 不变、workflows=0。PR #4 保留前置快照。本单元发布后的精确 HEAD/远端状态以 Git/PR 回读为准，旧实现/契约锚点不变：
+PI-1.11 开始前核对本地干净工作区、HEAD 6995288/父 179a9a6、PR #6 open/draft/head 6995288/base main 1ca9286。PI-1.10 发布时 Git commit/tree 及 13 个远端 blob/mode 已比对；本轮再次确认 PR #5 open/draft/head 7f07f0a、workflows=0。PR #4 保留前置快照。本单元发布后精确 HEAD/远端状态以 Git/PR 回读为准，旧实现/契约锚点不变：
 
 | 对象 | 状态与精确版本 |
 |---|---|
 | main | `1ca9286275e1cb671a9501f305a8f87608c5fad9`，未更改 |
 | PI-0.GOV / PR #3 | 已合并；治理基线生效，PR #2 路线图亦已合并 |
-| [PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) | open/draft；base main；本 Arena 分支；PI-0 497e1dd / a4e1fbc、PI-1.1 b7c3f20、PI-1.2 5b337a9、PI-1.3 445efd8、PI-1.4 1f90c72、PI-1.5 93d73fb、PI-1.6 2e20d3b、PI-1.7 首版 da37874 / 复审 aa06de7 均已推送；PI-1.8 a3dff70 已推送；PI-1.9 179a9a6 已推送；当前 PI-1.10 独立提交，精确最新 HEAD 以 Commits 为准 |
+| [PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) | open/draft；base main；本 Arena 分支；PI-0 497e1dd / a4e1fbc、PI-1.1 b7c3f20、PI-1.2 5b337a9、PI-1.3 445efd8、PI-1.4 1f90c72、PI-1.5 93d73fb、PI-1.6 2e20d3b、PI-1.7 首版 da37874 / 复审 aa06de7 均已推送；PI-1.8 a3dff70 已推送；PI-1.9 179a9a6、PI-1.10 6995288 已推送；当前 PI-1.11 独立提交，精确最新 HEAD 以 Commits 为准 |
 | [PR #4](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/4) | open/draft；HEAD `61d8fee5030213592504b1ea0fac28b40652bdfb`；未更改 |
 | [PR #5](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/5) | open/draft；HEAD `7f07f0aa394461e34882e4b7dc3dd09ab97df693`；未更改 |
 
@@ -267,8 +284,10 @@ PI-1.10 开始前已核对本地干净工作区、HEAD 179a9a6/父 a3dff70 及 P
 | 10 | PI-1.6 受控 Memory API 只读链路隔离验证 | 已交付 2e20d3b；48 方法/10 单列对照，完整 Record/安全分页不代表 HTTP、完整 API 或云端实施 |
 | 11 | PI-1.7 长期记忆/Companion 与云端多设备基线整合 | 已交付 da37874 / 复审 aa06de7；单一伙伴、成长和未来权限边界统一，不新增运行能力 |
 | 12 | PI-1.8 来源与长期记忆内部约束 | 已交付 a3dff70；40 方法/9 单列对照，无真实授权/存储/云服务 |
-| 13 | **PI-1.9 独立 Knowledge View/引用披露投影** | **当前交付：32 方法/8 单列对照；不改变旧 API、不放开真实来源或客户端入口** |
-| 14 | PI-1 剩余契约 / 联合复审 / PI-2 门禁 | 下一依 G03 收口原始 HTTP/JSON 边界，再受控写读；真实来源/保留/资源和整个阶段不因局部通过获准 |
+| 13 | PI-1.9 独立 Knowledge View/引用披露投影 | 已交付 179a9a6；32 方法/8 单列对照，不改变旧 API，不放开真实来源 |
+| 14 | PI-1.10 严格原始 JSON/请求预校验 | 已交付 6995288；48 方法/13 单列对照，不是 HTTP/Auth/分发 |
+| 15 | **PI-1.11 原始请求→认证受控只读组合** | **当前交付：36 方法/13 单列对照，实际合成身份/数据库链路；非 HTTP/真实账号或伙伴体验** |
+| 16 | PI-1 剩余契约 / 联合复审 / PI-2 门禁 | 下一依 G03 补受限传输适配/故障边界，再写入治理；真实来源/保留/资源和整个阶段不因局部通过获准 |
 
 - 用户决定方向/体验；Agent 自主负责技术实现、测试、隐私文件筛选和正确性判断，不向非技术用户分派这些工作。
 - **沟通约定（用户最新明确反馈）：** 已授权范围内持续自主开发，无需停下来逐步汇报；只在确实需要用户决策时中断，不反复询问普通编辑/测试/修复/授权内发布。证据持续维护在仓库与 Draft PR，区分新实现/既有复用/未验证项。新单元、产品/资源/数据/费用/合并/部署边界继续按实际依赖审批；响应结束不代表后台开发仍在继续。
@@ -278,8 +297,8 @@ PI-1.10 开始前已核对本地干净工作区、HEAD 179a9a6/父 a3dff70 及 P
 
 ## 下一步
 
-PI-1.8/1.9 已连续实现内部约束与显式来源状态 View/纯投影，入口为各自模块与报告；精确提交/发布以 Git/PR 为准。前置可执行输入/证据不变，不将 satisfied、release 标签或 View 结构合法当真实授权，也不宣告整个 PI-1/云端准入通过。
+PI-1.8/1.9 的内部约束与独立来源状态 View 保留；PI-1.10 已发布严格 raw JSON，当前 PI-1.11 已完成 raw/分块→既有验签/当前登记→受控只读合成链路。不把 satisfied/release/View/解码成功当授权，不宣告整个 PI-1/云端或伙伴体验通过；前置输入/报告不改。
 
-下一按 G03 收口**原始 HTTP/JSON 的严格有界解码**，明确重复键/数值精度/预算/错误边界后再接受控入口，不先加公网端口或绕过认证。真实来源/Evidence、可靠写入/幂等/独立治理与用户控制继续按依赖推进，不将新 View 摘成旧 Record。普通技术取舍自主进行，每个单元仍先只读核对依赖/环境/预算/验收/回滚；真实数据/保留承诺/资源/费用等未定决定不能用代码替代。
+下一按 G03 补**受限传输适配与故障边界**：保持独立认证参数、可信 EOF、接收失败/禁用操作不调度、固定无正文错误，不直接加公网端口或把手动 collector 冒充 HTTP。再按依赖推进真实来源/Evidence、可靠写入/幂等/独立治理与用户控制，不摘新 View 的 Record 回旧 API。普通技术工作继续自主，每单元先核对依赖/环境/范围/验收/回滚；产品意图用具体预期/禁止行为检查，mock 必须标注并在实际实现重复验收，测试数不代替体验。真实数据/保留承诺/资源/费用等未定决定不能用代码替代。
 
 C-01..05 仍未批准，C-06 的零新增费用/无硬地域仅部分澄清。云创建继续停在免费名额/权限门禁，不把“名额不足或未知”改写成耗尽，不借旧项目、不升级/删除/暂停/转移腾名额。只有新证据或确需产品决定时再问，不反复索取普通编辑/测试/修复许可；目标、文档发布不扩成新数据、资源、费用、Ready/合并或部署许可。

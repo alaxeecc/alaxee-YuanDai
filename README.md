@@ -54,7 +54,9 @@
 
 PI-1.7 单一伙伴蓝图已交付；前置 [PI-1.8](contracts/memory-api/provenance/README.md) 来源/长期记忆约束（40 方法/9 单列对照）与 [PI-1.9 Knowledge View](contracts/memory-api/knowledge-view/README.md)（32 方法/8 单列对照）保留完整出处，明确来源不可复验，必要引用无权则整条阻断。它们不是实际授权/存储，未改变 API 0.1 或当前读入口。
 
-当前 **[PI-1.10 原始 JSON 边界](contracts/memory-api/raw-json/README.md)** 增加先限字节的严格解码、有界分块收集和原契约请求预校验；拒绝重复键、静默数值舍入、坏 UTF-8 与预算超限。**48 个离线合成方法通过、13 项检错/故障对照单列**，见[报告](docs/verification/pi110-validation.json)。不是 HTTP/Auth/分发服务，不开放旧工具或真实数据；不同单元计量不相加。原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 未合并、未部署。
+前置 [PI-1.10 原始 JSON 边界](contracts/memory-api/raw-json/README.md) 已发布 6995288，48 方法/13 单列对照；当前 **[PI-1.11 认证只读组合](contracts/identity/RAW_READ_API.md)** 将实际字节解码接入既有验签和临时数据库受控 get/search，36 方法/13 单列对照实际通过，见[报告](docs/verification/pi111-validation.json)。不同单元计量不相加，原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 未合并、未部署。
+
+用行为说：正常授权能读完整假记录；没有身份、未到期但已撤销的会话、另一独立身份/session 借分页凭据都会拒绝；正文不产生权限，写入仍关闭。**这是实际合成安全链路，不是 mock 成功响应，也不是长期伙伴体验**：尚不能真实登录、保存聊天、跨设备延续交流，没有新增伙伴页面或模型调用。行为、禁止行为与对应证据均在上述说明；它们不会把未来 M01–M10 产品情景变成通过。
 
 ## 产品知识领域
 
