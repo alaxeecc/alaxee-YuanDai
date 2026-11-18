@@ -60,3 +60,9 @@ NEW_LOCAL/SAME_LOCAL 是调用方事务内结果，不是已提交或可对外�
 [PI-1.15 说明](governance/README.md) / [报告](../../docs/verification/pi115-validation.json)：在另一次新自有临时合成 PG/Unix socket 验证单 Owner 最多一个已 COMMIT pending、同键关联原预留、单调 control_seq、精确确认与当前头无未决比对，42 方法/17 单列对照；原代码/SQL/锁/报告不改。无自动 TTL/取消/切代/恢复，不将同库控制表当独立恢复域。
 
 确认 digest 仍为可信宿主参数，能在没有本地知识效果时确认；受控清空全部假控制历史后旧 genesis 又会匹配，实际演示缺少外部防回退依据。它不是完整 P-03/两存储协调、真实身份/session 或业务/HTTP 集成；LOCAL 元数据/布尔头匹配不是发布许可。只推进依赖，不批准真实持久化/其他期限/资源/部署。
+
+## 6. 后续独立单元：PI-1.16 两存储无正文效果协调
+
+[PI-1.16 说明](coordination/README.md) / [报告](../../docs/verification/pi116-validation.json)：两个新临时 PG/Unix socket 实际走完控制预留→本地绑定效果→确认→确认后本地重核/Owner 锁内 live-head gate，各自 COMMIT；34 方法/17 单列对照。重复/未知回复不重复效果，已 confirmed 且本地证据丢失时连准备回滚的 INSERT 也不尝试；真实 T21 撤权缺陷已复现并用配对 gate 修复。原源/SQL/报告/pins 不改，不等于原批准追溯扩张。
+
+同主机的两个进程不是独立恢复/权限/故障域；双方历史一起丢失仍可再生成探针，明确是缺少外部恢复锚点。无 generation 切换/旧执行者 fencing/取消/真实恢复、Auth/session、知识业务写入/HTTP 或真实数据许可。返回原型最小 metadata 的 authorization_granted 始终 false；不是 Memory API wire receipt、网络送达证明或可用云端伙伴。
