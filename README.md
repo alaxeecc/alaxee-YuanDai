@@ -52,7 +52,9 @@
 
 **全局仍为 PI-1，整个阶段尚未验收。** PI-0 限定稳定化、PI-1.1–1.3 设计/契约、PI-1.4 临时数据库、PI-1.5 签名身份、PI-1.6 已解析 get/search 只读链路均有各自交付证据；不能把这些局部结果相加当作产品完成度。
 
-PI-1.7 单一伙伴蓝图已交付，前置 [PI-1.8](contracts/memory-api/provenance/README.md) 已有来源/长期记忆约束（40 方法/9 单列对照）。当前 **[PI-1.9 Knowledge View](contracts/memory-api/knowledge-view/README.md)** 增加独立来源状态展示与引用可见性投影：保留完整出处，必要引用无权则整条阻断，明确区分独立确认与原来源可复验性。**32 个离线合成方法通过、8 项检错对照单列**，见[报告](docs/verification/pi19-validation.json)。两单元不相加计产品分数，不是实际授权/存储，不改变 API 0.1 或当前读入口；原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 未合并、未部署。
+PI-1.7 单一伙伴蓝图已交付；前置 [PI-1.8](contracts/memory-api/provenance/README.md) 来源/长期记忆约束（40 方法/9 单列对照）与 [PI-1.9 Knowledge View](contracts/memory-api/knowledge-view/README.md)（32 方法/8 单列对照）保留完整出处，明确来源不可复验，必要引用无权则整条阻断。它们不是实际授权/存储，未改变 API 0.1 或当前读入口。
+
+当前 **[PI-1.10 原始 JSON 边界](contracts/memory-api/raw-json/README.md)** 增加先限字节的严格解码、有界分块收集和原契约请求预校验；拒绝重复键、静默数值舍入、坏 UTF-8 与预算超限。**48 个离线合成方法通过、13 项检错/故障对照单列**，见[报告](docs/verification/pi110-validation.json)。不是 HTTP/Auth/分发服务，不开放旧工具或真实数据；不同单元计量不相加。原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 未合并、未部署。
 
 ## 产品知识领域
 

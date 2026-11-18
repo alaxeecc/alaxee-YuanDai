@@ -1,0 +1,173 @@
+{
+  "scope": "PI-1.10 bounded raw JSON decoding and API 0.1 pre-auth request validation; synthetic offline, not HTTP/Auth or dispatch",
+  "status": "passed",
+  "started_utc": "2026-11-18T03:32:47.081Z",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v22.22.3",
+    "existing_development_dependencies": {
+      "ajv": "8.20.0",
+      "ajv-formats": "3.0.1",
+      "fast-deep-equal": "3.1.3",
+      "fast-uri": "3.1.9",
+      "json-schema-traverse": "1.0.0",
+      "require-from-string": "2.0.2"
+    }
+  },
+  "input_policy": "Ten named public files and six existing pinned development package manifests; package code reused, not a hermetic or security sandbox.",
+  "runner_controls": [
+    {
+      "name": "empty_test_discovery",
+      "kind": "actual_node_process",
+      "observed_exit": 0,
+      "detected": "TEST_COUNT_MISMATCH"
+    },
+    {
+      "name": "duplicate_literal_inventory",
+      "kind": "inventory_check_only",
+      "detected": "DUPLICATE_INVENTORY"
+    },
+    {
+      "name": "unexpected_test_count",
+      "kind": "actual_node_process",
+      "observed_exit": 0,
+      "detected": "TEST_COUNT_MISMATCH"
+    },
+    {
+      "name": "failed_assertion_is_not_pass",
+      "kind": "actual_node_process",
+      "observed_exit": 1,
+      "detected": "TEST_SUITE_FAILED"
+    },
+    {
+      "name": "skip_is_not_pass",
+      "kind": "actual_node_process",
+      "observed_exit": 0,
+      "detected": "NONPASS_TESTS"
+    },
+    {
+      "name": "ignore_decoded_duplicate_keys",
+      "kind": "temporary_source_mutation",
+      "observed_exit": 1,
+      "expected_assertion_tests": [
+        "J09",
+        "J10",
+        "J11"
+      ],
+      "failed_methods": 5
+    },
+    {
+      "name": "allow_silent_decimal_rounding",
+      "kind": "temporary_source_mutation",
+      "observed_exit": 1,
+      "expected_assertion_tests": [
+        "J15",
+        "J18",
+        "J19"
+      ],
+      "failed_methods": 5
+    },
+    {
+      "name": "ignore_raw_snapshot_byte_limit",
+      "kind": "temporary_source_mutation",
+      "observed_exit": 1,
+      "expected_assertion_tests": [
+        "J20",
+        "J21",
+        "J45"
+      ],
+      "failed_methods": 4
+    },
+    {
+      "name": "replace_invalid_utf8",
+      "kind": "temporary_source_mutation",
+      "observed_exit": 1,
+      "expected_assertion_tests": [
+        "J05",
+        "J41"
+      ],
+      "failed_methods": 3
+    },
+    {
+      "name": "skip_frozen_request_validation",
+      "kind": "temporary_source_mutation",
+      "observed_exit": 1,
+      "expected_assertion_tests": [
+        "J28",
+        "J29",
+        "J31"
+      ],
+      "failed_methods": 7
+    },
+    {
+      "name": "ignore_cumulative_collection_limit",
+      "kind": "temporary_source_mutation",
+      "observed_exit": 1,
+      "expected_assertion_tests": [
+        "J38"
+      ],
+      "failed_methods": 2
+    },
+    {
+      "name": "decoder_exception_is_body_free_unavailable",
+      "kind": "temporary_source_fault",
+      "observed_exit": 0,
+      "observed_diagnostic": "DECODE_UNAVAILABLE"
+    },
+    {
+      "name": "validator_exception_is_body_free_unavailable",
+      "kind": "temporary_source_fault",
+      "observed_exit": 0,
+      "observed_diagnostic": "VALIDATION_UNAVAILABLE"
+    }
+  ],
+  "exclusions": [
+    "real memory/private checkpoint/user computer",
+    "cloud/DB/ports/HTTP/MCP/model calls",
+    "HTTP framing/headers/Content-Length/Transfer-Encoding/content encoding/decompression/TLS",
+    "slow-client timeout, connection/concurrency/rate/process memory limits",
+    "authentication/authorization/sensitive-content detection",
+    "operation dispatch, writes/receipts/canonical request digests",
+    "current Source/Evidence permissions, provenance integration or final publication",
+    "persistence/deletion/backup/restore",
+    "Windows/client acceptance"
+  ],
+  "inputs_sha256": {
+    "contracts/memory-api/raw-json/decode.mjs": "f94a272130002ec28ff6a58d79f545afa0f0ab311d7015f9a4d0a21e51df0cc4",
+    "contracts/memory-api/raw-json/request.mjs": "c3ac06f2cdde5857ce518371fa311d910dedcc82d9237a0cfb99036b89e7b47d",
+    "contracts/memory-api/raw-json/fixtures.mjs": "2d7c6a22cfe8143dce324ac64999e10b8debc55973f08a9603e451d1e9af7e96",
+    "contracts/memory-api/raw-json/test.mjs": "cbe9fb374fadfa75e692986e5c987fc98b22fde0b20e7a601c52e7c1201d70e0",
+    "contracts/memory-api/validate.mjs": "fc21b0477b64b0eb050f9b100e0a8ee430a1b47c95a565f9048dd778d213cfa1",
+    "contracts/memory-api/v0.1/schema.json": "409e29ef1ca4d5504a8bed7c6be62c62d2b4c2e0a3e1429b5315fb1f08e7d0d3",
+    "contracts/memory-api/v0.1/operations.json": "f88de347fe619b4f21c1f221c4968d4d327a0c4e96a2172e5562c9ff5037647d",
+    "contracts/memory-api/package.json": "e53af0a2c5c7803b46d95b5db76db547fc373957df5990678ead7c5f4ce2eec0",
+    "contracts/memory-api/package-lock.json": "1f483396e223f82922fa8700144e2ab93a20c9b9e706ef6028e902a7b8f18731",
+    "scripts/verify_pi110.mjs": "50fd76d3ac910573168f8e4339d758d00408cd04faa4f428146827bfd2881ad5"
+  },
+  "installed_manifest_sha256": {
+    "contracts/memory-api/node_modules/ajv/package.json": "1f9033ee5a6515e7d76938b7072941862d1ed228a6879cc7fe10cdeb75107989",
+    "contracts/memory-api/node_modules/ajv-formats/package.json": "402fb4bcfa457f0226813f3976ac42839dd619907c075c108efba8600d7edb69",
+    "contracts/memory-api/node_modules/fast-deep-equal/package.json": "a5c63940db0260739be9e2ac67f3aac268df4db5770420ee4e34e493152f97d2",
+    "contracts/memory-api/node_modules/fast-uri/package.json": "06728ad83c4df979c6895d089452622441e34afe9b1c24584e2acac8d94a2876",
+    "contracts/memory-api/node_modules/json-schema-traverse/package.json": "156fb24af02845c190701360d06dfda35ef04282e34a734289ea9535ad9819ae",
+    "contracts/memory-api/node_modules/require-from-string/package.json": "c0002f7d4c7d7e2a885cf0f97226344902417c3a0980f2beca41962d2bc1f6d8"
+  },
+  "syntax": {
+    "checked_modules": 6
+  },
+  "suites": {
+    "raw_json_request": {
+      "unit": "node_test_methods",
+      "total": 48,
+      "passed": 48,
+      "failed": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    }
+  },
+  "input_fingerprints_unchanged": true,
+  "disposable_copy_removed": true,
+  "finished_utc": "2026-11-18T03:32:53.702Z"
+}

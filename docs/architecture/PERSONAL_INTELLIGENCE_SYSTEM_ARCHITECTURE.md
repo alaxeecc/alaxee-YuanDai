@@ -620,7 +620,8 @@ EI 工作必须遵守 PROJECT_STATE 的唯一当前工作单元；即使 EI 路�
 - PI-0 文件稳定化与合成演示见[限定收尾](../verification/PI_0_CLOSEOUT.md)，不认证用户 Windows、完整 MCP 或真实迁移。
 - [PI-1.1](PI_1_FOUNDATION_CONTRACTS.md)、[PI-1.2](../../contracts/memory-api/README.md)、PI-1.3 [身份](PI_1_3_IDENTITY_CONTROL.md)/[保护](PI_1_3_DATA_PROTECTION.md)/[门禁](PI_1_3_RELEASE_GATES.md)已形成公共设计与契约；设计不当作服务行为。
 - [PI-1.4](../verification/PI_1_4_POSTGRES_VALIDATION.md)、[PI-1.5](../verification/PI_1_5_IDENTITY_VALIDATION.md)、[PI-1.6](../verification/PI_1_6_READ_API_VALIDATION.md)分别提供临时合成 SQL、真实签名身份、两个已解析只读操作的证据，不相加当产品分数。get 按 ID 读取，search 仅做字面 title 查询，不是语义/完整经历召回；非空 Source/Evidence 等未支持路径失败关闭。
-- PI-1.7 仅八文档整合/复审；[PI-1.8](../../contracts/memory-api/provenance/README.md) 的[40 方法/9 对照](../verification/PI_1_8_PROVENANCE_VALIDATION.md)是内部约束实证，当前 [PI-1.9](../../contracts/memory-api/knowledge-view/README.md) 的 32 方法/8 单列对照验证独立来源状态 View 与必要引用披露投影。计量不相加，均不认证真实来源/授权/快照或持久存储；原 API/SQL/旧报告与 TCB 局限保留，无云调用/真实记忆访问。
+- PI-1.7 仅八文档整合/复审；[PI-1.8](../../contracts/memory-api/provenance/README.md) 的[40 方法/9 对照](../verification/PI_1_8_PROVENANCE_VALIDATION.md)是内部约束实证；前置 [PI-1.9](../../contracts/memory-api/knowledge-view/README.md) 的 32 方法/8 单列对照验证独立来源状态 View 与必要引用披露投影。计量不相加，均不认证真实来源/授权/快照或持久存储；原 API/SQL/旧报告与 TCB 局限保留，无云调用/真实记忆访问。
+- 当前 [PI-1.10](../../contracts/memory-api/raw-json/README.md) 以 48 合成方法/13 单列对照验证严格原始 JSON、重复键/数值精度、实际字节/树预算、有界分块收集及冻结请求校验；未实现 HTTP/Auth 或接入 PI-1.6，解码结果始终 authorization_granted=false。
 
 ### 17.2 缺口表（规划顺序，不是新 Act）
 
@@ -628,14 +629,14 @@ EI 工作必须遵守 PROJECT_STATE 的唯一当前工作单元；即使 EI 路�
 |---|---|---|
 | G01 云端身份/多设备 | Owner/Actor 契约、签名/撤销隔离实验 | 真实登录/配对/刷新、受保护凭据、Client 管理、实际独立环境与两端集成；PI-2 前需资源/预算和适用设计门禁 |
 | G02 来源与长期经历 | Source/Evidence 语义，PI-1.8 内部约束，PI-1.9 独立 View/引用披露投影，均有合成证据 | 仍缺真实来源/Evidence 与当前元数据披露授权核验、持久控制/存储和删除传播；C-01/02 未定。DTO 不是已接入客户端的来源全功能或真实数据许可 |
-| G03 可靠读写入口 | API 0.1 的 11 操作契约、局部 SQL 与 parsed get/search | 原始 HTTP/JSON 边界、完整写入/审核/历史、幂等/receipt/已用键、来源控制、MCP 传输及故障/并发证据；不是给旧九工具直接加公网端口 |
+| G03 可靠读写入口 | API 0.1 的 11 操作契约、局部 SQL、parsed get/search 与 PI-1.10 严格有界原始 JSON 预校验 | 认证/受控入口组合、真实 HTTP/framing/资源边界、完整写入/审核/历史、幂等/receipt/已用键、来源控制、MCP 传输及故障/并发证据；不是给旧九工具直接加公网端口 |
 | G04 个人/交互/行为档案 | 当前有效知识与派生依赖原则 | 类型化 Profile/长期 Episode/角色配置、生成与失效/纠正规则及受控入口；PI-1 收口后按 PI-3 实现，不把任意 payload 当成完成领域 |
 | G05 检索与 Runtime | 受控字面搜索和分页；Core/Card/Context 分工 | 话题/时间线/关系检索、场景装载、上下文预算、依赖复核、模型适配与固定质量基线；PI-4，不先引入无收益证据的向量服务 |
 | G06 用户控制与数据退出 | 当前 Grant/屏障/删除状态及 UI 要求的设计 | 可信查看/纠正/拒绝/不记录/撤权入口、删除派生传播与可见进度；首次真实持久化前必须具备必要基线，不能拖到 PI-6 |
 | G07 保护、治理与恢复 | PI-1.3 规格及迁移/回滚准入 | 实际密钥/副本清单、独立治理与已用键恢复、备份还原/旧状态对账、删除窗和真实迁移许可；尚无恢复 SLA，不因云端或测试通过自动满足 |
 | G08 应用与互操作 | 单一伙伴 A/B/C、PIC、Cline 可选接入方向 | 一体化文字/任务体验、精确 Card、受支持事件、语音/形象、更多入口/离线及受限电脑工具均未实现；不以多智能体为前提，电脑能力须另有可靠性证据与授权 |
 
-G02 的内部约束和来源状态 View 子集已由 PI-1.8/1.9 实现；下一按 G03 收口原始 HTTP/JSON 有界严格解码，再接受控入口。不将 satisfied/View 当授权，不摘出新 View 的 Record 绕回旧 API 0.1，不删空 source_refs；当前 PI-1.6 非空 Source/Evidence 仍失败关闭。真实来源/期限/云资源与整个阶段门禁保留。
+G02 的内部约束和来源状态 View 子集已有 PI-1.8/1.9，G03 的原始 JSON 预校验已有 PI-1.10；下一组合受信任认证/受控只读分发，再补完整传输与写入治理。不将 satisfied/View/解码成功当授权，不摘出新 View 的 Record 绕回旧 API 0.1，不删空 source_refs；当前 PI-1.6 非空 Source/Evidence 仍失败关闭。真实来源/期限/云资源与整个阶段门禁保留。
 
 **整体结论：方向已有且可复用，当前缺的是把批准的契约和剩余能力按依赖做成云端可用闭环；不是重新定义产品，也不是已拥有长期记忆伴侣。**
 

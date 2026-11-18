@@ -1,6 +1,6 @@
 # ALAXEE Personal Intelligence — 持续学习与工程智能路线图
 
-> 状态：EI-0 与 PI-1.1–1.8 已按范围交付；当前 PI-1.9 为独立来源状态 View/引用披露投影，未启用持续采集/云服务
+> 状态：EI-0 与 PI-1.1–1.9 已按范围交付；当前 PI-1.10 为严格有界原始 JSON/请求预校验，未启用 HTTP/持续采集/云服务
 > 适用项目：ALAXEE Personal Intelligence
 > 架构原则：云端优先、获准来源上的自动采集、证据驱动、跨 Agent 受控复用、最小化设备依赖
 
@@ -147,7 +147,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ### EI-0 — 保护现有数据完整性（PI-0 文件基础）
 
-状态：PI-0.1/PI-0.2 的定向实现、合成回归和假数据入口已交付 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，限定工程证据已复核，[工程收尾清单](../verification/PI_0_CLOSEOUT.md)已归档，未合并。随后 PI-1.1/1.2/1.3 交付基础/契约/安全运维设计，PI-1.4/1.5/1.6 交付临时假数据库、签名身份与两个已解析只读操作的隔离证据；前置 PI-1.7/1.8 分别交付文档与内部约束，当前 PI-1.9 已实现独立来源状态 View/引用披露投影，以 [PROJECT_STATE](../../PROJECT_STATE.md) 为准。实现与公开证据见 [PI-0.2 说明](../verification/PI_0_2_UPDATE_INTEGRITY.md)。读视图去重/no-op 不删除旧物理版本，数据库实验也不代表整个 PI-0、真实迁移、Windows、云端或产品已验收。真实目标历史单次检查汇总仍私有，本轮不重复读取。
+状态：PI-0.1/PI-0.2 的定向实现、合成回归和假数据入口已交付 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，限定工程证据已复核，[工程收尾清单](../verification/PI_0_CLOSEOUT.md)已归档，未合并。随后 PI-1.1/1.2/1.3 交付基础/契约/安全运维设计，PI-1.4/1.5/1.6 交付临时假数据库、签名身份与两个已解析只读操作的隔离证据；前置 PI-1.7/1.8 分别交付文档与内部约束，前置 PI-1.9 已实现独立来源状态 View/引用披露投影；当前 PI-1.10 补原始 JSON 严格有界解码与请求预校验，以 [PROJECT_STATE](../../PROJECT_STATE.md) 为准。实现与公开证据见 [PI-0.2 说明](../verification/PI_0_2_UPDATE_INTEGRITY.md)。读视图去重/no-op 不删除旧物理版本，数据库实验也不代表整个 PI-0、真实迁移、Windows、云端或产品已验收。真实目标历史单次检查汇总仍私有，本轮不重复读取。
 
 目标：确保现有 JSONL 系统的写入和更新不会制造重复记录或破坏文件。
 
@@ -256,9 +256,9 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ## 11. 当前执行顺序与边界
 
-EI-0 与 PI-1.1–1.8 前置结果和局限保留。用户明确要求正式开发、普通技术工作自主推进；当前唯一单元 **PI-1.9** 在 G02 内实现独立 Knowledge View/纯投影和合成证据，不改变 API 0.1 或启用真实来源授权。必要引用无权时整条阻断，不删空出处或自动升级背书；不开放采集、设备或云资源。
+EI-0 与 PI-1.1–1.9 前置结果和局限保留。用户明确要求正式开发、普通技术工作自主推进；当前唯一单元 **PI-1.10** 在 G03 内实现严格有界原始 JSON、分块收集和冻结 API 0.1 请求预校验，不连接 HTTP/Auth/操作分发或真实来源。必要引用无权时整条阻断的既有规则不变，不开放采集、设备或云资源。
 
-[PI-1.9](../../contracts/memory-api/knowledge-view/README.md) 的 32 个方法/8 项单列对照通过，不与 PI-1.8 或数据库套件相加。下一按 G03 收口原始 HTTP/JSON 严格有界解码及受控入口，当前 parsed 入口的非空引用仍禁用。EI-1 不因局部验证整体通过，不重跑未变套件或用底层分数代替个人记忆闭环；同一时间只有一个单元，实际状态以 PROJECT_STATE 为准。
+[PI-1.9](../../contracts/memory-api/knowledge-view/README.md) 的 32 方法/8 单列对照保留；当前 [PI-1.10](../../contracts/memory-api/raw-json/README.md) 的 48 方法/13 单列对照实际通过，计量不相加。下一按 G03 组合此边界与受信任认证/受控只读分发，再补完整传输、写入/幂等/独立治理；当前 parsed 入口的非空引用仍禁用。EI-1 不因局部验证整体通过，不重跑未变套件或用底层分数代替个人记忆闭环；同一时间只有一个单元，实际状态以 PROJECT_STATE 为准。
 
 执行约束：
 
