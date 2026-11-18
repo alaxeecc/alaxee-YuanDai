@@ -1,23 +1,32 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> 当前检查点：屏幕小世界 / 连续虚拟生活线 / 靠近屏幕贴脸注视的五文档蓝图补充，已按用户明确批准的 Act 完成文档与静态复核；不是应用开发。前置 PI-1.22 已发布 `054549991359d530e50f804e20e259d057e37eb7`，首次正式36/36实际双PG方法＋30单列对照证据保留，本次不重跑未变套件；整个 PI-1/G03/G07/P-03/R 未验收，M01–M10、W01–W08 未运行。
+> 当前检查点：按用户对已批准蓝图的进一步澄清，继续在原五文档范围内校正为壁纸式世界场景优先，像屏幕里是另一个世界；桌宠/独立窗口留待后续，不并列为首版要求。前置世界/生活线/贴屏蓝图已发布 `5d730caf2dd088599f5208ed5214aba8aee2876c`；本次文档与静态复核完成，非新技术Act或应用许可。PI-1.22证据保留、整个PI-1/G03/G07/P-03/R仍未验收，M01–M10、W01–W08未运行。
 > 代码以当前 Git/工作区为准，运行证据按单元与输入指纹区分；远端快照不是 CI、合并或部署证明。
 
 ## 当前唯一工作单元
 
 - **全局阶段：** PI-1 — 架构与数据契约设计；PI-1.1–1.22 各自限定证据保留。本次仅补产品/架构文档，不新增全局阶段、不跳 Core/Runtime/用户控制依赖，不进入 PI-2；不追认整个 PI-0、Windows、完整 MCP 或产品可用。
-- **当前单元：** 经审查批准的五文档蓝图补充：在 Master Plan、系统架构、Companion 及根 README、PROJECT_STATE 中记录她的屏幕小世界、场景/日程/生活线、桌宠/壁纸式场景/独立窗口、从活动处走近屏幕并把脸贴在虚拟屏幕平面上注视说话。共享同一身份与获准记忆，补世界/真实用户/工具结果、实际后台/离线推演与感知边界及未来 W01–W08；不开发应用、API/SQL、测试报告、资产或设备集成。
+- **当前单元：** 同五文档内的产品优先级校正：Master Plan、系统架构、Companion及根README、PROJECT_STATE统一壁纸式世界场景为首要体验；桌宠/独立窗口只是用户提出过的备选，后续再考虑。未来W01改为首要世界场景的身份/记忆/生活线连续，不要求首版三外壳或跨壳切换；走近/面部贴屏/注视与数据/时间/感知边界不变。不得借此选定原生系统壁纸技术或实现应用。
 - **前置交付：** PI-0 稳定化、PI-1.1–1.3 契约/保护设计、PI-1.4–1.22 各自隔离实现/设计及证据均在原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 按独立提交区分。最近 PI-1.22 的36/36＋30只覆盖原本地同一会话/xid/Owner仍存活的再观测/安全退役，非跨实例持久隔离/启动或进程丢失恢复；具体证据见下，旧源/SQL/契约/报告/pins不动。
-- **当前状态：** 五文档目标与职责已完成并通过文档一致性/链接/diff复核，供产品复审；本单元独立提交与原Draft #6发布的精确SHA/远端状态以Git/PR Commits回读为准，静态结果见下方本单元检查点。不运行数据库、应用或模型/语音，不制作角色资源。真实登录/来源/Evidence/云端多设备、生产身份/ledger/receipt、Profile/Card/Runtime、伙伴/世界生活系统、桌宠/壁纸/贴屏动画或备份恢复均未实现；文档审批不等于这些功能通过验收。
+- **当前状态：** 用户已直接澄清产品优先级并要求继续，本次沿既有批准范围完成文档/未来W01校正与静态复核，供产品复审；本分支独立提交/原Draft更新的精确SHA/发布状态以Git/PR回读为准，验证见下方当前检查点。前置5d730ca的5远端文档/315980字节已核。无真实登录/来源/云端多设备、Profile/Card/Runtime、伙伴/世界生活系统、壁纸集成或贴屏动画实现，不运行数据库/模型/语音或新增角色资产。
 - **当前分支：** `arena/ea1d33df-alaxee-personal-intelligence`；原始 main 基线 `1ca9286275e1cb671a9501f305a8f87608c5fad9`。Arena 分支固定，顺序单元用独立提交区分，不创建/切换分支。
-- **Git 发布锚点：** PI-0.2 原实现 `b34a638d836212ab50cf8f226a1a3a7a05dce896`，只读补充 `497e1dd3413f6a827c7450d38eb9b5a1411c88f8`、收尾 `a4e1fbca3871994f5c11c343b7c4937502557b55`；PI-1.1 `b7c3f20235fd988bca1e288205b25f0a299e614a`，PI-1.2 `5b337a9237b4f0c9e611e84926f349ee188266b4`，PI-1.3 `445efd83d81dcdefdf2dd98bda04e8a5eac047b1`，PI-1.4 `1f90c72db804c06279928a0ba758ced77ebf230b`，PI-1.5 `93d73fb6acc658a334fe3e74180da2d1a73dfaa4`，PI-1.6 `2e20d3b2da23fcb36e5540eecae831a4008309d4` 均已推送。PI-1.7 首版 `da37874e7f8dcd4261a054e5167287d93a4f6239`、单一伙伴复审 `aa06de773bc5362fe940a4f194133c8c2686eda6` 已推送；PI-1.8 `a3dff709ddd6f8be97776f9ead19dd7d6761c868` 已推送；PI-1.9 `179a9a698c198465cacfaf56742a16938602f2b4` 已推送；PI-1.10 `699528819aedaa1722c1f1a41b53c62a0f5203c8` 已推送；PI-1.11 `0370493457a276a3a9d2ed4a1523c59a51f770bc` 已推送；PI-1.12 `2909ea86cd6aa2f4e3351924afcb5ec82481a6ef` 已推送；PI-1.13 `16c888a207e1c35901f7e75b2878641fa2b7b683` 已推送；PI-1.14 `25eb295dcc16336ec2364514d5ee6e1d7f8451fa` 已推送；PI-1.15 `b3f98033a5e94a709ad488c0fc53a1778cef7973` 已推送；PI-1.16 `2649f67e367e332042c630907d0e854fe0c7926c` 已推送；PI-1.17 `3a5b6d4699dae9ab2e1f5f18a4956b0f5923f0ab` 已推送；PI-1.18 `753b6d3244f69910e4c69a3afe2a82f84287a041` 已推送；PI-1.19 `114070c5122e006d82e83414d1bb5510ca77c1a2` 已推送；PI-1.20 `1faa9bdd0f95f8763041a13e2962cb4c2d564a3e` 已推送、14远端blobs已核；PI-1.21 `ec1856caafdf1f461ba22a08e0ea394444498767` 已推送、16远端blobs已核；PI-1.22 `054549991359d530e50f804e20e259d057e37eb7` 已推送、17远端blobs已核；本次五文档另作独立提交，精确SHA/发布状态以包含本检查点的Git/PR Commits为准。
+- **Git 发布锚点：** PI-0.2 原实现 `b34a638d836212ab50cf8f226a1a3a7a05dce896`，只读补充 `497e1dd3413f6a827c7450d38eb9b5a1411c88f8`、收尾 `a4e1fbca3871994f5c11c343b7c4937502557b55`；PI-1.1 `b7c3f20235fd988bca1e288205b25f0a299e614a`，PI-1.2 `5b337a9237b4f0c9e611e84926f349ee188266b4`，PI-1.3 `445efd83d81dcdefdf2dd98bda04e8a5eac047b1`，PI-1.4 `1f90c72db804c06279928a0ba758ced77ebf230b`，PI-1.5 `93d73fb6acc658a334fe3e74180da2d1a73dfaa4`，PI-1.6 `2e20d3b2da23fcb36e5540eecae831a4008309d4` 均已推送。PI-1.7 首版 `da37874e7f8dcd4261a054e5167287d93a4f6239`、单一伙伴复审 `aa06de773bc5362fe940a4f194133c8c2686eda6` 已推送；PI-1.8 `a3dff709ddd6f8be97776f9ead19dd7d6761c868` 已推送；PI-1.9 `179a9a698c198465cacfaf56742a16938602f2b4` 已推送；PI-1.10 `699528819aedaa1722c1f1a41b53c62a0f5203c8` 已推送；PI-1.11 `0370493457a276a3a9d2ed4a1523c59a51f770bc` 已推送；PI-1.12 `2909ea86cd6aa2f4e3351924afcb5ec82481a6ef` 已推送；PI-1.13 `16c888a207e1c35901f7e75b2878641fa2b7b683` 已推送；PI-1.14 `25eb295dcc16336ec2364514d5ee6e1d7f8451fa` 已推送；PI-1.15 `b3f98033a5e94a709ad488c0fc53a1778cef7973` 已推送；PI-1.16 `2649f67e367e332042c630907d0e854fe0c7926c` 已推送；PI-1.17 `3a5b6d4699dae9ab2e1f5f18a4956b0f5923f0ab` 已推送；PI-1.18 `753b6d3244f69910e4c69a3afe2a82f84287a041` 已推送；PI-1.19 `114070c5122e006d82e83414d1bb5510ca77c1a2` 已推送；PI-1.20 `1faa9bdd0f95f8763041a13e2962cb4c2d564a3e` 已推送、14远端blobs已核；PI-1.21 `ec1856caafdf1f461ba22a08e0ea394444498767` 已推送、16远端blobs已核；PI-1.22 `054549991359d530e50f804e20e259d057e37eb7` 已推送、17远端blobs已核；世界/生活线/贴屏五文档 `5d730caf2dd088599f5208ed5214aba8aee2876c` 已推送、5远端blobs/315980字节已核；本次优先级校正另作独立提交，精确SHA/发布状态以包含本检查点的Git/PR Commits为准。
 - **既有授权与决定：** 用户持续要求无真实决策不必停止；在可靠写入 Plan 中明确选择 `deleted_memory_replay_marker_policy=allow_minimal_protected_markers`：删除正文后可保留受保护、无正文/聊天/凭据的最小防重复/防复活标记，仅用于去重、防受控旧请求复活及恢复对账；不能用于记忆召回/画像/模型上下文。必要 ID/版本/摘要仍是个人元数据，可能比正文留得更久；相应身份永久退役、受控旧副本/队列与治理安全对账等条件满足后清理。这只确认 C-02 的该子规则，**不是**真实数据持久化、保留天数、receipt 窗口、全部 C-02/独立设施或部署许可。PI-1.13/14/15 当时分别限离线指纹/本地 ledger/控制存储；PI-1.16 仅协调无正文效果/绑定结果/控制确认与配对 gate，PI-1.17 仅本地事务许可/锁屏障；PI-1.18 另经有界 Plan→Act，仅复用既有 pins/新自有临时合成 PG 补控制侧许可/条件维护与已提交原 pending 私有对账，不执行/新预留、不清缺证明/回滚/未知 pending，内部过期 marker 不重发 receipt/引用。前置 PI-1.19 仅离线终态模型（30/25、9,216 限定调度），无 SQL/取消 API。前置 PI-1.20 经有界 Plan→Act，仅在一个新临时合成 PG 实现原 issue/已提交注册、连续本地 journal 与严格关闭（39/32）；自身无控制确认。前置 PI-1.21 在120交付后完成只读依赖 Plan，用户通过 `pi121_plan_review=approve_act` 明确批准 Act：只复用既有 pins/新自有临时合成双PG，新增独立版本控制终态历史，先预留实际COMMIT再合成桥接注册、本地终态实际COMMIT后重新取Owner证明并持至控制实际结算。配对不执行效果/新预留/补注册/关闭，不删除pending；未知控制结算保留连接/锁并封闭实例。旧源/SQL/generation/历史/报告/pins不改，无安装/真实数据/云/费用/业务/HTTP/完整取消或恢复许可，宿主/桥接/管理员仍为TCB。前置PI-1.22在121交付后先只读核依赖/真实Git/原Draft，用户通过 `pi122_plan_review=approve_act` 明确批准仅存活窗口内原事务再观测/安全退役；使用新自有临时合成双PG/既有pins，原本地会话/事务/Owner必须存活，不接管旧实例或扩大到进程丢失恢复。再观测不执行效果/确认/新预留/补注册/关闭/fence、不删pending，无法证明仍隔离，无跨实例持久隔离/启动门禁或独立当前头/不同恢复域。旧源/SQL/历史/报告/pins冻结，无安装/真实数据/资源/云/费用/业务/HTTP许可。不把marker产品选择或旧实验批准追溯扩大到全部未来Act、真实持久化、其他期限/来源/资源/部署。
-- **本次文档批准：** 用户明确希望一位有形象、屏幕世界、不同场景/持续日常，能聊天也能办事的伙伴；审查五文档Plan后补充“靠近屏幕来靠近我，把脸贴在屏幕上，注视着我说话……不只是转头，批准”。本次批准只覆盖这五份文档的编辑、必要静态复核、当前固定分支独立提交/推送及原Draft #6更新；不新增应用/模拟器、Schema/API/SQL/报告、角色资产、安装、供应商/付费选择、真实数据或设备/摄像头/麦克风/读屏/位置追踪/云/资源/费用许可，也不批准所有未来Act。
+- **前置文档批准：** 用户明确希望一位有形象、屏幕世界、不同场景/持续日常，能聊天也能办事的伙伴；审查五文档Plan后补充“靠近屏幕来靠近我，把脸贴在屏幕上，注视着我说话……不只是转头，批准”。本次批准只覆盖这五份文档的编辑、必要静态复核、当前固定分支独立提交/推送及原Draft #6更新；不新增应用/模拟器、Schema/API/SQL/报告、角色资产、安装、供应商/付费选择、真实数据或设备/摄像头/麦克风/读屏/位置追踪/云/资源/费用许可，也不批准所有未来Act。
+- **本次澄清与继续范围：** 用户指出桌宠、壁纸、独立窗口只是提出过的实现备选，倾向“类似壁纸的场景，就好像屏幕里是另一个世界一样”，桌宠/独立窗口可能后续再考虑，并明确可以继续工作。本次按这项对已批准蓝图的直接纠正继续普通文档校正、必要静态复核及当前分支独立提交/原Draft交付，不反复索取普通编辑许可；不把“继续”扩成下一技术Act、应用/引擎/资产/安装、真实数据/感知/设备/云/资源/费用或Ready/合并/部署许可。
 - **云端停点：** 用户确认组织为 Free，但可用免费名额不足或未知，不据此断言额度耗尽；可建权限/区域/独立账单证据未确认。无硬性地域约束、零新增费用不是资源创建许可；不升级、不删除/暂停/转移旧项目腾名额、不借用已有项目做测试。
 - **历史单独数据授权（已执行，不延续到本轮）：** 用户选择“允许，仅只读检查”，限定当次 PI-0 收尾读取 **Arena 中本项目现有的 `data/memory`**，核对格式、版本冲突和历史结构。不输出正文或事实 ID、不修改记忆/删锁/上传/同步；汇总仅保存在 Git 忽略的 `backups/` 私有检查点，不提交到代码仓库。不包括用户电脑、其他存储根、模型/Machine ID、内容导出或任何写入；不能解释为长期、自动、重复或跨目标的采集许可。私有检查点不随 Git 克隆分发，其他环境不得假定它存在。
 - **仍禁止：** 转 Ready、合并、推送 main、修改 PR #4/#5、强推/破坏历史、收费/云资源创建或变更、Actions 触发、部署、同步、采集上传真实记忆/真实对话、连接现有或真实数据库、云业务行/用户/密钥/秘密读取，以及真实迁移/覆盖/删除。本次文档单元不执行任何数据库操作；既有隔离实验批准不能沿用为新实验、真实存储/用户设备/摄像头/读屏的许可，检查器/测试的存在不构成真实存储的读取授权。
 
-## 屏幕小世界 / 连续生活线 / 贴屏互动蓝图补充（当前，文档与静态复核完成）
+## 壁纸式世界场景优先 / 其他形式后续可选（当前，仅文档）
+
+- **主次关系：** 首要体验像屏幕里存在另一个世界，她生活在其中并可走近/贴屏注视交流；桌宠/独立窗口后续再评估，不是三个并列目标，不作为首版必需外壳或跨壳切换验收。未来若增加呈现仍须复用同一身份、获准记忆与连续生活线。
+- **体验与技术分开：** 壁纸式描述世界感，不在本次选定操作系统原生壁纸接口、桌面层窗口或其他承载；临时验证载体也不能自动成为最终产品窗口/桌宠决定或壁纸集成通过。基础记忆管理/文字入口建议不变，不反向把最终伙伴规定为独立聊天窗。
+- **精确范围：** 仍只有下方既有五路径；修正当前目标、依赖与未来W01，保留W02–W08、M01–M10原行、贴屏动作及数据/时间/感知治理要求，不增全局阶段。前置5d730ca和122及更早证据不重写、不重跑未变套件；下方旧“三种形式”记录仅为历史备选，不覆盖本次主次澄清。
+- **本轮验证：** 自有临时目录的一次性Node内置模块文档检查器与 `git diff --check` 已通过；仅5个既有Markdown路径、UTF-8/LF/尾换行/无尾空白/常规0644，289本地链接（19含片段）/6显式锚点/137不同目标有效，并核18个指向本五文档的片段引用。170受选公开源/脚本/规范/报告/pins（含Agent规则与EI子路线）同父5d730ca字节/模式，PI-1.22报告32输入SHA-256仍匹配；Master完整阶段章节、架构8个PI行/10个M行/W02–W08原行/G01–G07、2个迁入来源段、Companion空间/时间/数据边界和本文件前置蓝图及122更早证据正文保留。W01仅按用户优先级修正，无新增通过体验数。最终暂存复核、实际命令与发布回读见原Draft说明，临时检查器/汇总不入仓库并于收口清理；不是应用/数据库套件、性能或独立安全审计。
+- **发布与未做：** 固定分支独立提交/推送、原Draft #6保持Open/Draft；精确SHA以包含本检查点的Git/PR为准。不改代码/API/SQL/契约/报告/pins，不开发应用/mock/世界模拟/角色资产或桌面集成，不选服务/引擎、不安装、不读取真实数据/私有检查点/用户设备或调用感知/模型/语音/云，不创建资源/费用，不转Ready/合并/推main/部署/同步或主动触发Actions；M01–M10、W01–W08均未运行。
+
+## 屏幕小世界 / 连续生活线 / 贴屏互动蓝图补充（5d730ca，前置文档交付）
 
 | 本次允许改动的文档 | 补充职责 |
 |---|---|
@@ -464,8 +473,8 @@ node scripts/verify_pi02.mjs --python /usr/bin/python3 --report docs/verificatio
 
 ## 用户现在能看到什么
 
-- 产品入口为 [README](README.md)、[Master Plan](docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md)、[统一架构](docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md)与[长期记忆/Companion](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md)。本次补入屏幕小世界、连续生活线与贴屏注视的未实现目标、三种呈现与未来W验收；方向/缺口可直接对照，不要求用户重新定义同一目标，文档不是新的交互演示。
-- 原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)：前置 PI-0–PI-1.22 与当前五文档蓝图补充按提交区分；[存活窗口再观测/资源退役](contracts/postgres/settlement-observation/README.md)有实际双PG36方法/30单列对照，但只在原本地同一会话/xid/Owner仍存活时可用，不是跨实例持久隔离/启动或进程丢失恢复；[本地 terminal journal](contracts/postgres/outcome-journal/README.md)本身无控制确认/跨库取消，[新控制配对](contracts/postgres/terminal-confirmation/README.md)只精确确认原终态；[终态历史模型](contracts/governance/outcome-history/README.md)仅离线，[已提交/缺证明行为对照](contracts/postgres/reconciliation/README.md)、[本地许可/锁顺序](contracts/postgres/fencing/README.md)、[普通协调](contracts/postgres/coordination/README.md)、[控制存储](contracts/postgres/governance/README.md)、[本地效果探针](contracts/postgres/idempotency/README.md)与前置 [HTTP 说明](contracts/identity/HTTP_READ_API.md)区分实际路径、受控故障和禁止行为。真实登录、聊天保存、跨设备交流和模型伙伴仍不可用，没有新增交互页面；模型/合成证据不是产品验收或记忆同步。
+- 产品入口为 [README](README.md)、[Master Plan](docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md)、[统一架构](docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md)与[长期记忆/Companion](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md)。前置5d730ca补入世界/生活线/贴屏目标，本次进一步明确壁纸式世界场景优先、桌宠/独立窗口后续可选及未来W01的相应范围；方向/缺口可直接对照，不要求用户重新定义同一目标，文档不是新的交互演示。
+- 原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)：前置 PI-0–PI-1.22、5d730ca世界蓝图与当前优先级校正按提交区分；[存活窗口再观测/资源退役](contracts/postgres/settlement-observation/README.md)有实际双PG36方法/30单列对照，但只在原本地同一会话/xid/Owner仍存活时可用，不是跨实例持久隔离/启动或进程丢失恢复；[本地 terminal journal](contracts/postgres/outcome-journal/README.md)本身无控制确认/跨库取消，[新控制配对](contracts/postgres/terminal-confirmation/README.md)只精确确认原终态；[终态历史模型](contracts/governance/outcome-history/README.md)仅离线，[已提交/缺证明行为对照](contracts/postgres/reconciliation/README.md)、[本地许可/锁顺序](contracts/postgres/fencing/README.md)、[普通协调](contracts/postgres/coordination/README.md)、[控制存储](contracts/postgres/governance/README.md)、[本地效果探针](contracts/postgres/idempotency/README.md)与前置 [HTTP 说明](contracts/identity/HTTP_READ_API.md)区分实际路径、受控故障和禁止行为。真实登录、聊天保存、跨设备交流和模型伙伴仍不可用，没有新增交互页面；模型/合成证据不是产品验收或记忆同步。
 - PI-0 前置提供的 Arena 临时 LIVE PREVIEW「记忆基础 · 假数据体验」，`0.0.0.0:3000`；本轮未重启或重新验证其在线状态，刷新会重新建立假数据会话。本地复现为 `node demo/server.mjs`，无需 npm install；不在用户电脑后台自动运行，也不是正式部署。
 - 三个内置修改选项，及“04 只读检查”的当前会话/五种固定样本，无个人信息输入。默认最多 32 个临时会话、每会话 40 次实际更新、约 30 分钟不活跃回收；样本检查不消耗更新额度，重置只影响对应假数据。
 - 安全 CLI 示例 `node scripts/check_memory.mjs --example healthy`；无参数退出 2，不默认扫描真实根目录。上述页面与示例始终只用假数据，单独获授权的真实目标检查不是网页能力，私有结果不会发布到页面或 Git。
@@ -482,13 +491,13 @@ node scripts/verify_pi02.mjs --python /usr/bin/python3 --report docs/verificatio
 
 ## 已核对的远端和依赖
 
-本次五文档Act开始前新鲜只读核对固定分支HEAD `054549991359d530e50f804e20e259d057e37eb7`、干净worktree/index，原PR #6 open/draft/base main/head同SHA，正文18316字符。独立回读main、PR #4/#5下列精确版本及workflows=0不变；前置122已核17远端blobs。旧实现/契约/证据锚点不改，本次发布后精确HEAD/远端状态以Git/PR回读为准：
+本次优先级校正前新鲜只读核对固定分支HEAD `5d730caf2dd088599f5208ed5214aba8aee2876c`、干净worktree/index，原PR #6 open/draft/base main/head同SHA，正文22014字符/33534字节。独立回读main、PR #4/#5下列精确版本及workflows=0不变；前置5d730ca的5文档远端blobs已核，122的17blobs证据保留。旧实现/契约/证据锚点不改，本次发布后精确HEAD/远端状态以Git/PR回读为准：
 
 | 对象 | 状态与精确版本 |
 |---|---|
 | main | `1ca9286275e1cb671a9501f305a8f87608c5fad9`，未更改 |
 | PI-0.GOV / PR #3 | 已合并；治理基线生效，PR #2 路线图亦已合并 |
-| [PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) | open/draft；base main；本 Arena 分支；PI-0 497e1dd / a4e1fbc、PI-1.1 b7c3f20、PI-1.2 5b337a9、PI-1.3 445efd8、PI-1.4 1f90c72、PI-1.5 93d73fb、PI-1.6 2e20d3b、PI-1.7 首版 da37874 / 复审 aa06de7 均已推送；PI-1.8 a3dff70 已推送；PI-1.9 179a9a6、PI-1.10 6995288 已推送；PI-1.11 0370493、PI-1.12 2909ea8、PI-1.13 16c888a、PI-1.14 25eb295、PI-1.15 b3f9803、PI-1.16 2649f67、PI-1.17 3a5b6d4、PI-1.18 753b6d3 已推送；PI-1.19 114070c、PI-1.20 1faa9bd、PI-1.21 ec1856c 已推送；PI-1.22 0545499 已推送；本次五文档独立提交，精确最新 HEAD/发布以 Commits 为准 |
+| [PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) | open/draft；base main；本 Arena 分支；PI-0 497e1dd / a4e1fbc、PI-1.1 b7c3f20、PI-1.2 5b337a9、PI-1.3 445efd8、PI-1.4 1f90c72、PI-1.5 93d73fb、PI-1.6 2e20d3b、PI-1.7 首版 da37874 / 复审 aa06de7 均已推送；PI-1.8 a3dff70 已推送；PI-1.9 179a9a6、PI-1.10 6995288 已推送；PI-1.11 0370493、PI-1.12 2909ea8、PI-1.13 16c888a、PI-1.14 25eb295、PI-1.15 b3f9803、PI-1.16 2649f67、PI-1.17 3a5b6d4、PI-1.18 753b6d3 已推送；PI-1.19 114070c、PI-1.20 1faa9bd、PI-1.21 ec1856c 已推送；PI-1.22 0545499 已推送；世界蓝图5d730ca已推送；本次优先级校正独立提交，精确最新 HEAD/发布以 Commits 为准 |
 | [PR #4](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/4) | open/draft；HEAD `61d8fee5030213592504b1ea0fac28b40652bdfb`；未更改 |
 | [PR #5](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/5) | open/draft；HEAD `7f07f0aa394461e34882e4b7dc3dd09ab97df693`；未更改 |
 
@@ -524,8 +533,9 @@ node scripts/verify_pi02.mjs --python /usr/bin/python3 --report docs/verificatio
 | 24 | PI-1.20 本地 terminal journal / 原注册与严格关闭 | 已交付1faa9bd；39实际PG方法/32对照，一个新临时合成PG；该组件本身无控制确认/跨库清pending/客户端取消或恢复 |
 | 25 | PI-1.21 新控制终态历史 / 原终态精确配对 | 已交付ec1856c；42实际双PG方法/37对照；只确认原终态，本地Owner持至控制真实结算，未知保留连接封闭实例，无自动释放/会话丢失恢复 |
 | 26 | PI-1.22 存活窗口内未知结算再观测 / 隔离资源安全退役 | 已交付0545499；36实际双PG方法/30对照；同一原本地会话/xid/Owner存活，新会话验原精确xid/当前原预留后有序退役，不清pending/确认/执行效果；非跨实例持久隔离/启动或崩溃恢复 |
-| 27 | **屏幕小世界 / 连续生活线 / 贴屏互动蓝图补充（仅文档）** | **五文档与静态复核已完成，供产品复审；目标/逻辑职责/三种呈现/数据与感知边界/W01–W08补入，独立提交/原Draft精确发布见Git/PR；无应用实现，PI门禁不变** |
-| 28 | PI-1 剩余契约 / 联合复审 / PI-2 门禁 | 依原本地会话/进程丢失后的不可服务门禁、权威当前头/连续性、缺注册/证明分支等推进；真实来源/保留/资源和整个阶段不因局部通过获准 |
+| 27 | 屏幕小世界 / 连续生活线 / 贴屏互动蓝图补充（仅文档） | 已交付5d730ca；五文档及静态复核通过，无应用实现；当时列出的呈现备选优先级以下方当前单元为准，历史结果保留 |
+| 28 | **壁纸式世界场景优先 / 其他形式后续可选（仅文档）** | **已按用户澄清完成同五文档优先级与未来W01校正、静态复核，供产品复审；无应用实现/新技术Act，独立提交及原Draft发布以Git/PR为准** |
+| 29 | PI-1 剩余契约 / 联合复审 / PI-2 门禁 | 依原本地会话/进程丢失后的不可服务门禁、权威当前头/连续性、缺注册/证明分支等推进；真实来源/保留/资源和整个阶段不因局部通过获准 |
 
 - 用户决定方向/体验；Agent 自主负责技术实现、测试、隐私文件筛选和正确性判断，不向非技术用户分派这些工作。
 - **沟通约定（用户最新明确反馈）：** 已授权范围内持续自主开发，无需停下来逐步汇报；只在确实需要用户决策时中断，不反复询问普通编辑/测试/修复/授权内发布。证据持续维护在仓库与 Draft PR，区分新实现/既有复用/未验证项。新单元、产品/资源/数据/费用/合并/部署边界继续按实际依赖审批；响应结束不代表后台开发仍在继续。
@@ -535,7 +545,7 @@ node scripts/verify_pi02.mjs --python /usr/bin/python3 --report docs/verificatio
 
 ## 下一步
 
-本次仅收口已批准的五文档蓝图补充及原Draft交付，不启动世界/角色应用或下一技术Act。体验顺序仍是安全记忆/身份/文字链路，再按依赖单独批准语音与小场景/少量活动完整互动闭环，之后扩展多场景、桌宠/壁纸外壳；W01–W08和M01–M10均未运行。
+本次仅收口用户对已批准五文档蓝图的主次澄清及原Draft交付，不启动世界/角色应用或下一技术Act。体验顺序仍是安全记忆/身份/文字链路，再按依赖单独批准语音与壁纸式小世界场景/少量活动的完整互动闭环，之后扩展更多场景；桌宠/独立窗口后续再考虑，不作为当前首版或跨壳切换要求，承载技术未选。W01–W08和M01–M10均未运行。
 
 PI-1.8/1.9内部约束/View、1.10/1.11 raw→认证只读、1.12受限Unix HTTP、1.13指纹、1.14–1.18各自存储/协调/许可与对账、1.19离线终态模型、1.20本地journal/原intent注册与严格关闭、1.21新控制原终态精确配对，均保留其限定结果。前置1.22只补同一原本地会话/xid/Owner仍存活窗口的原控制精确事务状态再观测与隔离资源退役（36/30）；再观测不确认/执行效果/新预留/补注册/关闭，不清pending，退役不复活实例。没有原本地会话/进程丢失恢复或跨实例持久隔离/启动门禁，不把live stamp/固定目标/hash一致当独立权威当前头/不同恢复权限域/业务授权或伙伴体验。
 
