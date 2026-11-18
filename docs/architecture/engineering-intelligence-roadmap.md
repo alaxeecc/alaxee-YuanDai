@@ -1,6 +1,6 @@
 # ALAXEE Personal Intelligence — 持续学习与工程智能路线图
 
-> 状态：EI-0 与 PI-1.1/1.2/1.3/1.4 前置已交付 Draft；当前 PI-1.5 请求身份/数据库上下文合成验证，持续学习/云端服务未实现\
+> 状态：EI-0 与 PI-1.1/1.2/1.3/1.4/1.5 前置已交付 Draft；当前 PI-1.6 受控 Memory API 只读链路合成验证，持续学习/云端服务未实现\
 > 适用项目：ALAXEE Personal Intelligence  
 > 架构原则：云端优先、自动采集、证据驱动、跨 Agent 复用、最小化本地依赖
 
@@ -145,7 +145,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ### EI-0 — 保护现有数据完整性（PI-0 文件基础）
 
-状态：PI-0.1/PI-0.2 的定向实现、合成回归和假数据入口已交付 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，限定工程证据已复核，[工程收尾清单](../verification/PI_0_CLOSEOUT.md)已归档，未合并。后续 PI-1.1/1.2/1.3 分别交付基础/契约/安全运维设计，PI-1.4 已交付临时假数据库证据；本次另批 PI-1.5 请求身份与数据库上下文合成验证，当前以 [PROJECT_STATE](../../PROJECT_STATE.md) 为准。实现与公开证据见 [PI-0.2 说明](../verification/PI_0_2_UPDATE_INTEGRITY.md)。读视图去重/no-op 不删除旧物理版本，数据库实验也不代表整个 PI-0、真实迁移、Windows、云端或产品已验收。真实目标历史单次检查汇总仍私有，本轮不重复读取。
+状态：PI-0.1/PI-0.2 的定向实现、合成回归和假数据入口已交付 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，限定工程证据已复核，[工程收尾清单](../verification/PI_0_CLOSEOUT.md)已归档，未合并。后续 PI-1.1/1.2/1.3 分别交付基础/契约/安全运维设计，PI-1.4/1.5 已交付临时假数据库与签名身份证据；本次另批 PI-1.6 受控 Memory API 已解析 get/search 只读链路合成验证，当前以 [PROJECT_STATE](../../PROJECT_STATE.md) 为准。实现与公开证据见 [PI-0.2 说明](../verification/PI_0_2_UPDATE_INTEGRITY.md)。读视图去重/no-op 不删除旧物理版本，数据库实验也不代表整个 PI-0、真实迁移、Windows、云端或产品已验收。真实目标历史单次检查汇总仍私有，本轮不重复读取。
 
 目标：确保现有 JSONL 系统的写入和更新不会制造重复记录或破坏文件。
 
@@ -159,7 +159,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ### EI-1 — 确定云端数据契约与安全基线
 
-状态：PI-1.1 的[统一知识契约](PI_1_FOUNDATION_CONTRACTS.md)、[访问/生命周期](PI_1_ACCESS_LIFECYCLE.md)和[legacy/恢复边界](PI_1_LEGACY_AND_RECOVERY.md)，PI-1.2 的[可执行契约](../../contracts/memory-api/README.md)、[最小物理/安全设计](PI_1_2_STORAGE_SECURITY.md)与[离线验证](../verification/PI_1_2_CONTRACT_VALIDATION.md)，及 PI-1.3 的[身份/控制](PI_1_3_IDENTITY_CONTROL.md)、[数据保护](PI_1_3_DATA_PROTECTION.md)、[准入/迁移](PI_1_3_RELEASE_GATES.md)规格已交付。PI-1.3 的 24 条反例仍是静态设计；前置 [PI-1.4 开发包](../../contracts/postgres/README.md)在临时 PostgreSQL 17.11 上通过 44 个实际数据库方法/6 项单列对照，见[前置证据](../verification/PI_1_4_POSTGRES_VALIDATION.md)。本次独立批准的 [PI-1.5 身份实验包](../../contracts/identity/README.md)新增 jose 6.2.17 真实 ES256 验签与服务端身份→限权事务桥接，44 个 Node 身份方法/8 项对照实际通过，覆盖伪造、未到期会话撤销、跨用户及一连接复用，见[新证据与 TCB 限制](../verification/PI_1_5_IDENTITY_VALIDATION.md)；两组计量不相加，JWT 拒绝不冒充 SQL 测试。gateway 仍受信任，DB 不验签；未实现真实 Supabase 登录/配对/刷新、完整 API、幂等/独立治理、删除/备份/恢复或迁移。无本单元公共端口、临时服务已清理、九工具/真实数据/旧报告不动。云端仅做过获准元信息准备；用户确认 Free，但可用免费名额不足或未知，不借现有项目、不升级或腾挪资源。EI-1/整个 PI-1 尚待联合复审，C-01..05 未批准、C-06 零新增费用/无硬地域要求只部分澄清；未进入 PI-2、不创建云资源、不部署/合并。
+状态：PI-1.1 的[统一知识契约](PI_1_FOUNDATION_CONTRACTS.md)、[访问/生命周期](PI_1_ACCESS_LIFECYCLE.md)和[legacy/恢复边界](PI_1_LEGACY_AND_RECOVERY.md)，PI-1.2 的[可执行契约](../../contracts/memory-api/README.md)、[最小物理/安全设计](PI_1_2_STORAGE_SECURITY.md)与[离线验证](../verification/PI_1_2_CONTRACT_VALIDATION.md)，及 PI-1.3 的[身份/控制](PI_1_3_IDENTITY_CONTROL.md)、[数据保护](PI_1_3_DATA_PROTECTION.md)、[准入/迁移](PI_1_3_RELEASE_GATES.md)规格已交付。PI-1.3 的 24 条反例仍是静态设计；前置 [PI-1.4 开发包](../../contracts/postgres/README.md)在临时 PostgreSQL 17.11 上通过 44 个实际数据库方法/6 项单列对照，见[前置证据](../verification/PI_1_4_POSTGRES_VALIDATION.md)。前置独立批准的 [PI-1.5 身份实验包](../../contracts/identity/README.md)新增 jose 6.2.17 真实 ES256 验签与服务端身份→限权事务桥接，44 个 Node 身份方法/8 项对照实际通过，覆盖伪造、未到期会话撤销、跨用户及一连接复用，见[新证据与 TCB 限制](../verification/PI_1_5_IDENTITY_VALIDATION.md)；两组计量不相加，JWT 拒绝不冒充 SQL 测试。gateway 仍受信任，DB 不验签；未实现真实 Supabase 登录/配对/刷新、完整 API、幂等/独立治理、删除/备份/恢复或迁移。本次另获批准的 [PI-1.6 只读链路](../../contracts/identity/READ_API.md)复用原固定依赖/API 0.1，新增显式存储元数据、完整 Record/exchange 校验、权限先于过滤/排序的 get/search 与 32 随机字节安全游标；Owner/Actor/session/context/查询绑定、policy/data epoch 及无写入的预定可见性边界均实际验证。R01–R48 共 48 个方法/10 项单列对照通过，见[本轮证据](../verification/PI_1_6_READ_API_VALIDATION.md)；实际单后端终止暴露的连接 error 生命周期已修复。三组方法不相加，不倒填旧探针能力；没有 HTTP/raw JSON、完整 11 操作或来源/Evidence 授权，缺失元数据/未支持引用明确失败。无本单元公共端口、临时服务已清理，未安装依赖，九工具/真实数据/原契约/PI-1.3 三设计/前置可执行源/旧报告不动。云端仅做过获准元信息准备；用户确认 Free，但可用免费名额不足或未知，不借现有项目、不升级或腾挪资源。EI-1/整个 PI-1 尚待联合复审，C-01..05 未批准、C-06 零新增费用/无硬地域要求只部分澄清；未进入 PI-2、不创建云资源、不部署/合并。
 
 目标：把普通记忆和工程经验纳入同一个可扩展的数据体系。
 
