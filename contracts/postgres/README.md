@@ -48,3 +48,9 @@ allow 必须由**一个完整、当前匹配的 Grant**覆盖动作、domain/kin
 - 模拟保留/会话期限若后来使用，只能是可调合成参数。本轮不配置或批准真实数据保留策略，不认证供应商能力。
 - 原九工具、PI-1.2 契约、PI-1.3 设计及旧报告不变；不读取真实记忆/历史私有检查点，不创建收费/云资源，不部署或合并。
 - C-01..06 与 R-01..08 仍需后续相应决定/验收；本实验只为部分数据库设计提供证据，**整个 PI-1 未验收、未进入 PI-2 云端实施**。目标仍是 Supabase PostgreSQL + 受控 MCP/统一 Memory API，不是本地 JSONL/Git 记忆同步。
+
+## 4. 后续独立单元：PI-1.14 本地已用键/最小回执事务
+
+[PI-1.14 说明](idempotency/README.md)及[报告](../../docs/verification/pi114-validation.json)仅复用上述已审查 harness/pins，在**新的临时合成库**叠加专用 SQL，以无记忆正文的效果探针验证唯一键/Owner→key 锁、重试/冲突/过期、实际竞争/回滚与 INSERT/COMMIT 故障，44 方法/16 单列对照通过。前置 [PI-1.13](../memory-api/idempotency/README.md)负责严格 raw 指纹；新 overlay 不修改这里的旧 SQL/代码/报告或扩大 PI-1.4 原授权。
+
+NEW_LOCAL/SAME_LOCAL 是调用方事务内结果，不是已提交或可对外发布的成功。没有业务 expected_version/完整 no-op、真实身份/session/来源、独立治理、密钥保管/轮换连续性、retention 默认值或 HTTP/写入集成；原探针的内容写函数仅在该新 overlay 撤销 API EXECUTE，旧实验不改。真实数据/云资源/部署门禁继续保留，不据此把本目录作为 migration 执行到现有数据库。
