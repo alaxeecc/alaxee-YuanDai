@@ -1,0 +1,10 @@
+{
+  "name": "@alaxee/identity-boundary-validation",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "PI-1.5 isolated signed-identity and database-context validation; not a login service",
+  "engines": { "node": ">=22" },
+  "scripts": { "verify": "node ../../scripts/verify_pi15.mjs" },
+  "devDependencies": { "jose": "6.2.17" }
+}

@@ -1,0 +1,262 @@
+{
+  "scope": "PI-1.5 isolated signed identity and database context validation, synthetic data only",
+  "status": "passed",
+  "started_utc": "2026-11-18T00:47:19.320Z",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v22.22.3",
+    "development_dependencies": {
+      "@embedded-postgres/linux-x64": "17.11.0-beta.19",
+      "pg": "8.23.1",
+      "pg-cloudflare": "1.4.1",
+      "pg-connection-string": "2.14.1",
+      "pg-int8": "1.0.1",
+      "pg-pool": "3.14.0",
+      "pg-protocol": "1.16.1",
+      "pg-types": "2.2.0",
+      "pgpass": "1.0.5",
+      "postgres-array": "2.0.0",
+      "postgres-bytea": "1.0.1",
+      "postgres-date": "1.0.7",
+      "postgres-interval": "1.2.0",
+      "split2": "4.2.0",
+      "xtend": "4.0.2",
+      "jose": "6.2.17"
+    },
+    "installed_manifests_sha256": {
+      "contracts/postgres/node_modules/@embedded-postgres/linux-x64/package.json": "02b2efe45da6f4c478d4b1d3a0eac1e727727e5261fea80c737d38fa4b0afd70",
+      "contracts/postgres/node_modules/pg/package.json": "b1e53333a3d0c2c47c49a5cb919d221135dc03145df740925b899bc2baacc435",
+      "contracts/postgres/node_modules/pg-cloudflare/package.json": "93b30ce3bed1ce3b836aa344c8afdaab74a42c03720e8d5baa801b6ae84ca3e7",
+      "contracts/postgres/node_modules/pg-connection-string/package.json": "53d453c5a426e69a11ff479e0d8a293505faa1833e6eb3ff7ceefdaac569e3ea",
+      "contracts/postgres/node_modules/pg-int8/package.json": "147155887a41bb6f69ff98b3dde827b7e6a8214c3a71938da4babf8e12adff2e",
+      "contracts/postgres/node_modules/pg-pool/package.json": "0a9924def9e06f791b09a44eaefb227f323a39199887f6ce17b44cb5a9193134",
+      "contracts/postgres/node_modules/pg-protocol/package.json": "a4a4e23027b26c72be7729d045d0100ad9329959db0449c535fa7b2ba2e717c6",
+      "contracts/postgres/node_modules/pg-types/package.json": "3ec0293cb38cc8d9475e3eb32ac5f19d195bf9fccc8b19a0714e6ecd6e7c2cf0",
+      "contracts/postgres/node_modules/pgpass/package.json": "d75240eb4fe759c10db9f903838275348676a8bdc1f329e20a833713cd7c99bd",
+      "contracts/postgres/node_modules/postgres-array/package.json": "dcd6a505fcbc032b409ee2838ab2c776dea3a9cfe02b736364b6cb82a946665f",
+      "contracts/postgres/node_modules/postgres-bytea/package.json": "9125568c5fb51a65b8f11adb0080c2775b99ee82822d73bff8b56b2a9d47d7aa",
+      "contracts/postgres/node_modules/postgres-date/package.json": "03f9edefa96697072075e02df045cc61ed4ca2f8dfffb1ff87f4070bc3404151",
+      "contracts/postgres/node_modules/postgres-interval/package.json": "cc3056db105e66c9128cb8a387cda782d5f1ae9281be90de0b8d26a90af89c57",
+      "contracts/postgres/node_modules/split2/package.json": "87b734c3087c8d9ed5d76d1bff00db30f960831ba8705dd18d73b180d08d2140",
+      "contracts/postgres/node_modules/xtend/package.json": "b02ffef8cda96c5c3ee00a00390e63f608362c2ddfb3ed754e181d013a45d48a",
+      "contracts/identity/node_modules/jose/package.json": "8be1492307148d327523d8ec2458d87b0219a1dadfc1ec2cebbadcecd948a13e"
+    },
+    "jose_runtime_sha256": {
+      "index.js": "f198638529597ab18dc3d2799f362106121f90cf0b0c43e75c3dffa5cc6b8590",
+      "jwe/compact/decrypt.js": "c08202f5114caee270bcaa0ed3e119acb241f88d51c6d65a34a1fd6a3353cd2a",
+      "jwe/compact/encrypt.js": "8db8eb9fa34a0187c0ff26e04c37024af421f2f265255d60a01c0edf416f2f85",
+      "jwe/flattened/decrypt.js": "4964d31fafb143a8f15cf4820214b268706dbbd569bdedaa9b24a11520f6c6b2",
+      "jwe/flattened/encrypt.js": "e1fe288a34aae4938dbdd13b86e33e54fef9ff3f3c55a2354ab9d7b5665d1e92",
+      "jwe/general/decrypt.js": "47933e04705964b3b20b17bf29bf466adbd16741e81a987caf24047489001f0f",
+      "jwe/general/encrypt.js": "539cecb9802acbc298b9f8cfe1f558d9f11a8674cbbd95b4ec662cbf94613414",
+      "jwk/embedded.js": "449f2b08f47d006a4b937201692b7a830c9e9ac785e82073c1f6f9792642f91d",
+      "jwk/thumbprint.js": "c63aa916d733cee3a3c21932cd0b207e3623214c4bfe3e5a6662ed9ea6ec4b78",
+      "jwks/local.js": "539d24547c9131739064b17c21b20d299428238127ea5c9d741ac1f6e724a64d",
+      "jwks/remote.js": "2bd9576f5aa9d3dadb19fd39e34ca3f2e9ef2f146293b8fb919b7419367b9630",
+      "jws/compact/sign.js": "09450f2b3763b531d28bec9796d2f3ff0064c7b07dde15f7d1e1e7693e2ec12a",
+      "jws/compact/verify.js": "6d1109739b895858c7006d02ef91f8b13ce5ae8c91996d1f1c0b57c1ab33c398",
+      "jws/flattened/sign.js": "01cb90bcf39d8aa9bcf6d3efd36f5b80c112e547ef5448d7512b7aafa72bb6dd",
+      "jws/flattened/verify.js": "ff23003a7b0a4d8a7add2cd8b13b72393b863f6f251ddd814f08d69b35be3b2e",
+      "jws/general/sign.js": "11a7de8f3359584c0c283cdedb14fb841461675b37d1ed1de810c9efc3469561",
+      "jws/general/verify.js": "97a9800863fd8702875e14a51ef0669c6acd7f40efe8916336c452c91e4b875b",
+      "jwt/decrypt.js": "233bb797f9239582ada83fac5723c818dfa0f24e9a864680759df5f2bb5b260c",
+      "jwt/encrypt.js": "7c5872544078cc618b8699b5518541fcd0058ee798f52955d58c58ca3de9d1eb",
+      "jwt/sign.js": "31a499b2b08c4143c1747fa101936fa58ed21da6b147056ce2fce5870cb460ca",
+      "jwt/unsecured.js": "33695f71e704e945d5897a227c01d5d8f45210722650c03bf111b24ba86b6e16",
+      "jwt/verify.js": "e015a18744717762a1f138d0f0a88a40d3b660bc46f76ddf8309b32987175bef",
+      "key/export.js": "634aee75fbdabbffb73d439ae63305ad043a268354ecf53426b827ba3f81cfb7",
+      "key/generate_key_pair.js": "97e4e5b66af75700da10fc5807471636b633d7c72c65a7fe50980c4a3a2c6c74",
+      "key/generate_secret.js": "eadcae7108774b03a6a9b5bb2ed22f25496dcda2e491c2fd3f8e71781f1bc260",
+      "key/import.js": "ab2f57a9db99e8d48451a8d0a8adf75379381f65b0e3e28ba6c02aa5bb3ee5fa",
+      "lib/asn1.js": "b67f65067322baf007226faf96ddba521d19558d4ec946a8d0e3399740e754ca",
+      "lib/buffer_utils.js": "3bfbd2a1323e8456ad87fb0479831e69a0d957b9208fb8de76d82ac56cdf42fc",
+      "lib/content_encryption.js": "542c666b0d9fa8f8efd3e03fe5f71c7abf74ee11e8db35a517de51353e7e317e",
+      "lib/deflate.js": "d7da65e5db6a9f236d3a77d2d413e3c105f5e5fd5f4c91c7ce50b575ffa0a245",
+      "lib/jwe_algorithms.js": "d41562ff2ccc3599f7189384653fbcd1ff68babd475fe99e31eccb61706abd47",
+      "lib/jwe_decrypt.js": "0dcc643a46c173dbc4df40f10016e9743929447180b97cf35cda80cff9f0d690",
+      "lib/jwe_encrypt.js": "e9eb264823e89f9f5fa9a112331606644a35f0e27411363e6b852c8c48023573",
+      "lib/jws_algorithms.js": "51fda5def135c451b291193518157c842555c2c37a8f20c598e5cc27436ba544",
+      "lib/jws_sign.js": "d4daec77131ba4abacd0207377bc5de7007025028004ce5879d90162337795c0",
+      "lib/jws_verify.js": "8b2e83cce30134f660a1ea96cbaba78f1877477f331ff6d71518e930a2e35842",
+      "lib/jwt_claims_set.js": "119a5d94b5aa1e4c6515253d9af510e493a8736148e96c9b7fe685939eae145e",
+      "lib/key.js": "03337646421f0df228c14817a802186dcdff853ef445cd585da191eef1d86813",
+      "lib/key_algorithm.js": "4ef0b80292076659b054313f70eeef81cd7df01e2ec9988c24552206bc42cc07",
+      "lib/key_descriptor.js": "80ae05a1fc41271a29dbd5ab717255a1255ee0ac43b6820853d2f338d9e74b46",
+      "lib/key_management.js": "252ca69bf1079a66b3c7e89b6029e6162bf50cb5aaa869b3cddfc0d66dad0663",
+      "lib/validate.js": "2bfc6cf900868bd5e53582d1ffc979959d4f73a0f0e15a91109b86d393572003",
+      "util/base64url.js": "9c9c168e24c5be2db20956262065b94556de959e5dcc62430e31a0f57f821691",
+      "util/decode_jwt.js": "c1698d7e962f9e1c182e98241e02bce8d0b186fa5e1e3f12a80ecb9681e7125d",
+      "util/decode_protected_header.js": "7f17b35289f4837b646edd06096edb15d1ef6ac56d300aff63a6f40a934764f5",
+      "util/errors.js": "9bb7503fd84d5387677f1b917969cdf7c20482c3d86e92e64972bc83938b95f8"
+    },
+    "native_files_sha256": {
+      "bin/initdb": "76341a5685524aac2624d61a489ffd92387a1132c01e374eab83a240027e1557",
+      "bin/postgres": "7b1dbcae05d97b293fd40b178d8ab3234afb2f4f3472285480fb70dbd64ce8c9",
+      "pg-symlinks.json": "4d6f8c95e9e50784db1a50339a33202f6908c7f1dd71636e9315c16ed33a88ba"
+    }
+  },
+  "input_policy": "Fourteen named public inputs; two private development-only lockfiles (one new jose package plus the reused PostgreSQL harness). No data/ or private checkpoint, external URL/key/DB configuration or public listener.",
+  "runner_controls": [
+    {
+      "name": "empty_test_inventory",
+      "detected": "EMPTY_TEST_INVENTORY"
+    },
+    {
+      "name": "duplicate_method_inventory",
+      "detected": "DUPLICATE_TEST_INVENTORY"
+    },
+    {
+      "name": "wrong_expected_method_count",
+      "detected": "METHOD_INVENTORY_MISMATCH"
+    },
+    {
+      "name": "intentional_node_assertion",
+      "detected": "NODE_SUITE_FAILED",
+      "expected_exit": 1,
+      "observed_exit": 1
+    },
+    {
+      "name": "node_skip_is_not_a_pass",
+      "detected": "NODE_SUITE_FAILED",
+      "expected_exit": 0,
+      "observed_exit": 0
+    },
+    {
+      "name": "signature_verification_bypass_real_request",
+      "detected": "NODE_SUITE_FAILED",
+      "expected_exit": 1,
+      "observed_exit": 1,
+      "failed_method_ids": [
+        "I07",
+        "I08"
+      ],
+      "required_assertion_failures": [
+        "I07",
+        "I08"
+      ]
+    },
+    {
+      "name": "disabled_session_revocation_real_database",
+      "detected": "NODE_SUITE_FAILED",
+      "expected_exit": 1,
+      "observed_exit": 1,
+      "failed_method_ids": [
+        "I18",
+        "I34"
+      ],
+      "required_assertion_failures": [
+        "I18",
+        "I34"
+      ]
+    },
+    {
+      "name": "disabled_gateway_transaction_binding_real_database",
+      "detected": "NODE_SUITE_FAILED",
+      "expected_exit": 1,
+      "observed_exit": 1,
+      "failed_method_ids": [
+        "I30"
+      ],
+      "required_assertion_failures": [
+        "I30"
+      ]
+    }
+  ],
+  "exclusions": [
+    "live Supabase Auth/login/PKCE/pairing/refresh/logout and provider JWT compatibility",
+    "public HTTP/MCP transport, full API 0.1 DTOs/raw JSON and hostile same-process sandbox",
+    "production pool/proxy, TLS/network security, network send/streaming publication gate",
+    "enrollment/control UI, live key retrieval/rotation and production credential custody",
+    "backup/restore/deletion/retention/independent governance and all PI-1 release acceptance",
+    "cloud resources/spending, existing database, real memories/private checkpoint, existing nine tools",
+    "Windows/Cline/LocModel, deployment/merge"
+  ],
+  "inputs_sha256": {
+    "contracts/postgres/package.json": "6a38a818ad376280411e20fee1bdadcb5b954ee473b55f6232f3c26713bb8388",
+    "contracts/postgres/package-lock.json": "292d9614f6fdf921cb5c7eb3b13ff52461c101cbb5a3051598752b6234a86b55",
+    "contracts/postgres/prepare.mjs": "04604c9ce0e3476ca863fb4820b55dc9d071cde719ef8c1f23e85076b6a877ab",
+    "contracts/postgres/cluster.mjs": "9da770ba83dbb98c46862c3fd5976352aa861d23eed8da27ce10f2757bcc1b3c",
+    "contracts/postgres/fixtures.mjs": "6bc7fe0098ec4ed8a203697069b6a763cd21b3e9eda7b155619e5d2c95b49276",
+    "contracts/postgres/sql/context_fixture.sql": "fff63b41518bdcc03497f3ca0094ade7eea9279e5a9c3d9dd47875477c2c7d44",
+    "contracts/postgres/sql/baseline.sql": "d28bf63f622847c1699cd2e1246aae8b57991d197611aff0a666533c70eaf4ae",
+    "contracts/identity/package.json": "01814562d42464856744fd24ae01a87268391bfb8c4c0dec72f644ef4e804a19",
+    "contracts/identity/package-lock.json": "bd9d7caf2d11cb6dc82abb4ae6ac7700259a94e3dd5b07b80cee7556176ff16e",
+    "contracts/identity/boundary.mjs": "da10fada70489e936d30a3ceb4707f4cac54c579b667fb9f6a93e5ec02204008",
+    "contracts/identity/fixtures.mjs": "207040a29e8f6813722bb44d044c73a837f9aa356a3c93299ce51f218c7ae0ea",
+    "contracts/identity/test.mjs": "951065e620412e46c7325bd780cae9c348142a4b81e718dfe14da324fc2f25ca",
+    "contracts/identity/sql/identity_fixture.sql": "a9253881446fb3b6806d75318781194f08de3cac32c4e51d690b6fecf12695fd",
+    "scripts/verify_pi15.mjs": "2ec6b83827cf5a02daefe9eda081f122835157e53e5ef89a55d713b02d537a73"
+  },
+  "syntax": {
+    "checked_modules": 7
+  },
+  "identity_suite": {
+    "unit": "node_identity_boundary_test_methods_not_a_sum_of_claim_variants_or_database_queries",
+    "total": 44,
+    "passed": 44,
+    "failed": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0,
+    "methods": [
+      "I01 gateway and definer catalog retain least privilege and FORCE RLS",
+      "I02 signed A and B identities resolve to their own restricted reads",
+      "I03 separate sessions of one Owner do not inherit another Actors Grant",
+      "I04 request envelope cannot self assert Owner Actor session or credential authority",
+      "I05 context and body cannot smuggle identity or arbitrary probe operations",
+      "I06 token authority claims never override registered Owner Actor or Grant",
+      "I07 payload tampering is rejected before database checkout",
+      "I08 a different signing key with the trusted kid is not trusted",
+      "I09 unsigned and symmetric algorithm confusion tokens are rejected",
+      "I10 token supplied key URLs keys headers and typ cannot change trust configuration",
+      "I11 wrong issuer audience and broadened audience arrays are rejected",
+      "I12 expiration not before and issued at times fail closed",
+      "I13 required identity and time claims are present typed and bounded",
+      "I14 lifetime ordering fractional and unsafe numeric dates are rejected",
+      "I15 missing malformed noncanonical or oversized bearer inputs never reach the database",
+      "I16 unknown and spliced subject session registrations are unavailable as identity",
+      "I17 issuer is part of registration not merely the same subject or session UUID",
+      "I18 revoked server session denies a still correctly signed unexpired token",
+      "I19 database session expiry is independent of token expiry",
+      "I20 retired Actor and changed credential epoch invalidate the registered session",
+      "I21 isolated Owner cannot serve while another Owner remains independently usable",
+      "I22 requested scope purpose and destination only narrow registered permission",
+      "I23 six dimensional restrictions remain AND after signed identity resolution",
+      "I24 current Grant revocation and explicit deny override a valid token",
+      "I25 authorized empty search is distinct from request denial or revocation",
+      "I26 foreign Owner records are indistinguishable from missing record IDs",
+      "I27 actual gateway login cannot read mutate enroll or become a privileged role",
+      "I28 legacy API login cannot call the trusted binding function or new probes",
+      "I29 forged transaction GUCs never manufacture server identity",
+      "I30 stale committed binding cannot survive the same backend in a new transaction",
+      "I31 rolled back binding cannot survive connection reuse",
+      "I32 success invalid token and another Owner reuse one backend without residue",
+      "I33 denied SQL request rolls back context before the next Owner uses the backend",
+      "I34 revocation committed after bind is rechecked by the restricted probe",
+      "I35 inaccessible authority metadata fails closed with no raw database diagnostic",
+      "I36 actual second binding write failure rolls back the first context write",
+      "I37 search input remains literal data not executable SQL",
+      "I38 connection acquisition failure does not disclose raw diagnostics or fall back",
+      "I39 failed BEGIN or ROLLBACK discards the actual pool connection",
+      "I40 parsed request is snapshotted before asynchronous verification and checkout",
+      "I41 concurrent A B requests on a one connection pool never share identity state",
+      "I42 key configuration is snapshotted public only and has unique pinned IDs",
+      "I43 current context registration is checked rather than cached after prior success",
+      "I44 read search missing and rejected requests do not mutate knowledge or authority state"
+    ]
+  },
+  "database": {
+    "engine": "postgres (PostgreSQL) 17.11",
+    "version": "170011",
+    "tcp": "",
+    "fsync": "on",
+    "sync": "on",
+    "jose": "6.2.17",
+    "transport": "in-process + owned Unix socket; no TCP",
+    "identity_authority": "ephemeral ES256 + synthetic issuer/subject/session registry; gateway is trusted"
+  },
+  "input_fingerprints_unchanged": true,
+  "temporary_cluster_and_runner_cleanup": "completed",
+  "finished_utc": "2026-11-18T00:47:32.300Z"
+}
