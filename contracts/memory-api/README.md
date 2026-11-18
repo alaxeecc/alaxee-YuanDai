@@ -85,7 +85,9 @@ Record 另有服务端 owner_id/record_id/revision_id/version、sensitivity、ev
 
 以上是完整 API 的设计语义，不是均已实现。前置 [PI-1.13 指纹](idempotency/README.md)（30/17）、[PI-1.14 本地效果/已用键事务](../postgres/idempotency/README.md)（44/16）和 [PI-1.15 控制存储](../postgres/governance/README.md)（42/17）分别交付。前置 [PI-1.16 两存储协调前置](../postgres/coordination/README.md)在两个新临时合成 PG/Unix socket 实际连接严格 raw 指纹→控制预留 COMMIT→本地无正文效果/原预留绑定/独立重算最小结果 digest COMMIT→控制确认 COMMIT→确认后本地重核并持 Owner 锁做 live-head 检查，34 方法/17 单列对照通过。它不是 API 成功/真实 Auth/session、业务 expected_version/完整 no-op 或 HTTP 写入；同主机非独立恢复域，无切代/fencing/取消/真实恢复，两边历史一起回退仍缺外部锚点。coordinated 结果的 authorization_granted=false，LOCAL 元数据也不是 wire receipt/授权；API 0.1 机器契约/只读入口/另外九操作不变。用户仅确认最小受保护防重放 marker 子规则，其他期限、真实数据/资源/上线门禁仍未通过。
 
-当前 [PI-1.17 本地执行许可屏障](../postgres/fencing/README.md)只为新临时合成目标另立 admission epoch：protected backend/xid/login/Owner/Actor 许可、先 Owner 锁再读 fence，维护也条件持同锁（34 方法/20 单列对照）。维护先提交则旧许可零效果 INSERT 尝试；旧事务先持锁则必须等实际结算并保留已提交结果。JSON/GUC 不发许可，不改 API 字段/旧 generation/历史，不清 pending；不是完整切代/取消/恢复、真实 Auth/业务/HTTP、在线 cutover 或授权/receipt。后续新许可同键对账不重执行，当前 Grant、过期与 confirmed-but-missing-local 拒绝均保留。
+前置 [PI-1.17 本地执行许可屏障](../postgres/fencing/README.md)只为新临时合成目标另立 admission epoch：protected backend/xid/login/Owner/Actor 许可、先 Owner 锁再读 fence，维护也条件持同锁（34 方法/20 单列对照）。维护先提交则旧许可零效果 INSERT 尝试；旧事务先持锁则必须等实际结算并保留已提交结果。JSON/GUC 不发许可，不改 API 字段/旧 generation/历史，不清 pending；不是完整切代/取消/恢复、真实 Auth/业务/HTTP、在线 cutover 或授权/receipt。后续新许可同键对账不重执行，当前 Grant、过期与 confirmed-but-missing-local 拒绝均保留。
+
+当前 [PI-1.18 控制侧屏障 / 已提交 pending 对账](../postgres/reconciliation/README.md)在新临时合成库补控制侧精确事务许可/Owner 锁屏障，并由私有角色只读已有本地完整提交证明、独立重算最小结果 digest、核对原 reservation 后精确确认，持本地 Owner 到控制 COMMIT（39 方法/35 单列对照）。不调用效果执行或分配新预留；缺证明/回滚/未知继续隔离，不靠超时清 pending。过期 marker 可作当前私有授权下的内部治理确认，**不重发效果引用/receipt、不延长期限，普通同键仍 IDEMPOTENCY_EXPIRED**。新结果 authorization_granted=false；不改 API 0.1 机器契约、只读入口、九个禁用操作或旧源/SQL/报告/pins。两侧 epoch 非原子切代/独立恢复域，控制 SQL 仍信任宿主/connector 核实另一 PG，完整取消/代次/恢复、真实 Auth/业务/HTTP 与资源门禁不变。
 
 ## 5. 分页与查询
 

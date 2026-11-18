@@ -72,3 +72,9 @@ NEW_LOCAL/SAME_LOCAL 是调用方事务内结果，不是已提交或可对外�
 [PI-1.17 说明](fencing/README.md) / [报告](../../docs/verification/pi117-validation.json)：仅在新的临时合成库、任何请求开始前安装新 overlay/显式 adapter 并收回 API 旧入口 EXECUTE；原 SQL/代码/报告/pins 不变，34 方法/20 单列对照通过。protected admission 绑定 backend/xid/login/Owner/Actor，先 Owner 锁再读 live admission epoch，维护条件递增也先持同锁。维护先 COMMIT 则旧许可在效果 INSERT 尝试前拒绝；旧事务先持锁则等它实际结算，保留已提交效果/原 pending，新许可同键继续对账。
 
 admission epoch 不等于 deployment generation/policy_epoch，不改原固定 generation/全历史镜像，不清 pending、不实现完整切代/取消/恢复或任意历史 unfenced binary 的在线 cutover。维护函数 Owner/合成 binder/管理员仍可信，没有生产发行协议；同主机非独立恢复域，外部防回退与密钥连续性仍缺。正式 runner 的 E06 反例清理超时真实诊断后修复为先回滚再 DROP，未放宽断言；无安装/真实数据/云/HTTP/业务写入、公共端口或部署许可。
+
+## 8. 后续独立单元：PI-1.18 控制侧屏障 / 已提交 pending 对账
+
+[PI-1.18 说明](reconciliation/README.md) / [报告](../../docs/verification/pi118-validation.json)：仅新临时合成目标在请求前安装新 overlay，控制侧也以精确事务 admission / Owner-first live epoch 包住 reserve/confirm/matches，撤销三个旧入口 EXECUTE，条件维护等待实际结算；39 方法/35 单列对照通过。私有对账角色只读已提交的原效果/used-key/绑定/结果 digest/头，在本地 Owner→控制 Owner 锁序下独立重算并精确确认原 reservation，等控制实际 COMMIT 才释放本地 Owner。既不执行效果，也不新预留；原源/SQL/报告/依赖不改。
+
+缺证明、实际回滚、未知或头/原绑定不符继续隔离，不清 pending；过期 marker 只作私有治理核对，返回不含效果引用/receipt/授权。两侧 epoch 各自推进，不等于 deployment generation 或原子 cutover；控制 SQL 仍依赖可信宿主/connector 核实另一 PG，没有生产 Auth/issuer/远程证明、完整取消/切代/恢复/独立当前性或业务/HTTP/云端许可。新角色非登录/非表 Owner，私有 reader 无效果函数或效果 DML 权限；普通 API 无私有 proof/inspection/维护权限。整个 PI-1/G03/P-03/R 与 M01–M10 不因此验收。

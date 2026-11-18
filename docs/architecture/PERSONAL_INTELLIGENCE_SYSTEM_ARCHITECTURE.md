@@ -629,7 +629,9 @@ EI 工作必须遵守 PROJECT_STATE 的唯一当前工作单元；即使 EI 路�
 - 前置 [PI-1.15](../../contracts/postgres/governance/README.md) 的 42 方法/17 对照交付单 Owner durable pending/原预留/单调 seq/精确确认/live-head 的存储组件，本身不证明本地效果或独立当前性。
 - 前置 [PI-1.16](../../contracts/postgres/coordination/README.md) 的 34 方法/17 对照用两个新临时 PG/Unix socket 实际协调预留 COMMIT→本地无正文效果/原预留绑定/最小结果 digest COMMIT→确认 COMMIT→确认后本地重核并持 Owner 锁做 live-head gate。未知不发布/只同键续查；已 confirmed 而本地证明丢失时连待回滚 INSERT 都不尝试，非事务计数器实证。T21 确认后本地撤权漏查实际失败后修复，T33 观察配对锁；不是 mock 成功，驱动边界故障/行投影与真实 SQL/锁/COMMIT/backend 故障分开。同主机非独立恢复/故障域，双侧历史一起回退仍缺外部锚点；无切代/fencing/取消/真实恢复、Auth/session 或知识/HTTP 写入，不接受整个 P-03。
 
-- 当前 [PI-1.17](../../contracts/postgres/fencing/README.md) 的 34 方法/20 单列对照在新临时合成目标验证本地 admission epoch / protected backend+xid+login+Owner/Actor / Owner 锁。维护先提交则旧许可在任何效果 INSERT 尝试前拒绝；旧事务先持锁则维护真实等待 COMMIT/ROLLBACK，保留已提交结果与原 pending，新许可同键对账而不重执行。锁前缓存 fence、锁后效果再查 epoch、自动升级旧宿主均被反例捕获；不是仅比较编号。新入口在请求启动前建立/撤销旧 EXECUTE，不是任意历史 binary 或现有库在线 cutover；旧 deployment generation/全历史镜像不改，不清 pending，不接受完整切代/取消/恢复、真实身份/业务/HTTP 或独立恢复域。函数 Owner/合成 binder 仍可信。
+- 前置 [PI-1.17](../../contracts/postgres/fencing/README.md) 的 34 方法/20 单列对照在新临时合成目标验证本地 admission epoch / protected backend+xid+login+Owner/Actor / Owner 锁。维护先提交则旧许可在任何效果 INSERT 尝试前拒绝；旧事务先持锁则维护真实等待 COMMIT/ROLLBACK，保留已提交结果与原 pending，新许可同键对账而不重执行。锁前缓存 fence、锁后效果再查 epoch、自动升级旧宿主均被反例捕获；不是仅比较编号。新入口在请求启动前建立/撤销旧 EXECUTE，不是任意历史 binary 或现有库在线 cutover；旧 deployment generation/全历史镜像不改，不清 pending，不接受完整切代/取消/恢复、真实身份/业务/HTTP 或独立恢复域。函数 Owner/合成 binder 仍可信。
+
+- 当前 [PI-1.18](../../contracts/postgres/reconciliation/README.md) 在新临时合成目标补控制侧精确事务许可 / Owner-first live fence，维护等待实际结算；只读原本地提交证明与独立 digest 后精确确认原 reservation，本地 Owner 持有至控制 COMMIT（39 方法/35 单列对照）。不调用效果或新预留；缺证明/实际回滚/未知继续 pending/隔离，过期 marker 不重新发 receipt/引用。两侧 epoch 非原子切代，控制 SQL 仍信任宿主/connector 核实另一 PG；无真实 Auth/业务/HTTP/独立恢复域，完整取消/切代/恢复及防整体回退仍缺，原源/SQL/报告/pins 保留。
 
 ### 17.2 缺口表（规划顺序，不是新 Act）
 
@@ -637,14 +639,14 @@ EI 工作必须遵守 PROJECT_STATE 的唯一当前工作单元；即使 EI 路�
 |---|---|---|
 | G01 云端身份/多设备 | Owner/Actor 契约、签名/撤销隔离实验 | 真实登录/配对/刷新、受保护凭据、Client 管理、实际独立环境与两端集成；PI-2 前需资源/预算和适用设计门禁 |
 | G02 来源与长期经历 | Source/Evidence 语义，PI-1.8 内部约束，PI-1.9 独立 View/引用披露投影，均有合成证据 | 仍缺真实来源/Evidence 与当前元数据披露授权核验、持久控制/存储和删除传播；C-01/02 未定。DTO 不是已接入客户端的来源全功能或真实数据许可 |
-| G03 可靠读写入口 | API 0.1 契约、局部 SQL、raw→认证 get/search/受限 Unix HTTP、PI-1.13 指纹、1.14 本地 ledger、1.15 控制存储、1.16 固定目标无正文效果协调/配对 gate、1.17 本地事务许可锁屏障 | 真实身份/业务写入/完整 no-op/审核/历史/来源、受控 pending 结算/完整切代/取消/恢复与真正独立当前性，密钥连续性；本地 epoch 不是部署 generation，原型不是独立或业务成功。公网/TLS/代理/浏览器/MCP 及生产硬资源证据仍缺，不给旧九工具直接加公网端口 |
+| G03 可靠读写入口 | API 0.1 契约、局部 SQL、raw→认证 get/search/受限 Unix HTTP、PI-1.13 指纹、1.14 本地 ledger、1.15 控制存储、1.16 固定目标协调/配对 gate、1.17 本地与 1.18 控制事务许可屏障/已提交 pending 私有对账 | 真实身份/业务写入/完整 no-op/审核/历史/来源、缺证明/回滚 pending 安全结算与连续历史模型、完整切代/取消/恢复及真正独立当前性，密钥连续性；两侧 epoch 非原子 deployment generation，宿主/connector 仍可信，原型不是独立或业务成功。公网/TLS/代理/浏览器/MCP 及生产硬资源证据仍缺，不给旧九工具直接加公网端口 |
 | G04 个人/交互/行为档案 | 当前有效知识与派生依赖原则 | 类型化 Profile/长期 Episode/角色配置、生成与失效/纠正规则及受控入口；PI-1 收口后按 PI-3 实现，不把任意 payload 当成完成领域 |
 | G05 检索与 Runtime | 受控字面搜索和分页；Core/Card/Context 分工 | 话题/时间线/关系检索、场景装载、上下文预算、依赖复核、模型适配与固定质量基线；PI-4，不先引入无收益证据的向量服务 |
 | G06 用户控制与数据退出 | 当前 Grant/屏障/删除状态及 UI 要求的设计 | 可信查看/纠正/拒绝/不记录/撤权入口、删除派生传播与可见进度；首次真实持久化前必须具备必要基线，不能拖到 PI-6 |
-| G07 保护、治理与恢复 | PI-1.3 规格及迁移/回滚准入，PI-1.15 控制存储/1.16 固定目标协调/1.17 本地许可锁屏障；单侧证明丢失会隔离，双侧丢失缺口明确实证 | 实际密钥/副本清单、不同恢复/权限/故障域与防整体回退依据、完整切代/受控 pending 结算/已用键恢复、备份/删除窗/真实迁移许可；本地 fence 不清 pending，尚无恢复 SLA，不因组件通过自动满足 |
+| G07 保护、治理与恢复 | PI-1.3 规格及迁移/回滚准入，PI-1.15 控制存储/1.16 固定目标协调/1.17 本地与 1.18 控制许可屏障/已提交 pending 对账；单侧缺证明仍隔离，双侧丢失缺口保留 | 实际密钥/副本清单、不同恢复/权限/故障域与防整体回退依据、完整代次连续性/回滚或未知 pending 安全结算/已用键恢复、备份/删除窗/真实迁移许可；不靠 fence 或 absence 清 pending，尚无恢复 SLA，不因组件通过自动满足 |
 | G08 应用与互操作 | 单一伙伴 A/B/C、PIC、Cline 可选接入方向 | 一体化文字/任务体验、精确 Card、受支持事件、语音/形象、更多入口/离线及受限电脑工具均未实现；不以多智能体为前提，电脑能力须另有可靠性证据与授权 |
 
-G02 的内部约束/来源状态 View 子集已有 PI-1.8/1.9，G03 的 raw→认证只读/受限 HTTP/指纹/ledger/控制存储、固定目标两 PG 效果协调与本地执行许可屏障子集已有 PI-1.10–1.17；下一补受控 pending 结算、完整代次与恢复/真正独立当前性等依赖，再与真实业务/来源/密钥门槛衔接。不自动放开其余九操作，不以固定代次/本地匹配或 key_version 标签冒充完整独立治理、业务成功或轮换连续性。HTTP 超时/断开不取消 SQL，未结算额度不提前释放；SQL/COMMIT 不原子化最终发送/撤权，finish 不是客户端收到，已发字节不可召回。保持一位伙伴的目标；预期/禁止行为、原型/mock/受控故障与实际路径分开，当前子系统不认证未运行 M01–M10。不将 satisfied/View/解码成功当授权，不摘新 View 的 Record 绕旧 API 或删空引用；非空 Source/Evidence 仍失败关闭。真实来源/期限/云资源与整个阶段门禁保留。
+G02 的内部约束/来源状态 View 子集已有 PI-1.8/1.9，G03 的 raw→认证只读/受限 HTTP/指纹/ledger/控制存储、固定目标两 PG 效果协调、双侧各自许可屏障与已提交 pending 私有对账子集已有 PI-1.10–1.18；下一先收敛缺证明/回滚 pending 的安全结算与连续历史模型，再补完整切代/取消/恢复和真正独立当前性，与真实业务/来源/密钥门槛衔接。不自动放开其余九操作，不以固定代次/本地匹配或 key_version 标签冒充完整独立治理、业务成功或轮换连续性。HTTP 超时/断开不取消 SQL，未结算额度不提前释放；SQL/COMMIT 不原子化最终发送/撤权，finish 不是客户端收到，已发字节不可召回。保持一位伙伴的目标；预期/禁止行为、原型/mock/受控故障与实际路径分开，当前子系统不认证未运行 M01–M10。不将 satisfied/View/解码成功当授权，不摘新 View 的 Record 绕旧 API 或删空引用；非空 Source/Evidence 仍失败关闭。真实来源/期限/云资源与整个阶段门禁保留。
 
 **整体结论：方向已有且可复用，当前缺的是把批准的契约和剩余能力按依赖做成云端可用闭环；不是重新定义产品，也不是已拥有长期记忆伴侣。**
 
