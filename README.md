@@ -60,11 +60,13 @@ PI-1.7 单一伙伴蓝图已交付；前置 [PI-1.8](contracts/memory-api/proven
 
 前置 **[PI-1.13 幂等请求指纹](contracts/memory-api/idempotency/README.md)** 已发布 16c888a，离线计算严格 raw mutation 的规范 SHA-256、版本化 HMAC 与独立身份 tuple，**30 方法/17 单列对照通过**，见[报告](docs/verification/pi113-validation.json)。重排对象键/换 request_id 不漂移，修改正文/用途/目标/版本会变摘要；模块自身不保存键、不判执行/冲突或授予权限，也未接写入/HTTP。公开 JCS 六对样例五对一致、一对按原 API 更严格数值规则拒绝。
 
-当前 **[PI-1.14 已用键/最小回执本地事务前置](contracts/postgres/idempotency/README.md)** 在新自有临时 PG/Unix socket 中用无记忆正文的效果探针验证实际唯一键/锁、同键重试/异请求冲突/过期不新鲜、两连接竞争及真实回滚/COMMIT 故障，**44 方法/16 单列对照通过**，见[报告](docs/verification/pi114-validation.json)。函数先返回 NEW_LOCAL 也可能 COMMIT 失败，不能当已发布成功；只支持一个明确 key_version，宿主同标签换 secret 仍可产生第二探针，明确是未解决的密钥连续性缺口。无新依赖，不写知识，不含真实身份/session/独立治理或 HTTP/业务写入集成。
+前置 **[PI-1.14 本地事务前置](contracts/postgres/idempotency/README.md)** 已发布 25eb295，在新临时 PG/Unix socket 用无记忆正文效果探针验证唯一键/锁、重试/冲突/过期、两连接竞争及回滚/COMMIT 故障，**44 方法/16 单列对照通过**，见[报告](docs/verification/pi114-validation.json)。NEW_LOCAL 仍可能提交失败；同标签悄换 secret 可产生第二探针，是未解决的密钥连续性缺口，不是安全轮换。
+
+当前 **[PI-1.15 pending/控制头存储前置](contracts/postgres/governance/README.md)** 验证单 Owner 最多一个已 COMMIT pending、同键关联原预留、单调 control_seq、精确确认和 live-head 无未决比对，**42 方法/17 单列对照通过**，见[报告](docs/verification/pi115-validation.json)。未决不靠超时清除，旧确认遇新 pending 不能通过头检查；但确认摘要仍是可信宿主参数，整份控制历史一起回退时不能自证最新，均已用反例明确演示。仅新临时合成 PG/Unix socket，无新依赖、真实身份/session、独立恢复域/完整协调器/切代恢复或业务/HTTP 写入集成，尚不能保存真实记忆。
 
 用户本轮仅确认删除正文后可为去重、防复活和恢复对账保留受保护最小 ID/版本/digest，不能含正文/聊天/凭据或用于召回/画像/模型；须安全退役与旧副本/队列对账后清理。其他保留天数、真实数据、资源和部署未批准。
 
-**这是实际合成链路，不是 mock 成功响应，也不是长期伙伴体验**：尚不能真实登录、保存聊天、跨设备延续交流，没有伙伴页面或模型调用。行为、禁止行为与剩余限制见各单元说明；未来 M01–M10 仍未运行。下一依 G03 补可信业务绑定、独立 pending/当前头/代次/确认与恢复等依赖，不以本地探针冒充完整可靠写入，不直接给旧工具加公网端口。
+**这是实际合成链路，不是 mock 成功响应，也不是长期伙伴体验**：尚不能真实登录、保存聊天、跨设备延续交流，没有伙伴页面或模型调用。行为、禁止行为与剩余限制见各单元说明；未来 M01–M10 仍未运行。下一依 G03 补实际跨存储协调、可信业务结果绑定、代次 fencing 与恢复/真正独立当前性等依赖，不把本地控制组件当完整可靠写入，不直接给旧工具加公网端口。
 
 ## 产品知识领域
 

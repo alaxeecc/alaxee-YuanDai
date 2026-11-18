@@ -256,11 +256,11 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ## 11. 当前执行顺序与边界
 
-EI-0 与 PI-1.1–1.13 前置结果和局限保留。用户要求持续开发并按具体预期/禁止行为核对目标，普通技术工作自主推进；前置 [PI-1.13](../../contracts/memory-api/idempotency/README.md)已交付严格 raw 的离线 SHA-256/版本化 HMAC/身份 tuple（30 方法/17 对照），本身不存键或授予权限。当前唯一单元 **[PI-1.14](../../contracts/postgres/idempotency/README.md)** 在新临时合成 PG/Unix socket 中用无正文效果探针验证本地已用键/最小引用、唯一键/Owner→key 锁、重试/冲突/过期及实际竞争/回滚/COMMIT 故障，44 方法/16 单列对照通过；NEW_LOCAL 不是已提交/独立确认或对外 receipt。无新依赖/真实身份/session/独立治理/密钥轮换保证，不写知识、不接 HTTP 或业务入口。
+EI-0 与 PI-1.1–1.14 前置结果和局限保留。用户要求持续开发并按具体预期/禁止行为核对目标，普通技术工作自主推进；前置 [PI-1.13](../../contracts/memory-api/idempotency/README.md)离线指纹（30/17）和 [PI-1.14](../../contracts/postgres/idempotency/README.md)无正文已用键/效果本地事务（44/16）分别交付，LOCAL 结果不是对外成功。当前唯一单元 **[PI-1.15](../../contracts/postgres/governance/README.md)** 在新临时合成 PG/Unix socket 验证单 Owner pending/原预留重试、单调 control_seq、精确确认和当前头无未决比对，42 方法/17 单列对照；没有 TTL 自清、取消/切代/恢复或独立恢复域。确认参数不证明本地提交，整库回退不能自证当前，缺口有明确反例；无新依赖/真实身份/session、业务/HTTP 或完整协调器集成。
 
 前置 [PI-1.9](../../contracts/memory-api/knowledge-view/README.md)、[PI-1.10](../../contracts/memory-api/raw-json/README.md) 与 [PI-1.11](../../contracts/identity/RAW_READ_API.md)（36 方法/13 对照）、[PI-1.12](../../contracts/identity/HTTP_READ_API.md)（40 方法/16 对照）结果保留，计量不相加。无身份/会话撤销/借权、不完整 HTTP 正文或迟到结果均拒绝；发送停滞/调度阻塞是受控故障，不证明自然背压/性能。超时不取消 SQL、不提前释放未结算额度，最终发送/撤权不原子化，finish 不确认客户端收到。
 
-用户只确认删除正文后可为去重/防复活/恢复对账保留受保护最小 ID/版本/digest：无正文/聊天/凭据、不用于召回/画像/模型；对应身份永久退役与受控旧副本/队列安全对账后清理。不是其他保留天数、真实数据或资源许可。下一按 G03 补可信业务绑定与独立 pending/当前头/代次/确认及恢复等依赖，不把本地事务探针当完整写入/轮换保证，不自动放开另外九操作/非空来源引用。仍非伙伴或跨设备体验，EI-1/整个 PI-1 不因局部通过，不重跑未变套件，M01–M10 未运行；实际状态以 PROJECT_STATE 为准。
+用户只确认删除正文后可为去重/防复活/恢复对账保留受保护最小 ID/版本/digest：无正文/聊天/凭据、不用于召回/画像/模型；对应身份永久退役与受控旧副本/队列安全对账后清理。不是其他保留天数、真实数据或资源许可。下一按 G03 补实际跨存储协调、可信业务结果绑定、代次 fencing/恢复与真正独立当前性等依赖，不把本地控制组件当完整写入或轮换保证，不自动放开另外九操作/非空来源引用。仍非伙伴或跨设备体验，EI-1/整个 PI-1 不因局部通过，不重跑未变套件，M01–M10 未运行；实际状态以 PROJECT_STATE 为准。
 
 执行约束：
 
