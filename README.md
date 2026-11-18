@@ -64,11 +64,13 @@ PI-1.7 单一伙伴蓝图已交付；前置 [PI-1.8](contracts/memory-api/proven
 
 前置 **[PI-1.15 pending/控制头存储](contracts/postgres/governance/README.md)** 已发布 b3f9803（**42 方法/17 对照**），见[报告](docs/verification/pi115-validation.json)：单 Owner 持久未决、原预留重试/单调 seq/精确确认/live-head；未决不靠超时清除。模块自身只收可信 caller 确认参数，不证明本地效果或独立当前性。
 
-当前 **[PI-1.16 两存储无正文效果协调](contracts/postgres/coordination/README.md)** 实际连接两个新临时 PG/Unix socket：预留 COMMIT→本地效果/原预留绑定/最小结果 digest COMMIT→确认 COMMIT→确认后本地重核并持 Owner 锁检查 live-head，**34 方法/17 单列对照通过**，见[报告](docs/verification/pi116-validation.json)。不确定结果只同键续查，不拿新 key 重执行；已 confirmed 但本地证明丢失时连准备回滚的 INSERT 都不尝试。复审实际抓到“确认后本地撤权仍返回结果”的缺陷并修复，测试也观察到最终配对锁。仍非真实记忆服务：同主机不算独立恢复域，双方历史一起回退仍缺外部锚点，无切代/fencing/真实恢复、Auth/session、知识/HTTP 写入或新依赖，输出始终不授予权限。
+前置 **[PI-1.16 两存储无正文效果协调](contracts/postgres/coordination/README.md)** 实际连接两个新临时 PG/Unix socket：预留 COMMIT→本地效果/原预留绑定/最小结果 digest COMMIT→确认 COMMIT→确认后本地重核并持 Owner 锁检查 live-head，**34 方法/17 单列对照通过**，见[报告](docs/verification/pi116-validation.json)。不确定结果只同键续查，不拿新 key 重执行；已 confirmed 但本地证明丢失时连准备回滚的 INSERT 都不尝试。复审实际抓到“确认后本地撤权仍返回结果”的缺陷并修复，测试也观察到最终配对锁。仍非真实记忆服务：同主机不算独立恢复域，双方历史一起回退仍缺外部锚点，无切代/fencing/真实恢复、Auth/session、知识/HTTP 写入或新依赖，输出始终不授予权限。
+
+当前 **[PI-1.17 本地执行许可屏障](contracts/postgres/fencing/README.md)** 在另一次新临时合成 PG 中验证实际锁序，**34 方法/20 单列对照通过**，见[报告](docs/verification/pi117-validation.json)：维护先提交，旧许可在效果 INSERT 尝试前拒绝；旧事务先持锁，维护必须等它真正 COMMIT/ROLLBACK，已提交效果保留，新许可同键对账而不重执行。许可绑定 backend/xid/login/Owner/Actor，JSON/GUC 不能自发或升级；不是只比较编号。它是独立的本地 admission epoch，不改旧固定 generation/历史，不清 pending，不是完整切代/取消/恢复、真实身份/写入或 online cutover；没有新增依赖/费用。
 
 用户本轮仅确认删除正文后可为去重、防复活和恢复对账保留受保护最小 ID/版本/digest，不能含正文/聊天/凭据或用于召回/画像/模型；须安全退役与旧副本/队列对账后清理。其他保留天数、真实数据、资源和部署未批准。
 
-**这是实际合成链路，不是 mock 成功响应，也不是长期伙伴体验**：尚不能真实登录、保存聊天、跨设备延续交流，没有伙伴页面或模型调用。行为、禁止行为与剩余限制见各单元说明；未来 M01–M10 仍未运行。下一依 G03 补受控切代/旧执行者 fencing、pending 解决与恢复/真正独立当前性等依赖，再与真实业务/来源/密钥门槛衔接；不把固定目标原型当完整可靠写入，不直接给旧工具加公网端口。
+**这是实际合成链路，不是 mock 成功响应，也不是长期伙伴体验**：尚不能真实登录、保存聊天、跨设备延续交流，没有伙伴页面或模型调用。行为、禁止行为与剩余限制见各单元说明；未来 M01–M10 仍未运行。下一依 G03 在本地屏障基础上补受控 pending 结算、完整代次与恢复/真正独立当前性等依赖，再与真实业务/来源/密钥门槛衔接；不把固定目标原型当完整可靠写入，不直接给旧工具加公网端口。
 
 ## 产品知识领域
 

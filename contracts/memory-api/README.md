@@ -83,7 +83,9 @@ Record 另有服务端 owner_id/record_id/revision_id/version、sensitivity、ev
 5. 重放先检查**现行** Actor/Grant/目标/删除屏障，不能靠旧授权返回内容或复活记录。receipt 仅最小 ID/版本/结果，不缓存正文；删后仅当前有管理权限时允许最小删除 receipt，否则统一 NOT_FOUND。
 6. receipt 保留窗口是后续运维/隐私配置的上线门槛，本版**不承诺某个小时数**。窗口结束，已用键的最小受保护 digest ledger 仍阻止复用，并返回 IDEMPOTENCY_EXPIRED，不能当新请求再执行。ledger 只能在该 Actor 永久退役/Owner 注销、旧身份不可再认证且治理对账允许后清理；身份 ID 不重用。其保留、HMAC 密钥轮换与退出方案须在真实使用前批准。若无法提供该条件则不启用写入，不静默缩短语义。
 
-以上是完整 API 的设计语义，不是均已实现。前置 [PI-1.13 指纹](idempotency/README.md)（30/17）、[PI-1.14 本地效果/已用键事务](../postgres/idempotency/README.md)（44/16）和 [PI-1.15 控制存储](../postgres/governance/README.md)（42/17）分别交付。当前 [PI-1.16 两存储协调前置](../postgres/coordination/README.md)在两个新临时合成 PG/Unix socket 实际连接严格 raw 指纹→控制预留 COMMIT→本地无正文效果/原预留绑定/独立重算最小结果 digest COMMIT→控制确认 COMMIT→确认后本地重核并持 Owner 锁做 live-head 检查，34 方法/17 单列对照通过。它不是 API 成功/真实 Auth/session、业务 expected_version/完整 no-op 或 HTTP 写入；同主机非独立恢复域，无切代/fencing/取消/真实恢复，两边历史一起回退仍缺外部锚点。coordinated 结果的 authorization_granted=false，LOCAL 元数据也不是 wire receipt/授权；API 0.1 机器契约/只读入口/另外九操作不变。用户仅确认最小受保护防重放 marker 子规则，其他期限、真实数据/资源/上线门禁仍未通过。
+以上是完整 API 的设计语义，不是均已实现。前置 [PI-1.13 指纹](idempotency/README.md)（30/17）、[PI-1.14 本地效果/已用键事务](../postgres/idempotency/README.md)（44/16）和 [PI-1.15 控制存储](../postgres/governance/README.md)（42/17）分别交付。前置 [PI-1.16 两存储协调前置](../postgres/coordination/README.md)在两个新临时合成 PG/Unix socket 实际连接严格 raw 指纹→控制预留 COMMIT→本地无正文效果/原预留绑定/独立重算最小结果 digest COMMIT→控制确认 COMMIT→确认后本地重核并持 Owner 锁做 live-head 检查，34 方法/17 单列对照通过。它不是 API 成功/真实 Auth/session、业务 expected_version/完整 no-op 或 HTTP 写入；同主机非独立恢复域，无切代/fencing/取消/真实恢复，两边历史一起回退仍缺外部锚点。coordinated 结果的 authorization_granted=false，LOCAL 元数据也不是 wire receipt/授权；API 0.1 机器契约/只读入口/另外九操作不变。用户仅确认最小受保护防重放 marker 子规则，其他期限、真实数据/资源/上线门禁仍未通过。
+
+当前 [PI-1.17 本地执行许可屏障](../postgres/fencing/README.md)只为新临时合成目标另立 admission epoch：protected backend/xid/login/Owner/Actor 许可、先 Owner 锁再读 fence，维护也条件持同锁（34 方法/20 单列对照）。维护先提交则旧许可零效果 INSERT 尝试；旧事务先持锁则必须等实际结算并保留已提交结果。JSON/GUC 不发许可，不改 API 字段/旧 generation/历史，不清 pending；不是完整切代/取消/恢复、真实 Auth/业务/HTTP、在线 cutover 或授权/receipt。后续新许可同键对账不重执行，当前 Grant、过期与 confirmed-but-missing-local 拒绝均保留。
 
 ## 5. 分页与查询
 

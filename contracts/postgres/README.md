@@ -66,3 +66,9 @@ NEW_LOCAL/SAME_LOCAL 是调用方事务内结果，不是已提交或可对外�
 [PI-1.16 说明](coordination/README.md) / [报告](../../docs/verification/pi116-validation.json)：两个新临时 PG/Unix socket 实际走完控制预留→本地绑定效果→确认→确认后本地重核/Owner 锁内 live-head gate，各自 COMMIT；34 方法/17 单列对照。重复/未知回复不重复效果，已 confirmed 且本地证据丢失时连准备回滚的 INSERT 也不尝试；真实 T21 撤权缺陷已复现并用配对 gate 修复。原源/SQL/报告/pins 不改，不等于原批准追溯扩张。
 
 同主机的两个进程不是独立恢复/权限/故障域；双方历史一起丢失仍可再生成探针，明确是缺少外部恢复锚点。无 generation 切换/旧执行者 fencing/取消/真实恢复、Auth/session、知识业务写入/HTTP 或真实数据许可。返回原型最小 metadata 的 authorization_granted 始终 false；不是 Memory API wire receipt、网络送达证明或可用云端伙伴。
+
+## 7. 后续独立单元：PI-1.17 本地执行许可屏障
+
+[PI-1.17 说明](fencing/README.md) / [报告](../../docs/verification/pi117-validation.json)：仅在新的临时合成库、任何请求开始前安装新 overlay/显式 adapter 并收回 API 旧入口 EXECUTE；原 SQL/代码/报告/pins 不变，34 方法/20 单列对照通过。protected admission 绑定 backend/xid/login/Owner/Actor，先 Owner 锁再读 live admission epoch，维护条件递增也先持同锁。维护先 COMMIT 则旧许可在效果 INSERT 尝试前拒绝；旧事务先持锁则等它实际结算，保留已提交效果/原 pending，新许可同键继续对账。
+
+admission epoch 不等于 deployment generation/policy_epoch，不改原固定 generation/全历史镜像，不清 pending、不实现完整切代/取消/恢复或任意历史 unfenced binary 的在线 cutover。维护函数 Owner/合成 binder/管理员仍可信，没有生产发行协议；同主机非独立恢复域，外部防回退与密钥连续性仍缺。正式 runner 的 E06 反例清理超时真实诊断后修复为先回滚再 DROP，未放宽断言；无安装/真实数据/云/HTTP/业务写入、公共端口或部署许可。
