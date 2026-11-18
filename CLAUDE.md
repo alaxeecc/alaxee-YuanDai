@@ -7,16 +7,19 @@
 1. 读取根目录 `AGENTS.md`；
 2. 读取 `docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md`；
 3. 读取 `PROJECT_STATE.md`；
-4. 读取当前工作单元涉及的模块路线图；
-5. 检查当前 Git 分支、HEAD SHA、工作区状态和相关 PR。
+4. 读取 `docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md` 与 `docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md`；
+5. 读取当前工作单元涉及的模块路线图及相关实现/证据；
+6. 检查当前 Git 分支、HEAD SHA、工作区状态和相关 PR。
+
+长期记忆、模型可替换、未来 Companion 和云端多设备是整体目标，不得只按工程智能子路线理解产品；目标架构不代表服务已部署。设备是可撤销客户端而非记忆归属，形象是可替换应用表现；采集、持久化、共享和资源操作仍须各自授权。
 
 当前工作单元及阶段顺序以 `PROJECT_STATE.md` 和 Master Plan 为准。Plan 阶段只读；只有用户审查 Plan 并明确切换 Act 后才可实现。不得跳阶段、扩大范围、推送 main、合并 PR 或自行修改生产资源。
 
 ## 个人知识库
 
-- `alaxee-personal-intelligence/` 为个人全局记忆（跨电脑）
-- 个人知识库是个人事实来源；涉及个人记忆时优先读取并检查适用范围
-- Machine ID 存储于 `data/machine/machine_id.txt`
+- 历史本地 `data/` 与 JSONL 不是已经上线的跨电脑云端服务；未来账号归属和云端权威遵循 Master Plan，不用 Git 复制私人记忆。
+- 个人知识可以作为事实依据，但只在当前目标明确授权范围内读取并检查适用性；必读文档不包括自动扫描运行数据，单次许可不能沿用或跨目标扩展。
+- 历史 Machine ID 路径为 `data/machine/machine_id.txt`，只是设备标识，不是账号或登录凭据；不得为文档核对读取其实值。
 
 ## 五维模型档案
 

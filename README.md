@@ -1,55 +1,67 @@
 # ALAXEE Personal Intelligence
 
-以用户为中心、云端优先、跨 Agent、跨项目、跨设备的个人智能基础设施。持续积累用户、项目、模型与 Agent、设备环境、工程、工具/API 和任务上下文知识，并在相关工作中提供可追溯的智能上下文。
+**建设属于用户、独立于单一模型与设备的长期记忆系统。** 以云端为权威，让手机、电脑等授权入口持续使用同一套个人事实、偏好、经历与知识；未来在同一 Core 上形成有连续记忆的 **ALAXEE Companion（个人 AI 伴侣）**，再增加实时语音与虚拟形象。工程 Agent 是使用场景之一，不是整个产品。
 
-## 产品总蓝图与当前进度
+> 项目建设中。以下区分目标、已验证原型和未实现能力，不能把文档、源码推送或临时假数据演示当作云端部署。
 
-- [Personal Intelligence Master Plan](docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md)：整个产品的唯一全局蓝图、统一架构方向、八个知识领域、共享能力、安全边界和 PI-0 至 PI-7 阶段路线图
-- [PROJECT_STATE.md](PROJECT_STATE.md)：当前阶段、唯一工作单元、分支/提交/PR、验证结果和下一步
-- [Agent Operating Rules](AGENTS.md)：所有 AI Agent 必须遵循的 Plan / Act、范围纪律、验证、Git 和安全规则
-- [Engineering Intelligence 子路线图](docs/architecture/engineering-intelligence-roadmap.md)：工程智能模块的详细路线，服从全局 Master Plan
+## 产品方案与当前进度
+
+- [Master Plan](docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md)：唯一全局目标、PI-0 至 PI-7 的阶段与审批边界
+- [统一系统架构](docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md)：Core / Memory API / Runtime / Card 分工、云端与客户端职责、第 16–17 节产品检查点和覆盖缺口
+- [长期记忆、个人身份与 AI 伴侣](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md)：记忆类型、来源与摘要分层、Profile、文字→语音→形象体验
+- [PROJECT_STATE](PROJECT_STATE.md)：当前工作单元、真实进度、证据、授权、阻塞和下一步
+- [Agent 共享规则](AGENTS.md)：必读顺序、Plan / Act、验证、Git 与隐私约束
+- [Engineering Intelligence 子路线](docs/architecture/engineering-intelligence-roadmap.md)：工程经验细化，服从总方案，不替代整体产品
+
+上述两份专项设计来自 PR #5 的既有公开方案，本次 PI-1.7 经批准在当前分支校对整合；不是新建平行路线，也不是合并或修改原 PR #5。
+
+## 目标体验与交付检查点
+
+| 检查点（规划，不是当前功能） | 用户应能体验到的结果 |
+|---|---|
+| 云端记忆基础 | 一个授权入口保存，另一个授权入口读到同一条记录；版本冲突显式处理，设备/会话可撤销 |
+| 长期记忆连续性 | 新会话检索相关偏好和重要经历，知道依据；纠正旧值后不再默认沿用，删除与派生物有明确处理 |
+| 文字版 Companion | 自然延续相关话题和约定，能查看/纠正记忆并选择不记录；不另建伴侣私有记忆库 |
+| 语音与形象 | 在稳定的记忆和文字链路上增加语音、打断、嘴型、表情与动作；可替换表现资源 |
+
+这些是原 PI 阶段的产品视角，不能越过阶段/安全门槛。**联网换设备访问是 PI-2 的基本验收之一**；PI-7 再扩展更多 Agent、离线队列与长期可靠性，不把基本跨设备能力全部拖到最后。
+
+## 长期记忆不是全部聊天永久保存
+
+- 事实、偏好、事件/共同经历、决定、经验和任务状态分别表达；临时任务与明确选择长期保留的重要经历不混用同一窗口。
+- 授权来源、结构化知识、派生摘要/索引分层；摘要不能替代或改写来源，也不能把模型推断变成用户确认。
+- 来源/知识的保留与使用许可独立管理；纠正、拒绝、删除和撤权须影响派生档案与检索。具体期限仍待产品决定，不因本次文档整合自动生效。
+- 角色人设和虚构剧情与用户真实事实分开；工作助手和 Companion 按用途与范围授权，不自动共享全部私人或项目知识。
+
+## 云端与客户端职责
+
+目标是“同一账号访问同一云端服务”，不是在电脑间复制 JSONL 或把私人记忆推到 GitHub。
+
+- 云端：沿用 Supabase PostgreSQL 目标方向；受控 API、身份/撤销、记忆/来源、检索、Runtime 与治理尽量在云端实现。
+- 客户端：建议优先响应式网页，后续按需加入 Agent/桌面适配；负责显示、麦克风/播放和形象渲染，不要求每台设备安装完整服务或本地模型。
+- 模型与语音能力可替换；数据库特权密钥不交给浏览器或模型。尚无真实登录、云端 Memory API、跨设备服务或已验证备份恢复。
+- 目前保持零新增费用；独立云测试环境、可建权限及可用免费名额仍未落实，不借已有项目、升级或腾挪资源。
+
+## 当前实际进度
+
+**全局仍为 PI-1，整个阶段尚未验收。** PI-0 限定稳定化、PI-1.1–1.3 设计/契约、PI-1.4 临时数据库、PI-1.5 签名身份、PI-1.6 已解析 get/search 只读链路均有各自交付证据；不能把这些局部结果相加当作产品完成度。
+
+本次 **PI-1.7 仅整合八份文档与实施路线**，不新增功能或运行时测试。现有 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 保持未合并、未部署；精确版本与后续单元以 PROJECT_STATE 和 Git/PR 为准。
 
 ## 产品知识领域
 
-1. 用户与个人记忆
-2. 项目智能
-3. 模型与 Agent 智能
-4. 设备与环境智能
-5. 工程智能（Engineering Intelligence）
-6. 工具与 API 智能
-7. 任务与会话连续性
-8. 知识关系与关联
+用户与个人记忆、项目、模型/Agent、设备/环境、工程、工具/API、任务连续性、知识关系共八领域，复用同一身份、来源、作用域、证据、修订和治理机制。先按阶段建设必要的个人记忆能力，不为八领域建八套库或先做满所有功能。
 
-Engineering Intelligence 是 Personal Intelligence 的一个子模块，不代表整个产品。
+## 现有工具与限制
 
-## 当前阶段
-
-以 [PROJECT_STATE.md](PROJECT_STATE.md) 为准。当前按 PI-0 建立统一治理与数据基线，后续严格按 PI-0 → PI-7 顺序推进；不得跳阶段或并行开展未批准的工作单元。
-
-## 技术方向
-
-- 云端长期知识目标权威存储：Supabase PostgreSQL（需先完成 PI-1 设计与审批，当前不代表已部署）
-- 身份与访问隔离：目标采用 Supabase Auth / RLS，具体设计和变更须审批
-- Agent 接入：统一 MCP 能力 + 各 Agent 独立适配器，首先核实 Cline 的真实事件能力
-- 本地职责：必要的 MCP/Agent 入口、设备专属能力、缓存和离线队列
-- GitHub：源码、架构、迁移、测试与运维文档，不作为运行时记忆权威存储
+- 本地九工具/CLI 名称保留：memory_search、memory_get、memory_record、memory_update、memory_history、environment_check、model_profile、memory_sync、memory_status；见 [工具参考](mcp/TOOLS.md)。它们不是已经可用的完整云端 MCP 服务；memory_sync 仍为惰性占位，不运行历史同步脚本。
+- Global Skill：alaxee-personal-intelligence；真实模型/设备档案不是本轮读取范围，不能仅因仓库含相应目录就视为已验证或已获采集许可。
+- [API 0.1](contracts/memory-api/README.md) 是 11 操作契约；[PI-1.6](contracts/identity/READ_API.md) 只验证两个已解析只读操作，没有 HTTP/raw JSON、真实登录或完整写入。
 
 ## 安全边界
 
-- 严禁提交密码、API Key、Token、SSH 私钥、Cookie、认证头等凭据
-- 严禁提交 GGUF 等大型模型文件
-- 不采集不必要的硬件标识；Machine ID 使用随机 UUID
-- 不默认上传完整对话、完整 Shell 历史或无关文件
-- 不擅自修改生产数据库、Schema、Auth、RLS、密钥、DNS、部署配置或生产数据
-- 数据迁移、删除、覆盖、持续收费资源和不可逆操作须事先取得明确批准
-- 不直接向 main 推送，不绕过分支保护，不擅自合并 PR
-
-## 当前仓库能力
-
-- 本地 MCP：memory_search、memory_get、memory_record、memory_update、memory_history、environment_check、model_profile、memory_sync、memory_status
-- Global Skill：alaxee-personal-intelligence
-- 本地模型资产与环境档案：以 `data/models/`、`data/machine/` 中的实际数据和对应 Schema 为准
+不提交凭据、私人运行数据或大型模型文件；不采集不必要硬件标识；不默认上传完整会话/终端历史。不擅自创建资源、修改数据库/Auth/RLS/密钥、迁移或删除真实数据。费用、数据、资源、Ready/合并与部署分别审批；不推送 main，不改原 PR #4/#5。GitHub 只存源码、设计、合成测试及运维资料，不是记忆同步通道。
 
 ## 语言
 
-面向用户的自然语言默认使用简体中文；技术标识符、命令和原始错误保留原文。
+面向用户自然语言默认使用简体中文；技术标识符、命令与原始错误保留原文。

@@ -6,10 +6,13 @@
 
 按顺序读取：
 1. `AGENTS.md`（本文件）；
-2. `docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md`（全局目标、架构原则和阶段顺序）；
+2. `docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md`（唯一全局目标、原则和阶段顺序）；
 3. `PROJECT_STATE.md`（当前唯一工作单元、分支、SHA、PR、验证和下一步）；
-4. 与当前工作单元直接相关的模块路线图；
-5. 相关代码、测试和客户端专属规则（例如 `CLAUDE.md`）。
+4. `docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md`（Core/API/Runtime/Card 职责、云端多设备、产品检查点与覆盖缺口）；
+5. `docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md`（长期记忆、个人身份、未来 AI 伴侣与形象的既有产品方向）；
+6. 与当前工作单元直接相关的模块路线图，以及相关代码、测试和客户端专属规则（例如 `CLAUDE.md`）。
+
+两份专项设计已从 PR #5 的固定公开版本校对整合到当前分支；它们是长期目标与依赖，不是已部署能力或额外数据/资源许可。不能只看 EI 子路线就把整个产品缩成工程记忆，也不能为 Companion 跳过阶段。每次以 Git/PR 与 PROJECT_STATE 确认实际进度。
 
 随后核对 Git 当前分支、HEAD SHA、工作区状态和远端 PR。以仓库当前真实状态为准，不把旧对话、缓存摘要或 Agent 推测当作当前代码事实。
 
@@ -80,7 +83,7 @@ Plan 获批意味着可以实施，不代表已完成。不得把方案文本或
 ## 7. 分支、提交和 Draft PR
 
 - 禁止直接向 `main` 提交或推送。
-- 每个独立工作单元使用独立功能分支；命名应体现类型和目标，例如 `feat/...`、`fix/...`、`docs/...`。
+- 普通工作环境中，每个独立工作单元使用独立功能分支，名称体现类型和目标；**Arena 会话若绑定固定分支，始终在该分支顺序工作，以独立提交区分单元，禁止为此创建、切换或重命名分支。** 当前分支以最新会话说明和实际 Git 为准。
 - 如果工作依赖一个尚未合并的 PR，可以堆叠分支；必须明确记录父分支、父 PR 和合并顺序。不得静默把堆叠 PR 改基到 main。
 - 保留用户已有修改；禁止未经授权执行破坏性 reset、清理、覆盖、强制推送或删除分支。
 - 使用明确文件路径暂存，避免无审查的 `git add -A` 把本地数据、密钥或无关文件加入提交。
@@ -118,8 +121,10 @@ Draft PR 应清楚说明：目标与范围、主要改动、未做内容、验�
 ## 10. 核心文档职责
 
 - `docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md`：唯一全局产品蓝图与 PI 阶段路线图。
-- `PROJECT_STATE.md`：当前真实进度检查点。
-- `docs/architecture/engineering-intelligence-roadmap.md`：Engineering Intelligence 子模块细化路线，不得替代全局 Master Plan。
+- `docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md`：统一技术职责、云端/客户端边界、产品检查点与实现缺口；不另立全局阶段或修改精确契约。
+- `docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md`：个人身份、长期经历、模型可替换、文字/语音/形象体验专项；不是另一套记忆库。
+- `PROJECT_STATE.md`：当前真实进度、证据与权限检查点；不能拿旧设计中的历史阶段覆盖它。
+- `docs/architecture/engineering-intelligence-roadmap.md`：Engineering Intelligence 子模块细化路线，不得替代整体产品或全局 Master Plan。
 - `CLAUDE.md` 等文件：客户端特定补充规则，不得与共享规则冲突。
 
 **执行原则：先确认当前工作单元，再 Plan；Plan 获批后 Act；验证后交付 Draft PR；验收后才进入下一单元。**
