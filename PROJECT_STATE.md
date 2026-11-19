@@ -1,5 +1,24 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：用户明确批准“仅身份接入设计收口 Act”，仅在现有身份规格中细化第一方 HTTPS Console/BFF、服务端 PKCE/凭据保管、JWT/JWKS 与权威账号/会话核验、受限 PostgreSQL、独立 Owner/Actor/Grant 及最终 gate；本文件同步检查点。只有两份文档，不实现登录/控制 API/SQL 或创建会话存储/角色/资源，不新增 PI-1.24，不进入 PI-2。真实入口/运行时/受保护存储/权威核验路径和零新增费用依据仍未落实；整个 PI-1/G03/G07/P-03/R 未验收，真实恢复继续不可服务。
+> 代码以当前 Git/工作区为准，证据按单元区分；本次设计决定不是运行时能力，旧测试未重跑，远端快照不是 CI、合并或部署证明。
+
+## 当前唯一工作单元：身份接入设计收口（仅文档）
+
+- **明确批准与范围：** 用户审查只读 Plan 后回复“批准仅身份接入设计收口 Act”。仅改 [身份控制规格](docs/architecture/PI_1_3_IDENTITY_CONTROL.md#trusted-auth-entry)与本文件，必要文档静态检查、当前固定分支独立提交/推送及原 Draft PR #6 更新。不是实现、读取真实身份/秘密、资源/配置/数据库/费用/部署或后续 Act 许可；同一位伙伴的陪伴/助手及云端权威方向不变。
+- **本次交付内容：** 身份规格版本 0.2，第 1–7 节正文和原 8 条未运行设计反例保留，第 8 节收口同源 Console/BFF 与准确回调、标准 PKCE 的服务端交换/流程绑定、仅不透明 Secure/HttpOnly 浏览器会话、提供商刷新材料加密保管、刷新/注销范围和未知封闭。未选/装 Auth SDK、未新建页面/存储/模型，不把默认 SSR 共享 token 模式当作 HttpOnly BFF。
+- **核验与权限决定：** 签名/时间、公钥信任当前性、Auth 账号/session、Console 会话期限分层，不预设 getClaims/getUser 或 auth.sessions 行存在已证明全部撤销/有效期。用户态 Auth API 语义不足时，仅在新具体审批中考虑最窄 Auth 核验入口；做不到就阻塞。Data API 保持关闭，普通请求只走服务端受限 SQL，不用 postgres/service_role 或连接器管理通道兜底。Owner 映射、Actor、完整 Grant/epoch/治理及最终 gate 仍独立，登录不发默认业务权。
+- **资源与实际状态：** Workers 静态资源＋BFF 和同项目 Edge 后端只是候选，未选型/创建或验证。准确 HTTPS origin/回调、运行时/依赖与部署通道、受保护会话/秘密存储、受限角色/权威读取路径及免费适用能力/限额均缺实际依据。不会把默认 Functions 域认定为 Console、verify_jwt 当用户认证，或据 Free/匿名连通样本承诺零费用和真实登录可达性。
+- **公开依据与实际静态检查：** GitHub 只读获取并核对 10 份固定公开资料的大小与 Git blob SHA-1，阅读相关片段，不是完整文档/SDK/厂商审计或项目回读。实际执行 `git diff --check` 与禁用 Node 选项/编译缓存的标准库临时静态核对：两路径白名单、普通文件/UTF-8、187 处本地链接/7 处锚点引用/147 个目标有效，原身份第 1–7 节 12660 字节及原状态除顶层标题外 172006 历史字节完整保留；D01–D10 连续、原 8 条未运行反例不变，9 类增量隐私形状筛查、冻结 SQL/ES256 报告摘要均通过。计数只指两文档的静态检查，不是认证测试、全历史秘密或独立安全审计；交付前另核暂存/提交及远端对象字节，不生成运行时 JSON 报告。
+- **前置证据保持：** 本地 ES256 单元 `0d91a2f4b99952d98ffd9629152cb5c88bcc464b` 的[验证说明](docs/verification/PI_1_SUPABASE_ES256_VALIDATION.md)/[原报告](docs/verification/pi1-supabase-es256-validation.json)保留 S01–S36 36/36 与 3 项单列对照，本轮不重跑或累加。其 currentness_proven/authorization_granted/service_allowed 仍固定 false，没有接真实会话或旧 API；用户报告 Current 为 ECC P-256、Data API 关闭仍仅作方案输入，未独立查配置/JWT/JWKS。历史 SQL 摘要差异及 E01/E03/E04/E07 仍缺，不将设计或登录前置清单当独立治理/恢复证明。
+- **分支与发布边界：** 固定 `arena/ea1d33df-alaxee-personal-intelligence`；父提交 `0d91a2f4b99952d98ffd9629152cb5c88bcc464b`。只在原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)按独立提交交付，base main；精确 SHA/远端状态以包含本检查点的 Git/原 PR Commits 和本轮回读为准。不推 main、不 Ready/合并/部署或主动触发 Actions。
+- **下一依赖与停点：** 复审本次实际 diff 后，只针对第 8.7 节缺失的非秘密环境事实提出一次有目标/范围的只读资源确认 Plan；未获许可不查询资源。不自动追加模型/文档、开发服务、读取真实身份或推进 PI-2；所需入口/权威核验/受保护存储不可落实就明确阻塞。真实身份接入、个人知识持久化、整个 PI-1/R 与发布仍分别审批，M01–M10/W01–W08 未运行。
+- **本轮未做：** 无项目资源/数据库调用、真实 Auth 用户/Token/JWKS/API key/秘密/混合配置/函数体/私有日志读取；无安装、实现脚本/迁移、数据库/HTTP 启动、公共端口、Schema/Auth/角色/RLS/密钥/DNS/配置变更或新资源/费用。Start/旧目标和私有运行资产不访问、不借用；旧代码/契约/SQL/报告/锁文件、Master/架构/Companion/README/EI/资源评估保持不变，无同步、真实数据或恢复操作。
+
+## 前置本地 ES256 身份断言验证检查点（0d91a2f，历史）
+
+> 下列完整保留前置检查点正文及其“当前/本次/下一步”用语，仅指 0d91a2f 及更早单元；不覆盖上方本次两文档设计收口，也不延续旧许可。精确提交/推送与原 Draft 交付已完成，原运行证据未重跑。
+
 > 当前检查点：用户明确批准“仅本地身份适配验证 Act”后，新增独立 Supabase ES256 身份断言验证；最终 S01–S36 36/36 与 3 项单列负向对照通过，仅新模块/测试/runner/说明、专用报告及本文件。用户报告 Current 为 ECC P-256、Data API 关闭，仅作方案输入，未回读配置或真实 JWT/JWKS。成功也固定 currentness_proven/authorization_granted/service_allowed=false；没有真实会话/Owner/Actor/Grant 接入或云端/数据库操作。历史 SQL 摘要差异仍未知、原单元未完全通过；E01/E03/E04/E07 等仍缺，真实恢复不可服务。
 > 代码以当前 Git/工作区为准，运行证据按单元与输入指纹区分；远端快照不是 CI、合并或部署证明。
 

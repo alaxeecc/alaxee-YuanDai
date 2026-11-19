@@ -1,7 +1,8 @@
 # PI-1.3 — 可信身份与最小用户控制规格
 
-> 版本 0.1；2026-11-17（UTC）；**文档设计，未实现或验证认证服务**。
+> 版本 0.2；2026-11-17（UTC）；**文档设计，未实现或验证认证服务**。
 > 依据：[Master Plan](PERSONAL_INTELLIGENCE_MASTER_PLAN.md)、[访问/生命周期](PI_1_ACCESS_LIFECYCLE.md)、[API 0.1](../../contracts/memory-api/README.md)、[存储/安全](PI_1_2_STORAGE_SECURITY.md)。配套：[数据保护](PI_1_3_DATA_PROTECTION.md)、[准入与验收](PI_1_3_RELEASE_GATES.md)。
+> 本次用户明确批准“仅身份接入设计收口 Act”：仅细化[第 8 节](#trusted-auth-entry)及更新 [PROJECT_STATE](../../PROJECT_STATE.md)，做必要静态检查、固定分支独立提交/推送和原 Draft PR #6 更新。不是认证实现、资源操作或整个 PI-1 验收；原第 1–7 节的要求与未批准参数保持。
 
 ## 1. 目标与冻结边界
 
@@ -101,3 +102,116 @@ Owner 注销当前会话、撤销某客户端会话和永久退役 Actor 分别�
 | I-S08 | 账号恢复只拿到旧库和设备 UUID | 不能恢复登录/旧 Grant，保持隔离并走独立身份验证 |
 
 这是 8 条静态设计反例，不是 8 个认证测试。本单元不声明任何 Auth/RLS/客户端已通过；实测门槛见[准入清单](PI_1_3_RELEASE_GATES.md)。
+
+<a id="trusted-auth-entry"></a>
+
+## 8. Supabase 身份接入决策（设计收口，未接入）
+
+### 8.1 目标、证据与本次停点
+
+本节把 I-01 的真实登录前置条件收敛到同一个控制入口，不新增平行路线图、API operation、Schema/SQL、角色实现或 PI-1.24。产品仍是一位兼具陪伴与助手能力的伙伴；Console 是用户控制面，不是第二位伙伴，也不是已实现的聊天/壁纸应用。
+
+| 依据 | 已知与不能外推的范围 |
+|---|---|
+| 用户提供的项目设置 | Current 为 ECC P-256（ES256）、Data API 关闭；均为用户报告，未独立读取配置、真实用户、JWT/JWKS 或 API key。保持不变，不据此判定项目整体安全 |
+| 前置 `0d91a2f4b99952d98ffd9629152cb5c88bcc464b` | [本地 ES256 profile](../../contracts/identity/supabase-es256/README.md)的 S01–S36 36/36 与 3 项单列对照，是合成内存材料的实际验签证据；本轮不重跑、不改实现或报告。它不证明真实 token 兼容、密钥当前性、登录/注销、账号状态或授权 |
+| 本节的技术选择 | 固定同源 Console/BFF、服务端凭据保管、权威会话核验和受限 SQL 的职责与停止条件；只有文档，未创建页面、会话存储、角色、核验函数或部署 |
+
+本次没有项目资源/配置/数据库调用、安装、真实登录或凭据获取；不读取混合秘密配置、函数体、私有日志或历史运行资产，不访问旧目标或借用 Start。已连接应用不等于新增数据/操作授权。整个 PI-1/G03/G07/P-03/R 未验收，E01/E03/E04/E07 缺口与历史 SQL 输入摘要差异原样保留，真实恢复继续不可服务。
+
+### 8.2 最小拓扑与可信入口
+
+采用的逻辑路径为：**浏览器 → 第一方 HTTPS Console/BFF → Supabase Auth 与受限 PostgreSQL → 当前 Owner/Actor/Grant 及最终 gate**。BFF（Backend for Frontend）是浏览器的受信服务端边界；尽量与 Console 合并为一个同源部署单元，不按逻辑职责增建微服务，也不先增加跨域登录桥。
+
+- 必须固定由用户掌控的准确 HTTPS origin、回调路径、Auth issuer 与允许的跳转目标。它们来自受审查的部署配置，不从 token、请求参数、Host/转发头或任意 return URL 建立信任；代理可信链必须另行明确。拒绝通配回调、开放重定向、错误环境/issuer 混用。Arena 预览、PI-0 假数据页和现有受限 Unix HTTP 实验都不是此入口，不能直接部署原实验。
+- 普通受保护请求同源；Cookie 控制动作检查精确 Origin、CSRF 与动作权限，不因 SameSite/HttpOnly 就省略。跨站登录回调单独按标准流程绑定和消费，不能为了接收回调而取消业务请求的 Origin 门。缺失/异常 Origin 的例外若无经过审查的具体用途就拒绝，不开放泛化 CORS。页面同时需要受控脚本来源和防嵌入策略；HttpOnly 不能防止同源恶意脚本代用户发起操作。
+- 登录、回调、会话刷新/注销、个性化页面及其错误响应禁止共享缓存，使用 `Cache-Control: private, no-store` 并核实 CDN/代理不缓存或重放 `Set-Cookie`。只有不含用户状态的公共静态资源可按独立规则缓存；不同部署版本不能静默混用认证配置。
+- **托管候选而非选型：** Workers 静态资源＋BFF 有公开承载方式（D09），但运行时、PG 驱动/TLS/连接池、秘密存储、限额和部署通道未验证，未准创建 Worker/DO/KV/R2 或购买域名。`workers.dev` 的个人/非关键用途定位和平台访问检查须纳入评估（D10）；账号为 Free 不证明完整方案免费或真实用户登录可达，不以匿名连通样本外推。
+- 同项目 Edge Function 仅保留后端候选。固定资料说明默认域 GET HTML 会改为 text/plain、静态文件部署另有限制（D08），故不能认定已有可用 HTML Console。平台 `verify_jwt` 也不是最终用户认证：资料存在 API key 兼容放行说明（D07）；不能据开关或一次平台通过跳过应用核验，也不通过关闭验证来绕过 401。是否适配实际 ES256/SDK 必须另证。
+
+### 8.3 标准登录与凭据流向
+
+选择**服务端持有提供商会话的 PKCE/BFF 模式**，不采用浏览器持有 Auth refresh token 的默认 SPA/SSR 共享会话模式。公开 SSR 指南允许浏览器访问刷新材料（D02）；这与本控制面要求不同，不能只安装 `@supabase/ssr` 就声称得到 HttpOnly BFF。实际 SDK、精确版本、storage adapter 与运行时仍未选择、安装或验证；不自造认证/加密协议。
+
+| 材料 | 允许的位置与最小处理 | 禁止的替代 |
+|---|---|---|
+| PKCE verifier、流程绑定状态；OIDC 使用时的 nonce | 服务端受保护的短期流程记录，绑定发起浏览器、准确回调和本次意图；由受支持标准流程生成/核验，一次消费、过期失效。隔离重叠登录，防止把另一标签页的 verifier 配错（D01） | URL/模型提示词/日志中的 verifier；只见合法 code 就建立会话；自造兼容不了供应商的 state/nonce 协议 |
+| Auth 授权码 | 只进入准确回调，由 BFF 绑定原流程后完成一次交换；回调无第三方资源，禁止记录完整 query，设置不泄漏 referrer 的策略并尽快跳转到无 code 的地址。它是标准临时授权码，不是允许 bearer 出现在 URL | 把 callback URL 贴到聊天/PR；在页面/分析日志中保留 code；重试未知交换时另开默认成功会话 |
+| 提供商 access/refresh token | 仅在后端必要内存和获准的加密会话存储中使用；密文、版本、到期/撤销状态最少化，密钥不随普通会话数据库备份一起存放。只有受限 Auth 连接层可解密并发送到固定 Auth 服务 | 浏览器 JS、localStorage、可读 Cookie、模型、仓库或普通日志；把 digest 当作可送供应商的 refresh token |
+| Console 不透明会话 ID | 浏览器仅持高熵、无业务权限载荷的 Secure/HttpOnly Cookie，采用审查后的 SameSite；固定 host/path、无宽域共享。服务端保存受保护查找摘要及当前绑定/期限/版本。Cookie 本身仍是凭据，登录/重新验证时防固定并轮换 | 让浏览器自行刷新供应商 token；把 Owner/Actor/Grant 或数据库 key 放进 Cookie 当权威；仅清 Cookie 就声称服务端撤销成功 |
+| 受限 SQL 连接凭据与存储加密/查找密钥 | 使用获准运行时的秘密托管、最少读取权限和明确轮换/应急撤销流程；管理/迁移凭据与请求运行时分离。解密材料不进入普通数据库备份、响应或诊断 | 聊天索取密码/Token、提交 `.env`、复用 Start/管理员秘密；用“加密了”冒充独立治理或零知识 |
+| 认证审计 | 仅必要的固定结果码、受保护关联引用、版本和时间；仍是受限元数据，期限与访问规则须在真实运行前确认 | 完整 URL/query、Cookie/认证头、原始 claims、刷新材料、异常堆栈或用户资料快照 |
+
+客户端自有连接凭据可只存 verifier/digest；提供商 refresh token 为后续交换必须可由获准后端取用，因此应加密而非仅做不可逆摘要。这不允许保存可复用 bearer 明文，更不允许进入知识库。受信运行时与秘密管理员仍是 TCB，不承诺其绝无技术强权。
+
+刷新必须对原会话版本作有界、原子协调，处理供应商交换成功但本地保存未知、并发刷新、旧材料重用与撤销竞态；无法判明就阻断并重新认证，不回退旧材料或延长原绝对期限。注销当前 Console 时先可靠阻断对应应用会话，再处理供应商的**当前会话**撤销并清 Cookie；外部撤销失败/未知如实报告未完成，不能误用默认全局 sign-out 影响其他设备（D02）。退出浏览器、撤销某 Client、退役 Actor 与账号关闭仍分别表达；本节不批准这些接口实现或 C-04 的推荐时长。
+
+### 8.4 身份断言、当前账号/会话和应用会话必须分层
+
+| 检查层 | 实施时必须有的可信依据与失败处理 |
+|---|---|
+| JWT 身份断言 | 使用受审查的精确 issuer/audience、算法/公钥、用户类型、时间与 subject/session 检查。既有本地窄 profile 的 nbf 可选且存在时严格；不补造 claim，也不因真实 token 不兼容静默放宽旧实验。实际 token/SDK 格式兼容须另经许可验证 |
+| JWKS 当前性 | 只从配置绑定的固定提供商 HTTPS 地址获取 PUBLIC JWKS，限制响应、超时、重定向、并发和 key 数量；不跟随 token 内 URL 或退回 shared secret。明确供应商与本地缓存的合计陈旧窗口、刷新/清除、紧急拒绝和可靠时钟；未知 kid 仅可触发有界刷新，失败、超期或无法证明信任状态时拒绝。普通 JWKS 响应本身不是即时吊销证据（D03） |
+| 当前 Auth 账号与 session | 同一受控权威读取核对用户仍存在且未封禁/关闭等禁止登录状态、已验 subject 与 session 的归属、撤销/有效期以及适用的最大寿命/不活跃规则。必须明确所读权威、版本、可见性与超时语义；不从 email、iat、自报 last-active 或旧响应推导。Auth 表不向浏览器/模型或普通应用角色开放 |
+| Console 应用会话 | 查服务端记录当前有效、绑定原 issuer/subject/session、未撤销且版本/绝对和 idle 期限有效。活跃时间不能被后台轮询任意续期，供应商刷新也不能延长应用绝对期限；敏感动作另有最近的可靠重新验证，不以 `aal2` 字符串代替 |
+
+优先评估用户态 Auth API 是否能覆盖上述账号/会话谓词；**不得预设一次 `getUser()` 或 `getClaims()` 已满足全部要求**。D02 建议用 `getUser()` 弥补纯 JWT 的撤销缺口，但不是当前部署版本、所有账号状态/期限或本控制面语义的实测证明；D04 另述 `auth.sessions` 关联和注销删除行，同时明确寿命/idle 到期后清理不是即时。故仅有 session 行、签名未过期或本地 Cookie 未过期都不足。若 API 不覆盖，才在新的具体审批中采用最窄的服务端 Auth 核验入口，返回最少判定而非整行；不能为补证授普通运行时全表 SELECT。托管权限/可用字段不足时停止，不改供应商 Auth 表、猜列名或用管理员密钥兜底。
+
+每次受保护请求及最终发布前都必须重新核验适用的权威状态，不提供默认通过或旧成功缓存容错。Auth API、应用会话库、SQL 与网络发送并非天然同一事务；实施须证明“撤销已确认后发起的新请求被拒绝”，明确并发检查的实际顺序点和失效边界，不宣称全局零延迟或已发字节可召回。排队/重试/刷新不能重复使用旧检查结果；时钟、权威读取、状态保存或最终复核未知时不可服务。
+
+### 8.5 Data API 关闭下的最小 SQL 权限
+
+**保留 Data API 关闭，不以 `.from()`/`.rpc()` 作为已经可用的数据路线。** D05 说明关闭后自动生成 REST 端点不响应；这不表示 Auth、Functions 或全部访问路线也被禁用。D06 的 server-side PostgreSQL 客户端是另一条技术路径，不证明当前运行时、网络、角色或池化已可用；公开示例中的 admin client 不是本方案的运行角色。
+
+| 身份/职责 | 设计权限与禁止项 |
+|---|---|
+| 浏览器、模型和普通 Client | 不获 SQL 登录/口令、service_role/secret API key、Auth 表或任意 SQL 入口；只能走已批准的受控动作 |
+| BFF/业务 API 的 SQL 登录 | 非表 Owner、无 superuser/BYPASSRLS、无 DDL/角色管理/任意 SET ROLE、无 Auth/内容表直读写；只获命名受控入口必需的 USAGE/EXECUTE，默认拒绝其他对象。认证先于进入业务入口；连接凭据只在受保护后端 |
+| 必要的 Auth 状态核验入口 | 若用户态 Auth API 不足，另行设计独立的最小执行者：不可客户端登录、非相关表 Owner、无 BYPASSRLS，仅获证明必要的读取权限。固定 search_path/参数化查询，检查可信已验身份绑定，只向受信后端返回最少状态；不返回整行、用户目录、刷新材料或可任意枚举的接口。做不到则阻塞 |
+| 业务/治理函数执行者 | 沿用[存储规格第 5 节](PI_1_2_STORAGE_SECURITY.md#51-身份入口与数据库角色)：不可客户端登录、非表 Owner、无 BYPASSRLS，最小表权限且承受 RLS，命名函数内部验证可信上下文、动作及当前屏障；SECURITY DEFINER 本身不证明安全 |
+| 运维/迁移与连接器 | 管理身份只用于另行批准的部署/维护，不供请求运行时使用；管理连接器不是 BFF 的逐请求 SQL 通道，也不能用它绕过运行角色缺失 |
+
+连接 host/端口、数据库/池化模式、TLS 证书验证、驱动精确版本、事务/statement/连接期限、连接预算和失败回收必须在实际目标验证；不关闭 TLS 校验迁就连接。可信上下文来自已验身份与当前登记，不从 JSON、可自报 GUC 或池中残留构造；事务级绑定在 COMMIT/ROLLBACK 后必须清除，清理未知的连接不得复用。不将 HTTP 超时当成 SQL 已取消或结算。缺受限角色/托管支持时停止，不能打开 Data API 或改用 postgres/service_role 管理连接继续。
+
+### 8.6 登录不产生业务权限
+
+稳定 Owner 只由受控登记将已验 `(issuer, subject)` 唯一映射；不按 email/昵称/设备标识自动合并，不从 JWT 附加 Owner/Actor/Grant claims 或请求自报值取得权限，也不因登录成功就创建全权 Owner/默认 Grant。缺映射/停用/恢复隔离时只可按另行定义的账户控制流程处理，不开放记忆。
+
+Console 自身也是可撤销的控制会话；其他 Client Actor 必须分别登记、绑定、可撤销且 ID 不重用。每个业务动作及最终 gate 仍独立检查 Owner 状态、Actor/credential_epoch、完整 Grant 的类别/范围/用途/来源/目的地、有效期与治理屏障。供应商 session、Console 会话、Client 连接与 Actor 的绑定/撤销关系须在实现前明确，不能把“同 Owner”当成任何入口可借用另一个会话的许可。
+
+既有 ES256 模块成功/失败输出仍固定 `currentness_proven=false`、`authorization_granted=false`、`service_allowed=false`，本节不修改这些标志或增加默认成功 adapter。将来真实会话证据也不补独立治理当前头/持久隔离/旧执行者排除；在适用门禁满足前，记忆读写、配对发权、来源启用和恢复均不得借本节放行。控制动作未来单独定义 wire/错误/重新验证，不挤入既有 API 0.1 的 11 操作。
+
+### 8.7 下一具体 Plan 的必填项、审批与验收
+
+以下是**真实接入前的硬前置清单，当前均未落实**，不是要求用户提供秘密或判断 RLS 安全。Agent 负责技术核验，只把需要用户决定的资源/数据/费用和有实质影响的登录体验交由批准。
+
+| 必填项 | 最少依据与审批边界 |
+|---|---|
+| 第一方入口 | 准确 origin/回调、域名与 TLS/代理的控制归属、测试与正式环境边界。任何新托管资源、DNS/回调/Auth 配置修改或公网部署须明确批准；不借 Start/旧目标或 Arena 临时入口 |
+| 运行时及依赖 | 同源部署的实际提供方/版本、Auth SDK/storage adapter、PG 驱动/TLS/池化、运行与连接预算、受控部署/回退通道。只在确定的最少组件中验证；不先安装、创建第二网关或添加存储服务 |
+| 受保护存储与权限 | PKCE/应用会话持久状态、提供商 token 加密/原子刷新/撤销、密钥托管/轮换/备份权限和最少审计期限的具体落点。若使用现有专用 PG，也不意味着独立治理/恢复权限已分离；新表/角色/函数/秘密配置逐项审批 |
+| 权威核验路径 | 确切 Auth API/部署语义能覆盖的谓词、缺项所需最窄 SQL 入口、可信读取与撤销顺序依据；实际 JWT/JWKS/账号数据接触的许可和脱敏边界。不得先读混合秘密配置、真实 token 或整行补齐未知 |
+| 成本与验收范围 | 实际套餐/免费适用能力和限额、零新增费用的可核依据、测试身份/合成数据范围、退出/回退负责人；创建、真实身份数据、Schema/Auth/RLS/密钥/配置和部署授权分别明确。缺能力则暂停，不升级、借资源或绕限制 |
+
+方案必须同时给出：失败时如何先停止新请求/刷新和最终发布、如何撤销该单元连接并核对残留、保留哪些最少状态，以及哪些用户会话/数据不会受影响。不得靠恢复旧应用/数据库快照重新启用旧会话/Grant；无法证明当前性就保持不可服务。源码提交的回退不等于会话或数据库已安全回滚。
+
+后续相关验收应观察：标准流程与准确回调的一次绑定/消费；重放、换浏览器/重叠登录与开放重定向拒绝；浏览器不能读取提供商 token 且 CSRF/Origin/共享缓存隔离有效；未到期 JWT 在账号/会话撤销、应用过期或 Actor/Grant 失效后不能借旧结果继续操作；刷新/保存未知和权威/JWKS/时钟故障确实阻断；运行角色无法直读 Auth/内容或提升权限，池化不串上下文；错误/审计无凭据，注销范围及并发发布顺序如实可验。**这些全部未运行，不是新增测试通过数；本轮仅静态检查两份文档，不生成认证/数据库运行报告。**
+
+本单元完成点是上述决定、凭据流向、权限、失败/回退与下一审批清单进入现有规格，保持旧实现与历史证据不变。接下来只针对缺失的非秘密环境事实形成一次有目标/范围的只读资源确认 Plan；未获许可不查询资源，不自动实施、开公网或推进 PI-2，也不靠无限追加本地模型/文档宣称登录依赖已解决。真实身份接入、首次个人知识持久化与整个 PI-1/R 验收仍分别受原[门禁](PI_1_3_RELEASE_GATES.md)约束。
+
+### 8.8 固定公开依据（片段核对，不是部署证明）
+
+下表为公开资料，Supabase 固定于 `096a6f6ca38f29a0087d00aa5ad29f666d48c46d`，Cloudflare 固定于 `1af6d4ad7d8c503301731bd4e44b64cce88f7b32`；本轮通过 GitHub 只读获取，核对元数据大小和重算 Git blob SHA-1，阅读所列相关片段，**不是全部文档/SDK/厂商实现审计**。供应商范例/限制不代表实际项目、免费权益、即时撤销或运行时可用；本节 BFF、权限和拒绝策略是本项目设计，不冒称官方已经实现。
+
+| 编号 | 固定文件 / Git blob / 字节数 | 只使用的资料范围 |
+|---|---|---|
+| D01 | [PKCE flow](https://github.com/supabase/supabase/blob/096a6f6ca38f29a0087d00aa5ad29f666d48c46d/apps/docs/content/guides/auth/sessions/pkce-flow.mdx#L6-L26)；`1f027b53b15a266c0cd4310270e405588a7c6928`；4584 | code/交换与 storage；另核 L82–90 verifier 同发起环境、重叠流程。不把示例当本地已实现 |
+| D02 | [SSR advanced guide](https://github.com/supabase/supabase/blob/096a6f6ca38f29a0087d00aa5ad29f666d48c46d/apps/docs/content/guides/auth/server-side/advanced-guide.mdx#L35-L75)；`c9ed2c6d00515c2c085eb5f1063d64f5d7f75f95`；10074 | 另核 L6–25；默认共享 token/storage、HttpOnly 差异、local/global sign-out、getUser/getClaims 与 Set-Cookie 缓存风险；不据此证明全套当前性 |
+| D03 | [JWT verification/JWKS](https://github.com/supabase/supabase/blob/096a6f6ca38f29a0087d00aa5ad29f666d48c46d/apps/docs/content/guides/auth/jwts.mdx#L182-L217)；`2481311195d9de500cc3718db329c33399b5ba7f`；13061 | PUBLIC JWKS、供应商缓存与本地清除警告；未获取实际 JWKS，未承诺即时吊销 |
+| D04 | [Sessions](https://github.com/supabase/supabase/blob/096a6f6ca38f29a0087d00aa5ad29f666d48c46d/apps/docs/content/guides/auth/sessions.mdx#L114-L120)；`51f826ab75e85722ad7245968c57c326ee327d40`；12075 | 另核 L27–39、L99–123；session 关联、注销删行与寿命/idle 清理滞后；不是本项目已核验的会话 |
+| D05 | [Disable Data API](https://github.com/supabase/supabase/blob/096a6f6ca38f29a0087d00aa5ad29f666d48c46d/apps/docs/content/guides/api/securing-your-api.mdx#L239-L246)；`2cc97e82bba33d545573e0e74b864e210a29180f`；20511 | 自动 REST 端点关闭语义；不是实际配置回读或所有服务的隔离证明 |
+| D06 | [Connect to PostgreSQL](https://github.com/supabase/supabase/blob/096a6f6ca38f29a0087d00aa5ad29f666d48c46d/apps/docs/content/guides/functions/connect-to-postgres.mdx#L8-L52)；`97fed9a6490b4363d19b62424feba18f78e8f251`；3930 | L1–105 的 SDK/admin 与直接 PG 路径、驱动/SSL 说明；不采用示例的特权或错误输出，不是受限连接验证 |
+| D07 | [Functions auth headers](https://github.com/supabase/supabase/blob/096a6f6ca38f29a0087d00aa5ad29f666d48c46d/apps/docs/content/guides/functions/auth-headers.mdx#L27-L44)；`5d3097bc5fad4207b900a948d4be00f5225e0d8c`；3865 | 全文件 54 行中平台/user 校验层、API key 兼容放行；不据此推断部署的 ES256 支持或改变开关 |
+| D08 | [Functions limits](https://github.com/supabase/supabase/blob/096a6f6ca38f29a0087d00aa5ad29f666d48c46d/apps/docs/content/guides/functions/limits.mdx#L38-L44)；`4e5f2be1516f2e79bd71c85bc72c13fee86f9cb8`；2508 | L34–45 中默认 HTML 与静态部署限制；不推导 custom domain 已有或免费 |
+| D09 | [Workers Static Assets](https://github.com/cloudflare/cloudflare-docs/blob/1af6d4ad7d8c503301731bd4e44b64cce88f7b32/src/content/docs/workers/static-assets/index.mdx#L34-L36)；`5aabd3528ad0f85bec82fc20f6a4607f74842069`；8129 | 另核 L57–63、L87–108 的同 Worker 资产/后端和版本偏差；未验证 PG/秘密托管/账户能力 |
+| D10 | [workers.dev](https://github.com/cloudflare/cloudflare-docs/blob/1af6d4ad7d8c503301731bd4e44b64cce88f7b32/src/content/docs/workers/configuration/routing/workers-dev.mdx#L11-L29)；`c49ba9c210a2bce7a91562e642f3fa39784dc5ed`；6749 | 另核 L35–41；个人用途定位、公开访问和平台检查；不保证生产适用性、区域连通或零费用 |
