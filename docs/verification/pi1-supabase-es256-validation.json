@@ -1,0 +1,143 @@
+{
+  "schema_version": 1,
+  "unit": "pi1-supabase-es256-local-assertion",
+  "result": "passed",
+  "scope": "local_synthetic_signature_and_claim_profile_only",
+  "runtime": {
+    "node": "v22.22.3",
+    "platform": "linux",
+    "arch": "x64"
+  },
+  "methods": {
+    "expected": 36,
+    "passed": 36,
+    "failed": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0,
+    "ids": [
+      "S01",
+      "S02",
+      "S03",
+      "S04",
+      "S05",
+      "S06",
+      "S07",
+      "S08",
+      "S09",
+      "S10",
+      "S11",
+      "S12",
+      "S13",
+      "S14",
+      "S15",
+      "S16",
+      "S17",
+      "S18",
+      "S19",
+      "S20",
+      "S21",
+      "S22",
+      "S23",
+      "S24",
+      "S25",
+      "S26",
+      "S27",
+      "S28",
+      "S29",
+      "S30",
+      "S31",
+      "S32",
+      "S33",
+      "S34",
+      "S35",
+      "S36"
+    ]
+  },
+  "controls": [
+    {
+      "id": "C01",
+      "target_method": "S04",
+      "change": "skip_signature_verification_in_temporary_copy",
+      "expected_assertion_failure_observed": true
+    },
+    {
+      "id": "C02",
+      "target_method": "S10",
+      "change": "remove_both_issuer_checks_in_temporary_copy",
+      "expected_assertion_failure_observed": true
+    },
+    {
+      "id": "C03",
+      "target_method": "S18",
+      "change": "remove_present_nbf_ordering_check_in_temporary_copy",
+      "expected_assertion_failure_observed": true
+    }
+  ],
+  "inputs": [
+    {
+      "path": "contracts/identity/supabase-es256/verifier.mjs",
+      "bytes": 8404,
+      "sha256": "fe89d6b019b8234838aa09dc955f9cdaa997666625431eb23a0a65c58652e97c"
+    },
+    {
+      "path": "contracts/identity/supabase-es256/verifier.test.mjs",
+      "bytes": 24881,
+      "sha256": "399d495f7537af15a9fc046b7236b8e9c0605953b6b8a02900943072c6261d73"
+    },
+    {
+      "path": "contracts/identity/supabase-es256/network-guard.mjs",
+      "bytes": 1013,
+      "sha256": "c3e88e617f7303f423743d043f767030ac684cdd441d7a3cfc4a74c4cd269a2d"
+    },
+    {
+      "path": "contracts/identity/supabase-es256/verify.mjs",
+      "bytes": 13693,
+      "sha256": "41ea29e9987b52ef0af28db7a4e0efe6ba4d6505d2d7868f97488e15dc70dee4"
+    },
+    {
+      "path": "contracts/identity/package.json",
+      "bytes": 360,
+      "sha256": "01814562d42464856744fd24ae01a87268391bfb8c4c0dec72f644ef4e804a19"
+    },
+    {
+      "path": "contracts/identity/package-lock.json",
+      "bytes": 718,
+      "sha256": "bd9d7caf2d11cb6dc82abb4ae6ac7700259a94e3dd5b07b80cee7556176ff16e"
+    }
+  ],
+  "dependency": {
+    "name": "jose",
+    "version": "6.2.17",
+    "runtime_files_fingerprinted": 47,
+    "runtime_bytes": 125575,
+    "sorted_path_and_sha256_digest": "7e96e9c776c6873f3e639e97420172bd4f7f6abbc5421657e49f33107412fbaa",
+    "before_after_equal": true,
+    "installed_source_is_not_an_independent_supply_chain_audit": true
+  },
+  "isolation": {
+    "copied_inputs": "three_local_modules_and_installed_public_jose_runtime_only",
+    "inherited_environment": false,
+    "network_tripwires": "fetch_WebSocket_net_tls_http_https_dgram_common_entrypoints",
+    "baseline_network_tripwire_attempts": 0,
+    "os_network_sandbox": false,
+    "raw_test_output_persisted": false,
+    "private_keys_exportable": false,
+    "token_or_key_material_in_report": false,
+    "owned_scratch_removed": true
+  },
+  "boundaries": {
+    "actual_provider_login_tested": false,
+    "actual_provider_jwt_compatibility_proven": false,
+    "remote_jwks_or_key_rotation_tested": false,
+    "current_session_or_account_status_proven": false,
+    "owner_actor_or_grant_mapping_implemented": false,
+    "credential_storage_pkce_or_refresh_implemented": false,
+    "database_or_cloud_experiments_run": false,
+    "http_browser_or_edge_runtime_tested": false,
+    "currentness_proven": false,
+    "authorization_granted": false,
+    "service_allowed": false,
+    "phase_pi1_accepted": false
+  }
+}

@@ -1,9 +1,27 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> 当前检查点：前置postgres ACL加固 `6f4692e` 和单次回滚实测 `a7650d1` 已交付；后者仍有输入摘要差异，不能记为完全通过。本次只续查执行输入证据：原SQL与已提交版本一致，固定PG资料说明current_query是数据库客户端查询文本，当前连接器目录未承诺与工具query参数逐字一致，也未列按原请求取回执行输入的接口。这不证明发生过平台改写，差异原因仍未知；没有新增项目详情/SQL或配置/日志读取。前次逻辑无残留及所选目录不变结论仅按原时点保留，Data API/Auth/独立治理及E01/E03/E04/E07仍缺，真实恢复不可服务。
+> 当前检查点：用户明确批准“仅本地身份适配验证 Act”后，新增独立 Supabase ES256 身份断言验证；最终 S01–S36 36/36 与 3 项单列负向对照通过，仅新模块/测试/runner/说明、专用报告及本文件。用户报告 Current 为 ECC P-256、Data API 关闭，仅作方案输入，未回读配置或真实 JWT/JWKS。成功也固定 currentness_proven/authorization_granted/service_allowed=false；没有真实会话/Owner/Actor/Grant 接入或云端/数据库操作。历史 SQL 摘要差异仍未知、原单元未完全通过；E01/E03/E04/E07 等仍缺，真实恢复不可服务。
 > 代码以当前 Git/工作区为准，运行证据按单元与输入指纹区分；远端快照不是 CI、合并或部署证明。
 
 ## 当前唯一工作单元
+
+- **全局阶段：** PI-1 — 架构与数据契约设计。本次仅独立本地身份适配证据，不自动编号 PI-1.24，不进入 PI-2/业务或真实恢复；整个 PI-1/G03/G07/P-03/R 未验收，M01–M10/W01–W08 未运行。
+- **明确批准：** 用户审查“独立身份适配验证”Plan 后明确批准“仅本地身份适配验证 Act”。范围为独立子目录、专用测试/报告、必要状态更新及当前固定分支原 Draft 交付；不是登录/资源/数据库/配置/费用/部署或后续所有 Act 许可。
+- **当前实现：** [独立 ES256 profile](contracts/identity/supabase-es256/README.md) 仅接收可信 issuer/有界 PUBLIC JWKS/显式寿命设置；实际 JOSE 验签，精确 authenticated 单一 audience、用户 role/anonymous/aal、UUID 与时间检查。nbf 缺省合法、存在严格校验，不伪造它或修改旧 profile。输出最小冻结身份断言，不从附加 claims 得 Owner/Actor/Grant，不提供当前状态“默认通过”替身，不接旧 API。
+- **用户提供的配置事实：** Current 为 ECC P-256（ES256）、Data API 关闭；均为用户查看控制台后的报告，不是本轮独立运行核验。保持设置不变，不再索取密钥/Token 或完整配置，不推断 REST/Auth/Storage 或整个项目安全。
+- **实际验证：** [专用说明](docs/verification/PI_1_SUPABASE_ES256_VALIDATION.md)及[JSON 报告](docs/verification/pi1-supabase-es256-validation.json)：Node v22.22.3/Linux x64，四模块语法检查与最终36/36通过，无fail/cancel/skip/todo；3项临时副本削弱分别令S04/S10/S18指定断言失败，不与方法或历史计数相加。首轮通过后修正runner失败阶段标签，并将userinfo假URL反例改为内存构造；分别重检改动模块并重跑专用验收，最终指纹匹配，verifier与断言不变。复用已安装jose@6.2.17；两原manifest/lock及四程序和47个JOSE公开运行文件前后不变，非独立供应链审计。
+- **隔离与边界：** 假issuer/身份与不可导出内存私钥；子进程不继承父环境，常用网络入口tripwire计数0，但不是OS网络沙箱。只复制三新模块与公开依赖；原始TAP/材料不落盘/报告，自有测试scratch已核对清理。成功/失败都固定currentness_proven=false、authorization_granted=false、service_allowed=false；不把解码/验签、aal2或静态key集合当真实当前会话/撤销/最近MFA/权限证明。
+- **当前分支与交付锚点：** `arena/ea1d33df-alaxee-personal-intelligence`；父提交 `b0bf0925893412ad532c9171e5482ff704d7d753`（执行输入证据收尾已交付）。本单元只在该分支独立提交并更新原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，base main；精确交付SHA/远端状态以包含本检查点的Git与原PR Commits为准。无main推送、Ready、合并或部署。
+- **保持不变：** 原identity/read/raw/HTTP实现、SQL/fixture、所有历史报告、manifest/lock、Master/架构/Companion/README/EI与资源评估不改；前置b0bf092及更早证据保留，历史SQL输入差异不解释为已证明平台改写或自动通过，不重写/重跑。
+- **下一依赖与停点：** 先复审本单元实际diff/证据。真实接入仍须具体Plan：可信第一方Console/准确回调和受保护凭据、真实登录/PKCE与JWT格式、受控JWKS当前性、账号/会话权威查验、稳定Owner映射与独立Actor/Grant及最终gate、受限云SQL角色/凭据托管/运行时均未落实。同项目Edge只是候选、Data API保持关闭，不以管理员连接或verify_jwt开关代替这些边界。独立治理/当前头/持久隔离/旧执行者覆盖仍缺，不自动追加下一模型、服务或云实验。
+- **本轮不做：** 不调用项目资源/真实Auth用户、JWT/JWKS/API key/秘密/混合配置/函数体/私有日志，不连接/启动数据库或HTTP/公共端口，不改Data API/Auth/Schema/角色/RLS/密钥，不新增项目/服务/依赖安装/费用，不访问Start/旧目标/私有运行资产，不自动同步、迁移/恢复或部署。普通工作只在上述批准范围内自主完成。
+
+## 前置执行输入证据收尾检查点（b0bf092，历史）
+
+> 下列保留原收尾检查点及其“本次/当前”用语，仅指 b0bf092 和前置时点；不覆盖上方本地身份单元或将旧许可延续到本轮。原证据正文保持，未重跑。
+
+> 当前检查点：前置postgres ACL加固 `6f4692e` 和单次回滚实测 `a7650d1` 已交付；后者仍有输入摘要差异，不能记为完全通过。本次只续查执行输入证据：原SQL与已提交版本一致，固定PG资料说明current_query是数据库客户端查询文本，当前连接器目录未承诺与工具query参数逐字一致，也未列按原请求取回执行输入的接口。这不证明发生过平台改写，差异原因仍未知；没有新增项目详情/SQL或配置/日志读取。前次逻辑无残留及所选目录不变结论仅按原时点保留，Data API/Auth/独立治理及E01/E03/E04/E07仍缺，真实恢复不可服务。
+> 代码以当前 Git/工作区为准，运行证据按单元与输入指纹区分；远端快照不是 CI、合并或部署证明。
 
 - **全局阶段：** PI-1 — 架构与数据契约设计；PI-1.1–1.23限定证据保留。本次只是原有界ACL/自动RLS实测的执行输入证据收尾，不新增云端验证、模型/组件或PI-1.24，不进入业务Schema/应用实施、PI-2或真实恢复；整个PI-1/G03/G07/P-03/R未验收，M01–M10/W01–W08未运行。
 - **当前单元：** 原批准实测单元的证据续查与两文档收尾：只读已知Git/PR、3份固定PG公开文件相关片段及1次连接器工具目录，原SQL冻结。本次只修订本文件与[资源评估](docs/architecture/PI_1_RECOVERY_RESOURCE_ASSESSMENT.md)，必要有限静态检查及固定分支原Draft交付；不新增目标元信息/数据库调用，不读取查询日志/用户SQL片段/混合秘密配置，不为对齐摘要追加校准或重跑。
