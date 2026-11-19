@@ -71,10 +71,10 @@ runner 的子进程不继承 PG／Node 选项／私有环境，120 秒／2 MiB �
 
 ## 4. 下一停点
 
-后续公开收口已形成独立 [Node 免费承载评估与待批入口验证](HOSTING_PLAN.md)：Vercel Hobby 仅作唯一优先评估候选，Render 作备用对照，未选择／创建供应商资源。新增条款／上传前退出模型训练共享门禁、固定公开 dev／build／context 源码及转换依赖核对，明确 raw body 不等于原始 path／重复头保留，waitUntil／SIGTERM 不保证事务清理；没有实现代理绕过或修改本地14/14证据。
+前置公开收口形成 [Node 承载评估与入口验证记录](HOSTING_PLAN.md)，当时以Vercel Hobby为优先评估、Render为对照；这不是已完成选型。最新 [长期稳定／尽可能免费与新平台必要性重审](HOSTING_PLAN.md#long-term-hosting-decision)已撤回默认推进Vercel注册的交接，当前不新增平台。原条款／上传前隐私门槛、固定公开源码与转换依赖审读保留：raw body不等于原始path／重复头保留，waitUntil／SIGTERM不保证清理；本地14/14及原安全断言不改。
 
 用户随后已明确批准 [HOSTING_PLAN §6 的有条件无数据库入口验证](HOSTING_PLAN.md#ingress-pilot-approved)：最多一个免费专用项目／受保护部署、12次我方外部发送和限定撤回清理，不降低原始输入要求，不接PG／应用秘密。**不再重复申请这一批准，但用途／隐私／免费计划与受控通道仍未满足就不创建。**
 
-[独立观察器的本地准备与用户侧集中事项](../ingress-pilot/README.md)已交付：L01–L10 10/10、34个回环HTTP请求，4个自有server／34个handler及socket清理确认，PG／外部请求0；不是托管平台或完整应用通过，不与本地14/14相加。原direct-TLS库／全部旧输入未改。Vercel连接器实际返回disconnected，尚无生产可信引导／上传产物／云执行器；下一是连接账号并落实Hobby适用／上传前退出训练共享，而非填写Secret、执行SQL或重复批准。云端预算0/12、原Worker0/20；PG20槽及真实服务仍未授权。
+[独立观察器的本地准备与当前暂停说明](../ingress-pilot/README.md)已交付：L01–L10 10/10、34个回环HTTP请求，4个自有server／34个handler及socket清理确认，PG／外部请求0；不是托管平台或完整应用通过，不与本地14/14相加。原direct-TLS库／全部旧输入未改。前次Vercel目录为disconnected，当前不再要求继续注册／连接或先改隐私设置；先由Agent补齐新平台角色／必要性与长期比较，而不是让用户处理平台取舍。原条件批准保留但不自动恢复，未新建资源／部署，云端预算0/12、原Worker0/20；PG20槽及真实服务仍未授权。
 
 原 Worker 继续禁用／保留失败候选；不推 main、不 Ready／合并、不借 Start／旧项目／管理员。真实 Auth／Console／Owner／Actor／Grant／业务记忆和恢复仍分别受原门禁约束，**现在无需用户 Secret、SQL、改权限或部署动作**。

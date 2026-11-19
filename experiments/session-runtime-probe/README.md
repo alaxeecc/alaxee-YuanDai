@@ -75,7 +75,7 @@ D01–D04 直接调用已核大小／SHA-256 的**真实已安装驱动函数**�
 
 ### 2.4 后续已批准的无数据库入口验证：本地观察器通过，云端0/12
 
-用户随后明确批准 [HOSTING_PLAN §6](node/HOSTING_PLAN.md#ingress-pilot-approved)的有条件单个免费新项目／受保护部署、无数据库／应用秘密、最多12次我方串行外部发送与限定撤回清理；不重复申请、不转移Worker预算或授权PG。新 [独立观察器／测试／runner](ingress-pilot/README.md)最终L01–L10 **10/10**、34个自有回环HTTP请求／4个server／34个handler结算、socket0，PG及外部请求0；不与14/14或旧结果相加。默认禁用、来源／raw-wire／授权／服务恒false，原direct-TLS／处理器／SQL／依赖／报告不改，不冒充生产平台证明。Vercel连接器实际为disconnected，缺账号连接／适用免费权益／上传前隐私退出；尚无生产可信引导、上传包或云执行器，创建／部署／云探测0。集中用户准备见新README，不要Secret／SQL／ACL或手工部署。
+用户随后明确批准 [HOSTING_PLAN §6](node/HOSTING_PLAN.md#ingress-pilot-approved)的有条件单个免费新项目／受保护部署、无数据库／应用秘密、最多12次我方串行外部发送与限定撤回清理；不重复申请、不转移Worker预算或授权PG。新 [独立观察器／测试／runner](ingress-pilot/README.md)最终L01–L10 **10/10**、34个自有回环HTTP请求／4个server／34个handler结算、socket0，PG及外部请求0；不与14/14或旧结果相加。默认禁用、来源／raw-wire／授权／服务恒false，原direct-TLS／处理器／SQL／依赖／报告不改，不冒充生产平台证明。前次Vercel目录为disconnected，尚无生产可信引导、上传包或云执行器，创建／部署／云探测0。**最新用户要求长期稳定、尽可能免费，新增平台先说明作用／必要性并论证最优；当前暂停账号准备和云端pilot，不用继续收短信／注册／连接平台。** 见 [证据比较与当前不新增平台的决定](node/HOSTING_PLAN.md#long-term-hosting-decision)；不把本地通过或原条件批准当Vercel长期最优证明，不自动换另一家。不要Secret／SQL／ACL或手工部署。
 
 ## 3. 真实 PG 协议：先失效，再交换，后发布
 
@@ -152,7 +152,7 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC NODE
 
 补充命令本次 exit 0／TLS 3 passed，另列驱动函数控制 4 passed、原因分类控制 8 项；不合并计数，也不声称完整认证通过。状态仍是 `LOCAL_NATIVE_TLS_ONLY_PASS_APPLICATION_BLOCKED_CLOUD_NOT_RUN`，不授权云端执行。两个 runner 都清理 PG 环境变量、隔离 HOME，启动自有回环 TLS PG／新 Node 进程及本地 workerd，不接收外部数据库 URL。主配方内部 pipe 只在自有父子进程间传递短命合成材料，不输出 raw TAP、Cookie、凭据、SQL 错误详情或证书私钥；补充报告也只保留闭合分类与计数。生成的 node_modules、bundle、缓存、私有测试目录均忽略，不提交。
 
-**现在不需要用户填写 Secret、执行 SQL、改权限或部署。** Worker 原路线继续受阻；Node本地完整变体与新增无数据库观察器分别通过，后者的有条件云端入口验证已获准，但账号连接／实际免费权益／隐私前置仍未满足，**尚未创建／上传／部署或执行云端请求**。仅需按 [集中事项](ingress-pilot/README.md#4-当前需要的一组用户侧准备)完成用户控制的账号准备；不重复批准、不索取凭据。技术正确性由Agent负责，不要求用户降低TLS保证。以下保留原Worker Plan的后续交接要求，不是让用户现在执行，也不直接套到本次无数据库宿主；PG／专用Secrets仍另行审批：
+**现在不需要用户填写 Secret、执行 SQL、改权限或部署。** Worker 原路线继续受阻；Node本地完整变体与新增无数据库观察器分别通过，后者的有条件云端入口验证已获准，但账号连接／实际免费权益／隐私前置仍未满足，**尚未创建／上传／部署或执行云端请求**。原 [账号准备交接现已暂停](ingress-pilot/README.md#4-当前需要的一组用户侧准备)：先证明新增平台的作用／必要性与长期选型优势，再考虑确实必要的用户动作；现在不用继续注册／连接，不重复批准、不索取凭据。技术正确性和比较论证由Agent负责，不要求用户降低TLS保证。以下保留原Worker Plan的后续交接要求，不是让用户现在执行，也不直接套到本次无数据库宿主；PG／专用Secrets仍另行审批：
 
 1. 仅非秘密确认原两专用资源仍免费／本轮预算可用、入口无新功能／用户改动；不读取账单、其他项目或混合配置。
 2. 经用户控制的部署／Secrets 通道管理该单元受限 PG 登录、独立加密／查找／控制 MAC key；不在聊天、Git、工具日志或普通文件交付这些值。配置字段清单由 `readConfig` 定义，当前不索取任何值。
