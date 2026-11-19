@@ -1,5 +1,22 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：用户在 `runtime_adjustment_plan → approve_local_node` 明确批准**仅本地 Node 请求入口适配与免费托管公开评估**。新入口实际回环 HTTPS→原处理器→TLS PG，**H01–H14 14/14、exit 0**；21 次连接均 end，19 次完整 SCRAM-SHA-256-PLUS，CA／主机两反例 SQL 前拒绝。原 Worker W07 仍失败，旧报告不改／不重跑。Node 本地变体通过不等于云端可用或上线批准；未创建资源／部署／读取秘密或真实数据，原 Worker 预算 **0/20**，真实 Auth／业务／记忆／恢复及 PI-2 继续禁用。
+
+## 当前唯一工作单元：已批仅本地 Node HTTPS 入口与承载评估（本地完成；云端方案／资源未批准）
+
+- **明确批准与范围：** 原 Worker 运行方案受阻且局部 TLS／函数测试不能补齐完整路径，Agent 提出执行层调整的有界 Plan；用户选择 `approve_local_node`，允许在仓库内实现标准 Node 请求入口、针对性本地集成与免费承载公开评估。保留 PG、存储协议和全部安全要求，不创建账号／云资源、不部署、不访问秘密或真实数据。这不是 §8.10 原批准的重复申请，也不扩大其 Worker 云端 20 次到新 Node 承载；仍为 PI-1 同一合成依赖目标，不新增离线模型／PI-1.24 或进入 PI-2。
+- **实际实现：** 新 [Node listener／测试／runner 与说明](experiments/session-runtime-probe/node/README.md)只做请求入口，完整复用原合成 Fetch 处理器、TLS PG、加密、协议和四个 SQL。库无自行监听／读取环境／目标发现；可信显式 origin／配置快照，真实 Node 直接 TLS 1.2／1.3、精确原始 path／Host、拒绝重复关键头及所有代理转发头，raw body 整体 1 秒／32 bytes，响应有界／不缓存，无原始错误日志。不把代理头当 TLS，**不直接部署该 direct-TLS 库到代理型宿主或删除检查试通**；尚缺平台 Web Request／origin／raw-body／关闭语义。
+- **新本地验证：** [node-entry-validation.json](experiments/session-runtime-probe/verification/node-entry-validation.json)为 `LOCAL_NODE_HTTPS_PASS_CLOUD_NOT_RUN`，H01–H14 **14 passed／0 failed／0 not run，exit 0**。实际 49 个回环 HTTPS＋2 明文反例：20 配方、1 独立坏 PG CA、30 边界请求；边界合计零 PG，独立明文／伪造转发头及配置快照不可激活分别验证。21 次 runtime 连接尝试／21 end 请求及事件，19 次实际 TLS＋SCRAM-SHA-256-PLUS、真实 peer raw 只观察存在而不报告；坏 CA identity callback 0，错主机走原 callback 恰好 1 次且两反例 SQL 前拒绝。连接峰值 2／provider fetch 0；所有输出否认当前性／授权／服务，acceptance／deployment false。
+- **协议与生命周期：** Cookie 属性／回读、并发一方发布、旧句柄退休、后继封存再独立发布、各 ACK／应用响应抑制注入与最后 4 pending 均经新 HTTPS 入口验证；仍是受控注入，不声称自然断网。相同 Node 进程每 handler 新 Client，不冒称新跨实例／新进程或真实浏览器登录。客户端断开不取消／重发 SQL 或补开连接；所有 handler／server 关闭、runtime backend 0 才精确清理自有夹具，PG／HTTP socket／owned HOME 清理确认，不外推托管排空／恢复。
+- **证据复用与冻结：** 新报告绑定 15 输入、13 前置保留路径及 4 已安装驱动大小／SHA-256。原应用／SQL、manifest／lock／build／Worker 配置／旧测试／原生补充／历史报告未改；原主报告 19／原生 9 指纹有效，复用 **20 passed／1 failed／6 not run** 及 TLS3／函数4，不重跑、不重写或累计。3 个新源码 `node --check` 通过；没有安装、升级或 fresh audit，既有 lock-bound 0 漏洞快照只作原 gate。有限收口检查通过：精确 9 路径（5 新）、15 新输入／13 保留路径、原 19／9 输入、5 个不同驱动文件、3 冻结摘要、22 个新增本地链接／3 片段及 7 类增量隐私形状；原身份整份 58718 字节、五条已批 Worker Plan 和 193507 字节状态历史后缀完整保留，owned Node HOME 残留 0。暂存／远端继续按精确路径回读，不扩大为全仓审计。
+- **有界公开评估：** 新 Node 说明记录固定 Supabase Edge Runtime `ccb19667180acc15f4aab69980822cf077ab4422` 的 5 文件大小／Git blob 核对：所读 Node polyfill 的 getPeerCertificate 占位与空 checkServerIdentity 不能满足当前 pg 断言；未安装／运行或推断实际托管版本，也不判定所有 Edge TLS 不可行。Vercel 官方 Node／版本／Hobby／fair-use 文档仅支持标准 Node／22.x／免费候选方向，不是已选择供应商、账号适用资格／余量、零费用、精确托管版本、原始 Request／平台 TLS／实例生命周期或目标池／CPU 实证。没有为补池样本安装额外运行时、实现认证代理、切换服务端机制或伪造证书。
+- **原 Worker 停点保留：** W07 的 `checkServerIdentity`／`ERR_OPTION_NOT_IMPLEMENTED`／identity0 和 W08–W13 未运行不被 Node 成功覆盖；原生 TLS3／实际 pg 选择函数4仍只是前置限定证据，普通-only 池仍为条件候选。无受支持等价 Worker 适配器／托管机制／池／CPU／通道／免费预算依据，不再重复相同局部实验。Cloudflare 原入口未探测或替换；本轮只看 Supabase 工具目录，无项目查询、SQL、秘密／配置／私有日志访问。
+- **交付与下一停点：** 固定 `arena/ea1d33df-alaxee-personal-intelligence`，本次父提交 `817fc00969eb4196b7cb7e95cc599f7029185b0d`；仅当前分支独立提交／推送并更新原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，base main／无父 PR 变更，精确 SHA 以包含本检查点的 Git／PR 回读为准。当前本地批准已完成；下一是适用免费承载／托管信任边界、受控 Secrets／部署与有界运行／失败停用／静止证据的具体方案及相应资源决定，未批准就不创建或部署。**现在不需要用户 Secret／SQL／改权限／部署动作**，不重新批准已完成本地范围，不推 main／Ready／合并、不借 Start／旧目标／管理员或引入费用。目标 SQL／Secrets／部署／HTTP 均 0、原 Worker 0/20；整个 PI-1/G03/G07/P-03/R 未验收。
+
+## 前置 Worker／原生机制检查点（817fc00，历史）
+
+> 下文完整保留原检查点及其“当前／本次／下一步”用语，仅描述 817fc00 与更早证据；不覆盖上方本次明确批准的 Node 本地变体，也不将任何历史许可延长到新承载资源或部署。
+
 > 当前检查点：用户已明确“允许在现有 Worker＋专用 PG 上做一次仅合成数据的验证”，[身份规格 §8.10](docs/architecture/PI_1_3_IDENTITY_CONTROL.md#synthetic-session-runtime-plan)已批准。本次续作纠正 `enableChannelBinding=true` 是 opportunistic、不是强制 PLUS；原生 TLS **3/3**，另列实际驱动函数控制 **4/4**，均非完整认证／应用适配器通过。公开池的普通-only 分支只是条件兼容候选，目标未观察；PLUS 仍缺真实证书接口时拒绝。前次主配方 **20 passed／1 failed／6 not run** 的 19 输入未变，复用不重跑，W07 仍受阻，**当前不可部署，云端未执行**。不是新增离线模型、真实认证、PI-1.24 或 PI-2；目标 **0/20**，真实登录、业务与恢复继续禁用。
 
 ## 当前唯一工作单元：现有 Worker＋PG 的合成存储／运行依赖验证（已批准；本地受阻，云端未执行）

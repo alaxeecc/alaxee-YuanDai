@@ -51,6 +51,20 @@
 
 实际目标机制只能包含在同一受保护、最多 20 次／单 handler 一条连接的已批配方里观察；不能另加握手探测、重复已消费 Auth 目录 Act 或读混合配置。当前受支持 CA／主机校验语义、完整 workerd PG 适配、通道／免费预算／池／CPU 门禁仍未通过；不能把源级普通 SCRAM 候选视为这些证据，也不关闭选项、过滤 PLUS、伪造证书或切成其他认证方式以变绿。
 
+## 已批 Node HTTPS 变体自审
+
+用户在 `runtime_adjustment_plan → approve_local_node` 明确批准执行层的**仅本地适配与免费托管公开评估**；不是再次申请原 §8.10，也不批准新资源／秘密访问／部署。新增 [Node 入口、测试与 runner](node/README.md)，未改原应用／SQL／manifest／lock／Worker 构建和模板、原生测试或两份历史报告，不将它们改名为 Node 成功。
+
+| 检查面 | 本轮实际结果及限制 |
+|---|---|
+| 入口信任 | 无自启动／环境或目标发现；只接受 Node 真正直接 TLS 1.2／1.3、精确 Host／原始 path，拒绝 Forwarded／X-Forwarded-*、绝对 URL／归一化路径和重复关键头。明确**不兼容未经审查的代理托管入口**，没有“为了 Vercel”绕过 TLS 检查 |
+| 原始正文 | 不读取 parsed-body helper，不重排 JSON；整体 1 秒／32 bytes。无效 UTF-8、重复 JSON 字段、超限、停滞和受控截断／断连在 PG 前封闭；30 个本地边界请求无 PG 连接，独立明文与伪造代理头、配置快照不可激活分别验证。原 Node/Worker Fetch 行为未改 |
+| 真实 TLS／认证 | 不是函数 stand-in：真正 HTTPS→处理器→新 PG Client→TLS PG→SQL。21 连接尝试／21 end 请求及事件，19 次完整 SCRAM-SHA-256-PLUS，观察真实 peer raw 存在但不保存证书；坏 CA 与错主机均 SQL 前拒绝，后者走原真实 identity callback 一次。没有关闭选项、过滤服务端机制或伪造证书 |
+| 持久流程／竞争 | 原 20 槽经实际 HTTPS 完成，并发峰值 2／一方发布／一方封闭；原未知提交和应用响应抑制注入保留，不发未知 Cookie，4 pending 保留。独立坏 CA 请求不写配方账本，所有本地请求不消耗云端预算。相同 Node 进程逐 handler 新 Client，不外推跨实例／自然故障／浏览器或托管池 |
+| 生命周期／隐私 | 原处理器 finally 完成后才转交响应；没有将客户端断开视为 SQL 取消或重开连接。所有本轮 handler／HTTPS／明文反例 server 关闭、runtime backend 0 才做具名本地清理，PG 停止／socket 与 owned HOME 0；不外推托管排空。合成私钥／口令与 Cookie 仅在私有夹具／内存，无原始错误／认证材料入报告 |
+| 验证与冻结 | 3 个新源码 `node --check`；sanitized `node node/verify.mjs` 首次 exit 0，自审后补独立明文拒绝／配置快照反例并重检变更 test，再运行仍 exit 0／H01–H14 **14/14**，不累计两次计数。15 输入、13 保留路径及 4 驱动 SHA；原主报告 19／原生 9 输入有效，不重跑旧 suite 或同样的原生实验，所有应用／云端验收仍 false |
+| 公开替代评估 | 固定 Edge Runtime `ccb19667180acc15f4aab69980822cf077ab4422` 的 5 文件大小／Git blob 已核，所读 Node polyfill 的 getPeerCertificate 占位／checkServerIdentity 空实现不满足当前应用，未安装／启动或推断实际托管版本。Vercel 官方 Node／版本／Hobby／fair-use 页仅给免费承载候选；账号适用性／实际预算、代理 Request／TLS／生命周期与部署均未证明 |
+
 ## 后续交接
 
-仍在同一个已批准单元。下一技术缺口是：按实际机制的条件区分 PLUS 与普通 SCRAM，落实**不降低 TLS 保证**的受支持 PG 适配及 CA／主机校验语义，再通过真实 workerd 配方。缺 peer API 只阻塞实际需要 PLUS 的路径，不再一律排除共享池；其他未证门禁仍保留，没有成立的等价路径就维持禁用。无需用户批准降低标准，也**现在不需要秘密、SQL、改权限或部署动作**。之后才按 [README §7](README.md#7-复现与用户侧动作)将必要用户控制台动作整组交付；缺任一门禁维持禁用。固定当前 Arena 分支和原 Draft PR，不推 main／Ready／合并，不新增服务／费用或挪用其他项目。
+[Node 本地结果与公开评估](node/README.md)已经交付；不再重复同类 TLS／协商函数测试。原 Worker W07 及后续未运行项保持，Node 变体不回写其失败。下一停点是**真实托管边界、免费适用资格／预算、受控 Secrets／部署和有限执行／关闭证据的具体方案及相应资源决定**，不是继续堆局部通过数；未获批准不创建或部署新承载。**现在不需要秘密、SQL、改权限或部署动作**。原 Worker 预算 0/20；真实 Auth／业务／记忆／恢复和 PI-2 禁用。固定当前 Arena 分支和原 Draft PR，不推 main／Ready／合并，不借 Start／旧目标／管理员或引入费用。

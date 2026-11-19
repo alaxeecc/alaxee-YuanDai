@@ -285,3 +285,17 @@ SDK 也不是默认满足该协议：公开 release 标签 `v2.119.1` 经 annota
 **当前不要部署候选或执行目标迁移，不索取秘密、不让用户判断是否降低 TLS 保证。** [README §7](../../experiments/session-runtime-probe/README.md#7-复现与用户侧动作)集中记录同一已批单元的后续用户控制台事项，**现在无需执行**：Agent 先解决可验证的受支持运行路径，再整组交付非秘密资源／免费预算确认、用户控制的有限 Secrets／部署和一次有界运行／CPU／停用证据；缺一就保持未启用，不另借服务或管理员。未知提交保留最少受保护状态，精确撤权／删除脚本与真实静止前提随新工程交付；本轮未动云端，无云端残留或清理调用。
 
 本轮完成的是**本地实现、审查与阻塞交付，不是 §8.10 云端验收**。即使未来依赖全部通过，真实 Auth 访问、同源 Console／成熟服务端 PKCE／不透明 HttpOnly 会话、登录体验/时限、业务与恢复准入仍分别受第 8.4/8.6 节和原发布门禁约束；JWT/Auth/Console 不代替 Owner/Actor/Grant／最终治理 gate，不能据“继续”自动放行。整个 PI-1/G03/G07/P-03/R 未验收。
+
+<a id="local-node-runtime-variant"></a>
+
+#### 已批本地 Node 执行层补充（2026-11-17；不改原 Worker Plan）
+
+在原 Worker 阻塞与局部证据交付后，用户通过 `runtime_adjustment_plan → approve_local_node` 明确批准：**仅实施标准 Node 请求入口、针对性本地集成验证和免费托管公开评估**，保留现有数据库、存储协议和全部安全要求；不创建账号／云资源、不部署、不读秘密或真实数据。上述原五项 Plan 与 Worker 失败证据逐字保留；这次批准不自动授权 Node 云端变体或改原 Worker 20 次预算，仍为 PI-1 同一合成依赖目标。
+
+新增 [Node 入口／证据与承载评估](../../experiments/session-runtime-probe/node/README.md)。实际回环 HTTPS→原 Fetch 处理器→TLS PG，H01–H14 **14/14，exit 0**；20 本地配方＋1 独立坏 CA 请求，共 21 次 runtime 连接／21 end；19 次完整 SCRAM-SHA-256-PLUS 观察真实 peer raw 存在，CA／错主机反例在 SQL 前拒绝，30 个 HTTP 边界请求零 PG。相同 Node 进程每 handler 新 Client、连接峰值 2，无 provider fetch；不冒称新跨实例证据。旧句柄退休、封存后独立发布、未知不发 Cookie及 4 pending 保留均经新入口验证；ACK／响应抑制仍是明确注入，不是自然网络故障。仅测试客户端验证 Cookie，不认证实际浏览器或登录。
+
+新入口无自行监听／读取环境的启动副作用，只接受真正 Node 直接 TLS、精确 Host／原始路径与有界 raw body；拒绝所有代理转发头和重复关键头，**不得直接部署到尚未证明其信任边界的代理宿主或删除该检查试通**。原应用／加密／PG／SQL／manifest／lock／Worker 配置与测试、原报告均未修改；主报告 19／原生 9 输入有效而复用不重跑，不把新 14 方法加到旧计数中。专用报告绑定 15 输入、13 保留路径和 4 驱动摘要；本轮自有 PG／HTTP server／handler／socket／HOME 清理确认，不证明托管排空。部署／当前性／授权／服务仍 false。
+
+公开评估核到固定 Edge Runtime `ccb19667180acc15f4aab69980822cf077ab4422` 所读 Node polyfill 的 peer-certificate 占位及空 identity 实现，不选作现 pg 的直接替代；不是底层 TLS／所有 Edge 或实际托管版本的结论。Vercel 官方标准 Node／22.x／Hobby／fair-use 文档只给待定免费承载候选，未选择供应商、读取账号／费用配置或验证实际资格／余量；文档不是精确托管版本、平台 Request／raw-body／TLS／生命周期、目标池／CPU 或零费用实证。
+
+**下一停点：** 不再重复原生 TLS／函数控制，先收敛适用承载、可信 origin／平台 Request 与关闭语义、免费预算、受限连接／秘密通道及有界合成运行／失败停用的具体方案，再取得对应新资源／部署决定。当前本地批准已完成；没有云端动作自动获准，原目标 SQL／Secrets／部署／HTTP 均 0、Worker 预算 0/20，不索取秘密或让用户现在执行 SQL。真实 Auth、Console、Owner／Actor／Grant、业务／记忆／恢复及 PI-2 继续禁用。
