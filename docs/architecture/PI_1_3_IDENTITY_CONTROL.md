@@ -1,8 +1,8 @@
 # PI-1.3 — 可信身份与最小用户控制规格
 
-> 版本 0.2；2026-11-17（UTC）；**文档设计，未实现或验证认证服务**。
+> 版本 0.3；2026-11-17（UTC）；**设计及有界公开源码审查，未实现或验证认证服务**。
 > 依据：[Master Plan](PERSONAL_INTELLIGENCE_MASTER_PLAN.md)、[访问/生命周期](PI_1_ACCESS_LIFECYCLE.md)、[API 0.1](../../contracts/memory-api/README.md)、[存储/安全](PI_1_2_STORAGE_SECURITY.md)。配套：[数据保护](PI_1_3_DATA_PROTECTION.md)、[准入与验收](PI_1_3_RELEASE_GATES.md)。
-> 本次用户明确批准“仅身份接入设计收口 Act”：仅细化[第 8 节](#trusted-auth-entry)及更新 [PROJECT_STATE](../../PROJECT_STATE.md)，做必要静态检查、固定分支独立提交/推送和原 Draft PR #6 更新。不是认证实现、资源操作或整个 PI-1 验收；原第 1–7 节的要求与未批准参数保持。
+> v0.2 的“仅身份接入设计收口 Act”是已完成的前置文档单元；第 8.1–8.8 节中的“本次/未落实/下一步”按该时点阅读。当前依明确持续委托补充第 8.9 节的受支持 API／运行候选结论及第 8.10 节的待批实测 Plan，同步 [PROJECT_STATE](../../PROJECT_STATE.md)。不沿用旧一次性许可，不实现认证或操作资源，不验收整个 PI-1；原第 1–7 节、参数待决及第 8.2–8.8 节正文保持。
 
 ## 1. 目标与冻结边界
 
@@ -215,3 +215,54 @@ Console 自身也是可撤销的控制会话；其他 Client Actor 必须分别�
 | D08 | [Functions limits](https://github.com/supabase/supabase/blob/096a6f6ca38f29a0087d00aa5ad29f666d48c46d/apps/docs/content/guides/functions/limits.mdx#L38-L44)；`4e5f2be1516f2e79bd71c85bc72c13fee86f9cb8`；2508 | L34–45 中默认 HTML 与静态部署限制；不推导 custom domain 已有或免费 |
 | D09 | [Workers Static Assets](https://github.com/cloudflare/cloudflare-docs/blob/1af6d4ad7d8c503301731bd4e44b64cce88f7b32/src/content/docs/workers/static-assets/index.mdx#L34-L36)；`5aabd3528ad0f85bec82fc20f6a4607f74842069`；8129 | 另核 L57–63、L87–108 的同 Worker 资产/后端和版本偏差；未验证 PG/秘密托管/账户能力 |
 | D10 | [workers.dev](https://github.com/cloudflare/cloudflare-docs/blob/1af6d4ad7d8c503301731bd4e44b64cce88f7b32/src/content/docs/workers/configuration/routing/workers-dev.mdx#L11-L29)；`c49ba9c210a2bce7a91562e642f3fa39784dc5ed`；6749 | 另核 L35–41；个人用途定位、公开访问和平台检查；不保证生产适用性、区域连通或零费用 |
+
+<a id="auth-api-feasibility"></a>
+
+### 8.9 受支持 Auth API 与现有资源候选：可行性收口（增量公开审查）
+
+**结论是“有待实测的状态变更候选”，不是“只读核验已打通”。** 两次已结束的目录预检只阻塞既定无成员关系、非 owner、无 BYPASSRLS 的新 Auth SQL 核验角色路线；不重复预检，不修改托管 Auth 权限、不借管理身份试通。用户此前已报告专用非生产空入口 HTTPS 正常并显示未启用文本；入口存在不再是待询问项，但 Agent 未探测其状态码、响应头、配置或权益。本节不公开实际 origin，不访问真实 Auth、数据库或控制台。
+
+#### API 能力与不能省略的检查
+
+| 观察 / 固定公开依据 | 对本项目的限定结论 |
+|---|---|
+| Auth `387e91f37e00b64b9060352988066bbb685f6e45` 的 [RefreshTokenGrant](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/tokens/service.go#L193-L267) 检查封禁、session 与配置驱动的有效性；后续[锁内重取与单会话规则](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/tokens/service.go#L280-L417)及[更新/返回](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/tokens/service.go#L598-L667)涉及事务和写入 | 保留标准刷新为后续身份实测候选；它检查的规则多于已核 `/user` 路径，但不是无副作用内省。有效性使用 `retryStart` 的观察点，不能宣传为响应发送时全部状态的原子快照。源码版本、托管配置、真实接口与并发撤销语义仍须分别证明 |
+| [会话有效性](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/models/sessions.go#L156-L239)依赖 not_after、创建/刷新时间及配置；[用户查找](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/models/user.go#L775-L889)有不同刷新格式分支；[软删除](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/models/user.go#L1116-L1177)调用 Logout | 刷新返回仍须真实验签并与原绑定的 issuer/subject/session_id、返回用户 ID 精确一致；不能仅凭 HTTP 200 或新 iat 接受。当前封禁等状态的最终补充检查不能被旧 user 响应代替；`/user` 只能补充其实际覆盖的状态，不补齐寿命/idle 配置。上述源码不证明所有托管账号状态或所有刷新格式已兼容 |
+| D04 [Sessions L40–66](https://github.com/supabase/supabase/blob/096a6f6ca38f29a0087d00aa5ad29f666d48c46d/apps/docs/content/guides/auth/sessions.mdx#L40-L66)把供应商 timebox、inactivity、single-session 列为 Pro 及以上能力，说明刷新时执行规则、清理滞后 | 不能将它们假定为当前 Free 项目已有或必须购买的能力。应用必须独立执行 Console 的绝对/idle 期限；第 6 节的 8 小时/30 分钟/5 分钟仍是未批准建议，不在本轮设为默认值。供应商若有适用限制也不能忽略；未取得可信配置时不声称完整当前性 |
+| [Logout handler](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/api/logout.go#L20-L70)默认 global，显式 local 才走当前 session 删除；[模型](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/models/sessions.go#L364-L375)分别删除相应会话 | 将来应用注销先可靠封闭应用会话，再使用明确的当前会话范围；失败/未知分别报告，不能靠清 Cookie 或默认 sign-out 声称已撤销，也不能影响其他设备。这里没有实际注销调用 |
+
+SDK 也不是默认满足该协议：公开 release 标签 `v2.119.1` 经 annotated tag 解析到 Supabase JS 固定提交 `93ef33bbe0bb8c184da1c99a4e22fce622d3b2ad`，**未安装或选作运行依赖**。所核 [GoTrueClient 默认项](https://github.com/supabase/supabase-js/blob/93ef33bbe0bb8c184da1c99a4e22fce622d3b2ad/packages/core/auth-js/src/GoTrueClient.ts#L199-L215)开启 autoRefreshToken/persistSession/detectSessionInUrl；[手动 refreshSession](https://github.com/supabase/supabase-js/blob/93ef33bbe0bb8c184da1c99a4e22fce622d3b2ad/packages/core/auth-js/src/GoTrueClient.ts#L3797-L3837)仍进入[带退避重试的刷新函数](https://github.com/supabase/supabase-js/blob/93ef33bbe0bb8c184da1c99a4e22fce622d3b2ad/packages/core/auth-js/src/GoTrueClient.ts#L4833-L4878)。[fetch 层](https://github.com/supabase/supabase-js/blob/93ef33bbe0bb8c184da1c99a4e22fce622d3b2ad/packages/core/auth-js/src/lib/fetch.ts#L214-L239)把网络/中止错误转为可重试错误；[实例内的 deferred、storage 快照与移除 epoch](https://github.com/supabase/supabase-js/blob/93ef33bbe0bb8c184da1c99a4e22fce622d3b2ad/packages/core/auth-js/src/GoTrueClient.ts#L5050-L5169)不是跨 Worker 的数据库原子协议。故仅设置 `autoRefreshToken: false` 不足以实现“未知交换不重发”，不能直接接通默认客户端。后续须证明受审查适配层的网络发送次数、状态保存与拒绝旧结果语义；可评估供应商受支持的单次 REST 交换，而不是改写 SDK/PKCE 或自造 Auth 协议。SDK 的上述策略不是本轮发现的供应商漏洞，只是与本项目要求不同。
+
+#### 受保护会话存储、并发及最终使用点
+
+- **唯一存储候选仍是现有专用 PG。** PKCE 与应用会话状态、最少密文和版本放在应用自有隔离空间；标准认证加密及查找密钥、受限连接材料由既有 Worker 的 Secrets 托管，密钥不随普通数据库备份保存。只读摘要不能替代可供提供商交换的加密刷新材料；Secrets 本身也不是可变会话库。没有新表、角色、Secret 或已验证加密/驱动实现；该组合不构成独立治理或恢复权限域。
+- **跨实例串行化必须落在 PG。** 交换前先可靠占用原会话版本并持久标记 in-flight；未取得已知成功的占用就不发送刷新。并发请求不能各自使用原刷新材料；不得把进程内 Promise、SDK lock、会话级 advisory lock 或到时自动抢占当作持久协议。发生崩溃/超时的未决状态不靠 timeout、旧快照或重新部署清除。
+- **未知保存不只是 catch 后返回错误。** 若提交可能已使同一个旧 Cookie 重新指向可服务状态，仅当前请求报错不足以证明其他实例不会继续使用它。必须验证旧不透明句柄的失效、下一代凭据/密文落库与新句柄发布的实际顺序，未知时不发布、不回退旧材料，不能完成证明就要求重新认证并保持旧状态不可服务。这是待实现/故障验证的硬门槛，不把 CAS、加密或一张状态表本身当作已解决。
+- **时限与顺序分层。** 应用先检查自己的撤销/绝对/idle 期限，再接触提供商，避免后台刷新续活；明确的获准交互才可按服务端时间更新活动。每个受保护请求及最终使用点各有新的适用权威观察、严格 JWT/JWKS 与原绑定检查，再重核应用版本/期限、Owner/Actor/Grant 和最终 gate；排队、重试及刷新不能复用旧成功。初始与最终若是不同观察点，预算按最多两次状态变更刷新评估，不能为了省请求默默删掉最终检查。暂不采纳“每请求强制刷新”为已生效产品行为，不在本轮决定其延迟/重登体验。Auth 与 PG/网络发送没有跨服务原子性；目标仍是撤销确认后发起的新请求拒绝，不能承诺已在途请求零竞态或已发字节可召回。
+
+#### 运行、池化与免费边界
+
+公开资料只支持一个**不增服务的待测连接候选**，不证明已经可用：
+
+| 固定公开依据 | 候选约束 / 验证缺口 |
+|---|---|
+| Cloudflare 同一固定文档版本的[原生 TCP/PG 路径](https://github.com/cloudflare/cloudflare-docs/blob/1af6d4ad7d8c503301731bd4e44b64cce88f7b32/src/content/docs/workers/databases/connecting-to-databases.mdx#L31-L54)、[PG 教程](https://github.com/cloudflare/cloudflare-docs/blob/1af6d4ad7d8c503301731bd4e44b64cce88f7b32/src/content/docs/workers/tutorials/postgres.mdx#L61-L79)及[TCP 生命周期](https://github.com/cloudflare/cloudflare-docs/blob/1af6d4ad7d8c503301731bd4e44b64cce88f7b32/src/content/docs/workers/runtime-apis/tcp-sockets.mdx#L187-L191) | Hyperdrive 是可选推荐，不是直接 PG 的硬前提，也没有因此获准。优先评估 Node compatibility＋原生 pg；本仓库现有 PG 实验 manifest 固定 pg 8.23.1，达到教程所述最低 8.16.3，但不等于 Worker 兼容实测。Worker 的 socket 必须在本次 handler 内创建/关闭，不能照搬通用 serverless 的全局共享连接池建议 |
+| Supabase 同一固定文档版本的[共享事务池](https://github.com/supabase/supabase/blob/096a6f6ca38f29a0087d00aa5ad29f666d48c46d/apps/docs/content/guides/database/connecting-to-postgres.mdx#L77-L97)、[IP/自定义角色](https://github.com/supabase/supabase/blob/096a6f6ca38f29a0087d00aa5ad29f666d48c46d/apps/docs/content/guides/database/connecting-to-postgres.mdx#L125-L142)与[事务限制/TLS](https://github.com/supabase/supabase/blob/096a6f6ca38f29a0087d00aa5ad29f666d48c46d/apps/docs/content/guides/database/connecting-to-postgres.mdx#L175-L210) | 优先待测现有共享事务池及应用自有受限角色；不根据地区拼 host，不采用示例 postgres 用户。单 handler 最多一条 SQL 连接，事务内参数化顺序执行，不用命名 prepared statement、pipeline、跨事务 session 状态/锁。必须校验证书链和主机身份，不能把 `sslmode=require` 或关闭校验当合格 TLS；[node:tls API 列表](https://github.com/cloudflare/cloudflare-docs/blob/1af6d4ad7d8c503301731bd4e44b64cce88f7b32/src/content/docs/workers/runtime-apis/nodejs/tls.mdx#L13-L44)也不证明实际握手/证书路径已通过 |
+| [Workers limits](https://github.com/cloudflare/cloudflare-docs/blob/1af6d4ad7d8c503301731bd4e44b64cce88f7b32/src/content/docs/workers/platform/limits.mdx#L23-L31)及[CPU 定义](https://github.com/cloudflare/cloudflare-docs/blob/1af6d4ad7d8c503301731bd4e44b64cce88f7b32/src/content/docs/workers/platform/limits.mdx#L73-L88) | 文档列 Free 100,000 requests/day、10 ms CPU、50 subrequests/request、6 同时外连；网络等待不计 CPU，不表示连接认证、验签、加密、解析免费。须在目标 Worker 观察实际 CPU/错误；本地 Node 耗时、匿名空页和文档平均数均不能替代。超限就停止/禁用，不买 Paid、不增 DO/KV/R2/Hyperdrive、第二网关或其他存储 |
+| [Auth rate limits](https://github.com/supabase/supabase/blob/096a6f6ca38f29a0087d00aa5ad29f666d48c46d/apps/docs/content/guides/auth/rate-limits.mdx#L35-L53)及[Token 配额分类](https://github.com/supabase/supabase/blob/096a6f6ca38f29a0087d00aa5ad29f666d48c46d/apps/docs/content/_partials/auth_rate_limits.mdx#L10) | Token 端点按 IP 限流，覆盖刷新/PKCE 等 grant；这里不把文档动态默认值当项目实配或容量保证。BFF 出口可能聚合流量，429/未知不重发或改用旧 JWT 放行。不为绕限流取得 secret API key、启用 IP forwarding 或信任浏览器转发 IP；实际额度/免费适用能力仍缺依据 |
+
+本轮通过 GitHub 读取上述固定版本相关片段并核对所取文件大小及 Git blob SHA-1；不是全部源码、供应链、托管配置或安全审计。关键新输入：[GoTrueClient.ts](https://github.com/supabase/supabase-js/blob/93ef33bbe0bb8c184da1c99a4e22fce622d3b2ad/packages/core/auth-js/src/GoTrueClient.ts) blob `eea8ef58e6511c5380a036bd0fed6f48ffa6f8e5` / 260856 bytes；[连接指南](https://github.com/supabase/supabase/blob/096a6f6ca38f29a0087d00aa5ad29f666d48c46d/apps/docs/content/guides/database/connecting-to-postgres.mdx) blob `bfd15827619b699390a640d5a0494b13ffdc4db0` / 18093 bytes；[Workers limits](https://github.com/cloudflare/cloudflare-docs/blob/1af6d4ad7d8c503301731bd4e44b64cce88f7b32/src/content/docs/workers/platform/limits.mdx) blob `e8062f72f25c3821b18675417851f38e92450fe4` / 23804 bytes。未保存源码副本、执行 SDK 或发真实身份/云端请求；无新运行测试通过数。
+
+<a id="synthetic-session-runtime-plan"></a>
+
+### 8.10 下一有界实测 Plan：现有 Worker＋PG 的合成存储/运行依赖（待批准，不执行）
+
+**建议先验证部署/存储依赖，不直接开真实登录。** 这是首次把用户准备的空 Worker 替换为实验代码，并在现有专用 PG 新增应用自有对象的高风险边界，不能靠持续委托或旧目录许可自动执行。仍为 PI-1 的隔离依赖实测，不进入 PI-2，不开放业务、恢复或其他产品功能。范围、验收与失败停点如下，用户无需判断驱动/RLS 正确性：
+
+1. **本地实现与资源边界：** 只为此依赖新建隔离 Worker 工程、合成存储迁移/受限访问与针对性测试，可锁定必要公开 npm 构建依赖；不改冻结代码/SQL、manifest/锁文件或历史报告，不重跑旧 suite。不新建服务/项目或借 Start/旧目标；仅现有专用 Worker 与专用 PG。实施前以非秘密依据确认目标仍为该专用空入口、既有两资源免费适用能力及本轮预算；未知或发现现有功能/用户改动、新对象命名冲突就停，不覆盖或借用，不为补证读取账单或混合配置。任何付费、升级、新服务或托管权限变更即停。
+2. **最小权限与数据：** 仅新应用自有隔离 Schema、必要的密文/版本/in-flight 测试状态、这些新对象的 RLS/授权及受限角色/受控入口，运行身份非 owner、无 superuser/BYPASSRLS/DDL/角色管理，不加入既有角色，不授 Auth Schema/表权限。所有记录与刷新材料都是新生成、不可用于提供商的合成值；不读真实账号/session 行、数量、配置秘密或记忆，不创建 Auth 用户、不调用 Auth/JWT/JWKS、不改托管 Auth、既有 RLS、Data API 或回调。具体新增对象清单、原子状态/清理脚本在同单元本地实现审查后限定；若现有权限不能按此建立就停止，不先建宽权角色试通。
+3. **凭据及部署通道：** 仅为该单元的受限连接与加密/查找密钥，使用用户控制的供应商控制台/获准秘密通道，不在聊天、Git、工具日志或普通文件交付秘密，不拿管理员连接做请求。需要用户手动完成的部署、秘密绑定及非秘密 CPU/错误汇总集中列一次；没有获准通道就只交付本地审查材料，不索取 Cloudflare token 或借其他通道部署。公共请求继续返回未启用；合成探测只能经单独受保护、有界且可关闭的入口，不提供任意 SQL/URL 或公开测试后门。
+4. **有限验收：** 最多 20 次合成探测调用（其中一次双请求并发，占总数 2），单 handler 最多一条 SQL 连接。实际验证目标运行时/TLS 主机校验、事务池/受限权限、认证加密隔离、原版本竞争、提交/响应丢失故障注入后的未知封闭及连接回收；故障注入与自然网络故障分开记录。观察目标 Worker 的非秘密 CPU/错误汇总，不能用本地计时冒充 Free 10 ms 通过；完整 Auth 链及实际免费权益仍须后续另核。仅这些实测结果可记通过，不把它们升级为登录/当前性、治理、恢复或生产可靠性证明。
+5. **失败与回退：** 任一越权、证书校验、序列化/未知封闭、CPU/额度或部署通道不满足即先停新探测并恢复未启用响应；不换管理员、不放宽权限、不升级。未决提交保留最少受保护状态，不自动重发或按超时清除；撤销本单元运行访问，确认无在途使用后才按精确清单清理新合成对象/材料，不动既有对象/其他会话。不能证明安全清理就保持禁用并报告残留，不通过恢复旧数据库/Secret 快照“回滚”。
+
+当前只把该 Plan 作为具体实质审批项交付；**没有开始安装、实现工程、数据库写入、Secret 绑定、探测或部署**。即使将来全部通过，真实 Auth 访问、登录体验/时限、业务与恢复准入仍分别受第 8.4/8.6 节和原发布门禁约束，不能据“继续”自动放行。
