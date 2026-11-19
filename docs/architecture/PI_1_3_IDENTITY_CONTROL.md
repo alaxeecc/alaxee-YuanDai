@@ -307,3 +307,11 @@ SDK 也不是默认满足该协议：公开 release 标签 `v2.119.1` 经 annota
 [集中承载评估与待批入口验证](../../experiments/session-runtime-probe/node/HOSTING_PLAN.md)完成上述公开评估续作：Vercel Hobby 仅为唯一优先评估候选，Render Free 只作备用对照。用途／实际免费计划与余量未确认；新增上传前退出可选模型训练／第三方训练共享门禁，不借合成数据豁免。固定 Vercel 公开截点9文件及其转换依赖仅作有界源码审读，dev 的 URL／header 转换不是生产 bridge 实证；原始 body 接口不提供丢失的 raw path／重复关键头信息，waitUntil／SIGTERM 也不保证事务关闭。不能直接部署本 direct-TLS listener、信任任意代理头或削弱拒绝要求；应用、PG／channel binding、SQL、原报告及其全部输入不变，不重跑旧测试。
 
 下一独立决定收敛为**最多一个免费新项目、无数据库／无应用秘密、最多12次我方外部发送的受保护入口验证**：先满足用途／隐私／费用／受控部署通道，再独立平台适配并证明原始输入边界；无法等价保留则失败，不造假context或按规范化值降低断言。这是新增平台TCB／资源／部署边界的待批建议，尚未批准／实施，不是未来PG20槽或原Worker20次的许可。当前资源创建／目标SQL／Secrets／部署／HTTP仍0、原Worker0/20；现在无需秘密／SQL／改ACL／部署。原身份／业务／记忆／恢复、整个PI-1验收及PI-2继续受阻，不推main／Ready／合并。
+
+<a id="ingress-only-pilot-approved"></a>
+
+#### 已批无数据库入口验证的本地准备（2026-11-17；云端条件未满足）
+
+用户在上述具体资源方案后明确“批准”，现已授权HOSTING_PLAN第6节的有条件单一免费新项目／受保护部署、最多12次我方发送及限定撤回清理，**不再重复申请**。用途／实际Hobby免费权益／上传前退出可选训练共享／受控保护通道等先决条件不因批准自动满足；不接PG／应用秘密，不变更原direct-TLS入口或降低原始输入拒绝。
+
+[独立无数据库观察器的本地结果与集中交接](../../experiments/session-runtime-probe/ingress-pilot/README.md)：L01–L10 10/10、最终34个回环请求／4个自有server／34个handler结算、socket0，PG／外部请求0；只返回闭合诊断，来源／raw-wire／当前性／授权／服务恒false，不把真实HTTP夹具冒充平台TLS或假context证明。原应用／SQL／PG安全设置／锁与历史报告不变，旧19／9／15绑定输入有效而不重跑／累计。实际Vercel目录返回disconnected，未读账号／项目或本机凭据；尚无生产可信引导、上传产物与云执行器。下一只需用户控制的账号连接及必要非秘密免费／隐私准备，不要Secret／SQL／ACL／手工部署。云端0/12、原Worker0/20；原PG／真实身份／业务／记忆／恢复、PI-1验收和PI-2继续禁用。

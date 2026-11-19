@@ -76,3 +76,13 @@
 固定 `vercel/vercel` 的 2026-11-17 截点 `155eacfa16840e68ae54bc50ee72fc8e16733857`，9 文件／46490 bytes 大小和 Git blob 核对，另按 registry SRI 核对 node-utils 2.3.0 tarball，仅读转换片段、未安装／执行／落盘。所核 dev 调用会转换 origin／URL／headers，生产 build 则委托 NodejsLambda；不把本地 dev 源码或 URL scheme 充作生产 TLS／raw-path／重复头来源证明。原始 body 接口也不补回原始 request-target／头出现次数；waitUntil 共享 timeout、SIGTERM 窗口不保证 PG finally／close 必达。direct-TLS listener／应用／SQL／依赖与所有原报告不改，14/14、原20/1/6及原生证据只复用、不重跑／累计。
 
 下一真正资源决定仅建议**一个免费新项目的无数据库／无应用秘密入口验证，最多12次我方外部发送**；用途／隐私／零费用／保护与部署通道缺失不创建，不能等价保留原始输入拒绝就停。它尚未批准／实施，不是原 Worker 20 次或未来 PG20槽的许可；既有资源、秘密／配置、PG／Auth／SQL／ACL／私有数据与部署调用仍0。技术正确性不交给用户判断，也不为托管环境删除断言。当前只交付评估及对应待批资源边界，不新增同目的离线模型／假平台证明，真实服务仍禁用。
+
+## 已批无数据库入口验证：本地准备，通道未接通
+
+用户随后批准固定 `cd6dd1b` 的HOSTING_PLAN第6节；上方待批措辞只描述此前时点。当前仅一个条件免费新项目／受保护部署、无数据库／应用秘密、最多12次串行发送及限定撤回清理获准，不是PG、秘密访问或产品上线许可。
+
+[独立观察器／测试／runner](ingress-pilot/README.md)中，观察器库只导入Node内置HTTP／TLS类型，无自行监听／环境读取／目标发现／PG或原应用导入；专用测试才启动自有回环HTTP，runner仅管理该本地子进程与报告。原始交付path／Host／关键头与有界正文检查只形成诊断，不形成来源或服务证明；转发样本可被诊断但不进入原应用，所有来源／raw-wire／验收／授权／服务位恒false。保持原direct-TLS库及所有原应用／SQL／锁／报告，不用假context、占位证书或模拟Vercel补证。
+
+实际3新源码语法检查、sanitized `node ingress-pilot/verify.mjs` 首次通过；自审补禁用配置不可被修改激活及停滞期限测量后重检新test并再次通过，最终L01–L10 **10 passed／0 failed／0 not run、exit0**。只计最后一轮34个真实回环HTTP／TCP请求、4个自有server、34个handler启动与结算、峰值1／socket0，PG与外部请求0；不相加两轮或旧14/14／20/1/6。独立报告绑定3新源码／18保留文件并复核原19／9／15输入有效；不重跑旧suite，不把Node finish／本地清理当托管关闭或客户端收到证明。
+
+实际Vercel工具目录结果为disconnected，未查询项目／账号／计划、探测本机凭据或借其他app；无生产可信引导、上传产物或云执行器。先由用户控制账号连接／Hobby用途权益／数据偏好退出，集中交接见新README；不再申请已批资源范围，也不让用户判断代码安全／手拼请求／提供秘密。当前创建／上传／部署／SQL／Secrets／云请求0，预算0/12、原Worker0/20；任一门槛未满足不创建，原始输入边界无法等价证明就停。真实业务／记忆／恢复与PI-2不放行。

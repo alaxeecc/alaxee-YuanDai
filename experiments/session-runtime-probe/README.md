@@ -65,13 +65,17 @@ D01–D04 直接调用已核大小／SHA-256 的**真实已安装驱动函数**�
 
 后续仍须证明受支持传输实际执行 CA／主机校验、连接生命周期及完整 workerd PG 配方。目标机制只能在同一个获准、受保护的 **20 次预算内**观察，不能额外连一次试探、重复已消费 Auth 目录 Act、过滤服务端 PLUS 或自行实现认证代理；通道／免费预算等门禁未满足就维持本地。此处未选定替代适配器，不触发云端步骤。
 
-### 2.3 已批准的本地 Node 执行层：完整 HTTPS 集成通过，云端仍未批准／执行
+### 2.3 已批准的本地 Node 执行层：完整 HTTPS 集成通过，PG 云端仍未批准／执行
 
 用户通过 `approve_local_node` 同意仅本地入口适配及免费托管公开评估。本轮新增 [Node listener／专用测试与 runner](node/README.md)，复用原处理器、TLS、加密和 SQL，未关通道绑定或修改原输入。H01–H14 **14 passed／0 failed／0 not run**，实际回环 HTTPS＋新临时 PG 完整执行 20 槽；独立坏 CA 反例另计，不挪用云预算。19 条成功连接均观察到真实 peer raw 存在及实际协商 SCRAM-SHA-256-PLUS，另两连接在 SQL 前因 CA／主机拒绝，21 条均 end；不输出证书或认证材料。
 
 新入口库不自行启动服务／读取环境，只接受可信注入的配置及真实 Node 直接 TLS、精确原始路径／Host，拒绝代理头和重复关键头；正文整体 1 秒／32 bytes，超时／截断／无效输入在数据库前封闭。它**不能直接部署到代理型 serverless 宿主**，不能接受 X-Forwarded-* 伪装 TLS；平台 Web Request／raw-body／origin／关闭语义仍需单独落实。当前只是同一 Node 进程内每 handler 新 Client，不冒称新跨实例证据。
 
-[公开评估](node/README.md#3-有界运行层评估公开资料不是选型部署)核到固定 Supabase Edge Node polyfill 的 peer-certificate 占位及空 identity 实现，不能当作现 pg 的直接替代；不据此否定所有 Edge TLS。Vercel 官方文档提供标准 Node／22.x／Hobby 免费候选，但没有读取账号／权益、选定供应商或保证费用。下一停点是托管边界与新资源／部署的具体方案，不再重复原生局部测试；**本次许可止于本地，原 Worker 20 次仍为 0/20**。
+[公开评估](node/README.md#3-有界运行层评估公开资料不是选型部署)核到固定 Supabase Edge Node polyfill 的 peer-certificate 占位及空 identity 实现，不能当作现 pg 的直接替代；不据此否定所有 Edge TLS。Vercel 官方文档提供标准 Node／22.x／Hobby 免费候选，但没有读取账号／权益、选定供应商或保证费用。该前置本地许可止于本地；其后独立无数据库入口验证的批准与当前停点见下一小节，**原 Worker 20 次仍为 0/20**。
+
+### 2.4 后续已批准的无数据库入口验证：本地观察器通过，云端0/12
+
+用户随后明确批准 [HOSTING_PLAN §6](node/HOSTING_PLAN.md#ingress-pilot-approved)的有条件单个免费新项目／受保护部署、无数据库／应用秘密、最多12次我方串行外部发送与限定撤回清理；不重复申请、不转移Worker预算或授权PG。新 [独立观察器／测试／runner](ingress-pilot/README.md)最终L01–L10 **10/10**、34个自有回环HTTP请求／4个server／34个handler结算、socket0，PG及外部请求0；不与14/14或旧结果相加。默认禁用、来源／raw-wire／授权／服务恒false，原direct-TLS／处理器／SQL／依赖／报告不改，不冒充生产平台证明。Vercel连接器实际为disconnected，缺账号连接／适用免费权益／上传前隐私退出；尚无生产可信引导、上传包或云执行器，创建／部署／云探测0。集中用户准备见新README，不要Secret／SQL／ACL或手工部署。
 
 ## 3. 真实 PG 协议：先失效，再交换，后发布
 
@@ -148,7 +152,7 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC NODE
 
 补充命令本次 exit 0／TLS 3 passed，另列驱动函数控制 4 passed、原因分类控制 8 项；不合并计数，也不声称完整认证通过。状态仍是 `LOCAL_NATIVE_TLS_ONLY_PASS_APPLICATION_BLOCKED_CLOUD_NOT_RUN`，不授权云端执行。两个 runner 都清理 PG 环境变量、隔离 HOME，启动自有回环 TLS PG／新 Node 进程及本地 workerd，不接收外部数据库 URL。主配方内部 pipe 只在自有父子进程间传递短命合成材料，不输出 raw TAP、Cookie、凭据、SQL 错误详情或证书私钥；补充报告也只保留闭合分类与计数。生成的 node_modules、bundle、缓存、私有测试目录均忽略，不提交。
 
-**现在不需要用户填写 Secret、执行 SQL、改权限或部署。** Worker 原路线继续受阻；新 Node 本地变体已通过，但用户只批准本地适配与公开评估，**没有新承载的资源／Secrets／部署许可**。技术正确性由 Agent 负责，不要求用户降低 TLS 保证。以下保留原 Worker Plan 的后续交接要求；不是让用户现在执行，也不能直接套到新 Node 宿主。任何新云端方案须先集中明确真实托管边界、零新增费用和具体资源决定，再整组交接：
+**现在不需要用户填写 Secret、执行 SQL、改权限或部署。** Worker 原路线继续受阻；Node本地完整变体与新增无数据库观察器分别通过，后者的有条件云端入口验证已获准，但账号连接／实际免费权益／隐私前置仍未满足，**尚未创建／上传／部署或执行云端请求**。仅需按 [集中事项](ingress-pilot/README.md#4-当前需要的一组用户侧准备)完成用户控制的账号准备；不重复批准、不索取凭据。技术正确性由Agent负责，不要求用户降低TLS保证。以下保留原Worker Plan的后续交接要求，不是让用户现在执行，也不直接套到本次无数据库宿主；PG／专用Secrets仍另行审批：
 
 1. 仅非秘密确认原两专用资源仍免费／本轮预算可用、入口无新功能／用户改动；不读取账单、其他项目或混合配置。
 2. 经用户控制的部署／Secrets 通道管理该单元受限 PG 登录、独立加密／查找／控制 MAC key；不在聊天、Git、工具日志或普通文件交付这些值。配置字段清单由 `readConfig` 定义，当前不索取任何值。

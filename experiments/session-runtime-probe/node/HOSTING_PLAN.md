@@ -109,3 +109,13 @@ Vercel 的 [Fair use](https://vercel.com/docs/limits/fair-use-guidelines)仍适�
 已执行：Git 当前分支／HEAD／干净状态、原 PR #6 OPEN／Draft／base main 回读；官方页面相关全文／片段获取；上述 9 公开文件与 registry tarball 的有界身份核对／片段审读。首次递归 tree 未完成的确切原因未确认，不把它归为认证故障；后续具名 API 成功。收尾只做本单元 Markdown 的链接／锚点／冻结输入／历史保留／增量隐私形状及 Git diff 检查，不生成新的运行时通过报告。
 
 **未执行：** 安装／升级／运行第三方源码、旧 suite／Node H01–H14 重跑、平台适配实现、账号／资源创建、部署、平台／目标请求、Secrets／配置／私有日志／真实数据读取、PG／Auth／SQL／ACL 操作、费用／主分支推送／Ready／合并。全部历史报告与其绑定输入保持不变；公开源码及文件摘要不是 hosted runtime 或供应链认证。实际交付锚点与精确静态结果见 [PROJECT_STATE](../../../PROJECT_STATE.md)。
+
+<a id="ingress-pilot-approved"></a>
+
+## 8. §6 已批准后的执行检查点（2026-11-17）
+
+上方完整保留 `cd6dd1b` 公开评估／当时待批方案及“未执行”状态。用户随后明确回复“批准”，授权第6节的**有条件单个免费专用项目／受保护部署、无数据库／无应用秘密、最多12次我方发送及限定撤回清理**；不重复申请，不延长到PG／原Worker／真实Auth、费用或产品上线。原第6节内容逐字保留，不借新批准删去用途／隐私／免费权益／受控部署通道或原始输入等价门槛。
+
+已完成 [独立Node HTTP观察器的本地准备](../ingress-pilot/README.md)：不读环境／连接PG／导入原应用，仅固定诊断输出，所有来源／raw-wire／服务声明恒false。L01–L10 **10/10、exit0**，最终34个真实回环请求、4个自有server、34个handler结算／socket0；报告只绑定新源码与保留输入，不改或重跑旧报告，不冒称Vercel／TLS终止器模拟、平台bootstrap、完整应用适配或全局静止。
+
+实际 `list_connector_tools("vercel")` 返回 **disconnected**；未查询账号／项目／计划或本机凭据，未创建／上传／部署／发目标请求。当前仍缺用户控制的账号连接、个人／非商业Hobby适用与余量、上传前数据偏好退出；集中事项见上述README，无需密码／Token／Cookie／SQL。没有生产可信引导、最小上传产物或云执行器，不能直接部署本地库；入口证明无法等价保留就停止。云端 **0/12**、原Worker **0/20**，不把批准或本地通过当条件已满足，原PG／身份／业务／记忆／恢复与PI-2继续禁用。

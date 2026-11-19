@@ -1,5 +1,20 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：用户已明确批准 [HOSTING_PLAN §6](experiments/session-runtime-probe/node/HOSTING_PLAN.md#ingress-pilot-approved) 的有条件单个免费专用项目／受保护部署、无数据库／应用秘密、最多12次串行外部发送及限定撤回清理。**无需再次批准这一范围，但云端前置条件未满足。** [独立观察器的本地准备](experiments/session-runtime-probe/ingress-pilot/README.md)已完成：L01–L10 10/10、34个真实回环HTTP请求／34个handler结算、4个server关闭／socket0，PG与外部请求0。Vercel连接器实际返回disconnected，实际Hobby用途／免费余量／上传前训练共享退出未核；无生产可信引导、上传包或云执行器。创建／上传／部署／SQL／Secrets／云探测仍0，预算0/12、原Worker0/20。原始输入／来源证明不降低，原应用／历史报告不改，真实Auth／业务／记忆／恢复及PI-2继续禁用。
+
+## 当前唯一工作单元：已批无数据库入口验证（本地准备已完成；账号／隐私／免费与保护通道阻塞）
+
+- **批准与边界：** 用户在固定 `cd6dd1b422d662992d6f8318d4d045e5d9bc104e` 的具体有界方案后回复“批准”，覆盖HOSTING_PLAN第6节的一次有条件Vercel Hobby专用新项目／一个受保护测试部署、无数据库／应用秘密、最多12次我方串行发送（包括初始关闭与最终关闭，无自动重试／redirect-follow／续跑）及仅本次无关用途／依赖／数据均排除后的撤回清理。平台托管TLS可进入待验证TCB，但没有放宽raw-path／重复关键头或部署来源要求。12不是互联网总到达上限；未知到达也消费发送名额。不是PG／专用Secrets／原Worker20槽／真实上线或PI-2许可，不代注册／接受条款／加卡／试用／付费。
+- **本地实际改动：** 新 [ingress-pilot](experiments/session-runtime-probe/ingress-pilot/README.md)仅观察器／专用测试／runner／说明及独立报告；观察器仅导入Node内置HTTP／TLS类型，真实IncomingMessage／ServerResponse，可信显式origin／开关快照，默认禁用、不自行listen／读环境／发现目标／连接PG或导入原应用。只检查平台实际交付rawHeaders／url及有界原bytes，32bytes／1秒正文、≤2048bytes响应和有界写入；固定诊断／503／不缓存／无请求值与原始错误反射，不用诊断码冒充应用准入。任何结果都固定来源／raw-wire／验收／当前性／授权／服务false。当前还没有生产平台bootstrap、最小上传产物／配置或云执行器，不直接部署本地库，不用合成origin／context补证。
+- **新本地证据：** [ingress-observer-validation.json](experiments/session-runtime-probe/verification/ingress-observer-validation.json)为 `LOCAL_NO_DATABASE_OBSERVER_PASS_CLOUD_NOT_RUN`，L01–L10 **10 passed／0 failed／0 not run，exit0**。实际4个自有回环Node HTTP server、34个HTTP／TCP请求、34个handler启动与结算、峰值1，server关闭／handler及socket残留0；PG连接／外部目标请求0。覆盖配置不可变激活／换origin、精确路径／Host／Origin、真实重复关键头、伪造转发声明不成为TLS或权威、fatal UTF-8／BOM／重复JSON字段、chunked超限／停滞期限／受控中断及无反射。只计最终一轮；首次新套件通过后自审补禁用快照与期限测量再验证，不相加两轮，不重跑原suite／PG。真实回环HTTP不是Vercel仿真／TLS终止器或自然托管故障；Node finish／本地清理不证明客户端收到、SQL取消或托管全局静止。
+- **冻结与验证：** 3个新源码 `node --check` 通过；sanitized `node ingress-pilot/verify.mjs` 通过，子进程15秒／256KiB输出上界只约束本地测试，不冒称平台maxDuration已部署。报告绑定3个新源码／18个保留文件，原主／原生／Node报告19／9／15输入有效而不重写或重跑；本地14/14、原20/1/6／W07失败及原生证据保持限定复用，不累计。原direct-TLS listener／处理器／TLS与channel-binding／SQL／manifest／lock／Worker不变，无安装／fresh audit。有限检查 `INGRESS_LOCAL_FINITE_CHECK_PASS`：11个精确路径（5新）UTF-8／LF／0644、21新增本地链接／7片段、7类增量隐私形状、3冻结摘要、21新与保留指纹／56复用报告指纹，原STATE205443bytes历史后缀、身份／自审／20150bytes承载计划前缀及README原协议证据保留。首轮临时静态检查器选错Node README末段而报错，修正为精确旧末段比较后通过，没有修改旧段凑通过；不重跑运行suite。最终暂存／远端继续按11路径核同一性，不扩大成全仓／供应链／托管认证。
+- **账号通道与集中用户事项：** 实际 `list_connector_tools("vercel")` 返回 **disconnected**，未查询项目／账号／计划／账单、未检查本机CLI凭据或环境秘密，也未借Supabase／其他app／旧资源／Start／管理员绕过。下一仅需用户在Vercel自行处理账号条款、确认本次个人非商业Hobby与免费余量、上传前Team Settings → Data Preferences退出可选训练／第三方训练共享，并在Arena连接／启用Vercel；先不创建项目／导入Git仓库／手工部署。详见 [一次性集中清单](experiments/session-runtime-probe/ingress-pilot/README.md#4-当前需要的一组用户侧准备)，无需Token／密码／Cookie／账单截图／Secret／SQL／ACL或重复批准。连接后Agent仍须按实际工具验证最小受控上传与初始保护、安全发送／停止／撤回及精确origin／部署对应；不符合免费／隐私／保护或原始输入等价要求就停，不自动换Render／付费。
+- **交付与后续：** 当前固定 `arena/ea1d33df-alaxee-personal-intelligence`，父提交 `cd6dd1b422d662992d6f8318d4d045e5d9bc104e`，仅同分支独立提交／推送与原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)评论交付，OPEN／Draft／base main，原正文完整保留不截断；精确SHA／远端以包含本检查点的Git／PR回读为准。不main／Ready／合并，无资源创建／上传／部署／目标HTTP／Secrets／SQL／真实数据访问和本轮云残留。下一是完成必需用户侧准备后，在已批范围内落实平台适配／可信证据与有界无数据库验证，不再堆同目的离线模型或将本地10/10当托管成功；PG20槽／专用Secrets仍另批。整个PI-1/G03/G07/P-03/R未验收，一位兼具陪伴助手能力的伙伴与优先壁纸式世界目标不变，基础设施证据不是产品完成。
+
+## 前置免费承载公开收口检查点（cd6dd1b，历史）
+
+> 以下完整保留cd6dd1b及更早检查点，含当时“待批／未批准／下一步”等用语；只描述历史状态，最新明确批准、实际本地准备与通道停点以上方为准，不扩大任何数据或云端许可。
+
 > 当前检查点：已批准范围内的 Node 免费承载公开评估已收口为[集中评估与待批入口验证](experiments/session-runtime-probe/node/HOSTING_PLAN.md)。Vercel Hobby 仅作唯一优先评估候选、Render 备用；尚未创建资源／选择正式供应商。raw body 不等于 raw path／重复头，平台 TLS 与生命周期仍须等价证明；上传前须核用途／实际免费计划及退出模型训练共享。下一建议仅是**一个免费新项目、无数据库／无应用秘密、最多12次我方请求**的受保护入口验证，牵涉新平台TCB／资源／部署，**尚未批准／实施**。原本地14/14只复用，原Worker失败保留、云预算0/20，真实Auth／业务／记忆／恢复及PI-2禁用。
 
 ## 当前唯一工作单元：Node 免费承载与入口信任边界公开收口（仅文档完成；下一云端入口验证待批）
