@@ -1,5 +1,21 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：用户已明确“允许在现有 Worker＋专用 PG 上做一次仅合成数据的验证”，[身份规格 §8.10](docs/architecture/PI_1_3_IDENTITY_CONTROL.md#synthetic-session-runtime-plan)已批准。本轮完成新隔离工程、真实本地 PG 测试、自审与**阻塞交付**：20 passed／1 failed／6 not run，workerd TLS 不支持所需主机验证选项，**当前不可部署，云端未执行**。不是新增离线模型、真实认证、PI-1.24 或 PI-2；目标探测 **0/20**，真实登录、业务与恢复继续禁用。
+
+## 当前唯一工作单元：现有 Worker＋PG 的合成存储／运行依赖验证（已批准；本地受阻，云端未执行）
+
+- **批准边界不变：** 仅现有专用 Worker／PG，应用自有隔离 Schema、这些新对象的 RLS／授权及受限角色、专用秘密和受保护有界验证部署；不动托管 Auth／既有 RLS／Data API／回调，不访问真实账号／session 行或数量、JWT/JWKS 或记忆，不借 Start／旧目标，不新增服务、升级或费用。既有只读目录 Act 已消费，不再重复／扩张。
+- **本地实现与审查：** 新增 [session-runtime-probe](experiments/session-runtime-probe/README.md) 与[自审记录](experiments/session-runtime-probe/REVIEW.md)：仅新工程固定 pg 8.23.1、Miniflare 4.20260730.0／workerd 1.20260730.1、临时 PG 17.11 和必要构建依赖。三张新 logged 表／FORCE RLS、非 owner 无成员／DDL 的 runtime、固定入口／参数；事务先持久退休旧查找并占用，才解密／单次合成交换，后继 sealed 再独立提交发布。事务内强制同步提交；未知不重发／超时清除／恢复旧句柄；ACK／响应丢失为明确注入，不冒充自然网络故障。PUBLIC TEMP／Schema CREATE 仍赋 DDL 能力就拒绝，不修目标既有 ACL 或先试宽权角色。精确停用／RESTRICT 清理保留未决，确认标志不是静止证明。
+- **针对性实测：** [绑定 19 输入的报告](experiments/session-runtime-probe/verification/local-validation.json)为 `LOCAL_BLOCKED_WORKER_TLS_CLOUD_NOT_RUN`；`npm test` 退出 **1**，20 passed／1 failed／6 not run，acceptance=false、deployment=false。N01–N14 14/14 通过，固定 20 槽每 handler 一个新 Node 进程／一条连接／零提供商请求，并发峰值 2；另列 N14 本地 admission COMMIT ACK 隐藏后 open call 保留／无交换／精确删除拒绝。W01–W06 为准备／权限／公共拒绝混合检查（部分在 Node 宿主），W07 第 1 槽真实 workerd TLS 失败，W08–W13 未运行。3 个自有临时 PG、全部 workerd 与 20 个 Node handler 均停止，私有临时材料已移除；不把本地清理当成云端排空证明。
+- **TLS 硬停点：** `ERR_OPTION_NOT_IMPLEMENTED`／`checkServerIdentity`，实际身份 callback 0 次；没有成功 workerd PG 配方、槽 19 主机反例或共享事务池证据。[固定公开源码记录](experiments/session-runtime-probe/verification/runtime-tls-blocker.json)解释此候选阻塞；不删回调／静默忽略／降级 runtime 或兼容日期来变绿，不推断所有厂商原生路径均不安全。当前 bundle 209077 bytes／SHA-256 `4c61dcadf6df291bbc07eef65bf2a1cfb50506d71a47667eb93915162015845a` 只标识失败候选，不提交生成 bundle 或授权部署。
+- **依赖与冻结：** 新工程初次 registry 扫描 3 个 high 包条目，以 Miniflare 下 undici 7.30.1／sharp 0.35.5 定向 overrides 修复；[最终 lock-bound 快照](experiments/session-runtime-probe/verification/dependency-audit.json)退出 0、各级及总数均 0，不是供应链／运行时安全审计。没有 audit fix／Miniflare 降级；冻结代码／SQL／旧 manifest／锁文件／历史报告不改，旧 suite 不重跑、不累计旧计数。有限收口检查通过：25 个精确路径（23 新增／2 旧文档）、10 个新源码语法、6 类增量隐私形状、3 项冻结摘要、19 项报告输入指纹、224 处本地链接／14 处片段；47168 字节原身份第 1–8.9 节、3154 字节已批 Plan 五项和 184668 字节状态历史后缀不变。暂存／远端仍按同一精确清单回读，不扩大为完整审计。
+- **云端与用户动作：** 仅查看连接器工具目录，Cloudflare 为 unsupported；无获准代办部署／Secrets 通道及实际免费权益／预算依据。目标 SQL／Secrets／部署／HTTP 调用均 **0**，现有入口未探测／替换，无本轮云端残留。现在不要求用户填秘密、执行 SQL、改权限或部署；先由 Agent 落实可验证的受支持运行路径，再将非秘密资源／预算确认、受控 Secrets／部署、一次有界运行／CPU／停用证据按 [README §7](experiments/session-runtime-probe/README.md#7-复现与用户侧动作)整组交接，不再次申请已批范围或借其他通道。
+- **交付及下一步：** 固定 `arena/ea1d33df-alaxee-personal-intelligence`，父提交 `e1ba67a873d17b085b72d9cfd5ad0732ecbb8448`；本轮独立提交／仅推当前分支、更新原 [PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)为 OPEN／Draft／base main，无父 PR 变更，精确交付 SHA 以包含本检查点的 Git／原 PR 回读为准。不推 main、不 Ready／合并。本地阻塞交付不等于 §8.10 云端验收；托管 TLS／池／CPU／完整 Auth 链和当前性仍未验证，整个 PI-1/G03/G07/P-03/R 未验收；真实认证／业务／恢复继续禁用，仍停留同一个已批单元。
+
+## 前置受支持 API 可行性收口检查点（e1ba67a，历史）
+
+> 以下保留前置单元的范围、待批措辞与结果，只描述 e1ba67a 时点；本轮明确批准以上方新单元为准，不扩大为其他数据／部署或真实登录许可。
+
 > 当前检查点：依明确持续委托继续受支持 Auth API 与现有资源候选的公开可行性审查，收口到现有身份规格，不新增离线模型。发现关闭 SDK 后台刷新不等于关闭手动刷新重试；文档支持原生 PG 路径，但不证明完整链满足 Workers Free 运行预算。下一步需实际新增应用自有权限对象并替换现有空 Worker，已形成一次有界、仅合成数据的待批实测 Plan，尚未执行；真实登录、业务与恢复保持禁用，仍为 PI-1。
 
 ## 当前唯一工作单元：受支持 Auth API／现有资源候选可行性收口（公开审查与文档）

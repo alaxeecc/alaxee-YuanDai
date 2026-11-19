@@ -1,0 +1,9 @@
+node_modules/
+bundle/
+.local/
+.cache/
+.dev.vars*
+.env*
+*.log
+*.pem
+*.key

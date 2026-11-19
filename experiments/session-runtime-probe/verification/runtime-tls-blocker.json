@@ -1,0 +1,53 @@
+{
+  "format": "pi1-synthetic-runtime-tls-source-evidence/v1",
+  "scope": "Fixed public excerpts explaining the local workerd failure; not a hosted-runtime or complete TLS audit",
+  "workerd_package": "1.20260730.1",
+  "tag": "v1.20260730.1",
+  "commit": "26b5461b7dcc640bb16072f1ba6f2c6df82572ba",
+  "sources": [
+    {
+      "path": "src/node/tls.ts",
+      "url": "https://github.com/cloudflare/workerd/blob/26b5461b7dcc640bb16072f1ba6f2c6df82572ba/src/node/tls.ts",
+      "bytes": 2418,
+      "git_blob": "d5a848b313fc5c0620166f63d7ad7f92534ee250",
+      "finding": "Exports checkServerIdentity as a function; an API export alone does not prove the connect option works"
+    },
+    {
+      "path": "src/node/internal/internal_tls.ts",
+      "url": "https://github.com/cloudflare/workerd/blob/26b5461b7dcc640bb16072f1ba6f2c6df82572ba/src/node/internal/internal_tls.ts#L144-L147",
+      "bytes": 9064,
+      "git_blob": "ebe6a19a6faf7c6614e9118b6a5105e9aeb00f21",
+      "finding": "Contains the standalone certificate identity checker; this does not provide a peer certificate"
+    },
+    {
+      "path": "src/node/internal/internal_tls_wrap.ts",
+      "url": "https://github.com/cloudflare/workerd/blob/26b5461b7dcc640bb16072f1ba6f2c6df82572ba/src/node/internal/internal_tls_wrap.ts#L223-L234",
+      "bytes": 24328,
+      "git_blob": "90931e7aba020fe433d73227561eaf70bcb5e96e",
+      "finding": "223-234 and 705-712: checkServerIdentity option throws or is silently ignored depending on compatibility flag; 557-563: getPeerCertificate is unimplemented; 501-507 and 734-740 route servername toward native startTls"
+    },
+    {
+      "path": "src/node/internal/internal_tls_common.ts",
+      "url": "https://github.com/cloudflare/workerd/blob/26b5461b7dcc640bb16072f1ba6f2c6df82572ba/src/node/internal/internal_tls_common.ts#L40-L85",
+      "bytes": 4557,
+      "git_blob": "e804ba1a500d42e0951033e79c2f91896db349e3",
+      "finding": "SecureContext is intentionally partial, min/max versions are ignored, createSecureContext does not pass a custom CA to a native context"
+    },
+    {
+      "path": "src/workerd/api/sockets.c++",
+      "url": "https://github.com/cloudflare/workerd/blob/26b5461b7dcc640bb16072f1ba6f2c6df82572ba/src/workerd/api/sockets.c%2B%2B#L328-L348",
+      "bytes": 31500,
+      "git_blob": "d6ccd2d166fbad1d3b12b2d3ac795809cdeecd3c",
+      "finding": "Native startTls has separate expectedServerHostname/autogate handling; it cannot be equated to Node callback/CA semantics from API names"
+    }
+  ],
+  "source_files_size_and_git_blob_verified": true,
+  "source_bytes_saved": false,
+  "conclusion": "The implemented explicit node:tls observation path is blocked in this pinned local runtime. Retain the failed acceptance assertion. Do not remove verification, turn off the throwing flag, switch to an unproven transport, or deploy this candidate.",
+  "not_proven": [
+    "All Cloudflare native TLS paths are impossible or insecure",
+    "Hosted Cloudflare runtime equals this package/tag",
+    "A vendor security vulnerability",
+    "Actual target certificate, shared pool, free entitlement or CPU budget"
+  ]
+}

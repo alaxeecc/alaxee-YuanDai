@@ -1,0 +1,43 @@
+{
+  "format": "pi1-synthetic-new-project-dependency-audit/v1",
+  "command": "npm audit --json --ignore-scripts --package-lock-only",
+  "scope": "Only this new isolated public package lock; registry advisory scan, not a supply-chain or runtime security audit",
+  "package_lock_sha256": "18f6e27a1795052330698ef8803d91b85c760a7ffe203445810eca49acdd6832",
+  "exit_code": 0,
+  "vulnerabilities": {
+    "info": 0,
+    "low": 0,
+    "moderate": 0,
+    "high": 0,
+    "critical": 0,
+    "total": 0
+  },
+  "dependencies": {
+    "prod": 14,
+    "dev": 84,
+    "optional": 60,
+    "peer": 0,
+    "peerOptional": 0,
+    "total": 98
+  },
+  "installed_reviewed_versions": {
+    "pg": "8.23.1",
+    "esbuild": "0.28.2",
+    "miniflare": "4.20260730.0",
+    "workerd": "1.20260730.1",
+    "undici": "7.30.1",
+    "sharp": "0.35.5",
+    "@embedded-postgres/linux-x64": "17.11.0-beta.19"
+  },
+  "remediation": {
+    "initial_high_package_entries": 3,
+    "affected": [
+      "miniflare",
+      "sharp",
+      "undici"
+    ],
+    "action": "Explicit new-project-only miniflare overrides: undici 7.30.1 and sharp 0.35.5; no audit fix, downgrade, or existing manifest/lock change",
+    "worker_tls_blocker_resolved": false
+  },
+  "findings": []
+}
