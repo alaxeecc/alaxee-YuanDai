@@ -1,6 +1,6 @@
 # PI-1.3 — 可信身份与最小用户控制规格
 
-> 版本 0.5；2026-11-17（UTC）；**设计／公开审查及已批准的合成本地 PG 实测；原生 TLS 局部通过，应用配方仍受阻，云端未执行，未实现或验证认证服务**。
+> 版本 0.6；2026-11-17（UTC）；**设计／公开审查及已批准的合成本地 PG 实测；原生 TLS 局部通过，PLUS 协商条件已定界，应用配方仍受阻，云端未执行，未实现或验证认证服务**。
 > 依据：[Master Plan](PERSONAL_INTELLIGENCE_MASTER_PLAN.md)、[访问/生命周期](PI_1_ACCESS_LIFECYCLE.md)、[API 0.1](../../contracts/memory-api/README.md)、[存储/安全](PI_1_2_STORAGE_SECURITY.md)。配套：[数据保护](PI_1_3_DATA_PROTECTION.md)、[准入与验收](PI_1_3_RELEASE_GATES.md)。
 > v0.2 的身份设计收口及 v0.3 的第 8.9 节公开可行性审查均为前置单元；第 8.1–8.9 节中的“本次/未落实/下一步”按各自时点阅读。用户现已明确“允许在现有 Worker＋专用 PG 上做一次仅合成数据的验证”，第 8.10 节记其批准范围与本轮本地阻塞交付，同步 [PROJECT_STATE](../../PROJECT_STATE.md)。不沿用旧一次性许可，不扩大到真实认证、业务、恢复或 PI-2；原第 1–7 节、参数待决及第 8.2–8.9 节正文保持。
 
@@ -273,12 +273,14 @@ SDK 也不是默认满足该协议：公开 release 标签 `v2.119.1` 经 annota
 | Node＋真实本地 PG | N01–N14 **14/14** 通过；20 槽每 handler 为新 Node 进程，均一条连接、零提供商请求，并发峰值 2。含提交 ACK／应用响应丢失**明确注入**、AEAD 隔离、旧句柄不可恢复及未知 admission 保留／拒绝清理；不是自然网络故障或 hosted transaction pool 证明 |
 | workerd | W01–W06 六项准备／权限／公共拒绝检查通过，其中部分 PG 检查在 Node 宿主。W07 第 1 槽 `checkServerIdentity` 触发 `ERR_OPTION_NOT_IMPLEMENTED`，实际 identity callback 0 次；W08–W13 六项**未运行**。保留失败，不删除回调／放宽 TLS 或换低版本来通过；固定公开源码依据见 [TLS 记录](../../experiments/session-runtime-probe/verification/runtime-tls-blocker.json)，不推断所有厂商原生路径均不可行 |
 | 命令／依赖／清理 | [报告](../../experiments/session-runtime-probe/verification/local-validation.json)为 `LOCAL_BLOCKED_WORKER_TLS_CLOUD_NOT_RUN`：**20 passed／1 failed／6 not run，npm test 退出 1，acceptance=false、deployment=false**。19 输入指纹；本地 3 个自有临时 PG、workerd、20 个 Node handler 均停止且私有测试材料移除。新工程定向 overrides 后 [registry 审计快照](../../experiments/session-runtime-probe/verification/dependency-audit.json)0 条已知漏洞，不是供应链／运行时安全验收 |
-| 原生 TLS 续作（独立补充） | [补充报告](../../experiments/session-runtime-probe/verification/native-tls-validation.json) **3 passed／0 failed／0 not run，exit 0**：默认原生 STARTTLS，可信 CA＋DNS 主机的真实加密 I/O、无关 CA 和同一 PG 的 IP 缺 SAN 反例。仅固定合成 StartupMessage／服务端挑战，零认证响应／SQL；9 输入指纹，8 个原因分类控制另记。原应用／SQL／依赖与断言未改，不替代 W07；主配方重跑仍 20／1／6，19 指纹已刷新 |
+| 原生 TLS／机制续作（独立补充） | [补充报告](../../experiments/session-runtime-probe/verification/native-tls-validation.json) **TLS 3 passed／0 failed／0 not run，exit 0**；另列实际已安装 pg 起始选择函数控制 **4/4**、原因分类控制 8 项，不合并为应用通过数。T01 完整有界服务端挑战实际提供 PLUS＋普通 SCRAM；T02／T03 证书拒绝无挑战。仅固定 StartupMessage，零认证响应／SQL，无 PG Client／完整 SCRAM 交换。9 输入指纹；应用／SQL／依赖／断言未改，主报告 20／1／6 的 19 输入有效，本次未重复运行或重写 |
 | 云端／完整链 | **0/20 次目标探测**，无 SQL／Secret／部署写入。Cloudflare 工具目录为 unsupported，无获准代办通道与实际免费权益／预算依据；实际 Worker TLS／共享事务池／目标 CPU／错误汇总、完整 Auth 链与当前性均未通过 |
 
 **补充证据边界：** `socket.opened` 在正例及两种证书反例都兑现，不能当握手证明；已改为实际加密 I/O。Worker 对反例所见仍是未分类错误，只有本 case 独占本地 workerd 的明确原生校验原因确认 CA／主机拒绝，原始 stderr 不入报告。最终补充 PG／workerd／HOME 已清理，较早启动失败的 3 个保留 HOME 经独立所有权与精确二进制静止检查移除；不是云端排空证据，详见[自审](../../experiments/session-runtime-probe/REVIEW.md#原生路径续作与证据边界)。
 
-**下一技术缺口：** [固定公开源码及驱动审查](../../experiments/session-runtime-probe/verification/native-tls-source-review.json)仍未建立保持当前候选保证的受支持 PG 替代适配；现有 `enableChannelBinding` 的 PLUS 分支需要实际 peer certificate，本次原生路径未提供已证实等价接口。未关闭该设置／伪造证书，也没有执行 SCRAM 或把本地 trust store 当托管 Worker 能力。源码使用明确的 2026-11-17 截点；较新 tag 仅查 metadata，未审查／安装，不冒称已验证最新版修复或否定所有原生路径。
+**机制条件纠偏：** 现 `enableChannelBinding=true` 是 opportunistic，不是 require-PLUS；普通-only 会选择普通 SCRAM＋GS2 `y,,`，并不等于已完成通道绑定。提供 PLUS 时即使普通列在前也优先 PLUS，缺真实证书接口则在生成初始响应前拒绝，不能失败后降级。D01–D04 使用无证书接口的 truthy opaque stand-in 调用真实驱动函数，不是 TLS socket／Client 或新建状态模型；不报告生成材料。[固定公开审查](../../experiments/session-runtime-probe/verification/native-tls-source-review.json)另核 Supavisor `v2.10.1`／`83ca93e1f463f37ff7882aaa87f810a0de5ef9cc` 的 5 文件：其 SCRAM 分支普通-only、接受 y，但 TLS 认证也受 feature flag 影响。这是公开源码条件兼容候选，未安装／启动池、未读目标配置或观察实际机制，不能推断托管版本／行为。
+
+**下一技术缺口：** 缺 peer-certificate API 只阻塞实际需要 PLUS 的路径，不再一律排除普通 SCRAM 共享池；仍须建立保持 TLS 保证的受支持适配，证明 CA／主机校验语义与完整 workerd PG 配方。未关闭选项／过滤 PLUS／伪造证书，未执行完整 SCRAM 交换，不把本地 trust store 当托管能力；实际目标机制仅可纳入同一受保护 **20 次预算内**观察，不另加握手、读取混合配置或重做已消费 Auth 目录 Act。源码仍用明确 Nov17 截点，较新 tag 仅 metadata，不冒称已检查／安装最新版修复。
 
 **当前不要部署候选或执行目标迁移，不索取秘密、不让用户判断是否降低 TLS 保证。** [README §7](../../experiments/session-runtime-probe/README.md#7-复现与用户侧动作)集中记录同一已批单元的后续用户控制台事项，**现在无需执行**：Agent 先解决可验证的受支持运行路径，再整组交付非秘密资源／免费预算确认、用户控制的有限 Secrets／部署和一次有界运行／CPU／停用证据；缺一就保持未启用，不另借服务或管理员。未知提交保留最少受保护状态，精确撤权／删除脚本与真实静止前提随新工程交付；本轮未动云端，无云端残留或清理调用。
 

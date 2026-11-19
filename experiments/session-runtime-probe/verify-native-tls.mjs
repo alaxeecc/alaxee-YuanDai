@@ -49,8 +49,14 @@ try {
   }
   if (JSON.stringify(before)!==JSON.stringify(hashes())) throw new Error('TEST_NATIVE_INPUT_CHANGED');
   const passed=run.results.filter(r=>r.status==='passed').length, failed=run.results.filter(r=>r.status==='failed').length;
+  const controls=run.driver_negotiation_controls;
+  const expectedChoices=['plain_scram_with_y','peer_certificate_required','peer_certificate_required','unsupported_mechanisms'];
+  const driverControlsPassed=controls?.basis==='installed_pg_startSession_with_opaque_truthy_stream' &&
+    controls.client_connection_run===false && controls.authentication_response_sent===false && controls.sql_sent===false &&
+    controls.passed===4 && Array.isArray(controls.results) && controls.results.length===4 &&
+    controls.results.every((r,i)=>r.id===`D0${i+1}` && r.status==='passed' && r.choice===expectedChoices[i]);
   const ok=result.status===0 && passed===3 && failed===0 && !run.failure && run.not_run.length===0 &&
-    run.native_verifier_reason_controls_passed===8 && cleanup;
+    run.native_verifier_reason_controls_passed===8 && driverControlsPassed && cleanup;
   const report={format:'pi1-native-tls-only-local/v1',
     status:ok?'LOCAL_NATIVE_TLS_ONLY_PASS_APPLICATION_BLOCKED_CLOUD_NOT_RUN':'LOCAL_NATIVE_TLS_FAILED_APPLICATION_BLOCKED_CLOUD_NOT_RUN',
     native_tls_only_passed:ok,application_recipe_run:false,acceptance_passed:false,deployment_allowed_by_this_report:false,
@@ -62,10 +68,15 @@ try {
       'Runtime stderr is bounded to 8192 characters in memory only; no raw logs, paths, certificates or generated materials are reported.',
       'CA trust is configured only on a fresh local workerd network, not via Worker API or deployed Secrets.',
       'Negative hostname uses DNS-only local certificate versus the SAME owned PG at a loopback IP, not unsupported expectedServerHostname.',
+      'The complete local AuthenticationSASL challenge is bounded to 4096 bytes and one overall 3-second read; only closed mechanism names are reported.',
+      'Driver controls invoke the actual pinned pg startSession with an opaque truthy stream, not a Client/TLS socket or SCRAM exchange; generated initial-response material is not reported or sent.',
+      'enableChannelBinding is opportunistic: no-PLUS uses plain SCRAM with GS2 y; offered PLUS still requires a real peer certificate and must not silently fall back.',
+      'Public Supavisor source is a compatibility candidate only; its deployed version, authentication feature flags and target mechanism offer are unobserved.',
       'The existing application adapter and its channel-binding setting are unchanged; this is not a replacement PG recipe.',
       'No hosted pool, entitlements, CPU, Auth/currentness, business, memory or recovery acceptance.']};
   fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify({status:report.status,passed,failed,not_run:run.not_run.length,failure:run.failure,
+    driver_negotiation_controls_passed:controls?.passed??0,
     cleanup_confirmed:cleanup,application_recipe_run:false,target_calls:0,report:'verification/native-tls-validation.json'}));
   if (!ok) process.exitCode=1;
 } catch (error) {

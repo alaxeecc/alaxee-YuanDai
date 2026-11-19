@@ -14,6 +14,28 @@ function classify(error) {
   if (/self.signed|unable to.*(?:issuer|verify)|untrusted|certificate.*(?:trust|issuer|verif)|unknown ca/i.test(text)) return 'untrusted_ca';
   return 'unclassified'; // Refusal, timeout and unsupported options are NOT certificate proof.
 }
+async function readSaslMechanisms(reader) {
+  // Read one COMPLETE bounded challenge, including across fragmented TCP reads.
+  // Diagnostic-only local fixture: no SCRAM response, credentials or SQL implementation.
+  const frame=new Uint8Array(4096); let used=0, expected=9;
+  while(used<expected) {
+    const part=await reader.read();
+    fail(!part.done && part.value instanceof Uint8Array && part.value.length>0);
+    fail(used+part.value.length<=frame.length);
+    frame.set(part.value,used); used+=part.value.length;
+    if(used>=5) {
+      const length=new DataView(frame.buffer).getUint32(1);
+      fail(length>=10 && length<frame.length); expected=length+1;
+    }
+  }
+  fail(used===expected && frame[0]===82 && new DataView(frame.buffer).getUint32(5)===10);
+  const text=new TextDecoder('utf-8',{fatal:true}).decode(frame.subarray(9,expected));
+  fail(text.endsWith('\0\0'));
+  const mechanisms=text.slice(0,-2).split('\0');
+  fail(mechanisms.length>=1 && mechanisms.length<=2 && new Set(mechanisms).size===mechanisms.length &&
+    mechanisms.every(value=>['SCRAM-SHA-256-PLUS','SCRAM-SHA-256'].includes(value)));
+  return mechanisms; // Closed names ONLY; never raw server bytes or nonce material.
+}
 function syntheticStartup() {
   // Only a fixed LOCAL, unusable-as-provider username; NEVER a password or SQL.
   const parameters=new TextEncoder().encode('user\0pi1_native_tls_fixture\0database\0probe_fixture\0\0');
@@ -31,7 +53,7 @@ export default {
     }
     let socket, reader, writer, stage='fixture_request', calls=0, sslRequest=false,
       closeKnown=false, opened=false, verified=false, startup=false, responseReceived=false;
-    let rejection=null, caught, nativeError;
+    let rejection=null, caught, nativeError, mechanisms=[];
     function watchClosed(s) { void s.closed.catch(error=>{ nativeError=error; }); }
     try {
       // Miniflare may expose an empty POST body as a stream rather than null.
@@ -60,15 +82,8 @@ export default {
       stage='native_tls_io';
       writer=socket.writable.getWriter(); reader=socket.readable.getReader();
       startup=true; await bounded(writer.write(syntheticStartup()));
-      const header=new Uint8Array(9); let used=0, received=0;
-      while(used<header.length) {
-        const part=await bounded(reader.read()); fail(!part.done);
-        received+=part.value.length; fail(received<=4096);
-        const take=Math.min(header.length-used,part.value.length); header.set(part.value.slice(0,take),used); used+=take;
-      }
-      // Standard AuthenticationSASL (R, code 10) proves server bytes crossed the TLS stream.
-      const length=new DataView(header.buffer).getUint32(1);
-      fail(header[0]===82 && length>=8 && length<=4096 && new DataView(header.buffer).getUint32(5)===10);
+      // One overall 3-second bound covers the COMPLETE AuthenticationSASL frame.
+      mechanisms=await bounded(readSaslMechanisms(reader));
       responseReceived=true; verified=true;
     } catch (error) { caught=error; }
     finally {
@@ -86,7 +101,8 @@ export default {
     }));
     return Response.json({ opened_resolved:opened, tls_verified:verified, rejection, stage, error_evidence:errorEvidence,
       connection_attempts:calls, ssl_request_sent:sslRequest, synthetic_startup_attempted:startup,
-      server_challenge_received:responseReceived, authentication_response_sent:false, sql_sent:false,
+      server_challenge_received:responseReceived, server_mechanisms:mechanisms,
+      authentication_response_sent:false, sql_sent:false,
       close_acknowledged:closeKnown, ...denial });
   },
 };

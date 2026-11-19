@@ -78,13 +78,13 @@
         "package_relative_path": "pg/lib/client.js",
         "bytes": 25715,
         "sha256": "ad6aa93c26b0bf26db1f2ebe74216212790a04c41af5585c63760f9fa8322a32",
-        "finding": "87 and 333-351 pass the stream to SCRAM only with enableChannelBinding. The existing application sets it true; no setting is changed by this supplement."
+        "finding": "87 and 333-351 pass a truthy stream to SCRAM with enableChannelBinding=true. This is opportunistic, not a require-PLUS policy: the mechanism choice remains in sasl.startSession. The application setting is unchanged."
       },
       {
         "package_relative_path": "pg/lib/crypto/sasl.js",
         "bytes": 9900,
         "sha256": "99f1a2607fe2a29f1c4dd1aaf43dec0fc2b5de8755de72b39d3aa8c575bd6a71",
-        "finding": "35-47 prefer SCRAM-SHA-256-PLUS when offered and a stream is supplied, requiring getPeerCertificate; 103-108 require the actual raw peer certificate. This is source review, not a successful or failed application authentication run."
+        "finding": "35-58 prefer PLUS when offered with a truthy stream; missing getPeerCertificate then throws before an initial response, with no plain fallback. A plain-only offer still selects SCRAM-SHA-256 with GS2 y,,. 103-108 require the actual raw certificate only in the PLUS branch. Direct installed-function controls are not an application authentication exchange."
       },
       {
         "package_relative_path": "pg-cloudflare/dist/index.js",
@@ -94,8 +94,55 @@
       }
     ],
     "native_peer_certificate_or_equivalent_binding_api_established": false,
+    "peer_certificate_requirement_is_conditional_on_plus_offer": true,
+    "application_setting_requires_plus": false,
+    "server_mechanism_offer_filtered_or_downgraded": false,
     "disable_channel_binding_or_fake_peer_certificate_selected": false,
     "application_adapter_modified": false
+  },
+  "public_pool_compatibility_review": {
+    "repository": "supabase/supavisor",
+    "tag": "v2.10.1",
+    "published_at": "2026-11-14T00:45:00Z",
+    "commit": "83ca93e1f463f37ff7882aaa87f810a0de5ef9cc",
+    "scope": "Pinned public-source compatibility candidate; NOT the target pool's observed revision, configuration, mechanism offer or successful runtime test",
+    "files": [
+      {
+        "path": "lib/supavisor/client_handler/auth_methods.ex",
+        "bytes": 1513,
+        "git_blob": "28f346e5c710534b3dae725a4efd1f24cdda43b2",
+        "finding": "16-17 and 26-38 select a TLS auth method using tenant feature flags; SCRAM is not guaranteed merely because TLS is enabled. Target feature flags were not read."
+      },
+      {
+        "path": "lib/supavisor/client_handler.ex",
+        "bytes": 40336,
+        "git_blob": "1ec0a26896d990a7357d7ab65a48905af29e0176",
+        "finding": "347-360 select password/JIT/SCRAM routes; the SCRAM route sends Server.scram_request. 697-720 use the reviewed SCRAM first/final handlers. No deployed route is inferred."
+      },
+      {
+        "path": "lib/supavisor/protocol/server.ex",
+        "bytes": 16101,
+        "git_blob": "3e136e82e6a7a595e7100f40ba90b66f65dd2a38",
+        "finding": "15 and 239-240 advertise SCRAM-SHA-256 only on this SCRAM path, not PLUS. 443-457 accept GS2 n,, and y,, and map y,, to eSws. This is not a runtime negotiation result."
+      },
+      {
+        "path": "lib/supavisor/client_handler/auth_methods/scram.ex",
+        "bytes": 7317,
+        "git_blob": "e6d7e2577d2a5f5fc4220bb456ed5c2d92a1fc29",
+        "finding": "70-99 and 160-166 retain the decoded channel value for Helpers.signatures; 111-118 handle proof verification and the server final. No server was started and no authentication exchange was run."
+      },
+      {
+        "path": "lib/supavisor/helpers.ex",
+        "bytes": 16983,
+        "git_blob": "a9246cb6a9bf8363c0097f9d3a17dc508f2a9c03",
+        "finding": "360-370 use the decoded channel value in the signature transcript. The reviewed ordinary SCRAM route therefore has source-level compatibility with pg's GS2 y case; this does not prove hosted compatibility or a complete implementation audit."
+      }
+    ],
+    "no_plus_source_path_is_not_a_reason_to_disable_client_option": true,
+    "target_pool_version_or_feature_flags_queried": false,
+    "target_authentication_mechanism_observed": false,
+    "supavisor_installed_or_started": false,
+    "approved_native_application_adapter_established": false
   },
   "all_listed_remote_source_sizes_and_git_blobs_verified": true,
   "all_listed_installed_driver_sizes_and_sha256_verified": true,

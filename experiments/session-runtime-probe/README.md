@@ -6,14 +6,14 @@
 
 ## 1. 实际结果，不将阻塞改记为通过
 
-[本轮自审／修正及未解阻塞](REVIEW.md)；[完整本地报告](verification/local-validation.json)绑定 19 个输入文件 SHA-256 及本次 bundle 摘要。加入可选 DNS-only 证书夹具后，已重跑整个**新工程**配方，指纹对应当前源码；原生补充独立报告，不将其 3 个通过累加到主配方：
+[本轮自审／修正及未解阻塞](REVIEW.md)；[完整本地报告](verification/local-validation.json)绑定 19 个输入文件 SHA-256 及候选 bundle 摘要。前次 `f843f34` 交付已回归整个**新工程**配方；本次仅续作原生补充，核对主配方 19 个输入均未改变，**复用原结果、不重复运行**。原生 TLS 3 个 case、驱动函数 4 个控制与主配方分开记数：
 
 | 层次 | 实际结果与边界 |
 |---|---|
 | Node＋新临时 PostgreSQL 17.11 | N01–N14 **14/14** 通过；固定 20 槽配方的每个 handler 在一个新 Node 进程运行，20 个进程均退出，并发峰值 2。每 handler 一次 PG Client 连接尝试。另有单列的 admission COMMIT ACK 丢失测试；不把它加进目标 20 次配额 |
 | 本地 workerd | W01–W06 的 6 项准备／权限／公共拒绝检查通过；其中公共请求通过实际 workerd，PG 准备与配置检查仍在 Node 测试宿主。W07 在第 1 槽 TLS 阶段**失败**，`ERR_OPTION_NOT_IMPLEMENTED`，`checkServerIdentity` 调用数 0；未进入合成记录种子步骤。后续 W08–W13 共 6 项因前置失败**未运行**，不是通过或被删除 |
 | 总命令状态 | `npm --offline --ignore-scripts test` **退出 1**：20 passed／1 failed／6 not run。原失败断言保留，报告 `acceptance_passed=false`；不能以“预期阻塞”为由改成绿灯 |
-| 原生 STARTTLS 补充 | [独立报告](verification/native-tls-validation.json) T01–T03 **3/3，退出 0**；仅本地原生 TLS 和加密 StartupMessage／服务端认证挑战，不发送认证响应或 SQL。`application_recipe_run=false`、`acceptance_passed=false`，不替换 W07 或其后未运行项，详见 §2.1 |
+| 原生 STARTTLS 补充 | [独立报告](verification/native-tls-validation.json) T01–T03 **3/3，退出 0**；另有 D01–D04 实际 pg 函数控制 **4/4**（Node 内存调用、无 Client）。只发送本地固定 StartupMessage，读取完整服务端挑战；不发送认证响应或 SQL。`application_recipe_run=false`、`acceptance_passed=false`，不替换 W07，详见 §2.1–2.2 |
 | 新依赖 | [公开 registry 审计快照](verification/dependency-audit.json)最终 0 条已知漏洞；初次 3 个 high 包条目通过**仅新工程**的 Miniflare overrides 锁定 undici 7.30.1／sharp 0.35.5 修复。没有 `audit fix`、降级或改旧锁；不是供应链／原生二进制安全审计 |
 | 清理 | 最终运行的 3 个自有临时 PG 均停止，全部本地 workerd／Node handler 退出，带 inode／所有权标记的临时材料已移除。没有目标云对象或凭据需要本轮撤销 |
 | 尚未证明 | 托管 Worker 的运行时／证书和主机校验、共享事务池、现有资源免费权益／预算、目标 CPU／错误、完整 Auth 链、真实用户当前性、业务授权与恢复，均未通过 |
@@ -35,7 +35,7 @@
 
 | 补充 case | 实际证据 |
 |---|---|
-| T01 可信 CA＋匹配 `localhost` | SSLRequest 后通过原生 TLS 发送固定合成 StartupMessage，并收到 PostgreSQL AuthenticationSASL 挑战；真实加密 I/O 通过，而非仅观察 `opened` |
+| T01 可信 CA＋匹配 `localhost` | SSLRequest 后通过原生 TLS 发送固定合成 StartupMessage，读取**完整** AuthenticationSASL 帧（≤4096 bytes／整体 3 秒），实际提供 PLUS 与普通 SCRAM；仅记录闭合机制名。对这份实际列表调用 pg 的选择函数，在生成初始响应前即明确要求 peer certificate；未发送任何认证响应 |
 | T02 无关 CA＋同一主机 | 无服务端挑战；本 case 单请求／单连接的自有 workerd 原生校验器明确报告 `unable to get local issuer certificate`，报告仅保留 `untrusted_ca` 类别 |
 | T03 可信 CA＋同一 PG 的 IP 不在 SAN | 同一张仅 DNS:localhost 的证书，通过回环 IP 连接；无服务端挑战，原生校验器的主机／IP mismatch 只保留为 `hostname` 类别 |
 
@@ -43,7 +43,26 @@
 
 [补充报告](verification/native-tls-validation.json)绑定 9 个输入；runner 另核 7 个依赖版本、3 个已安装驱动文件的大小／SHA-256 及既有 lock-bound 审计快照。最终 PG 停止、3 个 workerd 销毁、runner HOME 移除已确认。较早启动失败时未确认的 HOME 残留经单独具名所有权／静止检查清理，见 [REVIEW](REVIEW.md#原生路径续作与证据边界)。
 
-**应用仍受阻。** [公开源码与驱动审查](verification/native-tls-source-review.json)使用明确的 2026-11-17 源码截点；较新 tag 的 metadata 不等于已检查／安装的修复，未改变任何依赖、lock、兼容日期或适配器。现候选启用 `enableChannelBinding`，pg 的 SCRAM-SHA-256-PLUS 分支需要实际 `getPeerCertificate().raw`；本次原生路径没有建立等价 API，`pg-cloudflare` 也没有该转发。此处是源码边界，**不是本次已运行 SCRAM 后发现的认证失败**。不关闭该设置、伪造证书、仅接受 `authorized` 或暗换 transport 来声称等价通过。本地网络 trust store 也不是托管 Worker 的自定义 CA／Secrets 能力证明；未解决原 W07、应用 PG 配方、目标池／TLS／预算／CPU 或 Auth。
+**应用仍受阻。** [公开源码与驱动审查](verification/native-tls-source-review.json)使用明确的 2026-11-17 源码截点；较新 tag 的 metadata 不等于已检查／安装的修复，未改变任何依赖、lock、兼容日期或适配器。PLUS 分支仍需要实际 `getPeerCertificate().raw`，原生路径未建立等价 API，`pg-cloudflare` 也没有该转发；但不能把这一条件扩大为所有共享池必然需要它，见下节。本地 network trust store 不是托管 Worker 自定义 CA／Secrets 的证明；不假装 Node 的 CA 选项已转交原生路径，也不接受 `authorized` 单值。原 W07、应用 PG 配方、目标池／TLS／预算／CPU 与 Auth 均未解决。
+
+### 2.2 机制协商纠偏：保留选项，不等于强制 PLUS
+
+**现有 `enableChannelBinding=true` 是 opportunistic，不是 require-PLUS。** 实际 pg 8.23.1 的 `startSession` 在收到 PLUS 时优先选择它；缺真实证书接口就抛错，不能在失败后改选普通 SCRAM。若服务端原本只提供普通 SCRAM，则保持 truthy stream／既有选项也会选择它，并生成 GS2 `y,,`。**普通 SCRAM 本身不是已完成通道绑定；旧候选也从未实现“必须 PLUS”的策略。** 本次纠正过宽的接口阻塞推论，不降低应用 TLS 断言或改选项。
+
+D01–D04 直接调用已核大小／SHA-256 的**真实已安装驱动函数**，不是重写协商算法或增加离线会话模型：
+
+| 驱动控制（非网络／非完整认证） | 实际结果 |
+|---|---|
+| D01 只提供普通 SCRAM | 选择普通 SCRAM＋GS2 `y,,`；不需要 peer-certificate API |
+| D02 提供普通及 PLUS（故意先列普通） | 仍优先 PLUS；缺证书接口明确拒绝，不回退 |
+| D03 只提供 PLUS | 同样明确拒绝 |
+| D04 未知机制 | 拒绝，不换 MD5／明文或关闭选项试通 |
+
+这些控制使用没有证书接口的 truthy opaque stand-in，**不是实际 TLS socket／PG Client 或完整 SCRAM 交换**。函数生成的 nonce／初始响应仅留在内存，既不报告也不发送。T01 则独立记录真实本地 PG 的两机制列表；将该列表交给同一函数也得到 `peer_certificate_required`，没有冒称已尝试应用认证。
+
+固定公开 Supavisor `v2.10.1` → `83ca93e1f463f37ff7882aaa87f810a0de5ef9cc` 的 5 份文件大小／Git blob 已重算：其 **SCRAM 分支**只广告普通机制，接受 `y,,` 并用于签名 transcript。因此存在“不关选项也可能兼容”的源级共享池候选，不能再因缺 peer-certificate API 一律排除。**未安装／启动 Supavisor 或执行其认证；目标版本、实际机制未观察。** 同一公开源码还有 TLS 认证 feature flag，不能从 TLS 或版本号推断目标必走 SCRAM，也不读取租户混合配置来补证。
+
+后续仍须证明受支持传输实际执行 CA／主机校验、连接生命周期及完整 workerd PG 配方。目标机制只能在同一个获准、受保护的 **20 次预算内**观察，不能额外连一次试探、重复已消费 Auth 目录 Act、过滤服务端 PLUS 或自行实现认证代理；通道／免费预算等门禁未满足就维持本地。此处未选定替代适配器，不触发云端步骤。
 
 ## 3. 真实 PG 协议：先失效，再交换，后发布
 
@@ -118,7 +137,7 @@ NODE_DISABLE_COMPILE_CACHE=1 NODE_OPTIONS= npm test
 env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC NODE_DISABLE_COMPILE_CACHE=1 NODE_OPTIONS= node verify-native-tls.mjs
 ```
 
-补充命令本次 exit 0／3 passed，状态 `LOCAL_NATIVE_TLS_ONLY_PASS_APPLICATION_BLOCKED_CLOUD_NOT_RUN`；不授权云端执行。两个 runner 都清理 PG 环境变量、隔离 HOME，启动自有回环 TLS PG／新 Node 进程及本地 workerd，不接收外部数据库 URL。主配方内部 pipe 只在自有父子进程间传递短命合成材料，不输出 raw TAP、Cookie、凭据、SQL 错误详情或证书私钥；补充报告也只保留闭合分类与计数。生成的 node_modules、bundle、缓存、私有测试目录均忽略，不提交。
+补充命令本次 exit 0／TLS 3 passed，另列驱动函数控制 4 passed、原因分类控制 8 项；不合并计数，也不声称完整认证通过。状态仍是 `LOCAL_NATIVE_TLS_ONLY_PASS_APPLICATION_BLOCKED_CLOUD_NOT_RUN`，不授权云端执行。两个 runner 都清理 PG 环境变量、隔离 HOME，启动自有回环 TLS PG／新 Node 进程及本地 workerd，不接收外部数据库 URL。主配方内部 pipe 只在自有父子进程间传递短命合成材料，不输出 raw TAP、Cookie、凭据、SQL 错误详情或证书私钥；补充报告也只保留闭合分类与计数。生成的 node_modules、bundle、缓存、私有测试目录均忽略，不提交。
 
 **现在不需要用户填写 Secret、执行 SQL、改权限或部署。** 技术停点由 Agent 负责，不要求用户接受降低 TLS 保证。后续仍是同一个已批准单元：先由 Agent 落实等价且可验证的受支持运行路径；随后才将必须在用户控制台完成的事项整组交付，包括：
 

@@ -35,11 +35,22 @@
 | 输出与分类 | stderr 仅 8192 字符内存环，不保存／打印原文；仅两个原生证书类别可入报告。8 个分类控制排除拒连、超时、未实现选项、无原生来源和混合冲突证据。失败输出也只用闭合 code／type／mentions，不保留路径／堆栈／生成秘密 |
 | 启动修正 | Miniflare network allowlist 必须是 `127.0.0.1/32`，裸 IP 不是合法 CIDR；空 POST 可呈现为 body stream，改为有界读取并确认空。这两项曾阻塞夹具，均不算证书反例证据 |
 | 独立报告 | [native-tls-validation.json](verification/native-tls-validation.json)：3 passed／0 failed／0 not run，exit 0；8 个 reason 分类控制另记，不累加主配方或目标 20 次。9 输入指纹、7 固定版本、3 个驱动文件大小／SHA-256 及既有 lock-bound 审计 gate；应用／云端验收仍 false |
-| 应用回归 | 本次使用隔离 HOME、两个独立 0600 空 npm 配置和 offline／ignore-scripts 执行 `npm test`：仍 **20 passed／1 failed／6 not run，exit 1**。19 输入指纹已刷新并对应可选夹具改动；bundle 仍为原 209077 bytes／原 SHA-256。W07 仍在 connect／identity 0／`checkServerIdentity` 受阻，W08–W13 未运行 |
+| 应用回归（前次结果复用） | `f843f34` 交付前使用隔离 HOME、两个独立 0600 空 npm 配置和 offline／ignore-scripts 执行 `npm test`：**20 passed／1 failed／6 not run，exit 1**。本次续作核对其 19 输入均未改变，未重复运行或重写该报告；bundle 仍为原 209077 bytes／原 SHA-256。W07 connect／identity 0／`checkServerIdentity` 受阻，W08–W13 未运行 |
 | 本次与早期清理分开 | 最终补充 PG／3 个 workerd／runner HOME 和主配方的 3 个 PG／20 个新 Node handler／workerd／runner HOME 均有本次退出／移除确认；npm 外层 HOME 也已移除。较早 3 次启动失败的 `cleanup=false` 不被追写成通过：另行确认当前 UID 下本新工程精确 workerd／postgres 二进制存活数 0，再核这 3 个保留 HOME 的精确名字形状、创建时间、UID／权限、inode／dev 与 0600 所有权标记，只删除该精确集合。未读其他进程命令行／环境，未 broad kill／按前缀清整个目录，也没有云端清理调用 |
 
-[公开审查记录](verification/native-tls-source-review.json)明确以 2026-11-17 为源码审查截点，不再用会话日期推断另一个 tag 是否可选；该较新 tag 仅有 metadata、源码未检查／未安装／未执行，不声称已排除其未来修复。已核截点源码仍未建立受支持的 `checkServerIdentity`／peer-certificate 路径；驱动文件另列大小和 SHA-256。原生 Socket API 没有本次可证明的等价 peer-certificate／channel-binding 能力；现 pg 在提供 PLUS 时选择它并需要实际证书。**这是有限源码审查结论，不是本补充已尝试 SCRAM 或已证明所有原生 PG 路径不可行。** 未关闭现有 channel-binding 设置、降级、伪造证书或静默切换 transport。自有本地 trust store 不证明托管 CA／主机校验、共享池或 CPU／免费权益。
+[公开审查记录](verification/native-tls-source-review.json)明确以 2026-11-17 为源码审查截点，不再用会话日期推断另一个 tag 是否可选；该较新 tag 仅有 metadata、源码未检查／未安装／未执行，不声称已排除其未来修复。已核截点源码仍未建立受支持的 `checkServerIdentity`／peer-certificate 路径；驱动文件另列大小和 SHA-256。原生 Socket API 没有本次可证明的等价 peer-certificate／channel-binding 能力；pg 在提供 PLUS 时选择它并需要实际证书。**该要求限于 PLUS 分支，不能扩大为所有共享池不可行。** 本次另做下述实际起始选择函数控制，但没有运行 Client 或完整 SCRAM 交换。 未关闭现有 channel-binding 设置、降级、伪造证书或静默切换 transport。自有本地 trust store 不证明托管 CA／主机校验、共享池或 CPU／免费权益。
+
+## 机制协商续作与结论修正
+
+纠正把 `enableChannelBinding=true` 近似视为 require-PLUS 的过宽停点。现代码和 pg 8.23.1 从未强制 PLUS：只提供普通 SCRAM 时仍传 truthy stream，以 GS2 `y,,` 协商；这不等于已完成通道绑定。提供 PLUS 时优先选择它，没有真实 peer certificate 就拒绝，不能 catch 后重选普通机制。应用选项、TLS／权限断言、构建／SQL／lock 和主报告均未改，也没有替代协议实现或认证代理。
+
+- **真实本地 I/O：** 原生 Worker 不再只读 9 字节头，改读完整、有界 AuthenticationSASL 帧；≤4096 bytes、整体 3 秒、只报告两种闭合机制名。本轮 T01 实际获得 `[PLUS, SCRAM]`；T02／T03 没有挑战或机制列表。将真实 T01 列表交给已安装驱动函数，得到 `peer_certificate_required`，发生在生成认证响应之前，不冒称 PG Client 认证尝试。
+- **真实依赖函数而非新模型：** D01–D04 调用已核 SHA-256 的 `pg/lib/crypto/sasl.js` 的实际 `startSession`。opaque truthy stand-in 没有证书接口，不是 TLS socket；普通-only 产生 GS2 y、普通在前＋PLUS 在后仍明确拒绝、PLUS-only 拒绝、未知机制拒绝，**4/4**。未发认证响应／密码／SQL，不输出生成的 nonce／初始响应；不是完整认证、Node-to-pool 或 workerd PG 配方通过。
+- **公开池源码候选：** Supavisor `v2.10.1`／`83ca93e1f463f37ff7882aaa87f810a0de5ef9cc` 的 5 文件已重算大小／Git blob。SCRAM 分支只广告普通 SCRAM，解码接受 y 并用于签名 transcript；但 TLS 路径也可由租户 feature flag 选择其他认证方式。未安装／启动／执行该服务，未观察目标版本或机制，未读目标配置。只能说明条件兼容候选，不证明实际托管配置／认证或完整安全性。
+- **本轮执行：** README 所列 sanitized `node verify-native-tls.mjs` **exit 0，TLS 3 passed／0 failed／0 not run**，驱动函数 4 控制及原因分类 8 控制分开记录；9 输入指纹，应用／云端验收仍 false。补充 PG 停止、3 个 workerd 销毁、私有 HOME 移除已确认。本轮未重跑主配方、旧 suite 或先前残留清理；原主报告 20／1／6 的 19 输入保持有效。
+
+实际目标机制只能包含在同一受保护、最多 20 次／单 handler 一条连接的已批配方里观察；不能另加握手探测、重复已消费 Auth 目录 Act 或读混合配置。当前受支持 CA／主机校验语义、完整 workerd PG 适配、通道／免费预算／池／CPU 门禁仍未通过；不能把源级普通 SCRAM 候选视为这些证据，也不关闭选项、过滤 PLUS、伪造证书或切成其他认证方式以变绿。
 
 ## 后续交接
 
-仍在同一个已批准单元。下一技术缺口缩小为：将局部原生 TLS 证据接入**不降低现候选保证**的受支持 PG 适配，并通过真实 workerd 配方；没有成立的等价路径就维持阻塞，而不是关闭验证开关。无需用户批准降低标准，也**现在不需要秘密、SQL、改权限或部署动作**。之后才按 [README §7](README.md#7-复现与用户侧动作)将必要用户控制台动作整组交付；缺任一门禁维持禁用。固定当前 Arena 分支和原 Draft PR，不推 main／Ready／合并，不新增服务／费用或挪用其他项目。
+仍在同一个已批准单元。下一技术缺口是：按实际机制的条件区分 PLUS 与普通 SCRAM，落实**不降低 TLS 保证**的受支持 PG 适配及 CA／主机校验语义，再通过真实 workerd 配方。缺 peer API 只阻塞实际需要 PLUS 的路径，不再一律排除共享池；其他未证门禁仍保留，没有成立的等价路径就维持禁用。无需用户批准降低标准，也**现在不需要秘密、SQL、改权限或部署动作**。之后才按 [README §7](README.md#7-复现与用户侧动作)将必要用户控制台动作整组交付；缺任一门禁维持禁用。固定当前 Arena 分支和原 Draft PR，不推 main／Ready／合并，不新增服务／费用或挪用其他项目。

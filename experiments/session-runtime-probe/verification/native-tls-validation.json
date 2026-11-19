@@ -22,12 +22,12 @@
     "package.json": "88fa392ca519e99cc00af4066297fb8aae4936af5a3e56637cec813e442b6e2b",
     "package-lock.json": "18f6e27a1795052330698ef8803d91b85c760a7ffe203445810eca49acdd6832",
     "verification/dependency-audit.json": "9ff42ccad49665b354e72f5b6a025ac0c8d004a795bde286b53db4bee31211c9",
-    "verify-native-tls.mjs": "2d93aa1e19ceb172126560be1b556ffec5df25c03039b9826f51742eb391ccf1",
-    "test/native-tls.mjs": "caf29106584f22fbe7c75c01f8888c0b8ee9b15ce460fc311e37269352e6aad7",
-    "test/native-tls-worker.mjs": "4394b7c4403a467620dc2aabe25a2491b73102c36410f321fad0deb731635298",
+    "verify-native-tls.mjs": "e16cf25480cc81334401d977e24eb0cb8f4ae5a424767d6bdb87f6972a3f89ba",
+    "test/native-tls.mjs": "ddfc7e0ee261d6abda4fb7e18ec4f5b8abf8241e304486217c12984441e7d5c4",
+    "test/native-tls-worker.mjs": "d75efa00056a519cfd5ccbe51406a1344a5a32aae12087ad232ddad36255867d",
     "test/cluster.mjs": "f8855ffa85e4c8a48040b84141bb398ddb6a2a49c164b46c8e0c7f6ef64e03da",
     "src/crypto.mjs": "969286d56559db8cd5fe85fe7e72623ddb7fa76c39ad039fab099423024acfbd",
-    "verification/native-tls-source-review.json": "26ecd14227567415c2259d6eb6d8f1aac521519deb6b8407a6a011e60da378f7"
+    "verification/native-tls-source-review.json": "0042f73d18d254fdb543898ea2a8e1be55352e81d87fe64c9b3d837890262743"
   },
   "passed": 3,
   "failed": 0,
@@ -46,6 +46,10 @@
         "ssl_request_sent": true,
         "synthetic_startup_attempted": true,
         "server_challenge_received": true,
+        "server_mechanisms": [
+          "SCRAM-SHA-256-PLUS",
+          "SCRAM-SHA-256"
+        ],
         "authentication_response_sent": false,
         "sql_sent": false,
         "close_acknowledged": true,
@@ -53,7 +57,8 @@
         "authorization_granted": false,
         "service_allowed": false,
         "owned_runtime_certificate_rejection": null,
-        "negative_evidence_source": null
+        "negative_evidence_source": null,
+        "pg_start_session_on_observed_offer": "peer_certificate_required"
       }
     },
     {
@@ -76,6 +81,7 @@
         "ssl_request_sent": true,
         "synthetic_startup_attempted": true,
         "server_challenge_received": false,
+        "server_mechanisms": [],
         "authentication_response_sent": false,
         "sql_sent": false,
         "close_acknowledged": true,
@@ -83,7 +89,8 @@
         "authorization_granted": false,
         "service_allowed": false,
         "owned_runtime_certificate_rejection": "untrusted_ca",
-        "negative_evidence_source": "owned_local_runtime_verifier"
+        "negative_evidence_source": "owned_local_runtime_verifier",
+        "pg_start_session_on_observed_offer": "not_run"
       }
     },
     {
@@ -106,6 +113,7 @@
         "ssl_request_sent": true,
         "synthetic_startup_attempted": true,
         "server_challenge_received": false,
+        "server_mechanisms": [],
         "authentication_response_sent": false,
         "sql_sent": false,
         "close_acknowledged": true,
@@ -113,13 +121,47 @@
         "authorization_granted": false,
         "service_allowed": false,
         "owned_runtime_certificate_rejection": "hostname",
-        "negative_evidence_source": "owned_local_runtime_verifier"
+        "negative_evidence_source": "owned_local_runtime_verifier",
+        "pg_start_session_on_observed_offer": "not_run"
       }
     }
   ],
   "not_run": [],
   "failure": null,
   "native_verifier_reason_controls_passed": 8,
+  "driver_negotiation_controls": {
+    "basis": "installed_pg_startSession_with_opaque_truthy_stream",
+    "client_connection_run": false,
+    "authentication_response_sent": false,
+    "sql_sent": false,
+    "passed": 4,
+    "results": [
+      {
+        "id": "D01",
+        "name": "Plain-only offer uses SCRAM with GS2 y without needing a peer certificate",
+        "status": "passed",
+        "choice": "plain_scram_with_y"
+      },
+      {
+        "id": "D02",
+        "name": "PLUS and plain offer fails closed without peer certificate, never falls back",
+        "status": "passed",
+        "choice": "peer_certificate_required"
+      },
+      {
+        "id": "D03",
+        "name": "PLUS-only offer fails closed without peer certificate",
+        "status": "passed",
+        "choice": "peer_certificate_required"
+      },
+      {
+        "id": "D04",
+        "name": "Unknown mechanism fails closed",
+        "status": "passed",
+        "choice": "unsupported_mechanisms"
+      }
+    ]
+  },
   "local_cluster_started": true,
   "local_cluster_stopped": true,
   "local_workers_disposed": true,
@@ -145,6 +187,10 @@
     "Runtime stderr is bounded to 8192 characters in memory only; no raw logs, paths, certificates or generated materials are reported.",
     "CA trust is configured only on a fresh local workerd network, not via Worker API or deployed Secrets.",
     "Negative hostname uses DNS-only local certificate versus the SAME owned PG at a loopback IP, not unsupported expectedServerHostname.",
+    "The complete local AuthenticationSASL challenge is bounded to 4096 bytes and one overall 3-second read; only closed mechanism names are reported.",
+    "Driver controls invoke the actual pinned pg startSession with an opaque truthy stream, not a Client/TLS socket or SCRAM exchange; generated initial-response material is not reported or sent.",
+    "enableChannelBinding is opportunistic: no-PLUS uses plain SCRAM with GS2 y; offered PLUS still requires a real peer certificate and must not silently fall back.",
+    "Public Supavisor source is a compatibility candidate only; its deployed version, authentication feature flags and target mechanism offer are unobserved.",
     "The existing application adapter and its channel-binding setting are unchanged; this is not a replacement PG recipe.",
     "No hosted pool, entitlements, CPU, Auth/currentness, business, memory or recovery acceptance."
   ]
