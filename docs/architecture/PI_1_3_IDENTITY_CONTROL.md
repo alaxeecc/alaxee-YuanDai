@@ -299,3 +299,11 @@ SDK 也不是默认满足该协议：公开 release 标签 `v2.119.1` 经 annota
 公开评估核到固定 Edge Runtime `ccb19667180acc15f4aab69980822cf077ab4422` 所读 Node polyfill 的 peer-certificate 占位及空 identity 实现，不选作现 pg 的直接替代；不是底层 TLS／所有 Edge 或实际托管版本的结论。Vercel 官方标准 Node／22.x／Hobby／fair-use 文档只给待定免费承载候选，未选择供应商、读取账号／费用配置或验证实际资格／余量；文档不是精确托管版本、平台 Request／raw-body／TLS／生命周期、目标池／CPU 或零费用实证。
 
 **下一停点：** 不再重复原生 TLS／函数控制，先收敛适用承载、可信 origin／平台 Request 与关闭语义、免费预算、受限连接／秘密通道及有界合成运行／失败停用的具体方案，再取得对应新资源／部署决定。当前本地批准已完成；没有云端动作自动获准，原目标 SQL／Secrets／部署／HTTP 均 0、Worker 预算 0/20，不索取秘密或让用户现在执行 SQL。真实 Auth、Console、Owner／Actor／Grant、业务／记忆／恢复及 PI-2 继续禁用。
+
+<a id="node-hosting-admission-plan"></a>
+
+#### Node 托管准入公开收口（2026-11-17；下一资源方案待批）
+
+[集中承载评估与待批入口验证](../../experiments/session-runtime-probe/node/HOSTING_PLAN.md)完成上述公开评估续作：Vercel Hobby 仅为唯一优先评估候选，Render Free 只作备用对照。用途／实际免费计划与余量未确认；新增上传前退出可选模型训练／第三方训练共享门禁，不借合成数据豁免。固定 Vercel 公开截点9文件及其转换依赖仅作有界源码审读，dev 的 URL／header 转换不是生产 bridge 实证；原始 body 接口不提供丢失的 raw path／重复关键头信息，waitUntil／SIGTERM 也不保证事务关闭。不能直接部署本 direct-TLS listener、信任任意代理头或削弱拒绝要求；应用、PG／channel binding、SQL、原报告及其全部输入不变，不重跑旧测试。
+
+下一独立决定收敛为**最多一个免费新项目、无数据库／无应用秘密、最多12次我方外部发送的受保护入口验证**：先满足用途／隐私／费用／受控部署通道，再独立平台适配并证明原始输入边界；无法等价保留则失败，不造假context或按规范化值降低断言。这是新增平台TCB／资源／部署边界的待批建议，尚未批准／实施，不是未来PG20槽或原Worker20次的许可。当前资源创建／目标SQL／Secrets／部署／HTTP仍0、原Worker0/20；现在无需秘密／SQL／改ACL／部署。原身份／业务／记忆／恢复、整个PI-1验收及PI-2继续受阻，不推main／Ready／合并。

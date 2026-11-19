@@ -1,5 +1,20 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：已批准范围内的 Node 免费承载公开评估已收口为[集中评估与待批入口验证](experiments/session-runtime-probe/node/HOSTING_PLAN.md)。Vercel Hobby 仅作唯一优先评估候选、Render 备用；尚未创建资源／选择正式供应商。raw body 不等于 raw path／重复头，平台 TLS 与生命周期仍须等价证明；上传前须核用途／实际免费计划及退出模型训练共享。下一建议仅是**一个免费新项目、无数据库／无应用秘密、最多12次我方请求**的受保护入口验证，牵涉新平台TCB／资源／部署，**尚未批准／实施**。原本地14/14只复用，原Worker失败保留、云预算0/20，真实Auth／业务／记忆／恢复及PI-2禁用。
+
+## 当前唯一工作单元：Node 免费承载与入口信任边界公开收口（仅文档完成；下一云端入口验证待批）
+
+- **范围与真实状态：** 依已批 `approve_local_node` 的免费托管公开评估及既有低风险持续委托续作，仅新评估文档与必要入口／身份／自审／状态链接；没有平台适配实现、依赖安装、旧suite重跑或项目／Secrets／配置／真实数据访问。当前父提交 `ed733841165682e90e2d1a54899c1b3278ecc809`，固定 `arena/ea1d33df-alaxee-personal-intelligence` 与原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，OPEN／Draft／base main；精确交付SHA以包含本检查点的Git／PR回读为准。保持同一PI-1合成依赖目标，不新增同目的模型或阶段。
+- **承载收敛：** Vercel Hobby 仅优先评估，不是正式选型或零费用承诺；个人／非商业用途、账号实际计划／余量与受控通道仍未确认。官方条款／更新说明Hobby可选训练及第三方训练共享默认参与，新增**上传任何代码／产物前确认退出**门禁，不能追回先前共享或以合成数据豁免；不使用v0／AI工具。Render免费计算有休眠／重启和流量／构建超额计费条件，同样终止TLS后转HTTP，只对照、不并行建服务／迁库／加卡／升级。
+- **源码与信任结论：** 2026-11-17截点 Vercel `155eacfa16840e68ae54bc50ee72fc8e16733857` 的9公开文件／46490bytes均核size及Git blob，另按registry SRI核node-utils2.3.0 tarball／仅读转换片段，未安装／执行／落盘。所核dev入口转换origin／URL／headers，生产build委托NodejsLambda，不能外推生产TLS／原始输入；raw body／Request.url不补回wire path与重复头出现次数。waitUntil共享timeout、取消opt-in／500ms SIGTERM也不是PG清理／全局静止保证；不删direct-TLS检查或凭代理头试通。
+- **下一具体待批边界：** 仅建议一个专用免费新项目／一个受保护测试部署，**无数据库／无应用秘密、最多12次我方外部发送、串行且无重试／redirect-follow**，包括初始未启用与最后关闭核对。先核用途／隐私／实际零费用／安全部署保护通道，任何一项缺失就不创建；原始path／重复关键头无法等价保留就失败，不能用模拟context或规范化比较降低断言。方案含仅本单元新无状态资源的撤回／具条件清理，尚未获准／实施；不是PG20槽、原Worker20次或真实上线许可。技术证明由Agent负责，用户只决定新资源／平台TCB边界；现在无需Secret／SQL／ACL／部署动作。
+- **证据与冻结：** 本地 Node `LOCAL_NODE_HTTPS_PASS_CLOUD_NOT_RUN`／H01–H14 14/14、原主报告20/1/6与原生TLS／函数证据只复用不重跑／累计。listener／测试／runner、应用／SQL／锁文件／Worker与全部历史报告保持原样；没有新运行时通过报告。原Worker W07失败／W08–13未运行不变。当前云端创建／SQL／Secrets／部署／HTTP均0、原Worker0/20；没有本轮云残留或需要用户立即处理的秘密动作。
+- **静态验证／交付：** `git diff --check`与内存Node标准库有限检查通过：精确5个Markdown（1新）、UTF-8／LF／0644、7个新增本地链接／1锚点、7类增量隐私形状、3冻结摘要；原主／原生／Node报告19／9／15输入及13保留指纹有效。原身份61906bytes与自审15588bytes前缀、STATE200235bytes历史后缀及Node README证据前缀完整保留；运行suite／目标调用0。首轮编码检查捕获本轮新文档并发编辑产生的重复尾段，单文件串行修复后有限检查通过，不改旧材料；最终暂存／远端按精确5路径回读。不作全仓／供应链／托管安全认证。原PR正文已接近字符上限，本轮保留完整正文，使用原Draft下独立交付评论，不截断历史。不推main／Ready／合并／部署，不借Start／旧目标／管理员或新增费用。整个PI-1/G03/G07/P-03/R未验收；产品仍为单一伙伴与壁纸式世界方向，不把基础设施当已可用产品。
+
+## 前置已批准本地 Node 入口检查点（ed73384，历史）
+
+> 以下完整保留ed73384及更早检查点，包括其“当前／本次／下一步”用语；本次最新状态以上方公开评估收口为准，不延长任何历史云端／数据许可。
+
 > 当前检查点：用户在 `runtime_adjustment_plan → approve_local_node` 明确批准**仅本地 Node 请求入口适配与免费托管公开评估**。新入口实际回环 HTTPS→原处理器→TLS PG，**H01–H14 14/14、exit 0**；21 次连接均 end，19 次完整 SCRAM-SHA-256-PLUS，CA／主机两反例 SQL 前拒绝。原 Worker W07 仍失败，旧报告不改／不重跑。Node 本地变体通过不等于云端可用或上线批准；未创建资源／部署／读取秘密或真实数据，原 Worker 预算 **0/20**，真实 Auth／业务／记忆／恢复及 PI-2 继续禁用。
 
 ## 当前唯一工作单元：已批仅本地 Node HTTPS 入口与承载评估（本地完成；云端方案／资源未批准）
