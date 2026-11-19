@@ -37,7 +37,10 @@ function prepareNewPublicBinary() {
     fs.accessSync(path.join(native, 'bin', name), fs.constants.X_OK);
   }
 }
-export async function freshCluster() {
+export async function freshCluster(options = {}) {
+  check(options && Object.keys(options).every(k => k === 'dnsOnlyCertificate') &&
+    (options.dnsOnlyCertificate === undefined || typeof options.dnsOnlyCertificate === 'boolean'), 'TEST_FIXTURE_OPTIONS');
+  const host = options.dnsOnlyCertificate ? 'localhost' : '127.0.0.1';
   check(process.getuid() !== 0, 'TEST_NONROOT_REQUIRED');
   check(!Object.keys(process.env).some(k => k.startsWith('PG') || k === 'NODE_PG_FORCE_NATIVE'), 'TEST_SANITIZED_ENV_REQUIRED');
   fs.accessSync('/usr/bin/openssl', fs.constants.X_OK);
@@ -87,7 +90,7 @@ export async function freshCluster() {
       '-subj','/CN=PI1 Synthetic Local CA','-days','1','-sha256'], 'TEST_TLS_CA');
     command('/usr/bin/openssl', ['req','-new','-newkey','rsa:2048','-nodes','-keyout',dir+'/server.key','-out',dir+'/server.csr',
       '-subj','/CN=localhost'], 'TEST_TLS_CSR');
-    fs.writeFileSync(dir+'/server.ext', 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n', { mode: 0o600 });
+    fs.writeFileSync(dir+'/server.ext', `subjectAltName=DNS:localhost${options.dnsOnlyCertificate ? '' : ',IP:127.0.0.1'}\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n`, { mode: 0o600 });
     command('/usr/bin/openssl', ['x509','-req','-in',dir+'/server.csr','-CA',dir+'/ca.crt','-CAkey',dir+'/ca.key',
       '-set_serial','1','-out',dir+'/server.crt','-days','1','-sha256','-extfile',dir+'/server.ext'], 'TEST_TLS_LEAF');
     command('/usr/bin/openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-keyout',dir+'/untrusted.key','-out',dir+'/untrusted.crt',
@@ -117,7 +120,7 @@ export async function freshCluster() {
     async function connect(who = 'runtime') {
       owned(); check(['admin','maintenance','runtime'].includes(who), 'TEST_LOGIN_SELECTOR');
       const user = { admin: 'probe_fixture_admin', maintenance: 'probe_fixture_maintenance', runtime: 'pi1_probe_runtime_v1' }[who];
-      const client = new pg.Client({ host: '127.0.0.1', port, database: 'probe_fixture', user, password: passwords[who],
+      const client = new pg.Client({ host, port, database: 'probe_fixture', user, password: passwords[who],
         ssl: { ca, rejectUnauthorized: true }, sslnegotiation: 'postgres', replication: 'false', options: '-c search_path=pg_catalog',
         application_name: 'pi1-synthetic-local-test', client_encoding: 'UTF8', connectionTimeoutMillis: 4000, query_timeout: 8000 });
       client.on('error', () => {}); await client.connect(); clients.add(client); client.once('end', () => clients.delete(client));
@@ -134,7 +137,7 @@ export async function freshCluster() {
     await bootstrap.end();
     return { admin: await connect('admin'), maintenance: await connect('maintenance'), connect, stop, passwords,
       untrustedCA: fs.readFileSync(dir+'/untrusted.crt','utf8'),
-      configDatabase: { host: '127.0.0.1', port, name: 'probe_fixture', user: 'pi1_probe_runtime_v1', password: passwords.runtime, ca },
+      configDatabase: { host, port, name: 'probe_fixture', user: 'pi1_probe_runtime_v1', password: passwords.runtime, ca },
       engine: 'PostgreSQL 17.11', noExternalTarget: true };
   } catch (error) {
     try { await stop(); } catch (cleanupError) { cleanupError.cleanupUnconfirmed = true; throw cleanupError; }

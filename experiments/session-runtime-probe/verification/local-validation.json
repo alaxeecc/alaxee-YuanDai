@@ -33,7 +33,7 @@
     "sql/001_install.sql": "f13b56bc45412b93e267893e8985b2e217472d582e1220d48a7399db8d90b55e",
     "sql/090_disable_runtime.sql": "99a7921e75c69949a29cdd8b3187ffceef2d7c5dfebafaae47eca2565e40781b",
     "sql/091_drop_exact.sql": "06602faf76230132e2a17ff3d74371ba9b24e92726b9bc131c4cc79177463ee1",
-    "test/cluster.mjs": "b235a1046ff53f2043d37c7da8f33c8ab9718656ced61c7287fa9148a1b76d56",
+    "test/cluster.mjs": "f8855ffa85e4c8a48040b84141bb398ddb6a2a49c164b46c8e0c7f6ef64e03da",
     "test/run.mjs": "ffa77204c80385b912438ca52a3e1cfcd9264b9729f6f74d886423ad338f0550",
     "test/handle-once.mjs": "4793bf1c3f021f2b5bb43f8811ee87881920b8b683fbef76d4452bfebf0dfa1b",
     "verification/runtime-tls-blocker.json": "3d394324b16b67414789c8b0c80fe9b15e3e854c4c47c112301531ad4804e4b3",
@@ -237,15 +237,15 @@
         },
         {
           "step": 5,
-          "status": "published",
-          "injected": false,
-          "cookie_published": true
-        },
-        {
-          "step": 6,
           "status": "closed",
           "injected": false,
           "cookie_published": false
+        },
+        {
+          "step": 6,
+          "status": "published",
+          "injected": false,
+          "cookie_published": true
         },
         {
           "step": 7,

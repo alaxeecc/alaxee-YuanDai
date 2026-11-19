@@ -6,13 +6,14 @@
 
 ## 1. 实际结果，不将阻塞改记为通过
 
-[本轮自审／修正及未解阻塞](REVIEW.md)；[完整本地报告](verification/local-validation.json)绑定 19 个输入文件 SHA-256 及本次 bundle 摘要：
+[本轮自审／修正及未解阻塞](REVIEW.md)；[完整本地报告](verification/local-validation.json)绑定 19 个输入文件 SHA-256 及本次 bundle 摘要。加入可选 DNS-only 证书夹具后，已重跑整个**新工程**配方，指纹对应当前源码；原生补充独立报告，不将其 3 个通过累加到主配方：
 
 | 层次 | 实际结果与边界 |
 |---|---|
 | Node＋新临时 PostgreSQL 17.11 | N01–N14 **14/14** 通过；固定 20 槽配方的每个 handler 在一个新 Node 进程运行，20 个进程均退出，并发峰值 2。每 handler 一次 PG Client 连接尝试。另有单列的 admission COMMIT ACK 丢失测试；不把它加进目标 20 次配额 |
 | 本地 workerd | W01–W06 的 6 项准备／权限／公共拒绝检查通过；其中公共请求通过实际 workerd，PG 准备与配置检查仍在 Node 测试宿主。W07 在第 1 槽 TLS 阶段**失败**，`ERR_OPTION_NOT_IMPLEMENTED`，`checkServerIdentity` 调用数 0；未进入合成记录种子步骤。后续 W08–W13 共 6 项因前置失败**未运行**，不是通过或被删除 |
-| 总命令状态 | `npm test` **退出 1**：20 passed／1 failed／6 not run。原失败断言保留，报告 `acceptance_passed=false`；不能以“预期阻塞”为由改成绿灯 |
+| 总命令状态 | `npm --offline --ignore-scripts test` **退出 1**：20 passed／1 failed／6 not run。原失败断言保留，报告 `acceptance_passed=false`；不能以“预期阻塞”为由改成绿灯 |
+| 原生 STARTTLS 补充 | [独立报告](verification/native-tls-validation.json) T01–T03 **3/3，退出 0**；仅本地原生 TLS 和加密 StartupMessage／服务端认证挑战，不发送认证响应或 SQL。`application_recipe_run=false`、`acceptance_passed=false`，不替换 W07 或其后未运行项，详见 §2.1 |
 | 新依赖 | [公开 registry 审计快照](verification/dependency-audit.json)最终 0 条已知漏洞；初次 3 个 high 包条目通过**仅新工程**的 Miniflare overrides 锁定 undici 7.30.1／sharp 0.35.5 修复。没有 `audit fix`、降级或改旧锁；不是供应链／原生二进制安全审计 |
 | 清理 | 最终运行的 3 个自有临时 PG 均停止，全部本地 workerd／Node handler 退出，带 inode／所有权标记的临时材料已移除。没有目标云对象或凭据需要本轮撤销 |
 | 尚未证明 | 托管 Worker 的运行时／证书和主机校验、共享事务池、现有资源免费权益／预算、目标 CPU／错误、完整 Auth 链、真实用户当前性、业务授权与恢复，均未通过 |
@@ -27,6 +28,22 @@
 - 同一固定源码中 SecureContext 的 CA／版本定制及原生 `startTls` 有不同语义，不能靠字段同名推导等价；**不关闭抛错标志，不删除主机验证，不自行解析／实现 TLS 或新增网关**。这不证明所有 Cloudflare 原生 TLS 路径都不可行或不安全，也不是厂商漏洞结论；托管版本可能不同，尚无目标实证。
 
 当前 bundle 是失败候选的可重现审查产物，不是可发布工件。[配置模板](worker.config.json)不含账号／Worker 名／目标 URL，`PROBE_ENABLED=false`、不自动开 workers.dev 或日志；不将它拿去新建服务或覆盖用户现有配置。
+
+### 2.1 原生 STARTTLS 补充：局部通过，不是替代适配器
+
+新增[独立 runner](verify-native-tls.mjs)、[宿主夹具](test/native-tls.mjs)和[本地 Worker](test/native-tls-worker.mjs)，仅访问同一轮自有 PG 的回环地址；不接收目标 URL、密码或外部配置，不被应用构建器包含，也不接入 `npm test` 或部署模板。使用原生默认 `socket.startTls()`，不传未经支持的 hostname override；本地网络只允许 `127.0.0.1/32`、关闭浏览器 CA、仅信任该 case 指定 CA。
+
+| 补充 case | 实际证据 |
+|---|---|
+| T01 可信 CA＋匹配 `localhost` | SSLRequest 后通过原生 TLS 发送固定合成 StartupMessage，并收到 PostgreSQL AuthenticationSASL 挑战；真实加密 I/O 通过，而非仅观察 `opened` |
+| T02 无关 CA＋同一主机 | 无服务端挑战；本 case 单请求／单连接的自有 workerd 原生校验器明确报告 `unable to get local issuer certificate`，报告仅保留 `untrusted_ca` 类别 |
+| T03 可信 CA＋同一 PG 的 IP 不在 SAN | 同一张仅 DNS:localhost 的证书，通过回环 IP 连接；无服务端挑战，原生校验器的主机／IP mismatch 只保留为 `hostname` 类别 |
+
+**关键纠正：三个 case 的 `socket.opened` 都曾兑现，包括两个证书反例；它不能单独证明握手／校验完成。** Worker 在反例中只获得无细节的失败，仍如实记为 `rejection=unclassified`，没有改名伪装成可见的证书错误。反例通过依据来自本 case 独占的本地运行时，不是普通断线／超时／选项不支持。8 个固定分类控制拒绝泛化、缺少原生来源或互相冲突的错误；它们不是新的应用配方通过数。stderr 只在内存保留末尾 8192 字符，报告不保留原日志、堆栈、路径、证书或生成材料。
+
+[补充报告](verification/native-tls-validation.json)绑定 9 个输入；runner 另核 7 个依赖版本、3 个已安装驱动文件的大小／SHA-256 及既有 lock-bound 审计快照。最终 PG 停止、3 个 workerd 销毁、runner HOME 移除已确认。较早启动失败时未确认的 HOME 残留经单独具名所有权／静止检查清理，见 [REVIEW](REVIEW.md#原生路径续作与证据边界)。
+
+**应用仍受阻。** [公开源码与驱动审查](verification/native-tls-source-review.json)使用明确的 2026-11-17 源码截点；较新 tag 的 metadata 不等于已检查／安装的修复，未改变任何依赖、lock、兼容日期或适配器。现候选启用 `enableChannelBinding`，pg 的 SCRAM-SHA-256-PLUS 分支需要实际 `getPeerCertificate().raw`；本次原生路径没有建立等价 API，`pg-cloudflare` 也没有该转发。此处是源码边界，**不是本次已运行 SCRAM 后发现的认证失败**。不关闭该设置、伪造证书、仅接受 `authorized` 或暗换 transport 来声称等价通过。本地网络 trust store 也不是托管 Worker 的自定义 CA／Secrets 能力证明；未解决原 W07、应用 PG 配方、目标池／TLS／预算／CPU 或 Auth。
 
 ## 3. 真实 PG 协议：先失效，再交换，后发布
 
@@ -95,7 +112,13 @@ AES-256-GCM 每次新 96-bit IV，AAD 绑定格式／run／fixture／版本；�
 NODE_DISABLE_COMPILE_CACHE=1 NODE_OPTIONS= npm test
 ```
 
-当前预期仍是上述 **exit 1 的真实阻塞**，不要 `|| true`、改兼容日期或跳过 W07 来消除失败。runner 清理 PG 环境变量、隔离 HOME，启动自有回环 TLS PG／新 Node 进程及本地 workerd，不接收外部数据库 URL。内部 pipe 只在自有父子进程间传递短命合成材料，不输出 raw TAP、Cookie、凭据、SQL 错误详情或证书私钥；报告仅含静态摘要与计数。生成的 node_modules、bundle、缓存、私有测试目录均忽略，不提交。
+当前主配方仍是上述 **exit 1 的真实阻塞**，不要 `|| true`、改兼容日期或跳过 W07 来消除失败。原生补充须另行执行，不会替代或消除该失败：
+
+```sh
+env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC NODE_DISABLE_COMPILE_CACHE=1 NODE_OPTIONS= node verify-native-tls.mjs
+```
+
+补充命令本次 exit 0／3 passed，状态 `LOCAL_NATIVE_TLS_ONLY_PASS_APPLICATION_BLOCKED_CLOUD_NOT_RUN`；不授权云端执行。两个 runner 都清理 PG 环境变量、隔离 HOME，启动自有回环 TLS PG／新 Node 进程及本地 workerd，不接收外部数据库 URL。主配方内部 pipe 只在自有父子进程间传递短命合成材料，不输出 raw TAP、Cookie、凭据、SQL 错误详情或证书私钥；补充报告也只保留闭合分类与计数。生成的 node_modules、bundle、缓存、私有测试目录均忽略，不提交。
 
 **现在不需要用户填写 Secret、执行 SQL、改权限或部署。** 技术停点由 Agent 负责，不要求用户接受降低 TLS 保证。后续仍是同一个已批准单元：先由 Agent 落实等价且可验证的受支持运行路径；随后才将必须在用户控制台完成的事项整组交付，包括：
 
