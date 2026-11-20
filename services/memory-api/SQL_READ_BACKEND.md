@@ -99,8 +99,25 @@ NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node verify-sql.mjs
 
 用户通过 `postgrest_ci_scope → approve_ci_synthetic_once` 明确同意一次**有条件**仓库 CI：先只读核必要 Actions 额度/超额计费开关汇总元信息，不读账单明细或其他项目数据；只有可确认零新增费用才启动标准 Linux、最多一次/10 分钟的合成验证，不自动重跑。仅官方固定组件/新临时数据库，不使用项目 Secrets/真实云数据，不付费/升级/部署/合并，仍只当前分支/原 Draft 交付。不能把该范围转成直接云数据库/新的平台许可。
 
-实际第一道权限核对即停止：仓库基本元信息确认私有；`GET /repos/{owner}/{repo}/actions/permissions` 返回 **403 `Resource not accessible by integration`**。故未继续请求额度/计费设置，当前免费余额/扣费防线和任务管理能力均未知。当前分支没有已跟踪 workflow，但该拒绝不证明远端所有分支/全仓库无任务；也不是用户名/密码错误或整个 GitHub 代码连接失效，不承诺简单重连能补 Actions 权限，不索取 Token。
+首次核对时即停在权限：私有仓库的 `GET /repos/{owner}/{repo}/actions/permissions` 返回 **403 `Resource not accessible by integration`**，未继续请求私人额度/计费设置。随后“继续”只做必要的只读权限辨明/公开文档核对，得到下表；没有用执行请求试探写权限。
 
-**本次 CI 0/1，未创建/启用 workflow、触发任务、下载依赖、运行测试或创建资源。** 需先确认该仓库集成具备必要 Actions 权限（读取设置/结果，以及未来受控启动/停止能力）及零费用门槛；不能确认就保留阻塞，不绕过、不自动付费、不先推 workflow 再查费用。本次只更新本说明/PROJECT_STATE；D01–D20 是上方前置单元的真实结果，没有重跑或新增通过分数。云端/真实数据/PI-2 继续关闭，旧预算及一次性权限不转移。
+| 后续实际观察 | 准确含义与未证明项 |
+|---|---|
+| `GET /repos/{owner}/{repo}/actions/workflows?per_page=1`：200，`total_count=0` | 当前连接能读该列表，当次返回零项；不是所有分支/所有时点永无任务的证明，也不证明 Actions 已启用或可受控启动/取消 |
+| 对原设置路径做只读 HEAD：403，`X-Accepted-Github-Permissions: administration=read` | 该设置查询要求仓库 Administration read，当前 integration 请求被拒；**不是 Actions disabled 的观察，也不能推出 Actions write 缺失**。不把安装应用权限、用户仓库角色与有效 integration token 权限混为一谈 |
+| PR #6 回读仍 OPEN / Draft / base main，head 与本地/远端一致 | 代码/PR 连接正常；不是 Actions 管理/个人账单访问能力证明。没有改 PR 正文/状态 |
+
+**公开费用接口与官方支持路径已核到停点。** 只读 GitHub 官方公开文档，固定 docs commit `224ef8cce5fedf0d20ff67b9a33e3f4a572b32fc`；REST schema 固定 `c9c95fe34ced05fe076001f5c55704742bc8e7f8` 的 `api.github.com.2026-03-10.json`，不是账号私有配置或运行结果：
+
+- [REST schema](https://github.com/github/rest-api-description/blob/c9c95fe34ced05fe076001f5c55704742bc8e7f8/descriptions/api.github.com/api.github.com.2026-03-10.json) 未列个人账户 budgets/旧 Actions quota GET；列出的 budgets 路径面向 organization，不能把个人 owner 套入该端点。[Billing usage 文档](https://github.com/github/docs/blob/224ef8cce5fedf0d20ff67b9a33e3f4a572b32fc/content/rest/billing/usage.md) 对 user 端点说明为直接向个人计费的 Copilot usage；schema 中的通用 user usage summary 即使可用也不是剩余 Actions allowance/硬停设置。没有为“试试看”调用这些私人用量/明细端点；未断言 GitHub 永久没有其他接口。
+- [Actions billing](https://github.com/github/docs/blob/224ef8cce5fedf0d20ff67b9a33e3f4a572b32fc/content/billing/concepts/product-billing/github-actions.md) 区分私有仓库的 included compute 与实际新增付费，免费用量可能以金额而非分钟显示；[预算说明](https://github.com/github/docs/blob/224ef8cce5fedf0d20ff67b9a33e3f4a572b32fc/content/billing/concepts/budgets-and-alerts.md)和[设置说明](https://github.com/github/docs/blob/224ef8cce5fedf0d20ff67b9a33e3f4a572b32fc/content/billing/how-tos/set-up-budgets.md)明确：告警不等于 **Stop usage when budget limit is reached**，新建预算不追溯创建前本周期用量。当前余额/实际适用硬停未知，不能凭“有免费方案”“用量为零”或“没有工作流”判零新增费用。
+- [已安装 App 权限查看](https://github.com/github/docs/blob/224ef8cce5fedf0d20ff67b9a33e3f4a572b32fc/content/apps/using-github-apps/reviewing-and-modifying-installed-github-apps.md)支持查看已授予权限/仓库选择；[新增 App 权限](https://github.com/github/docs/blob/224ef8cce5fedf0d20ff67b9a33e3f4a572b32fc/content/apps/using-github-apps/approving-updated-permissions-for-a-github-app.md)须由应用先提出。不是让用户自行给第三方 App 添加任意权限，也不保证简单重连可修复。缺能力时保持阻塞，不换身份、索取 Token 或扩大到其他仓库。
+
+**剩余最小手动交接（只查看，不改设置）：**
+
+1. 在本仓库 Settings → Actions → General 查看是否允许运行；在个人 Settings → Applications → Installed GitHub Apps 中找到本次连接对应的 App，查看本仓库是否在授权范围及当前 **Actions** 权限。只回报状态/权限名称；若没有可识别条目或平台不提供受控启动/取消，记未知/不支持。不要启用所有 Actions、接受额外权限、改为所有仓库或反复重装。Administration read 是前述设置接口的要求，不是要求给整个应用增加管理权限；用户对设置状态的限定确认可作为后续证据，不能借此假定有效 Actions write。
+2. 在个人 [Billing 概览](https://github.com/settings/billing) 的用量汇总与 Budgets and alerts，只回报本周期**剩余免费计算用量**（页面可能显示金额或分钟）及适用的**既有零超额硬停**状态/范围，分清仅告警。无需计划升级/新建预算/改付款方式，不索取账单截图、付款细节或其他项目数据。新建预算的历史用量例外、共享余额竞争与实际生效范围若无法排除，仍不算门槛通过；具体技术判断由 Agent 承担，不交给用户猜。
+
+**本次 CI 0/1，未创建/启用 workflow、触发任务、下载依赖、运行测试或创建资源。** 用户给出页面汇总也不自动启动：还须核对有效受控启动/取消/结果路径、固定标准 Linux 单 job ≤10 分钟/无自动重跑及实际零费用防线；不能确认就停，不绕过、不付费、不先推 workflow 再查费用。不重复申请已经批准的条件范围，额外 App 权限/费用边界另行明确。本次只原位更新本说明/PROJECT_STATE；D01–D20 是前置真实结果，没有重跑或新增通过分数。云端/真实数据/PI-2 继续关闭，旧预算及一次性权限不转移。
 
 上位边界：[云本决策](../../docs/architecture/PI_1_CLOUD_LOCAL_ARCHITECTURE_DECISION.md#7-后续核对精简部署但不省略必要保护)、[模块前置说明](README.md)、[PROJECT_STATE](../../PROJECT_STATE.md)。未实现写入/幂等回执/来源授权/删除与撤权防复活/独立当前头/备份恢复，整个 PI-1 不因此验收。
