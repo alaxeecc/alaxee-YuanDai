@@ -367,3 +367,37 @@ test('G10 unrelated Hook calls preserve ordinary claims without waiting for a re
   ok(request(), await read(request(), { gateway }));
   assert.equal(await cursors(), 0); await clean();
 });
+
+test('G11 the refresh-token-only Hook preserves client-bound ordinary claims without promotion or registry locks', async () => {
+  await enroll(); const epoch = await registryEpoch();
+  for (const clientId of [machine.nextSession, '', null, { id: machine.nextSession }]) {
+    const input = claims({ client_id: clientId, scope: 'openid offline_access',
+      pi1_gateway: { profile, generation: machine.generation, credential_epoch: epoch } });
+    const h = await hookClient();
+    try {
+      await h.query('BEGIN');
+      const r = await h.query('SELECT pi1_mgw_hook_v1.custom_access_token($1::jsonb)::text AS body',
+        [JSON.stringify({ user_id: input.sub, claims: input, authentication_method: 'token_refresh' })]);
+      const output = JSON.parse(r.rows[0].body).claims;
+      assert.deepEqual(output, Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'pi1_gateway')));
+      assert.equal(output.role, 'authenticated'); assert.equal(output.pi1_gateway, undefined);
+      assert.equal((await h.query("SELECT count(*)::int AS n FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory'")).rows[0].n, 0);
+    } finally { await h.query('ROLLBACK'); await h.end(); }
+  }
+  assert.equal(await registryEpoch(), epoch);
+  assert.equal((await issue(claims({ user_metadata: { client_id: machine.nextSession } }))).role, role);
+  assert.equal(await cursors(), 0); await clean();
+});
+
+test('G12 client_id presence cannot enter the gateway RPC, including before caller-supplied user identity is interpreted', async () => {
+  await enroll(); const gateway = await issue(), epoch = await registryEpoch();
+  for (const clientId of [machine.nextSession, '', null, { id: machine.nextSession }]) {
+    for (const identity of [userIdentity(), { owner_id: F.ownerB }]) {
+      await assert.rejects(read(search({ limit: 2 }), { gateway: { ...gateway, client_id: clientId }, identity }), gateError);
+      assert.equal(await cursors(), 0); await clean();
+    }
+  }
+  assert.equal(await registryEpoch(), epoch);
+  ok(request(), await read(request(), { gateway }));
+  assert.equal(await cursors(), 0); await clean();
+});

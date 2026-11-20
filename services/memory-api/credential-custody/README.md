@@ -23,7 +23,7 @@
 - 开启形状要求规范化 HTTPS `origin`、publishable routing `apiKey`、精确 `subject`／`sessionId`／`generation`／`credentialEpoch`、`validUntil`、`wrapKeyId` 和 1–4 个**只有公钥字段**的 P-256／ES256 JWKS；可选本地总期限 `timeoutMs` 为 10–10000 ms，默认 10000 ms。不是 service_role、项目签名私钥、完整 Auth 配置或用户 JWT。
 - `CUSTODY_WRAPPING_KEY` 必须为显式 32-byte base64url AES key，导入为不可导出的 CryptoKey。代码没有读 `.env`／`.dev.vars`、登录、Secrets API 或磁盘凭据的路径。**本次只由测试随机生成它；真实 Secret 绑定、交接、轮换和运维恢复没有实现。**
 - SHA-256 `binding` 承诺 profile、固定名字／对象 ID、origin／routing key、subject／session、generation／epoch、登记期限、wrapKeyId 与静态 JWKS；AEAD AAD 再绑定凭据集版本和 JWT exp。换配置会隔离，不自动热换 key；换 wrapping key 导致解密失败也隔离，恢复旧配置不会自动重开。
-- 已验证 JWT 必须有固定 issuer／audience／网关 role、非匿名、指定 subject／session 和精确 profile／generation／epoch；严格头、规范 base64url、签名及所有 JSON 重复字段检查。JWT ≤8192 chars、寿命 ≤300 秒。**这是对配置和签名的验证，不是 auth.sessions、Hook 真实签发或数据库现行登记证明。**
+- 已验证 JWT 必须有固定 issuer／audience／网关 role、非匿名、指定 subject／session 和精确 profile／generation／epoch；顶层 `client_id` 必须不存在（见下方后续修复），不按空值／真假值放过。严格头、规范 base64url、签名及所有 JSON 重复字段检查；JWT ≤8192 chars、寿命 ≤300 秒。**这是对配置和签名的验证，不是 auth.sessions、Hook 真实签发或数据库现行登记证明；无 client_id 也不是 native session 未绑定 OAuth client 的证明。**
 
 ## 2. 状态与发布顺序
 
@@ -71,6 +71,34 @@ launcher 使用清空后的白名单环境、0700 随机 HOME／TMPDIR／状态�
 - 实际 API 要求显式 `unsafeInspectDurableObjects`；Node proxy 不能直接解出 Workers RPC promise，故改为无路由的真实 binding 测试驱动，并补齐 driver 的 `nodejs_compat`。这些失败发生在测试装载／驱动，不拿它们证明刷新安全。
 - 后续刷新在 pending 之后、outbound 之前失败。临时**仅合成构建**诊断定位为 Workers 拒绝 `redirect:error`；已经改为 manual＋200／原 URL 校验，并增加 302 不跟随反例。诊断变换已删除，交付源码／最终验证不反射原始异常。此前尝试消费 SQL cursor／改用 RETURNING 并非该失败原因；RETURNING 保留作明确的条件行转换证明。
 - 第一轮原 8 项通过后补全部入口 gate、整套新集重启、真实中断与完整流测试。新增 eviction 中断断言实际失败（9 pass／1 fail）：该本地 API 等到在途工作结束，不是强制终止。**没有放宽 <3 秒断言或删除该测试**，改为实际终止 workerd 后，才得到上述 10 项全通过。各轮不累计通过数，不将单元次数冒充链路验收。
+
+<a id="refresh-token-only-boundary"></a>
+
+### 3.1 后续修复：已存集与刷新回复都拒绝 client_id
+
+本节记录 `011e0f2` 后的局部修复；上面的 V01–V10／17910.246583 ms 是 `2b1e3ff` 单元的历史结果，不覆盖或累加本轮。原 [准入条件](../MANAGED_GATEWAY_CANDIDATE.md#native-admission-review)已排除需要 OAuth client 认证的任意 session，但旧 `verifyAccess` 在有效签名／服务元组之外没有拒绝顶层 `client_id`，可能先发布不受支持的集，或把不受支持的刷新回复持久为 active。固定 Auth [刷新 client 匹配](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/tokens/service.go#L298-L314)是该既有限制的公开依据，不是实际 Auth 请求结果。
+
+**方案与实际改动仅为拒绝：** `verifyAccess` 在两条调用路径共用处要求顶层 client_id 不存在，包括 historical=true 的已存集检查；即使空串、null 或对象也拒绝。不增加 client secret／请求字段／OAuth 能力，不删字段放行，不动 custody 状态机、SQLite schema、launcher、host-only fixture、依赖／lock、超时、JWT≤300 秒或 pending／sync 顺序。候选 [Hook／RPC gate 同步拒绝](../MANAGED_GATEWAY_CANDIDATE.md#refresh-token-only-boundary)；没有接线到原生产适配器。
+
+原 V01–V10 全部源字节／断言不改，只追加两项：
+
+| 新方法 | 实际合成覆盖 |
+|---|---|
+| V11 | 先在新的本地 isolated/version0 存储 seed 合法集，再由**测试宿主**用同一 AEAD／binding／version 包装并替换一个签名正确、其余元组正确但含 client_id 的 token；不是坏签名／密文篡改反例或生产交接。覆盖有效 UUID／空串／null／对象，UUID 另含接近刷新期限一例。要求不发布、不 refresh，active 锁存 isolated，被注入的整套凭据／version 保持不变、不自动修复为合法集，真正终止／重建 runtime 后仍拒绝，合成出站增量 0 |
+| V12 | 从合法近到期集开始，唯一一次合成 refresh 返回签名正确但带上述四种 client_id 的 JWT；不得发布／写 version2，完整旧 access＋refresh 集不变。必须保留同一 refresh_pending／op／version1／binding／exp，随后取得与 runtime 重建均拒绝，不再外发 |
+
+实际命令（此外改动的 G 测试也通过 node --check）：
+
+```sh
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node --check services/memory-api/credential-custody/policy.mjs
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node --check services/memory-api/credential-custody/custody.test.mjs
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node services/memory-api/credential-custody/verify.mjs
+```
+
+- **先追加反例、未改 policy：V01–V12 为 10 pass／2 fail，exit 1，18957.499888 ms。** V11、V12 均为 `Missing expected rejection`：旧代码实际接受了不支持的集／回复。原十项都通过，未 skip／删断言。
+- **加拒绝守卫后：V01–V12 为 12 pass／0 fail／cancelled／skipped／todo，exit 0，23730.53498 ms。** 两轮均 cleanup_confirmed=true、timed_out=false；最终 network_denials=0、unexpected_outbound=0、open_runtimes=0。**26 是该轮合成 refresh 调用数，不是测试数或真实 Auth 请求**；新 V11 无出站，V12 仅四次不重试的合成调用。
+
+本轮复用已安装固定官方 Miniflare／workerd 与 jose／esbuild，未安装／升级或执行 vendor lifecycle。V11 的本地 SQL 注入没有加入产品 RPC，不是可用 handoff；初次可信交接若需 refresh 仍必须先持久 pending，不能用成功结果 seed 掩盖未知窗口。没有字段也**不能证明**真实 session 未绑定 OAuth client；未来仍须可信 native 资格，不准剥掉字段或改用普通用户 token／service_role。DO 隔离／pending 仍不等于数据库或原生撤销；未知结算不清 pending、不回退旧 JWT、不盲重试。未运行真实 Auth／PostgREST／HTTP／云端／恢复／CI，未创建 binding／Secret／资源或改变账号设置；G／V 分别记录，H／D／R／P01–P12 与冻结报告不重跑或改写，托管准入不放行。
 
 ## 4. 证据限制与下一停点
 

@@ -84,6 +84,8 @@ export async function verifyAccess(token, p, historical = false) {
   requireValue(object(c) && c.iss === p.issuer && c.sub === p.subject && c.session_id === p.sessionId
     && (c.aud === 'authenticated' || (Array.isArray(c.aud) && c.aud.length === 1 && c.aud[0] === 'authenticated'))
     && c.role === 'pi1_memory_rpc_gateway_v1' && c.is_anonymous === false && ['aal1','aal2'].includes(c.aal));
+  // This transport has no OAuth client authentication, including when inspecting a historical stored set.
+  requireValue(!Object.hasOwn(c, 'client_id'));
   requireValue(exact(c.pi1_gateway, ['profile','generation','credential_epoch']) && c.pi1_gateway.profile === PROFILE
     && c.pi1_gateway.generation === p.generation && c.pi1_gateway.credential_epoch === p.credentialEpoch);
   requireValue(date(c.iat) && date(c.exp) && c.iat <= now && c.exp > c.iat && c.exp - c.iat <= 300 && c.exp <= p.validUntil);

@@ -111,7 +111,8 @@ BEGIN
   -- Deny-only MVCC prefilter: unrelated ordinary sessions must not wait for a registry writer.
   -- A concurrent enrollment may yield ordinary claims, NEVER gateway authority from this unlocked read.
   -- Matching tuples still take the lock and re-read all authorization state below.
-  IF NOT EXISTS (SELECT 1 FROM pi1_mgw_control_v1.gateway WHERE singleton
+  -- Refresh has no OAuth client authentication: any client_id presence is outside this candidate.
+  IF c ? 'client_id' OR NOT EXISTS (SELECT 1 FROM pi1_mgw_control_v1.gateway WHERE singleton
     AND subject::text=c->>'sub' AND session_id::text=c->>'session_id' AND issuer=c->>'iss') THEN
     RETURN jsonb_build_object('claims',c);
   END IF;
@@ -164,6 +165,7 @@ BEGIN
   EXCEPTION WHEN invalid_text_representation THEN RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='MGW_GATEWAY_REJECTED'; END;
   proof:=c->'pi1_gateway';
   IF jsonb_typeof(c) IS DISTINCT FROM 'object' OR c->>'role' IS DISTINCT FROM 'pi1_memory_rpc_gateway_v1'
+    OR c ? 'client_id'
     OR NOT pi1_memory_rpc_private_v1.uuid_value(c->'sub') OR NOT pi1_memory_rpc_private_v1.uuid_value(c->'session_id')
     OR c->'is_anonymous' IS DISTINCT FROM 'false'::jsonb
     OR (c->'aud' IS DISTINCT FROM '"authenticated"'::jsonb AND c->'aud' IS DISTINCT FROM '["authenticated"]'::jsonb)

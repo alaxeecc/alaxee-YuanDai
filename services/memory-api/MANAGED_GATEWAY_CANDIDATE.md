@@ -104,6 +104,32 @@ SQLite 的事务不能和外部 Auth refresh 一起提交；一个对象也不�
 
 原生 refresh 的单次使用／有限复用与恢复例外不等于可无限重试；错误复用可能结束 session。未决定轮询保活、定时任务或自动重新登录。固定 [DO 定价文档](https://github.com/cloudflare/cloudflare-docs/blob/70104effd4fc45829b2dbabf929eae4f9d44ea9b/src/content/docs/durable-objects/platform/pricing.mdx)说明 Free 超限相关操作失败、日限额 UTC 零点重置；这不是实际账号权益、永久在线／永久免费或包含 Auth／备份／流量／模型的总成本证明。额度／持久写入失败须关闭，不回退到内存旧凭据。
 
+<a id="refresh-token-only-boundary"></a>
+
+### 4.1 后续修复：把「不支持 OAuth-client session」落实到本地拒绝边界
+
+本节是 `011e0f2` 后、同一托管准入目标内的有界修复，不是开启 OAuth、真实交接或云端变更。§6.4 已明确 custody 只发送 refresh_token、不做 OAuth client 认证；继续复核发现旧 Hook、网关 gate 与 custody 仍会接受其余元组完全匹配、但顶层含 `client_id` 的合成 claims。固定 [Auth 刷新检查](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/tokens/service.go#L298-L314)要求 OAuth session 的 client 匹配，[签发路径](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/tokens/service.go#L702-L745)将 client_id 带入 Hook claims；公开文件的 bytes／摘要沿用 §6.2。这里定向核固定公开源码，不安装／运行 Auth，不把它当目标构建或真实会话行为证明。
+
+**有界方案与实现：** 不增加 client 凭据／认证流程，只把现有 refresh-token-only 限制收紧为顶层 `client_id` **必须不存在**；空串、null、对象同样不属于候选，不按真假值放过。Hook 在取登记锁前保留普通 claims、仅清除保留字段，不提升 role／不缩短普通 exp；RPC 在解释用户身份前拒绝；custody 的同一个验签入口同时覆盖已存集与刷新回复，historical 检查也不能绕过。没有改登记元组、ACL、原业务 SQL、300 秒上限、durable pending／整套持久化顺序或刷新请求；不新增 OAuth 认证、生产 handoff／reset／admin 能力。
+
+新增 G11／G12，原 G01–G10 的源字节和断言完整保留：
+
+- **G11：** 四种顶层 client_id（规范合成 UUID／空串／null／对象），即使 subject／session／issuer 命中已启用登记，也只返回清除保留字段后的原普通 claims，事务不持 advisory lock。嵌在 user_metadata 的同名数据不成为资格来源；没有顶层字段的原有效候选仍能提升。登记 epoch／绑定／游标不变。
+- **G12：** 上述四种 client_id 既不能在合法用户身份下读出／创建游标，也不能以畸形用户身份把错误降为业务返回；必须先得到 `42501 / MGW_GATEWAY_REJECTED`，绑定和游标不变。无该字段的原 get 正例保留。
+
+实际命令与红绿结果：
+
+```sh
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node --check services/memory-api/managed-gateway.test.mjs
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node services/memory-api/verify-managed-gateway.mjs
+```
+
+- **先加反例、未改 SQL：G01–G12 为 10 pass／2 fail，exit 1，8031.635734 ms。** G11 实际把含 client_id 的普通 claims 提升成网关 role；G12 为 `Missing expected rejection (gateError)`。未 skip 或减断言。
+- **仅加入拒绝守卫后：G01–G12 为 12 pass／0 fail／cancelled／skipped／todo，exit 0，8129.421745 ms。** 两轮均 cleanup_confirmed=true、timed_out=false；最终 PG170011、TCP 空、fsync／sync on、hook_connections=0、network_denials=0。G07／G10 的原登记锁排序／无关事件不等锁检查继续通过。
+- custody 的独立 [V11／V12 红绿证据](credential-custody/README.md#refresh-token-only-boundary)同步证明：已存的签名合成 client-bound 集先隔离、无外发；刷新回复不得激活／替换原集，原 pending／op／version 在 runtime 重建后仍保留、不重试。最终 V01–V12 单独为 12 pass／0 fail；**不与 G 或历史结果相加**。
+
+**限制不变：** client_id 缺失只是本地必要条件，不能证明真实 native session 的 `oauth_client_id` 为空或当前有效；仍需可信交接／原生资格依据，不能删字段把 OAuth session 变成可接收者。畸形字段用例是合成拒绝边界，不是声称真实 Auth 会发出这些形状。没有真实签发／普通 OAuth 登录／HTTP／PostgREST／托管集成证据；也不因 `session_id` 在某些类型中可省略就宣称真实登录失败。Hook「未配置」及六项设置仍仅用户声明，全部保留不改；原生检查至 COMMIT、有效事务／最小权限、初始交接／处置及独立恢复仍未建立。本次只改这两处候选源／两份测试／两份说明与 PROJECT_STATE，无安装、连接器／目标读取、云资源／写入／费用／部署或 CI，`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变。
+
 ## 5. 交付与下一停点
 
 前置 SQL 单元沿固定分支 `arena/ea1d33df-alaxee-personal-intelligence`，父提交 `65364cbc8afe973e55e26c553888b83779bf8003`，已由 `920790364770c3a9a6c95c1cc8959e2561e39f33` 经原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 独立提交／评论交付。本次凭据保管单元以前述 `9207903` 为父提交，仍只同一固定分支／原 Draft PR 交付，不改旧正文、不 Ready／合并／部署；本次实际提交 SHA 以 PR 交付评论和 Git 回读为准。

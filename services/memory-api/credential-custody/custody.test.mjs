@@ -193,3 +193,47 @@ test('V10 full EOF is required: trailing bytes, streamed overflow and a stalled 
     }finally{await r.close();}
   }
 });
+
+test('V11 a correctly signed client-bound active set is isolated before publication or refresh, and cannot revive after restart',async()=>{
+  const {completeProfile,parseConfiguration,seal,SINGLETON}=await import('./policy.mjs');
+  const client='00000000-0000-4000-8000-000000006097',before=counters().synthetic_refresh_calls;
+  for(const [clientId,remaining] of [[client,240],[client,15],['',240],[null,240],[{id:client},240]]){
+    const f=await fixture(),exp=Math.floor(Date.now()/1000)+remaining,good=await f.token({exp});
+    const token=await f.token({exp,client_id:clientId});
+    let r=await runtime(f);const directory=r.directory;
+    try{
+      await r.seed(good);const active=await r.meta();
+      const p=await completeProfile(parseConfiguration(JSON.stringify(f.config)),f.wrappingKey,r.namespace.idFromName(SINGLETON).toString());
+      const encrypted=await seal(p,{accessToken:token,refreshToken:f.refreshToken},1,exp);
+      // LOCAL host-only corruption of an already seeded set, not a production handoff or a new RPC.
+      await r.storage.exec("UPDATE gateway_credentials_v1 SET nonce=?,envelope=? WHERE slot=1 AND state='active' AND version=1",
+        encrypted.nonce,encrypted.envelope);
+      await r.assertCredentialSet(token,f.refreshToken,1);
+      await rejected(r.stub.credentials());
+      const isolated=await r.meta();assert.deepEqual(isolated,{...active,state:'isolated',reason:'credential_rejected'});
+      await r.assertCredentialSet(token,f.refreshToken,1);assert.equal(counters().synthetic_refresh_calls,before);
+      await r.close();r=await runtime(f,{directory});
+      await rejected(r.stub.credentials());assert.deepEqual(await r.meta(),isolated);
+      await r.assertCredentialSet(token,f.refreshToken,1);assert.equal(counters().synthetic_refresh_calls,before);
+    }finally{await r.close();}
+  }
+});
+
+test('V12 client-bound refresh results never publish or replace the encrypted set; the same pending operation survives restart without retry',async()=>{
+  const client='00000000-0000-4000-8000-000000006097';
+  for(const clientId of [client,'',null,{id:client}]){
+    const f=await fixture(),old=await near(f),next=await f.token({client_id:clientId});let attempts=0;
+    let r=await runtime(f,{handler:async()=>{attempts++;return jsonResponse(response(next));}});const directory=r.directory;
+    try{
+      await r.seed(old);const active=await r.meta();
+      await rejected(r.stub.credentials());const pending=await r.meta();
+      assert.deepEqual({...pending,op_id:null},{...active,state:'refresh_pending',reason:'refresh_pending'});
+      assert.match(pending.op_id,/^[0-9a-f-]{36}$/);assert.equal(attempts,1);
+      await r.assertCredentialSet(old,f.refreshToken,1);
+      await rejected(r.stub.credentials());assert.deepEqual(await r.meta(),pending);assert.equal(attempts,1);
+      await r.close();r=await runtime(f,{directory});
+      await rejected(r.stub.credentials());assert.deepEqual(await r.meta(),pending);assert.equal(attempts,1);
+      await r.assertCredentialSet(old,f.refreshToken,1);
+    }finally{await r.close();}
+  }
+});
