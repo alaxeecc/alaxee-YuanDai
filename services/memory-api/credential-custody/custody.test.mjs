@@ -1,0 +1,195 @@
+import { test as nodeTest, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fixture, runtime, jsonResponse, rawResponse, counters, disposeAll, assertEncrypted } from './fixtures.mjs';
+import { PROFILE, UNAVAILABLE } from './policy.mjs';
+const test = (name, fn) => nodeTest(name,{timeout:20000},fn);
+const rejected = async p => assert.rejects(p,e => e.message.includes(UNAVAILABLE) && !e.message.includes('synthetic-refresh-'));
+const response = (token, refresh = 'synthetic-rotated-refresh') => ({ access_token:token, refresh_token:refresh, token_type:'bearer',
+  expires_in:3600, expires_at:Math.floor(Date.now()/1000)+3600, user:{id:'synthetic-service-only'} });
+const near = async f => f.token({exp:Math.floor(Date.now()/1000)+15});
+const deferred = () => { let resolve; const promise=new Promise(r=>{resolve=r;});return{promise,resolve}; };
+console.log('CUSTODY_LOCAL_META '+JSON.stringify({miniflare:'4.20260730.0',workerd:'1.20260730.1',storage:'actual local DO SQLite',
+  auth_transport:'in-process synthetic outboundService, never a real Auth endpoint',cloud:false,production_enrolment:false}));
+after(async () => { await disposeAll(); assert.equal(counters().network_denials,0); assert.equal(counters().unexpected_outbound,0);
+  assert.equal(counters().open_runtimes,0); console.log('CUSTODY_LOCAL_CLEAN '+JSON.stringify(counters())); });
+
+test('V01 absent configuration is closed; no public token, enrol or reset route exists; other object IDs cannot serve',async()=>{
+  const before=counters().synthetic_refresh_calls;
+  const r=await runtime(undefined); try {
+    await rejected(r.stub.credentials()); assert.equal((await r.meta()).state,'isolated');
+    assert.equal((await r.stub.fetch('https://internal.synthetic.invalid/credentials')).status,404);
+    assert.equal((await r.mf.dispatchFetch('https://internal.synthetic.invalid/credentials')).status,404);
+    assert.equal((await r.mf.dispatchFetch('https://unrouted-driver.synthetic.invalid/',{method:'POST',body:'{}'})).status,404);
+    await assert.rejects(r.stub.enrol({})); await assert.rejects(r.stub.reset({}));
+  }finally{await r.close();}
+  const f=await fixture(), enabled=await runtime(f);try{
+    await rejected(enabled.otherCredentials('not-the-singleton'));
+    await rejected(enabled.stub.credentials()); assert.equal((await enabled.meta()).version,0);
+  }finally{await enabled.close();}
+  assert.equal(counters().synthetic_refresh_calls,before);
+});
+
+test('V02 active credentials survive a real runtime restart, while SQLite files contain neither plaintext token',async()=>{
+  const f=await fixture(), token=await f.token(), before=counters().synthetic_refresh_calls;
+  let r=await runtime(f); const directory=r.directory;
+  try{
+    await r.seed(token); assert.deepEqual(await r.stub.credentials(),{apiKey:f.config.apiKey,gatewayToken:token});
+    await rejected(r.stub.credentials({enrol:true}));
+    assert.deepEqual(await r.stub.credentials(),{apiKey:f.config.apiKey,gatewayToken:token});
+    await r.close(); assertEncrypted(directory,[token,f.refreshToken]);
+    r=await runtime(f,{directory}); assert.deepEqual(await r.stub.credentials(),{apiKey:f.config.apiKey,gatewayToken:token});
+    assert.equal((await r.meta()).version,1); assert.equal(counters().synthetic_refresh_calls,before);
+  }finally{await r.close();}
+});
+
+test('V03 pending is durable/visible before outbound; concurrent requests get no old credentials; verified JWT exp wins',async()=>{
+  const f=await fixture(), old=await near(f), exp=Math.floor(Date.now()/1000)+240, next=await f.token({exp});
+  const entered=deferred(), release=deferred(); let attempts=0;
+  let r=await runtime(f,{handler:async input=>{attempts++;assert.equal(input.refresh_token,f.refreshToken);entered.resolve();await release.promise;return jsonResponse(response(next));}});
+  const directory=r.directory;
+  try{
+    await r.seed(old); const running=r.stub.credentials(); const result=running.then(value=>({value}),error=>({error}));
+    await Promise.race([entered.promise,result.then(finished=>{throw finished.error??new Error('CUSTODY_EXPECTED_PENDING_DISPATCH');})]);
+    const pending=await r.meta(); assert.equal(pending.state,'refresh_pending');assert.equal(pending.version,1);assert.match(pending.op_id,/^[0-9a-f-]{36}$/);
+    await Promise.all(Array.from({length:12},()=>rejected(r.stub.credentials()))); assert.equal(attempts,1);
+    release.resolve(); const finished=await result;assert(!finished.error);assert.equal(finished.value.gatewayToken,next);
+    const done=await r.meta();assert.equal(done.state,'active');assert.equal(done.version,2);assert.equal(done.expires_at,exp);assert.equal(done.op_id,null);
+    assert.equal((await r.stub.credentials()).gatewayToken,next);assert.equal(attempts,1);
+    await r.close();assertEncrypted(directory,[old,next,f.refreshToken,'synthetic-rotated-refresh']);
+    r=await runtime(f,{directory});
+    await r.assertCredentialSet(next,'synthetic-rotated-refresh',2);
+    assert.equal((await r.stub.credentials()).gatewayToken,next);assert.equal(attempts,1);
+  }finally{release.resolve();await r.close();}
+});
+
+test('V04 malformed, duplicate, wrong-identity/proof, nonrotating and oversized refresh responses remain pending without retry',async()=>{
+  const f=await fixture(), foreign=await fixture();
+  const cases=[
+    async()=>jsonResponse('{"token_type":"bearer","token_type":"bearer"}'),
+    async()=>jsonResponse('{"access_token":'),
+    async()=>jsonResponse(response(await foreign.token())),
+    async()=>jsonResponse(response(await f.token({iss:'https://foreign.synthetic.invalid/auth/v1'}))),
+    async()=>jsonResponse(response(await f.token({sub:'00000000-0000-4000-8000-000000006099'}))),
+    async()=>jsonResponse(response(await f.token({role:'authenticated'}))),
+    async()=>jsonResponse(response(await f.token({exp:Math.floor(Date.now()/1000)-1}))),
+    async()=>jsonResponse(response(await f.token({pi1_gateway:{profile:PROFILE,generation:'00000000-0000-4000-8000-000000006099',credential_epoch:1}}))),
+    async()=>jsonResponse(response(await f.token({session_id:'00000000-0000-4000-8000-000000006099'}))),
+    async()=>jsonResponse(response(await f.token({pi1_gateway:{profile:PROFILE,generation:f.config.generation,credential_epoch:2}}))),
+    async()=>jsonResponse(response(await f.token(),f.refreshToken)),
+    async()=>rawResponse('x'.repeat(65537),{status:200,headers:{'content-type':'application/json'}}),
+    async()=>rawResponse('synthetic-private-error',{status:503,headers:{'content-type':'application/json'}}),
+    async()=>rawResponse(null,{status:302,headers:{location:'https://never-follow.synthetic.invalid/'}}),
+  ];
+  for(const make of cases){
+    let attempts=0;const r=await runtime(f,{handler:async()=>{attempts++;return make();}});
+    try{await r.seed(await near(f));await rejected(r.stub.credentials());assert.equal((await r.meta()).state,'refresh_pending');
+      await rejected(r.stub.credentials());assert.equal(attempts,1);
+    }finally{await r.close();}
+  }
+});
+
+test('V05 actual SQLite aborts before pending prevent outbound; failure after Auth success preserves pending across restart',async()=>{
+  for(const phase of ['pending','completion']){
+    const f=await fixture();let attempts=0;
+    let r=await runtime(f,{handler:async()=>{attempts++;return jsonResponse(response(await f.token()));}});const directory=r.directory;
+    try{
+      await r.seed(await near(f));
+      const original=(await r.storage.exec('SELECT version,binding,expires_at,nonce,envelope FROM gateway_credentials_v1 WHERE slot=1'))[0];
+      const condition=phase==='pending'?"NEW.state='refresh_pending'":"OLD.state='refresh_pending' AND NEW.state='active'";
+      await r.storage.exec(`CREATE TRIGGER fixture_write_abort BEFORE UPDATE ON gateway_credentials_v1 WHEN ${condition}
+        BEGIN SELECT RAISE(ABORT,'SYNTHETIC_SQLITE_WRITE_FAILURE'); END;`);
+      await rejected(r.stub.credentials());assert.equal(attempts,phase==='pending'?0:1);
+      const expected=phase==='pending'?'isolated':'refresh_pending';assert.equal((await r.meta()).state,expected);
+      assert.deepEqual((await r.storage.exec('SELECT version,binding,expires_at,nonce,envelope FROM gateway_credentials_v1 WHERE slot=1'))[0],original);
+      await r.close();r=await runtime(f,{directory});await rejected(r.stub.credentials());assert.equal((await r.meta()).state,expected);
+      assert.equal(attempts,phase==='pending'?0:1);
+    }finally{await r.close();}
+  }
+});
+
+test('V06 a late successful refresh cannot overwrite trusted isolation, including after runtime restart',async()=>{
+  const f=await fixture(), entered=deferred(), release=deferred();let attempts=0;
+  let r=await runtime(f,{handler:async()=>{attempts++;entered.resolve();await release.promise;return jsonResponse(response(await f.token()));}});
+  const directory=r.directory;
+  try{
+    await r.seed(await near(f));const running=r.stub.credentials();const outcome=running.then(value=>({value}),error=>({error}));
+    await Promise.race([entered.promise,outcome.then(finished=>{throw finished.error??new Error('CUSTODY_EXPECTED_PENDING_DISPATCH');})]);
+    // LOCAL host-only SQL fault/control injection; no equivalent management method exists on the DO.
+    await r.storage.exec("UPDATE gateway_credentials_v1 SET state='isolated',op_id=NULL,reason='fixture_control_isolation' WHERE slot=1");
+    release.resolve();const finished=await outcome;assert(finished.error);assert.equal(finished.value,undefined);
+    assert.equal((await r.meta()).version,1);assert.equal((await r.meta()).state,'isolated');
+    await r.close();r=await runtime(f,{directory});await rejected(r.stub.credentials());assert.equal(attempts,1);
+  }finally{release.resolve();await r.close();}
+});
+
+test('V07 a timed-out refresh is not retried or replaced with the old JWT, even after process/runtime recreation',async()=>{
+  const f=await fixture();f.config.timeoutMs=250;let attempts=0;
+  let r=await runtime(f,{handler:async()=>{attempts++;await delay(600);return jsonResponse(response(await f.token()));}});const directory=r.directory;
+  try{
+    await r.seed(await near(f));await rejected(r.stub.credentials());assert.equal((await r.meta()).state,'refresh_pending');
+    await delay(650);assert.equal((await r.meta()).state,'refresh_pending');assert.equal(attempts,1);
+    await r.close();r=await runtime(f,{directory});await rejected(r.stub.credentials());assert.equal((await r.meta()).state,'refresh_pending');
+    assert.equal(attempts,1);
+  }finally{await r.close();}
+});
+
+test('V08 AEAD tampering or configuration replacement latches isolation; reverting configuration cannot revive old credentials',async()=>{
+  for(const cause of ['ciphertext','generation','wrapping-key','disabled']){
+    const f=await fixture(), token=await f.token(), original=structuredClone(f.config);
+    let r=await runtime(f);const directory=r.directory;
+    try{
+      await r.seed(token);
+      if(cause==='ciphertext')await r.storage.exec("UPDATE gateway_credentials_v1 SET envelope='AAAA'||substr(envelope,5) WHERE slot=1");
+      await r.close();
+      const configuration=cause==='generation'?{...original,generation:'00000000-0000-4000-8000-000000006098'}
+        :cause==='disabled'?{enabled:false}:original;
+      const wrappingKey=cause==='wrapping-key'?'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA':f.wrappingKey;
+      r=await runtime(f,{directory,configuration,wrappingKey});await rejected(r.stub.credentials());assert.equal((await r.meta()).state,'isolated');
+      await r.close();r=await runtime(f,{directory,configuration:original});await rejected(r.stub.credentials());assert.equal((await r.meta()).state,'isolated');
+    }finally{await r.close();}
+  }
+});
+
+test('V09 terminating workerd during an outstanding refresh loses the response but preserves the same pending operation across recreation',async()=>{
+  const f=await fixture(),entered=deferred(),release=deferred();let attempts=0;
+  let r=await runtime(f,{handler:async()=>{attempts++;entered.resolve();await release.promise;return jsonResponse(response(await f.token()));}});
+  const directory=r.directory;
+  try{
+    await r.seed(await near(f));
+    const outcome=r.stub.credentials().then(value=>({value}),error=>({error}));
+    await Promise.race([entered.promise,outcome.then(finished=>{throw finished.error??new Error('CUSTODY_EXPECTED_PENDING_DISPATCH');})]);
+    const pending=await r.meta();assert.equal(pending.state,'refresh_pending');
+    // Official Miniflare dispose terminates its owned workerd with SIGKILL; eviction merely waits for active work.
+    const start=performance.now();await r.close();assert(performance.now()-start<3000,'TERMINATION_DID_NOT_INTERRUPT_INFLIGHT_WORK');
+    const finished=await outcome;assert(finished.error);assert.equal(finished.value,undefined);
+    assert.equal(attempts,1);release.resolve();r=await runtime(f,{directory});
+    await rejected(r.stub.credentials());assert.deepEqual(await r.meta(),pending);assert.equal(attempts,1);
+  }finally{release.resolve();await r.close();}
+});
+
+test('V10 full EOF is required: trailing bytes, streamed overflow and a stalled valid JSON prefix never publish or retry',async()=>{
+  for(const mode of ['trailing','overflow','stalled-eof']){
+    const f=await fixture();f.config.timeoutMs=250;let attempts=0;
+    const r=await runtime(f,{handler:async()=>{
+      attempts++;let timer;
+      const prefix=mode==='overflow'?'x'.repeat(65000):JSON.stringify(response(await f.token()));
+      return rawResponse(new ReadableStream({
+        start(controller){
+          controller.enqueue(new TextEncoder().encode(prefix));
+          timer=setTimeout(()=>{try{
+            if(mode!=='stalled-eof')controller.enqueue(new TextEncoder().encode(mode==='overflow'?'x'.repeat(1000):'x'));
+            controller.close();
+          }catch{}},mode==='stalled-eof'?600:20);
+        },
+        cancel(){clearTimeout(timer);},
+      }),{status:200,headers:{'content-type':'application/json'}});
+    }});
+    try{
+      await r.seed(await near(f));const start=performance.now();await rejected(r.stub.credentials());
+      if(mode==='stalled-eof')assert(performance.now()-start>=150,'PUBLISHED_BEFORE_FULL_EOF');
+      await delay(650);assert.equal((await r.meta()).state,'refresh_pending');assert.equal((await r.meta()).version,1);
+      await rejected(r.stub.credentials());assert.equal(attempts,1);
+    }finally{await r.close();}
+  }
+});

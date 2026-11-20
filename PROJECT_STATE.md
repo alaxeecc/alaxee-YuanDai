@@ -1,5 +1,21 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：已实现[默认关闭的内部单 DO 凭据保管候选](services/memory-api/credential-custody/README.md)，状态仍为 **`LOCAL_SYNTHETIC_ONLY`**。官方本地 workerd／真实 SQLite 的 **V01–V10：10 passed／0 failed，exit 0，cleanup_confirmed=true**；覆盖全部取得入口 gate、refresh 前 durable pending／sync、整套新密文／递增版本落盘后发布、实际 SQL 写入中止、在途进程终止后同一 pending 阻断重试。无公开 token／管理 RPC、生产交接或云资源／部署，**`HOSTED_ADMISSION_NOT_ESTABLISHED`**、真实服务／恢复／PI-2 关闭状态不变。
+
+## 当前唯一工作单元：内部单 DO 凭据保管（本地实现与定向验证完成；真实启用未准入）
+
+- **明确批准：** `managed_gateway_credential_custody_local_act → approve_local_credential_custody` 覆盖官方本地 runtime、合成凭据、必要实现／验证与原 Draft PR 交付，不需重复批准。本次是前置共享项目签发根候选的内部模块，不是独立根 P01 的等价替换、第二调用／token 服务或新供应商；不存记忆、不改原适配器、PI-1.4–1.6／读取 SQL／P01／冻结报告。
+- **实际实现：** 新 `services/memory-api/credential-custody/`，固定 `managed-gateway-credentials.v1` 单对象 ID／binding，缺配置或新空存储均关闭；仅 `credentials()` RPC 返回 access bearer 与 publishable routing key，HTTP 404，没有 enrol／reset／admin／alarm。AES-256-GCM 整套 access＋refresh envelope、版本／期限／精确配置 tuple binding AAD；静态公钥 ES256／严格 JSON 验证指定 issuer／subject／session／generation／epoch，JWT exp 而非 Auth metadata 为准。真实首个 session／可信登记、安全交接和 Secret 生命周期没有实现；host-only seed 仅是本地测试权限，不是生产接口。
+- **生命周期与不确定性：** 所有取得入口和完成写入经短 `blockConcurrencyWhile` gate，Auth I/O 不持 gate；条件 SQLite 原子 pending／base version／tuple binding／随机 op 先 sync 才发一次固定 refresh POST，pending 时并发不发旧 JWT。完整 EOF／元组／签名验证后条件保存整套新密文、version+1 并 sync，发布前再查状态／期限。超时／丢响应／中止／重建不清 pending、不盲重试；激活后本地发布失败尝试持久隔离，隔离写失败则停止本对象，不能宣称未知写已持久。DO pending 不是数据库／全局撤销，epoch 与凭据版本不同；无跨 DO／Auth／PG 原子提交／exactly-once／旧快照防回滚保证。
+- **实际验证：** 9 个新 MJS 语法检查；`NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node services/memory-api/credential-custody/verify.mjs` 最终 V01–V10 全通过，failed/cancelled/skipped/todo 均 0、TAP 17910.246583 ms、exit 0，cleanup_confirmed=true／timed_out=false。12 个并发取得在 pending 时均拒绝；成功后新 runtime 解封完整 version 2 集；实际 SQLite RAISE(ABORT) 分别阻断 pending／completion，旧密文与元信息未半写；迟到结果不覆盖隔离；定时 abort、真实终止在途 workerd 后同一 pending/op 重建、篡改／换配置／disabled 锁存、流式 EOF／溢出／停滞均覆盖。22 是 synthetic refresh 调用次数，不是测试数或真实 Auth 请求；network_denials／unexpected_outbound／open_runtimes 全 0。开发期装载／RPC 驱动／redirect 兼容错误及 eviction 不能中断的失败如实保留于新说明，未删／放宽断言。旧 G／H／D／R／P／恢复套件与 CI 不重跑、不累计通过数。
+- **工具与本地边界：** 子包精确固定 jose6.2.17、Miniflare4.20260730.0／workerd1.20260730.1、esbuild0.28.2；已公开 npm 无脚本／audit／fund 安装 32 packages，原父包与身份依赖／lock 不改。测试清空环境，自有 0700 HOME／临时状态与标记；无路由的本地 driver 在 workerd 内调用真实 DO RPC，不是 public token endpoint。官方 dispose 终止本次自有 workerd 后才重建 SQLite；最终自有进程组／目录清理已确认，不对其他进程或云端全局残留作声明。
+- **严格证据与权限停点：** 本地 workerd／SQLite＋合成 JWT／Auth transport 不是托管持久复制／PITR、物理磁盘／复制失败、真实 Auth／Hook／native-session 当前性、PostgREST／业务 HTTPS／事务配置或生产凭据 handoff。没有真实 Auth／用户／会话／业务／记忆／配置／JWT／JWKS／key／Secrets／账单／日志读取、目标探测、云资源／binding／账号／session／Hook 创建、费用／部署／Ready／合并。已消费的目录读取与两次 CI 不续用，workflow `424704588` 回读 disabled_manually／总 runs 2，原 PR 正文 hash 保持；Worker20／Vercel12 未用且不可转移。独立加密备份／E01/E03/E04/E07、旧执行者排除、十一操作与整个 PI-1／PI-2 仍未验收。
+- **交付与下一步：** 父提交 `920790364770c3a9a6c95c1cc8959e2561e39f33`，只在固定 `arena/ea1d33df-alaxee-personal-intelligence` 独立提交／推送，经原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) OPEN／Draft／base main／无父 PR 评论交付、保留原正文；本次最终 SHA／远端状态以实际 Git／PR 回读为准。下一项集中审查真实签发／native-session 当前性、可安全核对的有效托管事务配置、最小可信初始交接与故障处置准入；不再为数量重跑旧组件，也不自动开启真实访问／资源动作，所需新边界须对应批准。单一伙伴／壁纸式世界与同一受治理云端记忆目标不变。
+
+## 前置托管 Auth 网关 SQL 候选检查点（9207903，历史）
+
+> 以下完整保留前置检查点；其中“Durable Object 仅设计／未运行”等描述当时状态。新的默认关闭本地凭据模块以上方与专项说明为准，不追认云端／真实 Auth／生产交接准入，不续用旧目录或 CI 许可。
+
 > 当前检查点：已完成[托管 Auth 网关本地候选](services/memory-api/MANAGED_GATEWAY_CANDIDATE.md)，状态 **`LOCAL_SYNTHETIC_ONLY`**。受限 Hook、可信服务 subject／指定 session／generation／epoch 登记与原 get/search 同事务前后 gate 已实现；临时 PG17.11 的 G01–G09 **9 passed／0 failed，exit 0，cleanup_confirmed=true，network_denials=0**。共享项目签发根仅作为不同新候选批准，不替换原独立根 P01。真实 Auth／PostgREST／Durable Object 未运行，原 `HOSTED_ADMISSION_NOT_ESTABLISHED` 与真实服务／PI-2 关闭状态不变。
 
 ## 当前唯一工作单元：托管 Auth 网关本地候选（实现与合成验证完成；真实接通未准入）

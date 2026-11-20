@@ -4,7 +4,7 @@
 >
 > 最新[托管准入复核](POSTGREST_READ_INTEGRATION.md#hosted-admission-review)：一次新获批目录读取已完成／许可已用完，候选角色与对象尚不存在，实际托管事务配置仍未知。Auth Hook 有原生自定义 role 的公开源码依据，但共享项目签发根、服务身份及刷新／撤销边界不等于原双 key 夹具；未启用／采用、未接通服务，不把本地集成配置直接当云迁移。
 >
-> 新增[托管 Auth 网关本地候选](MANAGED_GATEWAY_CANDIDATE.md)：共享签发根已获批为**不同的新本地 profile**，已实现受限 Hook、指定服务 session／generation／epoch 登记和原 get/search 同事务前后 gate，G01–G09 临时 PG **9 passed**。原适配器／P01／SQL 不改，仍未上云采用；Durable Object 仅为凭据持久串行化设计，未创建。此结果不补足上面的托管准入或实际 Auth／PostgREST 证据。
+> 新增[托管 Auth 网关本地候选](MANAGED_GATEWAY_CANDIDATE.md)：共享签发根已获批为**不同的新本地 profile**，已实现受限 Hook、指定服务 session／generation／epoch 登记和原 get/search 同事务前后 gate，G01–G09 临时 PG **9 passed**。原适配器／P01／SQL 不改，仍未上云采用。后续另获 `approve_local_credential_custody` 批准，已实现[默认关闭的内部单 DO 凭据保管候选](credential-custody/README.md)：加密整套凭据、所有取得入口短 gate、refresh 前 durable pending／sync、完成后版本 fencing／sync 才发布；官方本地 workerd／SQLite 的 V01–V10 **10 passed**。无公开 token 入口／管理 RPC，未创建云对象或实现生产可信交接；两组本地结果都不补足托管准入或真实 Auth／PostgREST 证据。
 
 **已实现的是默认关闭的服务端模块，不是已经可用的云端 Memory API。**
 

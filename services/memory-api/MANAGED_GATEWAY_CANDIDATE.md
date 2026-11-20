@@ -65,13 +65,17 @@ launcher 不接收外部目标／数据，子进程使用限定环境与固定�
 - **真正 HTTP／事务与有效权限：** PostgREST 签名验证、托管实际 schema／旧入口／ACL 全部可达面、有效事务结束与偏好覆盖／pool／丢回复行为未建立。本地 PG COMMIT 不替代它们；函数返回仍在 COMMIT 前，没有 `committed:true` 自报或写入／幂等许可。原适配器仍绑原 profile、默认关闭，本候选尚未接线。
 - **恢复与运营：** epoch 触发器不产生独立当前头或排除旧执行者的恢复设施；从旧备份恢复后仍必须满足隔离、防复活与独立证据要求。独立加密备份／E01/E03/E04/E07、十一操作、全链路成本和整个 PI-1／PI-2 未验收。
 
-## 4. 凭据生命周期：一个 Durable Object，仅设计，不创建
+<a id="credential-custody-local"></a>
 
-建议未来只用 **一个 Cloudflare 原生、稳定 ID 的 Durable Object** 持久、串行管理该网关的 access／refresh 凭据及非秘密版本状态；**不存记忆内容、不替代权威 PostgreSQL、不引入第三供应商**。普通 Worker 内存、多个对象／实例各自刷新或在重启时重用旧 token 都不合格。这里没有 DO 代码、资源／binding／Secret、账号权益或费用读取。
+## 4. 凭据生命周期：一个 Durable Object，默认关闭的本地实现
 
-必须实现并另行验证的最小状态机：
+用户随后批准 `managed_gateway_credential_custody_local_act → approve_local_credential_custody`，现已交付[内部 DO 代码与本地验证](credential-custody/README.md)：**一个 Cloudflare 原生、稳定 ID 的 Durable Object** 持久、串行管理网关 access／refresh 凭据及非秘密版本状态；**不存记忆内容、不替代权威 PostgreSQL、不引入第三供应商**。所有取得入口与完成写入经短 input gate，外部 refresh 前以条件 SQLite 写入 durable pending／base version／tuple binding／唯一 op 并 sync，完整验签后原子保存加密整套新凭据／递增版本并 sync，再经发布前复核返回。没有 public token HTTP、enrol／reset／admin RPC 或自动恢复。
 
-1. **isolated → active：** 可信建立主体／指定 session／当前登记，安全交接最小凭据；DO 持久记录登记 generation／epoch、凭据集版本和必要期限。不得持项目签名私钥或 service_role；实际保密存储、Secret 绑定和轮换尚未实施，不能把“有持久存储”当已解决安全托管。
+**V01–V10 实际 10 passed／0 failed，exit 0，cleanup_confirmed=true**，包含并发 pending、整套新凭据重启、实际 SQLite 写入中止、在途 workerd 终止与完整 EOF／超时。详情、开发期失败和精确限制见新说明；这些是本地合成 JWT／Auth transport 与官方 workerd／SQLite，不补充 §2 的 PG 结果为真实 Auth 链路。没有云资源／binding／Secret 创建、真实凭据／账号权益／费用读取，可信初始交接和处置通道仍未实现。普通 Worker 内存、多个实例各自刷新或重启时清 pending／盲重试都不合格。
+
+以下最小状态机要求继续适用；本地 seed 不是第 1／5 项生产控制面实现，托管证据与准入仍待补齐：
+
+1. **isolated → active：** 可信建立主体／指定 session／当前登记，安全交接最小凭据；DO 持久记录登记 generation／epoch、凭据集版本和必要期限。不得持项目签名私钥或 service_role；本地 AEAD envelope 已实现，但真实可信交接、Secret 绑定和密钥轮换尚未实施，不能把“有持久存储”当已解决生产安全托管。
 2. **active → refresh_pending：** 在任何外部 Auth refresh **之前**，用本地原子事务保存 pending、唯一操作 ID、基础版本／登记元组；所有凭据取得／刷新入口检查此状态并串行，不继续向并发请求发放旧 access token。操作 ID 不是 Auth 已支持幂等的证明。
 3. **确定成功 → active：** 只在完整响应验证、主体／session／登记元组仍匹配后，原子保存整套新凭据及递增的凭据集版本，再对外释放。写入失败或返回身份改变则不发布；登记 epoch 与 DO 凭据集版本不是同一个计数，不能把每次刷新当新授权。
 4. **任何不确定 → 保留 pending／isolated 并停止：** 超时、丢回复、对象重启、异常／并发重入、平台限额或 Auth 已轮换但新凭据未落盘，均不能盲重试旧 refresh token，也不能因旧 access JWT 未过期就继续服务。重启必须先读持久状态，不能清 pending／重新初始化为 active。即使崩溃发生在尚未发送前，只要无法证明，就接受暂不可用而不猜测。
@@ -83,6 +87,6 @@ SQLite 的事务不能和外部 Auth refresh 一起提交；一个对象也不�
 
 ## 5. 交付与下一停点
 
-本单元沿固定分支 `arena/ea1d33df-alaxee-personal-intelligence`，父提交 `65364cbc8afe973e55e26c553888b83779bf8003`，经原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 独立提交／评论交付，不改旧正文、不 Ready／合并／部署；实际提交 SHA 以 PR 交付评论和 Git 回读为准。
+前置 SQL 单元沿固定分支 `arena/ea1d33df-alaxee-personal-intelligence`，父提交 `65364cbc8afe973e55e26c553888b83779bf8003`，已由 `920790364770c3a9a6c95c1cc8959e2561e39f33` 经原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 独立提交／评论交付。本次凭据保管单元以前述 `9207903` 为父提交，仍只同一固定分支／原 Draft PR 交付，不改旧正文、不 Ready／合并／部署；本次实际提交 SHA 以 PR 交付评论和 Git 回读为准。
 
 本地新增风险已有上述验证，不为堆数量继续重跑旧套件。下一步应集中审查真实原生签发／session 当前性、有效事务配置的安全核对途径，以及最小 Auth／对象权限／凭据生命周期准入与失败停点；必要真实访问／资源动作须取得对应授权，已消费目录读取和两次 CI 许可均不续用。**在这些依据建立之前，本候选不能接到真实记忆或作为已可用云服务。**
