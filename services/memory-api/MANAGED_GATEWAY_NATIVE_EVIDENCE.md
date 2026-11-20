@@ -195,3 +195,11 @@ Agent因此不写一个假装已就绪的native适配器，不索取完整配置
 本单元只做四文档的结构／本地与固定外部链接／单源码指纹／草稿发布区间与不含项目资料／历史保持／凭据形状／diff及Git交付核验，**运行测试0**。原native模型14组、B六时序、strict witness及有意exit2、G／V／H／D／R／P01–P12与恢复／CI全部不跑不累计；原SQL／Hook／RPC／custody／适配器／PI-1.4–1.6／依赖lock／工作流／冻结报告均不改，无安装、真实Auth／JWT／PG／PostgREST／HTTP。
 
 无项目工具调用、目标配置／用户session／业务或记忆／凭据／JWT／JWKS／key／Secrets／日志／账单读取、真实登录／刷新／端点探测、云资源／binding／账号／Hook创建、支持联系／工单、费用／部署／CI／Ready／合并。前置§7“连接器未触及”仅为当时范围，本轮上述一次工具目录发现单列，不冒称连接器调用0。六项显示声明与Hook「未配置」不动，固定分支以f7ce994为父独立提交／推送并补原Draft PR6评论，原正文保留。**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变；下一边界是公开发帖同意，不是更多零散技术参数或真实项目许可。**
+
+### 8.4 后续单次发布已获准，但当前GitHub集成拒绝创建（不冒称已发出）
+
+§8前述为d05d05d文档交付时的草稿状态；随后用户明确选择`native_capability_public_question_once=approve_public_question_once`、skipped=false。Agent仅对原批准标题85bytes／正文3597bytes作一次createDiscussion，之前先持久记录单次发送意图；**gh exit1，原错`Resource not accessible by integration`，未返回讨论ID／URL，创建成功未证实**。未重复create、换issue／渠道、跟帖／编辑／关闭／创建支持工单。一次只读近期公开讨论元信息确认（最多10条）未见完全同标题，不能据有限结果证明不存在／未创建；未读取其他正文或发帖账号私人资料，无可用ID作逐字创建回读。
+
+[原题文、单次授权与失败记录](MANAGED_GATEWAY_CAPABILITY_QUESTION.md#capability-question-dispatch-record)保留原批准PUBLIC区间逐字与SHA-256；当前`BLOCKED_BY_GITHUB_INTEGRATION`／`CREATION_NOT_VERIFIED`，本次发送尝试及确认已结束，批准不自动续作重试或其他渠道许可。拒绝仅说明当前Arena GitHub集成这一次跨仓库发布权限不足，不是目标Auth／配置／数据错误，不是托管能力答案或用户GitHub账号没有发帖资格的证明；也不能承诺重连必然获得第三方仓库权限。若恢复代发，需要先处理Arena GitHub连接／授权，再确认未知原帖与后续动作；不索取密码／token，不自动要求更大权限或派用户改数据库／另找管理员。
+
+本后续仅四Markdown记录与限定交付验证；首次文档QA因候选写「无讨论ID／URL」未满足统一「未返回讨论ID／URL」精确断言而exit1，仅统一措辞、保留原断言后重核，不重发／重复确认读，不计运行安全测试。运行测试0／新源抓取0／项目或连接器调用0／新CI0；旧研究／源码／套件不重跑、不累计，原SQL／Hook／RPC／custody／strict witness与exit2／B／native模型／适配器／依赖／工作流／冻结报告不改。没有平台答复或真实接入证明；原业务／登记／≤300秒／custody隔离／P01／独立恢复等边界全部保留，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变，不因用户允许发帖自动启用Hook或真实服务。**

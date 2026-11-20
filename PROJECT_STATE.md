@@ -1,5 +1,16 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：用户已明确批准[一次原题文公开能力询问](services/memory-api/MANAGED_GATEWAY_CAPABILITY_QUESTION.md#capability-question-dispatch-record)，但唯一一次创建调用被GitHub拒绝：**`Resource not accessible by integration`／exit1，未返回讨论ID／URL，`BLOCKED_BY_GITHUB_INTEGRATION`／`CREATION_NOT_VERIFIED`**。没有可验证的发帖成功，不能说已发出／等待平台答复；未重试、换渠道、自动轮询或扩大项目权限。当前阻塞是Arena GitHub集成的对方仓库发布权限，不是用户需猜技术参数，亦非平台native能力答案；要恢复代发须先处理GitHub连接／授权并确认原帖，重连不保证第三方仓库权限。真实接入仍关闭，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
+
+## 当前唯一工作单元：已批准的单次公开能力询问发布尝试（已记录权限拒绝；未证实发布成功）
+
+- **批准／范围：** `native_capability_public_question_once=approve_public_question_once`，skipped=false／customResponse=null；原批准基线d05d05d，题文仅PUBLIC区间：标题85bytes、正文3597bytes，正文SHA-256 `a4a0cf31e4ff1faa060917614944f08b47f3c639e99d7524d2fd407970d092c6`，title+NUL+body SHA-256 `6d341f3995eea647e9640e2a2ed6786e655eba4e841589936f8c23a3abb5ea0b`。不附本仓库／项目／用户session／配置实值／凭据／数据；单次讨论与创建回读，不含自动跟帖／编辑／关闭／换渠道／工单／费用。没有再次向用户索要相同技术内容批准。
+- **实际执行／保留失败：** 先持久记单次发送意图并fsync，再仅一次gh api graphql createDiscussion至已核supabase/supabase Questions；gh exit1、原错`Resource not accessible by integration`，未取得讨论ID／URL，未有成功题文回读。随后仅一次有界只读确认最近最多10条公开讨论元信息，实际10条无完全同标题；不证明未创建／不存在，不取其他正文或账号私人资料。创建尝试1／自动重试0／换渠道0／确认读1；本次尝试已结束，不自动重发。该拒绝不证明用户GitHub账号无资格，不是目标项目403／Auth失败／平台不支持的答案，也不承诺重连解决第三方仓库权限。
+- **本地交付／验证：** 只改询问记录、本状态、native说明§8.4与候选§6.14尾注四Markdown；原PUBLIC题文逐字保留／指纹核、错误与未知状态可见，做限定结构／链接／历史保持／凭据形状／diff／Git交付核验。运行测试0／新公开源码0／连接器或项目调用0／目标请求0／新CI0，不重跑／累计原native14组／B六时序／strict witness与exit2／其他旧套件；原代码／SQL／Hook／RPC／custody／适配器／依赖lock／工作流／冻结报告全部不改，无安装。
+- **下一真实边界／权限：** 当前无法以该集成完成代发；若要继续须先在Arena处理GitHub连接／授权（可重新连接，但不保证获得对方仓库权限），之后先确认未知原帖与动作范围，不自动再发或改用新账号／token／渠道。不索取密码／PAT／OAuth／2FA，不要求用户改数据库／安全参数或另找管理员；草稿保留，不把可选手动发布当成已派用户任务。没有已核平台答复／完整native来源／有效策略／实际最后检查证明；无真实配置／用户session／业务或记忆／凭据／JWT／JWKS／key／Secrets／日志／账单、登录／刷新／端点探测、资源／binding／Hook／费用／部署／CI／Ready／合并。原B／登记／业务／≤300秒／custody／P01／恢复门槛和消费完的旧许可不变；固定Arena分支以`d05d05d57ff2a57baa990470814801bfa8a9d47f`为父独立提交／推送、原Draft PR6评论交付／正文保留，最终SHA以Git与交付评论为准，真实服务／PI-1／PI-2仍未验收。
+
+## 前置窄化来源与未发送草稿检查点（d05d05d，历史；其后一次批准／发帖权限拒绝见上）
+
 > 当前检查点：[公开Settings／工具目录安全来源收口](services/memory-api/MANAGED_GATEWAY_NATIVE_EVIDENCE.md#native-capability-gap)已完成；仍没有已证明可用的完整native／有效策略与最后检查窄通道，不再用同类模拟／重复核对冒充接入进展。已准备[一次不含项目资料的公开能力询问](services/memory-api/MANAGED_GATEWAY_CAPABILITY_QUESTION.md)，**DRAFT_NOT_SENT、尚未对外发布**。通过用户GitHub账号发帖会公开账号身份，须单独决定；不要求用户猜安全参数，真实项目／Hook仍关闭，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
 
 ## 当前唯一工作单元：当前窄化来源收口与一次公开能力询问草稿（文档完成；新公开沟通待明确同意）
