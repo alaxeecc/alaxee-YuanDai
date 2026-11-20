@@ -330,3 +330,40 @@ test('G09 local control cannot reset or regress epochs, and disable/re-enable do
   const current = await issue(); assert.equal(current.pi1_gateway.credential_epoch, epoch + 2);
   ok(request(), await read(request(), { gateway: current })); await clean();
 });
+
+test('G10 unrelated Hook calls preserve ordinary claims without waiting for a registry writer or receiving authority', async () => {
+  await enroll(); const epoch = await registryEpoch();
+  const inputs = [
+    claims({ sub: subjects.a, session_id: S.sessionA }),
+    claims({ session_id: machine.nextSession }),
+    claims({ iss: 'https://other.synthetic.invalid/auth/v1' }),
+  ].map(input => ({ ...input, user_metadata: { role, pi1_gateway: { credential_epoch: 99 } },
+    pi1_gateway: { profile, generation: machine.generation, credential_epoch: 99 } }));
+  const writerLock = async () => Number((await admin().query(`SELECT count(*)::int AS n FROM pg_locks
+    WHERE pid=pg_backend_pid() AND locktype='advisory' AND classid=1446972231::oid AND objid=1::oid
+      AND mode='ExclusiveLock' AND granted`)).rows[0].n);
+  await admin().query('BEGIN');
+  try {
+    await admin().query("UPDATE pi1_mgw_control_v1.gateway SET state='revoked',credential_epoch=credential_epoch+1");
+    assert.equal(await writerLock(), 1);
+    for (const input of inputs) {
+      const h = await hookClient();
+      try {
+        await h.query('BEGIN');
+        // No wall-clock speed assertion: a wait on the still-held writer lock must fail, never be hidden.
+        await h.query("SET LOCAL lock_timeout='250ms'");
+        const r = await h.query('SELECT pi1_mgw_hook_v1.custom_access_token($1::jsonb)::text AS body',
+          [JSON.stringify({ user_id: input.sub, claims: input, authentication_method: 'token_refresh' })]);
+        const output = JSON.parse(r.rows[0].body).claims;
+        assert.deepEqual(output, Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'pi1_gateway')));
+        assert.equal(output.role, 'authenticated'); assert.equal(output.pi1_gateway, undefined);
+        assert.equal((await h.query("SELECT count(*)::int AS n FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory'")).rows[0].n, 0);
+        assert.equal(await writerLock(), 1, 'MGW_UNRELATED_CALL_MUST_FINISH_BEFORE_WRITER_UNLOCKS');
+      } finally { await h.query('ROLLBACK'); await h.end(); }
+    }
+  } finally { await admin().query('ROLLBACK'); }
+  assert.equal(await registryEpoch(), epoch); // Neither ordinary calls nor the rolled-back writer changed registration.
+  const gateway = await issue(); assert.equal(gateway.role, role);
+  ok(request(), await read(request(), { gateway }));
+  assert.equal(await cursors(), 0); await clean();
+});

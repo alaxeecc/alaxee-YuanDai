@@ -19,7 +19,7 @@
 | 当前网关 gate | 在解释／信任调用者 `p_identity` **之前**，核实际 login／事务角色／POST／READ COMMITTED、claims 类型及界限、issuer／subject／session／audience、当前登记状态／generation／epoch 和合成会话当前性；业务返回之后再核一次。不把网关 subject 当用户或 Owner |
 | 原业务复用 | `run_managed_read` 只调用原封不动的 `pi1_memory_rpc_private_v1.run_read` 完成用户绑定、当前授权、get/search、游标与清理。末尾 gate 失败抛出异常，整个 SELECT 的事务效果回滚；不另建调用服务或 token 服务 |
 | 防绕过 | 新外层 invoker、内层受限 definer；撤销 PUBLIC 默认 EXECUTE。内置 anon／authenticated／service_role 即使可由合成 authenticator 切换，也不能调用新入口。仅在此新一次性数据库中撤销网关对原未加 gate wrapper／run_read 的 EXECUTE，原 SQL 文件不改 |
-| 本地撤销排序 | 登记读取／Hook 用固定共享事务 advisory lock `(1446972231,1)`；登记 INSERT／UPDATE 的语句触发器用排他锁，持有到事务结束。取锁后才读取登记，等待中的调用须看到已提交撤销；已完成函数的读取仍阻止登记写入，直到其 COMMIT |
+| 本地撤销排序 | RPC／可能提升的 Hook 权威登记读取仍用共享事务 advisory lock `(1446972231,1)`；登记 INSERT／UPDATE 用排他锁到事务结束。Hook 另有[只拒绝、不授权的无锁预筛](#hook-lock-isolation)，不匹配的普通会话不等待此锁；匹配者仍取锁后重新读取全部资格，看到已提交撤销，并持锁到 COMMIT |
 | 本地防复活 | 登记任何其他字段改变都必须递增 epoch，epoch 不能倒退；DELETE／TRUNCATE 被拒绝。停用后原样重启不复活旧 claims。此约束不抵御超级用户绕过触发器，也不证明整库回滚／备份恢复后的独立当前性 |
 
 `pi1_mgw_native_fixture_v1.sessions` **只是本测试显式填入的 subject／session／active／expires_at 投影**，不是 `auth.sessions`，没有安装 Auth 或模拟其内部刷新协议。没有在该投影上安装同类锁触发器去假装平台会配合；它的末尾复核与真实 Auth 的事务／时限语义必须分开理解。
@@ -59,6 +59,23 @@ launcher 不接收外部目标／数据，子进程使用限定环境与固定�
 实际修复历史保留：首次 1 pass／8 fail，是新合成 Hook 角色缺少 CONNECT；仅补该角色连接权限。第二次 1 pass／8 fail，是新测试误将原 seed 的 4 条管理员绑定当作泄漏；保留原夹具，改为先确认 `[4,0,0]` 管理员基线，再要求所有绑定表完整前后不变且 authenticator 绑定为零，未减掉清理断言。随后 9 pass；静态复核补 Hook 的 READ COMMITTED 拒绝与相应反例后，得到上述最终 9 pass。无失败被 skip／删断言，未改原安全 profile 来配合结果。
 
 未重跑原 H／D／R suites、P01–P12、恢复实验或 CI；历史结果不合并成新的“总通过数”。原工作流继续停用，没有第三次 CI 许可／运行。
+
+<a id="hook-lock-isolation"></a>
+
+### 2.1 后续修复：普通未登记会话不再排队等待登记写锁
+
+本节为 `0ced9ec` 之后的新局部修复；§6 各次「仅文档／不重跑 G」保留为当时范围，不覆盖本轮实际 SQL 及 G10 回归。
+
+本次按既有低风险仓库委托继续审查普通登录影响，发现旧 Hook 在判定 subject／session／issuer 是否属于网关之前，就取得共享登记锁。受信任写入持有排他锁时，无关的普通事件也会等待，甚至触发超时；不是用户缺少配置。固定公开 [Auth PG Hook dispatcher](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/hooks/hookspgfunc/hookspgfunc.go#L87-L115)会沿传入事务执行并设置 statement_timeout，文件默认值为 2 秒；这解释了锁等待可能影响签发，但**不是目标超时／构建或真实登录行为证明**。该文件 2634 bytes、SHA-256 `994feef154423665795a1756a073a2c7a3b1708fcf87ee8c330af2a821e37d5b`；仅在内存定向核公开源码，未安装／执行 Auth。
+
+修复仅在本地 Hook 的取锁之前增加 **deny-only MVCC 预筛**：可信登记没有同一 subject／session／issuer 时，只返回清除保留字段后的普通 claims。这个无锁读取绝不授予网关能力；若恰逢并发登记，该次可以保守地不提升，不能据此让客户端盲刷新重试。元组匹配者仍执行原共享锁、锁后重新读取与全部状态／epoch／期限／合成会话检查。RPC 的前后 gate、登记锁至 COMMIT、ACL、原业务 SQL 与全部旧断言均保留；没有新增 Auth 原生锁合作，也未修复原生检查至 COMMIT 的缺口。
+
+新增 **G10**：真实新临时 PG 内，写事务已更新登记但未提交、仍持排他锁；分别调用普通另一 subject、新 session、合成外源 issuer 三种 Hook 输入，每个设置 `lock_timeout=250ms`。要求调用成功且原普通 claims 完整保留、保留顶层字段清除、不提升 role、不持 advisory lock，并确认写者仍持原锁；最后回滚写者、核 epoch／绑定／游标不变且正常网关仍可用。这里的 250ms 是锁等待失败界限，不是整次调用耗时保证；合成外源事件也不声称可由真实 Auth 产生。未改的 G07 同轮继续证明匹配元组必须等待、锁后见撤销，以及 RPC 持锁到 COMMIT。
+
+- **修复前先复现：** 加 G10、未改 SQL 时，G01–G09 通过，G10 以 `55P03 / canceling statement due to lock timeout` 失败；**9 pass／1 fail，exit 1，8343.999375 ms**，cleanup_confirmed=true、timed_out=false。没有把失败当通过或 skip。
+- **修复后最终：** `node --check services/memory-api/managed-gateway.test.mjs` 通过；`NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node services/memory-api/verify-managed-gateway.mjs` 为 **G01–G10：10 pass／0 fail／cancelled／skipped／todo，exit 0，7523.619799 ms**，cleanup_confirmed=true、timed_out=false、hook_connections=0、network_denials=0。PG170011、TCP 空、fsync／sync on；复用已安装的固定本地依赖，无安装或 lock 改动。
+
+前述 §2 的 9 项结果保留为历史，不与本轮／V／H／D／R 累加。此次只改候选 SQL、其测试、本说明与 PROJECT_STATE；原适配器、读取 SQL、PI-1.4–1.6、P01–P12、依赖／lock、工作流／冻结报告和 DO 实现不动。没有重跑 V／H／D／R、真实 Auth／PostgREST／HTTP／TLS／恢复／CI，没有目标读取或云写入。Hook「未配置」仍只是用户回传，真实项目不启用；这一局部并发修复不等于全部普通登录兼容性、有效配置、原生当前性、可信交接或托管准入已成立。
 
 ## 3. 仍未建立的托管保证
 
