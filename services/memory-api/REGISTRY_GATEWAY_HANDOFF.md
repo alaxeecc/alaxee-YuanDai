@@ -206,3 +206,13 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin NODE_OPTIONS= NODE_DISABLE_COMPILE_CACH
 sender只是可信内部seam；本地fixture经Miniflare私有合成桥接调用原stop SQL，不是生产writer或管理身份。完整transport成功、另行观察原精确COMMIT／当前登记匹配或变化，都不修改本日志、不释放pending、不发凭据；`registryStopConfirmed/authorizationGranted/credentialsPublished/hostedAdmission`恒false。本地持久记录不能证明独立当前主库／连续历史或恢复，全系统固定停止上界仍无。
 
 下一先有界收敛原持久意图→原op只读精确观察→仅私有原操作结算事实持久化的接线／验收；缺回执仍未知，不清槽／重发／发布，不把历史COMMIT当当前性或授权。真实控制认证／最小ACL、初始session来源／安全交接／唯一holder、全旧入口／用户业务／当前登记与发布、Secret生命周期、独立当前头／连续性／旧执行者排除／恢复继续开放；所有真实账号／Hook／ACL／Secrets／部署、新数据资源费用和实质保证取舍仍须具体方案后集中取得决定，不让用户猜参数／找token或继续查帖。
+
+## 11. 本地原op观察／私有事实日志的准确交接点
+
+§10保留c78的当时下一步；[本轮日志与证据](REGISTRY_STOP_SETTLEMENT_LOCAL.md)已验证原pending→精确原op只读观察→另表保存，仅新增私有历史，不修改／清理原意图、不重试stop或取得发布资格。默认关闭的内部status／零参数observe不接受调用方选择op／成功布尔值；完整原profile-object-target-op／十一字段前后像、本次序号均绑定，observing先事务／sync才一次观察，原observer实际READ ONLY COMMIT／关闭后再记录／sync。本次写确认只属于本次observe，status／重建不补认旧ACK；历史精确COMMIT／当时匹配／独立当前性分开，生产停用／授权／发布／当前性flags全false。
+
+缺回执／另op回执／相同revoked／高epoch、超时／observer故障或自己COMMIT未确认，不证明原COMMIT或回滚；最后observing跨实际workerd终止／同SQLite新runtime仍不重观／覆盖，旧观察者随后COMMIT／结果迟到不复活。旧历史可追加新的显式只读快照，最多64次、不自动重试／清理；旧精确历史不被后来absence抹除。ctx／配置／桥接仍可信前提，echo／同库UUID／xid／receipt／SQLite不是生产来源认证或独立当前头；完整恶意seam与整体回退不在保护内。
+
+最终RGS01–20 **20pass／0fail／0cancelled／exit0／41509.008913ms**，清理确认，旧suite／SQL／observer／intent／bootstrap／custody／原用户业务、B／native／strict及exit2不改不重跑。[RGS14红绿](REGISTRY_STOP_SETTLEMENT_LOCAL.md#registry-stop-settlement-regression)：有界原RPC唯一19／1→只移总race仍19／1→只修新原语为gate内sync直接await／无竞争timer、timer仅外部一次观察且最终gate前撤销→20／0；五份见证第三至五轮不变。存储不合作时不能强迫结算，毫秒期限不是全系统可靠停用上界，ban／logout也不等登记撤销。
+
+下一先只读收敛受保护控制入口的可信来源／最小权限、当前登记与发布前置缺口及具体准入方案，不以更多局部测试替代真实准入。真实控制身份、初始session来源／安全交接／唯一holder、全旧入口／原用户业务／发布前门、Secret生命周期、独立当前头／连续性／旧执行者排除／恢复仍开放；sealed-unreleased不发布。真实账号／Hook／ACL／Secrets／部署、新数据资源费用或实质保证取舍仍须具体影响／推荐／验证／失败停点后集中决定，不让用户猜参数／找token／查帖；公开问询继续暂停，原一次性许可不续用。

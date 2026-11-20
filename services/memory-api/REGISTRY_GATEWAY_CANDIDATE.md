@@ -154,3 +154,13 @@ RS01–17最终**17／0／exit0／4136.117551ms、cleanup_confirmed=true**；[RS
 这是本地日志和新临时PG的合成桥接，不是生产控制writer、控制身份认证或托管当前来源。原SQL／observer／RS17、RB15／RP16／RG12／V17、用户业务权限、B／native／strict及exit2、依赖／工作流不改不重跑，本轮无安装／云操作／CI。全部生产停用／授权／发布flags恒false；ban／logout仍不等于登记撤销，JWT≤300秒不是全系统固定停止上界。
 
 下一先有界收敛原持久意图→只读原op精确观察→仅私有原结算事实持久化，不清未知pending／不重试stop／不发布；真实控制认证／最小ACL、初始session来源／唯一holder／旧入口与发布接线、Secret生命周期、独立当前性／恢复仍缺。真实账号／Hook／ACL／Secrets／新数据资源费用／部署或实质保证取舍继续先给具体方案再取得决定，公开问询暂停与原一次性许可边界不变。
+
+## 10. 原op只读观察与私有事实保存：不清意图、不把旧快照当当前授权
+
+§9保留c78的当时下一步；[本轮私有观察日志](REGISTRY_STOP_SETTLEMENT_LOCAL.md)已接通原持久pending→同一原op／完整十一字段前后像→未改observer自己的实际READ ONLY COMMIT／关闭→另表保存。观察前先在真实SQLite事务／sync记录本次序号及完整原意图，gate外一次受信观察，返回须严格绑定原profile／object／target／op／全像和序号，再事务内核整份旧历史／原行、仅本次转recorded／真实sync。原意图无UPDATE／DELETE，无stop sender／任意settle输入／clear／release。
+
+保存的历史精确COMMIT与`currentRowMatchedWhenObserved`只是当次快照；独立当前性／生产停用／授权／发布仍false。无回执、另op／相同revoked／高epoch、timeout／观察自己COMMIT未知／实际ROLLBACK tag不证明原COMMIT或回滚；observing跨实际workerd重建仍不重观／覆盖，迟到旧结果不复活。status／重建不补认旧write ACK，已有精确历史不因后来缺receipt而抹除。固定可信seam／echo／同库材料不是控制认证或独立当前主库；恶意宿主／一致假历史与整体旧快照仍不防。
+
+最终RGS01–20 **20／0／0cancelled／exit0／41509.008913ms、cleanup_confirmed=true**，与RGI／RS等分开。[RGS14反例及未成功尝试](REGISTRY_STOP_SETTLEMENT_LOCAL.md#registry-stop-settlement-regression)保留：有界观察RPC唯一19／1，仅移总race仍19／1，最终只修新原语将timer严格限gate外得20／0，五份见证第三至五轮逐字不变。gate内sync须真正返回后再核期限，不承诺强制结束不合作存储或全系统固定停用上界。旧SQL／observer／intent、原用户权限、B／native／strict／exit2、依赖／工作流不改不重跑，无安装／云操作／CI或生产入口。
+
+下一先只读收敛可信控制入口／最小权限、当前登记与凭据发布接线的缺口和具体准入方案，不以本地20项替代真实控制身份／初始session来源／唯一holder／Secret生命周期／旧执行者排除／独立当前头与恢复。sealed-unreleased不发布；真实账号／Hook／ACL／Secrets／部署、新数据资源费用或实质保证取舍继续具体方案后集中决定，公开问询暂停与已消费许可边界不变。
