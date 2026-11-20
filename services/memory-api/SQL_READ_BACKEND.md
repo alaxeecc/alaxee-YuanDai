@@ -1,6 +1,6 @@
 # get/search 单事务 SQL 合成切片
 
-> 后续：用户已明确 Free / 无付款方式及应用 Actions/workflows 读写，正在准备[一次性真实 PostgREST 合成集成](POSTGREST_READ_INTEGRATION.md)。当前仍未运行新 CI；本报告下方 D01–D20 与 §6.1 停点均保留历史口径，最终新结果以链接报告/PROJECT_STATE 的实际回读为准，不扩张云端权限。
+> 后续：[一次性真实 PostgREST 合成实现及实际停点](POSTGREST_READ_INTEGRATION.md)已交付；唯一 CI 尝试因完整提交说明与平台追加 trailer 不兼容而 skipped，未分配 runner/执行步骤，P01–P12 未运行，工作流已停用且不自动重跑。用户的 Free/无付款方式确认和本报告下方 D01–D20 / §6.1 历史均保留，不把 skip 当通过/额度耗尽或扩张云端权限。
 
 **本轮已从手写数据库响应推进到真实 PostgreSQL 执行，但仍不是云端服务或生产迁移。**
 

@@ -1,6 +1,6 @@
 # 真实 PostgREST 读取链路：一次性合成 CI
 
-> 当前状态：`READY_FOR_ONE_CI_ATTEMPT_NOT_RUN`。新增实现及提交前静态检查完成；**尚无 P01–P12 运行结果**。原 D01–D20 的进程内桥证据不改写、不累计分数。最终实际运行 ID / SHA / 结果在本报告回填。
+> 当前状态：`CI_ATTEMPT_SKIPPED_NO_TESTS_WORKFLOW_DISABLED`。一次 push 已创建 run，但因我写的完整提交说明精确比较不兼容平台追加的 Co-authored-by，job 被跳过。**尝试 1/1，runner 分配 0、执行步骤 0、P01–P12 未运行**；工作流已 `disabled_manually`，修正条件但不自动重跑。原 D01–D20 证据不改写、不累计分数。
 
 ## 1. 准入依据与一次性边界
 
@@ -12,7 +12,7 @@
 
 ## 2. 组件、传输与不变部分
 
-- [一次性工作流](../../.github/workflows/memory-postgrest-once.yml)：标准 `ubuntu-24.04` x64，一个 job / 10 分钟；只固定 Arena 分支的指定提交标记 + 工作流路径 push 触发，无 PR / schedule / workflow_dispatch / workflow_run / matrix / retry。观察到本次运行后停用。不是持续 CI 或 main 上线。
+- [一次性工作流](../../.github/workflows/memory-postgrest-once.yml)：配置标准 `ubuntu-24.04` x64，一个 job / 10 分钟；只固定 Arena 分支的指定提交标记 + 工作流路径 push，无 PR / schedule / workflow_dispatch / workflow_run / matrix / retry。此次 skip 后已停用；修正为允许自动 trailer 的标记前缀 + checkout 后精确 subject 核对，并固定原事件 before-SHA，使后续 push 也不能继承本次执行许可。修正版未运行，不是持续 CI 或 main 上线。
 - 官方 `actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683`（v4.2.2）和 `actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020`（v4.4.0）；运行 Node **22.22.3**。runner 标签不是不可变整机镜像证明。
 - 官方 [PostgREST v14.18](https://github.com/PostgREST/postgrest/releases/tag/v14.18)，源码 `6fafa601d13b15f9875e3a70e733ddd6f38f633e`；发行包 4,364,832 bytes、SHA-256 `98de1c0be7787aea5f5e11a25f303ea0077634d6fc1000b687bfa825fd27d299`。CI 必须核大小/完整包 hash/唯一成员后才解包执行；[官方打包定义](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/.github/workflows/release.yaml)匹配单个 `postgrest` 文件。不是 npm 同名第三方包装器，也不是实际 Supabase 托管版本观察。
 - 原 lock 固定的 PostgreSQL **17.11** / `@embedded-postgres/linux-x64@17.11.0-beta.19`、`pg@8.23.1`、SDK **2.119.0**、jose **6.2.17** / API 校验器保持。仅对四个必要包目录 `npm ci --ignore-scripts --no-audit --no-fund`；不执行 vendor install scripts，不更新 lock。
@@ -49,11 +49,17 @@ P08/P09 是明确故障注入，不是自然网络事故或任意平台配置证
 
 结果输出为 TAP 和有界 `POSTGREST_SYNTHETIC_RESULT` 原生 Check annotation，仅合成版本/hash/计数/清理状态，不含请求/凭据正文。这样可从 `api.github.com` 读取证据，不为日志包跳转另开网络域/追加写权限/上传产物。没有把代码静态存在写成运行通过。
 
-## 4. 实际执行（待回填）
+## 4. 实际尝试与停点：未执行测试
 
-- 本地：`node --check` 三个新 MJS、`git diff --check`、两个 workflow shell block 的 `bash -n`、两项 launcher 拒绝控制（非 CI / attempt=2）、7 路径/12 方法/本地链接/原 SQL 及历史正文/原 PR 正文 hash 保持检查通过，标记 `POSTGREST_ONE_CI_PREPARE_QA_PASS`。环境无独立 YAML parser/actionlint，未为此安装依赖；工作流结构/表达式/权限/触发与超时做限定静态检查，不冒充完整 linter。旧 D01–D20 / R01–R16 不重跑，P01–P12 本地执行 0。
-- CI：**0/1，尚未 push 触发提交；P01–P12 未执行**。准备只用一次标记 `pi1-postgrest-synthetic-01`；触发提交精确 SHA、run/job/check ID、状态/计数、工作流停用结果以实际 API 回读为准。
-- 运行若失败/配额阻止：记录停在哪一步、实际执行了多少，不修改结果或自动重跑。
+- 本地：`node --check` 三个新 MJS、`git diff --check`、原两个 workflow shell block 的 `bash -n`、两项 launcher 拒绝控制（非 CI / attempt=2）、7 路径/12 方法/本地链接/原 SQL 及历史正文/原 PR 正文 hash 保持检查通过，标记 `POSTGREST_ONE_CI_PREPARE_QA_PASS`。环境无独立 YAML parser/actionlint，未为此安装依赖；限定静态核对没有覆盖平台自动追加 trailer 的真实输入，不能因此声称工作流已实际通过。旧 D01–D20 / R01–R16 不重跑。
+- 唯一触发提交：`6e7acdaa2d1bb21cff8ea82dd427eb03e20de778`，父 `466082d1eeb247d563358a2e95fd4244ab92f78e`。7 路径、+642/-6；新增实现与静态证据，不是 PostgREST 执行通过。
+- [实际 run 44689907917](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/actions/runs/44689907917)：`event=push`、`run_attempt=1`、`status=completed`、`conclusion=skipped`、head SHA 精确匹配。
+- Workflow `424704588`；job / check `136132961953`：`conclusion=skipped`、`runner_id=null`、`runner_name=null`、`steps=[]`，check annotations 为空。**没有分配 runner、安装依赖、下载/校验发行包、启动 PG/PostgREST/TLS 或执行 P01–P12**。真实运行件摘要/镜像/协议/事务结果均未观察；不能将 skip 当测试通过或配额耗尽证明。
+- 根因：job `if` 误将完整 `head_commit.message` 与仅含 subject 的字符串精确比较。该 run 元信息显示平台已自动附加 Co-authored-by trailer，原比较实际为 false；这属于我的触发条件兼容性缺陷，不是用户设置/付款问题，也不是 SQL 或 PostgREST 的失败结果。
+- 已执行该唯一 workflow 的 disable PUT 并 GET 回读 **`disabled_manually`**；证明这次实际停用控制可用，不再把 Actions 管理权限全记未知。未 re-enable / rerun / dispatch，未创建第二次任务。
+- 仓库修正：job 门保留固定仓库/分支/attempt=1，改为标题标记前缀，checkout 后另核精确 git subject；增加原 `before=466082d…` 事件绑定，避免后续 push 继承旧执行授权。以本次真实含 trailer 的提交及错误标题/后缀、后续 before、attempt=2 做 **7 项有界本地条件回归**，三个 shell block 的 `bash -n`、历史/SQL/PR 正文保持及 run/job/停用回读均通过，标记 `POSTGREST_SKIPPED_ATTEMPT_CORRECTION_QA_PASS`。这些只是条件/脚本/交付检查，不是修正版 CI 或 P01–P12 运行。
+
+**本次尝试计 1/1，实际 job 执行 0、P01–P12 执行 0。** 虽未分配 runner，也不借此自动续发第二次尝试；实际运行修正版须用户另行明确允许一次，然后使用新标记/事件绑定。不会要求再次说明已有 Free/无付款方式事实，若条件有变化再重新核对零费用边界。
 
 真实 Supabase / Worker / Vercel / Secrets / 部署 / Ready / 合并 / PI-2 继续关闭；旧 Worker20 / Vercel12 不转移，此前元信息许可已消费。独立加密备份/恢复、完整十一操作和长期总成本不由本 CI 解决。
 
