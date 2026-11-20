@@ -277,3 +277,34 @@ PostgREST 14.18 固定参考 `6fafa601d13b15f9875e3a70e733ddd6f38f633e` 内存�
 > 3. **证据范围和可信度：** 每组注明采集时间、来源、是控制面声明还是实际运行依据、覆盖哪些实例，以及配置变更后加载／重启与一致性的已知情况。只知道声明就明确写 declared-only；没有安全渠道或跨实例依据就写 unknown，不用健康、HTTP 200 或截图代替。
 
 这是 Agent 后续技术核对的参考，不是用户必须完成的操作或已获证据，也不授权再读健康／目录／配置。当前没有已核实且获准的自动有效配置白名单通道，**证据不足就保持关闭**；Hook／原生当前性、实际事务／ACL、可信初始交接／Secret 生命周期和独立恢复准入仍阻塞。仅本说明与 PROJECT_STATE 做文档核对／同一固定分支原 Draft PR 交付；不改代码／SQL／依赖／工作流，不重跑旧 G／V／H／D／R 或运行 P01–P12／CI，无真实登录／刷新、云写入／资源／费用／部署。`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变。
+
+<a id="native-commit-window-witness"></a>
+
+### 6.8 原生检查至 COMMIT：可重现的负面证据，不是新增准入通过
+
+`9b6aff8` 后继续同一准入目标，先只读核对既有当前性要求、候选 SQL 与夹具，再形成有界计划：**只把「最后一次原生检查之后、RPC COMMIT 之前」的缺口做成可重现反例，不改授权条件或假装修复平台。** G08 原来只覆盖业务锁等待期间发生、能被末尾检查看到的撤销；它不能证明末尾检查之后也与原生变化排序。配置／权限取证即便齐全，也不能独自排除此窗口，不应再把逐项参数收集当成距离放行只差一步。
+
+新增[独立负面 witness](managed-gateway-commit-window.mjs)与[自有一次性 launcher](verify-managed-gateway-commit-window.mjs)，不接入 G／V／P 套件或 CI，不增加安全通过数。只复用固定 PG17.11／pg、原 SQL 与合成 fixture；新建私有目录／SCRAM／Unix socket、TCP 关闭，子进程白名单环境、固定脚本／零参数、90秒外层期限与自有进程组／目录 inode／标记清理。网络 tripwire 不是 OS 沙箱；不接受外部目标／现有库／凭据，没有启动 Auth／PostgREST／HTTP。
+
+实际严格排序（不是 sleep 猜测）：
+
+1. 在新的临时库可信登记合成机器元组，显式 SET LOCAL claims；调用**未修改**的完整候选 read_dispatch／原 search，响应形状有效、两条合成记录与 next_cursor 已返回。两次网关 gate 均已结束，但 RPC 事务尚未 COMMIT；另一连接看不到新游标。
+2. 核实 RPC 仍持原登记共享 advisory lock；另一独立事务将**合成 native 投影** active 改为 false 并观察 COMMIT，提交后重新 SELECT 看到 false。登记完整行／epoch 不变，原登记共享锁仍持有，没有给投影加锁触发器。
+3. 原 RPC 仍实际 COMMIT 成功，另一连接看见新游标；绑定回到原精确基线，说明不是篡改业务 SQL、绕过 gate 或只看函数自报。
+4. 同一 claims 随后再次调用，确实得到 `42501 / MGW_GATEWAY_REJECTED`；没有新游标或登记／绑定变化。这反而表明 gate 有效但只覆盖检查时刻，不能撤销已返回函数之后的提交窗口。
+
+实际执行：
+
+```sh
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node --check services/memory-api/managed-gateway-commit-window.mjs
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node --check services/memory-api/verify-managed-gateway-commit-window.mjs
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node services/memory-api/verify-managed-gateway-commit-window.mjs
+```
+
+**结果为有意保留的非零 exit2，不是「安全通过」。** `NATIVE_POSTCHECK_COMMIT_WINDOW_REPRODUCED`，duration_ms=1080.955712；PG170011、TCP空、fsync／sync on、network_denials=0；`strict_native_currentness_through_commit=false`、`hosted_admission=false`。launcher 回报 `counterexample_reproduced=true`、`admission_accepted=false`、`cleanup_confirmed=true`、`timed_out=false`。两项入口拒绝控制另核：launcher 带额外参数、probe 缺专用 runner 标记均 exit1，未启动 PG；这些是入口检查，不计入准入通过。没有修改失败断言、改成绿色退出或重跑旧套件堆分。
+
+**证明范围：** 这是新临时 PG 的真实事务／游标提交与合成投影反例，不是真实 auth.sessions、目标 Auth 写入／配置或已利用的托管漏洞。它证明**现有候选即使对投影也没有提供该排序保证**；不是对所有未来托管方案作不可能性证明。§6.2 原有固定公开源码结论只作关联依据，本轮未重新抓取／执行 Auth，也不把同名版本当目标构建。原登记锁可覆盖自己的登记到 COMMIT，不能据此推出原生撤销、用户／MFA／策略变更都使用它。
+
+**技术决定与下一步：** 不删除末尾 gate、不放宽到「行存在就行」，不把投影换名为 auth.sessions，也不加一个投影锁或额外 SELECT 就宣称闭环。直接补原生行锁仍缺全部资格变更／策略来源／完整锁序与等待影响的证据，不能在真实 Auth 表上试装。保持现有安全要求，先由 Agent 核实是否有覆盖真实原生失效与受控提交的权威排序／协调能力；没有就维持未准入，必要实质取舍另行提出影响／推荐／对应批准。**有效配置与 ACL 是必要条件，不是充分条件；在排除此窗口之前不提出 Hook 开启或真实联调变更。** §6.7 仍仅 Agent 参考，不转派用户搜参数或联系支持。
+
+本轮仅两个独立诊断 MJS、本说明与 PROJECT_STATE 四路径；原 SQL／Hook／RPC／custody／G01–G13／V01–V13／适配器／PI-1.4–1.6／P01–P12／依赖与 lock／原 fixture／launcher／工作流／冻结报告均不改。G／V／H／D／R、P01–P12、真实 Auth／JWT／HTTP／托管事务／恢复／CI 未运行，无新增公开源抓取、连接器或真实项目读取、云写入／资源／费用／部署；六项显示声明与 Hook「未配置」保留。目录／Auth-health／两次CI许可仍已消费；本 witness 不补可信交接／Secret 生命周期、独立当前性／恢复或共享根与独立根 P01 的差异。`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变。
