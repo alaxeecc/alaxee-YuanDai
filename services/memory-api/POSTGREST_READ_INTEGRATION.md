@@ -214,3 +214,9 @@ Data API 的开关／实际暴露列表、实际 PostgREST 版本／事务结束
 **下一项应集中审查一个受控网关签发及托管 profile 的具体方案，而非再追加同目的组件测试／盲跑 CI。** 优先复用现有平台，但先明确签发根与角色隔离是否满足原目标、服务身份／刷新／撤销 gate、专用对象权限和可安全核对的有效事务配置；若无法等价，指出变化并取得决定，不能为了“成熟 SDK／简单”弱化保证。Hook／新主体、签名 key、角色／函数／默认权限、Data API／暴露面、Secrets／部署各项实质变更仍需对应具体批准，本次读取不预先授权它们；也不继续库存扫描。
 
 真实服务、十一操作、独立加密备份／恢复、E01/E03/E04/E07、旧执行者排除及整个 PI-1／PI-2 仍未验收。旧 Worker20／Vercel12 未用且不可转移；Start／个人站点及单一伙伴／壁纸世界目标不变。只沿固定分支／原 Draft PR #6 独立文档提交与评论交付，原 PR 正文保留，不 Ready／合并／部署。
+
+## 8. 后续已批准并实现的不同本地候选
+
+用户随后批准 `managed_gateway_candidate_local_act → approve_managed_gateway_local_slice`，接受共享项目签发根**仅作为新候选而非原独立根的等价替换**。已交付[托管 Auth 网关本地候选](MANAGED_GATEWAY_CANDIDATE.md)：受限 Hook、默认关闭的专用 subject／指定 session／generation／epoch 登记、解释 p_identity 前及原 get/search 之后的同事务 gate、登记锁持有到 COMMIT 与本地 epoch 防复活；原业务 SQL／适配器／P01–P12 均不修改。G01–G09 在新临时 PG17.11 实际 **9 passed／0 failed，exit 0，cleanup_confirmed=true，network_denials=0**，不是 Auth／JWT／PostgREST／HTTP 验证，也不是 P01–P12 的代跑结果。
+
+该文档另记录一个 Cloudflare Durable Object 持久串行保管网关凭据的**设计**，refresh 不确定时保留 durable pending 并停止，不盲重试旧凭据；未实现／创建 DO 或建立外部 refresh exactly-once。上述本地许可不续用目录读取／CI、不授权真实 Auth／会话／Hook／Secrets／云写入／费用／部署。§7 的实际项目观察与 `HOSTED_ADMISSION_NOT_ESTABLISHED` 不变，真实接通依然关闭。

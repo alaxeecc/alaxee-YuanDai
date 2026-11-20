@@ -1,5 +1,20 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：已完成[托管 Auth 网关本地候选](services/memory-api/MANAGED_GATEWAY_CANDIDATE.md)，状态 **`LOCAL_SYNTHETIC_ONLY`**。受限 Hook、可信服务 subject／指定 session／generation／epoch 登记与原 get/search 同事务前后 gate 已实现；临时 PG17.11 的 G01–G09 **9 passed／0 failed，exit 0，cleanup_confirmed=true，network_denials=0**。共享项目签发根仅作为不同新候选批准，不替换原独立根 P01。真实 Auth／PostgREST／Durable Object 未运行，原 `HOSTED_ADMISSION_NOT_ESTABLISHED` 与真实服务／PI-2 关闭状态不变。
+
+## 当前唯一工作单元：托管 Auth 网关本地候选（实现与合成验证完成；真实接通未准入）
+
+- **批准与范围：** 用户选择 `managed_gateway_candidate_local_act → approve_managed_gateway_local_slice`，允许仓库 Hook／服务 session 和 generation／credential_epoch 登记、当前网关在同一 get/search RPC 内先核验再信任 p_identity、必要真实临时 PG 合成验证及原 Draft PR 交付。共享原生 Auth 签发根作为独立新 profile 接受，不能删改 P01、401→403 或宣称与原双根等价；不引入假 token 服务／第二调用服务。
+- **实际实现：** 新 `services/memory-api/sql/managed-gateway-fixture.sql` 仅在原新建 PG17.11 夹具及双 fresh 标记下安装。profile=`supabase-auth-managed-read.v1-candidate`，入口 `pi1_mgw_rpc_v1.read_dispatch`；专用服务登记默认 disabled／isolated，Hook 不从 metadata 授权，新 session 不自动提升。当前 login／role／claims／登记／合成 native-session gate 在原 run_read 前后执行，业务 SQL 原样复用；本地登记共享／排他事务锁序列化到 COMMIT，状态／绑定变化强制递增 epoch，禁止倒退／清表重置，停用重启不复活旧 claims。旧 wrapper EXECUTE 只在该一次性新数据库中撤销，未改旧源／真实项目。
+- **实际验证：** 新 `managed-gateway.test.mjs`／`verify-managed-gateway.mjs` 复用既有 start/reset/cluster／get-search 样本，无新依赖／lock／安装。最终实际命令与失败修复历史见候选说明；最终 TAP duration 7454.952767 ms，9 passed、failed/cancelled/skipped/todo 全 0，exit 0，清理确认／未超时。覆盖 Hook／ACL／默认关闭、旧未过期 claims 撤销替换、错误角色／隔离级别／claims／旧入口、等待时登记撤销及持锁到 COMMIT、业务锁等待期间投影撤销／过期后的末尾拒绝与游标／绑定回滚、本地 epoch 防复活。原 seed 四条管理员绑定完整保持，authenticator 绑定为零；不是删断言配通过。原 H／D／R／P suites、CI、恢复实验不重跑，不合并历史通过数。
+- **严格证据边界：** Hook 事件和 request.jwt.claims 均为测试注入 JSON，native 表是合成投影而非 auth.sessions；无 JWT 签发／验签、Auth server、PostgREST、HTTP／TLS／云验证。登记锁不代表平台 Auth 写入配合；末尾复核之后到 COMMIT 的真实原生撤销竞态未证明排除。受限角色 ACL／本地 COMMIT 不替代托管有效配置、实际旧入口排除、独立当前头／恢复防复活。原适配器默认关闭且仍绑定原 profile，本候选未接 runtime；十一操作与整个 PI-1／PI-2 未验收。
+- **凭据生命周期仅设计：** 一个 Cloudflare 原生稳定 ID Durable Object 持久串行管理网关凭据，不存记忆／不替代权威 PG／不引第三供应商。外部 refresh 前先持久 pending，确定新凭据落盘后才发布；任何丢回复／重启／限额／持久写入未知保持 pending／isolated 并停止，不盲重试旧 refresh 或发放旧 access。DO 状态不是数据库撤销；全局停用仍需可信登记递增 epoch 并确认提交，跨 DO／Auth／PG 无原子事务。未写 DO runtime、创建资源／binding／Secret、读权益或证明 exactly-once／永久免费。公开会话／Cloudflare 状态与定价依据见候选说明。
+- **权限、交付与下一步：** 本单元没有真实项目／Auth／用户／会话／业务／记忆／配置／JWT／key／Secrets／账单／日志读取，没有目标端点探测、云写入、账号／session／Hook／资源创建、费用／升级、部署／Ready／合并。一次目录许可和两次 CI 许可继续已消费，工作流维持 disabled_manually，不触发第三次；Worker20／Vercel12 未用且不可转移。父提交 `65364cbc8afe973e55e26c553888b83779bf8003`，固定 `arena/ea1d33df-alaxee-personal-intelligence` 顺序独立提交，沿用原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) OPEN/Draft/base main/无父 PR，保留原正文；本单元 SHA／交付评论以实际 Git/PR 回读为准。下一步集中审查真实签发／session 当前性、可安全核对的有效事务配置与最小 Auth／权限／凭据生命周期准入，不继续为数量重复组件测试；任何真实访问／资源动作须对应具体批准，独立加密备份／E01/E03/E04/E07 和真实服务仍关闭。
+
+## 前置托管 HTTPS/RPC 准入复核检查点（65364cb，历史）
+
+> 以下完整保留前置检查点；其中“本轮／下一步／尚未实现”描述当时状态。新的仓库内候选已在上方收口，不追认真实 Hook／服务／云配置准入，也不续用前次目录或 CI 许可。
+
 > 当前检查点：已完成[托管 Supabase HTTPS/RPC 签发与配置准入复核](services/memory-api/POSTGREST_READ_INTEGRATION.md#hosted-admission-review)，状态 **`HOSTED_ADMISSION_NOT_ESTABLISHED`**。用户新批准一次限定只读核对，实际基本列表／唯一专用目标详情／1 条系统目录 SELECT 已完成；专用网关与 executor、三个候选 schema、八个具名函数及五个具名表均不存在，托管实际事务配置仍未知。原生 Auth Hook 有自定义 role 输出的固定公开源码依据，但与本地双签名根夹具不等价，未采用／启用。新只读许可已用完，无 Auth／对象／Data API／Secrets／部署改动，真实服务／PI-2 继续关闭。
 
 ## 当前唯一工作单元：托管 HTTPS/RPC 准入差异复核（限定读取完成；云接通仍未准入）

@@ -3,6 +3,8 @@
 > 后续已实现[单事务 SQL 合成切片](SQL_READ_BACKEND.md)：真实临时 PG、D01–D20 全通过，仍无 PostgREST/云端/部署。本文件以下“本轮没有 SQL／下一单元”等描述保留前置 `30ddb9c` 适配器单元的历史范围；当前实际结果及未完成项以新说明和 PROJECT_STATE 为准，默认关闭/生产准入边界不变。
 >
 > 最新[托管准入复核](POSTGREST_READ_INTEGRATION.md#hosted-admission-review)：一次新获批目录读取已完成／许可已用完，候选角色与对象尚不存在，实际托管事务配置仍未知。Auth Hook 有原生自定义 role 的公开源码依据，但共享项目签发根、服务身份及刷新／撤销边界不等于原双 key 夹具；未启用／采用、未接通服务，不把本地集成配置直接当云迁移。
+>
+> 新增[托管 Auth 网关本地候选](MANAGED_GATEWAY_CANDIDATE.md)：共享签发根已获批为**不同的新本地 profile**，已实现受限 Hook、指定服务 session／generation／epoch 登记和原 get/search 同事务前后 gate，G01–G09 临时 PG **9 passed**。原适配器／P01／SQL 不改，仍未上云采用；Durable Object 仅为凭据持久串行化设计，未创建。此结果不补足上面的托管准入或实际 Auth／PostgREST 证据。
 
 **已实现的是默认关闭的服务端模块，不是已经可用的云端 Memory API。**
 
