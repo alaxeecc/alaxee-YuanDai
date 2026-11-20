@@ -3,6 +3,8 @@
 > 当前状态：`CI_ADMISSION_BLOCKED_NO_RUNNER_WORKFLOW_DISABLED`。按用户新答复“允许”执行了第二次、独立的一次性尝试：[run 44691676945](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/actions/runs/44691676945) 为 completed / failure，原生 annotation 明确 job 因计费／限额准入问题未启动。**本次许可已用 1/1，runner 分配 0、执行步骤 0、P01–P12 未运行。** 具体是何种账号限制未获证实，不能将通用提示当付款失败或额度耗尽的确诊。workflow 已回读 `disabled_manually`；不重跑、不加付款方式／预算、不换资源。
 >
 > 前次历史：run `44689907917` 因我写的完整提交说明比较不兼容自动 Co-authored-by 而 skipped，runner/步骤同为 0。两次各有明确许可，没有自动续跑；原 D01–D20 证据不改写、不累计分数。
+>
+> 本轮仓库修复：[P10 原始头数组的 Host 缺失／假阳性](#http-wire-host-fix)已复现并修正，本地无数据库 HTTP 组件 **H01–H04 4 passed**；不等于 P01–P12 或 TLS/PostgREST 通过。本轮没有触发第三次 CI、安装依赖或启动数据库。
 
 ## 1. 准入依据与一次性边界
 
@@ -88,6 +90,45 @@ P08/P09 是明确故障注入，不是自然网络事故或任意平台配置证
 结果回填检查 `POSTGREST_SECOND_ADMISSION_BLOCKED_DOCS_QA_PASS`：三份文档范围/本地链接/原 SQL 与 STATE 历史正文保持、run/job/唯一 annotation/总 run 数 2/实际停用回读及原 Draft PR 正文 hash 均通过；源码与工作流不再改动，不运行 P suite 或旧测试。
 
 本工作流总 run 数为 2，两次均未实际执行合成测试。当前没有第三次许可，不再通过盲目触发探测余额/条件；先停在此处，不自动改用真实 Supabase、其他宿主、用户电脑或旧 Worker/Vercel 许可。若将来继续，须有零新增费用且确实可用的执行条件及对应新许可；这不是要求添加付款方式或注册新平台。结果回填只改文档，沿用原 Draft PR #6、保留原正文、固定分支提交；不创建可部署服务。
+
+<a id="http-wire-host-fix"></a>
+
+## 6. 后续仓库修复：P10 原始头数组假阳性（本地 HTTP 组件，不是 P 测试通过）
+
+用户“继续”按既有低风险仓库开发／定向验证／同分支原 Draft 交付委托执行，不续用已消费的 CI／元信息许可，不把执行前阻止改称运行通过。当前分支父提交 `985a32de739c703d7221c9852a460ecc8db2d8db`。
+
+### 实际缺陷与修复
+
+原 `wire` 只在 object headers 分支补 `Host`；P10 构造的 raw headers 数组没有 Host，测试入口本就会因此返回 400。仅断言重复 profile 的请求为 400，就可能未验证到重复 profile 拒绝。之前未运行的 P10 不能因此获得证据。
+
+已只读核对 [Node v22.22.3 固定源码](https://github.com/nodejs/node/blob/fdfa0ff0dbaf0fbf4d7d6d89a2ab807f3177fa5c/lib/_http_client.js#L347-L397)：Host 自动补齐位于非数组分支。该文件 Git blob `68fec845695f2675ee3441cbbfcfc2580d139100`、SHA-256 `fc823a6d03e784b731c04746854ff087b956a9d1fe2d228b7c016afbc8a1352e` 均核对；这是源码依据，不代替下面的实际复现。
+
+- 从现有 fixture 提取同一段收集完整 HTTP 字节的函数至 [postgrest-http-wire.mjs](postgrest-http-wire.mjs)，fixture 实际调用它；模块只定义测试函数，不读环境、不监听、不连 DB。原 owned-socket allowlist、严格 CA/hostname、9 秒请求期限、完整响应／同一字节上限／固定错误行为不变。
+- raw array 缺少 Host 时补一次；大小写不敏感保留显式 Host，保留其他原始顺序／重复头，不修改调用方数组，不把重复 profile 合并成成功。object headers 行为保持。
+- P10 现在必须让**同样的合法 raw array 先返回 200／完整且精确的真实记录**，再只追加重复 Content-Profile，要求 400 且上游 trace 不增加；其他拒绝路径仍要求上游 0。该 P10 源码已修正，**整条 P suite 仍未执行**。
+- 新增 [postgrest-http-wire.test.mjs](postgrest-http-wire.test.mjs)，只用 Node 标准库、一个自有 0700 临时目录／0600 Unix HTTP socket，无数据库／PostgREST 二进制／TLS 证书／TCP 端口。响应只是明确的 HTTP probe 文本，不伪造 SQL、Record 或云服务成功。
+
+### 实际验证及范围
+
+- **修复前复现：** 原 header 分支原样提取后运行 H01/H02，结果 **1 passed / 1 failed，exit 1**；H01 实际收到 `400 !== 200`，证明缺 Host 会破坏合法 raw-array 正例；显式 Host 的 H02 已通过。不是原 P10／数据库失败。
+- **修复后：** 四个改动／新增 MJS 的 `node --check` 通过；以下新组件测试 **H01–H04：4 passed，failed/cancelled/skipped/todo 全 0，exit 0**，`duration_ms=138.988049`，Node 实际版本 v22.22.3。
+
+```sh
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node --test --test-reporter=tap --test-timeout=5000 services/memory-api/postgrest-http-wire.test.mjs
+```
+
+| 本地方法 | 实际检查 |
+|---|---|
+| H01 | 缺 Host 的 raw array 被补且只有一个 Host；合法请求实际到达 HTTP handler、完整返回；调用方数组不变 |
+| H02 | 显式混合大小写 Host 保留；合法对照成功，再以实际到达 handler 的两个 profile 拒绝，不能只凭缺 Host／解析错误满足断言 |
+| H03 | 提取后仍拒绝 Content-Length 未收完整和超过收集预算的响应，不补造完整性 |
+| H04 | 未列入自有 allowlist 的 Unix socket 在发送前拒绝 |
+
+修复前／后的各次测试均 `cleanup_confirmed=true`、connections=0、network_denials=0、parser_errors=0；只在关闭自有 server/连接并核目录 inode/owner/marker/仅剩 marker 后删除自有目录，恢复测试进程的 connect/listen 钩子。不对其他进程或云资源声称全局静止。tripwire 不是 OS 隔离。
+
+交付检查 `POSTGREST_HTTP_HOST_FIX_BOUNDED_QA_PASS`：六路径／有限本地链接／STATE 与两次 CI 报告历史／原 PR 正文保持通过；将新 wire 主体按提取差异逆向比对，除 header 修复外与原函数逐字相同，fixture 启动与 CI guard 不变；只加强 P10，P01–P09/P11–P12 原字节保持，工作流仍停用／总 run 数 2。
+
+本轮未更改／执行生产适配器、SQL、PG/身份 fixture、API/验签契约、依赖/lock、CI workflow/launcher 或旧 D/R suites、冻结报告；没有取得／执行 PostgREST，没有 TLS／COMMIT／云端验收。工作流继续 disabled_manually，总 run 数仍为 2，原两次 CI 记录不改。修掉假阳性是同一集成单元内的仓库缺陷修复，不是越过真实集成阻塞或进入 PI-2。
 
 真实 Supabase / Worker / Vercel / Secrets / 部署 / Ready / 合并 / PI-2 继续关闭；旧 Worker20 / Vercel12 不转移，此前元信息许可已消费。独立加密备份/恢复、完整十一操作和长期总成本不由本 CI 解决。
 

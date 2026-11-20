@@ -155,7 +155,7 @@ test('P09 losing HTTPS reply AFTER complete PostgREST success leaves committed c
 });
 
 test('P10 test HTTPS forwarding ingress refuses alternate routes, schemas, preferences and duplicate profile headers', async () => {
-  const token = await gatewayToken(), payload = rpcBody(request());
+  const r = request(), token = await gatewayToken(), payload = rpcBody(r);
   for (const [target, headers, status] of [
     [PROFILE.path + '?select=*', {}, 404], ['/rest/v1/items', {}, 404],
     [PROFILE.path, { 'content-profile': 'pi14_core' }, 400], [PROFILE.path, { prefer: 'tx=rollback' }, 400],
@@ -164,9 +164,15 @@ test('P10 test HTTPS forwarding ingress refuses alternate routes, schemas, prefe
     const r = await wire(db.ingressSocket, { secure: true, ca: db.ca, target, body: payload, headers: ingressHeaders(token, payload, headers) });
     assert.equal(r.status, status);
   }
-  const headers = Object.entries(ingressHeaders(token, payload)).flat(); headers.push('Content-Profile', PROFILE.schema);
-  const duplicate = await wire(db.ingressSocket, { secure: true, ca: db.ca, target: PROFILE.path, body: payload, headers });
-  assert.equal(duplicate.status, 400); assert.equal(db.traces.length, 0); assert.equal(await cursorCount(), 0);
+  assert.equal(db.traces.length, 0); assert.equal(await cursorCount(), 0);
+  const headers = Object.entries(ingressHeaders(token, payload)).flat();
+  // This exact raw-array request must first succeed, or a missing Host could falsely satisfy the 400 test.
+  const accepted = await wire(db.ingressSocket, { secure: true, ca: db.ca, target: PROFILE.path, body: payload, headers });
+  assert.equal(accepted.status, 200); assert.equal(accepted.complete, true); assert.deepEqual(ok(r, JSON.parse(accepted.bytes)).item, expectedA());
+  assert.equal(db.traces.length, 1);
+  const duplicate = await wire(db.ingressSocket, { secure: true, ca: db.ca, target: PROFILE.path, body: payload,
+    headers: [...headers, 'Content-Profile', PROFILE.schema] });
+  assert.equal(duplicate.status, 400); assert.equal(db.traces.length, 1); assert.equal(await cursorCount(), 0); await cleanBindings();
 });
 
 test('P11 default-disabled, unsupported operation and expired user JWT refuse before real HTTP', async () => {

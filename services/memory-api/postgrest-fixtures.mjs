@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
-import http from 'node:http';
 import https from 'node:https';
 import dgram from 'node:dgram';
 import { spawn, spawnSync } from 'node:child_process';
@@ -16,6 +15,7 @@ import { startSyntheticCluster } from '../../contracts/postgres/cluster.mjs';
 import { install as installCore } from '../../contracts/postgres/fixtures.mjs';
 import { reset as resetRead, F, S, X, expectedA, visibleA } from '../../contracts/identity/read-api-fixtures.mjs';
 import { RPC_READ_PROFILE as PROFILE, RPC_READ_LIMITS as LIMITS } from './rpc-backend.mjs';
+import { createSyntheticHttpWire } from './postgrest-http-wire.mjs';
 export { F, S, expectedA, visibleA };
 
 assert.equal(process.env.PI1_MEMORY_POSTGREST_TEST, 'fresh-ci-once', 'USE_GUARDED_POSTGREST_CI_LAUNCHER');
@@ -90,28 +90,8 @@ if ('WebSocket' in globalThis) globalThis.WebSocket = class { constructor() { fo
 syncBuiltinESMExports();
 export const networkDenials = () => denials;
 
-/** Collect REAL, complete HTTP bytes. Never fabricates an SQL result or repairs an incomplete reply. */
-export function wire(socket, { secure = false, ca, servername = hostname, method = 'POST', target = '/rpc/read_dispatch', headers = {}, body = '', signal } = {}) {
-  assert(sockets.has(socket));
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const fail = () => { if (!settled) { settled = true; reject(new Error('SYNTHETIC_HTTP_UNAVAILABLE')); } };
-    const request = (secure ? https : http).request({ socketPath: socket, hostname, servername, path: target, method,
-      ca, rejectUnauthorized: true, agent: false, signal,
-      headers: Array.isArray(headers) ? headers : { host: hostname, ...headers } }, response => {
-      const chunks = []; let size = 0;
-      response.on('data', chunk => { size += chunk.length; if (size > LIMITS.response_bytes + 4096) { response.destroy(); fail(); } else chunks.push(chunk); });
-      response.on('aborted', fail); response.on('error', fail);
-      response.on('end', () => {
-        if (settled) return;
-        if (!response.complete) return fail();
-        settled = true; resolve({ status: response.statusCode, headers: response.headers, bytes: Buffer.concat(chunks), complete: true });
-      });
-    });
-    request.on('error', fail); request.setTimeout(9000, () => { request.destroy(); fail(); });
-    request.end(body);
-  });
-}
+/** Shared with the database-free regression; never fabricates SQL results or repairs incomplete HTTP. */
+export const wire = createSyntheticHttpWire({ sockets, hostname, maxResponseBytes: LIMITS.response_bytes + 4096 });
 
 export async function start() {
   const cluster = await startSyntheticCluster();
