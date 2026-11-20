@@ -136,10 +136,15 @@ export class GatewayCredentialCustody extends DurableObject {
       await this.#gate(async () => {
         const now = this.#check(start, wall, p);
         requireValue(claim.expiresAt - now > REFRESH_MARGIN_SECONDS && this.#matches(row, 'refresh_pending', op));
-        const stored = this.#sql.exec(`UPDATE gateway_credentials_v1 SET state='active',version=?,expires_at=?,nonce=?,envelope=?,op_id=NULL,reason='none'
-          WHERE slot=1 AND state='refresh_pending' AND version=? AND binding=? AND op_id=? RETURNING version`,
-          nextVersion, claim.expiresAt, encrypted.nonce, encrypted.envelope, row.version, p.binding, op).toArray();
-        requireValue(stored.length === 1 && stored[0].version === nextVersion); activated = true;
+        // A statement/cursor error (e.g. AFTER UPDATE RAISE(FAIL)) need not undo its row changes.
+        // Roll back the whole completion on ANY synchronous error, including result validation.
+        this.#ctx.storage.transactionSync(() => {
+          const stored = this.#sql.exec(`UPDATE gateway_credentials_v1 SET state='active',version=?,expires_at=?,nonce=?,envelope=?,op_id=NULL,reason='none'
+            WHERE slot=1 AND state='refresh_pending' AND version=? AND binding=? AND op_id=? RETURNING version`,
+            nextVersion, claim.expiresAt, encrypted.nonce, encrypted.envelope, row.version, p.binding, op).toArray();
+          requireValue(stored.length === 1 && stored[0].version === nextVersion);
+        });
+        activated = true;
         await this.#ctx.storage.sync(); // Whole new access+refresh set and increased version BEFORE any acquire can publish it.
         this.#check(start, wall, p);
         requireValue(this.#matches({ ...row, version:nextVersion, expires_at:claim.expiresAt }, 'active'));

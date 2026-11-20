@@ -237,3 +237,34 @@ test('V12 client-bound refresh results never publish or replace the encrypted se
     }finally{await r.close();}
   }
 });
+
+test('V13 an actual SQLite AFTER UPDATE FAIL cannot activate or publish a failed completion, including after restart',async()=>{
+  const f=await fixture(),old=await near(f),next=await f.token();let attempts=0,pending;
+  let r=await runtime(f,{handler:async()=>{
+    attempts++;pending=await r.meta();assert.equal(pending.state,'refresh_pending');assert.equal(pending.version,1);
+    assert.match(pending.op_id,/^[0-9a-f-]{36}$/);return jsonResponse(response(next));
+  }});const directory=r.directory;
+  try{
+    await r.seed(old);
+    const original=(await r.storage.exec('SELECT version,binding,expires_at,nonce,envelope FROM gateway_credentials_v1 WHERE slot=1'))[0];
+    // LOCAL host-only SQL fault: unlike ABORT, FAIL need not undo changes already made by the statement.
+    await r.storage.exec(`CREATE TRIGGER fixture_completion_after_fail AFTER UPDATE ON gateway_credentials_v1
+      WHEN OLD.state='refresh_pending' AND NEW.state='active'
+      BEGIN SELECT RAISE(FAIL,'SYNTHETIC_SQLITE_COMPLETION_AFTER_WRITE_FAILURE'); END;`);
+    await rejected(r.stub.credentials());assert.equal(attempts,1);
+    if((await r.meta()).state==='active'){
+      // Red-path diagnostic only: demonstrate actual publication and persistence, then explicitly fail.
+      assert.equal((await r.stub.credentials()).gatewayToken,next);
+      await r.close();r=await runtime(f,{directory});
+      assert.equal((await r.stub.credentials()).gatewayToken,next);
+      assert.fail('CUSTODY_COMPLETION_WRITE_FAILED_BUT_NEW_SET_PUBLISHED_AND_SURVIVED_RESTART');
+    }
+    assert.deepEqual(await r.meta(),pending);
+    assert.deepEqual((await r.storage.exec('SELECT version,binding,expires_at,nonce,envelope FROM gateway_credentials_v1 WHERE slot=1'))[0],original);
+    await r.assertCredentialSet(old,f.refreshToken,1);
+    await rejected(r.stub.credentials());assert.deepEqual(await r.meta(),pending);assert.equal(attempts,1);
+    await r.close();r=await runtime(f,{directory});
+    await rejected(r.stub.credentials());assert.deepEqual(await r.meta(),pending);assert.equal(attempts,1);
+    await r.assertCredentialSet(old,f.refreshToken,1);
+  }finally{await r.close();}
+});

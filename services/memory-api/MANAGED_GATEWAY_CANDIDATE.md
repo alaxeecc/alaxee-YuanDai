@@ -156,6 +156,14 @@ NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node services/memory-api/verify-manag
 
 **限制不变：** client_id 缺失只是本地必要条件，不能证明真实 native session 的 `oauth_client_id` 为空或当前有效；仍需可信交接／原生资格依据，不能删字段把 OAuth session 变成可接收者。畸形字段用例是合成拒绝边界，不是声称真实 Auth 会发出这些形状。没有真实签发／普通 OAuth 登录／HTTP／PostgREST／托管集成证据；也不因 `session_id` 在某些类型中可省略就宣称真实登录失败。Hook「未配置」及六项设置仍仅用户声明，全部保留不改；原生检查至 COMMIT、有效事务／最小权限、初始交接／处置及独立恢复仍未建立。本次只改这两处候选源／两份测试／两份说明与 PROJECT_STATE，无安装、连接器／目标读取、云资源／写入／费用／部署或 CI，`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变。
 
+### 4.2 后续修复：完成写入异常不等于无效果，必须显式回滚
+
+`7d67beb` 后的凭据故障复核发现，旧完成 UPDATE 若在 AFTER UPDATE `RAISE(FAIL)` 处抛错，可遗留 version2／active，后续及真正 runtime 重建后仍发布新 JWT，违反「完成写失败不发布」要求。原 V05 的 BEFORE／ABORT 不能覆盖这一分支；这是真实本地 SQLite 故障注入，不是真实 Auth／云端事故或生产触发器。
+
+仅在原短完成 gate 内以原生 `storage.transactionSync()` 包住条件 UPDATE、RETURNING 全消费与行数／version 断言，异常回滚到原 pending／op／基础版本／完整旧密文；正常返回后仍须 sync／元组与时间复核才发布。事务 callback 无 await／外部 I/O；pending-before-refresh、整套加密、client_id 拒绝、JWT≤300 秒、schema／请求、原 PG／Hook／RPC／适配器不改，不增加生产管理／恢复能力。
+
+新增 V13、原 V01–V12 字节不变：**12 pass／1 fail（27290.245805ms）→13 pass／0 fail（26785.991492ms）**，两轮均 cleanup_confirmed=true／timed_out=false，具体命令、失败标记及隔离／重建断言见 [custody §3.2](credential-custody/README.md#completion-transaction-rollback)。27 是各轮合成 refresh 次数，不与 G 或历史计数相加；本轮不运行 G／H／D／R／P01–P12、真实 Auth／HTTP／托管事务／恢复或 CI，无安装、公开源新增抓取、连接器／目标访问、云写入／资源／费用／部署。仅 custody 实现／测试、两份说明与 PROJECT_STATE 五路径，前置历史保留；原生资格至 COMMIT、有效配置／最小权限、可信交接／处置与独立恢复仍阻塞，`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变。
+
 ## 5. 交付与下一停点
 
 前置 SQL 单元沿固定分支 `arena/ea1d33df-alaxee-personal-intelligence`，父提交 `65364cbc8afe973e55e26c553888b83779bf8003`，已由 `920790364770c3a9a6c95c1cc8959e2561e39f33` 经原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 独立提交／评论交付。本次凭据保管单元以前述 `9207903` 为父提交，仍只同一固定分支／原 Draft PR 交付，不改旧正文、不 Ready／合并／部署；本次实际提交 SHA 以 PR 交付评论和 Git 回读为准。

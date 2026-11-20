@@ -29,7 +29,7 @@
 
 1. **所有取得入口均进入短 DO input gate。** `blockConcurrencyWhile` 覆盖读取状态、解密／验签和必要的 pending 转换；不只在内存中给某一个 refresh 加互斥。完整新集的写入／sync 也在同一类短 gate 内。普通拒绝在 callback 内捕获，避免把策略拒绝变成重置对象；平台自身超时／重置仍是失败，不宣称避免它。
 2. **先 durable pending，再且仅再一次 Auth POST。** `active → refresh_pending` 是一个条件 SQLite `UPDATE … RETURNING` 原子语句，保留基础 version／tuple binding，写随机唯一 op ID，游标同步消费；明确等待 `storage.sync()`，再核状态／墙钟／单调期限，才向固定 `/auth/v1/token?grant_type=refresh_token` 发一次请求。op ID 不是 Auth 幂等键。Auth I/O 期间不持 input gate，因此并发入口能看见 pending 并拒绝，不能得到仍未过期的旧 JWT。
-3. **完整验证后保存整套新集，再发布。** 响应只收原 URL 的 HTTP 200／JSON／无 content coding，≤65536 bytes 且到完整 EOF；声明长度与实际长度核对，重复键／尾随内容拒绝。Workers 不支持 `redirect:error`，故采用 `manual` 并拒绝任何非 200／重定向，不跟随。验证 access JWT／元组／时间，以及 refresh token 的有界形状和与旧值不同（不是服务端真实轮换语义实证）；不拿 `expires_in`／`expires_at` 或 unrelated user metadata 代替 JWT。只有原 pending／base version／binding／op 均匹配，才用一个条件 UPDATE 原子保存**新的 access＋refresh 密文、JWT exp、version+1 和 active**，等待 sync。发布前再次核当前版本／状态／期限，之后没有 await。凭据集 version 不等于授权 epoch，最大版本为 9007199254740990，不能滚回或绕过上限。
+3. **完整验证后保存整套新集，再发布。** 响应只收原 URL 的 HTTP 200／JSON／无 content coding，≤65536 bytes 且到完整 EOF；声明长度与实际长度核对，重复键／尾随内容拒绝。Workers 不支持 `redirect:error`，故采用 `manual` 并拒绝任何非 200／重定向，不跟随。验证 access JWT／元组／时间，以及 refresh token 的有界形状和与旧值不同（不是服务端真实轮换语义实证）；不拿 `expires_in`／`expires_at` 或 unrelated user metadata 代替 JWT。只有原 pending／base version／binding／op 均匹配，才在 `storage.transactionSync()` 中执行条件 UPDATE、消费 RETURNING 并核行数／version，原子保存**新的 access＋refresh 密文、JWT exp、version+1 和 active**；事务正常返回后再等待 sync（[完成异常回滚修复](#completion-transaction-rollback)）。发布前再次核当前版本／状态／期限，之后没有 await。凭据集 version 不等于授权 epoch，最大版本为 9007199254740990，不能滚回或绕过上限。
 4. **不确定时不猜、不重试、不回退旧 token。** Auth 超时／异常／完整响应无效、SQLite 写入中止、未收到回复或运行时终止，均不清除 durable pending。激活后本地发布检查失败则尝试持久隔离；隔离写也失败时本对象停止，没有内存旧凭据 fallback。任何写／sync 未确认都不能对外宣称“隔离已持久化”；此次没有模拟所有真实磁盘、复制或同时故障。
 5. **无自助恢复。** 仅可信控制面才能将来确认旧 session／轮换结算，按需要撤销／换 session／generation、递增数据库 epoch 并确认提交，再作可信交接。本次没有实现这个生产通道。测试的 host-only SQL seed 只在新 isolated/version 0 行上使用，不是产品接口。
 
@@ -100,11 +100,36 @@ NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node services/memory-api/credential-c
 
 本轮复用已安装固定官方 Miniflare／workerd 与 jose／esbuild，未安装／升级或执行 vendor lifecycle。V11 的本地 SQL 注入没有加入产品 RPC，不是可用 handoff；初次可信交接若需 refresh 仍必须先持久 pending，不能用成功结果 seed 掩盖未知窗口。没有字段也**不能证明**真实 session 未绑定 OAuth client；未来仍须可信 native 资格，不准剥掉字段或改用普通用户 token／service_role。DO 隔离／pending 仍不等于数据库或原生撤销；未知结算不清 pending、不回退旧 JWT、不盲重试。未运行真实 Auth／PostgREST／HTTP／云端／恢复／CI，未创建 binding／Secret／资源或改变账号设置；G／V 分别记录，H／D／R／P01–P12 与冻结报告不重跑或改写，托管准入不放行。
 
+<a id="completion-transaction-rollback"></a>
+
+### 3.2 后续修复：完成写入抛错时必须回滚，不能遗留可发布的 active
+
+本节是 `7d67beb` 之后、同一托管准入目标内的有界修复。复核「外部轮换成功、存储完成写入失败」时发现：旧代码把条件 UPDATE／RETURNING 消费成功之后才设置 `activated=true`，隐含依赖「SQL 抛错就没有更新」。原 V05 的 BEFORE UPDATE `RAISE(ABORT)` 不能证明 AFTER UPDATE `RAISE(FAIL)` 也回滚。新增 V13 在**真实本地 workerd／SQLite** 复现：完成语句报错，但新密文／version2／active 已留下；原调用返回 UNAVAILABLE，后续取得却发布新 JWT，真正终止／重建 runtime 后仍发布。旧错误处理只尝试隔离基础 version1，不能覆盖已遗留的 version2。
+
+**故障注入与边界：** AFTER UPDATE 触发器仅由本地可信测试宿主通过已有 unsafe storage 安装，不加入产品 schema／RPC，也不是外部用户可调用的通道；Auth 回复／签名／凭据均为合成。不声称真实项目已有此触发器、发生过该故障或存在已利用的云端漏洞。此反例证明不能把语句异常当作无效果依据，不等于真实磁盘／复制／sync 故障全覆盖。
+
+**有界方案与实际改动：** 仅在原完成短 input gate 内，用 DO 原生 **`storage.transactionSync()`** 包住条件 UPDATE、完整消费 RETURNING cursor 及返回行数／version 断言。callback 内没有 await／Auth I/O；任一同步异常传播出 callback 时回滚整次完成转换，保留原 pending／op／基础版本与旧整套密文。仅事务正常返回后设置 activated 标志，随后原 storage.sync、当前元组／期限复核、发布前检查与异常隔离逻辑不变。不修改 pending-before-refresh、唯一一次 POST、验签／client_id 拒绝、JWT≤300 秒、加密／binding、版本上限、schema 或生产交接／恢复通道，也不建立跨 Auth／DO／PG 事务。
+
+原 V01–V12 的源字节／断言完整保留，只追加 **V13**：出站时读取原 pending（含 op／version1／binding／exp）；对完成 UPDATE 安装实际 AFTER UPDATE FAIL。原调用必须拒绝；pending 全部元数据、原 version／binding／exp／nonce／envelope 及解封的整套旧 access＋refresh 均不变。后续取得与实际 runtime 重建均继续拒绝，只有一次合成 refresh，不重试、不发旧 JWT。测试保留旧代码若错误激活时的诊断分支：实际读取新 JWT、重建后再读一次，随后明确 fail；绝不把不安全分支当另一种通过方式。
+
+实际运行：
+
+```sh
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node --check services/memory-api/credential-custody/custody.test.mjs
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node --check services/memory-api/credential-custody/custody.mjs
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node services/memory-api/credential-custody/verify.mjs
+```
+
+- **先只加 V13、未改实现：V01–V13 为 12 pass／1 fail，exit1，27290.245805 ms。** 精确失败 `CUSTODY_COMPLETION_WRITE_FAILED_BUT_NEW_SET_PUBLISHED_AND_SURVIVED_RESTART`，实际先观察调用拒绝，再证明错误激活的新集能发布并跨 runtime 重建保留；原十二项均通过，无 skip／减断言。
+- **只加同步完成事务后：V01–V13 为 13 pass／0 fail／cancelled／skipped／todo，exit0，26785.991492 ms。** 原 V03 的完整 version2 持久化与并发取得、V05 的 ABORT、V09 的在途实际终止等断言也保留并通过。两轮 cleanup_confirmed=true、timed_out=false，network_denials=0／unexpected_outbound=0／open_runtimes=0；各 **27 次合成 refresh**，不是 27 项测试或真实 Auth 请求。复用已有固定依赖，无安装／升级／vendor lifecycle／fixture 或 launcher 变更。
+
+本轮仅 custody.mjs、custody.test.mjs、本 README、候选说明与 PROJECT_STATE 五路径；原 SQL／Hook／RPC／适配器／PI-1.4–1.6／P01–P12／依赖 lock／工作流／冻结报告不改。G／H／D／R、真实 Auth／PostgREST／HTTP／托管事务／恢复／CI 均未运行，历史结果不累计；无新增公开源抓取、连接器／目标访问、真实配置／凭据读取、云写入／资源／费用／部署。DO pending 仍不等于登记／native 已提交撤销；可信初始交接／处置、有效配置／最小权限、原生资格检查至 COMMIT 及独立当前性／恢复依然阻塞。六项显示声明与 Hook「未配置」保持不动，`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变。
+
 ## 4. 证据限制与下一停点
 
 - 官方本地 runtime＋真实本地 SQLite、合成签名／验签及故障注入是本次新增证据；**不是**真正 Auth refresh／Hook 签发／真实 session 当前性、PostgREST／业务 HTTP／TLS、托管持久复制／跨地区／PITR 或真实磁盘／限额灾难。V05 是真实 SQL statement abort，不是物理磁盘损坏或 `storage.sync()`／复制失败的完整仿真。
 - AEAD 只保护持久 envelope，不承诺同进程／宿主／环境／依赖／内存绝密，亦不提供备份删除、反回滚或安全生产 handoff。首个可信 subject/session、控制面安全交接／处置、真实 Secret 生命周期、全部可达入口排除仍未完成。
-- [SQLite API](https://github.com/cloudflare/cloudflare-docs/blob/70104effd4fc45829b2dbabf929eae4f9d44ea9b/src/content/docs/durable-objects/api/sqlite-storage-api.mdx)／[storage.sync 与事务](https://github.com/cloudflare/cloudflare-docs/blob/70104effd4fc45829b2dbabf929eae4f9d44ea9b/src/content/partials/durable-objects/api-storage-other-methods.mdx)／[单对象存储边界](https://github.com/cloudflare/cloudflare-docs/blob/70104effd4fc45829b2dbabf929eae4f9d44ea9b/src/content/partials/durable-objects/api-storage-introduction.mdx)是此次已核固定官方依据：sync 等待 pending writes 达到 disk；SQLite API 的每操作原子性不延伸到外部 Auth，PITR 本地不支持。所核三文件 SHA-256 分别为 `39a64021d6c3424a05124207ff5f1f2caee0675a0c755f8f96e2a86400508eb8`、`a3cc9e908c66d98dcae1e76cebd72ac8af67ed721a2a9ea03d8f6b557585779a`、`749f1b19c5413610c783a36acd01271aa441c97516a97884fefaa3422b127938`；不是目标账号权益／托管实测。
+- [SQLite API](https://github.com/cloudflare/cloudflare-docs/blob/70104effd4fc45829b2dbabf929eae4f9d44ea9b/src/content/docs/durable-objects/api/sqlite-storage-api.mdx)／[storage.sync 与事务](https://github.com/cloudflare/cloudflare-docs/blob/70104effd4fc45829b2dbabf929eae4f9d44ea9b/src/content/partials/durable-objects/api-storage-other-methods.mdx)／[单对象存储边界](https://github.com/cloudflare/cloudflare-docs/blob/70104effd4fc45829b2dbabf929eae4f9d44ea9b/src/content/partials/durable-objects/api-storage-introduction.mdx)是此次已核固定官方依据：sync 等待 pending writes 达到 disk；SQLite API 的每操作原子性不延伸到外部 Auth，亦不能据此推导「语句抛错就一定已回滚」（见 [AFTER UPDATE FAIL 实测与显式事务修复](#completion-transaction-rollback)），PITR 本地不支持。所核三文件 SHA-256 分别为 `39a64021d6c3424a05124207ff5f1f2caee0675a0c755f8f96e2a86400508eb8`、`a3cc9e908c66d98dcae1e76cebd72ac8af67ed721a2a9ea03d8f6b557585779a`、`749f1b19c5413610c783a36acd01271aa441c97516a97884fefaa3422b127938`；不是目标账号权益／托管实测。
 - 无真实配置／凭据／Auth／memory／Secrets／账单／日志读取，无连接器业务调用、目标端点探测、云资源／binding／账号／session／Hook 创建、部署或费用；目录及两次 CI 许可均已消费，workflow 维持 disabled_manually，无第三次 CI。旧 Worker20／Vercel12 未动且不可转移。
 - 仅当前固定分支、父提交 `920790364770c3a9a6c95c1cc8959e2561e39f33`，经原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 独立提交／评论交付，保留正文、不 Ready／合并／部署；最终 SHA 以实际 Git／PR 回读为准。
 
