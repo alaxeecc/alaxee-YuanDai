@@ -122,3 +122,11 @@ launcher 使用0700随机 HOME／TMPDIR、0600所有权 marker、限定环境、
 公开问询继续保持 [`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`](MANAGED_GATEWAY_CAPABILITY_QUESTION.md#manual-capability-question-paused)，原 PUBLIC 题文与公开复制稿逐字不动；不推断是否发布、不要求用户继续核对，无搜索／轮询／补发／换渠道。目录／Auth-health／两次CI／原自动发帖许可均不续用；无新增公共源抓取、连接器或真实项目／数据／凭据读取、真实 Auth、云资源／费用／部署／CI动作。
 
 本单元同一固定分支 `arena/07d7ea5f-alaxee-personal-intelligence` 独立提交／推送，只在原 [Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7) 评论交付并保留6977bytes原正文；无新分支、Ready／合并／部署。实际提交 SHA／评论以 GitHub 回读为准。旧实现／测试／B／native模型／strict witness／custody／适配器／SQL源／PI-1.4–1.6／依赖lock／工作流／冻结报告均不改，不重跑旧 G／V／H／D／R／N／P01–P12／恢复或 CI。
+
+## 6. 后续收口：停用／初次交接协议与独立密码学 primitive
+
+以上§1–5及12／0／10205.620053ms保持`1069dd7`本地 SQL 单元的实际范围。后续新增[可信停用与初次交接协议](REGISTRY_GATEWAY_HANDOFF.md)，明确COMMIT确认、未知结算不自动重试／重开、同事务操作回执尚无、初次普通身份→新proof所需durable pending尚未实现，测试host seed不能填这个窗口；不是生产管理／交接API。
+
+本轮另加[新profile的独立密码学primitive](REGISTRY_GATEWAY_HANDOFF.md#registry-credential-primitive)与专用纯内存RP01–16：**16／0／exit0／292.443393ms、cleanup_confirmed=true**，仅合成签名／AEAD，明确允许私人历史检查／合法旧版本可重放，不能当当前授权或恢复。旧policy／DO／storage／fixtures／adapter／本SQL及RG套件逐字不动，新模块没有被它们接线；没有真实签发／刷新／持久交接或控制操作，RG／V旧结果不重跑不累计。新保证／B／strict witness与exit2／P01／用户权限、公开问询暂停及真实准入门槛均不变。
+
+用户最新说明整个项目（含main）未部署，保留误点合并后的基线继续开发；合并不是验收／发布授权，不整批回滚。交接相关[缺陷→回归→具体修复提交／main或分支归属索引](REGISTRY_GATEWAY_HANDOFF.md#registry-defect-lineage)保留V13–17真实红绿与未解决依赖，不保证没有未知bug。

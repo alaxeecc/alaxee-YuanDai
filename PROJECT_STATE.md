@@ -1,5 +1,21 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：已收敛[可信登记停用／初次交接协议及失败停点](services/memory-api/REGISTRY_GATEWAY_HANDOFF.md)，并新增新profile的独立本地密码学primitive与RP01–16，**16pass／0fail／exit0／292.443393ms、cleanup_confirmed=true**。只是纯内存合成签名／AEAD，**没有实现管理／交接／恢复API、新DO或真实接线**。旧实现与RG／V回归逐字保留，`LOCAL_SYNTHETIC_ONLY`／`REGISTRY_AUTHORITY_LOCAL_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。
+>
+> **用户最新纠正：整个项目（包括main）尚未部署、仍初始调试；保留现状继续正常开发，不整批回滚。** PR6系误点合并，不是技术验收／发布许可；下方历史对合并授权／阶段的表述不能覆盖本纠正。后续按具体缺陷→回归→修复提交追溯，不保证没有未知bug，不把合并或更多局部通过数当整体可靠。
+
+## 当前唯一工作单元：可信停用／初次交接协议与新profile密码学primitive（本地限定完成；原Draft PR7独立交付）
+
+- **有界范围／基线：** 当前固定分支`arena/07d7ea5f-alaxee-personal-intelligence`，父SHA`1069dd7e344cf267c28cab9c5c84484c7e726faf`、PR7 OPEN／Draft／base main；main最后核`d9e86795448bd8e58a1a87043acf71703ef8dd9a`。持续低风险委托及既定registry-authority本地许可内，先复核治理／现状／架构及registry SQL／RG06–12／旧custody和V13–17／adapter，限定协议、新primitive／测试／launcher及候选说明／custody README／本状态共七路径。初稿不冒称已验证；不实施生产控制／enrol／reset／恢复API或新存储schema。
+- **协议实际收敛：** 只有可信登记事务真正COMMIT且精确结果可确认才可报可靠停用；读先持共享锁则writer等待其结算，无固定停止时限。未知COMMIT保留op与预期前后像，不自动重试／重开／换元组或清pending；同事务操作回执／权威对账通道当前没有。初次普通session不能当新网关token，旧DO只会从已active合法旧集refresh，新空存储isolated/version0；首次提升前专用受保护交接及durable pending、结果未知跨进程保持与旧持有者排除尚未实现，不能用host seed／先refresh再seed绕过。实际激活／停用／Secret权限仍需具体方案与相应明确批准。
+- **本轮真实代码／不变项：** 新`credential-custody/registry-policy.mjs`固定registry profile／project_registry及独立binding，显式参数、静态公钥ES256／严格JSON及精确proof／任何client_id或旧proof拒绝、≤300秒，先验签再AES-GCM整套密封、AAD version／exp／绑定，输入在await前快照。只返回密码学事实或私人历史解封结果，没有授权／持久化／发布／网络／环境发现；RP16明确观察合法旧版本可重放，不冒称独立当前头／恢复。旧policy工具复用但源不改，旧DO／schema／storage／fixture／adapter／SQL／Hook／RPC、B／native／strict witness和exit2／所有旧测试／工作流／冻结报告不改，新模块未被旧runtime引用。新profile存储／sync／30秒余量／原业务与登记接线仍未做。
+- **实际验证／失败与依赖：** Node22.22.3已核，三新MJS语法检查通过；新受限`verify-registry-policy.mjs`完整仅一次RP01–16，**16pass／0fail／cancelled／skipped／todo、exit0／292.443393ms**，stderr空、network_attempts=0，cleanup_confirmed=true／timed_out与output_overflow=false。首次全绿是新primitive测试，不是本轮产品缺陷红绿或bootstrap修复。两项入口控制均预期exit1／stdout空／suite未开始，单列不计通过数。只按原custody lock `npm ci --omit=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org --fetch-retries=0`恢复jose6.2.17一包，dev依赖未装，空私有npm配置／白名单环境／临时cache清理确认，四包八manifest／lock逐字不变。只读错误路径`services/memory-api/identity/package.json`后按tracked核实际`contracts/identity`；交付guard误把gh放入测试env-i而CLI本地exit4、未取PR结果，改普通gh环境／仅解析器受限后PR7／6977bytes正文hash及workflow disabled_manually／runs2核对通过，原连接未改、无凭据显式读取／输出或账号动作；两者非产品红轮。未变RG12／10205.620053ms和V17／29406.91114ms等只复用原证据，G／V／RG／H／D／R／N／P01–P12／B／strict／恢复／CI均未重跑，不累计不同suite。
+- **缺陷与开发可追溯：** [有界索引](services/memory-api/REGISTRY_GATEWAY_HANDOFF.md#registry-defect-lineage)对应V13→9b6aff8（main d9及分支均含），V14／15→522e862、V16／17→a762307（分支含，main d9未含），以及1069独立SQL候选和仍开放bootstrap／控制回执／独立恢复依赖。原V01–V13前19714bytes／SHA-256`e87e9c68153e06aa0fb5741e5c70a6118554c29c52aa193784cc5aa14a42d353`在现测试中完整保留，V14–17不改；未整批回滚、改写历史或重复完成旧修复。
+- **交付／权限：** 同一固定分支独立提交／推送，原[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)评论交付且6977bytes原正文保留，实际SHA／评论以GitHub回读为准；不Ready／合并／部署、不直接main／force-push。无新增公开源／vendor讨论／连接器或真实项目、配置／session／记忆／业务／JWT／JWKS／key／Secrets／日志／账单读取，无真实Auth／PostgREST／HTTP／DO runtime／SQLite运行、账号／binding／Hook／ACL／资源／费用或CI动作。公开问询`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`和原PUBLIC／复制稿不动，不搜索／轮询／补发／换渠道、不派用户继续核对；已消费目录／Auth-health／两次CI／单次发帖许可不续用。
+- **下一步／真实停点：** 在同一目标内优先收口首次普通服务session→新proof的专用本地durable-pending交接与未知保持，不把新primitive当可用保管服务；真实控制认证／最小ACL／回执对账、Secret生命周期、全部旧入口／并行持有者排除、独立当前头与恢复仍未建立。任何真实账号／Hook／ACL／Secret／部署／新数据资源费用或实质保证取舍，集中给具体影响／验证／失败停点再取决定，当前无需用户猜参数／找token。原用户授权、B在途窗口、共享根≠独立根P01保持；整个PI-1／PI-2、十一操作与伙伴世界未因此验收。
+
+## 前置registry-authority SQL候选检查点（1069dd7；历史与有效证据保留）
+
 > 当前检查点：用户明确同意**不同于原B**的[可信登记网关独立本地候选](services/memory-api/REGISTRY_GATEWAY_CANDIDATE.md#registry-authority-decision)。新profile以本项目登记决定仅服务端持有的网关bearer访问／可靠停用，不再承诺平台服务账号封禁／登出同步撤销；用户原鉴权／撤权不放宽。独立SQL／Hook／前后gate已在新临时PG17.11验证，最终RG01–RG12 **12pass／0fail，exit0，10205.620053ms**；原B／native／strict witness／custody／旧断言逐字不动。**`LOCAL_SYNTHETIC_ONLY`／`REGISTRY_AUTHORITY_LOCAL_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`**，默认关闭、未接真实服务、未部署；公开问询的`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`继续有效。
 
 ## 当前唯一工作单元：可信登记决定网关权限的独立本地候选（本地实现／验证完成；当前分支独立Draft交付）

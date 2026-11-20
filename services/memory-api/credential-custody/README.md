@@ -206,3 +206,11 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin NODE_OPTIONS= NODE_DISABLE_COMPILE_CACH
 - 仅当前固定分支、父提交 `920790364770c3a9a6c95c1cc8959e2561e39f33`，经原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 独立提交／评论交付，保留正文、不 Ready／合并／部署；最终 SHA 以实际 Git／PR 回读为准。
 
 下一步是集中审查真实签发／native-session 当前性、可安全核对的托管事务配置、可信初始交接和故障处置的最小准入；不是重跑更多旧 suite 或自动创建资源。原 Hook／PG 9 项、H／D／R 只保持各自历史范围，P01–P12 未运行。独立加密备份／E01/E03/E04/E07、十一操作、整个 PI-1／PI-2 与真实服务仍未验收；任何真实访问／资源动作需要对应批准。
+
+## 5. 独立registry-authority后续模块：不是本DO已切换profile
+
+新[停用／初次交接协议](../REGISTRY_GATEWAY_HANDOFF.md)及[registry-policy.mjs](registry-policy.mjs)属于另行获批的`supabase-auth-registry-read.v1-local-candidate`，不修复／替换本说明的旧native／B保证。primitive只复用未修改的严格配置／JSON及AEAD工具，固定独立profile／authority／singleton／binding，不执行IO或持久化，没有DO／HTTP／`credentials()`／enrol／reset／管理或恢复接口；旧`policy.mjs`、`custody.mjs`、storage／fixture／driver／launcher与V01–17全部不动，旧DO没有引用它。
+
+专用[纯内存验证](../REGISTRY_GATEWAY_HANDOFF.md#registry-handoff-validation)RP01–16仅一次**16pass／0fail／exit0／292.443393ms**，cleanup_confirmed=true；没有运行workerd／SQLite或真实Auth，不重跑／累计原V17／RG12等结果。`unseal`返回只供私人历史检查，不是发布／refresh授权；RP16明确观察合法旧版本仍可打开，不声称反回滚／恢复。新profile仍无durable pending／完整存储行与sync／发布接线；[首次普通session→新proof的衔接点](../REGISTRY_GATEWAY_HANDOFF.md#registry-bootstrap-protocol)不能用旧active→pending或host seed冒充。
+
+[缺陷追溯索引](../REGISTRY_GATEWAY_HANDOFF.md#registry-defect-lineage)将V13、V14／15、V16／17分别对应原修复提交及main／PR7归属；不是本轮重新发现／重新修复或保证全仓无未知bug。全项目仍未部署，PR6误点合并不构成验收／发布许可；原公开问询暂停、真实准入／恢复／数据与资源权限保持。
