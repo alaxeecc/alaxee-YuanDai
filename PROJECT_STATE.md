@@ -1,5 +1,20 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：已完成[托管 Supabase HTTPS/RPC 签发与配置准入复核](services/memory-api/POSTGREST_READ_INTEGRATION.md#hosted-admission-review)，状态 **`HOSTED_ADMISSION_NOT_ESTABLISHED`**。用户新批准一次限定只读核对，实际基本列表／唯一专用目标详情／1 条系统目录 SELECT 已完成；专用网关与 executor、三个候选 schema、八个具名函数及五个具名表均不存在，托管实际事务配置仍未知。原生 Auth Hook 有自定义 role 输出的固定公开源码依据，但与本地双签名根夹具不等价，未采用／启用。新只读许可已用完，无 Auth／对象／Data API／Secrets／部署改动，真实服务／PI-2 继续关闭。
+
+## 当前唯一工作单元：托管 HTTPS/RPC 准入差异复核（限定读取完成；云接通仍未准入）
+
+- **批准与实际访问：** 前置仅公开资料／仓库复核，不续用已消费许可；用户选择 `hosted_rpc_admission_metadata_read → approve_hosted_metadata_once` 后，新执行 list_projects、唯一匹配且与 Start 分离的 get_project、execute_query 各 1 次。最后是 1 条只读系统目录 WITH…SELECT，返回 1 行聚合，未追加查询；仅已知候选对象／相关角色与权限、限定默认授权、14 项白名单参数。不是“数据库访问 0”，也不是 Auth／业务／记忆读取、资源或配置写入许可。原一次元信息许可及本次新许可均已用于各自核对；不再库存扫描，不将连接器开启当续期。
+- **新的实际事实：** 管理元信息 ACTIVE_HEALTHY／PG17.12，目录 server_version_num=170012；不是 Auth/PostgREST 版本、费用或长期可用性。两候选角色／三个候选 schema／八函数／五表匹配为 0，null/空权限不计通过，不推断整个项目为空。authenticator 可登录、NOINHERIT，无 superuser/BYPASSRLS/建角色/建库/replication；仅观测到对 anon/authenticated/service_role 三条直接 SET 成员边，均无 INHERIT/ADMIN option，不擅自撤销平台角色。service_role 的 BYPASSRLS=true，不能代专用网关。默认授权按创建者不同：postgres 返回的 4 行仅自身，supabase_admin 的 public 三类默认授权仍含内置 API 角色；不是既有对象暴露或全库安全判定，不照抄 GRANT ALL。
+- **仍未知的有效配置：** 14 个安全参数在此次连接会话全为 null、限定持久白名单设置 0 行，不能据此推定实际 REST 默认值／可修改性。公开 Management API v1 的 PostgREST GET 响应类型含可选 jwt_secret，故未调用，未先取秘密再过滤输出；连接器无限定配置读取工具，未借完整 Auth 配置或业务端点补探。Data API 开关／暴露面、实际事务结束／偏好覆盖、完整旧入口排除仍未知且未改。公开 PATCH 所列字段不覆盖夹具的全部信任／事务开关；上游 14.18 的 db-tx-end 标记不可重载，默认 commit 不是目标实测。
+- **签发差异与工程建议：** 固定官方文档确认托管 signing key 不可任意导出，publishable key 不是专用 role 签发器；不把项目签名私钥放宿主、不导入／轮换 key、不用 service_role 绕过。另核官方 Auth v2.197.0 固定源码：Hook 输出 role 只校验 string，随后由同一项目 JWT 配置签名，要求 session；输入枚举不能用于否定自定义输出。原生 Hook 是值得评估的现有平台内候选，**不是目标已支持／已启用，也不是独立签发根**。原 P01 的用户 signer 拒绝与该共享根路线不同；不改／删测试追认等价。服务主体／可信 allowlist、刷新凭据保管与轮换、在信任 p_identity 前的网关当前登记／epoch 撤销 gate 都尚未实现，未过期 JWT 不因停刷新就证明立即失效。这些实质 Auth／安全变化待集中具体方案与决定，不直接上云或要求注册另一平台。
+- **文档／验证范围：** 本轮只更新 integration 报告、模块 README 的前向链接与本检查点，共三份 Markdown；父提交 `c95bc161ed6516adb2f233e5abccdea31d7194fa`。公开源码仅内存读取／核 size、Git blob 与 SHA-256，不安装／执行／提交 vendor 内容。实际 git diff --check 与 `HOSTED_RPC_ADMISSION_DOCS_BOUNDED_QA_PASS` 通过：三路径／三处增量本地链接、UTF-8/LF/0644、隐私形状、完整旧报告与 README／原 STATE 后缀、原 PR 正文及停用／总 run 数 2 回读相符；不新建运行报告／通过数，不重跑 H/D/R 或未执行的 P01–P12，不启动 PG/PostgREST/Auth/TLS。原实现、SQL、fixtures、依赖／lock、工作流与冻结报告不变；两次 CI 的 skip／执行前准入阻止及 workflow disabled_manually 状态不变，无第三次许可或触发。
+- **权限／交付／下一步：** 本次未读 Auth schema／用户／会话／业务／记忆、完整 Auth 配置、真实 JWT/JWKS／key／Secrets、日志／账单或 Start 内容；报告不提交实际项目 ref／host／组织 ID／连接器原始输出。无业务端点探测、云写入、资源创建、升级／付款、部署／Ready／合并，Worker20／Vercel12 仍未用且不可转移。下一项集中审查一个网关签发及托管 profile 的具体安全映射／失败关闭方案，不继续同目的组件测试或盲跑 CI；实际 Hook／主体／角色／函数／API／Secrets／部署仍须对应批准。独立加密备份／恢复 E01/E03/E04/E07、十一操作、旧执行者排除和整个 PI-1／PI-2 未验收。固定 `arena/ea1d33df-alaxee-personal-intelligence` 顺序独立提交／推送，沿用原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) OPEN/Draft/base main/无父 PR，保留原正文；最终 SHA／评论以实际回读为准。
+
+## 前置 P10 HTTP 夹具修复检查点（c95bc16，历史）
+
+> 以下完整保留前置检查点正文；其中“本轮／下一步／元信息许可已消费”描述当时状态。当前新获批的一次目录读取已完成且用尽，最新准入结论以上方及 integration 报告 §7 为准，不追认云接通或扩大历史授权。
+
 > 当前检查点：按用户“继续”和既有低风险仓库委托，[复现并修复 P10 原始头数组缺 Host 的假阳性](services/memory-api/POSTGREST_READ_INTEGRATION.md#http-wire-host-fix)。提取测试专用 HTTP wire、补 Host 并保留原始重复头；P10 加合法 raw-array 先成功的正向对照。本地无数据库 HTTP 组件 **H01–H04 4 passed / 0 failed，exit 0，cleanup_confirmed=true**；不等于 P01–P12 / TLS / PostgREST 通过。两次 CI 的前次 skip／第二次计费限额准入阻止记录保留，workflow 仍 `disabled_manually`，本轮未触发第三次任务。原 D01–D20 证据和真实服务/PI-2 关闭边界不变。
 
 ## 当前唯一工作单元：实际 PostgREST 合成集成（P10 HTTP 夹具缺陷已修复；实际 PostgREST 执行仍阻塞）

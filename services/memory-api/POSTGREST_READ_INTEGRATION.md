@@ -5,6 +5,8 @@
 > 前次历史：run `44689907917` 因我写的完整提交说明比较不兼容自动 Co-authored-by 而 skipped，runner/步骤同为 0。两次各有明确许可，没有自动续跑；原 D01–D20 证据不改写、不累计分数。
 >
 > 本轮仓库修复：[P10 原始头数组的 Host 缺失／假阳性](#http-wire-host-fix)已复现并修正，本地无数据库 HTTP 组件 **H01–H04 4 passed**；不等于 P01–P12 或 TLS/PostgREST 通过。本轮没有触发第三次 CI、安装依赖或启动数据库。
+>
+> 后续准入复核：[托管 Supabase 的签发／配置差异及一次新获批目录读取](#hosted-admission-review)已收口。候选角色／schema／函数尚不存在，托管实际事务配置仍未知；原生 Auth Hook 有公开源码依据，但不是原双签名根夹具的直接替换。**新只读许可已用完；没有启用 Hook、创建身份／对象、开启 Data API 或接通服务。**
 
 ## 1. 准入依据与一次性边界
 
@@ -133,3 +135,82 @@ NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node --test --test-reporter=tap --tes
 真实 Supabase / Worker / Vercel / Secrets / 部署 / Ready / 合并 / PI-2 继续关闭；旧 Worker20 / Vercel12 不转移，此前元信息许可已消费。独立加密备份/恢复、完整十一操作和长期总成本不由本 CI 解决。
 
 [前置 SQL 证据及准入历史](SQL_READ_BACKEND.md) · [模块边界](README.md) · [PROJECT_STATE](../../PROJECT_STATE.md)
+
+<a id="hosted-admission-review"></a>
+
+## 7. 托管准入复核：签发／配置差异与一次新获批目录读取
+
+**结论：`HOSTED_ADMISSION_NOT_ESTABLISHED`，不是已接通，也不是证明 Supabase 不支持。** 原候选尚无真实签发／托管配置依据；本地可自行配置的两套签名根、唯一可切换角色和事务参数，不能外推为托管项目现状。保持既有云端主线，不导入项目签名私钥、不用 service_role 代替专用网关、不直接拿实验 SQL 上云。
+
+### 7.1 本次独立批准及实际读取边界
+
+公开资料复核起初只读仓库／第一方公开源码，不延用此前元信息或两次 CI 许可。提出具体缺口后，用户选择 **`hosted_rpc_admission_metadata_read → approve_hosted_metadata_once`**，新批准一次限定读取：基本列表唯一定位原专用项目、目标基本信息，以及最多 **1 条系统目录 SELECT**。这不是 Auth Hook／账号／签名 key／Data API／ACL／部署批准。
+
+实际依次执行 `list_projects`、只对唯一匹配且与 Start 分离的目标 `get_project`、`execute_query` 各 1 次。最后一项为一条 WITH…SELECT，只查询已知候选命名空间／函数／五表的系统目录、七个相关角色及其权限、限定默认授权和 14 个白名单参数；返回 1 行聚合元信息，无错误、无追加／重写查询。涉及 `pg_roles`、`pg_auth_members`、`pg_namespace`、`pg_proc`、`pg_class`、`pg_default_acl`、`pg_db_role_setting`、仅用于当前库范围定位的 `pg_database` 及只读权限／设置函数；不取角色密码、函数正文、策略表达式或 Auth／业务表行。
+
+**本许可已用完。** 未读真实用户／会话／记忆、完整 Auth 配置、JWT／JWKS／签名 key／Secrets、日志或账单；未进入 Start 内容。没有业务 REST/RPC 端点探测、DDL/DML、改配置、创建资源、费用或部署。这里只保存不含实际项目 ref／host／组织 ID 的汇总，不保存连接器原始输出。目录 SELECT 是一次实际云数据库读取，不能写成“云端／数据库访问 0”；不计入、更不续用旧 Worker20／Vercel12 或 CI 额度。
+
+### 7.2 实际观察与不能推断的结论
+
+| 本次实际结果 | 影响与边界 |
+|---|---|
+| 管理元信息 `ACTIVE_HEALTHY`、PG `17.12.0.000`；目录 `server_version_num=170012` | 不是套餐／费用、Auth/PostgREST 版本、持续可用性或恢复证明；不修改固定 PG17.11 合成夹具 |
+| `pi1_memory_rpc_gateway_v1`／`pi1_memory_rpc_executor_v1` 不存在 | 专用凭据角色和受限 executor 尚未落地；不存在的角色 flags=null 不算最小权限通过 |
+| 三个 `pi1_memory_rpc_{v1,private_v1,control_v1}` 候选 schema 均不存在；八个具名候选函数、五个具名控制表匹配数均 0 | 当前不能接通；schema owner=null、对象权限数组空是无对象／不适用，不是 ACL 验收。不是全项目空库或其他入口已排除 |
+| `authenticator` 可登录、NOINHERIT，无 superuser／BYPASSRLS／建库／建角色／replication；对 `anon`、`authenticated`、`service_role` 三条直接成员边为 SET=true、INHERIT=false、ADMIN=false，范围内其他直接授予角色数 0 | 与本地“仅可 SET 专用网关角色”的夹具不同。这是已有平台权限，不擅自 REVOKE，也不代表任意请求能任选角色；实际 JWT 验证和对象权限仍是边界 |
+| `service_role` 的 BYPASSRLS=true | 不能为了省签发工作把它交给 Memory API 作为专用网关替代；更不能交给客户端／模型 |
+| `postgres` 创建者的全局函数默认 ACL，以及其 public schema 的函数／表／序列默认 ACL，返回项仅该创建者；共 4 行 | 这是该创建者的默认值，不代表所有既有对象或其他创建者。不得把官方默认示例当目标实际值，也不凭这 4 行宣布全库安全 |
+| `supabase_admin` 在 public schema 的函数／表／序列默认 ACL 共 3 行，包含对 anon／authenticated／service_role 的 EXECUTE、表权限、序列权限等授予 | 默认权限依赖创建者和 schema。不是已有表数据暴露／RLS 绕过的证明；未来专用 schema、受限 owner、显式对象 ACL 仍必须核对。不照抄文档中面向三内置角色的 GRANT ALL 示例 |
+| 14 个白名单 `current_setting(name,true)` 全为 null；限定全局／当前库及相关角色的持久白名单设置行数 0 | 只说明此次连接会话与该目录范围无这些值，**不是托管 PostgREST 的实际参数为空／采用默认／可任意改动**。文件、平台环境或其他配置来源未观察 |
+
+参数白名单完整为 `pgrst.db_schemas`、`pgrst.db_extra_search_path`、`pgrst.db_pre_request`、`pgrst.db_pre_config`、`pgrst.db_tx_end`、`pgrst.db_anon_role`、`pgrst.db_config`、`pgrst.db_channel_enabled`、`pgrst.db_pool`、`pgrst.db_pool_max_idletime`、`pgrst.db_pool_max_lifetime`、`pgrst.jwt_aud`、`pgrst.jwt_role_claim_key`、`pgrst.jwt_cache_max_entries`。未查询 JWT secret／JWK、数据库连接串或未筛选的 setconfig。默认 ACL 的缺行不等于拒绝；按创建者的全局默认与 schema 附加项共同解释，仍不能代替现有对象的有效权限。
+
+Data API 的开关／实际暴露列表、实际 PostgREST 版本／事务结束与偏好覆盖、完整旧入口排除、真实 Auth 当前性均仍未知且未改。不拿 healthy、候选对象缺失、参数 null 或公开 compose 配置去补这些事实。
+
+### 7.3 网关签发：找到原生候选，但不是双签名根的等价证明
+
+已核固定 Supabase 文档 [`signing-keys.mdx`](https://github.com/supabase/supabase/blob/d7ead91b9fb4de21a077cc31323fe6e7f34caceb/apps/docs/content/guides/auth/signing-keys.mdx#L150-L211)及 [JWT 说明](https://github.com/supabase/supabase/blob/d7ead91b9fb4de21a077cc31323fe6e7f34caceb/apps/docs/content/guides/auth/jwts.mdx)：托管签名私钥不可导出（legacy shared secret 情形另论）；自行签发的文档路线是导入自有 signing key 等受信任配置。publishable routing key 不是任意专用 role 的签发器；API key 的内部令牌也不能据此当可提取的网关 JWT。**当前宿主不应持项目签名私钥的约束不变**，不生成／导入／轮换 key，不回退 legacy secret 或 service_role。
+
+[Custom Access Token Hook 文档](https://github.com/supabase/supabase/blob/d7ead91b9fb4de21a077cc31323fe6e7f34caceb/apps/docs/content/guides/auth/auth-hooks/custom-access-token-hook.mdx)包含修改顶层 role 的例子，但输入 schema 枚举 anon/authenticated，单看输入枚举不足以判定输出受限。进一步只读核对官方 Auth **v2.197.0 → `4eee58f296d9698a1c2c0ae14d7a0b379c7622d3`**：
+
+- [`GenerateAccessToken`](https://github.com/supabase/auth/blob/4eee58f296d9698a1c2c0ae14d7a0b379c7622d3/internal/tokens/service.go#L670-L759)要求 session，调用 Hook、校验输出，再用 Auth 的同一 `config.JWT` 签名；不是把签名私钥交给 Hook 或 Memory API 宿主。
+- [输出校验 schema](https://github.com/supabase/auth/blob/4eee58f296d9698a1c2c0ae14d7a0b379c7622d3/internal/tokens/service.go#L1004-L1095)把 role 定义为 string，未限制为那两个输入枚举。**这一固定源码存在自定义 role 输出路径**；未运行 Auth，也不知道目标部署版本，不能冒称目标已启用／已成功签发。
+- [Hook 列表](https://github.com/supabase/supabase/blob/d7ead91b9fb4de21a077cc31323fe6e7f34caceb/apps/docs/content/guides/auth/auth-hooks.mdx)列出该 Hook 的 Free/Pro 可用性；不证明实际项目权益、整套长期运行／恢复免费或授权变更可直接执行。选取该 Auth tag 的依据只是同一固定公开 compose 引用，不是目标版本观察。
+
+**工程判断：** 原生 Auth Hook 值得作为不把项目签名私钥放到宿主的候选，但当前不能直接采用，至少有三个实质差异需要集中审查：
+
+1. **信任根不同。** 当前 P01 用两套临时 key，并要求“带网关 role、由用户 key 签”的 token 返回 401；原生 Hook 路线由项目 Auth 签网关与用户 token，不天然拥有两个隔离签发根。不同 role／不同 bearer 不等于不同签名根。若该差异不可接受，Hook 不是合格替换；不删 P01 或把 401 改成 403 来追认通过。若未来获准采用新的具名 profile，须证明普通用户无法获得／伪造网关 role，并单独验证现有保证的映射。
+2. **需要受控服务身份，不是给用户加特权。** 专用非人类主体、可信登记／allowlist、失败关闭及 Hook 对其他登录的影响均待设计。角色来源不能相信可由用户编辑的 user_metadata 或请求字段；不直接把文档中 app_metadata 示例当完整权限方案。创建该主体／Auth 会话或启用 Hook 都不在本次只读许可内，也不要求用户注册另一平台。
+3. **凭据生命周期未实现。** 短期 access token 的取得、refresh 凭据安全托管／并发轮换／失联处理、撤销传播，以及同一 RPC 在信任 `p_identity` 前检查网关当前登记／epoch 的方式仍缺。当前 SQL 仅有候选事务角色 guard，不存在已交付的网关 session 撤销 gate；不能把停刷新或短 TTL 宣称为未过期 JWT 即时失效，更不能把网关 subject 当调用用户或 Owner。
+
+上述是需要明确决定的安全／Auth 变化，不是既有架构已获替换、已创建账号或可以开始云试跑。
+
+### 7.4 托管配置：已有部分官方配置面，仍不能复制本地运行参数
+
+- [自定义 schema 文档](https://github.com/supabase/supabase/blob/d7ead91b9fb4de21a077cc31323fe6e7f34caceb/apps/docs/content/guides/api/using-custom-schemas.mdx)说明 exposed schemas 与 schema/object grants 都需要配置。它不证明目标当前开关／暴露面；Content-Profile 也不能替代权限。没有添加 schema、开启 API 或照搬 GRANT ALL。
+- [官方 pre-request 文档](https://github.com/supabase/supabase/blob/d7ead91b9fb4de21a077cc31323fe6e7f34caceb/apps/docs/content/guides/api/securing-your-api.mdx#L285-L318)有 authenticator 的 `pgrst.db_pre_request` 与 reload config 示例，证明存在部分数据库配置机制，不证明任意本地环境变量都能在托管中设置／即时生效。全局 pre-request 还影响其他 Data API 请求，不自动把它作为当前实现。
+- 固定公开 [Management API v1 OpenAPI](https://github.com/supabase/supabase/blob/d7ead91b9fb4de21a077cc31323fe6e7f34caceb/apps/docs/spec/api_v1_openapi.json)的 `/v1/projects/{ref}/postgrest` GET 响应类型 **`PostgrestConfigWithJWTSecretResponse_Output` 含可选 `jwt_secret` 字段**。本次不获准读秘密，所以**没有调用该真实接口，更没有先取完整响应再只显示安全字段**。连接器也没有提供已限定的 PostgREST 配置读取工具；未借完整 Auth 配置、密钥列表或业务端点补探。
+- 同一规范的 PATCH 仅列 `db_schema`、`max_rows`、`db_extra_search_path`、`db_pool`、`db_pool_acquisition_timeout`、`db_pool_max_lifetime`、`db_pool_max_idletime`；未列本地使用的独立 JWT 信任根／audience、`db-config=false` 或 `db-tx-end`。这只限定已核公开接口的证据，不证明平台所有其他配置途径都不可能；没有调用 PATCH。
+- 固定 [PostgREST 14.18 配置源码文档](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/docs/references/configuration.rst#L516-L543)把 `db-tx-end` 默认列为 commit、**Reloadable=N**，另列可允许客户端偏好覆盖的模式。不能拿上游默认当目标有效值，也不能以一次 ALTER ROLE／NOTIFY 推定已切换。完整 HTTP 200、no-store、真实事务提交、延迟故障与丢回复处理仍须对应实际托管 profile 的证据；SQL 函数自报或本地组件通过均不补足。
+
+关键公开文件均按固定 ref 核 decoded size／Git blob SHA-1 并计算 SHA-256，内容只在内存阅读，未安装／执行／提交供应商源码。便于复核的核心摘要：
+
+| 文件 | bytes | SHA-256 |
+|---|---:|---|
+| Supabase `auth/signing-keys.mdx` | 32011 | `461f73cbd2df9b57ef82fd3a6b0ee14f8c9fcbf60a187c892f9d9952937484bc` |
+| Supabase `auth/auth-hooks/custom-access-token-hook.mdx` | 14731 | `7fb9bd7c0cb47cdefdd1125cb08eb25a7d7cf4f9af7d16ee0c282dc9fa13a563` |
+| Auth `internal/tokens/service.go` | 38240 | `03f7185ad7055dee171b03aac2076203635409fcc314dc987f880626aefcd8e9` |
+| Supabase `spec/api_v1_openapi.json` | 558388 | `ce6e8d89f6c701f65bbb5dc6c3a1ad7fbfe6450260fcc9e775952b2faf492868` |
+| PostgREST `docs/references/configuration.rst` | 31803 | `448a01aa39a70e02a6f844bd979eb6156cdb9f9bdf2875afe95dbde0e163e314` |
+
+一次公开 troubleshooting 目录定位返回 404，后续按真实公开目录定位规范；这不是用户连接／托管能力否定，没有改变身份／权限或重发同一请求绕过限制。公开资料与源码核对不是目标运行验证、完整供应链审计或平台 SLA。
+
+### 7.5 收口与下一步
+
+本轮仅结果文档／必要链接／状态更新；适配器、P01–P12、原 SQL、身份／PG fixture、依赖／lock、工作流及冻结报告不改。没有新组件测试或运行通过数，未启动本地 PG/PostgREST/Auth/TLS，未触发第三次 CI；原 H01–H04 与 D/R/P 结果和两次 CI 历史保持原口径。workflow 仍 disabled_manually，两次许可均已消费。
+
+实际 `git diff --check` 与 `HOSTED_RPC_ADMISSION_DOCS_BOUNDED_QA_PASS` 通过：仅三份 Markdown、三处增量本地链接／显式锚点、UTF-8/LF/0644、增量隐私形状、原 STATE 历史后缀／完整旧报告与 README 保持；Git/原 PR OPEN-Draft-main／正文 hash、工作流 disabled_manually／总 run 数 2 回读相符。这是有限文档／交付核对，不是 SQL、Auth、PostgREST 或云服务验收。
+
+**下一项应集中审查一个受控网关签发及托管 profile 的具体方案，而非再追加同目的组件测试／盲跑 CI。** 优先复用现有平台，但先明确签发根与角色隔离是否满足原目标、服务身份／刷新／撤销 gate、专用对象权限和可安全核对的有效事务配置；若无法等价，指出变化并取得决定，不能为了“成熟 SDK／简单”弱化保证。Hook／新主体、签名 key、角色／函数／默认权限、Data API／暴露面、Secrets／部署各项实质变更仍需对应具体批准，本次读取不预先授权它们；也不继续库存扫描。
+
+真实服务、十一操作、独立加密备份／恢复、E01/E03/E04/E07、旧执行者排除及整个 PI-1／PI-2 仍未验收。旧 Worker20／Vercel12 未用且不可转移；Start／个人站点及单一伙伴／壁纸世界目标不变。只沿固定分支／原 Draft PR #6 独立文档提交与评论交付，原 PR 正文保留，不 Ready／合并／部署。
