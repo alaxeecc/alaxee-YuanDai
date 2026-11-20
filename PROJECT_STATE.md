@@ -1,5 +1,20 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：已交付[默认关闭的 get/search RPC 服务端边界](services/memory-api/README.md)，采用精确固定的 Supabase 官方 `postgrest-js@2.119.0`，复用原严格字节/DTO/ES256 验签，只作一次受限 RPC；不是新增调用器或已部署服务。**R01–R16：16 passed，failed/cancelled/skipped/todo 全 0、exit 0；真实 SDK/解码/验签＋注入 HTTP，未连接 PG/云端。** SQL、实际当前授权/撤销、分页与 COMMIT 仍未实现/验收，新数据库身份只是候选，默认禁用，真实服务/PI-2 关闭。
+
+## 当前唯一工作单元：官方 SDK 读取 RPC 后端边界（仓库实现已完成；数据库切片待接通）
+
+- **范围与实际实现：** 依既定云端方向与低风险持续委托，仅新建 `services/memory-api` 模块/测试/说明/独立 manifest+lock+ignore，并前置本检查点；不重新选供应商、加客户端/第二服务或修改旧契约。完整 bytes 同步快照→原解码/校验→原静态公钥 ES256 身份断言→固定 schema/function 单 POST→有界 EOF/严格响应→原 DTO；凭据独立、每次验签后由可信回调取得，不从请求取 Owner/网关权限或把用户 JWT 写入 DB 参数。其余九操作关闭；非空来源/证据/verification_at 整条失败，不裁剪成成功。
+- **组件与限制：** 安装精确 `@supabase/postgrest-js@2.119.0` + 唯一传递依赖 `tslib@2.8.1`，禁 lifecycle/audit/fund，只访问公开 npm；旧 Ajv/jose 已存在未重装。选版按已核 2026-11-17 截点，不宣称之后最新。SDK 原有默认重试、text/JSON.parse 与 404 标准化不直接采信：双重关闭重试、一次发送门、SDK 前严格完整解码；只收相关联 HTTP200 RPC 标量，404/断流/超时不得冒充 NOT_FOUND/空结果。暂复用 256 KiB decoder，不声称服务端 1 MiB 或 Worker bundle 兼容；没有改选 Node 宿主。
+- **身份/事务候选与停止点：** `supabase-https-rpc-read.v1-candidate` 明确 PostgREST 登录/事务网关 role/definer 与用户断言分离；本地拒绝通用 service_role/authenticated/anon 网关形状，但这不是网关验签/实际 ACL。未来须在**一个 RPC 事务**完成用户当前登记/Owner/Actor/Client/session/Grant/epoch、查询/游标/复查和绑定清理；不能套旧 session_user、把多 RPC 当事务或让函数自报 committed:true。实际角色、受控凭据签发、SQL/事务结束配置与旧执行者排除未核/未实施，候选不是正式安全保证替换；这些必要决定集中处理后才可云接通。
+- **验证与纠正：** 两个新 JS 语法检查及新测试最终 16/0/0/0/0、exit 0，网络 tripwire 0。首轮 11 过/5 失败均为新合成样本前置 schema 断言（user_confirmed/evidence 和 verification_at 依赖）；修正测试构造并保留原 schema/断言后完整通过。覆盖实际 SDK 请求生成、真实验签拒绝/过期、凭据误用、完整 DTO/字节/EOF、固定失败/无重试、迟到响应与未结算本地容量；不把转发的错误当 SQL 越权/撤销/COMMIT 证据。未跑旧 suite/PG harness/runner、改冻结报告或写新机器报告；旧源/SQL/锁/历史状态正文保留。
+- **权限与下一步：** 本轮无连接器/目标 HTTP/数据库 SQL、真实 Auth/记忆/Secrets/账号/账单访问，无云资源/配置/费用/迁移/部署。此前限定元信息许可已消费；Data API 状态仍未知/未改，Worker20/Vercel12 仍 0。下一只落实单事务 DB 函数与当前授权合成集成，不再增加调用器或拿注入响应说后端完成；更广 ACL/可达入口、网关签发/新角色/函数、API 设置/Secrets/部署仍须具体权限，独立备份/恢复 E01/E03/E04/E07 与旧入口隔离不省略，Start/个人站点不动。
+- **交付：** 仅七路径，父提交 `0e95a912588c03b12c18f62239ff6def33b445ae`，固定 `arena/ea1d33df-alaxee-personal-intelligence` 独立提交/推送，沿用原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，base main/无新父PR；精确 SHA/状态以实际回读为准，原 PR 正文保留，不 Ready/合并/部署。
+
+## 前置限定元信息检查点（0e95a91，历史）
+
+> 以下完整保留原正文；其中“没有后端代码”描述此前元信息单元。当前仅有上述默认关闭模块，仍没有 SQL/云端接通或新权限。
+
 > 当前检查点：已按 `memory_backend_metadata_read → approve_scoped_metadata` 完成一次[限定云端元信息核对与精简后端范围收敛](docs/architecture/PI_1_CLOUD_LOCAL_ARCHITECTURE_DECISION.md#7-后续核对精简部署但不省略必要保护)。只读取项目列表、唯一名称匹配且与 Start 分离的目标详情，以及该目标 **1 条只读目录 SELECT**；已知旧探针命名空间／两角色不存在，原九个 runtime 函数名匹配数 0，相关权限项 null 不记通过。**这不是全项目空库／API 配置／真实 Auth 或 Memory API 验收。** Data API 当前开关未核实，保持此前不得自行开启的约束；没有后端代码／云配置变更。真实服务／PI-2 继续关闭。
 
 ## 当前唯一工作单元：获批限定元信息核对与最小后端范围收敛（已完成；新后端 profile 待具体决定）

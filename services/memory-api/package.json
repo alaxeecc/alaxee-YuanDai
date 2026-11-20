@@ -1,0 +1,14 @@
+{
+  "name": "@alaxee/memory-rpc-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Disabled-by-default, server-side read RPC adapter; not a deployed Memory API service",
+  "engines": { "node": ">=22.0.0" },
+  "scripts": {
+    "test": "node --test --test-reporter=tap --test-timeout=10000 rpc-backend.test.mjs"
+  },
+  "dependencies": {
+    "@supabase/postgrest-js": "2.119.0"
+  }
+}
