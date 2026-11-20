@@ -1,6 +1,8 @@
 # 可信登记网关：停用、初次交接与失败停点
 
-> **`LOCAL_SYNTHETIC_ONLY`／`REGISTRY_AUTHORITY_LOCAL_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`。** 本文收敛协议要求；**没有实现生产控制面、初次交接、恢复或新的 Durable Object。** 本轮实际新增的是[独立密码学 primitive](#registry-credential-primitive)及纯内存合成验证，不是把旧 custody 接到新 profile。
+> **最新本地进展：** [首次交接材料日志](REGISTRY_BOOTSTRAP_LOCAL.md)已实现加密stage→durable pending／真实sync→单次合成exchange→sealed-unreleased，RB01–15最终**15pass／0fail／exit0／23773.698074ms**；另保留RB15隔离ACK缺陷的14／1红轮与修复。没有host seed、真实登录／来源认证、生产管理／交接或凭据发布，可靠登记停用／独立恢复仍未完成。下文§1–6保留前置c652协议／RP证据，当前缺口以§7–8及新说明为准，不把纯密码学与runtime结果混计。
+>
+> **`LOCAL_SYNTHETIC_ONLY`／`REGISTRY_AUTHORITY_LOCAL_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`。** 前置c652收敛协议要求，未实现生产控制面、初次交接、恢复或新的DO；其实际新增的是[独立密码学 primitive](#registry-credential-primitive)及纯内存合成验证，不是把旧 custody 接到新 profile。
 >
 > 用户最新明确：**整个项目（包括 main）尚未部署，仍是初始调试；保留已合并基线，继续正常开发。** PR6 的误点合并不是技术验收／发布授权；不整批回滚、不改写历史，也不因已合并就忽略缺陷。已修复项、回归测试、所在提交与尚未实现的门槛分开列于[§7](#registry-defect-lineage)，不能保证不存在未知 bug。
 
@@ -60,7 +62,7 @@
 
 - 不能先把普通登录集塞进 active，再假装完成过新 profile 验签；不能把配置 enabled 或生成一个 session 当作交接完成。
 - 不能先手工 refresh 拿到成功结果，随后 host seed version1，隐去那次外发之前没有 durable pending 的窗口。
-- 初次服务身份／首次提升所需凭据的**专用受保护交接阶段及 durable pending**、结果未知的跨进程保持、迟到结果排除、失败后的可信登记停用，都还需要单独的本地实现与验证；不能借旧 active→pending 或本轮密码学测试声称它们已覆盖。
+- 在c652基线，初次服务身份／首次提升所需凭据的**专用受保护交接阶段及 durable pending**、结果未知的跨进程保持、迟到结果排除、失败后的可信登记停用仍缺单独实现；不能借旧 active→pending 或密码学测试声称覆盖。后续[本地材料日志／RB01–15](REGISTRY_BOOTSTRAP_LOCAL.md#bootstrap-local-evidence)已验证其中stage／pending／未知与迟到处理，**但不认证初始refresh的真实来源，不登录、不作登记事务或发布**；完整可信交接及失败后的可靠停用仍开放。
 - `fixtures.mjs` 的 `unsafeGetDurableObjectStorage`／seed 是可信本地测试宿主直接写新库的能力，不是生产 API、可信交接实现或部署权限。新 primitive 没有调用它，也没有另加 seed。
 
 初次登录本身若发生结果未知，同样不得自动重复制造 session；没有被证明安全的排除／处置依据前，保留未知并关闭。这不是删除记忆、封用户或取消项目，只是该服务凭据链路不准开放。
@@ -82,7 +84,7 @@
 
 <a id="registry-credential-primitive"></a>
 
-## 5. 本轮实际实现：独立的新 profile 密码学 primitive
+## 5. 前置c652实际实现：独立的新 profile 密码学 primitive
 
 新 [registry-policy.mjs](credential-custody/registry-policy.mjs) **只在进程内执行密码学函数**，不是 DO、签发器、授权器、管理服务或交接入口。没有网络、环境变量／凭据发现、持久写、refresh、注册、发布、alarm／reset／恢复操作，也未被旧 runtime／adapter 引用。
 
@@ -96,7 +98,9 @@
 
 <a id="registry-handoff-validation"></a>
 
-## 6. 实际定向验证与可复查命令
+## 6. 前置RP定向验证与可复查命令
+
+本节16项／292.443393ms仅为c652纯内存证据，未重跑。[后续RB runtime验证](REGISTRY_BOOTSTRAP_LOCAL.md#bootstrap-local-evidence)另列，不改变本节历史flags或累加通过数。
 
 新 [registry-policy.test.mjs](credential-custody/registry-policy.test.mjs) 使用新随机测试公私钥、wrapping key、refresh、元组和 object ID，全部只在内存。没有保存／提交签名私钥、JWT、refresh 或密文样本；纯内存重建不是 workerd／SQLite 重启测试。
 
@@ -154,7 +158,8 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin NODE_OPTIONS= NODE_DISABLE_COMPILE_CACH
 | 已修复：完成写入只核元数据，未核实际 nonce／envelope | [完成整套后置条件](credential-custody/README.md#completion-stored-set-check)，V14／15；13／2→15／0保留 | [`522e862`](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/commit/522e8628d94e40c3733817268d47da16c6e180e4)，当前 PR7 含；main d9未含 |
 | 已修复：pending转换未核保留的旧完整密文就发 refresh | [刷新前整行保护](credential-custody/README.md#pending-stored-set-check)，V16／17；15／2→17／0保留 | [`a762307`](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/commit/a7623076dcac705b7fa5875a8cf3dd4d0948607e)，当前 PR7 含；main d9未含 |
 | 已有独立候选：登记锁与 COMMIT 两排序 | [registry SQL／RG07–08](REGISTRY_GATEWAY_CANDIDATE.md#registry-stop-order)，不是新的故障修复 | [`1069dd7`](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/commit/1069dd7e344cf267c28cab9c5c84484c7e726faf)，当前 PR7，未部署／未接线 |
-| 未实现依赖：初次普通身份→新 proof 的 durable pending／可信交接 | [§3.2](#registry-bootstrap-protocol)已定位衔接点，无本轮生产故障或 runtime 反例 | 仍开放；本轮 primitive 不冒称已解决 |
+| 新本地实现：初始材料stage／durable pending／未知保持，不是完整可信交接 | [材料日志RB01–14](REGISTRY_BOOTSTRAP_LOCAL.md#bootstrap-local-evidence)，真实本地workerd／SQLite、无host seed，成功只到sealed-unreleased | 本次独立提交与测试同树交付；真实来源认证／控制面／发布仍开放，实际SHA见PR7交付评论 |
+| 本轮新primitive缺陷：隔离ACK未知后第二次显式隔离仅内存读就返回 | [RB15红14／1→绿15／0](REGISTRY_BOOTSTRAP_LOCAL.md#bootstrap-isolation-ack-regression)，只补已isolated分支重新sync／整行核对，不重开 | 同上独立修复提交；不是旧custody或已部署故障，不是登记停用确认 |
 | 未实现依赖：可信停用操作回执／未知结算对账、独立当前头／旧执行者排除 | [§2](#registry-stop-protocol)、既有恢复 gate；旧 witness／exit2与新保证分开 | 仍开放；SQL／加密／本地通过数不替代权威设施 |
 
 原 V01–V13 测试前19714bytes 在当前测试中仍为完全相同前缀，SHA-256 `e87e9c68153e06aa0fb5741e5c70a6118554c29c52aa193784cc5aa14a42d353`；V14–17全部保留。上表是当前交接相关的有界索引，不意味着全仓无遗漏，也没有新增／掩盖真实项目故障。
@@ -166,9 +171,10 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin NODE_OPTIONS= NODE_DISABLE_COMPILE_CACH
 | 必要验收 | 当前状态 |
 |---|---|
 | 新 profile 严格密码学识别、旧 profile 分离、整套密封与拒绝反例 | 本轮纯内存 RP01–16 已验证；不是授权或持久保管 |
-| 初次身份取得前意图／安全交接、首次提升前 durable pending、跨进程未知保持、迟到结果排除 | **未实现／未验证**；下一本地工作优先收口此衔接，不用 host seed 充当验收 |
+| 初始材料加密stage、首次提升前durable pending／sync、跨runtime未知保持、迟到结果排除 | [本地RB01–15已验证](REGISTRY_BOOTSTRAP_LOCAL.md)，不使用host seed；无真实Auth，成功只到sealed-unreleased |
+| 初次身份取得前意图／来源认证、安全真实交接与唯一holder排除 | **未实现／未验证**；`stage`信任内部调用方输入，不证明真实session来源或唯一持有者 |
 | 可信控制认证／最小 ACL、精确登记操作与同事务回执、COMMIT丢回复有界对账 | **未实现／未验证**；本轮不新建管理 API／表 |
-| 实际 Holder 整行事务／sync、发布前时限余量／当前状态、原用户鉴权与新入口完整接线 | 旧 profile 有各自本地证据；**新 profile 尚未接线／验证** |
+| 实际 Holder 整行事务／sync、发布前时限余量／当前状态、原用户鉴权与新入口完整接线 | 旧profile有原证据；新本地journal已核整行／sync／>30秒但**不发布、不查登记、未接原用户／RPC／生产holder** |
 | 独立当前头／连续性／隔离及旧执行者排除／恢复防复活 | **仍无真实设施依据**，RP16明确不提供 |
 | 真实 Auth／Hook／普通登录兼容、签发与 refresh、PostgREST事务／所有旧入口排除、Secret全生命周期 | **托管未准入**，不能从本文取得账号／Hook／ACL／Secret／部署或新资源费用许可 |
 

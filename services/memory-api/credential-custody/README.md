@@ -4,7 +4,9 @@
 
 这是[托管 Auth 网关候选](../MANAGED_GATEWAY_CANDIDATE.md#credential-custody-local)的凭据模块，不是第二个调用服务／token 服务。它不存记忆、不替代权威 PostgreSQL、不引入第三供应商。共享项目签发根仍只是**不同于原独立根 P01 的新候选**；原适配器、PI-1.4–1.6／读取 SQL、P01–P12、工作流及冻结报告均未修改。
 
-> 最新刷新前保护与结果见[§3.4](#pending-stored-set-check)；前置完成写入保护见[§3.3](#completion-stored-set-check)，已由`522e862`交付至[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)。PR6现已合并；§4中旧分支／原Draft交付文字保留为历史，其保护门槛仍有效。当前固定分支以独立提交／PR7评论交付，不把历史通过数、PR合并或本地修复当托管准入。
+> 旧DO最新刷新前保护与结果见[§3.4](#pending-stored-set-check)；前置完成写入保护见[§3.3](#completion-stored-set-check)，已由`522e862`交付至[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)。PR6现已合并；§4中旧分支／原Draft交付文字保留为历史，其保护门槛仍有效。当前固定分支以独立提交／PR7评论交付，不把历史通过数、PR合并或本地修复当托管准入。
+>
+> **独立后续：** [§6的新registry首次材料日志](#registry-bootstrap-local)已完成真实本地pending／sync／未知保持验证，最终RB01–15为15／0；它不修改本DO、不接真实Auth、不发布凭据或完成生产交接。旧V17／RP16等未重跑、不同suite不相加。
 
 ## 1. 实现边界
 
@@ -211,6 +213,16 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin NODE_OPTIONS= NODE_DISABLE_COMPILE_CACH
 
 新[停用／初次交接协议](../REGISTRY_GATEWAY_HANDOFF.md)及[registry-policy.mjs](registry-policy.mjs)属于另行获批的`supabase-auth-registry-read.v1-local-candidate`，不修复／替换本说明的旧native／B保证。primitive只复用未修改的严格配置／JSON及AEAD工具，固定独立profile／authority／singleton／binding，不执行IO或持久化，没有DO／HTTP／`credentials()`／enrol／reset／管理或恢复接口；旧`policy.mjs`、`custody.mjs`、storage／fixture／driver／launcher与V01–17全部不动，旧DO没有引用它。
 
-专用[纯内存验证](../REGISTRY_GATEWAY_HANDOFF.md#registry-handoff-validation)RP01–16仅一次**16pass／0fail／exit0／292.443393ms**，cleanup_confirmed=true；没有运行workerd／SQLite或真实Auth，不重跑／累计原V17／RG12等结果。`unseal`返回只供私人历史检查，不是发布／refresh授权；RP16明确观察合法旧版本仍可打开，不声称反回滚／恢复。新profile仍无durable pending／完整存储行与sync／发布接线；[首次普通session→新proof的衔接点](../REGISTRY_GATEWAY_HANDOFF.md#registry-bootstrap-protocol)不能用旧active→pending或host seed冒充。
+专用[纯内存验证](../REGISTRY_GATEWAY_HANDOFF.md#registry-handoff-validation)RP01–16仅一次**16pass／0fail／exit0／292.443393ms**，cleanup_confirmed=true；没有运行workerd／SQLite或真实Auth，不重跑／累计原V17／RG12等结果。`unseal`返回只供私人历史检查，不是发布／refresh授权；RP16明确观察合法旧版本仍可打开，不声称反回滚／恢复。在c652基线，新profile仍无durable pending／完整存储行与sync／发布接线；[首次普通session→新proof的衔接点](../REGISTRY_GATEWAY_HANDOFF.md#registry-bootstrap-protocol)不能用旧active→pending或host seed冒充。后续本地journal仅完成的部分见§6，生产来源认证与发布接线仍未建立。
 
 [缺陷追溯索引](../REGISTRY_GATEWAY_HANDOFF.md#registry-defect-lineage)将V13、V14／15、V16／17分别对应原修复提交及main／PR7归属；不是本轮重新发现／重新修复或保证全仓无未知bug。全项目仍未部署，PR6误点合并不构成验收／发布许可；原公开问询暂停、真实准入／恢复／数据与资源权限保持。
+
+<a id="registry-bootstrap-local"></a>
+
+## 6. 独立registry首次材料日志：只到sealed-unreleased，不是本DO的enrol入口
+
+新[registry-bootstrap.mjs](registry-bootstrap.mjs)是内部本地SQLite／短gate原语；[详细边界、状态与证据](../REGISTRY_BOOTSTRAP_LOCAL.md)独立记录。初始refresh只信任将来受保护内部来源，不验证普通access／登录或证明唯一holder；先加密stage、再原子pending并确认真实sync，才允许同一实例的一次合成exchange。未知／重建不恢复dispatch lease、不重试／清journal；结果严格验签与整套密封后也只为sealed-unreleased，所有返回的凭据发布／授权／登记COMMIT flags恒false。没有新生产Worker／RPC／HTTP或旧custody接线，测试DO／driver只由本地Miniflare加载，初始行**没有host seed**。
+
+[RB01–15](../REGISTRY_BOOTSTRAP_LOCAL.md#bootstrap-local-evidence)最终**15pass／0fail／cancelled／skipped／todo，23773.698074ms／exit0**，cleanup_confirmed=true／stderr空，network_denials／unexpected_outbound／open_runtimes均0；22次是合成refresh调用。三阶段实际ABORT／AFTER FAIL／nonce与envelope后写改写、并发、超时、迟到隔离与实际终止／重建均覆盖。初版14／0后发现[RB15隔离ACK未知确认缺陷](../REGISTRY_BOOTSTRAP_LOCAL.md#bootstrap-isolation-ack-regression)，实际红14／1→只补已isolated重新sync／整行核验→绿15／0；不隐藏失败、不声称已部署事故，sync-ACK故障是在真实sync成功后模拟，不是物理／复制失败证明。
+
+仅按原lock恢复34个含dev依赖，八份manifest／lock不变；旧实现／V01–17／RP01–16／RG01–12／B／native／strict及exit2均不改不重跑、不累计。可信控制认证／同事务登记回执与未知对账、真实初始session与Secret生命周期、当前登记／原用户业务／发布接线、独立当前头／旧holder排除／恢复仍开放；本地隔离不能替代可靠登记COMMIT。真实访问、Hook／ACL／账号／部署／资源费用或CI没有授权扩大，仍需对应具体决定；下一本地优先收敛登记回执／未知结算，不把本日志接成可用服务。

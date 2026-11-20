@@ -130,3 +130,9 @@ launcher 使用0700随机 HOME／TMPDIR、0600所有权 marker、限定环境、
 本轮另加[新profile的独立密码学primitive](REGISTRY_GATEWAY_HANDOFF.md#registry-credential-primitive)与专用纯内存RP01–16：**16／0／exit0／292.443393ms、cleanup_confirmed=true**，仅合成签名／AEAD，明确允许私人历史检查／合法旧版本可重放，不能当当前授权或恢复。旧policy／DO／storage／fixtures／adapter／本SQL及RG套件逐字不动，新模块没有被它们接线；没有真实签发／刷新／持久交接或控制操作，RG／V旧结果不重跑不累计。新保证／B／strict witness与exit2／P01／用户权限、公开问询暂停及真实准入门槛均不变。
 
 用户最新说明整个项目（含main）未部署，保留误点合并后的基线继续开发；合并不是验收／发布授权，不整批回滚。交接相关[缺陷→回归→具体修复提交／main或分支归属索引](REGISTRY_GATEWAY_HANDOFF.md#registry-defect-lineage)保留V13–17真实红绿与未解决依赖，不保证没有未知bug。
+
+## 7. 后续本地首次材料日志：pending已验证，生产交接与登记回执仍未建立
+
+§6是c652的前置检查点。新[首次交接材料日志](REGISTRY_BOOTSTRAP_LOCAL.md)独立实现初始refresh密封stage、外发前pending／实际整行事务与sync、仅一次合成exchange，未知跨真正workerd终止／重建保持，成功只到sealed-unreleased。RB01–15最终**15／0／exit0／23773.698074ms**；保留[隔离ACK未知时误用内存读的RB15红绿回归](REGISTRY_BOOTSTRAP_LOCAL.md#bootstrap-isolation-ack-regression)，不是本SQL缺陷或已部署事故。
+
+初始材料的真实来源／普通session登录认证、控制面／同事务登记回执与COMMIT未知对账、唯一holder／旧入口排除、Secret生命周期、发布与独立当前性／恢复均未建立；新内部原语和仅本地fixture不接本SQL／Hook／RPC或旧DO，没有生产交接／token入口，也不把status／isolated当可靠登记停用。原SQL／RG12／RP16／V17及B／native／strict等源与历史结果不改不重跑、不混加；真实账号／Hook／ACL／Secrets／资源／费用／部署／CI及公开问询暂停边界不变。下一本地优先收敛可信登记操作回执／未知结算，仍不是开放真实服务。
