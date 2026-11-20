@@ -1,0 +1,128 @@
+{
+  "scope": "PI-1.2 offline executable contracts only",
+  "contract_version": "0.1",
+  "status": "passed",
+  "started_utc": "2026-11-17T22:10:43.012Z",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v22.22.3",
+    "development_dependencies": {
+      "ajv": "8.20.0",
+      "ajv-formats": "3.0.1",
+      "fast-deep-equal": "3.1.3",
+      "fast-uri": "3.1.9",
+      "json-schema-traverse": "1.0.0",
+      "require-from-string": "2.0.2"
+    }
+  },
+  "input_policy": "Only ten named public source/contract/fixture/package files; installed pinned development dependencies; no runtime data.",
+  "runner_controls": [
+    {
+      "name": "empty_cases",
+      "expected_exit": 1,
+      "observed_exit": 1,
+      "detected": "EMPTY_FIXTURE_SUITE"
+    },
+    {
+      "name": "duplicate_case_id",
+      "expected_exit": 1,
+      "observed_exit": 1,
+      "detected": "DUPLICATE_CASE_ID"
+    },
+    {
+      "name": "valid_case_deliberately_mislabeled",
+      "expected_exit": 1,
+      "observed_exit": 1,
+      "detected": "FIXTURE_EXPECTATION_MISMATCH"
+    },
+    {
+      "name": "invalid_case_deliberately_mislabeled",
+      "expected_exit": 1,
+      "observed_exit": 1,
+      "detected": "FIXTURE_EXPECTATION_MISMATCH"
+    },
+    {
+      "name": "malformed_fixture",
+      "expected_exit": 1,
+      "observed_exit": 1,
+      "detected": "FIXTURE_PARSE_ERROR"
+    },
+    {
+      "name": "unknown_fixture_field",
+      "expected_exit": 1,
+      "observed_exit": 1,
+      "detected": "FIXTURE_ENVELOPE_INVALID"
+    },
+    {
+      "name": "intentional_node_assertion",
+      "expected_exit": 1,
+      "observed_exit": 1,
+      "detected": "NODE_SUITE_FAILED"
+    },
+    {
+      "name": "node_skip_is_not_a_pass",
+      "expected_exit": 0,
+      "observed_exit": 0,
+      "detected": "NODE_SUITE_FAILED"
+    }
+  ],
+  "exclusions": [
+    "HTTP/raw JSON parser",
+    "server/Auth/RLS/real authorization",
+    "PostgreSQL constraints or transactions",
+    "concurrency/idempotency service execution",
+    "deletion/revocation/restore implementation",
+    "real memory or private checkpoint",
+    "MCP/Agent integration",
+    "cloud resources/sync/deployment",
+    "Windows workstation"
+  ],
+  "inputs_sha256": {
+    "contracts/memory-api/package.json": "e53af0a2c5c7803b46d95b5db76db547fc373957df5990678ead7c5f4ce2eec0",
+    "contracts/memory-api/package-lock.json": "1f483396e223f82922fa8700144e2ab93a20c9b9e706ef6028e902a7b8f18731",
+    "contracts/memory-api/schema_source.mjs": "6f1cf9293f392e3d8a3f9a7743c152d3f478fb99f22671b084c5d0dd574eb48e",
+    "contracts/memory-api/fixture_source.mjs": "eac927c5d647b565be513158f0a4bcc5e31539c19d59aef83356ecc84f6fe32b",
+    "contracts/memory-api/validate.mjs": "fc21b0477b64b0eb050f9b100e0a8ee430a1b47c95a565f9048dd778d213cfa1",
+    "contracts/memory-api/test.mjs": "1eb8b64cb357286c9d5b7e977b5ce99d7a87933196e339edd6b177687d6ae202",
+    "contracts/memory-api/v0.1/schema.json": "409e29ef1ca4d5504a8bed7c6be62c62d2b4c2e0a3e1429b5315fb1f08e7d0d3",
+    "contracts/memory-api/v0.1/operations.json": "f88de347fe619b4f21c1f221c4968d4d327a0c4e96a2172e5562c9ff5037647d",
+    "contracts/memory-api/v0.1/cases.jsonl": "9890bb512e6a96a7b74bcf596a4098bb8c45e328ea373286bb3d2d9f9eb94d8b",
+    "scripts/verify_pi12.mjs": "883075af1e7f875868b0398eabbf95190eafab00317b325293e0a3bd56b90f91"
+  },
+  "syntax": {
+    "checked_modules": 5
+  },
+  "suites": {
+    "node_unit": {
+      "unit": "node_test_methods",
+      "total": 21,
+      "passed": 21,
+      "failed": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "fixed_fixtures": {
+      "unit": "synthetic_contract_cases",
+      "total": 159,
+      "valid": 76,
+      "invalid": 83,
+      "passed": 159,
+      "skipped": 0,
+      "by_type": {
+        "request": 61,
+        "response": 58,
+        "exchange": 40
+      },
+      "by_rejection": {
+        "SCHEMA_INVALID": 59,
+        "SEMANTIC_INVALID": 11,
+        "JSON_VALUE_INVALID": 2,
+        "EXCHANGE_INVALID": 11
+      }
+    }
+  },
+  "input_fingerprints_unchanged": true,
+  "finished_utc": "2026-11-17T22:10:45.991Z"
+}

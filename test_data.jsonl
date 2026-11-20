@@ -1,0 +1,86 @@
+{"name":"single_prettified_object","content":"{\n  \"id\": 1,\n  \"name\": \"test\"\n}","expected":[{"id":1,"name":"test"}]}
+{"name":"json_array","content":"[{\"a\":1},{\"b\":2}]","expected":[{"a":1},{"b":2}]}
+{"name":"standard_jsonl_3_lines","content":"{\"x\":1}\n{\"y\":2}\n{\"z\":3}","expected":[{"x":1},{"y":2},{"z":3}]}
+{"name":"jsonl_with_empty_lines","content":"{\"a\":1}\n\n{\"b\":2}\n\n","expected":[{"a":1},{"b":2}]}
+{"name":"two_prettified_objects","content":"{\n  \"id\": 1\n}\n{\n  \"id\": 2\n}","expected":[{"id":1},{"id":2}]}
+{"name":"empty_file","content":"","expected":[]}
+{"name":"whitespace_only","content":"   \n\n   ","expected":[]}
+{"name":"unicode_content","content":"{\"message\":\"你好世界🌍\",\"emoji\":\"🎉\"}","expected":[{"message":"你好世界🌍","emoji":"🎉"}]}
+{"name":"escape_characters","content":"{\"path\":\"C:\\\\Users\\\\test\\\\file.txt\",\"line\":\"line1\\nline2\"}","expected":[{"path":"C:\\Users\\test\\file.txt","line":"line1\nline2"}]}
+{"name":"empty_object","content":"{}","expected":[{}]}
+{"name":"nested_object_with_brace_string","content":"{\"text\":\"{not json}\",\"nested\":{\"deep\":\"value\"}}","expected":[{"text":"{not json}","nested":{"deep":"value"}}]}
+{"name":"array_mixed_types","content":"[1, \"two\", true, null, {\"five\": 5}]","expected":[1,"two",true,null,{"five":5}]}
+{"name":"nested_array","content":"{\"data\":[[1,2],[3,4]],\"meta\":\"test\"}","expected":[{"data":[[1,2],[3,4]],"meta":"test"}]}
+{"name":"deeply_nested","content":"{\"a\":{\"b\":{\"c\":{\"d\":{\"e\":\"deep\"}}}}}","expected":[{"a":{"b":{"c":{"d":{"e":"deep"}}}}}]}
+{"name":"trailing_newline_single","content":"{\"key\":\"value\"}\n","expected":[{"key":"value"}]}
+{"name":"jsonl_trailing_newline","content":"{\"a\":1}\n{\"b\":2}\n","expected":[{"a":1},{"b":2}]}
+{"name":"array_single_element","content":"[{\"only\":1}]","expected":[{"only":1}]}
+{"name":"object_with_array_val","content":"{\"items\":[1,2,3],\"name\":\"list\"}","expected":[{"items":[1,2,3],"name":"list"}]}
+{"name":"facts_style","content":"{\"fact_id\":\"f1\",\"value\":\"test\",\"timestamp\":\"2024-01-01T00:00:00Z\"}","expected":[{"fact_id":"f1","value":"test","timestamp":"2024-01-01T00:00:00Z"}]}
+{"name":"jsonl_standard_two_lines","content":"{\"first\":1}\n{\"second\":2}","expected":[{"first":1},{"second":2}]}
+{"name":"top_level_scalar_number","content":"42","expected":[42]}
+{"name":"top_level_scalar_string","content":"\"greeting\"","expected":["greeting"]}
+{"name":"top_level_scalar_boolean","content":"true","expected":[true]}
+{"name":"top_level_scalar_null","content":"null","expected":[null]}
+{"name":"corrupted_outer_with_valid_after","content":"broken json { \"nested\": true } {\"valid\": true}","expected":[{"nested":true},{"valid":true}]}
+{"name":"corrupted_unicode_with_valid","content":"{\"broken\": value} {\"text\":\"你好\"}","expected":[{"text":"你好"}]}
+{"name":"empty_lines_between_objects","content":"{\"x\":1}\n\n{\"y\":2}","expected":[{"x":1},{"y":2}]}
+{"name":"nested_object_in_text","content":"prefix { \"id\": 1 } suffix","expected":[{"id":1}]}
+{"name":"multiple_nested_non_json","content":"{\n  \"a\": 1\n}\nRANDOM TEXT\n{\n  \"b\": 2\n}","expected":[{"a":1},{"b":2}]}
+{"name":"only_non_json_text","content":"this is just plain text with no json","expected":[]}
+{"name":"object_trailing_non_json","content":"{\"key\":\"value\"} garbage after","expected":[{"key":"value"}]}
+{"name":"empty_object_trailing","content":"{} more stuff","expected":[{}]}
+{"name":"malformed_object_valid_jsonl","content":"{ \"incomplete\": true\n{\"a\":1}\n{\"b\":2}","expected":[]}
+{"name":"top_level_nan","content":"NaN","expected_error":"NUMERIC_CONTRACT"}
+{"name":"top_level_infinity","content":"Infinity","expected_error":"NUMERIC_CONTRACT"}
+{"name":"top_level_negative_infinity","content":"-Infinity","expected_error":"NUMERIC_CONTRACT"}
+{"name":"object_with_nan_value","content":"{\"nan\": NaN}","expected_error":"NUMERIC_CONTRACT"}
+{"name":"object_with_infinity_value","content":"{\"inf\": Infinity}","expected_error":"NUMERIC_CONTRACT"}
+{"name":"bom_scalar","content":"﻿true","expected":[true]}
+{"name":"bom_array","content":"﻿[1,2]","expected":[1,2]}
+{"name":"bom_mixed_array","content":"﻿[{\"x\":1},false,null]","expected":[{"x":1},false,null]}
+{"name":"bom_only","content":"﻿","expected":[]}
+{"name":"bom_and_nbsp_jsonl","content":"true\n﻿false\n null","expected":[true,false,null]}
+{"name":"nbsp_inside_jsonl","content":"true\n false","expected":[true,false]}
+{"name":"nel_is_not_trimmed","content":"true","expected":[]}
+{"name":"control_separator_is_not_trimmed","content":"\u001ctrue","expected":[]}
+{"name":"nel_inside_string","content":"\"leftright\"","expected":["leftright"]}
+{"name":"nan_invalid_object_key_then_valid","content":"{NaN}\n{\"ok\":true}","expected":[{"ok":true}]}
+{"name":"nan_after_earlier_syntax_error","content":"{\"bad\":invalid,\"later\":NaN}\n{\"ok\":true}","expected":[{"ok":true}]}
+{"name":"overflow_after_earlier_syntax_error","content":"{\"bad\":invalid,\"later\":1e400}\n{\"ok\":true}","expected":[{"ok":true}]}
+{"name":"negative_nan_is_syntax_error","content":"-NaN","expected":[]}
+{"name":"infinity_after_value_is_syntax","content":"[1 Infinity]","expected":[]}
+{"name":"nan_after_value_is_syntax","content":"{\"a\":1 NaN}","expected":[]}
+{"name":"nan_in_plain_text","content":"broken NaN text","expected":[]}
+{"name":"numeric_word_in_unparsed_suffix","content":"{} trailing NaN","expected":[{}]}
+{"name":"numeric_word_after_invalid_prefix","content":"broken [NaN]\n{\"ok\":true}","expected":[{"ok":true}]}
+{"name":"numeric_tokens_in_strings","content":"{\"NaN\":\"Infinity\",\"msg\":\"quoted \\\" NaN\"}","expected":[{"NaN":"Infinity","msg":"quoted \" NaN"}]}
+{"name":"escaped_quote_with_numeric_word","content":"{\"msg\":\"quoted \\\" NaN and \\\\ Infinity\"}","expected":[{"msg":"quoted \" NaN and \\ Infinity"}]}
+{"name":"string_numeric_word_jsonl","content":"\"NaN\"\n{\"x\":1}","expected":["NaN",{"x":1}]}
+{"name":"invalid_object_key_in_array","content":"[{NaN}]","expected":[]}
+{"name":"invalid_object_then_valid","content":"{\"a\":1,} {\"ok\":true}","expected":[{"ok":true}]}
+{"name":"prototype_key_is_data","content":"{\"__proto__\":{\"safe\":true}}","expected":[{"__proto__":{"safe":true}}]}
+{"name":"escaped_lone_surrogate","content":"\"\\ud800\"","expected":["\ud800"]}
+{"name":"incomplete_exponent_is_syntax","content":"1e","expected":[]}
+{"name":"negative_zero","content":"-0","expected":[0]}
+{"name":"negative_zero_fraction","content":"-0.0","expected":[0]}
+{"name":"finite_fraction","content":"1.25","expected":[1.25]}
+{"name":"safe_integer_max","content":"9007199254740991","expected":[9007199254740991]}
+{"name":"safe_integer_min","content":"-9007199254740991","expected":[-9007199254740991]}
+{"name":"positive_underflow","content":"1e-400","expected":[0]}
+{"name":"negative_underflow","content":"-1e-400","expected":[0]}
+{"name":"smallest_subnormal","content":"5e-324","expected":[5e-324]}
+{"name":"subnormal_rounding","content":"3e-324","expected":[5e-324]}
+{"name":"nan_prefix_before_syntax_suffix","content":"NaNx","expected_error":"NUMERIC_CONTRACT"}
+{"name":"infinity_prefix_before_suffix","content":"InfinityX","expected_error":"NUMERIC_CONTRACT"}
+{"name":"nan_prefix_inside_array","content":"[NaNx]","expected_error":"NUMERIC_CONTRACT"}
+{"name":"nan_before_later_syntax_error","content":"{\"a\":NaN,\"bad\":}","expected_error":"NUMERIC_CONTRACT"}
+{"name":"nan_inside_nested_array","content":"[null,{\"a\":NaN}]","expected_error":"NUMERIC_CONTRACT"}
+{"name":"exponent_overflow","content":"{\"value\":1e400}","expected_error":"NUMERIC_CONTRACT"}
+{"name":"negative_exponent_overflow","content":"-1e400","expected_error":"NUMERIC_CONTRACT"}
+{"name":"unsafe_integer_exact","content":"9007199254740992","expected_error":"NUMERIC_CONTRACT"}
+{"name":"unsafe_integer_would_round","content":"9007199254740993","expected_error":"NUMERIC_CONTRACT"}
+{"name":"unsafe_integer_negative","content":"-9007199254740993","expected_error":"NUMERIC_CONTRACT"}
+{"name":"unsafe_integer_exponent","content":"9.007199254740992e15","expected_error":"NUMERIC_CONTRACT"}
+{"name":"large_integral_binary64_value","content":"1e100","expected_error":"NUMERIC_CONTRACT"}
+{"name":"very_long_integer_is_contract_error","content":"999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999","expected_error":"NUMERIC_CONTRACT"}

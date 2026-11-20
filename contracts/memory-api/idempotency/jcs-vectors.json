@@ -1,0 +1,105 @@
+{
+  "upstream": "https://github.com/cyberphone/json-canonicalization",
+  "commit": "32a48195b9b20fe67b1795e39e4509f14d860b45",
+  "license": "JCS-LICENSE.txt",
+  "copyright": "Copyright 2018 Anders Rundgren",
+  "notice": "Unmodified upstream vector bytes embedded as UTF-8 JSON strings with Git blob and SHA-256 metadata. Wrapper, API profile annotations and metadata added by ALAXEE; no upstream implementation or generator executed.",
+  "vectors": [
+    {
+      "name": "arrays",
+      "api_profile": "accepted_as_payload",
+      "input": {
+        "path": "testdata/input/arrays.json",
+        "git_blob": "20e62263c430a205944284778973c7633d5879b1",
+        "sha256": "e503b6d71d1afa595b1c74b1016445c944cd89f90418066b23de1aeda7d17563",
+        "utf8": "[\n  56,\n  {\n    \"d\": true,\n    \"10\": null,\n    \"1\": [ ]\n  }\n]\n"
+      },
+      "output": {
+        "path": "testdata/output/arrays.json",
+        "git_blob": "5efb93db77cb8aaeffcda0c9bf7c474d5183360b",
+        "sha256": "099601b171cafed97c333f8878d68e7f8c8f795412adb34b2fdcf0e7c7beac42",
+        "utf8": "[56,{\"1\":[],\"10\":null,\"d\":true}]"
+      }
+    },
+    {
+      "name": "french",
+      "api_profile": "accepted_as_payload",
+      "input": {
+        "path": "testdata/input/french.json",
+        "git_blob": "4ff6d3de24ce8a488a205ac97f04c480cbc38ab8",
+        "sha256": "03676a951cd8753ac62589f72eb2105cc782c33425418cfe1d517c111f6e5d5a",
+        "utf8": "{\n  \"peach\": \"This sorting order\",\n  \"péché\": \"is wrong according to French\",\n  \"pêche\": \"but canonicalization MUST\",\n  \"sin\":   \"ignore locale\"\n}\n"
+      },
+      "output": {
+        "path": "testdata/output/french.json",
+        "git_blob": "2e15cd1b22fe2723596e4ba513e0e269a56939c6",
+        "sha256": "d99d0ebdcb0033cb858cfa830ae46bc0fb3309413b271f1da828c89901a27ed5",
+        "utf8": "{\"peach\":\"This sorting order\",\"péché\":\"is wrong according to French\",\"pêche\":\"but canonicalization MUST\",\"sin\":\"ignore locale\"}"
+      }
+    },
+    {
+      "name": "structures",
+      "api_profile": "accepted_as_payload",
+      "input": {
+        "path": "testdata/input/structures.json",
+        "git_blob": "eb71efb84cf0bb9a022d0c3cbe1e286f0000f824",
+        "sha256": "d66893805be1784116af50af3110d08766c70a6b4aad93374723f72346e7aaa6",
+        "utf8": "{\n  \"1\": {\"f\": {\"f\": \"hi\",\"F\": 5} ,\"\\n\": 56.0},\n  \"10\": { },\n  \"\": \"empty\",\n  \"a\": { },\n  \"111\": [ {\"e\": \"yes\",\"E\": \"no\" } ],\n  \"A\": { }\n}"
+      },
+      "output": {
+        "path": "testdata/output/structures.json",
+        "git_blob": "dc21e2424e9cc4c84e4cc1114826f3d146bd6156",
+        "sha256": "605f65004ec2db7692522a0852c22f1c989e036d547e88963d1a3143cf3195d5",
+        "utf8": "{\"\":\"empty\",\"1\":{\"\\n\":56,\"f\":{\"F\":5,\"f\":\"hi\"}},\"10\":{},\"111\":[{\"E\":\"no\",\"e\":\"yes\"}],\"A\":{},\"a\":{}}"
+      }
+    },
+    {
+      "name": "unicode",
+      "api_profile": "accepted_as_payload",
+      "input": {
+        "path": "testdata/input/unicode.json",
+        "git_blob": "4b5bc7699670c930aab223a46114c2c5c3e612cd",
+        "sha256": "4621864e014d4a805a563f55b9ea20aba4a2d2dc09c7394f625496998c00702c",
+        "utf8": "{\n  \"Unnormalized Unicode\":\"A\\u030a\"\n}\n"
+      },
+      "output": {
+        "path": "testdata/output/unicode.json",
+        "git_blob": "ee60fd121be2f97943e77eb16294c211a915faa7",
+        "sha256": "0d99aad92a125196ff887876643fd3206786a84ddce2cee52ba4ad256d2381d3",
+        "utf8": "{\"Unnormalized Unicode\":\"Å\"}"
+      }
+    },
+    {
+      "name": "values",
+      "api_profile": "reject_precision_loss_and_unsafe_integer",
+      "input": {
+        "path": "testdata/input/values.json",
+        "git_blob": "f7712c2fbb73d7afd30e14a15d8c5a2791ce1cd9",
+        "sha256": "c4a041b503d6bc236036ef44db4dac499272f60fc22c40dc3b7a54870ba6f1c3",
+        "utf8": "{\n  \"numbers\": [333333333.33333329, 1E30, 4.50, 2e-3, 0.000000000000000000000000001],\n  \"string\": \"\\u20ac$\\u000F\\u000aA'\\u0042\\u0022\\u005c\\\\\\\"\\/\",\n  \"literals\": [null, true, false]\n}"
+      },
+      "output": {
+        "path": "testdata/output/values.json",
+        "git_blob": "29b720b6e754a0dd9c4dbddac69bdc5cd3ab8792",
+        "sha256": "2d5e01a318d0f0879ab568c4be289c8b1f64ef8921a53c6277d5e069978baacb",
+        "utf8": "{\"literals\":[null,true,false],\"numbers\":[333333333.3333333,1e+30,4.5,0.002,1e-27],\"string\":\"€$\\u000f\\nA'B\\\"\\\\\\\\\\\"/\"}"
+      }
+    },
+    {
+      "name": "weird",
+      "api_profile": "accepted_as_payload",
+      "input": {
+        "path": "testdata/input/weird.json",
+        "git_blob": "53fabe67bc60bb1897a91c9387caf4b8abb5ef29",
+        "sha256": "a3a905266bd4a49a969274ea69baa14ee0c4af0ead926d6fa2b7612b4af75387",
+        "utf8": "{\n  \"\\u20ac\": \"Euro Sign\",\n  \"\\r\": \"Carriage Return\",\n  \"\\u000a\": \"Newline\",\n  \"1\": \"One\",\n  \"\\u0080\": \"Control\\u007f\",\n  \"\\ud83d\\ude02\": \"Smiley\",\n  \"\\u00f6\": \"Latin Small Letter O With Diaeresis\",\n  \"\\ufb33\": \"Hebrew Letter Dalet With Dagesh\",\n  \"</script>\": \"Browser Challenge\"\n}\n"
+      },
+      "output": {
+        "path": "testdata/output/weird.json",
+        "git_blob": "62c83a333e3141f9e16767a7829debbd34bfa913",
+        "sha256": "6af595a9aa80110b964b4de3f82a05fa6ae7423005019bacfa2620dddc4e94d1",
+        "utf8": "{\"\\n\":\"Newline\",\"\\r\":\"Carriage Return\",\"1\":\"One\",\"</script>\":\"Browser Challenge\",\"\":\"Control\",\"ö\":\"Latin Small Letter O With Diaeresis\",\"€\":\"Euro Sign\",\"😂\":\"Smiley\",\"דּ\":\"Hebrew Letter Dalet With Dagesh\"}"
+      }
+    }
+  ]
+}

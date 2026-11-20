@@ -1,0 +1,197 @@
+{
+  "format": "pi1-native-tls-only-local/v1",
+  "status": "LOCAL_NATIVE_TLS_ONLY_PASS_APPLICATION_BLOCKED_CLOUD_NOT_RUN",
+  "native_tls_only_passed": true,
+  "application_recipe_run": false,
+  "acceptance_passed": false,
+  "deployment_allowed_by_this_report": false,
+  "environment": {
+    "node": "v22.22.3",
+    "postgres": "17.11",
+    "installed_reviewed_versions": {
+      "pg": "8.23.1",
+      "esbuild": "0.28.2",
+      "miniflare": "4.20260730.0",
+      "workerd": "1.20260730.1",
+      "undici": "7.30.1",
+      "sharp": "0.35.5",
+      "@embedded-postgres/linux-x64": "17.11.0-beta.19"
+    }
+  },
+  "inputs_sha256": {
+    "package.json": "88fa392ca519e99cc00af4066297fb8aae4936af5a3e56637cec813e442b6e2b",
+    "package-lock.json": "18f6e27a1795052330698ef8803d91b85c760a7ffe203445810eca49acdd6832",
+    "verification/dependency-audit.json": "9ff42ccad49665b354e72f5b6a025ac0c8d004a795bde286b53db4bee31211c9",
+    "verify-native-tls.mjs": "e16cf25480cc81334401d977e24eb0cb8f4ae5a424767d6bdb87f6972a3f89ba",
+    "test/native-tls.mjs": "ddfc7e0ee261d6abda4fb7e18ec4f5b8abf8241e304486217c12984441e7d5c4",
+    "test/native-tls-worker.mjs": "d75efa00056a519cfd5ccbe51406a1344a5a32aae12087ad232ddad36255867d",
+    "test/cluster.mjs": "f8855ffa85e4c8a48040b84141bb398ddb6a2a49c164b46c8e0c7f6ef64e03da",
+    "src/crypto.mjs": "969286d56559db8cd5fe85fe7e72623ddb7fa76c39ad039fab099423024acfbd",
+    "verification/native-tls-source-review.json": "0042f73d18d254fdb543898ea2a8e1be55352e81d87fe64c9b3d837890262743"
+  },
+  "passed": 3,
+  "failed": 0,
+  "results": [
+    {
+      "id": "T01",
+      "name": "Trusted CA and matching DNS hostname complete native TLS",
+      "status": "passed",
+      "observation": {
+        "opened_resolved": true,
+        "tls_verified": true,
+        "rejection": null,
+        "stage": "native_tls_io",
+        "error_evidence": [],
+        "connection_attempts": 1,
+        "ssl_request_sent": true,
+        "synthetic_startup_attempted": true,
+        "server_challenge_received": true,
+        "server_mechanisms": [
+          "SCRAM-SHA-256-PLUS",
+          "SCRAM-SHA-256"
+        ],
+        "authentication_response_sent": false,
+        "sql_sent": false,
+        "close_acknowledged": true,
+        "currentness_proven": false,
+        "authorization_granted": false,
+        "service_allowed": false,
+        "owned_runtime_certificate_rejection": null,
+        "negative_evidence_source": null,
+        "pg_start_session_on_observed_offer": "peer_certificate_required"
+      }
+    },
+    {
+      "id": "T02",
+      "name": "Unrelated CA rejects the same local PG before authentication",
+      "status": "passed",
+      "observation": {
+        "opened_resolved": true,
+        "tls_verified": false,
+        "rejection": "unclassified",
+        "stage": "native_tls_io",
+        "error_evidence": [
+          {
+            "fixture_assertion": false,
+            "driver_code": "REDACTED",
+            "words": []
+          }
+        ],
+        "connection_attempts": 1,
+        "ssl_request_sent": true,
+        "synthetic_startup_attempted": true,
+        "server_challenge_received": false,
+        "server_mechanisms": [],
+        "authentication_response_sent": false,
+        "sql_sent": false,
+        "close_acknowledged": true,
+        "currentness_proven": false,
+        "authorization_granted": false,
+        "service_allowed": false,
+        "owned_runtime_certificate_rejection": "untrusted_ca",
+        "negative_evidence_source": "owned_local_runtime_verifier",
+        "pg_start_session_on_observed_offer": "not_run"
+      }
+    },
+    {
+      "id": "T03",
+      "name": "Trusted CA but IP absent from SAN rejects the same local PG",
+      "status": "passed",
+      "observation": {
+        "opened_resolved": true,
+        "tls_verified": false,
+        "rejection": "unclassified",
+        "stage": "native_tls_io",
+        "error_evidence": [
+          {
+            "fixture_assertion": false,
+            "driver_code": "REDACTED",
+            "words": []
+          }
+        ],
+        "connection_attempts": 1,
+        "ssl_request_sent": true,
+        "synthetic_startup_attempted": true,
+        "server_challenge_received": false,
+        "server_mechanisms": [],
+        "authentication_response_sent": false,
+        "sql_sent": false,
+        "close_acknowledged": true,
+        "currentness_proven": false,
+        "authorization_granted": false,
+        "service_allowed": false,
+        "owned_runtime_certificate_rejection": "hostname",
+        "negative_evidence_source": "owned_local_runtime_verifier",
+        "pg_start_session_on_observed_offer": "not_run"
+      }
+    }
+  ],
+  "not_run": [],
+  "failure": null,
+  "native_verifier_reason_controls_passed": 8,
+  "driver_negotiation_controls": {
+    "basis": "installed_pg_startSession_with_opaque_truthy_stream",
+    "client_connection_run": false,
+    "authentication_response_sent": false,
+    "sql_sent": false,
+    "passed": 4,
+    "results": [
+      {
+        "id": "D01",
+        "name": "Plain-only offer uses SCRAM with GS2 y without needing a peer certificate",
+        "status": "passed",
+        "choice": "plain_scram_with_y"
+      },
+      {
+        "id": "D02",
+        "name": "PLUS and plain offer fails closed without peer certificate, never falls back",
+        "status": "passed",
+        "choice": "peer_certificate_required"
+      },
+      {
+        "id": "D03",
+        "name": "PLUS-only offer fails closed without peer certificate",
+        "status": "passed",
+        "choice": "peer_certificate_required"
+      },
+      {
+        "id": "D04",
+        "name": "Unknown mechanism fails closed",
+        "status": "passed",
+        "choice": "unsupported_mechanisms"
+      }
+    ]
+  },
+  "local_cluster_started": true,
+  "local_cluster_stopped": true,
+  "local_workers_disposed": true,
+  "target_calls": 0,
+  "currentness_proven": false,
+  "authorization_granted": false,
+  "service_allowed": false,
+  "local_runner_temp_removed": true,
+  "cloud_status": {
+    "deployed": false,
+    "schema_writes": false,
+    "secrets_written": false,
+    "protected_calls": 0,
+    "target_tls_verified": false,
+    "target_pool_verified": false,
+    "target_cpu_verified": false,
+    "free_entitlements_verified": false
+  },
+  "limitations": [
+    "Default native startTls plus encrypted synthetic StartupMessage/server challenge only; no authentication response or SQL.",
+    "opened resolved even in certificate-negative cases; it is NOT handshake or verification evidence.",
+    "Certificate-negative reasons require exact categories from this one-request, one-connection owned local runtime; Worker-visible errors remain unclassified.",
+    "Runtime stderr is bounded to 8192 characters in memory only; no raw logs, paths, certificates or generated materials are reported.",
+    "CA trust is configured only on a fresh local workerd network, not via Worker API or deployed Secrets.",
+    "Negative hostname uses DNS-only local certificate versus the SAME owned PG at a loopback IP, not unsupported expectedServerHostname.",
+    "The complete local AuthenticationSASL challenge is bounded to 4096 bytes and one overall 3-second read; only closed mechanism names are reported.",
+    "Driver controls invoke the actual pinned pg startSession with an opaque truthy stream, not a Client/TLS socket or SCRAM exchange; generated initial-response material is not reported or sent.",
+    "enableChannelBinding is opportunistic: no-PLUS uses plain SCRAM with GS2 y; offered PLUS still requires a real peer certificate and must not silently fall back.",
+    "Public Supavisor source is a compatibility candidate only; its deployed version, authentication feature flags and target mechanism offer are unobserved.",
+    "The existing application adapter and its channel-binding setting are unchanged; this is not a replacement PG recipe.",
+    "No hosted pool, entitlements, CPU, Auth/currentness, business, memory or recovery acceptance."
+  ]
+}

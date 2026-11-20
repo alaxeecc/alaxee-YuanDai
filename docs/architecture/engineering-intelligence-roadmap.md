@@ -1,10 +1,12 @@
 # ALAXEE Personal Intelligence — 持续学习与工程智能路线图
 
-> 状态：已纳入产品目标与后续开发计划，尚未实施  
-> 适用项目：ALAXEE Personal Intelligence  
-> 架构原则：云端优先、自动采集、证据驱动、跨 Agent 复用、最小化本地依赖
+> 状态：EI-0 与 PI-1.1–1.22 各自前置限定结果保留；当前 [PI-1.23](../../contracts/governance/recovery-admission/README.md) 仅恢复准入证据契约/有界离线 gate（28/28方法、120限定调度、22单列对照），非持久隔离或实际恢复。独立权威当前头/隔离连续性/旧执行者排除依据仍未提供，真实服务继续阻断；不新增数据库实验/安装/数据/云/资源/费用，整个 PI-1/G03/G07/P-03/R 未验收，M01–M10/W01–W08未运行
+> 适用项目：ALAXEE Personal Intelligence
+> 架构原则：云端优先、获准来源上的自动采集、证据驱动、跨 Agent 受控复用、最小化设备依赖
 
-本文件是整个 Personal Intelligence 产品中的 **Engineering Intelligence 子模块路线图**，必须服从 [全局 Master Plan](PERSONAL_INTELLIGENCE_MASTER_PLAN.md) 和 [PROJECT_STATE](../../PROJECT_STATE.md)。全局阶段统一使用 PI-0 至 PI-7；本子路线使用 EI-0 至 EI-6。EI 编号不是整个产品的全局阶段，不得据此跳过 PI 阶段依赖。
+本文件是整个 Personal Intelligence 产品中的 **Engineering Intelligence 子模块路线图**，必须服从 [全局 Master Plan](PERSONAL_INTELLIGENCE_MASTER_PLAN.md)、[统一系统架构](PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md)和 [PROJECT_STATE](../../PROJECT_STATE.md)。[长期记忆/个人身份/Companion 专项](PERSONAL_IDENTITY_AND_COMPANION.md)明确同一伙伴兼具陪伴与助手能力；工程智能是这位伙伴的能力模块，复用 Core/API/Runtime，不是另一个角色或记忆库。外部开发 Agent 只是可选接入，不要求用户拥有两个智能体；个人经历、跨设备与未来形象仍是整体目标。
+
+全局阶段统一使用 PI-0 至 PI-7；本子路线使用 EI-0 至 EI-6，仅是子工作主题，不构成平行时序，映射见统一系统架构第 13.2 节。不得据此跳过 PI 阶段依赖，也不因 EI 文档更详细就挤占整体产品目标。
 
 ## 1. 产品目标
 
@@ -19,7 +21,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 5. 在新任务开始前，按任务相关性检索必要的规则和经验，而不是把全部历史塞进模型上下文。
 6. 所有长期数据以云端为权威来源；本地只保留运行所需的缓存和离线队列。
 
-本能力称为 **Engineering Intelligence（工程智能与持续学习）**，是 Personal Intelligence 的核心能力之一，不是单独维护的第二套产品。
+本能力称为 **Engineering Intelligence（工程智能与持续学习）**，是 Personal Intelligence 的核心能力之一，不是单独维护的第二套产品。成长需要来源质量、相关召回、验证、反馈纠正与过时停用，也受基础模型能力限制；不以存储量或模型自评证明更聪明，不自动修改权重。未来电脑工具属于同一伙伴的受限能力，须先有相应任务可靠性证据并另行授权，本轮不读取或操作用户设备。
 
 ## 2. 能力范围与知识分类
 
@@ -101,7 +103,7 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 - verified：通过可复现测试、运行证据或权威资料验证；
 - deprecated：已经过时或被新经验取代。
 
-状态必须由真实证据推动，不能因为模型生成了总结就自动变成 verified。
+上述是早期概念示意，不是 API 字段枚举。精确契约已在 PI-1.1/API 0.1 将 assertion_basis、lifecycle_state 和时间分开；候选不等于 inferred，user_confirmed/verified 依据不等于生命周期。状态与依据变化须有相应证据，不能因为模型生成总结就自动验证。
 
 ## 6. 任务开始前的经验检索
 
@@ -143,7 +145,9 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 按工作单元推进，每一阶段都要交付可验证能力。避免一次性建设大量表、服务和 Agent 适配器。
 
-### EI-0 — 保护现有数据完整性（当前工作）
+### EI-0 — 保护现有数据完整性（PI-0 文件基础）
+
+状态：PI-0.1/PI-0.2 的定向实现、合成回归和假数据入口已交付 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，限定工程证据已复核，[工程收尾清单](../verification/PI_0_CLOSEOUT.md)已归档，未合并。随后 PI-1.1/1.2/1.3 交付基础/契约/安全运维设计，PI-1.4/1.5/1.6 交付临时假数据库、签名身份与两个已解析只读操作的隔离证据；前置 PI-1.7/1.8 分别交付文档与内部约束，前置 PI-1.9 已实现独立来源状态 View/引用披露投影，PI-1.10 已交付严格 raw JSON；前置 PI-1.11 组合 raw/分块、签名认证与受控只读假库，前置 PI-1.12 补仅 Unix socket 的受限 HTTP/framing/故障边界，PI-1.13 本身仅离线补严格 mutation 规范 SHA-256/版本化 HMAC/身份 tuple。PI-1.14–1.18 合成存储/协调、PI-1.19 离线模型与当前 PI-1.20 本地 journal 证据分开见第 11 节，均不构成真实权限、业务写入或产品验收，以 [PROJECT_STATE](../../PROJECT_STATE.md) 为准。实现与公开证据见 [PI-0.2 说明](../verification/PI_0_2_UPDATE_INTEGRITY.md)。读视图去重/no-op 不删除旧物理版本，数据库实验也不代表整个 PI-0、真实迁移、Windows、云端或产品已验收。真实目标历史单次检查汇总仍私有，本轮不重复读取。
 
 目标：确保现有 JSONL 系统的写入和更新不会制造重复记录或破坏文件。
 
@@ -157,7 +161,11 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ### EI-1 — 确定云端数据契约与安全基线
 
-目标：把普通记忆和工程经验纳入同一个可扩展的数据体系。
+状态：PI-1.1 的[统一知识契约](PI_1_FOUNDATION_CONTRACTS.md)、[访问/生命周期](PI_1_ACCESS_LIFECYCLE.md)和[legacy/恢复边界](PI_1_LEGACY_AND_RECOVERY.md)，PI-1.2 的[可执行契约](../../contracts/memory-api/README.md)、[最小物理/安全设计](PI_1_2_STORAGE_SECURITY.md)与[离线验证](../verification/PI_1_2_CONTRACT_VALIDATION.md)，及 PI-1.3 的[身份/控制](PI_1_3_IDENTITY_CONTROL.md)、[数据保护](PI_1_3_DATA_PROTECTION.md)、[准入/迁移](PI_1_3_RELEASE_GATES.md)规格已交付。PI-1.3 的 24 条反例仍是静态设计；前置 [PI-1.4 开发包](../../contracts/postgres/README.md)在临时 PostgreSQL 17.11 上通过 44 个实际数据库方法/6 项单列对照，见[前置证据](../verification/PI_1_4_POSTGRES_VALIDATION.md)。前置独立批准的 [PI-1.5 身份实验包](../../contracts/identity/README.md)新增 jose 6.2.17 真实 ES256 验签与服务端身份→限权事务桥接，44 个 Node 身份方法/8 项对照实际通过，覆盖伪造、未到期会话撤销、跨用户及一连接复用，见[新证据与 TCB 限制](../verification/PI_1_5_IDENTITY_VALIDATION.md)；两组计量不相加，JWT 拒绝不冒充 SQL 测试。gateway 仍受信任，DB 不验签；未实现真实 Supabase 登录/配对/刷新、完整 API、幂等/独立治理、删除/备份/恢复或迁移。前置单独获批的 [PI-1.6 只读链路](../../contracts/identity/READ_API.md)复用原固定依赖/API 0.1，新增显式存储元数据、完整 Record/exchange 校验、权限先于过滤/排序的 get/search 与 32 随机字节安全游标；Owner/Actor/session/context/查询绑定、policy/data epoch 及无写入的预定可见性边界均实际验证。R01–R48 共 48 个方法/10 项单列对照通过，见[PI-1.6 证据](../verification/PI_1_6_READ_API_VALIDATION.md)；实际单后端终止暴露的连接 error 生命周期已修复。三组方法不相加，不倒填旧探针能力；没有 HTTP/raw JSON、完整 11 操作或来源/Evidence 授权，缺失元数据/未支持引用明确失败。无本单元公共端口、临时服务已清理，未安装依赖，九工具/真实数据/原契约/PI-1.3 三设计/前置可执行源/旧报告不动。云端仅做过获准元信息准备；用户确认 Free，但可用免费名额不足或未知，不借现有项目、不升级或腾挪资源。EI-1/整个 PI-1 尚待联合复审，C-01/03/04/05 未批准，C-02 仅删除后受保护最小防重放标记子规则确认、其他天数仍未定，C-06 零新增费用/无硬地域要求只部分澄清；未进入 PI-2、不创建云资源、不部署/合并。
+
+前置 PI-1.7 对齐设计与单一伙伴定位；前置 [PI-1.8](../../contracts/memory-api/provenance/README.md) 已将临时/选定长期、来源/独立确认及派生依赖做成内部可执行约束，[40 个方法/9 项单列对照](../verification/PI_1_8_PROVENANCE_VALIDATION.md)实际通过。不是新增数据库/认证/读取服务；不套用未批准 TTL，也不默认保存全部原始聊天，真实来源/期限仍待 C 项决定。
+
+目标：把个人长期记忆与工程经验纳入同一可扩展体系；先按阶段建设必要个人领域，不因工程路线细就把个人经历和伴侣目标挤出。
 
 - 确定用户、设备、项目和记忆之间的所有权关系；
 - 定义记忆分类、作用域、来源、可信状态、证据和历史；
@@ -174,12 +182,12 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 - 评估并采用官方 MCP SDK；
 - 实现认证后的记忆搜索、读取、记录、更新和历史查询；
-- 实现用户/设备/项目范围隔离；
+- 记忆归属账号，设备是可授权/撤销的入口；实现用户/项目/必要设备范围隔离，不将设备随机 UUID 当登录身份；
 - 保证写入幂等、并发安全和错误可恢复；
 - 以现有 JSONL 数据做受控迁移，验证数量、ID 和内容；
 - 明确本地缓存与离线操作队列的最小机制。
 
-完成标准：当前设备可写入云端；另一个独立客户端/环境能够读取同一条记忆；越权测试失败；迁移可验证、可回滚。
+完成标准：两个独立、真实受支持且授权的客户端/环境联网写读同一云端记录，验证纠正、版本竞争/幂等、撤销和越权；适用备份/迁移可验证、可回滚。此为 PI-2 基础，不等到 EI-6/PI-7；本地两个假 Actor 不认证用户的两台设备。
 
 ### EI-3 — Engineering Intelligence 知识模型与检索
 
@@ -248,7 +256,23 @@ ALAXEE Personal Intelligence 不应只是保存事实的记忆库。它还应从
 
 ## 11. 当前执行顺序与边界
 
-EI-0 是 Engineering Intelligence 子模块的数据完整性工作流，受全局 PI-0 管理。当前必须先完成全局 PI-0.GOV 治理基线，再按 PROJECT_STATE 的顺序完成 PI-0.1 读取兼容性工作；之后才进入与本子路线 EI-0 对应的写入/更新完整性修复。任一时刻只执行一个工作单元。
+EI-0 与 PI-1.1–1.21 前置结果/局限保留。用户要求持续开发并按具体行为核对目标，普通技术工作自主推进；前置指纹（30/17）、本地 ledger（44/16）和 [PI-1.15 控制存储](../../contracts/postgres/governance/README.md)（42/17）不相加。前置 **[PI-1.16](../../contracts/postgres/coordination/README.md)** 用两个新临时合成 PG/Unix socket 实际协调预留/本地绑定效果/确认各自 COMMIT，确认后再核数据侧授权与结果、持本地 Owner 锁做 live-head gate，34 方法/17 单列对照通过；同键重试不重复效果，已确认而本地证明丢失时零 INSERT 尝试。T21 确认后本地撤权缺陷真实复现并修复；同主机不是独立恢复域，双侧历史丢失仍缺外部锚点，无切代/fencing/取消/恢复/真实 Auth/业务或 HTTP 写入，新依赖/资源/数据许可不扩张。
+
+前置 **[PI-1.17](../../contracts/postgres/fencing/README.md)** 在新临时合成目标建立独立 admission epoch / protected backend+xid+login+Owner/Actor / Owner 锁屏障，34 方法/20 单列对照通过。维护先 COMMIT 则旧许可零效果 INSERT 尝试；旧事务先持锁则维护必须等真正 COMMIT/ROLLBACK，已提交效果和原 pending 保留，新许可同键继续对账。JSON/GUC 不发行或自动升级许可，不改旧 deployment generation/历史，不清 pending；不是完整切代/取消/恢复或现有库 online cutover，没有新依赖/资源/真实数据/费用许可。反例验证中 E06 清理超时实际诊断并修复为先回滚后 DROP，未降低断言。
+
+前置 **[PI-1.18](../../contracts/postgres/reconciliation/README.md)** 在新临时合成目标验证控制侧事务许可 / Owner 锁屏障及已提交 pending 私有对账，39 方法/35 单列对照通过。本地已有完整提交证明/独立 digest/原 reservation 必须一致，持本地 Owner 至控制 COMMIT；不执行效果或新预留。缺证明/实际回滚/未知保留 pending/隔离，过期 marker 不重发 receipt/引用；控制 SQL 仍信任宿主/connector 核实另一 PG。两侧 epoch 各自维护，非原子切代/完整 generation/独立当前性，完整取消/恢复仍缺。原源/SQL/报告/pins 不改，无新依赖/真实数据/云/费用/业务或 HTTP 许可。
+
+前置 **[PI-1.19 终态历史模型](../../contracts/governance/outcome-history/README.md)** 分开 attempt_seq/effect_count，终态保留原 key、本地终态不等于控制确认；30 离线方法/25 对照与 9,216 限定调度通过，实际 PG 方法 0。原子动作/合作锁/当前原目标是模型前提，结构/hash 一致不证明当前性或授权。
+
+前置单元 **[PI-1.20 本地 terminal journal](../../contracts/postgres/outcome-journal/README.md)** 以一个新临时合成 PG 验证原 intent 先 COMMIT、Owner-first live admission/fence、原 execution_epoch 不升级、效果/键/终态/头同事务与严格关闭（39 方法/32 对照）。维护等实际结算，原注册/完整证明/严格后继 fence 缺一不关闭，原提交/终止 key 保留。无控制确认/跨库清 pending/客户端 cancel/恢复；合成 issuer/管理员仍可信，独立当前性/不同恢复域仍缺。不改旧源/SQL/历史/generation/报告/pins，无安装/真实数据/云/费用或持续采集许可。
+
+前置单元 **[PI-1.21 新控制终态历史/原终态精确配对](../../contracts/postgres/terminal-confirmation/README.md)** 经只读 Plan 和用户明确批准 Act，在两个新自有临时合成PG/Unix socket通过42方法/37单列对照。原控制预留、本地注册/终态各自先COMMIT；重取本地Owner、完整原证明/当前头/独立digest，持至控制实际COMMIT/ROLLBACK，只登记原COMMITTED/ABORTED_FENCED，不执行效果/新预留/关闭或补注册，不删pending，原key/seq/epoch保留。未知结算保留连接/锁并封闭该实例，无自动恢复API或跨进程/会话丢失保证；宿主/桥接仍可信，整体假历史重置/特权伪造反例保留。无receipt/效果引用/业务授权，旧源/SQL/历史/报告/pins不改，无安装/真实数据/云/费用/HTTP或持续采集许可，未运行伙伴体验。
+
+当前唯一单元 **[PI-1.22 存活窗口内未知结算再观测/隔离资源安全退役](../../contracts/postgres/settlement-observation/README.md)** 经独立只读Plan与明确批准Act，在新临时合成双PG/Unix socket首次正式36方法/30单列对照。只捕获自身新配对实例，保持原本地同一会话/xid/Owner，新控制会话验同live目标、精确原xid8真实状态/保护admission、完整原预留/当前头与当前授权；观测实际COMMIT后再核本地、有序退役。Owner空闲/timeout/absence不是结算证明，原回滚不抹先前确认或清pending，再观测零效果/确认/新预留/关闭DML；最多原两连接＋一条观测，未知继续本实例隔离、退役不复活。原本地窗口丢失拒绝，无跨实例持久隔离/启动恢复或独立当前头/不同恢复权限域；live stamp不修复旧特权/整体回退限制，旧源/SQL/报告/pins冻结，无安装/真实数据/云/资源/费用/HTTP或伙伴体验。
+
+前置 [PI-1.9](../../contracts/memory-api/knowledge-view/README.md)、[PI-1.10](../../contracts/memory-api/raw-json/README.md) 与 [PI-1.11](../../contracts/identity/RAW_READ_API.md)（36 方法/13 对照）、[PI-1.12](../../contracts/identity/HTTP_READ_API.md)（40 方法/16 对照）结果保留，计量不相加。无身份/会话撤销/借权、不完整 HTTP 正文或迟到结果均拒绝；发送停滞/调度阻塞是受控故障，不证明自然背压/性能。超时不取消 SQL、不提前释放未结算额度，最终发送/撤权不原子化，finish 不确认客户端收到。
+
+用户只确认删除正文后可为去重/防复活/恢复对账保留受保护最小 ID/版本/digest：无正文/聊天/凭据、不用于召回/画像/模型；对应身份永久退役与受控旧副本/队列安全对账后清理。不是其他保留天数、真实数据或资源许可。下一按 G03 先有界只读 Plan 原本地会话/进程丢失后的跨实例不可服务门禁与原目标权威当前头/连续性最小依赖，再补缺注册/证明分支、完整代次/取消/恢复/真正独立当前性和不同恢复权限域，衔接真实业务/来源/密钥；缺权威当前头继续隔离，不把固定目标原型当完整写入或轮换保证，不自动放开另外九操作/非空来源引用。仍非伙伴或跨设备体验，EI-1/整个 PI-1 不因局部通过，不重跑未变套件，M01–M10 未运行；实际状态以 PROJECT_STATE 为准。
 
 执行约束：
 
@@ -259,7 +283,7 @@ EI-0 是 Engineering Intelligence 子模块的数据完整性工作流，受全�
 - 不合并现有 Draft PR，不推送 main；
 - 每个工作单元完成后，更新本路线图中的状态和必要的检查点。
 
-完成 EI-0 后，按全局 Master Plan 的依赖进入 EI-1 数据契约与安全设计。不得跳过认证、RLS、备份和回滚设计；未获批准不得创建收费资源或修改生产数据库。
+EI-1 的剩余收口按 Master Plan 和统一架构覆盖缺口推进，不重复宣称仍在旧 PI-1.3 单元，也不因已有局部证据直接进入 EI-2。不得跳过认证、RLS、来源授权、备份和回滚门槛；未获批准不得创建资源或修改生产数据库。
 
 ## 12. 设计原则总结
 

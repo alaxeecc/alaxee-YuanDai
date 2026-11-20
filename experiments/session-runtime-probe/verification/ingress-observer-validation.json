@@ -1,0 +1,157 @@
+{
+  "format": "pi1-ingress-observer-local/v1",
+  "status": "LOCAL_NO_DATABASE_OBSERVER_PASS_CLOUD_NOT_RUN",
+  "observer_local_passed": true,
+  "hosted_pilot_passed": false,
+  "production_adapter_complete": false,
+  "acceptance_passed": false,
+  "deployment_allowed_by_this_report": false,
+  "approval_scope": "User approved HOSTING_PLAN section 6: one conditional free protected project, no database/application secrets, at most 12 external sends; this is local preparation only.",
+  "approved_plan_commit": "cd6dd1b422d662992d6f8318d4d045e5d9bc104e",
+  "environment": {
+    "node": "v22.22.3",
+    "platform": "linux",
+    "arch": "x64",
+    "third_party_runtime_dependencies": 0
+  },
+  "inputs_sha256": {
+    "ingress-pilot/observer.mjs": "5942a693bf928eb59392491797c78a5e497c75e807032942e6384ddd172e8c1c",
+    "ingress-pilot/test.mjs": "dba5e14d15c16df8c52efbb941fde7aaf660fadadc273a5879daffb8e1153e0f",
+    "ingress-pilot/verify.mjs": "0eff714d8d7e917dfcd2a38d278d7b3b0574f0aa0db60004db70aee5e3235cf7"
+  },
+  "preserved_inputs_sha256": {
+    "verification/local-validation.json": "c802eb8114f15b93247ef44287b1c044e5744e03443c4ebf7fa0c3ccb92f64f1",
+    "verification/native-tls-validation.json": "72eee832a04e0cc5dc70279aff191ef7e4f0a10688ba0417d1593e1f243efc0b",
+    "verification/node-entry-validation.json": "c9ee3e6e7450e86259c4934da31a41ed1ca81f91822a7d910b7f0ce32a57eee1",
+    "node/listener.mjs": "5cbe525309d49fcdb244e1cb559c03fb8ab2db376208f5173c881c5e4326ec4c",
+    "node/test.mjs": "ab7259b5b68dfc22c84fe98cbd202d9c8f3e040fa6414fb00bd4c17c1ad9f06e",
+    "node/verify.mjs": "5a208d73ca6a6301e4bca3451b9dfd951a483cb14cf5053b3b62a34e6a065854",
+    "src/crypto.mjs": "969286d56559db8cd5fe85fe7e72623ddb7fa76c39ad039fab099423024acfbd",
+    "src/protocol.mjs": "a5566de4402dc6c7b7f33d2b4e047557f376e559b4f3e3f0afafc354713cc79a",
+    "src/database.mjs": "8d656845af0126b94ecb2f9c932154261e926430e54404ba17e953376bbd1056",
+    "src/worker.mjs": "db31933230a69637c115a22c2802484cfb625d231cdb722f1247812faaff8930",
+    "sql/000_preflight.sql": "9ff386e5445ef2c5057b97fde584e04c25f39844d4f36328a5493f573d70bf0e",
+    "sql/001_install.sql": "f13b56bc45412b93e267893e8985b2e217472d582e1220d48a7399db8d90b55e",
+    "sql/090_disable_runtime.sql": "99a7921e75c69949a29cdd8b3187ffceef2d7c5dfebafaae47eca2565e40781b",
+    "sql/091_drop_exact.sql": "06602faf76230132e2a17ff3d74371ba9b24e92726b9bc131c4cc79177463ee1",
+    "package.json": "88fa392ca519e99cc00af4066297fb8aae4936af5a3e56637cec813e442b6e2b",
+    "package-lock.json": "18f6e27a1795052330698ef8803d91b85c760a7ffe203445810eca49acdd6832",
+    "build.mjs": "faa5f0f0d9808789d0e45a806d7d0a50111c5f00ede30ee7424e0de237396693",
+    "worker.config.json": "a032a592a35370ce19bac2acac5268ead97f4ef95410bda8c7d668068d4c13e9"
+  },
+  "reused_evidence": [
+    {
+      "report": "verification/local-validation.json",
+      "sha256": "c802eb8114f15b93247ef44287b1c044e5744e03443c4ebf7fa0c3ccb92f64f1",
+      "bound_inputs": 19,
+      "status": "LOCAL_BLOCKED_WORKER_TLS_CLOUD_NOT_RUN",
+      "rerun": false
+    },
+    {
+      "report": "verification/native-tls-validation.json",
+      "sha256": "72eee832a04e0cc5dc70279aff191ef7e4f0a10688ba0417d1593e1f243efc0b",
+      "bound_inputs": 9,
+      "status": "LOCAL_NATIVE_TLS_ONLY_PASS_APPLICATION_BLOCKED_CLOUD_NOT_RUN",
+      "rerun": false
+    },
+    {
+      "report": "verification/node-entry-validation.json",
+      "sha256": "c9ee3e6e7450e86259c4934da31a41ed1ca81f91822a7d910b7f0ce32a57eee1",
+      "bound_inputs": 15,
+      "status": "LOCAL_NODE_HTTPS_PASS_CLOUD_NOT_RUN",
+      "rerun": false
+    }
+  ],
+  "passed": 10,
+  "failed": 0,
+  "results": [
+    {
+      "name": "L01_disabled_and_invalid_config",
+      "status": "passed"
+    },
+    {
+      "name": "L02_canonical_and_immutable_config",
+      "status": "passed"
+    },
+    {
+      "name": "L03_raw_target_host_method_origin",
+      "status": "passed"
+    },
+    {
+      "name": "L04_duplicate_critical_headers",
+      "status": "passed"
+    },
+    {
+      "name": "L05_forwarded_is_not_tls_or_authority",
+      "status": "passed"
+    },
+    {
+      "name": "L06_canonical_bytes_and_fatal_utf8",
+      "status": "passed"
+    },
+    {
+      "name": "L07_body_limit_and_deadline",
+      "status": "passed"
+    },
+    {
+      "name": "L08_interrupted_body_settles",
+      "status": "passed"
+    },
+    {
+      "name": "L09_no_reflection_and_cookie_or_authorization",
+      "status": "passed"
+    },
+    {
+      "name": "L10_owned_http_cleanup",
+      "status": "passed"
+    }
+  ],
+  "not_run": [],
+  "failure": null,
+  "loopback_requests_sent": 34,
+  "owned_handlers_started": 34,
+  "owned_handlers_settled": 34,
+  "owned_handler_peak": 1,
+  "owned_http_server_count": 4,
+  "owned_http_servers_closed": true,
+  "owned_handlers_remaining": 0,
+  "owned_sockets_remaining": 0,
+  "database_connections": 0,
+  "external_target_requests": 0,
+  "platform_provenance_proven": false,
+  "raw_wire_preservation_proven": false,
+  "application_enabled": false,
+  "currentness_proven": false,
+  "authorization_granted": false,
+  "service_allowed": false,
+  "runner_code": null,
+  "child_exit_code": 0,
+  "child_output_bound_bytes": 262144,
+  "child_timeout_ms": 15000,
+  "cloud_status": {
+    "resources_created": 0,
+    "deployments_created": 0,
+    "uploads": 0,
+    "application_secrets_read_or_written": 0,
+    "database_connections": 0,
+    "external_target_requests": 0,
+    "approved_pilot_send_limit": 12,
+    "approved_pilot_sends_used": 0,
+    "original_worker_sends_used": 0,
+    "free_entitlements_verified": false,
+    "privacy_optout_verified": false,
+    "deployment_channel_verified": false,
+    "production_bootstrap_implemented": false,
+    "upload_artifact_created": false
+  },
+  "limitations": [
+    "Actual owned loopback Node HTTP/1 requests; no Vercel runtime, TLS terminator or production bridge was emulated or observed.",
+    "The explicit synthetic HTTPS origin is a trusted local HOST input, not a platform attestation. Header/URL/metadata cannot grant trust.",
+    "The observer reads forwarded input only for closed diagnostics, never calls the application, and always denies application/auth/service and raw-wire/provenance claims.",
+    "No platform bootstrap, upload artifact or external execution driver exists yet; the 12-send cloud budget and original Worker budget are unused.",
+    "One-second body bounds start when this Node handler observes the stream; upstream buffering/upload timing is not established.",
+    "Only this owned fixture is drained. Node finish does not prove edge/client delivery or global hosted-instance quiescence.",
+    "The isolated child inherits no private environment. Source/import gates and fixed loopback calls are not an OS-level egress or supply-chain audit.",
+    "No new dependencies, PG, Auth, existing Secrets, account metadata, resource creation, cloud deployment or real data is accessed by this runner."
+  ]
+}

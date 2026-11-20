@@ -1,0 +1,281 @@
+{
+  "format": "pi1-node-server-boundary-local/v1",
+  "status": "LOCAL_NODE_SERVER_BOUNDARY_PASS_NO_DATABASE_CLOUD_NOT_RUN",
+  "server_boundary_local_passed": true,
+  "acceptance_passed": false,
+  "deployment_allowed_by_this_report": false,
+  "approval_scope": "node_ingress_local_act=approve_local_boundary_act: local server boundary, no-database tests, necessary docs and same-branch Draft delivery only",
+  "environment": {
+    "node": "v22.22.3",
+    "platform": "linux",
+    "arch": "x64",
+    "new_runtime_dependencies": 0,
+    "reused_test_driver": "pg 8.23.1; connect/end/query intercepted before network or SQL",
+    "node_sha256": "e6ec2c188d83d813f81f2de8aea084d74dce603ac1abedd0a30ad941b10087b2",
+    "openssl_sha256": "b2eca5aab93387bfd865ba65df16b904458229093a380bf03f391b1e10658304"
+  },
+  "inputs_sha256": {
+    "node/server.mjs": "3a9737ba0e68ff2d424f5564d1d87d5f3f675cf2b815895c0875c729204cdedf",
+    "node/server-boundary-test.mjs": "95e48b3954f2f1774fc9ed2f06565005ac73f51742eadac78cb0ce5f638338ff",
+    "node/verify-server-boundary.mjs": "14c6d6878f37272da4bb6443ffbf3222e5e63aaacee39d0980ac14169affc9a2"
+  },
+  "preserved_inputs_sha256": {
+    "verification/local-validation.json": "c802eb8114f15b93247ef44287b1c044e5744e03443c4ebf7fa0c3ccb92f64f1",
+    "package.json": "88fa392ca519e99cc00af4066297fb8aae4936af5a3e56637cec813e442b6e2b",
+    "package-lock.json": "18f6e27a1795052330698ef8803d91b85c760a7ffe203445810eca49acdd6832",
+    "worker.config.json": "a032a592a35370ce19bac2acac5268ead97f4ef95410bda8c7d668068d4c13e9",
+    "build.mjs": "faa5f0f0d9808789d0e45a806d7d0a50111c5f00ede30ee7424e0de237396693",
+    "verify.mjs": "6a5ecdc3fc6936724dc9dbad00d2bca2a6045cd3b768edbc9e5ae53a7cd21e4c",
+    "src/crypto.mjs": "969286d56559db8cd5fe85fe7e72623ddb7fa76c39ad039fab099423024acfbd",
+    "src/protocol.mjs": "a5566de4402dc6c7b7f33d2b4e047557f376e559b4f3e3f0afafc354713cc79a",
+    "src/database.mjs": "8d656845af0126b94ecb2f9c932154261e926430e54404ba17e953376bbd1056",
+    "src/worker.mjs": "db31933230a69637c115a22c2802484cfb625d231cdb722f1247812faaff8930",
+    "src/node-stream.cjs": "6750c70aeacfec0e8311b376142b5d74591b5539ee806a2fdd8b965a7067bbf8",
+    "sql/000_preflight.sql": "9ff386e5445ef2c5057b97fde584e04c25f39844d4f36328a5493f573d70bf0e",
+    "sql/001_install.sql": "f13b56bc45412b93e267893e8985b2e217472d582e1220d48a7399db8d90b55e",
+    "sql/090_disable_runtime.sql": "99a7921e75c69949a29cdd8b3187ffceef2d7c5dfebafaae47eca2565e40781b",
+    "sql/091_drop_exact.sql": "06602faf76230132e2a17ff3d74371ba9b24e92726b9bc131c4cc79177463ee1",
+    "test/cluster.mjs": "f8855ffa85e4c8a48040b84141bb398ddb6a2a49c164b46c8e0c7f6ef64e03da",
+    "test/run.mjs": "ffa77204c80385b912438ca52a3e1cfcd9264b9729f6f74d886423ad338f0550",
+    "test/handle-once.mjs": "4793bf1c3f021f2b5bb43f8811ee87881920b8b683fbef76d4452bfebf0dfa1b",
+    "verification/runtime-tls-blocker.json": "3d394324b16b67414789c8b0c80fe9b15e3e854c4c47c112301531ad4804e4b3",
+    "verification/dependency-audit.json": "9ff42ccad49665b354e72f5b6a025ac0c8d004a795bde286b53db4bee31211c9",
+    "verification/native-tls-validation.json": "72eee832a04e0cc5dc70279aff191ef7e4f0a10688ba0417d1593e1f243efc0b",
+    "verify-native-tls.mjs": "e16cf25480cc81334401d977e24eb0cb8f4ae5a424767d6bdb87f6972a3f89ba",
+    "test/native-tls.mjs": "ddfc7e0ee261d6abda4fb7e18ec4f5b8abf8241e304486217c12984441e7d5c4",
+    "test/native-tls-worker.mjs": "d75efa00056a519cfd5ccbe51406a1344a5a32aae12087ad232ddad36255867d",
+    "verification/native-tls-source-review.json": "0042f73d18d254fdb543898ea2a8e1be55352e81d87fe64c9b3d837890262743",
+    "verification/node-entry-validation.json": "c9ee3e6e7450e86259c4934da31a41ed1ca81f91822a7d910b7f0ce32a57eee1",
+    "node/listener.mjs": "5cbe525309d49fcdb244e1cb559c03fb8ab2db376208f5173c881c5e4326ec4c",
+    "node/test.mjs": "ab7259b5b68dfc22c84fe98cbd202d9c8f3e040fa6414fb00bd4c17c1ad9f06e",
+    "node/verify.mjs": "5a208d73ca6a6301e4bca3451b9dfd951a483cb14cf5053b3b62a34e6a065854",
+    "verification/ingress-observer-validation.json": "b9550fdce6660e6ac226e34f4da624fa85103d0634550529669acf5b244e160b",
+    "ingress-pilot/observer.mjs": "5942a693bf928eb59392491797c78a5e497c75e807032942e6384ddd172e8c1c",
+    "ingress-pilot/test.mjs": "dba5e14d15c16df8c52efbb941fde7aaf660fadadc273a5879daffb8e1153e0f",
+    "ingress-pilot/verify.mjs": "0eff714d8d7e917dfcd2a38d278d7b3b0574f0aa0db60004db70aee5e3235cf7"
+  },
+  "installed_driver_files_checked": [
+    {
+      "package_relative_path": "pg/lib/stream.js",
+      "bytes": 2132,
+      "sha256": "0bd4001775301604ddf7c94152e05f6f30a9354876717bdae2ab636d00eb12ba"
+    },
+    {
+      "package_relative_path": "pg/lib/connection.js",
+      "bytes": 6399,
+      "sha256": "f93e914bf408657f2301393489da561a5a464e9c30f4f51b681b18a21a5f1c84"
+    },
+    {
+      "package_relative_path": "pg/lib/client.js",
+      "bytes": 25715,
+      "sha256": "ad6aa93c26b0bf26db1f2ebe74216212790a04c41af5585c63760f9fa8322a32"
+    },
+    {
+      "package_relative_path": "pg/lib/crypto/sasl.js",
+      "bytes": 9900,
+      "sha256": "99f1a2607fe2a29f1c4dd1aaf43dec0fc2b5de8755de72b39d3aa8c575bd6a71"
+    }
+  ],
+  "reused_evidence": [
+    {
+      "report": "verification/local-validation.json",
+      "sha256": "c802eb8114f15b93247ef44287b1c044e5744e03443c4ebf7fa0c3ccb92f64f1",
+      "status": "LOCAL_BLOCKED_WORKER_TLS_CLOUD_NOT_RUN",
+      "bound_entries": 19,
+      "rerun": false
+    },
+    {
+      "report": "verification/native-tls-validation.json",
+      "sha256": "72eee832a04e0cc5dc70279aff191ef7e4f0a10688ba0417d1593e1f243efc0b",
+      "status": "LOCAL_NATIVE_TLS_ONLY_PASS_APPLICATION_BLOCKED_CLOUD_NOT_RUN",
+      "bound_entries": 9,
+      "rerun": false
+    },
+    {
+      "report": "verification/node-entry-validation.json",
+      "sha256": "c9ee3e6e7450e86259c4934da31a41ed1ca81f91822a7d910b7f0ce32a57eee1",
+      "status": "LOCAL_NODE_HTTPS_PASS_CLOUD_NOT_RUN",
+      "bound_entries": 28,
+      "rerun": false
+    },
+    {
+      "report": "verification/ingress-observer-validation.json",
+      "sha256": "b9550fdce6660e6ac226e34f4da624fa85103d0634550529669acf5b244e160b",
+      "status": "LOCAL_NO_DATABASE_OBSERVER_PASS_CLOUD_NOT_RUN",
+      "bound_entries": 21,
+      "rerun": false
+    }
+  ],
+  "original_bound_entries_checked": 77,
+  "syntax_checks": [
+    {
+      "path": "node/server.mjs",
+      "passed": true
+    },
+    {
+      "path": "node/server-boundary-test.mjs",
+      "passed": true
+    },
+    {
+      "path": "node/verify-server-boundary.mjs",
+      "passed": true
+    }
+  ],
+  "negative_controls": [
+    {
+      "id": "restore_default_header_collection_cap",
+      "passed": true,
+      "owned_private_home_removed": true,
+      "child_exit_code": 1,
+      "mutated_factory_sha256": "edb8b128b87e5074c68ca4dca8949b934b4344bd7df77df6cf6aa3663106b98e",
+      "failed_ids": [
+        "B02",
+        "B03",
+        "B04",
+        "B06"
+      ]
+    }
+  ],
+  "passed": 11,
+  "failed": 0,
+  "run": {
+    "results": [
+      {
+        "id": "B01",
+        "name": "Original server options reproduce silent collection truncation below the byte limit",
+        "status": "passed"
+      },
+      {
+        "id": "B02",
+        "name": "The fixed factory retains the full large benign list and reaches only the intercepted connector",
+        "status": "passed"
+      },
+      {
+        "id": "B03",
+        "name": "Late critical duplicates and forbidden headers are rejected before any PG connect call",
+        "status": "passed"
+      },
+      {
+        "id": "B04",
+        "name": "Collection-boundary and fragmented controls distinguish complete acceptance from late duplicate rejection",
+        "status": "passed"
+      },
+      {
+        "id": "B05",
+        "name": "Expect, CONNECT and Upgrade do not dispatch the application or send interim success",
+        "status": "passed"
+      },
+      {
+        "id": "B06",
+        "name": "The factory is non-listening, requires an explicit handler and pins finite parser invariants",
+        "status": "passed"
+      },
+      {
+        "id": "B07",
+        "name": "Oversized headers, header stall and incomplete TLS fail before handler dispatch",
+        "status": "passed"
+      },
+      {
+        "id": "B08",
+        "name": "The unchanged listener still enforces body bounds and exact path through the new factory",
+        "status": "passed"
+      },
+      {
+        "id": "B09",
+        "name": "One request per socket prevents a pipelined second application dispatch",
+        "status": "passed"
+      },
+      {
+        "id": "B10",
+        "name": "Sync and async handler errors use a fixed denial without prepared Cookies or raw errors",
+        "status": "passed"
+      },
+      {
+        "id": "B11",
+        "name": "TLS 1.2 and 1.3 controls work while an explicitly disabled original listener stays disabled",
+        "status": "passed"
+      }
+    ],
+    "not_run": [],
+    "failure": null,
+    "counts": {
+      "servers_started": 5,
+      "servers_closed": 5,
+      "handlers_started": 27,
+      "handlers_settled": 27,
+      "allowed_loopback_connections": 38,
+      "blocked_outbound_attempts": 0,
+      "provider_fetch_attempts": 0,
+      "pg_connect_interceptions": 8,
+      "pg_end_interceptions": 8,
+      "pg_query_interceptions": 0,
+      "tls12_handshakes": 1,
+      "tls13_handshakes": 36,
+      "late_header_rejections": 12,
+      "boundary_positive_controls": 8
+    },
+    "truncation_reproduction": {
+      "sent_headers": 1306,
+      "sent_bytes_including_body": 5479,
+      "observed_headers": 1000,
+      "late_duplicate_mac_visible": false,
+      "late_forwarded_visible": false,
+      "application_admission_tested": false
+    },
+    "owned_servers_closed": true,
+    "owned_handlers_remaining": 0,
+    "owned_server_sockets_remaining": 0,
+    "owned_client_sockets_remaining": 0,
+    "test_interceptors_restored": true,
+    "actual_database_connections": 0,
+    "external_target_requests": 0,
+    "application_enabled_for_real_service": false,
+    "pg_authentication_or_sql_verified": false,
+    "currentness_proven": false,
+    "authorization_granted": false,
+    "service_allowed": false
+  },
+  "runner_code": null,
+  "child_exit_code": 0,
+  "child_timeout_ms": 45000,
+  "child_output_bound_bytes": 524288,
+  "owned_private_tls_home_removed": true,
+  "node_source_review": {
+    "version": "v22.22.3",
+    "commit": "fdfa0ff0dbaf0fbf4d7d6d89a2ab807f3177fa5c",
+    "files": [
+      "doc/api/http.md",
+      "lib/_http_common.js",
+      "lib/_http_incoming.js",
+      "lib/_http_server.js"
+    ],
+    "production_or_build_correspondence_proven": false
+  },
+  "cloud_status": {
+    "resources_created": 0,
+    "deployments": 0,
+    "dependencies_installed": 0,
+    "target_requests": 0,
+    "actual_database_connections": 0,
+    "sql_calls": 0,
+    "application_secrets_accessed": 0,
+    "pilot_sends_used": 0,
+    "original_worker_sends_used": 0,
+    "hosting_selected": false,
+    "total_cost_known": false,
+    "backup_or_recovery_verified": false
+  },
+  "currentness_proven": false,
+  "authorization_granted": false,
+  "service_allowed": false,
+  "limitations": [
+    "Only owned loopback Node HTTPS/HTTP1 is exercised. No user-device, managed host, proxy path, DNS change or cloud deployment is involved.",
+    "The unchanged original listener is invoked with synthetic in-memory configuration; pg connect/end/query are TEST INTERCEPTIONS, not a PG handshake, rollback, backend close or unknown-COMMIT test.",
+    "The unmodified-options baseline reproduces header truncation in a collector, not a production authentication bypass. Positive controls stop at the intercepted connector.",
+    "maxHeadersCount=0 preserves collection within the unchanged finite byte budget; it does not remove the byte/header/request/TLS-handshake reception limits.",
+    "This non-listening factory must be assembled by a trusted host with the original listener. A malicious host can replace handlers; property pinning is not a JavaScript or OS security boundary.",
+    "Loopback connection guards and fixed source/import checks reduce accidental egress, but do not establish OS isolation, formal completeness or an independent security audit.",
+    "Only owned handlers and sockets are drained. HTTP finish or local socket closure does not prove client receipt, hosted global quiescence, SQL settlement or recovery admission.",
+    "No original suite is rerun or overwritten. Original Worker TLS failure, cloud ingress budgets, platform selection, full cost and E01/E03/E04/E07 recovery blockers remain."
+  ]
+}

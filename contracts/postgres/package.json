@@ -1,0 +1,15 @@
+{
+  "name": "@alaxee/postgres-design-validation",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "PI-1.4 synthetic PostgreSQL design validation; not a deployed database or Memory API",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "verify": "node ../../scripts/verify_pi14.mjs"
+  },
+  "devDependencies": {
+    "@embedded-postgres/linux-x64": "17.11.0-beta.19",
+    "pg": "8.23.1"
+  }
+}

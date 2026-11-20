@@ -1,0 +1,86 @@
+# Original attempt 44689907917 was skipped. User explicitly approved ONE additional attempt.
+# Marker 02 / before-SHA bind that approval; disable after observation, never auto-rerun.
+# Owner confirmed Free/no payment method. Included usage exhausted => platform blocks, never upgrade/retry.
+name: Memory PostgREST synthetic once
+on:
+  push:
+    branches:
+      - arena/ea1d33df-alaxee-personal-intelligence
+    paths:
+      - .github/workflows/memory-postgrest-once.yml
+permissions:
+  contents: read
+concurrency:
+  group: pi1-postgrest-synthetic-02
+  cancel-in-progress: false
+jobs:
+  synthetic:
+    if: >-
+      github.repository == 'alaxeecc/Alaxee-Personal-Intelligence' &&
+      github.ref == 'refs/heads/arena/ea1d33df-alaxee-personal-intelligence' &&
+      github.run_attempt == 1 &&
+      github.event.before == '8da034eb7255f8609c716ac9d8b131f035ea5936' &&
+      startsWith(github.event.head_commit.message, 'ci(memory): run synthetic PostgREST once [pi1-postgrest-synthetic-02]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out only required source paths
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          token: ${{ github.token }} # Ephemeral contents-read job token, not a project Secret.
+          persist-credentials: false
+          fetch-depth: 1
+          show-progress: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /services/memory-api/
+            /contracts/memory-api/
+            /contracts/identity/
+            /contracts/postgres/
+      - name: Verify exact one-time commit subject independently of appended trailers
+        shell: bash
+        run: |
+          test "$(git show -s --format=%s HEAD)" = 'ci(memory): run synthetic PostgREST once [pi1-postgrest-synthetic-02]'
+      - name: Use fixed Node runtime without uploaded cache
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          check-latest: false
+      - name: Install only existing locked public dependencies, no lifecycle scripts
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/pi1-npm-user.npmrc"
+          export NPM_CONFIG_GLOBALCONFIG="$RUNNER_TEMP/pi1-npm-global.npmrc"
+          : > "$NPM_CONFIG_USERCONFIG"
+          : > "$NPM_CONFIG_GLOBALCONFIG"
+          for project in contracts/memory-api contracts/identity contracts/postgres services/memory-api; do
+            npm ci --prefix "$project" --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org --cache "$RUNNER_TEMP/pi1-npm-local-only"
+          done
+      - name: Fetch and hash-check the fixed official PostgREST release
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/pi1-postgrest-once"
+          mkdir -m 700 "$dir"
+          curl --fail --silent --show-error --location --retry 0 --max-time 90 --max-filesize 4364832 --proto '=https' --proto-redir '=https' \
+            'https://github.com/PostgREST/postgrest/releases/download/v14.18/postgrest-v14.18-linux-static-x86-64.tar.xz' -o "$dir/postgrest.tar.xz"
+          test "$(stat --format=%s "$dir/postgrest.tar.xz")" = 4364832
+          printf '%s  %s\n' '98de1c0be7787aea5f5e11a25f303ea0077634d6fc1000b687bfa825fd27d299' "$dir/postgrest.tar.xz" | sha256sum --check --status
+          member="$(tar -tJf "$dir/postgrest.tar.xz")"
+          test "$member" = postgrest || test "$member" = ./postgrest
+          tar -xJf "$dir/postgrest.tar.xz" -C "$dir" --no-same-owner --no-same-permissions
+          test -f "$dir/postgrest" && test ! -L "$dir/postgrest"
+          chmod 700 "$dir/postgrest"
+          rm "$dir/postgrest.tar.xz"
+      - name: Run only the new real PostgREST synthetic integration
+        timeout-minutes: 3
+        env:
+          PI1_POSTGREST_ONCE: pi1-postgrest-synthetic-02
+          NODE_OPTIONS: ''
+          NODE_DISABLE_COMPILE_CACHE: '1'
+        run: node services/memory-api/verify-postgrest.mjs "$RUNNER_TEMP/pi1-postgrest-once/postgrest"

@@ -1,0 +1,156 @@
+{
+  "format": "pi1-native-tls-source-review/v1",
+  "public_source_review_cutoff_utc_date": "2026-11-17",
+  "cutoff_is_not_a_latest_runtime_claim": true,
+  "scope": "Bounded public-source review only; not a hosted Worker, supply-chain or complete TLS audit",
+  "installed_runtime_unchanged": "1.20260730.1",
+  "installed_miniflare_unchanged": "4.20260730.0",
+  "latest_lookup_not_selected": {
+    "tag": "v1.20261119.1",
+    "published_at": "2026-11-19T00:47:52Z",
+    "reason": "Metadata lookup only; this release's source was not inspected, installed or executed. The source review uses an explicit November 17 cutoff, not a claim about the latest supported runtime. No upgrade fix is established."
+  },
+  "cutoff_release_reviewed_not_installed": {
+    "tag": "v1.20261117.1",
+    "published_at": "2026-11-17T00:47:52Z",
+    "commit": "39627e2dfa9507bc87c279255bd04a2abffcad8c",
+    "sources": [
+      {
+        "path": "src/node/internal/internal_tls_wrap.ts",
+        "bytes": 24470,
+        "git_blob": "e4a9a5583959af7468238ee3b1d7f4109d04c5ce",
+        "finding": "223-234 and 707-714 still reject or ignore checkServerIdentity depending on the compatibility flag; no justified upgrade fix"
+      },
+      {
+        "path": "src/node/internal/internal_tls_common.ts",
+        "bytes": 4557,
+        "git_blob": "e804ba1a500d42e0951033e79c2f91896db349e3",
+        "finding": "77-85 still do not pass a custom CA to a native TLS context"
+      },
+      {
+        "path": "src/workerd/api/sockets.c++",
+        "bytes": 88343,
+        "git_blob": "2d8762d216bc04645be94edb3c46496c8c61bf7b",
+        "finding": "1135-1145 still mark expectedServerHostname unsupported/autogated; not selected as a hosted hostname-negative mechanism"
+      }
+    ]
+  },
+  "local_native_path": {
+    "commit": "26b5461b7dcc640bb16072f1ba6f2c6df82572ba",
+    "sources": [
+      {
+        "path": "src/workerd/api/sockets.c++",
+        "bytes": 31500,
+        "git_blob": "d6ccd2d166fbad1d3b12b2d3ac795809cdeecd3c",
+        "finding": "384-409 use the connected domain by default. Source wiring alone does not prove handshake completion: the local supplement observed opened resolving in both certificate-negative cases and requires encrypted I/O plus exact native verifier evidence instead. No hostname override is used."
+      },
+      {
+        "path": "src/workerd/server/workerd.capnp",
+        "bytes": 45934,
+        "git_blob": "de1c488c1d30db43b3398f7541732d5657a8cdc3",
+        "finding": "844 and 955-998 define network TLS trust configuration, including explicit trusted CAs and TLS minimum, for a local owned workerd fixture; not deployable Worker API bindings"
+      }
+    ]
+  },
+  "documentation": {
+    "default_branch": "production",
+    "commit": "70104effd4fc45829b2dbabf929eae4f9d44ea9b",
+    "sources": [
+      {
+        "path": "src/content/docs/workers/runtime-apis/tcp-sockets.mdx",
+        "bytes": 10979,
+        "git_blob": "675a1404b4317c07f3dfefb233d39c473954cfcb",
+        "finding": "113-124 and 127-144 document opened and default startTls; do not document a supported hostname override"
+      },
+      {
+        "path": "src/content/docs/workers/runtime-apis/nodejs/tls.mdx",
+        "bytes": 1679,
+        "git_blob": "f15c638f4d1dc595d2b3ec76ccd31de13a31ac44",
+        "finding": "38-44 list connect/checkServerIdentity exports, not proof of supported option semantics"
+      }
+    ]
+  },
+  "installed_driver_review": {
+    "pg_version": "8.23.1",
+    "pg_cloudflare_version": "1.4.1",
+    "files": [
+      {
+        "package_relative_path": "pg/lib/client.js",
+        "bytes": 25715,
+        "sha256": "ad6aa93c26b0bf26db1f2ebe74216212790a04c41af5585c63760f9fa8322a32",
+        "finding": "87 and 333-351 pass a truthy stream to SCRAM with enableChannelBinding=true. This is opportunistic, not a require-PLUS policy: the mechanism choice remains in sasl.startSession. The application setting is unchanged."
+      },
+      {
+        "package_relative_path": "pg/lib/crypto/sasl.js",
+        "bytes": 9900,
+        "sha256": "99f1a2607fe2a29f1c4dd1aaf43dec0fc2b5de8755de72b39d3aa8c575bd6a71",
+        "finding": "35-58 prefer PLUS when offered with a truthy stream; missing getPeerCertificate then throws before an initial response, with no plain fallback. A plain-only offer still selects SCRAM-SHA-256 with GS2 y,,. 103-108 require the actual raw certificate only in the PLUS branch. Direct installed-function controls are not an application authentication exchange."
+      },
+      {
+        "package_relative_path": "pg-cloudflare/dist/index.js",
+        "bytes": 5712,
+        "sha256": "fdd631639301f2a7478a4770415fafcde43209cdd54b6caa73154ca423137ebd",
+        "finding": "120-134 forward startTls options without translating Node servername to native expectedServerHostname or awaiting opened; no getPeerCertificate forwarding exists. opened alone would not prove the handshake anyway. No implicit transport switch is accepted."
+      }
+    ],
+    "native_peer_certificate_or_equivalent_binding_api_established": false,
+    "peer_certificate_requirement_is_conditional_on_plus_offer": true,
+    "application_setting_requires_plus": false,
+    "server_mechanism_offer_filtered_or_downgraded": false,
+    "disable_channel_binding_or_fake_peer_certificate_selected": false,
+    "application_adapter_modified": false
+  },
+  "public_pool_compatibility_review": {
+    "repository": "supabase/supavisor",
+    "tag": "v2.10.1",
+    "published_at": "2026-11-14T00:45:00Z",
+    "commit": "83ca93e1f463f37ff7882aaa87f810a0de5ef9cc",
+    "scope": "Pinned public-source compatibility candidate; NOT the target pool's observed revision, configuration, mechanism offer or successful runtime test",
+    "files": [
+      {
+        "path": "lib/supavisor/client_handler/auth_methods.ex",
+        "bytes": 1513,
+        "git_blob": "28f346e5c710534b3dae725a4efd1f24cdda43b2",
+        "finding": "16-17 and 26-38 select a TLS auth method using tenant feature flags; SCRAM is not guaranteed merely because TLS is enabled. Target feature flags were not read."
+      },
+      {
+        "path": "lib/supavisor/client_handler.ex",
+        "bytes": 40336,
+        "git_blob": "1ec0a26896d990a7357d7ab65a48905af29e0176",
+        "finding": "347-360 select password/JIT/SCRAM routes; the SCRAM route sends Server.scram_request. 697-720 use the reviewed SCRAM first/final handlers. No deployed route is inferred."
+      },
+      {
+        "path": "lib/supavisor/protocol/server.ex",
+        "bytes": 16101,
+        "git_blob": "3e136e82e6a7a595e7100f40ba90b66f65dd2a38",
+        "finding": "15 and 239-240 advertise SCRAM-SHA-256 only on this SCRAM path, not PLUS. 443-457 accept GS2 n,, and y,, and map y,, to eSws. This is not a runtime negotiation result."
+      },
+      {
+        "path": "lib/supavisor/client_handler/auth_methods/scram.ex",
+        "bytes": 7317,
+        "git_blob": "e6d7e2577d2a5f5fc4220bb456ed5c2d92a1fc29",
+        "finding": "70-99 and 160-166 retain the decoded channel value for Helpers.signatures; 111-118 handle proof verification and the server final. No server was started and no authentication exchange was run."
+      },
+      {
+        "path": "lib/supavisor/helpers.ex",
+        "bytes": 16983,
+        "git_blob": "a9246cb6a9bf8363c0097f9d3a17dc508f2a9c03",
+        "finding": "360-370 use the decoded channel value in the signature transcript. The reviewed ordinary SCRAM route therefore has source-level compatibility with pg's GS2 y case; this does not prove hosted compatibility or a complete implementation audit."
+      }
+    ],
+    "no_plus_source_path_is_not_a_reason_to_disable_client_option": true,
+    "target_pool_version_or_feature_flags_queried": false,
+    "target_authentication_mechanism_observed": false,
+    "supavisor_installed_or_started": false,
+    "approved_native_application_adapter_established": false
+  },
+  "all_listed_remote_source_sizes_and_git_blobs_verified": true,
+  "all_listed_installed_driver_sizes_and_sha256_verified": true,
+  "remote_source_bytes_saved": false,
+  "not_proven": [
+    "Hosted runtime, native CA store, certificate, pool, free entitlement or CPU",
+    "Original application W07 passes or a native PG adapter is accepted",
+    "Unsupported expectedServerHostname is reliable on a hosted Worker",
+    "Authentication, currentness, authorization, memory or recovery"
+  ]
+}

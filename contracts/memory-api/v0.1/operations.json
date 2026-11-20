@@ -1,0 +1,233 @@
+{
+  "api_version": "0.1",
+  "schema_id": "urn:alaxee:memory-api:0.1",
+  "transport": {
+    "method": "POST",
+    "path": "/memory/v0.1/dispatch",
+    "content_type": "application/json",
+    "authenticated_actor_required": true,
+    "request_bytes_max": 262144,
+    "response_bytes_max": 1048576
+  },
+  "error_http_status": {
+    "INVALID_REQUEST": 400,
+    "UNSUPPORTED_VERSION": 400,
+    "UNAUTHENTICATED": 401,
+    "FORBIDDEN": 403,
+    "NOT_FOUND": 404,
+    "VERSION_CONFLICT": 409,
+    "IDEMPOTENCY_CONFLICT": 409,
+    "IDEMPOTENCY_EXPIRED": 409,
+    "STALE_CURSOR": 409,
+    "BUSY": 503,
+    "UNAVAILABLE": 503,
+    "INTEGRITY_ERROR": 500
+  },
+  "operations": {
+    "knowledge.get": {
+      "request": "GetRequest",
+      "response": "GetResponse",
+      "mutation": false,
+      "expected_version": false,
+      "success_http_status": 200,
+      "error_codes": [
+        "INVALID_REQUEST",
+        "UNSUPPORTED_VERSION",
+        "UNAUTHENTICATED",
+        "FORBIDDEN",
+        "NOT_FOUND",
+        "UNAVAILABLE",
+        "INTEGRITY_ERROR"
+      ]
+    },
+    "knowledge.search": {
+      "request": "SearchRequest",
+      "response": "SearchResponse",
+      "mutation": false,
+      "expected_version": false,
+      "success_http_status": 200,
+      "error_codes": [
+        "INVALID_REQUEST",
+        "UNSUPPORTED_VERSION",
+        "UNAUTHENTICATED",
+        "FORBIDDEN",
+        "NOT_FOUND",
+        "UNAVAILABLE",
+        "INTEGRITY_ERROR",
+        "STALE_CURSOR"
+      ]
+    },
+    "knowledge.history": {
+      "request": "HistoryRequest",
+      "response": "HistoryResponse",
+      "mutation": false,
+      "expected_version": false,
+      "success_http_status": 200,
+      "error_codes": [
+        "INVALID_REQUEST",
+        "UNSUPPORTED_VERSION",
+        "UNAUTHENTICATED",
+        "FORBIDDEN",
+        "NOT_FOUND",
+        "UNAVAILABLE",
+        "INTEGRITY_ERROR",
+        "STALE_CURSOR"
+      ]
+    },
+    "knowledge.propose": {
+      "request": "ProposeRequest",
+      "response": "ProposeResponse",
+      "mutation": true,
+      "expected_version": false,
+      "success_http_status": 200,
+      "error_codes": [
+        "INVALID_REQUEST",
+        "UNSUPPORTED_VERSION",
+        "UNAUTHENTICATED",
+        "FORBIDDEN",
+        "NOT_FOUND",
+        "UNAVAILABLE",
+        "INTEGRITY_ERROR",
+        "IDEMPOTENCY_CONFLICT",
+        "IDEMPOTENCY_EXPIRED",
+        "BUSY"
+      ]
+    },
+    "knowledge.revise": {
+      "request": "ReviseRequest",
+      "response": "ReviseResponse",
+      "mutation": true,
+      "expected_version": true,
+      "success_http_status": 200,
+      "error_codes": [
+        "INVALID_REQUEST",
+        "UNSUPPORTED_VERSION",
+        "UNAUTHENTICATED",
+        "FORBIDDEN",
+        "NOT_FOUND",
+        "UNAVAILABLE",
+        "INTEGRITY_ERROR",
+        "IDEMPOTENCY_CONFLICT",
+        "IDEMPOTENCY_EXPIRED",
+        "BUSY",
+        "VERSION_CONFLICT"
+      ]
+    },
+    "knowledge.review": {
+      "request": "ReviewRequest",
+      "response": "ReviewResponse",
+      "mutation": true,
+      "expected_version": true,
+      "success_http_status": 200,
+      "error_codes": [
+        "INVALID_REQUEST",
+        "UNSUPPORTED_VERSION",
+        "UNAUTHENTICATED",
+        "FORBIDDEN",
+        "NOT_FOUND",
+        "UNAVAILABLE",
+        "INTEGRITY_ERROR",
+        "IDEMPOTENCY_CONFLICT",
+        "IDEMPOTENCY_EXPIRED",
+        "BUSY",
+        "VERSION_CONFLICT"
+      ]
+    },
+    "knowledge.deprecate": {
+      "request": "DeprecateRequest",
+      "response": "DeprecateResponse",
+      "mutation": true,
+      "expected_version": true,
+      "success_http_status": 200,
+      "error_codes": [
+        "INVALID_REQUEST",
+        "UNSUPPORTED_VERSION",
+        "UNAUTHENTICATED",
+        "FORBIDDEN",
+        "NOT_FOUND",
+        "UNAVAILABLE",
+        "INTEGRITY_ERROR",
+        "IDEMPOTENCY_CONFLICT",
+        "IDEMPOTENCY_EXPIRED",
+        "BUSY",
+        "VERSION_CONFLICT"
+      ]
+    },
+    "knowledge.delete": {
+      "request": "DeleteRequest",
+      "response": "DeleteResponse",
+      "mutation": true,
+      "expected_version": true,
+      "success_http_status": 202,
+      "error_codes": [
+        "INVALID_REQUEST",
+        "UNSUPPORTED_VERSION",
+        "UNAUTHENTICATED",
+        "FORBIDDEN",
+        "NOT_FOUND",
+        "UNAVAILABLE",
+        "INTEGRITY_ERROR",
+        "IDEMPOTENCY_CONFLICT",
+        "IDEMPOTENCY_EXPIRED",
+        "BUSY",
+        "VERSION_CONFLICT"
+      ]
+    },
+    "consent.revoke": {
+      "request": "RevokeRequest",
+      "response": "RevokeResponse",
+      "mutation": true,
+      "expected_version": true,
+      "success_http_status": 200,
+      "error_codes": [
+        "INVALID_REQUEST",
+        "UNSUPPORTED_VERSION",
+        "UNAUTHENTICATED",
+        "FORBIDDEN",
+        "NOT_FOUND",
+        "UNAVAILABLE",
+        "INTEGRITY_ERROR",
+        "IDEMPOTENCY_CONFLICT",
+        "IDEMPOTENCY_EXPIRED",
+        "BUSY",
+        "VERSION_CONFLICT"
+      ]
+    },
+    "source.pause": {
+      "request": "PauseRequest",
+      "response": "PauseResponse",
+      "mutation": true,
+      "expected_version": true,
+      "success_http_status": 200,
+      "error_codes": [
+        "INVALID_REQUEST",
+        "UNSUPPORTED_VERSION",
+        "UNAUTHENTICATED",
+        "FORBIDDEN",
+        "NOT_FOUND",
+        "UNAVAILABLE",
+        "INTEGRITY_ERROR",
+        "IDEMPOTENCY_CONFLICT",
+        "IDEMPOTENCY_EXPIRED",
+        "BUSY",
+        "VERSION_CONFLICT"
+      ]
+    },
+    "operation.get": {
+      "request": "OperationRequest",
+      "response": "OperationResponse",
+      "mutation": false,
+      "expected_version": false,
+      "success_http_status": 200,
+      "error_codes": [
+        "INVALID_REQUEST",
+        "UNSUPPORTED_VERSION",
+        "UNAUTHENTICATED",
+        "FORBIDDEN",
+        "NOT_FOUND",
+        "UNAVAILABLE",
+        "INTEGRITY_ERROR"
+      ]
+    }
+  }
+}
