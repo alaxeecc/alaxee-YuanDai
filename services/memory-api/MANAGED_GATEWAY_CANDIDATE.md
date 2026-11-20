@@ -2,7 +2,7 @@
 
 > **`LOCAL_SYNTHETIC_ONLY`：已实现并验证一个新的本地候选，不是已接通的 Memory API。** 真实项目仍为 [`HOSTED_ADMISSION_NOT_ESTABLISHED`](POSTGREST_READ_INTEGRATION.md#hosted-admission-review)。没有启用 Hook、创建真实服务主体／会话、读取凭据、部署 Worker／Durable Object 或触发 CI。
 >
-> 后续[原生当前性与可信交接准入复核](#native-admission-review)已取得新批准的 **1 次 Auth 健康元信息**：服务自报 `v2.198.0`／`ACTIVE_HEALTHY`。仅这一读取已完成且许可用尽，不是配置／会话／Hook／托管服务验收；公开同名 tag 的定向复核与仍缺依据见 §6。
+> 后续[原生当前性与可信交接准入复核](#native-admission-review)已取得新批准的 **1 次 Auth 健康元信息**：服务自报 `v2.198.0`／`ACTIVE_HEALTHY`。仅这一读取已完成且许可用尽，不是配置／会话／Hook／托管服务验收；公开同名 tag 的定向复核与仍缺依据见 §6。用户此后回传的六项[控制台显示声明](#console-session-declaration)另列 §6.6；不升级为有效运行配置，剩余一次性取证请求见 §6.7。
 
 用户明确批准 `managed_gateway_candidate_local_act → approve_managed_gateway_local_slice`：实现仓库内 Hook、可信服务登记和同一 get/search 事务的网关 gate，进行必要的临时 PG 合成验证，沿用原 Draft PR 交付。**共享项目 Auth 签发根只作为不同的新候选接受，不追认与原独立根 P01 等价。** 原适配器、PI-1.4–1.6／读取 SQL、P01–P12 和冻结报告均不修改；真实 Auth／项目／Secrets／云资源／费用／部署许可不包含在内。
 
@@ -136,7 +136,7 @@ PostgREST 14.18 固定参考 `6fafa601d13b15f9875e3a70e733ddd6f38f633e` 内存�
 | 后续需要的非秘密依据 | 当前状态与取证限制 |
 |---|---|
 | Auth 实际版本与来源 | 已有本次管理面自报 v2.198.0；公开同名 tag 已定向对齐，部署构建身份仍未证明 |
-| Auth 会话／刷新策略与 Hook | 上述 Sessions／Security 的相关有效值、JWT 期限、Hook 是否启用及受信任函数定位；值与生效来源／时间均未知，不取 Hook secret、完整 URI 凭据、密码、token 或 HMAC key |
+| Auth 会话／刷新策略与 Hook | 六项用户回传的控制台显示值已收于 [§6.6](#console-session-declaration)，不是运行生效证明；其余 Sessions／Security 值、Hook 是否启用及受信任函数定位、生效来源／时间仍缺。不取 Hook secret、完整 URI 凭据、密码、token 或 HMAC key |
 | PostgREST 事务／身份／暴露面 | 实际版本、有效 db-tx-end 与偏好覆盖、READ COMMITTED、配置来源／重载状态、具名角色／schema／旧入口权限映射仍缺；不从空目录设置、健康或上游默认推断 |
 | DO 与可信运维边界 | 唯一 namespace／稳定对象 binding、初始交接与处置调用者权限、wrapping key 的受控生命周期及旧执行者排除未实现；只需权限／过程依据，不在报告索取 secret 值 |
 
@@ -157,3 +157,38 @@ PostgREST 14.18 固定参考 `6fafa601d13b15f9875e3a70e733ddd6f38f633e` 内存�
 本次仅本说明、[PostgREST 说明](POSTGREST_READ_INTEGRATION.md#hosted-admission-review)的前向澄清及 [PROJECT_STATE](../../PROJECT_STATE.md)三份 Markdown；父提交 `2b1e3ff35b7a09af87cf67f02f1b84330ab9f3ea`，同一固定分支／原 Draft PR #6 独立文档提交与评论交付，不改原正文、不 Ready／合并／部署。只做有限文档／链接／历史保持／diff 与交付状态检查，不产生新的运行测试通过数。G／V／H／D／R 保持各自历史结果，P01–P12／真实 Auth 刷新／托管事务集成／恢复与 CI 均不运行；两次 CI 许可已消费、workflow 维持停用。
 
 已完成的是：明确当前参考版本、原生当前性的具体缺口、事务文档／实现差异、不可越过的配置读取边界及可信交接条件；**不是这些条件的生产实现或验收**。下一硬停点是取得确切且获准的白名单有效配置证据与必要最小权限依据，然后才提出一个真实 Auth／Hook／受限 RPC／内部 DO 的有界合成身份联调方案；没有这些依据，不直接创建主体／Hook／角色／对象／Secret、开启 Data API 或部署。十一操作、独立加密备份／E01/E03/E04/E07、整个 PI-1／PI-2 与真实记忆服务仍未验收。
+
+<a id="console-session-declaration"></a>
+
+### 6.6 新收证据：用户回传的六项控制台显示声明
+
+2026-11-17，用户按前轮专用记忆项目／Authentication → Sessions 的只读指引，回传以下非秘密文本；来源是**用户报告的页面显示值**，不是 Agent 独立读取／核验项目或服务端配置。没有页面快照、完整响应、生效时间或跨实例依据，不擅自补零值／默认值或将 never 解释为服务永久有效。§6.1–6.5 保留前置检查点范围，以下仅更新六项显示声明的已知状态。
+
+| 页面字段 | 用户回传值 | 与现有候选的关系，不是托管验收 |
+|---|---|---|
+| Access token expiry time | **3600 秒** | 项目显示期限不等于网关 JWT 寿命；仍要求 Hook 收紧实际签名的 exp，custody 只接受 `exp - iat <= 300` |
+| Detect and revoke potentially compromised refresh tokens | **开** | 与轮换候选方向不冲突；不证明某类 token 的算法、撤销行为或每次返回新值 |
+| Refresh token reuse interval | **10 秒** | 不授予客户端重试权；超时／丢回复／重启仍保留 durable pending，不按窗口盲重试旧 refresh |
+| Enforce single session per user | **关** | 不能单靠此声明删去原生当前性判断，也不自动授予任何新 session 网关资格 |
+| Time-box user sessions | **never** | 仅记录该项显示；不排除单个 session 的 not_after、撤销或其他资格条件 |
+| Inactivity timeout | **never** | 不证明低 AAL 策略、封禁／MFA、token family 或登记资格仍然有效 |
+
+标签、单位及显示机制沿用前轮已核的[固定公开 Studio 表单](https://github.com/supabase/supabase/blob/d7ead91b9fb4de21a077cc31323fe6e7f34caceb/apps/studio/components/interfaces/Auth/SessionsAuthSettingsForm/SessionsAuthSettingsForm.tsx#L134-L155)：19356 bytes，SHA-256 `1b77ae8edcbb231f8cc28394e753348cf5789ad24dab19f442575011fed7f46c`。公开表单含缺值回退，故显示值不自动证明服务端原字段存在或全部实例已采用；这是标签／单位核对，不是目标页面或供应商整版审计。本轮不重复抓取该公开文件，也未运行供应商代码。
+
+**建议保持这六项现值，不修改／Save／升级套餐。** 项目 3600 秒与候选短期网关 token 可以有条件并存，但当前没有真实 Hook 缩期／签名证据；若实际网关 JWT 仍为 3600 秒，现有 [custody 验证](credential-custody/policy.mjs)会拒绝，不放宽 300 秒断言、不拿 refresh 响应的 expires_in 替代验签结果。声明为 never／关也不消除 §6.2 的撤销／资格与末尾检查至 COMMIT 的竞争缺口。
+
+<a id="safe-admin-evidence-request"></a>
+
+### 6.7 一次汇总的管理员／平台白名单请求与硬停点
+
+不再要求用户重复这六项、读取浏览器网络响应或执行 SQL。以下可一次转交**已具备相应权限的项目管理员／官方支持**；仅由用户通过已有可信项目渠道指定目标，不在 Git／聊天附目标 ref／host／组织 ID、账号、用户／session 标识或凭据。Agent 没有代为联系、开工单或取得任何新读取许可；现有渠道不可用就记录 unavailable，不以升级／付费／新资源补齐。
+
+> 请仅提供只读、非秘密、按字段列出的证据；不得为本请求修改配置、启用 Hook／Data API、创建对象或导出任何用户／session／业务行。请使用已有受控资料或真正的服务端白名单投影；若可用接口只能返回含秘密的完整配置，请不要为本请求先取全量再删字段，逐项答 unknown／not available 并说明渠道限制。
+>
+> 1. **Auth 有效策略及 Hook：** 核实上述六项当前运行值；补会话低 AAL 允许时长／tags 规则、refresh token 算法／升级比例／allow-reuse 的非秘密有效值。Custom Access Token Hook 仅需 enabled、类型；若为数据库 Hook，只提供 schema／函数名／签名及调用角色／owner／最小 EXECUTE 权限依据。若禁用／不存在就注明，不启用／创建；不提供 Hook secret、完整 URI、JWT／JWKS／签名密钥、token、HMAC key 或其他配置字段。
+>
+> 2. **PostgREST 有效事务与最小权限元数据：** 实际运行版本、有效 db-tx-end（含是否允许请求覆盖）、候选 RPC 路径的事务隔离级别，以及配置优先来源／加载状态。仅列 Data API 已暴露 schema、相关连接／切换／执行角色名及其 LOGIN／SUPERUSER／BYPASSRLS／INHERIT／CREATEROLE／CREATEDB／REPLICATION flags 与成员关系、候选及旧 get/search 入口的签名／owner／EXECUTE／必要 schema 权限；不含密码／散列／连接串或其他角色字段。不存在就答 absent，不补建，不含数据行。候选要求仍为 commit 且不允许请求覆盖、READ COMMITTED，不从默认值或空目录设置推断达标。
+>
+> 3. **证据范围和可信度：** 每组注明采集时间、来源、是控制面声明还是实际运行依据、覆盖哪些实例，以及配置变更后加载／重启与一致性的已知情况。只知道声明就明确写 declared-only；没有安全渠道或跨实例依据就写 unknown，不用健康、HTTP 200 或截图代替。
+
+这是后续管理员操作的集中说明，不是已获证据，也不授权 Agent 再读健康／目录／配置。当前没有已核实且获准的自动有效配置白名单通道，**此部分停止在请求处**；Hook／原生当前性、实际事务／ACL、可信初始交接／Secret 生命周期和独立恢复准入仍阻塞。仅本说明与 PROJECT_STATE 做文档核对／同一固定分支原 Draft PR 交付；不改代码／SQL／依赖／工作流，不重跑旧 G／V／H／D／R 或运行 P01–P12／CI，无真实登录／刷新、云写入／资源／费用／部署。`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变。
