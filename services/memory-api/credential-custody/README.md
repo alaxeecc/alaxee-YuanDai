@@ -4,6 +4,8 @@
 
 这是[托管 Auth 网关候选](../MANAGED_GATEWAY_CANDIDATE.md#credential-custody-local)的凭据模块，不是第二个调用服务／token 服务。它不存记忆、不替代权威 PostgreSQL、不引入第三供应商。共享项目签发根仍只是**不同于原独立根 P01 的新候选**；原适配器、PI-1.4–1.6／读取 SQL、P01–P12、工作流及冻结报告均未修改。
 
+> 最新局部修复与本轮结果见[§3.3](#completion-stored-set-check)。PR6现已合并；§4中旧分支／原Draft交付文字保留为历史，其保护门槛仍有效。本轮在新的固定分支独立Draft交付，不把历史通过数、PR合并或本地修复当托管准入。
+
 ## 1. 实现边界
 
 | 文件／接口 | 作用与限制 |
@@ -124,6 +126,41 @@ NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node services/memory-api/credential-c
 - **只加同步完成事务后：V01–V13 为 13 pass／0 fail／cancelled／skipped／todo，exit0，26785.991492 ms。** 原 V03 的完整 version2 持久化与并发取得、V05 的 ABORT、V09 的在途实际终止等断言也保留并通过。两轮 cleanup_confirmed=true、timed_out=false，network_denials=0／unexpected_outbound=0／open_runtimes=0；各 **27 次合成 refresh**，不是 27 项测试或真实 Auth 请求。复用已有固定依赖，无安装／升级／vendor lifecycle／fixture 或 launcher 变更。
 
 本轮仅 custody.mjs、custody.test.mjs、本 README、候选说明与 PROJECT_STATE 五路径；原 SQL／Hook／RPC／适配器／PI-1.4–1.6／P01–P12／依赖 lock／工作流／冻结报告不改。G／H／D／R、真实 Auth／PostgREST／HTTP／托管事务／恢复／CI 均未运行，历史结果不累计；无新增公开源抓取、连接器／目标访问、真实配置／凭据读取、云写入／资源／费用／部署。DO pending 仍不等于登记／native 已提交撤销；可信初始交接／处置、有效配置／最小权限、原生资格检查至 COMMIT 及独立当前性／恢复依然阻塞。六项显示声明与 Hook「未配置」保持不动，`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变。
+
+<a id="completion-stored-set-check"></a>
+
+### 3.3 新分支修复：完成事务必须核对实际保存的整套密文，不只看 RETURNING／元数据
+
+本节为 PR6 合并提交`d9e86795448bd8e58a1a87043acf71703ef8dd9a`之后，在新固定分支`arena/07d7ea5f-alaxee-personal-intelligence`沿既有本地低风险委托完成的独立修复。上方各节的旧结果保持各自历史范围，不累计为本轮通过数；真实托管准入未因此开启。
+
+**发现与本地反例：** 原§3.2已用transactionSync保证完成语句／RETURNING断言抛错时回滚，但完成时只核RETURNING version，随后`#matches`只比元数据，没有核实际基行nonce／envelope。新增两条真实本地SQLite AFTER UPDATE故障，使完成语句仍成功、state/version/binding/exp等元数据正常，但把新nonce或envelope的一个base64url字符确定性改写。旧实现实际返回新JWT，而已持久的整套密文无法解封为应有的新access＋refresh；重建runtime后才因解封失败隔离。**这不是V13那种新集可跨重启继续发布的反例，也不是发现真实项目已损坏或可被普通用户安装触发器。**
+
+**修复仅增加事务内后置条件：** 保留原UPDATE／完整RETURNING消费与version断言，在同一个`storage.transactionSync()` callback、仍可回滚时，另SELECT实际基行，要求唯一行的slot／schema_version／state／version／binding／expires_at／nonce／envelope／op_id／reason均与本次完成转换精确一致。特别比较生成的nonce和整套密文，不能只把RETURNING改成更多字段或在事务返回后发现损坏。任一不一致同步抛错，完成更新与触发器副作用一同回滚，**恢复原refresh_pending／同一op／基础version（本反例为1）／binding／旧完整加密集**；不清pending、不发布新JWT或回退旧access、不重试外部refresh。只有事务正常返回，才保持原activated／sync／发布前检查顺序。没有在callback中加await／Auth I/O，没有改schema、AEAD／AAD、配置、身份、版本或时间上限。
+
+原`custody.test.mjs`前19714bytes／V01–V13逐字保留（SHA-256 `e87e9c68153e06aa0fb5741e5c70a6118554c29c52aa193784cc5aa14a42d353`），只追加：
+
+| 新方法 | 本地故障／必须观察 |
+|---|---|
+| V14 | 实际AFTER UPDATE只改完成行nonce，语句成功／元数据保留；原调用拒绝，整行精确回滚为原pending／唯一op／旧nonce＋envelope，能解封旧整套凭据但不得发布它；后续取得与真正终止／重建runtime均拒绝，合成refresh只一次 |
+| V15 | 同V14，独立改envelope而不改nonce；同样要求完整整行回滚／同pending跨runtime保留，不重发、不回退。两个反例都保留旧实现若意外发布时的实际发布／解封失败／重启隔离诊断，随后显式fail，不能当另一种通过路径 |
+
+实际命令（仓库根；完整runtime套件红／绿各一次，未为文档交付再跑）：
+
+```sh
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node --check services/memory-api/credential-custody/custody.test.mjs
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node --check services/memory-api/credential-custody/custody.mjs
+# 原launcher继续提供私有临时目录／标记、限定子环境、120秒测试与150秒外层及自有进程组清理。
+env -i PATH=/usr/local/bin:/usr/bin:/bin NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 LANG=C LC_ALL=C TZ=UTC /usr/local/bin/node services/memory-api/credential-custody/verify.mjs
+```
+
+- **先追加V14／V15、实现未改：13 pass／2 fail，exit1，25174.178965ms。** 精确失败分别为`CUSTODY_COMPLETION_PUBLISHED_WITH_MISMATCHED_PERSISTED_NONCE`／`CUSTODY_COMPLETION_PUBLISHED_WITH_MISMATCHED_PERSISTED_ENVELOPE`；旧13项全通过，新方法均已实际走到显式fail，未skip／删断言。
+- **只补事务内基行完整核对后：V01–V15为15 pass／0 fail／cancelled／skipped／todo，exit0，25779.60188ms。** 两项语法检查通过；原V03成功持久化／完整新集重启、V09在途终止、V13 AFTER FAIL回滚等均保留且通过。两轮各自cleanup_confirmed=true、timed_out=false、network_denials=0／unexpected_outbound=0／open_runtimes=0，各29次**合成**refresh，不是29项测试或真实Auth请求，不累计两轮。
+
+新checkout没有node_modules，故仅按原custody lock执行`npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org`恢复34个包；使用自有空user/global npm配置、私有HOME／cache／TMP并核所有权后清理，没有读用户npm凭据。原manifest／lock逐字不变，依旧jose6.2.17／Miniflare4.20260730.0／workerd1.20260730.1／esbuild0.28.2，不升级、不跑lifecycle／audit／fund；node_modules由原父目录规则忽略。准备阶段误读不存在的custody/.gitignore后，已改读父／根规则，未重复错误路径；首次限定文档QA因候选摘要缺红轮耗时25174.178965ms而exit1，补齐摘要与不重试表述后保留原断言重核，不再跑runtime。没有新增供应商源码审计，不能把原pin或包数当最新／完整安全证明。
+
+**范围与局限：** 本单元只改custody.mjs、追加测试、本README、候选§6.15与PROJECT_STATE五路径；policy／storage schema／fixture／driver／launcher、原SQL／Hook／RPC／适配器、strict witness与exit2、B研究／native模型、PI-1.4–1.6／其他套件、依赖lock／工作流／冻结报告不改。G／H／D／R／N／P01–P12／恢复／CI不跑；原V套件因实现改变作必要回归，不是重复不变结果凑数。
+
+这里证明的是指定本地触发器故障下的逻辑后置条件与同步事务回滚，不证明物理磁盘／复制或所有损坏模式、不抵御恶意宿主／特权改schema／事后篡改，不提供独立反回滚／真实恢复；仍须原sync且不能把SELECT或RETURNING当持久副本证明。没有真实Auth／Hook／JWT／PostgREST／业务HTTP／项目或连接器操作、配置／用户session／业务或记忆／凭据／Secrets／日志／账单、云资源／binding／Hook启用／费用／部署／CI，未重试公开问询。native权威来源／有效策略／实际最后检查对应和其他旧阻塞保持；B在途窗口不变，DO pending不等于全局撤销，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。**
 
 ## 4. 证据限制与下一停点
 

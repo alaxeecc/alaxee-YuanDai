@@ -468,3 +468,13 @@ Agent决定不实现“RPC前／后调用getUser即可补native gate”：前查
 本轮仅四Markdown／运行测试0，无项目读取／登录／刷新／Auth／JWT／PG／PostgREST／HTTP／恢复／CI、资源／费用／部署，不改或重跑原SQL／Hook／RPC／custody／strict witness与exit2／B研究／native模型与14组／旧套件／适配器／依赖／工作流／冻结报告。公开查重首个search HTTP422经显式is:issue／is:pull-request纠正，旧固定issue-template目录HTTP404未重试，错误在说明保留，不把搜索结果当能力缺失证明。父提交`f7ce9949211b8b41f4aadcab6894b8200bcbf469`，固定分支／原Draft PR6独立交付、正文保留；**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变；下一只集中询问一次新的公开发帖许可，不把技术参数交给用户猜。**
 
 **后续发布结果（独立于上述d05d05d草稿状态）：** 用户已明确批准一次原题文公开讨论及回读；唯一一次createDiscussion被`Resource not accessible by integration`拒绝／gh exit1，未返回讨论ID／URL，**发布成功未证实，不能说已经发出或正在等待平台回复**。发送前已持久记意图；一次最多10条近期公开元信息未见同标题，不作不存在证明，未知结果不重试／换渠道／跟帖／自动轮询。详见[native§8.4](MANAGED_GATEWAY_NATIVE_EVIDENCE.md#native-capability-gap)与[原题文／单次失败记录](MANAGED_GATEWAY_CAPABILITY_QUESTION.md#capability-question-dispatch-record)。当前是Arena GitHub集成发帖权限边界，不是目标项目／托管能力结论；要恢复代发须先处理连接／授权并确认原帖，重连不保证第三方仓库权限，不索取token或让用户判断技术参数。该后续四文档限定验证、运行测试0，未动任何真实项目／连接器／配置／凭据／资源／费用／部署／CI；原安全门槛与`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。
+
+<a id="custody-completed-set-postcondition"></a>
+
+### 6.15 合并后独立本地修复：凭据完成写入须核实际整行／完整密文
+
+前置PR6已按用户明确要求合并，`d9e86795448bd8e58a1a87043acf71703ef8dd9a`是新固定分支`arena/07d7ea5f-alaxee-personal-intelligence`的基线，不再向已合并PR6交付新实现。沿既有低风险委托继续[凭据完成后置条件](credential-custody/README.md#completion-stored-set-check)，发现原transactionSync只保护UPDATE／RETURNING version断言；若实际AFTER UPDATE成功改写nonce／envelope而保留元数据，旧代码仍会发新JWT，但持久整套新集不能解封，重启才隔离。
+
+新增V14／V15在官方本地workerd／真实SQLite独立复现nonce／envelope故障：先13pass／2fail／exit1／25174.178965ms，精确失败与发布／重启隔离诊断保留。只在原同步完成事务内，RETURNING之后另读基行并精确核slot／schema／state／version／binding／exp／nonce／envelope／op／reason；不符同步抛错，完整回滚原pending／op／基础version和旧加密集，不发布新JWT／不回退旧access／不重试refresh。原19714bytes／V01–V13不改，最终15pass／0fail／exit0／25779.60188ms，红绿各一次、各29次合成refresh、cleanup_confirmed=true、timed_out=false、网络拒绝／意外出站／残存runtime均0；不是托管通过数或真实Auth结果。
+
+仅custody实现／追加测试／README、本节和PROJECT_STATE五路径；新checkout只按原lock禁scripts／audit／fund恢复依赖34包，不升级或改lock。原policy／schema／fixture／launcher、SQL／Hook／RPC／适配器、strict witness及exit2／B／native模型／PI-1.4–1.6／其他套件／工作流／冻结报告不动不跑，无项目／连接器／真实凭据／配置／数据／资源／费用／部署／CI或问询重试。读基行只补局部逻辑后置条件，不证明物理复制／全损坏／恶意宿主防护、native当前性或独立恢复；原sync、300秒／client_id、pending-before-refresh、登记epoch与B窗口全部保留，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。** 当前分支独立提交并开新Draft PR→main，不Ready／合并；原缺权威native／有效策略／最后检查依据等准入停点不变。

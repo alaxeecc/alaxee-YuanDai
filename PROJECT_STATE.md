@@ -1,5 +1,18 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：原[PR6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)已按用户明确要求合并至main，合并提交`d9e86795448bd8e58a1a87043acf71703ef8dd9a`；用户通过Continue进入新固定分支`arena/07d7ea5f-alaxee-personal-intelligence`。本轮已修复[凭据完成写入只核元数据、漏核实际整套密文](services/memory-api/credential-custody/README.md#completion-stored-set-check)：V14／V15先实际13pass／2fail，补事务内整行后置条件后15／0。仅本地候选边界，不是修复native来源或托管准入；公开问询未证实发布成功且不重试，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
+
+## 当前唯一工作单元：刷新完成事务的实际基行／整套密文后置条件（本地修复完成；当前分支独立Draft交付）
+
+- **基线／授权：** 当前固定分支`arena/07d7ea5f-alaxee-personal-intelligence`从main合并提交`d9e86795448bd8e58a1a87043acf71703ef8dd9a`开始，preflight clean／当前分支无PR，远端PR6已MERGED，不沿用旧分支／OPEN-Draft状态。用户持续委托覆盖公开／本地低风险开发与必要回归；不续用已消费的目录／Auth-health／两次CI或一次问询许可。先只读治理／现状／custody代码与旧结果，发现transactionSync仅核完成UPDATE的RETURNING version、后续只比元数据，未核实际nonce／envelope；自主形成五路径限定Plan后实施，不让用户判断SQL细节。
+- **实际反例：** 只追加V14（nonce）／V15（envelope），原custody.test.mjs前19714bytes／V01–V13逐字保留，SHA-256 `e87e9c68153e06aa0fb5741e5c70a6118554c29c52aa193784cc5aa14a42d353`。可信本地测试宿主安装AFTER UPDATE故障，语句成功且state/version/binding/exp等元数据不变，却改写新密文的一个字符。旧实现实际返回新JWT，持久新集不能解封，真正终止／重建runtime后才隔离；两个诊断分支均显式fail，不是跨重启继续发布的V13反例，也非发现真实项目损坏／外部用户可安装触发器。
+- **实际修复：** 仅在原storage.transactionSync callback内、UPDATE／完整RETURNING消费之后另SELECT实际基行，唯一行的slot／schema_version／state／version／binding／expires_at／nonce／envelope／op_id／reason逐项等于本次新集预期才可退出事务。不符同步抛错回滚完成更新及触发器副作用，原pending／op／基础version（本反例为1）／binding／旧完整加密集精确保持；不发新JWT、不回退旧access、不重复refresh。原activated→sync→发布前检查顺序、短gate内无Auth I/O／新await、300秒／client_id／加密／AAD／schema／版本上限等不动；读回不冒称物理复制／全损坏防护／恶意宿主安全或native权威来源。
+- **实际验证：** 新测试及实现node --check通过。先仅追加测试、未改实现，原launcher完整一次为**13pass／2fail／exit1／25174.178965ms**，精确失败`CUSTODY_COMPLETION_PUBLISHED_WITH_MISMATCHED_PERSISTED_NONCE`／`CUSTODY_COMPLETION_PUBLISHED_WITH_MISMATCHED_PERSISTED_ENVELOPE`；只补事务内整行核后完整一次为**V01–V15：15pass／0fail／cancelled／skipped／todo，exit0／25779.60188ms**。两轮均cleanup_confirmed=true／timed_out=false／network_denials=0／unexpected_outbound=0／open_runtimes=0，各29次合成refresh，不累计轮次／其他套件，不是29项安全通过或真实Auth。新checkout依赖缺失，仅原lock npm ci禁scripts／audit／fund恢复34包，空私有npm配置／cache清理确认、原manifest／lock逐字不变，无升级；误读不存在的custody/.gitignore后改读父／根规则、未重试错误路径。
+- **范围／交付：** 只改custody.mjs、追加custody.test.mjs、其README、候选§6.15与本状态五路径；policy／storage／fixture／driver／launcher、旧SQL／Hook／RPC／适配器／strict witness与exit2／B／native模型／PI-1.4–1.6／其他套件／依赖lock／工作流／冻结报告不改；G／H／D／R／N／P01–P12／恢复／CI不跑，未因文档再跑已通过V。无真实Auth／JWT／PostgREST／业务HTTP／项目或连接器操作、真实配置／用户session／记忆／业务／凭据／Secrets／日志／账单读取、云资源／binding／Hook／费用／部署／问询重试／Ready／合并。当前分支独立提交／推送并新建Draft PR→main，基线为已合并PR6而非未合并父PR；实际SHA／PR以GitHub回读为准，不改旧PR6正文或评论充作新交付。
+- **下一停点：** 此局部修复不能补完整native资格／有效策略／实际最后检查来源、真实初次交接／最小ACL／Secret生命周期、独立当前头／旧执行者排除／恢复等未建立证据。原B仅本地不同保证、登记锁／generation／epoch与原业务、300秒、custody pending不等于全局撤销、共享根不等于独立根P01等边界保持。无须用户现在猜配置／开Hook或找token；保持真实接入关闭，十一操作／整个PI-1／PI-2与伙伴世界均未因此验收。
+
+## 前置单次公开问询尝试检查点（21df39c，PR6合并前历史；权限拒绝／未证实成功保持）
+
 > 当前检查点：用户已明确批准[一次原题文公开能力询问](services/memory-api/MANAGED_GATEWAY_CAPABILITY_QUESTION.md#capability-question-dispatch-record)，但唯一一次创建调用被GitHub拒绝：**`Resource not accessible by integration`／exit1，未返回讨论ID／URL，`BLOCKED_BY_GITHUB_INTEGRATION`／`CREATION_NOT_VERIFIED`**。没有可验证的发帖成功，不能说已发出／等待平台答复；未重试、换渠道、自动轮询或扩大项目权限。当前阻塞是Arena GitHub集成的对方仓库发布权限，不是用户需猜技术参数，亦非平台native能力答案；要恢复代发须先处理GitHub连接／授权并确认原帖，重连不保证第三方仓库权限。真实接入仍关闭，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
 
 ## 当前唯一工作单元：已批准的单次公开能力询问发布尝试（已记录权限拒绝；未证实发布成功）

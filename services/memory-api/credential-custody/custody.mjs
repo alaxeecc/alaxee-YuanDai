@@ -143,6 +143,15 @@ export class GatewayCredentialCustody extends DurableObject {
             WHERE slot=1 AND state='refresh_pending' AND version=? AND binding=? AND op_id=? RETURNING version`,
             nextVersion, claim.expiresAt, encrypted.nonce, encrypted.envelope, row.version, p.binding, op).toArray();
           requireValue(stored.length === 1 && stored[0].version === nextVersion);
+          // RETURNING alone can precede AFTER-trigger changes. Check the actual complete row,
+          // including both encrypted-set fields, before the transaction can stop rolling back.
+          const completed = this.#sql.exec('SELECT * FROM gateway_credentials_v1 WHERE slot=1').toArray();
+          requireValue(completed.length === 1);
+          const actual = completed[0];
+          requireValue(actual.slot === 1 && actual.schema_version === 1 && actual.state === 'active'
+            && actual.version === nextVersion && actual.binding === p.binding && actual.expires_at === claim.expiresAt
+            && actual.nonce === encrypted.nonce && actual.envelope === encrypted.envelope
+            && actual.op_id === null && actual.reason === 'none');
         });
         activated = true;
         await this.#ctx.storage.sync(); // Whole new access+refresh set and increased version BEFORE any acquire can publish it.

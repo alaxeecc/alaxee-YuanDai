@@ -268,3 +268,51 @@ test('V13 an actual SQLite AFTER UPDATE FAIL cannot activate or publish a failed
     await r.assertCredentialSet(old,f.refreshToken,1);
   }finally{await r.close();}
 });
+
+function completedSetMustMatch(name,column){
+  test(name,async()=>{
+    assert(['nonce','envelope'].includes(column));
+    const f=await fixture(),old=await near(f),next=await f.token();let attempts=0,active,pending;
+    let r=await runtime(f,{handler:async()=>{
+      attempts++;pending=await r.meta();
+      assert.deepEqual({...pending,op_id:null},{...active,state:'refresh_pending',reason:'refresh_pending'});
+      assert.match(pending.op_id,/^[0-9a-f-]{36}$/);return jsonResponse(response(next));
+    }});const directory=r.directory;
+    try{
+      await r.seed(old);active=await r.meta();
+      const original=(await r.storage.exec('SELECT * FROM gateway_credentials_v1 WHERE slot=1'))[0];
+      // LOCAL host-only post-write fault: keep valid row shape/metadata and a successful statement,
+      // but deterministically change one base64url character of the completed encrypted set.
+      await r.storage.exec(`CREATE TRIGGER fixture_completion_rewrite_${column} AFTER UPDATE ON gateway_credentials_v1
+        WHEN OLD.state='refresh_pending' AND NEW.state='active'
+        BEGIN UPDATE gateway_credentials_v1 SET ${column}=
+          (CASE substr(NEW.${column},1,1) WHEN 'A' THEN 'B' ELSE 'A' END)||substr(NEW.${column},2)
+          WHERE slot=NEW.slot; END;`);
+      const finished=await r.stub.credentials().then(value=>({value}),error=>({error}));
+      assert.equal(attempts,1);
+      if(!finished.error){
+        // Red-path diagnostic only: actual release despite a different persisted set, then explicit failure.
+        assert.deepEqual(finished.value,{apiKey:f.config.apiKey,gatewayToken:next});
+        const stored=await r.meta();assert.equal(stored.state,'active');assert.equal(stored.version,2);
+        await assert.rejects(r.assertCredentialSet(next,'synthetic-rotated-refresh',2));
+        await r.close();r=await runtime(f,{directory});
+        await rejected(r.stub.credentials());assert.equal((await r.meta()).state,'isolated');assert.equal(attempts,1);
+        assert.fail(`CUSTODY_COMPLETION_PUBLISHED_WITH_MISMATCHED_PERSISTED_${column.toUpperCase()}`);
+      }
+      assert.equal(finished.value,undefined);
+      assert(finished.error.message.includes(UNAVAILABLE));assert(!finished.error.message.includes('synthetic-refresh-'));
+      const expected={...original,state:'refresh_pending',op_id:pending.op_id,reason:'refresh_pending'};
+      assert.deepEqual(await r.meta(),pending);
+      assert.deepEqual((await r.storage.exec('SELECT * FROM gateway_credentials_v1 WHERE slot=1'))[0],expected);
+      await r.assertCredentialSet(old,f.refreshToken,1);
+      await rejected(r.stub.credentials());assert.deepEqual(await r.meta(),pending);assert.equal(attempts,1);
+      await r.close();assertEncrypted(directory,[old,next,f.refreshToken,'synthetic-rotated-refresh']);
+      r=await runtime(f,{directory});await rejected(r.stub.credentials());
+      assert.deepEqual(await r.meta(),pending);
+      assert.deepEqual((await r.storage.exec('SELECT * FROM gateway_credentials_v1 WHERE slot=1'))[0],expected);
+      await r.assertCredentialSet(old,f.refreshToken,1);assert.equal(attempts,1);
+    }finally{await r.close();}
+  });
+}
+completedSetMustMatch('V14 a successful completion cannot release credentials if an AFTER UPDATE changes the persisted nonce','nonce');
+completedSetMustMatch('V15 a successful completion cannot release credentials if an AFTER UPDATE changes the persisted envelope','envelope');
