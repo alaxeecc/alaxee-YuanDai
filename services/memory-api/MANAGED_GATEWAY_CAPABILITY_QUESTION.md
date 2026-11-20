@@ -2,7 +2,7 @@
 
 **当前状态：`BLOCKED_BY_GITHUB_INTEGRATION`／`CREATION_NOT_VERIFIED`。用户已明确批准；唯一一次创建调用被GitHub集成权限拒绝，未返回讨论ID／URL，发布成功未证实。没有重试或改换渠道，不能声称已发出。**
 
-> **后续手动交接：`MANUAL_HANDOFF_PREPARED`。** 用户已自愿选择在自己的浏览器核对／必要时手动发布原题文；已提供[只含公开题文与入口的复制稿](MANAGED_GATEWAY_CAPABILITY_QUESTION_PUBLIC.md)。这是准备完成，不是用户已经操作、原帖不存在或发布成功的证明；[具体选择与单次边界见下方](#manual-capability-question-handoff)。Agent不再代发／查账号／搜帖／轮询，原失败和未知状态保持。
+> **手动发布已暂停：`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`。** 用户反馈“无法确认”是否已有原讨论，按约定先不发布，不再要求其继续核对／处理账号权限。[公开复制稿](MANAGED_GATEWAY_CAPABILITY_QUESTION_PUBLIC.md)保留但只是材料，不构成当前发布许可；[最新反馈与停点见下方](#manual-capability-question-paused)。原手动选择／准备、自动失败及未知状态保留；Agent不查账号／搜帖／轮询／补发或换渠道。
 
 目的不是让用户判断更多安全参数，而是确认：现有托管服务是否有受支持的、足够窄的当前资格／有效策略依据，能用于已批准B语义的最后检查。现有源码／工具目录仍不足，继续堆相同本地通过数不能解决；证据与边界见[必要依据说明§8](MANAGED_GATEWAY_NATIVE_EVIDENCE.md#native-capability-gap)。
 
@@ -90,3 +90,15 @@ I am not asking to export refresh tokens/HMAC keys, use an admin token as a sess
 只做题文精确提取、链接／结构／原记录与STATE历史保留、UTF-8／LF／0644、增量隐私形状和Git交付检查，不运行测试或重跑旧suite。首次提取因误包含标记前分隔LF而以86／3598bytes触发断言exit1；原文件摘要未变，改正提取边界后仍要求原85／3597bytes及原两个SHA相符，没有放宽断言或改原题文。无新公开源码／vendor讨论API／账号／Supabase项目或工具访问、真实数据／配置／Auth／凭据／资源／费用／部署／CI／自动发帖／重试／跟帖或轮询。原一次性目录／Auth-health、两次CI及自动发布尝试许可均不续用；Hook保持未配置，全部既有安全门槛和 **`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
 
 当前固定Arena分支独立提交／推送及原Draft PR7评论交付、原PR正文保留；准确新SHA和评论以实际GitHub回读为准，不Ready／合并／部署。下一步只等待用户完成上述自愿核对并给链接或报告未发；不把手动选择当已经操作，也不自动替用户执行。
+
+<a id="manual-capability-question-paused"></a>
+
+## 用户反馈“无法确认”：手动发布暂停（当前状态）
+
+用户在前述交接后回复 **“无法确认”**。依原约定“无法确认就先不发”，当前状态更新为 **`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`**：先不发布，不再要求用户继续查帖、提供账号截图／私人资料、处理授权／控制台或承担其他支持事项。前面的`MANUAL_HANDOFF_PREPARED`仅是已完成的材料准备历史，不是当前继续操作许可。
+
+这条反馈不证明原帖存在／不存在，也不证明用户已经／尚未发布。仍无讨论URL、发布回读或平台答复证据，原`BLOCKED_BY_GITHUB_INTEGRATION`／`CREATION_NOT_VERIFIED`保持；Agent不新增账号／讨论读取或搜索／轮询、不补发／重试／换渠道／新建issue，也不把同一句“继续”解释成这些新权限。
+
+原PUBLIC标题／正文、公开复制稿与既有代码全部保留、不改字节。本轮以`7873eadaa42954f5d18665d45e9883d09e3702fe`为父，只更新本记录与PROJECT_STATE两Markdown，按既有低风险委托有限核对状态／链接、原题文／复制稿／历史及Git交付；不运行测试、安装或重跑旧suite。没有新公开源／vendor讨论API／账号／连接器／项目／配置／真实Auth／数据／凭据／Secrets／端点／资源／费用／部署／CI动作，原一次性许可不续用。
+
+仅暂停本次公开询问路线，不删记忆／封账号，也不取消既有低风险仓库工作委托。无需用户继续做事；后续若有具体可核验的能力依据或明确的新方案，再按所需范围处理，不以未知补成功／能力否定，不降低现有安全要求或堆同类模拟代替来源。原B窗口、登记／业务／≤300秒／custody／P01及独立当前性／恢复门槛不变，真实接入继续关闭，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。同一固定分支／原Draft PR7交付，原PR正文保留、不Ready／合并／部署；实际新SHA及评论以GitHub回读为准。
