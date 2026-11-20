@@ -89,4 +89,18 @@ NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node verify-sql.mjs
 3. **真实云操作继续独立守门。** Data API 当前状态未知/未改，旧一次性元信息许可已消费，Worker20/Vercel12 仍 0。本轮无连接器、云 SQL/目标 HTTP、真实 Auth/业务/记忆/Secrets/账号/账单、外部资源/费用/部署/Ready/合并，Start/个人站点不变。
 4. 下一只补真实 PostgREST/受控网关身份与入口的合成集成和相应准入决定，不再加调用器或重开泛化选型。若需真实目标更广 ACL/配置读取、API 设置/新角色/函数/Secrets/部署，先集中说明准确范围/影响/验证/失败停点并取得对应授权；本 SQL 与本地通过不代替许可。
 
+<a id="postgrest-ci-stop"></a>
+
+### 6.1 后续官方运行件与条件 CI 停点：未执行
+
+用户确认聊天不接受 `.tar.xz`；此前要求下载后上传不可行，已撤回，不再让用户搬文件、改后缀或转码绕过附件限制。当前 Arena 未提供 PostgREST/Docker/构建工具；官方包的 HEAD 在 GitHub/API 端返回 302，目标分别为 `objects.githubusercontent.com` / `release-assets.githubusercontent.com`，不在本环境可访问主机范围，未跟随重定向、下载或运行。Node 原生 HEAD 曾失败，改用已存在 curl 才观察到该 302；没有把一次 fetch 失败直接当平台故障。同名 npm 包元信息指向第三方安装包装器，不当官方运行件替代，也未安装。
+
+已核的官方候选仍为 Supabase 固定自托管配置采用的 [PostgREST v14.18](https://github.com/PostgREST/postgrest/releases/tag/v14.18)，不是实际云项目版本观察：源码 tag commit `6fafa601d13b15f9875e3a70e733ddd6f38f633e`；Linux static x86-64 asset `554580855`、4,364,832 bytes、发行元信息 SHA-256 `98de1c0be7787aea5f5e11a25f303ea0077634d6fc1000b687bfa825fd27d299`。目前只有公开元信息/配置与事务文档核对，未获取或校验发行包字节，不能写成已验真/执行。
+
+用户通过 `postgrest_ci_scope → approve_ci_synthetic_once` 明确同意一次**有条件**仓库 CI：先只读核必要 Actions 额度/超额计费开关汇总元信息，不读账单明细或其他项目数据；只有可确认零新增费用才启动标准 Linux、最多一次/10 分钟的合成验证，不自动重跑。仅官方固定组件/新临时数据库，不使用项目 Secrets/真实云数据，不付费/升级/部署/合并，仍只当前分支/原 Draft 交付。不能把该范围转成直接云数据库/新的平台许可。
+
+实际第一道权限核对即停止：仓库基本元信息确认私有；`GET /repos/{owner}/{repo}/actions/permissions` 返回 **403 `Resource not accessible by integration`**。故未继续请求额度/计费设置，当前免费余额/扣费防线和任务管理能力均未知。当前分支没有已跟踪 workflow，但该拒绝不证明远端所有分支/全仓库无任务；也不是用户名/密码错误或整个 GitHub 代码连接失效，不承诺简单重连能补 Actions 权限，不索取 Token。
+
+**本次 CI 0/1，未创建/启用 workflow、触发任务、下载依赖、运行测试或创建资源。** 需先确认该仓库集成具备必要 Actions 权限（读取设置/结果，以及未来受控启动/停止能力）及零费用门槛；不能确认就保留阻塞，不绕过、不自动付费、不先推 workflow 再查费用。本次只更新本说明/PROJECT_STATE；D01–D20 是上方前置单元的真实结果，没有重跑或新增通过分数。云端/真实数据/PI-2 继续关闭，旧预算及一次性权限不转移。
+
 上位边界：[云本决策](../../docs/architecture/PI_1_CLOUD_LOCAL_ARCHITECTURE_DECISION.md#7-后续核对精简部署但不省略必要保护)、[模块前置说明](README.md)、[PROJECT_STATE](../../PROJECT_STATE.md)。未实现写入/幂等回执/来源授权/删除与撤权防复活/独立当前头/备份恢复，整个 PI-1 不因此验收。

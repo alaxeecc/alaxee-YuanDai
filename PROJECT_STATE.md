@@ -1,5 +1,19 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：用户通过 `postgrest_ci_scope → approve_ci_synthetic_once` 批准了[零新增费用、一次性 CI 合成验证的条件范围](services/memory-api/SQL_READ_BACKEND.md#postgrest-ci-stop)，但首个 Actions 权限核对返回 **403 `Resource not accessible by integration`**，已按约停止。**CI 0/1；未创建 workflow、未读额度/计费设置、未运行 PostgREST 或新测试。** 原 SQL D01–D20 结果保留，不冒充实际 PostgREST/云端通过；真实服务/PI-2 仍关闭。
+
+## 当前唯一工作单元：实际 PostgREST 合成集成（条件 CI 获批；权限与零费用门槛阻塞）
+
+- **取消不可行的文件交接：** 用户报告上传 `.tar.xz` 被聊天拒绝，未收到发行包；此前“下载后上传即可”的交接有误，已撤回；不再要求搬文件/改后缀/转码绕过限制。已核官方 v14.18 候选的来源与元信息摘要，但本环境到发行包只观察 HEAD 302，未跟随到允许主机范围外、未获取/校验包字节或执行；同名 npm 包是第三方包装器，未采用。无新增依赖、现有库输入或云端操作。
+- **新批准的准确边界：** 仅必要的 Actions 额度/超额付费开关汇总元信息，不读账单明细或其他项目数据；先确认零新增费用，才可在当前仓库用官方固定组件/新临时合成库运行标准 Linux CI，最多一次/10 分钟、不自动重跑。不给项目 Secrets/真实云数据，不付费/升级/部署/合并，不把一次 CI 改成常驻服务/另一平台、真实数据库接通或旧 Worker/Vercel 预算。
+- **实际只读结果与停点：** 仓库基本元信息确认私有，当前分支无已跟踪 workflow；随后该仓库 `actions/permissions` GET 被 integration 权限拒绝，403 不是免费/扣费检查通过，也不证明所有远端分支/全仓库无任务。未继续请求额度/计费设置，未创建/启动 CI，名额未消耗。代码/PR 访问正常不等于 Actions 设置/启动/停止/结果权限具备，简单重连未必能修复，不索取 PAT/密码或绕过权限。公共文档目录/第三方包元信息只读不是运行结果。
+- **下一步与保留边界：** 先确认当前仓库集成能否提供必要 Actions 权限及零费用防线；无法确认就保持阻塞，不先推执行配置再查费用，也不重新要求用户传压缩包。既有有条件批准保留，不反复申请同一范围；任何更广访问/费用/资源/真实云变更另守门禁。Supabase 限定元信息许可已消费、Data API 未核/未改，Worker20/Vercel12 仍 0；Start/个人站点不变，整个 PI-1/恢复/独立当前性仍未验收。
+- **本次交付：** 仅本检查点和 SQL 说明两份 Markdown，记录批准/阻塞而非 CI 实现；原代码/SQL/依赖/锁/报告及下方历史正文保留，不重跑旧套件或制造新通过数。父提交 `16301219b6caa3b54a79aa6f425cfff935e0de41`，仅固定 `arena/ea1d33df-alaxee-personal-intelligence` 独立提交/推送与原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)交付，base main/无新父PR；精确 SHA/状态以实际回读为准，原 PR 正文不改，不 Ready/合并/部署。
+
+## 前置单事务 SQL 检查点（1630121，历史）
+
+> 以下完整保留前置正文；原 20 项 SQL 实库结果仍有效，后续 CI 条件批准和实际 403 停点以上方及说明第 6.1 节为准，不扩张任何历史许可。
+
 > 当前检查点：已完成[get/search 单事务 SQL 合成切片](services/memory-api/SQL_READ_BACKEND.md)：原严格解码/ES256/官方 SDK → 测试专用进程内桥 → 真正以候选身份登录的新临时 PG17.11 → 单函数读取与实际 COMMIT → 原响应校验。**D01–D20：20 passed，failed/cancelled/skipped/todo 全 0、exit 0，cleanup_confirmed=true。** 不再是手写 DB 成功响应；仍未运行 PostgREST/真实 HTTP/TLS/云端，不是生产迁移或正式安全 profile 验收。原适配器默认关闭，真实服务/PI-2 仍关闭。
 
 ## 当前唯一工作单元：单事务 SQL 与当前授权合成集成（仓库实现/本地验证完成；实际 PostgREST 与云准入待办）
