@@ -1,5 +1,19 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：已按 `memory_backend_metadata_read → approve_scoped_metadata` 完成一次[限定云端元信息核对与精简后端范围收敛](docs/architecture/PI_1_CLOUD_LOCAL_ARCHITECTURE_DECISION.md#7-后续核对精简部署但不省略必要保护)。只读取项目列表、唯一名称匹配且与 Start 分离的目标详情，以及该目标 **1 条只读目录 SELECT**；已知旧探针命名空间／两角色不存在，原九个 runtime 函数名匹配数 0，相关权限项 null 不记通过。**这不是全项目空库／API 配置／真实 Auth 或 Memory API 验收。** Data API 当前开关未核实，保持此前不得自行开启的约束；没有后端代码／云配置变更。真实服务／PI-2 继续关闭。
+
+## 当前唯一工作单元：获批限定元信息核对与最小后端范围收敛（已完成；新后端 profile 待具体决定）
+
+- **最新目标与范围：** 用户重申应优先简单稳定、适配和扩展方便、易维护升级，同时明确这是建议而非强制最少组件数；工程判断仍由 Agent 承担。已说明旧约束要求 Data API 保持关闭、旧 SQL 身份不能原样当 PostgREST 身份后，用户通过 `approve_scoped_metadata` 批准一次云端限定只读核对，不是开启 API／修改权限／创建资源／部署许可。常规授权仓库工作自主继续，不反复比较云本或加调用器。
+- **实际只读动作与结果：** 先读取 Supabase 工具目录，再调用 list_projects、仅对唯一匹配本项目且与 Start 分离的目标 get_project、execute_query 共三次操作；最后一次为 1 条无副作用的已知隔离 schema／两角色／九函数名／三表权限目录 SELECT。管理元信息报告 ACTIVE_HEALTHY／PG17；已知 namespace、owner/runtime 两角色均不存在，匹配函数 0，权限依赖缺对象故为 null，不当最小权限已通过。未据此推断项目全部对象或实际 API 开关，也未读业务／记忆正文、Auth 配置／目录／用户／会话、密钥／Secrets、日志或账单；未进入 Start／其他项目。授权已消费于该有限核对，不扩为后续库存扫描。
+- **真正需要处理的后端差异：** 原 probe guard 固定 session_user，旧只读 SQL 还绑定精确 backend／transaction／gateway；PostgREST 不会因为使用 SDK 就满足这些身份。原 raw HTTP／TLS callback 观察与官方托管边界也不能冒称等价。现有连接器目录没有限定读取 Data API 开关的工具；没有用 Auth 配置、健康接口或目标 HTTP 去补猜。新的具名官方 HTTPS／RPC profile 须先映射实际身份／角色、入口、事务 ACK／未知提交与当前授权／发布／恢复义务；本轮没有正式采用或删旧保证。
+- **简化取舍与下一步：** 日常主链路以客户端→一个受控 Memory API 服务→一个权威 PG 为目标，校验／认证适配／业务尽量同服务模块化；受限函数不拆成多跳网络事务。独立备份／恢复治理仍须落实，不以方框数免掉 E01／E03／E04／E07。下一有界单元只落实一个后端合成切片，先 get/search 既有语义，不造并行 API／主库／第三宿主／TLS 桥／通用多供应商框架。真实接通前所需更广暴露面／ACL 元信息、Auth 当前性、新函数／角色、Data API 开关与 Secrets／部署等，先明确准确目标、影响、验证和停止点，集中取得相应决定；当前只读许可及旧 Worker20／Vercel12 不替代这些门禁。
+- **实际改动／验证／交付：** 只在原云本决策文档追加结果与后端边界，并前置本状态；原正文、源码／SQL／依赖／客户端／全部历史报告保留。有限范围／链接／历史正文和 diff 检查以实际执行结果为准；没有跑运行测试或重跑 C01–C13／旧 suite，旧源未变不制造新通过数。公开记录只保留聚合结果，不提交实际项目 ref／host／组织 ID／连接器原始输出。仅目录 SELECT 是本次实际 DB 访问，不写成“数据库 0”；无实际目标 HTTP、云写入、安装／迁移／资源／费用／部署／Ready／合并，旧预算仍 0/12、0/20。固定分支 `arena/ea1d33df-alaxee-personal-intelligence`，父提交 `f235ea7ee42c45ea9af923712d42d6732b99a0cb`，两路径独立提交／推送，沿用原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，base main／无新增父PR；精确交付 SHA 以实际回读为准，原 PR 正文不改。
+
+## 前置 API 调用器检查点（f235ea7，历史）
+
+> 以下完整保留此前正文；当前元信息授权范围、实际数据库只读动作及新后端门禁以上方与决策文档第7节为准，不更改旧证据或追认新服务权限。
+
 > 当前检查点：用户已确认继续云端主记忆／统一 API 方向，并要求减少重复方案与验证。本轮已交付[Memory API 0.1 调用器](clients/memory-api/README.md)：复用原契约／严格解码与 Node 原生 fetch，每次显式授权、一次传输、完整有界响应校验，失败不伪装保存成功。**C01–C13：13 passed／0 failed／0 cancelled／0 skipped／0 todo，exit 0；仅注入传输与合成响应，无实际 HTTP／数据库／云端。** 已实现调用端不等于后端上线；真实服务／PI-2 与云资源门禁保持关闭。
 
 ## 当前唯一工作单元：统一记忆 API 调用器（低风险仓库实现，已完成；后端仍待适配）
