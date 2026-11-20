@@ -456,3 +456,13 @@ B 是**真实安全语义放宽的候选研究许可，不是一次上线批准*
 Agent决定不实现“RPC前／后调用getUser即可补native gate”：前查仍早于业务锁等待，后查不能撤回已可能COMMIT的游标；完整权威来源和真实最终检查对应仍缺，不把较早快照当最后检查通过。本轮核4个不同官方公开文件53295bytes／size与Git blob SHA-1／SHA-256，原model／token-service／配置／Hook／PG／PostgREST源不重抓。首次按middleware找定义得0条函数体、恢复提取selected>0断言exit1；定位auth.go后补取实际链，失败及范围调整在独立说明保留，不计运行安全通过。
 
 本轮只追加三Markdown／零运行测试，不改不跑原SQL／Hook／RPC／custody／原strict witness及exit2／B时序／native合成模型与14组／旧套件／适配器／依赖lock／工作流／冻结报告。无真实getUser／JWT／Auth／PG／PostgREST／HTTP／恢复／CI、连接器／目标／配置／用户session／业务或记忆／凭据／Secrets／日志／账单读取，亦无资源／账号／Hook／支持工单／费用／部署；无需用户现在找参数、提供token或操作控制台。父提交`edbfe75b18a478f04a2a843bfb930bbc28270b3d`，固定分支／原Draft PR6独立交付、正文保留；权威窄通道与有效策略关联仍需具体方案，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变，不启用Hook／真实联调。**
+
+<a id="native-capability-question-boundary"></a>
+
+### 6.14 当前窄化来源仍缺：收口公开Settings／工具目录，准备一次非秘密能力询问
+
+[来源收口与新决定边界](MANAGED_GATEWAY_NATIVE_EVIDENCE.md#native-capability-gap)核了同一Auth参考中新3593bytes的settings.go，size／Git blob SHA-1／SHA-256完整；其公开响应不含完整会话策略／运行版本／指定native资格回执。另一次list_connector_tools(supabase)仅发现schema、enabled，get_auth_config仍只有project_ref且无fields／select；未调用任何项目工具或Settings端点，不重读旧公开源码、不再增加同类模拟。以上是已核路径不足，不是所有托管能力不可能的证明；B不自动补权威通道，真实接入仍关闭，不写假就绪适配器、不取全量配置／token或增加管理权限。
+
+已准备[一次通用公开能力询问草稿](MANAGED_GATEWAY_CAPABILITY_QUESTION.md)，状态DRAFT_NOT_SENT。公开只读元信息／分类已核supabase/supabase Discussions → Questions可用；问题不含本仓库、目标项目／用户资料／配置实值／凭据，不是漏洞指控或付费支持请求。会通过用户已连接GitHub账号发布且账号身份可见，故须单独明确同意至多一个新讨论及回读；本地持续委托不等于对外沟通许可，不批准／跳过就不发，也不自动跟帖、项目操作或续用旧读取／CI权限。
+
+本轮仅四Markdown／运行测试0，无项目读取／登录／刷新／Auth／JWT／PG／PostgREST／HTTP／恢复／CI、资源／费用／部署，不改或重跑原SQL／Hook／RPC／custody／strict witness与exit2／B研究／native模型与14组／旧套件／适配器／依赖／工作流／冻结报告。公开查重首个search HTTP422经显式is:issue／is:pull-request纠正，旧固定issue-template目录HTTP404未重试，错误在说明保留，不把搜索结果当能力缺失证明。父提交`f7ce9949211b8b41f4aadcab6894b8200bcbf469`，固定分支／原Draft PR6独立交付、正文保留；**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变；下一只集中询问一次新的公开发帖许可，不把技术参数交给用户猜。**

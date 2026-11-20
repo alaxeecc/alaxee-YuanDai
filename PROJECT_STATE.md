@@ -1,5 +1,16 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：[公开Settings／工具目录安全来源收口](services/memory-api/MANAGED_GATEWAY_NATIVE_EVIDENCE.md#native-capability-gap)已完成；仍没有已证明可用的完整native／有效策略与最后检查窄通道，不再用同类模拟／重复核对冒充接入进展。已准备[一次不含项目资料的公开能力询问](services/memory-api/MANAGED_GATEWAY_CAPABILITY_QUESTION.md)，**DRAFT_NOT_SENT、尚未对外发布**。通过用户GitHub账号发帖会公开账号身份，须单独决定；不要求用户猜安全参数，真实项目／Hook仍关闭，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
+
+## 当前唯一工作单元：当前窄化来源收口与一次公开能力询问草稿（文档完成；新公开沟通待明确同意）
+
+- **范围／新证据：** 以f7ce994为父沿持续委托只读核现状／公开Settings处理器／工具目录；Act仅新MANAGED_GATEWAY_CAPABILITY_QUESTION.md并前向补native说明§8、候选§6.14／本状态四Markdown。新固定Auth settings.go一文件3593bytes，size／Git blob SHA-1／SHA-256内存核，响应不含完整Timebox／Inactivity／AllowLowAAL／SinglePerUser／Tags或有效策略版本／native回执；旧公开model／token-service／配置／Hook／PG／PostgREST／getUser不重抓。一次list_connector_tools(supabase)仅schema发现、enabled，get_auth_config无fields／select，**项目工具调用0**；不把目录发现说成真实项目读取或续用旧许可。
+- **技术结论／下一必须决定：** 已核getUser、Settings与工具schema仍不足以提出已证完整最后检查接入，不证明所有托管能力不可能；B只放宽检查后在途窗口，不产生权威来源。Agent不写假就绪适配器、不取全量配置／token、不提权／开Hook碰运气或继续堆同类通过数。已只读核官方主仓库Discussions／Questions可用，准备一次通用能力／安全字段投影询问，不含本仓库、项目ref／host／组织／用户session／配置实值／凭据或数据，不是漏洞声称。**发布尚未授权**：会以已连接GitHub账号公开发帖，账号可见；交付后只集中问这一项新对外沟通许可（至多一帖及回读），不自动跟帖／回复／改渠道／开支持工单。不批准／跳过就留草稿；任何答复仍只是后续核验线索、不自动准入或授权项目操作。
+- **验证／失败可见性：** 四文档做结构／链接／单源指纹／草稿标题正文区间与无项目资料／历史完整保持／凭据形状／diff与Git交付核验，运行测试0；原native14组／B六时序／strict witness及exit2／G／V／H／D／R／P01–P12／恢复／CI不跑不累计。公开查重首个search缺issue/PR限定HTTP422，显式分开后只得非本问题schema-drift issue／PR0，不作完整性证明；旧固定issue-template目录HTTP404未重试，改读公开元信息／分类，错误保留非运行安全失败／通过。未发布新问询／issue／discussion；原代码／SQL／Hook／RPC／custody／适配器／依赖lock／工作流／冻结报告不改，无安装／PG／Auth／JWT／PostgREST／HTTP。
+- **权限／交付：** 仅一次连接器工具目录发现，无项目工具／目标配置／用户session／业务或记忆／凭据／JWT／JWKS／key／Secrets／日志／账单访问，无登录／刷新／端点探测、支持联系／工单、云资源／binding／Hook／账号／费用／部署／CI／Ready／合并。六显示声明与Hook「未配置」不动，目录／Auth-health／两次CI许可仍消费完；原登记／业务／≤300秒／custody隔离／P01／独立恢复边界保留。父提交`f7ce9949211b8b41f4aadcab6894b8200bcbf469`，同一固定Arena分支独立提交／推送、原Draft PR6评论交付／正文109547bytes保留，最终SHA以Git与交付评论为准；真实服务、整个PI-1／PI-2均未验收。
+
+## 前置getUser充分性审查检查点（f7ce994，历史；不采用RPC前后再查捷径的结论保留）
+
 > 当前检查点：[官方getUser来源审查](services/memory-api/MANAGED_GATEWAY_NATIVE_EVIDENCE.md#native-source-review)已收口：参考GET确有服务端验签／用户与session读取／封禁检查，但**不等于完整native资格，也不能在RPC前后再查就替代末尾gate**。不采用该捷径、不增加管理权限；真实窄化权威来源及有效策略关联仍缺。用户无需现在取token／找参数／操作控制台，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
 
 ## 当前唯一工作单元：官方用户读取路径作为native依据的充分性审查（已完成；文档限定、真实接入仍关闭）

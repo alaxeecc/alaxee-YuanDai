@@ -159,3 +159,39 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin NODE_OPTIONS= NODE_DISABLE_COMPILE_CACH
 后续必要的是现有受信任组件内、能给出完整且窄化native资格与实际有效策略关联的适配依据；这个权威通道尚未建立。现在无需用户操作账号／控制台、取token、运行SQL、开Hook或联系支持；缺口不是用户不知道参数。若需真正进入新访问／变更边界，Agent应先收敛具体最小方案及失败停点，不能把这份源码报告当作访问许可。
 
 本单元仅本说明追加节、候选§6.13与PROJECT_STATE，父提交`edbfe75b18a478f04a2a843bfb930bbc28270b3d`，同一固定Arena分支独立文档提交／推送与原Draft PR6评论交付，原正文不动；真实项目／连接器／配置值／数据／凭据／Secrets／日志／账单、真实登录／刷新／端点探测、云资源／binding／Hook／账号／支持工单／费用／部署／CI一概未触及，不Ready／合并。**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`及既有全部权限限制不变。**
+
+<a id="native-capability-gap"></a>
+
+## 8. 当前安全取证路径收口：公开Settings与工具目录仍不能提供完整来源
+
+这是`f7ce9949211b8b41f4aadcab6894b8200bcbf469`后的独立有界文档单元。先只读复核现状，再核尚未读过的公开Settings处理器及当前连接器工具目录，目标是寻找实际可用的窄化依据，而不是再增加同类模拟测试。Act只新增[一份不含项目资料的公开能力询问草稿](MANAGED_GATEWAY_CAPABILITY_QUESTION.md)，并前向补本说明、候选§6.14和PROJECT_STATE四路径；**草稿未发送，新的对外沟通尚未授权。**
+
+### 8.1 一项新源码与一次工具目录发现
+
+固定Auth `387e91f37e00b64b9060352988066bbb685f6e45` 的 [`internal/api/settings.go` 34–84](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/api/settings.go#L34-L84)从a.config组装公开Settings响应，只列外部provider开关、signup／自动确认、SMS provider、SAML／passkeys等项目。它没有这里需要的Timebox／InactivityTimeout／AllowLowAAL／SinglePerUser／Tags全套有效会话策略、运行策略版本或指定native资格回执；`saml_private_key_next_configured`在所读代码中只是布尔值，不是私钥内容。**这不是完整Auth配置的安全字段投影，也不能补本文完整最后检查依据。** 未调用目标Settings接口，不推断目标逐字运行该提交。
+
+| 本单元新增的固定原生源码 | bytes | Git blob SHA-1 | SHA-256 |
+|---|---:|---|---|
+| internal/api/settings.go | 3593 | `80c481e9bd3a92e971170417fdf4d88284f7256e` | `388779429425ef27a369479fab203927eb55aaec1cee156ce6ed437614060d01` |
+
+固定公开树／contents的decoded size、Git blob SHA-1、SHA-256在内存核，完整读取这一个小文件，未保存／执行供应商代码。§7的四文件与此前model／token-service／配置／Hook／PG／PostgREST源不重抓，不把新旧来源或旧通过数累计。
+
+另实际执行**一次list_connector_tools(supabase)工具目录发现**，结果enabled；这是接口schema元信息，不是项目读取。当前get_auth_config仅接受project_ref，additionalProperties=false，没有fields／select投影参数；没有调用它或任何项目工具，也不通过原始全量GET、PATCH回显、SQL、日志、密钥列表或客户端事后删字段绕过。目录／Auth-health／两次CI旧许可仍已消费。应用开启≠获得新目标权限，工具可调用≠已获准读取。
+
+### 8.2 不是继续找用户参数能解决的缺口
+
+已经核实的getUser、公开Settings与当前工具schema，没有给出一个**当前可执行且已证明满足完整native资格、有效策略关联及真实最后检查位置**的现成窄路径。此结论仅覆盖这些已核路径，不证明所有托管扩展／接口永远不可能。B解决的是检查后的允许窗口，不会自行产生权威来源；复制投影／自填revision／更多相同合成正面结果不能补这一门槛。
+
+Agent因此不写一个假装已就绪的native适配器，不索取完整配置／token，不提升service_role或开启Hook碰运气，也不再把“下一步继续查同类东西”当作实现进展。当前候选的真实接入保持关闭；原业务与登记等保证不变。这不是拒绝整个产品，也不是用户漏做某个账号步骤。
+
+**下一最小且有意义的动作是一次通用能力询问，而不是让用户判断数据库细节。** 已只读核实supabase/supabase的GitHub Discussions已启用，Questions分类可用于社区求助；supabase/auth本仓库没有启用Discussions。草稿只问受支持的只读资格判定／非秘密有效策略投影与集成边界，不附用户项目或数据、不声称发现漏洞，不要求对方操作真实项目。社区答复仅作核验线索，不自动成为维护者承诺或真实运行证明。
+
+发布会使用已连接GitHub账号且账号／帖文公开，属于**新的对外公开沟通**，持续本地委托不代替这项决定。因此本轮只准备草稿，交付后集中询问这一次是否允许发至多一个讨论；不批准／跳过就不发，不自动跟帖／回复／改换渠道，不创建支持工单或付费。即使获准发布，也不续权目录／配置／项目／凭据／CI，不授权云端变更。
+
+### 8.3 公开渠道检查、错误可见性与交付
+
+渠道可用性仅来自公开仓库元信息及Questions分类的只读GraphQL结果，没有查询账号私人资料。有限的公开问题查重中，首个GitHub search缺少is:issue／is:pull-request被HTTP422拒绝；按错误显式区分后，issue只得到一个关于schema／Prisma drift的非本问题结果、PR为0，**不据搜索数量声称能力不存在或不存在重复讨论**。尝试旧固定主仓库issue-template目录得HTTP404，未重复该路径；改读公开仓库／分类确认实际公开问询位置。两项只读错误保留，不是运行安全测试失败／通过，未发布任何新问询／issue／discussion。
+
+本单元只做四文档的结构／本地与固定外部链接／单源码指纹／草稿发布区间与不含项目资料／历史保持／凭据形状／diff及Git交付核验，**运行测试0**。原native模型14组、B六时序、strict witness及有意exit2、G／V／H／D／R／P01–P12与恢复／CI全部不跑不累计；原SQL／Hook／RPC／custody／适配器／PI-1.4–1.6／依赖lock／工作流／冻结报告均不改，无安装、真实Auth／JWT／PG／PostgREST／HTTP。
+
+无项目工具调用、目标配置／用户session／业务或记忆／凭据／JWT／JWKS／key／Secrets／日志／账单读取、真实登录／刷新／端点探测、云资源／binding／账号／Hook创建、支持联系／工单、费用／部署／CI／Ready／合并。前置§7“连接器未触及”仅为当时范围，本轮上述一次工具目录发现单列，不冒称连接器调用0。六项显示声明与Hook「未配置」不动，固定分支以f7ce994为父独立提交／推送并补原Draft PR6评论，原正文保留。**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变；下一边界是公开发帖同意，不是更多零散技术参数或真实项目许可。**
