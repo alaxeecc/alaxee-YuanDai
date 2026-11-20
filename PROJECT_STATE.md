@@ -1,5 +1,21 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：已完成[入口受支持等价路径／恢复成本的公开收口](experiments/session-runtime-probe/node/OPERATING_BASELINE.md#7-续作收口入口的受支持等价路径与恢复成本)。新增10份固定官方文件／185,343bytes，另核原备份文件／关联片段，共11份194,371bytes。**原入口的精确path／重复关键头拒绝仍缺生产等价保证；PITR约100美元／月是Pro之外的附加项，条件单Micro／730小时示例数据库相关125.01美元，不是项目总价／最低价或购买建议。** 当前不新增平台、不恢复Vercel注册／连接或pilot；标准Node仅保留本地实现正证据，无已证明长期最优／可部署赢家。云端0/12、原Worker0/20，无账号／目标数据库／Secrets／资源／部署／费用动作，真实服务和PI-2禁用。
+
+## 当前唯一工作单元：入口等价保证与数据库恢复成本公开收口（仅文档／算术；云端阻塞）
+
+- **范围与新增证据：** 用户再次“继续”后，依既有低风险持续委托只核当前两项阻塞，不扩供应商清单或权限。相同2026-11-17截点的Cloudflare docs `70104effd4fc45829b2dbabf929eae4f9d44ea9b`／Supabase `d7ead91b9fb4de21a077cc31323fe6e7f34caceb`：Headers／Request、normalization／Rules字段、workers.dev与PITR计价／Compute／partial共10新文件，另核原备份同一摘要及80–148行。全部核size／Git blob并计算SHA-256，仅读关联片段、不执行或保存供应商源码。公开路径发现一次404和一次本地筛选断言失败后按真实目录定位字段YAML，不把它们当能力否定／认证故障；没有运行时失败或新通过分数。
+- **入口／运行的具体阻塞：** [基线§7.1–7.2](experiments/session-runtime-probe/node/OPERATING_BASELINE.md#71-先核仓库真正要求什么不额外发明所有http字节都不能变)对照原listener／PG适配器：需要能执行精确path与关键头次数拒绝的证据或等价上游强制，不额外发明所有HTTP字节不得变。Workers `getAll`只支持响应侧Set-Cookie，多值合并不能还原次数；关闭URL normalization／raw字段仍不承诺消除基础处理。Rules层确有重复头数组及截断位，但未证明现有origin具备完整不可绕过的前置拒绝；不据此推断所有Cloudflare路径不可能。原CA／真实主机callback／channel-binding完整PG路径仍未通过，不删断言／伪造证书或标记。Node14/14仍只本地、Vercel生产bridge旧缺口未解；12样本不能补契约，所以不恢复pilot。
+- **数据库条件费用已具体化：** [基线§7.3](experiments/session-runtime-probe/node/OPERATING_BASELINE.md#73-数据库恢复费用补齐不暂停备份频率独立治理是三件事)区分Free导出设计、Pro日备与PITR。最低所列7天窗口PITR0.137美元／启用小时、约100美元／月，另加订阅／Compute净额，不受Spend Cap覆盖。仅一个Micro、组织10美元Compute credits未被别的项目使用、无其他费用且全程720／730／744小时，公式分别123.64／125.01／126.928美元（末项展示126.93）；官方Small近似示例130不是最低规格要求。实际账单／组织项目／权益未核；执行宿主、出站超额、独立治理／导出、模型／语音和税仍不在该示例内，不能称全项目最低成本或必须购买。
+- **恢复与产品边界：** PITR启用后不再做原Daily Backups，不能重复计作独立冗余；厂商两分钟WAL归档RPO不是项目成绩，RTO未测。7天是平台可回溯窗口，不是记忆正文保留许可；先前1小时／4小时等建议未获批准，不反向制造付费要求。更便宜的合法导出／异地恢复设计仍未证明，不用定时伪请求保活、不依赖用户每天进控制台，付费不代替独立当前头／删除撤权与旧执行者排除。没有读／导出／备份／恢复真实数据。
+- **实际验证与历史冻结：** 内存标准库 `ENTRY_RECOVERY_COST_ARITHMETIC_PASS_NOT_A_RUNTIME_TEST`通过三组条件公式、Small近似示例及10新／11含复用文件bytes求和；不是负载、CPU、账单或恢复实测。`git diff --check`与 `ENTRY_RECOVERY_DOCS_FINITE_PASS`只核基线／HOSTING_PLAN／本状态3个Markdown的UTF-8／LF／0644、本地链接／片段、结构、增量隐私形状、3冻结摘要、4原运行报告及77条绑定／保留指纹。原STATE225542bytes历史正文、34684bytes承载计划前缀及25815bytes首轮基线（移除新顶层提示后）保留；应用／TLS／SQL／manifest／lock／观察器／旧报告不改、不重跑／累计旧suite、不生成新运行报告。最终暂存／提交／远端按3路径字节核对，不称完整供应商／合同／供应链或长期可用性认证。
+- **批准／当前用户任务：** 原HOSTING_PLAN§6的单一有条件免费专用项目／受保护无数据库部署、最多12次串行发送及限定撤回清理批准保留，不重复申请、不迁到其他平台／PG20槽；账号成功也不自动恢复。没有新域名、Access／WAF规则、PITR／升级／导出等操作许可或动作。当前用户无需注册／连接／凭据／隐私设置／SQL／ACL／控制台操作，不索号码或验证码、不诊断未核短信原因；未查询工具目录、账号／项目／账单／私有资源或真实Auth／记忆／Secrets，无目标HTTP／SQL、创建／上传／部署／费用动作。原预算0/12与0/20保持，无本单元新增云资源待清理，不对用户已有账号／供应商日志作全局无残留声明。
+- **交付与停止点：** 固定 `arena/ea1d33df-alaxee-personal-intelligence`，父提交 `1ffb407bab556aa2aadfbf91a05b4a84df922974`；只当前分支独立提交／推送及原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)评论，OPEN／Draft／base main，保留近上限原正文、无父PR变更；精确SHA以含本检查点的Git／PR回读为准。不推main／Ready／合并／部署。[HOSTING_PLAN最新停点](experiments/session-runtime-probe/node/HOSTING_PLAN.md#entry-recovery-evidence-closure)明确本轮公开核对到此收口，后续云端受实际入口／部署等价保证、完整PG受支持路径及具体恢复能力／必要设施方案阻塞；不再用同目的公开表或离线分数循环推进。必须改变安全语义／资源或可靠性费用取舍时先给一份具体方案与影响，不从“继续”代为决定、不把技术证明交给用户猜。整个PI-1/G03/G07/P-03/R仍未验收，同一伙伴与优先壁纸式世界目标不变，当前没有可用产品或长期运行验收结论。
+
+## 前置首轮运行／完整成本基线检查点（1ffb407，历史）
+
+> 下方完整保留1ffb407及更早检查点，包括当时“下一只收口”等用语；本轮新增公开依据、费用公式与停止点以上方及基线第7节为准，不改旧报告、不扩张历史批准。
+
 > 当前检查点：已按用户“继续”完成[首轮长期运行／完整成本公开证据基线](experiments/session-runtime-probe/node/OPERATING_BASELINE.md)，不是再次只写选型原则。9份固定官方文件／98,459bytes及三个合成用量场景算术已核。**新结论：现有数据库Free的低活动暂停与备份／恢复缺口不会因换Node宿主消失；仍没有满足全部硬门槛的长期供应商赢家，不新增平台、不恢复Vercel注册／连接或pilot。** 标准Node仅保留为本地正证据实现方向。原条件批准保留、云端0/12／原Worker0/20；无账号／数据库／Secrets／真实数据／资源／费用／部署动作，真实服务与PI-2禁用。
 
 ## 当前唯一工作单元：长期承载首轮公开运行证据与完整成本（本次仅文档／算术；云端暂停）

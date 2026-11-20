@@ -1,5 +1,7 @@
 # 长期运行与完整成本：首轮可复核基线
 
+> **续作收口（2026-11-17）：** 新的[第7节](#7-续作收口入口的受支持等价路径与恢复成本)已把入口／运行阻塞与数据库恢复成本具体化：不能从`getAll`、关闭URL normalization或名为raw的字段推出原拒绝规则等价；PITR还需另计约100美元／月。下方第1–6节完整保留首轮证据边界，不是本轮重新实测。仍不新增平台／恢复pilot，没有完整可部署或长期最优结论。
+
 **状态：公开资料／用量算术已核；没有已选定、可部署或已证明长期最优的供应商。** 2026-11-17 UTC；承接 [HOSTING_PLAN §9](HOSTING_PLAN.md#long-term-hosting-decision)。本轮不是再写选型规则，而是补入固定官方资料、具体限制、算术与可执行决定边界。账号、项目、账单、真实数据和目标运行均未查询。
 
 ## 1. 先给结论：换函数托管不能解决全部长期风险
@@ -145,3 +147,84 @@
 S6第7行导入S7、第124–136行消费价格及首项目说明，补齐“计划数据→定价组件”的公开来源关系；不据此保证线上网页／用户合同逐字一致。完整文件摘要只标识读到的公开字节，不是全文件每个功能已审计。
 
 实际执行内存Node标准库断言，结果 `OPERATING_BASELINE_ARITHMETIC_PASS_NOT_A_RUNTIME_TEST`：3,000轮／12,000应用请求、6M／1.5M tokens、600世界事件／总12,600请求、输入／输出语音各300分钟、错误逐帧架构155,520,000请求、20ms假设240,000 CPU ms、99.9%时间口径43.2分钟及9源文件98,459bytes求和均匹配。没有生成新的运行时通过报告、不重跑或改写任何旧报告。完整交付与冻结核对见 [PROJECT_STATE](../../../PROJECT_STATE.md)。
+
+## 7. 续作收口：入口的受支持等价路径与恢复成本
+
+本节承接用户再次“继续”，只收口第5.2节两项具体阻塞：**现有入口／运行路径是否能保持原拒绝规则，以及原数据库不因低活动暂停／可恢复的具体成本**。复用相同2026-11-17源码截点，新增10份具名官方文件／185,343bytes，另复核原S2备份文件9,028bytes的关联片段，共11文件／194,371bytes；不是实测、账号回读、供应商实际生产版本或全市场最优证明。没有新增报告文件／实现工程／云端调用。
+
+### 7.1 先核仓库真正要求什么，不额外发明“所有HTTP字节都不能变”
+
+- [原Node入口](listener.mjs)要求直接可信TLS、精确`req.url`／Host、实际交付`rawHeaders`中的关键头不得重复；正文与响应另有上界。这里要保留的是**能执行这些拒绝的证据或等价上游强制拒绝**，不是要求所有头大小写／空格或整段TLS wire逐字不变。代理并非天然不安全；但规范化后的字符串不能自动充作之前的出现次数或原始path证明。
+- [原PG适配器](../src/database.mjs)显式要求配置CA／`rejectUnauthorized`、真实主机验证callback恰好一次及真实授权状态；错主机反例也走这条校验。原生socket握手或普通SCRAM源级候选不替代这个完整链，不能伪造callback／证书或删除观察断言。本轮不改源码、协议或选项，不重跑W07／本地Node14/14。
+- [已批pilot](../ingress-pilot/README.md)只提供有条件、最多12次的无数据库观察许可；它不授权忽略信息丢失。样本通过不能证明未观察路径永不规范化或不存在旧实例，故仍先要可信支持契约／生产对应，再判断有限观察是否有价值。
+
+### 7.2 入口公开依据：有上游能力线索，但没有现有origin的等价证明
+
+| 已核第一方资料 | 能证明什么 | 为什么仍不能直接接原应用 |
+|---|---|---|
+| Workers [Headers API](https://github.com/cloudflare/cloudflare-docs/blob/70104effd4fc45829b2dbabf929eae4f9d44ea9b/src/content/docs/workers/runtime-apis/headers.mdx#L13-L44)：多值头通常合并成逗号分隔字符串，`getAll`只支持`Set-Cookie`，其他名称会抛错 | `getAll('Cookie')`不是取回请求头出现次数的受支持办法；`Set-Cookie`是响应侧特殊情况 | `Headers.get`／`entries`读到的值不是原关键头次数凭据。合并值有时可保守拒绝，但不能把它当所有上游关键头都保留／被拒绝的完整证明；本轮不以新解析器取代原断言 |
+| Workers [Request.url](https://github.com/cloudflare/cloudflare-docs/blob/70104effd4fc45829b2dbabf929eae4f9d44ea9b/src/content/docs/workers/runtime-apis/request.mdx#L272-L274)仅说明包含请求URL；[normalization总览](https://github.com/cloudflare/cloudflare-docs/blob/70104effd4fc45829b2dbabf929eae4f9d44ea9b/src/content/docs/rules/normalization/index.mdx#L13-L21)说明代理存在不可关闭的基础规范化（例：合并相邻斜杠） | 仅凭`url`字段或“关闭zone URL normalization”不能推出经过代理的原始path保证 | Node本地本会拒绝的非规范路径，若在应用前变成规范路径，下游相等检查不能重建原值。这里是公开契约限制／缺证，不是声称已向现有Worker发送并观察了这种请求 |
+| [settings](https://github.com/cloudflare/cloudflare-docs/blob/70104effd4fc45829b2dbabf929eae4f9d44ea9b/src/content/docs/rules/normalization/settings.mdx#L23-L41)区分incoming与to-origin设置；[how-it-works](https://github.com/cloudflare/cloudflare-docs/blob/70104effd4fc45829b2dbabf929eae4f9d44ea9b/src/content/docs/rules/normalization/how-it-works.mdx#L27-L48)列解码、dot segments和slash处理 | “转到origin时不改”不等于“进入Worker前从未处理”；需要看具体阶段和前序处理 | 本轮不读zone配置／改开关／DNS，也不把某一公开默认值当用户实际配置。原始输入保证必须在丢失前成立，不靠下游再设标记补证 |
+| Rules字段源 [http.request.headers](https://github.com/cloudflare/cloudflare-docs/blob/70104effd4fc45829b2dbabf929eae4f9d44ea9b/src/content/fields/index.yaml#L2127-L2165)为`Map<Array<String>>`，重复头按出现顺序保留；数量过多会截断并设置`headers.truncated` | **不能一概说Cloudflare所有上游都没有重复头信息。** Rules层确有实现上游拒绝的能力线索 | 这不是Worker Headers接口，也不是现有origin已安装且不可绕过的规则。还须证明权限／计划、完整覆盖所有入口和关键头、截断时拒绝及与部署对应；没有配置／验证任何规则 |
+| 同一源的 [raw.http.request.uri.path](https://github.com/cloudflare/cloudflare-docs/blob/70104effd4fc45829b2dbabf929eae4f9d44ea9b/src/content/fields/index.yaml#L430-L438)虽不受先前规则变换，仍注明可包含HTTP server基础规范化且未来可变 | 名为raw也不保证取得网络最初的path；不是原始request-target的无条件逐字承诺 | 因而不能仅加一个raw字段比较就宣布原非规范path拒绝等价；没有足够契约覆盖丢失前的拒绝就保持阻塞，不发明自签来源头或假context |
+| [workers.dev](https://github.com/cloudflare/cloudflare-docs/blob/70104effd4fc45829b2dbabf929eae4f9d44ea9b/src/content/docs/workers/configuration/routing/workers-dev.mdx#L11-L40)文档将其面向非业务关键的个人／hobby用途，并说明厂商管理zone与自有zone的区别 | 官方建议生产使用route／custom domain；自有zone操作不能无依据当作覆盖厂商zone。文档中的Access保护也不等于raw输入证明 | 这不是禁止所有个人日用，更不是现有账号／入口状态回读。所读资料没有提供把上述完整等价保证套到现有origin的证据；不自动新增域名、Access服务／规则或修改原入口，不实施文档中的绕行建议 |
+
+**收口判断：** 仅更换Worker的TLS API、改用Web Request、设置一个转发头，或把请求再送到标准Node，都没有补齐入口证明。当前能够保留的正证据仍是本地直接TLS Node实现。现有Worker／同平台Edge未被证明全部永不可行，Vercel生产bridge的旧缺口也未因本轮而解决；没有从“未取得保证”偷换成供应商漏洞／全平台不安全。**现阶段12次pilot不能代替缺失契约，因此不恢复。**
+
+### 7.3 数据库恢复费用补齐：不暂停、备份频率、独立治理是三件事
+
+公开来源链已补齐： [PITR用量文档](https://github.com/supabase/supabase/blob/d7ead91b9fb4de21a077cc31323fe6e7f34caceb/apps/docs/content/guides/platform/manage-your-usage/point-in-time-recovery.mdx#L6-L52)按项目启用小时收费、部分小时按整小时、且不受Spend Cap覆盖；其第37行和原备份文档第136行都引用同一[定价partial](https://github.com/supabase/supabase/blob/d7ead91b9fb4de21a077cc31323fe6e7f34caceb/apps/docs/content/_partials/billing/pricing/pricing_pitr.mdx#L1-L11)。这不是执行其中的控制台／管理示例。
+
+| 方案层次，仅公开条件比较 | 已核费用／能力 | 尚不能声称的结果 |
+|---|---|---|
+| Free＋合法导出／受保护异地备份设计 | Free无基础订阅收费；原S2建议导出／异地备份。导出执行、存放、密钥／治理和验证恢复成本仍未知 | 不承诺不会低活动暂停，也不能把未来定时导出当保证不休眠的保活手段。不依赖用户每天进控制台；本轮没有导出／备份动作 |
+| Pro＋首Micro＋每日备份 | 首轮公开起价25美元／月参照；去除低活动暂停，近7天日备权益 | 付费非全故障／账单限制保证；日备不能独立证明上一轮仅建议的RPO≤1小时。独立治理／对象正文／密钥恢复仍另有缺口 |
+| Pro＋首Micro＋7天窗口PITR | 最低所列PITR档为 **0.137美元／启用小时，约100美元／月**，是计划之外的附加费用，不是25美元已含 | 7天是供应商可回溯窗口，不是批准正文保留7天或启用PITR。只有满足订阅、compute／credits与实际权益条件，才有资格讨论这条费用公式，不能把它当全项目最低成本／推荐购买 |
+
+[Compute用量文档](https://github.com/supabase/supabase/blob/d7ead91b9fb4de21a077cc31323fe6e7f34caceb/apps/docs/content/guides/platform/manage-your-usage/compute.mdx#L41-L66)列Micro为0.01344美元／小时，付费组织每月10美元credits只抵Compute；它是组织总额度，不是每项目各送10美元。**仅假设一个Micro项目、credits未被其他项目使用、PITR全程启用H个计费小时且无其他用量**：
+
+`C_DB = 25 + max(0, 0.01344 × H − 10) + 0.137 × H` 美元。
+
+| 假设计费小时H（不是本月实际账单） | Micro Compute／credits前 | 7天PITR附加项 | 此假设下订阅＋Compute净额＋PITR |
+|---|---|---|---|
+| 720 | 9.6768美元，低于10美元credits | 98.64美元 | **123.64美元** |
+| 730 | 9.8112美元，低于credits | 100.01美元 | **125.01美元** |
+| 744 | 9.99936美元，低于credits | 101.928美元 | **约126.93美元**（按两位小数展示） |
+
+费用示例的计费／显示取整不能当实际发票；有其他项目、compute规格、部分小时或附加项时须重新汇总，未计超额／税／执行宿主／独立恢复治理／模型／语音。官方PITR账单示例采用Small、约730小时，按近似价列 `25＋15＋100−10＝130美元`；这是所选规格的示例，**不是至少必须Small／130美元**。原[S2备份文档](https://github.com/supabase/supabase/blob/d7ead91b9fb4de21a077cc31323fe6e7f34caceb/apps/docs/content/guides/platform/backups.mdx#L80-L105)写明所有compute规格可用PITR；本轮没有据示例暗增规格要求，也不保证实际项目立即具备相同权益。
+
+还须分清三个恢复概念：
+
+1. **RPO／RTO不是保留窗口。** 7天窗口不等于允许丢7天；同一S2第99行的两分钟RPO是供应商WAL归档说明，不是本项目已测或承诺值；恢复仍有停机，RTO未测。先前1小时／4小时只是成本比较建议，不能反过来制造“必须买PITR”的新批准门槛。
+2. **PITR不是额外再送一条独立日备链。** S2第105行说明启用PITR后不再做原Daily Backups；不能重复计算独立冗余。离开平台可用的受保护导出、Storage对象／角色密码与密钥处理仍须设计／另获授权验证。
+3. **PITR也不是独立当前治理。** 平台内旧快照不能证明今天的删除／撤权、当前头与旧执行者排除；付费恢复粒度不补齐原PI-1 gate。其他合法备份设计可能成本更低，本轮未证明或实施，所以不能宣称约125美元是全市场稳定运行最低价或唯一必要方案。
+
+### 7.4 当前决定与真正停止点
+
+- **不新增平台，不升级、不启用PITR／导出／规则／域名，不恢复Vercel注册或pilot。** 现有供应商可保留为受限候选，但没有当前可部署、费用全已知、通过全部门槛的赢家。
+- **入口／运行阻塞已具体化：** 须有绑定实际origin／部署、覆盖所有可达入口的受支持前置拒绝或保留依据，以及未削弱原CA／主机／channel-binding的完整PG路径。请求字段名称、一般反向代理支持或小样本都不够；没有该证明就不能靠原库拼一个生产适配器。本轮不改断言或部署试通。
+- **数据库侧的公开费用缺口已补到条件公式，不假装运维缺口也完成。** Pro去除低活动自动暂停、每日备份、PITR和独立恢复治理分列；实际组织／计划／余量、导出设施及可恢复性未核，完整项目成本仍未知。下一实质方案应先说明需要哪一档恢复能力及最低必要设施，而不是默认购买附加项或读其他项目／账单。
+- **本轮公开核对到此收口，不扩张供应商清单或重复相同局部实验。** 后续云端执行受上述外部保证／完整受支持方案阻塞；若必须改变原入口拒绝语义、资源边界或可靠性／费用取舍，需先交付一个具体方案与影响，不能用“继续”代为决定，也不把证明责任交给用户。当前没有需要用户注册／连接／提供凭据或操作控制台的任务。
+
+仍无账号／私有资源／账单／Secrets／真实Auth或记忆读取，无目标HTTP／SQL／上传／部署／资源／费用动作；云端0/12、原Worker0/20，原条件批准保留、不转移／重复申请。源审／算术与后续文档核对不叫运行时通过、独立安全审计或长期可用性认证；原报告和绑定输入不变，真实服务、PI-1验收与PI-2未放行。
+
+### 7.5 本节新增来源与实际核对
+
+以下C3–C9均固定到Cloudflare docs `70104effd4fc45829b2dbabf929eae4f9d44ea9b`，S8–S10固定到Supabase `d7ead91b9fb4de21a077cc31323fe6e7f34caceb`。**10新文件185,343bytes**均核size／Git blob SHA-1并计算SHA-256，只审读本节引用关联片段；再核原S2备份9,028bytes的同一SHA-256及80–148行，本轮共11文件194,371bytes。完整文件摘要只标识字节，不是字段库全部2,584行、SDK或合同已审计；源文件未落盘／执行／安装。
+
+| ID | 仓库内路径 | bytes／Git blob SHA-1 |
+|---|---|---|
+| C3 | `src/content/docs/workers/runtime-apis/headers.mdx` | 4957／`5fd387aafea782c834f3e7909bf5079fb3722f25` |
+| C4 | `src/content/docs/workers/runtime-apis/request.mdx` | 27603／`9eada6060dc77c822fcc720fbe479e83041f77b4` |
+| C5 | `src/content/docs/rules/normalization/index.mdx` | 2154／`6ff9f2e4646a0e0a61221edf5657c83241b34114` |
+| C6 | `src/content/docs/rules/normalization/how-it-works.mdx` | 2490／`c84d4e3094e5d82b911d2c75c681f3e1838fbe98` |
+| C7 | `src/content/docs/rules/normalization/settings.mdx` | 1524／`5caa0fb2aa550f77e84cf650e2eef9af9786f9fb` |
+| C8 | `src/content/docs/workers/configuration/routing/workers-dev.mdx` | 6749／`c49ba9c210a2bce7a91562e642f3fa39784dc5ed` |
+| C9 | `src/content/fields/index.yaml` | 124738／`92ffe405b8e05636a7f191c29108758e7c332a58` |
+| S8 | `apps/docs/content/guides/platform/manage-your-usage/point-in-time-recovery.mdx` | 4716／`08fe4cd304efd12c69227264e0ae042b2afdf901` |
+| S9 | `apps/docs/content/guides/platform/manage-your-usage/compute.mdx` | 9608／`f42df41fdff2fcf218a82e6af12f7cf93244b31a` |
+| S10 | `apps/docs/content/_partials/billing/pricing/pricing_pitr.mdx` | 804／`de2257a4df97c9dae259a34b1dbab1b354eca2d9` |
+
+公开路径发现有一次猜测的reference路径404、一次本地目录筛选断言失败，随后按真实目录定位`src/content/fields/index.yaml`并核同一固定ref；没有拿404／筛选失败当平台不支持的证据，没有扫描账号／日志或使用新权限。
+
+实际仅内存标准库算术 `ENTRY_RECOVERY_COST_ARITHMETIC_PASS_NOT_A_RUNTIME_TEST`通过：720／730／744小时条件公式分别123.64／125.01／126.928美元（末项展示126.93），官方近似Small示例130美元、10新／11含复用源文件bytes求和匹配。不生成新运行报告，不重跑任何旧suite；有限文档／冻结核对及当前分支Draft交付见 [PROJECT_STATE](../../../PROJECT_STATE.md)。
