@@ -1,5 +1,21 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：经 `node_ingress_local_act → approve_local_boundary_act` 明确批准，已完成[本地Node HTTPS服务器边界补强](experiments/session-runtime-probe/node/SERVER_BOUNDARY.md)。正式复现1306头／5479 bytes只交付1000头；新增不自行监听的服务器工厂完整收集有限预算内的头，再交未改动的原入口。**B01–B11 11/0/0＋1个临时副本破坏对照，实际数据库／SQL／外部目标0。** 这不是新工厂到真实PG的集成、宿主选定或云端验收；原报告／协议／TLS／SQL冻结，长期完整成本、实际云入口与恢复仍阻塞。云端0/12、原Worker0/20，真实服务和PI-2禁用。
+
+## 当前唯一工作单元：已批本地Node服务器边界补强（合成／无数据库；云端暂停）
+
+- **用户目标与具体批准：** 用户重申整个项目长期稳定、尽可能免费、核心尽量云端、随时跨授权设备调用、不绑定某台设备；关键模块／阶段先说明推荐／替代／成本／稳定性／迁出与未知，开发后核对实际方案和偏差。依该方式先汇报本单元，再由选择项 `approve_local_boundary_act` 明确解除该单元只读限制，允许本地代码／专项验证／必要文档及当前分支原Draft交付。不是新平台、实际账号／数据／凭据、数据库、资源／费用、部署或阶段放行许可；技术核验不交给用户猜，普通有界动作不逐项重复申请。
+- **具体缺口与修补：** 前置静态审查定位Node v22.22.3源码 `fdfa0ff0dbaf0fbf4d7d6d89a2ab807f3177fa5c` 的头收集容量分支，本轮再核4文件元信息。先在自有TLS collector实际复现，正式B01为5479 bytes／1306头、只交付1000、后置重复MAC／Forwarded不可见；不是生产认证绕过。新增 `node/server.mjs` 仅导入标准HTTPS、不listen／读env／导入应用／连接目标；可信宿主显式提供原listener。公开maxHeadersCount=0只取消静默收集裁剪，仍有8192-byte、头2秒／请求接收3秒／TLS握手2秒及原正文32-byte／1秒边界；显式封闭Expect／CONNECT／Upgrade／解析错误、每socket一请求与处理器抛错，未发Cookie清除。未改原path／Host／头拒绝、CA／身份callback／通道绑定或任何PG／提交协议，不把断开／超时当SQL结算。
+- **实际验证：** 新增 `node/server-boundary-test.mjs`、`node/verify-server-boundary.mjs` 与独立 `verification/node-server-boundary-validation.json`。sanitized专用runner最终exit0，3新源码语法检查，B01–B11 **11 passed／0 failed／0 not run**。正向38次自有回环连接（含未完成TLS，非38个成功HTTPS）、5服务器／27处理器启动与结算；8个正向控制到达原入口／Worker后在pg connect／end处测试拦截，SQL0、实际数据库0、外部目标0。12后置关键／禁用头及数量／分段、特殊入口、字节／停滞、流水线、错误输出和显式禁用方向均完成；不将测试拦截记为PG握手、后端关闭、未知COMMIT或恢复。
+- **敏感性／清理与开发期修正：** 仅在自有私有副本恢复默认头收集上限，子进程exit1、B02／B03／B04／B06实际失败，证明能检出退化；该1对照与正向11方法／请求分开。正向及对照各自server／handler／client和server socket归零、测试拦截器恢复、两个0700 HOME与0600 TLS材料移除；无原始错误／私钥／MAC入报告或Git，不声称其他进程／云端全局静止。首次runner额外要求既有非秘密.local父目录0700，因实际0755在子测试前停止；未改父目录，修正为owner／不可被组或他人写，敏感新HOME仍700、文件仍600。自审增加1个有界副本对照后重新完成最终结果，各轮不累计、不降低原入口／PG断言。
+- **原证据与实际改动：** 新增3个JS、1个独立JSON、1份方案／结果说明；只增补Node README／HOSTING_PLAN与本检查点，共8路径。原4报告固定SHA、77原绑定／32唯一输入有效（连报告共33保留路径前后相同）；原listener／test／runner、应用／SQL／manifest／lock、观察器和所有旧证据不改、不重跑。旧Node14/14与Worker失败保留，不能与本次独立无数据库测试拼接成新全链路集成。文档有限检查／最终文件SHA以提交前QA与Git／PR回读为准；没有安装依赖、启动PG或执行根／旧runner。
+- **架构／运营停止点：** 本单元只补未来云端候选的一个本地安全前提，不要求用户电脑安装／常开，不选定Node宿主或宣称免费／长期最优。DNS-only／Hyperdrive未采用，Vercel原§6批准保留暂停，不新增平台／域名／Access／WAF／备份／独立治理资源，不用更多相同局部分数或先注册代替云端方案。实际入口／全部调用等价保证、完整PG路径、长期暂停／额度／维护和总成本、独立治理E01／E03／E04／E07及恢复仍缺；未知COMMIT／pending不重试／清除，旧执行者排除与真实恢复／切换分别守门禁。
+- **权限与交付：** 无账号／账单／Secrets／真实Auth／记忆／用户设备访问，无数据库连接／SQL／目标HTTP、资源创建／DNS修改／费用或部署；只公开GitHub源元信息与当前repo／Draft读写，原预算0/12／0/20。固定 `arena/ea1d33df-alaxee-personal-intelligence`，父提交 `181830520314f18fb399f02dbaaa6ab74e5e306c`，仅当前分支独立提交／推送和原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)评论，保留近上限原正文；精确新SHA以Git／远端回读为准。不main／Ready／合并／部署，整个PI-1/G03/G07/P-03/R未验收，同一伙伴／壁纸世界优先目标不变。
+
+## 前置入口等价保证／恢复成本检查点（1818305，历史）
+
+> 以下完整保留此前检查点正文；本轮本地实施范围、批准与结果以上方及SERVER_BOUNDARY为准，不追改旧报告，不扩大历史许可。
+
 > 当前检查点：已完成[入口受支持等价路径／恢复成本的公开收口](experiments/session-runtime-probe/node/OPERATING_BASELINE.md#7-续作收口入口的受支持等价路径与恢复成本)。新增10份固定官方文件／185,343bytes，另核原备份文件／关联片段，共11份194,371bytes。**原入口的精确path／重复关键头拒绝仍缺生产等价保证；PITR约100美元／月是Pro之外的附加项，条件单Micro／730小时示例数据库相关125.01美元，不是项目总价／最低价或购买建议。** 当前不新增平台、不恢复Vercel注册／连接或pilot；标准Node仅保留本地实现正证据，无已证明长期最优／可部署赢家。云端0/12、原Worker0/20，无账号／目标数据库／Secrets／资源／部署／费用动作，真实服务和PI-2禁用。
 
 ## 当前唯一工作单元：入口等价保证与数据库恢复成本公开收口（仅文档／算术；云端阻塞）
