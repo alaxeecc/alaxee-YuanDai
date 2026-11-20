@@ -308,3 +308,67 @@ NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node services/memory-api/verify-manag
 **技术决定与下一步：** 不删除末尾 gate、不放宽到「行存在就行」，不把投影换名为 auth.sessions，也不加一个投影锁或额外 SELECT 就宣称闭环。直接补原生行锁仍缺全部资格变更／策略来源／完整锁序与等待影响的证据，不能在真实 Auth 表上试装。保持现有安全要求，先由 Agent 核实是否有覆盖真实原生失效与受控提交的权威排序／协调能力；没有就维持未准入，必要实质取舍另行提出影响／推荐／对应批准。**有效配置与 ACL 是必要条件，不是充分条件；在排除此窗口之前不提出 Hook 开启或真实联调变更。** §6.7 仍仅 Agent 参考，不转派用户搜参数或联系支持。
 
 本轮仅两个独立诊断 MJS、本说明与 PROJECT_STATE 四路径；原 SQL／Hook／RPC／custody／G01–G13／V01–V13／适配器／PI-1.4–1.6／P01–P12／依赖与 lock／原 fixture／launcher／工作流／冻结报告均不改。G／V／H／D／R、P01–P12、真实 Auth／JWT／HTTP／托管事务／恢复／CI 未运行，无新增公开源抓取、连接器或真实项目读取、云写入／资源／费用／部署；六项显示声明与 Hook「未配置」保留。目录／Auth-health／两次CI许可仍已消费；本 witness 不补可信交接／Secret 生命周期、独立当前性／恢复或共享根与独立根 P01 的差异。`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变。
+
+<a id="native-commit-coordination-review"></a>
+
+### 6.9 原生失效—RPC 提交协调复核：行锁有局部作用，但完整闭环尚未建立
+
+`3198f60` 后按既定低风险委托继续：先只读核分支／Draft、当前约束、官方固定源码中的实际写入与 PostgreSQL 锁语义；再仅把证据、影响和技术决定收于本节及 PROJECT_STATE。**本轮不是原生行锁实现、Auth 集成或另一轮通过数；§6.8 的负面 witness 与有意 exit2 原样保留，未重跑。**
+
+#### 要解决的是哪一个保证
+
+仍须排除§6.8的顺序：影响当前资格的原生撤销先 COMMIT，依赖此前检查的 RPC 后 COMMIT 并发布游标／结果；不能换成「函数检查时有效」或「下一次调用会拒绝」。登记 epoch 的提交排序与原生资格的提交排序是两件事。时间失效、MFA／用户状态与实际策略还须各自有依据；以下定向源码复核**不自动定义所有刷新失败都等于已发 access bearer 被撤销**，也不声称目标逐字运行所读提交。
+
+#### 实际写入与可能的冲突面
+
+Auth 固定参考仍为 `v2.198.0 / 387e91f37e00b64b9060352988066bbb685f6e45`；PG17.11 官方 tag `REL_17_11` 此次解析为 `083ac033419f690758508e08c1736089384bbee8`。后者只给 PostgreSQL 原语依据，不是目标数据库构建或配置证明。
+
+| 资格／失效来源 | 已核公开路径 | 对协调能力的具体判断 |
+|---|---|---|
+| 我们自己的登记／epoch | 原候选登记触发器与共享事务 advisory lock；§2／§6.8 | 只覆盖采用该锁的自有登记。[PG 说明](https://github.com/postgres/postgres/blob/083ac033419f690758508e08c1736089384bbee8/doc/src/sgml/mvcc.sgml#L1525-L1555)明确 advisory lock 的使用由应用自行遵守；不能让未采用它的 Auth 写入自动等待。原本地证据保留，未重新计数。 |
+| 指定 native session 的删除／更新 | [`Logout` API](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/api/logout.go#L46-L65)在事务内调用模型；[`Logout/LogoutSession/LogoutAllExceptMe`](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/models/sessions.go#L363-L375)直接 DELETE session；AAL 变更另有 UPDATE | **真实冲突行锁是可用的局部原语，不必要求 Auth 主动采用我们的 advisory lock。** 如果 RPC 确实锁住同一行、持有到事务结束，且锁模式冲突，该行 DELETE／UPDATE 就不能先完成；但本候选未实现这件事，更未证明它等于全部原生资格。 |
+| 用户封禁 | [`adminUserUpdate`](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/api/admin.go#L376-L390)在事务内调用 [`User.Ban`](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/models/user.go#L1048-L1064)，只更新用户行的 banned_until；刷新另查 IsBanned | 只锁 session 不能由此获得用户行的保护；不能假定「封禁必然先删除指定 session」。要扩大锁集合，须先核完整依赖、最小权限与锁序，而不是直接授予 Auth 表写权限。 |
+| 其他 session／同 tag 策略 | 刷新在 [`SinglePerUser` 分支](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/tokens/service.go#L316-L368)读取其他有效 session 并比较刷新时间 | 锁一条旧 session 不等于保护其他行／空集合后的新增；须证明相关集合、并发创建／刷新与策略版本的协调。控制台「off」仍不是目标所有实例有效／不变的策略证明；没有断言目标现在启用该策略。 |
+| MFA／可达 AAL 与关联状态 | [`HighestPossibleAAL`](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/models/user.go#L730-L740)来自已验证 factors；[`Factor.UpdateStatus/DowngradeSessionsToAAL1`](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/models/factor.go#L427-L463)写 factor／AMR／关联 session；[`UnenrollFactor`](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/api/mfa.go#L1079-L1114)和 [`adminUserDeleteFactor`](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/api/admin.go#L668-L682)在各自事务中删除并降级 | 部分路径也修改指定 session，若同一事务在该行被阻塞，确实可能获得局部排序；不能反过来假定每个影响资格的 factor／集合变化都触碰该行。本轮没有完成所有调用者、关联约束／新增行与锁序的全程序证明，也没有声称已复现 MFA 绕过。 |
+| 会话时限与进程策略 | [`CheckValidity`](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/models/sessions.go#L215-L239)组合 NotAfter／Timebox／InactivityTimeout／AllowLowAAL；[`confload`](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/conf/confload/confload.go#L86-L122)从环境构造配置，[`Loader`](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/conf/confload/loader.go#L49-L103)另有启动／重载读取 | SQL 行锁不会停止时钟，也不会自动锁住 Go 进程的配置。目标的加载路径、策略版本／生效范围与真实提交期限均未建立；没有据此宣称目标支持或已经执行热重载。即使数据写入全被锁住，也不能把最后一次时间检查自动升级成直到 COMMIT 的时间保证。 |
+
+另外，旧式 [`RevokeTokenFamily`](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/models/refresh_token.go#L86-L109)可只更新 refresh_tokens；**刷新家族状态、native session 存在性与已发 JWT 的当前授权并不互相等价。** 这要求明确语义，而不是读取 refresh token 明文／HMAC key 来猜测资格；本轮没有读取任何真实行或秘密。
+
+#### 为什么几个看似简单的修复还不能采用
+
+1. **不是「所有行锁都没用」，也不是「加一把锁就解决」。** 固定 PG 文档的[行锁语义](https://github.com/postgres/postgres/blob/083ac033419f690758508e08c1736089384bbee8/doc/src/sgml/mvcc.sgml#L1241-L1346)说明 `FOR SHARE` 阻塞同一返回行的 UPDATE／DELETE，锁持有至事务结束；`FOR KEY SHARE` 则允许不改键的 UPDATE，不能只因名字中有 SHARE 就拿它保护 banned_until／AAL 等非键值。它们不自动锁住未返回／新出现的依赖行；实际 Auth schema／外键与 ACL 也还未获准核验。不能将合成投影加锁的绿色结果替代这些依据。
+2. **锁会改变真实刷新／撤销的等待面。** Auth 的 [`FindSessionByID`](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/models/sessions.go#L275-L304)使用 `FOR UPDATE SKIP LOCKED`。刷新在[事务内遇到 not-found 时进入内部重试](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/tokens/service.go#L269-L295)，[耗尽则返回 Conflict](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/tokens/service.go#L644-L667)；因此不能称新增锁对刷新零影响，也不能误读为遇锁就永久删除 session。撤销可能被推迟，跨用户的粗锁还会扩大普通登录等待面，完整锁序／死锁受害者／期限须先论证。**这不是 custody 在未知刷新后重试的许可**，没有发出真实请求来测等待。
+3. **签发 Hook 不是通用撤销协调器。** 已核 [`configByName`／dispatch](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/hooks/v0hooks/manager.go#L46-L67)列出自定义 access token、验证、邮件／短信及用户创建等点；没有从这里取得覆盖登出、封禁、所有因素／策略变化与受控 RPC COMMIT 的通用 fence。既有 token 的 RPC 也不会因再次调用而自动重走签发 Hook。这是所读路径的边界，不是所有托管扩展都不存在的证明；不启用 Hook 来碰运气。
+4. **Serializable／多做一次 SELECT 不是提交先后的替身。** 固定 PG 的 [Serializable 文档](https://github.com/postgres/postgres/blob/083ac033419f690758508e08c1736089384bbee8/doc/src/sgml/mvcc.sgml#L620-L637)保证可等价为某个串行执行，并说明[谓词锁不阻塞](https://github.com/postgres/postgres/blob/083ac033419f690758508e08c1736089384bbee8/doc/src/sgml/mvcc.sgml#L694-L706)；[一致性前提](https://github.com/postgres/postgres/blob/083ac033419f690758508e08c1736089384bbee8/doc/src/sgml/mvcc.sgml#L1655-L1675)还涉及所有相关读写。对相互重叠的事务，可串行化不自行要求按实际 COMMIT 时刻排列；不能凭「换隔离级别」就声称§6.8顺序会被禁止。本轮保留 READ COMMITTED 拒绝及末尾 gate，不试改 Auth 隔离或自动重试原业务。
+5. **配置／期限证据仍必要，但不是另一个补洞借口。** 300 秒 JWT 上限与 custody 30 秒余量不等于获得了最后检查至数据库 COMMIT 的硬上界；行锁不冻结过期时刻，这是原语边界的推论，**本轮未另跑时间窗口反例**。事务模式、ACL、健康或 HTTP 成功也不能补上述协调缺口。DO 单例／pending 不改变其他 Auth 写入的提交序，不能借此声称跨 DO／Auth／PG 原子性。
+
+#### Agent 的技术决定与下一硬边界
+
+**推荐并已执行的范围内决定：保持原安全要求与关闭状态，不采用不完整的原生行锁补丁，不开启 Hook／真实联调，不继续把收集六项显示值当主要解法。** 本轮已把「可能有用的原语」与「现成可用的完整能力」分开：同一行的冲突锁有正式依据；覆盖全部资格来源、实际配置版本／提交期限、完整锁序、普通登录影响与最小权限的托管协调能力**尚未建立**。这仍不是对所有未来方案的不可能性证明。
+
+若继续研究最小影响路径，应由 Agent 先给出**专用身份的完整资格依赖／写入闭包、每一类失效对应的阻塞或失败规则、锁后重读／新增依赖处理、进程策略与时间边界、可执行验证和故障停点**，并证明无需把普通用户纳入全局 Auth 锁。缺其中任何一类就不进入真实变更；不能先在 Auth 表安装触发器、授予额外权限、锁全表或另建服务再补说明。公开源码定向审读不提供目标数据访问／安装／联调许可，本节不是可直接执行的托管变更方案。
+
+把规则改成「最终检查时有效即可，检查之后发生的原生失效允许本次 RPC 仍提交」，会使§6.8反例成为**允许行为**；这是一项实质安全语义取舍，不是修复，**不推荐、未采纳、未获本轮委托自动授权**。同样，改成只由自有登记负责撤销而忽略 native 当前性，也不是原要求的等价实现。若未来确需改变保证／架构，须另给普通登录与撤销影响、具体推荐、验证及对应批准；不把零散参数问题或支持联系转派用户。当前 Cloudflare HTTPS→官方 Supabase 窄 RPC／权威 PG 与独立加密恢复方向不变。
+
+#### 来源指纹、复核范围与交付
+
+本轮通过 GitHub 固定树／contents 只在内存获取、核对 decoded size、Git blob SHA-1 与 SHA-256，仅读上述相关片段，未保存／执行供应商源码；不是整个 Auth／PG 版本或全部调用链审计。**12 个不同 Auth 文件共 245967 bytes，PG 文档 82106 bytes，合计 13 文件／328073 bytes**；重复提取不重复计数，更不是测试通过数。Auth 表内路径相对于 `internal/`：
+
+| 固定 Auth 文件 | bytes | SHA-256 |
+|---|---:|---|
+| api/admin.go | 22928 | `d172f492bf020d12727bac2166af4e3f32b9f840f49f0dd23b544616b4392a2f` |
+| api/mfa.go | 37632 | `f00cdf9b49077fb87c1d43580baa80c06e168b44fc87b974b58befd502ee107b` |
+| api/logout.go | 1691 | `de117309d7e81c12cc4ee8152060bc3b5e8d8279e7f3dd6faa6b72fd8c4c3c76` |
+| models/sessions.go | 14030 | `955c8cc20bd534973a6b5dcce9bffa06886fc931331a199755bf9cad43f51ab0` |
+| models/user.go | 38985 | `adf6685fc2cb6f1bf849fc89fe2f926a37711d097163b36ac2c44747e292158a` |
+| models/factor.go | 15121 | `02568f625f3b00b80fe59a353a9e8f425f58f906fed1c8fb4a31f0c3c2a05624` |
+| models/refresh_token.go | 5908 | `d9618f9b927c45262159a24b00f4266a950f0e32fc90ca98a100b6b301d47cf2` |
+| tokens/service.go | 38240 | `03f7185ad7055dee171b03aac2076203635409fcc314dc987f880626aefcd8e9` |
+| hooks/v0hooks/manager.go | 5428 | `6f958ea1038bf44f469d6b47ea0b511b2d12f973c268683ada78b4f2555b6cc3` |
+| conf/configuration.go | 55430 | `1b309af54de1048e409c17baacf3bb36df5af46a1daec062bdfb75ab7bbddfc7` |
+| conf/confload/confload.go | 3653 | `68df6cdd11ccdcfc948d5d7c6e568e55086ef335d848c368a18566627b75fa01` |
+| conf/confload/loader.go | 6921 | `e29b21df03bb98368a4012f663c9ce087128e3e01a7384678db614bbf853d3eb` |
+
+PG `doc/src/sgml/mvcc.sgml`：Git blob `380d0c9e8051ed123fd196d464d310dcb72d9c62`，SHA-256 `b0dafb2a3fd2d9204deb075ed2cb2d74b6496523bb5d4867a2f4a3d9758a6314`。首个只读提取脚本因 `Row-level`／`Row-Level` 标题大小写不匹配而 exit1；改按已核章节行号取出所需文本，不改源文，不计作运行安全测试或通过数。
+
+本轮仅本说明与 PROJECT_STATE 两个 Markdown；做新增内容／指纹表合计、链接、历史字节保持、凭据形状、diff 与 Draft 交付核验。**零新增运行安全通过数**；原 SQL／Hook／RPC／custody／fixture／G／V／H／D／R／P01–P12／独立 witness 与 launcher／依赖 lock／工作流／冻结报告不改不跑。没有连接器或真实项目访问，未读取真实配置值／用户 session／业务或记忆／凭据／JWT／JWKS／key／Secrets／日志／账单；没有真实 Auth／PostgREST／HTTP／登录／刷新请求、云资源／binding／账号／部署／费用／支持工单／CI。两次 CI、目录和 Auth-health 的许可仍已消费；workflow424704588 保持停用，六项显示声明及 Hook「未配置」原样保留。可信交接／处置／Secret 生命周期、独立当前性／恢复、实际事务／ACL 和共享根与独立根 P01 的差异仍未解决。固定分支以 `3198f60aa0afc7943944fe86d6f85592fdac41c9` 为父，独立文档提交／推送并评论原 Draft PR #6，保留原正文，不 Ready／合并。`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变。

@@ -1,5 +1,18 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：[原生失效—RPC 提交协调复核](services/memory-api/MANAGED_GATEWAY_CANDIDATE.md#native-commit-coordination-review)已完成有界公开源码取证：同一行的冲突锁确有局部排序能力，但用户／其他会话／MFA／进程策略与时间边界不能由一条 session 锁自动覆盖，完整托管协调能力尚未建立。**不采用不完整锁补丁、不改保证、不启用 Hook／真实联调；零新增运行安全通过数。** 前置负面 witness 的 exit2 与当前性缺口原样保留，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变**。
+
+## 当前唯一工作单元：原生失效与受控提交协调能力复核（只读证据已收口；设计阻塞未解除）
+
+- **有界计划与范围：** 沿既定低风险托管准入委托，先按治理顺序／模块证据、固定分支与原 Draft PR 真实状态只读核验，再定向审读同名版本官方 Auth 的实际失效写入、Hook 作用域和 PG 锁／隔离语义；Act 仅更新本说明与候选§6.9两个 Markdown。目标是判断有没有不靠投影／猜测、且普通登录影响可说明的原生失效—COMMIT 协调依据；不是补更多参数或将反例改绿。验收为固定源码身份／片段可追溯、局部能力与未证闭包分开、具体影响／推荐／后续证据门槛明确、原运行实现与历史完整保留，并核 Draft 交付；不访问真实平台或增加资源。
+- **新公开证据：** Auth 固定 `387e91f37e00b64b9060352988066bbb685f6e45` 的12个不同文件245967bytes，加官方 PG17.11 tag解析提交 `083ac033419f690758508e08c1736089384bbee8` 的mvcc文档82106bytes，合计13文件328073bytes；decoded size／Git blob SHA-1／SHA-256在内存核，仅读相关片段，无保存／执行供应商代码。登出DELETE指定session；所读封禁模型只UPDATE用户banned_until；单会话策略比较其他session；MFA涉及factor／AMR／关联session；有效性同时依赖Go配置与时钟。指纹／逐路径链接与局限见候选§6.9，tag／文档不证明目标构建或有效配置，也不是所有调用链／托管能力的完整审计。
+- **具体能力与影响：** PG `FOR SHARE`可阻塞同一返回行的UPDATE／DELETE至事务结束，不需要Auth主动采用自有advisory lock；但本候选未实现native锁，也未证全部资格来源。`FOR KEY SHARE`允许非键UPDATE，不能因名字相近误用于封禁／AAL保护；空集合／新增依赖、实际ACL、全锁序仍缺。Auth session采用FOR UPDATE SKIP LOCKED，刷新遇锁有内部重试，耗尽走Conflict；新锁不能宣称零影响，也不授权custody在未知刷新后客户端重试。签发Hook未提供已证全量撤销fence，Serializable不等于重叠事务按真实COMMIT时刻排序，锁也不冻结过期时刻。刷新家族状态≠已发access bearer自动撤销，不新增秘密读取来猜语义。
+- **Agent决定与停点：** 推荐并维持原保证／关闭，不加未经证实的native锁、不装Auth触发器／粗锁全表／扩大权限，不开启Hook／真实联调，不把有效配置／ACL补齐当作本窗口已解决。未来可研究的最小影响路径须先由Agent给出专用身份完整资格依赖／写入闭包、每类失效阻塞或失败规则、锁后重读／新增依赖、进程策略／提交期限、完整锁序与普通登录影响、最小权限／可执行验证／故障停点；缺一不进入真实变更。本轮没有建立可直接执行的托管改动方案，也不证明所有未来方案不可能。改成「最后检查时有效即可」会把3198f60反例变成允许行为，属于实质降级，不推荐／未采纳；只以自有登记撤销代替native当前性也非等价。若确需改保证／架构，另提交具体影响／推荐／验证及对应批准，不让用户猜参数或联系支持。
+- **复核与失败可见性：** 只做新增文档内容／指纹合计、链接、UTF8／LF／凭据形状、历史字节保持与diff／Git交付核验，不重跑任何运行套件或反例。只读PG文档提取脚本首次因Row-level／Row-Level标题大小写不匹配exit1，改按已核章节行号读取；文档QA首轮exit1拦下并发编辑遗漏的限定语，已串行补回再做完整复核。两者均不是运行安全测试／新增通过数。前置witness的有意exit2和全部源码保持原样。原SQL／Hook／RPC／custody／G／V／H／D／R／P01–P12／独立probe与launcher／fixture／适配器／PI-1.4–1.6／依赖lock／工作流／冻结报告均不改不跑；没有安装或真实Auth／JWT／PostgREST／HTTP／托管事务／恢复／CI。
+- **权限与交付边界：** 无连接器／真实项目／配置值／用户session／业务或记忆／凭据／JWT／JWKS／key／Secrets／日志／账单读取，无真实登录／刷新／端点探测、支持联系／工单、云资源／binding／账号／Hook创建、费用／部署／Ready／合并。六项显示声明3600s／on／10s／off／never／never与Hook「未配置」仅保留原申明；目录／Auth-health／两次CI许可仍已消费，workflow424704588维持disabled_manually／runs2，无第三次CI；Worker20／Vercel12未用不可转移。可信交接／处置／Secret生命周期、独立当前性／恢复、实际事务／ACL仍缺，DO pending≠已提交native／登记撤销，epoch≠凭据版本，共享根≠独立根P01。父提交 `3198f60aa0afc7943944fe86d6f85592fdac41c9`，仅固定 `arena/ea1d33df-alaxee-personal-intelligence` 独立提交／推送，原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) OPEN／Draft／base main评论交付，原正文109547bytes不动；最终SHA／远端以Git与交付评论为准。十一操作、E01/E03/E04/E07、整个PI-1／PI-2、真实服务及单一伙伴／壁纸世界均未因此验收；仅在实质交付或真实决策／权限边界集中汇报。
+
+## 前置原生提交窗口检查点（3198f60，历史）
+
 > 当前检查点：[原生末尾检查至 COMMIT 的独立负面 witness](services/memory-api/MANAGED_GATEWAY_CANDIDATE.md#native-commit-window-witness)已复现：原 gate 返回后，合成 native 投影撤销先 COMMIT，原 RPC 仍 COMMIT 且游标可见；下一次调用才拒绝。**exit2／admission_accepted=false／cleanup_confirmed=true**，不是新增安全通过数。候选仍仅本地合成，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变**；配置／ACL 即便补齐，也不能单独排除此排序缺口。
 
 ## 当前唯一工作单元：原生提交窗口反例与准入阻塞收口（负面取证完成；安全要求未满足）
