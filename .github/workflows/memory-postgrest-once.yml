@@ -1,5 +1,5 @@
-# Original attempt 44689907917 was skipped before runner allocation. Workflow is disabled_manually.
-# Do NOT re-enable/rerun without new authorization. The original before-SHA also excludes later pushes.
+# Original attempt 44689907917 was skipped. User explicitly approved ONE additional attempt.
+# Marker 02 / before-SHA bind that approval; disable after observation, never auto-rerun.
 # Owner confirmed Free/no payment method. Included usage exhausted => platform blocks, never upgrade/retry.
 name: Memory PostgREST synthetic once
 on:
@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: pi1-postgrest-synthetic-01
+  group: pi1-postgrest-synthetic-02
   cancel-in-progress: false
 jobs:
   synthetic:
@@ -19,8 +19,8 @@ jobs:
       github.repository == 'alaxeecc/Alaxee-Personal-Intelligence' &&
       github.ref == 'refs/heads/arena/ea1d33df-alaxee-personal-intelligence' &&
       github.run_attempt == 1 &&
-      github.event.before == '466082d1eeb247d563358a2e95fd4244ab92f78e' &&
-      startsWith(github.event.head_commit.message, 'ci(memory): run synthetic PostgREST once [pi1-postgrest-synthetic-01]')
+      github.event.before == '8da034eb7255f8609c716ac9d8b131f035ea5936' &&
+      startsWith(github.event.head_commit.message, 'ci(memory): run synthetic PostgREST once [pi1-postgrest-synthetic-02]')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -40,7 +40,7 @@ jobs:
       - name: Verify exact one-time commit subject independently of appended trailers
         shell: bash
         run: |
-          test "$(git show -s --format=%s HEAD)" = 'ci(memory): run synthetic PostgREST once [pi1-postgrest-synthetic-01]'
+          test "$(git show -s --format=%s HEAD)" = 'ci(memory): run synthetic PostgREST once [pi1-postgrest-synthetic-02]'
       - name: Use fixed Node runtime without uploaded cache
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -80,7 +80,7 @@ jobs:
       - name: Run only the new real PostgREST synthetic integration
         timeout-minutes: 3
         env:
-          PI1_POSTGREST_ONCE: pi1-postgrest-synthetic-01
+          PI1_POSTGREST_ONCE: pi1-postgrest-synthetic-02
           NODE_OPTIONS: ''
           NODE_DISABLE_COMPILE_CACHE: '1'
         run: node services/memory-api/verify-postgrest.mjs "$RUNNER_TEMP/pi1-postgrest-once/postgrest"

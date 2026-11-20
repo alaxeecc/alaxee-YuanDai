@@ -1,6 +1,8 @@
 # 真实 PostgREST 读取链路：一次性合成 CI
 
-> 当前状态：`CI_ATTEMPT_SKIPPED_NO_TESTS_WORKFLOW_DISABLED`。一次 push 已创建 run，但因我写的完整提交说明精确比较不兼容平台追加的 Co-authored-by，job 被跳过。**尝试 1/1，runner 分配 0、执行步骤 0、P01–P12 未运行**；工作流已 `disabled_manually`，修正条件但不自动重跑。原 D01–D20 证据不改写、不累计分数。
+> 当前状态：`SECOND_EXPLICIT_ATTEMPT_READY_NOT_RUN`。用户针对“修正后再尝试一次、原限制不变”的明确询问答复“允许”；本次新增许可仅 **1 次 / 单标准 Linux job / 最长 10 分钟 / 不自动重跑**。标记 `pi1-postgrest-synthetic-02`，绑定当前父提交 `8da034eb7255f8609c716ac9d8b131f035ea5936`；本次尚未触发，P01–P12 仍未执行。
+>
+> 前次历史：run `44689907917` 因完整提交说明精确比较不兼容自动 Co-authored-by 而 skipped；未分配 runner/执行步骤。已停用并修正，没有擅自续跑。原 D01–D20 证据不改写、不累计分数。
 
 ## 1. 准入依据与一次性边界
 
@@ -12,7 +14,7 @@
 
 ## 2. 组件、传输与不变部分
 
-- [一次性工作流](../../.github/workflows/memory-postgrest-once.yml)：配置标准 `ubuntu-24.04` x64，一个 job / 10 分钟；只固定 Arena 分支的指定提交标记 + 工作流路径 push，无 PR / schedule / workflow_dispatch / workflow_run / matrix / retry。此次 skip 后已停用；修正为允许自动 trailer 的标记前缀 + checkout 后精确 subject 核对，并固定原事件 before-SHA，使后续 push 也不能继承本次执行许可。修正版未运行，不是持续 CI 或 main 上线。
+- [一次性工作流](../../.github/workflows/memory-postgrest-once.yml)：配置标准 `ubuntu-24.04` x64，一个 job / 10 分钟；只固定 Arena 分支的指定提交标记 + 工作流路径 push，无 PR / schedule / workflow_dispatch / workflow_run / matrix / retry。第一次 skip 后已停用；采用允许自动 trailer 的标记前缀 + checkout 后精确 subject 核对，每次独立许可绑定独有标记/事件 before-SHA，后续 push 不能继承旧许可；本次新批准与结果见 §5。不是持续 CI 或 main 上线。
 - 官方 `actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683`（v4.2.2）和 `actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020`（v4.4.0）；运行 Node **22.22.3**。runner 标签不是不可变整机镜像证明。
 - 官方 [PostgREST v14.18](https://github.com/PostgREST/postgrest/releases/tag/v14.18)，源码 `6fafa601d13b15f9875e3a70e733ddd6f38f633e`；发行包 4,364,832 bytes、SHA-256 `98de1c0be7787aea5f5e11a25f303ea0077634d6fc1000b687bfa825fd27d299`。CI 必须核大小/完整包 hash/唯一成员后才解包执行；[官方打包定义](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/.github/workflows/release.yaml)匹配单个 `postgrest` 文件。不是 npm 同名第三方包装器，也不是实际 Supabase 托管版本观察。
 - 原 lock 固定的 PostgreSQL **17.11** / `@embedded-postgres/linux-x64@17.11.0-beta.19`、`pg@8.23.1`、SDK **2.119.0**、jose **6.2.17** / API 校验器保持。仅对四个必要包目录 `npm ci --ignore-scripts --no-audit --no-fund`；不执行 vendor install scripts，不更新 lock。
@@ -49,7 +51,7 @@ P08/P09 是明确故障注入，不是自然网络事故或任意平台配置证
 
 结果输出为 TAP 和有界 `POSTGREST_SYNTHETIC_RESULT` 原生 Check annotation，仅合成版本/hash/计数/清理状态，不含请求/凭据正文。这样可从 `api.github.com` 读取证据，不为日志包跳转另开网络域/追加写权限/上传产物。没有把代码静态存在写成运行通过。
 
-## 4. 实际尝试与停点：未执行测试
+## 4. 前次第一次尝试与停点（历史）：未执行测试
 
 - 本地：`node --check` 三个新 MJS、`git diff --check`、原两个 workflow shell block 的 `bash -n`、两项 launcher 拒绝控制（非 CI / attempt=2）、7 路径/12 方法/本地链接/原 SQL 及历史正文/原 PR 正文 hash 保持检查通过，标记 `POSTGREST_ONE_CI_PREPARE_QA_PASS`。环境无独立 YAML parser/actionlint，未为此安装依赖；限定静态核对没有覆盖平台自动追加 trailer 的真实输入，不能因此声称工作流已实际通过。旧 D01–D20 / R01–R16 不重跑。
 - 唯一触发提交：`6e7acdaa2d1bb21cff8ea82dd427eb03e20de778`，父 `466082d1eeb247d563358a2e95fd4244ab92f78e`。7 路径、+642/-6；新增实现与静态证据，不是 PostgREST 执行通过。
@@ -60,6 +62,14 @@ P08/P09 是明确故障注入，不是自然网络事故或任意平台配置证
 - 仓库修正：job 门保留固定仓库/分支/attempt=1，改为标题标记前缀，checkout 后另核精确 git subject；增加原 `before=466082d…` 事件绑定，避免后续 push 继承旧执行授权。以本次真实含 trailer 的提交及错误标题/后缀、后续 before、attempt=2 做 **7 项有界本地条件回归**，三个 shell block 的 `bash -n`、历史/SQL/PR 正文保持及 run/job/停用回读均通过，标记 `POSTGREST_SKIPPED_ATTEMPT_CORRECTION_QA_PASS`。这些只是条件/脚本/交付检查，不是修正版 CI 或 P01–P12 运行。
 
 **本次尝试计 1/1，实际 job 执行 0、P01–P12 执行 0。** 虽未分配 runner，也不借此自动续发第二次尝试；实际运行修正版须用户另行明确允许一次，然后使用新标记/事件绑定。不会要求再次说明已有 Free/无付款方式事实，若条件有变化再重新核对零费用边界。
+
+<a id="second-explicit-attempt"></a>
+
+## 5. 用户明确允许后的第二次尝试（本次，待回填）
+
+- 用户的“允许”只续给本次一次尝试，不撤回原 no-Secrets / 合成数据 / 零费用 / 10 分钟 / 不自动重跑限制。不重问已确认的 Free/无付款方式，不请求私人账单/其他项目数据，不扩大任何云权限。
+- 新 marker/concurrency/launcher sentinel 均为 `pi1-postgrest-synthetic-02`，事件 before-SHA 固定 `8da034eb7255f8609c716ac9d8b131f035ea5936`；继续接受平台追加 trailer、checkout 后核精确 subject、拒绝 run_attempt≠1。只在本次必要时临时 enable 唯一已有 workflow，观测本次 run 后立即 disable，不调用旧 run 的 rerun API。
+- fixture、P01–P12、原 SQL / SDK / 依赖 / lock / 旧证据不变；launcher 仅更新 sentinel。先做针对性语法/三个 shell block/含 trailer 触发回归/原文件与 PR 正文保持检查，再推送一次新标记提交。执行结果以 run/job/check annotation 回读为准；当前本次 0/1。
 
 真实 Supabase / Worker / Vercel / Secrets / 部署 / Ready / 合并 / PI-2 继续关闭；旧 Worker20 / Vercel12 不转移，此前元信息许可已消费。独立加密备份/恢复、完整十一操作和长期总成本不由本 CI 解决。
 

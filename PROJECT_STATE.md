@@ -1,8 +1,8 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> 当前检查点：[真实 PostgREST 一次性合成实现](services/memory-api/POSTGREST_READ_INTEGRATION.md)已提交，但唯一 [CI run 44689907917](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/actions/runs/44689907917)因我写的触发条件不兼容平台追加 Co-authored-by 而 **skipped**。**尝试 1/1，runner 分配 0、执行步骤 0、P01–P12 未运行**；不是配额耗尽或 PostgREST 测试失败。workflow 已回读 `disabled_manually`；修正条件/本地回归，不自动重跑。用户已确认的 Free/无付款方式及原 SQL D01–D20 证据保留，真实服务/PI-2 仍关闭。
+> 当前检查点：用户针对“修正后再尝试一次，仍单标准 Linux job / 最长 10 分钟 / 无 Secrets / 零费用 / 不自动重跑”的询问明确答复“允许”。正在为[真实 PostgREST 合成集成](services/memory-api/POSTGREST_READ_INTEGRATION.md#second-explicit-attempt)绑定新标记 `pi1-postgrest-synthetic-02` 和父提交 `8da034eb7255f8609c716ac9d8b131f035ea5936`，本次尚未触发（0/1）。前次 run 44689907917 的 skipped / runner 0 / 步骤 0 结果保留，不自动续跑旧 run；原 D01–D20 证据、Free/无付款方式事实与真实服务/PI-2 关闭边界不变。
 
-## 当前唯一工作单元：实际 PostgREST 合成集成（实现已交付；唯一尝试跳过/已停用，实际执行未验收）
+## 当前唯一工作单元：实际 PostgREST 合成集成（第二次明确授权已获；一次新尝试准备中）
 
 - **取消不可行的文件交接：** 用户报告上传 `.tar.xz` 被聊天拒绝，未收到发行包；此前“下载后上传即可”的交接有误，已撤回；不再要求搬文件/改后缀/转码绕过限制。已核官方 v14.18 候选的来源与元信息摘要，但本环境到发行包只观察 HEAD 302，未跟随到允许主机范围外、未获取/校验包字节或执行；同名 npm 包是第三方包装器，未采用。无新增依赖、现有库输入或云端操作。
 - **新批准的准确边界：** 仅必要的 Actions 额度/超额付费开关汇总元信息，不读账单明细或其他项目数据；先确认零新增费用，才可在当前仓库用官方固定组件/新临时合成库运行标准 Linux CI，最多一次/10 分钟、不自动重跑。不给项目 Secrets/真实云数据，不付费/升级/部署/合并，不把一次 CI 改成常驻服务/另一平台、真实数据库接通或旧 Worker/Vercel 预算。
@@ -11,7 +11,7 @@
 - **一次性执行与准确失败：** 触发提交 `6e7acdaa2d1bb21cff8ea82dd427eb03e20de778`（父 466082d），一次 push run `44689907917` / attempt=1 / completed+skipped；job/check `136132961953` 的 runner_id/name=null、steps=[]、annotations=[]。原 job if 对完整提交说明做 subject 字符串等值比较，平台实际追加 Co-authored-by，因此不匹配。不是额度拒绝、用户设置错误或测试通过。没有安装/下载/运行合成组件、没有项目 Secrets/真实云 SQL 或任何测试执行；原规划的标准 Linux/10 分钟/无上传缓存产物保持，但并未实际分配 runner。
 - **停用与仓库修正：** 对唯一 workflow `424704588` 实际 disable PUT，并 GET 回读 `disabled_manually`，证明本次停用通路可用；没有 re-enable / rerun / dispatch / 第二次任务。条件修正为标记前缀 + checkout 后精确 subject，并绑定原 before=466082d…，后续 push 不能继承旧执行许可。修正版仅本地检查/回归，未声称 CI 通过。
 - **验证与剩余边界：** 三个新 MJS 语法、原两段及修正后三段 shell 语法、非 CI/attempt=2 launcher 拒绝、本地链接/历史正文/原 SQL/原 PR 正文 hash 保持检查通过；补用实际含 trailer 提交和错误标题/后缀做触发条件回归。无独立 YAML/actionlint，不把静态核对冒充执行；P01–P12 全部未运行，旧 D01–D20 / R01–R16 不重跑/累计。真实服务/独立当前性/备份恢复/旧云执行者排除/PI-1/PI-2 未验收；Supabase 元信息许可已消费、Data API 未核/未改，Worker20/Vercel12 仍 0，Start/个人站点不变。
-- **交付与下一步：** 当前单元包含实现提交 6e7acda 与同分支后续修正/结果提交，原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)仍 OPEN/Draft/base main/无父PR，原正文不改，不 Ready/合并/部署；精确交付 SHA 以回读为准。**既有尝试计 1/1、实际 job 执行 0**，不借 skip 自动续发；再次实际运行须用户另行明确允许一次，再使用新标记/事件绑定，不重复索要已确认的账号事实或扩大为真实云/资源/数据权限。
+- **本次新授权与交付：** 用户已明确允许再尝试一次，原限制不变；本次只更新 workflow/launcher 的独有 marker、事件 before=8da034e…及两份状态说明，测试/fixture/SQL/SDK/lock 不动。新许可当前 0/1，准备临时启用同一 workflow 后一次 push，观测到本次 run 即停用，失败也不自动再发。沿用原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) OPEN/Draft/base main/无父PR、原正文不改、固定分支独立提交/推送，不 Ready/合并/部署；实际 run/结果/最终 SHA 在本单元回填。前次许可已用 1/1 的历史不抹除，不重复索要已确认的账号事实，不扩为真实云/资源/数据权限。
 
 ## 前置单事务 SQL 检查点（1630121，历史）
 

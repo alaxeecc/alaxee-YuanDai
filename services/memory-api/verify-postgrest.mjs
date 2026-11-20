@@ -12,7 +12,7 @@ assert.equal(process.env.GITHUB_REPOSITORY, 'alaxeecc/Alaxee-Personal-Intelligen
 assert.equal(process.env.GITHUB_REF, 'refs/heads/arena/ea1d33df-alaxee-personal-intelligence');
 assert.equal(process.env.GITHUB_EVENT_NAME, 'push');
 assert.equal(process.env.GITHUB_RUN_ATTEMPT, '1', 'POSTGREST_RERUN_NOT_AUTHORIZED');
-assert.equal(process.env.PI1_POSTGREST_ONCE, 'pi1-postgrest-synthetic-01');
+assert.equal(process.env.PI1_POSTGREST_ONCE, 'pi1-postgrest-synthetic-02');
 assert.equal(process.argv.length, 3);
 const binary = path.resolve(process.argv[2]);
 assert.equal(binary, path.join(process.env.RUNNER_TEMP, 'pi1-postgrest-once', 'postgrest'));
