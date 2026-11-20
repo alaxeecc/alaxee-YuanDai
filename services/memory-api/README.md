@@ -1,6 +1,8 @@
 # Memory API：受限读取 RPC 后端边界
 
-> **最新本地registry进展：** [登记停用同事务精确回执／未知COMMIT只读观察](REGISTRY_STOP_LOCAL.md)已在新自有PG实现并验证RS01–17，最终**17／0／exit0／4136.117551ms**；保留[RS16提交期中间态缺陷的红绿与修复](REGISTRY_STOP_LOCAL.md#registry-stop-commit-regression)。原op／完整前后像同事务，缺回执仍未知，不重放写；原提交与当前登记不同分开报告。只是默认关闭、无路由的本地primitive／SQL fixture，**没有生产控制认证、持久控制意图或可信当前主库证明，所有生产停用／授权／发布flags仍false**。前置[bootstrap](REGISTRY_BOOTSTRAP_LOCAL.md)只到sealed-unreleased；原adapter／业务授权／旧实现与历史测试不改、不重新混计。下文保留各前置单元的原范围。
+> **最新本地registry进展：** [停用控制意图先落盘／单次派发／未知跨真实重建保持](REGISTRY_STOP_INTENT_LOCAL.md)最终RGI01–17 **17／0／exit0／25483.517142ms**。实际SQLite先记完整原op／目标／十一字段前后像，pending／真实sync确认后才一次合成桥接调用原stop SQL；未知、完整transport成功及另行精确观察都不清pending／重发／发布。保留RGI05的15／1→仅修原语16／0和RGI17的16／1→仅修原语17／0，失败标记也不可写时重建旧empty仍不分配新op。只是默认关闭的本地日志／fixture，**没有生产控制认证／可信当前主库或可靠停用服务**，生产停用／授权／发布flags仍false，原用户业务与旧实现不改。下一先有界收敛原持久意图与只读原op观察的私有结算接线，不开启真实服务。
+>
+> **前置219本地registry进展：** [登记停用同事务精确回执／未知COMMIT只读观察](REGISTRY_STOP_LOCAL.md)已在新自有PG实现并验证RS01–17，最终**17／0／exit0／4136.117551ms**；保留[RS16提交期中间态缺陷的红绿与修复](REGISTRY_STOP_LOCAL.md#registry-stop-commit-regression)。原op／完整前后像同事务，缺回执仍未知，不重放写；原提交与当前登记不同分开报告。只是默认关闭、无路由的本地primitive／SQL fixture，**没有生产控制认证、持久控制意图或可信当前主库证明，所有生产停用／授权／发布flags仍false**。前置[bootstrap](REGISTRY_BOOTSTRAP_LOCAL.md)只到sealed-unreleased；原adapter／业务授权／旧实现与历史测试不改、不重新混计。下文保留各前置单元的原范围。
 
 > 后续已实现[单事务 SQL 合成切片](SQL_READ_BACKEND.md)：真实临时 PG、D01–D20 全通过，仍无 PostgREST/云端/部署。本文件以下“本轮没有 SQL／下一单元”等描述保留前置 `30ddb9c` 适配器单元的历史范围；当前实际结果及未完成项以新说明和 PROJECT_STATE 为准，默认关闭/生产准入边界不变。
 >

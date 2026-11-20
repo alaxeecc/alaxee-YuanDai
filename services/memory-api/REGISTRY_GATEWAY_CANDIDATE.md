@@ -144,3 +144,13 @@ launcher 使用0700随机 HOME／TMPDIR、0600所有权 marker、限定环境、
 RS01–17最终**17／0／exit0／4136.117551ms、cleanup_confirmed=true**；[RS16真实deferred中间态缺陷](REGISTRY_STOP_LOCAL.md#registry-stop-commit-regression)的16／1→只修SQL／四MJS不变17／0，再保留原反例加强晚序触发器17／0，完整证据单列。不是旧SQL／custody缺陷或已部署事故。原SQL源／RG12／RP16／RB15／V17、B／native／strict／旧adapter和业务权限、依赖lock／工作流不改不重跑；只在本次新临时库追加本地表／函数／约束，不是托管migration或生产接线。
 
 **没有真实控制认证／管理API、先行持久控制意图／生产writer、可信当前主库或独立恢复**；target UUID／回执同库自洽不等当前性。`registryStopConfirmed/authorizationGranted/credentialsPublished/hostedAdmission`恒false，本地当前行匹配也不准发布凭据或宣称可靠停用服务。下一本地优先是原控制意图持久化／单次派发／未知跨实际重建保持；真实账号／Hook／ACL／Secrets／新数据资源费用／部署仍须具体决定，公开问询暂停与原一次性许可边界不变。
+
+## 9. 后续本地控制意图：先持久记录才单次派发，未知不靠重建续发
+
+§8保留219a8be的已交付检查点。[新本地意图日志](REGISTRY_STOP_INTENT_LOCAL.md)在实际workerd／SQLite记录固定profile／object／target、同一原op与完整十一字段前后像，真实整行事务／sync确认后才stage；单次lease先消耗，完整pending／sync确认后才经合成私有桥接调用未改stop SQL。没有真实管理／发布入口，普通HTTP404。结果未知／超时／丢ACK／完整transport成功均保留原pending，不重发／换元组／重开。另行observer的原历史精确COMMIT与当前行相同或不同，只是观察事实，不修改journal／授予权限。
+
+最终RGI01–17 **17／0／exit0／25483.517142ms、cleanup_confirmed=true**。保留RGI05实际prepare失败仅内存halt／丢原记录的15／1→只修新原语16／0；再追加RGI17实际失败标记也不可写、重建旧empty仍分配新op的16／1→只修原语17／0。最终仅本构造新建表才有一次prepare资格，所有已有表／实际重建均不恢复分配／派发lease；不冒称写不进去的记录已持久。详细回归、四轮计数与六源指纹见[说明](REGISTRY_STOP_INTENT_LOCAL.md#registry-stop-intent-regressions)。不是旧SQL／bootstrap缺陷或已部署事故，不与旧suite累计。
+
+这是本地日志和新临时PG的合成桥接，不是生产控制writer、控制身份认证或托管当前来源。原SQL／observer／RS17、RB15／RP16／RG12／V17、用户业务权限、B／native／strict及exit2、依赖／工作流不改不重跑，本轮无安装／云操作／CI。全部生产停用／授权／发布flags恒false；ban／logout仍不等于登记撤销，JWT≤300秒不是全系统固定停止上界。
+
+下一先有界收敛原持久意图→只读原op精确观察→仅私有原结算事实持久化，不清未知pending／不重试stop／不发布；真实控制认证／最小ACL、初始session来源／唯一holder／旧入口与发布接线、Secret生命周期、独立当前性／恢复仍缺。真实账号／Hook／ACL／Secrets／新数据资源费用／部署或实质保证取舍继续先给具体方案再取得决定，公开问询暂停与原一次性许可边界不变。

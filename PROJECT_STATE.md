@@ -1,5 +1,22 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：新增[停用控制意图先落盘／单次派发／未知跨实际重建保持](services/memory-api/REGISTRY_STOP_INTENT_LOCAL.md)。实际SQLite完整原op／目标／十一字段前后像→pending／sync确认→单次合成桥接调用原停用SQL；任何未知／成功transport均不清pending、不重发／发布。最终RGI01–17 **17pass／0fail／exit0／25483.517142ms、cleanup_confirmed=true**；保留RGI05的15／1→仅修原语16／0，以及追加RGI17的16／1→仅修原语17／0。**只是本地日志与桥接，不是生产管理认证／可靠停用／可信当前主库或恢复设施**；所有生产停用／授权／发布flags恒false，`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。
+>
+> 用户明确整个项目／main未部署、处初始调试；保留误合并基线继续开发，不回滚、不当阶段验收。原用户鉴权／撤权、B／native／strict、允许在途窗口、同一伙伴／壁纸目标及真实数据／资源／费用边界保持。
+
+## 当前唯一工作单元：停用控制意图先行持久化／单次派发／未知跨workerd重建保持（本地实现／回归完成；同分支Draft交付）
+
+- **基线与有界Plan：** 固定`arena/07d7ea5f-alaxee-personal-intelligence`，父`219a8be7eb13266043cddfa54dde9423f4f3117d`，本地／origin／PR7 head一致、OPEN／Draft／base main已核，main仍`d9e86795448bd8e58a1a87043acf71703ef8dd9a`；219停用单元已经交付，本轮不补发。治理／现状／相关协议及bootstrap真实sync／重建接线只读核对后，按既定registry本地目标与低风险持续委托说明“意图／pending先落盘才单次外发，结果未知不重试，真正重建不续发”的验收方向再实施；新增六MJS、一说明并前向整合本状态／模块README／候选／HANDOFF，共十一文件，不接真实控制身份或扩大管理许可。
+- **实际日志：** 新默认关闭内部`registry-stop-intent.mjs`只接显式可信ctx／配置／objectId／sender，非生产DO／HTTP／管理API。非秘密表绑定固定profile／object／target、原随机op、完整十一字段前后像与phase／revision；同步无getter快照，真实`transactionSync`中核前行、条件UPDATE及实际完整后行，真实`storage.sync`／期限确认才取得本实例单次lease。dispatch先消费lease，再持久完整原pending／sync，才在短gate外调用sender一次。status／readOriginal不认证、不补认未知ACK；成功transport／伪造success flags也仍是原pending，全false，不清槽／重发／换session／generation、激活／reset／发布。
+- **跨重建与两条回归：** RGI05实际prepare事务ABORT后初稿只内存halt，行仍empty；首轮唯一红15／1／21524.247178ms，`RGI_FAILED_PREPARE_LEFT_REUSABLE_EMPTY_SLOT`。只修原语：原行仍empty时另记携带同一原op／完整原像的不可派发isolated，非空未知行不覆盖，五份test／fixture／launcher逐字不变得16／0／24061.923968ms。复查再追加RGI17：连失败标记也拒写，移除本地故障后真正重建竟可prepare新op（未出站），16／1／25324.894503ms／`RGI_EMPTY_RECREATION_ALLOCATED_REPLACEMENT_OP`。只修原语为prepare资格默认消耗、仅本构造新建表后可用；任何已有表包括empty都不恢复分配／派发资格，五份见证不变得最终17／0。原16项前26079bytes／SHA`4b3498b803074aca409b4bdd6cfcdd3891cbe8fae5380b0f7d7e584abfcfdc87`保留，[红绿与指纹详见](services/memory-api/REGISTRY_STOP_INTENT_LOCAL.md#registry-stop-intent-regressions)。没有声称写不进去的原op已持久；该分支从未外发且重建不分配替代op。
+- **实际本地集成：** 新自有PG17.11／Unix socket安装未改fixtures，安装不登记；合成harness显式target／登记及临时caller，无真实认证。实际workerd／SQLite经固定`.synthetic.invalid`的Miniflare私有桥接，核完整pending／真实sync trace后调用原stop SQL／COMMIT或ROLLBACK；不是生产HTTP／PG writer。原op只读observer另行报告历史精确COMMIT与当前行差异，均不修改本日志。实际stop未COMMIT时dispose终止workerd、同SQLite新Miniflare重建保留pending；旧桥接随后COMMIT／迟到响应仍不重发或发布。不是只重新new内存对象，也不是跨库原子性／独立当前性或恢复。
+- **实际验证／不混计：** 六MJS语法通过，修原语／追加test只查改变源；两入口负控各expected exit1／stdout空／suite未开始。完整新套件四独立轮为15／1、16／0、16／1、最终**17／0／25483.517142ms**，不是累计66项。各轮suites／cancelled／skipped／todo0、stderr空、signal／外层error=null、cleanup=true／timeout及overflow=false、PG170011／TCP空／fsync及sync on；各轮源前后hash不变。最终stdout8330bytes／SHA`cc282f3fa2ec2aebf928690db6c51361f68891bf90f25780dffd3c83a5074fac`。12次合成桥接出站／7次stop SQL／5次已观察COMMIT／2次ROLLBACK／1次成功COMMIT后合成丢ACK，各自不同边界；72次新runtime含故障／重建，不是72项通过。open runtime／caller connection／网络拒绝／意外出站均0。
+- **保留与局限：** 十二tracked manifest／lock及旧SQL／observer／RS、bootstrap／RB、policy／RP、custody／V、RG、adapter／用户业务／RPC、B／native／strict witness和exit2、冻结报告／工作流均不改不重跑，依赖已存在，本轮安装／升级0、未调用／探测／安装Python。ACK丢失／迟到是实际成功sync／COMMIT之后合成外壳故障，SQL故障是真实本地事务，不是磁盘／断电／复制或公网证明。特权宿主删表／整库回退／旧源与恶意connector仍不防，trusted seam／Node tripwire不是OS硬边界。可靠停用仍须可信登记撤销实际COMMIT及精确结算，ban／logout不等撤销，JWT≤300秒不证明全系统固定停止界限。
+- **权限与Draft交付：** 当前固定分支独立提交／push、原[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)一次本单元评论交付并精确回读，6977bytes原正文保留；实际SHA／评论以Git／GitHub回读为准。不main／force-push、不Ready／合并／部署；无云连接器或真实项目、配置／session／记忆／业务／JWT／JWKS／key／Secrets／日志／账单访问，无真实Auth／Hook／ACL／Secret／binding／资源费用／部署或CI动作；app开启不扩权。原公开问询`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`、题文／复制稿不动，不搜索／轮询／补发／换渠道或派用户查帖，已消费一次性许可不续用。
+- **下一本地优先与真实停点：** 先有界收敛“读取原持久意图→原op只读精确观察→仅私有原操作结算事实持久化”的接线及验收，不据缺回执清槽、不重发stop、不把历史COMMIT当当前性／恢复或授权，不开放凭据。真实控制认证／最小ACL、初始session来源／安全交接／唯一holder、全部旧入口／原用户业务／当前登记与发布接线、Secret生命周期、独立当前头／连续性／旧执行者排除／恢复仍开放；sealed-unreleased继续不发布。凡真实账号／Hook／ACL／Secrets／部署、新数据资源费用或实质保证取舍，先给具体影响／推荐／验证／失败停点，再集中取得明确决定。整个PI-1／PI-2、十一操作与伙伴／壁纸体验未因此验收。
+
+## 已交付历史：219a8be停用回执及更早检查点（以下不扩大当前范围）
+
 > 当前检查点：新增[登记停用精确回执／未知COMMIT本地观察](services/memory-api/REGISTRY_STOP_LOCAL.md)：原op＋完整十一字段前后像／xid与停用同事务；只读原操作、真正观察COMMIT后才给本地事实，不重放写入。最终RS01–17 **17pass／0fail／exit0／4136.117551ms、cleanup_confirmed=true**；保留RS16延迟提交改行的16／1→仅修SQL／测试不变17／0，再加强晚序反例。**没有生产控制认证／持久控制意图／可信当前主库或可靠停用服务**，`registryStopConfirmed/credentialsPublished/authorizationGranted/hostedAdmission`恒false；`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。
 >
 > 用户已明确整个项目／main未部署、处初始调试；误点合并不回滚、不当验收。原用户鉴权／撤权、B／native／strict、允许在途窗口及数据／资源／费用边界保持。
