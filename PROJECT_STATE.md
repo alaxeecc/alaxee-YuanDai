@@ -1,5 +1,20 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：用户已确认继续云端主记忆／统一 API 方向，并要求减少重复方案与验证。本轮已交付[Memory API 0.1 调用器](clients/memory-api/README.md)：复用原契约／严格解码与 Node 原生 fetch，每次显式授权、一次传输、完整有界响应校验，失败不伪装保存成功。**C01–C13：13 passed／0 failed／0 cancelled／0 skipped／0 todo，exit 0；仅注入传输与合成响应，无实际 HTTP／数据库／云端。** 已实现调用端不等于后端上线；真实服务／PI-2 与云资源门禁保持关闭。
+
+## 当前唯一工作单元：统一记忆 API 调用器（低风险仓库实现，已完成；后端仍待适配）
+
+- **最新决定与执行范围：** 用户接受云端主线和未来通过 API 调用同一套记忆，明确希望继续实施、不把过多时间投入方案／验证。依已有目标与低风险持续委托，本轮直接完成原 API 0.1 的 Node 调用模块、必要定向测试和说明／状态／原Draft交付；不再重选云本或另造新 API。一个稳定入口不等于所有设备共享永久全权密钥；Owner／Actor／Client／session、当前范围／目的地／撤销和单一伙伴身份边界不变。
+- **实际实现：** 新 `clients/memory-api/{client.mjs,client.test.mjs,README.md}`。固定可信 HTTPS origin＋原 `POST /memory/v0.1/dispatch`，显式每次 JWT 传输形状、原校验器预校验／异步前快照、一次 fetch 且不重定向／Cookie／自动重试；受限流到 EOF 后严格解码、响应／请求关联与 HTTP 状态／目标／版本核对。原十一操作形状可编码和核对，不开通任何后端操作；原只读入口仍只读。合法服务错误原样返回，本地固定异常另行表达，已发送失败为 unconfirmed，不宣称远端回滚／保存成功，不改键／清 pending／重发。
+- **明确限制：** 这是仓库内 Node.js 22+ 调用端，不是浏览器／手机／MCP 客户端或已经可用的 API 地址。复用冻结解码器，首版响应上限 256 KiB，低于原服务契约 1 MiB；超过明确失败，不截断或改旧 Schema。客户端不验签／刷新／登记、不能独立证明权限／持久性，标准化 Headers 不证明原 raw 入口等价。可信配置／fetch／依赖／时钟和同进程代码仍是 TCB；取消不证明 SQL 停止，限制是每调用而非全进程沙箱。
+- **实际验证与复用：** 命令存在核对后，执行新源码 `node --check` 和一次 `node --test --test-reporter=tap --test-timeout=10000 clients/memory-api/client.test.mjs`，13/0/0/0/0、exit 0。只注入 fetchImpl／合成 Response／流，复用十一组公开例子，未执行旧测试／runner 或创建新机器报告，不把假传输记作 TLS／原生 HTTP／DB／云端通过。未安装依赖，旧源码／SQL／manifest／锁／历史报告不改；本轮只有三新文件和本检查点，原状态正文完整保留在下方。交付前另做有限范围／链接／diff 检查，以实际命令结果为准。
+- **下一步与停止点：** 继续既定 Cloudflare＋Supabase 官方 HTTPS／受限 RPC 后端适配，不再供应商比较或重复增加调用器。真实入口、PG 实际身份／角色、事务 ACK／未知结算、独立治理／备份恢复等仍须给出具体实现依据；不能用本客户端测试替代。遇到现有安全保证取舍或必要 Auth／RLS／Data API／数据库／Secrets／资源变更，集中说明具体影响并取得相应决定；不转用旧 Worker20／Vercel12 许可、不弱化断言或自动付费。整个 PI-1 未验收，不直接进入真实记忆或 PI-2。
+- **权限与交付：** 无账号／账单／Secrets／真实 Auth／记忆／用户设备访问，无实际目标 HTTP／数据库、安装／迁移／资源／费用／部署／合并；预算仍 0/12、0/20。Start／个人网站不变。固定分支 `arena/ea1d33df-alaxee-personal-intelligence`，父提交 `5a63258b6c9c58d97f22dce2c0606aae90d0c9d7`，仅四路径独立提交／推送及原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)交付，base main／无新增父PR；精确交付 SHA 以实际回读为准，不替换近上限原 PR 正文，不 Ready／合并／部署。
+
+## 前置云端／本地推荐检查点（5a63258，历史；云端方向现已获用户确认）
+
+> 以下完整保留原正文；当前具体实现及限制以上方与新调用器 README 为准，不追认旧报告具备新的云端／权限／阶段许可。
+
 > 当前检查点：已完成[云端／本地架构推荐收口](docs/architecture/PI_1_CLOUD_LOCAL_ARCHITECTURE_DECISION.md)。**首选云端唯一主记忆库＋受控云端服务＋独立加密备份；SQLite 本地／云存档为退路，不并行开发双主库。** 这是既有云端优先产品目标的书面推荐，不是官方 HTTPS／RPC 已适配通过、全栈免费／可靠性已证明或新的安全模型已采用。零新增费用边界不变；若云端实际需要不接受的费用／暂停／新权限，集中给出具体决定，不无限试错。真实服务和 PI-2 继续禁用。
 
 ## 当前唯一工作单元：云端／本地选型推荐收口（仅文档，已完成；具体实现待限定 Plan）
