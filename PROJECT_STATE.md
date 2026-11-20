@@ -1,8 +1,16 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> 当前检查点：已将[refresh-token-only 候选对 client_id 的拒绝](services/memory-api/MANAGED_GATEWAY_CANDIDATE.md#refresh-token-only-boundary)落实到 Hook／RPC gate 与 custody。先以 G11／G12、V11／V12 分别复现不支持的 claims 被提升／接受，再加仅拒绝守卫；**G01–G12 与 V01–V12 各自 12 pass／0 fail、exit0、cleanup_confirmed=true**，不合并计分。仅真实临时 PG／本地 workerd＋SQLite 配合合成 Auth／JWT，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变**。
+> 当前检查点：已修复[网关登记 TTL 可把默认 300 秒放大到 3600 秒的问题](services/memory-api/MANAGED_GATEWAY_CANDIDATE.md#gateway-ttl-ceiling)。先由 G13 复现旧 Hook 输出 3600 秒合成 claims 且 RPC 完成读取／COMMIT，再仅将登记 CHECK 收紧至 60–300；原 G01–G12 不改。最终 **G01–G13：13 pass／0 fail、exit0、cleanup_confirmed=true**。仅真实本地临时 PG／合成 claims，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变**。
 
-## 当前唯一工作单元：refresh-token-only 的 client-bound 拒绝边界（本地完成；真实准入仍阻塞）
+## 当前唯一工作单元：网关 TTL 的 300 秒登记硬上限（本地完成；真实准入仍阻塞）
+
+- **发现与有界方案：** 沿既定低风险托管准入委托核对已有 JWT≤300 秒要求，发现旧列 default300 但 CHECK 允许60–3600；Hook／gate 使用该值，因此旧默认配置通过不能证明不可调大的300秒上限。仅收紧候选登记约束到60–300并解释与普通 Auth 期限分离；不改变产品／架构、真实项目设置或降低保证，不依赖 custody 事后拒绝来遮盖数据库长寿命 claims。
+- **实际改动与验收：** 候选 SQL 只改一个上界数值并加一行注释，原 Hook／gate 函数、ACL／RLS、锁／epoch、client_id 拒绝及业务 SQL 不动；追加 G13，原 G01–G12 全部源字节／断言保留。3600／301 的登记修改必须以该列 CHECK 的23514拒绝，完整行／epoch不变；60／300×合成原寿命120／3600四组输出取最小值且≤300、合法get可用，超当前TTL一秒的claims被gate拒绝，无绑定／游标变化；未登记普通3600秒claims保持原样。仍信任受保护约束与创建者，不宣称防特权绕约束或整库回退。
+- **实际红绿验证：** NODE_OPTIONS 空／NODE_DISABLE_COMPILE_CACHE=1 的 node --check services/memory-api/managed-gateway.test.mjs 通过；node services/memory-api/verify-managed-gateway.mjs 在仅加G13未改SQL时为 **12 pass／1 fail，exit1，8763.794259ms**，精确失败 MGW_UNSUPPORTED_TTL_ACCEPTED_HOOK_3600_SECONDS_RPC_OK；已实际走Hook及本地get／COMMIT，不是仅静态推断。收紧CHECK后为 **G01–G13：13 pass／0 fail／cancelled／skipped／todo，exit0，8967.890576ms**。两轮cleanup_confirmed=true、timed_out=false；最终PG170011／TCP空／fsync和sync on／hook_connections0／network_denials0，复用固定依赖、无安装。只有合成事件与claims，不是JWT签名／Auth发行／托管HTTP；不与历史G／V结果相加。V／H／D／R、P01–P12、真实Auth／PostgREST／HTTP／托管事务／恢复／CI均不运行。
+- **范围与停点保持：** 仅本状态、候选说明、候选SQL与G测试四路径；custody全部、原适配器／读取业务SQL／PI-1.4–1.6／P01–P12／原PG与身份fixture／两类launcher／依赖lock／工作流／冻结报告及前置历史不改。没有新增公开源抓取、连接器／真实目标读写、完整配置／用户／session／业务／记忆／真实凭据／JWT／JWKS／key／Secrets／日志／账单访问，没有登录／刷新／端点补探、联系支持／工单、资源／binding／账号／Hook创建、费用／部署／Ready／合并。普通access expiry3600等六项与Hook「未配置」仍仅用户声明，原值保留；本地硬上限不证明真实Hook已接入／缩期。原生资格至COMMIT、实际事务／最小权限、可信交接／处置／Secret生命周期及独立当前性／恢复仍缺，DO pending不等于数据库／全局撤销，可信epoch撤销须确认COMMIT，native撤销另核；共享根≠原独立根P01。
+- **交付与下一步：** 父提交 `34eebcafa2ecd47ec972cd0ba6e1078a05ab0908`；仅固定 `arena/ea1d33df-alaxee-personal-intelligence` 独立提交／推送、原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) OPEN／Draft／base main／无父PR评论交付，保留原正文，最终SHA／远端／核对以交付评论与Git回读为准。目录、Auth-health与两次CI许可仍已消费；workflow424704588维持disabled_manually，无第三次运行；Worker20／Vercel12不动且不可转移。十一操作、E01/E03/E04/E07、整个PI-1／PI-2／真实服务及伙伴／壁纸世界体验不因此验收。继续由Agent核技术可行性，不让用户猜内部参数；不为旧默认配置重复加分。新真实访问／改动仍须具体目标、普通登录影响、验证／失败停点及对应批准，没有依据就不启用Hook／创建主体／接线／部署；只在实质交付或真实决策／权限边界集中汇报。
+
+## 前置 client-bound 拒绝边界检查点（34eebca，历史）
 
 - **发现与有界计划：** 继续既定低风险托管准入审查，发现已明确「不做 OAuth client 认证」的候选仍会提升／接收顶层 client_id 存在的 claims；不是用户漏配。仅落实既有限制，不新增 OAuth／凭据／生产交接能力；范围为候选 SQL、custody policy、两份测试、两份说明与本状态七路径，保留原安全断言。固定公开 Auth 的 client 匹配／签发 claims 路径定向复核，没有安装／运行 Auth 或把源码当目标构建证明。
 - **实际修复：** Hook 取锁前对任何顶层 client_id（包括空串／null／对象）只保留普通 claims、清除保留字段，不提升 role／不改普通 exp；RPC 在解释用户身份前拒绝；custody 的同一验签入口连 historical 已存集也拒绝。active 不支持的集先隔离、无 refresh；刷新回复不支持则完整旧集／version1／pending／原 op 保留，重建仍不重试。原登记锁／epoch、短 gate、durable pending／sync、完整 EOF／验签／身份／时间、整套原子密文＋version+1／sync 后发布与 JWT≤300 秒不改；没有 client secret／新认证字段、清 pending 或旧 token fallback。

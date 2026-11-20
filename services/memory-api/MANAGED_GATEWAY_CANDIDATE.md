@@ -15,7 +15,7 @@
 | 新 profile／入口 | `supabase-auth-managed-read.v1-candidate`；`pi1_mgw_rpc_v1.read_dispatch(text,jsonb,jsonb)`，不是原适配器绑定的 profile／schema |
 | 可信登记 | `pi1_mgw_control_v1.gateway` 单槽登记：issuer、专用 subject、指定 session、generation、credential_epoch、有效窗口／TTL；默认 disabled／isolated。runtime 与 Hook 调用角色均不能登记／修改／删除；不存在自助授权 RPC |
 | Hook | `pi1_mgw_hook_v1.custom_access_token(jsonb)`，受限 NOLOGIN definer owner、固定 search_path、只授权合成 `supabase_auth_admin` 调用。只从可信登记与下述合成原生会话投影提升 role，不从 user_metadata／app_metadata 取权限；清除输入顶层 `pi1_gateway`，由 Hook 重新生成保留字段 |
-| 签发资格 | 未登记、新 session、停用／过期或会话不匹配不获网关能力；合法普通 authenticated 事件保留其余 claims。登记命中时输出指定网关 role、profile／generation／epoch，并将 exp 限制为原 exp、登记窗口、会话窗口和配置 TTL 的最小值（默认 300 秒）。异常输入／非 READ COMMITTED 失败关闭；未运行真正签名器 |
+| 签发资格 | 未登记、新 session、停用／过期或会话不匹配不获网关能力；合法普通 authenticated 事件保留其余 claims。登记命中时输出指定网关 role、profile／generation／epoch，并将 exp 限制为原 exp、登记窗口、会话窗口和配置 TTL 的最小值（默认 300 秒，[登记硬上限 300 秒](#gateway-ttl-ceiling)，可在 60–300 秒内收紧）。异常输入／非 READ COMMITTED 失败关闭；未运行真正签名器 |
 | 当前网关 gate | 在解释／信任调用者 `p_identity` **之前**，核实际 login／事务角色／POST／READ COMMITTED、claims 类型及界限、issuer／subject／session／audience、当前登记状态／generation／epoch 和合成会话当前性；业务返回之后再核一次。不把网关 subject 当用户或 Owner |
 | 原业务复用 | `run_managed_read` 只调用原封不动的 `pi1_memory_rpc_private_v1.run_read` 完成用户绑定、当前授权、get/search、游标与清理。末尾 gate 失败抛出异常，整个 SELECT 的事务效果回滚；不另建调用服务或 token 服务 |
 | 防绕过 | 新外层 invoker、内层受限 definer；撤销 PUBLIC 默认 EXECUTE。内置 anon／authenticated／service_role 即使可由合成 authenticator 切换，也不能调用新入口。仅在此新一次性数据库中撤销网关对原未加 gate wrapper／run_read 的 EXECUTE，原 SQL 文件不改 |
@@ -76,6 +76,32 @@ launcher 不接收外部目标／数据，子进程使用限定环境与固定�
 - **修复后最终：** `node --check services/memory-api/managed-gateway.test.mjs` 通过；`NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node services/memory-api/verify-managed-gateway.mjs` 为 **G01–G10：10 pass／0 fail／cancelled／skipped／todo，exit 0，7523.619799 ms**，cleanup_confirmed=true、timed_out=false、hook_connections=0、network_denials=0。PG170011、TCP 空、fsync／sync on；复用已安装的固定本地依赖，无安装或 lock 改动。
 
 前述 §2 的 9 项结果保留为历史，不与本轮／V／H／D／R 累加。此次只改候选 SQL、其测试、本说明与 PROJECT_STATE；原适配器、读取 SQL、PI-1.4–1.6、P01–P12、依赖／lock、工作流／冻结报告和 DO 实现不动。没有重跑 V／H／D／R、真实 Auth／PostgREST／HTTP／TLS／恢复／CI，没有目标读取或云写入。Hook「未配置」仍只是用户回传，真实项目不启用；这一局部并发修复不等于全部普通登录兼容性、有效配置、原生当前性、可信交接或托管准入已成立。
+
+<a id="gateway-ttl-ceiling"></a>
+
+### 2.2 后续修复：登记参数不能放大 300 秒网关寿命上限
+
+本节为 `34eebca` 之后、同一准入目标内的有界修复。继续核对既有 `exp-iat<=300` 要求时发现，旧登记列虽 **default=300**，其 CHECK 却允许 `max_token_seconds` 达到 **3600**；Hook 与 RPC gate 均按这个受保护登记值计算期限。因此默认值与旧默认配置测试不能证明「所有允许配置均不超过 300 秒」，也不能只靠 custody 拒绝来掩盖数据库仍接收长寿命网关 claims 的缺口。这不是用户修改了配置，也不是发现真实项目已发出长令牌。
+
+**方案与实际改动：** 只将本地候选登记列 CHECK 从 `60..3600` 收紧为 **`60..300`**，并加一行网关／普通 Auth 期限分离注释；默认 300 与最小 60 不变。原 Hook／gate 函数、受限 owner／ACL／RLS、登记锁至 COMMIT、epoch 守卫、client_id 拒绝、原业务 SQL 与 custody 不改。它们继续从受保护、受约束的登记读取 TTL，不把项目普通 Auth 期限当网关上限；不承诺抵御特权创建者删除／绕过约束或整库回滚。
+
+只追加 **G13**，原 G01–G12 的源字节与断言完整保留：
+
+- 尝试把登记 TTL 改成 3600／301，必须得到该列 CHECK 的 `23514`，完整登记行及 epoch 不变。测试中保留旧实现若意外接受时的诊断：实际调用 Hook、执行原 get 并观察本地 COMMIT，然后明确 fail，绝不把「参数被接受」当另一种通过方式。
+- 允许的 60／300 与合成上游原寿命 120／3600 做四组交叉；Hook 输出必须为两者最小值且≤300，保留精确 profile／generation／当前 epoch，并能正常执行 get。伪造超过当前登记 TTL 一秒的 claims 必须被 RPC gate 拒绝，无绑定／游标残留。
+- 未登记普通输入的 3600 秒 claims 原样保留，完整登记不变；这只是合成普通事件兼容性，不是实际 Auth 登录或全局设置生效证据。
+
+实际执行：
+
+```sh
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node --check services/memory-api/managed-gateway.test.mjs
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node services/memory-api/verify-managed-gateway.mjs
+```
+
+- **先加 G13、未改 SQL：G01–G13 为 12 pass／1 fail，exit1，8763.794259 ms。** 精确反例为 `MGW_UNSUPPORTED_TTL_ACCEPTED_HOOK_3600_SECONDS_RPC_OK`：旧登记接受 3600，实际本地 Hook 输出寿命 3600 的合成 claims，RPC 也完成读取／COMMIT。没有 JWT 签名／Auth 发行或云端请求；失败原样保留，没有 skip／减断言。
+- **收紧 CHECK 后：G01–G13 为 13 pass／0 fail／cancelled／skipped／todo，exit0，8967.890576 ms。** 两轮均 cleanup_confirmed=true、timed_out=false；最终 PG170011、TCP 空、fsync／sync on、hook_connections=0、network_denials=0。复用已安装固定 PG／pg，无安装、依赖或 runner 变更。
+
+**边界不变：** 仅候选 SQL、G 测试、本说明与 PROJECT_STATE 四路径；V／H／D／R、P01–P12、真实 Auth／JWT／PostgREST／HTTP／托管事务／恢复与 CI 均不运行，旧结果不累计。没有新增公开来源抓取、连接器／目标读取、真实配置／会话／凭据访问或云写入／资源／费用／部署。六项显示声明（包括普通 access expiry=3600 秒）与 Hook「未配置」均保持不动、不升级为有效配置证明；本地硬上限不证明真实 Hook 已收紧签名令牌。原生资格检查至 COMMIT、实际事务／权限、可信交接／处置与独立恢复仍阻塞，`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变；本 fixture 仍不是托管迁移，不可粘贴到 SQL Editor。
 
 ## 3. 仍未建立的托管保证
 

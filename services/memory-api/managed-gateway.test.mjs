@@ -401,3 +401,40 @@ test('G12 client_id presence cannot enter the gateway RPC, including before call
   ok(request(), await read(request(), { gateway }));
   assert.equal(await cursors(), 0); await clean();
 });
+
+test('G13 registration cannot raise the gateway lifetime ceiling above 300 seconds; smaller limits and ordinary claims remain intact', async () => {
+  await enroll();
+  const registry = async () => (await admin().query('SELECT to_jsonb(g)::text AS body FROM pi1_mgw_control_v1.gateway g')).rows[0].body;
+  for (const ttl of [3600, 301]) {
+    const before = await registry();
+    const attempt = await settled(admin().query('UPDATE pi1_mgw_control_v1.gateway SET max_token_seconds=$1,credential_epoch=credential_epoch+1', [ttl]));
+    if (!attempt.error) {
+      // Red-path diagnostic only: legacy SQL really issues long claims AND lets them complete the RPC, then must fail.
+      const input = claims(); input.exp = input.iat + 3600;
+      const unsafe = await issue(input);
+      ok(request(), await read(request(), { gateway: unsafe }));
+      assert.fail('MGW_UNSUPPORTED_TTL_ACCEPTED_HOOK_' + (unsafe.exp - unsafe.iat) + '_SECONDS_RPC_OK');
+    }
+    assert.equal(attempt.error.code, '23514');
+    assert.equal(attempt.error.constraint, 'gateway_max_token_seconds_check');
+    assert.equal(await registry(), before, 'MGW_REJECTED_TTL_MUST_NOT_CHANGE_REGISTRATION_OR_EPOCH');
+    assert.equal(await cursors(), 0); await clean();
+  }
+  for (const ttl of [60, 300]) {
+    await admin().query('UPDATE pi1_mgw_control_v1.gateway SET max_token_seconds=$1,credential_epoch=credential_epoch+1', [ttl]);
+    const epoch = await registryEpoch();
+    for (const upstreamTtl of [120, 3600]) {
+      const input = claims(); input.exp = input.iat + upstreamTtl;
+      const gateway = await issue(input);
+      assert.equal(gateway.role, role); assert.equal(gateway.exp - gateway.iat, Math.min(ttl, upstreamTtl));
+      assert(gateway.exp - gateway.iat <= 300);
+      assert.deepEqual(gateway.pi1_gateway, { profile, generation: machine.generation, credential_epoch: epoch });
+      ok(request(), await read(request(), { gateway }));
+      await assert.rejects(read(search({ limit: 2 }), { gateway: { ...gateway, exp: gateway.iat + ttl + 1 } }), gateError);
+      assert.equal(await cursors(), 0); await clean();
+    }
+  }
+  const ordinary = claims({ sub: subjects.a, session_id: S.sessionA }); ordinary.exp = ordinary.iat + 3600;
+  const before = await registry(); assert.deepEqual(await issue(ordinary), ordinary);
+  assert.equal(await registry(), before); assert.equal(await cursors(), 0); await clean();
+});

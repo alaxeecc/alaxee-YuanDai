@@ -36,7 +36,8 @@ CREATE TABLE pi1_mgw_control_v1.gateway (
   enabled boolean NOT NULL DEFAULT false,
   state text NOT NULL DEFAULT 'isolated' CHECK (state IN ('active','isolated','revoked','refresh_pending')),
   valid_from timestamptz NOT NULL, valid_until timestamptz NOT NULL CHECK (valid_until > valid_from),
-  max_token_seconds integer NOT NULL DEFAULT 300 CHECK (max_token_seconds BETWEEN 60 AND 3600)
+  -- Gateway-only ceiling: registration must never inherit a longer ordinary Auth token lifetime.
+  max_token_seconds integer NOT NULL DEFAULT 300 CHECK (max_token_seconds BETWEEN 60 AND 300)
 );
 -- A projection used solely to exercise a future native-session check. No real Auth schema is read or changed.
 CREATE TABLE pi1_mgw_native_fixture_v1.sessions (
