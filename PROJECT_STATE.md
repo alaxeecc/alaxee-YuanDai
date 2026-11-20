@@ -1,5 +1,16 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：[B的native必要依据矩阵与默认拒绝约束](services/memory-api/MANAGED_GATEWAY_NATIVE_EVIDENCE.md)已形成：无效拒绝，缺失／不能确认也不放行；不再让用户逐项决定技术参数。新纯合成清单检查N01–N14为14/0，**即使清单全满足，真实权威／授权／native资格／托管准入仍恒false**。原B允许在途窗口、原严格witness／exit2与登记／业务／TTL／custody边界不变，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
+
+## 当前唯一工作单元：B的native必要依据与非授权合成清单（已完成；不接线真实服务）
+
+- **范围／计划：** 用户明确B本地研究后又要求无必须决策事项不要停止，Agent负责技术判断。在dbb7eb2上只读核治理／Git与原Draft／既有源码结论／原gate；Act仅新增managed-native-evidence-study.mjs、其test及MANAGED_GATEWAY_NATIVE_EVIDENCE.md，前向补候选§6.12／本状态五路径。零新公开抓取，不复核同源凑数、不复制Auth算法；列11项已知必要义务与六类最少来源，不宣称全程序／最小／穷尽native覆盖。
+- **实际交付／验证：** 研究标签managed-native-evidence.v1-local-study从属既有B语义。纯bytes／复用未改raw-JSON decoder，闭合结构、完整义务／依赖集、元组／请求／入口与末尾阶段／业务barrier／观察快照／有效策略revision逐源绑定；无效、缺失、unknown、不当NA与错来源阻断，只有显式策略依据能裁去条件依赖。两项node --check通过；新纯Node套件完整一次，**N01–N14：14 pass／0 fail／cancelled／skipped／todo，exit0／218.121864ms，Node22.22.3，无stderr**。不累计旧PG／G／V／H／D／R数。所有结果source_authority_established／reference_coverage_complete／authorization_granted／real_native_eligibility／hosted_admission／operational_profile_added／strict_currentness_through_commit／duration_bound_proven恒false；matching labels不证明真实性／新鲜性，N12明确同标签可重放局限，不是runtime授权器。
+- **保留／下一边界：** 原native投影不是auth.sessions，claims无client_id不等于native非OAuth；refresh家族／session／access资格不等价，未知刷新仍隔离不回退。原SQL／Hook／RPC／custody／原strict witness与exit2／B时序研究／适配器／PI-1.4–1.6／旧契约／依赖lock／工作流／冻结报告不改不跑，零PG／Auth／JWT／PostgREST／HTTP／恢复／CI／安装。真实最后观察与判定对应关系、数据／进程有效策略关联／ACL、可信交接与Secret生命周期、独立当前性／恢复仍未建立，共享根≠独立根P01；不以较早快照放宽B，不靠更多合成清单替代权威来源。下一先审现有官方组件的窄化来源与关联可能性，仅公开／本地设计；新访问／资源／保证取舍集中决策。
+- **权限／交付：** 无连接器／真实项目／配置值／用户session／业务或记忆／凭据／JWT／JWKS／key／Secrets／日志／账单读取，无登录／刷新／支持工单／云资源／binding／账号／Hook创建／费用／部署／CI／Ready／合并。六显示声明与Hook「未配置」保留；目录／Auth-health／两次CI许可仍已消费，连接器启用不续权，workflow424704588仍停用。父提交`dbb7eb2045d270720ddd4d2578bbf35a4c5445f9`，固定`arena/ea1d33df-alaxee-personal-intelligence`独立提交／推送及原Draft PR6评论交付，原正文109547bytes不动，实际SHA／远端以Git与交付评论为准；十一操作、E01/E03/E04/E07、整个PI-1／PI-2和真实服务均未因此验收。
+
+## 前置B六时序研究检查点（dbb7eb2，历史；允许窗口与原反例均保留）
+
 > 当前检查点：用户已明确选择 **`gateway_commit_guarantee_decision=approve_checkpoint_local_design`（B）**，并完成[单独命名的本地最终检查语义研究](services/memory-api/MANAGED_GATEWAY_CHECKPOINT_STUDY.md)。CP1–CP6区分检查前必须拒绝、检查后允许在途提交和仍保留的登记提交排序；**exit0只表示研究预期被观察，不是原严格候选修复或托管准入**。原严格witness及exit2保持逐字不变，真实项目／Hook仍不动，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
 
 ## 当前唯一工作单元：B最终检查语义与六时序本地研究（已完成；只准本地、不是真实接入）

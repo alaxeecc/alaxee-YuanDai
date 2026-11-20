@@ -436,3 +436,13 @@ B 是**真实安全语义放宽的候选研究许可，不是一次上线批准*
 两个node --check通过；完整研究仅一次，**exit0／9242.92733ms／local_study_completed=true／admission_accepted=false／strict_candidate_repaired=false／cleanup_confirmed=true／timed_out=false**。PG170011／TCP空／fsync与sync on／network_denials0，无stderr。两项额外参数／缺runner标记入口控制各预期exit1、未进入PG启动路径；不计准入通过数。研究exit0不是把原witness的exit2变绿：原两脚本逐字保留且未重跑，输出仍明确strict_native_currentness_through_commit=false／claims_currentness_through_commit=false／duration_bound_proven=false／hosted_admission=false／real_native_eligibility=false。
 
 本轮只两新MJS、独立研究说明、本说明与PROJECT_STATE五路径；原SQL／Hook／RPC／custody／fixture／原launcher／适配器／PI-1.4–1.6／依赖lock／工作流／冻结报告均不改；本研究加载原SQL并执行原RPC，不执行Hook／custody，不改或重跑原G／V／H／D／R／P01–P12套件，无新增公开源／真实项目／Auth／JWT／PostgREST／HTTP／恢复／CI、云资源／费用／部署。B只完成局部设计与合成观察，真实native事实／有效策略／ACL、可信交接与独立恢复等仍缺；下一在B范围内设计最终检查所需的最小权威输入与缺依据拒绝，不再试图把原生行锁包装成直到持久COMMIT保证。父提交`78672e33ace3f797bca56e3b92587aab3f9a93c0`，固定分支／原Draft PR6独立交付、正文保留；**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变，Hook及真实接入仍不启用。**
+
+<a id="native-evidence-obligations"></a>
+
+### 6.12 B 的必要依据矩阵与合成清单检查：缺失／无法确认不放行
+
+用户进一步要求普通技术判断由Agent负责，无必须决策事项不用停下。本轮在B本地研究／既有低风险持续委托内形成[必要依据与默认拒绝规则](MANAGED_GATEWAY_NATIVE_EVIDENCE.md)，研究标签`managed-native-evidence.v1-local-study`。复用§6.2／6.9已有固定源码结论，零新增公开抓取；列11项已知必要义务、user／session／factors／peer_sessions／policy／revocation六类来源及最少敏感面，不声称已证明最小／穷尽全部native语义，不复制Auth失效公式。
+
+新增纯合成清单检查器与14组定向测试：显式无效、缺失／unknown、错元组／请求／阶段／业务等待后的检查点／快照／策略版本均不得满足清单；不适用须显式策略依据，不能拿控制台never／off或claims／health替代。全部正面假设也只返回synthetic_requirements_satisfied，source_authority_established／reference_coverage_complete／authorization_granted／real_native_eligibility／hosted_admission／operational_profile_added／strict_currentness_through_commit／duration_bound_proven恒false。同标签可重放的局限在N12显式保留，matching labels≠真实性／新鲜性，不能接线为runtime授权器；真实观察与判定的检查点关系、数据／进程策略关联仍未建立，不把较早快照冒称最后检查通过。
+
+两项node --check通过；新纯Node套件仅一次，**N01–N14：14 pass／0 fail／cancelled／skipped／todo，exit0／218.121864ms／Node22.22.3／无stderr**。只改两新MJS、独立说明、本候选／PROJECT_STATE五路径；原SQL／Hook／RPC／custody／原strict witness及exit2／原B时序研究／适配器／依赖lock／工作流／冻结报告不改不跑，无安装／PG／Auth／JWT／PostgREST／HTTP／恢复／CI／目标访问／资源／费用／部署，不累加旧通过数。下一需现有官方组件内窄化权威来源及关联依据，先公开／本地设计，不靠堆更多合成清单替代；若进入新访问／资源／保证边界再集中决策。父提交`dbb7eb2045d270720ddd4d2578bbf35a4c5445f9`，固定分支／原Draft PR6独立交付、正文保留；**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变，Hook保持未配置、真实接入关闭。**
