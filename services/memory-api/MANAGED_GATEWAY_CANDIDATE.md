@@ -1,6 +1,8 @@
 # 托管 Auth 网关候选：本地 SQL 实现与凭据生命周期边界
 
 > **`LOCAL_SYNTHETIC_ONLY`：已实现并验证一个新的本地候选，不是已接通的 Memory API。** 真实项目仍为 [`HOSTED_ADMISSION_NOT_ESTABLISHED`](POSTGREST_READ_INTEGRATION.md#hosted-admission-review)。没有启用 Hook、创建真实服务主体／会话、读取凭据、部署 Worker／Durable Object 或触发 CI。
+>
+> 后续[原生当前性与可信交接准入复核](#native-admission-review)已取得新批准的 **1 次 Auth 健康元信息**：服务自报 `v2.198.0`／`ACTIVE_HEALTHY`。仅这一读取已完成且许可用尽，不是配置／会话／Hook／托管服务验收；公开同名 tag 的定向复核与仍缺依据见 §6。
 
 用户明确批准 `managed_gateway_candidate_local_act → approve_managed_gateway_local_slice`：实现仓库内 Hook、可信服务登记和同一 get/search 事务的网关 gate，进行必要的临时 PG 合成验证，沿用原 Draft PR 交付。**共享项目 Auth 签发根只作为不同的新候选接受，不追认与原独立根 P01 等价。** 原适配器、PI-1.4–1.6／读取 SQL、P01–P12 和冻结报告均不修改；真实 Auth／项目／Secrets／云资源／费用／部署许可不包含在内。
 
@@ -90,3 +92,68 @@ SQLite 的事务不能和外部 Auth refresh 一起提交；一个对象也不�
 前置 SQL 单元沿固定分支 `arena/ea1d33df-alaxee-personal-intelligence`，父提交 `65364cbc8afe973e55e26c553888b83779bf8003`，已由 `920790364770c3a9a6c95c1cc8959e2561e39f33` 经原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 独立提交／评论交付。本次凭据保管单元以前述 `9207903` 为父提交，仍只同一固定分支／原 Draft PR 交付，不改旧正文、不 Ready／合并／部署；本次实际提交 SHA 以 PR 交付评论和 Git 回读为准。
 
 本地新增风险已有上述验证，不为堆数量继续重跑旧套件。下一步应集中审查真实原生签发／session 当前性、有效事务配置的安全核对途径，以及最小 Auth／对象权限／凭据生命周期准入与失败停点；必要真实访问／资源动作须取得对应授权，已消费目录读取和两次 CI 许可均不续用。**在这些依据建立之前，本候选不能接到真实记忆或作为已可用云服务。**
+
+<a id="native-admission-review"></a>
+
+## 6. 原生当前性、有效配置与首次可信交接：准入复核
+
+### 6.1 本次范围与唯一新增目标读取
+
+这是前述局部实现后的证据收口，不是新的 Auth／SQL／DO 实现或托管迁移。沿既定低风险仓库委托记录公开源码结论、必要前向说明与状态；不改代码、SQL、依赖／lock、P01–P12、工作流或冻结报告，不改变共享签发根与原独立根的区别。上轮只读审查结论在此落入仓库；没有把一般“继续”解释成真实配置／数据访问许可。
+
+2026-11-17，用户新选择 **`managed_gateway_auth_version_read → approve_auth_health_once`**，仅允许对先前已唯一核实、与 Start 分离的专用记忆目标读取一次 Auth 管理面健康元信息。实际调用 `get_project_health` **1 次，services 仅为 `["auth"]`**，返回且只返回一个 auth 项：`status=ACTIVE_HEALTHY`、`healthy=true`、`error=null`、`info.name=GoTrue`、`info.version=v2.198.0`。没有重新列项目／get_project、SQL、其他服务健康读取或失败后的补探；**本项 1/1 已用完**，不续用早前目录或 CI 许可。这里只保存上述有限汇总，不提交目标 ref／host／组织 ID 或连接器原始响应。
+
+这是一次真实目标管理面读取，不写成“云访问 0”。它不是登录／刷新／用户／会话读取，不含完整 Auth 配置、JWT／JWKS、key／Secrets、日志／账单或记忆；没有任何云写入、资源／账号／session／Hook 创建、费用或部署。`ACTIVE_HEALTHY` 不证明配置、签发成功、长期可用性、费用或恢复。**版本字符串是服务自报，不是部署二进制摘要、补丁清单或所有实例一致性的证明；没有读出实际 PostgREST 版本。**
+
+### 6.2 对齐自报版本的固定公开源码，不把版本号当准入
+
+官方同名 tag `v2.198.0` 解析到 **`387e91f37e00b64b9060352988066bbb685f6e45`**。只把它作为与自报版本对应的公开参考，不能据此断言目标逐字运行该提交。本次针对下表 7 文件核 decoded size、Git blob SHA-1 与 SHA-256，并与前置 `v2.197.0`／`4eee58f296d9698a1c2c0ae14d7a0b379c7622d3` 的已核摘要比较；3 个变化文件补读定向差异及相关片段。全部只在内存处理，没有保存／执行供应商代码、安装依赖或运行 Auth；**不是整个版本差异或供应链安全审计。**
+
+| `supabase/auth` 固定文件 | bytes | SHA-256 | 与前置已核文件 |
+|---|---:|---|---|
+| `internal/models/sessions.go` | 14030 | `955c8cc20bd534973a6b5dcce9bffa06886fc931331a199755bf9cad43f51ab0` | 有变化，定向复核 |
+| `internal/models/refresh_token.go` | 5908 | `d9618f9b927c45262159a24b00f4266a950f0e32fc90ca98a100b6b301d47cf2` | 字节相同 |
+| `internal/models/user.go` | 38985 | `adf6685fc2cb6f1bf849fc89fe2f926a37711d097163b36ac2c44747e292158a` | 有变化，定向复核 |
+| `internal/api/logout.go` | 1691 | `de117309d7e81c12cc4ee8152060bc3b5e8d8279e7f3dd6faa6b72fd8c4c3c76` | 字节相同 |
+| `internal/api/token_refresh.go` | 1675 | `cb42859267f8878c01263175cc6276e6cdd6d48f100bc6da4d00cd1878fe7c97` | 字节相同 |
+| `internal/conf/configuration.go` | 55430 | `1b309af54de1048e409c17baacf3bb36df5af46a1daec062bdfb75ab7bbddfc7` | 有变化，定向复核 |
+| `internal/tokens/service.go` | 38240 | `03f7185ad7055dee171b03aac2076203635409fcc314dc987f880626aefcd8e9` | 字节相同 |
+
+与本候选直接相关的结论：
+
+- **会话行存在性不足。** [`CheckValidity`](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/models/sessions.go#L205-L239)检查 NotAfter、Timebox、InactivityTimeout、AllowLowAAL；[`SessionsConfiguration`](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/conf/configuration.go#L275-L298)还包括 SinglePerUser／Tags。刷新路径另查[用户封禁／缺 session](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/tokens/service.go#L213-L267)，并在单会话模式下比较[同 tag 其他有效会话的刷新时间](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/tokens/service.go#L316-L368)。最高可达 AAL 来自[用户已验证 MFA factors](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/models/user.go#L730-L740)。不能把本地 active／expires_at 投影机械改名为 `auth.sessions`；实际策略与所需最小读取权限均未建立。
+- **撤销路径并非一种。** [登出模型](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/models/sessions.go#L363-L380)删除相应 session；旧式 [RevokeTokenFamily](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/models/refresh_token.go#L86-L109)更新 refresh token 的 revoked，而新式计数器错误复用的[部分分支会删除 session](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/tokens/service.go#L481-L595)。父 token／有限复用例外不授权本模块在未知结算后重试。refresh 算法、升级比例、rotation、reuse interval／allow-reuse 均是[运行配置](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/conf/configuration.go#L925-L937)，目标取值未知；不需要也不允许为此读取 token 明文或会话 HMAC key。
+- **不能忽略版本差异。** `sessions.go` 新增 OAuth 会话分类，低 AAL 批量失效 SQL 改为包含 `aal IS NULL` 且排除 `oauth_client_id IS NOT NULL`；`user.go` 新增密码重加密条件写及密码行锁方法；配置文件主要新增 OTP 相关项。相关片段有定向复核，但没有据此采用密码登录／OTP 或推断目标账号行为。[7 文件以外的变化](https://github.com/supabase/auth/compare/4eee58f296d9698a1c2c0ae14d7a0b379c7622d3...387e91f37e00b64b9060352988066bbb685f6e45)未作完整审计。
+- **自有登记锁仍不等于原生撤销排序。** Auth 的[refresh 事务](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/tokens/service.go#L269-L315)和 [`FOR UPDATE SKIP LOCKED`](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/models/sessions.go#L275-L305)并不使用我们的 advisory lock。仅在末尾再 SELECT，仍不能排除该检查之后至 COMMIT 的原生变化；仅补一个行锁也没有证明其他会话／MFA／用户与配置变化、锁序及等待上界全部覆盖。没有添加 Auth 表触发器或扩大权限假装平台已配合，真实当前性仍未成立。
+- **既有 JWT exp 优先规则应保留。** Hook 后的 claims 被[实际签名](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/tokens/service.go#L688-L759)，而 refresh 的[响应期限字段](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/tokens/service.go#L633-L640)取函数返回的 expiresAt，不能拿这些 metadata 代替 Hook 修改后 JWT 的 exp。这里是源码依据，不是一次真实签发／刷新成功。
+
+### 6.3 托管有效配置：白名单与当前不可用的读取路径
+
+PostgREST 14.18 固定参考 `6fafa601d13b15f9875e3a70e733ddd6f38f633e` 内存在值得明确标注的**文档／实现不一致**：[配置文档](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/docs/references/configuration.rst#L516-L543)将 `db-tx-end` 列为 Reloadable=N，但 [`Config.Database`](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/src/PostgREST/Config/Database.hs#L45-L72)读取名单包含 `db_tx_end`；[`Config`](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/src/PostgREST/Config.hs#L364-L373)解析四种事务结束模式，[配置重载](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/src/PostgREST/AppState.hs#L387-L426)替换运行配置，[请求处理](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/src/PostgREST/App.hs#L128-L138)重新读取它。前置记录“文档标 N”保留为所读文档事实，**不能升级成“托管一定不可重载”或“ALTER ROLE／NOTIFY 已经生效”的结论**；也没有实际执行重载。
+
+[`Preferences`](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/src/PostgREST/ApiRequest/Preferences.hs#L130-L172)按 AllowOverride 决定是否采用 tx 偏好，[事务结束代码](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/src/PostgREST/MainTx.hs#L242-L252)可将成功查询的事务标为 rollback。因此 HTTP 200、单个 `current_setting`、没有 `Preference-Applied` 或客户端发 `Prefer: tx=commit` 都不是完整有效配置／提交证明。get/search 本身有受控游标写入，不能把“只读业务”当作忽略事务结束的理由。没有改原固定 commit／不允许请求覆盖的候选要求。
+
+| 后续需要的非秘密依据 | 当前状态与取证限制 |
+|---|---|
+| Auth 实际版本与来源 | 已有本次管理面自报 v2.198.0；公开同名 tag 已定向对齐，部署构建身份仍未证明 |
+| Auth 会话／刷新策略与 Hook | 上述 Sessions／Security 的相关有效值、JWT 期限、Hook 是否启用及受信任函数定位；值与生效来源／时间均未知，不取 Hook secret、完整 URI 凭据、密码、token 或 HMAC key |
+| PostgREST 事务／身份／暴露面 | 实际版本、有效 db-tx-end 与偏好覆盖、READ COMMITTED、配置来源／重载状态、具名角色／schema／旧入口权限映射仍缺；不从空目录设置、健康或上游默认推断 |
+| DO 与可信运维边界 | 唯一 namespace／稳定对象 binding、初始交接与处置调用者权限、wrapping key 的受控生命周期及旧执行者排除未实现；只需权限／过程依据，不在报告索取 secret 值 |
+
+本次重新发现的连接器工具中，`get_auth_config` **只接受 project_ref，没有字段投影**；固定 [Management OpenAPI](https://github.com/supabase/supabase/blob/d7ead91b9fb4de21a077cc31323fe6e7f34caceb/apps/docs/spec/api_v1_openapi.json)的完整 Auth 配置响应类型包含 SMTP／provider／Hook 等敏感字段，PostgREST 配置 GET 也可能包含 jwt_secret。两者均未调用；不“先读完整响应、再过滤显示”，不以 PATCH 回显、数据库日志、密钥列表或新业务端点探测绕过。此次健康读取是明确批准的另一种管理面操作，**不是配置白名单投影，不能补上述策略／事务值**。
+
+后续只接受经过核实的服务端字段投影，或项目管理员／平台支持在发送前整理的非秘密白名单证据；必须区分控制台／配置声明与真实运行生效依据，不把截图或自填值自动当跨所有实例的证明。**当前尚未建立可执行的安全自动配置取证路径。** 不能为补缺而扩大到全量配置或再消费旧目录许可；也不为健康接口再探其他服务。取得新权限、对应渠道和足够有效性依据之前维持关闭，不要求注册新供应商或以更多相同本地通过数代替。
+
+### 6.4 首次可信交接与不确定故障：必须另行满足的准入
+
+1. **指定身份，不自动收编新登录。** 由受信任控制面核实专用非匿名 subject／指定 native session 及其当前资格，登记新的 generation／递增 epoch。UUID、未验签输入、metadata 或“第一次看到它”都不是资格。当前 custody 只发送 refresh_token，没有 OAuth client 认证；固定 Auth 的 [OAuth session 刷新检查](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/tokens/service.go#L298-L314)要求匹配 client。不能任意交接 OAuth-client session，也没有批准／选定真实账号创建与首次登录方式。
+2. **明确的一次性可信通道，而非 env 自激活。** 当前[存储初始化](credential-custody/storage.mjs)仍只生成 isolated/version 0，[内部类](credential-custody/custody.mjs)没有交接／重置方法。将来须设计并批准只对指定对象／配置／tuple／版本生效、持久防重复、可撤回且不向普通 runtime 授予重新登记能力的最小交接通道；不建公共 token／通用管理员服务，不把本地 unsafe seed 当产品 API，不直接手改平台 Auth 表或复制凭据到 Git／聊天。通道尚未实施，不能仅打开 enabled 就宣称可用。
+3. **初始提升同样不能绕过 pending。** 若首次取得网关能力需要一次外部 refresh，必须先有可持久追踪的交接／pending、op 与基础版本；不能在另一个脚本里盲刷新后把“只有确定结果”的样本塞进 DO，掩盖未知崩溃窗口。跨 Auth／DO／PG 不存在本次已证明的原子提交或 exactly-once，原 §4 要求不变。
+4. **停止发布与撤销授权分开确认。** 可信处置先阻断正常发布；若要求已外发旧 bearer 也不能进入候选 RPC，还须可信登记停用／隔离并递增 epoch，确认 COMMIT，再处理旧 native session 与必要的新 tuple／交接。原生撤销未确认就不能称 Auth 撤销完成；登记修改也不证明所有旧入口已排除。任何一侧结果未知都不继续激活，不以旧的 generation／epoch 组合重开旧凭据，不让 runtime 清除原 pending；没有把每次正常刷新改成更换登记 generation／epoch。
+5. **恢复不是普通重新登记。** DO／数据库旧快照或失去独立当前性时，仍须独立恢复准入与旧执行者排除证据；新 session、新 key、健康状态或本地 version 递增都不能恢复原已撤权能力。没有恢复真实数据、演练云端故障或扩大既有权限。
+
+### 6.5 交付与下一硬停点
+
+本次仅本说明、[PostgREST 说明](POSTGREST_READ_INTEGRATION.md#hosted-admission-review)的前向澄清及 [PROJECT_STATE](../../PROJECT_STATE.md)三份 Markdown；父提交 `2b1e3ff35b7a09af87cf67f02f1b84330ab9f3ea`，同一固定分支／原 Draft PR #6 独立文档提交与评论交付，不改原正文、不 Ready／合并／部署。只做有限文档／链接／历史保持／diff 与交付状态检查，不产生新的运行测试通过数。G／V／H／D／R 保持各自历史结果，P01–P12／真实 Auth 刷新／托管事务集成／恢复与 CI 均不运行；两次 CI 许可已消费、workflow 维持停用。
+
+已完成的是：明确当前参考版本、原生当前性的具体缺口、事务文档／实现差异、不可越过的配置读取边界及可信交接条件；**不是这些条件的生产实现或验收**。下一硬停点是取得确切且获准的白名单有效配置证据与必要最小权限依据，然后才提出一个真实 Auth／Hook／受限 RPC／内部 DO 的有界合成身份联调方案；没有这些依据，不直接创建主体／Hook／角色／对象／Secret、开启 Data API 或部署。十一操作、独立加密备份／E01/E03/E04/E07、整个 PI-1／PI-2 与真实记忆服务仍未验收。

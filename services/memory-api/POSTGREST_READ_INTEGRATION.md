@@ -193,6 +193,8 @@ Data API 的开关／实际暴露列表、实际 PostgREST 版本／事务结束
 - 同一规范的 PATCH 仅列 `db_schema`、`max_rows`、`db_extra_search_path`、`db_pool`、`db_pool_acquisition_timeout`、`db_pool_max_lifetime`、`db_pool_max_idletime`；未列本地使用的独立 JWT 信任根／audience、`db-config=false` 或 `db-tx-end`。这只限定已核公开接口的证据，不证明平台所有其他配置途径都不可能；没有调用 PATCH。
 - 固定 [PostgREST 14.18 配置源码文档](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/docs/references/configuration.rst#L516-L543)把 `db-tx-end` 默认列为 commit、**Reloadable=N**，另列可允许客户端偏好覆盖的模式。不能拿上游默认当目标有效值，也不能以一次 ALTER ROLE／NOTIFY 推定已切换。完整 HTTP 200、no-store、真实事务提交、延迟故障与丢回复处理仍须对应实际托管 profile 的证据；SQL 函数自报或本地组件通过均不补足。
 
+> 后续[原生当前性／配置准入复核 §6.3](MANAGED_GATEWAY_CANDIDATE.md#native-admission-review)发现：同一固定版本的数据库配置名单、运行配置重载与每请求读取代码包含 `db_tx_end` 处理路径，与上述文档 Reloadable=N 标注存在不一致。保留“文档标 N”的原始观察，但不能据此断言托管不可重载，也不能反向断言目标已生效；实际目标版本／有效值／覆盖路径仍缺依据，没有执行配置写入或重载。
+
 关键公开文件均按固定 ref 核 decoded size／Git blob SHA-1 并计算 SHA-256，内容只在内存阅读，未安装／执行／提交供应商源码。便于复核的核心摘要：
 
 | 文件 | bytes | SHA-256 |
@@ -220,3 +222,5 @@ Data API 的开关／实际暴露列表、实际 PostgREST 版本／事务结束
 用户随后批准 `managed_gateway_candidate_local_act → approve_managed_gateway_local_slice`，接受共享项目签发根**仅作为新候选而非原独立根的等价替换**。已交付[托管 Auth 网关本地候选](MANAGED_GATEWAY_CANDIDATE.md)：受限 Hook、默认关闭的专用 subject／指定 session／generation／epoch 登记、解释 p_identity 前及原 get/search 之后的同事务 gate、登记锁持有到 COMMIT 与本地 epoch 防复活；原业务 SQL／适配器／P01–P12 均不修改。G01–G09 在新临时 PG17.11 实际 **9 passed／0 failed，exit 0，cleanup_confirmed=true，network_denials=0**，不是 Auth／JWT／PostgREST／HTTP 验证，也不是 P01–P12 的代跑结果。
 
 后续另获 `managed_gateway_credential_custody_local_act → approve_local_credential_custody` 批准，已实现[默认关闭的内部单 DO 凭据保管候选](credential-custody/README.md)：全部取得入口短 gate、refresh 前原子 durable pending／base version／tuple binding／op 与 sync、完整验签后整套新密文／递增版本持久化才发布；不确定时不发旧 JWT、不盲重试，无公开 token／管理 RPC。官方本地 workerd／SQLite 的 V01–V10 **10 passed／0 failed，exit 0，cleanup_confirmed=true**，含在途进程终止／新 runtime 读取同一 pending；不是托管复制／PITR、生产交接或外部 refresh exactly-once。未创建云 DO／binding／Secret，上述本地许可不续用目录读取／CI、不授权真实 Auth／会话／Hook／Secrets／云写入／费用／部署。§7 的实际项目观察与 `HOSTED_ADMISSION_NOT_ESTABLISHED` 不变，真实接通依然关闭。
+
+此后用户新批准 `managed_gateway_auth_version_read → approve_auth_health_once`，已完成**唯一专用目标、services 仅 `["auth"]` 的 1 次管理面健康读取**，自报 GoTrue `v2.198.0`／`ACTIVE_HEALTHY`；1/1 许可已用完，无追加 SQL／项目／其他服务读取。已按[同名公开 tag 定向复核并收口交接准入](MANAGED_GATEWAY_CANDIDATE.md#native-admission-review)，不把健康／版本当部署构建身份、会话策略／Hook／事务配置或当前性证明。完整 Auth 配置无字段投影，未读取；没有登录／刷新、用户／会话／凭据访问或云写入。前述 §7 当时“版本未知”的历史事实保留；现仅补这一有限 Auth 自报版本，PostgREST 版本及 `HOSTED_ADMISSION_NOT_ESTABLISHED` 不变。本次仅三份 Markdown 的文档核对／原 Draft 交付，没有新运行通过数或 CI。

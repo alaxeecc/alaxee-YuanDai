@@ -1,5 +1,21 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：已完成[原生会话当前性／有效配置／首次可信交接的准入证据收口](services/memory-api/MANAGED_GATEWAY_CANDIDATE.md#native-admission-review)。新获准的 **1 次仅 Auth 管理面健康读取**返回 GoTrue 自报 `v2.198.0`／`ACTIVE_HEALTHY`，许可 **1/1 已用完**；已对齐同名固定公开 tag 的 7 个相关文件。仅新增版本元信息与具体缺口，不是配置／当前性／真实刷新或交接实现，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变**。
+
+## 当前唯一工作单元：原生 Auth 准入证据收口（限定元信息完成；白名单有效配置仍阻塞）
+
+- **范围与新许可：** 上轮只读审查后按“继续”和既有低风险仓库委托，仅记录已核公开结论、最小证据与失败停点，不扩展实现或安全保证。发现可精确筛服务的管理面接口后，用户另选 `managed_gateway_auth_version_read → approve_auth_health_once`：只对先前已唯一核实、与 Start 分离的专用记忆目标调用 `get_project_health` 1 次，services 仅 `["auth"]`。实际仅一个 auth 项，status=ACTIVE_HEALTHY、healthy=true、error=null、info.name=GoTrue、version=v2.198.0；没有追加列表／详情／SQL／其他服务健康或失败补探。新许可已消费，不续用任何目录或 CI 许可。实际云管理面读取为 1，不声称云访问 0；不提交目标 ref／host／组织 ID 或连接器原始响应。
+- **公开版本对齐与边界：** 官方 v2.198.0 tag 指向 `387e91f37e00b64b9060352988066bbb685f6e45`；7 个固定文件核 decoded size／Git blob／SHA-256，4 个与前置已核版本逐字相同、3 个变化文件定向复核。会话期限／空闲／低 AAL、单会话 tag／最近刷新、用户封禁与 MFA、两类 refresh 撤销不能简化成 session 行存在；同名 tag 也不证明目标二进制／补丁／所有实例一致。没有保存／执行 vendor 源码、安装或运行 Auth，不声称整个版本或供应链审计。
+- **当前性与事务缺口：** 自有登记 advisory lock 不覆盖 Auth 写入，末尾检查至 COMMIT 的原生变化仍未排除；机械换表名或补一把行锁没有证明完整锁序／策略／等待边界。固定 PostgREST14.18 文档 db-tx-end 的 Reloadable=N 与同版配置读取／重载／每请求代码存在不一致，不能从前者推断托管不能调整，亦不能从后者宣称实际已生效。只发 Prefer:tx=commit／HTTP200／空设置不能证明有效事务配置；实际 PostgREST 版本及配置未知，原 commit／不许请求覆盖要求不改。
+- **安全取证与交接停点：** 连接器 get_auth_config 无字段投影，完整 Auth／PostgREST 配置类型含敏感字段，均未读取，不先取秘密再过滤。健康不是配置投影；安全自动白名单取证路径尚未建立，管理员／平台白名单证据也须区分声明与真实生效依据。新空 DO 仍 isolated/version0，enabled 不是交接；无初始 subject/session 创建方式、一次性可信通道／Secret 生命周期／处置实现。首次提升若需 refresh 同样须 durable pending；停止本地发布不等于旧 bearer 已在数据库撤销，须可信登记递增 epoch、确认 COMMIT，未知继续关闭。共享签发根与原独立根 P01 差异、独立当前性／旧执行者排除／恢复义务保持。
+- **实际改动与验证范围：** 只本状态、MANAGED_GATEWAY_CANDIDATE §6 及 POSTGREST_READ_INTEGRATION 的前向澄清，共三份 Markdown，原历史正文保留。仅有限文档／链接／UTF-8/LF/0644／范围与历史保持／diff／Git/PR/工作流核对；具体结果以实际命令与交付评论为准，没有新的运行测试通过数。原 G9／V10／H4／D20／R16 不重跑、不累计，P01–P12／真实 Auth 刷新／托管事务集成／恢复均未运行；无代码／SQL／fixture／契约／依赖／lock／工作流／冻结报告改动。workflow424704588 维持 disabled_manually，两次 CI 许可已消费，无第三次运行。
+- **未访问与未放行：** 除上述一次健康元信息外，没有真实用户／会话／业务／记忆／完整配置／JWT／JWKS／key／Secrets／日志／账单读取，没有登录／刷新／业务端点补探、云写入、账号／session／Hook／角色／函数／资源／binding 创建、费用／部署／Ready／合并。Worker20／Vercel12 未动且不可转移。十一操作、独立加密备份／E01/E03/E04/E07、整个 PI-1／PI-2 及真实记忆服务仍未验收；单一伙伴／壁纸世界与同一受治理云端记忆目标不变。
+- **交付与下一步：** 父提交 `2b1e3ff35b7a09af87cf67f02f1b84330ab9f3ea`，仅固定 `arena/ea1d33df-alaxee-personal-intelligence` 独立文档提交／推送，经原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) OPEN／Draft／base main／无父 PR 评论交付，保留原正文；最终 SHA／远端／检查结果以实际回读为准。下一硬停点是确切且获准的白名单有效配置与必要最小权限证据，然后才制定真实 Auth／Hook／受限 RPC／内部 DO 的有界合成身份联调方案。证据渠道或权限未落实就保持关闭，不再以同目的公开表／本地分数循环代替，不直接创建主体、开启 API 或部署，也不为普通文档核对重复索批。
+
+## 前置单 DO 凭据保管检查点（2b1e3ff，历史）
+
+> 以下完整保留原检查点；其“下一步审查／没有真实 Auth 元信息读取”等描述属于当时。当前仅新增上方这一次明确获准的 Auth 健康元信息与文档收口，不追认配置／凭据／会话／云写入准入，不续用目录、健康或 CI 许可。
+
 > 当前检查点：已实现[默认关闭的内部单 DO 凭据保管候选](services/memory-api/credential-custody/README.md)，状态仍为 **`LOCAL_SYNTHETIC_ONLY`**。官方本地 workerd／真实 SQLite 的 **V01–V10：10 passed／0 failed，exit 0，cleanup_confirmed=true**；覆盖全部取得入口 gate、refresh 前 durable pending／sync、整套新密文／递增版本落盘后发布、实际 SQL 写入中止、在途进程终止后同一 pending 阻断重试。无公开 token／管理 RPC、生产交接或云资源／部署，**`HOSTED_ADMISSION_NOT_ESTABLISHED`**、真实服务／恢复／PI-2 关闭状态不变。
 
 ## 当前唯一工作单元：内部单 DO 凭据保管（本地实现与定向验证完成；真实启用未准入）
