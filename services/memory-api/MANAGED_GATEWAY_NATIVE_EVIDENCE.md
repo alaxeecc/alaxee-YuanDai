@@ -105,3 +105,57 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin NODE_OPTIONS= NODE_DISABLE_COMPILE_CACH
 本轮无连接器／真实项目／配置值／用户session／业务或记忆／凭据／JWT／JWKS／key／Secrets／日志／账单访问，无真实登录／刷新、支持联系／工单、云资源／binding／账号／Hook创建、费用／部署或CI。既有一次目录／一次Auth-health及两次CI授权仍已消费，连接器启用不续权；Hook保持用户报告「未配置」，不修改普通登录或六项显示声明。
 
 同一固定 Arena 分支，父提交 `dbb7eb2045d270720ddd4d2578bbf35a4c5445f9`，独立提交／推送并在原 Draft PR6 评论交付，正文不改、不Ready／合并；具体SHA以Git及交付评论为准。**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变，十一操作、E01/E03/E04/E07及整个PI-1／PI-2均未因此验收。**
+
+<a id="native-source-review"></a>
+
+## 7. 后续公开来源审查：不能把 getUser 当作完整的最终 native 检查
+
+本节为 `edbfe75b18a478f04a2a843bfb930bbc28270b3d` 之后独立的文档单元，§1–6的“零新增公开源／14组测试”保留为前单元范围。本单元按持续低风险委托连续推进，不另问用户技术参数：只读核固定官方 Auth 的用户读取路由／认证调用链，与前述11义务及RPC时序对照；Act仅追加本节、候选§6.13与PROJECT_STATE三路径。**没有调用真实 getUser／GET /user，没有使用用户token或真实项目，也没有新的运行测试。**
+
+### 7.1 它提供一些真实服务端检查，但不满足这里的完整要求
+
+固定参考仍为 `supabase/auth@387e91f37e00b64b9060352988066bbb685f6e45`，不是目标构建或配置证明。定向读到：
+
+- [`api.go` 281–291](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/api/api.go#L281-L291)把 GET /user 接到 **requireAuthenticationAllowOAuthClient → UserGet**；注释明确为了兼容现有 getUser 而暂时允许 OAuth-client token。不能把别的 `/user` 写路径所用 requireAuthentication 的非OAuth限制搬过来当 GET 的保证。
+- [`auth.go` 34–64](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/api/auth.go#L34-L64)调用 authenticateBearerToken：提取bearer、经[配置的JWT parser／key选择](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/api/auth.go#L109-L141)解析验签，再load user/session，另拒绝已封禁用户。因此它不是仅在客户端解码JWT，也不是“什么当前状态都不看”。未审计依赖parser全部内部，不把该路径外推成本文完整claims配置或本地P01保证。
+- [`maybeLoadUserOrSession` 144–189](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/api/auth.go#L144-L189)查sub对应用户；仅当claims.session_id非空且非nil时查session，不存在则报错。所读函数没有强制所有bearer都带session，不提供登记generation／epoch或本候选的原业务授权。不能用sessionless请求的成功替代指定session当前性，也不能从这一点推断可以伪造有效签名。
+- [`UserGet` 64–78](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/api/user.go#L64-L78)核audience后返回context中的user，并不输出本请求的完整native资格／策略版本／最终检查回执。这里未审计完整user序列化字段，不声称它泄露全部秘密；但它不是本研究所需的最小非秘密布尔／版本投影，不能为本轮调查先取用户资料再过滤。
+
+| 与§2必要义务的对应 | 从所读 GET 路径可确定的有限结论 |
+|---|---|
+| user存在／封禁 | 查用户与IsBanned确有路径；仍不等于专用服务登记、非匿名或全部user_usable要求。 |
+| 指定session／非OAuth | 有session_id时查行，不是全资格；GET明确允许OAuth client，故成功响应不能证明session_non_oauth。 |
+| NotAfter／Timebox／Inactivity／AllowLowAAL／MFA关联 | 所追GET认证与handler未调用CheckValidity／HighestPossibleAAL来建立这些完整义务；不能因“服务端已验签”就认为有效策略已全部执行。 |
+| single-session／同tag peer比较 | 所追GET路径没有既有刷新分支的完整peer比较依据，不能拿它替代该义务。 |
+| 撤销映射／跨数据策略当前性／登记及原业务 | 没有取得这里所需的完整回执或事务关联；refresh-family、session存在与access资格区别仍保留。 |
+
+这是对已读调用路径的有界判断，**不是声称目标GET必然接受某个已失效token，也不是漏洞利用／全程序审计或所有官方端点都不可能满足的证明**；本轮没有发请求来试。当前性缺口不能由更多相同合成清单变成通过。
+
+### 7.2 管理端路径与RPC前后再查也不能当捷径
+
+[`middleware.go` 187–234](https://github.com/supabase/auth/blob/387e91f37e00b64b9060352988066bbb685f6e45/internal/api/middleware.go#L187-L234)的 requireAdminCredentials 对带session的管理者检查非OAuth、封禁和CheckValidity（Timebox／Inactivity／AllowLowAAL）；无session管理token跳过这部分，最后还须通过requireAdmin。**这段代码属于管理端，不是GET /user的校验。** 它检查的是来访管理者的认证上下文，不是向本候选提供任意目标session的完整资格回执；也未在此取得single-session完整比较。不能为了“借用更多检查”改用service_role、管理权限或扩大网关角色，原禁令不变。
+
+现有已核PostgREST事务边界也不能忽略：
+
+- Worker在RPC**之前**调用getUser，依据仍早于RPC内业务锁等待；native状态可在等待中失效，不能代替末尾检查。
+- Worker在RPC**响应之后**调用getUser，不能据其失败倒退已可能COMMIT的游标／事务。隐藏回复不等于回滚，丢回复也不授权重试旧refresh或使用旧access。
+- 即使某接口能返回更全的资格，也仍须建立它与**真实最后检查**的可信对应和失败关闭；本节未实现这种桥接，不靠请求ID／时间戳标签假装解决。原登记锁、READ COMMITTED、B检查后允许窗口与未证提交上界均不变。
+
+**Agent技术决定：不采用“每个RPC前／后调用getUser即可补齐native gate”的实现，不提议真实GET探测、增加管理权限或让用户提供token来验证。** 它能作为某些身份状态检查的来源候选，但不足以据现有证据满足本文完整最终检查契约；不把局部有用说成完全没用，也不把局部检查升级为准入。
+
+### 7.3 新来源、提取失败与交付范围
+
+本单元通过固定公开树／contents，在内存核size／Git blob SHA-1／SHA-256，仅提取上述范围；**4个不同公开文件／53295bytes**。最初预选api／middleware／user三文件；在middleware中寻找requireAuthentication得到0条函数体，恢复提取脚本的selected>0断言exit1。核固定树后确认实际定义在auth.go，增加这一个文件并完整读其相关链，另取middleware管理端187–234行；未将空提取当“函数不存在”或安全通过。重复提取不增加不同来源数，该exit1是提取检查失败，不是运行安全测试失败／通过；没有隐藏它。
+
+| 固定Auth文件 | bytes | Git blob SHA-1 | SHA-256 |
+|---|---:|---|---|
+| internal/api/api.go | 17572 | `79060647b4353f9ff9f9c38e0512b01bfcbbbe5f` | `eaf6d39c6e70bda2f439efe8599b4728562c14c93ef260b978ec1f35b88896d5` |
+| internal/api/auth.go | 6529 | `c9840bf9a30eb8215ea3fb48ffe74e60062f7612` | `048f9b117afb019d64148d8e852d483aab8e3f2d72a4abe85cf78f43563820b4` |
+| internal/api/middleware.go | 18325 | `ee9590ea32b7cadc9f93179f346736f43a90e388` | `1fe3dcaffa61e758b997d6f533b840a4e0d5f8d9ec60f45939a4d28cb202b857` |
+| internal/api/user.go | 10869 | `f96b174ef7fcc1df90660aed9eb7ada6858840f8` | `bae046e8931bf9e6929f5588ad49b3007881c8e9e6d61cb77268db9491791b01` |
+
+原§2已核model／token-service／配置／Hook／PG／PostgREST证据不重新下载；没有保存／编译／执行供应商源码。只做三份文档结构／链接／指纹总量／历史保持／凭据形状／diff／Git与Draft交付核验，**本单元运行测试0，真实Auth／JWT／PG／PostgREST／HTTP／恢复／CI均0**；前单元14组与更早六时序保持各自限定含义，不重跑不累计。
+
+后续必要的是现有受信任组件内、能给出完整且窄化native资格与实际有效策略关联的适配依据；这个权威通道尚未建立。现在无需用户操作账号／控制台、取token、运行SQL、开Hook或联系支持；缺口不是用户不知道参数。若需真正进入新访问／变更边界，Agent应先收敛具体最小方案及失败停点，不能把这份源码报告当作访问许可。
+
+本单元仅本说明追加节、候选§6.13与PROJECT_STATE，父提交`edbfe75b18a478f04a2a843bfb930bbc28270b3d`，同一固定Arena分支独立文档提交／推送与原Draft PR6评论交付，原正文不动；真实项目／连接器／配置值／数据／凭据／Secrets／日志／账单、真实登录／刷新／端点探测、云资源／binding／Hook／账号／支持工单／费用／部署／CI一概未触及，不Ready／合并。**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`及既有全部权限限制不变。**

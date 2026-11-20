@@ -1,5 +1,16 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：[官方getUser来源审查](services/memory-api/MANAGED_GATEWAY_NATIVE_EVIDENCE.md#native-source-review)已收口：参考GET确有服务端验签／用户与session读取／封禁检查，但**不等于完整native资格，也不能在RPC前后再查就替代末尾gate**。不采用该捷径、不增加管理权限；真实窄化权威来源及有效策略关联仍缺。用户无需现在取token／找参数／操作控制台，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
+
+## 当前唯一工作单元：官方用户读取路径作为native依据的充分性审查（已完成；文档限定、真实接入仍关闭）
+
+- **计划／新证据：** edbfe75交付后沿持续低风险委托继续，只读固定Auth路由／认证／UserGet／管理middleware，按11项已知义务与原PostgREST时序判断现成窄来源，不重复下载既有model／token-service／配置／Hook／PG／PostgREST源。4个不同公开文件53295bytes，固定树／decoded size／Git blob SHA-1／SHA-256内存核验，仅定向读、不保存／执行供应商源码。首选三文件未找到认证定义，恢复提取selected>0断言exit1；查树定位auth.go补该一文件及middleware管理端片段，失败保留，不把空提取当不存在／通过，重复提取不计新源。
+- **结论／技术决定：** 参考GET /user显式走requireAuthenticationAllowOAuthClient；authenticateBearerToken确有JWT解析验签、查sub用户／可选session_id行、IsBanned，UserGet核audience后返回user；这不是零校验，但不能证明非OAuth、完整CheckValidity／MFA／single-session／有效策略及本候选最终检查回执。middleware中的CheckValidity属于管理端，不据此增加admin／service_role。RPC前getUser早于业务等待，RPC后getUser不能倒退已可能COMMIT的游标；不实现这条捷径、不声称真实GET绕过，不拿较早快照改B保证。完整窄化权威通道、真实最后观察与判定关系仍未建立，缺依据保持关闭；现在不要求用户提供token、补参数、运行SQL／开Hook／联系支持。
+- **验证／保留：** 仅本状态、候选§6.13、native依据说明追加§7三Markdown，做结构／链接／4源指纹合计／完整历史保持／凭据形状／diff与Git交付核验；本单元**运行测试0**，前置14组合成模型与六时序不重跑不累计。原SQL／Hook／RPC／custody／strict witness与exit2／B时序／native模型／适配器／PI-1.4–1.6／旧契约／依赖lock／工作流／冻结报告均不改不跑，零安装／PG／Auth／JWT／PostgREST／HTTP／恢复／CI；源码顺序不冒充部署构建／目标配置／运行结果或完整审计。
+- **权限／下一边界：** 无连接器／真实项目／配置值／用户session／业务或记忆／凭据／JWT／JWKS／key／Secrets／日志／账单访问、真实登录／刷新／端点探测、支持工单／云资源／binding／Hook／账号／费用／部署／CI／Ready／合并；六显示声明与Hook「未配置」不动，目录／Auth-health／两次CI许可仍已消费。现有架构／B局部保证与登记锁／epoch、原业务／TTL／custody／P01／恢复边界全部保留。下一只能在具体窄来源及有效策略关联方案明确后提出有界接入，不能拿getUser、管理权限、更多同类合成测试或全量配置读取补缺。父提交`edbfe75b18a478f04a2a843bfb930bbc28270b3d`，同一固定分支独立提交／推送、原Draft PR6评论交付、正文109547bytes保留；SHA／远端以Git和交付评论为准，真实服务与整个PI-1／PI-2均未验收。
+
+## 前置native必要依据与合成清单检查点（edbfe75，历史；原14组结果及非授权局限保留）
+
 > 当前检查点：[B的native必要依据矩阵与默认拒绝约束](services/memory-api/MANAGED_GATEWAY_NATIVE_EVIDENCE.md)已形成：无效拒绝，缺失／不能确认也不放行；不再让用户逐项决定技术参数。新纯合成清单检查N01–N14为14/0，**即使清单全满足，真实权威／授权／native资格／托管准入仍恒false**。原B允许在途窗口、原严格witness／exit2与登记／业务／TTL／custody边界不变，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
 
 ## 当前唯一工作单元：B的native必要依据与非授权合成清单（已完成；不接线真实服务）

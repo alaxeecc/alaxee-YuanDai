@@ -446,3 +446,13 @@ B 是**真实安全语义放宽的候选研究许可，不是一次上线批准*
 新增纯合成清单检查器与14组定向测试：显式无效、缺失／unknown、错元组／请求／阶段／业务等待后的检查点／快照／策略版本均不得满足清单；不适用须显式策略依据，不能拿控制台never／off或claims／health替代。全部正面假设也只返回synthetic_requirements_satisfied，source_authority_established／reference_coverage_complete／authorization_granted／real_native_eligibility／hosted_admission／operational_profile_added／strict_currentness_through_commit／duration_bound_proven恒false。同标签可重放的局限在N12显式保留，matching labels≠真实性／新鲜性，不能接线为runtime授权器；真实观察与判定的检查点关系、数据／进程策略关联仍未建立，不把较早快照冒称最后检查通过。
 
 两项node --check通过；新纯Node套件仅一次，**N01–N14：14 pass／0 fail／cancelled／skipped／todo，exit0／218.121864ms／Node22.22.3／无stderr**。只改两新MJS、独立说明、本候选／PROJECT_STATE五路径；原SQL／Hook／RPC／custody／原strict witness及exit2／原B时序研究／适配器／依赖lock／工作流／冻结报告不改不跑，无安装／PG／Auth／JWT／PostgREST／HTTP／恢复／CI／目标访问／资源／费用／部署，不累加旧通过数。下一需现有官方组件内窄化权威来源及关联依据，先公开／本地设计，不靠堆更多合成清单替代；若进入新访问／资源／保证边界再集中决策。父提交`dbb7eb2045d270720ddd4d2578bbf35a4c5445f9`，固定分支／原Draft PR6独立交付、正文保留；**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变，Hook保持未配置、真实接入关闭。**
+
+<a id="native-user-route-source-review"></a>
+
+### 6.13 官方用户读取路径不足以替代完整的最后native检查
+
+§6.12后继续公开／本地分析，[固定Auth路由与认证链审查](MANAGED_GATEWAY_NATIVE_EVIDENCE.md#native-source-review)给出具体来源与不采用捷径的技术决定。GET /user使用requireAuthenticationAllowOAuthClient；authenticateBearerToken确有JWT解析验签、用户／有session_id时的会话行读取及IsBanned检查，并非只在客户端解码。但参考GET明确允许OAuth-client，UserGet核audience后返回user，所追链没有建立完整CheckValidity／MFA／single-session义务或本候选所需的策略／最终检查回执，不能用200成功推断全资格。middleware中带CheckValidity的是管理端requireAdminCredentials，不是GET路径；不为借用它改用service_role或管理权限，也不宣称参考GET已发生真实绕过。
+
+Agent决定不实现“RPC前／后调用getUser即可补native gate”：前查仍早于业务锁等待，后查不能撤回已可能COMMIT的游标；完整权威来源和真实最终检查对应仍缺，不把较早快照当最后检查通过。本轮核4个不同官方公开文件53295bytes／size与Git blob SHA-1／SHA-256，原model／token-service／配置／Hook／PG／PostgREST源不重抓。首次按middleware找定义得0条函数体、恢复提取selected>0断言exit1；定位auth.go后补取实际链，失败及范围调整在独立说明保留，不计运行安全通过。
+
+本轮只追加三Markdown／零运行测试，不改不跑原SQL／Hook／RPC／custody／原strict witness及exit2／B时序／native合成模型与14组／旧套件／适配器／依赖lock／工作流／冻结报告。无真实getUser／JWT／Auth／PG／PostgREST／HTTP／恢复／CI、连接器／目标／配置／用户session／业务或记忆／凭据／Secrets／日志／账单读取，亦无资源／账号／Hook／支持工单／费用／部署；无需用户现在找参数、提供token或操作控制台。父提交`edbfe75b18a478f04a2a843bfb930bbc28270b3d`，固定分支／原Draft PR6独立交付、正文保留；权威窄通道与有效策略关联仍需具体方案，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变，不启用Hook／真实联调。**
