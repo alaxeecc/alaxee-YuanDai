@@ -372,3 +372,55 @@ Auth 固定参考仍为 `v2.198.0 / 387e91f37e00b64b9060352988066bbb685f6e45`；
 PG `doc/src/sgml/mvcc.sgml`：Git blob `380d0c9e8051ed123fd196d464d310dcb72d9c62`，SHA-256 `b0dafb2a3fd2d9204deb075ed2cb2d74b6496523bb5d4867a2f4a3d9758a6314`。首个只读提取脚本因 `Row-level`／`Row-Level` 标题大小写不匹配而 exit1；改按已核章节行号取出所需文本，不改源文，不计作运行安全测试或通过数。
 
 本轮仅本说明与 PROJECT_STATE 两个 Markdown；做新增内容／指纹表合计、链接、历史字节保持、凭据形状、diff 与 Draft 交付核验。**零新增运行安全通过数**；原 SQL／Hook／RPC／custody／fixture／G／V／H／D／R／P01–P12／独立 witness 与 launcher／依赖 lock／工作流／冻结报告不改不跑。没有连接器或真实项目访问，未读取真实配置值／用户 session／业务或记忆／凭据／JWT／JWKS／key／Secrets／日志／账单；没有真实 Auth／PostgREST／HTTP／登录／刷新请求、云资源／binding／账号／部署／费用／支持工单／CI。两次 CI、目录和 Auth-health 的许可仍已消费；workflow424704588 保持停用，六项显示声明及 Hook「未配置」原样保留。可信交接／处置／Secret 生命周期、独立当前性／恢复、实际事务／ACL 和共享根与独立根 P01 的差异仍未解决。固定分支以 `3198f60aa0afc7943944fe86d6f85592fdac41c9` 为父，独立文档提交／推送并评论原 Draft PR #6，保留原正文，不 Ready／合并。`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变。
+
+<a id="commit-deadline-decision-boundary"></a>
+
+### 6.10 事务超时不是持久提交截止线：当前实现停点与一次保证范围决定
+
+`e253507` 后继续同一目标，本轮有界 Plan 不再扩展逐项参数清单：先只读核官方 PG 提交源码与 PostgREST 事务／响应边界，判断「短事务／超时／延迟触发器」能否补上§6.9剩余的时间保证；再仅将证据和可决定的路线写入本说明与 PROJECT_STATE。没有实现新锁、安装 Auth／扩展或做云端试验。
+
+**新增结论：不能以 `transaction_timeout` 承诺一定在令牌／native 时限之前完成持久 COMMIT。** 所核 PG17.11 在真正记录提交前就屏蔽取消／终止中断，并关闭事务超时；此前即使把所有相关数据行锁全，仍没有从这些原语获得时间截止线。因此当前候选不具备可直接落地、满足原保证的完整修复方案；不再以另一轮不完整锁／超时补丁冒充推进。这个结论针对以下固定参考与已证能力，**不是目标运行行为实测，也不是所有未来托管机制的不可能性证明**。
+
+#### 固定源码给出的严格先后顺序
+
+PG 固定 `083ac033419f690758508e08c1736089384bbee8`（官方 REL_17_11），PostgREST 固定 `6fafa601d13b15f9875e3a70e733ddd6f38f633e`（14.18 公开参考）；均不作为目标构建／有效配置证明。
+
+| 顺序／边界 | 已读源码 | 不能据此许诺的内容 |
+|---|---|---|
+| 用户定义的延迟触发器先运行 | [`CommitTransaction` 2210–2241](https://github.com/postgres/postgres/blob/083ac033419f690758508e08c1736089384bbee8/src/backend/access/transam/xact.c#L2210-L2241)：循环执行 AfterTriggerFireDeferred／PreCommit_Portals，然后进入其余提交处理 | 延迟触发器不是持久提交之后仍可回滚的检查点。把末尾 gate 挪到 deferred trigger 也仍有后续提交过程，不能自动得到直到持久 COMMIT 的期限保证；本轮未添加这种触发器。 |
+| 之后屏蔽中断、关闭事务计时器 | [`xact.c` 2301–2325](https://github.com/postgres/postgres/blob/083ac033419f690758508e08c1736089384bbee8/src/backend/access/transam/xact.c#L2301-L2325)：HOLD_INTERRUPTS → TRANS_COMMIT → disable_timeout(TRANSACTION_TIMEOUT,false) → RecordTransactionCommit | 事务超时不是覆盖整个持久提交过程的硬截止线。[ProcessInterrupts](https://github.com/postgres/postgres/blob/083ac033419f690758508e08c1736089384bbee8/src/backend/tcop/postgres.c#L3271-L3276)在 holdoff／critical section 非零时直接返回；不能以外部 cancel 请求等同于成功阻止 COMMIT。 |
+| 再记录／刷 WAL、标记已提交 | [`RecordTransactionCommit` 1425–1437](https://github.com/postgres/postgres/blob/083ac033419f690758508e08c1736089384bbee8/src/backend/access/transam/xact.c#L1425-L1437)写提交记录；[1487–1497](https://github.com/postgres/postgres/blob/083ac033419f690758508e08c1736089384bbee8/src/backend/access/transam/xact.c#L1487-L1497)的同步分支 XLogFlush 后标记事务树；[1536–1546](https://github.com/postgres/postgres/blob/083ac033419f690758508e08c1736089384bbee8/src/backend/access/transam/xact.c#L1536-L1546)还可能等待同步复制 | 此阶段没有本候选已证明的有限耗时上界；时钟仍会前进。不能由 300 秒 token 上限、30 秒 custody 余量或一次快速本地运行，推出期间绝不会越过失效时刻。也没有断言目标配置了同步复制。 |
+| 提交后的错误不能撤回事务 | [`xact.c` 2344–2368](https://github.com/postgres/postgres/blob/083ac033419f690758508e08c1736089384bbee8/src/backend/access/transam/xact.c#L2344-L2368)明确：RecordTransactionCommit 后的 post-commit cleanup 出错已经太晚，不能 abort；锁稍后释放 | 客户端断开／Worker 超时／提交后拒绝回包，不证明数据库已回滚。隐藏响应至多是不向当前调用者发布，不能倒退已提交游标／状态；凭据刷新／发布结果未知时仍按原 pending／隔离规则处置，不能据超时允许旧凭据回退。 |
+
+官方[超时配置文档](https://github.com/postgres/postgres/blob/083ac033419f690758508e08c1736089384bbee8/doc/src/sgml/config.sgml#L9457-L9564)也须按对象区分：statement_timeout 针对语句／协议消息范围，lock_timeout 只针对每次取锁等待，transaction_timeout 针对事务时长；**它们不是可互换的持久提交截止证明**。这里核了实际提交实现，不因文档一句「terminate」就扩大保证。没有修改任何超时、fsync／synchronous_commit，也没有借异步提交逃避持久性要求。
+
+PostgREST 的 [`MainTx`](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/src/PostgREST/MainTx.hs#L96-L110)先在事务 handler 内设置变量、运行 pre-request，再执行主操作；[RPC 分支](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/src/PostgREST/MainTx.hs#L172-L180)取得 SQL 结果后还在该事务内。其 [`App`](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/src/PostgREST/App.hs#L181-L206)把 handler 交给事务 session／连接池，再构造 HTTP 响应；[`PreQuery`](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/src/PostgREST/Query/PreQuery.hs#L36-L64)构造的是事务变量与前置查询，不是把我们的函数搬到持久提交之后的可回滚授权点。仅这些路径没有提供本候选所需的截止能力；本轮未审计 Hasql 全部内部实现，**不据此证明目标实际 commit 模式，也不把 HTTP 成功升级为提交证据**。
+
+#### 已收口的技术决定，不自动改安全契约
+
+原问题有两个独立门槛：**数据失效的完整排序闭包**（§6.9仍缺）和**时间资格直到持久提交的保证**（本节说明标准超时不能充当证明）。只解决其中之一也不能放行。Agent 默认继续保留原保证、暂停此候选的真实接入；不扩大已消费的目录／Auth-health／CI许可来验证一个尚无完整依据的补丁，不让用户继续找零散参数或联系支持。
+
+现在需要决定的是保证范围，而不是数据库参数。可选路线及影响如下；**未明确选择时执行 A，不把「继续」当作同意 B**：
+
+| 路线 | 实际含义／普通登录影响 | 验证与停止条件 |
+|---|---|---|
+| **A：保留原保证、暂停该托管候选（推荐／默认）** | 不接受撤销或到期后在途 RPC 仍可提交这一行为；不启用 Hook、不改普通登录、不部署，不再试装不完整锁／超时方案。保留现有本地实现、反例与审查证据。 | 只有出现覆盖全部资格写入、进程策略与提交期限的新权威协调机制，形成完整可验证方案后，才重开实现评审。当前没有这样的已证机制；暂停此候选不等于批准跳阶段、换供应商或付费。 |
+| **B：明确批准另一种保证的本地设计／合成验证** | 仅对网关服务凭据的 native／时间资格，允许「最后一次网关检查通过的在途 RPC，在随后登出／封禁／过期后仍可能提交」。不能称其直到持久 COMMIT 都有效，**不承诺固定 30 秒或其他已证完成上界**。自有登记 epoch 的锁至 COMMIT、原业务身份／权限、300 秒上限、custody 不确定隔离等要求不放宽。只做本地工作，普通登录和真实项目完全不动。 | 新语义必须单独命名／报告；验证失效早于最后检查时拒绝、业务等待中的失效不绕过末尾 gate，并明确验证／标注检查后失效仍可能提交的允许窗口。原§6.8 witness及exit2不改成通过，P01／原契约不改；不能由新语义的通过数追认原保证、native真实集成或托管准入。若不能保持这些边界或需新数据／资源则停止、另行决定。 |
+
+B 是**真实安全语义放宽的候选研究许可，不是一次上线批准**；当前未选择、未实施，也不保证它能解决其他 native 资格、可信交接、实际权限／事务与独立恢复阻塞。A 保留原安全要求但暂停该候选的可用服务推进，这是本次推荐所明确接受的进度影响。没有增加第三方、平行服务、key／secret 读取或通用管理员入口；产品与既定 Cloudflare→官方 Supabase 窄 RPC／权威 PG 方向不变。后续不以反复追加相同「仍未准入」说明代替上述实质决定。
+
+#### 本轮来源与准确验证范围
+
+只在内存获取以下**7 个不同公开文件／912791 bytes**，核固定树条目、decoded size、Git blob SHA-1 与 SHA-256，仅读所需片段，无保存／编译／执行供应商代码。PG 路径相对于其仓库，PostgREST 路径亦然；没有读取目标配置。重复提取被工具截断的片段不重复计数。
+
+| 来源／固定文件 | bytes | SHA-256 |
+|---|---:|---|
+| PG src/backend/access/transam/xact.c | 187259 | `0b5feef266271e810f6a716169761ad2fc28e27d1b319c721e6a933f1cfd5649` |
+| PG src/backend/tcop/postgres.c | 146926 | `79f40b23cf42bedbe664480a93cdba06f5824d1a4f8f607ca082386951d0b4be` |
+| PG doc/src/sgml/config.sgml | 547553 | `19dd4f7a4ef62d902947c778333dbad8f8c6f60f94af1893b0d72816c7046c9f` |
+| PostgREST src/PostgREST/App.hs | 11702 | `69e85b6a02f06fdf95c3a196424be609804c5e78e191e5d6970b206602ea643b` |
+| PostgREST src/PostgREST/MainTx.hs | 12835 | `c744801e644730fd76a329296f008d469c8728fc6499b7f542cbe2c5f4376a28` |
+| PostgREST src/PostgREST/Query/PreQuery.hs | 3407 | `121c07d7219b352ceac971fbd76f19b23c3bd900d9f67dcc7f76e74225cb5e33` |
+| PostgREST src/PostgREST/Query.hs | 3109 | `15704c7698960493885f82ad49fe0c5b6033e676ca487da0fb572f13e92293c4` |
+
+本轮仅本说明与 PROJECT_STATE 两个 Markdown，执行新增内容／表合计／链接／历史字节保持／凭据形状／diff 与交付核验，**零新增运行安全通过数**；没有重跑任何 G／V／H／D／R／P01–P12／时间或提交窗口实验。原 SQL／Hook／RPC／custody／适配器／PI-1.4–1.6／fixture／独立 witness 与 launcher／依赖 lock／工作流／冻结报告均不改。没有连接器或真实项目访问、真实配置值／用户session／业务或记忆／凭据／JWT／JWKS／key／Secrets／日志／账单读取，没有真实 Auth／PostgREST／HTTP／登录／刷新请求、云资源／binding／账号／支持联系／工单／费用／部署／CI。六项显示声明与 Hook「未配置」不动；目录／Auth-health／两次CI许可仍已消费，workflow424704588继续停用。父提交 `e2535075318a81bd9ce4f352a520043c3e8bd221`，同一固定分支独立文档提交／推送、原Draft PR #6评论交付，原正文保留，不Ready／合并。`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变；路线B仍须明确决定。

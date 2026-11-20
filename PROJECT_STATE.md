@@ -1,5 +1,18 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：[持久提交期限与保证范围决定](services/memory-api/MANAGED_GATEWAY_CANDIDATE.md#commit-deadline-decision-boundary)已收口：固定PG17.11先屏蔽中断／关闭transaction_timeout，再记录持久提交；超时、末尾SELECT或延迟触发器不能据此证明令牌／native时限一直覆盖到持久COMMIT。完整native写入排序也仍缺。**默认A：保留原保证、暂停此候选；B的替代语义本地研究尚未获明确决定。** 不再把「继续」当作同意放宽，也不以反复文档或不完整锁补丁代替决策。**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
+
+## 当前唯一工作单元：提交期限审查与托管候选路线决定（公开证据完成；默认保留原保证并暂停）
+
+- **有界计划／范围：** 沿既定低风险准入委托，先重读治理／当前状态／候选及固定Git／Draft，再只读官方固定PG提交实现、超时文档和PostgREST事务／响应边界；检验「短事务／超时／deferred trigger」是否能补时间保证。Act仅更新本状态与候选§6.10，给出具体推荐／影响／验证／停点，不实现native锁或新安全语义、不安装Auth／扩展、不访问真实项目。目标不再是更多参数或通过数，而是收口当前是否有可落实原保证的方案，并在实质取舍处停下。
+- **新证据：** PG固定 `083ac033419f690758508e08c1736089384bbee8` 的xact.c／postgres.c／config.sgml与PostgREST固定 `6fafa601d13b15f9875e3a70e733ddd6f38f633e` 的App／MainTx／PreQuery／Query，7个不同公开文件912791bytes；固定树／decoded size／Git blob SHA-1／SHA-256在内存核，仅读相关片段，无保存／编译／执行供应商代码。CommitTransaction先运行延迟触发器，再HOLD_INTERRUPTS／关闭TRANSACTION_TIMEOUT，然后RecordTransactionCommit／WAL刷盘／标记提交；post-commit错误已不能abort。PostgREST的候选SQL与前置查询仍在事务handler内，之后由事务session／池处理并构造响应。非目标构建／配置或运行实测，未审计Hasql全部内部，不声称所有未来托管方案不可能。
+- **技术结论：** 数据失效完整排序闭包与时间资格直到持久COMMIT是两个独立门槛，解一个不能放行。行锁不冻结时间；transaction_timeout在所核真正持久提交前已经关闭，statement／lock timeout的范围也不是持久提交硬期限；延迟触发器仍早于该阶段。客户端超时／断连／提交后不回包不等于数据库回滚，不能撤回已提交游标；凭据刷新／发布结果未知时仍按原pending／隔离规则，不重试旧刷新或回退旧access。300秒上限、custody30秒余量、fsync／同步提交原要求不改，没有时间窗口新实验或已证有限提交上界。
+- **一次实质决定与默认：** 候选§6.10完整列A／B及验证／故障停点。**A（推荐／默认）**保留原保证并暂停此托管候选的真实接入／不完整补丁，普通登录不动；须有覆盖所有资格来源／策略／提交期限的新权威协调机制才重开实现。**B（未批准）**仅可明确批准另一语义的本地设计／合成验证：网关最后检查通过的在途请求，之后native登出／封禁／过期仍可能提交，不承诺固定30秒等完成上界；自有登记epoch锁至COMMIT、原业务权限／P01、TTL／custody隔离不放宽，新语义单独命名／报告，不改原witness与exit2，不追认托管准入或获准真实项目。B是实质放宽研究许可，不是上线批准，也不解决其他阻塞；未明确选择继续A，不能靠一句「继续」擅自选B，不让用户判断数据库参数／平台术语。
+- **验证与保留：** 仅新增文档内容／7文件指纹合计、链接、UTF8／LF／0644／凭据形状、完整候选前缀／原状态后缀、diff与Git交付核验；工具截断的PostgREST片段另行定向读取，不重复计源或通过数。**零新增运行安全通过数**；原负面witness及有意exit2、SQL／Hook／RPC／custody／G／V／H／D／R／P01–P12／适配器／PI-1.4–1.6／fixture／独立launcher／依赖lock／工作流／冻结报告均不改不跑。无安装、真实Auth／JWT／PostgREST／HTTP／托管事务／恢复／CI；不把源码顺序当新的本地或托管运行结果。
+- **权限／交付停点：** 无连接器／真实项目／配置值／用户session／业务或记忆／凭据／JWT／JWKS／key／Secrets／日志／账单读取，无真实登录／刷新／端点探测、支持联系／工单、云资源／binding／账号／Hook创建、费用／部署／Ready／合并。六项显示声明3600s／on／10s／off／never／never与Hook「未配置」保留，不升级为全实例有效配置。目录／Auth-health／两次CI许可仍消费完，workflow424704588维持disabled_manually／runs2，无第三次CI；Worker20／Vercel12未用不可转移。可信交接／处置／Secret生命周期、独立当前性／恢复、实际事务／ACL、共享根≠独立根P01等阻塞保留。父提交 `e2535075318a81bd9ce4f352a520043c3e8bd221`，固定 `arena/ea1d33df-alaxee-personal-intelligence` 独立提交／推送，原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) OPEN／Draft／base main评论交付，原正文109547bytes不动；最终SHA／远端以Git与交付评论为准。交付后只集中询问这一次保证范围决定，不自动继续同类阻塞补丁／重复审查；不跳PI阶段、不换供应商／增加平行服务。十一操作、E01/E03/E04/E07、整个PI-1／PI-2、真实服务与单一伙伴／壁纸世界均未因此验收。
+
+## 前置原生协调源码复核检查点（e253507，历史）
+
 > 当前检查点：[原生失效—RPC 提交协调复核](services/memory-api/MANAGED_GATEWAY_CANDIDATE.md#native-commit-coordination-review)已完成有界公开源码取证：同一行的冲突锁确有局部排序能力，但用户／其他会话／MFA／进程策略与时间边界不能由一条 session 锁自动覆盖，完整托管协调能力尚未建立。**不采用不完整锁补丁、不改保证、不启用 Hook／真实联调；零新增运行安全通过数。** 前置负面 witness 的 exit2 与当前性缺口原样保留，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED` 不变**。
 
 ## 当前唯一工作单元：原生失效与受控提交协调能力复核（只读证据已收口；设计阻塞未解除）
