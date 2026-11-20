@@ -424,3 +424,15 @@ B 是**真实安全语义放宽的候选研究许可，不是一次上线批准*
 | PostgREST src/PostgREST/Query.hs | 3109 | `15704c7698960493885f82ad49fe0c5b6033e676ca487da0fb572f13e92293c4` |
 
 本轮仅本说明与 PROJECT_STATE 两个 Markdown，执行新增内容／表合计／链接／历史字节保持／凭据形状／diff 与交付核验，**零新增运行安全通过数**；没有重跑任何 G／V／H／D／R／P01–P12／时间或提交窗口实验。原 SQL／Hook／RPC／custody／适配器／PI-1.4–1.6／fixture／独立 witness 与 launcher／依赖 lock／工作流／冻结报告均不改。没有连接器或真实项目访问、真实配置值／用户session／业务或记忆／凭据／JWT／JWKS／key／Secrets／日志／账单读取，没有真实 Auth／PostgREST／HTTP／登录／刷新请求、云资源／binding／账号／支持联系／工单／费用／部署／CI。六项显示声明与 Hook「未配置」不动；目录／Auth-health／两次CI许可仍已消费，workflow424704588继续停用。父提交 `e2535075318a81bd9ce4f352a520043c3e8bd221`，同一固定分支独立文档提交／推送、原Draft PR #6评论交付，原正文保留，不Ready／合并。`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变；路线B仍须明确决定。
+
+<a id="checkpoint-study-approved"></a>
+
+### 6.11 用户已明确选择 B：单独命名的本地最终检查语义研究
+
+§6.10记录的是提出选项时的状态；之后用户明确选择 **`gateway_commit_guarantee_decision=approve_checkpoint_local_design`**，批准 B 的另一种保证之本地设计／合成验证，未批准真实接入或放宽登记／原业务权限。本轮据此形成[独立研究契约与六时序观察](MANAGED_GATEWAY_CHECKPOINT_STUDY.md)，标签 **`managed-native-final-check.v1-local-study`**；它不是新的可部署 RPC／JWT profile，也不把原严格 profile 改名放行。
+
+新增独立 probe／专用 launcher，仅复用未修改的本地候选SQL和新临时PG。CP1入口前native投影失效、CP2业务等待中投影失效、CP4业务等待中合成claims到期均拒绝／回滚，无新游标；CP3末尾检查后投影撤销先COMMIT、CP5末尾检查后claims先到期，原RPC随后仍COMMIT且游标可见，按B明确标为**允许在途窗口而非严格修复**，相同claims下次均拒绝。CP6仍观察登记writer被RPC共享锁阻塞至RPC提交，writer之后才COMMIT撤销／epoch+1，旧claims拒绝。完整绑定基线[4,0,0]不变，最终精确3个已提交游标；每条观察均新元组／严格递增epoch，不复活旧元组。
+
+两个node --check通过；完整研究仅一次，**exit0／9242.92733ms／local_study_completed=true／admission_accepted=false／strict_candidate_repaired=false／cleanup_confirmed=true／timed_out=false**。PG170011／TCP空／fsync与sync on／network_denials0，无stderr。两项额外参数／缺runner标记入口控制各预期exit1、未进入PG启动路径；不计准入通过数。研究exit0不是把原witness的exit2变绿：原两脚本逐字保留且未重跑，输出仍明确strict_native_currentness_through_commit=false／claims_currentness_through_commit=false／duration_bound_proven=false／hosted_admission=false／real_native_eligibility=false。
+
+本轮只两新MJS、独立研究说明、本说明与PROJECT_STATE五路径；原SQL／Hook／RPC／custody／fixture／原launcher／适配器／PI-1.4–1.6／依赖lock／工作流／冻结报告均不改；本研究加载原SQL并执行原RPC，不执行Hook／custody，不改或重跑原G／V／H／D／R／P01–P12套件，无新增公开源／真实项目／Auth／JWT／PostgREST／HTTP／恢复／CI、云资源／费用／部署。B只完成局部设计与合成观察，真实native事实／有效策略／ACL、可信交接与独立恢复等仍缺；下一在B范围内设计最终检查所需的最小权威输入与缺依据拒绝，不再试图把原生行锁包装成直到持久COMMIT保证。父提交`78672e33ace3f797bca56e3b92587aab3f9a93c0`，固定分支／原Draft PR6独立交付、正文保留；**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变，Hook及真实接入仍不启用。**
