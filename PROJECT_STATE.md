@@ -1,5 +1,18 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：用户已自愿选择[一次浏览器手动核对／必要时发布原公开能力询问](services/memory-api/MANAGED_GATEWAY_CAPABILITY_QUESTION.md#manual-capability-question-handoff)，已准备[不含内部控制记录的公开复制稿](services/memory-api/MANAGED_GATEWAY_CAPABILITY_QUESTION_PUBLIC.md)，状态仅 **`MANUAL_HANDOFF_PREPARED`**。尚无用户讨论URL／发布回读／平台答复，原自动尝试的`BLOCKED_BY_GITHUB_INTEGRATION`／`CREATION_NOT_VERIFIED`保持；不重试／轮询，不用交接追认真实来源或准入。**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。**
+
+## 当前唯一工作单元：原通用能力问题的自愿手动发布交接（复制稿准备完成；用户操作／发布未确认）
+
+- **明确选择／边界：** 用户在知悉账号身份公开、自动代发受拒、不保证得到答复后，选择`native_capability_manual_handoff=manual_check_and_publish_once`，skipped=false／customResponse=null。只由用户在自己的浏览器核对原题名：已有则交回链接，不新建；确认没有才在原supabase/supabase Discussions→Questions手动发一次；不确定就先不发。不是Agent再次创建／搜索／查询账号／换渠道或轮询的许可，不向用户转交SQL／安全参数，不附项目资料、配置、日志、截图或凭据。
+- **真实Git基线／有界Plan：** 同一固定分支`arena/07d7ea5f-alaxee-personal-intelligence`，远端与PR7仍为`a7623076dcac705b7fa5875a8cf3dd4d0948607e`／OPEN／Draft／base main。本地恢复现场最初为d9e8679指针＋五份已交付文件修改，缺当前分支remote-tracking；首个只读show-ref因该ref不存在exit128，随后仅fetch当前分支三提交历史。五文件逐字／摘要、整个暂存tree与原a762307完全相符后，安全快进本地指针并只跟踪同名远端；五文件不变、worktree恢复clean，无重复修复提交／推送。本单元从a762307形成三Markdown有界Plan后Act，不改变产品／阶段／架构或旧安全保证。
+- **实际复制交付：** 新`MANAGED_GATEWAY_CAPABILITY_QUESTION_PUBLIC.md`只提供通用官方仓库讨论入口和分开的标题／正文代码块；本记录追加用户选择／未确认状态，原问题PUBLIC标记仍唯一题文依据，PROJECT_STATE只前向补检查点。标题85bytes，正文3597bytes／SHA-256 `a4a0cf31e4ff1faa060917614944f08b47f3c639e99d7524d2fd407970d092c6`，title+NUL+body SHA-256 `6d341f3995eea647e9640e2a2ed6786e655eba4e841589936f8c23a3abb5ea0b`与原批准稿完全相同；复制稿3963bytes／SHA-256 `8da2d0a9b4802e4a1fb1c9da4545d5a101750ee31145dec2d194531394ab7373`，没有内部记录或仓库／PR链接进入复制块。
+- **实际核对／失败保留：** Node22.22.3只用于本地字节／Git检查，无安装／升级。首次提取多带标记分隔LF，86／3598bytes断言exit1；原问题9778bytes／SHA-256 `49d22518049826fe38940fcbca6f597c6e619e12e677aa852afeb6bc385ba273`未变，修正提取边界后原85／3597bytes及原两个SHA精确前置核对通过，未放宽断言或改题文。运行测试0、不重跑／累计V17／G／H／D／R／N／P01–P12／strict witness及exit2／B研究／恢复或CI；交付仅做三Markdown有限结构／链接／历史保留／UTF-8／LF／0644／增量隐私／Git核验，不用更多局部分数补权威来源。
+- **不变项／Draft交付：** 原custody／policy／SQL／Hook／RPC／适配器／native模型／PI-1.4–1.6／依赖lock／工作流／冻结报告均不改。没有本单元新增公开源码、vendor讨论API／账号／连接器或真实项目、配置／用户session／业务或记忆／JWT／JWKS／key／Secrets／日志／账单访问，无真实Auth／业务HTTP／端点探测／资源／binding／Hook启用／费用／部署／CI／自动发帖／重试／跟帖／轮询；已消费目录／Auth-health／CI／原自动发帖许可不续用。当前分支独立提交／推送，以原Draft PR7评论交付并保留6977bytes原正文，精确新SHA／评论以GitHub回读为准，不新建分支、不Ready／合并／部署。
+- **下一步／真正停点：** 等用户完成其自愿核对，只交回讨论链接或报告未发；未收到前不能说已发出／正在等待回复，也不替用户操作。社区答复只作为定向公开核验线索，不自动证明完整native资格／有效策略／真实最后检查来源，更不授权配置／凭据／真实联调或上线。原B允许窗口、登记generation／epoch锁、原业务、≤300秒／30秒、custody pending未知不回退／不重试、独立根P01差异及独立当前头／旧执行者排除／恢复门槛保持；真实接入、十一操作／整个PI-1／PI-2及伙伴世界均未因此验收。
+
+## 前置pending写入检查点（a762307，Draft PR7；已交付，原正文完整保留）
+
 > 当前检查点：前置完成写入保护已由`522e8628d94e40c3733817268d47da16c6e180e4`交付至[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)，OPEN／Draft／base main／同一固定分支。本轮继续修复[刷新发出前pending写入未核保留密文](services/memory-api/credential-custody/README.md#pending-stored-set-check)：V16／V17先实际15pass／2fail，补同步事务内完整基行核对后17／0，新两项刷新发出均0、原加密集完整隔离并跨重建保留。不是native来源或托管准入；**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**，不重试前次公开问询。
 
 ## 当前唯一工作单元：刷新发出前pending转换的整行／旧完整加密集后置条件（本地修复完成；原Draft PR7追加独立提交）
