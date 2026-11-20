@@ -1,6 +1,8 @@
 # 可信登记网关：停用、初次交接与失败停点
 
-> **最新本地进展：** [首次交接材料日志](REGISTRY_BOOTSTRAP_LOCAL.md)已实现加密stage→durable pending／真实sync→单次合成exchange→sealed-unreleased，RB01–15最终**15pass／0fail／exit0／23773.698074ms**；另保留RB15隔离ACK缺陷的14／1红轮与修复。没有host seed、真实登录／来源认证、生产管理／交接或凭据发布，可靠登记停用／独立恢复仍未完成。下文§1–6保留前置c652协议／RP证据，当前缺口以§7–8及新说明为准，不把纯密码学与runtime结果混计。
+> **最新本地进展：** [登记停用同事务精确回执／未知COMMIT只读观察](REGISTRY_STOP_LOCAL.md)最终RS01–17 **17／0／exit0／4136.117551ms**；保留[RS16延迟提交中间态缺陷](REGISTRY_STOP_LOCAL.md#registry-stop-commit-regression)的16／1→只修SQL／四MJS不变17／0，再加强晚序反例17／0。只在新临时PG实现，没有生产控制认证／先行持久控制意图／可信当前主库或可靠停用服务，生产停用／授权／发布flags恒false。当前边界以§7–9及新说明为准。
+>
+> **前置bootstrap进展：** [首次交接材料日志](REGISTRY_BOOTSTRAP_LOCAL.md)已实现加密stage→durable pending／真实sync→单次合成exchange→sealed-unreleased，RB01–15最终**15pass／0fail／exit0／23773.698074ms**；另保留RB15隔离ACK缺陷的14／1红轮与修复。没有host seed、真实登录／来源认证、生产管理／交接或凭据发布。下文§1–6保留前置c652协议／RP历史，不把密码学／bootstrap／新PG结果混计。
 >
 > **`LOCAL_SYNTHETIC_ONLY`／`REGISTRY_AUTHORITY_LOCAL_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`。** 前置c652收敛协议要求，未实现生产控制面、初次交接、恢复或新的DO；其实际新增的是[独立密码学 primitive](#registry-credential-primitive)及纯内存合成验证，不是把旧 custody 接到新 profile。
 >
@@ -17,18 +19,18 @@
 - **控制面：** 将来由项目拥有者本人授权、认证且限定目标／动作的可信入口负责；不是另找一个管理员，也不把 SQL／安全参数交给用户猜。网关 bearer 不能授权自己登记、停用后重开或恢复。
 - **网关 holder：** 只应持有服务端凭据，不具备登记 DML；本地停发不等于数据库撤销。
 - **权威：** 新网关 bearer 的本项目访问以登记为准。平台服务账号 ban／logout 不是登记停用；用户 Owner／Actor／Client／session／Grant 等原业务授权仍逐请求验证，不适用较弱的网关语义。
-- **当前实现缺口：** SQL 没有控制操作回执／对账表或管理函数；旧 DO 没有初次交接入口；旧 adapter 固定旧 schema／profile。本文中的操作阶段／结果名只是协议术语，不是已增加的数据库枚举、公共响应或恢复状态机。
+- **c652基线缺口：** 当时SQL没有控制操作回执／对账表或管理函数；旧DO没有初次交接入口；旧adapter固定旧schema／profile。后续仅新增[本地bootstrap](REGISTRY_BOOTSTRAP_LOCAL.md)及[独立停用SQL fixture／只读observer](REGISTRY_STOP_LOCAL.md)，未改旧SQL源／DO／adapter、没有生产管理或恢复状态机；本文协议术语不自动成为公共响应。
 
 <a id="registry-stop-protocol"></a>
 
 ## 2. 可信停用：必须确认的是登记事务，而非按钮或本地状态
 
-### 2.1 将来控制面的最小顺序（尚未实现）
+### 2.1 将来控制面的最小顺序（尚未生产实现）
 
 1. **先认证并限定目标。** 核准唯一项目／登记、预期 issuer／subject／session／generation／epoch、动作与发起依据；不从数据面请求、metadata、旧 bearer 自报内容或普通用户身份推导控制权限。没有可靠目标与控制权限就不执行。
 2. **先持久记录非秘密操作意图。** 为这一次动作分配 op ID，记录预期旧元组／epoch及目标停用后像；不得记录 access／refresh／签名私钥／wrapping key，也不以 JWT 全文或其摘要充当授权凭证。意图写入未知时不继续外发。op ID 本身不是数据库已提交、Auth 幂等键或 exactly-once 证明。
 3. **在登记事务内取既有排他锁，再重读／比对。** 使用已验证的 `(1446972231,2)` 排他事务锁；取得后读当前行、核预期，条件不符则不盲覆盖。单次转换将 `enabled=false`、`state=revoked`，并严格推进 `credential_epoch`。不删除／清表、不倒退／绕回、不借换 generation 重置 epoch。必须先核数值可推进；耗尽时保持关闭，不转浮点近似或从1重来。
-4. **精确后像与操作结算依据须同事务绑定。** 将来需把 op／预期前像／实际后像的最小非秘密回执与登记变更置于同一事务；实现和 ACL 尚无，不把本地意图记录或 UPDATE RETURNING 当它。任一断言失败就回滚，不能先报告成功再补回执。
+4. **精确后像与操作结算依据须同事务绑定。** 将来生产路径需把op／预期前像／实际后像的最小非秘密回执与登记变更置于同一事务；c652没有此实现，后续[本地扩展](REGISTRY_STOP_LOCAL.md)已验证同事务及提交期最终像，但**生产控制认证／ACL／writer仍无**。本地意图记录或UPDATE RETURNING不是它；任一断言失败须回滚，不能先报告成功再补回执。
 5. **观察真正 COMMIT 才报告登记停用。** 能确认目标事务提交及精确结果，才可报告 `STOP_COMMIT_CONFIRMED`。成功范围仅为同一登记 gate 覆盖的网关入口；未排除的旧入口、并行持有者、整库旧快照或其他服务不能顺带认证。
 
 本地 holder 的停发／隔离可以作为附加保护，但不能代替第3–5步；其写入也必须有自己的确认，不能把一个未知写说成持久隔离。平台服务账号撤销／清理若将来需要，另依真实 Auth 准入办理，不能反过来作为登记 COMMIT 证据。
@@ -38,7 +40,7 @@
 - **读先持共享锁：** 停用 writer 等读事务结算。函数已返回但尚未 COMMIT 的读仍可先提交；只有停用真正 COMMIT 后才成立上述确认。没有固定等待／全系统停止上界，不把 JWT≤300秒当成这种上界。
 - **停用先 COMMIT：** 等待 reader／匹配 Hook 必须锁后读到新登记，旧 claims 拒绝／不再提升。原 [RG07／08](REGISTRY_GATEWAY_CANDIDATE.md#registry-stop-order)已在实际本地 PG 观察两种排序，本轮不重复跑。
 - **断连、超时、COMMIT 回复丢失：** 记 `STOP_SETTLEMENT_UNKNOWN`，不能报成功，也不能据此说未提交。停止本次流程；**不自动重试 UPDATE、重开、换 session／generation、再次登录或清 pending**。取消等待不是回滚确认。
-- **对账不是重试或恢复。** 仅在另行明确范围、能证明目标／当前读取来源、排除陈旧副本及相关旧执行者后，由可信控制面对原 op 做有界只读核验。精确同事务回执与登记后像才可能收敛原结算；只见“当前行恰好 revoked／更大 epoch”最多说明这次观察下正在拒绝，不能证明是哪一次操作提交。当前没有该回执／权威对账通道，所以结果未知仍是停点。
+- **对账不是重试或恢复。** 仅在另行明确范围、能证明目标／当前读取来源、排除陈旧副本及相关旧执行者后，由可信控制面对原op做有界只读核验。精确同事务回执与登记后像才可能收敛原结算；只见“当前行恰好revoked／更大epoch”不能证明是哪一次操作提交。c652没有回执；后续[本地只读观察](REGISTRY_STOP_LOCAL.md)已区分缺回执未知、精确原提交与当前登记差异，但**未建立生产可信当前来源／权威通道**，真实未知仍是停点，不把同库target UUID当当前性证明。
 - **重启／旧快照：** 不能靠新进程、合法旧密文、本地递增版本或恢复旧配置推定“现在允许”。缺独立当前头／连续性／先行隔离／旧执行者排除仍不恢复服务，见既有[恢复准入要求](../../contracts/governance/recovery-admission/README.md)。
 
 <a id="registry-bootstrap-protocol"></a>
@@ -158,9 +160,11 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin NODE_OPTIONS= NODE_DISABLE_COMPILE_CACH
 | 已修复：完成写入只核元数据，未核实际 nonce／envelope | [完成整套后置条件](credential-custody/README.md#completion-stored-set-check)，V14／15；13／2→15／0保留 | [`522e862`](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/commit/522e8628d94e40c3733817268d47da16c6e180e4)，当前 PR7 含；main d9未含 |
 | 已修复：pending转换未核保留的旧完整密文就发 refresh | [刷新前整行保护](credential-custody/README.md#pending-stored-set-check)，V16／17；15／2→17／0保留 | [`a762307`](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/commit/a7623076dcac705b7fa5875a8cf3dd4d0948607e)，当前 PR7 含；main d9未含 |
 | 已有独立候选：登记锁与 COMMIT 两排序 | [registry SQL／RG07–08](REGISTRY_GATEWAY_CANDIDATE.md#registry-stop-order)，不是新的故障修复 | [`1069dd7`](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/commit/1069dd7e344cf267c28cab9c5c84484c7e726faf)，当前 PR7，未部署／未接线 |
-| 新本地实现：初始材料stage／durable pending／未知保持，不是完整可信交接 | [材料日志RB01–14](REGISTRY_BOOTSTRAP_LOCAL.md#bootstrap-local-evidence)，真实本地workerd／SQLite、无host seed，成功只到sealed-unreleased | 本次独立提交与测试同树交付；真实来源认证／控制面／发布仍开放，实际SHA见PR7交付评论 |
-| 本轮新primitive缺陷：隔离ACK未知后第二次显式隔离仅内存读就返回 | [RB15红14／1→绿15／0](REGISTRY_BOOTSTRAP_LOCAL.md#bootstrap-isolation-ack-regression)，只补已isolated分支重新sync／整行核对，不重开 | 同上独立修复提交；不是旧custody或已部署故障，不是登记停用确认 |
-| 未实现依赖：可信停用操作回执／未知结算对账、独立当前头／旧执行者排除 | [§2](#registry-stop-protocol)、既有恢复 gate；旧 witness／exit2与新保证分开 | 仍开放；SQL／加密／本地通过数不替代权威设施 |
+| 前置本地实现：初始材料stage／durable pending／未知保持，不是完整可信交接 | [材料日志RB01–14](REGISTRY_BOOTSTRAP_LOCAL.md#bootstrap-local-evidence)，真实本地workerd／SQLite、无host seed，成功只到sealed-unreleased | [`983434c`](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/commit/983434c609e8dc73802ff067c5b59a6be1eeee07)，PR7已交付；真实来源认证／控制面／发布仍开放 |
+| 前置新primitive缺陷：隔离ACK未知后第二次显式隔离仅内存读就返回 | [RB15红14／1→绿15／0](REGISTRY_BOOTSTRAP_LOCAL.md#bootstrap-isolation-ack-regression)，只补已isolated分支重新sync／整行核对，不重开 | 同上983434c独立修复；不是旧custody或已部署故障，不是登记停用确认 |
+| 新本地实现：停用同事务精确回执／原op只读观察，不是生产可靠停用服务 | [RS01–17](REGISTRY_STOP_LOCAL.md#registry-stop-local-evidence)，缺回执仍未知／不重放写，原提交与当前登记变化分开 | 本轮同分支独立提交；真实控制认证／持久意图／当前性仍开放，实际SHA见PR7交付回读 |
+| 本轮新SQL缺陷：函数返回后的deferred变更可留下中间态精确回执 | [RS16红16／1→只修SQL／测试不变17／0](REGISTRY_STOP_LOCAL.md#registry-stop-commit-regression)，再保留原反例加强晚序检查17／0 | 同上独立修复提交；双表COMMIT期核最终实际行，不是旧SQL／已部署事故 |
+| 未实现依赖：真实可信管理／持久控制意图、独立当前头／旧执行者排除 | [§2](#registry-stop-protocol)、既有恢复gate；旧witness／exit2与新本地保证分开 | 仍开放；SQL／加密／本地通过数不替代权威设施 |
 
 原 V01–V13 测试前19714bytes 在当前测试中仍为完全相同前缀，SHA-256 `e87e9c68153e06aa0fb5741e5c70a6118554c29c52aa193784cc5aa14a42d353`；V14–17全部保留。上表是当前交接相关的有界索引，不意味着全仓无遗漏，也没有新增／掩盖真实项目故障。
 
@@ -173,7 +177,8 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin NODE_OPTIONS= NODE_DISABLE_COMPILE_CACH
 | 新 profile 严格密码学识别、旧 profile 分离、整套密封与拒绝反例 | 本轮纯内存 RP01–16 已验证；不是授权或持久保管 |
 | 初始材料加密stage、首次提升前durable pending／sync、跨runtime未知保持、迟到结果排除 | [本地RB01–15已验证](REGISTRY_BOOTSTRAP_LOCAL.md)，不使用host seed；无真实Auth，成功只到sealed-unreleased |
 | 初次身份取得前意图／来源认证、安全真实交接与唯一holder排除 | **未实现／未验证**；`stage`信任内部调用方输入，不证明真实session来源或唯一持有者 |
-| 可信控制认证／最小 ACL、精确登记操作与同事务回执、COMMIT丢回复有界对账 | **未实现／未验证**；本轮不新建管理 API／表 |
+| 精确登记停用／同事务回执、原op的COMMIT未知只读观察 | [RS01–17本地已验证](REGISTRY_STOP_LOCAL.md)，仅新临时PG／内部primitive，生产停用／授权flags仍false |
+| 真实可信控制认证／最小ACL、先行持久意图／生产writer、权威当前读取通道 | **未实现／未验证**；本地caller LOGIN／target UUID不补这些门槛 |
 | 实际 Holder 整行事务／sync、发布前时限余量／当前状态、原用户鉴权与新入口完整接线 | 旧profile有原证据；新本地journal已核整行／sync／>30秒但**不发布、不查登记、未接原用户／RPC／生产holder** |
 | 独立当前头／连续性／隔离及旧执行者排除／恢复防复活 | **仍无真实设施依据**，RP16明确不提供 |
 | 真实 Auth／Hook／普通登录兼容、签发与 refresh、PostgREST事务／所有旧入口排除、Secret全生命周期 | **托管未准入**，不能从本文取得账号／Hook／ACL／Secret／部署或新资源费用许可 |
@@ -181,3 +186,9 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin NODE_OPTIONS= NODE_DISABLE_COMPILE_CACH
 真实目标、动作、普通登录影响、最小权限、验证和失败停点足够具体后，才集中提出所需明确决定；目前不要求用户猜参数、开 Hook、找凭据或继续查帖。公开问询的 [`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`](MANAGED_GATEWAY_CAPABILITY_QUESTION.md#manual-capability-question-paused)保持，原题文／复制稿不变，无搜索／轮询／补发／换渠道；已消费的目录／Auth-health／两次CI／单次发帖许可均不续用。
 
 本单元只在同一固定分支独立提交／推送，原 Draft PR7 评论交付、6977bytes原正文保留；不 Ready／合并／部署，不直接修改 main。实际 SHA／交付评论以 Git／GitHub 回读为准。整个 PI-1／PI-2、十一操作、伙伴体验和壁纸式世界均未因此验收；现有有效测试与未解决门槛分开保留，后续问题继续以具体反例→回归→修复提交追踪。
+
+## 9. 当前本地停用单元的准确交接点
+
+[详细实现／证据／指纹](REGISTRY_STOP_LOCAL.md)为本轮权威说明，父983434c；最终RS17／0／4136.117551ms与前置RB15／RP16／RG12分开，不重跑或累计。只有原op／完整前后像的回执在新本地PG同一事务最终结算，才能报告相应本地事实；缺回执不证明回滚，回执存在但当前登记不同也不能报告当前停用。observer自己只读COMMIT未知时halt该实例，不自动重试／清意图／重开，不处置原未知writer；输出不含凭据／receipt／UUID，`registryStopConfirmed/authorizationGranted/credentialsPublished/hostedAdmission`恒false。
+
+下一本地优先是**控制操作先行持久意图／单次派发／未知跨实际重建保持**；不拿当前内存原期望或SQL fixture代替日志。真实控制认证／初始session来源／安全交接／唯一holder、Secret生命周期、全部入口／用户授权／当前登记与发布接线、独立当前性／连续性／旧执行者排除／恢复仍未完成；sealed-unreleased不发布，真实权限／数据资源费用／保证取舍继续在具体方案后取得明确决定。

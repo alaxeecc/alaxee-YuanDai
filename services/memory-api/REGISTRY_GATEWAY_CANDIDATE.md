@@ -136,3 +136,11 @@ launcher 使用0700随机 HOME／TMPDIR、0600所有权 marker、限定环境、
 §6是c652的前置检查点。新[首次交接材料日志](REGISTRY_BOOTSTRAP_LOCAL.md)独立实现初始refresh密封stage、外发前pending／实际整行事务与sync、仅一次合成exchange，未知跨真正workerd终止／重建保持，成功只到sealed-unreleased。RB01–15最终**15／0／exit0／23773.698074ms**；保留[隔离ACK未知时误用内存读的RB15红绿回归](REGISTRY_BOOTSTRAP_LOCAL.md#bootstrap-isolation-ack-regression)，不是本SQL缺陷或已部署事故。
 
 初始材料的真实来源／普通session登录认证、控制面／同事务登记回执与COMMIT未知对账、唯一holder／旧入口排除、Secret生命周期、发布与独立当前性／恢复均未建立；新内部原语和仅本地fixture不接本SQL／Hook／RPC或旧DO，没有生产交接／token入口，也不把status／isolated当可靠登记停用。原SQL／RG12／RP16／V17及B／native／strict等源与历史结果不改不重跑、不混加；真实账号／Hook／ACL／Secrets／资源／费用／部署／CI及公开问询暂停边界不变。下一本地优先收敛可信登记操作回执／未知结算，仍不是开放真实服务。
+
+## 8. 后续本地停用回执／未知COMMIT观察：原子结算依据已验证，真实管理与当前性仍开放
+
+§7保留983434c的已交付检查点。新[登记停用本地单元](REGISTRY_STOP_LOCAL.md)在全新自有PG、原registry fixture上单独安装扩展：stop先取原排他事务锁／核完整十一字段前像，disabled＋revoked／epoch+1与原op／前后像／xid回执同事务；双表deferred约束核最终提交像。默认关闭的内部observer只做原op的READ ONLY观察，完整精确核验且自己的COMMIT已确认才返回本地事实；缺回执不证明回滚／不重放写，原回执存在而当前登记不同不能当当前停用。
+
+RS01–17最终**17／0／exit0／4136.117551ms、cleanup_confirmed=true**；[RS16真实deferred中间态缺陷](REGISTRY_STOP_LOCAL.md#registry-stop-commit-regression)的16／1→只修SQL／四MJS不变17／0，再保留原反例加强晚序触发器17／0，完整证据单列。不是旧SQL／custody缺陷或已部署事故。原SQL源／RG12／RP16／RB15／V17、B／native／strict／旧adapter和业务权限、依赖lock／工作流不改不重跑；只在本次新临时库追加本地表／函数／约束，不是托管migration或生产接线。
+
+**没有真实控制认证／管理API、先行持久控制意图／生产writer、可信当前主库或独立恢复**；target UUID／回执同库自洽不等当前性。`registryStopConfirmed/authorizationGranted/credentialsPublished/hostedAdmission`恒false，本地当前行匹配也不准发布凭据或宣称可靠停用服务。下一本地优先是原控制意图持久化／单次派发／未知跨实际重建保持；真实账号／Hook／ACL／Secrets／新数据资源费用／部署仍须具体决定，公开问询暂停与原一次性许可边界不变。

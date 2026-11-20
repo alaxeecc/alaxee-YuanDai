@@ -1,5 +1,7 @@
 # Memory API：受限读取 RPC 后端边界
 
+> **最新本地registry进展：** [登记停用同事务精确回执／未知COMMIT只读观察](REGISTRY_STOP_LOCAL.md)已在新自有PG实现并验证RS01–17，最终**17／0／exit0／4136.117551ms**；保留[RS16提交期中间态缺陷的红绿与修复](REGISTRY_STOP_LOCAL.md#registry-stop-commit-regression)。原op／完整前后像同事务，缺回执仍未知，不重放写；原提交与当前登记不同分开报告。只是默认关闭、无路由的本地primitive／SQL fixture，**没有生产控制认证、持久控制意图或可信当前主库证明，所有生产停用／授权／发布flags仍false**。前置[bootstrap](REGISTRY_BOOTSTRAP_LOCAL.md)只到sealed-unreleased；原adapter／业务授权／旧实现与历史测试不改、不重新混计。下文保留各前置单元的原范围。
+
 > 后续已实现[单事务 SQL 合成切片](SQL_READ_BACKEND.md)：真实临时 PG、D01–D20 全通过，仍无 PostgREST/云端/部署。本文件以下“本轮没有 SQL／下一单元”等描述保留前置 `30ddb9c` 适配器单元的历史范围；当前实际结果及未完成项以新说明和 PROJECT_STATE 为准，默认关闭/生产准入边界不变。
 >
 > 最新[托管准入复核](POSTGREST_READ_INTEGRATION.md#hosted-admission-review)：一次新获批目录读取已完成／许可已用完，候选角色与对象尚不存在，实际托管事务配置仍未知。Auth Hook 有原生自定义 role 的公开源码依据，但共享项目签发根、服务身份及刷新／撤销边界不等于原双 key 夹具；未启用／采用、未接通服务，不把本地集成配置直接当云迁移。

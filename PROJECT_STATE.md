@@ -1,5 +1,22 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：新增[登记停用精确回执／未知COMMIT本地观察](services/memory-api/REGISTRY_STOP_LOCAL.md)：原op＋完整十一字段前后像／xid与停用同事务；只读原操作、真正观察COMMIT后才给本地事实，不重放写入。最终RS01–17 **17pass／0fail／exit0／4136.117551ms、cleanup_confirmed=true**；保留RS16延迟提交改行的16／1→仅修SQL／测试不变17／0，再加强晚序反例。**没有生产控制认证／持久控制意图／可信当前主库或可靠停用服务**，`registryStopConfirmed/credentialsPublished/authorizationGranted/hostedAdmission`恒false；`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。
+>
+> 用户已明确整个项目／main未部署、处初始调试；误点合并不回滚、不当验收。原用户鉴权／撤权、B／native／strict、允许在途窗口及数据／资源／费用边界保持。
+
+## 当前唯一工作单元：登记停用同事务精确回执／未知COMMIT有界只读观察（本地实现／回归完成；同分支Draft交付）
+
+- **基线与有界方向：** 固定`arena/07d7ea5f-alaxee-personal-intelligence`，父`983434c609e8dc73802ff067c5b59a6be1eeee07`；本轮只读核本地／origin／PR7 head一致、OPEN／Draft／base main，main仍`d9e86795448bd8e58a1a87043acf71703ef8dd9a`。按既定registry本地目标／低风险持续委托说明“精确回执与stop同事务、未知只读原op不重试写，验证回滚／并发／丢ACK／后续变化”后实施；新增一SQL、四MJS、一说明及HANDOFF／候选／模块README／本状态，共十路径，不扩大真实管理许可。
+- **SQL实际闭环：** 仅新自有PG17.11／Unix socket、原registry fixture的本地扩展；安装不登记、不启用，临时caller LOGIN由合成harness显式建立，非生产认证。stop／observe caller无原表权限或definer membership，新两表FORCE RLS／不可改历史／PUBLIC撤权，writer仅登记三列UPDATE＋回执INSERT、reader只SELECT。stop先取原`(1446972231,2)`排他事务锁再比完整十一字段前像，固定disabled／revoked／epoch+1；核真实行／回执及最终登记、双表deferred约束按原xid核COMMIT最终后像，函数返回只`STOP_APPLIED_IN_CALLER_TX`，不是COMMIT。已存在op／陈旧期望不重放写、不换generation／回绕／删历史；原Owner／Actor／Client-session／Grant／scope／purpose／destination、RLS／final check不变。
+- **未知与当前差异：** 新默认关闭observer只接显式可信connect与原op／前后像；同步无getter快照、每实例单flight，一次新READ COMMITTED READ ONLY事务、原共享锁后SELECT、500ms锁／1000ms语句／50–3000ms本地deadline、≤16384bytes严格投影与原像核验，自己实际COMMIT／关闭后才给本地事实。缺回执即UNRESOLVED，即使当前行恰为revoked也不称回滚／成功；原回执存在但当前行已变，单列original commit observed／current differs，不称当前停用。故障／未知观察COMMIT／ROLLBACK tag均UNAVAILABLE并halt本实例，BUSY无新连接；迟到结果不能COMMIT／发布，不清理原未知writer、不自动重试／重开。没有持久控制意图／生产writer、独立当前头／跨进程halted；in-DB target UUID不是当前主库证明，可信connector／宿主仍TCB，不是OS硬边界。
+- **缺陷→回归→修复：** 新草稿只做函数返回前整行核验；真实deferred trigger在COMMIT期间改TTL／epoch，留下从未单独持久结算的中间态精确回执。修正接线后RS16唯一红 **16／1／4353.411297ms**，`RGC_INTERMEDIATE_STOP_IMAGE_COMMITTED_WITH_EXACT_RECEIPT`。只改新SQL加原xid索引与gateway／receipt双侧提交期整行检查，四MJS逐字不变得 **17／0／4019.273071ms**；随后保留aa原反例并增加zz晚序反例，实现不变得最终17／0。SQL真正COMMIT抛40001／整事务回滚，无原回执；这是本地可信故障harness，不是普通caller攻击或已部署事故，详情与源指纹见[回归证据](services/memory-api/REGISTRY_STOP_LOCAL.md#registry-stop-commit-regression)。
+- **全部实际验证：** 四MJS语法通过，两次变化test后只检查其语法；launcher多参数／缺专用标记两入口负控各expected exit1／stdout空／suite未启动，单列。完整新suite五独立轮：1／16／2783.627595ms（本地caller漏数据库CONNECT）；15／2／3958.823921ms（RS16＋RS04误把FK先拒绝TRUNCATE当trigger错误；改为精确FK及联合trigger双核，不移除约束）；16／1红；17／0首绿；最终 **17／0／4136.117551ms／exit0**。不是累计85项。每轮17发现／cancelled／skipped／todo0、stderr空、signal／外层error=null、cleanup=true／timeout／overflow=false、网络拒绝0；PG170011／TCP空／fsync及sync on。最终37条本地观察连接、open0，40次gateway UPDATE／15次receipt INSERT为包含激活／回滚的非事务尝试数，不是成功操作数。最终stdout7110bytes／SHA`22f5c933286cf5fa348a4d390bdfea84e8e50471363096aae7fd715ead26c358`；五源前后hash不变。
+- **限制／不混计：** 原writer ACK丢失发生在实际成功COMMIT之后，是合成外壳故障；deferred／AFTER／div0为真实PG事务故障，非物理磁盘／复制／公网证明。RS09仅新stop与原gate锁排序／用户读取的集成；不是重跑旧RG12。十二tracked manifest／lock原字节保留，本轮无安装／升级／vendor lifecycle／Python；原SQL源／业务／RPC／policy／custody／bootstrap／RP／RB／RG／V、B／native／strict witness与exit2／冻结报告／工作流均不改不重跑。锁／xid／回执不能抵御整库旧快照或恶意特权管理员，不证明未来仍停用／全入口排除；无固定COMMIT或全系统停止上界，ban／logout仍不等登记撤销。
+- **权限与Draft交付：** 当前固定分支独立提交／push，原[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)一次评论交付并回读，6977bytes原正文保留，实际SHA／评论以GitHub为准；不Ready／合并／部署、不main／force-push。无云连接器／真实项目、配置／用户session／记忆／业务／JWT／JWKS／key／Secret／日志／账单访问，无真实Auth、Hook／ACL／Secret／binding、资源费用／部署或CI；app开启不扩权。原公开问询仍`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`，PUBLIC／复制稿不改，不搜索／轮询／补发／换渠道／派用户查帖，旧一次性许可不续用。
+- **下一本地优先与真实停点：** 控制操作先行持久意图／单次派发／未知跨实际重建保持；原op／目标／前后像不丢，意图写入未知不派发，不靠只读observer代替日志。真实控制身份／最小ACL、初始session来源／安全交接／唯一holder、全旧入口／当前登记／原用户业务／发布接线、独立当前头／连续性／旧执行者排除／恢复仍开放；sealed-unreleased不直接发布。涉及真实账号／Hook／ACL／Secrets／部署、新数据资源费用或实质保证取舍，先形成具体影响／推荐／验证／失败停点再集中取得决定。整个PI-1／PI-2、十一操作及同一伙伴／壁纸世界未因此验收。
+
+## 已交付历史：983434c首次材料日志及更早检查点（以下不扩大当前范围）
+
 > 当前检查点：新增[首次交接材料本地日志](services/memory-api/REGISTRY_BOOTSTRAP_LOCAL.md)：加密stage→**先durable pending／真实sync，再单次合成exchange**→完整新集sealed-unreleased；未知与原op／完整初始密文跨真正workerd终止／重建保持，不用host seed。最终RB01–15 **15pass／0fail／exit0／23773.698074ms、cleanup_confirmed=true**，并保留RB15隔离ACK缺陷14／1红轮→仅修确认分支→15／0。**没有真实初始session来源认证、登录／登记控制事务、生产交接或凭据发布**，不是可用保管服务／恢复设施；`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。
 >
 > 用户已明确整个项目／main尚未部署、处初始调试；保留误点合并后的现状继续开发，不回滚，不以合并／本地通过数代替验收。原用户鉴权／撤权、B允许在途窗口、P01差异及数据／资源／费用边界不变。
