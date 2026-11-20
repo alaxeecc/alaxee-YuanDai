@@ -1,5 +1,18 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：前置完成写入保护已由`522e8628d94e40c3733817268d47da16c6e180e4`交付至[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)，OPEN／Draft／base main／同一固定分支。本轮继续修复[刷新发出前pending写入未核保留密文](services/memory-api/credential-custody/README.md#pending-stored-set-check)：V16／V17先实际15pass／2fail，补同步事务内完整基行核对后17／0，新两项刷新发出均0、原加密集完整隔离并跨重建保留。不是native来源或托管准入；**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**，不重试前次公开问询。
+
+## 当前唯一工作单元：刷新发出前pending转换的整行／旧完整加密集后置条件（本地修复完成；原Draft PR7追加独立提交）
+
+- **基线／计划／授权：** 当前固定分支`arena/07d7ea5f-alaxee-personal-intelligence`，父提交`522e8628d94e40c3733817268d47da16c6e180e4`，工作区原clean、远端HEAD一致、PR7 OPEN／Draft／base main；PR6 MERGED／main基线`d9e86795448bd8e58a1a87043acf71703ef8dd9a`保持。重读治理／架构／阶段／custody及真实Git／PR，依旧在低风险持续委托内先形成五路径有界Plan，再Act；不延长目录／Auth-health／两次CI／一次公开问询的已消费许可，不向用户转交安全参数判断。
+- **实际反例与区别：** 原pending UPDATE只核RETURNING version／op、sync后只比元数据，未核旧nonce／envelope。仅追加52行V16／V17，原V01–V15前23150bytes／SHA-256 `c7977c823d4e51a5de47083e23fa7c2d8b39dae50d1d43e3ad152ff11c2d0c3a`逐字保留；本地可信宿主装成功AFTER UPDATE故障，分别改一个nonce／envelope字符。旧代码确实向合成transport发出旧refresh，当时读得的完整pending行已损坏；合成503后同一损坏行／op／基础版本跨真正runtime重建保持、没有重试，两个诊断分支最后显式fail。这里没有JWT发布／服务实际轮换证据，更不是发现真实项目损坏或普通用户可装触发器；与前置完成写入反例分开。
+- **实际修复与拒绝语义：** 原短gate内以storage.transactionSync包原pending条件UPDATE／完整RETURNING消费及version／op断言，随后另SELECT实际唯一基行，slot／schema_version／state／version／binding／expires_at／nonce／envelope／op_id／reason必须逐项等于预期pending及保留的旧整套密文。同步不符就回滚该转换与触发器副作用，原错误处理再将原active完整集锁存isolated／credential_rejected；不发新／旧凭据，refresh发出0、重试0，后续取得和实际runtime终止／重建均拒绝。原sync仍在事务之后、dispatch之前，callback无新await／Auth I/O；真实不确定外部结果的既有pending保持不清、不回退，此次不是自助恢复。完成事务与整行保护逐字不动，300秒／30秒／client_id／AEAD／AAD／版本上限与登记epoch／B窗口不变。
+- **实际验证：** 新测试及实现node --check通过，未改的原受限launcher红绿各完整一次：先**V01–V17：15pass／2fail／exit1／27627.317315ms**，精确失败`CUSTODY_REFRESH_DISPATCHED_WITH_MISMATCHED_PERSISTED_NONCE`／`CUSTODY_REFRESH_DISPATCHED_WITH_MISMATCHED_PERSISTED_ENVELOPE`；只补pending同步事务／完整后置条件后**17pass／0fail／cancelled／skipped／todo，exit0／29406.91114ms**。两轮各自cleanup_confirmed=true、timed_out=false、network_denials／unexpected_outbound／open_runtimes=0；红轮31次、绿轮29次合成refresh，新两项从各1降到各0，不合计轮次／其他suite或称真实Auth次数。复用已装jose6.2.17／Miniflare4.20260730.0／workerd1.20260730.1／esbuild0.28.2和Node22.22.3，无安装／升级／lifecycle／audit／lock变更；文档交付不再跑runtime。
+- **范围／交付：** 仅custody.mjs、追加custody.test.mjs、README、候选§6.16与本状态五路径；policy／schema／fixture／driver／launcher、SQL／Hook／RPC／适配器、strict witness与exit2、B／native模型、PI-1.4–1.6／其他suite、依赖lock／工作流／冻结报告不改，G／H／D／R／N／P01–P12／恢复／CI不跑。原工作流fresh读为disabled_manually，未启用／dispatch。当前分支独立提交／推送，以原Draft PR7新评论交付并保留正文（6977bytes／SHA-256 `b23512a95489472ee36a51bcc29b87656d71f118a5acd94b80cd54c7606e0698`）；实际SHA／评论以GitHub回读为准，不新建／切换分支、不Ready／合并／部署。
+- **边界／下一停点：** 无新公开抓取、真实项目或连接器操作、真实配置／用户session／记忆／业务／凭据／JWT／JWKS／key／Secrets／日志／账单读取、Auth／PostgREST／业务HTTP／端点探测、云资源／binding／Hook启用／费用／CI或公开问询重试。这里只证明指定本地故障下事务内逻辑回滚／刷新前门槛，不证明物理磁盘／复制、全损坏或恶意宿主防护、独立当前性／反回滚／恢复；旧sync及真实准入停点保持。仍缺完整native资格／有效策略／真实最后检查权威来源、可信初次交接／最小ACL／Secret生命周期及独立当前头／旧执行者排除／恢复；不靠更多同类通过数替代这些证据，不要求用户现在猜配置／开Hook／找token，真实接入关闭、十一操作／整个PI-1／PI-2与伙伴世界均未因此验收。
+
+## 前置完成写入检查点（522e862，Draft PR7；已交付，完整完成事务保护保持）
+
 > 当前检查点：原[PR6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)已按用户明确要求合并至main，合并提交`d9e86795448bd8e58a1a87043acf71703ef8dd9a`；用户通过Continue进入新固定分支`arena/07d7ea5f-alaxee-personal-intelligence`。本轮已修复[凭据完成写入只核元数据、漏核实际整套密文](services/memory-api/credential-custody/README.md#completion-stored-set-check)：V14／V15先实际13pass／2fail，补事务内整行后置条件后15／0。仅本地候选边界，不是修复native来源或托管准入；公开问询未证实发布成功且不重试，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
 
 ## 当前唯一工作单元：刷新完成事务的实际基行／整套密文后置条件（本地修复完成；当前分支独立Draft交付）

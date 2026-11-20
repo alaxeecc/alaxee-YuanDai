@@ -4,7 +4,7 @@
 
 这是[托管 Auth 网关候选](../MANAGED_GATEWAY_CANDIDATE.md#credential-custody-local)的凭据模块，不是第二个调用服务／token 服务。它不存记忆、不替代权威 PostgreSQL、不引入第三供应商。共享项目签发根仍只是**不同于原独立根 P01 的新候选**；原适配器、PI-1.4–1.6／读取 SQL、P01–P12、工作流及冻结报告均未修改。
 
-> 最新局部修复与本轮结果见[§3.3](#completion-stored-set-check)。PR6现已合并；§4中旧分支／原Draft交付文字保留为历史，其保护门槛仍有效。本轮在新的固定分支独立Draft交付，不把历史通过数、PR合并或本地修复当托管准入。
+> 最新刷新前保护与结果见[§3.4](#pending-stored-set-check)；前置完成写入保护见[§3.3](#completion-stored-set-check)，已由`522e862`交付至[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)。PR6现已合并；§4中旧分支／原Draft交付文字保留为历史，其保护门槛仍有效。当前固定分支以独立提交／PR7评论交付，不把历史通过数、PR合并或本地修复当托管准入。
 
 ## 1. 实现边界
 
@@ -30,7 +30,7 @@
 ## 2. 状态与发布顺序
 
 1. **所有取得入口均进入短 DO input gate。** `blockConcurrencyWhile` 覆盖读取状态、解密／验签和必要的 pending 转换；不只在内存中给某一个 refresh 加互斥。完整新集的写入／sync 也在同一类短 gate 内。普通拒绝在 callback 内捕获，避免把策略拒绝变成重置对象；平台自身超时／重置仍是失败，不宣称避免它。
-2. **先 durable pending，再且仅再一次 Auth POST。** `active → refresh_pending` 是一个条件 SQLite `UPDATE … RETURNING` 原子语句，保留基础 version／tuple binding，写随机唯一 op ID，游标同步消费；明确等待 `storage.sync()`，再核状态／墙钟／单调期限，才向固定 `/auth/v1/token?grant_type=refresh_token` 发一次请求。op ID 不是 Auth 幂等键。Auth I/O 期间不持 input gate，因此并发入口能看见 pending 并拒绝，不能得到仍未过期的旧 JWT。
+2. **先 durable pending，再且仅再一次 Auth POST。** 在短 gate 内，用 `storage.transactionSync()` 包住 `active → refresh_pending` 条件 SQLite `UPDATE … RETURNING`、完整游标／version／op 断言，以及实际唯一基行的十字段后置条件；基础 version／tuple binding／exp 与旧 nonce＋envelope 必须完整保留，只转换 state／reason 并写随机唯一 op ID，任一同步异常回滚（[刷新前整套核对](#pending-stored-set-check)）。事务正常返回后明确等待 `storage.sync()`，再核状态／墙钟／单调期限，才向固定 `/auth/v1/token?grant_type=refresh_token` 发一次请求。op ID 不是 Auth 幂等键。Auth I/O 期间不持 input gate，因此并发入口能看见 pending 并拒绝，不能得到仍未过期的旧 JWT。
 3. **完整验证后保存整套新集，再发布。** 响应只收原 URL 的 HTTP 200／JSON／无 content coding，≤65536 bytes 且到完整 EOF；声明长度与实际长度核对，重复键／尾随内容拒绝。Workers 不支持 `redirect:error`，故采用 `manual` 并拒绝任何非 200／重定向，不跟随。验证 access JWT／元组／时间，以及 refresh token 的有界形状和与旧值不同（不是服务端真实轮换语义实证）；不拿 `expires_in`／`expires_at` 或 unrelated user metadata 代替 JWT。只有原 pending／base version／binding／op 均匹配，才在 `storage.transactionSync()` 中执行条件 UPDATE、消费 RETURNING 并核行数／version，原子保存**新的 access＋refresh 密文、JWT exp、version+1 和 active**；事务正常返回后再等待 sync（[完成异常回滚修复](#completion-transaction-rollback)）。发布前再次核当前版本／状态／期限，之后没有 await。凭据集 version 不等于授权 epoch，最大版本为 9007199254740990，不能滚回或绕过上限。
 4. **不确定时不猜、不重试、不回退旧 token。** Auth 超时／异常／完整响应无效、SQLite 写入中止、未收到回复或运行时终止，均不清除 durable pending。激活后本地发布检查失败则尝试持久隔离；隔离写也失败时本对象停止，没有内存旧凭据 fallback。任何写／sync 未确认都不能对外宣称“隔离已持久化”；此次没有模拟所有真实磁盘、复制或同时故障。
 5. **无自助恢复。** 仅可信控制面才能将来确认旧 session／轮换结算，按需要撤销／换 session／generation、递增数据库 epoch 并确认提交，再作可信交接。本次没有实现这个生产通道。测试的 host-only SQL seed 只在新 isolated/version 0 行上使用，不是产品接口。
@@ -161,6 +161,41 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin NODE_OPTIONS= NODE_DISABLE_COMPILE_CACH
 **范围与局限：** 本单元只改custody.mjs、追加测试、本README、候选§6.15与PROJECT_STATE五路径；policy／storage schema／fixture／driver／launcher、原SQL／Hook／RPC／适配器、strict witness与exit2、B研究／native模型、PI-1.4–1.6／其他套件、依赖lock／工作流／冻结报告不改。G／H／D／R／N／P01–P12／恢复／CI不跑；原V套件因实现改变作必要回归，不是重复不变结果凑数。
 
 这里证明的是指定本地触发器故障下的逻辑后置条件与同步事务回滚，不证明物理磁盘／复制或所有损坏模式、不抵御恶意宿主／特权改schema／事后篡改，不提供独立反回滚／真实恢复；仍须原sync且不能把SELECT或RETURNING当持久副本证明。没有真实Auth／Hook／JWT／PostgREST／业务HTTP／项目或连接器操作、配置／用户session／业务或记忆／凭据／Secrets／日志／账单、云资源／binding／Hook启用／费用／部署／CI，未重试公开问询。native权威来源／有效策略／实际最后检查对应和其他旧阻塞保持；B在途窗口不变，DO pending不等于全局撤销，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。**
+
+<a id="pending-stored-set-check"></a>
+
+### 3.4 刷新发出前的独立修复：pending必须保留原完整加密集，不能只核元数据
+
+本轮在同一固定分支`arena/07d7ea5f-alaxee-personal-intelligence`、前置提交`522e8628d94e40c3733817268d47da16c6e180e4`上继续。前置§3.3已实际交付[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)，其完成事务保护逐字保持；本节只补更早的“是否可以发出refresh”边界，不把前置结果累计或当托管准入。
+
+**原缺口与实际本地反例：** pending条件UPDATE虽然完整消费RETURNING并核version／op，随后等sync、再比state／version／binding／exp／op，但没有核实际保留的nonce／envelope，也没有可回滚整次pending转换的显式同步事务。V16／V17分别在真实本地SQLite AFTER UPDATE成功时，只改变旧nonce或envelope一个base64url字符、保持合法行形状和其余元数据。旧实现实际发出一次合成refresh；在outbound handler入口读到的完整pending行正是被改写的旧集，已不能解封。测试随后返回合成503，原调用拒绝、不发布JWT，坏pending／同一op跨真正runtime重建保留且不重试，最后明确fail。**不声称这两例已发布新JWT、服务实际轮换、真实项目损坏或普通用户能安装触发器；这是刷新前边界反例，与§3.3的完成后发布反例不同。**
+
+**有界修复：** 只在原短input gate内，用原生`storage.transactionSync()`包住原pending UPDATE／完整RETURNING消费及行数／version／op断言；之后在同一callback另SELECT实际唯一基行，要求slot／schema_version／state／version／binding／expires_at／nonce／envelope／op_id／reason精确等于预期pending，尤其旧nonce＋envelope／基础version／binding／exp不变，op为本次新值。任一不符同步抛错，pending更新和触发器副作用一同回滚。**此时尚未外发，原错误处理再将完整原active集锁存isolated／credential_rejected，而不是保留损坏pending或再次刷新；原凭据可在测试中解封核对，但不能对外发布。**
+
+事务正常返回后才执行未改的sync／时钟及元组核对，再进入原一次refresh；callback没有新await或Auth I/O。**外部已请求但结算未知时的原pending不清理、不回退、不重试**，与本轮“外发前回滚后隔离”明确区分；没有恢复／reset／可信交接新接口。完成写入事务、验签／client_id、JWT≤300秒／余量30秒、schema／AEAD／AAD、版本上限、登记generation／epoch锁与B在途窗口均不动。
+
+原`custody.test.mjs`前23150bytes／V01–V15逐字保留，SHA-256 `c7977c823d4e51a5de47083e23fa7c2d8b39dae50d1d43e3ad152ff11c2d0c3a`；只追加52行／3714bytes：
+
+| 新方法 | 必须观察 |
+|---|---|
+| V16 | pending AFTER UPDATE只改nonce；原调用拒绝，refresh发出0／重试0，无新旧凭据发布；完整行除isolated／reason外等于原active，尤其旧完整密文／基础版本／binding／exp不变，可解封核旧access＋refresh；后续取得及真正终止／重建runtime都拒绝，隔离和完整旧集保持 |
+| V17 | 独立只改envelope，其余断言同V16；两个方法均保留旧实现若发出请求时的真实基行／503后损坏pending／重建诊断，并最后显式fail，不将该分支当另一种通过路径 |
+
+实际命令（仓库根；原受限launcher及120秒测试／150秒外层／自有组与目录清理不改）：
+
+```sh
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 /usr/local/bin/node --check services/memory-api/credential-custody/custody.test.mjs
+NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 /usr/local/bin/node --check services/memory-api/credential-custody/custody.mjs
+env -i PATH=/usr/local/bin:/usr/bin:/bin NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 LANG=C LC_ALL=C TZ=UTC /usr/local/bin/node services/memory-api/credential-custody/verify.mjs
+```
+
+- **先仅追加测试、未改实现：V01–V17为15pass／2fail，exit1，27627.317315ms。** 两项精确失败`CUSTODY_REFRESH_DISPATCHED_WITH_MISMATCHED_PERSISTED_NONCE`／`CUSTODY_REFRESH_DISPATCHED_WITH_MISMATCHED_PERSISTED_ENVELOPE`，旧15项全部通过，新反例均走完实际dispatch／损坏／重建诊断后显式fail，不skip／删断言。
+- **只补pending同步事务与基行完整核对后：17pass／0fail／cancelled／skipped／todo，exit0，29406.91114ms。** 两项语法检查通过；V03成功刷新／完整新集重启、V05写入abort、V09真正在途终止、V13 AFTER FAIL与V14／V15完成整套回滚等保留且通过。红绿各完整一次，未为文档／交付再跑。
+- 两轮均cleanup_confirmed=true、timed_out=false、network_denials=0／unexpected_outbound=0／open_runtimes=0。红轮31次**合成**refresh（新增两项各1），绿轮29次（新增两项各0），不是31／29项测试或真实Auth样本，不累计轮次／其他suite。
+
+复用已装Node22.22.3和原锁jose6.2.17／Miniflare4.20260730.0／workerd1.20260730.1／esbuild0.28.2，依赖可用与精确pins已核，无安装／升级／lifecycle／audit、manifest／lock变更或新供应商审计。仅custody实现、追加测试、本README、候选§6.16与PROJECT_STATE五路径；policy／storage／fixture／driver／launcher、SQL／Hook／RPC／适配器／strict witness与exit2／B／native模型／PI-1.4–1.6／其他suite／工作流／冻结报告均不改。G／H／D／R／N／P01–P12／恢复／CI不跑，无新公开抓取、真实项目／连接器／配置／数据／凭据／资源／费用／部署或公开问询重试。当前固定分支独立提交／推送并在原Draft PR7追加评论，原正文保持、不Ready／合并；实际SHA／评论以GitHub回读为准。
+
+这只证明指定本地触发器故障下的事务内逻辑后置条件、旧集回滚和外发前阻断；不是物理磁盘／持久复制／全损坏或恶意宿主防护，也不是独立反回滚／恢复／native资格与有效策略／真实最后检查证明，原sync仍必需，不能从回读行推导物理副本。可信初次交接／最小ACL／Secret生命周期及独立当前头／旧执行者排除等仍阻塞，DO pending不等于全局撤销，共享根不等于独立根P01；**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。**
 
 ## 4. 证据限制与下一停点
 

@@ -478,3 +478,15 @@ Agent决定不实现“RPC前／后调用getUser即可补native gate”：前查
 新增V14／V15在官方本地workerd／真实SQLite独立复现nonce／envelope故障：先13pass／2fail／exit1／25174.178965ms，精确失败与发布／重启隔离诊断保留。只在原同步完成事务内，RETURNING之后另读基行并精确核slot／schema／state／version／binding／exp／nonce／envelope／op／reason；不符同步抛错，完整回滚原pending／op／基础version和旧加密集，不发布新JWT／不回退旧access／不重试refresh。原19714bytes／V01–V13不改，最终15pass／0fail／exit0／25779.60188ms，红绿各一次、各29次合成refresh、cleanup_confirmed=true、timed_out=false、网络拒绝／意外出站／残存runtime均0；不是托管通过数或真实Auth结果。
 
 仅custody实现／追加测试／README、本节和PROJECT_STATE五路径；新checkout只按原lock禁scripts／audit／fund恢复依赖34包，不升级或改lock。原policy／schema／fixture／launcher、SQL／Hook／RPC／适配器、strict witness及exit2／B／native模型／PI-1.4–1.6／其他套件／工作流／冻结报告不动不跑，无项目／连接器／真实凭据／配置／数据／资源／费用／部署／CI或问询重试。读基行只补局部逻辑后置条件，不证明物理复制／全损坏／恶意宿主防护、native当前性或独立恢复；原sync、300秒／client_id、pending-before-refresh、登记epoch与B窗口全部保留，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。** 当前分支独立提交并开新Draft PR→main，不Ready／合并；原缺权威native／有效策略／最后检查依据等准入停点不变。
+
+<a id="custody-pending-set-postcondition"></a>
+
+### 6.16 刷新发出前：pending事务也必须保留并核对原整套密文
+
+前置§6.15已由`522e8628d94e40c3733817268d47da16c6e180e4`交付至[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)。继续同一准入目标内低风险审查发现，刷新前pending UPDATE虽核RETURNING version／op并等sync，之后仍只比元数据，可能在原nonce／envelope被成功AFTER UPDATE改写后照样发出合成refresh；完成写入保护不覆盖这一更早边界。此次仅补[刷新前基行完整后置条件](credential-custody/README.md#pending-stored-set-check)，不是扩展真实权限或native依据。
+
+V16／V17独立注入pending nonce／envelope故障，原V01–V15前23150bytes逐字不变。红轮一次**15pass／2fail／exit1／27627.317315ms**，明确观察一次刷新已发出时完整基行损坏、合成503后同一坏pending跨真正runtime重建保留，再显式fail；没有发布JWT，也不证明服务实际轮换或真实项目损坏。只用transactionSync包原pending UPDATE／完整RETURNING断言，再SELECT实际唯一行并精确核十字段，尤其旧nonce／envelope；不符同步抛错回滚，原错误处理再隔离完整旧集，刷新发出数必须0。与外部请求后结果未知仍保持pending的路径严格区分，不清理后者／不回退／不重试。
+
+绿轮一次**V01–V17：17pass／0fail／cancelled／skipped／todo，exit0／29406.91114ms**，两项语法检查通过；新两项都要求完整旧集／基础版本／binding／期限保留及隔离跨重建、无凭据发布／refresh。红轮各案例1次合成调用，整轮31；绿轮新增案例0，整轮29；两轮cleanup_confirmed=true、timed_out=false，network_denials／unexpected_outbound／open_runtimes均0，不累计轮次／其他suite。复用已装固定依赖，无安装／升级／lock变更，完成事务与其§6.15保护逐字不动，文档交付不再跑runtime。
+
+仅custody实现／追加52行测试／README、本节／PROJECT_STATE五路径，当前固定分支以522e862为父独立提交／推送，在原Draft PR7追加可回读评论并保留正文，不Ready／合并／部署。policy／schema／fixture／driver／launcher、SQL／Hook／RPC／适配器／strict exit2／B／native模型／PI-1.4–1.6／依赖lock／工作流／冻结报告不动；G／H／D／R／N／P01–P12／恢复／CI不跑，无新公开抓取、真实项目／连接器／配置／数据／凭据／资源／费用或问询重试。此为指定本地故障的逻辑事务保护，不是物理复制／所有损坏／恶意宿主或独立反回滚／恢复证明；原sync、≤300秒／30秒余量／client_id、登记generation／epoch锁与B窗口不变，缺完整native／有效策略／真实最后检查来源等阻塞不变，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。**

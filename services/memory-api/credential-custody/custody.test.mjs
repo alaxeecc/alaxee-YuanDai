@@ -316,3 +316,55 @@ function completedSetMustMatch(name,column){
 }
 completedSetMustMatch('V14 a successful completion cannot release credentials if an AFTER UPDATE changes the persisted nonce','nonce');
 completedSetMustMatch('V15 a successful completion cannot release credentials if an AFTER UPDATE changes the persisted envelope','envelope');
+
+function pendingSetMustMatch(name,column){
+  test(name,async()=>{
+    assert(['nonce','envelope'].includes(column));
+    const f=await fixture(),old=await near(f);let attempts=0,original,dispatched;
+    const handler=async input=>{
+      attempts++;assert.equal(input.refresh_token,f.refreshToken);
+      dispatched=(await r.storage.exec('SELECT * FROM gateway_credentials_v1 WHERE slot=1'))[0];
+      return rawResponse(null,{status:503});
+    };
+    let r=await runtime(f,{handler});const directory=r.directory;
+    try{
+      await r.seed(old);original=(await r.storage.exec('SELECT * FROM gateway_credentials_v1 WHERE slot=1'))[0];
+      // LOCAL host-only pending-write fault: the statement succeeds with valid metadata,
+      // but the retained old encrypted set must still match BEFORE any external refresh dispatch.
+      await r.storage.exec(`CREATE TRIGGER fixture_pending_rewrite_${column} AFTER UPDATE ON gateway_credentials_v1
+        WHEN OLD.state='active' AND NEW.state='refresh_pending'
+        BEGIN UPDATE gateway_credentials_v1 SET ${column}=
+          (CASE substr(NEW.${column},1,1) WHEN 'A' THEN 'B' ELSE 'A' END)||substr(NEW.${column},2)
+          WHERE slot=NEW.slot; END;`);
+      const finished=await r.stub.credentials().then(value=>({value}),error=>({error}));
+      assert.equal(finished.value,undefined);assert(finished.error?.message.includes(UNAVAILABLE));
+      assert(!finished.error.message.includes('synthetic-refresh-'));
+      if(attempts>0){
+        // Red-path diagnostic only: dispatch crossed a mismatched persisted-set barrier. Never count this as passing.
+        assert.equal(attempts,1);assert.match(dispatched.op_id,/^[0-9a-f-]{36}$/);
+        const damaged={...original,state:'refresh_pending',op_id:dispatched.op_id,reason:'refresh_pending',
+          [column]:(original[column][0]==='A'?'B':'A')+original[column].slice(1)};
+        assert.deepEqual(dispatched,damaged);
+        assert.deepEqual((await r.storage.exec('SELECT * FROM gateway_credentials_v1 WHERE slot=1'))[0],damaged);
+        await assert.rejects(r.assertCredentialSet(old,f.refreshToken,1));
+        await rejected(r.stub.credentials());assert.equal(attempts,1);
+        await r.close();assertEncrypted(directory,[old,f.refreshToken]);r=await runtime(f,{directory,handler});
+        await rejected(r.stub.credentials());assert.equal(attempts,1);
+        assert.deepEqual((await r.storage.exec('SELECT * FROM gateway_credentials_v1 WHERE slot=1'))[0],damaged);
+        assert.fail(`CUSTODY_REFRESH_DISPATCHED_WITH_MISMATCHED_PERSISTED_${column.toUpperCase()}`);
+      }
+      assert.equal(attempts,0);assert.equal(dispatched,undefined);
+      const isolated={...original,state:'isolated',reason:'credential_rejected'};
+      assert.deepEqual((await r.storage.exec('SELECT * FROM gateway_credentials_v1 WHERE slot=1'))[0],isolated);
+      await r.assertCredentialSet(old,f.refreshToken,1);
+      await rejected(r.stub.credentials());assert.equal(attempts,0);
+      assert.deepEqual((await r.storage.exec('SELECT * FROM gateway_credentials_v1 WHERE slot=1'))[0],isolated);
+      await r.close();assertEncrypted(directory,[old,f.refreshToken]);r=await runtime(f,{directory,handler});
+      await rejected(r.stub.credentials());assert.equal(attempts,0);
+      assert.deepEqual((await r.storage.exec('SELECT * FROM gateway_credentials_v1 WHERE slot=1'))[0],isolated);
+      await r.assertCredentialSet(old,f.refreshToken,1);
+    }finally{await r.close();}
+  });
+}
+pendingSetMustMatch('V16 no refresh is dispatched if an AFTER UPDATE changes the retained pending nonce','nonce');
+pendingSetMustMatch('V17 no refresh is dispatched if an AFTER UPDATE changes the retained pending envelope','envelope');

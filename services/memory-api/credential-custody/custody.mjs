@@ -76,10 +76,20 @@ export class GatewayCredentialCustody extends DurableObject {
         if (claim.expiresAt - now > REFRESH_MARGIN_SECONDS) return { old, claim, op:null };
         requireValue(row.version < MAX_VERSION);
         const op = crypto.randomUUID();
-        const changed = this.#sql.exec(`UPDATE gateway_credentials_v1 SET state='refresh_pending',op_id=?,reason='refresh_pending'
-          WHERE slot=1 AND state='active' AND version=? AND binding=? RETURNING version,op_id`, op, row.version, p.binding).toArray();
-        // RETURNING proves the conditional row transition; fully consume all cursors before awaiting.
-        requireValue(changed.length === 1 && changed[0].version === row.version && changed[0].op_id === op);
+        this.#ctx.storage.transactionSync(() => {
+          const changed = this.#sql.exec(`UPDATE gateway_credentials_v1 SET state='refresh_pending',op_id=?,reason='refresh_pending'
+            WHERE slot=1 AND state='active' AND version=? AND binding=? RETURNING version,op_id`, op, row.version, p.binding).toArray();
+          // RETURNING proves the conditional row transition; fully consume all cursors before awaiting.
+          requireValue(changed.length === 1 && changed[0].version === row.version && changed[0].op_id === op);
+          // A pending marker cannot authorize dispatch while silently changing the retained encrypted set.
+          const pending = this.#sql.exec('SELECT * FROM gateway_credentials_v1 WHERE slot=1').toArray();
+          requireValue(pending.length === 1);
+          const actual = pending[0];
+          requireValue(actual.slot === 1 && actual.schema_version === 1 && actual.state === 'refresh_pending'
+            && actual.version === row.version && actual.binding === row.binding && actual.expires_at === row.expires_at
+            && actual.nonce === row.nonce && actual.envelope === row.envelope
+            && actual.op_id === op && actual.reason === 'refresh_pending');
+        });
         await this.#ctx.storage.sync(); // Pending, base version, unique operation and tuple binding reach disk BEFORE dispatch.
         this.#check(start, wall, p); requireValue(this.#matches(row, 'refresh_pending', op));
         return { old, claim, op };
