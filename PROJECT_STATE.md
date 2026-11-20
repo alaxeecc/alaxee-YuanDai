@@ -1,15 +1,16 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> 当前检查点：用户通过 `postgrest_ci_scope → approve_ci_synthetic_once` 批准了[零新增费用、一次性 CI 合成验证的条件范围](services/memory-api/SQL_READ_BACKEND.md#postgrest-ci-stop)。后续只读核对区分了权限：工作流列表可读（200／0 项），设置接口仍 403，响应指明需要 `administration=read`；**不等于 Actions 已关闭，也未证明有效启动/取消权限**。公开 API 核对未找到适用的个人账户 Actions 额度＋超额硬停止查询组合，需账号页面最小汇总确认。**CI 0/1；未创建 workflow、未请求私人额度/计费设置、未运行 PostgREST 或新测试。** 原 SQL D01–D20 结果保留，真实服务/PI-2 仍关闭。
+> 当前检查点：用户已确认本仓库允许 Actions、连接应用已有 Actions/workflows 读写权限，且 **Free / 无付款方式**；所报金额为已用包含用量，不是剩余余额。结合官方超额即阻止规则，既有一次 CI 的零新增费用条件已有依据，不要求扩大 Administration 权限或重新批准。正在准备[真实 PostgREST 一次性合成 CI](services/memory-api/POSTGREST_READ_INTEGRATION.md)；**当前 CI 0/1，尚未 push 触发提交，P01–P12 未运行**。原 SQL D01–D20 结果保留，真实服务/PI-2 仍关闭。
 
-## 当前唯一工作单元：实际 PostgREST 合成集成（条件 CI 获批；权限与零费用门槛阻塞）
+## 当前唯一工作单元：实际 PostgREST 合成集成（一次 CI 准入已满足；实现准备/待运行）
 
 - **取消不可行的文件交接：** 用户报告上传 `.tar.xz` 被聊天拒绝，未收到发行包；此前“下载后上传即可”的交接有误，已撤回；不再要求搬文件/改后缀/转码绕过限制。已核官方 v14.18 候选的来源与元信息摘要，但本环境到发行包只观察 HEAD 302，未跟随到允许主机范围外、未获取/校验包字节或执行；同名 npm 包是第三方包装器，未采用。无新增依赖、现有库输入或云端操作。
 - **新批准的准确边界：** 仅必要的 Actions 额度/超额付费开关汇总元信息，不读账单明细或其他项目数据；先确认零新增费用，才可在当前仓库用官方固定组件/新临时合成库运行标准 Linux CI，最多一次/10 分钟、不自动重跑。不给项目 Secrets/真实云数据，不付费/升级/部署/合并，不把一次 CI 改成常驻服务/另一平台、真实数据库接通或旧 Worker/Vercel 预算。
-- **实际只读结果与停点：** 私有仓库；当前分支无已跟踪 workflow。原 `actions/permissions` GET 返回 403；为辨明原因，后续只读 HEAD 的 `X-Accepted-Github-Permissions: administration=read` 与 403 一并记录；另一次 workflows 列表返回 200／total_count=0。只证明当次列表可读/返回零项，不证明所有分支永无任务或当前集成具有管理权限。未用无效 dispatch/取消请求试探写权限，未启动 CI。设置拒绝不是 Actions 关闭、代码认证失效或费用检查通过，不索取 Token/换身份。
-- **费用核对收敛：** 仅阅读固定公开 GitHub 文档/REST schema，没有请求私人账单或其他项目数据。该 schema 未列个人账户预算/旧 Actions 额度端点；通用 user usage summary 也不足以证明当前 Actions 余额/硬停，不改用组织端点或明细接口。官方文档区分免费计算用量、实际支出与预算告警；告警不硬停，新建预算不追溯既有用量，不能把“有免费方案/零支出”算门槛通过。具体来源/只读手动交接见 SQL 说明 §6.1。
-- **下一步与保留边界：** 必须由用户从现有账号页面提供最少汇总：本仓库 Actions 是否允许、相关 GitHub App 当前 Actions 权限；本周期剩余免费计算用量及适用的既有零超额硬停状态（不是仅告警）。只查看，不先启用服务/接受额外应用权限/修改预算或付款方式，不要截图/其他项目明细。App 安装权限也不自动证明实际集成 token 的有效写权限；没有平台支持的受控启动/取消通路仍停。应用只能请求其开发者已配置的权限，不承诺重连修复，不要求反复批准既有 CI 范围。未知就不推执行配置，不再搬压缩包；任何更广权限/费用/资源/真实云变更另守门禁。Supabase 限定元信息许可已消费、Data API 未核/未改，Worker20/Vercel12 仍 0；Start/个人站点不变，PI-1/恢复/独立当前性未验收。
-- **本次交付：** 在前置 `c39d324b3e1270a1410c223d061c52173f7c5cab` 检查点原位补充两份 Markdown，记录更精确的权限证据/公开接口限制/最小手动交接，不再增加重复历史检查点。原代码/SQL/依赖/锁/报告及下方历史正文保留，不重跑旧套件或制造新通过数。仍只固定 `arena/ea1d33df-alaxee-personal-intelligence` 独立提交/推送与原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)交付，base main/无新父PR；精确 SHA/状态以实际回读为准，原 PR 正文不改，不 Ready/合并/部署。
+- **权限与费用证据：** 既有列表 GET 200／total_count=0，设置接口 GET/HEAD 403 要求 Administration read。用户后续页面确认仓库允许运行、应用 Actions/workflows 已读写，故不再申请管理权限/换身份或用无效执行请求试探。用户明确无付款方式；按固定官方规则，包含用量耗尽即阻止，不把已用金额当余额，也不把 Free 本身当硬停。没有请求私人账单/其他项目用量，不存金额/付款信息；可否实际运行仍可能受额度阻止，失败不重跑。
+- **本次实现：** 新增真实 PostgREST fixture / P01–P12 / 白名单 CI launcher 和一次性 workflow，另有[独立报告](services/memory-api/POSTGREST_READ_INTEGRATION.md)。官方 14.18 发行包须核固定大小/hash/成员；复用不改 PG17.11/PI1.4–1.6/原 SQL/SDK/校验器/锁，用户与网关分别真实 ES256 签名。固定逻辑 HTTPS origin 经当次 CA/hostname 验证、私有 Unix socket 的测试入口转发真实 HTTP 至 PostgREST；不是手写 SQL 成功响应、生产入口或实际 Supabase/Worker 接通。
+- **一次性执行约束：** 只当前固定分支/指定提交标记/工作流路径 push；单标准 ubuntu-24.04 job ≤10 分钟，禁 PR/定时/dispatch/matrix/重跑。只必要稀疏代码和原 lock 安装，GitHub 原生临时 contents-read token 不传测试进程，无项目 Secrets/缓存或产物上传。测试仅新私有 PG/HTTP/TLS Unix socket；完整结果/原生 Check annotation 无正文凭据，便于允许 API 主机回读。观察本次 run 后停用 workflow，不启动第二次；若配额拒绝也不换资源/付费/重试。
+- **验证与剩余边界：** 当前三个新 MJS 语法检查通过，尚无 P01–P12 实际分数；静态门禁/原文件保持/提交推送及 CI 回读在本单元继续完成，最终结果以后续回填为准。旧 D01–D20 / R01–R16 不重跑、不累计。真实服务/独立当前性/备份恢复/旧云执行者排除/PI-1/PI-2 未验收；Supabase 元信息许可已消费、Data API 未核/未改，Worker20/Vercel12 仍 0，Start/个人站点不变。
+- **交付与下一步：** 父检查点 `466082d1eeb247d563358a2e95fd4244ab92f78e`；仍只固定 `arena/ea1d33df-alaxee-personal-intelligence` 的独立提交/推送与原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)，base main/无父PR，原 PR 正文不改，不 Ready/合并/部署。先完成一次实际运行和诚实结果/停用回读；不能把该许可转成真实云、额外 CI、资源或更多数据访问。
 
 ## 前置单事务 SQL 检查点（1630121，历史）
 

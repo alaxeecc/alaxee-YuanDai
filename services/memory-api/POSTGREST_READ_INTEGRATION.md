@@ -1,0 +1,60 @@
+# 真实 PostgREST 读取链路：一次性合成 CI
+
+> 当前状态：`READY_FOR_ONE_CI_ATTEMPT_NOT_RUN`。新增实现及提交前静态检查完成；**尚无 P01–P12 运行结果**。原 D01–D20 的进程内桥证据不改写、不累计分数。最终实际运行 ID / SHA / 结果在本报告回填。
+
+## 1. 准入依据与一次性边界
+
+用户既有 `postgrest_ci_scope → approve_ci_synthetic_once`：零新增费用后，一次标准 Linux job，最长 10 分钟，不自动重跑；只用官方固定运行件和新临时合成库，不用项目 Secrets / 真实云数据，不付费、升级、部署或合并。
+
+用户随后从账号页面确认：本仓库允许 Actions；连接对应应用已有 Actions / workflows 读写权限。之前 403 所需的是查询仓库开关的 Administration read，不再要求扩大管理权限。页面权限不是已执行写操作的证据，不用无效 dispatch / cancel 请求试探。
+
+用户最后明确 **Free，未设置付款方式**；所报金额是已经使用的免费用量，不是剩余额度，本报告不记录金额/付款细节。[官方无有效付款方式的超额规则](https://github.com/github/docs/blob/224ef8cce5fedf0d20ff67b9a33e3f4a572b32fc/data/reusables/billing/default-over-quota-behavior.md)为包含用量用尽即阻止使用。因此零新增付费有依据，**不等于还有可运行余额**。只尝试一次；若配额阻止或任务失败，不加付款方式/预算、不换资源、不自动重跑。没有请求私人账单或其他项目用量。
+
+## 2. 组件、传输与不变部分
+
+- [一次性工作流](../../.github/workflows/memory-postgrest-once.yml)：标准 `ubuntu-24.04` x64，一个 job / 10 分钟；只固定 Arena 分支的指定提交标记 + 工作流路径 push 触发，无 PR / schedule / workflow_dispatch / workflow_run / matrix / retry。观察到本次运行后停用。不是持续 CI 或 main 上线。
+- 官方 `actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683`（v4.2.2）和 `actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020`（v4.4.0）；运行 Node **22.22.3**。runner 标签不是不可变整机镜像证明。
+- 官方 [PostgREST v14.18](https://github.com/PostgREST/postgrest/releases/tag/v14.18)，源码 `6fafa601d13b15f9875e3a70e733ddd6f38f633e`；发行包 4,364,832 bytes、SHA-256 `98de1c0be7787aea5f5e11a25f303ea0077634d6fc1000b687bfa825fd27d299`。CI 必须核大小/完整包 hash/唯一成员后才解包执行；[官方打包定义](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/.github/workflows/release.yaml)匹配单个 `postgrest` 文件。不是 npm 同名第三方包装器，也不是实际 Supabase 托管版本观察。
+- 原 lock 固定的 PostgreSQL **17.11** / `@embedded-postgres/linux-x64@17.11.0-beta.19`、`pg@8.23.1`、SDK **2.119.0**、jose **6.2.17** / API 校验器保持。仅对四个必要包目录 `npm ci --ignore-scripts --no-audit --no-fund`；不执行 vendor install scripts，不更新 lock。
+- 稀疏工作树仅必要 `services/memory-api` / 三个 contracts 目录，不扫描运行数据。使用 GitHub 原生临时 **contents:read** job token，不引用项目 Secrets；测试子进程白名单环境不继承该 token。无上传 cache/artifact；npm 本地临时下载缓存随 runner 消失，不是 Actions cache 上传。
+
+新增 [postgrest-fixtures.mjs](postgrest-fixtures.mjs)、[postgrest.test.mjs](postgrest.test.mjs)、[verify-postgrest.mjs](verify-postgrest.mjs)。原 adapter、SQL overlay、PG/身份 fixture、校验器、旧 runner、lock 和历史报告不改。仍默认关闭、只读两操作、256 KiB 响应 profile，其余九操作不开放。
+
+实际待验路径是：原用户 ES256 验签 / 严格请求 / 官方 SDK → **真实 TLS + HTTP/1.1** 的测试专用转发入口 → **真实 PostgREST HTTP** → 新临时 PG 单函数 / 事务 → 原严格 DTO 校验。HTTP/TLS 都绑定私有 Unix socket，TLS 使用当次生成/销毁的自签合成证书，客户端必须验证指定 CA 和精确 hostname；不关闭 TLS 验证、不公开端口。自定义 fetch 只把固定逻辑 HTTPS origin 映射到该 socket，把真实完整 HTTP 字节转成 Response，不注入 SQL 成功响应。
+
+该测试入口只作固定路径/方法/头/完整有界正文转发，**不是生产 Memory API listener、Cloudflare ingress、Supabase Kong / Data API / 实际用户接入保证**。公网入口的原始头边界、平台 TLS/代理及全局限流仍未验收；不能用本测试覆盖此前冻结的 Node/Worker 入口证据。
+
+PostgREST 固定：`authenticator` 登录，仅 gateway role 可 SET；独立临时 ES256 网关签名 key / 指定 audience / 不设 anon；只暴露候选 schema、禁 DB 配置/通知通道、连接池 1、事务 `commit` 不允许请求覆盖。用户与网关 key 分离且不导出私钥；SQL 的实际登录/事务角色 guard 必须通过，不人为模拟 SET ROLE / COMMIT。
+
+## 3. P01–P12 验收与证据口径
+
+| 方法 | 要验证的边界 |
+|---|---|
+| P01 | 真实 PostgREST 拒绝错误签名、过期/错误 audience/用户 key 的网关 JWT、不可 SET 的现有角色、无凭据；无匿名回退 |
+| P02 | 原 SDK 经真实验证 TLS/HTTP 取精确存储 Record，实际 no-store / 完整响应，非手写 DTO |
+| P03 | 响应后可见的持久游标、跨 adapter 分页；同一 PG backend 复用且 Owner 切换/三类绑定清理，不继承前次授权 |
+| P04 | 实际 schema 选择、基表/私有 executor/旧 binder 的 HTTP 不可达 |
+| P05 | 同一未过期用户 JWT 在当前 Session/Client/Grant 撤销后拒绝 |
+| P06 | SQL 不接受额外 Owner 身份断言、目的地授权；原严格 decoder 不让自报 Owner 穿过 adapter |
+| P07 | 配置 `commit` 下 Prefer rollback 不覆盖，GET 不可执行 POST-only profile；不是函数自报提交 |
+| P08 | 延迟事务结束约束故障经真实 PostgREST 返回 HTTP 失败，不发布成功/游标；不单凭 SQL 返回证明提交 |
+| P09 | 真实 PostgREST 成功完整返回后测试入口丢 HTTPS 回复：UNAVAILABLE / 游标已提交 / 一次发送、无重试，不捏造回滚 |
+| P10 | 测试入口拒绝改路径/query、schema、Prefer、Forwarded、重复 profile，不转发上游 |
+| P11 | 默认关闭、过期用户 JWT、非法操作在真实 HTTP 前拒绝 |
+| P12 | 缺可信 CA / 错 hostname 的 TLS 失败，正确 TLS 正例，不降级验证 |
+
+P08/P09 是明确故障注入，不是自然网络事故或任意平台配置证明。函数内 gate 仍不能证明任意 COMMIT / 发送延迟后的授权当前性；`synthetic_only` authority 不提供独立恢复域、备份/恢复、旧云执行者排除或真实服务许可。
+
+测试进程网络 tripwire 只放行当次新 PG / HTTP / TLS Unix socket；不是 OS 防火墙，PostgREST/PG/runner/管理员仍在 TCB。启动 OPTIONS 探针是有界 readiness，不是重跑 suite。新 runner：每项 10 秒、文件 120 秒、外层 150 秒；私有 HOME/TMPDIR、进程组、退出/目录 inode/marker/无残留核对；不确定则保留保护而不乱删。
+
+结果输出为 TAP 和有界 `POSTGREST_SYNTHETIC_RESULT` 原生 Check annotation，仅合成版本/hash/计数/清理状态，不含请求/凭据正文。这样可从 `api.github.com` 读取证据，不为日志包跳转另开网络域/追加写权限/上传产物。没有把代码静态存在写成运行通过。
+
+## 4. 实际执行（待回填）
+
+- 本地：`node --check` 三个新 MJS、`git diff --check`、两个 workflow shell block 的 `bash -n`、两项 launcher 拒绝控制（非 CI / attempt=2）、7 路径/12 方法/本地链接/原 SQL 及历史正文/原 PR 正文 hash 保持检查通过，标记 `POSTGREST_ONE_CI_PREPARE_QA_PASS`。环境无独立 YAML parser/actionlint，未为此安装依赖；工作流结构/表达式/权限/触发与超时做限定静态检查，不冒充完整 linter。旧 D01–D20 / R01–R16 不重跑，P01–P12 本地执行 0。
+- CI：**0/1，尚未 push 触发提交；P01–P12 未执行**。准备只用一次标记 `pi1-postgrest-synthetic-01`；触发提交精确 SHA、run/job/check ID、状态/计数、工作流停用结果以实际 API 回读为准。
+- 运行若失败/配额阻止：记录停在哪一步、实际执行了多少，不修改结果或自动重跑。
+
+真实 Supabase / Worker / Vercel / Secrets / 部署 / Ready / 合并 / PI-2 继续关闭；旧 Worker20 / Vercel12 不转移，此前元信息许可已消费。独立加密备份/恢复、完整十一操作和长期总成本不由本 CI 解决。
+
+[前置 SQL 证据及准入历史](SQL_READ_BACKEND.md) · [模块边界](README.md) · [PROJECT_STATE](../../PROJECT_STATE.md)

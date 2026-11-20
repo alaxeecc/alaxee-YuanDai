@@ -1,5 +1,7 @@
 # get/search 单事务 SQL 合成切片
 
+> 后续：用户已明确 Free / 无付款方式及应用 Actions/workflows 读写，正在准备[一次性真实 PostgREST 合成集成](POSTGREST_READ_INTEGRATION.md)。当前仍未运行新 CI；本报告下方 D01–D20 与 §6.1 停点均保留历史口径，最终新结果以链接报告/PROJECT_STATE 的实际回读为准，不扩张云端权限。
+
 **本轮已从手写数据库响应推进到真实 PostgreSQL 执行，但仍不是云端服务或生产迁移。**
 
 实际链路：原严格字节/DTO → 原 ES256 验签 → 原官方 SDK 适配器 → **测试专用进程内传输桥** → 真正以 `authenticator` 登录的新临时 PostgreSQL 17.11 → 单函数读取事务/实际 COMMIT → 原严格响应校验。SQL 返回的是实际合成记录和数据库游标，不再由测试手写成功 DTO。
