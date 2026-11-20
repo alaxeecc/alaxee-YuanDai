@@ -1,8 +1,8 @@
 # 真实 PostgREST 读取链路：一次性合成 CI
 
-> 当前状态：`SECOND_EXPLICIT_ATTEMPT_READY_NOT_RUN`。用户针对“修正后再尝试一次、原限制不变”的明确询问答复“允许”；本次新增许可仅 **1 次 / 单标准 Linux job / 最长 10 分钟 / 不自动重跑**。标记 `pi1-postgrest-synthetic-02`，绑定当前父提交 `8da034eb7255f8609c716ac9d8b131f035ea5936`；本次尚未触发，P01–P12 仍未执行。
+> 当前状态：`CI_ADMISSION_BLOCKED_NO_RUNNER_WORKFLOW_DISABLED`。按用户新答复“允许”执行了第二次、独立的一次性尝试：[run 44691676945](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/actions/runs/44691676945) 为 completed / failure，原生 annotation 明确 job 因计费／限额准入问题未启动。**本次许可已用 1/1，runner 分配 0、执行步骤 0、P01–P12 未运行。** 具体是何种账号限制未获证实，不能将通用提示当付款失败或额度耗尽的确诊。workflow 已回读 `disabled_manually`；不重跑、不加付款方式／预算、不换资源。
 >
-> 前次历史：run `44689907917` 因完整提交说明精确比较不兼容自动 Co-authored-by 而 skipped；未分配 runner/执行步骤。已停用并修正，没有擅自续跑。原 D01–D20 证据不改写、不累计分数。
+> 前次历史：run `44689907917` 因我写的完整提交说明比较不兼容自动 Co-authored-by 而 skipped，runner/步骤同为 0。两次各有明确许可，没有自动续跑；原 D01–D20 证据不改写、不累计分数。
 
 ## 1. 准入依据与一次性边界
 
@@ -65,11 +65,29 @@ P08/P09 是明确故障注入，不是自然网络事故或任意平台配置证
 
 <a id="second-explicit-attempt"></a>
 
-## 5. 用户明确允许后的第二次尝试（本次，待回填）
+## 5. 用户明确允许后的第二次尝试：准入阻止、未启动 job
 
-- 用户的“允许”只续给本次一次尝试，不撤回原 no-Secrets / 合成数据 / 零费用 / 10 分钟 / 不自动重跑限制。不重问已确认的 Free/无付款方式，不请求私人账单/其他项目数据，不扩大任何云权限。
-- 新 marker/concurrency/launcher sentinel 均为 `pi1-postgrest-synthetic-02`，事件 before-SHA 固定 `8da034eb7255f8609c716ac9d8b131f035ea5936`；继续接受平台追加 trailer、checkout 后核精确 subject、拒绝 run_attempt≠1。只在本次必要时临时 enable 唯一已有 workflow，观测本次 run 后立即 disable，不调用旧 run 的 rerun API。
-- fixture、P01–P12、原 SQL / SDK / 依赖 / lock / 旧证据不变；launcher 仅更新 sentinel。先做针对性语法/三个 shell block/含 trailer 触发回归/原文件与 PR 正文保持检查，再推送一次新标记提交。执行结果以 run/job/check annotation 回读为准；当前本次 0/1。
+- **许可与提交：** 用户的“允许”只续给本次一次尝试，原 no-Secrets / 合成数据 / 零费用 / 10 分钟 / 不自动重跑限制不变。触发提交 `3d99f22e95486e2b18e8d8a8ebdafcd9dfd3f38c`，父 `8da034eb7255f8609c716ac9d8b131f035ea5936`；4 路径、+24/-14。marker/concurrency/launcher sentinel 一致更新为 `pi1-postgrest-synthetic-02`，事件 before 绑定该父提交，仍拒绝 run_attempt≠1、允许自动 trailer 后核精确 subject。fixture、P01–P12、原 SQL / SDK / 依赖 / lock / 旧证据不变，launcher 只改 sentinel。
+- **实际准备验证：** `node --check services/memory-api/verify-postgrest.mjs`、`git diff --check`、三个 shell block 的 `bash -n`、含上次真实 trailer 输入的 7 项条件回归、非 CI / attempt=2 两项 launcher 拒绝控制、四路径范围/逐字节变更限制/原历史正文/本地链接/原 PR 正文 hash 检查通过：`POSTGREST_SECOND_EXPLICIT_ATTEMPT_PREPARE_QA_PASS`；暂存字节核对 `SECOND_EXPLICIT_ATTEMPT_STAGED_BYTES_PASS`。没有独立 YAML/actionlint，没有运行旧 D/R suites 或新 P suite；条件回归不是平台运行通过。
+- **实际启用与一次 push：** 对唯一已有 workflow `424704588` 执行 enable PUT，GET 确认 active、远端仍为父提交后，只推送一次新标记提交。未调用旧 run 的 rerun / dispatch API。
+- **实际 run：** [44691676945](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/actions/runs/44691676945)，head 精确为 `3d99f22…`，event=push / run_attempt=1 / completed / failure。job/check `136138716961`：runner_id=0、runner_name 为空、steps=[]。check 只有 1 条 failure annotation，summary/text 为空，没有 `POSTGREST_SYNTHETIC_RESULT`。
+
+平台原文（通用文案，不是实际付款记录）：
+
+> The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings
+
+- **能确定／不能确定：** GitHub 在 runner/job 执行前拒绝了本次计费／限额准入；不是原来的 subject 条件 skip，也不是 PostgREST / SQL 测试失败。该提示不能区分账号的具体限制，不能据此声称付款失败、剩余额度为零、用量金额代表余额或用户设置错误。不重新索取已确认的 Free/无付款方式、私人账单或其他项目数据，不更改付款方式/预算/应用权限。
+- **实际执行仍为零：** 没有 checkout/setup-node、npm 安装、发行包下载/核验/执行、PG/PostgREST/TLS 启动或 P01–P12 测试；没有这次运行件 hash/池化/事务/网络结果或清理通过证据。没有本次新测试资源需要删除，也不对既有云资源/其他进程声称全局静止。
+- **实际停用：** 观测后执行 disable PUT；紧接的首个 GET 仍为 active，未把写请求成功冒称停用。后续独立 GET 已确认为 **disabled_manually**，updated_at=`2026-11-20T06:59:57.000Z`（平台记录）。不再 enable / rerun / dispatch / 自动追加尝试；原 before-SHA 也不允许后续提交继承本次许可。
+
+| 独立许可 | 触发 run | 结论 | runner / 步骤 / P 测试实际执行 |
+|---|---|---|---|
+| 第一次 1/1 | 44689907917 | skipped，原触发条件缺陷 | 0 / 0 / 0 |
+| 用户再次“允许” 1/1 | 44691676945 | failure，执行前计费／限额准入阻止 | 0 / 0 / 0 |
+
+结果回填检查 `POSTGREST_SECOND_ADMISSION_BLOCKED_DOCS_QA_PASS`：三份文档范围/本地链接/原 SQL 与 STATE 历史正文保持、run/job/唯一 annotation/总 run 数 2/实际停用回读及原 Draft PR 正文 hash 均通过；源码与工作流不再改动，不运行 P suite 或旧测试。
+
+本工作流总 run 数为 2，两次均未实际执行合成测试。当前没有第三次许可，不再通过盲目触发探测余额/条件；先停在此处，不自动改用真实 Supabase、其他宿主、用户电脑或旧 Worker/Vercel 许可。若将来继续，须有零新增费用且确实可用的执行条件及对应新许可；这不是要求添加付款方式或注册新平台。结果回填只改文档，沿用原 Draft PR #6、保留原正文、固定分支提交；不创建可部署服务。
 
 真实 Supabase / Worker / Vercel / Secrets / 部署 / Ready / 合并 / PI-2 继续关闭；旧 Worker20 / Vercel12 不转移，此前元信息许可已消费。独立加密备份/恢复、完整十一操作和长期总成本不由本 CI 解决。
 

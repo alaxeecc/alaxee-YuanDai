@@ -1,6 +1,6 @@
 # get/search 单事务 SQL 合成切片
 
-> 后续：[一次性真实 PostgREST 合成实现及实际停点](POSTGREST_READ_INTEGRATION.md)已交付；唯一 CI 尝试因完整提交说明与平台追加 trailer 不兼容而 skipped，未分配 runner/执行步骤，P01–P12 未运行，工作流已停用且不自动重跑。用户的 Free/无付款方式确认和本报告下方 D01–D20 / §6.1 历史均保留，不把 skip 当通过/额度耗尽或扩张云端权限。
+> 后续：[真实 PostgREST 合成实现及两次独立许可的 CI 停点](POSTGREST_READ_INTEGRATION.md)已记录。第一次因提交 trailer 条件缺陷 skipped；用户另行“允许”后的第二次 run 44691676945 为 failure，平台计费／限额准入提示 job 未启动。两次 runner/步骤/测试实际执行均 0，P01–P12 未运行；工作流已回读 disabled_manually，不自动重跑。通用提示不能确诊付款失败/额度耗尽；不加付款方式/预算、不换资源。用户的 Free/无付款方式确认、本报告下方 D01–D20 / §6.1 历史保留，不扩张云端权限。
 
 **本轮已从手写数据库响应推进到真实 PostgreSQL 执行，但仍不是云端服务或生产迁移。**
 
