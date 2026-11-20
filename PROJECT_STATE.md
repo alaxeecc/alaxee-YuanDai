@@ -1,5 +1,20 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：已完成[get/search 单事务 SQL 合成切片](services/memory-api/SQL_READ_BACKEND.md)：原严格解码/ES256/官方 SDK → 测试专用进程内桥 → 真正以候选身份登录的新临时 PG17.11 → 单函数读取与实际 COMMIT → 原响应校验。**D01–D20：20 passed，failed/cancelled/skipped/todo 全 0、exit 0，cleanup_confirmed=true。** 不再是手写 DB 成功响应；仍未运行 PostgREST/真实 HTTP/TLS/云端，不是生产迁移或正式安全 profile 验收。原适配器默认关闭，真实服务/PI-2 仍关闭。
+
+## 当前唯一工作单元：单事务 SQL 与当前授权合成集成（仓库实现/本地验证完成；实际 PostgREST 与云准入待办）
+
+- **范围与实际实现：** 按既定云端主线/低风险持续委托，仅在 `services/memory-api` 新增 SQL overlay、专用桥/测试/launcher/说明，并补 package script、README 与本检查点，共八路径；原 PG17.11 harness、PI-1.4/1.5/1.6 SQL、API/验签/适配器/客户端及所有旧报告/lock 保留。只自行新建私有 Unix socket 临时库，TCP 监听空、fsync/synchronous_commit on；没有新依赖/下载、现有目标输入或可部署 listener。SQL guard 限本地合成目标，不能粘贴到云端或迁移目录。
+- **权限/读取/分页：** 候选 `authenticator` NOINHERIT → 专用 gateway invoker → 受限非登录 executor；新增五表 FORCE RLS，runtime 无表/旧入口/提权权限。一个函数完成当前 Owner/Actor/Client/Session/credential_epoch/Grant、scope/purpose/destination、查询/游标、epoch/墙钟复查与清三类保护绑定。数据库存不含正文的随机游标 hash/绑定/期限/代际；256 KiB 整记录预算、跨实例分页，Owner 级事务签发锁使 256 条容量上限在并发下成立。其余九操作关闭，来源授权/真实恢复未实现。
+- **实际修正与事务边界：** 旧清理函数因固定登录名 RLS 删除零行，已由新 executor 按新保护策略清理且逐项 ROW_COUNT=1，不放宽旧规则。单 RPC 的 statement_timestamp 不推进，补 clock_timestamp 转换 gate；实际 Owner 锁等待后的 Grant/Client 撤销、Grant 到期及游标锁等待后的 Session 到期均拒绝。桥只在实际 COMMIT 后交响应；D18 显式回滚、D19 实际 COMMIT 后测试丢回复、D20 真延迟 COMMIT 故障均已覆盖，不自报 committed:true/重试/伪造回滚。函数内 gate 不证明任意提交/回复延迟后仍有效，不追认原发布保证全链路等价。
+- **验证与复用：** 三个新 MJS 语法检查和 `node services/memory-api/verify-sql.mjs` 最终 20/0/0/0/0、exit 0、network denials 0、cleanup_confirmed=true/timed_out=false。网关 token 明确为未签 fixture，用户断言真实签名/验签，SQL 实际结果以文本取出防精度丢失；进程 tripwire 不是 OS 隔离。首轮 10/10 及整文件 10 秒时限导致 19/1 cancelled 的开发期失败和仅自有残留清理均如实记录于新说明；现每项 10 秒/文件 60 秒/外层 90 秒。前置 R01–R16/客户端/旧 suites 不重跑、不累计通过数，不写机器报告。
+- **权限/停止点：** 无连接器、云 SQL/目标 HTTP、真实 Auth/业务/记忆/Secrets/账号/账单、外部资源/配置/费用/部署/Ready/合并；旧入口排除只发生于这个新本地目标。限定元信息许可已消费，Data API 当前状态仍未知/未改，Worker20/Vercel12 仍 0。`synthetic_only` authority 不具独立当前性/恢复准入，静态验签 flags 仍 false；Start/个人站点与单一伙伴/壁纸世界方向不变。
+- **下一步与交付：** 只补实际 PostgREST、受控网关身份及入口的合成集成/准入，不再加调用器或泛化供应商比较；新增依赖/资源、真实目标更广 ACL/配置读取、角色/函数/API/Secrets/部署等实质决定先集中说明并取得对应授权。独立备份/恢复 E01/E03/E04/E07、旧执行者排除和整个 PI-1 仍未通过。父提交 `30ddb9c0c510e2572481b80f8a7776f01b079571`，仅固定 `arena/ea1d33df-alaxee-personal-intelligence` 独立提交/推送及原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)交付，base main/无新父PR；精确 SHA/状态以实际回读为准，原 PR 正文不改，不 Ready/合并/部署。
+
+## 前置官方 SDK 适配器检查点（30ddb9c，历史）
+
+> 以下完整保留此前正文；其中“SQL 未实现/下一单元”等只描述前置时点。当前本地 SQL 结果和仍缺的真实 PostgREST/云准入以上方及新说明为准，不扩大任何历史许可。
+
 > 当前检查点：已交付[默认关闭的 get/search RPC 服务端边界](services/memory-api/README.md)，采用精确固定的 Supabase 官方 `postgrest-js@2.119.0`，复用原严格字节/DTO/ES256 验签，只作一次受限 RPC；不是新增调用器或已部署服务。**R01–R16：16 passed，failed/cancelled/skipped/todo 全 0、exit 0；真实 SDK/解码/验签＋注入 HTTP，未连接 PG/云端。** SQL、实际当前授权/撤销、分页与 COMMIT 仍未实现/验收，新数据库身份只是候选，默认禁用，真实服务/PI-2 关闭。
 
 ## 当前唯一工作单元：官方 SDK 读取 RPC 后端边界（仓库实现已完成；数据库切片待接通）

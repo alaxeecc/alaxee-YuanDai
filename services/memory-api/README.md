@@ -1,5 +1,7 @@
 # Memory API：受限读取 RPC 后端边界
 
+> 后续已实现[单事务 SQL 合成切片](SQL_READ_BACKEND.md)：真实临时 PG、D01–D20 全通过，仍无 PostgREST/云端/部署。本文件以下“本轮没有 SQL／下一单元”等描述保留前置 `30ddb9c` 适配器单元的历史范围；当前实际结果及未完成项以新说明和 PROJECT_STATE 为准，默认关闭/生产准入边界不变。
+
 **已实现的是默认关闭的服务端模块，不是已经可用的云端 Memory API。**
 
 它位于受控 Memory API 服务内部：完整请求字节 → 原严格解码/契约 → 原 ES256 身份断言 → **一次官方 SDK RPC** → 完整有界响应 → 原 DTO。不是新增客户端、第二主库或另一台常驻服务。只支持 `knowledge.get` / `knowledge.search` 的现有 active 只读 profile；其余九操作在凭据/HTTP 前拒绝。
