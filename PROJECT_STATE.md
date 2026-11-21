@@ -1,6 +1,8 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择“‘想起你说过的话’也带标记”，新增本地版本 recall-local.1：和 0.1 recall 同样的记忆，每条带 `standing`（basis／negated）；0.1 recall 不变。各处给出的记忆现在都能带上“你否定过”。**
+> **最新检查点：按用户选择“玩笑记成玩笑”，新增本地 tone-local.0：你的话说明“那句是玩笑／是认真的”，伙伴只能记“可能是玩笑”；记忆本身不改，玩笑不是否定。**
+>
+> **此前：按用户选择“‘想起你说过的话’也带标记”，新增本地版本 recall-local.1：和 0.1 recall 同样的记忆，每条带 `standing`（basis／negated）；0.1 recall 不变。各处给出的记忆现在都能带上“你否定过”。**
 >
 > **此前：用户说“继续”后接着做“各处都带上‘你否定过’”：问一句（tension-local.2）和你的反应（moment-local.1）给出的每条记忆也带 `standing`（basis／negated），只读；现在只有 recall 还不带。**
 >
@@ -10,7 +12,15 @@
 >
 > **此前：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：“想起你说过的话”也带上“你否定过”（recall-local.1，API 0.1 之外；0.1 recall 不变）
+## 当前唯一工作单元：玩笑记成玩笑（tone-local.0，API 0.1 之外）
+
+- **委托／基线：** 0cd999e 交付后用户选择 `joke_memory`。父提交 `0cd999e42fa376e73080a2161eb0e7ffebc33c9b`（[评论7064247239](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7064247239)已闭环，不重推／重发）。
+- **实现：** 新增 [tone-local.0 叠加层](services/memory-api/RPC_LOCAL_TONE.md)（[tone-fixture.sql](services/memory-api/sql/tone-fixture.sql)、[tone-request.mjs](services/memory-api/tone-request.mjs)、[tone-rpc-backend.mjs](services/memory-api/tone-rpc-backend.mjs)、[tone-sql-fixtures.mjs](services/memory-api/tone-sql-fixtures.mjs)、[tone-rpc-sql.test.mjs](services/memory-api/tone-rpc-sql.test.mjs)），在纠正叠加层之后加载。`tone.mark` 记一笔：`joke`／`earnest` 必须依据你自己的话（同一句或这一版之后说的，`user_stated`，需新授权动作 `tone`），`maybe_joke` 是伙伴的感觉、不带依据；`tone.of` 返回现在的语气（你最新的仍生效的话决定，否则伙伴的“可能”，否则 `plain`）、`standing` 和全部记录。只能新增：没有修改／删除权限、没有级联、没有触发器；绑定版本；依据的话被拒绝即不生效。verify-sql 白名单新增 `tone-rpc-sql.test.mjs`。
+- **准确验证：** TO01–TO09 **9/0／7619.926227ms**，exit 0、清理确认、网络拒绝 0；变异 60/60。其他套件不加载本叠加层、代码未改，未重跑。
+- **如实说明：** 语气还没有随 recall／按意思找／合适时想起／问一句／你的反应的记忆一起给出，需先查 `tone.of`；判断是不是玩笑是将来模型的工作，尚未接入；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：0cd999e “想起你说过的话”也带上“你否定过”（recall-local.1，API 0.1 之外；0.1 recall 不变）（下方仅述原时点）
 
 - **委托／基线：** 6b020fc 交付后用户选择 `recall_mark`。父提交 `6b020fc4719bf5be21bfe7132bafaed515470ba7`（[评论7063452641](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7063452641)已闭环，不重推／重发）。
 - **实现：** recall 叠加层把原 `run_recall` 的内容移入共用的 `recall_core(…, p_marked)`：`run_recall`／`recall_dispatch`（0.1）调用 `p_marked=false`，输出不变；新增 `run_recall_marked`／`recall_marked_dispatch`（recall-local.1）先严格检查本地请求格式，再以 `p_marked=true` 调用，每条记忆写成 `{ memory, standing }`。`apply_recall` 在同一把 Owner 锁下随记忆读出标记；游标按入口分开绑定。共用的 `standing` 替身改由 recall 叠加层定义（tension 只授权并检查存在）。新增 [recall-marked-request.mjs](services/memory-api/recall-marked-request.mjs)（还原成 0.1 后用未改动的 0.1 校验器核对，再查标记）和 [recall-marked-rpc-backend.mjs](services/memory-api/recall-marked-rpc-backend.mjs)（由 0.1 recall 后端派生）。不需要 `correct` 授权，网关不能调用 `standing`。

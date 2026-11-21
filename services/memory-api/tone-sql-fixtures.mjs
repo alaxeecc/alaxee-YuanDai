@@ -1,0 +1,49 @@
+/** TEST-ONLY tone ("how you said it") overlay helpers for the fresh synthetic PG started by sql-fixtures.mjs. No cloud, no real data. */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { origin, gatewayToken, apiKey } from './sql-fixtures.mjs';
+import { RPC_TONE_PROFILE as PROFILE } from './tone-rpc-backend.mjs';
+
+// Applied after the read, write, recall, question, moment, meaning, timely and correction overlays on the same admin session.
+export async function installTone(db) {
+  await db.cluster.admin.query(fs.readFileSync(new URL('./sql/tone-fixture.sql', import.meta.url), 'utf8'));
+}
+/**
+ * In-process stand-in for the gateway, like the read bridge: one connection, READ COMMITTED, the narrow role, ONE
+ * tone_dispatch SELECT, then COMMIT; the body is released only after an observed COMMIT. beforeCommit lets a test
+ * hold the transaction open to prove serialization. Not PostgREST, TLS or a network.
+ */
+export function toneBridge(db, { beforeCommit } = {}) {
+  const traces = [];
+  return { traces, async fetch(url, init) {
+    assert.equal(url, origin + PROFILE.path); assert.equal(init.method, 'POST');
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get('content-profile'), PROFILE.schema); assert.equal(headers.get('authorization'), 'Bearer ' + gatewayToken);
+    assert.equal(headers.get('apikey'), apiKey); assert.equal(init.redirect, 'error');
+    const args = JSON.parse(init.body); // Test-only decoding of the SDK's own canonical, bounded argument object.
+    assert.deepEqual(Object.keys(args), ['p_profile', 'p_identity', 'p_request']);
+    const c = await db.client(), trace = { pid: c.processID, args, steps: [], committed: false, rolled_back: false };
+    traces.push(trace);
+    try {
+      await c.query('BEGIN ISOLATION LEVEL READ COMMITTED'); trace.steps.push('BEGIN');
+      await c.query('SET LOCAL ROLE pi1_memory_rpc_gateway_v1'); trace.steps.push('ROLE');
+      await c.query("SET LOCAL request.method='POST'"); trace.steps.push('METHOD');
+      const result = await c.query(`WITH r AS MATERIALIZED (SELECT pi1_memory_rpc_v1.tone_dispatch($1,$2::jsonb,$3::jsonb)::text AS body)
+        SELECT body,current_setting('response.headers',true) AS response_headers FROM r`,
+      [args.p_profile, JSON.stringify(args.p_identity), JSON.stringify(args.p_request)]);
+      trace.steps.push('RPC'); trace.body = result.rows[0].body;
+      if (beforeCommit) await beforeCommit(trace);
+      trace.commit_attempted = true;
+      const end = await c.query('COMMIT'); trace.steps.push('COMMIT'); assert.equal(end.command, 'COMMIT'); trace.committed = true;
+      const row = result.rows[0], outHeaders = new Headers({ 'content-type': 'application/json; charset=utf-8', 'content-length': String(Buffer.byteLength(row.body)) });
+      for (const h of JSON.parse(row.response_headers)) for (const [k, v] of Object.entries(h)) outHeaders.set(k, v);
+      const response = new Response(row.body, { status: 200, headers: outHeaders });
+      Object.defineProperty(response, 'url', { value: url }); return response;
+    } catch {
+      if (!trace.committed) {
+        try { const result = await c.query('ROLLBACK'); trace.rolled_back = result.command === 'ROLLBACK'; } catch { /* connection lost */ }
+      }
+      throw new Error('SYNTHETIC_RPC_TRANSPORT_UNAVAILABLE');
+    } finally { await c.end(); }
+  } };
+}

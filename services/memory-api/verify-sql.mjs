@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 // Fixed allowlist only; never a caller-supplied path. Default keeps the original D01-D20 behavior.
-const allowed = ['sql.test.mjs', 'rpc-http-sql.test.mjs', 'write-rpc-sql.test.mjs', 'review-rpc-sql.test.mjs', 'recall-rpc-sql.test.mjs', 'tension-rpc-sql.test.mjs', 'moment-rpc-sql.test.mjs', 'meaning-rpc-sql.test.mjs', 'timely-rpc-sql.test.mjs', 'correction-rpc-sql.test.mjs', 'keep-sql.test.mjs'];
+const allowed = ['sql.test.mjs', 'rpc-http-sql.test.mjs', 'write-rpc-sql.test.mjs', 'review-rpc-sql.test.mjs', 'recall-rpc-sql.test.mjs', 'tension-rpc-sql.test.mjs', 'moment-rpc-sql.test.mjs', 'meaning-rpc-sql.test.mjs', 'timely-rpc-sql.test.mjs', 'correction-rpc-sql.test.mjs', 'keep-sql.test.mjs', 'tone-rpc-sql.test.mjs'];
 assert(process.argv.length <= 3 && (process.argv.length === 2 || allowed.includes(process.argv[2])), 'USAGE_ERROR');
 const testFile = process.argv[2] ?? allowed[0];
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'memory-rpc-'));
