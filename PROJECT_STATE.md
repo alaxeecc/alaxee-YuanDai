@@ -1,5 +1,21 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：用户已明确选择 `registry_control_source_candidate → approve_local_control_source_candidate`，接受 Access＋隔离控制 Worker＋双禁缓存 Hyperdrive 作为**不同的默认关闭仓库内候选**，允许 stop／status／原 op observe 实现与针对性验证。首个有界[控制入口单元](services/memory-api/REGISTRY_CONTROL_ENTRY_LOCAL.md)已实现，RC01–20 首轮 **20pass／0fail／0cancelled／exit0／750.778993ms**、cleanup=true。**`LOCAL_ENTRY_IMPLEMENTED / SYNTHETIC_SIGNATURE_AND_MOCK_CAPABILITY_ONLY / HOSTED_ADMISSION_NOT_ESTABLISHED`**：仅合成 RS256／ctx、Request／Response 与明确 MOCK 私有能力；实际 Access／Worker／DO／PG／Hyperdrive 接线、真实人类来源与生产准入未建立，不把 e0 的旧“待决定”继续当当前状态。
+>
+> 本地批准不含实际账号／数据／凭据／资源／费用／部署／独立恢复许可。原 pending／完整十一字段原像／sealed-unreleased 及所有生产认证／停用／授权／发布／独立当前性 false 保持；整个项目／main 仍未部署、初始调试，误合并基线不回滚、不当验收。原用户权限／B／native／strict／允许在途窗口、单一伙伴／壁纸目标不变。
+
+## 当前唯一工作单元：默认关闭的本地控制入口边界（实现／针对性验证完成；同分支 Draft 交付）
+
+- **批准与有界 Plan：** 父 `e0e2b84db77d27d58ee0e671bc3f1cfcd070c38d`，固定 `arena/07d7ea5f-alaxee-personal-intelligence`；开始时本地／origin／PR7 head 一致且 clean，PR7 OPEN／Draft／base main，main 核值 `d9e86795448bd8e58a1a87043acf71703ef8dd9a`。在用户明确本地批准后核实际方法／解码器／依赖／runner，宣布只做签名＋直接上下文／同源一次性确认／固定私有接口，不制造 Hyperdrive ready 假适配器。四份新 MJS／一说明及三份文档前向整合共八路径，不扩大为真实入口或新业务服务。
+- **身份事实而非来源证据：** 新 RS256 静态小型公钥集／严格 header、issuer／单 AUD／固定 UUID sub／app／时间与 service 标记负例；只产出不可变 issuedAt／expiresAt。账号／issuer／应用／人类映射是可信配置，`accountId` 非签名账号证明；额外 email／owner／role／account／groups 不赋权。请求还需直接 ctx.access.aud 与方法形状，**不调用 getIdentity() 读取完整档案**。合成 ctx／本地 key／相同描述符不能认证恶意宿主或证明真实 Access／人类发起／全路由保护；这些仍是实际准入停点。
+- **实际入口与未知：** 固定 origin 下仅四 POST／同源 CSRF／512bytes 完整严格 JSON，调用者不能选择 SQL／目标／profile／op／像／principal／session／transport。只接提前同步快照的固定 profile-object-target、intent.status／dispatch 与 settlement.status／observe 窄零参数函数；不暴露 prepare／activate／enrol／login／reset／release／恢复。确认绑定同一原 staged op／验签 token 指纹／短期单调及墙钟期限，匹配即在私有 await 前消耗；并发／抛错／伪成功不重发，普通返回只 `DISPATCH_UNCONFIRMED`／原 pending。超时／abort 在私有工作后 seal 本实例、迟到不接纳；不是取消／回滚／固定结束保证，持久 pending／跨运行时防重放仍由未改原日志负责。观察只投影旧 COMMIT／当时匹配与本次观察写 ACK，status 不补认，生产 flags 恒 false。
+- **准确验证：** Node22.22.3 白名单环境四份新 MJS 语法 exit0；额外参数／缺标记两启动负控各 expected exit1／stdout0／suite 未启动。唯一新完整轮 **20／0／0cancelled／0skipped／0todo／750.778993ms**、wrapper840.991773ms，stdout7194bytes／SHA `99b1f44a79056502552f795f9b19caa965c188ce7df149d926cb2c61905a7c41`，stderr0、signal／外层 error=null、cleanup=true／timeout及overflow=false，四源码前后不变。69次私有调用全为 MOCK，不是数据库或停用次数；网络／完整身份读取0，Auth／listener／DO／PG／Hyperdrive／cloud／hosted／当前性事实全 false。源码复核未改新源码，结果直接复用，不重跑旧 RGS／RGI／RS／RB／RP／RG／V 或 B／native／strict／P01–P12／恢复／CI。此前错误猜测根 verify-registry-policy 路径已定位到 custody 子目录，仅只读，没有运行失败或旧 suite。
+- **保全与权限：** 137个既有模块／契约／workflow 指纹中，前向更新的两份模块文档外135个保持；两旧文档和本状态原正文保留，旧 SQL／日志／observer／custody／业务契约／测试／依赖锁／工作流／冻结报告不改。本轮无安装／Python、云连接器／真实 Cloudflare或Supabase 账号／项目／配置／session／业务记忆／JWT／JWKS／key／Secret／日志／账单读取，无真实登录／refresh／数据库／目标请求、资源／CA／binding／Hook／ACL／付款／套餐／部署或 CI 动作。app 开启不扩权，旧一次性许可不续用；公开问询继续 `MANUAL_HANDOFF_PAUSED_UNCONFIRMED`，不查／不补发／换渠道／派用户查帖。
+- **交付：** 固定分支独立 commit／普通 push，原 Draft PR7 一次本单元评论并精确回读，原6977bytes正文保持；实际 SHA／评论以 Git／GitHub 为准。e0／f68／c78及更早单元已闭环，不重发／改原评论，不 main／force-push／Ready／合并／部署。
+- **下一依赖与真实停点：** 本地窄能力尚未真实组装／集成原 intent／settlement，无 Worker 默认导出／Wrangler／UI／DO binding／Hyperdrive或PG connector；不把显式 MOCK 当接线。真实全路由 Access／固定账号人类映射与明确确认、窄 ACL／RLS／全部旧入口、双配置禁缓存／CA与hostname／实际事务锁／COMMIT与未知ACK／无隐式重放、独立当前头／连续性／排旧及可运营性仍须[原准入清单](services/memory-api/REGISTRY_CONTROL_ADMISSION.md#control-admission-acceptance)的另行具体范围和明确批准。Zero Trust 原账号状态未知、Free 首次 onboarding 仍要付款信息；不代开／绑卡／升级／换平台或宣称总价0。不索 token，不让用户猜安全参数。初始session来源／唯一holder／publication／新profile refresh、Hook／普通登录和完整用户授权仍分开；sealed-unreleased不发布，ban／logout／JWT≤300秒或Access期限不证明全系统固定停止上界。整个PI-1／PI-2、十一操作与伙伴／壁纸体验未验收。
+
+## 已交付历史：e0e2b84 控制来源文档快照（以下待决定措辞仅述原时点）
+
 > 当前检查点：已把受保护控制入口收敛为[具体来源候选、最小权限／资源清单及真实准入停点](services/memory-api/REGISTRY_CONTROL_ADMISSION.md)。**`CONTROL_SOURCE_DECISION_PENDING / DOCUMENTATION_ONLY / HOSTED_ADMISSION_NOT_ESTABLISHED`**：仅文档，不采用／实现新认证或代理，不创建真实入口。候选为现有Cloudflare账号登录→单Worker级Access→隔离控制Worker／私有意图日志→双禁缓存Hyperdrive→同一PG窄函数；Access是新的控制认证来源，Hyperdrive是新的凭据保管／上游TLS／连接池信任边界，不能以“继续”自动批准。
 >
 > 新核官方onboarding明确：Zero Trust **Free首次启用也要求填写付款信息**；当前原账号是否已经启用未知，不查询／代开／绑卡／升级，不宣称现可零费部署。原f68本地结算交付完整保留；原pending／十一字段原像不改，sealed-unreleased不发布，所有生产停用／授权／发布／独立当前性仍未建立。整个项目／main未部署、初始调试及原用户权限／B／native／strict／允许在途窗口、同一伙伴／壁纸目标不变。

@@ -1,5 +1,9 @@
 # Memory API：受限读取 RPC 后端边界
 
+> **当前本地控制候选：** 用户已明确接受 Access＋隔离控制 Worker＋双禁缓存 Hyperdrive 这个不同的、默认关闭的仓库内候选；[首个有界入口单元](REGISTRY_CONTROL_ENTRY_LOCAL.md)已实现静态 RS256／固定 tuple／直接 ctx 约束、同源一次性确认、固定零参数 stop／status／原 op observe。RC01–20 首轮 **20pass／0fail／0cancelled／exit0／750.778993ms**，cleanup=true；只是合成签名／ctx、Request／Response 和明确 MOCK 私有能力，网络／完整身份读取0，无实际 Access／DO／PG／Hyperdrive，不是可信来源或真实接线通过。旧 SQL／日志／测试／依赖锁不改不重跑，原 pending／sealed-unreleased、生产认证／停用／授权／发布／当前性 false 保持。真实账号／数据／凭据／资源／付款／部署／恢复均未授权；Free 首次 onboarding 的付款信息停点保留。
+>
+> 以下 e0 及更早段落是原时点快照，其中“待决定／下一步／当前”不覆盖此后明确的本地批准与上方实际结果；完整当前边界见新说明及 PROJECT_STATE，不把局部通过数补成托管准入。
+
 > **当前控制来源准入：** [具体候选、权限／资源清单及失败停点](REGISTRY_CONTROL_ADMISSION.md)已形成，**`CONTROL_SOURCE_DECISION_PENDING / DOCUMENTATION_ONLY / HOSTED_ADMISSION_NOT_ESTABLISHED`**。现有Cloudflare账号登录＋单Worker级Access／隔离控制执行者＋双禁缓存Hyperdrive仅为待决不同候选；Access控制认证与Hyperdrive凭据／上游TLS／池委托未获采纳或实现，真实资源／ACL／Secret／部署均不动。官方Zero Trust Free首次onboarding也要求付款信息；原账号是否已有未知，不代开／绑卡，不声称零费可部署。原pending／sealed-unreleased／生产flags保持。下方本地进展和“下一步”保留各原时点，当前下一停点是新信任边界的明确决定，不以更多局部通过数补准入。
 >
 > **最新本地registry进展：** [原持久pending→原op只读精确观察→私有结算事实另表保存](REGISTRY_STOP_SETTLEMENT_LOCAL.md)最终RGS01–20 **20／0／0cancelled／exit0／41509.008913ms**，cleanup已确认。观察前先记本次序号／真实sync；未改observer自己的真实read-only COMMIT／关闭后，严格绑定原profile／object／target／op／完整十一字段前后像及序号再持久化。原意图行不改／不清槽／不重发，status／重建不补认旧ACK；旧历史COMMIT、当时匹配与独立当前性分开，生产停用／授权／发布flags恒false。保留[RGS14卡住RPC的19／1→未成功修复仍19／1→只修原语20／0](REGISTRY_STOP_SETTLEMENT_LOCAL.md#registry-stop-settlement-regression)，五份见证不变；无生产控制认证／可信当前主库或恢复服务。下一先只读收敛可信控制入口／最小权限及当前登记／发布准入方案，不接真实账号／Secrets或部署。
