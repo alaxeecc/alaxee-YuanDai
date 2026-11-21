@@ -95,10 +95,42 @@ env -i PATH=/usr/local/bin LANG=C.UTF-8 TZ=UTC NODE_OPTIONS= NODE_DISABLE_COMPIL
 
 未重跑 RH01–RH15、R01–R21、RB01–RB14、C01–C18（被组合源码均未改）；无安装、data/ 读取、真实账号／数据库或部署。此组合仍不证明真实 fetch 线上字节、TLS、代理或托管身份。
 
+## 5B. 后续单元：全链读取到真实临时 PostgreSQL，并合并重复的请求检查代码
+
+父提交 `1e850968675874602814d6d5383d9bc919d97be6`。用户选择 `restore_local_pg`：只按 [contracts/postgres](../../contracts/postgres/) 原 lock 重新取回本地测试数据库组件（`npm ci --include=dev --ignore-scripts`，无升级，manifest／lock 指纹不变），数据库每次运行时新建、结束即删除，无真实账号或费用。
+
+**全链：** 官方调用器 → 测试专用内存 HTTP 桥接 → 受限宿主（真实 Node parser，从不 listen）→ RPC 后端（实际 SDK、ES256 验签）→ 测试专用 SDK↔PG 桥接（[sql-fixtures.mjs](sql-fixtures.mjs)，一次 `read_dispatch` 与实际 COMMIT）→ 全新 PostgreSQL 17.11，仅私有 Unix socket、TCP 关闭。**不是 PostgREST**（SQL 桥接不验证 gateway JWT，gateway token 故意不签名），HTTP 桥接也不是 undici／TLS／网络；无云端。
+
+| 方法 | 实际覆盖 |
+|---|---|
+| RS01 | 已签名 get 经 HTTP→RPC→PG 返回完整存储记录；一次事务 BEGIN／ROLE／METHOD／RPC／COMMIT |
+| RS02 | 数据库分页（3 页）经全链返回每个可见记录恰好一次 |
+| RS03 | Owner 隔离与如实 NOT_FOUND 作为已关联服务错误到达调用器；另一 Owner 的合法读取成功 |
+| RS04 | 同一未过期 JWT 在数据库侧会话撤销后变为 UNAUTHENTICATED |
+| RS05 | JSON 已闭合但 Content-Length 未满时不开任何数据库事务 |
+| RS06 | 数据库工作被挂起时调用器期限到达：`DEADLINE_EXCEEDED／unconfirmed`；数据库仍可实际 COMMIT 而不发布，一次发送不重试 |
+| RS07 | 宿主 in-flight 满时返回 BUSY，不开第二个数据库事务；释放后正常 |
+| RS08 | 九个停用操作经全链均 INVALID_REQUEST，零 SQL |
+| RS09 | 签名有效但 Host 指向其他 authority 的请求固定 400，零 SQL |
+
+**合并重复的请求检查代码：** 新单元宿主与旧 PI-1.12 [http-read-server.mjs](../../contracts/identity/http-read-server.mjs) 原各有一份同一严格 profile（原始头／重复头／编码／Host／Content-Length／真实 EOF／绝对期限／连接与 in-flight 准入／输出门）。现提取为唯一共享核心 [restricted-http-host.mjs](../../contracts/identity/restricted-http-host.mjs)，两个 factory 仅保留各自的 policy 校验、默认值与绑定（旧：raw-read／PG；新：冻结 RPC 后端 `createBody`）。核心由 rpc-http-host 的现行版本机械生成，与旧版唯一行为差异是旧 `finish(authorization)` 现多收一个本地 signal 参数（raw-read collector 忽略它）。测试的内存 HTTP 桥接同样从 RE 测试移入 [http-client-bridge-fixture.mjs](http-client-bridge-fixture.mjs) 供 RE／RS 共用。[verify_pi112.mjs](../../scripts/verify_pi112.mjs) 的输入清单（26→27）与源码变异锚点改指共享核心；未用 `--report` 覆盖历史 [pi112-validation.json](../../docs/verification/pi112-validation.json)。[verify-sql.mjs](verify-sql.mjs) 增加固定白名单参数（默认仍 D01–D20）。
+
+**实际结果（Node v22.22.3，PG 170011，各一轮，exit 0，stderr 空，cancelled／skipped／todo 0）：**
+
+| 套件 | 结果 | 说明 |
+|---|---|---|
+| RS01–RS09（新） | **9/0，6721.295542ms**，cleanup_confirmed=true | `node services/memory-api/verify-sql.mjs rpc-http-sql.test.mjs` |
+| D01–D20 | **20/0，14236.638012ms**，cleanup_confirmed=true | runner 改动后重跑 |
+| RH01–RH15 | **15/0，1090.256468ms** | 宿主改为共享核心后重跑 |
+| RE01–RE08 | **8/0，921.571347ms** | 桥接移出后重跑 |
+| PI-1.12 H01–H40 | **40/40**，16 项 runner 控制全部检出，输入指纹前后不变，临时集群清理完成 | 改动前基线一轮同为 40/40；前后 16 项控制的失败方法 ID／退出码／故障码逐项一致 |
+
+另在原位临时变异共享核心并以哈希核对还原：首字节即分发→RS01–RS09 全失败；去掉 in-flight 计数→RS07；去掉 Host 绑定→最初 RS01–RS08 均未检出，因此新增 RS09，之后检出（未变异 9/0）。开发中 RS09 首次失败为测试写法（原始解析结果未冻结），产品源码未因此修改。未重跑 R01–R21／RB01–RB14／C01–C18（后端与调用器源码未改）。
+
 ## 6. 仍未完成与边界
 
 - 没有 listen、TLS、反向代理／双 parser 兼容、HTTP/2、浏览器／CORS、压缩、长连接、多进程全局限流或优雅停机；本 profile 不是一般互联网部署方案，返回 `http.Server` 不构成监听许可。
 - 托管身份／当前授权／恢复与生产发布仍未建立；后端仍默认关闭，只支持 get/search，另外九个操作关闭。本单元不是云端接通或 PI-1／PI-2／伙伴体验验收。
-- 无持久数据或迁移；撤回本单元只移除新增宿主 factory，既有后端与分块入口不受影响。
+- 无持久数据或迁移；撤回本单元只移除新增宿主 factory，既有后端与分块入口不受影响。（5B 之后，严格 profile 位于共享核心，撤回须同时保留旧 PI-1.12 wrapper 对核心的引用。）
 
 [模块 README](README.md) · [当前状态](../../PROJECT_STATE.md) · [分块请求接入](RPC_REQUEST_STREAM.md) · [调用器](../../clients/memory-api/README.md) · [旧 PI-1.12 profile](../../contracts/identity/HTTP_READ_API.md)

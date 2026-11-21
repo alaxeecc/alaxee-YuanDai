@@ -1,8 +1,19 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户持续委托自主推进普通开发，调用器→受限 HTTP 宿主→RPC 后端的本地端到端组合已验证。** 新增一个组合测试，三段既有源码均未修改；桥接为测试专用内存序列化，不是真实网络、TLS 或部署。
+> **最新检查点：按用户选择 `restore_local_pg`，全链读取到真实临时 PostgreSQL 已验证，两份重复的严格 HTTP 请求检查代码已合并，旧测试重跑通过。** SQL 桥接为测试专用，不是 PostgREST；无云端、真实账号、费用或部署。
 
-## 当前唯一工作单元：读取链路本地端到端组合
+## 当前唯一工作单元：全链读取到真实临时 PG＋合并重复请求检查
+
+- **委托／基线：** 用户在 `next_direction` 选择 `restore_local_pg`；父 `1e850968675874602814d6d5383d9bc919d97be6`（E2E 组合已交付，[评论7057587652](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7057587652)闭环，不重推／重发），固定分支与原 PR7 Draft 不变。
+- **依赖：** 仅在 contracts/postgres 按原 lock `npm ci --include=dev --ignore-scripts --no-audit --no-fund`（@embedded-postgres/linux-x64 17.11.0-beta.19、pg 8.23.1 及其锁定传递依赖），exit0，manifest／lock 指纹不变；未执行厂商安装脚本，node_modules 不进 Git。
+- **实现：** 新增 [rpc-http-sql.test.mjs](services/memory-api/rpc-http-sql.test.mjs)（RS01–RS09）、共享核心 [restricted-http-host.mjs](contracts/identity/restricted-http-host.mjs)、测试桥接 [http-client-bridge-fixture.mjs](services/memory-api/http-client-bridge-fixture.mjs)；rpc-http-host.mjs 与旧 http-read-server.mjs 改为薄 wrapper（各自 policy／默认值／绑定不变），RE 测试改引共享桥接，verify-sql.mjs 加固定白名单参数，verify_pi112.mjs 输入 26→27 且变异锚点改指核心（未覆盖历史报告）。详见[宿主说明 §5B](services/memory-api/RPC_HTTP_HOST.md)。
+- **准确验证：** Node v22.22.3、PG 170011（TCP 空、fsync／sync on）；各一轮 exit0、stderr 空：RS01–RS09 **9/0／6721.295542ms**、D01–D20 **20/0／14236.638012ms**（均 cleanup_confirmed）、RH01–RH15 **15/0／1090.256468ms**、RE01–RE08 **8/0／921.571347ms**、PI-1.12 H01–H40 **40/40**＋16 项控制全检出（与改动前基线逐项一致）。临时变异：首字节分发、去 in-flight 计数、去 Host 绑定均被检出（后者促成新增 RS09）。后端／调用器源码未改，未重跑 R／RB／C。
+- **保全与未做：** 不读／哈希 data/，无真实 Supabase／Cloudflare 账号、Auth/JWT/密钥或业务数据库，无资源／费用／部署；SQL fixture 不进 Supabase／迁移。不证明 PostgREST／gateway JWT、真实 fetch 线上字节、TLS、托管身份／当前授权／恢复；后端仍默认关闭且仅 get/search。
+- **交付与继续方式：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。后续普通开发继续自主推进。
+
+## 已交付历史：1e85096 读取链路本地端到端组合（下方“当前／下一步”仅述原时点）
+
+> **最新检查点：按用户持续委托自主推进普通开发，调用器→受限 HTTP 宿主→RPC 后端的本地端到端组合已验证。** 新增一个组合测试，三段既有源码均未修改；桥接为测试专用内存序列化，不是真实网络、TLS 或部署。
 
 - **委托／基线：** 依用户持续委托自主推进普通开发；父 `dc6780446a8e6ea615475f38b4e65f632d2a10d8`（受限宿主已交付，[评论7057537686](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7057537686)闭环，不重推／重发），固定分支与原 PR7 Draft 不变。
 - **实现：** 仅新增 [rpc-http-e2e.test.mjs](services/memory-api/rpc-http-e2e.test.mjs)，并更新[宿主说明 §5A](services/memory-api/RPC_HTTP_HOST.md)／模块 README／本检查点，共四路径。官方 `createMemoryApiClient` 的 fetchImpl 换为测试专用桥接（标准 Request 规范化→HTTP/1.1 字节→内存 Duplex→宿主→字节解析回 Response）；附加 fetch 元数据只是模拟，不是 undici 实际输出抓取。

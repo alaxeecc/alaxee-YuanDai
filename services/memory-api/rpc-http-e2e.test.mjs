@@ -1,15 +1,15 @@
 import { networkAttemptCount } from '../../contracts/identity/supabase-es256/network-guard.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { Duplex } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryApiClient, MemoryApiClientError } from '../../clients/memory-api/client.mjs';
 import { createReadRpcBackend, RPC_READ_PROFILE as PROFILE } from './rpc-backend.mjs';
 import { createReadRpcHttpServer } from './rpc-http-host.mjs';
+import { bridge, fetchMetadata } from './http-client-bridge-fixture.mjs';
 import { manifest, readFixtureCases, validateExchange } from '../../contracts/memory-api/validate.mjs';
 
 // Local composition only: official API client -> restricted HTTP host -> RPC backend -> actual SDK.
-// The client's fetchImpl is a TEST-ONLY bridge that serializes the fetch call into HTTP/1.1 bytes on an
+// The client's fetchImpl is the TEST-ONLY bridge fixture that serializes the fetch call into HTTP/1.1 bytes on an
 // in-memory Duplex and parses the host's bytes back into a Response. It is NOT Node/undici's wire
 // encoder, TLS, DNS or a network. The upstream PostgREST response is also synthetic. No listener/socket.
 const authority = 'memory.synthetic.invalid', serviceOrigin = 'https://' + authority;
@@ -46,41 +46,6 @@ function upstreamReply(value, body = JSON.stringify(value)) {
   const response = new Response(body, { status: 200, headers });
   Object.defineProperty(response, 'url', { value: upstream + PROFILE.path });
   return response;
-}
-// Bytes the bridge adds beyond the client's explicit headers. These model common Node fetch request
-// metadata to prove the host tolerates it; they are not a capture of undici's actual output.
-const fetchMetadata = [['connection', 'keep-alive'], ['accept-language', '*'], ['sec-fetch-mode', 'cors'], ['user-agent', 'node']];
-function bridge(server, { metadata = fetchMetadata, split = 7, log = [] } = {}) {
-  return async function fetchImpl(url, init) {
-    const request = new Request(url, init), target = new URL(request.url);
-    const body = Buffer.from(await request.arrayBuffer());
-    const fields = [['host', target.host], ...metadata, ...[...request.headers].filter(([k]) => k !== 'content-length'),
-      ['content-length', String(body.length)]];
-    const raw = Buffer.concat([Buffer.from(`${request.method} ${target.pathname}${target.search} HTTP/1.1\r\n`
-      + fields.map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n'), body]);
-    log.push({ url: request.url, fields, raw });
-    const out = [], closed = deferred();
-    const side = new Duplex({ read() {}, write(chunk, _e, callback) { out.push(Buffer.from(chunk)); callback(); }, final(callback) { callback(); } });
-    side.once('close', () => closed.resolve());
-    const onAbort = () => side.destroy();
-    init.signal?.addEventListener('abort', onAbort, { once: true });
-    server.emit('connection', side);
-    for (let i = 0; i < raw.length; i += split) side.push(raw.subarray(i, i + split));
-    await Promise.race([closed.promise, new Promise((_, reject) => init.signal?.addEventListener('abort',
-      () => reject(new DOMException('aborted', 'AbortError')), { once: true }))]);
-    init.signal?.removeEventListener('abort', onAbort);
-    const wire = Buffer.concat(out), end = wire.indexOf('\r\n\r\n');
-    if (end < 0) throw new TypeError('fetch failed');
-    const lines = wire.subarray(0, end).toString('latin1').split('\r\n'), status = /^HTTP\/1\.1 (\d{3}) /.exec(lines.shift());
-    if (!status) throw new TypeError('fetch failed');
-    const headers = new Headers();
-    for (const line of lines) { const at = line.indexOf(':'); headers.append(line.slice(0, at), line.slice(at + 1).trim()); }
-    const payload = wire.subarray(end + 4);
-    if (headers.get('content-length') !== String(payload.length)) throw new TypeError('fetch failed');
-    const response = new Response(payload, { status: Number(status[1]), headers });
-    Object.defineProperty(response, 'url', { value: request.url });
-    return response;
-  };
 }
 async function chain(expected = example().response, { enabled = true, backendInFlight = 4, onFetch } = {}, policy = {}, bridgeOptions = {}, clientTimeoutMs) {
   const stats = { sends: 0, secrets: 0, inputs: [], identities: [], signals: [] };

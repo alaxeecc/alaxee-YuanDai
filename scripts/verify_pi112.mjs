@@ -10,19 +10,20 @@ import { spawn } from 'node:child_process';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const inputs = [
   ...['package.json', 'package-lock.json', 'prepare.mjs', 'cluster.mjs', 'fixtures.mjs', 'sql/context_fixture.sql', 'sql/baseline.sql'].map(f => 'contracts/postgres/' + f),
-  ...['package.json', 'package-lock.json', 'fixtures.mjs', 'sql/identity_fixture.sql', 'read-api.mjs', 'read-api-fixtures.mjs', 'sql/read_api_fixture.sql', 'raw-read-api.mjs', 'http-read-server.mjs', 'http-read-test.mjs'].map(f => 'contracts/identity/' + f),
+  ...['package.json', 'package-lock.json', 'fixtures.mjs', 'sql/identity_fixture.sql', 'read-api.mjs', 'read-api-fixtures.mjs', 'sql/read_api_fixture.sql', 'raw-read-api.mjs', 'restricted-http-host.mjs', 'http-read-server.mjs', 'http-read-test.mjs'].map(f => 'contracts/identity/' + f),
   ...['package.json', 'package-lock.json', 'validate.mjs', 'v0.1/schema.json', 'v0.1/operations.json', 'raw-json/decode.mjs', 'raw-json/request.mjs', 'raw-json/fixtures.mjs'].map(f => 'contracts/memory-api/' + f),
   'scripts/verify_pi112.mjs',
 ];
 const groups = [['contracts/postgres', { '@embedded-postgres/linux-x64': '17.11.0-beta.19', pg: '8.23.1' }],
   ['contracts/identity', { jose: '6.2.17' }], ['contracts/memory-api', { ajv: '8.20.0', 'ajv-formats': '3.0.1' }]];
-const unit = 'contracts/identity/http-read-test.mjs', adapter = 'contracts/identity/http-read-server.mjs';
+// Source mutations target the shared restricted core that now implements the PI-1.12 framing/deadline/admission profile.
+const unit = 'contracts/identity/http-read-test.mjs', adapter = 'contracts/identity/restricted-http-host.mjs';
 const ids = Array.from({ length: 40 }, (_, i) => 'H' + String(i + 1).padStart(2, '0'));
 const hash = p => createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 const fingerprints = where => Object.fromEntries(inputs.map(f => { const p = path.join(where, f); assert(fs.lstatSync(p).isFile(), 'NONREGULAR_PUBLIC_INPUT'); return [f, hash(p)]; }));
 const report = { scope: 'PI-1.12 restricted HTTP/1.1 -> existing raw/authenticated API 0.1 get/search; actual Unix socket and synthetic database integration only',
   status: 'running', started_utc: new Date().toISOString(), environment: { platform: process.platform, arch: process.arch, node: process.version },
-  input_policy: 'Twenty-six named public inputs; three unchanged private development package/lock pairs and existing dependency directories. No install, real data, TCP or cloud. Not a hermetic/OS sandbox or dependency-source audit.',
+  input_policy: 'Twenty-seven named public inputs (the shared restricted HTTP core was extracted after the original report); three unchanged private development package/lock pairs and existing dependency directories. No install, real data, TCP or cloud. Not a hermetic/OS sandbox or dependency-source audit.',
   runner_controls: [], exclusions: ['real memory/private checkpoint/user device, model or companion experience',
     'public/TCP listener, TLS, reverse proxy/framing compatibility, HTTP/2, browser/cookie/CORS authentication, keep-alive, transfer coding, decompression or MCP',
     'real Auth provider, login/pairing/refresh or remote keys', 'cloud resources, existing databases, installation/spending',
@@ -107,7 +108,7 @@ try {
   } else assert.equal(process.argv.length, 2, 'USAGE_ERROR');
   assert.equal(process.platform, 'linux'); assert.equal(process.arch, 'x64'); assert(Number(process.versions.node.split('.')[0]) >= 22); assert(process.getuid() !== 0, 'NONROOT_REQUIRED'); fs.accessSync(process.execPath, fs.constants.X_OK);
   for (const dir of ['scripts', 'contracts', ...groups.flatMap(([base]) => [base, base + '/node_modules']), 'contracts/postgres/sql', 'contracts/identity/sql', 'contracts/memory-api/v0.1', 'contracts/memory-api/raw-json']) assert(fs.lstatSync(path.join(root, dir)).isDirectory(), 'NONREGULAR_INPUT_DIRECTORY');
-  assert.equal(inputs.length, 26); report.inputs_sha256 = fingerprints(root);
+  assert.equal(inputs.length, 27); report.inputs_sha256 = fingerprints(root);
   report.environment.development_dependencies = {}; report.environment.installed_manifests_sha256 = {};
   for (const [base, pins] of groups) {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, base, 'package.json'), 'utf8')), lock = JSON.parse(fs.readFileSync(path.join(root, base, 'package-lock.json'), 'utf8'));
@@ -160,7 +161,7 @@ try {
   await negative('ignore_explicit_http_host_binding', s => replaceOnce(s, "if (values.get('host')?.toLowerCase() !== authority) return null;", ''), ['H22']);
   await negative('release_inflight_capacity_before_underlying_work_settles', s => replaceOnce(replaceOnce(s,
     "ctx.phase = 'working'; inFlight++;", "ctx.phase = 'working'; inFlight++; inFlight--;"),
-    'inFlight--; abort(ctx); ctx.authorization = undefined;', 'abort(ctx); ctx.authorization = undefined;'), ['H29', 'H30']);
+    'actually settles.\n        inFlight--;', 'actually settles.\n'), ['H29', 'H30']);
   const withoutReceiveClock = s => replaceOnce(replaceOnce(replaceOnce(s,
     "if (ctx.phase === 'receiving' && now >= ctx.receiveDeadline) return fixed.INVALID_REQUEST;", ''),
     "if (performance.now() >= ctx.receiveDeadline) { send(ctx, failure('INVALID_REQUEST')); return; }", ''),
@@ -208,9 +209,9 @@ try{if(pool)await pool.end();}finally{if(cluster)await cluster.stop();if(dir){co
       ...(code === null ? { post_header_send_failure: 'closed without appended fallback; delivery not acknowledged' } : {}) });
   }
   await fault('unexpected_work_exception_is_fixed_and_uncorrelated', s => replaceOnce(s,
-    'const response = await ctx.body.finish(ctx.authorization);', "throw new Error('SYNTHETIC_PRIVATE_WORK_FRAGMENT');"), 'UNAVAILABLE', 0);
+    'const response = await body.finish(authorization, { signal: ctx.controller.signal });', "throw new Error('SYNTHETIC_PRIVATE_WORK_FRAGMENT');"), 'UNAVAILABLE', 0);
   await fault('invalid_inner_response_never_crosses_transport_output_gate', s => replaceOnce(s,
-    'const response = await ctx.body.finish(ctx.authorization);', "const response = {status:'ok',data:'SYNTHETIC_PRIVATE_OUTPUT_FRAGMENT'};"), 'INTEGRITY_ERROR', 0);
+    'const response = await body.finish(authorization, { signal: ctx.controller.signal });', "const response = {status:'ok',data:'SYNTHETIC_PRIVATE_OUTPUT_FRAGMENT'};"), 'INTEGRITY_ERROR', 0);
   await fault('send_exception_after_headers_cannot_append_a_second_response', s => replaceOnce(s,
     'ctx.res.writeHead(wire.status, headers(wire)); ctx.res.end(wire.bytes);',
     "ctx.res.writeHead(wire.status, headers(wire)); ctx.res.write(wire.bytes.subarray(0,8)); throw new Error('SYNTHETIC_PRIVATE_SEND_FRAGMENT');"), null, 1);

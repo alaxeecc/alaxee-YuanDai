@@ -7,6 +7,10 @@ import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+// Fixed allowlist only; never a caller-supplied path. Default keeps the original D01-D20 behavior.
+const allowed = ['sql.test.mjs', 'rpc-http-sql.test.mjs'];
+assert(process.argv.length <= 3 && (process.argv.length === 2 || allowed.includes(process.argv[2])), 'USAGE_ERROR');
+const testFile = process.argv[2] ?? allowed[0];
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'memory-rpc-'));
 fs.chmodSync(dir, 0o700);
 const stat = fs.lstatSync(dir), marker = randomBytes(24).toString('hex');
@@ -16,7 +20,7 @@ let child, timer, hardStop, timedOut = false;
 let exitCode = 1, cleaned = false;
 function kill(signal) { try { process.kill(-child.pid, signal); } catch (e) { if (e.code !== 'ESRCH') throw e; } }
 try {
-  child = spawn(process.execPath, ['--test', '--test-reporter=tap', '--test-timeout=60000', fileURLToPath(new URL('./sql.test.mjs', import.meta.url))], {
+  child = spawn(process.execPath, ['--test', '--test-reporter=tap', '--test-timeout=60000', fileURLToPath(new URL('./' + testFile, import.meta.url))], {
     cwd: fileURLToPath(new URL('.', import.meta.url)), detached: true, stdio: ['ignore', 'inherit', 'inherit'],
     env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: dir, TMPDIR: dir, LANG: 'C', LC_ALL: 'C', TZ: 'UTC',
       NODE_OPTIONS: '', NODE_DISABLE_COMPILE_CACHE: '1', PI1_MEMORY_RPC_SQL_TEST: 'fresh-local-only' },
@@ -39,6 +43,6 @@ try {
   exitCode = 1; // Unknown cleanup retains the private directory; never delete an uncertain running target.
 } finally {
   clearTimeout(timer); clearTimeout(hardStop);
-  console.log(JSON.stringify({ status: 'RPC_SQL_LOCAL_VERIFICATION_EXIT', exit_code: exitCode, cleanup_confirmed: cleaned, timed_out: timedOut }));
+  console.log(JSON.stringify({ status: 'RPC_SQL_LOCAL_VERIFICATION_EXIT', test_file: testFile, exit_code: exitCode, cleanup_confirmed: cleaned, timed_out: timedOut }));
   process.exitCode = exitCode;
 }
