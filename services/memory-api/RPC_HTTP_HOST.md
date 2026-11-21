@@ -56,7 +56,7 @@ env -i PATH=/usr/local/bin LANG=C.UTF-8 TZ=UTC NODE_OPTIONS= NODE_DISABLE_COMPIL
 |---|---:|---:|
 | RH01–RH15 新增宿主组合 | 15 / 0 | 1131.249024 |
 
-正式一轮 exit 0，cancelled／skipped／todo 0，stderr 空。覆盖：factory 惰性／不监听／坏 backend 与 policy；get/search 逐字节 framing 成功；JSON 闭合但 Content-Length 未满不分发、截断不分发；31 种重复／冲突／编码／不支持头与 3 种 parser／CONNECT 错误及超长 header 均固定 400 且 0 凭据／0 发送；精确 256 KiB 成功与坏正文早停；缺失／坏签名 401、九操作与 disabled 后端保持关联错误；绝对接收期限不被慢字节续期；未发 header 的连接占准入并得到 header 期限失败；工作期限 503＋abort 传递＋后端额度保持到结算；宿主 BUSY；客户端断开本地中止、无输出、不重试；阻塞事件循环后迟到成功不发布；同连接第二请求与交错连接不串关联；宿主异常不外泄文本；后端忽略 abort 时宿主额度仍保持到结算。
+正式一轮 exit 0，cancelled／skipped／todo 0，stderr 空。覆盖：factory 惰性／不监听／坏 backend 与 policy；get/search 逐字节 framing 成功；JSON 闭合但 Content-Length 未满不分发、截断不分发；31 种请求行（方法／目标／版本）及缺失／重复／冲突／编码／不支持头的情形（RH04 `cases` 数组，后续单元复核为 31 项）与 3 种 parser／CONNECT 错误及超长 header 均固定 400 且 0 凭据／0 发送；精确 256 KiB 成功与坏正文早停；缺失／坏签名 401、九操作与 disabled 后端保持关联错误；绝对接收期限不被慢字节续期；未发 header 的连接占准入并得到 header 期限失败；工作期限 503＋abort 传递＋后端额度保持到结算；宿主 BUSY；客户端断开本地中止、无输出、不重试；阻塞事件循环后迟到成功不发布；同连接第二请求与交错连接不串关联；宿主异常不外泄文本；后端忽略 abort 时宿主额度仍保持到结算。
 
 开发过程的失败如实记录：首轮 14 项中 11 通过、3 失败，均为测试自身问题——search 夹具未让标题包含查询（契约要求）、签名篡改写法可能未改变签名、对 Node 管线化请求的预期写错（实际行为为整连接固定 400、0 分发，测试改为断言这一更严格行为）；修正后又发现缺失 Authorization 的用例因默认参数实际仍带了头，改为直接构造无头请求。**产品源码未因这些失败修改。** 另为让“服务端挂起”成为断言失败而不是整文件取消，为测试客户端加入 3 秒安全上限。
 
