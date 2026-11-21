@@ -1,6 +1,10 @@
-# 本地“发现矛盾时问一句”（tension-local.1）——测试用本地接口，不是 API 0.1 变更
+# 本地“发现矛盾时问一句”（tension-local.2）——测试用本地接口，不是 API 0.1 变更
 
-> **本版变化（用户选择“放宽规矩”，[Companion §4.6](../../docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment)：底线写死，分寸靠相处）：**
+> **tension-local.2（用户说“继续”，接着“各处都带上‘你否定过’”做）：** 每个问题多两个字段：`record_standing`（问题两边那两条记忆各自还能不能当依据，顺序同 `record_ids`）和 `answer_standing`（你的回答还能不能当依据；还没回答时为 `null`）。取值只有 `basis`（可以当依据）或 `negated`（你否定过）。
+> 例如：伙伴问过“你说外卖一般，又说挺好吃？”，你答“那天换了厨师”；后来你说“其实不是换厨师，是我那天没胃口”。这个问题照样能看到、回答原文也在，只是回答标成 `negated`，不再被当作理由。撤回否定后又回到 `basis`。
+> 标记由纠正叠加层实时算出，**不需要 `correct` 授权**（藏起来会让被否定的话被当作依据）。只读：不改问题、不改记忆。因为回复多了字段，版本号从 `tension-local.1` 升为 `tension-local.2`，旧版本请求被拒绝。
+
+> **上一版（tension-local.1）的变化（用户选择“放宽规矩”，[Companion §4.6](../../docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment)：底线写死，分寸靠相处）：**
 > tension-local.0 曾写死三条分寸：“同一对只问一次”“一次只问一件”“24 小时自动关闭”。它们不再强制执行，只作为**可参考的默认做法**保留在 `TENSION_SUGGESTED_DEFAULTS`（`enforced:false`）里，供将来的对话层／模型参考，再根据你实际的反应（见 [moment-local.0](RPC_LOCAL_MOMENT.md)）调整。
 > 仍然强制的只有不可挽回的信任底线：只问能想起的话、“别问了”永久有效、回答必须是你本人的话、“没回”不能记在回话之后、不悄悄覆盖、什么都不删。
 > 因为请求和回复的形状变了（提问需要自带 `tension_id`、新增“没回”、去掉 `closes_at` 和 BUSY），版本号从 `tension-local.0` 升为 `tension-local.1`。
@@ -42,9 +46,9 @@
 
 这三条原值保存在 [tension-request.mjs](tension-request.mjs) 的 `TENSION_SUGGESTED_DEFAULTS`（冻结、`enforced:false`），服务端代码不读取它；TN12 检查它已冻结且标明不强制，并确认数据库里已没有期限列。
 
-## 4. 接口（本地，`tension-local.1`）
+## 4. 接口（本地，`tension-local.2`）
 
-请求格式：`{ version:'tension-local.1', request_id, operation, context, body }`，其中 context 由**未改动**的 0.1 校验器检查。
+请求格式：`{ version:'tension-local.2', request_id, operation, context, body }`，其中 context 由**未改动**的 0.1 校验器检查。
 
 - `tension.raise` `{ tension_id, record_ids:[a,b], question }`：提出一个问题（1–300 字，单行），返回 `{ tension, created }`。
 - `tension.resolve`：
@@ -52,6 +56,8 @@
   - `{ tension_id, outcome:'unanswered' }`：记下你没回；
   - `{ tension_id, outcome:'dismissed' }`：记下“别问了”。
 - `tension.list` `{ record_id|null }`：最近 20 个仍可见的问题，从新到旧。想起某条记忆时，可以一并看到“这件事问过几次、你是怎么回答的、有没有说过别问了”。
+
+每个问题的形状：`{ tension_id, record_ids:[a,b], question, state, raised_at, resolved_at, answer_record_id, record_standing:[a的,b的], answer_standing }`。
 
 问题状态：`open`（在等回答）、`unanswered`（没回）、`answered`（已回答）、`dismissed`（别问了，若之前回答过则保留回答）。
 
@@ -68,6 +74,8 @@
 
 ## 6. 验证
 
+- **tension-local.2 复验：** TN01–TN12 **12/0／7815.799213ms**（TN01 检查标记；TN11 新增伪造回复：缺标记、只有一个、未知的词、没回答却带标记、回答了却缺标记或用未知的词，均 INTEGRITY_ERROR）。真实否定后的标记由 CR13 验证（见 [纠正](RPC_LOCAL_CORRECTION.md)）。变异 44/44（新增 11 个；TN12 另查网关不能调用 `standing`）。
+- **共用的 `standing` 函数改由本叠加层定义**（替身：一律 basis；装上纠正叠加层后原地替换为真实判断），因为它是第一个给出记忆 id 的叠加层；meaning 叠加层不再自己定义，只检查它存在。
 - **TN 套件（tension-local.1）：** Node v22.22.3、PostgreSQL 17.11（无 TCP，fsync on）。TN01–TN12 **12/0／7705.905856ms**，exit 0，清理确认，网络拒绝 0。
 - **变异测试：** 31 个临时变异全部检出，其中包括“仍然只问一次”“仍然一次一件”这两个把旧规矩加回去的变异，以及“别问了被拒”“回答被清掉”“晚到的回答被拒”“回过话后记成没回”等底线变异。第一轮漏掉 1 个（回复校验重新接受 BUSY）：原因是测试伪造的 BUSY 回复本来就带了错误的 retryable 值，补上一个 retryable 正确的伪造回复后已检出。
 - **其他套件：** moment 叠加层装在本叠加层之上，所以复跑了 MO01–MO11 **11/0／6384.679555ms**。RC／WS／WR／D／RS 不加载本叠加层，未重跑。

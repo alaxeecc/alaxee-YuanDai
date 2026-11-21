@@ -118,7 +118,9 @@ test('MO01 what the companion did and what you actually said back are kept as ex
   const a = words(m.moment.moment_id, nope.record_id), reacted = ok(a, await call(a));
   assert.deepEqual(await epochs(), e1);
   assert.equal(reacted.created, true);
-  assert.deepEqual(reacted.moment.reactions.map(x => Object.keys(x).sort()), [['noted_at', 'record_id', 'type']]); // No "feeling" field exists.
+  // No "feeling" field exists; standing only says whether your words are still a basis (moment-local.1).
+  assert.deepEqual(reacted.moment.reactions.map(x => Object.keys(x).sort()), [['noted_at', 'record_id', 'standing', 'type']]);
+  assert.deepEqual([reacted.moment.about_standing, reacted.moment.reactions[0].standing], [['basis'], 'basis']);
   assert.deepEqual(reacted.moment.reactions.map(x => [x.type, x.record_id]), [['words', nope.record_id]]);
   const l = list(meh.record_id); assert.deepEqual(ok(l, await call(l)).moments, [reacted.moment]);
   // The companion's words never become "something you said": recall finds only the user's own two remarks.
@@ -325,9 +327,20 @@ test('MO10 backend: disabled by default, strict before sending (no field for a v
     [b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, reactions: b.data.moment.reactions.map(x => ({ ...x, feeling: 'annoyed' })) } } }), () => words(id, nope.record_id)],
     [b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, text: '别的话' } } }), () => record([meh.record_id], { id })],
     [b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, reactions: [] } } }), () => words(id, nope.record_id)],
-    [b => ({ ...b, request_id: randomUUID() }), () => list()]]) {
+    [b => ({ ...b, request_id: randomUUID() }), () => list()],
+    // A missing, short, unknown or invented standing is never passed on as a basis or a negation.
+    [b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, about_standing: [] } } }), () => record([meh.record_id], { id })],
+    [b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, about_standing: ['confirmed'] } } }), () => record([meh.record_id], { id })],
+    [b => { const { about_standing: _, ...m } = b.data.moment; return { ...b, data: { ...b.data, moment: m } }; }, () => record([meh.record_id], { id })],
+    [b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, reactions: b.data.moment.reactions.map(x => ({ ...x, standing: 'confirmed' })) } } }), () => words(id, nope.record_id)],
+    [b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, reactions: b.data.moment.reactions.map(x => ({ ...x, standing: null })) } } }), () => words(id, nope.record_id)],
+    [b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, about_standing: 'b' } } }), () => record([meh.record_id], { id })]]) {
     const r = req(); fails(await (await forge(change)).call(r), 'INTEGRITY_ERROR', r);
   }
+  // "No reply" is a plain fact, not words that could be negated: it never carries a standing.
+  const quiet = randomUUID(), q0 = record([meh.record_id], { id: quiet }); ok(q0, await call(q0));
+  const q = noReply(quiet);
+  fails(await (await forge(b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, reactions: b.data.moment.reactions.map(x => ({ ...x, standing: 'basis' })) } } }))).call(q), 'INTEGRITY_ERROR', q);
   await admin().query("UPDATE pi15_control.sessions SET state='revoked' WHERE issuer=$1 AND session_id=$2", [issuer, S.sessionA]);
   const revoked = list(); fails(await call(revoked), 'UNAUTHENTICATED', revoked);
   await cleanBindings();

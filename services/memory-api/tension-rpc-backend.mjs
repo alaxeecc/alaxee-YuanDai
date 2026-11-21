@@ -1,5 +1,5 @@
 /**
- * Private Node backend for the LOCAL 'tension-local.1' surface ("a gentle question about two things you said"),
+ * Private Node backend for the LOCAL 'tension-local.2' surface ("a gentle question about two things you said"),
  * OUTSIDE Memory API 0.1: tension.raise / tension.resolve / tension.list only. No listener, environment discovery,
  * SQL installation or cloud bootstrap; not served by the 0.1 HTTP host or official client. Derived from
  * recall-rpc-backend.mjs with the SAME transport guards (single send, strict bounded reply, unknown => UNAVAILABLE);

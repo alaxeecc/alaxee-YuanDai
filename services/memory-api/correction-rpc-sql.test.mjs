@@ -4,8 +4,12 @@ import { randomUUID, randomBytes, createSecretKey } from 'node:crypto';
 import { start, reset, networkDenials, origin, issuer, subjects, gatewayToken, apiKey, clients, F, S } from './sql-fixtures.mjs';
 import { installWrite, setWritePolicy, writeBridge } from './write-sql-fixtures.mjs';
 import { installRecall, recallBridge } from './recall-sql-fixtures.mjs';
-import { installTension } from './tension-sql-fixtures.mjs';
-import { installMoment } from './moment-sql-fixtures.mjs';
+import { installTension, tensionBridge } from './tension-sql-fixtures.mjs';
+import { installMoment, momentBridge } from './moment-sql-fixtures.mjs';
+import { createTensionRpcBackend } from './tension-rpc-backend.mjs';
+import { TENSION_VERSION, validateTensionExchange } from './tension-request.mjs';
+import { createMomentRpcBackend } from './moment-rpc-backend.mjs';
+import { MOMENT_VERSION, validateMomentExchange } from './moment-request.mjs';
 import { installMeaning, meaningBridge } from './meaning-sql-fixtures.mjs';
 import { installTimely, timelyBridge } from './timely-sql-fixtures.mjs';
 import { installCorrection, correctionBridge } from './correction-sql-fixtures.mjs';
@@ -498,5 +502,47 @@ test('CR12 what you rejected can be told in full: the guess as it was, when you 
     [b => ({ ...b, data: { rejected: [...b.data.rejected, ...b.data.rejected] } }), () => rejected(diet.record_id, 2)]]) {
     const r = req(); fails(await (await forge(change)).call(r), 'INTEGRITY_ERROR', r);
   }
+  await cleanBindings();
+});
+
+test('CR13 a question and a moment say it too: a side, an answer or a reply you negated is still told, marked negated', async () => {
+  await grant('recall', 'correct', 'ask', 'moment');
+  const side = async (create, bridge) => {
+    const transport = bridge(db), backend = await create({ origin, enabled: true, fetchImpl: transport.fetch, identity, credentials });
+    return async r => backend.dispatch(Buffer.from(JSON.stringify(r)), 'Bearer ' + await token());
+  };
+  const env = v => (operation, body) => ({ version: v, request_id: randomUUID(), operation, context: structuredClone(requestContextA), body });
+  const tq = env(TENSION_VERSION), mq = env(MOMENT_VERSION);
+  const sure = async (send, validate, r) => {
+    const reply = await send(r); assert.equal(reply.status, 'ok', JSON.stringify(reply)); assert(validate(r, reply)); return reply.data;
+  };
+  const w = await writer(), { call } = await corrector();
+  const ask = await side(createTensionRpcBackend, tensionBridge), note = await side(createMomentRpcBackend, momentBridge);
+  const meh = await save(w, life.meh), tasty = await save(w, said('你说过：那家外卖其实挺好吃', { words: '那家外卖其实挺好吃' }, at));
+  const tid = randomUUID(), mid = randomUUID();
+  await sure(ask, validateTensionExchange, tq('tension.raise', { tension_id: tid, record_ids: [meh.record_id, tasty.record_id], question: '你说外卖一般，又说挺好吃？' }));
+  const why = await save(w, said('你说过：那天换了厨师', { words: '那天换了厨师' }, at));
+  await sure(ask, validateTensionExchange, tq('tension.resolve', { tension_id: tid, outcome: 'answered', answer_record_id: why.record_id }));
+  await sure(note, validateMomentExchange, mq('moment.record', { moment_id: mid, kind: 'suggestion', text: '要不要再点那家外卖？', about_record_ids: [meh.record_id] }));
+  const nah = await save(w, said('你说过：别提了，烦', { words: '别提了，烦' }, at));
+  await sure(note, validateMomentExchange, mq('moment.react', { moment_id: mid, reaction: { type: 'words', record_id: nah.record_id } }));
+  const look = async () => {
+    const t = (await sure(ask, validateTensionExchange, tq('tension.list', { record_id: null }))).tensions[0];
+    const m = (await sure(note, validateMomentExchange, mq('moment.list', { about_record_id: null, kind: null }))).moments[0];
+    return { sides: Object.fromEntries(t.record_ids.map((id, i) => [id, t.record_standing[i]])), answer: t.answer_standing,
+      about: m.about_standing, reply: m.reactions.map(r => r.standing) };
+  };
+  const expect = (mehS, whyS, nahS) => ({ sides: { [meh.record_id]: mehS, [tasty.record_id]: 'basis' }, answer: whyS, about: [mehS], reply: [nahS] });
+  assert.deepEqual(await look(), expect('basis', 'basis', 'basis'));
+  const n = negate(meh, await save(w, life.forget)); await run(call, n);
+  assert.deepEqual(await look(), expect('negated', 'basis', 'basis')); // Still told; only no longer a basis.
+  await run(call, negate(why, await save(w, said('你说过：其实不是换厨师，是我那天没胃口', { words: '其实不是换厨师，是我那天没胃口' }, at))));
+  await run(call, negate(nah, await save(w, said('你说过：其实那次没生气', { words: '其实那次没生气' }, at))));
+  assert.deepEqual(await look(), expect('negated', 'negated', 'negated')); // Not taken as how you feel any more.
+  await revoke('correct'); assert.deepEqual(await look(), expect('negated', 'negated', 'negated')); await grant('correct');
+  await run(call, withdraw(n.body.correction_id, await save(w, life.back)));
+  assert.deepEqual(await look(), expect('basis', 'negated', 'negated')); // You changed your mind again.
+  const may = async role => (await admin().query("SELECT has_function_privilege($1,'pi1_memory_rpc_private_v1.standing(uuid,uuid)','EXECUTE') AS v", [role])).rows[0].v;
+  assert.deepEqual([await may('pi1_memory_rpc_asker_v1'), await may('pi1_memory_rpc_momenter_v1'), await may('pi1_memory_rpc_gateway_v1')], [true, true, false]);
   await cleanBindings();
 });

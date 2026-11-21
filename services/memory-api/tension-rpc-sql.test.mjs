@@ -123,6 +123,8 @@ test('TN01 asked, answered in your own words: the explanation is a new memory an
   const a = answer(t.tension_id, why.record_id), answered = ok(a, await call(a)).tension;
   assert.deepEqual(await epochs(), beforeAnswer); // Linking the answer changes no memory either.
   assert.deepEqual([answered.state, answered.answer_record_id], ['answered', why.record_id]);
+  // tension-local.2: whether each side and the answer are still a basis (nothing can be negated without the correction overlay).
+  assert.deepEqual([t.record_standing, t.answer_standing, answered.record_standing, answered.answer_standing], [['basis', 'basis'], null, ['basis', 'basis'], 'basis']);
   for (const rid of [love.record_id, hate.record_id, why.record_id, null]) {
     const l = list(rid); assert.deepEqual(ok(l, await call(l)).tensions, [answered]);
   }
@@ -368,9 +370,20 @@ test('TN11 backend: disabled by default, strict before sending, never reports a 
     b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, closes_at: b.data.tension.raised_at } } }),
     b => ({ version: b.version, request_id: b.request_id, operation: b.operation, status: 'error', error: { code: 'BUSY', retryable: true } }),
     b => ({ version: b.version, request_id: b.request_id, operation: b.operation, status: 'error', error: { code: 'BUSY', retryable: false } }),
-    b => ({ ...b, request_id: randomUUID() }), b => ({ ...b, data: { ...b.data, created: 'yes' } })]) {
+    b => ({ ...b, request_id: randomUUID() }), b => ({ ...b, data: { ...b.data, created: 'yes' } }),
+    // A missing, short, unknown or invented standing is never passed on as a basis or a negation.
+    b => { const { record_standing: _, ...t } = b.data.tension; return { ...b, data: { ...b.data, tension: t } }; },
+    b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, record_standing: ['basis'] } } }),
+    b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, record_standing: ['basis', 'confirmed'] } } }),
+    b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, answer_standing: 'basis' } } })]) {
     // One fixed id: after the first (really committed) attempt, each later one is a genuine replay of the same question.
     const r = raise([love.record_id, hate.record_id], undefined, forgedId); fails(await (await forge(change)).call(r), 'INTEGRITY_ERROR', r);
+  }
+  // An answered question must say whether your answer is still a basis, in one of the two known words.
+  const why = await save(w, coriander.why);
+  for (const answerStanding of [null, 'confirmed']) {
+    const r = answer(forgedId, why.record_id);
+    fails(await (await forge(b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, answer_standing: answerStanding } } }))).call(r), 'INTEGRITY_ERROR', r);
   }
   await admin().query("UPDATE pi15_control.sessions SET state='revoked' WHERE issuer=$1 AND session_id=$2", [issuer, S.sessionA]);
   const revoked = list(); fails(await call(revoked), 'UNAUTHENTICATED', revoked);
@@ -386,7 +399,7 @@ test('TN12 boundary: the asking role can change nothing but questions; nobody ma
     }
   }
   for (const fn of ['pi1_memory_rpc_private_v1.apply_tension(jsonb)', 'pi1_memory_rpc_private_v1.recallable(uuid,uuid)',
-    'pi1_memory_rpc_private_v1.valid_tension_request(jsonb)']) {
+    'pi1_memory_rpc_private_v1.valid_tension_request(jsonb)', 'pi1_memory_rpc_private_v1.standing(uuid,uuid)']) {
     assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1', fn, 'EXECUTE']), false, fn);
   }
   for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {

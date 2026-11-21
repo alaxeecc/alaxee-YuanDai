@@ -1,4 +1,4 @@
--- TEST-ONLY "moments and reactions" overlay (local surface 'moment-local.0', OUTSIDE Memory API 0.1) for a FRESH
+-- TEST-ONLY "moments and reactions" overlay (local surface 'moment-local.1', OUTSIDE Memory API 0.1) for a FRESH
 -- synthetic PostgreSQL, applied AFTER read-, write-, recall- and tension-fixture.sql.
 -- Product direction (Companion §4.6): the user's reactions are experiences too. A "moment" is something the companion
 -- did (asked, suggested, joked, gave, reminded, comforted); a "reaction" is what the user actually did in response:
@@ -15,7 +15,8 @@ DO $$ BEGIN
   IF session_user <> 'pi14_admin' OR current_setting('server_version_num') <> '170011'
     OR current_setting('listen_addresses') <> ''
     OR current_setting('pi1.memory_rpc_fixture', true) IS DISTINCT FROM 'fresh-synthetic-only'
-    OR to_regprocedure('pi1_memory_rpc_private_v1.recallable(uuid,uuid)') IS NULL THEN
+    OR to_regprocedure('pi1_memory_rpc_private_v1.recallable(uuid,uuid)') IS NULL
+    OR to_regprocedure('pi1_memory_rpc_private_v1.standing(uuid,uuid)') IS NULL THEN
     RAISE EXCEPTION 'MEMORY_RPC_MOMENT_REQUIRES_FRESH_RECALL_OVERLAY';
   END IF;
 END $$;
@@ -93,13 +94,19 @@ $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.moment_visible(uuid,uuid) OWNER TO pi1_memory_rpc_momenter_v1;
 REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.moment_visible(uuid,uuid) FROM PUBLIC;
 
+-- Whether each memory a moment is about, and each reply in your words, is still a basis (moment-local.1): a reaction you
+-- later negated ("其实那次没生气") is still told, marked negated, so it is not taken as how you feel.
+GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.standing(uuid,uuid) TO pi1_memory_rpc_momenter_v1;
 CREATE FUNCTION pi1_memory_rpc_private_v1.moment_document(o uuid,mid uuid) RETURNS jsonb
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
   SELECT jsonb_build_object('moment_id',m.moment_id,'kind',m.kind,'text',m.text,
     'about_record_ids',(SELECT jsonb_agg(a.record_id ORDER BY a.record_id) FROM pi1_memory_rpc_control_v1.moment_about a
       WHERE (a.owner_id,a.moment_id)=(o,mid)),
+    'about_standing',(SELECT jsonb_agg(pi1_memory_rpc_private_v1.standing(o,a.record_id) ORDER BY a.record_id)
+      FROM pi1_memory_rpc_control_v1.moment_about a WHERE (a.owner_id,a.moment_id)=(o,mid)),
     'recorded_at',to_char(m.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'reactions',coalesce((SELECT jsonb_agg(jsonb_build_object('type',r.type,'record_id',r.record_id,
+        'standing',CASE WHEN r.type='words' THEN pi1_memory_rpc_private_v1.standing(o,r.record_id) END,
         'noted_at',to_char(r.noted_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) ORDER BY r.noted_at,r.type,r.record_id)
       FROM pi1_memory_rpc_control_v1.moment_reactions r WHERE (r.owner_id,r.moment_id)=(o,mid)
         AND (r.type='no_reply' OR (pi1_memory_rpc_private_v1.recallable(o,r.record_id)).basis IS NOT NULL)),'[]'::jsonb))
@@ -114,7 +121,7 @@ LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $$
 DECLARE b jsonb:=r->'body'; x jsonb;
 BEGIN
   IF pi1_memory_rpc_private_v1.keys(r,ARRAY['version','request_id','operation','context','body']) IS NOT TRUE
-    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'moment-local.0'
+    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'moment-local.1'
     OR NOT pi1_memory_rpc_private_v1.uuid_value(r->'request_id')
     OR jsonb_typeof(r->'operation') IS DISTINCT FROM 'string'
     OR pi1_memory_rpc_private_v1.valid_request(jsonb_build_object('api_version','0.1','request_id',r->'request_id',
@@ -247,13 +254,13 @@ BEGIN
     OR current_setting('transaction_isolation')<>'read committed' THEN RAISE EXCEPTION 'MEMORY_RPC_CALLER_REQUIRED'; END IF;
   IF p_profile IS DISTINCT FROM 'supabase-https-rpc-moment.local-0-candidate'
     OR octet_length(p_request::text)>65536 OR pi1_memory_rpc_private_v1.valid_moment_request(p_request) IS NOT TRUE THEN
-    RETURN jsonb_build_object('version','moment-local.0','request_id',NULL,'operation',NULL,'status','error',
+    RETURN jsonb_build_object('version','moment-local.1','request_id',NULL,'operation',NULL,'status','error',
       'error',jsonb_build_object('code','INVALID_REQUEST','retryable',false));
   END IF;
   BEGIN -- Subtransaction: any known failure undoes bindings and experience changes together.
     expires:=pi1_memory_rpc_private_v1.bind_caller(p_identity,p_request->'context');
     out:=pi1_memory_rpc_private_v1.apply_moment(p_request);
-    result:=jsonb_build_object('version','moment-local.0','request_id',p_request->'request_id','operation',p_request->>'operation',
+    result:=jsonb_build_object('version','moment-local.1','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','ok','data',out);
     IF NOT pi1_memory_rpc_private_v1.client_valid() OR expires<=extract(epoch FROM clock_timestamp()) THEN RAISE EXCEPTION 'MEMORY_RPC_UNAUTHENTICATED'; END IF;
     DELETE FROM pi1_memory_rpc_control_v1.bound_clients WHERE backend_pid=pg_backend_pid() AND transaction_id=pg_current_xact_id() AND session_login=session_user;
@@ -276,7 +283,7 @@ BEGIN
       WHEN error_message='MEMORY_RPC_VERSION_CONFLICT' THEN 'VERSION_CONFLICT'
       WHEN error_message='MEMORY_RPC_INTEGRITY_ERROR' THEN 'INTEGRITY_ERROR'
       ELSE 'UNAVAILABLE' END;
-    RETURN jsonb_build_object('version','moment-local.0','request_id',p_request->'request_id','operation',p_request->>'operation',
+    RETURN jsonb_build_object('version','moment-local.1','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','error','error',jsonb_build_object('code',public_code,'retryable',public_code='UNAVAILABLE'));
   END;
 END $$;

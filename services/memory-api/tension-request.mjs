@@ -1,5 +1,5 @@
 /**
- * Local surface 'tension-local.1' ("a gentle question about two things you said"), OUTSIDE Memory API 0.1.
+ * Local surface 'tension-local.2' ("a gentle question about two things you said"), OUTSIDE Memory API 0.1.
  * .1 (Companion §4.6): when and how often to ask is judgement; only the irreversible-trust floors are enforced.
  * Strict request decoding and exchange validation for the tension backend. Not a contract, schema or public API:
  * if this becomes a real interface it needs its own contract version.
@@ -7,7 +7,9 @@
 import { decodeRawJson } from '../../contracts/memory-api/raw-json/decode.mjs';
 import { validateRequest } from '../../contracts/memory-api/validate.mjs';
 
-export const TENSION_VERSION = 'tension-local.1';
+export const TENSION_VERSION = 'tension-local.2';
+// tension-local.2: every question says whether each of its memories, and your answer, is still a basis ("standing").
+const STANDING = Object.freeze(['basis', 'negated']);
 export const TENSION_OPERATIONS = Object.freeze(['tension.raise', 'tension.resolve', 'tension.list']);
 export const TENSION_STATES = Object.freeze(['open', 'unanswered', 'answered', 'dismissed']);
 export const TENSION_ERRORS = Object.freeze(['INVALID_REQUEST', 'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND',
@@ -72,14 +74,17 @@ export function decodeTensionRequest(bytes) {
 }
 
 function tension(t) {
-  if (!plain(t, ['tension_id', 'record_ids', 'question', 'state', 'raised_at', 'resolved_at', 'answer_record_id'])
+  if (!plain(t, ['tension_id', 'record_ids', 'question', 'state', 'raised_at', 'resolved_at', 'answer_record_id',
+    'record_standing', 'answer_standing'])
     || !uuid(t.tension_id) || !Array.isArray(t.record_ids) || t.record_ids.length !== 2 || !t.record_ids.every(uuid)
     || !(t.record_ids[0] < t.record_ids[1]) || !question(t.question) || !TENSION_STATES.includes(t.state)
     || !utc(t.raised_at)) return false;
   if (t.state !== 'open' ? !utc(t.resolved_at) || Date.parse(t.resolved_at) < Date.parse(t.raised_at) : t.resolved_at !== null) return false;
   const answer = uuid(t.answer_record_id) && !t.record_ids.includes(t.answer_record_id);
   if (t.state === 'answered' ? !answer : t.state === 'dismissed' ? !(answer || t.answer_record_id === null) : t.answer_record_id !== null) return false;
-  return true;
+  return Array.isArray(t.record_standing) && t.record_standing.length === 2
+    && t.record_standing.every(s => STANDING.includes(s))
+    && (t.answer_record_id === null ? t.answer_standing === null : STANDING.includes(t.answer_standing));
 }
 
 /** The reply must answer THIS request, in this local shape, and say nothing more. */

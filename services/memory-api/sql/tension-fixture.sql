@@ -1,4 +1,4 @@
--- TEST-ONLY "gentle question" overlay (local surface 'tension-local.1', OUTSIDE Memory API 0.1) for a FRESH synthetic
+-- TEST-ONLY "gentle question" overlay (local surface 'tension-local.2', OUTSIDE Memory API 0.1) for a FRESH synthetic
 -- PostgreSQL, applied AFTER read-fixture.sql, write-fixture.sql and recall-fixture.sql.
 -- Product direction (Companion §4.5): when two things the user SAID seem to disagree, ask naturally once
 -- ("你之前不是说喜欢香菜吗？"); the user's explanation becomes a NEW memory. Nothing is overwritten, deprecated or
@@ -92,6 +92,15 @@ $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.may_ask(uuid,uuid) OWNER TO pi1_memory_rpc_asker_v1;
 REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.may_ask(uuid,uuid) FROM PUBLIC;
 
+-- "Is this still a basis?" (tension-local.2, moment-local.1, meaning-local.1, timely-local.1). Every memory id handed out
+-- carries the answer, so whoever uses it knows when the user has negated it (negated is not hidden, only no longer a
+-- basis). Defined here, by the first overlay that hands out memory ids; without the correction overlay nothing can be
+-- negated, so every memory stands as a basis. correction-fixture.sql replaces this with the real answer.
+CREATE FUNCTION pi1_memory_rpc_private_v1.standing(o uuid,rid uuid) RETURNS text
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$ SELECT 'basis'::text $$;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.standing(uuid,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.standing(uuid,uuid) TO pi1_memory_rpc_asker_v1;
+
 CREATE FUNCTION pi1_memory_rpc_private_v1.tension_document(t pi1_memory_rpc_control_v1.tensions) RETURNS jsonb
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
   SELECT jsonb_build_object('tension_id',t.tension_id,'record_ids',jsonb_build_array(t.record_lo,t.record_hi),
@@ -99,7 +108,12 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
     'state',t.state,
     'raised_at',to_char(t.raised_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'resolved_at',CASE WHEN t.resolved_at IS NULL THEN NULL ELSE to_char(t.resolved_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END,
-    'answer_record_id',t.answer_record_id)
+    'answer_record_id',t.answer_record_id,
+    -- Whether each memory, and your answer, is still a basis (tension-local.2): a question about something you negated is
+    -- still told, marked; what to make of it is not decided here.
+    'record_standing',jsonb_build_array(pi1_memory_rpc_private_v1.standing(t.owner_id,t.record_lo),
+      pi1_memory_rpc_private_v1.standing(t.owner_id,t.record_hi)),
+    'answer_standing',CASE WHEN t.answer_record_id IS NULL THEN NULL ELSE pi1_memory_rpc_private_v1.standing(t.owner_id,t.answer_record_id) END)
 $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.tension_document(pi1_memory_rpc_control_v1.tensions) OWNER TO pi1_memory_rpc_asker_v1;
 REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.tension_document(pi1_memory_rpc_control_v1.tensions) FROM PUBLIC;
@@ -110,7 +124,7 @@ LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $$
 DECLARE b jsonb:=r->'body';
 BEGIN
   IF pi1_memory_rpc_private_v1.keys(r,ARRAY['version','request_id','operation','context','body']) IS NOT TRUE
-    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'tension-local.1'
+    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'tension-local.2'
     OR NOT pi1_memory_rpc_private_v1.uuid_value(r->'request_id')
     OR jsonb_typeof(r->'operation') IS DISTINCT FROM 'string'
     OR pi1_memory_rpc_private_v1.valid_request(jsonb_build_object('api_version','0.1','request_id',r->'request_id',
@@ -252,13 +266,13 @@ BEGIN
     OR current_setting('transaction_isolation')<>'read committed' THEN RAISE EXCEPTION 'MEMORY_RPC_CALLER_REQUIRED'; END IF;
   IF p_profile IS DISTINCT FROM 'supabase-https-rpc-tension.local-1-candidate'
     OR octet_length(p_request::text)>65536 OR pi1_memory_rpc_private_v1.valid_tension_request(p_request) IS NOT TRUE THEN
-    RETURN jsonb_build_object('version','tension-local.1','request_id',NULL,'operation',NULL,'status','error',
+    RETURN jsonb_build_object('version','tension-local.2','request_id',NULL,'operation',NULL,'status','error',
       'error',jsonb_build_object('code','INVALID_REQUEST','retryable',false));
   END IF;
   BEGIN -- Subtransaction: any known failure undoes bindings and question changes together.
     expires:=pi1_memory_rpc_private_v1.bind_caller(p_identity,p_request->'context');
     out:=pi1_memory_rpc_private_v1.apply_tension(p_request);
-    result:=jsonb_build_object('version','tension-local.1','request_id',p_request->'request_id','operation',p_request->>'operation',
+    result:=jsonb_build_object('version','tension-local.2','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','ok','data',out);
     IF NOT pi1_memory_rpc_private_v1.client_valid() OR expires<=extract(epoch FROM clock_timestamp()) THEN RAISE EXCEPTION 'MEMORY_RPC_UNAUTHENTICATED'; END IF;
     DELETE FROM pi1_memory_rpc_control_v1.bound_clients WHERE backend_pid=pg_backend_pid() AND transaction_id=pg_current_xact_id() AND session_login=session_user;
@@ -281,7 +295,7 @@ BEGIN
       WHEN error_message='MEMORY_RPC_VERSION_CONFLICT' THEN 'VERSION_CONFLICT'
       WHEN error_message='MEMORY_RPC_INTEGRITY_ERROR' THEN 'INTEGRITY_ERROR'
       ELSE 'UNAVAILABLE' END;
-    RETURN jsonb_build_object('version','tension-local.1','request_id',p_request->'request_id','operation',p_request->>'operation',
+    RETURN jsonb_build_object('version','tension-local.2','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','error','error',jsonb_build_object('code',public_code,'retryable',public_code='UNAVAILABLE'));
   END;
 END $$;

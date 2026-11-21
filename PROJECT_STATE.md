@@ -1,12 +1,22 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择“各处都带上‘你否定过’”，按意思找（meaning-local.1）和合适时想起（timely-local.1）的每条结果带上 `standing`（basis／negated）：被否定的照样出现、不隐藏，只标明不再作为依据；recall 沿用 API 0.1 格式，尚未带。**
+> **最新检查点：用户说“继续”后接着做“各处都带上‘你否定过’”：问一句（tension-local.2）和你的反应（moment-local.1）给出的每条记忆也带 `standing`（basis／negated），只读；现在只有 recall 还不带。**
+>
+> **此前：按用户选择“各处都带上‘你否定过’”，按意思找（meaning-local.1）和合适时想起（timely-local.1）的每条结果带上 `standing`（basis／negated）：被否定的照样出现、不隐藏，只标明不再作为依据；recall 沿用 API 0.1 格式，尚未带。**
 >
 > **此前：用户决定连“彻底抹掉”也不要（“什么都不删”），新增本地守护 keep-local.0：任何角色（包括数据库管理员的日常操作）都删不掉、墓碑化不了、改写不了一条记忆或一起经历过的事，整表清空也被拒绝；新记忆、修改（新旧版本并存）、审阅、纠正照常。**
 >
 > **此前：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：被拒绝的推测也能读到（correction-local.0 → correction-local.1，API 0.1 之外）
+## 当前唯一工作单元：“问一句”和“你的反应”也带上“你否定过”（tension-local.2／moment-local.1，API 0.1 之外）
+
+- **委托／基线：** 43aaa12 交付后 ask_user 被跳过；用户问了标记的意思，随后说“继续”，按 `continue_auto` 由 agent 选下一个普通单元（recall 需要新的契约版本，不在此列）。父提交 `43aaa12246580024b958d6513c12867ba78f9489`（[评论7062680990](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7062680990)已闭环，不重推／重发）。
+- **实现：** `tension.*` 回复的每个问题加 `record_standing`（两边各一个）和 `answer_standing`（没回答为 null）；`moment.*` 回复的每件事加 `about_standing`，每条话语反应加 `standing`（没回为 null）。都由共用的 `standing(o,rid)` 算出：替身改由 tension 叠加层定义（最先给出记忆 id），meaning 叠加层只检查它存在，纠正叠加层照旧原地替换为真实判断；asker／momenter 角色获得执行权，网关没有。客户端严格校验字段、数量和取值。只读：不改问题、经历或记忆，不需要 `correct` 授权。
+- **准确验证：** TN01–TN12 **12/0／7815.799213ms**；MO01–MO11 **11/0／6372.091084ms**；MN01–MN10 **10/0／6492.066042ms**；TM01–TM10 **10/0／7248.420663ms**；CR01–CR13 **13/0／11279.878464ms**（新增 CR13：问题一边、你的回答、你回应的话被否定后标成 negated，撤销 `correct` 授权后照样标，撤回否定后回到 basis）；KP01–KP05 **5/0／2148.934111ms**。均 exit 0、清理确认、网络拒绝 0。变异 TN 44/44（新增 11 个；TN12 另查网关不能调用 `standing`）、MO 32/32（新增 10 个）、MN 35/36（1 个与此前相同的等价变异）、CR 76/76（新增 5 个：把真实否定改回“可以当依据”或标错对象，均被 CR13 检出；另 1 个“替身不收回公共执行权”在纠正套件里被纠正叠加层自己的收回掩盖，已移到 TN 套件由 TN12 检出）。
+- **如实说明：** recall（API 0.1）仍不带标记，需先查 `correction.of`；标记只说明能不能当依据，要不要提、怎么提仍是将来接入的模型的判断；模型尚未接入；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：43aaa12 被拒绝的推测也能读到（correction-local.0 → correction-local.1，API 0.1 之外）（下方仅述原时点）
 
 - **委托／基线：** f8bcfe7 交付后用户选择 `rejected_readable`（被拒绝的推测也能读到）。父提交 `f8bcfe7f3166c86cdc42b5bcee24c067f1d98b54`（[评论7062312439](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7062312439)已闭环，不重推／重发）。
 - **实现：** [纠正叠加层](services/memory-api/RPC_LOCAL_CORRECTION.md)升级为 correction-local.1，只新增 `correction.rejected { record_id|null, limit≤20 }`。返回 `{ rejected:[{ record_id, version, standing:'negated', rejected_at, memory }] }`，其中 `memory` 由未改动的 `pi16_private.document` 组装（与 recall 同格式，`lifecycle_state:'rejected'`），最近拒绝的在前。授权与 `correction.of` 相同（`correctable`：`correct` 加 `read`）。角色新增 scopes 只读（RLS 限本人）和 document 执行权，没有新的写权限。被拒绝的记忆缺少修订、scope、元数据或拒绝记录时报 INTEGRITY_ERROR。客户端把每条记录包成 knowledge.get 回复，交给未改动的 0.1 校验器检查，并核对标记、状态、id、版本、顺序和“只问一条”。

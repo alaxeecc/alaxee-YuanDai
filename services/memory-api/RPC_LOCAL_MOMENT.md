@@ -1,4 +1,8 @@
-# 本地“你的反应也是经历”（moment-local.0）——测试用本地接口，不是 API 0.1 变更
+# 本地“你的反应也是经历”（moment-local.1）——测试用本地接口，不是 API 0.1 变更
+
+> **moment-local.1（用户说“继续”，接着“各处都带上‘你否定过’”做）：** 每件事多一个 `about_standing`（这件事关于的每条记忆还能不能当依据，顺序同 `about_record_ids`），每条用你的话回应的反应多一个 `standing`（“没回”为 `null`）。取值只有 `basis` 或 `negated`。
+> 例如：伙伴提议“要不要再点那家外卖？”，你回“别提了，烦”；后来你说“其实那次没生气”。这件事和你的原话照样都在，只是那句回应标成 `negated`，不会再被当成你的感受。
+> 仍然只存经历、不存结论：标记不是“评价”，只是告诉使用的人你否定过哪句话。**不需要 `correct` 授权**；只读，不改经历、不改记忆。回复形状变了，版本号从 `moment-local.0` 升为 `moment-local.1`。
 
 > 产品方向（用户，见 [Companion §4.6](../../docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment)：底线写死，分寸靠相处）：
 > 伙伴做过的事（问了一句、提了个建议、开了个玩笑、送了东西、提醒、安慰）和**你实际怎么回应的**（你自己的话，或者就是没回）都记成经历。
@@ -23,13 +27,15 @@
 
 **刻意没有的东西：** 情绪／评价／分数字段、频率限制、“只能问一次”、冷却时间。数据库表里也没有这样的列（MO11 检查）。
 
-## 2. 接口（本地，`moment-local.0`）
+## 2. 接口（本地，`moment-local.1`）
 
-请求格式：`{ version:'moment-local.0', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。
+请求格式：`{ version:'moment-local.1', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。
 
 - `moment.record` `{ moment_id, kind, text, about_record_ids }`：记下伙伴做的一件事。`kind` ∈ question／suggestion／joke／gift／reminder／comfort／other；`text` 1–300 字、单行；`about_record_ids` 1–5 条互不相同的记忆。返回 `{ moment, created }`。
 - `moment.react` `{ moment_id, reaction:{ type:'words', record_id } }` 或 `{ moment_id, reaction:{ type:'no_reply' } }`：记下你的反应。每件事最多 20 条话语回应（存储上限，不是分寸规则）；“没回”最多一条。
 - `moment.list` `{ about_record_id|null, kind|null }`：最近 20 件仍可见的事，按时间从新到旧，可按记忆或类型筛选。想起某条记忆时，可以一并看到“这件事上我做过什么、你是怎么回应的”。
+
+每件事的形状：`{ moment_id, kind, text, about_record_ids, about_standing, recorded_at, reactions:[{ type, record_id, standing, noted_at }] }`。
 
 ## 3. 组成
 
@@ -44,6 +50,7 @@
 
 ## 4. 验证
 
+- **moment-local.1 复验：** MO01–MO11 **11/0／6372.091084ms**（MO01 检查标记；MO10 新增伪造回复：标记缺失、数量不对、未知的词、你的话缺标记、给“没回”加标记，均 INTEGRITY_ERROR）。真实否定后的标记由 CR13 验证。变异 32/32（新增 10 个）。
 - **MO 套件：** Node v22.22.3、PostgreSQL 17.11（无 TCP，fsync on）。MO01–MO11 **11/0／6297.381043ms**，exit 0，清理确认，网络拒绝 0。
 - **变异测试：** 21 个临时变异全部检出（覆盖授权、可见性、覆盖保护、“没回”规则、串行化、回应来源与时间、拒绝隐藏、两个忘记触发器、筛选、后端回复校验、默认关闭、不允许评价字段）。变异测试之后只改了守卫报错名（`…REQUIRES_FRESH_RECALL_OVERLAY`，不在任何变异点上），随后 MO 复跑即上面的结果。
 - **开发中修正的两处：** ①只能插入的角色不能用 `SELECT … FOR UPDATE` 加锁，改为按事件的事务级咨询锁；②测试里一条“回应”误在事件之前保存，按底线本应被拒，已调整测试顺序。

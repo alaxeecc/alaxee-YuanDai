@@ -17,7 +17,8 @@ DO $$ BEGIN
     OR current_setting('listen_addresses') <> ''
     OR current_setting('pi1.memory_rpc_fixture', true) IS DISTINCT FROM 'fresh-synthetic-only'
     OR to_regprocedure('pi1_memory_rpc_private_v1.recallable(uuid,uuid)') IS NULL
-    OR to_regprocedure('pi1_memory_rpc_v1.moment_dispatch(text,jsonb,jsonb)') IS NULL THEN
+    OR to_regprocedure('pi1_memory_rpc_v1.moment_dispatch(text,jsonb,jsonb)') IS NULL
+    OR to_regprocedure('pi1_memory_rpc_private_v1.standing(uuid,uuid)') IS NULL THEN
     RAISE EXCEPTION 'MEMORY_RPC_MEANING_REQUIRES_FRESH_MOMENT_OVERLAY';
   END IF;
 END $$;
@@ -66,12 +67,8 @@ GRANT SELECT, INSERT, UPDATE (version,vector,indexed_by_client,indexed_at) ON pi
   TO pi1_memory_rpc_meaning_v1;
 
 -- "Is this still a basis?" (meaning-local.1). Every memory handed out carries the answer, so that whoever uses it knows
--- when the user has negated it (it stays findable: negated is not hidden, only no longer a basis). Without the correction
--- overlay nothing can be negated, and a rejected AI guess is never recallable, so every memory found stands as a basis;
--- correction-fixture.sql replaces this with the real answer.
-CREATE FUNCTION pi1_memory_rpc_private_v1.standing(o uuid,rid uuid) RETURNS text
-LANGUAGE sql STABLE SET search_path=pg_catalog AS $$ SELECT 'basis'::text $$;
-REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.standing(uuid,uuid) FROM PUBLIC;
+-- when the user has negated it (it stays findable: negated is not hidden, only no longer a basis). The shared function is
+-- defined by the question overlay (the first to hand out memory ids) and replaced by correction-fixture.sql.
 GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.standing(uuid,uuid) TO pi1_memory_rpc_meaning_v1;
 
 -- Finding by meaning is permitted by an explicit 'meaning' Grant on the memory's scope (nobody has it by default).
