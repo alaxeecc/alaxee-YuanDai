@@ -1,5 +1,7 @@
 # 登记停用控制入口：来源候选、最小权限与真实准入停点
 
+> **最新有限结果：`LOCAL_PG_BINDING_MODEL_VERIFIED / SYNTHETIC_ACCESS / HOSTED_ADMISSION_NOT_ESTABLISHED`。** 用户另准的[标准pg／pg-cloudflare、双原生本地Hyperdrive binding模型及新临时PG切片](REGISTRY_CONTROL_DATABASE_LOCAL.md)首轮RCD01–09为9／0／0cancelled／0skipped／exit0，cleanup=true；实际COMMIT／未知ACK、原pending／观察历史及真实重建不重发，只覆盖新本地路径。**未证明任何下列托管禁缓存／CA-hostname-TLS／池与无隐式重放、真实全入口Access／人类来源、完整ACL／RLS／旧入口、独立当前性／恢复／成本停点。** 原SQL／日志／旧测试和证据不改不重跑；保全wrapper越出模块范围读7份既有数据文件字节做摘要及已批准白名单收尾如实载于新说明，不称未接触既有数据。以下各快照正文保留原范围，真实账号／资源／费用／部署仍不获准。
+
 > **最新本地范围：`LOCAL_JOURNAL_WIRING_VERIFIED / SYNTHETIC_ACCESS_AND_MOCK_DATABASE_TRANSPORT / HOSTED_ADMISSION_NOT_ESTABLISHED`。** 后续[实际本地Worker／私有DO RPC／原日志／SQLite集成](REGISTRY_CONTROL_JOURNAL_LOCAL.md)最终RCJ01–13为13／0／0cancelled／exit0，原12项断言保留，两红轮及仅新RPC接线修复可追溯。私有日志能力实际调用，但身份／ctx仍合成，数据库传输／观察值仍明确MOCK，没有PG／Hyperdrive／真实来源或生产准入；全部下列真实停点继续有效，原pending／sealed-unreleased和生产flags不变。下方481／e0前向快照只述原时点，不覆盖最新本地接线，也不扩大原批准为真实账号／资源／费用／部署许可。
 
 > **前向状态：`LOCAL_CANDIDATE_APPROVED / ENTRY_BOUNDARY_LOCAL_ONLY / HOSTED_ADMISSION_NOT_ESTABLISHED`。** 用户随后已明确选择 `registry_control_source_candidate → approve_local_control_source_candidate`：接受 Access＋隔离控制 Worker＋双禁缓存 Hyperdrive 作为不同的、默认关闭的仓库内候选，允许 stop／status／原 op observe 实现与针对性验证；不含实际账号／数据／凭据／资源／付款／部署／独立恢复许可。下方 e0 文档快照中的“待决定／不采用／本单元仅文档”仅述其原时点，不代表用户仍未决定。

@@ -1,5 +1,9 @@
 # Memory API：受限读取 RPC 后端边界
 
+> **最新本地数据库切片：** [标准pg／pg-cloudflare＋原生本地双binding＋全新PG17.11](REGISTRY_CONTROL_DATABASE_LOCAL.md)首轮RCD01–09 **9pass／0fail／0cancelled／0skipped／exit0／17039.920263ms，cleanup=true**。实际CloudflareSocket／原日志／SQLite，原Unix-only helper未改，新增relay只转发PG字节／合成ACK故障、不模拟SQL；writer／observer各自实际COMMIT与关闭后才接纳相应结果。writer丢ACK仍原pending／不重发，observer丢ACK留observing／不重观，实际重建不恢复派发资格。**这是本地Hyperdrive binding模型，不是托管Hyperdrive／禁缓存／TLS／池／无隐式重放或真实Access准入**；生产认证／停用／授权／发布／当前性仍false。
+>
+> 保全wrapper曾错误全tracked哈希，前后各一次读7份既有数据文件字节计算摘要；未解析／显示／修改或把内容用于测试库／上传，但仍超范围。已报告并取得仅模块白名单收尾决定，不再读data/、不重跑绿轮；详见新说明。以下be5／481等段落保留原时点，旧MOCK结果不被追认；原pending／sealed-unreleased／所有真实资源与费用停点保持，整个项目仍未部署。
+
 > **最新本地控制接线：** [控制入口→实际隔离Worker／私有DO RPC→原intent／settlement／SQLite](REGISTRY_CONTROL_JOURNAL_LOCAL.md)最终RCJ01–13 **13pass／0fail／0cancelled／exit0／11278.54983ms**，cleanup=true；先前12项2／10、13项3／10两红轮完整保留。新可信RPC快照仅处理根`Symbol.dispose`生命周期元数据，仍保留业务字段并交原入口严格核验；每次调用从固定namespace／同singleton取得stub，不跨请求缓存。原入口／日志／SQL不改，已有empty／staged／pending重建不恢复分配或派发lease，未知／迟到不清pending／重放。**身份／直接ctx仍合成，数据库传输／观察值仍MOCK**：26次runtime含重建、8次模拟stop／8次模拟observe不是PG／COMMIT或可靠停用次数；没有PG／Hyperdrive／真实认证／部署。生产认证／停用／授权／发布／独立当前性仍false，原pending／sealed-unreleased和所有真实资源／费用停点保持。
 >
 > 以下481／e0等段落保留各原时点；当前本地批准／实际接线范围以上方、新说明及PROJECT_STATE为准，不把原RC20的MOCK能力说成当时已集成，也不把本轮原生日志通过说成真实数据库或托管准入。下一先只读收敛Worker内窄数据库传输的可行接线与失败停点，不访问真实账号或部署。

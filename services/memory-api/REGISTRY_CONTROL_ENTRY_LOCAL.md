@@ -1,5 +1,7 @@
 # 登记停用控制入口：默认关闭的本地边界候选
 
+> **后续独立数据库切片：** [原日志→标准pg／CloudflareSocket→双原生本地binding模型→全新PG](REGISTRY_CONTROL_DATABASE_LOCAL.md)首轮RCD01–09为9／0／0cancelled／0skipped／exit0，cleanup=true；实际writer和observer自己的COMMIT／关闭、合成丢ACK及重建不重发已在该本地路径验证。不是托管Hyperdrive、真实Access／完整ACL或生产准入；不改变原入口／SQL／日志、pending／sealed-unreleased和false flags。新说明同时记录保全wrapper超范围摘要读取与其后仅模块白名单收尾决定。以下481／be5正文完整保留各原时点，不追认其旧MOCK结果。
+
 > **后续原生日志集成：** 在本文父481交付之后，新增[独立的本地Worker／SQLite日志接线单元](REGISTRY_CONTROL_JOURNAL_LOCAL.md)，RCJ01–13最终13／0／0cancelled／exit0；保留2／10、3／10两轮失败与RPC生命周期接线修复。该单元实际调用未改entry／intent／settlement，不再MOCK私有日志能力；**Access身份／ctx及外部数据库传输／观察值仍合成或MOCK，没有PG／Hyperdrive／真实认证或部署**。默认关闭、原同实例lease／pending／sealed-unreleased与生产flags不变。本文以下原RC20／“未集成”措辞保留481当时范围，不追认其为原生接线或把新结果补成真实准入；当前状态见新说明／PROJECT_STATE。
 
 > **`LOCAL_ENTRY_IMPLEMENTED / SYNTHETIC_SIGNATURE_AND_MOCK_CAPABILITY_ONLY / HOSTED_ADMISSION_NOT_ESTABLISHED`。**

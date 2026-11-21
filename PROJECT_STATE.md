@@ -1,5 +1,20 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 最新检查点：[标准驱动的本地数据库切片](services/memory-api/REGISTRY_CONTROL_DATABASE_LOCAL.md)首轮 RCD01–09 **9pass／0fail／0cancelled／0skipped／exit0／17039.920263ms，cleanup=true**。实际隔离 Worker／私有 DO／原日志与 SQLite，经标准 pg／pg-cloudflare／CloudflareSocket、两个原生本地 Hyperdrive binding 模型和 raw-byte loopback→Unix relay 到全新 PG17.11；不是旧 Node SQL MOCK 桥。**`LOCAL_PG_BINDING_MODEL_VERIFIED / SYNTHETIC_ACCESS / HOSTED_ADMISSION_NOT_ESTABLISHED`**：托管禁缓存／TLS／池／无隐式重放、真实人类来源与生产准入仍未建立。
+>
+> 保全 wrapper 曾越出模块白名单，前后各一次读取7份既有数据文件字节计算摘要；未解析／显示／修改、未把内容用于测试库或上传，但仍是超范围读取。已报告并暂停，用户选择 `registry_control_database_scope_containment → continue_recommended` 后，**仅按模块白名单静态复核／如实文档／当前分支 Draft 交付收尾，不再读 data/、不重跑绿轮，也不扩大数据权限**。详见新说明，不能称本轮完全未接触既有数据。
+
+## 当前唯一工作单元：标准驱动／双本地 binding 到真实临时 PG（本地实现与针对性验证完成；白名单收尾／同分支 Draft 交付）
+
+- **批准／基线：** 只读可行性复核已完成；用户明确 `registry_control_database_local_slice → continue_recommended`，仅新合成临时 PG／两个固定私有本地 binding／窄 stop-observe／真实事务 ACK 与未知不重发。父 `be5bfffb85091661a88fbfb86e4d7dec35e30019`，固定 `arena/07d7ea5f-alaxee-personal-intelligence`；be5评论7054956833已一次POST／精确GET闭环，不重复交付或重跑其RCJ。不是实际账号／资源／部署／恢复许可。
+- **实际实现：** 五份独立新MJS＋新说明，并只前向补本状态／模块README／journal-entry-admission说明；原entry／Access verifier／intent／settlement／observer／SQL／Unix-only cluster helper／旧测试／十二manifest-lock／workflow不改。官方workerd包条件、原pg stream选择和实际CloudflareSocket，不复用历史强制Node-TLS probe；relay仅转发本次PG字节／受控ACK故障，不模拟SQL或充当托管Hyperdrive。仅DO有双binding，入口仍固定四个零参数能力，无prepare／reset／清槽／替代op／业务新入口。
+- **事务／未知不放行：** 原pending／真实SQLite sync在一次send前；writer函数返回后还须实际COMMIT tag／关闭，transport完整也只DISPATCH_UNCONFIRMED、原行不变。原observer在Worker标准驱动上完成自己的READ COMMITTED READ ONLY／原共享锁／精确结果／COMMIT／关闭后，原settlement才另表recorded。writer实际COMMIT后合成wire ACK丢失不重发；observer自己ACK丢失留observing、跨真实runtime重建不重观。历史MATCH后实际推进行再DIFF各自保留，不合并为当前权限。超时是停止等待／best-effort退役，不是取消／回滚；原已调用dispatch后迟到一次send的语义保持。
+- **准确验证：** Node22.22.3／pg8.23.1／pg-cloudflare1.4.1／PG17.11／Miniflare4.20260730.0／workerd1.20260730.1／esbuild0.28.2／jose6.2.17；五新MJS语法通过，两启动负控各expected exit1／stdout0／suite未启。只有一轮新RCD **9／0／17039.920263ms**，wrapper17155.036733ms／stdout24189bytes／SHA`28d962b480e0399c917d72155832559b1dc137797b77df65520198b603b47892`，stderr0、signal／外层error=null、cleanup=true／timeout和overflow=false。13次runtime含重建、8个新临时PG、14次原生socket连接、11个后端COMMIT tag（含2个未转发给Worker），不是可靠停用次数；open runtime／database／relay及网络拒绝／意外出站0，PG TCP空／fsync与sync on。五新执行源从绿轮不变，旧suite／CI不跑，不混加旧结果。
+- **范围纠正／保全：** one-off wrapper初次误哈希全部363个tracked，其中7份资料／事实／模型登记文件被读字节两次，摘要仅存ignored本地证据、无内容落入测试或新远端输出；不读取其值来“确认无敏感信息”。发现后停止广泛读取并报告，实际按钮批准仅模块白名单收尾。原实现／SQL／测试／旧证据保持，旧说明正文完整保留；不把保全哈希作为授权，也不再读／哈希data/。无安装／升级／Python或云连接器／真实账号／凭据接口、登录／refresh／目标库请求／资源／付款／部署；公开问询继续MANUAL_HANDOFF_PAUSED_UNCONFIRMED，不查／补发／换渠道。
+- **交付／下一停点：** 按已批准委托完成当前固定分支独立commit／普通push、原Draft PR7一次新评论及独立精确GET，SHA／评论以Git／GitHub为准；保留原6977bytes PR正文，不main／force-push／Ready／合并／部署。下一只读按[真实准入清单](services/memory-api/REGISTRY_CONTROL_ADMISSION.md#control-admission-acceptance)区分本地已验与托管未知，先收敛缺口／最小后续决定，不用更多本地分数代替Access全入口／唯一人类、真实双禁缓存／CA-hostname／池与无重放、完整ACL／RLS／旧入口和独立当前性／连续性／恢复／成本。Zero Trust原账号状态未知，Free首次付款信息仍停，不代开／绑卡／升级或宣称总价0。原pending／sealed-unreleased、用户权限／B／native／strict／允许在途窗口及生产flags false保持；首次session／唯一holder／refresh-publication／普通登录兼容仍分开，整个PI-1／PI-2、十一操作与伙伴／壁纸体验未验收。
+
+## 已交付历史：be5bfff 原生日志接线（下方“当前／下一步”仅述原时点）
+
 > 当前检查点：默认关闭控制入口已通过[实际本地隔离 Worker／私有 DO RPC／原 intent 与 settlement／SQLite 集成](services/memory-api/REGISTRY_CONTROL_JOURNAL_LOCAL.md)。最终 RCJ01–13 **13pass／0fail／0cancelled／exit0／11278.54983ms，cleanup=true**；保留先前12项2／10、13项3／10两轮失败。**`LOCAL_JOURNAL_WIRING_VERIFIED / SYNTHETIC_ACCESS_AND_MOCK_DATABASE_TRANSPORT / HOSTED_ADMISSION_NOT_ESTABLISHED`**：私有日志能力不再 MOCK，但 Access 身份／直接 ctx 仍合成，外部数据库传输／观察值仍明确 MOCK；没有 PG／Hyperdrive／真实认证或生产准入证据。
 >
 > 本地批准 `registry_control_source_candidate → approve_local_control_source_candidate` 及既有有界委托不扩大；原 pending／十一字段原像／同实例 lease／sealed-unreleased，用户权限及 B／native／strict／允许在途窗口保持。整个项目及 main 未部署、初始调试，误合并不回滚或当验收。真实账号／数据／凭据／资源／费用／部署／独立恢复继续未获准。

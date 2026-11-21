@@ -1,5 +1,7 @@
 # 控制入口接通原日志：本地 Worker／SQLite 集成
 
+> **后续独立数据库单元：** be5交付闭环后，用户另准[标准驱动／双原生本地binding到全新PG的切片](REGISTRY_CONTROL_DATABASE_LOCAL.md)，新RCD01–09首轮9／0／0cancelled／0skipped／exit0，cleanup=true；原SQL／日志／observer／本文RCJ测试和证据未改、不重跑。实际CloudflareSocket及COMMIT／未知ACK只证明新本地模型；不把本文RCJ的MOCK传输追认为真实PG，也不把新模型称托管Hyperdrive／真实Access或准入。保全范围误读7份既有数据文件字节做摘要及已批准的模块白名单收尾，在新说明如实记录；原pending／sealed-unreleased及生产flags不变。以下正文完整保留be5原范围与两轮失败。
+
 > **`LOCAL_JOURNAL_WIRING_VERIFIED / SYNTHETIC_ACCESS_AND_MOCK_DATABASE_TRANSPORT / HOSTED_ADMISSION_NOT_ESTABLISHED`。**
 > 默认关闭的本地入口现已通过实际隔离 control Worker／原生私有 DO RPC，调用**未改的原 intent／settlement 日志和真实本地 SQLite**。最终新套件 RCJ01–13：**13pass／0fail／0cancelled／exit0／11278.54983ms，cleanup=true**。
 > **Access 身份／直接 ctx 仍为合成；外部数据库传输和观察事实仍为明确 MOCK。没有运行 PG／Hyperdrive 或真实认证，不是端到端数据库、可靠停用、独立当前性或生产准入证明。** 原 pending／十一字段原像／sealed-unreleased、原用户授权及 B／native／strict／允许在途窗口保持。整个项目及 main 仍未部署、处初始调试。
