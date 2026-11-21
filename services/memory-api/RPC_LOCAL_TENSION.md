@@ -1,5 +1,9 @@
 # 本地“发现矛盾时问一句”（tension-local.0）——测试用本地接口，不是 API 0.1 变更
 
+> **后续说明（用户方向，[Companion §4.6](../../docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment)：底线写死，分寸靠相处）：**
+> 下文规则分两类。“必须是用户本人的话”“别问了即永久”“忘记时一并清除”“只问能想起的话”属于不可挽回的信任底线，保持强制。
+> “同一对只问一次”“一次只问一件”“24 小时自动关闭”则是替伙伴定的分寸，属于临时默认值，待后续单元降为可参考的默认、交由将来的判断，不是最终设计。
+
 > 产品方向（用户，见 [Companion §4.5](../../docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#memory-is-experience)）：
 > 你说过的两件事好像对不上时，自然地问一句（“你之前不是说超爱香菜吗？”）；**你的解释会成为一条新记忆**。
 > 原来的话不会被覆盖、作废，也不会变成规则。
