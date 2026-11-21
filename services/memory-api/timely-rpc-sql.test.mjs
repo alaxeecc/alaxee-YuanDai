@@ -109,7 +109,7 @@ const life = {
   meh: said('你说过：这家外卖味道一般', { words: '这家外卖味道一般', situation: '吃晚饭时' }, at),
   mouse: said('你说过：鼠标不灵敏了', { words: '鼠标不灵敏了', situation: '工作时抱怨' }, at),
 };
-// Index the meaning of each memory (meaning-local.1), computed on this device.
+// Index the meaning of each memory (meaning-local.2), computed on this device.
 async function remember(w, names = Object.keys(life)) {
   const n = await overlay(createMeaningRpcBackend, meaningBridge), out = {};
   for (const k of names) {
@@ -148,7 +148,7 @@ test('TM01 a time you said becomes a date cue: "下周三要去医院复查" is 
   assert.equal(got.quiet, null);
   assert.deepEqual(got.candidates.map(x => [x.record_id, x.cues]), [[clinic.record_id, [{ type: 'date', words: '下周三',
     on: first.anchor.on, days_away: Math.round((Date.parse(first.anchor.on) - Date.parse(today())) / 86400000) }]]]);
-  assert.deepEqual([got.candidates[0].brought_up, got.candidates[0].standing], [[], 'basis']);
+  assert.deepEqual([got.candidates[0].brought_up, got.candidates[0].standing, got.candidates[0].tone], [[], 'basis', 'plain']);
   const far = await candidates({ horizon: 0 }); assert.deepEqual(ok(far, await call(far)).candidates, []); // Not yet.
   assert.deepEqual(await epochs(), e0); // Your memories are untouched.
   await revoke('timely');
@@ -374,7 +374,7 @@ test('TM09 backend: disabled by default, strict before sending, never reports a 
     tr('timely.anchor', { record_id: clinic.record_id, version: 1, words: 'x'.repeat(41), on: today(), yearly: false }),
     tr('timely.anchor', { record_id: clinic.record_id, version: 1, words: '下周三', on: today(), yearly: 'no' }),
     tr('timely.quiet', { quiet_id: randomUUID(), about_record_id: null, said_record_id: clinic.record_id, until: null, rule: 'never' }),
-    tr('timely.remind', { record_id: clinic.record_id }), { ...r0, version: 'meaning-local.0' }]) {
+    tr('timely.remind', { record_id: clinic.record_id }), { ...r0, version: 'meaning-local.0' }, { ...r0, version: 'timely-local.1' }]) {
     fails(await call(bad), 'INVALID_REQUEST', null);
   }
   assert.deepEqual([sends, transport.traces.length], [0, 0]);
@@ -384,7 +384,7 @@ test('TM09 backend: disabled by default, strict before sending, never reports a 
     headers.set('content-length', String(Buffer.byteLength(text)));
     const forged = new Response(text, { status: 200, headers }); Object.defineProperty(forged, 'url', { value: url }); return forged;
   } });
-  const ghost = { record_id: F.id(901), version: 1, cues: [{ type: 'date', words: '明天', on: addDays(today(), 1), days_away: 1 }], brought_up: [], standing: 'basis' };
+  const ghost = { record_id: F.id(901), version: 1, cues: [{ type: 'date', words: '明天', on: addDays(today(), 1), days_away: 1 }], brought_up: [], standing: 'basis', tone: 'plain' };
   const moment = i => ({ moment_id: F.id(950 + i), kind: 'reminder', at: `2026-01-0${9 - i}T00:00:00.000Z`, reaction: null });
   const each = f => b => ({ ...b, data: { ...b.data, candidates: b.data.candidates.map(f) } });
   for (const [change, req] of [
@@ -393,6 +393,8 @@ test('TM09 backend: disabled by default, strict before sending, never reports a 
     [each(x => ({ ...x, decision: 'remind_now' })), () => candidates()], // A verdict field.
     [each(({ standing, ...x }) => x), () => candidates()], // Standing missing.
     [each(x => ({ ...x, standing: 'taboo' })), () => candidates()],
+    [each(({ tone, ...x }) => x), () => candidates()], // Tone missing.
+    [each(x => ({ ...x, tone: 'kidding' })), () => candidates()],
     [each(x => ({ ...x, brought_up: [0, 1, 2, 3].map(moment) })), () => candidates()], // More than three.
     [b => ({ ...b, data: { ...b.data, candidates: [...b.data.candidates, ghost] } }), () => candidates()], // Out of order.
     [b => ({ ...b, data: { quiet: { quiet_id: F.id(960), until: null }, candidates: b.data.candidates } }), () => candidates()],
@@ -425,9 +427,10 @@ test('TM10 boundary: only cues and quiets writable, nobody by default, internals
   assert.deepEqual(await columns('timely_quiets'), ['about_record_id', 'lifted_at', 'lifted_by_record_id', 'owner_id', 'quiet_id', 'said_record_id', 'set_at', 'state', 'until']);
   for (const fn of ['pi1_memory_rpc_private_v1.apply_timely(jsonb)',
     'pi1_memory_rpc_private_v1.user_words(uuid,uuid)', 'pi1_memory_rpc_private_v1.timely_eligible(uuid,uuid,date)',
-    'pi1_memory_rpc_private_v1.standing(uuid,uuid)']) {
+    'pi1_memory_rpc_private_v1.standing(uuid,uuid)', 'pi1_memory_rpc_private_v1.tone_now(uuid,uuid)']) {
     assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1', fn, 'EXECUTE']), false, fn);
   }
+  assert.equal(await q("SELECT has_function_privilege('pi1_memory_rpc_timely_v1','pi1_memory_rpc_private_v1.tone_now(uuid,uuid)','EXECUTE') AS v"), true);
   assert.equal(await q("SELECT count(*)::integer AS v FROM pi14_core.grants WHERE 'timely'=ANY(actions)"), 0);
   assert.deepEqual([...RPC_TIMELY_PROFILE.operations], ['timely.anchor', 'timely.candidates', 'timely.quiet', 'timely.lift', 'timely.quiets']);
 });

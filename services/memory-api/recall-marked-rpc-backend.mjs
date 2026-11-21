@@ -1,5 +1,5 @@
 /**
- * Private Node backend for the LOCAL 'recall-local.1' surface ("recall what you said, and whether it is still a basis"),
+ * Private Node backend for the LOCAL 'recall-local.2' surface ("recall what you said, whether it is still a basis, and how you meant it"),
  * OUTSIDE Memory API 0.1: knowledge.get / knowledge.search only. No listener, environment discovery, SQL installation or
  * cloud bootstrap; not served by the 0.1 HTTP host or official client. Derived from recall-rpc-backend.mjs with the SAME
  * transport guards and the same recall rules (active, or the user's own words; any other state refused); only its RPC

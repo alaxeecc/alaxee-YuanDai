@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { randomUUID, randomBytes, createSecretKey } from 'node:crypto';
 import { start, reset, networkDenials, origin, issuer, subjects, gatewayToken, apiKey, clients, F, S } from './sql-fixtures.mjs';
 import { installWrite, setWritePolicy, writeBridge } from './write-sql-fixtures.mjs';
-import { installRecall, recallBridge } from './recall-sql-fixtures.mjs';
-import { installTension } from './tension-sql-fixtures.mjs';
-import { installMoment } from './moment-sql-fixtures.mjs';
-import { installMeaning } from './meaning-sql-fixtures.mjs';
-import { installTimely } from './timely-sql-fixtures.mjs';
+import { installRecall, recallBridge, recallMarkedBridge } from './recall-sql-fixtures.mjs';
+import { installTension, tensionBridge } from './tension-sql-fixtures.mjs';
+import { installMoment, momentBridge } from './moment-sql-fixtures.mjs';
+import { installMeaning, meaningBridge } from './meaning-sql-fixtures.mjs';
+import { installTimely, timelyBridge } from './timely-sql-fixtures.mjs';
 import { installCorrection, correctionBridge } from './correction-sql-fixtures.mjs';
 import { installTone, toneBridge } from './tone-sql-fixtures.mjs';
 import { requestContextA } from '../../contracts/identity/read-api-fixtures.mjs';
@@ -19,6 +19,17 @@ import { createCorrectionRpcBackend } from './correction-rpc-backend.mjs';
 import { CORRECTION_VERSION } from './correction-request.mjs';
 import { createToneRpcBackend, RPC_TONE_PROFILE } from './tone-rpc-backend.mjs';
 import { validateToneExchange, TONE_VERSION } from './tone-request.mjs';
+import { createRecallMarkedRpcBackend } from './recall-marked-rpc-backend.mjs';
+import { RECALL_MARKED_VERSION, validateRecallMarkedExchange } from './recall-marked-request.mjs';
+import { createTensionRpcBackend } from './tension-rpc-backend.mjs';
+import { TENSION_VERSION, validateTensionExchange } from './tension-request.mjs';
+import { createMomentRpcBackend } from './moment-rpc-backend.mjs';
+import { MOMENT_VERSION, validateMomentExchange } from './moment-request.mjs';
+import { createMeaningRpcBackend } from './meaning-rpc-backend.mjs';
+import { MEANING_VERSION, encodeVector, validateMeaningExchange } from './meaning-request.mjs';
+import { createTimelyRpcBackend } from './timely-rpc-backend.mjs';
+import { TIMELY_VERSION, validateTimelyExchange } from './timely-request.mjs';
+import { addDays } from './timely-cues.mjs';
 import { createReadRpcHttpServer } from './rpc-http-host.mjs';
 import { bridge as clientBridge } from './http-client-bridge-fixture.mjs';
 
@@ -371,4 +382,73 @@ test('TO09 boundary: marks are only ever added (never changed or deleted), nobod
   }
   assert.equal(await q("SELECT count(*)::integer AS v FROM pi14_core.grants WHERE 'tone'=ANY(actions)"), 0);
   assert.deepEqual([...RPC_TONE_PROFILE.operations], ['tone.mark', 'tone.of']);
+});
+
+test('TO10 every memory handed out says how it was meant: recalled, found, offered, asked about or replied to, a joke is told as a joke', async () => {
+  await grant('recall', 'tone', 'ask', 'moment', 'meaning', 'timely');
+  await admin().query("INSERT INTO pi1_memory_rpc_control_v1.meaning_models VALUES ('synthetic-unit@3',3) ON CONFLICT DO NOTHING");
+  const side = async (create, bridge) => {
+    const transport = bridge(db), backend = await create({ origin, enabled: true, fetchImpl: transport.fetch, identity, credentials });
+    return async r => backend.dispatch(Buffer.from(JSON.stringify(r)), 'Bearer ' + await token());
+  };
+  const env = v => (operation, body) => ({ version: v, request_id: randomUUID(), operation, context: structuredClone(requestContextA), body });
+  const rm = env(RECALL_MARKED_VERSION), tq = env(TENSION_VERSION), mq = env(MOMENT_VERSION), nq = env(MEANING_VERSION), sq = env(TIMELY_VERSION);
+  const sure = async (send, validate, r) => {
+    const reply = await send(r); assert.equal(reply.status, 'ok', JSON.stringify(reply)); assert(validate(r, reply)); return reply.data;
+  };
+  const w = await writer(), { call } = await toner();
+  const recallM = await side(createRecallMarkedRpcBackend, recallMarkedBridge), ask = await side(createTensionRpcBackend, tensionBridge);
+  const note = await side(createMomentRpcBackend, momentBridge), finder = await side(createMeaningRpcBackend, meaningBridge);
+  const soon = await side(createTimelyRpcBackend, timelyBridge);
+  const boss = await save(w, said('你说过：明天我就把老板炒了', { words: '明天我就把老板炒了', situation: '加班到很晚时' }, at));
+  const work = await save(w, said('你说过：我挺喜欢现在的工作', { words: '我挺喜欢现在的工作' }, at));
+  for (const [m, v] of [[boss, [1, 0, 0]], [work, [0, 1, 0]]]) {
+    await sure(finder, validateMeaningExchange, nq('meaning.index', { record_id: m.record_id, version: 1, model_id: 'synthetic-unit@3', vector: encodeVector(v) }));
+  }
+  const day = new Date().toISOString().slice(0, 10);
+  await sure(soon, validateTimelyExchange, sq('timely.anchor', { record_id: boss.record_id, version: 1, words: '明天', on: addDays(day, 1), yearly: false }));
+  const tid = randomUUID(), mid = randomUUID();
+  await sure(ask, validateTensionExchange, tq('tension.raise', { tension_id: tid, record_ids: [boss.record_id, work.record_id], question: '你说要炒老板，又说喜欢现在的工作？' }));
+  await sure(note, validateMomentExchange, mq('moment.record', { moment_id: mid, kind: 'suggestion', text: '要不要帮你写辞职信？', about_record_ids: [boss.record_id] }));
+  const reply = await save(w, said('你说过：哈哈开玩笑的，别写', { words: '哈哈开玩笑的，别写' }, at)); // Said after both: a genuine reply.
+  await sure(note, validateMomentExchange, mq('moment.react', { moment_id: mid, reaction: { type: 'words', record_id: reply.record_id } }));
+  await sure(ask, validateTensionExchange, tq('tension.resolve', { tension_id: tid, outcome: 'answered', answer_record_id: reply.record_id }));
+  const look = async () => {
+    const found = (await sure(recallM, validateRecallMarkedExchange, rm('knowledge.search', { query: '你说过', filter: { states: ['active', 'candidate'] }, page: { limit: 10, cursor: null } }))).items;
+    const one = (await sure(recallM, validateRecallMarkedExchange, rm('knowledge.get', { record_id: boss.record_id }))).item;
+    const t = (await sure(ask, validateTensionExchange, tq('tension.list', { record_id: null }))).tensions[0];
+    const m = (await sure(note, validateMomentExchange, mq('moment.list', { about_record_id: null, kind: null }))).moments[0];
+    const meant = (await sure(finder, validateMeaningExchange, nq('meaning.search', { model_id: 'synthetic-unit@3', vector: encodeVector([1, 0, 0]), limit: 5 }))).matches;
+    const offered = (await sure(soon, validateTimelyExchange, sq('timely.candidates', { today: day, horizon_days: 14, limit: 10, meaning: null }))).candidates;
+    return { recalled: Object.fromEntries(found.map(e => [e.memory.record_id, [e.standing, e.tone]])), one: [one.standing, one.tone],
+      sides: Object.fromEntries(t.record_ids.map((id, i) => [id, t.record_tone[i]])), answer: t.answer_tone,
+      about: m.about_tone, reply: m.reactions.map(r => r.tone),
+      found: Object.fromEntries(meant.map(x => [x.record_id, x.tone])), offered: offered.map(x => [x.record_id, x.tone]) };
+  };
+  // A joke is not a negation: the memory stays a basis throughout (standing 'basis').
+  const expect = (b, r, more = {}) => ({ recalled: { [boss.record_id]: ['basis', b], [work.record_id]: ['basis', 'plain'], [reply.record_id]: ['basis', r], ...more }, one: ['basis', b],
+    sides: { [boss.record_id]: b, [work.record_id]: 'plain' }, answer: r, about: [b], reply: [r],
+    found: { [boss.record_id]: b, [work.record_id]: 'plain' }, offered: [[boss.record_id, b]] });
+  assert.deepEqual(await look(), expect('plain', 'plain'));
+  await run(call, doubt(boss)); // The partner only senses it: a doubt, told as one, everywhere.
+  assert.deepEqual(await look(), expect('maybe_joke', 'plain'));
+  await run(call, joke(boss, reply)); // "哈哈开玩笑的": your words settle it.
+  assert.deepEqual(await look(), expect('joke', 'plain'));
+  await run(call, joke(reply, reply)); // The reply itself was said laughing, too.
+  assert.deepEqual(await look(), expect('joke', 'joke'));
+  // Told without the 'tone' Grant: hiding it would let a joke be taken as plain fact ('tone' still gates marking).
+  await revoke('tone'); assert.deepEqual(await look(), expect('joke', 'joke')); await grant('tone');
+  const serious = await save(w, life.serious); await run(call, earnest(boss, serious)); // Later: "我是认真的".
+  assert.deepEqual(await look(), expect('earnest', 'joke', { [serious.record_id]: ['basis', 'plain'] }));
+  // The 0.1 recall is unchanged: no tone, no standing.
+  const plain = await recall(boss.record_id); assert.equal(plain.status, 'ok');
+  assert.equal(Object.hasOwn(plain.data.item, 'tone') || Object.hasOwn(plain.data.item, 'standing'), false);
+  // Replaced in place: the five surfaces keep asking; the gateway never can. It reads as the tone role, nobody else.
+  const q = async (sql, params) => (await admin().query(sql, params)).rows[0].v;
+  const may = role => q("SELECT has_function_privilege($1,'pi1_memory_rpc_private_v1.tone_now(uuid,uuid)','EXECUTE') AS v", [role]);
+  assert.deepEqual(await Promise.all(['pi1_memory_rpc_recaller_v1', 'pi1_memory_rpc_asker_v1', 'pi1_memory_rpc_momenter_v1',
+    'pi1_memory_rpc_meaning_v1', 'pi1_memory_rpc_timely_v1', 'pi1_memory_rpc_gateway_v1', 'public'].map(may)), [true, true, true, true, true, false, false]);
+  assert.deepEqual(await q(`SELECT jsonb_build_array(p.prosecdef,pg_get_userbyid(p.proowner)) AS v FROM pg_proc p
+    WHERE p.oid='pi1_memory_rpc_private_v1.tone_now(uuid,uuid)'::regprocedure`), [true, 'pi1_memory_rpc_toner_v1']);
+  await cleanBindings();
 });

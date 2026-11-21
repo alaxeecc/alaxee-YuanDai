@@ -125,6 +125,8 @@ test('TN01 asked, answered in your own words: the explanation is a new memory an
   assert.deepEqual([answered.state, answered.answer_record_id], ['answered', why.record_id]);
   // tension-local.2: whether each side and the answer are still a basis (nothing can be negated without the correction overlay).
   assert.deepEqual([t.record_standing, t.answer_standing, answered.record_standing, answered.answer_standing], [['basis', 'basis'], null, ['basis', 'basis'], 'basis']);
+  // tension-local.3: and how each was meant (nothing can be marked without the tone overlay: all plain).
+  assert.deepEqual([t.record_tone, t.answer_tone, answered.record_tone, answered.answer_tone], [['plain', 'plain'], null, ['plain', 'plain'], 'plain']);
   for (const rid of [love.record_id, hate.record_id, why.record_id, null]) {
     const l = list(rid); assert.deepEqual(ok(l, await call(l)).tensions, [answered]);
   }
@@ -354,7 +356,7 @@ test('TN11 backend: disabled by default, strict before sending, never reports a 
     tr('tension.resolve', { tension_id: randomUUID(), outcome: 'answered' }), tr('tension.resolve', { tension_id: randomUUID(), outcome: 'forgot' }),
     tr('tension.resolve', { tension_id: randomUUID(), outcome: 'expired' }), tr('tension.raise', { record_ids: [love.record_id, hate.record_id], question: '香菜？' }),
     tr('tension.raise', { tension_id: 'nope', record_ids: [love.record_id, hate.record_id], question: '香菜？' }),
-    { ...list(), version: '0.1' }, tr('knowledge.get', { record_id: love.record_id })]) {
+    { ...list(), version: '0.1' }, { ...list(), version: 'tension-local.2' }, tr('knowledge.get', { record_id: love.record_id })]) {
     fails(await call(bad), 'INVALID_REQUEST', null);
   }
   assert.deepEqual([sends, transport.traces.length], [0, 0]);
@@ -375,7 +377,12 @@ test('TN11 backend: disabled by default, strict before sending, never reports a 
     b => { const { record_standing: _, ...t } = b.data.tension; return { ...b, data: { ...b.data, tension: t } }; },
     b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, record_standing: ['basis'] } } }),
     b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, record_standing: ['basis', 'confirmed'] } } }),
-    b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, answer_standing: 'basis' } } })]) {
+    b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, answer_standing: 'basis' } } }),
+    // ...nor a missing, short, invented or premature tone.
+    b => { const { record_tone: _, ...t } = b.data.tension; return { ...b, data: { ...b.data, tension: t } }; },
+    b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, record_tone: ['plain'] } } }),
+    b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, record_tone: ['plain', 'kidding'] } } }),
+    b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, answer_tone: 'plain' } } })]) {
     // One fixed id: after the first (really committed) attempt, each later one is a genuine replay of the same question.
     const r = raise([love.record_id, hate.record_id], undefined, forgedId); fails(await (await forge(change)).call(r), 'INTEGRITY_ERROR', r);
   }
@@ -384,6 +391,10 @@ test('TN11 backend: disabled by default, strict before sending, never reports a 
   for (const answerStanding of [null, 'confirmed']) {
     const r = answer(forgedId, why.record_id);
     fails(await (await forge(b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, answer_standing: answerStanding } } }))).call(r), 'INTEGRITY_ERROR', r);
+  }
+  for (const answerTone of [null, 'kidding']) { // ...and how it was meant, in a known word.
+    const r = answer(forgedId, why.record_id);
+    fails(await (await forge(b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, answer_tone: answerTone } } }))).call(r), 'INTEGRITY_ERROR', r);
   }
   await admin().query("UPDATE pi15_control.sessions SET state='revoked' WHERE issuer=$1 AND session_id=$2", [issuer, S.sessionA]);
   const revoked = list(); fails(await call(revoked), 'UNAUTHENTICATED', revoked);
@@ -399,9 +410,11 @@ test('TN12 boundary: the asking role can change nothing but questions; nobody ma
     }
   }
   for (const fn of ['pi1_memory_rpc_private_v1.apply_tension(jsonb)', 'pi1_memory_rpc_private_v1.recallable(uuid,uuid)',
-    'pi1_memory_rpc_private_v1.valid_tension_request(jsonb)', 'pi1_memory_rpc_private_v1.standing(uuid,uuid)']) {
+    'pi1_memory_rpc_private_v1.valid_tension_request(jsonb)', 'pi1_memory_rpc_private_v1.standing(uuid,uuid)',
+    'pi1_memory_rpc_private_v1.tone_now(uuid,uuid)']) {
     assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1', fn, 'EXECUTE']), false, fn);
   }
+  assert.equal(await q("SELECT has_function_privilege('pi1_memory_rpc_asker_v1','pi1_memory_rpc_private_v1.tone_now(uuid,uuid)','EXECUTE') AS v"), true);
   for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
     assert.equal(await q('SELECT has_table_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1', 'pi1_memory_rpc_control_v1.tensions', priv]), false, priv);
   }

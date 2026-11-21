@@ -1,16 +1,18 @@
 /**
- * Local surface 'recall-local.1' ("recall what you said, and whether it is still a basis"), OUTSIDE Memory API 0.1.
- * The same knowledge.get / knowledge.search as the 0.1 recall, with 'version' in place of 'api_version'. Each memory
- * comes back as { memory: <the 0.1 record>, standing: 'basis' | 'negated' }: negated is still recalled (not taboo, not
- * hidden), only no longer a basis. Checked by turning the exchange back into 0.1 and running the UNCHANGED 0.1
- * validator, plus the standing. Not a contract, schema or public API: a real interface needs its own contract version.
+ * Local surface 'recall-local.2' ("recall what you said, whether it is still a basis, and how you meant it"), OUTSIDE
+ * Memory API 0.1. The same knowledge.get / knowledge.search as the 0.1 recall, with 'version' in place of 'api_version'.
+ * Each memory comes back as { memory: <the 0.1 record>, standing: 'basis' | 'negated', tone }: negated is still recalled
+ * (not taboo, not hidden), only no longer a basis; a joke is still recalled, as a joke (tone 'joke' / 'maybe_joke'). Checked by turning the exchange back into 0.1 and running the UNCHANGED 0.1
+ * validator, plus the standing and tone. Not a contract, schema or public API: a real interface needs its own contract version.
  */
 import { decodeRawJson } from '../../contracts/memory-api/raw-json/decode.mjs';
 import { manifest, validateRequest, validateExchange } from '../../contracts/memory-api/validate.mjs';
 
-export const RECALL_MARKED_VERSION = 'recall-local.1';
+export const RECALL_MARKED_VERSION = 'recall-local.2';
 export const RECALL_MARKED_OPERATIONS = Object.freeze(['knowledge.get', 'knowledge.search']);
 const STANDING = Object.freeze(['basis', 'negated']);
+/** How it was meant ('plain' unless marked; only your own words make it 'joke'/'earnest'; a partner sense stays 'maybe_joke'). */
+const TONE = Object.freeze(['plain', 'joke', 'earnest', 'maybe_joke']);
 export const RECALL_MARKED_LIMITS = Object.freeze({ request_bytes: manifest.transport.request_bytes_max });
 function plain(value, required, optional = []) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -44,10 +46,11 @@ export function decodeRecallMarkedRequest(bytes) {
   return { valid: true, request: decoded.value };
 }
 
-const entry = e => plain(e, ['memory', 'standing']) && STANDING.includes(e.standing);
+const entry = e => plain(e, ['memory', 'standing', 'tone']) && STANDING.includes(e.standing) && TONE.includes(e.tone);
 /**
- * The reply must answer THIS request: with the standing set aside, it must be a valid 0.1 reply to the same 0.1 request
- * (unchanged exchange check), and every memory must say, in one of the two known words, whether it is still a basis.
+ * The reply must answer THIS request: with standing and tone set aside, it must be a valid 0.1 reply to the same 0.1
+ * request (unchanged exchange check), and every memory must say, in known words, whether it is still a basis and how
+ * it was meant.
  */
 export function validateRecallMarkedExchange(request, reply) {
   if (!plain(reply, ['version', 'request_id', 'operation', 'status'], ['policy_version', 'data', 'error'])

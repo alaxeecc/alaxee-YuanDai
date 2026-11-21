@@ -118,9 +118,11 @@ test('MO01 what the companion did and what you actually said back are kept as ex
   const a = words(m.moment.moment_id, nope.record_id), reacted = ok(a, await call(a));
   assert.deepEqual(await epochs(), e1);
   assert.equal(reacted.created, true);
-  // No "feeling" field exists; standing only says whether your words are still a basis (moment-local.1).
-  assert.deepEqual(reacted.moment.reactions.map(x => Object.keys(x).sort()), [['noted_at', 'record_id', 'standing', 'type']]);
+  // No "feeling" field exists; standing only says whether your words are still a basis (moment-local.1), and tone only
+  // how you meant them (moment-local.2; nothing can be marked without the tone overlay: plain).
+  assert.deepEqual(reacted.moment.reactions.map(x => Object.keys(x).sort()), [['noted_at', 'record_id', 'standing', 'tone', 'type']]);
   assert.deepEqual([reacted.moment.about_standing, reacted.moment.reactions[0].standing], [['basis'], 'basis']);
+  assert.deepEqual([reacted.moment.about_tone, reacted.moment.reactions[0].tone], [['plain'], 'plain']);
   assert.deepEqual(reacted.moment.reactions.map(x => [x.type, x.record_id]), [['words', nope.record_id]]);
   const l = list(meh.record_id); assert.deepEqual(ok(l, await call(l)).moments, [reacted.moment]);
   // The companion's words never become "something you said": recall finds only the user's own two remarks.
@@ -312,7 +314,7 @@ test('MO10 backend: disabled by default, strict before sending (no field for a v
     mr('moment.react', { moment_id: id, reaction: { type: 'annoyed' } }), record([meh.record_id], { kind: 'rule' }),
     record([meh.record_id], { text: '第一行\n第二行' }), record([meh.record_id], { text: ' ' }), record([]),
     record([meh.record_id, meh.record_id]), record([1, 2, 3, 4, 5, 6].map(n => F.id(800 + n))),
-    { ...list(), score: 1 }, wreq('knowledge.propose', { record: takeout.meh }), mr('moment.delete', { moment_id: id })]) {
+    { ...list(), score: 1 }, { ...list(), version: 'moment-local.1' }, wreq('knowledge.propose', { record: takeout.meh }), mr('moment.delete', { moment_id: id })]) {
     fails(await call(bad), 'INVALID_REQUEST', null);
   }
   assert.deepEqual([sends, transport.traces.length], [0, 0]);
@@ -334,13 +336,20 @@ test('MO10 backend: disabled by default, strict before sending (no field for a v
     [b => { const { about_standing: _, ...m } = b.data.moment; return { ...b, data: { ...b.data, moment: m } }; }, () => record([meh.record_id], { id })],
     [b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, reactions: b.data.moment.reactions.map(x => ({ ...x, standing: 'confirmed' })) } } }), () => words(id, nope.record_id)],
     [b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, reactions: b.data.moment.reactions.map(x => ({ ...x, standing: null })) } } }), () => words(id, nope.record_id)],
-    [b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, about_standing: 'b' } } }), () => record([meh.record_id], { id })]]) {
+    [b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, about_standing: 'b' } } }), () => record([meh.record_id], { id })],
+    // ...nor a missing, short, unknown or invented tone.
+    [b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, about_tone: [] } } }), () => record([meh.record_id], { id })],
+    [b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, about_tone: ['kidding'] } } }), () => record([meh.record_id], { id })],
+    [b => { const { about_tone: _, ...m } = b.data.moment; return { ...b, data: { ...b.data, moment: m } }; }, () => record([meh.record_id], { id })],
+    [b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, reactions: b.data.moment.reactions.map(x => ({ ...x, tone: 'kidding' })) } } }), () => words(id, nope.record_id)],
+    [b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, reactions: b.data.moment.reactions.map(x => ({ ...x, tone: null })) } } }), () => words(id, nope.record_id)]]) {
     const r = req(); fails(await (await forge(change)).call(r), 'INTEGRITY_ERROR', r);
   }
   // "No reply" is a plain fact, not words that could be negated: it never carries a standing.
   const quiet = randomUUID(), q0 = record([meh.record_id], { id: quiet }); ok(q0, await call(q0));
   const q = noReply(quiet);
   fails(await (await forge(b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, reactions: b.data.moment.reactions.map(x => ({ ...x, standing: 'basis' })) } } }))).call(q), 'INTEGRITY_ERROR', q);
+  fails(await (await forge(b => ({ ...b, data: { ...b.data, moment: { ...b.data.moment, reactions: b.data.moment.reactions.map(x => ({ ...x, tone: 'plain' })) } } }))).call(q), 'INTEGRITY_ERROR', q); // ...nor a tone.
   await admin().query("UPDATE pi15_control.sessions SET state='revoked' WHERE issuer=$1 AND session_id=$2", [issuer, S.sessionA]);
   const revoked = list(); fails(await call(revoked), 'UNAUTHENTICATED', revoked);
   await cleanBindings();
@@ -363,9 +372,10 @@ test('MO11 boundary: experiences only (no verdict column), insert-only, nobody b
   assert.deepEqual(await q(`SELECT array_agg(column_name::text ORDER BY column_name) AS v FROM information_schema.columns
     WHERE table_schema='pi1_memory_rpc_control_v1' AND table_name='moment_reactions'`),
   ['moment_id', 'noted_at', 'owner_id', 'reaction_id', 'record_id', 'type']);
-  for (const fn of ['pi1_memory_rpc_private_v1.apply_moment(jsonb)']) {
+  for (const fn of ['pi1_memory_rpc_private_v1.apply_moment(jsonb)', 'pi1_memory_rpc_private_v1.tone_now(uuid,uuid)']) {
     assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1', fn, 'EXECUTE']), false, fn);
   }
+  assert.equal(await q("SELECT has_function_privilege('pi1_memory_rpc_momenter_v1','pi1_memory_rpc_private_v1.tone_now(uuid,uuid)','EXECUTE') AS v"), true);
   assert.equal(await q("SELECT count(*)::integer AS v FROM pi14_core.grants WHERE 'moment'=ANY(actions)"), 0);
   assert.deepEqual([...RPC_MOMENT_PROFILE.operations], ['moment.record', 'moment.react', 'moment.list']);
 });

@@ -1,4 +1,8 @@
-# 本地“按意思找经历”（meaning-local.1）：测试用本地接口，不是 API 0.1 变更
+# 本地“按意思找经历”（meaning-local.2）：测试用本地接口，不是 API 0.1 变更
+
+> **meaning-local.2（用户选择“各处都带上‘是玩笑’”）：** 每条结果在 `standing` 之外再多一个 `tone`。取值：`plain`（照字面）、`joke`（你说是玩笑）、`earnest`（你说是认真的）、`maybe_joke`（伙伴觉得可能是玩笑）；没装语气叠加层时一律 `plain`。
+> 例如：说“辞职”时按意思找到你说过的“明天我就把老板炒了”，如果你说过那是玩笑，结果里就标着 `joke`。分数仍只是分数，语气是你定的事实，不是相关性判断。
+> 只读：不改记忆、不改“能不能当依据”（玩笑不是否定）。**不需要 `tone` 授权**：藏起来会让玩笑被当成字面事实（`tone` 仍控制记语气和查看完整经过）；网关不能直接调用。回复形状变了，版本号随之升级，旧版本请求被拒绝。
 
 > **meaning-local.1（用户选择“各处都带上‘你否定过’”）：** 每条结果多一个 `standing`：`basis`（可以作为依据）或 `negated`（你用自己的话否定过）。被否定的记忆**照样出现**，不隐藏、不是禁忌，只是标明不再作为依据；要不要提、怎么提仍由将来的模型判断。没装纠正叠加层时不可能有否定，一律 `basis`。回复格式变了，所以版本从 .0 升为 .1。
 
@@ -29,9 +33,9 @@
 
 **刻意没有的东西：** 相关度阈值、“算不算相关”的判断、自动推荐。数据库只给分数；什么时候想起、想起后说不说，留给将来接入的模型。
 
-## 3. 接口（本地，`meaning-local.1`）
+## 3. 接口（本地，`meaning-local.2`）
 
-请求格式：`{ version:'meaning-local.1', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。
+请求格式：`{ version:'meaning-local.2', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。
 
 - `meaning.index` `{ record_id, version, model_id, vector }`：记下一条记忆当前版本的意思。同一版本重记会替换数字。返回 `{ indexed:{ record_id, version, model_id, indexed_at }, created }`。
 - `meaning.search` `{ model_id, vector, limit }`：`limit` 为 1–20。返回 `{ matches:[{ record_id, version, score, standing:'basis'|'negated' }] }`，按分数从高到低，分数相同时按 id 排序。
@@ -56,6 +60,7 @@
 - **变异测试：** 33 个临时变异检出 32 个，覆盖可见性、授权、版本、模型隔离、数字检查、条数与顺序、不泄露数字、两种忘记、角色边界、后端回复校验、默认关闭、请求校验。第一轮有 3 个未检出，其中两个是**数据库自己的**个数检查和格式检查（客户端先拦住了，测试没直接打到数据库），已补直连数据库的测试后检出。剩下的 `search_ignores_owner`（去掉按人过滤）是等价变异：另外两道按（人，记忆）查找的检查已经排除了别人的数字，MN02 的跨人测试也证明了结果不变。
 - **开发中发现的问题：** ①512 个数字的数组过不了共用 JSON 解码器的 128 项上限，改为文本写法；②**模型运行库自带遥测**（详见 [embedder README](../meaning-embedder/README.md#遥测)）：默认会在主目录写入设备 ID，约一分钟后尝试连接 `mobile.events.data.microsoft.com`。verify-sql 的“子进程不得留下文件”检查最先发现了这些文件。现已强制关闭，E06 防回归。
 - **共用函数搬家：** `standing` 的替身先在 tension-local.2 时移到“问一句”叠加层，recall-local.1 起再移到 recall 叠加层（最先给出记忆的那个）；本叠加层只检查它存在，行为不变。recall-local.1 时复验 MN01–MN10 **10/0／7138.789422ms**，变异 35/36（1 个与此前相同的等价变异）。tension-local.2 时：复验 MN01–MN10 **10/0／6492.066042ms**，变异 35/36（1 个与此前相同的等价变异）。
+- **meaning-local.2 复验：** 10/0／5845.130908ms（MN01 检查 `tone`；MN09 新增：旧版本号被拒绝，伪造回复缺 `tone`／未知的词；MN10：替身一律 `plain`，meaning 角色能调用，网关不能）。真实语气由 TO10 验证。
 - **meaning-local.1 复验：** MN01–MN10 **10/0／7046.227187ms**，exit 0，清理确认；变异 37/38（1 个与此前相同的等价变异）（新增：替身说成“否定过”、不给 meaning 角色执行权、对所有人开放、结果不带 standing、校验接受任意 standing）。“被否定时标成 negated”在 CR11 中验证。
 - **其他套件：** verify-sql 白名单只增加了一项；其他套件不加载本叠加层，未重跑。
 

@@ -127,7 +127,7 @@ test('MN01 "点的那家饭" finds the takeout you complained about, though they
   const dataEpoch = (await epochs()).data_epoch;
   const r = await query('点的那家饭', { limit: 3 }), found = ok(r, await call(r)).matches;
   assert.deepEqual(ids(found).slice(0, 2).sort(), [m.meh.record_id, m.meal.record_id].sort());
-  assert(found.every(x => x.version === 1 && typeof x.score === 'number' && x.standing === 'basis')); // Nothing negated here.
+  assert(found.every(x => x.version === 1 && typeof x.score === 'number' && x.standing === 'basis' && x.tone === 'plain')); // Nothing negated or marked here.
   assert.equal((await epochs()).data_epoch, dataEpoch); // Indexing and finding never change memory data.
   // The words, by contrast, only find the exact phrase.
   const literal = await rc.dispatch(readSearch({ query: '点的那家饭', limit: 10, cursor: null, requestId: randomUUID(),
@@ -333,7 +333,7 @@ test('MN09 backend: disabled by default, strict before sending, never reports a 
     nr('meaning.search', { model_id: MODEL_ID, vector: v, limit: 3, text: '外卖' }), nr('meaning.search', { model_id: 'bad id', vector: v, limit: 3 }),
     nr('meaning.index', { record_id: meh.record_id, version: 0, model_id: MODEL_ID, vector: v }),
     nr('meaning.index', { record_id: meh.record_id, version: 1, model_id: MODEL_ID, vector: list.map(x => x.toFixed(4)).join(',') }),
-    nr('meaning.forget', { record_id: meh.record_id }), { ...r0, version: '0.1' }]) {
+    nr('meaning.forget', { record_id: meh.record_id }), { ...r0, version: '0.1' }, { ...r0, version: 'meaning-local.1' }]) {
     fails(await call(bad), 'INVALID_REQUEST', null);
   }
   assert.deepEqual([sends, transport.traces.length], [0, 0]);
@@ -343,12 +343,14 @@ test('MN09 backend: disabled by default, strict before sending, never reports a 
     headers.set('content-length', String(Buffer.byteLength(text)));
     const forged = new Response(text, { status: 200, headers }); Object.defineProperty(forged, 'url', { value: url }); return forged;
   } });
-  const extra = { record_id: F.id(901), version: 1, score: -0.5, standing: 'basis' };
+  const extra = { record_id: F.id(901), version: 1, score: -0.5, standing: 'basis', tone: 'plain' };
   for (const [change, req] of [
     [b => ({ ...b, data: { matches: b.data.matches.map(x => ({ ...x, vector: v })) } }), () => query('外卖')], // Never stored numbers.
     [b => ({ ...b, data: { matches: b.data.matches.map(x => ({ ...x, score: 2 })) } }), () => query('外卖')],
     [b => ({ ...b, data: { matches: b.data.matches.map(({ standing, ...x }) => x) } }), () => query('外卖')], // Standing missing.
     [b => ({ ...b, data: { matches: b.data.matches.map(x => ({ ...x, standing: 'hidden' })) } }), () => query('外卖')],
+    [b => ({ ...b, data: { matches: b.data.matches.map(({ tone, ...x }) => x) } }), () => query('外卖')], // Tone missing.
+    [b => ({ ...b, data: { matches: b.data.matches.map(x => ({ ...x, tone: 'kidding' })) } }), () => query('外卖')],
     [b => ({ ...b, data: { matches: [extra, ...b.data.matches] } }), () => query('外卖')], // Out of order.
     [b => ({ ...b, data: { matches: [...b.data.matches, extra] } }), () => query('外卖', { limit: 1 })], // Over the limit.
     [b => ({ ...b, data: { ...b.data, indexed: { ...b.data.indexed, version: 2 } } }), () => index(meh)],
@@ -378,12 +380,16 @@ test('MN10 boundary: numbers only (no text column), only derived numbers writabl
     WHERE table_schema='pi1_memory_rpc_control_v1' AND table_name='meaning_vectors'`),
   ['indexed_at', 'indexed_by_client', 'model_id', 'owner_id', 'record_id', 'vector', 'version']);
   for (const fn of ['pi1_memory_rpc_private_v1.apply_meaning(jsonb)',
-    'pi1_memory_rpc_private_v1.meaning_vector(jsonb,text)', 'pi1_memory_rpc_private_v1.standing(uuid,uuid)']) {
+    'pi1_memory_rpc_private_v1.meaning_vector(jsonb,text)', 'pi1_memory_rpc_private_v1.standing(uuid,uuid)',
+    'pi1_memory_rpc_private_v1.tone_now(uuid,uuid)']) {
     assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1', fn, 'EXECUTE']), false, fn);
   }
   // Without the correction overlay nothing can be negated: every memory found stands as a basis.
   assert.equal(await q("SELECT pi1_memory_rpc_private_v1.standing(gen_random_uuid(),gen_random_uuid()) AS v"), 'basis');
   assert.equal(await q("SELECT has_function_privilege('pi1_memory_rpc_meaning_v1','pi1_memory_rpc_private_v1.standing(uuid,uuid)','EXECUTE') AS v"), true);
+  // ...and without the tone overlay nothing has been marked: every memory found is plain.
+  assert.equal(await q("SELECT pi1_memory_rpc_private_v1.tone_now(gen_random_uuid(),gen_random_uuid()) AS v"), 'plain');
+  assert.equal(await q("SELECT has_function_privilege('pi1_memory_rpc_meaning_v1','pi1_memory_rpc_private_v1.tone_now(uuid,uuid)','EXECUTE') AS v"), true);
   assert.equal(await q("SELECT count(*)::integer AS v FROM pi14_core.grants WHERE 'meaning'=ANY(actions)"), 0);
   assert.deepEqual([...RPC_MEANING_PROFILE.operations], ['meaning.index', 'meaning.search']);
 });

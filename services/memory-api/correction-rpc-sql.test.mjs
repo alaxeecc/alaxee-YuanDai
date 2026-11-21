@@ -549,7 +549,7 @@ test('CR13 a question and a moment say it too: a side, an answer or a reply you 
   await cleanBindings();
 });
 
-test('CR14 recall-local.1 says it too: a memory you negated is still recalled, whole, marked negated; the 0.1 recall is unchanged', async () => {
+test('CR14 the marked recall says it too: a memory you negated is still recalled, whole, marked negated; the 0.1 recall is unchanged', async () => {
   await grant('recall', 'correct', 'review'); await enrollReview();
   const transport = recallMarkedBridge(db), backend = await createRecallMarkedRpcBackend({ origin, enabled: true, fetchImpl: transport.fetch, identity, credentials });
   const rm = (operation, body) => ({ version: RECALL_MARKED_VERSION, request_id: randomUUID(), operation, context: structuredClone(requestContextA), body });

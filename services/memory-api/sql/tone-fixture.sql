@@ -21,7 +21,8 @@ DO $$ BEGIN
     OR current_setting('pi1.memory_rpc_fixture', true) IS DISTINCT FROM 'fresh-synthetic-only'
     OR to_regprocedure('pi1_memory_rpc_private_v1.recallable(uuid,uuid)') IS NULL
     OR to_regprocedure('pi1_memory_rpc_v1.correction_dispatch(text,jsonb,jsonb)') IS NULL
-    OR to_regprocedure('pi1_memory_rpc_private_v1.standing(uuid,uuid)') IS NULL THEN
+    OR to_regprocedure('pi1_memory_rpc_private_v1.standing(uuid,uuid)') IS NULL
+    OR to_regprocedure('pi1_memory_rpc_private_v1.tone_now(uuid,uuid)') IS NULL THEN
     RAISE EXCEPTION 'MEMORY_RPC_TONE_REQUIRES_FRESH_CORRECTION_OVERLAY';
   END IF;
 END $$;
@@ -98,8 +99,11 @@ REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.tone_applies(pi1_memory_rpc_con
 
 -- How it was meant, now: your latest applying words decide (joke / earnest); without them, an applying partner sense is
 -- only "maybe a joke"; otherwise plain. Ordered as shown (millisecond, then id), so the device can check it.
-CREATE FUNCTION pi1_memory_rpc_private_v1.tone_now(o uuid,rid uuid) RETURNS text
-LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+-- Replaces the recall overlay's stub in place (the five surfaces keep their EXECUTE), so every memory handed out carries
+-- it. Told WITHOUT the 'tone' Grant: hiding it would let a joke be taken as plain fact. 'tone' still gates marking and
+-- reading the whole story (tone.of). Only memories those surfaces may hand out are asked about.
+CREATE OR REPLACE FUNCTION pi1_memory_rpc_private_v1.tone_now(o uuid,rid uuid) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
   SELECT coalesce(
     (SELECT t.tone FROM pi1_memory_rpc_control_v1.tones t WHERE (t.owner_id,t.about_record_id)=(o,rid)
       AND t.said_record_id IS NOT NULL AND pi1_memory_rpc_private_v1.tone_applies(t)

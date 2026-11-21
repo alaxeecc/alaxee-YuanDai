@@ -1,10 +1,10 @@
 /**
- * Device-side time cues for the LOCAL 'timely-local.1' surface ("bring something up at the right time").
+ * Device-side time cues for the LOCAL 'timely-local.2' surface ("bring something up at the right time").
  * Pure, deterministic helpers; no I/O, no clock reads (the caller passes dates), no judgement:
  *   - resolveDateWords: turn a time phrase the USER said ("下周三", "5月12号", "明天") into a calendar date, relative to the
  *     day it was said. Mechanical parsing only; whether something is yearly is the caller's call (it knows the context).
  *   - occasionsBetween: which occasions fall in a window. Only NAMES and dates are returned ("母亲节"); what they might
- *     mean for this person is found by meaning (meaning-local.1), never assumed here (no "buy a gift" rule).
+ *     mean for this person is found by meaning (meaning-local.2), never assumed here (no "buy a gift" rule).
  * Dates are plain 'YYYY-MM-DD' strings in the user's own calendar day.
  */
 

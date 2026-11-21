@@ -7,8 +7,9 @@
 --   * returns active memories, plus candidates whose stated basis is 'user_stated'. AI guesses ('inferred'/'unknown'),
 --     'observed' claims, rejected/deprecated/superseded records stay invisible; nothing is relabelled or activated.
 -- The ordinary read path (read_dispatch/run_read) is NOT changed and still serves active records only.
--- recall-local.1 (a LOCAL surface beside the unchanged 0.1 recall_dispatch): the same recall, where each memory also
--- says whether it is still a basis ("standing"). Same visibility, authorization and paging; its own cursors.
+-- recall-local.2 (a LOCAL surface beside the unchanged 0.1 recall_dispatch): the same recall, where each memory also
+-- says whether it is still a basis ("standing") and how you meant it ("tone": a joke stays a joke). Same visibility,
+-- authorization and paging; its own cursors. (recall-local.1 carried standing only.)
 -- NOT a migration: never paste into Supabase/production. Synthetic data only.
 DO $$ BEGIN
   IF session_user <> 'pi14_admin' OR current_setting('server_version_num') <> '170011'
@@ -46,7 +47,7 @@ CREATE POLICY rpc_recaller_scopes ON pi14_core.scopes FOR SELECT TO pi1_memory_r
 CREATE POLICY rpc_recaller_metadata ON pi16_core.revision_metadata FOR SELECT TO pi1_memory_rpc_recaller_v1
   USING (owner_id=(pi14_fixture.current_context()).owner_id);
 
--- "Is this still a basis?" (recall-local.1, tension-local.2, moment-local.1, meaning-local.1, timely-local.1). Every
+-- "Is this still a basis?" (recall-local.2, tension-local.3, moment-local.2, meaning-local.2, timely-local.2). Every
 -- memory handed out can carry the answer, so whoever uses it knows when the user has negated it (negated is not hidden,
 -- only no longer a basis). Defined here, by the first overlay that hands out memories; without the correction overlay
 -- nothing can be negated, so every memory stands as a basis. correction-fixture.sql replaces this with the real answer.
@@ -54,6 +55,14 @@ CREATE FUNCTION pi1_memory_rpc_private_v1.standing(o uuid,rid uuid) RETURNS text
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$ SELECT 'basis'::text $$;
 REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.standing(uuid,uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.standing(uuid,uuid) TO pi1_memory_rpc_recaller_v1;
+
+-- "How did you mean it?" (the same five surfaces): every memory handed out also carries its tone, so whoever uses it
+-- does not take a joke as plain fact ("我要把老板炒了" ... "哈哈开玩笑的"). Defined here for the same reason; without the
+-- tone overlay nothing has been marked, so everything is 'plain'. tone-fixture.sql replaces this with the real answer.
+CREATE FUNCTION pi1_memory_rpc_private_v1.tone_now(o uuid,rid uuid) RETURNS text
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$ SELECT 'plain'::text $$;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.tone_now(uuid,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.tone_now(uuid,uuid) TO pi1_memory_rpc_recaller_v1;
 
 -- The visible set is narrowed BEFORE matching/paging (API README §5): Owner, current authorization, lifecycle, basis.
 CREATE FUNCTION pi1_memory_rpc_private_v1.apply_recall(p_request jsonb,p_after uuid) RETURNS jsonb
@@ -104,15 +113,16 @@ BEGIN
     ORDER BY i.record_id LIMIT lim+1
   LOOP
     items:=items||jsonb_build_array(pi16_private.document(x.ir,x.rr,x.sr,x.mr));
-    -- Read under the same Owner lock as the memory itself; only recall-local.1 hands it out.
-    marks:=marks||jsonb_build_array(pi1_memory_rpc_private_v1.standing(o,(x.ir).record_id));
+    -- Read under the same Owner lock as the memory itself; only recall-local.2 hands them out.
+    marks:=marks||jsonb_build_array(jsonb_build_object('standing',pi1_memory_rpc_private_v1.standing(o,(x.ir).record_id),
+      'tone',pi1_memory_rpc_private_v1.tone_now(o,(x.ir).record_id)));
   END LOOP;
   IF searching AND jsonb_array_length(items)>lim THEN more:=true; items:=items-(jsonb_array_length(items)-1); marks:=marks-(jsonb_array_length(marks)-1); END IF;
-  RETURN jsonb_build_object('items',items,'standing',marks,'more',more,'policy_epoch',pe,'data_epoch',de);
+  RETURN jsonb_build_object('items',items,'marks',marks,'more',more,'policy_epoch',pe,'data_epoch',de);
 END $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.apply_recall(jsonb,uuid) OWNER TO pi1_memory_rpc_recaller_v1;
 
--- One recall for both surfaces: p_marked=false is the unchanged 0.1 reply; true also hands out each memory's standing.
+-- One recall for both surfaces: p_marked=false is the unchanged 0.1 reply; true also hands out each memory's marks.
 CREATE FUNCTION pi1_memory_rpc_private_v1.recall_core(p_profile text,p_identity jsonb,p_request jsonb,p_marked boolean) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE expires numeric; out jsonb; result jsonb; items jsonb; marks jsonb; shown jsonb; more boolean; searching boolean:=p_request->>'operation'='knowledge.search';
@@ -134,7 +144,7 @@ BEGIN
     ctx:=pi14_fixture.current_context();
     IF searching THEN
       -- 'profile' keeps recall, marked-recall and ordinary-read cursors from ever being interchangeable.
-      binding:=sha256(convert_to(jsonb_build_object('profile',CASE WHEN p_marked THEN 'recall-local.1' ELSE 'recall' END,'request',p_request-'request_id'-'body',
+      binding:=sha256(convert_to(jsonb_build_object('profile',CASE WHEN p_marked THEN 'recall-local.2' ELSE 'recall' END,'request',p_request-'request_id'-'body',
         'body',(p_request->'body')-'page','limit',(p_request->'body'->'page'->>'limit')::integer,
         'identity',p_identity-'issued_at'-'expires_at','context',to_jsonb(ctx)-'backend_pid'-'transaction_id'-'session_login',
         'client',bc.client_id,'client_epoch',bc.client_epoch)::text,'UTF8'));
@@ -151,14 +161,14 @@ BEGIN
     IF old.owner_id IS NOT NULL AND (old.policy_epoch,old.data_epoch)<>((out->>'policy_epoch')::bigint,(out->>'data_epoch')::bigint) THEN
       RAISE EXCEPTION 'MEMORY_RPC_STALE_CURSOR';
     END IF;
-    items:=out->'items'; marks:=out->'standing'; more:=(out->>'more')::boolean;
+    items:=out->'items'; marks:=out->'marks'; more:=(out->>'more')::boolean;
     IF NOT searching THEN
       IF jsonb_array_length(items)=0 THEN RAISE EXCEPTION 'MEMORY_RPC_NOT_FOUND'; END IF;
       IF jsonb_array_length(items)<>1 THEN RAISE EXCEPTION 'MEMORY_RPC_INTEGRITY_ERROR'; END IF;
     END IF;
     LOOP
-      -- Trimming drops from the end, so each memory keeps its own standing (matched by position).
-      shown:=CASE WHEN p_marked THEN (SELECT coalesce(jsonb_agg(jsonb_build_object('memory',e.v,'standing',marks->(e.n::integer-1)) ORDER BY e.n),'[]'::jsonb)
+      -- Trimming drops from the end, so each memory keeps its own standing and tone (matched by position).
+      shown:=CASE WHEN p_marked THEN (SELECT coalesce(jsonb_agg(jsonb_build_object('memory',e.v)||(marks->(e.n::integer-1)) ORDER BY e.n),'[]'::jsonb)
         FROM jsonb_array_elements(items) WITH ORDINALITY e(v,n)) ELSE items END;
       result:=jsonb_build_object('api_version','0.1','request_id',p_request->'request_id','operation',p_request->>'operation','status','ok',
         'policy_version',(out->>'policy_epoch')::bigint,'data',CASE WHEN searching THEN jsonb_build_object('items',shown,'next_cursor',CASE WHEN more THEN repeat('A',43) ELSE NULL END)
@@ -204,21 +214,21 @@ ALTER FUNCTION pi1_memory_rpc_private_v1.recall_core(text,jsonb,jsonb,boolean) O
 CREATE FUNCTION pi1_memory_rpc_private_v1.run_recall(p_profile text,p_identity jsonb,p_request jsonb) RETURNS jsonb
 LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$ SELECT pi1_memory_rpc_private_v1.recall_core(p_profile,p_identity,p_request,false) $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.run_recall(text,jsonb,jsonb) OWNER TO pi1_memory_rpc_executor_v1;
--- recall-local.1: the 0.1 request with 'version' in place of 'api_version'; the reply likewise, each memory as
--- { memory: <the 0.1 record>, standing }. Anything else (including a 0.1 request) is refused as INVALID_REQUEST.
+-- recall-local.2: the 0.1 request with 'version' in place of 'api_version'; the reply likewise, each memory as
+-- { memory: <the 0.1 record>, standing, tone }. Anything else (including a 0.1 request) is refused as INVALID_REQUEST.
 CREATE FUNCTION pi1_memory_rpc_private_v1.run_recall_marked(p_profile text,p_identity jsonb,p_request jsonb) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE out jsonb;
 BEGIN
   IF session_user<>'authenticator' OR current_setting('role',true) IS DISTINCT FROM 'pi1_memory_rpc_gateway_v1' THEN RAISE EXCEPTION 'MEMORY_RPC_CALLER_REQUIRED'; END IF;
   IF pi1_memory_rpc_private_v1.keys(p_request,ARRAY['version','request_id','operation','context','body']) IS NOT TRUE
-    OR p_request->'version' IS DISTINCT FROM to_jsonb('recall-local.1'::text) THEN
-    RETURN jsonb_build_object('version','recall-local.1','request_id',NULL,'operation',NULL,'status','error',
+    OR p_request->'version' IS DISTINCT FROM to_jsonb('recall-local.2'::text) THEN
+    RETURN jsonb_build_object('version','recall-local.2','request_id',NULL,'operation',NULL,'status','error',
       'error',jsonb_build_object('code','INVALID_REQUEST','retryable',false));
   END IF;
   out:=pi1_memory_rpc_private_v1.recall_core(p_profile,p_identity,jsonb_build_object('api_version','0.1','request_id',p_request->'request_id',
     'operation',p_request->'operation','context',p_request->'context','body',p_request->'body'),true);
-  RETURN (out-'api_version')||jsonb_build_object('version','recall-local.1');
+  RETURN (out-'api_version')||jsonb_build_object('version','recall-local.2');
 END $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.run_recall_marked(text,jsonb,jsonb) OWNER TO pi1_memory_rpc_executor_v1;
 CREATE FUNCTION pi1_memory_rpc_v1.recall_dispatch(p_profile text,p_identity jsonb,p_request jsonb) RETURNS jsonb

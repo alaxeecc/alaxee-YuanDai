@@ -68,7 +68,7 @@
 ## 7. 如实说明
 
 - **这是 API 0.1 之外的本地接口**，0.1 宿主和官方客户端都不支持；若要成为正式接口，需要单独的契约版本。
-- **“你否定过”随记忆一起给出：** 按意思找（meaning-local.1）、合适时想起（timely-local.1）、问一句（tension-local.2）、你的反应（moment-local.1）和想起你说过的话（本地版本 recall-local.1，CR14）给出的每条记忆都带 `standing`。**API 0.1 的 recall 本身仍然不带**（严格格式不变，正式客户端照常用）；只用 0.1 recall 的调用方，取出的记忆要先用 `correction.of` 查一遍，或改用 recall-local.1。
+- **“你否定过”随记忆一起给出：** 按意思找、合适时想起、问一句、你的反应和想起你说过的话（本地版本，CR14）（当时为 meaning-local.1／timely-local.1／tension-local.2／moment-local.1／recall-local.1；现为 .2／.2／.3／.2／.2，另带[语气](RPC_LOCAL_TONE.md) `tone`）给出的每条记忆都带 `standing`。**API 0.1 的 recall 本身仍然不带**（严格格式不变，正式客户端照常用）；只用 0.1 recall 的调用方，取出的记忆要先用 `correction.of` 查一遍，或改用 recall-local.1。
 - **没有接入模型：** 识别“忘了这件事”指的是哪条记忆、否定的是全部还是一部分，是对话层／模型的工作，尚未接入；这里只记下结果。否定以整条记忆的某一版为单位，不能只否定其中半句。
 - **被拒绝的推测要专门去读：** recall 仍然只返回能想起的记忆，按意思找和合适时想起也不会给出被拒绝的推测；要讲它，调用方用 `correction.rejected`（或先用 `correction.of` 看到 `rejected_at`）。要不要提、怎么提，是将来接入的模型的判断。审阅中被拒绝的任何候选（通常是 AI 推测）都会列出。
 - **单次回复上限 1 MiB：** 和其他读取一样；20 条很大的记录超出上限时如实返回 UNAVAILABLE，不会截断后报成功，可以减小 limit 或逐条问。

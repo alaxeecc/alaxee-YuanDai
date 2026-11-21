@@ -1,18 +1,20 @@
 /**
- * Local surface 'meaning-local.1' ("find a memory by what it means, not by its exact words"), OUTSIDE Memory API 0.1.
+ * Local surface 'meaning-local.2' ("find a memory by what it means, not by its exact words"), OUTSIDE Memory API 0.1.
  * Strict request decoding and exchange validation for the meaning backend. Not a contract, schema or public API.
  * Requests carry only numbers computed on the user's own device (services/meaning-embedder); never a query's words.
  * The numbers travel as ONE text of 6-decimal numbers ("0.016801,-0.059112,..."): the shared strict JSON decoder (a
  * fixed contract) caps arrays at 128 entries, and a text of fixed-precision decimals is exact and easy to bound.
- * Replies carry only ids, versions, scores and standing (basis/negated: a fact the user set, not a relevance verdict);
- * never stored numbers.
+ * Replies carry only ids, versions, scores, standing (basis/negated) and tone (how the user meant it): facts the user
+ * set, not relevance verdicts; never stored numbers.
  */
 import { decodeRawJson } from '../../contracts/memory-api/raw-json/decode.mjs';
 import { validateRequest } from '../../contracts/memory-api/validate.mjs';
 
-export const MEANING_VERSION = 'meaning-local.1';
+export const MEANING_VERSION = 'meaning-local.2';
 /** Whether a memory may serve as a basis ('negated': the user negated it; still found, never hidden). */
 export const MEANING_STANDINGS = Object.freeze(['basis', 'negated']);
+/** How it was meant ('plain' unless marked; only your own words make it 'joke'/'earnest'; a partner sense stays 'maybe_joke'). */
+export const MEANING_TONES = Object.freeze(['plain', 'joke', 'earnest', 'maybe_joke']);
 export const MEANING_OPERATIONS = Object.freeze(['meaning.index', 'meaning.search']);
 export const MEANING_ERRORS = Object.freeze(['INVALID_REQUEST', 'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND',
   'VERSION_CONFLICT', 'UNAVAILABLE', 'INTEGRITY_ERROR']);
@@ -91,8 +93,8 @@ export function decodeMeaningRequest(bytes) {
   return { valid: true, request: decoded.value };
 }
 
-const match = m => plain(m, ['record_id', 'version', 'score', 'standing']) && uuid(m.record_id) && version(m.version)
-  && MEANING_STANDINGS.includes(m.standing)
+const match = m => plain(m, ['record_id', 'version', 'score', 'standing', 'tone']) && uuid(m.record_id) && version(m.version)
+  && MEANING_STANDINGS.includes(m.standing) && MEANING_TONES.includes(m.tone)
   && typeof m.score === 'number' && Number.isFinite(m.score) && m.score >= -1.0001 && m.score <= 1.0001;
 
 /** The reply must answer THIS request, in this local shape, and say nothing more (in particular: no stored numbers). */

@@ -115,7 +115,7 @@ $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.correction_applies(pi1_memory_rpc_control_v1.corrections) OWNER TO pi1_memory_rpc_corrector_v1;
 REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.correction_applies(pi1_memory_rpc_control_v1.corrections) FROM PUBLIC;
 
--- The real "is this still a basis?" behind meaning-local.1 and timely-local.1 (replacing the meaning overlay's stub; its
+-- The real "is this still a basis?" behind every surface that hands out memories (replacing the meaning overlay's stub; its
 -- EXECUTE grants to the meaning and timely roles stay). Told with every memory handed out, WITHOUT the 'correct' Grant:
 -- hiding it would let a negated memory be used as a basis. 'correct' still gates negating and reading the history.
 -- Only memories those surfaces can return are asked about, so a rejected AI guess (never recallable) does not arise.

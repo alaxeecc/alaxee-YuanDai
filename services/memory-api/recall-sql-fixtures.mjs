@@ -48,5 +48,5 @@ export function recallBridge(db, { beforeRpc, profile: PROFILE = RPC_RECALL_PROF
     } finally { await c.end(); }
   } };
 }
-/** The same stand-in for the LOCAL recall-local.1 entry point (recall_marked_dispatch). */
+/** The same stand-in for the LOCAL marked-recall entry point (recall_marked_dispatch; recall-local.2). */
 export const recallMarkedBridge = (db, options = {}) => recallBridge(db, { ...options, profile: RPC_RECALL_MARKED_PROFILE });

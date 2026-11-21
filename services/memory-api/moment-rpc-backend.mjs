@@ -1,5 +1,5 @@
 /**
- * Private Node backend for the LOCAL 'moment-local.1' surface ("what the companion did, and how you reacted"),
+ * Private Node backend for the LOCAL 'moment-local.2' surface ("what the companion did, and how you reacted"),
  * OUTSIDE Memory API 0.1: moment.record / moment.react / moment.list only. No listener, environment discovery,
  * SQL installation or cloud bootstrap; not served by the 0.1 HTTP host or official client. Derived from
  * tension-rpc-backend.mjs with the SAME transport guards (single send, strict bounded reply, unknown => UNAVAILABLE);

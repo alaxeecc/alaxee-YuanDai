@@ -1,14 +1,16 @@
 /**
- * Local surface 'moment-local.1' ("what the companion did, and how you actually reacted"), OUTSIDE Memory API 0.1.
+ * Local surface 'moment-local.2' ("what the companion did, and how you actually reacted"), OUTSIDE Memory API 0.1.
  * Strict request decoding and exchange validation for the moment backend. Not a contract, schema or public API.
  * By construction there is no field for an interpretation ("annoyed", "liked", a score): only experiences.
  */
 import { decodeRawJson } from '../../contracts/memory-api/raw-json/decode.mjs';
 import { validateRequest } from '../../contracts/memory-api/validate.mjs';
 
-export const MOMENT_VERSION = 'moment-local.1';
+export const MOMENT_VERSION = 'moment-local.2';
 // moment-local.1: every memory a moment is about, and every reply in your words, says whether it is still a basis.
 const STANDING = Object.freeze(['basis', 'negated']);
+// moment-local.2: ...and how it was meant ("tone"); "no reply" is not words, so it has neither.
+const TONE = Object.freeze(['plain', 'joke', 'earnest', 'maybe_joke']);
 export const MOMENT_OPERATIONS = Object.freeze(['moment.record', 'moment.react', 'moment.list']);
 export const MOMENT_KINDS = Object.freeze(['question', 'suggestion', 'joke', 'gift', 'reminder', 'comfort', 'other']);
 export const MOMENT_ERRORS = Object.freeze(['INVALID_REQUEST', 'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND',
@@ -65,15 +67,16 @@ export function decodeMomentRequest(bytes) {
   return { valid: true, request: decoded.value };
 }
 
-const reaction = r => plain(r, ['type', 'record_id', 'standing', 'noted_at']) && utc(r.noted_at)
-  && ((r.type === 'words' && uuid(r.record_id) && STANDING.includes(r.standing))
-    || (r.type === 'no_reply' && r.record_id === null && r.standing === null));
+const reaction = r => plain(r, ['type', 'record_id', 'standing', 'tone', 'noted_at']) && utc(r.noted_at)
+  && ((r.type === 'words' && uuid(r.record_id) && STANDING.includes(r.standing) && TONE.includes(r.tone))
+    || (r.type === 'no_reply' && r.record_id === null && r.standing === null && r.tone === null));
 function moment(m) {
-  if (!plain(m, ['moment_id', 'kind', 'text', 'about_record_ids', 'about_standing', 'recorded_at', 'reactions']) || !uuid(m.moment_id)
+  if (!plain(m, ['moment_id', 'kind', 'text', 'about_record_ids', 'about_standing', 'about_tone', 'recorded_at', 'reactions']) || !uuid(m.moment_id)
     || !MOMENT_KINDS.includes(m.kind) || !text(m.text) || !aboutIds(m.about_record_ids)
     || m.about_record_ids.some((id, i) => i > 0 && !(m.about_record_ids[i - 1] < id)) || !utc(m.recorded_at)
     || !list(m.reactions, MOMENT_LIMITS.reactions_max + 1, reaction)
-    || !Array.isArray(m.about_standing) || m.about_standing.length !== m.about_record_ids.length || !m.about_standing.every(s => STANDING.includes(s))) return false;
+    || !Array.isArray(m.about_standing) || m.about_standing.length !== m.about_record_ids.length || !m.about_standing.every(s => STANDING.includes(s))
+    || !Array.isArray(m.about_tone) || m.about_tone.length !== m.about_record_ids.length || !m.about_tone.every(s => TONE.includes(s))) return false;
   const words = m.reactions.filter(r => r.type === 'words').map(r => r.record_id);
   return new Set(words).size === words.length && m.reactions.filter(r => r.type === 'no_reply').length <= 1
     && !words.some(id => m.about_record_ids.includes(id))

@@ -1,6 +1,8 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择“玩笑记成玩笑”，新增本地 tone-local.0：你的话说明“那句是玩笑／是认真的”，伙伴只能记“可能是玩笑”；记忆本身不改，玩笑不是否定。**
+> **最新检查点：按用户选择“各处都带上‘是玩笑’”，五处本地接口给出的每条记忆都带 `tone`（recall-local.2／meaning-local.2／timely-local.2／tension-local.3／moment-local.2），和 `standing` 并排；不需要 `tone` 授权；0.1 recall 不变。**
+>
+> **此前：按用户选择“玩笑记成玩笑”，新增本地 tone-local.0：你的话说明“那句是玩笑／是认真的”，伙伴只能记“可能是玩笑”；记忆本身不改，玩笑不是否定。**
 >
 > **此前：按用户选择“‘想起你说过的话’也带标记”，新增本地版本 recall-local.1：和 0.1 recall 同样的记忆，每条带 `standing`（basis／negated）；0.1 recall 不变。各处给出的记忆现在都能带上“你否定过”。**
 >
@@ -12,7 +14,16 @@
 >
 > **此前：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：玩笑记成玩笑（tone-local.0，API 0.1 之外）
+## 当前唯一工作单元：各处都带上“是玩笑”（tone 随记忆给出，API 0.1 之外；0.1 recall 不变）
+
+- **委托／基线：** ec9385f 交付后用户选择 `tone_everywhere`。父提交 `ec9385f7a6e4b24de891a496ab943d73b0711337`（[评论7064784590](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7064784590)已闭环，不重推／重发）。
+- **实现：** recall 叠加层新增共用替身 `tone_now`（一律 `plain`），[语气叠加层](services/memory-api/RPC_LOCAL_TONE.md)原地替换为真实答案（SECURITY DEFINER，属主为语气角色，执行权保留）。recall-local.2 每条 `{ memory, standing, tone }`（`apply_recall` 同锁读出、按位置配对）；tension-local.3 `record_tone`／`answer_tone`；moment-local.2 `about_tone`／反应 `tone`（“没回”为 null）；meaning-local.2、timely-local.2 每条 `tone`。各自客户端校验要求 `tone` 为四种取值之一；旧版本号被拒绝；接口配置 id 不变（沿用此前做法）。
+- **准确验证：** TO 10/0／8962.451713ms（新增 TO10 跨五处）、RC 12/0／5636.527594ms、TN 12/0／7287.846945ms、MO 11/0／5972.590317ms、MN 10/0／5845.130908ms、TM 10/0／6703.397212ms、CR 14/0／11230.343746ms、KP 5/0／1940.091747ms；变异 35/38。不加载这些叠加层的 sql／rpc-http-sql／write／review 未重跑。
+- **环境：** 沙箱恢复后本地分支指针落在基线 d9e8679、文件与远端 ec9385f 完全一致（临时索引逐字节比对），故只移动指针（`git reset` 混合模式，不动任何文件）；被清掉的锁定依赖按原锁文件 `npm ci --ignore-scripts` 恢复（contracts/postgres、contracts/memory-api、contracts/identity、services/memory-api、已披露的 meaning-embedder），模型用仓库自带的 get-model.mjs 按哈希取回（git 忽略）。此前存放在 node_modules 下的本地交付凭据和变异脚本随之丢失，未重建。
+- **如实说明：** API 0.1 recall 仍不带语气；判断是不是玩笑仍未接入模型；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：ec9385f 玩笑记成玩笑（tone-local.0，API 0.1 之外）（下方仅述原时点）
 
 - **委托／基线：** 0cd999e 交付后用户选择 `joke_memory`。父提交 `0cd999e42fa376e73080a2161eb0e7ffebc33c9b`（[评论7064247239](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7064247239)已闭环，不重推／重发）。
 - **实现：** 新增 [tone-local.0 叠加层](services/memory-api/RPC_LOCAL_TONE.md)（[tone-fixture.sql](services/memory-api/sql/tone-fixture.sql)、[tone-request.mjs](services/memory-api/tone-request.mjs)、[tone-rpc-backend.mjs](services/memory-api/tone-rpc-backend.mjs)、[tone-sql-fixtures.mjs](services/memory-api/tone-sql-fixtures.mjs)、[tone-rpc-sql.test.mjs](services/memory-api/tone-rpc-sql.test.mjs)），在纠正叠加层之后加载。`tone.mark` 记一笔：`joke`／`earnest` 必须依据你自己的话（同一句或这一版之后说的，`user_stated`，需新授权动作 `tone`），`maybe_joke` 是伙伴的感觉、不带依据；`tone.of` 返回现在的语气（你最新的仍生效的话决定，否则伙伴的“可能”，否则 `plain`）、`standing` 和全部记录。只能新增：没有修改／删除权限、没有级联、没有触发器；绑定版本；依据的话被拒绝即不生效。verify-sql 白名单新增 `tone-rpc-sql.test.mjs`。

@@ -1,4 +1,8 @@
-# 本地“你的反应也是经历”（moment-local.1）——测试用本地接口，不是 API 0.1 变更
+# 本地“你的反应也是经历”（moment-local.2）——测试用本地接口，不是 API 0.1 变更
+
+> **moment-local.2（用户选择“各处都带上‘是玩笑’”）：** 每件事再多一个 `about_tone`（关于的每条记忆怎么说的，顺序同 `about_record_ids`），每条用你的话回应的反应再多一个 `tone`（“没回”为 `null`）。取值：`plain`（照字面）、`joke`（你说是玩笑）、`earnest`（你说是认真的）、`maybe_joke`（伙伴觉得可能是玩笑）；没装语气叠加层时一律 `plain`。
+> 例如：伙伴提议“要不要帮你写辞职信？”，你回“哈哈开玩笑的，别写”。如果这句回应标成玩笑，就不会被当成你的真实感受；“炒老板”那句的语气也一并给出。
+> 只读：不改记忆、不改“能不能当依据”（玩笑不是否定）。**不需要 `tone` 授权**：藏起来会让玩笑被当成字面事实（`tone` 仍控制记语气和查看完整经过）；网关不能直接调用。回复形状变了，版本号随之升级，旧版本请求被拒绝。
 
 > **moment-local.1（用户说“继续”，接着“各处都带上‘你否定过’”做）：** 每件事多一个 `about_standing`（这件事关于的每条记忆还能不能当依据，顺序同 `about_record_ids`），每条用你的话回应的反应多一个 `standing`（“没回”为 `null`）。取值只有 `basis` 或 `negated`。
 > 例如：伙伴提议“要不要再点那家外卖？”，你回“别提了，烦”；后来你说“其实那次没生气”。这件事和你的原话照样都在，只是那句回应标成 `negated`，不会再被当成你的感受。
@@ -27,9 +31,9 @@
 
 **刻意没有的东西：** 情绪／评价／分数字段、频率限制、“只能问一次”、冷却时间。数据库表里也没有这样的列（MO11 检查）。
 
-## 2. 接口（本地，`moment-local.1`）
+## 2. 接口（本地，`moment-local.2`）
 
-请求格式：`{ version:'moment-local.1', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。
+请求格式：`{ version:'moment-local.2', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。
 
 - `moment.record` `{ moment_id, kind, text, about_record_ids }`：记下伙伴做的一件事。`kind` ∈ question／suggestion／joke／gift／reminder／comfort／other；`text` 1–300 字、单行；`about_record_ids` 1–5 条互不相同的记忆。返回 `{ moment, created }`。
 - `moment.react` `{ moment_id, reaction:{ type:'words', record_id } }` 或 `{ moment_id, reaction:{ type:'no_reply' } }`：记下你的反应。每件事最多 20 条话语回应（存储上限，不是分寸规则）；“没回”最多一条。
@@ -50,6 +54,7 @@
 
 ## 4. 验证
 
+- **moment-local.2 复验：** 11/0／5972.590317ms（MO01 检查 `about_tone`／反应的 `tone`；MO10 新增：旧版本号被拒绝，伪造回复语气缺失、数量不对、未知的词、你的话缺语气、给“没回”加语气，均 INTEGRITY_ERROR；MO11：momenter 能调用 `tone_now`，网关不能）。真实语气由 TO10 验证。
 - **moment-local.1 复验：** MO01–MO11 **11/0／6372.091084ms**（MO01 检查标记；MO10 新增伪造回复：标记缺失、数量不对、未知的词、你的话缺标记、给“没回”加标记，均 INTEGRITY_ERROR）。真实否定后的标记由 CR13 验证。变异 32/32（新增 10 个）。
 - **MO 套件：** Node v22.22.3、PostgreSQL 17.11（无 TCP，fsync on）。MO01–MO11 **11/0／6297.381043ms**，exit 0，清理确认，网络拒绝 0。
 - **变异测试：** 21 个临时变异全部检出（覆盖授权、可见性、覆盖保护、“没回”规则、串行化、回应来源与时间、拒绝隐藏、两个忘记触发器、筛选、后端回复校验、默认关闭、不允许评价字段）。变异测试之后只改了守卫报错名（`…REQUIRES_FRESH_RECALL_OVERLAY`，不在任何变异点上），随后 MO 复跑即上面的结果。

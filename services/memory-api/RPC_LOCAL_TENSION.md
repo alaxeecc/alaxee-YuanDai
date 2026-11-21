@@ -1,4 +1,8 @@
-# 本地“发现矛盾时问一句”（tension-local.2）——测试用本地接口，不是 API 0.1 变更
+# 本地“发现矛盾时问一句”（tension-local.3）——测试用本地接口，不是 API 0.1 变更
+
+> **tension-local.3（用户选择“各处都带上‘是玩笑’”）：** 每个问题再多两个字段：`record_tone`（两边那两条记忆各自怎么说的，顺序同 `record_ids`）和 `answer_tone`（你的回答怎么说的；还没回答时为 `null`）。取值：`plain`（照字面）、`joke`（你说是玩笑）、`earnest`（你说是认真的）、`maybe_joke`（伙伴觉得可能是玩笑）；没装语气叠加层时一律 `plain`。
+> 例如：伙伴问“你说要炒老板，又说喜欢现在的工作？”，如果“炒老板”那句你说过是玩笑，问题里就标着 `joke`，这本来就不是矛盾；你回“哈哈开玩笑的”，回答本身也可以标成玩笑。
+> 只读：不改记忆、不改“能不能当依据”（玩笑不是否定）。**不需要 `tone` 授权**：藏起来会让玩笑被当成字面事实（`tone` 仍控制记语气和查看完整经过）；网关不能直接调用。回复形状变了，版本号随之升级，旧版本请求被拒绝。
 
 > **tension-local.2（用户说“继续”，接着“各处都带上‘你否定过’”做）：** 每个问题多两个字段：`record_standing`（问题两边那两条记忆各自还能不能当依据，顺序同 `record_ids`）和 `answer_standing`（你的回答还能不能当依据；还没回答时为 `null`）。取值只有 `basis`（可以当依据）或 `negated`（你否定过）。
 > 例如：伙伴问过“你说外卖一般，又说挺好吃？”，你答“那天换了厨师”；后来你说“其实不是换厨师，是我那天没胃口”。这个问题照样能看到、回答原文也在，只是回答标成 `negated`，不再被当作理由。撤回否定后又回到 `basis`。
@@ -46,9 +50,9 @@
 
 这三条原值保存在 [tension-request.mjs](tension-request.mjs) 的 `TENSION_SUGGESTED_DEFAULTS`（冻结、`enforced:false`），服务端代码不读取它；TN12 检查它已冻结且标明不强制，并确认数据库里已没有期限列。
 
-## 4. 接口（本地，`tension-local.2`）
+## 4. 接口（本地，`tension-local.3`）
 
-请求格式：`{ version:'tension-local.2', request_id, operation, context, body }`，其中 context 由**未改动**的 0.1 校验器检查。
+请求格式：`{ version:'tension-local.3', request_id, operation, context, body }`，其中 context 由**未改动**的 0.1 校验器检查。
 
 - `tension.raise` `{ tension_id, record_ids:[a,b], question }`：提出一个问题（1–300 字，单行），返回 `{ tension, created }`。
 - `tension.resolve`：
@@ -74,6 +78,7 @@
 
 ## 6. 验证
 
+- **tension-local.3 复验：** 12/0／7287.846945ms（TN01 检查 `record_tone`／`answer_tone`；TN11 新增：旧版本号被拒绝，伪造回复缺语气、只有一个、未知的词、没回答却带语气、回答了却缺语气或用未知的词，均 INTEGRITY_ERROR；TN12：asker 能调用 `tone_now`，网关不能）。真实语气由 TO10 验证。
 - **tension-local.2 复验：** TN01–TN12 **12/0／7815.799213ms**（TN01 检查标记；TN11 新增伪造回复：缺标记、只有一个、未知的词、没回答却带标记、回答了却缺标记或用未知的词，均 INTEGRITY_ERROR）。真实否定后的标记由 CR13 验证（见 [纠正](RPC_LOCAL_CORRECTION.md)）。变异 44/44（新增 11 个；TN12 另查网关不能调用 `standing`）。
 - **共用的 `standing` 函数：** tension-local.2 时曾由本叠加层定义；recall-local.1 起改由 recall 叠加层定义（它最先给出记忆），本叠加层只授予执行权并检查它存在。行为不变：TN01–TN12 **12/0／7967.945557ms**，变异 42/42。
 - **TN 套件（tension-local.1）：** Node v22.22.3、PostgreSQL 17.11（无 TCP，fsync on）。TN01–TN12 **12/0／7705.905856ms**，exit 0，清理确认，网络拒绝 0。
