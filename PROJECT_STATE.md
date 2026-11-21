@@ -1,6 +1,8 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：用户说“继续”后接着做“各处都带上‘你否定过’”：问一句（tension-local.2）和你的反应（moment-local.1）给出的每条记忆也带 `standing`（basis／negated），只读；现在只有 recall 还不带。**
+> **最新检查点：按用户选择“‘想起你说过的话’也带标记”，新增本地版本 recall-local.1：和 0.1 recall 同样的记忆，每条带 `standing`（basis／negated）；0.1 recall 不变。各处给出的记忆现在都能带上“你否定过”。**
+>
+> **此前：用户说“继续”后接着做“各处都带上‘你否定过’”：问一句（tension-local.2）和你的反应（moment-local.1）给出的每条记忆也带 `standing`（basis／negated），只读；现在只有 recall 还不带。**
 >
 > **此前：按用户选择“各处都带上‘你否定过’”，按意思找（meaning-local.1）和合适时想起（timely-local.1）的每条结果带上 `standing`（basis／negated）：被否定的照样出现、不隐藏，只标明不再作为依据；recall 沿用 API 0.1 格式，尚未带。**
 >
@@ -8,7 +10,15 @@
 >
 > **此前：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：“问一句”和“你的反应”也带上“你否定过”（tension-local.2／moment-local.1，API 0.1 之外）
+## 当前唯一工作单元：“想起你说过的话”也带上“你否定过”（recall-local.1，API 0.1 之外；0.1 recall 不变）
+
+- **委托／基线：** 6b020fc 交付后用户选择 `recall_mark`。父提交 `6b020fc4719bf5be21bfe7132bafaed515470ba7`（[评论7063452641](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7063452641)已闭环，不重推／重发）。
+- **实现：** recall 叠加层把原 `run_recall` 的内容移入共用的 `recall_core(…, p_marked)`：`run_recall`／`recall_dispatch`（0.1）调用 `p_marked=false`，输出不变；新增 `run_recall_marked`／`recall_marked_dispatch`（recall-local.1）先严格检查本地请求格式，再以 `p_marked=true` 调用，每条记忆写成 `{ memory, standing }`。`apply_recall` 在同一把 Owner 锁下随记忆读出标记；游标按入口分开绑定。共用的 `standing` 替身改由 recall 叠加层定义（tension 只授权并检查存在）。新增 [recall-marked-request.mjs](services/memory-api/recall-marked-request.mjs)（还原成 0.1 后用未改动的 0.1 校验器核对，再查标记）和 [recall-marked-rpc-backend.mjs](services/memory-api/recall-marked-rpc-backend.mjs)（由 0.1 recall 后端派生）。不需要 `correct` 授权，网关不能调用 `standing`。
+- **准确验证：** RC01–RC12 **12/0／5876.379501ms**（新增 RC11、RC12）；CR01–CR14 **14/0／14101.696883ms**（新增 CR14：真实否定后标成 negated、记录与 0.1 recall 完全相同、撤销 `correct` 授权照样标、撤回或依据被拒后回到 basis）；TN01–TN12 **12/0／7967.945557ms**；MO01–MO11 **11/0／6937.272906ms**；MN01–MN10 **10/0／7138.789422ms**；TM01–TM10 **10/0／8008.169302ms**；KP01–KP05 **5/0／2237.524511ms**。均 exit 0、清理确认、网络拒绝 0。变异 RC 37/38（1 个与此前相同的等价变异：客户端开头的复查）、TN 42/42、MO 32/32、MN 35/36（1 个与此前相同的等价变异）、TM 52/53（1 个与此前相同的等价变异）、KP 27/28（1 个与此前相同的等价变异）、CR 78/78。
+- **如实说明：** API 0.1 的 recall 本身仍不带标记（严格格式不变）；只用 0.1 的调用方要先查 `correction.of` 或改用 recall-local.1。recall-local.1 是本地接口，正式客户端和 0.1 宿主不支持；要成为正式接口需要单独的契约版本。标记只说明能不能当依据，要不要提、怎么提仍是将来接入的模型的判断；模型尚未接入；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：6b020fc “问一句”和“你的反应”也带上“你否定过”（tension-local.2／moment-local.1，API 0.1 之外）（下方仅述原时点）
 
 - **委托／基线：** 43aaa12 交付后 ask_user 被跳过；用户问了标记的意思，随后说“继续”，按 `continue_auto` 由 agent 选下一个普通单元（recall 需要新的契约版本，不在此列）。父提交 `43aaa12246580024b958d6513c12867ba78f9489`（[评论7062680990](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7062680990)已闭环，不重推／重发）。
 - **实现：** `tension.*` 回复的每个问题加 `record_standing`（两边各一个）和 `answer_standing`（没回答为 null）；`moment.*` 回复的每件事加 `about_standing`，每条话语反应加 `standing`（没回为 null）。都由共用的 `standing(o,rid)` 算出：替身改由 tension 叠加层定义（最先给出记忆 id），meaning 叠加层只检查它存在，纠正叠加层照旧原地替换为真实判断；asker／momenter 角色获得执行权，网关没有。客户端严格校验字段、数量和取值。只读：不改问题、经历或记忆，不需要 `correct` 授权。

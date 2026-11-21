@@ -1,6 +1,8 @@
 # Memory API：受限读取 RPC 后端边界
 
-> **最新开发（用户说“继续”，接着“各处都带上‘你否定过’”做）：** [问一句](RPC_LOCAL_TENSION.md)（tension-local.2）和[你的反应](RPC_LOCAL_MOMENT.md)（moment-local.1）也带上 `standing`：问题两边的记忆和你的回答、一件事关于的记忆和你回应的话，各自标明 `basis`（可以当依据）或 `negated`（你否定过）。被否定的照样能看到，只是不再被当作理由；只读，不需要 `correct` 授权。现在只有 recall（API 0.1 格式）还不带。TN 12/0、MO 11/0、CR 13/0（新增 CR13）。
+> **最新开发（用户选择“‘想起你说过的话’也带标记”）：** [想起你说过的话](RPC_LOCAL_RECALL.md)新增本地版本 recall-local.1：想起的记忆和 0.1 recall 完全一样，每条多一个 `standing`（`basis` 可以当依据／`negated` 你否定过）；被否定的照样想得起、原文完整，只是不再被当作理由。0.1 recall 一个字节都没变，正式客户端照常用。现在各处给出的记忆都能带上“你否定过”，只有 API 0.1 格式本身不带。RC 12/0（新增 RC11–RC12）、CR 14/0（新增 CR14）。
+>
+> **此前（用户说“继续”，接着“各处都带上‘你否定过’”做）：** [问一句](RPC_LOCAL_TENSION.md)（tension-local.2）和[你的反应](RPC_LOCAL_MOMENT.md)（moment-local.1）也带上 `standing`：问题两边的记忆和你的回答、一件事关于的记忆和你回应的话，各自标明 `basis`（可以当依据）或 `negated`（你否定过）。被否定的照样能看到，只是不再被当作理由；只读，不需要 `correct` 授权。当时只有 recall 还不带（现已由 recall-local.1 补上）。TN 12/0、MO 11/0、CR 13/0（新增 CR13）。
 >
 > **此前（用户选择“被拒绝的推测也能读到”）：** [本地“你纠正过它”](RPC_LOCAL_CORRECTION.md)升级为 correction-local.1，新增 `correction.rejected`：审阅中被你拒绝的推测可以完整讲出来，包括原文（和 recall 同样格式的完整记录，状态 `rejected`）和拒绝时间，标成 `negated`；仍然不作依据、不会被当作记忆想起、不能当作你的话。需要 `correct` 和 `read` 授权。CR 12/0、KP 5/0，变异 71/71。
 >

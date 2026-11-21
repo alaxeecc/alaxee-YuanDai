@@ -1,5 +1,9 @@
 # 本地“想起你说过的话”（recall）——测试用叠加层，不是 API 0.1 变更
 
+> **recall-local.1（用户选择“‘想起你说过的话’也带标记”）：** 在未改动的 0.1 recall 旁边，新增本地版本 `recall-local.1`：想起的是**同样的记忆**（同样的授权、可见范围和翻页），每条多一个 `standing`：`basis`（可以当依据）或 `negated`（你否定过）。
+> 例如：你说过“这家外卖味道一般”，后来说“忘了外卖那件事吧”。再想起时它照样出现、原文完整，只是标成 `negated`，不再被当作理由；撤回否定后又回到 `basis`。
+> 0.1 的 recall 一个字节都没变（正式客户端照常用）。见下方 §4.5。
+
 > 产品方向（用户，2026-11-17，见 [Companion §4.5](../../docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#memory-is-experience)）：
 > **你亲口说过的话本身就是记忆**，不需要“确认”才算数，也不会被改标成“已确认”或变成规则。
 > 本单元是这个方向的第一块地基：**说过 → 记下 → 能带着日期和当时情境被想起。**
@@ -50,6 +54,15 @@
 - 游标里的 `profile` 标记：普通读取游标的绑定结构本来就不同。
 
 两处都保留为纵深防御。写入／审阅 overlay 未改动，WS／WR 未重跑；D／RS 不加载本叠加层，也未重跑。
+
+## 4.5 recall-local.1（带“你否定过”）
+
+- **请求：** 和 0.1 的 `knowledge.get`／`knowledge.search` 完全一样，只是把 `api_version:'0.1'` 换成 `version:'recall-local.1'`；正文由**未改动**的 0.1 校验器检查。0.1 格式的请求、旧版本号、多余字段、其他操作一律 INVALID_REQUEST（客户端和数据库各自拒绝）。
+- **回复：** 同样把版本号换掉；每条记忆写成 `{ memory, standing }`，`memory` 就是 0.1 recall 给出的那条完整记录（`get` 为 `{ item:{ memory, standing } }`，`search` 为 `{ items:[…], next_cursor }`）。
+- **实现：** 数据库里两个入口共用同一个 `recall_core`：0.1 入口（`recall_dispatch`）输出不变，新入口（`recall_marked_dispatch`）多给出标记。标记在同一把 Owner 锁下、和记忆一起读出；共用的 `standing` 函数现在由本叠加层定义（替身一律 basis，装上纠正叠加层后原地替换为真实判断）。翻页游标按入口分开绑定（`profile:'recall-local.1'`），两边不能混用。
+- **客户端：** [recall-marked-request.mjs](recall-marked-request.mjs) 把回复还原成 0.1 的样子，交给未改动的 0.1 校验器核对，再检查每条都有、且只有两种取值的标记；[recall-marked-rpc-backend.mjs](recall-marked-rpc-backend.mjs) 由 0.1 recall 后端派生，传输防护和“只给你自己说的话”的二次核对完全相同。
+- **不需要 `correct` 授权**（藏起来会让被否定的记忆被当作依据）；网关不能直接调用 `standing`。
+- **验证：** RC01–RC12 **12/0／5876.379501ms**（新增 RC11：同样的记忆加标记、0.1 回复不变、没有 recall 授权照样看不到；RC12：请求格式、游标互不通用、数据库自身拒绝错误格式和配置、伪造回复一律 INTEGRITY_ERROR、权限边界）。真实否定后的标记由 CR14 验证（见 [纠正](RPC_LOCAL_CORRECTION.md)）。变异 37/38（1 个与此前相同的等价变异：客户端开头的复查）。
 
 ## 5. 如实说明
 

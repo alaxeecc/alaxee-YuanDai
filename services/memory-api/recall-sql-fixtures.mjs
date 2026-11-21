@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { origin, gatewayToken, apiKey } from './sql-fixtures.mjs';
-import { RPC_RECALL_PROFILE as PROFILE } from './recall-rpc-backend.mjs';
+import { RPC_RECALL_PROFILE } from './recall-rpc-backend.mjs';
+import { RPC_RECALL_MARKED_PROFILE } from './recall-marked-rpc-backend.mjs';
 
 // Applied on the same admin session that installed the unchanged read overlay and the write overlay.
 export async function installRecall(db) {
@@ -13,7 +14,7 @@ export async function installRecall(db) {
  * recall_dispatch SELECT, then COMMIT; the body is released only after an observed COMMIT. beforeRpc lets a test
  * prove that a recall waits behind an uncommitted write. Not PostgREST, TLS or a network.
  */
-export function recallBridge(db, { beforeRpc } = {}) {
+export function recallBridge(db, { beforeRpc, profile: PROFILE = RPC_RECALL_PROFILE } = {}) {
   const traces = [];
   return { traces, async fetch(url, init) {
     assert.equal(url, origin + PROFILE.path); assert.equal(init.method, 'POST');
@@ -29,7 +30,7 @@ export function recallBridge(db, { beforeRpc } = {}) {
       await c.query('SET LOCAL ROLE pi1_memory_rpc_gateway_v1'); trace.steps.push('ROLE');
       await c.query("SET LOCAL request.method='POST'"); trace.steps.push('METHOD');
       if (beforeRpc) await beforeRpc(trace);
-      const result = await c.query(`WITH r AS MATERIALIZED (SELECT pi1_memory_rpc_v1.recall_dispatch($1,$2::jsonb,$3::jsonb)::text AS body)
+      const result = await c.query(`WITH r AS MATERIALIZED (SELECT pi1_memory_rpc_v1.${PROFILE.function}($1,$2::jsonb,$3::jsonb)::text AS body)
         SELECT body,current_setting('response.headers',true) AS response_headers FROM r`,
       [args.p_profile, JSON.stringify(args.p_identity), JSON.stringify(args.p_request)]);
       trace.steps.push('RPC'); trace.body = result.rows[0].body;
@@ -47,3 +48,5 @@ export function recallBridge(db, { beforeRpc } = {}) {
     } finally { await c.end(); }
   } };
 }
+/** The same stand-in for the LOCAL recall-local.1 entry point (recall_marked_dispatch). */
+export const recallMarkedBridge = (db, options = {}) => recallBridge(db, { ...options, profile: RPC_RECALL_MARKED_PROFILE });

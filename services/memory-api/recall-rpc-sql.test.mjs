@@ -5,7 +5,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { start, reset, bridge as readSqlBridge, networkDenials, origin, issuer, subjects, gatewayToken, apiKey,
   clients, F, S } from './sql-fixtures.mjs';
 import { installWrite, setWritePolicy, writeBridge } from './write-sql-fixtures.mjs';
-import { installRecall, recallBridge } from './recall-sql-fixtures.mjs';
+import { installRecall, recallBridge, recallMarkedBridge } from './recall-sql-fixtures.mjs';
+import { createRecallMarkedRpcBackend, RPC_RECALL_MARKED_PROFILE } from './recall-marked-rpc-backend.mjs';
+import { RECALL_MARKED_VERSION, validateRecallMarkedExchange } from './recall-marked-request.mjs';
 import { request as readRequest, search as readSearch, requestContextA } from '../../contracts/identity/read-api-fixtures.mjs';
 import { validateExchange } from '../../contracts/memory-api/validate.mjs';
 import { createWriteFingerprinter } from '../../contracts/memory-api/idempotency/fingerprint.mjs';
@@ -71,6 +73,20 @@ function serviceError(reply, code, r) {
     status: 'error', error: { code, retryable: code === 'UNAVAILABLE' } });
 }
 const admin = () => db.cluster.admin;
+// recall-local.1: the same request with 'version' in place of 'api_version'.
+const marked = r => { const { api_version: _, ...rest } = r; return { version: RECALL_MARKED_VERSION, ...rest }; };
+async function markedRecaller({ fetchImpl } = {}) {
+  const transport = recallMarkedBridge(db);
+  const backend = await createRecallMarkedRpcBackend({ origin, enabled: true, fetchImpl: fetchImpl ? fetchImpl(transport) : transport.fetch, identity, credentials });
+  return { transport, backend, call: async r => backend.dispatch(Buffer.from(JSON.stringify(r)), 'Bearer ' + await token()) };
+}
+function markedOk(r, reply) {
+  assert.equal(reply.status, 'ok', JSON.stringify(reply)); assert(validateRecallMarkedExchange(r, reply)); assert(deepFrozen(reply)); return reply.data;
+}
+function markedError(reply, code, r) {
+  assert.deepEqual(reply, { version: RECALL_MARKED_VERSION, request_id: r?.request_id ?? null, operation: r?.operation ?? null,
+    status: 'error', error: { code, retryable: code === 'UNAVAILABLE' } });
+}
 const count = async (sql, params = []) => (await admin().query(`SELECT count(*)::integer AS n FROM ${sql}`, params)).rows[0].n;
 const grant = action => admin().query('UPDATE pi14_core.grants SET actions=array_append(actions,$2) WHERE grant_id=$1', [F.grantA, action]);
 async function cleanBindings() {
@@ -297,4 +313,86 @@ test('RC10 boundary: disabled by default, read-only role, nothing internal expos
   }
   assert.equal(await q("SELECT count(*)::integer AS v FROM pi14_core.grants WHERE 'recall'=ANY(actions)"), 0); // Nobody by default.
   assert.deepEqual([...RPC_RECALL_PROFILE.operations], ['knowledge.get', 'knowledge.search']);
+});
+
+test('RC11 recall-local.1: the same memories as recall, each saying whether it is still a basis; the 0.1 recall is unchanged', async () => {
+  await grant('recall');
+  const accessToken = await token(), { client: w } = await writer(), { client: rc } = await recaller(), { call, transport } = await markedRecaller();
+  const love = await save(w, accessToken, coriander.love), hate = await save(w, accessToken, coriander.hate);
+  const r = recallSearch('香菜'), plain = ok(r, await rc.dispatch(r, { accessToken }));
+  const m = marked(recallSearch('香菜')), got = markedOk(m, await call(m));
+  // Nothing can be negated without the correction overlay: every memory stands as a basis.
+  assert.deepEqual(got, { items: plain.items.map(memory => ({ memory, standing: 'basis' })), next_cursor: null });
+  assert.deepEqual(got.items.map(e => e.memory.record_id).sort(), [love.record_id, hate.record_id].sort());
+  const g = marked(recallGet(love.record_id));
+  assert.deepEqual(markedOk(g, await call(g)), { item: { memory: plain.items.find(i => i.record_id === love.record_id), standing: 'basis' } });
+  // The 0.1 reply carries no extra field at all.
+  assert(plain.items.every(i => !Object.hasOwn(i, 'standing')));
+  assert.deepEqual(transport.traces.map(t => [t.args.p_profile, t.steps.join()]), Array(2).fill([RPC_RECALL_MARKED_PROFILE.id, 'BEGIN,ROLE,METHOD,RPC,COMMIT']));
+  // Same rules: without 'recall', an unconfirmed memory is not shown here either; other states are refused.
+  await admin().query('UPDATE pi14_core.grants SET actions=array_remove(actions,$2) WHERE grant_id=$1', [F.grantA, 'recall']);
+  const none = marked(recallSearch('香菜')); assert.deepEqual(markedOk(none, await call(none)).items, []);
+  const other = marked(recallSearch('香菜', { states: ['active', 'rejected'] })); markedError(await call(other), 'FORBIDDEN', other);
+  await cleanBindings();
+});
+
+test('RC12 recall-local.1 boundary: its own envelope and cursors, never a forged reply as success, nothing internal exposed', async () => {
+  await grant('recall');
+  const accessToken = await token(), { client: w } = await writer(), { client: rc } = await recaller();
+  for (const record of [coriander.love, coriander.hate, coriander.why]) await save(w, accessToken, record);
+  let sends = 0;
+  const off = await createRecallMarkedRpcBackend({ origin, identity, credentials, fetchImpl: async () => { sends++; throw new Error('no'); } });
+  const r0 = marked(recallSearch('香菜')); markedError(await off.dispatch(Buffer.from(JSON.stringify(r0)), 'Bearer ' + await token()), 'UNAVAILABLE', r0);
+  const { call, transport } = await markedRecaller();
+  // A 0.1 request, an old or unknown version, or anything other than get/search is refused before sending.
+  for (const bad of [recallSearch('香菜'), { ...marked(recallSearch('香菜')), version: 'recall-local.0' }, { ...marked(recallSearch('香菜')), extra: 1 },
+    marked(propose(coriander.love)), { ...marked(recallSearch('香菜')), api_version: '0.1' }]) markedError(await call(bad), 'INVALID_REQUEST', null);
+  assert.deepEqual([sends, transport.traces.length], [0, 0]);
+  // Pages continue, with their own cursors: never interchangeable with the 0.1 recall's.
+  const first = marked(recallSearch('香菜', { limit: 2 })), page1 = markedOk(first, await call(first));
+  assert.equal(page1.items.length, 2); assert.match(page1.next_cursor, /^[A-Za-z0-9_-]{43}$/);
+  const second = marked(recallSearch('香菜', { limit: 2, cursor: page1.next_cursor })), page2 = markedOk(second, await call(second));
+  assert.deepEqual([page2.items.length, page2.next_cursor], [1, null]);
+  assert.equal(new Set([...page1.items, ...page2.items].map(e => e.memory.record_id)).size, 3);
+  const crossed = recallSearch('香菜', { limit: 2, cursor: page1.next_cursor });
+  serviceError(await rc.dispatch(crossed, { accessToken }), 'STALE_CURSOR', crossed);
+  const plainFirst = recallSearch('香菜', { limit: 2 }), plainPage = ok(plainFirst, await rc.dispatch(plainFirst, { accessToken }));
+  const back = marked(recallSearch('香菜', { limit: 2, cursor: plainPage.next_cursor })); markedError(await call(back), 'STALE_CURSOR', back);
+  // The database refuses a wrong envelope or profile itself (sent past the client on purpose).
+  const real = transport.traces.at(-1).args;
+  const direct = async args => JSON.parse(await (await transport.fetch(origin + RPC_RECALL_MARKED_PROFILE.path, { method: 'POST', redirect: 'error',
+    headers: { 'content-profile': RPC_RECALL_MARKED_PROFILE.schema, authorization: 'Bearer ' + gatewayToken, apikey: apiKey, 'content-type': 'application/json' },
+    body: JSON.stringify(args) })).text());
+  const invalid = { version: RECALL_MARKED_VERSION, request_id: null, operation: null, status: 'error', error: { code: 'INVALID_REQUEST', retryable: false } };
+  const { version: _, ...as01 } = real.p_request;
+  for (const p_request of [{ api_version: '0.1', ...as01 }, { ...real.p_request, version: 'recall-local.0' }, { ...real.p_request, extra: 1 }]) {
+    assert.deepEqual(await direct({ ...real, p_request: { ...p_request, request_id: randomUUID() } }), invalid);
+  }
+  assert.deepEqual(await direct({ ...real, p_profile: RPC_RECALL_PROFILE.id, p_request: { ...real.p_request, request_id: randomUUID() } }), invalid);
+  // A forged reply is never passed on as success.
+  const forge = change => markedRecaller({ fetchImpl: t => async (url, init) => {
+    const res = await t.fetch(url, init), body = change(JSON.parse(await res.text())), text = JSON.stringify(body), headers = new Headers(res.headers);
+    headers.set('content-length', String(Buffer.byteLength(text)));
+    const forged = new Response(text, { status: 200, headers }); Object.defineProperty(forged, 'url', { value: url }); return forged;
+  } });
+  const each = f => b => ({ ...b, data: { ...b.data, items: b.data.items.map(f) } });
+  for (const change of [each(e => ({ memory: e.memory })), each(e => ({ ...e, standing: 'confirmed' })), each(e => ({ ...e, standing: null })),
+    each(e => e.memory), each(e => ({ ...e, hidden: false })), each(e => ({ ...e, memory: { ...e.memory, assertion_basis: 'inferred' } })),
+    each(e => ({ ...e, memory: { ...e.memory, lifecycle_state: 'rejected' } })), each(e => ({ ...e, memory: { ...e.memory, title: '别的话' } })),
+    b => { const { version: v, ...rest } = b; return { api_version: '0.1', ...rest }; }, b => ({ ...b, request_id: randomUUID() }),
+    b => ({ ...b, version: 'recall-local.0' }), b => ({ ...b, data: { ...b.data, next_cursor: 'not-a-cursor' } })]) {
+    const r = marked(recallSearch('香菜')); markedError(await (await forge(change)).call(r), 'INTEGRITY_ERROR', r);
+  }
+  const g = marked(recallGet(page1.items[0].memory.record_id));
+  for (const change of [b => ({ ...b, data: { item: b.data.item.memory } }), b => ({ ...b, data: { item: { ...b.data.item, standing: 'confirmed' } } })]) {
+    markedError(await (await forge(change)).call(g), 'INTEGRITY_ERROR', g);
+  }
+  const q = async (sql, params) => (await admin().query(sql, params)).rows[0].v;
+  const may = async (role, fn) => q("SELECT has_function_privilege($1,$2,'EXECUTE') AS v", [role, fn]);
+  assert.deepEqual([await may('pi1_memory_rpc_gateway_v1', 'pi1_memory_rpc_v1.recall_marked_dispatch(text,jsonb,jsonb)'),
+    await may('pi1_memory_rpc_gateway_v1', 'pi1_memory_rpc_private_v1.recall_core(text,jsonb,jsonb,boolean)'),
+    await may('pi1_memory_rpc_gateway_v1', 'pi1_memory_rpc_private_v1.standing(uuid,uuid)'),
+    await may('pi1_memory_rpc_recaller_v1', 'pi1_memory_rpc_private_v1.standing(uuid,uuid)')], [true, false, false, true]);
+  assert.deepEqual([...RPC_RECALL_MARKED_PROFILE.operations], ['knowledge.get', 'knowledge.search']);
+  await cleanBindings();
 });

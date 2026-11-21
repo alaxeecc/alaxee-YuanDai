@@ -68,7 +68,7 @@ GRANT SELECT, INSERT, UPDATE (version,vector,indexed_by_client,indexed_at) ON pi
 
 -- "Is this still a basis?" (meaning-local.1). Every memory handed out carries the answer, so that whoever uses it knows
 -- when the user has negated it (it stays findable: negated is not hidden, only no longer a basis). The shared function is
--- defined by the question overlay (the first to hand out memory ids) and replaced by correction-fixture.sql.
+-- defined by the recall overlay (the first to hand out memories) and replaced by correction-fixture.sql.
 GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.standing(uuid,uuid) TO pi1_memory_rpc_meaning_v1;
 
 -- Finding by meaning is permitted by an explicit 'meaning' Grant on the memory's scope (nobody has it by default).

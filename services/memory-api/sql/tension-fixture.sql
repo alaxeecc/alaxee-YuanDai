@@ -16,7 +16,8 @@ DO $$ BEGIN
   IF session_user <> 'pi14_admin' OR current_setting('server_version_num') <> '170011'
     OR current_setting('listen_addresses') <> ''
     OR current_setting('pi1.memory_rpc_fixture', true) IS DISTINCT FROM 'fresh-synthetic-only'
-    OR to_regprocedure('pi1_memory_rpc_v1.recall_dispatch(text,jsonb,jsonb)') IS NULL THEN
+    OR to_regprocedure('pi1_memory_rpc_v1.recall_dispatch(text,jsonb,jsonb)') IS NULL
+    OR to_regprocedure('pi1_memory_rpc_private_v1.standing(uuid,uuid)') IS NULL THEN
     RAISE EXCEPTION 'MEMORY_RPC_TENSION_REQUIRES_FRESH_RECALL_OVERLAY';
   END IF;
 END $$;
@@ -92,13 +93,8 @@ $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.may_ask(uuid,uuid) OWNER TO pi1_memory_rpc_asker_v1;
 REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.may_ask(uuid,uuid) FROM PUBLIC;
 
--- "Is this still a basis?" (tension-local.2, moment-local.1, meaning-local.1, timely-local.1). Every memory id handed out
--- carries the answer, so whoever uses it knows when the user has negated it (negated is not hidden, only no longer a
--- basis). Defined here, by the first overlay that hands out memory ids; without the correction overlay nothing can be
--- negated, so every memory stands as a basis. correction-fixture.sql replaces this with the real answer.
-CREATE FUNCTION pi1_memory_rpc_private_v1.standing(o uuid,rid uuid) RETURNS text
-LANGUAGE sql STABLE SET search_path=pg_catalog AS $$ SELECT 'basis'::text $$;
-REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.standing(uuid,uuid) FROM PUBLIC;
+-- "Is this still a basis?" (tension-local.2): every memory id handed out carries the answer. The shared function is
+-- defined by the recall overlay (the first to hand out memories) and replaced in place by correction-fixture.sql.
 GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.standing(uuid,uuid) TO pi1_memory_rpc_asker_v1;
 
 CREATE FUNCTION pi1_memory_rpc_private_v1.tension_document(t pi1_memory_rpc_control_v1.tensions) RETURNS jsonb

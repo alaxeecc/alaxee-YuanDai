@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { randomUUID, randomBytes, createSecretKey } from 'node:crypto';
 import { start, reset, networkDenials, origin, issuer, subjects, gatewayToken, apiKey, clients, F, S } from './sql-fixtures.mjs';
 import { installWrite, setWritePolicy, writeBridge } from './write-sql-fixtures.mjs';
-import { installRecall, recallBridge } from './recall-sql-fixtures.mjs';
+import { installRecall, recallBridge, recallMarkedBridge } from './recall-sql-fixtures.mjs';
+import { createRecallMarkedRpcBackend } from './recall-marked-rpc-backend.mjs';
+import { RECALL_MARKED_VERSION, validateRecallMarkedExchange } from './recall-marked-request.mjs';
 import { installTension, tensionBridge } from './tension-sql-fixtures.mjs';
 import { installMoment, momentBridge } from './moment-sql-fixtures.mjs';
 import { createTensionRpcBackend } from './tension-rpc-backend.mjs';
@@ -544,5 +546,39 @@ test('CR13 a question and a moment say it too: a side, an answer or a reply you 
   assert.deepEqual(await look(), expect('basis', 'negated', 'negated')); // You changed your mind again.
   const may = async role => (await admin().query("SELECT has_function_privilege($1,'pi1_memory_rpc_private_v1.standing(uuid,uuid)','EXECUTE') AS v", [role])).rows[0].v;
   assert.deepEqual([await may('pi1_memory_rpc_asker_v1'), await may('pi1_memory_rpc_momenter_v1'), await may('pi1_memory_rpc_gateway_v1')], [true, true, false]);
+  await cleanBindings();
+});
+
+test('CR14 recall-local.1 says it too: a memory you negated is still recalled, whole, marked negated; the 0.1 recall is unchanged', async () => {
+  await grant('recall', 'correct', 'review'); await enrollReview();
+  const transport = recallMarkedBridge(db), backend = await createRecallMarkedRpcBackend({ origin, enabled: true, fetchImpl: transport.fetch, identity, credentials });
+  const rm = (operation, body) => ({ version: RECALL_MARKED_VERSION, request_id: randomUUID(), operation, context: structuredClone(requestContextA), body });
+  const sure = async r => {
+    const reply = await backend.dispatch(Buffer.from(JSON.stringify(r)), 'Bearer ' + await token());
+    assert.equal(reply.status, 'ok', JSON.stringify(reply)); assert(validateRecallMarkedExchange(r, reply)); return reply.data;
+  };
+  const w = await writer(), { call } = await corrector();
+  const meh = await save(w, life.meh), forget = await save(w, life.forget);
+  const look = async () => {
+    const found = (await sure(rm('knowledge.search', { query: '外卖', filter: { states: ['active', 'candidate'] }, page: { limit: 10, cursor: null } }))).items;
+    const one = (await sure(rm('knowledge.get', { record_id: meh.record_id }))).item;
+    const plain = await recall(meh.record_id); assert.equal(plain.status, 'ok', JSON.stringify(plain));
+    assert.deepEqual(one.memory, plain.data.item); // The memory itself is the same whole record the 0.1 recall gives.
+    assert.equal(Object.hasOwn(plain.data.item, 'standing'), false);
+    return { found: Object.fromEntries(found.map(e => [e.memory.record_id, e.standing])), one: one.standing };
+  };
+  const expect = mehS => ({ found: { [meh.record_id]: mehS, [forget.record_id]: 'basis' }, one: mehS });
+  assert.deepEqual(await look(), expect('basis'));
+  const n = negate(meh, forget); await run(call, n);
+  assert.deepEqual(await look(), expect('negated')); // Still recalled, in full; only no longer a basis.
+  await revoke('correct'); assert.deepEqual(await look(), expect('negated')); await grant('correct');
+  const back = await save(w, life.back); await run(call, withdraw(n.body.correction_id, back));
+  assert.deepEqual((await look()).one, 'basis'); // You changed your mind again.
+  const notSo = await save(w, life.notSo); await run(call, negate(meh, notSo));
+  assert.deepEqual((await look()).one, 'negated');
+  await review(w, notSo.record_id, 1, 'reject'); // "I never said that": the negation resting on it no longer applies.
+  assert.deepEqual((await look()).one, 'basis');
+  const may = async role => (await admin().query("SELECT has_function_privilege($1,'pi1_memory_rpc_private_v1.standing(uuid,uuid)','EXECUTE') AS v", [role])).rows[0].v;
+  assert.deepEqual([await may('pi1_memory_rpc_recaller_v1'), await may('pi1_memory_rpc_gateway_v1')], [true, false]); // Replaced in place.
   await cleanBindings();
 });
