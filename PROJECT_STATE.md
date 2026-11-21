@@ -1,8 +1,18 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择“放宽规矩”（`relax_rules`），本地“问一句”升级为 tension-local.1：只问一次、一次一件、24 小时自动关闭不再强制，降为可参考的默认值；信任底线照旧强制。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
+> **最新检查点：按用户选择“按意思找经历”（`semantic_recall`，成本方案 `local_model`），新增本地 meaning-local.0：本机小模型把记忆和查询变成数字，“外卖”能找到“点的那家饭”；数据库只收数字、只回分数，内容不出设备、不花钱。模型运行库自带的遥测已强制关闭。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：放宽“问一句”的分寸规则（tension-local.0 → tension-local.1，API 0.1 之外）
+## 当前唯一工作单元：本地“按意思找经历”（meaning-local.0，API 0.1 之外）
+
+- **委托／基线：** 用户在 c3fd9ed 检查点 `after_relax_rules` 选择“按意思找经历”（未选合适时主动想起／真正忘记／先聊聊），随后在成本说明 `semantic_cost` 中选择本机模型 `local_model`（未选先打通管道／托管接口／先聊聊）。父提交 `c3fd9eda00da52e2c2976b14cbc0031dc855138b`（[评论7059742086](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7059742086)已闭环，不重推／重发）。
+- **实现：** 新增 [services/meaning-embedder](services/meaning-embedder/README.md)（`bge-small-zh-v1.5` int8 ONNX，24 MB 不进 git；`onnxruntime-node` 1.31.1，固定哈希下载与校验）与 [meaning-local.0 叠加层](services/memory-api/RPC_LOCAL_MEANING.md)（[meaning-fixture.sql](services/memory-api/sql/meaning-fixture.sql)、[meaning-request.mjs](services/memory-api/meaning-request.mjs)、[meaning-rpc-backend.mjs](services/memory-api/meaning-rpc-backend.mjs)、[meaning-rpc-sql.test.mjs](services/memory-api/meaning-rpc-sql.test.mjs)）；verify-sql 白名单加一项。
+- **底线：** 请求只有数字、表里没有文字列；只对你能想起的记忆、并需新授权动作 `meaning`（默认无人拥有）；被拒绝即找不到；数字绑定当前版本、不同模型不混比；数据库自己检查个数／单位长度／格式；墓碑或删除时同一事务清除数字；回复里不许带数字、必须有序。只给分数，不判断相关。
+- **准确验证：** Node v22.22.3；MN01–MN10 **10/0／6619.36714ms**，exit 0，清理确认，网络拒绝 0；E01–E06 **6/0／591.325683ms**，网络尝试 0。33 个变异检出 32 个（剩下的 `search_ignores_owner` 为等价变异，见文档）。其他套件不加载本叠加层，未重跑。
+- **开发中发现：** `onnxruntime-node` 默认写入设备 ID 并约一分钟后尝试连接 `mobile.events.data.microsoft.com`（实测，无记忆文字）；现由 [no-telemetry.mjs](services/meaning-embedder/no-telemetry.mjs) 强制关闭，E06 防回归。512 个数字的数组超过共用 JSON 解码器的 128 项上限，改为固定 6 位小数的文本。
+- **如实说明：** 新依赖 `onnxruntime-node`（约 307 MB）超出“九个锁定包”约定；模型取自第三方 npm 重新打包（固定哈希，未与官方文件比对）；小模型会漏（“身体”没找到医院复查）；逐条比较，按一个人的量设计（本地无 pgvector）；MN07 忘记为回滚替身；授权为合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：c3fd9ed 放宽“问一句”的分寸规则（tension-local.0 → tension-local.1，API 0.1 之外）（下方“当前／下一步”仅述原时点）
 
 - **委托／基线：** 用户在 d36e548 检查点 `after_reaction_memory` 选择“放宽‘问一句’的规矩”（未选按意思找经历／合适时主动想起／先聊聊）。方向见 [Companion §4.6](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment)。父提交 `d36e54807f898ca23b947a815506e72deb308e9e`（[评论7059600098](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7059600098)已闭环，不重推／重发）。
 - **实现：** 修改 [tension-fixture.sql](services/memory-api/sql/tension-fixture.sql)、[tension-request.mjs](services/memory-api/tension-request.mjs)（新增只供参考的 `TENSION_SUGGESTED_DEFAULTS`，`enforced:false`）、[tension-rpc-backend.mjs](services/memory-api/tension-rpc-backend.mjs)（仅版本号／profile id）、[tension-rpc-sql.test.mjs](services/memory-api/tension-rpc-sql.test.mjs)、[RPC_LOCAL_TENSION.md](services/memory-api/RPC_LOCAL_TENSION.md)。请求／回复形状变化，故升版本为 tension-local.1。
