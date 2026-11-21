@@ -1,8 +1,17 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择“合适的时候主动想起”（`timely_recall`），新增本地 timely-local.0：你说过的时间（“下周三”）在设备上读成日期，节日只给名字、由本机模型按意思找到相关记忆（母亲节 → “我妈很喜欢兰花”）；数据库只给候选、理由和以前提起时你的反应，不决定说不说。“别提了”由你的原话设定、只有你后来的话能解除。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
+> **最新检查点：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：本地“合适的时候主动想起”（timely-local.0，API 0.1 之外）
+## 当前唯一工作单元：本地“你纠正过它”（correction-local.0，API 0.1 之外）
+
+- **委托／基线：** 用户在 2896e4e 检查点之后明确方向：“忘了”本身也是记忆；记忆不能删除，只能被后来的记忆纠正，纠正过程也是记忆；被否定的部分只是不再作为判断依据，且不是禁忌（可主动提起、被问可说）。父提交 `2896e4eaa4e0cb5d9cc56170fcac74e04fe4b3ac`（[评论7060831423](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7060831423)已闭环，不重推／重发）。是否另设“彻底抹掉”用户尚未回答，本单元不实现。
+- **实现：** 新增 [correction-local.0 叠加层](services/memory-api/RPC_LOCAL_CORRECTION.md)（[correction-fixture.sql](services/memory-api/sql/correction-fixture.sql)、[correction-request.mjs](services/memory-api/correction-request.mjs)、[correction-rpc-backend.mjs](services/memory-api/correction-rpc-backend.mjs)、[correction-rpc-sql.test.mjs](services/memory-api/correction-rpc-sql.test.mjs)）；verify-sql 白名单加一项；[Companion §4.5](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#memory-is-experience) 第 7 条改正、新增第 9 条，§4.6 第 1 条改正；meaning／moment／tension／timely／recall 文档中“忘记”改称“彻底抹掉”。
+- **底线：** 否定不改记忆、不删不藏，角色对纠正表无删除权；只有你在被否定版本之后说的 `user_stated` 原话能否定，需授权 `correct`（话与记忆两侧都要）；否定绑定版本；只有你更晚的话能撤回；依据的话被你拒绝则否定不再生效；被拒绝的 AI 推测也作为经过显示；`correction.of` 给出能否作依据与全部经过。
+- **准确验证：** Node v22.22.3；CR01–CR10 **10/0／7576.880314ms**，exit 0，清理确认，网络拒绝 0。43 个变异检出 43 个。其他套件不加载本叠加层，未重跑。
+- **如实说明：** recall／意思／合适时想起返回的记忆本身不带否定标记，需由调用方先查 `correction.of`；识别“忘了”指哪条记忆是模型的工作，未接入；被拒绝推测的内容仍不能经 recall 读出；旧测试标题仍写 “forget truly forgets”（实为彻底抹掉，未改未重跑）；授权为合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：2896e4e 本地“合适的时候主动想起”（timely-local.0，API 0.1 之外）（下方“当前／下一步”仅述原时点）
 
 - **委托／基线：** 用户在 8ffc768 检查点 `after_semantic_recall` 选择“合适的时候主动想起”（未选真正忘记／保存时自动记下意思／先聊聊）。父提交 `8ffc768b4a357724819703c4e6efac1f90d7ef73`（[评论7060255122](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7060255122)已闭环，不重推／重发）。
 - **实现：** 新增 [timely-local.0 叠加层](services/memory-api/RPC_LOCAL_TIMELY.md)（[timely-cues.mjs](services/memory-api/timely-cues.mjs) 设备端读日期／列节日、[timely-fixture.sql](services/memory-api/sql/timely-fixture.sql)、[timely-request.mjs](services/memory-api/timely-request.mjs)、[timely-rpc-backend.mjs](services/memory-api/timely-rpc-backend.mjs)、[timely-rpc-sql.test.mjs](services/memory-api/timely-rpc-sql.test.mjs)）；verify-sql 白名单加一项。

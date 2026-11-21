@@ -1,0 +1,119 @@
+/**
+ * Local surface 'correction-local.0' ("you corrected it"), OUTSIDE Memory API 0.1. Strict request decoding and exchange
+ * validation for the correction backend. Not a contract, schema or public API.
+ * A negation never hides or deletes anything: it only says a memory is no longer a basis for judgement, and the whole
+ * story (what was negated, by which words, when, and any withdrawal) stays remembered and may be told.
+ */
+import { decodeRawJson } from '../../contracts/memory-api/raw-json/decode.mjs';
+import { validateRequest } from '../../contracts/memory-api/validate.mjs';
+
+export const CORRECTION_VERSION = 'correction-local.0';
+export const CORRECTION_OPERATIONS = Object.freeze(['correction.record', 'correction.withdraw', 'correction.of', 'correction.list']);
+export const CORRECTION_ERRORS = Object.freeze(['INVALID_REQUEST', 'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND',
+  'VERSION_CONFLICT', 'UNAVAILABLE', 'INTEGRITY_ERROR']);
+export const CORRECTION_LIMITS = Object.freeze({ request_bytes: 16384, of_max: 20, list_max: 20, per_memory_max: 20 });
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const UTC = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+const uuid = v => typeof v === 'string' && UUID.test(v);
+const utc = v => typeof v === 'string' && UTC.test(v) && !Number.isNaN(Date.parse(v));
+const version = v => Number.isSafeInteger(v) && v >= 1 && v <= 999999999;
+const int = (v, lo, hi) => Number.isSafeInteger(v) && v >= lo && v <= hi;
+const nullable = (v, check) => v === null || check(v);
+function plain(value, required, optional = []) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    && [Object.prototype, null].includes(Object.getPrototypeOf(value))
+    && Reflect.ownKeys(value).every(k => typeof k === 'string' && (required.includes(k) || optional.includes(k))
+      && Object.hasOwn(Object.getOwnPropertyDescriptor(value, k), 'value'))
+    && required.every(k => Object.hasOwn(value, k));
+}
+const list = (v, max, each) => Array.isArray(v) && v.length <= max && Reflect.ownKeys(v).length === v.length + 1 && v.every(each);
+
+export function failure(request, code) {
+  return Object.freeze({ version: CORRECTION_VERSION, request_id: request?.request_id ?? null,
+    operation: request?.operation ?? null, status: 'error', error: Object.freeze({ code, retryable: code === 'UNAVAILABLE' }) });
+}
+
+export function validateCorrectionRequest(r) {
+  if (!plain(r, ['version', 'request_id', 'operation', 'context', 'body']) || r.version !== CORRECTION_VERSION
+    || !uuid(r.request_id) || !CORRECTION_OPERATIONS.includes(r.operation)) return false;
+  // The context is checked by the UNCHANGED 0.1 validator, so both surfaces accept exactly the same contexts.
+  if (!validateRequest({ api_version: '0.1', request_id: r.request_id, operation: 'knowledge.get', context: r.context,
+    body: { record_id: r.request_id } }).valid) return false;
+  const b = r.body;
+  switch (r.operation) {
+    case 'correction.record':
+      return plain(b, ['correction_id', 'about_record_id', 'version', 'said_record_id']) && uuid(b.correction_id)
+        && uuid(b.about_record_id) && version(b.version) && uuid(b.said_record_id);
+    case 'correction.withdraw':
+      return plain(b, ['correction_id', 'said_record_id']) && uuid(b.correction_id) && uuid(b.said_record_id);
+    case 'correction.of':
+      return plain(b, ['record_ids']) && list(b.record_ids, CORRECTION_LIMITS.of_max, uuid) && b.record_ids.length >= 1
+        && new Set(b.record_ids).size === b.record_ids.length;
+    default:
+      return plain(b, ['limit']) && int(b.limit, 1, CORRECTION_LIMITS.list_max);
+  }
+}
+
+/** Pre-authentication decoding: bounded strict JSON, then the local shape. Never reflects fields of a bad request. */
+export function decodeCorrectionRequest(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength > CORRECTION_LIMITS.request_bytes) return { valid: false, response: failure(null, 'INVALID_REQUEST') };
+  const decoded = decodeRawJson(bytes);
+  if (!decoded.valid) return { valid: false, response: failure(null, decoded.code === 'DECODE_UNAVAILABLE' ? 'UNAVAILABLE' : 'INVALID_REQUEST') };
+  try {
+    if (!validateCorrectionRequest(decoded.value)) return { valid: false, response: failure(null, 'INVALID_REQUEST') };
+  } catch { return { valid: false, response: failure(null, 'UNAVAILABLE') }; }
+  return { valid: true, request: decoded.value };
+}
+
+const correctionDoc = c => plain(c, ['correction_id', 'about_record_id', 'about_version', 'said_record_id', 'state', 'applies',
+  'made_at', 'withdrawn_at', 'withdrawn_by_record_id'])
+  && uuid(c.correction_id) && uuid(c.about_record_id) && version(c.about_version) && nullable(c.said_record_id, uuid)
+  && ['on', 'withdrawn'].includes(c.state) && typeof c.applies === 'boolean' && utc(c.made_at)
+  && nullable(c.withdrawn_at, utc) && nullable(c.withdrawn_by_record_id, uuid)
+  && (c.state === 'on') === (c.withdrawn_at === null) && (c.state === 'on' || !c.applies)
+  && (c.state === 'on' ? c.withdrawn_by_record_id === null : c.withdrawn_at >= c.made_at);
+const ordered = (xs, newestFirst) => xs.every((c, i) => i === 0 || (newestFirst
+  ? xs[i - 1].made_at > c.made_at || (xs[i - 1].made_at === c.made_at && xs[i - 1].correction_id < c.correction_id)
+  : xs[i - 1].made_at < c.made_at || (xs[i - 1].made_at === c.made_at && xs[i - 1].correction_id < c.correction_id)));
+
+function story(s, id) {
+  if (!plain(s, ['record_id', 'version', 'standing', 'rejected_at', 'corrections']) || s.record_id !== id || !version(s.version)
+    || !['basis', 'negated'].includes(s.standing) || !nullable(s.rejected_at, utc)
+    || !list(s.corrections, CORRECTION_LIMITS.per_memory_max, correctionDoc)) return false;
+  return s.corrections.every(c => c.about_record_id === id && c.about_version <= s.version && (!c.applies || c.about_version === s.version))
+    && new Set(s.corrections.map(c => c.correction_id)).size === s.corrections.length && ordered(s.corrections, false)
+    // A memory is a basis unless the user negated it: an applying correction, or a rejection in review.
+    && (s.standing === 'negated') === (s.rejected_at !== null || s.corrections.some(c => c.applies));
+}
+
+/** The reply must answer THIS request, in this local shape, and say nothing more. */
+export function validateCorrectionExchange(request, reply) {
+  if (!plain(reply, ['version', 'request_id', 'operation', 'status'], ['data', 'error']) || reply.version !== CORRECTION_VERSION) return false;
+  if (reply.status === 'error') {
+    return plain(reply, ['version', 'request_id', 'operation', 'status', 'error']) && plain(reply.error, ['code', 'retryable'])
+      && CORRECTION_ERRORS.includes(reply.error.code) && reply.error.retryable === (reply.error.code === 'UNAVAILABLE')
+      && ((reply.request_id === request.request_id && reply.operation === request.operation)
+        || (reply.request_id === null && reply.operation === null && reply.error.code === 'INVALID_REQUEST'));
+  }
+  if (reply.status !== 'ok' || !plain(reply, ['version', 'request_id', 'operation', 'status', 'data'])
+    || reply.request_id !== request.request_id || reply.operation !== request.operation) return false;
+  const d = reply.data, b = request.body;
+  switch (request.operation) {
+    case 'correction.record':
+      return plain(d, ['correction', 'created']) && typeof d.created === 'boolean' && correctionDoc(d.correction)
+        && d.correction.correction_id === b.correction_id && d.correction.about_record_id === b.about_record_id
+        && d.correction.about_version === b.version && (d.created ? d.correction.state === 'on' : true) // A resend tells the truth.
+        && d.correction.applies === (d.correction.state === 'on')
+        && d.correction.said_record_id === b.said_record_id;
+    case 'correction.withdraw':
+      return plain(d, ['correction', 'changed']) && typeof d.changed === 'boolean' && correctionDoc(d.correction)
+        && d.correction.correction_id === b.correction_id && d.correction.state === 'withdrawn'
+        && d.correction.withdrawn_by_record_id === b.said_record_id;
+    case 'correction.of':
+      return plain(d, ['records']) && Array.isArray(d.records) && d.records.length === b.record_ids.length
+        && Reflect.ownKeys(d.records).length === d.records.length + 1 && d.records.every((s, i) => story(s, b.record_ids[i]));
+    default:
+      return plain(d, ['corrections']) && list(d.corrections, b.limit, correctionDoc)
+        && new Set(d.corrections.map(c => c.correction_id)).size === d.corrections.length && ordered(d.corrections, true);
+  }
+}

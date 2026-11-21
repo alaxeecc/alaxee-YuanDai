@@ -1,0 +1,355 @@
+import { test as nodeTest, before, beforeEach, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID, randomBytes, createSecretKey } from 'node:crypto';
+import { start, reset, networkDenials, origin, issuer, subjects, gatewayToken, apiKey, clients, F, S } from './sql-fixtures.mjs';
+import { installWrite, setWritePolicy, writeBridge } from './write-sql-fixtures.mjs';
+import { installRecall, recallBridge } from './recall-sql-fixtures.mjs';
+import { installTension } from './tension-sql-fixtures.mjs';
+import { installMoment } from './moment-sql-fixtures.mjs';
+import { installMeaning } from './meaning-sql-fixtures.mjs';
+import { installTimely } from './timely-sql-fixtures.mjs';
+import { installCorrection, correctionBridge } from './correction-sql-fixtures.mjs';
+import { requestContextA } from '../../contracts/identity/read-api-fixtures.mjs';
+import { createWriteFingerprinter } from '../../contracts/memory-api/idempotency/fingerprint.mjs';
+import { createMemoryApiClient } from '../../clients/memory-api/client.mjs';
+import { createWriteRpcBackend } from './write-rpc-backend.mjs';
+import { createRecallRpcBackend } from './recall-rpc-backend.mjs';
+import { createCorrectionRpcBackend, RPC_CORRECTION_PROFILE } from './correction-rpc-backend.mjs';
+import { validateCorrectionExchange, CORRECTION_VERSION } from './correction-request.mjs';
+import { createReadRpcHttpServer } from './rpc-http-host.mjs';
+import { bridge as clientBridge } from './http-client-bridge-fixture.mjs';
+
+// "Memory cannot be deleted, only corrected by later memory; the correcting is memory too." When the user negates
+// something ("忘了外卖那件事吧", "不是那样的"), nothing is hidden or deleted and nothing becomes taboo: the memory is still
+// remembered and may be told; it is only no longer a basis for judgement. The negation and its words are kept as well.
+// Correction backend (actual SDK, ES256) -> TEST-ONLY SDK/PG bridge -> fresh PostgreSQL 17 over its own Unix socket.
+const test = (name, fn) => nodeTest(name, { timeout: 20000 }, fn);
+const authority = 'memory.synthetic.invalid', serviceOrigin = 'https://' + authority;
+const key = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+const publicKey = { ...await crypto.subtle.exportKey('jwk', key.publicKey), kid: 'correction-rpc-sql', alg: 'ES256', use: 'sig' };
+const encode = v => Buffer.from(JSON.stringify(v)).toString('base64url');
+const fingerprinter = createWriteFingerprinter({ key_version: 'synthetic-1', hmac_key: createSecretKey(randomBytes(32)) });
+let db;
+async function token(changes = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const claims = { iss: issuer, sub: subjects.a, session_id: S.sessionA, iat: now - 2, exp: now + 240,
+    aud: 'authenticated', role: 'authenticated', is_anonymous: false, aal: 'aal1', ...changes };
+  const input = encode({ alg: 'ES256', typ: 'JWT', kid: publicKey.kid }) + '.' + encode(claims);
+  return input + '.' + Buffer.from(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key.privateKey, Buffer.from(input))).toString('base64url');
+}
+const identity = { issuer, publicJWKS: { keys: [publicKey] }, maxTokenLifetimeSeconds: 600 };
+const credentials = () => ({ apiKey, gatewayToken });
+const clientFor = backend => createMemoryApiClient({ origin: serviceOrigin, fetchImpl: clientBridge(createReadRpcHttpServer(backend, { authority })) });
+const writer = async () => clientFor(await createWriteRpcBackend({ origin, enabled: true, fetchImpl: writeBridge(db).fetch, identity, fingerprinter, credentials }));
+const recaller = async () => clientFor(await createRecallRpcBackend({ origin, enabled: true, fetchImpl: recallBridge(db).fetch, identity, credentials }));
+async function corrector({ fetchImpl } = {}) {
+  const transport = correctionBridge(db);
+  const backend = await createCorrectionRpcBackend({ origin, enabled: true, fetchImpl: fetchImpl ? fetchImpl(transport) : transport.fetch, identity, credentials });
+  return { backend, transport, call: async r => backend.dispatch(Buffer.from(JSON.stringify(r)), 'Bearer ' + await token()) };
+}
+const said = (title, payload, observedAt, changes = {}) => ({ domain: 'engineering', kind: 'fact', title, payload,
+  scope: structuredClone(requestContextA.scope), source_refs: [], claimed_basis: 'user_stated', observed_at: observedAt,
+  valid_from: null, valid_until: null, ...changes });
+let keyN = 0;
+const wreq = (operation, body) => ({ api_version: '0.1', request_id: randomUUID(), operation, context: structuredClone(requestContextA),
+  body, idempotency_key: 'synthetic-correction-key-' + String(++keyN).padStart(4, '0') });
+async function save(w, record) {
+  const reply = await w.dispatch(wreq('knowledge.propose', { record }), { accessToken: await token() });
+  assert.equal(reply.status, 'ok', JSON.stringify(reply)); return { ...reply.data, record };
+}
+async function review(w, id, version, decision) {
+  const reply = await w.dispatch(wreq('knowledge.review', { record_id: id, expected_version: version, decision }), { accessToken: await token() });
+  assert.equal(reply.status, 'ok', JSON.stringify(reply)); return reply.data;
+}
+async function revise(w, m, record) {
+  const reply = await w.dispatch(wreq('knowledge.revise', { record_id: m.record_id, expected_version: m.version, record, reason_code: 'new_information' }), { accessToken: await token() });
+  assert.equal(reply.status, 'ok', JSON.stringify(reply)); return reply.data;
+}
+async function recall(id) {
+  const r = { api_version: '0.1', request_id: randomUUID(), operation: 'knowledge.get', context: structuredClone(requestContextA), body: { record_id: id } };
+  return (await recaller()).dispatch(r, { accessToken: await token() });
+}
+const cr = (operation, body) => ({ version: CORRECTION_VERSION, request_id: randomUUID(), operation, context: structuredClone(requestContextA), body });
+const negate = (about, words, { id = randomUUID(), version = about.version } = {}) =>
+  cr('correction.record', { correction_id: id, about_record_id: about.record_id, version, said_record_id: words.record_id });
+const withdraw = (id, words) => cr('correction.withdraw', { correction_id: id, said_record_id: words.record_id });
+const of = (...ms) => cr('correction.of', { record_ids: ms.map(m => m.record_id) });
+const history = (limit = 20) => cr('correction.list', { limit });
+function deepFrozen(value) {
+  return value === null || typeof value !== 'object' || (Object.isFrozen(value) && Object.values(value).every(deepFrozen));
+}
+function ok(r, reply) {
+  assert.equal(reply.status, 'ok', JSON.stringify(reply)); assert(validateCorrectionExchange(r, reply)); assert(deepFrozen(reply));
+  assert.equal(reply.request_id, r.request_id); return reply.data;
+}
+const run = async (call, r) => ok(r, await call(r));
+function fails(reply, code, r) {
+  assert.deepEqual(reply, { version: CORRECTION_VERSION, request_id: r?.request_id ?? null, operation: r?.operation ?? null,
+    status: 'error', error: { code, retryable: code === 'UNAVAILABLE' } });
+}
+const admin = () => db.cluster.admin;
+const count = async (sql, params = []) => (await admin().query(`SELECT count(*)::integer AS n FROM ${sql}`, params)).rows[0].n;
+const grant = (...actions) => admin().query('UPDATE pi14_core.grants SET actions=actions||$2::text[] WHERE grant_id=$1', [F.grantA, actions]);
+const revoke = action => admin().query('UPDATE pi14_core.grants SET actions=array_remove(actions,$2) WHERE grant_id=$1', [F.grantA, action]);
+const enrollReview = () => admin().query('INSERT INTO pi1_memory_rpc_control_v1.review_clients VALUES ($1,$2)', [F.ownerA, clients.a]);
+const epochs = async () => (await admin().query('SELECT policy_epoch::text,data_epoch::text FROM pi14_core.principals WHERE owner_id=$1', [F.ownerA])).rows[0];
+async function cleanBindings() {
+  for (const table of ['pi14_fixture.bindings', 'pi15_control.bound_sessions', 'pi1_memory_rpc_control_v1.bound_clients']) {
+    assert.equal(await count(`${table} WHERE session_login='authenticator'`), 0);
+  }
+}
+const at = '2026-05-10T08:00:00.000Z';
+const life = {
+  meh: said('你说过：这家外卖味道一般', { words: '这家外卖味道一般', situation: '吃晚饭时' }, at),
+  forget: said('你说过：忘了外卖那件事吧', { words: '忘了外卖那件事吧' }, at),
+  notSo: said('你说过：不是那样的，那天只是我心情不好', { words: '不是那样的，那天只是我心情不好' }, at),
+  back: said('你说过：其实那家外卖确实一般', { words: '其实那家外卖确实一般' }, at),
+};
+before(async () => {
+  db = await start();
+  await installWrite(db); await installRecall(db); await installTension(db); await installMoment(db); await installMeaning(db);
+  await installTimely(db); await installCorrection(db);
+  console.log('CORRECTION_RPC_SQL_META ' + JSON.stringify({ engine: db.cluster.engine, ...db.cluster.settings, surface: CORRECTION_VERSION,
+    transport: 'correction backend/SDK + in-process SDK/PG bridge + fresh PG Unix socket; memories via official client',
+    operations: RPC_CORRECTION_PROFILE.operations, postgrest_running: false, http_listener: false, cloud_run: false }));
+});
+beforeEach(async () => { await reset(db); await setWritePolicy(db); });
+after(async () => { if (db) await db.close(); assert.equal(networkDenials(), 0); console.log('CORRECTION_RPC_SQL_NETWORK_DENIALS 0'); });
+
+test('CR01 "忘了外卖那件事吧": no longer a basis, yet nothing is hidden or deleted, and the negation is remembered too', async () => {
+  await grant('recall', 'correct');
+  const w = await writer(), { call } = await corrector();
+  const meh = await save(w, life.meh), forget = await save(w, life.forget);
+  const before = { epochs: await epochs(), revisions: await count('pi14_core.revisions') };
+  const n = negate(meh, forget), made = await run(call, n);
+  assert.deepEqual([made.created, made.correction.state, made.correction.applies, made.correction.said_record_id, made.correction.about_version],
+    [true, 'on', true, forget.record_id, 1]);
+  const s = await run(call, of(meh, forget));
+  assert.deepEqual(s.records.map(x => [x.record_id, x.standing, x.corrections.length]), [[meh.record_id, 'negated', 1], [forget.record_id, 'basis', 0]]);
+  assert.deepEqual(s.records[0].corrections[0], made.correction);
+  // Not taboo: the negated memory is recalled exactly as it was, and the words of the negation are memory as well.
+  for (const m of [meh, forget]) {
+    const got = await recall(m.record_id);
+    assert.equal(got.status, 'ok'); assert.deepEqual([got.data.item.version, got.data.item.payload], [1, m.record.payload]);
+  }
+  assert.deepEqual({ epochs: await epochs(), revisions: await count('pi14_core.revisions') }, before); // Nothing changed.
+  const again = negate(meh, forget, { id: n.body.correction_id }); assert.equal((await run(call, again)).created, false);
+  const notSo = await save(w, life.notSo);
+  const other = negate(meh, notSo, { id: n.body.correction_id }); fails(await call(other), 'VERSION_CONFLICT', other);
+  const second = await run(call, negate(meh, notSo)); // Saying it again is another experience, also kept.
+  const all = (await run(call, history())).corrections;
+  assert.deepEqual(all.map(c => c.correction_id), [second.correction.correction_id, n.body.correction_id]);
+  for (let i = 0; i < 18; i++) await run(call, negate(meh, notSo)); // Storage bound: 20 corrections per memory.
+  const tooMany = negate(meh, notSo); fails(await call(tooMany), 'VERSION_CONFLICT', tooMany);
+  assert.equal(await count('pi1_memory_rpc_control_v1.corrections'), 20);
+  await cleanBindings();
+});
+
+test('CR02 only your own later words negate, only what is remembered, only with the Grant; a changed memory is not what you negated', async () => {
+  await grant('recall', 'correct', 'review'); await enrollReview();
+  const w = await writer(), { call } = await corrector();
+  const early = await save(w, life.forget), meh = await save(w, life.meh);
+  const guess = await save(w, said('推测：你不喜欢这家外卖', { guess: true }, null, { claimed_basis: 'inferred' }));
+  const unconfirmed = await save(w, said('推测：你在节食', { guess: true }, null, { claimed_basis: 'inferred' }));
+  await review(w, guess.record_id, 1, 'confirm'); // Even a confirmed AI guess is not your words.
+  const later = await save(w, life.notSo);
+  for (const [r, code] of [[negate(meh, early), 'FORBIDDEN'], // Said before the memory: earlier never corrects later.
+    [negate(meh, meh), 'FORBIDDEN'], [negate(meh, { record_id: guess.record_id }), 'FORBIDDEN'],
+    [negate(unconfirmed, later), 'NOT_FOUND'], [negate({ record_id: F.itemB, version: 1 }, later), 'NOT_FOUND'],
+    [negate(meh, { record_id: unconfirmed.record_id }), 'NOT_FOUND'], [negate(meh, later, { version: 2 }), 'VERSION_CONFLICT']]) {
+    fails(await call(r), code, r);
+  }
+  assert.equal(await count('pi1_memory_rpc_control_v1.corrections'), 0);
+  // A confirmed guess may itself be negated by your words.
+  const g = await run(call, negate({ record_id: guess.record_id, version: 2 }, later)); assert.equal(g.correction.applies, true);
+  // Both sides need the Grant: the memory negated, and the words that negate it ('correct' denied for preferences).
+  const prefMemory = await save(w, said('你说过：我喜欢辣的', { words: '我喜欢辣的' }, at, { kind: 'preference' }));
+  const prefWords = await save(w, said('你说过：其实不太能吃辣', { words: '其实不太能吃辣' }, at, { kind: 'preference' }));
+  const factWords = await save(w, said('你说过：辣的那件事不是那样的', { words: '辣的那件事不是那样的' }, at));
+  await admin().query("INSERT INTO pi14_core.grants SELECT owner_id,$1,actor_id,scope_id,'deny',state,ARRAY['correct'],domains,ARRAY['preference'],sensitivities,purpose,destination_id,valid_from,valid_until FROM pi14_core.grants WHERE grant_id=$2", [F.extra, F.grantA]);
+  for (const r of [negate(prefMemory, factWords), negate(meh, prefWords)]) fails(await call(r), 'FORBIDDEN', r);
+  await admin().query('DELETE FROM pi14_core.grants WHERE grant_id=$1', [F.extra]);
+  await revoke('correct');
+  for (const r of [negate(meh, later), of(meh), history()]) {
+    const reply = await call(r);
+    if (r.operation === 'correction.list') assert.deepEqual(ok(r, reply).corrections, []);
+    else fails(reply, r.operation === 'correction.of' ? 'NOT_FOUND' : 'FORBIDDEN', r);
+  }
+  await cleanBindings();
+});
+
+test('CR03 you may change your mind again, in later words: the negation is withdrawn and both stay in the story', async () => {
+  await grant('recall', 'correct');
+  const w = await writer(), { call } = await corrector();
+  const meh = await save(w, life.meh), oldWords = await save(w, life.back), forget = await save(w, life.forget);
+  const n = negate(meh, forget); await run(call, n);
+  const tooEarly = withdraw(n.body.correction_id, oldWords); fails(await call(tooEarly), 'FORBIDDEN', tooEarly);
+  const ghost = withdraw(randomUUID(), oldWords); fails(await call(ghost), 'NOT_FOUND', ghost);
+  const back = await save(w, said('你说过：其实那家外卖确实一般，之前说得对', { words: '其实那家外卖确实一般，之前说得对' }, at));
+  const wd = withdraw(n.body.correction_id, back), done = await run(call, wd);
+  assert.deepEqual([done.changed, done.correction.state, done.correction.applies, done.correction.withdrawn_by_record_id], [true, 'withdrawn', false, back.record_id]);
+  assert.equal((await run(call, withdraw(n.body.correction_id, back))).changed, false);
+  const notSo = await save(w, life.notSo);
+  const conflict = withdraw(n.body.correction_id, notSo); fails(await call(conflict), 'VERSION_CONFLICT', conflict);
+  const s = (await run(call, of(meh))).records[0];
+  assert.deepEqual([s.standing, s.corrections.map(c => [c.state, c.said_record_id, c.withdrawn_by_record_id])],
+    ['basis', [['withdrawn', forget.record_id, back.record_id]]]);
+  const resend = await run(call, negate(meh, forget, { id: n.body.correction_id })); // A resend tells the truth.
+  assert.deepEqual([resend.created, resend.correction.state], [false, 'withdrawn']);
+  await cleanBindings();
+});
+
+test('CR04 a negation binds the version it negated: when you revise the memory, the new version stands on its own', async () => {
+  await grant('recall', 'correct');
+  const w = await writer(), { call } = await corrector();
+  const meh = await save(w, life.meh), forget = await save(w, life.forget);
+  await run(call, negate(meh, forget));
+  const v2 = await revise(w, meh, said('你说过：这家外卖的汤其实不错', { words: '这家外卖的汤其实不错' }, at));
+  const s = (await run(call, of(meh))).records[0];
+  assert.deepEqual([s.version, s.standing, s.corrections.map(c => [c.about_version, c.applies])], [v2.version, 'basis', [[1, false]]]);
+  const stale = negate(meh, forget); fails(await call(stale), 'VERSION_CONFLICT', stale);
+  const later = await save(w, life.notSo);
+  await run(call, negate({ record_id: meh.record_id, version: v2.version }, later));
+  assert.equal((await run(call, of(meh))).records[0].standing, 'negated');
+  assert.equal(await count('pi14_core.revisions WHERE record_id=$1', [meh.record_id]), 2); // Every version kept.
+  await cleanBindings();
+});
+
+test('CR05 a negation resting on words you rejected ("I never said that") no longer applies; the story still shows it', async () => {
+  await grant('recall', 'correct', 'review'); await enrollReview();
+  const w = await writer(), { call } = await corrector();
+  const meh = await save(w, life.meh), forget = await save(w, life.forget);
+  const n = negate(meh, forget); await run(call, n);
+  await review(w, forget.record_id, 1, 'reject');
+  const s = (await run(call, of(meh))).records[0];
+  assert.deepEqual([s.standing, s.corrections.map(c => [c.correction_id, c.state, c.applies, c.said_record_id])],
+    ['basis', [[n.body.correction_id, 'on', false, null]]]);
+  assert.equal((await run(call, history())).corrections.length, 1);
+  await cleanBindings();
+});
+
+test('CR06 a rejected AI guess is part of the story too: told, with when you rejected it, never as a basis', async () => {
+  await grant('recall', 'correct', 'review'); await enrollReview();
+  const w = await writer(), { call } = await corrector();
+  const guess = await save(w, said('推测：你在节食', { guess: true }, null, { claimed_basis: 'inferred' }));
+  const pending = of(guess); fails(await call(pending), 'NOT_FOUND', pending); // An unreviewed guess is not memory yet.
+  const reviewed = await review(w, guess.record_id, 1, 'reject');
+  const s = (await run(call, of(guess))).records[0];
+  assert.deepEqual([s.version, s.standing, s.corrections], [reviewed.version ?? s.version, 'negated', []]);
+  assert.match(s.rejected_at, /^\d{4}-\d\d-\d\dT/);
+  await cleanBindings();
+});
+
+test('CR07 the same negation arriving twice at once is stored once', async () => {
+  await grant('recall', 'correct');
+  const w = await writer(), a = await corrector(), b = await corrector();
+  const meh = await save(w, life.meh), forget = await save(w, life.forget);
+  const id = randomUUID(), r1 = negate(meh, forget, { id }), r2 = negate(meh, forget, { id });
+  const [x, y] = await Promise.all([a.call(r1), b.call(r2)]);
+  assert.deepEqual([ok(r1, x).created, ok(r2, y).created].sort(), [false, true]);
+  assert.equal(await count('pi1_memory_rpc_control_v1.corrections'), 1);
+  await cleanBindings();
+});
+
+test('CR08 nothing is deleted by use; only the unopened hard erase removes corrections about what it erases', async () => {
+  await grant('recall', 'correct');
+  const w = await writer(), { call } = await corrector();
+  const meh = await save(w, life.meh), forget = await save(w, life.forget);
+  await run(call, negate(meh, forget));
+  const inside = async (sql, rid, check) => {
+    try { await admin().query('BEGIN'); await admin().query(sql, [F.ownerA, rid]); await check(); }
+    finally { await admin().query('ROLLBACK'); }
+    assert.equal(await count('pi1_memory_rpc_control_v1.corrections WHERE said_record_id IS NOT NULL'), 1);
+  };
+  const tomb = "UPDATE pi14_core.items SET lifecycle_state='tombstoned' WHERE owner_id=$1 AND record_id=$2";
+  const del = 'DELETE FROM pi14_core.items WHERE owner_id=$1 AND record_id=$2';
+  for (const sql of [tomb, del]) {
+    await inside(sql, meh.record_id, async () => assert.equal(await count('pi1_memory_rpc_control_v1.corrections'), 0));
+    await inside(sql, forget.record_id, async () => assert.deepEqual(
+      (await admin().query('SELECT state,said_record_id FROM pi1_memory_rpc_control_v1.corrections')).rows, [{ state: 'on', said_record_id: null }]));
+  }
+  for (const priv of ['DELETE', 'TRUNCATE']) {
+    assert.equal((await admin().query('SELECT has_table_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_corrector_v1', 'pi1_memory_rpc_control_v1.corrections', priv])).rows[0].v, false);
+  }
+  await cleanBindings();
+});
+
+test('CR09 backend: disabled by default, strict before sending, never reports a forged reply as success', async () => {
+  await grant('recall', 'correct');
+  let sends = 0;
+  const off = await createCorrectionRpcBackend({ origin, identity, credentials, fetchImpl: async () => { sends++; throw new Error('no'); } });
+  const r0 = history(); fails(await off.dispatch(Buffer.from(JSON.stringify(r0)), 'Bearer ' + await token()), 'UNAVAILABLE', r0);
+  const w = await writer(), { call, transport } = await corrector();
+  const meh = await save(w, life.meh), forget = await save(w, life.forget);
+  const id = meh.record_id;
+  for (const bad of [cr('correction.of', { record_ids: [id, id] }), cr('correction.of', { record_ids: [] }),
+    cr('correction.of', { record_ids: Array.from({ length: 21 }, () => randomUUID()) }), cr('correction.list', { limit: 21 }),
+    cr('correction.record', { correction_id: randomUUID(), about_record_id: id, version: 1, said_record_id: forget.record_id, hide: true }),
+    cr('correction.delete', { record_id: id }), cr('correction.record', { correction_id: randomUUID(), about_record_id: id, version: 0, said_record_id: forget.record_id }),
+    { ...r0, version: 'timely-local.0' }]) {
+    fails(await call(bad), 'INVALID_REQUEST', null);
+  }
+  assert.deepEqual([sends, transport.traces.length], [0, 0]);
+  await run(call, negate(meh, forget));
+  const forge = change => corrector({ fetchImpl: t => async (url, init) => {
+    const real = await t.fetch(url, init), body = change(JSON.parse(await real.text())), text = JSON.stringify(body), headers = new Headers(real.headers);
+    headers.set('content-length', String(Buffer.byteLength(text)));
+    const forged = new Response(text, { status: 200, headers }); Object.defineProperty(forged, 'url', { value: url }); return forged;
+  } });
+  const story = f => b => ({ ...b, data: { records: b.data.records.map(f) } });
+  const fake = { correction_id: F.id(970), about_record_id: id, about_version: 1, said_record_id: null, state: 'on', applies: true,
+    made_at: '2026-01-01T00:00:00.000Z', withdrawn_at: null, withdrawn_by_record_id: null };
+  for (const [change, req] of [
+    [story(s => ({ ...s, standing: 'basis' })), () => of(meh)], // A negated memory passed off as a basis.
+    [story(s => ({ ...s, standing: 'negated', corrections: [] })), () => of(forget)], // A basis passed off as negated.
+    [story(s => ({ ...s, hidden: true })), () => of(meh)], // A verdict / hiding field.
+    [story(s => ({ ...s, corrections: [...s.corrections, fake] })), () => of(meh)], // Out of order.
+    [story(s => ({ ...s, corrections: s.corrections.map(c => ({ ...c, about_version: 2 })) })), () => of(meh)],
+    [b => ({ ...b, data: { records: [...b.data.records].reverse() } }), () => of(forget, meh)], // Not in the order asked.
+    [b => ({ ...b, data: { ...b.data, correction: { ...b.data.correction, applies: false } } }), () => negate(meh, forget)],
+    [b => ({ ...b, request_id: randomUUID() }), () => history()]]) {
+    const r = req(); fails(await (await forge(change)).call(r), 'INTEGRITY_ERROR', r);
+  }
+  // The database checks the ids itself, not trusting the device (a replay straight to the database).
+  const direct = async (operation, body) => {
+    const forged = structuredClone(transport.traces.at(-1).args);
+    forged.p_request = { ...forged.p_request, request_id: randomUUID(), operation, body };
+    return JSON.parse(await (await transport.fetch(origin + RPC_CORRECTION_PROFILE.path, { method: 'POST', redirect: 'error',
+      headers: { 'content-profile': RPC_CORRECTION_PROFILE.schema, authorization: 'Bearer ' + gatewayToken, apikey: apiKey },
+      body: JSON.stringify(forged) })).text());
+  };
+  assert.equal((await direct('correction.of', { record_ids: [id] })).status, 'ok'); // The direct path itself works...
+  for (const body of [{ record_ids: [id, id] }, { record_ids: Array.from({ length: 21 }, () => randomUUID()) }, { record_ids: [] }]) {
+    assert.deepEqual((await direct('correction.of', body)).error, { code: 'INVALID_REQUEST', retryable: false }); // ...but not these.
+  }
+  await admin().query("UPDATE pi15_control.sessions SET state='revoked' WHERE issuer=$1 AND session_id=$2", [issuer, S.sessionA]);
+  const revoked = history(); fails(await call(revoked), 'UNAUTHENTICATED', revoked);
+  await cleanBindings();
+});
+
+test('CR10 boundary: only corrections writable (never deletable), nobody by default, internals unreachable', async () => {
+  const q = async (sql, params) => (await admin().query(sql, params)).rows[0].v;
+  for (const t of ['pi14_core.items', 'pi14_core.revisions', 'pi16_core.revision_metadata', 'pi14_core.grants',
+    'pi1_memory_rpc_control_v1.review_records', 'pi1_memory_rpc_control_v1.meaning_vectors', 'pi1_memory_rpc_control_v1.moments',
+    'pi1_memory_rpc_control_v1.timely_anchors', 'pi1_memory_rpc_control_v1.timely_quiets', 'pi1_memory_rpc_control_v1.tensions']) {
+    for (const priv of ['INSERT', 'UPDATE', 'DELETE']) {
+      assert.equal(await q('SELECT has_table_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_corrector_v1', t, priv]), false, t + priv);
+    }
+  }
+  for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
+    assert.equal(await q('SELECT has_table_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1', 'pi1_memory_rpc_control_v1.corrections', priv]), false, priv);
+  }
+  for (const col of ['owner_id', 'correction_id', 'about_record_id', 'about_version', 'said_record_id', 'made_at', 'made_by_client']) {
+    assert.equal(await q('SELECT has_column_privilege($1,$2,$3,$4) AS v', ['pi1_memory_rpc_corrector_v1', 'pi1_memory_rpc_control_v1.corrections', col, 'UPDATE']), false, col);
+  }
+  const columns = await q(`SELECT array_agg(column_name::text ORDER BY column_name) AS v FROM information_schema.columns
+    WHERE table_schema='pi1_memory_rpc_control_v1' AND table_name='corrections'`);
+  assert.deepEqual(columns, ['about_record_id', 'about_version', 'correction_id', 'made_at', 'made_by_client', 'owner_id', 'said_record_id',
+    'state', 'withdrawn_at', 'withdrawn_by_record_id']);
+  for (const fn of ['pi1_memory_rpc_private_v1.apply_correction(jsonb)', 'pi1_memory_rpc_private_v1.erase_corrections()',
+    'pi1_memory_rpc_private_v1.correcting_words(uuid,uuid)', 'pi1_memory_rpc_private_v1.correctable(uuid,uuid)']) {
+    assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1', fn, 'EXECUTE']), false, fn);
+  }
+  assert.equal(await q("SELECT count(*)::integer AS v FROM pi14_core.grants WHERE 'correct'=ANY(actions)"), 0);
+  assert.deepEqual([...RPC_CORRECTION_PROFILE.operations], ['correction.record', 'correction.withdraw', 'correction.of', 'correction.list']);
+});
