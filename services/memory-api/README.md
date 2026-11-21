@@ -1,5 +1,7 @@
 # Memory API：受限读取 RPC 后端边界
 
+> **最新常规开发：** 已新增[既有 RPC 后端的受限 HTTP/1.1 宿主 factory](RPC_HTTP_HOST.md)：`createReadRpcHttpServer(backend, policy)` 返回从不自动监听的 Node `http.Server`，按旧 PI-1.12 同一严格 profile 检查完整原始头／Content-Length／真实 EOF，并提供绝对 header／接收／工作／发送期限、连接准入与宿主 in-flight；真实 EOF 后才 `finish(authorization, { signal })`，超时／断开向后端传递本地 abort，额度保持到实际结算。新增 RH01–RH15 **15/0／1131.249024ms**（内存连接＋真实 Node parser，无 socket／监听），后端源码未改；未部署、未接真实账号或数据库。上一单元[分块请求接入](RPC_REQUEST_STREAM.md)及以下各段保留原时点。
+
 > **最新常规开发：** 已补上[既有 RPC 后端的固定容量分块请求入口](RPC_REQUEST_STREAM.md)。新增 `createBody()` 复用原严格请求 decoder，完整 EOF 后才验签／取得凭据／调用 SDK，与原 dispatch 共用执行与额度；请求仍256KiB、响应仍1MiB。用户已明确持续委托普通开发，不再逐步骤索取批准。本轮 R01–R21 **21/0／1124.000125ms**、新增 RB01–RB14 **14/0／631.859369ms**，未运行真实网络／数据库或部署。以下各前置单元段落保留各原时点；当前进度以本段、新说明与 PROJECT_STATE 为准。
 
 > **最新本地数据库切片：** [标准pg／pg-cloudflare＋原生本地双binding＋全新PG17.11](REGISTRY_CONTROL_DATABASE_LOCAL.md)首轮RCD01–09 **9pass／0fail／0cancelled／0skipped／exit0／17039.920263ms，cleanup=true**。实际CloudflareSocket／原日志／SQLite，原Unix-only helper未改，新增relay只转发PG字节／合成ACK故障、不模拟SQL；writer／observer各自实际COMMIT与关闭后才接纳相应结果。writer丢ACK仍原pending／不重发，observer丢ACK留observing／不重观，实际重建不恢复派发资格。**这是本地Hyperdrive binding模型，不是托管Hyperdrive／禁缓存／TLS／池／无隐式重放或真实Access准入**；生产认证／停用／授权／发布／当前性仍false。

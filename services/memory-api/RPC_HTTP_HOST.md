@@ -1,0 +1,73 @@
+# RPC 读取后端：受限 HTTP/1.1 宿主 factory
+
+**已实现不自动监听的 HTTP/1.1 宿主 factory，把既有 RPC 读取后端接到真实 Node HTTP parser 的 framing／期限／准入门；不是部署、公网入口或云端接通。** 用户已明确持续委托普通开发、技术判断、针对性验证与同分支 Draft 交付；本单元承接上一单元 [分块请求接入](RPC_REQUEST_STREAM.md)留给宿主的责任，不改变云端主线、业务操作或认证／授权规则。
+
+父提交 `f7b5859d181051d7eac3dc6e4dff6b46e64453ac`。本单元新增 [rpc-http-host.mjs](rpc-http-host.mjs)、[rpc-http-host.test.mjs](rpc-http-host.test.mjs) 与本说明，并更新模块 README／PROJECT_STATE。**rpc-backend.mjs、原 RPC／分块测试、decoder／validator／schema／身份 verifier 与网络 guard、依赖与 lock 均不改**；旧 PI-1.12 [http-read-server.mjs](../../contracts/identity/http-read-server.mjs)（绑定旧 raw-read／PG 链路）也不改。
+
+## 1. 为什么做这一步
+
+分块入口的 `finish()` 只是“宿主声称已完整接收”，本身不证明 HTTP framing／EOF，也不设接收期限或连接数量。若宿主各自拼装，容易出现：JSON 看起来闭合就提前分发、重复／冲突头被 Node 合并后另作解释、慢客户端无限续期、超时后提前释放仍在执行的额度、或超时结果迟到后仍被当成功发布。
+
+旧 PI-1.12 factory 已在合成 PG 链路上验证过一套严格 profile，但它绑定旧 raw-read 实现，且其测试需要临时 PostgreSQL；为不重跑无关的 PG 套件、不改已交付历史源码，本单元在 services 下**按同一严格 profile 独立实现**宿主，只接受既有 RPC 后端对象。两份 framing 代码目前并存，后续若要合并须连同旧 H01–H40 一并复验，不在本单元范围。
+
+## 2. 接口
+
+```js
+import { createReadRpcBackend } from './rpc-backend.mjs';
+import { createReadRpcHttpServer } from './rpc-http-host.mjs';
+
+const backend = await createReadRpcBackend(trustedConfiguration); // 默认 enabled:false
+const server = createReadRpcHttpServer(backend, { authority: 'memory.synthetic.invalid' });
+// 返回未监听的普通 Node http.Server；本仓库、测试与本说明都不调用 listen，不是部署入口。
+```
+
+- `backend` 必须是冻结、且仅含 `createBody`／`dispatch` 两个数据函数属性的对象（即 createReadRpcBackend 的返回值）。这只是形状检查，**不是来源证明**；backend 与 policy 都是可信宿主配置，不来自请求。
+- `policy` 必须是普通对象：`authority` 必填（小写主机／可选数字端口），其余 `maxConnections`／`maxInFlight`（1..32）、`headersTimeoutMs`／`receiveTimeoutMs`／`workTimeoutMs`／`sendTimeoutMs`（1..60000 ms）可选；未知键、类实例或越界一律 `TypeError('INVALID_RPC_HTTP_CONFIGURATION')`，不泄露具体原因。
+- 导出冻结 `RPC_HTTP_LIMITS`：header 16384 bytes／32 对，连接 8，宿主 in-flight 4（与后端默认一致），header 5000、接收 10000、工作 15000、发送 5000 ms。均为**每个 factory 实例**，不是全进程／多 worker／OS 或公网限流。
+
+## 3. 受限 profile（与 PI-1.12 相同的严格门）
+
+- 仅 HTTP/1.1、精确 `POST /memory/v0.1/dispatch` origin-form；唯一且匹配 authority 的 Host；唯一 `application/json`（可带 `charset=utf-8`）；必须有正整数、无前导零、≤262144 的 Content-Length。
+- 检查完整 `rawHeaders`：**任意重复名字**拒绝；拒绝 Transfer-Encoding、Content-Encoding（含 identity）、Trailer、TE、Expect、Upgrade、Origin、Cookie、Proxy-Authorization、Proxy-Connection；Expect／Upgrade／CONNECT／parser 错误走固定拒绝，不自动 Continue、不切协议、不回显 parser 文本。
+- 一连接只处理一个请求，响应恒 `Connection: close`；同连接的第二个请求不会被分发，整个连接只得到一个固定 `INVALID_REQUEST`。
+- 仅在真实 IncomingMessage `end`、`req.complete`、未中断、实际字节恰等于声明长度、无 trailers、未逾接收期限时才调用 `body.finish()`；JSON 提前闭合、截断或中断都不分发前缀。每块到达立即交给后端严格 collector，坏 UTF-8 等立即固定失败。
+- 输出先经原 validator 校验、序列化并检查 1 MiB 响应预算，再一次性发送定长 JSON 与固定安全头（no-store／nosniff／close，401 加 `WWW-Authenticate: Bearer`），无 Date／Cookie／CORS／压缩／chunked。宿主层失败（framing、期限、BUSY、宿主异常、坏内层输出）均为 `request_id/operation=null` 的固定 DTO；完整请求通过后的身份／操作／后端错误保留后端原有关联。
+
+## 4. 与 RPC 后端的组合差异
+
+1. **Authorization 时序：** HTTP 头必然先于正文到达，宿主只在本连接内存里保存该头值，接收期间不验签、不取凭据、不调用 SDK；真实 EOF 后才一次传给 `finish(authorization, { signal })`，随即从连接上下文清除。
+2. **本地取消传递：** 每个请求一个 AbortController；工作期限到达、客户端断开或连接被丢弃时 abort，后端据此停止本地等待／发布并取消迟到 body。**这仍不是远端 SQL 取消／rollback 或全局停发证明**，后端也不重试。
+3. **两层额度：** 宿主 in-flight 在完整 framing 后、finish 前计入，直到 finish Promise 实际结算才释放（即使先发出了 503）；满时为未关联 `BUSY`。后端自身 active 额度另行持有到其本地执行真正结算，因此宿主超时后紧接的请求可能得到后端的已关联 `UNAVAILABLE`。
+4. header／data／end 与编码前后都检查 `performance.now()` 单调期限，timer 迟到时也不发布逾期成功；无法抢占正在阻塞的 JS，已排入 socket 的字节不可召回，本地 Writable finish 不是客户端收到的确认。
+
+## 5. 本次实际验证
+
+使用现有锁定依赖，**没有安装／升级、manifest／lock 变化或依赖替换**。Node v22.22.3。测试把**内存 Duplex 对象**作为连接交给从未 listen 的 `http.Server`，真实走 Node HTTP/1.1 parser、RPC 后端、官方 SDK、原严格 parser／validator 与 ES256 验签；仅 SDK 的 HTTP fetch 与宿主凭据为注入合成值，签名／公钥进程内生成，不写文件。预载原网络 tripwire（禁止 createServer／listen／connect／fetch 等），after hook 断言网络尝试 0——没有任何 TCP／Unix socket 或监听；tripwire 不是 OS 沙箱。
+
+仓库根实际命令（两文件 `node --check` 均 exit 0）：
+
+```sh
+env -i PATH=/usr/local/bin LANG=C.UTF-8 TZ=UTC NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 \
+  /usr/local/bin/node --import ./contracts/identity/supabase-es256/network-guard.mjs \
+  --test --test-concurrency=1 --test-reporter=tap --test-timeout=10000 services/memory-api/rpc-http-host.test.mjs
+```
+
+| 方法 | pass / fail | TAP duration_ms |
+|---|---:|---:|
+| RH01–RH15 新增宿主组合 | 15 / 0 | 1131.249024 |
+
+正式一轮 exit 0，cancelled／skipped／todo 0，stderr 空。覆盖：factory 惰性／不监听／坏 backend 与 policy；get/search 逐字节 framing 成功；JSON 闭合但 Content-Length 未满不分发、截断不分发；31 种重复／冲突／编码／不支持头与 3 种 parser／CONNECT 错误及超长 header 均固定 400 且 0 凭据／0 发送；精确 256 KiB 成功与坏正文早停；缺失／坏签名 401、九操作与 disabled 后端保持关联错误；绝对接收期限不被慢字节续期；未发 header 的连接占准入并得到 header 期限失败；工作期限 503＋abort 传递＋后端额度保持到结算；宿主 BUSY；客户端断开本地中止、无输出、不重试；阻塞事件循环后迟到成功不发布；同连接第二请求与交错连接不串关联；宿主异常不外泄文本；后端忽略 abort 时宿主额度仍保持到结算。
+
+开发过程的失败如实记录：首轮 14 项中 11 通过、3 失败，均为测试自身问题——search 夹具未让标题包含查询（契约要求）、签名篡改写法可能未改变签名、对 Node 管线化请求的预期写错（实际行为为整连接固定 400、0 分发，测试改为断言这一更严格行为）；修正后又发现缺失 Authorization 的用例因默认参数实际仍带了头，改为直接构造无头请求。**产品源码未因这些失败修改。** 另为让“服务端挂起”成为断言失败而不是整文件取消，为测试客户端加入 3 秒安全上限。
+
+开发期变异对照（仅在 `/tmp` 临时副本中破坏宿主源码，已删除，不属正式结果）：首块即分发、去重复头门、去 Host 门、不传 abort、去单调发送门、超时提前释放额度、去接收期限、去连接准入、去 BUSY 门，**9 个变异均被至少一个方法以断言失败检出**，未变异副本全通过。
+
+未运行：未变化的 R01–R21／RB01–RB14（rpc-backend.mjs 指纹未变）、client／raw／response 套件、旧 PI-1.12 PG 套件、Miniflare／RCD／CI；没有读取或哈希 `data/`，没有真实账号／数据库／密钥。
+
+## 6. 仍未完成与边界
+
+- 没有 listen、TLS、反向代理／双 parser 兼容、HTTP/2、浏览器／CORS、压缩、长连接、多进程全局限流或优雅停机；本 profile 不是一般互联网部署方案，返回 `http.Server` 不构成监听许可。
+- 托管身份／当前授权／恢复与生产发布仍未建立；后端仍默认关闭，只支持 get/search，另外九个操作关闭。本单元不是云端接通或 PI-1／PI-2／伙伴体验验收。
+- 无持久数据或迁移；撤回本单元只移除新增宿主 factory，既有后端与分块入口不受影响。
+
+[模块 README](README.md) · [当前状态](../../PROJECT_STATE.md) · [分块请求接入](RPC_REQUEST_STREAM.md) · [旧 PI-1.12 profile](../../contracts/identity/HTTP_READ_API.md)

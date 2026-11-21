@@ -1,8 +1,19 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户持续委托自主推进普通开发，既有 RPC 后端分块请求接入已实现／针对性验证完成。** 新增无监听的 createBody／write／finish／abort，复用原固定256KiB严格请求 collector，仅完整 finish 后进入同一个身份／凭据／一次SDK执行路径，响应仍1MiB。普通设计、修改、既有锁定依赖可用性检查、测试、复审与同分支Draft交付由Agent负责，不再逐项要求用户批准或选择安全技术细节；已消费的安装例外不延长。
+> **最新检查点：按用户持续委托自主推进普通开发，既有 RPC 后端的受限 HTTP/1.1 宿主 factory 已实现／针对性验证完成。** 新增不自动监听的 `createReadRpcHttpServer`，把上一单元留给宿主的原始 framing／真实 EOF／接收期限／连接与 in-flight 准入落到真实 Node HTTP parser 上；后端源码不改，未部署、未接真实账号或数据库。
 
-## 当前唯一工作单元：既有 RPC 后端固定容量的分块请求接入
+## 当前唯一工作单元：RPC 读取后端的受限 HTTP/1.1 宿主
+
+- **委托／基线：** 用户明确持续委托普通开发、技术判断、针对性验证与同分支 Draft 交付，不再逐步索取批准；不放弃隐私／敏感操作保护或生产发布门禁。父 `f7b5859d181051d7eac3dc6e4dff6b46e64453ac`（分块请求接入已交付，[评论7057199751](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7057199751)闭环，不重推／重发），固定 `arena/07d7ea5f-alaxee-personal-intelligence`，原 PR7 OPEN／Draft／base main。
+- **实现：** 新增 [rpc-http-host.mjs](services/memory-api/rpc-http-host.mjs)／[rpc-http-host.test.mjs](services/memory-api/rpc-http-host.test.mjs)／[聚焦说明](services/memory-api/RPC_HTTP_HOST.md)，更新模块 README／本检查点，共五路径。按旧 PI-1.12 同一严格 profile 独立实现（旧 factory 绑定 raw-read／PG 且其测试需临时 PG，故不改、不重跑）：HTTP/1.1 精确路径、唯一 Host／媒体／Content-Length、任意重复头与编码／Expect／Upgrade／Cookie 等拒绝、一连接一请求、真实 end／complete／长度相等／无 trailer 才 finish；绝对 header／接收／工作／发送期限与单调时间门，连接准入含未发 header 客户端，宿主 in-flight 满为 BUSY。
+- **与后端组合：** Authorization 头只在连接内存中保存到真实 EOF，接收期间不验签／取凭据／SDK；finish 带每请求 AbortSignal，工作超时／断开即本地 abort（非远端 rollback），宿主额度保持到 finish 实际结算，后端 active 额度另行保持到本地执行结算。backend 仅做冻结＋双函数形状检查，不是来源证明。
+- **准确验证：** Node v22.22.3，两个新 MJS 语法 exit0；正式一轮 RH01–RH15 **15/0／1131.249024ms**，exit0、cancelled／skipped／todo 0、stderr 空。内存 Duplex 连接交给从未 listen 的 http.Server，真实 Node parser／RPC 后端／SDK／validator／ES256，仅 fetch 与宿主凭据合成；网络 tripwire after 断言尝试 0，无任何 socket／监听（tripwire 非 OS 沙箱）。开发中 14 项首轮 11/3 及后续一次失败均为测试写法问题，产品源码未因此修改；9 个临时 /tmp 变异全部被断言检出，不属正式结果。rpc-backend.mjs 指纹未变，故未重跑 R01–R21／RB01–RB14。
+- **保全与未做：** 无安装／升级／manifest-lock 变化，不读／哈希 data/，不跑旧 PI-1.12 PG／client／raw／response／Miniflare／RCD／CI；无真实 Cloudflare／Supabase 账号、Auth/session／JWT/JWKS/key/Secrets、记忆或数据库访问，无资源／费用／部署。没有 listen、TLS、代理、HTTP/2、浏览器／CORS、多进程限流或优雅停机；托管身份／当前授权／恢复与生产发布仍未建立，后端仍默认关闭且仅 get/search。
+- **交付与继续方式：** 当前固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论与精确 ID GET；不改 PR 正文／旧评论，不 main／force-push／Ready／merge／部署。后续有明确依赖的普通开发继续自主推进，只有真实私人数据／凭据、费用／资源、线上高风险或实质产品取舍才集中说明。
+
+## 已交付历史：f7b5859 RPC 后端分块请求接入（下方“当前／下一步”仅述原时点）
+
+> **最新检查点：按用户持续委托自主推进普通开发，既有 RPC 后端分块请求接入已实现／针对性验证完成。** 新增无监听的 createBody／write／finish／abort，复用原固定256KiB严格请求 collector，仅完整 finish 后进入同一个身份／凭据／一次SDK执行路径，响应仍1MiB。普通设计、修改、既有锁定依赖可用性检查、测试、复审与同分支Draft交付由Agent负责，不再逐项要求用户批准或选择安全技术细节；已消费的安装例外不延长。
 
 - **委托／基线：** 用户最新明确持续委托普通开发需要的常规操作，不再每次索取授权；这是同一云端主线的普通仓库开发持续委托，而非放弃隐私／敏感操作保护或生产发布门禁。父 `0135ccf25d0f5eb0b2eb0d382ff2bd5a3ae07d39`，固定 `arena/07d7ea5f-alaxee-personal-intelligence`；原PR7 OPEN／Draft／base main，0135的[响应兼容交付7056948192](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7056948192)已闭环，不重推／重发。Agent已依据实际diff／结果自行复核，无需用户逐普通单元再发批准口令。
 - **有界方案与实际实现：** 只改rpc-backend.mjs，新增rpc-request-stream.test.mjs／[聚焦说明](services/memory-api/RPC_REQUEST_STREAM.md)，同步模块README／本检查点，共五路径。原完整dispatch保留，提取一个私有dispatchDecoded，与createBody同步消费原decoder.finish后共用；原解码后执行体静态逐字比对仅移动／缩进，无parsed旁路／新认证回调／新操作／新调用器／新listener／宿主平台或部署。原request／decoder／validator／身份／SQL／registry／RCD／依赖／lock与原RPC测试文件不改。
