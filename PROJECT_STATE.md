@@ -1,8 +1,17 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择“按意思找经历”（`semantic_recall`，成本方案 `local_model`），新增本地 meaning-local.0：本机小模型把记忆和查询变成数字，“外卖”能找到“点的那家饭”；数据库只收数字、只回分数，内容不出设备、不花钱。模型运行库自带的遥测已强制关闭。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
+> **最新检查点：按用户选择“合适的时候主动想起”（`timely_recall`），新增本地 timely-local.0：你说过的时间（“下周三”）在设备上读成日期，节日只给名字、由本机模型按意思找到相关记忆（母亲节 → “我妈很喜欢兰花”）；数据库只给候选、理由和以前提起时你的反应，不决定说不说。“别提了”由你的原话设定、只有你后来的话能解除。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：本地“按意思找经历”（meaning-local.0，API 0.1 之外）
+## 当前唯一工作单元：本地“合适的时候主动想起”（timely-local.0，API 0.1 之外）
+
+- **委托／基线：** 用户在 8ffc768 检查点 `after_semantic_recall` 选择“合适的时候主动想起”（未选真正忘记／保存时自动记下意思／先聊聊）。父提交 `8ffc768b4a357724819703c4e6efac1f90d7ef73`（[评论7060255122](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7060255122)已闭环，不重推／重发）。
+- **实现：** 新增 [timely-local.0 叠加层](services/memory-api/RPC_LOCAL_TIMELY.md)（[timely-cues.mjs](services/memory-api/timely-cues.mjs) 设备端读日期／列节日、[timely-fixture.sql](services/memory-api/sql/timely-fixture.sql)、[timely-request.mjs](services/memory-api/timely-request.mjs)、[timely-rpc-backend.mjs](services/memory-api/timely-rpc-backend.mjs)、[timely-rpc-sql.test.mjs](services/memory-api/timely-rpc-sql.test.mjs)）；verify-sql 白名单加一项。
+- **底线：** 只对能想起且授权 `timely`（默认无人拥有）的记忆；日期必须是当前文字里你说过的字、绑定版本、不悄悄替换；“别提了”只认你的原话，静默中不给候选，只有你在之后说的话能解除，改授权不会让静默失效；回复只给事实（线索、最近 3 次经历），不许带“该不该说”；忘记时日期和相关静默一并清除，静默依据的话被忘记时静默照旧。没有频率上限、提前天数、相关度阈值。
+- **准确验证：** Node v22.22.3；TM01–TM10 **10/0／7776.558825ms**，exit 0，清理确认，网络拒绝 0；TC01–TC04 **4/0／78.506432ms**。47 个变异检出 46 个（剩下的 `eligible_ignores_recallable` 在现有写入路径下为等价变异，见文档）。其他套件不加载本叠加层，未重跑。
+- **如实说明：** 没有接入模型、没有定时调用，不会自己开口；农历节日只到 2030 年；读日期只认列出的说法；小模型会漏（“春节快到了”没找到对的）；TM08 忘记为回滚替身；授权为合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：8ffc768 本地“按意思找经历”（meaning-local.0，API 0.1 之外）（下方“当前／下一步”仅述原时点）
 
 - **委托／基线：** 用户在 c3fd9ed 检查点 `after_relax_rules` 选择“按意思找经历”（未选合适时主动想起／真正忘记／先聊聊），随后在成本说明 `semantic_cost` 中选择本机模型 `local_model`（未选先打通管道／托管接口／先聊聊）。父提交 `c3fd9eda00da52e2c2976b14cbc0031dc855138b`（[评论7059742086](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7059742086)已闭环，不重推／重发）。
 - **实现：** 新增 [services/meaning-embedder](services/meaning-embedder/README.md)（`bge-small-zh-v1.5` int8 ONNX，24 MB 不进 git；`onnxruntime-node` 1.31.1，固定哈希下载与校验）与 [meaning-local.0 叠加层](services/memory-api/RPC_LOCAL_MEANING.md)（[meaning-fixture.sql](services/memory-api/sql/meaning-fixture.sql)、[meaning-request.mjs](services/memory-api/meaning-request.mjs)、[meaning-rpc-backend.mjs](services/memory-api/meaning-rpc-backend.mjs)、[meaning-rpc-sql.test.mjs](services/memory-api/meaning-rpc-sql.test.mjs)）；verify-sql 白名单加一项。
