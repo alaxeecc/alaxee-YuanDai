@@ -1,5 +1,7 @@
 # 本地“确认生效”链路（knowledge.review：confirm / reject）
 
+> **产品方向更新（2026-11-17 用户反馈）：** 用户明确：记忆是经历而不是铁律，亲口说过的话本身就是记忆，不应只有“已确认”才算数，也不需要改标为“已确认”。因此本单元的“确认”只定位为 AI 推断与拒绝内容的技术底座；下文 §3.1 中“以后让读取显示 `user_confirmed`”的设想**不再作为方向**。原则见 [Companion §4.5](../../docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#memory-is-experience)。
+
 **按用户在检查点 `after_local_write` 选择的 `local_review`，已在全新临时 PostgreSQL＋全合成数据上打通“保存 → 确认 → 读取”：** 保存的候选记忆经用户确认后变为 active，现有读取（get/search）即可看到；拒绝则变为 rejected 并阻止同一内容被自动再次提交。不是云端、部署、真实账号或真实数据；其余六个写操作（deprecate／delete／revoke／pause 等）仍未开放。写入后端仍默认关闭。
 
 父提交 `d4305f332f3695534cabb11f980d212a06c52c7a`。改动：[sql/write-fixture.sql](sql/write-fixture.sql)（新增审阅角色、审阅 Client 登记表、审阅记录表与 `apply_review`）、[write-rpc-backend.mjs](write-rpc-backend.mjs)（允许 `knowledge.review` 并核对 receipt），新增 [review-rpc-sql.test.mjs](review-rpc-sql.test.mjs) 与本说明；[verify-sql.mjs](verify-sql.mjs) 白名单加一项。**读取 overlay `read-fixture.sql`、`read_api_fixture.sql`、读取后端 `rpc-backend.mjs`、`run_read`、PI-1.13 `fingerprint.mjs`、宿主、调用器、schema、依赖与 lock 均未改。**
