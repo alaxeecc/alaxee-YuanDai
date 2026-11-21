@@ -1,5 +1,5 @@
 /**
- * Private Node WRITE-backend boundary for knowledge.propose / knowledge.revise ONLY.
+ * Private Node WRITE-backend boundary for knowledge.propose / knowledge.revise / knowledge.review ONLY.
  * No listener, environment discovery, SQL installation, retry or cloud bootstrap. Disabled by default.
  *
  * Outcome rule (never claim "saved" falsely): only an HTTP 200 whose strict-decoded body validates
@@ -24,7 +24,7 @@ export const RPC_WRITE_PROFILE = Object.freeze({
   function: 'write_dispatch',
   gateway_role: 'pi1_memory_rpc_gateway_v1',
   path: '/rest/v1/rpc/write_dispatch',
-  operations: Object.freeze(['knowledge.propose', 'knowledge.revise']),
+  operations: Object.freeze(['knowledge.propose', 'knowledge.revise', 'knowledge.review']),
 });
 export const RPC_WRITE_LIMITS = Object.freeze({
   rpc_request_bytes: RPC_READ_LIMITS.rpc_request_bytes + 1024, // + fixed-size fingerprint object.
@@ -80,6 +80,13 @@ function gatewayTokenShape(token) {
 function receiptConsistent(request, data) {
   if (request.operation === 'knowledge.propose') {
     return data.version === 1 && data.outcome === 'created' && data.lifecycle_state === 'candidate';
+  }
+  if (request.operation === 'knowledge.review') {
+    // A review always creates the next revision; confirm -> active, reject -> rejected. No 'unchanged' path.
+    return data.record_id === request.body.record_id && data.version === request.body.expected_version + 1
+      && (request.body.decision === 'confirm'
+        ? data.outcome === 'confirmed' && data.lifecycle_state === 'active'
+        : data.outcome === 'rejected' && data.lifecycle_state === 'rejected');
   }
   return data.record_id === request.body.record_id
     && (data.outcome === 'unchanged' || data.lifecycle_state === 'candidate');

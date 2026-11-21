@@ -1,8 +1,18 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择 `local_write`，本地“保存／纠正记忆”写入链路已实现并在全新临时 PostgreSQL＋合成数据上验证。** 无云端、真实账号／数据、费用或部署。
+> **最新检查点：按用户选择 `local_review`，本地“确认生效”（knowledge.review）已实现，“保存 → 确认 → 读取”在全新临时 PostgreSQL＋合成数据上打通。** 无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：本地保存／纠正记忆（knowledge.propose / knowledge.revise）
+## 当前唯一工作单元：本地确认生效（knowledge.review：confirm / reject）
+
+- **委托／基线：** 用户在 d4305f3 检查点 `after_local_write` 选择 `local_review`（未选云端准备／体验原型／暂停）；父 `d4305f332f3695534cabb11f980d212a06c52c7a`（[评论7058397057](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7058397057)闭环，不重推／重发）。
+- **实现：** 扩展 [write-fixture.sql](services/memory-api/sql/write-fixture.sql)：独立审阅角色（唯一能把 candidate 变为 active／rejected）、显式 `review` Grant 动作、`review_clients` 用户审阅界面登记、服务端 `review_records` 审阅记录（兼作拒绝标记）与 `apply_review`；[write-rpc-backend.mjs](services/memory-api/write-rpc-backend.mjs) 允许 `knowledge.review` 并核对 receipt；新增 [review-rpc-sql.test.mjs](services/memory-api/review-rpc-sql.test.mjs)、[RPC_LOCAL_REVIEW.md](services/memory-api/RPC_LOCAL_REVIEW.md)；verify-sql 白名单加一项。读取 overlay／读取后端／run_read／fingerprint.mjs 未改。
+- **保证：** 确认后 get/search 可见（WR01/05/06）；模型／代理 Client 不能自我确认（WR03/07）；只确认用户所见版本（WR05/06/09）；重发回放原 receipt、无 unchanged、未知即 UNAVAILABLE（WR04/10/11）；拒绝内容不被自动重提（WR02）。
+- **准确验证：** Node v22.22.3；各一轮 exit0、stderr 空、清理确认：WR01–WR12 **12/0／6199.645292ms**、WS01–WS15 **15/0／4196.605221ms**（因写入 overlay／后端变更重跑）。D／RS 不加载写入部分，未重跑。审阅变异 15 个检出 14 个（未检出者为后端 receipt 二次核对，与共享契约校验器完全重叠，等价变异）；写入原 12 个变异重跑全部检出。
+- **如实说明：** 确认后依据仍显示原声明值（如 user_stated），未改标 `user_confirmed`——契约要求其附 Evidence，而切片无 Evidence 表、读取拒绝非空 evidence_refs；确认事实只记在服务端未公开的 review_records。拒绝标记仅精确内容匹配。审阅 Client 登记与 review 授权为合成管理员数据，真实认定／登记／撤销流程是上线门槛。
+- **保全与未做：** 不读／哈希 data/，无真实账号／密钥／数据库，无资源／费用／部署；其余六个写操作未开放；Evidence／Source 存储与读取未实现。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：d4305f3 本地保存／纠正记忆（knowledge.propose / knowledge.revise）（下方“当前／下一步”仅述原时点）
 
 - **委托／基线：** 用户在 69a3bc9 检查点 `next_product_direction` 选择 `local_write`（未选云端准备／体验原型／暂停）；父 `69a3bc9ce880e3ce40216ac6d73e3a4db8b41d8d`（[评论7058040788](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7058040788)闭环，不重推／重发）。
 - **实现：** 新数据库 overlay [write-fixture.sql](services/memory-api/sql/write-fixture.sql)（叠加在未改动的读取 overlay 上，独立最小权限写入角色、Owner 锁、已用键＋最小 receipt、版本核对）；宿主侧 [write-rpc-backend.mjs](services/memory-api/write-rpc-backend.mjs)（默认关闭、单次发送不重试、严格回复校验、发送后未知即 UNAVAILABLE）；测试 [write-rpc-sql.test.mjs](services/memory-api/write-rpc-sql.test.mjs)。读取路径、PI-1.13、宿主、调用器、schema、依赖均未改。详见[写入说明](services/memory-api/RPC_LOCAL_WRITE.md)。
@@ -11,6 +21,7 @@
 - **如实说明：** 保存的是候选，现有读取只显示 active，故暂不可见；纠正已生效记忆会使其回到候选（契约 revised⇒candidate），生效需尚未开放的 review。来源引用授权未实现（非空即拒绝）。桥接是测试序列化，不是 PostgREST／网络；本地事务原子性不等于可靠托管写入。
 - **保全与未做：** 不读／哈希 data/，无真实账号／密钥／数据库，无资源／费用／部署；其余七个写操作未开放。
 - **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+- **交付后（d4305f3 已交付，[评论7058397057](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7058397057)）：** 用户在 `after_local_write` 选择 `local_review`，见上方当前单元。
 
 ## 已交付历史：cc749d7 有界本地停机＋69a3bc9 文档检查点（下方“当前／下一步”仅述原时点）
 

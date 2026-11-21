@@ -1,5 +1,7 @@
 # 本地“保存／纠正记忆”写入链路（knowledge.propose / knowledge.revise）
 
+> **后续单元：** `knowledge.review`（确认／拒绝）已在 [RPC_LOCAL_REVIEW.md](RPC_LOCAL_REVIEW.md) 开放；下文“review 尚未开放”等表述仅指本单元交付时点。
+
 **按用户在检查点 `next_product_direction` 选择的 `local_write`，已在全新临时 PostgreSQL＋全合成数据上实现并验证两项写入：保存（propose）与纠正（revise）。** 不是云端、部署、真实账号或真实数据；不开放其余七个写操作（review／deprecate／delete／revoke／pause 等）。写入后端默认关闭。
 
 父提交 `69a3bc9ce880e3ce40216ac6d73e3a4db8b41d8d`。新增 [sql/write-fixture.sql](sql/write-fixture.sql)、[write-rpc-backend.mjs](write-rpc-backend.mjs)、[write-sql-fixtures.mjs](write-sql-fixtures.mjs)、[write-rpc-sql.test.mjs](write-rpc-sql.test.mjs) 与本说明；[verify-sql.mjs](verify-sql.mjs) 白名单加一项。**读取 overlay `read-fixture.sql`、读取后端 `rpc-backend.mjs`、PI-1.13 `fingerprint.mjs`、宿主、调用器、schema、依赖与 lock 均未改。**
