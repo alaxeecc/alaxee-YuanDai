@@ -6,7 +6,7 @@
 
 ## 使用与返回值
 
-需要 Node.js 22+，以及[契约包](../../contracts/memory-api/package.json)已有锁定依赖。本轮复用已安装依赖，未安装／升级。当前模块依赖仓库内公开 Schema／manifest 的读取，不是独立发布的 npm 包，也不是浏览器／手机／MCP SDK。
+需要 Node.js 22+，以及[契约包](../../contracts/memory-api/package.json)已有锁定依赖。初版复用已安装依赖；本次 1 MiB 兼容单元在发现依赖缺失并取得有界恢复批准后，仅恢复三份既有 lock 的九个必要包，未升级或改 manifest／lock，详见[共享解码器验证](../../contracts/memory-api/raw-json/README.md#5-复现与实际证据)。当前模块依赖仓库内公开 Schema／manifest 的读取，不是独立发布的 npm 包，也不是浏览器／手机／MCP SDK。
 
 ```js
 import { createMemoryApiClient, MemoryApiClientError } from './clients/memory-api/client.mjs';
@@ -42,15 +42,30 @@ try {
 | `submission:not_sent` | 本次调用在配置／预校验或传输前已停止；不代表过去同键调用从未执行 |
 | `submission:unconfirmed` | 已调用传输，断网／超时／中止／坏响应无法证明远端未提交；不宣称回滚、不清 pending、不自动重发或换键 |
 | 完整有效成功 DTO | 只表示收到符合契约的服务回复；不是 SDK 独立验证了当前权限、数据库持久性／幂等或恢复完整性 |
-| 字节预算 | 请求沿用 262144 bytes；**本调用器首版响应上限为 262144 bytes，低于服务契约 1048576 bytes**。这是复用冻结解码器的显式窄 profile；超限报 `RESPONSE_TOO_LARGE`，不截断、删项或改写旧解码器。完整 1 MiB 客户端支持仍待扩展 |
+| 字节预算 | 请求仍为 **262144 bytes**；响应已与契约对齐到 **1048576 bytes（1 MiB）**，仅使用共享核心的固定响应入口。声明长度只接受无前导零的 1–7 位十进制正整数且不得超限；缺失时仍累计实际 bytes，有声明则在 EOF 核对实际长度。超限 `RESPONSE_TOO_LARGE`、不匹配 `INVALID_RESPONSE`；不截断、删项或放宽树／字符串预算，不接受调用方指定容量 |
 | 期限／取消 | 传输与接收共用默认 30 秒绝对期限，可信配置允许 1..60000 ms。使用取消信号、定时器与单调检查，迟到结果不发布并尝试取消流；不强制远端 SQL 回滚，也不抢占阻塞 JS 或保证任意自定义传输真正停止 |
 | 其他边界 | 每调用的 bytes／期限约束，不是进程级并发／CPU／内存沙箱；fetch 的标准化 Headers 不是原始入口完整性证明。配置、原生 fetch／依赖、时钟和同进程代码仍属可信基础 |
 
 客户端只调用受控 Memory API，不直接连接 Supabase Data API、创建数据库或改变认证／RLS／函数权限。官方 HTTPS／RPC 后端仍须完成真实身份／角色、入口、事务 ACK、治理与恢复的适配；此单元没有以 mock 把这些缺口记成通过。新资源、费用、真实数据、部署和 PI-2 仍分别守原门禁；Start／个人网站不变。
 
-## 本轮实际验证
+## 本次固定 1 MiB 响应验证
 
-确认 Node 命令存在后，在仓库根执行：
+现已从共享核心选择固定 `RESPONSE_LIMITS`／`createResponseJsonDecoder()`，原请求导出仍是 256 KiB；两者都不能由配置传入任意限额。Content-Length 同时放宽到**有界七位数字**而非只修改容量常量；严格 EOF、声明／实际长度、UTF-8／重复键／数值词法、结构预算、DTO／交换检查和期限／取消／不重试逻辑不变。
+
+Node v22.22.3；在无业务／凭据环境的白名单子进程中实际执行（完整环境和六项语法命令见[共享验证记录](../../contracts/memory-api/raw-json/README.md#5-复现与实际证据)）：
+
+```sh
+node --import ./contracts/identity/supabase-es256/network-guard.mjs \
+  --test --test-concurrency=1 --test-reporter=tap --test-timeout=10000 clients/memory-api/client.test.mjs
+```
+
+**C01–C18：18 passed／0 failed／0 cancelled／0 skipped／0 todo，exit 0，780.106475 ms**；stderr 0，signal/error=null。C14 实际 get/search DTO 各超过 1,000,000 bytes，以跨旧上限分块流核对有七位长度／无长度两条路径；C15 在旧上限后放重复转义键／精度反例／坏尾部；C16 保持大 JSON 无 EOF 的不发布／超时；C17 核请求仍拒绝 >256 KiB；C18 核非规范／不匹配／超限声明。原 C09 的精确边界／一 byte 超限现在对应 1 MiB，而不是只验证小前缀；其他原方法保留。
+
+共享请求／响应方法、RPC 方法均各自单列，不混加历史结果；本次只跑四份直接相关测试，不运行历史完整 runner、无关绿套件、PG／RCD 或 CI。仅注入合成 fetch／流，无真实服务、业务云账号／JWT、数据库或部署。容量变大最多是传输兼容，不能证明权限、持久化或远端取消。
+
+## 初版实际验证（历史；C01–C13）
+
+以下为初版原时点，非本次 1 MiB 单元新跑的命令／成绩。确认 Node 命令存在后，在仓库根执行：
 
 ```sh
 NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 node --check clients/memory-api/client.mjs

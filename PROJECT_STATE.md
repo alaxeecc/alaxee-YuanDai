@@ -1,5 +1,19 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> **最新检查点：完整 1 MiB 严格响应兼容，仓库实现／直接相关合成验证完成；原固定分支 Draft 交付。** 既有 Node Memory API 调用器与 RPC 后端的响应现为 **1,048,576 bytes**，请求仍 **262,144 bytes**。共享严格核心、完整 EOF／长度、词法／结构与不重试边界保留；这是传输兼容，不是托管连通、业务当前授权或部署准入。
+
+## 当前唯一工作单元：固定请求 256 KiB／响应 1 MiB（实现及针对性验证完成）
+
+- **批准／基线：** `memory_api_full_response_scope → continue_recommended` 明确授权最小共享 parser 重构、两个既有响应路径、必要文档／直接相关合成测试、独立提交及同分支 Draft；父 `563cb4dc6a5b9413b5e886a623f2b116b6ca2e09`，固定 `arena/07d7ea5f-alaxee-personal-intelligence`，原 PR7 OPEN／Draft／base main。此前索引／ref 对账和 563／RCD 交付均已闭环；[原评论7055709337](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7055709337)不重发，RCD 不重跑。
+- **依赖停点及有界恢复：** 初检四个必要 import 均 MODULE_NOT_FOUND，三处 node_modules 缺失，未用 stub／跳过校验或拿历史成绩替代。`memory_api_response_dependency_restore → restore_locked_dependencies` 随后仅允许三模块原 lock 的必要九包；在自有临时副本以空 npm config／隔离 HOME-cache／白名单环境执行 `npm ci --include=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org --fetch-retries=0 --userconfig=… --globalconfig=… --cache=…` 三次，各 exit0。只搬入核对后的包、不覆盖证据，自有安装目录已清理；无升级、六 manifest／lock 变化、PG／Miniflare 或无关安装。确切版本／参数见[共享说明](contracts/memory-api/raw-json/README.md#5-复现与实际证据)。
+- **实际改动：** 原 decode.mjs 内私有固定 profile factory 共用同一严格算法；原 `LIMITS`／`decodeRawJson`／`createRawJsonDecoder` 名称签名与 256 KiB 行为保留，新增固定 `RESPONSE_LIMITS`／`decodeResponseJson`／`createResponseJsonDecoder`，无任意调用方限额。只切换原 Node client／RPC backend 的响应 collector／cap，并修正两处 Content-Length 为无前导零的有界 1–7 位正整数，仍需 ≤cap／实际累计／完整 EOF／声明匹配。没有新增调用器、网络入口、API operation 或 HTTP 服务。
+- **严格性／业务不变：** intrinsic byte profile／快照、fatal UTF-8／BOM、解码后重复键、十进制数值精度、深冻结、20000 nodes／深度32／每容器128／字符串16384 code points、终止状态／collector 清理全部保留；静态逐字比较确认原算法仅被固定 profile 包裹。两路径原 Schema／exchange、deadline／abort／一次发送不重试保持，超时不证明远端 rollback。RPC 默认关闭、active get/search 与另外九操作禁用不变；原 request adapter／validator／Schema／SQL／身份／权限／registry／RCD 源与历史报告不改。
+- **实际验证：** Node v22.22.3；六个本次可执行模块 `node --check` 均 exit0。四份直接相关测试各只一轮：J01–J48 **48/0／807.511688ms**，新增 FJ01–FJ12 **12/0／654.637962ms**，C01–C18 **18/0／780.106475ms**，R01–R21 **21/0／1076.815235ms**；各 exit0／cancelled-skipped-todo-stderr 全0／signal-error=null，ID与数量精确核对，测试公开输入及六 manifest 前后指纹不变。真实 JSON／get-search DTO >1,000,000 bytes 跨旧 cap 分块通过，七位声明／无声明、精确1MiB／额外1byte、长度不符、旧cap后重复键／失真数字／坏UTF-8／尾随文档、结构预算／冻结／无EOF／取消／请求仍256KiB均覆盖。实际官方SDK／jose／validator未替换；网络tripwire预载，新response及RPC after各断言尝试0，不是OS沙箱。不与旧成绩相加。
+- **未做／权限保持：** 不重跑历史完整 runner／无关绿套件、PG／Miniflare／RCD／CI，不读或哈希 data/，不重建／上传旧 ignored 证据；本单元没有真实 Cloudflare／Supabase 账号、Auth/session/JWT/JWKS/key/Secrets／业务记忆或目标数据库访问，没有资源／付款／升级／部署。新证据限本单元 ignored 前缀，依赖／原始日志不进 Git。下方历史越界读七文件的事实保留，不据本单元零 data 读取抹除。公开问询仍 MANUAL_HANDOFF_PAUSED_UNCONFIRMED，不查／补发／换渠道或派用户查帖。
+- **交付／下一停点：** 本单元按原批准在当前固定分支独立 commit／普通 push，以原 Draft PR7 的一次新评论及独立精确 GET 记录实际 SHA／结果；原 PR 正文／历史评论保持，非新堆叠 PR、不 main／force-push／Ready／合并／部署。完成后等待本次 diff／证据复审，不自动扩到真实接通。真实 Access／双禁缓存 Hyperdrive／完整 ACL-RLS／旧入口排除、当前权威／连续性／恢复／长期费用仍未建立；已连接 app 不授账号权限，付款信息是停点。原 pending／sealed-unreleased、用户权限／B／native／strict／允许在途窗口与生产flags false不变；整个 PI-1／PI-2／完整十一操作／单一伙伴产品体验仍未验收。
+
+## 已交付历史：563cb4d 本地数据库切片（以下“当前／下一步”仅述各原时点）
+
 > 最新检查点：[标准驱动的本地数据库切片](services/memory-api/REGISTRY_CONTROL_DATABASE_LOCAL.md)首轮 RCD01–09 **9pass／0fail／0cancelled／0skipped／exit0／17039.920263ms，cleanup=true**。实际隔离 Worker／私有 DO／原日志与 SQLite，经标准 pg／pg-cloudflare／CloudflareSocket、两个原生本地 Hyperdrive binding 模型和 raw-byte loopback→Unix relay 到全新 PG17.11；不是旧 Node SQL MOCK 桥。**`LOCAL_PG_BINDING_MODEL_VERIFIED / SYNTHETIC_ACCESS / HOSTED_ADMISSION_NOT_ESTABLISHED`**：托管禁缓存／TLS／池／无隐式重放、真实人类来源与生产准入仍未建立。
 >
 > 保全 wrapper 曾越出模块白名单，前后各一次读取7份既有数据文件字节计算摘要；未解析／显示／修改、未把内容用于测试库或上传，但仍是超范围读取。已报告并暂停，用户选择 `registry_control_database_scope_containment → continue_recommended` 后，**仅按模块白名单静态复核／如实文档／当前分支 Draft 交付收尾，不再读 data/、不重跑绿轮，也不扩大数据权限**。详见新说明，不能称本轮完全未接触既有数据。

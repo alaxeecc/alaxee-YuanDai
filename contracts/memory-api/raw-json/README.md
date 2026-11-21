@@ -4,14 +4,18 @@
 
 前置：[PI-1.6 parsed get/search](../../identity/READ_API.md)、[保护规格](../../../docs/architecture/PI_1_3_DATA_PROTECTION.md)、[T-01/准入](../../../docs/architecture/PI_1_3_RELEASE_GATES.md)。当前工作与权限见 [PROJECT_STATE](../../../PROJECT_STATE.md)。
 
+> **本次扩展：固定请求 256 KiB／响应 1 MiB。** 私有共享 parser 核心仍放在原 `decode.mjs`，不扩大旧请求入口或历史 runner 的复制清单。新增固定响应入口仅接到[既有 Node 调用器](../../../clients/memory-api/README.md)和[既有 RPC 后端](../../../services/memory-api/README.md)的响应路径；不增加调用器、操作、网络入口或部署。新结果见第 5 节前半；原 PI-1.10 报告／破坏对照是**历史证据**，不当作本次源码的新运行结果。
+
 ## 1. 文件与返回值
 
 | 文件/入口 | 职责 |
 |---|---|
-| [decode.mjs](decode.mjs) — `decodeRawJson(bytes)` | 有界字节快照、fatal UTF-8、完整单文档 JSON、重复键与数值词法检查；成功返回深冻结的 `value` |
-| `createRawJsonDecoder()` | 同步 `write(chunk)` / `finish()` / `abort()`，固定容量收集；只在显式 finish 解码 |
+| [decode.mjs](decode.mjs) — 原 `LIMITS` / `decodeRawJson(bytes)` / `createRawJsonDecoder()` | 固定 **262144-byte 请求 profile**；原导出名称／签名／行为保留，有界字节快照、fatal UTF-8、完整单文档、重复键／数值词法、深冻结 |
+| 同文件新增 `RESPONSE_LIMITS` / `decodeResponseJson(bytes)` / `createResponseJsonDecoder()` | 固定 **1048576-byte 响应 profile**；复用同一私有核心，只增加原始字节容量，不放宽任何结构／词法门 |
+| 两种 collector | 同步 `write(chunk)` / `finish()` / `abort()`，按固定 profile 收集；只在显式 finish 解码；无可由调用方指定的预算或导出的通用 factory |
 | [request.mjs](request.mjs) — `decodeMemoryRequest(bytes)` / `createMemoryRequestDecoder()` | 上述边界后复用原 `validateRequest`；成功仅返回深冻结的 `request`，失败提供固定契约错误 |
 | [fixtures.mjs](fixtures.mjs)、[test.mjs](test.mjs) | 纯公开合成输入；J01–J48，不读取运行数据 |
+| [response.test.mjs](response.test.mjs) | FJ01–FJ12：固定响应 profile、真实大 JSON、旧上限后的恶意词法、精确字节／结构预算与生命周期 |
 | [verify_pi110.mjs](../../../scripts/verify_pi110.mjs) / [机器报告](../../../docs/verification/pi110-validation.json) | 固定输入副本、严格发现/汇总、实际源码破坏及异常注入、指纹/清理 |
 
 所有结果均有 **`authorization_granted:false`**。`valid:true` 仅表示字节/JSON/请求形状通过，不表示已认证、来源可信、允许保留/读取/写入或可发布。十一种契约请求形状都能预校验，不等于启用十一种操作；没有 `dispatch` 回调或可注入业务处理器。
@@ -25,6 +29,7 @@
 | 边界 | 固定上限/规则 |
 |---|---|
 | 原始请求 | **262144 字节（256 KiB）**，先检查再复制/UTF-8 解码；空白、转义原文全部计入，不靠重新序列化估算 |
+| 原始响应 | **1048576 字节（1 MiB）**，同样在复制／UTF-8 前限额；不是根据请求参数放大预算 |
 | 值节点 | **20000**，包括完整 envelope、对象/数组和 primitive；键名不另算值节点 |
 | 深度 | 根为 **0**，最大 **32**；不是仅 payload 深度 |
 | 每个对象/数组 | 最多 **128** 个成员/元素；请求专用字段再受原 Schema 更小预算约束 |
@@ -48,7 +53,7 @@
 
 ## 3. 分块状态与失败边界
 
-`write` 每次先验证 byte profile 和**累计实际字节数**，再复制。首个非空块时惰性分配一个 256 KiB backing buffer，不保存随块数增长的片段列表；调用方可以立即复用/修改输入块。UTF-8、转义、数字或属性名可跨任意分块，只有 `finish()` 才解析整份内容。
+`write` 每次先验证 byte profile 和**累计实际字节数**，再复制。首个非空块时按所选固定入口惰性分配一个 256 KiB（请求）或 1 MiB（响应）backing buffer，不保存随块数增长的片段列表；调用方可以立即复用/修改输入块。UTF-8、转义、数字或属性名可跨任意分块，只有 `finish()` 才解析整份内容。
 
 - `write` 成功只返回 `{valid:true,state:"receiving",authorization_granted:false}`，不提前发布一个看似完整的 JSON 前缀。
 - 完整、可信 EOF 才调用一次 finish；超限/坏块、finish 或 abort 后均终止，后续调用固定 `BODY_STATE_INVALID`，不能返回缓存的已接受请求或复活前缀。
@@ -70,7 +75,53 @@
 
 原 validator、Schema、operations、fixtures、package/lock 均不改；本库也不计算来源/独立确认或 Knowledge View。不能通过预校验启用 PI-1.6 非空 Source/Evidence/verification_at，不能将 [PI-1.9 View](../knowledge-view/README.md) 摘成旧 Record 绕回旧 API。
 
+响应入口返回的是原严格解码结果，不自动形成 API DTO／授权。既有两个消费者继续做完整契约／交换检查；Node 调用器将字节超限映射为 `RESPONSE_TOO_LARGE`、其他坏响应为 `INVALID_RESPONSE`，RPC 后端保持坏响应 `INTEGRITY_ERROR`。请求适配器上表的未关联错误／HTTP 提示不因此改变。
+
 ## 5. 复现与实际证据
+
+### 本次固定 1 MiB 响应兼容
+
+批准范围为 `memory_api_full_response_scope → continue_recommended`。初检四个必要 import 均 `MODULE_NOT_FOUND`，没有先跑失败测试或绕过校验；随后 `memory_api_response_dependency_restore → restore_locked_dependencies` 仅批准从 `contracts/memory-api`、`contracts/identity`、`services/memory-api` 三份既有 lock 恢复必要包。实际恢复九包：Ajv 8.20.0、ajv-formats 3.0.1、fast-deep-equal 3.1.3、fast-uri 3.1.9、json-schema-traverse 1.0.0、require-from-string 2.0.2、jose 6.2.17、@supabase/postgrest-js 2.119.0、tslib 2.8.1。
+
+为避免 `npm ci` 清理现有 ignored 证据，实际在本单元自有临时目录分别复制原 package／lock，以空 npm user/global config、隔离 HOME／cache 和白名单环境执行三次下列命令；各 exit 0。核对锁定身份／版本与原 manifest 字节后，只搬入必要依赖，不覆盖已有文件；自有安装临时目录已核实清理。安装输出仅额外带 npm 新版本提示，**未运行升级**。六份 manifest／lock 均不变，不安装 PG／Miniflare，不重建已关闭单元的证据。
+
+```sh
+npm ci --include=dev --ignore-scripts --no-audit --no-fund \
+  --registry=https://registry.npmjs.org --fetch-retries=0 \
+  --userconfig="$emptyUserConfig" --globalconfig="$emptyGlobalConfig" --cache="$ownedCache"
+```
+
+下面是本轮四个独立测试进程的实际参数与白名单环境；Node v22.22.3 路径 `/usr/local/bin/node`。在仓库根依次执行（仅从同一原始测试文件发现对应方法，不运行旧完整 runner）：
+
+```sh
+for file in \
+  contracts/memory-api/raw-json/test.mjs \
+  contracts/memory-api/raw-json/response.test.mjs \
+  clients/memory-api/client.test.mjs \
+  services/memory-api/rpc-backend.test.mjs
+do
+  env -i PATH=/usr/local/bin LANG=C.UTF-8 TZ=UTC NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 \
+    /usr/local/bin/node --import ./contracts/identity/supabase-es256/network-guard.mjs \
+    --test --test-concurrency=1 --test-reporter=tap --test-timeout=10000 "$file"
+done
+```
+
+| 本次直接相关方法 | pass / fail | TAP duration_ms |
+|---|---|---:|
+| J01–J48（共享核心影响的原请求方法） | 48 / 0 | 807.511688 |
+| FJ01–FJ12（新增响应 profile） | 12 / 0 | 654.637962 |
+| C01–C18（原调用器＋5 个新增方法） | 18 / 0 | 780.106475 |
+| R01–R21（实际官方 SDK／jose＋5 个新增方法） | 21 / 0 | 1076.815235 |
+
+四进程均 **exit 0，cancelled/skipped/todo/stderr 全 0，signal/error=null**，发现 ID／数量逐一核对；不与历史成绩相加。相同白名单环境另对 `decode.mjs`、`response.test.mjs`、client 源／测试、RPC 源／测试分别执行 `/usr/local/bin/node --check <file>`，六项 exit 0。公开输入／六 manifest 的前后指纹一致；静态逐字比较确认原 parser 算法仅被私有固定 profile factory 包裹，没有换成宽松 JSON.parse。新响应／RPC 测试的 after hook 各断言网络尝试 0；四进程均预载原网络 tripwire，但这不是 OS 沙箱。
+
+覆盖不只补空白：FJ03 的真实 JSON 内容超过 1,000,000 bytes，C14／R17 的 get/search DTO 也各超过 1,000,000 bytes，以跨旧 256 KiB 边界的多块流、七位声明长度及无声明两种方式完整返回。原 C09／R10 现在在 1,048,576 bytes 精确边界接受，额外一 byte 整条拒绝；FJ02／08 另核 one-shot／累计上限及失败终止。重复／转义等价键、精度损失、坏 UTF-8、尾随文档均放到旧上限之后仍拒绝；节点 20000、深度 32、成员 128、字符串 16384 code points、冻结／快照／终止状态、EOF／长度不符／期限／取消／一次发送及请求 256 KiB 都保留。
+
+未运行 PI-1.10 的完整破坏 runner、其他未受影响旧 suite、PG／Miniflare／RCD、CI、真实 HTTP／账号／数据库、托管准入或部署。旧 runner 的复制清单／源码破坏 anchor 保留，但未以静态核对冒充其新运行结果。仅做传输容量兼容；不是来源／权限／持久性／远端回滚或产品验收。新证据留在 ignored 的本单元命名前缀，不提交依赖／安装包／原始日志或历史证据；交付为当前固定分支独立提交及原 Draft PR。
+
+### PI-1.10 初版（历史，非本次重跑）
+
+以下命令／时间／48 方法与 13 对照仅描述原提交时点，不因本次共享核心变化被重新认证。
 
 先审阅脚本并确认 Node 22+ 存在；从仓库根运行：
 
@@ -102,6 +153,8 @@ NODE_DISABLE_COMPILE_CACHE=1 NODE_OPTIONS= node scripts/verify_pi110.mjs --repor
 开发中首轮 48 方法通过后，静态复审发现尾零正则潜在反复回溯，改成线性扫描并补满字节预算的长系数反例；未虚构为先失败测试。随后新增 J42 的改原型伪装数组/共享 backing 反例，定向实际退出 1（观察到 JSON_SYNTAX_INVALID 而非入口 RAW_INPUT_INVALID），补内建元素/ArrayBuffer brand 门后保留反例。上述正式完整运行覆盖全部可执行修改；不删除断言、不接受 skip、不重跑未变化旧套件。
 
 ## 6. 未做与下一依赖
+
+> 以下保留初版的未做项／下一依赖、发布前静态数字和原 Draft PR #6，均为历史时点，不是本次重新统计或重交付。当前单元只完成两个既有响应路径的 1 MiB 严格兼容；实际下一停点是本次 diff 复审及仍未建立的托管准入，当前分支／Draft PR #7 以 PROJECT_STATE 与 GitHub 为准。
 
 没有 HTTP 请求/头/状态实际发送、TLS、网络最终发送与撤权原子性、真实登录/配对/刷新、敏感过滤、Grant/来源/Evidence 当前授权、请求路由/写入/幂等 ledger/独立治理、存储/删除/备份恢复/迁移、云端/模型调用、用户电脑/Windows/Cline 验收或伙伴应用。代码不读取真实记忆/私有检查点，不执行任何 payload 文本。整个 PI-1、G03 与 R 门禁未因本单元完成。
 

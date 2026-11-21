@@ -327,3 +327,71 @@ test('R16 identity expiry during a backend call is rechecked before publication'
   rejected(await api.dispatch(bytes(request), authorization), 'UNAUTHENTICATED', request);
   assert.equal(sends, 1);
 });
+
+// Full-response extension: original R01-R16 above are preserved verbatim.
+function largeRpcExample(operation = 'knowledge.get') {
+  const value = example(operation), item = value.response.data.item ?? value.response.data.items[0];
+  item.payload = { chunks: Array.from({ length: 62 }, (_, i) => String.fromCharCode(65 + i % 26).repeat(16384)), late: 1 };
+  assert(validateExchange(value.request, value.response).valid);
+  const size = bytes(value.response).length;
+  assert(size > 1000000 && size < LIMITS.response_bytes);
+  return value;
+}
+
+test('R17 genuine large get/search DTOs traverse the actual SDK once and remain complete', async () => {
+  assert.equal(LIMITS.request_bytes, 262144); assert.equal(LIMITS.rpc_request_bytes, 266240);
+  assert.equal(LIMITS.response_bytes, 1048576);
+  for (const operation of ['knowledge.get', 'knowledge.search']) {
+    const { request, response: expected } = largeRpcExample(operation), encoded = bytes(expected);
+    for (const declared of [String(encoded.length), null]) {
+      let sends = 0;
+      const stream = new ReadableStream({ start(c) {
+        for (const part of [encoded.subarray(0, 262143), encoded.subarray(262143, 262145), encoded.subarray(262145)]) c.enqueue(part);
+        c.close();
+      } });
+      const api = await backend(() => { sends++; return response(expected, { body: stream, headers: { 'content-length': declared } }); });
+      const actual = await api.dispatch(bytes(request), authorization);
+      assert.deepEqual(actual, expected); assert.equal(sends, 1);
+      assert(Object.isFrozen((actual.data.item ?? actual.data.items[0]).payload.chunks));
+    }
+  }
+});
+
+test('R18 the real SDK never sees malformed JSON or lossy numbers hidden beyond 256 KiB', async () => {
+  const { request, response: expected } = largeRpcExample(), text = JSON.stringify(expected);
+  assert(text.indexOf('"late":1') > 262144);
+  const duplicate = text.slice(0, -1) + ',"sta\\u0074us":"ok"}';
+  const rounded = text.replace('"late":1', '"late":1.0000000000000001');
+  for (const body of [duplicate, rounded, text + '{}', Buffer.concat([bytes(text), Buffer.from([0xe2, 0x82])])]) {
+    let sends = 0;
+    const api = await backend(() => { sends++; return response(expected, { body }); });
+    rejected(await api.dispatch(bytes(request), authorization), 'INTEGRITY_ERROR', request); assert.equal(sends, 1);
+  }
+});
+
+test('R19 a large complete JSON prefix without EOF cannot bypass the original deadline or no-retry rule', async () => {
+  const { request, response: expected } = largeRpcExample(); let sends = 0, cancelled = false;
+  const stream = new ReadableStream({ start(c) { c.enqueue(bytes(expected)); }, cancel() { cancelled = true; } });
+  const api = await backend(() => { sends++; return response(expected, { body: stream }); }, { timeoutMs: 60 });
+  rejected(await api.dispatch(bytes(request), authorization), 'UNAVAILABLE', request);
+  await settle(); assert.equal(sends, 1); assert.equal(cancelled, true);
+});
+
+test('R20 request raw bytes remain capped before identity, credentials or SDK transport', async () => {
+  const { request } = example(); const text = JSON.stringify(request);
+  const oversized = bytes(text + ' '.repeat(LIMITS.request_bytes + 1 - Buffer.byteLength(text)));
+  let sends = 0, secrets = 0;
+  const api = await backend(() => { sends++; }, { credentials: () => { secrets++; return { apiKey, gatewayToken: gateway() }; } });
+  rejected(await api.dispatch(oversized, authorization), 'INVALID_REQUEST');
+  assert.equal(secrets, 0); assert.equal(sends, 0);
+  await assert.rejects(backend(() => {}, { response_bytes: Infinity }), { message: 'INVALID_RPC_CONFIGURATION' });
+});
+
+test('R21 bounded seven-digit lengths still reject malformed, mismatched and oversized declarations', async () => {
+  const { request, response: expected } = example();
+  for (const length of ['01048576', '+1048576', '1048576.0', '1e6', '1048576,1048576', '1048576', '1048577', '9999999']) {
+    let sends = 0;
+    const api = await backend(() => { sends++; return response(expected, { headers: { 'content-length': length } }); });
+    rejected(await api.dispatch(bytes(request), authorization), 'INTEGRITY_ERROR', request); assert.equal(sends, 1);
+  }
+});

@@ -14,6 +14,7 @@
 | [validate.mjs](validate.mjs) | Ajv 严格结构校验 + 有界 JSON、时间区间、页内顺序/唯一性与请求响应绑定；只返回固定诊断码 |
 | [test.mjs](test.mjs)、[verify_pi12.mjs](../../scripts/verify_pi12.mjs) | 单元测试；固定白名单副本、指纹和故意失败对照的离线 runner |
 | [idempotency/README.md](idempotency/README.md) | PI-1.13 新增严格 raw mutation 的 RFC 8785/SHA-256 与版本化 HMAC 元数据前置；无权限/ledger/receipt/写入或 HTTP 集成 |
+| [raw-json/README.md](raw-json/README.md) | 共享严格字节 parser，固定请求 262144／响应 1048576 bytes；既有 Node 调用器与 RPC 后端已接入响应 profile，原请求入口不放宽 |
 
 需要已确认存在的 **Node.js 22+ / npm**；以下从仓库根运行，仅下载公开的固定开发依赖。安装禁止 lifecycle scripts，不添加现有九工具的生产依赖。`node_modules/` 与 `.scratch/` 均被本目录忽略。
 
@@ -72,7 +73,9 @@ Record 另有服务端 owner_id/record_id/revision_id/version、sensitivity、ev
 - 输入拒绝 NUL、未配对 surrogate、非 JSON JS 值；JSON 子数组/对象最多 128 项，字符串最多 16384 字符，extensions 最多 16 个 `namespace:key`。title 最长 200，query 最长 512；非空不等于自动 trim 或 Unicode 归一化。
 - 辅助校验器限制整棵值树深度 32（根为 0）、值节点 20000；请求 UTF-8 序列化预算 262144 字节，响应 1048576。超限明确失败，不截断内容。未来 HTTP 层须在解析前另限**原始字节数**并严格拒绝重复键、精度不安全的数值词法。
 
-**明确限制：**本校验器输入是已解析 JS/JSON 值，不是无损 JSON parser；JSON.parse 之前的重复属性、数字词法舍入、HTTP header/状态码/认证、流式读限额都未验证。对象树防御也不是针对同进程恶意 JavaScript Proxy 的沙箱。extensions/payload 中看似权限或命令的文本仍是数据，不能执行、自授权或绕过独立敏感过滤；本单元没有实现敏感信息检测器。
+现有 [Node 调用器](../../clients/memory-api/README.md)与 [RPC 后端](../../services/memory-api/README.md)的响应路径已用[固定 1 MiB 严格 raw profile](raw-json/README.md)，在完整 EOF 后检查 UTF-8、重复键、数值词法与原始 bytes，再做本包原校验；两处声明长度门也支持有界七位数并核对实际长度。请求仍为固定 256 KiB，不新增 HTTP 服务／操作或放宽当前授权。
+
+**明确限制：**本校验器输入是已解析 JS/JSON 值，不是无损 JSON parser；JSON.parse 之前的重复属性、数字词法舍入、HTTP header/状态码/认证、流式读限额都不是该 parsed-value 校验器本身的职责。对象树防御也不是针对同进程恶意 JavaScript Proxy 的沙箱。extensions/payload 中看似权限或命令的文本仍是数据，不能执行、自授权或绕过独立敏感过滤；本单元没有实现敏感信息检测器。
 
 ## 4. 版本、no-op 与幂等
 

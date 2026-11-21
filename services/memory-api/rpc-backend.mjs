@@ -2,7 +2,7 @@
 import { PostgrestClient } from '@supabase/postgrest-js';
 import { createSupabaseEs256Verifier } from '../../contracts/identity/supabase-es256/verifier.mjs';
 import { decodeMemoryRequest } from '../../contracts/memory-api/raw-json/request.mjs';
-import { LIMITS, decodeRawJson, createRawJsonDecoder } from '../../contracts/memory-api/raw-json/decode.mjs';
+import { decodeRawJson, RESPONSE_LIMITS, createResponseJsonDecoder } from '../../contracts/memory-api/raw-json/decode.mjs';
 import { manifest, validateExchange } from '../../contracts/memory-api/validate.mjs';
 
 // Candidate DB contract, NOT an assertion that these roles/functions exist or have been authorized.
@@ -16,7 +16,7 @@ export const RPC_READ_PROFILE = Object.freeze({
 export const RPC_READ_LIMITS = Object.freeze({
   request_bytes: manifest.transport.request_bytes_max,
   rpc_request_bytes: manifest.transport.request_bytes_max + 4096,
-  response_bytes: LIMITS.raw_bytes, // Explicit narrow profile: NOT the public service's full 1 MiB.
+  response_bytes: RESPONSE_LIMITS.raw_bytes, // Fixed 1 MiB; request and gateway-token decoders remain 256 KiB.
   timeout_ms: 10000,
   timeout_ms_max: 60000,
   max_in_flight: 4,
@@ -124,7 +124,7 @@ export async function createReadRpcBackend(configuration) {
 
       async function execute() {
         let apiKey, gatewayToken;
-        const decoder = createRawJsonDecoder();
+        const decoder = createResponseJsonDecoder();
         try {
           check();
           const identity = await verifier.verifyAuthorization(authorization);
@@ -174,7 +174,7 @@ export async function createReadRpcBackend(configuration) {
               throw new Fault('INTEGRITY_ERROR');
             }
             const length = response.headers.get('content-length');
-            if (length !== null && (!/^[1-9][0-9]{0,5}$/.test(length) || Number(length) > RPC_READ_LIMITS.response_bytes)) {
+            if (length !== null && (!/^[1-9][0-9]{0,6}$/.test(length) || Number(length) > RPC_READ_LIMITS.response_bytes)) {
               throw new Fault('INTEGRITY_ERROR');
             }
             reader = response.body.getReader();
