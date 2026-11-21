@@ -1,4 +1,4 @@
--- TEST-ONLY "you corrected it" overlay (local surface 'correction-local.0', OUTSIDE Memory API 0.1) for a FRESH synthetic
+-- TEST-ONLY "you corrected it" overlay (local surface 'correction-local.1', OUTSIDE Memory API 0.1) for a FRESH synthetic
 -- PostgreSQL, applied AFTER read-, write-, recall-, tension-, moment-, meaning- and timely-fixture.sql.
 -- Product direction (user, 2026-11-17, Companion §4.5): memory cannot be deleted, only corrected by later memory, and the
 -- correcting itself is memory. When the user negates something ("忘了这件事", "不是那样的", "我有新情况了"), the negated
@@ -13,6 +13,8 @@
 --   * a negation resting on words the user rejected no longer applies (the history still shows it);
 --   * whoever asks whether memories may serve as a basis gets the whole story: standing, every correction, and a review
 --     rejection of an AI guess. Asking is a read; it never changes anything.
+--   * correction-local.1: what the user rejected in review is told in full on request (correction.rejected): the guess
+--     exactly as it was, when it was rejected, marked negated. Never a basis, never re-proposed, but not concealed.
 -- Tombstoning is NOT "forgetting", and the user decided there is no hard erase at all: no correction is ever deleted or
 -- unlinked, and a memory a correction refers to cannot be deleted (plain foreign keys).
 -- NOT a migration: never paste into Supabase/production. Synthetic data only.
@@ -47,10 +49,11 @@ CREATE TABLE pi1_memory_rpc_control_v1.corrections (
 CREATE INDEX corrections_about ON pi1_memory_rpc_control_v1.corrections (owner_id,about_record_id);
 
 CREATE ROLE pi1_memory_rpc_corrector_v1 NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-GRANT USAGE ON SCHEMA pi14_core,pi14_private,pi14_fixture,pi16_core,pi1_memory_rpc_private_v1,pi1_memory_rpc_control_v1 TO pi1_memory_rpc_corrector_v1;
+GRANT USAGE ON SCHEMA pi14_core,pi14_private,pi14_fixture,pi16_core,pi16_private,pi1_memory_rpc_private_v1,pi1_memory_rpc_control_v1 TO pi1_memory_rpc_corrector_v1;
 GRANT EXECUTE ON FUNCTION pi14_fixture.current_context(),pi14_private.allowed(uuid,uuid,text,text,text,text),
   pi1_memory_rpc_private_v1.client_valid(),pi1_memory_rpc_private_v1.bound_client_id(),
-  pi1_memory_rpc_private_v1.recallable(uuid,uuid) TO pi1_memory_rpc_corrector_v1;
+  pi1_memory_rpc_private_v1.recallable(uuid,uuid),
+  pi16_private.document(pi14_core.items,pi14_core.revisions,pi14_core.scopes,pi16_core.revision_metadata) TO pi1_memory_rpc_corrector_v1;
 GRANT SELECT, UPDATE (data_epoch) ON pi14_core.principals TO pi1_memory_rpc_corrector_v1; -- SHARE row lock only.
 CREATE POLICY rpc_corrector_owner ON pi14_core.principals FOR SELECT TO pi1_memory_rpc_corrector_v1
   USING (owner_id=(pi14_fixture.current_context()).owner_id);
@@ -62,6 +65,10 @@ CREATE POLICY rpc_corrector_items ON pi14_core.items FOR SELECT TO pi1_memory_rp
 CREATE POLICY rpc_corrector_revisions ON pi14_core.revisions FOR SELECT TO pi1_memory_rpc_corrector_v1
   USING (owner_id=(pi14_fixture.current_context()).owner_id);
 CREATE POLICY rpc_corrector_metadata ON pi16_core.revision_metadata FOR SELECT TO pi1_memory_rpc_corrector_v1
+  USING (owner_id=(pi14_fixture.current_context()).owner_id);
+-- correction-local.1: a rejected guess is told in full, so its scope is read too (read-only, own Owner).
+GRANT SELECT ON pi14_core.scopes TO pi1_memory_rpc_corrector_v1;
+CREATE POLICY rpc_corrector_scopes ON pi14_core.scopes FOR SELECT TO pi1_memory_rpc_corrector_v1
   USING (owner_id=(pi14_fixture.current_context()).owner_id);
 -- Read-only use of review decisions (a rejected AI guess is part of the story); every query filters by the bound Owner.
 GRANT SELECT ON pi1_memory_rpc_control_v1.review_records TO pi1_memory_rpc_corrector_v1;
@@ -141,7 +148,7 @@ LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $$
 DECLARE b jsonb:=r->'body';
 BEGIN
   IF pi1_memory_rpc_private_v1.keys(r,ARRAY['version','request_id','operation','context','body']) IS NOT TRUE
-    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'correction-local.0'
+    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'correction-local.1'
     OR NOT pi1_memory_rpc_private_v1.uuid_value(r->'request_id')
     OR jsonb_typeof(r->'operation') IS DISTINCT FROM 'string'
     OR jsonb_typeof(b) IS DISTINCT FROM 'object'
@@ -163,6 +170,10 @@ BEGIN
         AND jsonb_array_length(b->'record_ids') BETWEEN 1 AND 20
         AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(b->'record_ids') e WHERE NOT pi1_memory_rpc_private_v1.uuid_value(e))
         AND (SELECT count(DISTINCT e) FROM jsonb_array_elements(b->'record_ids') e)=jsonb_array_length(b->'record_ids');
+    WHEN 'correction.rejected' THEN
+      RETURN pi1_memory_rpc_private_v1.keys(b,ARRAY['record_id','limit'])
+        AND (jsonb_typeof(b->'record_id')='null' OR pi1_memory_rpc_private_v1.uuid_value(b->'record_id'))
+        AND jsonb_typeof(b->'limit')='number' AND (b->>'limit') ~ '^([1-9]|1[0-9]|20)$';
     WHEN 'correction.list' THEN
       RETURN pi1_memory_rpc_private_v1.keys(b,ARRAY['limit']) AND jsonb_typeof(b->'limit')='number'
         AND (b->>'limit') ~ '^([1-9]|1[0-9]|20)$';
@@ -262,6 +273,35 @@ BEGIN
     RETURN jsonb_build_object('records',result);
   END IF;
 
+  IF op='correction.rejected' THEN
+    -- What you rejected in review, told in full (correction-local.1): the guess exactly as it was, when you rejected it,
+    -- and that it is not a basis. Not hidden and not taboo; the same 'correct' + 'read' Grants as the rest of the story.
+    rid:=CASE WHEN jsonb_typeof(b->'record_id')='string' THEN (b->>'record_id')::uuid END;
+    -- A rejected memory without its revision, scope, metadata or review decision is corruption, never an empty answer.
+    IF EXISTS (SELECT 1 FROM pi14_core.items i
+        LEFT JOIN pi14_core.revisions r ON (i.owner_id,i.record_id,i.current_version,i.current_revision_id)=(r.owner_id,r.record_id,r.version,r.revision_id)
+        LEFT JOIN pi14_core.scopes s ON (i.owner_id,i.scope_id)=(s.owner_id,s.scope_id)
+        LEFT JOIN pi16_core.revision_metadata m ON (i.owner_id,i.record_id,i.current_version,i.current_revision_id)=(m.owner_id,m.record_id,m.version,m.revision_id)
+        WHERE i.owner_id=o AND i.lifecycle_state='rejected' AND (r.record_id IS NULL OR s.scope_id IS NULL OR m.record_id IS NULL
+          OR NOT EXISTS (SELECT 1 FROM pi1_memory_rpc_control_v1.review_records v
+            WHERE (v.owner_id,v.record_id,v.version)=(o,i.record_id,i.current_version) AND v.decision='reject'))) THEN
+      RAISE EXCEPTION 'MEMORY_RPC_INTEGRITY_ERROR';
+    END IF;
+    SELECT coalesce(jsonb_agg(jsonb_build_object('record_id',(y.ir).record_id,'version',y.version,'standing','negated',
+        'rejected_at',to_char(y.rejected_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+        'memory',pi16_private.document(y.ir,y.rr,y.sr,y.mr)) ORDER BY date_trunc('milliseconds',y.rejected_at) DESC,(y.ir).record_id),'[]'::jsonb)
+      INTO result
+      FROM (SELECT i AS ir,r AS rr,s AS sr,m AS mr,cr2.version,cr2.rejected_at FROM pi14_core.items i
+        JOIN pi14_core.revisions r ON (i.owner_id,i.record_id,i.current_version,i.current_revision_id)=(r.owner_id,r.record_id,r.version,r.revision_id)
+        JOIN pi14_core.scopes s ON (i.owner_id,i.scope_id)=(s.owner_id,s.scope_id)
+        JOIN pi16_core.revision_metadata m ON (i.owner_id,i.record_id,i.current_version,i.current_revision_id)=(m.owner_id,m.record_id,m.version,m.revision_id)
+        CROSS JOIN LATERAL pi1_memory_rpc_private_v1.correctable(o,i.record_id) cr2
+        WHERE i.owner_id=o AND i.lifecycle_state='rejected' AND (rid IS NULL OR i.record_id=rid) AND cr2.rejected_at IS NOT NULL
+        ORDER BY date_trunc('milliseconds',cr2.rejected_at) DESC,i.record_id LIMIT (b->>'limit')::integer) y;
+    IF rid IS NOT NULL AND jsonb_array_length(result)=0 THEN RAISE EXCEPTION 'MEMORY_RPC_NOT_FOUND'; END IF;
+    RETURN jsonb_build_object('rejected',result);
+  END IF;
+
   -- correction.list: every correction about memories the story may be told about, most recent first.
   SELECT coalesce(jsonb_agg(pi1_memory_rpc_private_v1.correction_document(y) ORDER BY date_trunc('milliseconds',y.made_at) DESC,y.correction_id),'[]'::jsonb) INTO result
     FROM (SELECT * FROM pi1_memory_rpc_control_v1.corrections x WHERE x.owner_id=o
@@ -283,13 +323,13 @@ BEGIN
     OR current_setting('transaction_isolation')<>'read committed' THEN RAISE EXCEPTION 'MEMORY_RPC_CALLER_REQUIRED'; END IF;
   IF p_profile IS DISTINCT FROM 'supabase-https-rpc-correction.local-0-candidate'
     OR octet_length(p_request::text)>65536 OR pi1_memory_rpc_private_v1.valid_correction_request(p_request) IS NOT TRUE THEN
-    RETURN jsonb_build_object('version','correction-local.0','request_id',NULL,'operation',NULL,'status','error',
+    RETURN jsonb_build_object('version','correction-local.1','request_id',NULL,'operation',NULL,'status','error',
       'error',jsonb_build_object('code','INVALID_REQUEST','retryable',false));
   END IF;
   BEGIN -- Subtransaction: any known failure undoes bindings and changes together.
     expires:=pi1_memory_rpc_private_v1.bind_caller(p_identity,p_request->'context');
     out:=pi1_memory_rpc_private_v1.apply_correction(p_request);
-    result:=jsonb_build_object('version','correction-local.0','request_id',p_request->'request_id','operation',p_request->>'operation',
+    result:=jsonb_build_object('version','correction-local.1','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','ok','data',out);
     IF NOT pi1_memory_rpc_private_v1.client_valid() OR expires<=extract(epoch FROM clock_timestamp()) THEN RAISE EXCEPTION 'MEMORY_RPC_UNAUTHENTICATED'; END IF;
     DELETE FROM pi1_memory_rpc_control_v1.bound_clients WHERE backend_pid=pg_backend_pid() AND transaction_id=pg_current_xact_id() AND session_login=session_user;
@@ -312,7 +352,7 @@ BEGIN
       WHEN error_message='MEMORY_RPC_VERSION_CONFLICT' THEN 'VERSION_CONFLICT'
       WHEN error_message='MEMORY_RPC_INTEGRITY_ERROR' THEN 'INTEGRITY_ERROR'
       ELSE 'UNAVAILABLE' END;
-    RETURN jsonb_build_object('version','correction-local.0','request_id',p_request->'request_id','operation',p_request->>'operation',
+    RETURN jsonb_build_object('version','correction-local.1','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','error','error',jsonb_build_object('code',public_code,'retryable',public_code='UNAVAILABLE'));
   END;
 END $$;

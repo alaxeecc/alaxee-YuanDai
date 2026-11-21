@@ -314,7 +314,9 @@ test('CR09 backend: disabled by default, strict before sending, never reports a 
     cr('correction.of', { record_ids: Array.from({ length: 21 }, () => randomUUID()) }), cr('correction.list', { limit: 21 }),
     cr('correction.record', { correction_id: randomUUID(), about_record_id: id, version: 1, said_record_id: forget.record_id, hide: true }),
     cr('correction.delete', { record_id: id }), cr('correction.record', { correction_id: randomUUID(), about_record_id: id, version: 0, said_record_id: forget.record_id }),
-    { ...r0, version: 'timely-local.0' }]) {
+    { ...r0, version: 'timely-local.0' }, { ...r0, version: 'correction-local.0' }, cr('correction.rejected', { limit: 5 }),
+    cr('correction.rejected', { record_id: null, limit: 0 }), cr('correction.rejected', { record_id: null, limit: 21 }),
+    cr('correction.rejected', { record_id: 'diet', limit: 1 }), cr('correction.rejected', { record_id: null, limit: 1, include: 'all' })]) {
     fails(await call(bad), 'INVALID_REQUEST', null);
   }
   assert.deepEqual([sends, transport.traces.length], [0, 0]);
@@ -350,6 +352,10 @@ test('CR09 backend: disabled by default, strict before sending, never reports a 
   for (const body of [{ record_ids: [id, id] }, { record_ids: Array.from({ length: 21 }, () => randomUUID()) }, { record_ids: [] }]) {
     assert.deepEqual((await direct('correction.of', body)).error, { code: 'INVALID_REQUEST', retryable: false }); // ...but not these.
   }
+  assert.equal((await direct('correction.rejected', { record_id: null, limit: 1 })).status, 'ok');
+  for (const body of [{ record_id: null, limit: 21 }, { record_id: 'diet', limit: 1 }, { limit: 1 }, { record_id: null, limit: 1, include: 'all' }]) {
+    assert.deepEqual((await direct('correction.rejected', body)).error, { code: 'INVALID_REQUEST', retryable: false });
+  }
   await admin().query("UPDATE pi15_control.sessions SET state='revoked' WHERE issuer=$1 AND session_id=$2", [issuer, S.sessionA]);
   const revoked = history(); fails(await call(revoked), 'UNAUTHENTICATED', revoked);
   await cleanBindings();
@@ -359,7 +365,7 @@ test('CR10 boundary: only corrections writable (never deletable), nobody by defa
   const q = async (sql, params) => (await admin().query(sql, params)).rows[0].v;
   for (const t of ['pi14_core.items', 'pi14_core.revisions', 'pi16_core.revision_metadata', 'pi14_core.grants',
     'pi1_memory_rpc_control_v1.review_records', 'pi1_memory_rpc_control_v1.meaning_vectors', 'pi1_memory_rpc_control_v1.moments',
-    'pi1_memory_rpc_control_v1.timely_anchors', 'pi1_memory_rpc_control_v1.timely_quiets', 'pi1_memory_rpc_control_v1.tensions']) {
+    'pi1_memory_rpc_control_v1.timely_anchors', 'pi1_memory_rpc_control_v1.timely_quiets', 'pi1_memory_rpc_control_v1.tensions', 'pi14_core.scopes']) {
     for (const priv of ['INSERT', 'UPDATE', 'DELETE']) {
       assert.equal(await q('SELECT has_table_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_corrector_v1', t, priv]), false, t + priv);
     }
@@ -379,7 +385,10 @@ test('CR10 boundary: only corrections writable (never deletable), nobody by defa
     assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1', fn, 'EXECUTE']), false, fn);
   }
   assert.equal(await q("SELECT count(*)::integer AS v FROM pi14_core.grants WHERE 'correct'=ANY(actions)"), 0);
-  assert.deepEqual([...RPC_CORRECTION_PROFILE.operations], ['correction.record', 'correction.withdraw', 'correction.of', 'correction.list']);
+  assert.deepEqual([...RPC_CORRECTION_PROFILE.operations], ['correction.record', 'correction.withdraw', 'correction.of', 'correction.list',
+    'correction.rejected']);
+  assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1',
+    'pi16_private.document(pi14_core.items,pi14_core.revisions,pi14_core.scopes,pi16_core.revision_metadata)', 'EXECUTE']), false);
 });
 
 test('CR11 every memory handed out says whether it is still a basis: a negated one is still found and offered, marked negated', async () => {
@@ -425,5 +434,69 @@ test('CR11 every memory handed out says whether it is still a basis: a negated o
     (await admin().query("SELECT has_function_privilege($1,$2,'EXECUTE') AS v", [role, fn])).rows[0].v;
   assert.deepEqual([await may('pi1_memory_rpc_meaning_v1'), await may('pi1_memory_rpc_timely_v1'), await may('pi1_memory_rpc_gateway_v1')],
     [true, true, false]); // Replaced in place: the two surfaces keep asking; the gateway never can.
+  await cleanBindings();
+});
+
+test('CR12 what you rejected can be told in full: the guess as it was, when you rejected it, and that it is no basis', async () => {
+  await grant('recall', 'correct', 'review'); await enrollReview();
+  const w = await writer(), { call } = await corrector();
+  const guess = (title, why) => save(w, said(title, { guess: why }, null, { claimed_basis: 'inferred' }));
+  const diet = await guess('推测：你在节食', '晚饭只点沙拉'), gym = await guess('推测：你最近在健身', '常提到跑步');
+  const pending = await guess('推测：你不爱吃辣', '没点辣的'), kept = await guess('推测：你喜欢安静', '常说想一个人待着');
+  const rejected = (record_id = null, limit = 20) => cr('correction.rejected', { record_id, limit });
+  assert.deepEqual((await run(call, rejected())).rejected, []); // An unreviewed guess is not memory yet.
+  const r1 = await review(w, diet.record_id, 1, 'reject'), r2 = await review(w, gym.record_id, 1, 'reject');
+  await review(w, kept.record_id, 1, 'confirm');
+  const marks = async () => [await epochs(), await count('pi1_memory_rpc_control_v1.review_records'), await count('pi14_core.revisions')];
+  const meh = await save(w, life.meh), before = await marks();
+  const all = (await run(call, rejected())).rejected;
+  assert.deepEqual(new Set(all.map(g => g.record_id)), new Set([diet.record_id, gym.record_id])); // Not the confirmed, not the pending.
+  for (const [m, r] of [[diet, r1], [gym, r2]]) {
+    const g = all.find(x => x.record_id === m.record_id);
+    assert.deepEqual([g.version, g.standing, g.memory.lifecycle_state, g.memory.assertion_basis, g.memory.title, g.memory.payload],
+      [r.version, 'negated', 'rejected', 'inferred', m.record.title, m.record.payload]); // Exactly as it was guessed.
+    assert.equal(g.rejected_at, (await run(call, of(m))).records[0].rejected_at); // The same moment the story tells.
+  }
+  assert.deepEqual((await run(call, rejected(null, 1))).rejected, [all[0]]); // Most recent rejection first.
+  assert.deepEqual((await run(call, rejected(diet.record_id, 1))).rejected, [all.find(g => g.record_id === diet.record_id)]);
+  for (const id of [pending.record_id, kept.record_id, randomUUID(), F.itemB]) {
+    const r = rejected(id); fails(await call(r), 'NOT_FOUND', r); // Only what you rejected, only your own.
+  }
+  // Told, yet still no basis: not recalled as memory, never usable as your words.
+  assert.equal((await recall(diet.record_id)).error.code, 'NOT_FOUND');
+  const asWords = negate(meh, diet);
+  fails(await call(asWords), 'NOT_FOUND', asWords);
+  assert.deepEqual(await marks(), before); // Telling changed nothing.
+  // The same Grants as the rest of the story: 'correct' and 'read'.
+  for (const action of ['correct', 'read']) {
+    await revoke(action);
+    assert.deepEqual((await run(call, rejected())).rejected, []);
+    const one = rejected(diet.record_id); fails(await call(one), 'NOT_FOUND', one);
+    await grant(action);
+  }
+  // A rejected memory whose review decision is missing is corruption, not an empty answer.
+  const row = (await admin().query('SELECT to_jsonb(v) AS r FROM pi1_memory_rpc_control_v1.review_records v WHERE owner_id=$1 AND record_id=$2', [F.ownerA, gym.record_id])).rows[0].r;
+  await admin().query('DELETE FROM pi1_memory_rpc_control_v1.review_records WHERE owner_id=$1 AND record_id=$2', [F.ownerA, gym.record_id]);
+  const broken = rejected(); fails(await call(broken), 'INTEGRITY_ERROR', broken);
+  await admin().query('INSERT INTO pi1_memory_rpc_control_v1.review_records SELECT * FROM jsonb_populate_record(NULL::pi1_memory_rpc_control_v1.review_records,$1)', [row]);
+  // A forged reply is never reported as success.
+  const forge = change => corrector({ fetchImpl: t => async (url, init) => {
+    const real = await t.fetch(url, init), body = change(JSON.parse(await real.text())), text = JSON.stringify(body), headers = new Headers(real.headers);
+    headers.set('content-length', String(Buffer.byteLength(text)));
+    const forged = new Response(text, { status: 200, headers }); Object.defineProperty(forged, 'url', { value: url }); return forged;
+  } });
+  const each = fn => b => ({ ...b, data: { rejected: b.data.rejected.map(fn) } });
+  for (const [change, req] of [
+    [each(g => ({ ...g, standing: 'basis' })), () => rejected()], // A rejected guess passed off as a basis.
+    [each(g => ({ ...g, memory: { ...g.memory, lifecycle_state: 'active' } })), () => rejected()], // ...or as accepted.
+    [each(g => ({ ...g, memory: { ...g.memory, record_id: randomUUID() } })), () => rejected()],
+    [each(g => ({ ...g, memory: { ...g.memory, version: g.version + 1 } })), () => rejected()],
+    [each(g => ({ ...g, memory: { ...g.memory, verdict: 'wrong' } })), () => rejected()], // Not a 0.1 item.
+    [each(g => ({ ...g, hidden: true })), () => rejected()],
+    [b => ({ ...b, data: { rejected: [...b.data.rejected].reverse() } }), () => rejected()], // Not most recent first.
+    [b => ({ ...b, data: { rejected: [] } }), () => rejected(diet.record_id)], // Asked about one, told none.
+    [b => ({ ...b, data: { rejected: [...b.data.rejected, ...b.data.rejected] } }), () => rejected(diet.record_id, 2)]]) {
+    const r = req(); fails(await (await forge(change)).call(r), 'INTEGRITY_ERROR', r);
+  }
   await cleanBindings();
 });

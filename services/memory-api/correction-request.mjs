@@ -1,17 +1,20 @@
 /**
- * Local surface 'correction-local.0' ("you corrected it"), OUTSIDE Memory API 0.1. Strict request decoding and exchange
+ * Local surface 'correction-local.1' ("you corrected it"), OUTSIDE Memory API 0.1. Strict request decoding and exchange
  * validation for the correction backend. Not a contract, schema or public API.
+ * correction-local.1 adds correction.rejected: what the user rejected in review, told in full (the guess as it was, when
+ * it was rejected, marked negated). Never a basis and never re-proposed, but not concealed either.
  * A negation never hides or deletes anything: it only says a memory is no longer a basis for judgement, and the whole
  * story (what was negated, by which words, when, and any withdrawal) stays remembered and may be told.
  */
 import { decodeRawJson } from '../../contracts/memory-api/raw-json/decode.mjs';
-import { validateRequest } from '../../contracts/memory-api/validate.mjs';
+import { validateRequest, validateResponse } from '../../contracts/memory-api/validate.mjs';
 
-export const CORRECTION_VERSION = 'correction-local.0';
-export const CORRECTION_OPERATIONS = Object.freeze(['correction.record', 'correction.withdraw', 'correction.of', 'correction.list']);
+export const CORRECTION_VERSION = 'correction-local.1';
+export const CORRECTION_OPERATIONS = Object.freeze(['correction.record', 'correction.withdraw', 'correction.of', 'correction.list',
+  'correction.rejected']);
 export const CORRECTION_ERRORS = Object.freeze(['INVALID_REQUEST', 'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND',
   'VERSION_CONFLICT', 'UNAVAILABLE', 'INTEGRITY_ERROR']);
-export const CORRECTION_LIMITS = Object.freeze({ request_bytes: 16384, of_max: 20, list_max: 20, per_memory_max: 20 });
+export const CORRECTION_LIMITS = Object.freeze({ request_bytes: 16384, of_max: 20, list_max: 20, per_memory_max: 20, rejected_max: 20 });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const UTC = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 const uuid = v => typeof v === 'string' && UUID.test(v);
@@ -49,6 +52,8 @@ export function validateCorrectionRequest(r) {
     case 'correction.of':
       return plain(b, ['record_ids']) && list(b.record_ids, CORRECTION_LIMITS.of_max, uuid) && b.record_ids.length >= 1
         && new Set(b.record_ids).size === b.record_ids.length;
+    case 'correction.rejected':
+      return plain(b, ['record_id', 'limit']) && nullable(b.record_id, uuid) && int(b.limit, 1, CORRECTION_LIMITS.rejected_max);
     default:
       return plain(b, ['limit']) && int(b.limit, 1, CORRECTION_LIMITS.list_max);
   }
@@ -86,6 +91,16 @@ function story(s, id) {
     && (s.standing === 'negated') === (s.rejected_at !== null || s.corrections.some(c => c.applies));
 }
 
+// A rejected guess, told in full: the memory exactly as the UNCHANGED 0.1 validator accepts a knowledge.get item, still
+// rejected, at the version the rejection made, and never passed off as a basis.
+function rejectedGuess(g, requestId) {
+  return plain(g, ['record_id', 'version', 'standing', 'rejected_at', 'memory']) && uuid(g.record_id) && version(g.version)
+    && g.standing === 'negated' && utc(g.rejected_at)
+    && validateResponse({ api_version: '0.1', request_id: requestId, operation: 'knowledge.get', status: 'ok', policy_version: 1,
+      data: { item: g.memory } }).valid
+    && g.memory.record_id === g.record_id && g.memory.version === g.version && g.memory.lifecycle_state === 'rejected';
+}
+
 /** The reply must answer THIS request, in this local shape, and say nothing more. */
 export function validateCorrectionExchange(request, reply) {
   if (!plain(reply, ['version', 'request_id', 'operation', 'status'], ['data', 'error']) || reply.version !== CORRECTION_VERSION) return false;
@@ -112,6 +127,14 @@ export function validateCorrectionExchange(request, reply) {
     case 'correction.of':
       return plain(d, ['records']) && Array.isArray(d.records) && d.records.length === b.record_ids.length
         && Reflect.ownKeys(d.records).length === d.records.length + 1 && d.records.every((s, i) => story(s, b.record_ids[i]));
+    case 'correction.rejected': {
+      if (!plain(d, ['rejected']) || !list(d.rejected, b.limit, g => rejectedGuess(g, request.request_id))) return false;
+      const gs = d.rejected;
+      return new Set(gs.map(g => g.record_id)).size === gs.length && gs.every(g => g.memory.owner_id === gs[0].memory.owner_id)
+        && gs.every((g, i) => i === 0 || gs[i - 1].rejected_at > g.rejected_at
+          || (gs[i - 1].rejected_at === g.rejected_at && gs[i - 1].record_id < g.record_id)) // Most recent rejection first.
+        && (b.record_id === null || (gs.length === 1 && gs[0].record_id === b.record_id)); // Asked about one: that one.
+    }
     default:
       return plain(d, ['corrections']) && list(d.corrections, b.limit, correctionDoc)
         && new Set(d.corrections.map(c => c.correction_id)).size === d.corrections.length && ordered(d.corrections, true);

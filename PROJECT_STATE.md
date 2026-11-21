@@ -6,7 +6,15 @@
 >
 > **此前：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：清理旧的“一并清除”（五个叠加层，API 0.1 之外）
+## 当前唯一工作单元：被拒绝的推测也能读到（correction-local.0 → correction-local.1，API 0.1 之外）
+
+- **委托／基线：** f8bcfe7 交付后用户选择 `rejected_readable`（被拒绝的推测也能读到）。父提交 `f8bcfe7f3166c86cdc42b5bcee24c067f1d98b54`（[评论7062312439](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7062312439)已闭环，不重推／重发）。
+- **实现：** [纠正叠加层](services/memory-api/RPC_LOCAL_CORRECTION.md)升级为 correction-local.1，只新增 `correction.rejected { record_id|null, limit≤20 }`。返回 `{ rejected:[{ record_id, version, standing:'negated', rejected_at, memory }] }`，其中 `memory` 由未改动的 `pi16_private.document` 组装（与 recall 同格式，`lifecycle_state:'rejected'`），最近拒绝的在前。授权与 `correction.of` 相同（`correctable`：`correct` 加 `read`）。角色新增 scopes 只读（RLS 限本人）和 document 执行权，没有新的写权限。被拒绝的记忆缺少修订、scope、元数据或拒绝记录时报 INTEGRITY_ERROR。客户端把每条记录包成 knowledge.get 回复，交给未改动的 0.1 校验器检查，并核对标记、状态、id、版本、顺序和“只问一条”。
+- **准确验证：** CR01–CR12 **12/0／11003.548472ms**（新增 CR12，CR09／CR10 加入新请求的拒绝和边界检查）；KP01–KP05 **5/0／2298.403947ms**。均 exit 0、清理确认、网络拒绝 0。变异 CR **71/71**（新增 18 个），KP 27/28（与此前相同的等价变异）。只有这两个套件加载纠正叠加层，其他套件未重跑。
+- **如实说明：** recall、按意思找、合适时想起仍然不返回被拒绝的推测，要专门调用；本人的审阅 Client 仍可刻意重新保存同样内容（原有规则未改）；单次回复上限 1 MiB，超出时返回 UNAVAILABLE；模型尚未接入；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：f8bcfe7 清理旧的“一并清除”（五个叠加层，API 0.1 之外）（下方仅述原时点）
 
 - **委托／基线：** cee47b1 交付后用户选择 `cleanup_old_erase`（清理旧的“一并清除”）。父提交 `cee47b1d1aafab946ad5433314437c2633501f46`（[评论7061842297](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7061842297)已闭环，不重推／重发）。
 - **实现：** tension／moment／meaning／timely／correction 五个叠加层去掉墓碑化时的清除函数和触发器（`forget_tensions`、`forget_moments`（含删除前触发器）、`forget_meaning`、`forget_timely`、`erase_corrections`）、`ON DELETE CASCADE`／`SET NULL` 外键（改为普通外键：被引用的记忆删不掉）、各角色对这些表的 DELETE 权限，以及纠正的独立清除角色 `pi1_memory_rpc_correction_eraser_v1`。接口、回复格式、版本号不变（这些路径在接口上本来就走不到）。
