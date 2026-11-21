@@ -229,7 +229,38 @@ test('MO07 a rejected reply is no longer used; a rejected memory hides the momen
   await cleanBindings();
 });
 
-test('MO08 "forget" truly forgets: the moments about a forgotten memory, wording included, and the reaction it was', async () => {
+// The user decided nothing is erased. The core's tombstone is not offered; were it run (here inside a rolled-back admin
+// transaction), nothing here would go with it. Deleting a memory this overlay refers to is refused by the database itself.
+async function nothingGoes(rid, tables, read, before) {
+  try {
+    await admin().query('BEGIN');
+    await admin().query("UPDATE pi14_core.items SET lifecycle_state='tombstoned' WHERE owner_id=$1 AND record_id=$2", [F.ownerA, rid]);
+    assert.deepEqual(await read(), before);
+  } finally { await admin().query('ROLLBACK'); }
+  try {
+    await admin().query('BEGIN');
+    await assert.rejects(admin().query('DELETE FROM pi14_core.items WHERE owner_id=$1 AND record_id=$2', [F.ownerA, rid]),
+      e => e.code === '23503' && tables.includes(e.table), rid);
+  } finally { await admin().query('ROLLBACK'); }
+  assert.deepEqual(await read(), before);
+}
+async function noEraser(role, tables, fn) {
+  for (const t of tables) {
+    for (const priv of ['DELETE', 'TRUNCATE']) {
+      assert.equal((await admin().query('SELECT has_table_privilege($1,$2,$3) AS v', [role, 'pi1_memory_rpc_control_v1.' + t, priv])).rows[0].v, false, t + priv);
+    }
+  }
+  assert.equal((await admin().query('SELECT to_regprocedure($1) IS NULL AS v', [fn])).rows[0].v, true, fn);
+  assert.equal((await admin().query(`SELECT count(*)::integer AS v FROM pg_trigger WHERE tgrelid='pi14_core.items'::regclass AND NOT tgisinternal
+    AND (tgname LIKE 'rpc_forget%' OR tgname LIKE 'rpc_erase%')`)).rows[0].v, 0);
+}
+const rows = (...tables) => async () => {
+  const out = [];
+  for (const t of tables) out.push((await admin().query(`SELECT to_jsonb(x) AS r FROM pi1_memory_rpc_control_v1.${t} x ORDER BY to_jsonb(x)::text`)).rows.map(r => r.r));
+  return out;
+};
+
+test('MO08 nothing is deleted: were a memory tombstoned, the moments about it and the reaction it was would stay; it cannot be deleted', async () => {
   await grant('recall', 'moment');
   const { w } = await memory(), { call } = await companion();
   const meh = await save(w, takeout.meh), mouse = await save(w, takeout.mouse);
@@ -237,24 +268,11 @@ test('MO08 "forget" truly forgets: the moments about a forgotten memory, wording
   const nope = await save(w, takeout.nope), a = words(mid, nope.record_id); ok(a, await call(a));
   const g = record([mouse.record_id], { kind: 'gift', text: '节日快乐，送你一个虚拟新鼠标' }), gid = ok(g, await call(g)).moment.moment_id;
   const laugh = await save(w, takeout.laugh), a2 = words(gid, laugh.record_id); ok(a2, await call(a2));
-  const snapshot = async () => [await count('pi1_memory_rpc_control_v1.moments'), await count('pi1_memory_rpc_control_v1.moment_about'),
-    await count('pi1_memory_rpc_control_v1.moment_reactions')];
-  assert.deepEqual(await snapshot(), [2, 2, 2]);
-  // Synthetic stand-in for a future (bound) forget: proves the erase INSIDE the forgetting transaction, then rolls back.
-  const inside = async (sql, rid, expected) => {
-    try {
-      await admin().query('BEGIN'); await admin().query(sql, [F.ownerA, rid]);
-      assert.deepEqual(await snapshot(), expected);
-      assert.equal(await count("pi1_memory_rpc_control_v1.moments WHERE text LIKE '%外卖%'"), expected[0] === 2 ? 1 : 0);
-    } finally { await admin().query('ROLLBACK'); }
-    assert.deepEqual(await snapshot(), [2, 2, 2]); // A forget that does not commit forgets nothing.
-  };
-  const tombstone = "UPDATE pi14_core.items SET lifecycle_state='tombstoned' WHERE owner_id=$1 AND record_id=$2";
-  const remove = 'DELETE FROM pi14_core.items WHERE owner_id=$1 AND record_id=$2';
-  await inside(tombstone, nope.record_id, [2, 2, 1]); // Forgetting the reply removes that reaction; the moment stays.
-  await inside(tombstone, meh.record_id, [1, 1, 1]);  // Forgetting what it was about removes the moment and its reactions.
-  await inside(remove, meh.record_id, [1, 1, 1]);
-  await inside(remove, nope.record_id, [2, 2, 1]);
+  const read = rows('moments', 'moment_about', 'moment_reactions'), before = await read();
+  assert.deepEqual(before.map(x => x.length), [2, 2, 2]);
+  assert.equal(before[0].filter(m => m.text.includes('外卖')).length, 1); // The companion's own words stay too.
+  for (const m of [meh, nope, mouse, laugh]) await nothingGoes(m.record_id, ['moment_about', 'moment_reactions'], read, before);
+  await noEraser('pi1_memory_rpc_momenter_v1', ['moments', 'moment_about', 'moment_reactions'], 'pi1_memory_rpc_private_v1.forget_moments()');
   await cleanBindings();
 });
 
@@ -332,7 +350,7 @@ test('MO11 boundary: experiences only (no verdict column), insert-only, nobody b
   assert.deepEqual(await q(`SELECT array_agg(column_name::text ORDER BY column_name) AS v FROM information_schema.columns
     WHERE table_schema='pi1_memory_rpc_control_v1' AND table_name='moment_reactions'`),
   ['moment_id', 'noted_at', 'owner_id', 'reaction_id', 'record_id', 'type']);
-  for (const fn of ['pi1_memory_rpc_private_v1.apply_moment(jsonb)', 'pi1_memory_rpc_private_v1.forget_moments()']) {
+  for (const fn of ['pi1_memory_rpc_private_v1.apply_moment(jsonb)']) {
     assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1', fn, 'EXECUTE']), false, fn);
   }
   assert.equal(await q("SELECT count(*)::integer AS v FROM pi14_core.grants WHERE 'moment'=ANY(actions)"), 0);

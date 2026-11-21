@@ -22,7 +22,7 @@
 | 被拒绝就不再找到 | 被拒绝的记忆不再出现，也不能再记下意思 | MN03 |
 | 数字属于某一个版本 | 意思必须由当前版本的文字算出（旧版本：VERSION_CONFLICT）；数字对应的版本与记忆当前版本不一致时不参与比较；不会用旧数字覆盖新数字 | MN04 |
 | 不同模型的数字从不混比 | 只和同一模型的数字比较；未登记的模型、个数不对（511／513 个）、不是单位长度、格式不对（多于 6 位小数、加号、空格、科学计数法）一律 INVALID_REQUEST。数据库自己也检查，不依赖客户端 | MN05 |
-| 彻底抹掉时一并清除（已决定不提供，守护下走不到） | 记忆被墓碑化或删除时，在同一事务中删除它的数字；其他记忆的数字不受影响；没提交的“忘记”不删除任何东西 | MN07 |
+| 什么都不删 | 就算记忆被墓碑化（底层尚未开放的机制，用户已决定不提供），它的数字也还在（重建索引时只会替换，不会删除）；被引用的记忆删不掉（外键直接拒绝）；角色没有删除权限，也没有任何清除触发器 | MN07 |
 | 记忆本身不动 | 记下意思、查找都不改变任何记忆（数据／策略 epoch 不变）| MN01 |
 | 同时到达也只有一份 | 同一条记忆同时被记两次，数据库逐个处理，只留一行，第二次返回 `created:false` | MN06、MN08 |
 | 不会把伪造的回复当成功 | 回复里多出存的数字、分数越界、顺序不对、超过条数、版本不符、request_id 不符：INTEGRITY_ERROR | MN09 |
@@ -42,7 +42,7 @@
 | 部分 | 文件 |
 |---|---|
 | 本机模型 | [services/meaning-embedder](../meaning-embedder/README.md)：`bge-small-zh-v1.5` int8（24 MB，不进 git）、`onnxruntime-node` 1.31.1，强制关闭其自带遥测 |
-| 数据库叠加层 | [sql/meaning-fixture.sql](sql/meaning-fixture.sql)：`meaning_models`（登记模型与数字个数）、`meaning_vectors`（只有数字，外键级联删除）、角色 `pi1_memory_rpc_meaning_v1`（唯一可写的表是 `meaning_vectors`）、墓碑触发器、`apply_meaning`／`run_meaning`／`meaning_dispatch` |
+| 数据库叠加层 | [sql/meaning-fixture.sql](sql/meaning-fixture.sql)：`meaning_models`（登记模型与数字个数）、`meaning_vectors`（只有数字，外键不级联）、角色 `pi1_memory_rpc_meaning_v1`（唯一可写的表是 `meaning_vectors`）、`apply_meaning`／`run_meaning`／`meaning_dispatch` |
 | 本地校验 | [meaning-request.mjs](meaning-request.mjs)：严格请求解码、数字文本编码／解码、回复校验（不允许回复里带数字、必须有序、不超过条数）|
 | 宿主侧后端 | [meaning-rpc-backend.mjs](meaning-rpc-backend.mjs)：由 moment 后端派生，传输防护相同（单次发送、严格限长回复、结果未知即 UNAVAILABLE、默认关闭）|
 | 测试 | [meaning-rpc-sql.test.mjs](meaning-rpc-sql.test.mjs)、[meaning-sql-fixtures.mjs](meaning-sql-fixtures.mjs)，通过 verify-sql 白名单运行；测试里用**真实的本机模型**计算数字 |
@@ -65,7 +65,8 @@
 - **模型来源：** 模型文件取自 npm 上第三方 MIT 包 `dsh-code-search@0.1.0` 里打包的 `bge-small-zh-v1.5` int8 ONNX（固定 sha256），只取数据文件，不运行它的代码；**没有和 Hugging Face 官方文件逐字节比对**。
 - **新依赖：** `onnxruntime-node@1.31.1`（MIT，Microsoft，安装约 307 MB），独立放在 `services/meaning-embedder`，版本与哈希锁定，`--ignore-scripts` 安装。这超出了此前“只用九个锁定包”的约定，因为本机模型必须有运行库。
 - **逐条比较，按一个人的量设计：** 没有向量索引（本地 PostgreSQL 没有 pgvector）。若将来托管，需要 pgvector 之类的索引。
-- **“彻底抹掉”已决定不提供：** 用户决定什么都不删；装上 [keep-local.0](RPC_LOCAL_KEEP.md) 后墓碑化和删除被数据库拒绝，这里的“一并清除”再也走不到。“忘了”是纠正，见 [correction-local.0](RPC_LOCAL_CORRECTION.md)。下面的测试保留为历史验证：MN07 在管理员事务里墓碑化／删除，证明数字在同一事务中被清除，随后回滚。MN04 中“数字版本与当前版本不一致”由管理员直接改数据模拟，因为修改记忆的操作未开放。
+- **没有“一并清除”：** 用户决定什么都不删。早先这里有“记忆被墓碑化／删除时一并清除”的触发器和级联外键，装上 [keep-local.0](RPC_LOCAL_KEEP.md) 后已走不到，现已拿掉。MN07 现在验证相反的事：在管理员事务里墓碑化相关的每条记忆，数字原样都在；删除被引用的记忆被数据库拒绝；随后回滚（基线完整性检查要求墓碑在已绑定的调用上下文中提交）。“忘了”是纠正，见 [correction-local.0](RPC_LOCAL_CORRECTION.md)。 MN04 中“数字版本与当前版本不一致”由管理员直接改数据模拟，因为修改记忆的操作未开放。
+- **复验（清理旧的“一并清除”）：** 本叠加层的清除触发器、级联／置空外键和角色的删除权限已拿掉，旧测试改为“什么都不删”版本。TN 12/0（8829.131411ms）、MO 11/0（6037.437151ms）、MN 10/0（6539.142852ms）、TM 10/0（7151.397369ms）、CR 11/0（8040.427269ms）、KP 5/0（2264.67215ms），均 exit 0、清理确认、网络拒绝 0；变异 TN 33/33、MO 22/22、MN 37/38、TM 52/53、CR 53/53、KP 27/28（未检出的都是此前记录过的等价变异）。
 - **何时记下意思由调用方决定：** 保存记忆后不会自动计算；由对话层调用本机模型再 `meaning.index`。
 - **都是合成数据：** `meaning` 授权与 Client 是合成管理员数据。
 - **不是托管服务：** 桥接只是测试序列化，不是 PostgREST 或网络；本地事务原子性不等于可靠的托管服务。

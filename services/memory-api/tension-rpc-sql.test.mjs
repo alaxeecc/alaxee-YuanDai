@@ -270,33 +270,48 @@ test('TN08 once a mentioned memory is rejected, the question about it is no long
   await cleanBindings();
 });
 
-test('TN09 "forget" truly forgets: tombstoning or deleting a memory erases every question about it, wording included', async () => {
+// The user decided nothing is erased. The core's tombstone is not offered; were it run (here inside a rolled-back admin
+// transaction), nothing here would go with it. Deleting a memory this overlay refers to is refused by the database itself.
+async function nothingGoes(rid, tables, read, before) {
+  try {
+    await admin().query('BEGIN');
+    await admin().query("UPDATE pi14_core.items SET lifecycle_state='tombstoned' WHERE owner_id=$1 AND record_id=$2", [F.ownerA, rid]);
+    assert.deepEqual(await read(), before);
+  } finally { await admin().query('ROLLBACK'); }
+  try {
+    await admin().query('BEGIN');
+    await assert.rejects(admin().query('DELETE FROM pi14_core.items WHERE owner_id=$1 AND record_id=$2', [F.ownerA, rid]),
+      e => e.code === '23503' && tables.includes(e.table), rid);
+  } finally { await admin().query('ROLLBACK'); }
+  assert.deepEqual(await read(), before);
+}
+async function noEraser(role, tables, fn) {
+  for (const t of tables) {
+    for (const priv of ['DELETE', 'TRUNCATE']) {
+      assert.equal((await admin().query('SELECT has_table_privilege($1,$2,$3) AS v', [role, 'pi1_memory_rpc_control_v1.' + t, priv])).rows[0].v, false, t + priv);
+    }
+  }
+  assert.equal((await admin().query('SELECT to_regprocedure($1) IS NULL AS v', [fn])).rows[0].v, true, fn);
+  assert.equal((await admin().query(`SELECT count(*)::integer AS v FROM pg_trigger WHERE tgrelid='pi14_core.items'::regclass AND NOT tgisinternal
+    AND (tgname LIKE 'rpc_forget%' OR tgname LIKE 'rpc_erase%')`)).rows[0].v, 0);
+}
+const rows = (...tables) => async () => {
+  const out = [];
+  for (const t of tables) out.push((await admin().query(`SELECT to_jsonb(x) AS r FROM pi1_memory_rpc_control_v1.${t} x ORDER BY to_jsonb(x)::text`)).rows.map(r => r.r));
+  return out;
+};
+
+test('TN09 nothing is deleted: were a memory tombstoned, every question about it would stay; a memory asked about cannot be deleted', async () => {
   await grant('recall', 'ask');
   const { w } = await memory(), { call } = await asker();
   const love = await save(w, coriander.love), hate = await save(w, coriander.hate), beef = await save(w, coriander.beef);
   const r = raise([love.record_id, hate.record_id]), t = ok(r, await call(r)).tension;
   const why = await save(w, coriander.why), a = answer(t.tension_id, why.record_id); ok(a, await call(a));
   const r2 = raise([hate.record_id, beef.record_id], '你说香菜难吃，又说配牛肉最好？'); ok(r2, await call(r2));
-  assert.equal(await count('pi1_memory_rpc_control_v1.tensions'), 2);
-  // Synthetic stand-in for a future (bound) forget operation. The baseline integrity check only commits a tombstone made
-  // in a bound caller context, so this proves the erase INSIDE the forgetting transaction: it happens at once and is
-  // atomic with the forget (rolled back here together with it).
-  const inside = async (change, rid, expectRemaining) => {
-    try {
-      await admin().query('BEGIN');
-      await change(rid);
-      assert.equal(await count("pi1_memory_rpc_control_v1.tensions WHERE question LIKE '%超爱香菜%'"), 0);
-      assert.equal(await count('pi1_memory_rpc_control_v1.tensions WHERE $1 IN (record_lo,record_hi,answer_record_id)', [rid]), 0);
-      assert.equal(await count('pi1_memory_rpc_control_v1.tensions'), expectRemaining); // Unrelated questions untouched.
-    } finally { await admin().query('ROLLBACK'); }
-    assert.equal(await count('pi1_memory_rpc_control_v1.tensions'), 2); // A forget that does not commit forgets nothing.
-  };
-  const tombstone = rid => admin().query("UPDATE pi14_core.items SET lifecycle_state='tombstoned' WHERE owner_id=$1 AND record_id=$2", [F.ownerA, rid]);
-  const remove = rid => admin().query('DELETE FROM pi14_core.items WHERE owner_id=$1 AND record_id=$2', [F.ownerA, rid]);
-  await inside(tombstone, why.record_id, 1); // Forgetting the answer erases the question it answered.
-  await inside(tombstone, love.record_id, 1); // Forgetting one side does too.
-  await inside(remove, why.record_id, 1);
-  await inside(remove, hate.record_id, 0); // Mentioned by both questions: both go.
+  const read = rows('tensions'), before = await read();
+  assert.equal(before[0].length, 2);
+  for (const m of [why, love, hate, beef]) await nothingGoes(m.record_id, ['tensions'], read, before); // The answer, either side.
+  await noEraser('pi1_memory_rpc_asker_v1', ['tensions'], 'pi1_memory_rpc_private_v1.forget_tensions()');
   await cleanBindings();
 });
 
@@ -371,7 +386,7 @@ test('TN12 boundary: the asking role can change nothing but questions; nobody ma
     }
   }
   for (const fn of ['pi1_memory_rpc_private_v1.apply_tension(jsonb)', 'pi1_memory_rpc_private_v1.recallable(uuid,uuid)',
-    'pi1_memory_rpc_private_v1.forget_tensions()']) {
+    'pi1_memory_rpc_private_v1.valid_tension_request(jsonb)']) {
     assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1', fn, 'EXECUTE']), false, fn);
   }
   for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {

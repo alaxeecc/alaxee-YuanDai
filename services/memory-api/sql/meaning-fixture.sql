@@ -9,7 +9,7 @@
 --     with an explicit 'meaning' Grant (nobody has it by default);
 --   * numbers belong to ONE revision: a memory that changed is not found through its old meaning until re-indexed;
 --   * numbers of different models are never compared (each model is registered with its own size);
---   * "forget" (tombstone or deletion) erases the numbers too: they are derived from what was said.
+--   * nothing is erased: the numbers stay with the memory they were derived from (re-indexing replaces them).
 -- NOT a migration: never paste into Supabase/production. Synthetic data only. Brute-force comparison, sized for one
 -- person's memories; a hosted version would use an index (e.g. pgvector), which is not part of this local check.
 DO $$ BEGIN
@@ -39,7 +39,7 @@ CREATE TABLE pi1_memory_rpc_control_v1.meaning_vectors (
   vector real[] NOT NULL CHECK (array_ndims(vector)=1 AND cardinality(vector) BETWEEN 1 AND 1536),
   indexed_by_client uuid NOT NULL, indexed_at timestamptz(3) NOT NULL,
   PRIMARY KEY (owner_id,record_id,model_id),
-  FOREIGN KEY (owner_id,record_id) REFERENCES pi14_core.items(owner_id,record_id) ON DELETE CASCADE,
+  FOREIGN KEY (owner_id,record_id) REFERENCES pi14_core.items(owner_id,record_id),
   FOREIGN KEY (owner_id,indexed_by_client) REFERENCES pi1_memory_rpc_control_v1.clients(owner_id,client_id)
 );
 
@@ -61,8 +61,8 @@ CREATE POLICY rpc_meaning_revisions ON pi14_core.revisions FOR SELECT TO pi1_mem
 CREATE POLICY rpc_meaning_metadata ON pi16_core.revision_metadata FOR SELECT TO pi1_memory_rpc_meaning_v1
   USING (owner_id=(pi14_fixture.current_context()).owner_id);
 GRANT SELECT ON pi1_memory_rpc_control_v1.meaning_models TO pi1_memory_rpc_meaning_v1;
--- The ONLY table this role may change: derived numbers (replaced on re-index, erased on forget). No memory is writable.
-GRANT SELECT, INSERT, UPDATE (version,vector,indexed_by_client,indexed_at), DELETE ON pi1_memory_rpc_control_v1.meaning_vectors
+-- The ONLY table this role may change: derived numbers (replaced on re-index, never deleted). No memory is writable.
+GRANT SELECT, INSERT, UPDATE (version,vector,indexed_by_client,indexed_at) ON pi1_memory_rpc_control_v1.meaning_vectors
   TO pi1_memory_rpc_meaning_v1;
 
 -- "Is this still a basis?" (meaning-local.1). Every memory handed out carries the answer, so that whoever uses it knows
@@ -182,18 +182,8 @@ BEGIN
 END $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.apply_meaning(jsonb) OWNER TO pi1_memory_rpc_meaning_v1;
 
--- "Forget" must truly forget: a tombstoned memory takes its numbers with it (deletion cascades through the foreign key).
-CREATE FUNCTION pi1_memory_rpc_private_v1.forget_meaning() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
-BEGIN
-  DELETE FROM pi1_memory_rpc_control_v1.meaning_vectors v WHERE (v.owner_id,v.record_id)=(NEW.owner_id,NEW.record_id);
-  RETURN NULL;
-END $$;
-ALTER FUNCTION pi1_memory_rpc_private_v1.forget_meaning() OWNER TO pi1_memory_rpc_meaning_v1;
-REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.forget_meaning() FROM PUBLIC;
-CREATE TRIGGER rpc_forget_meaning AFTER UPDATE OF lifecycle_state ON pi14_core.items
-  FOR EACH ROW WHEN (NEW.lifecycle_state='tombstoned' AND OLD.lifecycle_state IS DISTINCT FROM 'tombstoned')
-  EXECUTE FUNCTION pi1_memory_rpc_private_v1.forget_meaning();
+-- Nothing about a memory is ever deleted (user decision, Companion §4.5 item 9): the numbers stay even if the core's unopened
+-- tombstone ran, and a memory something here refers to cannot be deleted (plain foreign keys; no cascade, no erase trigger).
 
 CREATE FUNCTION pi1_memory_rpc_private_v1.run_meaning(p_profile text,p_identity jsonb,p_request jsonb) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$

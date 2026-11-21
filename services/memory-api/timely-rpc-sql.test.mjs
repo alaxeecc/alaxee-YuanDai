@@ -309,32 +309,52 @@ test('TM07 dates belong to the current text; yearly dates come round again', asy
   await cleanBindings();
 });
 
-test('TM08 "forget" truly forgets: dates and quiets about a memory go with it; a quiet keeps applying when its words go', async () => {
+// The user decided nothing is erased. The core's tombstone is not offered; were it run (here inside a rolled-back admin
+// transaction), nothing here would go with it. Deleting a memory this overlay refers to is refused by the database itself.
+async function nothingGoes(rid, tables, read, before) {
+  try {
+    await admin().query('BEGIN');
+    await admin().query("UPDATE pi14_core.items SET lifecycle_state='tombstoned' WHERE owner_id=$1 AND record_id=$2", [F.ownerA, rid]);
+    assert.deepEqual(await read(), before);
+  } finally { await admin().query('ROLLBACK'); }
+  try {
+    await admin().query('BEGIN');
+    await assert.rejects(admin().query('DELETE FROM pi14_core.items WHERE owner_id=$1 AND record_id=$2', [F.ownerA, rid]),
+      e => e.code === '23503' && tables.includes(e.table), rid);
+  } finally { await admin().query('ROLLBACK'); }
+  assert.deepEqual(await read(), before);
+}
+async function noEraser(role, tables, fn) {
+  for (const t of tables) {
+    for (const priv of ['DELETE', 'TRUNCATE']) {
+      assert.equal((await admin().query('SELECT has_table_privilege($1,$2,$3) AS v', [role, 'pi1_memory_rpc_control_v1.' + t, priv])).rows[0].v, false, t + priv);
+    }
+  }
+  assert.equal((await admin().query('SELECT to_regprocedure($1) IS NULL AS v', [fn])).rows[0].v, true, fn);
+  assert.equal((await admin().query(`SELECT count(*)::integer AS v FROM pg_trigger WHERE tgrelid='pi14_core.items'::regclass AND NOT tgisinternal
+    AND (tgname LIKE 'rpc_forget%' OR tgname LIKE 'rpc_erase%')`)).rows[0].v, 0);
+}
+const rows = (...tables) => async () => {
+  const out = [];
+  for (const t of tables) out.push((await admin().query(`SELECT to_jsonb(x) AS r FROM pi1_memory_rpc_control_v1.${t} x ORDER BY to_jsonb(x)::text`)).rows.map(r => r.r));
+  return out;
+};
+
+test('TM08 nothing is deleted: were a memory tombstoned, its dates and quiets would stay, linked; it cannot be deleted', async () => {
   await grant('recall', 'timely');
   const w = await writer(), { call } = await timely();
   const clinic = await save(w, life.clinic), meh = await save(w, life.meh);
-  await run(call, anchor(clinic, '下周三'));
+  const trip = await save(w, said('你说过：下周五要出差', { words: '下周五要出差' }, at)); // A date, and no quiet about it.
+  await run(call, anchor(clinic, '下周三')); await run(call, anchor(trip, '下周五'));
   const stop = await save(w, said('你说过：别再提复查的事了', { words: '别再提复查的事了' }, at));
   const pause = await save(w, said('你说过：最近别提醒我', { words: '最近别提醒我' }, at));
   await run(call, quiet(stop, { about: clinic }));
   const g = quiet(pause); ok(g, await call(g));
-  const inside = async (sql, rid, check) => {
-    try { await admin().query('BEGIN'); await admin().query(sql, [F.ownerA, rid]); await check(); }
-    finally { await admin().query('ROLLBACK'); }
-    assert.deepEqual([await count('pi1_memory_rpc_control_v1.timely_anchors'), await count('pi1_memory_rpc_control_v1.timely_quiets')], [1, 2]);
-  };
-  const tomb = "UPDATE pi14_core.items SET lifecycle_state='tombstoned' WHERE owner_id=$1 AND record_id=$2";
-  const del = 'DELETE FROM pi14_core.items WHERE owner_id=$1 AND record_id=$2';
-  for (const sql of [tomb, del]) {
-    await inside(sql, clinic.record_id, async () => {
-      assert.equal(await count('pi1_memory_rpc_control_v1.timely_anchors'), 0);
-      assert.deepEqual((await admin().query('SELECT about_record_id FROM pi1_memory_rpc_control_v1.timely_quiets')).rows, [{ about_record_id: null }]);
-    });
-    await inside(sql, pause.record_id, async () => {
-      const rows = (await admin().query("SELECT state,said_record_id FROM pi1_memory_rpc_control_v1.timely_quiets WHERE about_record_id IS NULL")).rows;
-      assert.deepEqual(rows, [{ state: 'on', said_record_id: null }]); // Still quiet; the words are gone.
-    });
-  }
+  const read = rows('timely_anchors', 'timely_quiets'), before = await read();
+  assert.deepEqual(before.map(x => x.length), [2, 2]);
+  assert(before[1].every(q => q.said_record_id !== null)); // Still linked to your words.
+  for (const m of [clinic, trip, stop, pause]) await nothingGoes(m.record_id, ['timely_anchors', 'timely_quiets'], read, before);
+  await noEraser('pi1_memory_rpc_timely_v1', ['timely_anchors', 'timely_quiets'], 'pi1_memory_rpc_private_v1.forget_timely()');
   assert.equal(meh.version, 1);
   await cleanBindings();
 });
@@ -403,7 +423,7 @@ test('TM10 boundary: only cues and quiets writable, nobody by default, internals
     WHERE table_schema='pi1_memory_rpc_control_v1' AND table_name=$1`, [t]);
   assert.deepEqual(await columns('timely_anchors'), ['anchored_at', 'anchored_by_client', 'on_date', 'owner_id', 'record_id', 'version', 'words', 'yearly']);
   assert.deepEqual(await columns('timely_quiets'), ['about_record_id', 'lifted_at', 'lifted_by_record_id', 'owner_id', 'quiet_id', 'said_record_id', 'set_at', 'state', 'until']);
-  for (const fn of ['pi1_memory_rpc_private_v1.apply_timely(jsonb)', 'pi1_memory_rpc_private_v1.forget_timely()',
+  for (const fn of ['pi1_memory_rpc_private_v1.apply_timely(jsonb)',
     'pi1_memory_rpc_private_v1.user_words(uuid,uuid)', 'pi1_memory_rpc_private_v1.timely_eligible(uuid,uuid,date)',
     'pi1_memory_rpc_private_v1.standing(uuid,uuid)']) {
     assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1', fn, 'EXECUTE']), false, fn);

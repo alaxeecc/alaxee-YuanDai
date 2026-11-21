@@ -18,7 +18,7 @@
 | 不悄悄覆盖 | 同一个 id 重发同样内容，得到原来那条（`created:false`）；内容不同返回 VERSION_CONFLICT | MO02 |
 | 只关于你能想起的事，并且要授权 | 所关于的每条记忆都必须是你当前能想起的（与 recall 同一范围），并有新的授权动作 `moment`（默认无人拥有）。不可见返回 NOT_FOUND，没授权返回 FORBIDDEN | MO05、MO11 |
 | 被拒绝就不再用 | 被拒绝的回应不再显示；所关于的记忆被拒绝时，整件事不再显示，也不能再补记反应 | MO07 |
-| 彻底抹掉时一并清除（已决定不提供，守护下走不到） | 记忆被墓碑化或删除时，在同一事务中删除所有关于它的经历（连同伙伴原话），以及它作为回应的那一条 | MO08 |
+| 什么都不删 | 就算记忆被墓碑化（底层尚未开放的机制，用户已决定不提供），关于它的经历（连同伙伴原话）和它作为回应的那一条都还在；被引用的记忆删不掉（外键直接拒绝）；角色没有删除权限，也没有任何清除触发器 | MO08 |
 | 记忆本身不动 | 记录经历不修改任何记忆（数据／策略 epoch 不变）| MO01 |
 
 **刻意没有的东西：** 情绪／评价／分数字段、频率限制、“只能问一次”、冷却时间。数据库表里也没有这样的列（MO11 检查）。
@@ -35,7 +35,7 @@
 
 | 部分 | 文件 |
 |---|---|
-| 数据库叠加层 | [sql/moment-fixture.sql](sql/moment-fixture.sql)：只能插入的角色 `pi1_memory_rpc_momenter_v1`（无 UPDATE）、`moments`／`moment_about`／`moment_reactions` 表、按事件的事务级咨询锁、墓碑与删除触发器、`apply_moment`／`run_moment`／`moment_dispatch` |
+| 数据库叠加层 | [sql/moment-fixture.sql](sql/moment-fixture.sql)：只能插入的角色 `pi1_memory_rpc_momenter_v1`（无 UPDATE、无 DELETE）、`moments`／`moment_about`／`moment_reactions` 表、按事件的事务级咨询锁、`apply_moment`／`run_moment`／`moment_dispatch` |
 | 本地校验 | [moment-request.mjs](moment-request.mjs)：严格的请求解码与回复校验（多出任何字段都拒绝，包括“评价”字段）|
 | 宿主侧后端 | [moment-rpc-backend.mjs](moment-rpc-backend.mjs)：由 tension 后端派生，传输防护相同（单次发送、严格限长回复、结果未知即 UNAVAILABLE、默认关闭）|
 | 测试 | [moment-rpc-sql.test.mjs](moment-rpc-sql.test.mjs)、[moment-sql-fixtures.mjs](moment-sql-fixtures.mjs)，通过 verify-sql 白名单运行 |
@@ -54,6 +54,7 @@
 - **这是 API 0.1 之外的本地接口**，0.1 宿主和官方客户端都不支持。若要成为正式接口，需要单独的契约版本。
 - **不判断、不理解：** 什么时候提议、怎么说、从经历里读出“他不喜欢这样”，都是模型的工作，本单元不做，也没有接入任何大模型或嵌入模型。测试由测试本身扮演伙伴。
 - **“没回”由调用方记录：** 何时算“没回”没有内置计时，由对话层决定；之后补回的话仍可记下。
-- **“彻底抹掉”已决定不提供：** 用户决定什么都不删；装上 [keep-local.0](RPC_LOCAL_KEEP.md) 后墓碑化和删除被数据库拒绝，这里的“一并清除”再也走不到。“忘了”是纠正，见 [correction-local.0](RPC_LOCAL_CORRECTION.md)。下面的测试保留为历史验证：MO08 在管理员事务里墓碑化／删除，证明经历在同一事务中被清除，随后回滚。
+- **没有“一并清除”：** 用户决定什么都不删。早先这里有“记忆被墓碑化／删除时一并清除”的触发器和级联外键，装上 [keep-local.0](RPC_LOCAL_KEEP.md) 后已走不到，现已拿掉。MO08 现在验证相反的事：在管理员事务里墓碑化相关的每条记忆，经历、伙伴原话和你的回应原样都在；删除被引用的记忆被数据库拒绝；随后回滚（基线完整性检查要求墓碑在已绑定的调用上下文中提交）。“忘了”是纠正，见 [correction-local.0](RPC_LOCAL_CORRECTION.md)。
+- **复验（清理旧的“一并清除”）：** 本叠加层的清除触发器、级联／置空外键和角色的删除权限已拿掉，旧测试改为“什么都不删”版本。TN 12/0（8829.131411ms）、MO 11/0（6037.437151ms）、MN 10/0（6539.142852ms）、TM 10/0（7151.397369ms）、CR 11/0（8040.427269ms）、KP 5/0（2264.67215ms），均 exit 0、清理确认、网络拒绝 0；变异 TN 33/33、MO 22/22、MN 37/38、TM 52/53、CR 53/53、KP 27/28（未检出的都是此前记录过的等价变异）。
 - **都是合成数据：** `moment` 授权与 Client 是合成管理员数据。
 - **不是托管服务：** 桥接只是测试序列化，不是 PostgREST 或网络；本地事务原子性不等于可靠的托管服务。

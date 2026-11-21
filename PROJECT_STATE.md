@@ -6,7 +6,16 @@
 >
 > **此前：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：各处都带上“你否定过”（meaning-local.1／timely-local.1，API 0.1 之外）
+## 当前唯一工作单元：清理旧的“一并清除”（五个叠加层，API 0.1 之外）
+
+- **委托／基线：** cee47b1 交付后用户选择 `cleanup_old_erase`（清理旧的“一并清除”）。父提交 `cee47b1d1aafab946ad5433314437c2633501f46`（[评论7061842297](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7061842297)已闭环，不重推／重发）。
+- **实现：** tension／moment／meaning／timely／correction 五个叠加层去掉墓碑化时的清除函数和触发器（`forget_tensions`、`forget_moments`（含删除前触发器）、`forget_meaning`、`forget_timely`、`erase_corrections`）、`ON DELETE CASCADE`／`SET NULL` 外键（改为普通外键：被引用的记忆删不掉）、各角色对这些表的 DELETE 权限，以及纠正的独立清除角色 `pi1_memory_rpc_correction_eraser_v1`。接口、回复格式、版本号不变（这些路径在接口上本来就走不到）。
+- **旧测试改为“什么都不删”：** TN09／MO08／MN07／TM08／CR08 在管理员事务里逐条墓碑化相关记忆（问题两边与回答、经历与回应、有数字的记忆、日期与静默的依据、被否定的／否定的／撤回的话），表内容逐行不变；删除被引用的记忆被外键拒绝；角色无 DELETE／TRUNCATE，清除函数与触发器不存在；随后回滚。边界测试去掉已不存在的函数。
+- **准确验证：** TN01–TN12 **12/0／8829.131411ms**；MO01–MO11 **11/0／6037.437151ms**；MN01–MN10 **10/0／6539.142852ms**；TM01–TM10 **10/0／7151.397369ms**；CR01–CR11 **11/0／8040.427269ms**；KP01–KP05 **5/0／2264.67215ms**。均 exit 0、清理确认、网络拒绝 0。变异 TN 33/33、MO 22/22、MN 37/38、TM 52/53、CR 53/53、KP 27/28，未检出的都是此前记录的等价变异。旧的“清除没生效”变异换成“清除回来了”变异：注入清除触发器、去掉链接、恢复级联／置空、角色恢复删除权限、恢复清除角色，全部检出。第一轮 TM 的“日期恢复级联”未检出（那条记忆同时有静默，静默的外键先拒绝了删除），已在 TM08 加一条只有日期的记忆，复跑全套后检出。只有这六个套件加载这些叠加层；其他套件未受影响，未重跑。
+- **如实说明：** 底层核心的墓碑化机制本身还在（未开放，装上守护后被拒绝）；管理员维护时仍能清掉可重建的数字和日期（守护 KP03 本就不守护它们）；超级用户仍能改表结构；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：cee47b1 各处都带上“你否定过”（meaning-local.1／timely-local.1，API 0.1 之外）（下方仅述原时点）
 
 - **委托／基线：** a7d592f 交付后用户选择 `mark_everywhere`。父提交 `a7d592f24d8e9a9443159210ca4461673facc2c7`（[评论7061416307](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7061416307)已闭环，不重推／重发）。
 - **实现：** 共用 SQL 函数 `standing(o,rid)`：meaning 叠加层定义替身（一律 basis，此时不可能有否定），纠正叠加层原地替换为真实判断（有仍生效的否定即 negated），保留 meaning／timely 角色的执行权；meaning.search 每条结果、timely.candidates 每个候选带 `standing`；两边回复校验只接受 basis／negated。标记不需要 `correct` 授权（藏起来会让被否定的记忆被当作依据）。

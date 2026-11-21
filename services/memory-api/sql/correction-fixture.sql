@@ -13,8 +13,8 @@
 --   * a negation resting on words the user rejected no longer applies (the history still shows it);
 --   * whoever asks whether memories may serve as a basis gets the whole story: standing, every correction, and a review
 --     rejection of an AI guess. Asking is a read; it never changes anything.
--- Tombstoning is NOT "forgetting": it is the core's unopened hard-erase mechanism. Only if it ever runs are the corrections
--- about the erased memory removed with it (the link to erased words is cleared; the correction stays).
+-- Tombstoning is NOT "forgetting", and the user decided there is no hard erase at all: no correction is ever deleted or
+-- unlinked, and a memory a correction refers to cannot be deleted (plain foreign keys).
 -- NOT a migration: never paste into Supabase/production. Synthetic data only.
 DO $$ BEGIN
   IF session_user <> 'pi14_admin' OR current_setting('server_version_num') <> '170011'
@@ -39,9 +39,9 @@ CREATE TABLE pi1_memory_rpc_control_v1.corrections (
   withdrawn_at timestamptz, withdrawn_by_record_id uuid,
   PRIMARY KEY (owner_id,correction_id),
   CHECK ((state='on')=(withdrawn_at IS NULL)),
-  FOREIGN KEY (owner_id,about_record_id) REFERENCES pi14_core.items(owner_id,record_id) ON DELETE CASCADE,
-  FOREIGN KEY (owner_id,said_record_id) REFERENCES pi14_core.items(owner_id,record_id) ON DELETE SET NULL (said_record_id),
-  FOREIGN KEY (owner_id,withdrawn_by_record_id) REFERENCES pi14_core.items(owner_id,record_id) ON DELETE SET NULL (withdrawn_by_record_id),
+  FOREIGN KEY (owner_id,about_record_id) REFERENCES pi14_core.items(owner_id,record_id),
+  FOREIGN KEY (owner_id,said_record_id) REFERENCES pi14_core.items(owner_id,record_id),
+  FOREIGN KEY (owner_id,withdrawn_by_record_id) REFERENCES pi14_core.items(owner_id,record_id),
   FOREIGN KEY (owner_id,made_by_client) REFERENCES pi1_memory_rpc_control_v1.clients(owner_id,client_id)
 );
 CREATE INDEX corrections_about ON pi1_memory_rpc_control_v1.corrections (owner_id,about_record_id);
@@ -271,26 +271,8 @@ BEGIN
 END $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.apply_correction(jsonb) OWNER TO pi1_memory_rpc_corrector_v1;
 
--- Hard erase (tombstoning) is the core's unopened mechanism and NOT "forgetting". Should it ever run, corrections about
--- the erased memory go with it in the same transaction; corrections whose words were erased stay, without the link.
--- A separate role owns only this: the role that serves corrections can never delete one.
-CREATE ROLE pi1_memory_rpc_correction_eraser_v1 NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-GRANT USAGE ON SCHEMA pi1_memory_rpc_control_v1 TO pi1_memory_rpc_correction_eraser_v1;
-GRANT SELECT, DELETE, UPDATE (said_record_id,withdrawn_by_record_id) ON pi1_memory_rpc_control_v1.corrections
-  TO pi1_memory_rpc_correction_eraser_v1;
-CREATE FUNCTION pi1_memory_rpc_private_v1.erase_corrections() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
-BEGIN
-  DELETE FROM pi1_memory_rpc_control_v1.corrections x WHERE (x.owner_id,x.about_record_id)=(NEW.owner_id,NEW.record_id);
-  UPDATE pi1_memory_rpc_control_v1.corrections x SET said_record_id=NULL WHERE (x.owner_id,x.said_record_id)=(NEW.owner_id,NEW.record_id);
-  UPDATE pi1_memory_rpc_control_v1.corrections x SET withdrawn_by_record_id=NULL WHERE (x.owner_id,x.withdrawn_by_record_id)=(NEW.owner_id,NEW.record_id);
-  RETURN NULL;
-END $$;
-ALTER FUNCTION pi1_memory_rpc_private_v1.erase_corrections() OWNER TO pi1_memory_rpc_correction_eraser_v1;
-REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.erase_corrections() FROM PUBLIC;
-CREATE TRIGGER rpc_erase_corrections AFTER UPDATE OF lifecycle_state ON pi14_core.items
-  FOR EACH ROW WHEN (NEW.lifecycle_state='tombstoned' AND OLD.lifecycle_state IS DISTINCT FROM 'tombstoned')
-  EXECUTE FUNCTION pi1_memory_rpc_private_v1.erase_corrections();
+-- Nothing about a memory is ever deleted (user decision, Companion §4.5 item 9): corrections stay even if the core's unopened
+-- tombstone ran, and a memory something here refers to cannot be deleted (plain foreign keys; no cascade, no erase trigger).
 
 CREATE FUNCTION pi1_memory_rpc_private_v1.run_correction(p_profile text,p_identity jsonb,p_request jsonb) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$

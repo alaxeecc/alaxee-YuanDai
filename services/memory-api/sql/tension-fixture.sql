@@ -10,7 +10,7 @@
 --   * "别问了" is permanent for that pair, can be said at any time, and no later question about the pair is accepted;
 --   * the answer must be the user's own words (user_stated), recorded after the question was asked; recorded once;
 --   * "did not reply" can never be recorded after they replied; a retry is the same question, never a second one;
---   * the memories themselves are never modified; "forget" (tombstone or deletion) erases every question about them.
+--   * the memories themselves are never modified, and no question about them is ever deleted (nothing is erased).
 -- NOT a migration: never paste into Supabase/production. Synthetic data only.
 DO $$ BEGIN
   IF session_user <> 'pi14_admin' OR current_setting('server_version_num') <> '170011'
@@ -39,9 +39,9 @@ CREATE TABLE pi1_memory_rpc_control_v1.tensions (
   CHECK (state NOT IN ('open','unanswered') OR answer_record_id IS NULL),
   CHECK (answer_record_id IS NULL OR answer_record_id NOT IN (record_lo,record_hi)),
   CHECK (resolved_at IS NULL OR resolved_at>=raised_at),
-  FOREIGN KEY (owner_id,record_lo) REFERENCES pi14_core.items(owner_id,record_id) ON DELETE CASCADE,
-  FOREIGN KEY (owner_id,record_hi) REFERENCES pi14_core.items(owner_id,record_id) ON DELETE CASCADE,
-  FOREIGN KEY (owner_id,answer_record_id) REFERENCES pi14_core.items(owner_id,record_id) ON DELETE CASCADE,
+  FOREIGN KEY (owner_id,record_lo) REFERENCES pi14_core.items(owner_id,record_id),
+  FOREIGN KEY (owner_id,record_hi) REFERENCES pi14_core.items(owner_id,record_id),
+  FOREIGN KEY (owner_id,answer_record_id) REFERENCES pi14_core.items(owner_id,record_id),
   FOREIGN KEY (owner_id,raised_by_client) REFERENCES pi1_memory_rpc_control_v1.clients(owner_id,client_id)
 );
 -- The same question is never pending twice (a backstop; apply_tension decides this under the per-person lock).
@@ -65,7 +65,7 @@ CREATE POLICY rpc_asker_revisions ON pi14_core.revisions FOR SELECT TO pi1_memor
 CREATE POLICY rpc_asker_metadata ON pi16_core.revision_metadata FOR SELECT TO pi1_memory_rpc_asker_v1
   USING (owner_id=(pi14_fixture.current_context()).owner_id);
 -- The ONLY table this role may change. No memory, revision, key or receipt table is writable here.
-GRANT SELECT, INSERT, UPDATE (state,answer_record_id,resolved_at), DELETE ON pi1_memory_rpc_control_v1.tensions TO pi1_memory_rpc_asker_v1;
+GRANT SELECT, INSERT, UPDATE (state,answer_record_id,resolved_at) ON pi1_memory_rpc_control_v1.tensions TO pi1_memory_rpc_asker_v1;
 
 -- The same visible set as recall: own, read-allowed, in validity, and active or (user_stated candidate + 'recall').
 -- Returns the basis and creation time, or nothing at all.
@@ -240,19 +240,8 @@ BEGIN
 END $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.apply_tension(jsonb) OWNER TO pi1_memory_rpc_asker_v1;
 
--- "Forget" must truly forget: a tombstoned memory takes every question that mentions it (and its wording) with it.
-CREATE FUNCTION pi1_memory_rpc_private_v1.forget_tensions() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
-BEGIN
-  DELETE FROM pi1_memory_rpc_control_v1.tensions x WHERE x.owner_id=NEW.owner_id
-    AND NEW.record_id IN (x.record_lo,x.record_hi,x.answer_record_id);
-  RETURN NULL;
-END $$;
-ALTER FUNCTION pi1_memory_rpc_private_v1.forget_tensions() OWNER TO pi1_memory_rpc_asker_v1;
-REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.forget_tensions() FROM PUBLIC;
-CREATE TRIGGER rpc_forget_tensions AFTER UPDATE OF lifecycle_state ON pi14_core.items
-  FOR EACH ROW WHEN (NEW.lifecycle_state='tombstoned' AND OLD.lifecycle_state IS DISTINCT FROM 'tombstoned')
-  EXECUTE FUNCTION pi1_memory_rpc_private_v1.forget_tensions();
+-- Nothing about a memory is ever deleted (user decision, Companion §4.5 item 9): questions asked and answered, wording included, stay even if the core's unopened
+-- tombstone ran, and a memory something here refers to cannot be deleted (plain foreign keys; no cascade, no erase trigger).
 
 CREATE FUNCTION pi1_memory_rpc_private_v1.run_tension(p_profile text,p_identity jsonb,p_request jsonb) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$

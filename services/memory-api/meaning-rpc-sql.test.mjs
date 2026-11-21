@@ -253,20 +253,45 @@ test('MN06 re-indexing the same revision replaces the derived numbers; results a
   await cleanBindings();
 });
 
-test('MN07 "forget" truly forgets: tombstoning or deleting a memory erases its numbers in the same transaction', async () => {
+// The user decided nothing is erased. The core's tombstone is not offered; were it run (here inside a rolled-back admin
+// transaction), nothing here would go with it. Deleting a memory this overlay refers to is refused by the database itself.
+async function nothingGoes(rid, tables, read, before) {
+  try {
+    await admin().query('BEGIN');
+    await admin().query("UPDATE pi14_core.items SET lifecycle_state='tombstoned' WHERE owner_id=$1 AND record_id=$2", [F.ownerA, rid]);
+    assert.deepEqual(await read(), before);
+  } finally { await admin().query('ROLLBACK'); }
+  try {
+    await admin().query('BEGIN');
+    await assert.rejects(admin().query('DELETE FROM pi14_core.items WHERE owner_id=$1 AND record_id=$2', [F.ownerA, rid]),
+      e => e.code === '23503' && tables.includes(e.table), rid);
+  } finally { await admin().query('ROLLBACK'); }
+  assert.deepEqual(await read(), before);
+}
+async function noEraser(role, tables, fn) {
+  for (const t of tables) {
+    for (const priv of ['DELETE', 'TRUNCATE']) {
+      assert.equal((await admin().query('SELECT has_table_privilege($1,$2,$3) AS v', [role, 'pi1_memory_rpc_control_v1.' + t, priv])).rows[0].v, false, t + priv);
+    }
+  }
+  assert.equal((await admin().query('SELECT to_regprocedure($1) IS NULL AS v', [fn])).rows[0].v, true, fn);
+  assert.equal((await admin().query(`SELECT count(*)::integer AS v FROM pg_trigger WHERE tgrelid='pi14_core.items'::regclass AND NOT tgisinternal
+    AND (tgname LIKE 'rpc_forget%' OR tgname LIKE 'rpc_erase%')`)).rows[0].v, 0);
+}
+const rows = (...tables) => async () => {
+  const out = [];
+  for (const t of tables) out.push((await admin().query(`SELECT to_jsonb(x) AS r FROM pi1_memory_rpc_control_v1.${t} x ORDER BY to_jsonb(x)::text`)).rows.map(r => r.r));
+  return out;
+};
+
+test('MN07 nothing is deleted: were a memory tombstoned, its numbers would stay; a memory with numbers cannot be deleted', async () => {
   await grant('recall', 'meaning');
   const { w } = await memory(), { call } = await finder();
   const m = await saveAll(w, call, ['meh', 'meal']);
-  const inside = async (sql, rid) => {
-    try {
-      await admin().query('BEGIN'); await admin().query(sql, [F.ownerA, rid]);
-      assert.equal(await count('pi1_memory_rpc_control_v1.meaning_vectors WHERE record_id=$1', [rid]), 0);
-      assert.equal(await count('pi1_memory_rpc_control_v1.meaning_vectors'), 1); // The other memory's numbers stay.
-    } finally { await admin().query('ROLLBACK'); }
-    assert.equal(await count('pi1_memory_rpc_control_v1.meaning_vectors'), 2); // A forget that does not commit forgets nothing.
-  };
-  await inside("UPDATE pi14_core.items SET lifecycle_state='tombstoned' WHERE owner_id=$1 AND record_id=$2", m.meh.record_id);
-  await inside('DELETE FROM pi14_core.items WHERE owner_id=$1 AND record_id=$2', m.meal.record_id);
+  const read = rows('meaning_vectors'), before = await read();
+  assert.equal(before[0].length, 2);
+  for (const x of [m.meh, m.meal]) await nothingGoes(x.record_id, ['meaning_vectors'], read, before);
+  await noEraser('pi1_memory_rpc_meaning_v1', ['meaning_vectors'], 'pi1_memory_rpc_private_v1.forget_meaning()');
   await cleanBindings();
 });
 
@@ -352,7 +377,7 @@ test('MN10 boundary: numbers only (no text column), only derived numbers writabl
   assert.deepEqual(await q(`SELECT array_agg(column_name::text ORDER BY column_name) AS v FROM information_schema.columns
     WHERE table_schema='pi1_memory_rpc_control_v1' AND table_name='meaning_vectors'`),
   ['indexed_at', 'indexed_by_client', 'model_id', 'owner_id', 'record_id', 'vector', 'version']);
-  for (const fn of ['pi1_memory_rpc_private_v1.apply_meaning(jsonb)', 'pi1_memory_rpc_private_v1.forget_meaning()',
+  for (const fn of ['pi1_memory_rpc_private_v1.apply_meaning(jsonb)',
     'pi1_memory_rpc_private_v1.meaning_vector(jsonb,text)', 'pi1_memory_rpc_private_v1.standing(uuid,uuid)']) {
     assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1', fn, 'EXECUTE']), false, fn);
   }

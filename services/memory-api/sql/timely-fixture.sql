@@ -11,8 +11,7 @@
 --     that revision; a date interpretation is never silently replaced;
 --   * "don't bring this up" / "don't remind me of anything for a while" are the user's OWN words (user_stated) and hold
 --     until the user's own LATER words lift them; a quiet is never lost through a permission change;
---   * forgetting a memory erases its date cues and the quiets about it; forgetting the words of a quiet removes the link
---     to those words but keeps the quiet (restraint errs on the side of silence); quiets based on words the user
+--   * nothing is erased: date cues and quiets stay, and so do the links to the words; quiets based on words the user
 --     rejected no longer apply.
 -- NOT a migration: never paste into Supabase/production. Synthetic data only.
 DO $$ BEGIN
@@ -37,7 +36,7 @@ CREATE TABLE pi1_memory_rpc_control_v1.timely_anchors (
   on_date date NOT NULL, yearly boolean NOT NULL,
   anchored_by_client uuid NOT NULL, anchored_at timestamptz(3) NOT NULL,
   PRIMARY KEY (owner_id,record_id,words),
-  FOREIGN KEY (owner_id,record_id) REFERENCES pi14_core.items(owner_id,record_id) ON DELETE CASCADE,
+  FOREIGN KEY (owner_id,record_id) REFERENCES pi14_core.items(owner_id,record_id),
   FOREIGN KEY (owner_id,anchored_by_client) REFERENCES pi1_memory_rpc_control_v1.clients(owner_id,client_id)
 );
 -- "Don't bring this up" (about one memory) or "don't remind me of anything" (about_record_id NULL), in the user's words.
@@ -48,9 +47,9 @@ CREATE TABLE pi1_memory_rpc_control_v1.timely_quiets (
   lifted_by_record_id uuid, set_at timestamptz(3) NOT NULL, lifted_at timestamptz(3),
   PRIMARY KEY (owner_id,quiet_id),
   CHECK ((state='on')=(lifted_at IS NULL)),
-  FOREIGN KEY (owner_id,about_record_id) REFERENCES pi14_core.items(owner_id,record_id) ON DELETE CASCADE,
-  FOREIGN KEY (owner_id,said_record_id) REFERENCES pi14_core.items(owner_id,record_id) ON DELETE SET NULL (said_record_id),
-  FOREIGN KEY (owner_id,lifted_by_record_id) REFERENCES pi14_core.items(owner_id,record_id) ON DELETE SET NULL (lifted_by_record_id)
+  FOREIGN KEY (owner_id,about_record_id) REFERENCES pi14_core.items(owner_id,record_id),
+  FOREIGN KEY (owner_id,said_record_id) REFERENCES pi14_core.items(owner_id,record_id),
+  FOREIGN KEY (owner_id,lifted_by_record_id) REFERENCES pi14_core.items(owner_id,record_id)
 );
 CREATE INDEX timely_quiets_about ON pi1_memory_rpc_control_v1.timely_quiets (owner_id,about_record_id);
 
@@ -78,7 +77,7 @@ GRANT SELECT ON pi1_memory_rpc_control_v1.meaning_models,pi1_memory_rpc_control_
   pi1_memory_rpc_control_v1.moments,pi1_memory_rpc_control_v1.moment_about,pi1_memory_rpc_control_v1.moment_reactions
   TO pi1_memory_rpc_timely_v1;
 -- The ONLY tables this role may change. No memory is writable.
-GRANT SELECT, INSERT, UPDATE, DELETE ON pi1_memory_rpc_control_v1.timely_anchors,pi1_memory_rpc_control_v1.timely_quiets
+GRANT SELECT, INSERT, UPDATE ON pi1_memory_rpc_control_v1.timely_anchors,pi1_memory_rpc_control_v1.timely_quiets
   TO pi1_memory_rpc_timely_v1;
 
 -- Timing help is permitted by an explicit 'timely' Grant on the memory's scope (nobody has it by default).
@@ -373,22 +372,8 @@ BEGIN
 END $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.apply_timely(jsonb) OWNER TO pi1_memory_rpc_timely_v1;
 
--- "Forget" must truly forget: a tombstoned memory takes its date cues and the quiets about it along; quiets that rested
--- on its words keep applying, without the link (deletion does the same through the foreign keys).
-CREATE FUNCTION pi1_memory_rpc_private_v1.forget_timely() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
-BEGIN
-  DELETE FROM pi1_memory_rpc_control_v1.timely_anchors x WHERE (x.owner_id,x.record_id)=(NEW.owner_id,NEW.record_id);
-  DELETE FROM pi1_memory_rpc_control_v1.timely_quiets x WHERE (x.owner_id,x.about_record_id)=(NEW.owner_id,NEW.record_id);
-  UPDATE pi1_memory_rpc_control_v1.timely_quiets x SET said_record_id=NULL WHERE (x.owner_id,x.said_record_id)=(NEW.owner_id,NEW.record_id);
-  UPDATE pi1_memory_rpc_control_v1.timely_quiets x SET lifted_by_record_id=NULL WHERE (x.owner_id,x.lifted_by_record_id)=(NEW.owner_id,NEW.record_id);
-  RETURN NULL;
-END $$;
-ALTER FUNCTION pi1_memory_rpc_private_v1.forget_timely() OWNER TO pi1_memory_rpc_timely_v1;
-REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.forget_timely() FROM PUBLIC;
-CREATE TRIGGER rpc_forget_timely AFTER UPDATE OF lifecycle_state ON pi14_core.items
-  FOR EACH ROW WHEN (NEW.lifecycle_state='tombstoned' AND OLD.lifecycle_state IS DISTINCT FROM 'tombstoned')
-  EXECUTE FUNCTION pi1_memory_rpc_private_v1.forget_timely();
+-- Nothing about a memory is ever deleted (user decision, Companion §4.5 item 9): date cues and quiets stay even if the core's unopened
+-- tombstone ran, and a memory something here refers to cannot be deleted (plain foreign keys; no cascade, no erase trigger).
 
 CREATE FUNCTION pi1_memory_rpc_private_v1.run_timely(p_profile text,p_identity jsonb,p_request jsonb) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$

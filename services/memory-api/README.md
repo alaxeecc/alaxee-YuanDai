@@ -1,6 +1,8 @@
 # Memory API：受限读取 RPC 后端边界
 
-> **最新开发（用户选择“各处都带上‘你否定过’”）：** [按意思找](RPC_LOCAL_MEANING.md)（meaning-local.1）和[合适时想起](RPC_LOCAL_TIMELY.md)（timely-local.1）的每条结果带 `standing`（basis／negated）：被否定的照样出现，只标明不再作为依据；recall 沿用 API 0.1 格式，尚未带，需先查 `correction.of`。CR 11/0、MN 10/0、TM 10/0、KP 5/0。
+> **最新开发（用户选择“清理旧的‘一并清除’”）：** 问一句、你的反应、按意思找、合适时想起、纠正五个叠加层里守护下走不到的“被抹掉时一并清除”已拿掉（清除触发器、级联／置空外键、各角色的删除权限、纠正的清除角色）；旧测试改为“什么都不删”版本：就算墓碑化也一条不少，被引用的记忆删不掉。接口与版本号不变。TN 12/0、MO 11/0、MN 10/0、TM 10/0、CR 11/0、KP 5/0。
+>
+> **此前（用户选择“各处都带上‘你否定过’”）：** [按意思找](RPC_LOCAL_MEANING.md)（meaning-local.1）和[合适时想起](RPC_LOCAL_TIMELY.md)（timely-local.1）的每条结果带 `standing`（basis／negated）：被否定的照样出现，只标明不再作为依据；recall 沿用 API 0.1 格式，尚未带，需先查 `correction.of`。CR 11/0、MN 10/0、TM 10/0、KP 5/0。
 >
 > **此前（用户决定“什么都不删”，连彻底抹掉也不要）：** [本地“什么都不删”守护](RPC_LOCAL_KEEP.md)（keep-local.0）：任何角色都删不掉、墓碑化不了、改写不了记忆和一起经历过的事，整表清空也被拒绝；新记忆、修改、审阅、纠正照常。KP 5/0，变异 27/28（1 个等价）。
 >

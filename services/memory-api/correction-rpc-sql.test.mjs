@@ -256,26 +256,49 @@ test('CR07 the same negation arriving twice at once is stored once', async () =>
   await cleanBindings();
 });
 
-test('CR08 nothing is deleted by use; only the unopened hard erase removes corrections about what it erases', async () => {
+// The user decided nothing is erased. The core's tombstone is not offered; were it run (here inside a rolled-back admin
+// transaction), nothing here would go with it. Deleting a memory this overlay refers to is refused by the database itself.
+async function nothingGoes(rid, tables, read, before) {
+  try {
+    await admin().query('BEGIN');
+    await admin().query("UPDATE pi14_core.items SET lifecycle_state='tombstoned' WHERE owner_id=$1 AND record_id=$2", [F.ownerA, rid]);
+    assert.deepEqual(await read(), before);
+  } finally { await admin().query('ROLLBACK'); }
+  try {
+    await admin().query('BEGIN');
+    await assert.rejects(admin().query('DELETE FROM pi14_core.items WHERE owner_id=$1 AND record_id=$2', [F.ownerA, rid]),
+      e => e.code === '23503' && tables.includes(e.table), rid);
+  } finally { await admin().query('ROLLBACK'); }
+  assert.deepEqual(await read(), before);
+}
+async function noEraser(role, tables, fn) {
+  for (const t of tables) {
+    for (const priv of ['DELETE', 'TRUNCATE']) {
+      assert.equal((await admin().query('SELECT has_table_privilege($1,$2,$3) AS v', [role, 'pi1_memory_rpc_control_v1.' + t, priv])).rows[0].v, false, t + priv);
+    }
+  }
+  assert.equal((await admin().query('SELECT to_regprocedure($1) IS NULL AS v', [fn])).rows[0].v, true, fn);
+  assert.equal((await admin().query(`SELECT count(*)::integer AS v FROM pg_trigger WHERE tgrelid='pi14_core.items'::regclass AND NOT tgisinternal
+    AND (tgname LIKE 'rpc_forget%' OR tgname LIKE 'rpc_erase%')`)).rows[0].v, 0);
+}
+const rows = (...tables) => async () => {
+  const out = [];
+  for (const t of tables) out.push((await admin().query(`SELECT to_jsonb(x) AS r FROM pi1_memory_rpc_control_v1.${t} x ORDER BY to_jsonb(x)::text`)).rows.map(r => r.r));
+  return out;
+};
+
+test('CR08 nothing is deleted: were a memory tombstoned, every correction about it or by its words would stay; it cannot be deleted', async () => {
   await grant('recall', 'correct');
   const w = await writer(), { call } = await corrector();
   const meh = await save(w, life.meh), forget = await save(w, life.forget);
-  await run(call, negate(meh, forget));
-  const inside = async (sql, rid, check) => {
-    try { await admin().query('BEGIN'); await admin().query(sql, [F.ownerA, rid]); await check(); }
-    finally { await admin().query('ROLLBACK'); }
-    assert.equal(await count('pi1_memory_rpc_control_v1.corrections WHERE said_record_id IS NOT NULL'), 1);
-  };
-  const tomb = "UPDATE pi14_core.items SET lifecycle_state='tombstoned' WHERE owner_id=$1 AND record_id=$2";
-  const del = 'DELETE FROM pi14_core.items WHERE owner_id=$1 AND record_id=$2';
-  for (const sql of [tomb, del]) {
-    await inside(sql, meh.record_id, async () => assert.equal(await count('pi1_memory_rpc_control_v1.corrections'), 0));
-    await inside(sql, forget.record_id, async () => assert.deepEqual(
-      (await admin().query('SELECT state,said_record_id FROM pi1_memory_rpc_control_v1.corrections')).rows, [{ state: 'on', said_record_id: null }]));
-  }
-  for (const priv of ['DELETE', 'TRUNCATE']) {
-    assert.equal((await admin().query('SELECT has_table_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_corrector_v1', 'pi1_memory_rpc_control_v1.corrections', priv])).rows[0].v, false);
-  }
+  const n = negate(meh, forget); await run(call, n);
+  const back = await save(w, said('你说过：其实那家外卖确实一般，之前说得对', { words: '其实那家外卖确实一般，之前说得对' }, at));
+  await run(call, withdraw(n.body.correction_id, back));
+  const read = rows('corrections'), before = await read();
+  assert.deepEqual(before[0].map(c => [c.said_record_id, c.withdrawn_by_record_id]), [[forget.record_id, back.record_id]]);
+  for (const m of [meh, forget, back]) await nothingGoes(m.record_id, ['corrections'], read, before); // About, said by, withdrawn by.
+  await noEraser('pi1_memory_rpc_corrector_v1', ['corrections'], 'pi1_memory_rpc_private_v1.erase_corrections()');
+  assert.equal((await admin().query("SELECT count(*)::integer AS v FROM pg_roles WHERE rolname='pi1_memory_rpc_correction_eraser_v1'")).rows[0].v, 0);
   await cleanBindings();
 });
 
@@ -351,7 +374,7 @@ test('CR10 boundary: only corrections writable (never deletable), nobody by defa
     WHERE table_schema='pi1_memory_rpc_control_v1' AND table_name='corrections'`);
   assert.deepEqual(columns, ['about_record_id', 'about_version', 'correction_id', 'made_at', 'made_by_client', 'owner_id', 'said_record_id',
     'state', 'withdrawn_at', 'withdrawn_by_record_id']);
-  for (const fn of ['pi1_memory_rpc_private_v1.apply_correction(jsonb)', 'pi1_memory_rpc_private_v1.erase_corrections()',
+  for (const fn of ['pi1_memory_rpc_private_v1.apply_correction(jsonb)',
     'pi1_memory_rpc_private_v1.correcting_words(uuid,uuid)', 'pi1_memory_rpc_private_v1.correctable(uuid,uuid)']) {
     assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1', fn, 'EXECUTE']), false, fn);
   }

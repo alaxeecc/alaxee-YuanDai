@@ -32,7 +32,7 @@
 
 ## 3. “彻底抹掉”不是“忘了”
 
-底层数据库有一个“墓碑化／删除”机制（尚未开放）。此前几个单元的文档把它叫作“忘记”（“忘记就真的忘记”），**这个叫法是错的，已改正**：“忘了”是纠正，什么都不删。**用户已决定不提供“彻底抹掉”**（连误存的密码也不删）：[keep-local.0](RPC_LOCAL_KEEP.md) 守护让数据库拒绝任何墓碑化和删除。本叠加层里“被抹掉时纠正随之删除”的触发器（CR08 用回滚替身验证）因此留在原处、但再也走不到。
+底层数据库有一个“墓碑化／删除”机制（尚未开放）。此前几个单元的文档把它叫作“忘记”（“忘记就真的忘记”），**这个叫法是错的，已改正**：“忘了”是纠正，什么都不删。**用户已决定不提供“彻底抹掉”**（连误存的密码也不删）：[keep-local.0](RPC_LOCAL_KEEP.md) 守护让数据库拒绝任何墓碑化和删除。本叠加层原有的“被抹掉时纠正随之删除／去掉链接”的触发器、只负责清除的独立角色和级联／置空外键已在后续单元拿掉；CR08 现在验证：就算墓碑化，纠正连同否定的话、撤回的话的链接都还在，被引用的记忆删不掉，清除角色也不存在。
 
 ## 4. 接口（本地，`correction-local.0`）
 
@@ -48,7 +48,7 @@
 
 | 部分 | 文件 |
 |---|---|
-| 数据库叠加层 | [sql/correction-fixture.sql](sql/correction-fixture.sql)：`corrections`（无删除权限）、角色 `pi1_memory_rpc_corrector_v1`（只读审阅记录）、只负责“彻底抹掉”的独立角色、`apply_correction`／`run_correction`／`correction_dispatch` |
+| 数据库叠加层 | [sql/correction-fixture.sql](sql/correction-fixture.sql)：`corrections`（无删除权限）、角色 `pi1_memory_rpc_corrector_v1`（只读审阅记录）、`apply_correction`／`run_correction`／`correction_dispatch` |
 | 本地校验 | [correction-request.mjs](correction-request.mjs)：严格请求解码；回复校验逐条核对 `standing` 与 `applies`／拒绝时间是否一致 |
 | 宿主侧后端 | [correction-rpc-backend.mjs](correction-rpc-backend.mjs)：由 timely 后端派生，传输防护相同 |
 | 测试 | [correction-rpc-sql.test.mjs](correction-rpc-sql.test.mjs)、[correction-sql-fixtures.mjs](correction-sql-fixtures.mjs)，通过 verify-sql 白名单运行 |
@@ -68,6 +68,7 @@
 - **“你否定过”随记忆一起给出，唯独 recall 还没有：** 按意思找（meaning-local.1）和合适时想起（timely-local.1）的每条结果都带 `standing`。recall 沿用 API 0.1 的严格记录格式，加字段需要新的契约版本；在那之前，用 recall 取出的记忆要先用 `correction.of` 查一遍。
 - **没有接入模型：** 识别“忘了这件事”指的是哪条记忆、否定的是全部还是一部分，是对话层／模型的工作，尚未接入；这里只记下结果。否定以整条记忆的某一版为单位，不能只否定其中半句。
 - **被拒绝的 AI 推测的内容**目前仍然不能通过 recall 读出（recall 只返回能想起的记忆），这里只给出它被拒绝的事实和时间。
-- **旧测试的名字没改：** MN07／MO08／TN09／TM08 的测试标题仍写着 “forget truly forgets”，实际测试的是墓碑化（彻底抹掉）。这些套件不加载本叠加层，未改动、未重跑。
+- **旧测试已改：** MN07／MO08／TN09／TM08／CR08 已改成“什么都不删”版本。
+- **复验（清理旧的“一并清除”）：** 本叠加层的清除触发器、级联／置空外键和角色的删除权限已拿掉，旧测试改为“什么都不删”版本。TN 12/0（8829.131411ms）、MO 11/0（6037.437151ms）、MN 10/0（6539.142852ms）、TM 10/0（7151.397369ms）、CR 11/0（8040.427269ms）、KP 5/0（2264.67215ms），均 exit 0、清理确认、网络拒绝 0；变异 TN 33/33、MO 22/22、MN 37/38、TM 52/53、CR 53/53、KP 27/28（未检出的都是此前记录过的等价变异）。
 - **都是合成数据：** `correct` 授权与 Client 是合成管理员数据。
 - **不是托管服务：** 桥接只是测试序列化，不是 PostgREST 或网络；本地事务原子性不等于可靠的托管服务。

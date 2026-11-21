@@ -9,7 +9,7 @@
 --   * the companion's words are kept apart and never become "something you said" (not reachable through recall);
 --   * "did not reply" can never be recorded once the user has replied (no false experience);
 --   * nothing is silently overwritten (same id + different content = VERSION_CONFLICT);
---   * forgetting (tombstone or deletion) a memory erases every moment about it, or the reaction it was.
+--   * nothing is ever deleted: the moments about a memory, and the reaction it was, stay (nothing is erased).
 -- NOT a migration: never paste into Supabase/production. Synthetic data only.
 DO $$ BEGIN
   IF session_user <> 'pi14_admin' OR current_setting('server_version_num') <> '170011'
@@ -36,8 +36,8 @@ CREATE TABLE pi1_memory_rpc_control_v1.moments (
 CREATE TABLE pi1_memory_rpc_control_v1.moment_about (
   owner_id uuid NOT NULL, moment_id uuid NOT NULL, record_id uuid NOT NULL,
   PRIMARY KEY (owner_id,moment_id,record_id),
-  FOREIGN KEY (owner_id,moment_id) REFERENCES pi1_memory_rpc_control_v1.moments ON DELETE CASCADE,
-  FOREIGN KEY (owner_id,record_id) REFERENCES pi14_core.items(owner_id,record_id) ON DELETE CASCADE
+  FOREIGN KEY (owner_id,moment_id) REFERENCES pi1_memory_rpc_control_v1.moments,
+  FOREIGN KEY (owner_id,record_id) REFERENCES pi14_core.items(owner_id,record_id)
 );
 CREATE TABLE pi1_memory_rpc_control_v1.moment_reactions (
   owner_id uuid NOT NULL, moment_id uuid NOT NULL, reaction_id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -46,8 +46,8 @@ CREATE TABLE pi1_memory_rpc_control_v1.moment_reactions (
   PRIMARY KEY (owner_id,reaction_id),
   CHECK ((type='words')=(record_id IS NOT NULL)),
   UNIQUE (owner_id,moment_id,record_id),
-  FOREIGN KEY (owner_id,moment_id) REFERENCES pi1_memory_rpc_control_v1.moments ON DELETE CASCADE,
-  FOREIGN KEY (owner_id,record_id) REFERENCES pi14_core.items(owner_id,record_id) ON DELETE CASCADE
+  FOREIGN KEY (owner_id,moment_id) REFERENCES pi1_memory_rpc_control_v1.moments,
+  FOREIGN KEY (owner_id,record_id) REFERENCES pi14_core.items(owner_id,record_id)
 );
 CREATE UNIQUE INDEX moment_reactions_one_no_reply ON pi1_memory_rpc_control_v1.moment_reactions (owner_id,moment_id) WHERE type='no_reply';
 CREATE INDEX moment_about_record ON pi1_memory_rpc_control_v1.moment_about (owner_id,record_id);
@@ -69,8 +69,8 @@ CREATE POLICY rpc_momenter_revisions ON pi14_core.revisions FOR SELECT TO pi1_me
   USING (owner_id=(pi14_fixture.current_context()).owner_id);
 CREATE POLICY rpc_momenter_metadata ON pi16_core.revision_metadata FOR SELECT TO pi1_memory_rpc_momenter_v1
   USING (owner_id=(pi14_fixture.current_context()).owner_id);
--- Insert-only experience tables (plus erasure on forget). No memory, revision, key or receipt table is writable here.
-GRANT SELECT, INSERT, DELETE ON pi1_memory_rpc_control_v1.moments,pi1_memory_rpc_control_v1.moment_about,
+-- Insert-only experience tables (never deleted). No memory, revision, key or receipt table is writable here.
+GRANT SELECT, INSERT ON pi1_memory_rpc_control_v1.moments,pi1_memory_rpc_control_v1.moment_about,
   pi1_memory_rpc_control_v1.moment_reactions TO pi1_memory_rpc_momenter_v1;
 
 -- Recording moments is permitted by an explicit 'moment' Grant on the memory's scope (nobody has it by default).
@@ -235,24 +235,8 @@ BEGIN
 END $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.apply_moment(jsonb) OWNER TO pi1_memory_rpc_momenter_v1;
 
--- "Forget" must truly forget: a forgotten memory takes every moment about it (wording included) and its reaction links.
-CREATE FUNCTION pi1_memory_rpc_private_v1.forget_moments() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
-DECLARE r pi14_core.items:=CASE WHEN TG_OP='DELETE' THEN OLD ELSE NEW END;
-BEGIN
-  DELETE FROM pi1_memory_rpc_control_v1.moments m WHERE m.owner_id=r.owner_id AND EXISTS (SELECT 1
-    FROM pi1_memory_rpc_control_v1.moment_about a WHERE (a.owner_id,a.moment_id,a.record_id)=(m.owner_id,m.moment_id,r.record_id));
-  DELETE FROM pi1_memory_rpc_control_v1.moment_reactions x WHERE (x.owner_id,x.record_id)=(r.owner_id,r.record_id);
-  RETURN CASE WHEN TG_OP='DELETE' THEN OLD ELSE NULL END;
-END $$;
-ALTER FUNCTION pi1_memory_rpc_private_v1.forget_moments() OWNER TO pi1_memory_rpc_momenter_v1;
-REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.forget_moments() FROM PUBLIC;
-CREATE TRIGGER rpc_forget_moments AFTER UPDATE OF lifecycle_state ON pi14_core.items
-  FOR EACH ROW WHEN (NEW.lifecycle_state='tombstoned' AND OLD.lifecycle_state IS DISTINCT FROM 'tombstoned')
-  EXECUTE FUNCTION pi1_memory_rpc_private_v1.forget_moments();
--- Row deletion: the moment must go BEFORE the item, or the about-link cascade would leave its wording behind.
-CREATE TRIGGER rpc_forget_moments_delete BEFORE DELETE ON pi14_core.items
-  FOR EACH ROW EXECUTE FUNCTION pi1_memory_rpc_private_v1.forget_moments();
+-- Nothing about a memory is ever deleted (user decision, Companion §4.5 item 9): moments and reactions, wording included, stay even if the core's unopened
+-- tombstone ran, and a memory something here refers to cannot be deleted (plain foreign keys; no cascade, no erase trigger).
 
 CREATE FUNCTION pi1_memory_rpc_private_v1.run_moment(p_profile text,p_identity jsonb,p_request jsonb) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
