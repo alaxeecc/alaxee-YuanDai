@@ -12,11 +12,12 @@ import { createMemoryApiClient } from '../../clients/memory-api/client.mjs';
 import { createWriteRpcBackend } from './write-rpc-backend.mjs';
 import { createRecallRpcBackend } from './recall-rpc-backend.mjs';
 import { createTensionRpcBackend, RPC_TENSION_PROFILE } from './tension-rpc-backend.mjs';
-import { validateTensionExchange, TENSION_VERSION } from './tension-request.mjs';
+import { validateTensionExchange, TENSION_VERSION, TENSION_SUGGESTED_DEFAULTS } from './tension-request.mjs';
 import { createReadRpcHttpServer } from './rpc-http-host.mjs';
 import { bridge as clientBridge } from './http-client-bridge-fixture.mjs';
 
-// "Two things you said seem to disagree -> ask once, gently -> your explanation becomes a new memory."
+// "Two things you said seem to disagree -> ask gently -> your explanation becomes a new memory." (tension-local.1: when and
+// how often to ask is the companion's judgement; only the irreversible-trust floors are enforced.)
 // Memories are saved/recalled through the official client + restricted host + write/recall backends; questions go
 // through the LOCAL tension backend (actual SDK, ES256) -> TEST-ONLY SDK/PG bridge -> fresh PostgreSQL 17 over its own
 // Unix socket and observed COMMIT. Detecting the disagreement (the model's job) is simulated by the test.
@@ -63,9 +64,10 @@ async function review(w, id, decision, expected = 1) {
   assert.equal(reply.status, 'ok', JSON.stringify(reply)); return reply.data;
 }
 const tr = (operation, body) => ({ version: TENSION_VERSION, request_id: randomUUID(), operation, context: structuredClone(requestContextA), body });
-const raise = (ids, question = '你之前不是说超爱香菜吗？') => tr('tension.raise', { record_ids: ids, question });
+const raise = (ids, question = '你之前不是说超爱香菜吗？', tension_id = randomUUID()) => tr('tension.raise', { tension_id, record_ids: ids, question });
 const answer = (tid, aid) => tr('tension.resolve', { tension_id: tid, outcome: 'answered', answer_record_id: aid });
 const dismiss = tid => tr('tension.resolve', { tension_id: tid, outcome: 'dismissed' });
+const noReply = tid => tr('tension.resolve', { tension_id: tid, outcome: 'unanswered' });
 const list = (rid = null) => tr('tension.list', { record_id: rid });
 function deepFrozen(value) {
   return value === null || typeof value !== 'object' || (Object.isFrozen(value) && Object.values(value).every(deepFrozen));
@@ -76,7 +78,7 @@ function ok(r, reply) {
 }
 function fails(reply, code, r) {
   assert.deepEqual(reply, { version: TENSION_VERSION, request_id: r?.request_id ?? null, operation: r?.operation ?? null,
-    status: 'error', error: { code, retryable: code === 'BUSY' || code === 'UNAVAILABLE' } });
+    status: 'error', error: { code, retryable: code === 'UNAVAILABLE' } });
 }
 const admin = () => db.cluster.admin;
 const count = async (sql, params = []) => (await admin().query(`SELECT count(*)::integer AS n FROM ${sql}`, params)).rows[0].n;
@@ -104,7 +106,7 @@ before(async () => {
 beforeEach(async () => { await reset(db); await setWritePolicy(db); });
 after(async () => { if (db) await db.close(); assert.equal(networkDenials(), 0); console.log('TENSION_RPC_SQL_NETWORK_DENIALS 0'); });
 
-test('TN01 asked once, answered in your own words: the explanation is a new memory and nothing is overwritten', async () => {
+test('TN01 asked, answered in your own words: the explanation is a new memory and nothing is overwritten', async () => {
   await grant('recall', 'ask');
   const { w, rc } = await memory(), { call, transport } = await asker();
   const love = await save(w, coriander.love), hate = await save(w, coriander.hate);
@@ -115,7 +117,7 @@ test('TN01 asked once, answered in your own words: the explanation is a new memo
   const t = raised.tension;
   assert.deepEqual([t.state, t.question, t.record_ids, t.resolved_at, t.answer_record_id],
     ['open', '你之前不是说超爱香菜吗？', [love.record_id, hate.record_id].sort(), null, null]);
-  assert.equal(Date.parse(t.closes_at) - Date.parse(t.raised_at), 24 * 3600 * 1000); // Quietly closes after a day.
+  assert.equal(t.tension_id, r.body.tension_id); assert.equal(Object.hasOwn(t, 'closes_at'), false); // No built-in deadline.
   const why = await save(w, coriander.why); // What the user answered, saved as their own words.
   const beforeAnswer = await epochs();
   const a = answer(t.tension_id, why.record_id), answered = ok(a, await call(a)).tension;
@@ -134,58 +136,78 @@ test('TN01 asked once, answered in your own words: the explanation is a new memo
   await cleanBindings();
 });
 
-test('TN02 never asked twice about the same pair (either order, any outcome); a retry gets the same question back', async () => {
-  await grant('recall', 'ask');
-  const { w } = await memory(), { call } = await asker();
-  const love = await save(w, coriander.love), hate = await save(w, coriander.hate);
-  const first = raise([love.record_id, hate.record_id]), t = ok(first, await call(first)).tension;
-  const again = raise([hate.record_id, love.record_id], '香菜到底喜不喜欢？'), repeat = ok(again, await call(again));
-  assert.deepEqual([repeat.created, repeat.tension], [false, t]); // The original wording; no second question.
-  const why = await save(w, coriander.why), a = answer(t.tension_id, why.record_id); ok(a, await call(a));
-  const later = raise([love.record_id, hate.record_id]), afterAnswer = ok(later, await call(later));
-  assert.deepEqual([afterAnswer.created, afterAnswer.tension.state], [false, 'answered']);
-  assert.equal(await count('pi1_memory_rpc_control_v1.tensions'), 1);
-  await cleanBindings();
-});
-
-test('TN03 one question at a time: another one waits (BUSY, retryable) until the open one is settled', async () => {
+test('TN02 a retry is the same question; the same id with other content is refused; the same question is never pending twice', async () => {
   await grant('recall', 'ask');
   const { w } = await memory(), { call } = await asker();
   const love = await save(w, coriander.love), hate = await save(w, coriander.hate), beef = await save(w, coriander.beef);
   const first = raise([love.record_id, hate.record_id]), t = ok(first, await call(first)).tension;
-  const second = raise([hate.record_id, beef.record_id], '你不是说香菜难吃吗？'); fails(await call(second), 'BUSY', second);
-  const d = dismiss(t.tension_id); ok(d, await call(d));
-  const retry = raise([hate.record_id, beef.record_id], '你不是说香菜难吃吗？'), next = ok(retry, await call(retry));
-  assert.deepEqual([next.created, next.tension.state], [true, 'open']);
+  const retry = raise([hate.record_id, love.record_id], first.body.question, t.tension_id), repeat = ok(retry, await call(retry));
+  assert.deepEqual([repeat.created, repeat.tension], [false, t]); // Either order, same question: no second one.
+  for (const changed of [raise([love.record_id, hate.record_id], '香菜到底喜不喜欢？', t.tension_id),
+    raise([love.record_id, beef.record_id], first.body.question, t.tension_id)]) {
+    fails(await call(changed), 'VERSION_CONFLICT', changed); // Same id, other content: never overwritten.
+  }
+  const twice = raise([hate.record_id, love.record_id], '香菜到底喜不喜欢？'); fails(await call(twice), 'VERSION_CONFLICT', twice); // Still pending.
+  assert.equal(await count('pi1_memory_rpc_control_v1.tensions'), 1);
+  assert.deepEqual(ok(first, await call(first)).tension, t); // The very first request replayed: still the same question.
   await cleanBindings();
 });
 
-test('TN04 "别问了": a dismissed question stays dismissed and the pair is never raised again', async () => {
+test('TN03 asking again later, or several things at once, is the companion\'s judgement; earlier questions stay visible', async () => {
   await grant('recall', 'ask');
   const { w } = await memory(), { call } = await asker();
-  const love = await save(w, coriander.love), hate = await save(w, coriander.hate);
+  const love = await save(w, coriander.love), hate = await save(w, coriander.hate), beef = await save(w, coriander.beef);
+  const first = raise([love.record_id, hate.record_id]), t = ok(first, await call(first)).tension;
+  const other = raise([hate.record_id, beef.record_id], '你不是说香菜难吃吗？'), t2 = ok(other, await call(other));
+  assert.deepEqual([t2.created, t2.tension.state], [true, 'open']); // No "one at a time" rule.
+  assert.equal(await count("pi1_memory_rpc_control_v1.tensions WHERE state='open'"), 2);
+  const why = await save(w, coriander.why), a = answer(t.tension_id, why.record_id), answered = ok(a, await call(a)).tension;
+  const later = raise([hate.record_id, love.record_id], '最近还爱吃香菜吗？'), again = ok(later, await call(later));
+  assert.deepEqual([again.created, again.tension.state, again.tension.question], [true, 'open', '最近还爱吃香菜吗？']); // Asked again later.
+  const l = list(love.record_id), shown = ok(l, await call(l)).tensions;
+  assert.deepEqual(shown, [again.tension, answered]); // Newest first: it can see it asked before and what you said.
+  assert.equal(await count('pi1_memory_rpc_control_v1.tensions'), 3);
+  await cleanBindings();
+});
+
+test('TN04 "别问了" is permanent for that pair, honoured whenever said, and no later question about it is accepted', async () => {
+  await grant('recall', 'ask');
+  const { w } = await memory(), { call } = await asker();
+  const love = await save(w, coriander.love), hate = await save(w, coriander.hate), beef = await save(w, coriander.beef);
   const r = raise([love.record_id, hate.record_id]), t = ok(r, await call(r)).tension;
   const d = dismiss(t.tension_id), dismissed = ok(d, await call(d)).tension;
   assert.deepEqual([dismissed.state, dismissed.answer_record_id], ['dismissed', null]); assert.notEqual(dismissed.resolved_at, null);
   const d2 = dismiss(t.tension_id); assert.deepEqual(ok(d2, await call(d2)).tension, dismissed); // Same outcome again: no change.
-  const why = await save(w, coriander.why), a = answer(t.tension_id, why.record_id); fails(await call(a), 'VERSION_CONFLICT', a);
-  const again = raise([hate.record_id, love.record_id]), back = ok(again, await call(again));
-  assert.deepEqual([back.created, back.tension], [false, dismissed]);
+  const why = await save(w, coriander.why);
+  for (const after of [answer(t.tension_id, why.record_id), noReply(t.tension_id)]) fails(await call(after), 'VERSION_CONFLICT', after);
+  for (const ids of [[hate.record_id, love.record_id], [love.record_id, hate.record_id]]) {
+    const again = raise(ids, '香菜现在还爱吃吗？'); fails(await call(again), 'FORBIDDEN', again); // Never asked about again.
+  }
+  const retry = raise([love.record_id, hate.record_id], r.body.question, t.tension_id), back = ok(retry, await call(retry));
+  assert.deepEqual([back.created, back.tension], [false, dismissed]); // Replaying the original is not a new question.
+  // Said after having answered (or after not replying): still honoured, the answer is kept.
+  const r2 = raise([hate.record_id, beef.record_id], '你不是说香菜难吃吗？'), t2 = ok(r2, await call(r2)).tension;
+  const said2 = await save(w, said('你说过：配牛肉另当别论', { words: '配牛肉另当别论' }, null)), a2 = answer(t2.tension_id, said2.record_id); ok(a2, await call(a2));
+  const d3 = dismiss(t2.tension_id), late = ok(d3, await call(d3)).tension;
+  assert.deepEqual([late.state, late.answer_record_id], ['dismissed', said2.record_id]);
+  const again2 = raise([hate.record_id, beef.record_id], '香菜配牛肉呢？'); fails(await call(again2), 'FORBIDDEN', again2);
   await cleanBindings();
 });
 
-test('TN05 a question left unanswered quietly closes after a day: not re-asked, no longer blocking, cannot be resolved late', async () => {
+test('TN05 "did not reply" is a plain fact, not a deadline: nothing closes by itself, and a late answer still counts', async () => {
   await grant('recall', 'ask');
   const { w } = await memory(), { call } = await asker();
-  const love = await save(w, coriander.love), hate = await save(w, coriander.hate), beef = await save(w, coriander.beef);
+  const love = await save(w, coriander.love), hate = await save(w, coriander.hate);
   const r = raise([love.record_id, hate.record_id]), t = ok(r, await call(r)).tension;
-  await admin().query("UPDATE pi1_memory_rpc_control_v1.tensions SET raised_at=now()-interval '25 hours',closes_at=now()-interval '1 hour' WHERE tension_id=$1", [t.tension_id]);
+  await admin().query("UPDATE pi1_memory_rpc_control_v1.tensions SET raised_at=now()-interval '25 days' WHERE tension_id=$1", [t.tension_id]);
   const l = list(), [shown] = ok(l, await call(l)).tensions;
-  assert.deepEqual([shown.tension_id, shown.state, shown.resolved_at], [t.tension_id, 'expired', null]);
-  const why = await save(w, coriander.why);
-  for (const late of [answer(t.tension_id, why.record_id), dismiss(t.tension_id)]) fails(await call(late), 'VERSION_CONFLICT', late);
-  const again = raise([love.record_id, hate.record_id]); assert.deepEqual(ok(again, await call(again)).created, false);
-  const other = raise([hate.record_id, beef.record_id]); assert.equal(ok(other, await call(other)).created, true);
+  assert.deepEqual([shown.tension_id, shown.state, shown.resolved_at], [t.tension_id, 'open', null]); // No auto-close.
+  const n = noReply(t.tension_id), quiet = ok(n, await call(n)).tension;
+  assert.deepEqual([quiet.state, quiet.answer_record_id], ['unanswered', null]); assert.notEqual(quiet.resolved_at, null);
+  const n2 = noReply(t.tension_id); assert.deepEqual(ok(n2, await call(n2)).tension, quiet); // Same fact again: no change.
+  const why = await save(w, coriander.why), a = answer(t.tension_id, why.record_id), late = ok(a, await call(a)).tension;
+  assert.deepEqual([late.state, late.answer_record_id], ['answered', why.record_id]); // They answered later after all.
+  const n3 = noReply(t.tension_id); fails(await call(n3), 'VERSION_CONFLICT', n3); // Never "did not reply" after a reply.
   await cleanBindings();
 });
 
@@ -230,7 +252,7 @@ test('TN07 the answer must be your own words, given after being asked; it is rec
   const why = await save(w, coriander.why), a = answer(t.tension_id, why.record_id), done = ok(a, await call(a)).tension;
   const same = answer(t.tension_id, why.record_id); assert.deepEqual(ok(same, await call(same)).tension, done); // Retry: same result.
   const beef = await save(w, coriander.beef), other = answer(t.tension_id, beef.record_id); fails(await call(other), 'VERSION_CONFLICT', other);
-  const d = dismiss(t.tension_id); fails(await call(d), 'VERSION_CONFLICT', d);
+  const n = noReply(t.tension_id); fails(await call(n), 'VERSION_CONFLICT', n);
   await cleanBindings();
 });
 
@@ -278,7 +300,7 @@ test('TN09 "forget" truly forgets: tombstoning or deleting a memory erases every
   await cleanBindings();
 });
 
-test('TN10 two questions raised at the same moment: exactly one is asked, the other waits its turn', async () => {
+test('TN10 the same question raised twice at the same moment: decided one after the other, asked exactly once', async () => {
   await grant('recall', 'ask');
   const { w } = await memory();
   const love = await save(w, coriander.love), hate = await save(w, coriander.hate), beef = await save(w, coriander.beef);
@@ -286,7 +308,7 @@ test('TN10 two questions raised at the same moment: exactly one is asked, the ot
   const first = await asker({ hooks: { async beforeCommit() { entered.resolve(); await held.promise; } } }), second = await asker();
   const r1 = raise([love.record_id, hate.record_id]), p1 = first.call(r1);
   await entered.promise;
-  const r2 = raise([hate.record_id, beef.record_id], '你不是说香菜难吃吗？'), p2 = second.call(r2);
+  const r2 = raise([hate.record_id, love.record_id], '香菜到底喜不喜欢？'), p2 = second.call(r2);
   let waited = false;
   for (let i = 0; i < 400 && !waited; i++) {
     const pid = second.transport.traces[0]?.pid;
@@ -295,8 +317,9 @@ test('TN10 two questions raised at the same moment: exactly one is asked, the ot
   }
   assert(waited, 'SECOND_QUESTION_NEVER_WAITED');
   held.resolve();
-  assert.equal(ok(r1, await p1).created, true); fails(await p2, 'BUSY', r2);
+  assert.equal(ok(r1, await p1).created, true); fails(await p2, 'VERSION_CONFLICT', r2);
   assert.equal(await count("pi1_memory_rpc_control_v1.tensions WHERE state='open'"), 1);
+  const r3 = raise([hate.record_id, beef.record_id], '你不是说香菜难吃吗？'); assert.equal(ok(r3, await second.call(r3)).created, true); // Other pairs: fine.
   await cleanBindings();
 });
 
@@ -312,6 +335,8 @@ test('TN11 backend: disabled by default, strict before sending, never reports a 
   for (const bad of [memoryRequest, { ...list(), extra: 1 }, raise([love.record_id, hate.record_id], '   '),
     raise([love.record_id, hate.record_id], '你不是说\n喜欢香菜吗？'), raise([love.record_id, hate.record_id], 'x'.repeat(301)),
     tr('tension.resolve', { tension_id: randomUUID(), outcome: 'answered' }), tr('tension.resolve', { tension_id: randomUUID(), outcome: 'forgot' }),
+    tr('tension.resolve', { tension_id: randomUUID(), outcome: 'expired' }), tr('tension.raise', { record_ids: [love.record_id, hate.record_id], question: '香菜？' }),
+    tr('tension.raise', { tension_id: 'nope', record_ids: [love.record_id, hate.record_id], question: '香菜？' }),
     { ...list(), version: '0.1' }, tr('knowledge.get', { record_id: love.record_id })]) {
     fails(await call(bad), 'INVALID_REQUEST', null);
   }
@@ -321,10 +346,16 @@ test('TN11 backend: disabled by default, strict before sending, never reports a 
     headers.set('content-length', String(Buffer.byteLength(text)));
     const forged = new Response(text, { status: 200, headers }); Object.defineProperty(forged, 'url', { value: url }); return forged;
   } });
+  const forgedId = randomUUID();
   for (const change of [b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, question: '别的问题' } } }),
     b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, state: 'answered' } } }),
+    b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, tension_id: randomUUID() } } }),
+    b => ({ ...b, data: { ...b.data, tension: { ...b.data.tension, closes_at: b.data.tension.raised_at } } }),
+    b => ({ version: b.version, request_id: b.request_id, operation: b.operation, status: 'error', error: { code: 'BUSY', retryable: true } }),
+    b => ({ version: b.version, request_id: b.request_id, operation: b.operation, status: 'error', error: { code: 'BUSY', retryable: false } }),
     b => ({ ...b, request_id: randomUUID() }), b => ({ ...b, data: { ...b.data, created: 'yes' } })]) {
-    const r = raise([love.record_id, hate.record_id]); fails(await (await forge(change)).call(r), 'INTEGRITY_ERROR', r);
+    // One fixed id: after the first (really committed) attempt, each later one is a genuine replay of the same question.
+    const r = raise([love.record_id, hate.record_id], undefined, forgedId); fails(await (await forge(change)).call(r), 'INTEGRITY_ERROR', r);
   }
   await admin().query("UPDATE pi15_control.sessions SET state='revoked' WHERE issuer=$1 AND session_id=$2", [issuer, S.sessionA]);
   const revoked = list(); fails(await call(revoked), 'UNAUTHENTICATED', revoked);
@@ -348,4 +379,7 @@ test('TN12 boundary: the asking role can change nothing but questions; nobody ma
   }
   assert.equal(await q("SELECT count(*)::integer AS v FROM pi14_core.grants WHERE 'ask'=ANY(actions)"), 0);
   assert.deepEqual([...RPC_TENSION_PROFILE.operations], ['tension.raise', 'tension.resolve', 'tension.list']);
+  // The old restraint survives only as frozen, explicitly unenforced reference defaults; no deadline column exists.
+  assert(Object.isFrozen(TENSION_SUGGESTED_DEFAULTS)); assert.equal(TENSION_SUGGESTED_DEFAULTS.enforced, false);
+  assert.equal(await q("SELECT count(*)::integer AS v FROM information_schema.columns WHERE table_schema='pi1_memory_rpc_control_v1' AND table_name='tensions' AND column_name='closes_at'"), 0);
 });

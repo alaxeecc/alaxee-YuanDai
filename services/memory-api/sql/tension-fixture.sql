@@ -1,13 +1,15 @@
--- TEST-ONLY "gentle question" overlay (local surface 'tension-local.0', OUTSIDE Memory API 0.1) for a FRESH synthetic
+-- TEST-ONLY "gentle question" overlay (local surface 'tension-local.1', OUTSIDE Memory API 0.1) for a FRESH synthetic
 -- PostgreSQL, applied AFTER read-fixture.sql, write-fixture.sql and recall-fixture.sql.
 -- Product direction (Companion §4.5): when two things the user SAID seem to disagree, ask naturally once
 -- ("你之前不是说喜欢香菜吗？"); the user's explanation becomes a NEW memory. Nothing is overwritten, deprecated or
--- turned into a rule. Detecting the disagreement is the model's job and is NOT implemented here; this overlay only
--- keeps the asking honest and restrained:
+-- turned into a rule. Detecting the disagreement is the model's job and is NOT implemented here.
+-- tension-local.1 (Companion §4.6, "trust floors in code, 分寸 learned"): WHEN and HOW OFTEN to ask is judgement, not
+-- enforced here any more (no "ask each pair once", no "one question at a time", no 24-hour auto-close; the old values
+-- survive only as reference defaults in tension-request.mjs). What remains enforced are the irreversible-trust floors:
 --   * only about memories the caller can currently recall (never an unconfirmed guess, a rejected or another person's);
---   * each pair is asked about at most ONCE, ever (answered / "别问了" / left unanswered all count);
---   * at most ONE open question per person at a time; an unanswered question quietly closes after 24 hours;
---   * the answer must be the user's own words (user_stated), recorded after the question was asked;
+--   * "别问了" is permanent for that pair, can be said at any time, and no later question about the pair is accepted;
+--   * the answer must be the user's own words (user_stated), recorded after the question was asked; recorded once;
+--   * "did not reply" can never be recorded after they replied; a retry is the same question, never a second one;
 --   * the memories themselves are never modified; "forget" (tombstone or deletion) erases every question about them.
 -- NOT a migration: never paste into Supabase/production. Synthetic data only.
 DO $$ BEGIN
@@ -27,13 +29,14 @@ CREATE TABLE pi1_memory_rpc_control_v1.tensions (
   record_lo uuid NOT NULL, record_hi uuid NOT NULL,
   question text NOT NULL CHECK (length(question) BETWEEN 1 AND 300),
   raised_by_actor uuid NOT NULL, raised_by_client uuid NOT NULL,
-  raised_at timestamptz(3) NOT NULL, closes_at timestamptz(3) NOT NULL,
-  state text NOT NULL CHECK (state IN ('open','answered','dismissed')),
+  raised_at timestamptz(3) NOT NULL,
+  state text NOT NULL CHECK (state IN ('open','unanswered','answered','dismissed')),
   answer_record_id uuid, resolved_at timestamptz(3),
-  PRIMARY KEY (owner_id,tension_id),
-  UNIQUE (owner_id,record_lo,record_hi), -- One question per pair, ever.
-  CHECK (record_lo<record_hi), CHECK (closes_at>raised_at),
-  CHECK ((state='open')=(resolved_at IS NULL)), CHECK ((state='answered')=(answer_record_id IS NOT NULL)),
+  PRIMARY KEY (owner_id,tension_id), -- Chosen by the caller: a retry with the same id and content is the same question.
+  CHECK (record_lo<record_hi),
+  CHECK ((state='open')=(resolved_at IS NULL)),
+  CHECK (state<>'answered' OR answer_record_id IS NOT NULL), -- "别问了" after an answer keeps the answer.
+  CHECK (state NOT IN ('open','unanswered') OR answer_record_id IS NULL),
   CHECK (answer_record_id IS NULL OR answer_record_id NOT IN (record_lo,record_hi)),
   CHECK (resolved_at IS NULL OR resolved_at>=raised_at),
   FOREIGN KEY (owner_id,record_lo) REFERENCES pi14_core.items(owner_id,record_id) ON DELETE CASCADE,
@@ -41,7 +44,9 @@ CREATE TABLE pi1_memory_rpc_control_v1.tensions (
   FOREIGN KEY (owner_id,answer_record_id) REFERENCES pi14_core.items(owner_id,record_id) ON DELETE CASCADE,
   FOREIGN KEY (owner_id,raised_by_client) REFERENCES pi1_memory_rpc_control_v1.clients(owner_id,client_id)
 );
-CREATE INDEX tensions_open ON pi1_memory_rpc_control_v1.tensions (owner_id) WHERE state='open';
+-- The same question is never pending twice (a backstop; apply_tension decides this under the per-person lock).
+CREATE UNIQUE INDEX tensions_one_pending_per_pair ON pi1_memory_rpc_control_v1.tensions (owner_id,record_lo,record_hi) WHERE state='open';
+CREATE INDEX tensions_pair ON pi1_memory_rpc_control_v1.tensions (owner_id,record_lo,record_hi);
 
 CREATE ROLE pi1_memory_rpc_asker_v1 NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 GRANT USAGE ON SCHEMA pi14_core,pi14_private,pi14_fixture,pi16_core,pi1_memory_rpc_private_v1,pi1_memory_rpc_control_v1 TO pi1_memory_rpc_asker_v1;
@@ -91,9 +96,8 @@ CREATE FUNCTION pi1_memory_rpc_private_v1.tension_document(t pi1_memory_rpc_cont
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
   SELECT jsonb_build_object('tension_id',t.tension_id,'record_ids',jsonb_build_array(t.record_lo,t.record_hi),
     'question',t.question,
-    'state',CASE WHEN t.state='open' AND t.closes_at<=statement_timestamp() THEN 'expired' ELSE t.state END,
+    'state',t.state,
     'raised_at',to_char(t.raised_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-    'closes_at',to_char(t.closes_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'resolved_at',CASE WHEN t.resolved_at IS NULL THEN NULL ELSE to_char(t.resolved_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END,
     'answer_record_id',t.answer_record_id)
 $$;
@@ -106,7 +110,7 @@ LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $$
 DECLARE b jsonb:=r->'body';
 BEGIN
   IF pi1_memory_rpc_private_v1.keys(r,ARRAY['version','request_id','operation','context','body']) IS NOT TRUE
-    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'tension-local.0'
+    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'tension-local.1'
     OR NOT pi1_memory_rpc_private_v1.uuid_value(r->'request_id')
     OR jsonb_typeof(r->'operation') IS DISTINCT FROM 'string'
     OR pi1_memory_rpc_private_v1.valid_request(jsonb_build_object('api_version','0.1','request_id',r->'request_id',
@@ -115,8 +119,8 @@ BEGIN
   END IF;
   CASE r->>'operation'
     WHEN 'tension.raise' THEN
-      RETURN pi1_memory_rpc_private_v1.keys(b,ARRAY['record_ids','question'])
-        AND jsonb_typeof(b->'record_ids')='array' AND jsonb_array_length(b->'record_ids')=2
+      RETURN pi1_memory_rpc_private_v1.keys(b,ARRAY['tension_id','record_ids','question'])
+        AND pi1_memory_rpc_private_v1.uuid_value(b->'tension_id') AND jsonb_typeof(b->'record_ids')='array' AND jsonb_array_length(b->'record_ids')=2
         AND pi1_memory_rpc_private_v1.uuid_value(b->'record_ids'->0) AND pi1_memory_rpc_private_v1.uuid_value(b->'record_ids'->1)
         AND b->'record_ids'->0<>b->'record_ids'->1
         AND jsonb_typeof(b->'question')='string' AND length(b->>'question') BETWEEN 1 AND 300 AND b->>'question' ~ '[^[:space:]]'
@@ -127,7 +131,7 @@ BEGIN
         RETURN pi1_memory_rpc_private_v1.keys(b,ARRAY['tension_id','outcome','answer_record_id'])
           AND pi1_memory_rpc_private_v1.uuid_value(b->'answer_record_id');
       END IF;
-      RETURN b->>'outcome'='dismissed' AND jsonb_typeof(b->'outcome')='string'
+      RETURN b->>'outcome' IN ('unanswered','dismissed') AND jsonb_typeof(b->'outcome')='string'
         AND pi1_memory_rpc_private_v1.keys(b,ARRAY['tension_id','outcome']);
     WHEN 'tension.list' THEN
       RETURN pi1_memory_rpc_private_v1.keys(b,ARRAY['record_id'])
@@ -147,7 +151,7 @@ BEGIN
   -- SHARE lock through COMMIT: Grant/epoch changes and this Owner's memory writes and reviews wait for us.
   PERFORM 1 FROM pi14_core.principals p WHERE p.owner_id=o FOR SHARE;
   IF NOT FOUND THEN RAISE EXCEPTION 'MEMORY_RPC_UNAVAILABLE'; END IF;
-  -- Questions of one person are decided one at a time ("one open question" cannot be raced).
+  -- Questions of one person are decided one at a time, so "别问了", "already pending" and "already replied" cannot be raced.
   PERFORM pg_advisory_xact_lock(hashtextextended('pi1_memory_rpc_tension_v1:'||o::text,0));
   IF NOT pi1_memory_rpc_private_v1.client_valid() THEN RAISE EXCEPTION 'MEMORY_RPC_UNAUTHENTICATED'; END IF;
   cid:=pi1_memory_rpc_private_v1.bound_client_id();
@@ -177,14 +181,23 @@ BEGIN
       RAISE EXCEPTION 'MEMORY_RPC_NOT_FOUND';
     END IF;
     IF NOT pi1_memory_rpc_private_v1.may_ask(o,a) OR NOT pi1_memory_rpc_private_v1.may_ask(o,z) THEN RAISE EXCEPTION 'MEMORY_RPC_FORBIDDEN'; END IF;
-    -- Asked before (in any state)? Then it is never asked again; a retry gets the same question back.
-    SELECT * INTO t FROM pi1_memory_rpc_control_v1.tensions x WHERE (x.owner_id,x.record_lo,x.record_hi)=(o,a,z);
-    IF FOUND THEN RETURN jsonb_build_object('tension',pi1_memory_rpc_private_v1.tension_document(t),'created',false); END IF;
-    IF EXISTS (SELECT 1 FROM pi1_memory_rpc_control_v1.tensions x WHERE x.owner_id=o AND x.state='open' AND x.closes_at>now3) THEN
-      RAISE EXCEPTION 'MEMORY_RPC_BUSY'; -- One question at a time.
+    -- A retry (same id, same content) is the same question; the same id with anything else is refused, never overwritten.
+    SELECT * INTO t FROM pi1_memory_rpc_control_v1.tensions x WHERE (x.owner_id,x.tension_id)=(o,(b->>'tension_id')::uuid);
+    IF FOUND THEN
+      IF (t.record_lo,t.record_hi,t.question)<>(a,z,b->>'question') THEN RAISE EXCEPTION 'MEMORY_RPC_VERSION_CONFLICT'; END IF;
+      RETURN jsonb_build_object('tension',pi1_memory_rpc_private_v1.tension_document(t),'created',false);
     END IF;
-    INSERT INTO pi1_memory_rpc_control_v1.tensions VALUES (o,gen_random_uuid(),a,z,b->>'question',ctx.actor_id,cid,
-      now3,now3+interval '24 hours','open',NULL,NULL) RETURNING * INTO t;
+    -- Floor: once the user said "别问了" about this pair, it is never asked about again.
+    IF EXISTS (SELECT 1 FROM pi1_memory_rpc_control_v1.tensions x WHERE (x.owner_id,x.record_lo,x.record_hi)=(o,a,z) AND x.state='dismissed') THEN
+      RAISE EXCEPTION 'MEMORY_RPC_FORBIDDEN';
+    END IF;
+    -- The same question is never pending twice; settle the pending one (answered / did not reply) first.
+    IF EXISTS (SELECT 1 FROM pi1_memory_rpc_control_v1.tensions x WHERE (x.owner_id,x.record_lo,x.record_hi)=(o,a,z) AND x.state='open') THEN
+      RAISE EXCEPTION 'MEMORY_RPC_VERSION_CONFLICT';
+    END IF;
+    -- Asking again later, or several things at once, is the companion's judgement; earlier questions stay visible to it.
+    INSERT INTO pi1_memory_rpc_control_v1.tensions VALUES (o,(b->>'tension_id')::uuid,a,z,b->>'question',ctx.actor_id,cid,
+      now3,'open',NULL,NULL) RETURNING * INTO t;
     RETURN jsonb_build_object('tension',pi1_memory_rpc_private_v1.tension_document(t),'created',true);
   END IF;
 
@@ -196,13 +209,21 @@ BEGIN
     RAISE EXCEPTION 'MEMORY_RPC_FORBIDDEN';
   END IF;
   IF b->>'outcome'='dismissed' THEN
+    -- Floor: "别问了" is honoured whenever it is said (pending, unreplied or already answered; an answer is kept).
     IF t.state='dismissed' THEN RETURN jsonb_build_object('tension',pi1_memory_rpc_private_v1.tension_document(t)); END IF; -- Same outcome again.
-    IF t.state<>'open' OR t.closes_at<=now3 THEN RAISE EXCEPTION 'MEMORY_RPC_VERSION_CONFLICT'; END IF;
     UPDATE pi1_memory_rpc_control_v1.tensions x SET state='dismissed',resolved_at=now3
       WHERE (x.owner_id,x.tension_id)=(o,t.tension_id) RETURNING * INTO t;
     RETURN jsonb_build_object('tension',pi1_memory_rpc_private_v1.tension_document(t));
   END IF;
-  -- answered
+  IF b->>'outcome'='unanswered' THEN
+    -- "Did not reply" is a plain fact recorded by the conversation layer (no built-in deadline). Never after a reply or "别问了".
+    IF t.state='unanswered' THEN RETURN jsonb_build_object('tension',pi1_memory_rpc_private_v1.tension_document(t)); END IF;
+    IF t.state<>'open' THEN RAISE EXCEPTION 'MEMORY_RPC_VERSION_CONFLICT'; END IF;
+    UPDATE pi1_memory_rpc_control_v1.tensions x SET state='unanswered',resolved_at=now3
+      WHERE (x.owner_id,x.tension_id)=(o,t.tension_id) RETURNING * INTO t;
+    RETURN jsonb_build_object('tension',pi1_memory_rpc_private_v1.tension_document(t));
+  END IF;
+  -- answered (also later, after "did not reply": a late answer is still their answer)
   IF (b->>'answer_record_id')::uuid IN (t.record_lo,t.record_hi) THEN RAISE EXCEPTION 'MEMORY_RPC_INVALID_REQUEST'; END IF;
   SELECT * INTO ans FROM pi1_memory_rpc_private_v1.recallable(o,(b->>'answer_record_id')::uuid);
   IF ans.basis IS NULL THEN RAISE EXCEPTION 'MEMORY_RPC_NOT_FOUND'; END IF;
@@ -210,7 +231,7 @@ BEGIN
     IF t.answer_record_id=(b->>'answer_record_id')::uuid THEN RETURN jsonb_build_object('tension',pi1_memory_rpc_private_v1.tension_document(t)); END IF;
     RAISE EXCEPTION 'MEMORY_RPC_VERSION_CONFLICT';
   END IF;
-  IF t.state<>'open' OR t.closes_at<=now3 THEN RAISE EXCEPTION 'MEMORY_RPC_VERSION_CONFLICT'; END IF;
+  IF t.state NOT IN ('open','unanswered') THEN RAISE EXCEPTION 'MEMORY_RPC_VERSION_CONFLICT'; END IF;
   -- The answer is the user's own words, given after being asked; a guess or an older remark cannot be passed off as it.
   IF ans.basis<>'user_stated' OR ans.created<t.raised_at THEN RAISE EXCEPTION 'MEMORY_RPC_FORBIDDEN'; END IF;
   UPDATE pi1_memory_rpc_control_v1.tensions x SET state='answered',answer_record_id=(b->>'answer_record_id')::uuid,resolved_at=now3
@@ -240,15 +261,15 @@ BEGIN
   IF session_user<>'authenticator' OR current_setting('role',true) IS DISTINCT FROM 'pi1_memory_rpc_gateway_v1'
     OR current_setting('request.method',true) IS DISTINCT FROM 'POST'
     OR current_setting('transaction_isolation')<>'read committed' THEN RAISE EXCEPTION 'MEMORY_RPC_CALLER_REQUIRED'; END IF;
-  IF p_profile IS DISTINCT FROM 'supabase-https-rpc-tension.local-0-candidate'
+  IF p_profile IS DISTINCT FROM 'supabase-https-rpc-tension.local-1-candidate'
     OR octet_length(p_request::text)>65536 OR pi1_memory_rpc_private_v1.valid_tension_request(p_request) IS NOT TRUE THEN
-    RETURN jsonb_build_object('version','tension-local.0','request_id',NULL,'operation',NULL,'status','error',
+    RETURN jsonb_build_object('version','tension-local.1','request_id',NULL,'operation',NULL,'status','error',
       'error',jsonb_build_object('code','INVALID_REQUEST','retryable',false));
   END IF;
   BEGIN -- Subtransaction: any known failure undoes bindings and question changes together.
     expires:=pi1_memory_rpc_private_v1.bind_caller(p_identity,p_request->'context');
     out:=pi1_memory_rpc_private_v1.apply_tension(p_request);
-    result:=jsonb_build_object('version','tension-local.0','request_id',p_request->'request_id','operation',p_request->>'operation',
+    result:=jsonb_build_object('version','tension-local.1','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','ok','data',out);
     IF NOT pi1_memory_rpc_private_v1.client_valid() OR expires<=extract(epoch FROM clock_timestamp()) THEN RAISE EXCEPTION 'MEMORY_RPC_UNAUTHENTICATED'; END IF;
     DELETE FROM pi1_memory_rpc_control_v1.bound_clients WHERE backend_pid=pg_backend_pid() AND transaction_id=pg_current_xact_id() AND session_login=session_user;
@@ -269,11 +290,10 @@ BEGIN
       WHEN error_message='MEMORY_RPC_NOT_FOUND' THEN 'NOT_FOUND'
       WHEN error_message='MEMORY_RPC_INVALID_REQUEST' THEN 'INVALID_REQUEST'
       WHEN error_message='MEMORY_RPC_VERSION_CONFLICT' THEN 'VERSION_CONFLICT'
-      WHEN error_message='MEMORY_RPC_BUSY' THEN 'BUSY'
       WHEN error_message='MEMORY_RPC_INTEGRITY_ERROR' THEN 'INTEGRITY_ERROR'
       ELSE 'UNAVAILABLE' END;
-    RETURN jsonb_build_object('version','tension-local.0','request_id',p_request->'request_id','operation',p_request->>'operation',
-      'status','error','error',jsonb_build_object('code',public_code,'retryable',public_code IN ('BUSY','UNAVAILABLE')));
+    RETURN jsonb_build_object('version','tension-local.1','request_id',p_request->'request_id','operation',p_request->>'operation',
+      'status','error','error',jsonb_build_object('code',public_code,'retryable',public_code='UNAVAILABLE'));
   END;
 END $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.run_tension(text,jsonb,jsonb) OWNER TO pi1_memory_rpc_executor_v1;

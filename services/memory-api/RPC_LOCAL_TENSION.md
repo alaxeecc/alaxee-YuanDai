@@ -1,8 +1,9 @@
-# 本地“发现矛盾时问一句”（tension-local.0）——测试用本地接口，不是 API 0.1 变更
+# 本地“发现矛盾时问一句”（tension-local.1）——测试用本地接口，不是 API 0.1 变更
 
-> **后续说明（用户方向，[Companion §4.6](../../docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment)：底线写死，分寸靠相处）：**
-> 下文规则分两类。“必须是用户本人的话”“别问了即永久”“忘记时一并清除”“只问能想起的话”属于不可挽回的信任底线，保持强制。
-> “同一对只问一次”“一次只问一件”“24 小时自动关闭”则是替伙伴定的分寸，属于临时默认值，待后续单元降为可参考的默认、交由将来的判断，不是最终设计。
+> **本版变化（用户选择“放宽规矩”，[Companion §4.6](../../docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment)：底线写死，分寸靠相处）：**
+> tension-local.0 曾写死三条分寸：“同一对只问一次”“一次只问一件”“24 小时自动关闭”。它们不再强制执行，只作为**可参考的默认做法**保留在 `TENSION_SUGGESTED_DEFAULTS`（`enforced:false`）里，供将来的对话层／模型参考，再根据你实际的反应（见 [moment-local.0](RPC_LOCAL_MOMENT.md)）调整。
+> 仍然强制的只有不可挽回的信任底线：只问能想起的话、“别问了”永久有效、回答必须是你本人的话、“没回”不能记在回话之后、不悄悄覆盖、“忘记”时一并清除。
+> 因为请求和回复的形状变了（提问需要自带 `tension_id`、新增“没回”、去掉 `closes_at` 和 BUSY），版本号从 `tension-local.0` 升为 `tension-local.1`。
 
 > 产品方向（用户，见 [Companion §4.5](../../docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#memory-is-experience)）：
 > 你说过的两件事好像对不上时，自然地问一句（“你之前不是说超爱香菜吗？”）；**你的解释会成为一条新记忆**。
@@ -12,53 +13,72 @@
 ## 1. 分工：谁发现，谁来管
 
 - **判断“对不上”是模型的工作，本单元不做。** 测试里由测试本身扮演“发现矛盾”的模型。
-- 本单元负责的是**问得诚实、有分寸**：问什么、问几次、什么时候不再问、回答怎么记、忘记时怎么清除。
+- **问不问、什么时候问、隔多久再问、一次问几件，也是判断**，交给将来的对话层／模型，本单元不再替它决定。
+- 本单元负责的是**问得诚实**：只问能想起的话、回答怎么记、“别问了”怎么守住、忘记时怎么清除，以及把以前问过什么、你怎么回答的留给它参考。
 
-## 2. 规则
+## 2. 强制的底线
 
-| 规则 | 说明 | 测试 |
+| 底线 | 说明 | 测试 |
 |---|---|---|
 | 只问能想起的话 | 两条记忆都必须是本人当前能想起的（与 recall 同一可见范围）。没确认的 AI 推测、被拒绝的话、别人的记忆，一律当作不存在（NOT_FOUND）| TN06 |
-| 需要明确授权 | 新 Grant 动作 `ask`，默认没有人拥有；没有它返回 FORBIDDEN | TN06、TN12 |
-| 同一对话题只问一次 | 无论已回答、“别问了”还是没回应，同一对记忆（不分先后）永远不会再问；重发会拿回原来那个问题（`created:false`），不会产生第二条 | TN02、TN04、TN05 |
-| 一次只问一件事 | 同一个人同时最多一个待回答的问题，其他的返回 BUSY（可稍后再试）；同时提出的两个问题由数据库串行决定，只会成立一个 | TN03、TN10 |
-| 不追问 | 没回应的问题 24 小时后悄悄关闭（显示为 expired）：不再挡住别的问题，也不能再补答 | TN05 |
-| “别问了” | 记为 dismissed，永久生效；之后既不能补答，也不会重提 | TN04 |
+| 需要明确授权 | Grant 动作 `ask`，默认没有人拥有；没有它返回 FORBIDDEN | TN06、TN12 |
+| “别问了”永久有效 | 任何时候都可以说：问题还在等回答、你没回、甚至已经回答过（回答保留）。之后这一对记忆（不分先后）的任何新问题都被拒绝（FORBIDDEN），也不能再补答或记成“没回” | TN04 |
 | 回答必须是你的话 | 回答必须是你自己说的（`user_stated`），并且是在被问之后记下的。即使是已确认的 AI 推测，或你以前说过的旧话，也不能冒充回答（FORBIDDEN）；回答不能是被问的两条之一 | TN07 |
 | 只记一次 | 用同一个回答重发，结果不变；换一个回答返回 VERSION_CONFLICT，不会悄悄覆盖 | TN07 |
+| “没回”只是事实 | 由对话层记录，没有内置期限；回过话之后不能再记成“没回”（VERSION_CONFLICT）；“没回”之后你又回答了，照样记下 | TN05、TN07 |
+| 重发不会变成第二个问题 | 提问由调用方自带 `tension_id`：同一 id、同样内容重发，拿回原来那个问题（`created:false`）；同一 id 换了内容返回 VERSION_CONFLICT | TN02 |
+| 同一个问题不会同时挂两遍 | 同一对记忆已有一个在等回答时，新的提问返回 VERSION_CONFLICT（先记下回答或“没回”）。同时到达的两个提问由数据库逐个处理，只会成立一个 | TN02、TN10 |
 | 记忆本身不动 | 提问和回答都不修改任何记忆（数据／策略 epoch 不变，三条都还是 candidate＋user_stated、版本 1）| TN01 |
 | 被拒绝就不再显示 | 涉及的任何一条（包括回答）被拒绝后，这个问题不再列出，也不能再处理 | TN08 |
 | 忘记就真的忘记 | 涉及的记忆一旦被墓碑化（tombstone）或删除，所有提到它的问题（连同问题原文）立即在同一事务中删除；如果“忘记”没有提交，就什么也不删 | TN09 |
 
-## 3. 接口（本地，`tension-local.0`）
+## 3. 不再强制、改为参考的默认做法
 
-请求格式：`{ version:'tension-local.0', request_id, operation, context, body }`，其中 context 由**未改动**的 0.1 校验器检查。
+| 以前写死的分寸 | 现在 | 测试 |
+|---|---|---|
+| 同一对只问一次 | 回答过或没回之后，可以过些时候再问（例如“最近还爱吃香菜吗？”）；以前问过的问题和你的回答都还列着，供它判断该不该再问 | TN03 |
+| 一次只问一件 | 可以同时有几个问题在等回答；不再返回 BUSY | TN03 |
+| 24 小时自动关闭 | 没有期限，也没有 `expired` 状态；什么时候算“没回”由对话层决定，晚到的回答照样记下 | TN05 |
 
-- `tension.raise` `{ record_ids:[a,b], question }`：提出一个问题（1–300 字，单行），返回 `{ tension, created }`。
-- `tension.resolve` `{ tension_id, outcome:'answered', answer_record_id }` 或 `{ tension_id, outcome:'dismissed' }`：记下回答或“别问了”。
-- `tension.list` `{ record_id|null }`：最近 20 个仍可见的问题。想起某条记忆时，可以一并看到“这件事问过、你是这么解释的”。
+这三条原值保存在 [tension-request.mjs](tension-request.mjs) 的 `TENSION_SUGGESTED_DEFAULTS`（冻结、`enforced:false`），服务端代码不读取它；TN12 检查它已冻结且标明不强制，并确认数据库里已没有期限列。
 
-## 4. 组成
+## 4. 接口（本地，`tension-local.1`）
+
+请求格式：`{ version:'tension-local.1', request_id, operation, context, body }`，其中 context 由**未改动**的 0.1 校验器检查。
+
+- `tension.raise` `{ tension_id, record_ids:[a,b], question }`：提出一个问题（1–300 字，单行），返回 `{ tension, created }`。
+- `tension.resolve`：
+  - `{ tension_id, outcome:'answered', answer_record_id }`：记下回答；
+  - `{ tension_id, outcome:'unanswered' }`：记下你没回；
+  - `{ tension_id, outcome:'dismissed' }`：记下“别问了”。
+- `tension.list` `{ record_id|null }`：最近 20 个仍可见的问题，从新到旧。想起某条记忆时，可以一并看到“这件事问过几次、你是怎么回答的、有没有说过别问了”。
+
+问题状态：`open`（在等回答）、`unanswered`（没回）、`answered`（已回答）、`dismissed`（别问了，若之前回答过则保留回答）。
+
+## 5. 组成
 
 | 部分 | 文件 |
 |---|---|
-| 数据库叠加层 | [sql/tension-fixture.sql](sql/tension-fixture.sql)：只读记忆＋只能写问题表的角色 `pi1_memory_rpc_asker_v1`、`tensions` 表（每对唯一、外键级联删除）、墓碑触发器、`apply_tension`／`run_tension`／`tension_dispatch` |
-| 本地校验 | [tension-request.mjs](tension-request.mjs)：严格的请求解码与回复校验 |
-| 宿主侧后端 | [tension-rpc-backend.mjs](tension-rpc-backend.mjs)：由 recall 后端派生，传输防护相同（单次发送、严格限长回复、结果未知即 UNAVAILABLE、默认关闭）|
+| 数据库叠加层 | [sql/tension-fixture.sql](sql/tension-fixture.sql)：只读记忆＋只能写问题表的角色 `pi1_memory_rpc_asker_v1`、`tensions` 表（调用方选 id、每对最多一个 open 的部分唯一索引、外键级联删除）、按人的事务级咨询锁、墓碑触发器、`apply_tension`／`run_tension`／`tension_dispatch` |
+| 本地校验 | [tension-request.mjs](tension-request.mjs)：严格的请求解码与回复校验，以及只供参考的 `TENSION_SUGGESTED_DEFAULTS` |
+| 宿主侧后端 | [tension-rpc-backend.mjs](tension-rpc-backend.mjs)：由 recall 后端派生，传输防护相同（单次发送、严格限长回复、结果未知即 UNAVAILABLE、默认关闭）；本版只改了版本号和 profile id |
 | 测试 | [tension-rpc-sql.test.mjs](tension-rpc-sql.test.mjs)、[tension-sql-fixtures.mjs](tension-sql-fixtures.mjs)，通过 verify-sql 白名单运行 |
 
-**未改动：** API 0.1 契约、读取／写入／审阅／recall 叠加层、`rpc-backend.mjs`、`run_read`、identity SQL、`fingerprint.mjs`。
+**未改动：** API 0.1 契约、读取／写入／审阅／recall／moment 叠加层、`rpc-backend.mjs`、`run_read`、identity SQL、`fingerprint.mjs`。
 
-## 5. 验证
+## 6. 验证
 
-- **TN 套件：** Node v22.22.3、PostgreSQL 17.11（无 TCP，fsync on）。TN01–TN12 **12/0／7235.913478ms**，exit 0，清理确认，网络拒绝 0。
-- **变异测试：** 21 个临时变异全部检出。第一轮漏掉的“默认关闭”是测试缺口（测试显式传了 `enabled:false`），补测后已检出。
-- **其他套件：** verify-sql 白名单变更后，RC01–RC10 复跑 **10/0／4732.913541ms**。WS／WR／D／RS 不加载本叠加层，未重跑。
+- **TN 套件（tension-local.1）：** Node v22.22.3、PostgreSQL 17.11（无 TCP，fsync on）。TN01–TN12 **12/0／7705.905856ms**，exit 0，清理确认，网络拒绝 0。
+- **变异测试：** 31 个临时变异全部检出，其中包括“仍然只问一次”“仍然一次一件”这两个把旧规矩加回去的变异，以及“别问了被拒”“回答被清掉”“晚到的回答被拒”“回过话后记成没回”等底线变异。第一轮漏掉 1 个（回复校验重新接受 BUSY）：原因是测试伪造的 BUSY 回复本来就带了错误的 retryable 值，补上一个 retryable 正确的伪造回复后已检出。
+- **其他套件：** moment 叠加层装在本叠加层之上，所以复跑了 MO01–MO11 **11/0／6384.679555ms**。RC／WS／WR／D／RS 不加载本叠加层，未重跑。
+- **上一版（tension-local.0，5a4b987）** 的结果（TN 12/0，21 个变异）只对旧规则有效，不能代替本版结果。
 
-## 6. 如实说明
+## 7. 如实说明
 
 - **这是 API 0.1 之外的本地接口**，0.1 宿主和官方客户端都不支持它。若要成为正式接口，需要单独的契约版本。
+- **放宽不等于有了判断**：服务不再拦，但“该不该再问、隔多久、一次几件”的判断要靠将来接入的模型和对话层，现在还没有接入任何模型。在那之前，调用方应参考 `TENSION_SUGGESTED_DEFAULTS`。
 - **不判断矛盾**：判断要靠模型，什么时候说出口、怎么措辞也由对话层决定。这里只保存模型给出的问题原文（≤300 字）。
+- **“别问了”按一对记忆生效**：它不会自动扩展到“这类话题都别问”；那需要理解意思，属于模型的工作。
 - **“忘记”的测试是替身**：真正的忘记操作尚未开放。TN09 在管理员事务里墓碑化／删除记录，证明问题会在同一事务中被清除；随后回滚，因为基线完整性检查要求在已绑定的调用上下文中才能提交墓碑。
-- **都是合成数据**：`ask`／`recall` 授权与 Client 都是合成管理员数据；24 小时窗口和“一次一个”是固定值，尚无用户设置。
+- **都是合成数据**：`ask`／`recall` 授权与 Client 都是合成管理员数据。
 - **不是托管服务**：桥接只是测试序列化，不是 PostgREST 或网络；本地事务原子性也不等于可靠的托管服务。

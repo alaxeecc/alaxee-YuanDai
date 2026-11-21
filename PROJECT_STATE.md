@@ -1,8 +1,18 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择“你的反应也是经历”（`reaction_memory`），本地实现已完成：伙伴做过的事和你实际怎么回应（你自己的话，或没回）都记成经历；只存经历、不存结论，不加分寸规则，只写死信任底线。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
+> **最新检查点：按用户选择“放宽规矩”（`relax_rules`），本地“问一句”升级为 tension-local.1：只问一次、一次一件、24 小时自动关闭不再强制，降为可参考的默认值；信任底线照旧强制。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：本地“你的反应也是经历”（moment-local.0，API 0.1 之外）
+## 当前唯一工作单元：放宽“问一句”的分寸规则（tension-local.0 → tension-local.1，API 0.1 之外）
+
+- **委托／基线：** 用户在 d36e548 检查点 `after_reaction_memory` 选择“放宽‘问一句’的规矩”（未选按意思找经历／合适时主动想起／先聊聊）。方向见 [Companion §4.6](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment)。父提交 `d36e54807f898ca23b947a815506e72deb308e9e`（[评论7059600098](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7059600098)已闭环，不重推／重发）。
+- **实现：** 修改 [tension-fixture.sql](services/memory-api/sql/tension-fixture.sql)、[tension-request.mjs](services/memory-api/tension-request.mjs)（新增只供参考的 `TENSION_SUGGESTED_DEFAULTS`，`enforced:false`）、[tension-rpc-backend.mjs](services/memory-api/tension-rpc-backend.mjs)（仅版本号／profile id）、[tension-rpc-sql.test.mjs](services/memory-api/tension-rpc-sql.test.mjs)、[RPC_LOCAL_TENSION.md](services/memory-api/RPC_LOCAL_TENSION.md)。请求／回复形状变化，故升版本为 tension-local.1。
+- **放宽：** 回答过或没回之后可以再问；可同时有几个问题（不再 BUSY）；没有期限、没有 expired；“没回”作为事实由对话层记录，晚到的回答照样记下。
+- **保留的底线：** 只问能想起的话并需 `ask` 授权；“别问了”永久、随时有效（已回答也可，回答保留），之后该对记忆的新问题一律 FORBIDDEN；回答必须是被问之后的 `user_stated`，只记一次；回过话后不能记成“没回”；调用方自带 `tension_id`，重发即原问题、同 id 改内容 VERSION_CONFLICT；同一对不会同时挂两个待答问题（按人串行＋部分唯一索引）；记忆本身不动；被拒绝不再显示；忘记时同事务清除。
+- **准确验证：** Node v22.22.3；TN01–TN12 **12/0／7705.905856ms**，exit 0，清理确认，网络拒绝 0。31 个变异全部检出（`exchange_allows_busy` 为补测后检出）。moment 叠加层装在其上，MO 复跑 **11/0／6384.679555ms**。RC／WS／WR／D／RS 不加载，未重跑。5a4b987 的旧结果只对旧规则有效。
+- **如实说明：** 放宽不等于有了判断：该不该再问由将来的模型决定，尚未接入；“别问了”按一对记忆生效，不自动扩展到同类话题；TN09 “忘记”仍是回滚替身；授权为合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：d36e548 本地“你的反应也是经历”（moment-local.0，API 0.1 之外）（下方“当前／下一步”仅述原时点）
 
 - **委托／基线：** 用户在 b15ae36 检查点 `after_character` 选择“你的反应也是经历”（未选放宽分寸规则／按意思找经历／先聊聊）。方向见 [Companion §4.6](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment)。父提交 `b15ae368d2a3004d04f245cb548b9d2efe366c6a`（[评论7059463416](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7059463416)已闭环，不重推／重发）。
 - **实现：** 新增 [moment-fixture.sql](services/memory-api/sql/moment-fixture.sql)、[moment-request.mjs](services/memory-api/moment-request.mjs)、[moment-rpc-backend.mjs](services/memory-api/moment-rpc-backend.mjs)（派生自 tension 后端，传输防护相同）、[moment-rpc-sql.test.mjs](services/memory-api/moment-rpc-sql.test.mjs)、[moment-sql-fixtures.mjs](services/memory-api/moment-sql-fixtures.mjs)、[RPC_LOCAL_MOMENT.md](services/memory-api/RPC_LOCAL_MOMENT.md)；verify-sql 白名单加一项。契约及所有已有叠加层／后端均未改动。

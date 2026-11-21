@@ -1,5 +1,5 @@
 /**
- * Private Node backend for the LOCAL 'tension-local.0' surface ("a gentle question about two things you said"),
+ * Private Node backend for the LOCAL 'tension-local.1' surface ("a gentle question about two things you said"),
  * OUTSIDE Memory API 0.1: tension.raise / tension.resolve / tension.list only. No listener, environment discovery,
  * SQL installation or cloud bootstrap; not served by the 0.1 HTTP host or official client. Derived from
  * recall-rpc-backend.mjs with the SAME transport guards (single send, strict bounded reply, unknown => UNAVAILABLE);
@@ -12,7 +12,7 @@ import { decodeTensionRequest, validateTensionExchange, failure, TENSION_OPERATI
 
 // Candidate DB contract, NOT an assertion that these roles/functions exist or have been authorized.
 export const RPC_TENSION_PROFILE = Object.freeze({
-  id: 'supabase-https-rpc-tension.local-0-candidate',
+  id: 'supabase-https-rpc-tension.local-1-candidate',
   schema: 'pi1_memory_rpc_v1',
   function: 'tension_dispatch',
   gateway_role: 'pi1_memory_rpc_gateway_v1',
