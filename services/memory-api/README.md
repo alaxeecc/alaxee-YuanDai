@@ -1,5 +1,7 @@
 # Memory API：受限读取 RPC 后端边界
 
+> **最新常规开发：** 已补上[既有 RPC 后端的固定容量分块请求入口](RPC_REQUEST_STREAM.md)。新增 `createBody()` 复用原严格请求 decoder，完整 EOF 后才验签／取得凭据／调用 SDK，与原 dispatch 共用执行与额度；请求仍256KiB、响应仍1MiB。用户已明确持续委托普通开发，不再逐步骤索取批准。本轮 R01–R21 **21/0／1124.000125ms**、新增 RB01–RB14 **14/0／631.859369ms**，未运行真实网络／数据库或部署。以下各前置单元段落保留各原时点；当前进度以本段、新说明与 PROJECT_STATE 为准。
+
 > **最新本地数据库切片：** [标准pg／pg-cloudflare＋原生本地双binding＋全新PG17.11](REGISTRY_CONTROL_DATABASE_LOCAL.md)首轮RCD01–09 **9pass／0fail／0cancelled／0skipped／exit0／17039.920263ms，cleanup=true**。实际CloudflareSocket／原日志／SQLite，原Unix-only helper未改，新增relay只转发PG字节／合成ACK故障、不模拟SQL；writer／observer各自实际COMMIT与关闭后才接纳相应结果。writer丢ACK仍原pending／不重发，observer丢ACK留observing／不重观，实际重建不恢复派发资格。**这是本地Hyperdrive binding模型，不是托管Hyperdrive／禁缓存／TLS／池／无隐式重放或真实Access准入**；生产认证／停用／授权／发布／当前性仍false。
 >
 > 保全wrapper曾错误全tracked哈希，前后各一次读7份既有数据文件字节计算摘要；未解析／显示／修改或把内容用于测试库／上传，但仍超范围。已报告并取得仅模块白名单收尾决定，不再读data/、不重跑绿轮；详见新说明。以下be5／481等段落保留原时点，旧MOCK结果不被追认；原pending／sealed-unreleased／所有真实资源与费用停点保持，整个项目仍未部署。
@@ -26,7 +28,7 @@
 >
 > 新增[托管 Auth 网关本地候选](MANAGED_GATEWAY_CANDIDATE.md)：共享签发根已获批为**不同的新本地 profile**，已实现受限 Hook、指定服务 session／generation／epoch 登记和原 get/search 同事务前后 gate，G01–G09 临时 PG **9 passed**。原适配器／P01／SQL 不改，仍未上云采用。后续另获 `approve_local_credential_custody` 批准，已实现[默认关闭的内部单 DO 凭据保管候选](credential-custody/README.md)：加密整套凭据、所有取得入口短 gate、refresh 前 durable pending／sync、完成后版本 fencing／sync 才发布；官方本地 workerd／SQLite 的 V01–V10 **10 passed**。无公开 token 入口／管理 RPC，未创建云对象或实现生产可信交接；两组本地结果都不补足托管准入或真实 Auth／PostgREST 证据。
 
-> **本次传输兼容更新：** 原 Node 调用器与本 RPC 后端已统一使用严格固定 **1,048,576-byte 响应 profile**，请求仍为 262,144 bytes；同时修正两处 Content-Length 六位数限制。真实有效大 DTO／精确边界／旧上限后的恶意 JSON 通过针对性合成验证，不代表托管连通或准入。第 4 节先列本次结果，其后保留初版 R01–R16 的历史范围；上方 RCD／RCJ 交付不重开、不重跑。
+> **前置 0135ccf 传输兼容更新：** 原 Node 调用器与本 RPC 后端已统一使用严格固定 **1,048,576-byte 响应 profile**，请求仍为 262,144 bytes；同时修正两处 Content-Length 六位数限制。真实有效大 DTO／精确边界／旧上限后的恶意 JSON 通过针对性合成验证，不代表托管连通或准入。第 4 节先列本次结果，其后保留初版 R01–R16 的历史范围；上方 RCD／RCJ 交付不重开、不重跑。
 
 **已实现的是默认关闭的服务端模块，不是已经可用的云端 Memory API。**
 
@@ -45,7 +47,7 @@
 
 ## 2. 私有调用接口与失败关闭
 
-`await createReadRpcBackend(configuration)` 返回冻结 `{ dispatch(bytes, authorization, options?) }`。构造不调用凭据回调或 fetch。配置只接受以下数据属性，不能从请求/模型输出构造：
+`await createReadRpcBackend(configuration)` 返回冻结 `{ dispatch(bytes, authorization, options?), createBody() }`。原 dispatch 行为不变；createBody 只返回冻结的 write／finish／abort collector，不接收 parsed 请求或认证回调。构造不调用凭据回调或 fetch。配置只接受以下数据属性，不能从请求/模型输出构造：
 
 | 可信宿主配置 | 行为 |
 |---|---|
@@ -57,6 +59,8 @@
 | `timeoutMs` / `maxInFlight` | 默认 10,000 ms / 4；可分别配 1..60,000 / 1..16。只约束这个实例的本地工作，不是云端总配额 |
 
 `dispatch` 的正文必须是宿主确认 **完整 EOF** 的 Uint8Array/Buffer；同步复制并复用原解码器，失败不借未接纳的 ID。独立 `authorization` 是调用用户的 Bearer，不能放在 JSON；可选 `{signal}` 仅供可信宿主取消本地等待。本模块不接收/证明 HTTP framing、原始 path/重复头、TLS 或上游代理来源，不能直接拿标准化 Request/Headers 补旧 ingress 证据。
+
+`createBody()` 的分块接口、单次终止、凭据只在 finish 提供、共享工作额度及[宿主 framing／接收期限责任](RPC_REQUEST_STREAM.md#3-执行与容量不是两套后端)见独立说明；无 finish 的完整 JSON 仍不分发。collector 不自行证明 HTTP EOF，也不为接收阶段提供连接／超时／全进程限流，不借旧 HTTP suite 证明新链路已接上网络。
 
 验签之后，只把 `{issuer, subject, session_id, issued_at, expires_at}` 交给 DB。**不把用户 JWT、JWKS、Owner/Actor 自报值、权限布尔值或网关凭据塞进记忆请求。** 验签不代替数据库当前性。搜索仅接受默认/唯一 active 状态；游标原样交 DB，不在这个实例里建立不可靠的进程内权威。
 
@@ -92,6 +96,8 @@
 **旧入口排除仍是停点：** 本模块不导入旧 executor/SQL/部署，也不创建第二个可服务入口；但这不证明现有云端执行者已撤销。正式准入前必须审核并排除旧凭据/入口的可达权限，完成未决工作隔离与所需独立当前头/恢复证据。此前仅查已知探针对象不存在，不等于全库/入口为空。没有执行撤权、drop、清 pending 或迁移。
 
 ## 4. 已执行验证与准确范围
+
+最新请求分块单元的精确命令／21+14 方法与未运行边界见 [RPC_REQUEST_STREAM.md](RPC_REQUEST_STREAM.md#4-本次实际验证)；下方保留前置响应兼容与初版成绩，不混作本单元新结果。
 
 ### 本次固定 1 MiB 响应兼容
 

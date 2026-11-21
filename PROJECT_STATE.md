@@ -1,5 +1,18 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> **最新检查点：按用户持续委托自主推进普通开发，既有 RPC 后端分块请求接入已实现／针对性验证完成。** 新增无监听的 createBody／write／finish／abort，复用原固定256KiB严格请求 collector，仅完整 finish 后进入同一个身份／凭据／一次SDK执行路径，响应仍1MiB。普通设计、修改、既有锁定依赖可用性检查、测试、复审与同分支Draft交付由Agent负责，不再逐项要求用户批准或选择安全技术细节；已消费的安装例外不延长。
+
+## 当前唯一工作单元：既有 RPC 后端固定容量的分块请求接入
+
+- **委托／基线：** 用户最新明确持续委托普通开发需要的常规操作，不再每次索取授权；这是同一云端主线的普通仓库开发持续委托，而非放弃隐私／敏感操作保护或生产发布门禁。父 `0135ccf25d0f5eb0b2eb0d382ff2bd5a3ae07d39`，固定 `arena/07d7ea5f-alaxee-personal-intelligence`；原PR7 OPEN／Draft／base main，0135的[响应兼容交付7056948192](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7056948192)已闭环，不重推／重发。Agent已依据实际diff／结果自行复核，无需用户逐普通单元再发批准口令。
+- **有界方案与实际实现：** 只改rpc-backend.mjs，新增rpc-request-stream.test.mjs／[聚焦说明](services/memory-api/RPC_REQUEST_STREAM.md)，同步模块README／本检查点，共五路径。原完整dispatch保留，提取一个私有dispatchDecoded，与createBody同步消费原decoder.finish后共用；原解码后执行体静态逐字比对仅移动／缩进，无parsed旁路／新认证回调／新操作／新调用器／新listener／宿主平台或部署。原request／decoder／validator／身份／SQL／registry／RCD／依赖／lock与原RPC测试文件不改。
+- **接收与执行边界：** write立即累计限额／复制，精确256KiB可用、多1byte或坏byte即终止，finish／abort单次，坏前缀无关联也不分发；UTF8／重复键／数值词法／冻结等继承原核心。接收时不缓存Bearer／验签／取凭据，finish才接收authorization与可选signal。完整dispatch／多个finish共用同一个active计数、身份／deadline／abort／单SDK发送不重试与1MiB严格响应；超时未结算仍占容量，迟到不发布，不宣称remote rollback。collector本身不证明HTTP framing／真实EOF、不设接收timer或全进程collector额度；可信宿主须先管连接／绝对接收期限／原始头与framing，不能将手动finish当网络证明。
+- **准确验证：** Node v22.22.3；两个改动MJS语法各exit0。只跑直接受执行路径提取影响的R01–R21 **21/0／1124.000125ms** 与新增RB01–RB14 **14/0／631.859369ms**，各一轮／exit0／cancelled-skipped-todo-stderr全0／signal-error=null，ID及数量核对，测试输入与六manifest前后指纹不变。实际SDK／jose／validator不替换，网络tripwire／after各断言尝试0（非OS沙箱）。覆盖跨UTF8／转义／单字节／块复用、完整JSON无finish零外发、abort／overflow／重复finish、九操作禁用／身份到期、共享容量／超时迟到／AbortSignal／交错请求凭据与真实大DTO／坏数值响应；精确命令和范围见新说明。不把0135旧成绩当本次结果，也不叠加历史套件分数。
+- **保全与未做：** 本单元无安装／升级／manifest-lock变化，不读／哈希data/，不重建或上传历史证据，不跑未变化client／raw／response套件、旧runner、PG／Miniflare／RCD／CI。没有真实Cloudflare／Supabase业务账号、Auth/session／JWT/JWKS/key/Secrets／记忆或目标数据库访问，没有资源／付费／生产配置／部署。此前RCD范围事件与所有历史正文保留；原pending／sealed-unreleased、B／native／strict／允许在途窗口及生产flags false不变。
+- **交付与继续方式：** 按持续委托完成当前固定分支独立commit／普通push、原Draft PR7单条新单元评论与精确ID独立GET，实际SHA以Git／新记录为准；原PR正文与旧评论不改，不main／force-push／Ready／merge／部署。后续有明确依赖的普通开发／验证／复审继续自主推进，不把每次进展变成授权问题；只有真实私人数据／凭据、费用／资源、线上高风险或实质产品取舍才集中停点说明。完整宿主framing／准入、真实身份／当前权威／连续性／恢复仍未建立；本单元非云端接通或整个PI-1／PI-2／伙伴体验验收。
+
+## 已交付历史：0135ccf 固定 1 MiB 严格响应兼容（下方“当前／下一步”仅述原时点）
+
 > **最新检查点：完整 1 MiB 严格响应兼容，仓库实现／直接相关合成验证完成；原固定分支 Draft 交付。** 既有 Node Memory API 调用器与 RPC 后端的响应现为 **1,048,576 bytes**，请求仍 **262,144 bytes**。共享严格核心、完整 EOF／长度、词法／结构与不重试边界保留；这是传输兼容，不是托管连通、业务当前授权或部署准入。
 
 ## 当前唯一工作单元：固定请求 256 KiB／响应 1 MiB（实现及针对性验证完成）
