@@ -1,5 +1,21 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：已把受保护控制入口收敛为[具体来源候选、最小权限／资源清单及真实准入停点](services/memory-api/REGISTRY_CONTROL_ADMISSION.md)。**`CONTROL_SOURCE_DECISION_PENDING / DOCUMENTATION_ONLY / HOSTED_ADMISSION_NOT_ESTABLISHED`**：仅文档，不采用／实现新认证或代理，不创建真实入口。候选为现有Cloudflare账号登录→单Worker级Access→隔离控制Worker／私有意图日志→双禁缓存Hyperdrive→同一PG窄函数；Access是新的控制认证来源，Hyperdrive是新的凭据保管／上游TLS／连接池信任边界，不能以“继续”自动批准。
+>
+> 新核官方onboarding明确：Zero Trust **Free首次启用也要求填写付款信息**；当前原账号是否已经启用未知，不查询／代开／绑卡／升级，不宣称现可零费部署。原f68本地结算交付完整保留；原pending／十一字段原像不改，sealed-unreleased不发布，所有生产停用／授权／发布／独立当前性仍未建立。整个项目／main未部署、初始调试及原用户权限／B／native／strict／允许在途窗口、同一伙伴／壁纸目标不变。
+
+## 当前唯一工作单元：受保护控制来源候选与真实准入清单（文档完成；来源／传输决定待明确；同分支Draft交付）
+
+- **基线与有界范围：** 父`f68e1085b18a590ccab86e4c8a7b7370ba16ecbb`，固定`arena/07d7ea5f-alaxee-personal-intelligence`；开始时本地／origin／PR7 head一致、工作区clean，PR7 OPEN／Draft／base main，main核值`d9e86795448bd8e58a1a87043acf71703ef8dd9a`。先只读治理／产品／当前调用点与固定公开资料，在既有低风险文档维护委托内，只新增准入说明并前向整合本状态／模块README三Markdown，不编写实现／脚本／迁移或部署配置。上一只读Plan已完成，本单元不把记录候选当已采纳架构。
+- **来源候选与公开依据：** 固定Cloudflare官方ref`70104effd4fc45829b2dbabf929eae4f9d44ea9b`支持单Worker全部入口保护、现有Cloudflare账号成员登录及直接`ctx.access`。成员策略不等唯一拥有者，仍需固定应用／账号与人类UUID的受保护映射；上下文不传播到binding／DO，dev身份不认证，删后重加不能按同邮箱自动接纳。新Hyperdrive资料明确显式事务连接／SET-RESET、两key事务级共享／排他锁、预期CA＋verify-full及禁缓存路径；不据公开资料证明实际session_user／COMMIT／无隐式重放／独立当前主库。只在已有两平台内给一个待决候选，不新开第三家或另造主库，原HTTPS业务主线不变。
+- **资源／费用实质门槛：** 未来候选涉及1个控制Worker、1个Access应用、1个私有SQLite DO namespace、2个各限stop／observe且禁缓存的Hyperdrive配置及窄PG身份／函数／必要CA；均未创建／批准。Zero Trust若未初始化，Free也要付款信息，保持停点。Hyperdrive公开Free为100000 statements／日，非100000次完整事务；每配置最低5连接、max_size软限制须合并容量评估，不声称实际已开10连接或总价0。Workers／DO／PG／出站／运维与完整恢复成本仍未知；不绑卡、付费、改套餐或自动换平台。
+- **准入和失败关闭：** 第一个未来单元仅stop／status／原op只读observe，不激活／登录／reset／release／恢复；数据面／holder无控制capability，caller只EXECUTE对应窄函数，definer最小列权限／RLS。真实身份来源、全部入口与ACL、无缓存／TLS／连接池／真实COMMIT及无重放、原pending单次派发／未知保持、独立当前头／连续性／排旧及可运营性逐项有依据才可准入；普通200／函数返回／同库UUID／池重启均不补证。新认证／TLS委托候选本身先取得明确决定，真实账号／ACL／Secret／binding／部署和元信息读取再按具体范围集中批准；不让用户猜SQL／参数或提供token。
+- **验证与保留：** 仅三Markdown的结构／链接／历史保留／隐私与Git diff核对，实际结果见Git／本单元PR7评论。没有新运行通过数，不重跑／混加原RGS20／RGI17／RS17／RB15／RP16／RG12／V17或B／native／strict／P01–P12／恢复／CI；原代码／SQL／测试／依赖lock／工作流／冻结报告全部保留。官方wrapper实际追到Render partial后才引用费用／onboarding事实，不把壳页当完整依据；公开tree仅定位路径、truncated=false，非账号库存。
+- **交付／权限：** 固定分支独立提交／普通push、原Draft PR7一次本单元评论并回读，6977bytes原正文保留；实际SHA／评论以Git／GitHub为准。f68／c78及更早交付已完成，不重发／改原评论。不main／force-push／Ready／合并／部署；无云连接器或Cloudflare／Supabase真实账号／项目／配置／身份session／业务记忆／JWT／JWKS／key／Secrets／日志／账单访问，无真实登录／refresh／数据库／目标请求、资源／CA／binding／Hook／ACL／付款信息／费用动作，无安装／Python／CI。公开问询继续暂停且不查询／补发／换渠道或派用户查帖，所有消费完许可不续用。
+- **下一明确决定：** 是否接受Access控制认证＋Hyperdrive凭据／TLS／池委托作为**不同的仓库内受限候选**；本地实现尚未批准、未开始。若不接受／未决定就停在现有已交付链路，不继续重复同目的模拟／云目录读取，不自动切换替代平台。即使同意本地候选，也不包含真实账号／数据／凭据／资源／付款／部署、旧入口退役或独立恢复授权；未建立的初始session来源／唯一holder／发布接线和整个PI-1／PI-2仍不放行。
+
+## 已交付历史：f68e108原操作私有结算及更早检查点（以下不扩大当前范围）
+
 > 当前检查点：已接通[原持久pending→原op精确只读观察→私有结算事实另表保存](services/memory-api/REGISTRY_STOP_SETTLEMENT_LOCAL.md)。最终RGS01–20 **20pass／0fail／0cancelled／exit0／41509.008913ms、cleanup_confirmed=true**；保留RGS14唯一19／1、一次未成功修复仍19／1、仅修新原语后20／0的同五份见证。原意图／完整十一字段前后像与pending不改、不清槽／重发／发布；历史COMMIT、当时行匹配、独立当前性明确分开。**只是本地私有观察日志，不是生产控制认证／可靠停用或恢复服务**，生产停用／授权／发布／当前性flags恒false，`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。
 >
 > 用户明确整个项目／main未部署、处初始调试；保留误合并基线继续开发，不回滚、不当阶段验收。原用户鉴权／撤权、B／native／strict、允许在途窗口、同一伙伴／壁纸目标及真实数据／资源／费用边界保持。
