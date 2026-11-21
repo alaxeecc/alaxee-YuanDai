@@ -1,8 +1,22 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户"继续，你来决定下一步"，受限 HTTP 宿主的有界本地停机（drain）已实现并验证。** 纯本地逻辑；无监听、网络、账号、费用或部署。
+> **最新检查点：按用户选择 `local_write`，本地“保存／纠正记忆”写入链路已实现并在全新临时 PostgreSQL＋合成数据上验证。** 无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：受限 HTTP 宿主有界本地停机
+## 当前唯一工作单元：本地保存／纠正记忆（knowledge.propose / knowledge.revise）
+
+- **委托／基线：** 用户在 69a3bc9 检查点 `next_product_direction` 选择 `local_write`（未选云端准备／体验原型／暂停）；父 `69a3bc9ce880e3ce40216ac6d73e3a4db8b41d8d`（[评论7058040788](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7058040788)闭环，不重推／重发）。
+- **实现：** 新数据库 overlay [write-fixture.sql](services/memory-api/sql/write-fixture.sql)（叠加在未改动的读取 overlay 上，独立最小权限写入角色、Owner 锁、已用键＋最小 receipt、版本核对）；宿主侧 [write-rpc-backend.mjs](services/memory-api/write-rpc-backend.mjs)（默认关闭、单次发送不重试、严格回复校验、发送后未知即 UNAVAILABLE）；测试 [write-rpc-sql.test.mjs](services/memory-api/write-rpc-sql.test.mjs)。读取路径、PI-1.13、宿主、调用器、schema、依赖均未改。详见[写入说明](services/memory-api/RPC_LOCAL_WRITE.md)。
+- **三项保证：** 网络问题不重复保存（WS03/05/11）；不误报“已记住”（WS05/06/15）；同时修改不悄悄覆盖（WS09/10）。
+- **准确验证：** Node v22.22.3；各一轮 exit0、stderr 空、清理确认：WS01–WS15 **15/0／5135.208111ms**、D01–D20 **20/0**、RS01–RS09 **9/0**（因 verify-sql 白名单变更重跑）。12 个临时变异全部检出。其余套件未受影响，未重跑。
+- **如实说明：** 保存的是候选，现有读取只显示 active，故暂不可见；纠正已生效记忆会使其回到候选（契约 revised⇒candidate），生效需尚未开放的 review。来源引用授权未实现（非空即拒绝）。桥接是测试序列化，不是 PostgREST／网络；本地事务原子性不等于可靠托管写入。
+- **保全与未做：** 不读／哈希 data/，无真实账号／密钥／数据库，无资源／费用／部署；其余七个写操作未开放。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：cc749d7 有界本地停机＋69a3bc9 文档检查点（下方“当前／下一步”仅述原时点）
+
+> **原检查点：按用户"继续，你来决定下一步"，受限 HTTP 宿主的有界本地停机（drain）已实现并验证。** 纯本地逻辑；无监听、网络、账号、费用或部署。
+
+### 原工作单元：受限 HTTP 宿主有界本地停机
 
 - **委托／基线：** 用户在 `after_c57f33d` 选择 `continue_auto`；父 `c57f33d5c1e10bb6c3a45342031cfdab7b0debc2`（全链＋去重已交付，[评论7057852333](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7057852333)闭环，不重推／重发）。选题依据：宿主说明 §6 原列"没有优雅停机"，为任何真实宿主进程的本地前置。
 - **实现：** 共享核心 [restricted-http-host.mjs](contracts/identity/restricted-http-host.mjs) 新增 `shutdownRestrictedHttpServer(server, graceMs)`；[rpc-http-host.mjs](services/memory-api/rpc-http-host.mjs) 再导出为 `shutdownReadRpcHttpServer`；新增 [rpc-http-shutdown.test.mjs](services/memory-api/rpc-http-shutdown.test.mjs)。停机后新连接／头阶段断开，未分发请求得固定可重试 503 且从不 finish，已分发工作保留原期限，grace 到期断开并报告 `unsettled_work`（不证明远端取消）。核心仍不 listen。详见[宿主说明 §5C](services/memory-api/RPC_HTTP_HOST.md)。

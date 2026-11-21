@@ -1,5 +1,7 @@
 # Memory API：受限读取 RPC 后端边界
 
+> **最新开发（用户选择 local_write）：** [本地“保存／纠正记忆”写入链路](RPC_LOCAL_WRITE.md)：仅 `knowledge.propose`／`knowledge.revise`，全新临时 PG＋合成数据。幂等重发回放原 receipt（不重复保存）、发送后结果未知一律 `UNAVAILABLE`（不误报“已记住”、不自动重试）、`expected_version` 不符得 `VERSION_CONFLICT`（不悄悄覆盖）。新增 WS01–WS15 **15/0**，D 20/0、RS 9/0 重跑，12 个变异全部检出。保存结果是候选、读取暂不可见；写入后端默认关闭；无云端／账号／部署。
+
 > **最新常规开发：** [有界本地停机](RPC_HTTP_HOST.md#5c-后续单元有界本地停机drain)：共享核心新增 `shutdownRestrictedHttpServer`（RPC 宿主再导出为 `shutdownReadRpcHttpServer`），停机后不接纳新请求，未分发的请求得到可重试 503，已分发的在 grace 内正常完成，到期断开并如实报告未结算工作数（不当作远端已取消）。新增 SD01–SD08 **8/0**；RH 15/0、RE 8/0、RS 9/0（真实临时 PG）、PI-1.12 40/40 重跑通过。无监听／网络／账号／部署。
 
 > **最新常规开发：** [全链读取到真实临时 PostgreSQL](RPC_HTTP_HOST.md#5b-后续单元全链读取到真实临时-postgresql并合并重复的请求检查代码)：官方调用器→受限宿主→RPC 后端／实际 SDK→测试专用 SQL 桥接→全新 PG 17.11（仅 Unix socket，运行后删除），新增 RS01–RS09 **9/0**、cleanup 确认；两份重复的严格 HTTP 请求检查代码合并为共享核心 [restricted-http-host.mjs](../../contracts/identity/restricted-http-host.mjs)，旧测试 D01–D20 20/0、RH 15/0、RE 8/0、PI-1.12 H01–H40 40/40 均重跑通过。SQL 桥接不是 PostgREST，无云端／真实账号／部署。
