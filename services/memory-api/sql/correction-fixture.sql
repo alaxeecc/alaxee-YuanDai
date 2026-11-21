@@ -21,7 +21,8 @@ DO $$ BEGIN
     OR current_setting('listen_addresses') <> ''
     OR current_setting('pi1.memory_rpc_fixture', true) IS DISTINCT FROM 'fresh-synthetic-only'
     OR to_regprocedure('pi1_memory_rpc_private_v1.recallable(uuid,uuid)') IS NULL
-    OR to_regprocedure('pi1_memory_rpc_v1.timely_dispatch(text,jsonb,jsonb)') IS NULL THEN
+    OR to_regprocedure('pi1_memory_rpc_v1.timely_dispatch(text,jsonb,jsonb)') IS NULL
+    OR to_regprocedure('pi1_memory_rpc_private_v1.standing(uuid,uuid)') IS NULL THEN
     RAISE EXCEPTION 'MEMORY_RPC_CORRECTION_REQUIRES_FRESH_TIMELY_OVERLAY';
   END IF;
 END $$;
@@ -106,6 +107,18 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
 $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.correction_applies(pi1_memory_rpc_control_v1.corrections) OWNER TO pi1_memory_rpc_corrector_v1;
 REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.correction_applies(pi1_memory_rpc_control_v1.corrections) FROM PUBLIC;
+
+-- The real "is this still a basis?" behind meaning-local.1 and timely-local.1 (replacing the meaning overlay's stub; its
+-- EXECUTE grants to the meaning and timely roles stay). Told with every memory handed out, WITHOUT the 'correct' Grant:
+-- hiding it would let a negated memory be used as a basis. 'correct' still gates negating and reading the history.
+-- Only memories those surfaces can return are asked about, so a rejected AI guess (never recallable) does not arise.
+CREATE OR REPLACE FUNCTION pi1_memory_rpc_private_v1.standing(o uuid,rid uuid) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM pi1_memory_rpc_control_v1.corrections x
+    WHERE (x.owner_id,x.about_record_id)=(o,rid) AND pi1_memory_rpc_private_v1.correction_applies(x)) THEN 'negated' ELSE 'basis' END
+$$;
+ALTER FUNCTION pi1_memory_rpc_private_v1.standing(uuid,uuid) OWNER TO pi1_memory_rpc_corrector_v1;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.standing(uuid,uuid) FROM PUBLIC;
 
 CREATE FUNCTION pi1_memory_rpc_private_v1.correction_document(c pi1_memory_rpc_control_v1.corrections) RETURNS jsonb
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$

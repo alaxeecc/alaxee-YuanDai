@@ -1,4 +1,6 @@
-# 本地“合适的时候主动想起”（timely-local.0）：测试用本地接口，不是 API 0.1 变更
+# 本地“合适的时候主动想起”（timely-local.1）：测试用本地接口，不是 API 0.1 变更
+
+> **timely-local.1（用户选择“各处都带上‘你否定过’”）：** 每条结果多一个 `standing`：`basis`（可以作为依据）或 `negated`（你用自己的话否定过）。被否定的记忆**照样出现**，不隐藏、不是禁忌，只是标明不再作为依据；要不要提、怎么提仍由将来的模型判断。没装纠正叠加层时不可能有否定，一律 `basis`。回复格式变了，所以版本从 .0 升为 .1。
 
 > 产品方向（用户选择 `timely_recall`）：你说过“下周三要去医院复查”，到了那几天能想起来；母亲节快到时，能想起你说过“我妈很喜欢兰花”。
 > **这一层不决定说不说话。** 它只回答“现在可能值得想起什么、为什么”，给出候选、线索和以前提起时你的反应；要不要提、什么时候提、怎么说，留给将来接入的模型去判断。没有接入任何模型。
@@ -27,12 +29,12 @@
 
 **刻意没有的东西：** 提醒频率上限、“提前几天提醒”、相关度阈值、“该不该说”的判断。这些是分寸，交给模型和相处中的反馈（[Companion §4.6](../../docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment)）。
 
-## 3. 接口（本地，`timely-local.0`）
+## 3. 接口（本地，`timely-local.1`）
 
-请求格式：`{ version:'timely-local.0', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。日期写成 `YYYY-MM-DD`。
+请求格式：`{ version:'timely-local.1', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。日期写成 `YYYY-MM-DD`。
 
 - `timely.anchor` `{ record_id, version, words, on, yearly }`：`words` 1–40 字、不含控制字符。返回 `{ anchor:{ record_id, version, words, on, yearly, anchored_at }, created }`。
-- `timely.candidates` `{ today, horizon_days, meaning, limit }`：`horizon_days` 0–30，`limit` 1–10，`meaning` 为 `null` 或 `{ model_id, vector }`（数字写法同 meaning-local.0）。返回 `{ quiet, candidates:[{ record_id, version, cues, brought_up }] }`。全部静默时 `quiet` 为 `{ quiet_id, until }`、`candidates` 为空。线索：`{ type:'date', words, on, days_away }`、`{ type:'meaning', score }`；经历：`{ moment_id, kind, at, reaction:'words'|'no_reply'|null }`。每年一次的日期按下一次到来计算（2 月 29 日在平年落到 2 月 28 日）。
+- `timely.candidates` `{ today, horizon_days, meaning, limit }`：`horizon_days` 0–30，`limit` 1–10，`meaning` 为 `null` 或 `{ model_id, vector }`（数字写法同 meaning-local.1）。返回 `{ quiet, candidates:[{ record_id, version, cues, brought_up, standing:'basis'|'negated' }] }`。全部静默时 `quiet` 为 `{ quiet_id, until }`、`candidates` 为空。线索：`{ type:'date', words, on, days_away }`、`{ type:'meaning', score }`；经历：`{ moment_id, kind, at, reaction:'words'|'no_reply'|null }`。每年一次的日期按下一次到来计算（2 月 29 日在平年落到 2 月 28 日）。
 - `timely.quiet` `{ quiet_id, about_record_id|null, said_record_id, until|null }`：`quiet_id` 由调用方选（重发安全）。返回 `{ quiet, created }`。
 - `timely.lift` `{ quiet_id, said_record_id }`：返回 `{ quiet, changed }`。
 - `timely.quiets` `{ today }`：最多 20 条，最近的在前。
@@ -55,6 +57,7 @@
 - **读日期／节日：** TC01–TC04 **4/0／78.506432ms**（纯函数，无数据库）。
 - **变异测试：** 47 个临时变异检出 46 个，覆盖授权、版本绑定、日期范围、每年一次、条数与顺序、不许带结论、原话检查、静默／截止／拒绝／解除、以前的经历、两种忘记、角色边界、数据库自己的日期检查、后端回复校验、默认关闭、请求校验。第一轮有 6 个未检出，都是测试缺口（被拒绝的记忆、有日期的候选超过条数、“日期优先”排序、撤销授权后重记日期、没授权设静默、数据库自己的日期检查），已补测试。剩下的 `eligible_ignores_recallable`（候选不检查“能否想起”）在现有写入路径下是等价变异：确认／拒绝都会产生新版本，旧日期因版本绑定失效；墓碑化由触发器删除日期；别人的记忆按人过滤；记日期时已检查能否想起。用管理员直接改状态模拟会违反底层修订一致性检查，所以没有硬造。
 - **开发中发现的问题：** ①查不到记忆时，记录变量未赋值导致报错，被报成 UNAVAILABLE 而不是 NOT_FOUND，已修正；②过期的“今天”／截止日期由数据库拒绝时，后端按设计只能报 UNAVAILABLE，现改为设备端先用本机时钟拒绝（INVALID_REQUEST），数据库检查保留。
+- **timely-local.1 复验：** TM01–TM10 **10/0／8094.887322ms**，exit 0，清理确认；变异 49/50（1 个与此前相同的等价变异）（新增：候选不带 standing、不给 timely 角色执行权、校验接受任意 standing）。TC 读日期套件只改了注释，未重跑。
 - **其他套件：** verify-sql 白名单只增加了一项；其他套件不加载本叠加层，未重跑。
 
 ## 6. 如实说明

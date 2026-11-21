@@ -1,10 +1,20 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：用户决定连“彻底抹掉”也不要（“什么都不删”），新增本地守护 keep-local.0：任何角色（包括数据库管理员的日常操作）都删不掉、墓碑化不了、改写不了一条记忆或一起经历过的事，整表清空也被拒绝；新记忆、修改（新旧版本并存）、审阅、纠正照常。**
+> **最新检查点：按用户选择“各处都带上‘你否定过’”，按意思找（meaning-local.1）和合适时想起（timely-local.1）的每条结果带上 `standing`（basis／negated）：被否定的照样出现、不隐藏，只标明不再作为依据；recall 沿用 API 0.1 格式，尚未带。**
+>
+> **此前：用户决定连“彻底抹掉”也不要（“什么都不删”），新增本地守护 keep-local.0：任何角色（包括数据库管理员的日常操作）都删不掉、墓碑化不了、改写不了一条记忆或一起经历过的事，整表清空也被拒绝；新记忆、修改（新旧版本并存）、审阅、纠正照常。**
 >
 > **此前：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：本地“什么都不删”守护（keep-local.0，API 0.1 之外）
+## 当前唯一工作单元：各处都带上“你否定过”（meaning-local.1／timely-local.1，API 0.1 之外）
+
+- **委托／基线：** a7d592f 交付后用户选择 `mark_everywhere`。父提交 `a7d592f24d8e9a9443159210ca4461673facc2c7`（[评论7061416307](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7061416307)已闭环，不重推／重发）。
+- **实现：** 共用 SQL 函数 `standing(o,rid)`：meaning 叠加层定义替身（一律 basis，此时不可能有否定），纠正叠加层原地替换为真实判断（有仍生效的否定即 negated），保留 meaning／timely 角色的执行权；meaning.search 每条结果、timely.candidates 每个候选带 `standing`；两边回复校验只接受 basis／negated。标记不需要 `correct` 授权（藏起来会让被否定的记忆被当作依据）。
+- **准确验证：** CR01–CR11 **11/0／8923.159773ms**，变异 51/51；MN01–MN10 **10/0／7046.227187ms**，变异 37/38（1 个与此前相同的等价变异）；TM01–TM10 **10/0／8094.887322ms**，变异 49/50（1 个与此前相同的等价变异）；KP01–KP05 **5/0／2387.923495ms**（守护加载全部叠加层）。均 exit 0、清理确认、网络拒绝 0。TC／E／其他套件未受影响，未重跑。
+- **如实说明：** recall（API 0.1）尚不带标记，需调用方查 `correction.of`；“问一句”和“你的反应”不返回记忆列表，未改；模型尚未接入；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：a7d592f 本地“什么都不删”守护（keep-local.0，API 0.1 之外）（下方仅述原时点）
 
 - **委托／基线：** a2bcb64 交付后问到是否另设“彻底抹掉”（误存密码等），用户选择“不要，什么都不删”。父提交 `a2bcb64272bb92d7aa4af30698d2e5cdf0f057c6`（[评论7061181005](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7061181005)已闭环，不重推／重发）。
 - **实现：** [keep-local.0 守护](services/memory-api/RPC_LOCAL_KEEP.md)（[keep-fixture.sql](services/memory-api/sql/keep-fixture.sql)、[keep-sql-fixtures.mjs](services/memory-api/keep-sql-fixtures.mjs)、[keep-sql.test.mjs](services/memory-api/keep-sql.test.mjs)）：11 张表上的只拒绝触发器（记忆、逐版原话、来源／时间信息、审阅决定、修改原因、问题、经历与反应、“别提了”、纠正）；可重建的数字／日期／回执不守护。各叠加层的“一并清除”触发器保留但走不到。verify-sql 白名单加一项；Companion §4.5 第 9 条与相关文档改为“已决定不提供”。

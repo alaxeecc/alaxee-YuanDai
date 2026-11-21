@@ -6,8 +6,8 @@ import { installWrite, setWritePolicy, writeBridge } from './write-sql-fixtures.
 import { installRecall, recallBridge } from './recall-sql-fixtures.mjs';
 import { installTension } from './tension-sql-fixtures.mjs';
 import { installMoment } from './moment-sql-fixtures.mjs';
-import { installMeaning } from './meaning-sql-fixtures.mjs';
-import { installTimely } from './timely-sql-fixtures.mjs';
+import { installMeaning, meaningBridge } from './meaning-sql-fixtures.mjs';
+import { installTimely, timelyBridge } from './timely-sql-fixtures.mjs';
 import { installCorrection, correctionBridge } from './correction-sql-fixtures.mjs';
 import { requestContextA } from '../../contracts/identity/read-api-fixtures.mjs';
 import { createWriteFingerprinter } from '../../contracts/memory-api/idempotency/fingerprint.mjs';
@@ -16,6 +16,11 @@ import { createWriteRpcBackend } from './write-rpc-backend.mjs';
 import { createRecallRpcBackend } from './recall-rpc-backend.mjs';
 import { createCorrectionRpcBackend, RPC_CORRECTION_PROFILE } from './correction-rpc-backend.mjs';
 import { validateCorrectionExchange, CORRECTION_VERSION } from './correction-request.mjs';
+import { createMeaningRpcBackend } from './meaning-rpc-backend.mjs';
+import { MEANING_VERSION, encodeVector, validateMeaningExchange } from './meaning-request.mjs';
+import { createTimelyRpcBackend } from './timely-rpc-backend.mjs';
+import { TIMELY_VERSION, validateTimelyExchange } from './timely-request.mjs';
+import { addDays } from './timely-cues.mjs';
 import { createReadRpcHttpServer } from './rpc-http-host.mjs';
 import { bridge as clientBridge } from './http-client-bridge-fixture.mjs';
 
@@ -352,4 +357,50 @@ test('CR10 boundary: only corrections writable (never deletable), nobody by defa
   }
   assert.equal(await q("SELECT count(*)::integer AS v FROM pi14_core.grants WHERE 'correct'=ANY(actions)"), 0);
   assert.deepEqual([...RPC_CORRECTION_PROFILE.operations], ['correction.record', 'correction.withdraw', 'correction.of', 'correction.list']);
+});
+
+test('CR11 every memory handed out says whether it is still a basis: a negated one is still found and offered, marked negated', async () => {
+  await grant('recall', 'correct', 'review', 'meaning', 'timely'); await enrollReview();
+  await admin().query("INSERT INTO pi1_memory_rpc_control_v1.meaning_models VALUES ('synthetic-unit@3',3) ON CONFLICT DO NOTHING");
+  const side = async (create, bridge) => {
+    const transport = bridge(db), backend = await create({ origin, enabled: true, fetchImpl: transport.fetch, identity, credentials });
+    return async r => backend.dispatch(Buffer.from(JSON.stringify(r)), 'Bearer ' + await token());
+  };
+  const env = v => (operation, body) => ({ version: v, request_id: randomUUID(), operation, context: structuredClone(requestContextA), body });
+  const nr = env(MEANING_VERSION), tr = env(TIMELY_VERSION);
+  const sure = async (send, validate, r) => {
+    const reply = await send(r); assert.equal(reply.status, 'ok', JSON.stringify(reply)); assert(validate(r, reply)); return reply.data;
+  };
+  const w = await writer(), { call } = await corrector();
+  const finder = await side(createMeaningRpcBackend, meaningBridge), soon = await side(createTimelyRpcBackend, timelyBridge);
+  // A time you said ("明天") is only ever read from your own words in that memory.
+  const meh = await save(w, said('你说过：明天再点那家外卖试试', { words: '明天再点那家外卖试试' }, at)), forget = await save(w, life.forget);
+  for (const [m, v] of [[meh, [1, 0, 0]], [forget, [0, 1, 0]]]) {
+    await sure(finder, validateMeaningExchange, nr('meaning.index', { record_id: m.record_id, version: 1, model_id: 'synthetic-unit@3', vector: encodeVector(v) }));
+  }
+  const day = new Date().toISOString().slice(0, 10);
+  await sure(soon, validateTimelyExchange, tr('timely.anchor', { record_id: meh.record_id, version: 1, words: '明天', on: addDays(day, 1), yearly: false }));
+  const look = async () => ({
+    found: Object.fromEntries((await sure(finder, validateMeaningExchange, nr('meaning.search',
+      { model_id: 'synthetic-unit@3', vector: encodeVector([1, 0, 0]), limit: 5 }))).matches.map(x => [x.record_id, x.standing])),
+    offered: (await sure(soon, validateTimelyExchange, tr('timely.candidates', { today: day, horizon_days: 14, limit: 10, meaning: null })))
+      .candidates.map(x => [x.record_id, x.standing]),
+  });
+  const expect = (mehStanding) => ({ found: { [meh.record_id]: mehStanding, [forget.record_id]: 'basis' }, offered: [[meh.record_id, mehStanding]] });
+  assert.deepEqual(await look(), expect('basis'));
+  const n = negate(meh, forget); await run(call, n);
+  assert.deepEqual(await look(), expect('negated')); // Still found and still offered (not taboo); only no longer a basis.
+  // Told without the 'correct' Grant too: hiding it would let a negated memory be used as a basis.
+  await revoke('correct'); assert.deepEqual(await look(), expect('negated')); await grant('correct');
+  const back = await save(w, life.back); await run(call, withdraw(n.body.correction_id, back));
+  assert.deepEqual(await look(), expect('basis')); // You changed your mind again.
+  const notSo = await save(w, life.notSo); await run(call, negate(meh, notSo));
+  assert.deepEqual(await look(), expect('negated'));
+  await review(w, notSo.record_id, 1, 'reject'); // "I never said that": the negation resting on it no longer applies.
+  assert.deepEqual(await look(), expect('basis'));
+  const may = async (role, fn = 'pi1_memory_rpc_private_v1.standing(uuid,uuid)') =>
+    (await admin().query("SELECT has_function_privilege($1,$2,'EXECUTE') AS v", [role, fn])).rows[0].v;
+  assert.deepEqual([await may('pi1_memory_rpc_meaning_v1'), await may('pi1_memory_rpc_timely_v1'), await may('pi1_memory_rpc_gateway_v1')],
+    [true, true, false]); // Replaced in place: the two surfaces keep asking; the gateway never can.
+  await cleanBindings();
 });

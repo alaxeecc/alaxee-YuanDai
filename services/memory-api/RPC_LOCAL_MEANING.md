@@ -1,4 +1,6 @@
-# 本地“按意思找经历”（meaning-local.0）：测试用本地接口，不是 API 0.1 变更
+# 本地“按意思找经历”（meaning-local.1）：测试用本地接口，不是 API 0.1 变更
+
+> **meaning-local.1（用户选择“各处都带上‘你否定过’”）：** 每条结果多一个 `standing`：`basis`（可以作为依据）或 `negated`（你用自己的话否定过）。被否定的记忆**照样出现**，不隐藏、不是禁忌，只是标明不再作为依据；要不要提、怎么提仍由将来的模型判断。没装纠正叠加层时不可能有否定，一律 `basis`。回复格式变了，所以版本从 .0 升为 .1。
 
 > 产品方向（用户选择 `semantic_recall`，成本方案选 `local_model`）：说“外卖”时，也能想起你说过的“昨晚点的那家饭不太好吃”，哪怕两句话一个字都不一样。
 > **内容不出设备、不花钱：** 意思由本机上的小模型计算（[services/meaning-embedder](../meaning-embedder/README.md)，CPU、离线），数据库只收到一串数字，从不收到你说的话或查询的词。
@@ -27,12 +29,12 @@
 
 **刻意没有的东西：** 相关度阈值、“算不算相关”的判断、自动推荐。数据库只给分数；什么时候想起、想起后说不说，留给将来接入的模型。
 
-## 3. 接口（本地，`meaning-local.0`）
+## 3. 接口（本地，`meaning-local.1`）
 
-请求格式：`{ version:'meaning-local.0', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。
+请求格式：`{ version:'meaning-local.1', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。
 
 - `meaning.index` `{ record_id, version, model_id, vector }`：记下一条记忆当前版本的意思。同一版本重记会替换数字。返回 `{ indexed:{ record_id, version, model_id, indexed_at }, created }`。
-- `meaning.search` `{ model_id, vector, limit }`：`limit` 为 1–20。返回 `{ matches:[{ record_id, version, score }] }`，按分数从高到低，分数相同时按 id 排序。
+- `meaning.search` `{ model_id, vector, limit }`：`limit` 为 1–20。返回 `{ matches:[{ record_id, version, score, standing:'basis'|'negated' }] }`，按分数从高到低，分数相同时按 id 排序。
 - **数字的写法：** `vector` 是**一个文本**，内容是逗号分隔、每个固定 6 位小数的数字，例如 `"0.016801,-0.059112,…"`（`encodeVector`／`decodeVector`）。原因：共用的严格 JSON 解码器（固定契约，未改动）规定数组最多 128 项，放不下 512 个数字；固定小数位的文本精确、好限长。每个数字绝对值不超过 1，最多 1536 个。
 
 ## 4. 组成
@@ -53,6 +55,7 @@
 - **本机模型套件：** E01–E06 **6/0／591.325683ms**，网络尝试 0。
 - **变异测试：** 33 个临时变异检出 32 个，覆盖可见性、授权、版本、模型隔离、数字检查、条数与顺序、不泄露数字、两种忘记、角色边界、后端回复校验、默认关闭、请求校验。第一轮有 3 个未检出，其中两个是**数据库自己的**个数检查和格式检查（客户端先拦住了，测试没直接打到数据库），已补直连数据库的测试后检出。剩下的 `search_ignores_owner`（去掉按人过滤）是等价变异：另外两道按（人，记忆）查找的检查已经排除了别人的数字，MN02 的跨人测试也证明了结果不变。
 - **开发中发现的问题：** ①512 个数字的数组过不了共用 JSON 解码器的 128 项上限，改为文本写法；②**模型运行库自带遥测**（详见 [embedder README](../meaning-embedder/README.md#遥测)）：默认会在主目录写入设备 ID，约一分钟后尝试连接 `mobile.events.data.microsoft.com`。verify-sql 的“子进程不得留下文件”检查最先发现了这些文件。现已强制关闭，E06 防回归。
+- **meaning-local.1 复验：** MN01–MN10 **10/0／7046.227187ms**，exit 0，清理确认；变异 37/38（1 个与此前相同的等价变异）（新增：替身说成“否定过”、不给 meaning 角色执行权、对所有人开放、结果不带 standing、校验接受任意 standing）。“被否定时标成 negated”在 CR11 中验证。
 - **其他套件：** verify-sql 白名单只增加了一项；其他套件不加载本叠加层，未重跑。
 
 ## 6. 如实说明
