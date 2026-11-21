@@ -1,10 +1,25 @@
 # PROJECT_STATE
 
 - **项目：** 远黛（Yuandai Agent）
-- **当前阶段：** P0 — 立项与概念定义
-- **当前目标：** 建立独立的个人 AI Agent 项目，保存产品愿景、职责边界、总体架构、认知工作流、评估方向和待研究问题。
-- **当前分支 / SHA：** 尚未建立 Git 仓库；GitHub 仓库创建待完成。
-- **已完成：** 形成首版项目文档包；明确远黛是一个统一身份的个人智能体，日常互动与任务执行共用同一核心；明确 ALAXEE Personal Intelligence 是独立的长期记忆中枢。
-- **尚未完成：** 创建 GitHub 仓库并推送文档；进一步研究技术选型、Runtime 设计、模型接口、Memory API、工具协议、权限体系和评估基准。
-- **约束：** 当前只做文档立项，不开始代码实现；不触发 GitHub Actions；不擅自产生充值或其他费用；不修改其他项目。
-- **下一步：** 在 GitHub 创建私有仓库 `yuandai-agent`，将本项目文档作为首个立项提交；随后按专题逐项研究技术方案。
+- **当前阶段：** P0 — 立项与架构研究
+- **当前目标：** 在不进入代码实现的前提下，研究成熟开源 Agent 的核心机制，形成远黛自己的认知架构、Harness 设计和研究路线。
+- **当前分支：** research/core-cognitive-architecture
+- **基线分支 / SHA：** main / c49f7db49a21a6a5915cba1fd40c32976e11354e
+- **已完成：**
+  - 确认远黛是统一身份的个人智能体，日常互动与任务执行共用同一个核心。
+  - 明确 ALAXEE Personal Intelligence 是独立的长期个人记忆中枢。
+  - 完成 Hermes Agent、Letta Code、LangGraph、Pydantic AI、OpenHands SDK 的首轮源码/官方文档级对照。
+  - 新增开源 Agent 研究、核心认知架构、Harness 与持续进化机制、研究待办四份文档。
+  - 形成初步方向：动态认知策略、结构化决策、任务状态、独立验证、受控经验到 Skill 的晋升。
+- **尚未完成：**
+  - 更深入阅读关键模块的实现与测试。
+  - 明确 Runtime、Task State、Trace、Skill Registry 和 Memory API 的接口契约。
+  - 比较自研 Runtime、Pydantic AI 和 LangGraph 的最小原型。
+  - 建立能区分模型能力与 Harness 贡献的基准任务集。
+- **约束：**
+  - 当前只进行研究与文档设计，不进入运行时代码实现。
+  - 不触发 GitHub Actions。
+  - 不直接推送 main，不绕过分支保护，不擅自合并 Draft PR。
+  - 不修改 ALAXEE Personal Intelligence、ALAXEE Start、Monitor 或其他独立项目。
+  - 不未经审批让 Agent 修改自身核心代码、权限策略或生产环境。
+- **下一步：** 对 Hermes Agent Loop、Letta Code learning/state、LangGraph persistence/interrupt、Pydantic AI durable execution 进行更细的模块与测试研究，随后完成 Runtime 与状态接口设计。
