@@ -1,8 +1,18 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户持续委托自主推进普通开发，既有 RPC 后端的受限 HTTP/1.1 宿主 factory 已实现／针对性验证完成。** 新增不自动监听的 `createReadRpcHttpServer`，把上一单元留给宿主的原始 framing／真实 EOF／接收期限／连接与 in-flight 准入落到真实 Node HTTP parser 上；后端源码不改，未部署、未接真实账号或数据库。
+> **最新检查点：按用户持续委托自主推进普通开发，调用器→受限 HTTP 宿主→RPC 后端的本地端到端组合已验证。** 新增一个组合测试，三段既有源码均未修改；桥接为测试专用内存序列化，不是真实网络、TLS 或部署。
 
-## 当前唯一工作单元：RPC 读取后端的受限 HTTP/1.1 宿主
+## 当前唯一工作单元：读取链路本地端到端组合
+
+- **委托／基线：** 依用户持续委托自主推进普通开发；父 `dc6780446a8e6ea615475f38b4e65f632d2a10d8`（受限宿主已交付，[评论7057537686](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7057537686)闭环，不重推／重发），固定分支与原 PR7 Draft 不变。
+- **实现：** 仅新增 [rpc-http-e2e.test.mjs](services/memory-api/rpc-http-e2e.test.mjs)，并更新[宿主说明 §5A](services/memory-api/RPC_HTTP_HOST.md)／模块 README／本检查点，共四路径。官方 `createMemoryApiClient` 的 fetchImpl 换为测试专用桥接（标准 Request 规范化→HTTP/1.1 字节→内存 Duplex→宿主→字节解析回 Response）；附加 fetch 元数据只是模拟，不是 undici 实际输出抓取。
+- **准确验证：** Node v22.22.3，`node --check` exit0；正式一轮 RE01–RE08 **8/0／874.514638ms**，exit0、cancelled／skipped／todo 0、stderr 空，网络 tripwire 断言 0。覆盖 get/search 全链成功、调用器头集合通过严格宿主、坏签名／九操作／disabled 的已关联错误、宿主 BUSY／工作期限的未关联错误不重试、调用器期限断开→后端本地 abort→`unconfirmed`、authority 不一致固定 400、>1,000,000-byte 响应、无效输入不出调用器。开发首跑即 8/8；4 个 /tmp 临时变异均使套件失败（非正式）。client／host／backend 指纹未变，未重跑其各自套件。
+- **保全与未做：** 无安装／lock 变化、data/ 读取、真实账号／数据库／密钥、资源或部署；不证明真实 fetch 线上字节、TLS、代理、托管身份／当前授权／恢复。后端仍默认关闭且仅 get/search。
+- **交付与继续方式：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。后续普通开发继续自主推进，敏感数据／凭据、费用／资源或上线才集中说明。
+
+## 已交付历史：dc67804 RPC 读取后端受限 HTTP/1.1 宿主（下方“当前／下一步”仅述原时点）
+
+> **最新检查点：按用户持续委托自主推进普通开发，既有 RPC 后端的受限 HTTP/1.1 宿主 factory 已实现／针对性验证完成。** 新增不自动监听的 `createReadRpcHttpServer`，把上一单元留给宿主的原始 framing／真实 EOF／接收期限／连接与 in-flight 准入落到真实 Node HTTP parser 上；后端源码不改，未部署、未接真实账号或数据库。
 
 - **委托／基线：** 用户明确持续委托普通开发、技术判断、针对性验证与同分支 Draft 交付，不再逐步索取批准；不放弃隐私／敏感操作保护或生产发布门禁。父 `f7b5859d181051d7eac3dc6e4dff6b46e64453ac`（分块请求接入已交付，[评论7057199751](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7057199751)闭环，不重推／重发），固定 `arena/07d7ea5f-alaxee-personal-intelligence`，原 PR7 OPEN／Draft／base main。
 - **实现：** 新增 [rpc-http-host.mjs](services/memory-api/rpc-http-host.mjs)／[rpc-http-host.test.mjs](services/memory-api/rpc-http-host.test.mjs)／[聚焦说明](services/memory-api/RPC_HTTP_HOST.md)，更新模块 README／本检查点，共五路径。按旧 PI-1.12 同一严格 profile 独立实现（旧 factory 绑定 raw-read／PG 且其测试需临时 PG，故不改、不重跑）：HTTP/1.1 精确路径、唯一 Host／媒体／Content-Length、任意重复头与编码／Expect／Upgrade／Cookie 等拒绝、一连接一请求、真实 end／complete／长度相等／无 trailer 才 finish；绝对 header／接收／工作／发送期限与单调时间门，连接准入含未发 header 客户端，宿主 in-flight 满为 BUSY。

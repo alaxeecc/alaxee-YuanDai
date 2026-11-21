@@ -64,10 +64,41 @@ env -i PATH=/usr/local/bin LANG=C.UTF-8 TZ=UTC NODE_OPTIONS= NODE_DISABLE_COMPIL
 
 未运行：未变化的 R01–R21／RB01–RB14（rpc-backend.mjs 指纹未变）、client／raw／response 套件、旧 PI-1.12 PG 套件、Miniflare／RCD／CI；没有读取或哈希 `data/`，没有真实账号／数据库／密钥。
 
+## 5A. 后续单元：调用器→宿主→后端的本地端到端组合
+
+父提交 `dc6780446a8e6ea615475f38b4e65f632d2a10d8`。只新增 [rpc-http-e2e.test.mjs](rpc-http-e2e.test.mjs)，并更新本说明、模块 README 与 PROJECT_STATE；**调用器 [client.mjs](../../clients/memory-api/client.mjs)、宿主、后端源码均未修改**（指纹与上一单元一致）。
+
+目的：三段代码分别通过各自测试，不等于能组合使用。本测试让既有官方调用器 `createMemoryApiClient` 的一次 `dispatch` 真实穿过宿主严格 profile 与 RPC 后端（官方 SDK、严格 parser／validator、ES256），再把宿主字节交回调用器的严格响应检查。
+
+**测试专用桥接的边界：** 调用器的 `fetchImpl` 被替换为测试桥接——用标准 `Request` 规范化调用器的请求，序列化为 HTTP/1.1 字节写入内存 Duplex，再把宿主输出解析为 `Response`。它**不是 Node／undici 的真实线上编码、TLS、DNS 或网络**；附加的 `connection／accept-language／sec-fetch-mode／user-agent` 只是模拟常见 fetch 元数据以证明宿主容忍，不是对 undici 实际输出的抓取。上游 PostgREST 响应仍为合成值。无监听／socket，网络 tripwire after 断言 0。
+
+| 方法 | 实际覆盖 |
+|---|---|
+| RE01 | get/search 全链成功，返回深冻结 DTO，后端只收到一次原请求与已验签身份，Bearer 不进上游正文 |
+| RE02 | 调用器头集合（含／不含 fetch 元数据、逐字节写入）通过宿主：无重复头，无 Origin／Cookie／编码／Expect／Upgrade，Accept-Encoding 为 identity |
+| RE03 | 坏签名 401、九操作 400、后端 disabled 503 均为已关联服务错误，调用器正常返回而非抛错；0 凭据／0 上游发送 |
+| RE04 | 宿主 BUSY 与工作期限 503 为未关联错误，调用器接受且不重试；超时传递 abort，后续请求成功 |
+| RE05 | 调用器自身期限到达：抛 `DEADLINE_EXCEEDED`、`submission:unconfirmed`，桥接断开连接，后端本地 abort，一次发送不重试 |
+| RE06 | 宿主 authority 与调用器 origin 不一致时固定未关联 400，0 后端工作 |
+| RE07 | 大于 1,000,000 bytes 的有效响应完整穿过宿主与调用器的 1 MiB 固定 profile |
+| RE08 | 无效请求／令牌形状／选项在调用器即失败（`not_sent`），宿主与后端零接触 |
+
+仓库根实际命令（`node --check` exit 0）：
+
+```sh
+env -i PATH=/usr/local/bin LANG=C.UTF-8 TZ=UTC NODE_OPTIONS= NODE_DISABLE_COMPILE_CACHE=1 \
+  /usr/local/bin/node --import ./contracts/identity/supabase-es256/network-guard.mjs \
+  --test --test-concurrency=1 --test-reporter=tap --test-timeout=10000 services/memory-api/rpc-http-e2e.test.mjs
+```
+
+**RE01–RE08：8 / 0，TAP duration_ms 874.514638**；正式一轮 exit 0，cancelled／skipped／todo 0，stderr 空。开发时第一次运行即 8/8 通过（非正式）。另在 `/tmp` 临时副本做 4 个变异（宿主去掉 no-store、BUSY 改 400、宿主拒绝 Accept-Encoding、桥接重复 Content-Length），每个都使套件失败，未变异副本通过；已删除，不属正式结果。
+
+未重跑 RH01–RH15、R01–R21、RB01–RB14、C01–C18（被组合源码均未改）；无安装、data/ 读取、真实账号／数据库或部署。此组合仍不证明真实 fetch 线上字节、TLS、代理或托管身份。
+
 ## 6. 仍未完成与边界
 
 - 没有 listen、TLS、反向代理／双 parser 兼容、HTTP/2、浏览器／CORS、压缩、长连接、多进程全局限流或优雅停机；本 profile 不是一般互联网部署方案，返回 `http.Server` 不构成监听许可。
 - 托管身份／当前授权／恢复与生产发布仍未建立；后端仍默认关闭，只支持 get/search，另外九个操作关闭。本单元不是云端接通或 PI-1／PI-2／伙伴体验验收。
 - 无持久数据或迁移；撤回本单元只移除新增宿主 factory，既有后端与分块入口不受影响。
 
-[模块 README](README.md) · [当前状态](../../PROJECT_STATE.md) · [分块请求接入](RPC_REQUEST_STREAM.md) · [旧 PI-1.12 profile](../../contracts/identity/HTTP_READ_API.md)
+[模块 README](README.md) · [当前状态](../../PROJECT_STATE.md) · [分块请求接入](RPC_REQUEST_STREAM.md) · [调用器](../../clients/memory-api/README.md) · [旧 PI-1.12 profile](../../contracts/identity/HTTP_READ_API.md)

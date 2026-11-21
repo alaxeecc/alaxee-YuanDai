@@ -1,5 +1,7 @@
 # Memory API：受限读取 RPC 后端边界
 
+> **最新常规开发：** 已用[本地端到端组合测试](RPC_HTTP_HOST.md#5a-后续单元调用器宿主后端的本地端到端组合)把既有官方调用器→受限 HTTP 宿主→RPC 后端串起来：RE01–RE08 **8/0／874.514638ms**，覆盖成功、头集合兼容、已关联与未关联错误、调用器期限断开传递 abort、authority 不一致与 1 MiB 响应。调用器、宿主、后端源码均未改；桥接是测试专用内存序列化，不是真实 fetch 线上字节、TLS 或网络。
+
 > **最新常规开发：** 已新增[既有 RPC 后端的受限 HTTP/1.1 宿主 factory](RPC_HTTP_HOST.md)：`createReadRpcHttpServer(backend, policy)` 返回从不自动监听的 Node `http.Server`，按旧 PI-1.12 同一严格 profile 检查完整原始头／Content-Length／真实 EOF，并提供绝对 header／接收／工作／发送期限、连接准入与宿主 in-flight；真实 EOF 后才 `finish(authorization, { signal })`，超时／断开向后端传递本地 abort，额度保持到实际结算。新增 RH01–RH15 **15/0／1131.249024ms**（内存连接＋真实 Node parser，无 socket／监听），后端源码未改；未部署、未接真实账号或数据库。上一单元[分块请求接入](RPC_REQUEST_STREAM.md)及以下各段保留原时点。
 
 > **最新常规开发：** 已补上[既有 RPC 后端的固定容量分块请求入口](RPC_REQUEST_STREAM.md)。新增 `createBody()` 复用原严格请求 decoder，完整 EOF 后才验签／取得凭据／调用 SDK，与原 dispatch 共用执行与额度；请求仍256KiB、响应仍1MiB。用户已明确持续委托普通开发，不再逐步骤索取批准。本轮 R01–R21 **21/0／1124.000125ms**、新增 RB01–RB14 **14/0／631.859369ms**，未运行真实网络／数据库或部署。以下各前置单元段落保留各原时点；当前进度以本段、新说明与 PROJECT_STATE 为准。
