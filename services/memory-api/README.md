@@ -1,6 +1,8 @@
 # Memory API：受限读取 RPC 后端边界
 
-> **最新开发（用户选择 local_review）：** [本地“确认生效”链路](RPC_LOCAL_REVIEW.md)：开放 `knowledge.review`（confirm／reject），全新临时 PG＋合成数据，打通“保存 → 确认 → 读取”。只有登记为用户本人审阅界面的 Client 能确认（模型／代理 Client 不能自我确认）；只确认当前候选且核对 `expected_version`；重发回放原 receipt、无 unchanged 路径；拒绝后同一内容不被自动重提。如实说明：确认后依据仍显示原声明值，未改标 `user_confirmed`（Evidence 读取尚未实现）。WR01–WR12 12/0，WS01–WS15 15/0；15 个变异检出 14 个（1 个为等价变异）。
+> **最新开发（用户选择“先打地基”）：** [本地“想起你说过的话”](RPC_LOCAL_RECALL.md)：独立的只读 recall 叠加层（API 0.1 之外，普通读取路径不变）。你亲口说过的内容（candidate＋`user_stated`）不需确认，就能带着日期与情境被想起；AI 推测、被拒绝的内容不会出现，不改标“已确认”。RC01–RC10 10/0；16 个变异检出 14 个（2 个为等价变异）。
+
+> **此前开发（用户选择 local_review）：** [本地“确认生效”链路](RPC_LOCAL_REVIEW.md)：开放 `knowledge.review`（confirm／reject），全新临时 PG＋合成数据，打通“保存 → 确认 → 读取”。只有登记为用户本人审阅界面的 Client 能确认（模型／代理 Client 不能自我确认）；只确认当前候选且核对 `expected_version`；重发回放原 receipt、无 unchanged 路径；拒绝后同一内容不被自动重提。如实说明：确认后依据仍显示原声明值，未改标 `user_confirmed`（Evidence 读取尚未实现）。WR01–WR12 12/0，WS01–WS15 15/0；15 个变异检出 14 个（1 个为等价变异）。
 
 > **最新开发（用户选择 local_write）：** [本地“保存／纠正记忆”写入链路](RPC_LOCAL_WRITE.md)：仅 `knowledge.propose`／`knowledge.revise`，全新临时 PG＋合成数据。幂等重发回放原 receipt（不重复保存）、发送后结果未知一律 `UNAVAILABLE`（不误报“已记住”、不自动重试）、`expected_version` 不符得 `VERSION_CONFLICT`（不悄悄覆盖）。新增 WS01–WS15 **15/0**，D 20/0、RS 9/0 重跑，12 个变异全部检出。保存结果是候选、读取暂不可见；写入后端默认关闭；无云端／账号／部署。
 

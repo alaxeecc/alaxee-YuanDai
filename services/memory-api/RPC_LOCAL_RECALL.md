@@ -1,0 +1,61 @@
+# 本地“想起你说过的话”（recall）——测试用叠加层，不是 API 0.1 变更
+
+> 产品方向（用户，2026-11-17，见 [Companion §4.5](../../docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#memory-is-experience)）：
+> **你亲口说过的话本身就是记忆**，不需要“确认”才算数，也不会被改标成“已确认”或变成规则。
+> 本单元是这个方向的第一块地基：**说过 → 记下 → 能带着日期和当时情境被想起。**
+> 仅在全新临时 PostgreSQL 17.11＋合成数据上运行；无云端、真实账号／数据、费用或部署。
+
+## 1. 做了什么
+
+| 部分 | 文件 | 作用 |
+|---|---|---|
+| 数据库叠加层 | [sql/recall-fixture.sql](sql/recall-fixture.sql) | 叠加在**未改动**的读取／写入 overlay 之上：只读角色 `pi1_memory_rpc_recaller_v1`、新 Grant 动作 `recall`、`apply_recall`／`run_recall`、独立入口 `recall_dispatch` |
+| 宿主侧后端 | [recall-rpc-backend.mjs](recall-rpc-backend.mjs) | 由 `rpc-backend.mjs` 派生，传输防护完全相同；只有 RPC 配置不同，并允许状态筛选为 active／candidate |
+| 测试 | [recall-rpc-sql.test.mjs](recall-rpc-sql.test.mjs)、[recall-sql-fixtures.mjs](recall-sql-fixtures.mjs) | RC01–RC10，通过 verify-sql 白名单运行 |
+
+**未改动：** API 0.1 契约、`read-fixture.sql`、`rpc-backend.mjs`、`run_read`、identity SQL、`fingerprint.mjs`、写入／审阅 overlay。普通读取路径仍然**只**返回 active 记忆（RC01 验证）。
+
+## 2. 规则（什么能被想起）
+
+能被想起的，是**同时满足**下列条件的当前记录：
+
+1. 属于本人（Owner），并且当前 Grant 允许读取／搜索（只有 `recall`、没有 read／search，什么都看不到——RC05）；
+2. 状态是 **active**，或者是 **candidate 且依据为 `user_stated`（你自己说的）**，并且有单独的 `recall` 授权（默认谁都没有——RC10）；
+3. 在有效期内。
+
+**看不到的：**
+- AI 推测（`inferred`）、来源不明（`unknown`）、观察所得（`observed`）的候选：不会冒充成“你说过的话”，经你确认后才出现（RC03）。
+- 你拒绝过的内容（RC04）。
+- deprecated／superseded／rejected：要求这些状态会直接被拒绝（FORBIDDEN），而不是悄悄过滤掉。后端和数据库各自拒绝（RC05）。
+
+**不变的：**
+- 保存仍是 candidate（契约 ProposeData），想起时显示的就是 `candidate`＋`user_stated`，不会改标为 active 或 `user_confirmed`（RC01）。
+- 不指定状态时，默认和契约一样只看 active（RC06）。
+
+## 3. 前后矛盾不覆盖
+
+“我超爱香菜”（3月）、“香菜真难吃”（5月午饭）、“我确实喜欢香菜，就是今天不太想吃”（被问到时的解释）三条**并存**，各自保留说话日期（`observed_at`）、记下日期（`created_at`）、情境与语气（RC02）。纠正会生成新版本，旧说法作为历史保留（RC06）。本单元只负责**想得起来**；“发现矛盾时自然地问一句”是下一单元。
+
+## 4. 保证与验证
+
+- 一次想起看到的是同一时刻的状态：在本人 Owner 行上持 SHARE 锁直到 COMMIT，所以会**等**正在进行的保存完成，再完整看到它（RC08）。
+- 翻页游标绑定同一次想起（同一查询、身份、Client、`profile:'recall'`），与普通读取的游标不能互换；记忆一变化就失效（STALE_CURSOR，RC07）。
+- 后端二次核对回复：如果回复把推测或其他状态当成“你说过的”，返回 INTEGRITY_ERROR，绝不报成功（RC09）。
+- 默认关闭；只开放 get／search；只读角色没有任何表写入权限，网关不能直接调用内部函数（RC10）。
+
+**准确结果：** Node v22.22.3、PostgreSQL 17.11（无 TCP，fsync on）；RC01–RC10 **10/0／6039.444208ms**，exit 0，清理确认，网络拒绝 0。
+
+**变异测试：** 16 个临时变异检出 14 个。补测之前漏掉的两个（数据库自身拒绝其他状态、只有 recall 没有 read 时看不到任何内容），补测后均已检出。另 2 个是等价变异，测试无法区分：
+- 开头的 `client_valid` 复查：`bind_caller` 已经检查过，结尾也会再查一次；
+- 游标里的 `profile` 标记：普通读取游标的绑定结构本来就不同。
+
+两处都保留为纵深防御。写入／审阅 overlay 未改动，WS／WR 未重跑；D／RS 不加载本叠加层，也未重跑。
+
+## 5. 如实说明
+
+- **这是 API 0.1 之外的叠加层**，不是契约变更。若要成为正式接口，需要单独的契约版本：明确 recall 授权、可见集合与游标语义。
+- `recall` 授权、Client 与 Grant 都是合成管理员数据；真实的授予／撤销流程、界面和托管部署都没有实现。
+- 匹配仍是标题子串匹配（沿用读取切片），不是语义检索；“在合适时机主动想起”尚未实现，需要真实反馈后再做。
+- 桥接只是测试序列化，不是 PostgREST 或网络；本地事务原子性也不等于可靠的托管服务。
+- 来源引用（source_refs）授权未实现，非空即拒绝；Evidence 存储与读取同样未实现。
+- “忘记”（真正删除）尚未开放。

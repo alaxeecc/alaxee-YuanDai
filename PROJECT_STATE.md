@@ -1,8 +1,17 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择 `local_review`，本地“确认生效”（knowledge.review）已实现，“保存 → 确认 → 读取”在全新临时 PostgreSQL＋合成数据上打通。** 无云端、真实账号／数据、费用或部署。
+> **最新检查点：按用户选择“先打地基”（`said_memory_recall`），本地“想起你说过的话”已实现：你亲口说过的内容不需确认，就能带着日期与情境被想起。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：本地确认生效（knowledge.review：confirm / reject）
+## 当前唯一工作单元：本地“想起你说过的话”（recall 叠加层，API 0.1 之外）
+
+- **委托／基线：** 用户在 911b2ee 检查点 `after_memory_principles` 选择“先打地基”（未选矛盾演示／继续聊／暂停）。方向见 [Companion §4.5](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#memory-is-experience)。父提交 `911b2eec6f352bca41ae1de5e0713a40d36ee648`（[评论7058900989](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7058900989)已闭环，不重推／重发）。
+- **实现：** 新增 [recall-fixture.sql](services/memory-api/sql/recall-fixture.sql)（只读角色、`recall` Grant 动作、`recall_dispatch`）、[recall-rpc-backend.mjs](services/memory-api/recall-rpc-backend.mjs)（派生自读取后端，传输防护相同）、[recall-rpc-sql.test.mjs](services/memory-api/recall-rpc-sql.test.mjs)、[recall-sql-fixtures.mjs](services/memory-api/recall-sql-fixtures.mjs)、[RPC_LOCAL_RECALL.md](services/memory-api/RPC_LOCAL_RECALL.md)；verify-sql 白名单加一项。契约 v0.1、读取 overlay、读取后端、`run_read`、identity SQL、写入／审阅 overlay、`fingerprint.mjs` 均未改动。
+- **规则：** 可见 = active，或者 candidate 且依据为 `user_stated` 并有 `recall` 授权（默认无人拥有）。AI 推测、来源不明、观察所得的候选，以及被拒绝的内容都看不到；要求其他状态会返回 FORBIDDEN；默认只看 active。不改标、不激活。矛盾的说法并存，各自保留日期与情境。
+- **准确验证：** Node v22.22.3；RC01–RC10 **10/0／6039.444208ms**，exit 0，清理确认，网络拒绝 0。16 个变异检出 14 个，另 2 个为等价变异（`client_valid` 已由 bind_caller 和结尾复查覆盖；游标绑定结构本来就与读取不同）。写入／审阅 overlay 未改动，WS／WR／D／RS 未重跑。
+- **如实说明：** 这是 API 0.1 之外的测试叠加层，不是契约变更；recall 授权与 Client 都是合成管理员数据；匹配是标题子串匹配，不是语义检索；“发现矛盾时问一句”“合适时机主动想起”“真正忘记”尚未实现。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：08faa7c 本地确认生效（knowledge.review：confirm / reject）（下方“当前／下一步”仅述原时点）
 
 - **委托／基线：** 用户在 d4305f3 检查点 `after_local_write` 选择 `local_review`（未选云端准备／体验原型／暂停）；父 `d4305f332f3695534cabb11f980d212a06c52c7a`（[评论7058397057](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7058397057)闭环，不重推／重发）。
 - **实现：** 扩展 [write-fixture.sql](services/memory-api/sql/write-fixture.sql)：独立审阅角色（唯一能把 candidate 变为 active／rejected）、显式 `review` Grant 动作、`review_clients` 用户审阅界面登记、服务端 `review_records` 审阅记录（兼作拒绝标记）与 `apply_review`；[write-rpc-backend.mjs](services/memory-api/write-rpc-backend.mjs) 允许 `knowledge.review` 并核对 receipt；新增 [review-rpc-sql.test.mjs](services/memory-api/review-rpc-sql.test.mjs)、[RPC_LOCAL_REVIEW.md](services/memory-api/RPC_LOCAL_REVIEW.md)；verify-sql 白名单加一项。读取 overlay／读取后端／run_read／fingerprint.mjs 未改。
