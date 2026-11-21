@@ -1,5 +1,7 @@
 # Memory API：受限读取 RPC 后端边界
 
+> **最新常规开发：** [有界本地停机](RPC_HTTP_HOST.md#5c-后续单元有界本地停机drain)：共享核心新增 `shutdownRestrictedHttpServer`（RPC 宿主再导出为 `shutdownReadRpcHttpServer`），停机后不接纳新请求，未分发的请求得到可重试 503，已分发的在 grace 内正常完成，到期断开并如实报告未结算工作数（不当作远端已取消）。新增 SD01–SD08 **8/0**；RH 15/0、RE 8/0、RS 9/0（真实临时 PG）、PI-1.12 40/40 重跑通过。无监听／网络／账号／部署。
+
 > **最新常规开发：** [全链读取到真实临时 PostgreSQL](RPC_HTTP_HOST.md#5b-后续单元全链读取到真实临时-postgresql并合并重复的请求检查代码)：官方调用器→受限宿主→RPC 后端／实际 SDK→测试专用 SQL 桥接→全新 PG 17.11（仅 Unix socket，运行后删除），新增 RS01–RS09 **9/0**、cleanup 确认；两份重复的严格 HTTP 请求检查代码合并为共享核心 [restricted-http-host.mjs](../../contracts/identity/restricted-http-host.mjs)，旧测试 D01–D20 20/0、RH 15/0、RE 8/0、PI-1.12 H01–H40 40/40 均重跑通过。SQL 桥接不是 PostgREST，无云端／真实账号／部署。
 
 > **最新常规开发：** 已用[本地端到端组合测试](RPC_HTTP_HOST.md#5a-后续单元调用器宿主后端的本地端到端组合)把既有官方调用器→受限 HTTP 宿主→RPC 后端串起来：RE01–RE08 **8/0／874.514638ms**，覆盖成功、头集合兼容、已关联与未关联错误、调用器期限断开传递 abort、authority 不一致与 1 MiB 响应。调用器、宿主、后端源码均未改；桥接是测试专用内存序列化，不是真实 fetch 线上字节、TLS 或网络。

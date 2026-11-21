@@ -1,8 +1,18 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择 `restore_local_pg`，全链读取到真实临时 PostgreSQL 已验证，两份重复的严格 HTTP 请求检查代码已合并，旧测试重跑通过。** SQL 桥接为测试专用，不是 PostgREST；无云端、真实账号、费用或部署。
+> **最新检查点：按用户"继续，你来决定下一步"，受限 HTTP 宿主的有界本地停机（drain）已实现并验证。** 纯本地逻辑；无监听、网络、账号、费用或部署。
 
-## 当前唯一工作单元：全链读取到真实临时 PG＋合并重复请求检查
+## 当前唯一工作单元：受限 HTTP 宿主有界本地停机
+
+- **委托／基线：** 用户在 `after_c57f33d` 选择 `continue_auto`；父 `c57f33d5c1e10bb6c3a45342031cfdab7b0debc2`（全链＋去重已交付，[评论7057852333](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7057852333)闭环，不重推／重发）。选题依据：宿主说明 §6 原列"没有优雅停机"，为任何真实宿主进程的本地前置。
+- **实现：** 共享核心 [restricted-http-host.mjs](contracts/identity/restricted-http-host.mjs) 新增 `shutdownRestrictedHttpServer(server, graceMs)`；[rpc-http-host.mjs](services/memory-api/rpc-http-host.mjs) 再导出为 `shutdownReadRpcHttpServer`；新增 [rpc-http-shutdown.test.mjs](services/memory-api/rpc-http-shutdown.test.mjs)。停机后新连接／头阶段断开，未分发请求得固定可重试 503 且从不 finish，已分发工作保留原期限，grace 到期断开并报告 `unsettled_work`（不证明远端取消）。核心仍不 listen。详见[宿主说明 §5C](services/memory-api/RPC_HTTP_HOST.md)。
+- **准确验证：** Node v22.22.3；各一轮 exit0、stderr 空：SD01–SD08 **8/0／613.874179ms**、RH **15/0／1109.816083ms**、RE **8/0／874.665607ms**、RS **9/0／6636.104594ms**（真实临时 PG，cleanup_confirmed）、PI-1.12 H01–H40 **40/40**（16 项控制与基线一致）。7 个临时变异全部检出。D／R／RB／C 未受影响，未重跑。
+- **保全与未做：** 不读／哈希 data/，无真实账号／密钥／数据库，无资源／费用／部署；无信号处理／进程管理／多进程协调，调用方自行 listen 时须自行关闭监听器。后端仍默认关闭且仅 get/search。
+- **交付与继续方式：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。后续普通开发继续自主推进。
+
+## 已交付历史：c57f33d 全链读取到真实临时 PG＋合并重复请求检查（下方“当前／下一步”仅述原时点）
+
+> **最新检查点：按用户选择 `restore_local_pg`，全链读取到真实临时 PostgreSQL 已验证，两份重复的严格 HTTP 请求检查代码已合并，旧测试重跑通过。** SQL 桥接为测试专用，不是 PostgREST；无云端、真实账号、费用或部署。
 
 - **委托／基线：** 用户在 `next_direction` 选择 `restore_local_pg`；父 `1e850968675874602814d6d5383d9bc919d97be6`（E2E 组合已交付，[评论7057587652](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7057587652)闭环，不重推／重发），固定分支与原 PR7 Draft 不变。
 - **依赖：** 仅在 contracts/postgres 按原 lock `npm ci --include=dev --ignore-scripts --no-audit --no-fund`（@embedded-postgres/linux-x64 17.11.0-beta.19、pg 8.23.1 及其锁定传递依赖），exit0，manifest／lock 指纹不变；未执行厂商安装脚本，node_modules 不进 Git。

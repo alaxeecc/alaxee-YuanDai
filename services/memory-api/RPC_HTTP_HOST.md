@@ -127,9 +127,35 @@ env -i PATH=/usr/local/bin LANG=C.UTF-8 TZ=UTC NODE_OPTIONS= NODE_DISABLE_COMPIL
 
 另在原位临时变异共享核心并以哈希核对还原：首字节即分发→RS01–RS09 全失败；去掉 in-flight 计数→RS07；去掉 Host 绑定→最初 RS01–RS08 均未检出，因此新增 RS09，之后检出（未变异 9/0）。开发中 RS09 首次失败为测试写法（原始解析结果未冻结），产品源码未因此修改。未重跑 R01–R21／RB01–RB14／C01–C18（后端与调用器源码未改）。
 
+## 5C. 后续单元：有界本地停机（drain）
+
+父提交 `c57f33d5c1e10bb6c3a45342031cfdab7b0debc2`。§6 原列"没有优雅停机"；任何真实宿主进程在退出前都需要它，且这是纯本地逻辑。共享核心新增 `shutdownRestrictedHttpServer(server, graceMs)`（RPC 宿主以 `shutdownReadRpcHttpServer` 再导出同一函数），只对本核心创建的 server 生效，`graceMs` 为 1–60000 的整数。
+
+| 阶段（调用时） | 处理 | 理由 |
+|---|---|---|
+| 新连接 | 立即销毁，0 字节 | 停机后不接纳 |
+| 仍在发送请求头 | 断开，0 字节 | 尚未成帧，不可能已分发 |
+| 已有头、正文未收完 | 固定未关联 503 `UNAVAILABLE`（retryable），collector abort，从不 finish | 从未到达后端，重试安全 |
+| 已分发（working） | 保留原工作／发送期限，可正常回复 | 已发出的工作不中途丢弃 |
+| grace 到期 | 剩余连接断开、本地 signal abort，不追加任何回复 | 有界退出 |
+
+返回冻结对象 `{ drained, abandoned_connections, unsettled_work }`：全部连接关闭且宿主工作都已实际结算时 `drained: true`；grace 到期则 `drained: false`，`unsettled_work` 为当时 finish() 仍未结算的数量——**这不证明远端已取消或回滚**。工作期限先到时回复 503，但 drain 仍等待 finish() 实际结算（同原额度语义）。重复调用返回首次的同一 promise。核心仍从不 listen，**调用方自己 listen 的话须自己关闭监听器**。旧 PI-1.12 factory 共享同一核心，但未新增导出，原行为不变。
+
+新增 [rpc-http-shutdown.test.mjs](rpc-http-shutdown.test.mjs)（SD01–SD08，内存连接＋真实 Node parser，collector 为合成以精确控制结算时机）。正式一轮（Node v22.22.3，各 exit 0，stderr 空，cancelled／skipped／todo 0）：
+
+| 套件 | 结果 |
+|---|---|
+| SD01–SD08（新） | **8/0，613.874179ms** |
+| RH01–RH15 | **15/0，1109.816083ms** |
+| RE01–RE08 | **8/0，874.665607ms** |
+| RS01–RS09（真实临时 PG） | **9/0，6636.104594ms**，cleanup_confirmed=true |
+| PI-1.12 H01–H40 | **40/40**，16 项控制与改动前基线逐项一致，输入指纹不变，清理完成 |
+
+7 个临时变异（哈希核对还原）全部被检出：停机仍接纳新连接（SD02/05）、保留头阶段连接（SD03/08）、未收完请求仍可分发（SD04/08）、不等工作结算即完成（SD07）、无 grace 期限（SD06）、到期仍报 drained（SD06）、接受任意 grace（SD01）。其中"无 grace 期限"首次只表现为整文件超时，随后给 SD06 加测试侧上限后按名检出。开发中 SD05 首次失败为测试假设错误（核心在回复后的清理中总会 abort 本地 signal；改为断言结算前未 abort），产品源码未因此修改。D01–D20、R／RB／C 未受影响，未重跑。
+
 ## 6. 仍未完成与边界
 
-- 没有 listen、TLS、反向代理／双 parser 兼容、HTTP/2、浏览器／CORS、压缩、长连接、多进程全局限流或优雅停机；本 profile 不是一般互联网部署方案，返回 `http.Server` 不构成监听许可。
+- 没有 listen、TLS、反向代理／双 parser 兼容、HTTP/2、浏览器／CORS、压缩、长连接或多进程全局限流（单进程有界本地停机见 §5C，不含信号处理／进程管理）；本 profile 不是一般互联网部署方案，返回 `http.Server` 不构成监听许可。
 - 托管身份／当前授权／恢复与生产发布仍未建立；后端仍默认关闭，只支持 get/search，另外九个操作关闭。本单元不是云端接通或 PI-1／PI-2／伙伴体验验收。
 - 无持久数据或迁移；撤回本单元只移除新增宿主 factory，既有后端与分块入口不受影响。（5B 之后，严格 profile 位于共享核心，撤回须同时保留旧 PI-1.12 wrapper 对核心的引用。）
 

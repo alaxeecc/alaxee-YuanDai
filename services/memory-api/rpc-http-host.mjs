@@ -5,6 +5,8 @@
  * Framing, deadlines, admission and the output gate are the shared PI-1.12 restricted core.
  */
 import { RESTRICTED_HTTP_PROFILE, createRestrictedHttpServer } from '../../contracts/identity/restricted-http-host.mjs';
+// Bounded local drain for servers returned below (same shared core); the caller still owns any listener.
+export { shutdownRestrictedHttpServer as shutdownReadRpcHttpServer } from '../../contracts/identity/restricted-http-host.mjs';
 
 export const RPC_HTTP_LIMITS = Object.freeze({ header_bytes: RESTRICTED_HTTP_PROFILE.header_bytes, header_pairs: RESTRICTED_HTTP_PROFILE.header_pairs,
   max_connections: 8, max_in_flight: 4, headers_timeout_ms: 5000, receive_timeout_ms: 10000,

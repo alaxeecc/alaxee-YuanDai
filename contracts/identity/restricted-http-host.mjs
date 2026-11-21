@@ -7,7 +7,23 @@ import http from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { manifest, validateResponse } from '../memory-api/validate.mjs';
 
-export const RESTRICTED_HTTP_PROFILE = Object.freeze({ header_bytes: 16384, header_pairs: 32 });
+export const RESTRICTED_HTTP_PROFILE = Object.freeze({ header_bytes: 16384, header_pairs: 32, shutdown_grace_max_ms: 60000 });
+const controls = new WeakMap(); // server -> private shutdown control; only servers built by this core have one.
+/**
+ * Bounded local drain of a server built by createRestrictedHttpServer. Never listens or closes a caller's
+ * listener (the caller owns listen()/close()). From the call on: new connections are destroyed without bytes,
+ * connections still sending headers are dropped, requests not yet dispatched get the fixed retryable
+ * UNAVAILABLE (they never reached the backend), and dispatched work keeps its own deadlines until graceMs.
+ * At graceMs remaining connections are dropped and local signals aborted. Resolves once every connection has
+ * closed and either all host work has settled (drained: true) or the grace has expired (drained: false).
+ * unsettled_work counts host work whose finish() had not settled; that is NOT proof of remote cancellation.
+ * Idempotent: later calls return the first promise.
+ */
+export function shutdownRestrictedHttpServer(server, graceMs) {
+  const control = (server !== null && typeof server === 'object') ? controls.get(server) : undefined;
+  if (!control) return Promise.reject(new TypeError('NOT_A_RESTRICTED_HTTP_SERVER'));
+  return control(graceMs);
+}
 const failure = code => ({ api_version: '0.1', request_id: null, operation: null, status: 'error',
   error: { code, retryable: ['UNAVAILABLE', 'BUSY'].includes(code) } });
 const fixed = Object.fromEntries(['INVALID_REQUEST', 'BUSY', 'UNAVAILABLE', 'INTEGRITY_ERROR'].map(code =>
@@ -55,13 +71,37 @@ export function createRestrictedHttpServer(options) {
     throw new TypeError('INVALID_RESTRICTED_HTTP_OPTIONS'); // Defensive only; callers own policy validation.
   }
   const sockets = new Map();
-  let inFlight = 0;
+  let inFlight = 0, draining = null;
   // Node's independent 408/automatic Continue paths are disabled; every accepted connection uses our absolute deadlines.
   // No TLS, proxy identity, cookie authentication, browser/CORS profile, transfer coding, decompression or keep-alive.
   const server = new http.Server({ maxHeaderSize: RESTRICTED_HTTP_PROFILE.header_bytes, insecureHTTPParser: false,
     // Host is enforced below, so a missing header gets the same fixed DTO, not Node's automatic empty 400.
     requireHostHeader: false, requestTimeout: 0, headersTimeout: 0, keepAliveTimeout: 1 }, onRequest);
   server.maxHeadersCount = 0; // Inspect the complete size-bounded raw list, never a silently truncated map.
+  function settleShutdown() {
+    if (!draining || draining.done || sockets.size !== 0 || (inFlight !== 0 && !draining.expired)) return;
+    draining.done = true; clearTimeout(draining.timer);
+    draining.resolve(Object.freeze({ drained: !draining.expired, abandoned_connections: draining.abandoned, unsettled_work: inFlight }));
+  }
+  controls.set(server, graceMs => {
+    if (draining) return draining.promise;
+    if (!Number.isSafeInteger(graceMs) || graceMs < 1 || graceMs > RESTRICTED_HTTP_PROFILE.shutdown_grace_max_ms) {
+      return Promise.reject(new RangeError('INVALID_SHUTDOWN_GRACE'));
+    }
+    let resolve; const promise = new Promise(r => { resolve = r; });
+    draining = { promise, resolve, done: false, expired: false, abandoned: 0, timer: undefined };
+    for (const ctx of [...sockets.values()]) {
+      if (ctx.phase === 'headers') drop(ctx); // No request was framed; nothing can have been dispatched.
+      else if (ctx.phase === 'receiving') send(ctx, failure('UNAVAILABLE')); // Collector aborted before any finish().
+    }
+    draining.timer = setTimeout(() => {
+      draining.expired = true;
+      for (const ctx of [...sockets.values()]) if (ctx.phase !== 'closed') { draining.abandoned++; drop(ctx); }
+      settleShutdown();
+    }, graceMs);
+    settleShutdown();
+    return promise;
+  });
   function clear(ctx, ...names) { for (const name of names) { clearTimeout(ctx[name]); ctx[name] = undefined; } }
   function release(ctx) {
     if (ctx.body) { try { ctx.body.abort(); } catch { /* Terminal collectors reject reuse. */ } ctx.body = null; }
@@ -110,13 +150,13 @@ export function createRestrictedHttpServer(options) {
     catch { drop(ctx); }
   }
   server.on('connection', socket => {
-    if (sockets.size >= maxConnections) { socket.destroy(); return; } // Admission includes clients without headers.
+    if (draining || sockets.size >= maxConnections) { socket.destroy(); return; } // Admission includes clients without headers.
     const ctx = { socket, phase: 'headers', seen: false, body: null, controller: null, authorization: undefined,
       headerDeadline: performance.now() + headersTimeoutMs };
     sockets.set(socket, ctx);
     ctx.headerTimer = setTimeout(() => rejectSocket(socket), headersTimeoutMs);
     socket.on('error', () => drop(ctx));
-    socket.once('close', () => { drop(ctx); sockets.delete(socket); });
+    socket.once('close', () => { drop(ctx); sockets.delete(socket); settleShutdown(); });
   });
   server.on('clientError', (_error, socket) => rejectSocket(socket)); // Never echo parser messages/rawPacket.
   server.on('upgrade', (_req, socket) => rejectSocket(socket));
@@ -143,6 +183,7 @@ export function createRestrictedHttpServer(options) {
     });
     const selected = forcedRejection ? null : requestHeaders(req, authority);
     if (!selected || performance.now() >= ctx.headerDeadline) { send(ctx, failure('INVALID_REQUEST')); return; }
+    if (draining) { send(ctx, failure('UNAVAILABLE')); return; } // Defensive: draining admits no new request.
     try { ctx.body = createBody(); } catch { send(ctx, failure('UNAVAILABLE')); return; }
     // The header value is held only for this connection and is not verified before real EOF.
     ctx.authorization = selected.authorization;
@@ -164,6 +205,7 @@ export function createRestrictedHttpServer(options) {
       if (performance.now() >= ctx.receiveDeadline || !req.complete || req.aborted || received !== selected.length || req.rawTrailers.length !== 0) {
         send(ctx, failure('INVALID_REQUEST')); return;
       }
+      if (draining) { send(ctx, failure('UNAVAILABLE')); return; }
       if (inFlight >= maxInFlight) { send(ctx, failure('BUSY')); return; }
       const body = ctx.body, authorization = ctx.authorization;
       ctx.body = null; ctx.authorization = undefined; ctx.controller = new AbortController();
@@ -179,6 +221,7 @@ export function createRestrictedHttpServer(options) {
         // Disconnect/deadline suppresses output, NOT remote work. Host capacity waits for finish to settle;
         // the backend separately holds its own capacity until its local execution actually settles.
         inFlight--;
+        settleShutdown();
       }
     });
   }
