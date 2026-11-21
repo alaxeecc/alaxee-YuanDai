@@ -58,4 +58,4 @@
 - 匹配仍是标题子串匹配（沿用读取切片），不是语义检索；“在合适时机主动想起”尚未实现，需要真实反馈后再做。
 - 桥接只是测试序列化，不是 PostgREST 或网络；本地事务原子性也不等于可靠的托管服务。
 - 来源引用（source_refs）授权未实现，非空即拒绝；Evidence 存储与读取同样未实现。
-- “彻底抹掉”（墓碑化）尚未开放；“忘了”不是删除，而是纠正，见 [correction-local.0](RPC_LOCAL_CORRECTION.md)。
+- 没有“彻底抹掉”（用户决定什么都不删，见 [keep-local.0](RPC_LOCAL_KEEP.md)）；“忘了”不是删除，而是纠正，见 [correction-local.0](RPC_LOCAL_CORRECTION.md)。

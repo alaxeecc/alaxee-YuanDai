@@ -1,8 +1,18 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
+> **最新检查点：用户决定连“彻底抹掉”也不要（“什么都不删”），新增本地守护 keep-local.0：任何角色（包括数据库管理员的日常操作）都删不掉、墓碑化不了、改写不了一条记忆或一起经历过的事，整表清空也被拒绝；新记忆、修改（新旧版本并存）、审阅、纠正照常。**
+>
+> **此前：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：本地“你纠正过它”（correction-local.0，API 0.1 之外）
+## 当前唯一工作单元：本地“什么都不删”守护（keep-local.0，API 0.1 之外）
+
+- **委托／基线：** a2bcb64 交付后问到是否另设“彻底抹掉”（误存密码等），用户选择“不要，什么都不删”。父提交 `a2bcb64272bb92d7aa4af30698d2e5cdf0f057c6`（[评论7061181005](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7061181005)已闭环，不重推／重发）。
+- **实现：** [keep-local.0 守护](services/memory-api/RPC_LOCAL_KEEP.md)（[keep-fixture.sql](services/memory-api/sql/keep-fixture.sql)、[keep-sql-fixtures.mjs](services/memory-api/keep-sql-fixtures.mjs)、[keep-sql.test.mjs](services/memory-api/keep-sql.test.mjs)）：11 张表上的只拒绝触发器（记忆、逐版原话、来源／时间信息、审阅决定、修改原因、问题、经历与反应、“别提了”、纠正）；可重建的数字／日期／回执不守护。各叠加层的“一并清除”触发器保留但走不到。verify-sql 白名单加一项；Companion §4.5 第 9 条与相关文档改为“已决定不提供”。
+- **准确验证：** KP01–KP05 **5/0／2480.163812ms**，exit 0，清理确认，网络拒绝 0；变异 28 个检出 27 个（1 个等价：墓碑化拦截从修改前改到修改后，同样回滚）。其他套件不加载守护，未重跑。
+- **如实说明：** 误存的密码也会一直保留（可否定，不再作依据）；超级用户仍能拆掉触发器（托管时是平台运营者，靠备份与审计）；“删不掉”不等于“有备份”；公开给他人使用前需另行决定各地法律规定的删除权；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：a2bcb64 本地“你纠正过它”（correction-local.0，API 0.1 之外）（下方仅述原时点）
 
 - **委托／基线：** 用户在 2896e4e 检查点之后明确方向：“忘了”本身也是记忆；记忆不能删除，只能被后来的记忆纠正，纠正过程也是记忆；被否定的部分只是不再作为判断依据，且不是禁忌（可主动提起、被问可说）。父提交 `2896e4eaa4e0cb5d9cc56170fcac74e04fe4b3ac`（[评论7060831423](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7060831423)已闭环，不重推／重发）。是否另设“彻底抹掉”用户尚未回答，本单元不实现。
 - **实现：** 新增 [correction-local.0 叠加层](services/memory-api/RPC_LOCAL_CORRECTION.md)（[correction-fixture.sql](services/memory-api/sql/correction-fixture.sql)、[correction-request.mjs](services/memory-api/correction-request.mjs)、[correction-rpc-backend.mjs](services/memory-api/correction-rpc-backend.mjs)、[correction-rpc-sql.test.mjs](services/memory-api/correction-rpc-sql.test.mjs)）；verify-sql 白名单加一项；[Companion §4.5](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#memory-is-experience) 第 7 条改正、新增第 9 条，§4.6 第 1 条改正；meaning／moment／tension／timely／recall 文档中“忘记”改称“彻底抹掉”。
