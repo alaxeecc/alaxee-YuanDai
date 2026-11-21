@@ -1,8 +1,19 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择“发现矛盾时问一句”（`contradiction_ask`），本地“问一句”已实现：你说过的两件事对不上时只问一次、一次只问一件、可以说“别问了”，你的解释成为新记忆，原话不被覆盖。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
+> **最新检查点：按用户选择“你的反应也是经历”（`reaction_memory`），本地实现已完成：伙伴做过的事和你实际怎么回应（你自己的话，或没回）都记成经历；只存经历、不存结论，不加分寸规则，只写死信任底线。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：本地“发现矛盾时问一句”（tension-local.0，API 0.1 之外）
+## 当前唯一工作单元：本地“你的反应也是经历”（moment-local.0，API 0.1 之外）
+
+- **委托／基线：** 用户在 b15ae36 检查点 `after_character` 选择“你的反应也是经历”（未选放宽分寸规则／按意思找经历／先聊聊）。方向见 [Companion §4.6](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment)。父提交 `b15ae368d2a3004d04f245cb548b9d2efe366c6a`（[评论7059463416](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7059463416)已闭环，不重推／重发）。
+- **实现：** 新增 [moment-fixture.sql](services/memory-api/sql/moment-fixture.sql)、[moment-request.mjs](services/memory-api/moment-request.mjs)、[moment-rpc-backend.mjs](services/memory-api/moment-rpc-backend.mjs)（派生自 tension 后端，传输防护相同）、[moment-rpc-sql.test.mjs](services/memory-api/moment-rpc-sql.test.mjs)、[moment-sql-fixtures.mjs](services/memory-api/moment-sql-fixtures.mjs)、[RPC_LOCAL_MOMENT.md](services/memory-api/RPC_LOCAL_MOMENT.md)；verify-sql 白名单加一项。契约及所有已有叠加层／后端均未改动。
+- **底线（仅此，无分寸规则）：** 反应只能是你在这件事之后说的 `user_stated` 原话（AI 推测、旧话不算）；伙伴原话永不进入 recall；已回过话就不能记成“没回”，两者并发由数据库串行；同 id 不同内容 VERSION_CONFLICT；只关于能想起的记忆并需 `moment` 授权（默认无人拥有）；被拒绝就不再显示；墓碑化或删除时经历连同原话在同一事务中清除。没有情绪／评价／分数字段。
+- **准确验证：** Node v22.22.3；MO01–MO11 **11/0／6297.381043ms**，exit 0，清理确认，网络拒绝 0。21 个变异全部检出。白名单变更后 TN 复跑 **12/0**。WS／WR／D／RS／RC 不加载本叠加层，未重跑。
+- **如实说明：** 这是 API 0.1 之外的本地接口，宿主／官方客户端不支持；理解经历、决定时机和措辞是模型的工作，未接入任何模型；“没回”由对话层记录；MO08 的“忘记”是管理员事务中执行后回滚的替身；授权是合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：b15ae36 性格与判断文档（Companion §4.6，底线写死、分寸靠相处）——仅文档，见 [评论7059463416](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7059463416)
+
+## 已交付历史：5a4b987 本地“发现矛盾时问一句”（tension-local.0，API 0.1 之外）（下方“当前／下一步”仅述原时点）
 
 - **委托／基线：** 用户在 687143d 检查点 `after_said_recall` 选择“发现矛盾时问一句”（未选真正忘记／先聊聊／暂停）。父提交 `687143d5f512f7068de96babe5f6b240ef30f3c7`（[评论7059045982](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7059045982)已闭环，不重推／重发）。
 - **实现：** 新增 [tension-fixture.sql](services/memory-api/sql/tension-fixture.sql)、[tension-request.mjs](services/memory-api/tension-request.mjs)、[tension-rpc-backend.mjs](services/memory-api/tension-rpc-backend.mjs)（派生自 recall 后端，传输防护相同）、[tension-rpc-sql.test.mjs](services/memory-api/tension-rpc-sql.test.mjs)、[tension-sql-fixtures.mjs](services/memory-api/tension-sql-fixtures.mjs)、[RPC_LOCAL_TENSION.md](services/memory-api/RPC_LOCAL_TENSION.md)；verify-sql 白名单加一项。契约及所有已有叠加层／后端均未改动。
