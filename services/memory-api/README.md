@@ -1,5 +1,9 @@
 # Memory API：受限读取 RPC 后端边界
 
+> **最新本地控制接线：** [控制入口→实际隔离Worker／私有DO RPC→原intent／settlement／SQLite](REGISTRY_CONTROL_JOURNAL_LOCAL.md)最终RCJ01–13 **13pass／0fail／0cancelled／exit0／11278.54983ms**，cleanup=true；先前12项2／10、13项3／10两红轮完整保留。新可信RPC快照仅处理根`Symbol.dispose`生命周期元数据，仍保留业务字段并交原入口严格核验；每次调用从固定namespace／同singleton取得stub，不跨请求缓存。原入口／日志／SQL不改，已有empty／staged／pending重建不恢复分配或派发lease，未知／迟到不清pending／重放。**身份／直接ctx仍合成，数据库传输／观察值仍MOCK**：26次runtime含重建、8次模拟stop／8次模拟observe不是PG／COMMIT或可靠停用次数；没有PG／Hyperdrive／真实认证／部署。生产认证／停用／授权／发布／独立当前性仍false，原pending／sealed-unreleased和所有真实资源／费用停点保持。
+>
+> 以下481／e0等段落保留各原时点；当前本地批准／实际接线范围以上方、新说明及PROJECT_STATE为准，不把原RC20的MOCK能力说成当时已集成，也不把本轮原生日志通过说成真实数据库或托管准入。下一先只读收敛Worker内窄数据库传输的可行接线与失败停点，不访问真实账号或部署。
+
 > **当前本地控制候选：** 用户已明确接受 Access＋隔离控制 Worker＋双禁缓存 Hyperdrive 这个不同的、默认关闭的仓库内候选；[首个有界入口单元](REGISTRY_CONTROL_ENTRY_LOCAL.md)已实现静态 RS256／固定 tuple／直接 ctx 约束、同源一次性确认、固定零参数 stop／status／原 op observe。RC01–20 首轮 **20pass／0fail／0cancelled／exit0／750.778993ms**，cleanup=true；只是合成签名／ctx、Request／Response 和明确 MOCK 私有能力，网络／完整身份读取0，无实际 Access／DO／PG／Hyperdrive，不是可信来源或真实接线通过。旧 SQL／日志／测试／依赖锁不改不重跑，原 pending／sealed-unreleased、生产认证／停用／授权／发布／当前性 false 保持。真实账号／数据／凭据／资源／付款／部署／恢复均未授权；Free 首次 onboarding 的付款信息停点保留。
 >
 > 以下 e0 及更早段落是原时点快照，其中“待决定／下一步／当前”不覆盖此后明确的本地批准与上方实际结果；完整当前边界见新说明及 PROJECT_STATE，不把局部通过数补成托管准入。

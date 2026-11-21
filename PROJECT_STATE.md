@@ -1,5 +1,21 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> 当前检查点：默认关闭控制入口已通过[实际本地隔离 Worker／私有 DO RPC／原 intent 与 settlement／SQLite 集成](services/memory-api/REGISTRY_CONTROL_JOURNAL_LOCAL.md)。最终 RCJ01–13 **13pass／0fail／0cancelled／exit0／11278.54983ms，cleanup=true**；保留先前12项2／10、13项3／10两轮失败。**`LOCAL_JOURNAL_WIRING_VERIFIED / SYNTHETIC_ACCESS_AND_MOCK_DATABASE_TRANSPORT / HOSTED_ADMISSION_NOT_ESTABLISHED`**：私有日志能力不再 MOCK，但 Access 身份／直接 ctx 仍合成，外部数据库传输／观察值仍明确 MOCK；没有 PG／Hyperdrive／真实认证或生产准入证据。
+>
+> 本地批准 `registry_control_source_candidate → approve_local_control_source_candidate` 及既有有界委托不扩大；原 pending／十一字段原像／同实例 lease／sealed-unreleased，用户权限及 B／native／strict／允许在途窗口保持。整个项目及 main 未部署、初始调试，误合并不回滚或当验收。真实账号／数据／凭据／资源／费用／部署／独立恢复继续未获准。
+
+## 当前唯一工作单元：控制入口到原日志的实际本地接线（实现／针对性验证完成；同分支 Draft 交付）
+
+- **基线／范围：** 父 `481823130af3d2f5be6b40231c0633309f73f1b7`，固定 `arena/07d7ea5f-alaxee-personal-intelligence`；开始时本地／origin／PR7 head一致、工作区clean，PR7 OPEN／Draft／base main、main核值`d9e86795448bd8e58a1a87043acf71703ef8dd9a`。按此前本地批准与“继续”，只新增六MJS／一说明并前向整合四文档，共十一条路径；测试完成后用户通过实际按钮选择“按推荐继续”完成复核／文档／Draft交付，不是新云权限。父481的RC20及交付已闭环，不重跑／重发或改原评论。
+- **实际接线与资格保持：** 合成RS256／ctx进入实际隔离control Worker，固定四个零参数闭包经原生私有DO RPC调用未改intent／settlement与真实SQLite。服务端仅固定profile／singleton原生object／target envelope；另有guarded可信setup在全新原实例prepare一次，控制入口无prepare。已有empty／staged／pending的真正runtime重建不恢复分配／dispatch lease，不seed／清槽／换op。真实pending／observing sync之后才模拟外发，实际SQLite另核完整十一字段原像／序号；所有普通HTTP仍404，无生产入口／Wrangler／真实binding或connector。
+- **失败／修复不抹除：** 第一轮12项2pass／10fail，诊断确认原status已被调用，返回plain DTO带own `Symbol.dispose` 被原入口精确校验拒绝。仅新可信接线加有界快照／一次dispose，保留全部业务字符串键、拒其他symbol／getter／function，不改原校验或把符号当来源证明。第二轮13项仍3／10，缓存stub的跨请求接线未推进；改为每次从固定namespace／同singleton取stub后有界诊断确认1次模拟stop，最终13／0。未记录原始RPC异常，不臆断内核根因。原RCJ01–12前17949bytes／SHA`0d51e407088fd90bbc869c8727eb9933ba83b6a6e5454b16406348257af9f6b3`始终不变；RCJ13单列快照／合成disposer反例。诊断3运行结果未持久记下、仍UNKNOWN，其owned缓存目录已退出进程后逐项核所有权清理，不计suite或偷偷重跑。
+- **准确验证：** Node22.22.3及既存固定Miniflare4.20260730.0／workerd1.20260730.1／esbuild0.28.2／jose6.2.17；六新源及变化后语法检查exit0，两启动负控expected exit1／stdout0／suite未开始。完整三轮2／10／6055.37511ms、3／10／6970.305653ms、最终**13／0／11278.54983ms**；各cancelled／skipped／todo／stderr0、signal／外层error=null、cleanup=true／timeout和overflow=false，源码前后hash相同。最终wrapper11368.235785ms／stdout6547bytes／SHA`8ed6d5178ce06418e182a5cdbaf08629677d945d35ef1db5b95737c08e07df64`。26次runtime含重建，8次stop／8次observe全为模拟数据库桥接，非SQL／COMMIT／可靠停用数；open runtime／网络拒绝／意外出站及完整身份读取0。ACK故障是真实sync之后的合成外壳，tripwire非OS沙箱；不混加旧RC20／RGS等结果。
+- **保全／权限：** 142个既有tracked保全项实现后全部匹配，文档阶段除三份模块文档外139个保持，原状态正文保留；原入口／身份verifier／日志／observer／SQL／bootstrap／custody／业务契约／旧测试／依赖与lock／workflow／冻结报告不改不重跑。无安装／Python／CI、云连接器或真实Cloudflare／Supabase账号／项目／配置／session／记忆／JWT／JWKS／key／Secret／日志／账单读取，无真实登录／refresh／数据库／目标请求、资源／CA／binding／Hook／ACL／付款／套餐／部署动作。app开启不扩权，已消费许可不续用；公开问询继续`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`，不查／补发／换渠道或派用户查帖。
+- **Draft交付：** 固定分支独立commit／普通push，原PR7一次本单元评论并精确回读，6977bytes原正文保持；实际SHA／评论以Git／GitHub为准。不main／force-push、Ready／合并／部署。父481及更早已闭环交付不重做；测试后只做复核／文档／静态验证，不重跑未变的绿轮。
+- **下一本地依赖／真实停点：** 先有界只读收敛原observer在Worker内的窄数据库传输／两能力隔离与可验证失败停点，不把模拟桥改名Hyperdrive当接通。真实全路由Access／唯一人类发起、最小caller／NOLOGIN-definer ACL／RLS／旧入口、双配置禁缓存／CA和hostname／实际事务锁／COMMIT／未知ACK／无隐式重放、独立当前头／连续性／排旧／恢复和运营成本仍须[原准入清单](services/memory-api/REGISTRY_CONTROL_ADMISSION.md#control-admission-acceptance)的具体批准／证据。Zero Trust原账号状态未知，Free首次onboarding要付款信息仍停，不代开／绑卡／升级／换平台／宣称总价0；不索token或让用户猜安全参数。初始session／唯一holder／registry refresh与publication、Hook／普通登录及完整用户授权接线分开；sealed-unreleased不发布，生产认证／停用／授权／发布／独立当前性继续false，整个PI-1／PI-2、十一操作与同一伙伴／壁纸体验未验收。
+
+## 已交付历史：4818231入口边界及更早检查点（下方“当前／下一步”仅述原时点）
+
 > 当前检查点：用户已明确选择 `registry_control_source_candidate → approve_local_control_source_candidate`，接受 Access＋隔离控制 Worker＋双禁缓存 Hyperdrive 作为**不同的默认关闭仓库内候选**，允许 stop／status／原 op observe 实现与针对性验证。首个有界[控制入口单元](services/memory-api/REGISTRY_CONTROL_ENTRY_LOCAL.md)已实现，RC01–20 首轮 **20pass／0fail／0cancelled／exit0／750.778993ms**、cleanup=true。**`LOCAL_ENTRY_IMPLEMENTED / SYNTHETIC_SIGNATURE_AND_MOCK_CAPABILITY_ONLY / HOSTED_ADMISSION_NOT_ESTABLISHED`**：仅合成 RS256／ctx、Request／Response 与明确 MOCK 私有能力；实际 Access／Worker／DO／PG／Hyperdrive 接线、真实人类来源与生产准入未建立，不把 e0 的旧“待决定”继续当当前状态。
 >
 > 本地批准不含实际账号／数据／凭据／资源／费用／部署／独立恢复许可。原 pending／完整十一字段原像／sealed-unreleased 及所有生产认证／停用／授权／发布／独立当前性 false 保持；整个项目／main 仍未部署、初始调试，误合并基线不回滚、不当验收。原用户权限／B／native／strict／允许在途窗口、单一伙伴／壁纸目标不变。

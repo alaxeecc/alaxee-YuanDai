@@ -1,5 +1,7 @@
 # 登记停用控制入口：来源候选、最小权限与真实准入停点
 
+> **最新本地范围：`LOCAL_JOURNAL_WIRING_VERIFIED / SYNTHETIC_ACCESS_AND_MOCK_DATABASE_TRANSPORT / HOSTED_ADMISSION_NOT_ESTABLISHED`。** 后续[实际本地Worker／私有DO RPC／原日志／SQLite集成](REGISTRY_CONTROL_JOURNAL_LOCAL.md)最终RCJ01–13为13／0／0cancelled／exit0，原12项断言保留，两红轮及仅新RPC接线修复可追溯。私有日志能力实际调用，但身份／ctx仍合成，数据库传输／观察值仍明确MOCK，没有PG／Hyperdrive／真实来源或生产准入；全部下列真实停点继续有效，原pending／sealed-unreleased和生产flags不变。下方481／e0前向快照只述原时点，不覆盖最新本地接线，也不扩大原批准为真实账号／资源／费用／部署许可。
+
 > **前向状态：`LOCAL_CANDIDATE_APPROVED / ENTRY_BOUNDARY_LOCAL_ONLY / HOSTED_ADMISSION_NOT_ESTABLISHED`。** 用户随后已明确选择 `registry_control_source_candidate → approve_local_control_source_candidate`：接受 Access＋隔离控制 Worker＋双禁缓存 Hyperdrive 作为不同的、默认关闭的仓库内候选，允许 stop／status／原 op observe 实现与针对性验证；不含实际账号／数据／凭据／资源／付款／部署／独立恢复许可。下方 e0 文档快照中的“待决定／不采用／本单元仅文档”仅述其原时点，不代表用户仍未决定。
 >
 > 当前只完成[本地入口边界](REGISTRY_CONTROL_ENTRY_LOCAL.md)：静态 RS256 签名事实＋固定应用／人类 tuple＋直接 ctx 约束、同源一次性停用确认及固定零参数私有能力；RC01–20 首轮20／0／0cancelled，**Request／Response＋合成签名／ctx＋明确 MOCK 能力，未运行实际 Access／DO／PG／Hyperdrive**。账号／issuer 关联是可信配置而非签名账号证明，不调用 getIdentity 取完整档案。旧 SQL／日志／测试／lock 不改不重跑，原 pending／sealed-unreleased 与所有生产停用／授权／发布／当前性 flags 保持。完整信任来源、窄能力真实接线、Hyperdrive 传输和下列真实准入条件继续未建立；本地批准不覆盖 Zero Trust Free 首次付款信息停点。

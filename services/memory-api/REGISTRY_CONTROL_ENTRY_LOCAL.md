@@ -1,5 +1,7 @@
 # 登记停用控制入口：默认关闭的本地边界候选
 
+> **后续原生日志集成：** 在本文父481交付之后，新增[独立的本地Worker／SQLite日志接线单元](REGISTRY_CONTROL_JOURNAL_LOCAL.md)，RCJ01–13最终13／0／0cancelled／exit0；保留2／10、3／10两轮失败与RPC生命周期接线修复。该单元实际调用未改entry／intent／settlement，不再MOCK私有日志能力；**Access身份／ctx及外部数据库传输／观察值仍合成或MOCK，没有PG／Hyperdrive／真实认证或部署**。默认关闭、原同实例lease／pending／sealed-unreleased与生产flags不变。本文以下原RC20／“未集成”措辞保留481当时范围，不追认其为原生接线或把新结果补成真实准入；当前状态见新说明／PROJECT_STATE。
+
 > **`LOCAL_ENTRY_IMPLEMENTED / SYNTHETIC_SIGNATURE_AND_MOCK_CAPABILITY_ONLY / HOSTED_ADMISSION_NOT_ESTABLISHED`。**
 > 用户已明确选择 `registry_control_source_candidate → approve_local_control_source_candidate`，接受 Access＋隔离控制 Worker＋双禁缓存 Hyperdrive 作为**不同的仓库内候选**，允许默认关闭的 stop／status／原 op observe 实现和针对性验证。这个决定不是实际账号、数据／凭据、资源、付款、部署或独立恢复许可。
 > 本单元只完成入口边界；Access 真实人类来源、Worker／DO／PG／Hyperdrive 接线和生产准入仍未建立。原 pending／十一字段原像／sealed-unreleased、用户权限及 B／native／strict／允许在途窗口保持。整个项目及 main 仍未部署、处初始调试。
