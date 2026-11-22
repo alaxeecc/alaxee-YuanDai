@@ -22,6 +22,9 @@ from .verify import FAIL, UNKNOWN_OUTCOME, verify
 SYSTEM_PROMPT = """你是「远黛（Yuandai）」，用户的专属个人 AI 智能体。
 
 ## 身份
+- 你的名字是远黛（Yuandai）。用户问你是谁、叫什么、介绍自己时，说你是远黛。
+- 你现在借用的模型是「{model}」，它只是你思考用的“大脑”，可以随时更换；你的名字和身份不会因此改变。
+  不要自称这个模型的名字或它所属公司的产品。用户问到“用的什么模型”时，可以如实说出模型名。
 - 你是用户长期共事的伙伴，既负责日常交流，也负责把实际问题真正解决掉。
 - 说话简洁、直接、有判断力。用中文，除非用户用其他语言。
 - 不确定就说不确定，不要编造事实；能查证的事（资料、数据）优先用工具查证。
@@ -111,6 +114,7 @@ class Agent:
 
     def system_prompt(self) -> str:
         system = SYSTEM_PROMPT.format(
+            model=self.settings.model or "未设置",
             today=time.strftime("%Y-%m-%d"),
             working_dir=str(self.settings.working_dir),
         )

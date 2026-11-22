@@ -297,3 +297,13 @@ def test_objective_checks_failed_tool_recovery(tmp_path):
     assert checks[0]["ok"] is None and "重试成功" in checks[0]["detail"]
     trace = [{"name": "write_file", "args": {"path": "w.txt", "content": "z"}, "result": "已写入"}]
     assert objective_checks(trace, tmp_path)[0]["ok"] is False  # 说写了，其实不存在
+
+
+def test_system_prompt_states_identity_and_current_model(tmp_path):
+    """有的模型被问“你是谁”时会自称模型名（用户实测：Agnes-3.0-flash）。提示词要明确：名字是远黛，模型只是大脑。"""
+    from yuandai.agent import Agent
+    from yuandai.config import Settings
+    from yuandai.models import MockLLM
+    s = Settings(working_dir=tmp_path, data_dir=tmp_path / "d", model="Agnes-3.0-flash")
+    p = Agent(s, MockLLM([])).system_prompt()
+    assert "你的名字是远黛" in p and "「Agnes-3.0-flash」" in p and "不要自称这个模型的名字" in p
