@@ -1,0 +1,237 @@
+/**
+ * Private Node backend for the LOCAL 'prefer-local.0' surface ("what you told me you like, kept quietly"), OUTSIDE Memory API 0.1:
+ * prefer.list only (a read). No listener, environment discovery, SQL installation or cloud bootstrap; not served by the 0.1 HTTP host
+ * or official client. Derived from the tone backend with the SAME transport guards (single send, strict bounded
+ * reply, unknown => UNAVAILABLE); only its RPC profile, request decoding and reply validation differ. Nothing is hidden,
+ * changed or deleted through it; what to do with a preference, and when, is NOT decided here.
+ */
+import { PostgrestClient } from '@supabase/postgrest-js';
+import { createSupabaseEs256Verifier } from '../../contracts/identity/supabase-es256/verifier.mjs';
+import { decodeRawJson, RESPONSE_LIMITS, createResponseJsonDecoder } from '../../contracts/memory-api/raw-json/decode.mjs';
+import { decodePreferRequest, validatePreferExchange, failure, PREFER_OPERATIONS, PREFER_LIMITS } from './prefer-request.mjs';
+
+// Candidate DB contract, NOT an assertion that these roles/functions exist or have been authorized.
+export const RPC_PREFER_PROFILE = Object.freeze({
+  id: 'supabase-https-rpc-prefer.local-0-candidate',
+  schema: 'pi1_memory_rpc_v1',
+  function: 'prefer_dispatch',
+  gateway_role: 'pi1_memory_rpc_gateway_v1',
+  path: '/rest/v1/rpc/prefer_dispatch',
+  operations: PREFER_OPERATIONS,
+});
+export const RPC_PREFER_LIMITS = Object.freeze({
+  request_bytes: PREFER_LIMITS.request_bytes,
+  rpc_request_bytes: PREFER_LIMITS.request_bytes + 4096,
+  response_bytes: RESPONSE_LIMITS.raw_bytes, // Fixed 1 MiB strict response decoder.
+  timeout_ms: 10000,
+  timeout_ms_max: 60000,
+  max_in_flight: 4,
+});
+const own = (o, k) => Object.hasOwn(o, k);
+function dataObject(value, allowed, required = allowed) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    && [Object.prototype, null].includes(Object.getPrototypeOf(value))
+    && Reflect.ownKeys(value).every(key => typeof key === 'string' && allowed.includes(key)
+      && own(Object.getOwnPropertyDescriptor(value, key), 'value'))
+    && required.every(key => own(value, key));
+}
+function deepFreeze(value) {
+  if (value !== null && typeof value === 'object') { for (const v of Object.values(value)) deepFreeze(v); Object.freeze(value); }
+  return value;
+}
+class Fault extends Error {
+  constructor(code = 'UNAVAILABLE') { super(code); this.code = code; }
+}
+const cancel = stream => {
+  try { Promise.resolve(stream.cancel()).catch(() => {}); } catch { /* Never expose upstream text. */ }
+};
+function endpointFor(origin) {
+  const u = new URL(origin);
+  if (typeof origin !== 'string' || origin.length > 256 || u.protocol !== 'https:' || u.origin !== origin
+    || u.pathname !== '/' || u.port || u.username || u.password || u.search || u.hash) throw new Fault();
+  return origin + RPC_PREFER_PROFILE.path;
+}
+function gatewayTokenShape(token) {
+  // This is ONLY an accidental broad-role guard, not signature/currentness verification.
+  if (typeof token !== 'string' || token.length > 8192 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) return false;
+  const parts = token.split('.');
+  if (!parts.every(p => Buffer.from(p, 'base64url').toString('base64url') === p)) return false;
+  const parsed = decodeRawJson(Buffer.from(parts[1], 'base64url'));
+  return parsed.valid && parsed.value !== null && typeof parsed.value === 'object'
+    && !Array.isArray(parsed.value) && parsed.value.role === RPC_PREFER_PROFILE.gateway_role;
+}
+
+/**
+ * Trusted host configuration only. identity is the existing static public-JWKS profile.
+ * credentials() is a host Secret binding adapter, never request/model-provided configuration.
+ * enabled defaults false; true here is NOT cloud/configuration/deployment authorization.
+ */
+export async function createPreferRpcBackend(configuration) {
+  let endpoint, origin, enabled, credentials, fetchImpl, timeoutMs, maxInFlight, verifier, clock;
+  try {
+    if (!dataObject(configuration,
+      ['origin', 'identity', 'credentials', 'enabled', 'fetchImpl', 'timeoutMs', 'maxInFlight'],
+      ['origin', 'identity', 'credentials'])) throw new Fault();
+    ({ origin, credentials, enabled = false, fetchImpl = globalThis.fetch,
+      timeoutMs = RPC_PREFER_LIMITS.timeout_ms, maxInFlight = RPC_PREFER_LIMITS.max_in_flight } = configuration);
+    endpoint = endpointFor(origin);
+    if (typeof enabled !== 'boolean' || typeof credentials !== 'function' || typeof fetchImpl !== 'function'
+      || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > RPC_PREFER_LIMITS.timeout_ms_max
+      || !Number.isSafeInteger(maxInFlight) || maxInFlight < 1 || maxInFlight > 16
+      || !dataObject(configuration.identity, ['issuer', 'publicJWKS', 'maxTokenLifetimeSeconds', 'clock'],
+        ['issuer', 'publicJWKS', 'maxTokenLifetimeSeconds'])
+      || configuration.identity.issuer !== origin + '/auth/v1') throw new Fault();
+    clock = configuration.identity.clock ?? (() => Math.floor(Date.now() / 1000));
+    // The existing factory snapshots public keys before its first await; config cannot replace them later.
+    verifier = await createSupabaseEs256Verifier(configuration.identity);
+  } catch { throw new TypeError('INVALID_RPC_CONFIGURATION'); }
+
+  let active = 0;
+  // One private execution path and one capacity counter for complete and chunked requests.
+  async function dispatchDecoded(decoded, authorization, options, started) {
+    if (!decoded.valid) return decoded.response;
+    const request = decoded.request;
+    if (!RPC_PREFER_PROFILE.operations.includes(request.operation)) return failure(request, 'INVALID_REQUEST');
+    let signal;
+    try {
+      if (!dataObject(options, ['signal'], []) || (options.signal !== undefined && !(options.signal instanceof AbortSignal))) throw new Fault();
+      signal = options.signal;
+    } catch { return failure(request, 'INVALID_REQUEST'); }
+    if (!enabled || active >= maxInFlight || signal?.aborted) return failure(request, 'UNAVAILABLE');
+
+    const controller = new AbortController(), deadline = started + timeoutMs;
+    let stopped = false, reader, response, timer, rejectStopped;
+    const stoppedPromise = new Promise((_, reject) => { rejectStopped = reject; });
+    stoppedPromise.catch(() => {});
+    function stop() {
+      if (stopped) return;
+      stopped = true;
+      rejectStopped(new Fault());
+      controller.abort(); // A local stop is NEVER proof of remote SQL cancellation/rollback.
+      if (reader) cancel(reader);
+    }
+    function check() {
+      if (signal?.aborted || performance.now() >= deadline) stop();
+      if (stopped) throw new Fault();
+    }
+    function checkIdentity(assertion) {
+      const t = clock();
+      if (!Number.isSafeInteger(t) || t < assertion.issued_at) throw new Fault();
+      if (t >= assertion.expires_at) throw new Fault('UNAUTHENTICATED');
+    }
+    const onAbort = () => stop();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    timer = setTimeout(stop, Math.max(1, deadline - performance.now()));
+    active++;
+
+    async function execute() {
+      let apiKey, gatewayToken;
+      const decoder = createResponseJsonDecoder();
+      try {
+        check();
+        const identity = await verifier.verifyAuthorization(authorization);
+        check();
+        if (identity.status !== 'verified_identity_assertion') throw new Fault('UNAUTHENTICATED');
+        const assertion = identity.assertion; // Assertion only; no authorization_granted:true is invented.
+        checkIdentity(assertion);
+        const supplied = await credentials();
+        check(); checkIdentity(assertion);
+        if (!dataObject(supplied, ['apiKey', 'gatewayToken'])) throw new Fault();
+        ({ apiKey, gatewayToken } = supplied);
+        // A publishable routing key is not authority. Never substitute a project admin/service key.
+        if (typeof apiKey !== 'string' || !/^sb_publishable_[A-Za-z0-9_-]{1,200}$/.test(apiKey)
+          || !gatewayTokenShape(gatewayToken)) throw new Fault();
+        const args = { p_profile: RPC_PREFER_PROFILE.id, p_identity: assertion, p_request: request };
+        const expectedBody = JSON.stringify(args);
+        if (Buffer.byteLength(expectedBody) > RPC_PREFER_LIMITS.rpc_request_bytes) throw new Fault('INTEGRITY_ERROR');
+        let sent = false, captured;
+
+        const guardedFetch = async (url, init) => {
+          check(); checkIdentity(assertion);
+          if (sent || url !== endpoint || init?.method !== 'POST' || init.body !== expectedBody
+            || init.signal !== controller.signal) throw new Fault();
+          const headers = new Headers(init.headers);
+          if (headers.get('content-profile') !== RPC_PREFER_PROFILE.schema
+            || headers.get('authorization') !== 'Bearer ' + gatewayToken
+            || headers.get('apikey') !== apiKey || headers.get('content-type') !== 'application/json'
+            || headers.get('accept') !== 'application/json' || headers.has('prefer') || headers.has('x-retry-count')) throw new Fault();
+          sent = true; // At most one transport invocation, including an unexpected SDK retry.
+          headers.set('Accept-Encoding', 'identity');
+          headers.set('Content-Length', String(Buffer.byteLength(expectedBody)));
+          response = await fetchImpl(endpoint, { method: 'POST', headers, body: expectedBody,
+            signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+          check();
+          if (!(response instanceof Response) || response.url !== endpoint || response.redirected
+            || ['error', 'opaque', 'opaqueredirect'].includes(response.type)) throw new Fault();
+          // Reject BEFORE SDK 404 normalization or permissive parsing; a missing RPC is not NOT_FOUND.
+          if (response.status !== 200) throw new Fault();
+          if (!response.body || !/^application\/json(?:;\s*charset=utf-8)?$/i.test(response.headers.get('content-type') ?? '')
+            || response.headers.has('content-encoding') || response.headers.has('set-cookie')
+            || response.headers.has('preference-applied')
+            || !(response.headers.get('cache-control') ?? '').split(',').some(v => v.trim().toLowerCase() === 'no-store')) {
+            throw new Fault('INTEGRITY_ERROR');
+          }
+          const length = response.headers.get('content-length');
+          if (length !== null && (!/^[1-9][0-9]{0,6}$/.test(length) || Number(length) > RPC_PREFER_LIMITS.response_bytes)) {
+            throw new Fault('INTEGRITY_ERROR');
+          }
+          reader = response.body.getReader();
+          let received = 0;
+          for (;;) {
+            const part = await reader.read();
+            check();
+            if (part.done) break;
+            if (!decoder.write(part.value).valid) throw new Fault('INTEGRITY_ERROR');
+            received += part.value.byteLength;
+          }
+          if (length !== null && received !== Number(length)) throw new Fault('INTEGRITY_ERROR');
+          const value = decoder.finish();
+          if (!value.valid || !validatePreferExchange(request, value.value)) throw new Fault('INTEGRITY_ERROR');
+          captured = value.value;
+          // The SDK sees ONLY bounded, strict-decoded, canonical JSON, not the original unbounded stream.
+          return new Response(JSON.stringify(captured), { status: 200, headers: { 'content-type': 'application/json' } });
+        };
+        const sdk = new PostgrestClient(origin + '/rest/v1', {
+          schema: RPC_PREFER_PROFILE.schema, retry: false, fetch: guardedFetch,
+          headers: { apikey: apiKey, Authorization: 'Bearer ' + gatewayToken, Accept: 'application/json' },
+        });
+        const result = await sdk.rpc(RPC_PREFER_PROFILE.function, args, { get: false, head: false })
+          .retry(false).abortSignal(controller.signal).throwOnError();
+        check(); checkIdentity(assertion);
+        if (!sent || !captured || result.status !== 200 || result.error !== null || result.success !== true
+          || JSON.stringify(result.data) !== JSON.stringify(captured)) throw new Fault('INTEGRITY_ERROR');
+        check(); checkIdentity(assertion);
+        return deepFreeze(captured); // Trusts the FUTURE DB authority; no current DB implementation is claimed here.
+      } finally {
+        decoder.abort();
+        if (reader) {
+          cancel(reader);
+          try { reader.releaseLock(); } catch { /* A hostile/uncooperative local stream may remain pending. */ }
+        } else if (response instanceof Response && response.body) cancel(response.body);
+        apiKey = undefined; gatewayToken = undefined;
+      }
+    }
+    // Do not release local work capacity merely because the caller timed out. The actual local
+    // execution promise must settle. This is not a remote COMMIT/drain or cross-process guarantee.
+    const work = execute().finally(() => { active--; });
+    try {
+      const result = await Promise.race([work, stoppedPromise]);
+      check();
+      return result;
+    } catch (error) {
+      return failure(request, !stopped && error instanceof Fault ? error.code : 'UNAVAILABLE');
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      controller.abort();
+    }
+  }
+  return Object.freeze({
+    /** Host supplies a COMPLETE body, not an HTTP prefix. This method does not attest network framing. */
+    async dispatch(bytes, authorization, options = {}) {
+      const started = performance.now();
+      const decoded = decodePreferRequest(bytes); // Finalizes synchronously, before any await.
+      return dispatchDecoded(decoded, authorization, options, started);
+    },
+  });
+}
