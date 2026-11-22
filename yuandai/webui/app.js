@@ -85,6 +85,7 @@ function updateSidebar() {
   const s = state.settings;
   $("#model-name").textContent = state.configured ? s.model : "未设置，点这里设置";
   $("#model-dot").classList.toggle("ok", state.configured);
+  updateSwitcher();
 }
 
 function renderProviders() {
@@ -109,7 +110,9 @@ function selectProvider(id, userClicked) {
   $("#f-base-url").value = sameAsSaved ? state.settings.base_url : p.base_url;
   $("#f-model").value = sameAsSaved ? state.settings.model : p.default_model;
   $("#f-api-key").value = "";
-  $("#model-options").innerHTML = "";
+  settingsModels = [];
+  $("#settings-models").hidden = true;
+  $("#settings-model-search").value = "";
   $("#models-hint").textContent = ""; $("#models-hint").className = "hint";
   setTest("", "");
   const link = $("#key-link");
@@ -166,17 +169,148 @@ async function fetchModels(quiet) {
   try {
     const r = await api("/api/models", body);
     if (!r.ok) { hint.textContent = quiet ? "没能自动获取模型列表，可以直接输入模型名。" : r.error; hint.className = quiet ? "hint" : "hint err"; return; }
-    const dl = $("#model-options");
-    dl.innerHTML = "";
-    r.models.forEach((m) => { const o = el("option"); o.value = m; dl.append(o); });
-    hint.textContent = r.models.length ? `找到 ${r.models.length} 个模型，点模型框即可选择。` : "这个服务没有返回模型列表，请直接输入模型名。";
-    if (!$("#f-model").value && r.models.length) $("#f-model").value = r.models[0];
+    settingsModels = r.models;
+    const chatCount = r.models.filter((m) => m.kind === "chat").length;
+    hint.textContent = r.models.length
+      ? `找到 ${r.models.length} 个模型（${chatCount} 个可以聊天${r.models.length > chatCount ? "，其余放在列表最下面" : ""}），点一个即可选中。`
+      : "这个服务没有返回模型列表，请直接输入模型名。";
+    if (!$("#f-model").value) { const first = r.models.find((m) => m.kind === "chat"); if (first) $("#f-model").value = first.id; }
+    renderSettingsModels();
   } catch (e) {
     hint.textContent = e.message; hint.className = "hint err";
   } finally {
     $("#fetch-models").disabled = false;
   }
 }
+
+// ---------- 模型列表（设置页和对话页共用） ----------
+let settingsModels = [];
+
+function modelItem(m, current, onPick, sub) {
+  const b = el("button", "model-item" + (m.id === current ? " current" : ""));
+  b.type = "button";
+  const main = el("span", "mi-main", m.id);
+  if (sub || m.name) main.append(el("span", "mi-sub", sub || m.name));
+  b.append(main);
+  if (m.tools === false) b.append(el("span", "mi-badge", "不支持工具"));
+  if (m.id === current) b.append(el("span", "mi-check", "✓"));
+  b.addEventListener("click", () => onPick(m));
+  return b;
+}
+
+function renderModelList(container, models, { current, filter, onPick, emptyText }) {
+  container.innerHTML = "";
+  const q = (filter || "").trim().toLowerCase();
+  const match = (m) => !q || m.id.toLowerCase().includes(q) || (m.name || "").toLowerCase().includes(q);
+  const chat = models.filter((m) => m.kind === "chat" && match(m));
+  const other = models.filter((m) => m.kind !== "chat" && match(m));
+  if (!chat.length && !other.length) {
+    container.append(el("div", "list-note", q ? `没有名字里包含“${filter.trim()}”的模型` : (emptyText || "没有模型")));
+    return;
+  }
+  chat.forEach((m) => container.append(modelItem(m, current, onPick)));
+  if (other.length) {
+    const d = el("details", "other-models");
+    if (!chat.length || q) d.open = true;
+    d.append(el("summary", "", `其他类型（${other.length} 个，画图、向量、语音等，通常不能用来聊天）`));
+    other.forEach((m) => d.append(modelItem(m, current, onPick)));
+    container.append(d);
+  }
+}
+
+function renderSettingsModels() {
+  const box = $("#settings-models");
+  box.hidden = !settingsModels.length;
+  if (!settingsModels.length) return;
+  renderModelList($("#settings-model-list"), settingsModels, {
+    current: $("#f-model").value.trim(),
+    filter: $("#settings-model-search").value,
+    onPick: (m) => { $("#f-model").value = m.id; setTest("", ""); renderSettingsModels(); },
+  });
+}
+$("#settings-model-search").addEventListener("input", renderSettingsModels);
+$("#f-model").addEventListener("input", () => { if (settingsModels.length) renderSettingsModels(); });
+
+// ---------- 对话页：快速切换模型 ----------
+let switchModels = null;     // 当前服务的模型列表（打开面板时获取）
+let switchError = "";
+
+function providerName(id) { const p = state && providerById(id); return p ? p.name : (id || "自定义"); }
+
+function updateSwitcher() {
+  const s = state.settings;
+  $("#switch-label").textContent = state.configured ? `${s.model} · ${providerName(s.provider)}` : "还没选模型";
+  $("#switch-dot").classList.toggle("ok", state.configured);
+}
+
+function renderSwitchPanel() {
+  const body = $("#switch-body");
+  const q = $("#switch-search").value;
+  const s = state.settings;
+  body.innerHTML = "";
+  const recent = state.recent || [];
+  const qq = q.trim().toLowerCase();
+  const recentShown = recent.filter((r) => !qq || r.model.toLowerCase().includes(qq));
+  if (recentShown.length > 1 || (recentShown.length === 1 && recentShown[0].model !== s.model)) {
+    body.append(el("div", "group-title", "最近使用"));
+    for (const r of recentShown) {
+      const isCurrent = r.base_url === s.base_url && r.model === s.model;
+      body.append(modelItem({ id: r.model }, isCurrent ? r.model : "", () => switchTo(r), providerName(r.provider)));
+    }
+  }
+  body.append(el("div", "group-title", `${providerName(s.provider)} 的全部模型` + (switchModels ? `（${switchModels.length}）` : "")));
+  const list = el("div");
+  body.append(list);
+  if (switchModels === null) {
+    list.append(el("div", "list-note", switchError || "正在获取模型列表…"));
+  } else {
+    renderModelList(list, switchModels, {
+      current: s.model, filter: q, onPick: (m) => switchTo({ model: m.id }),
+      emptyText: "这个服务没有返回模型列表。可以到设置页直接输入模型名。",
+    });
+  }
+}
+
+async function loadSwitchModels(refresh) {
+  switchModels = null; switchError = "";
+  renderSwitchPanel();
+  try {
+    const r = await api("/api/models/current" + (refresh ? "?refresh=1" : ""));
+    if (r.ok) switchModels = r.models; else switchError = "获取模型列表失败：" + r.error;
+  } catch (e) { switchError = "获取模型列表失败：" + e.message; }
+  if (!$("#switch-panel").hidden) renderSwitchPanel();
+}
+
+function openSwitcher() {
+  if (!state.configured) { showView("settings"); return; }
+  if (running) { toast("远黛正在回答，等她说完再换模型", true); return; }
+  $("#switch-panel").hidden = false;
+  $("#switch-search").value = "";
+  renderSwitchPanel();
+  if (switchModels === null || switchError) loadSwitchModels(false);
+  $("#switch-search").focus();
+}
+function closeSwitcher() { $("#switch-panel").hidden = true; }
+
+async function switchTo(target) {
+  closeSwitcher();
+  const s = state.settings;
+  const changingService = target.base_url && target.base_url !== s.base_url;
+  try {
+    const r = await api("/api/switch", { model: target.model, provider: changingService ? target.provider : "", base_url: changingService ? target.base_url : "" });
+    state = r.state;
+    if (changingService) switchModels = null;
+    updateSidebar(); updateSwitcher(); fillSettings();
+    toast(`已切换到 ${target.model}`);
+  } catch (e) { toast(e.message, true); }
+}
+
+$("#switch-btn").addEventListener("click", (e) => { e.stopPropagation(); $("#switch-panel").hidden ? openSwitcher() : closeSwitcher(); });
+$("#switch-search").addEventListener("input", renderSwitchPanel);
+$("#switch-refresh").addEventListener("click", () => loadSwitchModels(true));
+$("#switch-manage").addEventListener("click", () => { closeSwitcher(); showView("settings"); });
+document.addEventListener("click", (e) => { if (!$("#switch-panel").hidden && !e.target.closest(".switcher")) closeSwitcher(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSwitcher(); });
 
 function setTest(text, cls) { const t = $("#test-result"); t.textContent = text; t.className = "test-result " + cls; }
 
@@ -218,6 +352,7 @@ async function saveSettings() {
   try {
     const r = await api("/api/settings", body);
     state = r.state;
+    switchModels = null;
     updateSidebar();
     fillSettings();
     $("#welcome").hidden = true;
@@ -339,6 +474,8 @@ function handleEvent(turn, ev) {
 
 function setRunning(on) {
   running = on;
+  $("#switch-btn").disabled = on;
+  if (on) closeSwitcher();
   $("#send").hidden = on;
   $("#stop").hidden = !on;
   $("#input").disabled = on;

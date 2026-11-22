@@ -29,6 +29,23 @@
   <main>
     <!-- 对话 -->
     <section id="view-chat" class="view active">
+      <div class="chat-top">
+        <div class="switcher">
+          <button type="button" id="switch-btn" class="switch-btn" title="切换模型">
+            <span class="dot" id="switch-dot"></span>
+            <span id="switch-label">选择模型</span>
+            <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div id="switch-panel" class="switch-panel" hidden>
+            <input id="switch-search" placeholder="搜索模型…" spellcheck="false" autocomplete="off">
+            <div id="switch-body" class="switch-body"></div>
+            <div class="switch-foot">
+              <button type="button" id="switch-refresh" class="link">刷新列表</button>
+              <button type="button" id="switch-manage" class="link">换服务 / 管理 Key…</button>
+            </div>
+          </div>
+        </div>
+      </div>
       <div id="messages" class="messages">
         <div id="empty" class="empty">
           <svg class="logo big" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16"/><path d="M8 44 L24 26 L33 35 L42 22 L56 44 Z"/></svg>
@@ -101,11 +118,14 @@
           <label class="field">
             <span>模型</span>
             <div class="input-with-btn">
-              <input id="f-model" list="model-options" placeholder="点右边按钮获取列表，或直接输入模型名" spellcheck="false">
+              <input id="f-model" placeholder="从下面的列表里选，或直接输入模型名" spellcheck="false" autocomplete="off">
               <button type="button" id="fetch-models" class="ghost small">获取列表</button>
             </div>
-            <datalist id="model-options"></datalist>
             <small id="models-hint" class="hint"></small>
+            <div id="settings-models" class="model-picker" hidden>
+              <input id="settings-model-search" placeholder="搜索模型…" spellcheck="false" autocomplete="off">
+              <div id="settings-model-list" class="model-list"></div>
+            </div>
           </label>
           <div class="test-row">
             <button type="button" id="test-btn" class="ghost">测试连接</button>

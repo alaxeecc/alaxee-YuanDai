@@ -69,7 +69,8 @@ def main() -> int:
         if not install_requirements(py):
             print()
             print("依赖安装失败：官方源和备用镜像都连不上。")
-            print("请检查网络（如果开着代理/VPN，试试关掉或换个节点），然后重新双击启动。")
+            print("请检查网络后重新双击启动。如果你用 Clash 等代理软件，请开启 TUN 模式")
+            print("（只开“系统代理”时，命令行程序可能不走代理）；或者换个节点再试。")
             print("如果还是不行，把上面的文字复制给远黛的开发者。")
             return 1
         STAMP.write_text(digest, encoding="utf-8")

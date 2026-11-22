@@ -20,7 +20,13 @@ def fake_model_server(request: httpx.Request) -> httpx.Response:
     if request.url.path.endswith("/models"):
         if request.headers.get("authorization") != "Bearer sk-good-key-1234":
             return httpx.Response(401, text="bad key")
-        return httpx.Response(200, json={"data": [{"id": "model-b"}, {"id": "models/model-a"}]})
+        return httpx.Response(200, json={"data": [
+            {"id": "model-b"}, {"id": "models/model-a"}, {"id": "text-embedding-3-small"},
+            {"id": "dall-e-3"}, {"id": "model-b"},
+            {"id": "or/model-c", "name": "Model C", "supported_parameters": ["temperature"],
+             "architecture": {"output_modalities": ["text"]}},
+            {"id": "or/painter", "architecture": {"output_modalities": ["image"]}},
+        ]})
     body = json.loads(request.content)
     assert body["tools"][0]["function"]["name"] == "ping"
     return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "你好"}}]})
@@ -90,7 +96,16 @@ def test_save_settings_validation(env):
 def test_models_and_connection_test(env):
     c = env["client"]
     probe = {"provider": "custom", "base_url": "https://example.test/v1", "api_key": "sk-good-key-1234"}
-    assert c.post("/api/models", json=probe).json() == {"ok": True, "models": ["model-a", "model-b"]}
+    r = c.post("/api/models", json=probe).json()
+    assert r["ok"] is True
+    ids = [m["id"] for m in r["models"]]
+    # 全部返回、去重；能聊天的排前面，画图/向量等排后面
+    assert ids == ["model-a", "model-b", "or/model-c", "dall-e-3", "or/painter", "text-embedding-3-small"]
+    kinds = {m["id"]: m["kind"] for m in r["models"]}
+    assert kinds["model-a"] == "chat" and kinds["dall-e-3"] == "other"
+    assert kinds["text-embedding-3-small"] == "other" and kinds["or/painter"] == "other"
+    c_model = next(m for m in r["models"] if m["id"] == "or/model-c")
+    assert c_model["tools"] is False and c_model["name"] == "Model C"
     bad = c.post("/api/models", json={**probe, "api_key": "wrong"}).json()
     assert bad["ok"] is False and "401" in bad["error"]
     r = c.post("/api/test", json={**probe, "model": "model-a"}).json()
@@ -162,3 +177,36 @@ def test_write_env_value_keeps_other_lines(tmp_path):
     text = p.read_text(encoding="utf-8")
     assert text.startswith("# 注释\nA=1\n")
     assert read_env_file(p) == {"A": "1", "B": "3", "C": "4"}
+
+
+def test_quick_switch_and_recent(env):
+    c = env["client"]
+    save(c, env["work"])                                     # deepseek / deepseek-chat
+    st = save(c, env["work"], provider="ollama", base_url="http://localhost:11434/v1",
+              model="qwen3:14b", api_key="").json()["state"]
+    assert [r["model"] for r in st["recent"]] == ["qwen3:14b", "deepseek-chat"]
+
+    # 同一服务内换模型：只改模型
+    st = c.post("/api/switch", json={"model": "llama3.1:8b"}).json()["state"]
+    assert st["settings"]["model"] == "llama3.1:8b" and st["settings"]["provider"] == "ollama"
+    assert env["state"].settings.model == "llama3.1:8b"
+
+    # 从“最近使用”切回另一个服务：地址和 Key 一起换回来
+    st = c.post("/api/switch", json={"model": "deepseek-chat", "provider": "deepseek",
+                                     "base_url": "https://api.deepseek.com/v1"}).json()["state"]
+    assert st["settings"]["provider"] == "deepseek" and st["settings"]["key_saved"] is True
+    assert env["state"].settings.api_key == "sk-good-key-1234"
+    assert env["state"].settings.temperature == 0.3          # 其他设置保持不变
+    assert [r["model"] for r in st["recent"]][:3] == ["deepseek-chat", "llama3.1:8b", "qwen3:14b"]
+
+    env["state"].busy = True
+    assert c.post("/api/switch", json={"model": "x"}).status_code == 409
+    env["state"].busy = False
+
+
+def test_current_models_uses_saved_key(env):
+    c = env["client"]
+    save(c, env["work"], base_url="https://example.test/v1")
+    r = c.get("/api/models/current").json()
+    assert r["ok"] and r["models"][0]["id"] == "model-a"
+    assert c.get("/api/models/current?refresh=1").json()["ok"]

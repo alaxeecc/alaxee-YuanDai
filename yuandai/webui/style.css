@@ -215,6 +215,41 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 }
 .toast.err { background: var(--danger); color: #fff; }
 
+/* ---------- 模型列表 / 切换 ---------- */
+.chat-top { padding: 12px 24px 0; display: flex; justify-content: center; }
+.switcher { position: relative; }
+.switch-btn {
+  display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--panel); box-shadow: var(--shadow); font-size: 14px; max-width: 70vw;
+}
+.switch-btn:hover:not(:disabled) { border-color: var(--accent); }
+.switch-btn #switch-label { overflow: hidden; text-overflow: ellipsis; }
+.caret { width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 2; flex-shrink: 0; }
+.switch-panel {
+  position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 20;
+  width: min(440px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, .16); padding: 10px; display: flex; flex-direction: column; gap: 8px;
+}
+.switch-body { max-height: min(60vh, 460px); overflow-y: auto; }
+.switch-foot { display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 8px; }
+.link { color: var(--accent); font-size: 13px; padding: 2px 4px; }
+.link:hover { text-decoration: underline; }
+.group-title { font-size: 12px; color: var(--muted); padding: 8px 8px 4px; }
+.model-picker { margin-top: 4px; border: 1px solid var(--line); border-radius: 10px; padding: 8px; background: var(--bg); }
+.model-picker .model-list { max-height: 280px; overflow-y: auto; margin-top: 6px; }
+.model-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 7px 8px; border-radius: 8px;
+  font-size: 13.5px; white-space: normal;
+}
+.model-item:hover { background: var(--accent-soft); }
+.model-item.current { background: var(--accent-soft); font-weight: 600; }
+.model-item .mi-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.model-item .mi-sub { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+.model-item .mi-badge { font-size: 11px; color: var(--warn); border: 1px solid currentColor; border-radius: 999px; padding: 0 6px; flex-shrink: 0; }
+.model-item .mi-check { color: var(--accent); flex-shrink: 0; }
+.other-models summary { cursor: pointer; font-size: 12px; color: var(--muted); padding: 8px; }
+.list-note { color: var(--muted); font-size: 13px; padding: 10px 8px; }
+
 /* ---------- 窄屏 ---------- */
 @media (max-width: 760px) {
   .app { flex-direction: column; }
@@ -227,6 +262,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
   .model-status { margin-top: 0; margin-left: auto; padding: 10px; }
   main { min-height: 0; }
   .messages { padding: 16px 12px 8px; }
+  .chat-top { padding: 8px 12px 0; }
   .composer { padding: 8px 12px 12px; }
   .msg.user .bubble { max-width: 90%; }
 }

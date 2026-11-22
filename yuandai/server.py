@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import socket
 import threading
 import time
@@ -112,6 +113,12 @@ class ProbeIn(BaseModel):
     api_key: str = ""          # 留空表示用已保存的 Key
 
 
+class SwitchIn(BaseModel):
+    model: str = Field(min_length=1)
+    provider: str = ""          # 留空表示沿用当前服务
+    base_url: str = ""
+
+
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=50_000)
 
@@ -139,20 +146,57 @@ def _check_base_url(url: str) -> str:
     return url
 
 
-def _list_models(base_url: str, api_key: str, transport: httpx.BaseTransport | None = None) -> list[str]:
+# 名字里带这些词的通常不是聊天模型（画图、向量、语音、审核等），列表里单独归一组
+_NON_CHAT = re.compile(
+    r"embed|rerank|whisper|tts|speech|transcri|audio|dall-e|gpt-image|imagen|image-gen|-image|"
+    r"veo|sora|moderation|stable-diffusion|sdxl|flux|kolors|cogview|wanx|text-to-|video|bge-|m3e", re.I)
+
+
+def _model_info(item: Any) -> dict | None:
+    mid = item.get("id") if isinstance(item, dict) else item
+    if not isinstance(mid, str) or not mid:
+        return None
+    mid = mid.removeprefix("models/")
+    info: dict[str, Any] = {"id": mid, "kind": "other" if _NON_CHAT.search(mid) else "chat", "tools": None}
+    if isinstance(item, dict):
+        # OpenRouter 等会给出更准确的信息：输出类型、是否支持工具调用
+        arch = item.get("architecture") or {}
+        outs = arch.get("output_modalities") if isinstance(arch, dict) else None
+        if isinstance(outs, list) and outs:
+            info["kind"] = "chat" if "text" in outs else "other"
+        params = item.get("supported_parameters")
+        if isinstance(params, list):
+            info["tools"] = "tools" in params
+        name = item.get("name") or item.get("display_name") or item.get("displayName")
+        if isinstance(name, str) and name and name != mid:
+            info["name"] = name
+    return info
+
+
+def _list_models(base_url: str, api_key: str, transport: httpx.BaseTransport | None = None) -> list[dict]:
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     with httpx.Client(timeout=20, transport=transport) as c:
         r = c.get(base_url + "/models", headers=headers)
     if r.status_code != 200:
         raise RuntimeError(f"获取模型列表失败（{r.status_code}）：{r.text[:300]}")
     data = r.json()
-    items = data.get("data") if isinstance(data, dict) else data
-    ids = []
+    if isinstance(data, dict):
+        items = data.get("data") or data.get("models") or []
+    else:
+        items = data
+    seen: dict[str, dict] = {}
     for it in items or []:
-        mid = it.get("id") if isinstance(it, dict) else it
-        if isinstance(mid, str) and mid:
-            ids.append(mid.removeprefix("models/"))
-    return sorted(set(ids))
+        info = _model_info(it)
+        if info and info["id"] not in seen:
+            seen[info["id"]] = info
+    return sorted(seen.values(), key=lambda m: (m["kind"] != "chat", m["id"].lower()))
+
+
+def _remember_recent(local: dict, provider: str, base_url: str, model: str) -> None:
+    """记录最近用过的模型（最多 8 个），供对话页快速切换。"""
+    recent = [r for r in (local.get("recent") or [])
+              if isinstance(r, dict) and not (r.get("base_url") == base_url and r.get("model") == model)]
+    local["recent"] = [{"provider": provider, "base_url": base_url, "model": model}] + recent[:7]
 
 
 def _friendly_error(e: Exception) -> str:
@@ -228,6 +272,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                     "allow_write_outside_root": s.allow_write_outside_root,
                 },
             },
+            "recent": [r for r in (cfg.read_local_settings(st.local_path).get("recent") or []) if isinstance(r, dict)],
             "providers": [
                 {**pp, "key_saved": bool(env.get(pp["key_env"])), "key_masked": _mask(env.get(pp["key_env"], ""))}
                 for pp in PROVIDERS
@@ -260,6 +305,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         local["model"] = {**(local.get("model") or {}), "base_url": base_url, "model": model,
                           "api_key_env": key_env, "temperature": body.temperature}
         local["permissions"] = body.permissions.model_dump()
+        _remember_recent(local, body.provider, base_url, model)
         cfg.write_local_settings(local, st.local_path)
         with st.lock:
             st.reload()
@@ -277,6 +323,42 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             return {"ok": True, "models": _list_models(base_url, _probe_key(body), transport)}
         except Exception as e:  # noqa: BLE001 — 错误原样告诉用户
             return {"ok": False, "error": _friendly_error(e), "models": []}
+
+    model_cache: dict[tuple, tuple[float, list]] = {}
+
+    @app.get("/api/models/current")
+    def current_models(refresh: bool = False):
+        """当前服务的全部模型（用已保存的 Key），缓存 10 分钟。"""
+        s = st.settings
+        cache_key = (s.base_url, s.api_key_env, bool(s.api_key))
+        hit = model_cache.get(cache_key)
+        if hit and not refresh and time.time() - hit[0] < 600:
+            return {"ok": True, "models": hit[1]}
+        try:
+            models = _list_models(s.base_url, s.api_key, transport)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": _friendly_error(e), "models": []}
+        model_cache[cache_key] = (time.time(), models)
+        return {"ok": True, "models": models}
+
+    @app.post("/api/switch")
+    def switch_model(body: SwitchIn):
+        """对话页里快速换模型：只改模型（以及从“最近使用”里选时的服务和地址），其他设置不变。"""
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完或先停止再换模型")
+        local = cfg.read_local_settings(st.local_path)
+        current = st.settings
+        provider = body.provider or current.provider or guess_provider(current.base_url)
+        base_url = _check_base_url(body.base_url) if body.base_url else current.base_url
+        key_env = _key_env_for(provider) if body.provider else current.api_key_env
+        local["provider"] = provider
+        local["model"] = {**(local.get("model") or {}), "base_url": base_url, "model": body.model.strip(),
+                          "api_key_env": key_env, "temperature": current.temperature}
+        _remember_recent(local, provider, base_url, body.model.strip())
+        cfg.write_local_settings(local, st.local_path)
+        with st.lock:
+            st.reload()
+        return {"ok": True, "state": get_state()}
 
     @app.post("/api/test")
     def test_connection(body: ProbeIn):
