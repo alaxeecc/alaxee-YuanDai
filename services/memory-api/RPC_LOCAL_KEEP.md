@@ -10,7 +10,7 @@
 |---|---|---|
 | 记忆本身（items） | 删除（哪怕一条都不删的删除语句）、墓碑化、整表清空（TRUNCATE，含 CASCADE） | KP01、KP02 |
 | 说过的话，一版一版（revisions） | 任何修改、删除、清空；也不能用一个“抹掉文字”的新版本变相抹掉 | KP01、KP02 |
-| 一起经历过的事 | 删除、清空：来源与时间信息、审阅决定、修改原因、问过的问题和回答、伙伴做过的事和你的反应、“别提了”、纠正 | KP03 |
+| 一起经历过的事 | 删除、清空：来源与时间信息、审阅决定、修改原因、问过的问题和回答、伙伴做过的事和你的反应、“别提了”、纠正、“这条猜测和你说过‘不是’的那条是一回事”的标注（correction-local.3） | KP03 |
 | 账号 | 还有记忆时删不掉账号这一行（数据库原有的约束）；整库清空同样被拒绝，连测试工具自己在两次测试之间的重置也被拒绝 | KP02 |
 
 **照常进行（KP04）：** 新记忆、修改记忆（新版本和旧版本并存，旧话一字不少）、审阅拒绝 AI 的推测（标记为被拒绝，内容仍按原样保留）、否定和撤回否定、查询能否作依据。
@@ -27,7 +27,7 @@
 
 | 部分 | 文件 |
 |---|---|
-| 守护 | [sql/keep-fixture.sql](sql/keep-fixture.sql)：最后安装（要求纠正叠加层已在）；一个只会拒绝的触发器函数 `never_erased()`（PI1_MEMORY_NEVER_ERASED），挂在 11 张表上 |
+| 守护 | [sql/keep-fixture.sql](sql/keep-fixture.sql)：最后安装（要求纠正叠加层已在）；一个只会拒绝的触发器函数 `never_erased()`（PI1_MEMORY_NEVER_ERASED），挂在 12 张表上（correction-local.3 加了 `guess_links`） |
 | 安装 | [keep-sql-fixtures.mjs](keep-sql-fixtures.mjs) |
 | 测试 | [keep-sql.test.mjs](keep-sql.test.mjs)（KP01–KP05，通过 verify-sql 白名单运行）。守护一旦装上就拆不掉，所以五项测试共用同一个数据库，不在中间重置 |
 

@@ -5,7 +5,8 @@
 -- the user answered: no, nothing is deleted. This guard turns that into a database fact instead of a convention:
 --   * a memory is never deleted, never tombstoned, and its words are never erased or rewritten: revisions are append-only;
 --   * what the user and companion lived through together is never deleted either: review decisions, revision reasons,
---     source/time metadata, questions asked and answered, moments and reactions, "don't bring it up", corrections;
+--     source/time metadata, questions asked and answered, moments and reactions, "don't bring it up", corrections, and
+--     "this guess is the same as one you said no to" (correction-local.3);
 --   * the refusal holds for every role, the database administrator included, and for wholesale TRUNCATE (CASCADE too);
 --   * ordinary life is unaffected: new memories, revisions (a new version beside the old), reviews, corrections, answers.
 -- Not guarded, because they are not memory but numbers derived from it and may be rebuilt: meaning vectors, date cues,
@@ -53,7 +54,7 @@ BEGIN
   FOREACH t IN ARRAY ARRAY['pi16_core.revision_metadata', 'pi1_memory_rpc_control_v1.review_records',
     'pi1_memory_rpc_control_v1.revision_reasons', 'pi1_memory_rpc_control_v1.tensions', 'pi1_memory_rpc_control_v1.moments',
     'pi1_memory_rpc_control_v1.moment_about', 'pi1_memory_rpc_control_v1.moment_reactions',
-    'pi1_memory_rpc_control_v1.timely_quiets', 'pi1_memory_rpc_control_v1.corrections'] LOOP
+    'pi1_memory_rpc_control_v1.timely_quiets', 'pi1_memory_rpc_control_v1.corrections', 'pi1_memory_rpc_control_v1.guess_links'] LOOP
     EXECUTE format('CREATE TRIGGER pi1_keep_delete BEFORE DELETE ON %s FOR EACH STATEMENT EXECUTE FUNCTION pi1_memory_rpc_private_v1.never_erased()', t);
     EXECUTE format('CREATE TRIGGER pi1_keep_truncate BEFORE TRUNCATE ON %s FOR EACH STATEMENT EXECUTE FUNCTION pi1_memory_rpc_private_v1.never_erased()', t);
   END LOOP;

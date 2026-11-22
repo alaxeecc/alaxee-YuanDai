@@ -1,4 +1,4 @@
--- TEST-ONLY "you corrected it" overlay (local surface 'correction-local.2', OUTSIDE Memory API 0.1) for a FRESH synthetic
+-- TEST-ONLY "you corrected it" overlay (local surface 'correction-local.3', OUTSIDE Memory API 0.1) for a FRESH synthetic
 -- PostgreSQL, applied AFTER read-, write-, recall-, tension-, moment-, meaning- and timely-fixture.sql.
 -- Product direction (user, 2026-11-17, Companion §4.5): memory cannot be deleted, only corrected by later memory, and the
 -- correcting itself is memory. When the user negates something ("忘了这件事", "不是那样的", "我有新情况了"), the negated
@@ -19,6 +19,11 @@
 --     the user's later words, like any memory. It is not rejected (that stays the user's own review decision); it is
 --     negated, told, and holds through rewordings of the guess while it still waits. Only the user lifts it: later words
 --     withdrawing it, or confirming the guess themselves in review afterwards.
+--   * correction-local.3 ("说过不是的，别换个说法再来", user choice `no_repeat_denied_guess`): a guess waiting for review that
+--     is the same thing as a guess the user said no to (rejected in review, or negated by their words) is negated too:
+--     word for word automatically; in other words when the partner records "this is the same as that" (correction.same).
+--     Recognising that two guesses mean the same is the model's judgement; a link can only make it more careful (never a
+--     basis), is never deleted, and holds only while the user's no holds and they have not confirmed the new guess since.
 -- Tombstoning is NOT "forgetting", and the user decided there is no hard erase at all: no correction is ever deleted or
 -- unlinked, and a memory a correction refers to cannot be deleted (plain foreign keys).
 -- NOT a migration: never paste into Supabase/production. Synthetic data only.
@@ -52,6 +57,17 @@ CREATE TABLE pi1_memory_rpc_control_v1.corrections (
 );
 CREATE INDEX corrections_about ON pi1_memory_rpc_control_v1.corrections (owner_id,about_record_id);
 
+-- "This guess is the same as one you said no to" (correction-local.3), recorded by the partner. Only ever added.
+CREATE TABLE pi1_memory_rpc_control_v1.guess_links (
+  owner_id uuid NOT NULL REFERENCES pi14_core.principals, link_id uuid NOT NULL, -- Chosen by the caller (retry-safe).
+  record_id uuid NOT NULL, record_version integer NOT NULL CHECK (record_version>=1),
+  same_as_record_id uuid NOT NULL, made_at timestamptz NOT NULL, made_by_client uuid NOT NULL,
+  PRIMARY KEY (owner_id,link_id), UNIQUE (owner_id,record_id,same_as_record_id), CHECK (record_id<>same_as_record_id),
+  FOREIGN KEY (owner_id,record_id) REFERENCES pi14_core.items(owner_id,record_id),
+  FOREIGN KEY (owner_id,same_as_record_id) REFERENCES pi14_core.items(owner_id,record_id),
+  FOREIGN KEY (owner_id,made_by_client) REFERENCES pi1_memory_rpc_control_v1.clients(owner_id,client_id)
+);
+
 CREATE ROLE pi1_memory_rpc_corrector_v1 NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 GRANT USAGE ON SCHEMA pi14_core,pi14_private,pi14_fixture,pi16_core,pi16_private,pi1_memory_rpc_private_v1,pi1_memory_rpc_control_v1 TO pi1_memory_rpc_corrector_v1;
 GRANT EXECUTE ON FUNCTION pi14_fixture.current_context(),pi14_private.allowed(uuid,uuid,text,text,text,text),
@@ -81,6 +97,7 @@ CREATE POLICY rpc_corrector_review_records ON pi1_memory_rpc_control_v1.review_r
 -- The ONLY table this role may change. Not DELETE: a correction is never removed by use.
 GRANT SELECT, INSERT, UPDATE (state,withdrawn_at,withdrawn_by_record_id) ON pi1_memory_rpc_control_v1.corrections
   TO pi1_memory_rpc_corrector_v1;
+GRANT SELECT, INSERT ON pi1_memory_rpc_control_v1.guess_links TO pi1_memory_rpc_corrector_v1; -- Never changed or deleted.
 
 -- Correcting is permitted by an explicit 'correct' Grant on the memory's scope (nobody has it by default).
 CREATE FUNCTION pi1_memory_rpc_private_v1.may_correct(o uuid,rid uuid) RETURNS boolean
@@ -142,6 +159,68 @@ $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.correction_applies(pi1_memory_rpc_control_v1.corrections) OWNER TO pi1_memory_rpc_corrector_v1;
 REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.correction_applies(pi1_memory_rpc_control_v1.corrections) FROM PUBLIC;
 
+-- When the user's own "no" to an AI GUESS holds directly: rejected in review, or negated by their words (a correction about
+-- a guess version that still applies). NULL otherwise. Never through another link: a link points at the original "no".
+CREATE FUNCTION pi1_memory_rpc_private_v1.guess_no_at(o uuid,rid uuid) RETURNS timestamptz
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+  SELECT CASE WHEN i.lifecycle_state='rejected' THEN
+      (SELECT v.reviewed_at FROM pi1_memory_rpc_control_v1.review_records v
+        WHERE (v.owner_id,v.record_id,v.version)=(o,rid,i.current_version) AND v.decision='reject'
+          AND EXISTS (SELECT 1 FROM pi14_core.revisions r WHERE (r.owner_id,r.record_id,r.version)=(o,rid,i.current_version)
+            AND r.assertion_basis<>'user_stated'))
+    ELSE (SELECT min(x.made_at) FROM pi1_memory_rpc_control_v1.corrections x
+      WHERE (x.owner_id,x.about_record_id)=(o,rid) AND pi1_memory_rpc_private_v1.correction_applies(x)
+        AND EXISTS (SELECT 1 FROM pi14_core.revisions r WHERE (r.owner_id,r.record_id,r.version)=(o,rid,x.about_version)
+          AND r.assertion_basis<>'user_stated')) END
+  FROM pi14_core.items i WHERE (i.owner_id,i.record_id)=(o,rid)
+$$;
+ALTER FUNCTION pi1_memory_rpc_private_v1.guess_no_at(uuid,uuid) OWNER TO pi1_memory_rpc_corrector_v1;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.guess_no_at(uuid,uuid) FROM PUBLIC;
+
+-- Does "the same as one you said no to" still hold? While the linked guess waits for review, the user's no to the earlier
+-- guess holds, and the user has not confirmed the linked guess themselves since that no (their later decision wins; a link
+-- is only the partner's judgement, so its own time does not count).
+CREATE FUNCTION pi1_memory_rpc_private_v1.link_holds(l pi1_memory_rpc_control_v1.guess_links) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+  SELECT EXISTS (SELECT 1 FROM pi14_core.items i WHERE (i.owner_id,i.record_id)=(l.owner_id,l.record_id) AND i.lifecycle_state='candidate')
+    AND pi1_memory_rpc_private_v1.guess_no_at(l.owner_id,l.same_as_record_id) IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM pi1_memory_rpc_control_v1.review_records v WHERE (v.owner_id,v.record_id)=(l.owner_id,l.record_id)
+      AND v.decision='confirm' AND v.reviewed_at>pi1_memory_rpc_private_v1.guess_no_at(l.owner_id,l.same_as_record_id))
+$$;
+ALTER FUNCTION pi1_memory_rpc_private_v1.link_holds(pi1_memory_rpc_control_v1.guess_links) OWNER TO pi1_memory_rpc_corrector_v1;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.link_holds(pi1_memory_rpc_control_v1.guess_links) FROM PUBLIC;
+
+-- Earlier guesses the user said no to that a guess waiting for review repeats WORD FOR WORD (same scope, domain, kind, title
+-- and payload as the earlier guess's current version or a version their no was about), not linked already, and not
+-- confirmed by the user since their no. Mechanical, so no judgement is needed; at most 20 are told.
+CREATE FUNCTION pi1_memory_rpc_private_v1.repeats(o uuid,rid uuid) RETURNS TABLE(same_as_record_id uuid)
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+  SELECT d.record_id FROM pi14_core.items g
+    JOIN pi14_core.revisions gr ON (g.owner_id,g.record_id,g.current_version,g.current_revision_id)=(gr.owner_id,gr.record_id,gr.version,gr.revision_id)
+    JOIN pi14_core.items d ON d.owner_id=g.owner_id AND d.record_id<>g.record_id
+    CROSS JOIN LATERAL (SELECT pi1_memory_rpc_private_v1.guess_no_at(o,d.record_id) AS at) n
+  WHERE (g.owner_id,g.record_id)=(o,rid) AND g.lifecycle_state='candidate' AND gr.assertion_basis<>'user_stated' AND n.at IS NOT NULL
+    AND EXISTS (SELECT 1 FROM pi14_core.revisions dr WHERE (dr.owner_id,dr.record_id)=(o,d.record_id)
+      AND (dr.scope_id,dr.domain,dr.kind,dr.title,dr.payload) IS NOT DISTINCT FROM (gr.scope_id,gr.domain,gr.kind,gr.title,gr.payload)
+      AND (dr.version=d.current_version OR EXISTS (SELECT 1 FROM pi1_memory_rpc_control_v1.corrections x
+        WHERE (x.owner_id,x.about_record_id,x.about_version)=(o,d.record_id,dr.version) AND pi1_memory_rpc_private_v1.correction_applies(x))))
+    AND NOT EXISTS (SELECT 1 FROM pi1_memory_rpc_control_v1.guess_links l WHERE (l.owner_id,l.record_id,l.same_as_record_id)=(o,rid,d.record_id))
+    AND NOT EXISTS (SELECT 1 FROM pi1_memory_rpc_control_v1.review_records v WHERE (v.owner_id,v.record_id)=(o,rid)
+      AND v.decision='confirm' AND v.reviewed_at>n.at)
+  ORDER BY d.record_id LIMIT 20
+$$;
+ALTER FUNCTION pi1_memory_rpc_private_v1.repeats(uuid,uuid) OWNER TO pi1_memory_rpc_corrector_v1;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.repeats(uuid,uuid) FROM PUBLIC;
+
+-- Is this guess the same as one you said no to (linked and holding, or repeated word for word)?
+CREATE FUNCTION pi1_memory_rpc_private_v1.said_no_before(o uuid,rid uuid) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+  SELECT EXISTS (SELECT 1 FROM pi1_memory_rpc_control_v1.guess_links l WHERE (l.owner_id,l.record_id)=(o,rid) AND pi1_memory_rpc_private_v1.link_holds(l))
+    OR EXISTS (SELECT 1 FROM pi1_memory_rpc_private_v1.repeats(o,rid))
+$$;
+ALTER FUNCTION pi1_memory_rpc_private_v1.said_no_before(uuid,uuid) OWNER TO pi1_memory_rpc_corrector_v1;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.said_no_before(uuid,uuid) FROM PUBLIC;
+
 -- The real "is this still a basis?" behind every surface that hands out memories (replacing the meaning overlay's stub; its
 -- EXECUTE grants to the meaning and timely roles stay). Told with every memory handed out, WITHOUT the 'correct' Grant:
 -- hiding it would let a negated memory be used as a basis. 'correct' still gates negating and reading the history.
@@ -149,7 +228,8 @@ REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.correction_applies(pi1_memory_r
 CREATE OR REPLACE FUNCTION pi1_memory_rpc_private_v1.standing(o uuid,rid uuid) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
   SELECT CASE WHEN EXISTS (SELECT 1 FROM pi1_memory_rpc_control_v1.corrections x
-    WHERE (x.owner_id,x.about_record_id)=(o,rid) AND pi1_memory_rpc_private_v1.correction_applies(x)) THEN 'negated' ELSE 'basis' END
+    WHERE (x.owner_id,x.about_record_id)=(o,rid) AND pi1_memory_rpc_private_v1.correction_applies(x))
+    OR pi1_memory_rpc_private_v1.said_no_before(o,rid) THEN 'negated' ELSE 'basis' END
 $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.standing(uuid,uuid) OWNER TO pi1_memory_rpc_corrector_v1;
 REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.standing(uuid,uuid) FROM PUBLIC;
@@ -171,6 +251,43 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
       AND (pi1_memory_rpc_private_v1.recallable(c.owner_id,c.withdrawn_by_record_id)).basis IS NOT NULL THEN c.withdrawn_by_record_id END)
 $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.correction_document(pi1_memory_rpc_control_v1.corrections) OWNER TO pi1_memory_rpc_corrector_v1;
+
+CREATE FUNCTION pi1_memory_rpc_private_v1.link_document(l pi1_memory_rpc_control_v1.guess_links) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+  SELECT jsonb_build_object('link_id',l.link_id,'record_id',l.record_id,'record_version',l.record_version,
+    'same_as_record_id',l.same_as_record_id,'made_at',to_char(l.made_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'holds',pi1_memory_rpc_private_v1.link_holds(l))
+$$;
+ALTER FUNCTION pi1_memory_rpc_private_v1.link_document(pi1_memory_rpc_control_v1.guess_links) OWNER TO pi1_memory_rpc_corrector_v1;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.link_document(pi1_memory_rpc_control_v1.guess_links) FROM PUBLIC;
+
+-- Readable by the caller now (own, 'read' allowed), whatever its state.
+CREATE FUNCTION pi1_memory_rpc_private_v1.readable(o uuid,rid uuid) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+  SELECT coalesce((SELECT pi14_private.allowed(o,i.scope_id,'read',i.domain,i.kind,i.sensitivity)
+    FROM pi14_core.items i WHERE i.owner_id=o AND i.record_id=rid),false)
+$$;
+ALTER FUNCTION pi1_memory_rpc_private_v1.readable(uuid,uuid) OWNER TO pi1_memory_rpc_corrector_v1;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.readable(uuid,uuid) FROM PUBLIC;
+
+-- What a guess is the same as (correction-local.3), told with its story: links first (oldest first), then word-for-word
+-- repeats. An earlier guess the caller cannot read now is not pointed to (record_id null), but still counts.
+CREATE FUNCTION pi1_memory_rpc_private_v1.same_as_document(o uuid,rid uuid) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+  SELECT coalesce((SELECT jsonb_agg(e ORDER BY k) FROM (
+      SELECT jsonb_build_object('record_id',CASE WHEN pi1_memory_rpc_private_v1.readable(o,l.same_as_record_id) THEN l.same_as_record_id END,
+        'link_id',l.link_id,'made_at',to_char(l.made_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+        'holds',pi1_memory_rpc_private_v1.link_holds(l)) AS e,
+        '0'||to_char(date_trunc('milliseconds',l.made_at) AT TIME ZONE 'UTC','YYYYMMDDHH24MISSMS')||l.link_id::text AS k
+      FROM pi1_memory_rpc_control_v1.guess_links l WHERE (l.owner_id,l.record_id)=(o,rid)
+      UNION ALL
+      SELECT jsonb_build_object('record_id',CASE WHEN pi1_memory_rpc_private_v1.readable(o,x.same_as_record_id) THEN x.same_as_record_id END,
+        'link_id',NULL,'made_at',NULL,'holds',true),'1'||x.same_as_record_id::text
+      FROM pi1_memory_rpc_private_v1.repeats(o,rid) x) y),'[]'::jsonb)
+$$;
+ALTER FUNCTION pi1_memory_rpc_private_v1.same_as_document(uuid,uuid) OWNER TO pi1_memory_rpc_corrector_v1;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.same_as_document(uuid,uuid) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.correction_document(pi1_memory_rpc_control_v1.corrections) FROM PUBLIC;
 
 -- Defense-in-depth on the trusted gateway's JSONB; the context is checked by the UNCHANGED read validator.
@@ -179,7 +296,7 @@ LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $$
 DECLARE b jsonb:=r->'body';
 BEGIN
   IF pi1_memory_rpc_private_v1.keys(r,ARRAY['version','request_id','operation','context','body']) IS NOT TRUE
-    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'correction-local.2'
+    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'correction-local.3'
     OR NOT pi1_memory_rpc_private_v1.uuid_value(r->'request_id')
     OR jsonb_typeof(r->'operation') IS DISTINCT FROM 'string'
     OR jsonb_typeof(b) IS DISTINCT FROM 'object'
@@ -193,6 +310,11 @@ BEGIN
         AND pi1_memory_rpc_private_v1.uuid_value(b->'correction_id') AND pi1_memory_rpc_private_v1.uuid_value(b->'about_record_id')
         AND jsonb_typeof(b->'version')='number' AND (b->>'version') ~ '^[1-9][0-9]{0,8}$'
         AND pi1_memory_rpc_private_v1.uuid_value(b->'said_record_id');
+    WHEN 'correction.same' THEN
+      RETURN pi1_memory_rpc_private_v1.keys(b,ARRAY['link_id','record_id','version','same_as_record_id'])
+        AND pi1_memory_rpc_private_v1.uuid_value(b->'link_id') AND pi1_memory_rpc_private_v1.uuid_value(b->'record_id')
+        AND jsonb_typeof(b->'version')='number' AND (b->>'version') ~ '^[1-9][0-9]{0,8}$'
+        AND pi1_memory_rpc_private_v1.uuid_value(b->'same_as_record_id') AND b->>'record_id'<>b->>'same_as_record_id';
     WHEN 'correction.withdraw' THEN
       RETURN pi1_memory_rpc_private_v1.keys(b,ARRAY['correction_id','said_record_id'])
         AND pi1_memory_rpc_private_v1.uuid_value(b->'correction_id') AND pi1_memory_rpc_private_v1.uuid_value(b->'said_record_id');
@@ -229,7 +351,7 @@ CREATE FUNCTION pi1_memory_rpc_private_v1.apply_correction(p_request jsonb) RETU
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE ctx pi14_fixture.bindings; o uuid; b jsonb:=p_request->'body'; op text:=p_request->>'operation';
   cid uuid; now3 timestamptz; rid uuid; rc record; cr record; said_at timestamptz; created boolean;
-  c pi1_memory_rpc_control_v1.corrections; result jsonb:='[]'::jsonb; e jsonb;
+  c pi1_memory_rpc_control_v1.corrections; l pi1_memory_rpc_control_v1.guess_links; result jsonb:='[]'::jsonb; e jsonb;
 BEGIN
   ctx:=pi14_fixture.current_context();
   IF ctx.owner_id IS NULL THEN RAISE EXCEPTION 'MEMORY_RPC_UNAUTHENTICATED'; END IF;
@@ -277,6 +399,43 @@ BEGIN
     RETURN jsonb_build_object('correction',pi1_memory_rpc_private_v1.correction_document(c),'created',created);
   END IF;
 
+  IF op='correction.same' THEN
+    -- "This guess is the same as one you said no to" (correction-local.3). The partner's judgement; it can only make the
+    -- guess negated (never a basis), changes no memory, and is never deleted.
+    rid:=(b->>'record_id')::uuid;
+    SELECT * INTO rc FROM pi1_memory_rpc_private_v1.pending_guess(o,rid);
+    IF NOT FOUND OR rc.basis IS NULL THEN RAISE EXCEPTION 'MEMORY_RPC_NOT_FOUND'; END IF; -- Only a guess still waiting.
+    IF NOT pi1_memory_rpc_private_v1.may_correct(o,rid) THEN RAISE EXCEPTION 'MEMORY_RPC_FORBIDDEN'; END IF;
+    IF (SELECT i.current_version FROM pi14_core.items i WHERE (i.owner_id,i.record_id)=(o,rid)) IS DISTINCT FROM (b->>'version')::integer THEN
+      RAISE EXCEPTION 'MEMORY_RPC_VERSION_CONFLICT';
+    END IF;
+    -- The earlier one: yours, readable, and a guess you said no to yourself (not through another link).
+    IF NOT pi1_memory_rpc_private_v1.readable(o,(b->>'same_as_record_id')::uuid) THEN RAISE EXCEPTION 'MEMORY_RPC_NOT_FOUND'; END IF;
+    IF NOT pi1_memory_rpc_private_v1.may_correct(o,(b->>'same_as_record_id')::uuid)
+      OR pi1_memory_rpc_private_v1.guess_no_at(o,(b->>'same_as_record_id')::uuid) IS NULL THEN RAISE EXCEPTION 'MEMORY_RPC_FORBIDDEN'; END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended('pi1_memory_rpc_corrector_v1:'||o::text||':'||rid::text,0));
+    SELECT * INTO l FROM pi1_memory_rpc_control_v1.guess_links x WHERE (x.owner_id,x.link_id)=(o,(b->>'link_id')::uuid);
+    IF FOUND THEN
+      IF (l.record_id,l.record_version,l.same_as_record_id) IS DISTINCT FROM (rid,(b->>'version')::integer,(b->>'same_as_record_id')::uuid) THEN
+        RAISE EXCEPTION 'MEMORY_RPC_VERSION_CONFLICT';
+      END IF;
+      created:=false;
+    ELSE
+      IF EXISTS (SELECT 1 FROM pi1_memory_rpc_control_v1.guess_links x WHERE (x.owner_id,x.record_id,x.same_as_record_id)=(o,rid,(b->>'same_as_record_id')::uuid))
+        OR (SELECT count(*) FROM pi1_memory_rpc_control_v1.guess_links x WHERE (x.owner_id,x.record_id)=(o,rid))>=20 THEN
+        RAISE EXCEPTION 'MEMORY_RPC_VERSION_CONFLICT'; -- Already linked; or the storage bound (20 per guess).
+      END IF;
+      IF EXISTS (SELECT 1 FROM pi1_memory_rpc_control_v1.review_records v WHERE (v.owner_id,v.record_id)=(o,rid) AND v.decision='confirm'
+        AND v.reviewed_at>pi1_memory_rpc_private_v1.guess_no_at(o,(b->>'same_as_record_id')::uuid)) THEN
+        RAISE EXCEPTION 'MEMORY_RPC_FORBIDDEN'; -- You confirmed this guess yourself after your no: your later decision.
+      END IF;
+      INSERT INTO pi1_memory_rpc_control_v1.guess_links VALUES (o,(b->>'link_id')::uuid,rid,(b->>'version')::integer,
+        (b->>'same_as_record_id')::uuid,now3,cid) RETURNING * INTO l;
+      created:=true;
+    END IF;
+    RETURN jsonb_build_object('link',pi1_memory_rpc_private_v1.link_document(l),'created',created);
+  END IF;
+
   IF op='correction.withdraw' THEN
     -- The user changed their mind again, in their own words said AFTER the negation. Both stay in the history.
     SELECT * INTO c FROM pi1_memory_rpc_control_v1.corrections x WHERE (x.owner_id,x.correction_id)=(o,(b->>'correction_id')::uuid) FOR UPDATE;
@@ -300,7 +459,9 @@ BEGIN
       IF NOT FOUND OR cr.version IS NULL THEN RAISE EXCEPTION 'MEMORY_RPC_NOT_FOUND'; END IF;
       result:=result||jsonb_build_array(jsonb_build_object('record_id',rid,'version',cr.version,
         'standing',CASE WHEN cr.rejected_at IS NOT NULL OR EXISTS (SELECT 1 FROM pi1_memory_rpc_control_v1.corrections x
-          WHERE (x.owner_id,x.about_record_id)=(o,rid) AND pi1_memory_rpc_private_v1.correction_applies(x)) THEN 'negated' ELSE 'basis' END,
+          WHERE (x.owner_id,x.about_record_id)=(o,rid) AND pi1_memory_rpc_private_v1.correction_applies(x))
+          OR pi1_memory_rpc_private_v1.said_no_before(o,rid) THEN 'negated' ELSE 'basis' END,
+        'same_as',pi1_memory_rpc_private_v1.same_as_document(o,rid),
         'rejected_at',CASE WHEN cr.rejected_at IS NULL THEN NULL ELSE to_char(cr.rejected_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END,
         'corrections',(SELECT coalesce(jsonb_agg(pi1_memory_rpc_private_v1.correction_document(x) ORDER BY date_trunc('milliseconds',x.made_at),x.correction_id),'[]'::jsonb)
           FROM pi1_memory_rpc_control_v1.corrections x WHERE (x.owner_id,x.about_record_id)=(o,rid))));
@@ -358,13 +519,13 @@ BEGIN
     OR current_setting('transaction_isolation')<>'read committed' THEN RAISE EXCEPTION 'MEMORY_RPC_CALLER_REQUIRED'; END IF;
   IF p_profile IS DISTINCT FROM 'supabase-https-rpc-correction.local-0-candidate'
     OR octet_length(p_request::text)>65536 OR pi1_memory_rpc_private_v1.valid_correction_request(p_request) IS NOT TRUE THEN
-    RETURN jsonb_build_object('version','correction-local.2','request_id',NULL,'operation',NULL,'status','error',
+    RETURN jsonb_build_object('version','correction-local.3','request_id',NULL,'operation',NULL,'status','error',
       'error',jsonb_build_object('code','INVALID_REQUEST','retryable',false));
   END IF;
   BEGIN -- Subtransaction: any known failure undoes bindings and changes together.
     expires:=pi1_memory_rpc_private_v1.bind_caller(p_identity,p_request->'context');
     out:=pi1_memory_rpc_private_v1.apply_correction(p_request);
-    result:=jsonb_build_object('version','correction-local.2','request_id',p_request->'request_id','operation',p_request->>'operation',
+    result:=jsonb_build_object('version','correction-local.3','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','ok','data',out);
     IF NOT pi1_memory_rpc_private_v1.client_valid() OR expires<=extract(epoch FROM clock_timestamp()) THEN RAISE EXCEPTION 'MEMORY_RPC_UNAUTHENTICATED'; END IF;
     DELETE FROM pi1_memory_rpc_control_v1.bound_clients WHERE backend_pid=pg_backend_pid() AND transaction_id=pg_current_xact_id() AND session_login=session_user;
@@ -387,7 +548,7 @@ BEGIN
       WHEN error_message='MEMORY_RPC_VERSION_CONFLICT' THEN 'VERSION_CONFLICT'
       WHEN error_message='MEMORY_RPC_INTEGRITY_ERROR' THEN 'INTEGRITY_ERROR'
       ELSE 'UNAVAILABLE' END;
-    RETURN jsonb_build_object('version','correction-local.2','request_id',p_request->'request_id','operation',p_request->>'operation',
+    RETURN jsonb_build_object('version','correction-local.3','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','error','error',jsonb_build_object('code',public_code,'retryable',public_code='UNAVAILABLE'));
   END;
 END $$;
@@ -405,7 +566,10 @@ REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.apply_correction(jsonb),pi1_mem
 GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.valid_correction_request(jsonb),
   pi1_memory_rpc_private_v1.apply_correction(jsonb) TO pi1_memory_rpc_executor_v1;
 GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.may_correct(uuid,uuid),pi1_memory_rpc_private_v1.correctable(uuid,uuid),
-  pi1_memory_rpc_private_v1.pending_guess(uuid,uuid),
+  pi1_memory_rpc_private_v1.pending_guess(uuid,uuid),pi1_memory_rpc_private_v1.guess_no_at(uuid,uuid),
+  pi1_memory_rpc_private_v1.link_holds(pi1_memory_rpc_control_v1.guess_links),pi1_memory_rpc_private_v1.repeats(uuid,uuid),
+  pi1_memory_rpc_private_v1.said_no_before(uuid,uuid),pi1_memory_rpc_private_v1.link_document(pi1_memory_rpc_control_v1.guess_links),
+  pi1_memory_rpc_private_v1.same_as_document(uuid,uuid),pi1_memory_rpc_private_v1.readable(uuid,uuid),
   pi1_memory_rpc_private_v1.correction_applies(pi1_memory_rpc_control_v1.corrections),
   pi1_memory_rpc_private_v1.correction_document(pi1_memory_rpc_control_v1.corrections),
   pi1_memory_rpc_private_v1.correcting_words(uuid,uuid) TO pi1_memory_rpc_corrector_v1;

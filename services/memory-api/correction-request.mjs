@@ -1,23 +1,27 @@
 /**
- * Local surface 'correction-local.2' ("you corrected it"), OUTSIDE Memory API 0.1. Strict request decoding and exchange
+ * Local surface 'correction-local.3' ("you corrected it"), OUTSIDE Memory API 0.1. Strict request decoding and exchange
  * validation for the correction backend. Not a contract, schema or public API.
  * correction-local.1 adds correction.rejected: what the user rejected in review, told in full (the guess as it was, when
  * it was rejected, marked negated). Never a basis and never re-proposed, but not concealed either.
  * correction-local.2 ("不是" in chat counts too, user choice `guess_from_chat`): an AI guess still waiting for review may be
  * negated by the user's later words; such a negation says so (about_guess) and may still apply to a later rewording of
  * the guess. A negation of the user's own words still binds exactly the version it negated.
+ * correction-local.3 ("说过不是的，别换个说法再来", user choice `no_repeat_denied_guess`): a guess waiting for review that is the
+ * same as one the user said no to is negated too -- word for word automatically, otherwise when the partner records
+ * correction.same. Each story tells what the guess is the same as (same_as); a link never makes anything a basis.
  * A negation never hides or deletes anything: it only says a memory is no longer a basis for judgement, and the whole
  * story (what was negated, by which words, when, and any withdrawal) stays remembered and may be told.
  */
 import { decodeRawJson } from '../../contracts/memory-api/raw-json/decode.mjs';
 import { validateRequest, validateResponse } from '../../contracts/memory-api/validate.mjs';
 
-export const CORRECTION_VERSION = 'correction-local.2';
+export const CORRECTION_VERSION = 'correction-local.3';
 export const CORRECTION_OPERATIONS = Object.freeze(['correction.record', 'correction.withdraw', 'correction.of', 'correction.list',
-  'correction.rejected']);
+  'correction.rejected', 'correction.same']);
 export const CORRECTION_ERRORS = Object.freeze(['INVALID_REQUEST', 'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND',
   'VERSION_CONFLICT', 'UNAVAILABLE', 'INTEGRITY_ERROR']);
-export const CORRECTION_LIMITS = Object.freeze({ request_bytes: 16384, of_max: 20, list_max: 20, per_memory_max: 20, rejected_max: 20 });
+export const CORRECTION_LIMITS = Object.freeze({ request_bytes: 16384, of_max: 20, list_max: 20, per_memory_max: 20, rejected_max: 20,
+  links_max: 20, repeats_max: 20 });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const UTC = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 const uuid = v => typeof v === 'string' && UUID.test(v);
@@ -50,6 +54,9 @@ export function validateCorrectionRequest(r) {
     case 'correction.record':
       return plain(b, ['correction_id', 'about_record_id', 'version', 'said_record_id']) && uuid(b.correction_id)
         && uuid(b.about_record_id) && version(b.version) && uuid(b.said_record_id);
+    case 'correction.same':
+      return plain(b, ['link_id', 'record_id', 'version', 'same_as_record_id']) && uuid(b.link_id) && uuid(b.record_id)
+        && version(b.version) && uuid(b.same_as_record_id) && b.record_id !== b.same_as_record_id;
     case 'correction.withdraw':
       return plain(b, ['correction_id', 'said_record_id']) && uuid(b.correction_id) && uuid(b.said_record_id);
     case 'correction.of':
@@ -84,16 +91,33 @@ const ordered = (xs, newestFirst) => xs.every((c, i) => i === 0 || (newestFirst
   ? xs[i - 1].made_at > c.made_at || (xs[i - 1].made_at === c.made_at && xs[i - 1].correction_id < c.correction_id)
   : xs[i - 1].made_at < c.made_at || (xs[i - 1].made_at === c.made_at && xs[i - 1].correction_id < c.correction_id)));
 
+const linkDoc = l => plain(l, ['link_id', 'record_id', 'record_version', 'same_as_record_id', 'made_at', 'holds'])
+  && uuid(l.link_id) && uuid(l.record_id) && version(l.record_version) && uuid(l.same_as_record_id) && utc(l.made_at)
+  && typeof l.holds === 'boolean' && l.record_id !== l.same_as_record_id;
+// What a guess is the same as: links (link_id + made_at), oldest first, then word-for-word repeats (which always hold).
+const sameEntry = e => plain(e, ['record_id', 'link_id', 'made_at', 'holds']) && nullable(e.record_id, uuid)
+  && nullable(e.link_id, uuid) && nullable(e.made_at, utc) && typeof e.holds === 'boolean'
+  && (e.link_id === null) === (e.made_at === null) && (e.link_id !== null || e.holds);
+function sameAs(xs, id) {
+  if (!list(xs, CORRECTION_LIMITS.links_max + CORRECTION_LIMITS.repeats_max, sameEntry)) return false;
+  const links = xs.filter(e => e.link_id !== null), repeats = xs.filter(e => e.link_id === null);
+  const known = xs.map(e => e.record_id).filter(r => r !== null);
+  return xs.every((e, i) => i === 0 || e.link_id === null || xs[i - 1].link_id !== null) // Links before repeats.
+    && links.length <= CORRECTION_LIMITS.links_max && repeats.length <= CORRECTION_LIMITS.repeats_max
+    && new Set(links.map(e => e.link_id)).size === links.length && !known.includes(id) && new Set(known).size === known.length
+    && links.every((e, i) => i === 0 || links[i - 1].made_at < e.made_at || (links[i - 1].made_at === e.made_at && links[i - 1].link_id < e.link_id));
+}
+
 function story(s, id) {
-  if (!plain(s, ['record_id', 'version', 'standing', 'rejected_at', 'corrections']) || s.record_id !== id || !version(s.version)
+  if (!plain(s, ['record_id', 'version', 'standing', 'rejected_at', 'corrections', 'same_as']) || s.record_id !== id || !version(s.version)
     || !['basis', 'negated'].includes(s.standing) || !nullable(s.rejected_at, utc)
-    || !list(s.corrections, CORRECTION_LIMITS.per_memory_max, correctionDoc)) return false;
+    || !list(s.corrections, CORRECTION_LIMITS.per_memory_max, correctionDoc) || !sameAs(s.same_as, id)) return false;
   return s.corrections.every(c => c.about_record_id === id && c.about_version <= s.version
     // Only a "不是" to a guess may still apply to a later version (a rewording while it waits for review).
     && (!c.applies || c.about_version === s.version || c.about_guess))
     && new Set(s.corrections.map(c => c.correction_id)).size === s.corrections.length && ordered(s.corrections, false)
     // A memory is a basis unless the user negated it: an applying correction, or a rejection in review.
-    && (s.standing === 'negated') === (s.rejected_at !== null || s.corrections.some(c => c.applies));
+    && (s.standing === 'negated') === (s.rejected_at !== null || s.corrections.some(c => c.applies) || s.same_as.some(e => e.holds));
 }
 
 // A rejected guess, told in full: the memory exactly as the UNCHANGED 0.1 validator accepts a knowledge.get item, still
@@ -125,6 +149,10 @@ export function validateCorrectionExchange(request, reply) {
         && d.correction.about_version === b.version && (d.created ? d.correction.state === 'on' : true) // A resend tells the truth.
         && d.correction.applies === (d.correction.state === 'on')
         && d.correction.said_record_id === b.said_record_id;
+    case 'correction.same':
+      return plain(d, ['link', 'created']) && typeof d.created === 'boolean' && linkDoc(d.link) && d.link.link_id === b.link_id
+        && d.link.record_id === b.record_id && d.link.record_version === b.version && d.link.same_as_record_id === b.same_as_record_id
+        && (!d.created || d.link.holds); // A new link holds: you said no, and have not confirmed it since.
     case 'correction.withdraw':
       return plain(d, ['correction', 'changed']) && typeof d.changed === 'boolean' && correctionDoc(d.correction)
         && d.correction.correction_id === b.correction_id && d.correction.state === 'withdrawn'

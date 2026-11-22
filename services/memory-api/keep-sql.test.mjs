@@ -113,7 +113,8 @@ async function snapshot() {
 }
 const lived = ['pi16_core.revision_metadata', 'pi1_memory_rpc_control_v1.review_records', 'pi1_memory_rpc_control_v1.revision_reasons',
   'pi1_memory_rpc_control_v1.tensions', 'pi1_memory_rpc_control_v1.moments', 'pi1_memory_rpc_control_v1.moment_about',
-  'pi1_memory_rpc_control_v1.moment_reactions', 'pi1_memory_rpc_control_v1.timely_quiets', 'pi1_memory_rpc_control_v1.corrections'];
+  'pi1_memory_rpc_control_v1.moment_reactions', 'pi1_memory_rpc_control_v1.timely_quiets', 'pi1_memory_rpc_control_v1.corrections',
+  'pi1_memory_rpc_control_v1.guess_links'];
 let story; // One small shared life: a memory, the words that negated it, and the correction.
 before(async () => {
   db = await start();
@@ -128,6 +129,12 @@ before(async () => {
   const meh = await save(w, said('你说过：这家外卖味道一般', { words: '这家外卖味道一般' }, at));
   const forget = await save(w, said('你说过：忘了外卖那件事吧', { words: '忘了外卖那件事吧' }, at));
   const made = await run(call, negate(meh, forget));
+  // A guess you said no to, and the same guess said differently, linked (correction-local.3).
+  const guessOf = t => said(t, { guess: t }, null, { kind: 'preference', claimed_basis: 'inferred' });
+  const early = await save(w, guessOf('推测：你不爱早起'));
+  await run(call, negate(early, await save(w, said('你说过：不是', { words: '不是' }, at))));
+  const later = await save(w, guessOf('推测：你早上起不来'));
+  await run(call, cr('correction.same', { link_id: randomUUID(), record_id: later.record_id, version: 1, same_as_record_id: early.record_id }));
   story = { meh, forget, made };
 });
 after(async () => { if (db) await db.close(); assert.equal(networkDenials(), 0); console.log('KEEP_SQL_NETWORK_DENIALS 0'); });
@@ -166,7 +173,7 @@ test('KP02 no wholesale wipe either: TRUNCATE (with CASCADE), the account row, a
 
 test('KP03 what was lived through together is never deleted; numbers derived from memory may be rebuilt', async () => {
   const before = await snapshot();
-  assert.equal(before['pi1_memory_rpc_control_v1.corrections'], 1);
+  assert.deepEqual([before['pi1_memory_rpc_control_v1.corrections'], before['pi1_memory_rpc_control_v1.guess_links']], [2, 1]);
   assert(before['pi16_core.revision_metadata'] > 0);
   for (const t of lived) { await refused(`DELETE FROM ${t}`); await refused(`TRUNCATE ${t} CASCADE`); }
   assert.deepEqual(await snapshot(), before);

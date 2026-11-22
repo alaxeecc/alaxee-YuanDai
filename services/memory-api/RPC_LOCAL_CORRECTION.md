@@ -1,4 +1,12 @@
-# 本地“你纠正过它”（correction-local.2）：测试用本地接口，不是 API 0.1 变更
+# 本地“你纠正过它”（correction-local.3）：测试用本地接口，不是 API 0.1 变更
+
+> **correction-local.3（用户选择“说过‘不是’的，别换个说法再来”，`no_repeat_denied_guess`）：** 它猜“你不爱早起”，你说了“不是”。过几天它又冒出一条**新的**猜测“你早上起不来”——意思一样，只是换了说法、换了一条记录。以前这条新猜测算全新的，可能又拿来问你一遍；现在它也算你说过“不是”的那件事。
+> - **一字不差地重提，自己就认得出：** 新猜测和你说过“不是”（或在确认页面点过“拒绝”）的那条内容完全一样（同一范围、类别、标题和内容），直接标 `negated`，不用谁去标。
+> - **换了说法的，由伙伴标一句“这和那条是一回事”（`correction.same`）：** 标了之后，新猜测同样标 `negated`、照样列出、不能再给它添依据（[从抱怨里听出不喜欢](RPC_LOCAL_DISLIKE.md)的清单里也是）。这句标注只会让它更谨慎，永远不会让任何东西变成依据；什么记忆都不改，也不算一次确认；只会新增，不能修改或删除（[守护](RPC_LOCAL_KEEP.md)也管它）。
+> - **只能指向你亲口的“不是”：** 被指向的那条必须是你自己否定过（聊天里说“不是”，或确认页面拒绝）的猜测；不能指向另一条“是一回事”的标注，也不能指向你自己的话；只有还在等你确认的猜测才能被标。
+> - **只有你能放开：** 你后来的话撤回了那句“不是”；或者你在说“不是”**之后**自己在确认页面对新猜测点了“对”（你后来的决定）——这时也不能再新标“是一回事”来推翻你。在说“不是”**之前**确认过的，之后换个说法再等确认时，你的“不是”是更晚的话，标了照样算。
+> - **每条记忆的经过多一个 `same_as`：** 写明它和哪些你说过“不是”的猜测是一回事（标注在前、按时间先后；一字不差的重提在后）、现在还算不算；你现在看不到的那条不给 id，但照样算。设备逐条核对：标成依据却有还算数的“是一回事”、一字不差的重提却说不算、同一条列两次，都当伪造。版本号升为 .3，旧版本请求设备和数据库都拒收。
+> - **还要靠将来的模型：** 判断“你早上起不来”和“你不爱早起”是不是一回事，是模型的分寸，目前没有接入；这里只保证标下之后处处算数。一字不差以外的“像不像”不写死。
 
 > **correction-local.2（用户选择“聊天里说‘不是’也算数”，`guess_from_chat`）：** 以前，你对它**还没确认**的猜测说不，只能在确认页面点“拒绝”。现在聊天里随口一句也算：它猜“你好像不爱早起”，你说“不是，我其实挺喜欢早起的”，这句话（你的原话）就能否定这个猜测。
 > - **是否定，不是拒绝：** 猜测还是“待确认”，什么都不删、不改，确认记录也不多一条；它只是被标成 `negated`，不再当依据，照样列出（[从抱怨里听出不喜欢](RPC_LOCAL_DISLIKE.md)的清单里也是，而且不能再给它添依据）。
@@ -42,13 +50,14 @@
 
 底层数据库有一个“墓碑化／删除”机制（尚未开放）。此前几个单元的文档把它叫作“忘记”（“忘记就真的忘记”），**这个叫法是错的，已改正**：“忘了”是纠正，什么都不删。**用户已决定不提供“彻底抹掉”**（连误存的密码也不删）：[keep-local.0](RPC_LOCAL_KEEP.md) 守护让数据库拒绝任何墓碑化和删除。本叠加层原有的“被抹掉时纠正随之删除／去掉链接”的触发器、只负责清除的独立角色和级联／置空外键已在后续单元拿掉；CR08 现在验证：就算墓碑化，纠正连同否定的话、撤回的话的链接都还在，被引用的记忆删不掉，清除角色也不存在。
 
-## 4. 接口（本地，`correction-local.2`）
+## 4. 接口（本地，`correction-local.3`）
 
-请求格式：`{ version:'correction-local.2', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。correction-local.0 → .1 只新增 `correction.rejected`；.1 → .2 允许否定还在等确认的猜测，并给每条纠正加上 `about_guess`；带旧版本号的请求被拒绝（INVALID_REQUEST）。
+请求格式：`{ version:'correction-local.3', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。correction-local.0 → .1 只新增 `correction.rejected`；.1 → .2 允许否定还在等确认的猜测，并给每条纠正加上 `about_guess`；.2 → .3 新增 `correction.same`，每条经过多 `same_as`；带旧版本号的请求被拒绝（INVALID_REQUEST）。
 
 - `correction.record` `{ correction_id, about_record_id, version, said_record_id }`：`correction_id` 由调用方选（重发安全）。返回 `{ correction, created }`。
 - `correction.withdraw` `{ correction_id, said_record_id }`：返回 `{ correction, changed }`。
-- `correction.of` `{ record_ids }`：1–20 个不重复的 id，按请求顺序返回 `{ records:[{ record_id, version, standing, rejected_at, corrections }] }`；任一条不可见：NOT_FOUND。
+- `correction.same` `{ link_id, record_id, version, same_as_record_id }`（.3）：`link_id` 由调用方选（重发安全；同一 id 换内容：VERSION_CONFLICT，不会悄悄替换）。`record_id` 必须是还在等确认、版本对得上的猜测（否则 NOT_FOUND／VERSION_CONFLICT）；`same_as_record_id` 必须是你能看到、你自己否定过的猜测，两条都要 `correct` 授权（否则 FORBIDDEN）；同一对标过一次、或一条猜测已有 20 条标注：VERSION_CONFLICT；你在“不是”之后自己确认过它：FORBIDDEN。返回 `{ link:{ link_id, record_id, record_version, same_as_record_id, made_at, holds }, created }`，新标的一定 `holds:true`。
+- `correction.of` `{ record_ids }`：1–20 个不重复的 id，按请求顺序返回 `{ records:[{ record_id, version, standing, rejected_at, corrections, same_as }] }`（`same_as` 每项 `{ record_id|null, link_id|null, made_at|null, holds }`，`link_id` 为空的是一字不差的重提，总是 `holds:true`）；任一条不可见：NOT_FOUND。
 - `correction.list` `{ limit }`：1–20。返回 `{ corrections }`。
 - `correction.rejected` `{ record_id|null, limit }`：limit 1–20。返回 `{ rejected:[{ record_id, version, standing:'negated', rejected_at, memory }] }`，`memory` 是未改动的 0.1 校验器接受的完整记录（`lifecycle_state:'rejected'`），最近拒绝的在前；给了 `record_id` 而那条不是你能看到的被拒绝推测：NOT_FOUND。需要 `correct` 和 `read` 授权（和查看完整经过相同）。
 - 纠正：`{ correction_id, about_record_id, about_version, about_guess, said_record_id, state:'on'|'withdrawn', applies, made_at, withdrawn_at, withdrawn_by_record_id }`。`about_guess` 为 `true` 时（否定的是 AI 猜测），猜测还在等确认时这条否定对之后的版本也生效。
@@ -57,7 +66,7 @@
 
 | 部分 | 文件 |
 |---|---|
-| 数据库叠加层 | [sql/correction-fixture.sql](sql/correction-fixture.sql)：`corrections`（无删除权限）、角色 `pi1_memory_rpc_corrector_v1`（只读审阅记录；.1 起也只读 scopes，并调用未改动的 `pi16_private.document` 组装完整记录）、`apply_correction`／`run_correction`／`correction_dispatch` |
+| 数据库叠加层 | [sql/correction-fixture.sql](sql/correction-fixture.sql)：`corrections`（无删除权限）、`guess_links`（.3，“是一回事”的标注，只能查和新增）、角色 `pi1_memory_rpc_corrector_v1`（只读审阅记录；.1 起也只读 scopes，并调用未改动的 `pi16_private.document` 组装完整记录）、`apply_correction`／`run_correction`／`correction_dispatch` |
 | 本地校验 | [correction-request.mjs](correction-request.mjs)：严格请求解码；回复校验逐条核对 `standing` 与 `applies`／拒绝时间是否一致；`correction.rejected` 的每条记录交给未改动的 0.1 校验器检查 |
 | 宿主侧后端 | [correction-rpc-backend.mjs](correction-rpc-backend.mjs)：由 timely 后端派生，传输防护相同 |
 | 测试 | [correction-rpc-sql.test.mjs](correction-rpc-sql.test.mjs)、[correction-sql-fixtures.mjs](correction-sql-fixtures.mjs)，通过 verify-sql 白名单运行 |
@@ -66,6 +75,7 @@
 
 ## 6. 验证
 
+- **“说过‘不是’的，别换个说法再来”（correction-local.3）：** CR01–CR16 **16/0／24485.481905ms**、DL01–DL08 **8/0／17035.545353ms**、KP01–KP05 **5/0／2901.328625ms**；同样加载纠正叠加层的其他套件全过：TO 10/0、BA 8/0、HU 5/0、PR 8/0、FB 5/0、GS 4/0（均 exit 0、清理确认、网络拒绝 0）。变异 40/42：剩下 2 个是等价变异（去掉“确认页面拒绝”里对“拒绝”的筛选——被拒绝的猜测当前版本上的审阅记录本来就只能是那次拒绝；设备把 `same_as` 改成可选字段——紧接着的取值检查照样拒收缺失的）。 CR10 原先逐字断言接口清单只有五项，已加上 `correction.same`，并检查标注表只能查和新增、谁都删不掉；CR09 新增：`same_as` 缺失、标成依据却有还算数的“是一回事”、一字不差的重提说不算、标注缺时间、指向自己、顺序不对、同一条列两次，以及新标注说不算或字段对不上请求，都当伪造，自己指向自己的请求发送前就被拒绝；CR16 新增（见顶部）；DL08 新增（换个说法、标了以后不能再添依据；一字不差地重提直接不能添）；KP 的共同经历里加了一条标注，删不掉。RC／TN／MO／MN／TM 五个套件不加载纠正叠加层（这几处“你否定过”在加载纠正层时由 CR11、CR13、CR14 覆盖），本单元和上一单元的改动都碰不到它们，按约定未重跑——上一单元说明里漏讲了这一点，这里补上。
 - **“聊天里说‘不是’也算数”（correction-local.2）：** CR01–CR15 **15/0／16476.189372ms**、DL01–DL07 **7/0／12563.623037ms**；同样加载纠正叠加层的套件全过：KP 5/0、TO 10/0、BA 8/0、HU 5/0、PR 8/0、FB 5/0、GS 4/0（均 exit 0、清理确认、网络拒绝 0）。变异 20/21：剩下 1 个是等价变异（去掉 `pending_guess` 的执行授权，但它归纠正角色所有，所有者本来就能执行；与同文件 `may_correct` 等的写法一致）。CR02、CR06 原先断言“没确认的猜测查不到／不能否定”，正是本单元改变的行为，已改写；CR09 新增：`about_guess` 缺失或不是真假值、否定你自己的话却对新版本生效，都当伪造，旧版本号直送数据库也被拒绝；CR15 新增（见顶部）。
 - **CR 套件：** Node v22.22.3、PostgreSQL 17.11（无 TCP，fsync on）。CR01–CR10 **10/0／7576.880314ms**，exit 0，清理确认，网络拒绝 0。
 - **变异测试：** 43 个临时变异检出 43 个，覆盖“能想起”、两侧授权、版本、早先的话、覆盖、条数上限、并发锁、本人原话、撤回、生效判断（状态／版本／被拒绝的话）、拒绝的推测、可见范围、排序、彻底抹掉、无删除权限、不能改写历史、角色边界、数据库自己的 id 检查、后端回复校验、默认关闭、请求校验。第一轮有 4 个未检出，都是测试缺口（两道授权检查互相掩护、20 条上限、数据库自己的重复 id 检查），已补测试（用一条只拒绝 `correct` 的 deny 授权把两侧分开；直连数据库重放）。另有一个变异写错了（在函数里执行 GRANT，权限不足时 PostgreSQL 只给警告，等于没改），已删除，不计入。
@@ -75,6 +85,8 @@
 
 ## 7. 如实说明
 
+- **“是不是一回事”要靠将来的模型（.3）：** 只有一字不差的重提是机械认出的；换了说法的，靠伙伴（将来的模型）调用 `correction.same` 标出，目前没有接入。标漏了，新猜测就还是一条普通的猜测；标错了，最多让它更谨慎（不当依据），你一句确认就放开。
+- **“一字不差”很窄：** 范围、领域、类别、标题、内容都要完全相同；多一个标点就不算，要靠标注。
 - **这是 API 0.1 之外的本地接口**，0.1 宿主和官方客户端都不支持；若要成为正式接口，需要单独的契约版本。
 - **“你否定过”随记忆一起给出：** 按意思找、合适时想起、问一句、你的反应和想起你说过的话（本地版本，CR14）（当时为 meaning-local.1／timely-local.1／tension-local.2／moment-local.1／recall-local.1；现为 .2／.2／.3／.2／.2，另带[语气](RPC_LOCAL_TONE.md) `tone`）给出的每条记忆都带 `standing`。**API 0.1 的 recall 本身仍然不带**（严格格式不变，正式客户端照常用）；只用 0.1 recall 的调用方，取出的记忆要先用 `correction.of` 查一遍，或改用 recall-local.1。
 - **没有接入模型：** 识别“忘了这件事”指的是哪条记忆、否定的是全部还是一部分，是对话层／模型的工作，尚未接入；这里只记下结果。否定以整条记忆的某一版为单位，不能只否定其中半句。

@@ -1,6 +1,8 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择“聊天里说‘不是’也算数”，纠正升为 correction-local.2：还没确认的猜测，你在聊天里的话也能否定它（标 `negated`、不再当依据、照样列出，不是拒绝、什么都不删）；它换个说法也躲不掉；不能再给它添依据；只有你后来的话撤回或你之后自己确认才放开。每条纠正多一个 `about_guess`。**
+> **最新检查点：按用户选择“说过‘不是’的，别换个说法再来”，纠正升为 correction-local.3：你说过“不是”（或拒绝过）的猜测，它换个说法、换一条新记录再猜一遍，也算同一件事——一字不差的自动认出，换了说法的由伙伴标一句“是一回事”（`correction.same`，只会让它更谨慎，永不删除）；新猜测标 `negated`、照样列出、不能再添依据；只有你撤回“不是”或之后自己确认才放开。每条经过多一个 `same_as`。**
+>
+> **此前：按用户选择“聊天里说‘不是’也算数”，纠正升为 correction-local.2：还没确认的猜测，你在聊天里的话也能否定它（标 `negated`、不再当依据、照样列出，不是拒绝、什么都不删）；它换个说法也躲不掉；不能再给它添依据；只有你后来的话撤回或你之后自己确认才放开。每条纠正多一个 `about_guess`。**
 >
 > **此前：按用户选择“猜的事情，用得小心点”，它猜的（“你好像不爱早起”）你确认过也还是猜的：按意思找、主动想起、问一句、记事四处都标明 `source`（meaning-local.3／timely-local.3／tension-local.4／moment-local.3），只当参考、不当成你说过的话；你一句“不是”就标为 `negated`、不再当依据（照样列出）；没确认或拒绝过的猜测哪里都拿不出来。0.1 recall 不变。**
 >
@@ -30,7 +32,15 @@
 >
 > **此前：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：聊天里说“不是”也算数（correction-local.2，API 0.1 之外）
+## 当前唯一工作单元：说过“不是”的，别换个说法再来（correction-local.3，API 0.1 之外）
+
+- **委托／基线：** ae4808e 交付后用户选择 `no_repeat_denied_guess`。父提交 `ae4808e`（[评论7073341236](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7073341236)已闭环，不重推／重发）。
+- **实现：** 见 [RPC_LOCAL_CORRECTION.md](services/memory-api/RPC_LOCAL_CORRECTION.md) 顶部。[correction-fixture.sql](services/memory-api/sql/correction-fixture.sql) 新增 `guess_links`（只能查和新增，加入 [keep 守护](services/memory-api/sql/keep-fixture.sql)）、只读的 `guess_no_at`（你亲口的“不是”／拒绝何时起算）、`link_holds`、`repeats`（一字不差的重提）、`said_no_before`、`same_as_document`、`readable`；共用的 `standing` 和每条经过都把“和你说过不是的是一回事”算作 `negated`；新操作 `correction.same`。[correction-request.mjs](services/memory-api/correction-request.mjs) 严格解码新请求、逐条核对 `same_as` 与 `standing`、新标注的每个字段。
+- **准确验证：** CR01–CR16 **16/0／24485.481905ms**、DL01–DL08 **8/0／17035.545353ms**、KP01–KP05 **5/0／2901.328625ms**；同样加载纠正叠加层的其他套件全过：TO 10/0、BA 8/0、HU 5/0、PR 8/0、FB 5/0、GS 4/0（均 exit 0、清理确认、网络拒绝 0）。变异 40/42：剩下 2 个是等价变异（去掉“确认页面拒绝”里对“拒绝”的筛选——被拒绝的猜测当前版本上的审阅记录本来就只能是那次拒绝；设备把 `same_as` 改成可选字段——紧接着的取值检查照样拒收缺失的）。 RC／TN／MO／MN／TM 五个套件不加载纠正叠加层（这几处“你否定过”在加载纠正层时由 CR11、CR13、CR14 覆盖），本单元和上一单元的改动都碰不到它们，按约定未重跑——上一单元说明里漏讲了这一点，这里补上。
+- **如实说明：** 判断两条猜测是不是一回事要靠将来的模型，未接入（只有一字不差的机械认出）；标注只会让猜测更谨慎，标错了你一句确认就放开；设备拦不住自洽的伪造；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：ae4808e 聊天里说“不是”也算数（correction-local.2，API 0.1 之外）（下方仅述原时点）
 
 - **委托／基线：** ba6cd99 交付后用户选择 `guess_from_chat`。父提交 `ba6cd99`（[评论7073150308](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7073150308)已闭环，不重推／重发）。
 - **实现：** 见 [RPC_LOCAL_CORRECTION.md](services/memory-api/RPC_LOCAL_CORRECTION.md) 顶部。[correction-fixture.sql](services/memory-api/sql/correction-fixture.sql) 新增 `pending_guess`（还在等确认的 AI 猜测，只读）；`correction.record`／`correctable` 接受它；`correction_applies` 让对猜测的否定在它仍待确认时跨改写生效（你之后自己确认则放开）；纠正文档加 `about_guess`、版本升 .2；[correction-request.mjs](services/memory-api/correction-request.mjs) 相应核对；[dislike-fixture.sql](services/memory-api/sql/dislike-fixture.sql) 被否定的猜测不再添依据。测试：CR02／CR06 改写、CR09 加伪造与旧版本、新增 CR15、DL07。

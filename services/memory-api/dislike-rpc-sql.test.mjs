@@ -439,3 +439,23 @@ test('DL07 "没有啊，我挺喜欢重口味的" said in chat to a guess still 
   await run(call, note({ record_id: g.record_id, version: c.version }, spicy));
   await cleanBindings();
 });
+
+test('DL08 the same guess said differently ("你可能不爱吃咸的") after your "不是": once linked it is negated, still listed, and gets no new footing', async () => {
+  await grant('recall', 'dislike', 'review', 'correct'); await enrollReview();
+  const w = await writer(), { call } = await disliker(), m = await marker(), correct = await side(createCorrectionRpcBackend, correctionBridge);
+  const salty = await save(w, words('这家菜太咸了'));
+  const g = await save(w, guess('你可能不喜欢重口味')); await run(call, note(g, salty));
+  await m.negate(g, await save(w, words('没有啊，我挺喜欢重口味的')));
+  const g2 = await save(w, guess('你可能不爱吃咸的')); await run(call, note(g2, salty)); // Heard again, said differently.
+  const seen = async () => (await all(call)).find(x => x.record_id === g2.record_id);
+  assert.deepEqual([(await seen()).standing, (await seen()).why_not], ['basis', null]);
+  const linked = await correct({ version: CORRECTION_VERSION, request_id: randomUUID(), operation: 'correction.same', context: structuredClone(requestContextA),
+    body: { link_id: randomUUID(), record_id: g2.record_id, version: g2.version, same_as_record_id: g.record_id } });
+  assert.equal(linked.status, 'ok', JSON.stringify(linked));
+  const a = await seen();
+  assert.deepEqual([a.review, a.standing, a.why_not, a.from.map(f => f.record_id)], ['pending', 'negated', 'negated', [salty.record_id]]);
+  const more = note(g2, await save(w, words('这家也好咸'))); fails(await call(more), 'FORBIDDEN', more);
+  // Proposed again word for word: recognised by itself, no link needed -- it gets no footing at all.
+  const g3 = await save(w, guess('你可能不喜欢重口味')), n3 = note(g3, salty); fails(await call(n3), 'FORBIDDEN', n3);
+  await cleanBindings();
+});

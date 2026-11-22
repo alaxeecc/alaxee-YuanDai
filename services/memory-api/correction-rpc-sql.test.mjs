@@ -323,7 +323,8 @@ test('CR09 backend: disabled by default, strict before sending, never reports a 
     cr('correction.delete', { record_id: id }), cr('correction.record', { correction_id: randomUUID(), about_record_id: id, version: 0, said_record_id: forget.record_id }),
     { ...r0, version: 'timely-local.0' }, { ...r0, version: 'correction-local.0' }, cr('correction.rejected', { limit: 5 }),
     cr('correction.rejected', { record_id: null, limit: 0 }), cr('correction.rejected', { record_id: null, limit: 21 }),
-    cr('correction.rejected', { record_id: 'diet', limit: 1 }), cr('correction.rejected', { record_id: null, limit: 1, include: 'all' })]) {
+    cr('correction.rejected', { record_id: 'diet', limit: 1 }), cr('correction.rejected', { record_id: null, limit: 1, include: 'all' }),
+    cr('correction.same', { link_id: randomUUID(), record_id: id, version: 1, same_as_record_id: id })]) {
     fails(await call(bad), 'INVALID_REQUEST', null);
   }
   assert.deepEqual([sends, transport.traces.length], [0, 0]);
@@ -347,9 +348,35 @@ test('CR09 backend: disabled by default, strict before sending, never reports a 
     [story(s => ({ ...s, corrections: s.corrections.map(({ about_guess: _, ...c }) => c) })), () => of(meh)],
     [story(s => ({ ...s, corrections: s.corrections.map(c => ({ ...c, about_guess: 'no' })) })), () => of(meh)],
     [b => ({ ...b, data: { records: [...b.data.records].reverse() } }), () => of(forget, meh)], // Not in the order asked.
+    // correction-local.3: what a guess is the same as is told, and checked.
+    [story(({ same_as: _, ...s }) => s), () => of(meh)],
+    [story(s => ({ ...s, same_as: [{ record_id: null, link_id: null, made_at: null, holds: true }] })), () => of(forget)], // Held back, said basis.
+    [story(s => ({ ...s, same_as: [{ record_id: F.id(971), link_id: null, made_at: null, holds: false }] })), () => of(meh)], // A repeat always holds.
+    [story(s => ({ ...s, same_as: [{ record_id: F.id(971), link_id: F.id(972), made_at: null, holds: true }] })), () => of(meh)],
+    [story(s => ({ ...s, same_as: [{ record_id: s.record_id, link_id: F.id(972), made_at: '2026-01-01T00:00:00.000Z', holds: true }] })), () => of(meh)],
+    [story(s => ({ ...s, same_as: [{ record_id: F.id(971), link_id: null, made_at: null, holds: true },
+      { record_id: F.id(973), link_id: F.id(972), made_at: '2026-01-01T00:00:00.000Z', holds: true }] })), () => of(meh)], // Links first.
+    [story(s => ({ ...s, same_as: [{ record_id: F.id(971), link_id: F.id(974), made_at: '2026-01-02T00:00:00.000Z', holds: true },
+      { record_id: F.id(973), link_id: F.id(972), made_at: '2026-01-01T00:00:00.000Z', holds: true }] })), () => of(meh)], // Oldest link first.
+    [story(s => ({ ...s, same_as: [{ record_id: F.id(971), link_id: null, made_at: null, holds: true },
+      { record_id: F.id(971), link_id: null, made_at: null, holds: true }] })), () => of(meh)], // Twice.
     [b => ({ ...b, data: { ...b.data, correction: { ...b.data.correction, applies: false } } }), () => negate(meh, forget)],
     [b => ({ ...b, request_id: randomUUID() }), () => history()]]) {
     const r = req(); fails(await (await forge(change)).call(r), 'INTEGRITY_ERROR', r);
+  }
+  { // A new link always holds (you said no, and have not confirmed it since); every field answers the request.
+    const guessOf = t => said(t, { guess: t }, null, { kind: 'preference', claimed_basis: 'inferred' });
+    const d = await save(w, guessOf('推测：你不爱早起')), no = await save(w, said('你说过：不是', { words: '不是' }, at));
+    await run(call, negate(d, no));
+    // The forge changes only the reply: each link is really made, so each attempt links a new guess.
+    const link = async i => { const g = await save(w, guessOf('推测：你早上起不来' + i));
+      return cr('correction.same', { link_id: randomUUID(), record_id: g.record_id, version: 1, same_as_record_id: d.record_id }); };
+    let i = 0;
+    const L = f => b => ({ ...b, data: { ...b.data, link: f(b.data.link) } });
+    for (const change of [L(x => ({ ...x, holds: false })), L(x => ({ ...x, same_as_record_id: F.id(975) })), L(x => ({ ...x, record_version: 2 })),
+      L(x => ({ ...x, link_id: F.id(976) })), L(({ holds: _, ...x }) => x), b => ({ ...b, data: { ...b.data, hidden: true } })]) {
+      const r = await link(++i); fails(await (await forge(change)).call(r), 'INTEGRITY_ERROR', r);
+    }
   }
   // The database checks the ids itself, not trusting the device (a replay straight to the database).
   const direct = async (operation, body) => {
@@ -364,9 +391,9 @@ test('CR09 backend: disabled by default, strict before sending, never reports a 
     assert.deepEqual((await direct('correction.of', body)).error, { code: 'INVALID_REQUEST', retryable: false }); // ...but not these.
   }
   assert.equal((await direct('correction.rejected', { record_id: null, limit: 1 })).status, 'ok');
-  { // correction-local.2: the version before "about_guess" is refused by the database itself, too.
+  for (const oldVersion of ['correction-local.1', 'correction-local.2']) { // Versions before "about_guess" / "same_as": refused by the database itself.
     const forged = structuredClone(transport.traces.at(-1).args);
-    forged.p_request = { ...forged.p_request, version: 'correction-local.1', request_id: randomUUID() };
+    forged.p_request = { ...forged.p_request, version: oldVersion, request_id: randomUUID() };
     const old = JSON.parse(await (await transport.fetch(origin + RPC_CORRECTION_PROFILE.path, { method: 'POST', redirect: 'error',
       headers: { 'content-profile': RPC_CORRECTION_PROFILE.schema, authorization: 'Bearer ' + gatewayToken, apikey: apiKey },
       body: JSON.stringify(forged) })).text());
@@ -405,7 +432,25 @@ test('CR10 boundary: only corrections writable (never deletable), nobody by defa
   }
   assert.equal(await q("SELECT count(*)::integer AS v FROM pi14_core.grants WHERE 'correct'=ANY(actions)"), 0);
   assert.deepEqual([...RPC_CORRECTION_PROFILE.operations], ['correction.record', 'correction.withdraw', 'correction.of', 'correction.list',
-    'correction.rejected']);
+    'correction.rejected', 'correction.same']);
+  // correction-local.3: "the same as one you said no to" is only ever added -- never changed or deleted; nobody else touches it.
+  for (const [role, priv, may] of [['pi1_memory_rpc_corrector_v1', 'SELECT', true], ['pi1_memory_rpc_corrector_v1', 'INSERT', true],
+    ['pi1_memory_rpc_corrector_v1', 'UPDATE', false], ['pi1_memory_rpc_corrector_v1', 'DELETE', false], ['pi1_memory_rpc_corrector_v1', 'TRUNCATE', false],
+    ['pi1_memory_rpc_gateway_v1', 'SELECT', false], ['pi1_memory_rpc_gateway_v1', 'INSERT', false], ['pi1_memory_rpc_executor_v1', 'SELECT', false]]) {
+    assert.equal(await q('SELECT has_table_privilege($1,$2,$3) AS v', [role, 'pi1_memory_rpc_control_v1.guess_links', priv]), may, role + priv);
+  }
+  assert.deepEqual(await q(`SELECT array_agg(column_name::text ORDER BY column_name) AS v FROM information_schema.columns
+    WHERE table_schema='pi1_memory_rpc_control_v1' AND table_name='guess_links'`),
+    ['link_id', 'made_at', 'made_by_client', 'owner_id', 'record_id', 'record_version', 'same_as_record_id']);
+  assert.equal(await q(`SELECT count(*)::integer AS v FROM pg_constraint WHERE conrelid='pi1_memory_rpc_control_v1.guess_links'::regclass
+    AND contype='f' AND confdeltype<>'a'`), 0); // No cascade: what a link points to cannot be deleted from under it.
+  assert.equal(await q(`SELECT count(*)::integer AS v FROM pg_trigger WHERE tgrelid='pi1_memory_rpc_control_v1.guess_links'::regclass AND NOT tgisinternal`), 0);
+  for (const fn of ['pi1_memory_rpc_private_v1.guess_no_at(uuid,uuid)', 'pi1_memory_rpc_private_v1.repeats(uuid,uuid)',
+    'pi1_memory_rpc_private_v1.said_no_before(uuid,uuid)', 'pi1_memory_rpc_private_v1.same_as_document(uuid,uuid)', 'pi1_memory_rpc_private_v1.readable(uuid,uuid)']) {
+    for (const role of ['pi1_memory_rpc_gateway_v1', 'public']) {
+      assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', [role, fn, 'EXECUTE']), false, role + fn);
+    }
+  }
   assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1',
     'pi16_private.document(pi14_core.items,pi14_core.revisions,pi14_core.scopes,pi16_core.revision_metadata)', 'EXECUTE']), false);
 });
@@ -667,5 +712,114 @@ test('CR15 "不是" in chat counts for a guess you never confirmed: no longer a 
   await grant('recall');
   await revoke('correct');
   const denied = negate(late, warm); fails(await call(denied), 'FORBIDDEN', denied);
+  await cleanBindings();
+});
+
+test('CR16 "说过不是的，别换个说法再来": a guess that is the same as one you said no to is negated too -- word for word by itself, otherwise once linked; only you lift it', async () => {
+  await grant('recall', 'correct', 'review'); await enrollReview();
+  const w = await writer(), { call } = await corrector();
+  const guessOf = (title, extra = {}) => said(title, { guess: title }, null, { kind: 'preference', claimed_basis: 'inferred', ...extra });
+  const same = (g, d, { id = randomUUID(), version = g.version } = {}) =>
+    cr('correction.same', { link_id: id, record_id: g.record_id, version, same_as_record_id: d.record_id });
+  const story = async m => (await run(call, of(m))).records[0];
+  const early = await save(w, guessOf('推测：你不爱早起'));
+  const no = await save(w, said('你说过：不是，我其实挺喜欢早起的', { words: '不是，我其实挺喜欢早起的' }, at));
+  const n = negate(early, no); await run(call, n); // You said no to "你不爱早起" in chat.
+  // Proposed again word for word: recognised by itself, no link needed. Nothing is changed or deleted.
+  const again = await save(w, guessOf('推测：你不爱早起')), reworded = await save(w, guessOf('推测：你早上起不来'));
+  const marks = async () => [await epochs(), await count('pi1_memory_rpc_control_v1.review_records'), await count('pi14_core.revisions'),
+    (await admin().query("SELECT count(*)::integer AS n FROM pi14_core.items WHERE lifecycle_state='candidate'")).rows[0].n];
+  const before = await marks();
+  assert.deepEqual(await story(again), { record_id: again.record_id, version: 1, standing: 'negated', rejected_at: null, corrections: [],
+    same_as: [{ record_id: early.record_id, link_id: null, made_at: null, holds: true }] });
+  // Said differently ("你早上起不来"): the partner's judgement records that it is the same thing.
+  assert.deepEqual([(await story(reworded)).standing, (await story(reworded)).same_as], ['basis', []]);
+  const l = same(reworded, early), made = await run(call, l);
+  assert.deepEqual([made.created, made.link.holds, made.link.record_version, made.link.same_as_record_id], [true, true, 1, early.record_id]);
+  const s1 = await story(reworded);
+  assert.deepEqual([s1.standing, s1.same_as], ['negated', [{ record_id: early.record_id, link_id: l.body.link_id, made_at: made.link.made_at, holds: true }]]);
+  assert.deepEqual(await marks(), before); // A link changes no memory and makes no review.
+  // A word-for-word repeat that is also linked is told once, as the link.
+  const twice = await save(w, guessOf('推测：你不爱早起')), lt = same(twice, early), mt = await run(call, lt);
+  assert.deepEqual((await story(twice)).same_as, [{ record_id: early.record_id, link_id: lt.body.link_id, made_at: mt.link.made_at, holds: true }]);
+  // Rejected in review: negated by that; not told as a repeat.
+  const thrice = await save(w, guessOf('推测：你不爱早起')); await review(w, thrice.record_id, 1, 'reject');
+  const s5 = await story(thrice); assert.deepEqual([s5.standing, s5.rejected_at === null, s5.same_as], ['negated', false, []]);
+  // Never silently replaced, never twice.
+  assert.equal((await run(call, same(reworded, early, { id: l.body.link_id }))).created, false);
+  const tea = await save(w, guessOf('推测：你爱喝茶')); // Two identical guesses you never said no to: nothing to repeat.
+  const tea2 = await save(w, guessOf('推测：你爱喝茶'));
+  assert.deepEqual([(await story(tea2)).standing, (await story(tea2)).same_as], ['basis', []]);
+  for (const [r, code] of [[same(reworded, early), 'VERSION_CONFLICT'], // Already linked.
+    [same(tea2, tea), 'FORBIDDEN'], // You never said no to "你爱喝茶".
+    [same(tea2, reworded), 'FORBIDDEN'], // A link points at your own no, not at another link.
+    [same(tea2, early, { version: 2 }), 'VERSION_CONFLICT'],
+    [same({ record_id: F.itemB, version: 1 }, early), 'NOT_FOUND'], [same(tea2, { record_id: F.itemB }), 'NOT_FOUND']]) fails(await call(r), code, r);
+  const self = same(tea2, tea2); fails(await call(self), 'INVALID_REQUEST', null);
+  // Your own words you negated are not a guess you said no to.
+  const meh = await save(w, life.meh), forget = await save(w, life.forget); await run(call, negate(meh, forget));
+  const words = same(tea2, meh); fails(await call(words), 'FORBIDDEN', words);
+  // Only a guess still waiting can be linked.
+  const kept = await save(w, guessOf('推测：你喜欢安静')); await review(w, kept.record_id, 1, 'confirm');
+  const done = same({ record_id: kept.record_id, version: 2 }, early); fails(await call(done), 'NOT_FOUND', done);
+  // You confirm the word-for-word repeat yourself afterwards: your later decision, a basis again.
+  const yes = await review(w, again.record_id, 1, 'confirm');
+  assert.deepEqual([(await story(again)).standing, (await story(again)).same_as], ['basis', []]);
+  // Reworded and back again word for word (waiting for review once more): you confirmed it after your no, so it stays a basis.
+  const away = await revise(w, { record_id: again.record_id, version: yes.version }, guessOf('推测：你可能不爱早起'));
+  const home = await revise(w, { record_id: again.record_id, version: away.version }, guessOf('推测：你不爱早起'));
+  assert.deepEqual([(await story(again)).version, (await story(again)).standing, (await story(again)).same_as], [home.version, 'basis', []]);
+  // A linked guess you then reject in review: negated by that; the link is no longer what holds it back.
+  const late = await save(w, guessOf('推测：你爱睡懒觉')); await run(call, same(late, early));
+  await review(w, late.record_id, 1, 'reject');
+  const s4 = await story(late);
+  assert.deepEqual([s4.standing, s4.rejected_at === null, s4.same_as.map(e => e.holds)], ['negated', false, [false]]);
+  // Reworded again while waiting: still the same thing you said no to.
+  const v2 = await revise(w, reworded, guessOf('推测：你早上总是起不来'));
+  assert.deepEqual([(await story(reworded)).version, (await story(reworded)).standing], [v2.version, 'negated']);
+  // A guess you rejected in review counts too; your confirming the new guess yourself afterwards lifts it.
+  const dog = await save(w, guessOf('推测：你怕狗')); await review(w, dog.record_id, 1, 'reject');
+  const reused = same({ record_id: reworded.record_id, version: v2.version }, dog, { id: l.body.link_id });
+  fails(await call(reused), 'VERSION_CONFLICT', reused); // The same link id with other content is never silently replaced.
+  const dog2 = await save(w, guessOf('推测：你见了狗就躲')), ld = same(dog2, dog); await run(call, ld);
+  assert.equal((await story(dog2)).standing, 'negated');
+  const ok2 = await review(w, dog2.record_id, 1, 'confirm');
+  const s2 = await story(dog2);
+  assert.deepEqual([s2.version, s2.standing, s2.same_as.map(e => [e.link_id, e.holds])], [ok2.version, 'basis', [[ld.body.link_id, false]]]);
+  // Reworded after your confirmation (waiting again): your later decision still stands.
+  const dog3 = await revise(w, { record_id: dog2.record_id, version: ok2.version }, guessOf('推测：你见了狗会绕着走'));
+  assert.deepEqual([(await story(dog2)).version, (await story(dog2)).standing], [dog3.version, 'basis']);
+  // Confirmed BEFORE you said no to the other one: your no is the later word, so a link does hold it back.
+  const cat = await save(w, guessOf('推测：你见了猫就躲')), okCat = await review(w, cat.record_id, 1, 'confirm');
+  const catY = await save(w, guessOf('推测：你怕猫'));
+  await run(call, negate(catY, await save(w, said('你说过：不是，我不怕猫', { words: '不是，我不怕猫' }, at))));
+  const cat2 = await revise(w, { record_id: cat.record_id, version: okCat.version }, guessOf('推测：你一见猫就躲开'));
+  const lc = await run(call, same({ record_id: cat.record_id, version: cat2.version }, catY));
+  assert.deepEqual([lc.created, lc.link.holds, (await story(cat)).standing], [true, true, 'negated']);
+  // Confirmed AFTER your no: a new link cannot override your later decision.
+  const fox = await save(w, guessOf('推测：你怕狐狸')); await review(w, fox.record_id, 1, 'reject');
+  const fox2 = await save(w, guessOf('推测：你躲着狐狸')), okFox = await review(w, fox2.record_id, 1, 'confirm');
+  const fox3 = await revise(w, { record_id: fox2.record_id, version: okFox.version }, guessOf('推测：你总躲着狐狸'));
+  const lf = same({ record_id: fox2.record_id, version: fox3.version }, fox); fails(await call(lf), 'FORBIDDEN', lf);
+  // Your later words take back the "不是": neither the repeat nor the linked guess is held back any more (the link stays).
+  const back = await save(w, said('你说过：好吧，我确实不爱早起', { words: '好吧，我确实不爱早起' }, at));
+  await run(call, withdraw(n.body.correction_id, back));
+  assert.deepEqual([(await story(again)).standing, (await story(again)).same_as], ['basis', []]);
+  assert.deepEqual([(await story(reworded)).standing, (await story(reworded)).same_as.map(e => e.holds)], ['basis', [false]]);
+  // An earlier guess you cannot read now is not pointed to, but your no still counts.
+  const save1 = await save(w, guessOf('推测：你在存钱', { domain: 'personal' }));
+  const nope = await save(w, said('你说过：没有，我没在存钱', { words: '没有，我没在存钱' }, at)); await run(call, negate(save1, nope));
+  const save2 = await save(w, guessOf('推测：你最近很节省')); await run(call, same(save2, save1));
+  await admin().query("INSERT INTO pi14_core.grants SELECT owner_id,$1,actor_id,scope_id,'deny',state,ARRAY['read'],ARRAY['personal'],kinds,sensitivities,purpose,destination_id,valid_from,valid_until FROM pi14_core.grants WHERE grant_id=$2", [F.extra, F.grantA]);
+  const s3 = await story(save2);
+  assert.deepEqual([s3.standing, s3.same_as.map(e => [e.record_id, e.holds])], ['negated', [[null, true]]]);
+  await admin().query('DELETE FROM pi14_core.grants WHERE grant_id=$1', [F.extra]);
+  // May not correct "personal" things: neither link such a guess, nor link to such an earlier one.
+  await admin().query("INSERT INTO pi14_core.grants SELECT owner_id,$1,actor_id,scope_id,'deny',state,ARRAY['correct'],ARRAY['personal'],kinds,sensitivities,purpose,destination_id,valid_from,valid_until FROM pi14_core.grants WHERE grant_id=$2", [F.extra, F.grantA]);
+  const g5 = await save(w, guessOf('推测：你最近在攒钱')), p5 = await save(w, guessOf('推测：你在省钱', { domain: 'personal' }));
+  for (const r of [same(g5, save1), same(p5, catY)]) fails(await call(r), 'FORBIDDEN', r); // (Your no to "你怕猫" still holds.)
+  await admin().query('DELETE FROM pi14_core.grants WHERE grant_id=$1', [F.extra]);
+  await revoke('correct');
+  const denied = same(tea2, early); fails(await call(denied), 'FORBIDDEN', denied);
   await cleanBindings();
 });
