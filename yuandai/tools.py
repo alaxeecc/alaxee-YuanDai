@@ -29,12 +29,32 @@ class ToolRegistry:
     def __init__(self, settings):
         self.settings = settings
         self._tools: dict[str, Tool] = {}
+        # 动态工具来源（如 MCP 服务）：每次取工具列表时调用，连接变化后自动更新
+        self._providers: list[Callable[[], list[Tool]]] = []
         self._register_defaults()
 
     # ---------- 注册 ----------
 
     def _add(self, tool: Tool):
         self._tools[tool.name] = tool
+
+    def register(self, tool: Tool) -> None:
+        """注册额外的工具（技能等）。"""
+        self._add(tool)
+
+    def add_provider(self, provider: Callable[[], list[Tool]]) -> None:
+        self._providers.append(provider)
+
+    def all_tools(self) -> dict[str, Tool]:
+        tools = dict(self._tools)
+        for provider in self._providers:
+            try:
+                extra = provider()
+            except Exception:  # noqa: BLE001 — 外部来源出错不能影响内置工具
+                continue
+            for t in extra:
+                tools.setdefault(t.name, t)
+        return tools
 
     def _register_defaults(self):
         s = self.settings
@@ -149,13 +169,14 @@ class ToolRegistry:
                     "parameters": t.parameters,
                 },
             }
-            for t in self._tools.values()
+            for t in self.all_tools().values()
         ]
 
     def call(self, name: str, arguments: dict) -> str:
-        tool = self._tools.get(name)
+        tools = self.all_tools()
+        tool = tools.get(name)
         if tool is None:
-            return f"错误：未知工具 {name}。可用工具：{', '.join(self._tools)}"
+            return f"错误：未知工具 {name}。可用工具：{', '.join(tools)}"
         try:
             result = tool.fn(**arguments)
         except OutsideRootError as e:

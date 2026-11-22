@@ -7,6 +7,7 @@ import time
 
 from .agent import Agent
 from .config import load_settings
+from .extensions import Extensions
 from .models import OpenAICompatibleClient
 
 
@@ -25,13 +26,23 @@ HELP = """可用指令：
   /forget <id> [原因]  否定一条记忆：不删除，保留原文和经过，但不再作为依据
   /restore <id>       撤回否定
   /model              查看当前连接的模型
-  /tools              查看可用工具
+  /tools              查看可用工具（含外部服务 MCP 的工具）
+  /skills             查看已安装的技能
   /stats              查看上一条任务的使用情况
   /quit 或 /q         退出
 """
 
 
 def main() -> None:
+    ext = None
+    try:
+        ext = _main()
+    finally:
+        if ext:
+            ext.close()
+
+
+def _main():
     try:
         from rich.console import Console
         from rich.panel import Panel
@@ -52,7 +63,16 @@ def main() -> None:
             print(note)
 
     llm = OpenAICompatibleClient(settings)
-    agent = Agent(settings, llm)
+    ext = Extensions.from_settings(settings)
+    if ext.mcp.config_path.exists():
+        print("  正在连接外部服务（MCP）……", flush=True)
+    ext.start(wait=True)
+    for srv in ext.mcp.status()["servers"]:
+        if srv["status"] == "error":
+            _err(console, f"外部服务 {srv['name']} 连接失败：{srv['error']}")
+    if ext.mcp.config_error:
+        _err(console, f"data/mcp.json 有问题：{ext.mcp.config_error}")
+    agent = Agent(settings, llm, extensions=ext)
     last_stats = {}
 
     if console:
@@ -69,19 +89,29 @@ def main() -> None:
             user_input = input("你 > ").strip()
         except (EOFError, KeyboardInterrupt):
             print("\n（再见）")
-            break
+            return ext
         if not user_input:
             continue
 
         # ---------- 指令 ----------
         if user_input in ("/quit", "/q", "/exit"):
             print("（远黛）再见。")
-            break
+            return ext
         if user_input == "/help":
             print(HELP)
             continue
         if user_input == "/tools":
             print("\n".join(f"  - {t['function']['name']}: {t['function']['description']}" for t in agent.tools.schemas()))
+            continue
+        if user_input == "/skills":
+            info = ext.status()
+            if not info["skills"]:
+                print(f"  （还没有技能。把技能文件夹放进 {info['skill_dirs']['user']} 即可）")
+            names = {"enabled": "启用", "disabled": "停用", "pending": "待确认"}
+            for sk in info["skills"]:
+                print(f"  - {sk['name']} [{names.get(sk['status'], sk['status'])}]：{sk['description']}")
+            for e in info["skill_errors"]:
+                _err(console, f"  无法读取 {e['path']}：{e['error']}")
             continue
         if user_input == "/model":
             print(f"  {model_line}  temperature={settings.temperature}  key={'已设置' if settings.api_key else '未设置'}")

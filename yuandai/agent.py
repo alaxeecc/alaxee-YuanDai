@@ -66,11 +66,15 @@ class Agent:
         llm: LLM,
         tools: ToolRegistry | None = None,
         memory: MemoryService | None = None,
+        extensions=None,
     ):
         self.settings = settings
         self.llm = llm
         self.tools = tools or ToolRegistry(settings)
         self.memory = memory or FileMemoryService(settings.memory_file)
+        self.extensions = extensions      # 技能 + MCP 外部服务（extensions.py），可选
+        if extensions is not None:
+            extensions.attach(self.tools)
         self._history: list[dict] = []
         self.progress: Callable[[str], None] = print_step  # 进度输出，网页界面里换成不打印
 
@@ -100,6 +104,10 @@ class Agent:
             today=time.strftime("%Y-%m-%d"),
             working_dir=str(self.settings.working_dir),
         )
+        if self.extensions is not None:
+            extra = self.extensions.prompt()
+            if extra:
+                system += "\n\n" + extra
 
         # 记忆检索：把相关长期记忆注入本轮上下文
         related = self.memory.search(user_input, limit=5)

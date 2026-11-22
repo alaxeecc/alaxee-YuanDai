@@ -207,6 +207,11 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .tag { background: var(--accent-soft); color: var(--accent); border-radius: 999px; padding: 0 8px; }
 .badge { border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
 .badge.neg { border-color: var(--danger); color: var(--danger); }
+.badge.ok { border-color: var(--accent); color: var(--accent); }
+.badge.warn { border-color: var(--warn); color: var(--warn); }
+.ext-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
+.card textarea.mono { width: 100%; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 13px; resize: vertical; margin-top: 10px; }
+.tool-names { color: var(--muted); font-size: 12px; margin-top: 4px; word-break: break-word; }
 .empty-list { color: var(--muted); text-align: center; padding: 30px 0; }
 
 .toast {

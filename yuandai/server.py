@@ -8,11 +8,15 @@
 """
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import os
 import queue
 import re
 import socket
+import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -28,6 +32,8 @@ from pydantic import BaseModel, Field
 
 from . import config as cfg
 from .agent import Agent, StepRecord
+from .extensions import Extensions
+from .mcp_client import validate_config_text
 from .memory import FileMemoryService, Memory
 from .models import OpenAICompatibleClient
 from .providers import PROVIDERS, get_provider, guess_provider
@@ -42,7 +48,8 @@ class AppState:
     """进程内唯一的远黛实例。改设置时重建模型与工具，保留会话和记忆。"""
 
     def __init__(self, config_path: Path | None = None, env_path: Path | None = None,
-                 local_path: Path | None = None, environ: dict[str, str] | None = None):
+                 local_path: Path | None = None, environ: dict[str, str] | None = None,
+                 builtin_skills: Path | None = None):
         self.config_path = config_path
         self.env_path = env_path or cfg.DEFAULT_ENV_PATH
         self.local_path = local_path or cfg.DEFAULT_LOCAL_PATH
@@ -52,6 +59,8 @@ class AppState:
         self.stop_event = threading.Event()
         self.agent: Agent | None = None
         self.memory: FileMemoryService | None = None
+        self.extensions: Extensions | None = None
+        self.builtin_skills = builtin_skills
         self.reload()
 
     def load(self) -> cfg.Settings:
@@ -61,8 +70,16 @@ class AppState:
         settings = self.load()
         if self.memory is None or self.memory.path != settings.memory_file:
             self.memory = FileMemoryService(settings.memory_file)
+        if self.extensions is None or self.extensions.data_dir != settings.data_dir:
+            # 技能和外部服务与模型无关：换模型、改设置时保留连接，只有数据目录变了才重建
+            if self.extensions:
+                self.extensions.close()
+            self.extensions = Extensions(settings.data_dir, env_path=self.env_path, environ=self.environ,
+                                         builtin_skills=self.builtin_skills)
+            self.extensions.start(wait=False)
         history = self.agent.history if self.agent else []
-        self.agent = Agent(settings, OpenAICompatibleClient(settings), memory=self.memory)
+        self.agent = Agent(settings, OpenAICompatibleClient(settings), memory=self.memory,
+                           extensions=self.extensions)
         self.agent._history.extend(history)
         self.agent.progress = lambda _line: None
         self.settings = settings
@@ -117,6 +134,14 @@ class SwitchIn(BaseModel):
     model: str = Field(min_length=1)
     provider: str = ""          # 留空表示沿用当前服务
     base_url: str = ""
+
+
+class SkillToggleIn(BaseModel):
+    enabled: bool
+
+
+class McpConfigIn(BaseModel):
+    text: str = Field(max_length=200_000)
 
 
 class ChatIn(BaseModel):
@@ -217,7 +242,14 @@ def _friendly_error(e: Exception) -> str:
 def create_app(state: AppState | None = None, allow_any_host: bool = False,
                transport: httpx.BaseTransport | None = None) -> FastAPI:
     st = state or AppState()
-    app = FastAPI(title="远黛", docs_url=None, redoc_url=None, openapi_url=None)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app):
+        yield
+        if st.extensions:  # 退出时关掉 MCP 服务的连接和子进程
+            await asyncio.to_thread(st.extensions.close)
+
+    app = FastAPI(title="远黛", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.yd = st
 
     @app.middleware("http")
@@ -442,6 +474,61 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"X-Accel-Buffering": "no"})
+
+    # ---------- 扩展：技能 + 外部服务（MCP） ----------
+
+    @app.get("/api/extensions")
+    def extensions_state():
+        return st.extensions.status()
+
+    @app.post("/api/skills/{name}")
+    def toggle_skill(name: str, body: SkillToggleIn):
+        if not st.extensions.skills.set_status(name, "enabled" if body.enabled else "disabled"):
+            raise HTTPException(404, "找不到这个技能")
+        return st.extensions.status()
+
+    @app.post("/api/skills-folder")
+    def open_skills_folder():
+        """在资源管理器（访达）里打开 data/skills，方便把技能文件夹拖进去。"""
+        folder = st.extensions.skills.user_dir
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            if sys.platform == "win32":
+                os.startfile(folder)  # type: ignore[attr-defined]  # noqa: S606
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(folder)])  # noqa: S603,S607
+            else:
+                subprocess.Popen(["xdg-open", str(folder)])  # noqa: S603,S607
+        except Exception:  # noqa: BLE001 — 打不开就只告诉路径
+            return {"ok": False, "path": str(folder)}
+        return {"ok": True, "path": str(folder)}
+
+    @app.get("/api/mcp/config")
+    def mcp_config():
+        path = st.extensions.mcp.config_path
+        text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+        return {"text": text, "path": str(path)}
+
+    @app.post("/api/mcp/config")
+    def save_mcp_config(body: McpConfigIn):
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完再改外部服务")
+        try:
+            validate_config_text(body.text)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        path = st.extensions.mcp.config_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body.text.strip() + "\n" if body.text.strip() else "", encoding="utf-8")
+        st.extensions.mcp.reload(wait=True)
+        return st.extensions.status()
+
+    @app.post("/api/mcp/reload")
+    def reload_mcp():
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完再重新连接")
+        st.extensions.mcp.reload(wait=True)
+        return st.extensions.status()
 
     # ---------- 记忆 ----------
 

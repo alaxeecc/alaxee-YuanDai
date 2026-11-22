@@ -70,6 +70,7 @@ function showView(name) {
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
   if (name === "memory") loadMemories();
+  if (name === "ext") loadExtensions(true);
   if (name === "chat") $("#input").focus();
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
@@ -383,6 +384,7 @@ $("#p-shell").addEventListener("change", (e) => {
 const TOOL_LABELS = {
   read_file: "读取文件", write_file: "写入文件", list_files: "查看目录", search_files: "搜索文件",
   run_command: "执行命令", web_search: "联网搜索", web_fetch: "打开网页",
+  load_skill: "使用技能", read_skill_file: "读取技能资料", save_skill: "保存新技能",
 };
 let running = false;
 
@@ -613,6 +615,88 @@ $("#memory-form").addEventListener("submit", async (e) => {
     loadMemories();
   } catch (err) { toast(err.message, true); }
 });
+
+// ================================================================ 扩展：技能 + 外部服务（MCP）
+const SKILL_STATUS = { enabled: ["已启用", "ok"], disabled: ["已停用", ""], pending: ["待确认", "warn"] };
+const MCP_STATUS = { connected: ["已连接", "ok"], connecting: ["连接中", "warn"], error: ["连接失败", "neg"], disabled: ["已停用", ""] };
+
+async function loadExtensions(withConfig) {
+  try {
+    renderExtensions(await api("/api/extensions"));
+    if (withConfig) {
+      const c = await api("/api/mcp/config");
+      $("#mcp-config").value = c.text;
+      $("#mcp-path").textContent = "保存在 " + c.path;
+    }
+  } catch (e) { toast(e.message, true); }
+}
+
+function renderExtensions(info) {
+  const sl = $("#skill-list");
+  sl.innerHTML = "";
+  $("#skill-count").textContent = info.skills.length ? `（${info.skills.length} 个）` : "";
+  if (!info.skills.length) sl.append(el("div", "empty-list", "还没有技能。点“打开技能文件夹”，把技能文件夹放进去，再点“刷新”。"));
+  for (const s of info.skills) {
+    const card = el("div", "memory");
+    const body = el("div", "m-body");
+    body.append(el("div", "m-content", s.name));
+    body.append(el("div", "tool-names", s.description));
+    const meta = el("div", "m-meta");
+    const [label, cls] = SKILL_STATUS[s.status] || [s.status, ""];
+    meta.append(el("span", "badge " + cls, label));
+    meta.append(el("span", "", s.source === "builtin" ? "项目自带" : (s.created_by === "yuandai" ? "远黛写的" : "你安装的")));
+    (s.warnings || []).forEach((w) => meta.append(el("span", "badge warn", w)));
+    body.append(meta);
+    const on = s.status === "enabled";
+    const btn = el("button", on ? "ghost small" : "primary", on ? "停用" : "启用");
+    btn.addEventListener("click", async () => {
+      try { renderExtensions(await api(`/api/skills/${encodeURIComponent(s.name)}`, { enabled: !on })); }
+      catch (e) { toast(e.message, true); }
+    });
+    card.append(body, btn);
+    sl.append(card);
+  }
+  for (const e of info.skill_errors || []) sl.append(el("div", "hint err", `无法读取 ${e.path}：${e.error}`));
+
+  const ml = $("#mcp-list");
+  ml.innerHTML = "";
+  if (info.mcp.config_error) ml.append(el("div", "hint err", "配置有问题：" + info.mcp.config_error));
+  if (!info.mcp.servers.length && !info.mcp.config_error) ml.append(el("div", "empty-list", "还没有外部服务。"));
+  for (const s of info.mcp.servers) {
+    const card = el("div", "memory");
+    const body = el("div", "m-body");
+    body.append(el("div", "m-content", s.name));
+    const meta = el("div", "m-meta");
+    const [label, cls] = MCP_STATUS[s.status] || [s.status, ""];
+    meta.append(el("span", "badge " + cls, label));
+    meta.append(el("span", "", s.kind));
+    if (s.status === "connected") meta.append(el("span", "", `${s.tools.length} 个工具`));
+    body.append(meta);
+    if (s.error) body.append(el("div", "hint err", s.error));
+    if (s.tools.length) body.append(el("div", "tool-names", s.tools.map((t) => t.name).join("、")));
+    card.append(body);
+    ml.append(card);
+  }
+  if (info.mcp.servers.some((s) => s.status === "connecting")) setTimeout(() => loadExtensions(false), 2000);
+}
+
+$("#refresh-ext").addEventListener("click", () => loadExtensions(false));
+$("#open-skills").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/skills-folder", {});
+    if (!r.ok) toast("没能自动打开，请手动打开：" + r.path, true);
+  } catch (e) { toast(e.message, true); }
+});
+async function mcpAction(path, body, btn, doneText) {
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = "连接中…（第一次可能要下载，最多约 1 分钟）";
+  try { renderExtensions(await api(path, body)); toast(doneText); }
+  catch (e) { toast(e.message, true); }
+  finally { btn.disabled = false; btn.textContent = old; }
+}
+$("#mcp-save").addEventListener("click", (e) => mcpAction("/api/mcp/config", { text: $("#mcp-config").value }, e.currentTarget, "已保存"));
+$("#mcp-reload").addEventListener("click", (e) => mcpAction("/api/mcp/reload", {}, e.currentTarget, "已重新连接"));
 
 // ================================================================ 启动
 (async () => {

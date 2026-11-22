@@ -32,10 +32,14 @@ yuandai/
                run_command / web_search / web_fetch
   memory.py    MemoryService 协议 + FileMemoryService（P1 实现）
                Memory 数据结构（内容/标签/来源/时间戳/id）
+  skills.py    技能：Agent Skills 格式（SKILL.md），渐进加载；load_skill / read_skill_file / save_skill
+  mcp_client.py 外部服务：MCP 客户端（官方 SDK 2.x），data/mcp.json，后台保持连接
+  extensions.py 把技能和 MCP 挂到 Agent（系统提示 + 工具注册表）
   agent.py     Agent 核心循环（P1 主体）
   cli.py       命令行交互入口（python -m yuandai）
 tests/
-  test_p1.py   12 个单元/集成测试
+  test_p1.py / test_server.py / test_extensions.py  单元/集成测试（共 45 项）
+  fixtures/mcp_demo_server.py  测试用的最小 MCP 服务
 config.yaml    运行配置（模型、预算、权限、搜索）
 ```
 
@@ -98,8 +102,19 @@ MemoryService（协议）
 | web_search | DuckDuckGo（默认）/ Tavily | 网络 |
 | web_fetch | 抓网页正文 | 网络 |
 
-新工具 = 一个函数 + 一段 JSON Schema + 一次 `_add()`，注册表模式，
-对应 P5 的 Skill 扩展方向（P5 会把它升级为文件规范的 Skill 包）。
+新工具 = 一个函数 + 一段 JSON Schema + 一次 `_add()`，注册表模式。
+
+### 5.1 技能与外部服务（2026-11-22 新增）
+
+| 机制 | 格式 / 实现 | 给模型的形式 |
+|---|---|---|
+| 技能 | 开放的 Agent Skills 格式：`skills/`、`data/skills/` 下的文件夹 + `SKILL.md`（YAML 头 `name`、`description`） | 系统提示只列名字和描述；`load_skill` 读全文，`read_skill_file` 读附带文件（限技能目录内）；`save_skill` 新建技能，状态“待确认”，用户启用才生效 |
+| 外部服务 | MCP（官方 Python SDK 2.x），`data/mcp.json`，`mcpServers` 格式与 Claude Desktop 通用；stdio / Streamable HTTP / SSE | 每个 MCP 工具注册为 `服务名__工具名`（按函数名规则清洗，≤64 字符），参数直接用其 JSON Schema |
+
+- `ToolRegistry.add_provider()`：动态工具来源，每次取工具列表时调用，MCP 重连后自动更新。
+- MCP 连接在独立线程的 asyncio 循环里常驻，Agent 同步调用；切换模型、修改设置时连接保留。
+- 失败隔离：某个服务连不上只影响它自己，原因显示在“扩展”页；服务 stderr 写入 `data/logs/`。
+- 选型理由（按“效果优先”）：Agent Skills 与 MCP 是目前跨厂商通用的开放标准，生态里现成的技能和服务最多，且都与模型无关；没有更好的替代方案。
 
 ## 6. 已知限制与下一步
 
