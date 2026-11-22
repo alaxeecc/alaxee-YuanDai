@@ -1,6 +1,8 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择“各处都带上‘是玩笑’”，五处本地接口给出的每条记忆都带 `tone`（recall-local.2／meaning-local.2／timely-local.2／tension-local.3／moment-local.2），和 `standing` 并排；不需要 `tone` 授权；0.1 recall 不变。**
+> **最新检查点：按用户选择“能拿共同经历开个小玩笑”，新增本地 banter-local.0：开口前问 `banter.may`，只守住挽回不了的线（只拿你说过的事、你说认真的不开、“别拿这个开玩笑”／“先别跟我开玩笑”只有你的话能放开）；时机和措辞留给将来的模型。**
+>
+> **此前：按用户选择“各处都带上‘是玩笑’”，五处本地接口给出的每条记忆都带 `tone`（recall-local.2／meaning-local.2／timely-local.2／tension-local.3／moment-local.2），和 `standing` 并排；不需要 `tone` 授权；0.1 recall 不变。**
 >
 > **此前：按用户选择“玩笑记成玩笑”，新增本地 tone-local.0：你的话说明“那句是玩笑／是认真的”，伙伴只能记“可能是玩笑”；记忆本身不改，玩笑不是否定。**
 >
@@ -14,7 +16,15 @@
 >
 > **此前：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：各处都带上“是玩笑”（tone 随记忆给出，API 0.1 之外；0.1 recall 不变）
+## 当前唯一工作单元：能拿共同经历开个小玩笑（banter-local.0，API 0.1 之外）
+
+- **委托／基线：** 177539d 交付后用户选择 `shared_joke_back`。父提交 `177539d7f8d62285b8a123e1518ad07bc5261a0a`（[评论7070933498](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7070933498)已闭环，不重推／重发）。
+- **实现：** 新增 [banter-local.0 叠加层](services/memory-api/RPC_LOCAL_BANTER.md)（[banter-fixture.sql](services/memory-api/sql/banter-fixture.sql)、[banter-request.mjs](services/memory-api/banter-request.mjs)、[banter-rpc-backend.mjs](services/memory-api/banter-rpc-backend.mjs)、[banter-sql-fixtures.mjs](services/memory-api/banter-sql-fixtures.mjs)、[banter-rpc-sql.test.mjs](services/memory-api/banter-rpc-sql.test.mjs)）。`banter.say` 记下你的话（关于一条记忆，或关于开玩笑本身；hold／allow；必须是你本人现在能想起的话＋新授权动作 `banter`）；`banter.may` 回答每条现在能不能拿来开玩笑及原因（not_yours／all_held／held／earnest），附带 standing、tone 和你说过的每句话，设备端逐条核对。只能插入的角色，对语气表只读；verify-sql 白名单加入本测试。其他叠加层未改。
+- **准确验证：** BA 8/0／9593.291733ms（exit 0、清理确认、网络拒绝 0）；变异 72/72（首轮 71/72，漏网的“未按主人过滤”补测试后检出）。其他套件代码未改、不加载本叠加层，未重跑。
+- **如实说明：** 数据库拦不住嘴：`banter.may` 是开口前必须问的答案，但说什么由将来的模型决定；什么时候气氛合适、从对话里听出“别开了”都未接入模型；“先别开玩笑”不会自己过期；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：177539d 各处都带上“是玩笑”（tone 随记忆给出，API 0.1 之外；0.1 recall 不变）（下方仅述原时点）
 
 - **委托／基线：** ec9385f 交付后用户选择 `tone_everywhere`。父提交 `ec9385f7a6e4b24de891a496ab943d73b0711337`（[评论7064784590](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7064784590)已闭环，不重推／重发）。
 - **实现：** recall 叠加层新增共用替身 `tone_now`（一律 `plain`），[语气叠加层](services/memory-api/RPC_LOCAL_TONE.md)原地替换为真实答案（SECURITY DEFINER，属主为语气角色，执行权保留）。recall-local.2 每条 `{ memory, standing, tone }`（`apply_recall` 同锁读出、按位置配对）；tension-local.3 `record_tone`／`answer_tone`；moment-local.2 `about_tone`／反应 `tone`（“没回”为 null）；meaning-local.2、timely-local.2 每条 `tone`。各自客户端校验要求 `tone` 为四种取值之一；旧版本号被拒绝；接口配置 id 不变（沿用此前做法）。
