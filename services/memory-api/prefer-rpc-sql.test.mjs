@@ -22,6 +22,9 @@ import { TONE_VERSION } from './tone-request.mjs';
 import { createPreferRpcBackend, RPC_PREFER_PROFILE } from './prefer-rpc-backend.mjs';
 import { validatePreferExchange, PREFER_VERSION } from './prefer-request.mjs';
 import { createReadRpcHttpServer } from './rpc-http-host.mjs';
+import { createTensionRpcBackend } from './tension-rpc-backend.mjs';
+import { tensionBridge } from './tension-sql-fixtures.mjs';
+import { TENSION_VERSION, validateTensionExchange } from './tension-request.mjs';
 import { bridge as clientBridge } from './http-client-bridge-fixture.mjs';
 
 // "我喝咖啡不加糖", said once: from then on it simply does it, without asking again or saying "我记得你不加糖哦".
@@ -198,6 +201,136 @@ test('PR03 newest first, paged without gaps or repeats; only while it holds; onl
   await cleanBindings();
 });
 
+// "喜好变了，自然地问一句": you once said "我爱吃辣", lately "这家太辣了". The partner asks gently (the tension overlay);
+// while that waits for you, the old taste is not settled; your answer is told with it; nothing is marked wrong.
+async function asker() {
+  const call = await side(createTensionRpcBackend, tensionBridge), tn = env(TENSION_VERSION);
+  const sure = async r => { const reply = await call(r); assert(validateTensionExchange(r, reply), JSON.stringify(reply)); return reply; };
+  return {
+    ask: async (a, b, question = '最近口味变清淡了？') => {
+      const reply = await sure(tn('tension.raise', { tension_id: randomUUID(), record_ids: [a.record_id, b.record_id], question }));
+      assert.equal(reply.status, 'ok', JSON.stringify(reply)); return reply.data.tension;
+    },
+    settle: async (t, outcome, by) => {
+      const reply = await sure(tn('tension.resolve', outcome === 'answered' ? { tension_id: t.tension_id, outcome, answer_record_id: by.record_id } : { tension_id: t.tension_id, outcome }));
+      assert.equal(reply.status, 'ok', JSON.stringify(reply)); return reply.data.tension;
+    },
+    raw: r => call(r), tn,
+  };
+}
+const waiting = (t, other) => ({ tension_id: t.tension_id, other_record_id: other.record_id, raised_at: t.raised_at });
+const reply = (t, other, by) => ({ tension_id: t.tension_id, other_record_id: other.record_id, answer_record_id: by.record_id });
+const byId = ps => new Map(ps.map(p => [p.record_id, p]));
+const view = p => [p.standing, p.tone, p.settled, p.why_not, p.asking, p.answered];
+
+test('PR06 "我爱吃辣" then "这家太辣了": while the question waits it is not settled; your answer is told with it; never marked wrong', async () => {
+  await grant('recall', 'prefer', 'ask');
+  const w = await writer(), { call } = await preferer(), q = await asker();
+  const spicy = await save(w, likes('我爱吃辣')), coffee = await save(w, likes('我喝咖啡不加糖'));
+  const hot = await save(w, said('你说过：这家太辣了', { words: '这家太辣了' }, at)); // A remark, not a preference: not listed.
+  const before = { epochs: await epochs(), revisions: await count('pi14_core.revisions') };
+  const t1 = await q.ask(spicy, hot);
+  let ps = byId(await all(call));
+  assert.deepEqual([ps.size, view(ps.get(spicy.record_id)), view(ps.get(coffee.record_id))],
+    [2, ['basis', 'plain', false, 'asking', waiting(t1, hot), null], ['basis', 'plain', true, null, null, null]]);
+  assert.deepEqual({ epochs: await epochs(), revisions: await count('pi14_core.revisions') }, before); // Asking changes no memory.
+  // "最近胃不好，先吃清淡的": your answer is a new memory (here a preference too, so it comes first, settled).
+  const lighter = await save(w, likes('最近胃不好，先吃清淡的'));
+  await q.settle(t1, 'answered', lighter);
+  const list1 = await all(call); ps = byId(list1);
+  assert.equal(list1[0].record_id, lighter.record_id);
+  // The old taste is NOT negated, wrong or hidden: it is still a basis, version 1, and listed; your answer is told with it.
+  assert.deepEqual([view(ps.get(spicy.record_id)), ps.get(spicy.record_id).version], [['basis', 'plain', true, null, null, reply(t1, hot, lighter)], 1]);
+  assert.deepEqual(view(ps.get(lighter.record_id)), ['basis', 'plain', true, null, null, null]); // The answer is not "asked about".
+  assert.equal(await count('pi14_core.revisions WHERE record_id=$1', [spicy.record_id]), 1);
+  // Asking again later is the partner's judgement; while it waits, not settled again; the earlier answer is still told.
+  const t2 = await q.ask(spicy, hot, '现在还爱吃辣吗？');
+  assert.deepEqual(view(byId(await all(call)).get(spicy.record_id)), ['basis', 'plain', false, 'asking', waiting(t2, hot), reply(t1, hot, lighter)]);
+  await q.settle(t2, 'unanswered'); // No reply is no conclusion: settled again, nothing inferred from silence.
+  assert.deepEqual(view(byId(await all(call)).get(spicy.record_id)), ['basis', 'plain', true, null, null, reply(t1, hot, lighter)]);
+  await q.settle(t1, 'dismissed'); // "别问了" after answering keeps the answer.
+  assert.deepEqual(byId(await all(call)).get(spicy.record_id).answered, reply(t1, hot, lighter));
+  assert.equal((await q.raw(q.tn('tension.raise', { tension_id: randomUUID(), record_ids: [spicy.record_id, hot.record_id], question: '还吃辣吗？' }))).error?.code, 'FORBIDDEN');
+  assert.equal(await count('pi14_core.revisions'), before.revisions + 1); // Only your answer was added; nothing else changed.
+  await cleanBindings();
+});
+
+test('PR07 which question and answer are told: newest; only while all it mentions can be recalled; a joke or negation is told first; no ask Grant needed', async () => {
+  await grant('recall', 'prefer', 'ask', 'tone', 'review'); await enrollReview();
+  const w = await writer(), { call } = await preferer(), q = await asker(), tone = await side(createToneRpcBackend, toneBridge);
+  const spicy = await save(w, likes('我爱吃辣'));
+  const hot = await save(w, said('你说过：这家太辣了', { words: '这家太辣了' }, at)), mild = await save(w, said('你说过：今天点了微辣', { words: '今天点了微辣' }, at));
+  const tA = await q.ask(spicy, hot), tB = await q.ask(spicy, mild, '最近不太吃辣了？'); // Two questions waiting at once.
+  const newest = [[tA, hot], [tB, mild]].sort(([x], [y]) => (x.raised_at === y.raised_at ? (x.tension_id < y.tension_id ? 1 : -1) : (x.raised_at < y.raised_at ? 1 : -1)))[0];
+  assert.deepEqual(byId(await all(call)).get(spicy.record_id).asking, waiting(...newest));
+  // Answers: the one you said last is told, even if it answers the older question.
+  const aB = await save(w, said('你说过：微辣刚好', { words: '微辣刚好' }, at)); await q.settle(tB, 'answered', aB);
+  const aA = await save(w, said('你说过：那家是真的太辣', { words: '那家是真的太辣' }, at)); await q.settle(tA, 'answered', aA);
+  assert.deepEqual(view(byId(await all(call)).get(spicy.record_id)), ['basis', 'plain', true, null, null, reply(tA, hot, aA)]);
+  await q.settle(tB, 'dismissed'); // "别问了" to the older answer later does not make it your latest answer.
+  assert.deepEqual(byId(await all(call)).get(spicy.record_id).answered, reply(tA, hot, aA));
+  // An answer you cannot recall now (its domain denied) is not told; the earlier one is.
+  const tC = await q.ask(spicy, hot, '最近怎么样？');
+  const aC = await save(w, said('你说过：胃不舒服', { words: '胃不舒服' }, at, { domain: 'personal' })); await q.settle(tC, 'answered', aC);
+  assert.deepEqual(byId(await all(call)).get(spicy.record_id).answered, reply(tC, hot, aC));
+  await admin().query("INSERT INTO pi14_core.grants SELECT owner_id,$1,actor_id,scope_id,'deny',state,ARRAY['recall'],ARRAY['personal'],kinds,sensitivities,purpose,destination_id,valid_from,valid_until FROM pi14_core.grants WHERE grant_id=$2", [F.extra, F.grantA]);
+  assert.deepEqual(byId(await all(call)).get(spicy.record_id).answered, reply(tA, hot, aA));
+  await admin().query('DELETE FROM pi14_core.grants WHERE grant_id=$1', [F.extra]);
+  // A waiting question is told without the 'ask' Grant: hiding it would make the old taste look settled.
+  const tD = await q.ask(spicy, hot, '还是怕辣？');
+  await revoke('ask');
+  assert.deepEqual(view(byId(await all(call)).get(spicy.record_id)).slice(2, 5), [false, 'asking', waiting(tD, hot)]);
+  // A joke (or a doubt) is told before the question; so is a negation. The question is still told with it.
+  const meant = await tone(env(TONE_VERSION)('tone.mark', { tone_id: randomUUID(), about_record_id: spicy.record_id, version: 1, tone: 'maybe_joke', said_record_id: null }));
+  assert.equal(meant.status, 'ok', JSON.stringify(meant));
+  assert.deepEqual(view(byId(await all(call)).get(spicy.record_id)).slice(1, 5), ['maybe_joke', false, 'maybe_joke', waiting(tD, hot)]);
+  // When the other side is rejected (you denied saying it), the question no longer counts, as tension.list would hide it.
+  const other = await save(w, likes('我只喝冰美式')), denied = await save(w, said('你说过：今天喝了热拿铁', { words: '今天喝了热拿铁' }, at));
+  await grant('ask'); const tE = await q.ask(other, denied, '现在喝热的了？');
+  const aE = await save(w, said('你说过：天冷了喝热的', { words: '天冷了喝热的' }, at)); await q.settle(tE, 'answered', aE);
+  const tF = await q.ask(other, denied, '还喝热的吗？');
+  assert.deepEqual(view(byId(await all(call)).get(other.record_id)).slice(2), [false, 'asking', waiting(tF, denied), reply(tE, denied, aE)]);
+  await review(w, denied.record_id, 1, 'reject'); // Neither the waiting question nor the earlier answer counts any more.
+  assert.deepEqual(view(byId(await all(call)).get(other.record_id)), ['basis', 'plain', true, null, null, null]);
+  await cleanBindings();
+});
+
+test('PR08 the device checks the question and the answer it is told; old prefer-local.0 refused', async () => {
+  await grant('recall', 'prefer', 'ask');
+  const w = await writer(), { call } = await preferer(), q = await asker();
+  const spicy = await save(w, likes('我爱吃辣')), coffee = await save(w, likes('我喝咖啡不加糖'));
+  const hot = await save(w, said('你说过：这家太辣了', { words: '这家太辣了' }, at));
+  const t1 = await q.ask(spicy, hot), lighter = await save(w, said('你说过：最近胃不好', { words: '最近胃不好' }, at));
+  await q.settle(t1, 'answered', lighter); const t2 = await q.ask(spicy, hot, '现在呢？');
+  const real = await all(call), s = byId(real).get(spicy.record_id);
+  assert.deepEqual(view(s), ['basis', 'plain', false, 'asking', waiting(t2, hot), reply(t1, hot, lighter)]);
+  const forge = change => preferer({ fetchImpl: t => async (url, init) => {
+    const r = await t.fetch(url, init), b = change(JSON.parse(await r.text())), text = JSON.stringify(b), headers = new Headers(r.headers);
+    headers.set('content-length', String(Buffer.byteLength(text)));
+    const forged = new Response(text, { status: 200, headers }); Object.defineProperty(forged, 'url', { value: url }); return forged;
+  } });
+  const each = f => b => ({ ...b, data: { ...b.data, preferences: b.data.preferences.map(p => (p.record_id === spicy.record_id ? f(p) : p)) } });
+  const others = f => b => ({ ...b, data: { ...b.data, preferences: b.data.preferences.map(p => (p.record_id === coffee.record_id ? f(p) : p)) } });
+  for (const change of [
+    // (Hiding the question AND its consequence together is self-consistent, so no device can tell; the database decides that.)
+    each(p => ({ ...p, settled: true, why_not: null })), // The old taste passed off as settled while the question waits. each(p => ({ ...p, why_not: null })), each(p => ({ ...p, asking: null })),
+    others(p => ({ ...p, settled: false, why_not: 'asking' })), // "Asking" with no question.
+    each(p => ({ ...p, asking: { ...p.asking, other_record_id: p.record_id } })), each(p => ({ ...p, asking: { ...p.asking, question: '最近口味变清淡了？' } })),
+    each(p => ({ ...p, asking: { ...p.asking, raised_at: '2026-02-30T00:00:00.000Z' } })), each(p => ({ ...p, asking: { tension_id: p.asking.tension_id, other_record_id: p.asking.other_record_id } })),
+    each(p => ({ ...p, asking: { ...p.asking, tension_id: 'x' } })), each(p => ({ ...p, asking: true })),
+    each(p => ({ ...p, answered: { ...p.answered, answer_record_id: p.record_id } })), // Your old taste passed off as your answer.
+    each(p => ({ ...p, answered: { ...p.answered, answer_record_id: p.answered.other_record_id } })),
+    each(p => ({ ...p, answered: { ...p.answered, other_record_id: p.record_id } })),
+    each(p => ({ ...p, answered: { ...p.answered, tension_id: p.asking.tension_id } })), // One question both waiting and answered.
+    each(p => ({ ...p, answered: { ...p.answered, wrong: true } })), each(p => ({ ...p, answered: 'yes' })),
+    each(p => { const { answered: _, ...rest } = p; return rest; }), each(p => ({ ...p, standing: 'negated', settled: false, why_not: 'asking' }))]) {
+    const r = list(); fails(await (await forge(change)).call(r), 'INTEGRITY_ERROR', r);
+  }
+  const old = { ...list(), version: 'prefer-local.0' };
+  fails(await call(old), 'INVALID_REQUEST', null);
+  await cleanBindings();
+});
+
 test('PR04 backend: disabled by default, strict before sending, never reports a forged reply as success', async () => {
   await grant('recall', 'prefer', 'tone');
   let sends = 0;
@@ -214,7 +347,7 @@ test('PR04 backend: disabled by default, strict before sending, never reports a 
     pr('prefer.list', { limit: 2, after: null, remind: true }), pr('prefer.list', { limit: 2, after: { ...cur, updated_at: '2026-02-30T00:00:00.000Z' } }),
     pr('prefer.list', { limit: 2, after: { ...cur, updated_at: '2026-06-12T22:30:00Z' } }), pr('prefer.list', { limit: 2, after: { ...cur, extra: 1 } }),
     pr('prefer.list', { limit: 2, after: { updated_at: cur.updated_at } }), pr('prefer.confirm', { record_id: coffee.record_id }),
-    { ...r0, version: 'tone-local.0' }, { ...r0, version: 'prefer-local.1' }]) {
+    { ...r0, version: 'tone-local.0' }, { ...r0, version: 'prefer-local.0' }]) {
     fails(await call(bad), 'INVALID_REQUEST', null);
   }
   assert.deepEqual([sends, transport.traces.length], [0, 0]);
@@ -263,7 +396,7 @@ test('PR04 backend: disabled by default, strict before sending, never reports a 
     assert.deepEqual(await direct(op, b), invalid, JSON.stringify(b)); // ...but not these.
   }
   assert.deepEqual(await direct('prefer.list', { limit: 2, after: null }, 'supabase-https-rpc-tone.local-0-candidate'), invalid);
-  assert.deepEqual(await direct('prefer.list', { limit: 2, after: null }, null, 'prefer-local.1'), invalid);
+  assert.deepEqual(await direct('prefer.list', { limit: 2, after: null }, null, 'prefer-local.0'), invalid);
   await admin().query("UPDATE pi15_control.sessions SET state='revoked' WHERE issuer=$1 AND session_id=$2", [issuer, S.sessionA]);
   const revoked = list(); fails(await call(revoked), 'UNAUTHENTICATED', revoked);
   await cleanBindings();
@@ -282,7 +415,8 @@ test('PR05 boundary: a reading role that can change nothing and owns nothing; no
   assert.equal(await q("SELECT count(*)::integer AS v FROM pg_class c JOIN pg_roles r ON r.oid=c.relowner WHERE r.rolname='pi1_memory_rpc_preferer_v1' AND c.relkind IN ('r','p','v','m')"), 0);
   assert.equal(await q("SELECT count(*)::integer AS v FROM pg_class WHERE relname ~ 'prefer'"), 0); // Nothing stored: no table of its own.
   const internals = ['pi1_memory_rpc_private_v1.apply_prefer(jsonb)', 'pi1_memory_rpc_private_v1.may_prefer(uuid,uuid)',
-    'pi1_memory_rpc_private_v1.prefer_why_not(uuid,uuid)', 'pi1_memory_rpc_private_v1.valid_prefer_request(jsonb)'];
+    'pi1_memory_rpc_private_v1.prefer_why_not(uuid,uuid)', 'pi1_memory_rpc_private_v1.valid_prefer_request(jsonb)',
+    'pi1_memory_rpc_private_v1.prefer_asking(uuid,uuid)', 'pi1_memory_rpc_private_v1.prefer_answered(uuid,uuid)'];
   for (const fn of internals) {
     for (const role of ['pi1_memory_rpc_gateway_v1', 'public']) {
       assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', [role, fn, 'EXECUTE']), false, role + fn);
@@ -292,6 +426,13 @@ test('PR05 boundary: a reading role that can change nothing and owns nothing; no
     assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_gateway_v1', fn, 'EXECUTE']), true, fn);
     assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['public', fn, 'EXECUTE']), false, fn);
   }
+  // prefer-local.1: the question and answer are read with the asker's rights; the reading role itself still cannot see the table.
+  for (const fn of ['prefer_asking', 'prefer_answered']) {
+    assert.deepEqual((await admin().query("SELECT r.rolname,p.prosecdef,p.provolatile FROM pg_proc p JOIN pg_roles r ON r.oid=p.proowner WHERE p.oid=('pi1_memory_rpc_private_v1.'||$1||'(uuid,uuid)')::regprocedure", [fn])).rows[0],
+      { rolname: 'pi1_memory_rpc_asker_v1', prosecdef: true, provolatile: 's' });
+    assert.equal(await q('SELECT has_function_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_preferer_v1', 'pi1_memory_rpc_private_v1.' + fn + '(uuid,uuid)', 'EXECUTE']), true, fn);
+  }
+  assert.equal(await q('SELECT has_table_privilege($1,$2,$3) AS v', ['pi1_memory_rpc_preferer_v1', 'pi1_memory_rpc_control_v1.tensions', 'SELECT']), false);
   assert.equal(await q("SELECT count(*)::integer AS v FROM pi14_core.grants WHERE 'prefer'=ANY(actions)"), 0);
   assert.deepEqual([...RPC_PREFER_PROFILE.operations], ['prefer.list']);
 });

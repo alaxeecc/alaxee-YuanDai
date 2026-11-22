@@ -1,4 +1,10 @@
-# 本地“你明确说的喜好悄悄记牢”（prefer-local.0）——测试用本地接口，不是 API 0.1 变更
+# 本地“你明确说的喜好悄悄记牢”（prefer-local.1）——测试用本地接口，不是 API 0.1 变更
+
+> **prefer-local.1（用户选择“喜好变了，自然地问一句”）：** 你以前说“我爱吃辣”，最近老说“这家太辣了”。它不认定你说错了，而是轻轻问一句“最近口味变清淡了？”（[问一句](RPC_LOCAL_TENSION.md)），你的回答就成了一段新记忆。这份清单因此多了两样：
+> - **还在等你回答时，不悄悄照旧做：** 这条喜好标为 `why_not: 'asking'`，旁边的 `asking` 是那个问题（`{ tension_id, other_record_id, raised_at }`，不含问题原文）。你回答了、没回、或说“别问了”，就不再是“在问”；不回不代表任何结论。
+> - **你的解释跟着它：** `answered` 是你最近一次就它给的回答（`{ tension_id, other_record_id, answer_record_id }`，按你说的时间算最新；之后说“别问了”也保留）。
+> - **从不判你错：** 问了、答了，旧的“我爱吃辣”都不会被标成否定、改动或隐藏，照样是依据、照样列出；以哪条为准由模型参考新旧和你的解释。
+> 问题只在 tension.list 也会显示它的时候才算（涉及的记忆都还能想起；比如另一边被你否认说过，就不算了）。**不需要 `ask` 授权**：藏起来会让旧口味看起来“可以照做”。判断顺序：`negated` → `joke` → `maybe_joke` → `asking`。回复形状变了，版本号从 .0 升为 .1，旧版本请求被拒绝。测试 PR06–PR08。
 
 > 用户选择（2026-11-17，`quiet_preference`）：**你明确说的喜好悄悄记牢**。比如你说“我喝咖啡不加糖”，以后它就照着做，不再问，也不每次提起“我记得你不加糖哦”。
 > 产品方向见 [Companion §4.6](../../docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment) 第 3、5 条：以过往为准，不事事请示；记性好的表现是“做对的事”，不是“提起记得的事”。**什么时候用、怎么用、要不要提，是将来模型的判断**；本单元不替它判断，只给它一份可信的清单：你亲口说过的喜好，最新的在前，每条写明“可以直接照做”还是“为什么不行”。
@@ -27,13 +33,13 @@
 
 顺序：最近说过或改过的在前（`updated_at` 降序，同一时刻按 `record_id` 降序）。只有这一页满了才给 `next`，指向这一页最后一条；翻页不漏、不重复（PR03）。`said_at` 是你第一次说的时间，`updated_at` 是现在这一版的时间。
 
-**判断顺序（写死的只有这些）：** 你否定过 → `negated`；是玩笑 → `joke`；可能是玩笑 → `maybe_joke`；否则 `settled: true`、`why_not: null`（平常说的和“认真的”都可以照做）。设备端用 `standing` 和 `tone` 重新推一遍，并检查顺序、不重复、条数、`next` 和 `said_at` 不晚于 `updated_at`，对不上就当伪造回复。
+**判断顺序（写死的只有这些）：** 你否定过 → `negated`；是玩笑 → `joke`；可能是玩笑 → `maybe_joke`；有个问题还在等你回答 → `asking`（prefer-local.1）；否则 `settled: true`、`why_not: null`（平常说的和“认真的”都可以照做）。设备端用 `standing` 和 `tone` 重新推一遍，并检查顺序、不重复、条数、`next` 和 `said_at` 不晚于 `updated_at`，对不上就当伪造回复。
 
 ## 3. 组成
 
 | 部分 | 文件 |
 |---|---|
-| 数据库叠加层 | [sql/prefer-fixture.sql](sql/prefer-fixture.sql)：只读角色 `pi1_memory_rpc_preferer_v1`（不能改任何东西、不拥有任何表）、`may_prefer`／`prefer_why_not`／`valid_prefer_request`／`apply_prefer`／`run_prefer`／`prefer_dispatch` |
+| 数据库叠加层 | [sql/prefer-fixture.sql](sql/prefer-fixture.sql)：只读角色 `pi1_memory_rpc_preferer_v1`（不能改任何东西、不拥有任何表）、`may_prefer`／`prefer_why_not`／`prefer_asking`／`prefer_answered`（后两个归提问角色所有，只读）／`valid_prefer_request`／`apply_prefer`／`run_prefer`／`prefer_dispatch` |
 | 本地校验 | [prefer-request.mjs](prefer-request.mjs)：严格的请求解码与回复校验（多出任何字段都拒绝，包括“提醒”字段） |
 | 宿主侧后端 | [prefer-rpc-backend.mjs](prefer-rpc-backend.mjs)：由语气后端派生，传输防护相同（单次发送、严格限长回复、结果未知即 UNAVAILABLE、默认关闭） |
 | 测试 | [prefer-rpc-sql.test.mjs](prefer-rpc-sql.test.mjs)、[prefer-sql-fixtures.mjs](prefer-sql-fixtures.mjs)，通过 verify-sql 白名单运行 |
@@ -41,6 +47,10 @@
 **未改动：** API 0.1 契约、严格 JSON 解码器、读取／写入／审阅／recall／tension／moment／meaning／timely／correction／keep／tone／banter 叠加层的代码与测试、`rpc-backend.mjs`、`run_read`、`fingerprint.mjs`。只改了 verify-sql 白名单（加入本测试）；授权动作约束 `grants_actions_check` 在本叠加层中重新定义，加入 `banter` 与 `prefer`，保留原有动作。本叠加层在语气叠加层之后加载，不需要 banter。
 
 ## 4. 验证
+
+- **prefer-local.1（喜好变了，自然地问一句）：** PR01–PR08 **8/0／9908.120203ms**，exit 0，清理确认，网络拒绝 0（PR01–PR05 只按新版本改了两处“拒收的旧版本”）。变异测试 37 个临时变异全部检出：首轮 35/37，覆盖只算还在等回答的问题、只算涉及的记忆都还能想起的、取最新的问题、问题指向另一边、判断顺序（玩笑在前）、读取问题用提问角色的权限且别人调用不了、回答按你说的时间取最新、回答本身能想起才算、设备端逐项核对、旧版本拒收。漏网 2 个是测试缺口：之后对较早的问题说“别问了”不能让它的回答变成“最新”；另一边被否认后，较早的回答也不再算。随即在 PR07 补上，单独复跑都检出。其他套件不加载本叠加层（dislike 测试只把旧的版本号当作“错误版本”用），未重跑。
+
+**以下为 prefer-local.0 原时点记录：**
 
 - **PR 套件：** Node v22.22.3、PostgreSQL 17.11（无 TCP，fsync on）。PR01–PR05 **5/0／4753.837111ms**，exit 0，清理确认，网络拒绝 0。
 - **变异测试：** 51 个临时变异，检出 50 个。首轮 46/51（覆盖判断顺序、只列喜好／只列你说的／只列现在能想起的、授权动作、翻页游标与顺序、多取一条判断“还有更多”、`said_at`／版本／standing／tone 照实给出、数据库形状检查、只读角色与不拥有表、内部函数不可达、设备端逐条核对）。漏网 5 个：其中 4 个是测试没覆盖到的情况——“既被否定又可能是玩笑”时先说否定、同一毫秒保存的几条翻页不漏、`next` 时间对但指向别的记录、多给条数却不给 `next`——随即在 PR02／PR03／PR04 补上，单独复跑全部检出，PR 套件复跑即上面的结果。剩下 1 个是等价变异（`js_why_any`：设备端已要求 `why_not` 与 `standing`／`tone` 推出的结果完全相同，单独的取值检查是多余的），不追。
@@ -51,6 +61,8 @@
 - **这是 API 0.1 之外的本地接口**，0.1 宿主和官方客户端都不支持。若要成为正式接口，需要单独的契约版本。
 - **数据库管不到“照做”那一刻：** 清单只说哪些可以照做、哪些为什么不行；真正去做、要不要提一句，由将来的模型决定，本单元管不到。
 - **听出“这是个喜好”不在这里：** 从对话里听出“我喝咖啡不加糖”并记成一条喜好（`kind: preference`），要靠将来的模型；本单元只列已经记下的。从抱怨里推断“你可能不喜欢”是另一件事（推断需确认），也不在这里。
-- **两条喜好互相矛盾时不替你裁决：** 没有被纠正、两条都列出；以哪条为准由模型参考新旧和语境，拿不准时可以轻轻问（[tension-local](RPC_LOCAL_TENSION.md)）。
+- **两条喜好互相矛盾时不替你裁决：** 没有被纠正、两条都列出；以哪条为准由模型参考新旧和语境，拿不准时可以轻轻问（[tension-local](RPC_LOCAL_TENSION.md)）。问了之后，等你回答期间这条不算“可以照做”，你的回答跟着它（prefer-local.1）。
+- **听不出“喜好变了”：** 从“这家太辣了”里看出它和“我爱吃辣”对不上，要靠将来的模型；测试由测试本身扮演伙伴。
+- **设备端拦不住“一致地隐瞒”：** 回复如果同时藏起问题、又说“可以照做”，前后自洽，设备无从分辨；这一点只能靠数据库本身（PR08 写明）。
 - **都是合成数据：** `prefer` 授权与 Client 是合成管理员数据。
 - **不是托管服务：** 桥接只是测试序列化，不是 PostgREST 或网络；本地事务原子性不等于可靠的托管服务。

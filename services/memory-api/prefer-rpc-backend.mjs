@@ -1,5 +1,5 @@
 /**
- * Private Node backend for the LOCAL 'prefer-local.0' surface ("what you told me you like, kept quietly"), OUTSIDE Memory API 0.1:
+ * Private Node backend for the LOCAL 'prefer-local.1' surface ("what you told me you like, kept quietly"), OUTSIDE Memory API 0.1:
  * prefer.list only (a read). No listener, environment discovery, SQL installation or cloud bootstrap; not served by the 0.1 HTTP host
  * or official client. Derived from the tone backend with the SAME transport guards (single send, strict bounded
  * reply, unknown => UNAVAILABLE); only its RPC profile, request decoding and reply validation differ. Nothing is hidden,
@@ -12,7 +12,7 @@ import { decodePreferRequest, validatePreferExchange, failure, PREFER_OPERATIONS
 
 // Candidate DB contract, NOT an assertion that these roles/functions exist or have been authorized.
 export const RPC_PREFER_PROFILE = Object.freeze({
-  id: 'supabase-https-rpc-prefer.local-0-candidate',
+  id: 'supabase-https-rpc-prefer.local-1-candidate',
   schema: 'pi1_memory_rpc_v1',
   function: 'prefer_dispatch',
   gateway_role: 'pi1_memory_rpc_gateway_v1',

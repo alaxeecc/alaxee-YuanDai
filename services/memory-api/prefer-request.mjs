@@ -1,16 +1,21 @@
 /**
- * Local surface 'prefer-local.0' ("what you told me you like, kept quietly"), OUTSIDE Memory API 0.1. Strict request
+ * Local surface 'prefer-local.1' ("what you told me you like, kept quietly"), OUTSIDE Memory API 0.1. Strict request
  * decoding and exchange validation for the prefer backend. Not a contract, schema or public API.
  * One trusted list of the preferences YOU stated, newest first, each saying whether it is settled (act on it, no need to
  * ask, no need to mention it) or why not. A read: nothing is stored, changed or hidden; no "confirm" or "remind" field.
+ * prefer-local.1 ("喜好变了，自然地问一句"): a preference with a question about it still waiting for you is not settled
+ * ('asking', the question told with it), and your latest answer about it is told with it; neither ever negates it.
  */
 import { decodeRawJson } from '../../contracts/memory-api/raw-json/decode.mjs';
 import { validateRequest } from '../../contracts/memory-api/validate.mjs';
 
-export const PREFER_VERSION = 'prefer-local.0';
+export const PREFER_VERSION = 'prefer-local.1';
 export const PREFER_OPERATIONS = Object.freeze(['prefer.list']);
-/** negated: you said it no longer holds. joke: you said it was a joke. maybe_joke: the partner sensed it might be one. */
-export const PREFER_WHY_NOT = Object.freeze(['negated', 'joke', 'maybe_joke']);
+/**
+ * negated: you said it no longer holds. joke: you said it was a joke. maybe_joke: the partner sensed it might be one.
+ * asking: it asked you whether this changed ("最近口味变清淡了？") and you have not answered yet.
+ */
+export const PREFER_WHY_NOT = Object.freeze(['negated', 'joke', 'maybe_joke', 'asking']);
 export const PREFER_ERRORS = Object.freeze(['INVALID_REQUEST', 'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND',
   'VERSION_CONFLICT', 'UNAVAILABLE', 'INTEGRITY_ERROR']);
 export const PREFER_LIMITS = Object.freeze({ request_bytes: 16384, page_max: 50 });
@@ -59,17 +64,27 @@ export function decodePreferRequest(bytes) {
   return { valid: true, request: decoded.value };
 }
 
-/** Why it is not settled, from what the entry itself says: negated first, then a joke, then a doubt; else settled. */
-export function whyNotSettled(standing, tone) {
+/** Why it is not settled, from what the entry itself says: negated, then a joke, then a doubt, then a question still waiting. */
+export function whyNotSettled(standing, tone, asking = null) {
   if (standing === 'negated') return 'negated';
-  return tone === 'joke' || tone === 'maybe_joke' ? tone : null;
+  if (tone === 'joke' || tone === 'maybe_joke') return tone;
+  return asking === null ? null : 'asking';
 }
 
-const entry = p => plain(p, ['record_id', 'version', 'said_at', 'updated_at', 'standing', 'tone', 'settled', 'why_not'])
+/** The question still waiting for you about this preference (never about itself alone), or null. */
+const asking = (p, a) => a === null || (plain(a, ['tension_id', 'other_record_id', 'raised_at']) && uuid(a.tension_id)
+  && uuid(a.other_record_id) && a.other_record_id !== p.record_id && utc(a.raised_at));
+/** Your latest answer to such a question: your own words, neither of the two memories asked about. */
+const answered = (p, a) => a === null || (plain(a, ['tension_id', 'other_record_id', 'answer_record_id']) && uuid(a.tension_id)
+  && uuid(a.other_record_id) && uuid(a.answer_record_id) && a.other_record_id !== p.record_id
+  && ![p.record_id, a.other_record_id].includes(a.answer_record_id)
+  && (p.asking === null || p.asking.tension_id !== a.tension_id)); // One question is either waiting or answered.
+
+const entry = p => plain(p, ['record_id', 'version', 'said_at', 'updated_at', 'standing', 'tone', 'settled', 'why_not', 'asking', 'answered'])
   && uuid(p.record_id) && version(p.version) && utc(p.said_at) && utc(p.updated_at) && p.said_at <= p.updated_at
   && STANDING.includes(p.standing) && TONES.includes(p.tone) && typeof p.settled === 'boolean'
-  && (p.why_not === null || PREFER_WHY_NOT.includes(p.why_not))
-  && p.why_not === whyNotSettled(p.standing, p.tone) && p.settled === (p.why_not === null);
+  && (p.why_not === null || PREFER_WHY_NOT.includes(p.why_not)) && asking(p, p.asking) && answered(p, p.answered)
+  && p.why_not === whyNotSettled(p.standing, p.tone, p.asking) && p.settled === (p.why_not === null);
 
 /** The reply must answer THIS request, in this local shape, and say nothing more. */
 export function validatePreferExchange(request, reply) {

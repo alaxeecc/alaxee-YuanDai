@@ -1,4 +1,4 @@
--- TEST-ONLY "what you told me you like, kept quietly" overlay (local surface 'prefer-local.0', OUTSIDE Memory API 0.1)
+-- TEST-ONLY "what you told me you like, kept quietly" overlay (local surface 'prefer-local.1', OUTSIDE Memory API 0.1)
 -- for a FRESH synthetic PostgreSQL, applied AFTER read-, write-, recall-, tension-, moment-, meaning-, timely-,
 -- correction- and tone-fixture.sql.
 -- Product direction (user, 2026-11-17, Companion §4.6 items 3 and 5): you say "我喝咖啡不加糖" once; from then on it
@@ -13,6 +13,14 @@
 --   * only while it holds: "下周开始不喝咖啡" is listed from next week, and something you said only for a while stops
 --     being listed when that while ends (the memory itself stays);
 --   * changing your mind is new experience: a revised preference moves to the top, starting plain (tone binds a version).
+-- prefer-local.1 (user, 2026-11-17, `preference_conflict`: "喜好变了，自然地问一句"): you once said "我爱吃辣" and lately keep
+-- saying "太辣了". It never decides you were wrong; it asks gently ("最近口味变清淡了？", the tension overlay), and your
+-- answer is a new memory. Lines kept here (trust, not judgement):
+--   * while such a question about a preference is still waiting for you, that preference is not settled ('asking'): it
+--     is not quietly acted on as if nothing had changed; the open question is told with it (no 'ask' Grant needed:
+--     hiding it would make the old taste look settled; the question's wording is not told here);
+--   * your latest answer about it is told with it ('answered'), so the explanation is never cut off from what it explains;
+--   * asking or answering never marks the old preference negated, wrong or hidden: it stays a basis and is still listed.
 -- NOT a migration: never paste into Supabase/production. Synthetic data only.
 DO $$ BEGIN
   IF session_user <> 'pi14_admin' OR current_setting('server_version_num') <> '170011'
@@ -20,7 +28,8 @@ DO $$ BEGIN
     OR current_setting('pi1.memory_rpc_fixture', true) IS DISTINCT FROM 'fresh-synthetic-only'
     OR to_regprocedure('pi1_memory_rpc_private_v1.recallable(uuid,uuid)') IS NULL
     OR to_regprocedure('pi1_memory_rpc_private_v1.standing(uuid,uuid)') IS NULL
-    OR to_regprocedure('pi1_memory_rpc_v1.tone_dispatch(text,jsonb,jsonb)') IS NULL THEN
+    OR to_regprocedure('pi1_memory_rpc_v1.tone_dispatch(text,jsonb,jsonb)') IS NULL
+    OR to_regprocedure('pi1_memory_rpc_v1.tension_dispatch(text,jsonb,jsonb)') IS NULL THEN
     RAISE EXCEPTION 'MEMORY_RPC_PREFER_REQUIRES_FRESH_TONE_OVERLAY';
   END IF;
 END $$;
@@ -58,11 +67,45 @@ $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.may_prefer(uuid,uuid) OWNER TO pi1_memory_rpc_preferer_v1;
 REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.may_prefer(uuid,uuid) FROM PUBLIC;
 
+-- prefer-local.1: the newest question still waiting for your answer about this memory, counted exactly while
+-- tension.list would show it (every memory it mentions still recallable), or NULL. Read with the asker's own rights;
+-- the wording of the question is not handed out here.
+CREATE FUNCTION pi1_memory_rpc_private_v1.prefer_asking(o uuid,rid uuid) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+  SELECT jsonb_build_object('tension_id',t.tension_id,
+      'other_record_id',CASE WHEN t.record_lo=rid THEN t.record_hi ELSE t.record_lo END,
+      'raised_at',to_char(t.raised_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+    FROM pi1_memory_rpc_control_v1.tensions t
+    WHERE t.owner_id=o AND rid IN (t.record_lo,t.record_hi) AND t.state='open'
+      AND (pi1_memory_rpc_private_v1.recallable(o,t.record_lo)).basis IS NOT NULL
+      AND (pi1_memory_rpc_private_v1.recallable(o,t.record_hi)).basis IS NOT NULL
+    ORDER BY t.raised_at DESC, t.tension_id DESC LIMIT 1
+$$;
+ALTER FUNCTION pi1_memory_rpc_private_v1.prefer_asking(uuid,uuid) OWNER TO pi1_memory_rpc_asker_v1;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.prefer_asking(uuid,uuid) FROM PUBLIC;
+
+-- ...and your latest answer to such a question (by when you said it; kept after a later "别问了"), or NULL.
+CREATE FUNCTION pi1_memory_rpc_private_v1.prefer_answered(o uuid,rid uuid) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+  SELECT jsonb_build_object('tension_id',t.tension_id,
+      'other_record_id',CASE WHEN t.record_lo=rid THEN t.record_hi ELSE t.record_lo END,
+      'answer_record_id',t.answer_record_id)
+    FROM pi1_memory_rpc_control_v1.tensions t
+      CROSS JOIN LATERAL pi1_memory_rpc_private_v1.recallable(o,t.answer_record_id) a
+    WHERE t.owner_id=o AND rid IN (t.record_lo,t.record_hi) AND t.answer_record_id IS NOT NULL AND a.basis IS NOT NULL
+      AND (pi1_memory_rpc_private_v1.recallable(o,t.record_lo)).basis IS NOT NULL
+      AND (pi1_memory_rpc_private_v1.recallable(o,t.record_hi)).basis IS NOT NULL
+    ORDER BY a.created DESC, t.tension_id DESC LIMIT 1
+$$;
+ALTER FUNCTION pi1_memory_rpc_private_v1.prefer_answered(uuid,uuid) OWNER TO pi1_memory_rpc_asker_v1;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.prefer_answered(uuid,uuid) FROM PUBLIC;
+
 -- Why a preference you stated is NOT settled now (act on it without asking), or NULL when it is.
 CREATE FUNCTION pi1_memory_rpc_private_v1.prefer_why_not(o uuid,rid uuid) RETURNS text
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
   SELECT CASE WHEN pi1_memory_rpc_private_v1.standing(o,rid)='negated' THEN 'negated'
-    ELSE CASE pi1_memory_rpc_private_v1.tone_now(o,rid) WHEN 'joke' THEN 'joke' WHEN 'maybe_joke' THEN 'maybe_joke' END END
+    WHEN pi1_memory_rpc_private_v1.tone_now(o,rid) IN ('joke','maybe_joke') THEN pi1_memory_rpc_private_v1.tone_now(o,rid)
+    WHEN pi1_memory_rpc_private_v1.prefer_asking(o,rid) IS NOT NULL THEN 'asking' END
 $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.prefer_why_not(uuid,uuid) OWNER TO pi1_memory_rpc_preferer_v1;
 REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.prefer_why_not(uuid,uuid) FROM PUBLIC;
@@ -73,7 +116,7 @@ LANGUAGE plpgsql STABLE SET search_path=pg_catalog AS $$
 DECLARE b jsonb:=r->'body'; a jsonb:=r->'body'->'after';
 BEGIN
   IF pi1_memory_rpc_private_v1.keys(r,ARRAY['version','request_id','operation','context','body']) IS NOT TRUE
-    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'prefer-local.0'
+    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'prefer-local.1'
     OR NOT pi1_memory_rpc_private_v1.uuid_value(r->'request_id')
     OR jsonb_typeof(r->'operation') IS DISTINCT FROM 'string' OR r->>'operation'<>'prefer.list'
     OR jsonb_typeof(b) IS DISTINCT FROM 'object'
@@ -128,7 +171,8 @@ BEGIN
     result:=result||jsonb_build_array(jsonb_build_object('record_id',x.record_id,'version',x.version,
       'said_at',to_char(x.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'updated_at',last_at,
       'standing',pi1_memory_rpc_private_v1.standing(o,x.record_id),'tone',pi1_memory_rpc_private_v1.tone_now(o,x.record_id),
-      'settled',why IS NULL,'why_not',why));
+      'settled',why IS NULL,'why_not',why,
+      'asking',pi1_memory_rpc_private_v1.prefer_asking(o,x.record_id),'answered',pi1_memory_rpc_private_v1.prefer_answered(o,x.record_id)));
   END LOOP;
   RETURN jsonb_build_object('preferences',result,
     'next',CASE WHEN more THEN jsonb_build_object('updated_at',last_at,'record_id',last_id) END);
@@ -142,15 +186,15 @@ BEGIN
   IF session_user<>'authenticator' OR current_setting('role',true) IS DISTINCT FROM 'pi1_memory_rpc_gateway_v1'
     OR current_setting('request.method',true) IS DISTINCT FROM 'POST'
     OR current_setting('transaction_isolation')<>'read committed' THEN RAISE EXCEPTION 'MEMORY_RPC_CALLER_REQUIRED'; END IF;
-  IF p_profile IS DISTINCT FROM 'supabase-https-rpc-prefer.local-0-candidate'
+  IF p_profile IS DISTINCT FROM 'supabase-https-rpc-prefer.local-1-candidate'
     OR octet_length(p_request::text)>65536 OR pi1_memory_rpc_private_v1.valid_prefer_request(p_request) IS NOT TRUE THEN
-    RETURN jsonb_build_object('version','prefer-local.0','request_id',NULL,'operation',NULL,'status','error',
+    RETURN jsonb_build_object('version','prefer-local.1','request_id',NULL,'operation',NULL,'status','error',
       'error',jsonb_build_object('code','INVALID_REQUEST','retryable',false));
   END IF;
   BEGIN -- Subtransaction: any known failure undoes the bindings together.
     expires:=pi1_memory_rpc_private_v1.bind_caller(p_identity,p_request->'context');
     out:=pi1_memory_rpc_private_v1.apply_prefer(p_request);
-    result:=jsonb_build_object('version','prefer-local.0','request_id',p_request->'request_id','operation',p_request->>'operation',
+    result:=jsonb_build_object('version','prefer-local.1','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','ok','data',out);
     IF NOT pi1_memory_rpc_private_v1.client_valid() OR expires<=extract(epoch FROM clock_timestamp()) THEN RAISE EXCEPTION 'MEMORY_RPC_UNAUTHENTICATED'; END IF;
     DELETE FROM pi1_memory_rpc_control_v1.bound_clients WHERE backend_pid=pg_backend_pid() AND transaction_id=pg_current_xact_id() AND session_login=session_user;
@@ -173,7 +217,7 @@ BEGIN
       WHEN error_message='MEMORY_RPC_VERSION_CONFLICT' THEN 'VERSION_CONFLICT'
       WHEN error_message='MEMORY_RPC_INTEGRITY_ERROR' THEN 'INTEGRITY_ERROR'
       ELSE 'UNAVAILABLE' END;
-    RETURN jsonb_build_object('version','prefer-local.0','request_id',p_request->'request_id','operation',p_request->>'operation',
+    RETURN jsonb_build_object('version','prefer-local.1','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','error','error',jsonb_build_object('code',public_code,'retryable',public_code='UNAVAILABLE'));
   END;
 END $$;
@@ -190,7 +234,7 @@ REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.apply_prefer(jsonb),pi1_memory_
   pi1_memory_rpc_private_v1.valid_prefer_request(jsonb),pi1_memory_rpc_v1.prefer_dispatch(text,jsonb,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.valid_prefer_request(jsonb),
   pi1_memory_rpc_private_v1.apply_prefer(jsonb) TO pi1_memory_rpc_executor_v1;
-GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.may_prefer(uuid,uuid),pi1_memory_rpc_private_v1.prefer_why_not(uuid,uuid)
-  TO pi1_memory_rpc_preferer_v1;
+GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.may_prefer(uuid,uuid),pi1_memory_rpc_private_v1.prefer_why_not(uuid,uuid),
+  pi1_memory_rpc_private_v1.prefer_asking(uuid,uuid),pi1_memory_rpc_private_v1.prefer_answered(uuid,uuid) TO pi1_memory_rpc_preferer_v1;
 GRANT EXECUTE ON FUNCTION pi1_memory_rpc_v1.prefer_dispatch(text,jsonb,jsonb),
   pi1_memory_rpc_private_v1.run_prefer(text,jsonb,jsonb) TO pi1_memory_rpc_gateway_v1;

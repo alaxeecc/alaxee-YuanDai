@@ -1,6 +1,8 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择“‘别再提了’说一次就记住”，原有的 `timely.quiet`（“别再提复查了”）现在处处管用：不拿它开玩笑（banter-local.1，`why_not: quiet`）、不再就它提新问题（问题表上的插入前检查）；只有你之后的话能放开。**
+> **最新检查点：按用户选择“喜好变了，自然地问一句”，“你说过的喜好”清单升为 prefer-local.1：就一条喜好问的问题还在等你回答时，这条标为 `asking`、不悄悄照旧做；你的回答跟着它（`answered`）；问和答都不把旧喜好标成否定。**
+>
+> **此前：按用户选择“‘别再提了’说一次就记住”，原有的 `timely.quiet`（“别再提复查了”）现在处处管用：不拿它开玩笑（banter-local.1，`why_not: quiet`）、不再就它提新问题（问题表上的插入前检查）；只有你之后的话能放开。**
 >
 > **此前：按用户选择“接得住你的玩笑”，新增本地 feedback-local.0：一份只读清单，列出你对它做的事回过的每句话，写明算不算要它改的意见（你说是玩笑／它觉得可能是玩笑／你否定过的都不算，“我是认真的”就算，“没回”不列）；怎么接玩笑留给将来的模型。**
 >
@@ -24,7 +26,15 @@
 >
 > **此前：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：“别再提了”说一次就记住（banter-local.1＋timely 叠加层，API 0.1 之外）
+## 当前唯一工作单元：喜好变了，自然地问一句（prefer-local.1，API 0.1 之外）
+
+- **委托／基线：** 754efd1 交付后用户选择 `preference_conflict`。父提交 `754efd1`（[评论7072422881](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7072422881)已闭环，不重推／重发）。
+- **实现：** 见 [RPC_LOCAL_PREFER.md](services/memory-api/RPC_LOCAL_PREFER.md) 顶部。[prefer-fixture.sql](services/memory-api/sql/prefer-fixture.sql) 新增 `prefer_asking`／`prefer_answered`（只读，提问角色所有，阅读角色仍看不到问题表），`prefer_why_not` 多一档 `asking`（在 `maybe_joke` 之后）；[prefer-request.mjs](services/memory-api/prefer-request.mjs) 设备端逐项核对；测试新增 PR06–PR08，PR05 加权限检查。tension 代码未改。
+- **准确验证：** PR 8/0（9908.120203ms），变异 37/37；其他套件不加载本层，未重跑。
+- **如实说明：** 看出“喜好变了”要靠将来的模型，未接入；设备端拦不住“同时藏起问题又说可以照做”的自洽伪造，只能靠数据库；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：754efd1 “别再提了”说一次就记住（banter-local.1＋timely 叠加层，API 0.1 之外）（下方仅述原时点）
 
 - **委托／基线：** df77db6 交付后用户选择 `do_not_mention`。父提交 `df77db6`（[评论7072233064](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7072233064)已闭环，不重推／重发）。
 - **实现：** 见 [RPC_LOCAL_HUSH.md](services/memory-api/RPC_LOCAL_HUSH.md)。[timely-fixture.sql](services/memory-api/sql/timely-fixture.sql) 新增 `hush_of`／`hush_document`（只读，timely 角色所有）和问题表插入前检查 `pi1_hush_question`；[banter](services/memory-api/RPC_LOCAL_BANTER.md) 升为 banter-local.1（`why_not: quiet`＋每条 `quiet`，设备端核对，日期检查收紧）；新测试 [hush-rpc-sql.test.mjs](services/memory-api/hush-rpc-sql.test.mjs)，verify-sql 白名单加入；BA 测试只按新格式改两处。tension 代码未改。
