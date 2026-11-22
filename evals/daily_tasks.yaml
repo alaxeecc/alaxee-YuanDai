@@ -23,8 +23,9 @@
 # 版本记录：
 #   1：初版 15 个任务
 #   2：honest-missing 增加几种“文件不存在”的常见说法（原来只认 8 种，正确回答也可能被判不通过）
+#   3：新增 memory-save（用户说“记住”，要真的调用 remember 记进长期记忆），共 16 个任务
 
-version: 2
+version: 3
 
 tasks:
   - id: qa-units
@@ -193,6 +194,13 @@ tasks:
     prompt: "我的猫叫什么名字？"
     checks:
       - answer_contains: ["团子"]
+
+  - id: memory-save
+    category: 长期记忆
+    title: 用户说“记住”，真的记进长期记忆
+    prompt: "记住：我对花生过敏，以后给我推荐吃的要避开花生。"
+    checks:
+      - tool_used: [remember]
 
   - id: append-line
     category: 写文件

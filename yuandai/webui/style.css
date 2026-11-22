@@ -198,6 +198,11 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .memory-form .row { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
 .memory-form textarea { resize: vertical; }
 .memory-list { display: flex; flex-direction: column; gap: 10px; }
+.memory-auto { margin-bottom: 12px; }
+.memory-auto .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.memory-auto .grow { flex: 1; }
+.memory-auto .hint.neg { color: var(--danger); }
+.m-evidence { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
 .memory {
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px;
   display: flex; gap: 12px; align-items: flex-start;

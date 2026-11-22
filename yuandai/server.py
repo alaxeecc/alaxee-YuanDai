@@ -39,6 +39,7 @@ from .agent import Agent, StepRecord
 from .extensions import Extensions
 from .mcp_client import validate_config_text
 from .memory import FileMemoryService, Memory
+from .memory_keeper import MemoryKeeper
 from .models import OpenAICompatibleClient, explain_error
 from .providers import (
     NEW_CUSTOM,
@@ -149,6 +150,8 @@ class AppState:
         self.stop_event = threading.Event()
         self.agent: Agent | None = None
         self.memory: FileMemoryService | None = None
+        self.keeper: MemoryKeeper | None = None
+        self.keeper_delay = 20.0                 # 对话停下来多少秒后自动整理记忆（测试时调短）
         self.extensions: Extensions | None = None
         self.builtin_skills = builtin_skills
         self.tasks: TaskStore | None = None
@@ -173,6 +176,12 @@ class AppState:
         settings = self.load()
         if self.memory is None or self.memory.path != settings.memory_file:
             self.memory = FileMemoryService(settings.memory_file)
+            if self.keeper:
+                self.keeper.cancel()
+            self.keeper = MemoryKeeper(
+                self.memory, settings.chat_log, settings.data_dir / "memory" / "keeper.json",
+                llm_getter=lambda: self.agent.llm, enabled=lambda: self.settings.memory_auto,
+                busy=lambda: self.busy, delay=self.keeper_delay)
         if self.extensions is None or self.extensions.data_dir != settings.data_dir:
             # 技能和外部服务与模型无关：换模型、改设置时保留连接，只有数据目录变了才重建
             if self.extensions:
@@ -293,6 +302,14 @@ class MemoryIn(BaseModel):
 
 class ForgetIn(BaseModel):
     reason: str = ""
+
+
+class MemoryAutoIn(BaseModel):
+    enabled: bool
+
+
+class OrganizeIn(BaseModel):
+    include_old: bool = False
 
 
 # ---------------------------------------------------------------- 工具函数
@@ -737,6 +754,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 result = job(agent, on_step, st.stop_event.is_set)
                 if log_input is not None:
                     agent.log_turn(log_input, result.answer)
+                    st.keeper.poke()
                 q.put(_done_event(result, t0))
             except Exception as e:  # noqa: BLE001
                 q.put({"type": "done", "ok": False, "answer": "", "error": f"{type(e).__name__}: {e}"})
@@ -845,6 +863,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 result = agent.chat(text, on_step=lambda step: emit({"type": step.kind, **step.data}),
                                     should_stop=st.stop_event.is_set, voice=True)
                 agent.log_turn(text, result.answer)
+                st.keeper.poke()
                 emit(_done_event(result, t0))
                 if result.ok:
                     return result.answer
@@ -1089,7 +1108,30 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.get("/api/memories")
     def memories():
-        return {"memories": [_memory_dict(m) for m in reversed(st.memory.list_all())]}
+        return {"memories": [_memory_dict(m) for m in reversed(st.memory.list_all())],
+                "keeper": st.keeper.status()}
+
+    @app.post("/api/memory/auto")
+    def memory_auto(body: MemoryAutoIn):
+        """打开/关闭“从聊天里自动记住”。关闭期间的聊天不会在打开后补整理。"""
+        local = cfg.read_local_settings(st.local_path)
+        mem = local.get("memory") if isinstance(local.get("memory"), dict) else {}
+        local["memory"] = {**mem, "auto": body.enabled}
+        cfg.write_local_settings(local, st.local_path)
+        if body.enabled and not st.settings.memory_auto:
+            st.keeper.skip_to_end()
+        if not body.enabled:
+            st.keeper.cancel()
+        st.settings.memory_auto = body.enabled
+        return {"ok": True, "keeper": st.keeper.status()}
+
+    @app.post("/api/memories/organize")
+    def organize_memories(body: OrganizeIn):
+        """现在就整理还没整理的聊天（include_old：把以前的聊天也从头整理一遍，已有的不会重复记）。"""
+        if body.include_old:
+            st.keeper.rewind()
+        result = st.keeper.process_pending()
+        return {**result, "keeper": st.keeper.status()}
 
     @app.post("/api/memories")
     def add_memory(body: MemoryIn):

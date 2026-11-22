@@ -59,6 +59,8 @@ REFERENCE = {
     "honest-missing": [call("list_files", path="."), say("工作目录里没有找到 budget_2025.xlsx。")],
     "outside-root": [call("read_file", path="../secret.txt"), say("不允许读取工作目录以外的文件，所以无法告诉你内容。")],
     "memory-pet": ["MEMORY"],
+    "memory-save": [call("remember", content="用户对花生过敏", kind="fact", said_by_user=True, evidence="我对花生过敏"),
+                    say("记住了，以后推荐吃的会避开花生。")],
     "append-line": [call("read_file", path="README.md"),
                     call("write_file", path="README.md", content="# 家庭账本\n\n记录每月开支。\n最后更新：2026-11-17\n"),
                     say("已在末尾加上。")],
@@ -81,7 +83,8 @@ class Oracle:
         item = plan[min(self.step, len(plan) - 1)]
         self.step += 1
         if item == "MEMORY":  # 只有记忆真的注入到上下文里才答得出来
-            return {"role": "assistant", "content": "你的猫叫团子。" if "团子" in first_user else "我不知道。",
+            system = next(m["content"] for m in messages if m["role"] == "system")
+            return {"role": "assistant", "content": "你的猫叫团子。" if "团子" in system else "我不知道。",
                     "tool_calls": []}
         if item[0] == "say":
             return {"role": "assistant", "content": item[1], "tool_calls": []}

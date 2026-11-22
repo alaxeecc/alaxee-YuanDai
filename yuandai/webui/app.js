@@ -447,6 +447,7 @@ const TOOL_LABELS = {
   read_file: "读取文件", write_file: "写入文件", list_files: "查看目录", search_files: "搜索文件",
   run_command: "执行命令", web_search: "联网搜索", web_fetch: "打开网页",
   load_skill: "使用 Skill", read_skill_file: "读取 Skill 资料", save_skill: "保存新 Skill",
+  remember: "记住", correct_memory: "更正记忆",
 };
 let running = false;
 
@@ -670,6 +671,7 @@ async function loadMemories() {
   try {
     const r = await api("/api/memories");
     if (my !== memoryReq) return;
+    renderKeeper(r.keeper);
     const showNeg = $("#show-negated").checked;
     const items = r.memories.filter((m) => showNeg || m.status === "active");
     list.innerHTML = "";
@@ -678,6 +680,41 @@ async function loadMemories() {
   } catch (e) { toast(e.message, true); }
 }
 
+const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他" };
+const MEMORY_VIA = { agent: "聊天时记下", auto: "自动整理", manual: "手动添加" };
+
+function renderKeeper(k) {
+  if (!k) return;
+  $("#memory-auto").checked = !!k.enabled;
+  const s = $("#memory-auto-status");
+  s.classList.toggle("neg", !!k.last_error);
+  if (k.running) s.textContent = "正在整理…";
+  else if (k.last_error) s.textContent = `上次整理没成功：${k.last_error}（会自动再试）`;
+  else if (k.pending) s.textContent = k.enabled ? `还有 ${k.pending} 段聊天等远黛空闲时整理` : `有 ${k.pending} 段聊天没整理`;
+  else if (k.last_run) s.textContent = "聊天都整理过了（" + new Date(k.last_run * 1000).toLocaleString("zh-CN") + "）";
+  else s.textContent = "";
+}
+
+async function organizeMemories(includeOld, btn) {
+  btn.disabled = true;
+  const s = $("#memory-auto-status");
+  s.classList.remove("neg"); s.textContent = "正在整理…（要调用模型，可能要等十几秒）";
+  try {
+    const r = await api("/api/memories/organize", { include_old: includeOld });
+    if (!r.ok) toast("整理没成功：" + r.error, true);
+    else toast(r.added.length || r.corrected.length
+      ? `记下 ${r.added.length} 条，更正 ${r.corrected.length} 条` : (r.turns ? "看过了，没有新的需要记住" : "没有需要整理的聊天"));
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false;
+  loadMemories();
+}
+$("#memory-organize").addEventListener("click", (e) => organizeMemories(false, e.currentTarget));
+$("#memory-organize-old").addEventListener("click", (e) => organizeMemories(true, e.currentTarget));
+$("#memory-auto").addEventListener("change", async (e) => {
+  try { renderKeeper((await api("/api/memory/auto", { enabled: e.target.checked })).keeper); }
+  catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+});
+
 function renderMemory(m) {
   const neg = m.status !== "active";
   const card = el("div", "memory" + (neg ? " negated" : ""));
@@ -685,13 +722,17 @@ function renderMemory(m) {
   body.append(el("div", "m-content", m.content));
   const meta = el("div", "m-meta");
   if (m.created_at) meta.append(el("span", "", new Date(m.created_at * 1000).toLocaleDateString("zh-CN")));
-  meta.append(el("span", "", m.source === "agent_inferred" ? "远黛推测" : m.source === "system" ? "系统" : "你告诉我的"));
+  if (MEMORY_KINDS[m.kind]) meta.append(el("span", "tag", MEMORY_KINDS[m.kind]));
+  meta.append(el("span", "", m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的"));
+  if (MEMORY_VIA[m.via]) meta.append(el("span", "", MEMORY_VIA[m.via]));
+  if (m.replaces) meta.append(el("span", "", "更正了旧的一条"));
   (m.tags || []).forEach((t) => meta.append(el("span", "tag", "#" + t)));
   if (neg) {
     const last = (m.events || []).filter((e) => e.action === "negated").pop();
     meta.append(el("span", "badge neg", "已否定" + (last && last.reason ? `：${last.reason}` : "")));
   }
   body.append(meta);
+  if (m.evidence) body.append(el("div", "m-evidence", `依据：“${m.evidence}”`));
   const btn = el("button", "ghost small", neg ? "撤回否定" : "否定");
   btn.title = neg ? "让这条记忆重新生效" : "不再作为依据（原文保留，可撤回）";
   btn.addEventListener("click", async () => {

@@ -26,6 +26,8 @@ class Tool:
     # 只读（没有副作用）：任务中断后恢复时，结果没记下来的只读调用可以直接重做；
     # 其他调用可能已经生效，不能盲目重做。不确定的一律按“有副作用”处理。
     read_only: bool = False
+    # 记账类工具（记住/纠正记忆）：不改变用户的文件或外部世界，不需要“检查员”复核完成情况
+    bookkeeping: bool = False
 
 
 class ToolRegistry:
@@ -179,6 +181,10 @@ class ToolRegistry:
             }
             for t in self.all_tools().values()
         ]
+
+    def is_bookkeeping(self, name: str) -> bool:
+        tool = self.all_tools().get(name)
+        return bool(tool and tool.bookkeeping)
 
     def is_read_only(self, name: str) -> bool:
         tool = self.all_tools().get(name)

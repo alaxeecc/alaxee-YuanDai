@@ -80,8 +80,18 @@
       <div class="page">
         <header class="page-head">
           <h2>记忆</h2>
-          <p>远黛会在相关的对话里参考这些内容。记忆不会被删除：不再适用的可以“否定”，原文和原因都会保留，随时可以撤回。</p>
+          <p>远黛在每次对话里都会参考这些内容，换了新对话、重启以后也记得。你在聊天里说“记住……”或者“那条不对”，她会自己记下或更正。记忆不会被删除：不再适用的可以“否定”，原文和原因都会保留，随时可以撤回。</p>
         </header>
+        <div class="card memory-auto">
+          <label class="switch-line"><input type="checkbox" id="memory-auto">
+            <span>从聊天里自动记住<small>对话停下 20 秒后，远黛把刚才的聊天看一遍，记下以后用得上的关于你的事（每次多用一次模型调用）。只记你亲口说的；她猜的会标明“远黛猜的”。</small></span></label>
+          <div class="row">
+            <span id="memory-auto-status" class="hint"></span>
+            <span class="grow"></span>
+            <button type="button" class="ghost small" id="memory-organize">现在整理</button>
+            <button type="button" class="ghost small" id="memory-organize-old" title="把开启这个功能以前的聊天记录也看一遍（已经记着的不会重复记）">整理以前的聊天</button>
+          </div>
+        </div>
         <form id="memory-form" class="card memory-form">
           <textarea id="memory-content" rows="2" placeholder="让远黛记住一件事，例如：我喜欢简洁的回答"></textarea>
           <div class="row">

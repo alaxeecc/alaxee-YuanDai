@@ -38,6 +38,7 @@ class Settings:
     # off = 只做不花钱的客观核对（文件是否真的写好等）。
     verify: str = "auto"
     repair_rounds: int = 1                # 检查发现问题后，让远黛自己修正的次数
+    memory_auto: bool = True              # 对话停下来以后，自动从聊天里整理出要记住的事（多一次模型调用）
 
     @property
     def memory_file(self) -> Path:
@@ -169,4 +170,5 @@ def load_settings(
         tavily_api_key=env.get(s.get("tavily_api_key_env", "TAVILY_API_KEY"), ""),
         verify="off" if str(raw.get("verify", "auto")).lower() in ("off", "false", "0", "no") else "auto",
         repair_rounds=max(0, min(3, int(b.get("repair_rounds", 1)))),
+        memory_auto=str((raw.get("memory") or {}).get("auto", True)).lower() not in ("off", "false", "0", "no"),
     )

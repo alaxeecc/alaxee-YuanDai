@@ -48,7 +48,7 @@ config.yaml    运行配置（模型、预算、权限、搜索）
 ```
 用户输入
   │
-  ├─ 记忆检索：关键词匹配长期记忆 → 注入本轮 user 消息
+  ├─ 长期记忆：放进系统提示（放得下全放，放不下按相关程度挑；见 docs/MEMORY.md）
   │
   ├─ 组装 messages：system 人格 + 最近 12 轮会话 + 当前输入
   │
@@ -86,7 +86,7 @@ MemoryService（协议）
 
 - 记忆条目 = 内容 + 标签 + 来源（user_stated / agent_inferred / system；旧文件里的 user_confirmed 读取时按 user_stated 处理）+ 时间戳 + id。
 - **写入走"提案-确认"**：CLI `/remember` 由用户明确触发；P2+ 由模型提出、用户确认。
-- **检索**：中文二元组 + 英文整词切分 → 关键词重叠打分（P1 够用；P3 换向量检索）。
+- **检索**：中文二元组 + 英文整词切分 → 关键词重叠打分；2026-11-22 起记忆不多时全部放进系统提示，只在放不下时用它挑选。写入：对话工具 remember / correct_memory + 对话后自动整理，见 docs/MEMORY.md。
 - **对话日志** `chat_history.jsonl` 全量留存，为 P3 的记忆挖掘留原始数据。
 - 每条记忆可 `/forget <id> [原因]` 否定：不删除，原文与经过（`status`、`events`）保留，只是不再作为依据；`/restore <id>` 撤回否定 —— 满足"可撤回、可追溯"，与 PI“什么都不删”一致。
 

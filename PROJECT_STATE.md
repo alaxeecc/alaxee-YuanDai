@@ -7,6 +7,13 @@
   - 远黛 × PI 契约只保留一份：`docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md`（两边原副本逐字节一致）。
   - 原远黛仓库 `alaxeecc/YuanDai` 及其两个 Draft PR 尚未归档或关闭，由用户在 GitHub 上处理；GitHub 仓库改名同样由用户完成。
 - **技术方向（2026-11-22 讨论）：** 原则见 `AGENTS.md`“技术选型原则”（每层按效果选、不绑定硬件、能放云端的放云端）。按此原则的分层推荐：大脑与学习/自我优化用 Python（远黛现有代码继续沿用，不重写）；声音用 Python 实时语音框架与选定的语音模型；记忆沿用 PI（PostgreSQL 为核心）；设置界面、网页与手机入口用 TypeScript；身体（房间与人物）首选 Unreal Engine 5 + MetaHuman，风格（写实或风格化）、面部动画等跨硬件方案到形象阶段再定。各层之间用 JSON Schema 格式约定和实时连接通信。除“大脑用 Python”外，其余各层到对应阶段再逐项确认。
+- **最新进展（2026-11-22）：长期记忆（用户选定的下一步）。** 详见 `docs/MEMORY.md`。
+  - 用户要的效果：远黛记住用户说过的事、习惯和偏好，换了新对话、重启以后也记得。
+  - 关于“接入 PI”：PI 目前没有在运行的记忆服务（规则以 PostgreSQL 测试夹具存在，无真实登录/云端 API），所以这次在远黛里实现，规则按 PI 对齐（什么都不删、否定不隐藏、用户说的与远黛猜的分开、否定过的猜测不再猜、保留原话作依据、不存凭据、失败不前进），`MemoryService` 接口留作以后换成 PI 客户端。
+  - 实现：记忆放进系统提示（3000 字以内全放，超出按相关程度挑，另列最近否定的 8 条）；对话工具 `remember` / `correct_memory`（记账类工具，不触发检查员）；对话停下 20 秒后自动整理（`memory_keeper.py`，一次最多 12 轮合成一次模型调用，忙时等，失败不前进、隔 2 分钟再试，第一次启用从当时开始）；接口 `POST /api/memory/auto`、`POST /api/memories/organize`；记忆页显示类别、来源、原话。
+  - 评估集升到 v3：新增 `memory-save`（说“记住”就要真的调用 remember），共 16 个任务，旧分数不再直接可比。
+  - 验证：pytest（新增 `tests/test_memory.py` 11 项）；网页自检新增两步（聊天里说“记住”→ 记忆页出现并显示来源/依据；聊天后点“现在整理”→ 自动记下）。
+  - 未验证：真实模型下自动整理的准确度（会不会漏记、乱记）；记忆很多时关键词挑选的效果。
 - **最新进展（2026-11-22）：语音对话（用户选定的下一步，为“另一个世界”里的角色打基础）。**
   - 结构：浏览器麦克风 ⇄ WebRTC ⇄ Pipecat 1.16 管道：说话检测 Silero VAD + 说完判断 Smart Turn v3（Pipecat 自带的 ONNX 小模型，本机 CPU，不需要显卡，不装 torch）→ 语音识别（云端，OpenAI 兼容 `/audio/transcriptions`，默认硅基流动 SenseVoiceSmall，免费、中文好）→ 远黛（与打字聊天同一个对话；系统提示加“语音对话”要求：口语化、简短、不用 Markdown）→ 语音合成（默认微软 Edge 朗读 edge-tts，免费无 Key；可换 OpenAI 兼容 `/audio/speech`，如硅基流动 CosyVoice2）→ WebRTC 播放。代码：`yuandai/voice.py`（设置、预设，不导入语音组件）、`yuandai/voice_pipeline.py`（管道）。
   - 选型理由：WebRTC 而不是 WebSocket——浏览器只对 WebRTC 播放的声音做回声消除，外放时远黛才不会被自己的声音打断。识别、合成放云端（云端优先）；只有 VAD 和说完判断在本机 CPU（体积小、延迟敏感，且跨硬件）。识别默认 SenseVoice 而不是 Whisper：中文/粤语准确率更高、更快，Whisper 常把普通话写成繁体。

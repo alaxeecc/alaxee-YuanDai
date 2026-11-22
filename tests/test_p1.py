@@ -358,10 +358,15 @@ def test_agent_memory_injection(settings):
         {"role": "assistant", "content": "好。", "tool_calls": []},
     ])
     m = agent.remember("用户在做远黛项目的 P1 阶段", ["项目", "远黛"])
-    agent.chat("远黛项目进展如何")
-    assert "远黛项目的 P1 阶段" in llm.calls[0][-1]["content"]
+    agent.chat("今天天气怎么样")            # 关键词对不上也要带上（记忆不多时全部放进系统提示）
+    system = llm.calls[0][0]["content"]
+    assert "远黛项目的 P1 阶段" in system and f"[{m.id}]" in system
+    assert llm.calls[0][-1]["content"] == "今天天气怎么样"     # 不再塞进用户的话里
 
-    # 被否定的记忆不再注入
-    agent.forget(m.id)
+    # 被否定的记忆不再作为依据，但会列在“用户否定过”里提醒别再这样认为
+    agent.forget(m.id, "已经做完了")
     agent.chat("远黛项目进展如何")
-    assert "远黛项目的 P1 阶段" not in llm.calls[1][-1]["content"]
+    system = llm.calls[1][0]["content"]
+    active, denied = system.split("用户否定过")
+    assert "远黛项目的 P1 阶段" not in active.split("长期记忆")[-1]
+    assert "远黛项目的 P1 阶段" in denied and "已经做完了" in denied

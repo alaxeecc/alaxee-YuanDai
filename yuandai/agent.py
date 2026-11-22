@@ -12,7 +12,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .config import Settings
-from .memory import FileMemoryService, Memory, MemoryService, format_memory_block
+from .memory import FileMemoryService, Memory, MemoryService, format_memory_prompt, select_for_prompt
+from .memory_tools import register_memory_tools
 from .models import LLM, explain_error, to_wire_message
 from .tasks import (COMPLETED, FAILED, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TaskRun, TaskStore,
                     new_task_id)
@@ -41,6 +42,12 @@ SYSTEM_PROMPT = """你是「远黛（Yuandai）」，用户的专属个人 AI �
 - 诚实边界：做不到、查不到、超出权限时直接说，并给出替代建议。
 - 谨慎副作用：删除、覆盖、执行有副作用的命令前，先说明将做什么。
 - 隐私：涉及用户个人信息时谨慎，不主动扩散。
+
+## 长期记忆
+- 你有跨对话的长期记忆（见下方“你记得的关于用户的事”，如果有的话），换了新对话、重启以后都还在。
+- 用户让你记住某件事，或说出以后用得上的个人信息（喜好习惯、身份背景、重要的人、禁忌、计划、对你的要求）时，
+  用 remember 记下来；用户说某条记忆不对、变了或让你忘掉时，用 correct_memory。记完简短告诉用户一声即可。
+- 只有工具返回“已记住”才算记住了；没调用工具就不要说“我记住了”。
 
 ## 当前环境
 - 今天：{today}
@@ -105,6 +112,8 @@ class Agent:
         self.extensions = extensions      # 技能 + MCP 外部服务（extensions.py），可选
         if extensions is not None:
             extensions.attach(self.tools)
+        if hasattr(self.memory, "add_checked"):
+            register_memory_tools(self.tools, self.memory)
         self._history: list[dict] = []
         self.progress: Callable[[str], None] = print_step  # 进度输出，网页界面里换成不打印
 
@@ -120,7 +129,17 @@ class Agent:
         self._history.clear()
         self.session_id = new_task_id().replace("t", "s", 1)
 
-    def system_prompt(self, voice: bool = False) -> str:
+    def memory_prompt(self, query: str) -> tuple[str, list[Memory]]:
+        """系统提示里的长期记忆一节，以及放进去的记忆。"""
+        try:
+            memories = self.memory.list_all()
+        except Exception:  # noqa: BLE001 — 记忆文件坏了也不能影响对话
+            return "", []
+        chosen, denied = select_for_prompt(memories, query)
+        total = sum(1 for m in memories if m.status == "active")
+        return format_memory_prompt(chosen, denied, total), chosen
+
+    def system_prompt(self, voice: bool = False, query: str = "") -> str:
         system = SYSTEM_PROMPT.format(
             model=self.settings.model or "未设置",
             today=time.strftime("%Y-%m-%d"),
@@ -130,6 +149,9 @@ class Agent:
             extra = self.extensions.prompt()
             if extra:
                 system += "\n\n" + extra
+        block, _ = self.memory_prompt(query)
+        if block:
+            system += "\n\n" + block
         if voice:
             system += "\n\n" + VOICE_HINT
         return system
@@ -148,16 +170,13 @@ class Agent:
         """
         emit = on_step or (lambda _s: None)
 
-        # 记忆检索：把相关长期记忆注入本轮上下文
-        related = self.memory.search(user_input, limit=5)
-        user_msg = user_input
-        if related:
-            user_msg = user_input + "\n\n" + format_memory_block(related)
+        # 长期记忆放在系统提示里（记忆不多时全部放进去，多了按和这句话的相关程度挑）
+        _, related = self.memory_prompt(user_input)
 
         # 会话上下文：只保留最近 N 轮，避免上下文无限膨胀
         context = self._history[-12:]
-        messages = [{"role": "system", "content": self.system_prompt(voice=voice)}] + context + [
-            {"role": "user", "content": user_msg}
+        messages = [{"role": "system", "content": self.system_prompt(voice=voice, query=user_input)}] + context + [
+            {"role": "user", "content": user_input}
         ]
 
         run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
@@ -247,6 +266,15 @@ class Agent:
         emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
                                         "result_preview": tool_result[:500], "ms": ms}))
 
+    def _used_real_tools(self, messages: list[dict]) -> bool:
+        """用过会影响结果的工具才需要检查员复核；只是记住/纠正记忆不算。"""
+        for m in messages:
+            for tc in (m.get("tool_calls") or []) if m.get("role") == "assistant" else []:
+                name = (tc.get("function") or {}).get("name") or tc.get("name", "")
+                if not self.tools.is_bookkeeping(name):
+                    return True
+        return False
+
     def _run(self, run: TaskRun, messages: list[dict], goal: str, emit, stopped,
              result: RunResult | None = None) -> RunResult:
         result = result or RunResult(answer="", task_id=run.task_id)
@@ -292,7 +320,7 @@ class Agent:
             answer = content or ""
             messages.append({"role": "assistant", "content": answer})
             run.checkpoint(messages)
-            if any(m.get("role") == "tool" for m in messages):
+            if self._used_real_tools(messages):
                 emit(StepRecord("verifying", {}))
                 v = verify(self.llm, goal, messages, answer, self.settings.working_dir,
                            read_only=self.tools.is_read_only, use_model=self.settings.verify != "off")
@@ -338,8 +366,9 @@ class Agent:
         )
         return result
 
-    def remember(self, content: str, tags: list[str] | None = None, source: str = "user_stated") -> Memory:
-        m = Memory(content=content, tags=tags or [], source=source)
+    def remember(self, content: str, tags: list[str] | None = None, source: str = "user_stated",
+                 kind: str = "") -> Memory:
+        m = Memory(content=content, tags=tags or [], source=source, kind=kind)
         self.memory.add(m)
         return m
 

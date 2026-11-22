@@ -160,6 +160,34 @@ async function run(viewport, label, full) {
       await page.click("#show-negated");
     });
 
+    await step("记忆：聊天里说“记住”，远黛真的记下（新对话也带着）", async () => {
+      await nav("chat");
+      await page.type("#input", "记住：我对花生过敏");
+      await page.keyboard.press("Enter");
+      await waitFor(async () => (await text("#messages")).includes("已记住"), 15000, "没有看到“已记住”");
+      expect((await text("#messages")).includes("记住"), "工具步骤没有显示“记住”");
+      await nav("memory");
+      await waitFor(async () => (await text("#memory-list")).includes("用户对花生过敏"), 5000, "记忆页没有这条");
+      const card = await page.$$eval("#memory-list .memory", (xs) => xs.map((e) => e.innerText).find((t) => t.includes("花生")));
+      expect(card.includes("聊天时记下") && card.includes("依据") && card.includes("关于你"), "记忆没有显示来源/依据/类别：" + card);
+    });
+
+    await step("记忆：自动整理聊天（现在整理）", async () => {
+      await nav("chat");
+      await page.type("#input", "我家的狗叫旺财");
+      await page.keyboard.press("Enter");
+      await waitFor(async () => (await text("#messages")).includes("收到：我家的狗叫旺财"), 15000, "没有回答");
+      await nav("memory");
+      expect(await visible("#memory-auto"), "看不到“从聊天里自动记住”开关");
+      expect(await page.$eval("#memory-auto", (e) => e.checked), "自动记住默认应该是开着的");
+      await page.click("#memory-organize");
+      await waitFor(async () => (await text("#memory-list")).includes("用户家的狗叫旺财"), 15000, "整理后没有记下旺财");
+      const card = await page.$$eval("#memory-list .memory", (xs) => xs.map((e) => e.innerText).find((t) => t.includes("旺财")));
+      expect(card.includes("自动整理") && card.includes("你说的"), "自动整理的记忆标注不对：" + card);
+      const status = await text("#memory-auto-status");
+      expect(!status.includes("没成功"), "整理状态显示出错：" + status);
+    });
+
     await step("设置页有去“Skills / MCP”的入口", async () => {
       await nav("settings");
       expect((await text('.nav[data-view="ext"]')).includes("Skills / MCP"), "导航里没有“Skills / MCP”");
@@ -242,7 +270,8 @@ async function run(viewport, label, full) {
       await page.click("#eval-run");
       await waitFor(async () => (await text("#eval-progress")).startsWith("完成"), 90000, "评估没有跑完：" + (await text("#eval-progress")));
       const rows = await page.$$("#eval-results .memory");
-      expect(rows.length === 15, `评估结果应有 15 行，实际 ${rows.length}`);
+      const want = Number(((await text("#eval-count")).match(/\d+/) || [0])[0]);   // 页面显示的任务数
+      expect(want >= 16 && rows.length === want, `评估结果应有 ${want} 行，实际 ${rows.length}`);
       expect((await text("#eval-results")).includes("没通过"), "假模型应该有没通过的任务");
       expect((await text("#eval-results")).includes("远黛的回答："), "没通过的任务应该显示远黛的原话");
       await waitFor(() => visible("#eval-history-box"), 5000, "没有“以前的评估”");
