@@ -508,7 +508,9 @@ def test_legacy_single_custom_is_migrated_and_keeps_key(tmp_path):
 def test_local_presets_and_scan(env):
     st = env["client"].get("/api/state").json()
     local = {p["id"]: p["base_url"] for p in st["providers"] if p["group"] == "local"}
-    assert local["lemonade"] == "http://localhost:13305/api/v1" and local["jan"] == "http://localhost:1337/v1"
+    assert local["lemonade"] == "http://127.0.0.1:13305/api/v1" and local["jan"] == "http://127.0.0.1:1337/v1"
+    assert local["locmodel"] == "http://127.0.0.1:8686/v1"
+    assert all(u.startswith("http://127.0.0.1:") for u in local.values())   # Windows 上 localhost 先试 IPv6，会慢
     assert {"ollama", "lmstudio", "llamacpp", "koboldcpp", "textgen", "gpt4all", "vllm", "xinference"} <= set(local)
     assert st["providers"][-1]["id"] == "custom"   # “添加自定义接口”永远在最后
 
@@ -521,7 +523,7 @@ def test_local_presets_and_scan(env):
                    local_path=env["tmp"] / "data" / "settings.local.yaml", environ={})
     c = TestClient(create_app(st2, transport=httpx.MockTransport(only_lmstudio)), base_url="http://127.0.0.1:8765")
     r = c.post("/api/local/scan").json()
-    assert r["found"] == [{"id": "lmstudio", "name": "LM Studio（本机）", "base_url": "http://localhost:1234/v1",
+    assert r["found"] == [{"id": "lmstudio", "name": "LM Studio（本机）", "base_url": "http://127.0.0.1:1234/v1",
                            "running": True, "models": 1}]
     assert r["checked"] == len(local)
 
@@ -532,3 +534,9 @@ def test_same_address_added_twice_keeps_both_in_recent(env):
     st = save(c, env["work"], provider="custom", name="Key 乙", base_url="https://same.test/v1", model="m", api_key="sk-2").json()["state"]
     ids = [x["id"] for x in customs_of(st)]
     assert [r["provider"] for r in st["recent"][:2]] == [ids[1], ids[0]]
+
+
+def test_guess_provider_treats_localhost_as_127():
+    from yuandai.providers import guess_provider
+    assert guess_provider("http://localhost:11434/v1/") == "ollama"
+    assert guess_provider("http://127.0.0.1:8686/v1") == "locmodel"

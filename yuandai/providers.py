@@ -4,7 +4,9 @@
 而且可以添加多个（每个有自己的名字、地址和 Key），互不覆盖。
 每个服务的 Key 存在 .env 里各自的变量名下，切换服务时不会互相覆盖。
 模型名不在这里写死（各家更新很快），连接后从服务的模型列表里选。
-本机程序的默认地址来自各项目自己的文档（2026-11 核对）。
+本机程序的默认地址来自各项目自己的文档（2026-11 核对）；LocModel 的地址来自用户实际使用。
+本机地址一律写 127.0.0.1 而不是 localhost：Windows 上 localhost 会先试 IPv6（::1），
+只监听 IPv4 的程序要等约 2 秒才连上，“查找本机程序”会误判为没开。
 """
 from __future__ import annotations
 
@@ -45,16 +47,17 @@ PROVIDERS: list[dict] = [
     {"id": "openai", "name": "OpenAI", "base_url": "https://api.openai.com/v1",
      "key_env": "OPENAI_API_KEY", "needs_key": True, "default_model": "",
      "key_url": "https://platform.openai.com/api-keys", "group": "cloud"},
-    _local("ollama", "Ollama", "http://localhost:11434/v1"),
-    _local("lmstudio", "LM Studio", "http://localhost:1234/v1"),
-    _local("lemonade", "Lemonade", "http://localhost:13305/api/v1"),
-    _local("llamacpp", "llama.cpp / LocalAI", "http://localhost:8080/v1"),
-    _local("jan", "Jan", "http://localhost:1337/v1"),
-    _local("koboldcpp", "KoboldCpp", "http://localhost:5001/v1"),
-    _local("textgen", "text-generation-webui", "http://localhost:5000/v1"),
-    _local("gpt4all", "GPT4All", "http://localhost:4891/v1"),
-    _local("vllm", "vLLM", "http://localhost:8000/v1"),
-    _local("xinference", "Xinference", "http://localhost:9997/v1"),
+    _local("ollama", "Ollama", "http://127.0.0.1:11434/v1"),
+    _local("lmstudio", "LM Studio", "http://127.0.0.1:1234/v1"),
+    _local("lemonade", "Lemonade", "http://127.0.0.1:13305/api/v1"),
+    _local("llamacpp", "llama.cpp / LocalAI", "http://127.0.0.1:8080/v1"),
+    _local("jan", "Jan", "http://127.0.0.1:1337/v1"),
+    _local("koboldcpp", "KoboldCpp", "http://127.0.0.1:5001/v1"),
+    _local("textgen", "text-generation-webui", "http://127.0.0.1:5000/v1"),
+    _local("gpt4all", "GPT4All", "http://127.0.0.1:4891/v1"),
+    _local("vllm", "vLLM", "http://127.0.0.1:8000/v1"),
+    _local("xinference", "Xinference", "http://127.0.0.1:9997/v1"),
+    _local("locmodel", "LocModel", "http://127.0.0.1:8686/v1"),
     # “添加自定义接口”：保存时会变成一个新的自定义接口（有自己的 id、名字和 Key 变量）
     {"id": "custom", "name": "自定义接口", "base_url": "",
      "key_env": "YUANDAI_API_KEY", "needs_key": False, "default_model": "",
@@ -96,9 +99,12 @@ def get_provider(provider_id: str, customs: list[dict] | None = None) -> dict | 
 
 def guess_provider(base_url: str, customs: list[dict] | None = None) -> str:
     """根据地址猜是哪个服务（用于 config.yaml 里手写的设置）。"""
-    url = (base_url or "").rstrip("/")
+    def norm(u: str) -> str:
+        return (u or "").rstrip("/").replace("://localhost:", "://127.0.0.1:")
+
+    url = norm(base_url)
     for p in list(customs or []) + PROVIDERS:
-        if p["base_url"] and p["base_url"].rstrip("/") == url:
+        if p["base_url"] and norm(p["base_url"]) == url:
             return p["id"]
     return NEW_CUSTOM
 

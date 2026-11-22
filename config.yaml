@@ -17,10 +17,10 @@ model:
   temperature: 0.7
 
   # —— 其他写法示例（把上面的 base_url / model 换成下面某一组）——
-  # 本机 Ollama：      base_url: "http://localhost:11434/v1"   model: "qwen3:14b"（填 ollama list 里看到的名字）
-  # 本机 LM Studio：   base_url: "http://localhost:1234/v1"    model: 在 LM Studio 里加载的模型名
-  # 本机 llama.cpp：   base_url: "http://localhost:8080/v1"    model: 任意（llama-server 只跑一个模型）
-  # 本机 vLLM：        base_url: "http://localhost:8000/v1"    model: 启动时 --model 的名字
+  # 本机 Ollama：      base_url: "http://127.0.0.1:11434/v1"   model: "qwen3:14b"（填 ollama list 里看到的名字）
+  # 本机 LM Studio：   base_url: "http://127.0.0.1:1234/v1"    model: 在 LM Studio 里加载的模型名
+  # 本机 llama.cpp：   base_url: "http://127.0.0.1:8080/v1"    model: 任意（llama-server 只跑一个模型）
+  # 本机 vLLM：        base_url: "http://127.0.0.1:8000/v1"    model: 启动时 --model 的名字
   # OpenRouter：       base_url: "https://openrouter.ai/api/v1" model: 例如 "deepseek/deepseek-chat"
   # 注意：远黛靠“工具调用”（function calling）干活，所选模型和服务必须支持它。
 
