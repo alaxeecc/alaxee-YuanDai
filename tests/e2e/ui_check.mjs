@@ -154,12 +154,12 @@ async function run(viewport, label, full) {
       await page.click("#show-negated");
     });
 
-    await step("设置页有去“技能与服务”的入口", async () => {
+    await step("设置页有去“Skills / MCP”的入口", async () => {
       await nav("settings");
-      expect((await text('.nav[data-view="ext"]')).includes("技能与服务"), "导航里没有“技能与服务”");
+      expect((await text('.nav[data-view="ext"]')).includes("Skills / MCP"), "导航里没有“Skills / MCP”");
       await page.click("#goto-ext");
       await sleep(300);
-      expect(await visible("#view-ext"), "点“去添加”没有打开技能与服务页");
+      expect(await visible("#view-ext"), "点“去添加”没有打开 Skills / MCP 页");
     });
 
     await step("扩展：技能列表、停用和启用", async () => {

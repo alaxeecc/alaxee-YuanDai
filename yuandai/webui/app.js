@@ -392,7 +392,7 @@ $("#p-shell").addEventListener("change", (e) => {
 const TOOL_LABELS = {
   read_file: "读取文件", write_file: "写入文件", list_files: "查看目录", search_files: "搜索文件",
   run_command: "执行命令", web_search: "联网搜索", web_fetch: "打开网页",
-  load_skill: "使用技能", read_skill_file: "读取技能资料", save_skill: "保存新技能",
+  load_skill: "使用 Skill", read_skill_file: "读取 Skill 资料", save_skill: "保存新 Skill",
 };
 let running = false;
 
@@ -627,7 +627,7 @@ $("#memory-form").addEventListener("submit", async (e) => {
   } catch (err) { toast(err.message, true); }
 });
 
-// ================================================================ 扩展：技能 + 外部服务（MCP）
+// ================================================================ Skills / MCP
 const SKILL_STATUS = { enabled: ["已启用", "ok"], disabled: ["已停用", ""], pending: ["待确认", "warn"] };
 const MCP_STATUS = { connected: ["已连接", "ok"], connecting: ["连接中", "warn"], error: ["连接失败", "neg"], disabled: ["已停用", ""] };
 
@@ -646,7 +646,7 @@ function renderExtensions(info) {
   const sl = $("#skill-list");
   sl.innerHTML = "";
   $("#skill-count").textContent = info.skills.length ? `（${info.skills.length} 个）` : "";
-  if (!info.skills.length) sl.append(el("div", "empty-list", "还没有技能。点“打开技能文件夹”，把技能文件夹放进去，再点“刷新”。"));
+  if (!info.skills.length) sl.append(el("div", "empty-list", "还没有 Skill。点“打开 Skills 文件夹”，把 Skill 文件夹放进去，再点“刷新”。"));
   for (const s of info.skills) {
     const card = el("div", "memory");
     const body = el("div", "m-body");
@@ -672,7 +672,7 @@ function renderExtensions(info) {
   const ml = $("#mcp-list");
   ml.innerHTML = "";
   if (info.mcp.config_error) ml.append(el("div", "hint err", "配置有问题：" + info.mcp.config_error));
-  if (!info.mcp.servers.length && !info.mcp.config_error) ml.append(el("div", "empty-list", "还没有外部服务。"));
+  if (!info.mcp.servers.length && !info.mcp.config_error) ml.append(el("div", "empty-list", "还没有 MCP 服务。"));
   for (const s of info.mcp.servers) {
     const card = el("div", "memory");
     const body = el("div", "m-body");
