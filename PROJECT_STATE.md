@@ -6,6 +6,7 @@
   - PI 来源：`main` 合并 PR #7 后的 `64c861424f7a024fcfb7d6105cbb0fb0005617b8`。
   - 远黛 × PI 契约只保留一份：`docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md`（两边原副本逐字节一致）。
   - 原远黛仓库 `alaxeecc/YuanDai` 及其两个 Draft PR 尚未归档或关闭，由用户在 GitHub 上处理；GitHub 仓库改名同样由用户完成。
+- **技术方向（2026-11-22 讨论）：** 原则见 `AGENTS.md`“技术选型原则”（每层按效果选、不绑定硬件、能放云端的放云端）。按此原则的分层推荐：大脑与学习/自我优化用 Python（远黛现有代码继续沿用，不重写）；声音用 Python 实时语音框架与选定的语音模型；记忆沿用 PI（PostgreSQL 为核心）；设置界面、网页与手机入口用 TypeScript；身体（房间与人物）首选 Unreal Engine 5 + MetaHuman，风格（写实或风格化）、面部动画等跨硬件方案到形象阶段再定。各层之间用 JSON Schema 格式约定和实时连接通信。除“大脑用 Python”外，其余各层到对应阶段再逐项确认。
 - **当前阶段：** P1 — 最小 Agent Runtime（已完成首版实现）
 - **当前目标：** 远黛可接收目标、调用模型、调用受控工具、观察结果并完成闭环任务；已具备基础记忆与权限护栏。
 - **已完成：**
