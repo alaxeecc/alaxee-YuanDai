@@ -29,4 +29,4 @@ Thumbs.db
 *.swp
 
 # 本地 Machine ID（如生成）
-data/machine/machine_id.txt
+memory/data/machine/machine_id.txt
