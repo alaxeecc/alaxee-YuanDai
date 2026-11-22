@@ -15,6 +15,8 @@ python tests/e2e/fake_model.py <端口>
   - 模型名为 bad-key-model 时一律返回 401（模拟 Key 不对）
 """
 import json
+import math
+import struct
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -40,7 +42,25 @@ class Handler(BaseHTTPRequestHandler):
             self._send({"error": "not found"}, 404)
 
     def do_POST(self):  # noqa: N802
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path.rstrip("/").endswith("/audio/transcriptions"):
+            # 语音识别：收到的应该是一段 WAV（multipart 上传）
+            if b"RIFF" not in raw or b"WAVE" not in raw or len(raw) < 4000:
+                self._send({"error": {"message": "没有收到音频"}}, 400)
+            else:
+                self._send({"text": "现在几点了"})
+            return
+        if self.path.rstrip("/").endswith("/audio/speech"):
+            # 语音合成：返回 0.6 秒 24 kHz 的 16 位 PCM（440 Hz 正弦波）
+            out = b"".join(struct.pack("<h", int(6000 * math.sin(2 * math.pi * 440 * i / 24000)))
+                           for i in range(int(24000 * 0.6)))
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/pcm")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+            return
+        body = json.loads(raw)
         if body.get("model") == "bad-key-model":  # 模拟 Key 不对
             out = b'{"error": {"message": "Incorrect API key provided"}}'
             self.send_response(401)
@@ -72,6 +92,9 @@ class Handler(BaseHTTPRequestHandler):
             msg = self._call("read_file", {"path": "hello.txt"})
         elif "读文件" in text:
             msg = self._call("read_file", {"path": "hello.txt"})
+        elif "几点" in text:   # 语音对话：能看出系统提示里有没有“语音对话”的要求
+            voice = "## 语音对话" in msgs[0]["content"]
+            msg = {"role": "assistant", "content": ("语音模式：" if voice else "") + "现在是下午三点。"}
         elif "加法" in text:
             msg = self._call("demo__add", {"a": 2, "b": 3})
         else:

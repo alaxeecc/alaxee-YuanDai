@@ -10,12 +10,15 @@ import hashlib
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 VENV = ROOT / ".venv"
 REQUIREMENTS = ROOT / "requirements.txt"
 STAMP = VENV / ".yuandai-requirements.sha256"
+VOICE_REQUIREMENTS = ROOT / "requirements-voice.txt"   # 语音对话的组件：装不上也不影响打字聊天
+VOICE_STAMP = VENV / ".yuandai-voice.sha256"
 RESTART_CODE = 75   # 远黛请求重启（网页上点了“立即重启”）时的退出码，和 yuandai/server.py 一致
 
 
@@ -31,13 +34,14 @@ PACKAGE_INDEXES = [
 ]
 
 
-def install_requirements(py: Path) -> bool:
+def install_requirements(py: Path, requirements: Path = REQUIREMENTS,
+                         what: str = "远黛需要的组件（约 15 MB") -> bool:
     """安装依赖，显示进度；连接卡住会在大约一分钟内超时，然后换下一个来源。"""
     base = [str(py), "-m", "pip", "install", "--disable-pip-version-check", "--prefer-binary",
-            "--timeout", "20", "--retries", "2", "-r", str(REQUIREMENTS)]
+            "--timeout", "20", "--retries", "2", "-r", str(requirements)]
     for i, (name, url) in enumerate(PACKAGE_INDEXES):
         print()
-        print(f"正在安装远黛需要的组件（约 15 MB，来源：{name}）。下面会显示下载进度：", flush=True)
+        print(f"正在安装{what}，来源：{name}）。下面会显示下载进度：", flush=True)
         cmd = base + (["--index-url", url] if url else [])
         if subprocess.run(cmd).returncode == 0:
             print("组件安装完成。", flush=True)
@@ -45,6 +49,23 @@ def install_requirements(py: Path) -> bool:
         if i + 1 < len(PACKAGE_INDEXES):
             print(f"从{name}安装没有成功，自动换下一个来源再试……", flush=True)
     return False
+
+
+def install_voice(py: Path) -> None:
+    """安装语音对话的组件。失败时只提醒、照常启动；同一天不重复尝试（网页上可以点“重新安装”）。"""
+    if not VOICE_REQUIREMENTS.exists():
+        return
+    digest = hashlib.sha256(VOICE_REQUIREMENTS.read_bytes()).hexdigest()
+    old = VOICE_STAMP.read_text(encoding="utf-8").strip() if VOICE_STAMP.exists() else ""
+    if old == digest or old == f"failed:{digest}:{time.strftime('%Y-%m-%d')}":
+        return
+    if install_requirements(py, VOICE_REQUIREMENTS, "语音对话的组件（约 80 MB，只需要这一次"):
+        VOICE_STAMP.write_text(digest, encoding="utf-8")
+        return
+    VOICE_STAMP.write_text(f"failed:{digest}:{time.strftime('%Y-%m-%d')}", encoding="utf-8")
+    print()
+    print("语音对话的组件没装上（不影响打字聊天，远黛照常启动）。")
+    print("网络好了以后，在网页的“设置 → 语音对话”里点“重新安装语音组件”就会再装一次。")
 
 
 def main() -> int:
@@ -79,6 +100,7 @@ def main() -> int:
                 print("如果还是不行，把上面的文字复制给远黛的开发者。")
                 return 1
             STAMP.write_text(digest, encoding="utf-8")
+        install_voice(py)
         try:
             code = subprocess.call([str(py), "-m", "yuandai", *sys.argv[1:]], env=env)
         except KeyboardInterrupt:

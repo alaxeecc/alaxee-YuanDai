@@ -1,0 +1,185 @@
+"""语音对话的设置、预设和组件检查（不导入语音组件本身，没装语音组件时远黛照常能用）。
+
+整体结构（真正干活的在 voice_pipeline.py，只有开始语音对话时才导入）：
+
+    浏览器麦克风 ──WebRTC──▶ 说话检测（Silero VAD）+ 说完判断（Smart Turn v3，本机 CPU）
+        ──▶ 语音识别（云端，OpenAI 兼容 /audio/transcriptions）──▶ 远黛（和打字聊天是同一个对话）
+        ──▶ 语音合成（默认微软 Edge 朗读，免费不要 Key；也可换 OpenAI 兼容 /audio/speech）
+        ──WebRTC──▶ 浏览器扬声器
+
+为什么用 WebRTC 而不是 WebSocket 传声音：浏览器只对 WebRTC 播放的声音做回声消除，
+用外放时远黛自己的声音才不会被麦克风收进去、把自己打断。
+
+语音识别和合成都走云端（项目的“云端优先”原则）；说话检测和说完判断是很小的模型，
+在本机 CPU 上跑，不依赖显卡品牌。Key 和模型服务一样存在 .env 里，
+同一家服务（比如硅基流动）的 Key 只需要填一次，聊天和语音共用。
+"""
+from __future__ import annotations
+
+import importlib.util
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+VOICE_REQUIREMENTS = PROJECT_ROOT / "requirements-voice.txt"
+
+# 语音识别：都是 OpenAI 兼容的 /audio/transcriptions 接口
+STT_PROVIDERS: list[dict] = [
+    {"id": "siliconflow", "name": "硅基流动 SenseVoice（免费，中文最好）", "base_url": "https://api.siliconflow.cn/v1",
+     "model": "FunAudioLLM/SenseVoiceSmall", "key_env": "SILICONFLOW_API_KEY", "needs_key": True,
+     "key_url": "https://cloud.siliconflow.cn/account/ak", "extra": {}},
+    {"id": "groq", "name": "Groq Whisper（有免费额度）", "base_url": "https://api.groq.com/openai/v1",
+     "model": "whisper-large-v3-turbo", "key_env": "GROQ_API_KEY", "needs_key": True,
+     "key_url": "https://console.groq.com/keys",
+     # 不加提示的话 Whisper 常把普通话写成繁体字
+     "extra": {"prompt": "以下是普通话的句子，使用简体中文。"}},
+    {"id": "openai", "name": "OpenAI", "base_url": "https://api.openai.com/v1",
+     "model": "gpt-4o-mini-transcribe", "key_env": "OPENAI_API_KEY", "needs_key": True,
+     "key_url": "https://platform.openai.com/api-keys", "extra": {"prompt": "以下是普通话的句子，使用简体中文。"}},
+    {"id": "custom", "name": "其他（OpenAI 兼容接口）", "base_url": "", "model": "",
+     "key_env": "VOICE_STT_API_KEY", "needs_key": False, "key_url": "", "extra": {}},
+]
+
+# 语音合成
+TTS_PROVIDERS: list[dict] = [
+    {"id": "edge", "name": "微软 Edge 朗读（免费，不需要 Key）", "base_url": "", "model": "",
+     "key_env": "", "needs_key": False, "key_url": "", "voice": "zh-CN-XiaoxiaoNeural", "extra": {}},
+    {"id": "siliconflow", "name": "硅基流动 CosyVoice2", "base_url": "https://api.siliconflow.cn/v1",
+     "model": "FunAudioLLM/CosyVoice2-0.5B", "key_env": "SILICONFLOW_API_KEY", "needs_key": True,
+     "key_url": "https://cloud.siliconflow.cn/account/ak", "voice": "FunAudioLLM/CosyVoice2-0.5B:anna",
+     "extra": {"sample_rate": 24000}},
+    {"id": "openai", "name": "OpenAI", "base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini-tts",
+     "key_env": "OPENAI_API_KEY", "needs_key": True, "key_url": "https://platform.openai.com/api-keys",
+     "voice": "alloy", "extra": {}},
+    {"id": "custom", "name": "其他（OpenAI 兼容接口）", "base_url": "", "model": "",
+     "key_env": "VOICE_TTS_API_KEY", "needs_key": False, "key_url": "", "voice": "", "extra": {}},
+]
+
+# 每家可选的声音（第一个是默认）
+TTS_VOICES: dict[str, list[tuple[str, str]]] = {
+    "edge": [
+        ("zh-CN-XiaoxiaoNeural", "晓晓（女声，温暖）"),
+        ("zh-CN-XiaoyiNeural", "晓伊（女声，活泼）"),
+        ("zh-CN-YunxiNeural", "云希（男声，阳光）"),
+        ("zh-CN-YunjianNeural", "云健（男声，沉稳）"),
+        ("zh-CN-YunyangNeural", "云扬（男声，播音腔）"),
+        ("zh-CN-liaoning-XiaobeiNeural", "晓北（东北话）"),
+        ("zh-HK-HiuMaanNeural", "曉曼（粤语）"),
+        ("zh-TW-HsiaoChenNeural", "曉臻（台湾腔）"),
+    ],
+    "siliconflow": [
+        ("FunAudioLLM/CosyVoice2-0.5B:anna", "anna（女声，沉稳）"),
+        ("FunAudioLLM/CosyVoice2-0.5B:bella", "bella（女声，激情）"),
+        ("FunAudioLLM/CosyVoice2-0.5B:claire", "claire（女声，温柔）"),
+        ("FunAudioLLM/CosyVoice2-0.5B:diana", "diana（女声，欢快）"),
+        ("FunAudioLLM/CosyVoice2-0.5B:alex", "alex（男声，沉稳）"),
+        ("FunAudioLLM/CosyVoice2-0.5B:benjamin", "benjamin（男声，低沉）"),
+        ("FunAudioLLM/CosyVoice2-0.5B:charles", "charles（男声，磁性）"),
+        ("FunAudioLLM/CosyVoice2-0.5B:david", "david（男声，欢快）"),
+    ],
+    "openai": [(v, v) for v in ("alloy", "nova", "shimmer", "coral", "sage", "echo", "onyx")],
+}
+
+_STT_BY_ID = {p["id"]: p for p in STT_PROVIDERS}
+_TTS_BY_ID = {p["id"]: p for p in TTS_PROVIDERS}
+
+# 语音组件：Python 包名 → 导入名
+_VOICE_MODULES = {"pipecat-ai": "pipecat", "aiortc": "aiortc", "edge-tts": "edge_tts", "av": "av"}
+
+
+@dataclass
+class VoiceSettings:
+    stt: str = "siliconflow"
+    stt_base_url: str = ""      # 只有“其他”时需要；预设用预设的地址
+    stt_model: str = ""         # 空 = 用预设的模型
+    tts: str = "edge"
+    tts_voice: str = ""         # 空 = 这家的默认声音
+    tts_base_url: str = ""
+    tts_model: str = ""
+    extra: dict = field(default_factory=dict)
+
+    @classmethod
+    def from_local(cls, local: dict) -> VoiceSettings:
+        raw = local.get("voice") if isinstance(local.get("voice"), dict) else {}
+        s = cls()
+        for k in ("stt", "stt_base_url", "stt_model", "tts", "tts_voice", "tts_base_url", "tts_model"):
+            v = raw.get(k)
+            if isinstance(v, str):
+                setattr(s, k, v.strip())
+        if s.stt not in _STT_BY_ID:
+            s.stt = "siliconflow"
+        if s.tts not in _TTS_BY_ID:
+            s.tts = "edge"
+        return s
+
+    def to_local(self) -> dict:
+        d = asdict(self)
+        d.pop("extra", None)
+        return d
+
+
+def stt_provider(pid: str) -> dict:
+    return _STT_BY_ID.get(pid) or _STT_BY_ID["siliconflow"]
+
+
+def tts_provider(pid: str) -> dict:
+    return _TTS_BY_ID.get(pid) or _TTS_BY_ID["edge"]
+
+
+def resolve(s: VoiceSettings, env: dict[str, str]) -> dict:
+    """把设置展开成真正要用的地址、模型、Key（Key 从 .env/环境变量里按服务取）。"""
+    sp, tp = stt_provider(s.stt), tts_provider(s.tts)
+    voices = TTS_VOICES.get(s.tts) or []
+    return {
+        "stt": {"id": sp["id"], "name": sp["name"],
+                "base_url": (s.stt_base_url if sp["id"] == "custom" else sp["base_url"]).rstrip("/"),
+                "model": s.stt_model or sp["model"], "api_key": env.get(sp["key_env"], "").strip(),
+                "key_env": sp["key_env"], "needs_key": sp["needs_key"], "extra": dict(sp["extra"])},
+        "tts": {"id": tp["id"], "name": tp["name"],
+                "base_url": (s.tts_base_url if tp["id"] == "custom" else tp["base_url"]).rstrip("/"),
+                "model": s.tts_model or tp["model"],
+                "voice": s.tts_voice or tp["voice"] or (voices[0][0] if voices else ""),
+                "api_key": env.get(tp["key_env"], "").strip() if tp["key_env"] else "",
+                "key_env": tp["key_env"], "needs_key": tp["needs_key"], "extra": dict(tp["extra"])},
+    }
+
+
+def problems(r: dict) -> list[str]:
+    """开始语音对话前要先解决的问题（给用户看的话，空列表表示可以开始）。"""
+    out = []
+    stt, tts = r["stt"], r["tts"]
+    if not stt["base_url"] or not stt["model"]:
+        out.append("语音识别还没设置好：请在“设置 → 语音对话”里填写接口地址和模型名。")
+    elif stt["needs_key"] and not stt["api_key"]:
+        out.append(f"语音识别用的是「{stt['name']}」，还没有填它的 Key：请在“设置 → 语音对话”里填写。")
+    if tts["id"] != "edge":
+        if not tts["base_url"] or not tts["model"]:
+            out.append("语音合成还没设置好：请在“设置 → 语音对话”里填写接口地址和模型名。")
+        elif tts["needs_key"] and not tts["api_key"]:
+            out.append(f"语音合成用的是「{tts['name']}」，还没有填它的 Key：请在“设置 → 语音对话”里填写。")
+    return out
+
+
+def installed() -> dict:
+    """语音组件装好了没有（只查找，不导入，很快）。"""
+    missing = [pkg for pkg, mod in _VOICE_MODULES.items() if importlib.util.find_spec(mod) is None]
+    return {"installed": not missing, "missing": missing}
+
+
+def public_info(s: VoiceSettings, env: dict[str, str], mask) -> dict:
+    """给网页的语音设置（Key 只给打码后的样子）。"""
+    r = resolve(s, env)
+    keys = {}
+    for p in STT_PROVIDERS + TTS_PROVIDERS:
+        if p["key_env"]:
+            keys[p["key_env"]] = mask(env.get(p["key_env"], "").strip())
+    strip = lambda p: {k: v for k, v in p.items() if k != "extra"}  # noqa: E731
+    return {
+        **installed(),
+        "settings": s.to_local(),
+        "stt_providers": [strip(p) for p in STT_PROVIDERS],
+        "tts_providers": [strip(p) for p in TTS_PROVIDERS],
+        "voices": {k: [{"id": a, "name": b} for a, b in v] for k, v in TTS_VOICES.items()},
+        "keys": keys,
+        "problems": problems(r),
+    }

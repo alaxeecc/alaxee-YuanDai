@@ -4,15 +4,19 @@ import fs from "node:fs";
 import path from "node:path";
 import puppeteer from "puppeteer-core";
 
-const { BASE, MODEL_BASE, APP_DIR, PY, DEMO_MCP, SHOTS } = process.env;
+const { BASE, MODEL_BASE, APP_DIR, PY, DEMO_MCP, SHOTS, VOICE_WAV } = process.env;
+// 假麦克风：浏览器把 VOICE_WAV（一段真人录音）当成麦克风的声音循环播放，并自动允许使用麦克风
+const MEDIA_ARGS = ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
+  "--autoplay-policy=no-user-gesture-required",
+  ...(VOICE_WAV ? [`--use-file-for-fake-audio-capture=${VOICE_WAV}`] : [])];
 fs.mkdirSync(SHOTS, { recursive: true });
 
 async function launchBrowser() {
   if (process.env.CHROME_PATH) {
-    return puppeteer.launch({ executablePath: process.env.CHROME_PATH, headless: true });
+    return puppeteer.launch({ executablePath: process.env.CHROME_PATH, headless: true, args: MEDIA_ARGS });
   }
   const chromium = (await import("@sparticuz/chromium")).default;
-  return puppeteer.launch({ args: chromium.args, executablePath: await chromium.executablePath(), headless: true });
+  return puppeteer.launch({ args: [...chromium.args, ...MEDIA_ARGS], executablePath: await chromium.executablePath(), headless: true });
 }
 
 const results = [];
@@ -297,6 +301,57 @@ async function run(viewport, label, full) {
       await page.$eval("#providers-cloud", (e) => e.closest(".card").scrollIntoView());
       await page.screenshot({ path: path.join(SHOTS, `${viewportName}-服务列表.png`) });
       await nav("chat");
+    });
+
+    await step("设置：语音对话（识别、合成用测试接口）并试听", async () => {
+      await nav("settings");
+      await waitFor(async () => (await page.$$("#v-stt option")).length > 0, 8000, "语音设置没有加载");
+      await page.$eval("#voice-card", (e) => e.scrollIntoView());
+      expect(!(await visible("#voice-install")), "语音组件显示为没装好：" + (await text("#voice-install-text")));
+      await page.select("#v-stt", "custom");
+      expect(await visible("#v-stt-url"), "选“其他”后没有出现接口地址");
+      await page.type("#v-stt-url", MODEL_BASE);
+      await page.type("#v-stt-model", "fake-asr");
+      await page.select("#v-tts", "custom");
+      expect(!(await visible("#v-voice-field")), "自定义语音合成不该显示声音列表");
+      await page.type("#v-tts-url", MODEL_BASE);
+      await page.type("#v-tts-model", "fake-tts");
+      await page.type("#v-tts-voice-text", "v1");
+      await page.click("#v-save");
+      await waitFor(async () => (await text("#v-result")).includes("已保存"), 5000, "语音设置没保存：" + (await text("#v-result")));
+      expect((await text("#v-result")).includes("点“语音”"), "保存后的提示不对：" + (await text("#v-result")));
+      await page.click("#v-preview");
+      await waitFor(async () => (await text("#v-result")).includes("正在播放试听"), 15000, "试听失败：" + (await text("#v-result")));
+      await page.select("#v-tts", "edge");
+      expect(await visible("#v-voice-field"), "选微软 Edge 后没有声音列表");
+      expect(!(await visible("#v-tts-key-field")), "微软 Edge 不需要 Key，却显示了 Key 输入框");
+      await page.select("#v-tts", "custom");
+      await page.click("#v-save");
+      await sleep(500);
+    });
+
+    await step("对话：语音对话——说话后看到识别的文字和回答、听到声音、挂断", async () => {
+      expect(VOICE_WAV, "没有找到测试录音（语音组件没装？）");
+      await nav("chat");
+      await page.click("#voice-btn");
+      await waitFor(async () => await visible("#voice-bar"), 3000, "点“语音”后没有显示状态条");
+      expect((await text("#voice-label")) === "挂断", "通话中按钮不是“挂断”");
+      await waitFor(async () => /正在听|远黛/.test(await text("#voice-state")), 15000, "语音没连上：" + (await text("#voice-state")));
+      await waitFor(async () => (await text(".msg.user .bubble.voice")).includes("现在几点了"), 30000, "没看到识别出来的话");
+      await waitFor(async () => (await text("#messages")).includes("语音模式：现在是下午三点"), 30000, "没看到远黛的语音回答（或系统提示里没有语音要求）");
+      const bytes = await page.evaluate(async () => {
+        let n = 0;
+        (await voice.pc.getStats()).forEach((r) => { if (r.type === "inbound-rtp" && r.kind === "audio") n += r.bytesReceived || 0; });
+        return n;
+      });
+      expect(bytes > 2000, `浏览器没有收到远黛的声音（${bytes} 字节）`);
+      await page.screenshot({ path: path.join(SHOTS, `${viewportName}-语音对话.png`) });
+      await page.click("#voice-btn");
+      await sleep(500);
+      expect(!(await visible("#voice-bar")), "挂断后状态条还在");
+      expect((await text("#voice-label")) === "语音", "挂断后按钮没恢复");
+      const st = await (await fetch(BASE + "/api/voice")).json();
+      expect(!st.active, "挂断后远黛那边的通话还在");
     });
 
     await step("更新检测：文件变了才提示，点重启后恢复", async () => {

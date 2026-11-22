@@ -28,12 +28,13 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import config as cfg
 from . import evals
+from . import voice as vc
 from .agent import Agent, StepRecord
 from .extensions import Extensions
 from .mcp_client import validate_config_text
@@ -383,13 +384,62 @@ def _friendly_error(e: Exception) -> str:
 
 # ---------------------------------------------------------------- 应用
 
+def _done_event(result, t0: float) -> dict:
+    """一个任务结束时推给网页的消息（打字聊天和语音对话共用）。"""
+    return {"type": "done", "ok": result.ok, "answer": result.answer, "error": result.error,
+            "model_calls": result.model_calls, "tool_calls": result.tool_calls,
+            "verify_calls": result.verify_calls, "task_id": result.task_id,
+            "status": result.status, "resumable": result.status in RESUMABLE,
+            "verification": result.verification, "seconds": round(time.time() - t0, 1)}
+
+
+class VoiceIn(BaseModel):
+    stt: str = "siliconflow"
+    stt_base_url: str = ""
+    stt_model: str = ""
+    stt_key: str = ""
+    tts: str = "edge"
+    tts_voice: str = ""
+    tts_base_url: str = ""
+    tts_model: str = ""
+    tts_key: str = ""
+
+
+class VoiceOfferIn(BaseModel):
+    sdp: str
+    type: str
+    pc_id: str | None = None
+    restart_pc: bool | None = None
+
+
+class IceCandidateIn(BaseModel):
+    candidate: str = ""
+    sdp_mid: str | None = None
+    sdp_mline_index: int | None = None
+
+
+class VoicePatchIn(BaseModel):
+    pc_id: str
+    candidates: list[IceCandidateIn] = Field(default_factory=list)
+
+
+class VoicePreviewIn(BaseModel):
+    text: str = "你好，我是远黛。这是现在选的声音。"
+
+
 def create_app(state: AppState | None = None, allow_any_host: bool = False,
-               transport: httpx.BaseTransport | None = None) -> FastAPI:
+               transport: httpx.BaseTransport | None = None,
+               voice_transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
+    """transport / voice_transport：测试时换成假的网络（模型服务 / 语音识别和合成）。"""
     st = state or AppState()
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
         yield
+        handler = getattr(_app.state, "voice_handler", None)
+        if handler is not None:   # 退出时挂断语音通话
+            with contextlib.suppress(Exception):
+                await handler.close()
         if st.extensions:  # 退出时关掉 MCP 服务的连接和子进程
             await asyncio.to_thread(st.extensions.close)
 
@@ -687,11 +737,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 result = job(agent, on_step, st.stop_event.is_set)
                 if log_input is not None:
                     agent.log_turn(log_input, result.answer)
-                q.put({"type": "done", "ok": result.ok, "answer": result.answer, "error": result.error,
-                       "model_calls": result.model_calls, "tool_calls": result.tool_calls,
-                       "verify_calls": result.verify_calls, "task_id": result.task_id,
-                       "status": result.status, "resumable": result.status in RESUMABLE,
-                       "verification": result.verification, "seconds": round(time.time() - t0, 1)})
+                q.put(_done_event(result, t0))
             except Exception as e:  # noqa: BLE001
                 q.put({"type": "done", "ok": False, "answer": "", "error": f"{type(e).__name__}: {e}"})
             finally:
@@ -722,6 +768,164 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def chat(body: ChatIn):
         return _stream_job(lambda agent, on_step, stop: agent.chat(body.message, on_step=on_step, should_stop=stop),
                            body.message)
+
+    # ---------- 语音对话 ----------
+
+    def _voice_settings() -> vc.VoiceSettings:
+        return vc.VoiceSettings.from_local(cfg.read_local_settings(st.local_path))
+
+    def _voice_info() -> dict:
+        info = vc.public_info(_voice_settings(), st.env_values(), _mask)
+        info["active"] = bool(getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map)
+        info["can_reinstall"] = _can_restart()
+        return info
+
+    @app.get("/api/voice")
+    def voice_info():
+        return _voice_info()
+
+    @app.post("/api/voice/settings")
+    def voice_save(body: VoiceIn):
+        s = vc.VoiceSettings(stt=body.stt, stt_base_url=body.stt_base_url.strip(), stt_model=body.stt_model.strip(),
+                             tts=body.tts, tts_voice=body.tts_voice.strip(), tts_base_url=body.tts_base_url.strip(),
+                             tts_model=body.tts_model.strip())
+        if s.stt not in {p["id"] for p in vc.STT_PROVIDERS}:
+            raise HTTPException(400, f"不认识的语音识别服务：{s.stt}")
+        if s.tts not in {p["id"] for p in vc.TTS_PROVIDERS}:
+            raise HTTPException(400, f"不认识的语音合成服务：{s.tts}")
+        if s.stt == "custom":
+            s.stt_base_url = _check_base_url(s.stt_base_url)
+        if s.tts == "custom":
+            s.tts_base_url = _check_base_url(s.tts_base_url)
+        for key, pid, providers in ((body.stt_key, s.stt, vc.STT_PROVIDERS), (body.tts_key, s.tts, vc.TTS_PROVIDERS)):
+            env_name = next(p["key_env"] for p in providers if p["id"] == pid)
+            if key.strip() and env_name:
+                cfg.write_env_value(st.env_path, env_name, key.strip())
+        local = cfg.read_local_settings(st.local_path)
+        local["voice"] = s.to_local()
+        cfg.write_local_settings(local, st.local_path)
+        return {"ok": True, "voice": _voice_info()}
+
+    def _voice_resolved() -> dict:
+        return vc.resolve(_voice_settings(), st.env_values())
+
+    def _need_voice_installed() -> None:
+        inst = vc.installed()
+        if not inst["installed"]:
+            raise HTTPException(409, "语音组件还没装好（缺少：" + "、".join(inst["missing"]) + "）。"
+                                     "请在“设置 → 语音对话”里点“重新安装语音组件”（约 80 MB）。")
+
+    @app.post("/api/voice/preview")
+    async def voice_preview(body: VoicePreviewIn):
+        _need_voice_installed()
+        r = _voice_resolved()
+        probs = [p for p in vc.problems(r) if "语音合成" in p]
+        if probs:
+            raise HTTPException(400, probs[0])
+        from .voice_pipeline import preview_tts
+        try:
+            wav = await preview_tts(r["tts"], body.text.strip()[:200] or VoicePreviewIn().text, transport=voice_transport)
+        except RuntimeError as e:
+            raise HTTPException(502, str(e)) from e
+        return Response(wav, media_type="audio/wav")
+
+    def _voice_brain():
+        from .voice_pipeline import Brain, BrainBusy
+
+        owns = {"flag": False}
+
+        def run(text: str, emit) -> str:
+            with st.lock:
+                if st.busy:
+                    raise BrainBusy("我还在忙上一件事，等我做完再说吧。")
+                st.busy = True
+                owns["flag"] = True
+                st.stop_event.clear()
+            agent, t0 = st.agent, time.time()
+            try:
+                result = agent.chat(text, on_step=lambda step: emit({"type": step.kind, **step.data}),
+                                    should_stop=st.stop_event.is_set, voice=True)
+                agent.log_turn(text, result.answer)
+                emit(_done_event(result, t0))
+                if result.ok:
+                    return result.answer
+                if st.stop_event.is_set():
+                    return ""
+                return "抱歉，这次没做成，原因显示在屏幕上了。"
+            finally:
+                st.save_session()
+                st.busy = False
+                owns["flag"] = False
+
+        def stop() -> None:
+            if owns["flag"]:
+                st.stop_event.set()
+
+        return Brain(run=run, stop=stop)
+
+    app.state.make_voice_brain = _voice_brain   # 测试用：不经过 WebRTC 直接检查语音和远黛之间的衔接
+
+    @app.post("/api/voice/offer")
+    async def voice_offer(body: VoiceOfferIn):
+        _need_voice_installed()
+        r = _voice_resolved()
+        probs = vc.problems(r)
+        if probs:
+            raise HTTPException(400, probs[0])
+        from pipecat.transports.smallwebrtc.request_handler import SmallWebRTCRequest, SmallWebRTCRequestHandler
+
+        from .voice_pipeline import run_call
+
+        handler = getattr(app.state, "voice_handler", None)
+        if handler is None:
+            handler = app.state.voice_handler = SmallWebRTCRequestHandler()
+        if not body.pc_id and handler._pcs_map:
+            await handler.close()     # 同一时间只有一个通话：新开的替换旧的（比如刷新了网页）
+        brain = _voice_brain()
+
+        async def on_connection(connection):
+            task = asyncio.create_task(run_call(connection, r, brain, http_transport=voice_transport))
+            app.state.voice_tasks = getattr(app.state, "voice_tasks", set())
+            app.state.voice_tasks.add(task)
+            task.add_done_callback(app.state.voice_tasks.discard)
+
+        return await handler.handle_web_request(
+            SmallWebRTCRequest(sdp=body.sdp, type=body.type, pc_id=body.pc_id, restart_pc=body.restart_pc),
+            on_connection)
+
+    @app.patch("/api/voice/offer")
+    async def voice_ice(body: VoicePatchIn):
+        from pipecat.transports.smallwebrtc.request_handler import IceCandidate, SmallWebRTCPatchRequest
+
+        handler = getattr(app.state, "voice_handler", None)
+        if handler is None:
+            raise HTTPException(404, "没有正在进行的语音通话")
+        await handler.handle_patch_request(SmallWebRTCPatchRequest(pc_id=body.pc_id, candidates=[
+            IceCandidate(candidate=c.candidate, sdp_mid=c.sdp_mid, sdp_mline_index=c.sdp_mline_index)
+            for c in body.candidates]))
+        return {"ok": True}
+
+    @app.post("/api/voice/reinstall")
+    def voice_reinstall(request: Request):
+        """“重新安装语音组件”：删掉启动器的安装记录再重启，启动器就会重新安装（进度显示在黑色窗口里）。"""
+        if request.headers.get("x-yuandai") != "1":
+            raise HTTPException(403, "缺少请求头")
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完再重新安装")
+        if not _can_restart():
+            raise HTTPException(409, "这个远黛不是双击启动的：请关掉黑色窗口，再双击“启动远黛”，它会自动安装语音组件")
+        with contextlib.suppress(OSError):
+            (Path(sys.prefix) / ".yuandai-voice.sha256").unlink()
+        app.state.exit_code = RESTART_CODE
+        app.state.uvicorn_server.should_exit = True
+        return {"ok": True}
+
+    @app.post("/api/voice/hangup")
+    async def voice_hangup():
+        handler = getattr(app.state, "voice_handler", None)
+        if handler is not None:
+            await handler.close()
+        return {"ok": True}
 
     # ---------- 任务：记录、继续 ----------
 

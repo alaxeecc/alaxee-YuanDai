@@ -42,6 +42,27 @@ def wait_http(url: str, seconds: float = 60) -> bool:
     return False
 
 
+def make_voice_wav(tmp: Path) -> Path | None:
+    """浏览器假麦克风用的录音：1 秒安静 + 一句真人说的英文 “ready” + 3 秒安静（浏览器会循环播放）。
+
+    用 Pipecat 自带的一小段真人录音，这样说话检测、说完判断都是真的在跑；没装语音组件就跳过语音检查。
+    """
+    import wave
+
+    found = next(iter(sorted((ROOT / ".venv").glob("**/nova_sonic/ready.wav"))), None)
+    if found is None:
+        return None
+    with wave.open(str(found)) as w:
+        rate, speech = w.getframerate(), w.readframes(w.getnframes())
+    out = tmp / "voice.wav"
+    with wave.open(str(out), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(bytes(rate * 2) + speech + bytes(rate * 2 * 3))
+    return out
+
+
 def main() -> int:
     venv_py = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not venv_py.exists():
@@ -56,7 +77,7 @@ def main() -> int:
     app.mkdir()
     for name in ("yuandai", "skills", "evals"):
         shutil.copytree(ROOT / name, app / name, ignore=shutil.ignore_patterns("__pycache__"))
-    for name in ("launch.py", "config.yaml", "requirements.txt"):
+    for name in ("launch.py", "config.yaml", "requirements.txt", "requirements-voice.txt"):
         shutil.copy2(ROOT / name, app / name)
     (app / "hello.txt").write_text("远黛你好", encoding="utf-8")
     try:
@@ -78,7 +99,9 @@ def main() -> int:
                 f"http://127.0.0.1:{model_port}/v1/models"):
             print("远黛或假模型服务没有启动，日志：", tmp / "yuandai.log")
             return 1
+        voice_wav = make_voice_wav(tmp)
         node_env = {**os.environ,
+                    "VOICE_WAV": str(voice_wav or ""),
                     "BASE": f"http://127.0.0.1:{ui_port}",
                     "MODEL_BASE": f"http://127.0.0.1:{model_port}/v1",
                     "APP_DIR": str(app),

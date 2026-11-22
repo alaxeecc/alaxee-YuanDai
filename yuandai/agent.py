@@ -78,6 +78,14 @@ REPAIR_PROMPT = """【独立检查发现问题】
 请先核实这些问题（必要时用工具检查当前状态），修正后再给出最终回答。如果确实做不到，如实说明原因。"""
 
 
+VOICE_HINT = """## 语音对话
+用户这一条是对着麦克风说的（语音识别转成的文字，可能有同音字、错别字或漏字，按最合理的意思理解；
+实在听不明白就简短地请用户再说一遍）。你的回答会被朗读出来，所以：
+- 像面对面说话一样口语化、简短，一般一到三句话，先说结论；
+- 不要用 Markdown、列表符号、表格、代码块、表情符号，也不要念网址；
+- 需要给出长内容（代码、表格、长清单）时，写进文件，然后口头告诉用户文件名和位置。"""
+
+
 class Agent:
     def __init__(
         self,
@@ -112,7 +120,7 @@ class Agent:
         self._history.clear()
         self.session_id = new_task_id().replace("t", "s", 1)
 
-    def system_prompt(self) -> str:
+    def system_prompt(self, voice: bool = False) -> str:
         system = SYSTEM_PROMPT.format(
             model=self.settings.model or "未设置",
             today=time.strftime("%Y-%m-%d"),
@@ -122,6 +130,8 @@ class Agent:
             extra = self.extensions.prompt()
             if extra:
                 system += "\n\n" + extra
+        if voice:
+            system += "\n\n" + VOICE_HINT
         return system
 
     def chat(
@@ -129,6 +139,7 @@ class Agent:
         user_input: str,
         on_step: Callable[[StepRecord], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
+        voice: bool = False,
     ) -> RunResult:
         """处理一条用户输入，内部循环直到模型给出最终回答、触顶预算或被用户停止。
 
@@ -145,7 +156,7 @@ class Agent:
 
         # 会话上下文：只保留最近 N 轮，避免上下文无限膨胀
         context = self._history[-12:]
-        messages = [{"role": "system", "content": self.system_prompt()}] + context + [
+        messages = [{"role": "system", "content": self.system_prompt(voice=voice)}] + context + [
             {"role": "user", "content": user_msg}
         ]
 

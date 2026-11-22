@@ -72,6 +72,7 @@ function showView(name) {
   if (name === "memory") loadMemories();
   if (name === "ext") loadExtensions(true);
   if (name === "tasks") { loadTasks(); loadEvals(); }
+  if (name === "settings") loadVoice();
   if (name === "chat") $("#input").focus();
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
@@ -452,10 +453,10 @@ let running = false;
 function hideEmpty() { $("#empty").hidden = true; }
 function scrollDown() { const m = $("#messages"); m.scrollTop = m.scrollHeight; }
 
-function addUser(text) {
+function addUser(text, isVoice) {
   hideEmpty();
   const row = el("div", "msg user");
-  row.append(el("div", "bubble", text));
+  row.append(el("div", "bubble" + (isVoice ? " voice" : ""), text));
   $("#messages").append(row);
   scrollDown();
 }
@@ -995,7 +996,11 @@ $("#stale-restart").addEventListener("click", async () => {
   } catch (e) {
     toast(e.message, true); btn.disabled = false; btn.textContent = "立即重启远黛"; return;
   }
-  // 等新版本起来再刷新页面（第一次需要安装新组件时可能要一两分钟）
+  await waitForRestart(btn);
+});
+
+// 等新版本起来再刷新页面（第一次需要安装新组件时可能要一两分钟）
+async function waitForRestart(btn) {
   for (let i = 0; i < 240; i++) {
     await new Promise((res) => setTimeout(res, 1000));
     try {
@@ -1005,6 +1010,246 @@ $("#stale-restart").addEventListener("click", async () => {
     if (i === 8) btn.textContent = "正在重启…（如果在安装新组件，可能要一两分钟）";
   }
   btn.textContent = "重启时间太长了，请看一下远黛的黑色窗口";
+}
+
+
+// ================================================================ 语音对话
+// 浏览器 ⇄ 远黛 之间用 WebRTC 传声音（浏览器会对它做回声消除，外放时远黛不会被自己的声音打断），
+// 对话记录通过同一连接里的数据通道推过来，格式和打字聊天一样。
+let voiceInfo = null;
+const voice = { pc: null, dc: null, stream: null, ping: null, turn: null, on: false };
+const VOICE_STATES = {
+  connecting: "正在连接…", listening: "正在听，请说话", hearing: "正在听你说…",
+  thinking: "远黛在想…", speaking: "远黛在说话（你开口可以打断她）",
+};
+
+function setVoiceState(st) {
+  $("#voice-state").textContent = VOICE_STATES[st] || st;
+  $("#voice-dot").className = "voice-dot " + st;
+}
+
+function setVoiceUi(on) {
+  voice.on = on;
+  $("#voice-btn").classList.toggle("on", on);
+  $("#voice-label").textContent = on ? "挂断" : "语音";
+  $("#voice-btn").title = on ? "结束语音对话" : "用麦克风和远黛说话";
+  $("#voice-bar").hidden = !on;
+  if (on) setVoiceState("connecting");
+}
+
+function onVoiceEvent(ev) {
+  if (ev.type === "voice_state") { setVoiceState(ev.state); return; }
+  if (ev.type === "voice_error") { toast(ev.text, true); return; }
+  if (ev.type === "user") {
+    addUser(ev.text, true);
+    voice.turn = addAssistant();
+    voice.turn.goal = ev.text;
+    setThinking(voice.turn, true);
+    return;
+  }
+  if (!voice.turn) voice.turn = addAssistant();
+  setThinking(voice.turn, ev.type !== "done");
+  handleEvent(voice.turn, ev);
+  if (ev.type === "done") voice.turn = null;
+}
+
+function waitIceGathering(pc, ms) {
+  if (pc.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    pc.addEventListener("icegatheringstatechange", () => {
+      if (pc.iceGatheringState === "complete") { clearTimeout(t); resolve(); }
+    });
+  });
+}
+
+async function startVoice() {
+  if (voice.on) return;
+  if (!state || !state.configured) { toast("先选一个模型吧", true); showView("settings"); return; }
+  let info;
+  try { info = voiceInfo = await api("/api/voice"); } catch (e) { toast(e.message, true); return; }
+  if (!info.installed) {
+    toast("语音组件还没装好，请在“设置 → 语音对话”里点“重新安装语音组件”。", true);
+    showView("settings"); $("#voice-card").scrollIntoView({ block: "start" }); return;
+  }
+  if (info.problems.length) {
+    toast(info.problems[0], true);
+    showView("settings"); $("#voice-card").scrollIntoView({ block: "start" }); return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.RTCPeerConnection) {
+    toast("这个浏览器不支持麦克风通话，请用最新版的 Edge 或 Chrome 打开远黛。", true); return;
+  }
+  setVoiceUi(true);
+  try {
+    voice.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+  } catch (e) {
+    stopVoice(false);
+    toast("没有拿到麦克风：请点浏览器地址栏左边的图标，把“麦克风”改成“允许”，然后再点一次“语音”。（" + e.name + "）", true);
+    return;
+  }
+  try {
+    const pc = voice.pc = new RTCPeerConnection();
+    pc.addTransceiver(voice.stream.getAudioTracks()[0], { direction: "sendrecv" });
+    const dc = voice.dc = pc.createDataChannel("chat", { ordered: true });
+    dc.onopen = () => {
+      voice.ping = setInterval(() => { if (dc.readyState === "open") dc.send("ping: " + Date.now()); }, 1000);
+    };
+    dc.onmessage = (e) => {
+      let m; try { m = JSON.parse(e.data); } catch (_) { return; }
+      if (m && m.type === "yuandai" && m.event) onVoiceEvent(m.event);
+    };
+    pc.ontrack = (e) => {
+      const audio = $("#voice-audio");
+      audio.srcObject = (e.streams && e.streams[0]) || new MediaStream([e.track]);
+      audio.play().catch(() => {});
+    };
+    pc.onconnectionstatechange = () => {
+      if (voice.pc !== pc) return;
+      if (pc.connectionState === "failed") {
+        stopVoice();
+        toast("语音连接断了：浏览器和远黛之间的声音通道没连上。请再点一次“语音”；如果一直这样，请把这句话告诉开发者。", true);
+      }
+    };
+    await pc.setLocalDescription(await pc.createOffer());
+    await waitIceGathering(pc, 2000);
+    const answer = await api("/api/voice/offer", { sdp: pc.localDescription.sdp, type: pc.localDescription.type });
+    if (voice.pc !== pc) return;            // 等待期间用户已经挂断
+    await pc.setRemoteDescription({ sdp: answer.sdp, type: answer.type });
+  } catch (e) {
+    stopVoice();
+    toast("开始语音对话失败：" + e.message, true);
+  }
+}
+
+function stopVoice(tellServer = true) {
+  if (voice.ping) clearInterval(voice.ping);
+  if (voice.pc) { try { voice.pc.close(); } catch (_) { /* ignore */ } }
+  if (voice.stream) voice.stream.getTracks().forEach((t) => t.stop());
+  if (voice.turn) setThinking(voice.turn, false);
+  Object.assign(voice, { pc: null, dc: null, stream: null, ping: null, turn: null });
+  $("#voice-audio").srcObject = null;
+  setVoiceUi(false);
+  if (tellServer) api("/api/voice/hangup", {}).catch(() => {});
+}
+
+$("#voice-btn").addEventListener("click", () => (voice.on ? stopVoice() : startVoice()));
+window.addEventListener("pagehide", () => { if (voice.on) navigator.sendBeacon("/api/voice/hangup"); });
+
+// ---------- 设置 → 语音对话 ----------
+function fillSelect(sel, items, value) {
+  sel.innerHTML = "";
+  for (const it of items) {
+    const o = el("option", "", it.name); o.value = it.id; sel.append(o);
+  }
+  if (value !== undefined && items.some((it) => it.id === value)) sel.value = value;
+}
+
+function keyHint(env) {
+  const masked = voiceInfo && voiceInfo.keys[env];
+  return masked ? `已保存（${masked}），不改就留空。` + (/SILICONFLOW|GROQ|OPENAI/.test(env) ? "和模型服务里同一家的 Key 是共用的。" : "") : "";
+}
+
+function renderVoiceForm() {
+  const info = voiceInfo, s = info.settings;
+  const inst = $("#voice-install");
+  inst.hidden = info.installed;
+  $("#voice-install-text").textContent = info.installed ? "" :
+    "语音组件还没装好（缺少：" + info.missing.join("、") + "）。点右边的按钮，远黛会重启并自动安装（约 80 MB，进度显示在黑色窗口里）。";
+  $("#voice-reinstall").hidden = !info.can_reinstall;
+  if (!info.installed && !info.can_reinstall) {
+    $("#voice-install-text").textContent += "这个远黛不是双击启动的：请关掉黑色窗口，再双击“启动远黛”。";
+  }
+  fillSelect($("#v-stt"), info.stt_providers, s.stt);
+  fillSelect($("#v-tts"), info.tts_providers, s.tts);
+  $("#v-stt-url").value = s.stt_base_url || "";
+  $("#v-stt-model").value = s.stt_model || "";
+  $("#v-tts-url").value = s.tts_base_url || "";
+  $("#v-tts-model").value = s.tts_model || "";
+  $("#v-tts-voice-text").value = s.tts === "custom" ? (s.tts_voice || "") : "";
+  $("#v-stt-key").value = ""; $("#v-tts-key").value = "";
+  updateVoiceForm(s.tts_voice);
+}
+
+function updateVoiceForm(voiceValue) {
+  const info = voiceInfo;
+  const sp = info.stt_providers.find((p) => p.id === $("#v-stt").value);
+  const tp = info.tts_providers.find((p) => p.id === $("#v-tts").value);
+  $("#v-stt-custom").hidden = sp.id !== "custom";
+  $("#v-stt-key-field").hidden = false;
+  $("#v-stt-key-hint").textContent = keyHint(sp.key_env) || (sp.needs_key ? "" : "不需要 Key 的接口可以留空。");
+  const sl = $("#v-stt-key-link"); sl.hidden = !sp.key_url; if (sp.key_url) sl.href = sp.key_url;
+  $("#v-tts-custom").hidden = tp.id !== "custom";
+  $("#v-tts-key-field").hidden = tp.id === "edge";
+  $("#v-tts-key-hint").textContent = keyHint(tp.key_env) || (tp.needs_key ? "" : "不需要 Key 的接口可以留空。");
+  const tl = $("#v-tts-key-link"); tl.hidden = !tp.key_url; if (tp.key_url) tl.href = tp.key_url;
+  const voices = info.voices[tp.id] || [];
+  $("#v-voice-field").hidden = !voices.length;
+  const current = voiceValue !== undefined ? voiceValue : $("#v-voice").value;
+  fillSelect($("#v-voice"), voices, current);
+}
+
+async function loadVoice() {
+  try { voiceInfo = await api("/api/voice"); renderVoiceForm(); }
+  catch (e) { $("#v-result").textContent = "读取语音设置失败：" + e.message; $("#v-result").className = "test-result neg"; }
+}
+
+function voiceBody() {
+  const tts = $("#v-tts").value;
+  return {
+    stt: $("#v-stt").value, stt_base_url: $("#v-stt-url").value.trim(), stt_model: $("#v-stt-model").value.trim(),
+    stt_key: $("#v-stt-key").value.trim(),
+    tts, tts_voice: tts === "custom" ? $("#v-tts-voice-text").value.trim() : $("#v-voice").value,
+    tts_base_url: $("#v-tts-url").value.trim(), tts_model: $("#v-tts-model").value.trim(),
+    tts_key: $("#v-tts-key").value.trim(),
+  };
+}
+
+function setVoiceResult(text, cls) { const r = $("#v-result"); r.textContent = text; r.className = "test-result " + cls; }
+
+async function saveVoice() {
+  const r = await api("/api/voice/settings", voiceBody());
+  voiceInfo = r.voice; renderVoiceForm();
+  return r.voice;
+}
+
+$("#v-stt").addEventListener("change", () => updateVoiceForm());
+$("#v-tts").addEventListener("change", () => updateVoiceForm(""));
+$("#v-save").addEventListener("click", async () => {
+  try {
+    const info = await saveVoice();
+    if (info.problems.length) setVoiceResult("已保存。还差一步：" + info.problems[0], "warn");
+    else setVoiceResult("已保存。回到“对话”页点“语音”就能开始说话。", "ok");
+  } catch (e) { setVoiceResult(e.message, "neg"); }
+});
+$("#v-preview").addEventListener("click", async () => {
+  const btn = $("#v-preview");
+  btn.disabled = true; setVoiceResult("正在合成…", "");
+  try {
+    await saveVoice();
+    const r = await fetch("/api/voice/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    if (!r.ok) {
+      let msg = `试听失败（${r.status}）`;
+      try { msg = (await r.json()).detail || msg; } catch (_) { /* ignore */ }
+      throw new Error(msg);
+    }
+    const url = URL.createObjectURL(await r.blob());
+    const a = new Audio(url);
+    a.onended = () => URL.revokeObjectURL(url);
+    await a.play().catch(() => {});
+    setVoiceResult("正在播放试听（设置已保存）。", "ok");
+  } catch (e) { setVoiceResult(e.message, "neg"); }
+  finally { btn.disabled = false; }
+});
+$("#voice-reinstall").addEventListener("click", async () => {
+  const btn = $("#voice-reinstall");
+  btn.disabled = true; btn.textContent = "正在重启并安装…";
+  try {
+    const r = await fetch("/api/voice/reinstall", { method: "POST", headers: { "X-Yuandai": "1" } });
+    if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.detail || `失败（${r.status}）`); }
+  } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = "重新安装语音组件"; return; }
+  await waitForRestart(btn);
 });
 
 (async () => {
