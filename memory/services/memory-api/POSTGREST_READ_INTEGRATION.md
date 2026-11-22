@@ -18,7 +18,7 @@
 
 ## 2. 组件、传输与不变部分
 
-- [一次性工作流](../../.github/workflows/memory-postgrest-once.yml)：配置标准 `ubuntu-24.04` x64，一个 job / 10 分钟；只固定 Arena 分支的指定提交标记 + 工作流路径 push，无 PR / schedule / workflow_dispatch / workflow_run / matrix / retry。第一次 skip 后已停用；采用允许自动 trailer 的标记前缀 + checkout 后精确 subject 核对，每次独立许可绑定独有标记/事件 before-SHA，后续 push 不能继承旧许可；本次新批准与结果见 §5。不是持续 CI 或 main 上线。
+- [一次性工作流](../../../.github/workflows/memory-postgrest-once.yml)：配置标准 `ubuntu-24.04` x64，一个 job / 10 分钟；只固定 Arena 分支的指定提交标记 + 工作流路径 push，无 PR / schedule / workflow_dispatch / workflow_run / matrix / retry。第一次 skip 后已停用；采用允许自动 trailer 的标记前缀 + checkout 后精确 subject 核对，每次独立许可绑定独有标记/事件 before-SHA，后续 push 不能继承旧许可；本次新批准与结果见 §5。不是持续 CI 或 main 上线。
 - 官方 `actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683`（v4.2.2）和 `actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020`（v4.4.0）；运行 Node **22.22.3**。runner 标签不是不可变整机镜像证明。
 - 官方 [PostgREST v14.18](https://github.com/PostgREST/postgrest/releases/tag/v14.18)，源码 `6fafa601d13b15f9875e3a70e733ddd6f38f633e`；发行包 4,364,832 bytes、SHA-256 `98de1c0be7787aea5f5e11a25f303ea0077634d6fc1000b687bfa825fd27d299`。CI 必须核大小/完整包 hash/唯一成员后才解包执行；[官方打包定义](https://github.com/PostgREST/postgrest/blob/6fafa601d13b15f9875e3a70e733ddd6f38f633e/.github/workflows/release.yaml)匹配单个 `postgrest` 文件。不是 npm 同名第三方包装器，也不是实际 Supabase 托管版本观察。
 - 原 lock 固定的 PostgreSQL **17.11** / `@embedded-postgres/linux-x64@17.11.0-beta.19`、`pg@8.23.1`、SDK **2.119.0**、jose **6.2.17** / API 校验器保持。仅对四个必要包目录 `npm ci --ignore-scripts --no-audit --no-fund`；不执行 vendor install scripts，不更新 lock。

@@ -1,116 +1,145 @@
-# ALAXEE Personal Intelligence
+# 远黛（Yuandai）Agent
 
-**建设一位有长期记忆、生活在屏幕小世界里、兼具陪伴与助手能力的 AI 伙伴。** 她可以有连续的虚拟日常与生活线，从场景中走近屏幕边界、把脸贴在虚拟屏幕平面上、注视着你说话，而不只是转头或播放待机动作；聊天与帮你办事属于同一身份。手机、电脑等授权入口访问同一云端 Core，模型、声音和形象可替换。**首要体验是壁纸式世界场景，像屏幕里是另一个世界；桌宠或独立窗口仅为后续可选方案，不并列为首版目标。** 未来若增加入口，也不另建伙伴或权威记忆。外部工程/研究 Agent 只是可选兼容入口。
+> 远山如黛，秋水为神。
+>
+> 远黛是一个面向长期个人使用的、模型无关、记忆驱动、能够规划与执行任务的个人 AI 智能体。它既能与用户持续交流，也能在授权范围内研究问题、使用工具、完成任务并验证结果。
 
-> 项目建设中。以下区分目标、已验证原型和未实现能力，不能把文档、源码推送或临时假数据演示当作云端部署。
+**项目状态：P1 最小 Agent Runtime 已实现（Agent 循环 + 7 工具 + 记忆 + CLI，12 项测试通过）**  
+**仓库：** 本仓库同时包含远黛（根目录）和它的长期记忆模块 ALAXEE Personal Intelligence（[`memory/`](memory/README.md)）。见下方“仓库结构”。
 
-## 产品方案与当前进度
+## 仓库结构
 
-- [Master Plan](docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md)：唯一全局目标、PI-0 至 PI-7 的阶段与审批边界
-- [统一系统架构](docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md)：Core / Memory API / Runtime / Card 分工、云端与客户端职责、第 16–17 节产品检查点和覆盖缺口
-- [长期记忆、个人身份与 AI 伴侣](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md)：记忆类型、Profile、文字→语音→屏幕小世界、虚拟生活与贴屏互动体验
-- [PROJECT_STATE](PROJECT_STATE.md)：当前工作单元、真实进度、证据、授权、阻塞和下一步
-- [Agent 共享规则](AGENTS.md)：必读顺序、Plan / Act、验证、Git 与隐私约束
-- [Engineering Intelligence 子路线](docs/architecture/engineering-intelligence-roadmap.md)：工程经验细化，服从总方案，不替代整体产品
+2026-11-22 起，用户决定把两个项目放进同一个仓库，外层是远黛，记忆是其中一个模块，以便共享代码、测试和状态。
 
-上述两份专项设计来自 PR #5 的既有公开方案，前置 PI-1.7 经批准在当前分支整合并纠正为单一伙伴；不是新建平行路线，也不是合并或修改原 PR #5。
+| 位置 | 内容 | 语言 / 运行时 |
+|---|---|---|
+| 根目录：`yuandai/`、`tests/`、`docs/`、`config.yaml`、`requirements.txt` | 远黛 Agent | Python |
+| [`memory/`](memory/README.md) | ALAXEE Personal Intelligence：长期记忆的契约、本地数据库实现与验证。原 PI 仓库根目录完整迁入，保留全部提交历史 | Node.js 22 |
+| [`docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md`](docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md) | 远黛与 PI 的边界契约（唯一副本） | — |
 
-## 目标体验与交付检查点
+放在同一个仓库不等于职责合并：两者的数据所有权、数据库角色与 Schema、API 和生命周期仍按契约分开，远黛只通过 PI 的接口使用记忆。协作规则见根目录 [AGENTS.md](AGENTS.md) 和 [memory/AGENTS.md](memory/AGENTS.md)。
 
-| 检查点（规划，不是当前功能） | 用户应能体验到的结果 |
-|---|---|
-| 云端记忆基础 | 一个授权入口保存，另一个授权入口读到同一条记录；版本冲突显式处理，设备/会话可撤销 |
-| 长期记忆连续性 | 新会话检索相关偏好和重要经历，知道依据；纠正旧值后不再默认沿用，删除与派生物有明确处理 |
-| 文字版 Companion | 同一伙伴自然衔接陪伴交流与任务协助，延续相关经历；能查看/纠正记忆并选择不记录，不另建助手/伴侣两份权威记忆 |
-| 语音与有生活世界的形象 | 在稳定的记忆和文字链路上增加语音、生活日程与场景；能走近屏幕、面部贴屏并注视交流，互动后延续活动；优先壁纸式世界场景，桌宠/独立窗口后续再考虑 |
+## 1. 项目定位
 
-这些是原 PI 阶段的产品视角，不能越过阶段/安全门槛。**联网换设备访问是 PI-2 的基本验收之一**；PI-7 再扩展更多 Agent、离线队列与长期可靠性，不把基本跨设备能力全部拖到最后。
+远黛不是某个基础模型，也不只是一个聊天界面或虚拟角色。远黛是由 Agent Runtime、模型适配、认知与决策机制、记忆接入、工具与技能、验证与安全控制，以及交互呈现共同组成的完整智能体。
 
-## 屏幕小世界与贴屏互动目标（未实现）
+用户看到的角色形象、声音和界面，是远黛的交互载体；其身份、人格、记忆和智能核心应保持一致，不因模型或外观更换而改变。
 
-- **主体验优先级：** 优先壁纸式世界场景，让屏幕像通向另一个世界，她生活在其中；桌宠/独立窗口只是曾提出的备选方案，后续再评估，不要求首版三个外壳或跨壳切换。“壁纸式”是体验目标，原生系统壁纸/桌面层或其他承载技术未选定。
-- **不是聊天框套皮：** 她有可追溯的虚拟场景、活动与日常事件，可以分享世界里的经历；不是每次随机编造一段过去。先验证一个小场景与少量活动，不承诺一开始就有大型开放世界或游戏级内容量。
-- **不只是转头：** 从活动处走到屏幕近景、俯身或把脸贴在虚拟屏幕平面上，面向用户注视说话，协调身体、表情、嘴型与声音。用户可调近距离互动、主动程度与安静时段，并暂停、隐藏或停止。
-- **同一伙伴的互动闭环：** 日常活动→响应用户→走近交流→按权限协助任务→根据真实结果报告完成/失败/未知→恢复或调整活动。不以动画演完或“我做完了”代替工具结果证据。
-- **数据与真实感边界：** 真实用户事实/共同交流、虚拟世界事件与真实任务结果分开；未实际运行的离线推演不冒充真实后台执行。世界日志若含个人信息仍受同一授权、保留与删除治理，不默认永久保存。
-- **注视不是监控：** 面向虚拟观察点的目光表现不表示看见了用户；摄像头、人脸/位置追踪、麦克风持续监听、读屏与电脑操作仍须单独设计、验证和授权，本次均不开启。
+## 2. 核心目标
 
-详见[世界/表现职责](docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md#companion-world-architecture)、[贴屏体验](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#screen-world-experience)和[未来世界验收情景](docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md#screen-world-checks)。这项体验蓝图仅为文档，当前 PI-1.23 也不实现这些应用；不选引擎/供应商，不制作角色资产、安装软件或创建资源。
+- **持续理解：** 理解用户表达的目标、上下文、偏好和约束。
+- **合理思考：** 对复杂问题进行诊断、假设构建、证据分析和多方案比较。
+- **动态规划：** 根据任务性质、风险、资源与完成标准选择工作策略。
+- **可靠行动：** 在授权范围内调用工具、执行任务并保存执行状态。
+- **结果验证：** 通过测试、数据、来源或其他外部证据检查任务结果。
+- **错误恢复：** 根据失败与新证据修正判断、调整计划，而不是机械重试。
+- **长期连续：** 通过 ALAXEE Personal Intelligence 使用长期记忆，并沉淀经过确认的经历和经验。
+- **模型无关：** 能够替换或组合云端、本地及未来模型，而不迁移或重建个人记忆。
 
-## 长期记忆不是全部聊天永久保存
+## 3. 核心设计原则
 
-- 事实、偏好、事件/共同经历、决定、经验和任务状态分别表达；临时任务与明确选择长期保留的重要经历不混用同一窗口。
-- 授权来源、结构化知识、派生摘要/索引分层；摘要不能替代或改写来源，也不能把模型推断变成用户确认。
-- 来源/知识的保留与使用许可独立管理；纠正、拒绝、删除和撤权须影响派生档案与检索。具体期限仍待产品决定，不因本次文档整合自动生效。
-- 角色人设和虚构剧情与用户真实事实分开；同一伙伴按当前任务与授权使用相关个人/工作资料。隔离的是用途与权限，不是伙伴身份，也不向任何工具或模型广播全库。
+1. 模型无关，智能体身份与底层模型解耦。
+2. 记忆外置，长期个人记忆由独立的 ALAXEE Personal Intelligence 管理。
+3. 动态工作流，不以固定的长流程处理所有任务。
+4. 证据优先，区分事实、推测、未知和已验证结果。
+5. 先验证再认定完成，模型自述不能代替外部验证。
+6. 权限最小化，读取、写入、执行、外部发布和高风险操作分开授权。
+7. 可观测、可恢复，保留任务状态、工具结果和关键决策轨迹。
+8. 渐进建设，先做好一个主 Agent，再按实际需要扩展专业角色或多 Agent 协作。
 
-## 持续积累与可信能力扩展
+## 4. 系统关系
 
-- 目标是更懂用户、正确复用验证过的经验、减少重复错误；不是资料越多模型就自动变强，也不是自动训练权重。来源质量、相关召回、纠正/过时停用和基础模型能力都不可省略。
-- 可靠性以代表性任务的正确完成、结果核实、纠正后表现和失败时停止/求助衡量，不看记忆条数、模型自评或相处时长。
-- 未来电脑操作是同一伙伴可增加的受限工具能力：先验证可靠性，再另行明确目标和操作范围，支持撤销/停止、必要审计与适用恢复，高风险动作额外确认。**当前没有读取用户电脑、读屏、执行命令、安装连接器或后台监控许可。**
+- **远黛（Yuandai Agent）：** 负责理解、推理、规划、决策、工具调度、执行、验证与交互。
+- **ALAXEE Personal Intelligence：** 独立的个人智能与记忆中枢，负责长期事实、偏好、对话原始记录、事件、项目上下文、决策和经验的保存、组织与检索。
+- **模型：** 提供语言理解、生成与推理能力，由模型适配层接入；不持有远黛的身份所有权或长期记忆所有权。
+- **工具与 Skills：** 为远黛提供外部行动能力和专业工作方法。
+- **交互形象：** 未来可提供桌面、网页、移动端、语音及 2D/3D 形象；不同呈现共享同一远黛身份和记忆。
 
-## 云端与客户端职责
+## 5. 初步架构
 
-目标是“同一账号访问同一云端服务”，不是在电脑间复制 JSONL 或把私人记忆推到 GitHub。
+```text
+用户 / 交互界面（文字、语音、桌面角色、未来 2D/3D 形象）
+                         │
+                         ▼
+                 Yuandai Agent Runtime
+        ┌────────────────────────────────────┐
+        │ 任务理解 / 状态管理 / 动态调度       │
+        │ 推理与决策 / 规划 / 上下文组装       │
+        │ Skills / 工具注册与执行              │
+        │ 结果评估 / 证据检查 / 错误恢复       │
+        │ 人格契约 / 权限与审批                │
+        └────────────────────────────────────┘
+              │            │            │
+              ▼            ▼            ▼
+       模型适配层    Personal Intelligence   工具与外部服务
+       本地/云端模型    统一记忆 API             浏览器/文件/代码/API
+```
 
-- 云端：沿用 Supabase PostgreSQL 目标方向；受控 API、身份/撤销、记忆/来源、检索、Runtime 与治理尽量在云端实现。
-- 客户端：响应式网页仍是早期记忆管理/文字基线建议，不把伙伴最终体验固定为独立聊天窗口；伙伴优先壁纸式世界场景，具体承载待验证；负责显示、麦克风/播放和形象渲染，不要求每台设备安装完整服务或本地模型。
-- 模型与语音能力可替换；数据库特权密钥不交给浏览器或模型。尚无真实登录、云端 Memory API、跨设备服务或已验证备份恢复。
-- 目前保持零新增费用；独立云测试环境、可建权限及可用免费名额仍未落实，不借已有项目、升级或腾挪资源。
+上述为概念边界，不代表技术选型、部署形态或接口协议已经最终确定。
 
-## 当前实际进度
+## 6. 推荐建设阶段
 
-**全局仍为 PI-1，整个阶段尚未验收。** PI-0 限定稳定化、PI-1.1–1.3 设计/契约、PI-1.4 临时数据库、PI-1.5 签名身份、PI-1.6 已解析 get/search 只读链路均有各自交付证据；不能把这些局部结果相加当作产品完成度。
+| 阶段 | 重点 | 阶段结果 |
+|---|---|---|
+| P0 立项与规格 | 产品愿景、身份、边界、架构和未决问题 | 可审查的项目蓝图 |
+| P1 基础运行时 | 单 Agent Loop、任务状态、模型适配、工具协议 | 可独立运行的最小 Agent |
+| P2 认知与规划 | 任务分类、问题诊断、动态规划、决策策略 | 能处理多步骤任务 |
+| P3 记忆与连续性 | 接入 Personal Intelligence、上下文组装、记忆写入提案 | 能利用长期个人上下文 |
+| P4 验证与恢复 | 结果评估、证据检查、失败恢复、执行轨迹 | 任务结果更可靠、可追踪 |
+| P5 Skills 与能力扩展 | 专业技能、工具目录、按需模型路由 | 能处理不同领域的专业任务 |
+| P6 人格与交互形态 | 日常互动、语音、桌面呈现、角色形象 | 同一个远黛拥有多种交互载体 |
 
-PI-1.7 单一伙伴蓝图已交付；前置 [PI-1.8](contracts/memory-api/provenance/README.md) 来源/长期记忆约束（40 方法/9 单列对照）与 [PI-1.9 Knowledge View](contracts/memory-api/knowledge-view/README.md)（32 方法/8 单列对照）保留完整出处，明确来源不可复验，必要引用无权则整条阻断。它们不是实际授权/存储，未改变 API 0.1 或当前读入口。
+阶段顺序和范围可在后续研究后调整；不预设具体开发周期。
 
-前置 [PI-1.10 原始 JSON 边界](contracts/memory-api/raw-json/README.md) 已发布 6995288（48 方法/13 单列对照），[PI-1.11 认证只读组合](contracts/identity/RAW_READ_API.md) 已发布 0370493（36 方法/13 单列对照）。前置 **[PI-1.12 受限 HTTP 边界](contracts/identity/HTTP_READ_API.md)** 将实际 HTTP/1.1 接入同一验签/受控 get/search，只在自有临时 Unix socket 与合成数据库验证，**40 方法/16 单列对照实际通过**，见[报告](docs/verification/pi112-validation.json)。不自动 listen、不开放 TCP/公网或写入，不同单元计量不相加；原 [Draft PR #6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6) 未合并、未部署。
+## 7. 当前不做的事
 
-用行为说：正常授权读完整假记录；无身份、未到期但已撤销的会话、另一独立身份/session 借分页凭据均拒绝。JSON 完整但 HTTP 正文未收完不调度，重复头/坏 framing 拒绝；超时或断开不发迟到成功，也不提前释放仍未结算的工作额度。发送部分结果后出错只关闭，不追加第二份 JSON，不能声称客户端已收到。调度阻塞/发送停滞中的故障注入与自然网络行为明确区分，正文不产生权限、其余九操作仍禁用。
+- 当前阶段不训练或微调基础模型。
+- 当前阶段不确定具体编程语言、框架、数据库或模型供应商。
+- 当前阶段不构建多 Agent 集群；优先研究单主 Agent 的完整闭环。
+- 当前阶段不开发 2D/3D 形象、动画或语音产品。
+- 当前阶段不允许 Agent 自主修改自身核心代码、权限策略或生产环境。
+- 当前阶段不把未经验证的模型输出自动写成长期事实或成功经验。
 
-前置 **[PI-1.13 幂等请求指纹](contracts/memory-api/idempotency/README.md)** 已发布 16c888a，离线计算严格 raw mutation 的规范 SHA-256、版本化 HMAC 与独立身份 tuple，**30 方法/17 单列对照通过**，见[报告](docs/verification/pi113-validation.json)。重排对象键/换 request_id 不漂移，修改正文/用途/目标/版本会变摘要；模块自身不保存键、不判执行/冲突或授予权限，也未接写入/HTTP。公开 JCS 六对样例五对一致、一对按原 API 更严格数值规则拒绝。
+## 8. 文档索引
 
-前置 **[PI-1.14 本地事务前置](contracts/postgres/idempotency/README.md)** 已发布 25eb295，在新临时 PG/Unix socket 用无记忆正文效果探针验证唯一键/锁、重试/冲突/过期、两连接竞争及回滚/COMMIT 故障，**44 方法/16 单列对照通过**，见[报告](docs/verification/pi114-validation.json)。NEW_LOCAL 仍可能提交失败；同标签悄换 secret 可产生第二探针，是未解决的密钥连续性缺口，不是安全轮换。
+- [产品愿景与身份定义](docs/PRODUCT_VISION.md)
+- [总体架构大纲](docs/ARCHITECTURE_OVERVIEW.md)
+- [认知、决策与任务工作流](docs/COGNITION_AND_WORKFLOW.md)
+- [开发路线图](docs/DEVELOPMENT_ROADMAP.md)
+- [质量与评估框架](docs/EVALUATION_FRAMEWORK.md)
+- [已确认方向与待研究问题](docs/DECISIONS_AND_OPEN_QUESTIONS.md)
+- [P1 技术设计](docs/P1_TECHNICAL_DESIGN.md)
 
-前置 **[PI-1.15 pending/控制头存储](contracts/postgres/governance/README.md)** 已发布 b3f9803（**42 方法/17 对照**），见[报告](docs/verification/pi115-validation.json)：单 Owner 持久未决、原预留重试/单调 seq/精确确认/live-head；未决不靠超时清除。模块自身只收可信 caller 确认参数，不证明本地效果或独立当前性。
+### 核心技术研究（原 Draft PR #1，设计草案，未实现）
+- [开源 Agent 架构研究](docs/research/OPEN_SOURCE_AGENT_RESEARCH.md)
+- [核心认知架构设计](docs/architecture/CORE_COGNITIVE_ARCHITECTURE.md)
+- [Agent Harness 与持续进化机制](docs/architecture/AGENT_HARNESS_AND_EVOLUTION.md)
+- [Agent 研究待办](docs/research/RESEARCH_BACKLOG.md)
 
-前置 **[PI-1.16 两存储无正文效果协调](contracts/postgres/coordination/README.md)** 实际连接两个新临时 PG/Unix socket：预留 COMMIT→本地效果/原预留绑定/最小结果 digest COMMIT→确认 COMMIT→确认后本地重核并持 Owner 锁检查 live-head，**34 方法/17 单列对照通过**，见[报告](docs/verification/pi116-validation.json)。不确定结果只同键续查，不拿新 key 重执行；已 confirmed 但本地证明丢失时连准备回滚的 INSERT 都不尝试。复审实际抓到“确认后本地撤权仍返回结果”的缺陷并修复，测试也观察到最终配对锁。仍非真实记忆服务：同主机不算独立恢复域，双方历史一起回退仍缺外部锚点，无切代/fencing/真实恢复、Auth/session、知识/HTTP 写入或新依赖，输出始终不授予权限。
+### 与长期记忆（PI）的关系
+- [远黛 × PI 边界契约](docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md)（0.1-draft，原 Draft PR #2）
+- [PI 仓库调查报告](docs/PI_INVESTIGATION_REPORT.md)（迁移前写成，仅供参考）
+- [ALAXEE Personal Intelligence](memory/README.md)
 
-前置 **[PI-1.17 本地执行许可屏障](contracts/postgres/fencing/README.md)** 已发布 3a5b6d4，在另一次新临时合成 PG 中验证实际锁序，**34 方法/20 单列对照通过**，见[报告](docs/verification/pi117-validation.json)：维护先提交，旧许可在效果 INSERT 尝试前拒绝；旧事务先持锁，维护必须等它真正 COMMIT/ROLLBACK，已提交效果保留，新许可同键对账而不重执行。许可绑定 backend/xid/login/Owner/Actor，JSON/GUC 不能自发或升级；不是只比较编号。它是独立的本地 admission epoch，不改旧固定 generation/历史，不清 pending，不是完整切代/取消/恢复、真实身份/写入或 online cutover；没有新增依赖/费用。
+### 协作与状态
+- [项目协作规则](AGENTS.md)
+- [项目状态](PROJECT_STATE.md)
 
-前置 **[PI-1.18 控制侧屏障 / 已提交 pending 对账](contracts/postgres/reconciliation/README.md)** 已发布 753b6d3，在新临时合成 PG 验证 **39 方法/35 单列对照**，见[报告](docs/verification/pi118-validation.json)：控制侧维护先 COMMIT 则旧许可连待回滚的预留/确认 DML 也不尝试；旧事务先持锁则等实际结算。私有对账只读完整原本地提交证明、独立重算 digest，在本地 Owner 锁内精确确认原 reservation 并等控制 COMMIT；没有效果执行/新预留路径。缺证明、实际回滚或未知都保留 pending/隔离；过期 marker 仅内部确认，不重发 receipt/效果引用。两侧 epoch 不是原子切代/独立当前性，宿主/connector/管理员仍可信，无真实 Auth/知识/HTTP/云/费用，原源/SQL/报告/pins 不改。
+## 9. 当前状态与快速开始
 
-前置 **[PI-1.19 独立终态历史模型](contracts/governance/outcome-history/README.md)** 已发布 114070c，30 离线方法/25 单列对照及限定 9,216 条调度通过，见[报告](docs/verification/pi119-validation.json)。分开 attempt_seq 与效果数量，终态保留原 key，未知不清 pending；本单元实际 PG 方法 0，Owner/COMMIT/当前原目标与注册/关闭证明是模型前提，一致旧历史也不证明当前性或权限。
+P1 已实现：Agent 核心循环、7 个工具、记忆系统、CLI 交互。详见 [P1 技术设计](docs/P1_TECHNICAL_DESIGN.md)。
 
-前置 **[PI-1.20 本地 terminal journal](contracts/postgres/outcome-journal/README.md)** 在一个新临时合成 PG 中补原 intent 注册/严格关闭的实际存储前提，**39 方法/32 单列对照通过**，见[报告](docs/verification/pi120-validation.json)。注册必须先 COMMIT，执行仍绑定原 epoch；维护等实际结算，只有原注册＋严格后继 live fence＋完整原证明/镜像才可关闭。原已提交效果不改成 aborted，原 key/seq 不复用；缺注册/证明、超时或未知不生成关闭证明。这里只是新本地组件，**没有控制确认、跨库清 pending、客户端取消或恢复入口**；合成 issuer/管理员仍可信，独立当前性/不同恢复域仍缺。不改旧源/SQL/generation/历史/报告/pins，没有安装或真实数据/云/费用操作。
+```powershell
+# 1. 安装依赖（已装可跳过）；在本仓库根目录运行
+python -m pip install -r requirements.txt
 
-前置 **[PI-1.21 新控制终态历史 / 精确配对确认](contracts/postgres/terminal-confirmation/README.md)** 经只读 Plan 与用户明确批准 Act，在两个新临时合成 PG/Unix socket 通过 **42 方法/37 单列对照**，见[报告](docs/verification/pi121-validation.json)。原控制预留、本地注册和本地终态各自先 COMMIT，再重取本地 Owner、核对完整原证明/当前头/独立 digest，持锁至控制实际 COMMIT/ROLLBACK；只精确登记原 COMMITTED 或 ABORTED_FENCED，不执行效果或新预留。3 个终态只有 2 效果，原键/序号保留；未知控制结算不靠 end 清理释放本地锁，而保留连接并封闭该实例。无 receipt/效果引用或业务授权；宿主/桥接仍可信，特权伪造和整体假历史重置仍有反例，不是完整取消/恢复或独立当前性。旧代码/SQL/历史/报告/pins 不改，无安装/真实数据/云/费用。
+# 2. 设置 API Key（DeepSeek 示例；其他 OpenAI 兼容服务改 config.yaml 的 base_url/model 即可）
+$env:YUANDAI_API_KEY = "sk-你的key"
 
-前置 **[PI-1.22 存活窗口内未知结算再观测/隔离资源安全退役](contracts/postgres/settlement-observation/README.md)** 经独立只读 Plan/明确批准 Act，首次正式 **36 方法/30 单列对照**，见[报告](docs/verification/pi122-validation.json)。新监督器只捕获自己新建的旧配对实例；原本地事务/Owner 必须存活，新控制会话核同一live目标、精确原xid8状态/保护admission、完整原预留/终态/当前头与当前许可，观测事务自身实际COMMIT后再核本地同一事务并有序退役。原事务回滚不删pending，也不抹此前确认；Owner空闲/timeout/absence不是结算证明。再观测零效果/确认/新预留/关闭DML，最多原两连接＋一条观测；未知继续本实例隔离，退役不复活。没有持久跨实例隔离或原本地会话/进程丢失恢复，live stamp不是独立当前头/不同恢复权限域；旧源/SQL/报告/pins冻结，无安装/真实数据/云/费用。
+# 3. 启动远黛
+python -m yuandai
+```
 
-前置世界/生活线/贴屏蓝图 `5d730ca` 和壁纸优先级校正 `9807ab0` 已交付：**壁纸式世界场景优先、桌宠/独立窗口后续可选**，W01 不要求首版三外壳。不是应用、感知、原生壁纸集成或角色实现。
+CLI 指令：`/help` 查看全部指令；`/remember <内容>` 存记忆；`/memories` 查记忆；`/forget <id>` 删记忆。
 
-当前 **[PI-1.23 恢复准入证据契约 / 有界离线 gate](contracts/governance/recovery-admission/README.md)** 经只读 Plan 与明确批准，**28/28离线方法、120条限定调度、22项单列对照通过**，见[报告](docs/verification/pi123-validation.json)。规定权威当前头、历史连续性、先行隔离和旧执行者排除的最低证据；新 authority 默认 UNVERIFIED，重建 gate/timeout/换标识不能清模型隔离。CLEAN 只来自显式合成前提，A28 反例保留“谎报合成旧根仍可抽象 MET”的局限；所有实际 currentness/authorization/service 标志仍 false。**独立可信当前性设施仍未提供，真实恢复继续阻断**；内存对象重建不是真实进程重启/持久隔离/恢复，不新增 PG 实验、安装、真实数据或资源。旧代码/SQL/契约/报告/pins冻结，未重跑未变套件，整个PI-1/G03/G07/P-03/R与伙伴体验仍未验收。
-
-既有产品决定仅确认删除正文后可为去重、防复活和恢复对账保留受保护最小 ID/版本/digest，不能含正文/聊天/凭据或用于召回/画像/模型；须安全退役与旧副本/队列对账后清理。其他保留天数、真实数据、资源和部署未批准。
-
-**前述 SQL/HTTP 与 PI-1.20–1.22 是实际合成组件，PI-1.19/1.23 仅离线模型；都不是长期伙伴体验**：尚不能真实登录、保存聊天、跨设备延续交流，没有伙伴页面或模型调用，M01–M10、W01–W08 均未运行。下一先只读核实是否有现有且获准的独立权威当前头、隔离连续性和旧执行者排除依据；缺失就保持真实恢复不可服务，不把同宿主第二库/旧签名/更多测试数当作独立设施。后续缺注册/证明分支、完整代次/取消/恢复、真正独立治理及真实业务/来源/密钥依有界单元另行审批；不清 pending/遗忘已用 key/重执行效果，不直接给旧工具加公网端口。
-
-## 产品知识领域
-
-用户与个人记忆、项目、模型/Agent、设备/环境、工程、工具/API、任务连续性、知识关系共八领域，复用同一身份、来源、作用域、证据、修订和治理机制。先按阶段建设必要的个人记忆能力，不为八领域建八套库或先做满所有功能。
-
-## 现有工具与限制
-
-- 本地九工具/CLI 名称保留：memory_search、memory_get、memory_record、memory_update、memory_history、environment_check、model_profile、memory_sync、memory_status；见 [工具参考](mcp/TOOLS.md)。它们不是已经可用的完整云端 MCP 服务；memory_sync 仍为惰性占位，不运行历史同步脚本。
-- Global Skill：alaxee-personal-intelligence；真实模型/设备档案不是本轮读取范围，不能仅因仓库含相应目录就视为已验证或已获采集许可。
-- [API 0.1](contracts/memory-api/README.md) 是 11 操作契约；[PI-1.6](contracts/identity/READ_API.md) 只验证两个已解析只读操作，没有 HTTP/raw JSON、真实登录或完整写入。
-
-## 安全边界
-
-不提交凭据、私人运行数据或大型模型文件；不采集不必要硬件标识；不默认上传完整会话/终端历史。不擅自创建资源、修改数据库/Auth/RLS/密钥、迁移或删除真实数据。费用、数据、资源、Ready/合并与部署分别审批；不推送 main，不改原 PR #4/#5。GitHub 只存源码、设计、合成测试及运维资料，不是记忆同步通道。
-
-## 语言
-
-面向用户自然语言默认使用简体中文；技术标识符、命令与原始错误保留原文。
+**P1 前，文档中的概念方案不自动构成技术决策或实现授权。**
