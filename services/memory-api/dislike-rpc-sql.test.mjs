@@ -413,3 +413,29 @@ test('DL06 boundary: notes are only ever added (never changed or deleted); no "r
   assert.equal(await q("SELECT count(*)::integer AS v FROM pi14_core.grants WHERE 'dislike'=ANY(actions)"), 0);
   assert.deepEqual([...RPC_DISLIKE_PROFILE.operations], ['dislike.note', 'dislike.list']);
 });
+
+test('DL07 "没有啊，我挺喜欢重口味的" said in chat to a guess still waiting: negated, still listed, no new footing, even reworded; your later confirmation lifts it', async () => {
+  await grant('recall', 'dislike', 'review', 'correct'); await enrollReview();
+  const w = await writer(), { call } = await disliker(), m = await marker();
+  const salty = await save(w, words('这家菜太咸了'));
+  const g = await save(w, guess('你可能不喜欢重口味')); await run(call, note(g, salty));
+  const no = await save(w, words('没有啊，我挺喜欢重口味的'));
+  await m.negate(g, no); // "不是" in chat, recorded as your words: not a review.
+  const seen = async () => (await all(call)).find(x => x.record_id === g.record_id);
+  const a = await seen();
+  assert.deepEqual([a.review, a.standing, a.why_not, a.from.map(f => f.record_id)], ['pending', 'negated', 'negated', [salty.record_id]]);
+  const spicy = await save(w, words('这家也好咸'));
+  const more = note(g, spicy); fails(await call(more), 'FORBIDDEN', more); // You said no: no new footing for it.
+  // Reworded while it waits: still your "不是", still no new footing.
+  const v2 = await revise(w, g, guess('你可能不太喜欢太咸的'));
+  const b = await seen();
+  assert.deepEqual([b.version, b.review, b.standing, b.why_not], [v2.version, 'pending', 'negated', 'negated']);
+  const again = note({ record_id: g.record_id, version: v2.version }, spicy); fails(await call(again), 'FORBIDDEN', again);
+  assert.equal(await count(NOTES), 1);
+  // You confirm it yourself in review afterwards: your later decision. A basis again, and footing may be added.
+  const c = await review(w, g.record_id, v2.version, 'confirm');
+  const d = await seen();
+  assert.deepEqual([d.review, d.standing], ['confirmed', 'basis']);
+  await run(call, note({ record_id: g.record_id, version: c.version }, spicy));
+  await cleanBindings();
+});

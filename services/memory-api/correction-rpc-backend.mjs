@@ -1,5 +1,5 @@
 /**
- * Private Node backend for the LOCAL 'correction-local.1' surface ("you corrected it"), OUTSIDE Memory API 0.1:
+ * Private Node backend for the LOCAL 'correction-local.2' surface ("you corrected it"), OUTSIDE Memory API 0.1:
  * correction.record / correction.withdraw / correction.of / correction.list / correction.rejected only. No listener, environment discovery,
  * SQL installation or cloud bootstrap; not served by the 0.1 HTTP host or official client. Derived from
  * the timely backend (itself from the meaning and moment backends) with the SAME transport guards (single send, strict

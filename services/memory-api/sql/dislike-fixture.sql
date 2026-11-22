@@ -12,7 +12,8 @@
 --     has it by default); another guess is not footing, and nothing can be cited that you did not say;
 --   * a complaint said as a joke ("难吃死了哈哈"), sensed as maybe a joke, or negated by you no longer holds; a guess with
 --     no complaint that holds has no footing (why_not 'no_footing'), and is still shown;
---   * a guess you rejected ("没有啊，我挺喜欢的") is negated: shown, never a basis, and gets no new footing;
+--   * a guess you rejected ("没有啊，我挺喜欢的") is negated: shown, never a basis, and gets no new footing; the same once
+--     your own words negated it, in review or not (`guess_from_chat`);
 --   * footing belongs to what the guess SAYS: confirming or rejecting it keeps its footing, but if the partner rewrites
 --     the guess ("可能不喜欢这家外卖" -> "可能不喜欢重口味"), the old footing does not carry over by itself;
 --   * nothing is deleted, changed or hidden: notes are only ever added; no memory or other overlay is touched.
@@ -189,7 +190,8 @@ BEGIN
   IF p_request->>'operation'='dislike.note' THEN
     SELECT * INTO g FROM pi1_memory_rpc_private_v1.dislike_guess(o,(b->>'guess_record_id')::uuid);
     IF g.record_id IS NULL THEN RAISE EXCEPTION 'MEMORY_RPC_NOT_FOUND'; END IF;
-    IF g.review='rejected' THEN RAISE EXCEPTION 'MEMORY_RPC_FORBIDDEN'; END IF; -- You said no: no new footing for it.
+    -- You said no -- in review, or in your own words since ("不是", `guess_from_chat`): no new footing for it.
+    IF g.review='rejected' OR pi1_memory_rpc_private_v1.standing(o,g.record_id)='negated' THEN RAISE EXCEPTION 'MEMORY_RPC_FORBIDDEN'; END IF;
     -- Only your own words, remembered now, with the Grant; never another guess.
     SELECT * INTO said FROM pi1_memory_rpc_private_v1.recallable(o,(b->>'from_record_id')::uuid);
     IF NOT FOUND OR said.basis IS NULL THEN RAISE EXCEPTION 'MEMORY_RPC_NOT_FOUND'; END IF;

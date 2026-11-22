@@ -1,4 +1,4 @@
--- TEST-ONLY "you corrected it" overlay (local surface 'correction-local.1', OUTSIDE Memory API 0.1) for a FRESH synthetic
+-- TEST-ONLY "you corrected it" overlay (local surface 'correction-local.2', OUTSIDE Memory API 0.1) for a FRESH synthetic
 -- PostgreSQL, applied AFTER read-, write-, recall-, tension-, moment-, meaning- and timely-fixture.sql.
 -- Product direction (user, 2026-11-17, Companion §4.5): memory cannot be deleted, only corrected by later memory, and the
 -- correcting itself is memory. When the user negates something ("忘了这件事", "不是那样的", "我有新情况了"), the negated
@@ -15,6 +15,10 @@
 --     rejection of an AI guess. Asking is a read; it never changes anything.
 --   * correction-local.1: what the user rejected in review is told in full on request (correction.rejected): the guess
 --     exactly as it was, when it was rejected, marked negated. Never a basis, never re-proposed, but not concealed.
+--   * "不是" in chat counts too (user choice `guess_from_chat`): an AI guess still waiting for review may be negated by
+--     the user's later words, like any memory. It is not rejected (that stays the user's own review decision); it is
+--     negated, told, and holds through rewordings of the guess while it still waits. Only the user lifts it: later words
+--     withdrawing it, or confirming the guess themselves in review afterwards.
 -- Tombstoning is NOT "forgetting", and the user decided there is no hard erase at all: no correction is ever deleted or
 -- unlinked, and a memory a correction refers to cannot be deleted (plain foreign keys).
 -- NOT a migration: never paste into Supabase/production. Synthetic data only.
@@ -87,7 +91,22 @@ $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.may_correct(uuid,uuid) OWNER TO pi1_memory_rpc_corrector_v1;
 REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.may_correct(uuid,uuid) FROM PUBLIC;
 
--- Which memories the story may be told about: recallable now, or an AI guess the user rejected in review (read-allowed).
+-- "不是" to a guess you never confirmed (user choice `guess_from_chat`): an AI guess still waiting for your review -- own,
+-- read-allowed, in validity, its current revision not your words. Returns its basis and when this version was made.
+CREATE FUNCTION pi1_memory_rpc_private_v1.pending_guess(o uuid,rid uuid,OUT basis text,OUT created timestamptz) RETURNS record
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+  SELECT r.assertion_basis,m.created_at FROM pi14_core.items i
+    JOIN pi14_core.revisions r ON (i.owner_id,i.record_id,i.current_version,i.current_revision_id)=(r.owner_id,r.record_id,r.version,r.revision_id)
+    JOIN pi16_core.revision_metadata m ON (i.owner_id,i.record_id,i.current_version,i.current_revision_id)=(m.owner_id,m.record_id,m.version,m.revision_id)
+  WHERE i.owner_id=o AND i.record_id=rid AND i.lifecycle_state='candidate' AND r.assertion_basis<>'user_stated'
+    AND pi14_private.allowed(o,i.scope_id,'read',i.domain,i.kind,i.sensitivity)
+    AND (m.valid_from IS NULL OR m.valid_from<=statement_timestamp()) AND (m.valid_until IS NULL OR statement_timestamp()<m.valid_until)
+$$;
+ALTER FUNCTION pi1_memory_rpc_private_v1.pending_guess(uuid,uuid) OWNER TO pi1_memory_rpc_corrector_v1;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.pending_guess(uuid,uuid) FROM PUBLIC;
+
+-- Which memories the story may be told about: recallable now, an AI guess still waiting for review, or an AI guess the
+-- user rejected in review (read-allowed).
 -- Returns the current version and, for a rejection, when it happened; nothing at all otherwise.
 CREATE FUNCTION pi1_memory_rpc_private_v1.correctable(o uuid,rid uuid,OUT version integer,OUT rejected_at timestamptz) RETURNS record
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
@@ -97,18 +116,26 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
   FROM pi14_core.items i
   WHERE i.owner_id=o AND i.record_id=rid AND pi1_memory_rpc_private_v1.may_correct(o,rid)
     AND ((pi1_memory_rpc_private_v1.recallable(o,rid)).basis IS NOT NULL
+      OR (pi1_memory_rpc_private_v1.pending_guess(o,rid)).basis IS NOT NULL
       OR (i.lifecycle_state='rejected' AND pi14_private.allowed(o,i.scope_id,'read',i.domain,i.kind,i.sensitivity)))
 $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.correctable(uuid,uuid) OWNER TO pi1_memory_rpc_corrector_v1;
 REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.correctable(uuid,uuid) FROM PUBLIC;
 
 -- Does this negation still apply? On, about the memory's CURRENT version, and not resting on words the user rejected.
--- (Erased words leave said_record_id NULL: the negation stays.)
+-- (Erased words leave said_record_id NULL: the negation stays.) A "不是" to an AI GUESS also holds through later rewordings
+-- while the guess still waits for review (rewording a guess you denied does not make it new; nor does relabelling whose
+-- it is), unless you confirmed it yourself in review after saying "不是".
 CREATE FUNCTION pi1_memory_rpc_private_v1.correction_applies(c pi1_memory_rpc_control_v1.corrections) RETURNS boolean
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
   SELECT c.state='on'
     AND EXISTS (SELECT 1 FROM pi14_core.items i WHERE (i.owner_id,i.record_id)=(c.owner_id,c.about_record_id)
-      AND i.current_version=c.about_version)
+      AND (i.current_version=c.about_version
+        OR (i.lifecycle_state='candidate' AND i.current_version>c.about_version
+          AND EXISTS (SELECT 1 FROM pi14_core.revisions r WHERE (r.owner_id,r.record_id,r.version)=(c.owner_id,c.about_record_id,c.about_version)
+            AND r.assertion_basis<>'user_stated')
+          AND NOT EXISTS (SELECT 1 FROM pi1_memory_rpc_control_v1.review_records v WHERE (v.owner_id,v.record_id)=(c.owner_id,c.about_record_id)
+            AND v.decision='confirm' AND v.reviewed_at>c.made_at))))
     AND NOT EXISTS (SELECT 1 FROM pi14_core.items i WHERE (i.owner_id,i.record_id)=(c.owner_id,c.said_record_id)
       AND i.lifecycle_state='rejected')
 $$;
@@ -133,6 +160,10 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
     -- Words the caller cannot recall now (rejected, out of scope) are not pointed to.
     'said_record_id',CASE WHEN c.said_record_id IS NOT NULL
       AND (pi1_memory_rpc_private_v1.recallable(c.owner_id,c.said_record_id)).basis IS NOT NULL THEN c.said_record_id END,
+    -- correction-local.2: whether what was negated was an AI guess (not the user's words) -- such a "不是" may still apply
+    -- to a later rewording of the guess while it waits for review.
+    'about_guess',EXISTS (SELECT 1 FROM pi14_core.revisions r WHERE (r.owner_id,r.record_id,r.version)=(c.owner_id,c.about_record_id,c.about_version)
+      AND r.assertion_basis<>'user_stated'),
     'state',c.state,'applies',pi1_memory_rpc_private_v1.correction_applies(c),
     'made_at',to_char(c.made_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'withdrawn_at',CASE WHEN c.withdrawn_at IS NULL THEN NULL ELSE to_char(c.withdrawn_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END,
@@ -148,7 +179,7 @@ LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $$
 DECLARE b jsonb:=r->'body';
 BEGIN
   IF pi1_memory_rpc_private_v1.keys(r,ARRAY['version','request_id','operation','context','body']) IS NOT TRUE
-    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'correction-local.1'
+    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'correction-local.2'
     OR NOT pi1_memory_rpc_private_v1.uuid_value(r->'request_id')
     OR jsonb_typeof(r->'operation') IS DISTINCT FROM 'string'
     OR jsonb_typeof(b) IS DISTINCT FROM 'object'
@@ -213,9 +244,13 @@ BEGIN
 
   IF op='correction.record' THEN
     rid:=(b->>'about_record_id')::uuid;
-    -- Only what is remembered can be negated (a memory the caller can recall now).
+    -- Only what is remembered can be negated (a memory the caller can recall now), or an AI guess still waiting for your
+    -- review: "不是" in chat counts too (`guess_from_chat`), without making the guess rejected.
     SELECT * INTO rc FROM pi1_memory_rpc_private_v1.recallable(o,rid);
-    IF NOT FOUND OR rc.basis IS NULL THEN RAISE EXCEPTION 'MEMORY_RPC_NOT_FOUND'; END IF;
+    IF NOT FOUND OR rc.basis IS NULL THEN
+      SELECT * INTO rc FROM pi1_memory_rpc_private_v1.pending_guess(o,rid);
+      IF NOT FOUND OR rc.basis IS NULL THEN RAISE EXCEPTION 'MEMORY_RPC_NOT_FOUND'; END IF;
+    END IF;
     IF NOT pi1_memory_rpc_private_v1.may_correct(o,rid) THEN RAISE EXCEPTION 'MEMORY_RPC_FORBIDDEN'; END IF;
     IF (SELECT i.current_version FROM pi14_core.items i WHERE (i.owner_id,i.record_id)=(o,rid)) IS DISTINCT FROM (b->>'version')::integer THEN
       RAISE EXCEPTION 'MEMORY_RPC_VERSION_CONFLICT'; -- The memory changed since it was read: that is not what was negated.
@@ -323,13 +358,13 @@ BEGIN
     OR current_setting('transaction_isolation')<>'read committed' THEN RAISE EXCEPTION 'MEMORY_RPC_CALLER_REQUIRED'; END IF;
   IF p_profile IS DISTINCT FROM 'supabase-https-rpc-correction.local-0-candidate'
     OR octet_length(p_request::text)>65536 OR pi1_memory_rpc_private_v1.valid_correction_request(p_request) IS NOT TRUE THEN
-    RETURN jsonb_build_object('version','correction-local.1','request_id',NULL,'operation',NULL,'status','error',
+    RETURN jsonb_build_object('version','correction-local.2','request_id',NULL,'operation',NULL,'status','error',
       'error',jsonb_build_object('code','INVALID_REQUEST','retryable',false));
   END IF;
   BEGIN -- Subtransaction: any known failure undoes bindings and changes together.
     expires:=pi1_memory_rpc_private_v1.bind_caller(p_identity,p_request->'context');
     out:=pi1_memory_rpc_private_v1.apply_correction(p_request);
-    result:=jsonb_build_object('version','correction-local.1','request_id',p_request->'request_id','operation',p_request->>'operation',
+    result:=jsonb_build_object('version','correction-local.2','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','ok','data',out);
     IF NOT pi1_memory_rpc_private_v1.client_valid() OR expires<=extract(epoch FROM clock_timestamp()) THEN RAISE EXCEPTION 'MEMORY_RPC_UNAUTHENTICATED'; END IF;
     DELETE FROM pi1_memory_rpc_control_v1.bound_clients WHERE backend_pid=pg_backend_pid() AND transaction_id=pg_current_xact_id() AND session_login=session_user;
@@ -352,7 +387,7 @@ BEGIN
       WHEN error_message='MEMORY_RPC_VERSION_CONFLICT' THEN 'VERSION_CONFLICT'
       WHEN error_message='MEMORY_RPC_INTEGRITY_ERROR' THEN 'INTEGRITY_ERROR'
       ELSE 'UNAVAILABLE' END;
-    RETURN jsonb_build_object('version','correction-local.1','request_id',p_request->'request_id','operation',p_request->>'operation',
+    RETURN jsonb_build_object('version','correction-local.2','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','error','error',jsonb_build_object('code',public_code,'retryable',public_code='UNAVAILABLE'));
   END;
 END $$;
@@ -370,6 +405,7 @@ REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.apply_correction(jsonb),pi1_mem
 GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.valid_correction_request(jsonb),
   pi1_memory_rpc_private_v1.apply_correction(jsonb) TO pi1_memory_rpc_executor_v1;
 GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.may_correct(uuid,uuid),pi1_memory_rpc_private_v1.correctable(uuid,uuid),
+  pi1_memory_rpc_private_v1.pending_guess(uuid,uuid),
   pi1_memory_rpc_private_v1.correction_applies(pi1_memory_rpc_control_v1.corrections),
   pi1_memory_rpc_private_v1.correction_document(pi1_memory_rpc_control_v1.corrections),
   pi1_memory_rpc_private_v1.correcting_words(uuid,uuid) TO pi1_memory_rpc_corrector_v1;

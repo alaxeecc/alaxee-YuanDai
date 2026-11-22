@@ -1,5 +1,7 @@
 # 本地“从抱怨里听出不喜欢”（dislike-local.0）——测试用本地接口，不是 API 0.1 变更
 
+> **聊天里说“不是”也算数（用户选择 `guess_from_chat`）：** 猜测还在等你确认时，你在聊天里说“没有啊，我挺喜欢重口味的”，这句话可以[纠正](RPC_LOCAL_CORRECTION.md)这个猜测（correction-local.2）：清单里它仍是 `pending`，但标 `negated`（`why_not: negated`），照样列出；之后不能再给它添依据，它换个说法也一样。你之后自己在确认页面点“对”，它才重新可用。本接口的请求和回复形状不变（DL07）。
+
 > 用户选择（2026-11-17，`complaint_to_dislike`）：**从抱怨里听出不喜欢**。比如你说“这家外卖味道一般”，它记下你可能不太喜欢；这是它猜的，所以不会当成你说过的话，拿不准时才轻轻问一句。
 > 产品方向见 [Companion §4.6](../../docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment) 第 1、2 条和 §4.5：**存经历，不存结论**；只有当系统想把一个猜测单独存下来时，才需要你确认。
 > 本单元只在全新临时 PostgreSQL 17.11＋合成数据上运行；没有云端、真实账号／数据、费用或部署，也没有接入任何大模型。

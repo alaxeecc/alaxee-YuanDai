@@ -166,7 +166,7 @@ test('CR02 only your own later words negate, only what is remembered, only with 
   const later = await save(w, life.notSo);
   for (const [r, code] of [[negate(meh, early), 'FORBIDDEN'], // Said before the memory: earlier never corrects later.
     [negate(meh, meh), 'FORBIDDEN'], [negate(meh, { record_id: guess.record_id }), 'FORBIDDEN'],
-    [negate(unconfirmed, later), 'NOT_FOUND'], [negate({ record_id: F.itemB, version: 1 }, later), 'NOT_FOUND'],
+    [negate(unconfirmed, early), 'FORBIDDEN'], [negate({ record_id: F.itemB, version: 1 }, later), 'NOT_FOUND'], // An unconfirmed guess: CR15.
     [negate(meh, { record_id: unconfirmed.record_id }), 'NOT_FOUND'], [negate(meh, later, { version: 2 }), 'VERSION_CONFLICT']]) {
     fails(await call(r), code, r);
   }
@@ -243,7 +243,8 @@ test('CR06 a rejected AI guess is part of the story too: told, with when you rej
   await grant('recall', 'correct', 'review'); await enrollReview();
   const w = await writer(), { call } = await corrector();
   const guess = await save(w, said('推测：你在节食', { guess: true }, null, { claimed_basis: 'inferred' }));
-  const pending = of(guess); fails(await call(pending), 'NOT_FOUND', pending); // An unreviewed guess is not memory yet.
+  // An unreviewed guess: its story may be told too (nothing negated it yet; "不是" in chat would, CR15).
+  assert.deepEqual((await run(call, of(guess))).records.map(x => [x.standing, x.rejected_at, x.corrections]), [['basis', null, []]]);
   const reviewed = await review(w, guess.record_id, 1, 'reject');
   const s = (await run(call, of(guess))).records[0];
   assert.deepEqual([s.version, s.standing, s.corrections], [reviewed.version ?? s.version, 'negated', []]);
@@ -333,7 +334,7 @@ test('CR09 backend: disabled by default, strict before sending, never reports a 
     const forged = new Response(text, { status: 200, headers }); Object.defineProperty(forged, 'url', { value: url }); return forged;
   } });
   const story = f => b => ({ ...b, data: { records: b.data.records.map(f) } });
-  const fake = { correction_id: F.id(970), about_record_id: id, about_version: 1, said_record_id: null, state: 'on', applies: true,
+  const fake = { correction_id: F.id(970), about_record_id: id, about_version: 1, about_guess: false, said_record_id: null, state: 'on', applies: true,
     made_at: '2026-01-01T00:00:00.000Z', withdrawn_at: null, withdrawn_by_record_id: null };
   for (const [change, req] of [
     [story(s => ({ ...s, standing: 'basis' })), () => of(meh)], // A negated memory passed off as a basis.
@@ -341,6 +342,10 @@ test('CR09 backend: disabled by default, strict before sending, never reports a 
     [story(s => ({ ...s, hidden: true })), () => of(meh)], // A verdict / hiding field.
     [story(s => ({ ...s, corrections: [...s.corrections, fake] })), () => of(meh)], // Out of order.
     [story(s => ({ ...s, corrections: s.corrections.map(c => ({ ...c, about_version: 2 })) })), () => of(meh)],
+    // correction-local.2: a negation of YOUR words never applies to a later version; whether it was a guess is told.
+    [story(s => ({ ...s, version: 2 })), () => of(meh)],
+    [story(s => ({ ...s, corrections: s.corrections.map(({ about_guess: _, ...c }) => c) })), () => of(meh)],
+    [story(s => ({ ...s, corrections: s.corrections.map(c => ({ ...c, about_guess: 'no' })) })), () => of(meh)],
     [b => ({ ...b, data: { records: [...b.data.records].reverse() } }), () => of(forget, meh)], // Not in the order asked.
     [b => ({ ...b, data: { ...b.data, correction: { ...b.data.correction, applies: false } } }), () => negate(meh, forget)],
     [b => ({ ...b, request_id: randomUUID() }), () => history()]]) {
@@ -359,6 +364,14 @@ test('CR09 backend: disabled by default, strict before sending, never reports a 
     assert.deepEqual((await direct('correction.of', body)).error, { code: 'INVALID_REQUEST', retryable: false }); // ...but not these.
   }
   assert.equal((await direct('correction.rejected', { record_id: null, limit: 1 })).status, 'ok');
+  { // correction-local.2: the version before "about_guess" is refused by the database itself, too.
+    const forged = structuredClone(transport.traces.at(-1).args);
+    forged.p_request = { ...forged.p_request, version: 'correction-local.1', request_id: randomUUID() };
+    const old = JSON.parse(await (await transport.fetch(origin + RPC_CORRECTION_PROFILE.path, { method: 'POST', redirect: 'error',
+      headers: { 'content-profile': RPC_CORRECTION_PROFILE.schema, authorization: 'Bearer ' + gatewayToken, apikey: apiKey },
+      body: JSON.stringify(forged) })).text());
+    assert.deepEqual([old.status, old.error], ['error', { code: 'INVALID_REQUEST', retryable: false }]);
+  }
   for (const body of [{ record_id: null, limit: 21 }, { record_id: 'diet', limit: 1 }, { limit: 1 }, { record_id: null, limit: 1, include: 'all' }]) {
     assert.deepEqual((await direct('correction.rejected', body)).error, { code: 'INVALID_REQUEST', retryable: false });
   }
@@ -580,5 +593,79 @@ test('CR14 the marked recall says it too: a memory you negated is still recalled
   assert.deepEqual((await look()).one, 'basis');
   const may = async role => (await admin().query("SELECT has_function_privilege($1,'pi1_memory_rpc_private_v1.standing(uuid,uuid)','EXECUTE') AS v", [role])).rows[0].v;
   assert.deepEqual([await may('pi1_memory_rpc_recaller_v1'), await may('pi1_memory_rpc_gateway_v1')], [true, false]); // Replaced in place.
+  await cleanBindings();
+});
+
+test('CR15 "不是" in chat counts for a guess you never confirmed: no longer a basis, not rejected, holds through rewordings; only you lift it', async () => {
+  await grant('recall', 'correct', 'review'); await enrollReview();
+  const w = await writer(), { call } = await corrector();
+  const guessOf = (title, extra = {}) => said(title, { guess: title }, null, { kind: 'preference', claimed_basis: 'inferred', ...extra });
+  const early = await save(w, said('你说过：周一早上真难熬', { words: '周一早上真难熬' }, at));
+  const guess = await save(w, guessOf('推测：你不爱早起')), other = await save(w, guessOf('推测：你不喝咖啡'));
+  const no = await save(w, said('你说过：不是，我其实挺喜欢早起的', { words: '不是，我其实挺喜欢早起的' }, at));
+  const state = async m => (await admin().query('SELECT lifecycle_state AS s FROM pi14_core.items WHERE record_id=$1', [m.record_id])).rows[0].s;
+  const marks = async () => [await epochs(), await count('pi1_memory_rpc_control_v1.review_records'), await count('pi14_core.revisions'), await state(guess)];
+  const before = await marks();
+  for (const [r, code] of [[negate(guess, early), 'FORBIDDEN'], // Words said before the guess never deny it.
+    [negate(guess, { record_id: other.record_id }), 'NOT_FOUND'], // Another guess is not your words.
+    [negate(guess, no, { version: 2 }), 'VERSION_CONFLICT']]) fails(await call(r), code, r);
+  const n = negate(guess, no), made = await run(call, n);
+  assert.deepEqual([made.created, made.correction.state, made.correction.applies, made.correction.about_version, made.correction.about_guess,
+    made.correction.said_record_id], [true, 'on', true, 1, true, no.record_id]);
+  assert.deepEqual((await run(call, of(guess))).records.map(x => [x.standing, x.rejected_at, x.corrections.length]), [['negated', null, 1]]);
+  // A correction, not a review: the guess is still waiting (not rejected), nothing is changed or deleted, no review is made.
+  assert.deepEqual(await marks(), before);
+  assert.equal((await run(call, negate(guess, no, { id: n.body.correction_id }))).created, false);
+  // Rewording a guess you denied does not make it new; nor does relabelling whose it is.
+  const v2 = await revise(w, guess, guessOf('推测：你不太爱早起'));
+  const v3 = await revise(w, { record_id: guess.record_id, version: v2.version }, said('你说过：我不爱早起', { words: '我不爱早起' }, at));
+  const s3 = (await run(call, of(guess))).records[0];
+  assert.deepEqual([s3.version, s3.standing, s3.corrections.map(c => [c.about_version, c.about_guess, c.applies])], [v3.version, 'negated', [[1, true, true]]]);
+  // Your later words lift it; both stay in the story.
+  const back = await save(w, said('你说过：好吧，其实我确实不爱早起', { words: '好吧，其实我确实不爱早起' }, at));
+  await run(call, withdraw(n.body.correction_id, back));
+  assert.deepEqual((await run(call, of(guess))).records.map(x => [x.standing, x.corrections.map(c => c.state)]), [['basis', ['withdrawn']]]);
+  // Confirming it yourself in review AFTER saying "不是" is your later decision: a basis again, and a later rewording
+  // does not bring the old "不是" back. Rejecting it in review instead: negated, as always.
+  const coffee = await save(w, said('你说过：没有，我每天都喝咖啡', { words: '没有，我每天都喝咖啡' }, at));
+  const c = negate(other, coffee); await run(call, c);
+  const confirmed = await review(w, other.record_id, 1, 'confirm');
+  assert.deepEqual((await run(call, of(other))).records.map(x => [x.version, x.standing, x.corrections.map(y => y.applies)]), [[confirmed.version, 'basis', [false]]]);
+  await revise(w, { record_id: other.record_id, version: confirmed.version }, guessOf('推测：你可能不喝美式'));
+  assert.equal((await run(call, of(other))).records[0].standing, 'basis');
+  const tea = await save(w, guessOf('推测：你不爱喝茶'));
+  const notTea = await save(w, said('你说过：我挺爱喝茶的', { words: '我挺爱喝茶的' }, at));
+  await run(call, negate(tea, notTea)); await review(w, tea.record_id, 1, 'reject');
+  const st = (await run(call, of(tea))).records[0];
+  assert.deepEqual([st.standing, typeof st.rejected_at, st.corrections.length], ['negated', 'string', 1]);
+  // A guess you confirmed BEFORE saying "不是": rewording it while it waits again does not escape your "不是".
+  const quiet = await save(w, guessOf('推测：你喜欢安静')), q2 = await review(w, quiet.record_id, 1, 'confirm');
+  const loud = await save(w, said('你说过：不是，我喜欢热闹', { words: '不是，我喜欢热闹' }, at));
+  await run(call, negate({ record_id: quiet.record_id, version: q2.version }, loud));
+  await revise(w, { record_id: quiet.record_id, version: q2.version }, guessOf('推测：你可能喜欢安静一点'));
+  assert.equal((await run(call, of(quiet))).records[0].standing, 'negated');
+  // Your own words negated: told as not a guess (it binds exactly its version, CR04).
+  const meh = await save(w, life.meh), forget = await save(w, life.forget);
+  assert.equal((await run(call, negate(meh, forget))).correction.about_guess, false);
+  // Only your own guesses still waiting, only what you may read, in their valid time, only with the Grant.
+  const late = await save(w, guessOf('推测：你怕冷')), warm = await save(w, said('你说过：我一点都不怕冷', { words: '我一点都不怕冷' }, at));
+  const foreign = negate({ record_id: F.itemB, version: 1 }, warm); fails(await call(foreign), 'NOT_FOUND', foreign);
+  const already = negate({ record_id: tea.record_id, version: 2 }, warm); fails(await call(already), 'NOT_FOUND', already); // Rejected: done.
+  const old = await save(w, guessOf('推测：你那年不爱出门', { valid_from: '2020-01-01T00:00:00.000Z', valid_until: '2021-01-01T00:00:00.000Z' }));
+  const stale = negate(old, warm); fails(await call(stale), 'NOT_FOUND', stale); // Outside its valid time.
+  const hidden = await save(w, guessOf('推测：你在存钱', { domain: 'personal' }));
+  const hush = await save(w, said('你说过：没有，我没在存钱', { words: '没有，我没在存钱' }, at));
+  await admin().query("INSERT INTO pi14_core.grants SELECT owner_id,$1,actor_id,scope_id,'deny',state,ARRAY['read'],ARRAY['personal'],kinds,sensitivities,purpose,destination_id,valid_from,valid_until FROM pi14_core.grants WHERE grant_id=$2", [F.extra, F.grantA]);
+  const unread = negate(hidden, hush); fails(await call(unread), 'NOT_FOUND', unread); // Not readable: not deniable here.
+  await admin().query('DELETE FROM pi14_core.grants WHERE grant_id=$1', [F.extra]);
+  assert.equal((await run(call, negate(hidden, hush))).correction.applies, true); // ...and readable again, it is.
+  // Your own words still waiting are not a "guess" to deny: without the 'recall' Grant they are not reachable at all.
+  const swim = await save(w, said('你说过：我想学游泳', { words: '我想学游泳' }, at));
+  const nah = await save(w, said('你说过：算了，不学游泳了', { words: '算了，不学游泳了' }, at)); await review(w, nah.record_id, 1, 'confirm');
+  await revoke('recall');
+  const notGuess = negate(swim, { record_id: nah.record_id }); fails(await call(notGuess), 'NOT_FOUND', notGuess);
+  await grant('recall');
+  await revoke('correct');
+  const denied = negate(late, warm); fails(await call(denied), 'FORBIDDEN', denied);
   await cleanBindings();
 });

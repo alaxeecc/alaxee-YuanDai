@@ -1,15 +1,18 @@
 /**
- * Local surface 'correction-local.1' ("you corrected it"), OUTSIDE Memory API 0.1. Strict request decoding and exchange
+ * Local surface 'correction-local.2' ("you corrected it"), OUTSIDE Memory API 0.1. Strict request decoding and exchange
  * validation for the correction backend. Not a contract, schema or public API.
  * correction-local.1 adds correction.rejected: what the user rejected in review, told in full (the guess as it was, when
  * it was rejected, marked negated). Never a basis and never re-proposed, but not concealed either.
+ * correction-local.2 ("不是" in chat counts too, user choice `guess_from_chat`): an AI guess still waiting for review may be
+ * negated by the user's later words; such a negation says so (about_guess) and may still apply to a later rewording of
+ * the guess. A negation of the user's own words still binds exactly the version it negated.
  * A negation never hides or deletes anything: it only says a memory is no longer a basis for judgement, and the whole
  * story (what was negated, by which words, when, and any withdrawal) stays remembered and may be told.
  */
 import { decodeRawJson } from '../../contracts/memory-api/raw-json/decode.mjs';
 import { validateRequest, validateResponse } from '../../contracts/memory-api/validate.mjs';
 
-export const CORRECTION_VERSION = 'correction-local.1';
+export const CORRECTION_VERSION = 'correction-local.2';
 export const CORRECTION_OPERATIONS = Object.freeze(['correction.record', 'correction.withdraw', 'correction.of', 'correction.list',
   'correction.rejected']);
 export const CORRECTION_ERRORS = Object.freeze(['INVALID_REQUEST', 'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND',
@@ -70,8 +73,8 @@ export function decodeCorrectionRequest(bytes) {
   return { valid: true, request: decoded.value };
 }
 
-const correctionDoc = c => plain(c, ['correction_id', 'about_record_id', 'about_version', 'said_record_id', 'state', 'applies',
-  'made_at', 'withdrawn_at', 'withdrawn_by_record_id'])
+const correctionDoc = c => plain(c, ['correction_id', 'about_record_id', 'about_version', 'about_guess', 'said_record_id', 'state',
+  'applies', 'made_at', 'withdrawn_at', 'withdrawn_by_record_id']) && typeof c.about_guess === 'boolean'
   && uuid(c.correction_id) && uuid(c.about_record_id) && version(c.about_version) && nullable(c.said_record_id, uuid)
   && ['on', 'withdrawn'].includes(c.state) && typeof c.applies === 'boolean' && utc(c.made_at)
   && nullable(c.withdrawn_at, utc) && nullable(c.withdrawn_by_record_id, uuid)
@@ -85,7 +88,9 @@ function story(s, id) {
   if (!plain(s, ['record_id', 'version', 'standing', 'rejected_at', 'corrections']) || s.record_id !== id || !version(s.version)
     || !['basis', 'negated'].includes(s.standing) || !nullable(s.rejected_at, utc)
     || !list(s.corrections, CORRECTION_LIMITS.per_memory_max, correctionDoc)) return false;
-  return s.corrections.every(c => c.about_record_id === id && c.about_version <= s.version && (!c.applies || c.about_version === s.version))
+  return s.corrections.every(c => c.about_record_id === id && c.about_version <= s.version
+    // Only a "不是" to a guess may still apply to a later version (a rewording while it waits for review).
+    && (!c.applies || c.about_version === s.version || c.about_guess))
     && new Set(s.corrections.map(c => c.correction_id)).size === s.corrections.length && ordered(s.corrections, false)
     // A memory is a basis unless the user negated it: an applying correction, or a rejection in review.
     && (s.standing === 'negated') === (s.rejected_at !== null || s.corrections.some(c => c.applies));

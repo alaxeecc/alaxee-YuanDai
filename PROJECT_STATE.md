@@ -1,6 +1,8 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择“猜的事情，用得小心点”，它猜的（“你好像不爱早起”）你确认过也还是猜的：按意思找、主动想起、问一句、记事四处都标明 `source`（meaning-local.3／timely-local.3／tension-local.4／moment-local.3），只当参考、不当成你说过的话；你一句“不是”就标为 `negated`、不再当依据（照样列出）；没确认或拒绝过的猜测哪里都拿不出来。0.1 recall 不变。**
+> **最新检查点：按用户选择“聊天里说‘不是’也算数”，纠正升为 correction-local.2：还没确认的猜测，你在聊天里的话也能否定它（标 `negated`、不再当依据、照样列出，不是拒绝、什么都不删）；它换个说法也躲不掉；不能再给它添依据；只有你后来的话撤回或你之后自己确认才放开。每条纠正多一个 `about_guess`。**
+>
+> **此前：按用户选择“猜的事情，用得小心点”，它猜的（“你好像不爱早起”）你确认过也还是猜的：按意思找、主动想起、问一句、记事四处都标明 `source`（meaning-local.3／timely-local.3／tension-local.4／moment-local.3），只当参考、不当成你说过的话；你一句“不是”就标为 `negated`、不再当依据（照样列出）；没确认或拒绝过的猜测哪里都拿不出来。0.1 recall 不变。**
 >
 > **此前：按用户选择“喜好变了，自然地问一句”，“你说过的喜好”清单升为 prefer-local.1：就一条喜好问的问题还在等你回答时，这条标为 `asking`、不悄悄照旧做；你的回答跟着它（`answered`）；问和答都不把旧喜好标成否定。**
 >
@@ -28,7 +30,15 @@
 >
 > **此前：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：猜的事情，用得小心点（四处带上“是谁的”，API 0.1 之外）
+## 当前唯一工作单元：聊天里说“不是”也算数（correction-local.2，API 0.1 之外）
+
+- **委托／基线：** ba6cd99 交付后用户选择 `guess_from_chat`。父提交 `ba6cd99`（[评论7073150308](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7073150308)已闭环，不重推／重发）。
+- **实现：** 见 [RPC_LOCAL_CORRECTION.md](services/memory-api/RPC_LOCAL_CORRECTION.md) 顶部。[correction-fixture.sql](services/memory-api/sql/correction-fixture.sql) 新增 `pending_guess`（还在等确认的 AI 猜测，只读）；`correction.record`／`correctable` 接受它；`correction_applies` 让对猜测的否定在它仍待确认时跨改写生效（你之后自己确认则放开）；纠正文档加 `about_guess`、版本升 .2；[correction-request.mjs](services/memory-api/correction-request.mjs) 相应核对；[dislike-fixture.sql](services/memory-api/sql/dislike-fixture.sql) 被否定的猜测不再添依据。测试：CR02／CR06 改写、CR09 加伪造与旧版本、新增 CR15、DL07。
+- **准确验证：** CR01–CR15 **15/0／16476.189372ms**、DL01–DL07 **7/0／12563.623037ms**；同样加载纠正叠加层的套件全过：KP 5/0、TO 10/0、BA 8/0、HU 5/0、PR 8/0、FB 5/0、GS 4/0（均 exit 0、清理确认、网络拒绝 0）。变异 20/21：剩下 1 个是等价变异（去掉 `pending_guess` 的执行授权，但它归纠正角色所有，所有者本来就能执行；与同文件 `may_correct` 等的写法一致）。
+- **如实说明：** 从聊天里听出“不是”指哪个猜测要靠将来的模型，未接入；同样内容的猜测被重新提出时是一条新的猜测，原有“拒绝后不再自动提出”的保护只认审阅拒绝（0.1 写入路径，未改）；设备拦不住自洽的伪造；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：ba6cd99 猜的事情，用得小心点（四处带上“是谁的”，API 0.1 之外）（下方仅述原时点）
 
 - **委托／基线：** b2668e6 交付后用户选择 `soft_use_of_guess`。父提交 `b2668e6`（[评论7072965096](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7072965096)已闭环，不重推／重发）。
 - **实现：** 见 [RPC_LOCAL_GUESS.md](services/memory-api/RPC_LOCAL_GUESS.md)。[recall-fixture.sql](services/memory-api/sql/recall-fixture.sql) 新增只读 `source_now`（当前版本的 `assertion_basis`，非 SECURITY DEFINER，撤销 PUBLIC）；meaning／timely／tension／moment 的 SQL、校验和后端加上 `source` 并升版本；MO01 字段清单加 `source`；新增 [guess-rpc-sql.test.mjs](services/memory-api/guess-rpc-sql.test.mjs)（GS01–GS04）并加入 verify-sql 白名单。
