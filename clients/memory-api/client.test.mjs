@@ -253,3 +253,69 @@ test('C13 a complete JSON prefix without stream EOF still times out and publishe
   await assert.rejects(api.dispatch(request, options()), localFailure('DEADLINE_EXCEEDED'));
   assert.equal(sends, 1); assert.equal(cancelled, true);
 });
+
+// Full-response extension: original C01-C13 above are preserved verbatim.
+function largeClientExample(operation = 'knowledge.get') {
+  const value = example(operation), item = value.response.data.item ?? value.response.data.items[0];
+  item.payload = { chunks: Array.from({ length: 62 }, (_, i) => String.fromCharCode(65 + i % 26).repeat(16384)), late: 1 };
+  const size = Buffer.byteLength(JSON.stringify(value.response));
+  assert(size > 1000000 && size < CLIENT_LIMITS.response_bytes);
+  return value;
+}
+
+test('C14 genuine large get/search DTOs survive the shared strict response path intact', async () => {
+  assert.equal(CLIENT_LIMITS.request_bytes, 262144); assert.equal(CLIENT_LIMITS.response_bytes, 1048576);
+  for (const operation of ['knowledge.get', 'knowledge.search']) {
+    const { request, response } = largeClientExample(operation), encoded = bytes(JSON.stringify(response));
+    for (const declared of [String(encoded.length), null]) {
+      let sends = 0;
+      const stream = new ReadableStream({ start(c) {
+        for (const part of [encoded.subarray(0, 262143), encoded.subarray(262143, 262145), encoded.subarray(262145)]) c.enqueue(part);
+        c.close();
+      } });
+      const result = await client(() => { sends++; return reply(response, { body: stream, headers: { 'content-length': declared } }); })
+        .dispatch(request, options());
+      assert.deepEqual(result, response); assert.equal(sends, 1);
+      assert(Object.isFrozen((result.data.item ?? result.data.items[0]).payload.chunks));
+    }
+  }
+});
+
+test('C15 duplicate keys, precision loss and bad final UTF8 beyond the old cap cannot become valid replies', async () => {
+  const { request, response } = largeClientExample(), text = JSON.stringify(response);
+  assert(text.indexOf('"late":1') > 262144);
+  const duplicate = text.slice(0, -1) + ',"sta\\u0074us":"ok"}';
+  const rounded = text.replace('"late":1', '"late":1.0000000000000001');
+  for (const body of [duplicate, rounded, text + '{}', Buffer.concat([bytes(text), Buffer.from([0xe2, 0x82])])]) {
+    let sends = 0;
+    await assert.rejects(client(() => { sends++; return reply(response, { body }); }).dispatch(request, options()), localFailure('INVALID_RESPONSE'));
+    assert.equal(sends, 1);
+  }
+});
+
+test('C16 a complete large JSON prefix without EOF stays unconfirmed and is cancelled, never published', async () => {
+  const { request, response } = largeClientExample(); let cancelled = false, sends = 0;
+  const stream = new ReadableStream({ start(c) { c.enqueue(bytes(JSON.stringify(response))); }, cancel() { cancelled = true; } });
+  await assert.rejects(client(() => { sends++; return reply(response, { body: stream }); }, 60).dispatch(request, options()), localFailure('DEADLINE_EXCEEDED'));
+  await settle(); assert.equal(cancelled, true); assert.equal(sends, 1);
+});
+
+test('C17 larger responses do not permit larger requests or caller-selected capacity', async () => {
+  const { request } = example('knowledge.propose');
+  request.body.record.payload = { chunks: Array(48).fill('x'.repeat(10000)) };
+  assert(Buffer.byteLength(JSON.stringify(request)) > CLIENT_LIMITS.request_bytes);
+  let sends = 0;
+  await assert.rejects(client(() => { sends++; }).dispatch(request, options()), localFailure('INVALID_REQUEST', 'not_sent'));
+  assert.equal(sends, 0);
+  assert.throws(() => createMemoryApiClient({ origin, response_bytes: Infinity }), localFailure('INVALID_CONFIGURATION', 'not_sent'));
+});
+
+test('C18 seven-digit Content-Length support does not accept noncanonical lengths or values above the cap', async () => {
+  const { request, response } = example();
+  for (const length of ['01048576', '+1048576', '1048576.0', '1e6', '1048576,1048576', '1048576']) {
+    await assert.rejects(client(() => reply(response, { headers: { 'content-length': length } })).dispatch(request, options()), localFailure('INVALID_RESPONSE'));
+  }
+  for (const length of ['1048577', '9999999']) {
+    await assert.rejects(client(() => reply(response, { headers: { 'content-length': length } })).dispatch(request, options()), localFailure('RESPONSE_TOO_LARGE'));
+  }
+});

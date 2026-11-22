@@ -2,6 +2,8 @@
 
 **当前状态：`BLOCKED_BY_GITHUB_INTEGRATION`／`CREATION_NOT_VERIFIED`。用户已明确批准；唯一一次创建调用被GitHub集成权限拒绝，未返回讨论ID／URL，发布成功未证实。没有重试或改换渠道，不能声称已发出。**
 
+> **手动发布已暂停：`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`。** 用户反馈“无法确认”是否已有原讨论，按约定先不发布，不再要求其继续核对／处理账号权限。[公开复制稿](MANAGED_GATEWAY_CAPABILITY_QUESTION_PUBLIC.md)保留但只是材料，不构成当前发布许可；[最新反馈与停点见下方](#manual-capability-question-paused)。原手动选择／准备、自动失败及未知状态保留；Agent不查账号／搜帖／轮询／补发或换渠道。
+
 目的不是让用户判断更多安全参数，而是确认：现有托管服务是否有受支持的、足够窄的当前资格／有效策略依据，能用于已批准B语义的最后检查。现有源码／工具目录仍不足，继续堆相同本地通过数不能解决；证据与边界见[必要依据说明§8](MANAGED_GATEWAY_NATIVE_EVIDENCE.md#native-capability-gap)。
 
 ## 原批准稿的位置与授权边界（历史条款；实际结果见文末）
@@ -72,3 +74,31 @@ I am not asking to export refresh tokens/HMAC keys, use an admin token as a sess
 若希望恢复代发，需要先在Arena检查／重新连接GitHub授权；**重连不保证取得对方仓库发布权限**，我不会索取密码／PAT／OAuth／2FA，也不会自行扩大权限、新建账号或换渠道。连接可用之后仍需先确认未知原帖与后续动作，不自动重复创建。当前没有需要用户修改的数据库／安全参数，不假定另有管理员，也不把可选浏览器手动发布派成已批准的用户任务。
 
 当前仅保存本地题文／实际失败与检查记录；尚无已核平台答复，不是完成对外发布或完整native依据。真实项目／配置／用户session／业务或记忆／凭据／日志／账单／资源／费用／部署／CI权限均不扩大；B的在途窗口及原业务／登记／≤300秒／custody隔离／P01／独立恢复门槛不变，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
+
+<a id="manual-capability-question-handoff"></a>
+
+## 后续已选择的浏览器手动交接（准备完成，发布仍未确认）
+
+用户在看过账号公开、自动代发已受拒及不保证得到答复的说明后，明确选择 `native_capability_manual_handoff=manual_check_and_publish_once`，skipped=false、customResponse=null。此次是用户自愿的单次浏览器操作选择，不是Agent获得新的创建／搜索／账号读取许可，也不覆盖前次未知结果；前面的自动尝试记录逐字保留。
+
+1. **先核对，不能因旧有界未命中就补发。** 用户只在自己的GitHub账号中核对原题名是否已有讨论：已有则交回该链接，不再新建；确认没有才在同一官方仓库讨论区 **New discussion → Questions** 手动发一次；无法确认就先不发。不派发其他支持／控制台工作，不新建账号／issue、不换渠道、不附项目资料或截图。
+2. **只复制公开两块。** [复制稿](MANAGED_GATEWAY_CAPABILITY_QUESTION_PUBLIC.md)只含通用入口及分开的标题／正文代码块，没有本文件控制记录、仓库／PR链接或用户项目资料。原PUBLIC标记仍是唯一题文依据，复制稿不是另一个可独立修改的版本。标题85bytes；正文3597bytes／SHA-256 `a4a0cf31e4ff1faa060917614944f08b47f3c639e99d7524d2fd407970d092c6`，title+NUL+body SHA-256 `6d341f3995eea647e9640e2a2ed6786e655eba4e841589936f8c23a3abb5ea0b`，与原批准稿相同。
+3. **交接不等于发出。** 本单元状态仅为 `MANUAL_HANDOFF_PREPARED`；尚未收到用户讨论URL，没有发布／题文回读或平台答复证据。原 `CREATION_NOT_VERIFIED` 保持，不能写成已发布／正在等回复。完成后只需用户交回讨论链接，不取账号截图、私人资料、通知、登录材料或凭据；任何社区回复仍只是后续核验线索，不自动建立完整native来源或托管准入。
+
+本单元沿低风险持续委托，以 `a7623076dcac705b7fa5875a8cf3dd4d0948607e` 为父仅改本记录／新增复制稿／PROJECT_STATE三份Markdown；先逐字核五份已交付文件及整个索引tree，将恢复到旧基线的本地提交指针安全快进到原已交付SHA，文件字节不变、无重复实现提交／推送。复制稿3963bytes／SHA-256 `8da2d0a9b4802e4a1fb1c9da4545d5a101750ee31145dec2d194531394ab7373`。
+
+只做题文精确提取、链接／结构／原记录与STATE历史保留、UTF-8／LF／0644、增量隐私形状和Git交付检查，不运行测试或重跑旧suite。首次提取因误包含标记前分隔LF而以86／3598bytes触发断言exit1；原文件摘要未变，改正提取边界后仍要求原85／3597bytes及原两个SHA相符，没有放宽断言或改原题文。无新公开源码／vendor讨论API／账号／Supabase项目或工具访问、真实数据／配置／Auth／凭据／资源／费用／部署／CI／自动发帖／重试／跟帖或轮询。原一次性目录／Auth-health、两次CI及自动发布尝试许可均不续用；Hook保持未配置，全部既有安全门槛和 **`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
+
+当前固定Arena分支独立提交／推送及原Draft PR7评论交付、原PR正文保留；准确新SHA和评论以实际GitHub回读为准，不Ready／合并／部署。下一步只等待用户完成上述自愿核对并给链接或报告未发；不把手动选择当已经操作，也不自动替用户执行。
+
+<a id="manual-capability-question-paused"></a>
+
+## 用户反馈“无法确认”：手动发布暂停（当前状态）
+
+用户在前述交接后回复 **“无法确认”**。依原约定“无法确认就先不发”，当前状态更新为 **`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`**：先不发布，不再要求用户继续查帖、提供账号截图／私人资料、处理授权／控制台或承担其他支持事项。前面的`MANUAL_HANDOFF_PREPARED`仅是已完成的材料准备历史，不是当前继续操作许可。
+
+这条反馈不证明原帖存在／不存在，也不证明用户已经／尚未发布。仍无讨论URL、发布回读或平台答复证据，原`BLOCKED_BY_GITHUB_INTEGRATION`／`CREATION_NOT_VERIFIED`保持；Agent不新增账号／讨论读取或搜索／轮询、不补发／重试／换渠道／新建issue，也不把同一句“继续”解释成这些新权限。
+
+原PUBLIC标题／正文、公开复制稿与既有代码全部保留、不改字节。本轮以`7873eadaa42954f5d18665d45e9883d09e3702fe`为父，只更新本记录与PROJECT_STATE两Markdown，按既有低风险委托有限核对状态／链接、原题文／复制稿／历史及Git交付；不运行测试、安装或重跑旧suite。没有新公开源／vendor讨论API／账号／连接器／项目／配置／真实Auth／数据／凭据／Secrets／端点／资源／费用／部署／CI动作，原一次性许可不续用。
+
+仅暂停本次公开询问路线，不删记忆／封账号，也不取消既有低风险仓库工作委托。无需用户继续做事；后续若有具体可核验的能力依据或明确的新方案，再按所需范围处理，不以未知补成功／能力否定，不降低现有安全要求或堆同类模拟代替来源。原B窗口、登记／业务／≤300秒／custody／P01及独立当前性／恢复门槛不变，真实接入继续关闭，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。同一固定分支／原Draft PR7交付，原PR正文保留、不Ready／合并／部署；实际新SHA及评论以GitHub回读为准。

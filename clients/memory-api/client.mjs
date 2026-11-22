@@ -1,12 +1,12 @@
 /** Node.js API 0.1 caller. No enrollment, token storage, database access or automatic retries. */
 import { manifest, validateRequest, validateResponse, validateExchange } from '../../contracts/memory-api/validate.mjs';
-import { LIMITS, createRawJsonDecoder } from '../../contracts/memory-api/raw-json/decode.mjs';
+import { RESPONSE_LIMITS, createResponseJsonDecoder } from '../../contracts/memory-api/raw-json/decode.mjs';
 
-// Reuse the frozen strict decoder rather than duplicate it or silently use JSON.parse.
-// This first client deliberately rejects replies over 256 KiB; the server contract permits 1 MiB.
+// One shared strict parser, with a fixed response profile. Request validation remains 256 KiB.
+// Receiving 1 MiB never relaxes EOF, lexical, structural, DTO or authorization requirements.
 export const CLIENT_LIMITS = Object.freeze({
   request_bytes: manifest.transport.request_bytes_max,
-  response_bytes: LIMITS.raw_bytes,
+  response_bytes: RESPONSE_LIMITS.raw_bytes,
   timeout_ms: 30000,
   timeout_ms_max: 60000,
 });
@@ -86,7 +86,7 @@ export function createMemoryApiClient(configuration) {
         if (performance.now() >= deadline) stop('DEADLINE_EXCEEDED');
         if (stoppedCode) throw fault(stoppedCode, submission);
       };
-      const decoder = createRawJsonDecoder();
+      const decoder = createResponseJsonDecoder();
       const cancel = stream => {
         try { Promise.resolve(stream.cancel()).catch(() => {}); } catch { /* No remote text in errors. */ }
       };
@@ -137,7 +137,7 @@ export function createMemoryApiClient(configuration) {
           throw fault('INVALID_RESPONSE', submission);
         }
         const declared = response.headers.get('content-length');
-        if (declared !== null && (!/^[1-9][0-9]{0,5}$/.test(declared) || Number(declared) > CLIENT_LIMITS.response_bytes)) {
+        if (declared !== null && (!/^[1-9][0-9]{0,6}$/.test(declared) || Number(declared) > CLIENT_LIMITS.response_bytes)) {
           throw fault(/^\d+$/.test(declared) && Number(declared) > CLIENT_LIMITS.response_bytes
             ? 'RESPONSE_TOO_LARGE' : 'INVALID_RESPONSE', submission);
         }

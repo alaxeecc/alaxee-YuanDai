@@ -1,0 +1,15 @@
+{
+  "name": "@alaxee/meaning-embedder",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local, offline text-to-meaning embedder (bge-small-zh-v1.5 int8 ONNX on CPU) for semantic recall; runs on the user's own device, no API, no fees",
+  "engines": { "node": ">=22.0.0" },
+  "scripts": {
+    "get-model": "node get-model.mjs",
+    "test": "node --test --test-reporter=tap --test-timeout=60000 embedder.test.mjs"
+  },
+  "dependencies": {
+    "onnxruntime-node": "1.31.1"
+  }
+}

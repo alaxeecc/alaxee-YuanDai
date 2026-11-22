@@ -1,5 +1,7 @@
 # PI-1.12 — 受限 HTTP 只读接收与故障边界
 
+> **后续结构说明（1e85096 之后）：** 本 profile 的实现已提取为共享核心 [restricted-http-host.mjs](restricted-http-host.mjs)，[http-read-server.mjs](http-read-server.mjs) 仅保留原 policy 校验／默认值与 raw-read 绑定，并与 RPC 宿主共用同一核心。改动后 [verify_pi112.mjs](../../scripts/verify_pi112.mjs) 重跑 H01–H40 40/40、16 项控制全部检出；下方历史报告未被覆盖，仍述原时点。
+
 **实际运行过的合成 HTTP/身份/数据库链路，不是云端服务或长期伙伴体验。** 本单元在 [PI-1.11 raw 组合](RAW_READ_API.md)外新增不自动监听的 [HTTP factory](http-read-server.mjs)，不修改前置可执行源、SQL、API 0.1、依赖或旧报告。仍在 PI-1/G03，整个阶段未验收。
 
 ## 1. 从具体行为核对实现

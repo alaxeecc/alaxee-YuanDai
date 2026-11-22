@@ -1,5 +1,539 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
+> **最新检查点：按用户选择“说过‘不是’的，别换个说法再来”，纠正升为 correction-local.3：你说过“不是”（或拒绝过）的猜测，它换个说法、换一条新记录再猜一遍，也算同一件事——一字不差的自动认出，换了说法的由伙伴标一句“是一回事”（`correction.same`，只会让它更谨慎，永不删除）；新猜测标 `negated`、照样列出、不能再添依据；只有你撤回“不是”或之后自己确认才放开。每条经过多一个 `same_as`。**
+>
+> **此前：按用户选择“聊天里说‘不是’也算数”，纠正升为 correction-local.2：还没确认的猜测，你在聊天里的话也能否定它（标 `negated`、不再当依据、照样列出，不是拒绝、什么都不删）；它换个说法也躲不掉；不能再给它添依据；只有你后来的话撤回或你之后自己确认才放开。每条纠正多一个 `about_guess`。**
+>
+> **此前：按用户选择“猜的事情，用得小心点”，它猜的（“你好像不爱早起”）你确认过也还是猜的：按意思找、主动想起、问一句、记事四处都标明 `source`（meaning-local.3／timely-local.3／tension-local.4／moment-local.3），只当参考、不当成你说过的话；你一句“不是”就标为 `negated`、不再当依据（照样列出）；没确认或拒绝过的猜测哪里都拿不出来。0.1 recall 不变。**
+>
+> **此前：按用户选择“喜好变了，自然地问一句”，“你说过的喜好”清单升为 prefer-local.1：就一条喜好问的问题还在等你回答时，这条标为 `asking`、不悄悄照旧做；你的回答跟着它（`answered`）；问和答都不把旧喜好标成否定。**
+>
+> **此前：按用户选择“‘别再提了’说一次就记住”，原有的 `timely.quiet`（“别再提复查了”）现在处处管用：不拿它开玩笑（banter-local.1，`why_not: quiet`）、不再就它提新问题（问题表上的插入前检查）；只有你之后的话能放开。**
+>
+> **此前：按用户选择“接得住你的玩笑”，新增本地 feedback-local.0：一份只读清单，列出你对它做的事回过的每句话，写明算不算要它改的意见（你说是玩笑／它觉得可能是玩笑／你否定过的都不算，“我是认真的”就算，“没回”不列）；怎么接玩笑留给将来的模型。**
+>
+> **此前：按用户选择“从抱怨里听出不喜欢”，新增本地 dislike-local.0：你的抱怨是原话，它的“你可能不喜欢”是猜测（走原有接口存成待确认的推测，永远不算你说的）；本单元记下猜测从哪句原话听来，并标出是否还站得住（玩笑／可能是玩笑／否定过的话不算，你否认即否定）；怎么用、要不要问留给将来的模型。**
+>
+> **此前：按用户选择“你明确说的喜好悄悄记牢”，新增本地 prefer-local.0：一份只读的“你说过的喜好”清单，只有你亲口说的（猜测不在其中），每条写明可以直接照做（不再问、不反复提）还是为什么不行（否定过／是玩笑／可能是玩笑）；怎么用、要不要提留给将来的模型。**
+>
+> **此前：按用户选择“能拿共同经历开个小玩笑”，新增本地 banter-local.0：开口前问 `banter.may`，只守住挽回不了的线（只拿你说过的事、你说认真的不开、“别拿这个开玩笑”／“先别跟我开玩笑”只有你的话能放开）；时机和措辞留给将来的模型。**
+>
+> **此前：按用户选择“各处都带上‘是玩笑’”，五处本地接口给出的每条记忆都带 `tone`（recall-local.2／meaning-local.2／timely-local.2／tension-local.3／moment-local.2），和 `standing` 并排；不需要 `tone` 授权；0.1 recall 不变。**
+>
+> **此前：按用户选择“玩笑记成玩笑”，新增本地 tone-local.0：你的话说明“那句是玩笑／是认真的”，伙伴只能记“可能是玩笑”；记忆本身不改，玩笑不是否定。**
+>
+> **此前：按用户选择“‘想起你说过的话’也带标记”，新增本地版本 recall-local.1：和 0.1 recall 同样的记忆，每条带 `standing`（basis／negated）；0.1 recall 不变。各处给出的记忆现在都能带上“你否定过”。**
+>
+> **此前：用户说“继续”后接着做“各处都带上‘你否定过’”：问一句（tension-local.2）和你的反应（moment-local.1）给出的每条记忆也带 `standing`（basis／negated），只读；现在只有 recall 还不带。**
+>
+> **此前：按用户选择“各处都带上‘你否定过’”，按意思找（meaning-local.1）和合适时想起（timely-local.1）的每条结果带上 `standing`（basis／negated）：被否定的照样出现、不隐藏，只标明不再作为依据；recall 沿用 API 0.1 格式，尚未带。**
+>
+> **此前：用户决定连“彻底抹掉”也不要（“什么都不删”），新增本地守护 keep-local.0：任何角色（包括数据库管理员的日常操作）都删不掉、墓碑化不了、改写不了一条记忆或一起经历过的事，整表清空也被拒绝；新记忆、修改（新旧版本并存）、审阅、纠正照常。**
+>
+> **此前：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
+
+## 当前唯一工作单元：说过“不是”的，别换个说法再来（correction-local.3，API 0.1 之外）
+
+- **委托／基线：** ae4808e 交付后用户选择 `no_repeat_denied_guess`。父提交 `ae4808e`（[评论7073341236](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7073341236)已闭环，不重推／重发）。
+- **实现：** 见 [RPC_LOCAL_CORRECTION.md](services/memory-api/RPC_LOCAL_CORRECTION.md) 顶部。[correction-fixture.sql](services/memory-api/sql/correction-fixture.sql) 新增 `guess_links`（只能查和新增，加入 [keep 守护](services/memory-api/sql/keep-fixture.sql)）、只读的 `guess_no_at`（你亲口的“不是”／拒绝何时起算）、`link_holds`、`repeats`（一字不差的重提）、`said_no_before`、`same_as_document`、`readable`；共用的 `standing` 和每条经过都把“和你说过不是的是一回事”算作 `negated`；新操作 `correction.same`。[correction-request.mjs](services/memory-api/correction-request.mjs) 严格解码新请求、逐条核对 `same_as` 与 `standing`、新标注的每个字段。
+- **准确验证：** CR01–CR16 **16/0／24485.481905ms**、DL01–DL08 **8/0／17035.545353ms**、KP01–KP05 **5/0／2901.328625ms**；同样加载纠正叠加层的其他套件全过：TO 10/0、BA 8/0、HU 5/0、PR 8/0、FB 5/0、GS 4/0（均 exit 0、清理确认、网络拒绝 0）。变异 40/42：剩下 2 个是等价变异（去掉“确认页面拒绝”里对“拒绝”的筛选——被拒绝的猜测当前版本上的审阅记录本来就只能是那次拒绝；设备把 `same_as` 改成可选字段——紧接着的取值检查照样拒收缺失的）。 RC／TN／MO／MN／TM 五个套件不加载纠正叠加层（这几处“你否定过”在加载纠正层时由 CR11、CR13、CR14 覆盖），本单元和上一单元的改动都碰不到它们，按约定未重跑——上一单元说明里漏讲了这一点，这里补上。
+- **如实说明：** 判断两条猜测是不是一回事要靠将来的模型，未接入（只有一字不差的机械认出）；标注只会让猜测更谨慎，标错了你一句确认就放开；设备拦不住自洽的伪造；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：ae4808e 聊天里说“不是”也算数（correction-local.2，API 0.1 之外）（下方仅述原时点）
+
+- **委托／基线：** ba6cd99 交付后用户选择 `guess_from_chat`。父提交 `ba6cd99`（[评论7073150308](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7073150308)已闭环，不重推／重发）。
+- **实现：** 见 [RPC_LOCAL_CORRECTION.md](services/memory-api/RPC_LOCAL_CORRECTION.md) 顶部。[correction-fixture.sql](services/memory-api/sql/correction-fixture.sql) 新增 `pending_guess`（还在等确认的 AI 猜测，只读）；`correction.record`／`correctable` 接受它；`correction_applies` 让对猜测的否定在它仍待确认时跨改写生效（你之后自己确认则放开）；纠正文档加 `about_guess`、版本升 .2；[correction-request.mjs](services/memory-api/correction-request.mjs) 相应核对；[dislike-fixture.sql](services/memory-api/sql/dislike-fixture.sql) 被否定的猜测不再添依据。测试：CR02／CR06 改写、CR09 加伪造与旧版本、新增 CR15、DL07。
+- **准确验证：** CR01–CR15 **15/0／16476.189372ms**、DL01–DL07 **7/0／12563.623037ms**；同样加载纠正叠加层的套件全过：KP 5/0、TO 10/0、BA 8/0、HU 5/0、PR 8/0、FB 5/0、GS 4/0（均 exit 0、清理确认、网络拒绝 0）。变异 20/21：剩下 1 个是等价变异（去掉 `pending_guess` 的执行授权，但它归纠正角色所有，所有者本来就能执行；与同文件 `may_correct` 等的写法一致）。
+- **如实说明：** 从聊天里听出“不是”指哪个猜测要靠将来的模型，未接入；同样内容的猜测被重新提出时是一条新的猜测，原有“拒绝后不再自动提出”的保护只认审阅拒绝（0.1 写入路径，未改）；设备拦不住自洽的伪造；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：ba6cd99 猜的事情，用得小心点（四处带上“是谁的”，API 0.1 之外）（下方仅述原时点）
+
+- **委托／基线：** b2668e6 交付后用户选择 `soft_use_of_guess`。父提交 `b2668e6`（[评论7072965096](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7072965096)已闭环，不重推／重发）。
+- **实现：** 见 [RPC_LOCAL_GUESS.md](services/memory-api/RPC_LOCAL_GUESS.md)。[recall-fixture.sql](services/memory-api/sql/recall-fixture.sql) 新增只读 `source_now`（当前版本的 `assertion_basis`，非 SECURITY DEFINER，撤销 PUBLIC）；meaning／timely／tension／moment 的 SQL、校验和后端加上 `source` 并升版本；MO01 字段清单加 `source`；新增 [guess-rpc-sql.test.mjs](services/memory-api/guess-rpc-sql.test.mjs)（GS01–GS04）并加入 verify-sql 白名单。
+- **准确验证：** GS 4/0（5905.647568ms，exit 0、清理确认、网络拒绝 0）；RC 12/0、TN 12/0、MO 11/0（首轮 MO01 字段清单 10/1，已修）、MN 10/0、TM 10/0、CO 14/0、KP 5/0、TO 10/0、BA 8/0、HU 5/0、PR 8/0、DL 6/0、FB 5/0；变异 26/32，6 个等价（可选化被紧接的取值检查覆盖；空 id 本来就得 `null`）。
+- **如实说明：** 设备拦不住把 `inferred` 一致地改成 `user_stated` 的伪造，只能靠数据库；从对话里听出“不是”、留余地的措辞要靠将来的模型，未接入；没确认的猜测说“不是”走原有审阅“拒绝”；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：b2668e6 喜好变了，自然地问一句（prefer-local.1，API 0.1 之外）（下方仅述原时点）
+
+- **委托／基线：** 754efd1 交付后用户选择 `preference_conflict`。父提交 `754efd1`（[评论7072422881](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7072422881)已闭环，不重推／重发）。
+- **实现：** 见 [RPC_LOCAL_PREFER.md](services/memory-api/RPC_LOCAL_PREFER.md) 顶部。[prefer-fixture.sql](services/memory-api/sql/prefer-fixture.sql) 新增 `prefer_asking`／`prefer_answered`（只读，提问角色所有，阅读角色仍看不到问题表），`prefer_why_not` 多一档 `asking`（在 `maybe_joke` 之后）；[prefer-request.mjs](services/memory-api/prefer-request.mjs) 设备端逐项核对；测试新增 PR06–PR08，PR05 加权限检查。tension 代码未改。
+- **准确验证：** PR 8/0（9908.120203ms），变异 37/37；其他套件不加载本层，未重跑。
+- **如实说明：** 看出“喜好变了”要靠将来的模型，未接入；设备端拦不住“同时藏起问题又说可以照做”的自洽伪造，只能靠数据库；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：754efd1 “别再提了”说一次就记住（banter-local.1＋timely 叠加层，API 0.1 之外）（下方仅述原时点）
+
+- **委托／基线：** df77db6 交付后用户选择 `do_not_mention`。父提交 `df77db6`（[评论7072233064](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7072233064)已闭环，不重推／重发）。
+- **实现：** 见 [RPC_LOCAL_HUSH.md](services/memory-api/RPC_LOCAL_HUSH.md)。[timely-fixture.sql](services/memory-api/sql/timely-fixture.sql) 新增 `hush_of`／`hush_document`（只读，timely 角色所有）和问题表插入前检查 `pi1_hush_question`；[banter](services/memory-api/RPC_LOCAL_BANTER.md) 升为 banter-local.1（`why_not: quiet`＋每条 `quiet`，设备端核对，日期检查收紧）；新测试 [hush-rpc-sql.test.mjs](services/memory-api/hush-rpc-sql.test.mjs)，verify-sql 白名单加入；BA 测试只按新格式改两处。tension 代码未改。
+- **准确验证：** HU 5/0／6239.894294ms；变异 34/34（首轮 32/34，2 个测试缺口补上后检出）；加载 timely 的套件复跑：BA 8/0、TM 10/0、CO 14/0、KP 5/0、TO 10/0、PR 5/0、DL 6/0、FB 5/0（均 exit 0、清理确认、网络拒绝 0）。
+- **如实说明：** 数据库管不到说话那一刻（开玩笑前须先问 `banter.may`）；认出“别再提了”要靠将来的模型，未接入；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：df77db6 接得住你的玩笑（feedback-local.0，API 0.1 之外）（下方仅述原时点）
+
+- **委托／基线：** e6f046f 交付后用户选择 `take_your_joke`。父提交 `e6f046f`（[评论7071902679](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7071902679)已闭环，不重推／重发）。
+- **实现：** 新增 [feedback-local.0 叠加层](services/memory-api/RPC_LOCAL_FEEDBACK.md)（[feedback-fixture.sql](services/memory-api/sql/feedback-fixture.sql)、[feedback-request.mjs](services/memory-api/feedback-request.mjs)、[feedback-rpc-backend.mjs](services/memory-api/feedback-rpc-backend.mjs)、[feedback-sql-fixtures.mjs](services/memory-api/feedback-sql-fixtures.mjs)、[feedback-rpc-sql.test.mjs](services/memory-api/feedback-rpc-sql.test.mjs)），在语气叠加层之后加载。`feedback.list { kind, limit, after }` 列出你对它做的事（moment）回过的话（反应类型 words、现在能想起且依据是 `user_stated`、新授权动作 `feedback`、moment 本身可见），最近回的在前，每条带 standing／tone／counts／why_not（negated → joke → maybe_joke）。只读角色（只有 SELECT＋principals 共享行锁），没有自己的表；verify-sql 白名单加入本测试。其他叠加层未改。
+- **准确验证：** FB 5/0／7480.580857ms（exit 0、清理确认、网络拒绝 0）；变异 64/64（首轮 60/64，4 个测试缺口补上后检出）。其他套件代码未改、不加载本叠加层，未重跑。
+- **如实说明：** 听出玩笑、怎么接玩笑都要靠将来的模型，未接入；没有专门的并发测试；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：e6f046f 从抱怨里听出不喜欢（dislike-local.0，API 0.1 之外）（下方仅述原时点）
+
+- **委托／基线：** 3a148b6 交付后用户选择 `complaint_to_dislike`。父提交 `3a148b6`（[评论7071594874](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7071594874)已闭环，不重推／重发）。
+- **实现：** 新增 [dislike-local.0 叠加层](services/memory-api/RPC_LOCAL_DISLIKE.md)（[dislike-fixture.sql](services/memory-api/sql/dislike-fixture.sql)、[dislike-request.mjs](services/memory-api/dislike-request.mjs)、[dislike-rpc-backend.mjs](services/memory-api/dislike-rpc-backend.mjs)、[dislike-sql-fixtures.mjs](services/memory-api/dislike-sql-fixtures.mjs)、[dislike-rpc-sql.test.mjs](services/memory-api/dislike-rpc-sql.test.mjs)），在语气叠加层之后加载。猜测本身仍由原有写入接口提出（kind `preference`、`inferred`，待确认）。`dislike.note` 记下猜测（当前版本）从你哪句原话听来（必须是你现在能想起的 `user_stated` 原话＋新授权动作 `dislike`；被否认的猜测不能再加；同一句只记一次）；`dislike.list` 列出记过依据的猜测，带 review、standing、每句依据的 standing／tone／holds 和 why_not（negated／no_footing）；依据随猜测内容走（确认／否认不丢，改写才丢）。只能插入的角色；verify-sql 白名单加入本测试。其他叠加层未改。
+- **准确验证：** DL 6/0／9767.701455ms（exit 0、清理确认、网络拒绝 0）；变异 82/82（首轮 80/82，2 个测试缺口补上后检出）。其他套件代码未改、不加载本叠加层，未重跑。
+- **如实说明：** 从抱怨里听出不喜欢、待确认的猜测怎么用、要不要问，都要靠将来的模型，未接入；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：3a148b6 你明确说的喜好悄悄记牢（prefer-local.0，API 0.1 之外）（下方仅述原时点）
+
+- **委托／基线：** 6a69d42 交付后用户选择 `quiet_preference`。父提交 `6a69d42`（[评论7071361924](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7071361924)已闭环，不重推／重发）。
+- **实现：** 新增 [prefer-local.0 叠加层](services/memory-api/RPC_LOCAL_PREFER.md)（[prefer-fixture.sql](services/memory-api/sql/prefer-fixture.sql)、[prefer-request.mjs](services/memory-api/prefer-request.mjs)、[prefer-rpc-backend.mjs](services/memory-api/prefer-rpc-backend.mjs)、[prefer-sql-fixtures.mjs](services/memory-api/prefer-sql-fixtures.mjs)、[prefer-rpc-sql.test.mjs](services/memory-api/prefer-rpc-sql.test.mjs)），在语气叠加层之后加载。`prefer.list { limit, after }` 列出你说过的喜好（kind `preference`、现在能想起且依据是 `user_stated`、新授权动作 `prefer`，默认无人拥有），最新的在前、可翻页，每条 `{ record_id, version, said_at, updated_at, standing, tone, settled, why_not }`，why_not 依次为 negated／joke／maybe_joke；设备端重新推导并检查顺序、条数、游标。只读角色、不拥有任何表；verify-sql 白名单加入本测试。其他叠加层未改。
+- **准确验证：** PR 5/0／4753.837111ms（exit 0、清理确认、网络拒绝 0）；变异 50/51（首轮 46/51，4 个测试缺口补上后检出，剩 1 个等价变异）。其他套件代码未改、不加载本叠加层，未重跑。
+- **如实说明：** 数据库管不到“照做”那一刻；从对话里听出喜好、从抱怨推断不喜欢都未接入模型；两条喜好矛盾时不替你裁决；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：6a69d42 能拿共同经历开个小玩笑（banter-local.0，API 0.1 之外）（下方仅述原时点）
+
+- **委托／基线：** 177539d 交付后用户选择 `shared_joke_back`。父提交 `177539d7f8d62285b8a123e1518ad07bc5261a0a`（[评论7070933498](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7070933498)已闭环，不重推／重发）。
+- **实现：** 新增 [banter-local.0 叠加层](services/memory-api/RPC_LOCAL_BANTER.md)（[banter-fixture.sql](services/memory-api/sql/banter-fixture.sql)、[banter-request.mjs](services/memory-api/banter-request.mjs)、[banter-rpc-backend.mjs](services/memory-api/banter-rpc-backend.mjs)、[banter-sql-fixtures.mjs](services/memory-api/banter-sql-fixtures.mjs)、[banter-rpc-sql.test.mjs](services/memory-api/banter-rpc-sql.test.mjs)）。`banter.say` 记下你的话（关于一条记忆，或关于开玩笑本身；hold／allow；必须是你本人现在能想起的话＋新授权动作 `banter`）；`banter.may` 回答每条现在能不能拿来开玩笑及原因（not_yours／all_held／held／earnest），附带 standing、tone 和你说过的每句话，设备端逐条核对。只能插入的角色，对语气表只读；verify-sql 白名单加入本测试。其他叠加层未改。
+- **准确验证：** BA 8/0／9593.291733ms（exit 0、清理确认、网络拒绝 0）；变异 72/72（首轮 71/72，漏网的“未按主人过滤”补测试后检出）。其他套件代码未改、不加载本叠加层，未重跑。
+- **如实说明：** 数据库拦不住嘴：`banter.may` 是开口前必须问的答案，但说什么由将来的模型决定；什么时候气氛合适、从对话里听出“别开了”都未接入模型；“先别开玩笑”不会自己过期；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：177539d 各处都带上“是玩笑”（tone 随记忆给出，API 0.1 之外；0.1 recall 不变）（下方仅述原时点）
+
+- **委托／基线：** ec9385f 交付后用户选择 `tone_everywhere`。父提交 `ec9385f7a6e4b24de891a496ab943d73b0711337`（[评论7064784590](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7064784590)已闭环，不重推／重发）。
+- **实现：** recall 叠加层新增共用替身 `tone_now`（一律 `plain`），[语气叠加层](services/memory-api/RPC_LOCAL_TONE.md)原地替换为真实答案（SECURITY DEFINER，属主为语气角色，执行权保留）。recall-local.2 每条 `{ memory, standing, tone }`（`apply_recall` 同锁读出、按位置配对）；tension-local.3 `record_tone`／`answer_tone`；moment-local.2 `about_tone`／反应 `tone`（“没回”为 null）；meaning-local.2、timely-local.2 每条 `tone`。各自客户端校验要求 `tone` 为四种取值之一；旧版本号被拒绝；接口配置 id 不变（沿用此前做法）。
+- **准确验证：** TO 10/0／8962.451713ms（新增 TO10 跨五处）、RC 12/0／5636.527594ms、TN 12/0／7287.846945ms、MO 11/0／5972.590317ms、MN 10/0／5845.130908ms、TM 10/0／6703.397212ms、CR 14/0／11230.343746ms、KP 5/0／1940.091747ms；变异 35/38。不加载这些叠加层的 sql／rpc-http-sql／write／review 未重跑。
+- **环境：** 沙箱恢复后本地分支指针落在基线 d9e8679、文件与远端 ec9385f 完全一致（临时索引逐字节比对），故只移动指针（`git reset` 混合模式，不动任何文件）；被清掉的锁定依赖按原锁文件 `npm ci --ignore-scripts` 恢复（contracts/postgres、contracts/memory-api、contracts/identity、services/memory-api、已披露的 meaning-embedder），模型用仓库自带的 get-model.mjs 按哈希取回（git 忽略）。此前存放在 node_modules 下的本地交付凭据和变异脚本随之丢失，未重建。
+- **如实说明：** API 0.1 recall 仍不带语气；判断是不是玩笑仍未接入模型；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：ec9385f 玩笑记成玩笑（tone-local.0，API 0.1 之外）（下方仅述原时点）
+
+- **委托／基线：** 0cd999e 交付后用户选择 `joke_memory`。父提交 `0cd999e42fa376e73080a2161eb0e7ffebc33c9b`（[评论7064247239](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7064247239)已闭环，不重推／重发）。
+- **实现：** 新增 [tone-local.0 叠加层](services/memory-api/RPC_LOCAL_TONE.md)（[tone-fixture.sql](services/memory-api/sql/tone-fixture.sql)、[tone-request.mjs](services/memory-api/tone-request.mjs)、[tone-rpc-backend.mjs](services/memory-api/tone-rpc-backend.mjs)、[tone-sql-fixtures.mjs](services/memory-api/tone-sql-fixtures.mjs)、[tone-rpc-sql.test.mjs](services/memory-api/tone-rpc-sql.test.mjs)），在纠正叠加层之后加载。`tone.mark` 记一笔：`joke`／`earnest` 必须依据你自己的话（同一句或这一版之后说的，`user_stated`，需新授权动作 `tone`），`maybe_joke` 是伙伴的感觉、不带依据；`tone.of` 返回现在的语气（你最新的仍生效的话决定，否则伙伴的“可能”，否则 `plain`）、`standing` 和全部记录。只能新增：没有修改／删除权限、没有级联、没有触发器；绑定版本；依据的话被拒绝即不生效。verify-sql 白名单新增 `tone-rpc-sql.test.mjs`。
+- **准确验证：** TO01–TO09 **9/0／7619.926227ms**，exit 0、清理确认、网络拒绝 0；变异 60/60。其他套件不加载本叠加层、代码未改，未重跑。
+- **如实说明：** 语气还没有随 recall／按意思找／合适时想起／问一句／你的反应的记忆一起给出，需先查 `tone.of`；判断是不是玩笑是将来模型的工作，尚未接入；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：0cd999e “想起你说过的话”也带上“你否定过”（recall-local.1，API 0.1 之外；0.1 recall 不变）（下方仅述原时点）
+
+- **委托／基线：** 6b020fc 交付后用户选择 `recall_mark`。父提交 `6b020fc4719bf5be21bfe7132bafaed515470ba7`（[评论7063452641](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7063452641)已闭环，不重推／重发）。
+- **实现：** recall 叠加层把原 `run_recall` 的内容移入共用的 `recall_core(…, p_marked)`：`run_recall`／`recall_dispatch`（0.1）调用 `p_marked=false`，输出不变；新增 `run_recall_marked`／`recall_marked_dispatch`（recall-local.1）先严格检查本地请求格式，再以 `p_marked=true` 调用，每条记忆写成 `{ memory, standing }`。`apply_recall` 在同一把 Owner 锁下随记忆读出标记；游标按入口分开绑定。共用的 `standing` 替身改由 recall 叠加层定义（tension 只授权并检查存在）。新增 [recall-marked-request.mjs](services/memory-api/recall-marked-request.mjs)（还原成 0.1 后用未改动的 0.1 校验器核对，再查标记）和 [recall-marked-rpc-backend.mjs](services/memory-api/recall-marked-rpc-backend.mjs)（由 0.1 recall 后端派生）。不需要 `correct` 授权，网关不能调用 `standing`。
+- **准确验证：** RC01–RC12 **12/0／5876.379501ms**（新增 RC11、RC12）；CR01–CR14 **14/0／14101.696883ms**（新增 CR14：真实否定后标成 negated、记录与 0.1 recall 完全相同、撤销 `correct` 授权照样标、撤回或依据被拒后回到 basis）；TN01–TN12 **12/0／7967.945557ms**；MO01–MO11 **11/0／6937.272906ms**；MN01–MN10 **10/0／7138.789422ms**；TM01–TM10 **10/0／8008.169302ms**；KP01–KP05 **5/0／2237.524511ms**。均 exit 0、清理确认、网络拒绝 0。变异 RC 37/38（1 个与此前相同的等价变异：客户端开头的复查）、TN 42/42、MO 32/32、MN 35/36（1 个与此前相同的等价变异）、TM 52/53（1 个与此前相同的等价变异）、KP 27/28（1 个与此前相同的等价变异）、CR 78/78。
+- **如实说明：** API 0.1 的 recall 本身仍不带标记（严格格式不变）；只用 0.1 的调用方要先查 `correction.of` 或改用 recall-local.1。recall-local.1 是本地接口，正式客户端和 0.1 宿主不支持；要成为正式接口需要单独的契约版本。标记只说明能不能当依据，要不要提、怎么提仍是将来接入的模型的判断；模型尚未接入；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：6b020fc “问一句”和“你的反应”也带上“你否定过”（tension-local.2／moment-local.1，API 0.1 之外）（下方仅述原时点）
+
+- **委托／基线：** 43aaa12 交付后 ask_user 被跳过；用户问了标记的意思，随后说“继续”，按 `continue_auto` 由 agent 选下一个普通单元（recall 需要新的契约版本，不在此列）。父提交 `43aaa12246580024b958d6513c12867ba78f9489`（[评论7062680990](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7062680990)已闭环，不重推／重发）。
+- **实现：** `tension.*` 回复的每个问题加 `record_standing`（两边各一个）和 `answer_standing`（没回答为 null）；`moment.*` 回复的每件事加 `about_standing`，每条话语反应加 `standing`（没回为 null）。都由共用的 `standing(o,rid)` 算出：替身改由 tension 叠加层定义（最先给出记忆 id），meaning 叠加层只检查它存在，纠正叠加层照旧原地替换为真实判断；asker／momenter 角色获得执行权，网关没有。客户端严格校验字段、数量和取值。只读：不改问题、经历或记忆，不需要 `correct` 授权。
+- **准确验证：** TN01–TN12 **12/0／7815.799213ms**；MO01–MO11 **11/0／6372.091084ms**；MN01–MN10 **10/0／6492.066042ms**；TM01–TM10 **10/0／7248.420663ms**；CR01–CR13 **13/0／11279.878464ms**（新增 CR13：问题一边、你的回答、你回应的话被否定后标成 negated，撤销 `correct` 授权后照样标，撤回否定后回到 basis）；KP01–KP05 **5/0／2148.934111ms**。均 exit 0、清理确认、网络拒绝 0。变异 TN 44/44（新增 11 个；TN12 另查网关不能调用 `standing`）、MO 32/32（新增 10 个）、MN 35/36（1 个与此前相同的等价变异）、CR 76/76（新增 5 个：把真实否定改回“可以当依据”或标错对象，均被 CR13 检出；另 1 个“替身不收回公共执行权”在纠正套件里被纠正叠加层自己的收回掩盖，已移到 TN 套件由 TN12 检出）。
+- **如实说明：** recall（API 0.1）仍不带标记，需先查 `correction.of`；标记只说明能不能当依据，要不要提、怎么提仍是将来接入的模型的判断；模型尚未接入；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：43aaa12 被拒绝的推测也能读到（correction-local.0 → correction-local.1，API 0.1 之外）（下方仅述原时点）
+
+- **委托／基线：** f8bcfe7 交付后用户选择 `rejected_readable`（被拒绝的推测也能读到）。父提交 `f8bcfe7f3166c86cdc42b5bcee24c067f1d98b54`（[评论7062312439](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7062312439)已闭环，不重推／重发）。
+- **实现：** [纠正叠加层](services/memory-api/RPC_LOCAL_CORRECTION.md)升级为 correction-local.1，只新增 `correction.rejected { record_id|null, limit≤20 }`。返回 `{ rejected:[{ record_id, version, standing:'negated', rejected_at, memory }] }`，其中 `memory` 由未改动的 `pi16_private.document` 组装（与 recall 同格式，`lifecycle_state:'rejected'`），最近拒绝的在前。授权与 `correction.of` 相同（`correctable`：`correct` 加 `read`）。角色新增 scopes 只读（RLS 限本人）和 document 执行权，没有新的写权限。被拒绝的记忆缺少修订、scope、元数据或拒绝记录时报 INTEGRITY_ERROR。客户端把每条记录包成 knowledge.get 回复，交给未改动的 0.1 校验器检查，并核对标记、状态、id、版本、顺序和“只问一条”。
+- **准确验证：** CR01–CR12 **12/0／11003.548472ms**（新增 CR12，CR09／CR10 加入新请求的拒绝和边界检查）；KP01–KP05 **5/0／2298.403947ms**。均 exit 0、清理确认、网络拒绝 0。变异 CR **71/71**（新增 18 个），KP 27/28（与此前相同的等价变异）。只有这两个套件加载纠正叠加层，其他套件未重跑。
+- **如实说明：** recall、按意思找、合适时想起仍然不返回被拒绝的推测，要专门调用；本人的审阅 Client 仍可刻意重新保存同样内容（原有规则未改）；单次回复上限 1 MiB，超出时返回 UNAVAILABLE；模型尚未接入；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：f8bcfe7 清理旧的“一并清除”（五个叠加层，API 0.1 之外）（下方仅述原时点）
+
+- **委托／基线：** cee47b1 交付后用户选择 `cleanup_old_erase`（清理旧的“一并清除”）。父提交 `cee47b1d1aafab946ad5433314437c2633501f46`（[评论7061842297](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7061842297)已闭环，不重推／重发）。
+- **实现：** tension／moment／meaning／timely／correction 五个叠加层去掉墓碑化时的清除函数和触发器（`forget_tensions`、`forget_moments`（含删除前触发器）、`forget_meaning`、`forget_timely`、`erase_corrections`）、`ON DELETE CASCADE`／`SET NULL` 外键（改为普通外键：被引用的记忆删不掉）、各角色对这些表的 DELETE 权限，以及纠正的独立清除角色 `pi1_memory_rpc_correction_eraser_v1`。接口、回复格式、版本号不变（这些路径在接口上本来就走不到）。
+- **旧测试改为“什么都不删”：** TN09／MO08／MN07／TM08／CR08 在管理员事务里逐条墓碑化相关记忆（问题两边与回答、经历与回应、有数字的记忆、日期与静默的依据、被否定的／否定的／撤回的话），表内容逐行不变；删除被引用的记忆被外键拒绝；角色无 DELETE／TRUNCATE，清除函数与触发器不存在；随后回滚。边界测试去掉已不存在的函数。
+- **准确验证：** TN01–TN12 **12/0／8829.131411ms**；MO01–MO11 **11/0／6037.437151ms**；MN01–MN10 **10/0／6539.142852ms**；TM01–TM10 **10/0／7151.397369ms**；CR01–CR11 **11/0／8040.427269ms**；KP01–KP05 **5/0／2264.67215ms**。均 exit 0、清理确认、网络拒绝 0。变异 TN 33/33、MO 22/22、MN 37/38、TM 52/53、CR 53/53、KP 27/28，未检出的都是此前记录的等价变异。旧的“清除没生效”变异换成“清除回来了”变异：注入清除触发器、去掉链接、恢复级联／置空、角色恢复删除权限、恢复清除角色，全部检出。第一轮 TM 的“日期恢复级联”未检出（那条记忆同时有静默，静默的外键先拒绝了删除），已在 TM08 加一条只有日期的记忆，复跑全套后检出。只有这六个套件加载这些叠加层；其他套件未受影响，未重跑。
+- **如实说明：** 底层核心的墓碑化机制本身还在（未开放，装上守护后被拒绝）；管理员维护时仍能清掉可重建的数字和日期（守护 KP03 本就不守护它们）；超级用户仍能改表结构；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：cee47b1 各处都带上“你否定过”（meaning-local.1／timely-local.1，API 0.1 之外）（下方仅述原时点）
+
+- **委托／基线：** a7d592f 交付后用户选择 `mark_everywhere`。父提交 `a7d592f24d8e9a9443159210ca4461673facc2c7`（[评论7061416307](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7061416307)已闭环，不重推／重发）。
+- **实现：** 共用 SQL 函数 `standing(o,rid)`：meaning 叠加层定义替身（一律 basis，此时不可能有否定），纠正叠加层原地替换为真实判断（有仍生效的否定即 negated），保留 meaning／timely 角色的执行权；meaning.search 每条结果、timely.candidates 每个候选带 `standing`；两边回复校验只接受 basis／negated。标记不需要 `correct` 授权（藏起来会让被否定的记忆被当作依据）。
+- **准确验证：** CR01–CR11 **11/0／8923.159773ms**，变异 51/51；MN01–MN10 **10/0／7046.227187ms**，变异 37/38（1 个与此前相同的等价变异）；TM01–TM10 **10/0／8094.887322ms**，变异 49/50（1 个与此前相同的等价变异）；KP01–KP05 **5/0／2387.923495ms**（守护加载全部叠加层）。均 exit 0、清理确认、网络拒绝 0。TC／E／其他套件未受影响，未重跑。
+- **如实说明：** recall（API 0.1）尚不带标记，需调用方查 `correction.of`；“问一句”和“你的反应”不返回记忆列表，未改；模型尚未接入；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：a7d592f 本地“什么都不删”守护（keep-local.0，API 0.1 之外）（下方仅述原时点）
+
+- **委托／基线：** a2bcb64 交付后问到是否另设“彻底抹掉”（误存密码等），用户选择“不要，什么都不删”。父提交 `a2bcb64272bb92d7aa4af30698d2e5cdf0f057c6`（[评论7061181005](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7061181005)已闭环，不重推／重发）。
+- **实现：** [keep-local.0 守护](services/memory-api/RPC_LOCAL_KEEP.md)（[keep-fixture.sql](services/memory-api/sql/keep-fixture.sql)、[keep-sql-fixtures.mjs](services/memory-api/keep-sql-fixtures.mjs)、[keep-sql.test.mjs](services/memory-api/keep-sql.test.mjs)）：11 张表上的只拒绝触发器（记忆、逐版原话、来源／时间信息、审阅决定、修改原因、问题、经历与反应、“别提了”、纠正）；可重建的数字／日期／回执不守护。各叠加层的“一并清除”触发器保留但走不到。verify-sql 白名单加一项；Companion §4.5 第 9 条与相关文档改为“已决定不提供”。
+- **准确验证：** KP01–KP05 **5/0／2480.163812ms**，exit 0，清理确认，网络拒绝 0；变异 28 个检出 27 个（1 个等价：墓碑化拦截从修改前改到修改后，同样回滚）。其他套件不加载守护，未重跑。
+- **如实说明：** 误存的密码也会一直保留（可否定，不再作依据）；超级用户仍能拆掉触发器（托管时是平台运营者，靠备份与审计）；“删不掉”不等于“有备份”；公开给他人使用前需另行决定各地法律规定的删除权；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：a2bcb64 本地“你纠正过它”（correction-local.0，API 0.1 之外）（下方仅述原时点）
+
+- **委托／基线：** 用户在 2896e4e 检查点之后明确方向：“忘了”本身也是记忆；记忆不能删除，只能被后来的记忆纠正，纠正过程也是记忆；被否定的部分只是不再作为判断依据，且不是禁忌（可主动提起、被问可说）。父提交 `2896e4eaa4e0cb5d9cc56170fcac74e04fe4b3ac`（[评论7060831423](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7060831423)已闭环，不重推／重发）。是否另设“彻底抹掉”用户尚未回答，本单元不实现。
+- **实现：** 新增 [correction-local.0 叠加层](services/memory-api/RPC_LOCAL_CORRECTION.md)（[correction-fixture.sql](services/memory-api/sql/correction-fixture.sql)、[correction-request.mjs](services/memory-api/correction-request.mjs)、[correction-rpc-backend.mjs](services/memory-api/correction-rpc-backend.mjs)、[correction-rpc-sql.test.mjs](services/memory-api/correction-rpc-sql.test.mjs)）；verify-sql 白名单加一项；[Companion §4.5](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#memory-is-experience) 第 7 条改正、新增第 9 条，§4.6 第 1 条改正；meaning／moment／tension／timely／recall 文档中“忘记”改称“彻底抹掉”。
+- **底线：** 否定不改记忆、不删不藏，角色对纠正表无删除权；只有你在被否定版本之后说的 `user_stated` 原话能否定，需授权 `correct`（话与记忆两侧都要）；否定绑定版本；只有你更晚的话能撤回；依据的话被你拒绝则否定不再生效；被拒绝的 AI 推测也作为经过显示；`correction.of` 给出能否作依据与全部经过。
+- **准确验证：** Node v22.22.3；CR01–CR10 **10/0／7576.880314ms**，exit 0，清理确认，网络拒绝 0。43 个变异检出 43 个。其他套件不加载本叠加层，未重跑。
+- **如实说明：** recall／意思／合适时想起返回的记忆本身不带否定标记，需由调用方先查 `correction.of`；识别“忘了”指哪条记忆是模型的工作，未接入；被拒绝推测的内容仍不能经 recall 读出；旧测试标题仍写 “forget truly forgets”（实为彻底抹掉，未改未重跑）；授权为合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：2896e4e 本地“合适的时候主动想起”（timely-local.0，API 0.1 之外）（下方“当前／下一步”仅述原时点）
+
+- **委托／基线：** 用户在 8ffc768 检查点 `after_semantic_recall` 选择“合适的时候主动想起”（未选真正忘记／保存时自动记下意思／先聊聊）。父提交 `8ffc768b4a357724819703c4e6efac1f90d7ef73`（[评论7060255122](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7060255122)已闭环，不重推／重发）。
+- **实现：** 新增 [timely-local.0 叠加层](services/memory-api/RPC_LOCAL_TIMELY.md)（[timely-cues.mjs](services/memory-api/timely-cues.mjs) 设备端读日期／列节日、[timely-fixture.sql](services/memory-api/sql/timely-fixture.sql)、[timely-request.mjs](services/memory-api/timely-request.mjs)、[timely-rpc-backend.mjs](services/memory-api/timely-rpc-backend.mjs)、[timely-rpc-sql.test.mjs](services/memory-api/timely-rpc-sql.test.mjs)）；verify-sql 白名单加一项。
+- **底线：** 只对能想起且授权 `timely`（默认无人拥有）的记忆；日期必须是当前文字里你说过的字、绑定版本、不悄悄替换；“别提了”只认你的原话，静默中不给候选，只有你在之后说的话能解除，改授权不会让静默失效；回复只给事实（线索、最近 3 次经历），不许带“该不该说”；忘记时日期和相关静默一并清除，静默依据的话被忘记时静默照旧。没有频率上限、提前天数、相关度阈值。
+- **准确验证：** Node v22.22.3；TM01–TM10 **10/0／7776.558825ms**，exit 0，清理确认，网络拒绝 0；TC01–TC04 **4/0／78.506432ms**。47 个变异检出 46 个（剩下的 `eligible_ignores_recallable` 在现有写入路径下为等价变异，见文档）。其他套件不加载本叠加层，未重跑。
+- **如实说明：** 没有接入模型、没有定时调用，不会自己开口；农历节日只到 2030 年；读日期只认列出的说法；小模型会漏（“春节快到了”没找到对的）；TM08 忘记为回滚替身；授权为合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：8ffc768 本地“按意思找经历”（meaning-local.0，API 0.1 之外）（下方“当前／下一步”仅述原时点）
+
+- **委托／基线：** 用户在 c3fd9ed 检查点 `after_relax_rules` 选择“按意思找经历”（未选合适时主动想起／真正忘记／先聊聊），随后在成本说明 `semantic_cost` 中选择本机模型 `local_model`（未选先打通管道／托管接口／先聊聊）。父提交 `c3fd9eda00da52e2c2976b14cbc0031dc855138b`（[评论7059742086](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7059742086)已闭环，不重推／重发）。
+- **实现：** 新增 [services/meaning-embedder](services/meaning-embedder/README.md)（`bge-small-zh-v1.5` int8 ONNX，24 MB 不进 git；`onnxruntime-node` 1.31.1，固定哈希下载与校验）与 [meaning-local.0 叠加层](services/memory-api/RPC_LOCAL_MEANING.md)（[meaning-fixture.sql](services/memory-api/sql/meaning-fixture.sql)、[meaning-request.mjs](services/memory-api/meaning-request.mjs)、[meaning-rpc-backend.mjs](services/memory-api/meaning-rpc-backend.mjs)、[meaning-rpc-sql.test.mjs](services/memory-api/meaning-rpc-sql.test.mjs)）；verify-sql 白名单加一项。
+- **底线：** 请求只有数字、表里没有文字列；只对你能想起的记忆、并需新授权动作 `meaning`（默认无人拥有）；被拒绝即找不到；数字绑定当前版本、不同模型不混比；数据库自己检查个数／单位长度／格式；墓碑或删除时同一事务清除数字；回复里不许带数字、必须有序。只给分数，不判断相关。
+- **准确验证：** Node v22.22.3；MN01–MN10 **10/0／6619.36714ms**，exit 0，清理确认，网络拒绝 0；E01–E06 **6/0／591.325683ms**，网络尝试 0。33 个变异检出 32 个（剩下的 `search_ignores_owner` 为等价变异，见文档）。其他套件不加载本叠加层，未重跑。
+- **开发中发现：** `onnxruntime-node` 默认写入设备 ID 并约一分钟后尝试连接 `mobile.events.data.microsoft.com`（实测，无记忆文字）；现由 [no-telemetry.mjs](services/meaning-embedder/no-telemetry.mjs) 强制关闭，E06 防回归。512 个数字的数组超过共用 JSON 解码器的 128 项上限，改为固定 6 位小数的文本。
+- **如实说明：** 新依赖 `onnxruntime-node`（约 307 MB）超出“九个锁定包”约定；模型取自第三方 npm 重新打包（固定哈希，未与官方文件比对）；小模型会漏（“身体”没找到医院复查）；逐条比较，按一个人的量设计（本地无 pgvector）；MN07 忘记为回滚替身；授权为合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：c3fd9ed 放宽“问一句”的分寸规则（tension-local.0 → tension-local.1，API 0.1 之外）（下方“当前／下一步”仅述原时点）
+
+- **委托／基线：** 用户在 d36e548 检查点 `after_reaction_memory` 选择“放宽‘问一句’的规矩”（未选按意思找经历／合适时主动想起／先聊聊）。方向见 [Companion §4.6](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment)。父提交 `d36e54807f898ca23b947a815506e72deb308e9e`（[评论7059600098](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7059600098)已闭环，不重推／重发）。
+- **实现：** 修改 [tension-fixture.sql](services/memory-api/sql/tension-fixture.sql)、[tension-request.mjs](services/memory-api/tension-request.mjs)（新增只供参考的 `TENSION_SUGGESTED_DEFAULTS`，`enforced:false`）、[tension-rpc-backend.mjs](services/memory-api/tension-rpc-backend.mjs)（仅版本号／profile id）、[tension-rpc-sql.test.mjs](services/memory-api/tension-rpc-sql.test.mjs)、[RPC_LOCAL_TENSION.md](services/memory-api/RPC_LOCAL_TENSION.md)。请求／回复形状变化，故升版本为 tension-local.1。
+- **放宽：** 回答过或没回之后可以再问；可同时有几个问题（不再 BUSY）；没有期限、没有 expired；“没回”作为事实由对话层记录，晚到的回答照样记下。
+- **保留的底线：** 只问能想起的话并需 `ask` 授权；“别问了”永久、随时有效（已回答也可，回答保留），之后该对记忆的新问题一律 FORBIDDEN；回答必须是被问之后的 `user_stated`，只记一次；回过话后不能记成“没回”；调用方自带 `tension_id`，重发即原问题、同 id 改内容 VERSION_CONFLICT；同一对不会同时挂两个待答问题（按人串行＋部分唯一索引）；记忆本身不动；被拒绝不再显示；忘记时同事务清除。
+- **准确验证：** Node v22.22.3；TN01–TN12 **12/0／7705.905856ms**，exit 0，清理确认，网络拒绝 0。31 个变异全部检出（`exchange_allows_busy` 为补测后检出）。moment 叠加层装在其上，MO 复跑 **11/0／6384.679555ms**。RC／WS／WR／D／RS 不加载，未重跑。5a4b987 的旧结果只对旧规则有效。
+- **如实说明：** 放宽不等于有了判断：该不该再问由将来的模型决定，尚未接入；“别问了”按一对记忆生效，不自动扩展到同类话题；TN09 “忘记”仍是回滚替身；授权为合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：d36e548 本地“你的反应也是经历”（moment-local.0，API 0.1 之外）（下方“当前／下一步”仅述原时点）
+
+- **委托／基线：** 用户在 b15ae36 检查点 `after_character` 选择“你的反应也是经历”（未选放宽分寸规则／按意思找经历／先聊聊）。方向见 [Companion §4.6](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment)。父提交 `b15ae368d2a3004d04f245cb548b9d2efe366c6a`（[评论7059463416](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7059463416)已闭环，不重推／重发）。
+- **实现：** 新增 [moment-fixture.sql](services/memory-api/sql/moment-fixture.sql)、[moment-request.mjs](services/memory-api/moment-request.mjs)、[moment-rpc-backend.mjs](services/memory-api/moment-rpc-backend.mjs)（派生自 tension 后端，传输防护相同）、[moment-rpc-sql.test.mjs](services/memory-api/moment-rpc-sql.test.mjs)、[moment-sql-fixtures.mjs](services/memory-api/moment-sql-fixtures.mjs)、[RPC_LOCAL_MOMENT.md](services/memory-api/RPC_LOCAL_MOMENT.md)；verify-sql 白名单加一项。契约及所有已有叠加层／后端均未改动。
+- **底线（仅此，无分寸规则）：** 反应只能是你在这件事之后说的 `user_stated` 原话（AI 推测、旧话不算）；伙伴原话永不进入 recall；已回过话就不能记成“没回”，两者并发由数据库串行；同 id 不同内容 VERSION_CONFLICT；只关于能想起的记忆并需 `moment` 授权（默认无人拥有）；被拒绝就不再显示；墓碑化或删除时经历连同原话在同一事务中清除。没有情绪／评价／分数字段。
+- **准确验证：** Node v22.22.3；MO01–MO11 **11/0／6297.381043ms**，exit 0，清理确认，网络拒绝 0。21 个变异全部检出。白名单变更后 TN 复跑 **12/0**。WS／WR／D／RS／RC 不加载本叠加层，未重跑。
+- **如实说明：** 这是 API 0.1 之外的本地接口，宿主／官方客户端不支持；理解经历、决定时机和措辞是模型的工作，未接入任何模型；“没回”由对话层记录；MO08 的“忘记”是管理员事务中执行后回滚的替身；授权是合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：b15ae36 性格与判断文档（Companion §4.6，底线写死、分寸靠相处）——仅文档，见 [评论7059463416](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7059463416)
+
+## 已交付历史：5a4b987 本地“发现矛盾时问一句”（tension-local.0，API 0.1 之外）（下方“当前／下一步”仅述原时点）
+
+- **委托／基线：** 用户在 687143d 检查点 `after_said_recall` 选择“发现矛盾时问一句”（未选真正忘记／先聊聊／暂停）。父提交 `687143d5f512f7068de96babe5f6b240ef30f3c7`（[评论7059045982](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7059045982)已闭环，不重推／重发）。
+- **实现：** 新增 [tension-fixture.sql](services/memory-api/sql/tension-fixture.sql)、[tension-request.mjs](services/memory-api/tension-request.mjs)、[tension-rpc-backend.mjs](services/memory-api/tension-rpc-backend.mjs)（派生自 recall 后端，传输防护相同）、[tension-rpc-sql.test.mjs](services/memory-api/tension-rpc-sql.test.mjs)、[tension-sql-fixtures.mjs](services/memory-api/tension-sql-fixtures.mjs)、[RPC_LOCAL_TENSION.md](services/memory-api/RPC_LOCAL_TENSION.md)；verify-sql 白名单加一项。契约及所有已有叠加层／后端均未改动。
+- **规则：** 只问能想起的话（不问 AI 推测、被拒绝的话、别人的记忆）；需要 `ask` 授权（默认无人拥有）；同一对只问一次；一次一个，没回应的 24 小时后悄悄关闭；可以“别问了”；回答必须是被问后记下的 `user_stated`，只记一次；记忆本身不动；被拒绝就不再显示；墓碑化或删除时，问题连同原文在同一事务中清除。判断“对不上”是模型的工作，不在此实现。
+- **准确验证：** Node v22.22.3；TN01–TN12 **12/0／7235.913478ms**，exit 0，清理确认，网络拒绝 0。21 个变异全部检出（“默认关闭”一项为补测后检出）。白名单变更后 RC 复跑 **10/0／4732.913541ms**。WS／WR／D／RS 不加载本叠加层，未重跑。
+- **如实说明：** 这是 API 0.1 之外的本地接口，宿主／官方客户端不支持；TN09 的“忘记”是在管理员事务中执行后回滚的替身（真正的忘记操作尚未开放）；授权是合成数据；24 小时窗口和“一次一个”尚不可由用户设置。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：687143d 本地“想起你说过的话”（recall 叠加层，API 0.1 之外）（下方“当前／下一步”仅述原时点）
+
+- **委托／基线：** 用户在 911b2ee 检查点 `after_memory_principles` 选择“先打地基”（未选矛盾演示／继续聊／暂停）。方向见 [Companion §4.5](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#memory-is-experience)。父提交 `911b2eec6f352bca41ae1de5e0713a40d36ee648`（[评论7058900989](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7058900989)已闭环，不重推／重发）。
+- **实现：** 新增 [recall-fixture.sql](services/memory-api/sql/recall-fixture.sql)（只读角色、`recall` Grant 动作、`recall_dispatch`）、[recall-rpc-backend.mjs](services/memory-api/recall-rpc-backend.mjs)（派生自读取后端，传输防护相同）、[recall-rpc-sql.test.mjs](services/memory-api/recall-rpc-sql.test.mjs)、[recall-sql-fixtures.mjs](services/memory-api/recall-sql-fixtures.mjs)、[RPC_LOCAL_RECALL.md](services/memory-api/RPC_LOCAL_RECALL.md)；verify-sql 白名单加一项。契约 v0.1、读取 overlay、读取后端、`run_read`、identity SQL、写入／审阅 overlay、`fingerprint.mjs` 均未改动。
+- **规则：** 可见 = active，或者 candidate 且依据为 `user_stated` 并有 `recall` 授权（默认无人拥有）。AI 推测、来源不明、观察所得的候选，以及被拒绝的内容都看不到；要求其他状态会返回 FORBIDDEN；默认只看 active。不改标、不激活。矛盾的说法并存，各自保留日期与情境。
+- **准确验证：** Node v22.22.3；RC01–RC10 **10/0／6039.444208ms**，exit 0，清理确认，网络拒绝 0。16 个变异检出 14 个，另 2 个为等价变异（`client_valid` 已由 bind_caller 和结尾复查覆盖；游标绑定结构本来就与读取不同）。写入／审阅 overlay 未改动，WS／WR／D／RS 未重跑。
+- **如实说明：** 这是 API 0.1 之外的测试叠加层，不是契约变更；recall 授权与 Client 都是合成管理员数据；匹配是标题子串匹配，不是语义检索；“发现矛盾时问一句”“合适时机主动想起”“真正忘记”尚未实现。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：08faa7c 本地确认生效（knowledge.review：confirm / reject）（下方“当前／下一步”仅述原时点）
+
+- **委托／基线：** 用户在 d4305f3 检查点 `after_local_write` 选择 `local_review`（未选云端准备／体验原型／暂停）；父 `d4305f332f3695534cabb11f980d212a06c52c7a`（[评论7058397057](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7058397057)闭环，不重推／重发）。
+- **实现：** 扩展 [write-fixture.sql](services/memory-api/sql/write-fixture.sql)：独立审阅角色（唯一能把 candidate 变为 active／rejected）、显式 `review` Grant 动作、`review_clients` 用户审阅界面登记、服务端 `review_records` 审阅记录（兼作拒绝标记）与 `apply_review`；[write-rpc-backend.mjs](services/memory-api/write-rpc-backend.mjs) 允许 `knowledge.review` 并核对 receipt；新增 [review-rpc-sql.test.mjs](services/memory-api/review-rpc-sql.test.mjs)、[RPC_LOCAL_REVIEW.md](services/memory-api/RPC_LOCAL_REVIEW.md)；verify-sql 白名单加一项。读取 overlay／读取后端／run_read／fingerprint.mjs 未改。
+- **保证：** 确认后 get/search 可见（WR01/05/06）；模型／代理 Client 不能自我确认（WR03/07）；只确认用户所见版本（WR05/06/09）；重发回放原 receipt、无 unchanged、未知即 UNAVAILABLE（WR04/10/11）；拒绝内容不被自动重提（WR02）。
+- **准确验证：** Node v22.22.3；各一轮 exit0、stderr 空、清理确认：WR01–WR12 **12/0／6199.645292ms**、WS01–WS15 **15/0／4196.605221ms**（因写入 overlay／后端变更重跑）。D／RS 不加载写入部分，未重跑。审阅变异 15 个检出 14 个（未检出者为后端 receipt 二次核对，与共享契约校验器完全重叠，等价变异）；写入原 12 个变异重跑全部检出。
+- **如实说明：** 确认后依据仍显示原声明值（如 user_stated），未改标 `user_confirmed`——契约要求其附 Evidence，而切片无 Evidence 表、读取拒绝非空 evidence_refs；确认事实只记在服务端未公开的 review_records。拒绝标记仅精确内容匹配。审阅 Client 登记与 review 授权为合成管理员数据，真实认定／登记／撤销流程是上线门槛。
+- **保全与未做：** 不读／哈希 data/，无真实账号／密钥／数据库，无资源／费用／部署；其余六个写操作未开放；Evidence／Source 存储与读取未实现。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：d4305f3 本地保存／纠正记忆（knowledge.propose / knowledge.revise）（下方“当前／下一步”仅述原时点）
+
+- **委托／基线：** 用户在 69a3bc9 检查点 `next_product_direction` 选择 `local_write`（未选云端准备／体验原型／暂停）；父 `69a3bc9ce880e3ce40216ac6d73e3a4db8b41d8d`（[评论7058040788](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7058040788)闭环，不重推／重发）。
+- **实现：** 新数据库 overlay [write-fixture.sql](services/memory-api/sql/write-fixture.sql)（叠加在未改动的读取 overlay 上，独立最小权限写入角色、Owner 锁、已用键＋最小 receipt、版本核对）；宿主侧 [write-rpc-backend.mjs](services/memory-api/write-rpc-backend.mjs)（默认关闭、单次发送不重试、严格回复校验、发送后未知即 UNAVAILABLE）；测试 [write-rpc-sql.test.mjs](services/memory-api/write-rpc-sql.test.mjs)。读取路径、PI-1.13、宿主、调用器、schema、依赖均未改。详见[写入说明](services/memory-api/RPC_LOCAL_WRITE.md)。
+- **三项保证：** 网络问题不重复保存（WS03/05/11）；不误报“已记住”（WS05/06/15）；同时修改不悄悄覆盖（WS09/10）。
+- **准确验证：** Node v22.22.3；各一轮 exit0、stderr 空、清理确认：WS01–WS15 **15/0／5135.208111ms**、D01–D20 **20/0**、RS01–RS09 **9/0**（因 verify-sql 白名单变更重跑）。12 个临时变异全部检出。其余套件未受影响，未重跑。
+- **如实说明：** 保存的是候选，现有读取只显示 active，故暂不可见；纠正已生效记忆会使其回到候选（契约 revised⇒candidate），生效需尚未开放的 review。来源引用授权未实现（非空即拒绝）。桥接是测试序列化，不是 PostgREST／网络；本地事务原子性不等于可靠托管写入。
+- **保全与未做：** 不读／哈希 data/，无真实账号／密钥／数据库，无资源／费用／部署；其余七个写操作未开放。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+- **交付后（d4305f3 已交付，[评论7058397057](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7058397057)）：** 用户在 `after_local_write` 选择 `local_review`，见上方当前单元。
+
+## 已交付历史：cc749d7 有界本地停机＋69a3bc9 文档检查点（下方“当前／下一步”仅述原时点）
+
+> **原检查点：按用户"继续，你来决定下一步"，受限 HTTP 宿主的有界本地停机（drain）已实现并验证。** 纯本地逻辑；无监听、网络、账号、费用或部署。
+
+### 原工作单元：受限 HTTP 宿主有界本地停机
+
+- **委托／基线：** 用户在 `after_c57f33d` 选择 `continue_auto`；父 `c57f33d5c1e10bb6c3a45342031cfdab7b0debc2`（全链＋去重已交付，[评论7057852333](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7057852333)闭环，不重推／重发）。选题依据：宿主说明 §6 原列"没有优雅停机"，为任何真实宿主进程的本地前置。
+- **实现：** 共享核心 [restricted-http-host.mjs](contracts/identity/restricted-http-host.mjs) 新增 `shutdownRestrictedHttpServer(server, graceMs)`；[rpc-http-host.mjs](services/memory-api/rpc-http-host.mjs) 再导出为 `shutdownReadRpcHttpServer`；新增 [rpc-http-shutdown.test.mjs](services/memory-api/rpc-http-shutdown.test.mjs)。停机后新连接／头阶段断开，未分发请求得固定可重试 503 且从不 finish，已分发工作保留原期限，grace 到期断开并报告 `unsettled_work`（不证明远端取消）。核心仍不 listen。详见[宿主说明 §5C](services/memory-api/RPC_HTTP_HOST.md)。
+- **准确验证：** Node v22.22.3；各一轮 exit0、stderr 空：SD01–SD08 **8/0／613.874179ms**、RH **15/0／1109.816083ms**、RE **8/0／874.665607ms**、RS **9/0／6636.104594ms**（真实临时 PG，cleanup_confirmed）、PI-1.12 H01–H40 **40/40**（16 项控制与基线一致）。7 个临时变异全部检出。D／R／RB／C 未受影响，未重跑。
+- **保全与未做：** 不读／哈希 data/，无真实账号／密钥／数据库，无资源／费用／部署；无信号处理／进程管理／多进程协调，调用方自行 listen 时须自行关闭监听器。后端仍默认关闭且仅 get/search。
+- **交付与继续方式：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。后续普通开发继续自主推进。
+- **交付后检查点（cc749d7 已交付，[评论7057985185](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7057985185)）：** 本地只读链路（调用器→宿主→后端→真实临时 PG、去重、停机）已覆盖宿主说明 §6 中可纯本地完成的项；宿主说明 RH04 头情形计数复核为 31 项并修正措辞。按 Master Plan §15"不用无限追加组件测试替代"，下一步分叉均需用户决定：①云端测试环境（账号／付款信息／预算，属 §12）；②开放另外九操作中的保存／纠正写入链路（§15"不自动开放"）；③可看的体验原型方向。已以选项询问，未擅自开始任一项。
+
+## 已交付历史：c57f33d 全链读取到真实临时 PG＋合并重复请求检查（下方“当前／下一步”仅述原时点）
+
+> **最新检查点：按用户选择 `restore_local_pg`，全链读取到真实临时 PostgreSQL 已验证，两份重复的严格 HTTP 请求检查代码已合并，旧测试重跑通过。** SQL 桥接为测试专用，不是 PostgREST；无云端、真实账号、费用或部署。
+
+- **委托／基线：** 用户在 `next_direction` 选择 `restore_local_pg`；父 `1e850968675874602814d6d5383d9bc919d97be6`（E2E 组合已交付，[评论7057587652](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7057587652)闭环，不重推／重发），固定分支与原 PR7 Draft 不变。
+- **依赖：** 仅在 contracts/postgres 按原 lock `npm ci --include=dev --ignore-scripts --no-audit --no-fund`（@embedded-postgres/linux-x64 17.11.0-beta.19、pg 8.23.1 及其锁定传递依赖），exit0，manifest／lock 指纹不变；未执行厂商安装脚本，node_modules 不进 Git。
+- **实现：** 新增 [rpc-http-sql.test.mjs](services/memory-api/rpc-http-sql.test.mjs)（RS01–RS09）、共享核心 [restricted-http-host.mjs](contracts/identity/restricted-http-host.mjs)、测试桥接 [http-client-bridge-fixture.mjs](services/memory-api/http-client-bridge-fixture.mjs)；rpc-http-host.mjs 与旧 http-read-server.mjs 改为薄 wrapper（各自 policy／默认值／绑定不变），RE 测试改引共享桥接，verify-sql.mjs 加固定白名单参数，verify_pi112.mjs 输入 26→27 且变异锚点改指核心（未覆盖历史报告）。详见[宿主说明 §5B](services/memory-api/RPC_HTTP_HOST.md)。
+- **准确验证：** Node v22.22.3、PG 170011（TCP 空、fsync／sync on）；各一轮 exit0、stderr 空：RS01–RS09 **9/0／6721.295542ms**、D01–D20 **20/0／14236.638012ms**（均 cleanup_confirmed）、RH01–RH15 **15/0／1090.256468ms**、RE01–RE08 **8/0／921.571347ms**、PI-1.12 H01–H40 **40/40**＋16 项控制全检出（与改动前基线逐项一致）。临时变异：首字节分发、去 in-flight 计数、去 Host 绑定均被检出（后者促成新增 RS09）。后端／调用器源码未改，未重跑 R／RB／C。
+- **保全与未做：** 不读／哈希 data/，无真实 Supabase／Cloudflare 账号、Auth/JWT/密钥或业务数据库，无资源／费用／部署；SQL fixture 不进 Supabase／迁移。不证明 PostgREST／gateway JWT、真实 fetch 线上字节、TLS、托管身份／当前授权／恢复；后端仍默认关闭且仅 get/search。
+- **交付与继续方式：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。后续普通开发继续自主推进。
+
+## 已交付历史：1e85096 读取链路本地端到端组合（下方“当前／下一步”仅述原时点）
+
+> **最新检查点：按用户持续委托自主推进普通开发，调用器→受限 HTTP 宿主→RPC 后端的本地端到端组合已验证。** 新增一个组合测试，三段既有源码均未修改；桥接为测试专用内存序列化，不是真实网络、TLS 或部署。
+
+- **委托／基线：** 依用户持续委托自主推进普通开发；父 `dc6780446a8e6ea615475f38b4e65f632d2a10d8`（受限宿主已交付，[评论7057537686](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7057537686)闭环，不重推／重发），固定分支与原 PR7 Draft 不变。
+- **实现：** 仅新增 [rpc-http-e2e.test.mjs](services/memory-api/rpc-http-e2e.test.mjs)，并更新[宿主说明 §5A](services/memory-api/RPC_HTTP_HOST.md)／模块 README／本检查点，共四路径。官方 `createMemoryApiClient` 的 fetchImpl 换为测试专用桥接（标准 Request 规范化→HTTP/1.1 字节→内存 Duplex→宿主→字节解析回 Response）；附加 fetch 元数据只是模拟，不是 undici 实际输出抓取。
+- **准确验证：** Node v22.22.3，`node --check` exit0；正式一轮 RE01–RE08 **8/0／874.514638ms**，exit0、cancelled／skipped／todo 0、stderr 空，网络 tripwire 断言 0。覆盖 get/search 全链成功、调用器头集合通过严格宿主、坏签名／九操作／disabled 的已关联错误、宿主 BUSY／工作期限的未关联错误不重试、调用器期限断开→后端本地 abort→`unconfirmed`、authority 不一致固定 400、>1,000,000-byte 响应、无效输入不出调用器。开发首跑即 8/8；4 个 /tmp 临时变异均使套件失败（非正式）。client／host／backend 指纹未变，未重跑其各自套件。
+- **保全与未做：** 无安装／lock 变化、data/ 读取、真实账号／数据库／密钥、资源或部署；不证明真实 fetch 线上字节、TLS、代理、托管身份／当前授权／恢复。后端仍默认关闭且仅 get/search。
+- **交付与继续方式：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。后续普通开发继续自主推进，敏感数据／凭据、费用／资源或上线才集中说明。
+
+## 已交付历史：dc67804 RPC 读取后端受限 HTTP/1.1 宿主（下方“当前／下一步”仅述原时点）
+
+> **最新检查点：按用户持续委托自主推进普通开发，既有 RPC 后端的受限 HTTP/1.1 宿主 factory 已实现／针对性验证完成。** 新增不自动监听的 `createReadRpcHttpServer`，把上一单元留给宿主的原始 framing／真实 EOF／接收期限／连接与 in-flight 准入落到真实 Node HTTP parser 上；后端源码不改，未部署、未接真实账号或数据库。
+
+- **委托／基线：** 用户明确持续委托普通开发、技术判断、针对性验证与同分支 Draft 交付，不再逐步索取批准；不放弃隐私／敏感操作保护或生产发布门禁。父 `f7b5859d181051d7eac3dc6e4dff6b46e64453ac`（分块请求接入已交付，[评论7057199751](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7057199751)闭环，不重推／重发），固定 `arena/07d7ea5f-alaxee-personal-intelligence`，原 PR7 OPEN／Draft／base main。
+- **实现：** 新增 [rpc-http-host.mjs](services/memory-api/rpc-http-host.mjs)／[rpc-http-host.test.mjs](services/memory-api/rpc-http-host.test.mjs)／[聚焦说明](services/memory-api/RPC_HTTP_HOST.md)，更新模块 README／本检查点，共五路径。按旧 PI-1.12 同一严格 profile 独立实现（旧 factory 绑定 raw-read／PG 且其测试需临时 PG，故不改、不重跑）：HTTP/1.1 精确路径、唯一 Host／媒体／Content-Length、任意重复头与编码／Expect／Upgrade／Cookie 等拒绝、一连接一请求、真实 end／complete／长度相等／无 trailer 才 finish；绝对 header／接收／工作／发送期限与单调时间门，连接准入含未发 header 客户端，宿主 in-flight 满为 BUSY。
+- **与后端组合：** Authorization 头只在连接内存中保存到真实 EOF，接收期间不验签／取凭据／SDK；finish 带每请求 AbortSignal，工作超时／断开即本地 abort（非远端 rollback），宿主额度保持到 finish 实际结算，后端 active 额度另行保持到本地执行结算。backend 仅做冻结＋双函数形状检查，不是来源证明。
+- **准确验证：** Node v22.22.3，两个新 MJS 语法 exit0；正式一轮 RH01–RH15 **15/0／1131.249024ms**，exit0、cancelled／skipped／todo 0、stderr 空。内存 Duplex 连接交给从未 listen 的 http.Server，真实 Node parser／RPC 后端／SDK／validator／ES256，仅 fetch 与宿主凭据合成；网络 tripwire after 断言尝试 0，无任何 socket／监听（tripwire 非 OS 沙箱）。开发中 14 项首轮 11/3 及后续一次失败均为测试写法问题，产品源码未因此修改；9 个临时 /tmp 变异全部被断言检出，不属正式结果。rpc-backend.mjs 指纹未变，故未重跑 R01–R21／RB01–RB14。
+- **保全与未做：** 无安装／升级／manifest-lock 变化，不读／哈希 data/，不跑旧 PI-1.12 PG／client／raw／response／Miniflare／RCD／CI；无真实 Cloudflare／Supabase 账号、Auth/session／JWT/JWKS/key/Secrets、记忆或数据库访问，无资源／费用／部署。没有 listen、TLS、代理、HTTP/2、浏览器／CORS、多进程限流或优雅停机；托管身份／当前授权／恢复与生产发布仍未建立，后端仍默认关闭且仅 get/search。
+- **交付与继续方式：** 当前固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论与精确 ID GET；不改 PR 正文／旧评论，不 main／force-push／Ready／merge／部署。后续有明确依赖的普通开发继续自主推进，只有真实私人数据／凭据、费用／资源、线上高风险或实质产品取舍才集中说明。
+
+## 已交付历史：f7b5859 RPC 后端分块请求接入（下方“当前／下一步”仅述原时点）
+
+> **最新检查点：按用户持续委托自主推进普通开发，既有 RPC 后端分块请求接入已实现／针对性验证完成。** 新增无监听的 createBody／write／finish／abort，复用原固定256KiB严格请求 collector，仅完整 finish 后进入同一个身份／凭据／一次SDK执行路径，响应仍1MiB。普通设计、修改、既有锁定依赖可用性检查、测试、复审与同分支Draft交付由Agent负责，不再逐项要求用户批准或选择安全技术细节；已消费的安装例外不延长。
+
+- **委托／基线：** 用户最新明确持续委托普通开发需要的常规操作，不再每次索取授权；这是同一云端主线的普通仓库开发持续委托，而非放弃隐私／敏感操作保护或生产发布门禁。父 `0135ccf25d0f5eb0b2eb0d382ff2bd5a3ae07d39`，固定 `arena/07d7ea5f-alaxee-personal-intelligence`；原PR7 OPEN／Draft／base main，0135的[响应兼容交付7056948192](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7056948192)已闭环，不重推／重发。Agent已依据实际diff／结果自行复核，无需用户逐普通单元再发批准口令。
+- **有界方案与实际实现：** 只改rpc-backend.mjs，新增rpc-request-stream.test.mjs／[聚焦说明](services/memory-api/RPC_REQUEST_STREAM.md)，同步模块README／本检查点，共五路径。原完整dispatch保留，提取一个私有dispatchDecoded，与createBody同步消费原decoder.finish后共用；原解码后执行体静态逐字比对仅移动／缩进，无parsed旁路／新认证回调／新操作／新调用器／新listener／宿主平台或部署。原request／decoder／validator／身份／SQL／registry／RCD／依赖／lock与原RPC测试文件不改。
+- **接收与执行边界：** write立即累计限额／复制，精确256KiB可用、多1byte或坏byte即终止，finish／abort单次，坏前缀无关联也不分发；UTF8／重复键／数值词法／冻结等继承原核心。接收时不缓存Bearer／验签／取凭据，finish才接收authorization与可选signal。完整dispatch／多个finish共用同一个active计数、身份／deadline／abort／单SDK发送不重试与1MiB严格响应；超时未结算仍占容量，迟到不发布，不宣称remote rollback。collector本身不证明HTTP framing／真实EOF、不设接收timer或全进程collector额度；可信宿主须先管连接／绝对接收期限／原始头与framing，不能将手动finish当网络证明。
+- **准确验证：** Node v22.22.3；两个改动MJS语法各exit0。只跑直接受执行路径提取影响的R01–R21 **21/0／1124.000125ms** 与新增RB01–RB14 **14/0／631.859369ms**，各一轮／exit0／cancelled-skipped-todo-stderr全0／signal-error=null，ID及数量核对，测试输入与六manifest前后指纹不变。实际SDK／jose／validator不替换，网络tripwire／after各断言尝试0（非OS沙箱）。覆盖跨UTF8／转义／单字节／块复用、完整JSON无finish零外发、abort／overflow／重复finish、九操作禁用／身份到期、共享容量／超时迟到／AbortSignal／交错请求凭据与真实大DTO／坏数值响应；精确命令和范围见新说明。不把0135旧成绩当本次结果，也不叠加历史套件分数。
+- **保全与未做：** 本单元无安装／升级／manifest-lock变化，不读／哈希data/，不重建或上传历史证据，不跑未变化client／raw／response套件、旧runner、PG／Miniflare／RCD／CI。没有真实Cloudflare／Supabase业务账号、Auth/session／JWT/JWKS/key/Secrets／记忆或目标数据库访问，没有资源／付费／生产配置／部署。此前RCD范围事件与所有历史正文保留；原pending／sealed-unreleased、B／native／strict／允许在途窗口及生产flags false不变。
+- **交付与继续方式：** 按持续委托完成当前固定分支独立commit／普通push、原Draft PR7单条新单元评论与精确ID独立GET，实际SHA以Git／新记录为准；原PR正文与旧评论不改，不main／force-push／Ready／merge／部署。后续有明确依赖的普通开发／验证／复审继续自主推进，不把每次进展变成授权问题；只有真实私人数据／凭据、费用／资源、线上高风险或实质产品取舍才集中停点说明。完整宿主framing／准入、真实身份／当前权威／连续性／恢复仍未建立；本单元非云端接通或整个PI-1／PI-2／伙伴体验验收。
+
+## 已交付历史：0135ccf 固定 1 MiB 严格响应兼容（下方“当前／下一步”仅述原时点）
+
+> **最新检查点：完整 1 MiB 严格响应兼容，仓库实现／直接相关合成验证完成；原固定分支 Draft 交付。** 既有 Node Memory API 调用器与 RPC 后端的响应现为 **1,048,576 bytes**，请求仍 **262,144 bytes**。共享严格核心、完整 EOF／长度、词法／结构与不重试边界保留；这是传输兼容，不是托管连通、业务当前授权或部署准入。
+
+## 当前唯一工作单元：固定请求 256 KiB／响应 1 MiB（实现及针对性验证完成）
+
+- **批准／基线：** `memory_api_full_response_scope → continue_recommended` 明确授权最小共享 parser 重构、两个既有响应路径、必要文档／直接相关合成测试、独立提交及同分支 Draft；父 `563cb4dc6a5b9413b5e886a623f2b116b6ca2e09`，固定 `arena/07d7ea5f-alaxee-personal-intelligence`，原 PR7 OPEN／Draft／base main。此前索引／ref 对账和 563／RCD 交付均已闭环；[原评论7055709337](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7055709337)不重发，RCD 不重跑。
+- **依赖停点及有界恢复：** 初检四个必要 import 均 MODULE_NOT_FOUND，三处 node_modules 缺失，未用 stub／跳过校验或拿历史成绩替代。`memory_api_response_dependency_restore → restore_locked_dependencies` 随后仅允许三模块原 lock 的必要九包；在自有临时副本以空 npm config／隔离 HOME-cache／白名单环境执行 `npm ci --include=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org --fetch-retries=0 --userconfig=… --globalconfig=… --cache=…` 三次，各 exit0。只搬入核对后的包、不覆盖证据，自有安装目录已清理；无升级、六 manifest／lock 变化、PG／Miniflare 或无关安装。确切版本／参数见[共享说明](contracts/memory-api/raw-json/README.md#5-复现与实际证据)。
+- **实际改动：** 原 decode.mjs 内私有固定 profile factory 共用同一严格算法；原 `LIMITS`／`decodeRawJson`／`createRawJsonDecoder` 名称签名与 256 KiB 行为保留，新增固定 `RESPONSE_LIMITS`／`decodeResponseJson`／`createResponseJsonDecoder`，无任意调用方限额。只切换原 Node client／RPC backend 的响应 collector／cap，并修正两处 Content-Length 为无前导零的有界 1–7 位正整数，仍需 ≤cap／实际累计／完整 EOF／声明匹配。没有新增调用器、网络入口、API operation 或 HTTP 服务。
+- **严格性／业务不变：** intrinsic byte profile／快照、fatal UTF-8／BOM、解码后重复键、十进制数值精度、深冻结、20000 nodes／深度32／每容器128／字符串16384 code points、终止状态／collector 清理全部保留；静态逐字比较确认原算法仅被固定 profile 包裹。两路径原 Schema／exchange、deadline／abort／一次发送不重试保持，超时不证明远端 rollback。RPC 默认关闭、active get/search 与另外九操作禁用不变；原 request adapter／validator／Schema／SQL／身份／权限／registry／RCD 源与历史报告不改。
+- **实际验证：** Node v22.22.3；六个本次可执行模块 `node --check` 均 exit0。四份直接相关测试各只一轮：J01–J48 **48/0／807.511688ms**，新增 FJ01–FJ12 **12/0／654.637962ms**，C01–C18 **18/0／780.106475ms**，R01–R21 **21/0／1076.815235ms**；各 exit0／cancelled-skipped-todo-stderr 全0／signal-error=null，ID与数量精确核对，测试公开输入及六 manifest 前后指纹不变。真实 JSON／get-search DTO >1,000,000 bytes 跨旧 cap 分块通过，七位声明／无声明、精确1MiB／额外1byte、长度不符、旧cap后重复键／失真数字／坏UTF-8／尾随文档、结构预算／冻结／无EOF／取消／请求仍256KiB均覆盖。实际官方SDK／jose／validator未替换；网络tripwire预载，新response及RPC after各断言尝试0，不是OS沙箱。不与旧成绩相加。
+- **未做／权限保持：** 不重跑历史完整 runner／无关绿套件、PG／Miniflare／RCD／CI，不读或哈希 data/，不重建／上传旧 ignored 证据；本单元没有真实 Cloudflare／Supabase 账号、Auth/session/JWT/JWKS/key/Secrets／业务记忆或目标数据库访问，没有资源／付款／升级／部署。新证据限本单元 ignored 前缀，依赖／原始日志不进 Git。下方历史越界读七文件的事实保留，不据本单元零 data 读取抹除。公开问询仍 MANUAL_HANDOFF_PAUSED_UNCONFIRMED，不查／补发／换渠道或派用户查帖。
+- **交付／下一停点：** 本单元按原批准在当前固定分支独立 commit／普通 push，以原 Draft PR7 的一次新评论及独立精确 GET 记录实际 SHA／结果；原 PR 正文／历史评论保持，非新堆叠 PR、不 main／force-push／Ready／合并／部署。完成后等待本次 diff／证据复审，不自动扩到真实接通。真实 Access／双禁缓存 Hyperdrive／完整 ACL-RLS／旧入口排除、当前权威／连续性／恢复／长期费用仍未建立；已连接 app 不授账号权限，付款信息是停点。原 pending／sealed-unreleased、用户权限／B／native／strict／允许在途窗口与生产flags false不变；整个 PI-1／PI-2／完整十一操作／单一伙伴产品体验仍未验收。
+
+## 已交付历史：563cb4d 本地数据库切片（以下“当前／下一步”仅述各原时点）
+
+> 最新检查点：[标准驱动的本地数据库切片](services/memory-api/REGISTRY_CONTROL_DATABASE_LOCAL.md)首轮 RCD01–09 **9pass／0fail／0cancelled／0skipped／exit0／17039.920263ms，cleanup=true**。实际隔离 Worker／私有 DO／原日志与 SQLite，经标准 pg／pg-cloudflare／CloudflareSocket、两个原生本地 Hyperdrive binding 模型和 raw-byte loopback→Unix relay 到全新 PG17.11；不是旧 Node SQL MOCK 桥。**`LOCAL_PG_BINDING_MODEL_VERIFIED / SYNTHETIC_ACCESS / HOSTED_ADMISSION_NOT_ESTABLISHED`**：托管禁缓存／TLS／池／无隐式重放、真实人类来源与生产准入仍未建立。
+>
+> 保全 wrapper 曾越出模块白名单，前后各一次读取7份既有数据文件字节计算摘要；未解析／显示／修改、未把内容用于测试库或上传，但仍是超范围读取。已报告并暂停，用户选择 `registry_control_database_scope_containment → continue_recommended` 后，**仅按模块白名单静态复核／如实文档／当前分支 Draft 交付收尾，不再读 data/、不重跑绿轮，也不扩大数据权限**。详见新说明，不能称本轮完全未接触既有数据。
+
+## 当前唯一工作单元：标准驱动／双本地 binding 到真实临时 PG（本地实现与针对性验证完成；白名单收尾／同分支 Draft 交付）
+
+- **批准／基线：** 只读可行性复核已完成；用户明确 `registry_control_database_local_slice → continue_recommended`，仅新合成临时 PG／两个固定私有本地 binding／窄 stop-observe／真实事务 ACK 与未知不重发。父 `be5bfffb85091661a88fbfb86e4d7dec35e30019`，固定 `arena/07d7ea5f-alaxee-personal-intelligence`；be5评论7054956833已一次POST／精确GET闭环，不重复交付或重跑其RCJ。不是实际账号／资源／部署／恢复许可。
+- **实际实现：** 五份独立新MJS＋新说明，并只前向补本状态／模块README／journal-entry-admission说明；原entry／Access verifier／intent／settlement／observer／SQL／Unix-only cluster helper／旧测试／十二manifest-lock／workflow不改。官方workerd包条件、原pg stream选择和实际CloudflareSocket，不复用历史强制Node-TLS probe；relay仅转发本次PG字节／受控ACK故障，不模拟SQL或充当托管Hyperdrive。仅DO有双binding，入口仍固定四个零参数能力，无prepare／reset／清槽／替代op／业务新入口。
+- **事务／未知不放行：** 原pending／真实SQLite sync在一次send前；writer函数返回后还须实际COMMIT tag／关闭，transport完整也只DISPATCH_UNCONFIRMED、原行不变。原observer在Worker标准驱动上完成自己的READ COMMITTED READ ONLY／原共享锁／精确结果／COMMIT／关闭后，原settlement才另表recorded。writer实际COMMIT后合成wire ACK丢失不重发；observer自己ACK丢失留observing、跨真实runtime重建不重观。历史MATCH后实际推进行再DIFF各自保留，不合并为当前权限。超时是停止等待／best-effort退役，不是取消／回滚；原已调用dispatch后迟到一次send的语义保持。
+- **准确验证：** Node22.22.3／pg8.23.1／pg-cloudflare1.4.1／PG17.11／Miniflare4.20260730.0／workerd1.20260730.1／esbuild0.28.2／jose6.2.17；五新MJS语法通过，两启动负控各expected exit1／stdout0／suite未启。只有一轮新RCD **9／0／17039.920263ms**，wrapper17155.036733ms／stdout24189bytes／SHA`28d962b480e0399c917d72155832559b1dc137797b77df65520198b603b47892`，stderr0、signal／外层error=null、cleanup=true／timeout和overflow=false。13次runtime含重建、8个新临时PG、14次原生socket连接、11个后端COMMIT tag（含2个未转发给Worker），不是可靠停用次数；open runtime／database／relay及网络拒绝／意外出站0，PG TCP空／fsync与sync on。五新执行源从绿轮不变，旧suite／CI不跑，不混加旧结果。
+- **范围纠正／保全：** one-off wrapper初次误哈希全部363个tracked，其中7份资料／事实／模型登记文件被读字节两次，摘要仅存ignored本地证据、无内容落入测试或新远端输出；不读取其值来“确认无敏感信息”。发现后停止广泛读取并报告，实际按钮批准仅模块白名单收尾。原实现／SQL／测试／旧证据保持，旧说明正文完整保留；不把保全哈希作为授权，也不再读／哈希data/。无安装／升级／Python或云连接器／真实账号／凭据接口、登录／refresh／目标库请求／资源／付款／部署；公开问询继续MANUAL_HANDOFF_PAUSED_UNCONFIRMED，不查／补发／换渠道。
+- **交付／下一停点：** 按已批准委托完成当前固定分支独立commit／普通push、原Draft PR7一次新评论及独立精确GET，SHA／评论以Git／GitHub为准；保留原6977bytes PR正文，不main／force-push／Ready／合并／部署。下一只读按[真实准入清单](services/memory-api/REGISTRY_CONTROL_ADMISSION.md#control-admission-acceptance)区分本地已验与托管未知，先收敛缺口／最小后续决定，不用更多本地分数代替Access全入口／唯一人类、真实双禁缓存／CA-hostname／池与无重放、完整ACL／RLS／旧入口和独立当前性／连续性／恢复／成本。Zero Trust原账号状态未知，Free首次付款信息仍停，不代开／绑卡／升级或宣称总价0。原pending／sealed-unreleased、用户权限／B／native／strict／允许在途窗口及生产flags false保持；首次session／唯一holder／refresh-publication／普通登录兼容仍分开，整个PI-1／PI-2、十一操作与伙伴／壁纸体验未验收。
+
+## 已交付历史：be5bfff 原生日志接线（下方“当前／下一步”仅述原时点）
+
+> 当前检查点：默认关闭控制入口已通过[实际本地隔离 Worker／私有 DO RPC／原 intent 与 settlement／SQLite 集成](services/memory-api/REGISTRY_CONTROL_JOURNAL_LOCAL.md)。最终 RCJ01–13 **13pass／0fail／0cancelled／exit0／11278.54983ms，cleanup=true**；保留先前12项2／10、13项3／10两轮失败。**`LOCAL_JOURNAL_WIRING_VERIFIED / SYNTHETIC_ACCESS_AND_MOCK_DATABASE_TRANSPORT / HOSTED_ADMISSION_NOT_ESTABLISHED`**：私有日志能力不再 MOCK，但 Access 身份／直接 ctx 仍合成，外部数据库传输／观察值仍明确 MOCK；没有 PG／Hyperdrive／真实认证或生产准入证据。
+>
+> 本地批准 `registry_control_source_candidate → approve_local_control_source_candidate` 及既有有界委托不扩大；原 pending／十一字段原像／同实例 lease／sealed-unreleased，用户权限及 B／native／strict／允许在途窗口保持。整个项目及 main 未部署、初始调试，误合并不回滚或当验收。真实账号／数据／凭据／资源／费用／部署／独立恢复继续未获准。
+
+## 当前唯一工作单元：控制入口到原日志的实际本地接线（实现／针对性验证完成；同分支 Draft 交付）
+
+- **基线／范围：** 父 `481823130af3d2f5be6b40231c0633309f73f1b7`，固定 `arena/07d7ea5f-alaxee-personal-intelligence`；开始时本地／origin／PR7 head一致、工作区clean，PR7 OPEN／Draft／base main、main核值`d9e86795448bd8e58a1a87043acf71703ef8dd9a`。按此前本地批准与“继续”，只新增六MJS／一说明并前向整合四文档，共十一条路径；测试完成后用户通过实际按钮选择“按推荐继续”完成复核／文档／Draft交付，不是新云权限。父481的RC20及交付已闭环，不重跑／重发或改原评论。
+- **实际接线与资格保持：** 合成RS256／ctx进入实际隔离control Worker，固定四个零参数闭包经原生私有DO RPC调用未改intent／settlement与真实SQLite。服务端仅固定profile／singleton原生object／target envelope；另有guarded可信setup在全新原实例prepare一次，控制入口无prepare。已有empty／staged／pending的真正runtime重建不恢复分配／dispatch lease，不seed／清槽／换op。真实pending／observing sync之后才模拟外发，实际SQLite另核完整十一字段原像／序号；所有普通HTTP仍404，无生产入口／Wrangler／真实binding或connector。
+- **失败／修复不抹除：** 第一轮12项2pass／10fail，诊断确认原status已被调用，返回plain DTO带own `Symbol.dispose` 被原入口精确校验拒绝。仅新可信接线加有界快照／一次dispose，保留全部业务字符串键、拒其他symbol／getter／function，不改原校验或把符号当来源证明。第二轮13项仍3／10，缓存stub的跨请求接线未推进；改为每次从固定namespace／同singleton取stub后有界诊断确认1次模拟stop，最终13／0。未记录原始RPC异常，不臆断内核根因。原RCJ01–12前17949bytes／SHA`0d51e407088fd90bbc869c8727eb9933ba83b6a6e5454b16406348257af9f6b3`始终不变；RCJ13单列快照／合成disposer反例。诊断3运行结果未持久记下、仍UNKNOWN，其owned缓存目录已退出进程后逐项核所有权清理，不计suite或偷偷重跑。
+- **准确验证：** Node22.22.3及既存固定Miniflare4.20260730.0／workerd1.20260730.1／esbuild0.28.2／jose6.2.17；六新源及变化后语法检查exit0，两启动负控expected exit1／stdout0／suite未开始。完整三轮2／10／6055.37511ms、3／10／6970.305653ms、最终**13／0／11278.54983ms**；各cancelled／skipped／todo／stderr0、signal／外层error=null、cleanup=true／timeout和overflow=false，源码前后hash相同。最终wrapper11368.235785ms／stdout6547bytes／SHA`8ed6d5178ce06418e182a5cdbaf08629677d945d35ef1db5b95737c08e07df64`。26次runtime含重建，8次stop／8次observe全为模拟数据库桥接，非SQL／COMMIT／可靠停用数；open runtime／网络拒绝／意外出站及完整身份读取0。ACK故障是真实sync之后的合成外壳，tripwire非OS沙箱；不混加旧RC20／RGS等结果。
+- **保全／权限：** 142个既有tracked保全项实现后全部匹配，文档阶段除三份模块文档外139个保持，原状态正文保留；原入口／身份verifier／日志／observer／SQL／bootstrap／custody／业务契约／旧测试／依赖与lock／workflow／冻结报告不改不重跑。无安装／Python／CI、云连接器或真实Cloudflare／Supabase账号／项目／配置／session／记忆／JWT／JWKS／key／Secret／日志／账单读取，无真实登录／refresh／数据库／目标请求、资源／CA／binding／Hook／ACL／付款／套餐／部署动作。app开启不扩权，已消费许可不续用；公开问询继续`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`，不查／补发／换渠道或派用户查帖。
+- **Draft交付：** 固定分支独立commit／普通push，原PR7一次本单元评论并精确回读，6977bytes原正文保持；实际SHA／评论以Git／GitHub为准。不main／force-push、Ready／合并／部署。父481及更早已闭环交付不重做；测试后只做复核／文档／静态验证，不重跑未变的绿轮。
+- **下一本地依赖／真实停点：** 先有界只读收敛原observer在Worker内的窄数据库传输／两能力隔离与可验证失败停点，不把模拟桥改名Hyperdrive当接通。真实全路由Access／唯一人类发起、最小caller／NOLOGIN-definer ACL／RLS／旧入口、双配置禁缓存／CA和hostname／实际事务锁／COMMIT／未知ACK／无隐式重放、独立当前头／连续性／排旧／恢复和运营成本仍须[原准入清单](services/memory-api/REGISTRY_CONTROL_ADMISSION.md#control-admission-acceptance)的具体批准／证据。Zero Trust原账号状态未知，Free首次onboarding要付款信息仍停，不代开／绑卡／升级／换平台／宣称总价0；不索token或让用户猜安全参数。初始session／唯一holder／registry refresh与publication、Hook／普通登录及完整用户授权接线分开；sealed-unreleased不发布，生产认证／停用／授权／发布／独立当前性继续false，整个PI-1／PI-2、十一操作与同一伙伴／壁纸体验未验收。
+
+## 已交付历史：4818231入口边界及更早检查点（下方“当前／下一步”仅述原时点）
+
+> 当前检查点：用户已明确选择 `registry_control_source_candidate → approve_local_control_source_candidate`，接受 Access＋隔离控制 Worker＋双禁缓存 Hyperdrive 作为**不同的默认关闭仓库内候选**，允许 stop／status／原 op observe 实现与针对性验证。首个有界[控制入口单元](services/memory-api/REGISTRY_CONTROL_ENTRY_LOCAL.md)已实现，RC01–20 首轮 **20pass／0fail／0cancelled／exit0／750.778993ms**、cleanup=true。**`LOCAL_ENTRY_IMPLEMENTED / SYNTHETIC_SIGNATURE_AND_MOCK_CAPABILITY_ONLY / HOSTED_ADMISSION_NOT_ESTABLISHED`**：仅合成 RS256／ctx、Request／Response 与明确 MOCK 私有能力；实际 Access／Worker／DO／PG／Hyperdrive 接线、真实人类来源与生产准入未建立，不把 e0 的旧“待决定”继续当当前状态。
+>
+> 本地批准不含实际账号／数据／凭据／资源／费用／部署／独立恢复许可。原 pending／完整十一字段原像／sealed-unreleased 及所有生产认证／停用／授权／发布／独立当前性 false 保持；整个项目／main 仍未部署、初始调试，误合并基线不回滚、不当验收。原用户权限／B／native／strict／允许在途窗口、单一伙伴／壁纸目标不变。
+
+## 当前唯一工作单元：默认关闭的本地控制入口边界（实现／针对性验证完成；同分支 Draft 交付）
+
+- **批准与有界 Plan：** 父 `e0e2b84db77d27d58ee0e671bc3f1cfcd070c38d`，固定 `arena/07d7ea5f-alaxee-personal-intelligence`；开始时本地／origin／PR7 head 一致且 clean，PR7 OPEN／Draft／base main，main 核值 `d9e86795448bd8e58a1a87043acf71703ef8dd9a`。在用户明确本地批准后核实际方法／解码器／依赖／runner，宣布只做签名＋直接上下文／同源一次性确认／固定私有接口，不制造 Hyperdrive ready 假适配器。四份新 MJS／一说明及三份文档前向整合共八路径，不扩大为真实入口或新业务服务。
+- **身份事实而非来源证据：** 新 RS256 静态小型公钥集／严格 header、issuer／单 AUD／固定 UUID sub／app／时间与 service 标记负例；只产出不可变 issuedAt／expiresAt。账号／issuer／应用／人类映射是可信配置，`accountId` 非签名账号证明；额外 email／owner／role／account／groups 不赋权。请求还需直接 ctx.access.aud 与方法形状，**不调用 getIdentity() 读取完整档案**。合成 ctx／本地 key／相同描述符不能认证恶意宿主或证明真实 Access／人类发起／全路由保护；这些仍是实际准入停点。
+- **实际入口与未知：** 固定 origin 下仅四 POST／同源 CSRF／512bytes 完整严格 JSON，调用者不能选择 SQL／目标／profile／op／像／principal／session／transport。只接提前同步快照的固定 profile-object-target、intent.status／dispatch 与 settlement.status／observe 窄零参数函数；不暴露 prepare／activate／enrol／login／reset／release／恢复。确认绑定同一原 staged op／验签 token 指纹／短期单调及墙钟期限，匹配即在私有 await 前消耗；并发／抛错／伪成功不重发，普通返回只 `DISPATCH_UNCONFIRMED`／原 pending。超时／abort 在私有工作后 seal 本实例、迟到不接纳；不是取消／回滚／固定结束保证，持久 pending／跨运行时防重放仍由未改原日志负责。观察只投影旧 COMMIT／当时匹配与本次观察写 ACK，status 不补认，生产 flags 恒 false。
+- **准确验证：** Node22.22.3 白名单环境四份新 MJS 语法 exit0；额外参数／缺标记两启动负控各 expected exit1／stdout0／suite 未启动。唯一新完整轮 **20／0／0cancelled／0skipped／0todo／750.778993ms**、wrapper840.991773ms，stdout7194bytes／SHA `99b1f44a79056502552f795f9b19caa965c188ce7df149d926cb2c61905a7c41`，stderr0、signal／外层 error=null、cleanup=true／timeout及overflow=false，四源码前后不变。69次私有调用全为 MOCK，不是数据库或停用次数；网络／完整身份读取0，Auth／listener／DO／PG／Hyperdrive／cloud／hosted／当前性事实全 false。源码复核未改新源码，结果直接复用，不重跑旧 RGS／RGI／RS／RB／RP／RG／V 或 B／native／strict／P01–P12／恢复／CI。此前错误猜测根 verify-registry-policy 路径已定位到 custody 子目录，仅只读，没有运行失败或旧 suite。
+- **保全与权限：** 137个既有模块／契约／workflow 指纹中，前向更新的两份模块文档外135个保持；两旧文档和本状态原正文保留，旧 SQL／日志／observer／custody／业务契约／测试／依赖锁／工作流／冻结报告不改。本轮无安装／Python、云连接器／真实 Cloudflare或Supabase 账号／项目／配置／session／业务记忆／JWT／JWKS／key／Secret／日志／账单读取，无真实登录／refresh／数据库／目标请求、资源／CA／binding／Hook／ACL／付款／套餐／部署或 CI 动作。app 开启不扩权，旧一次性许可不续用；公开问询继续 `MANUAL_HANDOFF_PAUSED_UNCONFIRMED`，不查／不补发／换渠道／派用户查帖。
+- **交付：** 固定分支独立 commit／普通 push，原 Draft PR7 一次本单元评论并精确回读，原6977bytes正文保持；实际 SHA／评论以 Git／GitHub 为准。e0／f68／c78及更早单元已闭环，不重发／改原评论，不 main／force-push／Ready／合并／部署。
+- **下一依赖与真实停点：** 本地窄能力尚未真实组装／集成原 intent／settlement，无 Worker 默认导出／Wrangler／UI／DO binding／Hyperdrive或PG connector；不把显式 MOCK 当接线。真实全路由 Access／固定账号人类映射与明确确认、窄 ACL／RLS／全部旧入口、双配置禁缓存／CA与hostname／实际事务锁／COMMIT与未知ACK／无隐式重放、独立当前头／连续性／排旧及可运营性仍须[原准入清单](services/memory-api/REGISTRY_CONTROL_ADMISSION.md#control-admission-acceptance)的另行具体范围和明确批准。Zero Trust 原账号状态未知、Free 首次 onboarding 仍要付款信息；不代开／绑卡／升级／换平台或宣称总价0。不索 token，不让用户猜安全参数。初始session来源／唯一holder／publication／新profile refresh、Hook／普通登录和完整用户授权仍分开；sealed-unreleased不发布，ban／logout／JWT≤300秒或Access期限不证明全系统固定停止上界。整个PI-1／PI-2、十一操作与伙伴／壁纸体验未验收。
+
+## 已交付历史：e0e2b84 控制来源文档快照（以下待决定措辞仅述原时点）
+
+> 当前检查点：已把受保护控制入口收敛为[具体来源候选、最小权限／资源清单及真实准入停点](services/memory-api/REGISTRY_CONTROL_ADMISSION.md)。**`CONTROL_SOURCE_DECISION_PENDING / DOCUMENTATION_ONLY / HOSTED_ADMISSION_NOT_ESTABLISHED`**：仅文档，不采用／实现新认证或代理，不创建真实入口。候选为现有Cloudflare账号登录→单Worker级Access→隔离控制Worker／私有意图日志→双禁缓存Hyperdrive→同一PG窄函数；Access是新的控制认证来源，Hyperdrive是新的凭据保管／上游TLS／连接池信任边界，不能以“继续”自动批准。
+>
+> 新核官方onboarding明确：Zero Trust **Free首次启用也要求填写付款信息**；当前原账号是否已经启用未知，不查询／代开／绑卡／升级，不宣称现可零费部署。原f68本地结算交付完整保留；原pending／十一字段原像不改，sealed-unreleased不发布，所有生产停用／授权／发布／独立当前性仍未建立。整个项目／main未部署、初始调试及原用户权限／B／native／strict／允许在途窗口、同一伙伴／壁纸目标不变。
+
+## 当前唯一工作单元：受保护控制来源候选与真实准入清单（文档完成；来源／传输决定待明确；同分支Draft交付）
+
+- **基线与有界范围：** 父`f68e1085b18a590ccab86e4c8a7b7370ba16ecbb`，固定`arena/07d7ea5f-alaxee-personal-intelligence`；开始时本地／origin／PR7 head一致、工作区clean，PR7 OPEN／Draft／base main，main核值`d9e86795448bd8e58a1a87043acf71703ef8dd9a`。先只读治理／产品／当前调用点与固定公开资料，在既有低风险文档维护委托内，只新增准入说明并前向整合本状态／模块README三Markdown，不编写实现／脚本／迁移或部署配置。上一只读Plan已完成，本单元不把记录候选当已采纳架构。
+- **来源候选与公开依据：** 固定Cloudflare官方ref`70104effd4fc45829b2dbabf929eae4f9d44ea9b`支持单Worker全部入口保护、现有Cloudflare账号成员登录及直接`ctx.access`。成员策略不等唯一拥有者，仍需固定应用／账号与人类UUID的受保护映射；上下文不传播到binding／DO，dev身份不认证，删后重加不能按同邮箱自动接纳。新Hyperdrive资料明确显式事务连接／SET-RESET、两key事务级共享／排他锁、预期CA＋verify-full及禁缓存路径；不据公开资料证明实际session_user／COMMIT／无隐式重放／独立当前主库。只在已有两平台内给一个待决候选，不新开第三家或另造主库，原HTTPS业务主线不变。
+- **资源／费用实质门槛：** 未来候选涉及1个控制Worker、1个Access应用、1个私有SQLite DO namespace、2个各限stop／observe且禁缓存的Hyperdrive配置及窄PG身份／函数／必要CA；均未创建／批准。Zero Trust若未初始化，Free也要付款信息，保持停点。Hyperdrive公开Free为100000 statements／日，非100000次完整事务；每配置最低5连接、max_size软限制须合并容量评估，不声称实际已开10连接或总价0。Workers／DO／PG／出站／运维与完整恢复成本仍未知；不绑卡、付费、改套餐或自动换平台。
+- **准入和失败关闭：** 第一个未来单元仅stop／status／原op只读observe，不激活／登录／reset／release／恢复；数据面／holder无控制capability，caller只EXECUTE对应窄函数，definer最小列权限／RLS。真实身份来源、全部入口与ACL、无缓存／TLS／连接池／真实COMMIT及无重放、原pending单次派发／未知保持、独立当前头／连续性／排旧及可运营性逐项有依据才可准入；普通200／函数返回／同库UUID／池重启均不补证。新认证／TLS委托候选本身先取得明确决定，真实账号／ACL／Secret／binding／部署和元信息读取再按具体范围集中批准；不让用户猜SQL／参数或提供token。
+- **验证与保留：** 仅三Markdown的结构／链接／历史保留／隐私与Git diff核对，实际结果见Git／本单元PR7评论。没有新运行通过数，不重跑／混加原RGS20／RGI17／RS17／RB15／RP16／RG12／V17或B／native／strict／P01–P12／恢复／CI；原代码／SQL／测试／依赖lock／工作流／冻结报告全部保留。官方wrapper实际追到Render partial后才引用费用／onboarding事实，不把壳页当完整依据；公开tree仅定位路径、truncated=false，非账号库存。
+- **交付／权限：** 固定分支独立提交／普通push、原Draft PR7一次本单元评论并回读，6977bytes原正文保留；实际SHA／评论以Git／GitHub为准。f68／c78及更早交付已完成，不重发／改原评论。不main／force-push／Ready／合并／部署；无云连接器或Cloudflare／Supabase真实账号／项目／配置／身份session／业务记忆／JWT／JWKS／key／Secrets／日志／账单访问，无真实登录／refresh／数据库／目标请求、资源／CA／binding／Hook／ACL／付款信息／费用动作，无安装／Python／CI。公开问询继续暂停且不查询／补发／换渠道或派用户查帖，所有消费完许可不续用。
+- **下一明确决定：** 是否接受Access控制认证＋Hyperdrive凭据／TLS／池委托作为**不同的仓库内受限候选**；本地实现尚未批准、未开始。若不接受／未决定就停在现有已交付链路，不继续重复同目的模拟／云目录读取，不自动切换替代平台。即使同意本地候选，也不包含真实账号／数据／凭据／资源／付款／部署、旧入口退役或独立恢复授权；未建立的初始session来源／唯一holder／发布接线和整个PI-1／PI-2仍不放行。
+
+## 已交付历史：f68e108原操作私有结算及更早检查点（以下不扩大当前范围）
+
+> 当前检查点：已接通[原持久pending→原op精确只读观察→私有结算事实另表保存](services/memory-api/REGISTRY_STOP_SETTLEMENT_LOCAL.md)。最终RGS01–20 **20pass／0fail／0cancelled／exit0／41509.008913ms、cleanup_confirmed=true**；保留RGS14唯一19／1、一次未成功修复仍19／1、仅修新原语后20／0的同五份见证。原意图／完整十一字段前后像与pending不改、不清槽／重发／发布；历史COMMIT、当时行匹配、独立当前性明确分开。**只是本地私有观察日志，不是生产控制认证／可靠停用或恢复服务**，生产停用／授权／发布／当前性flags恒false，`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。
+>
+> 用户明确整个项目／main未部署、处初始调试；保留误合并基线继续开发，不回滚、不当阶段验收。原用户鉴权／撤权、B／native／strict、允许在途窗口、同一伙伴／壁纸目标及真实数据／资源／费用边界保持。
+
+## 当前唯一工作单元：原停用操作只读观察与私有结算事实持久化（本地实现／回归完成；同分支Draft交付）
+
+- **基线与有界Plan：** 固定`arena/07d7ea5f-alaxee-personal-intelligence`，父`c78c580e4e4e54a228bdb97238b075b48b09d626`；本地／origin／PR7 head一致、OPEN／Draft／base main已核，main仍`d9e86795448bd8e58a1a87043acf71703ef8dd9a`。c78意图单元已完整交付，不补发／改其评论。只读核治理／产品边界／现状／原意图与observer／SQL／接线后，按registry本地目标和低风险持续委托说明“只取原pending、只读原op、另表保留事实，未知不清槽／重发或放行”的验收方向再实施；新增六MJS、一说明并前向整合本状态／模块README／候选／HANDOFF，共十一文件，不接真实控制身份。
+- **实际日志与绑定：** 新默认关闭内部`registry-stop-settlement.mjs`只暴露零参数status／observe，无任意settle／reset／clear／release。只读原pending／revision2／固定profile-object-target／原UUID／完整十一字段before-after；新`registry_stop_observation_v1`保留连续观察序号（最多64）、完整原意图、observing／recorded、outcome及当时匹配。真实SQLite事务中核原行及全部历史、先INSERT observing／真实sync，再gate外一次观察；返回必须闭合绑定原profile／object／target／op／全像／本次序号及一致observer事实。再事务核完整旧历史／原行、仅本次转recorded／真实sync后，本调用才`observationWriteAcknowledged=true`。无原意图DML、sender或替代op／session／generation、凭据表／发布通路。
+- **未知／历史不当当前性：** 无回执、别的op／相同revoked／高epoch、timeout／observer自己COMMIT未知或ROLLBACK tag均不证明原COMMIT／回滚；失败halt，本次observing跨实际重建仍不重观／覆盖。已recorded后只允许新的显式只读序号，不自动调用PG或重试stop。status／重建读取的writeAcknowledged恒false，不补认旧ACK；`currentRowMatchedWhenObserved`只属旧快照、未知为null，`everHistoricalCommitObserved`只述旧精确历史，后来缺receipt不能抹旧事实。生产停用／授权／发布／hosted admission／当前匹配保证／独立当前性恒false，原pending逐字段保留、bootstrap仍sealed-unreleased。
+- **真实本地接线与信任限制：** 新自有PG17.11／Unix socket安装原样fixtures且安装不登记；可信合成harness显式target／登记和临时caller。实际workerd／SQLite经固定Miniflare私有桥接调用未改observer；实际READ COMMITTED READ ONLY、原精确参数／`transaction_read_only=on`、SELECT之后自己的真实COMMIT与连接关闭，才可保存本地事实。普通HTTP404，无生产writer／控制认证。ctx／host／配置／connector／echo seam仍TCB，完整恶意seam可伪造一致响应；严格形状与同库UUID／xid／receipt／SQLite不是来源认证或独立当前头，不防整库回退／删表／新目录，不是恢复。
+- **缺陷与修复证据：** RGS14在真实sync后合成延迟ACK600ms、期限250ms，观察RPC卡住，未见清pending／重发或发布。前两轮另有RGS05后续revoke夹具漏推进epoch及RGS14 timeout／连带hooks：12pass／7fail／1cancelled、13／6／1；纠正可信夹具、把原RPC也纳入独立3秒反例guard后，第三轮唯一 **19／1／0／40920.016722ms**，`RGS_LATE_SYNC_INPUT_GATE_NOT_RELEASED`。仅修原语移走总race但全程timer仍在，第四轮 **19／1／40517.858789ms**，明确未修好。最终只修新原语为gate内sync直接await且无竞争／abort timer、sync后核原deadline；timer仅gate外一次observer等待、进入最后gate前撤销，五份test／fixture／launcher第三至五轮逐字不变得最终20／0。[完整五轮／指纹](services/memory-api/REGISTRY_STOP_SETTLEMENT_LOCAL.md#registry-stop-settlement-regression)保留，不猜workerd内核原因；不合作storage不能被JS强制结算，无任意seam固定完成上界。
+- **实际验证／不混计：** 六新MJS语法通过，变化源单独重查；两入口负控各expected exit1／stdout0／suite未开始。新套件五独立轮，最终 **20pass／0fail／0cancelled／0skipped／0todo／exit0／41509.008913ms**，stderr0、signal／外层error=null、cleanup=true／timeout及overflow=false，源前后hash稳定；前三／四轮红与前两轮cancelled不抹除，不累计100项。最终stdout9009bytes／SHA`369f4e4e9f1d0c06600949d8d70bd3a5ee9644c5440b443cba31b5aac7b29c85`。60次合成派发／20次真实stop SQL／19次writer COMMIT／1次ROLLBACK、120次观察桥接／115条观察连接／112次实际read-only COMMIT，各自不同边界，含故障／迟到／别op反例，不称60次可靠停用或112次私有确认。97次runtime启动含重建，不是97项测试；open runtime／caller connection／网络拒绝／意外出站最终0。
+- **保留与权限：** 220个保全文件和十二manifest／lock的mode／bytes／SHA不变，旧SQL／observer／intent／RS／RGI、bootstrap／RB、policy／RP、custody／V、RG／原用户业务／B／native／strict及exit2／冻结报告／工作流不改不重跑。本轮npm安装／升级0、未调用／探测／安装Python。ACK丢失／迟到在真实成功sync／COMMIT后合成，不是物理磁盘／云复制实证；tripwire非OS硬边界。原可靠停用仍须可信登记撤销真实COMMIT及精确结算，ban／logout与JWT≤300秒不证明全系统固定停用上界。
+- **Draft交付边界：** 当前固定分支独立提交／普通push，原[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)一次本单元评论交付并精确回读，6977bytes原正文保留；实际SHA／评论以Git／GitHub为准。不main／force-push、不Ready／合并／部署；无云连接器或真实项目、配置／session／记忆／业务／JWT／JWKS／key／Secret／日志／账单访问，无真实Auth／Hook／ACL／Secret／binding／资源费用／部署或CI动作，app开启不扩权。公开问询仍`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`，不改题文／复制稿、不搜索／轮询／补发／换渠道或派用户查帖，已消费许可不续用。
+- **下一真实依赖停点：** 本地原意图→单次派发→只读精确观察→私有事实保存已具本轮证据；下一先只读收敛受保护控制入口的可信来源／最小权限、当前登记与凭据发布接线缺口及具体准入方案，不以更多本地通过数当上线依据。真实控制身份、初始session来源／安全交接／唯一holder、全旧入口／用户业务／发布前门、Secret生命周期、独立当前头／连续性／排除旧执行者／恢复继续开放。涉及真实账号／Hook／ACL／Secrets／部署、新数据资源费用或实质保证取舍，先给具体影响／推荐／验证／失败停点，再集中取得明确决定，不让用户猜SQL参数或找token。整个PI-1／PI-2、十一操作及伙伴／壁纸体验均未验收。
+
+## 已交付历史：c78c580停用控制意图及更早检查点（以下不扩大当前范围）
+
+> 当前检查点：新增[停用控制意图先落盘／单次派发／未知跨实际重建保持](services/memory-api/REGISTRY_STOP_INTENT_LOCAL.md)。实际SQLite完整原op／目标／十一字段前后像→pending／sync确认→单次合成桥接调用原停用SQL；任何未知／成功transport均不清pending、不重发／发布。最终RGI01–17 **17pass／0fail／exit0／25483.517142ms、cleanup_confirmed=true**；保留RGI05的15／1→仅修原语16／0，以及追加RGI17的16／1→仅修原语17／0。**只是本地日志与桥接，不是生产管理认证／可靠停用／可信当前主库或恢复设施**；所有生产停用／授权／发布flags恒false，`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。
+>
+> 用户明确整个项目／main未部署、处初始调试；保留误合并基线继续开发，不回滚、不当阶段验收。原用户鉴权／撤权、B／native／strict、允许在途窗口、同一伙伴／壁纸目标及真实数据／资源／费用边界保持。
+
+## 当前唯一工作单元：停用控制意图先行持久化／单次派发／未知跨workerd重建保持（本地实现／回归完成；同分支Draft交付）
+
+- **基线与有界Plan：** 固定`arena/07d7ea5f-alaxee-personal-intelligence`，父`219a8be7eb13266043cddfa54dde9423f4f3117d`，本地／origin／PR7 head一致、OPEN／Draft／base main已核，main仍`d9e86795448bd8e58a1a87043acf71703ef8dd9a`；219停用单元已经交付，本轮不补发。治理／现状／相关协议及bootstrap真实sync／重建接线只读核对后，按既定registry本地目标与低风险持续委托说明“意图／pending先落盘才单次外发，结果未知不重试，真正重建不续发”的验收方向再实施；新增六MJS、一说明并前向整合本状态／模块README／候选／HANDOFF，共十一文件，不接真实控制身份或扩大管理许可。
+- **实际日志：** 新默认关闭内部`registry-stop-intent.mjs`只接显式可信ctx／配置／objectId／sender，非生产DO／HTTP／管理API。非秘密表绑定固定profile／object／target、原随机op、完整十一字段前后像与phase／revision；同步无getter快照，真实`transactionSync`中核前行、条件UPDATE及实际完整后行，真实`storage.sync`／期限确认才取得本实例单次lease。dispatch先消费lease，再持久完整原pending／sync，才在短gate外调用sender一次。status／readOriginal不认证、不补认未知ACK；成功transport／伪造success flags也仍是原pending，全false，不清槽／重发／换session／generation、激活／reset／发布。
+- **跨重建与两条回归：** RGI05实际prepare事务ABORT后初稿只内存halt，行仍empty；首轮唯一红15／1／21524.247178ms，`RGI_FAILED_PREPARE_LEFT_REUSABLE_EMPTY_SLOT`。只修原语：原行仍empty时另记携带同一原op／完整原像的不可派发isolated，非空未知行不覆盖，五份test／fixture／launcher逐字不变得16／0／24061.923968ms。复查再追加RGI17：连失败标记也拒写，移除本地故障后真正重建竟可prepare新op（未出站），16／1／25324.894503ms／`RGI_EMPTY_RECREATION_ALLOCATED_REPLACEMENT_OP`。只修原语为prepare资格默认消耗、仅本构造新建表后可用；任何已有表包括empty都不恢复分配／派发资格，五份见证不变得最终17／0。原16项前26079bytes／SHA`4b3498b803074aca409b4bdd6cfcdd3891cbe8fae5380b0f7d7e584abfcfdc87`保留，[红绿与指纹详见](services/memory-api/REGISTRY_STOP_INTENT_LOCAL.md#registry-stop-intent-regressions)。没有声称写不进去的原op已持久；该分支从未外发且重建不分配替代op。
+- **实际本地集成：** 新自有PG17.11／Unix socket安装未改fixtures，安装不登记；合成harness显式target／登记及临时caller，无真实认证。实际workerd／SQLite经固定`.synthetic.invalid`的Miniflare私有桥接，核完整pending／真实sync trace后调用原stop SQL／COMMIT或ROLLBACK；不是生产HTTP／PG writer。原op只读observer另行报告历史精确COMMIT与当前行差异，均不修改本日志。实际stop未COMMIT时dispose终止workerd、同SQLite新Miniflare重建保留pending；旧桥接随后COMMIT／迟到响应仍不重发或发布。不是只重新new内存对象，也不是跨库原子性／独立当前性或恢复。
+- **实际验证／不混计：** 六MJS语法通过，修原语／追加test只查改变源；两入口负控各expected exit1／stdout空／suite未开始。完整新套件四独立轮为15／1、16／0、16／1、最终**17／0／25483.517142ms**，不是累计66项。各轮suites／cancelled／skipped／todo0、stderr空、signal／外层error=null、cleanup=true／timeout及overflow=false、PG170011／TCP空／fsync及sync on；各轮源前后hash不变。最终stdout8330bytes／SHA`cc282f3fa2ec2aebf928690db6c51361f68891bf90f25780dffd3c83a5074fac`。12次合成桥接出站／7次stop SQL／5次已观察COMMIT／2次ROLLBACK／1次成功COMMIT后合成丢ACK，各自不同边界；72次新runtime含故障／重建，不是72项通过。open runtime／caller connection／网络拒绝／意外出站均0。
+- **保留与局限：** 十二tracked manifest／lock及旧SQL／observer／RS、bootstrap／RB、policy／RP、custody／V、RG、adapter／用户业务／RPC、B／native／strict witness和exit2、冻结报告／工作流均不改不重跑，依赖已存在，本轮安装／升级0、未调用／探测／安装Python。ACK丢失／迟到是实际成功sync／COMMIT之后合成外壳故障，SQL故障是真实本地事务，不是磁盘／断电／复制或公网证明。特权宿主删表／整库回退／旧源与恶意connector仍不防，trusted seam／Node tripwire不是OS硬边界。可靠停用仍须可信登记撤销实际COMMIT及精确结算，ban／logout不等撤销，JWT≤300秒不证明全系统固定停止界限。
+- **权限与Draft交付：** 当前固定分支独立提交／push、原[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)一次本单元评论交付并精确回读，6977bytes原正文保留；实际SHA／评论以Git／GitHub回读为准。不main／force-push、不Ready／合并／部署；无云连接器或真实项目、配置／session／记忆／业务／JWT／JWKS／key／Secrets／日志／账单访问，无真实Auth／Hook／ACL／Secret／binding／资源费用／部署或CI动作；app开启不扩权。原公开问询`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`、题文／复制稿不动，不搜索／轮询／补发／换渠道或派用户查帖，已消费一次性许可不续用。
+- **下一本地优先与真实停点：** 先有界收敛“读取原持久意图→原op只读精确观察→仅私有原操作结算事实持久化”的接线及验收，不据缺回执清槽、不重发stop、不把历史COMMIT当当前性／恢复或授权，不开放凭据。真实控制认证／最小ACL、初始session来源／安全交接／唯一holder、全部旧入口／原用户业务／当前登记与发布接线、Secret生命周期、独立当前头／连续性／旧执行者排除／恢复仍开放；sealed-unreleased继续不发布。凡真实账号／Hook／ACL／Secrets／部署、新数据资源费用或实质保证取舍，先给具体影响／推荐／验证／失败停点，再集中取得明确决定。整个PI-1／PI-2、十一操作与伙伴／壁纸体验未因此验收。
+
+## 已交付历史：219a8be停用回执及更早检查点（以下不扩大当前范围）
+
+> 当前检查点：新增[登记停用精确回执／未知COMMIT本地观察](services/memory-api/REGISTRY_STOP_LOCAL.md)：原op＋完整十一字段前后像／xid与停用同事务；只读原操作、真正观察COMMIT后才给本地事实，不重放写入。最终RS01–17 **17pass／0fail／exit0／4136.117551ms、cleanup_confirmed=true**；保留RS16延迟提交改行的16／1→仅修SQL／测试不变17／0，再加强晚序反例。**没有生产控制认证／持久控制意图／可信当前主库或可靠停用服务**，`registryStopConfirmed/credentialsPublished/authorizationGranted/hostedAdmission`恒false；`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。
+>
+> 用户已明确整个项目／main未部署、处初始调试；误点合并不回滚、不当验收。原用户鉴权／撤权、B／native／strict、允许在途窗口及数据／资源／费用边界保持。
+
+## 当前唯一工作单元：登记停用同事务精确回执／未知COMMIT有界只读观察（本地实现／回归完成；同分支Draft交付）
+
+- **基线与有界方向：** 固定`arena/07d7ea5f-alaxee-personal-intelligence`，父`983434c609e8dc73802ff067c5b59a6be1eeee07`；本轮只读核本地／origin／PR7 head一致、OPEN／Draft／base main，main仍`d9e86795448bd8e58a1a87043acf71703ef8dd9a`。按既定registry本地目标／低风险持续委托说明“精确回执与stop同事务、未知只读原op不重试写，验证回滚／并发／丢ACK／后续变化”后实施；新增一SQL、四MJS、一说明及HANDOFF／候选／模块README／本状态，共十路径，不扩大真实管理许可。
+- **SQL实际闭环：** 仅新自有PG17.11／Unix socket、原registry fixture的本地扩展；安装不登记、不启用，临时caller LOGIN由合成harness显式建立，非生产认证。stop／observe caller无原表权限或definer membership，新两表FORCE RLS／不可改历史／PUBLIC撤权，writer仅登记三列UPDATE＋回执INSERT、reader只SELECT。stop先取原`(1446972231,2)`排他事务锁再比完整十一字段前像，固定disabled／revoked／epoch+1；核真实行／回执及最终登记、双表deferred约束按原xid核COMMIT最终后像，函数返回只`STOP_APPLIED_IN_CALLER_TX`，不是COMMIT。已存在op／陈旧期望不重放写、不换generation／回绕／删历史；原Owner／Actor／Client-session／Grant／scope／purpose／destination、RLS／final check不变。
+- **未知与当前差异：** 新默认关闭observer只接显式可信connect与原op／前后像；同步无getter快照、每实例单flight，一次新READ COMMITTED READ ONLY事务、原共享锁后SELECT、500ms锁／1000ms语句／50–3000ms本地deadline、≤16384bytes严格投影与原像核验，自己实际COMMIT／关闭后才给本地事实。缺回执即UNRESOLVED，即使当前行恰为revoked也不称回滚／成功；原回执存在但当前行已变，单列original commit observed／current differs，不称当前停用。故障／未知观察COMMIT／ROLLBACK tag均UNAVAILABLE并halt本实例，BUSY无新连接；迟到结果不能COMMIT／发布，不清理原未知writer、不自动重试／重开。没有持久控制意图／生产writer、独立当前头／跨进程halted；in-DB target UUID不是当前主库证明，可信connector／宿主仍TCB，不是OS硬边界。
+- **缺陷→回归→修复：** 新草稿只做函数返回前整行核验；真实deferred trigger在COMMIT期间改TTL／epoch，留下从未单独持久结算的中间态精确回执。修正接线后RS16唯一红 **16／1／4353.411297ms**，`RGC_INTERMEDIATE_STOP_IMAGE_COMMITTED_WITH_EXACT_RECEIPT`。只改新SQL加原xid索引与gateway／receipt双侧提交期整行检查，四MJS逐字不变得 **17／0／4019.273071ms**；随后保留aa原反例并增加zz晚序反例，实现不变得最终17／0。SQL真正COMMIT抛40001／整事务回滚，无原回执；这是本地可信故障harness，不是普通caller攻击或已部署事故，详情与源指纹见[回归证据](services/memory-api/REGISTRY_STOP_LOCAL.md#registry-stop-commit-regression)。
+- **全部实际验证：** 四MJS语法通过，两次变化test后只检查其语法；launcher多参数／缺专用标记两入口负控各expected exit1／stdout空／suite未启动，单列。完整新suite五独立轮：1／16／2783.627595ms（本地caller漏数据库CONNECT）；15／2／3958.823921ms（RS16＋RS04误把FK先拒绝TRUNCATE当trigger错误；改为精确FK及联合trigger双核，不移除约束）；16／1红；17／0首绿；最终 **17／0／4136.117551ms／exit0**。不是累计85项。每轮17发现／cancelled／skipped／todo0、stderr空、signal／外层error=null、cleanup=true／timeout／overflow=false、网络拒绝0；PG170011／TCP空／fsync及sync on。最终37条本地观察连接、open0，40次gateway UPDATE／15次receipt INSERT为包含激活／回滚的非事务尝试数，不是成功操作数。最终stdout7110bytes／SHA`22f5c933286cf5fa348a4d390bdfea84e8e50471363096aae7fd715ead26c358`；五源前后hash不变。
+- **限制／不混计：** 原writer ACK丢失发生在实际成功COMMIT之后，是合成外壳故障；deferred／AFTER／div0为真实PG事务故障，非物理磁盘／复制／公网证明。RS09仅新stop与原gate锁排序／用户读取的集成；不是重跑旧RG12。十二tracked manifest／lock原字节保留，本轮无安装／升级／vendor lifecycle／Python；原SQL源／业务／RPC／policy／custody／bootstrap／RP／RB／RG／V、B／native／strict witness与exit2／冻结报告／工作流均不改不重跑。锁／xid／回执不能抵御整库旧快照或恶意特权管理员，不证明未来仍停用／全入口排除；无固定COMMIT或全系统停止上界，ban／logout仍不等登记撤销。
+- **权限与Draft交付：** 当前固定分支独立提交／push，原[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)一次评论交付并回读，6977bytes原正文保留，实际SHA／评论以GitHub为准；不Ready／合并／部署、不main／force-push。无云连接器／真实项目、配置／用户session／记忆／业务／JWT／JWKS／key／Secret／日志／账单访问，无真实Auth、Hook／ACL／Secret／binding、资源费用／部署或CI；app开启不扩权。原公开问询仍`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`，PUBLIC／复制稿不改，不搜索／轮询／补发／换渠道／派用户查帖，旧一次性许可不续用。
+- **下一本地优先与真实停点：** 控制操作先行持久意图／单次派发／未知跨实际重建保持；原op／目标／前后像不丢，意图写入未知不派发，不靠只读observer代替日志。真实控制身份／最小ACL、初始session来源／安全交接／唯一holder、全旧入口／当前登记／原用户业务／发布接线、独立当前头／连续性／旧执行者排除／恢复仍开放；sealed-unreleased不直接发布。涉及真实账号／Hook／ACL／Secrets／部署、新数据资源费用或实质保证取舍，先形成具体影响／推荐／验证／失败停点再集中取得决定。整个PI-1／PI-2、十一操作及同一伙伴／壁纸世界未因此验收。
+
+## 已交付历史：983434c首次材料日志及更早检查点（以下不扩大当前范围）
+
+> 当前检查点：新增[首次交接材料本地日志](services/memory-api/REGISTRY_BOOTSTRAP_LOCAL.md)：加密stage→**先durable pending／真实sync，再单次合成exchange**→完整新集sealed-unreleased；未知与原op／完整初始密文跨真正workerd终止／重建保持，不用host seed。最终RB01–15 **15pass／0fail／exit0／23773.698074ms、cleanup_confirmed=true**，并保留RB15隔离ACK缺陷14／1红轮→仅修确认分支→15／0。**没有真实初始session来源认证、登录／登记控制事务、生产交接或凭据发布**，不是可用保管服务／恢复设施；`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。
+>
+> 用户已明确整个项目／main尚未部署、处初始调试；保留误点合并后的现状继续开发，不回滚，不以合并／本地通过数代替验收。原用户鉴权／撤权、B允许在途窗口、P01差异及数据／资源／费用边界不变。
+
+## 当前唯一工作单元：首次registry交接材料durable-pending日志与未知保持（本地实现／回归完成；同分支Draft交付）
+
+- **基线／有界方向：** 固定`arena/07d7ea5f-alaxee-personal-intelligence`，父`c652f8b24986ead834262e33f2fae30f46404476`；本轮核本地／远端与PR7 head一致、OPEN／Draft／base main，main仍`d9e86795448bd8e58a1a87043acf71703ef8dd9a`。沿前置只读与已说明的“初始材料加密暂存→pending先落盘→单次合成refresh，验证写失败／并发／中断／未知不盲重试”方向，继续核治理／架构／旧fixture、driver及测试接线；最初草稿不作已验证结果。持续低风险委托及registry本地许可内限定六新MJS、新说明及HANDOFF／候选／custody README／本状态，共十一文件，不扩大真实权限。
+- **实际实现／信任前提：** 新`registry-bootstrap.mjs`是内部SQLite／短gate原语，不是生产DO／HTTP／RPC。`stage(refreshToken)`仅信任将来受保护内部来源输入，**不验证普通access、不登录、不证明refresh属于指定session／非OAuth或唯一holder**；测试合成普通token仍被新profile拒绝。新表`registry_bootstrap_v1`仅全新表初始化empty；加密初始refresh及随机op后事务内实际十一字段核对／sync，才stage成功。同一实例的一次易失lease在fallible work前消耗，pending完整保留初始cipher并先确认sync，才调用一次complete-bytes exchange；原语无fetch，完整EOF依赖可信seam，实际HTTP限制只在本地fixture验证。
+- **未知／成功均不开放：** 结果严格JSON／新profile ES256／精确元组proof／≤300秒及signed exp剩余>30秒，整套新access＋rotated refresh条件写入并核整行／sync／最终状态后只到`sealed_unreleased`，返回值凭据发布／授权／登记COMMIT flags恒false。超时／无效结果／在途终止不清pending、不重试／换session／回退普通access；显式本地隔离保留op／cipher，迟到结果不能覆盖。每次重建都不恢复dispatch lease，连staged也不自动继续；disabled不改原staged，恢复配置仍不续发。已有表缺行不seed，损坏／绑定不符拒绝或隔离；本地快照回退／独立当前头与恢复仍不提供。
+- **本轮缺陷→回归→修复：** 初版RB01–14全绿后的有界复查，发现新primitive对已isolated行直接return，前次sync ACK未知时第二次显式本地隔离仅内存读就正常返回，不能作新的持久确认；无凭据发布／重开，非已部署事故或旧custody缺陷。只追加RB15，原前24088bytes／SHA`619e1341abb84fbe9a7b694f1298d4b472121a59cbbbdbee675ff7f0b1dd65a0`保留；实际红14／1精确`ISOLATION_UNKNOWN_ACK_REPORTED_SETTLED_WITHOUT_RECONFIRMING_SYNC`。只补已isolated分支重新await sync／核同一完整行，**不UPDATE／新op／revision、不清halted、不重开或重试Auth／登记**，测试／fixture／launcher红绿逐字不变。修复与RB15同一独立提交交付，实际SHA见Git／PR7评论，[详细证据与指纹](services/memory-api/REGISTRY_BOOTSTRAP_LOCAL.md#bootstrap-isolation-ack-regression)可追溯。
+- **真实验证／不混计：** 六新MJS语法通过，新增RB15／发现数后重查test／launcher，修后只重查改变的实现。入口多参数／缺runner标记两负控均expected exit1／stdout空，suite未开始，单列不计通过。新suite三轮各完整一次：初版14／0／24265.052837ms／exit0；RB15未修14／1／23741.742436ms／exit1；最终**15／0／cancelled／skipped／todo，23773.698074ms／exit0**。三轮各cleanup=true、timed_out／output_overflow=false、stderr空、network_denials／unexpected_outbound／open_runtimes均0，各22次仅合成refresh。最终TAP6720bytes／SHA`a22b63c546e279b759beab22500d3abff6b969170e9fc472f394279f297a0af5`；六执行源hash保存于新说明，运行前后不变。旧RP16／RG12／V17／B／native／strict及exit2／G／H／D／R／N／P01–P12／恢复／CI不重跑、不累计。
+- **证据的限制：** 实际本地workerd／SQLite、12种三阶段SQL ABORT／AFTER FAIL／nonce与envelope改写，pending前sync／12并发拒绝／完整新集重建、超时／迟到／实际进程终止及已有表缺行均已验证；不是托管权威。RB12／15的sync故障是**真实sync成功之后测试外壳丢ACK**，不是真实磁盘／云复制失败；Node网络tripwire非OS沙箱，AEAD／本地计数不防恶意宿主／旧库回退。receipt不是当前登记／native或可靠停用确认，可靠停用仍须可信登记真正COMMIT且精确结算可确认，无固定全系统停止或提交耗时上界。
+- **依赖与保留：** 本轮准备阶段按原custody lock `npm ci --include=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org --fetch-retries=0`恢复34包／3秒／exit0；空私有npm配置／白名单环境／cache清理确认，四pins及八份manifest／lock不变，原9份自有生成证据逐字保全恢复，不是升级／供应商审计。旧policy／storage／custody／fixtures／driver／launcher／V01–17、registry-policy／RP及runner、SQL／Hook／RPC／adapter／strict witness与exit2／B／native／冻结报告／工作流不改；只新增独立本地外壳，不添加部署配置或旧runtime引用，不调用／安装Python。
+- **权限／Draft交付：** 同一固定分支独立提交／push，原[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)追加一次交付评论并回读、6977bytes原正文保留；实际SHA／评论以GitHub回读为准，不Ready／合并／部署、不直接main／force-push。无新公共源码／Supabase连接器或真实项目、配置／用户session／记忆／业务／JWT／JWKS／key／Secrets／日志／账单读取，无真实Auth登录／刷新、账号／Hook／ACL／Secret／资源／binding／费用／部署或CI动作；app开启不扩大授权。公开问询仍`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`，原PUBLIC／复制稿不改，不搜索／轮询／补发／换渠道、不派用户查帖，旧目录／Auth-health／两次CI／单次问询许可不续用。
+- **下一步／真实停点：** 下一本地优先收敛可信登记操作**同事务精确回执／COMMIT未知结算有界对账**，保持只在精确COMMIT可确认才可靠停用。真实控制认证／最小ACL、初始session来源与安全交接／唯一holder排除、Secret生命周期、所有旧入口／当前登记与原用户业务／发布接线、独立当前头／连续性／旧执行者排除／恢复仍未完成；sealed-unreleased不准直接发布或恢复。凡涉及真实账号／Hook／ACL／Secrets／部署、新数据资源费用或实质保证取舍，形成具体影响／验证／失败停点再集中取得决定，无须用户现在猜SQL／安全参数或找token。整个PI-1／PI-2、十一操作、单一伙伴／壁纸世界未因此验收。
+
+## 前置协议与密码学primitive检查点（c652f8b；以下历史及有效边界保留）
+
+> 当前检查点：已收敛[可信登记停用／初次交接协议及失败停点](services/memory-api/REGISTRY_GATEWAY_HANDOFF.md)，并新增新profile的独立本地密码学primitive与RP01–16，**16pass／0fail／exit0／292.443393ms、cleanup_confirmed=true**。只是纯内存合成签名／AEAD，**没有实现管理／交接／恢复API、新DO或真实接线**。旧实现与RG／V回归逐字保留，`LOCAL_SYNTHETIC_ONLY`／`REGISTRY_AUTHORITY_LOCAL_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。
+>
+> **用户最新纠正：整个项目（包括main）尚未部署、仍初始调试；保留现状继续正常开发，不整批回滚。** PR6系误点合并，不是技术验收／发布许可；下方历史对合并授权／阶段的表述不能覆盖本纠正。后续按具体缺陷→回归→修复提交追溯，不保证没有未知bug，不把合并或更多局部通过数当整体可靠。
+
+## 当前唯一工作单元：可信停用／初次交接协议与新profile密码学primitive（本地限定完成；原Draft PR7独立交付）
+
+- **有界范围／基线：** 当前固定分支`arena/07d7ea5f-alaxee-personal-intelligence`，父SHA`1069dd7e344cf267c28cab9c5c84484c7e726faf`、PR7 OPEN／Draft／base main；main最后核`d9e86795448bd8e58a1a87043acf71703ef8dd9a`。持续低风险委托及既定registry-authority本地许可内，先复核治理／现状／架构及registry SQL／RG06–12／旧custody和V13–17／adapter，限定协议、新primitive／测试／launcher及候选说明／custody README／本状态共七路径。初稿不冒称已验证；不实施生产控制／enrol／reset／恢复API或新存储schema。
+- **协议实际收敛：** 只有可信登记事务真正COMMIT且精确结果可确认才可报可靠停用；读先持共享锁则writer等待其结算，无固定停止时限。未知COMMIT保留op与预期前后像，不自动重试／重开／换元组或清pending；同事务操作回执／权威对账通道当前没有。初次普通session不能当新网关token，旧DO只会从已active合法旧集refresh，新空存储isolated/version0；首次提升前专用受保护交接及durable pending、结果未知跨进程保持与旧持有者排除尚未实现，不能用host seed／先refresh再seed绕过。实际激活／停用／Secret权限仍需具体方案与相应明确批准。
+- **本轮真实代码／不变项：** 新`credential-custody/registry-policy.mjs`固定registry profile／project_registry及独立binding，显式参数、静态公钥ES256／严格JSON及精确proof／任何client_id或旧proof拒绝、≤300秒，先验签再AES-GCM整套密封、AAD version／exp／绑定，输入在await前快照。只返回密码学事实或私人历史解封结果，没有授权／持久化／发布／网络／环境发现；RP16明确观察合法旧版本可重放，不冒称独立当前头／恢复。旧policy工具复用但源不改，旧DO／schema／storage／fixture／adapter／SQL／Hook／RPC、B／native／strict witness和exit2／所有旧测试／工作流／冻结报告不改，新模块未被旧runtime引用。新profile存储／sync／30秒余量／原业务与登记接线仍未做。
+- **实际验证／失败与依赖：** Node22.22.3已核，三新MJS语法检查通过；新受限`verify-registry-policy.mjs`完整仅一次RP01–16，**16pass／0fail／cancelled／skipped／todo、exit0／292.443393ms**，stderr空、network_attempts=0，cleanup_confirmed=true／timed_out与output_overflow=false。首次全绿是新primitive测试，不是本轮产品缺陷红绿或bootstrap修复。两项入口控制均预期exit1／stdout空／suite未开始，单列不计通过数。只按原custody lock `npm ci --omit=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org --fetch-retries=0`恢复jose6.2.17一包，dev依赖未装，空私有npm配置／白名单环境／临时cache清理确认，四包八manifest／lock逐字不变。只读错误路径`services/memory-api/identity/package.json`后按tracked核实际`contracts/identity`；交付guard误把gh放入测试env-i而CLI本地exit4、未取PR结果，改普通gh环境／仅解析器受限后PR7／6977bytes正文hash及workflow disabled_manually／runs2核对通过，原连接未改、无凭据显式读取／输出或账号动作；两者非产品红轮。未变RG12／10205.620053ms和V17／29406.91114ms等只复用原证据，G／V／RG／H／D／R／N／P01–P12／B／strict／恢复／CI均未重跑，不累计不同suite。
+- **缺陷与开发可追溯：** [有界索引](services/memory-api/REGISTRY_GATEWAY_HANDOFF.md#registry-defect-lineage)对应V13→9b6aff8（main d9及分支均含），V14／15→522e862、V16／17→a762307（分支含，main d9未含），以及1069独立SQL候选和仍开放bootstrap／控制回执／独立恢复依赖。原V01–V13前19714bytes／SHA-256`e87e9c68153e06aa0fb5741e5c70a6118554c29c52aa193784cc5aa14a42d353`在现测试中完整保留，V14–17不改；未整批回滚、改写历史或重复完成旧修复。
+- **交付／权限：** 同一固定分支独立提交／推送，原[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)评论交付且6977bytes原正文保留，实际SHA／评论以GitHub回读为准；不Ready／合并／部署、不直接main／force-push。无新增公开源／vendor讨论／连接器或真实项目、配置／session／记忆／业务／JWT／JWKS／key／Secrets／日志／账单读取，无真实Auth／PostgREST／HTTP／DO runtime／SQLite运行、账号／binding／Hook／ACL／资源／费用或CI动作。公开问询`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`和原PUBLIC／复制稿不动，不搜索／轮询／补发／换渠道、不派用户继续核对；已消费目录／Auth-health／两次CI／单次发帖许可不续用。
+- **下一步／真实停点：** 在同一目标内优先收口首次普通服务session→新proof的专用本地durable-pending交接与未知保持，不把新primitive当可用保管服务；真实控制认证／最小ACL／回执对账、Secret生命周期、全部旧入口／并行持有者排除、独立当前头与恢复仍未建立。任何真实账号／Hook／ACL／Secret／部署／新数据资源费用或实质保证取舍，集中给具体影响／验证／失败停点再取决定，当前无需用户猜参数／找token。原用户授权、B在途窗口、共享根≠独立根P01保持；整个PI-1／PI-2、十一操作与伙伴世界未因此验收。
+
+## 前置registry-authority SQL候选检查点（1069dd7；历史与有效证据保留）
+
+> 当前检查点：用户明确同意**不同于原B**的[可信登记网关独立本地候选](services/memory-api/REGISTRY_GATEWAY_CANDIDATE.md#registry-authority-decision)。新profile以本项目登记决定仅服务端持有的网关bearer访问／可靠停用，不再承诺平台服务账号封禁／登出同步撤销；用户原鉴权／撤权不放宽。独立SQL／Hook／前后gate已在新临时PG17.11验证，最终RG01–RG12 **12pass／0fail，exit0，10205.620053ms**；原B／native／strict witness／custody／旧断言逐字不动。**`LOCAL_SYNTHETIC_ONLY`／`REGISTRY_AUTHORITY_LOCAL_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`**，默认关闭、未接真实服务、未部署；公开问询的`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`继续有效。
+
+## 当前唯一工作单元：可信登记决定网关权限的独立本地候选（本地实现／验证完成；当前分支独立Draft交付）
+
+- **明确决定／有界Plan：** 用户在获知“只在平台封禁／登出服务账号不等于本项目停用”、可信管理入口未上线、无全系统固定停止上界及其余签发／交接／恢复门槛后，选择`gateway_registry_authority_local_candidate=approve_registry_authority_local_candidate`，skipped=false／customResponse=null。仅本地设计、实现与必要验证，保留用户原身份／权限／撤销、原B和旧断言，无真实接入／数据／凭据访问、部署、新云资源或付费。重读治理／现状／架构和相关SQL／harness／证据；核当前固定分支`arena/07d7ea5f-alaxee-personal-intelligence`、clean父SHA`e34f7804a70be897ae0da8fc82c0d8f7f7ff3365`、远端PR7 OPEN／Draft／base main，先形成五路径有界Plan再Act，不借单句“继续”放宽其他权限。
+- **实际实现／分离：** 新`sql/registry-gateway-fixture.sql`、`registry-gateway.test.mjs`、`verify-registry-gateway.mjs`及`REGISTRY_GATEWAY_CANDIDATE.md`，只另补本状态。新`supabase-auth-registry-read.v1-local-candidate`／`pi1_rgw_*_v1`、闭合`pi1_registry_gateway` proof和字面量project_registry；不安装原managed／native／B fixture，无auth或native投影schema。空登记／列默认disabled／isolated，受限Hook／executor只读、runtime无控制表读取／DML或旧ungated入口权限；没有生产登记／管理／reset／恢复API。复用原受限网关role只为调用未改的业务get/search，不是独立签发根或两候选可直接共存证明；旧adapter与custody未接新profile，不能把新proof当旧能力。
+- **可靠停用与不变项：** 新登记独立锁`(1446972231,2)`，共享取锁后读当前登记并持到COMMIT，写入排他取锁并强制epoch推进、禁止本地退回／DELETE／TRUNCATE。撤销先COMMIT则等待RPC拒绝／Hook不提升；读取先持锁则撤销必须等其真正结算，只有撤销实际COMMIT后才能说登记停用生效，无固定等待上界。JWT仍≤300秒／TTL60–300默认300、任何顶层client_id不提升／gate拒绝；入口及业务后重新核期限。未知登记COMMIT不能报告停用成功或自动恢复，具体可信交接／对账尚未实现。原用户Owner／Actor／Client／session／Grant／scope／purpose／destination／RLS与末尾复核保留；新语义不允许用网关主体冒充用户。
+- **实际验证／保留失败：** 原lock恢复生成依赖：PG15包、identity1包、adapter2包；直接测试入口控制最初因缺ajv而未到预期guard，组合命令在suite前停止，未产生产品红轮。只按原contract-validator lock补6包后原guard通过，未删DTO／Schema校验；八份manifest／lock逐字不改，禁lifecycle／audit／fund、空私有npm配置／白名单环境／cache清理确认，无升级。语法检查通过；初版完整12／0／exit0／10398.08391ms，审查后仅加强RG06的匹配新epoch、独立state／有效窗口反例，再完整一次**最终12pass／0fail／cancelled／skipped／todo，exit0／10205.620053ms**，不相加为24。两轮PG170011／TCP空／fsync与sync on，hook_connections／network_denials=0，cleanup_confirmed=true／timed_out与output_overflow=false。额外参数／缺runner标记两项入口控制均预期exit1、stdout空、PG未启动，不计安全通过数。
+- **证据的准确范围：** RG07／08实际观察两种登记锁排序、事务COMMIT／ROLLBACK与游标跨连接可见性；RG09业务锁等待中的用户session／Client／Grant撤销仍按原码拒绝；RG10末尾到期拒绝回滚；RG11明确观察最后检查后到期仍可COMMIT的允许窗口，不是严格直到COMMIT当前性或完成时限证明。完整三表binding基线[4,0,0]保留、authenticator行数为0。Hook事件及SET LOCAL claims均合成，无JWT签发／验签、真实Auth／PostgREST／HTTP／云端权威证据；本地tripwire不是OS沙箱，登记／AEAD／version不是物理复制、全损坏／恶意宿主或独立当前性／恢复证明。
+- **交付／权限：** 同一固定分支独立提交／推送，以原[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)评论交付，保留6977bytes原正文；精确新SHA／评论以GitHub回读为准。原B／native模型、strict witness及exit2、custody／policy／测试、旧SQL／Hook／RPC／adapter、PI-1.4–1.6／依赖lock／工作流／冻结报告均不改，旧G／V／H／D／R／N／P01–P12／恢复／CI不跑。只读确认原workflow仍disabled_manually，无第三次CI。无新增公共源／vendor讨论／账号／连接器／真实项目或配置／session／业务记忆／凭据／JWT／JWKS／Secrets／日志／账单访问，真实签发刷新／Hook启用／资源／费用／部署／CI触发0；不Ready／合并。原PUBLIC题文／复制稿与暂停记录不动，不查询／补发／换渠道，不要求用户继续核对。
+- **下一步／真实停点：** 在此新保证下先只读收敛可信登记停用／初次交接的最小协议与验收，不把本地SQL当已上线管理入口，不让用户猜SQL或安全参数。仍缺真实签发与普通登录兼容性／最小ACL／新profile严格验签和保管接线／Secret生命周期／真实PostgREST事务，以及独立当前头／旧执行者排除／恢复等；共享根仍不等于原P01。涉及真实账号／Hook／ACL／Secret／部署、新数据资源费用或进一步保证取舍，集中形成具体方案再取相应明确许可。原B的完整native／有效策略／最后检查来源仍未获得，不靠本新候选通过数追认；整个PI-1／PI-2、十一操作与伙伴世界均未因此验收。
+
+## 前置公开问询暂停检查点（e34f780；历史记录，暂停仍有效）
+
+> 当前检查点：用户反馈 **“无法确认”** 是否已有原讨论，已按约定[暂停手动发布](services/memory-api/MANAGED_GATEWAY_CAPABILITY_QUESTION.md#manual-capability-question-paused)，当前状态 **`MANUAL_HANDOFF_PAUSED_UNCONFIRMED`**。无需用户继续核对／补发／处理账号权限；原题文与公开复制稿保留但不构成当前发布许可。尚无用户讨论URL／发布回读／平台答复，原`BLOCKED_BY_GITHUB_INTEGRATION`／`CREATION_NOT_VERIFIED`保持，不推定原帖不存在／未发布。Agent不搜索／轮询／补发或换渠道，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变。**
+
+## 当前唯一工作单元：原通用能力问题的手动交接收口（用户无法确认原帖，手动发布已暂停）
+
+- **最新反馈／有界收口：** 用户仅回复“无法确认”，按前置“无法确认就先不发”的停点暂停这次公开询问路线，不再要求用户承担查帖／支持／控制台事项；不能据此推断其已经／尚未发布，也不扩大Agent查询或重发权限。本轮父提交`7873eadaa42954f5d18665d45e9883d09e3702fe`，Git clean、PR7 OPEN／Draft／base main已核；持续低风险委托仅覆盖更新本状态及原问询记录两Markdown、有限静态核对和同分支Draft交付。公开复制稿／原PUBLIC题文／实现／测试／依赖／工作流不改，无运行测试、新数据／账号／项目或vendor讨论API访问、创建／重试／轮询、费用／资源／部署／CI。下方手动选择和准备结果保留为前置记录，不是当前继续发布许可。
+
+- **明确选择／边界：** 用户在知悉账号身份公开、自动代发受拒、不保证得到答复后，选择`native_capability_manual_handoff=manual_check_and_publish_once`，skipped=false／customResponse=null。只由用户在自己的浏览器核对原题名：已有则交回链接，不新建；确认没有才在原supabase/supabase Discussions→Questions手动发一次；不确定就先不发。不是Agent再次创建／搜索／查询账号／换渠道或轮询的许可，不向用户转交SQL／安全参数，不附项目资料、配置、日志、截图或凭据。
+- **真实Git基线／有界Plan：** 同一固定分支`arena/07d7ea5f-alaxee-personal-intelligence`，远端与PR7仍为`a7623076dcac705b7fa5875a8cf3dd4d0948607e`／OPEN／Draft／base main。本地恢复现场最初为d9e8679指针＋五份已交付文件修改，缺当前分支remote-tracking；首个只读show-ref因该ref不存在exit128，随后仅fetch当前分支三提交历史。五文件逐字／摘要、整个暂存tree与原a762307完全相符后，安全快进本地指针并只跟踪同名远端；五文件不变、worktree恢复clean，无重复修复提交／推送。本单元从a762307形成三Markdown有界Plan后Act，不改变产品／阶段／架构或旧安全保证。
+- **实际复制交付：** 新`MANAGED_GATEWAY_CAPABILITY_QUESTION_PUBLIC.md`只提供通用官方仓库讨论入口和分开的标题／正文代码块；本记录追加用户选择／未确认状态，原问题PUBLIC标记仍唯一题文依据，PROJECT_STATE只前向补检查点。标题85bytes，正文3597bytes／SHA-256 `a4a0cf31e4ff1faa060917614944f08b47f3c639e99d7524d2fd407970d092c6`，title+NUL+body SHA-256 `6d341f3995eea647e9640e2a2ed6786e655eba4e841589936f8c23a3abb5ea0b`与原批准稿完全相同；复制稿3963bytes／SHA-256 `8da2d0a9b4802e4a1fb1c9da4545d5a101750ee31145dec2d194531394ab7373`，没有内部记录或仓库／PR链接进入复制块。
+- **实际核对／失败保留：** Node22.22.3只用于本地字节／Git检查，无安装／升级。首次提取多带标记分隔LF，86／3598bytes断言exit1；原问题9778bytes／SHA-256 `49d22518049826fe38940fcbca6f597c6e619e12e677aa852afeb6bc385ba273`未变，修正提取边界后原85／3597bytes及原两个SHA精确前置核对通过，未放宽断言或改题文。运行测试0、不重跑／累计V17／G／H／D／R／N／P01–P12／strict witness及exit2／B研究／恢复或CI；交付仅做三Markdown有限结构／链接／历史保留／UTF-8／LF／0644／增量隐私／Git核验，不用更多局部分数补权威来源。
+- **不变项／Draft交付：** 原custody／policy／SQL／Hook／RPC／适配器／native模型／PI-1.4–1.6／依赖lock／工作流／冻结报告均不改。没有本单元新增公开源码、vendor讨论API／账号／连接器或真实项目、配置／用户session／业务或记忆／JWT／JWKS／key／Secrets／日志／账单访问，无真实Auth／业务HTTP／端点探测／资源／binding／Hook启用／费用／部署／CI／自动发帖／重试／跟帖／轮询；已消费目录／Auth-health／CI／原自动发帖许可不续用。当前分支独立提交／推送，以原Draft PR7评论交付并保留6977bytes原正文，精确新SHA／评论以GitHub回读为准，不新建分支、不Ready／合并／部署。
+- **下一步／真正停点：** 当前不再等待或要求用户完成查帖／发布，也不自动查询／补发／换渠道；保留未知记录、原稿和已交付代码。只有具体可核验的能力依据或另行明确范围的新方案出现后，才可按相应边界提出后续动作；不把暂停当已获平台答复／能力否定，不靠更多同类模拟替代来源。原B允许窗口、登记generation／epoch锁、原业务、≤300秒／30秒、custody pending未知不回退／不重试、独立根P01差异及独立当前头／旧执行者排除／恢复门槛保持；真实接入、十一操作／整个PI-1／PI-2及伙伴世界均未因此验收。仅本次公开询问路线暂停，不删除记忆／封账号或取消既有低风险仓库委托。
+
+## 前置pending写入检查点（a762307，Draft PR7；已交付，原正文完整保留）
+
+> 当前检查点：前置完成写入保护已由`522e8628d94e40c3733817268d47da16c6e180e4`交付至[Draft PR7](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7)，OPEN／Draft／base main／同一固定分支。本轮继续修复[刷新发出前pending写入未核保留密文](services/memory-api/credential-custody/README.md#pending-stored-set-check)：V16／V17先实际15pass／2fail，补同步事务内完整基行核对后17／0，新两项刷新发出均0、原加密集完整隔离并跨重建保留。不是native来源或托管准入；**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**，不重试前次公开问询。
+
+## 当前唯一工作单元：刷新发出前pending转换的整行／旧完整加密集后置条件（本地修复完成；原Draft PR7追加独立提交）
+
+- **基线／计划／授权：** 当前固定分支`arena/07d7ea5f-alaxee-personal-intelligence`，父提交`522e8628d94e40c3733817268d47da16c6e180e4`，工作区原clean、远端HEAD一致、PR7 OPEN／Draft／base main；PR6 MERGED／main基线`d9e86795448bd8e58a1a87043acf71703ef8dd9a`保持。重读治理／架构／阶段／custody及真实Git／PR，依旧在低风险持续委托内先形成五路径有界Plan，再Act；不延长目录／Auth-health／两次CI／一次公开问询的已消费许可，不向用户转交安全参数判断。
+- **实际反例与区别：** 原pending UPDATE只核RETURNING version／op、sync后只比元数据，未核旧nonce／envelope。仅追加52行V16／V17，原V01–V15前23150bytes／SHA-256 `c7977c823d4e51a5de47083e23fa7c2d8b39dae50d1d43e3ad152ff11c2d0c3a`逐字保留；本地可信宿主装成功AFTER UPDATE故障，分别改一个nonce／envelope字符。旧代码确实向合成transport发出旧refresh，当时读得的完整pending行已损坏；合成503后同一损坏行／op／基础版本跨真正runtime重建保持、没有重试，两个诊断分支最后显式fail。这里没有JWT发布／服务实际轮换证据，更不是发现真实项目损坏或普通用户可装触发器；与前置完成写入反例分开。
+- **实际修复与拒绝语义：** 原短gate内以storage.transactionSync包原pending条件UPDATE／完整RETURNING消费及version／op断言，随后另SELECT实际唯一基行，slot／schema_version／state／version／binding／expires_at／nonce／envelope／op_id／reason必须逐项等于预期pending及保留的旧整套密文。同步不符就回滚该转换与触发器副作用，原错误处理再将原active完整集锁存isolated／credential_rejected；不发新／旧凭据，refresh发出0、重试0，后续取得和实际runtime终止／重建均拒绝。原sync仍在事务之后、dispatch之前，callback无新await／Auth I/O；真实不确定外部结果的既有pending保持不清、不回退，此次不是自助恢复。完成事务与整行保护逐字不动，300秒／30秒／client_id／AEAD／AAD／版本上限与登记epoch／B窗口不变。
+- **实际验证：** 新测试及实现node --check通过，未改的原受限launcher红绿各完整一次：先**V01–V17：15pass／2fail／exit1／27627.317315ms**，精确失败`CUSTODY_REFRESH_DISPATCHED_WITH_MISMATCHED_PERSISTED_NONCE`／`CUSTODY_REFRESH_DISPATCHED_WITH_MISMATCHED_PERSISTED_ENVELOPE`；只补pending同步事务／完整后置条件后**17pass／0fail／cancelled／skipped／todo，exit0／29406.91114ms**。两轮各自cleanup_confirmed=true、timed_out=false、network_denials／unexpected_outbound／open_runtimes=0；红轮31次、绿轮29次合成refresh，新两项从各1降到各0，不合计轮次／其他suite或称真实Auth次数。复用已装jose6.2.17／Miniflare4.20260730.0／workerd1.20260730.1／esbuild0.28.2和Node22.22.3，无安装／升级／lifecycle／audit／lock变更；文档交付不再跑runtime。
+- **范围／交付：** 仅custody.mjs、追加custody.test.mjs、README、候选§6.16与本状态五路径；policy／schema／fixture／driver／launcher、SQL／Hook／RPC／适配器、strict witness与exit2、B／native模型、PI-1.4–1.6／其他suite、依赖lock／工作流／冻结报告不改，G／H／D／R／N／P01–P12／恢复／CI不跑。原工作流fresh读为disabled_manually，未启用／dispatch。当前分支独立提交／推送，以原Draft PR7新评论交付并保留正文（6977bytes／SHA-256 `b23512a95489472ee36a51bcc29b87656d71f118a5acd94b80cd54c7606e0698`）；实际SHA／评论以GitHub回读为准，不新建／切换分支、不Ready／合并／部署。
+- **边界／下一停点：** 无新公开抓取、真实项目或连接器操作、真实配置／用户session／记忆／业务／凭据／JWT／JWKS／key／Secrets／日志／账单读取、Auth／PostgREST／业务HTTP／端点探测、云资源／binding／Hook启用／费用／CI或公开问询重试。这里只证明指定本地故障下事务内逻辑回滚／刷新前门槛，不证明物理磁盘／复制、全损坏或恶意宿主防护、独立当前性／反回滚／恢复；旧sync及真实准入停点保持。仍缺完整native资格／有效策略／真实最后检查权威来源、可信初次交接／最小ACL／Secret生命周期及独立当前头／旧执行者排除／恢复；不靠更多同类通过数替代这些证据，不要求用户现在猜配置／开Hook／找token，真实接入关闭、十一操作／整个PI-1／PI-2与伙伴世界均未因此验收。
+
+## 前置完成写入检查点（522e862，Draft PR7；已交付，完整完成事务保护保持）
+
+> 当前检查点：原[PR6](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/6)已按用户明确要求合并至main，合并提交`d9e86795448bd8e58a1a87043acf71703ef8dd9a`；用户通过Continue进入新固定分支`arena/07d7ea5f-alaxee-personal-intelligence`。本轮已修复[凭据完成写入只核元数据、漏核实际整套密文](services/memory-api/credential-custody/README.md#completion-stored-set-check)：V14／V15先实际13pass／2fail，补事务内整行后置条件后15／0。仅本地候选边界，不是修复native来源或托管准入；公开问询未证实发布成功且不重试，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
+
+## 当前唯一工作单元：刷新完成事务的实际基行／整套密文后置条件（本地修复完成；当前分支独立Draft交付）
+
+- **基线／授权：** 当前固定分支`arena/07d7ea5f-alaxee-personal-intelligence`从main合并提交`d9e86795448bd8e58a1a87043acf71703ef8dd9a`开始，preflight clean／当前分支无PR，远端PR6已MERGED，不沿用旧分支／OPEN-Draft状态。用户持续委托覆盖公开／本地低风险开发与必要回归；不续用已消费的目录／Auth-health／两次CI或一次问询许可。先只读治理／现状／custody代码与旧结果，发现transactionSync仅核完成UPDATE的RETURNING version、后续只比元数据，未核实际nonce／envelope；自主形成五路径限定Plan后实施，不让用户判断SQL细节。
+- **实际反例：** 只追加V14（nonce）／V15（envelope），原custody.test.mjs前19714bytes／V01–V13逐字保留，SHA-256 `e87e9c68153e06aa0fb5741e5c70a6118554c29c52aa193784cc5aa14a42d353`。可信本地测试宿主安装AFTER UPDATE故障，语句成功且state/version/binding/exp等元数据不变，却改写新密文的一个字符。旧实现实际返回新JWT，持久新集不能解封，真正终止／重建runtime后才隔离；两个诊断分支均显式fail，不是跨重启继续发布的V13反例，也非发现真实项目损坏／外部用户可安装触发器。
+- **实际修复：** 仅在原storage.transactionSync callback内、UPDATE／完整RETURNING消费之后另SELECT实际基行，唯一行的slot／schema_version／state／version／binding／expires_at／nonce／envelope／op_id／reason逐项等于本次新集预期才可退出事务。不符同步抛错回滚完成更新及触发器副作用，原pending／op／基础version（本反例为1）／binding／旧完整加密集精确保持；不发新JWT、不回退旧access、不重复refresh。原activated→sync→发布前检查顺序、短gate内无Auth I/O／新await、300秒／client_id／加密／AAD／schema／版本上限等不动；读回不冒称物理复制／全损坏防护／恶意宿主安全或native权威来源。
+- **实际验证：** 新测试及实现node --check通过。先仅追加测试、未改实现，原launcher完整一次为**13pass／2fail／exit1／25174.178965ms**，精确失败`CUSTODY_COMPLETION_PUBLISHED_WITH_MISMATCHED_PERSISTED_NONCE`／`CUSTODY_COMPLETION_PUBLISHED_WITH_MISMATCHED_PERSISTED_ENVELOPE`；只补事务内整行核后完整一次为**V01–V15：15pass／0fail／cancelled／skipped／todo，exit0／25779.60188ms**。两轮均cleanup_confirmed=true／timed_out=false／network_denials=0／unexpected_outbound=0／open_runtimes=0，各29次合成refresh，不累计轮次／其他套件，不是29项安全通过或真实Auth。新checkout依赖缺失，仅原lock npm ci禁scripts／audit／fund恢复34包，空私有npm配置／cache清理确认、原manifest／lock逐字不变，无升级；误读不存在的custody/.gitignore后改读父／根规则、未重试错误路径。
+- **范围／交付：** 只改custody.mjs、追加custody.test.mjs、其README、候选§6.15与本状态五路径；policy／storage／fixture／driver／launcher、旧SQL／Hook／RPC／适配器／strict witness与exit2／B／native模型／PI-1.4–1.6／其他套件／依赖lock／工作流／冻结报告不改；G／H／D／R／N／P01–P12／恢复／CI不跑，未因文档再跑已通过V。无真实Auth／JWT／PostgREST／业务HTTP／项目或连接器操作、真实配置／用户session／记忆／业务／凭据／Secrets／日志／账单读取、云资源／binding／Hook／费用／部署／问询重试／Ready／合并。当前分支独立提交／推送并新建Draft PR→main，基线为已合并PR6而非未合并父PR；实际SHA／PR以GitHub回读为准，不改旧PR6正文或评论充作新交付。
+- **下一停点：** 此局部修复不能补完整native资格／有效策略／实际最后检查来源、真实初次交接／最小ACL／Secret生命周期、独立当前头／旧执行者排除／恢复等未建立证据。原B仅本地不同保证、登记锁／generation／epoch与原业务、300秒、custody pending不等于全局撤销、共享根不等于独立根P01等边界保持。无须用户现在猜配置／开Hook或找token；保持真实接入关闭，十一操作／整个PI-1／PI-2与伙伴世界均未因此验收。
+
+## 前置单次公开问询尝试检查点（21df39c，PR6合并前历史；权限拒绝／未证实成功保持）
+
 > 当前检查点：用户已明确批准[一次原题文公开能力询问](services/memory-api/MANAGED_GATEWAY_CAPABILITY_QUESTION.md#capability-question-dispatch-record)，但唯一一次创建调用被GitHub拒绝：**`Resource not accessible by integration`／exit1，未返回讨论ID／URL，`BLOCKED_BY_GITHUB_INTEGRATION`／`CREATION_NOT_VERIFIED`**。没有可验证的发帖成功，不能说已发出／等待平台答复；未重试、换渠道、自动轮询或扩大项目权限。当前阻塞是Arena GitHub集成的对方仓库发布权限，不是用户需猜技术参数，亦非平台native能力答案；要恢复代发须先处理GitHub连接／授权并确认原帖，重连不保证第三方仓库权限。真实接入仍关闭，**`LOCAL_SYNTHETIC_ONLY`／`HOSTED_ADMISSION_NOT_ESTABLISHED`不变**。
 
 ## 当前唯一工作单元：已批准的单次公开能力询问发布尝试（已记录权限拒绝；未证实发布成功）

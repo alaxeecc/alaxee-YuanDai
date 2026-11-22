@@ -1,0 +1,25 @@
+{
+  "model_id": "bge-small-zh-v1.5-int8@15b717c3",
+  "upstream_model": "BAAI/bge-small-zh-v1.5 (MIT)",
+  "dims": 512,
+  "max_tokens": 512,
+  "pooling": "cls",
+  "normalize": "l2",
+  "tokenizer": { "type": "bert-wordpiece", "lowercase": false, "strip_accents": false, "handle_chinese_chars": true, "unk": "[UNK]", "cls": "[CLS]", "sep": "[SEP]" },
+  "files": {
+    "onnx/model_quantized.onnx": { "sha256": "15b717c382bcb518ba457b93ea6850ede7f4f1cd8937454aa06972366cd19bcc", "bytes": 24010842 },
+    "vocab.txt": { "sha256": "45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c", "bytes": 109540 }
+  },
+  "source": {
+    "kind": "npm-tarball",
+    "package": "dsh-code-search",
+    "version": "0.1.0",
+    "url": "https://registry.npmjs.org/dsh-code-search/-/dsh-code-search-0.1.0.tgz",
+    "integrity": "sha512-Fkm7VvWRSkBJjhXKjUuL83D2PHI0yQpEbnGVBRBH6UmJ+EM5IHglKY8WsxGAsrKwKPxS/xrhBJXE/mUrKs+AfA==",
+    "paths": {
+      "onnx/model_quantized.onnx": "package/models/bge-small-zh-v1.5/onnx/model_quantized.onnx",
+      "vocab.txt": "package/models/bge-small-zh-v1.5/vocab.txt"
+    },
+    "note": "Third-party MIT repackaging of the int8 ONNX export; only these two files are extracted as DATA (its JavaScript is never installed or run). Not compared against an official Hugging Face file (unreachable from the build sandbox). Official files of the same export may be placed with get-model.mjs --from <dir>; they are accepted only if they hash exactly as above."
+  }
+}

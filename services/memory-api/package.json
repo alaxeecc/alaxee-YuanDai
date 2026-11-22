@@ -7,7 +7,8 @@
   "engines": { "node": ">=22.0.0" },
   "scripts": {
     "test": "node --test --test-reporter=tap --test-timeout=10000 rpc-backend.test.mjs",
-    "test:sql": "node verify-sql.mjs"
+    "test:sql": "node verify-sql.mjs",
+    "test:sql-http": "node verify-sql.mjs rpc-http-sql.test.mjs"
   },
   "dependencies": {
     "@supabase/postgrest-js": "2.119.0"
