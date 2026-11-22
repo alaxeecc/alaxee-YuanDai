@@ -231,3 +231,31 @@ def test_ping_version_and_shutdown(env, monkeypatch):
     assert c.post("/api/shutdown", headers={"X-Yuandai": "1"}).json()["ok"] is True
     assert c.app.state.uvicorn_server.should_exit is True
     assert c.post("/api/shutdown", headers={"X-Yuandai": "1", "Origin": "https://evil.example"}).status_code == 403
+
+
+def test_restart_requires_launcher(env, monkeypatch):
+    c = env["client"]
+    assert c.post("/api/restart").status_code == 403
+    assert c.post("/api/restart", headers={"X-Yuandai": "1"}).status_code == 409   # 不是启动器运行的
+
+    class FakeServer:
+        should_exit = False
+    c.app.state.uvicorn_server = FakeServer()
+    monkeypatch.setenv("YUANDAI_LAUNCHER", "1")
+    assert c.get("/api/ping").json()["can_restart"] is True
+    assert c.post("/api/restart", headers={"X-Yuandai": "1"}).json()["ok"] is True
+    import yuandai.server as srv
+    assert c.app.state.exit_code == srv.RESTART_CODE and c.app.state.uvicorn_server.should_exit
+
+
+def test_find_old_instance_pid_on_windows(monkeypatch):
+    import subprocess as sp
+    import yuandai.server as srv
+    out = ("活动连接\n\n  协议  本地地址          外部地址        状态           PID\n"
+           "  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       1100\n"
+           "  TCP    127.0.0.1:8765         0.0.0.0:0              侦听            4321\n"
+           "  TCP    127.0.0.1:8765         127.0.0.1:51000        ESTABLISHED     4321\n")
+    monkeypatch.setattr(srv.sys, "platform", "win32")
+    monkeypatch.setattr(sp, "run", lambda *a, **k: sp.CompletedProcess(a, 0, stdout=out))
+    assert srv._listening_pid(8765) == 4321
+    assert srv._listening_pid(9999) is None

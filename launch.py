@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent
 VENV = ROOT / ".venv"
 REQUIREMENTS = ROOT / "requirements.txt"
 STAMP = VENV / ".yuandai-requirements.sha256"
+RESTART_CODE = 75   # 远黛请求重启（网页上点了“立即重启”）时的退出码，和 yuandai/server.py 一致
 
 
 def venv_python() -> Path:
@@ -36,7 +37,7 @@ def install_requirements(py: Path) -> bool:
             "--timeout", "20", "--retries", "2", "-r", str(REQUIREMENTS)]
     for i, (name, url) in enumerate(PACKAGE_INDEXES):
         print()
-        print(f"正在安装远黛需要的组件（约 6 MB，来源：{name}）。下面会显示下载进度：", flush=True)
+        print(f"正在安装远黛需要的组件（约 15 MB，来源：{name}）。下面会显示下载进度：", flush=True)
         cmd = base + (["--index-url", url] if url else [])
         if subprocess.run(cmd).returncode == 0:
             print("组件安装完成。", flush=True)
@@ -64,22 +65,29 @@ def main() -> int:
                 print("Linux 上可能需要先安装：sudo apt install python3-venv")
             return 1
 
-    digest = hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()
-    if not STAMP.exists() or STAMP.read_text(encoding="utf-8").strip() != digest:
-        if not install_requirements(py):
-            print()
-            print("依赖安装失败：官方源和备用镜像都连不上。")
-            print("请检查网络后重新双击启动。如果你用 Clash 等代理软件，请开启 TUN 模式")
-            print("（只开“系统代理”时，命令行程序可能不走代理）；或者换个节点再试。")
-            print("如果还是不行，把上面的文字复制给远黛的开发者。")
-            return 1
-        STAMP.write_text(digest, encoding="utf-8")
-
     os.chdir(ROOT)
-    try:
-        return subprocess.call([str(py), "-m", "yuandai", *sys.argv[1:]])
-    except KeyboardInterrupt:
-        return 0
+    env = {**os.environ, "YUANDAI_LAUNCHER": "1"}
+    while True:
+        # 每次（包括网页上点“立即重启”之后）都检查依赖：更新后需要的新组件会自动装上
+        digest = hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()
+        if not STAMP.exists() or STAMP.read_text(encoding="utf-8").strip() != digest:
+            if not install_requirements(py):
+                print()
+                print("依赖安装失败：官方源和备用镜像都连不上。")
+                print("请检查网络后重新双击启动。如果你用 Clash 等代理软件，请开启 TUN 模式并选“规则”模式")
+                print("（只开“系统代理”时，命令行程序可能不走代理；“全局”模式下国内镜像可能连不上）；或者换个节点再试。")
+                print("如果还是不行，把上面的文字复制给远黛的开发者。")
+                return 1
+            STAMP.write_text(digest, encoding="utf-8")
+        try:
+            code = subprocess.call([str(py), "-m", "yuandai", *sys.argv[1:]], env=env)
+        except KeyboardInterrupt:
+            return 0
+        if code != RESTART_CODE:
+            return code
+        print()
+        print("正在重启远黛（加载更新后的版本）……", flush=True)
+        env["YUANDAI_NO_BROWSER"] = "1"   # 网页会自己刷新，不用再开一个浏览器标签
 
 
 if __name__ == "__main__":

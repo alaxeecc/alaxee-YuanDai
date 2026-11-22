@@ -711,10 +711,40 @@ $("#mcp-reload").addEventListener("click", (e) => mcpAction("/api/mcp/reload", {
 async function checkStale() {
   try {
     const r = await api("/api/ping");
-    $("#stale-banner").hidden = !!r.version && !r.stale;
+    const stale = !r.version || r.stale;
+    $("#stale-banner").hidden = !stale;
+    if (!stale) return;
+    $("#stale-restart").hidden = !r.can_restart;
+    $("#stale-how").textContent = r.can_restart
+      ? "点下面的按钮重启一下就好（大约几秒，对话记录不会丢）。"
+      : "请关掉所有远黛的黑色窗口，再双击“启动远黛.bat”重新打开（新版本会自动关掉旧的）。";
   } catch (_) { /* 后台关了：不提示 */ }
 }
 window.addEventListener("focus", checkStale);
+
+$("#stale-restart").addEventListener("click", async () => {
+  const btn = $("#stale-restart");
+  btn.disabled = true; btn.textContent = "正在重启…";
+  try {
+    const r = await fetch("/api/restart", { method: "POST", headers: { "X-Yuandai": "1" } });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      throw new Error(d.detail || `重启失败（${r.status}）`);
+    }
+  } catch (e) {
+    toast(e.message, true); btn.disabled = false; btn.textContent = "立即重启远黛"; return;
+  }
+  // 等新版本起来再刷新页面（第一次需要安装新组件时可能要一两分钟）
+  for (let i = 0; i < 240; i++) {
+    await new Promise((res) => setTimeout(res, 1000));
+    try {
+      const p = await (await fetch("/api/ping", { cache: "no-store" })).json();
+      if (p.version && !p.stale) { location.reload(); return; }
+    } catch (_) { /* 还在重启 */ }
+    if (i === 8) btn.textContent = "正在重启…（如果在安装新组件，可能要一两分钟）";
+  }
+  btn.textContent = "重启时间太长了，请看一下远黛的黑色窗口";
+});
 
 (async () => {
   checkStale();

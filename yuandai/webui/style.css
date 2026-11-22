@@ -222,6 +222,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .stale-banner { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 50; max-width: 92vw;
   background: var(--danger); color: #fff; border-radius: 12px; padding: 12px 18px; box-shadow: var(--shadow);
   display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.stale-btn { align-self: flex-start; margin-top: 8px; background: #fff; color: var(--danger); font-weight: 600; padding: 6px 14px; border-radius: 10px; }
 
 /* ---------- 模型列表 / 切换 ---------- */
 .chat-top { padding: 12px 24px 0; display: flex; justify-content: center; }

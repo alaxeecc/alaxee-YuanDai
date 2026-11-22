@@ -50,11 +50,21 @@ def code_version() -> str:
     for f in sorted(pkg.rglob("*")):
         if f.is_file() and f.suffix in (".py", ".html", ".js", ".css") and "__pycache__" not in f.parts:
             h.update(f.relative_to(pkg).as_posix().encode())
-            try:
-                h.update(f.read_bytes())
-            except OSError:
-                pass
+            h.update(_read_stable(f))
     return h.hexdigest()[:12]
+
+
+def _read_stable(f: Path) -> bytes:
+    """读文件内容；偶尔被杀毒软件等短暂占用时重试，避免误报“版本过期”。"""
+    for _ in range(3):
+        try:
+            return f.read_bytes()
+        except OSError:
+            time.sleep(0.05)
+    return b"?"
+
+
+RESTART_CODE = 75   # 和 launch.py 一致：退出码为它时，启动器会重新启动远黛
 
 
 # 这个进程启动时加载的程序版本；之后磁盘上的文件变了（例如拉取了更新）就能发现
@@ -294,8 +304,25 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.get("/api/ping")
     def ping():
-        # stale=True：程序文件已经更新，但这个后台还是旧的，需要关掉重开
-        return {"app": "yuandai", "version": RUNNING_VERSION, "stale": code_version() != RUNNING_VERSION}
+        # stale=True：程序文件已经更新，但这个后台还是旧的，需要重启
+        return {"app": "yuandai", "version": RUNNING_VERSION, "stale": code_version() != RUNNING_VERSION,
+                "pid": os.getpid(), "can_restart": _can_restart()}
+
+    def _can_restart() -> bool:
+        return getattr(app.state, "uvicorn_server", None) is not None and os.environ.get("YUANDAI_LAUNCHER") == "1"
+
+    @app.post("/api/restart")
+    def restart(request: Request):
+        """网页上点“立即重启”：退出并让启动器（launch.py）用更新后的程序重新启动，地址不变。"""
+        if request.headers.get("x-yuandai") != "1":
+            raise HTTPException(403, "缺少请求头")
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完再重启")
+        if not _can_restart():
+            raise HTTPException(409, "这个远黛不是双击启动的，请关掉窗口后重新打开")
+        app.state.exit_code = RESTART_CODE
+        app.state.uvicorn_server.should_exit = True
+        return {"ok": True}
 
     @app.post("/api/shutdown")
     def shutdown(request: Request):
@@ -614,15 +641,62 @@ def _is_yuandai(port: int) -> bool:
     return _ping(port) is not None
 
 
-def _replace_old(host: str, port: int) -> bool:
-    """请旧版远黛退出并等端口空出来。旧版本没有这个功能时返回 False。"""
+def _listening_pid(port: int) -> int | None:
+    """找出在本机这个端口上监听的进程号（给不会自己退出的旧版远黛用）。"""
+    try:
+        if sys.platform == "win32":
+            out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True,
+                                 timeout=10, errors="replace").stdout
+            for line in out.splitlines():
+                cols = line.split()
+                # 例：TCP  127.0.0.1:8765  0.0.0.0:0  LISTENING  12345（状态词可能被翻译，所以不比较它）
+                if len(cols) >= 5 and cols[1] in (f"127.0.0.1:{port}", f"0.0.0.0:{port}") \
+                        and cols[2] in ("0.0.0.0:0", "*:*") and cols[-1].isdigit():
+                    return int(cols[-1])
+            return None
+        try:   # macOS 和大多数 Linux
+            out = subprocess.run(["lsof", "-t", f"-iTCP:{port}", "-sTCP:LISTEN"], capture_output=True,
+                                 text=True, timeout=10).stdout.split()
+            if out and out[0].isdigit():
+                return int(out[0])
+        except FileNotFoundError:
+            pass
+        out = subprocess.run(["ss", "-ltnpH", f"sport = :{port}"], capture_output=True, text=True, timeout=10).stdout
+        m = re.search(r"pid=(\d+)", out)
+        return int(m.group(1)) if m else None
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def _kill(pid: int) -> None:
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=10)
+        else:
+            os.kill(pid, 15)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _replace_old(host: str, port: int, info: dict) -> bool:
+    """让还开着的旧版远黛退出，并等端口空出来。
+
+    新一些的版本会响应 /api/shutdown；更早的版本没有这个功能，就按端口找到它的进程结束掉
+    （前面已经通过 /api/ping 确认这个端口上确实是远黛）。
+    """
+    asked = False
     try:
         r = httpx.post(f"http://127.0.0.1:{port}/api/shutdown", headers={"X-Yuandai": "1"}, timeout=2)
-        if r.status_code != 200:
-            return False
+        asked = r.status_code == 200
     except Exception:  # noqa: BLE001
-        return False
-    for _ in range(50):
+        pass
+    if not asked:
+        pid = info.get("pid") if isinstance(info.get("pid"), int) else _listening_pid(port)
+        if not pid or pid == os.getpid():
+            return False
+        _kill(pid)
+    for _ in range(80):
         if _port_free(host, port):
             return True
         time.sleep(0.1)
@@ -641,6 +715,8 @@ def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True,
           allow_any_host: bool = False) -> None:
     import uvicorn
 
+    if os.environ.get("YUANDAI_NO_BROWSER") == "1":
+        open_browser = False
     chosen = port
     old_left: list[int] = []
     for candidate in range(port, port + 20):
@@ -656,8 +732,8 @@ def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True,
             if open_browser:
                 webbrowser.open(url)
             return
-        # 开着的是旧版本：请它退出，用新版本替换；太旧的版本没有这个功能，只能换个端口并提醒
-        if _replace_old(host, candidate):
+        # 开着的是旧版本：让它退出，用新版本替换；实在关不掉才换个端口并提醒
+        if _replace_old(host, candidate, info):
             print("  已关闭旧版本的远黛，换成新版本。")
             chosen = candidate
             break
@@ -677,3 +753,5 @@ def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True,
     server = uvicorn.Server(uvicorn.Config(app, host=host, port=chosen, log_level="warning"))
     app.state.uvicorn_server = server
     server.run()
+    if getattr(app.state, "exit_code", 0) == RESTART_CODE:
+        sys.exit(RESTART_CODE)
