@@ -1,5 +1,13 @@
 # ALAXEE Personal Intelligence（PI）仓库调查报告
 
+> **阅读前请注意（2026-11-22 迁移时补注，仅供参考）：** 本报告写于 PR #7 合并、两个仓库合并之前，原是用户本地远黛仓库中未提交的文件，正文按原样保留。以下内容已过时：
+> - PR #7 已于 2026-11-22 合并进 main（合并提交 `64c861424f7a024fcfb7d6105cbb0fb0005617b8`），不再是 Draft。
+> - PI 已并入本仓库的 [`memory/`](../memory/README.md) 目录；文中的 PI 路径（如 `docs/architecture/…`、`services/memory-api/…`）现在都在 `memory/` 之下。
+> - 远黛 × PI 契约现在只有一份，位于 [`docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md`](architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md)。
+> - PR 列表、分支和 SHA 是写作当时的快照，以 GitHub 和 `memory/PROJECT_STATE.md` 为准。
+>
+> 文中对 PI 实现状态的判断未经本次迁移重新核对；做架构决定时请以当前代码和测试为准。
+
 > **日期：** 2026-11-22
 > **调查方式：** 只读深查（clone @ `main` / `d9e8679`，另取 PR #7 分支 `arena/07d7ea5f` @ `5cc5367`、PR #4 元数据）
 > **目的：** 为 YuanDai（远黛）与 PI 的双项目架构设计提供事实基线
