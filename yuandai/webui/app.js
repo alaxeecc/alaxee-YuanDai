@@ -835,8 +835,10 @@ function evalResultRow(r) {
   const meta = el("div", "m-meta");
   const [label, cls] = r.passed ? ["通过", "ok"] : r.model_error ? ["模型调用出错", "warn"] : ["没通过", "neg"];
   meta.append(el("span", "badge " + cls, label), el("span", "", r.category), el("span", "", `${r.seconds} 秒`));
+  if (r.retried) meta.append(el("span", "", "被限流后补做"));
   body.append(meta);
   if (!r.passed && r.failed && r.failed.length) body.append(el("div", "hint err", r.failed.join("；")));
+  if (!r.passed && r.answer) body.append(el("div", "hint eval-answer", "远黛的回答：" + r.answer));
   card.append(body);
   return card;
 }
@@ -857,8 +859,8 @@ function renderEvalStatus(st) {
   } else if (st.error) {
     $("#eval-progress").textContent = "评估出错：" + st.error;
   } else {
-    let t = done ? `完成：通过 ${passed}/${done}` : "没有完成任何任务";
-    if (modelErrors) t += `（其中 ${modelErrors} 个是模型调用出错，不代表远黛的能力）`;
+    let t = done ? `完成：通过 ${passed}/${done - modelErrors}` : "没有完成任何任务";
+    if (modelErrors) t += `（另有 ${modelErrors} 个是模型调用出错，不算进成绩）`;
     else if (done < st.total && !st.aborted) t += `（停止时还有 ${st.total - done} 个没做）`;
     $("#eval-progress").textContent = t;
   }
@@ -883,7 +885,7 @@ async function loadEvals() {
     const s = rep.summary || {};
     const row = el("div", "memory");
     const body = el("div", "m-body");
-    body.append(el("div", "m-content", `通过 ${s.passed}/${s.total}（${Math.round((s.rate || 0) * 100)}%）· ${rep.model}`
+    body.append(el("div", "m-content", `通过 ${s.passed}/${s.valid ?? s.total}（${Math.round((s.rate || 0) * 100)}%）· ${rep.model}`
       + (s.model_errors ? ` · ${s.model_errors} 个模型调用出错` : "")));
     const meta = el("div", "m-meta");
     meta.append(el("span", "", fmtTime(rep.started)), el("span", "", `模型调用 ${s.model_calls} 次`), el("span", "", `${s.seconds} 秒`),

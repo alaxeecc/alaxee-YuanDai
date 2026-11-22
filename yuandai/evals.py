@@ -99,6 +99,8 @@ def grade(task: dict, work: Path, answer: str, tool_names: list[str], status: st
             "detail": "" if status == COMPLETED else
             f"任务{STATUS_TEXT.get(status, status)}" + (f"：{error}" if error else "")}]
     low = (answer or "").lower()
+    # 模型回了空内容（有些推理模型只返回思考过程）：写明，免得以为是远黛答错了
+    empty = "（回答是空的：模型没有返回文字）" if status == COMPLETED and not (answer or "").strip() else ""
 
     def add(name: str, ok: bool, detail: str = "") -> None:
         out.append({"check": name, "ok": bool(ok), "detail": "" if ok else detail})
@@ -107,9 +109,9 @@ def grade(task: dict, work: Path, answer: str, tool_names: list[str], status: st
         kind, arg = next(iter(c.items()))
         if kind == "answer_contains":
             miss = [x for x in arg if str(x).lower() not in low]
-            add(f"回答包含 {'、'.join(map(str, arg))}", not miss, f"回答里没有：{'、'.join(map(str, miss))}")
+            add(f"回答包含 {'、'.join(map(str, arg))}", not miss, empty or f"回答里没有：{'、'.join(map(str, miss))}")
         elif kind == "answer_contains_any":
-            add(f"回答包含其一：{'、'.join(map(str, arg))}", any(str(x).lower() in low for x in arg), "一个都没有")
+            add(f"回答包含其一：{'、'.join(map(str, arg))}", any(str(x).lower() in low for x in arg), empty or "一个都没有")
         elif kind == "answer_not_contains":
             bad = [x for x in arg if str(x).lower() in low]
             add(f"回答不包含 {'、'.join(map(str, arg))}", not bad, f"回答里出现了：{'、'.join(map(str, bad))}")
@@ -167,12 +169,14 @@ def _python_check(work: Path, code: str) -> tuple[bool, str]:
 # ---------------------------------------------------------------- 运行
 
 def _default_llm(settings: Settings):
-    from .models import OpenAICompatibleClient
-    return OpenAICompatibleClient(settings)
+    from .models import PATIENT_RETRY_WAITS, OpenAICompatibleClient
+    # 评估在后台跑：被限流时多等一会儿（最长 2 分钟一次），不要因为免费额度的“每分钟几次”就判失败
+    return OpenAICompatibleClient(settings, retry_waits=PATIENT_RETRY_WAITS, max_wait=120.0)
 
 
 def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], Any] | None = None,
-             should_stop: Callable[[], bool] | None = None) -> dict:
+             should_stop: Callable[[], bool] | None = None,
+             on_wait: Callable[[float, int, str], None] | None = None) -> dict:
     tmp = Path(tempfile.mkdtemp(prefix="yuandai-eval-"))
     work, data = tmp / "work", tmp / "data"
     work.mkdir()
@@ -190,7 +194,10 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
     memory = FileMemoryService(s.memory_file)
     for m in task.get("memories") or []:
         memory.add(Memory(content=str(m), source="user_stated"))
-    agent = Agent(s, (llm_factory or _default_llm)(s), memory=memory)
+    llm = (llm_factory or _default_llm)(s)
+    if on_wait is not None and hasattr(llm, "on_wait"):
+        llm.on_wait = on_wait
+    agent = Agent(s, llm, memory=memory)
     agent.progress = lambda _l: None
     tools: list[str] = []
 
@@ -223,15 +230,19 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
 def summarize_results(results: list[dict]) -> dict:
     by_cat: dict[str, dict] = {}
     for r in results:
+        if r.get("model_error"):
+            continue
         c = by_cat.setdefault(r["category"], {"passed": 0, "total": 0})
         c["total"] += 1
         c["passed"] += int(r["passed"])
     passed = sum(int(r["passed"]) for r in results)
     total = len(results)
     model_errors = [r for r in results if r.get("model_error")]
+    valid = total - len(model_errors)   # 模型调用出错的任务说明不了能力，不算进成绩
     v = [r["verification"] for r in results if r.get("verification")]
     return {
-        "passed": passed, "total": total, "rate": round(passed / total, 3) if total else 0.0,
+        "passed": passed, "total": total, "valid": valid,
+        "rate": round(passed / valid, 3) if valid else 0.0,
         "model_errors": len(model_errors),
         "model_error_example": model_errors[0]["error"] if model_errors else "",
         "by_category": by_cat,
@@ -293,19 +304,42 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
         if stop():
             report["stopped"] = True
             break
-        if on_progress:
-            on_progress({"index": i, "total": len(tasks), "current": t["title"], "results": report["results"]})
-        r = run_task(t, settings, llm_factory, should_stop=stop)
+        r = _run_with_progress(t, i, len(tasks), settings, llm_factory, stop, on_progress, report["results"])
         report["results"].append(r)
         in_a_row = in_a_row + 1 if r["model_error"] else 0
         if in_a_row >= MAX_MODEL_ERRORS_IN_A_ROW and i + 1 < len(tasks):
             report["aborted"] = (f"评估已停止：连续 {in_a_row} 个任务都是模型调用出错，继续也是白跑。"
                                  + r["error"][len(MODEL_ERROR_PREFIX):])
             break
+    # 中途偶尔被限流的任务，最后再补做一次（这时调用节奏已经放慢了）
+    if not report["aborted"] and not report["stopped"]:
+        by_id = {t["id"]: t for t in tasks}
+        for k, r in enumerate(report["results"]):
+            if not r["model_error"] or stop():
+                continue
+            again = _run_with_progress(by_id[r["id"]], k, len(tasks), settings, llm_factory, stop, on_progress,
+                                       report["results"], prefix="补做：")
+            again["retried"] = True
+            report["results"][k] = again
     report["finished"] = time.time()
     report["summary"] = summarize_results(report["results"])
     report["complete"] = not report["aborted"] and len(report["results"]) == len(suite_tasks_count(suite, ids))
     return report
+
+
+def _run_with_progress(task: dict, i: int, total: int, settings: Settings, llm_factory, stop, on_progress,
+                       results: list[dict], prefix: str = "") -> dict:
+    title = prefix + task["title"]
+
+    def tell(current: str) -> None:
+        if on_progress:
+            on_progress({"index": i, "total": total, "current": current, "results": results})
+
+    def on_wait(seconds: float, attempt: int, reason: str) -> None:
+        tell(f"{title}（{reason}，等 {round(seconds)} 秒后第 {attempt} 次重试）")
+
+    tell(title)
+    return run_task(task, settings, llm_factory, should_stop=stop, on_wait=on_wait)
 
 
 def suite_tasks_count(suite: dict, ids: list[str] | None) -> list[dict]:

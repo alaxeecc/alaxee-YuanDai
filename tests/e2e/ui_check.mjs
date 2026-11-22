@@ -240,6 +240,7 @@ async function run(viewport, label, full) {
       const rows = await page.$$("#eval-results .memory");
       expect(rows.length === 15, `评估结果应有 15 行，实际 ${rows.length}`);
       expect((await text("#eval-results")).includes("没通过"), "假模型应该有没通过的任务");
+      expect((await text("#eval-results")).includes("远黛的回答："), "没通过的任务应该显示远黛的原话");
       await waitFor(() => visible("#eval-history-box"), 5000, "没有“以前的评估”");
       expect(await visible("#eval-run"), "评估结束后“开始评估”按钮没回来");
     });

@@ -345,7 +345,9 @@ def _eval_brief(r: dict) -> dict:
     return {"id": r["id"], "title": r["title"], "category": r["category"], "passed": r["passed"],
             "model_error": r.get("model_error", False),
             "failed": [f"{c['check']}：{c['detail']}" for c in r["checks"] if not c["ok"]],
-            "seconds": r["seconds"]}
+            # 没通过时把远黛的原话给用户看，才知道是答错了、说法不同，还是模型没认自己是远黛
+            "answer": "" if r["passed"] or r.get("model_error") else (r.get("answer") or "")[:300],
+            "retried": r.get("retried", False), "seconds": r["seconds"]}
 
 
 def _friendly_error(e: Exception) -> str:

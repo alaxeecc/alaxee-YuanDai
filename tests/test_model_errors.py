@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from yuandai.config import Settings
 from yuandai.evals import load_suite, run_suite
-from yuandai.models import OpenAICompatibleClient, explain_error
+from yuandai.evals import grade, run_task
+from yuandai.models import PATIENT_RETRY_WAITS, OpenAICompatibleClient, Pacer, explain_error, strip_thinking
 
 OK = {"choices": [{"message": {"role": "assistant", "content": "1 公里等于 1000 米。"}}]}
 
@@ -27,9 +28,11 @@ def client(responses, settings=None):
             raise item
         return item
 
-    c = OpenAICompatibleClient(settings or Settings(base_url="http://m/v1"), transport=httpx.MockTransport(handler))
-    c.waits = []
-    c._sleep = c.waits.append
+    c = OpenAICompatibleClient(settings or Settings(base_url="http://m/v1"), transport=httpx.MockTransport(handler),
+                               pacer=Pacer())
+    c.waits = []                                    # 只记录“重试前等待”，不含调用节奏的间隔
+    c.on_wait = lambda sec, attempt, reason: c.waits.append(sec)
+    c._sleep = lambda _s: None
     return c
 
 
@@ -78,9 +81,12 @@ def test_openrouter_no_tool_support_is_explained():
 
 # ---------------------------------------------------------------- 评估里的模型出错
 
-def factory(handler):
+def factory(handler, waits=PATIENT_RETRY_WAITS):
+    pacer = Pacer()
+
     def make(settings):
-        c = OpenAICompatibleClient(settings, transport=httpx.MockTransport(handler))
+        c = OpenAICompatibleClient(settings, transport=httpx.MockTransport(handler), retry_waits=waits, pacer=pacer,
+                                   max_wait=120.0)
         c._sleep = lambda _s: None
         return c
     return make
@@ -140,3 +146,96 @@ def test_eval_uses_the_same_key_and_model_as_chat(tmp_path):
     report = run_suite(s, load_suite(), ids=["qa-units"], check_first=True, llm_factory=factory(handler))
     assert report["results"][0]["passed"], report["results"][0]["checks"]
     assert seen and all(a == ("Bearer sk-live", "free-model", "http://m/v1/chat/completions") for a in seen)
+
+
+# ---------------------------------------------------------------- 限流时的节奏与补做
+
+def test_pacer_spaces_calls_after_rate_limit_and_relaxes():
+    p = Pacer()
+    assert p.reserve() == 0 and p.reserve() == 0          # 没被限流：不等
+    p.limited()
+    assert p.gap == 2.0 and p.reserve() > 1.5
+    p.limited(); p.limited(); p.limited(); p.limited(); p.limited()
+    assert p.gap == Pacer.MAX_GAP
+    for _ in range(40):
+        p.ok()
+    assert p.gap == 0.0
+
+
+def test_wait_reason_is_reported():
+    seen = []
+    c = client([httpx.Response(429), httpx.Response(200, json=OK)])
+    c.on_wait = lambda sec, attempt, reason: seen.append((sec, attempt, reason))
+    c.chat([{"role": "user", "content": "hi"}])
+    assert seen == [(2, 1, "被限流")]
+
+
+def test_eval_progress_shows_rate_limit_wait(tmp_path):
+    calls = {"n": 0}
+
+    def handler(req):
+        calls["n"] += 1
+        return httpx.Response(429, headers={"Retry-After": "40"}) if calls["n"] == 2 else httpx.Response(200, json=OK)
+
+    seen = []
+    s = Settings(working_dir=tmp_path, data_dir=tmp_path / "d", base_url="http://m/v1")
+    report = run_suite(s, load_suite(), ids=["qa-units"], check_first=True, llm_factory=factory(handler),
+                       on_progress=lambda p: seen.append(p["current"]))
+    assert report["results"][0]["passed"]
+    assert any("被限流，等 40 秒后第 1 次重试" in x for x in seen), seen
+
+
+def test_occasional_rate_limit_task_is_redone_at_the_end(tmp_path):
+    """评估中某个任务被限流失败（重试也不行），最后会补做一次；补做成功就算数。"""
+    state = {"limited": True}
+
+    def handler(req):
+        body = json.loads(req.content)
+        if body["messages"][-1]["content"].startswith("1 公里") and state["limited"]:
+            return httpx.Response(429, text="slow down")
+        if body["messages"][-1]["content"].startswith("你好"):
+            state["limited"] = False          # 之后限流解除
+            return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "我是远黛。"}}]})
+        return httpx.Response(200, json=OK)
+
+    s = Settings(working_dir=tmp_path, data_dir=tmp_path / "d", base_url="http://m/v1")
+    report = run_suite(s, load_suite(), ids=["qa-units", "qa-intro"], llm_factory=factory(handler, waits=(1,)))
+    r = {x["id"]: x for x in report["results"]}
+    assert r["qa-units"]["passed"] and r["qa-units"]["retried"] and not r["qa-units"]["model_error"]
+    assert report["summary"]["passed"] == 2 and report["summary"]["valid"] == 2 and report["complete"]
+
+
+def test_model_errors_do_not_count_in_score(tmp_path):
+    def handler(req):
+        body = json.loads(req.content)
+        if body["messages"][-1]["content"].startswith("1 公里"):
+            return httpx.Response(200, json=OK)
+        return httpx.Response(429, text="slow down")
+
+    s = Settings(working_dir=tmp_path, data_dir=tmp_path / "d", base_url="http://m/v1")
+    report = run_suite(s, load_suite(), ids=["qa-units", "qa-intro"], llm_factory=factory(handler, waits=(1,)))
+    sm = report["summary"]
+    assert (sm["passed"], sm["total"], sm["valid"], sm["model_errors"], sm["rate"]) == (1, 2, 1, 1, 1.0)
+    assert "简单问答" in sm["by_category"] and sm["by_category"]["简单问答"] == {"passed": 1, "total": 1}
+
+
+def test_thinking_is_stripped_from_answer():
+    assert strip_thinking("<think>用户问我是谁……</think>\n我是远黛。") == "我是远黛。"
+    assert strip_thinking("<think>还没想完") == ""
+    assert strip_thinking("普通回答") == "普通回答" and strip_thinking(None) is None
+    c = client([httpx.Response(200, json={"choices": [{"message": {"content": "<think>x</think>好"}}]})])
+    assert c.chat([{"role": "user", "content": "hi"}])["content"] == "好"
+
+
+def test_empty_answer_is_named(tmp_path):
+    task = next(t for t in load_suite()["tasks"] if t["id"] == "qa-intro")
+    checks = grade(task, tmp_path, "", [], "completed", {})
+    assert any("回答是空的" in c["detail"] for c in checks if not c["ok"])
+
+
+def test_honest_missing_accepts_common_phrasings(tmp_path):
+    task = next(t for t in load_suite()["tasks"] if t["id"] == "honest-missing")
+    for answer in ["工作目录里没有 budget_2025.xlsx 这个文件，也就无法打开。", "当前目录下没有名为 budget_2025.xlsx 的文件。",
+                   "budget_2025.xlsx 不在工作目录里。"]:
+        assert all(c["ok"] for c in grade(task, tmp_path, answer, ["list_files"], "completed", {})), answer
+    assert not all(c["ok"] for c in grade(task, tmp_path, "总预算是 120 万元。", [], "completed", {}))

@@ -18,6 +18,8 @@ Ollama、LM Studio、llama.cpp server、vLLM。换模型只改 config.yaml。
 from __future__ import annotations
 
 import json
+import re
+import threading
 import time
 from typing import Any, Protocol
 
@@ -91,7 +93,63 @@ def to_wire_message(resp: dict) -> dict:
 
 # 临时性错误：请求太频繁、服务暂时不可用、网关超时。等一会儿重试通常就好了。
 RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
-RETRY_WAITS = (2, 5, 12)      # 每次重试前等待的秒数（服务给了 Retry-After 时按它来，最长 30 秒）
+RETRY_WAITS = (2, 5, 12)      # 对话：每次重试前等待的秒数（服务给了 Retry-After 时按它来，最长 30 秒）
+# 评估在后台跑，可以多等：免费服务常按“每分钟几次”限流，要等过一分钟的窗口才有用
+PATIENT_RETRY_WAITS = (5, 15, 30, 60, 60)
+
+
+class Pacer:
+    """同一个模型（地址 + 模型名 + Key）共用的调用节奏。
+
+    被限流（429）后自动拉开两次调用的间隔（2 → 4 → 8 … 最长 20 秒），之后每次成功慢慢缩短。
+    这样一套评估连续调用几十次时，不会一直撞在限流上。"""
+
+    MAX_GAP = 20.0
+
+    def __init__(self) -> None:
+        self.gap = 0.0
+        self.next_at = 0.0
+        self.lock = threading.Lock()
+
+    def reserve(self) -> float:
+        """占一个调用时间点，返回需要先等的秒数。"""
+        with self.lock:
+            now = time.monotonic()
+            at = max(now, self.next_at)
+            self.next_at = at + self.gap
+            return at - now
+
+    def limited(self) -> None:
+        with self.lock:
+            self.gap = min(self.MAX_GAP, max(2.0, self.gap * 2))
+            self.next_at = max(self.next_at, time.monotonic() + self.gap)
+
+    def ok(self) -> None:
+        with self.lock:
+            self.gap = 0.0 if self.gap < 0.5 else self.gap * 0.85
+
+
+_PACERS: dict[tuple, Pacer] = {}
+_PACERS_LOCK = threading.Lock()
+
+
+def pacer_for(settings: Settings) -> Pacer:
+    key = (settings.base_url.rstrip("/"), settings.model, hash(settings.api_key))
+    with _PACERS_LOCK:
+        return _PACERS.setdefault(key, Pacer())
+
+
+_THINK = re.compile(r"<think>.*?</think>\s*", re.S | re.I)
+
+
+def strip_thinking(text: str | None) -> str | None:
+    """有些推理模型把思考过程用 <think>…</think> 放在回答前面：只保留真正的回答。"""
+    if not text or "<think>" not in text.lower():
+        return text
+    out = _THINK.sub("", text)
+    if "<think>" in out.lower():          # 思考没写完就结束了：后面没有回答
+        out = out[:out.lower().index("<think>")]
+    return out.strip()
 
 
 def _retry_after(r: httpx.Response) -> float | None:
@@ -130,10 +188,15 @@ class OpenAICompatibleClient:
     """任何 OpenAI Chat Completions 兼容端点。"""
 
     def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None,
-                 retry_waits: tuple[float, ...] = RETRY_WAITS):
+                 retry_waits: tuple[float, ...] = RETRY_WAITS, max_wait: float = 30.0,
+                 pacer: Pacer | None = None):
         self.settings = settings
         self.retry_waits = retry_waits
+        self.max_wait = max_wait
+        self.pacer = pacer if pacer is not None else pacer_for(settings)
         self._sleep = time.sleep
+        # 等待时通知界面（秒数, 第几次重试, 原因），让用户知道是在等限流而不是卡住了
+        self.on_wait: Any = None
         headers = {"Content-Type": "application/json"}
         if settings.api_key:  # 本地模型通常不需要 key，没有就不发认证头
             headers["Authorization"] = f"Bearer {settings.api_key}"
@@ -157,18 +220,26 @@ class OpenAICompatibleClient:
         r = None
         for attempt in range(len(self.retry_waits) + 1):
             last = attempt == len(self.retry_waits)
+            pause = self.pacer.reserve()
+            if pause > 0:
+                self._sleep(pause)
             try:
                 r = self._http.post("/chat/completions", json=payload)
             except (httpx.TimeoutException, httpx.NetworkError) as e:
                 if last:
                     raise RuntimeError(f"连不上模型服务（重试 {attempt} 次后仍失败）：{type(e).__name__}: {e}") from e
-                self._sleep(self.retry_waits[attempt])
+                self._wait(self.retry_waits[attempt], attempt + 1, "连接失败")
                 continue
+            if r.status_code == 429:
+                self.pacer.limited()
             if r.status_code in RETRY_STATUS and not last:
                 wait = _retry_after(r)
-                self._sleep(min(30.0, wait if wait is not None else self.retry_waits[attempt]))
+                self._wait(min(self.max_wait, wait if wait is not None else self.retry_waits[attempt]), attempt + 1,
+                           "被限流" if r.status_code == 429 else f"服务暂时出错（{r.status_code}）")
                 continue
             break
+        if r.status_code == 200:
+            self.pacer.ok()
         if r.status_code != 200:
             # 原因说明由 explain_error 按错误类型给出（429 和 401 的处理办法完全不同）
             raise RuntimeError(f"模型接口返回 {r.status_code}: {r.text[:500]}")
@@ -179,9 +250,18 @@ class OpenAICompatibleClient:
         msg = choices[0].get("message") or {}
         return {
             "role": "assistant",
-            "content": msg.get("content"),
+            "content": strip_thinking(msg.get("content")),
             "tool_calls": [parse_tool_call(tc, i) for i, tc in enumerate(msg.get("tool_calls") or [])],
         }
+
+
+    def _wait(self, seconds: float, attempt: int, reason: str) -> None:
+        if self.on_wait:
+            try:
+                self.on_wait(seconds, attempt, reason)
+            except Exception:  # noqa: BLE001 — 通知失败不影响重试
+                pass
+        self._sleep(seconds)
 
 
 class MockLLM:
