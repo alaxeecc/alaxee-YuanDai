@@ -64,6 +64,19 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$ SELECT 'plain'::text $$;
 REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.tone_now(uuid,uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.tone_now(uuid,uuid) TO pi1_memory_rpc_recaller_v1;
 
+-- "Whose is this?" (meaning-local.3, moment-local.3, tension-local.4, timely-local.3; recall already hands out the whole
+-- 0.1 record with its assertion_basis). Every memory handed out says where it came from, so an AI guess -- even one you
+-- confirmed -- is never passed off as something you said (Companion §4.6 item 1; user choice `soft_use_of_guess`):
+-- user_stated (you said it), inferred (a guess), observed, unknown -- the 0.1 record's own words, of the current version.
+-- A real answer, not a stub: nothing later replaces it.
+CREATE FUNCTION pi1_memory_rpc_private_v1.source_now(o uuid,rid uuid) RETURNS text
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+  SELECT r.assertion_basis FROM pi14_core.items i JOIN pi14_core.revisions r
+    ON (i.owner_id,i.record_id,i.current_version,i.current_revision_id)=(r.owner_id,r.record_id,r.version,r.revision_id)
+  WHERE i.owner_id=o AND i.record_id=rid
+$$;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.source_now(uuid,uuid) FROM PUBLIC;
+
 -- The visible set is narrowed BEFORE matching/paging (API README §5): Owner, current authorization, lifecycle, basis.
 CREATE FUNCTION pi1_memory_rpc_private_v1.apply_recall(p_request jsonb,p_after uuid) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$

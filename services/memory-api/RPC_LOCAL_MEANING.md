@@ -1,5 +1,7 @@
-# 本地“按意思找经历”（meaning-local.2）：测试用本地接口，不是 API 0.1 变更
+# 本地“按意思找经历”（meaning-local.3）：测试用本地接口，不是 API 0.1 变更
 
+> **meaning-local.3：每条结果多一个 `source`（用户选择“猜的事情，用得小心点”）：** 每条拿出来的记忆再多一个“是谁的”：`user_stated`（你说的）、`inferred`（它猜的，你确认过也还是猜的）、`observed`、`unknown`，用词和 0.1 记录的 `assertion_basis` 一样。例如“你好像不爱早起”你说了“对”，这里仍标 `inferred`，只能当参考、说法留余地，不能说成“你说过”。只读；回复形状变了，版本号升级，旧版本请求被拒绝。见 [猜的事情，用得小心点](RPC_LOCAL_GUESS.md)。
+>
 > **meaning-local.2（用户选择“各处都带上‘是玩笑’”）：** 每条结果在 `standing` 之外再多一个 `tone`。取值：`plain`（照字面）、`joke`（你说是玩笑）、`earnest`（你说是认真的）、`maybe_joke`（伙伴觉得可能是玩笑）；没装语气叠加层时一律 `plain`。
 > 例如：说“辞职”时按意思找到你说过的“明天我就把老板炒了”，如果你说过那是玩笑，结果里就标着 `joke`。分数仍只是分数，语气是你定的事实，不是相关性判断。
 > 只读：不改记忆、不改“能不能当依据”（玩笑不是否定）。**不需要 `tone` 授权**：藏起来会让玩笑被当成字面事实（`tone` 仍控制记语气和查看完整经过）；网关不能直接调用。回复形状变了，版本号随之升级，旧版本请求被拒绝。
@@ -33,9 +35,9 @@
 
 **刻意没有的东西：** 相关度阈值、“算不算相关”的判断、自动推荐。数据库只给分数；什么时候想起、想起后说不说，留给将来接入的模型。
 
-## 3. 接口（本地，`meaning-local.2`）
+## 3. 接口（本地，`meaning-local.3`）
 
-请求格式：`{ version:'meaning-local.2', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。
+请求格式：`{ version:'meaning-local.3', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。
 
 - `meaning.index` `{ record_id, version, model_id, vector }`：记下一条记忆当前版本的意思。同一版本重记会替换数字。返回 `{ indexed:{ record_id, version, model_id, indexed_at }, created }`。
 - `meaning.search` `{ model_id, vector, limit }`：`limit` 为 1–20。返回 `{ matches:[{ record_id, version, score, standing:'basis'|'negated' }] }`，按分数从高到低，分数相同时按 id 排序。

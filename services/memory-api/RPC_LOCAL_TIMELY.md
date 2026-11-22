@@ -1,5 +1,7 @@
-# 本地“合适的时候主动想起”（timely-local.2）：测试用本地接口，不是 API 0.1 变更
+# 本地“合适的时候主动想起”（timely-local.3）：测试用本地接口，不是 API 0.1 变更
 
+> **timely-local.3：每条候选多一个 `source`（用户选择“猜的事情，用得小心点”）：** 每条拿出来的记忆再多一个“是谁的”：`user_stated`（你说的）、`inferred`（它猜的，你确认过也还是猜的）、`observed`、`unknown`，用词和 0.1 记录的 `assertion_basis` 一样。例如“你好像不爱早起”你说了“对”，这里仍标 `inferred`，只能当参考、说法留余地，不能说成“你说过”。只读；回复形状变了，版本号升级，旧版本请求被拒绝。见 [猜的事情，用得小心点](RPC_LOCAL_GUESS.md)。
+>
 > **“别再提了”说一次就记住（用户选择 `do_not_mention`）：** 关于一条记忆的 `timely.quiet`（“别再提复查了”）现在不只管主动提醒：它也不拿这条开玩笑（[banter-local.1](RPC_LOCAL_BANTER.md) 的 `quiet`），也不再就它提新问题（[问一句](RPC_LOCAL_TENSION.md)）。还是只有你之后说的话（`timely.lift`）能放开。“这几天别提醒我了”（关于全部）仍然只管提醒。本叠加层新增 `hush_of`／`hush_document`（只读）和问题表上的插入前检查；本接口的请求和回复形状不变。见 [“别再提了”说一次就记住](RPC_LOCAL_HUSH.md)。
 
 > **timely-local.2（用户选择“各处都带上‘是玩笑’”）：** 每条候选在 `standing` 之外再多一个 `tone`。取值：`plain`（照字面）、`joke`（你说是玩笑）、`earnest`（你说是认真的）、`maybe_joke`（伙伴觉得可能是玩笑）；没装语气叠加层时一律 `plain`。
@@ -35,12 +37,12 @@
 
 **刻意没有的东西：** 提醒频率上限、“提前几天提醒”、相关度阈值、“该不该说”的判断。这些是分寸，交给模型和相处中的反馈（[Companion §4.6](../../docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment)）。
 
-## 3. 接口（本地，`timely-local.2`）
+## 3. 接口（本地，`timely-local.3`）
 
-请求格式：`{ version:'timely-local.2', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。日期写成 `YYYY-MM-DD`。
+请求格式：`{ version:'timely-local.3', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。日期写成 `YYYY-MM-DD`。
 
 - `timely.anchor` `{ record_id, version, words, on, yearly }`：`words` 1–40 字、不含控制字符。返回 `{ anchor:{ record_id, version, words, on, yearly, anchored_at }, created }`。
-- `timely.candidates` `{ today, horizon_days, meaning, limit }`：`horizon_days` 0–30，`limit` 1–10，`meaning` 为 `null` 或 `{ model_id, vector }`（数字写法同 meaning-local.2）。返回 `{ quiet, candidates:[{ record_id, version, cues, brought_up, standing:'basis'|'negated' }] }`。全部静默时 `quiet` 为 `{ quiet_id, until }`、`candidates` 为空。线索：`{ type:'date', words, on, days_away }`、`{ type:'meaning', score }`；经历：`{ moment_id, kind, at, reaction:'words'|'no_reply'|null }`。每年一次的日期按下一次到来计算（2 月 29 日在平年落到 2 月 28 日）。
+- `timely.candidates` `{ today, horizon_days, meaning, limit }`：`horizon_days` 0–30，`limit` 1–10，`meaning` 为 `null` 或 `{ model_id, vector }`（数字写法同 meaning-local.2）。返回 `{ quiet, candidates:[{ record_id, version, cues, brought_up, standing:'basis'|'negated', tone, source }] }`。全部静默时 `quiet` 为 `{ quiet_id, until }`、`candidates` 为空。线索：`{ type:'date', words, on, days_away }`、`{ type:'meaning', score }`；经历：`{ moment_id, kind, at, reaction:'words'|'no_reply'|null }`。每年一次的日期按下一次到来计算（2 月 29 日在平年落到 2 月 28 日）。
 - `timely.quiet` `{ quiet_id, about_record_id|null, said_record_id, until|null }`：`quiet_id` 由调用方选（重发安全）。返回 `{ quiet, created }`。
 - `timely.lift` `{ quiet_id, said_record_id }`：返回 `{ quiet, changed }`。
 - `timely.quiets` `{ today }`：最多 20 条，最近的在前。

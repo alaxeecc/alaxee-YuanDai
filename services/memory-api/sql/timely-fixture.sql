@@ -1,4 +1,4 @@
--- TEST-ONLY "bring it up at the right time" overlay (local surface 'timely-local.2', OUTSIDE Memory API 0.1) for a FRESH
+-- TEST-ONLY "bring it up at the right time" overlay (local surface 'timely-local.3', OUTSIDE Memory API 0.1) for a FRESH
 -- synthetic PostgreSQL, applied AFTER read-, write-, recall-, tension-, moment- and meaning-fixture.sql.
 -- Product direction (Companion §4.5/§4.6, user choice "timely_recall"): remember to mention what matters when it matters
 -- (a check-up you said is next Wednesday; before Mother's Day, that your mum loves orchids), with restraint and under
@@ -208,7 +208,7 @@ LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $$
 DECLARE b jsonb:=r->'body'; m jsonb;
 BEGIN
   IF pi1_memory_rpc_private_v1.keys(r,ARRAY['version','request_id','operation','context','body']) IS NOT TRUE
-    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'timely-local.2'
+    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'timely-local.3'
     OR NOT pi1_memory_rpc_private_v1.uuid_value(r->'request_id')
     OR jsonb_typeof(r->'operation') IS DISTINCT FROM 'string'
     OR jsonb_typeof(b) IS DISTINCT FROM 'object'
@@ -370,7 +370,8 @@ BEGIN
     SELECT coalesce(jsonb_agg(jsonb_build_object('record_id',x.record_id,'version',i.current_version,'cues',x.cues,
         'brought_up',pi1_memory_rpc_private_v1.timely_brought_up(o,x.record_id),
         'standing',pi1_memory_rpc_private_v1.standing(o,x.record_id), -- Negated is offered too: not taboo, not a basis.
-        'tone',pi1_memory_rpc_private_v1.tone_now(o,x.record_id)) -- A joke is offered as a joke ("那次你开玩笑说……").
+        'tone',pi1_memory_rpc_private_v1.tone_now(o,x.record_id), -- A joke is offered as a joke ("那次你开玩笑说……").
+        'source',pi1_memory_rpc_private_v1.source_now(o,x.record_id)) -- A guess as a guess ("我猜你可能……", timely-local.3).
         ORDER BY x.soonest ASC NULLS LAST,x.score DESC NULLS LAST,x.record_id),'[]'::jsonb) INTO result
       FROM merged x JOIN pi14_core.items i ON (i.owner_id,i.record_id)=(o,x.record_id);
     -- Ordering is only an order (sooner dates, then closer meaning); whether any of it is worth saying is not decided here.
@@ -427,13 +428,13 @@ BEGIN
     OR current_setting('transaction_isolation')<>'read committed' THEN RAISE EXCEPTION 'MEMORY_RPC_CALLER_REQUIRED'; END IF;
   IF p_profile IS DISTINCT FROM 'supabase-https-rpc-timely.local-0-candidate'
     OR octet_length(p_request::text)>65536 OR pi1_memory_rpc_private_v1.valid_timely_request(p_request) IS NOT TRUE THEN
-    RETURN jsonb_build_object('version','timely-local.2','request_id',NULL,'operation',NULL,'status','error',
+    RETURN jsonb_build_object('version','timely-local.3','request_id',NULL,'operation',NULL,'status','error',
       'error',jsonb_build_object('code','INVALID_REQUEST','retryable',false));
   END IF;
   BEGIN -- Subtransaction: any known failure undoes bindings and changes together.
     expires:=pi1_memory_rpc_private_v1.bind_caller(p_identity,p_request->'context');
     out:=pi1_memory_rpc_private_v1.apply_timely(p_request);
-    result:=jsonb_build_object('version','timely-local.2','request_id',p_request->'request_id','operation',p_request->>'operation',
+    result:=jsonb_build_object('version','timely-local.3','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','ok','data',out);
     IF NOT pi1_memory_rpc_private_v1.client_valid() OR expires<=extract(epoch FROM clock_timestamp()) THEN RAISE EXCEPTION 'MEMORY_RPC_UNAUTHENTICATED'; END IF;
     DELETE FROM pi1_memory_rpc_control_v1.bound_clients WHERE backend_pid=pg_backend_pid() AND transaction_id=pg_current_xact_id() AND session_login=session_user;
@@ -456,7 +457,7 @@ BEGIN
       WHEN error_message='MEMORY_RPC_VERSION_CONFLICT' THEN 'VERSION_CONFLICT'
       WHEN error_message='MEMORY_RPC_INTEGRITY_ERROR' THEN 'INTEGRITY_ERROR'
       ELSE 'UNAVAILABLE' END;
-    RETURN jsonb_build_object('version','timely-local.2','request_id',p_request->'request_id','operation',p_request->>'operation',
+    RETURN jsonb_build_object('version','timely-local.3','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','error','error',jsonb_build_object('code',public_code,'retryable',public_code='UNAVAILABLE'));
   END;
 END $$;
@@ -480,6 +481,6 @@ GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.may_time(uuid,uuid),
   pi1_memory_rpc_private_v1.timely_brought_up(uuid,uuid),
   pi1_memory_rpc_private_v1.quiet_document(pi1_memory_rpc_control_v1.timely_quiets),
   pi1_memory_rpc_private_v1.user_words(uuid,uuid),pi1_memory_rpc_private_v1.standing(uuid,uuid),
-  pi1_memory_rpc_private_v1.tone_now(uuid,uuid) TO pi1_memory_rpc_timely_v1;
+  pi1_memory_rpc_private_v1.tone_now(uuid,uuid),pi1_memory_rpc_private_v1.source_now(uuid,uuid) TO pi1_memory_rpc_timely_v1;
 GRANT EXECUTE ON FUNCTION pi1_memory_rpc_v1.timely_dispatch(text,jsonb,jsonb),
   pi1_memory_rpc_private_v1.run_timely(text,jsonb,jsonb) TO pi1_memory_rpc_gateway_v1;

@@ -1,5 +1,7 @@
-# 本地“你的反应也是经历”（moment-local.2）——测试用本地接口，不是 API 0.1 变更
+# 本地“你的反应也是经历”（moment-local.3）——测试用本地接口，不是 API 0.1 变更
 
+> **moment-local.3：每件事多一个 `about_source`（顺序同 `about_record_ids`），你用话回的反应多一个 `source`（“没回”为 `null`）（用户选择“猜的事情，用得小心点”）：** 每条拿出来的记忆再多一个“是谁的”：`user_stated`（你说的）、`inferred`（它猜的，你确认过也还是猜的）、`observed`、`unknown`，用词和 0.1 记录的 `assertion_basis` 一样。例如“你好像不爱早起”你说了“对”，这里仍标 `inferred`，只能当参考、说法留余地，不能说成“你说过”。只读；回复形状变了，版本号升级，旧版本请求被拒绝。见 [猜的事情，用得小心点](RPC_LOCAL_GUESS.md)。
+>
 > **moment-local.2（用户选择“各处都带上‘是玩笑’”）：** 每件事再多一个 `about_tone`（关于的每条记忆怎么说的，顺序同 `about_record_ids`），每条用你的话回应的反应再多一个 `tone`（“没回”为 `null`）。取值：`plain`（照字面）、`joke`（你说是玩笑）、`earnest`（你说是认真的）、`maybe_joke`（伙伴觉得可能是玩笑）；没装语气叠加层时一律 `plain`。
 > 例如：伙伴提议“要不要帮你写辞职信？”，你回“哈哈开玩笑的，别写”。如果这句回应标成玩笑，就不会被当成你的真实感受；“炒老板”那句的语气也一并给出。
 > 只读：不改记忆、不改“能不能当依据”（玩笑不是否定）。**不需要 `tone` 授权**：藏起来会让玩笑被当成字面事实（`tone` 仍控制记语气和查看完整经过）；网关不能直接调用。回复形状变了，版本号随之升级，旧版本请求被拒绝。
@@ -31,9 +33,9 @@
 
 **刻意没有的东西：** 情绪／评价／分数字段、频率限制、“只能问一次”、冷却时间。数据库表里也没有这样的列（MO11 检查）。
 
-## 2. 接口（本地，`moment-local.2`）
+## 2. 接口（本地，`moment-local.3`）
 
-请求格式：`{ version:'moment-local.2', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。
+请求格式：`{ version:'moment-local.3', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。
 
 - `moment.record` `{ moment_id, kind, text, about_record_ids }`：记下伙伴做的一件事。`kind` ∈ question／suggestion／joke／gift／reminder／comfort／other；`text` 1–300 字、单行；`about_record_ids` 1–5 条互不相同的记忆。返回 `{ moment, created }`。
 - `moment.react` `{ moment_id, reaction:{ type:'words', record_id } }` 或 `{ moment_id, reaction:{ type:'no_reply' } }`：记下你的反应。每件事最多 20 条话语回应（存储上限，不是分寸规则）；“没回”最多一条。

@@ -1,5 +1,5 @@
 /**
- * Private Node backend for the LOCAL 'timely-local.2' surface ("bring something up at the right time"),
+ * Private Node backend for the LOCAL 'timely-local.3' surface ("bring something up at the right time"),
  * OUTSIDE Memory API 0.1: timely.anchor / timely.candidates / timely.quiet / timely.lift / timely.quiets only. No listener, environment discovery,
  * SQL installation or cloud bootstrap; not served by the 0.1 HTTP host or official client. Derived from
  * the meaning backend (itself from moment-rpc-backend.mjs) with the SAME transport guards (single send, strict bounded

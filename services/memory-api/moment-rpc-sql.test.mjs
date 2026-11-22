@@ -119,8 +119,10 @@ test('MO01 what the companion did and what you actually said back are kept as ex
   assert.deepEqual(await epochs(), e1);
   assert.equal(reacted.created, true);
   // No "feeling" field exists; standing only says whether your words are still a basis (moment-local.1), and tone only
-  // how you meant them (moment-local.2; nothing can be marked without the tone overlay: plain).
-  assert.deepEqual(reacted.moment.reactions.map(x => Object.keys(x).sort()), [['noted_at', 'record_id', 'standing', 'tone', 'type']]);
+  // how you meant them (moment-local.2; nothing can be marked without the tone overlay: plain), and source only whose
+  // they are (moment-local.3: your own words, user_stated).
+  assert.deepEqual(reacted.moment.reactions.map(x => Object.keys(x).sort()), [['noted_at', 'record_id', 'source', 'standing', 'tone', 'type']]);
+  assert.deepEqual([reacted.moment.about_source, reacted.moment.reactions[0].source], [['user_stated'], 'user_stated']);
   assert.deepEqual([reacted.moment.about_standing, reacted.moment.reactions[0].standing], [['basis'], 'basis']);
   assert.deepEqual([reacted.moment.about_tone, reacted.moment.reactions[0].tone], [['plain'], 'plain']);
   assert.deepEqual(reacted.moment.reactions.map(x => [x.type, x.record_id]), [['words', nope.record_id]]);

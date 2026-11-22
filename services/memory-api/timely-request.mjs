@@ -1,5 +1,5 @@
 /**
- * Local surface 'timely-local.2' ("bring something up at the right time"), OUTSIDE Memory API 0.1.
+ * Local surface 'timely-local.3' ("bring something up at the right time"), OUTSIDE Memory API 0.1.
  * Strict request decoding and exchange validation for the timely backend. Not a contract, schema or public API.
  * The surface offers candidates with their cues and history; it never decides to speak (that is the model's judgement).
  * Meaning cues carry only numbers computed on the user's device (same text form as meaning-local.2).
@@ -8,11 +8,13 @@ import { decodeRawJson } from '../../contracts/memory-api/raw-json/decode.mjs';
 import { validateRequest } from '../../contracts/memory-api/validate.mjs';
 import { unitVector } from './meaning-request.mjs';
 
-export const TIMELY_VERSION = 'timely-local.2';
+export const TIMELY_VERSION = 'timely-local.3';
 /** Whether a candidate may serve as a basis ('negated': the user negated it; still offered, not taboo). */
 export const TIMELY_STANDINGS = Object.freeze(['basis', 'negated']);
 /** How it was meant ('plain' unless marked; only your own words make it 'joke'/'earnest'; a partner sense stays 'maybe_joke'). */
 export const TIMELY_TONES = Object.freeze(['plain', 'joke', 'earnest', 'maybe_joke']);
+/** Whose it is (soft_use_of_guess): the 0.1 record's own words. 'inferred' is an AI guess, even once confirmed: never your words. */
+export const TIMELY_SOURCES = Object.freeze(['user_stated', 'inferred', 'observed', 'unknown']);
 export const TIMELY_OPERATIONS = Object.freeze(['timely.anchor', 'timely.candidates', 'timely.quiet', 'timely.lift', 'timely.quiets']);
 export const TIMELY_ERRORS = Object.freeze(['INVALID_REQUEST', 'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND',
   'VERSION_CONFLICT', 'UNAVAILABLE', 'INTEGRITY_ERROR']);
@@ -97,8 +99,8 @@ const brought = m => plain(m, ['moment_id', 'kind', 'at', 'reaction']) && uuid(m
 const score = s => typeof s === 'number' && Number.isFinite(s) && s >= -1.0001 && s <= 1.0001;
 
 function candidate(c, b) {
-  if (!plain(c, ['record_id', 'version', 'cues', 'brought_up', 'standing', 'tone']) || !uuid(c.record_id) || !version(c.version)
-    || !TIMELY_STANDINGS.includes(c.standing) || !TIMELY_TONES.includes(c.tone)
+  if (!plain(c, ['record_id', 'version', 'cues', 'brought_up', 'standing', 'tone', 'source']) || !uuid(c.record_id) || !version(c.version)
+    || !TIMELY_STANDINGS.includes(c.standing) || !TIMELY_TONES.includes(c.tone) || !TIMELY_SOURCES.includes(c.source)
     || !list(c.cues, 6, x => x !== null && typeof x === 'object') || c.cues.length < 1
     || !list(c.brought_up, TIMELY_LIMITS.brought_up_max, brought)
     || !c.brought_up.every((m, i) => i === 0 || c.brought_up[i - 1].at > m.at

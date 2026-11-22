@@ -1,5 +1,5 @@
 /**
- * Local surface 'meaning-local.2' ("find a memory by what it means, not by its exact words"), OUTSIDE Memory API 0.1.
+ * Local surface 'meaning-local.3' ("find a memory by what it means, not by its exact words"), OUTSIDE Memory API 0.1.
  * Strict request decoding and exchange validation for the meaning backend. Not a contract, schema or public API.
  * Requests carry only numbers computed on the user's own device (services/meaning-embedder); never a query's words.
  * The numbers travel as ONE text of 6-decimal numbers ("0.016801,-0.059112,..."): the shared strict JSON decoder (a
@@ -10,11 +10,13 @@
 import { decodeRawJson } from '../../contracts/memory-api/raw-json/decode.mjs';
 import { validateRequest } from '../../contracts/memory-api/validate.mjs';
 
-export const MEANING_VERSION = 'meaning-local.2';
+export const MEANING_VERSION = 'meaning-local.3';
 /** Whether a memory may serve as a basis ('negated': the user negated it; still found, never hidden). */
 export const MEANING_STANDINGS = Object.freeze(['basis', 'negated']);
 /** How it was meant ('plain' unless marked; only your own words make it 'joke'/'earnest'; a partner sense stays 'maybe_joke'). */
 export const MEANING_TONES = Object.freeze(['plain', 'joke', 'earnest', 'maybe_joke']);
+/** Whose it is (soft_use_of_guess): the 0.1 record's own words. 'inferred' is an AI guess, even once confirmed: never your words. */
+export const MEANING_SOURCES = Object.freeze(['user_stated', 'inferred', 'observed', 'unknown']);
 export const MEANING_OPERATIONS = Object.freeze(['meaning.index', 'meaning.search']);
 export const MEANING_ERRORS = Object.freeze(['INVALID_REQUEST', 'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND',
   'VERSION_CONFLICT', 'UNAVAILABLE', 'INTEGRITY_ERROR']);
@@ -93,8 +95,8 @@ export function decodeMeaningRequest(bytes) {
   return { valid: true, request: decoded.value };
 }
 
-const match = m => plain(m, ['record_id', 'version', 'score', 'standing', 'tone']) && uuid(m.record_id) && version(m.version)
-  && MEANING_STANDINGS.includes(m.standing) && MEANING_TONES.includes(m.tone)
+const match = m => plain(m, ['record_id', 'version', 'score', 'standing', 'tone', 'source']) && uuid(m.record_id) && version(m.version)
+  && MEANING_STANDINGS.includes(m.standing) && MEANING_TONES.includes(m.tone) && MEANING_SOURCES.includes(m.source)
   && typeof m.score === 'number' && Number.isFinite(m.score) && m.score >= -1.0001 && m.score <= 1.0001;
 
 /** The reply must answer THIS request, in this local shape, and say nothing more (in particular: no stored numbers). */

@@ -1,5 +1,5 @@
 /**
- * Device-side time cues for the LOCAL 'timely-local.2' surface ("bring something up at the right time").
+ * Device-side time cues for the LOCAL 'timely-local.3' surface ("bring something up at the right time").
  * Pure, deterministic helpers; no I/O, no clock reads (the caller passes dates), no judgement:
  *   - resolveDateWords: turn a time phrase the USER said ("下周三", "5月12号", "明天") into a calendar date, relative to the
  *     day it was said. Mechanical parsing only; whether something is yearly is the caller's call (it knows the context).

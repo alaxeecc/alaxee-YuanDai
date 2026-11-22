@@ -1,5 +1,5 @@
 /**
- * Private Node backend for the LOCAL 'meaning-local.2' surface ("find a memory by what it means"),
+ * Private Node backend for the LOCAL 'meaning-local.3' surface ("find a memory by what it means"),
  * OUTSIDE Memory API 0.1: meaning.index / meaning.search only. No listener, environment discovery,
  * SQL installation or cloud bootstrap; not served by the 0.1 HTTP host or official client. Derived from
  * moment-rpc-backend.mjs with the SAME transport guards (single send, strict bounded reply, unknown => UNAVAILABLE);

@@ -1,4 +1,4 @@
--- TEST-ONLY "find by meaning" overlay (local surface 'meaning-local.2', OUTSIDE Memory API 0.1) for a FRESH synthetic
+-- TEST-ONLY "find by meaning" overlay (local surface 'meaning-local.3', OUTSIDE Memory API 0.1) for a FRESH synthetic
 -- PostgreSQL, applied AFTER read-, write-, recall-, tension- and moment-fixture.sql (it extends the same Grant actions).
 -- Product direction (Companion §4.6, user choice "run an open-source model on my own device"): "外卖" should also find
 -- "点的那家饭". A local embedding model (services/meaning-embedder) turns each memory's words into 512 numbers on the
@@ -72,6 +72,8 @@ GRANT SELECT, INSERT, UPDATE (version,vector,indexed_by_client,indexed_at) ON pi
 GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.standing(uuid,uuid) TO pi1_memory_rpc_meaning_v1;
 -- ...and how it was meant (meaning-local.2): found by meaning, a joke is still told as a joke.
 GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.tone_now(uuid,uuid) TO pi1_memory_rpc_meaning_v1;
+-- ...and whose it is (meaning-local.3): found by meaning, a guess is still told as a guess.
+GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.source_now(uuid,uuid) TO pi1_memory_rpc_meaning_v1;
 
 -- Finding by meaning is permitted by an explicit 'meaning' Grant on the memory's scope (nobody has it by default).
 CREATE FUNCTION pi1_memory_rpc_private_v1.may_mean(o uuid,rid uuid) RETURNS boolean
@@ -107,7 +109,7 @@ LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $$
 DECLARE b jsonb:=r->'body';
 BEGIN
   IF pi1_memory_rpc_private_v1.keys(r,ARRAY['version','request_id','operation','context','body']) IS NOT TRUE
-    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'meaning-local.2'
+    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'meaning-local.3'
     OR NOT pi1_memory_rpc_private_v1.uuid_value(r->'request_id')
     OR jsonb_typeof(r->'operation') IS DISTINCT FROM 'string'
     OR pi1_memory_rpc_private_v1.valid_request(jsonb_build_object('api_version','0.1','request_id',r->'request_id',
@@ -151,7 +153,8 @@ BEGIN
     -- Only what the caller can recall now, with permission, through numbers of its CURRENT revision and the same model.
     -- The caller gets ids, versions and scores, never the stored numbers; how close is close enough is its judgement.
     SELECT coalesce(jsonb_agg(jsonb_build_object('record_id',s.record_id,'version',s.version,'score',s.score,
-        'standing',pi1_memory_rpc_private_v1.standing(o,s.record_id),'tone',pi1_memory_rpc_private_v1.tone_now(o,s.record_id))
+        'standing',pi1_memory_rpc_private_v1.standing(o,s.record_id),'tone',pi1_memory_rpc_private_v1.tone_now(o,s.record_id),
+        'source',pi1_memory_rpc_private_v1.source_now(o,s.record_id))
         ORDER BY s.score DESC, s.record_id),'[]'::jsonb) INTO out
       FROM (SELECT v.record_id,v.version,
           round((SELECT sum(x::float8*y::float8) FROM unnest(v.vector,q) AS t(x,y))::numeric,6)::float8 AS score
@@ -193,13 +196,13 @@ BEGIN
     OR current_setting('transaction_isolation')<>'read committed' THEN RAISE EXCEPTION 'MEMORY_RPC_CALLER_REQUIRED'; END IF;
   IF p_profile IS DISTINCT FROM 'supabase-https-rpc-meaning.local-0-candidate'
     OR octet_length(p_request::text)>65536 OR pi1_memory_rpc_private_v1.valid_meaning_request(p_request) IS NOT TRUE THEN
-    RETURN jsonb_build_object('version','meaning-local.2','request_id',NULL,'operation',NULL,'status','error',
+    RETURN jsonb_build_object('version','meaning-local.3','request_id',NULL,'operation',NULL,'status','error',
       'error',jsonb_build_object('code','INVALID_REQUEST','retryable',false));
   END IF;
   BEGIN -- Subtransaction: any known failure undoes bindings and index changes together.
     expires:=pi1_memory_rpc_private_v1.bind_caller(p_identity,p_request->'context');
     out:=pi1_memory_rpc_private_v1.apply_meaning(p_request);
-    result:=jsonb_build_object('version','meaning-local.2','request_id',p_request->'request_id','operation',p_request->>'operation',
+    result:=jsonb_build_object('version','meaning-local.3','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','ok','data',out);
     IF NOT pi1_memory_rpc_private_v1.client_valid() OR expires<=extract(epoch FROM clock_timestamp()) THEN RAISE EXCEPTION 'MEMORY_RPC_UNAUTHENTICATED'; END IF;
     DELETE FROM pi1_memory_rpc_control_v1.bound_clients WHERE backend_pid=pg_backend_pid() AND transaction_id=pg_current_xact_id() AND session_login=session_user;
@@ -222,7 +225,7 @@ BEGIN
       WHEN error_message='MEMORY_RPC_VERSION_CONFLICT' THEN 'VERSION_CONFLICT'
       WHEN error_message='MEMORY_RPC_INTEGRITY_ERROR' THEN 'INTEGRITY_ERROR'
       ELSE 'UNAVAILABLE' END;
-    RETURN jsonb_build_object('version','meaning-local.2','request_id',p_request->'request_id','operation',p_request->>'operation',
+    RETURN jsonb_build_object('version','meaning-local.3','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','error','error',jsonb_build_object('code',public_code,'retryable',public_code='UNAVAILABLE'));
   END;
 END $$;

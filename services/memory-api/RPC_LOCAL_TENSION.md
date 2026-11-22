@@ -1,5 +1,7 @@
-# 本地“发现矛盾时问一句”（tension-local.3）——测试用本地接口，不是 API 0.1 变更
+# 本地“发现矛盾时问一句”（tension-local.4）——测试用本地接口，不是 API 0.1 变更
 
+> **tension-local.4：每个问题多 `record_source`（两边各一个，顺序同 `record_ids`）和 `answer_source`（没回答时为 `null`）。问“你之前不是说……”之前，先看那条是不是它猜的（用户选择“猜的事情，用得小心点”）：** 每条拿出来的记忆再多一个“是谁的”：`user_stated`（你说的）、`inferred`（它猜的，你确认过也还是猜的）、`observed`、`unknown`，用词和 0.1 记录的 `assertion_basis` 一样。例如“你好像不爱早起”你说了“对”，这里仍标 `inferred`，只能当参考、说法留余地，不能说成“你说过”。只读；回复形状变了，版本号升级，旧版本请求被拒绝。见 [猜的事情，用得小心点](RPC_LOCAL_GUESS.md)。
+>
 > **喜好变了，自然地问一句（用户选择 `preference_conflict`）：** 就一条喜好问的问题，还在等你回答时，[“你说过的喜好”清单](RPC_LOCAL_PREFER.md)（prefer-local.1）会把这条标为 `asking`，不悄悄照旧做；你的回答也跟着那条喜好一起给出。问和答都不把旧的喜好标成否定。本接口代码、请求和回复都没改。
 
 > **“别再提了”说一次就记住（用户选择 `do_not_mention`）：** 装了[合适的时候主动想起](RPC_LOCAL_TIMELY.md)这一层之后，你说过“别再提复查了”的记忆，不能再拿来**提新问题**（无论在问题的哪一边，FORBIDDEN，什么都不存）。以前问过的问题照样在，你照样能回答，也能说“别问了”。由 timely 叠加层在问题表上加的一个“插入前”检查实现；请求和回复形状不变，版本号不变。见 [“别再提了”说一次就记住](RPC_LOCAL_HUSH.md)。
@@ -54,9 +56,9 @@
 
 这三条原值保存在 [tension-request.mjs](tension-request.mjs) 的 `TENSION_SUGGESTED_DEFAULTS`（冻结、`enforced:false`），服务端代码不读取它；TN12 检查它已冻结且标明不强制，并确认数据库里已没有期限列。
 
-## 4. 接口（本地，`tension-local.3`）
+## 4. 接口（本地，`tension-local.4`）
 
-请求格式：`{ version:'tension-local.3', request_id, operation, context, body }`，其中 context 由**未改动**的 0.1 校验器检查。
+请求格式：`{ version:'tension-local.4', request_id, operation, context, body }`，其中 context 由**未改动**的 0.1 校验器检查。
 
 - `tension.raise` `{ tension_id, record_ids:[a,b], question }`：提出一个问题（1–300 字，单行），返回 `{ tension, created }`。
 - `tension.resolve`：
