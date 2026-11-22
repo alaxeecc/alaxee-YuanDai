@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import os
 import queue
@@ -40,6 +41,24 @@ from .providers import PROVIDERS, get_provider, guess_provider
 
 WEBUI_DIR = Path(__file__).resolve().parent / "webui"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
+
+
+def code_version() -> str:
+    """远黛程序文件（Python 代码 + 网页文件）的指纹。用来发现“文件已更新，但运行的还是旧程序”。"""
+    h = hashlib.sha256()
+    pkg = Path(__file__).resolve().parent
+    for f in sorted(pkg.rglob("*")):
+        if f.is_file() and f.suffix in (".py", ".html", ".js", ".css") and "__pycache__" not in f.parts:
+            h.update(f.relative_to(pkg).as_posix().encode())
+            try:
+                h.update(f.read_bytes())
+            except OSError:
+                pass
+    return h.hexdigest()[:12]
+
+
+# 这个进程启动时加载的程序版本；之后磁盘上的文件变了（例如拉取了更新）就能发现
+RUNNING_VERSION = code_version()
 
 
 # ---------------------------------------------------------------- 状态
@@ -275,7 +294,19 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.get("/api/ping")
     def ping():
-        return {"app": "yuandai"}
+        # stale=True：程序文件已经更新，但这个后台还是旧的，需要关掉重开
+        return {"app": "yuandai", "version": RUNNING_VERSION, "stale": code_version() != RUNNING_VERSION}
+
+    @app.post("/api/shutdown")
+    def shutdown(request: Request):
+        """让新启动的远黛替换掉还开着的旧版本。要求自定义请求头：其他网站的页面发不出这种请求。"""
+        if request.headers.get("x-yuandai") != "1":
+            raise HTTPException(403, "缺少请求头")
+        server = getattr(app.state, "uvicorn_server", None)
+        if server is None:
+            raise HTTPException(409, "这个远黛不是由启动器运行的")
+        server.should_exit = True
+        return {"ok": True}
 
     # ---------- 设置 ----------
 
@@ -569,17 +600,38 @@ def _port_free(host: str, port: int) -> bool:
             return False
 
 
-def _is_yuandai(port: int) -> bool:
+def _ping(port: int) -> dict | None:
+    """端口上是远黛就返回它的 /api/ping 内容，否则 None。"""
     try:
         r = httpx.get(f"http://127.0.0.1:{port}/api/ping", timeout=1)
-        return r.status_code == 200 and r.json().get("app") == "yuandai"
+        data = r.json() if r.status_code == 200 else None
+        return data if isinstance(data, dict) and data.get("app") == "yuandai" else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _is_yuandai(port: int) -> bool:
+    return _ping(port) is not None
+
+
+def _replace_old(host: str, port: int) -> bool:
+    """请旧版远黛退出并等端口空出来。旧版本没有这个功能时返回 False。"""
+    try:
+        r = httpx.post(f"http://127.0.0.1:{port}/api/shutdown", headers={"X-Yuandai": "1"}, timeout=2)
+        if r.status_code != 200:
+            return False
     except Exception:  # noqa: BLE001
         return False
+    for _ in range(50):
+        if _port_free(host, port):
+            return True
+        time.sleep(0.1)
+    return False
 
 
 def _open_when_ready(url: str, port: int) -> None:
     for _ in range(100):
-        if _is_yuandai(port):
+        if _ping(port):
             webbrowser.open(url)
             return
         time.sleep(0.1)
@@ -590,22 +642,38 @@ def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True,
     import uvicorn
 
     chosen = port
+    old_left: list[int] = []
     for candidate in range(port, port + 20):
         if _port_free(host, candidate):
             chosen = candidate
             break
-        if _is_yuandai(candidate):  # 已经开着一个远黛：直接打开它
-            url = f"http://127.0.0.1:{candidate}"
+        info = _ping(candidate)
+        if info is None:
+            continue                      # 别的程序占着，换下一个端口
+        if info.get("version") == RUNNING_VERSION and not info.get("stale"):
+            url = f"http://127.0.0.1:{candidate}"  # 同一版本的远黛已经开着：直接打开它
             print(f"远黛已经在运行：{url}（已为你打开浏览器）")
             if open_browser:
                 webbrowser.open(url)
             return
+        # 开着的是旧版本：请它退出，用新版本替换；太旧的版本没有这个功能，只能换个端口并提醒
+        if _replace_old(host, candidate):
+            print("  已关闭旧版本的远黛，换成新版本。")
+            chosen = candidate
+            break
+        old_left.append(candidate)
     url = f"http://127.0.0.1:{chosen}"
     print("─" * 52)
     print(f"  远黛已启动：{url}")
     print("  浏览器会自动打开；如果没有，复制上面的地址到浏览器。")
     print("  关闭这个窗口（或按 Ctrl+C）就会退出远黛。")
+    if old_left:
+        print(f"  注意：旧版本的远黛还开着（端口 {', '.join(map(str, old_left))}），")
+        print("        请关掉之前那个远黛的黑色窗口，以后只用这个新的。")
     print("─" * 52, flush=True)
     if open_browser:
         threading.Thread(target=_open_when_ready, args=(url, chosen), daemon=True).start()
-    uvicorn.run(create_app(allow_any_host=allow_any_host), host=host, port=chosen, log_level="warning")
+    app = create_app(allow_any_host=allow_any_host)
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=chosen, log_level="warning"))
+    app.state.uvicorn_server = server
+    server.run()

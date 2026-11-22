@@ -170,7 +170,8 @@ async function fetchModels(quiet) {
   try {
     const r = await api("/api/models", body);
     if (!r.ok) { hint.textContent = quiet ? "没能自动获取模型列表，可以直接输入模型名。" : r.error; hint.className = quiet ? "hint" : "hint err"; return; }
-    settingsModels = r.models;
+    settingsModels = normalizeModels(r.models);
+    r.models = settingsModels;
     const chatCount = r.models.filter((m) => m.kind === "chat").length;
     hint.textContent = r.models.length
       ? `找到 ${r.models.length} 个模型（${chatCount} 个可以聊天${r.models.length > chatCount ? "，其余放在列表最下面" : ""}），点一个即可选中。`
@@ -186,6 +187,13 @@ async function fetchModels(quiet) {
 
 // ---------- 模型列表（设置页和对话页共用） ----------
 let settingsModels = [];
+
+// 统一成 {id, kind, tools, name}：旧版后台返回的是纯字符串列表，也能正常显示
+function normalizeModels(list) {
+  return (list || []).map((m) => (typeof m === "string" ? { id: m, kind: "chat", tools: null } : m))
+    .filter((m) => m && typeof m.id === "string" && m.id)
+    .map((m) => ({ ...m, kind: m.kind || "chat" }));
+}
 
 function modelItem(m, current, onPick, sub) {
   const b = el("button", "model-item" + (m.id === current ? " current" : ""));
@@ -277,7 +285,7 @@ async function loadSwitchModels(refresh) {
   renderSwitchPanel();
   try {
     const r = await api("/api/models/current" + (refresh ? "?refresh=1" : ""));
-    if (r.ok) switchModels = r.models; else switchError = "获取模型列表失败：" + r.error;
+    if (r.ok) switchModels = normalizeModels(r.models); else switchError = "获取模型列表失败：" + r.error;
   } catch (e) { switchError = "获取模型列表失败：" + e.message; }
   if (!$("#switch-panel").hidden) renderSwitchPanel();
 }
@@ -699,7 +707,17 @@ $("#mcp-save").addEventListener("click", (e) => mcpAction("/api/mcp/config", { t
 $("#mcp-reload").addEventListener("click", (e) => mcpAction("/api/mcp/reload", {}, e.currentTarget, "已重新连接"));
 
 // ================================================================ 启动
+// 检查后台是不是旧版本（例如拉取更新后没关掉之前的黑色窗口）
+async function checkStale() {
+  try {
+    const r = await api("/api/ping");
+    $("#stale-banner").hidden = !!r.version && !r.stale;
+  } catch (_) { /* 后台关了：不提示 */ }
+}
+window.addEventListener("focus", checkStale);
+
 (async () => {
+  checkStale();
   try {
     await loadState();
     await loadHistory();

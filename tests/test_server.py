@@ -166,7 +166,7 @@ def test_only_local_requests_allowed(env):
     assert r.status_code == 403
     r = c.post("/api/memories", json={"content": "x"}, headers={"Origin": "http://127.0.0.1:8765"})
     assert r.status_code == 200
-    assert TestClient(app, base_url="http://localhost:9000").get("/api/ping").json() == {"app": "yuandai"}
+    assert TestClient(app, base_url="http://localhost:9000").get("/api/ping").json()["app"] == "yuandai"
 
 
 def test_write_env_value_keeps_other_lines(tmp_path):
@@ -210,3 +210,24 @@ def test_current_models_uses_saved_key(env):
     r = c.get("/api/models/current").json()
     assert r["ok"] and r["models"][0]["id"] == "model-a"
     assert c.get("/api/models/current?refresh=1").json()["ok"]
+
+
+def test_ping_version_and_shutdown(env, monkeypatch):
+    import yuandai.server as srv
+    c = env["client"]
+    r = c.get("/api/ping").json()
+    assert r["app"] == "yuandai" and r["version"] == srv.RUNNING_VERSION and r["stale"] is False
+    # 文件更新了但进程没重启 → stale，网页据此提示“关掉旧窗口重开”
+    monkeypatch.setattr(srv, "code_version", lambda: "changed")
+    assert c.get("/api/ping").json()["stale"] is True
+
+    # 关闭旧版本：必须带自定义请求头（其他网站的页面发不出），且只对启动器运行的实例有效
+    assert c.post("/api/shutdown").status_code == 403
+    assert c.post("/api/shutdown", headers={"X-Yuandai": "1"}).status_code == 409
+
+    class FakeServer:
+        should_exit = False
+    c.app.state.uvicorn_server = FakeServer()
+    assert c.post("/api/shutdown", headers={"X-Yuandai": "1"}).json()["ok"] is True
+    assert c.app.state.uvicorn_server.should_exit is True
+    assert c.post("/api/shutdown", headers={"X-Yuandai": "1", "Origin": "https://evil.example"}).status_code == 403
