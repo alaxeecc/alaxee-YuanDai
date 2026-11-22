@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 from .config import Settings
 from .memory import FileMemoryService, Memory, MemoryService, format_memory_block
-from .models import LLM
+from .models import LLM, to_wire_message
 from .tools import ToolRegistry
 
 SYSTEM_PROMPT = """你是「远黛（Yuandai）」，用户的专属个人 AI 智能体。
@@ -119,9 +119,10 @@ class Agent:
                 emit(StepRecord("answer", {"content": result.answer}))
                 break
 
-            # 有工具调用：先记录模型本轮的话（思考/计划），再逐个执行工具
+            # 有工具调用：先记录模型本轮的话（思考/计划），再逐个执行工具。
+            # 发回模型时必须是接口要求的标准格式（type=function、参数为 JSON 字符串）。
             thought = resp.get("content")
-            messages.append(resp)
+            messages.append(to_wire_message(resp))
             if thought:
                 emit(StepRecord("thought", {"content": thought}))
 
@@ -131,7 +132,11 @@ class Agent:
                 emit(StepRecord("tool_call", {"name": name, "arguments": args}))
                 print_step(f"→ 调用工具 {name}({_brief_args(args)})")
                 t0 = time.time()
-                tool_result = self.tools.call(name, args)
+                if tc.get("arguments_error"):
+                    # 参数解析失败：不执行工具，把错误告诉模型，让它重新给出参数
+                    tool_result = f"错误：工具 {name} 的{tc['arguments_error']}。请重新发起调用，参数必须是合法的 JSON 对象。"
+                else:
+                    tool_result = self.tools.call(name, args)
                 emit(StepRecord("tool_result", {"name": name, "result_preview": tool_result[:500], "ms": int((time.time()-t0)*1000)}))
                 messages.append({
                     "role": "tool",
@@ -146,13 +151,18 @@ class Agent:
             emit(StepRecord("error", {"error": result.error}))
         return result
 
-    def remember(self, content: str, tags: list[str] | None = None, source: str = "user_confirmed") -> Memory:
+    def remember(self, content: str, tags: list[str] | None = None, source: str = "user_stated") -> Memory:
         m = Memory(content=content, tags=tags or [], source=source)
         self.memory.add(m)
         return m
 
-    def forget(self, memory_id: str) -> bool:
-        return self.memory.delete(memory_id)
+    def forget(self, memory_id: str, reason: str = "") -> bool:
+        """“忘了这件事”：不删除，标记为已否定（保留原文与经过，不再作为依据）。"""
+        return self.memory.negate(memory_id, reason)
+
+    def restore(self, memory_id: str) -> bool:
+        """撤回否定。"""
+        return self.memory.restore(memory_id)
 
     def log_turn(self, user_input: str, answer: str) -> None:
         """对话日志：为 P3 的长期记忆挖掘留原始数据。"""

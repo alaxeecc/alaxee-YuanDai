@@ -7,9 +7,7 @@ import time
 
 from .agent import Agent
 from .config import load_settings
-from .memory import Memory
-from .models import MockLLM, OpenAICompatibleClient
-from .tools import ToolRegistry
+from .models import OpenAICompatibleClient
 
 
 BANNER = r"""
@@ -22,9 +20,11 @@ BANNER = r"""
 
 HELP = """可用指令：
   （直接输入）        和我聊天 / 派任务
-  /remember <内容> [标签,标签]   让我记住一件事
-  /memories           查看我记住了什么
-  /forget <id>        删除一条记忆
+  /remember <内容> [#标签 #标签]  让我记住一件事
+  /memories           查看我记住了什么（含已否定的）
+  /forget <id> [原因]  否定一条记忆：不删除，保留原文和经过，但不再作为依据
+  /restore <id>       撤回否定
+  /model              查看当前连接的模型
   /tools              查看可用工具
   /stats              查看上一条任务的使用情况
   /quit 或 /q         退出
@@ -40,24 +40,29 @@ def main() -> None:
         console = None
 
     settings = load_settings()
+    model_line = f"模型：{settings.model}  @ {settings.base_url}"
     if not settings.api_key:
+        note = (
+            f"提示：没有读到 API Key（{settings.api_key_env}）。本机模型（Ollama / LM Studio / llama.cpp）"
+            "通常不需要；云端 API 需要，请写进项目根目录的 .env 文件或设为环境变量。"
+        )
         if console:
-            console.print(
-                f"[yellow]警告：未检测到 API Key 环境变量 {settings.base_url} 对应的 key。"
-                "请设置（PowerShell: $env:YUANDAI_API_KEY='sk-...'），否则模型调用会失败。[/yellow]"
-            )
+            console.print(f"[yellow]{note}[/yellow]")
         else:
-            print("警告：未检测到 API Key 环境变量。请设置 $env:YUANDAI_API_KEY。")
+            print(note)
 
     llm = OpenAICompatibleClient(settings)
     agent = Agent(settings, llm)
     last_stats = {}
 
     if console:
-        console.print(Panel(BANNER, border_style="cyan", expand=False))
+        console.print(BANNER, style="cyan", highlight=False)
+        print(f"  {model_line}")
+        print(f"  工作目录：{settings.working_dir}   执行命令：{'开' if settings.allow_shell else '关'}")
         print("  输入 /help 查看指令。")
     else:
         print(BANNER)
+        print(f"  {model_line}")
 
     while True:
         try:
@@ -78,31 +83,51 @@ def main() -> None:
         if user_input == "/tools":
             print("\n".join(f"  - {t['function']['name']}: {t['function']['description']}" for t in agent.tools.schemas()))
             continue
+        if user_input == "/model":
+            print(f"  {model_line}  temperature={settings.temperature}  key={'已设置' if settings.api_key else '未设置'}")
+            continue
         if user_input == "/stats":
             print(json.dumps(last_stats, ensure_ascii=False, indent=2))
             continue
         if user_input == "/memories":
-            for m in agent.memory.list_all():
-                ts = time.strftime("%Y-%m-%d", time.localtime(m.created_at))
-                print(f"  [{m.id}] ({ts}) {'#'.join(m.tags) or '-'} {m.content}")
+            memories = agent.memory.list_all()
+            if not memories:
+                print("  （还没有记忆）")
+            for m in memories:
+                ts = time.strftime("%Y-%m-%d", time.localtime(m.created_at)) if m.created_at else "?"
+                tags = " ".join(f"#{t}" for t in m.tags)
+                mark = "  [已否定]" if m.status != "active" else ""
+                print(f"  [{m.id}] ({ts}){mark} {m.content} {tags}".rstrip())
             continue
         if user_input.startswith("/remember"):
             body = user_input[len("/remember"):].strip()
             if not body:
                 print("用法: /remember <内容> [标签,标签]")
                 continue
-            parts = body.split(" ", 1)
-            content = parts[0]
-            tags = [t.strip() for t in parts[1].split(",")] if len(parts) > 1 else []
+            content, tags = parse_remember(body)
+            if not content:
+                print("用法: /remember <内容> [#标签 #标签]")
+                continue
             m = agent.remember(content, tags)
             print(f"（远黛）记住了 [{m.id}]：{content}")
             continue
         if user_input.startswith("/forget"):
-            mid = user_input[len("/forget"):].strip()
-            if agent.forget(mid):
-                print(f"（远黛）已删除记忆 {mid}")
+            parts = user_input[len("/forget"):].strip().split(None, 1)
+            if not parts:
+                print("用法: /forget <id> [原因]")
+                continue
+            mid, reason = parts[0], (parts[1] if len(parts) > 1 else "")
+            if agent.forget(mid, reason):
+                print(f"（远黛）已否定记忆 {mid}：不会再把它当作依据，原文保留，可用 /restore {mid} 撤回")
             else:
                 print(f"找不到记忆 {mid}")
+            continue
+        if user_input.startswith("/restore"):
+            mid = user_input[len("/restore"):].strip()
+            if mid and agent.restore(mid):
+                print(f"（远黛）已撤回对记忆 {mid} 的否定")
+            else:
+                print(f"找不到记忆 {mid}" if mid else "用法: /restore <id>")
             continue
 
         # ---------- 正常对话/任务 ----------
@@ -129,6 +154,20 @@ def main() -> None:
 
         if not result.ok:
             _err(console, result.error)
+
+
+def parse_remember(body: str) -> tuple[str, list[str]]:
+    """“/remember 我喜欢 喝茶 #偏好 #饮食” → ("我喜欢 喝茶", ["偏好", "饮食"])。
+
+    以 # 开头的词是标签，其余全部是内容（内容里可以有空格）。
+    """
+    words, tags = [], []
+    for w in body.split():
+        if w.startswith("#") and len(w) > 1:
+            tags.extend(t for t in w[1:].split("#") if t)
+        else:
+            words.append(w)
+    return " ".join(words), tags
 
 
 def _dim(console, text: str) -> None:

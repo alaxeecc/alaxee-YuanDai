@@ -133,13 +133,24 @@ P1 已实现：Agent 核心循环、7 个工具、记忆系统、CLI 交互。�
 # 1. 安装依赖（已装可跳过）；在本仓库根目录运行
 python -m pip install -r requirements.txt
 
-# 2. 设置 API Key（DeepSeek 示例；其他 OpenAI 兼容服务改 config.yaml 的 base_url/model 即可）
-$env:YUANDAI_API_KEY = "sk-你的key"
+# 2. 选模型：改 config.yaml 里 model 一段的 base_url 和 model（里面有云端 API 和本机
+#    Ollama / LM Studio / llama.cpp / vLLM 的写法示例）。换模型只改这里，不改代码。
 
-# 3. 启动远黛
+# 3. 放 API Key（本机模型一般不需要，跳过）：复制 .env.example 为 .env，在等号后填 Key。
+#    .env 不会被提交。也可以设环境变量，例如 $env:YUANDAI_API_KEY = "sk-..."，环境变量优先。
+Copy-Item .env.example .env
+
+# 4. 启动远黛（启动时会显示当前连接的模型）
 python -m yuandai
+
+# 5. 不需要 Key 的自测
+python -m pytest -q tests
 ```
 
-CLI 指令：`/help` 查看全部指令；`/remember <内容>` 存记忆；`/memories` 查记忆；`/forget <id>` 删记忆。
+所选模型和服务必须支持工具调用（function calling），远黛靠它读写文件、搜索和执行命令。
+
+CLI 指令：`/help` 查看全部指令；`/remember <内容> [#标签]` 存记忆；`/memories` 查记忆；`/forget <id> [原因]` 否定一条记忆（不删除，原文和经过保留，不再作为依据）；`/restore <id>` 撤回否定；`/model` 查看当前模型。
+
+默认权限是最保守的：文件读、写、列目录、搜索都限定在工作目录内（指向外面的符号链接也拦截）；执行系统命令默认关闭。需要时在 `config.yaml` 的 `permissions` 里自己打开。
 
 **P1 前，文档中的概念方案不自动构成技术决策或实现授权。**

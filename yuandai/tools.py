@@ -12,6 +12,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 
+class OutsideRootError(Exception):
+    """路径超出工作目录，且配置不允许。消息会原样回传给模型。"""
+
+
 @dataclass
 class Tool:
     name: str
@@ -98,7 +102,7 @@ class ToolRegistry:
 
         self._add(Tool(
             name="run_command",
-            description="在工作目录执行系统命令（PowerShell 或 Python 脚本等）。适合数据处理、安装依赖、跑脚本。注意：命令会真正执行。",
+            description="在工作目录执行系统命令（Windows 上由 cmd 执行，Linux/macOS 上由 sh 执行）。适合数据处理、跑脚本。注意：命令会真正执行；默认关闭，需用户在配置中开启。",
             parameters={
                 "type": "object",
                 "properties": {
@@ -154,6 +158,8 @@ class ToolRegistry:
             return f"错误：未知工具 {name}。可用工具：{', '.join(self._tools)}"
         try:
             result = tool.fn(**arguments)
+        except OutsideRootError as e:
+            return f"错误：{e}"
         except TypeError as e:
             return f"错误：工具 {name} 参数不对：{e}"
         except Exception as e:  # 工具失败要回传给模型让它恢复，不能崩
@@ -166,22 +172,40 @@ class ToolRegistry:
 
     # ---------- 内部实现 ----------
 
-    def _resolve(self, path: str) -> Path:
+    def _root(self) -> Path:
+        return self.settings.working_dir.resolve()
+
+    def _inside_root(self, p: Path) -> bool:
+        """p 是否在工作目录内。先解析符号链接，指向外面的链接算在外面。"""
+        root = self._root()
+        p = p.resolve()
+        return p == root or root in p.parents
+
+    def _resolve(self, path: str, write: bool = False) -> Path:
+        """把模型给的路径解析成绝对路径，并检查是否允许访问工作目录以外。"""
         p = Path(path)
         if not p.is_absolute():
             p = self.settings.working_dir / p
         p = p.resolve()
-        root = self.settings.working_dir.resolve()
-        if not (p == root or root in p.parents):
-            if not self.settings.allow_write_outside_root and p.exists():
-                pass  # 读允许，写再拦
+        if not self._inside_root(p):
+            allowed = self.settings.allow_write_outside_root if write else self.settings.allow_read_outside_root
+            if not allowed:
+                kind = "写" if write else "读取"
+                return_hint = "permissions.allow_write_outside_root" if write else "permissions.allow_read_outside_root"
+                raise OutsideRootError(f"不允许{kind}工作目录以外的路径：{path}（如确需开放，由用户在配置中设置 {return_hint}）")
         return p
+
+    def _may_follow(self, p: Path) -> bool:
+        """遍历目录时，是否可以进入/读取这一项（防止通过符号链接跑到工作目录外）。"""
+        return self.settings.allow_read_outside_root or self._inside_root(p)
 
     def _read_file(self, path: str, start_line: int = 1, max_lines: int = 400) -> str:
         p = self._resolve(path)
         if not p.exists():
             return f"错误：文件不存在 {path}"
         lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        start_line = max(1, int(start_line))
+        max_lines = min(max(1, int(max_lines)), 2000)
         chunk = lines[start_line - 1 : start_line - 1 + max_lines]
         body = "\n".join(f"{start_line + i:5d}│ {line}" for i, line in enumerate(chunk))
         total = len(lines)
@@ -189,10 +213,7 @@ class ToolRegistry:
         return body + tail
 
     def _write_file(self, path: str, content: str) -> str:
-        p = self._resolve(path)
-        root = self.settings.working_dir.resolve()
-        if not (p == root or root in p.parents) and not self.settings.allow_write_outside_root:
-            return f"错误：不允许写工作目录以外的文件：{path}"
+        p = self._resolve(path, write=True)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
         return f"已写入 {p}（{len(content)} 字符）"
@@ -214,6 +235,8 @@ class ToolRegistry:
             for e in entries:
                 if e.name.startswith(".") or e.name in {"node_modules", "__pycache__", ".git"}:
                     continue
+                if not self._may_follow(e):
+                    continue  # 指向工作目录外的链接不显示也不进入
                 prefix = "  " * level
                 lines.append(f"{prefix}{e.name}/" if e.is_dir() else f"{prefix}{e.name}")
                 if e.is_dir():
@@ -232,7 +255,9 @@ class ToolRegistry:
             if len(hits) >= 80:
                 hits.append("…（结果太多，已截断，请用更具体的词或限定目录/文件类型）")
                 break
-            if any(part.startswith(".") for part in f.parts) or not f.is_file():
+            if any(part.startswith(".") for part in f.relative_to(base).parts) or not f.is_file():
+                continue
+            if not self._may_follow(f):
                 continue
             if exts and f.suffix.lower() not in exts:
                 continue
@@ -242,7 +267,7 @@ class ToolRegistry:
                 continue
             for i, line in enumerate(text.splitlines(), 1):
                 if low in line.lower():
-                    hits.append(f"{f.relative_to(self.settings.working_dir)}:{i}: {line.strip()[:200]}")
+                    hits.append(f"{_display_path(f, self._root())}:{i}: {line.strip()[:200]}")
                     if len(hits) >= 80:
                         break
         return "\n".join(hits) or "没有找到匹配内容"
@@ -251,6 +276,10 @@ class ToolRegistry:
         if not self.settings.allow_shell:
             return "错误：配置中已关闭 shell 命令执行（permissions.allow_shell=false）"
         timeout = min(timeout or self.settings.tool_timeout, 600)
+        # 这里有意交给系统 shell 执行（shell=True）：这个工具的用途就是让模型跑命令，
+        # 管道、重定向、&& 都是正常需求。改成 shlex 切分并不会更安全——模型照样能
+        # 运行 python -c 之类的任意代码。真正的安全边界是 allow_shell 默认关闭、
+        # 由用户自己决定开不开；开启后命令在 working_dir 下运行并受超时限制。
         try:
             r = subprocess.run(
                 command,
@@ -335,3 +364,11 @@ class ToolRegistry:
         text = re.sub(r"[ \t]+", " ", text)
         text = re.sub(r"\n\s*\n+", "\n", text).strip()
         return text[:8000] or "（页面没有可读文本，可能是纯图片/JS 渲染页面）"
+
+
+def _display_path(f: Path, root: Path) -> str:
+    """搜索结果里显示的路径：工作目录内显示相对路径，否则显示绝对路径。"""
+    try:
+        return str(f.resolve().relative_to(root))
+    except ValueError:
+        return str(f)

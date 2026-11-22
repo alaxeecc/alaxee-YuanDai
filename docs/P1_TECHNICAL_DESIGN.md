@@ -12,7 +12,7 @@
 | CLI | `rich` + 原生 `input()` | 轻量，无重型终端框架依赖 |
 | 模型接口 | **OpenAI Chat Completions 兼容** | 一个客户端覆盖 DeepSeek / OpenAI / 通义 / Moonshot / Ollama / vLLM，实现"模型无关"（已确认方向 #5） |
 | 状态/记忆存储 | **JSONL 文件**（`data/memory/`） | P1 零依赖、可审查、可手工编辑；`MemoryService` 协议已抽象，P3 可整体替换为 ALAXEE Personal Intelligence |
-| 配置 | `config.yaml` + 环境变量（API Key） | Key 不落盘 |
+| 配置 | `config.yaml` + 环境变量或本机 `.env`（API Key） | Key 不提交；环境变量优先于 `.env` |
 | 测试 | `pytest` + `MockLLM` | 不花 token 验证循环逻辑 |
 
 **不预设的部分**（保持后续可换）：向量数据库、MCP、沙箱、语音、形象 —— 均未引入。
@@ -21,7 +21,7 @@
 
 ```
 yuandai/
-  config.py    配置加载（config.yaml + 环境变量）
+  config.py    配置加载（config.yaml + 环境变量 / .env）
   models.py    模型适配层
                OpenAICompatibleClient — 任何 OpenAI 兼容端点
                MockLLM                — 测试用脚本回放
@@ -66,8 +66,9 @@ config.yaml    运行配置（模型、预算、权限、搜索）
    要求用工具验证产物（写文件后回读等）。
 5. **上下文管理**：会话只保留最近 12 轮；工具输出超限截断 —— 两个最常见的
    "上下文塞爆"死因在 P1 就被堵住。
-6. **权限最小化**：文件工具路径解析后校验必须落在 working_dir 内（写操作强制，
-   读操作可放宽）；shell 可用配置关闭。
+6. **权限最小化**：文件工具（读、写、列目录、搜索）路径解析（含符号链接）后必须落在
+   working_dir 内；读和写可分别用 `allow_read_outside_root` / `allow_write_outside_root`
+   放开，默认都关；shell 默认关闭（`allow_shell: false`）。
 
 ## 4. 记忆设计（P1 → P3 的桥）
 
@@ -77,21 +78,21 @@ MemoryService（协议）
   └─ ALAXEE Memory API   ← P3 实现：同一接口，Agent 代码零改动
 ```
 
-- 记忆条目 = 内容 + 标签 + 来源（user_confirmed / agent_inferred / system）+ 时间戳 + id。
+- 记忆条目 = 内容 + 标签 + 来源（user_stated / agent_inferred / system；旧文件里的 user_confirmed 读取时按 user_stated 处理）+ 时间戳 + id。
 - **写入走"提案-确认"**：CLI `/remember` 由用户明确触发；P2+ 由模型提出、用户确认。
 - **检索**：中文二元组 + 英文整词切分 → 关键词重叠打分（P1 够用；P3 换向量检索）。
 - **对话日志** `chat_history.jsonl` 全量留存，为 P3 的记忆挖掘留原始数据。
-- 每条记忆可 `/forget <id>` 删除 —— 满足"可撤回、可追溯"原则。
+- 每条记忆可 `/forget <id> [原因]` 否定：不删除，原文与经过（`status`、`events`）保留，只是不再作为依据；`/restore <id>` 撤回否定 —— 满足"可撤回、可追溯"，与 PI“什么都不删”一致。
 
 ## 5. 工具集（P1 的 7 个工具）
 
 | 工具 | 能力 | 权限 |
 |---|---|---|
-| read_file | 读文件（带行号） | 工作区内 |
+| read_file | 读文件（带行号） | 工作区内（含符号链接检查；`allow_read_outside_root` 可放开） |
 | write_file | 写/覆盖文件 | 工作区内 |
 | list_files | 目录树 | 工作区内 |
 | search_files | 全文搜索 | 工作区内 |
-| run_command | 系统命令（PowerShell/Python） | 可配置关闭 |
+| run_command | 系统命令（Windows 由 cmd、Linux/macOS 由 sh 执行） | 默认关闭（`allow_shell`） |
 | web_search | DuckDuckGo（默认）/ Tavily | 网络 |
 | web_fetch | 抓网页正文 | 网络 |
 

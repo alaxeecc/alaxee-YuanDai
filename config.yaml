@@ -1,23 +1,37 @@
-# 远黛 Yuandai Agent — P1 配置
-# 说明：
-# - base_url / model 支持任何 OpenAI 兼容接口（DeepSeek、OpenAI、通义千问 DashScope、Moonshot、本地 Ollama/vLLM 等）
-# - API Key 从环境变量读取（api_key_env），不要把 key 写进文件
+# 远黛 Yuandai Agent — 配置
+#
+# 换模型只改下面 model 这一段，不用改代码。任何 OpenAI 兼容接口都能用：
+# 云端 API（DeepSeek、OpenAI、通义千问、Moonshot、OpenRouter 等），
+# 或本机运行的 Ollama、LM Studio、llama.cpp、vLLM。
+#
+# API Key 不写在这里：放进项目根目录的 .env 文件（参考 .env.example），
+# 或设成环境变量。本机模型一般不需要 Key，留空即可。
 
-working_dir: "."          # 远黛可以读写文件的工作目录（相对本文件所在目录）
+working_dir: "."          # 远黛能读写文件的工作目录（相对本文件所在目录）
 
 model:
   base_url: "https://api.deepseek.com/v1"
   model: "deepseek-chat"
-  api_key_env: "YUANDAI_API_KEY"     # 从哪个环境变量读 API Key
+  api_key_env: "YUANDAI_API_KEY"     # 从哪个环境变量 / .env 条目读 Key
   timeout: 120
+  temperature: 0.7
+
+  # —— 其他写法示例（把上面的 base_url / model 换成下面某一组）——
+  # 本机 Ollama：      base_url: "http://localhost:11434/v1"   model: "qwen3:14b"（填 ollama list 里看到的名字）
+  # 本机 LM Studio：   base_url: "http://localhost:1234/v1"    model: 在 LM Studio 里加载的模型名
+  # 本机 llama.cpp：   base_url: "http://localhost:8080/v1"    model: 任意（llama-server 只跑一个模型）
+  # 本机 vLLM：        base_url: "http://localhost:8000/v1"    model: 启动时 --model 的名字
+  # OpenRouter：       base_url: "https://openrouter.ai/api/v1" model: 例如 "deepseek/deepseek-chat"
+  # 注意：远黛靠“工具调用”（function calling）干活，所选模型和服务必须支持它。
 
 budget:                    # 运行预算：防止无限循环烧 token
   max_steps: 25            # 单轮最多模型调用次数
   tool_output_limit: 20000 # 单个工具结果最多回传给模型的字符数
   tool_timeout: 120        # 单条命令/代码执行的默认超时（秒）
 
-permissions:               # 权限控制
-  allow_shell: true        # 是否允许执行系统命令
+permissions:               # 权限控制（默认都是最保守的设置）
+  allow_shell: false               # 是否允许执行系统命令。需要时自己改成 true
+  allow_read_outside_root: false   # 是否允许读取/列出/搜索工作目录以外的文件
   allow_write_outside_root: false  # 是否允许写工作目录以外的文件
 
 search:                    # 联网搜索
