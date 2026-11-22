@@ -22,6 +22,30 @@ def venv_python() -> Path:
     return VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+# 依次尝试的软件包来源：官方源连不上时自动换国内镜像
+PACKAGE_INDEXES = [
+    ("官方源 PyPI", None),
+    ("清华镜像", "https://pypi.tuna.tsinghua.edu.cn/simple"),
+    ("阿里云镜像", "https://mirrors.aliyun.com/pypi/simple/"),
+]
+
+
+def install_requirements(py: Path) -> bool:
+    """安装依赖，显示进度；连接卡住会在大约一分钟内超时，然后换下一个来源。"""
+    base = [str(py), "-m", "pip", "install", "--disable-pip-version-check", "--prefer-binary",
+            "--timeout", "20", "--retries", "2", "-r", str(REQUIREMENTS)]
+    for i, (name, url) in enumerate(PACKAGE_INDEXES):
+        print()
+        print(f"正在安装远黛需要的组件（约 6 MB，来源：{name}）。下面会显示下载进度：", flush=True)
+        cmd = base + (["--index-url", url] if url else [])
+        if subprocess.run(cmd).returncode == 0:
+            print("组件安装完成。", flush=True)
+            return True
+        if i + 1 < len(PACKAGE_INDEXES):
+            print(f"从{name}安装没有成功，自动换下一个来源再试……", flush=True)
+    return False
+
+
 def main() -> int:
     if sys.version_info < (3, 10):
         print(f"远黛需要 Python 3.10 或更高版本，当前是 {sys.version.split()[0]}。")
@@ -42,12 +66,12 @@ def main() -> int:
 
     digest = hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()
     if not STAMP.exists() or STAMP.read_text(encoding="utf-8").strip() != digest:
-        print("正在安装 / 更新依赖…", flush=True)
-        r = subprocess.run([str(py), "-m", "pip", "install", "--disable-pip-version-check",
-                            "-q", "-r", str(REQUIREMENTS)])
-        if r.returncode != 0:
-            print("依赖安装失败。请检查网络连接，然后重新双击启动。")
-            return r.returncode
+        if not install_requirements(py):
+            print()
+            print("依赖安装失败：官方源和备用镜像都连不上。")
+            print("请检查网络（如果开着代理/VPN，试试关掉或换个节点），然后重新双击启动。")
+            print("如果还是不行，把上面的文字复制给远黛的开发者。")
+            return 1
         STAMP.write_text(digest, encoding="utf-8")
 
     os.chdir(ROOT)

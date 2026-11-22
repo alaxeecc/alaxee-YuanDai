@@ -147,7 +147,7 @@ P1 已实现：Agent 核心循环、7 个工具、记忆系统、网页界面（
 ### 其他方式（开发者）
 
 ```powershell
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt
 python -m yuandai              # 网页界面
 python -m yuandai --cli        # 命令行界面（/help 查看指令）
 python -m pytest -q tests      # 自测，不需要 Key、不联网

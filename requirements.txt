@@ -3,4 +3,3 @@ rich>=13.7
 PyYAML>=6.0
 fastapi>=0.110
 uvicorn>=0.29
-pytest>=8.0
