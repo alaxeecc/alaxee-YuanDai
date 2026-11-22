@@ -71,6 +71,7 @@ function showView(name) {
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
   if (name === "memory") loadMemories();
   if (name === "ext") loadExtensions(true);
+  if (name === "tasks") { loadTasks(); loadEvals(); }
   if (name === "chat") $("#input").focus();
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
@@ -139,6 +140,7 @@ function fillSettings() {
   $("#temp-value").textContent = s.temperature;
   $("#f-working-dir").value = s.working_dir;
   $("#p-shell").checked = s.permissions.allow_shell;
+  $("#p-verify").checked = s.verify !== false;
   $("#p-read-out").checked = s.permissions.allow_read_outside_root;
   $("#p-write-out").checked = s.permissions.allow_write_outside_root;
   selectProvider(s.provider, false);
@@ -348,6 +350,7 @@ async function saveSettings() {
     ...probeBody(),
     temperature: parseFloat($("#f-temperature").value),
     working_dir: $("#f-working-dir").value.trim(),
+    verify: $("#p-verify").checked,
     permissions: {
       allow_shell: $("#p-shell").checked,
       allow_read_outside_root: $("#p-read-out").checked,
@@ -452,6 +455,15 @@ function briefArgs(args) {
   return keys.length ? keys.map((k) => `${k}=${String(args[k]).slice(0, 40)}`).join(", ") : "";
 }
 
+const VERDICT = { pass: ["✓ 已检查：通过", "ok"], fail: ["✗ 检查发现问题", "neg"], unsure: ["? 检查：无法确认", "warn"] };
+function verifyLine(v) {
+  const [label, cls] = VERDICT[v.verdict] || VERDICT.unsure;
+  const reason = v.verdict === "pass" ? "" : (v.problems && v.problems.length ? v.problems.join("；") : v.reason || "");
+  const d = el("div", "verdict " + cls, label + (reason ? "：" + reason : ""));
+  d.title = (v.checks || []).map((c) => `${c.ok === true ? "✓" : c.ok === false ? "✗" : "·"} ${c.name}：${c.detail}`).join("\n") || (v.reason || "");
+  return d;
+}
+
 function handleEvent(turn, ev) {
   if (ev.type === "thought" && ev.content) {
     turn.steps.append(el("div", "thought", ev.content));
@@ -472,11 +484,30 @@ function handleEvent(turn, ev) {
       t.state.textContent = (failed ? "✗ 失败" : "✓") + ` ${ev.ms} ms`;
       t.d.append(el("pre", "", ev.result_preview || "（无输出）"));
     }
+  } else if (ev.type === "verifying") {
+    turn.verifying = el("div", "thought", "正在检查结果…");
+    turn.steps.append(turn.verifying);
+  } else if (ev.type === "verify") {
+    if (turn.verifying) { turn.verifying.remove(); turn.verifying = null; }
+    const line = verifyLine(ev);
+    if (ev.repairing) {
+      line.textContent += "，正在让远黛修正";
+      turn.steps.append(line);
+    } else {
+      turn.verdict = line;  // 放在最终回答下面
+    }
   } else if (ev.type === "done") {
     setThinking(turn, false);
     setAnswer(turn, ev.answer || ev.error, !ev.ok);
+    if (turn.verdict) turn.row.append(turn.verdict);
     if (ev.ok && ev.model_calls !== undefined) {
-      turn.row.append(el("div", "meta", `${ev.seconds} 秒 · 模型调用 ${ev.model_calls} 次 · 工具 ${ev.tool_calls} 次`));
+      const extra = ev.verify_calls ? ` · 检查 ${ev.verify_calls} 次` : "";
+      turn.row.append(el("div", "meta", `${ev.seconds} 秒 · 模型调用 ${ev.model_calls} 次 · 工具 ${ev.tool_calls} 次${extra}`));
+    }
+    if (!ev.ok && ev.resumable && ev.task_id) {
+      const b = el("button", "primary small resume-btn", "继续这个任务");
+      b.addEventListener("click", () => { b.disabled = true; resumeTask(ev.task_id, turn.goal); });
+      turn.row.append(b);
     }
   }
   scrollDown();
@@ -491,19 +522,13 @@ function setRunning(on) {
   $("#input").disabled = on;
 }
 
-async function send(text) {
-  text = text.trim();
-  if (!text || running) return;
-  if (!state.configured) { toast("先选一个模型吧", true); showView("settings"); return; }
-  addUser(text);
-  $("#input").value = ""; autoGrow();
-  const turn = addAssistant();
+async function streamTurn(url, body, turn) {
   setThinking(turn, true);
   setRunning(true);
   let gotDone = false;
   try {
-    const r = await fetch("/api/chat", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text }),
+    const r = await fetch(url, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     if (!r.ok) {
       let msg = `请求失败（${r.status}）`;
@@ -529,7 +554,7 @@ async function send(text) {
         }
       }
     }
-    if (!gotDone) { setThinking(turn, false); setAnswer(turn, "连接中断了，请再试一次。", true); }
+    if (!gotDone) { setThinking(turn, false); setAnswer(turn, "连接中断了，可以到“任务”页点“继续”。", true); }
   } catch (e) {
     setThinking(turn, false);
     setAnswer(turn, e.message, true);
@@ -537,6 +562,26 @@ async function send(text) {
     setRunning(false);
     $("#input").focus();
   }
+}
+
+async function send(text) {
+  text = text.trim();
+  if (!text || running) return;
+  if (!state.configured) { toast("先选一个模型吧", true); showView("settings"); return; }
+  addUser(text);
+  $("#input").value = ""; autoGrow();
+  const turn = addAssistant();
+  turn.goal = text;
+  await streamTurn("/api/chat", { message: text }, turn);
+}
+
+async function resumeTask(taskId, goal) {
+  if (running) return toast("远黛还在回答，先点“停止”", true);
+  showView("chat");
+  addUser("继续任务" + (goal ? "：" + goal : ""));
+  const turn = addAssistant();
+  turn.goal = goal;
+  await streamTurn(`/api/tasks/${encodeURIComponent(taskId)}/resume`, {}, turn);
 }
 
 function autoGrow() { const t = $("#input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; }
@@ -710,6 +755,144 @@ async function mcpAction(path, body, btn, doneText) {
 $("#mcp-save").addEventListener("click", (e) => mcpAction("/api/mcp/config", { text: $("#mcp-config").value }, e.currentTarget, "已保存"));
 $("#mcp-reload").addEventListener("click", (e) => mcpAction("/api/mcp/reload", {}, e.currentTarget, "已重新连接"));
 
+// ================================================================ 任务
+const TASK_STATUS = {
+  completed: "ok", running: "warn", failed: "neg", stopped: "", paused: "warn", interrupted: "warn",
+};
+const EVENT_LABELS = {
+  "task.started": "开始", "task.resumed": "继续", "task.interrupted": "被中断", "task.completed": "完成",
+  "task.failed": "出错", "task.stopped": "停止", "task.paused": "步数用完", "task.repair_requested": "要求修正",
+  "model.responded": "模型回复", "model.failed": "模型出错", "tool.called": "调用工具", "tool.finished": "工具结果",
+  "tool.unknown_outcome": "结果不明", "verification.finished": "完成检查",
+};
+function fmtTime(t) { return t ? new Date(t * 1000).toLocaleString("zh-CN", { hour12: false }) : ""; }
+
+function eventText(e) {
+  const d = e.data || {};
+  if (e.type === "tool.called") return `${TOOL_LABELS[d.name] || d.name} ${briefArgs(d.arguments || {})}`;
+  if (e.type === "tool.finished") return `${d.ok ? "✓" : "✗"} ${(d.result_preview || "").slice(0, 160)}`;
+  if (e.type === "model.responded") return d.tool_calls && d.tool_calls.length ? "要调用：" + d.tool_calls.join("、") : (d.content || "").slice(0, 160);
+  if (e.type === "verification.finished") return `${(VERDICT[d.verdict] || VERDICT.unsure)[0]} ${d.reason || ""}`;
+  if (e.type === "task.started") return d.goal || "";
+  return d.error || d.reason || (d.answer || "").slice(0, 160) || "";
+}
+
+let taskReq = 0;
+async function loadTasks() {
+  const my = ++taskReq;
+  let r;
+  try { r = await api("/api/tasks"); } catch (e) { return toast(e.message, true); }
+  if (my !== taskReq) return;
+  const list = $("#task-list");
+  list.innerHTML = "";
+  if (!r.tasks.length) list.append(el("div", "empty-list", "还没有任务。在“对话”里交给远黛一件事，就会出现在这里。"));
+  for (const t of r.tasks) {
+    const card = el("div", "memory task");
+    const body = el("div", "m-body");
+    body.append(el("div", "m-content", t.goal || "（空）"));
+    const meta = el("div", "m-meta");
+    meta.append(el("span", "badge " + (TASK_STATUS[t.status] || ""), t.status_text));
+    if (t.verification) meta.append(el("span", "badge " + (VERDICT[t.verification.verdict] || VERDICT.unsure)[1], (VERDICT[t.verification.verdict] || VERDICT.unsure)[0]));
+    meta.append(el("span", "", fmtTime(t.created)));
+    meta.append(el("span", "", `模型 ${t.model_calls} 次 · 工具 ${t.tool_calls} 次` + (t.runs > 1 ? ` · 做了 ${t.runs} 次` : "")));
+    body.append(meta);
+    if (t.error && t.status !== "completed") body.append(el("div", "hint err", t.error));
+    const detail = el("details", "task-events");
+    detail.append(el("summary", "", "查看过程"));
+    detail.addEventListener("toggle", async () => {
+      if (!detail.open || detail.dataset.loaded) return;
+      detail.dataset.loaded = "1";
+      try {
+        const d = await api(`/api/tasks/${encodeURIComponent(t.task_id)}`);
+        const ol = el("ol", "event-list");
+        for (const e of d.events) {
+          const li = el("li");
+          li.append(el("b", "", EVENT_LABELS[e.type] || e.type), el("span", "", " " + eventText(e)));
+          ol.append(li);
+        }
+        if (d.sequence_problems.length) ol.append(el("li", "err", "记录不完整：" + d.sequence_problems.join("；")));
+        detail.append(ol);
+      } catch (e) { detail.append(el("div", "hint err", e.message)); }
+    });
+    body.append(detail);
+    card.append(body);
+    if (t.resumable) {
+      const b = el("button", "primary", "继续");
+      b.addEventListener("click", () => resumeTask(t.task_id, t.goal));
+      card.append(b);
+    }
+    list.append(card);
+  }
+}
+$("#tasks-refresh").addEventListener("click", loadTasks);
+
+// ---------- 能力评估 ----------
+let evalTimer = null;
+function evalResultRow(r) {
+  const card = el("div", "memory eval-row");
+  const body = el("div", "m-body");
+  body.append(el("div", "m-content", r.title));
+  const meta = el("div", "m-meta");
+  meta.append(el("span", "badge " + (r.passed ? "ok" : "neg"), r.passed ? "通过" : "没通过"), el("span", "", r.category), el("span", "", `${r.seconds} 秒`));
+  body.append(meta);
+  if (!r.passed && r.failed && r.failed.length) body.append(el("div", "hint err", r.failed.join("；")));
+  card.append(body);
+  return card;
+}
+
+function renderEvalStatus(st) {
+  const running = !!(st && st.running);
+  $("#eval-run").hidden = running;
+  $("#eval-stop").hidden = !running;
+  const box = $("#eval-results");
+  box.innerHTML = "";
+  if (!st || (!running && !st.report_id && !st.error)) { $("#eval-progress").textContent = ""; return; }
+  const done = (st.results || []).length;
+  const passed = (st.results || []).filter((r) => r.passed).length;
+  $("#eval-progress").textContent = running
+    ? `正在进行 ${Math.min(done + 1, st.total)}/${st.total}：${st.current || ""}`
+    : (st.error ? "评估出错：" + st.error : `完成：通过 ${passed}/${done}` + (done < st.total ? `（停止时还有 ${st.total - done} 个没做）` : ""));
+  (st.results || []).forEach((r) => box.append(evalResultRow(r)));
+}
+
+async function loadEvals() {
+  let r;
+  try { r = await api("/api/evals"); } catch (e) { return toast(e.message, true); }
+  $("#eval-count").textContent = r.suite.count ? `（${r.suite.count} 个任务）` : "";
+  if (r.suite.error) $("#eval-progress").textContent = r.suite.error;
+  else renderEvalStatus(r.status);
+  const hist = $("#eval-history");
+  hist.innerHTML = "";
+  $("#eval-history-box").hidden = !r.reports.length;
+  for (const rep of r.reports) {
+    const s = rep.summary || {};
+    const row = el("div", "memory");
+    const body = el("div", "m-body");
+    body.append(el("div", "m-content", `通过 ${s.passed}/${s.total}（${Math.round((s.rate || 0) * 100)}%）· ${rep.model}`));
+    const meta = el("div", "m-meta");
+    meta.append(el("span", "", fmtTime(rep.started)), el("span", "", `模型调用 ${s.model_calls} 次`), el("span", "", `${s.seconds} 秒`),
+      el("span", "", `版本 ${rep.runtime}`));
+    if (!rep.complete) meta.append(el("span", "badge warn", "没做完"));
+    body.append(meta);
+    row.append(body);
+    hist.append(row);
+  }
+  clearTimeout(evalTimer);
+  if (r.status && r.status.running) evalTimer = setTimeout(loadEvals, 1500);
+}
+
+$("#eval-run").addEventListener("click", async () => {
+  $("#eval-run").disabled = true;
+  try {
+    if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
+    await api("/api/evals/run", {});
+    await loadEvals();
+  } catch (e) { toast(e.message, true); } finally { $("#eval-run").disabled = false; }
+});
+$("#eval-stop").addEventListener("click", async () => {
+  try { await api("/api/evals/stop", {}); toast("当前任务做完后停止"); } catch (e) { toast(e.message, true); }
+});
+
 // ================================================================ 启动
 // 检查后台是不是旧版本（例如拉取更新后没关掉之前的黑色窗口）
 let staleDismissed = false;
@@ -761,6 +944,9 @@ $("#stale-restart").addEventListener("click", async () => {
   try {
     await loadState();
     await loadHistory();
+    if (state.interrupted && state.interrupted.length) {
+      toast(`有 ${state.interrupted.length} 个任务上次没做完，可以在左边“任务”页点“继续”`);
+    }
     if (!state.configured) showView("settings");
     else $("#input").focus();
   } catch (e) {

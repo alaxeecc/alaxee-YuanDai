@@ -29,6 +29,9 @@ HELP = """可用指令：
   /tools              查看可用工具（含外部服务 MCP 的工具）
   /skills             查看已安装的技能
   /stats              查看上一条任务的使用情况
+  /tasks              查看最近的任务（没做完的可以继续）
+  /resume [任务编号]   继续一个没做完的任务（不写编号就继续最近一个）
+  /evals              用固定的日常任务评估远黛（会调用模型几十次）
   /quit 或 /q         退出
 """
 
@@ -73,6 +76,7 @@ def _main():
     if ext.mcp.config_error:
         _err(console, f"data/mcp.json 有问题：{ext.mcp.config_error}")
     agent = Agent(settings, llm, extensions=ext)
+    interrupted = agent.tasks.recover()
     last_stats = {}
 
     if console:
@@ -83,6 +87,9 @@ def _main():
     else:
         print(BANNER)
         print(f"  {model_line}")
+
+    if interrupted:
+        print(f"  有 {len(interrupted)} 个任务上次没做完，输入 /tasks 查看，/resume 继续。")
 
     while True:
         try:
@@ -160,15 +167,51 @@ def _main():
                 print(f"找不到记忆 {mid}" if mid else "用法: /restore <id>")
             continue
 
+        if user_input == "/tasks":
+            from .tasks import summarize
+            metas = agent.tasks.list(limit=15)
+            if not metas:
+                print("  （还没有任务）")
+            for m in metas:
+                t = summarize(m)
+                v = f"  检查：{t['verification']['verdict_text']}" if t["verification"] else ""
+                more = "  ← 可以 /resume " + t["task_id"] if t["resumable"] else ""
+                print(f"  [{t['task_id']}] {t['status_text']}{v}  {t['goal'][:60]}{more}")
+            continue
+        if user_input == "/evals":
+            from . import evals
+            evals.main([])
+            continue
+
         # ---------- 正常对话/任务 ----------
         def on_step(s):
             if s.kind == "thought" and s.data.get("content"):
                 _dim(console, f"  💭 {s.data['content'][:200]}")
-            elif s.kind == "error":
-                _err(console, s.data.get("error", ""))
+            elif s.kind == "verify":
+                text = f"  检查：{s.data.get('verdict_text', '')}"
+                if s.data.get("verdict") != "pass":
+                    text += "：" + ("；".join(s.data.get("problems") or []) or s.data.get("reason", ""))
+                if s.data.get("repairing"):
+                    text += "（正在修正）"
+                _dim(console, text)
 
         t0 = time.time()
-        result = agent.chat(user_input, on_step=on_step)
+        if user_input.startswith("/resume"):
+            from .tasks import RESUMABLE
+            task_id = user_input[len("/resume"):].strip()
+            if not task_id:
+                task_id = next((m["task_id"] for m in agent.tasks.list(limit=50)
+                                if m.get("status") in RESUMABLE), "")
+                if not task_id:
+                    print("  （没有需要继续的任务）")
+                    continue
+            try:
+                result = agent.resume(task_id, on_step=on_step)
+            except (KeyError, ValueError) as e:
+                _err(console, str(e).strip("'\""))
+                continue
+        else:
+            result = agent.chat(user_input, on_step=on_step)
         last_stats = {
             "model_calls": result.model_calls,
             "tool_calls": result.tool_calls,
@@ -182,8 +225,8 @@ def _main():
         else:
             print(f"\n远黛 > {result.answer}\n")
 
-        if not result.ok:
-            _err(console, result.error)
+        if not result.ok and result.status in ("stopped", "paused", "failed"):
+            _dim(console, f"  输入 /resume {result.task_id} 可以接着做")
 
 
 def parse_remember(body: str) -> tuple[str, list[str]]:

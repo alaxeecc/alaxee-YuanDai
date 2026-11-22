@@ -182,6 +182,7 @@ def test_agent_uses_skill_and_mcp_tool(dirs):
             {"role": "assistant", "content": "", "tool_calls": [
                 {"id": "c2", "name": "demo__add", "arguments": {"a": 3, "b": 4}}]},
             {"role": "assistant", "content": "算好了：7", "tool_calls": []},
+            {"role": "assistant", "content": '{"verdict": "pass", "reason": "ok", "problems": []}'},
         ])
         agent = Agent(settings, llm, memory=FileMemoryService(settings.memory_file), extensions=ext)
         agent.progress = lambda _l: None
@@ -189,7 +190,8 @@ def test_agent_uses_skill_and_mcp_tool(dirs):
         assert result.ok and result.answer == "算好了：7"
         system = llm.calls[0][0]["content"]
         assert "## 可用技能" in system and "weekly-report" in system
-        tool_msgs = [m["content"] for m in llm.calls[-1] if m["role"] == "tool"]
+        tool_msgs = [m["content"] for m in llm.calls[2] if m["role"] == "tool"]
+        assert result.verification["verdict"] == "pass"
         assert "第一步" in tool_msgs[0] and tool_msgs[1] == "结果是 7"
     finally:
         ext.close()

@@ -233,6 +233,7 @@ def register_skill_tools(registry, library: SkillLibrary) -> None:
         parameters={"type": "object", "properties": {"name": {"type": "string", "description": "技能名"}},
                     "required": ["name"]},
         fn=load_skill,
+        read_only=True,
     ))
     registry.register(Tool(
         name="read_skill_file",
@@ -242,6 +243,7 @@ def register_skill_tools(registry, library: SkillLibrary) -> None:
             "path": {"type": "string", "description": "文件路径，相对于技能目录，例如 references/guide.md"}},
             "required": ["name", "path"]},
         fn=read_skill_file,
+        read_only=True,
     ))
     registry.register(Tool(
         name="save_skill",

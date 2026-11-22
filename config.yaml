@@ -28,6 +28,10 @@ budget:                    # 运行预算：防止无限循环烧 token
   max_steps: 25            # 单轮最多模型调用次数
   tool_output_limit: 20000 # 单个工具结果最多回传给模型的字符数
   tool_timeout: 120        # 单条命令/代码执行的默认超时（秒）
+  repair_rounds: 1         # 完成检查发现问题后，让远黛自己修正的次数（0 = 不修正，只报告）
+
+verify: auto               # 完成检查：auto = 用过工具的任务做完后由“检查员”再核对一遍（多一次模型调用）
+                           #           off  = 只做不花钱的客观核对（例如写的文件是否真的存在、内容对不对）
 
 permissions:               # 权限控制（默认都是最保守的设置）
   allow_shell: false               # 是否允许执行系统命令。需要时自己改成 true

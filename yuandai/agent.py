@@ -14,7 +14,10 @@ from typing import Any, Callable
 from .config import Settings
 from .memory import FileMemoryService, Memory, MemoryService, format_memory_block
 from .models import LLM, to_wire_message
+from .tasks import (COMPLETED, FAILED, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TaskRun, TaskStore,
+                    new_task_id)
 from .tools import ToolRegistry
+from .verify import FAIL, UNKNOWN_OUTCOME, verify
 
 SYSTEM_PROMPT = """你是「远黛（Yuandai）」，用户的专属个人 AI 智能体。
 
@@ -45,7 +48,7 @@ SYSTEM_PROMPT = """你是「远黛（Yuandai）」，用户的专属个人 AI �
 
 @dataclass
 class StepRecord:
-    kind: str  # thought / tool_call / tool_result / answer / error
+    kind: str  # task / thought / tool_call / tool_result / verifying / verify / answer / error
     data: dict = field(default_factory=dict)
 
 
@@ -57,6 +60,17 @@ class RunResult:
     tool_calls: int = 0
     ok: bool = True
     error: str = ""
+    task_id: str = ""
+    status: str = ""                 # tasks.COMPLETED / FAILED / STOPPED / PAUSED
+    verification: dict | None = None
+    verify_calls: int = 0            # 检查员用掉的模型调用次数（不计入 model_calls）
+
+
+REPAIR_PROMPT = """【独立检查发现问题】
+检查员对照你的工具记录和最终回答，认为任务还没有真正完成：
+{problems}
+
+请先核实这些问题（必要时用工具检查当前状态），修正后再给出最终回答。如果确实做不到，如实说明原因。"""
 
 
 class Agent:
@@ -67,11 +81,14 @@ class Agent:
         tools: ToolRegistry | None = None,
         memory: MemoryService | None = None,
         extensions=None,
+        tasks: TaskStore | None = None,
     ):
         self.settings = settings
         self.llm = llm
         self.tools = tools or ToolRegistry(settings)
         self.memory = memory or FileMemoryService(settings.memory_file)
+        self.tasks = tasks if tasks is not None else TaskStore(settings.data_dir / "tasks")
+        self.session_id = new_task_id().replace("t", "s", 1)
         self.extensions = extensions      # 技能 + MCP 外部服务（extensions.py），可选
         if extensions is not None:
             extensions.attach(self.tools)
@@ -88,18 +105,9 @@ class Agent:
     def reset(self) -> None:
         """开始新对话：清空会话上下文（长期记忆不受影响）。"""
         self._history.clear()
+        self.session_id = new_task_id().replace("t", "s", 1)
 
-    def chat(
-        self,
-        user_input: str,
-        on_step: Callable[[StepRecord], None] | None = None,
-        should_stop: Callable[[], bool] | None = None,
-    ) -> RunResult:
-        """处理一条用户输入，内部循环直到模型给出最终回答、触顶预算或被用户停止。"""
-        result = RunResult(answer="")
-        emit = on_step or (lambda _s: None)
-        stopped = should_stop or (lambda: False)
-
+    def system_prompt(self) -> str:
         system = SYSTEM_PROMPT.format(
             today=time.strftime("%Y-%m-%d"),
             working_dir=str(self.settings.working_dir),
@@ -108,6 +116,20 @@ class Agent:
             extra = self.extensions.prompt()
             if extra:
                 system += "\n\n" + extra
+        return system
+
+    def chat(
+        self,
+        user_input: str,
+        on_step: Callable[[StepRecord], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> RunResult:
+        """处理一条用户输入，内部循环直到模型给出最终回答、触顶预算或被用户停止。
+
+        每条输入是一个任务：有编号、有按顺序的事件记录，每一步之后存检查点，
+        中断后可以用 resume() 接着做。
+        """
+        emit = on_step or (lambda _s: None)
 
         # 记忆检索：把相关长期记忆注入本轮上下文
         related = self.memory.search(user_input, limit=5)
@@ -117,68 +139,186 @@ class Agent:
 
         # 会话上下文：只保留最近 N 轮，避免上下文无限膨胀
         context = self._history[-12:]
-
-        messages = [{"role": "system", "content": system}] + context + [
+        messages = [{"role": "system", "content": self.system_prompt()}] + context + [
             {"role": "user", "content": user_msg}
         ]
 
-        for _ in range(self.settings.max_steps):
-            if stopped():
-                result.ok = False
-                result.error = "已按你的要求停止。"
-                result.answer = result.error
-                emit(StepRecord("error", {"error": result.error}))
+        run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
+        run.event("task.started", actor="user", goal=user_input, model=self.settings.model,
+                  memories=[m.id for m in related], context_turns=len(context) // 2)
+        run.checkpoint(messages)
+        emit(StepRecord("task", {"task_id": run.task_id, "resumed": False}))
+        return self._run(run, messages, user_input, emit, should_stop or (lambda: False))
+
+    def resume(
+        self,
+        task_id: str,
+        on_step: Callable[[StepRecord], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> RunResult:
+        """接着做一个没做完的任务（出错、被停止、步数用完、远黛被关闭）。
+
+        从检查点恢复完整的消息列表。中断时结果没记下来的工具调用：
+        只读的直接重做；可能有副作用的不重做，告诉模型“结果不明，先检查再决定”。
+        """
+        emit = on_step or (lambda _s: None)
+        meta = self.tasks.meta(task_id)
+        if meta is None:
+            raise KeyError(f"找不到任务 {task_id}")
+        if meta.get("status") not in RESUMABLE:
+            raise ValueError(f"这个任务{STATUS_TEXT.get(meta.get('status'), meta.get('status'))}，不需要继续")
+        cp = self.tasks.checkpoint(task_id)
+        if not cp or not isinstance(cp.get("messages"), list) or not cp["messages"]:
+            raise ValueError("这个任务没有可用的检查点，无法继续")
+        messages: list[dict] = cp["messages"]
+        previous = meta.get("status")
+        run = self.tasks.reopen(task_id)
+        run.event("task.resumed", actor="user", previous_status=previous)
+        emit(StepRecord("task", {"task_id": task_id, "resumed": True, "goal": meta.get("goal", "")}))
+
+        # 补齐中断时缺少结果的工具调用（只可能是最后一条带 tool_calls 的 assistant 消息）
+        done_ids = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}
+        last_calls = []
+        for m in reversed(messages):
+            if m.get("role") == "assistant" and m.get("tool_calls"):
+                last_calls = m["tool_calls"]
                 break
+        result = RunResult(answer="", task_id=task_id)
+        for tc in last_calls:
+            if tc.get("id") in done_ids:
+                continue
+            fn = tc.get("function") or {}
+            name = fn.get("name", "")
+            if self.tools.is_read_only(name):
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    args = {}
+                self._exec_tool(run, messages, {"id": tc.get("id", ""), "name": name,
+                                                "arguments": args if isinstance(args, dict) else {}},
+                                emit, result)
+            else:
+                content = (f"{UNKNOWN_OUTCOME} 远黛执行这一步（{name}）时被中断，不知道它有没有生效。"
+                           "不要直接重做：先用只读的方式检查当前状态（例如读文件、列目录），再决定是否需要重做。")
+                messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": content})
+                run.event("tool.unknown_outcome", name=name, call_id=tc.get("id", ""))
+                emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
+                                                "result_preview": content, "ms": 0}))
+                run.checkpoint(messages)
+        return self._run(run, messages, meta.get("goal", ""), emit, should_stop or (lambda: False), result)
+
+    # ---------- 循环 ----------
+
+    def _exec_tool(self, run: TaskRun, messages: list[dict], tc: dict, emit, result: RunResult) -> None:
+        name, args = tc["name"], tc.get("arguments", {})
+        result.tool_calls += 1
+        emit(StepRecord("tool_call", {"name": name, "id": tc.get("id", ""), "arguments": args}))
+        run.event("tool.called", name=name, call_id=tc.get("id", ""), arguments=_clip_args(args),
+                  read_only=self.tools.is_read_only(name))
+        self.progress(f"→ 调用工具 {name}({_brief_args(args)})")
+        t0 = time.time()
+        if tc.get("arguments_error"):
+            # 参数解析失败：不执行工具，把错误告诉模型，让它重新给出参数
+            tool_result = f"错误：工具 {name} 的{tc['arguments_error']}。请重新发起调用，参数必须是合法的 JSON 对象。"
+        else:
+            tool_result = self.tools.call(name, args)
+        ms = int((time.time() - t0) * 1000)
+        messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": tool_result})
+        run.event("tool.finished", name=name, call_id=tc.get("id", ""), ok=not tool_result.startswith("错误"),
+                  result_preview=tool_result[:1000], result_chars=len(tool_result), ms=ms)
+        run.checkpoint(messages)
+        emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
+                                        "result_preview": tool_result[:500], "ms": ms}))
+
+    def _run(self, run: TaskRun, messages: list[dict], goal: str, emit, stopped,
+             result: RunResult | None = None) -> RunResult:
+        result = result or RunResult(answer="", task_id=run.task_id)
+        repairs_left = self.settings.repair_rounds
+        status = ""
+        steps = 0
+        while True:
+            if steps >= self.settings.max_steps:
+                status = PAUSED
+                result.error = f"达到最大步数 {self.settings.max_steps}，任务还没做完。可以点“继续”接着做。"
+                break
+            if stopped():
+                status = STOPPED
+                result.error = "已按你的要求停止。需要的话可以点“继续”接着做。"
+                break
+            t0 = time.time()
             try:
                 resp = self.llm.chat(messages, self.tools.schemas())
             except Exception as e:
-                result.ok = False
+                status = FAILED
                 result.error = f"模型调用失败：{type(e).__name__}: {e}"
-                result.answer = f"抱歉，模型调用出错了：{result.error}"
-                emit(StepRecord("error", {"error": result.error}))
+                run.event("model.failed", error=result.error[:1000])
                 break
+            steps += 1
             result.model_calls += 1
-
             tool_calls = resp.get("tool_calls") or []
+            content = resp.get("content")
+            run.event("model.responded", content=(content or "")[:1000],
+                      tool_calls=[tc.get("name", "") for tc in tool_calls], ms=int((time.time() - t0) * 1000))
 
-            if not tool_calls:
-                # 本轮模型不再调用工具 → 最终回答
-                result.answer = resp.get("content") or ""
-                self._history.append({"role": "user", "content": user_input})
-                self._history.append({"role": "assistant", "content": result.answer})
-                emit(StepRecord("answer", {"content": result.answer}))
-                break
+            if tool_calls:
+                # 有工具调用：先记录模型本轮的话（思考/计划），再逐个执行工具。
+                # 发回模型时必须是接口要求的标准格式（type=function、参数为 JSON 字符串）。
+                messages.append(to_wire_message(resp))
+                run.checkpoint(messages)
+                if content:
+                    emit(StepRecord("thought", {"content": content}))
+                for tc in tool_calls:
+                    self._exec_tool(run, messages, tc, emit, result)
+                continue
 
-            # 有工具调用：先记录模型本轮的话（思考/计划），再逐个执行工具。
-            # 发回模型时必须是接口要求的标准格式（type=function、参数为 JSON 字符串）。
-            thought = resp.get("content")
-            messages.append(to_wire_message(resp))
-            if thought:
-                emit(StepRecord("thought", {"content": thought}))
+            # 本轮模型不再调用工具 → 候选最终回答，用过工具的先做完成检查
+            answer = content or ""
+            messages.append({"role": "assistant", "content": answer})
+            run.checkpoint(messages)
+            if any(m.get("role") == "tool" for m in messages):
+                emit(StepRecord("verifying", {}))
+                v = verify(self.llm, goal, messages, answer, self.settings.working_dir,
+                           read_only=self.tools.is_read_only, use_model=self.settings.verify != "off")
+                result.verify_calls += v.pop("model_calls", 0)
+                result.verification = v
+                run.event("verification.finished", verdict=v["verdict"], reason=v["reason"],
+                          problems=v["problems"], checks=v["checks"], by_model=v["by_model"])
+                if v["verdict"] == FAIL and repairs_left > 0 and not stopped():
+                    repairs_left -= 1
+                    emit(StepRecord("verify", {**v, "repairing": True}))
+                    if answer:
+                        emit(StepRecord("thought", {"content": answer}))
+                    problems = "\n".join(f"- {p}" for p in v["problems"]) or f"- {v['reason']}"
+                    messages.append({"role": "user", "content": REPAIR_PROMPT.format(problems=problems)})
+                    run.event("task.repair_requested", actor="verifier", problems=v["problems"])
+                    run.checkpoint(messages)
+                    continue
+                emit(StepRecord("verify", {**v, "repairing": False}))
+            status = COMPLETED
+            result.answer = answer
+            self._history.append({"role": "user", "content": goal})
+            self._history.append({"role": "assistant", "content": answer})
+            emit(StepRecord("answer", {"content": answer}))
+            break
 
-            for tc in tool_calls:
-                name, args = tc["name"], tc.get("arguments", {})
-                result.tool_calls += 1
-                emit(StepRecord("tool_call", {"name": name, "id": tc.get("id", ""), "arguments": args}))
-                self.progress(f"→ 调用工具 {name}({_brief_args(args)})")
-                t0 = time.time()
-                if tc.get("arguments_error"):
-                    # 参数解析失败：不执行工具，把错误告诉模型，让它重新给出参数
-                    tool_result = f"错误：工具 {name} 的{tc['arguments_error']}。请重新发起调用，参数必须是合法的 JSON 对象。"
-                else:
-                    tool_result = self.tools.call(name, args)
-                emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""), "result_preview": tool_result[:500], "ms": int((time.time()-t0)*1000)}))
-                messages.append({
-                    "role": "tool",
-                    "tool_call_id": tc.get("id", ""),
-                    "content": tool_result,
-                })
-        else:
-            # 循环次数触顶
+        result.status = status
+        if status != COMPLETED:
             result.ok = False
-            result.error = f"达到最大步数 {self.settings.max_steps}，任务未完成。可以让我继续。"
             result.answer = result.error
-            emit(StepRecord("error", {"error": result.error}))
+            emit(StepRecord("error", {"error": result.error, "task_id": run.task_id,
+                                      "resumable": status in RESUMABLE}))
+        run.event(f"task.{status}", answer=result.answer[:2000], error=result.error[:1000],
+                  model_calls=result.model_calls, tool_calls=result.tool_calls)
+        v = result.verification
+        run.update(
+            status=status,
+            model_calls=int(run.meta.get("model_calls", 0)) + result.model_calls + result.verify_calls,
+            tool_calls=int(run.meta.get("tool_calls", 0)) + result.tool_calls,
+            answer=result.answer[:2000],
+            error=result.error[:1000],
+            verification=({"verdict": v["verdict"], "verdict_text": v["verdict_text"], "reason": v["reason"],
+                           "problems": v["problems"]} if v else run.meta.get("verification")),
+        )
         return result
 
     def remember(self, content: str, tags: list[str] | None = None, source: str = "user_stated") -> Memory:
@@ -203,6 +343,15 @@ class Agent:
                 f.write(json.dumps({"t": time.time(), "user": user_input, "assistant": answer}, ensure_ascii=False) + "\n")
         except OSError:
             pass
+
+
+def _clip_args(args: dict) -> dict:
+    """事件里只保存参数摘要：长文本（例如写入文件的完整内容）截短，完整内容在检查点里。"""
+    out = {}
+    for k, v in (args or {}).items():
+        sv = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+        out[k] = sv if len(sv) <= 500 else sv[:500] + f"…（共 {len(sv)} 字符）"
+    return out
 
 
 def _brief_args(args: dict) -> str:

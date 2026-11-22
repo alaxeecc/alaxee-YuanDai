@@ -74,7 +74,7 @@ async function run(viewport, label, full) {
     await page.goto(BASE, { waitUntil: "networkidle0" });
     await sleep(500);
     expect(!(await visible("#stale-banner")), "不应显示“版本过期”提示");
-    for (const v of ["chat", "memory", "ext", "settings"]) {
+    for (const v of ["chat", "tasks", "memory", "ext", "settings"]) {
       expect(await visible(`.nav[data-view="${v}"]`), `左侧导航缺少 ${v}`);
       const t = await text(`.nav[data-view="${v}"]`);
       expect(t.length > 0, `导航按钮 ${v} 没有文字`);
@@ -126,6 +126,8 @@ async function run(viewport, label, full) {
       await page.click("#send");
       await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("远黛你好")), 10000, "工具结果没有出现在回答里");
       expect(await visible(".tool .t-state.ok"), "工具卡片没有显示成功");
+      await waitFor(async () => (await page.$$eval(".msg.assistant .verdict.ok", (xs) => xs.length)) === 1, 5000, "回答下面没有“已检查：通过”");
+      expect(await visible(".msg.assistant .verdict.ok"), "检查结果不可见");
     });
 
     await step("对话页：切换模型", async () => {
@@ -196,6 +198,52 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("结果是 5")), 15000, "MCP 工具结果没有出现");
     });
 
+    await step("对话：检查发现问题后自动修正", async () => {
+      await page.type("#input", "要修正的读文件任务");
+      await page.click("#send");
+      await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("修正后的完整回答")), 15000, "没有出现修正后的回答");
+      const last = await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText);
+      expect(last.includes("检查发现问题：初稿不完整") && last.includes("正在让远黛修正"), "没有显示检查发现的问题：" + last.slice(0, 200));
+      expect(last.includes("✓ 已检查：通过"), "修正后没有显示检查通过");
+      expect(last.includes("检查 2 次"), "统计里没有检查次数");
+    });
+
+    await step("对话：停止后点“继续这个任务”", async () => {
+      await page.type("#input", "慢任务");
+      await page.click("#send");
+      await waitFor(() => visible("#stop"), 3000, "没有出现停止按钮");
+      await sleep(400);
+      await page.click("#stop");
+      await waitFor(() => visible(".msg.assistant:last-child .resume-btn"), 15000, "停止后没有“继续这个任务”按钮");
+      expect((await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText)).includes("已按你的要求停止"), "没有停止的说明");
+      await page.click(".msg.assistant:last-child .resume-btn");
+      await waitFor(async () => (await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText)).includes("✓ 已检查：通过"), 15000, "继续后没有完成");
+      const lastTurn = await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText);
+      expect(lastTurn.includes("工具结果") && lastTurn.includes("远黛你好"), "继续后的回答不对：" + lastTurn.slice(0, 200));
+      expect((await page.$$eval(".msg.user", (xs) => xs[xs.length - 1].innerText)).includes("继续任务：慢任务"), "没有显示“继续任务：慢任务”");
+    });
+
+    await step("任务页：列表、过程记录", async () => {
+      await nav("tasks");
+      await waitFor(async () => (await page.$$("#task-list .memory")).length >= 5, 5000, "任务列表没有内容");
+      const first = await page.$eval("#task-list .memory", (e) => e.innerText);
+      expect(first.includes("慢任务") && first.includes("已完成") && first.includes("做了 2 次"), "最新任务的状态不对：" + first.slice(0, 200));
+      await page.click("#task-list .memory .task-events summary");
+      await waitFor(async () => (await text("#task-list .memory .event-list")).includes("继续"), 5000, "过程记录里没有“继续”");
+      const ev = await text("#task-list .memory .event-list");
+      expect(ev.includes("停止") && ev.includes("调用工具") && ev.includes("完成检查"), "过程记录不完整：" + ev.slice(0, 200));
+    });
+
+    await step("任务页：能力评估跑完并显示结果", async () => {
+      await page.click("#eval-run");
+      await waitFor(async () => (await text("#eval-progress")).startsWith("完成"), 90000, "评估没有跑完：" + (await text("#eval-progress")));
+      const rows = await page.$$("#eval-results .memory");
+      expect(rows.length === 15, `评估结果应有 15 行，实际 ${rows.length}`);
+      expect((await text("#eval-results")).includes("没通过"), "假模型应该有没通过的任务");
+      await waitFor(() => visible("#eval-history-box"), 5000, "没有“以前的评估”");
+      expect(await visible("#eval-run"), "评估结束后“开始评估”按钮没回来");
+    });
+
     await step("更新检测：文件变了才提示，点重启后恢复", async () => {
       fs.appendFileSync(path.join(APP_DIR, "yuandai", "webui", "style.css"), "\n/* ui-check */\n");
       await page.reload({ waitUntil: "networkidle0" });
@@ -212,7 +260,7 @@ async function run(viewport, label, full) {
     });
   } else {
     // 其他窗口大小：已配置好，逐页查看
-    for (const v of ["chat", "memory", "ext", "settings"]) {
+    for (const v of ["chat", "tasks", "memory", "ext", "settings"]) {
       await step(`查看页面 ${v}`, async () => { await nav(v); expect(await visible(`#view-${v}`), `页面 ${v} 没显示`); });
     }
     await step("对话页：切换面板", async () => {

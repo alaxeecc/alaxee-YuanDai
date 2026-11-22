@@ -7,11 +7,15 @@ python tests/e2e/fake_model.py <端口>
   - “连接测试” → 回复“你好”
   - 消息里有“读文件” → 调用 read_file 读 hello.txt
   - 消息里有“加法” → 调用 MCP 工具 demo__add(2, 3)
-  - 刚收到工具结果 → 回复“工具结果：…”
+  - 消息里有“慢任务” → 等 2 秒再调用 read_file（用来测试“停止”和“继续”）
+  - 刚收到工具结果 → 回复“工具结果：…”（任务里有“要修正”时先回复一份“初稿”）
+  - 检查员（完成检查）→ 回答里有“初稿”判为发现问题，否则通过
+  - “【独立检查发现问题】” → 回复修正后的回答
   - 其他 → 回复“收到：<原话>”
 """
 import json
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MODELS = ["deepseek-chat", "deepseek-reasoner", "gpt-4o", "gpt-4o-mini", "claude-sonnet-4-5",
@@ -39,10 +43,24 @@ class Handler(BaseHTTPRequestHandler):
         msgs = body["messages"]
         last = msgs[-1]
         text = last.get("content") or ""
-        if last["role"] == "tool":
-            msg = {"role": "assistant", "content": "工具结果：" + text[:200]}
+        goal = next((m.get("content") or "" for m in reversed(msgs)
+                     if m["role"] == "user" and not (m.get("content") or "").startswith("【")), "")
+        if msgs[0]["role"] == "system" and msgs[0]["content"].startswith("你是远黛的独立检查员"):
+            final = text.split("## 远黛的最终回答")[-1]
+            if "初稿" in final:
+                verdict = {"verdict": "fail", "reason": "回答不完整", "problems": ["初稿不完整"]}
+            else:
+                verdict = {"verdict": "pass", "reason": "回答和工具结果一致", "problems": []}
+            msg = {"role": "assistant", "content": json.dumps(verdict, ensure_ascii=False)}
+        elif last["role"] == "user" and text.startswith("【独立检查发现问题】"):
+            msg = {"role": "assistant", "content": "修正后的完整回答"}
+        elif last["role"] == "tool":
+            msg = {"role": "assistant", "content": ("初稿：只写了一半" if "要修正" in goal else "工具结果：" + text[:200])}
         elif "连接测试" in text:
             msg = {"role": "assistant", "content": "你好"}
+        elif "慢任务" in text:
+            time.sleep(2)
+            msg = self._call("read_file", {"path": "hello.txt"})
         elif "读文件" in text:
             msg = self._call("read_file", {"path": "hello.txt"})
         elif "加法" in text:

@@ -23,6 +23,9 @@ class Tool:
     parameters: dict  # JSON Schema
     fn: Callable[..., str]
     requires_root: bool = False  # 需要限定在工作目录内
+    # 只读（没有副作用）：任务中断后恢复时，结果没记下来的只读调用可以直接重做；
+    # 其他调用可能已经生效，不能盲目重做。不确定的一律按“有副作用”处理。
+    read_only: bool = False
 
 
 class ToolRegistry:
@@ -72,6 +75,7 @@ class ToolRegistry:
                 "required": ["path"],
             },
             fn=self._read_file,
+            read_only=True,
             requires_root=True,
         ))
 
@@ -101,6 +105,7 @@ class ToolRegistry:
                 },
             },
             fn=self._list_files,
+            read_only=True,
             requires_root=True,
         ))
 
@@ -117,6 +122,7 @@ class ToolRegistry:
                 "required": ["pattern"],
             },
             fn=self._search_files,
+            read_only=True,
             requires_root=True,
         ))
 
@@ -143,6 +149,7 @@ class ToolRegistry:
                 "required": ["query"],
             },
             fn=self._web_search,
+            read_only=True,
         ))
 
         self._add(Tool(
@@ -154,6 +161,7 @@ class ToolRegistry:
                 "required": ["url"],
             },
             fn=self._web_fetch,
+            read_only=True,
         ))
 
     # ---------- 分发 ----------
@@ -171,6 +179,10 @@ class ToolRegistry:
             }
             for t in self.all_tools().values()
         ]
+
+    def is_read_only(self, name: str) -> bool:
+        tool = self.all_tools().get(name)
+        return bool(tool and tool.read_only)
 
     def call(self, name: str, arguments: dict) -> str:
         tools = self.all_tools()

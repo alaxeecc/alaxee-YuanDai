@@ -32,12 +32,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import config as cfg
+from . import evals
 from .agent import Agent, StepRecord
 from .extensions import Extensions
 from .mcp_client import validate_config_text
 from .memory import FileMemoryService, Memory
 from .models import OpenAICompatibleClient
 from .providers import PROVIDERS, get_provider, guess_provider
+from .tasks import INTERRUPTED, RESUMABLE, STATUS_TEXT, TaskStore, check_sequence, summarize
 
 WEBUI_DIR = Path(__file__).resolve().parent / "webui"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
@@ -136,6 +138,12 @@ class AppState:
         self.memory: FileMemoryService | None = None
         self.extensions: Extensions | None = None
         self.builtin_skills = builtin_skills
+        self.tasks: TaskStore | None = None
+        self.interrupted: list[str] = []
+        self.eval_status: dict = {"running": False}
+        self.eval_stop = threading.Event()
+        self.eval_suite: Path | None = None      # 测试时可换成别的任务集
+        self.eval_llm_factory = None             # 测试时可换成假模型；None 表示用当前设置的模型
         self.reload()
 
     def load(self) -> cfg.Settings:
@@ -154,8 +162,15 @@ class AppState:
             self.extensions.start(wait=False)
         # 当前对话：改设置时沿用内存里的；刚启动（包括“立即重启”）时从 data/session.json 恢复
         history = self.agent.history if self.agent else self._load_session(settings)
+        if self.tasks is None or self.tasks.root != settings.data_dir / "tasks":
+            # 任务记录：启动时把上次没结束的任务标记为“被中断”，之后可以在“任务”页继续
+            self.tasks = TaskStore(settings.data_dir / "tasks")
+            self.interrupted = self.tasks.recover()
+        session_id = self.agent.session_id if self.agent else ""
         self.agent = Agent(settings, OpenAICompatibleClient(settings), memory=self.memory,
-                           extensions=self.extensions)
+                           extensions=self.extensions, tasks=self.tasks)
+        if session_id:
+            self.agent.session_id = session_id
         self.agent._history.extend(history)
         self.agent.progress = lambda _line: None
         self.settings = settings
@@ -222,6 +237,7 @@ class SettingsIn(BaseModel):
     api_key: str = ""          # 留空表示沿用已保存的 Key
     working_dir: str = ""
     permissions: Permissions = Permissions()
+    verify: bool | None = None  # 完成检查是否请检查员；None 表示不改（兼容旧网页）
 
 
 class ProbeIn(BaseModel):
@@ -325,6 +341,12 @@ def _remember_recent(local: dict, provider: str, base_url: str, model: str) -> N
     local["recent"] = [{"provider": provider, "base_url": base_url, "model": model}] + recent[:7]
 
 
+def _eval_brief(r: dict) -> dict:
+    return {"id": r["id"], "title": r["title"], "category": r["category"], "passed": r["passed"],
+            "failed": [f"{c['check']}：{c['detail']}" for c in r["checks"] if not c["ok"]],
+            "seconds": r["seconds"]}
+
+
 def _friendly_error(e: Exception) -> str:
     text = str(e)
     if isinstance(e, httpx.ConnectError):
@@ -421,6 +443,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return {
             "configured": configured,
             "busy": st.busy,
+            "interrupted": [t for t in st.interrupted
+                            if (st.tasks.meta(t) or {}).get("status") == INTERRUPTED],
             "settings": {
                 "provider": provider,
                 "base_url": s.base_url,
@@ -429,6 +453,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 "working_dir": str(s.working_dir),
                 "key_saved": bool(s.api_key),
                 "key_masked": _mask(s.api_key),
+                "verify": s.verify != "off",
                 "permissions": {
                     "allow_shell": s.allow_shell,
                     "allow_read_outside_root": s.allow_read_outside_root,
@@ -468,6 +493,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         local["model"] = {**(local.get("model") or {}), "base_url": base_url, "model": model,
                           "api_key_env": key_env, "temperature": body.temperature}
         local["permissions"] = body.permissions.model_dump()
+        if body.verify is not None:
+            local["verify"] = "auto" if body.verify else "off"
         _remember_recent(local, body.provider, base_url, model)
         cfg.write_local_settings(local, st.local_path)
         with st.lock:
@@ -561,8 +588,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         st.stop_event.set()
         return {"ok": True}
 
-    @app.post("/api/chat")
-    def chat(body: ChatIn):
+    def _stream_job(job, log_input: str | None):
+        """在后台线程里跑一个 Agent 任务（新对话或继续任务），把每一步推给网页（SSE）。"""
         with st.lock:
             if st.busy:
                 raise HTTPException(409, "远黛还在回答上一条")
@@ -577,11 +604,14 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         def run() -> None:
             t0 = time.time()
             try:
-                result = agent.chat(body.message, on_step=on_step, should_stop=st.stop_event.is_set)
-                agent.log_turn(body.message, result.answer)
+                result = job(agent, on_step, st.stop_event.is_set)
+                if log_input is not None:
+                    agent.log_turn(log_input, result.answer)
                 q.put({"type": "done", "ok": result.ok, "answer": result.answer, "error": result.error,
                        "model_calls": result.model_calls, "tool_calls": result.tool_calls,
-                       "seconds": round(time.time() - t0, 1)})
+                       "verify_calls": result.verify_calls, "task_id": result.task_id,
+                       "status": result.status, "resumable": result.status in RESUMABLE,
+                       "verification": result.verification, "seconds": round(time.time() - t0, 1)})
             except Exception as e:  # noqa: BLE001
                 q.put({"type": "done", "ok": False, "answer": "", "error": f"{type(e).__name__}: {e}"})
             finally:
@@ -607,6 +637,95 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"X-Accel-Buffering": "no"})
+
+    @app.post("/api/chat")
+    def chat(body: ChatIn):
+        return _stream_job(lambda agent, on_step, stop: agent.chat(body.message, on_step=on_step, should_stop=stop),
+                           body.message)
+
+    # ---------- 任务：记录、继续 ----------
+
+    @app.get("/api/tasks")
+    def tasks_list(limit: int = 50):
+        metas = st.tasks.list(limit=max(1, min(limit, 200)))
+        return {"tasks": [summarize(m) for m in metas],
+                "interrupted": [m["task_id"] for m in metas if m.get("status") == INTERRUPTED]}
+
+    @app.get("/api/tasks/{task_id}")
+    def task_detail(task_id: str):
+        meta = st.tasks.meta(task_id)
+        if meta is None:
+            raise HTTPException(404, "找不到这个任务")
+        events = st.tasks.events(task_id)
+        return {"task": summarize(meta), "events": events, "sequence_problems": check_sequence(events)}
+
+    @app.post("/api/tasks/{task_id}/resume")
+    def task_resume(task_id: str):
+        meta = st.tasks.meta(task_id)
+        if meta is None:
+            raise HTTPException(404, "找不到这个任务")
+        if meta.get("status") not in RESUMABLE:
+            raise HTTPException(400, f"这个任务{STATUS_TEXT.get(meta.get('status'), '')}，不需要继续")
+        return _stream_job(lambda agent, on_step, stop: agent.resume(task_id, on_step=on_step, should_stop=stop),
+                           None)
+
+    # ---------- 能力评估 ----------
+
+    @app.get("/api/evals")
+    def evals_overview():
+        try:
+            suite = evals.load_suite(st.eval_suite)
+            suite_info = {"version": suite["version"], "count": len(suite["tasks"]),
+                          "tasks": [{k: t[k] for k in ("id", "title", "category")} for t in suite["tasks"]]}
+        except Exception as e:  # noqa: BLE001
+            suite_info = {"error": f"评估任务集读不出来：{e}"}
+        return {"suite": suite_info, "status": st.eval_status, "reports": evals.list_reports(st.settings.data_dir)}
+
+    @app.post("/api/evals/run")
+    def evals_run():
+        with st.lock:
+            if st.eval_status.get("running"):
+                raise HTTPException(409, "评估已经在进行")
+            try:
+                suite = evals.load_suite(st.eval_suite)
+            except Exception as e:  # noqa: BLE001 — 任务集缺失或写错：给出明确提示，不报 500
+                raise HTTPException(400, f"评估任务集读不出来：{e}") from e
+            st.eval_stop.clear()
+            st.eval_status = {"running": True, "index": 0, "total": len(suite["tasks"]),
+                              "current": "", "results": [], "report_id": "", "error": ""}
+        settings = st.settings
+        factory = st.eval_llm_factory
+
+        def progress(p: dict) -> None:
+            st.eval_status.update(index=p["index"], current=p["current"],
+                                  results=[_eval_brief(r) for r in p["results"]])
+
+        def run() -> None:
+            try:
+                report = evals.run_suite(settings, suite, llm_factory=factory, on_progress=progress,
+                                         should_stop=st.eval_stop.is_set)
+                path = evals.save_report(report, settings.data_dir)
+                st.eval_status.update(results=[_eval_brief(r) for r in report["results"]],
+                                      index=len(report["results"]), report_id=path.stem, current="")
+            except Exception as e:  # noqa: BLE001
+                st.eval_status["error"] = f"{type(e).__name__}: {e}"
+            finally:
+                st.eval_status["running"] = False
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "total": len(suite["tasks"])}
+
+    @app.post("/api/evals/stop")
+    def evals_stop():
+        st.eval_stop.set()
+        return {"ok": True}
+
+    @app.get("/api/evals/{report_id}")
+    def evals_report(report_id: str):
+        report = evals.load_report(st.settings.data_dir, report_id)
+        if report is None:
+            raise HTTPException(404, "找不到这份评估报告")
+        return report
 
     # ---------- 扩展：技能 + 外部服务（MCP） ----------
 

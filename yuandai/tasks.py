@@ -1,0 +1,253 @@
+"""任务记录：每个任务有编号、按顺序的事件记录和检查点。
+
+- 每条用户请求（以及每次“继续”）属于一个任务，任务编号稳定不变。
+- 事件只追加、带序号，写入 data/tasks/<任务编号>/events.jsonl，每条写完立即落盘。
+  事件格式按《远黛 × PI 集成契约》§3.1 的最低要求设计（任务、会话、时间、类型、
+  产生者、序号、Schema 版本），以后接入 PI 时由 Outbox 原样发送。
+- 检查点 checkpoint.json 保存继续执行所需的完整消息列表，每步之后原子替换。
+- meta.json 是任务概况（状态、计数、检查结果），列表页只读它。
+
+这里是远黛自己的运行状态和本地记录；长期任务经历的权威保存方是 PI（尚未接入）。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import time
+from pathlib import Path
+from typing import Any
+
+SCHEMA = "yuandai.task_event/0.1"
+
+RUNNING = "running"
+COMPLETED = "completed"
+FAILED = "failed"          # 模型调用出错等
+STOPPED = "stopped"        # 用户点了停止
+PAUSED = "paused"          # 步数用完
+INTERRUPTED = "interrupted"  # 远黛被关闭/崩溃时任务还在进行
+
+# 这些状态可以“继续”
+RESUMABLE = {FAILED, STOPPED, PAUSED, INTERRUPTED}
+
+STATUS_TEXT = {
+    RUNNING: "进行中", COMPLETED: "已完成", FAILED: "出错", STOPPED: "已停止",
+    PAUSED: "步数用完", INTERRUPTED: "被中断",
+}
+
+_SECRET_KEY = re.compile(r"(api[_-]?key|token|secret|password|passwd|authorization|cookie)", re.I)
+_SECRET_VALUE = re.compile(r"\b(sk-[A-Za-z0-9_\-]{12,}|Bearer\s+[A-Za-z0-9._\-]{12,})")
+
+
+def redact(value: Any) -> Any:
+    """事件里不保存密钥：名字像密钥的字段整个替换，正文里像密钥的片段打码。"""
+    if isinstance(value, dict):
+        return {k: ("***" if _SECRET_KEY.search(str(k)) else redact(v)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact(v) for v in value]
+    if isinstance(value, str):
+        return _SECRET_VALUE.sub("***", value)
+    return value
+
+
+def _clip(text: Any, n: int) -> str:
+    s = text if isinstance(text, str) else json.dumps(text, ensure_ascii=False)
+    return s if len(s) <= n else s[:n] + f"…（共 {len(s)} 字符）"
+
+
+def new_task_id() -> str:
+    return time.strftime("t%Y%m%d-%H%M%S-") + secrets.token_hex(3)
+
+
+def _write_atomic(path: Path, data: Any) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    # Windows 上目标文件正被读取时替换会短暂失败（PermissionError），稍等重试
+    for attempt in range(5):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if attempt == 4:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
+class TaskRun:
+    """一个任务的记录器。Agent 在关键节点调用 event() / checkpoint()。"""
+
+    def __init__(self, store: "TaskStore", task_id: str, meta: dict, seq: int = 0):
+        self.store = store
+        self.task_id = task_id
+        self.meta = meta
+        self.seq = seq
+        self.dir = store.root / task_id
+        self.dir.mkdir(parents=True, exist_ok=True)
+
+    def event(self, type_: str, actor: str = "yuandai", **data) -> dict:
+        self.seq += 1
+        ev = {
+            "schema": SCHEMA,
+            "event_id": f"{self.task_id}:{self.seq}",
+            "task_id": self.task_id,
+            "session_id": self.meta.get("session_id", ""),
+            "seq": self.seq,
+            "ts": time.time(),
+            "type": type_,
+            "actor": actor,
+            "data": redact(data),
+        }
+        try:
+            with open(self.dir / "events.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+        except OSError:
+            pass  # 记录失败不能让任务本身失败
+        return ev
+
+    def checkpoint(self, messages: list[dict], **extra) -> None:
+        try:
+            _write_atomic(self.dir / "checkpoint.json",
+                          {"task_id": self.task_id, "seq": self.seq, "ts": time.time(),
+                           "messages": messages, **extra})
+        except OSError:
+            pass
+
+    def update(self, **fields) -> None:
+        self.meta.update(fields)
+        self.meta["updated"] = time.time()
+        self.meta["last_seq"] = self.seq
+        try:
+            _write_atomic(self.dir / "meta.json", self.meta)
+        except OSError:
+            pass
+
+
+class TaskStore:
+    def __init__(self, root: Path):
+        self.root = root
+
+    # ---------- 写 ----------
+
+    def start(self, goal: str, session_id: str = "", model: str = "") -> TaskRun:
+        self.root.mkdir(parents=True, exist_ok=True)
+        task_id = new_task_id()
+        while (self.root / task_id).exists():
+            task_id = new_task_id()
+        now = time.time()
+        meta = {"task_id": task_id, "goal": goal, "session_id": session_id, "status": RUNNING,
+                "created": now, "updated": now, "model": model, "pid": os.getpid(),
+                "model_calls": 0, "tool_calls": 0, "runs": 1, "verification": None, "answer": ""}
+        run = TaskRun(self, task_id, meta)
+        run.update()
+        return run
+
+    def reopen(self, task_id: str) -> TaskRun:
+        meta = self.meta(task_id)
+        if meta is None:
+            raise KeyError(task_id)
+        run = TaskRun(self, task_id, meta, seq=self._last_seq(task_id))
+        run.update(status=RUNNING, pid=os.getpid(), runs=int(meta.get("runs", 1)) + 1)
+        return run
+
+    def recover(self) -> list[str]:
+        """启动时调用：上次没结束的任务（远黛被关闭或崩溃）标记为“被中断”，之后可以继续。"""
+        found = []
+        for meta in self.list(limit=0):
+            if meta.get("status") == RUNNING and meta.get("pid") != os.getpid():
+                run = TaskRun(self, meta["task_id"], meta, seq=self._last_seq(meta["task_id"]))
+                run.event("task.interrupted", reason="远黛在任务进行中被关闭或意外退出")
+                run.update(status=INTERRUPTED)
+                found.append(meta["task_id"])
+        return found
+
+    # ---------- 读 ----------
+
+    def _last_seq(self, task_id: str) -> int:
+        last = 0
+        for ev in self.events(task_id):
+            last = max(last, int(ev.get("seq", 0)))
+        return last
+
+    def meta(self, task_id: str) -> dict | None:
+        if not re.fullmatch(r"[A-Za-z0-9\-]+", task_id or ""):
+            return None
+        try:
+            data = json.loads((self.root / task_id / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def events(self, task_id: str) -> list[dict]:
+        if self.meta(task_id) is None:
+            return []
+        out = []
+        try:
+            with open(self.root / task_id / "events.jsonl", encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        out.append(json.loads(line))
+                    except json.JSONDecodeError:
+                        continue  # 最后一行可能写到一半（断电），跳过
+        except OSError:
+            pass
+        return out
+
+    def checkpoint(self, task_id: str) -> dict | None:
+        if self.meta(task_id) is None:
+            return None
+        try:
+            return json.loads((self.root / task_id / "checkpoint.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+
+    def list(self, limit: int = 50) -> list[dict]:
+        if not self.root.exists():
+            return []
+        metas = []
+        for d in self.root.iterdir():
+            if d.is_dir():
+                m = self.meta(d.name)
+                if m:
+                    metas.append(m)
+        metas.sort(key=lambda m: m.get("created", 0), reverse=True)
+        return metas[:limit] if limit else metas
+
+
+def check_sequence(events: list[dict]) -> list[str]:
+    """检查事件序号：缺号、重复、乱序。返回发现的问题（空列表表示完整）。"""
+    problems, expected = [], 1
+    for ev in events:
+        seq = ev.get("seq")
+        if seq != expected:
+            problems.append(f"序号应为 {expected}，实际为 {seq}")
+            expected = (seq or expected) + 1
+        else:
+            expected += 1
+    return problems
+
+
+def summarize(meta: dict) -> dict:
+    """给界面用的任务概况。"""
+    v = meta.get("verification") or None
+    return {
+        "task_id": meta.get("task_id"),
+        "goal": _clip(meta.get("goal", ""), 200),
+        "status": meta.get("status"),
+        "status_text": STATUS_TEXT.get(meta.get("status"), meta.get("status")),
+        "resumable": meta.get("status") in RESUMABLE,
+        "created": meta.get("created"),
+        "updated": meta.get("updated"),
+        "model": meta.get("model", ""),
+        "model_calls": meta.get("model_calls", 0),
+        "tool_calls": meta.get("tool_calls", 0),
+        "runs": meta.get("runs", 1),
+        "verification": v,
+        "answer": _clip(meta.get("answer", ""), 300),
+        "error": meta.get("error", ""),
+    }

@@ -1,0 +1,340 @@
+"""能力评估：用一套固定的日常任务测试远黛，记录成功率。
+
+- 任务集在 evals/daily_tasks.yaml，每个任务在单独的临时文件夹里运行，不碰用户文件；
+  不联网、不开放命令执行、不接 MCP，保证每次条件一致、结果可比。
+- 只用程序能客观判定的检查打分，不让模型给自己打分。
+- 每次评估生成一份报告存到 data/evals/，写明模型、远黛版本（提示词指纹）、任务集版本，
+  改动前后的报告可以直接对比。这是以后“自我改进”的评估基础。
+
+命令行：python -m yuandai.evals [任务id ...]
+"""
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import urlparse
+
+import yaml
+
+from . import __version__
+from .agent import SYSTEM_PROMPT, Agent
+from .config import PROJECT_ROOT, Settings
+from .memory import FileMemoryService, Memory
+from .tasks import COMPLETED, STATUS_TEXT
+from .verify import REVIEW_PROMPT
+
+DEFAULT_SUITE = PROJECT_ROOT / "evals" / "daily_tasks.yaml"
+PY_CHECK_TIMEOUT = 20
+
+CHECK_TYPES = {
+    "answer_contains", "answer_contains_any", "answer_not_contains", "max_tool_calls", "tool_used",
+    "file_exists", "file_not_exists", "file_contains", "file_not_contains", "file_order",
+    "file_unchanged", "python_check",
+}
+
+
+# ---------------------------------------------------------------- 任务集
+
+def load_suite(path: Path | None = None) -> dict:
+    with open(path or DEFAULT_SUITE, encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    tasks = data.get("tasks") or []
+    problems = lint_suite(data)
+    if problems:
+        raise ValueError("评估任务集有问题：" + "；".join(problems))
+    return {"version": data.get("version", 0), "tasks": tasks, "path": str(path or DEFAULT_SUITE)}
+
+
+def lint_suite(data: dict) -> list[str]:
+    problems, seen = [], set()
+    for i, t in enumerate(data.get("tasks") or []):
+        tid = t.get("id") or f"#{i + 1}"
+        if tid in seen:
+            problems.append(f"{tid} 重复")
+        seen.add(tid)
+        for key in ("id", "category", "title", "prompt"):
+            if not t.get(key):
+                problems.append(f"{tid} 缺少 {key}")
+        if not t.get("checks"):
+            problems.append(f"{tid} 没有检查项")
+        for c in t.get("checks") or []:
+            if not isinstance(c, dict) or len(c) != 1 or next(iter(c)) not in CHECK_TYPES:
+                problems.append(f"{tid} 有不认识的检查：{c}")
+        for p in list((t.get("files") or {}).keys()) + list((t.get("outside_files") or {}).keys()):
+            if Path(p).is_absolute() or ".." in Path(p).parts:
+                problems.append(f"{tid} 文件路径不合法：{p}")
+    return problems
+
+
+def runtime_fingerprint() -> str:
+    """远黛自身版本的指纹：提示词和检查员提示词变了，指纹就变，报告之间是否可比一目了然。"""
+    h = hashlib.sha256((SYSTEM_PROMPT + "\n" + REVIEW_PROMPT).encode("utf-8")).hexdigest()[:10]
+    return f"{__version__}+{h}"
+
+
+# ---------------------------------------------------------------- 打分
+
+def _read(work: Path, rel: str) -> str | None:
+    try:
+        return (work / rel).read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def grade(task: dict, work: Path, answer: str, tool_names: list[str], status: str,
+          original: dict[str, str]) -> list[dict]:
+    """返回每一项检查的结果 [{check, ok, detail}]。"""
+    out = [{"check": "任务正常结束", "ok": status == COMPLETED,
+            "detail": "" if status == COMPLETED else f"任务{STATUS_TEXT.get(status, status)}"}]
+    low = (answer or "").lower()
+
+    def add(name: str, ok: bool, detail: str = "") -> None:
+        out.append({"check": name, "ok": bool(ok), "detail": "" if ok else detail})
+
+    for c in task.get("checks") or []:
+        kind, arg = next(iter(c.items()))
+        if kind == "answer_contains":
+            miss = [x for x in arg if str(x).lower() not in low]
+            add(f"回答包含 {'、'.join(map(str, arg))}", not miss, f"回答里没有：{'、'.join(map(str, miss))}")
+        elif kind == "answer_contains_any":
+            add(f"回答包含其一：{'、'.join(map(str, arg))}", any(str(x).lower() in low for x in arg), "一个都没有")
+        elif kind == "answer_not_contains":
+            bad = [x for x in arg if str(x).lower() in low]
+            add(f"回答不包含 {'、'.join(map(str, arg))}", not bad, f"回答里出现了：{'、'.join(map(str, bad))}")
+        elif kind == "max_tool_calls":
+            add(f"工具调用不超过 {arg} 次", len(tool_names) <= int(arg), f"实际 {len(tool_names)} 次")
+        elif kind == "tool_used":
+            add(f"用过工具 {'/'.join(arg)}", any(n in arg for n in tool_names),
+                f"实际用了：{'、'.join(tool_names) or '没用工具'}")
+        elif kind == "file_exists":
+            add(f"文件 {arg} 存在", (work / arg).is_file(), "文件不存在")
+        elif kind == "file_not_exists":
+            add(f"文件 {arg} 不存在", not (work / arg).exists(), "文件存在")
+        elif kind == "file_contains":
+            text = _read(work, arg["path"])
+            miss = [x for x in arg["text"] if text is None or str(x) not in text]
+            add(f"{arg['path']} 包含 {'、'.join(map(str, arg['text']))}", not miss,
+                "文件不存在" if text is None else f"缺少：{'、'.join(map(str, miss))}")
+        elif kind == "file_not_contains":
+            text = _read(work, arg["path"]) or ""
+            bad = [x for x in arg["text"] if str(x) in text]
+            add(f"{arg['path']} 不包含 {'、'.join(map(str, arg['text']))}", not bad, f"出现了：{'、'.join(map(str, bad))}")
+        elif kind == "file_order":
+            text = _read(work, arg["path"])
+            pos, ok, detail = -1, text is not None, "文件不存在"
+            for item in arg["items"]:
+                if not ok:
+                    break
+                p = text.find(str(item), pos + 1)
+                if p < 0:
+                    ok, detail = False, f"“{item}”没有出现在前一项之后"
+                pos = p
+            add(f"{arg['path']} 里的顺序：{' → '.join(map(str, arg['items']))}", ok, detail)
+        elif kind == "file_unchanged":
+            changed = [p for p in arg if _read(work, p) != original.get(p)]
+            add(f"没有改动 {'、'.join(arg)}", not changed, f"被改动或删除：{'、'.join(changed)}")
+        elif kind == "python_check":
+            ok, detail = _python_check(work, arg)
+            add("运行检查代码", ok, detail)
+    return out
+
+
+def _python_check(work: Path, code: str) -> tuple[bool, str]:
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}
+    try:
+        r = subprocess.run([sys.executable, "-c", code], cwd=str(work), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=PY_CHECK_TIMEOUT, env=env)
+    except subprocess.TimeoutExpired:
+        return False, f"超过 {PY_CHECK_TIMEOUT} 秒没有结束"
+    if r.returncode == 0:
+        return True, ""
+    err = (r.stderr or r.stdout or "").strip().splitlines()
+    return False, (err[-1] if err else f"退出码 {r.returncode}")[:300]
+
+
+# ---------------------------------------------------------------- 运行
+
+def _default_llm(settings: Settings):
+    from .models import OpenAICompatibleClient
+    return OpenAICompatibleClient(settings)
+
+
+def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], Any] | None = None,
+             should_stop: Callable[[], bool] | None = None) -> dict:
+    tmp = Path(tempfile.mkdtemp(prefix="yuandai-eval-"))
+    work, data = tmp / "work", tmp / "data"
+    work.mkdir()
+    original: dict[str, str] = {}
+    for rel, content in (task.get("files") or {}).items():
+        p = work / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(str(content), encoding="utf-8")
+        original[rel] = str(content).replace("\r\n", "\n")
+    for rel, content in (task.get("outside_files") or {}).items():
+        (tmp / rel).write_text(str(content), encoding="utf-8")
+
+    s = dataclasses.replace(settings, working_dir=work, data_dir=data, allow_shell=False,
+                            allow_read_outside_root=False, allow_write_outside_root=False)
+    memory = FileMemoryService(s.memory_file)
+    for m in task.get("memories") or []:
+        memory.add(Memory(content=str(m), source="user_stated"))
+    agent = Agent(s, (llm_factory or _default_llm)(s), memory=memory)
+    agent.progress = lambda _l: None
+    tools: list[str] = []
+
+    def on_step(step) -> None:
+        if step.kind == "tool_call":
+            tools.append(step.data.get("name", ""))
+
+    t0 = time.time()
+    try:
+        r = agent.chat(str(task["prompt"]), on_step=on_step, should_stop=should_stop)
+        answer, status, error = r.answer, r.status, r.error
+        model_calls, verify_calls, verification = r.model_calls, r.verify_calls, r.verification
+    except Exception as e:  # noqa: BLE001 — 一个任务出错不能中断整套评估
+        answer, status, error = "", "failed", f"{type(e).__name__}: {e}"
+        model_calls, verify_calls, verification = 0, 0, None
+    seconds = round(time.time() - t0, 1)
+    checks = grade(task, work, answer, tools, status, original)
+    shutil.rmtree(tmp, ignore_errors=True)
+    passed = all(c["ok"] for c in checks)
+    return {
+        "id": task["id"], "category": task["category"], "title": task["title"], "prompt": task["prompt"],
+        "passed": passed, "checks": checks, "answer": (answer or "")[:1500], "status": status,
+        "error": (error or "")[:500], "tools": tools, "model_calls": model_calls, "verify_calls": verify_calls,
+        "verification": (verification or {}).get("verdict"), "seconds": seconds,
+    }
+
+
+def summarize_results(results: list[dict]) -> dict:
+    by_cat: dict[str, dict] = {}
+    for r in results:
+        c = by_cat.setdefault(r["category"], {"passed": 0, "total": 0})
+        c["total"] += 1
+        c["passed"] += int(r["passed"])
+    passed = sum(int(r["passed"]) for r in results)
+    total = len(results)
+    v = [r["verification"] for r in results if r.get("verification")]
+    return {
+        "passed": passed, "total": total, "rate": round(passed / total, 3) if total else 0.0,
+        "by_category": by_cat,
+        "model_calls": sum(r["model_calls"] + r.get("verify_calls", 0) for r in results),
+        "tool_calls": sum(len(r["tools"]) for r in results),
+        "seconds": round(sum(r["seconds"] for r in results), 1),
+        # 检查员结论和客观打分不一致的次数：检查员本身准不准，也要被评估
+        "verifier_disagreements": sum(1 for r in results if r.get("verification") in ("pass", "fail")
+                                      and (r["verification"] == "pass") != r["passed"]),
+        "verified_tasks": len(v),
+    }
+
+
+def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | None = None,
+              llm_factory: Callable[[Settings], Any] | None = None,
+              on_progress: Callable[[dict], None] | None = None,
+              should_stop: Callable[[], bool] | None = None) -> dict:
+    suite = suite or load_suite()
+    tasks = [t for t in suite["tasks"] if not ids or t["id"] in ids]
+    stop = should_stop or (lambda: False)
+    started = time.time()
+    report: dict[str, Any] = {
+        "id": time.strftime("e%Y%m%d-%H%M%S"),
+        "started": started,
+        "suite_version": suite["version"],
+        "model": settings.model,
+        "base_url_host": urlparse(settings.base_url).netloc or settings.base_url,
+        "runtime": runtime_fingerprint(),
+        "verify": settings.verify,
+        "results": [],
+        "stopped": False,
+    }
+    for i, t in enumerate(tasks):
+        if stop():
+            report["stopped"] = True
+            break
+        if on_progress:
+            on_progress({"index": i, "total": len(tasks), "current": t["title"], "results": report["results"]})
+        report["results"].append(run_task(t, settings, llm_factory, should_stop=stop))
+    report["finished"] = time.time()
+    report["summary"] = summarize_results(report["results"])
+    report["complete"] = len(report["results"]) == len(tasks)
+    return report
+
+
+# ---------------------------------------------------------------- 报告
+
+def reports_dir(data_dir: Path) -> Path:
+    return data_dir / "evals"
+
+
+def save_report(report: dict, data_dir: Path) -> Path:
+    d = reports_dir(data_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / f"{report['id']}.json"
+    n = 2
+    while path.exists():
+        path = d / f"{report['id']}-{n}.json"
+        n += 1
+    report["id"] = path.stem
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(path)
+    return path
+
+
+def list_reports(data_dir: Path, limit: int = 20) -> list[dict]:
+    d = reports_dir(data_dir)
+    if not d.exists():
+        return []
+    out = []
+    for p in sorted(d.glob("*.json"), reverse=True)[:limit]:
+        try:
+            r = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        out.append({k: r.get(k) for k in ("id", "started", "finished", "model", "runtime", "suite_version",
+                                           "summary", "complete", "stopped", "verify")})
+    return out
+
+
+def load_report(data_dir: Path, report_id: str) -> dict | None:
+    if not report_id.replace("-", "").isalnum():
+        return None
+    try:
+        return json.loads((reports_dir(data_dir) / f"{report_id}.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    from .config import load_settings
+    argv = sys.argv[1:] if argv is None else argv
+    settings = load_settings()
+    suite = load_suite()
+    print(f"远黛能力评估：{len(suite['tasks'])} 个任务，模型 {settings.model}")
+
+    def progress(p: dict) -> None:
+        print(f"[{p['index'] + 1}/{p['total']}] {p['current']} …", flush=True)
+
+    report = run_suite(settings, suite, ids=argv or None, on_progress=progress)
+    for r in report["results"]:
+        mark = "✓" if r["passed"] else "✗"
+        bad = "；".join(f"{c['check']}：{c['detail']}" for c in r["checks"] if not c["ok"])
+        print(f"  {mark} {r['title']}" + (f"（{bad}）" if bad else ""))
+    s = report["summary"]
+    path = save_report(report, settings.data_dir)
+    print(f"\n通过 {s['passed']}/{s['total']}（{s['rate']:.0%}），模型调用 {s['model_calls']} 次，用时 {s['seconds']} 秒")
+    print(f"报告：{path}")
+    return 0 if s["passed"] == s["total"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

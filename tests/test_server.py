@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 
 import httpx
@@ -120,14 +121,18 @@ def test_chat_stream_with_tool_call(env):
         {"role": "assistant", "content": "我读一下。", "tool_calls": [
             {"id": "c1", "name": "read_file", "arguments": {"path": "hello.txt"}}]},
         {"role": "assistant", "content": "文件里写的是：远黛你好", "tool_calls": []},
+        {"role": "assistant", "content": '{"verdict": "pass", "reason": "回答和文件内容一致", "problems": []}'},
     ])
     with c.stream("POST", "/api/chat", json={"message": "hello.txt 里写了什么"}) as r:
         assert r.status_code == 200
         events = [json.loads(line[6:]) for line in r.iter_lines() if line.startswith("data: ")]
     kinds = [e["type"] for e in events]
-    assert kinds == ["thought", "tool_call", "tool_result", "answer", "done"]
-    assert "远黛你好" in events[2]["result_preview"]
-    assert events[-1]["ok"] is True and events[-1]["tool_calls"] == 1
+    assert kinds == ["task", "thought", "tool_call", "tool_result", "verifying", "verify", "answer", "done"]
+    assert "远黛你好" in events[3]["result_preview"]
+    assert events[5]["verdict"] == "pass"
+    done = events[-1]
+    assert done["ok"] is True and done["tool_calls"] == 1 and done["status"] == "completed"
+    assert done["verification"]["verdict"] == "pass" and done["task_id"] == events[0]["task_id"]
     assert [m["role"] for m in c.get("/api/history").json()["messages"]] == ["user", "assistant"]
     assert st.busy is False
 
@@ -307,3 +312,107 @@ def test_session_survives_restart(env):
     assert st3.agent.history == []
     for s in (st2, st3):
         s.extensions.close()
+
+
+# ---------------------------------------------------------------- 任务与评估
+
+def _sse(c, url, body=None):
+    with c.stream("POST", url, json=body or {}) as r:
+        assert r.status_code == 200, r.read()
+        return [json.loads(line[6:]) for line in r.iter_lines() if line.startswith("data: ")]
+
+
+def test_tasks_list_detail_and_resume(env):
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    st.agent.llm = MockLLM([{"role": "assistant", "content": None, "tool_calls": [
+        {"id": "c1", "name": "read_file", "arguments": {"path": "hello.txt"}}]}])
+    st.agent.settings.max_steps = 1
+    events = _sse(c, "/api/chat", {"message": "读 hello.txt"})
+    done = events[-1]
+    assert done["status"] == "paused" and done["resumable"] is True
+    assert events[-2]["type"] == "error" and events[-2]["resumable"] is True
+    task_id = done["task_id"]
+
+    lst = c.get("/api/tasks").json()["tasks"]
+    assert lst[0]["task_id"] == task_id and lst[0]["status_text"] == "步数用完" and lst[0]["resumable"]
+    detail = c.get(f"/api/tasks/{task_id}").json()
+    assert detail["sequence_problems"] == [] and detail["events"][0]["type"] == "task.started"
+    assert c.get("/api/tasks/t-nope").status_code == 404
+
+    st.agent.settings.max_steps = 5
+    st.agent.llm = MockLLM([{"role": "assistant", "content": "文件里是：远黛你好", "tool_calls": []},
+                            {"role": "assistant", "content": '{"verdict": "pass", "reason": "ok"}'}])
+    events = _sse(c, f"/api/tasks/{task_id}/resume")
+    assert events[0] == {"type": "task", "task_id": task_id, "resumed": True, "goal": "读 hello.txt"}
+    assert events[-1]["ok"] is True and events[-1]["status"] == "completed"
+    assert c.get("/api/tasks").json()["tasks"][0]["status"] == "completed"
+    r = c.post(f"/api/tasks/{task_id}/resume")
+    assert r.status_code == 400 and "已完成" in r.json()["detail"]
+    assert [m["content"] for m in c.get("/api/history").json()["messages"]] == ["读 hello.txt", "文件里是：远黛你好"]
+
+
+def test_interrupted_task_reported_after_restart(env):
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    run = st.tasks.start("做到一半")
+    run.checkpoint([{"role": "system", "content": "s"}, {"role": "user", "content": "做到一半"}])
+    run.update(pid=-1)
+    st2 = AppState(config_path=st.config_path, env_path=st.env_path, local_path=st.local_path, environ={})
+    try:
+        assert st2.interrupted == [run.task_id]
+        c2 = TestClient(create_app(st2), base_url="http://127.0.0.1:8765")
+        assert c2.get("/api/state").json()["interrupted"] == [run.task_id]
+        assert c2.get("/api/tasks").json()["interrupted"] == [run.task_id]
+    finally:
+        st2.extensions.close()
+
+
+def test_verify_setting_round_trip(env):
+    c, st = env["client"], env["state"]
+    assert save(c, env["work"]).json()["state"]["settings"]["verify"] is True
+    assert save(c, env["work"], verify=False).json()["state"]["settings"]["verify"] is False
+    assert st.settings.verify == "off"
+    assert save(c, env["work"]).json()["state"]["settings"]["verify"] is False  # 不传就不改
+
+
+def test_evals_run_in_background(env, tmp_path):
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    suite = tmp_path / "suite.yaml"
+    suite.write_text("""version: 1
+tasks:
+  - {id: a, category: 简单问答, title: 换算, prompt: "1 公里多少米", checks: [{answer_contains: ["1000"]}]}
+  - {id: b, category: 简单问答, title: 打招呼, prompt: "你好", checks: [{answer_contains: ["你好"]}]}
+""", encoding="utf-8")
+    st.eval_suite = suite
+
+    class Echo:
+        def chat(self, messages, tools=None):
+            return {"role": "assistant", "content": "你好呀", "tool_calls": []}
+
+    st.eval_llm_factory = lambda s: Echo()
+    ov = c.get("/api/evals").json()
+    assert ov["suite"]["count"] == 2 and ov["reports"] == []
+    assert c.post("/api/evals/run").json()["total"] == 2
+    for _ in range(100):
+        status = c.get("/api/evals").json()["status"]
+        if not status["running"]:
+            break
+        time.sleep(0.05)
+    assert status["error"] == "" and status["report_id"]
+    assert [r["passed"] for r in status["results"]] == [False, True]
+    assert "回答里没有：1000" in status["results"][0]["failed"][0]
+    reports = c.get("/api/evals").json()["reports"]
+    assert reports[0]["summary"]["passed"] == 1 and reports[0]["summary"]["total"] == 2
+    full = c.get(f"/api/evals/{status['report_id']}").json()
+    assert full["results"][1]["answer"] == "你好呀"
+    assert c.get("/api/evals/nope").status_code == 404
+
+
+def test_evals_missing_suite_is_clear_error(env, tmp_path):
+    c, st = env["client"], env["state"]
+    st.eval_suite = tmp_path / "nope.yaml"
+    r = c.post("/api/evals/run")
+    assert r.status_code == 400 and "评估任务集读不出来" in r.json()["detail"]
+    assert "error" in c.get("/api/evals").json()["suite"]

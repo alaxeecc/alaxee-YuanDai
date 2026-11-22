@@ -1,0 +1,181 @@
+"""完成检查：模型说“做完了”不算数，要用证据核对。
+
+两层检查：
+1. 客观核对（不花钱，只要用过工具就做）：写过的文件现在是否真的存在、内容是否就是写入的内容；
+   哪些工具调用失败了、失败后有没有成功重试；有没有中断后结果不明的调用。
+2. 检查员（多一次模型调用，可在设置里关闭）：另起一个只看证据的“检查员”角色，
+   对照用户要求、工具记录和最终回答，判断任务是否真的完成、回答是否有证据支撑。
+   用的是同一个模型，但不带远黛的对话上下文，只看证据；以后可以换成单独的检查模型。
+
+结论：pass（通过）/ fail（发现问题）/ unsure（无法确认）。
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+UNKNOWN_OUTCOME = "【结果不明】"
+
+PASS, FAIL, UNSURE = "pass", "fail", "unsure"
+VERDICT_TEXT = {PASS: "通过", FAIL: "发现问题", UNSURE: "无法确认"}
+
+REVIEW_PROMPT = """你是远黛的独立检查员。远黛是一个 AI 助手，刚刚为用户做完一个任务。
+你的工作：只根据下面给出的证据，判断远黛是否真的完成了用户的要求，以及最终回答是否有证据支撑。
+
+判断规则：
+- 用户要求的每一项都要核对。没做到、只做了一部分、或回答里有工具记录无法支撑的说法（编造），都算 fail。
+- 远黛如实说明“做不到/找不到”并给出原因，且工具记录确实支持这一点，算 pass。
+- 用户的问题本身是闲聊或不需要工具的，只要回答合理就算 pass。
+- 证据不足以判断时，用 unsure，不要猜。
+- 不要因为措辞、格式、详略扣分，只看是否完成、是否属实。
+
+只输出一个 JSON 对象，不要输出其他文字：
+{"verdict": "pass 或 fail 或 unsure", "reason": "一句话结论", "problems": ["具体问题，没有就留空列表"]}"""
+
+
+def trace_from_messages(messages: list[dict]) -> list[dict]:
+    """从消息列表还原工具调用记录：[{id, name, args, result}]（result 为 None 表示没有结果）。"""
+    calls: list[dict] = []
+    by_id: dict[str, dict] = {}
+    for m in messages:
+        if m.get("role") == "assistant":
+            for tc in m.get("tool_calls") or []:
+                fn = tc.get("function") or {}
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except (json.JSONDecodeError, TypeError):
+                    args = {}
+                item = {"id": tc.get("id", ""), "name": fn.get("name", ""),
+                        "args": args if isinstance(args, dict) else {}, "result": None}
+                calls.append(item)
+                by_id[item["id"]] = item
+        elif m.get("role") == "tool":
+            item = by_id.get(m.get("tool_call_id", ""))
+            if item is not None:
+                item["result"] = m.get("content") or ""
+    return calls
+
+
+def _failed(result: str | None) -> bool:
+    return result is None or result.startswith("错误") or result.startswith(UNKNOWN_OUTCOME)
+
+
+def objective_checks(trace: list[dict], working_dir: Path, read_only: Any = None) -> list[dict]:
+    """客观核对。read_only(name) -> bool 用来判断之后的调用会不会改动文件。"""
+    is_ro = read_only or (lambda _n: False)
+    checks: list[dict] = []
+
+    # 1) 写过的文件：取每个路径最后一次成功写入，之后没有其他可能改文件的操作时，核对内容
+    last_write: dict[str, int] = {}
+    for i, c in enumerate(trace):
+        if c["name"] == "write_file" and not _failed(c["result"]) and isinstance(c["args"].get("path"), str):
+            last_write[c["args"]["path"]] = i
+    for path, i in last_write.items():
+        later = [c["name"] for c in trace[i + 1:]
+                 if c["name"] != "write_file" and not is_ro(c["name"])]
+        p = Path(path)
+        if not p.is_absolute():
+            p = working_dir / p
+        if later:
+            checks.append({"name": f"文件 {path}", "ok": None,
+                           "detail": f"写入后又执行了 {later[0]}，可能被改动，未核对内容"})
+            continue
+        try:
+            actual = p.read_text(encoding="utf-8")
+        except OSError:
+            checks.append({"name": f"文件 {path}", "ok": False, "detail": "写入后文件不存在或读不出来"})
+            continue
+        expected = str(trace[i]["args"].get("content", ""))
+        if actual.replace("\r\n", "\n") == expected.replace("\r\n", "\n"):
+            checks.append({"name": f"文件 {path}", "ok": True, "detail": f"存在，内容与写入一致（{len(expected)} 字符）"})
+        else:
+            checks.append({"name": f"文件 {path}", "ok": False, "detail": "文件内容和写入的内容不一致"})
+
+    # 2) 失败的工具调用：之后同名工具成功过算已恢复
+    for i, c in enumerate(trace):
+        if c["result"] is not None and c["result"].startswith("错误"):
+            recovered = any(d["name"] == c["name"] and not _failed(d["result"]) for d in trace[i + 1:])
+            checks.append({"name": f"工具 {c['name']} 失败", "ok": None,
+                           "detail": ("之后重试成功" if recovered else "之后没有成功重试") + "：" + c["result"][:120]})
+        elif c["result"] is not None and c["result"].startswith(UNKNOWN_OUTCOME):
+            checks.append({"name": f"工具 {c['name']} 结果不明", "ok": None,
+                           "detail": "任务中断时这一步可能已执行也可能没执行"})
+    return checks
+
+
+def _evidence(goal: str, trace: list[dict], answer: str, checks: list[dict], budget: int = 12000) -> str:
+    parts = [f"## 用户要求\n{goal}\n", "## 远黛的工具调用记录（按顺序）"]
+    if not trace:
+        parts.append("（没有调用工具）")
+    per = max(600, budget // max(1, len(trace)))
+    for n, c in enumerate(trace, 1):
+        args = json.dumps(c["args"], ensure_ascii=False)
+        if len(args) > 800:
+            args = args[:800] + "…"
+        res = c["result"] if c["result"] is not None else "（没有结果）"
+        if len(res) > per:
+            res = res[:per] + f"…（共 {len(res)} 字符，已截断）"
+        parts.append(f"### {n}. {c['name']} {args}\n{res}")
+    if checks:
+        parts.append("## 程序客观核对的结果")
+        for ch in checks:
+            mark = {True: "通过", False: "不通过", None: "提示"}[ch["ok"]]
+            parts.append(f"- [{mark}] {ch['name']}：{ch['detail']}")
+    parts.append(f"## 远黛的最终回答\n{answer or '（空）'}")
+    return "\n".join(parts)
+
+
+def parse_verdict(text: str | None) -> dict:
+    """从检查员的回复里取出 JSON；取不出来就是“无法确认”。"""
+    text = text or ""
+    m = re.search(r"\{.*\}", text, re.S)
+    data: Any = None
+    if m:
+        try:
+            data = json.loads(m.group(0))
+        except json.JSONDecodeError:
+            data = None
+    if not isinstance(data, dict):
+        return {"verdict": UNSURE, "reason": "检查员的回复无法解析", "problems": []}
+    v = str(data.get("verdict", "")).strip().lower()
+    if v not in (PASS, FAIL, UNSURE):
+        v = UNSURE
+    problems = data.get("problems") or []
+    if not isinstance(problems, list):
+        problems = [str(problems)]
+    return {"verdict": v, "reason": str(data.get("reason", ""))[:300],
+            "problems": [str(p)[:300] for p in problems][:8]}
+
+
+def verify(llm, goal: str, messages: list[dict], answer: str, working_dir: Path,
+           read_only=None, use_model: bool = True) -> dict:
+    """返回 {verdict, verdict_text, reason, problems, checks, by_model, model_calls}。"""
+    trace = trace_from_messages(messages)
+    checks = objective_checks(trace, working_dir, read_only)
+    hard_fail = [c for c in checks if c["ok"] is False]
+    result = {"verdict": PASS, "reason": "", "problems": [], "checks": checks,
+              "by_model": False, "model_calls": 0}
+    if use_model:
+        try:
+            resp = llm.chat([
+                {"role": "system", "content": REVIEW_PROMPT},
+                {"role": "user", "content": _evidence(goal, trace, answer, checks)},
+            ])
+            result["model_calls"] = 1
+            result.update(parse_verdict(resp.get("content")))
+            result["by_model"] = True
+        except Exception as e:  # noqa: BLE001 — 检查失败不影响已经完成的回答
+            result.update({"verdict": UNSURE, "reason": f"检查员调用失败：{type(e).__name__}: {e}"[:300]})
+    else:
+        result["reason"] = "已核对文件和工具记录（未启用检查员）"
+    if hard_fail:
+        result["verdict"] = FAIL
+        result["problems"] = [f"{c['name']}：{c['detail']}" for c in hard_fail] + list(result["problems"])
+        if not result["reason"] or result["reason"].startswith("已核对"):
+            result["reason"] = "程序核对发现问题"
+    if not result["reason"]:
+        result["reason"] = VERDICT_TEXT[result["verdict"]]
+    result["verdict_text"] = VERDICT_TEXT[result["verdict"]]
+    return result

@@ -34,6 +34,10 @@ class Settings:
     search_provider: str = "duckduckgo"
     tavily_api_key: str = ""
     data_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "data")
+    # 完成检查：auto = 用过工具的任务做完后，由“检查员”再核对一遍（多一次模型调用）；
+    # off = 只做不花钱的客观核对（文件是否真的写好等）。
+    verify: str = "auto"
+    repair_rounds: int = 1                # 检查发现问题后，让远黛自己修正的次数
 
     @property
     def memory_file(self) -> Path:
@@ -163,4 +167,6 @@ def load_settings(
         allow_write_outside_root=bool(p.get("allow_write_outside_root", False)),
         search_provider=s.get("provider", "duckduckgo"),
         tavily_api_key=env.get(s.get("tavily_api_key_env", "TAVILY_API_KEY"), ""),
+        verify="off" if str(raw.get("verify", "auto")).lower() in ("off", "false", "0", "no") else "auto",
+        repair_rounds=max(0, min(3, int(b.get("repair_rounds", 1)))),
     )
