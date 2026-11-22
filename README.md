@@ -127,30 +127,32 @@
 
 ## 9. 当前状态与快速开始
 
-P1 已实现：Agent 核心循环、7 个工具、记忆系统、CLI 交互。详见 [P1 技术设计](docs/P1_TECHNICAL_DESIGN.md)。
+P1 已实现：Agent 核心循环、7 个工具、记忆系统、网页界面（另有命令行界面）。详见 [P1 技术设计](docs/P1_TECHNICAL_DESIGN.md)。
+
+### 启动（不用改任何文件）
+
+1. 电脑上需要 Python 3.10 或更高版本（[下载](https://www.python.org/downloads/)；Windows 安装时勾选 “Add python.exe to PATH”）。
+2. **Windows：双击 `启动远黛.bat`。** macOS / Linux：双击或在终端运行 `启动远黛.command`。
+3. 浏览器会自动打开远黛。第一次会先准备运行环境（大约一分钟，只有这一次），以后几秒就能打开。
+4. 第一次打开会进入设置页：**选服务 → 粘贴 Key（本机模型不需要）→ 点“获取列表”选模型 → 测试连接 → 保存**，然后就能聊天。
+
+以后换模型也在“设置”页里点几下即可。关掉启动时出现的那个窗口，远黛就退出了。
+
+- 网页里保存的设置存在 `data/settings.local.yaml`，Key 存在 `.env`，都只在你电脑上，不会被 git 提交。
+- 所选模型和服务必须支持工具调用（function calling），远黛靠它读写文件、搜索和执行命令。
+- 默认权限最保守：文件读写、列目录、搜索都限定在工作目录内（指向外面的符号链接也拦截），执行系统命令默认关闭；需要时在设置页的“权限”里打开。
+- 网页只允许本机访问，并拒绝其他网站发起的请求。
+- “记忆”页可以添加记忆，也可以“否定”不再适用的记忆（不删除，原文和原因保留，可撤回）。
+
+### 其他方式（开发者）
 
 ```powershell
-# 1. 安装依赖（已装可跳过）；在本仓库根目录运行
 python -m pip install -r requirements.txt
-
-# 2. 选模型：改 config.yaml 里 model 一段的 base_url 和 model（里面有云端 API 和本机
-#    Ollama / LM Studio / llama.cpp / vLLM 的写法示例）。换模型只改这里，不改代码。
-
-# 3. 放 API Key（本机模型一般不需要，跳过）：复制 .env.example 为 .env，在等号后填 Key。
-#    .env 不会被提交。也可以设环境变量，例如 $env:YUANDAI_API_KEY = "sk-..."，环境变量优先。
-Copy-Item .env.example .env
-
-# 4. 启动远黛（启动时会显示当前连接的模型）
-python -m yuandai
-
-# 5. 不需要 Key 的自测
-python -m pytest -q tests
+python -m yuandai              # 网页界面
+python -m yuandai --cli        # 命令行界面（/help 查看指令）
+python -m pytest -q tests      # 自测，不需要 Key、不联网
 ```
 
-所选模型和服务必须支持工具调用（function calling），远黛靠它读写文件、搜索和执行命令。
-
-CLI 指令：`/help` 查看全部指令；`/remember <内容> [#标签]` 存记忆；`/memories` 查记忆；`/forget <id> [原因]` 否定一条记忆（不删除，原文和经过保留，不再作为依据）；`/restore <id>` 撤回否定；`/model` 查看当前模型。
-
-默认权限是最保守的：文件读、写、列目录、搜索都限定在工作目录内（指向外面的符号链接也拦截）；执行系统命令默认关闭。需要时在 `config.yaml` 的 `permissions` 里自己打开。
+也可以直接编辑 `config.yaml`（里面有云端与本机模型的写法示例）；网页里保存的设置会覆盖其中的同名项。
 
 **P1 前，文档中的概念方案不自动构成技术决策或实现授权。**

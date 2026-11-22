@@ -1,0 +1,164 @@
+"""网页界面后端测试：不联网、不需要 Key，所有文件写在临时目录。"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from yuandai.config import read_env_file, write_env_value
+from yuandai.models import MockLLM
+from yuandai.server import AppState, create_app
+
+
+def fake_model_server(request: httpx.Request) -> httpx.Response:
+    if request.url.path.endswith("/models"):
+        if request.headers.get("authorization") != "Bearer sk-good-key-1234":
+            return httpx.Response(401, text="bad key")
+        return httpx.Response(200, json={"data": [{"id": "model-b"}, {"id": "models/model-a"}]})
+    body = json.loads(request.content)
+    assert body["tools"][0]["function"]["name"] == "ping"
+    return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "你好"}}]})
+
+
+@pytest.fixture
+def env(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "hello.txt").write_text("远黛你好", encoding="utf-8")
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    state = AppState(config_path=cfg, env_path=tmp_path / ".env",
+                     local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    client = TestClient(create_app(state, transport=httpx.MockTransport(fake_model_server)),
+                        base_url="http://127.0.0.1:8765")
+    return {"client": client, "state": state, "tmp": tmp_path, "work": work}
+
+
+def save(client, work, **over):
+    body = {"provider": "deepseek", "base_url": "https://api.deepseek.com/v1/", "model": "deepseek-chat",
+            "api_key": "sk-good-key-1234", "working_dir": str(work), "temperature": 0.3,
+            "permissions": {"allow_shell": False}}
+    body.update(over)
+    return client.post("/api/settings", json=body)
+
+
+def test_page_and_first_run_state(env):
+    c = env["client"]
+    assert "远黛" in c.get("/").text
+    assert c.get("/static/app.js").status_code == 200
+    st = c.get("/api/state").json()
+    assert st["configured"] is False
+    assert any(p["id"] == "ollama" and not p["needs_key"] for p in st["providers"])
+
+
+def test_save_settings_writes_local_files_and_masks_key(env):
+    c, tmp = env["client"], env["tmp"]
+    r = save(c, env["work"])
+    assert r.status_code == 200, r.text
+    st = r.json()["state"]
+    assert st["configured"] is True
+    assert st["settings"]["base_url"] == "https://api.deepseek.com/v1"
+    assert st["settings"]["key_masked"] == "••••1234"
+    assert "sk-good-key-1234" not in r.text            # 完整 Key 不会发回浏览器
+    assert read_env_file(tmp / ".env")["DEEPSEEK_API_KEY"] == "sk-good-key-1234"
+    local = (tmp / "data" / "settings.local.yaml").read_text(encoding="utf-8")
+    assert "sk-good" not in local and "deepseek-chat" in local
+    # 运行中的远黛已切换到新设置
+    assert env["state"].settings.api_key == "sk-good-key-1234"
+    assert env["state"].settings.temperature == 0.3
+
+    # 再保存时 Key 留空 = 沿用；切到本机模型不需要 Key
+    assert save(c, env["work"], api_key="").json()["state"]["settings"]["key_saved"] is True
+    st = save(c, env["work"], provider="ollama", base_url="http://localhost:11434/v1",
+              model="qwen3:14b", api_key="").json()["state"]
+    assert st["settings"]["provider"] == "ollama" and st["settings"]["key_saved"] is False
+
+
+def test_save_settings_validation(env):
+    c = env["client"]
+    assert save(c, env["work"], base_url="api.deepseek.com").status_code == 400
+    assert save(c, env["work"], model="  ").status_code == 400
+    assert save(c, env["work"], working_dir=str(env["tmp"] / "nope")).status_code == 400
+
+
+def test_models_and_connection_test(env):
+    c = env["client"]
+    probe = {"provider": "custom", "base_url": "https://example.test/v1", "api_key": "sk-good-key-1234"}
+    assert c.post("/api/models", json=probe).json() == {"ok": True, "models": ["model-a", "model-b"]}
+    bad = c.post("/api/models", json={**probe, "api_key": "wrong"}).json()
+    assert bad["ok"] is False and "401" in bad["error"]
+    r = c.post("/api/test", json={**probe, "model": "model-a"}).json()
+    assert r["ok"] is True and r["reply"] == "你好"
+    assert c.post("/api/test", json=probe).json()["ok"] is False   # 没填模型
+
+
+def test_chat_stream_with_tool_call(env):
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    st.agent.llm = MockLLM([
+        {"role": "assistant", "content": "我读一下。", "tool_calls": [
+            {"id": "c1", "name": "read_file", "arguments": {"path": "hello.txt"}}]},
+        {"role": "assistant", "content": "文件里写的是：远黛你好", "tool_calls": []},
+    ])
+    with c.stream("POST", "/api/chat", json={"message": "hello.txt 里写了什么"}) as r:
+        assert r.status_code == 200
+        events = [json.loads(line[6:]) for line in r.iter_lines() if line.startswith("data: ")]
+    kinds = [e["type"] for e in events]
+    assert kinds == ["thought", "tool_call", "tool_result", "answer", "done"]
+    assert "远黛你好" in events[2]["result_preview"]
+    assert events[-1]["ok"] is True and events[-1]["tool_calls"] == 1
+    assert [m["role"] for m in c.get("/api/history").json()["messages"]] == ["user", "assistant"]
+    assert st.busy is False
+
+    # 新对话清空会话，但记忆不受影响
+    assert c.post("/api/reset", json={}).json()["ok"] is True
+    assert c.get("/api/history").json()["messages"] == []
+
+
+def test_chat_can_be_stopped(env):
+    c, st = env["client"], env["state"]
+    st.stop_event.set()
+    st.agent.llm = MockLLM([{"role": "assistant", "content": "不会走到这里", "tool_calls": []}])
+    # /api/chat 开始时会清除停止标记，所以这里直接验证 Agent 的停止逻辑
+    r = st.agent.chat("hi", should_stop=lambda: True)
+    assert r.ok is False and "停止" in r.answer and st.agent.llm.calls == []
+
+
+def test_memories_api(env):
+    c = env["client"]
+    m = c.post("/api/memories", json={"content": "我喜欢 喝茶", "tags": ["#偏好", " "]}).json()["memory"]
+    assert m["tags"] == ["偏好"] and m["source"] == "user_stated"
+    assert c.post(f"/api/memories/{m['id']}/forget", json={"reason": "不喝了"}).json()["ok"]
+    got = c.get("/api/memories").json()["memories"][0]
+    assert got["status"] == "negated" and got["events"][-1]["reason"] == "不喝了"
+    assert c.post(f"/api/memories/{m['id']}/restore", json={}).json()["ok"]
+    assert c.get("/api/memories").json()["memories"][0]["status"] == "active"
+    assert c.post("/api/memories/nope/forget", json={}).status_code == 404
+
+
+def test_only_local_requests_allowed(env):
+    app = env["client"].app
+    evil_host = TestClient(app, base_url="http://evil.example")
+    assert evil_host.get("/api/state").status_code == 403
+    c = env["client"]
+    r = c.post("/api/memories", json={"content": "x"}, headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403
+    r = c.post("/api/memories", json={"content": "x"}, headers={"Origin": "http://127.0.0.1:8765"})
+    assert r.status_code == 200
+    assert TestClient(app, base_url="http://localhost:9000").get("/api/ping").json() == {"app": "yuandai"}
+
+
+def test_write_env_value_keeps_other_lines(tmp_path):
+    p = tmp_path / ".env"
+    p.write_text("# 注释\nA=1\nexport B=2\n", encoding="utf-8")
+    write_env_value(p, "B", "3")
+    write_env_value(p, "C", "4")
+    text = p.read_text(encoding="utf-8")
+    assert text.startswith("# 注释\nA=1\n")
+    assert read_env_file(p) == {"A": "1", "B": "3", "C": "4"}

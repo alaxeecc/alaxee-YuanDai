@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>远黛</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23395b64'/%3E%3Cpath d='M8 44 L24 26 L33 35 L42 22 L56 44 Z' fill='%23e8efe9'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16"/><path d="M8 44 L24 26 L33 35 L42 22 L56 44 Z"/></svg>
+      <div><b>远黛</b><small>Yuandai</small></div>
+    </div>
+    <button id="new-chat" class="new-chat">＋ 新对话</button>
+    <nav>
+      <button class="nav active" data-view="chat"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z"/></svg><span>对话</span></button>
+      <button class="nav" data-view="memory"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6c0 2.2 1.2 3.6 2.2 4.6.6.6.8 1.1.8 1.9V18h6v-2.5c0-.8.2-1.3.8-1.9 1-1 2.2-2.4 2.2-4.6a6 6 0 0 0-6-6zM9.5 21h5"/></svg><span>记忆</span></button>
+      <button class="nav" data-view="settings"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4z"/></svg><span>设置</span></button>
+    </nav>
+    <button class="model-status" id="model-status" title="点击修改模型设置">
+      <span class="dot" id="model-dot"></span>
+      <span class="model-text"><small>当前模型</small><span id="model-name">未设置</span></span>
+    </button>
+  </aside>
+
+  <main>
+    <!-- 对话 -->
+    <section id="view-chat" class="view active">
+      <div id="messages" class="messages">
+        <div id="empty" class="empty">
+          <svg class="logo big" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16"/><path d="M8 44 L24 26 L33 35 L42 22 L56 44 Z"/></svg>
+          <h1>你好，我是远黛</h1>
+          <p>可以直接聊天，也可以让我查资料、读写工作目录里的文件。</p>
+          <div class="chips">
+            <button class="chip" data-prompt="你能帮我做些什么？">你能帮我做些什么？</button>
+            <button class="chip" data-prompt="看看工作目录里有哪些文件，简单介绍一下这个项目。">看看工作目录里有什么</button>
+            <button class="chip" data-prompt="帮我搜一下今天的科技新闻，挑三条最重要的。">搜一下今天的科技新闻</button>
+          </div>
+        </div>
+      </div>
+      <form id="composer" class="composer">
+        <textarea id="input" rows="1" placeholder="和远黛说点什么…" title="Enter 发送，Shift+Enter 换行"></textarea>
+        <button type="submit" id="send" class="primary">发送</button>
+        <button type="button" id="stop" class="danger" hidden>停止</button>
+      </form>
+    </section>
+
+    <!-- 记忆 -->
+    <section id="view-memory" class="view">
+      <div class="page">
+        <header class="page-head">
+          <h2>记忆</h2>
+          <p>远黛会在相关的对话里参考这些内容。记忆不会被删除：不再适用的可以“否定”，原文和原因都会保留，随时可以撤回。</p>
+        </header>
+        <form id="memory-form" class="card memory-form">
+          <textarea id="memory-content" rows="2" placeholder="让远黛记住一件事，例如：我喜欢简洁的回答"></textarea>
+          <div class="row">
+            <input id="memory-tags" placeholder="标签（可选，用空格分隔，例如：偏好 饮食）">
+            <button type="submit" class="primary">记住</button>
+          </div>
+        </form>
+        <label class="switch-line small"><input type="checkbox" id="show-negated"> 显示已否定的记忆</label>
+        <div id="memory-list" class="memory-list"></div>
+      </div>
+    </section>
+
+    <!-- 设置 -->
+    <section id="view-settings" class="view">
+      <div class="page">
+        <div id="welcome" class="welcome" hidden>
+          <b>欢迎！先选一个模型就能开始。</b>
+          <span>选服务 → 粘贴 Key（本机模型不需要）→ 选模型 → 保存。以后随时可以在这里换。</span>
+        </div>
+        <header class="page-head"><h2>设置</h2></header>
+
+        <div class="card">
+          <h3><span class="step">1</span>选择模型服务</h3>
+          <div class="provider-group-title">云端服务</div>
+          <div id="providers-cloud" class="providers"></div>
+          <div class="provider-group-title">本机模型 / 自定义</div>
+          <div id="providers-other" class="providers"></div>
+        </div>
+
+        <div class="card">
+          <h3><span class="step">2</span>连接信息</h3>
+          <label class="field">
+            <span>接口地址</span>
+            <input id="f-base-url" placeholder="https://…/v1" spellcheck="false">
+          </label>
+          <label class="field" id="key-field">
+            <span>API Key <a id="key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
+            <div class="input-with-btn">
+              <input id="f-api-key" type="password" autocomplete="off" spellcheck="false">
+              <button type="button" id="toggle-key" class="ghost small">显示</button>
+            </div>
+            <small id="key-hint" class="hint"></small>
+          </label>
+          <label class="field">
+            <span>模型</span>
+            <div class="input-with-btn">
+              <input id="f-model" list="model-options" placeholder="点右边按钮获取列表，或直接输入模型名" spellcheck="false">
+              <button type="button" id="fetch-models" class="ghost small">获取列表</button>
+            </div>
+            <datalist id="model-options"></datalist>
+            <small id="models-hint" class="hint"></small>
+          </label>
+          <div class="test-row">
+            <button type="button" id="test-btn" class="ghost">测试连接</button>
+            <span id="test-result" class="test-result"></span>
+          </div>
+          <details class="advanced">
+            <summary>高级</summary>
+            <label class="field">
+              <span>温度 <b id="temp-value">0.7</b>（越低越稳定，越高越有变化）</span>
+              <input id="f-temperature" type="range" min="0" max="1.5" step="0.1" value="0.7">
+            </label>
+            <label class="field">
+              <span>工作目录（远黛读写文件的范围）</span>
+              <input id="f-working-dir" spellcheck="false">
+            </label>
+          </details>
+        </div>
+
+        <div class="card">
+          <h3><span class="step">3</span>权限</h3>
+          <label class="switch-line">
+            <input type="checkbox" id="p-shell">
+            <span><b>允许执行系统命令</b><small>能跑脚本、处理数据，但命令会真的在你电脑上执行。不确定就先别开。</small></span>
+          </label>
+          <label class="switch-line">
+            <input type="checkbox" id="p-read-out">
+            <span><b>允许读取工作目录以外的文件</b><small>关闭时，只能看工作目录里的文件。</small></span>
+          </label>
+          <label class="switch-line">
+            <input type="checkbox" id="p-write-out">
+            <span><b>允许修改工作目录以外的文件</b><small>建议保持关闭。</small></span>
+          </label>
+        </div>
+
+        <div class="save-bar">
+          <button type="button" id="save-btn" class="primary big">保存并开始使用</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="toast" class="toast" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

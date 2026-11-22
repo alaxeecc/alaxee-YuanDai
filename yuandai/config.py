@@ -11,6 +11,8 @@ import yaml
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.yaml"
 DEFAULT_ENV_PATH = PROJECT_ROOT / ".env"
+# 网页界面里保存的设置写在这里（data/ 已被 git 忽略），覆盖 config.yaml 中的同名项
+DEFAULT_LOCAL_PATH = PROJECT_ROOT / "data" / "settings.local.yaml"
 
 
 @dataclass
@@ -19,6 +21,7 @@ class Settings:
     model: str = "deepseek-chat"
     api_key: str = ""
     api_key_env: str = "YUANDAI_API_KEY"
+    provider: str = ""                    # 网页界面选的服务商预设 id（仅用于显示）
     timeout: int = 120
     temperature: float = 0.7
     working_dir: Path = field(default_factory=Path.cwd)
@@ -64,16 +67,64 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def write_env_value(path: Path, key: str, value: str) -> None:
+    """在 .env 里设置一项：已有就替换那一行，没有就追加；其他行原样保留。"""
+    lines = path.read_text(encoding="utf-8-sig").splitlines() if path.exists() else []
+    new_line = f"{key}={value}"
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("export "):
+            stripped = stripped[len("export "):]
+        if not stripped.startswith("#") and stripped.partition("=")[0].strip() == key:
+            lines[i] = new_line
+            break
+    else:
+        lines.append(new_line)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _read_yaml(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    with open(path, "r", encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    return data if isinstance(data, dict) else {}
+
+
+def _deep_merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def read_local_settings(path: Path | None = None) -> dict[str, Any]:
+    return _read_yaml(path or DEFAULT_LOCAL_PATH)
+
+
+def write_local_settings(data: dict[str, Any], path: Path | None = None) -> None:
+    path = path or DEFAULT_LOCAL_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("# 由远黛网页界面保存，覆盖 config.yaml 中的同名设置。可以删除此文件恢复默认。\n")
+        yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
+
+
 def load_settings(
     path: Path | None = None,
     env_path: Path | None = None,
     environ: Mapping[str, str] | None = None,
+    local_path: Path | None = None,
 ) -> Settings:
-    path = path or DEFAULT_CONFIG_PATH
-    raw: dict[str, Any] = {}
-    if path.exists():
-        with open(path, "r", encoding="utf-8") as f:
-            raw = yaml.safe_load(f) or {}
+    """读取设置。优先级：网页里保存的设置 > config.yaml > 代码默认值。
+
+    API Key：真实环境变量 > .env 文件。
+    """
+    raw = _deep_merge(_read_yaml(path or DEFAULT_CONFIG_PATH), read_local_settings(local_path))
 
     # 真实环境变量优先，其次才是 .env 文件
     env: dict[str, str] = read_env_file(env_path or DEFAULT_ENV_PATH)
@@ -86,15 +137,21 @@ def load_settings(
 
     key_env = m.get("api_key_env", "YUANDAI_API_KEY")
     working_dir = raw.get("working_dir", ".")
-    wd = Path(working_dir)
+    wd = Path(working_dir).expanduser()
     if not wd.is_absolute():
         wd = PROJECT_ROOT / wd
 
+    data_dir = Path(str(raw.get("data_dir", "data"))).expanduser()
+    if not data_dir.is_absolute():
+        data_dir = PROJECT_ROOT / data_dir
+
     return Settings(
+        data_dir=data_dir,
         base_url=m.get("base_url", "https://api.deepseek.com/v1").rstrip("/"),
         model=m.get("model", "deepseek-chat"),
         api_key=env.get(key_env, ""),
         api_key_env=key_env,
+        provider=str(raw.get("provider", "") or ""),
         timeout=int(m.get("timeout", 120)),
         temperature=float(m.get("temperature", 0.7)),
         working_dir=wd,

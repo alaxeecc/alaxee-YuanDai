@@ -1,0 +1,442 @@
+"""远黛网页界面的本机服务：python -m yuandai 启动后在浏览器里使用。
+
+- 默认只监听本机 127.0.0.1，局域网里的其他设备访问不到。
+- 只接受 Host 为 localhost / 127.0.0.1 的请求，并拒绝其他网站发起的跨站请求
+  （防止你浏览别的网页时，那个网页偷偷调用远黛）。
+- 设置保存在 data/settings.local.yaml，API Key 保存在 .env，两者都不会被 git 提交；
+  Key 只从浏览器发到本机，界面上只显示末尾 4 位。
+"""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import socket
+import threading
+import time
+import webbrowser
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import config as cfg
+from .agent import Agent, StepRecord
+from .memory import FileMemoryService, Memory
+from .models import OpenAICompatibleClient
+from .providers import PROVIDERS, get_provider, guess_provider
+
+WEBUI_DIR = Path(__file__).resolve().parent / "webui"
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
+
+
+# ---------------------------------------------------------------- 状态
+
+class AppState:
+    """进程内唯一的远黛实例。改设置时重建模型与工具，保留会话和记忆。"""
+
+    def __init__(self, config_path: Path | None = None, env_path: Path | None = None,
+                 local_path: Path | None = None, environ: dict[str, str] | None = None):
+        self.config_path = config_path
+        self.env_path = env_path or cfg.DEFAULT_ENV_PATH
+        self.local_path = local_path or cfg.DEFAULT_LOCAL_PATH
+        self.environ = environ  # 测试时传入；None 表示用真实环境变量
+        self.lock = threading.Lock()
+        self.busy = False
+        self.stop_event = threading.Event()
+        self.agent: Agent | None = None
+        self.memory: FileMemoryService | None = None
+        self.reload()
+
+    def load(self) -> cfg.Settings:
+        return cfg.load_settings(self.config_path, self.env_path, self.environ, self.local_path)
+
+    def reload(self) -> None:
+        settings = self.load()
+        if self.memory is None or self.memory.path != settings.memory_file:
+            self.memory = FileMemoryService(settings.memory_file)
+        history = self.agent.history if self.agent else []
+        self.agent = Agent(settings, OpenAICompatibleClient(settings), memory=self.memory)
+        self.agent._history.extend(history)
+        self.agent.progress = lambda _line: None
+        self.settings = settings
+
+    def env_values(self) -> dict[str, str]:
+        env = cfg.read_env_file(self.env_path)
+        env.update(os.environ if self.environ is None else self.environ)
+        return env
+
+
+def _host_name(host_header: str) -> str:
+    """"127.0.0.1:8765" → "127.0.0.1"；"[::1]:8765" → "[::1]"。"""
+    if host_header.startswith("["):
+        return host_header.split("]", 1)[0] + "]"
+    return host_header.rsplit(":", 1)[0]
+
+
+def _mask(key: str) -> str:
+    return f"••••{key[-4:]}" if len(key) >= 8 else ("已保存" if key else "")
+
+
+def _memory_dict(m: Memory) -> dict:
+    return asdict(m)
+
+
+# ---------------------------------------------------------------- 请求格式
+
+class Permissions(BaseModel):
+    allow_shell: bool = False
+    allow_read_outside_root: bool = False
+    allow_write_outside_root: bool = False
+
+
+class SettingsIn(BaseModel):
+    provider: str = "custom"
+    base_url: str
+    model: str
+    temperature: float = Field(0.7, ge=0, le=2)
+    api_key: str = ""          # 留空表示沿用已保存的 Key
+    working_dir: str = ""
+    permissions: Permissions = Permissions()
+
+
+class ProbeIn(BaseModel):
+    provider: str = "custom"
+    base_url: str
+    model: str = ""
+    api_key: str = ""          # 留空表示用已保存的 Key
+
+
+class ChatIn(BaseModel):
+    message: str = Field(min_length=1, max_length=50_000)
+
+
+class MemoryIn(BaseModel):
+    content: str = Field(min_length=1, max_length=5_000)
+    tags: list[str] = []
+
+
+class ForgetIn(BaseModel):
+    reason: str = ""
+
+
+# ---------------------------------------------------------------- 工具函数
+
+def _key_env_for(provider_id: str) -> str:
+    p = get_provider(provider_id)
+    return p["key_env"] if p else "YUANDAI_API_KEY"
+
+
+def _check_base_url(url: str) -> str:
+    url = url.strip().rstrip("/")
+    if not (url.startswith("http://") or url.startswith("https://")):
+        raise HTTPException(400, "地址要以 http:// 或 https:// 开头")
+    return url
+
+
+def _list_models(base_url: str, api_key: str, transport: httpx.BaseTransport | None = None) -> list[str]:
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    with httpx.Client(timeout=20, transport=transport) as c:
+        r = c.get(base_url + "/models", headers=headers)
+    if r.status_code != 200:
+        raise RuntimeError(f"获取模型列表失败（{r.status_code}）：{r.text[:300]}")
+    data = r.json()
+    items = data.get("data") if isinstance(data, dict) else data
+    ids = []
+    for it in items or []:
+        mid = it.get("id") if isinstance(it, dict) else it
+        if isinstance(mid, str) and mid:
+            ids.append(mid.removeprefix("models/"))
+    return sorted(set(ids))
+
+
+def _friendly_error(e: Exception) -> str:
+    text = str(e)
+    if isinstance(e, httpx.ConnectError):
+        return "连不上这个地址。如果是本机模型，请确认 Ollama / LM Studio 已经启动；如果是云端服务，请检查网络和地址。"
+    if isinstance(e, httpx.TimeoutException):
+        return "连接超时，请检查网络或稍后再试。"
+    if " 401" in text or "401:" in text or "（401）" in text:
+        return "Key 不对或已失效（401）。请重新复制 Key 粘贴。"
+    if " 404" in text or "（404）" in text:
+        return "地址或模型名不对（404）。请检查模型名，或换一个地址。"
+    return text[:500]
+
+
+# ---------------------------------------------------------------- 应用
+
+def create_app(state: AppState | None = None, allow_any_host: bool = False,
+               transport: httpx.BaseTransport | None = None) -> FastAPI:
+    st = state or AppState()
+    app = FastAPI(title="远黛", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.yd = st
+
+    @app.middleware("http")
+    async def local_only(request: Request, call_next):
+        if not allow_any_host:
+            if _host_name(request.headers.get("host") or "") not in LOCAL_HOSTS:
+                return JSONResponse({"detail": "只允许本机访问"}, status_code=403)
+            origin = request.headers.get("origin")
+            if origin and origin.split("://", 1)[-1] != request.headers.get("host"):
+                return JSONResponse({"detail": "拒绝跨站请求"}, status_code=403)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    # ---------- 页面 ----------
+
+    @app.get("/")
+    def index():
+        return FileResponse(WEBUI_DIR / "index.html")
+
+    app.mount("/static", StaticFiles(directory=WEBUI_DIR), name="static")
+
+    @app.get("/api/ping")
+    def ping():
+        return {"app": "yuandai"}
+
+    # ---------- 设置 ----------
+
+    @app.get("/api/state")
+    def get_state():
+        s = st.settings
+        env = st.env_values()
+        provider = s.provider or guess_provider(s.base_url)
+        p = get_provider(provider)
+        needs_key = p["needs_key"] if p else False
+        configured = st.local_path.exists() or bool(s.api_key) or not needs_key
+        return {
+            "configured": configured,
+            "busy": st.busy,
+            "settings": {
+                "provider": provider,
+                "base_url": s.base_url,
+                "model": s.model,
+                "temperature": s.temperature,
+                "working_dir": str(s.working_dir),
+                "key_saved": bool(s.api_key),
+                "key_masked": _mask(s.api_key),
+                "permissions": {
+                    "allow_shell": s.allow_shell,
+                    "allow_read_outside_root": s.allow_read_outside_root,
+                    "allow_write_outside_root": s.allow_write_outside_root,
+                },
+            },
+            "providers": [
+                {**pp, "key_saved": bool(env.get(pp["key_env"])), "key_masked": _mask(env.get(pp["key_env"], ""))}
+                for pp in PROVIDERS
+            ],
+        }
+
+    @app.post("/api/settings")
+    def save_settings(body: SettingsIn):
+        base_url = _check_base_url(body.base_url)
+        model = body.model.strip()
+        if not model:
+            raise HTTPException(400, "请选择或填写模型名")
+        working_dir = body.working_dir.strip() or "."
+        wd = Path(working_dir).expanduser()
+        wd_abs = wd if wd.is_absolute() else cfg.PROJECT_ROOT / wd
+        if not wd_abs.is_dir():
+            raise HTTPException(400, f"工作目录不存在：{working_dir}")
+
+        key_env = _key_env_for(body.provider)
+        warnings = []
+        if body.api_key.strip():
+            cfg.write_env_value(st.env_path, key_env, body.api_key.strip())
+            real_env = os.environ if st.environ is None else st.environ
+            if real_env.get(key_env) and real_env.get(key_env) != body.api_key.strip():
+                warnings.append(f"系统环境变量里已经有 {key_env}，远黛会优先用环境变量里的那个 Key。")
+
+        local = cfg.read_local_settings(st.local_path)
+        local["provider"] = body.provider
+        local["working_dir"] = working_dir
+        local["model"] = {**(local.get("model") or {}), "base_url": base_url, "model": model,
+                          "api_key_env": key_env, "temperature": body.temperature}
+        local["permissions"] = body.permissions.model_dump()
+        cfg.write_local_settings(local, st.local_path)
+        with st.lock:
+            st.reload()
+        return {"ok": True, "warnings": warnings, "state": get_state()}
+
+    def _probe_key(body: ProbeIn) -> str:
+        if body.api_key.strip():
+            return body.api_key.strip()
+        return st.env_values().get(_key_env_for(body.provider), "")
+
+    @app.post("/api/models")
+    def list_models(body: ProbeIn):
+        base_url = _check_base_url(body.base_url)
+        try:
+            return {"ok": True, "models": _list_models(base_url, _probe_key(body), transport)}
+        except Exception as e:  # noqa: BLE001 — 错误原样告诉用户
+            return {"ok": False, "error": _friendly_error(e), "models": []}
+
+    @app.post("/api/test")
+    def test_connection(body: ProbeIn):
+        """用一次很小的对话（带一个工具定义）确认：地址、Key、模型都对，并且接受工具调用参数。"""
+        base_url = _check_base_url(body.base_url)
+        if not body.model.strip():
+            return {"ok": False, "error": "请先选择或填写模型名"}
+        test_settings = cfg.Settings(base_url=base_url, model=body.model.strip(), api_key=_probe_key(body), timeout=60)
+        client = OpenAICompatibleClient(test_settings, transport=transport)
+        tool = {"type": "function", "function": {
+            "name": "ping", "description": "连通性测试，不需要调用",
+            "parameters": {"type": "object", "properties": {}}}}
+        t0 = time.time()
+        try:
+            resp = client.chat([{"role": "user", "content": "这是连接测试。请只回复：你好"}], [tool])
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": _friendly_error(e)}
+        return {"ok": True, "reply": (resp.get("content") or "（模型发起了工具调用，说明支持工具）")[:200],
+                "ms": int((time.time() - t0) * 1000)}
+
+    # ---------- 对话 ----------
+
+    @app.get("/api/history")
+    def history():
+        return {"messages": st.agent.history}
+
+    @app.post("/api/reset")
+    def reset():
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，先停止再开新对话")
+        st.agent.reset()
+        return {"ok": True}
+
+    @app.post("/api/stop")
+    def stop():
+        st.stop_event.set()
+        return {"ok": True}
+
+    @app.post("/api/chat")
+    def chat(body: ChatIn):
+        with st.lock:
+            if st.busy:
+                raise HTTPException(409, "远黛还在回答上一条")
+            st.busy = True
+            st.stop_event.clear()
+        agent = st.agent
+        q: queue.Queue = queue.Queue()
+
+        def on_step(step: StepRecord) -> None:
+            q.put({"type": step.kind, **step.data})
+
+        def run() -> None:
+            t0 = time.time()
+            try:
+                result = agent.chat(body.message, on_step=on_step, should_stop=st.stop_event.is_set)
+                agent.log_turn(body.message, result.answer)
+                q.put({"type": "done", "ok": result.ok, "answer": result.answer, "error": result.error,
+                       "model_calls": result.model_calls, "tool_calls": result.tool_calls,
+                       "seconds": round(time.time() - t0, 1)})
+            except Exception as e:  # noqa: BLE001
+                q.put({"type": "done", "ok": False, "answer": "", "error": f"{type(e).__name__}: {e}"})
+            finally:
+                st.busy = False
+                q.put(None)
+
+        threading.Thread(target=run, daemon=True).start()
+
+        def stream():
+            try:
+                while True:
+                    try:
+                        item = q.get(timeout=15)
+                    except queue.Empty:
+                        yield ": keep-alive\n\n"
+                        continue
+                    if item is None:
+                        break
+                    yield "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
+            finally:
+                st.stop_event.set()  # 浏览器断开时让 Agent 尽快停下
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"X-Accel-Buffering": "no"})
+
+    # ---------- 记忆 ----------
+
+    @app.get("/api/memories")
+    def memories():
+        return {"memories": [_memory_dict(m) for m in reversed(st.memory.list_all())]}
+
+    @app.post("/api/memories")
+    def add_memory(body: MemoryIn):
+        tags = [t.strip().lstrip("#") for t in body.tags if t.strip().lstrip("#")]
+        m = st.agent.remember(body.content.strip(), tags)
+        return {"ok": True, "memory": _memory_dict(m)}
+
+    @app.post("/api/memories/{memory_id}/forget")
+    def forget_memory(memory_id: str, body: ForgetIn):
+        if not st.agent.forget(memory_id, body.reason.strip()):
+            raise HTTPException(404, "找不到这条记忆")
+        return {"ok": True}
+
+    @app.post("/api/memories/{memory_id}/restore")
+    def restore_memory(memory_id: str):
+        if not st.agent.restore(memory_id):
+            raise HTTPException(404, "找不到这条记忆")
+        return {"ok": True}
+
+    return app
+
+
+# ---------------------------------------------------------------- 启动
+
+def _port_free(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind((host, port))
+            return True
+        except OSError:
+            return False
+
+
+def _is_yuandai(port: int) -> bool:
+    try:
+        r = httpx.get(f"http://127.0.0.1:{port}/api/ping", timeout=1)
+        return r.status_code == 200 and r.json().get("app") == "yuandai"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _open_when_ready(url: str, port: int) -> None:
+    for _ in range(100):
+        if _is_yuandai(port):
+            webbrowser.open(url)
+            return
+        time.sleep(0.1)
+
+
+def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True,
+          allow_any_host: bool = False) -> None:
+    import uvicorn
+
+    chosen = port
+    for candidate in range(port, port + 20):
+        if _port_free(host, candidate):
+            chosen = candidate
+            break
+        if _is_yuandai(candidate):  # 已经开着一个远黛：直接打开它
+            url = f"http://127.0.0.1:{candidate}"
+            print(f"远黛已经在运行：{url}（已为你打开浏览器）")
+            if open_browser:
+                webbrowser.open(url)
+            return
+    url = f"http://127.0.0.1:{chosen}"
+    print("─" * 52)
+    print(f"  远黛已启动：{url}")
+    print("  浏览器会自动打开；如果没有，复制上面的地址到浏览器。")
+    print("  关闭这个窗口（或按 Ctrl+C）就会退出远黛。")
+    print("─" * 52, flush=True)
+    if open_browser:
+        threading.Thread(target=_open_when_ready, args=(url, chosen), daemon=True).start()
+    uvicorn.run(create_app(allow_any_host=allow_any_host), host=host, port=chosen, log_level="warning")

@@ -70,7 +70,7 @@ def test_shell_off_by_default(tmp_path):
 
 def test_shipped_config_is_conservative():
     """仓库自带的 config.yaml：不开 shell，不允许越出工作目录。"""
-    s = load_settings(env_path=Path("/nonexistent/.env"), environ={})
+    s = load_settings(env_path=Path("/nonexistent/.env"), environ={}, local_path=Path("/nonexistent/local.yaml"))
     assert s.allow_shell is False
     assert s.allow_read_outside_root is False
     assert s.allow_write_outside_root is False
@@ -196,7 +196,7 @@ def test_env_file_loading(tmp_path):
     env = tmp_path / ".env"
     env.write_text("# 注释\nMY_KEY=\"from-dotenv\"\nexport OTHER=1\n", encoding="utf-8")
 
-    s = load_settings(cfg, env, environ={})
+    s = load_settings(cfg, env, environ={}, local_path=tmp_path / "none.yaml")
     assert s.api_key == "from-dotenv"
     assert s.base_url == "http://localhost:11434/v1"
     assert s.model == "qwen3:14b"
@@ -205,9 +205,9 @@ def test_env_file_loading(tmp_path):
     assert read_env_file(env)["OTHER"] == "1"
 
     # 真实环境变量优先于 .env
-    assert load_settings(cfg, env, environ={"MY_KEY": "from-env"}).api_key == "from-env"
+    assert load_settings(cfg, env, environ={"MY_KEY": "from-env"}, local_path=tmp_path / "none.yaml").api_key == "from-env"
     # 都没有：key 为空（本机模型可以不用 key）
-    assert load_settings(cfg, tmp_path / "missing.env", environ={}).api_key == ""
+    assert load_settings(cfg, tmp_path / "missing.env", environ={}, local_path=tmp_path / "none.yaml").api_key == ""
 
 
 # ---------- 模型接口（用假的 HTTP 服务，不联网） ----------

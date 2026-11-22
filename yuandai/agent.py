@@ -72,13 +72,29 @@ class Agent:
         self.tools = tools or ToolRegistry(settings)
         self.memory = memory or FileMemoryService(settings.memory_file)
         self._history: list[dict] = []
+        self.progress: Callable[[str], None] = print_step  # 进度输出，网页界面里换成不打印
 
     # ---------- 对外 ----------
 
-    def chat(self, user_input: str, on_step: Callable[[StepRecord], None] | None = None) -> RunResult:
-        """处理一条用户输入，内部循环直到模型给出最终回答或触顶预算。"""
+    @property
+    def history(self) -> list[dict]:
+        """本次会话的对话记录（只含用户输入和最终回答）。"""
+        return list(self._history)
+
+    def reset(self) -> None:
+        """开始新对话：清空会话上下文（长期记忆不受影响）。"""
+        self._history.clear()
+
+    def chat(
+        self,
+        user_input: str,
+        on_step: Callable[[StepRecord], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> RunResult:
+        """处理一条用户输入，内部循环直到模型给出最终回答、触顶预算或被用户停止。"""
         result = RunResult(answer="")
         emit = on_step or (lambda _s: None)
+        stopped = should_stop or (lambda: False)
 
         system = SYSTEM_PROMPT.format(
             today=time.strftime("%Y-%m-%d"),
@@ -99,6 +115,12 @@ class Agent:
         ]
 
         for _ in range(self.settings.max_steps):
+            if stopped():
+                result.ok = False
+                result.error = "已按你的要求停止。"
+                result.answer = result.error
+                emit(StepRecord("error", {"error": result.error}))
+                break
             try:
                 resp = self.llm.chat(messages, self.tools.schemas())
             except Exception as e:
@@ -129,15 +151,15 @@ class Agent:
             for tc in tool_calls:
                 name, args = tc["name"], tc.get("arguments", {})
                 result.tool_calls += 1
-                emit(StepRecord("tool_call", {"name": name, "arguments": args}))
-                print_step(f"→ 调用工具 {name}({_brief_args(args)})")
+                emit(StepRecord("tool_call", {"name": name, "id": tc.get("id", ""), "arguments": args}))
+                self.progress(f"→ 调用工具 {name}({_brief_args(args)})")
                 t0 = time.time()
                 if tc.get("arguments_error"):
                     # 参数解析失败：不执行工具，把错误告诉模型，让它重新给出参数
                     tool_result = f"错误：工具 {name} 的{tc['arguments_error']}。请重新发起调用，参数必须是合法的 JSON 对象。"
                 else:
                     tool_result = self.tools.call(name, args)
-                emit(StepRecord("tool_result", {"name": name, "result_preview": tool_result[:500], "ms": int((time.time()-t0)*1000)}))
+                emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""), "result_preview": tool_result[:500], "ms": int((time.time()-t0)*1000)}))
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tc.get("id", ""),

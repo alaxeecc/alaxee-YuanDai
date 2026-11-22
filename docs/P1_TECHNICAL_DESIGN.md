@@ -21,7 +21,9 @@
 
 ```
 yuandai/
-  config.py    配置加载（config.yaml + 环境变量 / .env）
+  config.py    配置加载（网页保存的 data/settings.local.yaml > config.yaml；Key：环境变量 > .env）
+  server.py    网页界面后端（FastAPI，仅本机访问）；webui/ 为页面（原生 HTML/CSS/JS）
+  providers.py 常见模型服务预设（仅用于一键填地址，任何 OpenAI 兼容接口都可自定义）
   models.py    模型适配层
                OpenAICompatibleClient — 任何 OpenAI 兼容端点
                MockLLM                — 测试用脚本回放
