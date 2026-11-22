@@ -30,3 +30,15 @@ Thumbs.db
 
 # 本地 Machine ID（如生成）
 memory/data/machine/machine_id.txt
+
+# ---- YuanDai Agent (repository root) ----
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.uv/
+.venv/
+# Local secrets (also covered by *.env above)
+.env
+# Agent runtime data at the root only; memory/data/ is tracked PI history.
+/data/
