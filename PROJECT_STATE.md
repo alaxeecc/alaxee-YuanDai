@@ -1,6 +1,8 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择“接得住你的玩笑”，新增本地 feedback-local.0：一份只读清单，列出你对它做的事回过的每句话，写明算不算要它改的意见（你说是玩笑／它觉得可能是玩笑／你否定过的都不算，“我是认真的”就算，“没回”不列）；怎么接玩笑留给将来的模型。**
+> **最新检查点：按用户选择“‘别再提了’说一次就记住”，原有的 `timely.quiet`（“别再提复查了”）现在处处管用：不拿它开玩笑（banter-local.1，`why_not: quiet`）、不再就它提新问题（问题表上的插入前检查）；只有你之后的话能放开。**
+>
+> **此前：按用户选择“接得住你的玩笑”，新增本地 feedback-local.0：一份只读清单，列出你对它做的事回过的每句话，写明算不算要它改的意见（你说是玩笑／它觉得可能是玩笑／你否定过的都不算，“我是认真的”就算，“没回”不列）；怎么接玩笑留给将来的模型。**
 >
 > **此前：按用户选择“从抱怨里听出不喜欢”，新增本地 dislike-local.0：你的抱怨是原话，它的“你可能不喜欢”是猜测（走原有接口存成待确认的推测，永远不算你说的）；本单元记下猜测从哪句原话听来，并标出是否还站得住（玩笑／可能是玩笑／否定过的话不算，你否认即否定）；怎么用、要不要问留给将来的模型。**
 >
@@ -22,7 +24,15 @@
 >
 > **此前：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：接得住你的玩笑（feedback-local.0，API 0.1 之外）
+## 当前唯一工作单元：“别再提了”说一次就记住（banter-local.1＋timely 叠加层，API 0.1 之外）
+
+- **委托／基线：** df77db6 交付后用户选择 `do_not_mention`。父提交 `df77db6`（[评论7072233064](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7072233064)已闭环，不重推／重发）。
+- **实现：** 见 [RPC_LOCAL_HUSH.md](services/memory-api/RPC_LOCAL_HUSH.md)。[timely-fixture.sql](services/memory-api/sql/timely-fixture.sql) 新增 `hush_of`／`hush_document`（只读，timely 角色所有）和问题表插入前检查 `pi1_hush_question`；[banter](services/memory-api/RPC_LOCAL_BANTER.md) 升为 banter-local.1（`why_not: quiet`＋每条 `quiet`，设备端核对，日期检查收紧）；新测试 [hush-rpc-sql.test.mjs](services/memory-api/hush-rpc-sql.test.mjs)，verify-sql 白名单加入；BA 测试只按新格式改两处。tension 代码未改。
+- **准确验证：** HU 5/0／6239.894294ms；变异 34/34（首轮 32/34，2 个测试缺口补上后检出）；加载 timely 的套件复跑：BA 8/0、TM 10/0、CO 14/0、KP 5/0、TO 10/0、PR 5/0、DL 6/0、FB 5/0（均 exit 0、清理确认、网络拒绝 0）。
+- **如实说明：** 数据库管不到说话那一刻（开玩笑前须先问 `banter.may`）；认出“别再提了”要靠将来的模型，未接入；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：df77db6 接得住你的玩笑（feedback-local.0，API 0.1 之外）（下方仅述原时点）
 
 - **委托／基线：** e6f046f 交付后用户选择 `take_your_joke`。父提交 `e6f046f`（[评论7071902679](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7071902679)已闭环，不重推／重发）。
 - **实现：** 新增 [feedback-local.0 叠加层](services/memory-api/RPC_LOCAL_FEEDBACK.md)（[feedback-fixture.sql](services/memory-api/sql/feedback-fixture.sql)、[feedback-request.mjs](services/memory-api/feedback-request.mjs)、[feedback-rpc-backend.mjs](services/memory-api/feedback-rpc-backend.mjs)、[feedback-sql-fixtures.mjs](services/memory-api/feedback-sql-fixtures.mjs)、[feedback-rpc-sql.test.mjs](services/memory-api/feedback-rpc-sql.test.mjs)），在语气叠加层之后加载。`feedback.list { kind, limit, after }` 列出你对它做的事（moment）回过的话（反应类型 words、现在能想起且依据是 `user_stated`、新授权动作 `feedback`、moment 本身可见），最近回的在前，每条带 standing／tone／counts／why_not（negated → joke → maybe_joke）。只读角色（只有 SELECT＋principals 共享行锁），没有自己的表；verify-sql 白名单加入本测试。其他叠加层未改。

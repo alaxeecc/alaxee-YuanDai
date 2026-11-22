@@ -145,7 +145,7 @@ test('BA01 "今晚一定早睡" again: what you said may be teased about; asking
   assert.deepEqual(told.map(m => [m.text, m.reactions.map(x => [x.type, x.record_id])]), [['上次你也这么说的哦', [['words', caught.record_id]]]]);
   // Asking whether you may be teased changes nothing: no word, no memory, no epoch.
   const before = { epochs: await epochs(), revisions: await count('pi14_core.revisions') };
-  const fresh = s => ({ record_id: s.record_id, standing: 'basis', tone: 'plain', may_joke: true, why_not: null, words: [] });
+  const fresh = s => ({ record_id: s.record_id, standing: 'basis', tone: 'plain', may_joke: true, why_not: null, words: [], quiet: null });
   assert.deepEqual(await run(call, may(early, again)), { all_held: false, all_words: [], records: [fresh(early), fresh(again)] });
   assert.deepEqual({ epochs: await epochs(), revisions: await count('pi14_core.revisions') }, before);
   assert.equal(await count('pi1_memory_rpc_control_v1.banter_words'), 0);
@@ -311,7 +311,7 @@ test('BA07 backend: disabled by default, strict before sending, never reports a 
     br('banter.say', { word_id: body.word_id, about_record_id: id, stance: 'hold' }), br('banter.say', { ...body, mood: 'sad' }),
     br('banter.say', { ...body, about_record_id: 'all' }), br('banter.may', { record_ids: [id, id] }), br('banter.may', { record_ids: [] }),
     br('banter.may', { record_ids: Array.from({ length: 21 }, () => randomUUID()) }), br('banter.may', { record_ids: [id], score: 1 }),
-    br('banter.delete', { word_id: body.word_id }), { ...r0, version: 'tone-local.0' }, { ...r0, version: 'banter-local.1' }]) {
+    br('banter.delete', { word_id: body.word_id }), { ...r0, version: 'tone-local.0' }, { ...r0, version: 'banter-local.0' }]) {
     fails(await call(bad), 'INVALID_REQUEST', null);
   }
   assert.deepEqual([sends, transport.traces.length], [0, 0]);
@@ -370,7 +370,7 @@ test('BA07 backend: disabled by default, strict before sending, never reports a 
     assert.deepEqual(await direct(op, b), invalid, op); // ...but not these.
   }
   assert.deepEqual(await direct('banter.may', { record_ids: [id] }, 'supabase-https-rpc-tone.local-0-candidate'), invalid);
-  assert.deepEqual(await direct('banter.may', { record_ids: [id] }, null, 'banter-local.1'), invalid);
+  assert.deepEqual(await direct('banter.may', { record_ids: [id] }, null, 'banter-local.0'), invalid); // The old shape.
   // Only the real holds and the two whose (genuine) replies were forged in transit were stored; none by the replays.
   assert.equal(await count('pi1_memory_rpc_control_v1.banter_words'), 4);
   await admin().query("UPDATE pi15_control.sessions SET state='revoked' WHERE issuer=$1 AND session_id=$2", [issuer, S.sessionA]);

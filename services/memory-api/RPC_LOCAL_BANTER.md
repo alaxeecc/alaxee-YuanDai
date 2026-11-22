@@ -1,4 +1,6 @@
-# 本地“拿共同经历开个小玩笑”（banter-local.0）——测试用本地接口，不是 API 0.1 变更
+# 本地“拿共同经历开个小玩笑”（banter-local.1）——测试用本地接口，不是 API 0.1 变更
+
+> **banter-local.1（用户选择“‘别再提了’说一次就记住”）：** 你说过“别再提复查了”（[timely.quiet](RPC_LOCAL_TIMELY.md)，关于这一条），它就连玩笑也不开：`why_not: 'quiet'`，每条回答旁边多一个 `quiet`（那句“别再提了”：`{ quiet_id, said_record_id, until, set_at }`，没有就是 `null`），设备据此核对。只有你**之后**说的话（`timely.lift`）能放开；你否认说过的那句不再算数；“这几天别提了”到期就放开（服务器拿不到你那边的日期，宁可多安静一天）。判断顺序：`not_yours` → `all_held` → `held` → `quiet` → `earnest`。回复形状变了，版本号从 .0 升为 .1，旧版本请求被拒绝；日期检查顺带收紧，不再接受“2月30日”这种不存在的日子。见 [“别再提了”说一次就记住](RPC_LOCAL_HUSH.md)。
 
 > 用户选择（2026-11-17，`shared_joke_back`）：**能拿共同经历开个小玩笑**。比如你又说“今晚一定早睡”，它可以轻轻接一句“上次你也这么说的哦”——只在气氛合适、你开得起玩笑的时候。
 > 产品方向见 [Companion §4.6](../../docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md#character-and-judgment)：底线写死，分寸靠相处。**什么时候开、怎么开、要不要开，是将来模型的判断**，参考的是经历：它开过的玩笑和你当时的反应已经由 [moment-local](RPC_LOCAL_MOMENT.md) 记下（`kind: 'joke'`，你的原话或“没回”）。本单元**不替它判断**，只守住开错了就挽回不了的那几条线，并让你自己说了算。
@@ -19,16 +21,16 @@
 
 **刻意没有的东西：** 频率限制、冷却时间、“一天最多开几次”、心情／分数／“他烦了”这类字段。数据库表里也没有这样的列（BA08 检查）。
 
-## 2. 接口（本地，`banter-local.0`）
+## 2. 接口（本地，`banter-local.1`）
 
-请求格式：`{ version:'banter-local.0', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。
+请求格式：`{ version:'banter-local.1', request_id, operation, context, body }`，context 由**未改动**的 0.1 校验器检查。
 
 - `banter.say` `{ word_id, about_record_id|null, stance:'hold'|'allow', said_record_id }`：记下你的话。`about_record_id` 为 `null` 表示关于“开玩笑”这件事本身（“先别跟我开玩笑”／“好了，可以开玩笑了”）。`said_record_id` 是你说这句话的那条记忆，**必填**，伙伴没有自己的“暂停”。每条记忆、以及“关于开玩笑本身”，各最多 20 句（存储上限，不是分寸规则）。返回 `{ word, created }`。
-- `banter.may` `{ record_ids }`（1–20 条互不相同）：按请求顺序回答每条现在能不能拿来开玩笑。返回 `{ all_held, all_words, records:[{ record_id, standing, tone, may_joke, why_not, words }] }`。`why_not` ∈ `not_yours`／`all_held`／`held`／`earnest`，能开时为 `null`。只读。
+- `banter.may` `{ record_ids }`（1–20 条互不相同）：按请求顺序回答每条现在能不能拿来开玩笑。返回 `{ all_held, all_words, records:[{ record_id, standing, tone, may_joke, why_not, words, quiet }] }`。`why_not` ∈ `not_yours`／`all_held`／`held`／`quiet`／`earnest`，能开时为 `null`。只读。
 
 每句话的形状：`{ word_id, about_record_id, stance, said_record_id, applies, made_at }`；你现在想不起的话（被否认、超出范围）不指向原话（`said_record_id: null`），`applies` 说明它还算不算数。
 
-**判断顺序（写死的只有这些）：** 不是你说的 → `not_yours`；你说过先别开玩笑 → `all_held`；你说过别拿这条开玩笑 → `held`；你说过是认真的、之后没说可以 → `earnest`；否则可以。设备端会按回复里附带的“你的话”逐条核对这些结论（`not_yours` 除外，设备看不到来源），对不上就当伪造回复。
+**判断顺序（写死的只有这些）：** 不是你说的 → `not_yours`；你说过先别开玩笑 → `all_held`；你说过别拿这条开玩笑 → `held`；你说过别再提这条 → `quiet`；你说过是认真的、之后没说可以 → `earnest`；否则可以。设备端会按回复里附带的“你的话”逐条核对这些结论（`not_yours` 除外，设备看不到来源），对不上就当伪造回复。
 
 以前开过的玩笑和你的反应，用 `moment.list { about_record_id, kind:'joke' }` 就能看到（BA01 演示）；本接口不重复存。
 

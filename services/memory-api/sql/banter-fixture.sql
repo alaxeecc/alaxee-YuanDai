@@ -1,4 +1,4 @@
--- TEST-ONLY "a small joke from what we went through" overlay (local surface 'banter-local.0', OUTSIDE Memory API 0.1)
+-- TEST-ONLY "a small joke from what we went through" overlay (local surface 'banter-local.1', OUTSIDE Memory API 0.1)
 -- for a FRESH synthetic PostgreSQL, applied AFTER read-, write-, recall-, tension-, moment-, meaning-, timely-,
 -- correction- and tone-fixture.sql.
 -- Product direction (user, 2026-11-17, Companion §4.6 items 3 and 4): the partner may tease you lightly with what you went
@@ -11,6 +11,8 @@
 --     recallable, user_stated, with an explicit 'banter' Grant (nobody has it by default), and lifted only by your words
 --     again ("这个可以开玩笑了" / "好了，可以开玩笑了"); "not now" for everything outweighs "this one is fine";
 --   * words you rejected ("I never said that") no longer count; the history still shows them;
+--   * "别再提复查了" (a hush, said once through timely.quiet, Companion §4.6 item 1) also means no joke about it (banter-local.1,
+--     why_not 'quiet', the hush shown beside it); only your own later words lift it (timely.lift);
 --   * a memory you negated is NOT off-limits (negating is not taboo, Companion §4.5); its standing is told beside it;
 --   * nothing is deleted, changed or hidden: words are only ever added (changing your mind is new words; all stay), and
 --     no memory, standing, tone or other overlay is touched. There is NO frequency rule, cooldown, mood or score.
@@ -24,7 +26,8 @@ DO $$ BEGIN
     OR to_regprocedure('pi1_memory_rpc_private_v1.recallable(uuid,uuid)') IS NULL
     OR to_regprocedure('pi1_memory_rpc_private_v1.standing(uuid,uuid)') IS NULL
     OR to_regprocedure('pi1_memory_rpc_v1.tone_dispatch(text,jsonb,jsonb)') IS NULL
-    OR to_regprocedure('pi1_memory_rpc_private_v1.tone_applies(pi1_memory_rpc_control_v1.tones)') IS NULL THEN
+    OR to_regprocedure('pi1_memory_rpc_private_v1.tone_applies(pi1_memory_rpc_control_v1.tones)') IS NULL
+    OR to_regprocedure('pi1_memory_rpc_private_v1.hush_document(uuid,uuid)') IS NULL THEN
     RAISE EXCEPTION 'MEMORY_RPC_BANTER_REQUIRES_FRESH_TONE_OVERLAY';
   END IF;
 END $$;
@@ -108,6 +111,7 @@ BEGIN
   IF (pi1_memory_rpc_private_v1.banter_latest(o,NULL)).stance='hold' THEN RETURN 'all_held'; END IF; -- "先别跟我开玩笑".
   w:=pi1_memory_rpc_private_v1.banter_latest(o,rid);
   IF w.stance='hold' THEN RETURN 'held'; END IF; -- "别拿这个开玩笑".
+  IF (pi1_memory_rpc_private_v1.hush_of(o,rid)).quiet_id IS NOT NULL THEN RETURN 'quiet'; END IF; -- "别再提这个了": not even as a joke.
   IF pi1_memory_rpc_private_v1.tone_now(o,rid)='earnest' THEN
     -- "我是认真的": not joked about unless your words AFTER it say this one may be.
     SELECT max(date_trunc('milliseconds',t.made_at)) INTO meant FROM pi1_memory_rpc_control_v1.tones t
@@ -146,7 +150,7 @@ LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $$
 DECLARE b jsonb:=r->'body';
 BEGIN
   IF pi1_memory_rpc_private_v1.keys(r,ARRAY['version','request_id','operation','context','body']) IS NOT TRUE
-    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'banter-local.0'
+    OR jsonb_typeof(r->'version') IS DISTINCT FROM 'string' OR r->>'version'<>'banter-local.1'
     OR NOT pi1_memory_rpc_private_v1.uuid_value(r->'request_id')
     OR jsonb_typeof(r->'operation') IS DISTINCT FROM 'string'
     OR jsonb_typeof(b) IS DISTINCT FROM 'object'
@@ -227,7 +231,8 @@ BEGIN
     why:=pi1_memory_rpc_private_v1.banter_why_not(o,rid);
     result:=result||jsonb_build_array(jsonb_build_object('record_id',rid,
       'standing',pi1_memory_rpc_private_v1.standing(o,rid),'tone',pi1_memory_rpc_private_v1.tone_now(o,rid),
-      'may_joke',why IS NULL,'why_not',why,'words',pi1_memory_rpc_private_v1.banter_words_of(o,rid)));
+      'may_joke',why IS NULL,'why_not',why,'words',pi1_memory_rpc_private_v1.banter_words_of(o,rid),
+      'quiet',pi1_memory_rpc_private_v1.hush_document(o,rid)));
   END LOOP;
   RETURN jsonb_build_object('all_held',coalesce((pi1_memory_rpc_private_v1.banter_latest(o,NULL)).stance='hold',false),
     'all_words',pi1_memory_rpc_private_v1.banter_words_of(o,NULL),'records',result);
@@ -241,15 +246,15 @@ BEGIN
   IF session_user<>'authenticator' OR current_setting('role',true) IS DISTINCT FROM 'pi1_memory_rpc_gateway_v1'
     OR current_setting('request.method',true) IS DISTINCT FROM 'POST'
     OR current_setting('transaction_isolation')<>'read committed' THEN RAISE EXCEPTION 'MEMORY_RPC_CALLER_REQUIRED'; END IF;
-  IF p_profile IS DISTINCT FROM 'supabase-https-rpc-banter.local-0-candidate'
+  IF p_profile IS DISTINCT FROM 'supabase-https-rpc-banter.local-1-candidate'
     OR octet_length(p_request::text)>65536 OR pi1_memory_rpc_private_v1.valid_banter_request(p_request) IS NOT TRUE THEN
-    RETURN jsonb_build_object('version','banter-local.0','request_id',NULL,'operation',NULL,'status','error',
+    RETURN jsonb_build_object('version','banter-local.1','request_id',NULL,'operation',NULL,'status','error',
       'error',jsonb_build_object('code','INVALID_REQUEST','retryable',false));
   END IF;
   BEGIN -- Subtransaction: any known failure undoes bindings and changes together.
     expires:=pi1_memory_rpc_private_v1.bind_caller(p_identity,p_request->'context');
     out:=pi1_memory_rpc_private_v1.apply_banter(p_request);
-    result:=jsonb_build_object('version','banter-local.0','request_id',p_request->'request_id','operation',p_request->>'operation',
+    result:=jsonb_build_object('version','banter-local.1','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','ok','data',out);
     IF NOT pi1_memory_rpc_private_v1.client_valid() OR expires<=extract(epoch FROM clock_timestamp()) THEN RAISE EXCEPTION 'MEMORY_RPC_UNAUTHENTICATED'; END IF;
     DELETE FROM pi1_memory_rpc_control_v1.bound_clients WHERE backend_pid=pg_backend_pid() AND transaction_id=pg_current_xact_id() AND session_login=session_user;
@@ -272,7 +277,7 @@ BEGIN
       WHEN error_message='MEMORY_RPC_VERSION_CONFLICT' THEN 'VERSION_CONFLICT'
       WHEN error_message='MEMORY_RPC_INTEGRITY_ERROR' THEN 'INTEGRITY_ERROR'
       ELSE 'UNAVAILABLE' END;
-    RETURN jsonb_build_object('version','banter-local.0','request_id',p_request->'request_id','operation',p_request->>'operation',
+    RETURN jsonb_build_object('version','banter-local.1','request_id',p_request->'request_id','operation',p_request->>'operation',
       'status','error','error',jsonb_build_object('code',public_code,'retryable',public_code='UNAVAILABLE'));
   END;
 END $$;
@@ -293,6 +298,7 @@ GRANT EXECUTE ON FUNCTION pi1_memory_rpc_private_v1.may_banter(uuid,uuid),
   pi1_memory_rpc_private_v1.banter_word_applies(pi1_memory_rpc_control_v1.banter_words),
   pi1_memory_rpc_private_v1.banter_latest(uuid,uuid),pi1_memory_rpc_private_v1.banter_why_not(uuid,uuid),
   pi1_memory_rpc_private_v1.banter_word_document(pi1_memory_rpc_control_v1.banter_words),
-  pi1_memory_rpc_private_v1.banter_words_of(uuid,uuid) TO pi1_memory_rpc_banterer_v1;
+  pi1_memory_rpc_private_v1.banter_words_of(uuid,uuid),pi1_memory_rpc_private_v1.hush_of(uuid,uuid),
+  pi1_memory_rpc_private_v1.hush_document(uuid,uuid) TO pi1_memory_rpc_banterer_v1;
 GRANT EXECUTE ON FUNCTION pi1_memory_rpc_v1.banter_dispatch(text,jsonb,jsonb),
   pi1_memory_rpc_private_v1.run_banter(text,jsonb,jsonb) TO pi1_memory_rpc_gateway_v1;

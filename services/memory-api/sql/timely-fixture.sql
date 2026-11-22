@@ -13,6 +13,9 @@
 --     until the user's own LATER words lift them; a quiet is never lost through a permission change;
 --   * nothing is erased: date cues and quiets stay, and so do the links to the words; quiets based on words the user
 --     rejected no longer apply.
+-- Hush (user choice "do_not_mention", Companion §4.6 item 1): "别再提复查了", said ONCE about one memory, holds wherever
+-- the partner would bring that memory up on its own, not only here: no new gentle question about it (tension-local,
+-- enforced below on the questions table) and no joke about it (banter-local.1). Only your own later words lift it.
 -- NOT a migration: never paste into Supabase/production. Synthetic data only.
 DO $$ BEGIN
   IF session_user <> 'pi14_admin' OR current_setting('server_version_num') <> '170011'
@@ -109,6 +112,45 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
 $$;
 ALTER FUNCTION pi1_memory_rpc_private_v1.timely_eligible(uuid,uuid,date) OWNER TO pi1_memory_rpc_timely_v1;
 REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.timely_eligible(uuid,uuid,date) FROM PUBLIC;
+
+-- Hush: the latest "别再提这个了" about this memory that still applies. Its last day ("这几天别提了") is your day; with no
+-- "today" from the device, the server keeps it one day longer rather than one day shorter. A quiet about everything
+-- ("这几天别提醒我了") is about reminders and stays here; it is not a hush about any one memory.
+CREATE FUNCTION pi1_memory_rpc_private_v1.hush_of(o uuid,rid uuid) RETURNS pi1_memory_rpc_control_v1.timely_quiets
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+  SELECT q.* FROM pi1_memory_rpc_control_v1.timely_quiets q
+  WHERE q.owner_id=o AND q.about_record_id=rid
+    AND pi1_memory_rpc_private_v1.quiet_applies(q,(statement_timestamp() AT TIME ZONE 'UTC')::date-1)
+  ORDER BY q.set_at DESC, q.quiet_id DESC LIMIT 1
+$$;
+ALTER FUNCTION pi1_memory_rpc_private_v1.hush_of(uuid,uuid) OWNER TO pi1_memory_rpc_timely_v1;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.hush_of(uuid,uuid) FROM PUBLIC;
+-- The hush as other surfaces show it next to their answer, or NULL when there is none.
+CREATE FUNCTION pi1_memory_rpc_private_v1.hush_document(o uuid,rid uuid) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+  SELECT CASE WHEN h.quiet_id IS NOT NULL THEN jsonb_build_object('quiet_id',h.quiet_id,
+    'said_record_id',CASE WHEN (pi1_memory_rpc_private_v1.recallable(o,h.said_record_id)).basis IS NOT NULL THEN h.said_record_id END,
+    'until',CASE WHEN h.until IS NULL THEN NULL ELSE to_char(h.until,'YYYY-MM-DD') END,
+    'set_at',to_char(h.set_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) END
+  FROM pi1_memory_rpc_private_v1.hush_of(o,rid) h
+$$;
+ALTER FUNCTION pi1_memory_rpc_private_v1.hush_document(uuid,uuid) OWNER TO pi1_memory_rpc_timely_v1;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.hush_document(uuid,uuid) FROM PUBLIC;
+-- Floor on the gentle question (tension-local): no NEW question about a memory you said not to bring up. Questions
+-- asked before stay (history), and answering or "别问了" are never blocked.
+CREATE FUNCTION pi1_memory_rpc_private_v1.hush_question() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+  IF (pi1_memory_rpc_private_v1.hush_of(NEW.owner_id,NEW.record_lo)).quiet_id IS NOT NULL
+    OR (pi1_memory_rpc_private_v1.hush_of(NEW.owner_id,NEW.record_hi)).quiet_id IS NOT NULL THEN
+    RAISE EXCEPTION 'MEMORY_RPC_FORBIDDEN';
+  END IF;
+  RETURN NEW;
+END $$;
+ALTER FUNCTION pi1_memory_rpc_private_v1.hush_question() OWNER TO pi1_memory_rpc_timely_v1;
+REVOKE ALL ON FUNCTION pi1_memory_rpc_private_v1.hush_question() FROM PUBLIC;
+CREATE TRIGGER pi1_hush_question BEFORE INSERT ON pi1_memory_rpc_control_v1.tensions
+  FOR EACH ROW EXECUTE FUNCTION pi1_memory_rpc_private_v1.hush_question();
 
 -- The next day a yearly date comes round (29 February falls on 28 February in other years).
 CREATE FUNCTION pi1_memory_rpc_private_v1.next_yearly(d date,today date) RETURNS date

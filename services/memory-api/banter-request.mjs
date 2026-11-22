@@ -1,5 +1,5 @@
 /**
- * Local surface 'banter-local.0' ("a small joke from what we went through"), OUTSIDE Memory API 0.1. Strict request
+ * Local surface 'banter-local.1' ("a small joke from what we went through"), OUTSIDE Memory API 0.1. Strict request
  * decoding and exchange validation for the banter backend. Not a contract, schema or public API.
  * WHEN and HOW to joke is the model's judgement (with past jokes and your reactions from moment-local); this surface
  * only answers whether something may be joked about at all, and keeps your own words about it ("别拿这个开玩笑",
@@ -8,16 +8,17 @@
 import { decodeRawJson } from '../../contracts/memory-api/raw-json/decode.mjs';
 import { validateRequest } from '../../contracts/memory-api/validate.mjs';
 
-export const BANTER_VERSION = 'banter-local.0';
+export const BANTER_VERSION = 'banter-local.1';
 export const BANTER_OPERATIONS = Object.freeze(['banter.say', 'banter.may']);
 /** hold: "别拿这个开玩笑" / "先别跟我开玩笑". allow: "这个可以开玩笑了" / "好了，可以开玩笑了". Always your own words. */
 export const BANTER_STANCES = Object.freeze(['hold', 'allow']);
 /**
  * Why something may not be joked about now. not_yours: an AI guess, not something you went through together.
  * all_held: you said not to joke for now, about anything. held: you said not to joke about this one.
+ * quiet: you said not to bring this one up at all ("别再提复查了", timely.quiet); shown beside it as `quiet` (banter-local.1).
  * earnest: you said you meant it ("我是认真的") and have not said since that this one may be joked about.
  */
-export const BANTER_WHY_NOT = Object.freeze(['not_yours', 'all_held', 'held', 'earnest']);
+export const BANTER_WHY_NOT = Object.freeze(['not_yours', 'all_held', 'held', 'quiet', 'earnest']);
 export const BANTER_ERRORS = Object.freeze(['INVALID_REQUEST', 'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND',
   'VERSION_CONFLICT', 'UNAVAILABLE', 'INTEGRITY_ERROR']);
 export const BANTER_LIMITS = Object.freeze({ request_bytes: 16384, may_max: 20, per_target_max: 20 });
@@ -26,7 +27,9 @@ const TONES = Object.freeze(['plain', 'joke', 'earnest', 'maybe_joke']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const UTC = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 const uuid = v => typeof v === 'string' && UUID.test(v);
-const utc = v => typeof v === 'string' && UTC.test(v) && !Number.isNaN(Date.parse(v));
+const utc = v => typeof v === 'string' && UTC.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString() === v; // No 30 February.
+const DAY = /^\d{4}-\d\d-\d\d$/;
+const day = v => typeof v === 'string' && DAY.test(v) && new Date(v + 'T00:00:00.000Z').toISOString().slice(0, 10) === v;
 const nullable = (v, check) => v === null || check(v);
 function plain(value, required, optional = []) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -83,8 +86,12 @@ export function stanceOf(ws) {
   return counting.length ? counting.at(-1).stance : null;
 }
 
+/** "别再提这个了" that still applies to this memory (banter-local.1), or null. */
+const hushDoc = q => q === null || (plain(q, ['quiet_id', 'said_record_id', 'until', 'set_at']) && uuid(q.quiet_id)
+  && nullable(q.said_record_id, uuid) && nullable(q.until, day) && utc(q.set_at));
+
 function answer(s, id, allHeld) {
-  if (!plain(s, ['record_id', 'standing', 'tone', 'may_joke', 'why_not', 'words']) || s.record_id !== id
+  if (!plain(s, ['record_id', 'standing', 'tone', 'may_joke', 'why_not', 'words', 'quiet']) || s.record_id !== id || !hushDoc(s.quiet)
     || !STANDING.includes(s.standing) || !TONES.includes(s.tone) || typeof s.may_joke !== 'boolean'
     || !nullable(s.why_not, v => BANTER_WHY_NOT.includes(v)) || s.may_joke !== (s.why_not === null) || !words(s.words, id)) return false;
   const mine = stanceOf(s.words);
@@ -92,6 +99,8 @@ function answer(s, id, allHeld) {
   if (allHeld) return s.why_not === 'all_held'; // "先别跟我开玩笑" outweighs "this one is fine".
   if (mine === 'hold') return s.why_not === 'held';
   if (s.why_not === 'all_held' || s.why_not === 'held') return false;
+  if (s.quiet !== null) return s.why_not === 'quiet'; // "别再提了" outweighs anything but your words about joking.
+  if (s.why_not === 'quiet') return false;
   if (s.why_not === 'earnest') return s.tone === 'earnest';
   return s.tone !== 'earnest' || mine === 'allow'; // Said in earnest: only your later words open it.
 }
