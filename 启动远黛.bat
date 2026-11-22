@@ -8,6 +8,8 @@ if defined PYEXE goto run
 
 echo.
 echo 没有找到可用的 Python（需要 3.10 或更高版本）。
+echo 已经找过：py、python、python3 命令，以及 python.org、Anaconda/Miniconda、uv、pyenv、Scoop 的常见安装位置。
+echo 如果你确定装过 Python，可能是装在别的地方，或者是某个软件自带的（例如 ComfyUI 自带的 Python，不适合给远黛用）。
 where winget >nul 2>nul
 if errorlevel 1 goto manual
 echo.
@@ -47,7 +49,18 @@ call :try python
 if defined PYEXE exit /b 0
 call :try python3
 if defined PYEXE exit /b 0
-for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*" "%ProgramFiles%\Python3*" "%USERPROFILE%\miniconda3" "%USERPROFILE%\anaconda3") do (
+rem python.org 安装、新版 Python 安装管理器、C 盘根目录
+for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*" "%ProgramFiles%\Python3*" "%LOCALAPPDATA%\Python\pythoncore-3*" "C:\Python3*") do (
+  if not defined PYEXE if exist "%%~D\python.exe" call :try "%%~D\python.exe"
+)
+if defined PYEXE exit /b 0
+rem Anaconda / Miniconda
+for /d %%D in ("%USERPROFILE%\miniconda3" "%USERPROFILE%\anaconda3" "%LOCALAPPDATA%\miniconda3" "%LOCALAPPDATA%\anaconda3" "%ProgramData%\miniconda3" "%ProgramData%\anaconda3") do (
+  if not defined PYEXE if exist "%%~D\python.exe" call :try "%%~D\python.exe"
+)
+if defined PYEXE exit /b 0
+rem uv、pyenv-win、Scoop
+for /d %%D in ("%APPDATA%\uv\python\cpython-3*" "%USERPROFILE%\.pyenv\pyenv-win\versions\3*" "%USERPROFILE%\scoop\apps\python\current") do (
   if not defined PYEXE if exist "%%~D\python.exe" call :try "%%~D\python.exe"
 )
 exit /b 0
