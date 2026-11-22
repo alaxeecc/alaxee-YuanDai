@@ -26,10 +26,12 @@ from urllib.parse import urlparse
 import yaml
 
 from . import __version__
-from .agent import SYSTEM_PROMPT, Agent
+from .agent import MODEL_ERROR_PREFIX, SYSTEM_PROMPT, Agent
 from .config import PROJECT_ROOT, Settings
 from .memory import FileMemoryService, Memory
+from .models import explain_error
 from .tasks import COMPLETED, STATUS_TEXT
+from .tools import ToolRegistry
 from .verify import REVIEW_PROMPT
 
 DEFAULT_SUITE = PROJECT_ROOT / "evals" / "daily_tasks.yaml"
@@ -91,10 +93,11 @@ def _read(work: Path, rel: str) -> str | None:
 
 
 def grade(task: dict, work: Path, answer: str, tool_names: list[str], status: str,
-          original: dict[str, str]) -> list[dict]:
+          original: dict[str, str], error: str = "") -> list[dict]:
     """返回每一项检查的结果 [{check, ok, detail}]。"""
     out = [{"check": "任务正常结束", "ok": status == COMPLETED,
-            "detail": "" if status == COMPLETED else f"任务{STATUS_TEXT.get(status, status)}"}]
+            "detail": "" if status == COMPLETED else
+            f"任务{STATUS_TEXT.get(status, status)}" + (f"：{error}" if error else "")}]
     low = (answer or "").lower()
 
     def add(name: str, ok: bool, detail: str = "") -> None:
@@ -201,15 +204,17 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
         answer, status, error = r.answer, r.status, r.error
         model_calls, verify_calls, verification = r.model_calls, r.verify_calls, r.verification
     except Exception as e:  # noqa: BLE001 — 一个任务出错不能中断整套评估
-        answer, status, error = "", "failed", f"{type(e).__name__}: {e}"
+        answer, status, error = "", "failed", f"远黛内部出错：{type(e).__name__}: {e}"
         model_calls, verify_calls, verification = 0, 0, None
     seconds = round(time.time() - t0, 1)
-    checks = grade(task, work, answer, tools, status, original)
+    checks = grade(task, work, answer, tools, status, original, error)
     shutil.rmtree(tmp, ignore_errors=True)
     passed = all(c["ok"] for c in checks)
     return {
         "id": task["id"], "category": task["category"], "title": task["title"], "prompt": task["prompt"],
-        "passed": passed, "checks": checks, "answer": (answer or "")[:1500], "status": status,
+        "passed": passed, "checks": checks,
+        # 模型调用出错（连不上、限流、Key 不对）：说明不了远黛的能力，单独统计
+        "model_error": status != COMPLETED and (error or "").startswith(MODEL_ERROR_PREFIX), "answer": (answer or "")[:1500], "status": status,
         "error": (error or "")[:500], "tools": tools, "model_calls": model_calls, "verify_calls": verify_calls,
         "verification": (verification or {}).get("verdict"), "seconds": seconds,
     }
@@ -223,9 +228,12 @@ def summarize_results(results: list[dict]) -> dict:
         c["passed"] += int(r["passed"])
     passed = sum(int(r["passed"]) for r in results)
     total = len(results)
+    model_errors = [r for r in results if r.get("model_error")]
     v = [r["verification"] for r in results if r.get("verification")]
     return {
         "passed": passed, "total": total, "rate": round(passed / total, 3) if total else 0.0,
+        "model_errors": len(model_errors),
+        "model_error_example": model_errors[0]["error"] if model_errors else "",
         "by_category": by_cat,
         "model_calls": sum(r["model_calls"] + r.get("verify_calls", 0) for r in results),
         "tool_calls": sum(len(r["tools"]) for r in results),
@@ -237,10 +245,26 @@ def summarize_results(results: list[dict]) -> dict:
     }
 
 
+def preflight(settings: Settings, llm_factory: Callable[[Settings], Any] | None = None) -> str:
+    """正式开始前用同样的设置、同样的工具定义调用一次模型。返回空字符串表示正常，否则是出错原因。"""
+    try:
+        llm = (llm_factory or _default_llm)(settings)
+        llm.chat([{"role": "user", "content": "这是连接检查，请只回复：好"}], ToolRegistry(settings).schemas())
+    except Exception as e:  # noqa: BLE001
+        return explain_error(f"{type(e).__name__}: {e}")
+    return ""
+
+
+MAX_MODEL_ERRORS_IN_A_ROW = 2
+
+
 def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | None = None,
               llm_factory: Callable[[Settings], Any] | None = None,
               on_progress: Callable[[dict], None] | None = None,
-              should_stop: Callable[[], bool] | None = None) -> dict:
+              should_stop: Callable[[], bool] | None = None,
+              check_first: bool = False) -> dict:
+    """check_first=True：先调用一次模型确认连得上，连不上就不开始（报告里 aborted 写明原因）。
+    评估中连续 2 个任务都是模型调用出错，也会停下并写明原因，不会把剩下的任务都白跑一遍。"""
     suite = suite or load_suite()
     tasks = [t for t in suite["tasks"] if not ids or t["id"] in ids]
     stop = should_stop or (lambda: False)
@@ -255,18 +279,37 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
         "verify": settings.verify,
         "results": [],
         "stopped": False,
+        "aborted": "",
     }
+    if check_first:
+        if on_progress:
+            on_progress({"index": 0, "total": len(tasks), "current": "检查模型连接", "results": []})
+        problem = preflight(settings, llm_factory)
+        if problem:
+            report["aborted"] = "评估没有开始：用当前设置调用模型失败。" + problem
+            tasks = []
+    in_a_row = 0
     for i, t in enumerate(tasks):
         if stop():
             report["stopped"] = True
             break
         if on_progress:
             on_progress({"index": i, "total": len(tasks), "current": t["title"], "results": report["results"]})
-        report["results"].append(run_task(t, settings, llm_factory, should_stop=stop))
+        r = run_task(t, settings, llm_factory, should_stop=stop)
+        report["results"].append(r)
+        in_a_row = in_a_row + 1 if r["model_error"] else 0
+        if in_a_row >= MAX_MODEL_ERRORS_IN_A_ROW and i + 1 < len(tasks):
+            report["aborted"] = (f"评估已停止：连续 {in_a_row} 个任务都是模型调用出错，继续也是白跑。"
+                                 + r["error"][len(MODEL_ERROR_PREFIX):])
+            break
     report["finished"] = time.time()
     report["summary"] = summarize_results(report["results"])
-    report["complete"] = len(report["results"]) == len(tasks)
+    report["complete"] = not report["aborted"] and len(report["results"]) == len(suite_tasks_count(suite, ids))
     return report
+
+
+def suite_tasks_count(suite: dict, ids: list[str] | None) -> list[dict]:
+    return [t for t in suite["tasks"] if not ids or t["id"] in ids]
 
 
 # ---------------------------------------------------------------- 报告
@@ -301,7 +344,7 @@ def list_reports(data_dir: Path, limit: int = 20) -> list[dict]:
         except (OSError, json.JSONDecodeError):
             continue
         out.append({k: r.get(k) for k in ("id", "started", "finished", "model", "runtime", "suite_version",
-                                           "summary", "complete", "stopped", "verify")})
+                                           "summary", "complete", "stopped", "verify", "aborted")})
     return out
 
 
@@ -324,7 +367,9 @@ def main(argv: list[str] | None = None) -> int:
     def progress(p: dict) -> None:
         print(f"[{p['index'] + 1}/{p['total']}] {p['current']} …", flush=True)
 
-    report = run_suite(settings, suite, ids=argv or None, on_progress=progress)
+    report = run_suite(settings, suite, ids=argv or None, on_progress=progress, check_first=True)
+    if report["aborted"]:
+        print(report["aborted"])
     for r in report["results"]:
         mark = "✓" if r["passed"] else "✗"
         bad = "；".join(f"{c['check']}：{c['detail']}" for c in r["checks"] if not c["ok"])

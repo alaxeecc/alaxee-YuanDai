@@ -416,3 +416,23 @@ def test_evals_missing_suite_is_clear_error(env, tmp_path):
     r = c.post("/api/evals/run")
     assert r.status_code == 400 and "评估任务集读不出来" in r.json()["detail"]
     assert "error" in c.get("/api/evals").json()["suite"]
+
+
+def test_evals_preflight_failure_is_shown_and_not_saved(env):
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+
+    class Down:
+        def chat(self, messages, tools=None):
+            raise RuntimeError("模型接口返回 429: rate limited")
+
+    st.eval_llm_factory = lambda s: Down()
+    c.post("/api/evals/run")
+    for _ in range(100):
+        status = c.get("/api/evals").json()["status"]
+        if not status["running"]:
+            break
+        time.sleep(0.05)
+    assert status["aborted"].startswith("评估没有开始") and "请求太频繁" in status["aborted"]
+    assert status["results"] == [] and status["report_id"] == ""
+    assert c.get("/api/evals").json()["reports"] == []

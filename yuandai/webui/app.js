@@ -833,7 +833,8 @@ function evalResultRow(r) {
   const body = el("div", "m-body");
   body.append(el("div", "m-content", r.title));
   const meta = el("div", "m-meta");
-  meta.append(el("span", "badge " + (r.passed ? "ok" : "neg"), r.passed ? "通过" : "没通过"), el("span", "", r.category), el("span", "", `${r.seconds} 秒`));
+  const [label, cls] = r.passed ? ["通过", "ok"] : r.model_error ? ["模型调用出错", "warn"] : ["没通过", "neg"];
+  meta.append(el("span", "badge " + cls, label), el("span", "", r.category), el("span", "", `${r.seconds} 秒`));
   body.append(meta);
   if (!r.passed && r.failed && r.failed.length) body.append(el("div", "hint err", r.failed.join("；")));
   card.append(body);
@@ -846,12 +847,26 @@ function renderEvalStatus(st) {
   $("#eval-stop").hidden = !running;
   const box = $("#eval-results");
   box.innerHTML = "";
-  if (!st || (!running && !st.report_id && !st.error)) { $("#eval-progress").textContent = ""; return; }
+  $("#eval-alert").hidden = true;
+  if (!st || (!running && !st.report_id && !st.error && !st.aborted)) { $("#eval-progress").textContent = ""; return; }
   const done = (st.results || []).length;
   const passed = (st.results || []).filter((r) => r.passed).length;
-  $("#eval-progress").textContent = running
-    ? `正在进行 ${Math.min(done + 1, st.total)}/${st.total}：${st.current || ""}`
-    : (st.error ? "评估出错：" + st.error : `完成：通过 ${passed}/${done}` + (done < st.total ? `（停止时还有 ${st.total - done} 个没做）` : ""));
+  const modelErrors = (st.results || []).filter((r) => r.model_error).length;
+  if (running) {
+    $("#eval-progress").textContent = st.current === "检查模型连接" ? "正在检查模型连接…" : `正在进行 ${Math.min(done + 1, st.total)}/${st.total}：${st.current || ""}`;
+  } else if (st.error) {
+    $("#eval-progress").textContent = "评估出错：" + st.error;
+  } else {
+    let t = done ? `完成：通过 ${passed}/${done}` : "没有完成任何任务";
+    if (modelErrors) t += `（其中 ${modelErrors} 个是模型调用出错，不代表远黛的能力）`;
+    else if (done < st.total && !st.aborted) t += `（停止时还有 ${st.total - done} 个没做）`;
+    $("#eval-progress").textContent = t;
+  }
+  // 出错原因单独醒目地显示，而不是藏在每一行里
+  if (!running && st.aborted) {
+    $("#eval-alert").textContent = st.aborted;
+    $("#eval-alert").hidden = false;
+  }
   (st.results || []).forEach((r) => box.append(evalResultRow(r)));
 }
 
@@ -868,11 +883,12 @@ async function loadEvals() {
     const s = rep.summary || {};
     const row = el("div", "memory");
     const body = el("div", "m-body");
-    body.append(el("div", "m-content", `通过 ${s.passed}/${s.total}（${Math.round((s.rate || 0) * 100)}%）· ${rep.model}`));
+    body.append(el("div", "m-content", `通过 ${s.passed}/${s.total}（${Math.round((s.rate || 0) * 100)}%）· ${rep.model}`
+      + (s.model_errors ? ` · ${s.model_errors} 个模型调用出错` : "")));
     const meta = el("div", "m-meta");
     meta.append(el("span", "", fmtTime(rep.started)), el("span", "", `模型调用 ${s.model_calls} 次`), el("span", "", `${s.seconds} 秒`),
       el("span", "", `版本 ${rep.runtime}`));
-    if (!rep.complete) meta.append(el("span", "badge warn", "没做完"));
+    if (!rep.complete) meta.append(el("span", "badge warn", rep.aborted ? "中途停止" : "没做完"));
     body.append(meta);
     row.append(body);
     hist.append(row);

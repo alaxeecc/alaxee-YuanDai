@@ -297,3 +297,4 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .eval-history { margin-top: 12px; }
 .eval-history summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }
 #eval-results:not(:empty) { margin-top: 10px; }
+.eval-alert { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--danger); border-radius: 10px; color: var(--danger); white-space: pre-wrap; word-break: break-word; }

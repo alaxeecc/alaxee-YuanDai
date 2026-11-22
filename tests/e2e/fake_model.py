@@ -12,6 +12,7 @@ python tests/e2e/fake_model.py <端口>
   - 检查员（完成检查）→ 回答里有“初稿”判为发现问题，否则通过
   - “【独立检查发现问题】” → 回复修正后的回答
   - 其他 → 回复“收到：<原话>”
+  - 模型名为 bad-key-model 时一律返回 401（模拟 Key 不对）
 """
 import json
 import sys
@@ -40,6 +41,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if body.get("model") == "bad-key-model":  # 模拟 Key 不对
+            out = b'{"error": {"message": "Incorrect API key provided"}}'
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+            return
         msgs = body["messages"]
         last = msgs[-1]
         text = last.get("content") or ""

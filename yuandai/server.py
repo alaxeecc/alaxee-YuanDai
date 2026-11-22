@@ -37,7 +37,7 @@ from .agent import Agent, StepRecord
 from .extensions import Extensions
 from .mcp_client import validate_config_text
 from .memory import FileMemoryService, Memory
-from .models import OpenAICompatibleClient
+from .models import OpenAICompatibleClient, explain_error
 from .providers import PROVIDERS, get_provider, guess_provider
 from .tasks import INTERRUPTED, RESUMABLE, STATUS_TEXT, TaskStore, check_sequence, summarize
 
@@ -343,21 +343,17 @@ def _remember_recent(local: dict, provider: str, base_url: str, model: str) -> N
 
 def _eval_brief(r: dict) -> dict:
     return {"id": r["id"], "title": r["title"], "category": r["category"], "passed": r["passed"],
+            "model_error": r.get("model_error", False),
             "failed": [f"{c['check']}：{c['detail']}" for c in r["checks"] if not c["ok"]],
             "seconds": r["seconds"]}
 
 
 def _friendly_error(e: Exception) -> str:
-    text = str(e)
     if isinstance(e, httpx.ConnectError):
-        return "连不上这个地址。如果是本机模型，请确认 Ollama / LM Studio 已经启动；如果是云端服务，请检查网络和地址。"
+        return explain_error("ConnectError: " + str(e))
     if isinstance(e, httpx.TimeoutException):
-        return "连接超时，请检查网络或稍后再试。"
-    if " 401" in text or "401:" in text or "（401）" in text:
-        return "Key 不对或已失效（401）。请重新复制 Key 粘贴。"
-    if " 404" in text or "（404）" in text:
-        return "地址或模型名不对（404）。请检查模型名，或换一个地址。"
-    return text[:500]
+        return explain_error("Timeout: " + str(e))
+    return explain_error(str(e))
 
 
 # ---------------------------------------------------------------- 应用
@@ -557,7 +553,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if not body.model.strip():
             return {"ok": False, "error": "请先选择或填写模型名"}
         test_settings = cfg.Settings(base_url=base_url, model=body.model.strip(), api_key=_probe_key(body), timeout=60)
-        client = OpenAICompatibleClient(test_settings, transport=transport)
+        client = OpenAICompatibleClient(test_settings, transport=transport, retry_waits=(2,))
         tool = {"type": "function", "function": {
             "name": "ping", "description": "连通性测试，不需要调用",
             "parameters": {"type": "object", "properties": {}}}}
@@ -692,7 +688,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 raise HTTPException(400, f"评估任务集读不出来：{e}") from e
             st.eval_stop.clear()
             st.eval_status = {"running": True, "index": 0, "total": len(suite["tasks"]),
-                              "current": "", "results": [], "report_id": "", "error": ""}
+                              "current": "", "results": [], "report_id": "", "error": "", "aborted": ""}
         settings = st.settings
         factory = st.eval_llm_factory
 
@@ -703,10 +699,13 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         def run() -> None:
             try:
                 report = evals.run_suite(settings, suite, llm_factory=factory, on_progress=progress,
-                                         should_stop=st.eval_stop.is_set)
-                path = evals.save_report(report, settings.data_dir)
+                                         should_stop=st.eval_stop.is_set, check_first=True)
+                report_id = ""
+                if report["results"]:  # 一个任务都没跑（连接检查没通过）就不存报告，免得历史里全是空记录
+                    report_id = evals.save_report(report, settings.data_dir).stem
                 st.eval_status.update(results=[_eval_brief(r) for r in report["results"]],
-                                      index=len(report["results"]), report_id=path.stem, current="")
+                                      index=len(report["results"]), report_id=report_id, current="",
+                                      aborted=report["aborted"], summary=report["summary"])
             except Exception as e:  # noqa: BLE001
                 st.eval_status["error"] = f"{type(e).__name__}: {e}"
             finally:

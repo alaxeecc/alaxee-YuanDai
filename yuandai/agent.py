@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 from .config import Settings
 from .memory import FileMemoryService, Memory, MemoryService, format_memory_block
-from .models import LLM, to_wire_message
+from .models import LLM, explain_error, to_wire_message
 from .tasks import (COMPLETED, FAILED, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TaskRun, TaskStore,
                     new_task_id)
 from .tools import ToolRegistry
@@ -65,6 +65,8 @@ class RunResult:
     verification: dict | None = None
     verify_calls: int = 0            # 检查员用掉的模型调用次数（不计入 model_calls）
 
+
+MODEL_ERROR_PREFIX = "模型调用失败："
 
 REPAIR_PROMPT = """【独立检查发现问题】
 检查员对照你的工具记录和最终回答，认为任务还没有真正完成：
@@ -250,7 +252,7 @@ class Agent:
                 resp = self.llm.chat(messages, self.tools.schemas())
             except Exception as e:
                 status = FAILED
-                result.error = f"模型调用失败：{type(e).__name__}: {e}"
+                result.error = MODEL_ERROR_PREFIX + explain_error(f"{type(e).__name__}: {e}")
                 run.event("model.failed", error=result.error[:1000])
                 break
             steps += 1

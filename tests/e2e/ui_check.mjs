@@ -244,6 +244,21 @@ async function run(viewport, label, full) {
       expect(await visible("#eval-run"), "评估结束后“开始评估”按钮没回来");
     });
 
+    await step("任务页：模型连不上时评估不开始，并醒目地说明原因", async () => {
+      const sw = (model) => page.evaluate(async (m) => (await fetch("/api/switch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: m }) })).ok, model);
+      expect(await sw("bad-key-model"), "切换到测试模型失败");
+      await page.click("#eval-run");
+      await waitFor(() => visible("#eval-alert"), 30000, "没有显示评估没开始的原因");
+      const alert = await text("#eval-alert");
+      expect(alert.includes("评估没有开始") && alert.includes("Key"), "原因说明不对：" + alert);
+      expect((await page.$$("#eval-results .memory")).length === 0, "连接失败时不应该有任务结果");
+    });
+
+    await step("切换回原来的模型", async () => {
+      expect(await page.evaluate(async () => (await fetch("/api/switch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "deepseek-chat" }) })).ok), "切换回原模型失败");
+      await page.reload({ waitUntil: "networkidle0" });
+    });
+
     await step("更新检测：文件变了才提示，点重启后恢复", async () => {
       fs.appendFileSync(path.join(APP_DIR, "yuandai", "webui", "style.css"), "\n/* ui-check */\n");
       await page.reload({ waitUntil: "networkidle0" });

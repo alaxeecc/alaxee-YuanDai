@@ -18,6 +18,7 @@ Ollama、LM Studio、llama.cpp server、vLLM。换模型只改 config.yaml。
 from __future__ import annotations
 
 import json
+import time
 from typing import Any, Protocol
 
 import httpx
@@ -88,11 +89,51 @@ def to_wire_message(resp: dict) -> dict:
     return msg
 
 
+# 临时性错误：请求太频繁、服务暂时不可用、网关超时。等一会儿重试通常就好了。
+RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
+RETRY_WAITS = (2, 5, 12)      # 每次重试前等待的秒数（服务给了 Retry-After 时按它来，最长 30 秒）
+
+
+def _retry_after(r: httpx.Response) -> float | None:
+    v = r.headers.get("retry-after")
+    try:
+        return max(0.0, float(v)) if v is not None else None
+    except ValueError:
+        return None
+
+
+def explain_error(text: str) -> str:
+    """把模型接口的常见错误翻译成用户能看懂、知道怎么处理的话（原始信息附在后面）。"""
+    t = text or ""
+    raw = t[:300]
+    if "ConnectError" in t or ("连不上模型服务" in t and "Timeout" not in t):
+        return "连不上模型服务。如果是本机模型，请确认 Ollama / LM Studio 已经启动；如果是云端服务，请检查网络（例如代理是否开着）和地址。原始信息：" + raw
+    if "Timeout" in t:
+        return "连接模型服务超时，请检查网络或稍后再试。原始信息：" + raw
+    if "返回 401" in t or "返回 403" in t:
+        return "Key 不对、已失效，或没有这个模型的权限（401/403）。请在设置里重新粘贴 Key，或换一个模型。原始信息：" + raw
+    if ("返回 400" in t or "返回 404" in t) and ("tool" in t.lower() or "function" in t.lower()):
+        return "这个模型不支持工具调用。远黛需要支持工具调用的模型，请在“设置”页换一个。原始信息：" + raw
+    if "返回 404" in t:
+        return "地址或模型名不对（404）。请在设置里检查模型名，或换一个地址。原始信息：" + raw
+    if "返回 429" in t:
+        return ("请求太频繁或额度用完了（429）：这个服务限制了调用次数，已自动等待重试仍然不行。"
+                "可以过几分钟再试，或换一个额度更多的模型。原始信息：" + raw)
+    if any(f"返回 {c}" in t for c in (500, 502, 503, 504, 529)):
+        return "模型服务暂时出错（5xx），已自动重试仍然不行，请稍后再试或换一个模型。原始信息：" + raw
+    if "返回 " in t:
+        return "模型服务返回了错误。请在“设置”页检查地址、模型名和 API Key。原始信息：" + raw
+    return raw
+
+
 class OpenAICompatibleClient:
     """任何 OpenAI Chat Completions 兼容端点。"""
 
-    def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None):
+    def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None,
+                 retry_waits: tuple[float, ...] = RETRY_WAITS):
         self.settings = settings
+        self.retry_waits = retry_waits
+        self._sleep = time.sleep
         headers = {"Content-Type": "application/json"}
         if settings.api_key:  # 本地模型通常不需要 key，没有就不发认证头
             headers["Authorization"] = f"Bearer {settings.api_key}"
@@ -113,12 +154,24 @@ class OpenAICompatibleClient:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
 
-        r = self._http.post("/chat/completions", json=payload)
+        r = None
+        for attempt in range(len(self.retry_waits) + 1):
+            last = attempt == len(self.retry_waits)
+            try:
+                r = self._http.post("/chat/completions", json=payload)
+            except (httpx.TimeoutException, httpx.NetworkError) as e:
+                if last:
+                    raise RuntimeError(f"连不上模型服务（重试 {attempt} 次后仍失败）：{type(e).__name__}: {e}") from e
+                self._sleep(self.retry_waits[attempt])
+                continue
+            if r.status_code in RETRY_STATUS and not last:
+                wait = _retry_after(r)
+                self._sleep(min(30.0, wait if wait is not None else self.retry_waits[attempt]))
+                continue
+            break
         if r.status_code != 200:
-            raise RuntimeError(
-                f"模型接口返回 {r.status_code}: {r.text[:500]}\n"
-                "请检查 config.yaml 的 base_url / model，以及 API Key 是否设置。"
-            )
+            # 原因说明由 explain_error 按错误类型给出（429 和 401 的处理办法完全不同）
+            raise RuntimeError(f"模型接口返回 {r.status_code}: {r.text[:500]}")
         data = r.json()
         choices = data.get("choices") or []
         if not choices:
