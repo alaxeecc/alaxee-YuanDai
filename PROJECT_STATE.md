@@ -1,6 +1,8 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择“从抱怨里听出不喜欢”，新增本地 dislike-local.0：你的抱怨是原话，它的“你可能不喜欢”是猜测（走原有接口存成待确认的推测，永远不算你说的）；本单元记下猜测从哪句原话听来，并标出是否还站得住（玩笑／可能是玩笑／否定过的话不算，你否认即否定）；怎么用、要不要问留给将来的模型。**
+> **最新检查点：按用户选择“接得住你的玩笑”，新增本地 feedback-local.0：一份只读清单，列出你对它做的事回过的每句话，写明算不算要它改的意见（你说是玩笑／它觉得可能是玩笑／你否定过的都不算，“我是认真的”就算，“没回”不列）；怎么接玩笑留给将来的模型。**
+>
+> **此前：按用户选择“从抱怨里听出不喜欢”，新增本地 dislike-local.0：你的抱怨是原话，它的“你可能不喜欢”是猜测（走原有接口存成待确认的推测，永远不算你说的）；本单元记下猜测从哪句原话听来，并标出是否还站得住（玩笑／可能是玩笑／否定过的话不算，你否认即否定）；怎么用、要不要问留给将来的模型。**
 >
 > **此前：按用户选择“你明确说的喜好悄悄记牢”，新增本地 prefer-local.0：一份只读的“你说过的喜好”清单，只有你亲口说的（猜测不在其中），每条写明可以直接照做（不再问、不反复提）还是为什么不行（否定过／是玩笑／可能是玩笑）；怎么用、要不要提留给将来的模型。**
 >
@@ -20,7 +22,15 @@
 >
 > **此前：按用户方向“记忆不能删除，只能被纠正”，新增本地 correction-local.0：你的话否定某条记忆后，它不再作为判断依据，但记忆本身、否定的话和全部经过都保留，不隐藏、不是禁忌；你后来改主意可以撤回，撤回也被记下。此前文档中“忘记就真的忘记”的说法已改正（墓碑化只是尚未开放、尚未决定的“彻底抹掉”）。** 全新临时 PostgreSQL＋合成数据；无云端、真实账号／数据、费用或部署。
 
-## 当前唯一工作单元：从抱怨里听出不喜欢（dislike-local.0，API 0.1 之外）
+## 当前唯一工作单元：接得住你的玩笑（feedback-local.0，API 0.1 之外）
+
+- **委托／基线：** e6f046f 交付后用户选择 `take_your_joke`。父提交 `e6f046f`（[评论7071902679](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7071902679)已闭环，不重推／重发）。
+- **实现：** 新增 [feedback-local.0 叠加层](services/memory-api/RPC_LOCAL_FEEDBACK.md)（[feedback-fixture.sql](services/memory-api/sql/feedback-fixture.sql)、[feedback-request.mjs](services/memory-api/feedback-request.mjs)、[feedback-rpc-backend.mjs](services/memory-api/feedback-rpc-backend.mjs)、[feedback-sql-fixtures.mjs](services/memory-api/feedback-sql-fixtures.mjs)、[feedback-rpc-sql.test.mjs](services/memory-api/feedback-rpc-sql.test.mjs)），在语气叠加层之后加载。`feedback.list { kind, limit, after }` 列出你对它做的事（moment）回过的话（反应类型 words、现在能想起且依据是 `user_stated`、新授权动作 `feedback`、moment 本身可见），最近回的在前，每条带 standing／tone／counts／why_not（negated → joke → maybe_joke）。只读角色（只有 SELECT＋principals 共享行锁），没有自己的表；verify-sql 白名单加入本测试。其他叠加层未改。
+- **准确验证：** FB 5/0／7480.580857ms（exit 0、清理确认、网络拒绝 0）；变异 64/64（首轮 60/64，4 个测试缺口补上后检出）。其他套件代码未改、不加载本叠加层，未重跑。
+- **如实说明：** 听出玩笑、怎么接玩笑都要靠将来的模型，未接入；没有专门的并发测试；合成数据。
+- **交付：** 固定分支独立 commit／普通 push、原 Draft PR7 单条新单元评论；不 Ready／merge／部署。
+
+## 已交付历史：e6f046f 从抱怨里听出不喜欢（dislike-local.0，API 0.1 之外）（下方仅述原时点）
 
 - **委托／基线：** 3a148b6 交付后用户选择 `complaint_to_dislike`。父提交 `3a148b6`（[评论7071594874](https://github.com/alaxeecc/Alaxee-Personal-Intelligence/pull/7#issuecomment-7071594874)已闭环，不重推／重发）。
 - **实现：** 新增 [dislike-local.0 叠加层](services/memory-api/RPC_LOCAL_DISLIKE.md)（[dislike-fixture.sql](services/memory-api/sql/dislike-fixture.sql)、[dislike-request.mjs](services/memory-api/dislike-request.mjs)、[dislike-rpc-backend.mjs](services/memory-api/dislike-rpc-backend.mjs)、[dislike-sql-fixtures.mjs](services/memory-api/dislike-sql-fixtures.mjs)、[dislike-rpc-sql.test.mjs](services/memory-api/dislike-rpc-sql.test.mjs)），在语气叠加层之后加载。猜测本身仍由原有写入接口提出（kind `preference`、`inferred`，待确认）。`dislike.note` 记下猜测（当前版本）从你哪句原话听来（必须是你现在能想起的 `user_stated` 原话＋新授权动作 `dislike`；被否认的猜测不能再加；同一句只记一次）；`dislike.list` 列出记过依据的猜测，带 review、standing、每句依据的 standing／tone／holds 和 why_not（negated／no_footing）；依据随猜测内容走（确认／否认不丢，改写才丢）。只能插入的角色；verify-sql 白名单加入本测试。其他叠加层未改。
