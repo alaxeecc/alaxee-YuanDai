@@ -43,32 +43,78 @@ WEBUI_DIR = Path(__file__).resolve().parent / "webui"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
 
 
-def code_version() -> str:
-    """远黛程序文件（Python 代码 + 网页文件）的指纹。用来发现“文件已更新，但运行的还是旧程序”。"""
-    h = hashlib.sha256()
-    pkg = Path(__file__).resolve().parent
-    for f in sorted(pkg.rglob("*")):
-        if f.is_file() and f.suffix in (".py", ".html", ".js", ".css") and "__pycache__" not in f.parts:
-            h.update(f.relative_to(pkg).as_posix().encode())
-            h.update(_read_stable(f))
-    return h.hexdigest()[:12]
+class CodeWatch:
+    """记录启动时加载的程序文件（Python 代码 + 网页文件），之后能发现“文件已更新，但运行的还是旧程序”。
 
+    只有内容真的变了才算更新：先比大小和修改时间，变了再比内容。启动时某个文件恰好被占用
+    （杀毒软件扫描、OneDrive 同步等）读不到时，以之后第一次读到的内容为准，避免误报。
+    """
 
-def _read_stable(f: Path) -> bytes:
-    """读文件内容；偶尔被杀毒软件等短暂占用时重试，避免误报“版本过期”。"""
-    for _ in range(3):
+    SUFFIXES = (".py", ".html", ".js", ".css")
+
+    def __init__(self, pkg: Path | None = None):
+        self.pkg = pkg or Path(__file__).resolve().parent
+        self.base: dict[str, list] = {}          # 相对路径 → [大小, 修改时间, 内容指纹或 None]
+        for rel, f in self._files():
+            st = self._stat(f)
+            if st:
+                self.base[rel] = [st[0], st[1], self._digest(f)]
+        h = hashlib.sha256()
+        for rel in sorted(self.base):
+            h.update(rel.encode())
+            h.update((self.base[rel][2] or "?").encode())
+        self.version = h.hexdigest()[:12]
+
+    def _files(self):
+        for f in sorted(self.pkg.rglob("*")):
+            if f.suffix in self.SUFFIXES and "__pycache__" not in f.parts and f.is_file():
+                yield f.relative_to(self.pkg).as_posix(), f
+
+    @staticmethod
+    def _stat(f: Path):
         try:
-            return f.read_bytes()
+            st = f.stat()
+            return st.st_size, st.st_mtime_ns
         except OSError:
-            time.sleep(0.05)
-    return b"?"
+            return None
+
+    @staticmethod
+    def _digest(f: Path) -> str | None:
+        for _ in range(3):
+            try:
+                return hashlib.sha256(f.read_bytes()).hexdigest()
+            except OSError:
+                time.sleep(0.05)
+        return None
+
+    def changed(self) -> list[str]:
+        """启动后内容有变化的文件（新增、删除、修改）。"""
+        out, seen = [], set()
+        for rel, f in self._files():
+            seen.add(rel)
+            st = self._stat(f)
+            b = self.base.get(rel)
+            if st is None:
+                continue
+            if b is None:
+                out.append(rel)
+                continue
+            if (st[0], st[1]) == (b[0], b[1]):
+                continue
+            d = self._digest(f)
+            if d is None:
+                continue
+            if b[2] is None or b[2] == d:        # 启动时没读到，或只是修改时间变了
+                b[0], b[1], b[2] = st[0], st[1], d
+                continue
+            out.append(rel)
+        out += [rel for rel in self.base if rel not in seen]
+        return out
 
 
+CODE = CodeWatch()
+RUNNING_VERSION = CODE.version
 RESTART_CODE = 75   # 和 launch.py 一致：退出码为它时，启动器会重新启动远黛
-
-
-# 这个进程启动时加载的程序版本；之后磁盘上的文件变了（例如拉取了更新）就能发现
-RUNNING_VERSION = code_version()
 
 
 # ---------------------------------------------------------------- 状态
@@ -305,7 +351,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.get("/api/ping")
     def ping():
         # stale=True：程序文件已经更新，但这个后台还是旧的，需要重启
-        return {"app": "yuandai", "version": RUNNING_VERSION, "stale": code_version() != RUNNING_VERSION,
+        changed = CODE.changed()
+        return {"app": "yuandai", "version": RUNNING_VERSION, "stale": bool(changed), "changed": changed[:5],
                 "pid": os.getpid(), "can_restart": _can_restart()}
 
     def _can_restart() -> bool:

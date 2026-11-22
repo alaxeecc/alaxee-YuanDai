@@ -217,9 +217,10 @@ def test_ping_version_and_shutdown(env, monkeypatch):
     c = env["client"]
     r = c.get("/api/ping").json()
     assert r["app"] == "yuandai" and r["version"] == srv.RUNNING_VERSION and r["stale"] is False
-    # 文件更新了但进程没重启 → stale，网页据此提示“关掉旧窗口重开”
-    monkeypatch.setattr(srv, "code_version", lambda: "changed")
-    assert c.get("/api/ping").json()["stale"] is True
+    # 文件更新了但进程没重启 → stale，网页据此提示重启
+    monkeypatch.setattr(srv.CODE, "changed", lambda: ["webui/app.js"])
+    r = c.get("/api/ping").json()
+    assert r["stale"] is True and r["changed"] == ["webui/app.js"]
 
     # 关闭旧版本：必须带自定义请求头（其他网站的页面发不出），且只对启动器运行的实例有效
     assert c.post("/api/shutdown").status_code == 403
@@ -259,3 +260,34 @@ def test_find_old_instance_pid_on_windows(monkeypatch):
     monkeypatch.setattr(sp, "run", lambda *a, **k: sp.CompletedProcess(a, 0, stdout=out))
     assert srv._listening_pid(8765) == 4321
     assert srv._listening_pid(9999) is None
+
+
+def test_code_watch_only_real_changes(tmp_path, monkeypatch):
+    import os
+    import yuandai.server as srv
+    pkg = tmp_path / "pkg"
+    (pkg / "webui").mkdir(parents=True)
+    (pkg / "a.py").write_text("x = 1", encoding="utf-8")
+    (pkg / "webui" / "app.js").write_text("let a;", encoding="utf-8")
+    w = srv.CodeWatch(pkg)
+    assert w.changed() == []
+    # 只改修改时间（同步软件、杀毒软件可能这样）不算更新
+    os.utime(pkg / "a.py", ns=(1, 1))
+    assert w.changed() == []
+    (pkg / "webui" / "app.js").write_text("let b = 2;", encoding="utf-8")
+    (pkg / "new.py").write_text("", encoding="utf-8")
+    assert sorted(w.changed()) == ["new.py", "webui/app.js"]
+
+    # 启动时文件被占用读不到：之后第一次读到的内容作为基准，不误报
+    real = srv.CodeWatch._digest
+    monkeypatch.setattr(srv.CodeWatch, "_digest", staticmethod(lambda f: None))
+    w2 = srv.CodeWatch(pkg)
+    monkeypatch.setattr(srv.CodeWatch, "_digest", staticmethod(real))
+    os.utime(pkg / "a.py", ns=(5, 5))
+    assert "a.py" not in w2.changed()
+
+
+def test_hidden_attribute_really_hides():
+    """网页里带 hidden 的元素（例如“版本过期”提示）必须真的看不见：样式表要有全局规则。"""
+    css = (Path(__file__).resolve().parent.parent / "yuandai" / "webui" / "style.css").read_text(encoding="utf-8")
+    assert "[hidden] { display: none !important; }" in css

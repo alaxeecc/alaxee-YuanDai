@@ -708,12 +708,16 @@ $("#mcp-reload").addEventListener("click", (e) => mcpAction("/api/mcp/reload", {
 
 // ================================================================ 启动
 // 检查后台是不是旧版本（例如拉取更新后没关掉之前的黑色窗口）
+let staleDismissed = false;
 async function checkStale() {
   try {
     const r = await api("/api/ping");
-    const stale = !r.version || r.stale;
+    const stale = (!r.version || r.stale) && !staleDismissed;
     $("#stale-banner").hidden = !stale;
     if (!stale) return;
+    $("#stale-files").textContent = r.version
+      ? (r.changed && r.changed.length ? "有变化的文件：" + r.changed.join("、") : "")
+      : "后台没有版本信息（是更新前的旧程序）";
     $("#stale-restart").hidden = !r.can_restart;
     $("#stale-how").textContent = r.can_restart
       ? "点下面的按钮重启一下就好（大约几秒，对话记录不会丢）。"
@@ -721,6 +725,8 @@ async function checkStale() {
   } catch (_) { /* 后台关了：不提示 */ }
 }
 window.addEventListener("focus", checkStale);
+
+$("#stale-close").addEventListener("click", () => { staleDismissed = true; $("#stale-banner").hidden = true; });
 
 $("#stale-restart").addEventListener("click", async () => {
   const btn = $("#stale-restart");

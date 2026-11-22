@@ -30,6 +30,8 @@ body {
   font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   background: var(--bg); color: var(--ink); font-size: 15px; line-height: 1.6;
 }
+/* 带 hidden 属性的元素一律不显示（否则 display:flex 等样式会把它们重新显示出来） */
+[hidden] { display: none !important; }
 button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; white-space: nowrap; }
 button:disabled { opacity: .5; cursor: not-allowed; }
@@ -222,6 +224,9 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .stale-banner { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 50; max-width: 92vw;
   background: var(--danger); color: #fff; border-radius: 12px; padding: 12px 18px; box-shadow: var(--shadow);
   display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.stale-files { opacity: .85; font-size: 12px; margin-top: 4px; }
+.stale-close { position: absolute; top: 6px; right: 10px; color: #fff; font-size: 18px; line-height: 1; padding: 4px; }
+.stale-banner { padding-right: 40px; }
 .stale-btn { align-self: flex-start; margin-top: 8px; background: #fff; color: var(--danger); font-weight: 600; padding: 6px 14px; border-radius: 10px; }
 
 /* ---------- 模型列表 / 切换 ---------- */
