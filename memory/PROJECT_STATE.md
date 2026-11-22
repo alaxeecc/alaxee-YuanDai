@@ -1,6 +1,8 @@
 # PROJECT_STATE — ALAXEE Personal Intelligence
 
-> **最新检查点：按用户选择“说过‘不是’的，别换个说法再来”，纠正升为 correction-local.3：你说过“不是”（或拒绝过）的猜测，它换个说法、换一条新记录再猜一遍，也算同一件事——一字不差的自动认出，换了说法的由伙伴标一句“是一回事”（`correction.same`，只会让它更谨慎，永不删除）；新猜测标 `negated`、照样列出、不能再添依据；只有你撤回“不是”或之后自己确认才放开。每条经过多一个 `same_as`。**
+> **最新检查点：仓库合并（2026-11-22，用户决定）。** PR #7 已合并进 main（`64c861424f7a024fcfb7d6105cbb0fb0005617b8`）。随后 PI 作为长期记忆模块并入远黛仓库，整体移到 `memory/`，全部提交历史保留；外层是远黛（Python），状态见上一级 [../PROJECT_STATE.md](../PROJECT_STATE.md)。PI 的代码、SQL 和测试**未改动**，只调整了一处指向根目录工作流的链接、删除了 `memory/` 下与根目录完全相同的那份契约副本；本文件及各文档、验证报告里的“仓库根”均指 `memory/`。远黛 × PI 契约现只有一份，在 [../docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md](../docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md)。下方 correction-local.3 等检查点的分支/PR 描述是合并前的状态。
+>
+> **此前：按用户选择“说过‘不是’的，别换个说法再来”，纠正升为 correction-local.3：你说过“不是”（或拒绝过）的猜测，它换个说法、换一条新记录再猜一遍，也算同一件事——一字不差的自动认出，换了说法的由伙伴标一句“是一回事”（`correction.same`，只会让它更谨慎，永不删除）；新猜测标 `negated`、照样列出、不能再添依据；只有你撤回“不是”或之后自己确认才放开。每条经过多一个 `same_as`。**
 >
 > **此前：按用户选择“聊天里说‘不是’也算数”，纠正升为 correction-local.2：还没确认的猜测，你在聊天里的话也能否定它（标 `negated`、不再当依据、照样列出，不是拒绝、什么都不删）；它换个说法也躲不掉；不能再给它添依据；只有你后来的话撤回或你之后自己确认才放开。每条纠正多一个 `about_guess`。**
 >

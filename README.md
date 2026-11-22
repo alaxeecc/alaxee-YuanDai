@@ -5,7 +5,19 @@
 > 远黛是一个面向长期个人使用的、模型无关、记忆驱动、能够规划与执行任务的个人 AI 智能体。它既能与用户持续交流，也能在授权范围内研究问题、使用工具、完成任务并验证结果。
 
 **项目状态：P1 最小 Agent Runtime 已实现（Agent 循环 + 7 工具 + 记忆 + CLI，12 项测试通过）**  
-**建议 GitHub 仓库名：** `yuandai-agent`
+**仓库：** 本仓库同时包含远黛（根目录）和它的长期记忆模块 ALAXEE Personal Intelligence（[`memory/`](memory/README.md)）。见下方“仓库结构”。
+
+## 仓库结构
+
+2026-11-22 起，用户决定把两个项目放进同一个仓库，外层是远黛，记忆是其中一个模块，以便共享代码、测试和状态。
+
+| 位置 | 内容 | 语言 / 运行时 |
+|---|---|---|
+| 根目录：`yuandai/`、`tests/`、`docs/`、`config.yaml`、`requirements.txt` | 远黛 Agent | Python |
+| [`memory/`](memory/README.md) | ALAXEE Personal Intelligence：长期记忆的契约、本地数据库实现与验证。原 PI 仓库根目录完整迁入，保留全部提交历史 | Node.js 22 |
+| [`docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md`](docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md) | 远黛与 PI 的边界契约（唯一副本） | — |
+
+放在同一个仓库不等于职责合并：两者的数据所有权、数据库角色与 Schema、API 和生命周期仍按契约分开，远黛只通过 PI 的接口使用记忆。协作规则见根目录 [AGENTS.md](AGENTS.md) 和 [memory/AGENTS.md](memory/AGENTS.md)。
 
 ## 1. 项目定位
 
@@ -96,6 +108,20 @@
 - [开发路线图](docs/DEVELOPMENT_ROADMAP.md)
 - [质量与评估框架](docs/EVALUATION_FRAMEWORK.md)
 - [已确认方向与待研究问题](docs/DECISIONS_AND_OPEN_QUESTIONS.md)
+- [P1 技术设计](docs/P1_TECHNICAL_DESIGN.md)
+
+### 核心技术研究（原 Draft PR #1，设计草案，未实现）
+- [开源 Agent 架构研究](docs/research/OPEN_SOURCE_AGENT_RESEARCH.md)
+- [核心认知架构设计](docs/architecture/CORE_COGNITIVE_ARCHITECTURE.md)
+- [Agent Harness 与持续进化机制](docs/architecture/AGENT_HARNESS_AND_EVOLUTION.md)
+- [Agent 研究待办](docs/research/RESEARCH_BACKLOG.md)
+
+### 与长期记忆（PI）的关系
+- [远黛 × PI 边界契约](docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md)（0.1-draft，原 Draft PR #2）
+- [PI 仓库调查报告](docs/PI_INVESTIGATION_REPORT.md)（迁移前写成，仅供参考）
+- [ALAXEE Personal Intelligence](memory/README.md)
+
+### 协作与状态
 - [项目协作规则](AGENTS.md)
 - [项目状态](PROJECT_STATE.md)
 
@@ -104,8 +130,7 @@
 P1 已实现：Agent 核心循环、7 个工具、记忆系统、CLI 交互。详见 [P1 技术设计](docs/P1_TECHNICAL_DESIGN.md)。
 
 ```powershell
-# 1. 安装依赖（已装可跳过）
-cd C:\AData\Projects\YuanDai
+# 1. 安装依赖（已装可跳过）；在本仓库根目录运行
 python -m pip install -r requirements.txt
 
 # 2. 设置 API Key（DeepSeek 示例；其他 OpenAI 兼容服务改 config.yaml 的 base_url/model 即可）

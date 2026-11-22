@@ -1,13 +1,44 @@
 # Yuandai Agent — 项目协作规则
 
+本文件是整个仓库的共享规则，所有 AI 编码 Agent（Arena、Cline、Claude Code、Qwen Code 等）都必须遵循。
+
+## 仓库结构与规则范围
+
+2026-11-22 起，用户决定把远黛和 ALAXEE Personal Intelligence 放进同一个仓库：外层是远黛，记忆是其中一个模块。
+
+| 位置 | 内容 | 额外遵循 |
+|---|---|---|
+| 根目录（`yuandai/`、`tests/`、`docs/` 等） | 远黛 Agent，Python | 本文件 |
+| `memory/` | ALAXEE Personal Intelligence，Node.js 22。原 PI 仓库根目录完整迁入，保留全部历史 | 本文件 + [memory/AGENTS.md](memory/AGENTS.md)（以及 `memory/CLAUDE.md`） |
+| `docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md` | 远黛与 PI 的边界契约，唯一副本 | 按契约自身的变更流程修改 |
+
+- `memory/` 下文档、脚本和历史验证报告里说的“仓库根”“根目录”，都指 `memory/`；在 `memory/` 里运行命令时先进入该目录。
+- 安全、数据和权限规则：本文件与 `memory/AGENTS.md` 冲突时，**取更严格的一条**。流程规则（阶段、工作单元、交付格式）：各自目录内以该目录的 AGENTS.md 为准。
+- 同一仓库只用于共享信息，**不合并职责**：远黛与 PI 的数据所有权、数据库角色与 Schema、API、迁移和生命周期仍按契约分开；远黛不得绕过 PI 的接口直接读写 PI 的数据库、索引或数据文件。
+
+## 全仓共同规则
+
+- **分支与 PR：** 不直接向 `main` 提交或推送；使用功能分支和 Draft PR。Arena 会话若绑定固定分支，只在该分支工作，不创建、切换或重命名分支。未经用户明确授权，不把 Draft 转为 Ready、不合并 PR、不部署。
+- **GitHub Actions：** 不触发 Actions，不新增工作流。根目录 `.github/workflows/memory-postgrest-once.yml` 是 PI 的历史一次性工作流，已手动停用，且只对一个旧分支生效；不得重新启用或修改其触发条件。
+- **提交范围：** 用明确路径暂存；保护他人未提交和未跟踪的内容；禁止未经授权的破坏性 reset、清理、覆盖、强制推送或删除分支。
+- **秘密与大文件：** 不提交密码、API Key、Token、私钥、Cookie、认证头、`.env`，也不提交模型权重或 GGUF 等大文件。
+- **生产资源：** 未经用户对具体操作的明确授权，不创建或修改 Supabase 等生产项目、Schema、Auth、RLS、密钥、生产数据、DNS 或部署配置；任何费用都要先获批准。
+- **验证：** 只报告实际执行过的验证；未执行或失败必须如实说明，不得写成通过。
+
+## 运行时（用户 2026-11-22 更新）
+
+- 远黛使用 Python（依赖见 `requirements.txt`）；PI 使用 Node.js 22（各子目录有锁文件）。
+- **云端沙箱 / CI 环境：** 可以使用 Python 运行远黛的测试（`python -m pytest tests/`）；先确认解释器确实存在，虚拟环境放在仓库外或已忽略的目录。
+- **用户工作站：** 目前没有安装 Python，用户也不要求安装。在用户工作站上不调用 `python`、`python3`、`py`，不尝试通过 Microsoft Store 别名或自行安装；需要在本机运行远黛时，由用户另行决定。
+- 某项验证当前环境跑不了时，记录为“未验证”，不得伪称通过。
+
 ## 当前阶段
 
-项目处于 **立项与概念定义阶段**。默认任务是研究、讨论和完善文档，不直接进入程序实现。只有用户明确要求进入实现阶段后，才开始编写运行时代码。
+远黛已完成 **P1 最小 Agent Runtime**（Agent 循环、7 个工具、本地记忆、CLI），详见 `PROJECT_STATE.md`。新的实现工作仍需用户明确要求；研究和设计草案（`docs/research/`、`docs/architecture/CORE_COGNITIVE_ARCHITECTURE.md` 等）不自动构成实现授权。
 
 ## 项目边界
 
-- 本仓库只包含远黛（Yuandai Agent）项目。
-- ALAXEE Personal Intelligence 是独立系统；远黛通过未来定义的接口使用它，不将其仓库或职责直接并入本项目。
+- 根目录是远黛（Yuandai Agent）；`memory/` 是它的长期记忆模块 ALAXEE Personal Intelligence。两者在同一个仓库，但职责与数据边界按上文和契约分开。
 - 不修改 ALAXEE Start、Monitor 或其他独立项目。
 - 不把模型服务、虚拟形象或某个第三方 Agent 平台当作远黛本身。
 

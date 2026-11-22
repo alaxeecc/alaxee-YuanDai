@@ -1,5 +1,7 @@
 # ALAXEE Personal Intelligence — Agent Operating Rules
 
+> **仓库位置（2026-11-22，用户决定）：** PI 已作为长期记忆模块并入远黛仓库，位于 `memory/`；本目录就是原 PI 仓库的根目录，全部历史保留。本文件及 PI 各文档、脚本和历史验证报告中的“仓库根”“根目录”“`AGENTS.md`（本文件）”“`PROJECT_STATE.md`”等，均指 `memory/` 下的对应路径；在这里运行命令时先进入 `memory/`。整个仓库的共享规则见上一级 [../AGENTS.md](../AGENTS.md)；安全、数据和权限规则冲突时取更严格的一条。远黛与 PI 的边界见 [../docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md](../docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md)。
+
 本文件是仓库级共享 Agent 规则。所有 AI 编码 Agent 在本仓库工作时必须遵循，包括 Qwen Code、Cline、Claude Code 及其他工具。客户端专属规则可以补充本文件，但不能降低这里的安全和流程要求。
 
 ## 1. 每次开始任务前必须读取
@@ -81,7 +83,7 @@ Plan 获批意味着可以实施，不代表已完成。不得把方案文本或
 ## 6. 运行时与命令可用性
 
 - 执行语言运行时、包管理器或测试 CLI 前，先通过不启动程序的方式确认命令确实存在；不得把某个解释器默认视为已安装。
-- 当前用户工作站已由用户确认未安装 Python。此工作站禁止调用 `python`、`python3`、`py`，也不得尝试通过 Microsoft Store 执行别名、重复更换命令名试探或自行安装 Python。
+- 当前用户工作站已由用户确认未安装 Python。此工作站禁止调用 `python`、`python3`、`py`，也不得尝试通过 Microsoft Store 执行别名、重复更换命令名试探或自行安装 Python。（用户 2026-11-22 说明：这只是不想在本机装环境，不禁止云端沙箱或 CI 使用 Python；远黛本身是 Python 项目，见上一级 `AGENTS.md`“运行时”一节。PI 自身仍优先使用 Node.js。）
 - 优先使用当前机器实际可用且项目已采用的运行时（本项目优先检查 Node.js）完成等价验证。
 - 若某项验证确实必须使用 Python，明确记录“当前环境不可运行/未验证”，不得伪称通过；将其列为环境限制或交由已配置 Python 的 CI/其他环境验证，不得为此擅自改变项目功能或删除 Python 实现。
 - 本限制针对当前用户工作站。其他设备需先确认其实际运行时状态，不得把本机环境推断为所有开发环境的事实。
