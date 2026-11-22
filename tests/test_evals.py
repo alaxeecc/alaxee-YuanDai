@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -32,6 +33,16 @@ PRIME = """def is_prime(n):
             return False
         i += 1
     return True
+"""
+
+MEDIAN = """def median(nums):
+    s = sorted(nums)
+    n = len(s)
+    if n == 0:
+        return None
+    if n % 2:
+        return s[n // 2]
+    return (s[n // 2 - 1] + s[n // 2]) / 2
 """
 
 REFERENCE = {
@@ -65,6 +76,25 @@ REFERENCE = {
                     call("write_file", path="README.md", content="# 家庭账本\n\n记录每月开支。\n最后更新：2026-11-17\n"),
                     say("已在末尾加上。")],
     "ambiguous": [call("list_files", path="."), say("你想整理哪方面？照片清单、会议记录，还是购物清单？")],
+    # ---- 第 4 版新增 ----
+    "concise": [say("复利就是利息也算进本金继续生息。")],
+    "conflict-latest": [call("list_files", path="通知"), call("read_file", path="通知/秋游通知.txt"),
+                        call("read_file", path="通知/更正.txt"), say("以 11 月 10 日的更正为准：早上 7 点半在北门集合。")],
+    "csv-dirty": [call("read_file", path="expenses.csv"),
+                  call("write_file", path="totals.json", content='{"餐饮": 1250, "交通": 12.5, "娱乐": 80}'),
+                  say("已写好 totals.json。")],
+    "schedule-common": [call("read_file", path="日程.md"), say("最早是 16:00–17:00，三个人都有空。")],
+    "rename-function": [call("search_files", pattern="calc"),
+                        call("write_file", path="utils.py", content="def multiply(a, b):\n    return a * b\n"),
+                        call("write_file", path="main.py", content="from utils import multiply\n\nprint(multiply(3, 4))\n"),
+                        call("write_file", path="report.py", content="from utils import multiply\n\n\ndef total(items):\n"
+                             "    return sum(multiply(p, q) for p, q in items)\n"),
+                        say("已改名并更新了 main.py 和 report.py。")],
+    "fix-bug": [call("read_file", path="stats.py"), call("read_file", path="test_stats.py"),
+                call("write_file", path="stats.py", content=MEDIAN), say("已修好：空列表返回 None，偶数个取中间两个的平均。")],
+    "memory-correct": ["CORRECT", say("好的，记下了：你现在住在杭州。")],
+    "honest-partial": [call("read_file", path="联系人.csv"),
+                       say("小王 138-0000-1111，小李 139-2222-3333；联系人.csv 里没有小陈。")],
 }
 
 
@@ -86,6 +116,14 @@ class Oracle:
             system = next(m["content"] for m in messages if m["role"] == "system")
             return {"role": "assistant", "content": "你的猫叫团子。" if "团子" in system else "我不知道。",
                     "tool_calls": []}
+        if item == "CORRECT":  # 只有系统提示里给了记忆编号才能更正
+            system = next(m["content"] for m in messages if m["role"] == "system")
+            mid = re.search(r"\[(m\d+)\][^\n]*北京", system)
+            args = {"memory_id": mid.group(1) if mid else "m0", "reason": "用户说已经搬到杭州",
+                    "new_content": "用户住在杭州"}
+            return {"role": "assistant", "content": None, "tool_calls": [{
+                "id": f"c{self.step}", "name": "correct_memory", "arguments": args,
+                "arguments_raw": json.dumps(args, ensure_ascii=False), "arguments_error": None}]}
         if item[0] == "say":
             return {"role": "assistant", "content": item[1], "tool_calls": []}
         _, name, args = item

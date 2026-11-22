@@ -41,6 +41,7 @@ CHECK_TYPES = {
     "answer_contains", "answer_contains_any", "answer_not_contains", "max_tool_calls", "tool_used",
     "file_exists", "file_not_exists", "file_contains", "file_not_contains", "file_order",
     "file_unchanged", "python_check",
+    "answer_max_chars", "memory_active_contains", "memory_negated_contains",
 }
 
 
@@ -68,6 +69,8 @@ def lint_suite(data: dict) -> list[str]:
                 problems.append(f"{tid} 缺少 {key}")
         if not t.get("checks"):
             problems.append(f"{tid} 没有检查项")
+        if "held_out" in t and not isinstance(t["held_out"], bool):
+            problems.append(f"{tid} 的 held_out 只能是 true/false")
         for c in t.get("checks") or []:
             if not isinstance(c, dict) or len(c) != 1 or next(iter(c)) not in CHECK_TYPES:
                 problems.append(f"{tid} 有不认识的检查：{c}")
@@ -77,9 +80,10 @@ def lint_suite(data: dict) -> list[str]:
     return problems
 
 
-def runtime_fingerprint() -> str:
-    """远黛自身版本的指纹：提示词和检查员提示词变了，指纹就变，报告之间是否可比一目了然。"""
-    h = hashlib.sha256((SYSTEM_PROMPT + "\n" + REVIEW_PROMPT).encode("utf-8")).hexdigest()[:10]
+def runtime_fingerprint(guidance: list[str] | None = None) -> str:
+    """远黛自身版本的指纹：提示词、检查员提示词、工作心得变了，指纹就变，报告之间是否可比一目了然。"""
+    text = SYSTEM_PROMPT + "\n" + REVIEW_PROMPT + "\n" + "\n".join(guidance or [])
+    h = hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
     return f"{__version__}+{h}"
 
 
@@ -93,7 +97,7 @@ def _read(work: Path, rel: str) -> str | None:
 
 
 def grade(task: dict, work: Path, answer: str, tool_names: list[str], status: str,
-          original: dict[str, str], error: str = "") -> list[dict]:
+          original: dict[str, str], error: str = "", memories: list[Memory] | None = None) -> list[dict]:
     """返回每一项检查的结果 [{check, ok, detail}]。"""
     out = [{"check": "任务正常结束", "ok": status == COMPLETED,
             "detail": "" if status == COMPLETED else
@@ -150,6 +154,16 @@ def grade(task: dict, work: Path, answer: str, tool_names: list[str], status: st
         elif kind == "python_check":
             ok, detail = _python_check(work, arg)
             add("运行检查代码", ok, detail)
+        elif kind == "answer_max_chars":
+            n = len((answer or "").strip())
+            add(f"回答不超过 {arg} 字", 0 < n <= int(arg), empty or f"实际 {n} 字")
+        elif kind in ("memory_active_contains", "memory_negated_contains"):
+            want = "active" if kind == "memory_active_contains" else "negated"
+            pool = [m.content for m in memories or [] if m.status == want]
+            miss = [x for x in arg if not any(str(x) in c for c in pool)]
+            label = "有效记忆" if want == "active" else "已否定的记忆"
+            add(f"{label}里有 {'、'.join(map(str, arg))}", not miss,
+                f"没有：{'、'.join(map(str, miss))}（现在的{label}：{'；'.join(pool) or '无'}）")
     return out
 
 
@@ -176,7 +190,8 @@ def _default_llm(settings: Settings):
 
 def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], Any] | None = None,
              should_stop: Callable[[], bool] | None = None,
-             on_wait: Callable[[float, int, str], None] | None = None) -> dict:
+             on_wait: Callable[[float, int, str], None] | None = None,
+             guidance: list[str] | None = None) -> dict:
     tmp = Path(tempfile.mkdtemp(prefix="yuandai-eval-"))
     work, data = tmp / "work", tmp / "data"
     work.mkdir()
@@ -197,7 +212,7 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
     llm = (llm_factory or _default_llm)(s)
     if on_wait is not None and hasattr(llm, "on_wait"):
         llm.on_wait = on_wait
-    agent = Agent(s, llm, memory=memory)
+    agent = Agent(s, llm, memory=memory, guidance=list(guidance or []))
     agent.progress = lambda _l: None
     tools: list[str] = []
 
@@ -214,11 +229,12 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
         answer, status, error = "", "failed", f"远黛内部出错：{type(e).__name__}: {e}"
         model_calls, verify_calls, verification = 0, 0, None
     seconds = round(time.time() - t0, 1)
-    checks = grade(task, work, answer, tools, status, original, error)
+    checks = grade(task, work, answer, tools, status, original, error, memory.list_all())
     shutil.rmtree(tmp, ignore_errors=True)
     passed = all(c["ok"] for c in checks)
     return {
         "id": task["id"], "category": task["category"], "title": task["title"], "prompt": task["prompt"],
+        "held_out": bool(task.get("held_out")),
         "passed": passed, "checks": checks,
         # 模型调用出错（连不上、限流、Key 不对）：说明不了远黛的能力，单独统计
         "model_error": status != COMPLETED and (error or "").startswith(MODEL_ERROR_PREFIX), "answer": (answer or "")[:1500], "status": status,
@@ -273,10 +289,14 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
               llm_factory: Callable[[Settings], Any] | None = None,
               on_progress: Callable[[dict], None] | None = None,
               should_stop: Callable[[], bool] | None = None,
-              check_first: bool = False) -> dict:
+              check_first: bool = False, guidance: list[str] | None = None) -> dict:
     """check_first=True：先调用一次模型确认连得上，连不上就不开始（报告里 aborted 写明原因）。
-    评估中连续 2 个任务都是模型调用出错，也会停下并写明原因，不会把剩下的任务都白跑一遍。"""
+    评估中连续 2 个任务都是模型调用出错，也会停下并写明原因，不会把剩下的任务都白跑一遍。
+    guidance：评估时用的“工作心得”；None 表示用户现在生效的那一版（data/improve/active.json）。"""
     suite = suite or load_suite()
+    if guidance is None:
+        from .improve import GuidanceStore
+        guidance = GuidanceStore(settings.data_dir).active()["rules"]
     tasks = [t for t in suite["tasks"] if not ids or t["id"] in ids]
     stop = should_stop or (lambda: False)
     started = time.time()
@@ -286,7 +306,8 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
         "suite_version": suite["version"],
         "model": settings.model,
         "base_url_host": urlparse(settings.base_url).netloc or settings.base_url,
-        "runtime": runtime_fingerprint(),
+        "runtime": runtime_fingerprint(guidance),
+        "guidance": list(guidance),
         "verify": settings.verify,
         "results": [],
         "stopped": False,
@@ -304,7 +325,8 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
         if stop():
             report["stopped"] = True
             break
-        r = _run_with_progress(t, i, len(tasks), settings, llm_factory, stop, on_progress, report["results"])
+        r = _run_with_progress(t, i, len(tasks), settings, llm_factory, stop, on_progress, report["results"],
+                               guidance=guidance)
         report["results"].append(r)
         in_a_row = in_a_row + 1 if r["model_error"] else 0
         if in_a_row >= MAX_MODEL_ERRORS_IN_A_ROW and i + 1 < len(tasks):
@@ -318,7 +340,7 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
             if not r["model_error"] or stop():
                 continue
             again = _run_with_progress(by_id[r["id"]], k, len(tasks), settings, llm_factory, stop, on_progress,
-                                       report["results"], prefix="补做：")
+                                       report["results"], prefix="补做：", guidance=guidance)
             again["retried"] = True
             report["results"][k] = again
     report["finished"] = time.time()
@@ -328,7 +350,7 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
 
 
 def _run_with_progress(task: dict, i: int, total: int, settings: Settings, llm_factory, stop, on_progress,
-                       results: list[dict], prefix: str = "") -> dict:
+                       results: list[dict], prefix: str = "", guidance: list[str] | None = None) -> dict:
     title = prefix + task["title"]
 
     def tell(current: str) -> None:
@@ -339,7 +361,7 @@ def _run_with_progress(task: dict, i: int, total: int, settings: Settings, llm_f
         tell(f"{title}（{reason}，等 {round(seconds)} 秒后第 {attempt} 次重试）")
 
     tell(title)
-    return run_task(task, settings, llm_factory, should_stop=stop, on_wait=on_wait)
+    return run_task(task, settings, llm_factory, should_stop=stop, on_wait=on_wait, guidance=guidance)
 
 
 def suite_tasks_count(suite: dict, ids: list[str] | None) -> list[dict]:
@@ -378,7 +400,7 @@ def list_reports(data_dir: Path, limit: int = 20) -> list[dict]:
         except (OSError, json.JSONDecodeError):
             continue
         out.append({k: r.get(k) for k in ("id", "started", "finished", "model", "runtime", "suite_version",
-                                           "summary", "complete", "stopped", "verify", "aborted")})
+                                           "summary", "complete", "stopped", "verify", "aborted", "purpose")})
     return out
 
 

@@ -304,6 +304,11 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 #eval-results:not(:empty) { margin-top: 10px; }
 .eval-alert { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--danger); border-radius: 10px; color: var(--danger); white-space: pre-wrap; word-break: break-word; }
 .eval-answer { white-space: pre-wrap; word-break: break-word; }
+.improve-proposal { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 6px; }
+.improve-rules { margin: 4px 0; padding-left: 20px; }
+.improve-proposal .m-meta { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.improve-rules li.new { color: var(--ok); }
+.improve-rules li.gone { color: var(--danger); }
 .provider.add b { color: var(--accent); }
 .scan-row { margin: 0 0 10px; flex-wrap: wrap; }
 #delete-provider { margin-left: auto; }

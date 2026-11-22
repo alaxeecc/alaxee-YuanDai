@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 
 from . import config as cfg
 from . import evals
+from . import improve as imp
 from . import voice as vc
 from .agent import Agent, StepRecord
 from .extensions import Extensions
@@ -160,6 +161,8 @@ class AppState:
         self.eval_stop = threading.Event()
         self.eval_suite: Path | None = None      # 测试时可换成别的任务集
         self.eval_llm_factory = None             # 测试时可换成假模型；None 表示用当前设置的模型
+        self.improve_status: dict = {"running": False}
+        self.improve_stop = threading.Event()
         self.reload()
 
     def load(self) -> cfg.Settings:
@@ -389,6 +392,12 @@ def _eval_brief(r: dict) -> dict:
             # 没通过时把远黛的原话给用户看，才知道是答错了、说法不同，还是模型没认自己是远黛
             "answer": "" if r["passed"] or r.get("model_error") else (r.get("answer") or "")[:300],
             "retried": r.get("retried", False), "seconds": r["seconds"]}
+
+
+def _proposal_brief(p: dict) -> dict:
+    comp = p.get("comparison") or {}
+    return {k: p.get(k) for k in ("id", "created", "status", "message", "model", "suite_version", "from_version",
+                                  "diagnosis", "changes")} | {"summary": comp.get("summary")}
 
 
 def _friendly_error(e: Exception) -> str:
@@ -1005,6 +1014,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         with st.lock:
             if st.eval_status.get("running"):
                 raise HTTPException(409, "评估已经在进行")
+            if st.improve_status.get("running"):
+                raise HTTPException(409, "自我改进正在进行（它会自己跑评估），等它结束再评估")
             try:
                 suite = evals.load_suite(st.eval_suite)
             except Exception as e:  # noqa: BLE001 — 任务集缺失或写错：给出明确提示，不报 500
@@ -1048,6 +1059,96 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if report is None:
             raise HTTPException(404, "找不到这份评估报告")
         return report
+
+    # ---------- 自我改进（工作心得：提出 → 对比 → 用户批准 → 生效，可撤回） ----------
+
+    def guidance_store() -> imp.GuidanceStore:
+        return imp.GuidanceStore(st.settings.data_dir)
+
+    @app.get("/api/improve")
+    def improve_overview():
+        store = guidance_store()
+        return {"active": store.active(), "versions": store.versions(), "history": store.history(),
+                "proposals": [_proposal_brief(p) | ({"status": "failed", "message": "上次没做完就中断了（比如程序被关掉）"}
+                                                    if p.get("status") == "running" and not st.improve_status.get("running")
+                                                    else {}) for p in store.proposals()],
+                "status": st.improve_status}
+
+    @app.post("/api/improve/run")
+    def improve_run():
+        with st.lock:
+            if st.improve_status.get("running"):
+                raise HTTPException(409, "自我改进已经在进行")
+            if st.eval_status.get("running"):
+                raise HTTPException(409, "能力评估正在进行，等它结束再开始自我改进")
+            try:
+                suite = evals.load_suite(st.eval_suite)
+            except Exception as e:  # noqa: BLE001
+                raise HTTPException(400, f"评估任务集读不出来：{e}") from e
+            st.improve_stop.clear()
+            st.improve_status = {"running": True, "step": 0, "phase": "准备", "index": 0, "total": 0,
+                                 "current": "", "proposal_id": "", "error": ""}
+        settings = st.settings
+        factory = st.eval_llm_factory
+        store = guidance_store()
+
+        def progress(p: dict) -> None:
+            st.improve_status.update(p)
+
+        def run() -> None:
+            try:
+                result = imp.run_cycle(settings, suite, store, evals.SYSTEM_PROMPT, llm_factory=factory,
+                                       on_progress=progress, should_stop=st.improve_stop.is_set)
+                st.improve_status.update(proposal_id=result["id"], result=result["status"],
+                                         message=result.get("message", ""), phase="完成")
+            except Exception as e:  # noqa: BLE001
+                st.improve_status["error"] = f"{type(e).__name__}: {e}"
+            finally:
+                st.improve_status["running"] = False
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True}
+
+    @app.post("/api/improve/stop")
+    def improve_stop():
+        st.improve_stop.set()
+        return {"ok": True}
+
+    @app.get("/api/improve/proposals/{pid}")
+    def improve_proposal(pid: str):
+        p = guidance_store().proposal(pid)
+        if p is None:
+            raise HTTPException(404, "找不到这个改进提议")
+        return p
+
+    @app.post("/api/improve/proposals/{pid}/approve")
+    def improve_approve(pid: str):
+        try:
+            return {"ok": True, "active": guidance_store().approve(pid)}
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+
+    class RejectBody(BaseModel):
+        reason: str = ""
+
+    @app.post("/api/improve/proposals/{pid}/reject")
+    def improve_reject(pid: str, body: RejectBody | None = None):
+        try:
+            guidance_store().reject(pid, (body.reason if body else "")[:300])
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+        return {"ok": True}
+
+    @app.post("/api/improve/rollback")
+    def improve_rollback():
+        try:
+            return {"ok": True, "active": guidance_store().rollback()}
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
 
     # ---------- 扩展：技能 + 外部服务（MCP） ----------
 

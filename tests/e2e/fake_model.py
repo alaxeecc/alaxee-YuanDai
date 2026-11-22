@@ -81,6 +81,13 @@ class Handler(BaseHTTPRequestHandler):
                       "evidence": "我家的狗叫旺财"}] if "我家的狗叫旺财" in recent else []
             msg = {"role": "assistant", "content": json.dumps({"memories": found, "corrections": []},
                                                               ensure_ascii=False)}
+        elif msgs[0]["role"] == "user" and text.startswith("你是远黛的改进顾问"):
+            # 自我改进：提出一条通用的心得（不含任何任务答案）
+            msg = {"role": "assistant", "content": json.dumps({
+                "diagnosis": "简单的知识问题没有直接给出答案。", "changes": "加了一条：简单问题直接给出答案。",
+                "rules": ["简单的知识问题直接给出答案和单位，不要复述问题。"]}, ensure_ascii=False)}
+        elif "## 工作心得" in msgs[0]["content"] and "公里" in text and last["role"] == "user":
+            msg = {"role": "assistant", "content": "1 公里等于 1000 米。"}   # 采用心得后这题能做对
         elif text.startswith("记住：") and last["role"] == "user":
             msg = self._call("remember", {"content": "用户" + text[3:].lstrip("我"), "kind": "fact",
                                           "said_by_user": True, "evidence": text[3:]})

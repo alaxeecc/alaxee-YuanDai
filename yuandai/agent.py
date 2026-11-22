@@ -102,6 +102,7 @@ class Agent:
         memory: MemoryService | None = None,
         extensions=None,
         tasks: TaskStore | None = None,
+        guidance: list[str] | None = None,
     ):
         self.settings = settings
         self.llm = llm
@@ -115,6 +116,8 @@ class Agent:
         if hasattr(self.memory, "add_checked"):
             register_memory_tools(self.tools, self.memory)
         self._history: list[dict] = []
+        # 工作心得：经用户批准的自我改进（improve.py）；None 表示读 data/improve/active.json 里生效的那一版
+        self._guidance = guidance
         self.progress: Callable[[str], None] = print_step  # 进度输出，网页界面里换成不打印
 
     # ---------- 对外 ----------
@@ -128,6 +131,15 @@ class Agent:
         """开始新对话：清空会话上下文（长期记忆不受影响）。"""
         self._history.clear()
         self.session_id = new_task_id().replace("t", "s", 1)
+
+    def guidance(self) -> list[str]:
+        if self._guidance is not None:
+            return self._guidance
+        from .improve import GuidanceStore
+        try:
+            return GuidanceStore(self.settings.data_dir).active()["rules"]
+        except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
+            return []
 
     def memory_prompt(self, query: str) -> tuple[str, list[Memory]]:
         """系统提示里的长期记忆一节，以及放进去的记忆。"""
@@ -145,6 +157,9 @@ class Agent:
             today=time.strftime("%Y-%m-%d"),
             working_dir=str(self.settings.working_dir),
         )
+        rules = self.guidance()
+        if rules:
+            system += "\n\n## 工作心得（从以往任务中总结、经用户批准）\n" + "\n".join(f"- {r}" for r in rules)
         if self.extensions is not None:
             extra = self.extensions.prompt()
             if extra:

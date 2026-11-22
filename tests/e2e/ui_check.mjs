@@ -278,6 +278,26 @@ async function run(viewport, label, full) {
       expect(await visible("#eval-run"), "评估结束后“开始评估”按钮没回来");
     });
 
+    await step("任务页：自我改进 → 对比 → 采用 → 撤回", async () => {
+      expect(await visible("#improve-run"), "没有“让远黛自我改进”按钮");
+      await page.click("#improve-run");
+      await waitFor(async () => (await text("#improve-proposal")).includes("等你决定"), 120000,
+        "自我改进没有做完：" + (await text("#improve-progress")) + " " + (await text("#improve-proposal")));
+      const card = await text("#improve-proposal");
+      expect(card.includes("建议采用") && card.includes("变好：单位换算"), "对比结果不对：" + card.slice(0, 300));
+      expect(card.includes("【新】简单的知识问题"), "没有显示新的心得：" + card.slice(0, 300));
+      expect(await visible("#improve-run"), "做完后按钮没回来");
+      await waitFor(async () => (await text("#eval-history")).includes("自我改进·改进后"), 5000, "评估历史里没有“改进后”的报告");
+      await page.evaluate(() => [...document.querySelectorAll("#improve-proposal button")].find((b) => b.textContent === "采用").click());
+      await waitFor(async () => (await text("#improve-active")).includes("第 1 版"), 5000, "采用后没有显示生效的心得");
+      expect((await text("#improve-proposal")).includes("已采用"), "提议状态没变成“已采用”");
+      const sys = await page.evaluate(async () => (await (await fetch("/api/improve")).json()).active.rules);
+      expect(sys.length === 1, "后台生效的心得不对：" + JSON.stringify(sys));
+      await page.evaluate(() => [...document.querySelectorAll("#improve-active button")].find((b) => b.textContent === "撤回到上一版").click());
+      await waitFor(async () => (await text("#improve-active")).includes("现在没有工作心得"), 5000, "撤回后还显示旧心得");
+      expect((await text("#improve-proposal")).includes("采用过，现在没在用"), "撤回后提议还显示“已采用”");
+    });
+
     await step("任务页：模型连不上时评估不开始，并醒目地说明原因", async () => {
       const sw = (model) => page.evaluate(async (m) => (await fetch("/api/switch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: m }) })).ok, model);
       expect(await sw("bad-key-model"), "切换到测试模型失败");
