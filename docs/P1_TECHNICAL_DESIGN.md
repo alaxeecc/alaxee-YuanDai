@@ -1,0 +1,113 @@
+# P1 技术设计说明（Yuandai Agent Runtime v0.1）
+
+> 本文档对应 docs/DEVELOPMENT_ROADMAP.md 的 P1 阶段实施结果，
+> 并回答 docs/DECISIONS_AND_OPEN_QUESTIONS.md 中部分待研究问题（标注【已决策】）。
+
+## 1. 技术选型【已决策】
+
+| 项目 | 选择 | 理由 |
+|---|---|---|
+| 语言 | **Python 3.10+**（本机 3.14） | AI 生态最全；用户机器已装 |
+| HTTP | `httpx` | 现代、同步即可（P1 不需要异步） |
+| CLI | `rich` + 原生 `input()` | 轻量，无重型终端框架依赖 |
+| 模型接口 | **OpenAI Chat Completions 兼容** | 一个客户端覆盖 DeepSeek / OpenAI / 通义 / Moonshot / Ollama / vLLM，实现"模型无关"（已确认方向 #5） |
+| 状态/记忆存储 | **JSONL 文件**（`data/memory/`） | P1 零依赖、可审查、可手工编辑；`MemoryService` 协议已抽象，P3 可整体替换为 ALAXEE Personal Intelligence |
+| 配置 | `config.yaml` + 环境变量（API Key） | Key 不落盘 |
+| 测试 | `pytest` + `MockLLM` | 不花 token 验证循环逻辑 |
+
+**不预设的部分**（保持后续可换）：向量数据库、MCP、沙箱、语音、形象 —— 均未引入。
+
+## 2. 代码结构
+
+```
+yuandai/
+  config.py    配置加载（config.yaml + 环境变量）
+  models.py    模型适配层
+               OpenAICompatibleClient — 任何 OpenAI 兼容端点
+               MockLLM                — 测试用脚本回放
+  tools.py     工具注册表 ToolRegistry
+               read_file / write_file / list_files / search_files
+               run_command / web_search / web_fetch
+  memory.py    MemoryService 协议 + FileMemoryService（P1 实现）
+               Memory 数据结构（内容/标签/来源/时间戳/id）
+  agent.py     Agent 核心循环（P1 主体）
+  cli.py       命令行交互入口（python -m yuandai）
+tests/
+  test_p1.py   12 个单元/集成测试
+config.yaml    运行配置（模型、预算、权限、搜索）
+```
+
+## 3. Agent 循环设计（对应"动态工作流"方向）
+
+```
+用户输入
+  │
+  ├─ 记忆检索：关键词匹配长期记忆 → 注入本轮 user 消息
+  │
+  ├─ 组装 messages：system 人格 + 最近 12 轮会话 + 当前输入
+  │
+  └─ 循环（最多 max_steps 次模型调用）：
+       模型响应
+       ├─ 有 tool_calls → 记录思考 → 逐个执行工具
+       │    工具结果（含错误）以 role=tool 回传 → 下一轮
+       └─ 无 tool_calls → 最终回答，结束
+```
+
+关键设计决策：
+
+1. **动态而非固定流程**：每轮由模型基于观察决定"调哪个工具 / 换路线 / 直接回答"，
+   代码里没有任何"必须走五步"的硬流程（对应 COGNITION_AND_WORKFLOW.md 的自适应工作流）。
+2. **工具失败回传给模型**：工具异常不崩溃，错误文本作为观察回传，由模型决定恢复策略
+   （换参数 / 换工具 / 如实告知用户）。
+3. **运行预算**：max_steps（模型调用次数）、tool_output_limit（结果截断）、
+   tool_timeout（命令超时）三重护栏，防止无限循环烧 token【已决策：P1 用固定上限，
+   动态预算 P4 再做】。
+4. **证据优先**：system prompt 要求结论可追溯到工具结果/来源；回答"完成"前
+   要求用工具验证产物（写文件后回读等）。
+5. **上下文管理**：会话只保留最近 12 轮；工具输出超限截断 —— 两个最常见的
+   "上下文塞爆"死因在 P1 就被堵住。
+6. **权限最小化**：文件工具路径解析后校验必须落在 working_dir 内（写操作强制，
+   读操作可放宽）；shell 可用配置关闭。
+
+## 4. 记忆设计（P1 → P3 的桥）
+
+```
+MemoryService（协议）
+  ├─ FileMemoryService   ← P1 实现：JSONL + 关键词 bigram 检索
+  └─ ALAXEE Memory API   ← P3 实现：同一接口，Agent 代码零改动
+```
+
+- 记忆条目 = 内容 + 标签 + 来源（user_confirmed / agent_inferred / system）+ 时间戳 + id。
+- **写入走"提案-确认"**：CLI `/remember` 由用户明确触发；P2+ 由模型提出、用户确认。
+- **检索**：中文二元组 + 英文整词切分 → 关键词重叠打分（P1 够用；P3 换向量检索）。
+- **对话日志** `chat_history.jsonl` 全量留存，为 P3 的记忆挖掘留原始数据。
+- 每条记忆可 `/forget <id>` 删除 —— 满足"可撤回、可追溯"原则。
+
+## 5. 工具集（P1 的 7 个工具）
+
+| 工具 | 能力 | 权限 |
+|---|---|---|
+| read_file | 读文件（带行号） | 工作区内 |
+| write_file | 写/覆盖文件 | 工作区内 |
+| list_files | 目录树 | 工作区内 |
+| search_files | 全文搜索 | 工作区内 |
+| run_command | 系统命令（PowerShell/Python） | 可配置关闭 |
+| web_search | DuckDuckGo（默认）/ Tavily | 网络 |
+| web_fetch | 抓网页正文 | 网络 |
+
+新工具 = 一个函数 + 一段 JSON Schema + 一次 `_add()`，注册表模式，
+对应 P5 的 Skill 扩展方向（P5 会把它升级为文件规范的 Skill 包）。
+
+## 6. 已知限制与下一步
+
+| 限制 | 计划 |
+|---|---|
+| 记忆检索是关键词匹配，语义相似度弱 | P3 换向量检索 + ALAXEE 接入 |
+| 无任务持久化，中断后不能恢复 | P4：执行轨迹落盘 + 恢复 |
+| 无独立评估器，"完成"仍依赖模型自检 + 工具验证 | P4 |
+| 会话上下文靠滑动窗口，长对话会丢早期信息 | P3：摘要压缩 |
+| CLI 交互，无 GUI / 语音 | P6 |
+| web_search 用 DuckDuckGo HTML 接口，稳定性一般 | 可用 Tavily（填 key）或 P2 换接口 |
+
+**P2 首要任务**：任务分类（简单问答/信息查证/多步任务/产物生成）→ 不同分支
+的提示词与验证标准；并把 P1 评估任务集（10-20 个真实日常任务）跑起来记录成功率。

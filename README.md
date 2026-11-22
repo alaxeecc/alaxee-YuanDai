@@ -4,7 +4,7 @@
 >
 > 远黛是一个面向长期个人使用的、模型无关、记忆驱动、能够规划与执行任务的个人 AI 智能体。它既能与用户持续交流，也能在授权范围内研究问题、使用工具、完成任务并验证结果。
 
-**项目状态：立项与概念定义阶段（仅文档，尚未进入技术实现）**  
+**项目状态：P1 最小 Agent Runtime 已实现（Agent 循环 + 7 工具 + 记忆 + CLI，12 项测试通过）**  
 **建议 GitHub 仓库名：** `yuandai-agent`
 
 ## 1. 项目定位
@@ -99,6 +99,22 @@
 - [项目协作规则](AGENTS.md)
 - [项目状态](PROJECT_STATE.md)
 
-## 9. 当前状态
+## 9. 当前状态与快速开始
 
-本仓库材料目前属于立项草案。目标是先保留已讨论的愿景、框架和边界，再通过独立的研究与设计工作确定实现细节。**文档中的概念方案不自动构成技术决策或实现授权。**
+P1 已实现：Agent 核心循环、7 个工具、记忆系统、CLI 交互。详见 [P1 技术设计](docs/P1_TECHNICAL_DESIGN.md)。
+
+```powershell
+# 1. 安装依赖（已装可跳过）
+cd C:\AData\Projects\YuanDai
+python -m pip install -r requirements.txt
+
+# 2. 设置 API Key（DeepSeek 示例；其他 OpenAI 兼容服务改 config.yaml 的 base_url/model 即可）
+$env:YUANDAI_API_KEY = "sk-你的key"
+
+# 3. 启动远黛
+python -m yuandai
+```
+
+CLI 指令：`/help` 查看全部指令；`/remember <内容>` 存记忆；`/memories` 查记忆；`/forget <id>` 删记忆。
+
+**P1 前，文档中的概念方案不自动构成技术决策或实现授权。**
