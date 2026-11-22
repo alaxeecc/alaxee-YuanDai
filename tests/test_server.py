@@ -291,3 +291,19 @@ def test_hidden_attribute_really_hides():
     """网页里带 hidden 的元素（例如“版本过期”提示）必须真的看不见：样式表要有全局规则。"""
     css = (Path(__file__).resolve().parent.parent / "yuandai" / "webui" / "style.css").read_text(encoding="utf-8")
     assert "[hidden] { display: none !important; }" in css
+
+
+def test_session_survives_restart(env):
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    st.agent.llm = MockLLM([{"role": "assistant", "content": "记住了", "tool_calls": []}])
+    with c.stream("POST", "/api/chat", json={"message": "第一句"}) as r:
+        list(r.iter_lines())
+    # 模拟“立即重启”：新进程从 data/session.json 恢复当前对话
+    st2 = AppState(config_path=st.config_path, env_path=st.env_path, local_path=st.local_path, environ={})
+    assert [m["content"] for m in st2.agent.history] == ["第一句", "记住了"]
+    assert c.post("/api/reset", json={}).json()["ok"] is True
+    st3 = AppState(config_path=st.config_path, env_path=st.env_path, local_path=st.local_path, environ={})
+    assert st3.agent.history == []
+    for s in (st2, st3):
+        s.extensions.close()

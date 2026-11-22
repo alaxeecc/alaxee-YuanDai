@@ -211,6 +211,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .badge.neg { border-color: var(--danger); color: var(--danger); }
 .badge.ok { border-color: var(--accent); color: var(--accent); }
 .badge.warn { border-color: var(--warn); color: var(--warn); }
+.goto-ext { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
 .ext-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
 .card textarea.mono { width: 100%; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 13px; resize: vertical; margin-top: 10px; }
 .tool-names { color: var(--muted); font-size: 12px; margin-top: 4px; word-break: break-word; }

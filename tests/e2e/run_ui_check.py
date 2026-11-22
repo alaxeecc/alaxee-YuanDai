@@ -1,0 +1,108 @@
+"""网页界面自检：像用户一样把每个页面、每个主要按钮走一遍，检查屏幕上实际看到的东西。
+
+用法（开发者，每次推送前运行）：
+    cd tests/e2e && npm install          # 第一次：安装无头浏览器
+    python tests/e2e/run_ui_check.py      # 在项目根目录运行
+
+做法：把程序复制到临时目录（不碰你的 data/ 和 .env），用假模型服务和测试用 MCP 服务，
+通过 launch.py 真实启动远黛，再用无头浏览器按 ui_check.mjs 里的步骤操作。
+截图保存在临时目录的 shots/ 下，路径会打印出来。
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def wait_http(url: str, seconds: float = 60) -> bool:
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            with urllib.request.urlopen(url, timeout=1) as r:
+                if r.status == 200:
+                    return True
+        except Exception:  # noqa: BLE001
+            time.sleep(0.2)
+    return False
+
+
+def main() -> int:
+    venv_py = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if not venv_py.exists():
+        print("请先双击启动一次远黛（或运行 python launch.py），建好 .venv 再自检。")
+        return 2
+    if not (HERE / "node_modules").exists():
+        print("请先在 tests/e2e 目录运行 npm install")
+        return 2
+
+    tmp = Path(tempfile.mkdtemp(prefix="yuandai-ui-"))
+    app = tmp / "app"
+    app.mkdir()
+    for name in ("yuandai", "skills"):
+        shutil.copytree(ROOT / name, app / name, ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("launch.py", "config.yaml", "requirements.txt"):
+        shutil.copy2(ROOT / name, app / name)
+    (app / "hello.txt").write_text("远黛你好", encoding="utf-8")
+    try:
+        (app / ".venv").symlink_to(ROOT / ".venv", target_is_directory=True)
+    except OSError:
+        print("无法创建 .venv 链接（Windows 上需要开发者模式）")
+        return 2
+
+    model_port, ui_port = free_port(), free_port()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("YUANDAI_")}
+    procs = []
+    try:
+        procs.append(subprocess.Popen([sys.executable, str(HERE / "fake_model.py"), str(model_port)]))
+        log = open(tmp / "yuandai.log", "w", encoding="utf-8")
+        procs.append(subprocess.Popen([sys.executable, "launch.py", "--no-browser", "--port", str(ui_port)],
+                                      cwd=app, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                      start_new_session=os.name != "nt"))
+        if not wait_http(f"http://127.0.0.1:{ui_port}/api/ping") or not wait_http(
+                f"http://127.0.0.1:{model_port}/v1/models"):
+            print("远黛或假模型服务没有启动，日志：", tmp / "yuandai.log")
+            return 1
+        node_env = {**os.environ,
+                    "BASE": f"http://127.0.0.1:{ui_port}",
+                    "MODEL_BASE": f"http://127.0.0.1:{model_port}/v1",
+                    "APP_DIR": str(app),
+                    "PY": str(venv_py),
+                    "DEMO_MCP": str(ROOT / "tests" / "fixtures" / "mcp_demo_server.py"),
+                    "SHOTS": str(tmp / "shots")}
+        code = subprocess.call(["node", str(HERE / "ui_check.mjs")], env=node_env, cwd=HERE)
+        print(f"截图：{tmp / 'shots'}    远黛日志：{tmp / 'yuandai.log'}")
+        return code
+    finally:
+        for p in procs:
+            if os.name != "nt":
+                try:
+                    os.killpg(p.pid, 15)      # launch.py 和它启动的远黛一起结束
+                except (ProcessLookupError, PermissionError):
+                    p.terminate()
+            else:
+                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+        for p in procs:
+            try:
+                p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

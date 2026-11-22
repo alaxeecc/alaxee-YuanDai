@@ -152,12 +152,38 @@ class AppState:
             self.extensions = Extensions(settings.data_dir, env_path=self.env_path, environ=self.environ,
                                          builtin_skills=self.builtin_skills)
             self.extensions.start(wait=False)
-        history = self.agent.history if self.agent else []
+        # 当前对话：改设置时沿用内存里的；刚启动（包括“立即重启”）时从 data/session.json 恢复
+        history = self.agent.history if self.agent else self._load_session(settings)
         self.agent = Agent(settings, OpenAICompatibleClient(settings), memory=self.memory,
                            extensions=self.extensions)
         self.agent._history.extend(history)
         self.agent.progress = lambda _line: None
         self.settings = settings
+
+    @staticmethod
+    def _session_file(settings: cfg.Settings) -> Path:
+        return settings.data_dir / "session.json"
+
+    def _load_session(self, settings: cfg.Settings) -> list[dict]:
+        try:
+            data = json.loads(self._session_file(settings).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        if not isinstance(data, list):
+            return []
+        return [m for m in data if isinstance(m, dict) and m.get("role") in ("user", "assistant")
+                and isinstance(m.get("content"), str)][-40:]
+
+    def save_session(self) -> None:
+        """保存当前对话，重启后还能接着聊。"""
+        path = self._session_file(self.settings)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.agent.history[-40:], ensure_ascii=False), encoding="utf-8")
+            tmp.replace(path)
+        except OSError:
+            pass
 
     def env_values(self) -> dict[str, str]:
         env = cfg.read_env_file(self.env_path)
@@ -527,6 +553,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if st.busy:
             raise HTTPException(409, "远黛正在回答，先停止再开新对话")
         st.agent.reset()
+        st.save_session()
         return {"ok": True}
 
     @app.post("/api/stop")
@@ -558,6 +585,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             except Exception as e:  # noqa: BLE001
                 q.put({"type": "done", "ok": False, "answer": "", "error": f"{type(e).__name__}: {e}"})
             finally:
+                st.save_session()
                 st.busy = False
                 q.put(None)
 

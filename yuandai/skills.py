@@ -224,7 +224,7 @@ def register_skill_tools(registry, library: SkillLibrary) -> None:
             s = library.save_new(name, description, instructions)
         except ValueError as e:
             return f"错误：{e}"
-        return (f"已保存新技能 {s.name}，状态是“待确认”：用户在远黛界面的“扩展”页启用后才会生效。"
+        return (f"已保存新技能 {s.name}，状态是“待确认”：用户在远黛界面的“技能与服务”页启用后才会生效。"
                 f"请告诉用户这个技能做什么，并提醒他去确认。文件位置：{s.skill_md}")
 
     registry.register(Tool(

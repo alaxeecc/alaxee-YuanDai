@@ -144,10 +144,10 @@ P1 已实现：Agent 核心循环、7 个工具、记忆系统、技能（Agent 
 - 网页只允许本机访问，并拒绝其他网站发起的请求。
 - “记忆”页可以添加记忆，也可以“否定”不再适用的记忆（不删除，原文和原因保留，可撤回）。
 
-### 技能和外部服务（“扩展”页）
+### 技能和外部服务（“技能与服务”页）
 
-- **技能**：把技能文件夹（里面有 `SKILL.md`）放进 `data/skills/`（“扩展”页点“打开技能文件夹”），点“刷新”即可。格式是开放的 Agent Skills 标准，为 Claude、Codex 写的技能大多能直接用。写法见 [skills/README.md](skills/README.md)。远黛自己写的技能要你点“启用”才生效。
-- **外部服务（MCP）**：在 MCP 服务的说明页复制配置（以 `{"mcpServers":` 开头），粘贴到“扩展”页，点“保存并连接”。用 `npx` 启动的服务需要先装 [Node.js](https://nodejs.org/)，用 `uvx` 的需要先装 [uv](https://docs.astral.sh/uv/)。Key 可以写成 `${变量名}`，从 `.env` 读取。配置存在 `data/mcp.json`。
+- **技能**：把技能文件夹（里面有 `SKILL.md`）放进 `data/skills/`（“技能与服务”页点“打开技能文件夹”），点“刷新”即可。格式是开放的 Agent Skills 标准，为 Claude、Codex 写的技能大多能直接用。写法见 [skills/README.md](skills/README.md)。远黛自己写的技能要你点“启用”才生效。
+- **外部服务（MCP）**：在 MCP 服务的说明页复制配置（以 `{"mcpServers":` 开头），粘贴到“技能与服务”页，点“保存并连接”。用 `npx` 启动的服务需要先装 [Node.js](https://nodejs.org/)，用 `uvx` 的需要先装 [uv](https://docs.astral.sh/uv/)。Key 可以写成 `${变量名}`，从 `.env` 读取。配置存在 `data/mcp.json`。
 - 两者与模型无关：换模型不用重新设置。注意：外部服务能做什么由服务本身决定，只接你信任的服务。
 
 ### 其他方式（开发者）
@@ -157,6 +157,7 @@ python -m pip install -r requirements-dev.txt
 python -m yuandai              # 网页界面
 python -m yuandai --cli        # 命令行界面（/help 查看指令）
 python -m pytest -q tests      # 自测，不需要 Key、不联网
+python tests/e2e/run_ui_check.py  # 网页界面自检（先在 tests/e2e 运行 npm install）
 ```
 
 也可以直接编辑 `config.yaml`（里面有云端与本机模型的写法示例）；网页里保存的设置会覆盖其中的同名项。

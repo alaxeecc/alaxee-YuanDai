@@ -567,10 +567,13 @@ async function loadHistory() {
 }
 
 // ================================================================ 记忆
+let memoryReq = 0;
 async function loadMemories() {
   const list = $("#memory-list");
+  const my = ++memoryReq;            // 连续刷新时只显示最后一次的结果，避免重复
   try {
     const r = await api("/api/memories");
+    if (my !== memoryReq) return;
     const showNeg = $("#show-negated").checked;
     const items = r.memories.filter((m) => showNeg || m.status === "active");
     list.innerHTML = "";
@@ -689,6 +692,7 @@ function renderExtensions(info) {
 }
 
 $("#refresh-ext").addEventListener("click", () => loadExtensions(false));
+$("#goto-ext").addEventListener("click", () => showView("ext"));
 $("#open-skills").addEventListener("click", async () => {
   try {
     const r = await api("/api/skills-folder", {});

@@ -42,3 +42,6 @@ __pycache__/
 .env
 # Agent runtime data at the root only; memory/data/ is tracked PI history.
 /data/
+
+# 网页界面自检（tests/e2e）的浏览器依赖
+tests/e2e/node_modules/

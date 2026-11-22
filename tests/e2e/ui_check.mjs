@@ -1,0 +1,244 @@
+// 网页界面自检：由 run_ui_check.py 启动，按用户操作顺序检查“屏幕上实际看到的”东西。
+// 每一步之后都检查通用问题：脚本报错、控制台错误、带 hidden 却仍显示的元素、横向溢出、空白的列表项。
+import fs from "node:fs";
+import path from "node:path";
+import puppeteer from "puppeteer-core";
+
+const { BASE, MODEL_BASE, APP_DIR, PY, DEMO_MCP, SHOTS } = process.env;
+fs.mkdirSync(SHOTS, { recursive: true });
+
+async function launchBrowser() {
+  if (process.env.CHROME_PATH) {
+    return puppeteer.launch({ executablePath: process.env.CHROME_PATH, headless: true });
+  }
+  const chromium = (await import("@sparticuz/chromium")).default;
+  return puppeteer.launch({ args: chromium.args, executablePath: await chromium.executablePath(), headless: true });
+}
+
+const results = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let page, errors = [], shotNo = 0, viewportName = "";
+
+function record(name, ok, detail = "") {
+  results.push({ name: `[${viewportName}] ${name}`, ok, detail });
+  console.log(`${ok ? "✓" : "✗"} [${viewportName}] ${name}${detail ? " — " + detail : ""}`);
+}
+async function step(name, fn) {
+  try { await fn(); await invariants(name); }
+  catch (e) { record(name, false, String(e.message || e).split("\n")[0]); await shot("FAIL-" + name); }
+}
+async function shot(name) {
+  shotNo += 1;
+  await page.screenshot({ path: path.join(SHOTS, `${String(shotNo).padStart(2, "0")}-${viewportName}-${name}.png`), fullPage: true }).catch(() => {});
+}
+const visible = (sel) => page.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden"; }).catch(() => false);
+const text = (sel) => page.$eval(sel, (e) => e.textContent.trim()).catch(() => "");
+function expect(cond, msg) { if (!cond) throw new Error(msg); }
+async function waitFor(fn, ms = 10000, msg = "等待超时") {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (await fn()) return; await sleep(150); }
+  throw new Error(msg);
+}
+
+// 每一步之后的通用检查
+async function invariants(name) {
+  const leaks = await page.$$eval("[hidden]", (xs) => xs.filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.id || e.className));
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  const blanks = await page.$$eval(".model-item, .memory .m-content", (xs) => xs.filter((e) => e.getBoundingClientRect().height > 0 && !e.textContent.trim()).length);
+  const errs = errors.splice(0);
+  const problems = [];
+  if (leaks.length) problems.push("应隐藏却显示：" + leaks.join(","));
+  if (overflow > 1) problems.push(`页面横向溢出 ${overflow}px`);
+  if (blanks) problems.push(`${blanks} 个空白列表项`);
+  if (errs.length) problems.push("脚本/控制台错误：" + errs.join(" | "));
+  record(name, problems.length === 0, problems.join("；"));
+  await shot(name);
+}
+
+async function nav(view) {
+  await page.click(`.nav[data-view="${view}"]`);
+  await sleep(300);
+}
+
+async function run(viewport, label, full) {
+  viewportName = label;
+  page = await browser.newPage();
+  await page.setViewport(viewport);
+  page.on("pageerror", (e) => errors.push(String(e)));
+  // 浏览器对 4xx/断线的网络日志不算错误（有些是故意测试的）；服务器 5xx 才算
+  page.on("console", (m) => { if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) errors.push(m.text()); });
+  page.on("response", (r) => { if (r.status() >= 500) errors.push(`服务器错误 ${r.status()} ${r.url()}`); });
+  page.on("dialog", (d) => d.accept(d.type() === "prompt" ? "自检：不再适用" : undefined));
+
+  await step("打开首页", async () => {
+    await page.goto(BASE, { waitUntil: "networkidle0" });
+    await sleep(500);
+    expect(!(await visible("#stale-banner")), "不应显示“版本过期”提示");
+    for (const v of ["chat", "memory", "ext", "settings"]) {
+      expect(await visible(`.nav[data-view="${v}"]`), `左侧导航缺少 ${v}`);
+      const t = await text(`.nav[data-view="${v}"]`);
+      expect(t.length > 0, `导航按钮 ${v} 没有文字`);
+    }
+  });
+
+  if (full) {
+    await step("首次打开进入设置页并显示欢迎提示", async () => {
+      expect(await visible("#view-settings"), "没有进入设置页");
+      expect(await visible("#welcome"), "没有欢迎提示");
+    });
+
+    await step("设置：自定义接口 → 获取模型列表", async () => {
+      await page.evaluate(() => [...document.querySelectorAll(".provider")].find((b) => b.textContent.includes("自定义接口")).click());
+      await page.$eval("#f-base-url", (e, v) => { e.value = v; }, MODEL_BASE);
+      await page.click("#fetch-models");
+      await waitFor(async () => (await page.$$("#settings-model-list .model-item")).length > 0, 10000, "模型列表没有出现");
+      const names = await page.$$eval("#settings-model-list .model-item .mi-main", (xs) => xs.map((e) => e.textContent.trim()));
+      expect(names.includes("deepseek-chat") && names.includes("gpt-4o"), "模型名字不对：" + names.slice(0, 5).join(","));
+      expect(await visible("#settings-model-list .model-item"), "模型项不可见");
+    });
+
+    await step("设置：搜索并点选模型、测试连接", async () => {
+      await page.type("#settings-model-search", "gpt-4o-mini");
+      await sleep(200);
+      await page.click("#settings-model-list .model-item");
+      expect((await page.$eval("#f-model", (e) => e.value)) === "gpt-4o-mini", "点选后模型名没有填进去");
+      await page.click("#test-btn");
+      await waitFor(async () => (await text("#test-result")).startsWith("✓"), 10000, "测试连接没有成功：" + (await text("#test-result")));
+    });
+
+    await step("设置：保存后欢迎提示消失、左下角显示模型", async () => {
+      await page.click("#save-btn");
+      await waitFor(async () => (await text("#model-name")).includes("gpt-4o-mini"), 8000, "左下角没有显示新模型");
+      await nav("settings");
+      expect(!(await visible("#welcome")), "保存后仍显示欢迎提示");
+    });
+
+    await step("对话：发消息并收到回答", async () => {
+      await nav("chat");
+      await page.type("#input", "你好远黛");
+      await page.click("#send");
+      await waitFor(async () => (await text(".msg.assistant .answer")).includes("收到：你好远黛"), 10000, "没有收到回答");
+      expect(!(await visible("#empty")), "发消息后空白提示仍显示");
+    });
+
+    await step("对话：调用工具读文件", async () => {
+      await page.type("#input", "帮我读文件 hello.txt");
+      await page.click("#send");
+      await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("远黛你好")), 10000, "工具结果没有出现在回答里");
+      expect(await visible(".tool .t-state.ok"), "工具卡片没有显示成功");
+    });
+
+    await step("对话页：切换模型", async () => {
+      await page.click("#switch-btn");
+      await waitFor(async () => (await page.$$("#switch-body .model-item")).length > 3, 8000, "切换面板里没有模型");
+      await page.evaluate(() => [...document.querySelectorAll("#switch-body .model-item")].find((b) => b.textContent.includes("deepseek-chat")).click());
+      await waitFor(async () => (await text("#switch-label")).includes("deepseek-chat"), 8000, "切换后标签没变");
+      await page.click("#switch-btn");
+      await waitFor(async () => (await text("#switch-body")).includes("最近使用"), 5000, "没有“最近使用”");
+      await page.keyboard.press("Escape");
+      expect(!(await visible("#switch-panel")), "按 Esc 后面板没关");
+    });
+
+    await step("记忆：添加、否定、撤回", async () => {
+      await nav("memory");
+      await page.type("#memory-content", "我喜欢简洁的回答");
+      await page.click('#memory-form button[type="submit"]');
+      await waitFor(async () => (await text("#memory-list")).includes("我喜欢简洁的回答"), 5000, "记忆没有出现");
+      await page.click("#memory-list .memory button");
+      await waitFor(async () => !(await text("#memory-list")).includes("我喜欢简洁的回答"), 5000, "否定后仍在有效列表");
+      await page.click("#show-negated");
+      await waitFor(async () => (await page.$$("#memory-list .memory.negated")).length === 1, 5000, "勾选后看不到已否定的记忆");
+      await page.click("#memory-list .memory.negated button");
+      await waitFor(async () => (await page.$$("#memory-list .memory.negated")).length === 0
+        && (await page.$$("#memory-list .memory")).length === 1, 5000, "撤回没有生效");
+      await page.click("#show-negated");
+    });
+
+    await step("设置页有去“技能与服务”的入口", async () => {
+      await nav("settings");
+      expect((await text('.nav[data-view="ext"]')).includes("技能与服务"), "导航里没有“技能与服务”");
+      await page.click("#goto-ext");
+      await sleep(300);
+      expect(await visible("#view-ext"), "点“去添加”没有打开技能与服务页");
+    });
+
+    await step("扩展：技能列表、停用和启用", async () => {
+      await nav("ext");
+      await waitFor(async () => (await text("#skill-list")).includes("skill-writing"), 5000, "没有显示自带技能");
+      await page.click("#skill-list .memory button");
+      await waitFor(async () => (await text("#skill-list")).includes("已停用"), 5000, "停用没有生效");
+      await page.click("#skill-list .memory button");
+      await waitFor(async () => (await text("#skill-list")).includes("已启用"), 5000, "启用没有生效");
+    });
+
+    await step("扩展：错误的 MCP 配置给出中文提示且不保存", async () => {
+      await page.$eval("#mcp-config", (e) => { e.value = '{"mcpServers": {"a": {"command": "x"},}}'; });
+      await page.click("#mcp-save");
+      await waitFor(async () => (await visible("#toast")) && (await text("#toast")).includes("JSON"), 5000, "没有错误提示");
+    });
+
+    await step("扩展：粘贴 MCP 配置 → 已连接并列出工具", async () => {
+      const cfg = JSON.stringify({ mcpServers: { demo: { command: PY, args: [DEMO_MCP] }, broken: { command: "no-such-program-yuandai" } } }, null, 2);
+      await page.$eval("#mcp-config", (e, v) => { e.value = v; }, cfg);
+      await page.click("#mcp-save");
+      await waitFor(async () => (await text("#mcp-list")).includes("已连接"), 30000, "MCP 服务没有连上：" + (await text("#mcp-list")));
+      const t = await text("#mcp-list");
+      expect(t.includes("add") && t.includes("连接失败") && t.includes("找不到要启动的程序"), "MCP 列表内容不对：" + t.slice(0, 200));
+      await page.reload({ waitUntil: "networkidle0" });
+      await nav("ext");
+      await waitFor(async () => (await page.$eval("#mcp-config", (e) => e.value)).includes("demo"), 5000, "刷新后配置丢了");
+    });
+
+    await step("对话：使用 MCP 工具", async () => {
+      await nav("chat");
+      await page.type("#input", "做个加法");
+      await page.click("#send");
+      await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("结果是 5")), 15000, "MCP 工具结果没有出现");
+    });
+
+    await step("更新检测：文件变了才提示，点重启后恢复", async () => {
+      fs.appendFileSync(path.join(APP_DIR, "yuandai", "webui", "style.css"), "\n/* ui-check */\n");
+      await page.reload({ waitUntil: "networkidle0" });
+      await sleep(500);
+      expect(await visible("#stale-banner"), "文件更新后没有提示");
+      expect(await visible("#stale-restart"), "没有“立即重启”按钮");
+      await page.click("#stale-restart");
+      await page.waitForNavigation({ timeout: 60000 });
+      await sleep(800);
+      expect(!(await visible("#stale-banner")), "重启后仍有提示");
+      expect((await text("#model-name")).includes("deepseek-chat"), "重启后设置丢了");
+      await nav("chat");
+      await waitFor(async () => (await text("#messages")).includes("做个加法"), 5000, "重启后对话记录丢了");
+    });
+  } else {
+    // 其他窗口大小：已配置好，逐页查看
+    for (const v of ["chat", "memory", "ext", "settings"]) {
+      await step(`查看页面 ${v}`, async () => { await nav(v); expect(await visible(`#view-${v}`), `页面 ${v} 没显示`); });
+    }
+    await step("对话页：切换面板", async () => {
+      await nav("chat");
+      await page.click("#switch-btn");
+      await waitFor(async () => (await page.$$("#switch-body .model-item")).length > 0, 8000, "切换面板里没有模型");
+      await page.keyboard.press("Escape");
+    });
+  }
+  await page.close();
+}
+
+const browser = await launchBrowser();
+try {
+  await run({ width: 1280, height: 800 }, "桌面", true);
+  await run({ width: 900, height: 700 }, "小窗口", false);
+  await run({ width: 390, height: 844, isMobile: true, hasTouch: true }, "手机宽度", false);
+  const dark = await browser.newPage();
+  await dark.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await dark.setViewport({ width: 1280, height: 800 });
+  await dark.goto(BASE, { waitUntil: "networkidle0" });
+  await dark.screenshot({ path: path.join(SHOTS, "99-深色模式.png") });
+} finally {
+  await browser.close();
+}
+const failed = results.filter((r) => !r.ok);
+console.log(`\n自检完成：${results.length - failed.length}/${results.length} 项通过`);
+for (const f of failed) console.log(`  ✗ ${f.name}：${f.detail}`);
+process.exit(failed.length ? 1 : 0);
