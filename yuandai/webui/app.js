@@ -1063,6 +1063,31 @@ function waitIceGathering(pc, ms) {
   });
 }
 
+// 浏览器缺少语音通话需要的功能时，说清楚缺的是什么、为什么、怎么办（返回 Markdown；都有则返回 null）
+function voiceSupportProblem() {
+  const PC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+  const hasMic = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  if (hasMic && PC) return null;
+  const local = "http://127.0.0.1:" + (location.port || "80");
+  const m = navigator.userAgent.match(/Edg\/([\d.]+)/) || navigator.userAgent.match(/Chrome\/([\d.]+)/);
+  const detail = `（检测结果：地址 \`${location.origin}\`；安全地址 ${window.isSecureContext ? "是" : "否"}；` +
+    `麦克风功能 ${hasMic ? "有" : "没有"}；网页通话功能（WebRTC） ${PC ? "有" : "没有"}；` +
+    `浏览器 ${m ? (m[0].startsWith("Edg") ? "Edge " : "Chrome ") + m[1] : navigator.userAgent}）`;
+  if (!window.isSecureContext) {
+    return "**语音用不了：现在这个地址浏览器认为不安全，所以关掉了麦克风。**\n\n" +
+      `请在浏览器地址栏输入 \`${local}\` 按回车，用这个地址打开远黛，再点“语音”。\n\n` + detail;
+  }
+  const what = !hasMic && !PC ? "麦克风功能和网页通话功能（WebRTC）" : !hasMic ? "麦克风功能" : "网页通话功能（WebRTC）";
+  return `**语音用不了：浏览器里的${what}被关掉了。** 这不是浏览器版本的问题，` +
+    "通常是装了某个隐私、防追踪、广告拦截或“防止 WebRTC 泄露 IP”之类的扩展把它关掉了，少数情况是公司或学校电脑的管理策略。\n\n" +
+    "**先确认是不是扩展导致的：**\n" +
+    "1. 在 Edge 里按 `Ctrl + Shift + N`，打开一个 InPrivate 窗口（扩展默认不在 InPrivate 里运行）。\n" +
+    `2. 在这个窗口的地址栏输入 \`${local}\` 按回车，再点“语音”。\n\n` +
+    "**如果 InPrivate 里能用**，就是某个扩展的问题：在地址栏输入 `edge://extensions` 按回车，把扩展的开关一个个关掉，" +
+    "每关一个就回到远黛按 `F5` 刷新再试，能用了就找到了。可以只对远黛关掉它，或者以后语音时用 InPrivate 窗口。\n\n" +
+    "**如果 InPrivate 里也不能用**，在地址栏输入 `edge://policy` 按回车，把页面上列出的内容截图发给开发者。\n\n" + detail;
+}
+
 async function startVoice() {
   if (voice.on) return;
   if (!state || !state.configured) { toast("先选一个模型吧", true); showView("settings"); return; }
@@ -1076,8 +1101,11 @@ async function startVoice() {
     toast(info.problems[0], true);
     showView("settings"); $("#voice-card").scrollIntoView({ block: "start" }); return;
   }
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.RTCPeerConnection) {
-    toast("这个浏览器不支持麦克风通话，请用最新版的 Edge 或 Chrome 打开远黛。", true); return;
+  const unsupported = voiceSupportProblem();
+  if (unsupported) {
+    toast("语音用不了：浏览器的麦克风或通话功能被关掉了，原因和解决办法见对话框里的说明。", true);
+    addAssistant(unsupported, true);
+    return;
   }
   setVoiceUi(true);
   try {
@@ -1090,7 +1118,7 @@ async function startVoice() {
     return;
   }
   try {
-    const pc = voice.pc = new RTCPeerConnection();
+    const pc = voice.pc = new (window.RTCPeerConnection || window.webkitRTCPeerConnection)();
     pc.addTransceiver(voice.stream.getAudioTracks()[0], { direction: "sendrecv" });
     const dc = voice.dc = pc.createDataChannel("chat", { ordered: true });
     dc.onopen = () => {

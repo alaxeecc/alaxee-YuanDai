@@ -871,9 +871,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         probs = vc.problems(r)
         if probs:
             raise HTTPException(400, probs[0])
-        from pipecat.transports.smallwebrtc.request_handler import SmallWebRTCRequest, SmallWebRTCRequestHandler
+        from .voice_pipeline import run_call  # 先导入它：它会先把 pipecat 的日志调成只显示警告
 
-        from .voice_pipeline import run_call
+        from pipecat.transports.smallwebrtc.request_handler import SmallWebRTCRequest, SmallWebRTCRequestHandler  # noqa: I001
 
         handler = getattr(app.state, "voice_handler", None)
         if handler is None:
@@ -894,7 +894,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.patch("/api/voice/offer")
     async def voice_ice(body: VoicePatchIn):
-        from pipecat.transports.smallwebrtc.request_handler import IceCandidate, SmallWebRTCPatchRequest
+        from . import voice_pipeline  # noqa: F401  先调低 pipecat 的日志
+
+        from pipecat.transports.smallwebrtc.request_handler import IceCandidate, SmallWebRTCPatchRequest  # noqa: I001
 
         handler = getattr(app.state, "voice_handler", None)
         if handler is None:
