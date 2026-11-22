@@ -436,3 +436,99 @@ def test_evals_preflight_failure_is_shown_and_not_saved(env):
     assert status["aborted"].startswith("评估没有开始") and "请求太频繁" in status["aborted"]
     assert status["results"] == [] and status["report_id"] == ""
     assert c.get("/api/evals").json()["reports"] == []
+
+
+# ---------------------------------------------------------------- 多个自定义接口、本机程序
+
+def customs_of(st):
+    return [p for p in st["providers"] if p.get("user")]
+
+
+def test_multiple_custom_endpoints_do_not_overwrite_each_other(env):
+    c, tmp = env["client"], env["tmp"]
+    a = save(c, env["work"], provider="custom", name="Agnes", base_url="https://api.agnes.test/v1",
+             model="agnes-3.0-flash", api_key="sk-agnes-1111").json()["state"]
+    b = save(c, env["work"], provider="custom", name="", base_url="https://api.other.test/v1",
+             model="m2", api_key="sk-other-2222").json()["state"]
+    cs = customs_of(b)
+    assert [x["name"] for x in cs] == ["Agnes", "other.test"]           # 留空按地址起名
+    assert cs[0]["id"] != cs[1]["id"] and cs[0]["key_env"] != cs[1]["key_env"]
+    assert b["settings"]["provider"] == cs[1]["id"] and a["settings"]["provider"] == cs[0]["id"]
+    env_file = read_env_file(tmp / ".env")
+    assert env_file[cs[0]["key_env"]] == "sk-agnes-1111" and env_file[cs[1]["key_env"]] == "sk-other-2222"
+    # 第一个的 Key 还在；切回第一个（从“最近使用”）用的是它自己的 Key
+    st = c.post("/api/switch", json={"model": "agnes-3.0-flash", "provider": cs[0]["id"],
+                                     "base_url": "https://api.agnes.test/v1"}).json()["state"]
+    assert st["settings"]["key_masked"].endswith("1111") and st["settings"]["provider"] == cs[0]["id"]
+    # 编辑已有的：改名、不改 Key
+    st = save(c, env["work"], provider=cs[1]["id"], name="备用", base_url="https://api.other.test/v1",
+              model="m3", api_key="").json()["state"]
+    assert [x["name"] for x in customs_of(st)] == ["Agnes", "备用"] and len(customs_of(st)) == 2
+    assert st["settings"]["key_masked"].endswith("2222")
+    # 新接口测试连接时不能借用别的接口的 Key
+    assert env["state"].customs()[0]["key_env"] != "YUANDAI_API_KEY"
+
+
+def test_delete_custom_endpoint(env):
+    c, tmp = env["client"], env["tmp"]
+    save(c, env["work"], provider="custom", name="A", base_url="https://a.test/v1", model="m", api_key="sk-a")
+    st = save(c, env["work"], provider="custom", name="B", base_url="https://b.test/v1", model="m", api_key="sk-b").json()["state"]
+    a, b = customs_of(st)
+    assert c.delete(f"/api/providers/{b['id']}").status_code == 409      # 正在用的不能删
+    st = c.delete(f"/api/providers/{a['id']}").json()["state"]
+    assert [x["name"] for x in customs_of(st)] == ["B"]
+    assert read_env_file(tmp / ".env").get(a["key_env"], "") == ""      # 它的 Key 也清掉
+    assert all(r["provider"] != a["id"] for r in st["recent"])
+    assert c.delete("/api/providers/deepseek").status_code == 404        # 预设不能删
+
+
+def test_legacy_single_custom_is_migrated_and_keeps_key(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    local = tmp_path / "data" / "settings.local.yaml"
+    local.parent.mkdir()
+    local.write_text("provider: custom\nmodel:\n  base_url: https://api.agnes.test/v1\n  model: agnes-3.0-flash\n"
+                     "  api_key_env: YUANDAI_API_KEY\nrecent:\n- {provider: custom, base_url: 'https://api.agnes.test/v1', model: agnes-3.0-flash}\n"
+                     "- {provider: deepseek, base_url: 'https://api.deepseek.com/v1', model: deepseek-chat}\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("YUANDAI_API_KEY=sk-old-9999\n", encoding="utf-8")
+    state = AppState(config_path=cfg_path, env_path=tmp_path / ".env", local_path=local, environ={})
+    c = TestClient(create_app(state, transport=httpx.MockTransport(fake_model_server)), base_url="http://127.0.0.1:8765")
+    st = c.get("/api/state").json()
+    cs = customs_of(st)
+    assert len(cs) == 1 and cs[0]["name"] == "agnes.test" and cs[0]["key_env"] == "YUANDAI_API_KEY"
+    assert st["settings"]["provider"] == cs[0]["id"] and st["settings"]["key_masked"].endswith("9999")
+    assert st["recent"][0]["provider"] == cs[0]["id"] and st["recent"][1]["provider"] == "deepseek"
+    # 迁移后再加一个新的，不会动旧的 Key
+    st = save(c, work, provider="custom", name="新", base_url="https://new.test/v1", model="x", api_key="sk-new").json()["state"]
+    assert len(customs_of(st)) == 2 and read_env_file(tmp_path / ".env")["YUANDAI_API_KEY"] == "sk-old-9999"
+
+
+def test_local_presets_and_scan(env):
+    st = env["client"].get("/api/state").json()
+    local = {p["id"]: p["base_url"] for p in st["providers"] if p["group"] == "local"}
+    assert local["lemonade"] == "http://localhost:13305/api/v1" and local["jan"] == "http://localhost:1337/v1"
+    assert {"ollama", "lmstudio", "llamacpp", "koboldcpp", "textgen", "gpt4all", "vllm", "xinference"} <= set(local)
+    assert st["providers"][-1]["id"] == "custom"   # “添加自定义接口”永远在最后
+
+    def only_lmstudio(req):
+        if req.url.port == 1234 and req.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "qwen3-14b"}, {"id": "text-embedding-nomic"}]})
+        raise httpx.ConnectError("refused")
+
+    st2 = AppState(config_path=env["state"].config_path, env_path=env["tmp"] / ".env",
+                   local_path=env["tmp"] / "data" / "settings.local.yaml", environ={})
+    c = TestClient(create_app(st2, transport=httpx.MockTransport(only_lmstudio)), base_url="http://127.0.0.1:8765")
+    r = c.post("/api/local/scan").json()
+    assert r["found"] == [{"id": "lmstudio", "name": "LM Studio（本机）", "base_url": "http://localhost:1234/v1",
+                           "running": True, "models": 1}]
+    assert r["checked"] == len(local)
+
+
+def test_same_address_added_twice_keeps_both_in_recent(env):
+    c = env["client"]
+    save(c, env["work"], provider="custom", name="Key 甲", base_url="https://same.test/v1", model="m", api_key="sk-1")
+    st = save(c, env["work"], provider="custom", name="Key 乙", base_url="https://same.test/v1", model="m", api_key="sk-2").json()["state"]
+    ids = [x["id"] for x in customs_of(st)]
+    assert [r["provider"] for r in st["recent"][:2]] == [ids[1], ids[0]]

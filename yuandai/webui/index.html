@@ -165,12 +165,22 @@
           <h3><span class="step">1</span>选择模型服务</h3>
           <div class="provider-group-title">云端服务</div>
           <div id="providers-cloud" class="providers"></div>
-          <div class="provider-group-title">本机模型 / 自定义</div>
-          <div id="providers-other" class="providers"></div>
+          <div class="provider-group-title">本机模型程序</div>
+          <div class="test-row scan-row">
+            <button type="button" id="scan-local" class="ghost small">查找本机正在运行的模型程序</button>
+            <span id="scan-result" class="hint"></span>
+          </div>
+          <div id="providers-local" class="providers"></div>
+          <div class="provider-group-title">自定义接口（可以添加多个，互不影响）</div>
+          <div id="providers-custom" class="providers"></div>
         </div>
 
         <div class="card">
           <h3><span class="step">2</span>连接信息</h3>
+          <label class="field" id="name-field" hidden>
+            <span>名称（自己起，方便认出来）</span>
+            <input id="f-name" placeholder="留空会按地址自动起名" spellcheck="false" autocomplete="off" maxlength="40">
+          </label>
           <label class="field">
             <span>接口地址</span>
             <input id="f-base-url" placeholder="https://…/v1" spellcheck="false">
@@ -198,6 +208,7 @@
           <div class="test-row">
             <button type="button" id="test-btn" class="ghost">测试连接</button>
             <span id="test-result" class="test-result"></span>
+            <button type="button" id="delete-provider" class="ghost small danger" hidden>删除这个接口</button>
           </div>
           <details class="advanced">
             <summary>高级</summary>

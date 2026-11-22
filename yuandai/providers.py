@@ -1,10 +1,21 @@
-"""常见模型服务的预设，供网页界面一键选择。
+"""常见模型服务的预设，以及用户自己添加的自定义接口。
 
-这里只是“填好地址”的快捷方式，不是限制：任何 OpenAI 兼容接口都可以选“自定义”接入。
+预设只是“填好地址”的快捷方式，不是限制：任何 OpenAI 兼容接口都可以添加成自定义接口，
+而且可以添加多个（每个有自己的名字、地址和 Key），互不覆盖。
 每个服务的 Key 存在 .env 里各自的变量名下，切换服务时不会互相覆盖。
 模型名不在这里写死（各家更新很快），连接后从服务的模型列表里选。
+本机程序的默认地址来自各项目自己的文档（2026-11 核对）。
 """
 from __future__ import annotations
+
+import secrets
+from urllib.parse import urlparse
+
+
+def _local(pid: str, name: str, base_url: str) -> dict:
+    return {"id": pid, "name": f"{name}（本机）", "base_url": base_url, "key_env": f"{pid.upper()}_API_KEY",
+            "needs_key": False, "default_model": "", "key_url": "", "group": "local"}
+
 
 PROVIDERS: list[dict] = [
     {"id": "deepseek", "name": "DeepSeek", "base_url": "https://api.deepseek.com/v1",
@@ -34,28 +45,106 @@ PROVIDERS: list[dict] = [
     {"id": "openai", "name": "OpenAI", "base_url": "https://api.openai.com/v1",
      "key_env": "OPENAI_API_KEY", "needs_key": True, "default_model": "",
      "key_url": "https://platform.openai.com/api-keys", "group": "cloud"},
-    {"id": "ollama", "name": "Ollama（本机）", "base_url": "http://localhost:11434/v1",
-     "key_env": "OLLAMA_API_KEY", "needs_key": False, "default_model": "",
-     "key_url": "", "group": "local"},
-    {"id": "lmstudio", "name": "LM Studio（本机）", "base_url": "http://localhost:1234/v1",
-     "key_env": "LMSTUDIO_API_KEY", "needs_key": False, "default_model": "",
-     "key_url": "", "group": "local"},
+    _local("ollama", "Ollama", "http://localhost:11434/v1"),
+    _local("lmstudio", "LM Studio", "http://localhost:1234/v1"),
+    _local("lemonade", "Lemonade", "http://localhost:13305/api/v1"),
+    _local("llamacpp", "llama.cpp / LocalAI", "http://localhost:8080/v1"),
+    _local("jan", "Jan", "http://localhost:1337/v1"),
+    _local("koboldcpp", "KoboldCpp", "http://localhost:5001/v1"),
+    _local("textgen", "text-generation-webui", "http://localhost:5000/v1"),
+    _local("gpt4all", "GPT4All", "http://localhost:4891/v1"),
+    _local("vllm", "vLLM", "http://localhost:8000/v1"),
+    _local("xinference", "Xinference", "http://localhost:9997/v1"),
+    # “添加自定义接口”：保存时会变成一个新的自定义接口（有自己的 id、名字和 Key 变量）
     {"id": "custom", "name": "自定义接口", "base_url": "",
      "key_env": "YUANDAI_API_KEY", "needs_key": False, "default_model": "",
      "key_url": "", "group": "custom"},
 ]
 
 _BY_ID = {p["id"]: p for p in PROVIDERS}
+NEW_CUSTOM = "custom"
 
 
-def get_provider(provider_id: str) -> dict | None:
+def clean_customs(raw: object) -> list[dict]:
+    """从设置文件里读出的自定义接口列表（坏掉的条目直接忽略）。"""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for c in raw if isinstance(raw, list) else []:
+        if not isinstance(c, dict):
+            continue
+        pid, url = str(c.get("id") or ""), str(c.get("base_url") or "").rstrip("/")
+        if not pid.startswith("c-") or pid in seen or not url:
+            continue
+        seen.add(pid)
+        out.append({"id": pid, "name": str(c.get("name") or default_name(url))[:40], "base_url": url,
+                    "key_env": str(c.get("key_env") or key_env_for_new(pid)), "needs_key": False,
+                    "default_model": "", "key_url": "", "group": "custom", "user": True})
+    return out
+
+
+def all_providers(customs: list[dict] | None = None) -> list[dict]:
+    """预设 + 用户添加的自定义接口（自定义接口排在“添加自定义接口”前面）。"""
+    return PROVIDERS[:-1] + list(customs or []) + PROVIDERS[-1:]
+
+
+def get_provider(provider_id: str, customs: list[dict] | None = None) -> dict | None:
+    for c in customs or []:
+        if c["id"] == provider_id:
+            return c
     return _BY_ID.get(provider_id)
 
 
-def guess_provider(base_url: str) -> str:
-    """根据地址猜是哪个预设（用于 config.yaml 里手写的设置）。"""
+def guess_provider(base_url: str, customs: list[dict] | None = None) -> str:
+    """根据地址猜是哪个服务（用于 config.yaml 里手写的设置）。"""
     url = (base_url or "").rstrip("/")
-    for p in PROVIDERS:
+    for p in list(customs or []) + PROVIDERS:
         if p["base_url"] and p["base_url"].rstrip("/") == url:
             return p["id"]
-    return "custom"
+    return NEW_CUSTOM
+
+
+def default_name(base_url: str) -> str:
+    u = urlparse(base_url)
+    host = u.hostname or base_url
+    if host in ("localhost", "127.0.0.1", "0.0.0.0", "::1"):
+        return f"本机接口 :{u.port}" if u.port else "本机接口"
+    return host.removeprefix("api.").removeprefix("www.")
+
+
+def new_custom_id() -> str:
+    return "c-" + secrets.token_hex(3)
+
+
+def key_env_for_new(pid: str) -> str:
+    return "YUANDAI_KEY_" + pid.removeprefix("c-").upper()
+
+
+def migrate_legacy_custom(local: dict) -> bool:
+    """旧版只能有一个“自定义接口”（id 为 custom，Key 在 YUANDAI_API_KEY）。
+    把它（以及“最近使用”里的旧自定义地址）转成新的自定义接口条目，Key 变量不变，所以 Key 继续有效。
+    返回是否改动了 local。"""
+    customs = clean_customs(local.get("custom_providers"))
+    by_url = {c["base_url"]: c for c in customs}
+    changed = False
+    model = local.get("model") if isinstance(local.get("model"), dict) else {}
+
+    def entry_for(url: str, key_env: str) -> dict:
+        nonlocal changed
+        url = url.rstrip("/")
+        if url not in by_url:
+            pid = new_custom_id()
+            by_url[url] = {"id": pid, "name": default_name(url), "base_url": url, "key_env": key_env}
+            customs.append(by_url[url])
+            changed = True
+        return by_url[url]
+
+    if local.get("provider") == NEW_CUSTOM and model.get("base_url"):
+        local["provider"] = entry_for(model["base_url"], model.get("api_key_env") or "YUANDAI_API_KEY")["id"]
+        changed = True
+    for r in local.get("recent") or []:
+        if isinstance(r, dict) and r.get("provider") == NEW_CUSTOM and r.get("base_url"):
+            r["provider"] = entry_for(r["base_url"], "YUANDAI_API_KEY")["id"]
+            changed = True
+    if changed:
+        local["custom_providers"] = [{k: c[k] for k in ("id", "name", "base_url", "key_env")} for c in customs]
+    return changed

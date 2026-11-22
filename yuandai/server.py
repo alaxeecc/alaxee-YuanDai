@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -38,7 +39,18 @@ from .extensions import Extensions
 from .mcp_client import validate_config_text
 from .memory import FileMemoryService, Memory
 from .models import OpenAICompatibleClient, explain_error
-from .providers import PROVIDERS, get_provider, guess_provider
+from .providers import (
+    NEW_CUSTOM,
+    PROVIDERS,
+    all_providers,
+    clean_customs,
+    default_name,
+    get_provider,
+    guess_provider,
+    key_env_for_new,
+    migrate_legacy_custom,
+    new_custom_id,
+)
 from .tasks import INTERRUPTED, RESUMABLE, STATUS_TEXT, TaskStore, check_sequence, summarize
 
 WEBUI_DIR = Path(__file__).resolve().parent / "webui"
@@ -149,7 +161,14 @@ class AppState:
     def load(self) -> cfg.Settings:
         return cfg.load_settings(self.config_path, self.env_path, self.environ, self.local_path)
 
+    def customs(self) -> list[dict]:
+        """用户添加的自定义接口（可以有多个）。"""
+        return clean_customs(cfg.read_local_settings(self.local_path).get("custom_providers"))
+
     def reload(self) -> None:
+        local = cfg.read_local_settings(self.local_path)
+        if migrate_legacy_custom(local):   # 旧版的单个“自定义接口”转成列表里的一项，Key 不变
+            cfg.write_local_settings(local, self.local_path)
         settings = self.load()
         if self.memory is None or self.memory.path != settings.memory_file:
             self.memory = FileMemoryService(settings.memory_file)
@@ -230,7 +249,8 @@ class Permissions(BaseModel):
 
 
 class SettingsIn(BaseModel):
-    provider: str = "custom"
+    provider: str = "custom"    # “custom” 表示新添加一个自定义接口；c-xxxx 是已添加的自定义接口
+    name: str = ""              # 自定义接口的名字（留空按地址自动起名）
     base_url: str
     model: str
     temperature: float = Field(0.7, ge=0, le=2)
@@ -276,8 +296,8 @@ class ForgetIn(BaseModel):
 
 # ---------------------------------------------------------------- 工具函数
 
-def _key_env_for(provider_id: str) -> str:
-    p = get_provider(provider_id)
+def _key_env_for(provider_id: str, customs: list[dict] | None = None) -> str:
+    p = get_provider(provider_id, customs)
     return p["key_env"] if p else "YUANDAI_API_KEY"
 
 
@@ -315,9 +335,10 @@ def _model_info(item: Any) -> dict | None:
     return info
 
 
-def _list_models(base_url: str, api_key: str, transport: httpx.BaseTransport | None = None) -> list[dict]:
+def _list_models(base_url: str, api_key: str, transport: httpx.BaseTransport | None = None,
+                 timeout: float = 20) -> list[dict]:
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    with httpx.Client(timeout=20, transport=transport) as c:
+    with httpx.Client(timeout=timeout, transport=transport) as c:
         r = c.get(base_url + "/models", headers=headers)
     if r.status_code != 200:
         raise RuntimeError(f"获取模型列表失败（{r.status_code}）：{r.text[:300]}")
@@ -336,8 +357,10 @@ def _list_models(base_url: str, api_key: str, transport: httpx.BaseTransport | N
 
 def _remember_recent(local: dict, provider: str, base_url: str, model: str) -> None:
     """记录最近用过的模型（最多 8 个），供对话页快速切换。"""
+    # 同一个地址可以添加成多个自定义接口（例如不同的 Key），所以按“服务 + 地址 + 模型”去重
     recent = [r for r in (local.get("recent") or [])
-              if isinstance(r, dict) and not (r.get("base_url") == base_url and r.get("model") == model)]
+              if isinstance(r, dict) and not (r.get("provider") == provider and r.get("base_url") == base_url
+                                               and r.get("model") == model)]
     local["recent"] = [{"provider": provider, "base_url": base_url, "model": model}] + recent[:7]
 
 
@@ -434,8 +457,11 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def get_state():
         s = st.settings
         env = st.env_values()
-        provider = s.provider or guess_provider(s.base_url)
-        p = get_provider(provider)
+        customs = st.customs()
+        provider = s.provider or guess_provider(s.base_url, customs)
+        if provider not in {pp["id"] for pp in all_providers(customs)}:
+            provider = guess_provider(s.base_url, customs)
+        p = get_provider(provider, customs)
         needs_key = p["needs_key"] if p else False
         configured = st.local_path.exists() or bool(s.api_key) or not needs_key
         return {
@@ -461,7 +487,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             "recent": [r for r in (cfg.read_local_settings(st.local_path).get("recent") or []) if isinstance(r, dict)],
             "providers": [
                 {**pp, "key_saved": bool(env.get(pp["key_env"])), "key_masked": _mask(env.get(pp["key_env"], ""))}
-                for pp in PROVIDERS
+                for pp in all_providers(customs)
             ],
         }
 
@@ -477,7 +503,26 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if not wd_abs.is_dir():
             raise HTTPException(400, f"工作目录不存在：{working_dir}")
 
-        key_env = _key_env_for(body.provider)
+        local = cfg.read_local_settings(st.local_path)
+        customs = clean_customs(local.get("custom_providers"))
+        provider = body.provider
+        name = body.name.strip()[:40]
+        if provider == NEW_CUSTOM:
+            # 添加一个新的自定义接口：自己的 id 和 Key 变量，不会覆盖已有的
+            provider = new_custom_id()
+            customs.append({"id": provider, "name": name or default_name(base_url), "base_url": base_url,
+                            "key_env": key_env_for_new(provider)})
+        elif provider.startswith("c-"):
+            entry = next((c for c in customs if c["id"] == provider), None)
+            if entry is None:
+                raise HTTPException(404, "这个自定义接口已经被删除了，请重新添加")
+            entry["base_url"] = base_url
+            if name:
+                entry["name"] = name
+        elif get_provider(provider) is None:
+            raise HTTPException(400, f"不认识的服务：{provider}")
+        local["custom_providers"] = [{k: c[k] for k in ("id", "name", "base_url", "key_env")} for c in customs]
+        key_env = _key_env_for(provider, clean_customs(local["custom_providers"]))
         warnings = []
         if body.api_key.strip():
             cfg.write_env_value(st.env_path, key_env, body.api_key.strip())
@@ -485,15 +530,14 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             if real_env.get(key_env) and real_env.get(key_env) != body.api_key.strip():
                 warnings.append(f"系统环境变量里已经有 {key_env}，远黛会优先用环境变量里的那个 Key。")
 
-        local = cfg.read_local_settings(st.local_path)
-        local["provider"] = body.provider
+        local["provider"] = provider
         local["working_dir"] = working_dir
         local["model"] = {**(local.get("model") or {}), "base_url": base_url, "model": model,
                           "api_key_env": key_env, "temperature": body.temperature}
         local["permissions"] = body.permissions.model_dump()
         if body.verify is not None:
             local["verify"] = "auto" if body.verify else "off"
-        _remember_recent(local, body.provider, base_url, model)
+        _remember_recent(local, provider, base_url, model)
         cfg.write_local_settings(local, st.local_path)
         with st.lock:
             st.reload()
@@ -502,7 +546,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def _probe_key(body: ProbeIn) -> str:
         if body.api_key.strip():
             return body.api_key.strip()
-        return st.env_values().get(_key_env_for(body.provider), "")
+        if body.provider == NEW_CUSTOM:   # 还没保存的新接口：没有已保存的 Key，不能借用别的接口的
+            return ""
+        return st.env_values().get(_key_env_for(body.provider, st.customs()), "")
 
     @app.post("/api/models")
     def list_models(body: ProbeIn):
@@ -536,9 +582,10 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(409, "远黛正在回答，等她说完或先停止再换模型")
         local = cfg.read_local_settings(st.local_path)
         current = st.settings
-        provider = body.provider or current.provider or guess_provider(current.base_url)
+        customs = st.customs()
+        provider = body.provider or current.provider or guess_provider(current.base_url, customs)
         base_url = _check_base_url(body.base_url) if body.base_url else current.base_url
-        key_env = _key_env_for(provider) if body.provider else current.api_key_env
+        key_env = _key_env_for(provider, customs) if body.provider else current.api_key_env
         local["provider"] = provider
         local["model"] = {**(local.get("model") or {}), "base_url": base_url, "model": body.model.strip(),
                           "api_key_env": key_env, "temperature": current.temperature}
@@ -547,6 +594,41 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         with st.lock:
             st.reload()
         return {"ok": True, "state": get_state()}
+
+    @app.delete("/api/providers/{provider_id}")
+    def delete_provider(provider_id: str):
+        """删除一个自定义接口（预设不能删）。它的 Key 也从 .env 里清掉。"""
+        local = cfg.read_local_settings(st.local_path)
+        customs = clean_customs(local.get("custom_providers"))
+        entry = next((c for c in customs if c["id"] == provider_id), None)
+        if entry is None:
+            raise HTTPException(404, "没有这个自定义接口")
+        if st.settings.provider == provider_id:
+            raise HTTPException(409, "远黛正在用这个接口，先换到别的服务或模型再删除")
+        local["custom_providers"] = [{k: c[k] for k in ("id", "name", "base_url", "key_env")}
+                                     for c in customs if c["id"] != provider_id]
+        local["recent"] = [r for r in (local.get("recent") or []) if isinstance(r, dict) and r.get("provider") != provider_id]
+        cfg.write_local_settings(local, st.local_path)
+        if entry["key_env"].startswith("YUANDAI_KEY_") and entry["key_env"] in cfg.read_env_file(st.env_path):
+            cfg.write_env_value(st.env_path, entry["key_env"], "")
+        return {"ok": True, "state": get_state()}
+
+    @app.post("/api/local/scan")
+    def scan_local():
+        """看看本机正在运行哪些模型程序（Ollama、LM Studio、Lemonade……），以及各有几个模型。"""
+        locals_ = [p for p in PROVIDERS if p["group"] == "local"]
+
+        def probe(p: dict) -> dict:
+            try:
+                models = _list_models(p["base_url"], "", transport, timeout=1.5)
+                return {"id": p["id"], "name": p["name"], "base_url": p["base_url"], "running": True,
+                        "models": len([m for m in models if m["kind"] == "chat"])}
+            except Exception:  # noqa: BLE001 — 没开就是没开
+                return {"id": p["id"], "name": p["name"], "base_url": p["base_url"], "running": False, "models": 0}
+
+        with ThreadPoolExecutor(max_workers=len(locals_)) as ex:
+            found = list(ex.map(probe, locals_))
+        return {"found": [f for f in found if f["running"]], "checked": len(found)}
 
     @app.post("/api/test")
     def test_connection(body: ProbeIn):

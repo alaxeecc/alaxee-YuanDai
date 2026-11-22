@@ -9,8 +9,8 @@ const el = (tag, cls, text) => {
   return e;
 };
 
-async function api(path, body) {
-  const opts = body === undefined ? {} : {
+async function api(path, body, method) {
+  const opts = method ? { method } : body === undefined ? {} : {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   };
   const r = await fetch(path, opts);
@@ -90,27 +90,62 @@ function updateSidebar() {
   updateSwitcher();
 }
 
+let runningLocal = {};   // 查找本机程序的结果：id → 模型数
+
+function hostOf(url) { try { return new URL(url).host; } catch (_) { return url; } }
+
 function renderProviders() {
-  const cloud = $("#providers-cloud"), other = $("#providers-other");
-  cloud.innerHTML = ""; other.innerHTML = "";
+  const boxes = { cloud: $("#providers-cloud"), local: $("#providers-local"), custom: $("#providers-custom") };
+  Object.values(boxes).forEach((b) => { b.innerHTML = ""; });
   for (const p of state.providers) {
-    const b = el("button", "provider" + (p.id === selectedProvider ? " active" : ""));
+    const b = el("button", "provider" + (p.id === selectedProvider ? " active" : "") + (p.id === "custom" ? " add" : ""));
     b.type = "button";
-    b.append(el("b", "", p.name));
-    const sub = p.group === "local" ? "不需要 Key" : p.id === "custom" ? "任何 OpenAI 兼容地址" : (p.key_saved ? `已保存 Key ${p.key_masked}` : "需要 Key");
-    b.append(el("small", p.key_saved && p.group === "cloud" ? "saved" : "", sub));
+    b.dataset.id = p.id;
+    b.append(el("b", "", p.id === "custom" ? "＋ 添加自定义接口" : p.name));
+    let sub, cls = "";
+    if (p.id === "custom") sub = "任何 OpenAI 兼容地址";
+    else if (p.group === "local") {
+      sub = p.id in runningLocal ? `正在运行 · ${runningLocal[p.id]} 个模型` : "不需要 Key";
+      if (p.id in runningLocal) cls = "saved";
+    } else if (p.user) sub = hostOf(p.base_url) + (p.key_saved ? " · 已保存 Key" : "");
+    else { sub = p.key_saved ? `已保存 Key ${p.key_masked}` : "需要 Key"; if (p.key_saved) cls = "saved"; }
+    b.append(el("small", cls, sub));
     b.addEventListener("click", () => selectProvider(p.id, true));
-    (p.group === "cloud" ? cloud : other).append(b);
+    boxes[p.group].append(b);
   }
 }
+
+$("#scan-local").addEventListener("click", async () => {
+  const out = $("#scan-result");
+  out.textContent = "正在查找…"; out.className = "hint";
+  $("#scan-local").disabled = true;
+  try {
+    const r = await api("/api/local/scan", {});
+    runningLocal = Object.fromEntries(r.found.map((f) => [f.id, f.models]));
+    out.textContent = r.found.length
+      ? `找到：${r.found.map((f) => f.name.replace("（本机）", "")).join("、")}。点它就能用。`
+      : `没有找到正在运行的本机模型程序（查了 ${r.checked} 个常见程序的默认地址）。请先打开程序并加载模型；如果你的程序不在列表里或改过端口，用下面的“＋ 添加自定义接口”填它的地址。`;
+    renderProviders();
+  } catch (e) {
+    out.textContent = e.message; out.className = "hint err";
+  } finally {
+    $("#scan-local").disabled = false;
+  }
+});
 
 function selectProvider(id, userClicked) {
   selectedProvider = id;
   const p = providerById(id);
   renderProviders();
   const sameAsSaved = id === state.settings.provider;
-  $("#f-base-url").value = sameAsSaved ? state.settings.base_url : p.base_url;
-  $("#f-model").value = sameAsSaved ? state.settings.model : p.default_model;
+  // 换到以前用过的服务：带出上次在它上面用的模型，而不是清空
+  const last = (state.recent || []).find((r) => r.provider === id);
+  $("#f-base-url").value = sameAsSaved ? state.settings.base_url : (p.base_url || (last ? last.base_url : ""));
+  // 自定义接口：可以起名字；已添加的可以删除
+  $("#name-field").hidden = p.group !== "custom";
+  $("#f-name").value = p.user ? p.name : "";
+  $("#delete-provider").hidden = !p.user;
+  $("#f-model").value = sameAsSaved ? state.settings.model : (last ? last.model : p.default_model);
   $("#f-api-key").value = "";
   settingsModels = [];
   $("#settings-models").hidden = true;
@@ -157,6 +192,7 @@ async function loadState() {
 function probeBody() {
   return {
     provider: selectedProvider,
+    name: $("#f-name").value.trim(),
     base_url: $("#f-base-url").value.trim(),
     model: $("#f-model").value.trim(),
     api_key: $("#f-api-key").value.trim(),
@@ -379,6 +415,20 @@ async function saveSettings() {
 }
 
 $("#fetch-models").addEventListener("click", () => fetchModels(false));
+$("#delete-provider").addEventListener("click", async () => {
+  const p = providerById(selectedProvider);
+  if (!p || !p.user || !confirm(`删除自定义接口“${p.name}”？它保存的 Key 也会一起删除。`)) return;
+  try {
+    const r = await api(`/api/providers/${encodeURIComponent(p.id)}`, null, "DELETE");
+    state = r.state;
+    switchModels = null;
+    updateSidebar();
+    fillSettings();
+    toast(`已删除“${p.name}”`);
+  } catch (e) {
+    toast(e.message, true);
+  }
+});
 $("#test-btn").addEventListener("click", testConnection);
 $("#save-btn").addEventListener("click", saveSettings);
 $("#f-temperature").addEventListener("input", (e) => { $("#temp-value").textContent = e.target.value; });

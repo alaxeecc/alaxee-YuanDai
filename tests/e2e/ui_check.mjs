@@ -260,6 +260,45 @@ async function run(viewport, label, full) {
       await page.reload({ waitUntil: "networkidle0" });
     });
 
+    await step("设置：再添加一个自定义接口，原来的保留", async () => {
+      await nav("settings");
+      const before = await page.$$eval("#providers-custom .provider:not(.add)", (xs) => xs.map((e) => e.textContent));
+      expect(before.length === 1, "应该已有 1 个自定义接口：" + before.join(" | "));
+      await page.click("#providers-custom .provider.add");
+      expect(await visible("#name-field"), "添加自定义接口时没有“名称”");
+      expect(!(await visible("#delete-provider")), "新接口不应该有“删除”");
+      await page.type("#f-name", "备用接口");
+      await page.$eval("#f-base-url", (e, v) => { e.value = v; }, MODEL_BASE);
+      await page.$eval("#f-model", (e) => { e.value = "deepseek-chat"; });
+      await page.click("#save-btn");
+      await waitFor(async () => (await text("#switch-label")).includes("备用接口"), 8000, "保存后标签没显示新接口名：" + (await text("#switch-label")));
+      await nav("settings");
+      const after = await page.$$eval("#providers-custom .provider:not(.add)", (xs) => xs.map((e) => e.textContent));
+      expect(after.length === 2 && after.some((t) => t.includes("备用接口")) && after.some((t) => t.includes(before[0].slice(0, 6))),
+        "两个自定义接口应该都在：" + after.join(" | "));
+    });
+
+    await step("设置：切回原来的接口，删除备用接口", async () => {
+      await page.evaluate(() => [...document.querySelectorAll("#providers-custom .provider:not(.add)")].find((b) => !b.textContent.includes("备用接口")).click());
+      expect(await visible("#delete-provider"), "已添加的接口应该能删除");
+      await page.click("#save-btn");
+      await waitFor(async () => !(await text("#switch-label")).includes("备用接口"), 8000, "没有切回原来的接口");
+      await nav("settings");
+      await page.evaluate(() => [...document.querySelectorAll("#providers-custom .provider:not(.add)")].find((b) => b.textContent.includes("备用接口")).click());
+      await page.click("#delete-provider");
+      await waitFor(async () => (await page.$$("#providers-custom .provider:not(.add)")).length === 1, 8000, "删除后还剩不止 1 个");
+      expect((await text("#model-name")).includes("deepseek-chat"), "删除别的接口后当前模型变了");
+    });
+
+    await step("设置：查找本机正在运行的模型程序", async () => {
+      await page.click("#scan-local");
+      await waitFor(async () => /找到|没有找到/.test(await text("#scan-result")), 10000, "查找没有结果：" + (await text("#scan-result")));
+      expect((await page.$$("#providers-local .provider")).length >= 10, "本机程序列表太少");
+      await page.$eval("#providers-cloud", (e) => e.closest(".card").scrollIntoView());
+      await page.screenshot({ path: path.join(SHOTS, `${viewportName}-服务列表.png`) });
+      await nav("chat");
+    });
+
     await step("更新检测：文件变了才提示，点重启后恢复", async () => {
       fs.appendFileSync(path.join(APP_DIR, "yuandai", "webui", "style.css"), "\n/* ui-check */\n");
       await page.reload({ waitUntil: "networkidle0" });
