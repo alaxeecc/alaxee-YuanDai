@@ -320,3 +320,5 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .voice-install { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 14px; border-radius: 10px; background: var(--accent-soft); font-size: 14px; }
 .card select { width: 100%; border: 1px solid var(--line); background: var(--bg); border-radius: 10px; padding: 9px 12px; outline: none; font: inherit; color: inherit; }
 .msg.user .bubble.voice::before { content: "🎤 "; }
+.voice-install-log { flex-basis: 100%; margin: 0; max-height: 180px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.voice-install .neg { color: var(--danger); font-weight: 600; }

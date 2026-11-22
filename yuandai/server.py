@@ -777,7 +777,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def _voice_info() -> dict:
         info = vc.public_info(_voice_settings(), st.env_values(), _mask)
         info["active"] = bool(getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map)
-        info["can_reinstall"] = _can_restart()
         return info
 
     @app.get("/api/voice")
@@ -813,7 +812,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         inst = vc.installed()
         if not inst["installed"]:
             raise HTTPException(409, "语音组件还没装好（缺少：" + "、".join(inst["missing"]) + "）。"
-                                     "请在“设置 → 语音对话”里点“重新安装语音组件”（约 80 MB）。")
+                                     "请在“设置 → 语音对话”里点“安装语音组件”（约 80 MB）。")
 
     @app.post("/api/voice/preview")
     async def voice_preview(body: VoicePreviewIn):
@@ -905,20 +904,35 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             for c in body.candidates]))
         return {"ok": True}
 
-    @app.post("/api/voice/reinstall")
-    def voice_reinstall(request: Request):
-        """“重新安装语音组件”：删掉启动器的安装记录再重启，启动器就会重新安装（进度显示在黑色窗口里）。"""
-        if request.headers.get("x-yuandai") != "1":
-            raise HTTPException(403, "缺少请求头")
-        if st.busy:
-            raise HTTPException(409, "远黛正在回答，等她说完再重新安装")
-        if not _can_restart():
-            raise HTTPException(409, "这个远黛不是双击启动的：请关掉黑色窗口，再双击“启动远黛”，它会自动安装语音组件")
-        with contextlib.suppress(OSError):
-            (Path(sys.prefix) / ".yuandai-voice.sha256").unlink()
-        app.state.exit_code = RESTART_CODE
-        app.state.uvicorn_server.should_exit = True
-        return {"ok": True}
+    @app.post("/api/voice/install")
+    def voice_install():
+        """“安装语音组件”：在这里直接装（不依赖启动器的版本），进度逐行推给网页（SSE）。"""
+        from . import voice_install as vi
+
+        q: queue.Queue = queue.Queue()
+
+        def run() -> None:
+            try:
+                ok, message = vi.install(lambda line: q.put({"type": "log", "line": line}))
+            except Exception as e:  # noqa: BLE001
+                ok, message = False, f"安装出错：{type(e).__name__}: {e}"
+            q.put({"type": "done", "ok": ok, "message": message})
+            q.put(None)
+
+        threading.Thread(target=run, daemon=True).start()
+
+        def stream():
+            while True:
+                try:
+                    item = q.get(timeout=15)
+                except queue.Empty:
+                    yield ": keep-alive\n\n"
+                    continue
+                if item is None:
+                    break
+                yield "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
+
+        return StreamingResponse(stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
 
     @app.post("/api/voice/hangup")
     async def voice_hangup():

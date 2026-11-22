@@ -1069,7 +1069,7 @@ async function startVoice() {
   let info;
   try { info = voiceInfo = await api("/api/voice"); } catch (e) { toast(e.message, true); return; }
   if (!info.installed) {
-    toast("语音组件还没装好，请在“设置 → 语音对话”里点“重新安装语音组件”。", true);
+    toast("语音组件还没装好，请在“设置 → 语音对话”里点“安装语音组件”。", true);
     showView("settings"); $("#voice-card").scrollIntoView({ block: "start" }); return;
   }
   if (info.problems.length) {
@@ -1153,13 +1153,10 @@ function keyHint(env) {
 
 function renderVoiceForm() {
   const info = voiceInfo, s = info.settings;
-  const inst = $("#voice-install");
-  inst.hidden = info.installed;
-  $("#voice-install-text").textContent = info.installed ? "" :
-    "语音组件还没装好（缺少：" + info.missing.join("、") + "）。点右边的按钮，远黛会重启并自动安装（约 80 MB，进度显示在黑色窗口里）。";
-  $("#voice-reinstall").hidden = !info.can_reinstall;
-  if (!info.installed && !info.can_reinstall) {
-    $("#voice-install-text").textContent += "这个远黛不是双击启动的：请关掉黑色窗口，再双击“启动远黛”。";
+  if (!voiceInstalling) {
+    $("#voice-install").hidden = info.installed;
+    $("#voice-install-text").textContent = info.installed ? "" :
+      "语音组件还没装好（缺少：" + info.missing.join("、") + "）。点“安装语音组件”，在这里直接安装（约 80 MB），下面会显示进度。";
   }
   fillSelect($("#v-stt"), info.stt_providers, s.stt);
   fillSelect($("#v-tts"), info.tts_providers, s.tts);
@@ -1242,14 +1239,44 @@ $("#v-preview").addEventListener("click", async () => {
   } catch (e) { setVoiceResult(e.message, "neg"); }
   finally { btn.disabled = false; }
 });
-$("#voice-reinstall").addEventListener("click", async () => {
-  const btn = $("#voice-reinstall");
-  btn.disabled = true; btn.textContent = "正在重启并安装…";
+let voiceInstalling = false;
+$("#voice-install-btn").addEventListener("click", async () => {
+  const btn = $("#voice-install-btn"), logBox = $("#voice-install-log"), msg = $("#voice-install-text");
+  btn.disabled = true; btn.textContent = "正在安装…"; voiceInstalling = true;
+  logBox.hidden = false; logBox.textContent = "";
+  msg.textContent = "正在安装语音组件（约 80 MB），请不要关闭远黛。"; msg.classList.remove("neg");
+  let done = null;
   try {
-    const r = await fetch("/api/voice/reinstall", { method: "POST", headers: { "X-Yuandai": "1" } });
-    if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.detail || `失败（${r.status}）`); }
-  } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = "重新安装语音组件"; return; }
-  await waitForRestart(btn);
+    const r = await fetch("/api/voice/install", { method: "POST" });
+    if (!r.ok) throw new Error(`安装请求失败（${r.status}）`);
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done: end } = await reader.read();
+      if (end) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+        for (const line of chunk.split("\n")) {
+          if (!line.startsWith("data: ")) continue;
+          const ev = JSON.parse(line.slice(6));
+          if (ev.type === "log") { logBox.textContent += ev.line + "\n"; logBox.scrollTop = logBox.scrollHeight; }
+          if (ev.type === "done") done = ev;
+        }
+      }
+    }
+    if (!done) throw new Error("安装过程中连接断了，请再点一次“安装语音组件”。");
+  } catch (e) { done = { ok: false, message: e.message }; }
+  voiceInstalling = false;
+  btn.disabled = false; btn.textContent = "安装语音组件";
+  if (done.ok) {
+    toast(done.message);
+    await loadVoice();
+  } else {
+    msg.textContent = done.message;
+    msg.classList.add("neg");
+  }
 });
 
 (async () => {

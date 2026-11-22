@@ -52,7 +52,7 @@ def install_requirements(py: Path, requirements: Path = REQUIREMENTS,
 
 
 def install_voice(py: Path) -> None:
-    """安装语音对话的组件。失败时只提醒、照常启动；同一天不重复尝试（网页上可以点“重新安装”）。"""
+    """安装语音对话的组件。失败时只提醒、照常启动；同一天不重复尝试（网页上“设置 → 语音对话”可以直接安装）。"""
     if not VOICE_REQUIREMENTS.exists():
         return
     digest = hashlib.sha256(VOICE_REQUIREMENTS.read_bytes()).hexdigest()
@@ -65,7 +65,18 @@ def install_voice(py: Path) -> None:
     VOICE_STAMP.write_text(f"failed:{digest}:{time.strftime('%Y-%m-%d')}", encoding="utf-8")
     print()
     print("语音对话的组件没装上（不影响打字聊天，远黛照常启动）。")
-    print("网络好了以后，在网页的“设置 → 语音对话”里点“重新安装语音组件”就会再装一次。")
+    print("网络好了以后，在网页的“设置 → 语音对话”里点“安装语音组件”就会再装一次。")
+
+
+_SELF_DIGEST = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+
+def launcher_changed() -> bool:
+    """这个启动器文件在运行期间被更新了（例如拉取了新版本）。"""
+    try:
+        return hashlib.sha256(Path(__file__).read_bytes()).hexdigest() != _SELF_DIGEST
+    except OSError:
+        return False
 
 
 def main() -> int:
@@ -110,6 +121,10 @@ def main() -> int:
         print()
         print("正在重启远黛（加载更新后的版本）……", flush=True)
         env["YUANDAI_NO_BROWSER"] = "1"   # 网页会自己刷新，不用再开一个浏览器标签
+        if launcher_changed():
+            # 启动器自己也更新了：换成新版本的启动器接着运行（不然新加的组件不会安装）
+            print("启动器也更新了，换成新版本……", flush=True)
+            return subprocess.call([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]], env=env)
 
 
 if __name__ == "__main__":

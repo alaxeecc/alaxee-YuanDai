@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import io
+import json
 import sys
 import time
 import wave
@@ -105,9 +106,6 @@ def test_voice_api_settings_and_problems(env):
     r = c.post("/api/voice/settings", json={"stt": "custom", "stt_base_url": "not a url"})
     assert r.status_code == 400
     assert c.post("/api/voice/hangup").json() == {"ok": True}
-    assert c.post("/api/voice/reinstall").status_code == 403      # 缺请求头
-    r = c.post("/api/voice/reinstall", headers={"X-Yuandai": "1"})
-    assert r.status_code == 409 and "启动远黛" in r.json()["detail"]
 
 
 @needs_voice
@@ -345,9 +343,104 @@ def test_launcher_voice_install_is_optional(tmp_path, monkeypatch):
     assert calls == [req] and stamp.read_text(encoding="utf-8").startswith("failed:")
     launch.install_voice(Path("py"))          # 同一天失败过就不再反复尝试（不拖慢启动）
     assert len(calls) == 1
-    stamp.unlink()                              # 网页上点“重新安装语音组件”就是删掉这个记录
+    stamp.unlink()
     monkeypatch.setattr(launch, "install_requirements", lambda py, r, what: calls.append(r) or True)
     launch.install_voice(Path("py"))
     assert len(calls) == 2 and not stamp.read_text(encoding="utf-8").startswith("failed:")
     launch.install_voice(Path("py"))
     assert len(calls) == 2
+
+
+def test_launcher_notices_it_was_updated(tmp_path, monkeypatch):
+    import launch
+
+    assert launch.launcher_changed() is False
+    monkeypatch.setattr(launch, "_SELF_DIGEST", "old-version")
+    assert launch.launcher_changed() is True
+
+
+# ---------------------------------------------------------------- 网页上安装语音组件
+
+
+class _Proc:
+    def __init__(self, cmd, lines, code):
+        self.cmd, self.stdout, self._code = cmd, iter(lines), code
+
+    def wait(self):
+        return self._code
+
+
+def _fake_pip(reports: list, install_codes: list, calls: list):
+    """reports：每次演练返回的（退出码, 要装的包）；install_codes：每次真正安装的退出码。"""
+    import json as _json
+    import subprocess as sp
+
+    def runner(cmd, **kw):
+        calls.append(("dry", cmd))
+        code, items = reports.pop(0)
+        if code == 0:
+            rp = Path(cmd[cmd.index("--report") + 1])
+            rp.write_text(_json.dumps({"install": [{"metadata": {"name": n, "version": v}} for n, v in items]}),
+                          encoding="utf-8")
+        return sp.CompletedProcess(cmd, code, "", "" if code == 0 else "ERROR: Could not connect\n")
+
+    def popen(cmd, **kw):
+        calls.append(("install", cmd))
+        return _Proc(cmd, ["Collecting pipecat-ai==1.16.0\n", "Successfully installed pipecat-ai\n"],
+                     install_codes.pop(0))
+
+    return runner, popen
+
+
+def test_web_install_falls_back_to_mirror(monkeypatch, tmp_path):
+    from yuandai import voice_install as vi
+
+    req = tmp_path / "requirements-voice.txt"
+    req.write_text("pipecat-ai==1.16.0\n", encoding="utf-8")
+    monkeypatch.setattr(vi, "installed", lambda: {"installed": True, "missing": []})
+    monkeypatch.setattr(vi, "mark_launcher_done", lambda r: None)
+    calls, logs = [], []
+    runner, popen = _fake_pip([(1, []), (0, [("yd-not-installed-pkg", "1.0")])], [0], calls)
+    ok, msg = vi.install(logs.append, req, runner=runner, popen=popen)
+    assert ok and "装好了" in msg
+    assert [k for k, _ in calls] == ["dry", "dry", "install"]
+    assert "--index-url" not in calls[0][1] and "tuna" in " ".join(calls[2][1])   # 官方源不通 → 清华镜像
+    assert any("自动换下一个来源" in x for x in logs) and "Successfully installed pipecat-ai" in logs
+
+
+def test_web_install_refuses_to_upgrade_packages_in_use(monkeypatch, tmp_path):
+    from yuandai import voice_install as vi
+
+    req = tmp_path / "r.txt"
+    req.write_text("x\n", encoding="utf-8")
+    calls = []
+    # pydantic 正被远黛使用（fastapi 已加载），演练结果要求升级它 → 不装，请用户重新双击启动
+    runner, popen = _fake_pip([(0, [("pipecat-ai", "1.16.0"), ("pydantic", "99.0")])], [], calls)
+    ok, msg = vi.install(lambda _l: None, req, runner=runner, popen=popen)
+    assert not ok and "pydantic" in msg and "双击“启动远黛”" in msg
+    assert [k for k, _ in calls] == ["dry"]
+
+
+def test_web_install_reports_total_failure(monkeypatch, tmp_path):
+    from yuandai import voice_install as vi
+
+    req = tmp_path / "r.txt"
+    req.write_text("x\n", encoding="utf-8")
+    calls = []
+    runner, popen = _fake_pip([(0, [("a", "1")]), (0, [("a", "1")]), (0, [("a", "1")])], [1, 1, 1], calls)
+    ok, msg = vi.install(lambda _l: None, req, runner=runner, popen=popen)
+    assert not ok and "都没装成" in msg and len(calls) == 6
+
+
+def test_web_install_endpoint_streams_progress(env, monkeypatch):
+    from yuandai import voice_install as vi
+
+    def fake_install(log):
+        log("正在检查需要下载哪些组件（来源：官方源 PyPI）……")
+        return True, "语音组件装好了"
+
+    monkeypatch.setattr(vi, "install", fake_install)
+    r = env["client"].post("/api/voice/install")
+    events = [json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")]
+    assert events[0] == {"type": "log", "line": "正在检查需要下载哪些组件（来源：官方源 PyPI）……"}
+    assert events[-1] == {"type": "done", "ok": True, "message": "语音组件装好了"}
