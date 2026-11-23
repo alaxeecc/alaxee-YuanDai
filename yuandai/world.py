@@ -77,6 +77,13 @@ def lint_definition(d: dict) -> list[str]:
             out.append(f"姿势 {pid} 在哪里都摆不了")
         if (p or {}).get("effect") not in (None, "", "read", "water", "tidy"):
             out.append(f"姿势 {pid} 的 effect 不认识：{p.get('effect')}")
+        try:
+            lo, hi = (p or {}).get("usual") or MINUTES
+            top = float((p or {}).get("max") or MINUTES[1])
+            if not MINUTES[0] <= float(lo) <= float(hi) <= top <= MINUTES[1]:
+                raise ValueError
+        except (TypeError, ValueError):
+            out.append(f"姿势 {pid} 的 usual / max 不对（要 {MINUTES[0]} ≤ 下限 ≤ 上限 ≤ max ≤ {MINUTES[1]}）")
     st = d.get("start") or {}
     if st.get("spot") not in spots or st.get("pose") not in (spots.get(st.get("spot")) or {}).get("poses", []):
         out.append("开始时的地点或姿势不对")
@@ -260,11 +267,15 @@ class World:
             pose = self.spots[spot]["poses"][0]
         if not pose:
             spot, pose = self.defn["start"]["spot"], self.defn["start"]["pose"]
+        usual = self.poses[pose].get("usual") or [10, 30]
         try:
             minutes = float(d.get("minutes"))
+            if not math.isfinite(minutes):
+                raise ValueError
         except (TypeError, ValueError):
-            minutes = 20.0
-        minutes = min(MINUTES[1], max(MINUTES[0], minutes if math.isfinite(minutes) else 20.0))
+            minutes = (float(usual[0]) + float(usual[1])) / 2     # 没说做多久：按这种事一般的时长
+        top = float(self.poses[pose].get("max") or MINUTES[1])   # 发呆、伸懒腰这类事不会一做几个小时
+        minutes = min(top, MINUTES[1], max(MINUTES[0], minutes))
         doing = " ".join(str(d.get("doing") or "").split())[:40] or self.poses[pose]["name"]
         book = str(d.get("book") or "").strip("《》 ")
         out = {"doing": doing, "spot": spot, "pose": pose, "minutes": minutes}
@@ -485,13 +496,34 @@ class World:
             self.state["urges"] = [u for u in self.state.get("urges", []) if u["id"] not in ids]
             self._save(force=True)
 
+    def _pose_hint(self, pid: str) -> str:
+        p = self.poses[pid]
+        usual, top = p.get("usual"), p.get("max")
+        hint = f"一般 {usual[0]}–{usual[1]} 分钟" if usual else ""
+        if top:
+            hint += f"，最多 {top}"
+        return f"{pid}（{p['name']}" + (f"，{hint}" if hint else "") + "）"
+
+    def _awake_since(self) -> float | None:
+        """她上次睡醒的时刻（从事件里找；找不到就是 None）。"""
+        woke = None
+        asleep = False
+        for e in self.events:
+            if e["kind"] != "activity":
+                continue
+            if e.get("pose") == "lie_sleep":
+                asleep = True
+            elif asleep:
+                woke, asleep = e["t"], False
+        return None if asleep else woke
+
     def life_context(self) -> dict:
         """给 life.py 的：她此刻的处境（房间、书、花、最近的事、还没说的念头）。"""
         with self.lock:
             now = self.clock()
             a = self.state["activity"]
             room = "\n".join(
-                f"- {sid}（{s['name']}）：{s.get('does') or ''}；姿势：" + "、".join(f"{p}（{self.poses[p]['name']}）"
+                f"- {sid}（{s['name']}）：{s.get('does') or ''}；姿势：" + "、".join(self._pose_hint(p)
                                                                                 for p in s.get("poses") or [])
                 for sid, s in self.spots.items() if sid != SCREEN_SPOT)
             cur = self.state["book"]
@@ -513,6 +545,7 @@ class World:
                 "reading": cur["title"],
                 "needs": f"花的水分 {n['plant_water']:.0f}%（0 是干透），花的长势 {n['plant_growth']:.0f}/100，书桌整洁度 {n['desk_tidy']:.0f}%",
                 "recent": "\n".join(evs),
+                "awake": self._awake_since(),
                 "urges": [u["tell"] for u in self.state.get("urges", [])],
             }
 
@@ -578,7 +611,9 @@ class World:
             if lv.paused_at is None:
                 self._credit(now, "live", finished=False)
                 lv.paused_at = now
-            turn = "醒过来，坐起来转过头" if self.sleeping() else "转过头来"
+            pose = self.state["activity"]["pose"]
+            turn = ("醒过来，坐起来转过头" if self.sleeping() else "坐起来转过头" if pose.startswith("lie_")
+                    else "转过头来")
             if source == "share":
                 text = f"她想跟你说件事，{turn}"
             else:
@@ -746,7 +781,7 @@ class World:
             a = self.state["activity"]
             pose_def = self.poses[a["pose"]]
             moving = bool(lv.move_to) and now < lv.move_end
-            base = "sit_rest" if a["pose"] == "lie_sleep" else a["pose"]   # 原地说话时的身体姿势（睡着时先坐起来）
+            base = "sit_rest" if a["pose"].startswith("lie_") else a["pose"]   # 原地说话时的身体姿势（躺着时先坐起来）
             if lv.phase == "at_screen":
                 pose = "lean_in" if lv.lean and self.opts.closeup else "stand_talk"
             elif moving or lv.phase in ("approaching", "returning"):

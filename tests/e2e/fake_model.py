@@ -132,7 +132,9 @@ class Handler(BaseHTTPRequestHandler):
         self._send({"choices": [{"message": msg}]})
 
     PLAN = [("在书架前挑一本书", "bookshelf", "stand_browse"), ("窝在沙发上看书", "sofa", "sit_read"),
-            ("站在窗边看外面", "window", "stand_window"), ("在桌前写写画画", "desk", "sit_write")]
+            ("站在窗边看外面", "window", "stand_window"), ("在桌前写写画画", "desk", "sit_write"),
+            ("托着腮发会儿呆", "desk", "sit_chin"), ("靠在沙发上刷手机", "sofa", "sit_phone"),
+            ("无聊了躺一会儿", "sofa", "lie_rest")]
     step = 0
 
     @classmethod

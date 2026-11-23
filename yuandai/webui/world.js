@@ -276,19 +276,22 @@ function drawGirl(t, pose, prop, turned = false) {
   const p = proj(V.x, V.z), u = charH(p.s);
   ctx.save(); ctx.translate(p.x, p.y); ctx.scale(u, u);
   const back = !turned && (pose === "stand_window" || pose === "sit_write" || (pose === "walk" && V.facing === -1) || pose === "stand_browse" || pose === "stand_tidy");
-  const sit = pose.startsWith("sit_");
+  const squat = pose === "squat_look";
+  const sit = pose.startsWith("sit_") || squat;
+  const fid = turned ? "" : fidget(t, pose);    // 待机的小动作（只是画面，不是事件）
   const bob = pose === "walk" ? Math.abs(Math.sin(V.walk)) * 0.012 : Math.sin(t * 1.6) * 0.003;
   // 影子
   ctx.fillStyle = "rgba(0,0,0,.18)"; ctx.beginPath(); ctx.ellipse(0, 0, 0.11, 0.022, 0, 0, Math.PI * 2); ctx.fill();
-  if (pose === "lie_sleep") { drawSleeping(t); ctx.restore(); girlBox = { x: p.x - u * 0.45, y: p.y - u * 0.42, w: u * 0.9, h: u * 0.3 }; return; }
-  const lift = sit ? 0.2 : 0;        // 坐下：上半身降低
-  ctx.translate(0, lift - bob);
+  if (pose.startsWith("lie_")) { drawLying(t, pose, fid); ctx.restore(); girlBox = { x: p.x - u * 0.45, y: p.y - u * 0.42, w: u * 0.9, h: u * 0.3 }; return; }
+  const lift = squat ? 0.3 : sit ? 0.2 : 0;        // 坐下/蹲下：上半身降低
+  ctx.translate(fid === "shift" ? Math.sin(t * 2) * 0.008 : 0, lift - bob);
   // 腿
   ctx.lineCap = "round"; ctx.strokeStyle = LEGS; ctx.lineWidth = 0.032;
   if (sit) {
     line(-0.035, -0.47, -0.05, -0.43); line(0.035, -0.47, 0.05, -0.43);
-    line(-0.05, -0.43, -0.05, -0.2); line(0.05, -0.43, 0.05, -0.2);
-    ctx.fillStyle = SHOE; ellipse(-0.055, -0.2, 0.03, 0.013); ellipse(0.055, -0.2, 0.03, 0.013);
+    const foot = squat ? -0.3 : -0.2;     // 蹲着：脚踩在地上
+    line(-0.05, -0.43, -0.05, foot); line(0.05, -0.43, 0.05, foot);
+    ctx.fillStyle = SHOE; ellipse(-0.055, foot, 0.03, 0.013); ellipse(0.055, foot, 0.03, 0.013);
   } else {
     const sw = pose === "walk" ? Math.sin(V.walk) * 0.05 : 0;
     line(-0.035, -0.45, -0.04 + sw, -0.01); line(0.035, -0.45, 0.04 - sw, -0.01);
@@ -308,6 +311,8 @@ function drawGirl(t, pose, prop, turned = false) {
   ctx.fillStyle = TRIM; if (!back) poly([[-0.04, -0.8], [0.04, -0.8], [0, -0.76]]);
   // 手臂和道具
   const hands = handPose(pose, t);
+  if (fid === "chin") hands.r = [0.035, -0.85];                                           // 托一下腮
+  if (fid === "stretch") { hands.l = [-0.07, -1.1]; hands.r = [0.07, -1.1]; hands.prop = ""; }   // 伸个懒腰
   if (turned && S && S.gesture === "wave") hands.r = [0.13, -0.98 + Math.sin(t * 9) * 0.03];   // 挥手
   if (turned && S && S.gesture === "shy") { hands.l = [-0.02, -0.66]; hands.r = [0.02, -0.66]; }   // 害羞：手放在身前
   ctx.strokeStyle = SKIN; ctx.lineWidth = 0.026;
@@ -316,11 +321,15 @@ function drawGirl(t, pose, prop, turned = false) {
     ctx.strokeStyle = DRESS; line(sx, -0.77, ex, ey);
     ctx.strokeStyle = SKIN; line(ex, ey, h[0], h[1]);
   }
-  drawProp(prop || hands.prop, hands, t);
+  drawProp(fid === "stretch" ? "" : prop || hands.prop, hands, t);
   // 头
   ctx.fillStyle = SKIN; ctx.fillRect(-0.018, -0.84, 0.036, 0.05);
   if (turned) {   // 歪头看着你
     ctx.translate(0, -0.84); ctx.rotate(-0.16 + Math.sin(t * 1.3) * 0.04); ctx.translate(0, 0.84);
+  } else if (pose === "sit_chin" || fid === "chin") {   // 托着腮：头靠向手
+    ctx.translate(0, -0.84); ctx.rotate(0.14); ctx.translate(0, 0.84);
+  } else if (fid === "look") {                          // 抬头看看别处
+    ctx.translate(0, -0.84); ctx.rotate(-0.12 * Math.sin(t * 0.8 + 1)); ctx.translate(0, 0.84);
   }
   if (back) {
     ctx.fillStyle = HAIR; circle(0, -0.9, 0.08); poly([[-0.085, -0.9], [0.085, -0.9], [0.1, -0.6], [-0.1, -0.6]]);
@@ -348,6 +357,12 @@ function handPose(pose, t) {
     case "stand_tidy": return { l: [-0.12, -0.6 + Math.sin(t * 2) * 0.02], r: [0.12, -0.6 - Math.sin(t * 2) * 0.02], prop: "" };
     case "stand_window": return { l: [-0.07, -0.5], r: [0.07, -0.5], prop: "" };
     case "sit_rest": return { l: [-0.09, -0.48], r: [0.09, -0.48], prop: "" };
+    case "sit_chin": return { l: [-0.04, -0.62], r: [0.035, -0.85], prop: "" };
+    case "sit_phone": return { l: [-0.025, -0.66], r: [0.025, -0.66 + Math.sin(t * 3) * 0.003], prop: "phone" };
+    case "sit_hug": return { l: [-0.06, -0.6], r: [0.06, -0.6], prop: "pillow" };
+    case "stand_read": return { l: [-0.04, -0.62], r: [0.04, -0.62], prop: "book" };
+    case "stand_stretch": { const k = Math.sin(t * 1.2) * 0.03; return { l: [-0.07, -1.12 + k], r: [0.07, -1.12 + k], prop: "" }; }
+    case "squat_look": return { l: [-0.05, -0.5], r: [0.12, -0.62 + Math.sin(t) * 0.01], prop: "" };
     case "walk": { const a = Math.sin(V.walk) * 0.04; return { l: [-0.1 - a, -0.5], r: [0.1 + a, -0.5], prop: "" }; }
     default: return { l: [-0.1, -0.5], r: [0.1, -0.5], prop: "" };
   }
@@ -363,6 +378,12 @@ function drawProp(prop, hands, t) {
     ctx.strokeStyle = "#6f8f86"; ctx.lineWidth = 0.012; line(x - 0.04, y, x - 0.1, y - 0.04);
     ctx.fillStyle = "rgba(140,190,230,.8)";
     for (let i = 0; i < 4; i++) { const k = (t * 1.6 + i / 4) % 1; circle(x - 0.1 - k * 0.04, y - 0.04 + k * 0.12, 0.006); }
+  } else if (prop === "phone") {
+    const [x, y] = [(hands.l[0] + hands.r[0]) / 2, (hands.l[1] + hands.r[1]) / 2];
+    ctx.fillStyle = "#22252c"; ctx.fillRect(x - 0.022, y - 0.045, 0.044, 0.07);
+    ctx.fillStyle = `rgba(150,200,255,${0.75 + Math.sin(t * 2) * 0.1})`; ctx.fillRect(x - 0.017, y - 0.04, 0.034, 0.058);
+  } else if (prop === "pillow") {
+    ctx.fillStyle = "#d9b46a"; roundRect(-0.075, -0.68, 0.15, 0.12, 0.03); ctx.fill();
   } else if (prop === "pen") {
     const [x, y] = hands.r;
     ctx.strokeStyle = "#3b3550"; ctx.lineWidth = 0.008; ctx.lineCap = "round";
@@ -372,7 +393,8 @@ function drawProp(prop, hands, t) {
 
 function drawFaceSmall(t, pose, g = "") {
   // g：她这句话配的动作（笑、害羞、嘟嘴……）
-  const closed = blinking(t) || pose === "sit_rest" && Math.sin(t * 0.3) > 0.7;
+  const closed = blinking(t) || (pose === "sit_rest" || pose === "stand_stretch") && Math.sin(t * 0.3) > 0.7;
+  const down = !g && ["sit_read", "stand_read", "sit_phone", "squat_look", "sit_write"].includes(pose);   // 看着手上的东西
   ctx.fillStyle = "#2a2230"; ctx.strokeStyle = "#2a2230"; ctx.lineWidth = 0.006; ctx.lineCap = "round";
   if (g === "laugh") {           // 笑眯眯
     for (const x of [-0.024, 0.024]) { ctx.beginPath(); ctx.arc(x, -0.89, 0.011, 1.1 * Math.PI, 1.9 * Math.PI); ctx.stroke(); }
@@ -380,6 +402,8 @@ function drawFaceSmall(t, pose, g = "") {
     ellipse(-0.024, -0.89, 0.008, 0.007); ellipse(0.024, -0.89, 0.008, 0.007);
   } else if (g === "pout") {     // 嘟嘴：眯着一只眼
     ellipse(-0.024, -0.895, 0.009, 0.012); ctx.fillRect(0.013, -0.895, 0.022, 0.004);
+  } else if (down && !closed) {  // 往下看
+    ellipse(-0.024, -0.887, 0.008, 0.008); ellipse(0.024, -0.887, 0.008, 0.008);
   } else if (closed) { ctx.fillRect(-0.035, -0.895, 0.022, 0.004); ctx.fillRect(0.013, -0.895, 0.022, 0.004); }
   else { ellipse(-0.024, -0.895, 0.009, 0.012); ellipse(0.024, -0.895, 0.009, 0.012); }
   ctx.fillStyle = g === "shy" ? "rgba(235,110,120,.75)" : "rgba(230,140,140,.45)";
@@ -392,19 +416,47 @@ function drawFaceSmall(t, pose, g = "") {
   else if (m > 0.08) ellipse(0, -0.862, 0.011, 0.004 + m * 0.009); else ctx.fillRect(-0.01, -0.863, 0.02, 0.003);
 }
 
-function drawSleeping(t) {
+function drawLying(t, pose, fid) {
   // 侧躺在沙发坐垫上：头在左扶手边，脚朝右（旋转后身体沿 x 从 -0.9 到 0，平移到沙发中间）
+  // lie_sleep 闭着眼、冒 z；lie_rest 醒着躺着；lie_phone 举着手机看
+  const asleep = pose === "lie_sleep";
   ctx.save(); ctx.translate(0.42, -0.3); ctx.scale(0.88, 0.88); ctx.rotate(-Math.PI / 2 + 0.04);
   ctx.fillStyle = DRESS; poly([[-0.075, -0.8], [0.075, -0.8], [0.11, -0.4], [-0.11, -0.4]]);
-  ctx.strokeStyle = LEGS; ctx.lineWidth = 0.032; ctx.lineCap = "round"; line(-0.03, -0.42, -0.03, -0.05); line(0.03, -0.42, 0.03, -0.05);
+  ctx.strokeStyle = LEGS; ctx.lineWidth = 0.032; ctx.lineCap = "round";
+  const kick = pose === "lie_rest" ? Math.max(0, Math.sin(t * 0.7)) * 0.04 : 0;   // 醒着时脚会晃一晃
+  line(-0.03, -0.42, -0.03 - kick, -0.05); line(0.03, -0.42, 0.03, -0.05);
   ctx.fillStyle = HAIR; poly([[-0.085, -0.92], [0.085, -0.92], [0.1, -0.7], [-0.1, -0.7]]);
   ctx.fillStyle = SKIN; circle(0, -0.9, 0.072);
   ctx.fillStyle = HAIR; ctx.beginPath(); ctx.arc(0, -0.905, 0.078, Math.PI * 1.05, Math.PI * 1.95); ctx.fill();
-  ctx.fillStyle = "#2a2230"; ctx.fillRect(-0.035, -0.895, 0.022, 0.004); ctx.fillRect(0.013, -0.895, 0.022, 0.004);
+  ctx.fillStyle = "#2a2230";
+  if (asleep || blinking(t)) { ctx.fillRect(-0.035, -0.895, 0.022, 0.004); ctx.fillRect(0.013, -0.895, 0.022, 0.004); }
+  else { ellipse(-0.024, -0.893, 0.009, 0.011); ellipse(0.024, -0.893, 0.009, 0.011); }
+  if (pose === "lie_phone") {      // 手举着手机在脸前
+    ctx.strokeStyle = SKIN; ctx.lineWidth = 0.026; line(0.07, -0.75, 0.16, -0.86);
+    ctx.fillStyle = "#22252c"; ctx.fillRect(0.14, -0.93, 0.05, 0.08);
+    ctx.fillStyle = `rgba(150,200,255,${0.75 + Math.sin(t * 2) * 0.1})`; ctx.fillRect(0.146, -0.925, 0.038, 0.068);
+  } else if (pose === "lie_rest" && fid !== "look") {   // 手枕在头下
+    ctx.strokeStyle = SKIN; ctx.lineWidth = 0.026; line(-0.07, -0.8, -0.1, -0.95);
+  }
   ctx.restore();
-  ctx.fillStyle = "rgba(240,240,255,.8)"; ctx.font = "bold 0.06px sans-serif";
-  for (let i = 0; i < 3; i++) { const k = (t * 0.4 + i / 3) % 1; ctx.globalAlpha = 1 - k; ctx.fillText("z", -0.36 + k * 0.08, -0.45 - k * 0.25); }
-  ctx.globalAlpha = 1;
+  if (asleep) {
+    ctx.fillStyle = "rgba(240,240,255,.8)"; ctx.font = "bold 0.06px sans-serif";
+    for (let i = 0; i < 3; i++) { const k = (t * 0.4 + i / 3) % 1; ctx.globalAlpha = 1 - k; ctx.fillText("z", -0.36 + k * 0.08, -0.45 - k * 0.25); }
+    ctx.globalAlpha = 1;
+  }
+}
+
+// 待机的小动作：做一件事的时候，隔一会儿托一下腮、抬头看看别处、伸个懒腰、挪一挪。
+// 只是画面上的小变化（不是她做的事，不记事件、不进时间线）；哪一刻做什么按时间算，同一时刻每次画都一样
+function fidget(t, pose) {
+  if (!S || S.phase !== "living" || S.move || pose === "walk" || pose === "lie_sleep" || pose === "stand_stretch") return "";
+  const slot = Math.floor(t / 30), r = (x) => { const v = Math.sin(x * 12.9898 + 78.233) * 43758.5453; return v - Math.floor(v); };
+  if (r(slot) < 0.4) return "";                       // 这半分钟里没有小动作
+  const start = slot * 30 + 4 + r(slot + 0.5) * 20, dur = 3 + r(slot + 0.7) * 3;
+  if (t < start || t > start + dur) return "";
+  const kinds = pose.startsWith("lie_") ? ["look"] : pose.startsWith("sit_") ? ["chin", "look", "stretch", "shift"] : ["look", "stretch", "shift"];
+  const k = kinds[Math.floor(r(slot + 0.9) * kinds.length)];
+  return k === "chin" && pose === "sit_chin" ? "look" : k;
 }
 
 // ---------------------------------------------------------------- 凑到屏幕前（身体前倾靠近你）

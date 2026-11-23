@@ -424,6 +424,15 @@ async function run(viewport, label, full) {
           return set.size;
         });
         expect(colors > 12, `房间画面几乎是空白（${colors} 种颜色）`);
+        // 房间定义里的每个姿势（托腮、玩手机、躺着歇着……）都画得出来，不报错
+        const poseErrors = await page.evaluate(() => {
+          const bad = [];
+          for (const [pid, pd] of Object.entries(hello.poses)) {
+            try { ctx.save(); drawGirl(12.3, pid, pd.prop || "", false); ctx.restore(); } catch (e) { bad.push(pid + "：" + e); }
+          }
+          return bad;
+        });
+        expect(poseErrors.length === 0, "有姿势画不出来：" + poseErrors.join("；"));
         // 刚才的语音通话：她被叫到屏幕前过（语音事件传到了世界）
         const info = await (await fetch(BASE + "/api/world")).json();
         expect(info.today.some((e) => e.kind === "interaction" && e.text.includes("语音")), "语音通话时她没有走到屏幕前");

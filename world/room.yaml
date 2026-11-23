@@ -8,30 +8,40 @@
 # 坐标只是提示（x：0 最左 → 1 最右；z：0 是屏幕这一面 → 1 是最里面的墙）。
 # 改了这个文件后要提升 version；渲染端可以据此判断自己的资源是否对得上。
 
-version: 3
+version: 4
 scene:
   id: room
   name: 远黛的房间
 
 # poses：在这个地点能摆的姿势（她想做的事用其中一个姿势来表现）；does：这里通常能做的事（只是提示，不是限制）
 spots:
-  bookshelf:    {name: 书架前,   x: 0.16, z: 0.86, poses: [stand_browse], does: 挑书、翻翻书、整理书架}
-  window:       {name: 窗边,     x: 0.50, z: 0.94, poses: [stand_window], does: 看窗外、晒太阳、想事情}
-  desk:         {name: 书桌前,   x: 0.82, z: 0.80, poses: [sit_write, stand_tidy], does: 写东西、画画、做手工、整理书桌}
-  plant:        {name: 花架旁,   x: 0.30, z: 0.62, poses: [stand_water], does: 浇花、看看花长得怎么样}
-  sofa:         {name: 沙发上,   x: 0.62, z: 0.52, poses: [sit_read, sit_rest, lie_sleep], does: 看书、歇着、发呆、听雨、打盹、睡觉}
+  bookshelf:    {name: 书架前,   x: 0.16, z: 0.86, poses: [stand_browse, stand_read, stand_stretch], does: 挑书、站着翻几页、整理书架}
+  window:       {name: 窗边,     x: 0.50, z: 0.94, poses: [stand_window, stand_stretch], does: 看窗外、晒太阳、透透气、伸个懒腰、想事情}
+  desk:         {name: 书桌前,   x: 0.82, z: 0.80, poses: [sit_write, sit_chin, sit_phone, stand_tidy], does: 写东西、画画、做手工、托着腮想事情、玩手机、整理书桌}
+  plant:        {name: 花架旁,   x: 0.30, z: 0.62, poses: [stand_water, squat_look], does: 浇花、蹲下来看看花长得怎么样}
+  sofa:         {name: 沙发上,   x: 0.62, z: 0.52, poses: [sit_read, sit_rest, sit_chin, sit_phone, sit_hug, lie_rest, lie_phone, lie_sleep], does: 看书、发呆、托腮、抱着抱枕、靠着刷手机、无聊了躺一会儿、躺着玩手机、打盹、睡觉}
   screen_front: {name: 屏幕前,   x: 0.50, z: 0.04, poses: [], does: ""}   # 走过来凑近你说话的位置（所有渲染端都必须有；不用来过日常）
 
-# 姿势：渲染端的动画 id。prop：手里拿的东西。effect：对房间的影响（read 读书翻页、water 浇完花、tidy 收拾完书桌）
+# 姿势：渲染端的动画 id。prop：手里拿的东西。effect：对房间的影响（read 读书翻页、water 浇完花、tidy 收拾完书桌）。
+# usual：这种事一般做多久（分钟，给她参考）；max：最多多久（发呆、伸懒腰这类事不会一做几个小时，超过的按这个截断）。
+# 这些只是身体能摆的样子，不是她能做的事的清单：她想做的事（比如“托着腮想书里的情节”“刷手机看猫的视频”）用最接近的姿势表现。
 poses:
-  sit_read:     {name: 坐着看书,       prop: book,         effect: read}
-  stand_browse: {name: 站在书架前翻找, prop: ""}
-  stand_water:  {name: 拿着水壶浇花,   prop: watering_can, effect: water}
-  stand_tidy:   {name: 站着收拾东西,   prop: "",           effect: tidy}
-  sit_write:    {name: 坐在桌前写写画画, prop: pen}
-  stand_window: {name: 站在窗边,       prop: ""}
-  sit_rest:     {name: 坐着歇着/发呆,  prop: ""}
-  lie_sleep:    {name: 躺着睡觉,       prop: ""}
+  sit_read:      {name: 坐着看书,             prop: book,         effect: read, usual: [20, 90]}
+  stand_read:    {name: 站在书架前翻几页,     prop: book,         effect: read, usual: [2, 15],  max: 40}
+  stand_browse:  {name: 站在书架前翻找,       prop: "",           usual: [2, 10],  max: 30}
+  stand_water:   {name: 拿着水壶浇花,         prop: watering_can, effect: water, usual: [3, 8],  max: 20}
+  squat_look:    {name: 蹲着看花,             prop: "",           usual: [1, 6],   max: 15}
+  stand_tidy:    {name: 站着收拾东西,         prop: "",           effect: tidy, usual: [5, 20], max: 60}
+  sit_write:     {name: 坐在桌前写写画画,     prop: pen,          usual: [15, 90]}
+  sit_chin:      {name: 托着腮（想事情、走神）, prop: "",           usual: [1, 8],   max: 20}
+  sit_phone:     {name: 靠着/坐着玩手机,      prop: phone,        usual: [5, 30],  max: 90}
+  sit_hug:       {name: 抱着抱枕窝着,         prop: pillow,       usual: [3, 20],  max: 45}
+  stand_window:  {name: 站在窗边,             prop: "",           usual: [2, 15],  max: 45}
+  stand_stretch: {name: 伸懒腰、活动活动,     prop: "",           usual: [1, 2],   max: 3}
+  sit_rest:      {name: 坐着歇着/发呆,        prop: "",           usual: [1, 10],  max: 25}
+  lie_rest:      {name: 躺在沙发上歇着（醒着）, prop: "",          usual: [5, 30],  max: 60}
+  lie_phone:     {name: 躺着玩手机,           prop: phone,        usual: [5, 40],  max: 90}
+  lie_sleep:     {name: 躺着睡觉,             prop: "",           usual: [20, 540]}
 
 # 第一次打开时她在做的事（之后都由她自己决定）
 start: {doing: 窝在沙发上歇着, spot: sofa, pose: sit_rest, minutes: 0}   # 0：一打开她就自己想接下来做什么

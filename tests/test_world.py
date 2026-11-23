@@ -137,14 +137,52 @@ def test_decision_is_fitted_to_the_room(tmp_path):
     assert n({"doing": "浇花", "spot": "sofa", "pose": "stand_water", "minutes": 5})["spot"] == "plant"   # 姿势优先
     assert n({"doing": "去书架", "spot": "bookshelf", "minutes": 5})["pose"] == "stand_browse"
     d = n({"doing": "飞到天花板上", "spot": "ceiling", "pose": "fly", "minutes": "很久"})
-    assert d["spot"] in w.spots and d["pose"] in w.poses and d["minutes"] == 20
+    assert d["spot"] in w.spots and d["pose"] in w.poses and d["minutes"] == 5.5     # 没说多久：按这种事一般的时长
     assert n({"doing": "睡觉", "pose": "lie_sleep", "minutes": 99999})["minutes"] == wd.MINUTES[1]
+    assert n({"doing": "发呆", "pose": "sit_rest", "minutes": 300})["minutes"] == 25       # 发呆不会一发几个小时
+    assert n({"doing": "伸懒腰", "pose": "stand_stretch", "minutes": 30})["minutes"] == 3
+    assert n({"doing": "看书", "pose": "sit_read", "minutes": 300})["minutes"] == 300
     assert n({"doing": "看一眼", "pose": "stand_window", "minutes": 0})["minutes"] == wd.MINUTES[0]
     assert n({"spot": "screen_front", "pose": "sit_rest"})["spot"] == "sofa"     # 屏幕前不用来过日子
     assert n({"pose": "sit_read", "book": "《夜航西飞》"})["book"] == "夜航西飞"
     assert "book" not in n({"pose": "sit_read", "book": "不存在的书"})
     assert n({"pose": "sit_rest"})["doing"] == w.poses["sit_rest"]["name"]       # 没说做什么：用姿势的名字
     assert n(None)["pose"] == w.defn["start"]["pose"]
+
+
+def test_idle_poses_exist_and_have_sensible_lengths():
+    d = wd.load_definition()
+    for pose in ("sit_chin", "sit_phone", "lie_rest", "lie_phone", "sit_hug", "stand_stretch", "squat_look", "stand_read"):
+        assert pose in d["poses"], pose
+    assert "lie_rest" in d["spots"]["sofa"]["poses"] and "sit_chin" in d["spots"]["desk"]["poses"]
+    for pid, p in d["poses"].items():           # 小事有上限；看书、写东西、睡觉没有
+        if pid in ("sit_rest", "sit_chin", "stand_stretch", "squat_look", "stand_window"):
+            assert p["max"] <= 45, pid
+        if pid in ("sit_read", "sit_write", "lie_sleep"):
+            assert "max" not in p, pid
+    bad = copy.deepcopy(d)
+    bad["poses"]["sit_rest"]["usual"] = [30, 5]
+    assert any("usual" in x for x in wd.lint_definition(bad))
+
+
+def test_lying_awake_sits_up_to_talk(tmp_path):
+    w, clk = make(tmp_path)
+    step(w, clk, 31 * 60)
+    decide(w, {"next": {"doing": "无聊了躺一会儿", "pose": "lie_rest", "minutes": 20}})
+    w.call("chat")
+    assert w.snapshot()["base_pose"] == "sit_rest" and "坐起来转过头" in w.events[-1]["text"]
+    assert "醒过来" not in w.events[-1]["text"]
+
+
+def test_awake_since_from_events(tmp_path):
+    w, clk = make(tmp_path)
+    assert w.life_context()["awake"] is None
+    step(w, clk, 31 * 60)
+    decide(w, {"next": {"doing": "打个盹", "pose": "lie_sleep", "minutes": 20}})
+    assert w.life_context()["awake"] is None                 # 正睡着
+    step(w, clk, 21 * 60)
+    decide(w, {"next": {"doing": "起来伸个懒腰", "pose": "stand_stretch", "minutes": 2}})
+    assert w.life_context()["awake"] == clk.t
 
 
 def test_happened_and_tell_become_events_and_urges(tmp_path):
@@ -419,7 +457,9 @@ def test_life_prompt_has_room_time_and_rules(tmp_path):
     text = msgs[-1]["content"]
     assert msgs[0]["content"] == "你是远黛。" and text.startswith(life.NOTE)
     for s in ("sofa", "sit_read", "lie_sleep", "《小王子》", "窝在沙发上看书", "花的水分", "想说花的事",
-              "1 小时前", "只回答一个 JSON", "不要写现实里的事", "大多数时候没什么特别想说的"):
+              "1 小时前", "只回答一个 JSON", "不要写现实里的事", "大多数时候没什么特别想说的",
+              "sit_chin（托着腮", "一般 1–8 分钟，最多 20", "注意力会飘", "别一直重复同一件事", "手机里看到的也是虚构的",
+              "姿势只是身体的样子"):
         assert s in text, s
     assert time.strftime("%H:%M", time.localtime(clk.t)) in text
 
