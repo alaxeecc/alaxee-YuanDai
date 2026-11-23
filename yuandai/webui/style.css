@@ -129,6 +129,7 @@ main { flex: 1; min-width: 0; position: relative; }
 .answer blockquote { margin: 6px 0; padding-left: 12px; border-left: 3px solid var(--line); color: var(--muted); }
 .answer p { margin: 6px 0; }
 .meta { color: var(--muted); font-size: 12px; padding-left: 4px; }
+.msg.proactive .answer { border-left: 3px solid var(--line); padding-left: 10px; }
 .thinking { color: var(--muted); font-size: 13.5px; display: flex; align-items: center; gap: 8px; padding-left: 4px; }
 
 .composer {

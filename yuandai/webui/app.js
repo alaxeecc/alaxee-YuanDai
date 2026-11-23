@@ -659,9 +659,35 @@ async function loadHistory() {
   const r = await api("/api/history");
   for (const m of r.messages) {
     if (m.role === "user") addUser(m.content);
+    else if (m.role === "assistant" && m.proactive) addProactive(m.content, m.proactive.id);
     else if (m.role === "assistant") addAssistant(m.content);
   }
+  feedAfter = Math.max(feedAfter, r.share_last || 0);
 }
+
+// ---------------------------------------------------------------- 她主动说的话
+// 每 15 秒问一次后台：她有没有主动找你说话；顺便告诉后台这个页面开着、在不在前台（她只在你看得到时主动说）。
+let feedAfter = 0, feedBusy = false;
+const feedTab = Math.random().toString(36).slice(2, 10);
+function addProactive(text, id) {
+  if (id && document.querySelector(`#messages [data-share="${id}"]`)) return;
+  const turn = addAssistant(text);
+  if (id) turn.row.dataset.share = id;
+  turn.row.classList.add("proactive");
+  turn.row.insertBefore(el("div", "meta", "她主动说的（在“她的房间”→右上角“设置”里可以调整多久一次或关掉）"), turn.row.firstChild);
+}
+async function pollFeed() {
+  if (feedBusy) return;
+  feedBusy = true;
+  try {
+    const visible = document.visibilityState === "visible" ? 1 : 0;
+    const r = await api(`/api/feed?after=${feedAfter}&visible=${visible}&tab=${feedTab}`);
+    for (const it of r.items) addProactive(it.text, it.id);
+    feedAfter = Math.max(feedAfter, r.last || 0);
+  } catch (_) { /* 后台关了：下次再试 */ } finally { feedBusy = false; }
+}
+setInterval(pollFeed, 15000);
+document.addEventListener("visibilitychange", pollFeed);
 
 // ================================================================ 记忆
 let memoryReq = 0;
@@ -1467,6 +1493,7 @@ $("#voice-install-btn").addEventListener("click", async () => {
   try {
     await loadState();
     await loadHistory();
+    pollFeed();
     if (state.interrupted && state.interrupted.length) {
       toast(`有 ${state.interrupted.length} 个任务上次没做完，可以在左边“任务”页点“继续”`);
     }

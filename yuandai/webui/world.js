@@ -28,7 +28,7 @@ function serverNow() { return Date.now() / 1000 + offset; }
 function connect() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   ws = new WebSocket(`${proto}://${location.host}/api/world/ws`);
-  ws.onopen = () => { connected = true; retry = 0; banner(""); };
+  ws.onopen = () => { connected = true; retry = 0; banner(""); sendVisible(); };
   ws.onmessage = (e) => {
     let m;
     try { m = JSON.parse(e.data); } catch { return; }
@@ -48,6 +48,12 @@ function connect() {
     setTimeout(connect, Math.min(10000, 800 * 2 ** retry++));
   };
 }
+
+// 告诉后台这个页面在不在前台：她只在你看得到的时候主动找你说话
+function sendVisible() {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "visible", on: document.visibilityState === "visible" }));
+}
+document.addEventListener("visibilitychange", sendVisible);
 
 function banner(text) { $("#banner").textContent = text; $("#banner").hidden = !text; }
 let toastTimer = null;
@@ -611,9 +617,63 @@ async function loadSettings() {
     const r = await (await fetch("/api/world")).json();
     settings = r.settings;
     $("#set-enabled").checked = settings.enabled; $("#set-closeup").checked = settings.closeup; $("#set-life").checked = settings.life_running;
+    if (r.share) renderShare(r.share);
     if (r.error) banner(r.error);
   } catch { /* 连接断开时由 WebSocket 那边提示 */ }
 }
+
+// ---------------------------------------------------------------- 主动找你说话
+for (const id of ["#share-quiet-start", "#share-quiet-end"]) {
+  for (let h = 0; h < 24; h++) { const o = document.createElement("option"); o.value = h; o.textContent = `${h}:00`; $(id).append(o); }
+}
+function renderShare(sh) {
+  const s = sh.settings;
+  $("#share-enabled").checked = s.enabled;
+  $("#share-level").value = s.level;
+  $("#share-quiet-start").value = s.quiet_start; $("#share-quiet-end").value = s.quiet_end;
+  const now = Date.now() / 1000 + offset, paused = s.paused_until > now;
+  $("#share-resume").hidden = !paused;
+  for (const id of ["#share-level", "#share-quiet-start", "#share-quiet-end", "#share-pause-hour", "#share-pause-today"]) $(id).disabled = !s.enabled;
+  const st = sh.status;
+  if (!st) { $("#share-status").textContent = ""; return; }
+  let text = (st.can ? "现在：" : "现在不会主动说：") + st.reason + `。今天主动说了 ${st.today}/${st.daily} 次`;
+  if (st.last) text += `，上次 ${new Date(st.last * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}`;
+  $("#share-status").textContent = text + "。";
+}
+async function postShare(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  let d = {};
+  try { d = await r.json(); } catch { /* 不是 JSON */ }
+  if (!r.ok) throw new Error(d.detail ? (typeof d.detail === "string" ? d.detail : "保存失败") : "保存失败（" + r.status + "）");
+  return d;
+}
+$("#share-enabled").addEventListener("change", async (e) => {
+  try { renderShare(await postShare("/api/world/share/settings", { enabled: e.target.checked })); }
+  catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+});
+for (const [id, key] of [["#share-level", "level"], ["#share-quiet-start", "quiet_start"], ["#share-quiet-end", "quiet_end"]]) {
+  $(id).addEventListener("change", async (e) => {
+    const v = key === "level" ? e.target.value : Number(e.target.value);
+    try { renderShare(await postShare("/api/world/share/settings", { [key]: v })); toast("已保存"); }
+    catch (err) { toast(err.message, true); loadSettings(); }
+  });
+}
+for (const [id, how, msg] of [["#share-pause-hour", "hour", "这一小时她不会主动找你"], ["#share-pause-today", "today", "今天她不会再主动找你了"], ["#share-resume", "resume", "已恢复"]]) {
+  $(id).addEventListener("click", async () => {
+    try { renderShare(await postShare("/api/world/share/pause", { how })); toast(msg); }
+    catch (err) { toast(err.message, true); }
+  });
+}
+$("#share-now").addEventListener("click", async () => {
+  const btn = $("#share-now");
+  btn.disabled = true; btn.textContent = "她在想要说什么…";
+  try {
+    const d = await postShare("/api/world/share/now");
+    if (d.share) renderShare(d.share);
+    if (d.outcome !== "said") toast(d.reason || "这次没说", d.outcome === "failed");
+  } catch (err) { toast(err.message, true); }
+  finally { btn.disabled = false; btn.textContent = "让她现在说一句（试试）"; }
+});
 for (const [id, key] of [["#set-enabled", "enabled"], ["#set-closeup", "closeup"], ["#set-life", "life_running"]]) {
   $(id).addEventListener("change", async (e) => {
     try {
@@ -623,11 +683,14 @@ for (const [id, key] of [["#set-enabled", "enabled"], ["#set-closeup", "closeup"
     } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
   });
 }
+let shareTimer = null;
 function togglePanel(id) {
   for (const p of ["#panel-today", "#panel-settings"]) if (p !== id) $(p).hidden = true;
   $(id).hidden = !$(id).hidden;
   $("#tools").classList.toggle("show", !$(id).hidden);
   if (!$(id).hidden) (id === "#panel-today" ? loadToday : loadSettings)();
+  clearInterval(shareTimer);
+  if (id === "#panel-settings" && !$(id).hidden) shareTimer = setInterval(loadSettings, 15000);   // 状态一行跟着变
 }
 $("#btn-today").addEventListener("click", () => togglePanel("#panel-today"));
 $("#btn-settings").addEventListener("click", () => togglePanel("#panel-settings"));

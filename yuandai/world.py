@@ -80,6 +80,10 @@ def lint_definition(d: dict) -> list[str]:
                 out.append(f"活动 {aid} 的时间段不对：{h}")
     if not d.get("books"):
         out.append("没有书")
+    for need, items in ((d.get("milestones") or {}).items()):
+        for m in items or []:
+            if not isinstance(m, dict) or not str(m.get("text") or "").strip() or not 0 < float(m.get("at", -1)) <= 100:
+                out.append(f"小事 {need} 写得不对：{m}")
     # 每个小时都至少有一个活动可做，否则生活会卡住
     for hour in range(24):
         if not any(_in_hours(a, hour) for a in acts):
@@ -251,13 +255,17 @@ class World:
             self._move(prev_spot, act["spot"], self.clock())
         self._changed()
 
-    def _decay(self, until: float) -> None:
+    def _decay(self, until: float, mode: str = "live") -> None:
         hours = max(0.0, until - self.state["needs_at"]) / 3600
         if hours <= 0:
             return
         n, c = self.state["needs"], self.needs_cfg
         if n["plant_water"] > 30:
+            before = n["plant_growth"]
             n["plant_growth"] = min(100.0, n["plant_growth"] + c.get("plant_growth_per_hour", 0.15) * hours)
+            for m in (self.defn.get("milestones") or {}).get("plant_growth") or []:
+                if before < float(m["at"]) <= n["plant_growth"]:
+                    self._log(until, "moment", str(m["text"]), mode, notable=True)
         n["plant_water"] = max(0.0, n["plant_water"] + c.get("plant_water_per_hour", -2.5) * hours)
         n["desk_tidy"] = max(0.0, n["desk_tidy"] + c.get("desk_tidy_per_hour", -1.5) * hours)
         self.state["needs_at"] = until
@@ -271,10 +279,13 @@ class World:
         effect = act.get("effect")
         if effect == "read" and minutes > 0:
             b = self.state["book"]
+            before = b["page"]
             b["page"] = min(float(b["pages"]), b["page"] + minutes * self.needs_cfg.get("read_pages_per_minute", 0.8))
+            if before < b["pages"] / 2 <= b["page"] < b["pages"]:
+                self._log(until, "moment", f"《{b['title']}》读到一半了", mode, notable=True)
             if b["page"] >= b["pages"]:
                 self.state["books_done"].append(b["title"])
-                self._log(until, "goal", f"读完了《{b['title']}》", mode)
+                self._log(until, "goal", f"读完了《{b['title']}》", mode, notable=True)
                 nxt = self._next_book()
                 self.state["book"] = {"title": nxt["title"], "pages": nxt["pages"], "page": 0.0}
         elif effect == "water" and finished:
@@ -324,10 +335,10 @@ class World:
             while st["activity"]["ends"] <= now and guard < 2000:
                 guard += 1
                 t = st["activity"]["ends"]
-                self._decay(t)
+                self._decay(t, mode)
                 self._credit(t, mode, finished=True)
                 self._start(self._choose(t), t, mode)
-            self._decay(now)
+            self._decay(now, mode)
             self._credit(now, mode, finished=False)
             st["last_tick"] = now
             new = list(self.events)[before:] if len(self.events) > before else []
@@ -379,7 +390,8 @@ class World:
         return self.state["activity"]["spot"]
 
     def call(self, source: str = "chat") -> None:
-        """用户来找她：暂停活动，原地转过头来（已经在屏幕前就待着）。重复调用只是延长停留。"""
+        """用户来找她（或她主动找用户，source="share"）：暂停活动，原地转过头来（已经在屏幕前就待着）。
+        重复调用只是延长停留。"""
         with self.lock:
             now = self.clock()
             lv = self.live
@@ -398,9 +410,13 @@ class World:
             if lv.paused_at is None:
                 self._credit(now, "live", finished=False)
                 lv.paused_at = now
-            how = {"chat": "你发来消息", "voice": "你打来语音", "window": "你在窗口里叫她"}.get(source, "你来找她")
             turn = "醒过来，坐起来转过头" if act["id"] == "sleep" else "转过头来"
-            self._log(now, "interaction", f"{how}，她{turn}", "live", source=source)
+            if source == "share":
+                text = f"她想跟你说件事，{turn}"
+            else:
+                how = {"chat": "你发来消息", "voice": "你打来语音", "window": "你在窗口里叫她"}.get(source, "你来找她")
+                text = f"{how}，她{turn}"
+            self._log(now, "interaction", text, "live", source=source)
             lv.phase = "turned"
             self._changed()
 
@@ -621,7 +637,7 @@ class World:
             n = self.state["needs"]
             lines = []
             for e in self.today_events(40):
-                if e["kind"] not in ("activity", "goal"):
+                if e["kind"] not in ("activity", "goal", "moment"):
                     continue
                 mark = "（离线推演）" if e["mode"] == "offline_inferred" else ""
                 lines.append(f"- {time.strftime('%H:%M', time.localtime(e['t']))} {e['text']}{mark}")

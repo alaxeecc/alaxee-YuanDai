@@ -200,7 +200,7 @@ class Agent:
         _, related = self.memory_prompt(user_input)
 
         # 会话上下文：只保留最近 N 轮，避免上下文无限膨胀
-        context = self._history[-12:]
+        context = plain_context(self._history[-12:])
         messages = [{"role": "system", "content": self.system_prompt(voice=voice, query=user_input)}] + context + [
             {"role": "user", "content": user_input}
         ]
@@ -417,6 +417,18 @@ class Agent:
                 f.write(json.dumps({"t": time.time(), "user": user_input, "assistant": answer}, ensure_ascii=False) + "\n")
         except OSError:
             pass
+
+
+def plain_context(history: list[dict]) -> list[dict]:
+    """对话记录 → 发给模型的上下文：只留 role/content（她主动说的话带着 proactive 等附加信息，不发给接口）；
+    她主动说的话会让两条 assistant 挨在一起，有的接口不接受，合成一条。"""
+    out: list[dict] = []
+    for m in history:
+        if out and out[-1]["role"] == m["role"]:
+            out[-1]["content"] += "\n\n" + m["content"]
+        else:
+            out.append({"role": m["role"], "content": m["content"]})
+    return out
 
 
 def _clip_args(args: dict) -> dict:

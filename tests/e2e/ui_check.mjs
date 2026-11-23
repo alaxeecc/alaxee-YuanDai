@@ -466,6 +466,22 @@ async function run(viewport, label, full) {
         await page.click("#btn-today");
         await waitFor(async () => (await page.$$("#today-list li")).length > 2, 3000, "“今天”列表是空的");
         expect((await text("#today-list")).includes("和你"), "“今天”里没有标出和你的交流");
+        // 主动找你说话：设置里有开关和状态；点“让她现在说一句”，她转过头来说（带挥手），对话页也出现，标着“她主动说的”
+        await page.click("#btn-settings");
+        await waitFor(async () => await visible("#panel-settings"), 2000, "设置面板没打开");
+        expect(await page.$eval("#share-enabled", (e) => e.checked), "“允许她主动找你说话”默认应是开着");
+        await waitFor(async () => (await text("#share-status")).length > 4, 3000, "没有显示现在会不会主动说");
+        await page.click("#share-now");
+        await waitFor(async () => (await text("#subtitle")).includes("跟你说一声"), 15000, "点“让她现在说一句”后没有字幕");
+        expect(await page.evaluate(() => S.gesture === "wave" && (S.phase === "turned" || S.phase === "at_screen")), "她主动说话时没有转过头来挥手");
+        expect(!(await text("#subtitle")).includes("动作"), "字幕里露出了动作标记");
+        await page.screenshot({ path: path.join(SHOTS, `${viewportName}-主动说话.png`) });
+        await main.bringToFront();
+        await waitFor(async () => (await main.evaluate(() => [...document.querySelectorAll("#messages .msg.proactive")].map((e) => e.textContent).join("|"))).includes("跟你说一声"),
+          20000, "对话页没有出现她主动说的话");
+        const ptext = await main.evaluate(() => document.querySelector("#messages .msg.proactive").textContent);
+        expect(ptext.includes("她主动说的") && !ptext.includes("动作"), "对话页里她主动说的话没有标出来，或露出了动作标记");
+        await page.bringToFront();
       } finally {
         await page.close();
         page = main;

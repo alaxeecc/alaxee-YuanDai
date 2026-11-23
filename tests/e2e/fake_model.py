@@ -11,6 +11,7 @@ python tests/e2e/fake_model.py <端口>
   - 刚收到工具结果 → 回复“工具结果：…”（任务里有“要修正”时先回复一份“初稿”）
   - 检查员（完成检查）→ 回答里有“初稿”判为发现问题，否则通过
   - “【独立检查发现问题】” → 回复修正后的回答
+  - 主动找你说话的提示（“（这条不是用户发的…”）→ 带【动作：挥手】的一句
   - “撒个娇” → 系统提示里有配动作的说明时，回答开头带【动作：凑近】
   - 其他 → 回复“收到：<原话>”
   - 模型名为 bad-key-model 时一律返回 401（模拟 Key 不对）
@@ -113,6 +114,9 @@ class Handler(BaseHTTPRequestHandler):
         elif "几点" in text:   # 语音对话：能看出系统提示里有没有“语音对话”的要求
             voice = "## 语音对话" in msgs[0]["content"]
             msg = {"role": "assistant", "content": ("语音模式：" if voice else "") + "现在是下午三点。"}
+        elif last["role"] == "user" and text.startswith("（这条不是用户发的"):
+            # 她主动找你说话：带个挥手的动作
+            msg = {"role": "assistant", "content": "【动作：挥手】\n跟你说一声，我刚刚在房间里忙自己的事呢。"}
         elif "撒个娇" in text and last["role"] == "user":
             # 屏幕小世界：系统提示里有配动作的说明时，她选“凑近”（证明说明真的送到了模型）
             gesture = "【动作：凑近】\n" if "【动作：X】" in msgs[0]["content"] else ""

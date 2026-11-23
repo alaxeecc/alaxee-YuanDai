@@ -6,7 +6,7 @@
 #
 # 改了这个文件后要提升 version；渲染端可以据此判断自己的资源是否对得上。
 
-version: 1
+version: 2
 scene:
   id: room
   name: 远黛的房间
@@ -38,6 +38,15 @@ needs:
   plant_growth_per_hour: 0.15      # 水分高于 30 时花慢慢长大（0–100）
   desk_tidy_per_hour: -1.5         # 书桌每小时变乱一点，低于 40 时她更可能去整理
   read_pages_per_minute: 0.8
+
+# 值得一提的小事（按规则发生，记成 notable 事件）：她可以主动跟你说起（见 yuandai/share.py）。
+# 读完一本书、读到一半也是（写在代码里，因为跟着书走）。
+milestones:
+  plant_growth:                    # 花长到这个数（0–100）时
+    - {at: 30, text: 花架上的花长出了一片新叶子}
+    - {at: 50, text: 花又长高了一截}
+    - {at: 70, text: 花冒出了一个小花苞}
+    - {at: 90, text: 花架上的花开了}
 
 books:
   - {title: 小王子, pages: 96}

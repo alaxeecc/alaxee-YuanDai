@@ -36,6 +36,7 @@ from . import config as cfg
 from . import evals
 from . import improve as imp
 from . import voice as vc
+from . import share as sh
 from . import world as wd
 from .agent import Agent, StepRecord
 from .extensions import Extensions
@@ -166,6 +167,14 @@ class AppState:
         self.world_definition: Path | None = None   # 测试时可换成别的世界定义
         self.improve_status: dict = {"running": False}
         self.improve_stop = threading.Event()
+        # 主动找你说话（share.py）
+        self.sharer: sh.Sharer | None = None
+        self.sharing = False
+        self.share_every: float | None = 20.0     # 多久看一次要不要主动说（秒）；None 表示不自动看（测试用）
+        self.share_stop = threading.Event()
+        self.presence: dict[str, dict] = {}       # 开着的远黛页面：{"visible", "since", "seen"}
+        self.presence_lock = threading.Lock()
+        self.in_call = lambda: False              # 语音通话中？（create_app 里接上）
         self.reload()
 
     def load(self) -> cfg.Settings:
@@ -235,6 +244,98 @@ class AppState:
         self.world_error = ""
         self.world_hub.world.configure(closeup=ws["closeup"], life_running=ws["life_running"])
         self.world_enabled = ws["enabled"]
+        if self.sharer is None or self.sharer.world is not self.world_hub.world:
+            self.sharer = sh.Sharer(self.world_hub.world)
+
+    # ----- 主动找你说话
+    def share_settings(self) -> sh.ShareSettings:
+        return sh.ShareSettings.from_local(cfg.read_local_settings(self.local_path))
+
+    def touch_presence(self, key: str, visible: bool) -> None:
+        """网页报到：它开着、是否在前台。"""
+        now = time.time()
+        with self.presence_lock:
+            p = self.presence.get(key)
+            if p is None or (visible and not p["visible"]):
+                p = self.presence[key] = {"visible": visible, "since": now, "seen": now}
+            p["visible"], p["seen"] = visible, now
+
+    def drop_presence(self, key: str) -> None:
+        with self.presence_lock:
+            self.presence.pop(key, None)
+
+    def present_since(self) -> float | None:
+        now = time.time()
+        with self.presence_lock:
+            live = [p["since"] for p in self.presence.values() if p["visible"] and now - p["seen"] < sh.PRESENCE_TTL]
+        return min(live) if live else None
+
+    def note_user(self) -> None:
+        if self.sharer is not None:
+            self.sharer.note_user()
+
+    def share_ctx(self) -> dict:
+        return {"world_enabled": self.world_active() is not None,
+                "busy": self.busy or self.sharing or bool(self.eval_status.get("running"))
+                or bool(self.improve_status.get("running")),
+                "in_call": bool(self.in_call()), "present_since": self.present_since()}
+
+    def share_once(self, force: bool = False) -> dict:
+        """看一次要不要主动说；force：用户点了“让她现在说一句”（不看频率、安静时段、暂停，但她在忙时不说）。"""
+        hub, sharer = self.world_active(), self.sharer
+        if hub is None or sharer is None:
+            return {"outcome": "waiting", "reason": "屏幕小世界关着"}
+        ctx, now = self.share_ctx(), time.time()
+        with self.lock:
+            if force:
+                if ctx["busy"]:
+                    return {"outcome": "waiting", "reason": "她正在忙（回答你、评估或改进），等一下再试"}
+                if ctx["in_call"]:
+                    return {"outcome": "waiting", "reason": "正在语音通话"}
+                cand = sharer.candidate(now) or {"kind": "routine", "events": [
+                    {"t": hub.world.state["activity"]["started"], "text": hub.world.activity_text(), "kind": "now",
+                     "activity": hub.world.state["activity"]["id"]}]}
+            else:
+                reason, cand = sharer.blocked(self.share_settings(), ctx, now)
+                if reason:
+                    return {"outcome": "waiting", "reason": reason}
+            self.sharing = True
+            user_at = sharer.last_user_at
+        try:
+            try:
+                resp = self.agent.llm.chat(sharer.messages(self.agent, cand, forced=force), None)
+            except Exception as e:  # noqa: BLE001 — 模型没回答成功：过一会儿再试，不影响别的
+                sharer.next_try = time.time() + sh.RETRY_AFTER
+                sharer.record("failed", cand, error=f"{type(e).__name__}: {e}", forced=force)
+                return {"outcome": "failed", "reason": "模型没回答成功：" + explain_error(f"{type(e).__name__}: {e}")}
+            text, gesture, skip = sh.Sharer.parse(resp.get("content") or "")
+            if skip:
+                sharer.record("skipped", cand, forced=force)
+                return {"outcome": "skipped", "reason": "她想了想，这次没说"}
+            with self.lock:
+                if self.busy or sharer.last_user_at != user_at:
+                    sharer.record("dropped", cand, text=text, gesture=gesture, forced=force)
+                    return {"outcome": "dropped", "reason": "你先开口了，她就没说"}
+                rec = sharer.record("said", cand, text=text, gesture=gesture, forced=force)
+                self.agent._history.append({"role": "assistant", "content": text, "proactive": {
+                    "id": rec["id"], "t": rec["t"], "about": [e["text"] for e in cand["events"]]}})
+            self.save_session()
+            w = hub.world
+            w.call("share")
+            w.say(text, gesture=gesture)
+            w.release()
+            hub.push_if_changed()
+            return {"outcome": "said", "id": rec["id"], "text": text, "gesture": gesture}
+        finally:
+            self.sharing = False
+
+    def share_loop(self) -> None:
+        while self.share_every and not self.share_stop.wait(self.share_every):
+            try:
+                self.share_once()
+            except Exception:  # noqa: BLE001 — 出错不能拖垮别的
+                import traceback
+                traceback.print_exc()
 
     def world_prompt(self) -> str:
         if self.world_hub is None or not getattr(self, "world_enabled", False):
@@ -352,6 +453,17 @@ class WorldSettingsIn(BaseModel):
     enabled: bool | None = None
     closeup: bool | None = None
     life_running: bool | None = None
+
+
+class ShareSettingsIn(BaseModel):
+    enabled: bool | None = None
+    level: str | None = None
+    quiet_start: int | None = Field(None, ge=0, le=23)
+    quiet_end: int | None = Field(None, ge=0, le=23)
+
+
+class SharePauseIn(BaseModel):
+    how: str          # hour：暂停 1 小时；today：今天先别找我；resume：恢复
 
 
 class OrganizeIn(BaseModel):
@@ -507,7 +619,11 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     async def lifespan(_app):
         if st.world_hub is not None:
             st.world_hub.start()      # 生活推进的后台线程
+        if st.share_every:
+            st.share_stop.clear()
+            threading.Thread(target=st.share_loop, name="yuandai-share", daemon=True).start()
         yield
+        st.share_stop.set()
         if st.world_hub is not None:
             await asyncio.to_thread(st.world_hub.stop)
         handler = getattr(_app.state, "voice_handler", None)
@@ -519,6 +635,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     app = FastAPI(title="远黛", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.yd = st
+    st.in_call = lambda: bool(getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map)
 
     @app.middleware("http")
     async def local_only(request: Request, call_next):
@@ -782,7 +899,17 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.get("/api/history")
     def history():
-        return {"messages": st.agent.history}
+        return {"messages": st.agent.history, "share_last": st.sharer.last_id if st.sharer else 0}
+
+    @app.get("/api/feed")
+    def feed(after: int = 0, visible: bool = True, tab: str = ""):
+        """对话页每十几秒来问一次：她有没有主动说新的话；顺便报到“页面开着、在不在前台”。"""
+        if tab:
+            st.touch_presence("chat:" + tab[:40], visible)
+        items = []
+        if st.sharer is not None:
+            items = [{"id": r["id"], "t": r["t"], "text": r["text"]} for r in st.sharer.said() if r["id"] > after]
+        return {"items": items, "last": st.sharer.last_id if st.sharer else 0}
 
     @app.post("/api/reset")
     def reset():
@@ -807,6 +934,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         agent = st.agent
         q: queue.Queue = queue.Queue()
         hub = st.world_active()
+        if log_input is not None:
+            st.note_user()                   # 你说话了：她之前主动说的都算回过了
 
         def on_step(step: StepRecord) -> None:
             q.put({"type": step.kind, **step.data})
@@ -930,6 +1059,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 st.busy = True
                 owns["flag"] = True
                 st.stop_event.clear()
+            st.note_user()
             agent, t0 = st.agent, time.time()
             try:
                 result = agent.chat(text, on_step=lambda step: emit({"type": step.kind, **step.data}),
@@ -1133,7 +1263,58 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if hub is None:
             return {"settings": ws, "error": getattr(st, "world_error", "") or "世界没有加载"}
         return {"settings": ws, "error": "", "state": hub.world.snapshot(), "hello": hub.hello(),
-                "today": hub.world.today_events(40)}
+                "today": hub.world.today_events(40), "share": _share_info()}
+
+    def _share_info() -> dict:
+        s = st.share_settings()
+        out = {"settings": s.to_local(), "levels": {k: {"label": v["label"], "daily": v["daily"], "gap": v["gap"]}
+                                                     for k, v in sh.LEVELS.items()}}
+        if st.sharer is not None:
+            out["status"] = st.sharer.status(s, st.share_ctx())
+        return out
+
+    def _save_share(s: sh.ShareSettings) -> dict:
+        local = cfg.read_local_settings(st.local_path)
+        local["share"] = s.to_local()
+        cfg.write_local_settings(local, st.local_path)
+        return _share_info()
+
+    @app.post("/api/world/share/settings")
+    def share_settings_save(body: ShareSettingsIn):
+        s = st.share_settings()
+        if body.level is not None and body.level not in sh.LEVELS:
+            raise HTTPException(422, f"不认识的频率：{body.level}")
+        for k in ("enabled", "level", "quiet_start", "quiet_end"):
+            v = getattr(body, k)
+            if v is not None:
+                setattr(s, k, v)
+        return _save_share(s)
+
+    @app.post("/api/world/share/pause")
+    def share_pause(body: SharePauseIn):
+        s, now = st.share_settings(), time.time()
+        if body.how == "hour":
+            s.paused_until = now + 3600
+        elif body.how == "today":
+            s.paused_until = sh.pause_today_until(now, s.quiet_end)
+        elif body.how == "resume":
+            s.paused_until = 0.0
+        else:
+            raise HTTPException(422, f"不认识的暂停方式：{body.how}")
+        return _save_share(s)
+
+    @app.post("/api/world/share/now")
+    def share_now():
+        """“让她现在说一句（试试）”：不看频率、安静时段和暂停；她在忙时不说。"""
+        if st.world_active() is None:
+            raise HTTPException(409, "屏幕小世界关着（在房间页右上角的设置里可以打开）")
+        r = st.share_once(force=True)
+        return {**r, "share": _share_info()}
+
+    @app.get("/api/world/shares")
+    def shares(limit: int = 50):
+        """她主动说过的话（和想了想没说的）：说了什么、依据房间里哪几件事。"""
+        return {"records": list(st.sharer.records)[-max(1, min(limit, 300)):] if st.sharer else []}
 
     @app.get("/api/world")
     def world_info():
@@ -1181,6 +1362,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             await ws.close()
             return
         q = hub.subscribe()
+        pkey = f"ws:{id(ws)}"
+        st.touch_presence(pkey, True)      # 渲染端默认算“在前台”；网页切到后台时会告诉我们
         try:
             await ws.send_json(hub.hello())
             await ws.send_json(hub.world.snapshot())
@@ -1192,6 +1375,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                         await asyncio.to_thread(world_call)
                     elif isinstance(msg, dict) and msg.get("type") == "ping":
                         q.put_nowait({"type": "pong"})      # 只在一个地方发送，免得两个任务同时写
+                    elif isinstance(msg, dict) and msg.get("type") == "visible":
+                        st.touch_presence(pkey, bool(msg.get("on")))
 
             read_task = asyncio.create_task(reader())
             try:
@@ -1201,6 +1386,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                     except asyncio.TimeoutError:
                         msg = hub.world.snapshot()      # 每 10 秒至少发一次，渲染端据此知道连接还活着
                     await ws.send_json(msg)
+                    with st.presence_lock:
+                        if pkey in st.presence:
+                            st.presence[pkey]["seen"] = time.time()
             finally:
                 read_task.cancel()
                 if read_task.done() and not read_task.cancelled():
@@ -1209,6 +1397,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             pass
         finally:
             hub.unsubscribe(q)
+            st.drop_presence(pkey)
 
     # ---------- 自我改进（工作心得：提出 → 对比 → 用户批准 → 生效，可撤回） ----------
 
