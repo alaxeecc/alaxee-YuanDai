@@ -1,9 +1,9 @@
-"""远黛的屏幕小世界：世界状态、连续生活线、和用户交流时的走近/贴屏/回去（与渲染无关）。
+"""远黛的屏幕小世界：世界状态、连续生活线、和用户交流时的原地转头、走近凑近、回去（与渲染无关）。
 
 - 生活按规则推进（world/room.yaml），不调用模型；状态和事件存在 data/world/。
 - 世界时间 = 现实的本地时间。远黛没在运行的时段，重新打开时按规则补算，事件标为“离线推演”；
   已经记下的事件不会被改写或重新生成（种子 + 事件发生时刻决定随机选择，补算只往后追加）。
-- 交流（打字聊天、语音通话、在房间窗口里点她）是真实发生的事：她暂停手上的活动、走到屏幕前（允许时贴屏）、
+- 交流（打字聊天、语音通话、在房间窗口里点她）是真实发生的事：她暂停手上的活动、原地转头，或走到屏幕前身体前倾凑近、
   说完一会儿后回去继续原来的活动，进度不丢。
 - 渲染端（现在是网页临时窗口，以后是 UE5）只通过 snapshot() 这份状态来画，协议见 docs/WORLD.md。
 - 世界里的事是虚构的：不进长期记忆，不当作现实证据；提示词里也这样告诉远黛。
@@ -25,13 +25,16 @@ import yaml
 
 from .config import PROJECT_ROOT
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2            # 2：加了“原地转头说话”（phase=turned），靠近时是身体前倾（lean_in），不再贴屏
 DEFAULT_DEFINITION = PROJECT_ROOT / "world" / "room.yaml"
 SCREEN_SPOT = "screen_front"
 OFFLINE_GAP = 120.0            # 两次推进相隔超过这么久（秒），认为中间远黛没在运行（或电脑睡眠了）→ 离线推演
 MAX_CATCHUP = 3 * 24 * 3600    # 最多补算最近 3 天
 SAVE_EVERY = 30.0              # 至少每 30 秒存一次“推进到哪了”，离线判断才准
 EVENT_MEMORY = 400
+APPROACH_MODES = ("auto", "always", "never")
+WARM_WINDOW = 120.0            # 自动模式：上次交流结束后这么久之内又来找她，算同一段聊天
+WARM_TURNS = 3                 # 自动模式：同一段聊天到第 3 条消息（聊开了），她才起身走过来
 
 
 class DefinitionError(ValueError):
@@ -97,7 +100,8 @@ def _in_hours(act: dict, hour: int) -> bool:
 
 @dataclass
 class WorldOptions:
-    closeup: bool = True          # 允许贴屏/近景（用户可以关掉，只走到屏幕前站着说）
+    closeup: bool = True          # 走到屏幕前时身体前倾靠近（用户可以关掉，只站着说）
+    approach: str = "auto"        # 什么时候走过来：auto 聊开了/叫她/语音才走过来，平时原地转头说；always 每次；never 只转头
     life_running: bool = True     # 生活推进（关掉后她停在当前活动，时间不推进她的日常）
     return_delay: float = 15.0    # 说完多久没有新的交流就回去继续活动（秒）
 
@@ -105,7 +109,7 @@ class WorldOptions:
 @dataclass
 class _Live:
     """交流时的实时状态（不需要存盘：重启后她就在原来的活动里）。"""
-    phase: str = "living"         # living / approaching / at_screen / returning
+    phase: str = "living"         # living / turned（原地转头说话）/ approaching / at_screen / returning
     move_from: str = ""
     move_to: str = ""
     move_start: float = 0.0
@@ -136,6 +140,8 @@ class World:
         self.live = _Live()
         self._last_save = 0.0
         self._utt = 0
+        self._last_talk = -1e18       # 上次交流结束的时刻（自动模式判断“聊开了”）
+        self._turns = 0               # 同一段聊天里第几条消息
         self.state = self._load(seed)
         if "life_paused_at" in self.state:   # 上次关掉时日常是暂停的：保持暂停，不补算
             self.opts.life_running = False
@@ -341,12 +347,16 @@ class World:
         lv.move_from, lv.move_to, lv.move_start = a, b, now
         lv.move_end = now + 0.8 + dist * 3.2     # 走路时间：大约按距离算（渲染端照这个时间走完）
 
-    def configure(self, closeup: bool | None = None, life_running: bool | None = None) -> None:
+    def configure(self, closeup: bool | None = None, life_running: bool | None = None,
+                  approach: str | None = None) -> None:
         """改设置。暂停生活期间她停在当前活动；恢复后接着做，暂停的时间不算进去（不会一下子补出一串活动）。"""
         with self.lock:
             now = self.clock()
             if closeup is not None and closeup != self.opts.closeup:
                 self.opts.closeup = closeup
+                self._changed()
+            if approach in APPROACH_MODES and approach != self.opts.approach:
+                self.opts.approach = approach
                 self._changed()
             if life_running is not None and life_running != self.opts.life_running:
                 st = self.state
@@ -371,27 +381,55 @@ class World:
             return SCREEN_SPOT
         return self.state["activity"]["spot"]
 
+    def _wants_approach(self, source: str, now: float) -> bool:
+        mode = self.opts.approach
+        if mode == "always":
+            return True
+        if mode == "never":
+            return False
+        # 自动：你点她、打语音，她会走过来；打字聊天先原地转头说，聊开了（同一段聊天第 3 条消息）才起身走过来
+        if source in ("window", "voice"):
+            return True
+        return self._turns >= WARM_TURNS
+
     def call(self, source: str = "chat") -> None:
-        """用户来找她：暂停活动，走到屏幕前。重复调用只是延长停留。"""
+        """用户来找她：暂停活动，原地转头看着屏幕，或走到屏幕前（见 _wants_approach）。重复调用只是延长停留。"""
         with self.lock:
             now = self.clock()
             lv = self.live
             lv.release_at = None
             lv.sources.add(source)
             lv.source = source
+            if source == "chat":
+                same = lv.phase != "living" or now - self._last_talk < WARM_WINDOW
+                self._turns = self._turns + 1 if same else 1
             if lv.phase in ("approaching", "at_screen"):
+                self._changed()
+                return
+            approach = self._wants_approach(source, now)
+            if lv.phase == "turned" and not approach:
                 self._changed()
                 return
             self.advance(now)
             act = self.acts[self.state["activity"]["id"]]
-            if lv.paused_at is None:
-                self._credit(now, "live", finished=False)
-                lv.paused_at = now
             how = {"chat": "你发来消息", "voice": "你打来语音", "window": "你在窗口里叫她"}.get(source, "你来找她")
-            verb = "醒过来，" if act["id"] == "sleep" else f"放下{self.describe(act, short=True)}，"
-            self._log(now, "interaction", f"{how}，她{verb}走到屏幕前", "live", source=source)
-            self._move(self._where(now), SCREEN_SPOT, now)
-            lv.phase = "approaching"
+            if lv.phase == "turned":           # 已经转着头在聊：这回走过来
+                self._log(now, "interaction", f"{how}，她走到屏幕前来", "live", source=source)
+            else:
+                if lv.paused_at is None:
+                    self._credit(now, "live", finished=False)
+                    lv.paused_at = now
+                verb = "醒过来，" if act["id"] == "sleep" else f"放下{self.describe(act, short=True)}，"
+                if approach:
+                    self._log(now, "interaction", f"{how}，她{verb}走到屏幕前", "live", source=source)
+                else:
+                    turn = "醒过来，坐起来转过头" if act["id"] == "sleep" else "转过头来"
+                    self._log(now, "interaction", f"{how}，她{turn}", "live", source=source)
+            if approach:
+                self._move(self._where(now), SCREEN_SPOT, now)
+                lv.phase = "approaching"
+            else:
+                lv.phase = "turned"
             self._changed()
 
     def set_thinking(self, on: bool) -> None:
@@ -466,6 +504,11 @@ class World:
                 self._changed()
             elif lv.phase == "returning" and now >= lv.move_end:
                 self._resume(now)
+            elif (lv.phase == "turned" and not lv.hold and not lv.speaking and lv.release_at is not None
+                  and now >= lv.release_at):
+                lv.release_at = None
+                lv.utterance = None
+                self._resume(now)
 
     def _resume(self, now: float) -> None:
         lv = self.live
@@ -477,7 +520,9 @@ class World:
             self.state["needs_at"] = max(self.state["needs_at"], lv.paused_at)
             lv.paused_at = None
         act = self.acts[a["id"]]
-        self._log(now, "interaction", f"说完话，她回去继续{self.bare(act)}", "live")
+        back = "转回去" if lv.phase == "turned" else "回去"
+        self._log(now, "interaction", f"说完话，她{back}继续{self.bare(act)}", "live")
+        self._last_talk = now
         lv.phase = "living"
         lv.sources.clear()
         lv.move_to = ""
@@ -516,10 +561,13 @@ class World:
             a = self.state["activity"]
             act = self.acts[a["id"]]
             moving = bool(lv.move_to) and now < lv.move_end
+            base = "sit_rest" if act["id"] == "sleep" else act["pose"]   # 原地说话时的身体姿势（睡着时先坐起来）
             if lv.phase == "at_screen":
-                pose = "lean" if self.opts.closeup else "stand_talk"
+                pose = "lean_in" if self.opts.closeup else "stand_talk"
             elif moving or lv.phase in ("approaching", "returning"):
                 pose = "walk"
+            elif lv.phase == "turned":
+                pose = "turn_talk"
             else:
                 pose = act["pose"]
             spot = lv.move_to if moving else (SCREEN_SPOT if lv.phase in ("approaching", "at_screen") else a["spot"])
@@ -527,14 +575,15 @@ class World:
             return {
                 "type": "state", "protocol": PROTOCOL_VERSION, "seq": self.seq, "now": now,
                 "scene": self.defn["scene"]["id"], "definition_version": self.defn.get("version", 1),
-                "phase": lv.phase, "spot": spot, "pose": pose,
+                "phase": lv.phase, "spot": spot, "pose": pose, "base_pose": base,
+                "look": "viewer" if lv.phase in ("turned", "at_screen") else "",
                 "move": {"from": lv.move_from, "to": lv.move_to, "start": lv.move_start, "end": lv.move_end}
                 if moving else None,
                 "prop": "" if lv.phase != "living" else act.get("prop", ""),
                 "activity": {"id": act["id"], "name": act["name"], "spot": a["spot"], "pose": act["pose"],
                              "started": a["started"], "ends": a["ends"], "paused": lv.paused_at is not None,
                              "text": self.activity_text()},
-                "closeup": self.opts.closeup, "life_running": self.opts.life_running,
+                "closeup": self.opts.closeup, "approach": self.opts.approach, "life_running": self.opts.life_running,
                 "thinking": lv.thinking, "speaking": lv.speaking, "utterance": lv.utterance,
                 "needs": {k: round(v, 1) for k, v in n.items()},
                 "book": {"title": self.state["book"]["title"], "page": int(self.state["book"]["page"]),
@@ -667,7 +716,7 @@ class WorldHub:
         t = ev.get("type")
         if t == "voice_state":
             s = ev.get("state")
-            if w.live.phase not in ("approaching", "at_screen") or not w.live.hold:
+            if w.live.phase not in ("approaching", "at_screen", "turned") or not w.live.hold:
                 w.call("voice")
                 w.hold(True)
             if s == "speaking":

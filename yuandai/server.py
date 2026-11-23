@@ -24,7 +24,7 @@ import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -216,8 +216,9 @@ class AppState:
     @staticmethod
     def world_settings(local: dict) -> dict:
         w = local.get("world") if isinstance(local.get("world"), dict) else {}
+        approach = w.get("approach") if w.get("approach") in wd.APPROACH_MODES else "auto"
         return {"enabled": bool(w.get("enabled", True)), "closeup": bool(w.get("closeup", True)),
-                "life_running": bool(w.get("life_running", True))}
+                "approach": approach, "life_running": bool(w.get("life_running", True))}
 
     def _reload_world(self, local: dict, settings: cfg.Settings) -> None:
         ws = self.world_settings(local)
@@ -233,7 +234,8 @@ class AppState:
                 self.world_error = f"{type(e).__name__}: {e}"
                 return
         self.world_error = ""
-        self.world_hub.world.configure(closeup=ws["closeup"], life_running=ws["life_running"])
+        self.world_hub.world.configure(closeup=ws["closeup"], life_running=ws["life_running"],
+                                       approach=ws["approach"])
         self.world_enabled = ws["enabled"]
 
     def world_prompt(self) -> str:
@@ -351,6 +353,7 @@ class MemoryAutoIn(BaseModel):
 class WorldSettingsIn(BaseModel):
     enabled: bool | None = None
     closeup: bool | None = None
+    approach: Literal["auto", "always", "never"] | None = None
     life_running: bool | None = None
 
 
@@ -1141,7 +1144,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def world_settings(body: WorldSettingsIn):
         local = cfg.read_local_settings(st.local_path)
         w = AppState.world_settings(local)
-        for k in ("enabled", "closeup", "life_running"):
+        for k in ("enabled", "closeup", "approach", "life_running"):
             v = getattr(body, k)
             if v is not None:
                 w[k] = v

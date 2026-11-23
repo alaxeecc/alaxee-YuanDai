@@ -34,24 +34,35 @@
 | 阶段 `phase` | 含义 | 姿势 `pose` |
 |---|---|---|
 | `living` | 在过自己的日常 | 活动的姿势（`sit_read`、`stand_water`……） |
-| `approaching` | 放下手上的事，走到屏幕前 | `walk` |
-| `at_screen` | 在屏幕前说话/听你说 | `lean`（贴屏）或 `stand_talk`（用户关了贴屏） |
+| `turned` | 停下手上的事，**原地转过头来**和你说（背对屏幕的活动会转过身来，头微微歪着） | `turn_talk`；身体姿势看 `base_pose` |
+| `approaching` | 走到屏幕前 | `walk` |
+| `at_screen` | 在屏幕前和你说 | `lean_in`（**身体前倾凑近你**，俏皮地歪着头）或 `stand_talk`（用户关了“凑近”） |
 | `returning` | 说完了，走回去 | `walk` |
 
-- 谁会让她过来：打字聊天（发出消息时）、语音通话（连上时）、在房间窗口里点她。
-- 打字聊天：她到屏幕前，`thinking: true`（想的时候）→ 回答出来后 `utterance` 带全文和估计时长（约每秒 6.5 个字，1.5–30 秒），`speaking: true` 直到说完 → 停留 15 秒没有新消息 → 走回去。
+**不是每次都走过来**（2026-11 用户反馈后修改：原来每次都走过来贴屏，太多了；设计本意是靠近屏幕、身体前倾，不是趴在屏幕上）。什么时候走过来由设置 `approach` 决定：
+
+| `approach` | 打字聊天 | 点她 / 语音通话 |
+|---|---|---|
+| `auto`（默认） | 先原地转头说；同一段聊天（两条消息间隔不超过 2 分钟，或她还转着头）到第 3 条消息才走过来 | 走过来 |
+| `always` | 走过来 | 走过来 |
+| `never` | 原地转头 | 原地转头 |
+
+- 睡着时被叫醒：先坐起来（`base_pose: sit_rest`）再转头，或走过来。
+- 打字聊天：`thinking: true`（想的时候）→ 回答出来后 `utterance` 带全文和估计时长（约每秒 6.5 个字，1.5–30 秒），`speaking: true` 直到说完 → 15 秒没有新消息 → 转回去（原地）或走回去。
 - 语音通话：整个通话期间一直在屏幕前（`hold`）；`speaking` 跟着真实的朗读开始/结束；挂断后 15 秒走回去。
-- 回去后**接着做原来的事**：被打断的时间顺延，读书进度、活动剩余时间都不丢。
+- 转回去/走回去后**接着做原来的事**：被打断的时间顺延，读书进度、活动剩余时间都不丢。
 - 走路时间按距离算（`0.8 + 距离 × 3.2` 秒）。渲染端按 `move.start`/`move.end` 插值，**以后台的到达时刻为准**。
 
-## 4. 协议（版本 1）
+## 4. 协议（版本 2）
+
+版本 2（相对版本 1）：新增 `phase: "turned"`、`pose: "turn_talk"`、`base_pose`、`look`、`approach`；`lean`（贴屏）改为 `lean_in`（身体前倾凑近）。
 
 连接：`ws://127.0.0.1:8765/api/world/ws`（只允许本机，拒绝其他网站发起的连接）。连上后后台先发 `hello`，再发一次 `state`；之后状态一变就发 `state`，没有变化时每 10 秒也发一次（当作心跳）。
 
 ### 4.1 hello（场景定义）
 
 ```json
-{"type": "hello", "protocol": 1, "scene": {"id": "room", "name": "远黛的房间"},
+{"type": "hello", "protocol": 2, "scene": {"id": "room", "name": "远黛的房间"},
  "definition_version": 1,
  "spots": {"sofa": {"name": "沙发上", "x": 0.62, "z": 0.52}, "screen_front": {"name": "屏幕前", "x": 0.5, "z": 0.04}, "...": {}},
  "activities": [{"id": "read", "name": "读书", "spot": "sofa", "pose": "sit_read", "prop": "book"}, "..."]}
@@ -63,15 +74,15 @@
 ### 4.2 state（此刻的状态）
 
 ```json
-{"type": "state", "protocol": 1, "seq": 42, "now": 1795453200.0,
+{"type": "state", "protocol": 2, "seq": 42, "now": 1795453200.0,
  "scene": "room", "definition_version": 1,
- "phase": "at_screen", "spot": "screen_front", "pose": "lean",
+ "phase": "at_screen", "spot": "screen_front", "pose": "lean_in", "base_pose": "sit_read", "look": "viewer",
  "move": null,
  "prop": "",
  "activity": {"id": "read", "name": "读书", "spot": "sofa", "pose": "sit_read",
               "started": 1795451400.0, "ends": 1795454000.0, "paused": true,
               "text": "在沙发上读《小王子》（第 63/96 页）"},
- "closeup": true, "life_running": true,
+ "closeup": true, "approach": "auto", "life_running": true,
  "thinking": false, "speaking": true,
  "utterance": {"id": 3, "text": "我刚刚在看书……", "started": 1795453198.5, "duration": 4.2, "voice": false},
  "needs": {"plant_water": 71.3, "plant_growth": 24.0, "desk_tidy": 55.1},
@@ -83,11 +94,14 @@
 | `seq` | 每次变化加 1；渲染端可以只在变化时处理 |
 | `now` | 后台的时钟（秒）。渲染端用它和本机时钟的差来对齐 `move`、`utterance` 的时间 |
 | `move` | 正在走路时：`{"from", "to", "start", "end"}`（地点 id 和时间），否则 `null` |
-| `pose` | `walk` / `lean` / `stand_talk` / 活动的姿势 id。以后 UE5 里每个 id 对应一段动画 |
+| `pose` | `walk` / `turn_talk` / `lean_in` / `stand_talk` / 活动的姿势 id。以后 UE5 里每个 id 对应一段动画 |
+| `base_pose` | 原地转头说话时身体保持的姿势（活动的姿势；睡着时是 `sit_rest`） |
+| `look` | `viewer`：看向屏幕外的虚拟观察点（不是看见了用户）；空：看着自己手上的事 |
 | `prop` | 手里的道具（`book`、`watering_can`……），只在 `living` 时有 |
 | `utterance` | 她正在说的话。`voice: false`（打字聊天）：按 `duration` 动嘴、逐字显示字幕；`voice: true`（语音）：嘴型跟 `speaking`，以后可以换成真实音频的口型 |
 | `thinking` | 在想怎么回答（可以做思考的表情） |
-| `closeup` | 用户是否允许贴屏 |
+| `closeup` | 走过来时是否身体前倾凑近 |
+| `approach` | 什么时候走过来：`auto` / `always` / `never`（见第 3 节） |
 
 ### 4.3 渲染端可以发的消息
 
@@ -102,7 +116,7 @@
 |---|---|
 | `GET /world` | 网页临时窗口 |
 | `GET /api/world` | 设置、当前状态、hello、今天的事件 |
-| `POST /api/world/settings` | `{"enabled", "closeup", "life_running"}`，任意几个；存到 `data/settings.local.yaml` |
+| `POST /api/world/settings` | `{"enabled", "closeup", "approach", "life_running"}`，任意几个；存到 `data/settings.local.yaml` |
 | `POST /api/world/call` | 叫她过来（同 `call` 消息） |
 
 ## 5. 用户能控制的
@@ -110,7 +124,8 @@
 都在房间页右上角的“设置”里：
 
 - **屏幕小世界**（总开关）：关掉后聊天照常，她不会走过来，系统提示里也没有房间的事。
-- **贴近屏幕**：关掉后只走到屏幕前站着说。
+- **什么时候走过来**：自动（默认）/ 每次都走过来 / 只转头，不走过来。
+- **走过来时凑近屏幕**：关掉后只在屏幕前站着说。
 - **她在房间里的日常**：关掉后停在当前活动，时间不推进她的日常（不会补算暂停期间）；打开后接着做。重启后保持。
 
 麦克风、语音、真实任务权限仍在原来的设置里，和世界分开控制。主动分享（频率、安静时段、暂停）**还没做**：这一版她不会主动找你。
@@ -119,14 +134,15 @@
 
 - 地址：`http://127.0.0.1:8765/world`（远黛主页左边栏“她的房间”）。可以全屏；也可以在动态壁纸软件（例如 Lively Wallpaper）里添加这个网址当壁纸。远黛要开着才有画面。
 - Canvas 2D 画的简单房间和占位人物，用 CPU 画、每秒 30 帧，不需要显卡。只是验证用，不打磨。
-- 贴屏：房间变虚，她的脸和双手贴到“屏幕玻璃”上，脸颊压红、有呼气的雾和玻璃反光；关掉贴屏则只站在屏幕前。
+- 原地转头：她在原来的位置转过身来、歪着头看着你说话，想的时候头上冒三个点。
+- 凑近：房间变虚，她上身前倾凑到屏幕前，歪着头、双手背在身后、轻轻晃，偶尔笑眯眯；不贴屏。关掉“凑近”则只站在屏幕前。
 
 ## 7. 以后接 UE5
 
-UE5 端只要：连 `/api/world/ws` → 收 `hello` 布置场景的地点 → 收 `state` 驱动角色（`move` 走路、`pose` 播动画、`prop` 拿道具、`utterance`/`speaking` 动嘴和字幕、`phase == at_screen && pose == lean` 时播贴屏动作和镜头）→ 用户点她时发 `call`。世界状态、生活线、和大脑的衔接都不用改。
+UE5 端只要：连 `/api/world/ws` → 收 `hello` 布置场景的地点 → 收 `state` 驱动角色（`move` 走路、`pose` 播动画、`prop` 拿道具、`utterance`/`speaking` 动嘴和字幕、`turned` 时原地转身/转头看向观察点，`phase == at_screen && pose == lean_in` 时播前倾凑近的动作和镜头）→ 用户点她时发 `call`。世界状态、生活线、和大脑的衔接都不用改。
 
 ## 8. 验证
 
-- 自动测试：`tests/test_world.py`（世界定义检查、生活线、按需浇花、读完一本书、离线推演同种子结果一致且只追加、超过 3 天的说明、坏文件恢复、走近/贴屏/说话/回去的时间、打断后进度不丢、关贴屏、多条消息延长停留、暂停/恢复日常、聊天和语音的衔接、接口和 WebSocket（含拒绝其他网站）、聊天时系统提示带上虚构世界）。
-- 网页自检（`tests/e2e/run_ui_check.py`）：从侧栏打开房间、画面不是空白、语音通话和打字聊天时她走到过屏幕前、点她走过来并贴屏、在房间里打字后字幕出现且嘴在动、关贴屏退回房间、“今天”列表。
+- 自动测试：`tests/test_world.py`（世界定义检查、生活线、按需浇花、读完一本书、离线推演同种子结果一致且只追加、超过 3 天的说明、坏文件恢复、原地转头（自动模式第 3 条消息才走过来、只转头/每次都走过来、睡着时先坐起来、转头后原地转回去）、走近/凑近/说话/回去的时间、打断后进度不丢、关凑近、多条消息延长停留、暂停/恢复日常、聊天和语音的衔接、接口和 WebSocket（含拒绝其他网站）、聊天时系统提示带上虚构世界）。
+- 网页自检（`tests/e2e/run_ui_check.py`）：从侧栏打开房间、画面不是空白、语音通话和打字聊天时她有回应、选“只转头”后打字她原地转头且有字幕、点她走过来凑近、在房间里打字后字幕出现且嘴在动、关凑近退回房间、“今天”列表。
 - **未验证**：在用户 Windows 电脑上的实际观感和流畅度；真实模型回答里是否自然地提到房间里的事；当壁纸用（Lively Wallpaper）。

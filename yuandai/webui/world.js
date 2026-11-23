@@ -4,7 +4,7 @@
 
 const $ = (s) => document.querySelector(s);
 const cv = $("#stage");              // 房间
-const nearCv = $("#near");           // 贴屏近景（叠在房间上面）
+const nearCv = $("#near");           // 凑近时的近景（叠在房间上面）
 const small = document.createElement("canvas");   // 房间的缩小版：放大回来就是模糊的背景（便宜，没有显卡也流畅）
 // 用 CPU 画（willReadFrequently）：这种简单的 2D 画面 CPU 画得很快，而且在没有显卡加速的电脑（虚拟机、远程桌面、
 // 驱动被浏览器拉黑）上不会掉进极慢的软件模拟显卡；以后的 UE5 版本才真正用显卡
@@ -265,10 +265,11 @@ function blinking(t) {
 }
 
 let girlBox = null;   // 点击她用
-function drawGirl(t, pose, prop) {
+function drawGirl(t, pose, prop, turned = false) {
+  // turned：原地转过头来和你说话（背对着的活动也转过身来，头微微歪着）
   const p = proj(V.x, V.z), u = charH(p.s);
   ctx.save(); ctx.translate(p.x, p.y); ctx.scale(u, u);
-  const back = pose === "stand_window" || pose === "sit_write" || (pose === "walk" && V.facing === -1) || pose === "stand_browse" || pose === "stand_tidy";
+  const back = !turned && (pose === "stand_window" || pose === "sit_write" || (pose === "walk" && V.facing === -1) || pose === "stand_browse" || pose === "stand_tidy");
   const sit = pose.startsWith("sit_");
   const bob = pose === "walk" ? Math.abs(Math.sin(V.walk)) * 0.012 : Math.sin(t * 1.6) * 0.003;
   // 影子
@@ -310,6 +311,9 @@ function drawGirl(t, pose, prop) {
   drawProp(prop || hands.prop, hands, t);
   // 头
   ctx.fillStyle = SKIN; ctx.fillRect(-0.018, -0.84, 0.036, 0.05);
+  if (turned) {   // 歪头看着你
+    ctx.translate(0, -0.84); ctx.rotate(-0.16 + Math.sin(t * 1.3) * 0.04); ctx.translate(0, 0.84);
+  }
   if (back) {
     ctx.fillStyle = HAIR; circle(0, -0.9, 0.08); poly([[-0.085, -0.9], [0.085, -0.9], [0.1, -0.6], [-0.1, -0.6]]);
   } else {
@@ -317,6 +321,11 @@ function drawGirl(t, pose, prop) {
     ctx.fillStyle = HAIR; ctx.beginPath(); ctx.arc(0, -0.905, 0.078, Math.PI * 1.05, Math.PI * 1.95); ctx.fill();
     poly([[-0.078, -0.92], [-0.02, -0.955], [-0.03, -0.91]]); poly([[0.078, -0.92], [0.02, -0.955], [0.035, -0.905]]);
     drawFaceSmall(t, pose);
+    if (turned && S && S.thinking) {      // 想的时候头上冒三个点
+      ctx.fillStyle = "rgba(255,255,255,.9)";
+      for (let i = 0; i < 3; i++) { ctx.globalAlpha = 0.35 + 0.65 * ((Math.sin(t * 5 - i) + 1) / 2); circle(0.06 + i * 0.035, -1.03 - i * 0.02, 0.012); }
+      ctx.globalAlpha = 1;
+    }
   }
   ctx.restore();
   girlBox = { x: p.x - u * 0.15, y: p.y - u * (1 - lift + 0.02), w: u * 0.3, h: u * (1 - lift + 0.02) };
@@ -375,71 +384,70 @@ function drawSleeping(t) {
   ctx.globalAlpha = 1;
 }
 
-// ---------------------------------------------------------------- 贴屏近景
-function drawCloseup(t, k) {
-  // k: 0→1 靠近的程度。房间变暗变虚，她的上半身贴到“屏幕玻璃”上。
-  ctx.fillStyle = `rgba(12,14,18,${0.45 * k})`; ctx.fillRect(0, 0, W, H);
+// ---------------------------------------------------------------- 凑到屏幕前（身体前倾靠近你）
+function drawLeanIn(t, k) {
+  // k: 0→1 靠近的程度。她从屏幕前站着，到上身前倾凑近你：头变大、往前探、歪着头，双手背在身后。
+  ctx.fillStyle = `rgba(12,14,18,${0.22 * k})`; ctx.fillRect(0, 0, W, H);
+  const R = Math.min(H * 0.15, W * 0.13) * (0.6 + 0.4 * k);
+  const sway = Math.sin(t * 0.9) * R * 0.08;                    // 轻轻左右晃
+  const bounce = Math.abs(Math.sin(t * 1.8)) * R * 0.03;        // 一点点雀跃
+  const cx = W / 2 + sway, cy = H * (0.6 - 0.16 * k) - bounce;   // 越靠近，头越往前上方探
+  const tilt = -0.18 * k + Math.sin(t * 0.9 + 0.6) * 0.05;      // 歪头
   ctx.save();
-  ctx.globalAlpha = Math.min(1, k * 1.3);
-  const R = Math.min(H * 0.24, W * 0.2) * (0.75 + 0.25 * k);
-  const cx = W / 2, cy = H * 0.47 + (1 - k) * H * 0.12;
-  const tilt = -0.09 * k;
+  ctx.globalAlpha = Math.min(1, k * 1.4);
+  // 身体：前倾 → 肩宽、往下收窄（透视），裙子一直到画面外
+  ctx.save(); ctx.translate(cx, cy + R * 0.8); ctx.rotate(-tilt * 0.3);
+  ctx.fillStyle = HAIR; roundRect(-R * 1.0, -R * 1.2, R * 2.0, R * 2.3, R * 0.8); ctx.fill();          // 身后的长发
+  ctx.fillStyle = DRESS;
+  ctx.beginPath(); ctx.moveTo(-R * 1.25, R * 0.35); ctx.quadraticCurveTo(-R * 1.2, -R * 0.1, -R * 0.55, -R * 0.15);
+  ctx.lineTo(R * 0.55, -R * 0.15); ctx.quadraticCurveTo(R * 1.2, -R * 0.1, R * 1.25, R * 0.35);
+  ctx.lineTo(R * 0.5, H); ctx.lineTo(-R * 0.5, H); ctx.closePath(); ctx.fill();   // 前倾：肩膀离你近、腰远，往下收得很窄
+  ctx.fillStyle = TRIM; poly([[-R * 0.4, -R * 0.15], [R * 0.4, -R * 0.15], [0, R * 0.35]]);
+  ctx.fillStyle = SKIN; poly([[-R * 0.2, -R * 0.3], [R * 0.2, -R * 0.3], [R * 0.16, -R * 0.1], [0, R * 0.12], [-R * 0.16, -R * 0.1]]);
+  // 双手背在身后：只看得到一点手肘
+  ctx.fillStyle = DRESS; ellipse(-R * 1.18, R * 0.6, R * 0.18, R * 0.3); ellipse(R * 1.18, R * 0.6, R * 0.18, R * 0.3);
+  // 垂到胸前的两缕头发
+  ctx.fillStyle = HAIR;
+  poly([[-R * 0.78, -R * 0.4], [-R * 0.5, -R * 0.4], [-R * 0.6, R * 0.9], [-R * 0.85, R * 0.75]]);
+  poly([[R * 0.78, -R * 0.4], [R * 0.5, -R * 0.4], [R * 0.6, R * 0.9], [R * 0.85, R * 0.75]]);
+  ctx.restore();
+  // 头
   ctx.translate(cx, cy); ctx.rotate(tilt);
-  // 身后的长发
-  ctx.fillStyle = HAIR; roundRect(-R * 1.15, -R * 0.9, R * 2.3, R * 3.2, R * 0.9); ctx.fill();
-  // 肩和裙子
-  ctx.fillStyle = DRESS; roundRect(-R * 1.6, R * 1.15, R * 3.2, R * 2.2, R * 0.6); ctx.fill();
-  ctx.fillStyle = TRIM; poly([[-R * 0.45, R * 1.12], [R * 0.45, R * 1.12], [0, R * 1.55]]);
-  ctx.fillStyle = SKIN; ctx.fillRect(-R * 0.25, R * 0.75, R * 0.5, R * 0.5);
-  // 脸
-  ctx.fillStyle = SKIN; ctx.beginPath(); ctx.ellipse(0, 0, R * 0.86, R, 0, 0, Math.PI * 2); ctx.fill();
-  // 贴在玻璃上的那边脸颊：压扁一点、更红
-  ctx.fillStyle = `rgba(235,140,140,${0.25 + 0.25 * k})`; ctx.beginPath(); ctx.ellipse(-R * 0.5, R * 0.3, R * 0.22, R * 0.14, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "rgba(235,140,140,.3)"; ctx.beginPath(); ctx.ellipse(R * 0.5, R * 0.3, R * 0.18, R * 0.11, 0, 0, Math.PI * 2); ctx.fill();
-  // 眼睛：看着屏幕外的观察点（不是看见了你）
+  ctx.fillStyle = HAIR; ctx.beginPath(); ctx.ellipse(0, -R * 0.05, R * 1.02, R * 1.08, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = SKIN; ctx.beginPath(); ctx.ellipse(0, R * 0.05, R * 0.82, R * 0.9, 0, 0, Math.PI * 2); ctx.fill();
+  // 眼睛：看向屏幕外的观察点（不是看见了你）。不说话时偶尔笑眯眯
+  const smile = !(S && S.speaking) && !(S && S.thinking) && Math.sin(t * 0.7) > 0.55;
   const closed = blinking(t);
-  const look = S && S.thinking ? [R * 0.06, -R * 0.08] : [0, 0];
+  const look = S && S.thinking ? [R * 0.07, -R * 0.09] : [0, 0];
   for (const sx of [-1, 1]) {
-    const ex = sx * R * 0.34, ey = -R * 0.02;
-    if (closed) { ctx.strokeStyle = "#2a2230"; ctx.lineWidth = R * 0.03; ctx.beginPath(); ctx.arc(ex, ey, R * 0.13, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke(); continue; }
-    ctx.fillStyle = "#fbfaf7"; ctx.beginPath(); ctx.ellipse(ex, ey, R * 0.15, R * 0.11, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#3a2f45"; circle(ex + look[0], ey + look[1], R * 0.085);
-    ctx.fillStyle = "#151018"; circle(ex + look[0], ey + look[1], R * 0.045);
-    ctx.fillStyle = "#fff"; circle(ex + look[0] - R * 0.03, ey + look[1] - R * 0.03, R * 0.022);
-    ctx.strokeStyle = "#1c1820"; ctx.lineWidth = R * 0.03; ctx.beginPath(); ctx.ellipse(ex, ey, R * 0.15, R * 0.11, 0, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+    const ex = sx * R * 0.33, ey = R * 0.05;
+    ctx.strokeStyle = "#2a2230"; ctx.lineWidth = R * 0.05; ctx.lineCap = "round";
+    if (smile) { ctx.beginPath(); ctx.arc(ex, ey + R * 0.06, R * 0.12, 1.15 * Math.PI, 1.85 * Math.PI); ctx.stroke(); continue; }
+    if (closed) { ctx.beginPath(); ctx.arc(ex, ey, R * 0.12, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke(); continue; }
+    ctx.fillStyle = "#fbfaf7"; ctx.beginPath(); ctx.ellipse(ex, ey, R * 0.15, R * 0.17, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#3a2f45"; ctx.beginPath(); ctx.ellipse(ex + look[0], ey + look[1] + R * 0.02, R * 0.11, R * 0.13, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#151018"; circle(ex + look[0], ey + look[1] + R * 0.03, R * 0.055);
+    ctx.fillStyle = "#fff"; circle(ex + look[0] - R * 0.04, ey + look[1] - R * 0.04, R * 0.035); circle(ex + look[0] + R * 0.04, ey + look[1] + R * 0.06, R * 0.015);
+    ctx.strokeStyle = "#1c1820"; ctx.lineWidth = R * 0.035; ctx.beginPath(); ctx.ellipse(ex, ey, R * 0.15, R * 0.17, 0, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
   }
   // 远山眉
-  ctx.strokeStyle = "rgba(40,45,60,.75)"; ctx.lineWidth = R * 0.035; ctx.lineCap = "round";
-  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.moveTo(sx * R * 0.18, -R * 0.24); ctx.quadraticCurveTo(sx * R * 0.34, -R * 0.33, sx * R * 0.52, -R * 0.24); ctx.stroke(); }
+  ctx.strokeStyle = "rgba(40,45,60,.75)"; ctx.lineWidth = R * 0.035;
+  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.moveTo(sx * R * 0.18, -R * 0.2); ctx.quadraticCurveTo(sx * R * 0.33, -R * 0.29, sx * R * 0.5, -R * 0.22); ctx.stroke(); }
+  // 腮红
+  ctx.fillStyle = "rgba(235,140,150,.42)"; ctx.beginPath(); ctx.ellipse(-R * 0.5, R * 0.33, R * 0.15, R * 0.09, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(R * 0.5, R * 0.33, R * 0.15, R * 0.09, 0, 0, Math.PI * 2); ctx.fill();
   // 嘴
   const m = mouthLevel(t);
-  ctx.fillStyle = "#a5525a";
-  if (m > 0.08) { ctx.beginPath(); ctx.ellipse(0, R * 0.48, R * 0.1, R * (0.03 + 0.08 * m), 0, 0, Math.PI * 2); ctx.fill(); }
-  else { ctx.strokeStyle = "#a5525a"; ctx.lineWidth = R * 0.03; ctx.beginPath(); ctx.arc(0, R * 0.4, R * 0.1, 0.25 * Math.PI, 0.75 * Math.PI); ctx.stroke(); }
-  // 刘海
-  ctx.fillStyle = HAIR; ctx.beginPath(); ctx.ellipse(0, -R * 0.55, R * 0.95, R * 0.55, 0, Math.PI, Math.PI * 2); ctx.fill();
-  for (let i = -3; i <= 3; i++) poly([[i * R * 0.24 - R * 0.14, -R * 0.62], [i * R * 0.24 + R * 0.14, -R * 0.62], [i * R * 0.24 + R * 0.02, -R * (0.3 + (i % 2 ? 0.05 : 0))]]);
+  if (m > 0.08) { ctx.fillStyle = "#a5525a"; ctx.beginPath(); ctx.ellipse(0, R * 0.5, R * 0.08, R * (0.03 + 0.07 * m), 0, 0, Math.PI * 2); ctx.fill(); }
+  else { ctx.strokeStyle = "#a5525a"; ctx.lineWidth = R * 0.035; ctx.beginPath(); ctx.arc(0, R * 0.41, R * 0.09, 0.2 * Math.PI, 0.8 * Math.PI); ctx.stroke(); }
+  // 刘海和一根翘起来的呆毛
+  ctx.fillStyle = HAIR; ctx.beginPath(); ctx.ellipse(0, -R * 0.42, R * 0.92, R * 0.55, 0, Math.PI, Math.PI * 2); ctx.fill();
+  for (let i = -3; i <= 3; i++) poly([[i * R * 0.24 - R * 0.14, -R * 0.5], [i * R * 0.24 + R * 0.14, -R * 0.5], [i * R * 0.24 + R * 0.02, -R * (0.18 + (i % 2 ? 0.05 : 0))]]);
+  ctx.strokeStyle = HAIR; ctx.lineWidth = R * 0.06; ctx.beginPath(); ctx.moveTo(R * 0.05, -R * 1.05);
+  ctx.quadraticCurveTo(R * 0.25 + Math.sin(t * 3) * R * 0.05, -R * 1.45, R * 0.35, -R * 1.25); ctx.stroke();
   ctx.restore();
-  // 贴在玻璃上的手掌（压平、发白）和呼出的雾气
-  ctx.save(); ctx.globalAlpha = k;
-  for (const sx of [-1, 1]) {
-    const hx = cx + sx * R * 1.55, hy = cy + R * 0.95;
-    ctx.fillStyle = "rgba(255,255,255,.12)"; circle(hx, hy, R * 0.55);
-    ctx.fillStyle = "#f6e3d6"; ctx.beginPath(); ctx.ellipse(hx, hy, R * 0.26, R * 0.3, 0, 0, Math.PI * 2); ctx.fill();
-    for (let f = 0; f < 4; f++) { ctx.beginPath(); ctx.ellipse(hx + (f - 1.5) * R * 0.14, hy - R * 0.42, R * 0.06, R * 0.16, (f - 1.5) * 0.12, 0, Math.PI * 2); ctx.fill(); }
-    ctx.beginPath(); ctx.ellipse(hx - sx * R * 0.3, hy - R * 0.05, R * 0.06, R * 0.14, -sx * 0.7, 0, Math.PI * 2); ctx.fill();
-  }
-  const breath = S && S.speaking ? 0.16 : 0.08;
-  const g = ctx.createRadialGradient(cx, cy + R * 0.6, 0, cx, cy + R * 0.6, R * 0.6);
-  g.addColorStop(0, `rgba(255,255,255,${breath})`); g.addColorStop(1, "rgba(255,255,255,0)");
-  ctx.fillStyle = g; ctx.fillRect(cx - R, cy, R * 2, R * 1.3);
-  // 玻璃反光
-  ctx.globalAlpha = 0.06 * k; ctx.fillStyle = "#fff";
-  poly([[W * 0.08, 0], [W * 0.2, 0], [W * 0.05, H], [-W * 0.07, H]]);
-  poly([[W * 0.26, 0], [W * 0.3, 0], [W * 0.15, H], [W * 0.11, H]]);
-  ctx.restore();
-  if (S && S.thinking) { ctx.fillStyle = "rgba(255,255,255,.85)"; for (let i = 0; i < 3; i++) { ctx.globalAlpha = 0.4 + 0.6 * ((Math.sin(t * 5 - i) + 1) / 2); circle(cx + R * 1.1 + i * R * 0.18, cy - R * 1.05, R * 0.05); } ctx.globalAlpha = 1; }
-  girlBox = { x: cx - R * 1.6, y: cy - R * 1.2, w: R * 3.2, h: R * 3 };
+  if (S && S.thinking) { ctx.fillStyle = "rgba(255,255,255,.85)"; for (let i = 0; i < 3; i++) { ctx.globalAlpha = 0.4 + 0.6 * ((Math.sin(t * 5 - i) + 1) / 2); circle(cx + R * 1.15 + i * R * 0.2, cy - R * 1.1, R * 0.06); } ctx.globalAlpha = 1; }
+  girlBox = { x: cx - R * 1.3, y: cy - R * 1.2, w: R * 2.6, h: H - (cy - R * 1.2) };
 }
 
 // ---------------------------------------------------------------- 每一帧
@@ -470,12 +478,14 @@ function frame(ts) {
   const moved = Math.hypot(tx - V.x, tz - V.z);
   V.x += (tx - V.x) * Math.min(1, dt * 10); V.z += (tz - V.z) * Math.min(1, dt * 10);
   if (pose === "walk" || moved > 0.004) V.walk += dt * 9;
-  const zoomTarget = S.phase === "at_screen" && S.pose === "lean" ? 1 : 0;
+  const zoomTarget = S.phase === "at_screen" && S.pose === "lean_in" ? 1 : 0;
   V.zoom += Math.sign(zoomTarget - V.zoom) * Math.min(Math.abs(zoomTarget - V.zoom), dt * 1.4);
   drawRoom(t);
   const items = furniture();
   for (const f of items.filter((f) => f.under)) f.draw();
-  const girl = { z: V.z, draw: () => drawGirl(t, S.phase === "at_screen" && S.pose !== "lean" ? "stand" : pose, S.prop) };
+  const turned = S.phase === "turned";
+  const bodyPose = S.phase === "at_screen" ? "stand" : turned ? (S.base_pose || "stand") : pose;
+  const girl = { z: V.z, draw: () => drawGirl(t, bodyPose, S.prop, turned || S.phase === "at_screen") };
   for (const f of [...items.filter((f) => !f.under), girl].sort((a, b) => b.z - a.z)) f.draw();
   lighting(t);
   ctx = nearCtx;
@@ -486,11 +496,11 @@ function frame(ts) {
     const sc = small.getContext("2d");
     sc.clearRect(0, 0, small.width, small.height);
     sc.drawImage(cv, 0, 0, small.width, small.height);
-    ctx.globalAlpha = Math.min(1, V.zoom * 1.5); ctx.imageSmoothingEnabled = true;
+    ctx.globalAlpha = Math.min(1, V.zoom * 1.2) * 0.85; ctx.imageSmoothingEnabled = true;
     ctx.drawImage(small, 0, 0, W, H);
     ctx.globalAlpha = 1;
   }
-  if (V.zoom > 0.001) drawCloseup(t, V.zoom < 0.5 ? 2 * V.zoom * V.zoom : 1 - (-2 * V.zoom + 2) ** 2 / 2);
+  if (V.zoom > 0.001) drawLeanIn(t, V.zoom < 0.5 ? 2 * V.zoom * V.zoom : 1 - (-2 * V.zoom + 2) ** 2 / 2);
   ctx = roomCtx;
   updateSubtitle(now);
 }
@@ -513,8 +523,9 @@ function updateHud() {
   if (!S) return;
   const act = S.activity || {};
   const what = {
-    approaching: "放下手上的事，走到屏幕前来了",
-    at_screen: S.thinking ? "在想怎么回答你…" : S.speaking ? "在和你说话" : "在屏幕前看着你这边",
+    turned: S.thinking ? "转过头来，在想怎么回答你…" : S.speaking ? "转过头来和你说话" : "转过头来看着你这边",
+    approaching: "走到屏幕前来了",
+    at_screen: S.thinking ? "在想怎么回答你…" : S.speaking ? "凑到屏幕前和你说话" : "在屏幕前看着你这边",
     returning: "回去继续" + (act.name || ""),
   }[S.phase] || act.text || "";
   $("#hud-what").textContent = what;
@@ -587,6 +598,8 @@ async function loadSettings() {
     const r = await (await fetch("/api/world")).json();
     settings = r.settings;
     $("#set-enabled").checked = settings.enabled; $("#set-closeup").checked = settings.closeup; $("#set-life").checked = settings.life_running;
+    const radio = $(`#set-approach-${settings.approach}`);
+    if (radio) radio.checked = true;
     if (r.error) banner(r.error);
   } catch { /* 连接断开时由 WebSocket 那边提示 */ }
 }
@@ -597,6 +610,15 @@ for (const [id, key] of [["#set-enabled", "enabled"], ["#set-closeup", "closeup"
       if (!r.ok) throw new Error("保存失败（" + r.status + "）");
       settings = (await r.json()).settings;
     } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+  });
+}
+for (const el of document.querySelectorAll("input[name=approach]")) {
+  el.addEventListener("change", async () => {
+    try {
+      const r = await fetch("/api/world/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approach: el.value }) });
+      if (!r.ok) throw new Error("保存失败（" + r.status + "）");
+      settings = (await r.json()).settings;
+    } catch (err) { toast(err.message, true); loadSettings(); }
   });
 }
 function togglePanel(id) {
