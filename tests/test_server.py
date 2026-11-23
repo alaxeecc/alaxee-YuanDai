@@ -408,6 +408,26 @@ tasks:
     full = c.get(f"/api/evals/{status['report_id']}").json()
     assert full["results"][1]["answer"] == "你好呀"
     assert c.get("/api/evals/nope").status_code == 404
+    # 关掉计划对比：报告和列表里都标出来
+    seen = []
+
+    class Spy(Echo):
+        def chat(self, messages, tools=None):
+            seen.append([t["function"]["name"] for t in tools or []])
+            return super().chat(messages, tools)
+
+    st.eval_llm_factory = lambda s: Spy()
+    assert c.post("/api/evals/run", json={"planning": False}).json()["total"] == 2
+    for _ in range(100):
+        status = c.get("/api/evals").json()["status"]
+        if not status["running"]:
+            break
+        time.sleep(0.05)
+    assert status["planning"] is False and status["report_id"]
+    assert all("update_plan" not in names for names in seen if names)
+    reports = c.get("/api/evals").json()["reports"]
+    assert reports[0]["planning"] is False and reports[0]["runtime"].endswith("-noplan")
+    assert reports[1]["planning"] is True
 
 
 def test_evals_missing_suite_is_clear_error(env, tmp_path):

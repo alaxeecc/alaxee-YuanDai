@@ -38,6 +38,8 @@ class Settings:
     # off = 只做不花钱的客观核对（文件是否真的写好等）。
     verify: str = "auto"
     repair_rounds: int = 1                # 检查发现问题后，让远黛自己修正的次数
+    # 任务计划与自我提醒（planning.py）。没有放进设置页：只在评估时关掉，和 P2 之前的做法对比
+    planning: bool = True
     memory_auto: bool = True              # 对话停下来以后，自动从聊天里整理出要记住的事（多一次模型调用）
 
     @property

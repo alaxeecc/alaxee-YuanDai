@@ -100,6 +100,14 @@ main { flex: 1; min-width: 0; position: relative; }
 .msg.assistant { flex-direction: column; gap: 8px; }
 .steps { display: flex; flex-direction: column; gap: 6px; }
 .thought { color: var(--muted); font-size: 13.5px; padding-left: 12px; border-left: 2px solid var(--line); white-space: pre-wrap; }
+.plan { font-size: 13px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+.plan .p-title { font-weight: 600; margin-bottom: 4px; }
+.plan .p-reason { color: var(--muted); margin-bottom: 4px; }
+.plan ul { margin: 2px 0 6px; padding-left: 6px; list-style: none; }
+.plan li { margin: 1px 0; overflow-wrap: anywhere; }
+.plan li.done { color: var(--muted); text-decoration: line-through; }
+.plan li.dropped { color: var(--muted); }
+.plan li.in_progress { font-weight: 600; }
 .tool {
   border: 1px solid var(--line); background: var(--panel); border-radius: 10px; font-size: 13.5px; overflow: hidden;
 }

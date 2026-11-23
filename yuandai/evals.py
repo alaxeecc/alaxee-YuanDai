@@ -27,7 +27,8 @@ from urllib.parse import urlparse
 import yaml
 
 from . import __version__
-from .agent import MODEL_ERROR_PREFIX, SYSTEM_PROMPT, Agent
+from . import planning as plan_mod
+from .agent import MODEL_ERROR_PREFIX, Agent, prompt_template
 from .config import PROJECT_ROOT, Settings
 from .memory import FileMemoryService, Memory
 from .models import explain_error
@@ -87,11 +88,16 @@ def lint_suite(data: dict) -> list[str]:
     return problems
 
 
-def runtime_fingerprint(guidance: list[str] | None = None) -> str:
-    """远黛自身版本的指纹：提示词、检查员提示词、工作心得变了，指纹就变，报告之间是否可比一目了然。"""
-    text = SYSTEM_PROMPT + "\n" + REVIEW_PROMPT + "\n" + "\n".join(guidance or [])
+def runtime_fingerprint(guidance: list[str] | None = None, planning: bool = True) -> str:
+    """远黛自身版本的指纹：提示词、检查员提示词、工作心得、计划和提醒的写法变了，指纹就变，报告之间是否可比一目了然。
+    关掉计划（P2 之前的做法）的指纹后面带 -noplan。"""
+    text = prompt_template(planning) + "\n" + REVIEW_PROMPT + "\n" + "\n".join(guidance or [])
+    if planning:
+        text += "\n".join(["", plan_mod.HINT_REPEAT, plan_mod.HINT_FAILS, plan_mod.HINT_BUDGET,
+                            plan_mod.UNFINISHED_PROMPT,
+                            json.dumps([plan_mod.REPEAT_AT, plan_mod.FAIL_STREAK_AT, plan_mod.BUDGET_LEFT])])
     h = hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
-    return f"{__version__}+{h}"
+    return f"{__version__}+{h}" + ("" if planning else "-noplan")
 
 
 # ---------------------------------------------------------------- 打分
@@ -305,11 +311,13 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
               llm_factory: Callable[[Settings], Any] | None = None,
               on_progress: Callable[[dict], None] | None = None,
               should_stop: Callable[[], bool] | None = None,
-              check_first: bool = False, guidance: list[str] | None = None) -> dict:
+              check_first: bool = False, guidance: list[str] | None = None, planning: bool = True) -> dict:
     """check_first=True：先调用一次模型确认连得上，连不上就不开始（报告里 aborted 写明原因）。
     评估中连续 2 个任务都是模型调用出错，也会停下并写明原因，不会把剩下的任务都白跑一遍。
-    guidance：评估时用的“工作心得”；None 表示用户现在生效的那一版（data/improve/active.json）。"""
+    guidance：评估时用的“工作心得”；None 表示用户现在生效的那一版（data/improve/active.json）。
+    planning=False：关掉任务计划和自我提醒（P2 之前的做法），用来对比计划到底有没有用。"""
     suite = suite or load_suite()
+    settings = dataclasses.replace(settings, planning=bool(planning))
     if guidance is None:
         from .improve import GuidanceStore
         guidance = GuidanceStore(settings.data_dir).active()["rules"]
@@ -322,7 +330,8 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
         "suite_version": suite["version"],
         "model": settings.model,
         "base_url_host": urlparse(settings.base_url).netloc or settings.base_url,
-        "runtime": runtime_fingerprint(guidance),
+        "runtime": runtime_fingerprint(guidance, planning=bool(planning)),
+        "planning": bool(planning),
         "guidance": list(guidance),
         "verify": settings.verify,
         "results": [],
@@ -410,13 +419,19 @@ def list_reports(data_dir: Path, limit: int = 20) -> list[dict]:
     if not d.exists():
         return []
     out = []
-    for p in sorted(d.glob("*.json"), reverse=True)[:limit]:
+    # 按名字排（时间戳）；同一秒内的第二份叫 xxx-2，要排在 xxx 前面
+    def order(p: Path):
+        stem, _, n = p.stem.rpartition("-")
+        return (stem, int(n)) if stem.count("-") == 1 and n.isdigit() else (p.stem, 1)
+
+    for p in sorted(d.glob("*.json"), key=order, reverse=True)[:limit]:
         try:
             r = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
         out.append({k: r.get(k) for k in ("id", "started", "finished", "model", "runtime", "suite_version",
-                                           "summary", "complete", "stopped", "verify", "aborted", "purpose")})
+                                           "summary", "complete", "stopped", "verify", "aborted", "purpose",
+                                           "planning")})
     return out
 
 

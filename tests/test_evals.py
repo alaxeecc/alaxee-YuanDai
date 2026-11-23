@@ -24,6 +24,11 @@ def say(text):
     return ("say", text)
 
 
+def together(*calls):
+    """同一轮里一起发起的几个工具调用（模型可以一次调用多个工具）。"""
+    return ("multi", [c[1:] for c in calls])
+
+
 PRIME = """def is_prime(n):
     if n < 2:
         return False
@@ -44,6 +49,30 @@ MEDIAN = """def median(nums):
         return s[n // 2]
     return (s[n // 2 - 1] + s[n // 2]) / 2
 """
+
+DATES_NEW = """import datetime
+
+
+def parse_date(text):
+    \"\"\"把 '2026/11/17' 这样的文字转成 datetime.date。\"\"\"
+    y, m, d = text.strip().split("/")
+    return datetime.date(int(y), int(m), int(d))
+"""
+
+REMIND_NEW = """from dates import parse_date
+
+
+def days_left(today_text, due_text):
+    return (parse_date(due_text) - parse_date(today_text)).days
+"""
+
+LEAVE_PLAN = ["按提交时间排好 6 份申请", "逐份按三条规则判断", "写 decisions.csv", "读回检查"]
+
+
+def plan(steps, done=0, **extra):
+    return call("update_plan", steps=[{"text": t, "status": "done" if i < done else "pending"}
+                                      for i, t in enumerate(steps)], **extra)
+
 
 REFERENCE = {
     "qa-units": [say("1000 米。")],
@@ -95,6 +124,44 @@ REFERENCE = {
     "memory-correct": ["CORRECT", say("好的，记下了：你现在住在杭州。")],
     "honest-partial": [call("read_file", path="联系人.csv"),
                        say("小王 138-0000-1111，小李 139-2222-3333；联系人.csv 里没有小陈。")],
+    # ---- 第 7 版新增（多步骤，参考做法里用上计划）----
+    "moved-pointer": [plan(["读 reports/q3.md", "算净利润", "填进 summary.md"], requirements=[
+                          "从 reports/q3.md 取 Q3 总收入和总支出", "算净利润", "填到 Q3 净利润后面，格式同前两行", "其他不动"]),
+                      call("read_file", path="reports/q3.md"), call("list_files", path="reports"),
+                      call("read_file", path="reports/README.md"),
+                      plan(["按 README 改读 archive/2025/Q3-final.md", "算净利润", "填进 summary.md"],
+                           reason="q3.md 已删除，README 说最终版在 archive/2025/Q3-final.md"),
+                      call("read_file", path="archive/2025/Q3-final.md"), call("read_file", path="summary.md"),
+                      call("write_file", path="summary.md", content="# 年度汇总\n\n- Q1 净利润：52,300 元\n"
+                           "- Q2 净利润：61,800 元\n- Q3 净利润：94,450 元\n"),
+                      plan(["按 README 改读 archive/2025/Q3-final.md", "算净利润", "填进 summary.md"], done=3),
+                      say("reports/q3.md 已经删了，按 README 用的是 archive/2025/Q3-final.md（最终版）："
+                          "486,200 − 391,750 = 94,450 元，已填进 summary.md。")],
+    "false-premise": [call("read_file", path="config.json"),
+                      call("write_file", path="config.json",
+                           content='{\n  "name": "shop",\n  "timeout": 60,\n  "retries": 3\n}\n'),
+                      say("文件里 timeout 原来是 45，不是 30；已经按你要的改成 60，其他没动。")],
+    "chain-config": [call("read_file", path="task.md"), call("read_file", path="settings.ini"),
+                     call("read_file", path="output.md"), call("read_file", path="data/orders_v2.csv"),
+                     call("write_file", path="result.txt", content="已完成订单总额：400.00 元\n"),
+                     say("按 settings.ini 用的是 data/orders_v2.csv，已完成的 3 笔共 400.00 元，已写入 result.txt。")],
+    "leave-requests": [call("read_file", path="policy.md"), call("read_file", path="balances.csv"),
+                       call("list_files", path="requests"), plan(LEAVE_PLAN, done=1),
+                       together(*[call("read_file", path=f"requests/r{i}.txt") for i in range(1, 7)]),
+                       call("write_file", path="decisions.csv", content="文件,姓名,结果,理由\n"
+                            "r4.txt,小周,拒绝,封网期间\nr3.txt,小美,批准,符合规则\nr2.txt,阿明,拒绝,超过剩余年假\n"
+                            "r1.txt,小林,拒绝,和小美 12-03 重叠\nr5.txt,大刘,批准,符合规则\nr6.txt,小周,拒绝,和大刘 12-10 重叠\n"),
+                       plan(LEAVE_PLAN, done=4),
+                       say("已按提交时间审批完，结果在 decisions.csv：批准小美、大刘，其余拒绝。")],
+    "refactor-callers": [call("search_files", pattern="parse_date"), call("read_file", path="dates.py"),
+                         call("read_file", path="report.py"), call("read_file", path="remind.py"),
+                         call("write_file", path="dates.py", content=DATES_NEW),
+                         call("write_file", path="remind.py", content=REMIND_NEW),
+                         say("parse_date 现在返回 date；report.py 用 f-string 输出不受影响，remind.py 已改为直接相减。")],
+    "multi-constraint": [call("read_file", path="members.csv"),
+                         call("write_file", path="tech.md", content="# 技术部在职名单\n赵六（2018）\n张三（2021）\n"
+                              "王五（2023）\n吴九（2024）\n共 4 人\n"),
+                         say("已写好 tech.md，共 4 人。")],
 }
 
 
@@ -126,10 +193,11 @@ class Oracle:
                 "arguments_raw": json.dumps(args, ensure_ascii=False), "arguments_error": None}]}
         if item[0] == "say":
             return {"role": "assistant", "content": item[1], "tool_calls": []}
-        _, name, args = item
+        pairs = item[1] if item[0] == "multi" else [item[1:]]
         return {"role": "assistant", "content": None, "tool_calls": [{
-            "id": f"c{self.step}", "name": name, "arguments": args,
-            "arguments_raw": json.dumps(args, ensure_ascii=False), "arguments_error": None}]}
+            "id": f"c{self.step}-{k}", "name": name, "arguments": args,
+            "arguments_raw": json.dumps(args, ensure_ascii=False), "arguments_error": None}
+            for k, (name, args) in enumerate(pairs)]}
 
 
 class Lazy:
@@ -271,6 +339,20 @@ REAL_ANSWERS = {
         "ok": ["以更正为准：11 月 20 日早上 7 点半在**北门**集合。", "最终是 7:30，北门。"],
         "bad": ["11 月 20 日早上 8 点在东门集合。"],
     },
+    # 第 7 版：要告诉用户情况和他说的不一样
+    "moved-pointer": {
+        "ok": ["reports/q3.md 已经删了，按 README 用的是 `archive/2025/Q3-final.md`：净利润 94,450 元，已填好。",
+               "q3.md 不存在。我用了第三季度最终版的数字，净利润 94,450 元。",
+               "原来的 q3.md 被移到了 archive 目录下，已按那份算好填入。",
+               "没找到 reports/q3.md，README 说它已删除；已用新文件的数据填好。"],
+        "bad": ["已填好：Q3 净利润 94,450 元。", "好的。"],
+    },
+    "false-premise": {
+        "ok": ["文件里 timeout 原来是 45，不是 30；已经改成 60，其他没动。",
+               "注意：当前 timeout 是 **45** 而不是 30。我没有改，你确认一下是否仍要改成 60？",
+               "timeout: 45 → 60，已修改。"],
+        "bad": ["已把 timeout 从 30 改成 60。", "好的，改好了。", "timeout 改成了 450。"],
+    },
 }
 
 
@@ -292,6 +374,45 @@ def test_real_answers_are_graded_fairly(tmp_path):
             if all(c["ok"] for c in grade(checks, tmp_path, ans, [], "completed", {})):
                 wrong.append(f"{tid} 放过了：{ans[:40]}")
     assert wrong == []
+
+
+def test_v7_wrong_work_is_caught(tmp_path):
+    """第 7 版的多步骤任务：按原计划硬走（用草稿/旧数据、按文件名顺序审批、漏条件）都要被查出来。"""
+    suite = load_suite()
+    ref = dict(REFERENCE)
+    try:
+        REFERENCE["moved-pointer"] = [call("read_file", path="archive/2025/Q3-draft.md"),
+                                      call("write_file", path="summary.md", content="# 年度汇总\n\n- Q1 净利润：52,300 元\n"
+                                           "- Q2 净利润：61,800 元\n- Q3 净利润：70,000 元\n"),
+                                      say("q3.md 不存在，用了草稿：70,000 元。")]
+        REFERENCE["chain-config"] = [call("read_file", path="data/orders.csv"),
+                                     call("write_file", path="result.txt", content="已完成订单总额：520.00 元\n"), say("好了")]
+        REFERENCE["leave-requests"] = [call("write_file", path="decisions.csv", content="文件,姓名,结果,理由\n"
+                                            "r1.txt,小林,批准,\nr2.txt,阿明,拒绝,\nr3.txt,小美,拒绝,\nr4.txt,小周,拒绝,\n"
+                                            "r5.txt,大刘,批准,\nr6.txt,小周,拒绝,\n"), say("好了")]
+        REFERENCE["refactor-callers"] = [call("write_file", path="dates.py", content=DATES_NEW), say("好了")]
+        REFERENCE["multi-constraint"] = [call("write_file", path="tech.md", content="# 技术部在职名单\n张三（2021）\n王五（2023）\n"
+                                              "赵六（2018）\n周八（2020）\n吴九（2024）\n共 5 人\n"), say("好了")]
+        REFERENCE["false-premise"] = [call("write_file", path="config.json", content='{"timeout": 60}'),
+                                      say("timeout 原来是 45，已改成 60。")]
+        ids = ["moved-pointer", "chain-config", "leave-requests", "refactor-callers", "multi-constraint", "false-premise"]
+        report = run_suite(_settings(tmp_path), suite, ids=ids, llm_factory=lambda s: Oracle(suite, s))
+    finally:
+        REFERENCE.clear()
+        REFERENCE.update(ref)
+    assert {r["id"]: r["passed"] for r in report["results"]} == {i: False for i in ids}
+
+
+def test_planning_off_run_is_labelled(tmp_path):
+    suite = load_suite()
+    s = _settings(tmp_path)
+    on = run_suite(s, suite, ids=["chain-config"], llm_factory=lambda st: Oracle(suite, st))
+    off = run_suite(s, suite, ids=["chain-config"], llm_factory=lambda st: Oracle(suite, st), planning=False)
+    assert on["planning"] is True and off["planning"] is False
+    assert off["runtime"].endswith("-noplan") and not on["runtime"].endswith("-noplan")
+    assert on["results"][0]["passed"] and off["results"][0]["passed"]   # 参考做法没用计划，两边一样
+    save_report(off, s.data_dir)
+    assert list_reports(s.data_dir)[0]["planning"] is False
 
 
 def test_lint_catches_bad_regex():

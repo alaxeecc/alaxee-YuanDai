@@ -104,6 +104,22 @@ class Handler(BaseHTTPRequestHandler):
             msg = {"role": "assistant", "content": json.dumps(verdict, ensure_ascii=False)}
         elif last["role"] == "user" and text.startswith("【独立检查发现问题】"):
             msg = {"role": "assistant", "content": "修正后的完整回答"}
+        elif "分步任务" in goal and msgs[0]["role"] == "system" and "update_plan" in msgs[0]["content"]:
+            # 多步骤任务：先列计划 → 读文件 → 按读到的更新计划 → 回答（证明计划说明送到了模型、计划显示在页面上）
+            after = msgs[max(i for i, m in enumerate(msgs) if m["role"] == "user" and m.get("content") == goal) + 1:]
+            n = sum(1 for m in after if m["role"] == "tool")
+            if n == 0:
+                msg = self._call("update_plan", {"requirements": ["读 hello.txt", "告诉用户里面写了什么"],
+                                                 "steps": [{"text": "读 hello.txt", "status": "in_progress"},
+                                                           {"text": "回答", "status": "pending"}]})
+            elif n == 1:
+                msg = self._call("read_file", {"path": "hello.txt"})
+            elif n == 2:
+                msg = self._call("update_plan", {"steps": [{"text": "读 hello.txt", "status": "done"},
+                                                           {"text": "回答", "status": "done"}],
+                                                 "reason": "已经读到文件内容"})
+            else:
+                msg = {"role": "assistant", "content": "分步任务完成：hello.txt 里写着问候语。"}
         elif last["role"] == "tool":
             msg = {"role": "assistant", "content": ("初稿：只写了一半" if "要修正" in goal else "工具结果：" + text[:200])}
         elif "连接测试" in text:

@@ -447,8 +447,34 @@ const TOOL_LABELS = {
   read_file: "读取文件", write_file: "写入文件", list_files: "查看目录", search_files: "搜索文件",
   run_command: "执行命令", web_search: "联网搜索", web_fetch: "打开网页",
   load_skill: "使用 Skill", read_skill_file: "读取 Skill 资料", save_skill: "保存新 Skill",
-  remember: "记住", correct_memory: "更正记忆",
+  remember: "记住", correct_memory: "更正记忆", update_plan: "更新计划",
 };
+const PLAN_MARK = { pending: "○", in_progress: "▶", done: "✓", dropped: "✗" };
+const PLAN_TEXT = { pending: "待做", in_progress: "进行中", done: "完成", dropped: "放弃" };
+
+// 她的计划（多步骤任务时才有）：每次更新都换成最新的一份，放在当前进度的位置
+function planBox(p) {
+  const box = el("div", "plan");
+  box.append(el("div", "p-title", `计划（第 ${p.version || 1} 版）`));
+  if (p.reason) box.append(el("div", "p-reason", "为什么这样改：" + p.reason));
+  if ((p.requirements || []).length) {
+    box.append(el("div", "", "要求："));
+    const ul = el("ul");
+    p.requirements.forEach((r) => ul.append(el("li", "", r)));
+    box.append(ul);
+  }
+  if ((p.steps || []).length) {
+    box.append(el("div", "", "步骤："));
+    const ul = el("ul");
+    p.steps.forEach((s) => {
+      const li = el("li", s.status, `${PLAN_MARK[s.status] || "○"} ${s.text}`);
+      li.title = PLAN_TEXT[s.status] || "";
+      ul.append(li);
+    });
+    box.append(ul);
+  }
+  return box;
+}
 let running = false;
 
 function hideEmpty() { $("#empty").hidden = true; }
@@ -517,7 +543,13 @@ function verifyLine(v) {
 }
 
 function handleEvent(turn, ev) {
-  if (ev.type === "thought" && ev.content) {
+  if ((ev.type === "tool_call" || ev.type === "tool_result") && ev.name === "update_plan") {
+    // 计划工具不单独显示一行，计划本身见下面的 plan
+  } else if (ev.type === "plan") {
+    if (turn.plan) turn.plan.remove();
+    turn.plan = planBox(ev);
+    turn.steps.append(turn.plan);
+  } else if (ev.type === "thought" && ev.content) {
     turn.steps.append(el("div", "thought", ev.content));
   } else if (ev.type === "tool_call") {
     const d = el("details", "tool");
@@ -882,6 +914,7 @@ const EVENT_LABELS = {
   "task.failed": "出错", "task.stopped": "停止", "task.paused": "步数用完", "task.repair_requested": "要求修正",
   "model.responded": "模型回复", "model.failed": "模型出错", "tool.called": "调用工具", "tool.finished": "工具结果",
   "tool.unknown_outcome": "结果不明", "verification.finished": "完成检查",
+  "plan.updated": "更新计划", "plan.unfinished": "提醒：计划没做完", "loop.hint": "自我提醒",
 };
 function fmtTime(t) { return t ? new Date(t * 1000).toLocaleString("zh-CN", { hour12: false }) : ""; }
 
@@ -892,6 +925,13 @@ function eventText(e) {
   if (e.type === "model.responded") return d.tool_calls && d.tool_calls.length ? "要调用：" + d.tool_calls.join("、") : (d.content || "").slice(0, 160);
   if (e.type === "verification.finished") return `${(VERDICT[d.verdict] || VERDICT.unsure)[0]} ${d.reason || ""}`;
   if (e.type === "task.started") return d.goal || "";
+  if (e.type === "plan.updated") {
+    const steps = d.steps || [];
+    const done = steps.filter((s) => s.status === "done").length;
+    return `第 ${d.version} 版：完成 ${done}/${steps.length} 步` + (d.reason ? `；${d.reason}` : "");
+  }
+  if (e.type === "plan.unfinished") return "还没做完：" + (d.steps || []).join("、");
+  if (e.type === "loop.hint") return (d.hint || "").slice(0, 160);
   return d.error || d.reason || (d.answer || "").slice(0, 160) || "";
 }
 
@@ -973,7 +1013,8 @@ function renderEvalStatus(st) {
   const passed = (st.results || []).filter((r) => r.passed).length;
   const modelErrors = (st.results || []).filter((r) => r.model_error).length;
   if (running) {
-    $("#eval-progress").textContent = st.current === "检查模型连接" ? "正在检查模型连接…" : `正在进行 ${Math.min(done + 1, st.total)}/${st.total}：${st.current || ""}`;
+    $("#eval-progress").textContent = (st.planning === false ? "（关掉计划对比）" : "")
+      + (st.current === "检查模型连接" ? "正在检查模型连接…" : `正在进行 ${Math.min(done + 1, st.total)}/${st.total}：${st.current || ""}`);
   } else if (st.error) {
     $("#eval-progress").textContent = "评估出错：" + st.error;
   } else {
@@ -1009,6 +1050,7 @@ async function loadEvals() {
     meta.append(el("span", "", fmtTime(rep.started)), el("span", "", `模型调用 ${s.model_calls} 次`), el("span", "", `${s.seconds} 秒`),
       el("span", "", `版本 ${rep.runtime}`));
     if (rep.purpose) meta.append(el("span", "badge", rep.purpose === "improve-before" ? "自我改进·改进前" : "自我改进·改进后"));
+    if (rep.planning === false) meta.append(el("span", "badge warn", "关掉计划（对比用）"));
     if (!rep.complete) meta.append(el("span", "badge warn", rep.aborted ? "中途停止" : "没做完"));
     body.append(meta);
     row.append(body);
@@ -1022,7 +1064,7 @@ $("#eval-run").addEventListener("click", async () => {
   $("#eval-run").disabled = true;
   try {
     if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
-    await api("/api/evals/run", {});
+    await api("/api/evals/run", { planning: !$("#eval-noplan").checked });
     await loadEvals();
   } catch (e) { toast(e.message, true); } finally { $("#eval-run").disabled = false; }
 });

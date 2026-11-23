@@ -465,6 +465,10 @@ class McpConfigIn(BaseModel):
     text: str = Field(max_length=200_000)
 
 
+class EvalRunIn(BaseModel):
+    planning: bool = True     # False：关掉任务计划和自我提醒，和 P2 之前的做法对比
+
+
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=50_000)
 
@@ -1227,7 +1231,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return {"suite": suite_info, "status": st.eval_status, "reports": evals.list_reports(st.settings.data_dir)}
 
     @app.post("/api/evals/run")
-    def evals_run():
+    def evals_run(body: EvalRunIn | None = None):
+        planning = True if body is None else body.planning
         with st.lock:
             if st.eval_status.get("running"):
                 raise HTTPException(409, "评估已经在进行")
@@ -1238,7 +1243,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             except Exception as e:  # noqa: BLE001 — 任务集缺失或写错：给出明确提示，不报 500
                 raise HTTPException(400, f"评估任务集读不出来：{e}") from e
             st.eval_stop.clear()
-            st.eval_status = {"running": True, "index": 0, "total": len(suite["tasks"]),
+            st.eval_status = {"running": True, "planning": planning, "index": 0, "total": len(suite["tasks"]),
                               "current": "", "results": [], "report_id": "", "error": "", "aborted": ""}
         settings = st.settings
         factory = st.eval_llm_factory
@@ -1250,7 +1255,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         def run() -> None:
             try:
                 report = evals.run_suite(settings, suite, llm_factory=factory, on_progress=progress,
-                                         should_stop=st.eval_stop.is_set, check_first=True)
+                                         should_stop=st.eval_stop.is_set, check_first=True, planning=planning)
                 report_id = ""
                 if report["results"]:  # 一个任务都没跑（连接检查没通过）就不存报告，免得历史里全是空记录
                     report_id = evals.save_report(report, settings.data_dir).stem
@@ -1418,7 +1423,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
         def run() -> None:
             try:
-                result = imp.run_cycle(settings, suite, store, evals.SYSTEM_PROMPT, llm_factory=factory,
+                result = imp.run_cycle(settings, suite, store, evals.prompt_template(True), llm_factory=factory,
                                        on_progress=progress, should_stop=st.improve_stop.is_set)
                 st.improve_status.update(proposal_id=result["id"], result=result["status"],
                                          message=result.get("message", ""), phase="完成")

@@ -16,6 +16,7 @@ from .gestures import split_gesture
 from .memory import FileMemoryService, Memory, MemoryService, format_memory_prompt, select_for_prompt
 from .memory_tools import register_memory_tools
 from .models import LLM, explain_error, to_wire_message
+from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
 from .tasks import (COMPLETED, FAILED, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TaskRun, TaskStore,
                     new_task_id)
 from .tools import ToolRegistry
@@ -31,12 +32,7 @@ SYSTEM_PROMPT = """你是「远黛（Yuandai）」，用户的专属个人 AI �
 - 说话简洁、直接、有判断力。用中文，除非用户用其他语言。
 - 不确定就说不确定，不要编造事实；能查证的事（资料、数据）优先用工具查证。
 
-## 工作方式（动态调整，不套固定流程）
-- 简单问题：直接回答。
-- 需要信息的问题：先用工具查证（搜索、读文件），基于证据回答，并给出来源。
-- 复杂任务：先拆解成步骤，逐步执行，每步之后检查结果；发现路线不对就调整，不要硬走到底。
-- 产出文件时：写完后用 read_file 或运行验证确认真的可用，再告诉用户完成了什么。
-- 每轮工具调用之间，先观察结果再决定下一步。
+{workflow}
 
 ## 原则
 - 证据优先：结论要能追溯到工具结果或来源链接。
@@ -57,9 +53,35 @@ SYSTEM_PROMPT = """你是「远黛（Yuandai）」，用户的专属个人 AI �
 """
 
 
+# 工作方式：P2 之前的写法（评估时“关掉计划”做对比用）
+WORKFLOW_BASIC = """## 工作方式（动态调整，不套固定流程）
+- 简单问题：直接回答。
+- 需要信息的问题：先用工具查证（搜索、读文件），基于证据回答，并给出来源。
+- 复杂任务：先拆解成步骤，逐步执行，每步之后检查结果；发现路线不对就调整，不要硬走到底。
+- 产出文件时：写完后用 read_file 或运行验证确认真的可用，再告诉用户完成了什么。
+- 每轮工具调用之间，先观察结果再决定下一步。"""
+
+# 工作方式：先判断任务大小；多步骤任务用 update_plan 列要求清单和步骤、按证据改计划（planning.py）
+WORKFLOW_PLANNING = """## 工作方式（先判断任务的大小，再决定怎么做）
+- 闲聊、简单问题：直接回答，不列计划，不用工具。
+- 需要信息的问题：先用工具查证（搜索、读文件），基于证据回答，并给出来源。
+- 多步骤任务（要读写好几个文件、要求有好几项或带限制条件、要先查清楚才能动手）：
+  1. 先调用 update_plan：requirements 逐条摘出用户的要求和限制（包括“只改某处”“不要动别的”、格式、字数、顺序这类条件，不要漏，也不要自己加）；steps 写打算怎么做。
+  2. 按步骤做，每步之后看结果。完成一步，或者发现情况和预想不一样（文件不在、资料互相矛盾、用户说的前提和实际不符、方法行不通），就调用 update_plan 更新，reason 写明看到了什么；然后按新计划做，不要硬按原计划走到底。
+  3. 资料互相矛盾时，找出以哪份为准的依据（日期、更正说明、来源）；用户的说法和文件里的实际情况不一致时，按实际情况做。这两种情况都要在回答里告诉用户。
+  4. 给最终回答前，对照 requirements 逐条确认做到了；步骤都应是 done 或 dropped（放弃的写明原因），做不到的如实说明。
+- 产出文件时：写完后用 read_file 或运行验证确认真的可用，再告诉用户完成了什么。
+- 连续失败、或反复做同一件事没有进展时，停下来想原因、换办法；实在做不到就如实告诉用户做到了哪一步。"""
+
+
+def prompt_template(planning: bool = True) -> str:
+    """系统提示的模板（还没填模型名、日期、工作目录）。"""
+    return SYSTEM_PROMPT.replace("{workflow}", WORKFLOW_PLANNING if planning else WORKFLOW_BASIC)
+
+
 @dataclass
 class StepRecord:
-    kind: str  # task / thought / tool_call / tool_result / verifying / verify / answer / error
+    kind: str  # task / plan / thought / tool_call / tool_result / verifying / verify / answer / error
     data: dict = field(default_factory=dict)
 
 
@@ -117,6 +139,12 @@ class Agent:
             extensions.attach(self.tools)
         if hasattr(self.memory, "add_checked"):
             register_memory_tools(self.tools, self.memory)
+        # 任务计划与自我提醒（planning.py）；settings.planning 为 False 时是 P2 之前的做法（评估对比用）
+        self.planning = bool(getattr(settings, "planning", True))
+        self._plan = Plan()
+        self._watch = LoopWatch()
+        if self.planning:
+            register_plan_tool(self.tools, lambda: self._plan)
         self._history: list[dict] = []
         # 工作心得：经用户批准的自我改进（improve.py）；None 表示读 data/improve/active.json 里生效的那一版
         self._guidance = guidance
@@ -156,7 +184,7 @@ class Agent:
         return format_memory_prompt(chosen, denied, total), chosen
 
     def system_prompt(self, voice: bool = False, query: str = "") -> str:
-        system = SYSTEM_PROMPT.format(
+        system = prompt_template(self.planning).format(
             model=self.settings.model or "未设置",
             today=time.strftime("%Y-%m-%d"),
             working_dir=str(self.settings.working_dir),
@@ -206,6 +234,7 @@ class Agent:
         ]
 
         run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
+        self._plan, self._watch = Plan(), LoopWatch()
         run.event("task.started", actor="user", goal=user_input, model=self.settings.model,
                   memories=[m.id for m in related], context_turns=len(context) // 2)
         run.checkpoint(messages)
@@ -234,9 +263,12 @@ class Agent:
             raise ValueError("这个任务没有可用的检查点，无法继续")
         messages: list[dict] = cp["messages"]
         previous = meta.get("status")
+        self._plan, self._watch = Plan.from_dict(meta.get("plan")), LoopWatch()
         run = self.tasks.reopen(task_id)
         run.event("task.resumed", actor="user", previous_status=previous)
         emit(StepRecord("task", {"task_id": task_id, "resumed": True, "goal": meta.get("goal", "")}))
+        if not self._plan.empty():
+            emit(StepRecord("plan", self._plan.to_dict()))
 
         # 补齐中断时缺少结果的工具调用（只可能是最后一条带 tool_calls 的 assistant 消息）
         done_ids = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}
@@ -285,7 +317,17 @@ class Agent:
         else:
             tool_result = self.tools.call(name, args)
         ms = int((time.time() - t0) * 1000)
+        if self.planning:
+            hint = self._watch.after_tool(name, args, tool_result)
+            if hint:
+                tool_result += "\n\n" + hint
+                run.event("loop.hint", name=name, hint=hint)
         messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": tool_result})
+        if name == PLAN_TOOL and self.planning and not tool_result.startswith("错误"):
+            plan = self._plan.to_dict()
+            run.event("plan.updated", **plan)
+            run.update(plan=plan)
+            emit(StepRecord("plan", plan))
         run.event("tool.finished", name=name, call_id=tc.get("id", ""), ok=not tool_result.startswith("错误"),
                   result_preview=tool_result[:1000], result_chars=len(tool_result), ms=ms)
         run.checkpoint(messages)
@@ -341,6 +383,11 @@ class Agent:
                     emit(StepRecord("thought", {"content": content}))
                 for tc in tool_calls:
                     self._exec_tool(run, messages, tc, emit, result)
+                hint = self._watch.budget_hint(steps, self.settings.max_steps) if self.planning else ""
+                if hint and messages[-1].get("role") == "tool":
+                    messages[-1]["content"] += "\n\n" + hint
+                    run.event("loop.hint", hint=hint)
+                    run.checkpoint(messages)
                 continue
 
             # 本轮模型不再调用工具 → 候选最终回答，用过工具的先做完成检查
@@ -348,10 +395,21 @@ class Agent:
             answer, result.gesture = split_gesture(content or "")
             messages.append({"role": "assistant", "content": answer})
             run.checkpoint(messages)
+            # 计划里还有没做完的步骤：提醒一次（做完，或标为放弃并说明），再给最终回答
+            if (self.planning and self._plan.open_steps() and not self._watch.unfinished_asked
+                    and not stopped() and steps < self.settings.max_steps):
+                self._watch.unfinished_asked = True
+                if answer:
+                    emit(StepRecord("thought", {"content": answer}))
+                messages.append({"role": "user", "content": unfinished_prompt(self._plan)})
+                run.event("plan.unfinished", steps=[s["text"] for s in self._plan.open_steps()])
+                run.checkpoint(messages)
+                continue
             if self._used_real_tools(messages):
                 emit(StepRecord("verifying", {}))
                 v = verify(self.llm, goal, messages, answer, self.settings.working_dir,
-                           read_only=self.tools.is_read_only, use_model=self.settings.verify != "off")
+                           read_only=self.tools.is_read_only, use_model=self.settings.verify != "off",
+                           requirements=self._plan.requirements if self.planning else None)
                 result.verify_calls += v.pop("model_calls", 0)
                 result.verification = v
                 run.event("verification.finished", verdict=v["verdict"], reason=v["reason"],

@@ -230,6 +230,21 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("结果是 5")), 15000, "MCP 工具结果没有出现");
     });
 
+    await step("对话：多步骤任务显示计划，按进展更新", async () => {
+      await page.type("#input", "分步任务：看看 hello.txt");
+      await page.click("#send");
+      await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("分步任务完成")), 15000, "多步骤任务没有完成");
+      const info = await page.$$eval(".msg.assistant", (xs) => {
+        const m = xs[xs.length - 1];
+        return { plans: m.querySelectorAll(".plan").length, plan: (m.querySelector(".plan") || {}).innerText || "",
+                 tools: [...m.querySelectorAll(".tool .t-name")].map((e) => e.textContent) };
+      });
+      expect(info.plans === 1, `计划应该只显示最新的一份，实际 ${info.plans} 份`);
+      expect(info.plan.includes("第 2 版") && info.plan.includes("已经读到文件内容") && info.plan.includes("✓ 读 hello.txt")
+        && info.plan.includes("告诉用户里面写了什么"), "计划内容不对：" + info.plan);
+      expect(JSON.stringify(info.tools) === JSON.stringify(["读取文件"]), "工具行不对（计划工具不该单独显示）：" + JSON.stringify(info.tools));
+    });
+
     await step("对话：检查发现问题后自动修正", async () => {
       await page.type("#input", "要修正的读文件任务");
       await page.click("#send");
@@ -267,6 +282,7 @@ async function run(viewport, label, full) {
     });
 
     await step("任务页：能力评估跑完并显示结果", async () => {
+      expect(await visible("#eval-noplan"), "没有“关掉计划对比”的选项");
       await page.click("#eval-run");
       await waitFor(async () => (await text("#eval-progress")).startsWith("完成"), 90000, "评估没有跑完：" + (await text("#eval-progress")));
       const rows = await page.$$("#eval-results .memory");

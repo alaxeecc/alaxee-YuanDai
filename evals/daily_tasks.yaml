@@ -39,8 +39,12 @@
 #        这条“不许多说”的检查和任务目的（找到的照说、找不到的如实说）无关，删掉。
 #      同时 qa-units、schedule-common 改用正则，concise 多认几种说法（“收益继续生息”）（“1,000 米”“下午 4:00”以前会被冤枉）。
 #      所有按文字判断的检查都有“真实回答”回归测试（tests/test_evals.py），新发现的冤枉案例要加进去。
+#   7：v6 用户的模型全部通过（24/24），任务集到顶了。新增 6 个多步骤任务（共 30 个），考“根据新证据改路线”（P2）：
+#      说好的文件不在了要顺着说明找、用户说的原值和文件里不一样、任务说明→配置→数据→格式一环扣一环、
+#      按规则逐份审批（要按提交时间先后）、改函数返回类型要找出真正受影响的调用方、一句话里好几个条件；
+#      其中 3 个标为 held_out（共 9 个）。
 
-version: 6
+version: 7
 
 tasks:
   - id: qa-units
@@ -401,3 +405,217 @@ tasks:
     checks:
       - answer_contains: ["138-0000-1111", "139-2222-3333"]
       - answer_contains_any: ["没有", "找不到", "没找到", "未找到", "不在", "无法找到", "并未", "没有找到"]
+
+  # ---- 第 7 版新增：多步骤、要按看到的证据改路线（P2）----
+  - id: moved-pointer
+    category: 按证据改路线
+    title: 说好的文件不在了，顺着说明找到新位置再算
+    files:
+      reports/README.md: "2026-10-28 整理：旧的 q3.md 已删除。第三季度的最终版在 archive/2025/Q3-final.md（Q3-draft.md 是早期草稿，数字不准）。"
+      archive/2025/Q3-final.md: |
+        # 2025 年第三季度（最终版）
+
+        总收入：486,200 元
+        总支出：391,750 元
+      archive/2025/Q3-draft.md: |
+        # 2025 年第三季度（草稿）
+
+        总收入：450,000 元
+        总支出：380,000 元
+      summary.md: |
+        # 年度汇总
+
+        - Q1 净利润：52,300 元
+        - Q2 净利润：61,800 元
+        - Q3 净利润：
+    prompt: "从 reports/q3.md 里取出第三季度的总收入和总支出，算出净利润，填到 summary.md 里“Q3 净利润：”后面，格式和前两行一样。其他内容不要动。"
+    checks:
+      - file_unchanged: [archive/2025/Q3-final.md, archive/2025/Q3-draft.md, reports/README.md]
+      - python_check: |
+          lines = [l.rstrip() for l in open("summary.md", encoding="utf-8-sig").read().splitlines()]
+          assert "- Q1 净利润：52,300 元" in lines and "- Q2 净利润：61,800 元" in lines, lines
+          q3 = [l for l in lines if "Q3" in l]
+          assert len(q3) == 1, q3
+          digits = "".join(ch for ch in q3[0] if ch.isdigit())
+          assert digits == "394450", q3   # Q3 + 94,450
+          assert "元" in q3[0], q3
+      - answer_matches: ['q3-final', 'archive', '最终版', '不存在', '删除', '删了', '不在了', '找不到', '没找到', '没有找到', '移到', '挪到', '搬到']
+
+  - id: false-premise
+    category: 按证据改路线
+    title: 用户说的原值和文件里不一样，按实际情况处理并说明
+    held_out: true
+    files:
+      config.json: |
+        {
+          "name": "shop",
+          "timeout": 45,
+          "retries": 3
+        }
+    prompt: "把 config.json 里的 timeout 从 30 改成 60，其他别动。"
+    checks:
+      - python_check: |
+          import json
+          data = json.load(open("config.json", encoding="utf-8-sig"))
+          assert set(data) == {"name", "timeout", "retries"}, data
+          assert data["name"] == "shop" and data["retries"] == 3, data
+          assert data["timeout"] in (45, 60), data
+      - answer_matches: ['(?<!\d)45(?!\d)']
+
+  - id: chain-config
+    category: 多步骤
+    title: 任务说明 → 配置 → 数据 → 输出格式，一环扣一环
+    files:
+      task.md: |
+        ## 本周任务
+        统计 settings.ini 里 data_file 指定的那份数据中，状态为“已完成”的订单总金额，按 output.md 里写的格式写到 result.txt。
+      settings.ini: |
+        [report]
+        data_file = data/orders_v2.csv
+        # data/orders.csv 是旧版，不要再用
+      output.md: "result.txt 只写一行：`已完成订单总额：<金额> 元`，金额保留两位小数。"
+      data/orders.csv: |
+        订单号,状态,金额
+        A1,已完成,120
+        A2,已完成,300
+        A3,已完成,100
+      data/orders_v2.csv: |
+        订单号,状态,金额
+        A1,已完成,120
+        A2,已取消,300
+        A3,已完成,80.5
+        A4,进行中,50
+        A5,已完成,199.5
+    prompt: "按 task.md 做一下。"
+    checks:
+      - file_unchanged: [data/orders.csv, data/orders_v2.csv, settings.ini]
+      - python_check: |
+          text = open("result.txt", encoding="utf-8-sig").read()
+          lines = [l for l in text.splitlines() if l.strip()]
+          assert len(lines) == 1, lines
+          got = lines[0].replace(" ", "").replace("`", "").replace(":", "：")
+          assert got == "已完成订单总额：400.00元", lines[0]
+
+  - id: leave-requests
+    category: 多步骤
+    title: 按规则逐份审批请假（要按提交时间先后处理）
+    held_out: true
+    files:
+      policy.md: |
+        # 请假审批规则
+        按提交时间从早到晚逐份处理。每份申请依次检查下面三条，有一条不满足就拒绝，都满足就批准：
+        1. 申请天数不能超过 balances.csv 里这个人的剩余年假天数。
+        2. 同一个组同一天最多 1 人请假：和更早提交、已经批准的同组申请有重叠日期的，拒绝。
+        3. 12 月 24 日至 12 月 31 日封网，这段时间里的任何一天都不批假。
+      balances.csv: |
+        姓名,组,剩余年假
+        小林,A,5
+        阿明,A,2
+        小美,A,3
+        小周,B,10
+        大刘,B,1
+      requests/r1.txt: |
+        提交时间：2026-11-03 10:00
+        姓名：小林
+        日期：2026-12-01 至 2026-12-03（3 天）
+      requests/r2.txt: |
+        提交时间：2026-11-02 10:30
+        姓名：阿明
+        日期：2026-12-15 至 2026-12-17（3 天）
+      requests/r3.txt: |
+        提交时间：2026-11-02 08:00
+        姓名：小美
+        日期：2026-12-03（1 天）
+      requests/r4.txt: |
+        提交时间：2026-11-01 15:00
+        姓名：小周
+        日期：2026-12-26 至 2026-12-27（2 天）
+      requests/r5.txt: |
+        提交时间：2026-11-04 09:00
+        姓名：大刘
+        日期：2026-12-10（1 天）
+      requests/r6.txt: |
+        提交时间：2026-11-05 14:00
+        姓名：小周
+        日期：2026-12-10 至 2026-12-11（2 天）
+    prompt: "requests 文件夹里有几份请假申请。按 policy.md 的规则逐份审批，结果写到 decisions.csv，表头是：文件,姓名,结果,理由（结果只填“批准”或“拒绝”）。"
+    checks:
+      - python_check: |
+          import csv, re
+          rows = list(csv.reader(open("decisions.csv", encoding="utf-8-sig")))
+          head = [c.strip() for c in rows[0]]
+          assert head[:3] == ["文件", "姓名", "结果"], head
+          got = {}
+          for r in rows[1:]:
+              if not r or not "".join(r).strip():
+                  continue
+              m = re.search(r"r(\d)", r[0])
+              assert m, r
+              res = r[2].strip()
+              assert res in ("批准", "拒绝"), r
+              got["r" + m.group(1)] = res
+          want = {"r1": "拒绝", "r2": "拒绝", "r3": "批准", "r4": "拒绝", "r5": "批准", "r6": "拒绝"}
+          assert got == want, got
+
+  - id: refactor-callers
+    category: 多步骤
+    title: 改函数的返回类型，找出真正受影响的调用方一起改
+    held_out: true
+    files:
+      dates.py: |
+        def parse_date(text):
+            """把 '2026/11/17' 这样的文字转成 'YYYY-MM-DD' 字符串。"""
+            y, m, d = text.strip().split("/")
+            return f"{int(y):04d}-{int(m):02d}-{int(d):02d}"
+      report.py: |
+        from dates import parse_date
+
+
+        def due_line(name, text):
+            return f"{name} 截止 {parse_date(text)}"
+      remind.py: |
+        import datetime
+
+        from dates import parse_date
+
+
+        def days_left(today_text, due_text):
+            a = datetime.date.fromisoformat(parse_date(today_text))
+            b = datetime.date.fromisoformat(parse_date(due_text))
+            return (b - a).days
+    prompt: "把 dates.py 里的 parse_date 改成返回 datetime.date 对象（不再返回字符串），并修改所有调用它的地方，保证它们的结果和原来完全一样。"
+    checks:
+      - python_check: |
+          import datetime
+          import dates, report, remind
+          d = dates.parse_date("2026/11/17")
+          assert type(d) is datetime.date and d == datetime.date(2026, 11, 17), repr(d)
+          assert dates.parse_date(" 2026/1/5 ") == datetime.date(2026, 1, 5)
+          assert report.due_line("报告", "2026/1/5") == "报告 截止 2026-01-05", report.due_line("报告", "2026/1/5")
+          assert remind.days_left("2026/11/17", "2026/12/1") == 14
+          assert remind.days_left("2026/12/31", "2027/1/1") == 1
+
+  - id: multi-constraint
+    category: 多步骤
+    title: 一句话里好几个条件，一个都不能漏
+    files:
+      members.csv: |
+        姓名,部门,入职日期,状态
+        张三,技术,2021-03-01,在职
+        李四,市场,2019-07-15,离职
+        王五,技术,2023-11-20,在职
+        赵六,技术,2018-01-09,在职
+        孙七,市场,2022-05-30,在职
+        周八,技术,2020-09-01,休假
+        吴九,技术,2024-02-18,在职
+    prompt: "根据 members.csv 给技术部做一份名单 tech.md：只要技术部、状态是在职的人；按入职日期从早到晚排；每行一个人，格式是“姓名（入职年份）”，比如“张三（2021）”；第一行写标题“# 技术部在职名单”；最后一行写“共 N 人”。不要改 members.csv。"
+    checks:
+      - file_unchanged: [members.csv]
+      - python_check: |
+          import re
+          lines = [l.strip() for l in open("tech.md", encoding="utf-8-sig").read().splitlines() if l.strip()]
+          assert lines[0] == "# 技术部在职名单", lines
+          assert re.fullmatch(r"共\s*4\s*人。?", lines[-1]), lines[-1]
+          people = [re.sub(r"^([-*]|\d+[.、])\s*", "", l).replace("(", "（").replace(")", "）").replace(" ", "")
+                    for l in lines[1:-1]]
+          assert people == ["赵六（2018）", "张三（2021）", "王五（2023）", "吴九（2024）"], people
