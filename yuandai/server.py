@@ -200,7 +200,7 @@ class AppState:
         self.camera: cam.CameraWatcher | None = None
         self.camera_factory = lambda c: cam.CameraWatcher(c["source"], c["index"], c["mirror"],
                                                           on_event=self._camera_event, on_viewer=self.face.viewer)
-        self.camera_back: dict = {}          # 你最近一次回到电脑前：{"at", "away"}
+        self.camera_back: dict = {}          # 你最近一次回到电脑前：{"at", "away", "done"（她已经反应过了）}
         self.hello = hl.WindowsHello()
         self.reload()
 
@@ -330,23 +330,26 @@ class AppState:
             self.camera.start()
 
     def _camera_event(self, kind: str, secs: float) -> None:
-        if kind == "arrived":
-            self.camera_back = {"at": time.time(), "away": secs}
-            if secs >= cam.GREET_AFTER:
-                self.face.greet()          # UE5 里的她抬头看你、笑一下
+        if kind == "arrived" and secs > 0:   # 每次离开再回来都有反应（离开多久她知道，怎么反应她自己决定）
+            self.camera_back = {"at": time.time(), "away": secs, "done": False}
+            self.face.greet()                # UE5 里的她抬头看你、笑一下
+        # secs == 0：摄像头刚打开时你就在，不算“回来”
 
     def camera_presence(self):
         """摄像头正常工作时：你在不在（cam.Presence）；没开或出错时 None。"""
         return self.camera.presence() if self.camera is not None else None
 
     def back_note(self, now: float | None = None) -> str:
-        """你刚从别处回到电脑前（摄像头看到的）：告诉她离开了多久。"""
+        """你刚从别处回到电脑前（摄像头看到的）：告诉她离开了多久。两分钟以后就不算“刚回来”了。"""
         now = time.time() if now is None else now
         b = self.camera_back
-        if not b or now - b["at"] > 120 or b["away"] < 300:
+        if not b or now - b["at"] > 120 or b["away"] <= 0:     # away 为 0：远黛刚打开时你就在，不算“回来”
             return ""
-        m = int(b["away"] // 60)
-        return f"用户刚回到电脑前（离开了大约 {m} 分钟）" if m < 90 else f"用户刚回到电脑前（离开了大约 {round(m / 60)} 小时）"
+        return f"用户刚回到电脑前（离开了{away_text(b['away'])}）"
+
+    def back_pending(self, now: float | None = None) -> bool:
+        """你刚回来、她还没反应过（说了或想了想没说都算反应过）。"""
+        return bool(self.back_note(now)) and not self.camera_back.get("done")
 
     def _world_to_face(self, snap: dict) -> None:
         self.face.world_state(snap if getattr(self, "world_enabled", False) else None)
@@ -417,7 +420,8 @@ class AppState:
         return {"world_enabled": self.world_active() is not None,
                 "busy": self.busy or self.sharing or self.side_busy(),
                 "in_call": bool(self.in_call()), "present_since": self.present_since(),
-                "camera_absent": (lambda p: p is not None and not p.present)(self.camera_presence())}
+                "camera_absent": (lambda p: p is not None and not p.present)(self.camera_presence()),
+                "back": self.back_pending()}
 
     def think_once(self) -> dict:
         """该她想想了（手上的事做完了 / 遇到了什么 / 刚重新打开要回想）：问一次模型。"""
@@ -461,25 +465,27 @@ class AppState:
             urges = sharer.pending(now)
             self.sharing = True
             user_at = sharer.last_user_at
+            back = self.back_note(now) if ctx.get("back") else ""
+            if back:
+                self.camera_back["done"] = True       # 一次回来只反应一次
         try:
             try:
-                resp = self.agent.llm.chat(sharer.messages(self.agent, urges, ctx["present_since"], self.back_note()),
-                                           None)
+                resp = self.agent.llm.chat(sharer.messages(self.agent, urges, ctx["present_since"], back), None)
             except Exception as e:  # noqa: BLE001 — 模型没回答成功：念头还记着，过一会儿再想
                 sharer.next_try = time.time() + sh.RETRY_AFTER
-                sharer.record("failed", urges, error=f"{type(e).__name__}: {e}")
+                sharer.record("failed", urges, error=f"{type(e).__name__}: {e}", back=back)
                 return {"outcome": "failed", "reason": "模型没回答成功：" + explain_error(f"{type(e).__name__}: {e}")}
             text, gesture, skip = sh.Sharer.parse(resp.get("content") or "")
             ids = [u["id"] for u in urges]
             if skip:
-                sharer.record("skipped", urges)
+                sharer.record("skipped", urges, back=back)
                 hub.world.clear_urges(ids)
                 return {"outcome": "skipped", "reason": "她想了想，这次没说"}
             with self.lock:
                 if self.busy or sharer.last_user_at != user_at:
-                    sharer.record("dropped", urges, text=text, gesture=gesture)
+                    sharer.record("dropped", urges, text=text, gesture=gesture, back=back)
                     return {"outcome": "dropped", "reason": "你先开口了，她就没说（念头还记着）"}
-                rec = sharer.record("said", urges, text=text, gesture=gesture)
+                rec = sharer.record("said", urges, text=text, gesture=gesture, back=back)
                 hub.world.clear_urges(ids)
                 self.agent._history.append({"role": "assistant", "content": text, "proactive": {
                     "id": rec["id"], "t": rec["t"], "about": [u["tell"] for u in urges]}})
@@ -561,6 +567,18 @@ def _mask(key: str) -> str:
 
 def _memory_dict(m: Memory) -> dict:
     return asdict(m)
+
+
+def away_text(secs: float) -> str:
+    """离开了多久，用她会说的话。"""
+    m = secs / 60
+    if m < 1:
+        return "不到一分钟"
+    if m < 90:
+        return f"大约 {round(m)} 分钟"
+    if m < 36 * 60:
+        return f"大约 {round(m / 60)} 小时"
+    return f"大约 {round(m / 1440)} 天"
 
 
 # ---------------------------------------------------------------- 请求格式

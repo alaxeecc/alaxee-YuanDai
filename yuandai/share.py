@@ -76,10 +76,12 @@ class Sharer:
             pass
 
     def record(self, outcome: str, urges: list[dict] | None, text: str = "", gesture: str = "",
-               error: str = "") -> dict:
+               error: str = "", back: str = "") -> dict:
         rec = {"id": self.last_id + 1, "t": round(self.clock(), 3), "outcome": outcome,
                "about": [{"t": u["t"], "text": u["tell"], "happened": u.get("happened", "")} for u in urges or []],
                "text": text, "gesture": gesture, "error": error[:300]}
+        if back:
+            rec["back"] = back      # 这次是因为你刚回到电脑前
         self.records.append(rec)
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -115,7 +117,7 @@ class Sharer:
         w = self.world
         if not ctx.get("world_enabled"):
             return "屏幕小世界关着"
-        if not self.pending(now):
+        if not self.pending(now) and not ctx.get("back"):    # 你刚回到电脑前：没有想说的事也可以想想要不要打个招呼
             return "她现在没有特别想跟你说的事"
         if w.sleeping() and w.live.phase == "living":
             return "她在睡觉（想说的先记着）"
@@ -162,6 +164,20 @@ class Sharer:
             replied = "用户后来说话了" if r["t"] <= self.last_user_at else "用户还没回"
             past.append(f"- {time.strftime('%m-%d %H:%M', time.localtime(r['t']))}：“{r['text'][:80]}”（{replied}）")
         back = present_since is not None and now - present_since < 120
+        if not urges:      # 没有想说的事，只是你刚回来（摄像头看到的）
+            lines = ["（这条不是用户发的，是远黛程序给你的提示，用户看不到。）",
+                     f"{back_note}，现在没有在跟你说话。"]
+            if past:
+                lines += ["你之前主动说过：", *past]
+            lines += [
+                "你自己决定要不要跟用户打个招呼、怎么说。要求：",
+                "- 像平时看到他回来那样自然：离开一小会儿，可以只是随口一句，或者不说；离开很久，可以说得多一点；"
+                "可以接着之前聊的事，不要每次都一样；一两句，口语，用你平时的语气。",
+                "- 不知道他去做什么了就别猜成事实；不要要求用户回复，不要说想他、一直在等他、怪他走开，不要用情绪让他觉得必须回应。",
+                "- 不要提“程序”“提示”“摄像头”这些词；可以按前面的说明在开头配一个动作。",
+                f"- 现在不想说，就只回答 {SKIP_MARK}。",
+            ]
+            return self._wrap(agent, lines, back_note)
         lines = [
             "（这条不是用户发的，是远黛程序给你的提示，用户看不到。）",
             (back_note or ("用户刚回到远黛的页面" if back else "用户在远黛的页面上")) + "，现在没有在跟你说话。"
@@ -172,17 +188,21 @@ class Sharer:
             lines += ["你之前主动说过：", *past]
         lines += [
             "现在你自己决定要不要说、怎么说。要求：",
+            *(["- 他刚回来，可以自然地先打个招呼（离开了多久你心里有数，不用每次都提）。"] if back_note else []),
             "- 像随口分享，一两句，口语、自然，用你平时的语气；只说上面这些你真的想过的事，不要编房间里没发生的事；"
             "这是你虚构世界里的事，不要说成现实中发生的，也不要说成和用户一起做的。",
             "- 不要要求用户回复，不要说想用户、在等用户、怪用户不理你，不要用情绪让用户觉得必须回应。",
             "- 不要提“程序”“提示”“念头”“分享”这些词；可以按前面的说明在开头配一个动作。",
             f"- 如果念头已经淡了、刚才聊天时已经说过、和最近的对话不搭，或者现在不想说，就只回答 {SKIP_MARK}。",
         ]
+        return self._wrap(agent, lines, "；".join(u["tell"] for u in urges))
+
+    @staticmethod
+    def _wrap(agent, lines: list[str], query: str) -> list[dict]:
         from .agent import plain_context
         context = plain_context(agent.history[-6:])
         while context and context[0]["role"] != "user":     # 从用户的话开始（有的接口要求）
             context.pop(0)
-        query = "；".join(u["tell"] for u in urges)
         return ([{"role": "system", "content": agent.system_prompt(query=query)}] + context
                 + [{"role": "user", "content": "\n".join(lines)}])
 

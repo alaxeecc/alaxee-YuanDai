@@ -472,23 +472,76 @@ def test_camera_settings_and_presence(env):
         assert st.camera is None and not st.face.status()["sees_you"]
 
 
-def test_coming_back_after_a_while(env):
+def test_every_return_counts_and_she_knows_how_long(env):
     st = env["state"]
     with TestClient(env["app"], base_url="http://127.0.0.1:8765"):
-        st._camera_event("arrived", 60)
-        assert st.back_note() == "" and not st.face.status()["greeting"]     # 只离开一分钟：不算“回来”
+        st._camera_event("arrived", 0)                 # 摄像头刚打开时你就在：不算“回来”
+        assert st.back_note() == "" and not st.face.status()["greeting"]
         st.face.viewer((0.0, 0.0))
+        st._camera_event("arrived", 25)                # 离开一会儿也算（没有最短时间）
+        assert st.back_note() == "用户刚回到电脑前（离开了不到一分钟）" and st.back_pending()
+        assert st.face.status()["greeting"]            # UE5 里抬头笑一下
         st._camera_event("arrived", 40 * 60)
         assert st.back_note() == "用户刚回到电脑前（离开了大约 40 分钟）"
-        assert st.face.status()["greeting"]                                    # UE5 里抬头笑一下
-        assert st.back_note(time.time() + 300) == ""                           # 过了两分钟就不算刚回来
+        assert st.back_note(time.time() + 300) == ""   # 两分钟以后就不算“刚回来”了
         st._camera_event("arrived", 5 * 3600)
         assert "大约 5 小时" in st.back_note()
+        st._camera_event("arrived", 3 * 86400)
+        assert "大约 3 天" in st.back_note()
         msgs = st.sharer.messages(st.agent, [{"id": "u1", "t": time.time() - 600, "tell": "窗外下雨了"}],
                                   time.time(), st.back_note())
-        assert "用户刚回到电脑前（离开了大约 5 小时），现在没有在跟你说话" in msgs[-1]["content"]
+        assert "用户刚回到电脑前（离开了大约 3 天），现在没有在跟你说话" in msgs[-1]["content"]
+        assert "可以自然地先打个招呼" in msgs[-1]["content"] and "窗外下雨了" in msgs[-1]["content"]
         msgs = st.sharer.messages(st.agent, [{"id": "u1", "t": time.time() - 600, "tell": "窗外下雨了"}], time.time())
-        assert "用户刚回到远黛的页面" in msgs[-1]["content"]
+        assert "用户刚回到远黛的页面" in msgs[-1]["content"] and "打个招呼" not in msgs[-1]["content"]
+
+
+def _here(st, away):
+    """远黛的页面开着、摄像头看到你刚回来（离开了 away 秒）、她在房间里做自己的事。"""
+    st.touch_presence("chat:t", True)
+    st.presence["chat:t"]["since"] -= 120
+    st.camera.p = cam.Presence(present=True, since=time.time() - 10)
+    st.sharer.last_user_at = time.time() - 3600
+    st.sharer.next_try = 0
+    st._camera_event("arrived", away)
+
+
+def test_she_reacts_once_to_each_return_even_with_nothing_to_tell(env):
+    from yuandai.models import MockLLM
+    st = env["state"]
+    with TestClient(env["app"], base_url="http://127.0.0.1:8765") as c:
+        c.post("/api/settings", json=_settings_body(env["tmp"]))
+        c.post("/api/camera/settings", json={"enabled": True})
+        assert st.world_hub.world.urges() == [] and st.world_hub.world.live.phase == "living"
+        st.touch_presence("chat:t", True)
+        st.presence["chat:t"]["since"] -= 120
+        st.camera.p = cam.Presence(present=True, since=time.time() - 10)
+        assert "没有特别想" in st.share_once()["reason"]          # 一直坐着、没有想说的事：不说
+
+        _here(st, 2 * 3600)
+        st.agent.llm = MockLLM([{"role": "assistant", "content": "【动作：挥手】\n回来啦，去了挺久呀。", "tool_calls": []}])
+        r = st.share_once()
+        assert r["outcome"] == "said" and r["text"] == "回来啦，去了挺久呀。" and r["gesture"] == "wave"
+        prompt = st.agent.llm.calls[0][-1]["content"]
+        assert "用户刚回到电脑前（离开了大约 2 小时）" in prompt and "要不要跟用户打个招呼" in prompt
+        assert "摄像头" in prompt and "不要提“程序”“提示”“摄像头”" in prompt
+        assert st.agent.history[-1]["content"] == "回来啦，去了挺久呀。"
+        rec = c.get("/api/world/shares").json()["records"][-1]
+        assert rec["back"] == "用户刚回到电脑前（离开了大约 2 小时）" and rec["about"] == []
+        assert "没有特别想" in st.share_once()["reason"]          # 一次回来只反应一次
+
+        w = st.world_hub.world
+        w.release(0)
+        w.tick(time.time() + 600)                                  # 说完了，她回去做自己的事
+        assert w.live.phase == "living"
+        st.note_user()                                             # 你回了她（不然算她说了没人回）
+        _here(st, 30)                                              # 离开半分钟：也问她，她可以不说
+        st.agent.llm = MockLLM([{"role": "assistant", "content": "【不说】", "tool_calls": []}])
+        r = st.share_once()
+        assert r["outcome"] == "skipped", r
+        assert "不到一分钟" in st.agent.llm.calls[0][-1]["content"]
+        assert c.get("/api/world/shares").json()["records"][-1]["back"].endswith("（离开了不到一分钟）")
+        assert "没有特别想" in st.share_once()["reason"]
 
 
 def test_hello_guards_important_actions(env):
