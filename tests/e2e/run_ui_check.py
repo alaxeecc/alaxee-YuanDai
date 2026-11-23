@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import socket
@@ -92,6 +93,14 @@ def main() -> int:
     for name in ("launch.py", "config.yaml", "requirements.txt", "requirements-voice.txt"):
         shutil.copy2(ROOT / name, app / name)
     (app / "hello.txt").write_text("远黛你好", encoding="utf-8")
+    # 一个带评估用例的 Skill：界面自检点“一键评估”（假模型：用了它的回答里有“演示做法”）
+    demo = app / "data" / "skills" / "ui-demo"
+    (demo / "evals").mkdir(parents=True)
+    (demo / "SKILL.md").write_text("---\nname: ui-demo\ndescription: 界面自检用的演示技能\nmetadata:\n  version: '1'\n"
+                                   "---\n\n# 演示做法\n先打招呼，再回答。\n\n## 验收标准\n- 先打招呼\n", encoding="utf-8")
+    (demo / "evals" / "evals.json").write_text(json.dumps({"skill_name": "ui-demo", "evals": [
+        {"id": 1, "prompt": "评估演示：问个好", "expected_output": "用演示做法回答",
+         "assertions": ["回答里用了演示做法"]}]}, ensure_ascii=False), encoding="utf-8")
     try:
         (app / ".venv").symlink_to(ROOT / ".venv", target_is_directory=True)
     except OSError:

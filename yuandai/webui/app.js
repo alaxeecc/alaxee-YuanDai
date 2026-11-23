@@ -894,7 +894,8 @@ $("#memory-form").addEventListener("submit", async (e) => {
 });
 
 // ================================================================ Skills / MCP
-const SKILL_STATUS = { enabled: ["已启用", "ok"], disabled: ["已停用", ""], pending: ["待确认", "warn"] };
+const SKILL_STATUS = { enabled: ["已启用", "ok"], disabled: ["已停用", ""], pending: ["已停用", ""] };
+const skillOpen = new Set();        // 展开了“详情”的 Skill
 const MCP_STATUS = { connected: ["已连接", "ok"], connecting: ["连接中", "warn"], error: ["连接失败", "neg"], disabled: ["已停用", ""] };
 
 async function loadExtensions(withConfig) {
@@ -914,6 +915,7 @@ function renderExtensions(info) {
   $("#skill-count").textContent = info.skills.length ? `（${info.skills.length} 个）` : "";
   if (!info.skills.length) sl.append(el("div", "empty-list", "还没有 Skill。点“打开 Skills 文件夹”，把 Skill 文件夹放进去，再点“刷新”。"));
   for (const s of info.skills) {
+    const wrap = el("div", "skill-wrap");
     const card = el("div", "memory");
     const body = el("div", "m-body");
     body.append(el("div", "m-content", s.name));
@@ -921,17 +923,56 @@ function renderExtensions(info) {
     const meta = el("div", "m-meta");
     const [label, cls] = SKILL_STATUS[s.status] || [s.status, ""];
     meta.append(el("span", "badge " + cls, label));
-    meta.append(el("span", "", s.source === "builtin" ? "项目自带" : (s.created_by === "yuandai" ? "远黛写的" : "你安装的")));
+    meta.append(el("span", "", s.created_by === "yuandai" ? "远黛写的" : s.source_text));
+    if (s.version) meta.append(el("span", "", "版本 " + s.version));
+    if (s.has_evals) meta.append(el("span", "badge", "有评估用例"));
+    if (!s.model_invocable) meta.append(el("span", "badge", "只在你写 /" + s.name + " 时用"));
     (s.warnings || []).forEach((w) => meta.append(el("span", "badge warn", w)));
     body.append(meta);
     const on = s.status === "enabled";
-    const btn = el("button", on ? "ghost small" : "primary", on ? "停用" : "启用");
+    const btns = el("div", "skill-btns");
+    const btn = el("button", on ? "ghost small" : "primary small", on ? "停用" : "启用");
     btn.addEventListener("click", async () => {
       try { renderExtensions(await api(`/api/skills/${encodeURIComponent(s.name)}`, { enabled: !on })); }
       catch (e) { toast(e.message, true); }
     });
-    card.append(body, btn);
-    sl.append(card);
+    const more = el("button", "ghost small skill-more", skillOpen.has(s.name) ? "收起" : "详情");
+    more.addEventListener("click", () => {
+      if (skillOpen.has(s.name)) skillOpen.delete(s.name); else skillOpen.add(s.name);
+      loadExtensions(false);
+    });
+    btns.append(btn, more);
+    if (s.installed_from) {
+      const up = el("button", "ghost small", "更新");
+      up.title = "从 " + s.installed_from + " 下载最新版（旧版本保留在历史里）";
+      up.addEventListener("click", () => skillAction(`/api/skills/${encodeURIComponent(s.name)}/update`, {}, up, "检查更新"));
+      btns.append(up);
+    }
+    if (!s.read_only) {
+      const del = el("button", "ghost small danger", "删除");
+      del.addEventListener("click", () => {
+        if (!confirm(`删除 Skill“${s.name}”？删除前会完整保存一份，之后可以在它的历史里恢复。`)) return;
+        skillAction(`/api/skills/${encodeURIComponent(s.name)}/delete`, {}, del, "已删除");
+      });
+      btns.append(del);
+    }
+    card.append(body, btns);
+    wrap.append(card);
+    if (skillOpen.has(s.name)) {
+      const panel = el("div", "skill-detail", "读取中…");
+      wrap.append(panel);
+      loadSkillDetail(s.name, panel);
+    }
+    sl.append(wrap);
+  }
+  for (const sh of info.skill_shadowed || []) sl.append(el("div", "hint", `${sh.path} 里也有一个 ${sh.name}，被同名的盖住了，没有使用。`));
+  for (const r of info.skill_removed || []) {
+    const row = el("div", "skill-fact skill-removed");
+    row.append(el("span", "hint", `已删除：${r.name}（${r.at}${r.version ? "，版本 " + r.version : ""}）`));
+    const b = el("button", "ghost small", "恢复");
+    b.addEventListener("click", () => skillAction(`/api/skills/${encodeURIComponent(r.name)}/restore`, { id: r.id }, b, "已恢复"));
+    row.append(b);
+    sl.append(row);
   }
   for (const e of info.skill_errors || []) sl.append(el("div", "hint err", `无法读取 ${e.path}：${e.error}`));
 
@@ -958,6 +999,154 @@ function renderExtensions(info) {
 }
 
 $("#refresh-ext").addEventListener("click", () => loadExtensions(false));
+
+async function skillAction(path, body, button, doneText) {
+  if (button) button.disabled = true;
+  try {
+    const r = await api(path, body);
+    renderExtensions(r);
+    if (r.result) {
+      const inst = r.result.installed || [];
+      const words = { new: "新装", updated: "已更新", same: "已经是最新" };
+      const lines = inst.map((i) => `${i.name}（${words[i.action] || i.action}）`);
+      const skipped = (r.result.skipped || []).map((x) => `${x.path}：${x.reason}`);
+      toast((lines.length ? lines.join("、") : "没有装上任何 Skill") + (skipped.length ? "；跳过 " + skipped.join("；") : ""), !lines.length);
+    } else if (doneText) toast(doneText);
+  } catch (e) { toast(e.message, true); }
+  finally { if (button) button.disabled = false; }
+}
+
+$("#skill-install").addEventListener("click", async () => {
+  const url = $("#skill-url").value.trim();
+  if (!url) return toast("先粘贴 GitHub 上 Skill 的网页地址", true);
+  const b = $("#skill-install");
+  b.textContent = "下载中…";
+  await skillAction("/api/skills-install", { url }, b);
+  b.textContent = "安装";
+});
+
+let skillEvalTimer = null;
+async function loadSkillDetail(name, panel) {
+  let d;
+  try { d = await api(`/api/skills/${encodeURIComponent(name)}`); } catch (e) { panel.textContent = e.message; return; }
+  panel.innerHTML = "";
+  const facts = [["位置", d.path]];
+  if (d.installed_from) facts.push(["装自", d.installed_from]);
+  if (d.compatibility) facts.push(["运行环境", d.compatibility]);
+  if (d.license) facts.push(["许可", d.license]);
+  facts.push(["指纹", d.fingerprint + "（内容改过一个字就会变）"]);
+  if (d.model === "strong") facts.push(["模型", "用这个 Skill 时换成“复杂任务”的模型"]);
+  if (d.allowed_tools.length) facts.push(["要用的工具", d.allowed_tools.join(" ") + (d.maps_to.length ? `（对应远黛的 ${d.maps_to.join("、")}）` : "")]);
+  if (d.needs_shell) facts.push(["注意", "这个 Skill 要运行脚本：需要在“设置”里开启“执行系统命令”"]);
+  for (const [k, v] of facts) {
+    const row = el("div", "skill-fact");
+    row.append(el("b", "", k + "："), el("span", "", v));
+    panel.append(row);
+  }
+  if (d.criteria.length) {
+    panel.append(el("div", "skill-sub", "验收标准（用了这个 Skill 的任务，检查员会逐条核对）"));
+    const ul = el("ul", "");
+    d.criteria.forEach((c) => ul.append(el("li", "", c)));
+    panel.append(ul);
+  }
+  const det = el("details", "");
+  det.append(el("summary", "", `说明全文（附带 ${d.file_list.length} 个文件）`));
+  det.append(el("pre", "skill-body", d.body));
+  if (d.file_list.length) det.append(el("div", "tool-names", d.file_list.join("、")));
+  panel.append(det);
+
+  // 历史版本
+  if (d.history.length) {
+    panel.append(el("div", "skill-sub", "历史版本（更新、换回、删除前自动保存的）"));
+    const reasons = { updated: "更新前", rollback: "换回旧版前", removed: "删除前" };
+    for (const h of d.history.slice(0, 10)) {
+      const row = el("div", "skill-fact");
+      row.append(el("span", "", `${h.at}　${reasons[h.reason] || h.reason}${h.version ? "　版本 " + h.version : ""}　指纹 ${h.fingerprint}`));
+      const b = el("button", "ghost small", "换回这一版");
+      b.addEventListener("click", () => {
+        if (!confirm("换回这一版？现在这份会先保存进历史，可以再换回来。")) return;
+        skillAction(`/api/skills/${encodeURIComponent(name)}/restore`, { id: h.id }, b, "已换回");
+      });
+      row.append(b);
+      panel.append(row);
+    }
+  }
+
+  // 评估
+  panel.append(el("div", "skill-sub", "评估这个 Skill"));
+  if (!d.has_evals) {
+    panel.append(el("div", "hint", "这个 Skill 没有评估用例（evals/evals.json）。有用例的 Skill 可以一键比较“用它”和“不用它”的结果。"));
+    return;
+  }
+  if (d.evals.error) { panel.append(el("div", "hint err", "评估用例有问题：" + d.evals.error)); return; }
+  panel.append(el("div", "hint", `${d.evals.count} 个用例。每个用例“用这个 Skill”和“不用”各做一遍（共 ${d.evals.count * 2} 次，都在临时文件夹里做，不碰你的文件），再由评分员逐条核对。会花模型额度；评估的是这个 Skill，不影响远黛的记忆和做法。`));
+  const row = el("div", "ext-actions");
+  const run = el("button", "primary small skill-eval-run", "一键评估");
+  const stop = el("button", "ghost small", "停止");
+  const status = el("span", "hint skill-eval-status", "");
+  row.append(run, stop, status);
+  panel.append(row);
+  const out = el("div", "skill-eval-result");
+  panel.append(out);
+  if (d.eval_reports.length) showSkillReport(name, d.eval_reports[0].id, out);
+  run.addEventListener("click", async () => {
+    try { await api(`/api/skills/${encodeURIComponent(name)}/evals/run`, {}); } catch (e) { return toast(e.message, true); }
+    pollSkillEval(name, status, out, run);
+  });
+  stop.addEventListener("click", () => api("/api/skill-evals/stop", {}).catch(() => {}));
+  pollSkillEval(name, status, out, run, true);
+}
+
+async function pollSkillEval(name, statusEl, out, runBtn, once) {
+  clearTimeout(skillEvalTimer);
+  let st;
+  try { st = await api("/api/skill-evals/status"); } catch (_) { return; }
+  if (!document.body.contains(statusEl)) return;
+  if (st.running) {
+    runBtn.disabled = true;
+    statusEl.textContent = st.skill === name ? `评估中 ${st.index}/${st.total}：${st.current || "准备中"}` : `正在评估 ${st.skill}，等它结束`;
+    skillEvalTimer = setTimeout(() => pollSkillEval(name, statusEl, out, runBtn), 1500);
+    return;
+  }
+  runBtn.disabled = false;
+  if (st.skill !== name || once) return;
+  if (st.error) { statusEl.textContent = "评估出错：" + st.error; return; }
+  statusEl.textContent = st.aborted ? `评估停止了（${st.aborted}）` : "评估完成";
+  if (st.report_id) showSkillReport(name, st.report_id, out);
+}
+
+async function showSkillReport(name, id, out) {
+  let r;
+  try { r = await api(`/api/skills/${encodeURIComponent(name)}/evals/${encodeURIComponent(id)}`); } catch (e) { out.textContent = e.message; return; }
+  out.innerHTML = "";
+  const s = r.summary;
+  const pct = (x) => Math.round(x * 100) + "%";
+  out.append(el("div", "skill-verdict", `${r.started}（版本 ${r.version || "未标"}，指纹 ${r.fingerprint}，模型 ${r.model}）：${s.verdict}`));
+  const t = el("table", "skill-table");
+  const tok = (x) => (x == null ? "接口没报告" : x);
+  const rows = [["", "用这个 Skill", "不用"],
+    ["检查条件通过", `${s.with_skill.passed}/${s.with_skill.total}（${pct(s.with_skill.pass_rate)}）`, `${s.without_skill.passed}/${s.without_skill.total}（${pct(s.without_skill.pass_rate)}）`],
+    ["平均用时", s.with_skill.seconds + " 秒", s.without_skill.seconds + " 秒"],
+    ["平均 token", tok(s.with_skill.tokens), tok(s.without_skill.tokens)],
+    ["平均模型调用", s.with_skill.model_calls + " 次", s.without_skill.model_calls + " 次"]];
+  rows.forEach((cells, i) => {
+    const tr = el("tr", "");
+    cells.forEach((c) => tr.append(el(i ? "td" : "th", "", String(c))));
+    t.append(tr);
+  });
+  out.append(t);
+  for (const c of r.cases) {
+    const det = el("details", "skill-case");
+    const w = c.with_skill.grading, wo = c.without_skill.grading;
+    det.append(el("summary", "", `用例 ${c.id}：用 ${w.passed}/${w.total}，不用 ${wo.passed}/${wo.total}　${c.prompt.slice(0, 60)}`));
+    for (const [side, run] of [["用这个 Skill", c.with_skill], ["不用", c.without_skill]]) {
+      det.append(el("div", "skill-sub", `${side}（${run.seconds} 秒${run.error ? "，出错：" + run.error : ""}）`));
+      for (const a of run.grading.assertions) det.append(el("div", "skill-fact", `${a.passed ? "✓" : "✗"} ${a.text} —— ${a.evidence}`));
+      det.append(el("pre", "skill-body", run.answer || "（没有回答）"));
+    }
+    out.append(det);
+  }
+}
 $("#goto-ext").addEventListener("click", () => showView("ext"));
 $("#open-skills").addEventListener("click", async () => {
   try {
@@ -989,7 +1178,7 @@ const EVENT_LABELS = {
   "plan.updated": "更新计划", "plan.unfinished": "提醒：计划没做完", "loop.hint": "自我提醒",
   "model.escalated": "换成复杂任务的模型", "model.fallback": "换了模型",
   "task.timed_out": "超时", "task.partial": "部分完成", "task.time_limit": "到了时间上限", "task.resume_note": "继续前的进度说明",
-  "tool.abandoned": "不再等这个工具", "model.abandoned": "不再等模型",
+  "tool.abandoned": "不再等这个工具", "model.abandoned": "不再等模型", "skill.loaded": "使用 Skill",
 };
 function fmtTime(t) { return t ? new Date(t * 1000).toLocaleString("zh-CN", { hour12: false }) : ""; }
 
@@ -1009,6 +1198,7 @@ function eventText(e) {
   if (e.type === "plan.unfinished") return "还没做完：" + (d.steps || []).join("、");
   if (e.type === "loop.hint") return (d.hint || "").slice(0, 160);
   if (e.type === "model.escalated") return `${d.reason || ""}，换成 ${d.model || ""}`;
+  if (e.type === "skill.loaded") return `${d.name}${d.version ? " 版本 " + d.version : ""}（指纹 ${d.fingerprint}，${d.how === "user" ? "你指定的" : "她自己选的"}）`;
   return d.error || d.reason || (d.answer || "").slice(0, 160) || "";
 }
 

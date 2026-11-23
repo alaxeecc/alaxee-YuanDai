@@ -232,6 +232,8 @@ class OpenAICompatibleClient:
         self._sleep = time.sleep
         # 等待时通知界面（秒数, 第几次重试, 原因），让用户知道是在等限流而不是卡住了
         self.on_wait: Any = None
+        # 累计用掉的 token（接口在回复里报告了才有；边写边传的回复大多不报告）。评估 Skills 时用来比较花费
+        self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "reported": 0}
         headers = {"Content-Type": "application/json"}
         if settings.api_key:  # 本地模型通常不需要 key，没有就不发认证头
             headers["Authorization"] = f"Bearer {settings.api_key}"
@@ -305,10 +307,20 @@ class OpenAICompatibleClient:
             # 原因说明由 explain_error 按错误类型给出（429 和 401 的处理办法完全不同）
             raise RuntimeError(f"模型接口返回 {r.status_code}: {r.text[:500]}")
         data = r.json()
+        self._count_usage(data.get("usage"))
         choices = data.get("choices") or []
         if not choices:
             raise RuntimeError(f"模型接口没有返回 choices：{str(data)[:500]}")
         return _unify(choices[0].get("message") or {})
+
+    def _count_usage(self, usage: Any) -> None:
+        if not isinstance(usage, dict):
+            return
+        for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            v = usage.get(k)
+            if isinstance(v, (int, float)):
+                self.usage[k] += int(v)
+        self.usage["reported"] += 1
 
     @staticmethod
     def _read_stream(r: httpx.Response, on_text: Callable[[str], None], sent: dict) -> dict:

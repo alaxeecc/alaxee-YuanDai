@@ -21,6 +21,7 @@ from .models import LLM, chat_with, explain_error, to_wire_message
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
+from .skills import SKILL_TAG, loaded_skill_names, skill_content
 from .tasks import (ANSWERED, COMPLETED, FAILED, PARTIAL, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TIMED_OUT, TaskRun,
                     TaskStore, new_task_id)
 from .tools import ToolRegistry
@@ -103,6 +104,7 @@ class RunResult:
     verification: dict | None = None
     verify_calls: int = 0            # 检查员用掉的模型调用次数（不计入 model_calls）
     gesture: str = ""                # 她给这句回答配的动作（屏幕小世界用，见 gestures.py）
+    skills: list[str] = field(default_factory=list)   # 这个任务用到的技能（按加载顺序）
 
 
 MODEL_ERROR_PREFIX = "模型调用失败："
@@ -360,8 +362,14 @@ class Agent:
 
         # 会话上下文：只保留最近 N 轮，避免上下文无限膨胀
         context = plain_context(self._history[-12:])
+        # 消息开头写了 /技能名：用户指定用这个技能，完整说明直接附在这条消息里（不用等她自己决定加载）
+        picked, rest = self._library().explicit(user_input) if self._library() is not None else (None, user_input)
+        content = user_input
+        if picked is not None:
+            content = (f"{rest or '（请按这个技能来做）'}\n\n（用户指定使用技能 {picked.name}，完整说明如下）\n"
+                       + skill_content(picked, allow_shell=self.settings.allow_shell))
         messages = [{"role": "system", "content": self.system_prompt(voice=voice, query=user_input)}] + context + [
-            {"role": "user", "content": user_input}
+            {"role": "user", "content": content}
         ]
 
         run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
@@ -372,6 +380,8 @@ class Agent:
                   memories=[m.id for m in related], context_turns=len(context) // 2)
         run.checkpoint(messages)
         emit(StepRecord("task", {"task_id": run.task_id, "resumed": False}))
+        if picked is not None:
+            self._skill_loaded(run, emit, picked, how="user")
         return self._run(run, messages, user_input, emit, should_stop or (lambda: False))
 
     def resume(
@@ -489,6 +499,9 @@ class Agent:
         if tc.get("arguments_error"):
             # 参数解析失败：不执行工具，把错误告诉模型，让它重新给出参数
             tool_result = f"错误：工具 {name} 的{tc['arguments_error']}。请重新发起调用，参数必须是合法的 JSON 对象。"
+        elif name == "load_skill" and str(args.get("name", "")) in loaded_skill_names(messages):
+            # 同一个任务里加载过了：说明还在上文里，不再重复放一遍（省上下文，也不会两份互相干扰）
+            tool_result = f"技能 {args.get('name')} 的说明前面已经加载过了（上文的 skill_content），直接照着做，不用再加载。"
         elif name == PLAN_TOOL or self.tools.is_bookkeeping(name):
             tool_result = self.tools.call(name, args)       # 只改远黛自己的记录，很快，不用另开线程
         else:
@@ -508,6 +521,10 @@ class Agent:
                 tool_result += "\n\n" + hint
                 run.event("loop.hint", name=name, hint=hint)
         messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": tool_result})
+        if name == "load_skill" and tool_result.startswith(SKILL_TAG) and self._library() is not None:
+            skill = self._library().get(str(args.get("name", "")))
+            if skill is not None:
+                self._skill_loaded(run, emit, skill, how="model")
         if name == PLAN_TOOL and self.planning and not tool_result.startswith("错误"):
             plan = self._plan.to_dict()
             run.event("plan.updated", **plan)
@@ -521,6 +538,27 @@ class Agent:
         run.checkpoint(messages)
         emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
                                         "result_preview": tool_result[:500], "ms": ms}))
+
+    def _library(self):
+        ext = self.extensions
+        return getattr(ext, "skills", None) if ext is not None else None
+
+    def _skill_loaded(self, run: TaskRun, emit, skill, how: str) -> None:
+        """记下用了哪个技能的哪个版本；技能要求用复杂任务的模型时换过去。"""
+        run.event("skill.loaded", name=skill.name, version=skill.version, fingerprint=skill.fingerprint(),
+                  source=skill.source, how=how)
+        if skill.model == "strong":
+            self._escalate(run, emit, f"技能 {skill.name} 要用复杂任务的模型")
+
+    def _skill_criteria(self, messages: list[dict]) -> list[str]:
+        """这个任务加载过的技能里写的验收标准（检查员逐条核对）。"""
+        lib = self._library()
+        out: list[str] = []
+        for name in loaded_skill_names(messages) if lib is not None else []:
+            s = lib.get(name)
+            for c in (s.criteria() if s is not None else []):
+                out.append(f"[{name}] {c}")
+        return out[:30]
 
     def _current_llm(self):
         return self.strong_llm if self._escalated and self.strong_llm is not None else self.llm
@@ -560,7 +598,7 @@ class Agent:
         # 语音对话里普通的聊天（还没用过会影响结果的工具、没有计划没做完）：边写边说，写出第一句就开始说。
         # 用过工具的回答要先给检查员看，不能边写边说。
         if not (emit is not None and self.speak_while_writing and not self._used_real_tools(messages)
-                and not self._plan.open_steps()):
+                and not self._plan.open_steps() and not self._skill_criteria(messages)):
             return wait_for(lambda: llm.chat(messages, tools), self.model_deadline(), stopped)
         live = {"on": True}
         spoken = SpokenStream(lambda t: emit(StepRecord("answer_delta", {"text": t})))
@@ -665,13 +703,15 @@ class Agent:
                 run.event("plan.unfinished", steps=[s["text"] for s in self._plan.open_steps()])
                 run.checkpoint(messages)
                 continue
-            if self._used_real_tools(messages):
+            criteria = self._skill_criteria(messages)
+            if self._used_real_tools(messages) or criteria:
                 emit(StepRecord("verifying", {}))
                 checker = self.verify_llm or self._current_llm()
                 how, v = wait_for(lambda: verify(checker, goal, messages, answer, self.settings.working_dir,
                                                  read_only=self.tools.is_read_only,
                                                  use_model=self.settings.verify != "off",
-                                                 requirements=self._plan.requirements if self.planning else None),
+                                                 requirements=self._plan.requirements if self.planning else None,
+                                                 criteria=criteria),
                                   self.model_deadline(), stopped)
                 if how != "ok":       # 检查被停止或卡住：回答照样给，标明没检查完
                     why = "你点了停止" if how == "stopped" else f"{_minutes(self.model_deadline())}没有结果"
@@ -703,6 +743,7 @@ class Agent:
             break
 
         result.status = status
+        result.skills = loaded_skill_names(messages)
         if status not in ANSWERED:
             # 没做完：按任务记录说清楚做到了哪一步（不靠模型，模型可能正是出问题的那一方）
             result.progress = self._progress(messages)

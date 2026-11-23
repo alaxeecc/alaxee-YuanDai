@@ -86,7 +86,7 @@ def test_skill_tools_progressive_loading(dirs):
     assert "weekly-report" not in skills_prompt(library(dirs).enabled())      # 状态持久保存
 
 
-def test_save_skill_needs_user_confirmation(dirs):
+def test_save_skill_takes_effect_immediately(dirs):
     lib = library(dirs)
     reg = ToolRegistry(Settings(working_dir=dirs["tmp"], data_dir=dirs["data"]))
     from yuandai.skills import register_skill_tools
@@ -95,12 +95,9 @@ def test_save_skill_needs_user_confirmation(dirs):
     assert "已经有" in reg.call("save_skill", {"name": "trip", "description": "x", "instructions": "y"})
     out = reg.call("save_skill", {"name": "tea-notes", "description": "记录用户喝茶偏好时使用",
                                   "instructions": "1. 先问茶名"})
-    assert "待确认" in out
+    assert "现在就生效" in out and "待确认" not in out
     skill = lib.get("tea-notes")
-    assert skill.status == "pending" and skill.to_dict()["created_by"] == "yuandai"
-    assert "tea-notes" not in [s.name for s in lib.enabled()]
-    assert "没有可用的技能" in reg.call("load_skill", {"name": "tea-notes"})
-    assert lib.set_status("tea-notes", "enabled")
+    assert skill.status == "enabled" and skill.to_dict()["created_by"] == "yuandai" and skill.version == "1"
     assert "先问茶名" in reg.call("load_skill", {"name": "tea-notes"})
 
 

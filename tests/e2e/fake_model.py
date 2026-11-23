@@ -18,6 +18,8 @@ python tests/e2e/fake_model.py <端口>
   - 主动找你说话的提示（“（这条不是用户发的…”）→ 带【动作：挥手】的一句
   - “撒个娇” → 系统提示里有配动作的说明时，回答开头带【动作：凑近】
   - 其他 → 回复“收到：<原话>”
+  - 评估 Skill：用了 ui-demo 这个 Skill（消息里有它的说明）→ 回答“按演示做法：…”；
+    评分员 → 回答里有“演示做法”判为做到了（所以“用 Skill”通过、“不用”不通过）
   - 模型名为 bad-key-model 时一律返回 401（模拟 Key 不对）
 - POST /v1/embeddings：假向量，同一组里的词（猫/小家伙/团子……）方向相同，用来测“按意思找记忆”
 """
@@ -105,6 +107,13 @@ class Handler(BaseHTTPRequestHandler):
                 "rules": ["简单的知识问题直接给出答案和单位，不要复述问题。"]}, ensure_ascii=False)}
         elif "## 工作心得" in msgs[0]["content"] and "公里" in text and last["role"] == "user":
             msg = {"role": "assistant", "content": "1 公里等于 1000 米。"}   # 采用心得后这题能做对
+        elif msgs[0]["role"] == "system" and msgs[0]["content"].startswith("你是评分员"):
+            ok = "演示做法" in text.split("## 助手的最终回答")[-1].split("## 助手写出")[0]
+            msg = {"role": "assistant", "content": json.dumps({"results": [
+                {"text": "回答里用了演示做法", "passed": ok, "evidence": "看到了“演示做法”" if ok else "回答里没有演示做法"}],
+                "summary": "ok"}, ensure_ascii=False)}
+        elif last["role"] == "user" and '<skill_content name="ui-demo">' in text:
+            msg = {"role": "assistant", "content": "按演示做法：先打招呼，再回答。"}
         elif text.startswith("记住：") and last["role"] == "user":
             msg = self._call("remember", {"content": "用户" + text[3:].lstrip("我"), "kind": "fact",
                                           "said_by_user": True, "evidence": text[3:]})
@@ -162,7 +171,8 @@ class Handler(BaseHTTPRequestHandler):
             msg = self._call("demo__add", {"a": 2, "b": 3})
         else:
             msg = {"role": "assistant", "content": "收到：" + text.split("\n")[0][:100]}
-        self._send({"choices": [{"message": msg}]})
+        self._send({"choices": [{"message": msg}], "usage": {"prompt_tokens": 40, "completion_tokens": 10,
+                                                             "total_tokens": 50}})
 
     PLAN = [("在书架前挑一本书", "bookshelf", "stand_browse"), ("窝在沙发上看书", "sofa", "sit_read"),
             ("站在窗边看外面", "window", "stand_window"), ("在桌前写写画画", "desk", "sit_write"),

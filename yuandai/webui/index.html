@@ -183,7 +183,12 @@
 
         <div class="card">
           <h3>Skills <span class="hint" id="skill-count"></span></h3>
-          <p class="hint">把 Skill 文件夹（里面有 SKILL.md）放进 Skills 文件夹就会出现在这里；为 Claude、Codex 写的 Skills 大多可以直接用。远黛自己写的 Skill 需要你点“启用”才会生效。</p>
+          <p class="hint">安装方法：在 GitHub 上找到 Skill，复制网页地址（整个仓库或其中某个 Skill 文件夹都行），粘贴到下面的框里，点“安装”。也可以把 Skill 文件夹（里面有 SKILL.md）放进 Skills 文件夹，再点“刷新”。</p>
+          <p class="hint">你给 Claude、Codex 等装过的 Skills（~/.claude/skills、~/.agents/skills）也会出现在这里，可以直接用，也可以单独停用。远黛自己写的 Skill 写好就生效，觉得不对可以停用或删除（删除后能在“详情”里恢复）。</p>
+          <div class="ext-actions">
+            <input id="skill-url" type="text" placeholder="粘贴 GitHub 地址，例如 https://github.com/anthropics/skills" style="flex:1;min-width:260px">
+            <button class="primary small" id="skill-install">安装</button>
+          </div>
           <div class="ext-actions">
             <button class="ghost small" id="open-skills">打开 Skills 文件夹</button>
             <button class="ghost small" id="refresh-ext">刷新</button>

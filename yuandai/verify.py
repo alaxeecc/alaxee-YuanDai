@@ -31,6 +31,7 @@ REVIEW_PROMPT = """你是远黛的独立检查员。远黛是一个 AI 助手，
 - 证据不足以判断时，用 unsure，不要猜。
 - 不要因为措辞、格式、详略扣分，只看是否完成、是否属实。
 - 如果给了远黛自己整理的“要求清单”，逐条核对；但清单是她自己列的，可能漏项或理解偏了，一切以用户原话为准。
+- 如果给了“技能规定的验收标准”，也逐条核对，没做到的写进 problems；和用户原话冲突时以用户为准。
 
 只输出一个 JSON 对象，不要输出其他文字：
 {"verdict": "pass 或 fail 或 unsure", "reason": "一句话结论", "problems": ["具体问题，没有就留空列表"]}"""
@@ -107,8 +108,12 @@ def objective_checks(trace: list[dict], working_dir: Path, read_only: Any = None
 
 
 def _evidence(goal: str, trace: list[dict], answer: str, checks: list[dict], budget: int = 12000,
-              requirements: list[str] | None = None) -> str:
+              requirements: list[str] | None = None, criteria: list[str] | None = None) -> str:
     parts = [f"## 用户要求\n{goal}\n"]
+    if criteria:
+        parts.append("## 技能规定的验收标准（远黛这次用了这些技能，逐条核对）")
+        parts += [f"{i}. {c}" for i, c in enumerate(criteria, 1)]
+        parts.append("")
     if requirements:
         parts.append("## 远黛自己整理的要求清单（可能漏项，以用户原话为准）")
         parts += [f"{i}. {r}" for i, r in enumerate(requirements, 1)]
@@ -157,7 +162,8 @@ def parse_verdict(text: str | None) -> dict:
 
 
 def verify(llm, goal: str, messages: list[dict], answer: str, working_dir: Path,
-           read_only=None, use_model: bool = True, requirements: list[str] | None = None) -> dict:
+           read_only=None, use_model: bool = True, requirements: list[str] | None = None,
+           criteria: list[str] | None = None) -> dict:
     """返回 {verdict, verdict_text, reason, problems, checks, by_model, model_calls}。"""
     trace = trace_from_messages(messages)
     checks = objective_checks(trace, working_dir, read_only)
@@ -168,7 +174,8 @@ def verify(llm, goal: str, messages: list[dict], answer: str, working_dir: Path,
         try:
             resp = llm.chat([
                 {"role": "system", "content": REVIEW_PROMPT},
-                {"role": "user", "content": _evidence(goal, trace, answer, checks, requirements=requirements)},
+                {"role": "user", "content": _evidence(goal, trace, answer, checks, requirements=requirements,
+                                                               criteria=criteria)},
             ])
             result["model_calls"] = 1
             result.update(parse_verdict(resp.get("content")))

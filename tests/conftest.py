@@ -5,6 +5,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from yuandai import skills  # noqa: E402
 from yuandai.server import AppState  # noqa: E402
 
 AppState.MIND_EVERY = None
+# 测试不读本机给其他 AI 工具装的技能（~/.agents/skills、~/.claude/skills），结果不随电脑变化
+skills.default_external_dirs = lambda: []

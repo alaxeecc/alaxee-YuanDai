@@ -363,3 +363,16 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .pi-how summary { cursor: pointer; }
 .pi-how ol { margin: 6px 0 0 1.2em; padding: 0; line-height: 1.8; }
 #pi-rejected { white-space: pre-line; margin-top: 8px; }
+
+/* Skills 详情 */
+.skill-wrap { display: flex; flex-direction: column; gap: 0; }
+.skill-btns { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.skill-detail { border: 1px solid var(--line); border-top: none; border-radius: 0 0 12px 12px; padding: 10px 16px; font-size: 13px; margin-top: -8px; }
+.skill-fact { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0; word-break: break-all; }
+.skill-sub { font-weight: 600; margin: 12px 0 4px; }
+.skill-body { white-space: pre-wrap; max-height: 320px; overflow: auto; background: var(--panel); padding: 8px; border-radius: 8px; font-size: 12px; }
+.skill-table { border-collapse: collapse; margin: 8px 0; }
+.skill-table td, .skill-table th { border: 1px solid var(--line); padding: 4px 10px; text-align: left; }
+.skill-verdict { margin-top: 8px; }
+.skill-case { margin: 6px 0; }
+button.danger { color: var(--danger); }

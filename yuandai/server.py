@@ -40,6 +40,8 @@ from . import pi_cloud as pc
 from . import routing
 from . import voice as vc
 from . import share as sh
+from . import skill_evals as se
+from . import skills_install as si
 from . import world as wd
 from .agent import Agent, StepRecord
 from .extensions import Extensions
@@ -169,6 +171,9 @@ class AppState:
         self.eval_stop = threading.Event()
         self.eval_suite: Path | None = None      # 测试时可换成别的任务集
         self.eval_llm_factory = None             # 测试时可换成假模型；None 表示用当前设置的模型
+        self.skill_eval_status: dict = {"running": False}
+        self.skill_eval_stop = threading.Event()
+        self.skill_install_client: httpx.Client | None = None   # 测试时换成假的 GitHub
         self.world_hub: wd.WorldHub | None = None
         self.world_definition: Path | None = None   # 测试时可换成别的世界定义
         self.improve_status: dict = {"running": False}
@@ -496,6 +501,14 @@ class SwitchIn(BaseModel):
 
 class SkillToggleIn(BaseModel):
     enabled: bool
+
+
+class SkillInstallIn(BaseModel):
+    url: str = Field(min_length=1, max_length=500)
+
+
+class SkillRestoreIn(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
 
 
 class McpConfigIn(BaseModel):
@@ -1643,15 +1656,132 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     # ---------- 扩展：技能 + 外部服务（MCP） ----------
 
+    def ext_status() -> dict:
+        return st.extensions.status() | {"skill_eval": st.skill_eval_status}
+
+    def skill_or_404(name: str):
+        st.extensions.skills.reload()
+        s = st.extensions.skills.get(name)
+        if s is None:
+            raise HTTPException(404, "找不到这个 Skill")
+        return s
+
     @app.get("/api/extensions")
     def extensions_state():
-        return st.extensions.status()
+        return ext_status()
 
     @app.post("/api/skills/{name}")
     def toggle_skill(name: str, body: SkillToggleIn):
         if not st.extensions.skills.set_status(name, "enabled" if body.enabled else "disabled"):
             raise HTTPException(404, "找不到这个技能")
-        return st.extensions.status()
+        return ext_status()
+
+    @app.get("/api/skills/{name}")
+    def skill_detail(name: str):
+        """一个 Skill 的全部信息：说明正文、附带文件、历史版本、评估用例和评估报告。"""
+        s = skill_or_404(name)
+        try:
+            body = s.body()
+        except OSError as e:
+            body = f"（读不出来：{e}）"
+        try:
+            suite = se.load_evals(s.path)
+            evals_info = {"count": len(suite["evals"]), "error": "",
+                          "cases": [{"id": c["id"], "prompt": c["prompt"][:200], "assertions": len(c["assertions"])}
+                                    for c in suite["evals"]]}
+        except ValueError as e:
+            evals_info = {"count": 0, "error": "" if s.evals_file() is None else str(e), "cases": []}
+        info = next((x for x in st.extensions.status()["skills"] if x["name"] == name), s.to_dict())
+        return info | {"body": body[:20000], "file_list": s.files(200), "history": st.extensions.skills.history(name),
+                       "evals": evals_info, "eval_reports": se.list_reports(st.settings.data_dir, name)}
+
+    @app.post("/api/skills/{name}/delete")
+    def delete_skill(name: str):
+        skill_or_404(name)
+        try:
+            st.extensions.skills.remove(name)
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+        si.forget_source(st.extensions.skills, name)
+        return ext_status()
+
+    @app.post("/api/skills/{name}/restore")
+    def restore_skill(name: str, body: SkillRestoreIn):
+        try:
+            st.extensions.skills.restore(name, body.id)
+        except ValueError as e:
+            raise HTTPException(404, str(e)) from e
+        return ext_status()
+
+    @app.post("/api/skills/{name}/update")
+    def update_skill(name: str):
+        skill_or_404(name)
+        try:
+            r = si.update(st.extensions.skills, name, client=st.skill_install_client)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return ext_status() | {"result": r}
+
+    @app.post("/api/skills-install")
+    def install_skills(body: SkillInstallIn):
+        try:
+            r = si.install(st.extensions.skills, body.url, client=st.skill_install_client)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return ext_status() | {"result": r}
+
+    @app.post("/api/skills/{name}/evals/run")
+    def skill_evals_run(name: str):
+        s = skill_or_404(name)
+        try:
+            suite = se.load_evals(s.path)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        with st.lock:
+            if st.skill_eval_status.get("running"):
+                raise HTTPException(409, f"正在评估 {st.skill_eval_status.get('skill')}，等它结束再开始")
+            st.skill_eval_stop.clear()
+            st.skill_eval_status = {"running": True, "skill": name, "index": 0, "total": len(suite["evals"]) * 2,
+                                    "current": "", "report_id": "", "error": "", "summary": None}
+        settings = st.settings
+        factory = st.eval_llm_factory or evals._default_llm
+        # 评分员：和任务检查员用同一个模型（设置里选的“检查”模型）；测试时用假模型
+        grader = factory(settings) if st.eval_llm_factory else ((st.agent.verify_llm if st.agent else None)
+                                                                 or factory(settings))
+
+        def progress(p: dict) -> None:
+            st.skill_eval_status.update(index=p["index"], current=p["current"])
+
+        def run() -> None:
+            try:
+                report = se.run_skill_evals(s, settings, factory, grader, on_progress=progress,
+                                            should_stop=st.skill_eval_stop.is_set)
+                report_id = se.save_report(report, settings.data_dir).stem if report["cases"] else ""
+                st.skill_eval_status.update(report_id=report_id, summary=report["summary"],
+                                            aborted=report["aborted"], current="")
+            except Exception as e:  # noqa: BLE001
+                st.skill_eval_status["error"] = f"{type(e).__name__}: {e}"
+            finally:
+                st.skill_eval_status["running"] = False
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "total": len(suite["evals"]) * 2}
+
+    @app.post("/api/skill-evals/stop")
+    def skill_evals_stop():
+        st.skill_eval_stop.set()
+        return {"ok": True}
+
+    @app.get("/api/skill-evals/status")
+    def skill_evals_status():
+        return st.skill_eval_status
+
+    @app.get("/api/skills/{name}/evals/{report_id}")
+    def skill_eval_report(name: str, report_id: str):
+        report = se.load_report(st.settings.data_dir, name, report_id)
+        if report is None:
+            raise HTTPException(404, "找不到这份评估报告")
+        return report
 
     @app.post("/api/skills-folder")
     def open_skills_folder():

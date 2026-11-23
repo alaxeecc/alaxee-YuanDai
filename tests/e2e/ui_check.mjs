@@ -242,6 +242,27 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await text("#skill-list")).includes("已启用"), 5000, "启用没有生效");
     });
 
+    await step("扩展：Skill 详情、一键评估（用和不用对比）、删除和恢复", async () => {
+      const card = (name) => `[...document.querySelectorAll("#skill-list .skill-wrap")].find((w) => w.querySelector(".m-content").textContent === "${name}")`;
+      expect(await page.evaluate(`!${card("skill-writing")}.querySelector("button.danger")`), "项目自带的 Skill 不应该能删除");
+      await page.evaluate(`${card("ui-demo")}.querySelector(".skill-more").click()`);
+      await waitFor(async () => (await text("#skill-list .skill-detail")).includes("一键评估"), 5000, "详情里没有一键评估");
+      const detail = await text("#skill-list .skill-detail");
+      expect(detail.includes("验收标准") && detail.includes("先打招呼") && detail.includes("指纹"), "详情没显示验收标准 / 指纹：" + detail.slice(0, 200));
+      await page.click("#skill-list .skill-eval-run");
+      await waitFor(async () => (await text("#skill-list .skill-eval-result")).includes("更好"), 30000,
+        "评估没有完成或结论不对：" + (await text("#skill-list .skill-detail")).slice(-300));
+      const res = await text("#skill-list .skill-eval-result");
+      expect(res.includes("1/1") && res.includes("0/1") && res.includes("50"), "对比表不对：" + res.slice(0, 300));
+      // 删除（自动确认）→ 从历史恢复
+      await page.evaluate(`${card("ui-demo")}.querySelector("button.danger").click()`);
+      await waitFor(async () => (await text("#skill-list")).includes("已删除：ui-demo") &&
+        !(await page.evaluate(`!!${card("ui-demo")}`)), 5000, "删除没有生效");
+      await page.click("#skill-list .skill-removed button");
+      await waitFor(async () => page.evaluate(`!!${card("ui-demo")}`), 5000, "恢复没有生效");
+      expect(!(await text("#skill-list")).includes("已删除：ui-demo"), "恢复后还显示“已删除”");
+    });
+
     await step("扩展：错误的 MCP 配置给出中文提示且不保存", async () => {
       await page.$eval("#mcp-config", (e) => { e.value = '{"mcpServers": {"a": {"command": "x"},}}'; });
       await page.click("#mcp-save");
