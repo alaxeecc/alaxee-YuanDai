@@ -81,20 +81,22 @@ def conflicts(items: list[dict], loaded: set[str]) -> list[dict]:
     return [i for i in items if i["current"] and canon(i["name"]) in loaded]
 
 
-def mark_launcher_done(requirements: Path = VOICE_REQUIREMENTS) -> None:
-    """告诉启动器语音组件已经装好（下次启动就不再检查）。只在独立环境（.venv）里写。"""
+def mark_launcher_done(requirements: Path = VOICE_REQUIREMENTS, marker: str = ".yuandai-voice.sha256") -> None:
+    """告诉启动器组件已经装好（下次启动就不再检查）。只在独立环境（.venv）里写。"""
     if sys.prefix == getattr(sys, "base_prefix", sys.prefix):
         return
     try:
         digest = hashlib.sha256(requirements.read_bytes()).hexdigest()
-        (Path(sys.prefix) / ".yuandai-voice.sha256").write_text(digest, encoding="utf-8")
+        (Path(sys.prefix) / marker).write_text(digest, encoding="utf-8")
     except OSError:
         pass
 
 
 def install(log: Callable[[str], None], requirements: Path = VOICE_REQUIREMENTS,
-            runner=subprocess.run, popen=subprocess.Popen) -> tuple[bool, str]:
-    """安装语音组件，每一行进度交给 log。返回（成功？，给用户看的结果）。"""
+            runner=subprocess.run, popen=subprocess.Popen, label: str = "语音组件", check=None,
+            done: str = "语音组件装好了，可以回到“对话”页点“语音”了。",
+            marker: str = ".yuandai-voice.sha256") -> tuple[bool, str]:
+    """安装组件（默认是语音组件；摄像头组件也用这个），每一行进度交给 log。返回（成功？，给用户看的结果）。"""
     if not LOCK.acquire(blocking=False):
         return False, "已经在安装了，请等它装完。"
     try:
@@ -112,7 +114,7 @@ def install(log: Callable[[str], None], requirements: Path = VOICE_REQUIREMENTS,
             bad = conflicts(items, loaded)
             if bad:
                 names = "、".join(f"{b['name']} {b['current']} → {b['version']}" for b in bad[:5])
-                return False, ("语音组件需要升级远黛正在使用的组件（" + names + "），远黛开着的时候换不了。"
+                return False, (f"{label}需要升级远黛正在使用的组件（" + names + "），远黛开着的时候换不了。"
                                "请关掉远黛的黑色窗口，再双击“启动远黛”，它会在打开网页之前自动装好（进度显示在黑色窗口里）。")
             if not items:
                 log("需要的组件都已经装好了。")
@@ -135,12 +137,12 @@ def install(log: Callable[[str], None], requirements: Path = VOICE_REQUIREMENTS,
                         log("自动换下一个来源再试……")
                     continue
             importlib.invalidate_caches()
-            state = installed()
+            state = (check or installed)()
             if not state["installed"]:
                 return False, "安装命令结束了，但还是找不到：" + "、".join(state["missing"]) + "。请把上面的文字发给开发者。"
-            mark_launcher_done(requirements)
-            return True, "语音组件装好了，可以回到“对话”页点“语音”了。"
+            mark_launcher_done(requirements, marker)
+            return True, done
         return False, ("安装失败：官方源和备用镜像都没装成。请检查网络（用 Clash 的话请开 TUN 模式并选“规则”），"
-                       "然后再点一次“安装语音组件”。最后的错误：" + (last_error or "无"))
+                       f"然后再点一次“安装{label}”。最后的错误：" + (last_error or "无"))
     finally:
         LOCK.release()

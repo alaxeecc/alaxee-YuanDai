@@ -146,6 +146,14 @@ HEAD = {"idle": (0.0, 0.0, 0.0), "listening": (0.0, 0.0, 0.02), "hearing": (0.0,
 GESTURE_HEAD = {"shy": (0.06, 0.08, 0.05), "pout": (0.08, 0.0, -0.06), "lean_in": (0.0, 0.0, 0.08),
                 "laugh": (0.0, -0.04, 0.03)}
 GESTURE_GAZE = {"shy": (-0.1, -0.5)}
+# 摄像头看到你时（camera.py）：在这些状态下视线和头朝着你。你的位置是摄像头画面里的 -1…1，
+# 摄像头在屏幕上方、面对你，所以你在画面右边 = 在她的右手边（她往自己的右边看，gy 为负）。
+TRACK_STATES = ("idle", "listening", "hearing", "speaking")
+VIEW_YAW, VIEW_PITCH = 0.55, 0.35          # 眼睛
+VIEW_HEAD_YAW, VIEW_HEAD_PITCH = 0.12, 0.06   # 头跟着转一点
+GREET_SECS = 2.5
+GREET_FACE = {**_SMILE(0.35), "BrowInnerUp": 0.15, "BrowOuterUpLeft": 0.12, "BrowOuterUpRight": 0.12,
+              "EyeWideLeft": 0.1, "EyeWideRight": 0.1}
 
 # 每个音节的嘴型：jaw 乘在张嘴程度上，其余按张嘴程度缩放
 VOWELS: list[tuple[float, dict[str, float]]] = [
@@ -295,6 +303,8 @@ class FaceDriver:
         self.text_end = 0.0
         self.audio_mouth = _AudioMouth()
         self.world: dict = {}
+        self.viewer_pos: tuple[float, float] | None = None
+        self.greet_until = 0.0
         self.cur = [0.0] * len(CURVES)
         self.last: float | None = None
         self.next_blink = now + self.rng.uniform(1.0, 3.5)
@@ -360,14 +370,26 @@ class FaceDriver:
             snap = snap or {}
             self.world = {"phase": snap.get("phase", ""), "pose": snap.get("pose", "")}
 
+    def viewer(self, pos: tuple[float, float] | None) -> None:
+        """摄像头看到的你在哪（-1…1；None = 没看到你）。"""
+        with self.lock:
+            self.viewer_pos = None if pos is None else (max(-1.0, min(1.0, pos[0])), max(-1.0, min(1.0, pos[1])))
+
+    def greet(self) -> None:
+        """你离开很久后回来：她抬头看你、笑一下（只是表情，不说话）。"""
+        with self.lock:
+            self.greet_until = self.clock() + GREET_SECS
+
     def demo(self) -> None:
         """设置页的“试一下”：笑着说一句话（看 UE 里的她有没有动）。"""
         self.chat_done("你好，我是远黛。能看到我在说话吗？眨眼、笑、张嘴，都是从远黛这边发过去的。", "laugh")
 
     def status(self) -> dict:
         with self.lock:
-            return {"state": self._state(self.clock()), "gesture": self.gesture
-                    if self.clock() < self.gesture_until else "", "in_call": self.in_call}
+            now = self.clock()
+            return {"state": self._state(now), "gesture": self.gesture if now < self.gesture_until else "",
+                    "in_call": self.in_call, "sees_you": self.viewer_pos is not None,
+                    "greeting": now < self.greet_until}
 
     # ----- 每一帧
     def _state(self, now: float) -> str:
@@ -444,6 +466,9 @@ class FaceDriver:
                     tgt[i] = max(tgt[i], v)
 
             put(EXPRESSIONS[state])
+            greeting = now < self.greet_until and state in ("idle", "away") and self.viewer_pos is not None
+            if greeting:
+                put(GREET_FACE)
             gesture = self.gesture if now < self.gesture_until and state != "sleep" else ""
             if gesture:
                 put(GESTURE_FACES.get(gesture, {}))
@@ -465,8 +490,15 @@ class FaceDriver:
                     self.think_down = now - self.thinking_since > 4.0 and self.rng.random() < 0.4
                     self.next_think = now + self.rng.uniform(2.5, 4.0)
                 gy, gp = (gy * self.think_side, -0.45) if self.think_down else (gy * self.think_side, gp)
+            v = self.viewer_pos
+            tracking = v is not None and (state in TRACK_STATES or greeting) and gesture not in GESTURE_GAZE
+            if tracking:
+                if greeting:
+                    gy, gp = 0.0, 0.0
+                gy -= VIEW_YAW * v[0]
+                gp -= VIEW_PITCH * v[1]
             if now >= self.next_saccade:
-                sigma = 0.15 if state in ("thinking", "away") else 0.06
+                sigma = 0.15 if state in ("thinking", "away") and not tracking else (0.035 if tracking else 0.06)
                 self.gaze_off = (self.rng.gauss(0, sigma), self.rng.gauss(0, sigma * 0.6))
                 self.next_saccade = now + self.rng.uniform(0.6, 2.8)
             gy = max(-1.0, min(1.0, gy + self.gaze_off[0]))
@@ -485,6 +517,11 @@ class FaceDriver:
 
             # 头：状态 + 动作 + 微动和呼吸 + 说话时随重音点一点
             hy, hp, hr = GESTURE_HEAD.get(gesture) or HEAD[state]
+            if tracking:
+                if greeting:
+                    hy, hp, hr = 0.0, 0.0, 0.03
+                hy -= VIEW_HEAD_YAW * v[0]
+                hp -= VIEW_HEAD_PITCH * v[1]
             p = self.phase
             hy += 0.025 * math.sin(2 * math.pi * 0.13 * now + p[0]) + 0.012 * math.sin(2 * math.pi * 0.31 * now + p[1])
             hp += 0.015 * math.sin(2 * math.pi * 0.17 * now + p[2]) + 0.006 * math.sin(2 * math.pi * 0.25 * now)

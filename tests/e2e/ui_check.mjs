@@ -658,6 +658,27 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await text("#av-status")).includes("没有打开"), 8000, "关掉后状态不对：" + (await text("#av-status")));
     });
 
+    await step("设置：摄像头与 Windows Hello → 打开摄像头（这里没有摄像头，显示原因）、Hello 不能用时开关不变", async () => {
+      await nav("settings");
+      await waitFor(async () => (await text("#cam-status")).includes("没有打开"), 8000, "摄像头状态没出来：" + (await text("#cam-status")));
+      expect(!(await visible("#cam-install")), "组件已经装好，不该显示安装按钮");
+      expect(!(await page.$eval("#cam-source", (e) => e.closest("details").open)), "摄像头设置应该默认收起");
+      await page.click("#cam-enabled");
+      await waitFor(async () => (await text("#cam-status")).includes("摄像头没开起来"), 10000, "没显示打不开的原因：" + (await text("#cam-status")));
+      expect((await text("#cam-status")).includes("打不开摄像头 0"), "原因不对：" + (await text("#cam-status")));
+      await page.click("#cam-peek");
+      await waitFor(async () => (await text("#cam-result")).includes("没有画面"), 8000, "看画面时没说明：" + (await text("#cam-result")));
+      expect(!(await visible("#cam-snap")), "没有画面时不该显示图片");
+      await page.click("#cam-enabled");
+      await waitFor(async () => (await text("#cam-status")).includes("没有打开"), 8000, "关掉后状态不对");
+      await waitFor(async () => (await text("#hello-status")).includes("只有 Windows 上能用"), 8000, "Hello 状态不对：" + (await text("#hello-status")));
+      await page.click("#hello-test");
+      await waitFor(async () => (await text("#hello-result")).includes("没通过"), 8000, "试一下没结果：" + (await text("#hello-result")));
+      await page.click("#hello-enabled");
+      await waitFor(async () => (await text("#hello-result")).includes("没有通过 Windows Hello 确认"), 8000, "没确认就打开了：" + (await text("#hello-result")));
+      expect(!(await page.$eval("#hello-enabled", (e) => e.checked)), "没通过确认，开关不该打开");
+    });
+
     await step("设置：云端记忆 → 拒收 Secret key、注册、点确认链接自动登录、原有记忆搬上云端", async () => {
       await nav("settings");
       await waitFor(async () => (await text("#pi-status")).length > 0, 8000, "云端记忆状态没出来");

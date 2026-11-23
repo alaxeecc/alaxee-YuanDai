@@ -764,7 +764,7 @@ def test_web_install_falls_back_to_mirror(monkeypatch, tmp_path):
     req = tmp_path / "requirements-voice.txt"
     req.write_text("pipecat-ai==1.16.0\n", encoding="utf-8")
     monkeypatch.setattr(vi, "installed", lambda: {"installed": True, "missing": []})
-    monkeypatch.setattr(vi, "mark_launcher_done", lambda r: None)
+    monkeypatch.setattr(vi, "mark_launcher_done", lambda r, marker=None: None)
     calls, logs = [], []
     runner, popen = _fake_pip([(1, []), (0, [("yd-not-installed-pkg", "1.0")])], [0], calls)
     ok, msg = vi.install(logs.append, req, runner=runner, popen=popen)

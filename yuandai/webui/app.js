@@ -72,7 +72,7 @@ function showView(name) {
   if (name === "memory") { loadMemories(); loadMeaning(); }
   if (name === "ext") loadExtensions(true);
   if (name === "tasks") { loadTasks(); loadEvals(); loadImprove(); }
-  if (name === "settings") { loadVoice(); loadRouting(); loadPI(); loadAvatar(); }
+  if (name === "settings") { loadVoice(); loadRouting(); loadPI(); loadAvatar(); loadEyes(); }
   if (name === "chat") $("#input").focus();
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
@@ -1913,6 +1913,143 @@ $("#av-test").addEventListener("click", async () => {
     renderAvatar(await api("/api/avatar/test", {}));
     setAvatarResult("她正在 UE 里笑着说一句话（大约 6 秒）。", "ok");
   } catch (e) { setAvatarResult(e.message, "neg"); }
+});
+
+// ---------------------------------------------------------------- 摄像头与 Windows Hello（camera.py、hello.py）
+
+let camTimer = null, camInstalling = false;
+const CAM_SOURCE = { rgb: "普通摄像头", ir: "红外摄像头" };
+
+function minutesAgo(t) {
+  const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
+  return m < 1 ? "刚刚" : m < 60 ? `${m} 分钟前` : `${Math.round(m / 60)} 小时前`;
+}
+
+function renderCamera(info) {
+  const c = info.settings, s = info.status, comp = info.components;
+  $("#cam-enabled").checked = c.enabled;
+  if (document.activeElement?.closest?.("#eyes-card") == null) {
+    $("#cam-source").value = c.source; $("#cam-index").value = c.index; $("#cam-mirror").checked = c.mirror;
+  }
+  const missing = !comp.installed;
+  $("#cam-install").hidden = !missing && !camInstalling;
+  if (missing) $("#cam-install-text").textContent = "要用摄像头，先装摄像头组件（约 50 MB，只装一次）：";
+  let text;
+  if (!c.enabled) text = "没有打开。";
+  else if (s.error) text = `摄像头没开起来：${s.error}`;
+  else if (!s.running) text = "正在打开摄像头……";
+  else if (!s.frames) text = "正在打开摄像头……";
+  else {
+    text = `正在看（${CAM_SOURCE[s.source] || s.source}，每秒 ${s.fps} 帧，亮度 ${s.brightness}）：` +
+      (s.present ? `你在电脑前（${minutesAgo(s.present_since)}来的）` + (s.looking ? "，正看着屏幕" : "") : (s.face ? "看到一张脸，再确认一下……" : "没看到你")) + "。";
+    if (s.ir_error && c.source === "auto") text += ` 红外摄像头用不了：${s.ir_error}`;
+    if (info.face && info.face.sees_you) text += " UE5 里的她正看着你。";
+  }
+  $("#cam-status").textContent = text;
+}
+
+function renderHello(info) {
+  $("#hello-enabled").checked = info.settings.enabled;
+  $("#hello-status").textContent = (info.available ? "Windows Hello：" : "Windows Hello 用不了：") + info.reason +
+    (info.settings.enabled ? "。已打开：重要操作前会弹出确认。" : "。");
+}
+
+async function loadEyes() {
+  try { renderCamera(await api("/api/camera")); } catch (e) { $("#cam-status").textContent = "读取摄像头设置失败：" + e.message; }
+  try { renderHello(await api("/api/hello")); } catch (e) { $("#hello-status").textContent = "读取 Windows Hello 状态失败：" + e.message; }
+  clearInterval(camTimer);
+  camTimer = setInterval(async () => {
+    if (!$("#view-settings").classList.contains("active")) { clearInterval(camTimer); return; }
+    try { renderCamera(await api("/api/camera")); } catch (_) { /* 下次再试 */ }
+    if (!$("#cam-snap").hidden) peekCamera(true);
+  }, 2000);
+}
+
+function camBody() {
+  const idx = $("#cam-index").value.trim();
+  return { enabled: $("#cam-enabled").checked, source: $("#cam-source").value, index: idx === "" ? null : Number(idx),
+    mirror: $("#cam-mirror").checked };
+}
+
+function camResult(text, cls) { const r = $("#cam-result"); r.textContent = text; r.className = "test-result " + cls; }
+
+async function saveCamera() {
+  const info = await api("/api/camera/settings", camBody());
+  renderCamera(info);
+  return info;
+}
+
+async function peekCamera(quiet) {
+  const img = $("#cam-snap");
+  try {
+    const r = await fetch("/api/camera/snapshot?t=" + Date.now());
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `出错了（${r.status}）`);
+    const url = URL.createObjectURL(await r.blob());
+    if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+    img.src = url; img.hidden = false;
+    if (!quiet) camResult("绿框 = 找到你、正看着屏幕；橙框 = 找到你、没看屏幕。再点一次收起。", "ok");
+  } catch (e) { img.hidden = true; if (!quiet) camResult(e.message, "neg"); }
+}
+
+$("#cam-enabled").addEventListener("change", async () => {
+  try { const info = await saveCamera(); camResult(info.settings.enabled ? "已打开。" : "已关闭。", "ok"); if (!info.settings.enabled) $("#cam-snap").hidden = true; }
+  catch (e) { camResult(e.message, "neg"); }
+});
+$("#cam-save").addEventListener("click", async () => {
+  try { await saveCamera(); camResult("已保存。", "ok"); } catch (e) { camResult(e.message, "neg"); }
+});
+$("#cam-peek").addEventListener("click", async () => {
+  if (!$("#cam-snap").hidden) { $("#cam-snap").hidden = true; camResult("", ""); return; }
+  await peekCamera(false);
+});
+$("#cam-install-btn").addEventListener("click", async () => {
+  if (camInstalling) return;
+  camInstalling = true;
+  const btn = $("#cam-install-btn"), logBox = $("#cam-install-log"), msg = $("#cam-install-text");
+  btn.disabled = true; btn.textContent = "正在安装……";
+  logBox.hidden = false; logBox.textContent = "";
+  msg.textContent = "正在安装摄像头组件，请不要关闭远黛。"; msg.classList.remove("neg");
+  let done = null;
+  try {
+    const r = await fetch("/api/camera/install", { method: "POST" });
+    if (!r.ok) throw new Error(`安装请求失败（${r.status}）`);
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done: end } = await reader.read();
+      if (end) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+        for (const line of chunk.split("\n")) {
+          if (!line.startsWith("data: ")) continue;
+          const ev = JSON.parse(line.slice(6));
+          if (ev.type === "log") { logBox.textContent += ev.line + "\n"; logBox.scrollTop = logBox.scrollHeight; }
+          if (ev.type === "done") done = ev;
+        }
+      }
+    }
+    if (!done) throw new Error("安装过程中连接断了，请再点一次“安装摄像头组件”。");
+  } catch (e) { done = { ok: false, message: e.message }; }
+  camInstalling = false;
+  btn.disabled = false; btn.textContent = "安装摄像头组件";
+  if (done.ok) { toast(done.message); await loadEyes(); }
+  else { msg.textContent = done.message; msg.classList.add("neg"); }
+});
+
+function helloResult(text, cls) { const r = $("#hello-result"); r.textContent = text; r.className = "test-result " + cls; }
+$("#hello-test").addEventListener("click", async () => {
+  helloResult("请看 Windows Hello 弹出的窗口……", "");
+  try { const r = await api("/api/hello/test", {}); renderHello(r); helloResult(r.ok ? "通过了：" + r.message : "没通过：" + r.message, r.ok ? "ok" : "neg"); }
+  catch (e) { helloResult(e.message, "neg"); }
+});
+$("#hello-enabled").addEventListener("change", async (ev) => {
+  const want = ev.target.checked;
+  ev.target.checked = !want;          // 确认通过了才改
+  helloResult("请看 Windows Hello 弹出的窗口……", "");
+  try { renderHello(await api("/api/hello/settings", { enabled: want })); helloResult(want ? "已打开。" : "已关闭。", "ok"); }
+  catch (e) { helloResult(e.message, "neg"); }
 });
 
 async function loadVoice() {

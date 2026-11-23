@@ -32,10 +32,12 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import camera as cam
 from . import config as cfg
 from . import evals
 from . import face as fc
 from . import gestures
+from . import hello as hl
 from . import improve as imp
 from . import life
 from . import pi_cloud as pc
@@ -194,6 +196,12 @@ class AppState:
         # UE5 里的脸（face.py）：表情、口型一直在算，打开“UE5 形象”才发给 Unreal
         self.face = fc.FaceDriver()
         self.face_sender: fc.FaceSender | None = None
+        # 摄像头（camera.py）：你在不在、你在屏幕前的哪个位置；Windows Hello（hello.py）：重要操作前确认是你
+        self.camera: cam.CameraWatcher | None = None
+        self.camera_factory = lambda c: cam.CameraWatcher(c["source"], c["index"], c["mirror"],
+                                                          on_event=self._camera_event, on_viewer=self.face.viewer)
+        self.camera_back: dict = {}          # 你最近一次回到电脑前：{"at", "away"}
+        self.hello = hl.WindowsHello()
         self.reload()
 
     def load(self) -> cfg.Settings:
@@ -243,6 +251,7 @@ class AppState:
             self.interrupted = self.tasks.recover()
         self._reload_world(local, settings)
         self._reload_avatar(local)
+        self._reload_camera(local)
         session_id = self.agent.session_id if self.agent else ""
         # 按任务选模型（routing.py）：日常（带后备）、复杂任务、后台的事、检查员
         llms = routing.build(settings, self.client_factory(settings), self.client_factory)
@@ -291,6 +300,53 @@ class AppState:
 
     def avatar_on(self) -> bool:
         return self.face_sender is not None
+
+    # ----- 摄像头与 Windows Hello
+    @staticmethod
+    def camera_settings(local: dict) -> dict:
+        c = local.get("camera") if isinstance(local.get("camera"), dict) else {}
+        try:
+            index = min(9, max(0, int(c.get("index", 0))))
+        except (TypeError, ValueError):
+            index = 0
+        source = c.get("source") if c.get("source") in ("auto", "rgb", "ir") else "auto"
+        return {"enabled": bool(c.get("enabled", False)), "source": source, "index": index,
+                "mirror": bool(c.get("mirror", False))}
+
+    @staticmethod
+    def hello_settings(local: dict) -> dict:
+        h = local.get("hello") if isinstance(local.get("hello"), dict) else {}
+        return {"enabled": bool(h.get("enabled", False))}
+
+    def _reload_camera(self, local: dict) -> None:
+        c = self.camera_settings(local)
+        w = self.camera
+        if w is not None and (not c["enabled"] or (w.source, w.index, w.mirror) != (c["source"], c["index"], c["mirror"])):
+            w.stop()
+            w = self.camera = None
+            self.face.viewer(None)
+        if c["enabled"] and w is None:
+            self.camera = self.camera_factory(c)
+            self.camera.start()
+
+    def _camera_event(self, kind: str, secs: float) -> None:
+        if kind == "arrived":
+            self.camera_back = {"at": time.time(), "away": secs}
+            if secs >= cam.GREET_AFTER:
+                self.face.greet()          # UE5 里的她抬头看你、笑一下
+
+    def camera_presence(self):
+        """摄像头正常工作时：你在不在（cam.Presence）；没开或出错时 None。"""
+        return self.camera.presence() if self.camera is not None else None
+
+    def back_note(self, now: float | None = None) -> str:
+        """你刚从别处回到电脑前（摄像头看到的）：告诉她离开了多久。"""
+        now = time.time() if now is None else now
+        b = self.camera_back
+        if not b or now - b["at"] > 120 or b["away"] < 300:
+            return ""
+        m = int(b["away"] // 60)
+        return f"用户刚回到电脑前（离开了大约 {m} 分钟）" if m < 90 else f"用户刚回到电脑前（离开了大约 {round(m / 60)} 小时）"
 
     def _world_to_face(self, snap: dict) -> None:
         self.face.world_state(snap if getattr(self, "world_enabled", False) else None)
@@ -341,7 +397,13 @@ class AppState:
         now = time.time()
         with self.presence_lock:
             live = [p["since"] for p in self.presence.values() if p["visible"] and now - p["seen"] < sh.PRESENCE_TTL]
-        return min(live) if live else None
+        page = min(live) if live else None
+        seen = self.camera_presence()
+        if seen is None:            # 没开摄像头：按网页判断
+            return page
+        if not seen.present or page is None:   # 开着摄像头：网页在前台，并且摄像头看到你在电脑前
+            return None
+        return max(page, seen.since or page)
 
     def note_user(self) -> None:
         if self.sharer is not None:
@@ -354,7 +416,8 @@ class AppState:
     def share_ctx(self) -> dict:
         return {"world_enabled": self.world_active() is not None,
                 "busy": self.busy or self.sharing or self.side_busy(),
-                "in_call": bool(self.in_call()), "present_since": self.present_since()}
+                "in_call": bool(self.in_call()), "present_since": self.present_since(),
+                "camera_absent": (lambda p: p is not None and not p.present)(self.camera_presence())}
 
     def think_once(self) -> dict:
         """该她想想了（手上的事做完了 / 遇到了什么 / 刚重新打开要回想）：问一次模型。"""
@@ -400,7 +463,8 @@ class AppState:
             user_at = sharer.last_user_at
         try:
             try:
-                resp = self.agent.llm.chat(sharer.messages(self.agent, urges, ctx["present_since"]), None)
+                resp = self.agent.llm.chat(sharer.messages(self.agent, urges, ctx["present_since"], self.back_note()),
+                                           None)
             except Exception as e:  # noqa: BLE001 — 模型没回答成功：念头还记着，过一会儿再想
                 sharer.next_try = time.time() + sh.RETRY_AFTER
                 sharer.record("failed", urges, error=f"{type(e).__name__}: {e}")
@@ -595,6 +659,17 @@ class AvatarSettingsIn(BaseModel):
     subject: str | None = None
     lip_delay_ms: int | None = None
     head_motion: float | None = None
+
+
+class CameraSettingsIn(BaseModel):
+    enabled: bool | None = None
+    source: str | None = None
+    index: int | None = None
+    mirror: bool | None = None
+
+
+class HelloSettingsIn(BaseModel):
+    enabled: bool
 
 
 class WorldSettingsIn(BaseModel):
@@ -807,6 +882,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         st.mind_stop.set()
         if st.face_sender is not None:
             await asyncio.to_thread(st.face_sender.stop)
+        if st.camera is not None:
+            await asyncio.to_thread(st.camera.stop)
         if st.world_hub is not None:
             await asyncio.to_thread(st.world_hub.stop)
         handler = getattr(_app.state, "voice_handler", None)
@@ -963,6 +1040,13 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         local["working_dir"] = working_dir
         local["model"] = {**(local.get("model") or {}), "base_url": base_url, "model": model,
                           "api_key_env": key_env, "temperature": body.temperature}
+        old = st.settings      # 现在实际生效的权限
+        looser = [label for key, label in (("allow_shell", "允许运行命令"),
+                                           ("allow_read_outside_root", "允许读工作目录以外的文件"),
+                                           ("allow_write_outside_root", "允许写工作目录以外的文件"))
+                  if getattr(body.permissions, key) and not getattr(old, key)]
+        if looser:
+            _confirm("放宽权限：" + "、".join(looser))
         local["permissions"] = body.permissions.model_dump()
         if body.verify is not None:
             local["verify"] = "auto" if body.verify else "off"
@@ -1559,6 +1643,112 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         st.face.demo()
         return _avatar_info()
 
+    # ---------- 摄像头与 Windows Hello ----------
+
+    def _camera_info() -> dict:
+        c = AppState.camera_settings(cfg.read_local_settings(st.local_path))
+        w = st.camera
+        status = w.status() if w is not None else {"running": False, "error": "", "present": False}
+        return {"settings": c, "components": cam.installed(), "status": status,
+                "back": st.camera_back or None, "face": st.face.status()}
+
+    @app.get("/api/camera")
+    def camera_info():
+        return _camera_info()
+
+    @app.post("/api/camera/settings")
+    def camera_settings(body: CameraSettingsIn):
+        local = cfg.read_local_settings(st.local_path)
+        c = AppState.camera_settings(local)
+        for k in ("enabled", "source", "index", "mirror"):
+            v = getattr(body, k)
+            if v is not None:
+                c[k] = v
+        local["camera"] = c
+        local["camera"] = AppState.camera_settings(local)
+        cfg.write_local_settings(local, st.local_path)
+        st._reload_camera(local)
+        return _camera_info()
+
+    @app.get("/api/camera/snapshot")
+    def camera_snapshot():
+        """最后一帧画面（框出找到的脸），排查用；只在内存里，不保存。"""
+        data = st.camera.snapshot_jpeg() if st.camera is not None else None
+        if not data:
+            raise HTTPException(404, "现在没有画面（摄像头没开或者还没看到第一帧）")
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/camera/install")
+    def camera_install():
+        """“安装摄像头组件”（OpenCV；Windows 上还有读红外摄像头的 winrt），进度逐行推给网页。"""
+        from . import voice_install as vi
+
+        q: queue.Queue = queue.Queue()
+
+        def run() -> None:
+            try:
+                ok, message = vi.install(lambda line: q.put({"type": "log", "line": line}),
+                                         requirements=cfg.PROJECT_ROOT / "requirements-camera.txt",
+                                         label="摄像头组件", check=cam.installed, marker=".yuandai-camera.sha256",
+                                         done="摄像头组件装好了。")
+            except Exception as e:  # noqa: BLE001
+                ok, message = False, f"安装出错：{type(e).__name__}: {e}"
+            if ok and st.camera is not None and st.camera.error:   # 之前因为没装组件没开起来：再开一次
+                local = cfg.read_local_settings(st.local_path)
+                st.camera.stop()
+                st.camera = None
+                st._reload_camera(local)
+            q.put({"type": "done", "ok": ok, "message": message})
+            q.put(None)
+
+        threading.Thread(target=run, daemon=True).start()
+
+        def stream():
+            while True:
+                try:
+                    item = q.get(timeout=15)
+                except queue.Empty:
+                    yield ": keep-alive\n\n"
+                    continue
+                if item is None:
+                    break
+                yield "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
+
+        return StreamingResponse(stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
+
+    def _hello_info(refresh: bool = False) -> dict:
+        ok, why = st.hello.availability(refresh)
+        return {"settings": AppState.hello_settings(cfg.read_local_settings(st.local_path)),
+                "available": ok, "reason": why}
+
+    def _confirm(action: str, force: bool = False) -> None:
+        """打开了“重要操作要 Windows Hello 确认”时：弹 Windows Hello，不是你就拒绝。"""
+        if not force and not AppState.hello_settings(cfg.read_local_settings(st.local_path))["enabled"]:
+            return
+        ok, why = st.hello.verify(f"远黛：{action}")
+        if not ok:
+            raise HTTPException(403, f"没有通过 Windows Hello 确认（{why}），所以没有{action}。")
+
+    @app.get("/api/hello")
+    def hello_info():
+        return _hello_info()
+
+    @app.post("/api/hello/test")
+    def hello_test():
+        ok, why = st.hello.verify("远黛：试一下 Windows Hello")
+        return _hello_info(refresh=True) | {"ok": ok, "message": why}
+
+    @app.post("/api/hello/settings")
+    def hello_settings(body: HelloSettingsIn):
+        local = cfg.read_local_settings(st.local_path)
+        cur = AppState.hello_settings(local)["enabled"]
+        if body.enabled != cur:   # 打开时确认它能用；关掉时也要确认是你（不然别人一关就绕过了）
+            _confirm("打开重要操作的 Windows Hello 确认" if body.enabled else "关掉重要操作的 Windows Hello 确认",
+                     force=True)
+        local["hello"] = {"enabled": body.enabled}
+        cfg.write_local_settings(local, st.local_path)
+        return _hello_info()
+
     # ---------- 屏幕小世界 ----------
 
     def _world_info() -> dict:
@@ -1726,6 +1916,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.post("/api/improve/proposals/{pid}/approve")
     def improve_approve(pid: str):
+        _confirm("批准一条工作心得（她以后会照着做）")
         try:
             return {"ok": True, "active": guidance_store().approve(pid)}
         except KeyError as e:
@@ -1823,6 +2014,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.post("/api/skills-install")
     def install_skills(body: SkillInstallIn):
+        _confirm("从网上安装技能")
         try:
             r = si.install(st.extensions.skills, body.url, client=st.skill_install_client)
         except ValueError as e:
@@ -1913,6 +2105,12 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         path = st.extensions.mcp.config_path
+        try:
+            old_text = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            old_text = ""
+        if body.text.strip() != old_text:
+            _confirm("修改外部服务（它们可以在你电脑上运行程序）")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body.text.strip() + "\n" if body.text.strip() else "", encoding="utf-8")
         st.extensions.mcp.reload(wait=True)

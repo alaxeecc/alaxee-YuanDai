@@ -433,6 +433,48 @@
           <p id="av-status" class="hint"></p>
         </div>
 
+        <div class="card" id="eyes-card">
+          <h3>摄像头与 Windows Hello <span class="hint">都只在你的电脑上处理：不存画面、不上传。说明见项目里的 docs/CAMERA.md</span></h3>
+          <div id="cam-install" class="voice-install" hidden>
+            <span id="cam-install-text"></span>
+            <button type="button" id="cam-install-btn" class="primary small">安装摄像头组件</button>
+            <pre id="cam-install-log" class="voice-install-log" hidden></pre>
+          </div>
+          <label class="switch-line">
+            <input type="checkbox" id="cam-enabled">
+            <span><b>用摄像头看你在不在</b><small>坐下了她知道，走开了她不会对着空屋子说话；UE5 里的她会看着你坐的位置，离开很久回来时抬头冲你笑一下。只记“有没有人、坐在哪”，不认人、不存画面。</small></span>
+          </label>
+          <details class="pi-how">
+            <summary>摄像头设置</summary>
+            <label class="field"><span>用哪个摄像头</span>
+              <select id="cam-source">
+                <option value="auto">自动（平时用普通摄像头，关灯了换红外）</option>
+                <option value="rgb">普通摄像头</option>
+                <option value="ir">Windows Hello 的红外摄像头（关灯也看得见）</option>
+              </select>
+            </label>
+            <label class="field"><span>普通摄像头的编号 <small class="hint">有好几个摄像头时：0 是第一个，1 是第二个……</small></span><input id="cam-index" type="number" min="0" max="9"></label>
+            <label class="switch-line"><input type="checkbox" id="cam-mirror"><span><b>左右反过来</b><small>UE5 里她看的方向和你坐的位置左右相反时勾上</small></span></label>
+          </details>
+          <div class="test-row">
+            <button type="button" id="cam-save" class="primary small">保存</button>
+            <button type="button" id="cam-peek" class="ghost small">看看画面</button>
+            <span id="cam-result" class="test-result"></span>
+          </div>
+          <p id="cam-status" class="hint"></p>
+          <img id="cam-snap" class="cam-snap" alt="摄像头画面（框出了找到的脸）" hidden>
+          <hr class="soft">
+          <label class="switch-line">
+            <input type="checkbox" id="hello-enabled">
+            <span><b>重要操作要 Windows Hello 确认</b><small>放宽权限（允许运行命令、读写工作目录以外的文件）、修改外部服务、从网上安装技能、批准工作心得之前，先刷脸 / 指纹 / PIN 确认是你本人。打开和关掉这个开关本身也要确认。</small></span>
+          </label>
+          <div class="test-row">
+            <button type="button" id="hello-test" class="ghost small">试一下 Windows Hello</button>
+            <span id="hello-result" class="test-result"></span>
+          </div>
+          <p id="hello-status" class="hint"></p>
+        </div>
+
         <div class="card" id="pi-card">
           <h3>云端记忆 <span class="hint">记忆和做过的事存在云端：换电脑、以后在手机或 3D 形象里，都是同一个她</span></h3>
           <p id="pi-status" class="pi-status"></p>

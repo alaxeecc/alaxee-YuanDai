@@ -376,3 +376,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .skill-verdict { margin-top: 8px; }
 .skill-case { margin: 6px 0; }
 button.danger { color: var(--danger); }
+
+/* 摄像头与 Windows Hello */
+.cam-snap { display: block; width: 320px; max-width: 100%; border-radius: 8px; border: 1px solid var(--line); margin-top: 8px; }
+hr.soft { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }

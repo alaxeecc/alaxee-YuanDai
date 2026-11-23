@@ -217,7 +217,7 @@ def test_states_show_on_her_face():
     hear = run(d, clk, 2)[-1]
     assert hear[I["BrowInnerUp"]] > idle[I["BrowInnerUp"]] + 0.1
     assert hear[I["MouthPressLeft"]] < 0.05
-    assert d.status() == {"state": "hearing", "gesture": "", "in_call": True}
+    assert d.status() == {"state": "hearing", "gesture": "", "in_call": True, "sees_you": False, "greeting": False}
     d.voice_event({"type": "call_ended"})
     run(d, clk, 1)
     assert d.status()["state"] == "idle" and not d.status()["in_call"]

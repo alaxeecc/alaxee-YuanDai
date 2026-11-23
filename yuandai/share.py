@@ -1,7 +1,7 @@
 """远黛主动找你说话。
 
 不按时间间隔、不限每天几次：她在自己房间里过日子时（life.py），遇到让她想跟你说的事，会记下一个念头
-（world 的 state["urges"]）。你在的时候（远黛的页面开着且在前台），她停下来没在跟你说话、没在睡觉，
+（world 的 state["urges"]）。你在的时候（远黛的页面开着且在前台；开了摄像头时还要摄像头看到你在电脑前），她停下来没在跟你说话、没在睡觉，
 就自己想想要不要说、怎么说——觉得不合适（念头淡了、刚聊过、和最近的对话不搭）可以回答“【不说】”。
 你不在的时候她先记着；念头会随时间慢慢变淡，太久了就忘了。
 
@@ -127,6 +127,8 @@ class Sharer:
             return "她正在跟你说话"
         since = ctx.get("present_since")
         if since is None or now - since < PRESENT_FOR:
+            if ctx.get("camera_absent"):
+                return "摄像头没看到你在电脑前，她先记着，等你回来"
             return "你不在（远黛的页面没开着或在后台），她先记着，等你回来"
         if self.unanswered() >= MAX_UNANSWERED:
             return f"她主动说了 {MAX_UNANSWERED} 次你都没回，等你先开口"
@@ -145,7 +147,8 @@ class Sharer:
                 "unanswered": self.unanswered()}
 
     # ----------------------------------------------------- 让她想想怎么说
-    def messages(self, agent, urges: list[dict], present_since: float | None = None) -> list[dict]:
+    def messages(self, agent, urges: list[dict], present_since: float | None = None, back_note: str = "") -> list[dict]:
+        """back_note：摄像头看到你刚从别处回来（“用户刚回到电脑前（离开了大约 40 分钟）”），没有就是空的。"""
         now = self.clock()
         about = []
         for u in urges:
@@ -161,7 +164,7 @@ class Sharer:
         back = present_since is not None and now - present_since < 120
         lines = [
             "（这条不是用户发的，是远黛程序给你的提示，用户看不到。）",
-            ("用户刚回到远黛的页面" if back else "用户在远黛的页面上") + "，现在没有在跟你说话。"
+            (back_note or ("用户刚回到远黛的页面" if back else "用户在远黛的页面上")) + "，现在没有在跟你说话。"
             "你在自己房间里时想跟用户说这些（还没说）：",
             *about,
         ]
