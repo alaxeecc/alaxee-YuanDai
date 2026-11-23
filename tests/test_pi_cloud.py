@@ -91,26 +91,50 @@ def test_writes_go_to_outbox_and_show_up_locally(tmp_path):
 
 # ---------------------------------------------------------------- 对着假 Supabase（真实 SQL）
 
-@pytest.fixture
-def shim():   # 每个测试一个全新的云端（只能有一个主人）
+def _start_shim(**extra_env):
     if not HAVE_SHIM:
         pytest.skip("没装 memory/supabase 的依赖（cd memory/supabase && npm ci --ignore-scripts）")
     p = subprocess.Popen(["node", str(SHIM_DIR / "shim.mjs")], cwd=SHIM_DIR, stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                          env={"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "/tmp"),
-                              "SHIM_TOKEN_TTL": "3600"})
+                              "SHIM_TOKEN_TTL": "3600", **extra_env})
     line = p.stdout.readline()
     if not line:
         p.kill()
         pytest.fail("假 Supabase 没有启动：" + p.stderr.read()[-2000:])
     info = json.loads(line)
     url = f"http://127.0.0.1:{info['port']}"
-    yield {"url": url, "key": info["key"], "test": lambda path, body: httpx.post(url + path, json=body).json()}
+    return p, {"url": url, "key": info["key"], "test": lambda path, body: httpx.post(url + path, json=body).json()}
+
+
+def _stop_shim(p):
     p.stdin.close()
     try:
         p.wait(10)
     except subprocess.TimeoutExpired:
         p.kill()
+
+
+@pytest.fixture
+def shim():   # 每个测试一个全新的云端（只能有一个主人）
+    p, info = _start_shim()
+    yield info
+    _stop_shim(p)
+
+
+def test_data_api_off_is_explained(tmp_path):
+    """真实遇到过（2026-11-23）：Supabase 项目的 Data API 没打开，接口返回 PGRST002 “schema cache”。"""
+    p, shim = _start_shim(SHIM_DATA_API_OFF="1")
+    try:
+        mgr = _signed_up(shim, tmp_path, "me@example.com")
+        shim["test"]("/_test/confirm", {"email": "me@example.com"})
+        with pytest.raises(pc.PIError) as e:
+            mgr.sign_in("me@example.com", "secret123")
+        assert e.value.code == "data_api_off"
+        assert "Data API" in str(e.value) and "Exposed schemas" in str(e.value) and "public" in str(e.value)
+        assert "schema cache" not in str(e.value)
+    finally:
+        _stop_shim(p)
 
 
 def _signed_up(shim, tmp_path, email, name="pi"):

@@ -65,6 +65,11 @@ REJECT_TEXT = {
 }
 
 
+DATA_API_OFF = ("云端的 Data API 没有打开（或者没有开放 public），远黛连不上记忆接口。打开方法：在 supabase.com 进入项目 → "
+                "左边齿轮 Project Settings → Data API → 打开 Enable Data API，Exposed schemas 里要有 public → 点 Save；"
+                "等一两分钟后回到这里点“登录”或“立即同步”。改动先存在本机，不会丢")
+
+
 class PIError(Exception):
     def __init__(self, code: str, text: str = ""):
         super().__init__(text or ERRORS.get(code, code))
@@ -318,6 +323,8 @@ def _rpc_error(r: httpx.Response) -> PIError:
     code = msg.split(":", 1)[0].strip()
     if code in ERRORS:
         return PIError(code)
+    if data.get("code") in ("PGRST002", "PGRST001", "PGRST000") or "schema cache" in msg:
+        return PIError("data_api_off", DATA_API_OFF)
     if r.status_code == 404 or data.get("code") == "PGRST202":
         return PIError("not_deployed", "云端还没有建好记忆用的接口（或者 Data API 没打开）")
     if r.status_code in (401, 403):

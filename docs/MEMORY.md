@@ -86,7 +86,7 @@
 ## 6. 云端记忆（PI 云端 v1，2026-11-23）
 
 在“设置 → 云端记忆”里填 Publishable key、注册/登录以后，记忆和任务过程保存在 Supabase 项目
-`alaxee-intelligence` 里的 PI 云端（`memory/supabase/`，规则在数据库里强制，见那里的 README）。实现在 `yuandai/pi_cloud.py`。
+`alaxee-momory`（原名 alaxee-intelligence）里的 PI 云端（`memory/supabase/`，规则在数据库里强制，见那里的 README）。实现在 `yuandai/pi_cloud.py`。
 
 - **只有一份长期记忆**：第一次登录时，本机原有的记忆（含否定/撤回的经过、学到的做事方法）按时间顺序搬到云端，
   原文件复制一份只读备份到 `data/pi/backup/`，之后不再写入。之后记忆一律走云端；退出登录时改动先存在本机“待发送”。

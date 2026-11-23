@@ -3,7 +3,7 @@
 长期记忆与任务经历的权威保存方。远黛只通过 `public.pi_*` 函数（Data API：`POST /rest/v1/rpc/pi_*`）访问，
 用 **publishable key + 用户登录后的 JWT**；secret / service_role key 永远不进远黛。
 
-- 项目：`alaxee-intelligence`（`tctpvythljtfetyeyelc`），免费版。另一个项目 `Alaxee-start` 与此无关，不要动。
+- 项目：`alaxee-momory`（原名 alaxee-intelligence，2026-11-23 用户改名；`tctpvythljtfetyeyelc`），免费版。另一个项目 `Alaxee-start` 与此无关，不要动。
 - 迁移：`migrations/20261123122412_pi_cloud_v1.sql`（2026-11-23 经用户授权应用；云端迁移记录版本号相同）。
 - 本地测试（全新临时 PostgreSQL 17 + 模拟的 Supabase auth/角色，不连云端）：
 

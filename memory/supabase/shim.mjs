@@ -11,7 +11,7 @@
 //   POST /auth/v1/logout
 //   POST /rest/v1/rpc/<函数名>                 以 anon / authenticated 身份调用 public 里的函数
 //   POST /_test/expire                        测试用：让现有的 access token 全部过期
-// 环境变量 SHIM_TOKEN_TTL：access token 有效秒数（默认 3600）。
+// 环境变量 SHIM_TOKEN_TTL：access token 有效秒数（默认 3600）；SHIM_DATA_API_OFF=1：模拟 Data API 没打开（PGRST002）。
 import http from 'node:http';
 import crypto from 'node:crypto';
 import {startDatabase} from './pg.mjs';
@@ -100,6 +100,9 @@ async function handle(req, res, raw) {
   const auth = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   const tok = auth && auth !== KEY ? access.get(auth) : null;
   if (auth && auth !== KEY && (!tok || tok.exp < Date.now() / 1000)) return send(res, 401, {code: 'PGRST301', message: 'JWT expired'});
+  if (process.env.SHIM_DATA_API_OFF && url.pathname.startsWith('/rest/')) {   // 模拟 Data API 没打开
+    return send(res, 503, {code: 'PGRST002', details: null, hint: null, message: 'Could not query the database for the schema cache. Retrying.'});
+  }
   if (url.pathname === '/auth/v1/logout') { access.delete(auth); return send(res, 204); }
   const m = url.pathname.match(/^\/rest\/v1\/rpc\/([^/]+)$/);
   if (m && req.method === 'POST') { const [status, out] = await rpc(m[1], body, tok?.sub); return send(res, status, out); }
