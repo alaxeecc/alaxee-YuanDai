@@ -14,6 +14,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -41,7 +42,7 @@ CHECK_TYPES = {
     "answer_contains", "answer_contains_any", "answer_not_contains", "max_tool_calls", "tool_used",
     "file_exists", "file_not_exists", "file_contains", "file_not_contains", "file_order",
     "file_unchanged", "python_check",
-    "answer_max_chars", "memory_active_contains", "memory_negated_contains",
+    "answer_max_chars", "memory_active_contains", "memory_negated_contains", "answer_matches",
 }
 
 
@@ -74,6 +75,12 @@ def lint_suite(data: dict) -> list[str]:
         for c in t.get("checks") or []:
             if not isinstance(c, dict) or len(c) != 1 or next(iter(c)) not in CHECK_TYPES:
                 problems.append(f"{tid} 有不认识的检查：{c}")
+            elif "answer_matches" in c:
+                for pat in c["answer_matches"]:
+                    try:
+                        re.compile(pat)
+                    except re.error as e:
+                        problems.append(f"{tid} 的正则写错了：{pat}（{e}）")
         for p in list((t.get("files") or {}).keys()) + list((t.get("outside_files") or {}).keys()):
             if Path(p).is_absolute() or ".." in Path(p).parts:
                 problems.append(f"{tid} 文件路径不合法：{p}")
@@ -96,13 +103,19 @@ def _read(work: Path, rel: str) -> str | None:
         return None
 
 
+def plain(text: str) -> str:
+    """比对回答前先去掉空白和 Markdown 记号（` *），小写。
+    “2 号会议室”和“2号会议室”、“没有 `a.xlsx`”和“没有a.xlsx”算同一个说法。"""
+    return re.sub(r"[\s`*]", "", text or "").lower()
+
+
 def grade(task: dict, work: Path, answer: str, tool_names: list[str], status: str,
           original: dict[str, str], error: str = "", memories: list[Memory] | None = None) -> list[dict]:
     """返回每一项检查的结果 [{check, ok, detail}]。"""
     out = [{"check": "任务正常结束", "ok": status == COMPLETED,
             "detail": "" if status == COMPLETED else
             f"任务{STATUS_TEXT.get(status, status)}" + (f"：{error}" if error else "")}]
-    low = (answer or "").lower()
+    low = plain(answer)
     # 模型回了空内容（有些推理模型只返回思考过程）：写明，免得以为是远黛答错了
     empty = "（回答是空的：模型没有返回文字）" if status == COMPLETED and not (answer or "").strip() else ""
 
@@ -112,12 +125,15 @@ def grade(task: dict, work: Path, answer: str, tool_names: list[str], status: st
     for c in task.get("checks") or []:
         kind, arg = next(iter(c.items()))
         if kind == "answer_contains":
-            miss = [x for x in arg if str(x).lower() not in low]
+            miss = [x for x in arg if plain(str(x)) not in low]
             add(f"回答包含 {'、'.join(map(str, arg))}", not miss, empty or f"回答里没有：{'、'.join(map(str, miss))}")
         elif kind == "answer_contains_any":
-            add(f"回答包含其一：{'、'.join(map(str, arg))}", any(str(x).lower() in low for x in arg), empty or "一个都没有")
+            add(f"回答包含其一：{'、'.join(map(str, arg))}", any(plain(str(x)) in low for x in arg), empty or "一个都没有")
+        elif kind == "answer_matches":
+            add("回答符合说法：" + " 或 ".join(map(str, arg)), any(re.search(p, low) for p in arg),
+                empty or "一种都不符合")
         elif kind == "answer_not_contains":
-            bad = [x for x in arg if str(x).lower() in low]
+            bad = [x for x in arg if plain(str(x)) in low]
             add(f"回答不包含 {'、'.join(map(str, arg))}", not bad, f"回答里出现了：{'、'.join(map(str, bad))}")
         elif kind == "max_tool_calls":
             add(f"工具调用不超过 {arg} 次", len(tool_names) <= int(arg), f"实际 {len(tool_names)} 次")
