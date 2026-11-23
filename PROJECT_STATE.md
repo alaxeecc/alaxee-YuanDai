@@ -7,7 +7,14 @@
   - 远黛 × PI 契约只保留一份：`docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md`（两边原副本逐字节一致）。
   - 原远黛仓库 `alaxeecc/YuanDai` 及其两个 Draft PR 尚未归档或关闭，由用户在 GitHub 上处理；GitHub 仓库改名同样由用户完成。
 - **技术方向（2026-11-22 讨论）：** 原则见 `AGENTS.md`“技术选型原则”（每层按效果选、不绑定硬件、能放云端的放云端）。按此原则的分层推荐：大脑与学习/自我优化用 Python（远黛现有代码继续沿用，不重写）；声音用 Python 实时语音框架与选定的语音模型；记忆沿用 PI（PostgreSQL 为核心）；设置界面、网页与手机入口用 TypeScript；身体（房间与人物）首选 Unreal Engine 5 + MetaHuman，风格（写实或风格化）、面部动画等跨硬件方案到形象阶段再定。各层之间用 JSON Schema 格式约定和实时连接通信。除“大脑用 Python”外，其余各层到对应阶段再逐项确认。
-- **最新进展（2026-11-23）：P5 Skills。** 详见 `docs/P1_TECHNICAL_DESIGN.md` 5.1.1、`skills/README.md`。
+- **最新进展（2026-11-24）：P6 UE5 + MetaHuman 形象（粗版）。** 详见 `docs/UE5.md`。
+  - 用户选择：UE 还没装；先做粗版，口型和状态表现都要；显卡 AMD RX 9060 XT 16GB（不能用 NVIDIA Audio2Face）。
+  - 做法：远黛冒充 iPhone 的 Live Link Face 应用，每秒 60 次用 UDP（端口 11111）把 ARKit 的 52 个表情 + 头和眼睛的转动发给 UE；UE 那边只勾插件和选项，不写代码、不买插件、不需要 iPhone。
+  - 表情：平时眨眼和微动；在想（视线上飘、抿嘴，想久了低头）；专心听；说话；她自己配的【动作】（笑、害羞、嘟嘴、挥手、凑近）；屏幕小世界里做自己的事时看着别处、睡着闭眼。
+  - 口型：语音通话跟着真正播放出去的声音（每 10 毫秒音量 + 嘶嘶声，被打断就停）；打字聊天按字数和标点估计。嘴型延迟、头的幅度可调。
+  - 设置页“UE5 形象”：打开 / 地址 / 端口 / 名字 / 嘴型延迟 / 头的幅度 / 试一下，显示发送状态；`python -m yuandai.face listen|demo` 排查。
+  - **未验证**（这边没有 Windows 和 UE）：UE 5.8 里插件和选项的名字位置、头的方向、口型和表情看起来自不自然、帧率。身体动作和房间还没做（以后接 `docs/WORLD.md` 的协议）。
+- **此前进展（2026-11-23）：P5 Skills。** 详见 `docs/P1_TECHNICAL_DESIGN.md` 5.1.1、`skills/README.md`。
   - 来源：`data/skills/` > 项目 `skills/` > `~/.agents/skills/` > `~/.claude/skills/`，同名提示，每个可以单独停用；其他工具的技能只读。
   - 她自己写的技能写好即生效（用户选择），可以停用、删除（删除可恢复）；她改进自己的技能会变成新版本。
   - 粘贴 GitHub 链接安装 / 一键更新；版本号 + 指纹 + 历史（换回任意一版）；任务记录写明用了哪个技能的哪一版。

@@ -884,6 +884,7 @@ class WorldHub:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._sent = -1
+        self.on_state: Callable[[dict], None] | None = None   # 状态变了也告诉它（UE5 里的脸，server 接上）
 
     def start(self) -> None:
         if self._thread is None:
@@ -915,7 +916,13 @@ class WorldHub:
     def push_if_changed(self) -> None:
         if self.world.seq != self._sent:
             self._sent = self.world.seq
-            self.broadcast(self.world.snapshot())
+            snap = self.world.snapshot()
+            self.broadcast(snap)
+            if self.on_state is not None:
+                try:
+                    self.on_state(snap)
+                except Exception:  # noqa: BLE001 — 脸出错不影响世界
+                    pass
 
     def broadcast(self, msg: dict) -> None:
         with self._subs_lock:

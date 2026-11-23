@@ -202,6 +202,8 @@
 
 ## 7. 以后接 UE5
 
+> 脸已经先接上了（粗版）：表情、口型、头和眼睛走 Live Link Face 协议，见 `docs/UE5.md`。下面是身体和房间要做的。
+
 UE5 端只要：连 `/api/world/ws` → 收 `hello` 布置场景的地点 → 收 `state` 驱动角色（`move` 走路、`pose` 播动画、`prop` 拿道具、`utterance`/`speaking` 动嘴和字幕、`turned` 时原地转身/转头看向观察点，`gesture` 播对应动作，`phase == at_screen && pose == lean_in` 时播前倾凑近的动作和镜头）→ 用户点她时发 `call`。世界状态、生活线、和大脑的衔接都不用改。
 
 ## 8. 验证

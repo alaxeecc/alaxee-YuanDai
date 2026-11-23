@@ -34,6 +34,8 @@ from pydantic import BaseModel, Field
 
 from . import config as cfg
 from . import evals
+from . import face as fc
+from . import gestures
 from . import improve as imp
 from . import life
 from . import pi_cloud as pc
@@ -189,6 +191,9 @@ class AppState:
         self.presence: dict[str, dict] = {}       # 开着的远黛页面：{"visible", "since", "seen"}
         self.presence_lock = threading.Lock()
         self.in_call = lambda: False              # 语音通话中？（create_app 里接上）
+        # UE5 里的脸（face.py）：表情、口型一直在算，打开“UE5 形象”才发给 Unreal
+        self.face = fc.FaceDriver()
+        self.face_sender: fc.FaceSender | None = None
         self.reload()
 
     def load(self) -> cfg.Settings:
@@ -237,6 +242,7 @@ class AppState:
             self.tasks = TaskStore(settings.data_dir / "tasks")
             self.interrupted = self.tasks.recover()
         self._reload_world(local, settings)
+        self._reload_avatar(local)
         session_id = self.agent.session_id if self.agent else ""
         # 按任务选模型（routing.py）：日常（带后备）、复杂任务、后台的事、检查员
         llms = routing.build(settings, self.client_factory(settings), self.client_factory)
@@ -252,6 +258,42 @@ class AppState:
         self.settings = settings
         if self.world_hub is not None:
             self.world_hub.world.retry_soon()   # 换了模型/设置：上次没想成的，马上再想（不等 10 分钟）
+
+    # ----- UE5 形象（face.py）
+    @staticmethod
+    def avatar_settings(local: dict) -> dict:
+        a = local.get("avatar") if isinstance(local.get("avatar"), dict) else {}
+
+        def num(key, default, lo, hi, cast):
+            try:
+                return min(hi, max(lo, cast(a.get(key, default))))
+            except (TypeError, ValueError):
+                return default
+        return {"enabled": bool(a.get("enabled", False)),
+                "host": str(a.get("host") or fc.DEFAULT_HOST).strip() or fc.DEFAULT_HOST,
+                "port": num("port", fc.DEFAULT_PORT, 1, 65535, int),
+                "subject": re.sub(r"[^\w.-]", "", str(a.get("subject") or "")) or fc.DEFAULT_SUBJECT,
+                "lip_delay_ms": num("lip_delay_ms", int(fc.LIP_DELAY * 1000), -300, 1000, int),
+                "head_motion": num("head_motion", 1.0, 0.0, 3.0, float)}
+
+    def _reload_avatar(self, local: dict) -> None:
+        a = self.avatar_settings(local)
+        self.face.lip_delay = a["lip_delay_ms"] / 1000
+        self.face.head_motion = a["head_motion"]
+        s = self.face_sender
+        target = (a["host"], a["port"], a["subject"])
+        if s is not None and (not a["enabled"] or (s.host, s.port, s.subject) != target):
+            s.stop()
+            s = self.face_sender = None
+        if a["enabled"] and s is None:
+            self.face_sender = fc.FaceSender(self.face, *target)
+            self.face_sender.start()
+
+    def avatar_on(self) -> bool:
+        return self.face_sender is not None
+
+    def _world_to_face(self, snap: dict) -> None:
+        self.face.world_state(snap if getattr(self, "world_enabled", False) else None)
 
     # ----- 屏幕小世界
     @staticmethod
@@ -276,6 +318,8 @@ class AppState:
         self.world_error = ""
         self.world_hub.world.configure(closeup=ws["closeup"], life_running=ws["life_running"])
         self.world_enabled = ws["enabled"]
+        self.world_hub.on_state = self._world_to_face   # 她在房间里做自己的事、睡着时，UE5 里的脸跟着
+        self._world_to_face(self.world_hub.world.snapshot())
         if self.sharer is None or self.sharer.world is not self.world_hub.world:
             self.sharer = sh.Sharer(self.world_hub.world)
 
@@ -402,7 +446,8 @@ class AppState:
 
     def world_prompt(self) -> str:
         if self.world_hub is None or not getattr(self, "world_enabled", False):
-            return ""
+            # 屏幕小世界关着、UE5 形象开着：也可以配动作（只是表情，没有“凑近”）
+            return gestures.prompt(allow_lean=False) if self.avatar_on() else ""
         return self.world_hub.world.prompt_block()
 
     def world_active(self) -> wd.WorldHub | None:
@@ -541,6 +586,15 @@ class MeaningIn(BaseModel):
     base_url: str = ""
     model: str = ""
     api_key: str = ""
+
+
+class AvatarSettingsIn(BaseModel):
+    enabled: bool | None = None
+    host: str | None = None
+    port: int | None = None
+    subject: str | None = None
+    lip_delay_ms: int | None = None
+    head_motion: float | None = None
 
 
 class WorldSettingsIn(BaseModel):
@@ -751,6 +805,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             threading.Thread(target=st.mind_loop, name="yuandai-mind", daemon=True).start()
         yield
         st.mind_stop.set()
+        if st.face_sender is not None:
+            await asyncio.to_thread(st.face_sender.stop)
         if st.world_hub is not None:
             await asyncio.to_thread(st.world_hub.stop)
         handler = getattr(_app.state, "voice_handler", None)
@@ -1119,6 +1175,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         def run() -> None:
             t0 = time.time()
             answer, gesture = "", ""
+            st.face.chat_started()               # UE5 里的脸：在想
             if hub is not None:
                 with contextlib.suppress(Exception):
                     hub.on_chat_start()          # 屏幕小世界：她放下手上的事，走到屏幕前
@@ -1133,6 +1190,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             except Exception as e:  # noqa: BLE001
                 q.put({"type": "done", "ok": False, "answer": "", "error": f"{type(e).__name__}: {e}"})
             finally:
+                with contextlib.suppress(Exception):
+                    st.face.chat_done(answer, gesture)
                 if hub is not None:
                     with contextlib.suppress(Exception):
                         hub.on_chat_done(answer, gesture)
@@ -1309,8 +1368,14 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
         async def on_connection(connection):
             hub = st.world_active()
+
+            def observer(ev: dict) -> None:
+                st.face.voice_event(ev)          # UE5 里的脸：听、想、说
+                if hub is not None:
+                    hub.on_voice_event(ev)
+
             task = asyncio.create_task(run_call(connection, r, brain, http_transport=voice_transport,
-                                                observer=hub.on_voice_event if hub else None))
+                                                observer=observer, audio_observer=st.face.audio))
             app.state.voice_tasks = getattr(app.state, "voice_tasks", set())
             app.state.voice_tasks.add(task)
             task.add_done_callback(app.state.voice_tasks.discard)
@@ -1459,6 +1524,40 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if report is None:
             raise HTTPException(404, "找不到这份评估报告")
         return report
+
+    # ---------- UE5 形象 ----------
+
+    def _avatar_info() -> dict:
+        a = AppState.avatar_settings(cfg.read_local_settings(st.local_path))
+        s = st.face_sender
+        return {"settings": a, "sender": s.status() if s is not None else {"running": False, "sent": 0, "error": ""},
+                "face": st.face.status()}
+
+    @app.get("/api/avatar")
+    def avatar_info():
+        return _avatar_info()
+
+    @app.post("/api/avatar/settings")
+    def avatar_settings(body: AvatarSettingsIn):
+        local = cfg.read_local_settings(st.local_path)
+        a = AppState.avatar_settings(local)
+        for k in ("enabled", "host", "port", "subject", "lip_delay_ms", "head_motion"):
+            v = getattr(body, k)
+            if v is not None:
+                a[k] = v
+        local["avatar"] = a
+        local["avatar"] = AppState.avatar_settings(local)   # 清理一遍（范围、名字里的怪字符）
+        cfg.write_local_settings(local, st.local_path)
+        st._reload_avatar(local)
+        return _avatar_info()
+
+    @app.post("/api/avatar/test")
+    def avatar_test():
+        """让 UE 里的她笑着说一句话（嘴型按字数估计），看连没连上。"""
+        if st.face_sender is None:
+            raise HTTPException(409, "先打开“UE5 形象”")
+        st.face.demo()
+        return _avatar_info()
 
     # ---------- 屏幕小世界 ----------
 

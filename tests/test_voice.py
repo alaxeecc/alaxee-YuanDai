@@ -254,6 +254,7 @@ def test_full_pipeline_with_real_speech():
     events: list[dict] = []
     asked: list[str] = []
     stopped = []
+    face_audio: list[tuple[int, int]] = []      # UE5 的脸收到的声音（播放之后）
 
     def run(text, emit):
         asked.append(text)
@@ -298,7 +299,8 @@ def test_full_pipeline_with_real_speech():
 
     async def go():
         pipeline = vp.build_pipeline(FakeTransport(), resolved, brain, events.append,
-                                     http_transport=httpx.MockTransport(_fake_speech_api))
+                                     http_transport=httpx.MockTransport(_fake_speech_api),
+                                     audio_observer=lambda pcm, rate: face_audio.append((len(pcm), rate)))
         worker = PipelineWorker(pipeline, params=PipelineParams(audio_in_sample_rate=16000, audio_out_sample_rate=24000),
                                 idle_timeout_secs=None, enable_rtvi=False)
         runner = WorkerRunner(handle_sigint=False)
@@ -322,6 +324,7 @@ def test_full_pipeline_with_real_speech():
     joined = "".join(got["texts"])
     assert "稍等" in joined and "下午三点" in joined and "**" not in joined
     assert got["tts_bytes"] >= 4800 * 2       # “稍等”和回答都合成了声音
+    assert sum(n for n, _ in face_audio) == got["tts_bytes"] and {r for _, r in face_audio} == {24000}
     assert stopped                             # 挂断时会让远黛停下
 
 

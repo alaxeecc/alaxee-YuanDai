@@ -72,7 +72,7 @@ function showView(name) {
   if (name === "memory") { loadMemories(); loadMeaning(); }
   if (name === "ext") loadExtensions(true);
   if (name === "tasks") { loadTasks(); loadEvals(); loadImprove(); }
-  if (name === "settings") { loadVoice(); loadRouting(); loadPI(); }
+  if (name === "settings") { loadVoice(); loadRouting(); loadPI(); loadAvatar(); }
   if (name === "chat") $("#input").focus();
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
@@ -1850,6 +1850,69 @@ $("#r-test").addEventListener("click", async () => {
     setRouteResult(parts.length ? parts.join("；") : "两栏都没有单独设置，全部用日常模型。", parts.length ? (allOk ? "ok" : "neg") : "");
   } catch (e) { setRouteResult(e.message, "neg"); }
   finally { btn.disabled = false; }
+});
+
+// ---------------------------------------------------------------- UE5 形象（face.py）
+
+const FACE_STATE = { idle: "看着你", away: "在做自己的事", sleep: "睡着了", listening: "等你说话", hearing: "在听你说",
+  thinking: "在想", speaking: "在说话" };
+const FACE_GESTURE = { laugh: "笑", shy: "害羞", pout: "嘟嘴", wave: "挥手", lean_in: "凑近" };
+let avatarTimer = null;
+
+function renderAvatar(info) {
+  const a = info.settings;
+  $("#av-enabled").checked = a.enabled;
+  if (document.activeElement?.closest?.("#avatar-card") == null) {
+    $("#av-host").value = a.host; $("#av-port").value = a.port; $("#av-subject").value = a.subject;
+    $("#av-delay").value = a.lip_delay_ms; $("#av-head").value = a.head_motion;
+  }
+  const s = info.sender, f = info.face;
+  let text;
+  if (!a.enabled) text = "没有打开。";
+  else if (s.error) text = `发不出去：${s.error}`;
+  else text = `正在发给 ${s.target}（UE 里的名字：${s.subject}），已发 ${s.sent} 帧。她现在：${FACE_STATE[f.state] || f.state}` +
+    (f.gesture ? `，${FACE_GESTURE[f.gesture] || f.gesture}` : "") + "。UE 那边看不到动作的话，按 docs/UE5.md 的“排查”一节检查。";
+  $("#av-status").textContent = text;
+}
+
+async function loadAvatar() {
+  try { renderAvatar(await api("/api/avatar")); }
+  catch (e) { $("#av-status").textContent = "读取 UE5 形象设置失败：" + e.message; }
+  clearInterval(avatarTimer);
+  avatarTimer = setInterval(async () => {
+    if (!$("#view-settings").classList.contains("active")) { clearInterval(avatarTimer); return; }
+    try { renderAvatar(await api("/api/avatar")); } catch (_) { /* 下次再试 */ }
+  }, 2000);
+}
+
+function avatarBody() {
+  const n = (sel) => { const v = $(sel).value.trim(); return v === "" ? null : Number(v); };
+  return { enabled: $("#av-enabled").checked, host: $("#av-host").value.trim() || null, port: n("#av-port"),
+    subject: $("#av-subject").value.trim() || null, lip_delay_ms: n("#av-delay"), head_motion: n("#av-head") };
+}
+
+function setAvatarResult(text, cls) { const r = $("#av-result"); r.textContent = text; r.className = "test-result " + cls; }
+
+async function saveAvatar() {
+  const info = await api("/api/avatar/settings", avatarBody());
+  renderAvatar(info);
+  return info;
+}
+
+$("#av-enabled").addEventListener("change", async () => {
+  try { const info = await saveAvatar(); setAvatarResult(info.settings.enabled ? "已打开。" : "已关闭。", "ok"); }
+  catch (e) { setAvatarResult(e.message, "neg"); }
+});
+$("#av-save").addEventListener("click", async () => {
+  try { await saveAvatar(); setAvatarResult("已保存。", "ok"); } catch (e) { setAvatarResult(e.message, "neg"); }
+});
+$("#av-test").addEventListener("click", async () => {
+  try {
+    if (!$("#av-enabled").checked) { $("#av-enabled").checked = true; }
+    await saveAvatar();
+    renderAvatar(await api("/api/avatar/test", {}));
+    setAvatarResult("她正在 UE 里笑着说一句话（大约 6 秒）。", "ok");
+  } catch (e) { setAvatarResult(e.message, "neg"); }
 });
 
 async function loadVoice() {

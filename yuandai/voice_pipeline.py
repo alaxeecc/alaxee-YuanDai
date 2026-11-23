@@ -47,6 +47,7 @@ from pipecat.frames.frames import (  # noqa: E402
     LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
     LLMTextFrame,
+    OutputAudioRawFrame,
     StartFrame,
     TranscriptionFrame,
     TTSAudioRawFrame,
@@ -756,11 +757,30 @@ class StatusReporter(FrameProcessor):
         await self.push_frame(frame, direction)
 
 
+class AudioTap(FrameProcessor):
+    """把刚播放出去的声音交给 UE5 的脸（face.py）对口型。放在播放之后：Pipecat 的播放端把一段声音
+    真正发出去以后才往下传，所以收到时就是“刚说出这一段”，被打断后没播的也不会来。"""
+
+    def __init__(self, on_audio: Callable[[bytes, int], None], **kwargs):
+        super().__init__(**kwargs)
+        self._on_audio = on_audio
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if direction == FrameDirection.DOWNSTREAM and isinstance(frame, OutputAudioRawFrame) and frame.audio:
+            try:
+                self._on_audio(frame.audio, frame.sample_rate)
+            except Exception:  # noqa: BLE001 — 脸出错不影响通话
+                pass
+        await self.push_frame(frame, direction)
+
+
 # ---------------------------------------------------------------- 一次通话
 
 
 def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[dict], None],
-                   http_transport: httpx.AsyncBaseTransport | None = None):
+                   http_transport: httpx.AsyncBaseTransport | None = None,
+                   audio_observer: Callable[[bytes, int], None] | None = None):
     stt_cfg = resolved["stt"]
     stt = OpenAICompatSTT(base_url=stt_cfg["base_url"], model=stt_cfg["model"], api_key=stt_cfg["api_key"],
                           extra=stt_cfg["extra"], report=notify, transport=http_transport)
@@ -792,6 +812,7 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
         yd,
         tts,
         transport.output(),
+        *([AudioTap(audio_observer)] if audio_observer is not None else []),
         StatusReporter(notify, on_bot_started=yd.bot_started),
         assistant,
     ])
@@ -799,8 +820,10 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
 
 async def run_call(connection, resolved: dict, brain: Brain,
                    http_transport: httpx.AsyncBaseTransport | None = None,
-                   observer: Callable[[dict], None] | None = None) -> None:
-    """一次语音通话：从浏览器连上到挂断。observer：每个事件也告诉它（屏幕小世界据此让她走近、动嘴）。"""
+                   observer: Callable[[dict], None] | None = None,
+                   audio_observer: Callable[[bytes, int], None] | None = None) -> None:
+    """一次语音通话：从浏览器连上到挂断。observer：每个事件也告诉它（屏幕小世界据此让她走近、动嘴）；
+    audio_observer：播放出去的每一段声音（UE5 的脸据此对口型）。"""
     from pipecat.transports.base_transport import TransportParams
     from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
@@ -819,7 +842,8 @@ async def run_call(connection, resolved: dict, brain: Brain,
         webrtc_connection=connection,
         params=TransportParams(audio_in_enabled=True, audio_out_enabled=True,
                                audio_in_sample_rate=IN_RATE, audio_out_sample_rate=OUT_RATE))
-    pipeline = build_pipeline(transport, resolved, brain, notify, http_transport=http_transport)
+    pipeline = build_pipeline(transport, resolved, brain, notify, http_transport=http_transport,
+                              audio_observer=audio_observer)
     worker = PipelineWorker(
         pipeline,
         params=PipelineParams(audio_in_sample_rate=IN_RATE, audio_out_sample_rate=OUT_RATE),

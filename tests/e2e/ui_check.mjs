@@ -637,6 +637,27 @@ async function run(viewport, label, full) {
       expect(!(await visible("#r-strong-detail")), "取消后模型框还在");
     });
 
+    await step("设置：UE5 形象 → 打开后开始发、改设置、让她笑着说一句、关掉", async () => {
+      await nav("settings");
+      await waitFor(async () => (await text("#av-status")).includes("没有打开"), 8000, "UE5 形象状态没出来：" + (await text("#av-status")));
+      expect(!(await page.$eval("#av-host", (e) => e.closest("details").open)), "连接设置应该默认收起");
+      await page.click("#av-test");
+      await waitFor(async () => (await text("#av-result")).includes("笑着说一句"), 8000, "试一下没成功：" + (await text("#av-result")));
+      expect(await page.$eval("#av-enabled", (e) => e.checked), "点“试一下”应该顺便打开");
+      await waitFor(async () => /已发 [1-9]\d* 帧/.test(await text("#av-status")), 8000, "没有开始发：" + (await text("#av-status")));
+      expect((await text("#av-status")).includes("在说话，笑"), "状态没显示她在笑着说话：" + (await text("#av-status")));
+      await page.$eval("#av-head", (e) => { e.closest("details").open = true; });
+      await page.$eval("#av-head", (e) => { e.value = ""; });
+      await page.type("#av-head", "0.5");
+      await page.click("#av-save");
+      await waitFor(async () => (await text("#av-result")).includes("已保存"), 8000, "没保存：" + (await text("#av-result")));
+      await page.reload({ waitUntil: "networkidle0" });
+      await nav("settings");
+      await waitFor(async () => (await page.$eval("#av-head", (e) => e.value)) === "0.5", 8000, "刷新后设置没保留");
+      await page.click("#av-enabled");
+      await waitFor(async () => (await text("#av-status")).includes("没有打开"), 8000, "关掉后状态不对：" + (await text("#av-status")));
+    });
+
     await step("设置：云端记忆 → 拒收 Secret key、注册、点确认链接自动登录、原有记忆搬上云端", async () => {
       await nav("settings");
       await waitFor(async () => (await text("#pi-status")).length > 0, 8000, "云端记忆状态没出来");

@@ -411,6 +411,28 @@
           </div>
         </div>
 
+        <div class="card" id="avatar-card">
+          <h3>UE5 形象 <span class="hint">把远黛的表情、口型和头的动作发给 Unreal Engine 里的 MetaHuman（不需要 iPhone）。怎么装 UE、怎么接上，见项目里的 docs/UE5.md</span></h3>
+          <label class="switch-line">
+            <input type="checkbox" id="av-enabled">
+            <span><b>发给 UE5</b><small>她在想、听你说话、说话、配的动作（笑、害羞……）都会变成表情；语音通话时嘴型跟着她真实的声音，打字聊天时按字数估计。</small></span>
+          </label>
+          <details class="pi-how">
+            <summary>连接设置（一般不用改）</summary>
+            <label class="field"><span>UE 所在电脑的地址</span><input id="av-host" spellcheck="false" placeholder="127.0.0.1"></label>
+            <label class="field"><span>端口</span><input id="av-port" type="number" min="1" max="65535" placeholder="11111"></label>
+            <label class="field"><span>在 UE 里显示的名字（Live Link 主体名）</span><input id="av-subject" spellcheck="false" placeholder="YuanDai"></label>
+            <label class="field"><span>嘴型往后挪多少毫秒 <small class="hint">嘴比声音快就调大，慢就调小</small></span><input id="av-delay" type="number" min="-300" max="1000" step="10"></label>
+            <label class="field"><span>头的动作幅度 <small class="hint">0 = 头不动，1 = 默认，方向反了或太大就调小</small></span><input id="av-head" type="number" min="0" max="3" step="0.1"></label>
+          </details>
+          <div class="test-row">
+            <button type="button" id="av-save" class="primary small">保存</button>
+            <button type="button" id="av-test" class="ghost small">让她笑着说一句</button>
+            <span id="av-result" class="test-result"></span>
+          </div>
+          <p id="av-status" class="hint"></p>
+        </div>
+
         <div class="card" id="pi-card">
           <h3>云端记忆 <span class="hint">记忆和做过的事存在云端：换电脑、以后在手机或 3D 形象里，都是同一个她</span></h3>
           <p id="pi-status" class="pi-status"></p>
