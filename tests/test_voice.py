@@ -325,6 +325,237 @@ def test_full_pipeline_with_real_speech():
     assert stopped                             # 挂断时会让远黛停下
 
 
+# ---------------------------------------------------------------- 打断（真实的说话检测；播放按真实时间走）
+
+LONG = "第一句话在这里说完。第二句话也很长很长。第三句话是最后一句。"
+
+
+def _talk(stt_texts, brain, second_at, total):
+    """两段真实录音：第一段在开头，第二段在 second_at 秒（从开始算）。合成的每句话播放 1 秒。
+
+    返回 (网页收到的事件, 实际播放完的句子)。播放端模仿真实的 WebRTC 输出：按时长播放，被打断时丢掉没播的。
+    """
+    from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, InputAudioRawFrame,
+                                       InterruptionFrame, StartFrame, TTSAudioRawFrame, TTSStoppedFrame,
+                                       TTSTextFrame)
+    from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+    from pipecat.processors.frame_processor import FrameProcessor
+    from pipecat.workers.runner import WorkerRunner
+
+    from yuandai import voice_pipeline as vp
+
+    with wave.open(str(_ready_wav())) as w:
+        speech = w.readframes(w.getnframes())
+    stt = list(stt_texts)
+    events: list[dict] = []
+    played: list[str] = []
+    t0 = time.time()
+
+    def api(request):
+        if request.url.path.endswith("/audio/transcriptions"):
+            return httpx.Response(200, json={"text": stt.pop(0) if stt else "后来的话"})
+        if request.url.path.endswith("/audio/speech"):
+            return httpx.Response(200, content=b"\x01\x00" * 24000)        # 每句 1 秒
+        return httpx.Response(404)
+
+    class Source(FrameProcessor):
+        async def process_frame(self, frame, direction):
+            await super().process_frame(frame, direction)
+            await self.push_frame(frame, direction)
+            if isinstance(frame, StartFrame):
+                self.create_task(self.feed())
+
+        async def chunks(self, audio):
+            for i in range(0, len(audio), 640):
+                await self.push_frame(InputAudioRawFrame(audio=audio[i:i + 640], sample_rate=16000, num_channels=1))
+                await asyncio.sleep(0.02)
+
+        async def feed(self):
+            await self.chunks(bytes(16000 * 2) + speech)
+            while time.time() < t0 + second_at:
+                await self.chunks(bytes(640))
+            await self.chunks(speech)
+            while True:
+                await self.chunks(bytes(6400))
+
+    class Speaker(FrameProcessor):
+        speaking = False
+
+        async def process_frame(self, frame, direction):
+            await super().process_frame(frame, direction)
+            if isinstance(frame, TTSAudioRawFrame):
+                if not self.speaking:
+                    self.speaking = True
+                    await self.push_frame(BotStartedSpeakingFrame())
+                await asyncio.sleep(len(frame.audio) / 2 / 24000)
+            elif isinstance(frame, TTSTextFrame):
+                played.append(frame.text)
+            await self.push_frame(frame, direction)
+            if isinstance(frame, (InterruptionFrame, TTSStoppedFrame)) and self.speaking:
+                self.speaking = False
+                await self.push_frame(BotStoppedSpeakingFrame())
+
+    class FakeTransport:
+        def input(self):
+            return Source()
+
+        def output(self):
+            return Speaker()
+
+    resolved = {"stt": {"base_url": "https://stt.test/v1", "model": "m", "api_key": "", "extra": {}},
+                "tts": {"id": "custom", "base_url": "https://tts.test/v1", "model": "m", "voice": "v",
+                        "api_key": "", "extra": {}}}
+
+    async def go():
+        pipeline = vp.build_pipeline(FakeTransport(), resolved, brain, events.append,
+                                     http_transport=httpx.MockTransport(api))
+        worker = PipelineWorker(pipeline, params=PipelineParams(audio_in_sample_rate=16000, audio_out_sample_rate=24000),
+                                idle_timeout_secs=None, enable_rtvi=False)
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker)
+
+        async def stop_later():
+            await asyncio.sleep(total)
+            await worker.cancel()
+
+        asyncio.get_running_loop().create_task(stop_later())
+        await runner.run()
+
+    asyncio.run(go())
+    return events, played
+
+
+def _brain(answers, **kw):
+    from yuandai import voice_pipeline as vp
+    asked, heard = [], []
+
+    def run(text, emit):
+        asked.append(text)
+        a = answers.pop(0)
+        return a(emit) if callable(a) else a
+
+    b = vp.Brain(run=run, stop=lambda: None, heard=lambda full, part: heard.append((full, part)), **kw)
+    return b, asked, heard
+
+
+@needs_voice
+def test_barge_in_stops_her_and_records_what_you_heard():
+    if _ready_wav() is None:
+        pytest.skip("找不到测试录音")
+    brain, asked, heard = _brain([LONG, "好，你说。"])
+    events, played = _talk(["现在几点了", "等一下"], brain, second_at=2.9, total=6)
+    assert asked == ["现在几点了", "等一下"]
+    # 第二句播到一半你开口：她停下，只有第一句算你听到了
+    assert heard == [(LONG, "第一句话在这里说完。")]
+    assert "第二句话也很长很长。" not in played[:2] and played[0] == "第一句话在这里说完。"
+    cut = [e for e in events if e.get("type") == "voice_cut"]
+    assert cut and cut[0]["heard"] == "第一句话在这里说完。" and cut[0]["unsaid"].startswith("第二句话")
+    assert "好，你说。" in played
+
+
+@needs_voice
+@pytest.mark.parametrize("noise", ["", "嗯。"])
+def test_cough_or_um_after_barge_in_she_goes_on(noise):
+    if _ready_wav() is None:
+        pytest.skip("找不到测试录音")
+    brain, asked, heard = _brain([LONG])
+    events, played = _talk(["现在几点了", noise], brain, second_at=2.9, total=7.5)
+    assert asked == ["现在几点了"]                       # 杂音、“嗯”都不当成一句话交给她
+    assert played[:4] == ["第一句话在这里说完。", "嗯，我接着说。", "第二句话也很长很长。", "第三句话是最后一句。"]
+    assert heard == []                                    # 最后整段都说完了：记录不用改
+    assert any(e.get("type") == "voice_resume" for e in events)
+
+
+@needs_voice
+def test_speaking_while_she_works_stops_the_work_and_hands_over_your_words():
+    if _ready_wav() is None:
+        pytest.skip("找不到测试录音")
+    import threading
+    gate = threading.Event()
+
+    def long_job(emit):
+        emit({"type": "tool_call", "name": "web_search", "arguments": {}})   # 她先说“稍等”
+        gate.wait(15)                                                       # 一直做，直到被你的插话停下
+        return ""
+
+    brain, asked, heard = _brain([long_job, "好的，那就不查了。"], interject=gate.set)
+    events, played = _talk(["帮我查一下天气", "算了不用了"], brain, second_at=3.2, total=6.5)
+    assert gate.is_set()                                  # 插话让她马上停下
+    assert asked == ["帮我查一下天气", "算了不用了"]
+    assert any(e.get("type") == "voice_interject" and e["text"] == "算了不用了" for e in events)
+    assert "好，稍等，我看一下。" in played and "好的，那就不查了。" in played
+    assert heard == []
+
+
+@needs_voice
+def test_filler_and_heard_prefix_helpers():
+    from yuandai.voice_pipeline import heard_prefix, is_filler
+    assert is_filler("嗯。") and is_filler("嗯嗯嗯") and is_filler("  啊！") and is_filler("")
+    assert not is_filler("等一下") and not is_filler("对") and not is_filler("嗯，等一下")
+    assert heard_prefix(LONG, "第一句话在这里说完。") == "第一句话在这里说完。"
+    assert heard_prefix(LONG, "嗯，我接着说。 第一句话在这里说完。 第二句话也很长很长。") == "第一句话在这里说完。第二句话也很长很长。"
+    assert heard_prefix(LONG, "") == ""
+    assert heard_prefix(LONG, "完全不同的话") == "完全不同的话"
+
+
+def test_voice_brain_interjection_continues_the_same_task(env):
+    """她在做事时你插话：停下这个任务，你的话交给同一个任务（不是另起一个）。"""
+    import threading
+    st = env["state"]
+    started = threading.Event()
+
+    class SlowLLM(MockLLM):
+        def chat(self, messages, tools=None):
+            if not self.calls:
+                started.set()
+                time.sleep(3)
+            return super().chat(messages, tools)
+
+    st.agent.llm = SlowLLM([{"role": "assistant", "content": "", "tool_calls": [
+                                {"id": "c1", "name": "web_search", "arguments": {"query": "天气"}}]},
+                            {"role": "assistant", "content": "好的，不查了。", "tool_calls": []}])
+    brain = env["app"].state.make_voice_brain()
+    events: list[dict] = []
+    out = {}
+    th = threading.Thread(target=lambda: out.setdefault("a", brain.run("帮我查一下天气", events.append)))
+    th.start()
+    assert started.wait(5)
+    t = time.time()
+    brain.interject()
+    th.join(5)
+    assert time.time() - t < 1.5 and out["a"] == ""                     # 马上停下，不朗读
+    first_done = [e for e in events if e["type"] == "done"][-1]
+    assert first_done["interjected"] and first_done["ok"]               # 不算出错
+    task_id = first_done["task_id"]
+
+    answer = brain.run("算了不用了", events.append)
+    assert answer == "好的，不查了。"
+    last_call = st.agent.llm.calls[-1]
+    note = last_call[-1]["content"]
+    assert "【用户插话】" in note and "算了不用了" in note and "帮我查一下天气" in last_call[1]["content"]
+    meta = st.tasks.meta(task_id)
+    assert meta["status"] == "completed" and meta["runs"] == 2
+    types = [e["type"] for e in st.tasks.events(task_id)]
+    assert "task.stopped" in types and "task.interjected" in types
+    hist = [m["content"] for m in st.agent.history]
+    assert hist[-2] == "帮我查一下天气\n（中途插话：算了不用了）" and hist[-1] == "好的，不查了。"
+
+
+def test_voice_brain_marks_what_was_not_heard(env):
+    st = env["state"]
+    st.agent.llm = MockLLM([{"role": "assistant", "content": LONG, "tool_calls": []}])
+    brain = env["app"].state.make_voice_brain()
+    brain.run("说三句话", lambda _e: None)
+    brain.heard(LONG, "第一句话在这里说完。")
+    last = st.agent.history[-1]["content"]
+    assert last.startswith("第一句话在这里说完。") and "被用户打断了" in last
+    assert "第二句话也很长很长。第三句话是最后一句。" in last.split("没听到：")[1]
+    brain.heard(LONG, "第一句话在这里说完。")                           # 同一段只改一次
+    assert st.agent.history[-1]["content"] == last
+    saved = (st.settings.data_dir / "session.json")
+    assert not saved.exists() or "被用户打断了" in saved.read_text(encoding="utf-8")
+
+
 # ---------------------------------------------------------------- 启动器
 
 

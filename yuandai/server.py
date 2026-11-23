@@ -59,7 +59,7 @@ from .providers import (
     migrate_legacy_custom,
     new_custom_id,
 )
-from .tasks import INTERRUPTED, RESUMABLE, STATUS_TEXT, TaskStore, check_sequence, summarize
+from .tasks import INTERRUPTED, RESUMABLE, STOPPED, STATUS_TEXT, TaskStore, check_sequence, summarize
 
 WEBUI_DIR = Path(__file__).resolve().parent / "webui"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
@@ -1214,6 +1214,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         from .voice_pipeline import Brain, BrainBusy
 
         owns = {"flag": False}
+        # 插话：她做事时你说了话 → 停下（interject），下一句交给同一个任务（task）
+        talk = {"interjected": False, "task": ""}
 
         def run(text: str, emit) -> str:
             with st.lock:
@@ -1222,11 +1224,28 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 st.busy = True
                 owns["flag"] = True
                 st.stop_event.clear()
+                talk["interjected"] = False
             st.note_user()
             agent, t0 = st.agent, time.time()
+            on_step = lambda step: emit({"type": step.kind, **step.data})  # noqa: E731
             try:
-                result = agent.chat(text, on_step=lambda step: emit({"type": step.kind, **step.data}),
-                                    should_stop=st.stop_event.is_set, voice=True)
+                task, talk["task"] = talk["task"], ""
+                result = None
+                if task:
+                    try:
+                        result = agent.resume(task, on_step=on_step, should_stop=st.stop_event.is_set,
+                                              interjection=text)
+                    except (KeyError, ValueError):   # 任务没了 / 不能继续：当成新的一句话
+                        result = None
+                if result is None:
+                    result = agent.chat(text, on_step=on_step, should_stop=st.stop_event.is_set, voice=True)
+                if talk["interjected"] and result.status == STOPPED:
+                    # 被你的插话停下的：不算出错，下一句接着这个任务
+                    talk["task"] = result.task_id
+                    emit({"type": "done", "ok": True, "answer": "", "error": "", "interjected": True,
+                          "task_id": result.task_id, "status": result.status, "resumable": False,
+                          "seconds": round(time.time() - t0, 1)})
+                    return ""
                 agent.log_turn(text, result.answer)
                 st.keeper.poke()
                 emit(_done_event(result, t0))
@@ -1244,7 +1263,16 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             if owns["flag"]:
                 st.stop_event.set()
 
-        return Brain(run=run, stop=stop)
+        def interject() -> None:
+            if owns["flag"]:
+                talk["interjected"] = True
+                st.stop_event.set()
+
+        def heard(spoken: str, part: str) -> None:
+            if st.agent.mark_cut(spoken, part):
+                st.save_session()
+
+        return Brain(run=run, stop=stop, interject=interject, heard=heard)
 
     app.state.make_voice_brain = _voice_brain   # 测试用：不经过 WebRTC 直接检查语音和远黛之间的衔接
 

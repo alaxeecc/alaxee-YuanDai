@@ -5,8 +5,13 @@
     → 语音合成（按句子合成，先合成好的先播）→ WebRTC 播放
 
 - 说话检测：Silero VAD；说完判断：Smart Turn v3（Pipecat 自带的 ONNX 小模型，本机 CPU，不需要显卡）。
-- 远黛在后台线程里运行（和打字聊天用同一个对话、同一套工具和记忆），管道不会因为它在想而卡住；
-  用户插话时正在播放的声音会立刻停下（打断），远黛正在做的事不受影响，做完后再回答新的话。
+- 远黛在后台线程里运行（和打字聊天用同一个对话、同一套工具和记忆），管道不会因为它在想而卡住。
+- 打断（YuanDaiBrain）：
+  - 她在说话时你开口：声音立刻停下（Pipecat 的打断）。她记下你实际听到了哪几句（播放完的句子），
+    对话记录里标明“说到这里被打断了，后面这些没说出来”，下一轮她知道你没听到后面。
+  - 只是咳嗽、杂音（识别不出字）或只说了“嗯”“啊”：她从被打断的地方接着说。
+  - 她在想、在做事时你说了话：马上停下手上的事（任务可以继续），把你的话交给同一个任务，
+    由她判断是改了要求、让她别做了，还是问了别的（简短回答后把原来的事做完）。
 - 网页上的对话记录通过 WebRTC 数据通道实时推送（type="yuandai" 的消息），和打字聊天的格式一样。
 """
 from __future__ import annotations
@@ -15,7 +20,7 @@ import asyncio
 import io
 import re
 import sys
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 
 import httpx
@@ -64,6 +69,40 @@ from pipecat.workers.runner import WorkerRunner  # noqa: E402
 OUT_RATE = 24000      # 播放用的采样率（Edge 朗读和 OpenAI 兼容的 pcm 都是 24 kHz）
 IN_RATE = 16000       # 收音采样率（说话检测、说完判断、识别都用 16 kHz）
 GREETING = "我在，你说。"
+WAIT_LINE = "好，稍等，我看一下。"
+RESUME_LINE = "嗯，我接着说。"
+CUT_RESUME_WINDOW = 20.0   # 被打断后多久之内，杂音/“嗯”会让她接着说；再晚就算话题已经过去了
+# 只是语气词（不算插话）：被打断后说这些，她接着说；她在做事时说这些，不打扰她
+FILLERS = {"嗯", "嗯嗯", "啊", "呃", "额", "哦", "噢", "喔", "唔", "哈", "嘿", "诶", "欸", "嗯哼", "呣", "mm", "uh", "um"}
+_PUNCT = re.compile(r"[\s，。！？、,.!?~…—\-]+")
+
+
+def is_filler(text: str) -> bool:
+    t = _PUNCT.sub("", text or "").lower()
+    return not t or t in FILLERS or (len(set(t)) == 1 and t[0] in "嗯啊哦噢呃额唔")
+
+
+def heard_prefix(spoken: str, content: str) -> str:
+    """spoken 是她要说的整段话，content 是实际播放完的几句（Pipecat 用空格把句子连起来，可能带着“稍等”之类的话）。
+    返回 spoken 里已经说出来的开头部分。对不上时按 content 本身算。"""
+    c = _PUNCT.sub("", content or "")
+    for filler in (GREETING, WAIT_LINE, RESUME_LINE):
+        c = c.replace(_PUNCT.sub("", filler), "")
+    if not c:
+        return ""
+    j = 0
+    for i, ch in enumerate(spoken):
+        if _PUNCT.fullmatch(ch):
+            continue
+        if ch != c[j]:
+            return content.strip()
+        j += 1
+        if j == len(c):
+            end = i + 1
+            while end < len(spoken) and _PUNCT.fullmatch(spoken[end]):   # 句末标点也算说出来了
+                end += 1
+            return spoken[:end].strip()
+    return content.strip()
 
 
 class BrainBusy(Exception):
@@ -144,6 +183,8 @@ class OpenAICompatSTT(SegmentedSTTService):
         self._report = report or (lambda _ev: None)
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(30, connect=10), transport=transport,
                                          trust_env=True)
+        # 这一段没识别出字（咳嗽、杂音）：马上告诉 YuanDaiBrain（不然要等 Pipecat 的 5 秒超时才知道这一轮没说话）
+        self.on_no_words: Callable[[], Awaitable[None]] | None = None
 
     def can_generate_metrics(self) -> bool:
         return True
@@ -173,6 +214,8 @@ class OpenAICompatSTT(SegmentedSTTService):
             return
         if text:
             yield TranscriptionFrame(text, self._user_id, time_now_iso8601(), None)
+        elif self.on_no_words is not None:
+            await self.on_no_words()
 
 
 # ---------------------------------------------------------------- 语音合成
@@ -325,10 +368,16 @@ async def preview_tts(tts: dict, text: str, transport: httpx.AsyncBaseTransport 
 
 @dataclass
 class Brain:
-    """管道和远黛之间的接口：run 在后台线程里调用，返回要朗读的回答；stop 让远黛尽快停下。"""
+    """管道和远黛之间的接口：run 在后台线程里调用，返回要朗读的回答；stop 让远黛尽快停下（挂断时）。
+
+    interject：她在做事时用户说了话——马上停下，下一次 run 把这句话交给同一个任务（None = 等她做完再回答）。
+    heard：她说的话被打断了——(整段要说的话, 用户实际听到的开头部分)，用来更正对话记录。
+    """
 
     run: Callable[[str, Callable[[dict], None]], str]
     stop: Callable[[], None]
+    interject: Callable[[], None] | None = None
+    heard: Callable[[str, str], None] | None = None
 
 
 def _message_text(m) -> str:
@@ -356,6 +405,59 @@ class YuanDaiBrain(FrameProcessor):
         self._wake: asyncio.Event | None = None
         self._worker_task: asyncio.Task | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._busy = False                   # 远黛正在想 / 做事
+        self._speaking: dict | None = None   # 正在说的回答 {"text", "before"}（before：之前已经说出来的部分）
+        self._cut: dict | None = None        # 被打断的回答 {"text", "heard", "at"}
+
+    # ----- 打断
+
+    async def assistant_stopped(self, content: str, interrupted: bool) -> None:
+        """一段话说完或被打断（Pipecat 的 on_assistant_turn_stopped；content = 播放完的句子）。"""
+        sp = self._speaking
+        if sp is None:
+            return                                         # 问候、“稍等”这类不记
+        if not interrupted:
+            self._speaking = None
+            return
+        heard = sp["before"] + heard_prefix(sp["text"][len(sp["before"]):], content)
+        self._speaking = None
+        self._cut = {"text": sp["text"], "heard": heard, "at": asyncio.get_running_loop().time()}
+        self._notify({"type": "voice_cut", "heard": heard, "unsaid": sp["text"][len(heard):].strip()})
+
+    async def user_turn_without_words(self) -> None:
+        """用户这一轮没说出字（咳嗽、杂音，或识别不出来）。"""
+        await self._maybe_go_on()
+
+    def _settle_cut(self) -> None:
+        """被打断的那段话不再接着说了：把“用户实际听到了哪些”告诉远黛。"""
+        cut, self._cut = self._cut, None
+        if cut and self._brain.heard is not None:
+            try:
+                self._brain.heard(cut["text"], cut["heard"])
+            except Exception:  # noqa: BLE001 — 记录更正失败不影响对话
+                pass
+
+    async def _maybe_go_on(self) -> bool:
+        """刚被打断、用户其实没说什么：从打断的地方接着说。"""
+        cut = self._cut
+        if cut is None or self._busy:
+            return False
+        if asyncio.get_running_loop().time() - cut["at"] > CUT_RESUME_WINDOW:
+            self._settle_cut()
+            return False
+        rest = cut["text"][len(cut["heard"]):].strip()
+        self._cut = None
+        if not rest:
+            return False
+        self._notify({"type": "voice_resume", "text": rest})
+        await self._say(cut["text"], RESUME_LINE + rest, before=cut["heard"])
+        return True
+
+    async def _say(self, full: str, words: str, before: str = "") -> None:
+        self._speaking = {"text": full, "before": before}
+        await self.push_frame(LLMFullResponseStartFrame())
+        await self.push_frame(LLMTextFrame(words))
+        await self.push_frame(LLMFullResponseEndFrame())
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -372,9 +474,18 @@ class YuanDaiBrain(FrameProcessor):
             new = messages[self._seen:]
             self._seen = len(messages)
             text = "".join(_message_text(m) for m in new if _message_role(m) == "user").strip()
-            if text and self._wake is not None:
-                self._pending.append(text)
-                self._wake.set()
+            if not text or self._wake is None:
+                return
+            if is_filler(text):
+                # 只是“嗯”“啊”：刚被打断就接着说；她在做事就不打扰她；都不是才当成一句话
+                if await self._maybe_go_on() or self._busy:
+                    return
+            self._settle_cut()
+            if self._busy and self._brain.interject is not None:
+                self._brain.interject()                     # 她在做事：马上停下，听你说
+                self._notify({"type": "voice_interject", "text": text})
+            self._pending.append(text)
+            self._wake.set()
         else:
             await self.push_frame(frame, direction)
 
@@ -392,7 +503,7 @@ class YuanDaiBrain(FrameProcessor):
         loop.call_soon_threadsafe(self._notify, ev)
         if ev.get("type") == "tool_call" and not state.get("said_wait"):
             state["said_wait"] = True
-            asyncio.run_coroutine_threadsafe(self.push_frame(TTSSpeakFrame("好，稍等，我看一下。")), loop)
+            asyncio.run_coroutine_threadsafe(self.push_frame(TTSSpeakFrame(WAIT_LINE)), loop)
 
     async def _worker(self):
         assert self._wake is not None
@@ -404,7 +515,9 @@ class YuanDaiBrain(FrameProcessor):
             if not text:
                 continue
             self._notify({"type": "user", "text": text})
+            self._notify({"type": "voice_state", "state": "thinking"})
             state: dict = {}
+            self._busy = True
             try:
                 answer = await asyncio.to_thread(self._brain.run, text, lambda ev: self._emit_from_thread(ev, state))
             except BrainBusy as e:
@@ -413,11 +526,16 @@ class YuanDaiBrain(FrameProcessor):
             except Exception as e:  # noqa: BLE001
                 answer = "抱歉，我这边出错了。"
                 self._notify({"type": "done", "ok": False, "answer": "", "error": f"{type(e).__name__}: {e}"})
+            finally:
+                self._busy = False
             spoken = speakable(answer)
+            if spoken and self._pending:
+                # 她刚做完你就又说话了（没来得及停下）：这段先不说，记成“还没说出来”，接着听你的
+                self._cut = {"text": spoken, "heard": "", "at": asyncio.get_running_loop().time()}
+                self._settle_cut()
+                continue
             if spoken:
-                await self.push_frame(LLMFullResponseStartFrame())
-                await self.push_frame(LLMTextFrame(spoken))
-                await self.push_frame(LLMFullResponseEndFrame())
+                await self._say(spoken, spoken)
 
 
 class StatusReporter(FrameProcessor):
@@ -433,7 +551,8 @@ class StatusReporter(FrameProcessor):
             if isinstance(frame, UserStartedSpeakingFrame):
                 self._notify({"type": "voice_state", "state": "hearing"})
             elif isinstance(frame, UserStoppedSpeakingFrame):
-                self._notify({"type": "voice_state", "state": "thinking"})
+                # 是不是要“想”由 YuanDaiBrain 决定（这一轮可能没说出字，或者只是“嗯”）
+                self._notify({"type": "voice_state", "state": "listening"})
             elif isinstance(frame, BotStartedSpeakingFrame):
                 self._notify({"type": "voice_state", "state": "speaking"})
             elif isinstance(frame, BotStoppedSpeakingFrame):
@@ -450,18 +569,32 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
     stt = OpenAICompatSTT(base_url=stt_cfg["base_url"], model=stt_cfg["model"], api_key=stt_cfg["api_key"],
                           extra=stt_cfg["extra"], report=notify, transport=http_transport)
     context = LLMContext()
+    # empty_user_turn=None：没说出字的一轮（咳嗽、杂音）不让 Pipecat 自己补一句，由 YuanDaiBrain 决定接着说
     aggregators = LLMContextAggregatorPair(
-        context, user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()))
+        context, user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer(), empty_user_turn=None))
     tts = make_tts(resolved["tts"], notify, transport=http_transport)
+    yd = YuanDaiBrain(brain, notify)
+    stt.on_no_words = yd.user_turn_without_words
+    user, assistant = aggregators.user(), aggregators.assistant()
+
+    @assistant.event_handler("on_assistant_turn_stopped")
+    async def _assistant_stopped(_agg, message):
+        await yd.assistant_stopped(message.content or "", bool(message.interrupted))
+
+    @user.event_handler("on_user_turn_stopped")
+    async def _user_stopped(_agg, _strategy, message):
+        if not (getattr(message, "content", None) or "").strip():
+            await yd.user_turn_without_words()
+
     return Pipeline([
         transport.input(),
         stt,
-        aggregators.user(),
-        YuanDaiBrain(brain, notify),
+        user,
+        yd,
         tts,
         transport.output(),
         StatusReporter(notify),
-        aggregators.assistant(),
+        assistant,
     ])
 
 

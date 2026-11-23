@@ -146,6 +146,18 @@ REPAIR_PROMPT = """【独立检查发现问题】
 请先核实这些问题（必要时用工具检查当前状态），修正后再给出最终回答。如果确实做不到，如实说明原因。"""
 
 
+INTERJECTION_NOTE = """【用户插话】你正在做这个任务时，用户说：“{text}”
+先判断用户的意思：
+- 改了要求、补充了信息：按新的意思接着做；
+- 让你别做了、算了：停下，简短回应一句；
+- 只是问了别的事或随口一说：简短回应，然后把原来的任务做完。"""
+
+CUT_NOTE = """{heard}
+
+（以上是用户听到的部分。你说到这里被用户打断了，后面这些没说出来，用户没听到：{rest}）"""
+CUT_NOTE_NOTHING = "（这段回答还没说出来就被用户打断了，用户没听到：{rest}）"
+
+
 VOICE_HINT = """## 语音对话
 用户这一条是对着麦克风说的（语音识别转成的文字，可能有同音字、错别字或漏字，按最合理的意思理解；
 实在听不明白就简短地请用户再说一遍）。你的回答会被朗读出来，所以：
@@ -294,8 +306,11 @@ class Agent:
         task_id: str,
         on_step: Callable[[StepRecord], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
+        interjection: str | None = None,
     ) -> RunResult:
         """接着做一个没做完的任务（出错、被停止、步数用完、远黛被关闭）。
+
+        interjection：语音对话里她做事时用户插的话（任务因此被停下），交给同一个任务，由她判断怎么办。
 
         从检查点恢复完整的消息列表。中断时结果没记下来的工具调用：
         只读的直接重做；可能有副作用的不重做，告诉模型“结果不明，先检查再决定”。
@@ -350,8 +365,13 @@ class Agent:
                                                 "result_preview": content, "ms": 0}))
                 run.checkpoint(messages)
 
-        # 告诉模型做到哪一步了，只做剩下的（部分完成：只补检查员指出的问题）
-        if previous == PARTIAL:
+        # 告诉模型做到哪一步了，只做剩下的（部分完成：只补检查员指出的问题；插话：交给她判断）
+        history_goal = None
+        if interjection:
+            note = INTERJECTION_NOTE.format(text=interjection.strip())
+            history_goal = f"{meta.get('goal', '')}\n（中途插话：{interjection.strip()}）"
+            run.event("task.interjected", actor="user", text=interjection.strip()[:2000])
+        elif previous == PARTIAL:
             v = meta.get("verification") or {}
             note = partial_note(list(v.get("problems") or []), str(v.get("reason") or ""))
         else:
@@ -363,9 +383,11 @@ class Agent:
                 messages[-1] = {**messages[-1], "content": f"{messages[-1].get('content') or ''}\n\n{note}"}
             else:
                 messages.append({"role": "user", "content": note})
-            run.event("task.resume_note", previous_status=previous, note=note[:2000])
+            if not interjection:
+                run.event("task.resume_note", previous_status=previous, note=note[:2000])
             run.checkpoint(messages)
-        history_goal = "（接着把上次没做好的部分补上）" if previous == PARTIAL else None
+        if previous == PARTIAL and not interjection:
+            history_goal = "（接着把上次没做好的部分补上）"
         return self._run(run, messages, meta.get("goal", ""), emit, stopped, result, history_goal=history_goal)
 
     # ---------- 循环 ----------
@@ -607,6 +629,26 @@ class Agent:
                            "problems": v["problems"]} if v else run.meta.get("verification")),
         )
         return result
+
+    def mark_cut(self, spoken: str, heard: str) -> bool:
+        """语音对话里她的回答被打断了：对话记录里只算用户听到的部分，并写明后面哪些没说出来。
+
+        spoken：朗读用的整段话；heard：用户实际听到的开头部分（播放完的句子）。只改最近一条回答。
+        """
+        spoken, heard = (spoken or "").strip(), (heard or "").strip()
+        if not spoken or heard == spoken:
+            return False
+        for m in reversed(self._history):
+            if m["role"] == "assistant":
+                if "被用户打断了" in m["content"]:
+                    return False
+                rest = spoken[len(heard):].strip() if spoken.startswith(heard) else spoken
+                m["content"] = (CUT_NOTE.format(heard=heard, rest=rest) if heard
+                                else CUT_NOTE_NOTHING.format(rest=rest))
+                return True
+            if m["role"] == "user":
+                break
+        return False
 
     def remember(self, content: str, tags: list[str] | None = None, source: str = "user_stated",
                  kind: str = "") -> Memory:

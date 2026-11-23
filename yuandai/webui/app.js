@@ -1344,6 +1344,25 @@ function setVoiceUi(on) {
 function onVoiceEvent(ev) {
   if (ev.type === "voice_state") { setVoiceState(ev.state); return; }
   if (ev.type === "voice_error") { toast(ev.text, true); return; }
+  if (ev.type === "voice_cut" || ev.type === "voice_resume") {
+    // 她说话被你打断 / 打断后你没说什么，她接着说：标在最近一条回答下面
+    const rows = document.querySelectorAll("#messages .msg.assistant");
+    const row = rows[rows.length - 1];
+    if (row) row.append(el("div", "meta voice-note", ev.type === "voice_cut"
+      ? (ev.heard ? `↳ 说到“${ev.heard.slice(-12)}”时被你打断了` : "↳ 还没说出来就被你打断了")
+      : "↳ 你没说什么，她接着说完"));
+    scrollDown();
+    return;
+  }
+  if (ev.type === "voice_interject") return;   // 接下来的 done（interjected）和新一句会显示
+  if (ev.type === "done" && ev.interjected) {
+    if (voice.turn) {
+      setThinking(voice.turn, false);
+      voice.turn.steps.append(el("div", "thought model-note", "↳ 你插话了，她先停下来听你说"));
+    }
+    voice.turn = null;
+    return;
+  }
   if (ev.type === "user") {
     addUser(ev.text, true);
     voice.turn = addAssistant();
