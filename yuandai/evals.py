@@ -32,7 +32,7 @@ from .agent import MODEL_ERROR_PREFIX, Agent, prompt_template
 from .config import PROJECT_ROOT, Settings
 from .memory import FileMemoryService, Memory
 from .models import explain_error
-from .tasks import COMPLETED, STATUS_TEXT
+from .tasks import ANSWERED, STATUS_TEXT
 from .tools import ToolRegistry
 from .verify import REVIEW_PROMPT
 
@@ -118,12 +118,13 @@ def plain(text: str) -> str:
 def grade(task: dict, work: Path, answer: str, tool_names: list[str], status: str,
           original: dict[str, str], error: str = "", memories: list[Memory] | None = None) -> list[dict]:
     """返回每一项检查的结果 [{check, ok, detail}]。"""
-    out = [{"check": "任务正常结束", "ok": status == COMPLETED,
-            "detail": "" if status == COMPLETED else
+    # 部分完成（检查员仍有意见）也算给出了回答：对不对由下面各项检查判断，和以前的成绩可比
+    out = [{"check": "任务正常结束", "ok": status in ANSWERED,
+            "detail": "" if status in ANSWERED else
             f"任务{STATUS_TEXT.get(status, status)}" + (f"：{error}" if error else "")}]
     low = plain(answer)
     # 模型回了空内容（有些推理模型只返回思考过程）：写明，免得以为是远黛答错了
-    empty = "（回答是空的：模型没有返回文字）" if status == COMPLETED and not (answer or "").strip() else ""
+    empty = "（回答是空的：模型没有返回文字）" if status in ANSWERED and not (answer or "").strip() else ""
 
     def add(name: str, ok: bool, detail: str = "") -> None:
         out.append({"check": name, "ok": bool(ok), "detail": "" if ok else detail})
@@ -259,7 +260,7 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
         "held_out": bool(task.get("held_out")),
         "passed": passed, "checks": checks,
         # 模型调用出错（连不上、限流、Key 不对）：说明不了远黛的能力，单独统计
-        "model_error": status != COMPLETED and (error or "").startswith(MODEL_ERROR_PREFIX), "answer": (answer or "")[:1500], "status": status,
+        "model_error": status not in ANSWERED and (error or "").startswith(MODEL_ERROR_PREFIX), "answer": (answer or "")[:1500], "status": status,
         "error": (error or "")[:500], "tools": tools, "model_calls": model_calls, "verify_calls": verify_calls,
         "verification": (verification or {}).get("verdict"), "seconds": seconds,
     }

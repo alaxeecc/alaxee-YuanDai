@@ -32,6 +32,7 @@ class Settings:
     max_steps: int = 25
     tool_output_limit: int = 20000
     tool_timeout: int = 120
+    task_time_limit: int = 1800           # 一个任务（每次“继续”重新算）最多做多久（秒）；到时停下并说明做到了哪一步；0 = 不限
     allow_shell: bool = False             # 执行系统命令：默认关闭，需要在 config.yaml 明确开启
     allow_read_outside_root: bool = False # 读取/列出/搜索工作目录以外的文件：默认关闭
     allow_write_outside_root: bool = False
@@ -173,6 +174,7 @@ def load_settings(
         max_steps=int(b.get("max_steps", 25)),
         tool_output_limit=int(b.get("tool_output_limit", 20000)),
         tool_timeout=int(b.get("tool_timeout", 120)),
+        task_time_limit=max(0, int(b.get("task_time_limit", 1800))),
         allow_shell=bool(p.get("allow_shell", False)),
         allow_read_outside_root=bool(p.get("allow_read_outside_root", False)),
         allow_write_outside_root=bool(p.get("allow_write_outside_root", False)),

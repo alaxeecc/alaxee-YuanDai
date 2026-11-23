@@ -564,8 +564,9 @@ function handleEvent(turn, ev) {
     const t = turn.tools[ev.id || ev.name];
     if (t) {
       const failed = /^错误/.test(ev.result_preview || "");
-      t.state.className = "t-state " + (failed ? "err" : "ok");
-      t.state.textContent = (failed ? "✗ 失败" : "✓") + ` ${ev.ms} ms`;
+      const unknown = /^【结果不明】/.test(ev.result_preview || "");
+      t.state.className = "t-state " + (failed ? "err" : unknown ? "warn" : "ok");
+      t.state.textContent = (failed ? "✗ 失败" : unknown ? "? 不确定" : "✓") + ` ${ev.ms} ms`;
       t.d.append(el("pre", "", ev.result_preview || "（无输出）"));
     }
   } else if (ev.type === "model") {
@@ -590,8 +591,8 @@ function handleEvent(turn, ev) {
       const extra = ev.verify_calls ? ` · 检查 ${ev.verify_calls} 次` : "";
       turn.row.append(el("div", "meta", `${ev.seconds} 秒 · 模型调用 ${ev.model_calls} 次 · 工具 ${ev.tool_calls} 次${extra}`));
     }
-    if (!ev.ok && ev.resumable && ev.task_id) {
-      const b = el("button", "primary small resume-btn", "继续这个任务");
+    if (ev.resumable && ev.task_id) {
+      const b = el("button", "primary small resume-btn", ev.status === "partial" ? "把没做好的补上" : "继续这个任务");
       b.addEventListener("click", () => { b.disabled = true; resumeTask(ev.task_id, turn.goal); });
       turn.row.append(b);
     }
@@ -978,6 +979,7 @@ $("#mcp-reload").addEventListener("click", (e) => mcpAction("/api/mcp/reload", {
 // ================================================================ 任务
 const TASK_STATUS = {
   completed: "ok", running: "warn", failed: "neg", stopped: "", paused: "warn", interrupted: "warn",
+  timed_out: "warn", partial: "warn",
 };
 const EVENT_LABELS = {
   "task.started": "开始", "task.resumed": "继续", "task.interrupted": "被中断", "task.completed": "完成",
@@ -986,13 +988,16 @@ const EVENT_LABELS = {
   "tool.unknown_outcome": "结果不明", "verification.finished": "完成检查",
   "plan.updated": "更新计划", "plan.unfinished": "提醒：计划没做完", "loop.hint": "自我提醒",
   "model.escalated": "换成复杂任务的模型", "model.fallback": "换了模型",
+  "task.timed_out": "超时", "task.partial": "部分完成", "task.time_limit": "到了时间上限", "task.resume_note": "继续前的进度说明",
+  "tool.abandoned": "不再等这个工具", "model.abandoned": "不再等模型",
 };
 function fmtTime(t) { return t ? new Date(t * 1000).toLocaleString("zh-CN", { hour12: false }) : ""; }
 
 function eventText(e) {
   const d = e.data || {};
   if (e.type === "tool.called") return `${TOOL_LABELS[d.name] || d.name} ${briefArgs(d.arguments || {})}`;
-  if (e.type === "tool.finished") return `${d.ok ? "✓" : "✗"} ${(d.result_preview || "").slice(0, 160)}`;
+  if (e.type === "tool.finished") return `${d.ok ? "✓" : d.unknown ? "?" : "✗"} ${(d.result_preview || "").slice(0, 160)}`;
+  if (e.type === "tool.abandoned" || e.type === "model.abandoned") return `${d.name || ""} ${d.why === "stopped" ? "你点了停止" : "太久没有结果"}（${d.after_s} 秒）`;
   if (e.type === "model.responded") return d.tool_calls && d.tool_calls.length ? "要调用：" + d.tool_calls.join("、") : (d.content || "").slice(0, 160);
   if (e.type === "verification.finished") return `${(VERDICT[d.verdict] || VERDICT.unsure)[0]} ${d.reason || ""}`;
   if (e.type === "task.started") return d.goal || "";
@@ -1026,7 +1031,11 @@ async function loadTasks() {
     meta.append(el("span", "", fmtTime(t.created)));
     meta.append(el("span", "", `模型 ${t.model_calls} 次 · 工具 ${t.tool_calls} 次` + (t.runs > 1 ? ` · 做了 ${t.runs} 次` : "")));
     body.append(meta);
-    if (t.error && t.status !== "completed") body.append(el("div", "hint err", t.error));
+    if (t.error && t.status !== "completed" && t.status !== "partial") {
+      const err = el("div", "hint err task-error");
+      err.innerHTML = renderMarkdown(t.error);
+      body.append(err);
+    }
     const detail = el("details", "task-events");
     detail.append(el("summary", "", "查看过程"));
     detail.addEventListener("toggle", async () => {

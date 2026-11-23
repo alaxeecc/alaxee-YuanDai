@@ -7,6 +7,7 @@ P1 形态：单主 Agent Loop + 工具调用 + 运行预算 + 记忆注入。
 from __future__ import annotations
 
 import json
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -18,11 +19,12 @@ from .memory import (LESSON, FileMemoryService, Memory, MemoryService, format_me
 from .memory_tools import register_memory_tools
 from .models import LLM, explain_error, to_wire_message
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
+from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
-from .tasks import (COMPLETED, FAILED, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TaskRun, TaskStore,
-                    new_task_id)
+from .tasks import (ANSWERED, COMPLETED, FAILED, PARTIAL, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TIMED_OUT, TaskRun,
+                    TaskStore, new_task_id)
 from .tools import ToolRegistry
-from .verify import FAIL, UNKNOWN_OUTCOME, verify
+from .verify import FAIL, UNKNOWN_OUTCOME, UNSURE, VERDICT_TEXT, verify
 
 SYSTEM_PROMPT = """你是「远黛（Yuandai）」，用户的专属个人 AI 智能体。
 
@@ -96,13 +98,46 @@ class RunResult:
     ok: bool = True
     error: str = ""
     task_id: str = ""
-    status: str = ""                 # tasks.COMPLETED / FAILED / STOPPED / PAUSED
+    status: str = ""                 # tasks.COMPLETED / PARTIAL / FAILED / STOPPED / PAUSED / TIMED_OUT
+    progress: dict | None = None     # 没做完时：做到了哪一步（progress.collect）
     verification: dict | None = None
     verify_calls: int = 0            # 检查员用掉的模型调用次数（不计入 model_calls）
     gesture: str = ""                # 她给这句回答配的动作（屏幕小世界用，见 gestures.py）
 
 
 MODEL_ERROR_PREFIX = "模型调用失败："
+
+# 一次模型调用最多等多久：max(下限, 设置里的单次超时 × 2 + 60)。模型接口自己会重试，这是重试也卡住时的最后一道
+MODEL_DEADLINE_FLOOR = 180
+POLL = 0.2   # 等模型、等工具时，每隔多久看一次用户有没有点停止
+
+
+def wait_for(fn: Callable[[], Any], seconds: float, stopped: Callable[[], bool]) -> tuple[str, Any]:
+    """在后台线程里做 fn，同时盯着“停止”和时限。返回 ("ok", 结果) / ("stopped", None) / ("timeout", None)。
+
+    超时或停止时不再等它（Python 线程没法强行结束，它做完的结果会被丢掉）。fn 抛出的异常原样抛出。
+    """
+    box: dict = {}
+    done = threading.Event()
+
+    def work() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as e:  # noqa: BLE001 — 交给调用方处理
+            box["error"] = e
+        finally:
+            done.set()
+
+    threading.Thread(target=work, daemon=True, name="yuandai-step").start()
+    end = time.monotonic() + seconds
+    while not done.wait(POLL):
+        if stopped():
+            return "stopped", None
+        if time.monotonic() >= end:
+            return "timeout", None
+    if "error" in box:
+        raise box["error"]
+    return "ok", box.get("value")
 
 REPAIR_PROMPT = """【独立检查发现问题】
 检查员对照你的工具记录和最终回答，认为任务还没有真正完成：
@@ -266,6 +301,7 @@ class Agent:
         只读的直接重做；可能有副作用的不重做，告诉模型“结果不明，先检查再决定”。
         """
         emit = on_step or (lambda _s: None)
+        stopped = should_stop or (lambda: False)
         meta = self.tasks.meta(task_id)
         if meta is None:
             raise KeyError(f"找不到任务 {task_id}")
@@ -304,7 +340,7 @@ class Agent:
                     args = {}
                 self._exec_tool(run, messages, {"id": tc.get("id", ""), "name": name,
                                                 "arguments": args if isinstance(args, dict) else {}},
-                                emit, result)
+                                emit, result, stopped)
             else:
                 content = (f"{UNKNOWN_OUTCOME} 远黛执行这一步（{name}）时被中断，不知道它有没有生效。"
                            "不要直接重做：先用只读的方式检查当前状态（例如读文件、列目录），再决定是否需要重做。")
@@ -313,11 +349,41 @@ class Agent:
                 emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
                                                 "result_preview": content, "ms": 0}))
                 run.checkpoint(messages)
-        return self._run(run, messages, meta.get("goal", ""), emit, should_stop or (lambda: False), result)
+
+        # 告诉模型做到哪一步了，只做剩下的（部分完成：只补检查员指出的问题）
+        if previous == PARTIAL:
+            v = meta.get("verification") or {}
+            note = partial_note(list(v.get("problems") or []), str(v.get("reason") or ""))
+        else:
+            p = self._progress(messages)
+            note = resume_note(p) if has_progress(p) and (p["done"] or p["failed"] or p["unknown"]
+                                                           or p["steps_done"]) else ""
+        if note:
+            if messages[-1].get("role") == "user":     # 有的接口不接受两条挨着的用户消息
+                messages[-1] = {**messages[-1], "content": f"{messages[-1].get('content') or ''}\n\n{note}"}
+            else:
+                messages.append({"role": "user", "content": note})
+            run.event("task.resume_note", previous_status=previous, note=note[:2000])
+            run.checkpoint(messages)
+        history_goal = "（接着把上次没做好的部分补上）" if previous == PARTIAL else None
+        return self._run(run, messages, meta.get("goal", ""), emit, stopped, result, history_goal=history_goal)
 
     # ---------- 循环 ----------
 
-    def _exec_tool(self, run: TaskRun, messages: list[dict], tc: dict, emit, result: RunResult) -> None:
+    def _progress(self, messages: list[dict]) -> dict:
+        return collect_progress(messages, self._plan.to_dict() if self.planning else None,
+                                self.tools.is_read_only, self.tools.is_bookkeeping)
+
+    def _abandoned_result(self, name: str, how: str, limit: float) -> str:
+        why = ("用户点了停止，这一步还没做完就停下了" if how == "stopped"
+               else f"超过 {int(limit)} 秒没有结果，远黛没有再等它")
+        if self.tools.is_read_only(name):
+            return f"错误：工具 {name} {why}（只读操作，没有改动任何东西）。可以换个办法，或稍后再试。"
+        return (f"{UNKNOWN_OUTCOME} 工具 {name} {why}，不知道它有没有生效。"
+                "不要直接重做：先用只读的方式检查当前状态（例如读文件、列目录），再决定是否需要重做。")
+
+    def _exec_tool(self, run: TaskRun, messages: list[dict], tc: dict, emit, result: RunResult,
+                   stopped: Callable[[], bool] = lambda: False) -> None:
         name, args = tc["name"], tc.get("arguments", {})
         result.tool_calls += 1
         emit(StepRecord("tool_call", {"name": name, "id": tc.get("id", ""), "arguments": args}))
@@ -328,8 +394,18 @@ class Agent:
         if tc.get("arguments_error"):
             # 参数解析失败：不执行工具，把错误告诉模型，让它重新给出参数
             tool_result = f"错误：工具 {name} 的{tc['arguments_error']}。请重新发起调用，参数必须是合法的 JSON 对象。"
+        elif name == PLAN_TOOL or self.tools.is_bookkeeping(name):
+            tool_result = self.tools.call(name, args)       # 只改远黛自己的记录，很快，不用另开线程
         else:
-            tool_result = self.tools.call(name, args)
+            # 在后台线程里做：卡住了不会一直等，用户点停止也能马上停下
+            limit = self.tools.deadline(name, args)
+            how, value = wait_for(lambda: self.tools.call(name, args), limit, stopped)
+            if how == "ok":
+                tool_result = value if isinstance(value, str) else str(value or "")
+            else:
+                tool_result = self._abandoned_result(name, how, limit)
+                run.event("tool.abandoned", name=name, call_id=tc.get("id", ""), why=how,
+                          after_s=round(time.time() - t0, 1))
         ms = int((time.time() - t0) * 1000)
         if self.planning:
             hint = self._watch.after_tool(name, args, tool_result)
@@ -343,7 +419,9 @@ class Agent:
             run.update(plan=plan)
             emit(StepRecord("plan", plan))
             self._escalate(run, emit, "这件事要分几步做")
-        run.event("tool.finished", name=name, call_id=tc.get("id", ""), ok=not tool_result.startswith("错误"),
+        unknown = tool_result.startswith(UNKNOWN_OUTCOME)
+        run.event("tool.finished", name=name, call_id=tc.get("id", ""),
+                  ok=not tool_result.startswith("错误") and not unknown, unknown=unknown,
                   result_preview=tool_result[:1000], result_chars=len(tool_result), ms=ms)
         run.checkpoint(messages)
         emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
@@ -379,13 +457,28 @@ class Agent:
                     return True
         return False
 
+    def model_deadline(self) -> float:
+        return float(max(MODEL_DEADLINE_FLOOR, int(self.settings.timeout) * 2 + 60))
+
+    def _ask_model(self, llm, messages: list[dict], stopped) -> tuple[str, Any]:
+        tools = self.tools.schemas()
+        return wait_for(lambda: llm.chat(messages, tools), self.model_deadline(), stopped)
+
     def _run(self, run: TaskRun, messages: list[dict], goal: str, emit, stopped,
-             result: RunResult | None = None) -> RunResult:
+             result: RunResult | None = None, history_goal: str | None = None) -> RunResult:
         result = result or RunResult(answer="", task_id=run.task_id)
         repairs_left = self.settings.repair_rounds
         status = ""
         steps = 0
+        started = time.monotonic()
+        limit = int(getattr(self.settings, "task_time_limit", 0) or 0)
         while True:
+            if limit and time.monotonic() - started >= limit:
+                status = TIMED_OUT
+                result.error = (f"这个任务做了 {_minutes(limit)} 还没做完，先停在这里（时间上限）。"
+                                "可以点“继续”接着做。")
+                run.event("task.time_limit", seconds=limit)
+                break
             if steps >= self.settings.max_steps:
                 status = PAUSED
                 result.error = f"达到最大步数 {self.settings.max_steps}，任务还没做完。可以点“继续”接着做。"
@@ -397,8 +490,19 @@ class Agent:
             t0 = time.time()
             llm = self._current_llm()
             try:
-                resp = llm.chat(messages, self.tools.schemas())
+                how, resp = self._ask_model(llm, messages, stopped)
                 self._model_notice(llm, run, emit)
+                if how == "stopped":
+                    status = STOPPED
+                    result.error = "已按你的要求停止。需要的话可以点“继续”接着做。"
+                    run.event("model.abandoned", why="stopped", after_s=round(time.time() - t0, 1))
+                    break
+                if how == "timeout":
+                    status = TIMED_OUT
+                    result.error = (f"模型（{label_of(llm)}）{_minutes(self.model_deadline())}没有回应，"
+                                    "可能是网络或模型服务卡住了，先停在这里。可以稍后点“继续”接着做，或换一个模型。")
+                    run.event("model.abandoned", why="timeout", after_s=round(time.time() - t0, 1))
+                    break
             except Exception as e:
                 status = FAILED
                 result.error = MODEL_ERROR_PREFIX + explain_error(f"{type(e).__name__}: {e}")
@@ -420,7 +524,7 @@ class Agent:
                 if content:
                     emit(StepRecord("thought", {"content": content}))
                 for tc in tool_calls:
-                    self._exec_tool(run, messages, tc, emit, result)
+                    self._exec_tool(run, messages, tc, emit, result, stopped)
                 hint = self._watch.budget_hint(steps, self.settings.max_steps) if self.planning else ""
                 if hint and messages[-1].get("role") == "tool":
                     messages[-1]["content"] += "\n\n" + hint
@@ -446,9 +550,15 @@ class Agent:
             if self._used_real_tools(messages):
                 emit(StepRecord("verifying", {}))
                 checker = self.verify_llm or self._current_llm()
-                v = verify(checker, goal, messages, answer, self.settings.working_dir,
-                           read_only=self.tools.is_read_only, use_model=self.settings.verify != "off",
-                           requirements=self._plan.requirements if self.planning else None)
+                how, v = wait_for(lambda: verify(checker, goal, messages, answer, self.settings.working_dir,
+                                                 read_only=self.tools.is_read_only,
+                                                 use_model=self.settings.verify != "off",
+                                                 requirements=self._plan.requirements if self.planning else None),
+                                  self.model_deadline(), stopped)
+                if how != "ok":       # 检查被停止或卡住：回答照样给，标明没检查完
+                    why = "你点了停止" if how == "stopped" else f"{_minutes(self.model_deadline())}没有结果"
+                    v = {"verdict": UNSURE, "verdict_text": VERDICT_TEXT[UNSURE], "reason": f"检查没做完（{why}）",
+                         "problems": [], "checks": [], "by_model": False, "model_calls": 0}
                 result.verify_calls += v.pop("model_calls", 0)
                 self._model_notice(checker, run, emit)
                 result.verification = v
@@ -466,28 +576,33 @@ class Agent:
                     run.checkpoint(messages)
                     continue
                 emit(StepRecord("verify", {**v, "repairing": False}))
-            status = COMPLETED
+            # 修正过（或不能再修正）检查员仍认为有没做好的：如实标为“部分完成”，可以继续补
+            status = PARTIAL if (result.verification or {}).get("verdict") == FAIL else COMPLETED
             result.answer = answer
-            self._history.append({"role": "user", "content": goal})
+            self._history.append({"role": "user", "content": history_goal or goal})
             self._history.append({"role": "assistant", "content": answer})
             emit(StepRecord("answer", {"content": answer}))
             break
 
         result.status = status
-        if status != COMPLETED:
+        if status not in ANSWERED:
+            # 没做完：按任务记录说清楚做到了哪一步（不靠模型，模型可能正是出问题的那一方）
+            result.progress = self._progress(messages)
+            result.error = result.error + "\n\n" + progress_report(result.progress)
             result.ok = False
             result.answer = result.error
             emit(StepRecord("error", {"error": result.error, "task_id": run.task_id,
-                                      "resumable": status in RESUMABLE}))
-        run.event(f"task.{status}", answer=result.answer[:2000], error=result.error[:1000],
-                  model_calls=result.model_calls, tool_calls=result.tool_calls)
+                                      "resumable": status in RESUMABLE, "progress": result.progress}))
+        run.event(f"task.{status}", answer=result.answer[:2000], error=result.error[:2000],
+                  model_calls=result.model_calls, tool_calls=result.tool_calls, progress=result.progress)
         v = result.verification
         run.update(
             status=status,
             model_calls=int(run.meta.get("model_calls", 0)) + result.model_calls + result.verify_calls,
             tool_calls=int(run.meta.get("tool_calls", 0)) + result.tool_calls,
             answer=result.answer[:2000],
-            error=result.error[:1000],
+            error=result.error[:2000],
+            progress=result.progress,
             verification=({"verdict": v["verdict"], "verdict_text": v["verdict_text"], "reason": v["reason"],
                            "problems": v["problems"]} if v else run.meta.get("verification")),
         )
@@ -516,6 +631,11 @@ class Agent:
                 f.write(json.dumps({"t": time.time(), "user": user_input, "assistant": answer}, ensure_ascii=False) + "\n")
         except OSError:
             pass
+
+
+def _minutes(seconds: float) -> str:
+    s = int(seconds)
+    return f"{s // 60} 分钟" if s >= 120 and s % 60 == 0 else (f"{s / 60:.1f} 分钟" if s >= 120 else f"{s} 秒")
 
 
 def plain_context(history: list[dict]) -> list[dict]:

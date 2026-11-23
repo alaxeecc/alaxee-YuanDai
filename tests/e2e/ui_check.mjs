@@ -292,14 +292,19 @@ async function run(viewport, label, full) {
       expect(last.includes("检查 2 次"), "统计里没有检查次数");
     });
 
-    await step("对话：停止后点“继续这个任务”", async () => {
+    await step("对话：模型还在想时点停止 → 马上停、说明做到哪一步，再点“继续这个任务”", async () => {
       await page.type("#input", "慢任务");
       await page.click("#send");
       await waitFor(() => visible("#stop"), 3000, "没有出现停止按钮");
       await sleep(400);
-      await page.click("#stop");
+      const tStop = Date.now();
+      await page.click("#stop");   // 假模型这时还在“想”（要 2 秒）：应当马上停下，不等它想完
       await waitFor(() => visible(".msg.assistant:last-child .resume-btn"), 15000, "停止后没有“继续这个任务”按钮");
-      expect((await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText)).includes("已按你的要求停止"), "没有停止的说明");
+      const stopMs = Date.now() - tStop;
+      expect(stopMs < 1300, `点停止后 ${stopMs} 毫秒才停下（应当马上停）`);
+      const stoppedText = await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText);
+      expect(stoppedText.includes("已按你的要求停止"), "没有停止的说明");
+      expect(stoppedText.includes("做到哪一步了") && stoppedText.includes("还没有动手"), "停止后没有说明做到了哪一步：" + stoppedText.slice(0, 200));
       await page.click(".msg.assistant:last-child .resume-btn");
       await waitFor(async () => (await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText)).includes("✓ 已检查：通过"), 15000, "继续后没有完成");
       const lastTurn = await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText);
@@ -307,15 +312,37 @@ async function run(viewport, label, full) {
       expect((await page.$$eval(".msg.user", (xs) => xs[xs.length - 1].innerText)).includes("继续任务：慢任务"), "没有显示“继续任务：慢任务”");
     });
 
+    await step("对话：修正后仍没做好 → 标为部分完成，点“把没做好的补上”", async () => {
+      await page.type("#input", "修不好的读文件任务");
+      await page.click("#send");
+      await waitFor(() => visible(".msg.assistant:last-child .resume-btn"), 15000, "部分完成后没有“把没做好的补上”按钮");
+      const last = await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText);
+      expect(last.includes("初稿：还是只写了一半"), "部分完成时没有给出回答：" + last.slice(0, 200));
+      expect(last.includes("检查发现问题：初稿不完整"), "没有显示还没做好的地方：" + last.slice(0, 200));
+      expect((await text(".msg.assistant:last-child .resume-btn")) === "把没做好的补上", "按钮文字不对");
+      await page.click(".msg.assistant:last-child .resume-btn");
+      await waitFor(async () => (await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText)).includes("补好了：这次是完整的回答"), 15000, "补完后没有完整回答");
+      const done = await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText);
+      expect(done.includes("✓ 已检查：通过"), "补完后没有检查通过：" + done.slice(0, 200));
+      expect(!(await visible(".msg.assistant:last-child .resume-btn")), "补完后还显示继续按钮");
+    });
+
     await step("任务页：列表、过程记录", async () => {
       await nav("tasks");
       await waitFor(async () => (await page.$$("#task-list .memory")).length >= 5, 5000, "任务列表没有内容");
       const first = await page.$eval("#task-list .memory", (e) => e.innerText);
-      expect(first.includes("慢任务") && first.includes("已完成") && first.includes("做了 2 次"), "最新任务的状态不对：" + first.slice(0, 200));
+      expect(first.includes("修不好") && first.includes("已完成") && first.includes("做了 2 次"), "最新任务的状态不对：" + first.slice(0, 200));
+      const second = await page.$eval("#task-list .memory:nth-child(2)", (e) => e.innerText);
+      expect(second.includes("慢任务") && second.includes("已完成") && second.includes("做了 2 次"), "慢任务的状态不对：" + second.slice(0, 200));
       await page.click("#task-list .memory .task-events summary");
       await waitFor(async () => (await text("#task-list .memory .event-list")).includes("继续"), 5000, "过程记录里没有“继续”");
       const ev = await text("#task-list .memory .event-list");
-      expect(ev.includes("停止") && ev.includes("调用工具") && ev.includes("完成检查"), "过程记录不完整：" + ev.slice(0, 200));
+      expect(ev.includes("部分完成") && ev.includes("继续前的进度说明") && ev.includes("调用工具") && ev.includes("完成检查"),
+        "过程记录不完整：" + ev.slice(0, 300));
+      await page.click("#task-list .memory:nth-child(2) .task-events summary");
+      await waitFor(async () => (await text("#task-list .memory:nth-child(2) .event-list")).includes("不再等模型"), 5000, "慢任务的过程记录里没有“不再等模型”");
+      const ev2 = await text("#task-list .memory:nth-child(2) .event-list");
+      expect(ev2.includes("停止") && ev2.includes("你点了停止"), "慢任务过程记录不完整：" + ev2.slice(0, 300));
     });
 
     await step("任务页：能力评估跑完并显示结果", async () => {

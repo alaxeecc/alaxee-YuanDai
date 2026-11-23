@@ -118,6 +118,9 @@ main { flex: 1; min-width: 0; position: relative; }
 .tool .t-state { color: var(--muted); font-size: 12px; flex-shrink: 0; }
 .tool .t-state.ok { color: var(--ok); }
 .tool .t-state.err { color: var(--danger); }
+.tool .t-state.warn { color: var(--warn, #b7791f); }
+.task-error p, .task-error ul { margin: 4px 0; }
+.task-error ul { padding-left: 18px; }
 .tool pre { margin: 0; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--code); max-height: 260px; overflow: auto; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; }
 .spinner { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; display: inline-block; }
 @keyframes spin { to { transform: rotate(360deg); } }

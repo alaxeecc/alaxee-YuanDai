@@ -28,6 +28,12 @@ class Tool:
     read_only: bool = False
     # 记账类工具（记住/纠正记忆）：不改变用户的文件或外部世界，不需要“检查员”复核完成情况
     bookkeeping: bool = False
+    # 最多等多少秒（不含 TOOL_GRACE）；None = 设置里的 tool_timeout
+    timeout: int | None = None
+
+
+# 工具自己的超时之外再多等几秒，让工具有机会自己报告“超时”；超过就不再等它（见 Agent._exec_tool）
+TOOL_GRACE = 15
 
 
 class ToolRegistry:
@@ -189,6 +195,17 @@ class ToolRegistry:
     def is_read_only(self, name: str) -> bool:
         tool = self.all_tools().get(name)
         return bool(tool and tool.read_only)
+
+    def deadline(self, name: str, arguments: dict) -> float:
+        """这次调用最多等多少秒。run_command 按它自己的 timeout 参数（最长 600 秒）。"""
+        tool = self.all_tools().get(name)
+        base = tool.timeout if tool is not None and tool.timeout else self.settings.tool_timeout
+        if name == "run_command":
+            try:
+                base = min(int((arguments or {}).get("timeout") or self.settings.tool_timeout), 600)
+            except (TypeError, ValueError):
+                base = self.settings.tool_timeout
+        return float(base) + TOOL_GRACE
 
     def call(self, name: str, arguments: dict) -> str:
         tools = self.all_tools()

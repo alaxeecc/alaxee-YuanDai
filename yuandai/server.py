@@ -658,6 +658,7 @@ def _done_event(result, t0: float) -> dict:
             "verify_calls": result.verify_calls, "task_id": result.task_id,
             "status": result.status, "resumable": result.status in RESUMABLE,
             "verification": result.verification, "gesture": getattr(result, "gesture", ""),
+            "progress": getattr(result, "progress", None),
             "seconds": round(time.time() - t0, 1)}
 
 

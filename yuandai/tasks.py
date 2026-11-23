@@ -27,13 +27,17 @@ FAILED = "failed"          # 模型调用出错等
 STOPPED = "stopped"        # 用户点了停止
 PAUSED = "paused"          # 步数用完
 INTERRUPTED = "interrupted"  # 远黛被关闭/崩溃时任务还在进行
+TIMED_OUT = "timed_out"      # 整个任务超过时间上限，或模型太久没有回应
+PARTIAL = "partial"          # 给出了回答，但检查员修正之后仍认为有没做好的地方
 
-# 这些状态可以“继续”
-RESUMABLE = {FAILED, STOPPED, PAUSED, INTERRUPTED}
+# 这些状态可以“继续”（PARTIAL 继续 = 只补检查员指出没做好的部分）
+RESUMABLE = {FAILED, STOPPED, PAUSED, INTERRUPTED, TIMED_OUT, PARTIAL}
+# 这些状态算“给出了回答”
+ANSWERED = {COMPLETED, PARTIAL}
 
 STATUS_TEXT = {
     RUNNING: "进行中", COMPLETED: "已完成", FAILED: "出错", STOPPED: "已停止",
-    PAUSED: "步数用完", INTERRUPTED: "被中断",
+    PAUSED: "步数用完", INTERRUPTED: "被中断", TIMED_OUT: "超时", PARTIAL: "部分完成",
 }
 
 _SECRET_KEY = re.compile(r"(api[_-]?key|token|secret|password|passwd|authorization|cookie)", re.I)
@@ -249,5 +253,6 @@ def summarize(meta: dict) -> dict:
         "runs": meta.get("runs", 1),
         "verification": v,
         "answer": _clip(meta.get("answer", ""), 300),
+        "progress": meta.get("progress") or None,      # 没做完时做到了哪一步（progress.collect）
         "error": meta.get("error", ""),
     }

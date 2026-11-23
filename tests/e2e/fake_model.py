@@ -11,7 +11,8 @@ python tests/e2e/fake_model.py <端口>
   - 回答末尾写着是哪个模型做的（用来测“按任务选模型”：多步骤任务换成复杂任务的模型）
   - 刚收到工具结果 → 回复“工具结果：…”（任务里有“要修正”时先回复一份“初稿”）
   - 检查员（完成检查）→ 回答里有“初稿”判为发现问题，否则通过
-  - “【独立检查发现问题】” → 回复修正后的回答
+  - “【独立检查发现问题】” → 回复修正后的回答（任务里有“修不好”时仍是初稿 → 部分完成）
+  - “【继续】用户让你把上次没做好的部分补上” → 回复补好的完整回答
   - 她自己过日子的提示（“（这条不是用户发的…”且要求回答 JSON）→ 接下来做一件 1 分钟的事；
     只在她刚“凑近了说”过、之后还没主动说过时，记下一个想跟你说的念头（让界面自检能等到她主动说话）
   - 主动找你说话的提示（“（这条不是用户发的…”）→ 带【动作：挥手】的一句
@@ -115,7 +116,10 @@ class Handler(BaseHTTPRequestHandler):
                 verdict = {"verdict": "pass", "reason": "回答和工具结果一致", "problems": []}
             msg = {"role": "assistant", "content": json.dumps(verdict, ensure_ascii=False)}
         elif last["role"] == "user" and text.startswith("【独立检查发现问题】"):
-            msg = {"role": "assistant", "content": "修正后的完整回答"}
+            # 任务里有“修不好”：修正后还是不完整 → 部分完成
+            msg = {"role": "assistant", "content": "初稿：还是只写了一半" if "修不好" in goal else "修正后的完整回答"}
+        elif last["role"] == "user" and text.startswith("【继续】用户让你把上次没做好的部分补上"):
+            msg = {"role": "assistant", "content": "补好了：这次是完整的回答"}
         elif "分步任务" in goal and msgs[0]["role"] == "system" and "update_plan" in msgs[0]["content"]:
             # 多步骤任务：先列计划 → 读文件 → 按读到的更新计划 → 回答（证明计划说明送到了模型、计划显示在页面上）
             after = msgs[max(i for i, m in enumerate(msgs) if m["role"] == "user" and m.get("content") == goal) + 1:]
@@ -133,7 +137,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 msg = {"role": "assistant", "content": f"分步任务完成：hello.txt 里写着问候语。（{body.get('model')} 做的）"}
         elif last["role"] == "tool":
-            msg = {"role": "assistant", "content": ("初稿：只写了一半" if "要修正" in goal else "工具结果：" + text[:200])}
+            msg = {"role": "assistant", "content": ("初稿：只写了一半" if ("要修正" in goal or "修不好" in goal)
+                                                    else "工具结果：" + text[:200])}
         elif "连接测试" in text:
             msg = {"role": "assistant", "content": "你好"}
         elif "慢任务" in text:
