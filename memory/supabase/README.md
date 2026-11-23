@@ -15,7 +15,7 @@
   `tests/test_pi_cloud.py` 和网页自检会自动启动它。
 - 2026-11-23 在云端以临时用户（事务回滚）冒烟测试全部接口 9 项通过；Auth 的 Site URL 改为
   `http://127.0.0.1:8765/pi/confirmed`、Redirect URLs 加了 `http://127.0.0.1:8765/**` 和 `http://localhost:8765/**`（确认邮件跳回远黛）。
-- 未验证：远黛经网络调用真实云端；Supabase 健康检查显示 REST（Data API）不健康、暴露 schema 为空，可能要在网页上打开 Data API。
+- 2026-11-23 用户实测：起初 Data API 没打开（PGRST002 schema cache，暴露 schema 为空），用户在网页打开后 REST 健康、暴露 `public`；远黛登录后自动同步，9 条记忆、11 个任务（51 条事件，无缺口）已在云端。
 
 ## 规则（数据库里强制，不靠调用方自觉）
 
