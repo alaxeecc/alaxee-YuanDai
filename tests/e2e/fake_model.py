@@ -8,6 +8,7 @@ python tests/e2e/fake_model.py <端口>
   - 消息里有“读文件” → 调用 read_file 读 hello.txt
   - 消息里有“加法” → 调用 MCP 工具 demo__add(2, 3)
   - 消息里有“慢任务” → 等 2 秒再调用 read_file（用来测试“停止”和“继续”）
+  - 回答末尾写着是哪个模型做的（用来测“按任务选模型”：多步骤任务换成复杂任务的模型）
   - 刚收到工具结果 → 回复“工具结果：…”（任务里有“要修正”时先回复一份“初稿”）
   - 检查员（完成检查）→ 回答里有“初稿”判为发现问题，否则通过
   - “【独立检查发现问题】” → 回复修正后的回答
@@ -130,7 +131,7 @@ class Handler(BaseHTTPRequestHandler):
                                                            {"text": "回答", "status": "done"}],
                                                  "reason": "已经读到文件内容"})
             else:
-                msg = {"role": "assistant", "content": "分步任务完成：hello.txt 里写着问候语。"}
+                msg = {"role": "assistant", "content": f"分步任务完成：hello.txt 里写着问候语。（{body.get('model')} 做的）"}
         elif last["role"] == "tool":
             msg = {"role": "assistant", "content": ("初稿：只写了一半" if "要修正" in goal else "工具结果：" + text[:200])}
         elif "连接测试" in text:

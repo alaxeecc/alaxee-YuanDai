@@ -1,0 +1,144 @@
+"""按任务选模型：日常对话、复杂任务、后台的事各用一个模型，出错时自动换下一个。
+
+- 日常对话：设置页最上面选的模型（原来的那个）。和你聊天、简单的事都用它。
+- 复杂任务：她判断这是多步骤任务（开始列计划，update_plan），或者检查员说做得不对时，
+  这个任务剩下的部分换成它（agent.py 的 _escalate）。检查员也用它（用户选的“用强模型检查”）。
+- 后台的事：她自己过日子（life.py）、整理记忆（memory_keeper.py）。这些晚几分钟也没关系，适合放免费模型。
+- 出错自动换：选的模型连不上、限流（重试完仍然 429）、服务出错，就换下一个能用的，并告诉界面换成了哪个。
+  顺序：日常 → 复杂 → 后台；复杂 → 日常 → 后台；后台 → 日常（后台的事不换到贵的复杂任务模型）。
+
+设置存在 data/settings.local.yaml 的 routing 一节：{strong: {provider, model}, background: {...}, verifier}。
+服务和 Key 用“模型服务”里已有的那一套（同一家服务只填一次 Key）。没设置的那一栏就用日常对话的模型。
+"""
+from __future__ import annotations
+
+import dataclasses
+from typing import Any
+
+from .providers import get_provider
+
+ROLES = {"strong": "复杂任务", "background": "后台的事"}
+VERIFIERS = ("strong", "main")
+
+
+def resolve(local: dict | None, env: dict[str, str], customs: list[dict] | None = None) -> dict:
+    """settings.local.yaml 的 routing → {strong: {...}, background: {...}, verifier}。每栏 enabled=False 时用日常模型。"""
+    raw = (local or {}).get("routing") if isinstance((local or {}).get("routing"), dict) else {}
+    out: dict[str, Any] = {}
+    for role in ROLES:
+        r = raw.get(role) if isinstance(raw.get(role), dict) else {}
+        pid, model = str(r.get("provider") or "").strip(), str(r.get("model") or "").strip()
+        entry = {"provider": pid, "model": model, "enabled": False, "problem": "", "name": "", "base_url": "",
+                 "api_key": "", "key_env": ""}
+        if not pid or pid == "off":
+            entry["problem"] = "没有设置，用日常对话的模型"
+        else:
+            p = get_provider(pid, customs or [])
+            if p is None:
+                entry["problem"] = "这个服务已经被删除了，请重新选"
+            else:
+                key = (env.get(p["key_env"], "") or "").strip() if p.get("key_env") else ""
+                entry.update(name=p["name"], base_url=str(p["base_url"]).rstrip("/"), api_key=key,
+                             key_env=p.get("key_env", ""))
+                if not model:
+                    entry["problem"] = "还没选模型"
+                elif p.get("needs_key") and not key:
+                    entry["problem"] = f"还没有填「{p['name']}」的 Key"
+                else:
+                    entry["enabled"] = True
+        out[role] = entry
+    v = str(raw.get("verifier") or "strong")
+    out["verifier"] = v if v in VERIFIERS else "strong"
+    return out
+
+
+def settings_for(base, route: dict):
+    """日常设置的一份拷贝，换成这一栏的地址、模型和 Key。"""
+    return dataclasses.replace(base, base_url=route["base_url"], model=route["model"], api_key=route["api_key"])
+
+
+def label_of(llm) -> str:
+    return getattr(llm, "label", "") or getattr(getattr(llm, "settings", None), "model", "") or "模型"
+
+
+def _brief(e: Exception) -> str:
+    text = f"{type(e).__name__}: {e}"
+    for key, word in (("429", "限流"), ("RateLimit", "限流"), ("ConnectError", "连不上"), ("Timeout", "超时"),
+                      ("401", "Key 不对"), ("403", "没有权限"), ("50", "服务出错")):
+        if key in text:
+            return word
+    return "出错"
+
+
+class RoutedLLM:
+    """按顺序试几个模型：第一个用不了就换下一个。notice 里记着这次换了什么（界面显示一次后清掉）。"""
+
+    def __init__(self, chain: list[tuple[str, Any]]):
+        seen, uniq = set(), []
+        for label, client in chain:
+            key = (getattr(getattr(client, "settings", None), "base_url", id(client)),
+                   getattr(getattr(client, "settings", None), "model", label))
+            if client is not None and key not in seen:
+                seen.add(key)
+                uniq.append((label, client))
+        self.chain = uniq
+        self.notice = ""
+        self.used = uniq[0][0] if uniq else ""
+
+    @property
+    def label(self) -> str:
+        return self.chain[0][0] if self.chain else ""
+
+    @property
+    def settings(self):
+        return getattr(self.chain[0][1], "settings", None) if self.chain else None
+
+    @property
+    def on_wait(self):
+        return getattr(self.chain[0][1], "on_wait", None) if self.chain else None
+
+    @on_wait.setter
+    def on_wait(self, fn) -> None:
+        for _, c in self.chain:
+            if hasattr(c, "on_wait"):
+                c.on_wait = fn
+
+    def take_notice(self) -> str:
+        n, self.notice = self.notice, ""
+        return n
+
+    def chat(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
+        first: Exception | None = None
+        reasons = []
+        for i, (label, client) in enumerate(self.chain):
+            try:
+                resp = client.chat(messages, tools)
+            except Exception as e:  # noqa: BLE001 — 换下一个；都不行再把第一个错误报给用户
+                first = first or e
+                reasons.append(f"{label}（{_brief(e)}）")
+                continue
+            if i > 0:
+                self.notice = f"{'、'.join(reasons)}暂时用不了，这次换成 {label}"
+            self.used = label
+            return resp
+        assert first is not None
+        raise first
+
+
+def build(settings, main_client, client_factory) -> dict:
+    """按设置组装：{"main": 日常（带后备）, "strong": 复杂任务或 None, "background": 后台, "verify": 检查员或 None}。
+
+    client_factory(settings) → 一个模型客户端（测试里换成假的）。"""
+    routes = getattr(settings, "routes", None) or {}
+    main_label = settings.model or "日常模型"
+    clients = {"main": (main_label, main_client)}
+    for role in ROLES:
+        r = routes.get(role) or {}
+        if r.get("enabled"):
+            clients[role] = (r["model"], client_factory(settings_for(settings, r)))
+    has = clients.keys()
+    main = RoutedLLM([clients[k] for k in ("main", "strong", "background") if k in has]) if len(has) > 1 else main_client
+    strong = RoutedLLM([clients[k] for k in ("strong", "main", "background") if k in has]) if "strong" in has else None
+    background = RoutedLLM([clients[k] for k in ("background", "main") if k in has]) if "background" in has else None
+    verify = strong if strong is not None and routes.get("verifier", "strong") == "strong" else None
+    return {"main": main, "strong": strong, "background": background, "verify": verify}

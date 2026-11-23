@@ -21,7 +21,7 @@ def _local(pid: str, name: str, base_url: str) -> dict:
 
 PROVIDERS: list[dict] = [
     {"id": "deepseek", "name": "DeepSeek", "base_url": "https://api.deepseek.com/v1",
-     "key_env": "DEEPSEEK_API_KEY", "needs_key": True, "default_model": "deepseek-chat",
+     "key_env": "DEEPSEEK_API_KEY", "needs_key": True, "default_model": "deepseek-flash",
      "key_url": "https://platform.deepseek.com/api_keys", "group": "cloud"},
     {"id": "gemini", "name": "Google Gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
      "key_env": "GEMINI_API_KEY", "needs_key": True, "default_model": "",

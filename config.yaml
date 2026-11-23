@@ -11,7 +11,7 @@ working_dir: "."          # 远黛能读写文件的工作目录（相对本文�
 
 model:
   base_url: "https://api.deepseek.com/v1"
-  model: "deepseek-chat"
+  model: "deepseek-flash"
   api_key_env: "YUANDAI_API_KEY"     # 从哪个环境变量 / .env 条目读 Key
   timeout: 120
   temperature: 0.7

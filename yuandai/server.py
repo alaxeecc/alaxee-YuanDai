@@ -36,6 +36,7 @@ from . import config as cfg
 from . import evals
 from . import improve as imp
 from . import life
+from . import routing
 from . import voice as vc
 from . import share as sh
 from . import world as wd
@@ -175,6 +176,8 @@ class AppState:
         self.sharing = False
         self.thinking_life = False
         self.mind_every: float | None = self.MIND_EVERY
+        self.client_factory = OpenAICompatibleClient   # 模型客户端（测试里换成假的）
+        self.background: object | None = None          # 后台的事用的模型（routing.py）；None = 用日常模型
         self.mind_stop = threading.Event()
         self.presence: dict[str, dict] = {}       # 开着的远黛页面：{"visible", "since", "seen"}
         self.presence_lock = threading.Lock()
@@ -199,7 +202,7 @@ class AppState:
                 self.keeper.cancel()
             self.keeper = MemoryKeeper(
                 self.memory, settings.chat_log, settings.data_dir / "memory" / "keeper.json",
-                llm_getter=lambda: self.agent.llm, enabled=lambda: self.settings.memory_auto,
+                llm_getter=self.background_llm, enabled=lambda: self.settings.memory_auto,
                 busy=lambda: self.busy, delay=self.keeper_delay)
         if self.extensions is None or self.extensions.data_dir != settings.data_dir:
             # 技能和外部服务与模型无关：换模型、改设置时保留连接，只有数据目录变了才重建
@@ -216,8 +219,12 @@ class AppState:
             self.interrupted = self.tasks.recover()
         self._reload_world(local, settings)
         session_id = self.agent.session_id if self.agent else ""
-        self.agent = Agent(settings, OpenAICompatibleClient(settings), memory=self.memory,
+        # 按任务选模型（routing.py）：日常（带后备）、复杂任务、后台的事、检查员
+        llms = routing.build(settings, self.client_factory(settings), self.client_factory)
+        self.agent = Agent(settings, llms["main"], memory=self.memory,
                            extensions=self.extensions, tasks=self.tasks)
+        self.agent.strong_llm, self.agent.verify_llm = llms["strong"], llms["verify"]
+        self.background = llms["background"]
         if session_id:
             self.agent.session_id = session_id
         self.agent._history.extend(history)
@@ -300,7 +307,7 @@ class AppState:
         try:
             chat = {"last_user_at": self.sharer.last_user_at if self.sharer else None}
             try:
-                resp = self.agent.llm.chat(life.messages(self.agent, w.life_context(), req, chat), None)
+                resp = self.background_llm().chat(life.messages(self.agent, w.life_context(), req, chat), None)
                 res = life.parse(resp.get("content") or "")
                 if res is None:
                     raise ValueError("模型的回答不是要求的 JSON：" + (resp.get("content") or "")[:120])
@@ -369,6 +376,10 @@ class AppState:
             except Exception:  # noqa: BLE001 — 出错不能拖垮别的
                 import traceback
                 traceback.print_exc()
+
+    def background_llm(self):
+        """她自己过日子、整理记忆用的模型：设置了“后台的事”就用它（用不了换日常的），否则用日常模型。"""
+        return self.background if self.background is not None else self.agent.llm
 
     def world_prompt(self) -> str:
         if self.world_hub is None or not getattr(self, "world_enabled", False):
@@ -442,6 +453,18 @@ class SettingsIn(BaseModel):
     working_dir: str = ""
     permissions: Permissions = Permissions()
     verify: bool | None = None  # 完成检查是否请检查员；None 表示不改（兼容旧网页）
+
+
+class RouteIn(BaseModel):
+    provider: str = ""          # 空或 "off" = 不单独设置，用日常对话的模型
+    model: str = ""
+    api_key: str = ""           # 留空表示沿用已保存的 Key
+
+
+class RoutingIn(BaseModel):
+    strong: RouteIn = RouteIn()
+    background: RouteIn = RouteIn()
+    verifier: str = "strong"
 
 
 class ProbeIn(BaseModel):
@@ -822,6 +845,52 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             st.reload()
         return {"ok": True, "warnings": warnings, "state": get_state()}
 
+    def _routing_info() -> dict:
+        s = st.settings
+        routes = s.routes or routing.resolve({}, {}, [])
+        roles = {}
+        for role, name in routing.ROLES.items():
+            r = routes.get(role) or {}
+            roles[role] = {"name": name, "provider": r.get("provider", ""), "model": r.get("model", ""),
+                           "enabled": bool(r.get("enabled")), "problem": r.get("problem", ""),
+                           "provider_name": r.get("name", "")}
+        return {"main": {"model": s.model, "provider": s.provider or guess_provider(s.base_url, st.customs())},
+                "roles": roles, "verifier": routes.get("verifier", "strong")}
+
+    @app.get("/api/routing")
+    def routing_info():
+        return _routing_info()
+
+    @app.post("/api/routing")
+    def routing_save(body: RoutingIn):
+        """保存“按任务选模型”。Key 存进 .env 里这家服务的变量（和“模型服务”里同一个，填一次就行）。"""
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完或先停止再改")
+        if body.verifier not in routing.VERIFIERS:
+            raise HTTPException(400, f"不认识的检查员设置：{body.verifier}")
+        customs = st.customs()
+        entry: dict = {"verifier": body.verifier}
+        for role, name in routing.ROLES.items():
+            r: RouteIn = getattr(body, role)
+            pid = r.provider.strip()
+            if not pid or pid == "off":
+                entry[role] = {"provider": "", "model": ""}
+                continue
+            p = get_provider(pid, customs)
+            if p is None:
+                raise HTTPException(400, f"{name}：不认识的服务 {pid}")
+            if not r.model.strip():
+                raise HTTPException(400, f"{name}：请选择或填写模型名")
+            if r.api_key.strip() and p.get("key_env"):
+                cfg.write_env_value(st.env_path, p["key_env"], r.api_key.strip())
+            entry[role] = {"provider": pid, "model": r.model.strip()}
+        local = cfg.read_local_settings(st.local_path)
+        local["routing"] = entry
+        cfg.write_local_settings(local, st.local_path)
+        with st.lock:
+            st.reload()
+        return {"ok": True, "routing": _routing_info()}
+
     def _probe_key(body: ProbeIn) -> str:
         if body.api_key.strip():
             return body.api_key.strip()
@@ -884,6 +953,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(404, "没有这个自定义接口")
         if st.settings.provider == provider_id:
             raise HTTPException(409, "远黛正在用这个接口，先换到别的服务或模型再删除")
+        for role, name in routing.ROLES.items():
+            if (st.settings.routes.get(role) or {}).get("provider") == provider_id:
+                raise HTTPException(409, f"“按任务选模型”的「{name}」正在用这个接口，先在那里换掉再删除")
         local["custom_providers"] = [{k: c[k] for k in ("id", "name", "base_url", "key_env")}
                                      for c in customs if c["id"] != provider_id]
         local["recent"] = [r for r in (local.get("recent") or []) if isinstance(r, dict) and r.get("provider") != provider_id]

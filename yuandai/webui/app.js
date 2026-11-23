@@ -72,7 +72,7 @@ function showView(name) {
   if (name === "memory") { loadMemories(); loadMeaning(); }
   if (name === "ext") loadExtensions(true);
   if (name === "tasks") { loadTasks(); loadEvals(); loadImprove(); }
-  if (name === "settings") loadVoice();
+  if (name === "settings") { loadVoice(); loadRouting(); }
   if (name === "chat") $("#input").focus();
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
@@ -568,6 +568,8 @@ function handleEvent(turn, ev) {
       t.state.textContent = (failed ? "✗ 失败" : "✓") + ` ${ev.ms} ms`;
       t.d.append(el("pre", "", ev.result_preview || "（无输出）"));
     }
+  } else if (ev.type === "model") {
+    turn.steps.append(el("div", "thought model-note", "⇄ " + ev.text));
   } else if (ev.type === "verifying") {
     turn.verifying = el("div", "thought", "正在检查结果…");
     turn.steps.append(turn.verifying);
@@ -983,6 +985,7 @@ const EVENT_LABELS = {
   "model.responded": "模型回复", "model.failed": "模型出错", "tool.called": "调用工具", "tool.finished": "工具结果",
   "tool.unknown_outcome": "结果不明", "verification.finished": "完成检查",
   "plan.updated": "更新计划", "plan.unfinished": "提醒：计划没做完", "loop.hint": "自我提醒",
+  "model.escalated": "换成复杂任务的模型", "model.fallback": "换了模型",
 };
 function fmtTime(t) { return t ? new Date(t * 1000).toLocaleString("zh-CN", { hour12: false }) : ""; }
 
@@ -1000,6 +1003,7 @@ function eventText(e) {
   }
   if (e.type === "plan.unfinished") return "还没做完：" + (d.steps || []).join("、");
   if (e.type === "loop.hint") return (d.hint || "").slice(0, 160);
+  if (e.type === "model.escalated") return `${d.reason || ""}，换成 ${d.model || ""}`;
   return d.error || d.reason || (d.answer || "").slice(0, 160) || "";
 }
 
@@ -1505,6 +1509,115 @@ function updateVoiceForm(voiceValue) {
   const current = voiceValue !== undefined ? voiceValue : $("#v-voice").value;
   fillSelect($("#v-voice"), voices, current);
 }
+
+// ================================================================ 按任务选模型
+const ROUTE_ROLES = ["strong", "background"];
+let routingInfo = null;
+function setRouteResult(text, cls) { const r = $("#r-result"); r.textContent = text; r.className = "test-result " + (cls || ""); }
+function routeProvider(role) { return state && state.providers.find((p) => p.id === $(`#r-${role}-provider`).value); }
+function updateRouteForm(role, clearModel) {
+  const p = routeProvider(role);
+  $(`#r-${role}-detail`).hidden = !p;
+  $(`#r-${role}-list`).hidden = true;
+  if (clearModel) $(`#r-${role}-model`).value = "";
+  if (!p) return;
+  const needKey = p.needs_key || (p.user && !p.key_saved);
+  $(`#r-${role}-key-field`).hidden = p.group === "local";
+  $(`#r-${role}-key`).value = "";
+  $(`#r-${role}-key`).placeholder = p.key_saved ? "已保存，不改就留空" : (needKey ? "粘贴 Key" : "没有就留空");
+  $(`#r-${role}-key-hint`).textContent = p.key_saved ? `已保存 ${p.key_masked}（和“选择模型服务”里的是同一个 Key）` : "";
+  const link = $(`#r-${role}-key-link`);
+  link.hidden = !p.key_url; if (p.key_url) link.href = p.key_url;
+}
+function renderRouting() {
+  if (!routingInfo || !state) return;
+  $("#r-main-model").textContent = routingInfo.main.model || "未设置";
+  for (const role of ROUTE_ROLES) {
+    const r = routingInfo.roles[role];
+    const sel = $(`#r-${role}-provider`);
+    sel.innerHTML = "";
+    const off = document.createElement("option"); off.value = ""; off.textContent = "不单独设置（用日常模型）"; sel.append(off);
+    for (const p of state.providers.filter((x) => x.id !== "custom")) {
+      const o = document.createElement("option"); o.value = p.id; o.textContent = p.name; sel.append(o);
+    }
+    sel.value = r.provider || "";
+    if (sel.value !== (r.provider || "")) sel.value = "";
+    updateRouteForm(role, false);
+    $(`#r-${role}-model`).value = r.model || "";
+    const st = $(`#r-${role}-status`);
+    st.textContent = r.enabled ? `正在用：${r.provider_name} · ${r.model}` : (r.provider ? "还不能用：" + r.problem : "");
+    st.className = "hint" + (r.provider && !r.enabled ? " neg" : "");
+  }
+  $("#r-verifier").value = routingInfo.verifier;
+}
+async function loadRouting() {
+  try {
+    if (!state) await loadState();
+    routingInfo = await api("/api/routing");
+    renderRouting();
+  } catch (e) { setRouteResult("读取设置失败：" + e.message, "neg"); }
+}
+function routingBody() {
+  const body = { verifier: $("#r-verifier").value };
+  for (const role of ROUTE_ROLES) {
+    body[role] = { provider: $(`#r-${role}-provider`).value, model: $(`#r-${role}-model`).value.trim(), api_key: $(`#r-${role}-key`).value.trim() };
+  }
+  return body;
+}
+async function saveRouting() {
+  const r = await api("/api/routing", routingBody());
+  await loadState();
+  routingInfo = r.routing; renderRouting();
+  return r.routing;
+}
+for (const role of ROUTE_ROLES) {
+  $(`#r-${role}-provider`).addEventListener("change", () => updateRouteForm(role, true));
+  $(`#r-${role}-fetch`).addEventListener("click", async () => {
+    const p = routeProvider(role);
+    if (!p) return;
+    const btn = $(`#r-${role}-fetch`), list = $(`#r-${role}-list`);
+    btn.disabled = true; btn.textContent = "获取中…";
+    try {
+      const r = await api("/api/models", { provider: p.id, base_url: p.base_url, api_key: $(`#r-${role}-key`).value.trim() });
+      if (!r.ok) throw new Error(r.error);
+      const chats = r.models.filter((m) => m.kind === "chat");
+      list.innerHTML = "";
+      const first = document.createElement("option"); first.value = ""; first.textContent = `从 ${chats.length} 个模型里选…`; list.append(first);
+      for (const m of chats) { const o = document.createElement("option"); o.value = m.id; o.textContent = m.id; list.append(o); }
+      list.hidden = false;
+    } catch (e) { setRouteResult(`${p.name} 的模型列表拿不到：${e.message}。可以直接在框里输入模型名。`, "warn"); }
+    finally { btn.disabled = false; btn.textContent = "获取列表"; }
+  });
+  $(`#r-${role}-list`).addEventListener("change", (e) => { if (e.target.value) $(`#r-${role}-model`).value = e.target.value; });
+}
+$("#r-save").addEventListener("click", async () => {
+  try {
+    const info = await saveRouting();
+    const bad = ROUTE_ROLES.map((k) => info.roles[k]).filter((r) => r.provider && !r.enabled);
+    if (bad.length) setRouteResult("已保存。还差一步：" + bad.map((r) => `${r.name}${r.problem}`).join("；"), "warn");
+    else setRouteResult("已保存。", "ok");
+  } catch (e) { setRouteResult(e.message, "neg"); }
+});
+$("#r-test").addEventListener("click", async () => {
+  const btn = $("#r-test");
+  btn.disabled = true; setRouteResult("正在测试…", "");
+  try {
+    const info = await saveRouting();
+    const parts = [];
+    let allOk = true;
+    for (const role of ROUTE_ROLES) {
+      const r = info.roles[role];
+      if (!r.provider) continue;
+      if (!r.enabled) { parts.push(`${r.name}：${r.problem}`); allOk = false; continue; }
+      const p = state.providers.find((x) => x.id === r.provider);
+      const t = await api("/api/test", { provider: r.provider, base_url: p ? p.base_url : "", model: r.model });
+      if (!t.ok) allOk = false;
+      parts.push(t.ok ? `${r.name}（${r.model}）能用，${t.ms} 毫秒` : `${r.name}（${r.model}）不能用：${t.error}`);
+    }
+    setRouteResult(parts.length ? parts.join("；") : "两栏都没有单独设置，全部用日常模型。", parts.length ? (allOk ? "ok" : "neg") : "");
+  } catch (e) { setRouteResult(e.message, "neg"); }
+  finally { btn.disabled = false; }
+});
 
 async function loadVoice() {
   try { voiceInfo = await api("/api/voice"); renderVoiceForm(); }

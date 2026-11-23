@@ -9,6 +9,8 @@ from typing import Any, Mapping
 import yaml
 
 from .meaning import resolve as meaning_resolve
+from .providers import clean_customs
+from .routing import resolve as routing_resolve
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.yaml"
@@ -20,7 +22,7 @@ DEFAULT_LOCAL_PATH = PROJECT_ROOT / "data" / "settings.local.yaml"
 @dataclass
 class Settings:
     base_url: str = "https://api.deepseek.com/v1"
-    model: str = "deepseek-chat"
+    model: str = "deepseek-flash"
     api_key: str = ""
     api_key_env: str = "YUANDAI_API_KEY"
     provider: str = ""                    # 网页界面选的服务商预设 id（仅用于显示）
@@ -44,6 +46,8 @@ class Settings:
     planning: bool = True
     # 按意思找记忆的向量服务（meaning.resolve 的结果：provider/base_url/model/api_key/enabled/problem）；空 = 不用
     meaning: dict = field(default_factory=dict)
+    # 按任务选模型（routing.resolve 的结果）：复杂任务、后台的事各用哪个模型，检查员用哪个；空 = 全用日常模型
+    routes: dict = field(default_factory=dict)
     memory_auto: bool = True              # 对话停下来以后，自动从聊天里整理出要记住的事（多一次模型调用）
 
     @property
@@ -159,7 +163,7 @@ def load_settings(
     return Settings(
         data_dir=data_dir,
         base_url=m.get("base_url", "https://api.deepseek.com/v1").rstrip("/"),
-        model=m.get("model", "deepseek-chat"),
+        model=m.get("model", "deepseek-flash"),
         api_key=env.get(key_env, ""),
         api_key_env=key_env,
         provider=str(raw.get("provider", "") or ""),
@@ -178,4 +182,5 @@ def load_settings(
         repair_rounds=max(0, min(3, int(b.get("repair_rounds", 1)))),
         memory_auto=str((raw.get("memory") or {}).get("auto", True)).lower() not in ("off", "false", "0", "no"),
         meaning=meaning_resolve(raw.get("meaning"), env),
+        routes=routing_resolve(raw, env, clean_customs(raw.get("custom_providers"))),
     )

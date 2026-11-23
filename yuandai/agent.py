@@ -18,6 +18,7 @@ from .memory import (LESSON, FileMemoryService, Memory, MemoryService, format_me
 from .memory_tools import register_memory_tools
 from .models import LLM, explain_error, to_wire_message
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
+from .routing import label_of
 from .tasks import (COMPLETED, FAILED, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TaskRun, TaskStore,
                     new_task_id)
 from .tools import ToolRegistry
@@ -131,6 +132,10 @@ class Agent:
     ):
         self.settings = settings
         self.llm = llm
+        # 按任务选模型（routing.py）：复杂任务换用的模型、检查员用的模型；None = 都用 llm（评估、测试时）
+        self.strong_llm = None
+        self.verify_llm = None
+        self._escalated = False
         self.tools = tools or ToolRegistry(settings)
         self.memory = memory or FileMemoryService(settings.memory_file)
         self.tasks = tasks if tasks is not None else TaskStore(settings.data_dir / "tasks")
@@ -242,6 +247,7 @@ class Agent:
 
         run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
         self._plan, self._watch = Plan(), LoopWatch()
+        self._escalated = False
         run.event("task.started", actor="user", goal=user_input, model=self.settings.model,
                   memories=[m.id for m in related], context_turns=len(context) // 2)
         run.checkpoint(messages)
@@ -271,6 +277,7 @@ class Agent:
         messages: list[dict] = cp["messages"]
         previous = meta.get("status")
         self._plan, self._watch = Plan.from_dict(meta.get("plan")), LoopWatch()
+        self._escalated = bool(meta.get("escalated"))       # 上次已经换成复杂任务的模型：接着用
         run = self.tasks.reopen(task_id)
         run.event("task.resumed", actor="user", previous_status=previous)
         emit(StepRecord("task", {"task_id": task_id, "resumed": True, "goal": meta.get("goal", "")}))
@@ -335,11 +342,33 @@ class Agent:
             run.event("plan.updated", **plan)
             run.update(plan=plan)
             emit(StepRecord("plan", plan))
+            self._escalate(run, emit, "这件事要分几步做")
         run.event("tool.finished", name=name, call_id=tc.get("id", ""), ok=not tool_result.startswith("错误"),
                   result_preview=tool_result[:1000], result_chars=len(tool_result), ms=ms)
         run.checkpoint(messages)
         emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
                                         "result_preview": tool_result[:500], "ms": ms}))
+
+    def _current_llm(self):
+        return self.strong_llm if self._escalated and self.strong_llm is not None else self.llm
+
+    def _escalate(self, run: TaskRun, emit, reason: str) -> None:
+        """换成复杂任务的模型（这个任务剩下的部分）。没设置复杂任务的模型就什么都不做。"""
+        if self.strong_llm is None or self._escalated:
+            return
+        self._escalated = True
+        label = label_of(self.strong_llm)
+        run.event("model.escalated", reason=reason, model=label)
+        run.update(escalated=True)
+        emit(StepRecord("model", {"text": f"{reason}，换成 {label} 来做", "model": label, "kind": "escalated"}))
+
+    def _model_notice(self, llm, run: TaskRun, emit) -> None:
+        """模型出错自动换了下一个：告诉界面，记进任务记录。"""
+        take = getattr(llm, "take_notice", None)
+        note = take() if callable(take) else ""
+        if note:
+            run.event("model.fallback", reason=note, model=getattr(llm, "used", ""))
+            emit(StepRecord("model", {"text": note, "model": getattr(llm, "used", ""), "kind": "fallback"}))
 
     def _used_real_tools(self, messages: list[dict]) -> bool:
         """用过会影响结果的工具才需要检查员复核；只是记住/纠正记忆不算。"""
@@ -366,8 +395,10 @@ class Agent:
                 result.error = "已按你的要求停止。需要的话可以点“继续”接着做。"
                 break
             t0 = time.time()
+            llm = self._current_llm()
             try:
-                resp = self.llm.chat(messages, self.tools.schemas())
+                resp = llm.chat(messages, self.tools.schemas())
+                self._model_notice(llm, run, emit)
             except Exception as e:
                 status = FAILED
                 result.error = MODEL_ERROR_PREFIX + explain_error(f"{type(e).__name__}: {e}")
@@ -414,10 +445,12 @@ class Agent:
                 continue
             if self._used_real_tools(messages):
                 emit(StepRecord("verifying", {}))
-                v = verify(self.llm, goal, messages, answer, self.settings.working_dir,
+                checker = self.verify_llm or self._current_llm()
+                v = verify(checker, goal, messages, answer, self.settings.working_dir,
                            read_only=self.tools.is_read_only, use_model=self.settings.verify != "off",
                            requirements=self._plan.requirements if self.planning else None)
                 result.verify_calls += v.pop("model_calls", 0)
+                self._model_notice(checker, run, emit)
                 result.verification = v
                 run.event("verification.finished", verdict=v["verdict"], reason=v["reason"],
                           problems=v["problems"], checks=v["checks"], by_model=v["by_model"])
@@ -426,6 +459,7 @@ class Agent:
                     emit(StepRecord("verify", {**v, "repairing": True}))
                     if answer:
                         emit(StepRecord("thought", {"content": answer}))
+                    self._escalate(run, emit, "检查发现做得不对")
                     problems = "\n".join(f"- {p}" for p in v["problems"]) or f"- {v['reason']}"
                     messages.append({"role": "user", "content": REPAIR_PROMPT.format(problems=problems)})
                     run.event("task.repair_requested", actor="verifier", problems=v["problems"])

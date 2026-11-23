@@ -345,3 +345,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .msg.user .bubble.voice::before { content: "🎤 "; }
 .voice-install-log { flex-basis: 100%; margin: 0; max-height: 180px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
 .voice-install .neg { color: var(--danger); font-weight: 600; }
+
+.route { border-top: 1px dashed var(--line); padding-top: 10px; margin-top: 10px; }
+.route select[id$="-list"] { margin-top: 6px; }
+.hint.neg { color: var(--danger); }
+.model-note { color: var(--muted, #7a7a7a); }

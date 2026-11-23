@@ -553,6 +553,42 @@ async function run(viewport, label, full) {
       }
     });
 
+    await step("设置：按任务选模型 → 多步骤任务自动换成复杂任务的模型", async () => {
+      await nav("settings");
+      await waitFor(async () => (await page.$$("#r-strong-provider option")).length > 2, 8000, "复杂任务的服务列表没出来");
+      expect((await text("#r-main-model")).includes("deepseek-chat"), "没显示日常模型：" + (await text("#r-main-model")));
+      expect(!(await visible("#r-strong-detail")), "没选服务时不该显示模型框");
+      const cid = await page.$$eval("#r-strong-provider option", (xs) => xs.map((o) => o.value).find((v) => v.startsWith("c-")));
+      expect(cid, "复杂任务的服务列表里没有已添加的自定义接口");
+      await page.select("#r-strong-provider", cid);
+      expect(await visible("#r-strong-model"), "选服务后没出现模型框");
+      await page.click("#r-strong-fetch");
+      await waitFor(async () => (await page.$$("#r-strong-list option")).length > 3 && await visible("#r-strong-list"), 8000, "模型列表没出来");
+      await page.select("#r-strong-list", "gpt-4o");
+      expect((await page.$eval("#r-strong-model", (e) => e.value)) === "gpt-4o", "选模型后没填进去");
+      await page.click("#r-test");
+      await waitFor(async () => (await text("#r-result")).includes("能用"), 10000, "测试没成功：" + (await text("#r-result")));
+      expect((await text("#r-strong-status")).includes("正在用") && (await text("#r-strong-status")).includes("gpt-4o"), "状态不对：" + (await text("#r-strong-status")));
+      await page.reload({ waitUntil: "networkidle0" });
+      await nav("settings");
+      await waitFor(async () => (await page.$eval("#r-strong-model", (e) => e.value)) === "gpt-4o", 8000, "刷新后设置没保留");
+      await nav("chat");
+      await page.type("#input", "分步任务：看看 hello.txt");
+      await page.click("#send");
+      await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("gpt-4o 做的")), 15000, "多步骤任务没有换成复杂任务的模型");
+      const last = await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText);
+      expect(last.includes("换成 gpt-4o"), "对话里没有显示换了模型：" + last.slice(0, 200));
+      await page.type("#input", "你好远黛");
+      await page.click("#send");
+      await waitFor(async () => (await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText)).includes("收到：你好远黛"), 10000, "简单聊天没回答");
+      expect(!(await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText)).includes("换成"), "简单聊天不该换模型");
+      await nav("settings");
+      await page.select("#r-strong-provider", "");
+      await page.click("#r-save");
+      await waitFor(async () => (await text("#r-result")).includes("已保存"), 8000, "取消后没保存");
+      expect(!(await visible("#r-strong-detail")), "取消后模型框还在");
+    });
+
     await step("更新检测：文件变了才提示，点重启后恢复", async () => {
       fs.appendFileSync(path.join(APP_DIR, "yuandai", "webui", "style.css"), "\n/* ui-check */\n");
       await page.reload({ waitUntil: "networkidle0" });

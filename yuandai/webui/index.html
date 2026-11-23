@@ -300,6 +300,67 @@
           <button type="button" id="save-btn" class="primary big">保存并开始使用</button>
         </div>
 
+        <div class="card" id="routing-card">
+          <h3>按任务选模型 <span class="hint">不设置就全部用上面选的模型</span></h3>
+          <p class="hint">和你聊天、简单的事用上面选的<b>日常模型</b>（现在是 <b id="r-main-model"></b>）。远黛判断一件事要分几步做、或者检查发现做得不对时，这件事剩下的部分自动换成<b>复杂任务</b>的模型。她自己过日子、整理记忆用<b>后台</b>的模型（适合免费的）。哪个模型连不上或限流，会自动换下一个能用的。</p>
+          <div class="route" id="r-strong">
+            <label class="field">
+              <span><b>复杂任务</b> <small class="hint">强一些的模型，例如 DeepSeek 的 deepseek-v4-pro</small></span>
+              <select id="r-strong-provider"></select>
+            </label>
+            <div id="r-strong-detail" hidden>
+              <label class="field">
+                <span>模型</span>
+                <div class="input-with-btn">
+                  <input id="r-strong-model" placeholder="例如 deepseek-v4-pro" spellcheck="false" autocomplete="off">
+                  <button type="button" id="r-strong-fetch" class="ghost small">获取列表</button>
+                </div>
+                <select id="r-strong-list" hidden></select>
+              </label>
+              <label class="field" id="r-strong-key-field">
+                <span>API Key <a id="r-strong-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
+                <input id="r-strong-key" type="password" autocomplete="off" spellcheck="false">
+                <small id="r-strong-key-hint" class="hint"></small>
+              </label>
+            </div>
+            <small id="r-strong-status" class="hint"></small>
+          </div>
+          <div class="route" id="r-background">
+            <label class="field">
+              <span><b>后台的事</b> <small class="hint">免费的就够，例如智谱的 GLM Flash</small></span>
+              <select id="r-background-provider"></select>
+            </label>
+            <div id="r-background-detail" hidden>
+              <label class="field">
+                <span>模型</span>
+                <div class="input-with-btn">
+                  <input id="r-background-model" placeholder="例如 glm-4.7-flash" spellcheck="false" autocomplete="off">
+                  <button type="button" id="r-background-fetch" class="ghost small">获取列表</button>
+                </div>
+                <select id="r-background-list" hidden></select>
+              </label>
+              <label class="field" id="r-background-key-field">
+                <span>API Key <a id="r-background-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
+                <input id="r-background-key" type="password" autocomplete="off" spellcheck="false">
+                <small id="r-background-key-hint" class="hint"></small>
+              </label>
+            </div>
+            <small id="r-background-status" class="hint"></small>
+          </div>
+          <label class="field">
+            <span><b>检查员</b> <small class="hint">用过工具的任务做完后，谁来核对</small></span>
+            <select id="r-verifier">
+              <option value="strong">用复杂任务的模型（更可靠，每次多花一点）</option>
+              <option value="main">和干活的同一个模型</option>
+            </select>
+          </label>
+          <div class="test-row">
+            <button type="button" id="r-save" class="primary small">保存</button>
+            <button type="button" id="r-test" class="ghost small">测试这两个模型</button>
+            <span id="r-result" class="test-result"></span>
+          </div>
+        </div>
+
         <div class="card" id="voice-card">
           <h3>语音对话 <span class="hint">点对话框旁边的“语音”按钮，就能直接和远黛说话</span></h3>
           <div id="voice-install" class="voice-install" hidden>
