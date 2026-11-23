@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field
 from . import config as cfg
 from . import evals
 from . import improve as imp
+from . import life
 from . import voice as vc
 from . import share as sh
 from . import world as wd
@@ -141,6 +142,8 @@ RESTART_CODE = 75   # 和 launch.py 一致：退出码为它时，启动器会�
 class AppState:
     """进程内唯一的远黛实例。改设置时重建模型与工具，保留会话和记忆。"""
 
+    MIND_EVERY: float | None = 2.0   # mind 线程多久看一次“该不该想想了 / 要不要说”（秒）；None 表示不自动看（测试用）
+
     def __init__(self, config_path: Path | None = None, env_path: Path | None = None,
                  local_path: Path | None = None, environ: dict[str, str] | None = None,
                  builtin_skills: Path | None = None):
@@ -167,11 +170,12 @@ class AppState:
         self.world_definition: Path | None = None   # 测试时可换成别的世界定义
         self.improve_status: dict = {"running": False}
         self.improve_stop = threading.Event()
-        # 主动找你说话（share.py）
+        # 她自己过日子（life.py）和主动找你说话（share.py）
         self.sharer: sh.Sharer | None = None
         self.sharing = False
-        self.share_every: float | None = 20.0     # 多久看一次要不要主动说（秒）；None 表示不自动看（测试用）
-        self.share_stop = threading.Event()
+        self.thinking_life = False
+        self.mind_every: float | None = self.MIND_EVERY
+        self.mind_stop = threading.Event()
         self.presence: dict[str, dict] = {}       # 开着的远黛页面：{"visible", "since", "seen"}
         self.presence_lock = threading.Lock()
         self.in_call = lambda: False              # 语音通话中？（create_app 里接上）
@@ -220,6 +224,8 @@ class AppState:
         self.agent.progress = lambda _line: None
         self.agent.world_prompt = self.world_prompt
         self.settings = settings
+        if self.world_hub is not None:
+            self.world_hub.world.retry_soon()   # 换了模型/设置：上次没想成的，马上再想（不等 10 分钟）
 
     # ----- 屏幕小世界
     @staticmethod
@@ -247,10 +253,7 @@ class AppState:
         if self.sharer is None or self.sharer.world is not self.world_hub.world:
             self.sharer = sh.Sharer(self.world_hub.world)
 
-    # ----- 主动找你说话
-    def share_settings(self) -> sh.ShareSettings:
-        return sh.ShareSettings.from_local(cfg.read_local_settings(self.local_path))
-
+    # ----- 她自己过日子 + 主动找你说话
     def touch_presence(self, key: str, visible: bool) -> None:
         """网页报到：它开着、是否在前台。"""
         now = time.time()
@@ -274,51 +277,78 @@ class AppState:
         if self.sharer is not None:
             self.sharer.note_user()
 
+    def side_busy(self) -> bool:
+        """评估或改进在跑：先不占用模型。"""
+        return bool(self.eval_status.get("running")) or bool(self.improve_status.get("running"))
+
     def share_ctx(self) -> dict:
         return {"world_enabled": self.world_active() is not None,
-                "busy": self.busy or self.sharing or bool(self.eval_status.get("running"))
-                or bool(self.improve_status.get("running")),
+                "busy": self.busy or self.sharing or self.side_busy(),
                 "in_call": bool(self.in_call()), "present_since": self.present_since()}
 
-    def share_once(self, force: bool = False) -> dict:
-        """看一次要不要主动说；force：用户点了“让她现在说一句”（不看频率、安静时段、暂停，但她在忙时不说）。"""
+    def think_once(self) -> dict:
+        """该她想想了（手上的事做完了 / 遇到了什么 / 刚重新打开要回想）：问一次模型。"""
+        hub = self.world_active()
+        if hub is None or self.side_busy():
+            return {"outcome": "idle"}
+        w = hub.world
+        req = w.take_request()
+        if req is None:
+            return {"outcome": "idle"}
+        self.thinking_life = True
+        hub.push_if_changed()
+        try:
+            chat = {"last_user_at": self.sharer.last_user_at if self.sharer else None}
+            try:
+                resp = self.agent.llm.chat(life.messages(self.agent, w.life_context(), req, chat), None)
+                res = life.parse(resp.get("content") or "")
+                if res is None:
+                    raise ValueError("模型的回答不是要求的 JSON：" + (resp.get("content") or "")[:120])
+            except Exception as e:  # noqa: BLE001 — 接不上模型：接着做手上的事，过一会儿再想；不编事
+                w.decision_failed(explain_error(f"{type(e).__name__}: {e}"))
+                print(f"[远黛的房间] 她想下一件事时没接上模型（{req['kind']}）：{type(e).__name__}: {str(e)[:200]}",
+                      flush=True)
+                return {"outcome": "failed", "kind": req["kind"], "error": f"{type(e).__name__}: {e}"}
+            w.apply_decision(res)
+            return {"outcome": "decided", "kind": req["kind"], "result": res}
+        finally:
+            self.thinking_life = False
+            hub.push_if_changed()
+
+    def share_once(self) -> dict:
+        """看一次她要不要主动说（有念头、你在、她没在忙）。说不说、怎么说由她自己决定。"""
         hub, sharer = self.world_active(), self.sharer
         if hub is None or sharer is None:
             return {"outcome": "waiting", "reason": "屏幕小世界关着"}
         ctx, now = self.share_ctx(), time.time()
         with self.lock:
-            if force:
-                if ctx["busy"]:
-                    return {"outcome": "waiting", "reason": "她正在忙（回答你、评估或改进），等一下再试"}
-                if ctx["in_call"]:
-                    return {"outcome": "waiting", "reason": "正在语音通话"}
-                cand = sharer.candidate(now) or {"kind": "routine", "events": [
-                    {"t": hub.world.state["activity"]["started"], "text": hub.world.activity_text(), "kind": "now",
-                     "activity": hub.world.state["activity"]["id"]}]}
-            else:
-                reason, cand = sharer.blocked(self.share_settings(), ctx, now)
-                if reason:
-                    return {"outcome": "waiting", "reason": reason}
+            reason = sharer.blocked(ctx, now)
+            if reason:
+                return {"outcome": "waiting", "reason": reason}
+            urges = sharer.pending(now)
             self.sharing = True
             user_at = sharer.last_user_at
         try:
             try:
-                resp = self.agent.llm.chat(sharer.messages(self.agent, cand, forced=force), None)
-            except Exception as e:  # noqa: BLE001 — 模型没回答成功：过一会儿再试，不影响别的
+                resp = self.agent.llm.chat(sharer.messages(self.agent, urges, ctx["present_since"]), None)
+            except Exception as e:  # noqa: BLE001 — 模型没回答成功：念头还记着，过一会儿再想
                 sharer.next_try = time.time() + sh.RETRY_AFTER
-                sharer.record("failed", cand, error=f"{type(e).__name__}: {e}", forced=force)
+                sharer.record("failed", urges, error=f"{type(e).__name__}: {e}")
                 return {"outcome": "failed", "reason": "模型没回答成功：" + explain_error(f"{type(e).__name__}: {e}")}
             text, gesture, skip = sh.Sharer.parse(resp.get("content") or "")
+            ids = [u["id"] for u in urges]
             if skip:
-                sharer.record("skipped", cand, forced=force)
+                sharer.record("skipped", urges)
+                hub.world.clear_urges(ids)
                 return {"outcome": "skipped", "reason": "她想了想，这次没说"}
             with self.lock:
                 if self.busy or sharer.last_user_at != user_at:
-                    sharer.record("dropped", cand, text=text, gesture=gesture, forced=force)
-                    return {"outcome": "dropped", "reason": "你先开口了，她就没说"}
-                rec = sharer.record("said", cand, text=text, gesture=gesture, forced=force)
+                    sharer.record("dropped", urges, text=text, gesture=gesture)
+                    return {"outcome": "dropped", "reason": "你先开口了，她就没说（念头还记着）"}
+                rec = sharer.record("said", urges, text=text, gesture=gesture)
+                hub.world.clear_urges(ids)
                 self.agent._history.append({"role": "assistant", "content": text, "proactive": {
-                    "id": rec["id"], "t": rec["t"], "about": [e["text"] for e in cand["events"]]}})
+                    "id": rec["id"], "t": rec["t"], "about": [u["tell"] for u in urges]}})
             self.save_session()
             w = hub.world
             w.call("share")
@@ -329,10 +359,13 @@ class AppState:
         finally:
             self.sharing = False
 
-    def share_loop(self) -> None:
-        while self.share_every and not self.share_stop.wait(self.share_every):
+    def mind_once(self) -> dict:
+        return {"life": self.think_once(), "share": self.share_once()}
+
+    def mind_loop(self) -> None:
+        while self.mind_every and not self.mind_stop.wait(self.mind_every):
             try:
-                self.share_once()
+                self.mind_once()
             except Exception:  # noqa: BLE001 — 出错不能拖垮别的
                 import traceback
                 traceback.print_exc()
@@ -453,17 +486,6 @@ class WorldSettingsIn(BaseModel):
     enabled: bool | None = None
     closeup: bool | None = None
     life_running: bool | None = None
-
-
-class ShareSettingsIn(BaseModel):
-    enabled: bool | None = None
-    level: str | None = None
-    quiet_start: int | None = Field(None, ge=0, le=23)
-    quiet_end: int | None = Field(None, ge=0, le=23)
-
-
-class SharePauseIn(BaseModel):
-    how: str          # hour：暂停 1 小时；today：今天先别找我；resume：恢复
 
 
 class OrganizeIn(BaseModel):
@@ -619,11 +641,11 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     async def lifespan(_app):
         if st.world_hub is not None:
             st.world_hub.start()      # 生活推进的后台线程
-        if st.share_every:
-            st.share_stop.clear()
-            threading.Thread(target=st.share_loop, name="yuandai-share", daemon=True).start()
+        if st.mind_every:
+            st.mind_stop.clear()
+            threading.Thread(target=st.mind_loop, name="yuandai-mind", daemon=True).start()
         yield
-        st.share_stop.set()
+        st.mind_stop.set()
         if st.world_hub is not None:
             await asyncio.to_thread(st.world_hub.stop)
         handler = getattr(_app.state, "voice_handler", None)
@@ -1266,50 +1288,10 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 "today": hub.world.today_events(40), "share": _share_info()}
 
     def _share_info() -> dict:
-        s = st.share_settings()
-        out = {"settings": s.to_local(), "levels": {k: {"label": v["label"], "daily": v["daily"], "gap": v["gap"]}
-                                                     for k, v in sh.LEVELS.items()}}
+        out = {"status": None}
         if st.sharer is not None:
-            out["status"] = st.sharer.status(s, st.share_ctx())
+            out["status"] = st.sharer.status(st.share_ctx())
         return out
-
-    def _save_share(s: sh.ShareSettings) -> dict:
-        local = cfg.read_local_settings(st.local_path)
-        local["share"] = s.to_local()
-        cfg.write_local_settings(local, st.local_path)
-        return _share_info()
-
-    @app.post("/api/world/share/settings")
-    def share_settings_save(body: ShareSettingsIn):
-        s = st.share_settings()
-        if body.level is not None and body.level not in sh.LEVELS:
-            raise HTTPException(422, f"不认识的频率：{body.level}")
-        for k in ("enabled", "level", "quiet_start", "quiet_end"):
-            v = getattr(body, k)
-            if v is not None:
-                setattr(s, k, v)
-        return _save_share(s)
-
-    @app.post("/api/world/share/pause")
-    def share_pause(body: SharePauseIn):
-        s, now = st.share_settings(), time.time()
-        if body.how == "hour":
-            s.paused_until = now + 3600
-        elif body.how == "today":
-            s.paused_until = sh.pause_today_until(now, s.quiet_end)
-        elif body.how == "resume":
-            s.paused_until = 0.0
-        else:
-            raise HTTPException(422, f"不认识的暂停方式：{body.how}")
-        return _save_share(s)
-
-    @app.post("/api/world/share/now")
-    def share_now():
-        """“让她现在说一句（试试）”：不看频率、安静时段和暂停；她在忙时不说。"""
-        if st.world_active() is None:
-            raise HTTPException(409, "屏幕小世界关着（在房间页右上角的设置里可以打开）")
-        r = st.share_once(force=True)
-        return {**r, "share": _share_info()}
 
     @app.get("/api/world/shares")
     def shares(limit: int = 50):

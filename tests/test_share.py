@@ -1,4 +1,5 @@
-"""她主动找你说话：值得一提的小事、什么时候能说（用户的界线和不打扰的底线）、让模型想一句、接口。不联网。"""
+"""她主动找你说话：念头从她自己的日子里来（不按时间间隔）、你不在时先记着并慢慢变淡、
+不打扰的底线、让模型想一句、mind 线程把“想下一件事”和“要不要说”串起来、接口。不联网。"""
 from __future__ import annotations
 
 import json
@@ -29,10 +30,12 @@ class Clock:
         return self.t
 
 
-def make(tmp_path, seed=7):
+def make(tmp_path):
     clk = Clock()
-    w = wd.World(tmp_path, clock=clk, seed=seed)
-    w.state["activity"] = {"id": "read", "spot": "sofa", "started": clk.t, "ends": clk.t + 1800, "credited": clk.t}
+    w = wd.World(tmp_path, clock=clk)
+    w.advance()
+    w.take_request()
+    w.apply_decision({"next": {"doing": "窝在沙发上看书", "pose": "sit_read", "minutes": 30}})
     s = sh.Sharer(w)
     s.last_user_at = clk.t - 3600
     return w, s, clk
@@ -44,7 +47,7 @@ def ctx(clk, **kw):
     return base
 
 
-# ---------------------------------------------------------------- 值得一提的小事（世界里按规则发生）
+# ---------------------------------------------------------------- 房间里按规律发生的小事
 
 def test_book_half_and_finish_are_notable(tmp_path):
     w, _, clk = make(tmp_path)
@@ -56,7 +59,7 @@ def test_book_half_and_finish_are_notable(tmp_path):
     assert half and half[0]["mode"] == "live" and half[0]["kind"] == "moment"
     b["page"] = b["pages"] - 0.5
     title = b["title"]
-    clk.t += 120
+    clk.t += 60
     w.advance()
     assert any(e.get("notable") and e["kind"] == "goal" and title in e["text"] for e in w.events)
 
@@ -72,6 +75,7 @@ def test_plant_milestones_from_definition(tmp_path):
     ev = [e for e in w.events if e.get("notable") and "新叶子" in e["text"]]
     assert len(ev) == 1 and ev[0]["mode"] == "live"
     assert "新叶子" in w.prompt_block()            # 问她今天做了什么时也说得出来
+    assert w.urges() == []                         # 只是她看到了；想不想跟你说由她自己想
 
 
 def test_bad_milestone_is_reported():
@@ -81,128 +85,77 @@ def test_bad_milestone_is_reported():
     assert any("小事" in p for p in wd.lint_definition(d))
 
 
-# ---------------------------------------------------------------- 想说什么
+# ---------------------------------------------------------------- 念头：你不在时先记着，慢慢变淡
 
-def test_candidate_prefers_live_notable_and_never_repeats(tmp_path):
+def test_urges_fade_and_are_forgotten(tmp_path):
     w, s, clk = make(tmp_path)
-    c = s.candidate(clk.t)
-    assert c["kind"] == "routine" and "读《" in c["events"][0]["text"]
-    w._log(clk.t - 60, "moment", "花架上的花开了", "offline_inferred", notable=True)    # 补算出来的：不当新鲜事说
-    w._log(clk.t - 7 * 3600, "goal", "读完了《旧书》", "live", notable=True)          # 太久以前
-    assert s.candidate(clk.t)["kind"] == "routine"
-    w._log(clk.t - 30, "goal", "读完了《小王子》", "live", notable=True)
-    c = s.candidate(clk.t)
-    assert c["kind"] == "notable" and [e["text"] for e in c["events"]] == ["读完了《小王子》"]
-    s.record("said", c, text="我读完《小王子》啦。")
-    assert s.candidate(clk.t)["kind"] == "routine"            # 说过的不再说
-    s.record("skipped", s.candidate(clk.t))
-    assert s.candidate(clk.t) is None                          # 正在做的这件事想过不说了：等下一件
-    assert s.candidate(clk.t, routine=False) is None
+    w.add_urge("书里那只狐狸好可爱", "读到狐狸", clk.t)
+    assert sh.strength(w.urges()[0], clk.t) == 1
+    assert sh.strength(w.urges()[0], clk.t + sh.HALF_LIFE) == pytest.approx(0.5)
+    clk.t += 2 * sh.HALF_LIFE
+    assert len(s.pending()) == 1                  # 还记着（淡了）
+    clk.t += sh.HALF_LIFE
+    assert s.pending() == [] and w.urges() == []  # 太久了，忘了
 
-
-def test_no_routine_while_sleeping_or_life_paused(tmp_path):
-    w, s, clk = make(tmp_path)
-    w.configure(life_running=False)
-    assert s.candidate(clk.t) is None
-    w.configure(life_running=True)
-    w.state["activity"]["id"] = "sleep"
-    assert s.candidate(clk.t) is None
-
-
-# ---------------------------------------------------------------- 什么时候能说
 
 def test_blocked_reasons(tmp_path):
     w, s, clk = make(tmp_path)
-    st = sh.ShareSettings()
-    reason, cand = s.blocked(st, ctx(clk))
-    assert reason == "" and cand["kind"] == "routine"
-    assert "关掉" in s.blocked(sh.ShareSettings(enabled=False), ctx(clk))[0]
-    assert "暂停中" in s.blocked(sh.ShareSettings(paused_until=clk.t + 60), ctx(clk))[0]
-    assert "小世界关着" in s.blocked(st, ctx(clk, world_enabled=False))[0]
-    assert "安静时段" in s.blocked(sh.ShareSettings(quiet_start=9, quiet_end=12), ctx(clk))[0]
-    assert s.blocked(sh.ShareSettings(quiet_start=0, quiet_end=0), ctx(clk))[0] == ""      # 没有安静时段
-    assert "忙" in s.blocked(st, ctx(clk, busy=True))[0]
-    assert "语音通话" in s.blocked(st, ctx(clk, in_call=True))[0]
-    assert "没开着" in s.blocked(st, ctx(clk, present_since=None))[0]
-    assert "刚打开" in s.blocked(st, ctx(clk, present_since=clk.t - 5))[0]
-    s.last_user_at = clk.t - 60
-    assert "刚聊过" in s.blocked(st, ctx(clk))[0]
-    w._log(clk.t - 10, "goal", "读完了《小王子》", "live", notable=True)
-    s.last_user_at = clk.t - sh.NOTABLE_IDLE - 1
-    assert s.blocked(st, ctx(clk))[0] == ""                    # 值得一提的事：你歇 3 分钟就可以说
-    w.call("chat")
-    assert "跟你说话" in s.blocked(st, ctx(clk))[0]
+    assert "没有特别想跟你说" in s.blocked(ctx(clk))
+    w.add_urge("想说说书", t=clk.t)
+    assert s.blocked(ctx(clk)) == ""
+    assert "关着" in s.blocked(ctx(clk, world_enabled=False))
+    assert "忙" in s.blocked(ctx(clk, busy=True))
+    assert "通话" in s.blocked(ctx(clk, in_call=True))
+    assert "你不在" in s.blocked(ctx(clk, present_since=None))
+    assert "你不在" in s.blocked(ctx(clk, present_since=clk.t - 1))   # 刚切过来
+    w.live.phase = "turned"
+    assert "跟你说话" in s.blocked(ctx(clk))
+    w.live.phase = "living"
+    w.state["activity"]["pose"] = "lie_sleep"
+    assert "睡觉" in s.blocked(ctx(clk))
+    w.state["activity"]["pose"] = "sit_read"
+    s.next_try = clk.t + 60
+    assert "以后再想" in s.blocked(ctx(clk))
+    s.next_try = 0
+    # 没有时间间隔和次数限制：刚说完一句，有新的念头就可以再说
+    s.record("said", w.urges(), text="我在看书。")
+    s.last_user_at = clk.t + 1
+    clk.t += 2
+    assert s.blocked(ctx(clk)) == ""
+    # 说了两次你都没回：等你先开口
+    s.record("said", w.urges(), text="书里有只狐狸。")
+    clk.t += 1
+    s.record("said", w.urges(), text="狐狸说了句好话。")
+    assert "没回" in s.blocked(ctx(clk))
+    s.note_user()
+    assert s.blocked(ctx(clk)) == ""
 
 
-def test_gap_daily_cap_and_unanswered(tmp_path):
-    w, s, clk = make(tmp_path)
-    st = sh.ShareSettings(level="high")
-    s.record("said", s.candidate(clk.t), text="第一句")
-    assert "刚说过" in s.blocked(st, ctx(clk))[0]
-    clk.t += sh.LEVELS["high"]["gap"] + 1
-    w.state["activity"]["started"] = clk.t                    # 换了一件事在做
-    assert s.unanswered() == 1 and s.blocked(st, ctx(clk))[0] == ""
-    s.record("said", s.candidate(clk.t), text="第二句")
-    clk.t += sh.LEVELS["high"]["gap"] + 1
-    w.state["activity"]["started"] = clk.t
-    assert "都没回" in s.blocked(st, ctx(clk))[0]             # 说了两次你都没回：等你先开口
-    s.note_user(clk.t - 1000)
-    assert s.unanswered() == 0 and s.blocked(st, ctx(clk))[0] == ""
-    # 测试按钮说的不算次数、不算“没回”
-    s.record("said", s.candidate(clk.t), text="试试", forced=True)
-    assert s.unanswered() == 0 and s.today_count(clk.t) == 2
-    # 一天的上限
-    low = sh.ShareSettings(level="low")
-    w.state["activity"]["started"] = clk.t + 1
-    clk.t += sh.LEVELS["low"]["gap"] + 1
-    assert "最多 2 次" in s.blocked(low, ctx(clk))[0]
-
-
-def test_records_and_user_time_survive_restart(tmp_path):
-    w, s, clk = make(tmp_path)
-    s.record("said", s.candidate(clk.t), text="你好呀")
-    s.note_user(clk.t + 5)
-    s2 = sh.Sharer(w)
-    assert s2.last_id == 1 and s2.said()[0]["text"] == "你好呀" and s2.last_user_at == clk.t + 5
-
-
-def test_pause_today_and_settings_parsing():
-    for hour in (10, 3, 23, 7):
-        now = time.mktime((2026, 11, 23, hour, 30, 0, 0, 0, -1))
-        until = sh.pause_today_until(now, 8)
-        lt = time.localtime(until)
-        assert lt.tm_hour == 8 and until - now >= sh.PAUSE_TODAY_MIN and until - now <= 30 * 3600
-    s = sh.ShareSettings.from_local({"share": {"enabled": False, "level": "weird", "quiet_start": 99, "quiet_end": "6"}})
-    assert s.enabled is False and s.level == "normal" and s.quiet_start == 23 and s.quiet_end == 6
-
-
-# ---------------------------------------------------------------- 让模型想一句
-
-class FakeAgent:
-    def __init__(self, history):
-        self.history = history
-
-    def system_prompt(self, query=""):
-        return "SYSTEM " + query
+def test_no_settings_left():
+    assert not hasattr(sh, "LEVELS") and not hasattr(sh, "ShareSettings") and not hasattr(sh, "in_quiet")
 
 
 def test_messages_and_parse(tmp_path):
     w, s, clk = make(tmp_path)
-    w._log(clk.t - 30, "goal", "读完了《小王子》", "live", notable=True)
-    cand = s.candidate(clk.t)
-    agent = FakeAgent([{"role": "assistant", "content": "早"}, {"role": "user", "content": "在吗"},
-                       {"role": "assistant", "content": "在"},
-                       {"role": "assistant", "content": "我刚读完一本书", "proactive": {"id": 1}}])
-    msgs = s.messages(agent, cand)
-    assert msgs[0]["role"] == "system" and "读完了《小王子》" in msgs[0]["content"]
-    assert msgs[1]["role"] == "user" and msgs[1]["content"] == "在吗"          # 从用户的话开始
-    assert msgs[2] == {"role": "assistant", "content": "在\n\n我刚读完一本书"}  # 挨着的合成一条，附加信息不发
-    last = msgs[-1]
-    assert last["role"] == "user" and "不是用户发的" in last["content"] and "读完了《小王子》" in last["content"]
-    assert sh.SKIP_MARK in last["content"] and "不要要求用户回复" in last["content"]
-    forced = s.messages(agent, cand, forced=True)[-1]["content"]
-    assert sh.SKIP_MARK not in forced and "这次请说一句" in forced
-    assert sh.Sharer.parse("【动作：挥手】\n“我读完《小王子》啦。”") == ("我读完《小王子》啦。", "wave", False)
+    w.add_urge("书里那只狐狸好可爱", "读到狐狸驯养的那段", clk.t - 3 * 3600)
+    w.add_urge("花好像渴了", "", clk.t - 10 * 3600)
+
+    class Agent:
+        history = [{"role": "assistant", "content": "早"}, {"role": "user", "content": "在吗"},
+                   {"role": "assistant", "content": "在呢"}]
+
+        def system_prompt(self, voice=False, query=""):
+            return "系统：" + query
+
+    msgs = s.messages(Agent(), s.pending(), present_since=clk.t - 30)
+    assert msgs[0]["content"].startswith("系统：书里那只狐狸好可爱")
+    assert [m["role"] for m in msgs[1:]] == ["user", "assistant", "user"]      # 从用户的话开始
+    last = msgs[-1]["content"]
+    assert "不是用户发的" in last and "用户刚回到" in last
+    assert "书里那只狐狸好可爱" in last and "读到狐狸驯养的那段" in last and "3 小时前" in last
+    assert "念头已经淡了不少" in last                                          # 10 小时前那个
+    assert sh.SKIP_MARK in last and "不要要求用户回复" in last
+    assert sh.Sharer.parse("【动作：挥手】\n“书里那只狐狸好可爱。”") == ("书里那只狐狸好可爱。", "wave", False)
     assert sh.Sharer.parse("【不说】")[2] is True
     assert sh.Sharer.parse("  ")[2] is True
 
@@ -214,7 +167,7 @@ def test_plain_context():
                                 {"role": "user", "content": "d"}]
 
 
-# ---------------------------------------------------------------- 接口
+# ---------------------------------------------------------------- 接口和 mind 线程
 
 def fake_model(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"data": []})
@@ -228,7 +181,7 @@ def env(tmp_path):
     cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
     state = AppState(config_path=cfg, env_path=tmp_path / ".env",
                      local_path=tmp_path / "data" / "settings.local.yaml", environ={})
-    state.share_every = None                   # 不自动看，测试里手动调
+    state.mind_every = None                    # 不自动看，测试里手动调
     app = create_app(state, transport=httpx.MockTransport(fake_model))
     return {"app": app, "state": state, "tmp": tmp_path}
 
@@ -240,93 +193,102 @@ def setup_model(c, env):
                                   "permissions": {"allow_shell": False}})
 
 
-def ready(st):
-    """让她在读书、页面开着一会儿了、你一小时没说话、没有安静时段（测试在什么时间跑都一样）。"""
-    w = st.world_hub.world
-    now = time.time()
-    w.state["activity"] = {"id": "read", "spot": "sofa", "started": now, "ends": now + 1800, "credited": now}
+def present(st):
+    """页面开着一会儿了、你一小时没说话。"""
     st.touch_presence("chat:t", True)
     st.presence["chat:t"]["since"] -= 120
-    st.sharer.last_user_at = now - 3600
+    st.sharer.last_user_at = time.time() - 3600
     st.sharer.next_try = 0
 
 
-def test_share_now_says_it_everywhere(env):
+def life_answer(tell="", happened="", doing="窝在沙发上看书", pose="sit_read", minutes=30):
+    return {"role": "assistant", "tool_calls": [], "content": json.dumps(
+        {"happened": happened, "tell": tell, "next": {"doing": doing, "pose": pose, "minutes": minutes}},
+        ensure_ascii=False)}
+
+
+def test_her_own_day_leads_to_sharing_when_you_are_here(env):
     st = env["state"]
     with TestClient(env["app"], base_url="http://127.0.0.1:8765") as c:
         setup_model(c, env)
-        seen = {}
-
-        class Spy(MockLLM):
-            def chat(self, messages, tools=None, **kw):
-                seen.setdefault("msgs", messages)
-                return super().chat(messages, tools, **kw)
-
-        st.agent.llm = Spy([{"role": "assistant", "content": "【动作：挥手】\n我在沙发上看书呢，挺好看的。", "tool_calls": []},
-                            {"role": "assistant", "content": "哈哈，是吧。", "tool_calls": []}])
-        r = c.post("/api/world/share/now").json()
-        assert r["outcome"] == "said" and r["text"] == "我在沙发上看书呢，挺好看的。" and r["gesture"] == "wave"
-        assert "你的屏幕小世界（虚构）" in seen["msgs"][0]["content"] and "不是用户发的" in seen["msgs"][-1]["content"]
-        h = c.get("/api/history").json()
-        assert h["messages"][-1]["content"] == "我在沙发上看书呢，挺好看的。" and h["messages"][-1]["proactive"]["id"] == 1
-        assert h["share_last"] == 1
-        assert "动作" not in json.dumps(h, ensure_ascii=False)
         w = st.world_hub.world
-        assert w.live.phase == "turned" and w.live.utterance["text"].startswith("我在沙发上") and w.live.gesture == "wave"
+        st.agent.llm = MockLLM([
+            life_answer(tell="窗台上落了只小鸟，想跟你说", happened="窗台上落了一只小鸟",
+                        doing="站在窗边看那只鸟", pose="stand_window", minutes=15),
+            {"role": "assistant", "content": "【动作：挥手】\n跟你说，刚才窗台上落了只小鸟！", "tool_calls": []},
+            {"role": "assistant", "content": "是啊。", "tool_calls": []}])
+        # 一打开她就自己想接下来做什么（新世界的第一件事只是占位）
+        w.advance()
+        r = st.mind_once()
+        assert r["life"]["outcome"] == "decided" and r["life"]["kind"] == "next"
+        first = st.agent.llm.calls[0]
+        assert "你的屏幕小世界（虚构）" in first[0]["content"] and "只回答一个 JSON" in first[-1]["content"]
+        assert w.state["activity"]["doing"] == "站在窗边看那只鸟" and w.state["activity"]["spot"] == "window"
+        assert w.urges()[0]["tell"] == "窗台上落了只小鸟，想跟你说"
+        # 你不在：她先记着
+        assert "你不在" in r["share"]["reason"] and len(st.agent.llm.calls) == 1
+        assert "窗台上落了只小鸟" in c.get("/api/world").json()["share"]["status"]["urges"][0]["text"]
+        # 你回来了：她自己决定说
+        present(st)
+        r = st.mind_once()
+        assert r["life"]["outcome"] == "idle"
+        assert r["share"]["outcome"] == "said" and r["share"]["text"] == "跟你说，刚才窗台上落了只小鸟！"
+        assert r["share"]["gesture"] == "wave" and w.urges() == []
+        h = c.get("/api/history").json()
+        assert h["messages"][-1]["proactive"]["about"] == ["窗台上落了只小鸟，想跟你说"]
+        assert "动作" not in json.dumps(h, ensure_ascii=False)
+        assert w.live.phase == "turned" and w.live.gesture == "wave"
         assert any("她想跟你说件事" in e["text"] for e in w.events)
-        assert c.get("/api/feed?after=0").json()["items"][0]["text"] == "我在沙发上看书呢，挺好看的。"
-        assert c.get("/api/feed?after=1").json()["items"] == []
+        assert c.get("/api/feed?after=0").json()["items"][0]["text"] == "跟你说，刚才窗台上落了只小鸟！"
         rec = c.get("/api/world/shares").json()["records"][-1]
-        assert rec["outcome"] == "said" and rec["forced"] and rec["about"][0]["kind"] == "now"
+        assert rec["outcome"] == "said" and rec["about"][0]["happened"] == "窗台上落了一只小鸟"
         # 虚构世界里的事不进长期记忆的整理（对话日志里没有）
         log = st.settings.chat_log
-        assert not log.exists() or "沙发上看书" not in log.read_text(encoding="utf-8")
+        assert not log.exists() or "小鸟" not in log.read_text(encoding="utf-8")
         # 接着聊：发给模型的上下文里没有附加信息
         with c.stream("POST", "/api/chat", json={"message": "真的吗"}) as resp:
             [x for x in resp.iter_lines()]
         ctx_msgs = st.agent.llm.calls[-1]
         assert all(set(m) <= {"role", "content", "tool_calls", "tool_call_id", "name"} for m in ctx_msgs)
-        assert any("沙发上看书" in m["content"] for m in ctx_msgs if m["role"] == "assistant")
         assert st.sharer.unanswered() == 0
 
 
-def test_automatic_share_respects_limits(env):
+def test_nothing_to_tell_means_no_message(env):
     st = env["state"]
     with TestClient(env["app"], base_url="http://127.0.0.1:8765") as c:
         setup_model(c, env)
-        c.post("/api/world/share/settings", json={"quiet_start": 0, "quiet_end": 0})
-        ready(st)
-        st.agent.llm = MockLLM([{"role": "assistant", "content": "我在读书，读到挺有意思的地方了。", "tool_calls": []}])
-        r = st.share_once()
-        assert r["outcome"] == "said"
-        r = st.share_once()
-        assert r["outcome"] == "waiting" and "跟你说话" in r["reason"]   # 还在说这句
-        st.world_hub.world.live.phase = "living"                         # （说完转回去了）
-        r = st.share_once()
-        assert r["outcome"] == "waiting" and "刚说过" in r["reason"]
-        info = c.get("/api/world").json()["share"]
-        assert info["status"]["today"] == 1 and "刚说过" in info["status"]["reason"]
+        present(st)
+        w = st.world_hub.world
+        st.agent.llm = MockLLM([life_answer(minutes=45)])
+        w.advance()
+        r = st.mind_once()
+        assert r["life"]["outcome"] == "decided" and "没有特别想" in r["share"]["reason"]
+        assert len(st.agent.llm.calls) == 1                    # 没有念头就不去问“要不要说”
+        assert st.mind_once()["life"]["outcome"] == "idle"     # 她定了 45 分钟：这期间不再问她
 
 
 def test_she_can_decide_not_to_say(env):
     st = env["state"]
     with TestClient(env["app"], base_url="http://127.0.0.1:8765") as c:
         setup_model(c, env)
-        c.post("/api/world/share/settings", json={"quiet_start": 0, "quiet_end": 0})
-        ready(st)
+        present(st)
+        w = st.world_hub.world
+        w.add_urge("花好像渴了")
         n = len(st.agent.history)
         st.agent.llm = MockLLM([{"role": "assistant", "content": "【不说】", "tool_calls": []}])
         assert st.share_once()["outcome"] == "skipped"
-        assert len(st.agent.history) == n and st.world_hub.world.live.phase == "living"
-        assert "没有想跟你说的事" in st.share_once()["reason"]      # 同一件事不再反复问模型
+        assert len(st.agent.history) == n and w.live.phase == "living"
+        assert w.urges() == []                                    # 想过不说了：不再反复问
+        assert "没有特别想" in st.share_once()["reason"]
 
 
 def test_user_speaks_first_drops_share_and_model_errors_retry_later(env):
     st = env["state"]
     with TestClient(env["app"], base_url="http://127.0.0.1:8765") as c:
         setup_model(c, env)
-        c.post("/api/world/share/settings", json={"quiet_start": 0, "quiet_end": 0})
-        ready(st)
+        present(st)
+        w = st.world_hub.world
+        w.add_urge("读到一段好玩的")
         n = len(st.agent.history)
 
         class UserTalks(MockLLM):
@@ -336,39 +298,58 @@ def test_user_speaks_first_drops_share_and_model_errors_retry_later(env):
 
         st.agent.llm = UserTalks([{"role": "assistant", "content": "我在读书。", "tool_calls": []}])
         assert st.share_once()["outcome"] == "dropped" and len(st.agent.history) == n
+        assert len(w.urges()) == 1                                # 念头还记着
 
         class Broken(MockLLM):
             def chat(self, messages, tools=None, **kw):
                 raise RuntimeError("429 Too Many Requests")
 
-        ready(st)
+        present(st)
         st.agent.llm = Broken([])
         r = st.share_once()
         assert r["outcome"] == "failed" and "模型没回答成功" in r["reason"]
-        assert st.sharer.next_try > time.time() + 600
-        assert "以后再看" in st.share_once()["reason"]
+        assert st.sharer.next_try > time.time() + 60
+        assert "以后再想" in st.share_once()["reason"]
+        # 想下一件事时接不上模型：接着做手上的事，不编事
+        w.advance()
+        w.state["activity"]["ends"] = time.time() - 1
+        w.advance()
+        events = len(w.events)
+        r = st.think_once()
+        assert r["outcome"] == "failed" and len(w.events) == events
+        assert "429" in c.get("/api/world").json()["state"]["mind"]["error"]
 
 
-def test_share_settings_api(env):
+def test_unreadable_life_answer_is_not_guessed(env):
     st = env["state"]
     with TestClient(env["app"], base_url="http://127.0.0.1:8765") as c:
+        setup_model(c, env)
+        w = st.world_hub.world
+        doing = w.state["activity"]["doing"]
+        st.agent.llm = MockLLM([{"role": "assistant", "content": "我想去看看花。", "tool_calls": []}])
+        w.advance()
+        r = st.think_once()
+        assert r["outcome"] == "failed" and "JSON" in r["error"]
+        assert w.state["activity"]["doing"] == doing
+
+
+def test_no_thinking_while_eval_runs(env):
+    st = env["state"]
+    with TestClient(env["app"], base_url="http://127.0.0.1:8765") as c:
+        setup_model(c, env)
+        st.agent.llm = MockLLM([])
+        st.world_hub.world.advance()
+        st.eval_status = {"running": True}
+        assert st.think_once()["outcome"] == "idle" and st.agent.llm.calls == []
+        st.eval_status = {"running": False}
+
+
+def test_old_share_endpoints_are_gone(env):
+    with TestClient(env["app"], base_url="http://127.0.0.1:8765") as c:
         info = c.get("/api/world").json()["share"]
-        assert info["settings"]["enabled"] is True and info["settings"]["level"] == "normal"
-        assert set(info["levels"]) == {"low", "normal", "high"}
-        r = c.post("/api/world/share/settings", json={"level": "high", "quiet_start": 22, "quiet_end": 7}).json()
-        assert r["settings"]["level"] == "high" and r["settings"]["quiet_start"] == 22
-        assert c.post("/api/world/share/settings", json={"level": "always"}).status_code == 422
-        assert c.post("/api/world/share/settings", json={"quiet_end": 24}).status_code == 422
-        r = c.post("/api/world/share/pause", json={"how": "today"}).json()
-        assert r["settings"]["paused_until"] > time.time() + sh.PAUSE_TODAY_MIN - 5 and "暂停中" in r["status"]["reason"]
-        r = c.post("/api/world/share/pause", json={"how": "resume"}).json()
-        assert r["settings"]["paused_until"] == 0
-        assert c.post("/api/world/share/pause", json={"how": "forever"}).status_code == 422
-        c.post("/api/world/share/settings", json={"enabled": False})
-        assert sh.ShareSettings.from_local(__import__("yaml").safe_load(st.local_path.read_text(encoding="utf-8"))).enabled is False
-        assert "关掉" in st.share_once()["reason"]
-        c.post("/api/world/settings", json={"enabled": False})
-        assert c.post("/api/world/share/now").status_code == 409
+        assert set(info) == {"status"} and "settings" not in info
+        for url in ("/api/world/share/settings", "/api/world/share/pause", "/api/world/share/now"):
+            assert c.post(url, json={}).status_code in (404, 405)
 
 
 def test_presence_from_pages(env):

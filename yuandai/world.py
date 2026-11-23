@@ -1,11 +1,14 @@
-"""远黛的屏幕小世界：世界状态、连续生活线、和用户交流时的原地转头、走近凑近、回去（与渲染无关）。
+"""远黛的屏幕小世界：世界状态、她自己过的日子、和用户交流时的原地转头、走近凑近、回去（与渲染无关）。
 
-- 生活按规则推进（world/room.yaml），不调用模型；状态和事件存在 data/world/。
-- 世界时间 = 现实的本地时间。远黛没在运行的时段，重新打开时按规则补算，事件标为“离线推演”；
-  已经记下的事件不会被改写或重新生成（种子 + 事件发生时刻决定随机选择，补算只往后追加）。
-- 交流（打字聊天、语音通话、在房间窗口里点她）是真实发生的事：她暂停手上的活动、原地转过头来说，
-  说完一会儿后回去继续原来的活动，进度不丢。要不要走到屏幕前身体前倾凑近、挥手、笑……由她自己按说的话决定
-  （回答开头的【动作：…】，见 gestures.py），不按聊了多少条来触发。
+- 她的日子不是写好的剧本：每做完一件事，她（模型，见 life.py）自己想刚才遇到了什么、想不想跟你说、
+  接下来做什么、做多久。房间只提供地点、姿势和书（world/room.yaml），以及自己的变化规律：
+  花会干、会长、会开花，书桌会乱，读书会翻页——这些按规则算，是她会遇到的“情况”的一部分。
+- 她想跟你说的念头记在 state["urges"]，等你在的时候她再说（share.py）。
+- 世界时间 = 现实的本地时间。远黛没在运行的时段，重新打开时她回想一下“这段时间大概做了什么”（一次模型调用），
+  记下的事件标为“离线推演”；接不上模型就如实记“没有补算”。已经记下的事件不会被改写或重新生成，只往后追加。
+- 交流（打字聊天、语音通话、在房间窗口里点她）是真实发生的事：她暂停手上的事、原地转过头来说，
+  说完一会儿后回去继续，进度不丢。要不要走到屏幕前身体前倾凑近、挥手、笑……由她自己按说的话决定
+  （回答开头的【动作：…】，见 gestures.py）。
 - 渲染端（现在是网页临时窗口，以后是 UE5）只通过 snapshot() 这份状态来画，协议见 docs/WORLD.md。
 - 世界里的事是虚构的：不进长期记忆，不当作现实证据；提示词里也这样告诉远黛。
 """
@@ -14,27 +17,29 @@ from __future__ import annotations
 import asyncio
 import json
 import math
-import random
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
 import yaml
 
 from . import gestures
 from .config import PROJECT_ROOT
 
-PROTOCOL_VERSION = 3            # 3：动作由她自己决定（state.gesture）；凑近只在她选了“凑近”时发生；去掉 approach 设置
+PROTOCOL_VERSION = 4            # 4：日子由她自己决定（activity.doing 是她自己说的事，hello 里是地点和姿势）
 DEFAULT_DEFINITION = PROJECT_ROOT / "world" / "room.yaml"
 SCREEN_SPOT = "screen_front"
 OFFLINE_GAP = 120.0            # 两次推进相隔超过这么久（秒），认为中间远黛没在运行（或电脑睡眠了）→ 离线推演
-MAX_CATCHUP = 3 * 24 * 3600    # 最多补算最近 3 天
+MAX_CATCHUP = 3 * 24 * 3600    # 房间的变化最多补算最近 3 天
 SAVE_EVERY = 30.0              # 至少每 30 秒存一次“推进到哪了”，离线判断才准
 EVENT_MEMORY = 400
 GESTURE_HOLD = 2.5             # 原地的动作（挥手、笑……）说完后再保持一会儿
+RETRY_MIND = 10 * 60           # 想下一件事时接不上模型：先接着做手上的事，过一会儿再想
+MAX_URGES = 5                  # 想跟你说、还没说的念头最多记几个（再多就忘掉最早的）
+MINUTES = (1, 720)             # 一件事做多久（分钟）的范围：最短 1 分钟，最长 12 小时（睡一整夜）
 
 
 class DefinitionError(ValueError):
@@ -56,47 +61,32 @@ def load_definition(path: Path | None = None) -> dict:
 def lint_definition(d: dict) -> list[str]:
     out = []
     spots = d.get("spots") or {}
+    poses = d.get("poses") or {}
     if SCREEN_SPOT not in spots:
         out.append(f"缺少屏幕前的位置 {SCREEN_SPOT}")
+    if not poses:
+        out.append("没有姿势")
     for sid, s in spots.items():
         if not (0 <= float(s.get("x", -1)) <= 1 and 0 <= float(s.get("z", -1)) <= 1):
             out.append(f"位置 {sid} 的坐标要在 0–1 之间")
-    acts = d.get("activities") or []
-    if not acts:
-        out.append("没有活动")
-    seen = set()
-    for a in acts:
-        aid = a.get("id")
-        if not aid or aid in seen:
-            out.append(f"活动 id 缺失或重复：{aid}")
-        seen.add(aid)
-        if a.get("spot") not in spots:
-            out.append(f"活动 {aid} 的地点 {a.get('spot')} 不存在")
-        lo, hi = (a.get("minutes") or [0, 0])[:2]
-        if not (0 < lo <= hi):
-            out.append(f"活动 {aid} 的时长不对")
-        for h in a.get("hours") or []:
-            if len(h) != 2 or not all(0 <= x <= 24 for x in h):
-                out.append(f"活动 {aid} 的时间段不对：{h}")
+        for p in s.get("poses") or []:
+            if p not in poses:
+                out.append(f"位置 {sid} 的姿势 {p} 没有定义")
+    for pid, p in poses.items():
+        if not any(pid in (s.get("poses") or []) for s in spots.values()):
+            out.append(f"姿势 {pid} 在哪里都摆不了")
+        if (p or {}).get("effect") not in (None, "", "read", "water", "tidy"):
+            out.append(f"姿势 {pid} 的 effect 不认识：{p.get('effect')}")
+    st = d.get("start") or {}
+    if st.get("spot") not in spots or st.get("pose") not in (spots.get(st.get("spot")) or {}).get("poses", []):
+        out.append("开始时的地点或姿势不对")
     if not d.get("books"):
         out.append("没有书")
     for need, items in ((d.get("milestones") or {}).items()):
         for m in items or []:
             if not isinstance(m, dict) or not str(m.get("text") or "").strip() or not 0 < float(m.get("at", -1)) <= 100:
                 out.append(f"小事 {need} 写得不对：{m}")
-    # 每个小时都至少有一个活动可做，否则生活会卡住
-    for hour in range(24):
-        if not any(_in_hours(a, hour) for a in acts):
-            out.append(f"{hour} 点没有可做的活动")
-            break
     return out
-
-
-def _in_hours(act: dict, hour: int) -> bool:
-    for lo, hi in act.get("hours") or [[0, 24]]:
-        if (lo <= hour < hi) if lo <= hi else (hour >= lo or hour < hi):
-            return True
-    return False
 
 
 # ---------------------------------------------------------------- 世界
@@ -105,20 +95,20 @@ def _in_hours(act: dict, hour: int) -> bool:
 @dataclass
 class WorldOptions:
     closeup: bool = True          # 允许她走过来凑近屏幕（什么时候由她自己决定；用户可以关掉，只原地转头说）
-    life_running: bool = True     # 生活推进（关掉后她停在当前活动，时间不推进她的日常）
-    return_delay: float = 15.0    # 说完多久没有新的交流就回去继续活动（秒）
+    life_running: bool = True     # 生活推进（关掉后她停在当前的事上，时间不推进她的日子）
+    return_delay: float = 15.0    # 说完多久没有新的交流就回去继续（秒）
 
 
 @dataclass
 class _Live:
-    """交流时的实时状态（不需要存盘：重启后她就在原来的活动里）。"""
+    """交流时的实时状态（不需要存盘：重启后她就在原来的事上）。"""
     phase: str = "living"         # living / turned（原地转头说话）/ approaching / at_screen / returning
     move_from: str = ""
     move_to: str = ""
     move_start: float = 0.0
     move_end: float = 0.0
     paused_at: float | None = None
-    hold: bool = False            # 语音通话中：一直待在屏幕前
+    hold: bool = False            # 语音通话中：不走
     thinking: bool = False
     speaking: bool = False
     utterance: dict | None = None
@@ -133,32 +123,44 @@ class _Live:
 
 class World:
     def __init__(self, data_dir: Path, definition: dict | None = None, clock: Callable[[], float] = time.time,
-                 options: WorldOptions | None = None, seed: int | None = None):
+                 options: WorldOptions | None = None):
         self.dir = Path(data_dir) / "world"
         self.defn = definition or load_definition()
         self.clock = clock
         self.opts = options or WorldOptions()
         self.lock = threading.RLock()
-        self.acts = {a["id"]: a for a in self.defn["activities"]}
         self.spots = self.defn["spots"]
+        self.poses = self.defn["poses"]
+        self.books = {b["title"]: b for b in self.defn["books"]}
         self.needs_cfg = self.defn.get("needs") or {}
         self.events: deque[dict] = deque(maxlen=EVENT_MEMORY)
         self.seq = 0
         self.live = _Live()
         self._last_save = 0.0
         self._utt = 0
-        self.state = self._load(seed)
+        # 她想下一件事（或回想离线那段）：waiting = 该想了；inflight = 已经在问模型；recall = 离线那段 [开始, 结束]
+        self.waiting = False
+        self.inflight = False
+        self.recall: list[float] | None = None
+        self.notice: list[str] = []          # 做事时遇到的事（花开了、读完了……）：她可以停下来想想
+        self.asking = ""                     # 正在想的是哪种：next / notice / recall
+        self.stashed: dict | None = None     # 交流中想好的下一件事：说完话再去做
+        self.mind_error = ""
+        self.state = self._load()
         if "life_paused_at" in self.state:   # 上次关掉时日常是暂停的：保持暂停，不补算
             self.opts.life_running = False
 
     # ----------------------------------------------------- 存取
-    def _load(self, seed: int | None) -> dict:
+    def _load(self) -> dict:
         now = self.clock()
+        old = None
         try:
             st = json.loads((self.dir / "state.json").read_text(encoding="utf-8"))
-            if st.get("activity", {}).get("id") not in self.acts:
-                raise ValueError("活动在新的世界定义里不存在")
-        except (OSError, ValueError, json.JSONDecodeError):
+            a = st.get("activity") or {}
+            if st.get("version") != 2 or a.get("pose") not in self.poses or a.get("spot") not in self.spots:
+                old = st if isinstance(st, dict) else None
+                raise ValueError("旧版本或对不上新的房间定义")
+        except (OSError, ValueError, json.JSONDecodeError, AttributeError):
             st = None
         try:
             for line in (self.dir / "events.jsonl").read_text(encoding="utf-8").splitlines()[-EVENT_MEMORY:]:
@@ -169,20 +171,44 @@ class World:
         except OSError:
             pass
         if st is not None:
+            st.setdefault("urges", [])
             return st
-        books = self.defn["books"]
+        first = self.defn["books"][0]
         st = {
-            "version": 1, "seed": seed if seed is not None else random.randrange(1 << 30),
-            "created": now, "last_tick": now, "needs_at": now,
+            "version": 2, "created": now, "last_tick": now, "needs_at": now,
             "needs": {"plant_water": 70.0, "plant_growth": 20.0, "desk_tidy": 60.0},
-            "book": {"title": books[0]["title"], "pages": books[0]["pages"], "page": 0.0},
-            "books_done": [], "activity": None,
+            "book": {"title": first["title"], "pages": first["pages"], "page": 0.0},
+            "shelf": {}, "books_done": [], "activity": None, "urges": [],
         }
         self.state = st
-        first = self._choose(now)
-        self._start(first, now, "live", announce=True)
+        s = self.defn["start"]
+        if self._migrate(old, st):
+            # 旧版本（按活动表过日子）的房间：花、书、读到哪接着用；她从上次推进到的时刻接着过，中间那段重开后回想
+            st["activity"] = {"doing": s["doing"], "spot": s["spot"], "pose": s["pose"],
+                              "started": st["last_tick"], "ends": st["last_tick"], "credited": st["last_tick"]}
+            self._save(force=True)
+            return st
+        self._start({"doing": s["doing"], "spot": s["spot"], "pose": s["pose"], "minutes": s.get("minutes", 2)},
+                    now, "live")
         self._save(force=True)
         return st
+
+    def _migrate(self, old: dict | None, st: dict) -> bool:
+        try:
+            if not old or old.get("version") != 1:
+                return False
+            book = old["book"]
+            if book["title"] not in self.books or not isinstance(old["needs"], dict):
+                return False
+            st["needs"] = {k: float(old["needs"].get(k, v)) for k, v in st["needs"].items()}
+            st["book"] = {"title": book["title"], "pages": self.books[book["title"]]["pages"], "page": float(book["page"])}
+            st["shelf"] = {k: float(v) for k, v in (old.get("shelf") or {}).items() if k in self.books}
+            st["books_done"] = [b for b in old.get("books_done") or [] if isinstance(b, str)]
+            for k in ("created", "last_tick", "needs_at"):
+                st[k] = min(float(old[k]), st[k])
+            return True
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return False
 
     def _save(self, force: bool = False) -> None:
         now = self.clock()
@@ -219,40 +245,45 @@ class World:
     def _changed(self) -> None:
         self.seq += 1
 
-    # ----------------------------------------------------- 生活推进
-    def _choose(self, t: float) -> dict:
-        """在时刻 t 选下一个活动：同样的种子和时刻总是选同一个（补算可重复、不会换一个过去）。"""
-        rng = random.Random(f"{self.state['seed']}:{int(t)}")
-        hour = time.localtime(t).tm_hour
-        prev = (self.state.get("activity") or {}).get("id")
-        needs = self.state["needs"]
-        choices, weights = [], []
-        for a in self.defn["activities"]:
-            if not _in_hours(a, hour) or (a["id"] == prev and a["id"] != "sleep"):
-                continue
-            w = float(a.get("weight", 1))
-            if a.get("effect") == "water":
-                w *= 12 if needs["plant_water"] < 35 else (0 if needs["plant_water"] > 85 else 1)
-            if a.get("effect") == "tidy":
-                w *= 8 if needs["desk_tidy"] < 40 else (0 if needs["desk_tidy"] > 90 else 1)
-            if w > 0:
-                choices.append(a)
-                weights.append(w)
-        if not choices:   # 只有上一个活动能做（例如夜里继续睡）
-            return self.acts[prev] if prev in self.acts else self.defn["activities"][0]
-        return rng.choices(choices, weights)[0]
+    # ----------------------------------------------------- 她做的事
+    def sleeping(self) -> bool:
+        return self.state["activity"]["pose"] == "lie_sleep"
 
-    def _start(self, act: dict, t: float, mode: str, announce: bool = True) -> None:
-        rng = random.Random(f"{self.state['seed']}:len:{int(t)}")
-        lo, hi = act["minutes"][:2]
-        minutes = rng.uniform(lo, hi)
+    def normalize(self, d: dict) -> dict:
+        """把她（模型）想做的事对上房间：地点、姿势必须是房间里有的；对不上就找最接近的。"""
+        d = d if isinstance(d, dict) else {}
+        pose = d.get("pose") if d.get("pose") in self.poses else None
+        spot = d.get("spot") if d.get("spot") in self.spots and d.get("spot") != SCREEN_SPOT else None
+        if pose and (spot is None or pose not in self.spots[spot].get("poses", [])):
+            spot = next(s for s, v in self.spots.items() if pose in (v.get("poses") or []))
+        if spot and not pose:
+            pose = self.spots[spot]["poses"][0]
+        if not pose:
+            spot, pose = self.defn["start"]["spot"], self.defn["start"]["pose"]
+        try:
+            minutes = float(d.get("minutes"))
+        except (TypeError, ValueError):
+            minutes = 20.0
+        minutes = min(MINUTES[1], max(MINUTES[0], minutes if math.isfinite(minutes) else 20.0))
+        doing = " ".join(str(d.get("doing") or "").split())[:40] or self.poses[pose]["name"]
+        book = str(d.get("book") or "").strip("《》 ")
+        out = {"doing": doing, "spot": spot, "pose": pose, "minutes": minutes}
+        if self.poses[pose].get("effect") == "read" and book in self.books:
+            out["book"] = book
+        return out
+
+    def _start(self, d: dict, t: float, mode: str) -> None:
         prev_spot = (self.state.get("activity") or {}).get("spot")
-        self.state["activity"] = {"id": act["id"], "spot": act["spot"], "started": t, "ends": t + minutes * 60,
-                                  "credited": t}
-        if announce:
-            self._log(t, "activity", self.describe(act, start=True), mode, activity=act["id"])
-        if mode == "live" and prev_spot and prev_spot != act["spot"] and self.live.phase == "living":
-            self._move(prev_spot, act["spot"], self.clock())
+        if d.get("book") and d["book"] != self.state["book"]["title"]:      # 换一本书读：这本读到哪记着
+            cur = self.state["book"]
+            self.state["shelf"][cur["title"]] = cur["page"]
+            b = self.books[d["book"]]
+            self.state["book"] = {"title": b["title"], "pages": b["pages"], "page": float(self.state["shelf"].pop(b["title"], 0.0))}
+        self.state["activity"] = {"doing": d["doing"], "spot": d["spot"], "pose": d["pose"], "started": t,
+                                  "ends": t + d["minutes"] * 60, "credited": t}
+        self._log(t, "activity", d["doing"], mode, pose=d["pose"], spot=d["spot"])
+        if mode == "live" and prev_spot and prev_spot != d["spot"] and self.live.phase == "living":
+            self._move(prev_spot, d["spot"], self.clock())
         self._changed()
 
     def _decay(self, until: float, mode: str = "live") -> None:
@@ -270,13 +301,9 @@ class World:
         n["desk_tidy"] = max(0.0, n["desk_tidy"] + c.get("desk_tidy_per_hour", -1.5) * hours)
         self.state["needs_at"] = until
 
-    def _credit(self, until: float, mode: str, finished: bool) -> None:
-        """把活动从上次记账到 until 的效果算进去（读书进度、浇花、整理）。"""
-        a = self.state["activity"]
-        act = self.acts[a["id"]]
-        minutes = max(0.0, until - a["credited"]) / 60
-        a["credited"] = until
-        effect = act.get("effect")
+    def _effect(self, pose: str, minutes: float, until: float, mode: str, finished: bool) -> None:
+        """一件事对房间的影响：读书翻页；浇完花、收拾完书桌。"""
+        effect = self.poses[pose].get("effect")
         if effect == "read" and minutes > 0:
             b = self.state["book"]
             before = b["page"]
@@ -286,66 +313,208 @@ class World:
             if b["page"] >= b["pages"]:
                 self.state["books_done"].append(b["title"])
                 self._log(until, "goal", f"读完了《{b['title']}》", mode, notable=True)
-                nxt = self._next_book()
-                self.state["book"] = {"title": nxt["title"], "pages": nxt["pages"], "page": 0.0}
+                b["page"] = 0.0           # 读完了：书还在书架上，想重读就从头开始
         elif effect == "water" and finished:
             self.state["needs"]["plant_water"] = 100.0
         elif effect == "tidy" and finished:
             self.state["needs"]["desk_tidy"] = 100.0
 
-    def _next_book(self) -> dict:
-        done = self.state["books_done"]
-        books = self.defn["books"]
-        for b in books:
-            if b["title"] not in done:
-                return b
-        return books[len(done) % len(books)]   # 都读过了：按顺序重读
+    def _credit(self, until: float, mode: str, finished: bool) -> None:
+        a = self.state["activity"]
+        minutes = max(0.0, until - a["credited"]) / 60
+        a["credited"] = until
+        self._effect(a["pose"], minutes, until, mode, finished)
 
     def advance(self, now: float | None = None) -> list[dict]:
-        """把生活推进到 now，返回新产生的事件。"""
+        """把房间推进到 now（花、书桌、读书进度），到点了就标记“该想下一件事了”。返回新产生的事件。"""
         with self.lock:
             now = self.clock() if now is None else now
             st = self.state
             before = len(self.events)
             gap = now - st["last_tick"]
             if not self.opts.life_running or self.live.paused_at is not None:
-                if self.opts.life_running:      # 交流中：活动暂停，但花照样会干
+                if self.opts.life_running and self.recall is None:   # 交流中：手上的事暂停，但花照样会干
                     self._decay(now)
                 st["last_tick"] = now
                 self._save()
                 return []
-            mode = "offline_inferred" if gap > OFFLINE_GAP else "live"
-            if mode == "offline_inferred":
-                start = st["last_tick"]
-                if gap > MAX_CATCHUP:   # 太久没打开：只补算最近 3 天，前面那段如实说明没有推演
-                    start = now - MAX_CATCHUP
-                    self._log(st["last_tick"], "offline", f"远黛有 {gap / 86400:.0f} 天没在运行，只按规则补算了最近 3 天", mode,
-                              span=[st["last_tick"], now])
-                    a = st["activity"]
-                    shift = start - a["credited"]
-                    a["started"] += shift
-                    a["ends"] += shift
-                    a["credited"] = start
-                    st["needs_at"] = max(st["needs_at"], start)
-                else:
-                    # 事件时间记在没运行那段的开头（时间线保持有序），记录时间是现在
-                    self._log(st["last_tick"], "offline", "远黛这段时间没在运行，下面的日常是重新打开时按规则补算的（离线推演）",
-                              mode, span=[st["last_tick"], now])
-            guard = 0
-            while st["activity"]["ends"] <= now and guard < 2000:
-                guard += 1
-                t = st["activity"]["ends"]
-                self._decay(t, mode)
-                self._credit(t, mode, finished=True)
-                self._start(self._choose(t), t, mode)
-            self._decay(now, mode)
-            self._credit(now, mode, finished=False)
+            if gap > OFFLINE_GAP and self.recall is None:
+                # 远黛这段时间没在运行：等她回想一下（life.py），想好之前房间先不动
+                self.recall = [st["last_tick"], now]
+                st["activity"]["credited"] = now
+                st["activity"]["ends"] = now
+                self.waiting = True
+                st["last_tick"] = now
+                self._save(force=True)
+                self._changed()
+                return []
+            if self.recall is None:
+                self._decay(now, "live")
+                self._credit(now, "live", finished=False)
+                if st["activity"]["ends"] <= now and not self.waiting and not self.inflight:
+                    self.waiting = True
             st["last_tick"] = now
             new = list(self.events)[before:] if len(self.events) > before else []
+            seen = [e["text"] for e in new if e.get("notable")]
+            if seen and not self.sleeping() and not self.waiting and not self.inflight:
+                self.notice = seen                # 正做着事遇到了：她可以停下来想想（也可以接着做）
+                self.waiting = True
             self._save(force=bool(new))
             if new:
                 self._changed()
             return new
+
+    # ----------------------------------------------------- 她自己想（life.py 里问模型）
+    def take_request(self) -> dict | None:
+        """该她想下一件事了（或回想离线那段）：返回要问她的事，并标记“正在想”。"""
+        with self.lock:
+            if not self.waiting or self.inflight or not self.opts.life_running:
+                return None
+            if self.live.paused_at is not None and self.recall is None:
+                return None              # 正在跟你说话：说完再想
+            self.inflight = True
+            self.asking = "recall" if self.recall else ("notice" if self.notice else "next")
+            req = {"kind": self.asking, "span": list(self.recall) if self.recall else None,
+                   "notice": list(self.notice), "now": self.clock()}
+            self.notice = []
+            return req
+
+    def apply_decision(self, res: dict) -> None:
+        """她想好了：res = {"happened", "tell", "next": {...}, "away": [...]（回想离线那段时）}。"""
+        with self.lock:
+            now = self.clock()
+            self.inflight = False
+            self.waiting = False
+            self.mind_error = ""
+            res = res if isinstance(res, dict) else {}
+            keep = self.asking == "notice" and not isinstance(res.get("next"), dict)   # 想了想，接着做手上的事
+            if self.recall is not None:
+                self._apply_recall(res.get("away"), now)
+            else:
+                self._credit(now, "live", finished=not keep and self.state["activity"]["ends"] <= now + 1)
+                happened = " ".join(str(res.get("happened") or "").split())[:120]
+                tell = " ".join(str(res.get("tell") or "").split())[:120]
+                if happened or tell:
+                    self._log(now, "moment", happened or tell, "live", tell=bool(tell))
+                if tell:
+                    self.add_urge(tell, happened, now)
+            self.asking = ""
+            if keep:
+                self._save(force=True)
+                self._changed()
+                return
+            nxt = self.normalize(res.get("next") or {})
+            if self.live.paused_at is not None:
+                self.stashed = nxt
+            else:
+                self._start(nxt, now, "live")
+            self._save(force=True)
+            self._changed()
+
+    def decision_failed(self, error: str) -> None:
+        """接不上模型：先接着做手上的事，过一会儿再想；离线那段如实记“没有补算”。"""
+        with self.lock:
+            now = self.clock()
+            self.inflight = False
+            self.waiting = False
+            self.mind_error = (error or "接不上模型")[:200]
+            if self.recall is not None:
+                self._apply_recall(None, now)
+            if self.asking != "notice":
+                self.state["activity"]["ends"] = max(self.state["activity"]["ends"], now + RETRY_MIND)
+            self.asking = ""
+            self._save(force=True)
+            self._changed()
+
+    def retry_soon(self) -> None:
+        """上次想下一件事时没接上模型：设置改了之后马上再想。"""
+        with self.lock:
+            if self.mind_error and not self.inflight and self.recall is None:
+                self.state["activity"]["ends"] = min(self.state["activity"]["ends"], self.clock())
+                self._changed()
+
+    def _apply_recall(self, away, now: float) -> None:
+        start, end = self.recall
+        self.recall = None
+        gap = end - start
+        span = f"{time.strftime('%m-%d %H:%M', time.localtime(start))}–{time.strftime('%m-%d %H:%M', time.localtime(end))}"
+        if gap > MAX_CATCHUP:
+            self._log(start, "offline", f"远黛有 {gap / 86400:.0f} 天没在运行（{span}），房间的变化只补算了最近 3 天",
+                      "offline_inferred", span=[start, end])
+            self.state["needs_at"] = max(self.state["needs_at"], end - MAX_CATCHUP)
+        items = [x for x in (away or []) if isinstance(x, dict)][:8]
+        if not items:
+            self._log(start, "offline", f"远黛这段时间没在运行（{span}），没有补算她做了什么", "offline_inferred",
+                      span=[start, end])
+            self._decay(end, "offline_inferred")
+            return
+        self._log(start, "offline", f"远黛这段时间没在运行（{span}），下面是重新打开时她回想的（离线推演）",
+                  "offline_inferred", span=[start, end])
+        # 按她说的先后，均匀摆在这段时间里；房间的变化（花、读书）跟着算
+        step = gap / (len(items) + 1)
+        for i, x in enumerate(items, 1):
+            t = start + step * i
+            d = self.normalize(x)
+            self._decay(t, "offline_inferred")
+            self._log(t, "activity", d["doing"], "offline_inferred", pose=d["pose"], spot=d["spot"])
+            minutes = min(d["minutes"], step / 60)
+            if d.get("book") and d["book"] != self.state["book"]["title"]:
+                cur = self.state["book"]
+                self.state["shelf"][cur["title"]] = cur["page"]
+                b = self.books[d["book"]]
+                self.state["book"] = {"title": b["title"], "pages": b["pages"], "page": float(self.state["shelf"].pop(b["title"], 0.0))}
+            self._effect(d["pose"], minutes, t, "offline_inferred", finished=True)
+            happened = " ".join(str(x.get("happened") or "").split())[:120]
+            if happened:
+                self._log(t, "moment", happened, "offline_inferred")
+        self._decay(end, "offline_inferred")
+
+    def add_urge(self, tell: str, happened: str = "", t: float | None = None) -> None:
+        urges = self.state.setdefault("urges", [])
+        urges.append({"id": (urges[-1]["id"] + 1) if urges else int((t or self.clock()) * 1000) % 10**9,
+                      "t": round(t or self.clock(), 3), "tell": tell, "happened": happened})
+        del urges[:-MAX_URGES]
+
+    def urges(self) -> list[dict]:
+        with self.lock:
+            return [dict(u) for u in self.state.get("urges", [])]
+
+    def clear_urges(self, ids) -> None:
+        with self.lock:
+            ids = set(ids)
+            self.state["urges"] = [u for u in self.state.get("urges", []) if u["id"] not in ids]
+            self._save(force=True)
+
+    def life_context(self) -> dict:
+        """给 life.py 的：她此刻的处境（房间、书、花、最近的事、还没说的念头）。"""
+        with self.lock:
+            now = self.clock()
+            a = self.state["activity"]
+            room = "\n".join(
+                f"- {sid}（{s['name']}）：{s.get('does') or ''}；姿势：" + "、".join(f"{p}（{self.poses[p]['name']}）"
+                                                                                for p in s.get("poses") or [])
+                for sid, s in self.spots.items() if sid != SCREEN_SPOT)
+            cur = self.state["book"]
+            books = []
+            for b in self.defn["books"]:
+                page = cur["page"] if b["title"] == cur["title"] else self.state["shelf"].get(b["title"], 0.0)
+                done = self.state["books_done"].count(b["title"])
+                books.append(f"《{b['title']}》{b['pages']} 页" + (f"，读到第 {int(page)} 页" if page else "")
+                             + (f"，读完过 {done} 次" if done else ""))
+            evs = []
+            for e in list(self.events)[-14:]:
+                if e["kind"] in ("activity", "goal", "moment", "interaction", "offline"):
+                    mark = "（离线推演）" if e["mode"] == "offline_inferred" else ""
+                    evs.append(f"- {time.strftime('%m-%d %H:%M', time.localtime(e['t']))} {e['text']}{mark}")
+            n = self.state["needs"]
+            return {
+                "now": now, "doing": a["doing"], "since": a["started"], "pose": a["pose"], "spot": a["spot"],
+                "room": room, "books": "\n".join(f"- {x}" for x in books),
+                "reading": cur["title"],
+                "needs": f"花的水分 {n['plant_water']:.0f}%（0 是干透），花的长势 {n['plant_growth']:.0f}/100，书桌整洁度 {n['desk_tidy']:.0f}%",
+                "recent": "\n".join(evs),
+                "urges": [u["tell"] for u in self.state.get("urges", [])],
+            }
 
     # ----------------------------------------------------- 交流
     def _pos(self, spot: str) -> tuple[float, float]:
@@ -406,11 +575,10 @@ class World:
                 self._changed()
                 return
             self.advance(now)
-            act = self.acts[self.state["activity"]["id"]]
             if lv.paused_at is None:
                 self._credit(now, "live", finished=False)
                 lv.paused_at = now
-            turn = "醒过来，坐起来转过头" if act["id"] == "sleep" else "转过头来"
+            turn = "醒过来，坐起来转过头" if self.sleeping() else "转过头来"
             if source == "share":
                 text = f"她想跟你说件事，{turn}"
             else:
@@ -545,52 +713,40 @@ class World:
         a = self.state["activity"]
         if lv.paused_at is not None:
             paused = now - lv.paused_at
-            a["ends"] += paused           # 被打断的时间不算进活动：回来接着做，进度不丢
+            a["ends"] += paused           # 被打断的时间不算进这件事：回来接着做，进度不丢
             a["credited"] = now
-            self.state["needs_at"] = max(self.state["needs_at"], lv.paused_at)
             lv.paused_at = None
-        act = self.acts[a["id"]]
         back = "转回去" if lv.phase == "turned" else "回去"
-        self._log(now, "interaction", f"说完话，她{back}继续{self.bare(act)}", "live")
         lv.phase = "living"
         lv.sources.clear()
         lv.move_to = ""
+        nxt, self.stashed = self.stashed, None
+        if nxt is not None:               # 说话时她已经想好了下一件事：说完就去做
+            self._log(now, "interaction", f"说完话，她去{nxt['doing']}", "live")
+            self._start(nxt, now, "live")
+        else:
+            self._log(now, "interaction", f"说完话，她{back}继续{a['doing']}", "live")
         self.state["last_tick"] = now
         self._save(force=True)
         self._changed()
 
     # ----------------------------------------------------- 给渲染端和远黛看的
-    def describe(self, act: dict, start: bool = False, short: bool = False) -> str:
-        book = self.state["book"]["title"] if self.state else ""
-        if short:
-            return {"read": "手里的书", "write": "笔", "water_plant": "水壶", "tidy_desk": "手里的东西",
-                    "pick_book": "挑书", "window": "窗边的风景", "rest": "休息", "sleep": "睡觉"}.get(act["id"], act["name"])
-        if act["id"] == "read" and book:
-            return f"在{self.spots[act['spot']]['name']}读《{book}》" if start else f"读《{book}》"
-        return act["name"]
-
-    def bare(self, act: dict) -> str:
-        """不带地点的活动说法：“读《小王子》”“写东西”“看外面”。"""
-        if act["id"] == "read":
-            return f"读《{self.state['book']['title']}》"
-        return act["name"].removeprefix("在" + self.spots[act["spot"]]["name"])
-
     def activity_text(self) -> str:
         a = self.state["activity"]
-        act = self.acts[a["id"]]
         b = self.state["book"]
-        if act["id"] == "read":
-            return f"在{self.spots[act['spot']]['name']}读《{b['title']}》（第 {int(b['page'])}/{b['pages']} 页）"
-        return f"在{self.spots[act['spot']]['name']}{self.bare(act)}"
+        text = a["doing"]
+        if self.poses[a["pose"]].get("effect") == "read":
+            text += f"（《{b['title']}》第 {int(b['page'])}/{b['pages']} 页）"
+        return text
 
     def snapshot(self) -> dict:
         with self.lock:
             now = self.clock()
             lv = self.live
             a = self.state["activity"]
-            act = self.acts[a["id"]]
+            pose_def = self.poses[a["pose"]]
             moving = bool(lv.move_to) and now < lv.move_end
-            base = "sit_rest" if act["id"] == "sleep" else act["pose"]   # 原地说话时的身体姿势（睡着时先坐起来）
+            base = "sit_rest" if a["pose"] == "lie_sleep" else a["pose"]   # 原地说话时的身体姿势（睡着时先坐起来）
             if lv.phase == "at_screen":
                 pose = "lean_in" if lv.lean and self.opts.closeup else "stand_talk"
             elif moving or lv.phase in ("approaching", "returning"):
@@ -598,7 +754,7 @@ class World:
             elif lv.phase == "turned":
                 pose = "turn_talk"
             else:
-                pose = act["pose"]
+                pose = a["pose"]
             spot = lv.move_to if moving else (SCREEN_SPOT if lv.phase in ("approaching", "at_screen") else a["spot"])
             n = self.state["needs"]
             return {
@@ -608,10 +764,12 @@ class World:
                 "look": "viewer" if lv.phase in ("turned", "at_screen") else "",
                 "move": {"from": lv.move_from, "to": lv.move_to, "start": lv.move_start, "end": lv.move_end}
                 if moving else None,
-                "prop": "" if lv.phase != "living" else act.get("prop", ""),
-                "activity": {"id": act["id"], "name": act["name"], "spot": a["spot"], "pose": act["pose"],
+                "prop": "" if lv.phase != "living" else pose_def.get("prop", ""),
+                "activity": {"doing": a["doing"], "spot": a["spot"], "pose": a["pose"],
                              "started": a["started"], "ends": a["ends"], "paused": lv.paused_at is not None,
                              "text": self.activity_text()},
+                "mind": {"thinking": self.inflight, "recalling": self.recall is not None, "error": self.mind_error,
+                         "urges": len(self.state.get("urges", []))},
                 "gesture": "lean_in" if lv.lean else lv.gesture,
                 "closeup": self.opts.closeup, "life_running": self.opts.life_running,
                 "thinking": lv.thinking, "speaking": lv.speaking, "utterance": lv.utterance,
@@ -636,23 +794,25 @@ class World:
         with self.lock:
             n = self.state["needs"]
             lines = []
-            for e in self.today_events(40):
+            for e in self.today_events(60):
                 if e["kind"] not in ("activity", "goal", "moment"):
                     continue
                 mark = "（离线推演）" if e["mode"] == "offline_inferred" else ""
                 lines.append(f"- {time.strftime('%H:%M', time.localtime(e['t']))} {e['text']}{mark}")
-            lines = lines[-10:]
+            lines = lines[-12:]
+            urges = [u["tell"] for u in self.state.get("urges", [])]
             return (
                 "## 你的屏幕小世界（虚构）\n"
-                "你在屏幕里有一个自己的房间（书架、书桌、窗、花架、沙发），平时在里面过自己的日常。"
+                "你在屏幕里有一个自己的房间（书架、书桌、窗、花架、沙发），平时在里面过自己的日子，做什么、做多久都是你自己定的。"
                 "下面是那个世界此刻的状态和今天发生过的事。用户问起你在做什么、今天做了什么时，照这些自然地说，不要另外编；"
                 "这些是虚构世界里的事，不要说成现实中发生的，也不要说成和用户一起做的；"
                 "你看不见用户，也不知道用户在哪里、在做什么。"
-                "标着“离线推演”的，是你没在运行的时段、重新打开后按规则补算的。\n"
+                "标着“离线推演”的，是你没在运行的时段、重新打开后你回想的。\n"
                 f"现在：{self.activity_text()}（用户来找你时你会暂停，说完再回去继续）；"
                 f"花的水分 {n['plant_water']:.0f}%，书桌整洁度 {n['desk_tidy']:.0f}%；"
                 f"读完的书 {len(self.state['books_done'])} 本。\n"
                 + ("今天：\n" + "\n".join(lines) if lines else "今天还没有记录。")
+                + ("\n你记着想跟用户说、还没说的：" + "；".join(urges) if urges else "")
                 + "\n" + gestures.prompt(allow_lean=self.opts.closeup)
             )
 
@@ -661,7 +821,8 @@ class World:
 
 
 class WorldHub:
-    """后台线程：每 0.25 秒推进交流状态、每 5 秒推进生活；状态一变就推给所有连着的渲染端。"""
+    """后台线程：每 0.25 秒推进交流状态、每 5 秒推进房间；状态一变就推给所有连着的渲染端。
+    她想下一件事（问模型）不在这里，在 server 的 mind 线程（life.py），免得模型慢了卡住画面。"""
 
     def __init__(self, world: World, tick: float = 0.25, life_every: float = 5.0):
         self.world = world
@@ -728,7 +889,7 @@ class WorldHub:
         d = self.world.defn
         return {"type": "hello", "protocol": PROTOCOL_VERSION, "scene": d["scene"],
                 "definition_version": d.get("version", 1), "spots": d["spots"],
-                "activities": [{k: a.get(k) for k in ("id", "name", "spot", "pose", "prop")} for a in d["activities"]]}
+                "poses": d["poses"]}
 
     # ----- 和对话、语音的衔接
     def on_chat_start(self) -> None:

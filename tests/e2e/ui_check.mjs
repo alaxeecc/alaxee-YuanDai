@@ -466,13 +466,16 @@ async function run(viewport, label, full) {
         await page.click("#btn-today");
         await waitFor(async () => (await page.$$("#today-list li")).length > 2, 3000, "“今天”列表是空的");
         expect((await text("#today-list")).includes("和你"), "“今天”里没有标出和你的交流");
-        // 主动找你说话：设置里有开关和状态；点“让她现在说一句”，她转过头来说（带挥手），对话页也出现，标着“她主动说的”
+        // 她自己过日子、主动找你说话：没有开关和频率设置，只显示她心里的事；
+        // 她刚凑近说过话，回去以后（假模型）记下一个想跟你说的念头，等你在就自己转过头来说（带挥手），对话页也出现，标着“她主动说的”
         await page.click("#btn-settings");
         await waitFor(async () => await visible("#panel-settings"), 2000, "设置面板没打开");
-        expect(await page.$eval("#share-enabled", (e) => e.checked), "“允许她主动找你说话”默认应是开着");
-        await waitFor(async () => (await text("#share-status")).length > 4, 3000, "没有显示现在会不会主动说");
-        await page.click("#share-now");
-        await waitFor(async () => (await text("#subtitle")).includes("跟你说一声"), 15000, "点“让她现在说一句”后没有字幕");
+        expect(!(await page.$("#share-enabled")) && !(await page.$("#share-level")) && !(await page.$("#share-now")), "设置里还有主动说话的开关或频率");
+        await waitFor(async () => (await text("#share-status")).length > 4, 3000, "没有显示她心里的事");
+        // （一直在跟她说话时她不想自己的事：说完回去后才想，所以这里等一会儿）
+        await waitFor(async () => (await (await fetch(BASE + "/api/world")).json()).today.some((e) => e.kind === "activity" && e.mode === "live" && e.text !== "窝在沙发上歇着"),
+          60000, "她没有自己决定接下来做什么（今天只有一开始那件事）");
+        await waitFor(async () => (await text("#subtitle")).includes("跟你说一声"), 120000, "她记着想说的事，却一直没有主动说");
         expect(await page.evaluate(() => S.gesture === "wave" && (S.phase === "turned" || S.phase === "at_screen")), "她主动说话时没有转过头来挥手");
         expect(!(await text("#subtitle")).includes("动作"), "字幕里露出了动作标记");
         await page.screenshot({ path: path.join(SHOTS, `${viewportName}-主动说话.png`) });

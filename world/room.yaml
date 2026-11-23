@@ -1,53 +1,58 @@
 # 远黛的屏幕小世界：第一个场景（她的房间）
 #
-# 这是数据，不是代码：渲染端（现在的网页临时窗口，以后的 UE5）按“地点 id / 活动 id / 姿势 id”对应自己的模型和动画，
-# 坐标只是提示（x：0 最左 → 1 最右；z：0 是屏幕这一面 → 1 是最里面的墙）。
-# 生活由规则推进，不调用模型：每个活动有时长、适合的时间段、对物品的影响；需要（花缺水、桌子乱了）会提高相应活动的机会。
+# 这是数据，不是剧本：这里只写房间里有什么（地点、在那里能摆的姿势、书架上的书）和房间自己的变化规律
+# （花会干、会长，书桌会乱，读书会翻页）。她每天做什么、做多久、遇到什么、想不想跟你说，
+# 都由她自己（模型）在当时想，见 yuandai/life.py。
 #
+# 渲染端（现在的网页临时窗口，以后的 UE5）按“地点 id / 姿势 id”对应自己的模型和动画，
+# 坐标只是提示（x：0 最左 → 1 最右；z：0 是屏幕这一面 → 1 是最里面的墙）。
 # 改了这个文件后要提升 version；渲染端可以据此判断自己的资源是否对得上。
 
-version: 2
+version: 3
 scene:
   id: room
   name: 远黛的房间
 
+# poses：在这个地点能摆的姿势（她想做的事用其中一个姿势来表现）；does：这里通常能做的事（只是提示，不是限制）
 spots:
-  bookshelf:    {name: 书架前,   x: 0.16, z: 0.86}
-  window:       {name: 窗边,     x: 0.50, z: 0.94}
-  desk:         {name: 书桌前,   x: 0.82, z: 0.80}
-  plant:        {name: 花架旁,   x: 0.30, z: 0.62}
-  sofa:         {name: 沙发上,   x: 0.62, z: 0.52}
-  screen_front: {name: 屏幕前,   x: 0.50, z: 0.04}     # 走近屏幕、贴屏说话的位置（所有渲染端都必须有）
+  bookshelf:    {name: 书架前,   x: 0.16, z: 0.86, poses: [stand_browse], does: 挑书、翻翻书、整理书架}
+  window:       {name: 窗边,     x: 0.50, z: 0.94, poses: [stand_window], does: 看窗外、晒太阳、想事情}
+  desk:         {name: 书桌前,   x: 0.82, z: 0.80, poses: [sit_write, stand_tidy], does: 写东西、画画、做手工、整理书桌}
+  plant:        {name: 花架旁,   x: 0.30, z: 0.62, poses: [stand_water], does: 浇花、看看花长得怎么样}
+  sofa:         {name: 沙发上,   x: 0.62, z: 0.52, poses: [sit_read, sit_rest, lie_sleep], does: 看书、歇着、发呆、听雨、打盹、睡觉}
+  screen_front: {name: 屏幕前,   x: 0.50, z: 0.04, poses: [], does: ""}   # 走过来凑近你说话的位置（所有渲染端都必须有；不用来过日常）
 
-# pose：渲染端的姿势/动画 id；prop：手里拿的东西（没有就留空）
-# hours：适合的本地时间段 [开始, 结束)，可以跨午夜（如 [23, 7]）
-# effect：read 读书进度、water 浇花、tidy 整理书桌；没有就只是生活
-activities:
-  - {id: read,        name: 读书,       spot: sofa,      pose: sit_read,   prop: book,         minutes: [25, 55], hours: [[8, 23]], weight: 4, effect: read}
-  - {id: pick_book,   name: 在书架前挑书, spot: bookshelf, pose: stand_browse, prop: "",         minutes: [4, 10],  hours: [[8, 23]], weight: 1}
-  - {id: water_plant, name: 给花浇水,    spot: plant,     pose: stand_water, prop: watering_can, minutes: [4, 8],  hours: [[7, 21]], weight: 1, effect: water}
-  - {id: tidy_desk,   name: 整理书桌,    spot: desk,      pose: stand_tidy, prop: "",           minutes: [10, 20], hours: [[8, 22]], weight: 1, effect: tidy}
-  - {id: write,       name: 在书桌前写东西, spot: desk,   pose: sit_write,  prop: pen,          minutes: [20, 45], hours: [[9, 23]], weight: 2}
-  - {id: window,      name: 在窗边看外面, spot: window,    pose: stand_window, prop: "",         minutes: [5, 15],  hours: [[6, 24]], weight: 2}
-  - {id: rest,        name: 在沙发上休息, spot: sofa,      pose: sit_rest,   prop: "",           minutes: [10, 25], hours: [[7, 24]], weight: 1}
-  - {id: sleep,       name: 睡觉,       spot: sofa,      pose: lie_sleep,  prop: "",           minutes: [60, 120], hours: [[23, 7]], weight: 100}
+# 姿势：渲染端的动画 id。prop：手里拿的东西。effect：对房间的影响（read 读书翻页、water 浇完花、tidy 收拾完书桌）
+poses:
+  sit_read:     {name: 坐着看书,       prop: book,         effect: read}
+  stand_browse: {name: 站在书架前翻找, prop: ""}
+  stand_water:  {name: 拿着水壶浇花,   prop: watering_can, effect: water}
+  stand_tidy:   {name: 站着收拾东西,   prop: "",           effect: tidy}
+  sit_write:    {name: 坐在桌前写写画画, prop: pen}
+  stand_window: {name: 站在窗边,       prop: ""}
+  sit_rest:     {name: 坐着歇着/发呆,  prop: ""}
+  lie_sleep:    {name: 躺着睡觉,       prop: ""}
 
-# 物品与需要（每小时变化）
+# 第一次打开时她在做的事（之后都由她自己决定）
+start: {doing: 窝在沙发上歇着, spot: sofa, pose: sit_rest, minutes: 0}   # 0：一打开她就自己想接下来做什么
+
+# 房间自己的变化（每小时）
 needs:
-  plant_water_per_hour: -2.5       # 花的水分每小时下降（满分 100），低于 35 时她更可能去浇水
+  plant_water_per_hour: -2.5       # 花的水分每小时下降（满分 100）
   plant_growth_per_hour: 0.15      # 水分高于 30 时花慢慢长大（0–100）
-  desk_tidy_per_hour: -1.5         # 书桌每小时变乱一点，低于 40 时她更可能去整理
+  desk_tidy_per_hour: -1.5         # 书桌每小时变乱一点
   read_pages_per_minute: 0.8
 
-# 值得一提的小事（按规则发生，记成 notable 事件）：她可以主动跟你说起（见 yuandai/share.py）。
-# 读完一本书、读到一半也是（写在代码里，因为跟着书走）。
+# 房间里按规律发生的小事（花长到这个数时），记成 notable 事件；她看得到，想不想跟你说由她自己决定。
+# 读完一本书、读到一半也会记（写在代码里，因为跟着书走）。
 milestones:
-  plant_growth:                    # 花长到这个数（0–100）时
+  plant_growth:
     - {at: 30, text: 花架上的花长出了一片新叶子}
     - {at: 50, text: 花又长高了一截}
     - {at: 70, text: 花冒出了一个小花苞}
     - {at: 90, text: 花架上的花开了}
 
+# 书架上的书
 books:
   - {title: 小王子, pages: 96}
   - {title: 海边的卡夫卡, pages: 480}

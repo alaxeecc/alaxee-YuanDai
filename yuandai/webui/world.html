@@ -27,7 +27,7 @@
   .panel select, .panel .btn { background: rgba(30,38,44,.9); color: #f3efe6; border: 1px solid rgba(255,255,255,.2); border-radius: 6px; padding: 3px 6px; font-size: 12px; font-family: inherit; cursor: pointer; }
   .panel .btn:hover { background: rgba(50,62,70,.95); }
   .panel .btn:disabled { opacity: .5; cursor: default; }
-  .panel .status { font-size: 12px; opacity: .8; margin: 4px 0; }
+  .panel .status { font-size: 12px; opacity: .8; margin: 4px 0; white-space: pre-line; }
   .tag { display: inline-block; font-size: 11px; padding: 0 5px; border-radius: 4px; background: rgba(255,255,255,.12); margin-left: 4px; }
   .subtitle { position: fixed; left: 50%; bottom: 86px; transform: translateX(-50%); max-width: min(760px, calc(100vw - 40px)); background: rgba(10,12,14,.62); padding: 10px 16px; border-radius: 12px; font-size: 17px; line-height: 1.6; text-align: center; box-sizing: border-box; }
   .chat { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; gap: 8px; width: min(560px, calc(100vw - 32px)); }
@@ -56,7 +56,7 @@
 
 <div class="panel" id="panel-today" hidden>
   <h3>她今天在房间里做了什么</h3>
-  <div class="hint">这是屏幕里的虚构世界。标着“离线推演”的，是远黛没在运行的时段、重新打开时按规则补算的。</div>
+  <div class="hint">这是屏幕里的虚构世界。标着“离线推演”的，是远黛没在运行的时段、重新打开时她回想的。</div>
   <ul id="today-list"></ul>
 </div>
 
@@ -65,17 +65,9 @@
   <label><input type="checkbox" id="set-enabled"> <span>屏幕小世界<br><span class="hint">关掉后聊天照常，她不会走过来，也不会在回答里提房间里的事。</span></span></label>
   <label><input type="checkbox" id="set-closeup"> <span>凑近屏幕的动作<br><span class="hint">想撒娇、开玩笑、说悄悄话时，她会自己走到屏幕前身体前倾凑近你说（什么时候由她自己决定）。关掉后她只原地转过头来说。</span></span></label>
   <label><input type="checkbox" id="set-life"> <span>她在房间里的日常<br><span class="hint">关掉后她停在手上的事情上，时间不推进；打开后接着做。</span></span></label>
-  <div class="group">主动找你说话</div>
-  <label><input type="checkbox" id="share-enabled"> <span>允许她主动找你说话<br><span class="hint">房间里发生了值得一提的事（读完一本书、花开了……），或者想跟你说说她在做什么时，她会自己转过头来说一句；对话页里也会出现，标着“她主动说的”。只在远黛的页面开着、你停下来没在聊的时候；说了两次你都没回，她就等你先开口。说不说、说什么由她自己决定。</span></span></label>
-  <div class="row">多久一次：<select id="share-level">
-    <option value="low">少（只说值得一提的事，一天最多 2 次）</option>
-    <option value="normal">适中（一天最多 4 次，至少隔 2 小时）</option>
-    <option value="high">多（一天最多 8 次，至少隔 45 分钟）</option>
-  </select></div>
-  <div class="row">安静时段：<select id="share-quiet-start"></select> 到 <select id="share-quiet-end"></select><span class="hint">这段时间不找你</span></div>
-  <div class="row"><button class="btn" id="share-pause-hour">暂停 1 小时</button><button class="btn" id="share-pause-today">今天先别找我</button><button class="btn" id="share-resume" hidden>恢复</button></div>
+  <div class="group">她心里的事</div>
+  <div class="hint">她每天做什么、做多久都是她自己想的（要连得上模型）；做着做着遇到想跟你说的事，会等你在的时候（这个页面或对话页开着、在前台）自己转过头来说，对话页里标着“她主动说的”。没有时间间隔、没有次数限制，说不说、怎么说由她自己决定；她主动说了两次你都没回，就等你先开口。</div>
   <div class="status" id="share-status"></div>
-  <div class="row"><button class="btn" id="share-now">让她现在说一句（试试）</button></div>
   <div class="hint">当动态壁纸用：在动态壁纸软件（例如 Lively Wallpaper）里添加网址 <code id="world-url"></code>。远黛要开着才有画面。</div>
 </div>
 

@@ -363,6 +363,10 @@ function drawProp(prop, hands, t) {
     ctx.strokeStyle = "#6f8f86"; ctx.lineWidth = 0.012; line(x - 0.04, y, x - 0.1, y - 0.04);
     ctx.fillStyle = "rgba(140,190,230,.8)";
     for (let i = 0; i < 4; i++) { const k = (t * 1.6 + i / 4) % 1; circle(x - 0.1 - k * 0.04, y - 0.04 + k * 0.12, 0.006); }
+  } else if (prop === "pen") {
+    const [x, y] = hands.r;
+    ctx.strokeStyle = "#3b3550"; ctx.lineWidth = 0.008; ctx.lineCap = "round";
+    line(x, y, x + 0.025, y - 0.05);
   }
 }
 
@@ -545,10 +549,12 @@ function updateHud() {
     turned: S.thinking ? "转过头来，在想怎么回答你…" : S.speaking ? "转过头来和你说话" : "转过头来看着你这边",
     approaching: "想凑近了说，走到屏幕前来",
     at_screen: S.thinking ? "在想怎么回答你…" : S.speaking ? (S.pose === "lean_in" ? "凑到屏幕前和你说话" : "在屏幕前和你说话") : "在屏幕前看着你这边",
-    returning: "回去继续" + (act.name || ""),
+    returning: "回去继续" + (act.doing || ""),
   }[S.phase] || act.text || "";
   $("#hud-what").textContent = what;
-  $("#hud-note").textContent = !S.life_running ? "日常已暂停（设置里可以打开）" : "";
+  const mind = S.mind || {};
+  $("#hud-note").textContent = !S.life_running ? "日常已暂停（设置里可以打开）"
+    : mind.recalling ? "在回想你不在的那段时间…" : mind.thinking && S.phase === "living" ? "在想接下来做什么…" : "";
 }
 
 // ---------------------------------------------------------------- 交互
@@ -606,6 +612,7 @@ async function loadToday() {
       const tm = new Date(ev.t * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
       li.textContent = `${tm} ${ev.text}`;
       if (ev.mode === "offline_inferred") { const s = document.createElement("span"); s.className = "tag"; s.textContent = "离线推演"; li.append(s); }
+      if (ev.tell) { const s = document.createElement("span"); s.className = "tag"; s.textContent = "想跟你说"; li.append(s); }
       if (ev.kind === "interaction") { const s = document.createElement("span"); s.className = "tag"; s.textContent = "和你"; li.append(s); }
       ul.append(li);
     }
@@ -617,63 +624,27 @@ async function loadSettings() {
     const r = await (await fetch("/api/world")).json();
     settings = r.settings;
     $("#set-enabled").checked = settings.enabled; $("#set-closeup").checked = settings.closeup; $("#set-life").checked = settings.life_running;
-    if (r.share) renderShare(r.share);
+    renderShare(r.share, r.state);
     if (r.error) banner(r.error);
   } catch { /* 连接断开时由 WebSocket 那边提示 */ }
 }
 
-// ---------------------------------------------------------------- 主动找你说话
-for (const id of ["#share-quiet-start", "#share-quiet-end"]) {
-  for (let h = 0; h < 24; h++) { const o = document.createElement("option"); o.value = h; o.textContent = `${h}:00`; $(id).append(o); }
+// ---------------------------------------------------------------- 她心里的事（只显示，不能设置）
+function hm(t) { return new Date(t * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }); }
+function renderShare(sh, state) {
+  const st = sh && sh.status, mind = (state && state.mind) || {};
+  const parts = [];
+  if (mind.recalling) parts.push("她在回想远黛没运行那段时间做了什么…");
+  else if (mind.thinking) parts.push("她在想接下来做什么…");
+  else if (state && state.activity) parts.push(`她现在：${state.activity.text}，打算做到 ${hm(state.activity.ends)} 左右`);
+  if (mind.error) parts.push("刚才想下一件事时没接上模型（" + mind.error + "），她先接着做手上的事，过一会儿再想");
+  if (st) {
+    if (st.urges.length) parts.push("她记着想跟你说：" + st.urges.map((u) => `${u.text}（${hm(u.t)}）`).join("；"));
+    parts.push((st.can ? "" : "现在不说：") + st.reason);
+    if (st.last) parts.push(`上次主动说是 ${hm(st.last)}：“${st.last_text.slice(0, 40)}”`);
+  }
+  $("#share-status").textContent = parts.join("。\n") + (parts.length ? "。" : "");
 }
-function renderShare(sh) {
-  const s = sh.settings;
-  $("#share-enabled").checked = s.enabled;
-  $("#share-level").value = s.level;
-  $("#share-quiet-start").value = s.quiet_start; $("#share-quiet-end").value = s.quiet_end;
-  const now = Date.now() / 1000 + offset, paused = s.paused_until > now;
-  $("#share-resume").hidden = !paused;
-  for (const id of ["#share-level", "#share-quiet-start", "#share-quiet-end", "#share-pause-hour", "#share-pause-today"]) $(id).disabled = !s.enabled;
-  const st = sh.status;
-  if (!st) { $("#share-status").textContent = ""; return; }
-  let text = (st.can ? "现在：" : "现在不会主动说：") + st.reason + `。今天主动说了 ${st.today}/${st.daily} 次`;
-  if (st.last) text += `，上次 ${new Date(st.last * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}`;
-  $("#share-status").textContent = text + "。";
-}
-async function postShare(url, body) {
-  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
-  let d = {};
-  try { d = await r.json(); } catch { /* 不是 JSON */ }
-  if (!r.ok) throw new Error(d.detail ? (typeof d.detail === "string" ? d.detail : "保存失败") : "保存失败（" + r.status + "）");
-  return d;
-}
-$("#share-enabled").addEventListener("change", async (e) => {
-  try { renderShare(await postShare("/api/world/share/settings", { enabled: e.target.checked })); }
-  catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
-});
-for (const [id, key] of [["#share-level", "level"], ["#share-quiet-start", "quiet_start"], ["#share-quiet-end", "quiet_end"]]) {
-  $(id).addEventListener("change", async (e) => {
-    const v = key === "level" ? e.target.value : Number(e.target.value);
-    try { renderShare(await postShare("/api/world/share/settings", { [key]: v })); toast("已保存"); }
-    catch (err) { toast(err.message, true); loadSettings(); }
-  });
-}
-for (const [id, how, msg] of [["#share-pause-hour", "hour", "这一小时她不会主动找你"], ["#share-pause-today", "today", "今天她不会再主动找你了"], ["#share-resume", "resume", "已恢复"]]) {
-  $(id).addEventListener("click", async () => {
-    try { renderShare(await postShare("/api/world/share/pause", { how })); toast(msg); }
-    catch (err) { toast(err.message, true); }
-  });
-}
-$("#share-now").addEventListener("click", async () => {
-  const btn = $("#share-now");
-  btn.disabled = true; btn.textContent = "她在想要说什么…";
-  try {
-    const d = await postShare("/api/world/share/now");
-    if (d.share) renderShare(d.share);
-    if (d.outcome !== "said") toast(d.reason || "这次没说", d.outcome === "failed");
-  } catch (err) { toast(err.message, true); }
-  finally { btn.disabled = false; btn.textContent = "让她现在说一句（试试）"; }
-});
 for (const [id, key] of [["#set-enabled", "enabled"], ["#set-closeup", "closeup"], ["#set-life", "life_running"]]) {
   $(id).addEventListener("change", async (e) => {
     try {
