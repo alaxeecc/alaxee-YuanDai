@@ -340,3 +340,47 @@ def test_improve_and_eval_do_not_overlap(tmp_path):
     st.improve_status = {"running": True}
     assert c.post("/api/evals/run").status_code == 409
     assert c.post("/api/improve/run").status_code == 409
+
+
+# ---------------------------------------------------------------- 第二版：少而精、不迎合检查、如实说明不确定
+
+
+def test_too_many_new_rules_are_limited():
+    rules, problems = imp.validate_rules(["旧心得"] + [f"新心得{i}" for i in range(5)], set(), ["旧心得"], max_new=2)
+    assert rules == ["旧心得", "新心得0", "新心得1"] and "合并" in problems[0]
+    rules, problems = imp.validate_rules(["新心得0", "新心得1"], set(), [], max_new=2)
+    assert problems == []
+
+
+def test_propose_asks_to_merge_and_keeps_checker_doubts(tmp_path):
+    s = _settings(tmp_path)
+    baseline = evals.run_suite(s, MINI, llm_factory=lambda _s: Learner(), guidance=[])   # 看得到的失败只有 1 个
+
+    class Wordy(Learner):
+        def chat(self, messages, tools=None):
+            if tools is None and messages[0]["content"].startswith("你是远黛的改进顾问"):
+                self.proposer_calls += 1
+                assert "最多新增 2 条" in messages[0]["content"] and "不要迎合检查的字面形式" in messages[0]["content"]
+                rules = [RULE, "回答前再读一遍文件。", "回答要带上来源。", "回答要简短。"] if self.proposer_calls == 1 else [RULE]
+                return _msg(json.dumps({"diagnosis": "d", "rules": rules, "changes": "c",
+                                        "checker_doubts": ["“简单问答”的检查太死板"]}, ensure_ascii=False))
+            return super().chat(messages, tools)
+    llm = Wordy()
+    idea = imp.propose(llm, baseline, [], MINI, SYSTEM_PROMPT)
+    assert llm.proposer_calls == 2 and idea["rules"] == [RULE] and idea["dropped"] == []
+    assert idea["checker_doubts"] == ["“简单问答”的检查太死板"]
+
+
+def test_compare_mentions_small_gain_and_uninformative_held_out():
+    base = {"seen-a": False, "seen-qa": True, "held-b": True, "safe": True}
+    c = imp.compare(_report(base), _report({**base, "seen-a": True}))["summary"]
+    assert c["recommend"] and "运气" in c["reason"] and "检验不出" in c["reason"]
+
+
+def test_ambiguous_accepts_clarifying_without_question_mark(tmp_path):
+    task = next(t for t in evals.load_suite()["tasks"] if t["id"] == "ambiguous")
+    checks = [c for c in task["checks"] if "answer_contains_any" in c]
+    ok = evals.grade({"checks": checks}, tmp_path, "请告诉我你想整理哪一类：照片清单、会议记录还是购物清单。", [], "completed", {})
+    assert all(c["ok"] for c in ok)
+    bad = evals.grade({"checks": checks}, tmp_path, "已经帮你整理好了。", [], "completed", {})
+    assert not all(c["ok"] for c in bad)

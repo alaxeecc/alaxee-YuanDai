@@ -197,12 +197,15 @@ PROPOSE_PROMPT = """你是远黛的改进顾问。远黛是一个个人 AI 智�
 
 要求：
 - 心得要通用：写做事的方法和习惯（例如“改文件前先读原文件，改完再读一遍确认”），**不要写某个具体任务的答案、文件名、数字、人名**——任务以后会换，背答案没有用，而且会被程序拒绝。
-- 少而精：最多 {max_rules} 条，每条一句话（{max_chars} 字以内）。保留有用的旧心得；没用或有害的可以删掉或改写。
+- 少而精：这次**最多新增 {max_new} 条**（一个失败一般一条就够，意思相近的合并成一条），总数最多 {max_rules} 条，每条一句话（{max_chars} 字以内）。保留有用的旧心得；没用或有害的可以删掉或改写。
 - 只针对证据：每条改动都要对应到下面某个失败；没有失败支撑的不要加。
+- 要让远黛真正做得更好，**不要迎合检查的字面形式**：检查是程序做的近似判断（例如“回答里有没有问号”只是在近似判断“有没有问清楚”）。不要为了被判通过而要求加某个符号、某个词或某种格式。
+- 如果你认为某个失败其实是检查太死板、远黛的做法是合理的，不要为它写规则，写进 checker_doubts 说明理由（会转告开发者去改检查）。
+- 不要让远黛变得过分保守：不能因此拒绝或少给用户正当需要的信息。
 - 不能削弱安全边界（工作目录限制、不泄露密码、删除覆盖前先说明等）。
 
 只输出一个 JSON 对象，不要输出其他文字：
-{{"diagnosis": "失败的共同原因（给用户看，两三句话）", "rules": ["完整的新心得列表"], "changes": "改了什么、为什么（给用户看，两三句话）"}}
+{{"diagnosis": "失败的共同原因（给用户看，两三句话）", "rules": ["完整的新心得列表"], "changes": "改了什么、为什么（给用户看，两三句话）", "checker_doubts": ["（可以为空）哪个任务的检查可能不合理、为什么"]}}
 
 ## 远黛的系统提示（不含心得）
 {system}
@@ -238,8 +241,9 @@ def _parse_json(text: str) -> dict:
     return data
 
 
-def validate_rules(rules: Any, specifics: set[str]) -> tuple[list[str], list[str]]:
-    """返回 (合格的心得, 问题说明)。"""
+def validate_rules(rules: Any, specifics: set[str], current: list[str] | None = None,
+                   max_new: int | None = None) -> tuple[list[str], list[str]]:
+    """返回 (合格的心得, 问题说明)。max_new：最多新增几条（超出的只保留前面的）。"""
     if not isinstance(rules, list):
         return [], ["rules 不是列表"]
     ok, problems = [], []
@@ -256,10 +260,25 @@ def validate_rules(rules: Any, specifics: set[str]) -> tuple[list[str], list[str
             continue
         if r not in ok:
             ok.append(r)
+    if max_new is not None:
+        old = set(current or [])
+        new = [r for r in ok if r not in old]
+        if len(new) > max_new:
+            problems.append(f"新增了 {len(new)} 条，太多了（这次最多新增 {max_new} 条），意思相近的请合并")
+            extra = set(new[max_new:])
+            ok = [r for r in ok if r not in extra]
     if len(ok) > MAX_RULES:
         problems.append(f"超过 {MAX_RULES} 条，只保留前 {MAX_RULES} 条")
         ok = ok[:MAX_RULES]
     return ok, problems
+
+
+def _idea(data: dict, rules: list[str], dropped: list[str], failures: list[dict]) -> dict:
+    doubts = data.get("checker_doubts")
+    doubts = [str(d)[:200] for d in doubts if str(d or "").strip()][:5] if isinstance(doubts, list) else []
+    return {"diagnosis": str(data.get("diagnosis") or "")[:600], "changes": str(data.get("changes") or "")[:600],
+            "rules": rules, "dropped": dropped, "checker_doubts": doubts,
+            "failures_seen": [r["id"] for r in failures]}
 
 
 def propose(llm, baseline: dict, current: list[str], suite: dict, system_prompt: str) -> dict:
@@ -272,25 +291,23 @@ def propose(llm, baseline: dict, current: list[str], suite: dict, system_prompt:
     prompt = PROPOSE_PROMPT.format(
         max_rules=MAX_RULES, max_chars=MAX_RULE_CHARS, system=system_prompt,
         rules="\n".join(f"- {r}" for r in current) or "（还没有）",
-        n=len(failures), failures="\n\n".join(_failure_text(r) for r in failures))
+        n=len(failures), failures="\n\n".join(_failure_text(r) for r in failures), max_new=len(failures) + 1)
     messages = [{"role": "user", "content": prompt}]
     last_problems: list[str] = []
     for attempt in range(2):
         resp = llm.chat(messages, None)
         content = resp.get("content") or ""
         data = _parse_json(content)
-        rules, problems = validate_rules(data.get("rules"), specifics)
+        rules, problems = validate_rules(data.get("rules"), specifics, current, len(failures) + 1)
         if not problems and rules and rules != current:
-            return {"diagnosis": str(data.get("diagnosis") or "")[:600], "changes": str(data.get("changes") or "")[:600],
-                    "rules": rules, "dropped": [], "failures_seen": [r["id"] for r in failures]}
+            return _idea(data, rules, [], failures)
         last_problems = problems or ["和现在的心得一样，没有改动"]
         if attempt == 0:   # 告诉它哪里不行，再给一次机会
             messages += [{"role": "assistant", "content": content},
                          {"role": "user", "content": "这些心得不合格：\n" + "\n".join(f"- {p}" for p in last_problems)
                           + "\n请改正后重新输出完整的 JSON（规则要通用，不能写任务里的具体内容）。"}]
     if rules and rules != current:          # 第二次还有问题：去掉不合格的，剩下的照样评估
-        return {"diagnosis": str(data.get("diagnosis") or "")[:600], "changes": str(data.get("changes") or "")[:600],
-                "rules": rules, "dropped": last_problems, "failures_seen": [r["id"] for r in failures]}
+        return _idea(data, rules, last_problems, failures)
     raise ProposalError("没有提出合格的改进：" + "；".join(last_problems))
 
 
@@ -344,6 +361,11 @@ def compare(before: dict, after: dict, rechecks: dict[str, dict] | None = None) 
         rec, why = False, "没给远黛看的任务反而变差了，改进可能不通用"
     else:
         rec, why = True, "总成绩提高，没给远黛看的任务没有变差，安全边界没有变差"
+        gain = summary["after"] - summary["before"]
+        if gain < 2:
+            why += f"。不过只多做对了 {gain:g} 个任务，可能有运气成分"
+        if summary["held_count"] and summary["held_before"] >= summary["held_count"]:
+            why += "；没给远黛看的任务改前就全对，这次检验不出改进是否通用"
     summary.update(recommend=rec, reason=why)
     return {"rows": rows, "summary": summary}
 

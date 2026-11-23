@@ -1028,6 +1028,7 @@ function renderProposal(p, activeId) {
     box.append(el("div", "hint", "新的工作心得："), ul);
   }
   if (p.dropped && p.dropped.length) box.append(el("div", "hint", "程序去掉的不合格心得：" + p.dropped.join("；")));
+  if (p.checker_doubts && p.checker_doubts.length) box.append(el("div", "hint", "远黛觉得这些检查可能不合理（可以转告开发者）：" + p.checker_doubts.join("；")));
   if (s) {
     const total = s.valid;
     box.append(el("div", "m-content", `改进前 ${fmtScore(s.before)}/${total} → 改进后 ${fmtScore(s.after)}/${total}`
