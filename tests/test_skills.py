@@ -133,7 +133,7 @@ def test_skill_content_wrapping_and_shell_hint(roots):
     assert "description:" not in out                                  # 头信息去掉了
     assert "- scripts/run.py" in out and "- references/a.md" in out and ".hidden" not in out
     assert "资料" not in out                                          # 附带文件不一次读进来
-    assert "执行系统命令" in out
+    assert "执行系统命令" in out and "跟用户怎么说话还是你自己的样子" in out     # 技能不改变她说话的方式
     shell["on"] = True
     assert "run_command" in reg.call("load_skill", {"name": "tool-skill"})
     assert loaded_skill_names([{"role": "tool", "content": out}, {"role": "user", "content": "x"}]) == ["tool-skill"]
@@ -557,6 +557,6 @@ def test_bundled_skills_are_valid():
     assert {"skill-writing", "meeting-minutes", "korean-translation"} <= set(lib.skills)
     for name in ("meeting-minutes", "korean-translation"):
         s = lib.get(name)
-        assert s.criteria() and s.version == "1"
+        assert s.criteria() and s.version == "2"
         suite = se.load_evals(s.path)
         assert suite["skill_name"] == name and all(c["assertions"] for c in suite["evals"])

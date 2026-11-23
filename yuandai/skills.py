@@ -458,6 +458,11 @@ def _load_skill(md: Path, source: str) -> tuple[Skill | None, str]:
 # ---------------------------------------------------------------- 给模型的部分
 
 SKILL_TAG = "<skill_content name=\""
+# 用户：用了技能可以更有条理，但不能因此变得死板、照本宣科、像机器汇报；严谨有条理不等于一板一眼
+VOICE_NOTE = ("这份说明管的是怎么把事做对，以及交出去的东西（一份纪要、一张表、一段译文）长什么样；"
+              "跟用户怎么说话还是你自己的样子：像平时一样自然、有温度。把结果交给用户时说一两句人话，"
+              "比如你注意到的情况、需要他留意的地方；不要复述这份说明，不要像在汇报流程。"
+              "格式只用在交付的内容上，简单的问题简单答，不必为了格式而套格式。")
 
 
 def skills_prompt(skills: list[Skill]) -> str:
@@ -466,7 +471,8 @@ def skills_prompt(skills: list[Skill]) -> str:
     lines = ["## 可用技能",
              "以下是已安装的技能（某类事情的具体做法和资料）。每次接到任务，先对照这个列表想一想有没有相关的："
              "有就先调用 load_skill 读完整说明再动手（可以几个一起用）；说明和眼前的情况不完全一样时，按实际情况灵活调整；"
-             "都不相关就不要加载。用户不会告诉你该用哪个技能，要你自己判断。"]
+             "都不相关就不要加载。用户不会告诉你该用哪个技能，要你自己判断。"
+             "技能只管做法，不改变你说话的方式。"]
     lines += [f"- {s.name}：{s.description}" for s in skills]
     return "\n".join(lines)
 
@@ -487,7 +493,7 @@ def skill_content(s: Skill, allow_shell: bool = True) -> str:
     crit = s.criteria()
     if crit:
         parts += ["", "做完后会有检查员按上面的“验收标准”逐条核对。"]
-    parts.append("</skill_content>")
+    parts += ["", VOICE_NOTE, "</skill_content>"]
     return "\n".join(parts)
 
 
