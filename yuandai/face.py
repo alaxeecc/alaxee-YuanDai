@@ -154,6 +154,10 @@ VIEW_HEAD_YAW, VIEW_HEAD_PITCH = 0.12, 0.06   # 头跟着转一点
 GREET_SECS = 2.5
 GREET_FACE = {**_SMILE(0.35), "BrowInnerUp": 0.15, "BrowOuterUpLeft": 0.12, "BrowOuterUpRight": 0.12,
               "EyeWideLeft": 0.1, "EyeWideRight": 0.1}
+# 不同的“看到你”：你离开后回来——抬头、眉眼一亮、笑开；摄像头刚打开时你本来就在——看向你、轻轻笑一下
+GREET_FACES = {"back": GREET_FACE,
+               "first": {**_SMILE(0.18), "BrowInnerUp": 0.06, "BrowOuterUpLeft": 0.05, "BrowOuterUpRight": 0.05}}
+GREET_TIMES = {"back": GREET_SECS, "first": 1.8}
 
 # 每个音节的嘴型：jaw 乘在张嘴程度上，其余按张嘴程度缩放
 VOWELS: list[tuple[float, dict[str, float]]] = [
@@ -305,6 +309,7 @@ class FaceDriver:
         self.world: dict = {}
         self.viewer_pos: tuple[float, float] | None = None
         self.greet_until = 0.0
+        self.greet_kind = "back"
         self.cur = [0.0] * len(CURVES)
         self.last: float | None = None
         self.next_blink = now + self.rng.uniform(1.0, 3.5)
@@ -375,10 +380,12 @@ class FaceDriver:
         with self.lock:
             self.viewer_pos = None if pos is None else (max(-1.0, min(1.0, pos[0])), max(-1.0, min(1.0, pos[1])))
 
-    def greet(self) -> None:
-        """你离开很久后回来：她抬头看你、笑一下（只是表情，不说话）。"""
+    def greet(self, kind: str = "back") -> None:
+        """看到你了（只是表情，说不说话是另一回事）：back 你离开后回来，抬头笑一下；first 你本来就在，轻轻笑一下。"""
+        kind = kind if kind in GREET_FACES else "back"
         with self.lock:
-            self.greet_until = self.clock() + GREET_SECS
+            self.greet_kind = kind
+            self.greet_until = self.clock() + GREET_TIMES[kind]
 
     def demo(self) -> None:
         """设置页的“试一下”：笑着说一句话（看 UE 里的她有没有动）。"""
@@ -468,7 +475,7 @@ class FaceDriver:
             put(EXPRESSIONS[state])
             greeting = now < self.greet_until and state in ("idle", "away") and self.viewer_pos is not None
             if greeting:
-                put(GREET_FACE)
+                put(GREET_FACES[self.greet_kind])
             gesture = self.gesture if now < self.gesture_until and state != "sleep" else ""
             if gesture:
                 put(GESTURE_FACES.get(gesture, {}))

@@ -330,22 +330,32 @@ class AppState:
             self.camera.start()
 
     def _camera_event(self, kind: str, secs: float) -> None:
-        if kind == "arrived" and secs > 0:   # 每次离开再回来都有反应（离开多久她知道，怎么反应她自己决定）
-            self.camera_back = {"at": time.time(), "away": secs, "done": False}
-            self.face.greet()                # UE5 里的她抬头看你、笑一下
-        # secs == 0：摄像头刚打开时你就在，不算“回来”
+        """只要看到你就有反应：离开再回来（离开多久她知道），或者摄像头刚打开时你本来就在（secs == 0）。
+        怎么反应、说不说话她自己决定。"""
+        if kind == "arrived":
+            first = secs <= 0
+            self.camera_back = {"at": time.time(), "away": secs, "done": False, "first": first}
+            self.face.greet("first" if first else "back")   # UE5 里：刚看到你轻轻笑一下 / 你回来了抬头笑
 
     def camera_presence(self):
         """摄像头正常工作时：你在不在（cam.Presence）；没开或出错时 None。"""
         return self.camera.presence() if self.camera is not None else None
 
     def back_note(self, now: float | None = None) -> str:
-        """你刚从别处回到电脑前（摄像头看到的）：告诉她离开了多久。两分钟以后就不算“刚回来”了。"""
+        """摄像头刚看到你：你从别处回来（离开了多久），或者摄像头刚打开时你本来就在（上次跟她说话是多久以前）。
+        两分钟以后就不算“刚看到”了。"""
         now = time.time() if now is None else now
         b = self.camera_back
-        if not b or now - b["at"] > 120 or b["away"] <= 0:     # away 为 0：远黛刚打开时你就在，不算“回来”
+        if not b or now - b["at"] > 120:
             return ""
-        return f"用户刚回到电脑前（离开了{away_text(b['away'])}）"
+        if not b.get("first"):
+            return f"用户刚回到电脑前（离开了{away_text(b['away'])}）"
+        sh_ = self.sharer
+        if sh_ is None or not sh_.state_path.exists():
+            last = "你们还没说过话"
+        else:
+            last = f"上次跟你说话是{away_text(max(0.0, now - sh_.last_user_at))}以前"
+        return f"你刚看到用户在电脑前（他不是离开后回来，是本来就在；{last}）"
 
     def back_pending(self, now: float | None = None) -> bool:
         """你刚回来、她还没反应过（说了或想了想没说都算反应过）。"""
@@ -470,7 +480,8 @@ class AppState:
                 self.camera_back["done"] = True       # 一次回来只反应一次
         try:
             try:
-                resp = self.agent.llm.chat(sharer.messages(self.agent, urges, ctx["present_since"], back), None)
+                resp = self.agent.llm.chat(sharer.messages(self.agent, urges, ctx["present_since"], back,
+                                                           first=bool(self.camera_back.get("first"))), None)
             except Exception as e:  # noqa: BLE001 — 模型没回答成功：念头还记着，过一会儿再想
                 sharer.next_try = time.time() + sh.RETRY_AFTER
                 sharer.record("failed", urges, error=f"{type(e).__name__}: {e}", back=back)

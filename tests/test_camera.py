@@ -341,6 +341,21 @@ def test_when_you_come_back_she_looks_up_and_smiles():
     assert not d.status()["greeting"] and after[I["EyeLookDownLeft"]] > 0.2 and after[I["MouthSmileLeft"]] < 0.15
 
 
+def test_seeing_you_already_there_is_a_softer_smile_than_you_coming_back():
+    clk = Clock()
+    d = fc.FaceDriver(clock=clk, seed=3)
+    d.viewer((0.0, 0.0))
+    run_face(d, clk, 1)
+    d.greet("first")                       # 摄像头刚打开时你本来就在：看向你、轻轻笑一下
+    soft = run_face(d, clk, 1.0)[-1]
+    assert d.status()["greeting"] and 0.1 < soft[I["MouthSmileLeft"]] < 0.25
+    run_face(d, clk, 1.5)
+    assert not d.status()["greeting"]      # 比“回来了”短
+    d.greet("back")
+    big = run_face(d, clk, 1.0)[-1]
+    assert big[I["MouthSmileLeft"]] > soft[I["MouthSmileLeft"]] + 0.08
+
+
 # ---------------------------------------------------------------- Windows Hello
 
 
@@ -475,8 +490,6 @@ def test_camera_settings_and_presence(env):
 def test_every_return_counts_and_she_knows_how_long(env):
     st = env["state"]
     with TestClient(env["app"], base_url="http://127.0.0.1:8765"):
-        st._camera_event("arrived", 0)                 # 摄像头刚打开时你就在：不算“回来”
-        assert st.back_note() == "" and not st.face.status()["greeting"]
         st.face.viewer((0.0, 0.0))
         st._camera_event("arrived", 25)                # 离开一会儿也算（没有最短时间）
         assert st.back_note() == "用户刚回到电脑前（离开了不到一分钟）" and st.back_pending()
@@ -624,3 +637,27 @@ def test_settings_page_has_the_card(env):
         assert 'id="eyes-card"' in html and "docs/CAMERA.md" in html and 'id="hello-enabled"' in html
         js = c.get("/static/app.js").text
         assert "/api/camera/settings" in js and "/api/hello/settings" in js and "/api/camera/snapshot" in js
+
+
+def test_she_reacts_when_she_first_sees_you_already_there(env):
+    from yuandai.models import MockLLM
+    st = env["state"]
+    with TestClient(env["app"], base_url="http://127.0.0.1:8765") as c:
+        c.post("/api/settings", json=_settings_body(env["tmp"]))
+        c.post("/api/camera/settings", json={"enabled": True})
+        st.face.viewer((0.0, 0.0))
+        st.sharer.state_path.unlink(missing_ok=True)
+        st._camera_event("arrived", 0)                 # 摄像头刚打开时你本来就在：也算“看到你了”
+        assert st.face.status()["greeting"] and st.back_pending()
+        assert st.back_note() == "你刚看到用户在电脑前（他不是离开后回来，是本来就在；你们还没说过话）"
+        st.sharer.note_user(time.time() - 3 * 3600)
+        assert "上次跟你说话是大约 3 小时以前" in st.back_note()
+
+        _here(st, 0)
+        st.agent.llm = MockLLM([{"role": "assistant", "content": "【动作：微笑】\n嗯？你在呀。", "tool_calls": []}])
+        r = st.share_once()
+        assert r["outcome"] == "said" and r["text"] == "嗯？你在呀。"
+        prompt = st.agent.llm.calls[0][-1]["content"]
+        assert "你刚看到用户在电脑前（他不是离开后回来" in prompt and "别弄得像久别重逢" in prompt
+        assert "离开一小会儿" not in prompt
+        assert "没有特别想" in st.share_once()["reason"]          # 一次只反应一次
