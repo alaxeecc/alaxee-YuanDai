@@ -118,6 +118,8 @@ class Agent:
         self._history: list[dict] = []
         # 工作心得：经用户批准的自我改进（improve.py）；None 表示读 data/improve/active.json 里生效的那一版
         self._guidance = guidance
+        # 屏幕小世界（world.py）：返回“她自己的世界此刻的状态”这段提示；None 表示没有世界（例如评估时）
+        self.world_prompt: Callable[[], str] | None = None
         self.progress: Callable[[str], None] = print_step  # 进度输出，网页界面里换成不打印
 
     # ---------- 对外 ----------
@@ -160,6 +162,13 @@ class Agent:
         rules = self.guidance()
         if rules:
             system += "\n\n## 工作心得（从以往任务中总结、经用户批准）\n" + "\n".join(f"- {r}" for r in rules)
+        if self.world_prompt is not None:
+            try:
+                block = self.world_prompt()
+            except Exception:  # noqa: BLE001 — 世界出错不能影响对话
+                block = ""
+            if block:
+                system += "\n\n" + block
         if self.extensions is not None:
             extra = self.extensions.prompt()
             if extra:

@@ -403,6 +403,65 @@ async function run(viewport, label, full) {
       expect(!st.active, "挂断后远黛那边的通话还在");
     });
 
+    await step("她的房间：从侧栏打开，房间画出来、她在做事，连接正常", async () => {
+      const href = await page.$eval(".nav-link[href='/world']", (e) => e.getAttribute("href")).catch(() => "");
+      expect(href === "/world", "侧栏没有“她的房间”入口");
+      const main = page;
+      page = await browser.newPage();
+      await page.setViewport(viewport);
+      page.on("pageerror", (e) => errors.push(String(e)));
+      page.on("console", (m) => { if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) errors.push(m.text()); });
+      page.on("response", (r) => { if (r.status() >= 500) errors.push(`服务器错误 ${r.status()} ${r.url()}`); });
+      try {
+        await page.goto(BASE + "/world", { waitUntil: "networkidle0" });
+        await waitFor(async () => (await text("#hud-what")) && (await text("#hud-what")) !== "正在连接…", 8000, "房间页一直显示“正在连接…”");
+        expect(!(await visible("#banner")), "房间页显示了错误：" + (await text("#banner")));
+        // 画面不是空白：canvas 上有多种颜色
+        const colors = await page.evaluate(() => {
+          const c = document.querySelector("#stage"), g = c.getContext("2d");
+          const d = g.getImageData(0, 0, c.width, c.height).data, set = new Set();
+          for (let i = 0; i < d.length; i += 4 * 997) set.add((d[i] >> 4) * 256 + (d[i + 1] >> 4) * 16 + (d[i + 2] >> 4));
+          return set.size;
+        });
+        expect(colors > 12, `房间画面几乎是空白（${colors} 种颜色）`);
+        // 刚才的语音通话：她被叫到屏幕前过（语音事件传到了世界）
+        const info = await (await fetch(BASE + "/api/world")).json();
+        expect(info.today.some((e) => e.kind === "interaction" && e.text.includes("语音")), "语音通话时她没有走到屏幕前");
+        expect(info.today.some((e) => e.kind === "interaction" && e.text.includes("消息")), "打字聊天时她没有走到屏幕前");
+        await page.screenshot({ path: path.join(SHOTS, `${viewportName}-她的房间.png`) });
+
+        await invariants("她的房间：打开");
+        // 点她 → 走到屏幕前（后台状态 + 画面上有贴屏近景）
+        await waitFor(async () => (await page.evaluate(() => S && S.phase)) === "living", 25000, "她一直没回去继续日常");
+        const box = await page.evaluate(() => girlBox);
+        expect(box && box.w > 4, "找不到她的位置");
+        await page.mouse.click(box.x + box.w / 2, box.y + box.h / 2);
+        await waitFor(async () => (await page.evaluate(() => S.phase)) === "approaching", 4000, "点她以后她没有走过来");
+        await waitFor(async () => (await page.evaluate(() => S.phase === "at_screen" && V.zoom > 0.95)), 12000, "她没有走到屏幕前贴屏");
+        await page.screenshot({ path: path.join(SHOTS, `${viewportName}-贴屏.png`) });
+        // 在房间里打字：她回答、字幕出来、嘴在动
+        await page.type("#chat-input", "你在做什么");
+        await page.keyboard.press("Enter");
+        await waitFor(async () => (await text("#subtitle")).includes("收到"), 15000, "房间里没有显示她的回答字幕");
+        expect(await page.evaluate(() => S.speaking), "说话时嘴没有动（speaking=false）");
+        await page.screenshot({ path: path.join(SHOTS, `${viewportName}-贴屏说话.png`) });
+        // 设置：关掉贴屏 → 只站在屏幕前
+        await page.click("#btn-settings");
+        await waitFor(async () => await visible("#panel-settings"), 2000, "设置面板没打开");
+        expect(await page.$eval("#set-closeup", (e) => e.checked), "贴近屏幕默认应是开着");
+        await page.click("#set-closeup");
+        await waitFor(async () => (await page.evaluate(() => S.pose)) === "stand_talk", 4000, "关掉贴屏后她还贴着");
+        await waitFor(async () => (await page.evaluate(() => V.zoom)) < 0.05, 4000, "关掉贴屏后画面没退回房间");
+        await page.click("#set-closeup");
+        await page.click("#btn-today");
+        await waitFor(async () => (await page.$$("#today-list li")).length > 2, 3000, "“今天”列表是空的");
+        expect((await text("#today-list")).includes("和你"), "“今天”里没有标出和你的交流");
+      } finally {
+        await page.close();
+        page = main;
+      }
+    });
+
     await step("更新检测：文件变了才提示，点重启后恢复", async () => {
       fs.appendFileSync(path.join(APP_DIR, "yuandai", "webui", "style.css"), "\n/* ui-check */\n");
       await page.reload({ waitUntil: "networkidle0" });

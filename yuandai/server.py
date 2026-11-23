@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -36,6 +36,7 @@ from . import config as cfg
 from . import evals
 from . import improve as imp
 from . import voice as vc
+from . import world as wd
 from .agent import Agent, StepRecord
 from .extensions import Extensions
 from .mcp_client import validate_config_text
@@ -161,6 +162,8 @@ class AppState:
         self.eval_stop = threading.Event()
         self.eval_suite: Path | None = None      # 测试时可换成别的任务集
         self.eval_llm_factory = None             # 测试时可换成假模型；None 表示用当前设置的模型
+        self.world_hub: wd.WorldHub | None = None
+        self.world_definition: Path | None = None   # 测试时可换成别的世界定义
         self.improve_status: dict = {"running": False}
         self.improve_stop = threading.Event()
         self.reload()
@@ -198,6 +201,7 @@ class AppState:
             # 任务记录：启动时把上次没结束的任务标记为“被中断”，之后可以在“任务”页继续
             self.tasks = TaskStore(settings.data_dir / "tasks")
             self.interrupted = self.tasks.recover()
+        self._reload_world(local, settings)
         session_id = self.agent.session_id if self.agent else ""
         self.agent = Agent(settings, OpenAICompatibleClient(settings), memory=self.memory,
                            extensions=self.extensions, tasks=self.tasks)
@@ -205,7 +209,40 @@ class AppState:
             self.agent.session_id = session_id
         self.agent._history.extend(history)
         self.agent.progress = lambda _line: None
+        self.agent.world_prompt = self.world_prompt
         self.settings = settings
+
+    # ----- 屏幕小世界
+    @staticmethod
+    def world_settings(local: dict) -> dict:
+        w = local.get("world") if isinstance(local.get("world"), dict) else {}
+        return {"enabled": bool(w.get("enabled", True)), "closeup": bool(w.get("closeup", True)),
+                "life_running": bool(w.get("life_running", True))}
+
+    def _reload_world(self, local: dict, settings: cfg.Settings) -> None:
+        ws = self.world_settings(local)
+        hub = self.world_hub
+        if hub is not None and hub.world.dir != settings.data_dir / "world":
+            hub.stop()
+            hub = self.world_hub = None
+        if hub is None:
+            try:
+                defn = wd.load_definition(self.world_definition)
+                self.world_hub = wd.WorldHub(wd.World(settings.data_dir, defn))
+            except Exception as e:  # noqa: BLE001 — 世界定义坏了：聊天照常，房间页显示原因
+                self.world_error = f"{type(e).__name__}: {e}"
+                return
+        self.world_error = ""
+        self.world_hub.world.configure(closeup=ws["closeup"], life_running=ws["life_running"])
+        self.world_enabled = ws["enabled"]
+
+    def world_prompt(self) -> str:
+        if self.world_hub is None or not getattr(self, "world_enabled", False):
+            return ""
+        return self.world_hub.world.prompt_block()
+
+    def world_active(self) -> wd.WorldHub | None:
+        return self.world_hub if self.world_hub is not None and getattr(self, "world_enabled", False) else None
 
     @staticmethod
     def _session_file(settings: cfg.Settings) -> Path:
@@ -309,6 +346,12 @@ class ForgetIn(BaseModel):
 
 class MemoryAutoIn(BaseModel):
     enabled: bool
+
+
+class WorldSettingsIn(BaseModel):
+    enabled: bool | None = None
+    closeup: bool | None = None
+    life_running: bool | None = None
 
 
 class OrganizeIn(BaseModel):
@@ -461,7 +504,11 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
+        if st.world_hub is not None:
+            st.world_hub.start()      # 生活推进的后台线程
         yield
+        if st.world_hub is not None:
+            await asyncio.to_thread(st.world_hub.stop)
         handler = getattr(_app.state, "voice_handler", None)
         if handler is not None:   # 退出时挂断语音通话
             with contextlib.suppress(Exception):
@@ -492,6 +539,11 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return FileResponse(WEBUI_DIR / "index.html")
 
     app.mount("/static", StaticFiles(directory=WEBUI_DIR), name="static")
+
+    @app.get("/world")
+    def world_page():
+        """远黛的房间（网页临时窗口；可以全屏，也可以用动态壁纸软件当壁纸）。"""
+        return FileResponse(WEBUI_DIR / "world.html")
 
     @app.get("/api/ping")
     def ping():
@@ -753,14 +805,20 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             st.stop_event.clear()
         agent = st.agent
         q: queue.Queue = queue.Queue()
+        hub = st.world_active()
 
         def on_step(step: StepRecord) -> None:
             q.put({"type": step.kind, **step.data})
 
         def run() -> None:
             t0 = time.time()
+            answer = ""
+            if hub is not None:
+                with contextlib.suppress(Exception):
+                    hub.on_chat_start()          # 屏幕小世界：她放下手上的事，走到屏幕前
             try:
                 result = job(agent, on_step, st.stop_event.is_set)
+                answer = result.answer if result.ok else ""
                 if log_input is not None:
                     agent.log_turn(log_input, result.answer)
                     st.keeper.poke()
@@ -768,6 +826,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             except Exception as e:  # noqa: BLE001
                 q.put({"type": "done", "ok": False, "answer": "", "error": f"{type(e).__name__}: {e}"})
             finally:
+                if hub is not None:
+                    with contextlib.suppress(Exception):
+                        hub.on_chat_done(answer)
                 st.save_session()
                 st.busy = False
                 q.put(None)
@@ -911,7 +972,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         brain = _voice_brain()
 
         async def on_connection(connection):
-            task = asyncio.create_task(run_call(connection, r, brain, http_transport=voice_transport))
+            hub = st.world_active()
+            task = asyncio.create_task(run_call(connection, r, brain, http_transport=voice_transport,
+                                                observer=hub.on_voice_event if hub else None))
             app.state.voice_tasks = getattr(app.state, "voice_tasks", set())
             app.state.voice_tasks.add(task)
             task.add_done_callback(app.state.voice_tasks.discard)
@@ -1059,6 +1122,91 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if report is None:
             raise HTTPException(404, "找不到这份评估报告")
         return report
+
+    # ---------- 屏幕小世界 ----------
+
+    def _world_info() -> dict:
+        ws = AppState.world_settings(cfg.read_local_settings(st.local_path))
+        hub = st.world_hub
+        if hub is None:
+            return {"settings": ws, "error": getattr(st, "world_error", "") or "世界没有加载"}
+        return {"settings": ws, "error": "", "state": hub.world.snapshot(), "hello": hub.hello(),
+                "today": hub.world.today_events(40)}
+
+    @app.get("/api/world")
+    def world_info():
+        return _world_info()
+
+    @app.post("/api/world/settings")
+    def world_settings(body: WorldSettingsIn):
+        local = cfg.read_local_settings(st.local_path)
+        w = AppState.world_settings(local)
+        for k in ("enabled", "closeup", "life_running"):
+            v = getattr(body, k)
+            if v is not None:
+                w[k] = v
+        local["world"] = w
+        cfg.write_local_settings(local, st.local_path)
+        st._reload_world(local, st.settings)
+        if st.world_hub is not None:
+            st.world_hub.push_if_changed()
+        return _world_info()
+
+    @app.post("/api/world/call")
+    def world_call():
+        """在房间窗口里点她：她走到屏幕前，过一会儿没有交流就回去。"""
+        hub = st.world_active()
+        if hub is None:
+            raise HTTPException(409, "屏幕小世界关着（在房间页右上角的设置里可以打开）")
+        hub.world.call("window")
+        hub.world.release()
+        hub.push_if_changed()
+        return {"ok": True, "state": hub.world.snapshot()}
+
+    @app.websocket("/api/world/ws")
+    async def world_ws(ws: WebSocket):
+        """渲染端的实时连接：先发 hello（场景、地点、活动），之后状态一变就发 state。协议见 docs/WORLD.md。"""
+        if not allow_any_host:   # 和网页请求一样：只允许本机、拒绝跨站（HTTP 中间件管不到 WebSocket）
+            host = ws.headers.get("host") or ""
+            origin = ws.headers.get("origin")
+            if _host_name(host) not in LOCAL_HOSTS or (origin and origin.split("://", 1)[-1] != host):
+                await ws.close(code=4403)
+                return
+        hub = st.world_hub
+        await ws.accept()
+        if hub is None:
+            await ws.send_json({"type": "error", "message": getattr(st, "world_error", "") or "世界没有加载"})
+            await ws.close()
+            return
+        q = hub.subscribe()
+        try:
+            await ws.send_json(hub.hello())
+            await ws.send_json(hub.world.snapshot())
+
+            async def reader():
+                while True:
+                    msg = await ws.receive_json()
+                    if isinstance(msg, dict) and msg.get("type") == "call" and st.world_active() is not None:
+                        await asyncio.to_thread(world_call)
+                    elif isinstance(msg, dict) and msg.get("type") == "ping":
+                        q.put_nowait({"type": "pong"})      # 只在一个地方发送，免得两个任务同时写
+
+            read_task = asyncio.create_task(reader())
+            try:
+                while not read_task.done():
+                    try:
+                        msg = await asyncio.wait_for(q.get(), timeout=10)
+                    except asyncio.TimeoutError:
+                        msg = hub.world.snapshot()      # 每 10 秒至少发一次，渲染端据此知道连接还活着
+                    await ws.send_json(msg)
+            finally:
+                read_task.cancel()
+                if read_task.done() and not read_task.cancelled():
+                    read_task.exception()                # 断开时的异常：取出来，免得报“没人处理”
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            hub.unsubscribe(q)
 
     # ---------- 自我改进（工作心得：提出 → 对比 → 用户批准 → 生效，可撤回） ----------
 

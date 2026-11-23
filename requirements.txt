@@ -3,5 +3,7 @@ rich>=13.7
 PyYAML>=6.0
 fastapi>=0.110
 uvicorn>=0.29
+# 屏幕小世界的实时连接（WebSocket）
+websockets>=12
 # 外部服务（MCP）连接：官方 Python SDK 2.x
 mcp>=2.3,<3

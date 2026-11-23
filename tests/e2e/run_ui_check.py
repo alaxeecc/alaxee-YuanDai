@@ -75,7 +75,7 @@ def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="yuandai-ui-"))
     app = tmp / "app"
     app.mkdir()
-    for name in ("yuandai", "skills", "evals"):
+    for name in ("yuandai", "skills", "evals", "world"):
         shutil.copytree(ROOT / name, app / name, ignore=shutil.ignore_patterns("__pycache__"))
     for name in ("launch.py", "config.yaml", "requirements.txt", "requirements-voice.txt"):
         shutil.copy2(ROOT / name, app / name)

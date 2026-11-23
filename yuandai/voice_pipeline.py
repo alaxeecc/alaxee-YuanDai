@@ -466,12 +466,18 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
 
 
 async def run_call(connection, resolved: dict, brain: Brain,
-                   http_transport: httpx.AsyncBaseTransport | None = None) -> None:
-    """一次语音通话：从浏览器连上到挂断。"""
+                   http_transport: httpx.AsyncBaseTransport | None = None,
+                   observer: Callable[[dict], None] | None = None) -> None:
+    """一次语音通话：从浏览器连上到挂断。observer：每个事件也告诉它（屏幕小世界据此让她走近、动嘴）。"""
     from pipecat.transports.base_transport import TransportParams
     from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
     def notify(ev: dict) -> None:
+        if observer is not None:
+            try:
+                observer(ev)
+            except Exception:  # noqa: BLE001  世界出错不影响通话
+                pass
         try:
             connection.send_app_message({"type": "yuandai", "event": ev})
         except Exception:  # noqa: BLE001  浏览器已经断开
@@ -504,3 +510,8 @@ async def run_call(connection, resolved: dict, brain: Brain,
         await runner.run()
     finally:
         brain.stop()
+        if observer is not None:
+            try:
+                observer({"type": "call_ended"})
+            except Exception:  # noqa: BLE001
+                pass

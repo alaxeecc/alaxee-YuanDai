@@ -60,6 +60,8 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 .nav { text-align: left; padding: 9px 12px; border-radius: 10px; color: var(--muted); display: flex; gap: 10px; align-items: center; }
 .nav:hover { background: var(--accent-soft); color: var(--ink); }
 .nav.active { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+.nav-link { padding: 9px 12px; border-radius: 10px; color: var(--muted); display: flex; gap: 10px; align-items: center; text-decoration: none; }
+.nav-link:hover { background: var(--accent-soft); color: var(--ink); }
 .ico { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
 .t-ico { width: 15px; height: 15px; flex-shrink: 0; fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linejoin: round; }
 .model-status {
@@ -275,10 +277,10 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 @media (max-width: 760px) {
   .app { flex-direction: column; }
   .sidebar { width: 100%; flex-direction: row; align-items: center; padding: 8px 10px; gap: 8px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
-  .brand div, .model-text, .nav .ico { display: none; }
+  .brand div, .model-text, .nav .ico, .nav-link .ico { display: none; }
   .logo { width: 30px; height: 30px; }
   nav { flex-direction: row; }
-  .nav { padding: 6px 10px; }
+  .nav, .nav-link { padding: 6px 10px; }
   .new-chat { padding: 6px 10px; white-space: nowrap; }
   .model-status { margin-top: 0; margin-left: auto; padding: 10px; }
   main { min-height: 0; }
