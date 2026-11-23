@@ -91,7 +91,10 @@ class Handler(BaseHTTPRequestHandler):
             recent = text.split("## 最近的对话")[-1]
             found = [{"content": "用户家的狗叫旺财", "kind": "fact", "said_by_user": True,
                       "evidence": "我家的狗叫旺财"}] if "我家的狗叫旺财" in recent else []
-            msg = {"role": "assistant", "content": json.dumps({"memories": found, "corrections": []},
+            # 被纠正：“不是这样的，我说的晚点是晚上九点以后” → 学到一条做事方法
+            lessons = [{"lesson": "用户说“晚点”一般指晚上九点以后，约时间时按这个理解",
+                        "evidence": "我说的晚点是晚上九点以后"}] if "我说的晚点是晚上九点以后" in recent else []
+            msg = {"role": "assistant", "content": json.dumps({"memories": found, "corrections": [], "lessons": lessons},
                                                               ensure_ascii=False)}
         elif msgs[0]["role"] == "user" and text.startswith("你是远黛的改进顾问"):
             # 自我改进：提出一条通用的心得（不含任何任务答案）

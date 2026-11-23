@@ -269,3 +269,57 @@ def test_memory_http_api(tmp_path):
     c.post("/api/chat", json={"message": "我养了一只仓鼠"})
     c.post("/api/memory/auto", json={"enabled": True})
     assert c.get("/api/memories").json()["keeper"]["pending"] == 0     # 关闭期间的聊天不补整理
+
+
+# ---------------------------------------------------------------- 从用户的纠正里学（kind=lesson）
+
+
+def test_keeper_learns_from_explicit_corrections_only(settings):
+    mem = FileMemoryService(settings.memory_file)
+    reply = json.dumps({"memories": [], "corrections": [], "lessons": [
+        {"lesson": "用户说“晚点”一般指晚上 9 点以后，约时间时按这个理解（这次当成了下午）",
+         "evidence": "不是，我说的晚点是晚上九点以后"},
+        {"lesson": "用户不喜欢长回答", "evidence": "你太啰嗦了吧"},                  # 用户没说过这句：不学
+        {"lesson": "用户问价格时要含税总价，先给总价", "evidence": "我要的是含税的总价"},
+        {"lesson": "第三条（超过上限）", "evidence": "我说的晚点是晚上九点以后"},
+        {"lesson": "", "evidence": "我要的是含税的总价"},
+    ]}, ensure_ascii=False)
+    llm = KeeperLLM(reply)
+    keeper = make_keeper(settings, llm, mem)
+    write_turns(settings.chat_log,
+                ("我们晚点开会吧", "好的，那就下午三点？"),
+                ("不是，我说的晚点是晚上九点以后", "明白了，晚上九点以后"),
+                ("这个多少钱", "单价 100 元"),
+                ("我要的是含税的总价", "含税总价 113 元"))
+    out = keeper.process_pending()
+    assert out["ok"]
+    assert "lessons" in llm.prompts[0] and "明确" in llm.prompts[0]
+    lessons = [m for m in mem.list_all() if m.kind == "lesson"]
+    assert [m.content[:9] for m in lessons] == ["用户说“晚点”一般", "用户问价格时要含税"]
+    assert all(m.source == "agent_inferred" and m.via == "auto" and m.evidence for m in lessons)
+    assert sum(1 for a in out["added"] if a["kind"] == "lesson") == 2
+
+
+def test_lessons_go_into_prompt_in_their_own_section(settings):
+    mem = FileMemoryService(settings.memory_file)
+    remember(mem, "用户住在杭州", "fact", True, "我在杭州")
+    _, lesson = remember(mem, "用户说“晚点”一般指晚上 9 点以后，约时间时按这个理解", "lesson", True,
+                         "我说的晚点是晚上九点以后")
+    assert lesson.source == "agent_inferred"                     # 学到的总是她自己总结的
+    _, wrong = remember(mem, "用户问天气时只要温度", "lesson", False, "我只要温度")
+    mem.negate(wrong.id, "不对，我也要知道下不下雨")
+    agent = Agent(settings, MockLLM([say("好")]), ToolRegistry(settings), mem)
+    agent.chat("我们晚点打电话吧")
+    system = agent.llm.calls[0][0]["content"]
+    learned = system.split("## 你从用户的纠正里学到的")[1].split("## 你记得的")[0]
+    assert "晚上 9 点以后" in learned and "远黛猜的" not in learned
+    facts = system.split("## 你记得的关于用户的事")[1]
+    assert "用户住在杭州" in facts and "晚上 9 点以后" not in facts
+    assert "不对，我也要知道下不下雨" in facts                    # 学歪了被否定的：列在否定过的里面
+    # 被否定的同一条不会再学回来
+    assert remember(mem, "用户问天气时只要温度", "lesson", False, "我只要温度")[1] is None
+
+
+def test_lesson_needs_the_users_words(mem):
+    msg, m = remember(mem, "以后先问清楚用途", "lesson", False, "")
+    assert m is None and msg.startswith("错误")

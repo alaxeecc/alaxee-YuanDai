@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 import time
 
-from .memory import KINDS, ACTIVE, NEGATED, DeniedGuess, FileMemoryService, Memory, negation_reason, rank_memories
+from .memory import KINDS, LESSON, ACTIVE, NEGATED, DeniedGuess, FileMemoryService, Memory, negation_reason, rank_memories
 from .tools import Tool, ToolRegistry
 
 # 不该进长期记忆的东西：密码、各种 Key / Token（PI 契约 §2.1）
@@ -34,7 +34,12 @@ def remember(memory: FileMemoryService, content: str, kind: str = "other", said_
         return "错误：一条记忆写成一句话（300 字以内），多件事请分开记", None
     if looks_secret(content) or looks_secret(evidence):
         return "没有记：里面像是密码或密钥，这类内容不进长期记忆。", None
-    m = Memory(content=content, kind=kind if kind in KINDS else "other",
+    kind = kind if kind in KINDS else "other"
+    if kind == LESSON:
+        said_by_user = False      # 学到的方法是她自己总结的；用户的原话放在 evidence
+        if not str(evidence or "").strip():
+            return "错误：学到的做事方法要附上用户纠正你时的原话（evidence）", None
+    m = Memory(content=content, kind=kind,
                source="user_stated" if said_by_user else "agent_inferred",
                evidence=str(evidence or "")[:300], via=via, replaces=replaces)
     try:
@@ -96,7 +101,7 @@ def search(memory: FileMemoryService, query: str, meaning=None, limit: int = SEA
     lines = [f"和“{query}”最相关的记忆{why}："]
     for m in hits:
         ts = time.strftime("%Y-%m-%d", time.localtime(m.created_at)) if m.created_at else "?"
-        origin = "，远黛猜的" if m.source == "agent_inferred" else ""
+        origin = "，远黛猜的" if m.source == "agent_inferred" and m.kind != LESSON else ""
         lines.append(f"- [{m.id}] ({ts}，{KINDS.get(m.kind, '其他')}{origin}) {m.content}")
     if denied:
         lines.append("用户否定过的（不再成立，不要据此回答）：")
@@ -131,13 +136,17 @@ def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, mea
             "不要记：一次性的任务细节、你自己的推理过程、密码和各种 Key。"
             "用第三人称写成一句完整的话，例如“用户对花生过敏”“用户希望回答简短，先说结论”。"
             "系统提示里已经有的记忆不用重复记；要改一条已有的记忆用 correct_memory。"
+            "用户纠正了你下的结论、判断或做法（“不是这样的，我的情况是……”）时，除了记下事实，"
+            "也可以用 kind=lesson 记一条你学到的做事方法：写清楚“什么情况下 → 以后怎么做”，"
+            "要能用到类似的情况上，不要只复述这次的事实，例如“用户说‘晚点’一般指晚上 9 点以后，约时间按这个理解”。"
         ),
         parameters={
             "type": "object",
             "properties": {
                 "content": {"type": "string", "description": "要记住的事，一句完整的话"},
                 "kind": {"type": "string", "enum": kinds,
-                         "description": "preference=喜好习惯/对你的要求，fact=关于用户的事实，event=经历，plan=计划，other=其他"},
+                         "description": "preference=喜好习惯/对你的要求，fact=关于用户的事实，event=经历，plan=计划，"
+                                        "lesson=被用户纠正后学到的做事方法，other=其他"},
                 "said_by_user": {"type": "boolean",
                                  "description": "true=用户亲口说的；false=你从对话里推测的（只当参考）"},
                 "evidence": {"type": "string", "description": "依据：用户的原话（摘最关键的一句）"},

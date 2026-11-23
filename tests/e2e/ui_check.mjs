@@ -188,6 +188,20 @@ async function run(viewport, label, full) {
       expect(!status.includes("没成功"), "整理状态显示出错：" + status);
     });
 
+    await step("记忆：从你的纠正里学到做事方法（自动生效、可否定）", async () => {
+      await nav("chat");
+      await page.type("#input", "不是这样的，我说的晚点是晚上九点以后");
+      await page.keyboard.press("Enter");
+      await waitFor(async () => (await text("#messages")).includes("收到：不是这样的"), 15000, "没有回答");
+      await nav("memory");
+      await page.click("#memory-organize");
+      await waitFor(async () => (await text("#memory-list")).includes("晚上九点以后"), 15000, "整理后没有学到");
+      const card = await page.$$eval("#memory-list .memory", (xs) => xs.map((e) => e.innerText).find((t) => t.includes("九点以后")));
+      expect(card.includes("学到的") && card.includes("她从你的纠正里学的") && card.includes("你纠正她时说的"),
+        "学到的做事方法标注不对：" + card);
+      expect(!card.includes("远黛猜的"), "学到的不该标“远黛猜的”：" + card);
+    });
+
     await step("记忆：按意思找（向量服务设置和测试）", async () => {
       await nav("memory");
       await waitFor(async () => (await page.$$("#mn-provider option")).length >= 4, 8000, "向量服务列表没有加载");

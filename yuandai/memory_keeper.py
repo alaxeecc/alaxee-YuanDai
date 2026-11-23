@@ -7,6 +7,9 @@
   模型调用失败（限流、断网）不前进，下次接着整理，不会漏（对应 PI 契约里的 Outbox：没确认就不算送达）。
 - 等远黛空闲一会儿再整理（默认 20 秒），连续聊天时几轮合并成一次模型调用，也不和你的提问抢接口额度。
 - 写入规则和对话里记一样（memory_tools.remember / correct）：不删除、否定过的猜测不再猜、不记密码。
+- 同一次调用里还会找“远黛下了结论 → 用户明确纠正”的地方，总结成“学到的做事方法”（kind=lesson，
+  见 docs/MEMORY.md 第 5 节）：只在用户明确纠正时学，依据必须是用户的原话（找不到原话就不学），
+  一次最多学 MAX_LESSONS 条；直接生效，学歪了用户在记忆页否定。
 """
 from __future__ import annotations
 
@@ -17,12 +20,13 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .memory import ACTIVE, KINDS, FileMemoryService, negation_reason
+from .memory import ACTIVE, KINDS, LESSON, FileMemoryService, negation_reason
 from .memory_tools import correct, remember
 
 MAX_TURNS_PER_CALL = 12        # 一次最多整理几轮对话
 MAX_CHARS_PER_TURN = 1500      # 每轮对话交给模型的字数上限（长回答截短）
 RETRY_AFTER = 120              # 整理失败后至少隔多久再试（秒）
+MAX_LESSONS = 2                # 一次整理最多学几条做事方法（宁缺毋滥）
 
 PROMPT = """你是远黛的记忆整理员。下面是用户和远黛最近的几轮对话，以及远黛现在已有的长期记忆。
 请找出**以后的对话还用得上的、关于用户本人的信息**，以及用户对已有记忆的**纠正**。
@@ -39,10 +43,21 @@ PROMPT = """你是远黛的记忆整理员。下面是用户和远黛最近的�
 evidence 摘用户的原话（最关键的一句）。kind 取值：preference（喜好习惯/要求）、fact（关于用户的事实）、
 event（经历）、plan（计划）、other。
 
+另外看看远黛有没有**被用户纠正**：远黛下了结论、做了判断或假设、按某种理解去做了，
+用户明确说不对、并说了真实情况或他的本意（例如“不是这样的，我的情况是……”“我说的意思是……”）。
+有的话，替远黛总结她学到的做事方法，放进 lessons：
+- lesson：一句话写清楚“什么情况下 → 以后怎么做”，要能用到以后类似的情况上（关于用户的事实本身照常放进 memories，
+  这里写的是做法），可以在括号里注明这次错在哪。例如“用户说‘晚点’一般指晚上 9 点以后，约时间时按这个理解（这次当成了下午）”
+  “用户问‘多少钱’时要的是含税的总价，回答价格先给总价”。
+- evidence：用户纠正远黛时的原话（必须是对话里用户说过的话）。
+- 只在用户**明确**纠正时才写；用户只是补充信息、换了话题、语气不满但没说哪里不对，都不算。拿不准就不写。
+- 已有记忆里“学到的”已经有同样意思的，不要再写；最多写 {max_lessons} 条。
+
 只输出一个 JSON 对象，不要输出其他文字：
 {{"memories": [{{"content": "...", "kind": "preference", "said_by_user": true, "evidence": "..."}}],
- "corrections": [{{"memory_id": "m...", "reason": "用户的原话", "new_content": "正确的说法（只是让忘掉就留空）"}}]}}
-没有要记的就输出 {{"memories": [], "corrections": []}}。
+ "corrections": [{{"memory_id": "m...", "reason": "用户的原话", "new_content": "正确的说法（只是让忘掉就留空）"}}],
+ "lessons": [{{"lesson": "...", "evidence": "用户纠正时的原话"}}]}}
+没有要记的就输出 {{"memories": [], "corrections": [], "lessons": []}}。
 
 ## 已有的长期记忆
 {active}
@@ -244,7 +259,7 @@ class MemoryKeeper:
         prompt = PROMPT.format(
             active="\n".join(line(m) for m in active[-150:]) or "（还没有）",
             denied="\n".join(line(m, negation_reason(m)) for m in denied) or "（没有）",
-            turns=text,
+            turns=text, max_lessons=MAX_LESSONS,
         )
         llm = self.llm_getter()
         resp = llm.chat([{"role": "user", "content": prompt}], None)
@@ -271,7 +286,21 @@ class MemoryKeeper:
             msg, m = remember(self.memory, str(item["content"]), str(item.get("kind") or "other"), said,
                               evidence, via="auto")
             if m is not None:
-                added.append({"id": m.id, "content": m.content, "said_by_user": said})
+                added.append({"id": m.id, "content": m.content, "said_by_user": said, "kind": m.kind})
+        learned = 0
+        for item in data.get("lessons") or []:
+            if learned >= MAX_LESSONS:
+                break
+            if not isinstance(item, dict):
+                continue
+            lesson, evidence = str(item.get("lesson") or "").strip(), str(item.get("evidence") or "").strip()
+            # 只从用户明确说过的纠正里学：给的原话在对话里找不到就不学（不凭空总结）
+            if not lesson or not _quoted(evidence, user_text):
+                continue
+            msg, m = remember(self.memory, lesson, LESSON, False, evidence, via="auto")
+            if m is not None:
+                learned += 1
+                added.append({"id": m.id, "content": m.content, "said_by_user": False, "kind": LESSON})
         return added, corrected
 
 

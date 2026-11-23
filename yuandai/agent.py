@@ -13,7 +13,8 @@ from typing import Any, Callable
 
 from .config import Settings
 from .gestures import split_gesture
-from .memory import FileMemoryService, Memory, MemoryService, format_memory_prompt, select_for_prompt
+from .memory import (LESSON, FileMemoryService, Memory, MemoryService, format_memory_prompt, select_for_prompt,
+                     select_lessons)
 from .memory_tools import register_memory_tools
 from .models import LLM, explain_error, to_wire_message
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
@@ -182,9 +183,12 @@ class Agent:
             memories = self.memory.list_all()
         except Exception:  # noqa: BLE001 — 记忆文件坏了也不能影响对话
             return "", []
-        chosen, denied = select_for_prompt(memories, query, meaning=self.meaning)
-        total = sum(1 for m in memories if m.status == "active")
-        return format_memory_prompt(chosen, denied, total), chosen
+        facts = [m for m in memories if m.kind != LESSON]
+        chosen, denied = select_for_prompt(facts, query, meaning=self.meaning)
+        lessons = select_lessons(memories, query, meaning=self.meaning)
+        denied_lessons = [m for m in memories if m.kind == LESSON and m.status != "active"][-3:]
+        total = sum(1 for m in facts if m.status == "active")
+        return format_memory_prompt(chosen, denied + denied_lessons, total, lessons), chosen + lessons
 
     def system_prompt(self, voice: bool = False, query: str = "") -> str:
         system = prompt_template(self.planning).format(

@@ -738,7 +738,7 @@ async function loadMemories() {
   } catch (e) { toast(e.message, true); }
 }
 
-const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他" };
+const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "学到的" };
 const MEMORY_VIA = { agent: "聊天时记下", auto: "自动整理", manual: "手动添加" };
 
 function renderKeeper(k) {
@@ -760,8 +760,12 @@ async function organizeMemories(includeOld, btn) {
   try {
     const r = await api("/api/memories/organize", { include_old: includeOld });
     if (!r.ok) toast("整理没成功：" + r.error, true);
-    else toast(r.added.length || r.corrected.length
-      ? `记下 ${r.added.length} 条，更正 ${r.corrected.length} 条` : (r.turns ? "看过了，没有新的需要记住" : "没有需要整理的聊天"));
+    else {
+      const learned = r.added.filter((a) => a.kind === "lesson").length;
+      toast(r.added.length || r.corrected.length
+        ? `记下 ${r.added.length - learned} 条，更正 ${r.corrected.length} 条` + (learned ? `，从你的纠正里学到 ${learned} 条做事方法` : "")
+        : (r.turns ? "看过了，没有新的需要记住" : "没有需要整理的聊天"));
+    }
   } catch (e) { toast(e.message, true); }
   btn.disabled = false;
   loadMemories();
@@ -845,7 +849,7 @@ function renderMemory(m) {
   const meta = el("div", "m-meta");
   if (m.created_at) meta.append(el("span", "", new Date(m.created_at * 1000).toLocaleDateString("zh-CN")));
   if (MEMORY_KINDS[m.kind]) meta.append(el("span", "tag", MEMORY_KINDS[m.kind]));
-  meta.append(el("span", "", m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的"));
+  meta.append(el("span", "", m.kind === "lesson" ? "她从你的纠正里学的" : m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的"));
   if (MEMORY_VIA[m.via]) meta.append(el("span", "", MEMORY_VIA[m.via]));
   if (m.replaces) meta.append(el("span", "", "更正了旧的一条"));
   (m.tags || []).forEach((t) => meta.append(el("span", "tag", "#" + t)));
@@ -854,7 +858,7 @@ function renderMemory(m) {
     meta.append(el("span", "badge neg", "已否定" + (last && last.reason ? `：${last.reason}` : "")));
   }
   body.append(meta);
-  if (m.evidence) body.append(el("div", "m-evidence", `依据：“${m.evidence}”`));
+  if (m.evidence) body.append(el("div", "m-evidence", m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”` : `依据：“${m.evidence}”`));
   const btn = el("button", "ghost small", neg ? "撤回否定" : "否定");
   btn.title = neg ? "让这条记忆重新生效" : "不再作为依据（原文保留，可撤回）";
   btn.addEventListener("click", async () => {

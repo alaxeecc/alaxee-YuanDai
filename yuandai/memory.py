@@ -70,7 +70,11 @@ class MemoryService(Protocol):
     def add_checked(self, memory: Memory) -> Memory | None: ...
 
 
-KINDS = {"preference": "喜好习惯", "fact": "关于你", "event": "经历", "plan": "计划", "other": "其他"}
+KINDS = {"preference": "喜好习惯", "fact": "关于你", "event": "经历", "plan": "计划", "other": "其他",
+         "lesson": "学到的"}
+# lesson：她的结论被用户纠正后，自己总结的“以后遇到类似情况怎么做”（不是关于用户的事实，是她做事的方法）。
+# 总是记为她自己总结的（agent_inferred），依据是用户纠正时的原话；学歪了用户否定即可，和其他记忆一样不删除。
+LESSON = "lesson"
 
 
 def normalize(text: str) -> str:
@@ -245,8 +249,8 @@ def format_memory_block(memories: list[Memory]) -> str:
 def _memory_line(m: Memory, reason: str = "") -> str:
     tags = f" #{' #'.join(m.tags)}" if m.tags else ""
     ts = time.strftime("%Y-%m-%d", time.localtime(m.created_at)) if m.created_at else "?"
-    kind = f"，{KINDS[m.kind]}" if m.kind in KINDS else ""
-    origin = "，远黛猜的" if m.source == "agent_inferred" else ""
+    kind = f"，{KINDS[m.kind]}" if m.kind in KINDS and m.kind != LESSON else ""
+    origin = "，远黛猜的" if m.source == "agent_inferred" and m.kind != LESSON else ""
     why = f"（用户说：{reason}）" if reason else ""
     return f"- [{m.id}] ({ts}{kind}{origin}){tags} {m.content}{why}"
 
@@ -321,11 +325,40 @@ def negation_reason(m: Memory) -> str:
     return (last or {}).get("reason", "")
 
 
-def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_active: int) -> str:
-    """系统提示里的“长期记忆”一节。"""
-    if not chosen and not denied:
+LESSON_BUDGET = 1500        # 系统提示里给“学到的做事方法”的字数上限
+
+
+def select_lessons(memories: list[Memory], query: str, budget: int = LESSON_BUDGET, meaning=None) -> list[Memory]:
+    """有效的“学到的”：放得下全放；放不下按和这句话的相关程度挑（关键词 + 意思）。"""
+    lessons = [m for m in memories if m.kind == LESSON and m.status == ACTIVE]
+    if sum(len(m.content) + 30 for m in lessons) <= budget:
+        return sorted(lessons, key=lambda m: m.created_at)
+    ranked, _ = rank_memories(lessons, query, meaning)
+    chosen, used = [], 0
+    for m, _score in ranked:
+        cost = len(m.content) + 30
+        if used + cost <= budget:
+            chosen.append(m)
+            used += cost
+    return sorted(chosen, key=lambda m: m.created_at)
+
+
+def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_active: int,
+                         lessons: list[Memory] | None = None) -> str:
+    """系统提示里的“长期记忆”一节（以及“从用户的纠正里学到的”）。"""
+    lessons = lessons or []
+    if not chosen and not denied and not lessons:
         return ""
-    out = ["## 你记得的关于用户的事（长期记忆）"]
+    out = []
+    if lessons:
+        out.append("## 你从用户的纠正里学到的（做事方法）")
+        out.append("以前你下的结论或做法被用户纠正后，你自己总结的。遇到类似的情况照这些做，不用提起是“学到的”；"
+                   "和用户现在说的矛盾时以现在为准。")
+        out += [_memory_line(m) for m in lessons]
+        if not chosen and not denied:
+            return "\n".join(out)
+        out.append("")
+    out.append("## 你记得的关于用户的事（长期记忆）")
     if chosen:
         more = (f"（共 {total_active} 条，这里是和当前话题最相关的 {len(chosen)} 条；"
                 "需要其他的用 search_memory 找）") if total_active > len(chosen) else ""
