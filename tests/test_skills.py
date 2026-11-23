@@ -545,3 +545,16 @@ def test_summary_when_she_never_uses_the_skill():
     assert s["with_skill"]["used_skill"] == 0 and "一次都没想到用" in s["verdict"]
     s = se.summarize([{"with_skill": run(True, 1), "without_skill": run(False, 0)}])
     assert s["verdict"] == "装了这个 Skill 结果更好"
+
+
+def test_bundled_skills_are_valid():
+    """项目自带的 Skill：都能读、名字规范、带评估用例的用例格式正确（用户没有别的 Skill 时可以直接拿它们试）。"""
+    root = Path(__file__).resolve().parent.parent / "skills"
+    lib = SkillLibrary(root, root / "_none", root / "_none" / "state.json", external_dirs=[])
+    assert lib.errors == [] and all(not s.warnings for s in lib.skills.values())
+    assert {"skill-writing", "meeting-minutes", "korean-translation"} <= set(lib.skills)
+    for name in ("meeting-minutes", "korean-translation"):
+        s = lib.get(name)
+        assert s.criteria() and s.version == "1"
+        suite = se.load_evals(s.path)
+        assert suite["skill_name"] == name and all(c["assertions"] for c in suite["evals"])
