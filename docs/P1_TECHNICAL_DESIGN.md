@@ -33,7 +33,7 @@ yuandai/
   memory.py    MemoryService 协议 + FileMemoryService（P1 实现）
                Memory 数据结构（内容/标签/来源/时间戳/id）
   skills.py    技能：Agent Skills 格式（SKILL.md），多来源发现、宽松读取、渐进加载、版本与历史；
-               load_skill / read_skill_file / save_skill；/技能名 手动指定
+               load_skill / read_skill_file / save_skill；用哪个技能由她自己判断
   skills_install.py 从 GitHub 链接安装 / 更新技能（codeload 压缩包，只下载不运行）
   skill_evals.py 技能评估：evals/evals.json，用 / 不用这个技能各做一遍，评分员逐条核对
   mcp_client.py 外部服务：MCP 客户端（官方 SDK 2.x），data/mcp.json，后台保持连接
@@ -128,13 +128,13 @@ MemoryService（协议）
 | 发现 | 四个来源（见上表），只看直接子文件夹，跳过 `.` 开头的；每个来源最多 2000 个文件夹。技能里的文件遍历跳过 `node_modules`、`__pycache__`，最多 5000 个。其他工具的技能只读：远黛不改不删，可以单独停用 |
 | 宽松读取 | 头信息 YAML 解析失败时，把“值里带冒号没加引号”的行加上引号再试；没有 `description` 或仍然解析不了才跳过并在页面上写明原因；名字不规范、和文件夹名不一致只提示 |
 | 加载 | 同一个任务里第二次 `load_skill` 同一个技能不再放全文（看消息里的 `<skill_content name=…>`），省上下文，也不会两份互相干扰。任务内没有上下文压缩，技能说明不会被裁掉；跨轮对话只保留问答，不保留技能全文（下次需要再加载） |
-| 手动指定 | 消息开头 `/技能名`：完整说明直接附在这条消息里（对话记录里仍是用户原话）；`disable-model-invocation: true` 的技能不进目录，只能这样用 |
+| 由她选择 | 没有手动指定（用户决定：判断该用哪个技能是她的事，不该交给用户）。目录提示要求她每次接到任务先对照列表、相关就先加载（可以几个一起用）、说明和实际情况不符时灵活调整。其他工具的 `disable-model-invocation`（“只能用 /命令 调用”）不采用：启用的都进目录，不想让她用就停用 |
 | 版本 | 版本号 = `metadata.version`；指纹 = 全部文件内容的 SHA-256 前 12 位。`data/skills/` 里的技能被更新、换回、删除前，整份复制到 `data/skills-history/<名字>/<时间>/`，可以换回任意一版或恢复删掉的。任务事件 `skill.loaded` 记名字、版本、指纹、来源、谁选的 |
 | 工具绑定 | `allowed-tools`（实验字段）只用来提示：页面上显示对应远黛的哪些工具；有 `scripts/` 或要 Bash 的技能，在说明末尾提示用 `run_command`，没开“执行系统命令”时提示用户去开 |
 | 验收标准 | 正文里“## 验收标准”（或 Acceptance criteria）一节的每一条，作为单独一节交给检查员逐条核对；用了带验收标准的技能，即使没用别的工具也会检查（并且语音对话不边写边说，先检查） |
 | 模型选择 | `metadata.yuandai-model: strong`：加载后这个任务剩下的部分换成“复杂任务”的模型（和多步骤任务换模型同一个机制） |
 | 安装 | 粘贴 GitHub 链接（仓库 / `tree` 目录 / `blob` 的 SKILL.md），从 `codeload.github.com` 下载压缩包（≤80MB，单个技能 ≤20MB），跳过符号链接、越界路径、`.git`、`node_modules`，装到 `data/skills/`；来源记在 `data/skills-sources.json`，可以一键更新（内容没变就不动；变了先存历史） |
-| 评估（`skill_evals.py`） | `evals/evals.json`（开放标准格式）。每个用例“用这个技能”（只装它、并像 `/技能名` 一样指定）和“不用”（一个技能都不装）各做一遍，都在临时工作目录和数据目录里、没有记忆和上下文；“用”的那次技能目录里不带 `evals/`（看不到答案）。评分员（设置里的检查模型，不带上下文）逐条判断 `assertions` 并给出依据，没写的按 `expected_output` 整体判断；评分出错算没做到。记录用时、模型调用次数、token（接口在回复里报告时才有）。报告带技能版本和指纹，存在 `data/skill-evals/<名字>/`。评估的是技能，不写记忆、不改她的做法 |
+| 评估（`skill_evals.py`） | `evals/evals.json`（开放标准格式）。每个用例“装了这个技能”（只装它，用不用由她自己判断，和平时一样）和“没装”（一个技能都不装）各做一遍；报告分开统计“她自己用上了几次”（看描述写得清不清楚）和通过率（看内容有没有帮助），都在临时工作目录和数据目录里、没有记忆和上下文；“用”的那次技能目录里不带 `evals/`（看不到答案）。评分员（设置里的检查模型，不带上下文）逐条判断 `assertions` 并给出依据，没写的按 `expected_output` 整体判断；评分出错算没做到。记录用时、模型调用次数、token（接口在回复里报告时才有）。报告带技能版本和指纹，存在 `data/skill-evals/<名字>/`。评估的是技能，不写记忆、不改她的做法 |
 | 接口 | `GET /api/skills/{名字}`（详情、历史、用例、报告）；`POST /api/skills/{名字}`（启用/停用）、`/delete`、`/restore`、`/update`、`/evals/run`；`POST /api/skills-install`；`GET /api/skill-evals/status`、`POST /api/skill-evals/stop`；`GET /api/skills/{名字}/evals/{报告}` |
 
 ### 5.2 任务可靠性（2026-11-22 新增，P4 的第一部分）

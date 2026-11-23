@@ -8,8 +8,8 @@ evals/evals.json：
          "assertions": ["输出里有柱状图", "..."]}]}     # 可选：可以客观核对的条件
 
 每个用例跑两次，都从干净的环境开始（临时工作目录、临时数据目录、没有记忆、没有对话上下文）：
-- with_skill：只装这一个技能，并像用户写 /技能名 一样直接指定用它（看的是技能内容的效果，
-  不是她会不会想到用它）；
+- with_skill：只装这一个技能，不告诉她用不用，由她自己判断（和平时一样）。所以结果同时反映
+  “她会不会想到用它”（描述写得清不清楚）和“用了有没有帮助”（内容好不好），报告里分开列出她用上了几次；
 - without_skill：一个技能都不装。
 然后由评分员（不带对话上下文，只看结果）逐条判断 assertions 是否做到，并给出依据；
 没写 assertions 的用例只按 expected_output 给一个整体判断。
@@ -139,9 +139,6 @@ def run_once(skill_dir: Path, case: dict, with_skill: bool, settings: Settings,
     prompt = case["prompt"]
     if inputs:
         prompt += "\n\n（要用的文件已经放在工作目录里：" + "、".join(sorted(inputs)) + "）"
-    skill_name = next(iter(library.skills), "") if with_skill else ""
-    if skill_name:
-        prompt = f"/{skill_name} {prompt}"
     usage0 = dict(getattr(llm, "usage", {}) or {})
     t0 = time.time()
     try:
@@ -226,13 +223,15 @@ def grade(grader, case: dict, run: dict) -> dict:
 
 def _side(runs: list[dict]) -> dict:
     passed = sum(r["grading"]["passed"] for r in runs)
+    used = sum(1 for r in runs if r.get("skills_used"))
     total = sum(r["grading"]["total"] for r in runs)
     toks = [r["tokens"] for r in runs if r["tokens"] is not None]
     return {"passed": passed, "total": total, "pass_rate": round(passed / total, 3) if total else 0.0,
             "seconds": round(sum(r["seconds"] for r in runs) / len(runs), 1) if runs else 0.0,
             "tokens": round(sum(toks) / len(toks)) if toks and len(toks) == len(runs) else None,
             "model_calls": round(sum(r["model_calls"] for r in runs) / len(runs), 1) if runs else 0.0,
-            "failed_runs": sum(1 for r in runs if r["status"] not in ("completed", "partial"))}
+            "failed_runs": sum(1 for r in runs if r["status"] not in ("completed", "partial")),
+            "runs": len(runs), "used_skill": used}
 
 
 def summarize(cases: list[dict]) -> dict:
@@ -243,12 +242,15 @@ def summarize(cases: list[dict]) -> dict:
         verdict = "没有跑完任何用例"
     elif w["failed_runs"] or wo["failed_runs"]:
         verdict = "有的用例没跑完（多半是模型连接问题），结论仅供参考"
+    elif w["used_skill"] == 0:
+        verdict = "她一次都没想到用这个 Skill：多半是描述没写清楚“什么时候用”，可以改描述再评估"
     elif delta > 0:
-        verdict = "用了这个 Skill 结果更好"
+        verdict = "装了这个 Skill 结果更好" + ("" if w["used_skill"] == w["runs"] else
+                                           f"（但 {w['runs']} 次里她只想到用了 {w['used_skill']} 次，描述可以写得更清楚）")
     elif delta < 0:
-        verdict = "用了这个 Skill 结果反而更差，说明可能要改"
+        verdict = "装了这个 Skill 结果反而更差，说明可能要改"
     else:
-        verdict = "用不用这个 Skill 结果一样：可能是模型本来就会，或者用例太简单"
+        verdict = "装不装这个 Skill 结果一样：可能是模型本来就会，或者用例太简单"
     return {"with_skill": w, "without_skill": wo, "delta": delta, "verdict": verdict}
 
 

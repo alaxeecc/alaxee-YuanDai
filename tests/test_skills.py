@@ -1,4 +1,4 @@
-"""P5 Skills：来源与优先级、宽松读取、版本与历史、按需加载、/技能名、验收标准、模型选择、
+"""P5 Skills：来源与优先级、宽松读取、版本与历史、她自己选技能、验收标准、模型选择、
 从 GitHub 安装、技能评估（用 / 不用这个 Skill 对比）。都不联网。"""
 from __future__ import annotations
 
@@ -116,9 +116,9 @@ def test_tools_only_when_skills_exist_and_names_are_enumerated(roots):
                 "disable-model-invocation: true")
     lib.reload()
     schema = {t["function"]["name"]: t["function"]["parameters"] for t in reg.schemas()}
-    assert schema["load_skill"]["properties"]["name"]["enum"] == ["trip"]
+    assert sorted(schema["load_skill"]["properties"]["name"]["enum"]) == ["manual-only", "trip"]
     assert sorted(schema["read_skill_file"]["properties"]["name"]["enum"]) == ["manual-only", "trip"]
-    assert "manual-only" not in SkillsOnly(lib).prompt() and "trip" in SkillsOnly(lib).prompt()
+    assert "manual-only" in SkillsOnly(lib).prompt() and "trip" in SkillsOnly(lib).prompt()
 
 
 def test_skill_content_wrapping_and_shell_hint(roots):
@@ -212,24 +212,21 @@ def test_load_once_per_task_and_record_version(roots):
     events = [json.loads(line) for line in (roots["data"] / "tasks" / r.task_id / "events.jsonl").read_text(
         encoding="utf-8").splitlines()]
     loaded = [e["data"] for e in events if e["type"] == "skill.loaded"]
-    assert len(loaded) == 1 and loaded[0]["version"] == "3" and loaded[0]["how"] == "model"
-    assert len(loaded[0]["fingerprint"]) == 12
+    assert len(loaded) == 1 and loaded[0]["version"] == "3"
+    assert len(loaded[0]["fingerprint"]) == 12 and "how" not in loaded[0]
 
 
-def test_explicit_slash_activation(roots):
-    write_skill(roots["builtin"], "trip", "name: trip\ndescription: 规划行程", body="# 行程\n先问预算")
-    write_skill(roots["builtin"], "off", "name: off\ndescription: 停用的")
-    agent, llm = agent_with(roots, [say("预算多少？"), say("普通回答"), say("普通回答2")])
-    agent.extensions.skills.set_status("off", "disabled")
-    r = agent.chat("/trip 去釜山三天")
-    user_msg = llm.calls[0][-1]["content"]
-    assert user_msg.startswith("去釜山三天") and '<skill_content name="trip">' in user_msg and "先问预算" in user_msg
-    assert r.skills == ["trip"]
-    assert agent.history[-2]["content"] == "/trip 去釜山三天"               # 对话记录里是用户原话
-    agent.chat("/off 你好")                                               # 停用的、不存在的：原样当普通消息
-    assert llm.calls[1][-1]["content"] == "/off 你好"
-    agent.chat("/nope 你好")
-    assert llm.calls[2][-1]["content"] == "/nope 你好"
+def test_she_chooses_skills_herself_no_slash_commands(roots):
+    """不需要用户指定：/技能名 当普通话处理；其他工具里“只能手动调用”的技能也在目录里，由她自己判断。"""
+    write_skill(roots["builtin"], "trip", "name: trip\ndescription: 规划行程。用户要出门旅行时使用", body="# 行程\n先问预算")
+    write_skill(roots["builtin"], "manual", "name: manual\ndescription: 只能手动\ndisable-model-invocation: true")
+    agent, llm = agent_with(roots, [say("好的")])
+    agent.chat("/trip 去釜山三天")
+    system, user = llm.calls[0][0]["content"], llm.calls[0][-1]["content"]
+    assert user == "/trip 去釜山三天" and "<skill_content" not in user
+    assert "- trip：规划行程" in system and "- manual：只能手动" in system
+    assert "要你自己判断" in system and "/技能名" not in system
+    assert not hasattr(agent.extensions.skills, "explicit")
 
 
 def test_acceptance_criteria_reach_the_verifier_even_without_other_tools(roots):
@@ -407,14 +404,17 @@ class ScriptedByMode:
             return {"role": "assistant", "content": '{"verdict": "pass", "reason": "好", "problems": []}', "tool_calls": []}
         user = next(m for m in messages if m["role"] == "user")["content"]
         self.seen.append(user)
-        done = any(m["role"] == "tool" for m in messages)
-        if "<skill_content" in user and "sales.csv" in user and not done:
+        tool_texts = [m["content"] for m in messages if m["role"] == "tool"]
+        loaded = any("<skill_content" in t for t in tool_texts)
+        wrote = any("<skill_content" not in t for t in tool_texts)        # 除了读技能，已经用过别的工具
+        if "- csv-report：" in sys_text and "sales.csv" in user and not loaded:
             return {"role": "assistant", "content": None, "tool_calls": [
-                {"id": "w1", "name": "write_file", "arguments": {"path": "report.md", "content": "3 月：15\n合计 15"},
+                {"id": "l1", "name": "load_skill", "arguments": {"name": "csv-report"},
                  "arguments_raw": "{}", "arguments_error": None}]}
-        if "sales.csv" in user and not done and "<skill_content" not in user:
+        if "sales.csv" in user and not wrote:
+            content = "3 月：15\n合计 15" if loaded else "有数据"
             return {"role": "assistant", "content": None, "tool_calls": [
-                {"id": "w2", "name": "write_file", "arguments": {"path": "report.md", "content": "有数据"},
+                {"id": "w1", "name": "write_file", "arguments": {"path": "report.md", "content": content},
                  "arguments_raw": "{}", "arguments_error": None}]}
         return {"role": "assistant", "content": "做好了", "tool_calls": []}
 
@@ -442,9 +442,12 @@ def test_run_skill_evals_with_vs_without(roots):
     assert summary["with_skill"]["passed"] == 3 and summary["without_skill"]["passed"] == 2
     assert summary["delta"] > 0 and "更好" in summary["verdict"]
     assert report["version"] == "2" and report["fingerprint"] == skill.fingerprint()
-    # 技能的 evals 文件夹（含答案）不会出现在“用技能”那次的技能目录里；用户的工作目录没被动过
-    with_user = next(u for m in made for u in m.seen if "<skill_content" in u)
-    assert "evals/" not in with_user and list(roots["work"].iterdir()) == []
+    # 没有偷偷替她指定技能：用户消息就是原题；技能的 evals 文件夹（含答案）不在她能读的技能目录里
+    assert all("<skill_content" not in u and not u.startswith("/") for m in made for u in m.seen)
+    # 第 2 个用例没提到 CSV，她没去读这个技能：如实统计，并在结论里提示描述可以写清楚
+    assert summary["with_skill"]["used_skill"] == 1 and summary["with_skill"]["runs"] == 2
+    assert report["cases"][1]["with_skill"]["skills_used"] == [] and "只想到用了 1 次" in summary["verdict"]
+    assert list(roots["work"].iterdir()) == []
     assert progress[-1]["index"] == 4 and progress[-1]["total"] == 4
     path = se.save_report(report, roots["data"])
     listed = se.list_reports(roots["data"], "csv-report")
@@ -532,3 +535,13 @@ def test_skill_endpoints(server, roots):
     full = client.get(f"/api/skills/csv-report/evals/{status['report_id']}").json()
     assert full["cases"][0]["with_skill"]["grading"]["passed"] == 2
     assert client.get("/api/skills/csv-report/evals/nope").status_code == 404
+
+
+def test_summary_when_she_never_uses_the_skill():
+    def run(used, passed):
+        return {"grading": {"passed": passed, "total": 1}, "tokens": None, "seconds": 1, "model_calls": 1,
+                "status": "completed", "skills_used": ["x"] if used else []}
+    s = se.summarize([{"with_skill": run(False, 1), "without_skill": run(False, 0)}])
+    assert s["with_skill"]["used_skill"] == 0 and "一次都没想到用" in s["verdict"]
+    s = se.summarize([{"with_skill": run(True, 1), "without_skill": run(False, 0)}])
+    assert s["verdict"] == "装了这个 Skill 结果更好"

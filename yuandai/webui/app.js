@@ -926,7 +926,6 @@ function renderExtensions(info) {
     meta.append(el("span", "", s.created_by === "yuandai" ? "远黛写的" : s.source_text));
     if (s.version) meta.append(el("span", "", "版本 " + s.version));
     if (s.has_evals) meta.append(el("span", "badge", "有评估用例"));
-    if (!s.model_invocable) meta.append(el("span", "badge", "只在你写 /" + s.name + " 时用"));
     (s.warnings || []).forEach((w) => meta.append(el("span", "badge warn", w)));
     body.append(meta);
     const on = s.status === "enabled";
@@ -1079,7 +1078,7 @@ async function loadSkillDetail(name, panel) {
     return;
   }
   if (d.evals.error) { panel.append(el("div", "hint err", "评估用例有问题：" + d.evals.error)); return; }
-  panel.append(el("div", "hint", `${d.evals.count} 个用例。每个用例“用这个 Skill”和“不用”各做一遍（共 ${d.evals.count * 2} 次，都在临时文件夹里做，不碰你的文件），再由评分员逐条核对。会花模型额度；评估的是这个 Skill，不影响远黛的记忆和做法。`));
+  panel.append(el("div", "hint", `${d.evals.count} 个用例。每个用例“装了这个 Skill（用不用由她自己判断，和平时一样）”和“没装”各做一遍（共 ${d.evals.count * 2} 次，都在临时文件夹里做，不碰你的文件），再由评分员逐条核对。会花模型额度；评估的是这个 Skill，不影响远黛的记忆和做法。`));
   const row = el("div", "ext-actions");
   const run = el("button", "primary small skill-eval-run", "一键评估");
   const stop = el("button", "ghost small", "停止");
@@ -1124,11 +1123,12 @@ async function showSkillReport(name, id, out) {
   out.append(el("div", "skill-verdict", `${r.started}（版本 ${r.version || "未标"}，指纹 ${r.fingerprint}，模型 ${r.model}）：${s.verdict}`));
   const t = el("table", "skill-table");
   const tok = (x) => (x == null ? "接口没报告" : x);
-  const rows = [["", "用这个 Skill", "不用"],
+  const rows = [["", "装了这个 Skill", "没装"],
     ["检查条件通过", `${s.with_skill.passed}/${s.with_skill.total}（${pct(s.with_skill.pass_rate)}）`, `${s.without_skill.passed}/${s.without_skill.total}（${pct(s.without_skill.pass_rate)}）`],
     ["平均用时", s.with_skill.seconds + " 秒", s.without_skill.seconds + " 秒"],
     ["平均 token", tok(s.with_skill.tokens), tok(s.without_skill.tokens)],
-    ["平均模型调用", s.with_skill.model_calls + " 次", s.without_skill.model_calls + " 次"]];
+    ["平均模型调用", s.with_skill.model_calls + " 次", s.without_skill.model_calls + " 次"],
+    ["她自己用上了这个 Skill", `${s.with_skill.used_skill ?? "-"}/${s.with_skill.runs ?? "-"} 次`, "—"]];
   rows.forEach((cells, i) => {
     const tr = el("tr", "");
     cells.forEach((c) => tr.append(el(i ? "td" : "th", "", String(c))));
@@ -1138,9 +1138,10 @@ async function showSkillReport(name, id, out) {
   for (const c of r.cases) {
     const det = el("details", "skill-case");
     const w = c.with_skill.grading, wo = c.without_skill.grading;
-    det.append(el("summary", "", `用例 ${c.id}：用 ${w.passed}/${w.total}，不用 ${wo.passed}/${wo.total}　${c.prompt.slice(0, 60)}`));
-    for (const [side, run] of [["用这个 Skill", c.with_skill], ["不用", c.without_skill]]) {
-      det.append(el("div", "skill-sub", `${side}（${run.seconds} 秒${run.error ? "，出错：" + run.error : ""}）`));
+    det.append(el("summary", "", `用例 ${c.id}：装了 ${w.passed}/${w.total}${c.with_skill.skills_used.length ? "" : "（她没用它）"}，没装 ${wo.passed}/${wo.total}　${c.prompt.slice(0, 60)}`));
+    for (const [side, run] of [["装了这个 Skill", c.with_skill], ["没装", c.without_skill]]) {
+      const usedNote = run.with_skill ? (run.skills_used.length ? "，她用了它" : "，她没想到用它") : "";
+      det.append(el("div", "skill-sub", `${side}（${run.seconds} 秒${usedNote}${run.error ? "，出错：" + run.error : ""}）`));
       for (const a of run.grading.assertions) det.append(el("div", "skill-fact", `${a.passed ? "✓" : "✗"} ${a.text} —— ${a.evidence}`));
       det.append(el("pre", "skill-body", run.answer || "（没有回答）"));
     }
@@ -1198,7 +1199,7 @@ function eventText(e) {
   if (e.type === "plan.unfinished") return "还没做完：" + (d.steps || []).join("、");
   if (e.type === "loop.hint") return (d.hint || "").slice(0, 160);
   if (e.type === "model.escalated") return `${d.reason || ""}，换成 ${d.model || ""}`;
-  if (e.type === "skill.loaded") return `${d.name}${d.version ? " 版本 " + d.version : ""}（指纹 ${d.fingerprint}，${d.how === "user" ? "你指定的" : "她自己选的"}）`;
+  if (e.type === "skill.loaded") return `${d.name}${d.version ? " 版本 " + d.version : ""}（指纹 ${d.fingerprint}，她自己选的）`;
   return d.error || d.reason || (d.answer || "").slice(0, 160) || "";
 }
 

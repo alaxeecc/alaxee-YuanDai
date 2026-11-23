@@ -253,7 +253,7 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await text("#skill-list .skill-eval-result")).includes("更好"), 30000,
         "评估没有完成或结论不对：" + (await text("#skill-list .skill-detail")).slice(-300));
       const res = await text("#skill-list .skill-eval-result");
-      expect(res.includes("1/1") && res.includes("0/1") && res.includes("50"), "对比表不对：" + res.slice(0, 300));
+      expect(res.includes("1/1") && res.includes("0/1") && res.includes("50") && res.includes("1/1 次"), "对比表不对：" + res.slice(0, 300));
       // 删除（自动确认）→ 从历史恢复
       await page.evaluate(`${card("ui-demo")}.querySelector("button.danger").click()`);
       await waitFor(async () => (await text("#skill-list")).includes("已删除：ui-demo") &&

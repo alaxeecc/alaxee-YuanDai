@@ -4,9 +4,9 @@
 Markdown 说明），可以附带 scripts/、references/、assets/、evals/ 等文件。为 Claude、Codex 等
 写的技能大多可以直接放进来用。
 
-渐进加载：平时只把每个技能的名字和一句话描述放进系统提示；任务相关时，模型调用
-load_skill 读完整说明，需要时再用 read_skill_file 读附带文件。装很多技能也不会占满上下文。
-用户也可以在消息开头写 /技能名 直接指定用哪个技能。
+渐进加载：平时只把每个技能的名字和一句话描述放进系统提示；遇到相关的任务，由她自己判断
+该用哪个（可以几个一起用），调用 load_skill 读完整说明，需要时再用 read_skill_file 读附带文件。
+装很多技能也不会占满上下文。不需要用户指定用哪个技能（用户决定：选技能是她的事）。
 
 技能从这几个地方读（同名时前面的优先，后面的被盖住并在界面上提示）：
 - data/skills/：你在界面上装的、你自己放进去的、远黛自己写的（不提交到 git）；
@@ -85,11 +85,6 @@ class Skill:
         return str(md.get("yuandai-model", "") or "").strip().lower()
 
     @property
-    def model_invocable(self) -> bool:
-        """disable-model-invocation: true 的技能不放进目录，只能由用户用 /技能名 指定。"""
-        return not _truthy(self.meta.get("disable-model-invocation"))
-
-    @property
     def read_only(self) -> bool:
         return self.source in READ_ONLY_SOURCES
 
@@ -143,13 +138,9 @@ class Skill:
                 "compatibility": str(self.meta.get("compatibility") or ""),
                 "allowed_tools": tools, "maps_to": sorted({_TOOL_MAP[t.split("(")[0].lower()] for t in tools
                                                            if t.split("(")[0].lower() in _TOOL_MAP}),
-                "needs_shell": self.needs_shell(), "model": self.model, "model_invocable": self.model_invocable,
+                "needs_shell": self.needs_shell(), "model": self.model,
                 "criteria": self.criteria(), "has_evals": self.evals_file() is not None,
                 "files": len(self.files(1000))}
-
-
-def _truthy(v) -> bool:
-    return v is True or (isinstance(v, str) and v.strip().lower() in ("true", "yes", "1"))
 
 
 SKIP_DIRS = {"node_modules", "__pycache__"}
@@ -313,22 +304,14 @@ class SkillLibrary:
         return [s for s in self.skills.values() if s.status == ENABLED]
 
     def catalog(self) -> list[Skill]:
-        """放进系统提示目录里的：启用的、允许模型自己决定使用的。"""
-        return [s for s in self.enabled() if s.model_invocable]
+        """放进系统提示目录里的：所有启用的。
+
+        其他工具的 disable-model-invocation: true（“只能用户用 /命令 调用”）这里不采用：远黛没有手动指定，
+        选不选技能由她自己判断；不想让她用的技能，在 Skills 页停用。"""
+        return self.enabled()
 
     def get(self, name: str) -> Skill | None:
         return self.skills.get(name)
-
-    # ---------- 用户指定：/技能名 ----------
-    def explicit(self, text: str) -> tuple[Skill | None, str]:
-        """消息开头是 /技能名：返回 (技能, 去掉指令后的话)；不是或技能不可用返回 (None, 原文)。"""
-        m = re.match(r"^\s*/([a-z0-9][a-z0-9-]{0,63})(?:\s+|$)(.*)$", text or "", re.S)
-        if not m:
-            return None, text
-        s = self.get(m.group(1))
-        if s is None or s.status != ENABLED:
-            return None, text
-        return s, m.group(2).strip()
 
     # ---------- 历史版本（只对 data/skills 里的） ----------
     def archive(self, name: str, reason: str) -> dict | None:
@@ -481,8 +464,9 @@ def skills_prompt(skills: list[Skill]) -> str:
     if not skills:
         return ""
     lines = ["## 可用技能",
-             "以下是已安装的技能（某类任务的具体做法）。当用户的任务和某个技能相关时，先调用 load_skill 读取完整说明，"
-             "再按说明去做；不相关就不要加载。用户在消息开头写 /技能名 时，就是指定要用那个技能（说明会直接附在消息里）。"]
+             "以下是已安装的技能（某类事情的具体做法和资料）。每次接到任务，先对照这个列表想一想有没有相关的："
+             "有就先调用 load_skill 读完整说明再动手（可以几个一起用）；说明和眼前的情况不完全一样时，按实际情况灵活调整；"
+             "都不相关就不要加载。用户不会告诉你该用哪个技能，要你自己判断。"]
     lines += [f"- {s.name}：{s.description}" for s in skills]
     return "\n".join(lines)
 

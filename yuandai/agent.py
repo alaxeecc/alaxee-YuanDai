@@ -21,7 +21,7 @@ from .models import LLM, chat_with, explain_error, to_wire_message
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
-from .skills import SKILL_TAG, loaded_skill_names, skill_content
+from .skills import SKILL_TAG, loaded_skill_names
 from .tasks import (ANSWERED, COMPLETED, FAILED, PARTIAL, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TIMED_OUT, TaskRun,
                     TaskStore, new_task_id)
 from .tools import ToolRegistry
@@ -362,14 +362,8 @@ class Agent:
 
         # 会话上下文：只保留最近 N 轮，避免上下文无限膨胀
         context = plain_context(self._history[-12:])
-        # 消息开头写了 /技能名：用户指定用这个技能，完整说明直接附在这条消息里（不用等她自己决定加载）
-        picked, rest = self._library().explicit(user_input) if self._library() is not None else (None, user_input)
-        content = user_input
-        if picked is not None:
-            content = (f"{rest or '（请按这个技能来做）'}\n\n（用户指定使用技能 {picked.name}，完整说明如下）\n"
-                       + skill_content(picked, allow_shell=self.settings.allow_shell))
         messages = [{"role": "system", "content": self.system_prompt(voice=voice, query=user_input)}] + context + [
-            {"role": "user", "content": content}
+            {"role": "user", "content": user_input}
         ]
 
         run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
@@ -380,8 +374,6 @@ class Agent:
                   memories=[m.id for m in related], context_turns=len(context) // 2)
         run.checkpoint(messages)
         emit(StepRecord("task", {"task_id": run.task_id, "resumed": False}))
-        if picked is not None:
-            self._skill_loaded(run, emit, picked, how="user")
         return self._run(run, messages, user_input, emit, should_stop or (lambda: False))
 
     def resume(
@@ -524,7 +516,7 @@ class Agent:
         if name == "load_skill" and tool_result.startswith(SKILL_TAG) and self._library() is not None:
             skill = self._library().get(str(args.get("name", "")))
             if skill is not None:
-                self._skill_loaded(run, emit, skill, how="model")
+                self._skill_loaded(run, emit, skill)
         if name == PLAN_TOOL and self.planning and not tool_result.startswith("错误"):
             plan = self._plan.to_dict()
             run.event("plan.updated", **plan)
@@ -543,10 +535,10 @@ class Agent:
         ext = self.extensions
         return getattr(ext, "skills", None) if ext is not None else None
 
-    def _skill_loaded(self, run: TaskRun, emit, skill, how: str) -> None:
+    def _skill_loaded(self, run: TaskRun, emit, skill) -> None:
         """记下用了哪个技能的哪个版本；技能要求用复杂任务的模型时换过去。"""
         run.event("skill.loaded", name=skill.name, version=skill.version, fingerprint=skill.fingerprint(),
-                  source=skill.source, how=how)
+                  source=skill.source)
         if skill.model == "strong":
             self._escalate(run, emit, f"技能 {skill.name} 要用复杂任务的模型")
 

@@ -18,7 +18,7 @@ python tests/e2e/fake_model.py <端口>
   - 主动找你说话的提示（“（这条不是用户发的…”）→ 带【动作：挥手】的一句
   - “撒个娇” → 系统提示里有配动作的说明时，回答开头带【动作：凑近】
   - 其他 → 回复“收到：<原话>”
-  - 评估 Skill：用了 ui-demo 这个 Skill（消息里有它的说明）→ 回答“按演示做法：…”；
+  - 评估 Skill：“评估演示”且技能目录里有 ui-demo → 她自己调用 load_skill 读它，读到后回答“按演示做法：…”；
     评分员 → 回答里有“演示做法”判为做到了（所以“用 Skill”通过、“不用”不通过）
   - 模型名为 bad-key-model 时一律返回 401（模拟 Key 不对）
 - POST /v1/embeddings：假向量，同一组里的词（猫/小家伙/团子……）方向相同，用来测“按意思找记忆”
@@ -112,7 +112,9 @@ class Handler(BaseHTTPRequestHandler):
             msg = {"role": "assistant", "content": json.dumps({"results": [
                 {"text": "回答里用了演示做法", "passed": ok, "evidence": "看到了“演示做法”" if ok else "回答里没有演示做法"}],
                 "summary": "ok"}, ensure_ascii=False)}
-        elif last["role"] == "user" and '<skill_content name="ui-demo">' in text:
+        elif last["role"] == "user" and "评估演示" in text and "- ui-demo：" in msgs[0]["content"]:
+            msg = self._call("load_skill", {"name": "ui-demo"})
+        elif last["role"] == "tool" and '<skill_content name="ui-demo">' in text:
             msg = {"role": "assistant", "content": "按演示做法：先打招呼，再回答。"}
         elif text.startswith("记住：") and last["role"] == "user":
             msg = self._call("remember", {"content": "用户" + text[3:].lstrip("我"), "kind": "fact",
