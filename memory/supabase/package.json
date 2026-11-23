@@ -1,0 +1,12 @@
+{
+  "name": "@alaxee/pi-cloud-v1-test",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "PI 云端 v1 迁移的本地测试：全新临时 PostgreSQL 17 + 模拟 Supabase 的 auth/角色，不连云端",
+  "scripts": { "test": "node test.mjs" },
+  "devDependencies": {
+    "@embedded-postgres/linux-x64": "17.11.0-beta.19",
+    "pg": "8.23.1"
+  }
+}
