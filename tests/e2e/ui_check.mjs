@@ -589,6 +589,61 @@ async function run(viewport, label, full) {
       expect(!(await visible("#r-strong-detail")), "取消后模型框还在");
     });
 
+    await step("设置：云端记忆 → 拒收 Secret key、注册、点确认链接自动登录、原有记忆搬上云端", async () => {
+      await nav("settings");
+      await waitFor(async () => (await text("#pi-status")).length > 0, 8000, "云端记忆状态没出来");
+      expect((await text("#pi-status")).includes("还没有开启"), "初始状态不对：" + (await text("#pi-status")));
+      expect(await visible("#pi-key") && !(await visible("#pi-login")) && !(await visible("#pi-online")), "没填 Key 时只该显示第一步");
+      expect(await visible("#pi-key-how ol"), "第一步的说明应该默认展开");
+      await page.type("#pi-key", "sb_secret_abcdef");
+      await page.click("#pi-save");
+      await waitFor(async () => (await text("#pi-save-result")).includes("Secret key"), 8000, "Secret key 没有被拒收：" + (await text("#pi-save-result")));
+      if (!process.env.PI_SHIM) return;
+      const shim = JSON.parse(process.env.PI_SHIM);
+      const shimUrl = `http://127.0.0.1:${shim.port}`;
+      await page.$eval("#pi-key", (e) => { e.value = ""; });
+      await page.type("#pi-key", shim.key);
+      await page.$eval("#pi-url", (e) => { e.closest("details").open = true; e.value = ""; });
+      await page.type("#pi-url", shimUrl);
+      await page.click("#pi-save");
+      await waitFor(async () => await visible("#pi-login"), 8000, "保存 Key 后没出现登录：" + (await text("#pi-save-result")));
+      expect((await text("#pi-key-hint")).includes("已保存"), "没显示 Key 已保存");
+      await page.type("#pi-email", "me@example.com");
+      await page.type("#pi-password", "secret123");
+      await page.click("#pi-signin");
+      await waitFor(async () => (await text("#pi-login-result")).includes("邮箱或密码不对"), 8000, "没注册时登录的提示不对：" + (await text("#pi-login-result")));
+      await page.click("#pi-signup");
+      await waitFor(async () => (await text("#pi-login-result")).includes("确认邮件已发出"), 8000, "注册后的提示不对：" + (await text("#pi-login-result")));
+      await page.click("#pi-signin");
+      await waitFor(async () => (await text("#pi-login-result")).includes("还没确认"), 8000, "没确认邮箱时的提示不对：" + (await text("#pi-login-result")));
+      // 模拟点了邮件里的链接：Supabase 确认后跳到 /pi/confirmed#access_token=…，这个页面自动登录
+      await fetch(shimUrl + "/_test/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "me@example.com" }) });
+      const tok = await (await fetch(shimUrl + "/auth/v1/token?grant_type=password", { method: "POST",
+        headers: { "Content-Type": "application/json", apikey: shim.key }, body: JSON.stringify({ email: "me@example.com", password: "secret123" }) })).json();
+      await page.goto(`${BASE}/pi/confirmed#access_token=${tok.access_token}&refresh_token=${tok.refresh_token}&expires_in=3600&type=signup`, { waitUntil: "networkidle0" });
+      await waitFor(async () => (await text("#msg")).includes("已经登录好了"), 10000, "确认页没有自动登录：" + (await text("#msg")));
+      expect(!(await page.evaluate(() => location.hash)), "登录凭证还留在地址栏里");
+      await page.goto(BASE, { waitUntil: "networkidle0" });
+      await nav("settings");
+      await waitFor(async () => (await text("#pi-status")).includes("已登录"), 8000, "设置页没显示已登录：" + (await text("#pi-status")));
+      expect(await visible("#pi-online") && !(await visible("#pi-login")) && !(await visible("#pi-setup")), "登录后该只显示同步/退出");
+      await page.click("#pi-sync");
+      await waitFor(async () => (await text("#pi-status")).includes("全部已同步"), 10000, "同步后状态不对：" + (await text("#pi-status")));
+      expect((await text("#pi-status")).includes("搬上去"), "没说原有记忆搬上去了：" + (await text("#pi-status")));
+      // 记忆页：原有的记忆还在；新记的发到云端
+      await nav("memory");
+      await page.type("#memory-content", "自检：云端记忆");
+      await page.click("#memory-form button[type=submit]");
+      await waitFor(async () => (await page.$$eval(".memory .m-content", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("自检：云端记忆")), 8000, "新记忆没显示");
+      await nav("settings");
+      await page.click("#pi-sync");
+      await waitFor(async () => (await text("#pi-status")).includes("全部已同步"), 10000, "新记忆没同步：" + (await text("#pi-status")));
+      const cloud = await (await fetch(shimUrl + "/rest/v1/rpc/pi_memory_list", { method: "POST",
+        headers: { "Content-Type": "application/json", apikey: shim.key, Authorization: "Bearer " + tok.access_token }, body: "{}" })).json();
+      expect((cloud.memories || []).some((m) => m.content === "自检：云端记忆"), "云端没有这条记忆：" + JSON.stringify(cloud).slice(0, 200));
+      expect((cloud.memories || []).length >= 2, "原有的记忆没有搬上云端：" + (cloud.memories || []).length);
+    });
+
     await step("更新检测：文件变了才提示，点重启后恢复", async () => {
       fs.appendFileSync(path.join(APP_DIR, "yuandai", "webui", "style.css"), "\n/* ui-check */\n");
       await page.reload({ waitUntil: "networkidle0" });

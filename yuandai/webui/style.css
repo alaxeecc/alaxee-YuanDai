@@ -350,3 +350,13 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .route select[id$="-list"] { margin-top: 6px; }
 .hint.neg { color: var(--danger); }
 .model-note { color: var(--muted, #7a7a7a); }
+
+/* 云端记忆 */
+.pi-status { margin: 4px 0 10px; }
+.pi-status.ok { color: var(--ok, #2a7a3b); }
+.pi-status.warn { color: var(--warn, #9a6a00); }
+.pi-status.neg { color: var(--neg, #b33); }
+.pi-how { margin: 6px 0 10px; }
+.pi-how summary { cursor: pointer; }
+.pi-how ol { margin: 6px 0 0 1.2em; padding: 0; line-height: 1.8; }
+#pi-rejected { white-space: pre-line; margin-top: 8px; }

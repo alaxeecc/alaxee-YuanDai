@@ -11,6 +11,12 @@
   cd memory/supabase && npm ci --ignore-scripts && node test.mjs
   ```
 
+- 给远黛测试用的假 Supabase：`node shim.mjs`（真实迁移 SQL + 模仿 Auth / Data API，只监听 127.0.0.1），
+  `tests/test_pi_cloud.py` 和网页自检会自动启动它。
+- 2026-11-23 在云端以临时用户（事务回滚）冒烟测试全部接口 9 项通过；Auth 的 Site URL 改为
+  `http://127.0.0.1:8765/pi/confirmed`、Redirect URLs 加了 `http://127.0.0.1:8765/**` 和 `http://localhost:8765/**`（确认邮件跳回远黛）。
+- 未验证：远黛经网络调用真实云端；Supabase 健康检查显示 REST（Data API）不健康、暴露 schema 为空，可能要在网页上打开 Data API。
+
 ## 规则（数据库里强制，不靠调用方自觉）
 
 | 规则 | 怎么保证 |

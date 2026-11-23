@@ -3,40 +3,9 @@
 //
 //   cd memory/supabase && npm ci --ignore-scripts && node test.mjs
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import crypto from 'node:crypto';
-import {spawn, spawnSync} from 'node:child_process';
-import {createRequire} from 'node:module';
-import {fileURLToPath} from 'node:url';
-import pg from 'pg';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const pkgRoot = path.resolve(path.dirname(createRequire(import.meta.url).resolve('@embedded-postgres/linux-x64')), '..');
-const native = path.join(pkgRoot, 'native');
-for (const {source, target} of JSON.parse(fs.readFileSync(path.join(native, 'pg-symlinks.json'), 'utf8'))) {
-  const dest = path.join(pkgRoot, target);
-  if (!fs.existsSync(dest)) fs.symlinkSync(path.relative(path.dirname(dest), path.join(pkgRoot, source)), dest);
-}
-const MIGRATIONS = fs.readdirSync(path.join(here, 'migrations')).filter((f) => f.endsWith('.sql')).sort()
-  .map((f) => fs.readFileSync(path.join(here, 'migrations', f), 'utf8'));
-
-const STUB = `
-CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;
-CREATE SCHEMA auth;
-CREATE TABLE auth.users (id uuid PRIMARY KEY, email text);
-CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
-  SELECT COALESCE(NULLIF(current_setting('request.jwt.claim.sub', true), ''),
-                  (NULLIF(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'))::uuid $$;
-GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION auth.uid() TO PUBLIC;
-GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
--- 和 Supabase 一样：public 里新建的函数、表默认授权给三个 API 角色
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
-`;
-
+const {startDatabase} = await import('./pg.mjs');
 const A = crypto.randomUUID(), B = crypto.randomUUID();
 let passed = 0, failed = 0;
 async function test(name, fn) {
@@ -44,26 +13,10 @@ async function test(name, fn) {
   catch (e) { failed++; console.log('✗', name, '—', e.message); }
 }
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-cloud-'));
-const data = path.join(dir, 'data'), sock = path.join(dir, 'sock');
-fs.mkdirSync(sock);
-const env = {PATH: path.join(native, 'bin') + ':/usr/bin:/bin', LD_LIBRARY_PATH: path.join(native, 'lib'), LANG: 'C', LC_ALL: 'C', TZ: 'UTC'};
-const init = spawnSync(path.join(native, 'bin', 'initdb'), ['-D', data, '-U', 'postgres', '--auth=trust', '--encoding=UTF8', '--locale=C', '--no-instructions'], {env, encoding: 'utf8'});
-assert.equal(init.status, 0, init.stderr);
-const server = spawn(path.join(native, 'bin', 'postgres'), ['-D', data, '-k', sock, '-c', 'listen_addresses=', '-c', 'fsync=off'], {env, stdio: ['ignore', 'pipe', 'pipe']});
-await new Promise((resolve, reject) => {
-  let log = '';
-  const t = setTimeout(() => reject(new Error('postgres 没有启动：' + log)), 20000);
-  const on = (b) => { log += b; if (log.includes('ready to accept connections')) { clearTimeout(t); resolve(); } };
-  server.stdout.on('data', on); server.stderr.on('data', on);
-});
-
-const db = new pg.Client({host: sock, user: 'postgres', database: 'postgres'});
-await db.connect();
+const pgdb = await startDatabase();
+const db = pgdb.db;
 try {
-  await db.query(STUB);
   await db.query(`INSERT INTO auth.users VALUES ('${A}', 'a@example.com'), ('${B}', 'b@example.com')`);
-  for (const sql of MIGRATIONS) await db.query(sql);
 
   // 以某个身份调用（和 PostgREST 一样：SET ROLE + request.jwt.claims，一次一个事务）
   async function as(role, sub, sql, params = []) {
@@ -193,10 +146,7 @@ try {
     assert.deepEqual(await call(A, 'pi_stats'), {memories: 4, active: 3, tasks: 2, events: 4});
   });
 } finally {
-  await db.end();
-  server.kill('SIGTERM');
-  await new Promise((r) => server.once('exit', r));
-  fs.rmSync(dir, {recursive: true, force: true});
+  await pgdb.stop();
 }
 console.log(`\n${passed} 项通过，${failed} 项失败`);
 process.exit(failed ? 1 : 0);

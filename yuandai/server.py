@@ -36,6 +36,7 @@ from . import config as cfg
 from . import evals
 from . import improve as imp
 from . import life
+from . import pi_cloud as pc
 from . import routing
 from . import voice as vc
 from . import share as sh
@@ -156,7 +157,8 @@ class AppState:
         self.busy = False
         self.stop_event = threading.Event()
         self.agent: Agent | None = None
-        self.memory: FileMemoryService | None = None
+        self.memory: FileMemoryService | pc.CloudMemoryService | None = None
+        self.pi: pc.PIManager | None = None          # 云端记忆（pi_cloud.py）
         self.keeper: MemoryKeeper | None = None
         self.keeper_delay = 20.0                 # 对话停下来多少秒后自动整理记忆（测试时调短）
         self.extensions: Extensions | None = None
@@ -196,8 +198,20 @@ class AppState:
         if migrate_legacy_custom(local):   # 旧版的单个“自定义接口”转成列表里的一项，Key 不变
             cfg.write_local_settings(local, self.local_path)
         settings = self.load()
-        if self.memory is None or self.memory.path != settings.memory_file:
-            self.memory = FileMemoryService(settings.memory_file)
+        # 云端记忆：登录过一次（本机记忆已经搬上云端）以后，记忆一律走云端；没登录时改动先存在本机待发送
+        pi_root = settings.data_dir / "pi"
+        if self.pi is None or self.pi.root != pi_root:
+            if self.pi:
+                self.pi.stop()
+            pi_local = local.get("pi") if isinstance(local.get("pi"), dict) else {}
+            self.pi = pc.PIManager(settings.data_dir, str(pi_local.get("url") or ""),
+                                   self.env_values().get(pc.KEY_ENV, ""))
+        cloud = self.pi.migrated
+        memory_path = pi_root / "cache.jsonl" if cloud else settings.memory_file
+        if self.memory is None or self.memory.path != memory_path:
+            self.memory = pc.CloudMemoryService(pi_root) if cloud else FileMemoryService(settings.memory_file)
+            if cloud:
+                self.pi.attach(self.memory, lambda: self.tasks)
             if self.keeper:
                 self.keeper.cancel()
             self.keeper = MemoryKeeper(
@@ -526,6 +540,22 @@ class OrganizeIn(BaseModel):
     include_old: bool = False
 
 
+class PIConfigIn(BaseModel):
+    url: str = ""
+    key: str = ""
+
+
+class PILoginIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class PISessionIn(BaseModel):
+    access_token: str = Field(min_length=10, max_length=8000)
+    refresh_token: str = Field(min_length=4, max_length=2000)
+    expires_in: float = 3600
+
+
 # ---------------------------------------------------------------- 工具函数
 
 def _key_env_for(provider_id: str, customs: list[dict] | None = None) -> str:
@@ -663,6 +693,33 @@ class VoicePatchIn(BaseModel):
 
 class VoicePreviewIn(BaseModel):
     text: str = "你好，我是远黛。这是现在选的声音。"
+
+
+PI_CONFIRMED_PAGE = """<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>远黛 · 云端记忆</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font:16px/1.7 system-ui,sans-serif;max-width:560px;margin:15vh auto;padding:0 20px;color:#333}
+h1{font-size:22px}.err{color:#b33}</style></head><body><h1>邮箱已确认</h1><p id="msg">正在登录……</p>
+<script>
+(async () => {
+  const msg = document.getElementById("msg");
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (p.get("error_description")) { msg.className = "err"; msg.textContent = "确认没有成功：" + p.get("error_description") +
+    "。回到远黛的“设置 → 云端记忆”，点“注册新账号”重新发一封确认邮件。"; return; }
+  if (!p.get("access_token")) { msg.textContent = "回到远黛的“设置 → 云端记忆”，填上邮箱和密码，点“登录”。"; return; }
+  history.replaceState(null, "", location.pathname);   // 凭证不留在地址栏
+  try {
+    const r = await fetch("/api/pi/session", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({access_token: p.get("access_token"), refresh_token: p.get("refresh_token"),
+                            expires_in: Number(p.get("expires_in") || 3600)})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || r.status);
+    msg.textContent = "已经登录好了（" + (d.email || "") + "）。可以关掉这个页面，回到远黛。";
+  } catch (e) {
+    msg.className = "err";
+    msg.textContent = "自动登录没成功（" + e.message + "）。回到远黛的“设置 → 云端记忆”，填上邮箱和密码，点“登录”。";
+  }
+})();
+</script></body></html>"""
 
 
 def create_app(state: AppState | None = None, allow_any_host: bool = False,
@@ -1615,7 +1672,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.get("/api/memories")
     def memories():
         return {"memories": [_memory_dict(m) for m in reversed(st.memory.list_all())],
-                "keeper": st.keeper.status()}
+                "keeper": st.keeper.status(), "cloud": st.pi.migrated}
 
     @app.post("/api/memory/auto")
     def memory_auto(body: MemoryAutoIn):
@@ -1705,6 +1762,84 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if not st.agent.restore(memory_id):
             raise HTTPException(404, "找不到这条记忆")
         return {"ok": True}
+
+    # ---------- 云端记忆（PI） ----------
+
+    def _pi_status() -> dict:
+        return st.pi.status(_mask)
+
+    def _pi_call(fn, *args):
+        try:
+            return fn(*args)
+        except pc.PIError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.get("/api/pi")
+    def pi_status():
+        return _pi_status()
+
+    @app.post("/api/pi/config")
+    def pi_config(body: PIConfigIn):
+        """保存云端项目地址和 Publishable key（Key 存进 .env；Secret key 拒收）。"""
+        _pi_call(st.pi.configure, body.url, body.key)
+        if body.key.strip():
+            cfg.write_env_value(st.env_path, pc.KEY_ENV, st.pi.key)
+        local = cfg.read_local_settings(st.local_path)
+        local["pi"] = {"url": st.pi.url} if st.pi.url != pc.DEFAULT_URL else {}
+        cfg.write_local_settings(local, st.local_path)
+        return _pi_status()
+
+    @app.post("/api/pi/signup")
+    def pi_signup(body: PILoginIn, request: Request):
+        host = request.headers.get("host") or ""
+        redirect = f"http://{host}/pi/confirmed" if _host_name(host) in LOCAL_HOSTS else ""
+        r = _pi_call(st.pi.sign_up, body.email, body.password, redirect)
+        if not r["confirm"]:
+            return _pi_signed_in()
+        return {**_pi_status(), "confirm": True}
+
+    def _pi_signed_in() -> dict:
+        """登录成功以后：第一次就把本机原有的记忆搬上云端，之后记忆一律走云端。"""
+        migration = None
+        if not st.pi.migrated:
+            if st.busy:
+                st.pi.sign_out()
+                raise HTTPException(409, "远黛正在回答，等她说完再登录")
+            with st.lock:
+                svc = pc.CloudMemoryService(st.pi.root)
+                migration = svc.migrate_from(st.settings.memory_file)
+                st.reload()     # 换成云端记忆（Agent、自动整理记忆都跟着换）
+        elif st.pi.sync:
+            st.memory.wake.set()
+        return {**_pi_status(), "migrated_now": migration}
+
+    @app.post("/api/pi/login")
+    def pi_login(body: PILoginIn):
+        _pi_call(st.pi.sign_in, body.email, body.password)
+        return _pi_signed_in()
+
+    @app.post("/api/pi/session")
+    def pi_session(body: PISessionIn):
+        """点了确认邮件里的链接后，那个页面把登录凭证交给这里（只在本机）。"""
+        _pi_call(st.pi.adopt_session, body.access_token, body.refresh_token, body.expires_in)
+        return _pi_signed_in()
+
+    @app.post("/api/pi/logout")
+    def pi_logout():
+        st.pi.sign_out()
+        return _pi_status()
+
+    @app.post("/api/pi/sync")
+    def pi_sync():
+        """现在就同步一次（发出待发送的改动和任务过程，再从云端拉回整份记忆）。"""
+        if st.pi.sync is None:
+            raise HTTPException(400, "还没有登录云端记忆")
+        st.pi.sync.cycle(st.pi.client, force_refresh=True)
+        return _pi_status()
+
+    @app.get("/pi/confirmed")
+    def pi_confirmed():
+        return Response(PI_CONFIRMED_PAGE, media_type="text/html; charset=utf-8")
 
     return app
 

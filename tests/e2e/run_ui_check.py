@@ -63,6 +63,18 @@ def make_voice_wav(tmp: Path) -> Path | None:
     return out
 
 
+def start_pi_shim():
+    """memory/supabase/shim.mjs：返回 (进程, '{"port":…,"key":…}')；没装依赖或以 root 运行（PostgreSQL 不允许）时返回 None。"""
+    shim_dir = ROOT / "memory" / "supabase"
+    if not (shim_dir / "node_modules" / "pg").exists() or (hasattr(os, "geteuid") and os.geteuid() == 0):
+        print("（没装 memory/supabase 的依赖，云端记忆只检查界面；装法：cd memory/supabase && npm ci --ignore-scripts）")
+        return None
+    p = subprocess.Popen(["node", "shim.mjs"], cwd=shim_dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                         env={k: v for k, v in os.environ.items() if not k.startswith("PG")})
+    line = p.stdout.readline().strip()
+    return (p, line) if line.startswith("{") else None
+
+
 def main() -> int:
     venv_py = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not venv_py.exists():
@@ -100,6 +112,9 @@ def main() -> int:
             print("远黛或假模型服务没有启动，日志：", tmp / "yuandai.log")
             return 1
         voice_wav = make_voice_wav(tmp)
+        shim = start_pi_shim()     # 假 Supabase（真实的云端记忆 SQL）；没装依赖就只检查界面的前几步
+        if shim:
+            procs.append(shim[0])
         node_env = {**os.environ,
                     "VOICE_WAV": str(voice_wav or ""),
                     "BASE": f"http://127.0.0.1:{ui_port}",
@@ -107,12 +122,16 @@ def main() -> int:
                     "APP_DIR": str(app),
                     "PY": str(venv_py),
                     "DEMO_MCP": str(ROOT / "tests" / "fixtures" / "mcp_demo_server.py"),
-                    "SHOTS": str(tmp / "shots")}
+                    "SHOTS": str(tmp / "shots"),
+                    "PI_SHIM": shim[1] if shim else ""}
         code = subprocess.call(["node", str(HERE / "ui_check.mjs")], env=node_env, cwd=HERE)
         print(f"截图：{tmp / 'shots'}    远黛日志：{tmp / 'yuandai.log'}")
         return code
     finally:
         for p in procs:
+            if p.stdin:                       # 假 Supabase：关掉 stdin 它就退出并删掉临时数据库
+                p.stdin.close()
+                continue
             if os.name != "nt":
                 try:
                     os.killpg(p.pid, 15)      # launch.py 和它启动的远黛一起结束

@@ -72,7 +72,7 @@ function showView(name) {
   if (name === "memory") { loadMemories(); loadMeaning(); }
   if (name === "ext") loadExtensions(true);
   if (name === "tasks") { loadTasks(); loadEvals(); loadImprove(); }
-  if (name === "settings") { loadVoice(); loadRouting(); }
+  if (name === "settings") { loadVoice(); loadRouting(); loadPI(); }
   if (name === "chat") $("#input").focus();
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
@@ -1726,3 +1726,87 @@ $("#voice-install-btn").addEventListener("click", async () => {
     toast("连接远黛失败：" + e.message, true);
   }
 })();
+
+// ================================================================ 云端记忆（PI）
+let piInfo = null, piReq = 0;
+function piResult(id, text, cls) { const r = $(id); r.textContent = text; r.className = "test-result " + (cls || ""); }
+function piAgo(t) {
+  if (!t) return "";
+  const s = Math.max(0, Math.round(Date.now() / 1000 - t));
+  return s < 60 ? "刚刚" : s < 3600 ? `${Math.round(s / 60)} 分钟前` : new Date(t * 1000).toLocaleString();
+}
+function renderPI(d) {
+  piInfo = d;
+  const status = $("#pi-status");
+  let text, cls;
+  if (d.signed_in) {
+    const waiting = d.pending + d.tasks_unsent;
+    text = `已登录 ${d.email || ""}。` + (d.last_error ? `同步没成功：${d.last_error}` :
+      d.syncing ? "正在同步…" : waiting ? `还有 ${d.pending} 条记忆改动、${d.tasks_unsent} 个任务等着发到云端。` :
+      `全部已同步${d.last_sync ? `（${piAgo(d.last_sync)}）` : ""}。`);
+    cls = d.last_error ? "neg" : "ok";
+  } else if (d.active) {
+    text = `没有登录：新的记忆先存在这台电脑上（${d.pending} 条），登录后自动发到云端。`; cls = "warn";
+  } else if (!d.key_saved) {
+    text = "还没有开启。现在记忆只存在这台电脑上。按下面的步骤开启（大约 3 分钟）。"; cls = "";
+  } else {
+    text = "Key 已保存。下一步：注册或登录。登录后，这台电脑上原有的记忆会搬到云端（原文件留一份只读备份）。"; cls = "";
+  }
+  if (d.migration && d.migration.at && d.signed_in) text += ` 第一次登录时搬上去 ${d.migration.memories} 条原有记忆${d.migration.backup ? `，备份在 data/pi/backup/${d.migration.backup}` : ""}。`;
+  status.textContent = text; status.className = "pi-status " + cls;
+  $("#pi-setup").hidden = d.signed_in;
+  $("#pi-key-how").open = !d.key_saved;
+  $("#pi-key").placeholder = d.key_saved ? "已保存，不改就留空" : "sb_publishable_…";
+  $("#pi-key-hint").textContent = d.key_saved ? `已保存 ${d.key_masked}` : "";
+  if (document.activeElement !== $("#pi-url")) $("#pi-url").value = d.url || d.default_url;
+  $("#pi-login").hidden = d.signed_in || !d.key_saved;
+  $("#pi-online").hidden = !d.signed_in;
+  const rej = $("#pi-rejected");
+  const lines = (d.rejected || []).map((r) => `“${(r.content || r.key || "").slice(0, 40)}”没有存进云端：${r.text}`)
+    .concat((d.task_problems || []).map((p) => `任务 ${p.task_id} 的一条记录没有存进云端：${p.error === "conflict" ? "云端已有内容不同的同一条记录（没有覆盖）" : p.error}`));
+  rej.hidden = !lines.length; rej.textContent = lines.join("\n");
+}
+async function loadPI() {
+  const n = ++piReq;
+  try { const d = await api("/api/pi"); if (n === piReq) renderPI(d); }
+  catch (e) { $("#pi-status").textContent = "读取云端记忆状态失败：" + e.message; }
+}
+async function piDo(btn, resultId, fn) {
+  btn.disabled = true; piResult(resultId, "请稍候…", "");
+  try { await fn(); } catch (e) { piResult(resultId, e.message, "neg"); }
+  finally { btn.disabled = false; }
+}
+$("#pi-save").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-save-result", async () => {
+  const key = $("#pi-key").value.trim();
+  if (!key && !piInfo?.key_saved) throw new Error("先粘贴 Publishable key");
+  ++piReq; renderPI(await api("/api/pi/config", { url: $("#pi-url").value.trim(), key }));
+  $("#pi-key").value = "";
+  piResult("#pi-save-result", "已保存。下一步：在下面注册或登录。", "ok");
+}));
+function piCreds() {
+  const email = $("#pi-email").value.trim(), password = $("#pi-password").value;
+  if (!email || !password) throw new Error("请填写邮箱和密码");
+  return { email, password };
+}
+$("#pi-signin").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-login-result", async () => {
+  const d = await api("/api/pi/login", piCreds());
+  ++piReq; renderPI(d); $("#pi-password").value = "";
+  piResult("#pi-login-result", "", "");
+  toast(d.migrated_now ? `已登录。原有的 ${d.migrated_now.memories} 条记忆正在搬到云端` : "已登录云端记忆");
+  setTimeout(loadPI, 3000);
+}));
+$("#pi-signup").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-login-result", async () => {
+  const d = await api("/api/pi/signup", piCreds());
+  ++piReq; renderPI(d);
+  if (d.confirm) piResult("#pi-login-result", "确认邮件已发出：打开邮箱（也看看垃圾邮件），点邮件里的链接，然后回到这里点“登录”。", "ok");
+  else { piResult("#pi-login-result", "", ""); toast("已注册并登录"); }
+}));
+$("#pi-sync").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-sync-result", async () => {
+  const d = await api("/api/pi/sync", {});
+  ++piReq; renderPI(d);
+  piResult("#pi-sync-result", d.last_error ? "" : "已同步", d.last_error ? "" : "ok");
+}));
+$("#pi-signout").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-sync-result", async () => {
+  ++piReq; renderPI(await api("/api/pi/logout", {}));
+  piResult("#pi-sync-result", "", "");
+}));
