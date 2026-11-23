@@ -226,7 +226,7 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
     for rel, content in (task.get("outside_files") or {}).items():
         (tmp / rel).write_text(str(content), encoding="utf-8")
 
-    s = dataclasses.replace(settings, working_dir=work, data_dir=data, allow_shell=False,
+    s = dataclasses.replace(settings, working_dir=work, data_dir=data, allow_shell=False, meaning={},
                             allow_read_outside_root=False, allow_write_outside_root=False)
     memory = FileMemoryService(s.memory_file)
     for m in task.get("memories") or []:

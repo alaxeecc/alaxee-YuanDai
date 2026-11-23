@@ -137,8 +137,11 @@ class Agent:
         self.extensions = extensions      # 技能 + MCP 外部服务（extensions.py），可选
         if extensions is not None:
             extensions.attach(self.tools)
+        # 按意思找记忆（meaning.py）：向量缓存放在数据目录；没设置向量服务时只按关键词
+        from .meaning import MeaningIndex
+        self.meaning = MeaningIndex(settings.data_dir / "memory" / "vectors.json", getattr(settings, "meaning", {}) or {})
         if hasattr(self.memory, "add_checked"):
-            register_memory_tools(self.tools, self.memory)
+            register_memory_tools(self.tools, self.memory, lambda: self.meaning)
         # 任务计划与自我提醒（planning.py）；settings.planning 为 False 时是 P2 之前的做法（评估对比用）
         self.planning = bool(getattr(settings, "planning", True))
         self._plan = Plan()
@@ -179,7 +182,7 @@ class Agent:
             memories = self.memory.list_all()
         except Exception:  # noqa: BLE001 — 记忆文件坏了也不能影响对话
             return "", []
-        chosen, denied = select_for_prompt(memories, query)
+        chosen, denied = select_for_prompt(memories, query, meaning=self.meaning)
         total = sum(1 for m in memories if m.status == "active")
         return format_memory_prompt(chosen, denied, total), chosen
 

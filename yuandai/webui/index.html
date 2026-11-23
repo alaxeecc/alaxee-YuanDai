@@ -93,6 +93,27 @@
             <button type="button" class="ghost small" id="memory-organize-old" title="把开启这个功能以前的聊天记录也看一遍（已经记着的不会重复记）">整理以前的聊天</button>
           </div>
         </div>
+        <div class="card" id="meaning-card">
+          <h3>按意思找记忆 <span class="hint">记忆多了以后，换个说法也能想起来（例如问“我家那只小家伙”，能找到“养了一只英短猫”）</span></h3>
+          <label class="field">
+            <span>向量服务 <a id="mn-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
+            <select id="mn-provider"></select>
+          </label>
+          <div id="mn-custom" hidden>
+            <label class="field"><span>接口地址</span><input id="mn-url" placeholder="https://…/v1" spellcheck="false"></label>
+            <label class="field"><span>模型名</span><input id="mn-model" placeholder="例如 BAAI/bge-m3" spellcheck="false"></label>
+          </div>
+          <label class="field" id="mn-key-field">
+            <span>API Key</span>
+            <input id="mn-key" type="password" autocomplete="off" spellcheck="false">
+            <small id="mn-key-hint" class="hint"></small>
+          </label>
+          <div class="test-row">
+            <button type="button" id="mn-save" class="primary small">保存</button>
+            <button type="button" id="mn-test" class="ghost small">测试</button>
+            <span id="mn-result" class="test-result"></span>
+          </div>
+        </div>
         <form id="memory-form" class="card memory-form">
           <textarea id="memory-content" rows="2" placeholder="让远黛记住一件事，例如：我喜欢简洁的回答"></textarea>
           <div class="row">

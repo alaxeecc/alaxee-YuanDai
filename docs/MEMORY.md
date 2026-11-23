@@ -1,6 +1,6 @@
 # 远黛的长期记忆（当前实现）与 PI 的对应关系
 
-> 2026-11-22。说明远黛**现在**怎样记住用户的事，以及它和 ALAXEE Personal Intelligence（`memory/`）的规则如何对应、以后如何交给 PI。
+> 2026-11-22，2026-11-17 补“按意思找”（第 4 节）。说明远黛**现在**怎样记住用户的事，以及它和 ALAXEE Personal Intelligence（`memory/`）的规则如何对应、以后如何交给 PI。
 
 ## 1. 用户能感受到的
 
@@ -14,11 +14,12 @@
 | 部分 | 文件 | 说明 |
 |---|---|---|
 | 存储 | `yuandai/memory.py` | `data/memory/facts.jsonl`，原子替换写入，进程内加锁（网页、语音、自动整理可能同时写）。新增字段 `kind`、`evidence`、`via`、`replaces`，旧文件照常读取 |
-| 放进对话 | `memory.select_for_prompt` / `format_memory_prompt` | 放在**系统提示**里（不再拼在用户的话后面）。总字数在 3000 以内时全部放进去，不会因为关键词没对上就“想不起来”；超过时按“和这句话的相关程度 → 喜好习惯/关于你 → 越新越优先”挑。另列最近 8 条“用户否定过的”，提醒别再这样认为、别换个说法再猜 |
-| 对话里记 / 改 | `yuandai/memory_tools.py` | `remember(content, kind, said_by_user, evidence)`、`correct_memory(memory_id, reason, new_content?)`。标为“记账类工具”：只用了它们的回答不触发检查员，不多花模型调用 |
+| 放进对话 | `memory.select_for_prompt` / `format_memory_prompt` | 放在**系统提示**里（不再拼在用户的话后面）。总字数在 3000 以内时全部放进去，不会因为关键词没对上就“想不起来”；超过时按“和这句话的相关程度（关键词 + 意思，见第 4 节）→ 喜好习惯/关于你 → 越新越优先”挑，并告诉模型可以用 `search_memory` 找其他的。另列最近 8 条“用户否定过的”，提醒别再这样认为、别换个说法再猜 |
+| 对话里记 / 改 / 找 | `yuandai/memory_tools.py` | `remember(content, kind, said_by_user, evidence)`、`correct_memory(memory_id, reason, new_content?)`、`search_memory(query)`（在全部记忆里按意思 + 关键词找，否定过的排进前几名时一并列出并写明不再成立）。标为“记账类工具”：只用了它们的回答不触发检查员，不多花模型调用 |
 | 自动整理 | `yuandai/memory_keeper.py` | 来源是对话日志 `chat_history.jsonl`，整理到哪儿记在 `keeper.json`。一次最多 12 轮合成一次模型调用；远黛忙时等；失败（限流、断网、回复看不懂）不前进，至少隔 2 分钟再试。第一次启用从当时开始，以前的聊天要点“整理以前的聊天”；关闭期间的聊天打开后不补整理 |
-| 接口 | `yuandai/server.py` | `GET /api/memories`（多了 `keeper` 状态）、`POST /api/memory/auto`、`POST /api/memories/organize`（`include_old`） |
-| 设置 | `data/settings.local.yaml` 的 `memory.auto` | 默认开 |
+| 按意思找 | `yuandai/meaning.py` | 见第 4 节 |
+| 接口 | `yuandai/server.py` | `GET /api/memories`（多了 `keeper` 状态）、`POST /api/memory/auto`、`POST /api/memories/organize`（`include_old`）、`GET/POST /api/memory/meaning`、`POST /api/memory/meaning/test` |
+| 设置 | `data/settings.local.yaml` 的 `memory.auto`、`meaning` | 自动记住默认开；向量服务默认硅基流动 bge-m3，有 Key 才生效 |
 
 ## 3. 与 PI 规则的对应
 
@@ -32,13 +33,39 @@
 | 不保存凭据（契约 §2.1） | `remember` 拒绝像密码、各种 Key/Token、私钥的内容 |
 | Outbox：没确认就不算送达（契约 §3.2） | 自动整理失败不前进，下次从同一处接着整理 |
 
-## 4. 还没有的（如实说明）
+## 4. 按意思找（2026-11-17）
+
+**为什么**：只按关键词时，问“我家那只小家伙叫什么”，找不到“用户养了一只英短，名叫团子”——一个词都对不上。
+
+**什么时候起作用**：记忆总字数在 3000 以内时全部放进系统提示，本来就不会漏，这时不调用向量服务；超过以后（大约 80 条普通记忆以上）每句话调用一次，用来挑放哪些。`search_memory` 工具任何时候都用它。
+
+**选型**（按 AGENTS.md“技术选型原则”，以效果为准）：
+
+| 方案 | 效果 | 结论 |
+|---|---|---|
+| 硅基流动 `BAAI/bge-m3`（云端，1024 维，单条最长 8192 token） | 多语言、中文检索表现好；硅基流动价格页标为免费 | **默认**。云端优先；和语音识别共用硅基流动的 Key |
+| PI 的本机模型 bge-small-zh int8（512 维，`memory/services/meaning-embedder/`） | 小模型 + 量化，README 自己写了会认错；要装约 300 MB 的 Node 依赖 | 不用作默认（效果明显差、而且是本机计算，不符合云端优先） |
+| OpenAI `text-embedding-3-small`、本机 Ollama `bge-m3`、其他 OpenAI 兼容 `/embeddings` | 取决于模型 | 设置里可选（模型不绑定） |
+
+聊天模型和向量服务**分开设置**：DeepSeek 等很多聊天服务没有 `/embeddings` 接口。
+
+**怎么排**：关键词排名和意思排名用倒数排名融合（RRF，k=60）合成一个排名。关键词对名字、号码这类精确的词更准，向量懂意思，两边互补；不需要按模型调相似度阈值。分数相同的再按“喜好习惯/关于你 → 越新”排。
+
+**出问题时**：向量服务没设置、Key 不对、断网、超时（8 秒）→ 这句话只按关键词，聊天照常；2 分钟内不再试。记忆页“按意思找记忆”卡片显示当前状态和上次的错误。
+
+**缓存**：`data/memory/vectors.json`，按记忆 id 存向量和原文的摘要值；原文改了重算，换了向量服务或模型全部重算（不同模型的向量不能混用）。它只是缓存，删掉没关系；记忆的原文、来源、经过仍只在 `facts.jsonl`（与 PI“摘要不能替代来源”一致）。
+
+**没做的**：“换了说法重提否定过的猜测”仍靠模型看否定列表，没有用向量自动拦——向量常把“喜欢猫”和“不喜欢猫”看得很接近，自动拦会把相反的新说法也拦掉。
+
+**验证**：`tests/test_meaning.py`（假向量服务：用词不同但意思相近能挑到、关键词仍然算数、缓存与重算、出错退回关键词、设置接口、`search_memory`）；网页自检“记忆：按意思找”（测试接口返回假向量）。**未验证**：真实硅基流动 bge-m3 的效果和速度（沙箱连不上外网）。
+
+## 5. 还没有的（如实说明）
 
 - **没有连接 PI 服务**：PI 目前没有在运行的记忆服务（没有真实登录、云端 Memory API、跨设备访问），它的规则以 PostgreSQL 测试夹具的形式存在。远黛的记忆仍是本机 JSONL 文件，只在这台电脑上。
-- **找记忆还是关键词**：记忆不多时全部放进系统提示，不受影响；多到放不下时才靠关键词挑，会漏掉意思相近但用词不同的。可以接 PI 的本机“意思”模型（bge-small-zh，`memory/services/meaning-embedder/`）或模型服务的向量接口。
+- **按意思找需要设置向量服务**：没设置（或出错）时只按关键词，记忆多到放不下时会漏掉意思相近但用词不同的。
 - **自动整理的质量取决于所用模型**：只用假模型测过流程，没有用真实模型评估过记得准不准、会不会乱记（评估集 v3 新增的 `memory-save` 只测“说记住就真的记”）。
 - **没有区分记忆的用途和权限**（PI 的 grant / scope）：所有有效记忆都会给当前所用的模型看。
 
-## 5. 以后交给 PI
+## 6. 以后交给 PI
 
 `MemoryService` 接口（`search / add / add_checked / get / negate / restore / list_all`）是交接点：PI 有了可用的记忆服务后，写一个实现这套接口的客户端替换 `FileMemoryService`，Agent 代码不用改。`facts.jsonl` 每条都有来源、时间、状态和经过，可以按 PI 的格式一次导入（导入方案需要 PI 那边先定 Schema）。

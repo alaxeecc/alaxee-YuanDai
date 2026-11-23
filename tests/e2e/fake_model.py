@@ -17,6 +17,7 @@ python tests/e2e/fake_model.py <端口>
   - “撒个娇” → 系统提示里有配动作的说明时，回答开头带【动作：凑近】
   - 其他 → 回复“收到：<原话>”
   - 模型名为 bad-key-model 时一律返回 401（模拟 Key 不对）
+- POST /v1/embeddings：假向量，同一组里的词（猫/小家伙/团子……）方向相同，用来测“按意思找记忆”
 """
 import json
 import math
@@ -65,6 +66,13 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(out)
             return
         body = json.loads(raw)
+        if self.path.rstrip("/").endswith("/embeddings"):
+            groups = [("猫", "小家伙", "团子", "宠物"), ("例会", "开会", "会议")]
+            inputs = body["input"] if isinstance(body["input"], list) else [body["input"]]
+            data = [{"index": i, "embedding": [0.1] + [float(sum(t.count(w) for w in g)) for g in groups]}
+                    for i, t in enumerate(inputs)]
+            self._send({"data": data, "model": body.get("model")})
+            return
         if body.get("model") == "bad-key-model":  # 模拟 Key 不对
             out = b'{"error": {"message": "Incorrect API key provided"}}'
             self.send_response(401)

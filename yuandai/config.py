@@ -8,6 +8,8 @@ from typing import Any, Mapping
 
 import yaml
 
+from .meaning import resolve as meaning_resolve
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.yaml"
 DEFAULT_ENV_PATH = PROJECT_ROOT / ".env"
@@ -40,6 +42,8 @@ class Settings:
     repair_rounds: int = 1                # 检查发现问题后，让远黛自己修正的次数
     # 任务计划与自我提醒（planning.py）。没有放进设置页：只在评估时关掉，和 P2 之前的做法对比
     planning: bool = True
+    # 按意思找记忆的向量服务（meaning.resolve 的结果：provider/base_url/model/api_key/enabled/problem）；空 = 不用
+    meaning: dict = field(default_factory=dict)
     memory_auto: bool = True              # 对话停下来以后，自动从聊天里整理出要记住的事（多一次模型调用）
 
     @property
@@ -173,4 +177,5 @@ def load_settings(
         verify="off" if str(raw.get("verify", "auto")).lower() in ("off", "false", "0", "no") else "auto",
         repair_rounds=max(0, min(3, int(b.get("repair_rounds", 1)))),
         memory_auto=str((raw.get("memory") or {}).get("auto", True)).lower() not in ("off", "false", "0", "no"),
+        meaning=meaning_resolve(raw.get("meaning"), env),
     )

@@ -486,6 +486,13 @@ class MemoryAutoIn(BaseModel):
     enabled: bool
 
 
+class MeaningIn(BaseModel):
+    provider: str = "siliconflow"
+    base_url: str = ""
+    model: str = ""
+    api_key: str = ""
+
+
 class WorldSettingsIn(BaseModel):
     enabled: bool | None = None
     closeup: bool | None = None
@@ -1551,6 +1558,55 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             st.keeper.cancel()
         st.settings.memory_auto = body.enabled
         return {"ok": True, "keeper": st.keeper.status()}
+
+    def _meaning_info() -> dict:
+        from . import meaning as mn
+        local = cfg.read_local_settings(st.local_path)
+        raw = local.get("meaning") if isinstance(local.get("meaning"), dict) else {}
+        env = st.env_values()
+        r = mn.resolve(raw, env)
+        providers = [{"id": p["id"], "name": p["name"], "needs_key": p["needs_key"], "key_url": p["key_url"],
+                      "key_env": p["key_env"], "model": p["model"],
+                      "key_saved": bool(p["key_env"] and env.get(p["key_env"])),
+                      "key_masked": _mask(env.get(p["key_env"], "")) if p["key_env"] else ""}
+                     for p in mn.PROVIDERS]
+        return {"provider": r["provider"], "base_url": raw.get("base_url", "") if r["provider"] == "custom" else "",
+                "model": raw.get("model", "") if r["provider"] == "custom" else "", "providers": providers,
+                **st.agent.meaning.status()}
+
+    @app.get("/api/memory/meaning")
+    def meaning_info():
+        return _meaning_info()
+
+    @app.post("/api/memory/meaning")
+    def meaning_save(body: MeaningIn):
+        """保存“按意思找记忆”的向量服务。Key 存进 .env（和聊天模型、语音同名的变量共用）。"""
+        from . import meaning as mn
+        pid = body.provider.strip()
+        p = next((x for x in mn.PROVIDERS if x["id"] == pid), None)
+        if p is None:
+            raise HTTPException(400, f"不认识的向量服务：{pid}")
+        entry: dict = {"provider": pid}
+        if pid == "custom":
+            entry["base_url"] = _check_base_url(body.base_url)
+            if not body.model.strip():
+                raise HTTPException(400, "请填写模型名（例如 BAAI/bge-m3）")
+            entry["model"] = body.model.strip()
+        if body.api_key.strip() and p["key_env"]:
+            cfg.write_env_value(st.env_path, p["key_env"], body.api_key.strip())
+        local = cfg.read_local_settings(st.local_path)
+        local["meaning"] = entry
+        cfg.write_local_settings(local, st.local_path)
+        settings = st.load()
+        st.settings.meaning = settings.meaning
+        st.agent.meaning = mn.MeaningIndex(settings.data_dir / "memory" / "vectors.json", settings.meaning)
+        return {"ok": True, "meaning": _meaning_info()}
+
+    @app.post("/api/memory/meaning/test")
+    def meaning_test():
+        if not st.agent.meaning.enabled:
+            return {"ok": False, "error": st.agent.meaning.cfg.get("problem") or "没有开启"}
+        return st.agent.meaning.test()
 
     @app.post("/api/memories/organize")
     def organize_memories(body: OrganizeIn):

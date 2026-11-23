@@ -255,29 +255,64 @@ PROMPT_BUDGET = 3000        # 系统提示里给记忆的字数上限（大约 8
 DENIED_LIMIT = 8            # 最多列出几条“你否定过的”
 
 
-def select_for_prompt(memories: list[Memory], query: str, budget: int = PROMPT_BUDGET) -> tuple[list[Memory], list[Memory]]:
-    """挑出放进系统提示的记忆：(有效的, 你否定过的)。
-
-    记忆不多时全部放进去（不会因为关键词没对上就“想不起来”）；超过字数上限时，
-    按“和这句话的相关程度 → 喜好习惯和关于你的事 → 越新越优先”挑选。
-    否定过的只列最近几条，用来提醒“别再这样认为/别再这样猜”。"""
+def keyword_scores(memories: list[Memory], query: str) -> dict[str, int]:
+    """关键词相关程度：这句话的词（中文二元组、英文整词）在记忆里出现几次。只返回大于 0 的。"""
     words = _tokenize(query)
-    active = [m for m in memories if m.status == ACTIVE]
-
-    def score(m: Memory) -> tuple:
+    out = {}
+    for m in memories:
         text = (m.content + " " + " ".join(m.tags)).lower()
         rel = sum(text.count(w) for w in words)
-        return (rel, 1 if m.kind in ("preference", "fact") else 0, m.created_at)
+        if rel:
+            out[m.id] = rel
+    return out
 
+
+def rank_memories(memories: list[Memory], query: str, meaning=None) -> tuple[list[tuple[Memory, float]], str]:
+    """按和这句话的相关程度排序：[(记忆, 分数)]，以及用的方法（"meaning+keyword" / "keyword"）。
+
+    有向量服务（meaning.MeaningIndex）时，关键词排名和意思排名用 RRF 融合；没有或出错时只按关键词。
+    分数相同的：喜好习惯和关于你的事优先，再越新越优先。"""
+    kw = keyword_scores(memories, query)
+    sims = None
+    if meaning is not None and memories and (query or "").strip():
+        sims = meaning.similarities(query, [(m.id, m.content) for m in memories])
+    if sims:
+        kw_rank = sorted(kw, key=lambda k: kw[k], reverse=True)
+        sem_rank = sorted(sims, key=lambda k: sims[k], reverse=True)
+        from .meaning import rrf
+        scores = rrf(kw_rank, sem_rank)
+        method = "meaning+keyword"
+    else:
+        scores = {k: float(v) for k, v in kw.items()}
+        method = "keyword"
+
+    def key(m: Memory) -> tuple:
+        return (scores.get(m.id, 0.0), 1 if m.kind in ("preference", "fact") else 0, m.created_at)
+
+    ordered = sorted(memories, key=key, reverse=True)
+    return [(m, scores.get(m.id, 0.0)) for m in ordered], method
+
+
+def select_for_prompt(memories: list[Memory], query: str, budget: int = PROMPT_BUDGET,
+                      meaning=None) -> tuple[list[Memory], list[Memory]]:
+    """挑出放进系统提示的记忆：(有效的, 你否定过的)。
+
+    记忆不多时全部放进去（不会因为没对上就“想不起来”，也不用调用向量服务）；超过字数上限时，
+    按“和这句话的相关程度（关键词 + 意思）→ 喜好习惯和关于你的事 → 越新越优先”挑选。
+    否定过的只列最近几条，用来提醒“别再这样认为/别再这样猜”。"""
+    active = [m for m in memories if m.status == ACTIVE]
+    denied = [m for m in memories if m.status == NEGATED][-DENIED_LIMIT:]
+    if sum(len(m.content) + 30 for m in active) <= budget:
+        return sorted(active, key=lambda m: m.created_at), denied
+    ranked, _ = rank_memories(active, query, meaning)
     chosen, used = [], 0
-    for m in sorted(active, key=score, reverse=True):
+    for m, _score in ranked:
         cost = len(m.content) + 30
         if used + cost > budget:
             continue
         chosen.append(m)
         used += cost
     chosen.sort(key=lambda m: m.created_at)
-    denied = [m for m in memories if m.status == NEGATED][-DENIED_LIMIT:]
     return chosen, denied
 
 
@@ -292,7 +327,8 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
         return ""
     out = ["## 你记得的关于用户的事（长期记忆）"]
     if chosen:
-        more = f"（共 {total_active} 条，这里是和当前话题最相关的 {len(chosen)} 条）" if total_active > len(chosen) else ""
+        more = (f"（共 {total_active} 条，这里是和当前话题最相关的 {len(chosen)} 条；"
+                "需要其他的用 search_memory 找）") if total_active > len(chosen) else ""
         out.append("下面是以前记下的，跨对话有效。自然地用上，不用每次都说“根据记忆”。"
                    "标了“远黛猜的”只当参考，不要当成用户说过的话；和用户现在说的矛盾时以现在为准。" + more)
         out += [_memory_line(m) for m in chosen]

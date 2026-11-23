@@ -193,6 +193,8 @@ input:focus, .card textarea:focus { border-color: var(--accent); }
 .test-result { font-size: 13.5px; }
 .test-result.ok { color: var(--ok); }
 .test-result.err { color: var(--danger); }
+.test-result.neg { color: var(--danger); }
+.test-result.warn { color: var(--warn); }
 .advanced { margin-top: 16px; border-top: 1px dashed var(--line); padding-top: 12px; }
 .advanced summary { cursor: pointer; color: var(--muted); font-size: 13.5px; margin-bottom: 12px; }
 input[type=range] { width: 100%; accent-color: var(--accent); }

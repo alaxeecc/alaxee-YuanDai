@@ -188,6 +188,29 @@ async function run(viewport, label, full) {
       expect(!status.includes("没成功"), "整理状态显示出错：" + status);
     });
 
+    await step("记忆：按意思找（向量服务设置和测试）", async () => {
+      await nav("memory");
+      await waitFor(async () => (await page.$$("#mn-provider option")).length >= 4, 8000, "向量服务列表没有加载");
+      const first = await text("#mn-result");
+      expect(first.includes("只按关键词") && first.includes("Key"), "没设置时的提示不对：" + first);
+      expect(await visible("#mn-key-field") && !(await visible("#mn-custom")), "默认（硅基流动）应该显示 Key、不显示接口地址");
+      await page.select("#mn-provider", "off");
+      expect(!(await visible("#mn-key-field")), "选“不用”还显示 Key 输入框");
+      await page.select("#mn-provider", "custom");
+      expect(await visible("#mn-url") && await visible("#mn-model"), "选“其他”后没有出现接口地址和模型名");
+      await page.type("#mn-url", MODEL_BASE);
+      await page.type("#mn-model", "fake-embed");
+      await page.click("#mn-test");
+      await waitFor(async () => (await text("#mn-result")).includes("能用"), 10000, "测试没成功：" + (await text("#mn-result")));
+      expect((await page.$eval("#mn-result", (e) => e.className)).includes("ok"), "测试结果应该是绿色：" + (await text("#mn-result")));
+      await page.$eval("#meaning-card", (e) => e.scrollIntoView());
+      await page.screenshot({ path: path.join(SHOTS, `${viewportName}-按意思找.png`) });
+      await nav("chat"); await nav("memory");
+      await waitFor(async () => (await text("#mn-result")).includes("已开启"), 5000, "重新打开后状态不对：" + (await text("#mn-result")));
+      expect((await page.$eval("#mn-provider", (e) => e.value)) === "custom" && (await page.$eval("#mn-url", (e) => e.value)) === MODEL_BASE,
+        "重新打开后设置没保留");
+    });
+
     await step("设置页有去“Skills / MCP”的入口", async () => {
       await nav("settings");
       expect((await text('.nav[data-view="ext"]')).includes("Skills / MCP"), "导航里没有“Skills / MCP”");

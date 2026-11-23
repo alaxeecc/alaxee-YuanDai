@@ -69,7 +69,7 @@ function renderMarkdown(src) {
 function showView(name) {
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
-  if (name === "memory") loadMemories();
+  if (name === "memory") { loadMemories(); loadMeaning(); }
   if (name === "ext") loadExtensions(true);
   if (name === "tasks") { loadTasks(); loadEvals(); loadImprove(); }
   if (name === "settings") loadVoice();
@@ -768,6 +768,70 @@ async function organizeMemories(includeOld, btn) {
 }
 $("#memory-organize").addEventListener("click", (e) => organizeMemories(false, e.currentTarget));
 $("#memory-organize-old").addEventListener("click", (e) => organizeMemories(true, e.currentTarget));
+// ----- 按意思找记忆（向量服务）
+let meaningInfo = null;
+function setMeaningResult(text, cls) { const r = $("#mn-result"); r.textContent = text; r.className = "test-result " + (cls || ""); }
+function meaningStatusText(m) {
+  if (!m.enabled) return [m.problem ? `现在只按关键词找：${m.problem}` : "现在只按关键词找", "warn"];
+  if (m.error) return [`上次没成功，暂时只按关键词找：${m.error}`, "neg"];
+  return [`已开启${m.cached ? `（已算好 ${m.cached} 条记忆）` : ""}`, "ok"];
+}
+function renderMeaning(keepSelection) {
+  const m = meaningInfo;
+  if (!m) return;
+  const sel = $("#mn-provider");
+  const current = keepSelection ? sel.value : m.provider;
+  sel.innerHTML = "";
+  for (const p of m.providers) { const o = document.createElement("option"); o.value = p.id; o.textContent = p.name; sel.append(o); }
+  sel.value = current || m.provider;
+  if (!keepSelection) { $("#mn-url").value = m.base_url || ""; $("#mn-model").value = m.model || ""; }
+  updateMeaningForm();
+  if (!keepSelection) { const [t, c] = meaningStatusText(m); setMeaningResult(t, c); }
+}
+function updateMeaningForm() {
+  const p = meaningInfo.providers.find((x) => x.id === $("#mn-provider").value) || meaningInfo.providers[0];
+  $("#mn-custom").hidden = p.id !== "custom";
+  const showKey = !!p.key_env && p.id !== "off";
+  $("#mn-key-field").hidden = !showKey;
+  $("#mn-key").value = "";
+  const link = $("#mn-key-link");
+  link.hidden = !p.key_url; if (p.key_url) link.href = p.key_url;
+  const shared = { SILICONFLOW_API_KEY: "语音、聊天模型里填过硅基流动的 Key 也算", OPENAI_API_KEY: "聊天模型里填过 OpenAI 的 Key 也算" }[p.key_env] || "";
+  $("#mn-key").placeholder = p.key_saved ? "已保存，不改就留空" : (p.needs_key ? "粘贴 Key" : "没有就留空");
+  $("#mn-key-hint").textContent = p.key_saved ? `已保存 ${p.key_masked}（${shared || "不改就留空"}）` : (shared ? `还没有 Key。${shared}` : "");
+}
+async function loadMeaning() {
+  try { meaningInfo = await api("/api/memory/meaning"); renderMeaning(false); }
+  catch (e) { setMeaningResult("读取设置失败：" + e.message, "neg"); }
+}
+async function saveMeaning() {
+  const r = await api("/api/memory/meaning", { provider: $("#mn-provider").value, base_url: $("#mn-url").value.trim(),
+    model: $("#mn-model").value.trim(), api_key: $("#mn-key").value.trim() });
+  meaningInfo = r.meaning; renderMeaning(false);
+  return r.meaning;
+}
+$("#mn-provider").addEventListener("change", () => updateMeaningForm());
+$("#mn-save").addEventListener("click", async () => {
+  try {
+    const m = await saveMeaning();
+    if (m.enabled) setMeaningResult("已保存。可以点“测试”看看效果。", "ok");
+    else setMeaningResult("已保存。" + (m.provider === "off" ? "现在只按关键词找。" : "还差一步：" + m.problem), "warn");
+  } catch (e) { setMeaningResult(e.message, "neg"); }
+});
+$("#mn-test").addEventListener("click", async () => {
+  const btn = $("#mn-test");
+  btn.disabled = true; setMeaningResult("正在测试…", "");
+  try {
+    const m = await saveMeaning();
+    if (!m.enabled) { setMeaningResult("还不能测试：" + m.problem, "warn"); return; }
+    const r = await api("/api/memory/meaning/test", {});
+    if (!r.ok) { setMeaningResult("测试没成功：" + r.error, "neg"); return; }
+    const [a, b] = r.pairs;
+    setMeaningResult(`能用（${r.ms} 毫秒）。“${r.query}”和“${a.text}”相近度 ${a.score}，和“${b.text}”只有 ${b.score}——意思相近的分数更高。`, a.score > b.score ? "ok" : "warn");
+  } catch (e) { setMeaningResult(e.message, "neg"); }
+  finally { btn.disabled = false; }
+});
+
 $("#memory-auto").addEventListener("change", async (e) => {
   try { renderKeeper((await api("/api/memory/auto", { enabled: e.target.checked })).keeper); }
   catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }

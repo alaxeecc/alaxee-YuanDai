@@ -6,8 +6,9 @@
 from __future__ import annotations
 
 import re
+import time
 
-from .memory import KINDS, ACTIVE, DeniedGuess, FileMemoryService, Memory
+from .memory import KINDS, ACTIVE, NEGATED, DeniedGuess, FileMemoryService, Memory, negation_reason, rank_memories
 from .tools import Tool, ToolRegistry
 
 # 不该进长期记忆的东西：密码、各种 Key / Token（PI 契约 §2.1）
@@ -64,8 +65,63 @@ def correct(memory: FileMemoryService, memory_id: str, reason: str, new_content:
     return msg, new
 
 
-def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService) -> None:
+SEARCH_LIMIT = 8
+
+
+def search(memory: FileMemoryService, query: str, meaning=None, limit: int = SEARCH_LIMIT) -> str:
+    """在全部长期记忆里找和 query 相关的（关键词 + 意思）。否定过的也列出来，但写明不再成立。"""
+    query = " ".join(str(query or "").split())
+    if not query:
+        return "错误：query 不能为空"
+    try:
+        all_mem = memory.list_all()
+    except Exception as e:  # noqa: BLE001
+        return f"错误：记忆读不出来：{type(e).__name__}"
+    active = [m for m in all_mem if m.status == ACTIVE]
+    # 有效的和否定过的一起排：否定过的只有排进前几名才列出来（提醒“这条不再成立”）
+    ranked, method = rank_memories(all_mem, query, meaning)
+    top = [m for m, score in ranked if score > 0][:limit]
+    hits = [m for m in top if m.status == ACTIVE]
+    denied = [m for m in top if m.status == NEGATED][:3]
+    if method == "keyword":
+        why = ""
+        if meaning is not None and getattr(meaning, "enabled", False) and getattr(meaning, "error", ""):
+            why = f"（按意思找暂时不可用：{meaning.error[:80]}；这次只按关键词）"
+        elif meaning is None or not getattr(meaning, "enabled", False):
+            why = "（只按关键词找：没有开启按意思找，换个说法、换个词再试也可以）"
+    else:
+        why = "（按意思 + 关键词找，按相关程度排，不一定每条都相关）"
+    if not hits and not denied:
+        return f"没有找到和“{query}”相关的记忆{why}。共 {len(active)} 条有效记忆。"
+    lines = [f"和“{query}”最相关的记忆{why}："]
+    for m in hits:
+        ts = time.strftime("%Y-%m-%d", time.localtime(m.created_at)) if m.created_at else "?"
+        origin = "，远黛猜的" if m.source == "agent_inferred" else ""
+        lines.append(f"- [{m.id}] ({ts}，{KINDS.get(m.kind, '其他')}{origin}) {m.content}")
+    if denied:
+        lines.append("用户否定过的（不再成立，不要据此回答）：")
+        lines += [f"- [{m.id}] {m.content}（用户说：{negation_reason(m) or '不对'}）" for m in denied]
+    return "\n".join(lines)
+
+
+def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, meaning=None) -> None:
+    """meaning：向量服务（MeaningIndex），或返回它的函数（设置里换了服务时取到新的）。"""
     kinds = list(KINDS)
+    registry.register(Tool(
+        name="search_memory",
+        description=(
+            "在全部长期记忆里找和某件事相关的记忆（按意思和关键词）。系统提示里只放了和当前话题最相关的一部分，"
+            "用户问到以前说过的事、而系统提示里没有时，先用这个找一找，再回答；找不到就如实说不记得。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {"query": {"type": "string", "description": "要找的事，用一句话或几个词描述，例如“用户的宠物”"}},
+            "required": ["query"],
+        },
+        fn=lambda query="": search(memory, query, meaning() if callable(meaning) else meaning),
+        read_only=True,
+        bookkeeping=True,
+    ))
     registry.register(Tool(
         name="remember",
         description=(
