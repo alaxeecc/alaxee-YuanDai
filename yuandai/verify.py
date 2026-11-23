@@ -123,6 +123,11 @@ def _evidence(goal: str, trace: list[dict], answer: str, checks: list[dict], bud
         parts.append("（没有调用工具）")
     per = max(600, budget // max(1, len(trace)))
     for n, c in enumerate(trace, 1):
+        if c["name"] == "load_skill" and (c["result"] or "").startswith('<skill_content name="'):
+            # 技能全文对核对没用（要核对的验收标准已经单独列出），只占检查员的上下文和 token
+            parts.append(f"### {n}. load_skill {json.dumps(c['args'], ensure_ascii=False)}\n（读取了技能说明，"
+                         f"共 {len(c['result'])} 字符，这里省略）")
+            continue
         args = json.dumps(c["args"], ensure_ascii=False)
         if len(args) > 800:
             args = args[:800] + "…"

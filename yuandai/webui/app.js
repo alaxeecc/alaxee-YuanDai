@@ -1143,6 +1143,7 @@ async function showSkillReport(name, id, out) {
       const usedNote = run.with_skill ? (run.skills_used.length ? "，她用了它" : "，她没想到用它") : "";
       det.append(el("div", "skill-sub", `${side}（${run.seconds} 秒${usedNote}${run.error ? "，出错：" + run.error : ""}）`));
       for (const a of run.grading.assertions) det.append(el("div", "skill-fact", `${a.passed ? "✓" : "✗"} ${a.text} —— ${a.evidence}`));
+      det.append(el("div", "tool-names", `${run.model_calls} 次模型调用（含完成检查）；用过的工具：${run.tools.length ? run.tools.join("、") : "没有"}${run.tokens != null ? "；" + run.tokens + " token" : ""}`));
       det.append(el("pre", "skill-body", run.answer || "（没有回答）"));
     }
     out.append(det);

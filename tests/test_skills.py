@@ -226,6 +226,7 @@ def test_she_chooses_skills_herself_no_slash_commands(roots):
     assert user == "/trip 去釜山三天" and "<skill_content" not in user
     assert "- trip：规划行程" in system and "- manual：只能手动" in system
     assert "要你自己判断" in system and "/技能名" not in system
+    assert "技能里的步骤就是做法，不用再抄成计划" in system and "不要说“计划已全部完成”" in system
     assert not hasattr(agent.extensions.skills, "explicit")
 
 
@@ -238,6 +239,7 @@ def test_acceptance_criteria_reach_the_verifier_even_without_other_tools(roots):
     assert r.verification and r.verification["verdict"] == "pass"
     evidence = agent.verify_llm.calls[0][-1]["content"]
     assert "技能规定的验收标准" in evidence and "[weekly] 有“下周计划”一节" in evidence
+    assert "照格式写" not in evidence and "这里省略" in evidence          # 技能全文不发给检查员
     # 没有验收标准的技能、也没用别的工具：不多花一次检查
     write_skill(roots["builtin"], "plain", "name: plain\ndescription: 普通")
     agent2, _ = agent_with(roots, [call("load_skill", name="plain"), say("好")])
