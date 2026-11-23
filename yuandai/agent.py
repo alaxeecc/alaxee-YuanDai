@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .config import Settings
+from .gestures import split_gesture
 from .memory import FileMemoryService, Memory, MemoryService, format_memory_prompt, select_for_prompt
 from .memory_tools import register_memory_tools
 from .models import LLM, explain_error, to_wire_message
@@ -74,6 +75,7 @@ class RunResult:
     status: str = ""                 # tasks.COMPLETED / FAILED / STOPPED / PAUSED
     verification: dict | None = None
     verify_calls: int = 0            # 检查员用掉的模型调用次数（不计入 model_calls）
+    gesture: str = ""                # 她给这句回答配的动作（屏幕小世界用，见 gestures.py）
 
 
 MODEL_ERROR_PREFIX = "模型调用失败："
@@ -334,6 +336,7 @@ class Agent:
                 # 发回模型时必须是接口要求的标准格式（type=function、参数为 JSON 字符串）。
                 messages.append(to_wire_message(resp))
                 run.checkpoint(messages)
+                content = split_gesture(content or "")[0]
                 if content:
                     emit(StepRecord("thought", {"content": content}))
                 for tc in tool_calls:
@@ -341,7 +344,8 @@ class Agent:
                 continue
 
             # 本轮模型不再调用工具 → 候选最终回答，用过工具的先做完成检查
-            answer = content or ""
+            # 回答开头可能有她配的动作【动作：凑近】：取出来交给屏幕小世界，用户、检查员、记忆都只看到正文
+            answer, result.gesture = split_gesture(content or "")
             messages.append({"role": "assistant", "content": answer})
             run.checkpoint(messages)
             if self._used_real_tools(messages):

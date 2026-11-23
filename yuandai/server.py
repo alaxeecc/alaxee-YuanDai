@@ -24,7 +24,7 @@ import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -216,9 +216,8 @@ class AppState:
     @staticmethod
     def world_settings(local: dict) -> dict:
         w = local.get("world") if isinstance(local.get("world"), dict) else {}
-        approach = w.get("approach") if w.get("approach") in wd.APPROACH_MODES else "auto"
         return {"enabled": bool(w.get("enabled", True)), "closeup": bool(w.get("closeup", True)),
-                "approach": approach, "life_running": bool(w.get("life_running", True))}
+                "life_running": bool(w.get("life_running", True))}
 
     def _reload_world(self, local: dict, settings: cfg.Settings) -> None:
         ws = self.world_settings(local)
@@ -234,8 +233,7 @@ class AppState:
                 self.world_error = f"{type(e).__name__}: {e}"
                 return
         self.world_error = ""
-        self.world_hub.world.configure(closeup=ws["closeup"], life_running=ws["life_running"],
-                                       approach=ws["approach"])
+        self.world_hub.world.configure(closeup=ws["closeup"], life_running=ws["life_running"])
         self.world_enabled = ws["enabled"]
 
     def world_prompt(self) -> str:
@@ -353,7 +351,6 @@ class MemoryAutoIn(BaseModel):
 class WorldSettingsIn(BaseModel):
     enabled: bool | None = None
     closeup: bool | None = None
-    approach: Literal["auto", "always", "never"] | None = None
     life_running: bool | None = None
 
 
@@ -462,7 +459,8 @@ def _done_event(result, t0: float) -> dict:
             "model_calls": result.model_calls, "tool_calls": result.tool_calls,
             "verify_calls": result.verify_calls, "task_id": result.task_id,
             "status": result.status, "resumable": result.status in RESUMABLE,
-            "verification": result.verification, "seconds": round(time.time() - t0, 1)}
+            "verification": result.verification, "gesture": getattr(result, "gesture", ""),
+            "seconds": round(time.time() - t0, 1)}
 
 
 class VoiceIn(BaseModel):
@@ -815,13 +813,14 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
         def run() -> None:
             t0 = time.time()
-            answer = ""
+            answer, gesture = "", ""
             if hub is not None:
                 with contextlib.suppress(Exception):
                     hub.on_chat_start()          # 屏幕小世界：她放下手上的事，走到屏幕前
             try:
                 result = job(agent, on_step, st.stop_event.is_set)
                 answer = result.answer if result.ok else ""
+                gesture = result.gesture if result.ok else ""
                 if log_input is not None:
                     agent.log_turn(log_input, result.answer)
                     st.keeper.poke()
@@ -831,7 +830,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             finally:
                 if hub is not None:
                     with contextlib.suppress(Exception):
-                        hub.on_chat_done(answer)
+                        hub.on_chat_done(answer, gesture)
                 st.save_session()
                 st.busy = False
                 q.put(None)
@@ -1144,7 +1143,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def world_settings(body: WorldSettingsIn):
         local = cfg.read_local_settings(st.local_path)
         w = AppState.world_settings(local)
-        for k in ("enabled", "closeup", "approach", "life_running"):
+        for k in ("enabled", "closeup", "life_running"):
             v = getattr(body, k)
             if v is not None:
                 w[k] = v

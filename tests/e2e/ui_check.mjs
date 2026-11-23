@@ -432,42 +432,33 @@ async function run(viewport, label, full) {
 
         await invariants("她的房间：打开");
         await waitFor(async () => (await page.evaluate(() => S && S.phase)) === "living", 25000, "她一直没回去继续日常");
-        // 设成“只转头”，在房间里打字：她原地转过头来说，不走过来
-        await page.click("#btn-settings");
-        await waitFor(async () => await visible("#panel-settings"), 2000, "设置面板没打开");
-        expect(await page.$eval("#set-approach-auto", (e) => e.checked), "“什么时候走过来”默认应是“自动”");
-        await page.click("#set-approach-never");
-        await waitFor(async () => (await page.evaluate(() => S.approach)) === "never", 4000, "选了“只转头”没生效");
-        await page.click("#btn-settings");
-        await page.type("#chat-input", "在吗");
-        await page.keyboard.press("Enter");
-        await waitFor(async () => (await page.evaluate(() => S.phase)) === "turned", 6000, "她没有原地转过头来");
-        await waitFor(async () => (await text("#subtitle")).includes("收到"), 15000, "转头说话时没有字幕");
-        expect(await page.evaluate(() => S.move === null && V.zoom < 0.05), "选了“只转头”她还是走过来了");
-        await page.screenshot({ path: path.join(SHOTS, `${viewportName}-转头说话.png`) });
-        await page.click("#btn-settings");
-        await page.click("#set-approach-auto");
-        await waitFor(async () => (await page.evaluate(() => S.approach)) === "auto", 4000, "改回“自动”没生效");
-        await page.click("#btn-settings");
-        // 点她 → 走到屏幕前、身体前倾凑近
+        // 点她：原地转过头来（不走过来）
         const box = await page.evaluate(() => girlBox);
         expect(box && box.w > 4, "找不到她的位置");
         await page.mouse.click(box.x + box.w / 2, box.y + box.h / 2);
-        await waitFor(async () => (await page.evaluate(() => S.phase)) === "approaching", 4000, "点她以后她没有走过来");
-        await waitFor(async () => (await page.evaluate(() => S.phase === "at_screen" && S.pose === "lean_in" && V.zoom > 0.95)), 12000, "她没有走到屏幕前凑近");
-        await page.screenshot({ path: path.join(SHOTS, `${viewportName}-凑近.png`) });
-        // 在房间里打字：她回答、字幕出来、嘴在动
-        // 记下连接上收到过“正在说话”（回答很短时 1.5 秒就说完了，不能只看某一刻）
-        await page.evaluate(() => { window.__spoke = false; ws.addEventListener("message", (e) => { try { if (JSON.parse(e.data).speaking) window.__spoke = true; } catch { /* 忽略 */ } }); });
-        await page.type("#chat-input", "你在做什么");
+        await waitFor(async () => (await page.evaluate(() => S.phase)) === "turned", 4000, "点她以后她没有转过头来");
+        // 在房间里打字（普通的话）：原地转头说，不走过来
+        await page.type("#chat-input", "在吗");
         await page.keyboard.press("Enter");
-        await waitFor(async () => (await text("#subtitle")).includes("你在做什么"), 15000, "房间里没有显示她的回答字幕");
-        await waitFor(async () => await page.evaluate(() => window.__spoke), 3000, "说话时嘴没有动（没收到 speaking）");
+        await waitFor(async () => (await text("#subtitle")).includes("在吗"), 15000, "转头说话时没有字幕");
+        expect(await page.evaluate(() => S.phase === "turned" && S.move === null && V.zoom < 0.05), "普通的一句话她也走过来了");
+        await page.screenshot({ path: path.join(SHOTS, `${viewportName}-转头说话.png`) });
+        // 她自己想凑近说（回答带【动作：凑近】）：走到屏幕前、身体前倾；标记不会出现在字幕和对话里
+        await page.evaluate(() => { window.__spoke = false; ws.addEventListener("message", (e) => { try { if (JSON.parse(e.data).speaking) window.__spoke = true; } catch { /* 忽略 */ } }); });
+        await page.type("#chat-input", "撒个娇");
+        await page.keyboard.press("Enter");
+        await waitFor(async () => (await page.evaluate(() => S.phase)) === "approaching", 15000, "她选了“凑近”却没有走过来");
+        await waitFor(async () => (await page.evaluate(() => S.phase === "at_screen" && S.pose === "lean_in" && V.zoom > 0.95)), 12000, "她没有走到屏幕前凑近");
+        await waitFor(async () => (await text("#subtitle")).includes("撒个娇"), 8000, "凑近后没有显示她的回答字幕");
+        expect(!(await text("#subtitle")).includes("动作"), "字幕里露出了动作标记");
+        await waitFor(async () => await page.evaluate(() => window.__spoke), 5000, "说话时嘴没有动（没收到 speaking）");
         await page.screenshot({ path: path.join(SHOTS, `${viewportName}-凑近说话.png`) });
+        const hist = await (await fetch(BASE + "/api/history")).json();
+        expect(!JSON.stringify(hist).includes("动作"), "对话记录里露出了动作标记");
         // 设置：关掉“凑近屏幕” → 只站在屏幕前
         await page.click("#btn-settings");
         await waitFor(async () => await visible("#panel-settings"), 2000, "设置面板没打开");
-        expect(await page.$eval("#set-closeup", (e) => e.checked), "“走过来时凑近屏幕”默认应是开着");
+        expect(await page.$eval("#set-closeup", (e) => e.checked), "“凑近屏幕的动作”默认应是开着");
         await page.click("#set-closeup");
         await waitFor(async () => (await page.evaluate(() => S.pose)) === "stand_talk", 4000, "关掉凑近后她还凑着");
         await waitFor(async () => (await page.evaluate(() => V.zoom)) < 0.05, 4000, "关掉凑近后画面没退回房间");

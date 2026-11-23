@@ -21,7 +21,6 @@
   .panel h3 { margin: 0 0 8px; font-size: 14px; }
   .panel label { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; cursor: pointer; }
   .panel .hint { opacity: .65; font-size: 12px; }
-  .panel .group { margin-top: 10px; font-weight: 600; }
   .panel ul { margin: 0; padding-left: 18px; }
   .tag { display: inline-block; font-size: 11px; padding: 0 5px; border-radius: 4px; background: rgba(255,255,255,.12); margin-left: 4px; }
   .subtitle { position: fixed; left: 50%; bottom: 86px; transform: translateX(-50%); max-width: min(760px, calc(100vw - 40px)); background: rgba(10,12,14,.62); padding: 10px 16px; border-radius: 12px; font-size: 17px; line-height: 1.6; text-align: center; box-sizing: border-box; }
@@ -58,11 +57,7 @@
 <div class="panel" id="panel-settings" hidden>
   <h3>房间设置</h3>
   <label><input type="checkbox" id="set-enabled"> <span>屏幕小世界<br><span class="hint">关掉后聊天照常，她不会走过来，也不会在回答里提房间里的事。</span></span></label>
-  <div class="group">什么时候走过来</div>
-  <label><input type="radio" name="approach" value="auto" id="set-approach-auto"> <span>自动<br><span class="hint">平时原地转过头和你说；聊开了（连着第 3 条消息）、你点她、打语音时才走过来。</span></span></label>
-  <label><input type="radio" name="approach" value="always" id="set-approach-always"> <span>每次都走过来</span></label>
-  <label><input type="radio" name="approach" value="never" id="set-approach-never"> <span>只转头，不走过来</span></label>
-  <label><input type="checkbox" id="set-closeup"> <span>走过来时凑近屏幕<br><span class="hint">身体前倾、凑近了和你说。关掉后她只在屏幕前站着说。</span></span></label>
+  <label><input type="checkbox" id="set-closeup"> <span>凑近屏幕的动作<br><span class="hint">想撒娇、开玩笑、说悄悄话时，她会自己走到屏幕前身体前倾凑近你说（什么时候由她自己决定）。关掉后她只原地转过头来说。</span></span></label>
   <label><input type="checkbox" id="set-life"> <span>她在房间里的日常<br><span class="hint">关掉后她停在手上的事情上，时间不推进；打开后接着做。</span></span></label>
   <div class="hint">当动态壁纸用：在动态壁纸软件（例如 Lively Wallpaper）里添加网址 <code id="world-url"></code>。远黛要开着才有画面。</div>
 </div>

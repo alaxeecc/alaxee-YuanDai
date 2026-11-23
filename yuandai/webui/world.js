@@ -302,6 +302,8 @@ function drawGirl(t, pose, prop, turned = false) {
   ctx.fillStyle = TRIM; if (!back) poly([[-0.04, -0.8], [0.04, -0.8], [0, -0.76]]);
   // 手臂和道具
   const hands = handPose(pose, t);
+  if (turned && S && S.gesture === "wave") hands.r = [0.13, -0.98 + Math.sin(t * 9) * 0.03];   // 挥手
+  if (turned && S && S.gesture === "shy") { hands.l = [-0.02, -0.66]; hands.r = [0.02, -0.66]; }   // 害羞：手放在身前
   ctx.strokeStyle = SKIN; ctx.lineWidth = 0.026;
   for (const [sx, h] of [[-0.08, hands.l], [0.08, hands.r]]) {
     const ex = (sx + h[0]) / 2 + Math.sign(sx) * 0.03, ey = (-0.77 + h[1]) / 2;
@@ -320,7 +322,7 @@ function drawGirl(t, pose, prop, turned = false) {
     ctx.fillStyle = SKIN; circle(0, -0.9, 0.072);
     ctx.fillStyle = HAIR; ctx.beginPath(); ctx.arc(0, -0.905, 0.078, Math.PI * 1.05, Math.PI * 1.95); ctx.fill();
     poly([[-0.078, -0.92], [-0.02, -0.955], [-0.03, -0.91]]); poly([[0.078, -0.92], [0.02, -0.955], [0.035, -0.905]]);
-    drawFaceSmall(t, pose);
+    drawFaceSmall(t, pose, turned && S ? S.gesture : "");
     if (turned && S && S.thinking) {      // 想的时候头上冒三个点
       ctx.fillStyle = "rgba(255,255,255,.9)";
       for (let i = 0; i < 3; i++) { ctx.globalAlpha = 0.35 + 0.65 * ((Math.sin(t * 5 - i) + 1) / 2); circle(0.06 + i * 0.035, -1.03 - i * 0.02, 0.012); }
@@ -358,15 +360,26 @@ function drawProp(prop, hands, t) {
   }
 }
 
-function drawFaceSmall(t, pose) {
+function drawFaceSmall(t, pose, g = "") {
+  // g：她这句话配的动作（笑、害羞、嘟嘴……）
   const closed = blinking(t) || pose === "sit_rest" && Math.sin(t * 0.3) > 0.7;
-  ctx.fillStyle = "#2a2230";
-  if (closed) { ctx.fillRect(-0.035, -0.895, 0.022, 0.004); ctx.fillRect(0.013, -0.895, 0.022, 0.004); }
+  ctx.fillStyle = "#2a2230"; ctx.strokeStyle = "#2a2230"; ctx.lineWidth = 0.006; ctx.lineCap = "round";
+  if (g === "laugh") {           // 笑眯眯
+    for (const x of [-0.024, 0.024]) { ctx.beginPath(); ctx.arc(x, -0.89, 0.011, 1.1 * Math.PI, 1.9 * Math.PI); ctx.stroke(); }
+  } else if (g === "shy") {      // 害羞：眼睛往下看
+    ellipse(-0.024, -0.89, 0.008, 0.007); ellipse(0.024, -0.89, 0.008, 0.007);
+  } else if (g === "pout") {     // 嘟嘴：眯着一只眼
+    ellipse(-0.024, -0.895, 0.009, 0.012); ctx.fillRect(0.013, -0.895, 0.022, 0.004);
+  } else if (closed) { ctx.fillRect(-0.035, -0.895, 0.022, 0.004); ctx.fillRect(0.013, -0.895, 0.022, 0.004); }
   else { ellipse(-0.024, -0.895, 0.009, 0.012); ellipse(0.024, -0.895, 0.009, 0.012); }
-  ctx.fillStyle = "rgba(230,140,140,.45)"; circle(-0.042, -0.875, 0.012); circle(0.042, -0.875, 0.012);
+  ctx.fillStyle = g === "shy" ? "rgba(235,110,120,.75)" : "rgba(230,140,140,.45)";
+  const blush = g === "shy" ? 0.017 : g === "pout" ? 0.015 : 0.012;
+  circle(-0.042, -0.875, blush); circle(0.042, -0.875, blush);
   const m = mouthLevel(t);
   ctx.fillStyle = "#a5525a";
-  if (m > 0.08) ellipse(0, -0.862, 0.011, 0.004 + m * 0.009); else ctx.fillRect(-0.01, -0.863, 0.02, 0.003);
+  if (g === "pout" && m <= 0.3) { ellipse(0.004, -0.862, 0.006, 0.006); }
+  else if (g === "laugh" && m <= 0.08) { ctx.beginPath(); ctx.arc(0, -0.868, 0.012, 0.1 * Math.PI, 0.9 * Math.PI); ctx.fill(); }
+  else if (m > 0.08) ellipse(0, -0.862, 0.011, 0.004 + m * 0.009); else ctx.fillRect(-0.01, -0.863, 0.02, 0.003);
 }
 
 function drawSleeping(t) {
@@ -508,7 +521,7 @@ function frame(ts) {
 function updateSubtitle(now) {
   const box = $("#subtitle");
   const u = S && S.utterance;
-  if (!u || S.phase === "returning" || S.phase === "living") { box.hidden = true; return; }
+  if (!u || S.phase === "returning" || S.phase === "living" || now < u.started) { box.hidden = true; return; }   // 走到了才开口
   let text = u.text;
   if (!u.voice && u.duration > 0) {
     const k = Math.max(0, Math.min(1, (now - u.started) / u.duration));
@@ -524,8 +537,8 @@ function updateHud() {
   const act = S.activity || {};
   const what = {
     turned: S.thinking ? "转过头来，在想怎么回答你…" : S.speaking ? "转过头来和你说话" : "转过头来看着你这边",
-    approaching: "走到屏幕前来了",
-    at_screen: S.thinking ? "在想怎么回答你…" : S.speaking ? "凑到屏幕前和你说话" : "在屏幕前看着你这边",
+    approaching: "想凑近了说，走到屏幕前来",
+    at_screen: S.thinking ? "在想怎么回答你…" : S.speaking ? (S.pose === "lean_in" ? "凑到屏幕前和你说话" : "在屏幕前和你说话") : "在屏幕前看着你这边",
     returning: "回去继续" + (act.name || ""),
   }[S.phase] || act.text || "";
   $("#hud-what").textContent = what;
@@ -598,8 +611,6 @@ async function loadSettings() {
     const r = await (await fetch("/api/world")).json();
     settings = r.settings;
     $("#set-enabled").checked = settings.enabled; $("#set-closeup").checked = settings.closeup; $("#set-life").checked = settings.life_running;
-    const radio = $(`#set-approach-${settings.approach}`);
-    if (radio) radio.checked = true;
     if (r.error) banner(r.error);
   } catch { /* 连接断开时由 WebSocket 那边提示 */ }
 }
@@ -610,15 +621,6 @@ for (const [id, key] of [["#set-enabled", "enabled"], ["#set-closeup", "closeup"
       if (!r.ok) throw new Error("保存失败（" + r.status + "）");
       settings = (await r.json()).settings;
     } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
-  });
-}
-for (const el of document.querySelectorAll("input[name=approach]")) {
-  el.addEventListener("change", async () => {
-    try {
-      const r = await fetch("/api/world/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approach: el.value }) });
-      if (!r.ok) throw new Error("保存失败（" + r.status + "）");
-      settings = (await r.json()).settings;
-    } catch (err) { toast(err.message, true); loadSettings(); }
   });
 }
 function togglePanel(id) {
