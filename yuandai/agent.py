@@ -13,11 +13,11 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .config import Settings
-from .gestures import split_gesture
+from .gestures import _LINE as GESTURE_LINE, split_gesture
 from .memory import (LESSON, FileMemoryService, Memory, MemoryService, format_memory_prompt, select_for_prompt,
                      select_lessons)
 from .memory_tools import register_memory_tools
-from .models import LLM, explain_error, to_wire_message
+from .models import LLM, chat_with, explain_error, to_wire_message
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
@@ -112,6 +112,77 @@ MODEL_DEADLINE_FLOOR = 180
 POLL = 0.2   # 等模型、等工具时，每隔多久看一次用户有没有点停止
 
 
+class StreamAbandoned(Exception):
+    """这一步已经被停下 / 超时了：不再要模型后面写的字。"""
+
+
+class SpokenStream:
+    """边写边传的回答 → 能直接说出来的文字片段：去掉开头的 <think>…</think> 和【动作：…】标记。
+
+    结果和一次性返回时 strip_thinking + split_gesture 处理后的回答一致（只是分成了很多段）。
+    """
+
+    def __init__(self, out: Callable[[str], None]):
+        self._out_fn = out
+        self.buf = ""
+        self.thinking = False
+        self.started = False
+        self.text = ""
+
+    def feed(self, text: str) -> None:
+        self.buf += text
+        self._drain(final=False)
+
+    def end(self) -> None:
+        self._drain(final=True)
+
+    def _out(self, t: str) -> None:
+        if t:
+            self.started = True
+            self.text += t
+            self._out_fn(t)
+
+    def _drain(self, final: bool) -> None:
+        while self.buf:
+            if self.thinking:
+                j = self.buf.lower().find("</think>")
+                if j < 0:
+                    self.buf = "" if final else self.buf[-8:]
+                    return
+                self.buf, self.thinking = self.buf[j + 8:], False
+                continue
+            if not self.started:
+                self.buf = self.buf.lstrip()
+                low = self.buf.lower()
+                if not low:
+                    return
+                if low.startswith("<think>"):
+                    self.buf, self.thinking = self.buf[7:], True
+                    continue
+                if "<think>".startswith(low) and not final:
+                    return                          # 可能是还没传完的 <think>
+            k = min((i for i in (self.buf.find("【"), self.buf.find("[")) if i >= 0), default=-1)
+            if k < 0:
+                self._out(self.buf)
+                self.buf = ""
+                return
+            if k > 0:
+                self._out(self.buf[:k])
+                self.buf = self.buf[k:]
+                continue
+            m = GESTURE_LINE.match(self.buf)
+            if m:
+                self.buf = self.buf[m.end():]
+                if not self.started:
+                    self.buf = self.buf.lstrip()
+                continue
+            if final or len(self.buf) > 20 or any(c in self.buf[1:] for c in "】]\n"):
+                self._out(self.buf[0])              # 不是动作标记：原样说
+                self.buf = self.buf[1:]
+                continue
+            return                                  # 等后面的字，看是不是动作标记
+
+
 def wait_for(fn: Callable[[], Any], seconds: float, stopped: Callable[[], bool]) -> tuple[str, Any]:
     """在后台线程里做 fn，同时盯着“停止”和时限。返回 ("ok", 结果) / ("stopped", None) / ("timeout", None)。
 
@@ -183,6 +254,7 @@ class Agent:
         self.strong_llm = None
         self.verify_llm = None
         self._escalated = False
+        self.speak_while_writing = False   # 语音对话：回答边写边说（chat(voice=True) 时打开）
         self.tools = tools or ToolRegistry(settings)
         self.memory = memory or FileMemoryService(settings.memory_file)
         self.tasks = tasks if tasks is not None else TaskStore(settings.data_dir / "tasks")
@@ -295,6 +367,7 @@ class Agent:
         run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
         self._plan, self._watch = Plan(), LoopWatch()
         self._escalated = False
+        self.speak_while_writing = voice
         run.event("task.started", actor="user", goal=user_input, model=self.settings.model,
                   memories=[m.id for m in related], context_turns=len(context) // 2)
         run.checkpoint(messages)
@@ -482,9 +555,32 @@ class Agent:
     def model_deadline(self) -> float:
         return float(max(MODEL_DEADLINE_FLOOR, int(self.settings.timeout) * 2 + 60))
 
-    def _ask_model(self, llm, messages: list[dict], stopped) -> tuple[str, Any]:
+    def _ask_model(self, llm, messages: list[dict], stopped, emit=None) -> tuple[str, Any]:
         tools = self.tools.schemas()
-        return wait_for(lambda: llm.chat(messages, tools), self.model_deadline(), stopped)
+        # 语音对话里普通的聊天（还没用过会影响结果的工具、没有计划没做完）：边写边说，写出第一句就开始说。
+        # 用过工具的回答要先给检查员看，不能边写边说。
+        if not (emit is not None and self.speak_while_writing and not self._used_real_tools(messages)
+                and not self._plan.open_steps()):
+            return wait_for(lambda: llm.chat(messages, tools), self.model_deadline(), stopped)
+        live = {"on": True}
+        spoken = SpokenStream(lambda t: emit(StepRecord("answer_delta", {"text": t})))
+
+        def on_text(delta: str) -> None:
+            if not live["on"]:
+                raise StreamAbandoned()             # 已经停下 / 超时：别再读了
+            spoken.feed(delta)
+
+        try:
+            how, resp = wait_for(lambda: chat_with(llm, messages, tools, on_text), self.model_deadline(), stopped)
+        finally:
+            live["on"] = False
+        if how == "ok":
+            spoken.end()
+        if spoken.started:
+            # 这段说完了：有工具调用的是开场白（“我帮你查一下”），没有的就是回答
+            emit(StepRecord("answer_stream_end", {"final": how == "ok" and not (resp or {}).get("tool_calls"),
+                                                  "ok": how == "ok"}))
+        return how, resp
 
     def _run(self, run: TaskRun, messages: list[dict], goal: str, emit, stopped,
              result: RunResult | None = None, history_goal: str | None = None) -> RunResult:
@@ -512,7 +608,7 @@ class Agent:
             t0 = time.time()
             llm = self._current_llm()
             try:
-                how, resp = self._ask_model(llm, messages, stopped)
+                how, resp = self._ask_model(llm, messages, stopped, emit)
                 self._model_notice(llm, run, emit)
                 if how == "stopped":
                     status = STOPPED

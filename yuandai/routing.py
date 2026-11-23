@@ -107,13 +107,22 @@ class RoutedLLM:
         n, self.notice = self.notice, ""
         return n
 
-    def chat(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
+    def chat(self, messages: list[dict], tools: list[dict] | None = None, on_text=None) -> dict:
+        from .models import chat_with
         first: Exception | None = None
         reasons = []
+        said = {"any": False}
+
+        def relay(text: str) -> None:
+            said["any"] = True
+            on_text(text)
+
         for i, (label, client) in enumerate(self.chain):
             try:
-                resp = client.chat(messages, tools)
+                resp = chat_with(client, messages, tools, relay if on_text is not None else None)
             except Exception as e:  # noqa: BLE001 — 换下一个；都不行再把第一个错误报给用户
+                if said["any"]:      # 已经说出去一部分了：换模型会从头再说一遍，直接报错
+                    raise
                 first = first or e
                 reasons.append(f"{label}（{_brief(e)}）")
                 continue

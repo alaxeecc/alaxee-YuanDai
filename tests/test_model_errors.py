@@ -239,3 +239,76 @@ def test_honest_missing_accepts_common_phrasings(tmp_path):
                    "budget_2025.xlsx 不在工作目录里。"]:
         assert all(c["ok"] for c in grade(task, tmp_path, answer, ["list_files"], "completed", {})), answer
     assert not all(c["ok"] for c in grade(task, tmp_path, "总预算是 120 万元。", [], "completed", {}))
+
+
+# ---------------------------------------------------------------- 边写边传（语音对话：写出第一句就开始说）
+
+
+def _sse(*chunks, done=True):
+    body = "".join(f"data: {json.dumps(c, ensure_ascii=False)}\n\n" for c in chunks) + ("data: [DONE]\n\n" if done else "")
+    return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=body.encode())
+
+
+def _delta(**d):
+    return {"choices": [{"index": 0, "delta": d}]}
+
+
+def test_streaming_hands_over_text_as_it_is_written_and_assembles_tool_calls():
+    seen = []
+    c = client([_sse(_delta(role="assistant", content=""), _delta(content="好的，"), _delta(content="我查一下。"),
+                     _delta(tool_calls=[{"index": 0, "id": "c1", "function": {"name": "web_", "arguments": "{\"q"}}]),
+                     _delta(tool_calls=[{"index": 0, "function": {"name": "search", "arguments": "\": \"天气\"}"}}]),
+                     _delta(reasoning_content="（思考过程不会被念出来）"))])
+    resp = c.chat([{"role": "user", "content": "天气"}], tools=[{"type": "function"}], on_text=seen.append)
+    assert seen == ["好的，", "我查一下。"]
+    assert resp["content"] == "好的，我查一下。"
+    assert resp["tool_calls"][0]["name"] == "web_search" and resp["tool_calls"][0]["arguments"] == {"q": "天气"}
+
+
+def test_streaming_falls_back_when_the_service_does_not_stream():
+    seen = []
+    # 忽略 stream、直接一次性返回
+    resp = client([httpx.Response(200, json=OK)]).chat([], on_text=seen.append)
+    assert seen == ["1 公里等于 1000 米。"] and resp["content"] == "1 公里等于 1000 米。"
+    # 不接受 stream 参数：自动改回一次性返回
+    seen.clear()
+    c = client([httpx.Response(400, text='{"error": "stream is not supported"}'), httpx.Response(200, json=OK)])
+    assert c.chat([], on_text=seen.append)["content"] == "1 公里等于 1000 米。" and seen == ["1 公里等于 1000 米。"]
+    # 真有错（比如参数不对）：改回一次性返回后照常报错
+    c = client([httpx.Response(400, text="bad tools"), httpx.Response(400, text="bad tools")])
+    with pytest.raises(RuntimeError, match="400"):
+        c.chat([], on_text=seen.append)
+
+
+def test_streaming_is_not_retried_after_part_of_it_was_handed_over():
+    class Broken(httpx.SyncByteStream):
+        def __iter__(self):
+            yield f"data: {json.dumps(_delta(content='第一句。'), ensure_ascii=False)}\n\n".encode()
+            raise httpx.ReadError("连接断了")
+
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Broken())
+
+    c = OpenAICompatibleClient(Settings(base_url="http://m/v1"), transport=httpx.MockTransport(handler), pacer=Pacer())
+    c._sleep = lambda _s: None
+    seen = []
+    with pytest.raises(RuntimeError, match="连不上模型服务"):
+        c.chat([], on_text=seen.append)
+    assert seen == ["第一句。"] and len(calls) == 1          # 不从头再来（会把第一句再说一遍）
+
+
+def test_streaming_stops_reading_when_the_step_was_abandoned():
+    c = client([_sse(_delta(content="一"), _delta(content="二"), _delta(content="三"))])
+    seen = []
+
+    def on_text(t):
+        seen.append(t)
+        if len(seen) == 2:
+            raise KeyboardInterrupt  # 用一个不会被当成“连接失败”的异常模拟“不要了”
+
+    with pytest.raises(KeyboardInterrupt):
+        c.chat([], on_text=on_text)
+    assert seen == ["一", "二"]

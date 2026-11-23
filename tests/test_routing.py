@@ -257,3 +257,34 @@ def test_custom_provider_in_use_cannot_be_deleted(client):
     c.post("/api/routing", json={"background": {"provider": cid, "model": "small"}})
     resp = c.delete(f"/api/providers/{cid}")
     assert resp.status_code == 409 and "后台的事" in resp.json()["detail"]
+
+
+def test_routed_streaming_does_not_switch_model_after_speaking():
+    from yuandai.routing import RoutedLLM
+
+    class Half:
+        def chat(self, messages, tools=None, on_text=None):
+            on_text("我先说一句，")
+            raise RuntimeError("断了")
+
+    class Backup:
+        def __init__(self):
+            self.used = False
+
+        def chat(self, messages, tools=None):          # 不支持边写边传的旧接入：整段交给 on_text
+            self.used = True
+            return {"role": "assistant", "content": "备用模型的回答。", "tool_calls": []}
+
+    b = Backup()
+    seen = []
+    with pytest.raises(RuntimeError):
+        RoutedLLM([("a", Half()), ("b", b)]).chat([], on_text=seen.append)
+    assert seen == ["我先说一句，"] and not b.used          # 换模型会从头再说一遍：直接报错
+
+    class Down:
+        def chat(self, messages, tools=None, on_text=None):
+            raise RuntimeError("连不上")
+
+    seen.clear()
+    r = RoutedLLM([("a", Down()), ("b", Backup())])
+    assert r.chat([], on_text=seen.append)["content"] == "备用模型的回答。" and seen == ["备用模型的回答。"]

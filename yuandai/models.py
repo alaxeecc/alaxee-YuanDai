@@ -17,10 +17,12 @@ Ollama、LM Studio、llama.cpp server、vLLM。换模型只改 config.yaml。
 """
 from __future__ import annotations
 
+import inspect
 import json
 import re
 import threading
 import time
+from collections.abc import Callable
 from typing import Any, Protocol
 
 import httpx
@@ -184,6 +186,39 @@ def explain_error(text: str) -> str:
     return raw
 
 
+class _NoStream(Exception):
+    """接口不接受 stream 参数。"""
+
+
+def _unify(msg: dict) -> dict:
+    return {
+        "role": "assistant",
+        "content": strip_thinking(msg.get("content")),
+        "tool_calls": [parse_tool_call(tc, i) for i, tc in enumerate(msg.get("tool_calls") or [])],
+    }
+
+
+def accepts_on_text(client: Any) -> bool:
+    """这个模型客户端能不能边写边传（测试里的假模型、旧的接入可能不能）。"""
+    try:
+        return "on_text" in inspect.signature(client.chat).parameters
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def chat_with(client: Any, messages: list[dict], tools: list[dict] | None,
+              on_text: Callable[[str], None] | None) -> dict:
+    """能边写边传就边写边传；不能就一次性返回，再把整段交给 on_text。"""
+    if on_text is None:
+        return client.chat(messages, tools)
+    if accepts_on_text(client):
+        return client.chat(messages, tools, on_text=on_text)
+    resp = client.chat(messages, tools)
+    if resp.get("content"):
+        on_text(resp["content"])
+    return resp
+
+
 class OpenAICompatibleClient:
     """任何 OpenAI Chat Completions 兼容端点。"""
 
@@ -207,7 +242,12 @@ class OpenAICompatibleClient:
             transport=transport,
         )
 
-    def chat(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
+    def chat(self, messages: list[dict], tools: list[dict] | None = None,
+             on_text: Callable[[str], None] | None = None) -> dict:
+        """问一次模型。on_text：边写边把回答的文字片段交给它（语音对话用：写出第一句就能开始说）。
+
+        on_text 抛出异常（例如任务已经被停下）会中止这次读取。接口不支持边写边传时自动改回一次性返回。
+        """
         payload: dict[str, Any] = {
             "model": self.settings.model,
             "messages": messages,
@@ -216,17 +256,38 @@ class OpenAICompatibleClient:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
+        if on_text is not None:
+            try:
+                return self._request(dict(payload, stream=True), on_text)
+            except _NoStream:
+                pass        # 这个接口不接受 stream：下面一次性返回，整段交给 on_text
+            resp = self._request(payload, None)
+            if resp.get("content"):
+                on_text(resp["content"])
+            return resp
+        return self._request(payload, None)
 
+    def _request(self, payload: dict, on_text: Callable[[str], None] | None) -> dict:
         r = None
         for attempt in range(len(self.retry_waits) + 1):
             last = attempt == len(self.retry_waits)
             pause = self.pacer.reserve()
             if pause > 0:
                 self._sleep(pause)
+            sent = {"any": False}
             try:
-                r = self._http.post("/chat/completions", json=payload)
-            except (httpx.TimeoutException, httpx.NetworkError) as e:
-                if last:
+                if on_text is None:
+                    r = self._http.post("/chat/completions", json=payload)
+                else:
+                    with self._http.stream("POST", "/chat/completions", json=payload) as r:
+                        if r.status_code == 200:
+                            self.pacer.ok()
+                            return self._read_stream(r, on_text, sent)
+                        r.read()
+                        if r.status_code in (400, 422):
+                            raise _NoStream()      # 可能是不支持边写边传：改回一次性返回再试（真有错时那次会报出来）
+            except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as e:
+                if last or sent["any"]:     # 已经说出去一部分：不能从头再来（会重复），报错
                     raise RuntimeError(f"连不上模型服务（重试 {attempt} 次后仍失败）：{type(e).__name__}: {e}") from e
                 self._wait(self.retry_waits[attempt], attempt + 1, "连接失败")
                 continue
@@ -247,13 +308,55 @@ class OpenAICompatibleClient:
         choices = data.get("choices") or []
         if not choices:
             raise RuntimeError(f"模型接口没有返回 choices：{str(data)[:500]}")
-        msg = choices[0].get("message") or {}
-        return {
-            "role": "assistant",
-            "content": strip_thinking(msg.get("content")),
-            "tool_calls": [parse_tool_call(tc, i) for i, tc in enumerate(msg.get("tool_calls") or [])],
-        }
+        return _unify(choices[0].get("message") or {})
 
+    @staticmethod
+    def _read_stream(r: httpx.Response, on_text: Callable[[str], None], sent: dict) -> dict:
+        """读边写边传的回答（SSE）：文字片段马上交给 on_text，工具调用按编号拼起来。"""
+        if "text/event-stream" not in (r.headers.get("content-type") or ""):
+            r.read()                         # 有的服务忽略 stream，直接一次性返回
+            choices = r.json().get("choices") or []
+            if not choices:
+                raise RuntimeError(f"模型接口没有返回 choices：{r.text[:500]}")
+            msg = _unify(choices[0].get("message") or {})
+            if msg.get("content"):
+                sent["any"] = True
+                on_text(msg["content"])
+            return msg
+        content: list[str] = []
+        calls: dict[int, dict] = {}
+        for line in r.iter_lines():
+            line = line.strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                chunk = json.loads(data)
+            except ValueError:
+                continue
+            if chunk.get("error"):
+                raise RuntimeError(f"模型接口返回错误：{str(chunk['error'])[:500]}")
+            for ch in chunk.get("choices") or []:
+                delta = ch.get("delta") or {}
+                text = delta.get("content")
+                if isinstance(text, str) and text:
+                    content.append(text)
+                    sent["any"] = True
+                    on_text(text)
+                for tc in delta.get("tool_calls") or []:
+                    i = tc.get("index", len(calls))
+                    c = calls.setdefault(i, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                    if tc.get("id"):
+                        c["id"] = tc["id"]
+                    fn = tc.get("function") or {}
+                    if fn.get("name"):
+                        c["function"]["name"] += fn["name"]
+                    if fn.get("arguments"):
+                        a = fn["arguments"]
+                        c["function"]["arguments"] += a if isinstance(a, str) else json.dumps(a, ensure_ascii=False)
+        return _unify({"content": "".join(content) or None, "tool_calls": [calls[k] for k in sorted(calls)]})
 
     def _wait(self, seconds: float, attempt: int, reason: str) -> None:
         if self.on_wait:
@@ -274,11 +377,21 @@ class MockLLM:
         self.script = list(script)
         self.calls: list[list[dict]] = []
 
-    def chat(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
+    stream_delay = 0.0     # 边写边传时每个片段之间等多久（测试“写出第一句就开始说”）
+
+    def chat(self, messages: list[dict], tools: list[dict] | None = None,
+             on_text: Callable[[str], None] | None = None) -> dict:
         self.calls.append(json.loads(json.dumps(messages, ensure_ascii=False)))
         if not self.script:
             return {"role": "assistant", "content": "（mock 脚本已耗尽）", "tool_calls": []}
         resp = dict(self.script.pop(0))
+        if on_text is not None and resp.get("content"):
+            text = resp["content"]
+            for i in range(0, len(text), 4):
+                if self.stream_delay:
+                    time.sleep(self.stream_delay)
+                on_text(text[i:i + 4])
+            resp["content"] = strip_thinking(text)
         calls = []
         for c in resp.get("tool_calls") or []:
             c = dict(c)

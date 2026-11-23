@@ -1355,6 +1355,19 @@ function onVoiceEvent(ev) {
     return;
   }
   if (ev.type === "voice_interject") return;   // 接下来的 done（interjected）和新一句会显示
+  if (ev.type === "voice_timing") {
+    // 这一轮慢在哪：你说完 → 听懂（含识别接口）→ 想好第一句（模型）→ 开口（朗读接口）
+    const parts = [];
+    if (ev.hear != null) parts.push(`听懂 ${ev.hear} 秒（识别 ${ev.stt} 秒）`);
+    parts.push(`想 ${ev.think} 秒`, `朗读 ${ev.voice} 秒`);
+    const note = el("div", "meta voice-note", "⏱ 你说完到她开口：" + parts.join(" · "));
+    if (voice.turn) voice.turn.steps.append(note);
+    else {
+      const rows = document.querySelectorAll("#messages .msg.assistant");
+      if (rows.length) rows[rows.length - 1].append(note);
+    }
+    return;
+  }
   if (ev.type === "done" && ev.interjected) {
     if (voice.turn) {
       setThinking(voice.turn, false);

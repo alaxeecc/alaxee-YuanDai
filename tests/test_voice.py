@@ -349,7 +349,10 @@ def _talk(stt_texts, brain, second_at, total):
     stt = list(stt_texts)
     events: list[dict] = []
     played: list[str] = []
+    log: list[tuple[float, str]] = []        # (播放完的时刻, 句子)
+    _talk.log = log
     t0 = time.time()
+    _talk.t0 = t0
 
     def api(request):
         if request.url.path.endswith("/audio/transcriptions"):
@@ -390,6 +393,7 @@ def _talk(stt_texts, brain, second_at, total):
                 await asyncio.sleep(len(frame.audio) / 2 / 24000)
             elif isinstance(frame, TTSTextFrame):
                 played.append(frame.text)
+                log.append((round(time.time() - t0, 2), frame.text))
             await self.push_frame(frame, direction)
             if isinstance(frame, (InterruptionFrame, TTSStoppedFrame)) and self.speaking:
                 self.speaking = False
@@ -496,6 +500,134 @@ def test_filler_and_heard_prefix_helpers():
     assert heard_prefix(LONG, "嗯，我接着说。 第一句话在这里说完。 第二句话也很长很长。") == "第一句话在这里说完。第二句话也很长很长。"
     assert heard_prefix(LONG, "") == ""
     assert heard_prefix(LONG, "完全不同的话") == "完全不同的话"
+
+
+def _writes(sentences, gap, done_at=None):
+    """模仿边写边说的远黛：每隔 gap 秒写出一句（answer_delta），写完返回整段。done_at 记下写完的时刻。"""
+    def run(emit):
+        for i, sent in enumerate(sentences):
+            if i:
+                time.sleep(gap)
+            for k in range(0, len(sent), 3):
+                emit({"type": "answer_delta", "text": sent[k:k + 3]})
+        emit({"type": "answer_stream_end", "final": True, "ok": True})
+        if done_at is not None:
+            done_at.append(time.time())
+        return "".join(sentences)
+    return run
+
+
+SENTS = ["第一句话在这里说完。", "第二句话也很长很长。", "第三句话是最后一句。"]
+
+
+@needs_voice
+def test_she_starts_speaking_before_the_whole_answer_is_written():
+    if _ready_wav() is None:
+        pytest.skip("找不到测试录音")
+    done_at: list[float] = []
+    brain, asked, heard = _brain([_writes(SENTS, 1.0, done_at)])
+    events, played = _talk(["现在几点了"], brain, second_at=99, total=7)
+    assert played[:3] == SENTS                               # 句子按顺序、一句不少
+    first_played = _talk.log[0][0] + _talk.t0
+    assert first_played < done_at[0] - 0.5                   # 第一句已经说完了，后面的还在写
+    timing = [e for e in events if e.get("type") == "voice_timing"]
+    assert timing and timing[0]["think"] < 0.5 and "hear" in timing[0]
+    assert heard == []
+
+
+@needs_voice
+def test_barge_in_while_she_is_still_writing():
+    if _ready_wav() is None:
+        pytest.skip("找不到测试录音")
+    interjected = []
+    brain, asked, heard = _brain([_writes(SENTS, 1.2), "好，你说。"], interject=lambda: interjected.append(1))
+    events, played = _talk(["现在几点了", "等一下"], brain, second_at=2.9, total=8)
+    assert asked == ["现在几点了", "等一下"]
+    assert "第三句话是最后一句。" not in played                # 打断后才写出来的不再说
+    assert heard == [("".join(SENTS), "第一句话在这里说完。")]  # 整段都记下，标明只听到第一句
+    assert "好，你说。" in played
+    assert interjected == []          # 已经开口回答了：不打断她写，写完的部分记成“没说出来”
+
+
+@needs_voice
+def test_cough_while_she_is_still_writing_she_goes_on_after():
+    if _ready_wav() is None:
+        pytest.skip("找不到测试录音")
+    brain, asked, heard = _brain([_writes(SENTS, 1.2)])
+    events, played = _talk(["现在几点了", ""], brain, second_at=2.9, total=9.5)
+    assert asked == ["现在几点了"]
+    i = played.index("嗯，我接着说。")
+    assert played[0] == SENTS[0] and played[i + 1:i + 3] == SENTS[1:]
+    assert heard == []
+
+
+@needs_voice
+def test_while_she_talks_recognition_gets_less_audio_from_before_you_spoke():
+    from yuandai import voice_pipeline as vp
+    stt = vp.OpenAICompatSTT(base_url="https://stt.test/v1", model="m")
+    stt._sample_rate = 16000
+    stt._speech_buffer.set_sample_rate(16000)
+
+    async def go(she_talks):
+        stt._she_talks = she_talks
+        stt._speech_buffer.stop()
+        stt._speech_buffer.append(b"\x00\x01" * 16000 * 3)     # 安静时最多留 1 秒
+        await stt._handle_user_started_speaking(None)
+        return len(stt._speech_buffer.stop()) / 2 / 16000
+
+    assert asyncio.run(go(False)) == 1.0                       # 平时：开口前 1 秒（Pipecat 默认）
+    assert asyncio.run(go(True)) == vp.PRE_SPEECH_WHILE_SHE_TALKS   # 她在说话：0.5 秒，少混进她的回声
+
+
+def test_voice_answers_are_written_and_spoken_at_the_same_time(env):
+    st = env["state"]
+    st.agent.llm = MockLLM([{"role": "assistant", "content": "【动作：笑】\n哈哈，第一句。第二句。", "tool_calls": []}])
+    brain = env["app"].state.make_voice_brain()
+    events: list[dict] = []
+    answer = brain.run("讲个笑话", events.append)
+    deltas = [e["text"] for e in events if e["type"] == "answer_delta"]
+    assert len(deltas) > 1 and "".join(deltas) == answer == "哈哈，第一句。第二句。"   # 动作标记不念
+    ends = [e for e in events if e["type"] == "answer_stream_end"]
+    assert ends == [{"type": "answer_stream_end", "final": True, "ok": True}]
+    # 打字聊天不边写边传
+    st.agent.llm = MockLLM([{"role": "assistant", "content": "好的。", "tool_calls": []}])
+    typed: list = []
+    st.agent.chat("你好", on_step=typed.append)
+    assert not [s for s in typed if s.kind == "answer_delta"]
+
+
+def test_answers_after_tools_are_not_spoken_while_written(env):
+    """用过工具的回答要先给检查员看：不边写边说（开场白可以）。"""
+    st = env["state"]
+    st.agent.llm = MockLLM([
+        {"role": "assistant", "content": "我查一下。", "tool_calls": [{"id": "c1", "name": "list_dir", "arguments": {"path": "."}}]},
+        {"role": "assistant", "content": "查好了，有三个文件。", "tool_calls": []},
+        {"role": "assistant", "content": '{"verdict": "pass", "reason": "ok", "problems": []}', "tool_calls": []},
+    ])
+    brain = env["app"].state.make_voice_brain()
+    events: list[dict] = []
+    answer = brain.run("看看目录", events.append)
+    deltas = "".join(e["text"] for e in events if e["type"] == "answer_delta")
+    assert deltas == "我查一下。" and "查好了" in answer
+    assert [e["final"] for e in events if e["type"] == "answer_stream_end"] == [False]
+
+
+def test_stopping_mid_answer_drops_the_rest(env):
+    import threading
+    st = env["state"]
+    llm = MockLLM([{"role": "assistant", "content": "一二三四五六七八九十" * 6, "tool_calls": []}])
+    llm.stream_delay = 0.05
+    st.agent.llm = llm
+    brain = env["app"].state.make_voice_brain()
+    events: list[dict] = []
+    th = threading.Thread(target=brain.run, args=("数数", events.append))
+    th.start()
+    time.sleep(0.4)
+    brain.stop()
+    th.join(5)
+    n = len([e for e in events if e["type"] == "answer_delta"])
+    time.sleep(0.5)
+    assert 0 < n < 15 and len([e for e in events if e["type"] == "answer_delta"]) == n   # 停下后不再有字
 
 
 def test_voice_brain_interjection_continues_the_same_task(env):
