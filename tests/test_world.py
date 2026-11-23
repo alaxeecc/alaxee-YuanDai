@@ -837,3 +837,85 @@ def test_chat_gesture_is_hidden_from_user_and_drives_body(env):
         w = st.world_hub.world
         assert w.live.phase in ("approaching", "at_screen") and w.live.lean
         assert w.live.utterance["text"] == "嘿嘿，想我了没？"
+
+
+# ---------------------------------------------------------------- 之前记下的小问题
+
+def _talk_until_living(w, clk):
+    for _ in range(40):
+        clk.t += 0.5
+        w.tick()
+        if w.live.phase == "living":
+            return
+
+
+def test_pause_overlapping_conversation_counts_once(tmp_path):
+    """先跟她说话、说话中途暂停日常、再恢复、再说完：重叠那段只往后推一次。"""
+    w, clk = make(tmp_path)
+    ends0 = w.state["activity"]["ends"]
+    t1 = clk.t
+    w.call("chat")                                   # 交流开始（她手上的事暂停）
+    clk.t += 100
+    w.configure(life_running=False)                  # 交流中暂停日常
+    clk.t += 1000
+    w.configure(life_running=True)
+    clk.t += 50
+    w.say("嗯。")
+    w.release(delay=0)
+    _talk_until_living(w, clk)
+    # 应该推后的总时长 = 交流开始到恢复正常的整段（两段暂停的并集），不是两段相加
+    assert w.state["activity"]["ends"] == pytest.approx(ends0 + (clk.t - t1), abs=1)
+
+
+def test_conversation_inside_life_pause_counts_once(tmp_path):
+    """日常暂停期间来回说了几句话：恢复日常时只按暂停的时长推后。"""
+    w, clk = make(tmp_path)
+    ends0 = w.state["activity"]["ends"]
+    w.configure(life_running=False)
+    t2 = clk.t
+    clk.t += 300
+    w.call("chat")
+    clk.t += 60
+    w.say("在呢。")
+    w.release(delay=0)
+    _talk_until_living(w, clk)
+    clk.t += 600
+    w.configure(life_running=True)
+    assert w.state["activity"]["ends"] == pytest.approx(ends0 + (clk.t - t2), abs=1)
+
+
+def test_mind_error_not_stale(tmp_path):
+    w, clk = make(tmp_path)
+    step(w, clk, 31 * 60)
+    w.take_request()
+    w.decision_failed("ConnectError")
+    snap = w.snapshot()["mind"]
+    assert snap["error"] and snap["error_at"] == pytest.approx(clk.t)
+    # 你跟她说话、她用模型回答了：模型又接得上了，说完就想，不等满 10 分钟
+    w.call("chat")
+    clk.t += 3
+    w.say("我在呢。")
+    w.release(delay=0)
+    _talk_until_living(w, clk)
+    w.advance()
+    assert w.take_request() is not None
+    w.decision_failed("ConnectError")
+    # 暂停日常：不会再想了，旧的错误不再挂着
+    w.configure(life_running=False)
+    assert w.snapshot()["mind"]["error"] == ""
+
+
+def test_prop_follows_protocol_when_turned(tmp_path):
+    w, clk = make(tmp_path)                          # 沙发上看书
+    assert w.snapshot()["prop"] == "book"
+    w.call("window")                                 # 原地转头：书还拿着
+    snap = w.snapshot()
+    assert snap["phase"] == "turned" and snap["prop"] == "book"
+    w.release(delay=0)
+    _talk_until_living(w, clk)
+    step(w, clk, 31 * 60)
+    decide(w, {"next": {"doing": "躺着刷手机", "spot": "sofa", "pose": "lie_phone", "minutes": 30}})
+    assert w.snapshot()["prop"] == "phone"
+    w.call("window")                                 # 躺着的先坐起来：手机放下
+    snap = w.snapshot()
+    assert snap["base_pose"] == "sit_rest" and snap["prop"] == ""

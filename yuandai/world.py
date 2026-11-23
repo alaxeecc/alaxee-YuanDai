@@ -153,6 +153,7 @@ class World:
         self.asking = ""                     # 正在想的是哪种：next / notice / recall
         self.stashed: dict | None = None     # 交流中想好的下一件事：说完话再去做
         self.mind_error = ""
+        self.mind_error_at = 0.0
         self.state = self._load()
         if "life_paused_at" in self.state:   # 上次关掉时日常是暂停的：保持暂停，不补算
             self.opts.life_running = False
@@ -429,6 +430,7 @@ class World:
             self.inflight = False
             self.waiting = False
             self.mind_error = (error or "接不上模型")[:200]
+            self.mind_error_at = now
             if self.recall is not None:
                 self._apply_recall(None, now)
             if self.asking != "notice":
@@ -573,8 +575,14 @@ class World:
                 if not life_running:
                     self.advance(now)
                     st["life_paused_at"] = now
+                    self.mind_error = ""           # 暂停期间不会再想：旧的“没接上模型”不再挂着
                 else:
-                    paused = now - float(st.pop("life_paused_at", now))
+                    since = float(st.pop("life_paused_at", now))
+                    # 和你交流的那段（还没结束）由 _resume 算：这里只算交流开始之前暂停的部分，不重复
+                    if self.live.paused_at is not None:
+                        paused = max(since, self.live.paused_at) - since
+                    else:
+                        paused = now - since
                     st["activity"]["ends"] += paused
                     st["activity"]["credited"] = now
                     st["needs_at"] = now
@@ -653,6 +661,10 @@ class World:
             text = " ".join((text or "").split())
             if not text:
                 return
+            if self.mind_error and not self.inflight and self.recall is None:
+                # 她刚用模型回答了你：模型又接得上了，说完话就想下一件事，不用等满 10 分钟
+                a = self.state["activity"]
+                a["ends"] = min(a["ends"], lv.paused_at if lv.paused_at is not None else now)
             lean = gesture == "lean_in" and self.opts.closeup
             if lean:
                 self._come_over(now)
@@ -747,8 +759,10 @@ class World:
         lv = self.live
         a = self.state["activity"]
         if lv.paused_at is not None:
-            paused = now - lv.paused_at
-            a["ends"] += paused           # 被打断的时间不算进这件事：回来接着做，进度不丢
+            # 被打断的时间不算进这件事：回来接着做，进度不丢。日常同时也暂停着的那段由 configure 算，这里不重复算
+            life_paused = self.state.get("life_paused_at")
+            until = min(now, float(life_paused)) if life_paused is not None else now
+            a["ends"] += max(0.0, until - lv.paused_at)
             a["credited"] = now
             lv.paused_at = None
         back = "转回去" if lv.phase == "turned" else "回去"
@@ -799,12 +813,14 @@ class World:
                 "look": "viewer" if lv.phase in ("turned", "at_screen") else "",
                 "move": {"from": lv.move_from, "to": lv.move_to, "start": lv.move_start, "end": lv.move_end}
                 if moving else None,
-                "prop": "" if lv.phase != "living" else pose_def.get("prop", ""),
+                # 原地转头说话时手里的东西还拿着（躺着的先坐起来，手机放下）；走去屏幕前就放下
+                "prop": pose_def.get("prop", "") if lv.phase == "living"
+                else self.poses.get(base, {}).get("prop", "") if lv.phase == "turned" else "",
                 "activity": {"doing": a["doing"], "spot": a["spot"], "pose": a["pose"],
                              "started": a["started"], "ends": a["ends"], "paused": lv.paused_at is not None,
                              "text": self.activity_text()},
                 "mind": {"thinking": self.inflight, "recalling": self.recall is not None, "error": self.mind_error,
-                         "urges": len(self.state.get("urges", []))},
+                         "error_at": self.mind_error_at, "urges": len(self.state.get("urges", []))},
                 "gesture": "lean_in" if lv.lean else lv.gesture,
                 "closeup": self.opts.closeup, "life_running": self.opts.life_running,
                 "thinking": lv.thinking, "speaking": lv.speaking, "utterance": lv.utterance,

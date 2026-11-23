@@ -321,7 +321,7 @@ function drawGirl(t, pose, prop, turned = false) {
     ctx.strokeStyle = DRESS; line(sx, -0.77, ex, ey);
     ctx.strokeStyle = SKIN; line(ex, ey, h[0], h[1]);
   }
-  drawProp(fid === "stretch" ? "" : prop || hands.prop, hands, t);
+  drawProp(fid === "stretch" ? "" : prop, hands, t);   // 拿什么只听世界状态的 prop（和以后的 UE5 端一致）
   // 头
   ctx.fillStyle = SKIN; ctx.fillRect(-0.018, -0.84, 0.036, 0.05);
   if (turned) {   // 歪头看着你
@@ -689,7 +689,7 @@ function renderShare(sh, state) {
   if (mind.recalling) parts.push("她在回想远黛没运行那段时间做了什么…");
   else if (mind.thinking) parts.push("她在想接下来做什么…");
   else if (state && state.activity) parts.push(`她现在：${state.activity.text}，打算做到 ${hm(state.activity.ends)} 左右`);
-  if (mind.error) parts.push("刚才想下一件事时没接上模型（" + mind.error + "），她先接着做手上的事，过一会儿再想");
+  if (mind.error) parts.push((mind.error_at ? hm(mind.error_at) + " " : "刚才") + "想下一件事时没接上模型（" + mind.error + "），她先接着做手上的事，过一会儿再想");
   if (st) {
     if (st.urges.length) parts.push("她记着想跟你说：" + st.urges.map((u) => `${u.text}（${hm(u.t)}）`).join("；"));
     parts.push((st.can ? "" : "现在不说：") + st.reason);

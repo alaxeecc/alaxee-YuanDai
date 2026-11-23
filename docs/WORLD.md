@@ -134,7 +134,7 @@
 | `pose` | `walk` / `turn_talk` / `lean_in` / `stand_talk` / 她正在做的事的姿势 id（`hello.poses` 里的）。以后 UE5 里每个 id 对应一段动画 |
 | `base_pose` | 原地转头说话时身体保持的姿势（正在做的事的姿势；睡着时是 `sit_rest`） |
 | `look` | `viewer`：看向屏幕外的虚拟观察点（不是看见了用户）；空：看着自己手上的事 |
-| `prop` | 手里的道具（`book`、`watering_can`、`pen`），只在 `living` 时有 |
+| `prop` | 手里的道具（`book`、`watering_can`、`pen`、`phone`、`pillow`）。`living` 时是当前姿势的道具；`turned`（原地转头说话）时是 `base_pose` 的道具（书、笔还拿着，躺着的坐起来、手机放下）；走去屏幕前、在屏幕前时为空。渲染端只按这个字段画道具 |
 | `utterance` | 她正在说的话。`voice: false`（打字聊天）：按 `duration` 动嘴、逐字显示字幕；`voice: true`（语音）：嘴型跟 `speaking`，以后可以换成真实音频的口型 |
 | `thinking` | 在想怎么回答（可以做思考的表情） |
 | `closeup` | 是否允许她走过来凑近（用户设置） |
