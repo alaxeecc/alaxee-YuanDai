@@ -7,6 +7,8 @@
   - 远黛 × PI 契约只保留一份：`docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md`（两边原副本逐字节一致）。
   - 原远黛仓库 `alaxeecc/YuanDai` 及其两个 Draft PR 尚未归档或关闭，由用户在 GitHub 上处理；GitHub 仓库改名同样由用户完成。
 - **技术方向（2026-11-22 讨论）：** 原则见 `AGENTS.md`“技术选型原则”（每层按效果选、不绑定硬件、能放云端的放云端）。按此原则的分层推荐：大脑与学习/自我优化用 Python（远黛现有代码继续沿用，不重写）；声音用 Python 实时语音框架与选定的语音模型；记忆沿用 PI（PostgreSQL 为核心）；设置界面、网页与手机入口用 TypeScript；身体（房间与人物）首选 Unreal Engine 5 + MetaHuman，风格（写实或风格化）、面部动画等跨硬件方案到形象阶段再定。各层之间用 JSON Schema 格式约定和实时连接通信。除“大脑用 Python”外，其余各层到对应阶段再逐项确认。
+- **最新进展（2026-11-24）：设置页分栏。** 用户：长长的滚动页面是“最糟糕的设计”。设置页顶上一排分栏（模型、按任务选模型、权限、语音、UE5 形象、摄像头与刷脸、云端记忆），一次只显示一类；记住上次看的栏，还没配好模型时固定在“模型”；权限栏有自己的“保存权限”（保存后留在设置页）。语音没装好时直接跳到“语音”栏。以后加新设置也放进对应的栏，不要再往下堆。
+- **UE5 进展（2026-11-24，用户电脑上）：** 用了网上的角色 K-POP SERIES: Ryu（ARKit 变形目标）+ 自建 `ABP_YuanDai`（Live Link Pose，Subject YuanDai，待机动画接 Input Pose），眨眼、口型通了；房间用 Fab 的客厅场景迁移进 Ryu 工程；UE 5.8 的 Unreal MCP 接到远黛，她能找资产、开关卡。见 `docs/UE5.md` 五点五、五点六。
 - **最新进展（2026-11-24）：摄像头与 Windows Hello（粗版）。** 详见 `docs/CAMERA.md`。
   - 用户问摄像头和 Windows Hello 红外摄像头有没有用，同意的安排：普通摄像头做“你在不在 + 看着你” → Windows Hello 确认重要操作 → 红外摄像头关灯也看得见；“让她看一眼”和录身体动作以后再说。
   - 只在本机算（YuNet 人脸检测，230 KB 模型在 `yuandai/assets/`，BSD-3），不认人、不存画面、不上传；默认关着。组件（OpenCV、Windows 上的 winrt）在设置页一键安装。

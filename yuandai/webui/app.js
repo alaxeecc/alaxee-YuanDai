@@ -66,17 +66,36 @@ function renderMarkdown(src) {
 }
 
 // ================================================================ 视图切换
-function showView(name) {
+// 设置页分栏：一次只看一类（模型、权限、语音……），记住上次看的是哪一栏
+const SET_TAB_KEY = "yuandai-settings-tab";
+function showSettingsTab(tab) {
+  const tabs = [...document.querySelectorAll(".set-tab")];
+  if (!tabs.some((b) => b.dataset.tab === tab)) tab = "model";
+  tabs.forEach((b) => { b.classList.toggle("active", b.dataset.tab === tab); b.setAttribute("aria-selected", b.dataset.tab === tab); });
+  document.querySelectorAll(".set-pane").forEach((p) => p.classList.toggle("active", p.dataset.pane === tab));
+  try { localStorage.setItem(SET_TAB_KEY, tab); } catch (_) { /* 无痕模式等存不了就算了 */ }
+  $("#view-settings").scrollTop = 0;
+  const active = tabs.find((b) => b.dataset.tab === tab);
+  if (active) active.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+document.querySelectorAll(".set-tab").forEach((b) => b.addEventListener("click", () => showSettingsTab(b.dataset.tab)));
+
+function showView(name, tab) {
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
   if (name === "memory") { loadMemories(); loadMeaning(); }
   if (name === "ext") loadExtensions(true);
   if (name === "tasks") { loadTasks(); loadEvals(); loadImprove(); }
-  if (name === "settings") { loadVoice(); loadRouting(); loadPI(); loadAvatar(); loadEyes(); }
+  if (name === "settings") {
+    let saved = null;
+    try { saved = localStorage.getItem(SET_TAB_KEY); } catch (_) { /* 存不了 */ }
+    showSettingsTab(tab || (state && !state.configured ? "model" : saved) || "model");
+    loadVoice(); loadRouting(); loadPI(); loadAvatar(); loadEyes();
+  }
   if (name === "chat") $("#input").focus();
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
-$("#model-status").addEventListener("click", () => showView("settings"));
+$("#model-status").addEventListener("click", () => showView("settings", "model"));
 
 // ================================================================ 状态 & 设置
 let state = null;
@@ -356,7 +375,7 @@ async function switchTo(target) {
 $("#switch-btn").addEventListener("click", (e) => { e.stopPropagation(); $("#switch-panel").hidden ? openSwitcher() : closeSwitcher(); });
 $("#switch-search").addEventListener("input", renderSwitchPanel);
 $("#switch-refresh").addEventListener("click", () => loadSwitchModels(true));
-$("#switch-manage").addEventListener("click", () => { closeSwitcher(); showView("settings"); });
+$("#switch-manage").addEventListener("click", () => { closeSwitcher(); showView("settings", "model"); });
 document.addEventListener("click", (e) => { if (!$("#switch-panel").hidden && !e.target.closest(".switcher")) closeSwitcher(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSwitcher(); });
 
@@ -381,7 +400,7 @@ async function testConnection() {
   }
 }
 
-async function saveSettings() {
+async function saveSettings(stay = false) {
   const p = providerById(selectedProvider);
   const body = {
     ...probeBody(),
@@ -397,7 +416,7 @@ async function saveSettings() {
   if (!body.base_url) return toast("请先填写接口地址", true);
   if (!body.model) return toast("请先选择或填写模型名", true);
   if (p.needs_key && !body.api_key && !p.key_saved) return toast(`${p.name} 需要 API Key，请先粘贴 Key`, true);
-  $("#save-btn").disabled = true;
+  $("#save-btn").disabled = $("#perm-save").disabled = true;
   try {
     const r = await api("/api/settings", body);
     state = r.state;
@@ -406,12 +425,12 @@ async function saveSettings() {
     fillSettings();
     $("#welcome").hidden = true;
     (r.warnings || []).forEach((w) => toast(w, true));
-    if (!(r.warnings || []).length) toast("已保存，可以开始对话了");
-    showView("chat");
+    if (!(r.warnings || []).length) toast(stay ? "已保存" : "已保存，可以开始对话了");
+    if (!stay) showView("chat");
   } catch (e) {
     toast(e.message, true);
   } finally {
-    $("#save-btn").disabled = false;
+    $("#save-btn").disabled = $("#perm-save").disabled = false;
   }
 }
 
@@ -431,7 +450,8 @@ $("#delete-provider").addEventListener("click", async () => {
   }
 });
 $("#test-btn").addEventListener("click", testConnection);
-$("#save-btn").addEventListener("click", saveSettings);
+$("#save-btn").addEventListener("click", () => saveSettings());
+$("#perm-save").addEventListener("click", () => saveSettings(true));
 $("#f-temperature").addEventListener("input", (e) => { $("#temp-value").textContent = e.target.value; });
 $("#toggle-key").addEventListener("click", () => {
   const i = $("#f-api-key");
@@ -1623,11 +1643,11 @@ async function startVoice() {
   try { info = voiceInfo = await api("/api/voice"); } catch (e) { toast(e.message, true); return; }
   if (!info.installed) {
     toast("语音组件还没装好，请在“设置 → 语音对话”里点“安装语音组件”。", true);
-    showView("settings"); $("#voice-card").scrollIntoView({ block: "start" }); return;
+    showView("settings", "voice"); return;
   }
   if (info.problems.length) {
     toast(info.problems[0], true);
-    showView("settings"); $("#voice-card").scrollIntoView({ block: "start" }); return;
+    showView("settings", "voice"); return;
   }
   const unsupported = voiceSupportProblem();
   if (unsupported) {

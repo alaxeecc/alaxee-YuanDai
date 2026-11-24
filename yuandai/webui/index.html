@@ -219,6 +219,17 @@
         </div>
         <header class="page-head"><h2>设置</h2></header>
 
+        <nav class="set-tabs" id="set-tabs" role="tablist">
+          <button type="button" class="set-tab" role="tab" data-tab="model">模型</button>
+          <button type="button" class="set-tab" role="tab" data-tab="routing">按任务选模型</button>
+          <button type="button" class="set-tab" role="tab" data-tab="perm">权限</button>
+          <button type="button" class="set-tab" role="tab" data-tab="voice">语音</button>
+          <button type="button" class="set-tab" role="tab" data-tab="avatar">UE5 形象</button>
+          <button type="button" class="set-tab" role="tab" data-tab="eyes">摄像头与刷脸</button>
+          <button type="button" class="set-tab" role="tab" data-tab="cloud">云端记忆</button>
+        </nav>
+
+        <div class="set-pane" data-pane="model">
         <div class="card">
           <h3><span class="step">1</span>选择模型服务</h3>
           <div class="provider-group-title">云端服务</div>
@@ -281,8 +292,19 @@
           </details>
         </div>
 
+        <div class="save-bar">
+          <button type="button" id="save-btn" class="primary big">保存并开始使用</button>
+        </div>
+
+        <div class="card goto-ext">
+          <span>想让远黛使用 <b>Skills</b> 或 <b>MCP</b>？在左边的“Skills / MCP”页添加。</span>
+          <button type="button" class="ghost small" id="goto-ext">去添加 →</button>
+        </div>
+        </div>
+
+        <div class="set-pane" data-pane="perm">
         <div class="card">
-          <h3><span class="step">3</span>权限</h3>
+          <h3>权限 <span class="hint">远黛能在你电脑上做到哪一步</span></h3>
           <label class="switch-line">
             <input type="checkbox" id="p-shell">
             <span><b>允许执行系统命令</b><small>能跑脚本、处理数据，但命令会真的在你电脑上执行。不确定就先别开。</small></span>
@@ -299,15 +321,16 @@
             <input type="checkbox" id="p-verify">
             <span><b>做完后自动检查结果</b><small>用过工具的任务做完后，再请模型对照证据核对一遍，发现问题会让远黛自己修正。每个任务多用一次模型调用。关闭时只做不花钱的基本核对（例如文件是否真的写好）。</small></span>
           </label>
+          <div class="test-row">
+            <button type="button" id="perm-save" class="primary small">保存权限</button>
+          </div>
+        </div>
         </div>
 
-        <div class="save-bar">
-          <button type="button" id="save-btn" class="primary big">保存并开始使用</button>
-        </div>
-
+        <div class="set-pane" data-pane="routing">
         <div class="card" id="routing-card">
-          <h3>按任务选模型 <span class="hint">不设置就全部用上面选的模型</span></h3>
-          <p class="hint">和你聊天、简单的事用上面选的<b>日常模型</b>（现在是 <b id="r-main-model"></b>）。远黛判断一件事要分几步做、或者检查发现做得不对时，这件事剩下的部分自动换成<b>复杂任务</b>的模型。她自己过日子、整理记忆用<b>后台</b>的模型（适合免费的）。哪个模型连不上或限流，会自动换下一个能用的。</p>
+          <h3>按任务选模型 <span class="hint">不设置就全部用“模型”页选的模型</span></h3>
+          <p class="hint">和你聊天、简单的事用“模型”页选的<b>日常模型</b>（现在是 <b id="r-main-model"></b>）。远黛判断一件事要分几步做、或者检查发现做得不对时，这件事剩下的部分自动换成<b>复杂任务</b>的模型。她自己过日子、整理记忆用<b>后台</b>的模型（适合免费的）。哪个模型连不上或限流，会自动换下一个能用的。</p>
           <div class="route" id="r-strong">
             <label class="field">
               <span><b>复杂任务</b> <small class="hint">强一些的模型，例如 DeepSeek 的 deepseek-v4-pro</small></span>
@@ -365,7 +388,9 @@
             <span id="r-result" class="test-result"></span>
           </div>
         </div>
+        </div>
 
+        <div class="set-pane" data-pane="voice">
         <div class="card" id="voice-card">
           <h3>语音对话 <span class="hint">点对话框旁边的“语音”按钮，就能直接和远黛说话</span></h3>
           <div id="voice-install" class="voice-install" hidden>
@@ -410,7 +435,9 @@
             <span id="v-result" class="test-result"></span>
           </div>
         </div>
+        </div>
 
+        <div class="set-pane" data-pane="avatar">
         <div class="card" id="avatar-card">
           <h3>UE5 形象 <span class="hint">把远黛的表情、口型和头的动作发给 Unreal Engine 里的 MetaHuman（不需要 iPhone）。怎么装 UE、怎么接上，见项目里的 docs/UE5.md</span></h3>
           <label class="switch-line">
@@ -432,7 +459,9 @@
           </div>
           <p id="av-status" class="hint"></p>
         </div>
+        </div>
 
+        <div class="set-pane" data-pane="eyes">
         <div class="card" id="eyes-card">
           <h3>摄像头与 Windows Hello <span class="hint">都只在你的电脑上处理：不存画面、不上传。说明见项目里的 docs/CAMERA.md</span></h3>
           <div id="cam-install" class="voice-install" hidden>
@@ -474,7 +503,9 @@
           </div>
           <p id="hello-status" class="hint"></p>
         </div>
+        </div>
 
+        <div class="set-pane" data-pane="cloud">
         <div class="card" id="pi-card">
           <h3>云端记忆 <span class="hint">记忆和做过的事存在云端：换电脑、以后在手机或 3D 形象里，都是同一个她</span></h3>
           <p id="pi-status" class="pi-status"></p>
@@ -519,11 +550,8 @@
           </div>
           <div id="pi-rejected" class="hint" hidden></div>
         </div>
-
-        <div class="card goto-ext">
-          <span>想让远黛使用 <b>Skills</b> 或 <b>MCP</b>？在左边的“Skills / MCP”页添加。</span>
-          <button type="button" class="ghost small" id="goto-ext">去添加 →</button>
         </div>
+
       </div>
     </section>
   </main>
