@@ -119,6 +119,27 @@ MetaHuman 本来就能被 iPhone 上的“Live Link Face”应用驱动（演员
 
 **授权**：这类角色多是付费资产（Ryu 在 ArtStation 标价 149 美元），要用正规渠道买来的版本；角色工程放在远黛仓库外面，别提交进来。
 
+## 五点六、让 AI 直接操作 UE（不用一步步点）
+
+> 2026-11 用户嫌一步步截图教太慢。UE 5.8 自带实验性的 **Unreal MCP** 插件（内部名 ModelContextProtocol），
+> 在编辑器里开一个本机 MCP 服务 `http://127.0.0.1:8000/mcp`（HTTP / SSE，没有鉴权、只给本机用），
+> 能放物体、打光、改材质和蓝图等。远黛的 MCP 客户端支持 Streamable HTTP，所以**远黛自己就能接上去操作 UE**。
+> **没有实测**：远黛和这个插件之间没试过；插件是实验性的，工具多少、能不能看到画面都还不清楚。
+
+1. UE：编辑 → 插件，搜 **Unreal MCP** 勾上（看到 **All Toolsets** 也勾上）→ 重启。
+2. UE：编辑 → 编辑器偏好设置 → 通用 → **Model Context Protocol** → 勾 **Auto Start Server**（端口默认 8000）。
+3. 远黛：左边 **Skills / MCP** → MCP 的框里粘贴下面这段 → **保存并连接**：
+   ```json
+   {"mcpServers": {"unreal": {"url": "http://127.0.0.1:8000/mcp"}}}
+   ```
+   UE 要先开着；后开的话点 **重新连接**。列表里显示 unreal 和工具数 = 接上了。
+4. 然后直接跟她说要做什么（例如“把 SK_RYU_PERFORMANCE 放到卧室窗边，动画类用 ABP_YuanDai，打一盏暖色的灯”）。
+   复杂的事建议在设置里让她用 `deepseek-v4-pro`。
+
+注意：让 AI 动工程之前先**保存、备份**整个工程文件夹（每次调用一般是一步撤销）；8000 端口别开到局域网外。
+另一种：在 UE 的控制台输入 `ModelContextProtocol.GenerateClientConfig ClaudeCode`（或 `Codex`）生成配置，
+在工程目录里用 Claude Code / Codex 操作。
+
 ## 六、可以调的（远黛设置 → UE5 形象 → 连接设置）
 
 | 设置 | 默认 | 什么时候改 |
