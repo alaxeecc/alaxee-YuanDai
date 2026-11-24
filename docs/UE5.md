@@ -211,6 +211,8 @@ MetaHuman 本来就能被 iPhone 上的“Live Link Face”应用驱动（演员
 | 嘴和声音对不上 | 调“嘴型往后挪多少毫秒”，每次 ±50 试 |
 | 想确认远黛到底有没有发 | 先关掉 UE，在远黛目录里运行 `.venv\Scripts\python -m yuandai.face listen`，会每半秒打印一次收到的张嘴、眨眼、笑、头的数值 |
 | 想不开远黛、只测 UE 那边 | 运行 `.venv\Scripts\python -m yuandai.face demo`，给 UE 发 8 秒“笑着说一句话” |
+| 重启 UE 后又回到原来的关卡，导入的房间“不见了” | 没设启动地图：内容浏览器里双击打开房间关卡（如 `YuanDai_Bedroom`）；项目设置 → 地图和模式 → **编辑器开始地图** 和 **游戏默认地图** 都选它 |
+| 打开关卡提示“使用 Nanite 资产需要 Shader Model 6（SM6）” | 项目设置 → 平台 → Windows → **默认 RHI** 选 DirectX 12，**D3D12 目标着色器格式** 勾 **SM6** → 重启 UE（第一次要编译着色器，可能要等十几分钟以上） |
 | 身体动作：设置页写“UE 那边还没回话” | 没装 `yuandai_body.py` 或装完没重启 UE；UE 日志里搜“[远黛]”；Python Editor Script Plugin 没开 |
 | 身体动作：“没找到叫 YuanDai 的角色” | 关卡大纲里她的名字不是 YuanDai：改名，或改 `yuandai_body.py` 开头的 `ACTOR` |
 | 身体动作：显示“刚播：……”但她不动 | 动画蓝图里少了 Slot 'DefaultSlot'（五点七第 2 步），或者动画骨架不对（没重定向） |
