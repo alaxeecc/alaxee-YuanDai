@@ -10,6 +10,7 @@
 | `skill-writing` | 远黛自己写技能前看的写法说明 | 无 |
 | `meeting-minutes` | 把会议 / 讨论记录整理成纪要：结论、待办表格（负责人、截止日期）、未决问题 | 2 个 |
 | `korean-translation` | 中韩互译，附发音和敬语说明；看懂韩语短信、通知并列出要点 | 3 个 |
+| `ue-body-motions` | 给 UE 里的她加身体动作：找动画、导入、重定向到她的骨架，按名字放进 `/Game/YuanDai/Motions`（接收脚本见 docs/UE5.md 五点七） | 无 |
 | `ue-room-lighting` | 在 UE 里调房间的灯光、曝光、材质（接上 Unreal MCP 后）；有原来的 .blend 时先用 Blender 后台读出它的灯和摄像机，照着重建 | 无 |
 
 后两个也是现成的试用品：在“Skills / MCP”页点它的“详情” → “一键评估”，就能看到“装了 / 没装”的对比和她自己用上了几次；

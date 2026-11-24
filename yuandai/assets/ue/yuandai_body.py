@@ -1,0 +1,286 @@
+"""远黛的身体动作：在 Unreal 编辑器里收远黛发来的“她现在在干什么”，给角色播动画。
+
+远黛那边（face.py 的 FaceSender）每秒 10 次用 UDP 发一小段 JSON 到 127.0.0.1:11112：
+  {"v": 1, "src": "...", "state": "speaking", "gesture": "wave", "gesture_seq": 3, "greet": "", "greet_seq": 1}
+这个脚本在编辑器里每帧看一眼收到没有，按这些播动画：
+- 她配了动作（gesture_seq 变了）：播 wave / laugh / shy / pout / lean_in 开头的动画，会打断正在播的。
+- 看到你了（greet_seq 变了）：播 greet 开头的动画。
+- 在想：播一次 think 开头的；说话时：每隔几秒播一个 talk 开头的；平时：每隔十几秒播一个 idle 开头的。
+  这一类没有动画就什么都不做（脸照样动）。
+
+动画放在 /Game/YuanDai/Motions（子文件夹也行），按名字开头分类，大小写随意，前面可以带 A_ / AM_ / AS_：
+  wave_01、Laugh、AM_shy_cover_face、idle_look_around、talk_2 ……
+同一类有好几个就随机挑。动画序列（AnimSequence）和蒙太奇（AnimMontage）都行，骨架要和角色一样。
+新放进去的动画 10 秒内自动认出来，不用重启。
+
+角色这边只要一件事：动画蓝图的 AnimGraph 里有一个 Slot 'DefaultSlot' 节点（接在原来的待机动画后面、
+Live Link Pose 前面）。动画会在这个插槽里播，播完自动回到待机；脸还是 Live Link 在动。
+
+装法（在远黛目录里）：python -m yuandai.ue_body install <UE 项目目录>
+它把这个文件复制到项目的 Content/Python，并在 init_unreal.py 里加一行启动，以后每次打开 UE 自动运行。
+不想重启 UE：在 UE 的输出日志里切到 Python，输入 import yuandai_body; yuandai_body.start()
+
+远黛（通过 UE 的 MCP 运行 Python）可以用 yuandai_body.status() 看现在的情况。
+"""
+from __future__ import annotations
+
+import json
+import random
+import socket
+import time
+
+try:
+    import unreal  # 只有在 UE 编辑器里才有
+except ImportError:  # 测试 / 不在 UE 里：只能用 Brain 和 category
+    unreal = None
+
+PORT = 11112
+BIND = "127.0.0.1"          # UE 和远黛不在一台电脑上：改成 "0.0.0.0"
+ACTOR = "YuanDai"           # 关卡里角色的名字（大纲里显示的）
+MOTIONS = "/Game/YuanDai/Motions"
+SLOT = "DefaultSlot"
+BLEND = 0.3                 # 淡入淡出秒数
+GESTURES = ("lean_in", "wave", "laugh", "shy", "pout")
+CATEGORIES = GESTURES + ("greet", "idle", "talk", "think")
+_PREFIXES = ("am_", "as_", "a_", "anim_", "mm_")
+_ALIASES = {"lean": "lean_in"}
+STALE = 5.0                 # 这么久没收到远黛的消息：当她不在说话（远黛关了）
+
+
+def category(name: str) -> str:
+    """动画名字 → 分类（不认识就是空）。"""
+    n = name.lower()
+    for p in _PREFIXES:
+        if n.startswith(p):
+            n = n[len(p):]
+            break
+    for c in sorted(CATEGORIES, key=len, reverse=True):
+        if n.startswith(c):
+            return c
+    for a, c in _ALIASES.items():
+        if n.startswith(a):
+            return c
+    return ""
+
+
+class Brain:
+    """决定什么时候播哪一类动画（不碰 UE，方便测试）。"""
+
+    IDLE_EVERY = (12.0, 25.0)
+    TALK_EVERY = (4.0, 8.0)
+
+    def __init__(self, rng: random.Random | None = None):
+        self.rng = rng or random.Random()
+        self.seen: dict[str, tuple[int, int]] = {}     # 每个发送端上次的（动作序号, 打招呼序号）
+        self.state = "idle"
+        self.last_msg = -1e9
+        self.next_idle = 0.0
+        self.next_talk = 0.0
+        self.started = False
+
+    def _enter(self, state: str, now: float) -> None:
+        self.state = state
+        if state == "speaking":
+            self.next_talk = now + self.rng.uniform(0.8, 2.0)
+        elif state in ("idle", "listening", "away"):
+            self.next_idle = now + self.rng.uniform(6.0, 12.0)
+
+    def decide(self, msg: dict | None, now: float, busy: bool, have: set[str]) -> str:
+        """msg：这一帧收到的最新一条（没有就是 None）；busy：正在播；have：有动画的分类。返回要播的分类。"""
+        pick = ""
+        if not self.started:                            # 刚开始：别一上来就播小动作
+            self.started = True
+            self._enter(self.state, now)
+        if msg is not None:
+            self.last_msg = now
+            src = str(msg.get("src", ""))
+            seqs = (int(msg.get("gesture_seq") or 0), int(msg.get("greet_seq") or 0))
+            old = self.seen.get(src)
+            self.seen[src] = seqs
+            state = str(msg.get("state") or "idle")
+            if state != self.state:
+                self._enter(state, now)
+                if state == "thinking" and "think" in have and not busy:
+                    pick = "think"
+            if old is not None:                         # 第一条消息只记下序号：不补播刚打开前的动作
+                g = str(msg.get("gesture") or "")
+                if seqs[0] != old[0] and g in have:
+                    return g                            # 她配的动作：马上播，打断别的
+                if seqs[1] != old[1] and "greet" in have and not busy:
+                    return "greet"
+            if pick:
+                return pick
+        elif now - self.last_msg > STALE and self.state != "idle":
+            self._enter("idle", now)                    # 远黛关了：回到平时
+        if busy:
+            return ""
+        if self.state == "speaking" and now >= self.next_talk:
+            self.next_talk = now + self.rng.uniform(*self.TALK_EVERY)
+            return "talk" if "talk" in have else ""
+        if self.state in ("idle", "listening", "away") and now >= self.next_idle:
+            self.next_idle = now + self.rng.uniform(*self.IDLE_EVERY)
+            return "idle" if "idle" in have else ""
+        return ""
+
+
+class Body:
+    """在 UE 编辑器里：每帧收消息、找角色、播动画，并把情况回给远黛。"""
+
+    def __init__(self, port: int = PORT):
+        self.port = port
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind((BIND, port))
+        self.sock.setblocking(False)
+        self.brain = Brain()
+        self.rng = random.Random()
+        self.assets: dict[str, list] = {}
+        self.scanned = -1e9
+        self.world = None
+        self.world_kind = ""
+        self.actor = None
+        self.anim = None
+        self.looked = -1e9
+        self.peer = None
+        self.replied = 0.0
+        self.played, self.played_at, self.last_asset = "", -1e9, None
+        self.slot_ok: bool | None = None
+        self.error = ""
+        self.handle = unreal.register_slate_post_tick_callback(self._tick)
+        unreal.log(f"[远黛] 身体动作：在 UDP {BIND}:{port} 等远黛；动画放在 {MOTIONS}，角色名 {ACTOR}")
+
+    def stop(self) -> None:
+        try:
+            unreal.unregister_slate_post_tick_callback(self.handle)
+        finally:
+            self.sock.close()
+
+    # ----- 每帧
+    def _tick(self, _dt: float) -> None:
+        try:
+            self._step(time.monotonic())
+            if self.error:
+                self.error = ""
+        except Exception as e:  # noqa: BLE001 — 出错不能拖垮编辑器；同样的错只记一次日志
+            msg = f"{type(e).__name__}: {e}"
+            if msg != self.error:
+                unreal.log_warning(f"[远黛] 身体动作出错：{msg}")
+            self.error = msg
+
+    def _step(self, now: float) -> None:
+        msg = None
+        while True:
+            try:
+                data, addr = self.sock.recvfrom(4096)
+            except OSError:          # 没有更多了（Windows 上对方端口关着时也会报错，一样当没有）
+                break
+            try:
+                m = json.loads(data.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if isinstance(m, dict) and m.get("v") == 1:
+                msg, self.peer = m, addr
+        if now - self.scanned > 10.0:
+            self._scan()
+            self.scanned = now
+        anim = self._anim(now)
+        busy = bool(anim is not None and anim.is_any_montage_playing())
+        cat = self.brain.decide(msg, now, busy, set(self.assets))
+        if cat and anim is not None:
+            self._play(anim, cat, now)
+            busy = True
+        if anim is not None and busy and 0.4 < now - self.played_at < 2.0:
+            try:
+                self.slot_ok = bool(anim.is_slot_active(SLOT))
+            except Exception:  # noqa: BLE001
+                pass
+        if self.peer is not None and now - self.replied > 1.0:
+            self.replied = now
+            try:
+                self.sock.sendto(json.dumps(self.status(), ensure_ascii=False).encode("utf-8"), self.peer)
+            except OSError:
+                pass
+
+    def _scan(self) -> None:
+        reg = unreal.AssetRegistryHelpers.get_asset_registry()
+        found: dict[str, list] = {}
+        for d in reg.get_assets_by_path(MOTIONS, recursive=True):
+            cat = category(str(d.asset_name))
+            if not cat:
+                continue
+            obj = d.get_asset()
+            if isinstance(obj, unreal.AnimSequenceBase):
+                found.setdefault(cat, []).append(obj)
+        self.assets = found
+
+    def _anim(self, now: float):
+        ues = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
+        world, kind = ues.get_game_world(), "运行/模拟"
+        if world is None:
+            world, kind = ues.get_editor_world(), "编辑器"
+        if world != self.world:
+            self.world, self.world_kind, self.actor, self.anim, self.looked = world, kind, None, None, -1e9
+        if self.actor is not None and not unreal.SystemLibrary.is_valid(self.actor):
+            self.actor = self.anim = None
+        if self.actor is None and world is not None and now - self.looked > 2.0:
+            self.looked = now
+            for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+                if ACTOR in (a.get_actor_label(), a.get_name()):
+                    self.actor = a
+                    break
+        if self.actor is None:
+            return None
+        if self.anim is None or not unreal.SystemLibrary.is_valid(self.anim):
+            comp = self.actor.get_component_by_class(unreal.SkeletalMeshComponent)
+            if comp is None:
+                return None
+            if kind == "编辑器":
+                try:
+                    comp.set_update_animation_in_editor(True)   # 不点“模拟”时也让动画动起来
+                except Exception:  # noqa: BLE001
+                    pass
+            self.anim = comp.get_anim_instance()
+        return self.anim
+
+    def _play(self, anim, cat: str, now: float) -> None:
+        choices = self.assets.get(cat) or []
+        if not choices:
+            return
+        if len(choices) > 1 and self.last_asset in choices:
+            choices = [c for c in choices if c != self.last_asset]   # 同一类别连着播同一个
+        asset = self.rng.choice(choices)
+        if isinstance(asset, unreal.AnimMontage):
+            anim.montage_play(asset, 1.0)
+        else:
+            anim.play_slot_animation_as_dynamic_montage(asset, SLOT, BLEND, BLEND, 1.0, 1)
+        self.played, self.played_at, self.last_asset = f"{cat}：{asset.get_name()}", now, asset
+
+    def status(self) -> dict:
+        return {"v": 1, "type": "ue_body", "actor": self.actor is not None, "actor_name": ACTOR,
+                "world": self.world_kind, "motions": {k: len(v) for k, v in sorted(self.assets.items())},
+                "folder": MOTIONS, "played": self.played, "slot": self.slot_ok, "error": self.error,
+                "state": self.brain.state}
+
+
+_BODY: Body | None = None
+
+
+def start(port: int = PORT) -> Body:
+    """开始（已经在跑就重开一次，改了这个文件后也用它重新加载）。"""
+    global _BODY
+    stop()
+    _BODY = Body(port)
+    return _BODY
+
+
+def stop() -> None:
+    global _BODY
+    if _BODY is not None:
+        _BODY.stop()
+        _BODY = None
+
+
+def status() -> dict:
+    """现在的情况：找到角色没有、有哪些动画、刚播了什么、Slot 节点在不在。"""
+    if _BODY is None:
+        return {"running": False}
+    return {"running": True, **_BODY.status(), "last_message_seconds_ago": round(time.monotonic() - _BODY.brain.last_msg, 1)}

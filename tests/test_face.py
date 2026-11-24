@@ -362,7 +362,8 @@ def test_avatar_settings_start_stop_and_test(env):
     try:
         with TestClient(env["app"], base_url="http://127.0.0.1:8765") as c:
             r = c.get("/api/avatar").json()
-            assert r["settings"] == {"enabled": False, "host": "127.0.0.1", "port": 11111, "subject": "YuanDai",
+            assert r["settings"] == {"enabled": False, "host": "127.0.0.1", "port": 11111, "body_port": 11112,
+                                     "subject": "YuanDai",
                                      "lip_delay_ms": 80, "head_motion": 1.0}
             assert r["sender"]["running"] is False and st.face_sender is None
             assert c.post("/api/avatar/test").status_code == 409          # 没打开时不能试

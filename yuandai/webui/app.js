@@ -1897,6 +1897,7 @@ function renderAvatar(info) {
   $("#av-enabled").checked = a.enabled;
   if (document.activeElement?.closest?.("#avatar-card") == null) {
     $("#av-host").value = a.host; $("#av-port").value = a.port; $("#av-subject").value = a.subject;
+    $("#av-body-port").value = a.body_port;
     $("#av-delay").value = a.lip_delay_ms; $("#av-head").value = a.head_motion;
   }
   const s = info.sender, f = info.face;
@@ -1906,6 +1907,22 @@ function renderAvatar(info) {
   else text = `正在发给 ${s.target}（UE 里的名字：${s.subject}），已发 ${s.sent} 帧。她现在：${FACE_STATE[f.state] || f.state}` +
     (f.gesture ? `，${FACE_GESTURE[f.gesture] || f.gesture}` : "") + "。UE 那边看不到动作的话，按 docs/UE5.md 的“排查”一节检查。";
   $("#av-status").textContent = text;
+  $("#av-body").textContent = a.enabled ? bodyText(s.body || {}) : "";
+}
+
+const MOTION_NAME = { wave: "挥手", laugh: "笑", shy: "害羞", pout: "嘟嘴", lean_in: "凑近", greet: "打招呼",
+  idle: "平时的小动作", talk: "说话时的手势", think: "在想" };
+
+function bodyText(b) {
+  if (!b.connected) return `身体动作：UE 那边还没回话（端口 ${b.port || ""}）。没装 yuandai_body.py 的话，按 docs/UE5.md“五点七”装一下；装了就看 UE 有没有开着。`;
+  if (b.error) return `身体动作：UE 那边出错了：${b.error}`;
+  if (!b.actor) return `身体动作：UE 连上了（${b.world}），但关卡里没找到叫 ${b.actor_name} 的角色。`;
+  const m = Object.entries(b.motions || {}).map(([k, n]) => `${MOTION_NAME[k] || k} ${n}`).join("、");
+  let t = `身体动作：UE 连上了（${b.world}），找到 ${b.actor_name}。` +
+    (m ? `动画：${m}。` : `${b.folder} 里还没有动画，放进去就会用上。`);
+  if (b.played) t += ` 刚播：${b.played}。`;
+  if (b.slot === false) t += " 动画在播但看不到：动画蓝图里少了 Slot 'DefaultSlot' 节点。";
+  return t;
 }
 
 async function loadAvatar() {
@@ -1921,6 +1938,7 @@ async function loadAvatar() {
 function avatarBody() {
   const n = (sel) => { const v = $(sel).value.trim(); return v === "" ? null : Number(v); };
   return { enabled: $("#av-enabled").checked, host: $("#av-host").value.trim() || null, port: n("#av-port"),
+    body_port: n("#av-body-port"),
     subject: $("#av-subject").value.trim() || null, lip_delay_ms: n("#av-delay"), head_motion: n("#av-head") };
 }
 

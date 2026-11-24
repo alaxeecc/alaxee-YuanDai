@@ -16,11 +16,16 @@
   uint8 版本(6) | int32 长度 + 设备 id | int32 长度 + 主体名 | int32 帧号, float 子帧, int32 帧率分子, int32 分母
   | uint8 数量(61) | 61 个 float
 
+身体动作（另一条通道）：同一个线程每秒 10 次再发一小段 JSON 到 UDP 11112（她的状态、配的动作和序号），
+UE 编辑器里的 yuandai_body.py（yuandai/assets/ue/，用 python -m yuandai.ue_body install 装）收到后给角色播
+对应的动画，并每秒回一条它那边的情况（找到角色没有、有哪些动画），显示在设置页。
+
 **未在真机上验证**：头的转动在 MetaHuman 上的方向和幅度（正负号、弧度还是别的单位）——
 所以幅度很小，并且可以在设置里调（head_motion，0 = 头不动）。
 """
 from __future__ import annotations
 
+import json
 import math
 import random
 import re
@@ -54,6 +59,9 @@ FPS = 60
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 11111          # Live Link Face 的默认端口，UE 的 Apple ARKit Face Support 插件在这里收
 DEFAULT_SUBJECT = "YuanDai"   # UE 的 Live Link 窗口里显示的名字
+DEFAULT_BODY_PORT = 11112     # 身体动作（JSON）发到这个端口，UE 里的 yuandai_body.py 在这里收
+BODY_EVERY = 6                # 每发几帧脸发一次身体（60 帧 → 每秒 10 次）
+BODY_FRESH = 3.0              # UE 那边这么多秒内回过话就算连上了
 CHARS_PER_SEC = 6.5           # 打字聊天的回答按每秒多少字“说”（和 world.py 一致）
 VOICE_CHARS_PER_SEC = 4.5     # 语音朗读大约的语速（只用来估计动作保持多久）
 GESTURE_HOLD = 2.5            # 动作的表情说完后再保持一会儿（和 world.py 一致）
@@ -302,6 +310,8 @@ class FaceDriver:
         self.in_call = False
         self.thinking_since = 0.0
         self.gesture, self.gesture_until = "", 0.0
+        self.gesture_seq = 0          # 每配一次动作加一（UE 那边看到变了就播一次动画）
+        self.greet_seq = 0
         self.text: list[tuple[float, float, float, dict]] = []
         self._text_starts: list[float] = []
         self.text_end = 0.0
@@ -342,6 +352,7 @@ class FaceDriver:
                 self.text_end = now + dur
             if gesture:
                 self.gesture = gesture
+                self.gesture_seq += 1
                 self.gesture_until = (self.text_end if answer else now + 4.0) + GESTURE_HOLD
 
     def voice_event(self, ev: dict) -> None:
@@ -358,6 +369,7 @@ class FaceDriver:
                     self.mode = s
             elif t == "done" and ev.get("gesture"):
                 self.gesture = ev["gesture"]
+                self.gesture_seq += 1
                 self.gesture_until = now + len(ev.get("answer") or "") / VOICE_CHARS_PER_SEC + GESTURE_HOLD
             elif t == "call_ended":
                 self.in_call = False
@@ -385,6 +397,7 @@ class FaceDriver:
         kind = kind if kind in GREET_FACES else "back"
         with self.lock:
             self.greet_kind = kind
+            self.greet_seq += 1
             self.greet_until = self.clock() + GREET_TIMES[kind]
 
     def demo(self) -> None:
@@ -397,6 +410,15 @@ class FaceDriver:
             return {"state": self._state(now), "gesture": self.gesture if now < self.gesture_until else "",
                     "in_call": self.in_call, "sees_you": self.viewer_pos is not None,
                     "greeting": now < self.greet_until}
+
+    def body_message(self, src: str = "") -> dict:
+        """发给 UE 里 yuandai_body.py 的一条（她现在的状态、配的动作和序号）。"""
+        with self.lock:
+            now = self.clock()
+            return {"v": 1, "src": src, "state": self._state(now),
+                    "gesture": self.gesture if now < self.gesture_until else "", "gesture_seq": self.gesture_seq,
+                    "greet": self.greet_kind if now < self.greet_until else "", "greet_seq": self.greet_seq,
+                    "in_call": self.in_call}
 
     # ----- 每一帧
     def _state(self, now: float) -> str:
@@ -557,9 +579,12 @@ class FaceSender:
     """后台线程：每秒 60 次把 FaceDriver 算出的脸发给 UE。"""
 
     def __init__(self, driver: FaceDriver, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
-                 subject: str = DEFAULT_SUBJECT, fps: int = FPS):
+                 subject: str = DEFAULT_SUBJECT, fps: int = FPS, body_port: int | None = DEFAULT_BODY_PORT):
         self.driver = driver
         self.host, self.port, self.subject, self.fps = host, int(port), subject or DEFAULT_SUBJECT, fps
+        self.body_port = int(body_port) if body_port else None      # None = 不发身体动作
+        self.body: dict = {}                  # UE 那边最近回的情况
+        self.body_at = 0.0
         self.device_id = "yuandai-" + uuid.uuid5(uuid.NAMESPACE_DNS, f"{host}:{port}:{subject}").hex[:12]
         self.sent = 0
         self.error = ""
@@ -583,8 +608,30 @@ class FaceSender:
             self._thread = None
 
     def status(self) -> dict:
+        fresh = self.body_at > 0 and time.monotonic() - self.body_at < BODY_FRESH
         return {"running": self.running, "sent": self.sent, "error": self.error,
-                "target": f"{self.host}:{self.port}", "subject": self.subject}
+                "target": f"{self.host}:{self.port}", "subject": self.subject,
+                "body": {"port": self.body_port, "connected": fresh, **(self.body if fresh else {})}}
+
+    def _body_io(self, sock: socket.socket, addr) -> None:
+        """发一条身体动作；顺便收 UE 那边的回话（没有就算了）。出错不影响脸。"""
+        try:
+            sock.sendto(json.dumps(self.driver.body_message(self.device_id), ensure_ascii=False).encode("utf-8"), addr)
+        except OSError:
+            pass
+        while True:
+            try:
+                data, _ = sock.recvfrom(8192)
+            except OSError:          # 没有回话（Windows 上 UE 没在收时会报“连接被重置”，一样当没有）
+                return
+            try:
+                m = json.loads(data.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if isinstance(m, dict) and m.get("type") == "ue_body":
+                self.body = {k: m.get(k) for k in ("actor", "actor_name", "world", "motions", "folder", "played",
+                                                   "slot", "error")}
+                self.body_at = time.monotonic()
 
     def _run(self) -> None:
         try:
@@ -593,8 +640,14 @@ class FaceSender:
             self.error = f"地址不对：{self.host}（{e}）"
             return
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        body_sock, body_addr = None, None
+        if self.body_port:
+            body_addr = (addr[0], self.body_port)
+            body_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            body_sock.setblocking(False)
         period = 1.0 / self.fps
         nxt = time.monotonic()
+        n = 0
         try:
             while not self._stop.is_set():
                 try:
@@ -602,6 +655,9 @@ class FaceSender:
                     sock.sendto(encode_packet(vals, self.subject, self.device_id, fps=self.fps), addr)
                     self.sent += 1
                     self.error = ""
+                    if body_sock is not None and n % BODY_EVERY == 0:
+                        self._body_io(body_sock, body_addr)
+                    n += 1
                 except OSError as e:   # 发不出去（网络问题）：记下原因，接着试
                     self.error = f"{type(e).__name__}: {e}"
                 except Exception as e:  # noqa: BLE001 — 脸出错不能拖垮远黛
@@ -614,6 +670,8 @@ class FaceSender:
                     self._stop.wait(wait)
         finally:
             sock.close()
+            if body_sock is not None:
+                body_sock.close()
 
 
 # ---------------------------------------------------------------- 排查用的小工具
