@@ -11,6 +11,8 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
+import soft
+
 K: dict = {}            # build_home 传进来：box、hexcol、CEIL、col
 
 
@@ -153,6 +155,29 @@ def _mat_fluffy(name, color, bump=0.6, scale=180.0):
     return m
 
 
+def _mat_knit(name, color):
+    """针织：一条条的粗棱（波浪纹做凹凸）+ 绒面。"""
+    m = bpy.data.materials.get(name)
+    if m:
+        return m
+    m = _mat(name, color, rough=0.9, sheen=0.8, sheen_tint="#ffffff")
+    nt = m.node_tree
+    w = nt.nodes.new("ShaderNodeTexWave")
+    w.wave_type = "BANDS"
+    w.bands_direction = "X"
+    w.wave_profile = "SIN"
+    w.inputs["Scale"].default_value = 60.0
+    w.inputs["Distortion"].default_value = 1.5
+    w.inputs["Detail"].default_value = 3.0
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    nt.links.new(tc.outputs["Object"], w.inputs["Vector"])
+    bp = nt.nodes.new("ShaderNodeBump")
+    bp.inputs["Strength"].default_value = 0.6
+    nt.links.new(w.outputs["Fac"], bp.inputs["Height"])
+    nt.links.new(bp.outputs["Normal"], nt.nodes["Principled BSDF"].inputs["Normal"])
+    return m
+
+
 def _mat_sheer(name, color, alpha=0.35):
     """纱：半透明 + 透光。"""
     m = bpy.data.materials.get(name)
@@ -199,6 +224,9 @@ def mats():
         "gold": _mat("金色", "#d8b47a", rough=0.25, metal=1.0),
         "bedding": _mat_fluffy("床品（浅粉）", "#f6cfd8", bump=0.15, scale=60),
         "sheet": _mat("床单（奶白）", "#fbf1ee", rough=0.8, sheen=0.5),
+        "ruffle": _mat("床裙（浅粉）", "#f6cdd6", rough=0.8, sheen=0.6),
+        "knit": _mat_knit("针织盖毯（奶油白）", "#f3e6d8"),
+        "pillow": _mat_fluffy("枕头（奶白）", "#fbf3ef", bump=0.1, scale=80),
         "velvet": _mat("丝绒（樱花粉）", "#e9a3b4", rough=0.75, sheen=1.0, sheen_tint="#ffe4ec"),
         "velvet_deep": _mat("丝绒（玫瑰粉）", "#d9879c", rough=0.75, sheen=1.0, sheen_tint="#ffd9e4"),
         "rug": _mat_fluffy("毛绒地毯（奶白）", "#f6ede4", bump=0.2, scale=90),
@@ -226,6 +254,45 @@ def mats():
 
 # ───────────────────────── 家具 ─────────────────────────
 
+FUR_MATS = {"白色绒毛", "小熊绒毛", "粉色绒毛"}
+
+
+def _bed_cloth(x0, y0, x1, y1, mattress, M):
+    """被子和枕头用布料模拟：被子从床垫上方落下来，自然地搭在床沿垂下去；枕头像充气一样鼓起来。"""
+    col = K["col"]
+    soft.make_collider(mattress)
+    frame = next(o for o in col.objects if o.name.startswith("床架"))
+    soft.make_collider(frame)
+    duvet = soft.grid("被子", x0 - 0.28, y0 - 0.1, x1 + 0.28, y1 - 0.62, 0.66, 0.04, col, M["bedding"], noise=0.035)
+    soft.make_cloth(duvet, mass=0.35, stiff=12.0, bend=0.05, shrink=-0.03)     # 布比床大一点点 → 自然起皱
+    pillows = []
+    for i, px in enumerate((x0 + 0.47, x1 - 0.47)):
+        pb = soft.pillow_blank(f"枕头_{i}", (px, y1 - 0.4, 0.6), (0.68, 0.4, 0.06), col, M["pillow"])
+        soft.make_cloth(pb, mass=0.2, stiff=8.0, bend=0.2, pressure=6.0, gravity=0.0, shrink=0.0)
+        pillows.append(pb)
+    soft.simulate(36)
+    duvet = soft.freeze(duvet, solidify=0.035, subd=1)
+    for i, pb in enumerate(pillows):
+        p = soft.freeze(pb, subd=1)
+        # 枕头靠在床头上：往后仰一点
+        p.data.transform(Matrix.Translation(-Vector(p.location)))
+        bb = [v.co for v in p.data.vertices]
+        c = sum(bb, Vector()) / len(bb)
+        p.data.transform(Matrix.Translation(-c))
+        p.data.transform(Matrix.Rotation(math.radians(-28), 4, "X"))
+        p.location = (c.x, c.y + 0.06, 0.66)
+    # 床尾再搭一条针织盖毯：被子定住后当“地面”，盖毯从上面落下来
+    soft.make_collider(duvet, thick=0.004)
+    throw = soft.grid("床尾盖毯", x0 - 0.32, y0 + 0.12, x1 + 0.32, y0 + 0.62, 0.8, 0.035, col, M["knit"], noise=0.02,
+                      seed=7)
+    soft.make_cloth(throw, mass=0.4, stiff=10.0, bend=0.1, shrink=-0.02)
+    soft.simulate(30)
+    soft.freeze(throw, solidify=0.012, subd=1)
+    soft.strip_collision(duvet)
+    soft.strip_collision(mattress)
+    soft.strip_collision(frame)
+
+
 def bed(it, M):
     x0, y0, x1, y1 = it["rect"]                     # 床头在北（y1）
     CEIL = K["CEIL"]
@@ -235,15 +302,20 @@ def bed(it, M):
     for dx in (x0 + 0.08, x1 - 0.12):
         for dy in (y0 + 0.06, y1 - 0.16):
             K["box"]("床脚", dx, dy, 0, dx + 0.04, dy + 0.04, 0.08, M["gold"], K["col"])
-    soft_box("床垫", x0 + 0.06, y0 + 0.04, 0.32, x1 - 0.06, y1 - 0.12, 0.52, M["sheet"], round_=0.06)
-    soft_box("被子", x0 + 0.0, y0 - 0.02, 0.44, x1 - 0.0, y1 - 0.75, 0.6, M["bedding"], round_=0.09)
-    # 被子边的荷叶边：一圈小波浪
-    ruffle = drape("被子荷叶边_尾", x0 + 0.02, x1 - 0.02, 0.5, 0.26, M["bedding"], folds=14, depth=0.025,
-                   along="x", flare=1.02)
-    ruffle.location.y = y0 - 0.04
-    for side, xx in (("左", x0 - 0.03), ("右", x1 + 0.03)):
-        r = drape(f"被子荷叶边_{side}", y0, y1 - 0.75, 0.5, 0.26, M["bedding"], folds=12, depth=0.025, along="y")
+    mattress = soft_box("床垫", x0 + 0.06, y0 + 0.04, 0.32, x1 - 0.06, y1 - 0.12, 0.52, M["sheet"], round_=0.06)
+    # 床裙：床架外面一圈荷叶边（被子底下露出来）
+    ruffle = drape("床裙_尾", x0 + 0.02, x1 - 0.02, 0.36, 0.03, M["ruffle"], folds=16, depth=0.022, along="x",
+                   flare=1.02)
+    ruffle.location.y = y0 - 0.025
+    for side, xx in (("左", x0 - 0.005), ("右", x1 + 0.005)):
+        r = drape(f"床裙_{side}", y0, y1 - 0.1, 0.36, 0.03, M["ruffle"], folds=14, depth=0.022, along="y")
         r.location.x = xx
+    if K.get("soft", True):
+        _bed_cloth(x0, y0, x1, y1, mattress, M)
+    else:
+        soft_box("被子", x0, y0 - 0.02, 0.44, x1, y1 - 0.75, 0.6, M["bedding"], round_=0.09)
+        for i, px in enumerate((x0 + 0.48, x1 - 0.48)):
+            soft_box(f"枕头_{i}", px - 0.36, y1 - 0.58, 0.5, px + 0.36, y1 - 0.18, 0.66, M["sheet"], round_=0.08)
     # 床头板：高的软包，上沿是拱形
     soft_box("床头软包", x0 - 0.05, y1 - 0.1, 0.3, x1 + 0.05, y1 - 0.0, 1.25, M["velvet_deep"], round_=0.05)
     arch = cylinder("床头拱顶", (0, 0, 0), (x1 - x0) / 2 + 0.05, 0.1, M["velvet_deep"], seg=64)
@@ -253,9 +325,6 @@ def bed(it, M):
     sub = arch.modifiers.new("bevel", "BEVEL")
     sub.width = 0.03
     sub.segments = 3
-    # 枕头
-    for i, px in enumerate((x0 + 0.48, x1 - 0.48)):
-        soft_box(f"枕头_{i}", px - 0.36, y1 - 0.58, 0.5, px + 0.36, y1 - 0.18, 0.66, M["sheet"], round_=0.08)
     soft_box("小靠枕", cx - 0.22, y1 - 0.7, 0.55, cx + 0.22, y1 - 0.58, 0.85, M["fur_pink"], round_=0.06)
     # 纱帐：天花板上一个金色的圆环，两边垂下粉纱，挽在床头两侧
     ring_y = y1 - 0.35
@@ -413,10 +482,9 @@ def loveseat(it, M):
             cylinder("沙发脚", (dx, dy, 0), 0.018, 0.12, M["gold"], seg=12)
     # 针织毯 + 心形抱枕（用两个球拼一个心）
     soft_box("针织毯", x0 + 0.2, y0 + 0.2, 0.5, x1 + 0.05, y0 + 0.62, 0.53, M["fur_white"], round_=0.02)
-    hc = (x0 + 0.32, (y0 + y1) / 2 + 0.15, 0.68)
-    for dy in (-0.07, 0.07):
-        sphere("心形抱枕", (hc[0], hc[1] + dy, hc[2]), 0.11, M["fur_pink"], scale=(0.5, 1, 1))
-    sphere("心形抱枕尖", (hc[0], hc[1], hc[2] - 0.09), 0.09, M["fur_pink"], scale=(0.5, 0.9, 1.2))
+    h = soft.heart_cushion("沙发心形抱枕", 0.34, 0.1, K["col"], M["fur_pink"])
+    h.rotation_euler = (math.radians(90), math.radians(-12), math.radians(-90 + 8))   # 竖着靠在靠背上，面朝东
+    h.location = (x0 + 0.33, (y0 + y1) / 2 + 0.12, 0.66)
 
 
 def shelf(it, M):
@@ -486,10 +554,18 @@ def rug(it, M):
     m = ob.modifiers.new("bevel", "BEVEL")
     m.width = 0.012
     m.segments = 3
-    # 地毯上一个心形抱枕
-    for dx in (-0.09, 0.09):
-        sphere("地毯心形靠垫", (cx - 0.45 + dx, cy - 0.35, 0.12), 0.14, M["velvet_deep"], scale=(1, 0.55, 0.75))
-    sphere("地毯心形靠垫尖", (cx - 0.45, cy - 0.35, 0.03), 0.1, M["velvet_deep"], scale=(0.9, 0.5, 0.6))
+    if K.get("soft", True):
+        # 长毛：地毯上面再铺一层看不见的圆面，从它上面长 3 厘米的毛
+        bm = bmesh.new()
+        bmesh.ops.create_circle(bm, cap_ends=True, segments=96, radius=r - 0.01)
+        bmesh.ops.translate(bm, vec=Vector((cx, cy, 0.026)), verts=bm.verts)
+        top = _obj("地毯长毛", bm, M["rug"])
+        top.visible_camera = True
+        soft.fur(top, length=0.035, count=24000, children=8, radius=0.0005, clump=0.35, rough=0.006)
+    # 地毯上一个心形抱枕（斜靠着躺在地毯上）
+    h = soft.heart_cushion("地毯心形抱枕", 0.42, 0.12, K["col"], M["velvet_deep"])
+    h.rotation_euler = (math.radians(18), 0, math.radians(15))
+    h.location = (cx - 0.4, cy - 0.3, 0.1)
 
 
 # ───────────────────────── 玩偶 ─────────────────────────
@@ -527,12 +603,28 @@ def bunny(c, s, fur, M, facing=0.0):
 
 
 def _group(parts, loc, facing):
+    """把玩偶的零件挂在一个空物体下面一起摆放；开了 soft 的话，同一种绒毛的零件融成一整块再长短绒毛。"""
     root = bpy.data.objects.new("玩偶", None)
     K["col"].objects.link(root)
     for p in parts:
         p.parent = root
     root.location = loc
     root.rotation_euler = (0, 0, facing)
+    if not K.get("soft", True):
+        return
+    bpy.context.view_layer.update()
+    by_mat = {}
+    for p in parts:
+        m = p.data.materials[0] if p.data.materials else None
+        if m is not None and m.name in FUR_MATS:
+            by_mat.setdefault(m.name, []).append(p)
+    size = max(p.dimensions.z for p in parts)
+    for name, ps in by_mat.items():
+        if len(ps) < 2:
+            continue
+        body = soft.fuse("玩偶身体", ps, K["col"], ps[0].data.materials[0], voxel=max(0.002, size * 0.012))
+        soft.fur(body, length=max(0.004, size * 0.05), count=2500, children=10, radius=0.00025, clump=0.1,
+                 rough=0.002)
 
 
 def curtains(rect, M):

@@ -51,6 +51,10 @@ CAMERAS = {
     "bedroom_main_wide": {"loc": (3.5, 3.12, 1.45), "look": (7.6, 5.6, 1.2), "lens": 18},
     # 从床尾往窗外看
     "bedroom_window": {"loc": (4.4, 4.2, 1.35), "look": (7.6, 4.9, 1.35), "lens": 22},
+    # 近看床（检查被子、枕头、玩偶）
+    "bedroom_bed_close": {"loc": (4.55, 4.2, 1.3), "look": (6.0, 6.0, 0.65), "lens": 32},
+    # 近看地毯和书架那一侧
+    "bedroom_rug_close": {"loc": (3.9, 3.05, 1.1), "look": (5.3, 4.3, 0.15), "lens": 30},
     # 正上方往下看的俯视图（正交，没有透视）：用来和户型图对比尺寸、方向。画面正上方 = 北，右边 = 东（江）
     "bedroom_top": {"loc": (5.4, 4.8, 2.4), "ortho": 4.8, "room": "bedroom"},
 }
@@ -411,7 +415,7 @@ def build_lights(rid, col):
     ld = bpy.data.lights.new("吸顶暖光", "AREA")
     ld.shape = "DISK"
     ld.size = 1.2
-    ld.energy = 90
+    ld.energy = 35                     # 傍晚：吸顶灯调暗，主要靠台灯、串灯、镜前灯
     ld.color = (1.0, 0.78, 0.6)
     ob = bpy.data.objects.new("吸顶暖光", ld)
     ob.location = ((x0 + x1) / 2 - 0.3, (y0 + y1) / 2, CEIL - 0.02)
@@ -423,10 +427,16 @@ def build_lights(rid, col):
     for key, name in (("nightstand_l", "床头灯_左"), ("nightstand_r", "床头灯_右")):
         if key in furn:
             a0, b0, a1, b1 = furn[key]["rect"]
-            lamps[name] = ((a0 + a1) / 2 + 0.04, (b0 + b1) / 2 + 0.05, furn[key].get("h", 0.55) + 0.36, 18)
+            lamps[name] = ((a0 + a1) / 2 + 0.04, (b0 + b1) / 2 + 0.05, furn[key].get("h", 0.55) + 0.36, 30)
     if "desk" in furn:
         a0, b0, a1, b1 = furn["desk"]["rect"]
-        lamps["书桌台灯"] = (a1 - 0.12, b1 - 0.15, furn["desk"].get("h", 0.75) + 0.33, 10)
+        lamps["书桌台灯"] = (a1 - 0.12, b1 - 0.15, furn["desk"].get("h", 0.75) + 0.33, 14)
+    if "vanity" in furn:                 # 镜前灯泡的光
+        a0, b0, a1, b1 = furn["vanity"]["rect"]
+        lamps["镜前灯"] = ((a0 + a1) / 2, b0 + 0.25, furn["vanity"].get("h", 0.75) + 0.6, 22)
+    if "bed" in furn:                    # 纱帐串灯一圈的光
+        a0, b0, a1, b1 = furn["bed"]["rect"]
+        lamps["串灯光"] = ((a0 + a1) / 2, b1 - 0.4, CEIL - 0.45, 12)
     for name, (x, y, z, energy) in lamps.items():
         lp = bpy.data.lights.new(name, "POINT")
         lp.energy = energy
@@ -463,6 +473,7 @@ def setup_render(args):
     sc.cycles.caustics_reflective = False
     sc.cycles.caustics_refractive = False
     sc.cycles.blur_glossy = 1.0
+    sc.cycles_curves.shape = "RIBBONS"          # 毛发用扁带渲染，比圆柱快很多，远看一样
     w, h = (int(v) for v in args.size.lower().split("x"))
     sc.render.resolution_x, sc.render.resolution_y = w, h
     sc.render.resolution_percentage = 100
@@ -511,6 +522,7 @@ def main(argv):
     ap.add_argument("--exposure", type=float, default=0.0)
     ap.add_argument("--rooms", default="bedroom")
     ap.add_argument("--no-furniture", action="store_true", help="只搭空房间")
+    ap.add_argument("--no-soft", action="store_true", help="不做布料模拟和毛发（快，用来看摆放）")
     args = ap.parse_args(argv)
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -523,7 +535,7 @@ def main(argv):
             sys.path.insert(0, str(HERE))
             import furniture
             furniture.build_bedroom(PLAN, collection("卧室家具"),
-                                    {"box": box, "hexcol": hexcol, "CEIL": CEIL})
+                                    {"box": box, "hexcol": hexcol, "CEIL": CEIL, "soft": not args.no_soft})
     build_view(args.time, collection("窗外"))
     setup_render(args)
     setup_camera(args.camera)
