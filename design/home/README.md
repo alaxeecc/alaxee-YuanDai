@@ -1,0 +1,39 @@
+# 远黛的家（设计稿）
+
+> 状态：**草案**（2026-11）。房子还没开始搭，这里是对齐“感觉”和户型用的。
+
+- `concept_bedroom.jpg`：用户选定的卧室**风格参考**（AI 生成）。只用来对齐感觉：粉色暖调、公主床纱帐和串灯、
+  毛绒地毯和玩偶、书桌小电脑、灯泡圆镜梳妆台、落地窗外是黄浦江和陆家嘴夜景。3D 里不追求和它一模一样。
+- `floorplan.yaml`：户型的**母版数据**（米；x 朝东 = 朝江，y 朝北）。户型图和以后 Blender 里自动搭房子都读它。
+- `floorplan_svg.py` → `floorplan.svg` / `floorplan.png`：户型图。改了 yaml 后运行
+  `python design/home/floorplan_svg.py` 重新生成 SVG（用浏览器打开看）。
+
+## 用户的要求（原话整理）
+
+- 高层江景房；窗外是**外滩南京东路口这一段**，对面陆家嘴滨江步道，要能看到东方明珠等地标（用户在上海住过，熟悉这一段）。
+- 少女风：粉色、暖色，温馨的小窝，毛茸茸、软乎乎；不要生硬的冷色。
+- 卧室是重点：公主床、玩偶、小沙发、书桌小电脑、梳妆台、小地毯；落地窗，能推开窗吹江风、看夜景。
+  床不贴着落地窗。
+- 客厅也是粉色调，有沙发。要厨房（生活感）。浴室。
+- 温馨但**不能逼仄**：靠家具摆放留出走动的空间，不一定是面积问题。
+
+## 计划
+
+1. 户型确认（这一版是草案）。
+2. Blender 里按 `floorplan.yaml` 自动搭墙、地板、落地窗、门；窗外是单独的江景全景图（白天 / 夜景可换）。
+3. 家具：脚本做简单形状 + 材质；玩偶、地毯这类软东西最难，另外想办法（现成素材 / AI 生成 3D）。
+4. Cycles 烘焙灯光 → 导出给网页 3D（桌面小窗口 / 动态壁纸）；同一个 Blender 母版以后也能给 UE 用。
+
+## 在开发用的 Linux 沙箱里跑 Blender（给开发者）
+
+PyPI 的 `bpy` 能装，但缺几个图形库（沙箱没有 apt 源）。做法：给缺的库编空壳（后台模式用不到它们）：
+
+```bash
+python3.11 -m venv /tmp/bpyenv && /tmp/bpyenv/bin/pip install "bpy==4.2.0"
+# 缺：libGL libICE libSM libXfixes libXi libXrender libXxf86vm libxkbcommon（xkb 的符号要带 V_0.5.0 版本）
+# 把 bpy 及其 lib/ 里引用、但系统 libX11/libXext 没有的符号编成空函数，按这几个 soname 各编一份放 /tmp/stubs，
+# libxkbcommon 用 --version-script 给 xkb_* 符号加 V_0.5.0。然后：
+LD_LIBRARY_PATH=/tmp/stubs /tmp/bpyenv/bin/python -c "import bpy"   # Cycles CPU 渲染可用
+```
+
+户型图截图要中文字体：`npm install @fontsource/noto-sans-sc`，在 HTML 里用 @font-face 引用它的 woff2。

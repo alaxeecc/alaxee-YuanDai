@@ -1,0 +1,87 @@
+# 远黛的家：户型（草案 v1）
+# 单位：米。x 朝东（朝黄浦江 / 陆家嘴），y 朝北。原点在西南角。
+# 这个文件是“母版”：户型图（floorplan_svg.py → floorplan.svg）和以后 Blender 里自动搭房子都读它。
+# 位置设定：外滩、南京东路口的一栋高楼，四十多层；落地窗朝东，正对面是陆家嘴滨江，东方明珠在窗外正前方偏左。
+
+version: 1
+name: 远黛的家
+floor_height_m: 120        # 楼层高度（窗外视角用）
+ceiling_m: 2.8
+outline: [7.6, 10.6]        # 外框：东西 7.6 × 南北 10.6，约 80 平方米
+
+rooms:
+  - id: bedroom
+    name: 卧室
+    rect: [3.2, 6.2, 7.6, 10.6]      # [x0, y0, x1, y1]
+    label_at: [4.2, 6.6]
+  - id: living
+    name: 客厅
+    rect: [3.2, 0.0, 7.6, 6.2]
+  - id: kitchen
+    name: 开放式厨房
+    rect: [0.0, 0.0, 3.2, 5.0]
+    label_at: [0.85, 4.65]
+  - id: hall
+    name: 玄关 / 走廊
+    rect: [0.0, 5.0, 3.2, 7.8]
+  - id: bath
+    name: 浴室
+    rect: [0.0, 7.8, 3.2, 10.6]
+
+# 墙：[x0, y0, x1, y1]；外墙东面整面是落地窗（见 windows）
+walls:
+  - [0.0, 0.0, 7.6, 0.0]       # 南外墙
+  - [0.0, 10.6, 7.6, 10.6]     # 北外墙
+  - [0.0, 0.0, 0.0, 10.6]      # 西外墙
+  - [3.2, 6.2, 7.6, 6.2]       # 卧室 / 客厅之间
+  - [3.2, 6.2, 3.2, 10.6]      # 卧室西墙（走廊、浴室那边）
+  - [0.0, 7.8, 3.2, 7.8]       # 浴室南墙
+
+windows:
+  - id: east_glass
+    name: 落地窗（整面）
+    line: [7.6, 0.0, 7.6, 10.6]
+    sill_m: 0.0
+    mullion_every_m: 1.45
+    openable: [{room: bedroom, y: [9.0, 9.7], name: 可推开的窗扇}, {room: living, y: [4.4, 5.1], name: 可推开的窗扇}]
+
+doors:
+  - {id: entry, name: 入户门, wall: west, at: [0.0, 5.9, 0.0, 6.9]}
+  - {id: bedroom_door, name: 卧室门, at: [3.2, 6.3, 3.2, 7.2]}
+  - {id: bath_door, name: 浴室门, at: [1.0, 7.8, 1.8, 7.8]}
+
+# 家具：rect = [x0, y0, x1, y1]（俯视占地），h = 高度
+furniture:
+  bedroom:
+    - {id: bed, name: 公主床（带纱帐）, rect: [4.3, 8.4, 6.1, 10.55], h: 0.55, note: 床头靠北墙，离落地窗约 1.5 米，躺着侧头就能看江}
+    - {id: nightstand_l, name: 床头柜, rect: [3.75, 9.95, 4.25, 10.5], h: 0.55}
+    - {id: nightstand_r, name: 床头柜, rect: [6.15, 9.95, 6.65, 10.5], h: 0.55}
+    - {id: rug_bed, name: 毛绒圆地毯, circle: [5.4, 7.5, 1.05]}
+    - {id: desk, name: 书桌（小电脑）, rect: [6.95, 7.0, 7.5, 8.2], h: 0.75, note: 面朝落地窗}
+    - {id: desk_chair, name: 毛绒椅子, rect: [6.45, 7.35, 6.85, 7.85], h: 0.85}
+    - {id: vanity, name: 梳妆台（灯泡圆镜）, rect: [5.6, 6.25, 6.9, 6.7], h: 0.75}
+    - {id: loveseat, name: 粉色小沙发, rect: [3.3, 7.5, 4.1, 8.9], h: 0.8}
+    - {id: shelf, name: 书架（玩偶、书、花）, rect: [3.25, 9.1, 3.6, 10.3], h: 2.0}
+  living:
+    - {id: sofa, name: 粉色圆润沙发, rect: [4.1, 1.8, 5.0, 4.4], h: 0.8, note: 面朝落地窗，坐着看江}
+    - {id: rug_living, name: 长毛地毯, rect: [5.1, 1.9, 6.9, 4.3]}
+    - {id: coffee_table, name: 圆茶几, circle: [5.95, 3.1, 0.45]}
+    - {id: pouf, name: 软凳, circle: [6.9, 1.4, 0.3]}
+    - {id: tv, name: 电视柜（小电视）, rect: [4.6, 5.7, 6.6, 6.15], h: 0.5}
+    - {id: plush_bunny, name: 大兔子玩偶, circle: [4.45, 4.75, 0.3]}
+    - {id: floor_lamp, name: 落地灯, circle: [4.4, 1.3, 0.2]}
+  kitchen:
+    - {id: counter_w, name: 橱柜（灶台、水槽）, rect: [0.05, 0.6, 0.65, 4.4], h: 0.9}
+    - {id: counter_s, name: 橱柜, rect: [0.05, 0.05, 2.4, 0.65], h: 0.9}
+    - {id: fridge, name: 冰箱, rect: [0.05, 4.4, 0.75, 5.0], h: 1.8}
+    - {id: bar, name: 早餐吧台 + 两把高脚凳, rect: [1.8, 1.6, 2.4, 3.6], h: 1.0}
+  hall:
+    - {id: shoe_cabinet, name: 鞋柜, rect: [0.05, 7.0, 0.45, 7.75], h: 1.0}
+  bath:
+    - {id: shower, name: 淋浴（或浴缸）, rect: [0.05, 9.2, 1.5, 10.55], h: 2.0}
+    - {id: basin, name: 洗手台（镜子）, rect: [2.55, 8.6, 3.15, 9.8], h: 0.85}
+    - {id: toilet, name: 马桶, rect: [0.1, 8.0, 0.75, 8.7], h: 0.4}
+
+view:
+  direction_deg: 90          # 窗朝东
+  landmarks: 正前方偏左：东方明珠；右边往后：金茂大厦、环球金融中心、上海中心；楼下：外滩、黄浦江、对岸陆家嘴滨江步道
