@@ -580,6 +580,9 @@ def test_ue_open_window_script_helpers():
     assert abs(m.sun_yaw((0, 300), (0, 0)) - (-90)) < 1e-6       # 窗在 +Y：光往 −Y 照进屋
     assert m.beyond_window((0, 500), (0, 300), (0, 0)) and not m.beyond_window((0, 100), (0, 300), (0, 0))
     assert not m.beyond_window((900, 500), (0, 300), (0, 0))      # 偏得太远：不算挡着窗
+    assert m.parse_args(["--apply", "--glass=Cube_014:0", "--glass=Win:2", "--pitch=30"]) == {
+        "YD_APPLY": True, "YD_GLASS_SLOTS": [["Cube_014", 0], ["Win", 2]], "YD_SUN_PITCH": 30.0}
+    assert m.parse_args([]) == {}
 
 
 def test_ue_open_window_script_runs_against_a_fake_ue():
@@ -716,5 +719,15 @@ def test_ue_open_window_script_runs_against_a_fake_ue():
         assert rep["applied"] and rep["errors"] == []
         assert ("set_material", 1, "M_YD_WindowGlass") in calls and ("spawn", "SkyAtmosphere") in calls
         assert ("rotate", -90, -35.0) in calls and ("save",) in calls
+        # 没有 execute_python_code：用户在 UE 控制台里 py "…/ue_open_window.py" --apply --glass=物体:槽
+        calls.clear()
+        old_argv = sys.argv
+        sys.argv = [str(p), "--apply", "--glass=Bedroom_1_node_9:0"]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                exec(compile(code, str(p), "exec"), {})
+        finally:
+            sys.argv = old_argv
+        assert ("set_material", 0, "M_YD_WindowGlass") in calls
     finally:
         sys.modules.pop("unreal", None)

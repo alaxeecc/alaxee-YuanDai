@@ -18,6 +18,8 @@ import yuandai_body; print(yuandai_body.status())
 
 - `running: False` 或者 `No module named yuandai_body`：接收脚本没装 / 没启动。请他在远黛目录里运行
   `.venv\Scripts\python -m yuandai.ue_body install "<UE 项目文件夹>"`，然后重启 UE（docs/UE5.md 五点七）。
+- 你的 MCP 工具里没有运行 Python 的工具：看远黛设置页 UE5 形象下面那行“身体动作：……”（请他截图），
+  或者请他在远黛目录里运行 `.venv\Scripts\python -m yuandai.ue_body send idle`，输出里有同样的信息。
 - `actor: False`：关卡里没有叫 `YuanDai` 的角色（看大纲里的名字）。
 - `motions`：每一类已经有几个动画。`slot: False`：动画蓝图里少了 Slot 节点（只能他自己加，见 docs/UE5.md 五点七第 2 步）。
 
@@ -57,6 +59,12 @@ import yuandai_body; print(yuandai_body.status())
    - 自动做不成就请他手动：在内容浏览器里右键动画 → **重定向动画**，源选 Mixamo 的网格体，目标选她，
      导出到 Motions（UE 5.4 之后会自动生成重定向器）。
 3. 保存所有新资产（`EditorAssetLibrary.save_directory`）。
+
+## 说实话
+
+- 截图你看不到内容：只说“截好了，请你看一下”，不要描述画面里有什么。
+- “骨架对得上”要有依据：读这个动画资产的 Skeleton 属性，和她的骨架同名才算；读不出来就说没确认，请他点一下试试。
+- 没有某类素材就直说缺什么、需要他做哪一步，不要拿别的动画改名充数。
 
 ## 试一下
 
