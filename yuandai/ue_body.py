@@ -199,6 +199,8 @@ def describe(reply: dict) -> str:
         lines.append(f"刚播：{reply['played']}")
     if reply.get("slot") is False:
         lines.append("动画在播但看不到：动画蓝图的 AnimGraph 里少了 Slot 'DefaultSlot' 节点")
+    for name, why in (reply.get("skipped") or {}).items():
+        lines.append(f"没播 {name}：{why}")
     if "python" in reply:
         lines.append("运行 Python 的通道：" + ("开着" if reply.get("python") else "没开（重新运行 install，再重启 UE）"))
     return "\n".join(lines)

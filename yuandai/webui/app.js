@@ -1922,6 +1922,7 @@ function bodyText(b) {
     (m ? `动画：${m}。` : `${b.folder} 里还没有动画，放进去就会用上。`);
   if (b.played) t += ` 刚播：${b.played}。`;
   if (b.slot === false) t += " 动画在播但看不到：动画蓝图里少了 Slot 'DefaultSlot' 节点。";
+  for (const [n, why] of Object.entries(b.skipped || {})) t += ` 没播 ${n}：${why}。`;
   t += b.python ? " 远黛能在 UE 里运行 Python。" : " 远黛还不能在 UE 里运行 Python：重新运行一次安装命令（会写口令），再重启 UE。";
   return t;
 }

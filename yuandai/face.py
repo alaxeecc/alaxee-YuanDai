@@ -630,7 +630,7 @@ class FaceSender:
                 continue
             if isinstance(m, dict) and m.get("type") == "ue_body":
                 self.body = {k: m.get(k) for k in ("actor", "actor_name", "world", "motions", "folder", "played",
-                                                   "slot", "error", "python")}
+                                                   "slot", "error", "python", "skipped")}
                 self.body_at = time.monotonic()
 
     def _run(self) -> None:
