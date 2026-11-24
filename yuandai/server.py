@@ -926,6 +926,12 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     app.state.yd = st
     st.in_call = lambda: bool(getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map)
 
+    @app.exception_handler(Exception)
+    async def unexpected_error(request: Request, exc: Exception):
+        """没想到的出错：把原因告诉网页（不然只显示“请求失败（500）”，你和我都不知道哪里坏了）。
+        完整的出错经过照样打在远黛的窗口里。"""
+        return JSONResponse({"detail": f"远黛这边出错了：{type(exc).__name__}: {exc}"}, status_code=500)
+
     @app.middleware("http")
     async def local_only(request: Request, call_next):
         if not allow_any_host:

@@ -661,3 +661,34 @@ def test_she_reacts_when_she_first_sees_you_already_there(env):
         assert "你刚看到用户在电脑前（他不是离开后回来" in prompt and "别弄得像久别重逢" in prompt
         assert "离开一小会儿" not in prompt
         assert "没有特别想" in st.share_once()["reason"]          # 一次只反应一次
+
+
+def test_components_check_on_windows_without_winrt_does_not_crash(env, monkeypatch):
+    """用户报告：Windows 上摄像头设置一直“请求失败（500）”。原因：没装 winrt 时，
+    find_spec("winrt.windows.media.capture.frames") 不是返回 None，而是直接报 ModuleNotFoundError。"""
+    import importlib.util
+    real = importlib.util.find_spec
+
+    def fake_find_spec(name, *a, **k):
+        if name.startswith("winrt"):
+            raise ModuleNotFoundError("No module named 'winrt'")
+        return real(name, *a, **k)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
+    info = cam.installed()
+    assert any(m.startswith("winrt") for m in info["missing"])
+    with TestClient(env["app"], base_url="http://127.0.0.1:8765") as c:
+        r = c.get("/api/camera")
+        assert r.status_code == 200 and any(m.startswith("winrt") for m in r.json()["components"]["missing"])
+
+
+def test_unexpected_errors_tell_the_page_why(env, monkeypatch):
+    """没想到的出错不再只是“请求失败（500）”：网页能看到原因。"""
+    def boom():
+        raise RuntimeError("摄像头驱动不见了")
+    monkeypatch.setattr(cam, "installed", boom)
+    with TestClient(env["app"], base_url="http://127.0.0.1:8765", raise_server_exceptions=False) as c:
+        r = c.get("/api/camera")
+        assert r.status_code == 500
+        assert "RuntimeError" in r.json()["detail"] and "摄像头驱动不见了" in r.json()["detail"]

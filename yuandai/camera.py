@@ -46,12 +46,19 @@ class Face:
     box: tuple[int, int, int, int] = (0, 0, 0, 0)
 
 
+def _has_module(name: str) -> bool:
+    """有没有这个模块（尽量不导入）。带点的名字（a.b.c）在 a 没装时 find_spec 会直接报错，这里当作“没有”。"""
+    import importlib.util
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def installed() -> dict:
     """摄像头组件装好了没有（只查找，不导入）。"""
-    import importlib.util
-    missing = [p for p, m in {"opencv-python-headless": "cv2", "numpy": "numpy"}.items()
-               if importlib.util.find_spec(m) is None]
-    if sys.platform == "win32" and importlib.util.find_spec("winrt.windows.media.capture.frames") is None:
+    missing = [p for p, m in {"opencv-python-headless": "cv2", "numpy": "numpy"}.items() if not _has_module(m)]
+    if sys.platform == "win32" and not _has_module("winrt.windows.media.capture.frames"):
         missing.append("winrt（红外摄像头、Windows Hello）")
     return {"installed": not [m for m in missing if not m.startswith("winrt")], "missing": missing}
 
