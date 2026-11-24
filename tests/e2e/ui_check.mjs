@@ -683,6 +683,8 @@ async function run(viewport, label, full) {
       expect(await page.$eval("#av-enabled", (e) => e.checked), "点“试一下”应该顺便打开");
       await waitFor(async () => /已发 [1-9]\d* 帧/.test(await text("#av-status")), 8000, "没有开始发：" + (await text("#av-status")));
       expect((await text("#av-status")).includes("在说话，笑"), "状态没显示她在笑着说话：" + (await text("#av-status")));
+      expect((await text("#av-body")).includes("UE 那边还没回话"), "身体动作状态不对：" + (await text("#av-body")));
+      expect((await page.$eval("#av-body-port", (e) => e.value)) === "11112", "身体动作端口默认值不对");
       await page.$eval("#av-head", (e) => { e.closest("details").open = true; });
       await page.$eval("#av-head", (e) => { e.value = ""; });
       await page.type("#av-head", "0.5");

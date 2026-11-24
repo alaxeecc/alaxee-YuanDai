@@ -281,6 +281,7 @@ class AppState:
         return {"enabled": bool(a.get("enabled", False)),
                 "host": str(a.get("host") or fc.DEFAULT_HOST).strip() or fc.DEFAULT_HOST,
                 "port": num("port", fc.DEFAULT_PORT, 1, 65535, int),
+                "body_port": num("body_port", fc.DEFAULT_BODY_PORT, 1, 65535, int),
                 "subject": re.sub(r"[^\w.-]", "", str(a.get("subject") or "")) or fc.DEFAULT_SUBJECT,
                 "lip_delay_ms": num("lip_delay_ms", int(fc.LIP_DELAY * 1000), -300, 1000, int),
                 "head_motion": num("head_motion", 1.0, 0.0, 3.0, float)}
@@ -291,11 +292,12 @@ class AppState:
         self.face.head_motion = a["head_motion"]
         s = self.face_sender
         target = (a["host"], a["port"], a["subject"])
-        if s is not None and (not a["enabled"] or (s.host, s.port, s.subject) != target):
+        if s is not None and (not a["enabled"] or (s.host, s.port, s.subject) != target
+                              or s.body_port != a["body_port"]):
             s.stop()
             s = self.face_sender = None
         if a["enabled"] and s is None:
-            self.face_sender = fc.FaceSender(self.face, *target)
+            self.face_sender = fc.FaceSender(self.face, *target, body_port=a["body_port"])
             self.face_sender.start()
 
     def avatar_on(self) -> bool:
@@ -686,6 +688,7 @@ class AvatarSettingsIn(BaseModel):
     enabled: bool | None = None
     host: str | None = None
     port: int | None = None
+    body_port: int | None = None
     subject: str | None = None
     lip_delay_ms: int | None = None
     head_motion: float | None = None
@@ -1665,7 +1668,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def avatar_settings(body: AvatarSettingsIn):
         local = cfg.read_local_settings(st.local_path)
         a = AppState.avatar_settings(local)
-        for k in ("enabled", "host", "port", "subject", "lip_delay_ms", "head_motion"):
+        for k in ("enabled", "host", "port", "body_port", "subject", "lip_delay_ms", "head_motion"):
             v = getattr(body, k)
             if v is not None:
                 a[k] = v

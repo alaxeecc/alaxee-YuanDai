@@ -146,12 +146,56 @@ MetaHuman 本来就能被 iPhone 上的“Live Link Face”应用驱动（演员
 另一种：在 UE 的控制台输入 `ModelContextProtocol.GenerateClientConfig ClaudeCode`（或 `Codex`）生成配置，
 在工程目录里用 Claude Code / Codex 操作。
 
+## 五点七、身体动作（挥手、笑、说话时的手势、平时的小动作）
+
+> 2026-11 加的。以前 UE 里的她只有一个固定的待机动作 + 远黛发过去的表情。现在远黛另开一条通道
+> （UDP 11112，每秒 10 次一小段 JSON：她在想 / 说话 / 平时、配了什么动作），UE 编辑器里的一个 Python 脚本
+> `yuandai_body.py` 收到后，从一个文件夹里挑对应的动画在她身上播，播完自动回到待机；脸照样是 Live Link 在动。
+> **没在真机上验证过**（我这边没有 UE），第一次装好后请看设置页 UE5 形象下面那行“身体动作：……”。
+
+**一次性的三步**
+
+1. **装接收脚本**（在远黛目录里，路径换成你的 UE 项目文件夹，就是有 `KpopGirlRyu.uproject` 的那个）：
+   ```
+   .venv\Scripts\python -m yuandai.ue_body install "D:\UE\KpopGirlRyu"
+   ```
+   它把脚本复制到项目的 `Content\Python\`，并在 `init_unreal.py` 里加几行，以后每次打开 UE 自动运行。
+   UE 里要开着 **Python Editor Script Plugin**（编辑 → 插件，搜 Python；Unreal MCP 一般已经带上了）。然后**重启 UE**，
+   输出日志里会有一行 `[远黛] 身体动作：在 UDP 127.0.0.1:11112 等远黛`。
+2. **动画蓝图里加一个 Slot 节点**（这一步 AI 做不了，Python 加不了动画图的节点）：
+   打开 `ABP_YuanDai` → **AnimGraph** → 空白处右键搜 **Slot**，选 **Slot 'DefaultSlot'** →
+   把 ThirdPersonIdle 的输出连到 Slot 左边，Slot 右边连到 **Live Link Pose** 的 Input Pose → **编译** → **保存**。
+   （顺序是：待机动画 → Slot → Live Link Pose → 输出姿势。）
+3. **放动画**：放进 `/Game/YuanDai/Motions`（子文件夹也行），按名字开头分类，大小写随意，可以带 `A_` / `AM_` 前缀：
+
+   | 名字开头 | 什么时候播 |
+   |---|---|
+   | `wave` `laugh` `shy` `pout` `lean`（或 `lean_in`） | 她配了这个动作时（挥手、笑、害羞、嘟嘴、凑近），会打断别的；“凑近”现在只有开着屏幕小世界时她才会选 |
+   | `greet` | 摄像头看到你时（你回来了 / 刚打开就在） |
+   | `think` | 她开始想的时候播一次 |
+   | `talk` | 她说话时每隔 4–8 秒一个手势 |
+   | `idle` | 平时每隔 12–25 秒一个小动作（换重心、看看四周、理头发……） |
+
+   同一类放几个就随机挑；哪一类没有就不播（脸照样动）。动画骨架要和她一样（Ryu 是 `UE4_Mannequin_Skeleton`），
+   别的骨架的动画要先**重定向**。新放进去的 10 秒内自动认出来。
+   找动画、重定向可以让远黛做：她有技能 `ue-body-motions`（例如跟她说“帮我给你自己弄几个动作：挥手、笑、说话的手势、平时的小动作”）。
+   常见来源：Mixamo（免费，要注册 Adobe 账号；Mixamo 的骨架要重定向）、UE 自带模板和 Epic 的免费示例里的动画（UE5 的 Manny 骨架，也要重定向）。
+
+**测试**：远黛设置 → UE5 形象 → 点 **让她笑着说一句**，有 `laugh` 动画的话她会边笑边做。也可以不开远黛直接发一个动作：
+```
+.venv\Scripts\python -m yuandai.ue_body send wave
+```
+它会打印 UE 回的情况：找没找到 YuanDai、有哪些动画、刚播了什么、是不是少了 Slot 节点。
+
+**不点“模拟”也能动**：脚本会给她打开“在编辑器中更新动画”；点了 **模拟 / 运行** 就在那个世界里播。
+
 ## 六、可以调的（远黛设置 → UE5 形象 → 连接设置）
 
 | 设置 | 默认 | 什么时候改 |
 |---|---|---|
 | UE 所在电脑的地址 | `127.0.0.1` | UE 装在另一台电脑上时，填那台电脑的局域网 IP（那台电脑的防火墙要允许 UDP 11111） |
 | 端口 | `11111` | 一般不改（Live Link Face 的默认端口） |
+| 身体动作的端口 | `11112` | 一般不改；改了的话 UE 里 `Content/Python/yuandai_body.py` 开头的 `PORT` 也要改 |
 | 在 UE 里显示的名字 | `YuanDai` | 想换名字时改，UE 里第 3 步也要选新名字 |
 | 嘴型往后挪多少毫秒 | `80` | 语音通话时嘴比声音快就调大，比声音慢就调小（耳机和外放的延迟不一样） |
 | 头的动作幅度 | `1` | 头的方向反了、动得太多就调小；`0` = 头不动 |
@@ -167,6 +211,11 @@ MetaHuman 本来就能被 iPhone 上的“Live Link Face”应用驱动（演员
 | 嘴和声音对不上 | 调“嘴型往后挪多少毫秒”，每次 ±50 试 |
 | 想确认远黛到底有没有发 | 先关掉 UE，在远黛目录里运行 `.venv\Scripts\python -m yuandai.face listen`，会每半秒打印一次收到的张嘴、眨眼、笑、头的数值 |
 | 想不开远黛、只测 UE 那边 | 运行 `.venv\Scripts\python -m yuandai.face demo`，给 UE 发 8 秒“笑着说一句话” |
+| 重启 UE 后又回到原来的关卡，导入的房间“不见了” | 没设启动地图：内容浏览器里双击打开房间关卡（如 `YuanDai_Bedroom`）；项目设置 → 地图和模式 → **编辑器开始地图** 和 **游戏默认地图** 都选它 |
+| 打开关卡提示“使用 Nanite 资产需要 Shader Model 6（SM6）” | 项目设置 → 平台 → Windows → **默认 RHI** 选 DirectX 12，**D3D12 目标着色器格式** 勾 **SM6** → 重启 UE（第一次要编译着色器，可能要等十几分钟以上） |
+| 身体动作：设置页写“UE 那边还没回话” | 没装 `yuandai_body.py` 或装完没重启 UE；UE 日志里搜“[远黛]”；Python Editor Script Plugin 没开 |
+| 身体动作：“没找到叫 YuanDai 的角色” | 关卡大纲里她的名字不是 YuanDai：改名，或改 `yuandai_body.py` 开头的 `ACTOR` |
+| 身体动作：显示“刚播：……”但她不动 | 动画蓝图里少了 Slot 'DefaultSlot'（五点七第 2 步），或者动画骨架不对（没重定向） |
 
 ## 技术说明
 
@@ -192,6 +241,11 @@ MetaHuman 本来就能被 iPhone 上的“Live Link Face”应用驱动（演员
 ## 未验证
 
 **我这边没有 Windows 和 UE，下面这些只能在你的电脑上确认：**
+
+- 身体动作（五点七）：UE 5.8 的 Python 里这些函数是否都还在、名字没变：`register_slate_post_tick_callback`、
+  `UnrealEditorSubsystem.get_game_world / get_editor_world`、`GameplayStatics.get_all_actors_of_class`、
+  `SkeletalMeshComponent.set_update_animation_in_editor`、`AnimInstance.play_slot_animation_as_dynamic_montage /
+  is_any_montage_playing / is_slot_active`；`init_unreal.py` 会不会在启动时自动运行。出错时设置页和 UE 日志（搜“[远黛]”）里会写原因。
 
 - UE 5.8 里 Apple ARKit Face Support 插件是否还叫这个名字、是否自动在 11111 端口收包；组装出来的 MetaHuman 细节面板里是否还有 ARKit Face Subj / Use ARKit Face。
 - 头的转动在 MetaHuman 上的方向和幅度（正负号、单位）。
