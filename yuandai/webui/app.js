@@ -1977,6 +1977,7 @@ function renderCamera(info) {
       (s.present ? `你在电脑前（${minutesAgo(s.present_since)}来的）` + (s.looking ? "，正看着屏幕" : "") : (s.face ? "看到一张脸，再确认一下……" : "没看到你")) + "。";
     if (s.ir_error && c.source === "auto") text += ` 红外摄像头用不了：${s.ir_error}`;
     if (s.source === "ir" && s.detail) text += ` 红外画面：${s.detail}。`;
+    if (s.note) text += ` ${s.note}。`;
     if (info.face && info.face.sees_you) text += " UE5 里的她正看着你。";
   }
   $("#cam-status").textContent = text;
