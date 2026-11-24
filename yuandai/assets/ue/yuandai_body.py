@@ -53,6 +53,7 @@ GESTURES = ("lean_in", "wave", "laugh", "shy", "pout")
 CATEGORIES = GESTURES + ("greet", "idle", "talk", "think")
 _PREFIXES = ("am_", "as_", "a_", "anim_", "mm_")
 _ALIASES = {"lean": "lean_in"}
+PLAY_IN_EDITOR_WORLD = False   # 不点“模拟”也在编辑器世界里播（先关着，见 Body._anim）
 STALE = 5.0                 # 这么久没收到远黛的消息：当她不在说话（远黛关了）
 PY_MAX = 2 * 1024 * 1024    # 一次最多收多少字节的代码
 OUT_MAX = 200_000           # 输出最多回多少字
@@ -194,6 +195,8 @@ class Body:
         self.played, self.played_at, self.last_asset = "", -1e9, None
         self.slot_ok: bool | None = None
         self.error = ""
+        self.in_tick = False
+        self.skipped: dict[str, str] = {}     # 骨架对不上、没播的动画 → 原因
         self.handle = unreal.register_slate_post_tick_callback(self._tick)
         unreal.log(f"[远黛] 身体动作：在 UDP {BIND}:{port} 等远黛；动画放在 {MOTIONS}，角色名 {ACTOR}"
                    + (f"；运行 Python 的通道 TCP {self.py.getsockname()[1]}" if self.py else "；没有口令，不开运行 Python 的通道"))
@@ -260,19 +263,27 @@ class Body:
 
     # ----- 每帧
     def _tick(self, _dt: float) -> None:
+        # 不重入：运行的代码里有导入资产这类会弹进度条的操作时，UE 在里面还会再跑 Slate 的每帧回调，
+        # 这时再进来收消息、播动画、跑下一段代码，可能把编辑器弄崩
+        if self.in_tick:
+            return
+        self.in_tick = True
         try:
-            self._serve_python(time.monotonic())
-        except Exception as e:  # noqa: BLE001
-            unreal.log_warning(f"[远黛] 运行 Python 的通道出错：{type(e).__name__}: {e}")
-        try:
-            self._step(time.monotonic())
-            if self.error:
-                self.error = ""
-        except Exception as e:  # noqa: BLE001 — 出错不能拖垮编辑器；同样的错只记一次日志
-            msg = f"{type(e).__name__}: {e}"
-            if msg != self.error:
-                unreal.log_warning(f"[远黛] 身体动作出错：{msg}")
-            self.error = msg
+            try:
+                self._serve_python(time.monotonic())
+            except Exception as e:  # noqa: BLE001
+                unreal.log_warning(f"[远黛] 运行 Python 的通道出错：{type(e).__name__}: {e}")
+            try:
+                self._step(time.monotonic())
+                if self.error:
+                    self.error = ""
+            except Exception as e:  # noqa: BLE001 — 出错不能拖垮编辑器；同样的错只记一次日志
+                msg = f"{type(e).__name__}: {e}"
+                if msg != self.error:
+                    unreal.log_warning(f"[远黛] 身体动作出错：{msg}")
+                self.error = msg
+        finally:
+            self.in_tick = False
 
     def _step(self, now: float) -> None:
         msg = None
@@ -323,18 +334,21 @@ class Body:
     def _anim(self, now: float):
         ues = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
         world, kind = ues.get_game_world(), "运行/模拟"
+        if world is None and not PLAY_IN_EDITOR_WORLD:
+            # 只在“模拟 / 运行”时播：2026-11 用户反馈 UE 跑着跑着闪退，怀疑是在编辑器世界里给角色播动画；
+            # 先不碰编辑器世界（只找角色、回报情况），确认没事了再说
+            world, kind = ues.get_editor_world(), "编辑器（点“模拟”后才播动作）"
+            if world != self.world:
+                self.world, self.world_kind, self.actor, self.anim, self.looked = world, kind, None, None, -1e9
+            self._find_actor(world, now)
+            return None
         if world is None:
             world, kind = ues.get_editor_world(), "编辑器"
         if world != self.world:
             self.world, self.world_kind, self.actor, self.anim, self.looked = world, kind, None, None, -1e9
         if self.actor is not None and not unreal.SystemLibrary.is_valid(self.actor):
             self.actor = self.anim = None
-        if self.actor is None and world is not None and now - self.looked > 2.0:
-            self.looked = now
-            for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
-                if ACTOR in (a.get_actor_label(), a.get_name()):
-                    self.actor = a
-                    break
+        self._find_actor(world, now)
         if self.actor is None:
             return None
         if self.anim is None or not unreal.SystemLibrary.is_valid(self.anim):
@@ -349,8 +363,36 @@ class Body:
             self.anim = comp.get_anim_instance()
         return self.anim
 
+    def _find_actor(self, world, now: float) -> None:
+        if self.actor is not None and not unreal.SystemLibrary.is_valid(self.actor):
+            self.actor = self.anim = None
+        if self.actor is None and world is not None and now - self.looked > 2.0:
+            self.looked = now
+            for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+                if ACTOR in (a.get_actor_label(), a.get_name()):
+                    self.actor = a
+                    break
+
+    def _skeleton_ok(self, asset) -> bool:
+        """动画的骨架和她的一样才播（骨架不对的动画硬播可能把编辑器弄崩）。查不出来也不播。"""
+        try:
+            comp = self.actor.get_component_by_class(unreal.SkeletalMeshComponent)
+            mesh = comp.get_skeletal_mesh_asset() if hasattr(comp, "get_skeletal_mesh_asset") \
+                else comp.get_editor_property("skeletal_mesh")
+            want = mesh.get_editor_property("skeleton")
+            have = asset.get_skeleton() if hasattr(asset, "get_skeleton") else asset.get_editor_property("skeleton")
+        except Exception as e:  # noqa: BLE001
+            self.skipped[asset.get_name()] = f"查不出骨架：{type(e).__name__}: {e}"
+            return False
+        if want is None or have is None or want.get_path_name() != have.get_path_name():
+            self.skipped[asset.get_name()] = (f"骨架是 {have.get_name() if have else '?'}，"
+                                              f"她的是 {want.get_name() if want else '?'}：要先重定向")
+            return False
+        self.skipped.pop(asset.get_name(), None)
+        return True
+
     def _play(self, anim, cat: str, now: float) -> None:
-        choices = self.assets.get(cat) or []
+        choices = [c for c in (self.assets.get(cat) or []) if self._skeleton_ok(c)]
         if not choices:
             return
         if len(choices) > 1 and self.last_asset in choices:
@@ -366,16 +408,24 @@ class Body:
         return {"v": 1, "type": "ue_body", "actor": self.actor is not None, "actor_name": ACTOR,
                 "world": self.world_kind, "motions": {k: len(v) for k, v in sorted(self.assets.items())},
                 "folder": MOTIONS, "played": self.played, "slot": self.slot_ok, "error": self.error,
-                "state": self.brain.state, "python": self.py is not None}
+                "state": self.brain.state, "python": self.py is not None,
+                "skipped": dict(list(self.skipped.items())[:10])}
 
 
 _BODY: Body | None = None
 
 
-def start(port: int = PORT, py_port: int | None = None, token: str | None = None) -> Body:
-    """开始（已经在跑就重开一次，改了这个文件后也用它重新加载）。"""
+def start(port: int = PORT, py_port: int | None = None, token: str | None = None) -> Body | None:
+    """开始（已经在跑就重开一次，改了这个文件后也用它重新加载）。
+    同目录有 yuandai_body_off.txt 就不开（UE 出问题时先关掉它，不用删文件）。"""
     global _BODY
     stop()
+    try:
+        if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "yuandai_body_off.txt")):
+            unreal.log("[远黛] 身体动作：有 yuandai_body_off.txt，没开")
+            return None
+    except NameError:
+        pass
     _BODY = Body(port, py_port, token)
     return _BODY
 

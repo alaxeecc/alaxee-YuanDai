@@ -84,13 +84,20 @@ class _Obj:
     def get_name(self):
         return self.name
 
+    def get_path_name(self):
+        return "/Game/" + self.name
 
-def _fake_unreal(actor_label="YuanDai", assets=("wave_01", "Laugh", "idle_a", "Run_Fwd"), slot=True):
+
+SKEL, MIXAMO = _Obj("UE4_Mannequin_Skeleton"), _Obj("mixamorig_Skeleton")
+
+
+def _fake_unreal(actor_label="YuanDai", assets=("wave_01", "Laugh", "idle_a", "Run_Fwd"), slot=True, game=True):
     u = types.ModuleType("unreal")
     u.logs, u.callbacks = [], []
 
     class AnimSequenceBase(_Obj):
-        pass
+        def get_skeleton(self):
+            return MIXAMO if "mixamo" in self.name.lower() else SKEL
 
     class AnimSequence(AnimSequenceBase):
         pass
@@ -121,6 +128,9 @@ def _fake_unreal(actor_label="YuanDai", assets=("wave_01", "Laugh", "idle_a", "R
 
         def get_anim_instance(self):
             return self.anim
+
+        def get_skeletal_mesh_asset(self):
+            return types.SimpleNamespace(get_editor_property=lambda k: SKEL)
 
         def set_update_animation_in_editor(self, v):
             self.in_editor = v
@@ -155,7 +165,7 @@ def _fake_unreal(actor_label="YuanDai", assets=("wave_01", "Laugh", "idle_a", "R
 
     class EditorSub:
         def get_game_world(self):
-            return None
+            return world if game else None
 
         def get_editor_world(self):
             return world
@@ -203,8 +213,7 @@ def test_her_gesture_plays_an_animation_in_ue_and_ue_reports_back(ue):
     try:
         assert _tick_until(fake, lambda: s.status()["body"]["connected"])
         st = s.status()["body"]
-        assert st["actor"] and st["world"] == "编辑器" and st["motions"] == {"idle": 1, "laugh": 1, "wave": 1}
-        assert fake.actor.comp.in_editor                                   # 不点“模拟”也让动画动
+        assert st["actor"] and st["world"] == "运行/模拟" and st["motions"] == {"idle": 1, "laugh": 1, "wave": 1}
         assert fake.actor.comp.anim.plays == []                            # 刚连上：什么都不播
         d.chat_done("哈哈，你太逗了", "laugh")
         anim = fake.actor.comp.anim
@@ -392,3 +401,45 @@ def test_ue_python_tool_needs_shell_permission_and_avatar(tmp_path):
             st.face_sender.stop()
         if st.world_hub is not None:
             st.world_hub.stop()
+
+
+
+def test_only_plays_in_simulate_and_never_plays_a_wrong_skeleton():
+    """用户反馈 UE 跑着跑着闪退：只在“模拟 / 运行”时播；骨架和她不一样的动画不播（说清楚原因）；回调不重入。"""
+    fake = _fake_unreal(game=False, assets=("idle_a",))
+    mod = _load_ue_script(fake)
+    body = mod.start(0)
+    try:
+        body.brain.decide = lambda *a: "idle"                       # 每帧都想播
+        fake.callbacks[-1](0.016)
+        assert fake.actor.comp.anim.plays == [] and "模拟" in body.world_kind and body.actor is not None
+        assert not fake.actor.comp.in_editor
+    finally:
+        mod.stop()
+    fake = _fake_unreal(assets=("idle_mixamo", "Wave_mixamo"))
+    mod = _load_ue_script(fake)
+    body = mod.start(0)
+    try:
+        body.brain.decide = lambda *a: "idle"
+        fake.callbacks[-1](0.016)
+        fake.callbacks[-1](0.016)
+        assert fake.actor.comp.anim.plays == []
+        st = body.status()
+        assert "mixamorig_Skeleton" in st["skipped"]["idle_mixamo"] and "重定向" in st["skipped"]["idle_mixamo"]
+        assert "没播 idle_mixamo" in ue_body.describe({**st, "actor": True})
+        # 回调里再进回调（比如导入资产时 UE 弹进度条）：直接返回
+        calls = []
+        body._serve_python = lambda now: (calls.append(now), fake.callbacks[-1](0.016))
+        fake.callbacks[-1](0.016)
+        assert len(calls) == 1
+    finally:
+        mod.stop()
+
+
+def test_off_file_keeps_it_from_starting(tmp_path, monkeypatch):
+    fake = _fake_unreal()
+    mod = _load_ue_script(fake)
+    monkeypatch.setattr(mod, "__file__", str(tmp_path / "yuandai_body.py"))
+    (tmp_path / "yuandai_body_off.txt").write_text("", encoding="utf-8")
+    assert mod.start(0) is None and mod.status() == {"running": False}
+    assert any("没开" in str(x) for x in fake.logs)
