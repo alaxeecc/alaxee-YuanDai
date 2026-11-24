@@ -84,7 +84,8 @@ MetaHuman 本来就能被 iPhone 上的“Live Link Face”应用驱动（演员
 ## 五点五、用别人做好的角色（不是 MetaHuman）
 
 > 2026-11 用户嫌预设的 MetaHuman 不好看，换成了网上的角色工程（例如 K-POP SERIES: Ryu）。
-> 下面的步骤按 UE 的通用做法写，**还没在用户电脑上走通过**；哪一步界面对不上，截图再改。
+> 第 1–4 步 2026-11 用户用 Ryu 走通了（动画蓝图预览里会眨眼）；第 5、6 步和“头不会转”还没确认。
+> 注意：搜 Live Link Pose 时别点成 **Blend Poses (ELiveLinkSubjectState)**；Subject 下拉框里要远黛开着“发给 UE5”（设置 → UE5 形象 → 勾上 → 保存）才有 YuanDai。
 
 **前提：角色的脸上要有 ARKit 的 52 个变形目标（Morph Targets）**，名字像 `jawOpen`、`eyeBlinkLeft`、`mouthSmileLeft`
 （大小写无所谓）。商品页写着 “ARKit / Apple Blendshapes / Perfect Sync / 支持 Live Link Face” 的一般都有；
@@ -102,7 +103,7 @@ MetaHuman 本来就能被 iPhone 上的“Live Link Face”应用驱动（演员
    - 把它的输出连到 **Output Pose** → 编译 → 保存。
    - 远黛只发表情，不发骨骼动作，所以身体会是默认的 T / A 字形站姿，和 MetaHuman 粗版一样。
    - 角色包里带了待机动画（例如 Ryu 的 `Demo/Animations/ThirdPersonIdle`）的话，可以把它拖进 AnimGraph、接到 Live Link Pose 的
-     **输入姿势（Input Pose）**：身体做待机的呼吸小动作，脸照样跟远黛走（没实测；身体怪了就断开这根线）。
+     **输入姿势（Input Pose）**：身体做待机的呼吸小动作，脸照样跟远黛走（2026-11 用户用 Ryu 试过：动画蓝图预览里眨眼正常、待机动画正常）。
    - 2026-11 已确认：Ryu 的 `SK_RYU_PERFORMANCE` 上直接有 ARKit 名字的变形目标；`Demo` 里只有走跑跳用的 `ThirdPerson_AnimBP`，没有 Live Link 的，要自己做。
 5. **给场景里的她用上**：在场景里点选她（大纲里的 `SK_RYU_…`，其他角色可以删掉，或另建一个空关卡只放一个）
    → 细节面板 **动画（Animation）** → **动画模式** 选 **使用动画蓝图（Use Animation Blueprint）** → **动画类** 选 `ABP_YuanDai`
