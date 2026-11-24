@@ -24,6 +24,7 @@ import threading
 import time
 from collections.abc import Callable
 from typing import Any, Protocol
+from urllib.parse import urlparse
 
 import httpx
 
@@ -154,6 +155,87 @@ def strip_thinking(text: str | None) -> str | None:
     return out.strip()
 
 
+class StreamAbandoned(Exception):
+    """这一步已经被停下 / 超时了：不再要模型后面写的字（由边写边传的回调抛出，中止读取）。"""
+
+
+# 本机模型（Ollama、LM Studio…）第一次回应前可能要先加载模型、处理很长的上下文：
+# 一个字都还没出来时最多等这么久（秒）；之后每来一段字重新计时。设置里的 timeout 更大时按设置
+LOCAL_READ_TIMEOUT = 600
+
+
+def is_local_url(url: str) -> bool:
+    """模型接口是不是在本机 / 局域网（本机模型：重发请求只会让它再从头算一遍）。"""
+    host = (urlparse(url or "").hostname or "").lower()
+    if host in ("localhost", "::1", "0.0.0.0", "host.docker.internal") or host.endswith(".local"):
+        return True
+    parts = host.split(".")
+    if len(parts) == 4 and all(p.isdigit() for p in parts):
+        a, b = int(parts[0]), int(parts[1])
+        return a in (127, 10) or (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31)
+    return False
+
+
+def read_timeout(settings: Settings) -> float:
+    """连续多久收不到模型的任何字节就算超时（秒）。"""
+    t = float(settings.timeout)
+    return max(t, LOCAL_READ_TIMEOUT) if is_local_url(settings.base_url) else t
+
+
+class ThinkSplit:
+    """边写边传的正文 → 思考过程（开头的 <think>…</think>）和真正的回答，分别交给两个回调。"""
+
+    def __init__(self, think: Callable[[str], None] | None, text: Callable[[str], None] | None):
+        self._think, self._text = think, text
+        self.buf = ""
+        self.state = "start"       # start → think → answer（或 start → answer）
+
+    def feed(self, s: str) -> None:
+        self.buf += s
+        self._drain(final=False)
+
+    def end(self) -> None:
+        self._drain(final=True)
+
+    def _drain(self, final: bool) -> None:
+        if self.state == "start":
+            low = self.buf.lstrip().lower()
+            if not low:
+                return
+            if low.startswith("<think>"):
+                self.buf, self.state = self.buf.lstrip()[7:], "think"
+            elif "<think>".startswith(low) and not final:
+                return                                  # 可能是还没传完的 <think>
+            else:
+                self.state = "answer"
+        if self.state == "think":
+            j = self.buf.lower().find("</think>")
+            if j < 0:
+                keep = 0 if final else 7                # 末尾可能是还没传完的 </think>
+                out = self.buf[:len(self.buf) - keep] if len(self.buf) > keep else ""
+                self.buf = self.buf[len(out):]
+                if out and self._think:
+                    self._think(out)
+                return
+            if j and self._think:
+                self._think(self.buf[:j])
+            self.buf, self.state = self.buf[j + 8:].lstrip(), "answer"
+        if self.state == "answer" and self.buf:
+            out, self.buf = self.buf, ""
+            if self._text:
+                self._text(out)
+
+
+def extract_thinking(text: str | None) -> str:
+    """回答开头 <think>…</think> 里的思考过程（没有就是空字符串）。"""
+    out: list[str] = []
+    if text and "<think>" in text.lower():
+        sp = ThinkSplit(out.append, None)
+        sp.feed(text)
+        sp.end()
+    return "".join(out)
+
+
 def _retry_after(r: httpx.Response) -> float | None:
     v = r.headers.get("retry-after")
     try:
@@ -168,6 +250,13 @@ def explain_error(text: str) -> str:
     raw = t[:300]
     if "ConnectError" in t or ("连不上模型服务" in t and "Timeout" not in t):
         return "连不上模型服务。如果是本机模型，请确认 Ollama / LM Studio 已经启动；如果是云端服务，请检查网络（例如代理是否开着）和地址。原始信息：" + raw
+    if "写到一半连接断了" in t:
+        return ("模型写到一半，连接断了（可能是模型服务崩了、被关掉，或网络断了）。为了不让它从头再算一遍，没有自动重发；"
+                "可以点“继续”接着做。原始信息：" + raw)
+    if "本机模型" in t and "Timeout" in t:
+        return ("本机模型很久都没有任何输出：可能还在加载模型，或者上下文太长、显存不够跑得很慢。"
+                "可以先在 Ollama / LM Studio 里确认模型能正常回答，或换一个小一点的模型；"
+                "要等更久可以把 config.yaml 里 model 下的 timeout 调大（秒）。原始信息：" + raw)
     if "Timeout" in t:
         return "连接模型服务超时，请检查网络或稍后再试。原始信息：" + raw
     if "返回 401" in t or "返回 403" in t:
@@ -190,6 +279,35 @@ class _NoStream(Exception):
     """接口不接受 stream 参数。"""
 
 
+class Hooks:
+    """边写边传的回调：text = 回答的文字片段，reasoning = 思考过程，alive = 收到任何输出。"""
+
+    def __init__(self, text=None, reasoning=None, alive=None):
+        self.text, self.reasoning, self.alive = text, reasoning, alive
+
+    @property
+    def any(self) -> bool:
+        return bool(self.text or self.reasoning or self.alive)
+
+
+def _deliver(msg: dict, hooks: Hooks, sent: dict) -> dict:
+    """一次性返回的回答：思考过程、正文一次交给回调。"""
+    out = _unify(msg)
+    if hooks.alive:
+        hooks.alive()
+    if hooks.reasoning:
+        thought = msg.get("reasoning_content") or msg.get("reasoning")
+        thought = thought if isinstance(thought, str) else ""
+        thought = (thought + "\n" + extract_thinking(msg.get("content"))).strip()
+        if thought:
+            sent["any"] = True
+            hooks.reasoning(thought)
+    if hooks.text and out.get("content"):
+        sent["any"] = True
+        hooks.text(out["content"])
+    return out
+
+
 def _unify(msg: dict) -> dict:
     return {
         "role": "assistant",
@@ -198,23 +316,37 @@ def _unify(msg: dict) -> dict:
     }
 
 
-def accepts_on_text(client: Any) -> bool:
-    """这个模型客户端能不能边写边传（测试里的假模型、旧的接入可能不能）。"""
+def _hooks_of(client: Any) -> set[str] | None:
+    """这个模型客户端的 chat 接受哪些边写边传的回调（None = 都接受）。测试里的假模型、旧的接入可能都不接受。"""
     try:
-        return "on_text" in inspect.signature(client.chat).parameters
+        params = inspect.signature(client.chat).parameters
     except (TypeError, ValueError, AttributeError):
-        return False
+        return set()
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return None
+    return {n for n in ("on_text", "on_reasoning", "on_alive") if n in params}
+
+
+def accepts_on_text(client: Any) -> bool:
+    """这个模型客户端能不能边写边传。"""
+    hooks = _hooks_of(client)
+    return hooks is None or "on_text" in hooks
 
 
 def chat_with(client: Any, messages: list[dict], tools: list[dict] | None,
-              on_text: Callable[[str], None] | None) -> dict:
-    """能边写边传就边写边传；不能就一次性返回，再把整段交给 on_text。"""
-    if on_text is None:
-        return client.chat(messages, tools)
-    if accepts_on_text(client):
-        return client.chat(messages, tools, on_text=on_text)
-    resp = client.chat(messages, tools)
-    if resp.get("content"):
+              on_text: Callable[[str], None] | None,
+              on_reasoning: Callable[[str], None] | None = None,
+              on_alive: Callable[[], None] | None = None) -> dict:
+    """能边写边传就边写边传；不能就一次性返回，再把整段交给 on_text。
+
+    on_reasoning：模型的思考过程（reasoning_content / <think>），边想边交给它；
+    on_alive：每收到模型的一段输出（包括思考、工具参数）就调一次，用来判断它还在不在干活。
+    """
+    accepted = _hooks_of(client)
+    kw = {k: v for k, v in (("on_text", on_text), ("on_reasoning", on_reasoning), ("on_alive", on_alive))
+          if v is not None and (accepted is None or k in accepted)}
+    resp = client.chat(messages, tools, **kw) if kw else client.chat(messages, tools)
+    if on_text is not None and "on_text" not in kw and resp.get("content"):
         on_text(resp["content"])
     return resp
 
@@ -230,6 +362,7 @@ class OpenAICompatibleClient:
         self.max_wait = max_wait
         self.pacer = pacer if pacer is not None else pacer_for(settings)
         self._sleep = time.sleep
+        self.local = is_local_url(settings.base_url)
         # 等待时通知界面（秒数, 第几次重试, 原因），让用户知道是在等限流而不是卡住了
         self.on_wait: Any = None
         # 累计用掉的 token（接口在回复里报告了才有；边写边传的回复大多不报告）。评估 Skills 时用来比较花费
@@ -239,16 +372,19 @@ class OpenAICompatibleClient:
             headers["Authorization"] = f"Bearer {settings.api_key}"
         self._http = httpx.Client(
             base_url=settings.base_url,
-            timeout=settings.timeout,
+            timeout=httpx.Timeout(read_timeout(settings), connect=min(30.0, float(settings.timeout))),
             headers=headers,
             transport=transport,
         )
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None,
-             on_text: Callable[[str], None] | None = None) -> dict:
+             on_text: Callable[[str], None] | None = None,
+             on_reasoning: Callable[[str], None] | None = None,
+             on_alive: Callable[[], None] | None = None) -> dict:
         """问一次模型。on_text：边写边把回答的文字片段交给它（语音对话用：写出第一句就能开始说）。
+        on_reasoning：边想边把思考过程交给它（不进回答）；on_alive：每收到一段输出调一次。
 
-        on_text 抛出异常（例如任务已经被停下）会中止这次读取。接口不支持边写边传时自动改回一次性返回。
+        回调抛出异常（例如任务已经被停下）会中止这次读取。接口不支持边写边传时自动改回一次性返回。
         """
         payload: dict[str, Any] = {
             "model": self.settings.model,
@@ -258,18 +394,16 @@ class OpenAICompatibleClient:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
-        if on_text is not None:
+        hooks = Hooks(on_text, on_reasoning, on_alive)
+        if hooks.any:
             try:
-                return self._request(dict(payload, stream=True), on_text)
+                return self._request(dict(payload, stream=True), hooks)
             except _NoStream:
-                pass        # 这个接口不接受 stream：下面一次性返回，整段交给 on_text
-            resp = self._request(payload, None)
-            if resp.get("content"):
-                on_text(resp["content"])
-            return resp
+                pass        # 这个接口不接受 stream：下面一次性返回，整段交给回调
+            return self._request(payload, hooks)
         return self._request(payload, None)
 
-    def _request(self, payload: dict, on_text: Callable[[str], None] | None) -> dict:
+    def _request(self, payload: dict, hooks: "Hooks | None") -> dict:
         r = None
         for attempt in range(len(self.retry_waits) + 1):
             last = attempt == len(self.retry_waits)
@@ -278,18 +412,26 @@ class OpenAICompatibleClient:
                 self._sleep(pause)
             sent = {"any": False}
             try:
-                if on_text is None:
+                if not payload.get("stream"):
                     r = self._http.post("/chat/completions", json=payload)
                 else:
+                    assert hooks is not None
                     with self._http.stream("POST", "/chat/completions", json=payload) as r:
                         if r.status_code == 200:
                             self.pacer.ok()
-                            return self._read_stream(r, on_text, sent)
+                            return self._read_stream(r, hooks, sent)
                         r.read()
                         if r.status_code in (400, 422):
                             raise _NoStream()      # 可能是不支持边写边传：改回一次性返回再试（真有错时那次会报出来）
             except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as e:
-                if last or sent["any"]:     # 已经说出去一部分：不能从头再来（会重复），报错
+                if sent["any"]:
+                    # 模型已经开始写了（哪怕只是在思考）：不能从头再来（会重复，本机模型还会从头再算一遍），报错
+                    raise RuntimeError(f"模型写到一半连接断了：{type(e).__name__}: {e}") from e
+                if self.local and isinstance(e, httpx.ReadTimeout):
+                    # 本机模型收到了请求但很久没出字：多半还在加载 / 算。再发一遍只会让它多排一份活
+                    raise RuntimeError(f"本机模型 {read_timeout(self.settings):.0f} 秒没有任何输出："
+                                       f"{type(e).__name__}: {e}") from e
+                if last:
                     raise RuntimeError(f"连不上模型服务（重试 {attempt} 次后仍失败）：{type(e).__name__}: {e}") from e
                 self._wait(self.retry_waits[attempt], attempt + 1, "连接失败")
                 continue
@@ -311,7 +453,8 @@ class OpenAICompatibleClient:
         choices = data.get("choices") or []
         if not choices:
             raise RuntimeError(f"模型接口没有返回 choices：{str(data)[:500]}")
-        return _unify(choices[0].get("message") or {})
+        msg = choices[0].get("message") or {}
+        return _deliver(msg, hooks, sent) if hooks is not None else _unify(msg)
 
     def _count_usage(self, usage: Any) -> None:
         if not isinstance(usage, dict):
@@ -323,24 +466,24 @@ class OpenAICompatibleClient:
         self.usage["reported"] += 1
 
     @staticmethod
-    def _read_stream(r: httpx.Response, on_text: Callable[[str], None], sent: dict) -> dict:
-        """读边写边传的回答（SSE）：文字片段马上交给 on_text，工具调用按编号拼起来。"""
+    def _read_stream(r: httpx.Response, hooks: "Hooks", sent: dict) -> dict:
+        """读边写边传的回答（SSE）：思考过程、文字片段马上交给回调，工具调用按编号拼起来。"""
         if "text/event-stream" not in (r.headers.get("content-type") or ""):
             r.read()                         # 有的服务忽略 stream，直接一次性返回
             choices = r.json().get("choices") or []
             if not choices:
                 raise RuntimeError(f"模型接口没有返回 choices：{r.text[:500]}")
-            msg = _unify(choices[0].get("message") or {})
-            if msg.get("content"):
-                sent["any"] = True
-                on_text(msg["content"])
-            return msg
+            return _deliver(choices[0].get("message") or {}, hooks, sent)
         content: list[str] = []
         calls: dict[int, dict] = {}
+        split = ThinkSplit(hooks.reasoning, hooks.text) if hooks.reasoning else None
         for line in r.iter_lines():
+            if hooks.alive:
+                hooks.alive()                # 任何一行（包括服务发的保活注释）都说明它还在干活
             line = line.strip()
             if not line.startswith("data:"):
                 continue
+            sent["any"] = True               # 模型已经开始回应：之后出错也不能再从头发一遍
             data = line[5:].strip()
             if data == "[DONE]":
                 break
@@ -352,11 +495,16 @@ class OpenAICompatibleClient:
                 raise RuntimeError(f"模型接口返回错误：{str(chunk['error'])[:500]}")
             for ch in chunk.get("choices") or []:
                 delta = ch.get("delta") or {}
+                thought = delta.get("reasoning_content") or delta.get("reasoning")
+                if isinstance(thought, str) and thought and hooks.reasoning:
+                    hooks.reasoning(thought)
                 text = delta.get("content")
                 if isinstance(text, str) and text:
                     content.append(text)
-                    sent["any"] = True
-                    on_text(text)
+                    if split is not None:
+                        split.feed(text)
+                    elif hooks.text:
+                        hooks.text(text)
                 for tc in delta.get("tool_calls") or []:
                     i = tc.get("index", len(calls))
                     c = calls.setdefault(i, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
@@ -368,6 +516,8 @@ class OpenAICompatibleClient:
                     if fn.get("arguments"):
                         a = fn["arguments"]
                         c["function"]["arguments"] += a if isinstance(a, str) else json.dumps(a, ensure_ascii=False)
+        if split is not None:
+            split.end()
         return _unify({"content": "".join(content) or None, "tool_calls": [calls[k] for k in sorted(calls)]})
 
     def _wait(self, seconds: float, attempt: int, reason: str) -> None:
@@ -392,17 +542,37 @@ class MockLLM:
     stream_delay = 0.0     # 边写边传时每个片段之间等多久（测试“写出第一句就开始说”）
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None,
-             on_text: Callable[[str], None] | None = None) -> dict:
+             on_text: Callable[[str], None] | None = None,
+             on_reasoning: Callable[[str], None] | None = None,
+             on_alive: Callable[[], None] | None = None) -> dict:
+        """脚本里可以写 reasoning（像 reasoning_content 那样单独给出的思考过程），会先于正文交给 on_reasoning。"""
         self.calls.append(json.loads(json.dumps(messages, ensure_ascii=False)))
         if not self.script:
             return {"role": "assistant", "content": "（mock 脚本已耗尽）", "tool_calls": []}
         resp = dict(self.script.pop(0))
-        if on_text is not None and resp.get("content"):
-            text = resp["content"]
+        thought = resp.pop("reasoning", None) or ""
+
+        def pieces(text: str):
             for i in range(0, len(text), 4):
                 if self.stream_delay:
                     time.sleep(self.stream_delay)
-                on_text(text[i:i + 4])
+                if on_alive is not None:
+                    on_alive()
+                yield text[i:i + 4]
+
+        if on_reasoning is not None:
+            for p in pieces(thought):
+                on_reasoning(p)
+        if (on_text is not None or on_reasoning is not None) and resp.get("content"):
+            text = resp["content"]
+            split = ThinkSplit(on_reasoning, on_text) if on_reasoning is not None else None
+            for p in pieces(text):
+                if split is not None:
+                    split.feed(p)
+                else:
+                    on_text(p)
+            if split is not None:
+                split.end()
             resp["content"] = strip_thinking(text)
         calls = []
         for c in resp.get("tool_calls") or []:

@@ -107,8 +107,9 @@ class RoutedLLM:
         n, self.notice = self.notice, ""
         return n
 
-    def chat(self, messages: list[dict], tools: list[dict] | None = None, on_text=None) -> dict:
-        from .models import chat_with
+    def chat(self, messages: list[dict], tools: list[dict] | None = None, on_text=None,
+             on_reasoning=None, on_alive=None) -> dict:
+        from .models import StreamAbandoned, chat_with
         first: Exception | None = None
         reasons = []
         said = {"any": False}
@@ -119,9 +120,11 @@ class RoutedLLM:
 
         for i, (label, client) in enumerate(self.chain):
             try:
-                resp = chat_with(client, messages, tools, relay if on_text is not None else None)
+                resp = chat_with(client, messages, tools, relay if on_text is not None else None,
+                                 on_reasoning=on_reasoning, on_alive=on_alive)
             except Exception as e:  # noqa: BLE001 — 换下一个；都不行再把第一个错误报给用户
-                if said["any"]:      # 已经说出去一部分了：换模型会从头再说一遍，直接报错
+                # 已经说出去一部分了：换模型会从头再说一遍，直接报错；这一步已经不要了：也别再换下一个
+                if said["any"] or isinstance(e, StreamAbandoned):
                     raise
                 first = first or e
                 reasons.append(f"{label}（{_brief(e)}）")

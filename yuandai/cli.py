@@ -187,6 +187,8 @@ def _main():
         def on_step(s):
             if s.kind == "thought" and s.data.get("content"):
                 _dim(console, f"  💭 {s.data['content'][:200]}")
+            elif s.kind == "reasoning_end":
+                _dim(console, f"  🤔 想了 {s.data.get('chars', 0)} 字（{s.data.get('seconds', 0)} 秒）")
             elif s.kind == "verify":
                 text = f"  检查：{s.data.get('verdict_text', '')}"
                 if s.data.get("verdict") != "pass":

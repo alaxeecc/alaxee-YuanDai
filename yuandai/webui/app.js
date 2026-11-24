@@ -567,7 +567,46 @@ function verifyLine(v) {
   return d;
 }
 
+// 模型的思考过程：边想边显示在一个可以收起的框里，想完自动收起（点一下能再展开）
+function addReasoning(turn, text) {
+  if (!turn.reasoning) {
+    const d = el("details", "reasoning");
+    d.open = true;
+    const s = el("summary");
+    const label = el("span", "r-label", "正在思考");
+    const spin = el("span", "spinner");
+    s.append(spin, label);
+    const body = el("div", "r-body");
+    d.append(s, body);
+    turn.steps.append(d);
+    turn.reasoning = { d, label, spin, body };
+  }
+  const b = turn.reasoning.body;
+  const follow = b.scrollHeight - b.scrollTop - b.clientHeight < 40;
+  b.append(document.createTextNode(text));
+  if (follow) b.scrollTop = b.scrollHeight;
+}
+
+function endReasoning(turn, ev) {
+  const r = turn.reasoning;
+  if (!r) return;
+  r.spin.remove();
+  const secs = ev && ev.seconds >= 1 ? ` · ${Math.round(ev.seconds)} 秒` : "";
+  r.label.textContent = `思考过程（${ev && ev.chars ? ev.chars : r.body.textContent.length} 字${secs}）`;
+  r.d.open = false;
+  turn.reasoning = null;
+}
+
 function handleEvent(turn, ev) {
+  if (ev.type === "reasoning") {
+    const m = $("#messages");
+    const atBottom = m.scrollHeight - m.scrollTop - m.clientHeight < 80;
+    addReasoning(turn, ev.text || "");
+    if (atBottom) scrollDown();             // 你往上翻着看别的时，不把你拉回底部
+    return;
+  }
+  if (ev.type === "reasoning_end") { endReasoning(turn, ev); return; }
+  if (turn.reasoning && ev.type !== "answer_delta") endReasoning(turn, null);
   if ((ev.type === "tool_call" || ev.type === "tool_result") && ev.name === "update_plan") {
     // 计划工具不单独显示一行，计划本身见下面的 plan
   } else if (ev.type === "plan") {

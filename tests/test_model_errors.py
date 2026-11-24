@@ -295,7 +295,7 @@ def test_streaming_is_not_retried_after_part_of_it_was_handed_over():
     c = OpenAICompatibleClient(Settings(base_url="http://m/v1"), transport=httpx.MockTransport(handler), pacer=Pacer())
     c._sleep = lambda _s: None
     seen = []
-    with pytest.raises(RuntimeError, match="连不上模型服务"):
+    with pytest.raises(RuntimeError, match="写到一半"):
         c.chat([], on_text=seen.append)
     assert seen == ["第一句。"] and len(calls) == 1          # 不从头再来（会把第一句再说一遍）
 
@@ -312,3 +312,60 @@ def test_streaming_stops_reading_when_the_step_was_abandoned():
     with pytest.raises(KeyboardInterrupt):
         c.chat([], on_text=on_text)
     assert seen == ["一", "二"]
+
+
+def test_streaming_hands_over_thinking_separately_from_the_answer():
+    text, thought, alive = [], [], []
+    c = client([_sse(_delta(role="assistant"), _delta(reasoning_content="先想"), _delta(reasoning="一想。"),
+                     _delta(content="<thi"), _delta(content="nk>还有标签里的</th"), _delta(content="ink>\n回答"),
+                     _delta(content="在这。"))])
+    resp = c.chat([], on_text=text.append, on_reasoning=thought.append, on_alive=lambda: alive.append(1))
+    assert "".join(thought) == "先想一想。还有标签里的"
+    assert "".join(text) == "回答在这。" and resp["content"] == "回答在这。"
+    assert len(alive) >= 7
+
+
+def test_thinking_only_is_enough_to_never_resend_the_request():
+    class Broken(httpx.SyncByteStream):
+        def __iter__(self):
+            yield f"data: {json.dumps(_delta(reasoning_content='想了很久'), ensure_ascii=False)}\n\n".encode()
+            raise httpx.ReadTimeout("又没动静了")
+
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Broken())
+
+    c = OpenAICompatibleClient(Settings(base_url="https://m.example/v1"), transport=httpx.MockTransport(handler),
+                               pacer=Pacer())
+    c._sleep = lambda _s: None
+    thought = []
+    with pytest.raises(RuntimeError, match="写到一半") as e:
+        c.chat([], on_reasoning=thought.append)
+    assert thought == ["想了很久"] and len(calls) == 1
+    assert "没有自动重发" in explain_error(str(e.value))
+
+
+def test_local_model_that_is_slow_to_start_is_not_sent_the_same_request_again():
+    from yuandai.models import LOCAL_READ_TIMEOUT, is_local_url, read_timeout
+    assert is_local_url("http://127.0.0.1:11434/v1") and is_local_url("http://192.168.1.5:1234/v1")
+    assert not is_local_url("https://api.deepseek.com/v1")
+    assert read_timeout(Settings(base_url="http://127.0.0.1:11434/v1")) == LOCAL_READ_TIMEOUT
+    assert read_timeout(Settings(base_url="https://api.deepseek.com/v1")) == 120
+    c = client([httpx.ReadTimeout("还在加载"), httpx.Response(200, json=OK)],
+               settings=Settings(base_url="http://127.0.0.1:11434/v1"))
+    with pytest.raises(RuntimeError, match="本机模型") as e:
+        c.chat([], on_text=lambda _t: None)
+    assert c.waits == [] and "本机模型很久都没有任何输出" in explain_error(str(e.value))
+    # 云端服务：照旧重试
+    c = client([httpx.ReadTimeout("网络抖了一下"), httpx.Response(200, json=OK)])
+    assert c.chat([], on_text=lambda _t: None)["content"] == "1 公里等于 1000 米。" and len(c.waits) == 1
+
+
+def test_one_shot_reply_hands_over_its_reasoning_too():
+    msg = {"choices": [{"message": {"role": "assistant", "reasoning_content": "想一下",
+                                    "content": "好的。"}}]}
+    thought, text = [], []
+    resp = client([httpx.Response(200, json=msg)]).chat([], on_text=text.append, on_reasoning=thought.append)
+    assert thought == ["想一下"] and text == ["好的。"] and resp["content"] == "好的。"

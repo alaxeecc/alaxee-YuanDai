@@ -128,7 +128,7 @@ def test_model_that_never_answers_times_out(settings):
     r = agent.chat("你好")
     assert time.time() - t0 < 2
     assert r.status == TIMED_OUT and TIMED_OUT in RESUMABLE and STATUS_TEXT[TIMED_OUT] == "超时"
-    assert "没有回应" in r.error and "继续" in r.error
+    assert "没有任何动静" in r.error and "继续" in r.error
     assert summarize(agent.tasks.meta(r.task_id))["resumable"] is True
 
 
@@ -251,3 +251,55 @@ def test_stop_during_verification_still_gives_the_answer(settings):
     assert time.time() - t0 < 2.5
     assert r.ok and r.answer == "写好了" and r.status == COMPLETED
     assert r.verification["verdict"] == "unsure" and "检查没做完" in r.verification["reason"]
+
+
+# ---------------------------------------------------------------- 思考很久的模型（本机推理模型）
+
+class LongThinker(MockLLM):
+    """想很久（一直在吐思考过程），总时长远超“没动静”的时限，最后才回答。"""
+
+    def __init__(self, script, seconds=1.5):
+        super().__init__(script)
+        self.seconds = seconds
+
+    def chat(self, messages, tools=None, on_text=None, on_reasoning=None, on_alive=None):
+        end = time.monotonic() + self.seconds
+        while time.monotonic() < end:
+            time.sleep(0.1)
+            if on_reasoning is not None:
+                on_reasoning("嗯，")
+        return super().chat(messages, tools, on_text=on_text, on_alive=on_alive)
+
+
+def test_model_still_thinking_is_not_cut_off_and_thinking_is_shown(settings):
+    agent = make_agent(settings, LongThinker([answer("想好了")], seconds=1.5))
+    agent.model_deadline = lambda: 0.5          # 连续 0.5 秒没动静才算卡住；它一直在想
+    steps = []
+    r = agent.chat("你好", on_step=steps.append)
+    assert r.ok and r.answer == "想好了"
+    kinds = [s.kind for s in steps]
+    assert "reasoning" in kinds and kinds.index("reasoning_end") > max(i for i, k in enumerate(kinds) if k == "reasoning")
+    shown = "".join(s.data["text"] for s in steps if s.kind == "reasoning")
+    assert shown.startswith("嗯，嗯，") and "想好了" not in shown
+    end = next(s for s in steps if s.kind == "reasoning_end")
+    assert end.data["chars"] == len(shown)
+
+
+def test_thinking_from_think_tags_and_reasoning_field_is_shown_not_answered(settings):
+    llm = MockLLM([{"role": "assistant", "content": "<think>先算一下：1 公里 = 1000 米</think>\n\n1 公里是 1000 米。",
+                    "reasoning": "用户问单位换算。"}])
+    agent = make_agent(settings, llm)
+    steps = []
+    r = agent.chat("1 公里多少米", on_step=steps.append)
+    assert r.answer == "1 公里是 1000 米。"
+    shown = "".join(s.data["text"] for s in steps if s.kind == "reasoning")
+    assert shown == "用户问单位换算。先算一下：1 公里 = 1000 米"
+
+
+def test_task_time_limit_still_applies_while_the_model_keeps_thinking(settings):
+    settings.task_time_limit = 1
+    agent = make_agent(settings, LongThinker([answer("太晚了")], seconds=5))
+    t0 = time.time()
+    r = agent.chat("你好")
+    assert time.time() - t0 < 3
+    assert r.status == TIMED_OUT and "时间上限" in r.error

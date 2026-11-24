@@ -100,6 +100,12 @@ main { flex: 1; min-width: 0; position: relative; }
 .msg.assistant { flex-direction: column; gap: 8px; }
 .steps { display: flex; flex-direction: column; gap: 6px; }
 .thought { color: var(--muted); font-size: 13.5px; padding-left: 12px; border-left: 2px solid var(--line); white-space: pre-wrap; }
+.reasoning { color: var(--muted); font-size: 13px; padding-left: 12px; border-left: 2px solid var(--accent-soft, var(--line)); }
+.reasoning summary { list-style: none; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; user-select: none; }
+.reasoning summary::-webkit-details-marker { display: none; }
+.reasoning summary::after { content: "▾"; font-size: 11px; opacity: .7; }
+.reasoning:not([open]) summary::after { content: "▸"; }
+.reasoning .r-body { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow-y: auto; margin-top: 4px; line-height: 1.6; font-size: 12.5px; }
 .plan { font-size: 13px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
 .plan .p-title { font-weight: 600; margin-bottom: 4px; }
 .plan .p-reason { color: var(--muted); margin-bottom: 4px; }
