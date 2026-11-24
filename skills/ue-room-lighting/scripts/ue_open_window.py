@@ -1,6 +1,6 @@
 """在 UE 编辑器里把窗户“打开”：找出窗玻璃、窗帘、窗外挡着的东西，再（可选）让阳光和天空透进来。
 
-用法（通过 Unreal MCP 的 execute_python_code，在 UE 里运行；路径换成这个文件的实际位置）：
+用法（远黛的 ue_python 工具在 UE 里运行；路径换成这个文件的实际位置）：
 
     exec(open(r"<技能目录>/scripts/ue_open_window.py", encoding="utf-8").read(), {"YD_APPLY": False})
 
@@ -15,7 +15,7 @@
 - 其他可选参数：YD_GLASS_SLOTS=[["物体名", 槽号], ...]：自动没找到 / 找错时直接指定哪些槽是玻璃；
   YD_SUN_PITCH=35；YD_OPACITY=0.06。
 
-没有 execute_python_code（UE 5.8 自带的 Unreal MCP 不一定有运行 Python 的工具）：请用户在 UE 底部的控制台
+没有 ue_python（UE5 形象没开、接收脚本没装）：请用户在 UE 底部的控制台
 （Cmd）里输入一行，参数写在后面：
     py "<技能目录>/scripts/ue_open_window.py"                      只看
     py "<技能目录>/scripts/ue_open_window.py" --apply --glass=Cube_014:0 --pitch=35

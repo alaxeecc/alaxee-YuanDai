@@ -36,6 +36,7 @@ from . import camera as cam
 from . import config as cfg
 from . import evals
 from . import face as fc
+from . import ue_body
 from . import gestures
 from . import hello as hl
 from . import improve as imp
@@ -258,6 +259,10 @@ class AppState:
         self.agent = Agent(settings, llms["main"], memory=self.memory,
                            extensions=self.extensions, tasks=self.tasks)
         self.agent.strong_llm, self.agent.verify_llm = llms["strong"], llms["verify"]
+        # 在 UE 编辑器里运行 Python（ue_body.py）：打开了 UE5 形象才有这个工具
+        ue_py = ue_body.python_tool(lambda: self.settings,
+                                    lambda: self.avatar_settings(cfg.read_local_settings(self.local_path)))
+        self.agent.tools.add_provider(lambda: [ue_py] if self.face_sender is not None else [])
         self.background = llms["background"]
         if session_id:
             self.agent.session_id = session_id
