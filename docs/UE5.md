@@ -101,6 +101,9 @@ MetaHuman 本来就能被 iPhone 上的“Live Link Face”应用驱动（演员
    - 在 **AnimGraph** 里右键搜 **Live Link Pose**，放一个，**Live Link Subject Name** 选 **YuanDai**（远黛要开着“发给 UE5”才会出现）；
    - 把它的输出连到 **Output Pose** → 编译 → 保存。
    - 远黛只发表情，不发骨骼动作，所以身体会是默认的 T / A 字形站姿，和 MetaHuman 粗版一样。
+   - 角色包里带了待机动画（例如 Ryu 的 `Demo/Animations/ThirdPersonIdle`）的话，可以把它拖进 AnimGraph、接到 Live Link Pose 的
+     **输入姿势（Input Pose）**：身体做待机的呼吸小动作，脸照样跟远黛走（没实测；身体怪了就断开这根线）。
+   - 2026-11 已确认：Ryu 的 `SK_RYU_PERFORMANCE` 上直接有 ARKit 名字的变形目标；`Demo` 里只有走跑跳用的 `ThirdPerson_AnimBP`，没有 Live Link 的，要自己做。
 5. **给场景里的她用上**：在场景里点选她（大纲里的 `SK_RYU_…`，其他角色可以删掉，或另建一个空关卡只放一个）
    → 细节面板 **动画（Animation）** → **动画模式** 选 **使用动画蓝图（Use Animation Blueprint）** → **动画类** 选 `ABP_YuanDai`
    （角色由好几块拼起来时，选**头/脸所在的那一块**）。
