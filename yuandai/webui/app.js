@@ -593,6 +593,14 @@ function handleEvent(turn, ev) {
       t.state.className = "t-state " + (failed ? "err" : unknown ? "warn" : "ok");
       t.state.textContent = (failed ? "✗ 失败" : unknown ? "? 不确定" : "✓") + ` ${ev.ms} ms`;
       t.d.append(el("pre", "", ev.result_preview || "（无输出）"));
+      // 工具返回的图片（例如 UE 视口截图）：直接显示出来，并把这条记录展开
+      const shots = ev.images || [];
+      for (const name of shots) {
+        const a = el("a", "tool-shot"); a.href = "/api/media/" + name; a.target = "_blank"; a.rel = "noopener";
+        const img = el("img"); img.src = a.href; img.alt = "工具返回的图片"; img.loading = "lazy";
+        a.append(img); t.d.append(a);
+      }
+      if (shots.length) t.d.open = true;
     }
   } else if (ev.type === "model") {
     turn.steps.append(el("div", "thought model-note", "⇄ " + ev.text));

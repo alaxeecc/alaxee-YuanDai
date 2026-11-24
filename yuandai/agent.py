@@ -7,6 +7,7 @@ P1 形态：单主 Agent Loop + 工具调用 + 运行预算 + 记忆注入。
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -530,8 +531,9 @@ class Agent:
                   ok=not tool_result.startswith("错误") and not unknown, unknown=unknown,
                   result_preview=tool_result[:1000], result_chars=len(tool_result), ms=ms)
         run.checkpoint(messages)
+        images = re.findall(r"\[图片 (mcp-\d{8}-\d{6}-[0-9a-f]{6}\.(?:png|jpg|webp|gif))\]", tool_result)[:8]
         emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
-                                        "result_preview": tool_result[:500], "ms": ms}))
+                                        "result_preview": tool_result[:500], "ms": ms, "images": images}))
 
     def _library(self):
         ext = self.extensions

@@ -1718,6 +1718,16 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(404, "现在没有画面（摄像头没开或者还没看到第一帧）")
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
+    @app.get("/api/media/{name}")
+    def media(name: str):
+        """工具（例如 UE 的视口截图）返回的图片：存在 data/media，聊天的工具记录里显示。只给看这个文件夹里按规则命名的文件。"""
+        from .mcp_client import MEDIA_NAME
+        path = st.settings.data_dir / "media" / name
+        if not MEDIA_NAME.match(name) or not path.is_file():
+            raise HTTPException(404, "没有这张图片（可能已经被清理掉了，只保留最近 200 张）")
+        kind = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}[name.rsplit(".", 1)[1]]
+        return FileResponse(path, media_type=kind, headers={"Cache-Control": "private, max-age=86400"})
+
     @app.post("/api/camera/install")
     def camera_install():
         """“安装摄像头组件”（OpenCV；Windows 上还有读红外摄像头的 winrt），进度逐行推给网页。"""

@@ -394,3 +394,7 @@ hr.soft { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 .set-tab.active { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .set-pane { display: none; }
 .set-pane.active { display: block; }
+
+/* 工具返回的图片（UE 视口截图等） */
+.tool-shot { display: block; margin: 8px 0 4px; }
+.tool-shot img { max-width: 100%; max-height: 420px; border-radius: 10px; border: 1px solid var(--line); display: block; }

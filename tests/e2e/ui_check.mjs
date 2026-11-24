@@ -289,6 +289,15 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("结果是 5")), 15000, "MCP 工具结果没有出现");
     });
 
+    await step("对话：MCP 工具返回的截图直接显示在工具记录里", async () => {
+      await page.type("#input", "帮我截个图");
+      await page.click("#send");
+      await waitFor(async () => (await page.$$(".tool-shot img")).length > 0, 15000, "工具记录里没有显示截图");
+      await waitFor(async () => page.$eval(".tool-shot img", (i) => i.complete && i.naturalWidth === 64), 8000, "截图没有加载出来");
+      const pre = await page.$$eval(".tool pre", (xs) => xs.map((e) => e.textContent).join("\n"));
+      expect(!pre.includes("iVBORw0KGgo"), "工具记录里不该出现 base64");
+    });
+
     await step("对话：多步骤任务显示计划，按进展更新", async () => {
       await page.type("#input", "分步任务：看看 hello.txt");
       await page.click("#send");
