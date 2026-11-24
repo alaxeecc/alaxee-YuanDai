@@ -280,9 +280,11 @@ def test_install_copies_script_and_adds_startup_once(tmp_path):
     init = proj / "Content" / "Python" / "init_unreal.py"
     init.parent.mkdir(parents=True)
     init.write_text("print('mine')\n", encoding="utf-8")
-    ue_body.install(proj / "KpopGirlRyu.uproject")
-    out = ue_body.install(proj)
-    assert "没改" in out[1]
+    ue_body.install(proj / "KpopGirlRyu.uproject", tmp_path / "data")
+    out = ue_body.install(proj, tmp_path / "data")
+    assert "没改" in out[2]
+    tok = (proj / "Content" / "Python" / "yuandai_token.txt").read_text(encoding="utf-8")
+    assert len(tok) >= 20 and tok == ue_body.read_token(tmp_path / "data")     # 两边一样；再装一次不换口令
     text = init.read_text(encoding="utf-8")
     assert text.startswith("print('mine')") and text.count(ue_body.MARK) == 1 and "yuandai_body.start()" in text
     assert (proj / "Content" / "Python" / "yuandai_body.py").read_text(encoding="utf-8") == \
@@ -301,3 +303,92 @@ def test_body_message_counts_gestures_and_greetings():
     m = d.body_message()
     assert m["gesture_seq"] == 3 and m["gesture"] == "shy" and m["greet_seq"] == 1 and m["greet"] == "first"
     assert m["state"] == "speaking"
+
+
+
+def _pump(fake):
+    import threading
+    stop = threading.Event()
+
+    def run():
+        while not stop.is_set():
+            fake.callbacks[-1](0.016)
+            time.sleep(0.005)
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return stop, t
+
+
+def test_yuandai_can_run_python_in_ue_through_the_channel():
+    fake = _fake_unreal()
+    mod = _load_ue_script(fake)
+    body = mod.start(0, py_port=0, token="secret-123")
+    stop, t = _pump(fake)
+    try:
+        port = body.py.getsockname()[1]
+        r = ue_body.run_python("print(unreal.__name__)\nx = 41", "secret-123", port=port, timeout=5)
+        assert r == {"ok": True, "output": "unreal\n"}
+        assert ue_body.run_python("print(x + 1)", "secret-123", port=port, timeout=5)["output"] == "42\n"   # 变量保留
+        r = ue_body.run_python("1/0", "secret-123", port=port, timeout=5)
+        assert not r["ok"] and "ZeroDivisionError" in r["output"]
+        r = ue_body.run_python("raise SystemExit", "secret-123", port=port, timeout=5)
+        assert not r["ok"]                                                  # 不能让一段代码关掉编辑器
+        r = ue_body.run_python("print('hi')", "wrong", port=port, timeout=5)
+        assert not r["ok"] and "口令不对" in r["output"]
+        assert mod.status()["python"] is True
+    finally:
+        stop.set()
+        t.join()
+        mod.stop()
+    assert "连不上 UE" in ue_body.run_python("print(1)", "secret-123", port=port, timeout=2)["output"]
+    assert "还没有口令" in ue_body.run_python("print(1)", "", port=port)["output"]
+
+
+def test_no_token_file_means_no_python_channel():
+    fake = _fake_unreal()
+    mod = _load_ue_script(fake)
+    body = mod.start(0, token="")
+    try:
+        assert body.py is None and mod.status()["python"] is False
+    finally:
+        mod.stop()
+
+
+def test_ue_python_tool_needs_shell_permission_and_avatar(tmp_path):
+    import httpx
+    from fastapi.testclient import TestClient
+    from yuandai.server import AppState, create_app
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    st = AppState(config_path=cfg_path, env_path=tmp_path / ".env",
+                  local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    st.mind_every = None
+    app = create_app(st, transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []})))
+    fake = _fake_unreal()
+    mod = _load_ue_script(fake)
+    body = mod.start(0, py_port=0, token=ue_body.ensure_token(tmp_path / "data"))
+    stop, t = _pump(fake)
+    try:
+        with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+            assert "ue_python" not in st.agent.tools.all_tools()                 # 没开 UE5 形象：没有这个工具
+            c.post("/api/avatar/settings", json={"enabled": True, "port": 9,
+                                                 "body_port": body.py.getsockname()[1] - 1})
+            tool = st.agent.tools.all_tools()["ue_python"]
+            assert "allow_shell" in st.agent.tools.call("ue_python", {"code": "print(1)"})   # 默认不让运行代码
+            st.settings.allow_shell = True
+            assert st.agent.tools.call("ue_python", {"code": "print(6*7)"}) == "42"
+            assert st.agent.tools.call("ue_python", {"code": "x = 1"}).startswith("（没有输出")
+            assert st.agent.tools.call("ue_python", {"code": "1/0"}).startswith("错误：")
+            assert tool.timeout == ue_body.PY_TIMEOUT_MAX and not tool.read_only
+            c.post("/api/avatar/settings", json={"enabled": False})
+            assert "ue_python" not in st.agent.tools.all_tools()
+    finally:
+        stop.set()
+        t.join()
+        mod.stop()
+        if st.face_sender is not None:
+            st.face_sender.stop()
+        if st.world_hub is not None:
+            st.world_hub.stop()

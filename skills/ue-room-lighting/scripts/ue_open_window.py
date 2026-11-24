@@ -1,6 +1,6 @@
 """在 UE 编辑器里把窗户“打开”：找出窗玻璃、窗帘、窗外挡着的东西，再（可选）让阳光和天空透进来。
 
-用法（通过 Unreal MCP 的 execute_python_code，在 UE 里运行；路径换成这个文件的实际位置）：
+用法（远黛的 ue_python 工具在 UE 里运行；路径换成这个文件的实际位置）：
 
     exec(open(r"<技能目录>/scripts/ue_open_window.py", encoding="utf-8").read(), {"YD_APPLY": False})
 
@@ -14,6 +14,12 @@
 - 没找到玻璃：看 maybe_window（名字带“窗”的材质槽），截图 / 问用户确认后用 YD_GLASS_SLOTS 指定。
 - 其他可选参数：YD_GLASS_SLOTS=[["物体名", 槽号], ...]：自动没找到 / 找错时直接指定哪些槽是玻璃；
   YD_SUN_PITCH=35；YD_OPACITY=0.06。
+
+没有 ue_python（UE5 形象没开、接收脚本没装）：请用户在 UE 底部的控制台
+（Cmd）里输入一行，参数写在后面：
+    py "<技能目录>/scripts/ue_open_window.py"                      只看
+    py "<技能目录>/scripts/ue_open_window.py" --apply --glass=Cube_014:0 --pitch=35
+结果在输出日志里（搜 "glass"），请他把那段 JSON 复制或截图给你。
 
 只用 UE 自带的 Python 接口；某个函数在这个版本里不存在时会写在 errors 里，不会半途崩掉。
 """
@@ -60,6 +66,22 @@ def is_curtain(*names: str) -> bool:
 def sun_yaw(window_xy: tuple[float, float], room_xy: tuple[float, float]) -> float:
     """太阳光朝向（度）：从窗户指向屋里（DirectionalLight 的正前方就是光走的方向）。"""
     return math.degrees(math.atan2(room_xy[1] - window_xy[1], room_xy[0] - window_xy[0]))
+
+
+def parse_args(argv: list[str]) -> dict:
+    """控制台 py 命令的参数 → 和 exec 时一样的设置。"""
+    g: dict = {}
+    for a in argv:
+        if a == "--apply":
+            g["YD_APPLY"] = True
+        elif a.startswith("--pitch="):
+            g["YD_SUN_PITCH"] = float(a.split("=", 1)[1])
+        elif a.startswith("--opacity="):
+            g["YD_OPACITY"] = float(a.split("=", 1)[1])
+        elif a.startswith("--glass="):
+            name, _, slot = a.split("=", 1)[1].rpartition(":")
+            g.setdefault("YD_GLASS_SLOTS", []).append([name, int(slot or 0)])
+    return g
 
 
 def beyond_window(center, window, room, lateral_max: float = 400.0, min_out: float = 20.0) -> bool:
@@ -222,5 +244,9 @@ def main(g: dict) -> dict:
 
 
 if unreal is not None:
-    _g = globals()
+    import sys as _sys
+    _g = dict(globals())
+    _argv = list(getattr(_sys, "argv", []) or [])
+    if "YD_APPLY" not in _g and _argv and str(_argv[0]).replace("\\", "/").endswith("ue_open_window.py"):
+        _g.update(parse_args(_argv[1:]))       # 从控制台 py "…/ue_open_window.py" --apply 运行
     print(json.dumps(main(_g), ensure_ascii=False, indent=1))

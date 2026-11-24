@@ -1,6 +1,6 @@
 ---
 name: ue-body-motions
-description: 给 Unreal Engine 里的她（远黛的 UE 形象）加身体动作：找动画、导入、重定向到她的骨架、按名字放进 /Game/YuanDai/Motions，让挥手、笑、害羞、说话时的手势、平时的小动作在 UE 里真的动起来。用户说“给你加几个动作”“UE 里的你太僵了”“让你挥手的时候真的挥手”时使用。需要已经接上 Unreal MCP（能运行 Python）。
+description: 给 Unreal Engine 里的她（远黛的 UE 形象）加身体动作：找动画、导入、重定向到她的骨架、按名字放进 /Game/YuanDai/Motions，让挥手、笑、害羞、说话时的手势、平时的小动作在 UE 里真的动起来。用户说“给你加几个动作”“UE 里的你太僵了”“让你挥手的时候真的挥手”时使用。需要打开 UE5 形象并装好 UE 里的接收脚本（有 ue_python 工具）。
 ---
 
 # 给 UE 里的自己加动作
@@ -10,7 +10,7 @@ description: 给 Unreal Engine 里的她（远黛的 UE 形象）加身体动作
 
 ## 先看现状
 
-用 MCP 运行 Python：
+用你的 `ue_python` 工具（在 UE 里运行 Python）：
 
 ```python
 import yuandai_body; print(yuandai_body.status())
@@ -18,6 +18,8 @@ import yuandai_body; print(yuandai_body.status())
 
 - `running: False` 或者 `No module named yuandai_body`：接收脚本没装 / 没启动。请他在远黛目录里运行
   `.venv\Scripts\python -m yuandai.ue_body install "<UE 项目文件夹>"`，然后重启 UE（docs/UE5.md 五点七）。
+- 你没有 `ue_python` 工具：UE5 形象没打开。`ue_python` 报“连不上 UE / 口令”：请他在远黛目录里重新运行
+  `.venv\Scripts\python -m yuandai.ue_body install "<UE 项目文件夹>"` 再重启 UE。报 allow_shell：请他在 设置 → 权限 里允许执行命令。
 - `actor: False`：关卡里没有叫 `YuanDai` 的角色（看大纲里的名字）。
 - `motions`：每一类已经有几个动画。`slot: False`：动画蓝图里少了 Slot 节点（只能他自己加，见 docs/UE5.md 五点七第 2 步）。
 
@@ -44,7 +46,7 @@ import yuandai_body; print(yuandai_body.status())
 
 ## 导入、重定向
 
-先用 `discover_python_class` / `discover_python_function` 确认下面这些类和函数在这个 UE 版本里的真实名字和参数，别凭记忆硬调。
+先用 `ue_python` 跑 `dir(unreal.某个类)` / `help(...)` 确认下面这些类和函数在这个 UE 版本里的真实名字和参数，别凭记忆硬调。
 
 1. 导入 FBX（`unreal.AssetImportTask` + `FbxImportUI`）：带蒙皮的那个先导入，得到 Mixamo 的骨架；
    其余的动画导入时选这个骨架（`skeleton = ...`、`import_animations = True`、`import_mesh = False`）。
@@ -57,6 +59,12 @@ import yuandai_body; print(yuandai_body.status())
    - 自动做不成就请他手动：在内容浏览器里右键动画 → **重定向动画**，源选 Mixamo 的网格体，目标选她，
      导出到 Motions（UE 5.4 之后会自动生成重定向器）。
 3. 保存所有新资产（`EditorAssetLibrary.save_directory`）。
+
+## 说实话
+
+- 截图你看不到内容：只说“截好了，请你看一下”，不要描述画面里有什么。
+- “骨架对得上”要有依据：读这个动画资产的 Skeleton 属性，和她的骨架同名才算；读不出来就说没确认，请他点一下试试。
+- 没有某类素材就直说缺什么、需要他做哪一步，不要拿别的动画改名充数。
 
 ## 试一下
 

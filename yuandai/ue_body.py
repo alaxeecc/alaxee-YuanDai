@@ -3,12 +3,17 @@
   python -m yuandai.ue_body install <UE 项目目录或 .uproject>   装（复制到 Content/Python，UE 启动时自动运行）
   python -m yuandai.ue_body send <动作> [端口]                    不开远黛，直接让 UE 里的她做一个动作并看 UE 回的情况
                                                                   动作：wave laugh shy pout lean_in greet think talk idle
+  python -m yuandai.ue_body py "<Python 代码>"                    在 UE 编辑器里运行一段 Python（试通道用）
+
+安装时还会生成一个口令（远黛的 data/ue_token.txt，同时写到 UE 项目的 Content/Python/yuandai_token.txt）：
+有了它，远黛的工具 ue_python 才能通过 TCP 11113 在 UE 里运行 Python（UE 自带的 Unreal MCP 没有这个工具）。
 
 UE 那边的脚本是 yuandai/assets/ue/yuandai_body.py，怎么分类动画、要接什么节点见它开头的说明和 docs/UE5.md。
 """
 from __future__ import annotations
 
 import json
+import secrets
 import shutil
 import socket
 import sys
@@ -17,6 +22,9 @@ import uuid
 from pathlib import Path
 
 from .face import DEFAULT_BODY_PORT
+
+PY_TIMEOUT = 120              # ue_python 默认等多久（秒）
+PY_TIMEOUT_MAX = 600
 
 SCRIPT = Path(__file__).parent / "assets" / "ue" / "yuandai_body.py"
 MARK = "# 远黛的身体动作（python -m yuandai.ue_body install 加的）"
@@ -41,13 +49,38 @@ def find_project(path: str | Path) -> Path:
     raise FileNotFoundError(f"这里没有 .uproject：{p}（要传 UE 项目的文件夹，就是有 项目名.uproject 的那个）")
 
 
-def install(path: str | Path) -> list[str]:
-    """复制脚本、在 init_unreal.py 里加启动（加过就不再加）。返回做了什么（给人看）。"""
+def token_path(data_dir: str | Path) -> Path:
+    return Path(data_dir) / "ue_token.txt"
+
+
+def read_token(data_dir: str | Path) -> str:
+    try:
+        return token_path(data_dir).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def ensure_token(data_dir: str | Path) -> str:
+    """远黛这边的口令：没有就生成一个（只在本机，不上传）。"""
+    tok = read_token(data_dir)
+    if not tok:
+        tok = secrets.token_urlsafe(24)
+        p = token_path(data_dir)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(tok, encoding="utf-8")
+    return tok
+
+
+def install(path: str | Path, data_dir: str | Path | None = None) -> list[str]:
+    """复制脚本、写口令、在 init_unreal.py 里加启动（加过就不再加）。返回做了什么（给人看）。"""
     proj = find_project(path)
     py = proj / "Content" / "Python"
     py.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(SCRIPT, py / "yuandai_body.py")
     done = [f"复制了 {py / 'yuandai_body.py'}"]
+    if data_dir is not None:
+        (py / "yuandai_token.txt").write_text(ensure_token(data_dir), encoding="utf-8")
+        done.append("写了口令（远黛可以在 UE 里运行 Python 了）")
     init = py / "init_unreal.py"
     old = init.read_text(encoding="utf-8") if init.exists() else ""
     if MARK in old:
@@ -91,6 +124,66 @@ def send(action: str, port: int = DEFAULT_BODY_PORT, host: str = "127.0.0.1", se
     return reply
 
 
+def run_python(code: str, token: str, host: str = "127.0.0.1", port: int = DEFAULT_BODY_PORT + 1,
+               timeout: float = PY_TIMEOUT) -> dict:
+    """在 UE 编辑器里运行一段 Python。返回 {"ok", "output"}；连不上 / 超时也返回（ok=False，output 写原因）。"""
+    if not token:
+        return {"ok": False, "output": "还没有口令：在远黛目录里运行 python -m yuandai.ue_body install \"UE 项目文件夹\"，再重启 UE。"}
+    try:
+        with socket.create_connection((host, port), timeout=5) as s:
+            s.settimeout(timeout)
+            s.sendall(json.dumps({"token": token, "code": code}, ensure_ascii=False).encode("utf-8") + b"\n")
+            buf = b""
+            while b"\n" not in buf:
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+    except ConnectionRefusedError:
+        return {"ok": False, "output": f"连不上 UE（{host}:{port}）：UE 没开，或者 UE 里的 yuandai_body.py 是旧版 / 没有口令——"
+                                       "在远黛目录里重新运行 python -m yuandai.ue_body install \"UE 项目文件夹\"，再重启 UE。"}
+    except socket.timeout:
+        return {"ok": False, "output": f"等了 {timeout:.0f} 秒 UE 还没跑完（代码可能还在 UE 里跑，UE 会卡住直到跑完）。"}
+    except OSError as e:
+        return {"ok": False, "output": f"连 UE 出错：{type(e).__name__}: {e}"}
+    try:
+        res = json.loads(buf.split(b"\n", 1)[0].decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return {"ok": False, "output": "UE 回的内容看不懂（可能中途断了）"}
+    return res if isinstance(res, dict) else {"ok": False, "output": "UE 回的内容看不懂"}
+
+
+def python_tool(settings_getter, avatar_getter):
+    """远黛的工具 ue_python（UE 形象打开时才有）。settings_getter() → Settings；avatar_getter() → 形象设置。"""
+    from .tools import Tool
+
+    def fn(code: str, timeout: int = PY_TIMEOUT) -> str:
+        st = settings_getter()
+        if not st.allow_shell:
+            return "错误：在 UE 里运行 Python 等于运行任意代码，需要在 设置 → 权限 里允许执行命令（permissions.allow_shell）。"
+        a = avatar_getter()
+        try:
+            t = max(5, min(int(timeout or PY_TIMEOUT), PY_TIMEOUT_MAX))
+        except (TypeError, ValueError):
+            t = PY_TIMEOUT
+        res = run_python(code, read_token(st.data_dir), a["host"], int(a["body_port"]) + 1, t)
+        out = str(res.get("output") or "").strip() or "（没有输出：要看结果就 print 出来）"
+        return out if res.get("ok") else f"错误：{out}"
+
+    return Tool(
+        name="ue_python",
+        description=("在用户打开着的 Unreal 编辑器里运行一段 Python（unreal 模块可用），返回 print 的输出和报错。"
+                     "用于 Unreal MCP 做不了的事：导入 FBX、重定向动画、建材质、批量改资产、运行技能里的 UE 脚本"
+                     "（exec(open(r'脚本路径', encoding='utf-8').read(), {...参数})）。"
+                     "多次调用之间变量会保留。代码在编辑器主线程上跑，跑的时候 UE 会卡住，别写死循环；改关卡前先保存。"
+                     "不确定某个类或函数在这个 UE 版本里叫什么，先用 dir() / help() 查。"),
+        parameters={"type": "object", "properties": {
+            "code": {"type": "string", "description": "要运行的 Python 代码"},
+            "timeout": {"type": "integer", "description": f"最多等几秒（默认 {PY_TIMEOUT}，最多 {PY_TIMEOUT_MAX}）"}},
+            "required": ["code"]},
+        fn=fn, timeout=PY_TIMEOUT_MAX)
+
+
 def describe(reply: dict) -> str:
     if not reply:
         return ("UE 没有回话：UE 没开、yuandai_body.py 没装 / 没启动（装完要重启 UE），或者端口不对。"
@@ -106,6 +199,8 @@ def describe(reply: dict) -> str:
         lines.append(f"刚播：{reply['played']}")
     if reply.get("slot") is False:
         lines.append("动画在播但看不到：动画蓝图的 AnimGraph 里少了 Slot 'DefaultSlot' 节点")
+    if "python" in reply:
+        lines.append("运行 Python 的通道：" + ("开着" if reply.get("python") else "没开（重新运行 install，再重启 UE）"))
     return "\n".join(lines)
 
 
@@ -113,7 +208,7 @@ def _main(argv: list[str]) -> int:
     cmd = argv[0] if argv else ""
     if cmd == "install" and len(argv) >= 2:
         try:
-            for line in install(" ".join(argv[1:])):
+            for line in install(" ".join(argv[1:]), _data_dir()):
                 print(line)
         except OSError as e:
             print(e)
@@ -127,8 +222,17 @@ def _main(argv: list[str]) -> int:
         print(f"给 127.0.0.1:{port} 发 {argv[1]}，等 {secs:.0f} 秒…", flush=True)
         print(describe(send(argv[1], port, seconds=secs)))
         return 0
+    if cmd == "py" and len(argv) >= 2:
+        res = run_python(" ".join(argv[1:]), read_token(_data_dir()), timeout=60)
+        print(res.get("output") or ("（没有输出）" if res.get("ok") else "出错了"))
+        return 0 if res.get("ok") else 1
     print(__doc__)
     return 2
+
+
+def _data_dir() -> Path:
+    from . import config as cfg
+    return cfg.load_settings().data_dir
 
 
 if __name__ == "__main__":

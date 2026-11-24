@@ -142,6 +142,12 @@ MetaHuman 本来就能被 iPhone 上的“Live Link Face”应用驱动（演员
 （要在 设置 → 权限 里允许执行系统命令），她会用 Blender 后台读出原作的灯、发光材质和展示图的机位，在 UE 里照着重建。
 2026-11 用户的卧室（Fab 上的 Modern Minimalist Bedroom，glTF 导入）就是这种情况：贴图要从 .blend 导出 .glb 才带得上，灯要重建。
 
+**运行 Python**：2026-11 用户实测，远黛接上的 UE 自带 Unreal MCP 里**没有**运行 Python 的工具（execute_python_code 一类，
+有说法是第三方扩展 VibeUE 才加的）。所以远黛自己带了一个工具 **`ue_python`**：通过身体动作的接收脚本 `yuandai_body.py`（TCP 11113，只收本机、要口令）
+在编辑器里运行 Python。条件：UE5 形象打开、装过接收脚本（`python -m yuandai.ue_body install` 会同时写口令，
+旧版装过的要再运行一次并重启 UE）、设置 → 权限 里允许执行命令（在 UE 里运行 Python 等于运行任意代码）。
+试通道：`.venv\Scripts\python -m yuandai.ue_body py "print(unreal.SystemLibrary.get_engine_version())"`。
+
 注意：让 AI 动工程之前先**保存、备份**整个工程文件夹（每次调用一般是一步撤销）；8000 端口别开到局域网外。
 另一种：在 UE 的控制台输入 `ModelContextProtocol.GenerateClientConfig ClaudeCode`（或 `Codex`）生成配置，
 在工程目录里用 Claude Code / Codex 操作。

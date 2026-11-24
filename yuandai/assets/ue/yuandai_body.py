@@ -20,14 +20,23 @@ Live Link Pose 前面）。动画会在这个插槽里播，播完自动回到�
 它把这个文件复制到项目的 Content/Python，并在 init_unreal.py 里加一行启动，以后每次打开 UE 自动运行。
 不想重启 UE：在 UE 的输出日志里切到 Python，输入 import yuandai_body; yuandai_body.start()
 
-远黛（通过 UE 的 MCP 运行 Python）可以用 yuandai_body.status() 看现在的情况。
+远黛（用 ue_python 工具）可以用 yuandai_body.status() 看现在的情况。
+
+另外一条（给远黛运行 Python 用，UE 自带的 Unreal MCP 里没有这个工具）：TCP 127.0.0.1:11113，
+远黛发一行 JSON {"token": 口令, "code": "..."}，这里在编辑器主线程 exec，回一行 {"ok", "output"}。
+口令在同目录的 yuandai_token.txt（安装时写的，和远黛 data/ue_token.txt 一样）；没有口令文件就不开这条。
+每次运行之间变量保留（同一个字典）。
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import os
 import random
 import socket
 import time
+import traceback
 
 try:
     import unreal  # 只有在 UE 编辑器里才有
@@ -45,6 +54,33 @@ CATEGORIES = GESTURES + ("greet", "idle", "talk", "think")
 _PREFIXES = ("am_", "as_", "a_", "anim_", "mm_")
 _ALIASES = {"lean": "lean_in"}
 STALE = 5.0                 # 这么久没收到远黛的消息：当她不在说话（远黛关了）
+PY_MAX = 2 * 1024 * 1024    # 一次最多收多少字节的代码
+OUT_MAX = 200_000           # 输出最多回多少字
+
+
+def _token() -> str:
+    try:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "yuandai_token.txt")
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    except (OSError, NameError):
+        return ""
+
+
+def run_code(code: str, env: dict) -> dict:
+    """运行一段 Python，收集 print 的输出和报错（不会抛出来）。"""
+    buf = io.StringIO()
+    ok = True
+    try:
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            exec(compile(code, "<远黛>", "exec"), env)
+    except BaseException:  # noqa: BLE001 — 包括 SystemExit：不能让一段代码关掉编辑器
+        ok = False
+        buf.write(traceback.format_exc())
+    out = buf.getvalue()
+    if len(out) > OUT_MAX:
+        out = out[:OUT_MAX] + f"\n…（输出太长，截掉了，共 {len(out)} 字）"
+    return {"ok": ok, "output": out}
 
 
 def category(name: str) -> str:
@@ -126,11 +162,24 @@ class Brain:
 class Body:
     """在 UE 编辑器里：每帧收消息、找角色、播动画，并把情况回给远黛。"""
 
-    def __init__(self, port: int = PORT):
+    def __init__(self, port: int = PORT, py_port: int | None = None, token: str | None = None):
         self.port = port
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind((BIND, port))
         self.sock.setblocking(False)
+        self.token = _token() if token is None else token
+        self.py = None
+        self.py_conns: list = []
+        self.py_env: dict = {"unreal": unreal, "__name__": "__yuandai__"}
+        if self.token:
+            try:
+                self.py = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                self.py.bind((BIND, (port + 1 if port else 0) if py_port is None else py_port))
+                self.py.listen(4)
+                self.py.setblocking(False)
+            except OSError as e:
+                self.py = None
+                unreal.log_warning(f"[远黛] 运行 Python 的通道没开起来：{e}")
         self.brain = Brain()
         self.rng = random.Random()
         self.assets: dict[str, list] = {}
@@ -146,16 +195,75 @@ class Body:
         self.slot_ok: bool | None = None
         self.error = ""
         self.handle = unreal.register_slate_post_tick_callback(self._tick)
-        unreal.log(f"[远黛] 身体动作：在 UDP {BIND}:{port} 等远黛；动画放在 {MOTIONS}，角色名 {ACTOR}")
+        unreal.log(f"[远黛] 身体动作：在 UDP {BIND}:{port} 等远黛；动画放在 {MOTIONS}，角色名 {ACTOR}"
+                   + (f"；运行 Python 的通道 TCP {self.py.getsockname()[1]}" if self.py else "；没有口令，不开运行 Python 的通道"))
 
     def stop(self) -> None:
         try:
             unreal.unregister_slate_post_tick_callback(self.handle)
         finally:
             self.sock.close()
+            if self.py is not None:
+                self.py.close()
+            for c in self.py_conns:
+                c[0].close()
+
+    # ----- 给远黛运行 Python
+    def _serve_python(self, now: float) -> None:
+        if self.py is None:
+            return
+        while True:
+            try:
+                conn, _ = self.py.accept()
+            except OSError:
+                break
+            conn.setblocking(False)
+            self.py_conns.append([conn, b"", now])
+        keep = []
+        for item in self.py_conns:
+            conn, buf, since = item
+            try:
+                while b"\n" not in buf and len(buf) <= PY_MAX:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    buf += chunk
+            except BlockingIOError:
+                pass
+            except OSError:
+                conn.close()
+                continue
+            item[1] = buf
+            if b"\n" not in buf:
+                if len(buf) > PY_MAX or now - since > 30:
+                    conn.close()
+                else:
+                    keep.append(item)
+                continue
+            try:
+                req = json.loads(buf.split(b"\n", 1)[0].decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                req = {}
+            if not isinstance(req, dict) or not req.get("token") or req.get("token") != self.token:
+                res = {"ok": False, "output": "口令不对：重新运行 python -m yuandai.ue_body install 并重启 UE"}
+            else:
+                res = run_code(str(req.get("code") or ""), self.py_env)
+            try:
+                conn.setblocking(True)
+                conn.settimeout(5)
+                conn.sendall(json.dumps(res, ensure_ascii=False).encode("utf-8") + b"\n")
+            except OSError:
+                pass
+            finally:
+                conn.close()
+        self.py_conns = keep
 
     # ----- 每帧
     def _tick(self, _dt: float) -> None:
+        try:
+            self._serve_python(time.monotonic())
+        except Exception as e:  # noqa: BLE001
+            unreal.log_warning(f"[远黛] 运行 Python 的通道出错：{type(e).__name__}: {e}")
         try:
             self._step(time.monotonic())
             if self.error:
@@ -258,17 +366,17 @@ class Body:
         return {"v": 1, "type": "ue_body", "actor": self.actor is not None, "actor_name": ACTOR,
                 "world": self.world_kind, "motions": {k: len(v) for k, v in sorted(self.assets.items())},
                 "folder": MOTIONS, "played": self.played, "slot": self.slot_ok, "error": self.error,
-                "state": self.brain.state}
+                "state": self.brain.state, "python": self.py is not None}
 
 
 _BODY: Body | None = None
 
 
-def start(port: int = PORT) -> Body:
+def start(port: int = PORT, py_port: int | None = None, token: str | None = None) -> Body:
     """开始（已经在跑就重开一次，改了这个文件后也用它重新加载）。"""
     global _BODY
     stop()
-    _BODY = Body(port)
+    _BODY = Body(port, py_port, token)
     return _BODY
 
 
