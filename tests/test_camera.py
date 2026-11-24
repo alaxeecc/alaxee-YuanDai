@@ -834,7 +834,7 @@ def test_ir_source_all_black_turns_on_illuminator(monkeypatch):
     log, Share, Torch = _fake_winrt(monkeypatch, np)
     src = cam.WinIRSource()
     assert src.mode == "共享" and log["opened"] == [Share.SHARED_READ_ONLY]
-    imgs = [src.read() for _ in range(cam.WinIRSource.BLACK_FRAMES + 1)]
+    imgs = [src.read() for _ in range(cam.WinIRSource.DIM_FRAMES + 1)]
     assert src.mode == "独占" and log["opened"] == [Share.SHARED_READ_ONLY, Share.EXCLUSIVE_CONTROL]
     assert log["torch"] == Torch.ALTERNATING_FRAME_ILLUMINATION and imgs[-1].max() >= 250
     assert "16 位" in src.detail and "Yeelight" in src.detail and "已打开" in src.detail
@@ -845,9 +845,53 @@ def test_ir_source_without_illuminator_control_says_so(monkeypatch):
     np = pytest.importorskip("numpy")
     log, Share, Torch = _fake_winrt(monkeypatch, np, torch_supported=False)
     src = cam.WinIRSource()
-    for _ in range(cam.WinIRSource.BLACK_FRAMES + 3):
+    for _ in range(cam.WinIRSource.DIM_FRAMES + 3):
         img = src.read()
     assert img.max() < 50 and src.mode == "共享"                 # 补光灯开不了：别一直独占着
     assert log["opened"] == [Share.SHARED_READ_ONLY, Share.EXCLUSIVE_CONTROL, Share.SHARED_READ_ONLY]
     assert "基本全黑" in src.detail and "不让程序控制补光灯" in src.detail
     src.close()
+
+
+def test_ir_dim_like_the_users_camera_counts_as_dim():
+    """用户实测（补光灯没亮）：8 位，平均 0.2–0.3%，最亮 4–5%。以前只认“基本全黑”，这种情况不会去开补光灯。"""
+    np = pytest.importorskip("numpy")
+    rng = np.random.default_rng(1)
+    frame = rng.integers(0, 2, (360, 640)).astype(np.uint8)
+    frame[:150, 380:460] = rng.integers(8, 14, (150, 80))          # 窗帘那一小块有点日光
+    img, info = cam.ir_to_gray8(frame, np)
+    assert info["dim"] and not info["black"]
+    assert 0.1 < 100 * info["mean"] / 255 < 1.0 and 3 < 100 * info["top"] / 255 < 6
+
+
+def test_ir_held_exclusively_is_released_while_screen_locked():
+    """独占着红外摄像头时锁屏：先放开（让 Windows Hello 刷脸解锁），解锁后重新打开。"""
+    import types
+    opened, closed = [], []
+
+    class Src:
+        kind = "ir"
+        mode = "独占"
+
+        def __init__(self):
+            opened.append(self)
+
+        def read(self):
+            import numpy as np
+            return np.zeros((48, 64), np.uint8)
+
+        def close(self):
+            closed.append(self)
+
+    lock_state = {"n": 0}
+
+    def locked():                     # 第 2、3 次查询时锁着
+        lock_state["n"] += 1
+        return lock_state["n"] in (2, 3)
+
+    w = cam.CameraWatcher("ir", open_ir=Src, detector=types.SimpleNamespace(detect=lambda f: []),
+                          sleep=lambda s: None, locked=locked)
+    w._first()
+    assert w._yield_while_locked() is True and len(opened) == 1          # 没锁：不动
+    assert w._yield_while_locked() is True                                # 锁了：放开，等解锁，再打开
+    assert len(closed) == 1 and len(opened) == 2 and w.cur is opened[1] and w.note == ""

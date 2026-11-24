@@ -196,7 +196,7 @@ def ir_to_gray8(raw, np) -> tuple[object, dict]:
 
     很多 Windows Hello 摄像头给的是 16 位画面，而且有效数据只占低几位（10～12 位），直接取高 8 位就是一片黑；
     补光灯弱的也很暗。所以按这一帧实际的亮度范围拉伸（相对有效量程最多放大 16 倍，免得把纯噪点拉成“画面”）。
-    返回（图, {"mean": 原始平均亮度, "top": 原始最亮（99.5%）, "full": 满量程, "black": 是不是基本全黑}）。"""
+    返回（图, {"mean": 原始平均亮度, "top": 原始最亮（99.5%）, "full": 满量程, "black": 基本全黑, "dim": 很暗}）。"""
     wide = raw.dtype == np.uint16
     full = 65535.0 if wide else 255.0
     # 16 位画面按“可能只有 10 位有效数据（0–1023）”来定门槛：
@@ -205,9 +205,12 @@ def ir_to_gray8(raw, np) -> tuple[object, dict]:
     lo, top = (float(v) for v in np.percentile(a, (1.0, 99.5)))
     mean = float(a.mean())
     black = top < base * 0.012          # 最亮的地方都不到（有效）量程的 1.2%（8 位≈3）：基本全黑
+    # 很暗：平均不到 4%（8 位≈10）。补光灯亮着时人脸离屏幕几十厘米，平均亮度远高于这个；
+    # 用户实测补光灯没亮时是 平均 0.2–0.3% / 最亮 4–5%（窗边有点日光，脸是黑的）
+    dim = black or mean < base * 0.04
     span = max(top - lo, base / 16.0)   # 相对有效量程最多放大 16 倍
     img = np.clip((a - lo) * (255.0 / span), 0, 255).astype(np.uint8)
-    return img, {"mean": mean, "top": top, "full": full, "black": black}
+    return img, {"mean": mean, "top": top, "full": full, "black": black, "dim": dim}
 
 
 class WinIRSource:
@@ -217,7 +220,7 @@ class WinIRSource:
     独占期间锁屏刷脸可能要等远黛放开（远黛自己弹 Windows Hello 前会先放开）。
     **只在开发环境里模拟过，没在真机上验证**：读不了的话状态里写原因和画面参数（detail）。"""
     kind = "ir"
-    BLACK_FRAMES = 15        # 连着这么多帧全黑就试着打开补光灯
+    DIM_FRAMES = 6           # 连着这么多帧很暗就试着打开补光灯（空闲时每秒 2 帧，约 3 秒）
 
     def __init__(self):
         if sys.platform != "win32":
@@ -255,7 +258,7 @@ class WinIRSource:
         self.mode = ""
         self.torch = "没试"
         self.tried_exclusive = False
-        self.black_run = 0
+        self.dim_run = 0
         self.peak = 0.0
         self.last: dict = {}
         self.fmt = ""
@@ -288,7 +291,7 @@ class WinIRSource:
         self.reader = run(self.mc.create_frame_reader_async(src))
         run(self.reader.start_async())
         self.mode = "独占" if exclusive else "共享"
-        self.peak, self.black_run = 0.0, 0
+        self.peak, self.dim_run = 0.0, 0
 
     def _torch_on(self, src) -> str:
         """打开红外补光灯（Windows 10 2004 以后的 InfraredTorchControl）。返回给人看的结果。"""
@@ -335,7 +338,7 @@ class WinIRSource:
         pct = 100.0 * L["top"] / L["full"]
         return (f"{self.name}：{self.mode}打开，{self.size[0]}×{self.size[1]}，{self.fmt}（{bits}），"
                 f"原始亮度 平均 {100.0 * L['mean'] / L['full']:.1f}% / 最亮 {pct:.1f}%"
-                f"{'（基本全黑）' if L['black'] else ''}，补光灯：{self.torch}")
+                f"{'（基本全黑）' if L['black'] else '（很暗）' if L.get('dim') else ''}，补光灯：{self.torch}")
 
     # ----- 读一帧
     def _grab(self):
@@ -369,10 +372,10 @@ class WinIRSource:
                 continue
             img, info = ir_to_gray8(raw, np)
             self.last = info
-            if info["black"]:
-                self.black_run += 1
-                if self.black_run >= self.BLACK_FRAMES and not self.tried_exclusive and self.mode == "共享":
-                    # 一直全黑：多半是补光灯没亮（只读共享不能控制它）。换成独占打开、打开补光灯再试
+            if info["dim"]:
+                self.dim_run += 1
+                if self.dim_run >= self.DIM_FRAMES and not self.tried_exclusive and self.mode == "共享":
+                    # 一直很暗：多半是补光灯没亮（只读共享不能控制它）。换成独占打开、打开补光灯再试
                     self.tried_exclusive = True
                     self._shutdown()
                     try:
@@ -386,8 +389,8 @@ class WinIRSource:
                             self._shutdown()
                             self._open(False)
                     continue
-                return img                  # 全黑也交出去：找不到脸，状态里能看到“基本全黑”
-            self.black_run = 0
+                return img                  # 很暗也交出去（已经拉亮过）：状态里能看到“很暗 / 基本全黑”
+            self.dim_run = 0
             m = info["mean"]
             self.peak = max(m, self.peak * 0.98)
             if m < 0.55 * self.peak:        # 补光灯一帧亮一帧暗：暗的那帧丢掉
@@ -399,6 +402,23 @@ class WinIRSource:
     def close(self) -> None:
         self._shutdown()
         self.loop.close()
+
+
+def session_locked() -> bool:
+    """Windows 锁屏了没有（锁屏 / 登录界面是另一个桌面，普通程序打不开它）。别的系统一律当没锁。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        user32.OpenInputDesktop.restype = ctypes.c_void_p
+        h = user32.OpenInputDesktop(0, False, 0x0100)      # DESKTOP_SWITCHDESKTOP
+        if not h:
+            return True
+        user32.CloseDesktop(ctypes.c_void_p(h))
+        return False
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def brightness(frame) -> float:
@@ -415,13 +435,15 @@ class CameraWatcher:
 
     def __init__(self, source: str = "auto", index: int = 0, mirror: bool = False,
                  on_event=None, on_viewer=None, open_rgb=None, open_ir=None, detector=None,
-                 clock=time.time, sleep=None):
+                 clock=time.time, sleep=None, locked=None):
         self.source, self.index, self.mirror = source, index, mirror
         self.on_event = on_event or (lambda kind, secs: None)
         self.on_viewer = on_viewer or (lambda v: None)
         self.open_rgb = open_rgb or (lambda: OpenCVSource(self.index))
         self.open_ir = open_ir or WinIRSource
         self.detector = detector
+        self.locked = locked                  # None = session_locked（运行时再取，测试可以替换）
+        self.note = ""                        # 给人看的临时说明（例如锁屏时把红外摄像头让给 Windows Hello）
         self.clock = clock
         self.tracker = PresenceTracker(clock)
         self.lock = threading.Lock()
@@ -472,6 +494,7 @@ class CameraWatcher:
             fps = (len(t) - 1) / (t[-1] - t[0]) if len(t) > 1 and t[-1] > t[0] else 0.0
             return {"running": self.running, "source": self.cur.kind if self.cur else "", "error": self.error,
                     "ir_error": self.ir_error, "detail": str(getattr(self.cur, "detail", "") or ""),
+                    "note": self.note,
                     "frames": self.frames, "fps": round(fps, 1),
                     "brightness": round(self.mean), "face": bool(self.last_faces), "present": p.present,
                     "present_since": p.since, "looking": p.looking,
@@ -540,6 +563,8 @@ class CameraWatcher:
         fails = 0
         while not self._stop.is_set():
             t0 = self.clock()
+            if getattr(self.cur, "mode", "") == "独占" and not self._yield_while_locked():
+                return
             try:
                 frame = self.cur.read()
                 fails = 0
@@ -579,6 +604,33 @@ class CameraWatcher:
             self._maybe_switch(now)
             period = 1.0 / (FPS_ACTIVE if present or faces else FPS_IDLE)
             self._sleep(max(0.0, period - (self.clock() - t0)))
+
+    def _yield_while_locked(self) -> bool:
+        """独占着红外摄像头（为了开补光灯）时锁屏了：先放开，让 Windows Hello 刷脸解锁；解锁后再打开。
+        返回 False = 重新打开失败，线程结束（状态里有原因）。"""
+        locked = self.locked or session_locked
+        if not locked():
+            return True
+        kind = self.cur.kind
+        self._close()
+        self.tracker.lost()
+        self.on_viewer(None)
+        with self.lock:
+            self.note = "锁屏了：红外摄像头先让给 Windows Hello，解锁后接着看"
+        while not self._stop.is_set() and locked():
+            self._sleep(1.0)
+        with self.lock:
+            self.note = ""
+        if self._stop.is_set():
+            return False
+        try:
+            self._open(kind)
+            return True
+        except Exception as e:  # noqa: BLE001
+            with self.lock:
+                self.error = f"解锁后重新打开摄像头失败：{e}"
+            self._close()
+            return False
 
     def _maybe_switch(self, now: float) -> None:
         """自动模式：太暗了换红外；用红外时隔一阵看一眼普通摄像头亮了没有。"""
