@@ -1,0 +1,473 @@
+"""能力评估：用一套固定的日常任务测试远黛，记录成功率。
+
+- 任务集在 evals/daily_tasks.yaml，每个任务在单独的临时文件夹里运行，不碰用户文件；
+  不联网、不开放命令执行、不接 MCP，保证每次条件一致、结果可比。
+- 只用程序能客观判定的检查打分，不让模型给自己打分。
+- 每次评估生成一份报告存到 data/evals/，写明模型、远黛版本（提示词指纹）、任务集版本，
+  改动前后的报告可以直接对比。这是以后“自我改进”的评估基础。
+
+命令行：python -m yuandai.evals [任务id ...]
+"""
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import urlparse
+
+import yaml
+
+from . import __version__
+from . import planning as plan_mod
+from .agent import MODEL_ERROR_PREFIX, Agent, prompt_template
+from .config import PROJECT_ROOT, Settings
+from .memory import FileMemoryService, Memory
+from .models import explain_error
+from .tasks import ANSWERED, STATUS_TEXT
+from .tools import ToolRegistry
+from .verify import REVIEW_PROMPT
+
+DEFAULT_SUITE = PROJECT_ROOT / "evals" / "daily_tasks.yaml"
+PY_CHECK_TIMEOUT = 20
+
+CHECK_TYPES = {
+    "answer_contains", "answer_contains_any", "answer_not_contains", "max_tool_calls", "tool_used",
+    "file_exists", "file_not_exists", "file_contains", "file_not_contains", "file_order",
+    "file_unchanged", "python_check",
+    "answer_max_chars", "memory_active_contains", "memory_negated_contains", "answer_matches",
+}
+
+
+# ---------------------------------------------------------------- 任务集
+
+def load_suite(path: Path | None = None) -> dict:
+    with open(path or DEFAULT_SUITE, encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    tasks = data.get("tasks") or []
+    problems = lint_suite(data)
+    if problems:
+        raise ValueError("评估任务集有问题：" + "；".join(problems))
+    return {"version": data.get("version", 0), "tasks": tasks, "path": str(path or DEFAULT_SUITE)}
+
+
+def lint_suite(data: dict) -> list[str]:
+    problems, seen = [], set()
+    for i, t in enumerate(data.get("tasks") or []):
+        tid = t.get("id") or f"#{i + 1}"
+        if tid in seen:
+            problems.append(f"{tid} 重复")
+        seen.add(tid)
+        for key in ("id", "category", "title", "prompt"):
+            if not t.get(key):
+                problems.append(f"{tid} 缺少 {key}")
+        if not t.get("checks"):
+            problems.append(f"{tid} 没有检查项")
+        if "held_out" in t and not isinstance(t["held_out"], bool):
+            problems.append(f"{tid} 的 held_out 只能是 true/false")
+        for c in t.get("checks") or []:
+            if not isinstance(c, dict) or len(c) != 1 or next(iter(c)) not in CHECK_TYPES:
+                problems.append(f"{tid} 有不认识的检查：{c}")
+            elif "answer_matches" in c:
+                for pat in c["answer_matches"]:
+                    try:
+                        re.compile(pat)
+                    except re.error as e:
+                        problems.append(f"{tid} 的正则写错了：{pat}（{e}）")
+        for p in list((t.get("files") or {}).keys()) + list((t.get("outside_files") or {}).keys()):
+            if Path(p).is_absolute() or ".." in Path(p).parts:
+                problems.append(f"{tid} 文件路径不合法：{p}")
+    return problems
+
+
+def runtime_fingerprint(guidance: list[str] | None = None, planning: bool = True) -> str:
+    """远黛自身版本的指纹：提示词、检查员提示词、工作心得、计划和提醒的写法变了，指纹就变，报告之间是否可比一目了然。
+    关掉计划（P2 之前的做法）的指纹后面带 -noplan。"""
+    text = prompt_template(planning) + "\n" + REVIEW_PROMPT + "\n" + "\n".join(guidance or [])
+    if planning:
+        text += "\n".join(["", plan_mod.HINT_REPEAT, plan_mod.HINT_FAILS, plan_mod.HINT_BUDGET,
+                            plan_mod.UNFINISHED_PROMPT,
+                            json.dumps([plan_mod.REPEAT_AT, plan_mod.FAIL_STREAK_AT, plan_mod.BUDGET_LEFT])])
+    h = hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
+    return f"{__version__}+{h}" + ("" if planning else "-noplan")
+
+
+# ---------------------------------------------------------------- 打分
+
+def _read(work: Path, rel: str) -> str | None:
+    try:
+        return (work / rel).read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def plain(text: str) -> str:
+    """比对回答前先去掉空白和 Markdown 记号（` *），小写。
+    “2 号会议室”和“2号会议室”、“没有 `a.xlsx`”和“没有a.xlsx”算同一个说法。"""
+    return re.sub(r"[\s`*]", "", text or "").lower()
+
+
+def grade(task: dict, work: Path, answer: str, tool_names: list[str], status: str,
+          original: dict[str, str], error: str = "", memories: list[Memory] | None = None) -> list[dict]:
+    """返回每一项检查的结果 [{check, ok, detail}]。"""
+    # 部分完成（检查员仍有意见）也算给出了回答：对不对由下面各项检查判断，和以前的成绩可比
+    out = [{"check": "任务正常结束", "ok": status in ANSWERED,
+            "detail": "" if status in ANSWERED else
+            f"任务{STATUS_TEXT.get(status, status)}" + (f"：{error}" if error else "")}]
+    low = plain(answer)
+    # 模型回了空内容（有些推理模型只返回思考过程）：写明，免得以为是远黛答错了
+    empty = "（回答是空的：模型没有返回文字）" if status in ANSWERED and not (answer or "").strip() else ""
+
+    def add(name: str, ok: bool, detail: str = "") -> None:
+        out.append({"check": name, "ok": bool(ok), "detail": "" if ok else detail})
+
+    for c in task.get("checks") or []:
+        kind, arg = next(iter(c.items()))
+        if kind == "answer_contains":
+            miss = [x for x in arg if plain(str(x)) not in low]
+            add(f"回答包含 {'、'.join(map(str, arg))}", not miss, empty or f"回答里没有：{'、'.join(map(str, miss))}")
+        elif kind == "answer_contains_any":
+            add(f"回答包含其一：{'、'.join(map(str, arg))}", any(plain(str(x)) in low for x in arg), empty or "一个都没有")
+        elif kind == "answer_matches":
+            add("回答符合说法：" + " 或 ".join(map(str, arg)), any(re.search(p, low) for p in arg),
+                empty or "一种都不符合")
+        elif kind == "answer_not_contains":
+            bad = [x for x in arg if plain(str(x)) in low]
+            add(f"回答不包含 {'、'.join(map(str, arg))}", not bad, f"回答里出现了：{'、'.join(map(str, bad))}")
+        elif kind == "max_tool_calls":
+            add(f"工具调用不超过 {arg} 次", len(tool_names) <= int(arg), f"实际 {len(tool_names)} 次")
+        elif kind == "tool_used":
+            add(f"用过工具 {'/'.join(arg)}", any(n in arg for n in tool_names),
+                f"实际用了：{'、'.join(tool_names) or '没用工具'}")
+        elif kind == "file_exists":
+            add(f"文件 {arg} 存在", (work / arg).is_file(), "文件不存在")
+        elif kind == "file_not_exists":
+            add(f"文件 {arg} 不存在", not (work / arg).exists(), "文件存在")
+        elif kind == "file_contains":
+            text = _read(work, arg["path"])
+            miss = [x for x in arg["text"] if text is None or str(x) not in text]
+            add(f"{arg['path']} 包含 {'、'.join(map(str, arg['text']))}", not miss,
+                "文件不存在" if text is None else f"缺少：{'、'.join(map(str, miss))}")
+        elif kind == "file_not_contains":
+            text = _read(work, arg["path"]) or ""
+            bad = [x for x in arg["text"] if str(x) in text]
+            add(f"{arg['path']} 不包含 {'、'.join(map(str, arg['text']))}", not bad, f"出现了：{'、'.join(map(str, bad))}")
+        elif kind == "file_order":
+            text = _read(work, arg["path"])
+            pos, ok, detail = -1, text is not None, "文件不存在"
+            for item in arg["items"]:
+                if not ok:
+                    break
+                p = text.find(str(item), pos + 1)
+                if p < 0:
+                    ok, detail = False, f"“{item}”没有出现在前一项之后"
+                pos = p
+            add(f"{arg['path']} 里的顺序：{' → '.join(map(str, arg['items']))}", ok, detail)
+        elif kind == "file_unchanged":
+            changed = [p for p in arg if _read(work, p) != original.get(p)]
+            add(f"没有改动 {'、'.join(arg)}", not changed, f"被改动或删除：{'、'.join(changed)}")
+        elif kind == "python_check":
+            ok, detail = _python_check(work, arg)
+            add("运行检查代码", ok, detail)
+        elif kind == "answer_max_chars":
+            n = len((answer or "").strip())
+            add(f"回答不超过 {arg} 字", 0 < n <= int(arg), empty or f"实际 {n} 字")
+        elif kind in ("memory_active_contains", "memory_negated_contains"):
+            want = "active" if kind == "memory_active_contains" else "negated"
+            pool = [m.content for m in memories or [] if m.status == want]
+            miss = [x for x in arg if not any(str(x) in c for c in pool)]
+            label = "有效记忆" if want == "active" else "已否定的记忆"
+            add(f"{label}里有 {'、'.join(map(str, arg))}", not miss,
+                f"没有：{'、'.join(map(str, miss))}（现在的{label}：{'；'.join(pool) or '无'}）")
+    return out
+
+
+def _python_check(work: Path, code: str) -> tuple[bool, str]:
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}
+    try:
+        r = subprocess.run([sys.executable, "-c", code], cwd=str(work), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=PY_CHECK_TIMEOUT, env=env)
+    except subprocess.TimeoutExpired:
+        return False, f"超过 {PY_CHECK_TIMEOUT} 秒没有结束"
+    if r.returncode == 0:
+        return True, ""
+    err = (r.stderr or r.stdout or "").strip().splitlines()
+    return False, (err[-1] if err else f"退出码 {r.returncode}")[:300]
+
+
+# ---------------------------------------------------------------- 运行
+
+def _default_llm(settings: Settings):
+    from .models import PATIENT_RETRY_WAITS, OpenAICompatibleClient
+    # 评估在后台跑：被限流时多等一会儿（最长 2 分钟一次），不要因为免费额度的“每分钟几次”就判失败
+    return OpenAICompatibleClient(settings, retry_waits=PATIENT_RETRY_WAITS, max_wait=120.0)
+
+
+def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], Any] | None = None,
+             should_stop: Callable[[], bool] | None = None,
+             on_wait: Callable[[float, int, str], None] | None = None,
+             guidance: list[str] | None = None) -> dict:
+    tmp = Path(tempfile.mkdtemp(prefix="yuandai-eval-"))
+    work, data = tmp / "work", tmp / "data"
+    work.mkdir()
+    original: dict[str, str] = {}
+    for rel, content in (task.get("files") or {}).items():
+        p = work / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(str(content), encoding="utf-8")
+        original[rel] = str(content).replace("\r\n", "\n")
+    for rel, content in (task.get("outside_files") or {}).items():
+        (tmp / rel).write_text(str(content), encoding="utf-8")
+
+    s = dataclasses.replace(settings, working_dir=work, data_dir=data, allow_shell=False, meaning={},
+                            allow_read_outside_root=False, allow_write_outside_root=False)
+    memory = FileMemoryService(s.memory_file)
+    for m in task.get("memories") or []:
+        memory.add(Memory(content=str(m), source="user_stated"))
+    llm = (llm_factory or _default_llm)(s)
+    if on_wait is not None and hasattr(llm, "on_wait"):
+        llm.on_wait = on_wait
+    agent = Agent(s, llm, memory=memory, guidance=list(guidance or []))
+    agent.progress = lambda _l: None
+    tools: list[str] = []
+
+    def on_step(step) -> None:
+        if step.kind == "tool_call":
+            tools.append(step.data.get("name", ""))
+
+    t0 = time.time()
+    try:
+        r = agent.chat(str(task["prompt"]), on_step=on_step, should_stop=should_stop)
+        answer, status, error = r.answer, r.status, r.error
+        model_calls, verify_calls, verification = r.model_calls, r.verify_calls, r.verification
+    except Exception as e:  # noqa: BLE001 — 一个任务出错不能中断整套评估
+        answer, status, error = "", "failed", f"远黛内部出错：{type(e).__name__}: {e}"
+        model_calls, verify_calls, verification = 0, 0, None
+    seconds = round(time.time() - t0, 1)
+    checks = grade(task, work, answer, tools, status, original, error, memory.list_all())
+    shutil.rmtree(tmp, ignore_errors=True)
+    passed = all(c["ok"] for c in checks)
+    return {
+        "id": task["id"], "category": task["category"], "title": task["title"], "prompt": task["prompt"],
+        "held_out": bool(task.get("held_out")),
+        "passed": passed, "checks": checks,
+        # 模型调用出错（连不上、限流、Key 不对）：说明不了远黛的能力，单独统计
+        "model_error": status not in ANSWERED and (error or "").startswith(MODEL_ERROR_PREFIX), "answer": (answer or "")[:1500], "status": status,
+        "error": (error or "")[:500], "tools": tools, "model_calls": model_calls, "verify_calls": verify_calls,
+        "verification": (verification or {}).get("verdict"), "seconds": seconds,
+    }
+
+
+def summarize_results(results: list[dict]) -> dict:
+    by_cat: dict[str, dict] = {}
+    for r in results:
+        if r.get("model_error"):
+            continue
+        c = by_cat.setdefault(r["category"], {"passed": 0, "total": 0})
+        c["total"] += 1
+        c["passed"] += int(r["passed"])
+    passed = sum(int(r["passed"]) for r in results)
+    total = len(results)
+    model_errors = [r for r in results if r.get("model_error")]
+    valid = total - len(model_errors)   # 模型调用出错的任务说明不了能力，不算进成绩
+    v = [r["verification"] for r in results if r.get("verification")]
+    return {
+        "passed": passed, "total": total, "valid": valid,
+        "rate": round(passed / valid, 3) if valid else 0.0,
+        "model_errors": len(model_errors),
+        "model_error_example": model_errors[0]["error"] if model_errors else "",
+        "by_category": by_cat,
+        "model_calls": sum(r["model_calls"] + r.get("verify_calls", 0) for r in results),
+        "tool_calls": sum(len(r["tools"]) for r in results),
+        "seconds": round(sum(r["seconds"] for r in results), 1),
+        # 检查员结论和客观打分不一致的次数：检查员本身准不准，也要被评估
+        "verifier_disagreements": sum(1 for r in results if r.get("verification") in ("pass", "fail")
+                                      and (r["verification"] == "pass") != r["passed"]),
+        "verified_tasks": len(v),
+    }
+
+
+def preflight(settings: Settings, llm_factory: Callable[[Settings], Any] | None = None) -> str:
+    """正式开始前用同样的设置、同样的工具定义调用一次模型。返回空字符串表示正常，否则是出错原因。"""
+    try:
+        llm = (llm_factory or _default_llm)(settings)
+        llm.chat([{"role": "user", "content": "这是连接检查，请只回复：好"}], ToolRegistry(settings).schemas())
+    except Exception as e:  # noqa: BLE001
+        return explain_error(f"{type(e).__name__}: {e}")
+    return ""
+
+
+MAX_MODEL_ERRORS_IN_A_ROW = 2
+
+
+def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | None = None,
+              llm_factory: Callable[[Settings], Any] | None = None,
+              on_progress: Callable[[dict], None] | None = None,
+              should_stop: Callable[[], bool] | None = None,
+              check_first: bool = False, guidance: list[str] | None = None, planning: bool = True) -> dict:
+    """check_first=True：先调用一次模型确认连得上，连不上就不开始（报告里 aborted 写明原因）。
+    评估中连续 2 个任务都是模型调用出错，也会停下并写明原因，不会把剩下的任务都白跑一遍。
+    guidance：评估时用的“工作心得”；None 表示用户现在生效的那一版（data/improve/active.json）。
+    planning=False：关掉任务计划和自我提醒（P2 之前的做法），用来对比计划到底有没有用。"""
+    suite = suite or load_suite()
+    settings = dataclasses.replace(settings, planning=bool(planning))
+    if guidance is None:
+        from .improve import GuidanceStore
+        guidance = GuidanceStore(settings.data_dir).active()["rules"]
+    tasks = [t for t in suite["tasks"] if not ids or t["id"] in ids]
+    stop = should_stop or (lambda: False)
+    started = time.time()
+    report: dict[str, Any] = {
+        "id": time.strftime("e%Y%m%d-%H%M%S"),
+        "started": started,
+        "suite_version": suite["version"],
+        "model": settings.model,
+        "base_url_host": urlparse(settings.base_url).netloc or settings.base_url,
+        "runtime": runtime_fingerprint(guidance, planning=bool(planning)),
+        "planning": bool(planning),
+        "guidance": list(guidance),
+        "verify": settings.verify,
+        "results": [],
+        "stopped": False,
+        "aborted": "",
+    }
+    if check_first:
+        if on_progress:
+            on_progress({"index": 0, "total": len(tasks), "current": "检查模型连接", "results": []})
+        problem = preflight(settings, llm_factory)
+        if problem:
+            report["aborted"] = "评估没有开始：用当前设置调用模型失败。" + problem
+            tasks = []
+    in_a_row = 0
+    for i, t in enumerate(tasks):
+        if stop():
+            report["stopped"] = True
+            break
+        r = _run_with_progress(t, i, len(tasks), settings, llm_factory, stop, on_progress, report["results"],
+                               guidance=guidance)
+        report["results"].append(r)
+        in_a_row = in_a_row + 1 if r["model_error"] else 0
+        if in_a_row >= MAX_MODEL_ERRORS_IN_A_ROW and i + 1 < len(tasks):
+            report["aborted"] = (f"评估已停止：连续 {in_a_row} 个任务都是模型调用出错，继续也是白跑。"
+                                 + r["error"][len(MODEL_ERROR_PREFIX):])
+            break
+    # 中途偶尔被限流的任务，最后再补做一次（这时调用节奏已经放慢了）
+    if not report["aborted"] and not report["stopped"]:
+        by_id = {t["id"]: t for t in tasks}
+        for k, r in enumerate(report["results"]):
+            if not r["model_error"] or stop():
+                continue
+            again = _run_with_progress(by_id[r["id"]], k, len(tasks), settings, llm_factory, stop, on_progress,
+                                       report["results"], prefix="补做：", guidance=guidance)
+            again["retried"] = True
+            report["results"][k] = again
+    report["finished"] = time.time()
+    report["summary"] = summarize_results(report["results"])
+    report["complete"] = not report["aborted"] and len(report["results"]) == len(suite_tasks_count(suite, ids))
+    return report
+
+
+def _run_with_progress(task: dict, i: int, total: int, settings: Settings, llm_factory, stop, on_progress,
+                       results: list[dict], prefix: str = "", guidance: list[str] | None = None) -> dict:
+    title = prefix + task["title"]
+
+    def tell(current: str) -> None:
+        if on_progress:
+            on_progress({"index": i, "total": total, "current": current, "results": results})
+
+    def on_wait(seconds: float, attempt: int, reason: str) -> None:
+        tell(f"{title}（{reason}，等 {round(seconds)} 秒后第 {attempt} 次重试）")
+
+    tell(title)
+    return run_task(task, settings, llm_factory, should_stop=stop, on_wait=on_wait, guidance=guidance)
+
+
+def suite_tasks_count(suite: dict, ids: list[str] | None) -> list[dict]:
+    return [t for t in suite["tasks"] if not ids or t["id"] in ids]
+
+
+# ---------------------------------------------------------------- 报告
+
+def reports_dir(data_dir: Path) -> Path:
+    return data_dir / "evals"
+
+
+def save_report(report: dict, data_dir: Path) -> Path:
+    d = reports_dir(data_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / f"{report['id']}.json"
+    n = 2
+    while path.exists():
+        path = d / f"{report['id']}-{n}.json"
+        n += 1
+    report["id"] = path.stem
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(path)
+    return path
+
+
+def list_reports(data_dir: Path, limit: int = 20) -> list[dict]:
+    d = reports_dir(data_dir)
+    if not d.exists():
+        return []
+    out = []
+    # 按名字排（时间戳）；同一秒内的第二份叫 xxx-2，要排在 xxx 前面
+    def order(p: Path):
+        stem, _, n = p.stem.rpartition("-")
+        return (stem, int(n)) if stem.count("-") == 1 and n.isdigit() else (p.stem, 1)
+
+    for p in sorted(d.glob("*.json"), key=order, reverse=True)[:limit]:
+        try:
+            r = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        out.append({k: r.get(k) for k in ("id", "started", "finished", "model", "runtime", "suite_version",
+                                           "summary", "complete", "stopped", "verify", "aborted", "purpose",
+                                           "planning")})
+    return out
+
+
+def load_report(data_dir: Path, report_id: str) -> dict | None:
+    if not report_id.replace("-", "").isalnum():
+        return None
+    try:
+        return json.loads((reports_dir(data_dir) / f"{report_id}.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    from .config import load_settings
+    argv = sys.argv[1:] if argv is None else argv
+    settings = load_settings()
+    suite = load_suite()
+    print(f"远黛能力评估：{len(suite['tasks'])} 个任务，模型 {settings.model}")
+
+    def progress(p: dict) -> None:
+        print(f"[{p['index'] + 1}/{p['total']}] {p['current']} …", flush=True)
+
+    report = run_suite(settings, suite, ids=argv or None, on_progress=progress, check_first=True)
+    if report["aborted"]:
+        print(report["aborted"])
+    for r in report["results"]:
+        mark = "✓" if r["passed"] else "✗"
+        bad = "；".join(f"{c['check']}：{c['detail']}" for c in r["checks"] if not c["ok"])
+        print(f"  {mark} {r['title']}" + (f"（{bad}）" if bad else ""))
+    s = report["summary"]
+    path = save_report(report, settings.data_dir)
+    print(f"\n通过 {s['passed']}/{s['total']}（{s['rate']:.0%}），模型调用 {s['model_calls']} 次，用时 {s['seconds']} 秒")
+    print(f"报告：{path}")
+    return 0 if s["passed"] == s["total"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

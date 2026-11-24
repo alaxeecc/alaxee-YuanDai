@@ -1,0 +1,180 @@
+"""远黛在对话里用的记忆工具：记住一件事、纠正/否定一条记忆。
+
+和 PI 的规则一致（docs/MEMORY.md）：不删除，纠正 = 否定旧的 + 记下新的（replaces 指向旧的）；
+用户否定过的猜测不能原样再猜；“用户说的”和“远黛猜的”分开记。
+"""
+from __future__ import annotations
+
+import re
+import time
+
+from .memory import KINDS, LESSON, ACTIVE, NEGATED, DeniedGuess, FileMemoryService, Memory, negation_reason, rank_memories
+from .tools import Tool, ToolRegistry
+
+# 不该进长期记忆的东西：密码、各种 Key / Token（PI 契约 §2.1）
+_SECRET = re.compile(
+    r"(sk-[A-Za-z0-9_\-]{12,}|AKIA[0-9A-Z]{12,}|ghp_[A-Za-z0-9]{20,}|xox[abp]-[A-Za-z0-9\-]{10,}"
+    r"|eyJ[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY"
+    r"|(密码|口令|password|passwd|api[ _-]?key|token|secret)\s*(是|为|[:：=])\s*\S{4,})",
+    re.I,
+)
+
+
+def looks_secret(text: str) -> bool:
+    return bool(_SECRET.search(text or ""))
+
+
+def remember(memory: FileMemoryService, content: str, kind: str = "other", said_by_user: bool = True,
+             evidence: str = "", via: str = "agent", replaces: str = "") -> tuple[str, Memory | None]:
+    """记下一条。返回 (给模型/日志看的结果, 新记忆或 None)。"""
+    content = " ".join(str(content or "").split())
+    if not content:
+        return "错误：content 不能为空", None
+    if len(content) > 300:
+        return "错误：一条记忆写成一句话（300 字以内），多件事请分开记", None
+    if looks_secret(content) or looks_secret(evidence):
+        return "没有记：里面像是密码或密钥，这类内容不进长期记忆。", None
+    kind = kind if kind in KINDS else "other"
+    if kind == LESSON:
+        said_by_user = False      # 学到的方法是她自己总结的；用户的原话放在 evidence
+        if not str(evidence or "").strip():
+            return "错误：学到的做事方法要附上用户纠正你时的原话（evidence）", None
+    m = Memory(content=content, kind=kind,
+               source="user_stated" if said_by_user else "agent_inferred",
+               evidence=str(evidence or "")[:300], via=via, replaces=replaces)
+    try:
+        saved = memory.add_checked(m)
+    except DeniedGuess as e:
+        return f"没有记：{e}。", None
+    if saved is None:
+        return "这条已经记着了，不用重复记。", None
+    return f"已记住 [{saved.id}]：{saved.content}", saved
+
+
+def correct(memory: FileMemoryService, memory_id: str, reason: str, new_content: str = "",
+            kind: str = "", evidence: str = "", via: str = "agent") -> tuple[str, Memory | None]:
+    """否定一条记忆（保留原文），可选地记下正确的说法。"""
+    old = memory.get(str(memory_id or "").strip().strip("[]"))
+    if old is None:
+        return f"错误：没有编号为 {memory_id} 的记忆", None
+    reason = " ".join(str(reason or "").split())[:200] or "用户说这条不对"
+    if old.status == ACTIVE:
+        memory.negate(old.id, reason)
+    msg = f"已否定 [{old.id}]：{old.content}（原文保留，用户可以在记忆页撤回）"
+    new = None
+    if str(new_content or "").strip():
+        # 纠正来自用户的话，所以新的说法算“用户说的”
+        res, new = remember(memory, new_content, kind or old.kind or "other", True,
+                            evidence or reason, via=via, replaces=old.id)
+        msg += "；" + res
+    return msg, new
+
+
+SEARCH_LIMIT = 8
+
+
+def search(memory: FileMemoryService, query: str, meaning=None, limit: int = SEARCH_LIMIT) -> str:
+    """在全部长期记忆里找和 query 相关的（关键词 + 意思）。否定过的也列出来，但写明不再成立。"""
+    query = " ".join(str(query or "").split())
+    if not query:
+        return "错误：query 不能为空"
+    try:
+        all_mem = memory.list_all()
+    except Exception as e:  # noqa: BLE001
+        return f"错误：记忆读不出来：{type(e).__name__}"
+    active = [m for m in all_mem if m.status == ACTIVE]
+    # 有效的和否定过的一起排：否定过的只有排进前几名才列出来（提醒“这条不再成立”）
+    ranked, method = rank_memories(all_mem, query, meaning)
+    top = [m for m, score in ranked if score > 0][:limit]
+    hits = [m for m in top if m.status == ACTIVE]
+    denied = [m for m in top if m.status == NEGATED][:3]
+    if method == "keyword":
+        why = ""
+        if meaning is not None and getattr(meaning, "enabled", False) and getattr(meaning, "error", ""):
+            why = f"（按意思找暂时不可用：{meaning.error[:80]}；这次只按关键词）"
+        elif meaning is None or not getattr(meaning, "enabled", False):
+            why = "（只按关键词找：没有开启按意思找，换个说法、换个词再试也可以）"
+    else:
+        why = "（按意思 + 关键词找，按相关程度排，不一定每条都相关）"
+    if not hits and not denied:
+        return f"没有找到和“{query}”相关的记忆{why}。共 {len(active)} 条有效记忆。"
+    lines = [f"和“{query}”最相关的记忆{why}："]
+    for m in hits:
+        ts = time.strftime("%Y-%m-%d", time.localtime(m.created_at)) if m.created_at else "?"
+        origin = "，远黛猜的" if m.source == "agent_inferred" and m.kind != LESSON else ""
+        lines.append(f"- [{m.id}] ({ts}，{KINDS.get(m.kind, '其他')}{origin}) {m.content}")
+    if denied:
+        lines.append("用户否定过的（不再成立，不要据此回答）：")
+        lines += [f"- [{m.id}] {m.content}（用户说：{negation_reason(m) or '不对'}）" for m in denied]
+    return "\n".join(lines)
+
+
+def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, meaning=None) -> None:
+    """meaning：向量服务（MeaningIndex），或返回它的函数（设置里换了服务时取到新的）。"""
+    kinds = list(KINDS)
+    registry.register(Tool(
+        name="search_memory",
+        description=(
+            "在全部长期记忆里找和某件事相关的记忆（按意思和关键词）。系统提示里只放了和当前话题最相关的一部分，"
+            "用户问到以前说过的事、而系统提示里没有时，先用这个找一找，再回答；找不到就如实说不记得。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {"query": {"type": "string", "description": "要找的事，用一句话或几个词描述，例如“用户的宠物”"}},
+            "required": ["query"],
+        },
+        fn=lambda query="": search(memory, query, meaning() if callable(meaning) else meaning),
+        read_only=True,
+        bookkeeping=True,
+    ))
+    registry.register(Tool(
+        name="remember",
+        description=(
+            "把关于用户的一件事记进长期记忆（换了新对话、重启以后也记得）。在这些时候用："
+            "用户明确让你记住；或者用户说出以后还用得上的个人信息——喜好和习惯、身份背景、"
+            "身边重要的人和宠物、健康禁忌、长期计划、对你的要求。"
+            "不要记：一次性的任务细节、你自己的推理过程、密码和各种 Key。"
+            "用第三人称写成一句完整的话，例如“用户对花生过敏”“用户希望回答简短，先说结论”。"
+            "系统提示里已经有的记忆不用重复记；要改一条已有的记忆用 correct_memory。"
+            "用户纠正了你下的结论、判断或做法（“不是这样的，我的情况是……”）时，除了记下事实，"
+            "也可以用 kind=lesson 记一条你学到的做事方法：写清楚“什么情况下 → 以后怎么做”，"
+            "要能用到类似的情况上，不要只复述这次的事实，例如“用户说‘晚点’一般指晚上 9 点以后，约时间按这个理解”。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "content": {"type": "string", "description": "要记住的事，一句完整的话"},
+                "kind": {"type": "string", "enum": kinds,
+                         "description": "preference=喜好习惯/对你的要求，fact=关于用户的事实，event=经历，plan=计划，"
+                                        "lesson=被用户纠正后学到的做事方法，other=其他"},
+                "said_by_user": {"type": "boolean",
+                                 "description": "true=用户亲口说的；false=你从对话里推测的（只当参考）"},
+                "evidence": {"type": "string", "description": "依据：用户的原话（摘最关键的一句）"},
+            },
+            "required": ["content", "kind", "said_by_user", "evidence"],
+        },
+        fn=lambda content, kind="other", said_by_user=True, evidence="": remember(
+            memory, content, kind, bool(said_by_user), evidence)[0],
+        bookkeeping=True,
+    ))
+    registry.register(Tool(
+        name="correct_memory",
+        description=(
+            "用户说某条记忆不对、已经变了、或者让你忘掉它时用：把那条记忆标为“已否定”"
+            "（原文保留，不再作为依据，用户可以撤回），如果用户给了正确的说法，同时记下新的。"
+            "memory_id 是系统提示里记忆前面方括号中的编号。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "memory_id": {"type": "string", "description": "要否定的记忆编号，例如 m1731800000000"},
+                "reason": {"type": "string", "description": "为什么不对，尽量用用户的原话"},
+                "new_content": {"type": "string", "description": "正确的说法（一句完整的话）；用户只是让你忘掉时留空"},
+                "kind": {"type": "string", "enum": kinds, "description": "新说法的类别，留空则沿用旧的"},
+            },
+            "required": ["memory_id", "reason"],
+        },
+        fn=lambda memory_id, reason="", new_content="", kind="": correct(
+            memory, memory_id, reason, new_content, kind)[0],
+        bookkeeping=True,
+    ))

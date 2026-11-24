@@ -1,0 +1,131 @@
+"""双击“启动远黛”时运行的脚本。
+
+第一次运行会在项目里建一个独立的 Python 环境（.venv，已被 git 忽略）并安装依赖，
+大约一分钟；以后依赖没变就直接启动，几秒钟就能在浏览器里打开远黛。
+不会改动你电脑上的全局 Python。
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+VENV = ROOT / ".venv"
+REQUIREMENTS = ROOT / "requirements.txt"
+STAMP = VENV / ".yuandai-requirements.sha256"
+VOICE_REQUIREMENTS = ROOT / "requirements-voice.txt"   # 语音对话的组件：装不上也不影响打字聊天
+VOICE_STAMP = VENV / ".yuandai-voice.sha256"
+RESTART_CODE = 75   # 远黛请求重启（网页上点了“立即重启”）时的退出码，和 yuandai/server.py 一致
+
+
+def venv_python() -> Path:
+    return VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+# 依次尝试的软件包来源：官方源连不上时自动换国内镜像
+PACKAGE_INDEXES = [
+    ("官方源 PyPI", None),
+    ("清华镜像", "https://pypi.tuna.tsinghua.edu.cn/simple"),
+    ("阿里云镜像", "https://mirrors.aliyun.com/pypi/simple/"),
+]
+
+
+def install_requirements(py: Path, requirements: Path = REQUIREMENTS,
+                         what: str = "远黛需要的组件（约 15 MB") -> bool:
+    """安装依赖，显示进度；连接卡住会在大约一分钟内超时，然后换下一个来源。"""
+    base = [str(py), "-m", "pip", "install", "--disable-pip-version-check", "--prefer-binary",
+            "--timeout", "20", "--retries", "2", "-r", str(requirements)]
+    for i, (name, url) in enumerate(PACKAGE_INDEXES):
+        print()
+        print(f"正在安装{what}，来源：{name}）。下面会显示下载进度：", flush=True)
+        cmd = base + (["--index-url", url] if url else [])
+        if subprocess.run(cmd).returncode == 0:
+            print("组件安装完成。", flush=True)
+            return True
+        if i + 1 < len(PACKAGE_INDEXES):
+            print(f"从{name}安装没有成功，自动换下一个来源再试……", flush=True)
+    return False
+
+
+def install_voice(py: Path) -> None:
+    """安装语音对话的组件。失败时只提醒、照常启动；同一天不重复尝试（网页上“设置 → 语音对话”可以直接安装）。"""
+    if not VOICE_REQUIREMENTS.exists():
+        return
+    digest = hashlib.sha256(VOICE_REQUIREMENTS.read_bytes()).hexdigest()
+    old = VOICE_STAMP.read_text(encoding="utf-8").strip() if VOICE_STAMP.exists() else ""
+    if old == digest or old == f"failed:{digest}:{time.strftime('%Y-%m-%d')}":
+        return
+    if install_requirements(py, VOICE_REQUIREMENTS, "语音对话的组件（约 80 MB，只需要这一次"):
+        VOICE_STAMP.write_text(digest, encoding="utf-8")
+        return
+    VOICE_STAMP.write_text(f"failed:{digest}:{time.strftime('%Y-%m-%d')}", encoding="utf-8")
+    print()
+    print("语音对话的组件没装上（不影响打字聊天，远黛照常启动）。")
+    print("网络好了以后，在网页的“设置 → 语音对话”里点“安装语音组件”就会再装一次。")
+
+
+_SELF_DIGEST = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+
+def launcher_changed() -> bool:
+    """这个启动器文件在运行期间被更新了（例如拉取了新版本）。"""
+    try:
+        return hashlib.sha256(Path(__file__).read_bytes()).hexdigest() != _SELF_DIGEST
+    except OSError:
+        return False
+
+
+def main() -> int:
+    if sys.version_info < (3, 10):
+        print(f"远黛需要 Python 3.10 或更高版本，当前是 {sys.version.split()[0]}。")
+        print("请到 https://www.python.org/downloads/ 安装新版本后再启动。")
+        return 1
+
+    py = venv_python()
+    if not py.exists():
+        print("第一次启动：正在准备远黛的运行环境（只需要这一次，大约一分钟）…", flush=True)
+        try:
+            import venv
+            venv.EnvBuilder(with_pip=True).create(VENV)
+        except Exception as e:  # noqa: BLE001
+            print(f"创建运行环境失败：{e}")
+            if sys.platform.startswith("linux"):
+                print("Linux 上可能需要先安装：sudo apt install python3-venv")
+            return 1
+
+    os.chdir(ROOT)
+    env = {**os.environ, "YUANDAI_LAUNCHER": "1"}
+    while True:
+        # 每次（包括网页上点“立即重启”之后）都检查依赖：更新后需要的新组件会自动装上
+        digest = hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()
+        if not STAMP.exists() or STAMP.read_text(encoding="utf-8").strip() != digest:
+            if not install_requirements(py):
+                print()
+                print("依赖安装失败：官方源和备用镜像都连不上。")
+                print("请检查网络后重新双击启动。如果你用 Clash 等代理软件，请开启 TUN 模式并选“规则”模式")
+                print("（只开“系统代理”时，命令行程序可能不走代理；“全局”模式下国内镜像可能连不上）；或者换个节点再试。")
+                print("如果还是不行，把上面的文字复制给远黛的开发者。")
+                return 1
+            STAMP.write_text(digest, encoding="utf-8")
+        install_voice(py)
+        try:
+            code = subprocess.call([str(py), "-m", "yuandai", *sys.argv[1:]], env=env)
+        except KeyboardInterrupt:
+            return 0
+        if code != RESTART_CODE:
+            return code
+        print()
+        print("正在重启远黛（加载更新后的版本）……", flush=True)
+        env["YUANDAI_NO_BROWSER"] = "1"   # 网页会自己刷新，不用再开一个浏览器标签
+        if launcher_changed():
+            # 启动器自己也更新了：换成新版本的启动器接着运行（不然新加的组件不会安装）
+            print("启动器也更新了，换成新版本……", flush=True)
+            return subprocess.call([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]], env=env)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

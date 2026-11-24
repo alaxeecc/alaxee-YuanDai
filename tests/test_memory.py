@@ -1,0 +1,325 @@
+"""长期记忆：对话里记住/纠正、自动整理、放进系统提示、与 PI 一致的规则。不联网。"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from yuandai.agent import Agent
+from yuandai.config import load_settings
+from yuandai.memory import ACTIVE, NEGATED, DeniedGuess, FileMemoryService, Memory, select_for_prompt
+from yuandai.memory_keeper import MemoryKeeper
+from yuandai.memory_tools import correct, looks_secret, remember
+from yuandai.models import MockLLM
+from yuandai.tools import ToolRegistry
+
+
+@pytest.fixture
+def settings(tmp_path):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {tmp_path}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    return load_settings(cfg, env_path=tmp_path / ".env", environ={}, local_path=tmp_path / "local.yaml")
+
+
+@pytest.fixture
+def mem(settings):
+    return FileMemoryService(settings.memory_file)
+
+
+def call(name, **args):
+    return {"role": "assistant", "content": None, "tool_calls": [{"id": f"c-{name}", "name": name, "arguments": args}]}
+
+
+def say(text):
+    return {"role": "assistant", "content": text, "tool_calls": []}
+
+
+# ---------------------------------------------------------------- 规则
+
+
+def test_duplicates_and_denied_guesses(mem):
+    first = mem.add_checked(Memory(content="用户喜欢喝乌龙茶", source="user_stated"))
+    assert first is not None
+    assert mem.add_checked(Memory(content="用户喜欢喝乌龙茶。", source="user_stated")) is None   # 一字不差不重复记
+
+    guess = mem.add_checked(Memory(content="用户好像不爱早起", source="agent_inferred"))
+    mem.negate(guess.id, "不是，我只是昨天没睡好")
+    with pytest.raises(DeniedGuess):            # 否定过的猜测，远黛不能原样再猜
+        mem.add_checked(Memory(content="用户好像不爱早起！", source="agent_inferred"))
+    # 用户自己说出来就可以记（PI：只有用户之后自己确认才放开）
+    assert mem.add_checked(Memory(content="用户好像不爱早起", source="user_stated")) is not None
+    assert [m.status for m in mem.list_all()] == [ACTIVE, NEGATED, ACTIVE]   # 什么都不删
+
+
+def test_secrets_never_stored(mem):
+    assert looks_secret("我的 OpenAI key 是 sk-abcdefghijklmnop1234")
+    assert looks_secret("WiFi 密码是 tiger7788")
+    assert not looks_secret("用户在研究大模型的 token 计费")
+    msg, m = remember(mem, "用户的服务器密码是 hunter2hunter2", "fact", True, "密码是 hunter2hunter2")
+    assert m is None and "密码" in msg and mem.list_all() == []
+
+
+def test_correction_keeps_old_and_links_new(mem):
+    _, old = remember(mem, "用户喜欢吃辣", "preference", True, "我爱吃辣")
+    msg, new = correct(mem, f"[{old.id}]", "最近胃不好，不吃辣了", "用户最近不吃辣（胃不好）")
+    assert "已否定" in msg and "已记住" in msg
+    old2 = mem.get(old.id)
+    assert old2.status == NEGATED and old2.events[-1]["reason"] == "最近胃不好，不吃辣了"
+    assert new.replaces == old.id and new.source == "user_stated" and new.kind == "preference"
+    assert "错误" in correct(mem, "m-nope", "x")[0]
+
+
+def test_prompt_has_everything_when_small_and_picks_relevant_when_large(mem):
+    for i in range(200):
+        mem.add(Memory(content=f"用户的第{i}个无关小习惯是每天做一件小事情", created_at=1000 + i))
+    cat = Memory(content="用户的猫叫团子，是一只橘猫", kind="fact", created_at=1)
+    mem.add(cat)
+    chosen, _ = select_for_prompt(mem.list_all(), "我的猫叫什么", budget=1500)
+    assert cat.id in [m.id for m in chosen]                     # 放不下时，相关的优先
+    assert sum(len(m.content) + 30 for m in chosen) <= 1500
+    chosen, _ = select_for_prompt(mem.list_all()[:5], "今天天气")
+    assert len(chosen) == 5                                     # 放得下就全放，不靠关键词
+
+
+# ---------------------------------------------------------------- 对话里记住 / 纠正
+
+
+def test_agent_remembers_without_triggering_the_checker(settings):
+    llm = MockLLM([
+        call("remember", content="用户对花生过敏", kind="fact", said_by_user=True, evidence="我对花生过敏"),
+        say("记住了，以后推荐吃的会避开花生。"),
+    ])
+    agent = Agent(settings, llm, ToolRegistry(settings), FileMemoryService(settings.memory_file))
+    r = agent.chat("记住：我对花生过敏")
+    assert r.ok and r.verification is None
+    assert len(llm.calls) == 2                       # 只是记东西，不多花一次“检查员”调用
+    m = agent.memory.list_all()[0]
+    assert (m.content, m.kind, m.source, m.via, m.evidence) == ("用户对花生过敏", "fact", "user_stated", "agent", "我对花生过敏")
+
+    # 新对话（甚至重启）以后也带着
+    agent2 = Agent(settings, MockLLM([say("好")]), ToolRegistry(settings), FileMemoryService(settings.memory_file))
+    agent2.chat("推荐个零食")
+    assert "用户对花生过敏" in agent2.llm.calls[0][0]["content"]
+
+
+def test_agent_corrects_memory_from_chat(settings):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户住在北京", "fact", True, "我在北京")
+    llm = MockLLM([
+        call("correct_memory", memory_id=old.id, reason="我搬到杭州了", new_content="用户住在杭州"),
+        say("好的，记下了：你现在住在杭州。"),
+    ])
+    agent = Agent(settings, llm, ToolRegistry(settings), mem)
+    agent.chat("我搬到杭州了")
+    assert f"[{old.id}]" in llm.calls[0][0]["content"]         # 编号在系统提示里，模型才能指认
+    assert mem.get(old.id).status == NEGATED
+    assert [m.content for m in mem.list_all() if m.status == ACTIVE] == ["用户住在杭州"]
+
+
+# ---------------------------------------------------------------- 自动整理
+
+
+def write_turns(path: Path, *turns):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        for u, a in turns:
+            f.write(json.dumps({"t": time.time(), "user": u, "assistant": a}, ensure_ascii=False) + "\n")
+
+
+class KeeperLLM:
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.prompts = []
+
+    def chat(self, messages, tools=None):
+        assert tools is None
+        self.prompts.append(messages[0]["content"])
+        r = self.replies.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return {"role": "assistant", "content": r, "tool_calls": []}
+
+
+def make_keeper(settings, llm, mem=None):
+    return MemoryKeeper(mem or FileMemoryService(settings.memory_file), settings.chat_log,
+                        settings.data_dir / "memory" / "keeper.json", llm_getter=lambda: llm, delay=0.05)
+
+
+def test_keeper_starts_from_now_and_extracts(settings):
+    write_turns(settings.chat_log, ("以前说的：我养了一只狗", "好的"))       # 启用之前的聊天不自动整理
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户每天早上跑步", "preference", True, "我每天早上跑步")
+    reply = json.dumps({
+        "memories": [
+            {"content": "用户是一名小学老师", "kind": "fact", "said_by_user": True, "evidence": "我是小学老师"},
+            {"content": "用户压力很大", "kind": "other", "said_by_user": True, "evidence": "我压力好大啊"},  # 原话里没有
+            {"content": "用户的邮箱密码是 abcd1234", "kind": "fact", "said_by_user": True, "evidence": "密码是 abcd1234"},
+            {"content": "用户每天早上跑步", "kind": "preference", "said_by_user": True, "evidence": "x"},   # 已有
+        ],
+        "corrections": [{"memory_id": old.id, "reason": "现在改成晚上跑了", "new_content": "用户每天晚上跑步"}],
+    }, ensure_ascii=False)
+    llm = KeeperLLM("好的，结果如下：\n```json\n" + reply + "\n```")
+    keeper = make_keeper(settings, llm, mem)
+    assert keeper.status()["pending"] == 0
+    write_turns(settings.chat_log, ("我是小学老师，最近备课很累", "辛苦了"), ("我现在改成晚上跑了", "好的"))
+    assert keeper.status()["pending"] == 2
+
+    out = keeper.process_pending()
+    assert out["ok"] and out["turns"] == 2
+    assert "以前说的" not in llm.prompts[0] and "我是小学老师" in llm.prompts[0]
+    assert f"[{old.id}]" in llm.prompts[0]
+    by = {m.content: m for m in mem.list_all()}
+    assert by["用户是一名小学老师"].source == "user_stated" and by["用户是一名小学老师"].via == "auto"
+    assert by["用户压力很大"].source == "agent_inferred"        # 找不到原话 → 只算远黛猜的
+    assert not any("密码" in c for c in by)
+    assert by["用户每天早上跑步"].status == NEGATED and by["用户每天晚上跑步"].replaces == old.id
+    assert keeper.status()["pending"] == 0
+    assert keeper.process_pending()["turns"] == 0               # 不重复整理
+
+
+def test_keeper_failure_keeps_turns_for_later(settings):
+    llm = KeeperLLM(RuntimeError("HTTP 429 Too Many Requests"), "不是 JSON", json.dumps({"memories": [
+        {"content": "用户喜欢猫", "kind": "preference", "said_by_user": True, "evidence": "我喜欢猫"}]}))
+    keeper = make_keeper(settings, llm)
+    write_turns(settings.chat_log, ("我喜欢猫", "猫很可爱"))
+    out = keeper.process_pending()
+    assert not out["ok"] and keeper.status()["pending"] == 1 and keeper.status()["last_error"]
+    assert not keeper.process_pending()["ok"] and "看不懂" in keeper.status()["last_error"]
+    out = keeper.process_pending()
+    assert out["ok"] and [a["content"] for a in out["added"]] == ["用户喜欢猫"]
+    assert keeper.status()["pending"] == 0 and keeper.status()["last_error"] == ""
+
+
+def test_keeper_rewind_reads_old_chats_without_duplicates(settings):
+    write_turns(settings.chat_log, ("我的猫叫团子", "好名字"))
+    reply = json.dumps({"memories": [{"content": "用户的猫叫团子", "kind": "fact", "said_by_user": True,
+                                      "evidence": "我的猫叫团子"}]}, ensure_ascii=False)
+    llm = KeeperLLM(reply, reply)
+    keeper = make_keeper(settings, llm)
+    assert keeper.status()["pending"] == 0
+    keeper.rewind()
+    assert keeper.process_pending()["added"]
+    keeper.rewind()
+    assert keeper.process_pending()["added"] == []              # 再整理一遍也不会重复记
+    assert len(keeper.memory.list_all()) == 1
+
+
+def test_keeper_waits_until_idle_and_respects_switch(settings):
+    reply = json.dumps({"memories": [{"content": "用户喜欢爬山", "kind": "preference", "said_by_user": True,
+                                      "evidence": "我喜欢爬山"}]}, ensure_ascii=False)
+    llm = KeeperLLM(reply)
+    flags = {"busy": True, "on": False}
+    keeper = MemoryKeeper(FileMemoryService(settings.memory_file), settings.chat_log,
+                          settings.data_dir / "memory" / "keeper.json", llm_getter=lambda: llm,
+                          enabled=lambda: flags["on"], busy=lambda: flags["busy"], delay=0.05)
+    write_turns(settings.chat_log, ("我喜欢爬山", "好"))
+    keeper.poke()                                   # 关着：不整理
+    time.sleep(0.3)
+    assert llm.prompts == []
+    flags["on"] = True
+    keeper.poke()                                   # 开着但远黛在忙：等
+    time.sleep(0.3)
+    assert llm.prompts == []
+    flags["busy"] = False
+    for _ in range(50):
+        if keeper.memory.list_all():
+            break
+        time.sleep(0.05)
+    assert [m.content for m in keeper.memory.list_all()] == ["用户喜欢爬山"]
+    keeper.cancel()
+
+
+# ---------------------------------------------------------------- 网页接口
+
+
+def test_memory_http_api(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from yuandai.server import AppState, create_app
+
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {tmp_path}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp_path / ".env", local_path=tmp_path / "data" / "local.yaml",
+                  environ={})
+    c = TestClient(create_app(st), base_url="http://127.0.0.1:8765")
+    info = c.get("/api/memories").json()
+    assert info["keeper"]["enabled"] is True and info["keeper"]["pending"] == 0
+
+    reply = json.dumps({"memories": [{"content": "用户在学日语", "kind": "plan", "said_by_user": True,
+                                      "evidence": "我在学日语"}]}, ensure_ascii=False)
+    st.agent.llm = MockLLM([say("加油！"), say(reply)])
+    st.keeper.cancel()
+    r = c.post("/api/chat", json={"message": "我在学日语"})
+    assert "加油" in r.text
+    st.keeper.cancel()                               # 不等 20 秒，直接点“现在整理”
+    assert c.get("/api/memories").json()["keeper"]["pending"] == 1
+    out = c.post("/api/memories/organize", json={}).json()
+    assert out["ok"] and out["added"][0]["content"] == "用户在学日语"
+    m = c.get("/api/memories").json()["memories"][0]
+    assert (m["kind"], m["via"], m["evidence"]) == ("plan", "auto", "我在学日语")
+
+    assert c.post("/api/memory/auto", json={"enabled": False}).json()["keeper"]["enabled"] is False
+    assert "auto: false" in (tmp_path / "data" / "local.yaml").read_text(encoding="utf-8")
+    st.agent.llm = MockLLM([say("嗯")])
+    c.post("/api/chat", json={"message": "我养了一只仓鼠"})
+    c.post("/api/memory/auto", json={"enabled": True})
+    assert c.get("/api/memories").json()["keeper"]["pending"] == 0     # 关闭期间的聊天不补整理
+
+
+# ---------------------------------------------------------------- 从用户的纠正里学（kind=lesson）
+
+
+def test_keeper_learns_from_explicit_corrections_only(settings):
+    mem = FileMemoryService(settings.memory_file)
+    reply = json.dumps({"memories": [], "corrections": [], "lessons": [
+        {"lesson": "用户说“晚点”一般指晚上 9 点以后，约时间时按这个理解（这次当成了下午）",
+         "evidence": "不是，我说的晚点是晚上九点以后"},
+        {"lesson": "用户不喜欢长回答", "evidence": "你太啰嗦了吧"},                  # 用户没说过这句：不学
+        {"lesson": "用户问价格时要含税总价，先给总价", "evidence": "我要的是含税的总价"},
+        {"lesson": "第三条（超过上限）", "evidence": "我说的晚点是晚上九点以后"},
+        {"lesson": "", "evidence": "我要的是含税的总价"},
+    ]}, ensure_ascii=False)
+    llm = KeeperLLM(reply)
+    keeper = make_keeper(settings, llm, mem)
+    write_turns(settings.chat_log,
+                ("我们晚点开会吧", "好的，那就下午三点？"),
+                ("不是，我说的晚点是晚上九点以后", "明白了，晚上九点以后"),
+                ("这个多少钱", "单价 100 元"),
+                ("我要的是含税的总价", "含税总价 113 元"))
+    out = keeper.process_pending()
+    assert out["ok"]
+    assert "lessons" in llm.prompts[0] and "明确" in llm.prompts[0]
+    lessons = [m for m in mem.list_all() if m.kind == "lesson"]
+    assert [m.content[:9] for m in lessons] == ["用户说“晚点”一般", "用户问价格时要含税"]
+    assert all(m.source == "agent_inferred" and m.via == "auto" and m.evidence for m in lessons)
+    assert sum(1 for a in out["added"] if a["kind"] == "lesson") == 2
+
+
+def test_lessons_go_into_prompt_in_their_own_section(settings):
+    mem = FileMemoryService(settings.memory_file)
+    remember(mem, "用户住在杭州", "fact", True, "我在杭州")
+    _, lesson = remember(mem, "用户说“晚点”一般指晚上 9 点以后，约时间时按这个理解", "lesson", True,
+                         "我说的晚点是晚上九点以后")
+    assert lesson.source == "agent_inferred"                     # 学到的总是她自己总结的
+    _, wrong = remember(mem, "用户问天气时只要温度", "lesson", False, "我只要温度")
+    mem.negate(wrong.id, "不对，我也要知道下不下雨")
+    agent = Agent(settings, MockLLM([say("好")]), ToolRegistry(settings), mem)
+    agent.chat("我们晚点打电话吧")
+    system = agent.llm.calls[0][0]["content"]
+    learned = system.split("## 你从用户的纠正里学到的")[1].split("## 你记得的")[0]
+    assert "晚上 9 点以后" in learned and "远黛猜的" not in learned
+    facts = system.split("## 你记得的关于用户的事")[1]
+    assert "用户住在杭州" in facts and "晚上 9 点以后" not in facts
+    assert "不对，我也要知道下不下雨" in facts                    # 学歪了被否定的：列在否定过的里面
+    # 被否定的同一条不会再学回来
+    assert remember(mem, "用户问天气时只要温度", "lesson", False, "我只要温度")[1] is None
+
+
+def test_lesson_needs_the_users_words(mem):
+    msg, m = remember(mem, "以后先问清楚用途", "lesson", False, "")
+    assert m is None and msg.startswith("错误")

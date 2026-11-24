@@ -15,6 +15,8 @@ private-keys/
 *.bin
 *.pth
 *.onnx
+# 例外：摄像头用的人脸检测小模型（230 KB，BSD-3，见 yuandai/assets/YUNET_LICENSE.txt）
+!yuandai/assets/yunet_s_640_640.onnx
 
 # 备份文件
 backups/
@@ -42,3 +44,9 @@ __pycache__/
 .env
 # Agent runtime data at the root only; memory/data/ is tracked PI history.
 /data/
+
+# 网页界面自检（tests/e2e）的浏览器依赖
+tests/e2e/node_modules/
+
+# 各处的 npm 依赖（memory/ 下的测试包等）
+node_modules/

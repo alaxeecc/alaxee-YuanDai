@@ -1,0 +1,13 @@
+"""所有测试共用：后台的 mind 线程（她自己想下一件事、要不要主动说）不自动跑，免得抢走测试给假模型准备的回答。
+要测它的地方手动调 think_once / share_once / mind_once。"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from yuandai import skills  # noqa: E402
+from yuandai.server import AppState  # noqa: E402
+
+AppState.MIND_EVERY = None
+# 测试不读本机给其他 AI 工具装的技能（~/.agents/skills、~/.claude/skills），结果不随电脑变化
+skills.default_external_dirs = lambda: []

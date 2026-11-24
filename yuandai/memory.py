@@ -3,35 +3,59 @@
 P1 保持简单可靠（JSONL 文件），为 P3 接入 ALAXEE Personal Intelligence
 预留了 MemoryService 接口 —— 换实现不改 Agent 代码。
 
-设计原则（对应 docs/COGNITION_AND_WORKFLOW.md）：
-- 记忆写入是"提案 → 确认"：Agent 提出记什么，用户点头才落盘。
-- 每条记忆带来源（source）和时间戳，可追溯、可删除。
-- 每次对话开始时，按用户输入检索相关记忆注入上下文。
+设计原则（对应 docs/COGNITION_AND_WORKFLOW.md 与 memory/ 中 PI 的“什么都不删”）：
+- 每条记忆带来源（source）和时间戳，可追溯。
+- 记忆不删除，只能被否定或纠正：/forget 把记忆标记为“已否定”（negated），
+  原文和否定这件事本身都保留，只是不再作为依据注入上下文；/restore 可以撤回否定。
+  每次否定/撤回都记在这条记忆的 events 里。
+- 每次对话都把有效记忆（放不下时按相关程度挑选）放进系统提示，见 select_for_prompt。
+- 与 PI（memory/）的规则对齐，见 docs/MEMORY.md：
+  · source 区分“你亲口说的”（user_stated）和“远黛猜的”（agent_inferred），猜的只当参考；
+  · 纠正 = 否定旧的 + 新增一条 replaces=旧 id，旧的照样保留；
+  · 你否定过的猜测，远黛不能原样再猜一遍（除非你自己说出来）；
+  · evidence 保留你的原话，记忆可以追溯到来源。
 """
 from __future__ import annotations
 
 import json
+import os
 import re
+import tempfile
+import threading
 import time
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, asdict, fields
 from pathlib import Path
 from typing import Protocol
+
+ACTIVE = "active"
+NEGATED = "negated"
 
 
 @dataclass
 class Memory:
     content: str
     tags: list[str] = field(default_factory=list)
-    source: str = "user_confirmed"   # user_confirmed / agent_inferred / system
+    source: str = "user_stated"   # user_stated（用户说的）/ agent_inferred（远黛推测）/ system
     created_at: float = 0.0
     id: str = ""
+    status: str = ACTIVE          # active（可作依据）/ negated（已否定，保留但不作依据）
+    events: list[dict] = field(default_factory=list)  # 否定、撤回等经过，按时间追加
+    kind: str = ""                # preference（喜好/习惯）/ fact（关于你的事实）/ event（经历）/ plan（计划）/ other
+    evidence: str = ""            # 依据：你的原话（自动记住、远黛记下的都有）
+    via: str = "manual"           # manual（记忆页手动添加）/ agent（远黛在对话里记下）/ auto（对话结束后自动整理）
+    replaces: str = ""            # 纠正了哪条旧记忆（旧记忆已否定，保留）
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
 
     @classmethod
     def from_json(cls, s: str) -> "Memory":
-        return cls(**json.loads(s))
+        """兼容旧文件：缺少的字段用默认值，未知字段忽略。"""
+        data = json.loads(s)
+        if data.get("source") == "user_confirmed":  # 旧名称
+            data["source"] = "user_stated"
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})
 
 
 class MemoryService(Protocol):
@@ -39,8 +63,27 @@ class MemoryService(Protocol):
 
     def search(self, query: str, limit: int = 5) -> list[Memory]: ...
     def add(self, memory: Memory) -> None: ...
-    def delete(self, memory_id: str) -> bool: ...
+    def negate(self, memory_id: str, reason: str = "") -> bool: ...
+    def restore(self, memory_id: str) -> bool: ...
     def list_all(self) -> list[Memory]: ...
+    def get(self, memory_id: str) -> Memory | None: ...
+    def add_checked(self, memory: Memory) -> Memory | None: ...
+
+
+KINDS = {"preference": "喜好习惯", "fact": "关于你", "event": "经历", "plan": "计划", "other": "其他",
+         "lesson": "学到的"}
+# lesson：她的结论被用户纠正后，自己总结的“以后遇到类似情况怎么做”（不是关于用户的事实，是她做事的方法）。
+# 总是记为她自己总结的（agent_inferred），依据是用户纠正时的原话；学歪了用户否定即可，和其他记忆一样不删除。
+LESSON = "lesson"
+
+
+def normalize(text: str) -> str:
+    """比较两条记忆是不是“一字不差”：忽略空白、标点和大小写。"""
+    return re.sub(r"[\s\W_]+", "", text.lower())
+
+
+class DeniedGuess(ValueError):
+    """远黛想记下一条你否定过的猜测。"""
 
 
 class FileMemoryService:
@@ -48,6 +91,7 @@ class FileMemoryService:
 
     def __init__(self, path: Path):
         self.path = path
+        self._lock = threading.RLock()   # 网页、语音、自动整理可能同时写
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if not self.path.exists():
             self.path.touch()
@@ -60,22 +104,39 @@ class FileMemoryService:
                 if line:
                     try:
                         out.append(Memory.from_json(line))
-                    except json.JSONDecodeError:
+                    except (json.JSONDecodeError, TypeError):
                         continue
         return out
 
     def _save(self, memories: list[Memory]) -> None:
-        with open(self.path, "w", encoding="utf-8") as f:
-            for m in memories:
-                f.write(m.to_json() + "\n")
+        """先写临时文件再替换，写到一半出错也不会损坏原文件。"""
+        fd, tmp = tempfile.mkstemp(prefix=".facts-", suffix=".tmp", dir=self.path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                for m in memories:
+                    f.write(m.to_json() + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
 
     def search(self, query: str, limit: int = 5) -> list[Memory]:
-        """关键词重叠打分：query 的词（中文按二元组切分）在记忆内容/标签里出现的次数。"""
+        """关键词重叠打分：query 的词（中文按二元组切分）在记忆内容/标签里出现的次数。
+
+        只返回有效（未被否定）的记忆，被否定的不再作为依据。
+        """
         words = _tokenize(query)
         if not words:
             return []
         scored = []
         for m in self._load():
+            if m.status != ACTIVE:
+                continue
             text = (m.content + " " + " ".join(m.tags)).lower()
             score = sum(text.count(w) for w in words)
             if score > 0:
@@ -84,23 +145,73 @@ class FileMemoryService:
         return [m for _, m in scored[:limit]]
 
     def add(self, memory: Memory) -> None:
-        memories = self._load()
-        if not memory.id:
-            memory.id = f"m{int(time.time()*1000)}"
-        memory.created_at = memory.created_at or time.time()
-        memories.append(memory)
-        self._save(memories)
+        with self._lock:
+            memories = self._load()
+            if not memory.id:
+                memory.id = _new_id({m.id for m in memories})
+            memory.created_at = memory.created_at or time.time()
+            memories.append(memory)
+            self._save(memories)
 
-    def delete(self, memory_id: str) -> bool:
+    def add_checked(self, memory: Memory) -> Memory | None:
+        """远黛自己记下的（对话里记、自动整理）走这里：
+        - 和一条有效记忆一字不差 → 不重复记，返回 None；
+        - 是你否定过的猜测、这次又是远黛猜的 → 拒绝（DeniedGuess）；你自己说出来的可以记。"""
+        key = normalize(memory.content)
+        if not key:
+            return None
+        with self._lock:
+            for m in self._load():
+                if normalize(m.content) != key:
+                    continue
+                if m.status == ACTIVE:
+                    return None
+                if memory.source != "user_stated":
+                    raise DeniedGuess(f"你否定过这条（{m.id}），远黛不会再这样猜")
+            self.add(memory)
+            return memory
+
+    def get(self, memory_id: str) -> Memory | None:
+        return next((m for m in self._load() if m.id == memory_id), None)
+
+    def _set_status(self, memory_id: str, status: str, action: str, reason: str = "") -> bool:
+        with self._lock:
+            return self._set_status_locked(memory_id, status, action, reason)
+
+    def _set_status_locked(self, memory_id: str, status: str, action: str, reason: str = "") -> bool:
         memories = self._load()
-        kept = [m for m in memories if m.id != memory_id]
-        if len(kept) == len(memories):
-            return False
-        self._save(kept)
-        return True
+        for m in memories:
+            if m.id == memory_id:
+                if m.status == status:
+                    return True  # 已经是这个状态，不重复记录
+                m.status = status
+                event = {"at": time.time(), "action": action}
+                if reason:
+                    event["reason"] = reason
+                m.events.append(event)
+                self._save(memories)
+                return True
+        return False
+
+    def negate(self, memory_id: str, reason: str = "") -> bool:
+        """否定一条记忆：保留原文与经过，不再作为依据。找不到返回 False。"""
+        return self._set_status(memory_id, NEGATED, "negated", reason)
+
+    def restore(self, memory_id: str) -> bool:
+        """撤回否定：这条记忆重新作为依据。找不到返回 False。"""
+        return self._set_status(memory_id, ACTIVE, "restored")
 
     def list_all(self) -> list[Memory]:
         return self._load()
+
+
+def _new_id(existing: set[str]) -> str:
+    base = f"m{int(time.time() * 1000)}"
+    candidate, n = base, 1
+    while candidate in existing:  # 同一毫秒内连续添加时避免重复 id
+        candidate = f"{base}-{n}"
+        n += 1
+    return candidate
 
 
 def _tokenize(text: str) -> list[str]:
@@ -130,8 +241,131 @@ def format_memory_block(memories: list[Memory]) -> str:
         return ""
     lines = ["[相关长期记忆]"]
     for m in memories:
-        tags = f" #{' #'.join(m.tags)}" if m.tags else ""
-        ts = time.strftime("%Y-%m-%d", time.localtime(m.created_at)) if m.created_at else "?"
-        lines.append(f"- ({ts}, {m.id}){tags} {m.content}")
+        lines.append(_memory_line(m))
     lines.append("（以上记忆来自历史记录，引用前如不确定可先向用户核实）")
     return "\n".join(lines)
+
+
+def _memory_line(m: Memory, reason: str = "") -> str:
+    tags = f" #{' #'.join(m.tags)}" if m.tags else ""
+    ts = time.strftime("%Y-%m-%d", time.localtime(m.created_at)) if m.created_at else "?"
+    kind = f"，{KINDS[m.kind]}" if m.kind in KINDS and m.kind != LESSON else ""
+    origin = "，远黛猜的" if m.source == "agent_inferred" and m.kind != LESSON else ""
+    why = f"（用户说：{reason}）" if reason else ""
+    return f"- [{m.id}] ({ts}{kind}{origin}){tags} {m.content}{why}"
+
+
+PROMPT_BUDGET = 3000        # 系统提示里给记忆的字数上限（大约 80 条普通记忆）
+DENIED_LIMIT = 8            # 最多列出几条“你否定过的”
+
+
+def keyword_scores(memories: list[Memory], query: str) -> dict[str, int]:
+    """关键词相关程度：这句话的词（中文二元组、英文整词）在记忆里出现几次。只返回大于 0 的。"""
+    words = _tokenize(query)
+    out = {}
+    for m in memories:
+        text = (m.content + " " + " ".join(m.tags)).lower()
+        rel = sum(text.count(w) for w in words)
+        if rel:
+            out[m.id] = rel
+    return out
+
+
+def rank_memories(memories: list[Memory], query: str, meaning=None) -> tuple[list[tuple[Memory, float]], str]:
+    """按和这句话的相关程度排序：[(记忆, 分数)]，以及用的方法（"meaning+keyword" / "keyword"）。
+
+    有向量服务（meaning.MeaningIndex）时，关键词排名和意思排名用 RRF 融合；没有或出错时只按关键词。
+    分数相同的：喜好习惯和关于你的事优先，再越新越优先。"""
+    kw = keyword_scores(memories, query)
+    sims = None
+    if meaning is not None and memories and (query or "").strip():
+        sims = meaning.similarities(query, [(m.id, m.content) for m in memories])
+    if sims:
+        kw_rank = sorted(kw, key=lambda k: kw[k], reverse=True)
+        sem_rank = sorted(sims, key=lambda k: sims[k], reverse=True)
+        from .meaning import rrf
+        scores = rrf(kw_rank, sem_rank)
+        method = "meaning+keyword"
+    else:
+        scores = {k: float(v) for k, v in kw.items()}
+        method = "keyword"
+
+    def key(m: Memory) -> tuple:
+        return (scores.get(m.id, 0.0), 1 if m.kind in ("preference", "fact") else 0, m.created_at)
+
+    ordered = sorted(memories, key=key, reverse=True)
+    return [(m, scores.get(m.id, 0.0)) for m in ordered], method
+
+
+def select_for_prompt(memories: list[Memory], query: str, budget: int = PROMPT_BUDGET,
+                      meaning=None) -> tuple[list[Memory], list[Memory]]:
+    """挑出放进系统提示的记忆：(有效的, 你否定过的)。
+
+    记忆不多时全部放进去（不会因为没对上就“想不起来”，也不用调用向量服务）；超过字数上限时，
+    按“和这句话的相关程度（关键词 + 意思）→ 喜好习惯和关于你的事 → 越新越优先”挑选。
+    否定过的只列最近几条，用来提醒“别再这样认为/别再这样猜”。"""
+    active = [m for m in memories if m.status == ACTIVE]
+    denied = [m for m in memories if m.status == NEGATED][-DENIED_LIMIT:]
+    if sum(len(m.content) + 30 for m in active) <= budget:
+        return sorted(active, key=lambda m: m.created_at), denied
+    ranked, _ = rank_memories(active, query, meaning)
+    chosen, used = [], 0
+    for m, _score in ranked:
+        cost = len(m.content) + 30
+        if used + cost > budget:
+            continue
+        chosen.append(m)
+        used += cost
+    chosen.sort(key=lambda m: m.created_at)
+    return chosen, denied
+
+
+def negation_reason(m: Memory) -> str:
+    last = next((e for e in reversed(m.events) if e.get("action") == "negated"), None)
+    return (last or {}).get("reason", "")
+
+
+LESSON_BUDGET = 1500        # 系统提示里给“学到的做事方法”的字数上限
+
+
+def select_lessons(memories: list[Memory], query: str, budget: int = LESSON_BUDGET, meaning=None) -> list[Memory]:
+    """有效的“学到的”：放得下全放；放不下按和这句话的相关程度挑（关键词 + 意思）。"""
+    lessons = [m for m in memories if m.kind == LESSON and m.status == ACTIVE]
+    if sum(len(m.content) + 30 for m in lessons) <= budget:
+        return sorted(lessons, key=lambda m: m.created_at)
+    ranked, _ = rank_memories(lessons, query, meaning)
+    chosen, used = [], 0
+    for m, _score in ranked:
+        cost = len(m.content) + 30
+        if used + cost <= budget:
+            chosen.append(m)
+            used += cost
+    return sorted(chosen, key=lambda m: m.created_at)
+
+
+def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_active: int,
+                         lessons: list[Memory] | None = None) -> str:
+    """系统提示里的“长期记忆”一节（以及“从用户的纠正里学到的”）。"""
+    lessons = lessons or []
+    if not chosen and not denied and not lessons:
+        return ""
+    out = []
+    if lessons:
+        out.append("## 你从用户的纠正里学到的（做事方法）")
+        out.append("以前你下的结论或做法被用户纠正后，你自己总结的。遇到类似的情况照这些做，不用提起是“学到的”；"
+                   "和用户现在说的矛盾时以现在为准。")
+        out += [_memory_line(m) for m in lessons]
+        if not chosen and not denied:
+            return "\n".join(out)
+        out.append("")
+    out.append("## 你记得的关于用户的事（长期记忆）")
+    if chosen:
+        more = (f"（共 {total_active} 条，这里是和当前话题最相关的 {len(chosen)} 条；"
+                "需要其他的用 search_memory 找）") if total_active > len(chosen) else ""
+        out.append("下面是以前记下的，跨对话有效。自然地用上，不用每次都说“根据记忆”。"
+                   "标了“远黛猜的”只当参考，不要当成用户说过的话；和用户现在说的矛盾时以现在为准。" + more)
+        out += [_memory_line(m) for m in chosen]
+    if denied:
+        out.append("用户否定过下面这些（原文保留，但不再成立）：不要再据此回答，也不要换个说法再猜一遍。")
+        out += [_memory_line(m, negation_reason(m)) for m in denied]
+    return "\n".join(out)

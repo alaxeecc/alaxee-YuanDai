@@ -4,29 +4,52 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import yaml
 
+from .meaning import resolve as meaning_resolve
+from .providers import clean_customs
+from .routing import resolve as routing_resolve
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.yaml"
+DEFAULT_ENV_PATH = PROJECT_ROOT / ".env"
+# 网页界面里保存的设置写在这里（data/ 已被 git 忽略），覆盖 config.yaml 中的同名项
+DEFAULT_LOCAL_PATH = PROJECT_ROOT / "data" / "settings.local.yaml"
 
 
 @dataclass
 class Settings:
     base_url: str = "https://api.deepseek.com/v1"
-    model: str = "deepseek-chat"
+    model: str = "deepseek-flash"
     api_key: str = ""
+    api_key_env: str = "YUANDAI_API_KEY"
+    provider: str = ""                    # 网页界面选的服务商预设 id（仅用于显示）
     timeout: int = 120
+    temperature: float = 0.7
     working_dir: Path = field(default_factory=Path.cwd)
     max_steps: int = 25
     tool_output_limit: int = 20000
     tool_timeout: int = 120
-    allow_shell: bool = True
+    task_time_limit: int = 1800           # 一个任务（每次“继续”重新算）最多做多久（秒）；到时停下并说明做到了哪一步；0 = 不限
+    allow_shell: bool = False             # 执行系统命令：默认关闭，需要在 config.yaml 明确开启
+    allow_read_outside_root: bool = False # 读取/列出/搜索工作目录以外的文件：默认关闭
     allow_write_outside_root: bool = False
     search_provider: str = "duckduckgo"
     tavily_api_key: str = ""
     data_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "data")
+    # 完成检查：auto = 用过工具的任务做完后，由“检查员”再核对一遍（多一次模型调用）；
+    # off = 只做不花钱的客观核对（文件是否真的写好等）。
+    verify: str = "auto"
+    repair_rounds: int = 1                # 检查发现问题后，让远黛自己修正的次数
+    # 任务计划与自我提醒（planning.py）。没有放进设置页：只在评估时关掉，和 P2 之前的做法对比
+    planning: bool = True
+    # 按意思找记忆的向量服务（meaning.resolve 的结果：provider/base_url/model/api_key/enabled/problem）；空 = 不用
+    meaning: dict = field(default_factory=dict)
+    # 按任务选模型（routing.resolve 的结果）：复杂任务、后台的事各用哪个模型，检查员用哪个；空 = 全用日常模型
+    routes: dict = field(default_factory=dict)
+    memory_auto: bool = True              # 对话停下来以后，自动从聊天里整理出要记住的事（多一次模型调用）
 
     @property
     def memory_file(self) -> Path:
@@ -37,12 +60,91 @@ class Settings:
         return self.data_dir / "memory" / "chat_history.jsonl"
 
 
-def load_settings(path: Path | None = None) -> Settings:
-    path = path or DEFAULT_CONFIG_PATH
-    raw: dict[str, Any] = {}
-    if path.exists():
-        with open(path, "r", encoding="utf-8") as f:
-            raw = yaml.safe_load(f) or {}
+def read_env_file(path: Path) -> dict[str, str]:
+    """读取简单的 .env 文件（KEY=VALUE，# 开头为注释，值两端的引号会去掉）。
+
+    只用于本机放 API Key 等设置；.env 已被 .gitignore 忽略，不会提交。
+    """
+    values: dict[str, str] = {}
+    if not path.exists():
+        return values
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):]
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if key:
+            values[key] = value
+    return values
+
+
+def write_env_value(path: Path, key: str, value: str) -> None:
+    """在 .env 里设置一项：已有就替换那一行，没有就追加；其他行原样保留。"""
+    lines = path.read_text(encoding="utf-8-sig").splitlines() if path.exists() else []
+    new_line = f"{key}={value}"
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("export "):
+            stripped = stripped[len("export "):]
+        if not stripped.startswith("#") and stripped.partition("=")[0].strip() == key:
+            lines[i] = new_line
+            break
+    else:
+        lines.append(new_line)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _read_yaml(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    with open(path, "r", encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    return data if isinstance(data, dict) else {}
+
+
+def _deep_merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def read_local_settings(path: Path | None = None) -> dict[str, Any]:
+    return _read_yaml(path or DEFAULT_LOCAL_PATH)
+
+
+def write_local_settings(data: dict[str, Any], path: Path | None = None) -> None:
+    path = path or DEFAULT_LOCAL_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("# 由远黛网页界面保存，覆盖 config.yaml 中的同名设置。可以删除此文件恢复默认。\n")
+        yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
+
+
+def load_settings(
+    path: Path | None = None,
+    env_path: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+    local_path: Path | None = None,
+) -> Settings:
+    """读取设置。优先级：网页里保存的设置 > config.yaml > 代码默认值。
+
+    API Key：真实环境变量 > .env 文件。
+    """
+    raw = _deep_merge(_read_yaml(path or DEFAULT_CONFIG_PATH), read_local_settings(local_path))
+
+    # 真实环境变量优先，其次才是 .env 文件
+    env: dict[str, str] = read_env_file(env_path or DEFAULT_ENV_PATH)
+    env.update(os.environ if environ is None else environ)
 
     m = raw.get("model", {}) or {}
     b = raw.get("budget", {}) or {}
@@ -51,21 +153,36 @@ def load_settings(path: Path | None = None) -> Settings:
 
     key_env = m.get("api_key_env", "YUANDAI_API_KEY")
     working_dir = raw.get("working_dir", ".")
-    wd = Path(working_dir)
+    wd = Path(working_dir).expanduser()
     if not wd.is_absolute():
         wd = PROJECT_ROOT / wd
 
+    data_dir = Path(str(raw.get("data_dir", "data"))).expanduser()
+    if not data_dir.is_absolute():
+        data_dir = PROJECT_ROOT / data_dir
+
     return Settings(
+        data_dir=data_dir,
         base_url=m.get("base_url", "https://api.deepseek.com/v1").rstrip("/"),
-        model=m.get("model", "deepseek-chat"),
-        api_key=os.environ.get(key_env, ""),
+        model=m.get("model", "deepseek-flash"),
+        api_key=env.get(key_env, ""),
+        api_key_env=key_env,
+        provider=str(raw.get("provider", "") or ""),
         timeout=int(m.get("timeout", 120)),
+        temperature=float(m.get("temperature", 0.7)),
         working_dir=wd,
         max_steps=int(b.get("max_steps", 25)),
         tool_output_limit=int(b.get("tool_output_limit", 20000)),
         tool_timeout=int(b.get("tool_timeout", 120)),
-        allow_shell=bool(p.get("allow_shell", True)),
+        task_time_limit=max(0, int(b.get("task_time_limit", 1800))),
+        allow_shell=bool(p.get("allow_shell", False)),
+        allow_read_outside_root=bool(p.get("allow_read_outside_root", False)),
         allow_write_outside_root=bool(p.get("allow_write_outside_root", False)),
         search_provider=s.get("provider", "duckduckgo"),
-        tavily_api_key=os.environ.get(s.get("tavily_api_key_env", "TAVILY_API_KEY"), ""),
+        tavily_api_key=env.get(s.get("tavily_api_key_env", "TAVILY_API_KEY"), ""),
+        verify="off" if str(raw.get("verify", "auto")).lower() in ("off", "false", "0", "no") else "auto",
+        repair_rounds=max(0, min(3, int(b.get("repair_rounds", 1)))),
+        memory_auto=str((raw.get("memory") or {}).get("auto", True)).lower() not in ("off", "false", "0", "no"),
+        meaning=meaning_resolve(raw.get("meaning"), env),
+        routes=routing_resolve(raw, env, clean_customs(raw.get("custom_providers"))),
     )

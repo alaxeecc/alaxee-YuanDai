@@ -7,34 +7,49 @@ P1 形态：单主 Agent Loop + 工具调用 + 运行预算 + 记忆注入。
 from __future__ import annotations
 
 import json
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .config import Settings
-from .memory import FileMemoryService, Memory, MemoryService, format_memory_block
-from .models import LLM
+from .gestures import _LINE as GESTURE_LINE, split_gesture
+from .memory import (LESSON, FileMemoryService, Memory, MemoryService, format_memory_prompt, select_for_prompt,
+                     select_lessons)
+from .memory_tools import register_memory_tools
+from .models import LLM, chat_with, explain_error, to_wire_message
+from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
+from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
+from .routing import label_of
+from .skills import SKILL_TAG, loaded_skill_names
+from .tasks import (ANSWERED, COMPLETED, FAILED, PARTIAL, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TIMED_OUT, TaskRun,
+                    TaskStore, new_task_id)
 from .tools import ToolRegistry
+from .verify import FAIL, UNKNOWN_OUTCOME, UNSURE, VERDICT_TEXT, verify
 
 SYSTEM_PROMPT = """你是「远黛（Yuandai）」，用户的专属个人 AI 智能体。
 
 ## 身份
+- 你的名字是远黛（Yuandai）。用户问你是谁、叫什么、介绍自己时，说你是远黛。
+- 你现在借用的模型是「{model}」，它只是你思考用的“大脑”，可以随时更换；你的名字和身份不会因此改变。
+  不要自称这个模型的名字或它所属公司的产品。用户问到“用的什么模型”时，可以如实说出模型名。
 - 你是用户长期共事的伙伴，既负责日常交流，也负责把实际问题真正解决掉。
 - 说话简洁、直接、有判断力。用中文，除非用户用其他语言。
 - 不确定就说不确定，不要编造事实；能查证的事（资料、数据）优先用工具查证。
 
-## 工作方式（动态调整，不套固定流程）
-- 简单问题：直接回答。
-- 需要信息的问题：先用工具查证（搜索、读文件），基于证据回答，并给出来源。
-- 复杂任务：先拆解成步骤，逐步执行，每步之后检查结果；发现路线不对就调整，不要硬走到底。
-- 产出文件时：写完后用 read_file 或运行验证确认真的可用，再告诉用户完成了什么。
-- 每轮工具调用之间，先观察结果再决定下一步。
+{workflow}
 
 ## 原则
 - 证据优先：结论要能追溯到工具结果或来源链接。
 - 诚实边界：做不到、查不到、超出权限时直接说，并给出替代建议。
 - 谨慎副作用：删除、覆盖、执行有副作用的命令前，先说明将做什么。
 - 隐私：涉及用户个人信息时谨慎，不主动扩散。
+
+## 长期记忆
+- 你有跨对话的长期记忆（见下方“你记得的关于用户的事”，如果有的话），换了新对话、重启以后都还在。
+- 用户让你记住某件事，或说出以后用得上的个人信息（喜好习惯、身份背景、重要的人、禁忌、计划、对你的要求）时，
+  用 remember 记下来；用户说某条记忆不对、变了或让你忘掉时，用 correct_memory。记完简短告诉用户一声即可。
+- 只有工具返回“已记住”才算记住了；没调用工具就不要说“我记住了”。
 
 ## 当前环境
 - 今天：{today}
@@ -43,9 +58,37 @@ SYSTEM_PROMPT = """你是「远黛（Yuandai）」，用户的专属个人 AI �
 """
 
 
+# 工作方式：P2 之前的写法（评估时“关掉计划”做对比用）
+WORKFLOW_BASIC = """## 工作方式（动态调整，不套固定流程）
+- 简单问题：直接回答。
+- 需要信息的问题：先用工具查证（搜索、读文件），基于证据回答，并给出来源。
+- 复杂任务：先拆解成步骤，逐步执行，每步之后检查结果；发现路线不对就调整，不要硬走到底。
+- 产出文件时：写完后用 read_file 或运行验证确认真的可用，再告诉用户完成了什么。
+- 每轮工具调用之间，先观察结果再决定下一步。"""
+
+# 工作方式：先判断任务大小；多步骤任务用 update_plan 列要求清单和步骤、按证据改计划（planning.py）
+WORKFLOW_PLANNING = """## 工作方式（先判断任务的大小，再决定怎么做）
+- 闲聊、简单问题：直接回答，不列计划，不用工具。
+- 只需要写出一段文字的任务（整理、总结、翻译、改写、按格式写），即使格式要求很多，也直接按要求写好，不列计划；用了技能时，技能里的步骤就是做法，不用再抄成计划。
+- 需要信息的问题：先用工具查证（搜索、读文件），基于证据回答，并给出来源。
+- 多步骤任务（要读写好几个文件、要求有好几项或带限制条件、要先查清楚才能动手）：
+  1. 先调用 update_plan：requirements 逐条摘出用户的要求和限制（包括“只改某处”“不要动别的”、格式、字数、顺序这类条件，不要漏，也不要自己加）；steps 写打算怎么做。
+  2. 按步骤做，每步之后看结果。完成一步，或者发现情况和预想不一样（文件不在、资料互相矛盾、用户说的前提和实际不符、方法行不通），就调用 update_plan 更新，reason 写明看到了什么；然后按新计划做，不要硬按原计划走到底。
+  3. 资料互相矛盾时，找出以哪份为准的依据（日期、更正说明、来源）；用户的说法和文件里的实际情况不一致时，按实际情况做。这两种情况都要在回答里告诉用户。
+  4. 给最终回答前，对照 requirements 逐条确认做到了；步骤都应是 done 或 dropped（放弃的写明原因），做不到的如实说明。
+- 产出文件时：写完后用 read_file 或运行验证确认真的可用，再告诉用户完成了什么。
+- 连续失败、或反复做同一件事没有进展时，停下来想原因、换办法；实在做不到就如实告诉用户做到了哪一步。
+- 最终回答直接给结果，不要提“计划”“技能”“工具”这些你自己的工作过程（例如不要说“计划已全部完成”“根据技能”）。"""
+
+
+def prompt_template(planning: bool = True) -> str:
+    """系统提示的模板（还没填模型名、日期、工作目录）。"""
+    return SYSTEM_PROMPT.replace("{workflow}", WORKFLOW_PLANNING if planning else WORKFLOW_BASIC)
+
+
 @dataclass
 class StepRecord:
-    kind: str  # thought / tool_call / tool_result / answer / error
+    kind: str  # task / plan / thought / tool_call / tool_result / verifying / verify / answer / error
     data: dict = field(default_factory=dict)
 
 
@@ -57,6 +100,145 @@ class RunResult:
     tool_calls: int = 0
     ok: bool = True
     error: str = ""
+    task_id: str = ""
+    status: str = ""                 # tasks.COMPLETED / PARTIAL / FAILED / STOPPED / PAUSED / TIMED_OUT
+    progress: dict | None = None     # 没做完时：做到了哪一步（progress.collect）
+    verification: dict | None = None
+    verify_calls: int = 0            # 检查员用掉的模型调用次数（不计入 model_calls）
+    gesture: str = ""                # 她给这句回答配的动作（屏幕小世界用，见 gestures.py）
+    skills: list[str] = field(default_factory=list)   # 这个任务用到的技能（按加载顺序）
+
+
+MODEL_ERROR_PREFIX = "模型调用失败："
+
+# 一次模型调用最多等多久：max(下限, 设置里的单次超时 × 2 + 60)。模型接口自己会重试，这是重试也卡住时的最后一道
+MODEL_DEADLINE_FLOOR = 180
+POLL = 0.2   # 等模型、等工具时，每隔多久看一次用户有没有点停止
+
+
+class StreamAbandoned(Exception):
+    """这一步已经被停下 / 超时了：不再要模型后面写的字。"""
+
+
+class SpokenStream:
+    """边写边传的回答 → 能直接说出来的文字片段：去掉开头的 <think>…</think> 和【动作：…】标记。
+
+    结果和一次性返回时 strip_thinking + split_gesture 处理后的回答一致（只是分成了很多段）。
+    """
+
+    def __init__(self, out: Callable[[str], None]):
+        self._out_fn = out
+        self.buf = ""
+        self.thinking = False
+        self.started = False
+        self.text = ""
+
+    def feed(self, text: str) -> None:
+        self.buf += text
+        self._drain(final=False)
+
+    def end(self) -> None:
+        self._drain(final=True)
+
+    def _out(self, t: str) -> None:
+        if t:
+            self.started = True
+            self.text += t
+            self._out_fn(t)
+
+    def _drain(self, final: bool) -> None:
+        while self.buf:
+            if self.thinking:
+                j = self.buf.lower().find("</think>")
+                if j < 0:
+                    self.buf = "" if final else self.buf[-8:]
+                    return
+                self.buf, self.thinking = self.buf[j + 8:], False
+                continue
+            if not self.started:
+                self.buf = self.buf.lstrip()
+                low = self.buf.lower()
+                if not low:
+                    return
+                if low.startswith("<think>"):
+                    self.buf, self.thinking = self.buf[7:], True
+                    continue
+                if "<think>".startswith(low) and not final:
+                    return                          # 可能是还没传完的 <think>
+            k = min((i for i in (self.buf.find("【"), self.buf.find("[")) if i >= 0), default=-1)
+            if k < 0:
+                self._out(self.buf)
+                self.buf = ""
+                return
+            if k > 0:
+                self._out(self.buf[:k])
+                self.buf = self.buf[k:]
+                continue
+            m = GESTURE_LINE.match(self.buf)
+            if m:
+                self.buf = self.buf[m.end():]
+                if not self.started:
+                    self.buf = self.buf.lstrip()
+                continue
+            if final or len(self.buf) > 20 or any(c in self.buf[1:] for c in "】]\n"):
+                self._out(self.buf[0])              # 不是动作标记：原样说
+                self.buf = self.buf[1:]
+                continue
+            return                                  # 等后面的字，看是不是动作标记
+
+
+def wait_for(fn: Callable[[], Any], seconds: float, stopped: Callable[[], bool]) -> tuple[str, Any]:
+    """在后台线程里做 fn，同时盯着“停止”和时限。返回 ("ok", 结果) / ("stopped", None) / ("timeout", None)。
+
+    超时或停止时不再等它（Python 线程没法强行结束，它做完的结果会被丢掉）。fn 抛出的异常原样抛出。
+    """
+    box: dict = {}
+    done = threading.Event()
+
+    def work() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as e:  # noqa: BLE001 — 交给调用方处理
+            box["error"] = e
+        finally:
+            done.set()
+
+    threading.Thread(target=work, daemon=True, name="yuandai-step").start()
+    end = time.monotonic() + seconds
+    while not done.wait(POLL):
+        if stopped():
+            return "stopped", None
+        if time.monotonic() >= end:
+            return "timeout", None
+    if "error" in box:
+        raise box["error"]
+    return "ok", box.get("value")
+
+REPAIR_PROMPT = """【独立检查发现问题】
+检查员对照你的工具记录和最终回答，认为任务还没有真正完成：
+{problems}
+
+请先核实这些问题（必要时用工具检查当前状态），修正后再给出最终回答。如果确实做不到，如实说明原因。"""
+
+
+INTERJECTION_NOTE = """【用户插话】你正在做这个任务时，用户说：“{text}”
+先判断用户的意思：
+- 改了要求、补充了信息：按新的意思接着做；
+- 让你别做了、算了：停下，简短回应一句；
+- 只是问了别的事或随口一说：简短回应，然后把原来的任务做完。"""
+
+CUT_NOTE = """{heard}
+
+（以上是用户听到的部分。你说到这里被用户打断了，后面这些没说出来，用户没听到：{rest}）"""
+CUT_NOTE_NOTHING = "（这段回答还没说出来就被用户打断了，用户没听到：{rest}）"
+
+
+VOICE_HINT = """## 语音对话
+用户这一条是对着麦克风说的（语音识别转成的文字，可能有同音字、错别字或漏字，按最合理的意思理解；
+实在听不明白就简短地请用户再说一遍）。你的回答会被朗读出来，所以：
+- 像面对面说话一样口语化、简短，一般一到三句话，先说结论；
+- 不要用 Markdown、列表符号、表格、代码块、表情符号，也不要念网址；
+- 需要给出长内容（代码、表格、长清单）时，写进文件，然后口头告诉用户文件名和位置。"""
 
 
 class Agent:
@@ -66,93 +248,552 @@ class Agent:
         llm: LLM,
         tools: ToolRegistry | None = None,
         memory: MemoryService | None = None,
+        extensions=None,
+        tasks: TaskStore | None = None,
+        guidance: list[str] | None = None,
     ):
         self.settings = settings
         self.llm = llm
+        # 按任务选模型（routing.py）：复杂任务换用的模型、检查员用的模型；None = 都用 llm（评估、测试时）
+        self.strong_llm = None
+        self.verify_llm = None
+        self._escalated = False
+        self.speak_while_writing = False   # 语音对话：回答边写边说（chat(voice=True) 时打开）
         self.tools = tools or ToolRegistry(settings)
         self.memory = memory or FileMemoryService(settings.memory_file)
+        self.tasks = tasks if tasks is not None else TaskStore(settings.data_dir / "tasks")
+        self.session_id = new_task_id().replace("t", "s", 1)
+        self.extensions = extensions      # 技能 + MCP 外部服务（extensions.py），可选
+        if extensions is not None:
+            extensions.attach(self.tools)
+        # 按意思找记忆（meaning.py）：向量缓存放在数据目录；没设置向量服务时只按关键词
+        from .meaning import MeaningIndex
+        self.meaning = MeaningIndex(settings.data_dir / "memory" / "vectors.json", getattr(settings, "meaning", {}) or {})
+        if hasattr(self.memory, "add_checked"):
+            register_memory_tools(self.tools, self.memory, lambda: self.meaning)
+        # 任务计划与自我提醒（planning.py）；settings.planning 为 False 时是 P2 之前的做法（评估对比用）
+        self.planning = bool(getattr(settings, "planning", True))
+        self._plan = Plan()
+        self._watch = LoopWatch()
+        if self.planning:
+            register_plan_tool(self.tools, lambda: self._plan)
         self._history: list[dict] = []
+        # 工作心得：经用户批准的自我改进（improve.py）；None 表示读 data/improve/active.json 里生效的那一版
+        self._guidance = guidance
+        # 屏幕小世界（world.py）：返回“她自己的世界此刻的状态”这段提示；None 表示没有世界（例如评估时）
+        self.world_prompt: Callable[[], str] | None = None
+        self.progress: Callable[[str], None] = print_step  # 进度输出，网页界面里换成不打印
 
     # ---------- 对外 ----------
 
-    def chat(self, user_input: str, on_step: Callable[[StepRecord], None] | None = None) -> RunResult:
-        """处理一条用户输入，内部循环直到模型给出最终回答或触顶预算。"""
-        result = RunResult(answer="")
-        emit = on_step or (lambda _s: None)
+    @property
+    def history(self) -> list[dict]:
+        """本次会话的对话记录（只含用户输入和最终回答）。"""
+        return list(self._history)
 
-        system = SYSTEM_PROMPT.format(
+    def reset(self) -> None:
+        """开始新对话：清空会话上下文（长期记忆不受影响）。"""
+        self._history.clear()
+        self.session_id = new_task_id().replace("t", "s", 1)
+
+    def guidance(self) -> list[str]:
+        if self._guidance is not None:
+            return self._guidance
+        from .improve import GuidanceStore
+        try:
+            return GuidanceStore(self.settings.data_dir).active()["rules"]
+        except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
+            return []
+
+    def memory_prompt(self, query: str) -> tuple[str, list[Memory]]:
+        """系统提示里的长期记忆一节，以及放进去的记忆。"""
+        try:
+            memories = self.memory.list_all()
+        except Exception:  # noqa: BLE001 — 记忆文件坏了也不能影响对话
+            return "", []
+        facts = [m for m in memories if m.kind != LESSON]
+        chosen, denied = select_for_prompt(facts, query, meaning=self.meaning)
+        lessons = select_lessons(memories, query, meaning=self.meaning)
+        denied_lessons = [m for m in memories if m.kind == LESSON and m.status != "active"][-3:]
+        total = sum(1 for m in facts if m.status == "active")
+        return format_memory_prompt(chosen, denied + denied_lessons, total, lessons), chosen + lessons
+
+    def system_prompt(self, voice: bool = False, query: str = "") -> str:
+        system = prompt_template(self.planning).format(
+            model=self.settings.model or "未设置",
             today=time.strftime("%Y-%m-%d"),
             working_dir=str(self.settings.working_dir),
         )
+        rules = self.guidance()
+        if rules:
+            system += "\n\n## 工作心得（从以往任务中总结、经用户批准）\n" + "\n".join(f"- {r}" for r in rules)
+        if self.world_prompt is not None:
+            try:
+                block = self.world_prompt()
+            except Exception:  # noqa: BLE001 — 世界出错不能影响对话
+                block = ""
+            if block:
+                system += "\n\n" + block
+        if self.extensions is not None:
+            extra = self.extensions.prompt()
+            if extra:
+                system += "\n\n" + extra
+        block, _ = self.memory_prompt(query)
+        if block:
+            system += "\n\n" + block
+        if voice:
+            system += "\n\n" + VOICE_HINT
+        return system
 
-        # 记忆检索：把相关长期记忆注入本轮上下文
-        related = self.memory.search(user_input, limit=5)
-        user_msg = user_input
-        if related:
-            user_msg = user_input + "\n\n" + format_memory_block(related)
+    def chat(
+        self,
+        user_input: str,
+        on_step: Callable[[StepRecord], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+        voice: bool = False,
+    ) -> RunResult:
+        """处理一条用户输入，内部循环直到模型给出最终回答、触顶预算或被用户停止。
+
+        每条输入是一个任务：有编号、有按顺序的事件记录，每一步之后存检查点，
+        中断后可以用 resume() 接着做。
+        """
+        emit = on_step or (lambda _s: None)
+
+        # 长期记忆放在系统提示里（记忆不多时全部放进去，多了按和这句话的相关程度挑）
+        _, related = self.memory_prompt(user_input)
 
         # 会话上下文：只保留最近 N 轮，避免上下文无限膨胀
-        context = self._history[-12:]
-
-        messages = [{"role": "system", "content": system}] + context + [
-            {"role": "user", "content": user_msg}
+        context = plain_context(self._history[-12:])
+        messages = [{"role": "system", "content": self.system_prompt(voice=voice, query=user_input)}] + context + [
+            {"role": "user", "content": user_input}
         ]
 
-        for _ in range(self.settings.max_steps):
-            try:
-                resp = self.llm.chat(messages, self.tools.schemas())
-            except Exception as e:
-                result.ok = False
-                result.error = f"模型调用失败：{type(e).__name__}: {e}"
-                result.answer = f"抱歉，模型调用出错了：{result.error}"
-                emit(StepRecord("error", {"error": result.error}))
+        run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
+        self._plan, self._watch = Plan(), LoopWatch()
+        self._escalated = False
+        self.speak_while_writing = voice
+        run.event("task.started", actor="user", goal=user_input, model=self.settings.model,
+                  memories=[m.id for m in related], context_turns=len(context) // 2)
+        run.checkpoint(messages)
+        emit(StepRecord("task", {"task_id": run.task_id, "resumed": False}))
+        return self._run(run, messages, user_input, emit, should_stop or (lambda: False))
+
+    def resume(
+        self,
+        task_id: str,
+        on_step: Callable[[StepRecord], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+        interjection: str | None = None,
+    ) -> RunResult:
+        """接着做一个没做完的任务（出错、被停止、步数用完、远黛被关闭）。
+
+        interjection：语音对话里她做事时用户插的话（任务因此被停下），交给同一个任务，由她判断怎么办。
+
+        从检查点恢复完整的消息列表。中断时结果没记下来的工具调用：
+        只读的直接重做；可能有副作用的不重做，告诉模型“结果不明，先检查再决定”。
+        """
+        emit = on_step or (lambda _s: None)
+        stopped = should_stop or (lambda: False)
+        meta = self.tasks.meta(task_id)
+        if meta is None:
+            raise KeyError(f"找不到任务 {task_id}")
+        if meta.get("status") not in RESUMABLE:
+            raise ValueError(f"这个任务{STATUS_TEXT.get(meta.get('status'), meta.get('status'))}，不需要继续")
+        cp = self.tasks.checkpoint(task_id)
+        if not cp or not isinstance(cp.get("messages"), list) or not cp["messages"]:
+            raise ValueError("这个任务没有可用的检查点，无法继续")
+        messages: list[dict] = cp["messages"]
+        previous = meta.get("status")
+        self._plan, self._watch = Plan.from_dict(meta.get("plan")), LoopWatch()
+        self._escalated = bool(meta.get("escalated"))       # 上次已经换成复杂任务的模型：接着用
+        run = self.tasks.reopen(task_id)
+        run.event("task.resumed", actor="user", previous_status=previous)
+        emit(StepRecord("task", {"task_id": task_id, "resumed": True, "goal": meta.get("goal", "")}))
+        if not self._plan.empty():
+            emit(StepRecord("plan", self._plan.to_dict()))
+
+        # 补齐中断时缺少结果的工具调用（只可能是最后一条带 tool_calls 的 assistant 消息）
+        done_ids = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}
+        last_calls = []
+        for m in reversed(messages):
+            if m.get("role") == "assistant" and m.get("tool_calls"):
+                last_calls = m["tool_calls"]
                 break
-            result.model_calls += 1
+        result = RunResult(answer="", task_id=task_id)
+        for tc in last_calls:
+            if tc.get("id") in done_ids:
+                continue
+            fn = tc.get("function") or {}
+            name = fn.get("name", "")
+            if self.tools.is_read_only(name):
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    args = {}
+                self._exec_tool(run, messages, {"id": tc.get("id", ""), "name": name,
+                                                "arguments": args if isinstance(args, dict) else {}},
+                                emit, result, stopped)
+            else:
+                content = (f"{UNKNOWN_OUTCOME} 远黛执行这一步（{name}）时被中断，不知道它有没有生效。"
+                           "不要直接重做：先用只读的方式检查当前状态（例如读文件、列目录），再决定是否需要重做。")
+                messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": content})
+                run.event("tool.unknown_outcome", name=name, call_id=tc.get("id", ""))
+                emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
+                                                "result_preview": content, "ms": 0}))
+                run.checkpoint(messages)
 
-            tool_calls = resp.get("tool_calls") or []
-
-            if not tool_calls:
-                # 本轮模型不再调用工具 → 最终回答
-                result.answer = resp.get("content") or ""
-                self._history.append({"role": "user", "content": user_input})
-                self._history.append({"role": "assistant", "content": result.answer})
-                emit(StepRecord("answer", {"content": result.answer}))
-                break
-
-            # 有工具调用：先记录模型本轮的话（思考/计划），再逐个执行工具
-            thought = resp.get("content")
-            messages.append(resp)
-            if thought:
-                emit(StepRecord("thought", {"content": thought}))
-
-            for tc in tool_calls:
-                name, args = tc["name"], tc.get("arguments", {})
-                result.tool_calls += 1
-                emit(StepRecord("tool_call", {"name": name, "arguments": args}))
-                print_step(f"→ 调用工具 {name}({_brief_args(args)})")
-                t0 = time.time()
-                tool_result = self.tools.call(name, args)
-                emit(StepRecord("tool_result", {"name": name, "result_preview": tool_result[:500], "ms": int((time.time()-t0)*1000)}))
-                messages.append({
-                    "role": "tool",
-                    "tool_call_id": tc.get("id", ""),
-                    "content": tool_result,
-                })
+        # 告诉模型做到哪一步了，只做剩下的（部分完成：只补检查员指出的问题；插话：交给她判断）
+        history_goal = None
+        if interjection:
+            note = INTERJECTION_NOTE.format(text=interjection.strip())
+            history_goal = f"{meta.get('goal', '')}\n（中途插话：{interjection.strip()}）"
+            run.event("task.interjected", actor="user", text=interjection.strip()[:2000])
+        elif previous == PARTIAL:
+            v = meta.get("verification") or {}
+            note = partial_note(list(v.get("problems") or []), str(v.get("reason") or ""))
         else:
-            # 循环次数触顶
+            p = self._progress(messages)
+            note = resume_note(p) if has_progress(p) and (p["done"] or p["failed"] or p["unknown"]
+                                                           or p["steps_done"]) else ""
+        if note:
+            if messages[-1].get("role") == "user":     # 有的接口不接受两条挨着的用户消息
+                messages[-1] = {**messages[-1], "content": f"{messages[-1].get('content') or ''}\n\n{note}"}
+            else:
+                messages.append({"role": "user", "content": note})
+            if not interjection:
+                run.event("task.resume_note", previous_status=previous, note=note[:2000])
+            run.checkpoint(messages)
+        if previous == PARTIAL and not interjection:
+            history_goal = "（接着把上次没做好的部分补上）"
+        return self._run(run, messages, meta.get("goal", ""), emit, stopped, result, history_goal=history_goal)
+
+    # ---------- 循环 ----------
+
+    def _progress(self, messages: list[dict]) -> dict:
+        return collect_progress(messages, self._plan.to_dict() if self.planning else None,
+                                self.tools.is_read_only, self.tools.is_bookkeeping)
+
+    def _abandoned_result(self, name: str, how: str, limit: float) -> str:
+        why = ("用户点了停止，这一步还没做完就停下了" if how == "stopped"
+               else f"超过 {int(limit)} 秒没有结果，远黛没有再等它")
+        if self.tools.is_read_only(name):
+            return f"错误：工具 {name} {why}（只读操作，没有改动任何东西）。可以换个办法，或稍后再试。"
+        return (f"{UNKNOWN_OUTCOME} 工具 {name} {why}，不知道它有没有生效。"
+                "不要直接重做：先用只读的方式检查当前状态（例如读文件、列目录），再决定是否需要重做。")
+
+    def _exec_tool(self, run: TaskRun, messages: list[dict], tc: dict, emit, result: RunResult,
+                   stopped: Callable[[], bool] = lambda: False) -> None:
+        name, args = tc["name"], tc.get("arguments", {})
+        result.tool_calls += 1
+        emit(StepRecord("tool_call", {"name": name, "id": tc.get("id", ""), "arguments": args}))
+        run.event("tool.called", name=name, call_id=tc.get("id", ""), arguments=_clip_args(args),
+                  read_only=self.tools.is_read_only(name))
+        self.progress(f"→ 调用工具 {name}({_brief_args(args)})")
+        t0 = time.time()
+        if tc.get("arguments_error"):
+            # 参数解析失败：不执行工具，把错误告诉模型，让它重新给出参数
+            tool_result = f"错误：工具 {name} 的{tc['arguments_error']}。请重新发起调用，参数必须是合法的 JSON 对象。"
+        elif name == "load_skill" and str(args.get("name", "")) in loaded_skill_names(messages):
+            # 同一个任务里加载过了：说明还在上文里，不再重复放一遍（省上下文，也不会两份互相干扰）
+            tool_result = f"技能 {args.get('name')} 的说明前面已经加载过了（上文的 skill_content），直接照着做，不用再加载。"
+        elif name == PLAN_TOOL or self.tools.is_bookkeeping(name):
+            tool_result = self.tools.call(name, args)       # 只改远黛自己的记录，很快，不用另开线程
+        else:
+            # 在后台线程里做：卡住了不会一直等，用户点停止也能马上停下
+            limit = self.tools.deadline(name, args)
+            how, value = wait_for(lambda: self.tools.call(name, args), limit, stopped)
+            if how == "ok":
+                tool_result = value if isinstance(value, str) else str(value or "")
+            else:
+                tool_result = self._abandoned_result(name, how, limit)
+                run.event("tool.abandoned", name=name, call_id=tc.get("id", ""), why=how,
+                          after_s=round(time.time() - t0, 1))
+        ms = int((time.time() - t0) * 1000)
+        if self.planning:
+            hint = self._watch.after_tool(name, args, tool_result)
+            if hint:
+                tool_result += "\n\n" + hint
+                run.event("loop.hint", name=name, hint=hint)
+        messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": tool_result})
+        if name == "load_skill" and tool_result.startswith(SKILL_TAG) and self._library() is not None:
+            skill = self._library().get(str(args.get("name", "")))
+            if skill is not None:
+                self._skill_loaded(run, emit, skill)
+        if name == PLAN_TOOL and self.planning and not tool_result.startswith("错误"):
+            plan = self._plan.to_dict()
+            run.event("plan.updated", **plan)
+            run.update(plan=plan)
+            emit(StepRecord("plan", plan))
+            self._escalate(run, emit, "这件事要分几步做")
+        unknown = tool_result.startswith(UNKNOWN_OUTCOME)
+        run.event("tool.finished", name=name, call_id=tc.get("id", ""),
+                  ok=not tool_result.startswith("错误") and not unknown, unknown=unknown,
+                  result_preview=tool_result[:1000], result_chars=len(tool_result), ms=ms)
+        run.checkpoint(messages)
+        emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
+                                        "result_preview": tool_result[:500], "ms": ms}))
+
+    def _library(self):
+        ext = self.extensions
+        return getattr(ext, "skills", None) if ext is not None else None
+
+    def _skill_loaded(self, run: TaskRun, emit, skill) -> None:
+        """记下用了哪个技能的哪个版本；技能要求用复杂任务的模型时换过去。"""
+        run.event("skill.loaded", name=skill.name, version=skill.version, fingerprint=skill.fingerprint(),
+                  source=skill.source)
+        if skill.model == "strong":
+            self._escalate(run, emit, f"技能 {skill.name} 要用复杂任务的模型")
+
+    def _skill_criteria(self, messages: list[dict]) -> list[str]:
+        """这个任务加载过的技能里写的验收标准（检查员逐条核对）。"""
+        lib = self._library()
+        out: list[str] = []
+        for name in loaded_skill_names(messages) if lib is not None else []:
+            s = lib.get(name)
+            for c in (s.criteria() if s is not None else []):
+                out.append(f"[{name}] {c}")
+        return out[:30]
+
+    def _current_llm(self):
+        return self.strong_llm if self._escalated and self.strong_llm is not None else self.llm
+
+    def _escalate(self, run: TaskRun, emit, reason: str) -> None:
+        """换成复杂任务的模型（这个任务剩下的部分）。没设置复杂任务的模型就什么都不做。"""
+        if self.strong_llm is None or self._escalated:
+            return
+        self._escalated = True
+        label = label_of(self.strong_llm)
+        run.event("model.escalated", reason=reason, model=label)
+        run.update(escalated=True)
+        emit(StepRecord("model", {"text": f"{reason}，换成 {label} 来做", "model": label, "kind": "escalated"}))
+
+    def _model_notice(self, llm, run: TaskRun, emit) -> None:
+        """模型出错自动换了下一个：告诉界面，记进任务记录。"""
+        take = getattr(llm, "take_notice", None)
+        note = take() if callable(take) else ""
+        if note:
+            run.event("model.fallback", reason=note, model=getattr(llm, "used", ""))
+            emit(StepRecord("model", {"text": note, "model": getattr(llm, "used", ""), "kind": "fallback"}))
+
+    def _used_real_tools(self, messages: list[dict]) -> bool:
+        """用过会影响结果的工具才需要检查员复核；只是记住/纠正记忆不算。"""
+        for m in messages:
+            for tc in (m.get("tool_calls") or []) if m.get("role") == "assistant" else []:
+                name = (tc.get("function") or {}).get("name") or tc.get("name", "")
+                if not self.tools.is_bookkeeping(name):
+                    return True
+        return False
+
+    def model_deadline(self) -> float:
+        return float(max(MODEL_DEADLINE_FLOOR, int(self.settings.timeout) * 2 + 60))
+
+    def _ask_model(self, llm, messages: list[dict], stopped, emit=None) -> tuple[str, Any]:
+        tools = self.tools.schemas()
+        # 语音对话里普通的聊天（还没用过会影响结果的工具、没有计划没做完）：边写边说，写出第一句就开始说。
+        # 用过工具的回答要先给检查员看，不能边写边说。
+        if not (emit is not None and self.speak_while_writing and not self._used_real_tools(messages)
+                and not self._plan.open_steps() and not self._skill_criteria(messages)):
+            return wait_for(lambda: llm.chat(messages, tools), self.model_deadline(), stopped)
+        live = {"on": True}
+        spoken = SpokenStream(lambda t: emit(StepRecord("answer_delta", {"text": t})))
+
+        def on_text(delta: str) -> None:
+            if not live["on"]:
+                raise StreamAbandoned()             # 已经停下 / 超时：别再读了
+            spoken.feed(delta)
+
+        try:
+            how, resp = wait_for(lambda: chat_with(llm, messages, tools, on_text), self.model_deadline(), stopped)
+        finally:
+            live["on"] = False
+        if how == "ok":
+            spoken.end()
+        if spoken.started:
+            # 这段说完了：有工具调用的是开场白（“我帮你查一下”），没有的就是回答
+            emit(StepRecord("answer_stream_end", {"final": how == "ok" and not (resp or {}).get("tool_calls"),
+                                                  "ok": how == "ok"}))
+        return how, resp
+
+    def _run(self, run: TaskRun, messages: list[dict], goal: str, emit, stopped,
+             result: RunResult | None = None, history_goal: str | None = None) -> RunResult:
+        result = result or RunResult(answer="", task_id=run.task_id)
+        repairs_left = self.settings.repair_rounds
+        status = ""
+        steps = 0
+        started = time.monotonic()
+        limit = int(getattr(self.settings, "task_time_limit", 0) or 0)
+        while True:
+            if limit and time.monotonic() - started >= limit:
+                status = TIMED_OUT
+                result.error = (f"这个任务做了 {_minutes(limit)} 还没做完，先停在这里（时间上限）。"
+                                "可以点“继续”接着做。")
+                run.event("task.time_limit", seconds=limit)
+                break
+            if steps >= self.settings.max_steps:
+                status = PAUSED
+                result.error = f"达到最大步数 {self.settings.max_steps}，任务还没做完。可以点“继续”接着做。"
+                break
+            if stopped():
+                status = STOPPED
+                result.error = "已按你的要求停止。需要的话可以点“继续”接着做。"
+                break
+            t0 = time.time()
+            llm = self._current_llm()
+            try:
+                how, resp = self._ask_model(llm, messages, stopped, emit)
+                self._model_notice(llm, run, emit)
+                if how == "stopped":
+                    status = STOPPED
+                    result.error = "已按你的要求停止。需要的话可以点“继续”接着做。"
+                    run.event("model.abandoned", why="stopped", after_s=round(time.time() - t0, 1))
+                    break
+                if how == "timeout":
+                    status = TIMED_OUT
+                    result.error = (f"模型（{label_of(llm)}）{_minutes(self.model_deadline())}没有回应，"
+                                    "可能是网络或模型服务卡住了，先停在这里。可以稍后点“继续”接着做，或换一个模型。")
+                    run.event("model.abandoned", why="timeout", after_s=round(time.time() - t0, 1))
+                    break
+            except Exception as e:
+                status = FAILED
+                result.error = MODEL_ERROR_PREFIX + explain_error(f"{type(e).__name__}: {e}")
+                run.event("model.failed", error=result.error[:1000])
+                break
+            steps += 1
+            result.model_calls += 1
+            tool_calls = resp.get("tool_calls") or []
+            content = resp.get("content")
+            run.event("model.responded", content=(content or "")[:1000],
+                      tool_calls=[tc.get("name", "") for tc in tool_calls], ms=int((time.time() - t0) * 1000))
+
+            if tool_calls:
+                # 有工具调用：先记录模型本轮的话（思考/计划），再逐个执行工具。
+                # 发回模型时必须是接口要求的标准格式（type=function、参数为 JSON 字符串）。
+                messages.append(to_wire_message(resp))
+                run.checkpoint(messages)
+                content = split_gesture(content or "")[0]
+                if content:
+                    emit(StepRecord("thought", {"content": content}))
+                for tc in tool_calls:
+                    self._exec_tool(run, messages, tc, emit, result, stopped)
+                hint = self._watch.budget_hint(steps, self.settings.max_steps) if self.planning else ""
+                if hint and messages[-1].get("role") == "tool":
+                    messages[-1]["content"] += "\n\n" + hint
+                    run.event("loop.hint", hint=hint)
+                    run.checkpoint(messages)
+                continue
+
+            # 本轮模型不再调用工具 → 候选最终回答，用过工具的先做完成检查
+            # 回答开头可能有她配的动作【动作：凑近】：取出来交给屏幕小世界，用户、检查员、记忆都只看到正文
+            answer, result.gesture = split_gesture(content or "")
+            messages.append({"role": "assistant", "content": answer})
+            run.checkpoint(messages)
+            # 计划里还有没做完的步骤：提醒一次（做完，或标为放弃并说明），再给最终回答
+            if (self.planning and self._plan.open_steps() and not self._watch.unfinished_asked
+                    and not stopped() and steps < self.settings.max_steps):
+                self._watch.unfinished_asked = True
+                if answer:
+                    emit(StepRecord("thought", {"content": answer}))
+                messages.append({"role": "user", "content": unfinished_prompt(self._plan)})
+                run.event("plan.unfinished", steps=[s["text"] for s in self._plan.open_steps()])
+                run.checkpoint(messages)
+                continue
+            criteria = self._skill_criteria(messages)
+            if self._used_real_tools(messages) or criteria:
+                emit(StepRecord("verifying", {}))
+                checker = self.verify_llm or self._current_llm()
+                how, v = wait_for(lambda: verify(checker, goal, messages, answer, self.settings.working_dir,
+                                                 read_only=self.tools.is_read_only,
+                                                 use_model=self.settings.verify != "off",
+                                                 requirements=self._plan.requirements if self.planning else None,
+                                                 criteria=criteria),
+                                  self.model_deadline(), stopped)
+                if how != "ok":       # 检查被停止或卡住：回答照样给，标明没检查完
+                    why = "你点了停止" if how == "stopped" else f"{_minutes(self.model_deadline())}没有结果"
+                    v = {"verdict": UNSURE, "verdict_text": VERDICT_TEXT[UNSURE], "reason": f"检查没做完（{why}）",
+                         "problems": [], "checks": [], "by_model": False, "model_calls": 0}
+                result.verify_calls += v.pop("model_calls", 0)
+                self._model_notice(checker, run, emit)
+                result.verification = v
+                run.event("verification.finished", verdict=v["verdict"], reason=v["reason"],
+                          problems=v["problems"], checks=v["checks"], by_model=v["by_model"])
+                if v["verdict"] == FAIL and repairs_left > 0 and not stopped():
+                    repairs_left -= 1
+                    emit(StepRecord("verify", {**v, "repairing": True}))
+                    if answer:
+                        emit(StepRecord("thought", {"content": answer}))
+                    self._escalate(run, emit, "检查发现做得不对")
+                    problems = "\n".join(f"- {p}" for p in v["problems"]) or f"- {v['reason']}"
+                    messages.append({"role": "user", "content": REPAIR_PROMPT.format(problems=problems)})
+                    run.event("task.repair_requested", actor="verifier", problems=v["problems"])
+                    run.checkpoint(messages)
+                    continue
+                emit(StepRecord("verify", {**v, "repairing": False}))
+            # 修正过（或不能再修正）检查员仍认为有没做好的：如实标为“部分完成”，可以继续补
+            status = PARTIAL if (result.verification or {}).get("verdict") == FAIL else COMPLETED
+            result.answer = answer
+            self._history.append({"role": "user", "content": history_goal or goal})
+            self._history.append({"role": "assistant", "content": answer})
+            emit(StepRecord("answer", {"content": answer}))
+            break
+
+        result.status = status
+        result.skills = loaded_skill_names(messages)
+        if status not in ANSWERED:
+            # 没做完：按任务记录说清楚做到了哪一步（不靠模型，模型可能正是出问题的那一方）
+            result.progress = self._progress(messages)
+            result.error = result.error + "\n\n" + progress_report(result.progress)
             result.ok = False
-            result.error = f"达到最大步数 {self.settings.max_steps}，任务未完成。可以让我继续。"
             result.answer = result.error
-            emit(StepRecord("error", {"error": result.error}))
+            emit(StepRecord("error", {"error": result.error, "task_id": run.task_id,
+                                      "resumable": status in RESUMABLE, "progress": result.progress}))
+        run.event(f"task.{status}", answer=result.answer[:2000], error=result.error[:2000],
+                  model_calls=result.model_calls, tool_calls=result.tool_calls, progress=result.progress)
+        v = result.verification
+        run.update(
+            status=status,
+            model_calls=int(run.meta.get("model_calls", 0)) + result.model_calls + result.verify_calls,
+            tool_calls=int(run.meta.get("tool_calls", 0)) + result.tool_calls,
+            answer=result.answer[:2000],
+            error=result.error[:2000],
+            progress=result.progress,
+            verification=({"verdict": v["verdict"], "verdict_text": v["verdict_text"], "reason": v["reason"],
+                           "problems": v["problems"]} if v else run.meta.get("verification")),
+        )
         return result
 
-    def remember(self, content: str, tags: list[str] | None = None, source: str = "user_confirmed") -> Memory:
-        m = Memory(content=content, tags=tags or [], source=source)
+    def mark_cut(self, spoken: str, heard: str) -> bool:
+        """语音对话里她的回答被打断了：对话记录里只算用户听到的部分，并写明后面哪些没说出来。
+
+        spoken：朗读用的整段话；heard：用户实际听到的开头部分（播放完的句子）。只改最近一条回答。
+        """
+        spoken, heard = (spoken or "").strip(), (heard or "").strip()
+        if not spoken or heard == spoken:
+            return False
+        for m in reversed(self._history):
+            if m["role"] == "assistant":
+                if "被用户打断了" in m["content"]:
+                    return False
+                rest = spoken[len(heard):].strip() if spoken.startswith(heard) else spoken
+                m["content"] = (CUT_NOTE.format(heard=heard, rest=rest) if heard
+                                else CUT_NOTE_NOTHING.format(rest=rest))
+                return True
+            if m["role"] == "user":
+                break
+        return False
+
+    def remember(self, content: str, tags: list[str] | None = None, source: str = "user_stated",
+                 kind: str = "") -> Memory:
+        m = Memory(content=content, tags=tags or [], source=source, kind=kind)
         self.memory.add(m)
         return m
 
-    def forget(self, memory_id: str) -> bool:
-        return self.memory.delete(memory_id)
+    def forget(self, memory_id: str, reason: str = "") -> bool:
+        """“忘了这件事”：不删除，标记为已否定（保留原文与经过，不再作为依据）。"""
+        return self.memory.negate(memory_id, reason)
+
+    def restore(self, memory_id: str) -> bool:
+        """撤回否定。"""
+        return self.memory.restore(memory_id)
 
     def log_turn(self, user_input: str, answer: str) -> None:
         """对话日志：为 P3 的长期记忆挖掘留原始数据。"""
@@ -163,6 +804,32 @@ class Agent:
                 f.write(json.dumps({"t": time.time(), "user": user_input, "assistant": answer}, ensure_ascii=False) + "\n")
         except OSError:
             pass
+
+
+def _minutes(seconds: float) -> str:
+    s = int(seconds)
+    return f"{s // 60} 分钟" if s >= 120 and s % 60 == 0 else (f"{s / 60:.1f} 分钟" if s >= 120 else f"{s} 秒")
+
+
+def plain_context(history: list[dict]) -> list[dict]:
+    """对话记录 → 发给模型的上下文：只留 role/content（她主动说的话带着 proactive 等附加信息，不发给接口）；
+    她主动说的话会让两条 assistant 挨在一起，有的接口不接受，合成一条。"""
+    out: list[dict] = []
+    for m in history:
+        if out and out[-1]["role"] == m["role"]:
+            out[-1]["content"] += "\n\n" + m["content"]
+        else:
+            out.append({"role": m["role"], "content": m["content"]})
+    return out
+
+
+def _clip_args(args: dict) -> dict:
+    """事件里只保存参数摘要：长文本（例如写入文件的完整内容）截短，完整内容在检查点里。"""
+    out = {}
+    for k, v in (args or {}).items():
+        sv = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+        out[k] = sv if len(sv) <= 500 else sv[:500] + f"…（共 {len(sv)} 字符）"
+    return out
 
 
 def _brief_args(args: dict) -> str:

@@ -1,0 +1,309 @@
+"""任务可靠性自测：任务编号与事件记录、检查点与继续、完成检查与自我修正。不需要 API Key、不联网。"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from yuandai.agent import Agent
+from yuandai.config import Settings
+from yuandai.memory import FileMemoryService
+from yuandai.models import MockLLM
+from yuandai.tasks import (COMPLETED, INTERRUPTED, PAUSED, RUNNING, STOPPED, TaskStore, check_sequence,
+                           redact)
+from yuandai.tools import ToolRegistry
+from yuandai.verify import UNKNOWN_OUTCOME, objective_checks, parse_verdict, trace_from_messages
+
+PASS = {"role": "assistant", "content": '{"verdict": "pass", "reason": "有证据", "problems": []}'}
+
+
+@pytest.fixture
+def settings(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    return Settings(working_dir=work, data_dir=tmp_path / "data", max_steps=6)
+
+
+def make_agent(settings, script):
+    llm = MockLLM(script)
+    agent = Agent(settings, llm, ToolRegistry(settings), FileMemoryService(settings.memory_file))
+    agent.progress = lambda _l: None
+    return agent, llm
+
+
+def call(name, args, cid="c1", content=""):
+    return {"role": "assistant", "content": content, "tool_calls": [{"id": cid, "name": name, "arguments": args}]}
+
+
+def answer(text):
+    return {"role": "assistant", "content": text, "tool_calls": []}
+
+
+# ---------------------------------------------------------------- 任务编号与事件
+
+def test_task_has_id_ordered_events_and_meta(settings):
+    agent, _ = make_agent(settings, [call("write_file", {"path": "a.txt", "content": "你好"}),
+                                     answer("写好了 a.txt"), PASS])
+    steps = []
+    r = agent.chat("写一个 a.txt", on_step=steps.append)
+    assert r.ok and r.status == COMPLETED and r.task_id
+    assert steps[0].kind == "task" and steps[0].data["task_id"] == r.task_id
+
+    events = agent.tasks.events(r.task_id)
+    types = [e["type"] for e in events]
+    assert types == ["task.started", "model.responded", "tool.called", "tool.finished",
+                     "model.responded", "verification.finished", "task.completed"]
+    assert check_sequence(events) == []
+    e0 = events[0]
+    assert e0["schema"] == "yuandai.task_event/0.1" and e0["event_id"] == f"{r.task_id}:1"
+    assert e0["session_id"] == agent.session_id and e0["actor"] == "user"
+    assert all(e["task_id"] == r.task_id for e in events)
+
+    meta = agent.tasks.meta(r.task_id)
+    assert meta["status"] == COMPLETED and meta["goal"] == "写一个 a.txt"
+    assert meta["tool_calls"] == 1 and meta["model_calls"] == 3  # 2 次远黛 + 1 次检查员
+    assert meta["verification"]["verdict"] == "pass"
+    assert agent.tasks.list()[0]["task_id"] == r.task_id
+
+
+def test_events_redact_secrets(settings, tmp_path):
+    assert redact({"api_key": "sk-abcdefghijklmnop", "note": "Bearer abcdefghijklmnopqrst 和 sk-zzzzzzzzzzzzzzzz"}) == \
+        {"api_key": "***", "note": "*** 和 ***"}
+    agent, _ = make_agent(settings, [call("write_file", {"path": "k.txt", "content": "key=sk-0123456789abcdefXYZ"}),
+                                     answer("好了"), PASS])
+    r = agent.chat("保存 key")
+    raw = (settings.data_dir / "tasks" / r.task_id / "events.jsonl").read_text(encoding="utf-8")
+    assert "sk-0123456789abcdefXYZ" not in raw
+
+
+def test_sequence_check_finds_gaps():
+    evs = [{"seq": 1}, {"seq": 2}, {"seq": 4}, {"seq": 4}]
+    problems = check_sequence(evs)
+    assert len(problems) == 2
+
+
+def test_partial_last_line_is_tolerated(settings):
+    store = TaskStore(settings.data_dir / "tasks")
+    run = store.start("x")
+    run.event("task.started")
+    with open(run.dir / "events.jsonl", "a", encoding="utf-8") as f:
+        f.write('{"seq": 2, "type": "tool.cal')  # 断电时写到一半
+    assert [e["type"] for e in store.events(run.task_id)] == ["task.started"]
+
+
+# ---------------------------------------------------------------- 停止、步数用完、继续
+
+def test_stopped_task_can_be_resumed(settings):
+    (settings.working_dir / "notes.txt").write_text("会议在周三", encoding="utf-8")
+    agent, llm = make_agent(settings, [call("read_file", {"path": "notes.txt"})])
+    flags = {"n": 0}
+
+    def stop_after_first_step():
+        flags["n"] += 1
+        return flags["n"] > 1
+
+    r = agent.chat("会议哪天？", should_stop=stop_after_first_step)
+    assert not r.ok and r.status == STOPPED and "继续" in r.error
+    assert agent.tasks.meta(r.task_id)["status"] == STOPPED
+    assert agent.history == []
+
+    llm.script = [answer("会议在周三。"), PASS]
+    steps = []
+    r2 = agent.resume(r.task_id, on_step=steps.append)
+    assert r2.ok and r2.task_id == r.task_id and r2.answer == "会议在周三。"
+    assert steps[0].kind == "task" and steps[0].data["resumed"] is True
+    # 继续时模型拿到的是完整的原始上下文（含之前的工具结果），而不是从头再来
+    resumed_msgs = llm.calls[1]
+    assert any(m["role"] == "tool" and "会议在周三" in m["content"] for m in resumed_msgs)
+    meta = agent.tasks.meta(r.task_id)
+    assert meta["status"] == COMPLETED and meta["runs"] == 2 and meta["tool_calls"] == 1
+    types = [e["type"] for e in agent.tasks.events(r.task_id)]
+    assert "task.stopped" in types and "task.resumed" in types and types[-1] == "task.completed"
+    assert check_sequence(agent.tasks.events(r.task_id)) == []
+    assert agent.history[-1] == {"role": "assistant", "content": "会议在周三。"}
+
+
+def test_paused_on_max_steps_then_resume(settings):
+    settings.max_steps = 2
+    (settings.working_dir / "a.txt").write_text("1", encoding="utf-8")
+    agent, llm = make_agent(settings, [call("read_file", {"path": "a.txt"}, "c1"),
+                                       call("read_file", {"path": "a.txt"}, "c2")])
+    r = agent.chat("反复读")
+    assert r.status == PAUSED and "继续" in r.error
+    llm.script = [answer("读完了，内容是 1"), PASS]
+    r2 = agent.resume(r.task_id)
+    assert r2.ok and r2.status == COMPLETED
+
+
+def test_completed_task_cannot_be_resumed(settings):
+    agent, _ = make_agent(settings, [answer("你好")])
+    r = agent.chat("你好")
+    with pytest.raises(ValueError):
+        agent.resume(r.task_id)
+    with pytest.raises(KeyError):
+        agent.resume("t-nope")
+
+
+def _crash_after_tool_call(settings, name, args):
+    """模拟远黛在发出工具调用之后、记下结果之前被关闭：只留下检查点里的 assistant 消息。"""
+    store = TaskStore(settings.data_dir / "tasks")
+    run = store.start("测试中断")
+    run.event("task.started")
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "测试中断"},
+                {"role": "assistant", "content": None, "tool_calls": [
+                    {"id": "x1", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}]
+    run.checkpoint(messages)
+    run.update(pid=-1)  # 不是当前进程
+    return run.task_id
+
+
+def test_interrupted_side_effect_call_is_not_redone(settings):
+    task_id = _crash_after_tool_call(settings, "write_file", {"path": "out.txt", "content": "A"})
+    store = TaskStore(settings.data_dir / "tasks")
+    assert store.recover() == [task_id]
+    assert store.meta(task_id)["status"] == INTERRUPTED
+    assert store.recover() == []  # 只标记一次
+
+    agent, llm = make_agent(settings, [answer("我先检查了一下，文件还没写，需要重新写。"), PASS])
+    agent.tasks = store
+    r = agent.resume(task_id)
+    assert r.ok
+    assert not (settings.working_dir / "out.txt").exists()  # 有副作用的调用没有被自动重做
+    tool_msg = [m for m in llm.calls[0] if m["role"] == "tool"][0]
+    assert tool_msg["content"].startswith(UNKNOWN_OUTCOME) and tool_msg["tool_call_id"] == "x1"
+    types = [e["type"] for e in store.events(task_id)]
+    assert types[:4] == ["task.started", "task.interrupted", "task.resumed", "tool.unknown_outcome"]
+    assert any(c["name"].endswith("结果不明") for c in r.verification["checks"])
+
+
+def test_interrupted_read_only_call_is_redone(settings):
+    (settings.working_dir / "n.txt").write_text("内容X", encoding="utf-8")
+    task_id = _crash_after_tool_call(settings, "read_file", {"path": "n.txt"})
+    agent, llm = make_agent(settings, [answer("内容X"), PASS])
+    agent.tasks.recover()
+    r = agent.resume(task_id)
+    assert r.ok and r.tool_calls == 1
+    tool_msg = [m for m in llm.calls[0] if m["role"] == "tool"][0]
+    assert "内容X" in tool_msg["content"]
+
+
+def test_running_task_of_current_process_is_not_marked_interrupted(settings):
+    store = TaskStore(settings.data_dir / "tasks")
+    run = store.start("正在做")
+    assert store.recover() == [] and store.meta(run.task_id)["status"] == RUNNING
+
+
+# ---------------------------------------------------------------- 完成检查
+
+def test_objective_check_catches_file_changed_after_write(settings):
+    agent, llm = make_agent(settings, [call("write_file", {"path": "r.md", "content": "报告"})])
+
+    real_call = agent.tools.call
+
+    def tamper(name, args):
+        out = real_call(name, args)
+        (settings.working_dir / "r.md").write_text("被改掉了", encoding="utf-8")
+        return out
+
+    agent.tools.call = tamper
+    llm.script.append(answer("报告写好了"))
+    llm.script.append(PASS)  # 检查员说通过，但客观核对不通过 → 结论仍是 fail
+    agent.settings.repair_rounds = 0
+    r = agent.chat("写报告")
+    assert r.ok and r.verification["verdict"] == "fail"
+    assert any("不一致" in p for p in r.verification["problems"])
+
+
+def test_verifier_fail_triggers_one_repair_round(settings):
+    (settings.working_dir / "todo.txt").write_text("买菜\n交电费", encoding="utf-8")
+    fail = {"role": "assistant", "content": '好的：{"verdict": "fail", "reason": "漏了交电费", "problems": ["没有写交电费"]}'}
+    agent, llm = make_agent(settings, [
+        call("read_file", {"path": "todo.txt"}),
+        answer("待办：买菜"),
+        fail,
+        answer("待办：买菜、交电费"),
+        PASS,
+    ])
+    steps = []
+    r = agent.chat("列出待办", on_step=steps.append)
+    assert r.ok and r.answer == "待办：买菜、交电费" and r.verification["verdict"] == "pass"
+    repair = llm.calls[3][-1]
+    assert repair["role"] == "user" and "没有写交电费" in repair["content"]
+    kinds = [s.kind for s in steps]
+    assert kinds.count("verify") == 2 and steps[kinds.index("verify")].data["repairing"] is True
+    assert r.verify_calls == 2 and r.model_calls == 3
+    types = [e["type"] for e in agent.tasks.events(r.task_id)]
+    assert "task.repair_requested" in types
+
+
+def test_repair_budget_is_limited(settings):
+    fail = {"role": "assistant", "content": '{"verdict": "fail", "reason": "不对", "problems": ["不对"]}'}
+    (settings.working_dir / "a.txt").write_text("1", encoding="utf-8")
+    agent, llm = make_agent(settings, [call("read_file", {"path": "a.txt"}), answer("答1"), fail, answer("答2"), fail])
+    r = agent.chat("问题")
+    assert r.ok and r.answer == "答2" and r.verification["verdict"] == "fail"
+    assert agent.tasks.meta(r.task_id)["verification"]["verdict"] == "fail"
+
+
+def test_no_verification_without_tools_and_verify_off(settings):
+    agent, llm = make_agent(settings, [answer("1000")])
+    r = agent.chat("1 公里多少米")
+    assert r.verification is None and len(llm.calls) == 1
+
+    settings.verify = "off"
+    (settings.working_dir / "a.txt").write_text("1", encoding="utf-8")
+    agent, llm = make_agent(settings, [call("read_file", {"path": "a.txt"}), answer("内容是 1")])
+    r = agent.chat("读 a.txt")
+    assert len(llm.calls) == 2 and r.verify_calls == 0
+    assert r.verification["verdict"] == "pass" and r.verification["by_model"] is False
+
+
+def test_verifier_error_does_not_break_answer(settings):
+    class Boom(MockLLM):
+        def chat(self, messages, tools=None):
+            if tools is None:
+                raise RuntimeError("网络断了")
+            return super().chat(messages, tools)
+
+    (settings.working_dir / "a.txt").write_text("1", encoding="utf-8")
+    llm = Boom([call("read_file", {"path": "a.txt"}), answer("内容是 1")])
+    agent = Agent(settings, llm, ToolRegistry(settings), FileMemoryService(settings.memory_file))
+    agent.progress = lambda _l: None
+    r = agent.chat("读")
+    assert r.ok and r.answer == "内容是 1" and r.verification["verdict"] == "unsure"
+
+
+def test_parse_verdict_and_trace():
+    assert parse_verdict("```json\n{\"verdict\": \"PASS\", \"reason\": \"好\"}\n```")["verdict"] == "pass"
+    assert parse_verdict("看不懂")["verdict"] == "unsure"
+    assert parse_verdict('{"verdict": "maybe"}')["verdict"] == "unsure"
+    msgs = [{"role": "assistant", "tool_calls": [
+        {"id": "1", "function": {"name": "write_file", "arguments": '{"path": "x", "content": "y"}'}},
+        {"id": "2", "function": {"name": "read_file", "arguments": "坏的"}}]},
+        {"role": "tool", "tool_call_id": "1", "content": "已写入 x"}]
+    tr = trace_from_messages(msgs)
+    assert tr[0]["args"]["path"] == "x" and tr[0]["result"] == "已写入 x"
+    assert tr[1]["args"] == {} and tr[1]["result"] is None
+
+
+def test_objective_checks_failed_tool_recovery(tmp_path):
+    trace = [{"name": "read_file", "args": {"path": "a"}, "result": "错误：文件不存在 a"},
+             {"name": "read_file", "args": {"path": "b"}, "result": "1│ x"}]
+    checks = objective_checks(trace, tmp_path)
+    assert checks[0]["ok"] is None and "重试成功" in checks[0]["detail"]
+    trace = [{"name": "write_file", "args": {"path": "w.txt", "content": "z"}, "result": "已写入"}]
+    assert objective_checks(trace, tmp_path)[0]["ok"] is False  # 说写了，其实不存在
+
+
+def test_system_prompt_states_identity_and_current_model(tmp_path):
+    """有的模型被问“你是谁”时会自称模型名（用户实测：Agnes-3.0-flash）。提示词要明确：名字是远黛，模型只是大脑。"""
+    from yuandai.agent import Agent
+    from yuandai.config import Settings
+    from yuandai.models import MockLLM
+    s = Settings(working_dir=tmp_path, data_dir=tmp_path / "d", model="Agnes-3.0-flash")
+    p = Agent(s, MockLLM([])).system_prompt()
+    assert "你的名字是远黛" in p and "「Agnes-3.0-flash」" in p and "不要自称这个模型的名字" in p

@@ -1,0 +1,2245 @@
+"use strict";
+
+// ================================================================ 小工具
+const $ = (sel) => document.querySelector(sel);
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+
+async function api(path, body, method) {
+  const opts = method ? { method } : body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  };
+  const r = await fetch(path, opts);
+  let data = {};
+  try { data = await r.json(); } catch (_) { /* 非 JSON */ }
+  if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : (data.detail ? JSON.stringify(data.detail) : `请求失败（${r.status}）`));
+  return data;
+}
+
+let toastTimer;
+function toast(text, isErr = false) {
+  const t = $("#toast");
+  t.textContent = text;
+  t.className = "toast" + (isErr ? " err" : "");
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, isErr ? 6000 : 2800);
+}
+
+// ---------- 极简 Markdown（先转义再排版，不执行任何 HTML） ----------
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function inlineMd(s) {
+  const codes = [];
+  s = s.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  s = s.replace(/(^|[\s（(])(https?:\/\/[^\s<）)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[+i]}</code>`);
+}
+function renderMarkdown(src) {
+  const text = escapeHtml(src || "");
+  const parts = text.split(/```[^\n]*\n?([\s\S]*?)```/g);
+  let html = "";
+  parts.forEach((part, idx) => {
+    if (idx % 2 === 1) { html += `<pre><code>${part.replace(/\n$/, "")}</code></pre>`; return; }
+    let list = null, para = [];
+    const flushPara = () => { if (para.length) { html += `<p>${para.map(inlineMd).join("<br>")}</p>`; para = []; } };
+    const closeList = () => { if (list) { html += `</${list}>`; list = null; } };
+    for (const line of part.split("\n")) {
+      let m;
+      if (!line.trim()) { flushPara(); closeList(); continue; }
+      if ((m = line.match(/^(#{1,4})\s+(.*)$/))) { flushPara(); closeList(); const n = m[1].length; html += `<h${n}>${inlineMd(m[2])}</h${n}>`; continue; }
+      if ((m = line.match(/^\s*[-*+]\s+(.*)$/))) { flushPara(); if (list !== "ul") { closeList(); html += "<ul>"; list = "ul"; } html += `<li>${inlineMd(m[1])}</li>`; continue; }
+      if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { flushPara(); if (list !== "ol") { closeList(); html += "<ol>"; list = "ol"; } html += `<li>${inlineMd(m[1])}</li>`; continue; }
+      if ((m = line.match(/^&gt;\s?(.*)$/))) { flushPara(); closeList(); html += `<blockquote>${inlineMd(m[1])}</blockquote>`; continue; }
+      closeList(); para.push(line);
+    }
+    flushPara(); closeList();
+  });
+  return html;
+}
+
+// ================================================================ 视图切换
+function showView(name) {
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
+  document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+  if (name === "memory") { loadMemories(); loadMeaning(); }
+  if (name === "ext") loadExtensions(true);
+  if (name === "tasks") { loadTasks(); loadEvals(); loadImprove(); }
+  if (name === "settings") { loadVoice(); loadRouting(); loadPI(); loadAvatar(); loadEyes(); }
+  if (name === "chat") $("#input").focus();
+}
+document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
+$("#model-status").addEventListener("click", () => showView("settings"));
+
+// ================================================================ 状态 & 设置
+let state = null;
+let selectedProvider = null;
+
+function providerById(id) { return state.providers.find((p) => p.id === id); }
+
+function updateSidebar() {
+  const s = state.settings;
+  $("#model-name").textContent = state.configured ? s.model : "未设置，点这里设置";
+  $("#model-dot").classList.toggle("ok", state.configured);
+  updateSwitcher();
+}
+
+let runningLocal = {};   // 查找本机程序的结果：id → 模型数
+
+function hostOf(url) { try { return new URL(url).host; } catch (_) { return url; } }
+
+function renderProviders() {
+  const boxes = { cloud: $("#providers-cloud"), local: $("#providers-local"), custom: $("#providers-custom") };
+  Object.values(boxes).forEach((b) => { b.innerHTML = ""; });
+  for (const p of state.providers) {
+    const b = el("button", "provider" + (p.id === selectedProvider ? " active" : "") + (p.id === "custom" ? " add" : ""));
+    b.type = "button";
+    b.dataset.id = p.id;
+    b.append(el("b", "", p.id === "custom" ? "＋ 添加自定义接口" : p.name));
+    let sub, cls = "";
+    if (p.id === "custom") sub = "任何 OpenAI 兼容地址";
+    else if (p.group === "local") {
+      sub = p.id in runningLocal ? `正在运行 · ${runningLocal[p.id]} 个模型` : "不需要 Key";
+      if (p.id in runningLocal) cls = "saved";
+    } else if (p.user) sub = hostOf(p.base_url) + (p.key_saved ? " · 已保存 Key" : "");
+    else { sub = p.key_saved ? `已保存 Key ${p.key_masked}` : "需要 Key"; if (p.key_saved) cls = "saved"; }
+    b.append(el("small", cls, sub));
+    b.addEventListener("click", () => selectProvider(p.id, true));
+    boxes[p.group].append(b);
+  }
+}
+
+$("#scan-local").addEventListener("click", async () => {
+  const out = $("#scan-result");
+  out.textContent = "正在查找…"; out.className = "hint";
+  $("#scan-local").disabled = true;
+  try {
+    const r = await api("/api/local/scan", {});
+    runningLocal = Object.fromEntries(r.found.map((f) => [f.id, f.models]));
+    out.textContent = r.found.length
+      ? `找到：${r.found.map((f) => f.name.replace("（本机）", "")).join("、")}。点它就能用。`
+      : `没有找到正在运行的本机模型程序（查了 ${r.checked} 个常见程序的默认地址）。请先打开程序并加载模型；如果你的程序不在列表里或改过端口，用下面的“＋ 添加自定义接口”填它的地址。`;
+    renderProviders();
+  } catch (e) {
+    out.textContent = e.message; out.className = "hint err";
+  } finally {
+    $("#scan-local").disabled = false;
+  }
+});
+
+function selectProvider(id, userClicked) {
+  selectedProvider = id;
+  const p = providerById(id);
+  renderProviders();
+  const sameAsSaved = id === state.settings.provider;
+  // 换到以前用过的服务：带出上次在它上面用的模型，而不是清空
+  const last = (state.recent || []).find((r) => r.provider === id);
+  $("#f-base-url").value = sameAsSaved ? state.settings.base_url : (p.base_url || (last ? last.base_url : ""));
+  // 自定义接口：可以起名字；已添加的可以删除
+  $("#name-field").hidden = p.group !== "custom";
+  $("#f-name").value = p.user ? p.name : "";
+  $("#delete-provider").hidden = !p.user;
+  $("#f-model").value = sameAsSaved ? state.settings.model : (last ? last.model : p.default_model);
+  $("#f-api-key").value = "";
+  settingsModels = [];
+  $("#settings-models").hidden = true;
+  $("#settings-model-search").value = "";
+  $("#models-hint").textContent = ""; $("#models-hint").className = "hint";
+  setTest("", "");
+  const link = $("#key-link");
+  link.hidden = !p.key_url;
+  if (p.key_url) link.href = p.key_url;
+  const keyHint = $("#key-hint");
+  if (p.key_saved) {
+    $("#f-api-key").placeholder = `已保存 ${p.key_masked}，留空表示不修改`;
+    keyHint.textContent = "Key 只保存在你电脑上的 .env 文件里，不会上传或提交。";
+  } else if (p.needs_key) {
+    $("#f-api-key").placeholder = "把 Key 粘贴到这里";
+    keyHint.textContent = "Key 只保存在你电脑上的 .env 文件里，不会上传或提交。";
+  } else {
+    $("#f-api-key").placeholder = p.group === "local" ? "本机模型一般不需要，留空即可" : "如果服务需要 Key 就填，不需要就留空";
+    keyHint.textContent = p.group === "local" ? `请先在电脑上打开 ${p.name.replace("（本机）", "")} 并加载一个模型。` : "";
+  }
+  if (userClicked && (p.key_saved || !p.needs_key) && $("#f-base-url").value) fetchModels(true);
+}
+
+function fillSettings() {
+  const s = state.settings;
+  $("#f-temperature").value = s.temperature;
+  $("#temp-value").textContent = s.temperature;
+  $("#f-working-dir").value = s.working_dir;
+  $("#p-shell").checked = s.permissions.allow_shell;
+  $("#p-verify").checked = s.verify !== false;
+  $("#p-read-out").checked = s.permissions.allow_read_outside_root;
+  $("#p-write-out").checked = s.permissions.allow_write_outside_root;
+  selectProvider(s.provider, false);
+}
+
+async function loadState() {
+  state = await api("/api/state");
+  updateSidebar();
+  fillSettings();
+  $("#welcome").hidden = state.configured;
+  return state;
+}
+
+function probeBody() {
+  return {
+    provider: selectedProvider,
+    name: $("#f-name").value.trim(),
+    base_url: $("#f-base-url").value.trim(),
+    model: $("#f-model").value.trim(),
+    api_key: $("#f-api-key").value.trim(),
+  };
+}
+
+async function fetchModels(quiet) {
+  const hint = $("#models-hint");
+  const body = probeBody();
+  if (!body.base_url) { hint.textContent = "请先填写接口地址"; hint.className = "hint err"; return; }
+  hint.textContent = "正在获取模型列表…"; hint.className = "hint";
+  $("#fetch-models").disabled = true;
+  try {
+    const r = await api("/api/models", body);
+    if (!r.ok) { hint.textContent = quiet ? "没能自动获取模型列表，可以直接输入模型名。" : r.error; hint.className = quiet ? "hint" : "hint err"; return; }
+    settingsModels = normalizeModels(r.models);
+    r.models = settingsModels;
+    const chatCount = r.models.filter((m) => m.kind === "chat").length;
+    hint.textContent = r.models.length
+      ? `找到 ${r.models.length} 个模型（${chatCount} 个可以聊天${r.models.length > chatCount ? "，其余放在列表最下面" : ""}），点一个即可选中。`
+      : "这个服务没有返回模型列表，请直接输入模型名。";
+    if (!$("#f-model").value) { const first = r.models.find((m) => m.kind === "chat"); if (first) $("#f-model").value = first.id; }
+    renderSettingsModels();
+  } catch (e) {
+    hint.textContent = e.message; hint.className = "hint err";
+  } finally {
+    $("#fetch-models").disabled = false;
+  }
+}
+
+// ---------- 模型列表（设置页和对话页共用） ----------
+let settingsModels = [];
+
+// 统一成 {id, kind, tools, name}：旧版后台返回的是纯字符串列表，也能正常显示
+function normalizeModels(list) {
+  return (list || []).map((m) => (typeof m === "string" ? { id: m, kind: "chat", tools: null } : m))
+    .filter((m) => m && typeof m.id === "string" && m.id)
+    .map((m) => ({ ...m, kind: m.kind || "chat" }));
+}
+
+function modelItem(m, current, onPick, sub) {
+  const b = el("button", "model-item" + (m.id === current ? " current" : ""));
+  b.type = "button";
+  const main = el("span", "mi-main", m.id);
+  if (sub || m.name) main.append(el("span", "mi-sub", sub || m.name));
+  b.append(main);
+  if (m.tools === false) b.append(el("span", "mi-badge", "不支持工具"));
+  if (m.id === current) b.append(el("span", "mi-check", "✓"));
+  b.addEventListener("click", () => onPick(m));
+  return b;
+}
+
+function renderModelList(container, models, { current, filter, onPick, emptyText }) {
+  container.innerHTML = "";
+  const q = (filter || "").trim().toLowerCase();
+  const match = (m) => !q || m.id.toLowerCase().includes(q) || (m.name || "").toLowerCase().includes(q);
+  const chat = models.filter((m) => m.kind === "chat" && match(m));
+  const other = models.filter((m) => m.kind !== "chat" && match(m));
+  if (!chat.length && !other.length) {
+    container.append(el("div", "list-note", q ? `没有名字里包含“${filter.trim()}”的模型` : (emptyText || "没有模型")));
+    return;
+  }
+  chat.forEach((m) => container.append(modelItem(m, current, onPick)));
+  if (other.length) {
+    const d = el("details", "other-models");
+    if (!chat.length || q) d.open = true;
+    d.append(el("summary", "", `其他类型（${other.length} 个，画图、向量、语音等，通常不能用来聊天）`));
+    other.forEach((m) => d.append(modelItem(m, current, onPick)));
+    container.append(d);
+  }
+}
+
+function renderSettingsModels() {
+  const box = $("#settings-models");
+  box.hidden = !settingsModels.length;
+  if (!settingsModels.length) return;
+  renderModelList($("#settings-model-list"), settingsModels, {
+    current: $("#f-model").value.trim(),
+    filter: $("#settings-model-search").value,
+    onPick: (m) => { $("#f-model").value = m.id; setTest("", ""); renderSettingsModels(); },
+  });
+}
+$("#settings-model-search").addEventListener("input", renderSettingsModels);
+$("#f-model").addEventListener("input", () => { if (settingsModels.length) renderSettingsModels(); });
+
+// ---------- 对话页：快速切换模型 ----------
+let switchModels = null;     // 当前服务的模型列表（打开面板时获取）
+let switchError = "";
+
+function providerName(id) { const p = state && providerById(id); return p ? p.name : (id || "自定义"); }
+
+function updateSwitcher() {
+  const s = state.settings;
+  $("#switch-label").textContent = state.configured ? `${s.model} · ${providerName(s.provider)}` : "还没选模型";
+  $("#switch-dot").classList.toggle("ok", state.configured);
+}
+
+function renderSwitchPanel() {
+  const body = $("#switch-body");
+  const q = $("#switch-search").value;
+  const s = state.settings;
+  body.innerHTML = "";
+  const recent = state.recent || [];
+  const qq = q.trim().toLowerCase();
+  const recentShown = recent.filter((r) => !qq || r.model.toLowerCase().includes(qq));
+  if (recentShown.length > 1 || (recentShown.length === 1 && recentShown[0].model !== s.model)) {
+    body.append(el("div", "group-title", "最近使用"));
+    for (const r of recentShown) {
+      const isCurrent = r.base_url === s.base_url && r.model === s.model;
+      body.append(modelItem({ id: r.model }, isCurrent ? r.model : "", () => switchTo(r), providerName(r.provider)));
+    }
+  }
+  body.append(el("div", "group-title", `${providerName(s.provider)} 的全部模型` + (switchModels ? `（${switchModels.length}）` : "")));
+  const list = el("div");
+  body.append(list);
+  if (switchModels === null) {
+    list.append(el("div", "list-note", switchError || "正在获取模型列表…"));
+  } else {
+    renderModelList(list, switchModels, {
+      current: s.model, filter: q, onPick: (m) => switchTo({ model: m.id }),
+      emptyText: "这个服务没有返回模型列表。可以到设置页直接输入模型名。",
+    });
+  }
+}
+
+async function loadSwitchModels(refresh) {
+  switchModels = null; switchError = "";
+  renderSwitchPanel();
+  try {
+    const r = await api("/api/models/current" + (refresh ? "?refresh=1" : ""));
+    if (r.ok) switchModels = normalizeModels(r.models); else switchError = "获取模型列表失败：" + r.error;
+  } catch (e) { switchError = "获取模型列表失败：" + e.message; }
+  if (!$("#switch-panel").hidden) renderSwitchPanel();
+}
+
+function openSwitcher() {
+  if (!state.configured) { showView("settings"); return; }
+  if (running) { toast("远黛正在回答，等她说完再换模型", true); return; }
+  $("#switch-panel").hidden = false;
+  $("#switch-search").value = "";
+  renderSwitchPanel();
+  if (switchModels === null || switchError) loadSwitchModels(false);
+  $("#switch-search").focus();
+}
+function closeSwitcher() { $("#switch-panel").hidden = true; }
+
+async function switchTo(target) {
+  closeSwitcher();
+  const s = state.settings;
+  const changingService = target.base_url && target.base_url !== s.base_url;
+  try {
+    const r = await api("/api/switch", { model: target.model, provider: changingService ? target.provider : "", base_url: changingService ? target.base_url : "" });
+    state = r.state;
+    if (changingService) switchModels = null;
+    updateSidebar(); updateSwitcher(); fillSettings();
+    toast(`已切换到 ${target.model}`);
+  } catch (e) { toast(e.message, true); }
+}
+
+$("#switch-btn").addEventListener("click", (e) => { e.stopPropagation(); $("#switch-panel").hidden ? openSwitcher() : closeSwitcher(); });
+$("#switch-search").addEventListener("input", renderSwitchPanel);
+$("#switch-refresh").addEventListener("click", () => loadSwitchModels(true));
+$("#switch-manage").addEventListener("click", () => { closeSwitcher(); showView("settings"); });
+document.addEventListener("click", (e) => { if (!$("#switch-panel").hidden && !e.target.closest(".switcher")) closeSwitcher(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSwitcher(); });
+
+function setTest(text, cls) { const t = $("#test-result"); t.textContent = text; t.className = "test-result " + cls; }
+
+async function testConnection() {
+  const body = probeBody();
+  if (!body.base_url) return setTest("请先填写接口地址", "err");
+  if (!body.model) return setTest("请先选择或填写模型名", "err");
+  setTest("正在测试…", "");
+  $("#test-btn").disabled = true;
+  try {
+    const r = await api("/api/test", body);
+    if (r.ok) setTest(`✓ 连接成功（${(r.ms / 1000).toFixed(1)} 秒）：${r.reply}`, "ok");
+    else setTest("✗ " + r.error, "err");
+    return r.ok;
+  } catch (e) {
+    setTest("✗ " + e.message, "err");
+    return false;
+  } finally {
+    $("#test-btn").disabled = false;
+  }
+}
+
+async function saveSettings() {
+  const p = providerById(selectedProvider);
+  const body = {
+    ...probeBody(),
+    temperature: parseFloat($("#f-temperature").value),
+    working_dir: $("#f-working-dir").value.trim(),
+    verify: $("#p-verify").checked,
+    permissions: {
+      allow_shell: $("#p-shell").checked,
+      allow_read_outside_root: $("#p-read-out").checked,
+      allow_write_outside_root: $("#p-write-out").checked,
+    },
+  };
+  if (!body.base_url) return toast("请先填写接口地址", true);
+  if (!body.model) return toast("请先选择或填写模型名", true);
+  if (p.needs_key && !body.api_key && !p.key_saved) return toast(`${p.name} 需要 API Key，请先粘贴 Key`, true);
+  $("#save-btn").disabled = true;
+  try {
+    const r = await api("/api/settings", body);
+    state = r.state;
+    switchModels = null;
+    updateSidebar();
+    fillSettings();
+    $("#welcome").hidden = true;
+    (r.warnings || []).forEach((w) => toast(w, true));
+    if (!(r.warnings || []).length) toast("已保存，可以开始对话了");
+    showView("chat");
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    $("#save-btn").disabled = false;
+  }
+}
+
+$("#fetch-models").addEventListener("click", () => fetchModels(false));
+$("#delete-provider").addEventListener("click", async () => {
+  const p = providerById(selectedProvider);
+  if (!p || !p.user || !confirm(`删除自定义接口“${p.name}”？它保存的 Key 也会一起删除。`)) return;
+  try {
+    const r = await api(`/api/providers/${encodeURIComponent(p.id)}`, null, "DELETE");
+    state = r.state;
+    switchModels = null;
+    updateSidebar();
+    fillSettings();
+    toast(`已删除“${p.name}”`);
+  } catch (e) {
+    toast(e.message, true);
+  }
+});
+$("#test-btn").addEventListener("click", testConnection);
+$("#save-btn").addEventListener("click", saveSettings);
+$("#f-temperature").addEventListener("input", (e) => { $("#temp-value").textContent = e.target.value; });
+$("#toggle-key").addEventListener("click", () => {
+  const i = $("#f-api-key");
+  i.type = i.type === "password" ? "text" : "password";
+  $("#toggle-key").textContent = i.type === "password" ? "显示" : "隐藏";
+});
+$("#p-shell").addEventListener("change", (e) => {
+  if (e.target.checked && !confirm("开启后，远黛可以在你的电脑上执行命令（在工作目录下运行）。确定开启吗？")) e.target.checked = false;
+});
+
+// ================================================================ 对话
+const TOOL_LABELS = {
+  read_file: "读取文件", write_file: "写入文件", list_files: "查看目录", search_files: "搜索文件",
+  run_command: "执行命令", web_search: "联网搜索", web_fetch: "打开网页",
+  load_skill: "使用 Skill", read_skill_file: "读取 Skill 资料", save_skill: "保存新 Skill",
+  remember: "记住", correct_memory: "更正记忆", update_plan: "更新计划",
+};
+const PLAN_MARK = { pending: "○", in_progress: "▶", done: "✓", dropped: "✗" };
+const PLAN_TEXT = { pending: "待做", in_progress: "进行中", done: "完成", dropped: "放弃" };
+
+// 她的计划（多步骤任务时才有）：每次更新都换成最新的一份，放在当前进度的位置
+function planBox(p) {
+  const box = el("div", "plan");
+  box.append(el("div", "p-title", `计划（第 ${p.version || 1} 版）`));
+  if (p.reason) box.append(el("div", "p-reason", "为什么这样改：" + p.reason));
+  if ((p.requirements || []).length) {
+    box.append(el("div", "", "要求："));
+    const ul = el("ul");
+    p.requirements.forEach((r) => ul.append(el("li", "", r)));
+    box.append(ul);
+  }
+  if ((p.steps || []).length) {
+    box.append(el("div", "", "步骤："));
+    const ul = el("ul");
+    p.steps.forEach((s) => {
+      const li = el("li", s.status, `${PLAN_MARK[s.status] || "○"} ${s.text}`);
+      li.title = PLAN_TEXT[s.status] || "";
+      ul.append(li);
+    });
+    box.append(ul);
+  }
+  return box;
+}
+let running = false;
+
+function hideEmpty() { $("#empty").hidden = true; }
+function scrollDown() { const m = $("#messages"); m.scrollTop = m.scrollHeight; }
+
+function addUser(text, isVoice) {
+  hideEmpty();
+  const row = el("div", "msg user");
+  row.append(el("div", "bubble" + (isVoice ? " voice" : ""), text));
+  $("#messages").append(row);
+  scrollDown();
+}
+
+function addAssistant(answerText, isErr) {
+  hideEmpty();
+  const row = el("div", "msg assistant");
+  const steps = el("div", "steps");
+  row.append(steps);
+  $("#messages").append(row);
+  const turn = { row, steps, tools: {} };
+  if (answerText !== undefined) setAnswer(turn, answerText, isErr);
+  return turn;
+}
+
+function setThinking(turn, on) {
+  if (turn.thinking) { turn.thinking.remove(); turn.thinking = null; }
+  if (on) {
+    turn.thinking = el("div", "thinking");
+    turn.thinking.append(el("span", "spinner"), el("span", "", "远黛正在思考…"));
+    turn.row.append(turn.thinking);
+  }
+}
+
+function setAnswer(turn, text, isErr) {
+  const a = el("div", "answer" + (isErr ? " err" : ""));
+  a.innerHTML = renderMarkdown(text || "（没有回答）");
+  turn.row.append(a);
+  scrollDown();
+}
+
+function toolIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "t-ico");
+  const p = document.createElementNS(ns, "path");
+  p.setAttribute("d", "M14.7 6.3a4 4 0 0 0-5.4 5.1L3.5 17.2a1.8 1.8 0 0 0 2.5 2.5l5.8-5.8a4 4 0 0 0 5.1-5.4l-2.6 2.6-2.2-.6-.6-2.2z");
+  svg.append(p);
+  return svg;
+}
+
+function briefArgs(args) {
+  const v = args && (args.path || args.query || args.url || args.command || args.pattern);
+  if (v) return String(v);
+  const keys = Object.keys(args || {});
+  return keys.length ? keys.map((k) => `${k}=${String(args[k]).slice(0, 40)}`).join(", ") : "";
+}
+
+const VERDICT = { pass: ["✓ 已检查：通过", "ok"], fail: ["✗ 检查发现问题", "neg"], unsure: ["? 检查：无法确认", "warn"] };
+function verifyLine(v) {
+  const [label, cls] = VERDICT[v.verdict] || VERDICT.unsure;
+  const reason = v.verdict === "pass" ? "" : (v.problems && v.problems.length ? v.problems.join("；") : v.reason || "");
+  const d = el("div", "verdict " + cls, label + (reason ? "：" + reason : ""));
+  d.title = (v.checks || []).map((c) => `${c.ok === true ? "✓" : c.ok === false ? "✗" : "·"} ${c.name}：${c.detail}`).join("\n") || (v.reason || "");
+  return d;
+}
+
+function handleEvent(turn, ev) {
+  if ((ev.type === "tool_call" || ev.type === "tool_result") && ev.name === "update_plan") {
+    // 计划工具不单独显示一行，计划本身见下面的 plan
+  } else if (ev.type === "plan") {
+    if (turn.plan) turn.plan.remove();
+    turn.plan = planBox(ev);
+    turn.steps.append(turn.plan);
+  } else if (ev.type === "thought" && ev.content) {
+    turn.steps.append(el("div", "thought", ev.content));
+  } else if (ev.type === "tool_call") {
+    const d = el("details", "tool");
+    const s = el("summary");
+    const status = el("span", "t-state");
+    status.append(el("span", "spinner"));
+    s.append(toolIcon(), el("span", "t-name", TOOL_LABELS[ev.name] || ev.name), el("span", "t-arg", briefArgs(ev.arguments)), status);
+    d.append(s);
+    turn.steps.append(d);
+    turn.tools[ev.id || ev.name] = { d, state: status };
+  } else if (ev.type === "tool_result") {
+    const t = turn.tools[ev.id || ev.name];
+    if (t) {
+      const failed = /^错误/.test(ev.result_preview || "");
+      const unknown = /^【结果不明】/.test(ev.result_preview || "");
+      t.state.className = "t-state " + (failed ? "err" : unknown ? "warn" : "ok");
+      t.state.textContent = (failed ? "✗ 失败" : unknown ? "? 不确定" : "✓") + ` ${ev.ms} ms`;
+      t.d.append(el("pre", "", ev.result_preview || "（无输出）"));
+    }
+  } else if (ev.type === "model") {
+    turn.steps.append(el("div", "thought model-note", "⇄ " + ev.text));
+  } else if (ev.type === "verifying") {
+    turn.verifying = el("div", "thought", "正在检查结果…");
+    turn.steps.append(turn.verifying);
+  } else if (ev.type === "verify") {
+    if (turn.verifying) { turn.verifying.remove(); turn.verifying = null; }
+    const line = verifyLine(ev);
+    if (ev.repairing) {
+      line.textContent += "，正在让远黛修正";
+      turn.steps.append(line);
+    } else {
+      turn.verdict = line;  // 放在最终回答下面
+    }
+  } else if (ev.type === "done") {
+    setThinking(turn, false);
+    setAnswer(turn, ev.answer || ev.error, !ev.ok);
+    if (turn.verdict) turn.row.append(turn.verdict);
+    if (ev.ok && ev.model_calls !== undefined) {
+      const extra = ev.verify_calls ? ` · 检查 ${ev.verify_calls} 次` : "";
+      turn.row.append(el("div", "meta", `${ev.seconds} 秒 · 模型调用 ${ev.model_calls} 次 · 工具 ${ev.tool_calls} 次${extra}`));
+    }
+    if (ev.resumable && ev.task_id) {
+      const b = el("button", "primary small resume-btn", ev.status === "partial" ? "把没做好的补上" : "继续这个任务");
+      b.addEventListener("click", () => { b.disabled = true; resumeTask(ev.task_id, turn.goal); });
+      turn.row.append(b);
+    }
+  }
+  scrollDown();
+}
+
+function setRunning(on) {
+  running = on;
+  $("#switch-btn").disabled = on;
+  if (on) closeSwitcher();
+  $("#send").hidden = on;
+  $("#stop").hidden = !on;
+  $("#input").disabled = on;
+}
+
+async function streamTurn(url, body, turn) {
+  setThinking(turn, true);
+  setRunning(true);
+  let gotDone = false;
+  try {
+    const r = await fetch(url, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    if (!r.ok) {
+      let msg = `请求失败（${r.status}）`;
+      try { msg = (await r.json()).detail || msg; } catch (_) { /* ignore */ }
+      throw new Error(msg);
+    }
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+        for (const line of chunk.split("\n")) {
+          if (!line.startsWith("data: ")) continue;
+          const ev = JSON.parse(line.slice(6));
+          if (ev.type === "done") gotDone = true;
+          setThinking(turn, ev.type !== "done");
+          handleEvent(turn, ev);
+        }
+      }
+    }
+    if (!gotDone) { setThinking(turn, false); setAnswer(turn, "连接中断了，可以到“任务”页点“继续”。", true); }
+  } catch (e) {
+    setThinking(turn, false);
+    setAnswer(turn, e.message, true);
+  } finally {
+    setRunning(false);
+    $("#input").focus();
+  }
+}
+
+async function send(text) {
+  text = text.trim();
+  if (!text || running) return;
+  if (!state.configured) { toast("先选一个模型吧", true); showView("settings"); return; }
+  addUser(text);
+  $("#input").value = ""; autoGrow();
+  const turn = addAssistant();
+  turn.goal = text;
+  await streamTurn("/api/chat", { message: text }, turn);
+}
+
+async function resumeTask(taskId, goal) {
+  if (running) return toast("远黛还在回答，先点“停止”", true);
+  showView("chat");
+  addUser("继续任务" + (goal ? "：" + goal : ""));
+  const turn = addAssistant();
+  turn.goal = goal;
+  await streamTurn(`/api/tasks/${encodeURIComponent(taskId)}/resume`, {}, turn);
+}
+
+function autoGrow() { const t = $("#input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; }
+$("#input").addEventListener("input", autoGrow);
+$("#input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send($("#input").value); }
+});
+$("#composer").addEventListener("submit", (e) => { e.preventDefault(); send($("#input").value); });
+$("#stop").addEventListener("click", () => api("/api/stop", {}).catch(() => {}));
+document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => send(c.dataset.prompt)));
+
+$("#new-chat").addEventListener("click", async () => {
+  if (running) return toast("远黛还在回答，先点“停止”", true);
+  try {
+    await api("/api/reset", {});
+    document.querySelectorAll("#messages .msg").forEach((m) => m.remove());
+    $("#empty").hidden = false;
+    showView("chat");
+  } catch (e) { toast(e.message, true); }
+});
+
+async function loadHistory() {
+  const r = await api("/api/history");
+  for (const m of r.messages) {
+    if (m.role === "user") addUser(m.content);
+    else if (m.role === "assistant" && m.proactive) addProactive(m.content, m.proactive.id);
+    else if (m.role === "assistant") addAssistant(m.content);
+  }
+  feedAfter = Math.max(feedAfter, r.share_last || 0);
+}
+
+// ---------------------------------------------------------------- 她主动说的话
+// 每 15 秒问一次后台：她有没有主动找你说话；顺便告诉后台这个页面开着、在不在前台（她只在你看得到时主动说）。
+let feedAfter = 0, feedBusy = false;
+const feedTab = Math.random().toString(36).slice(2, 10);
+function addProactive(text, id) {
+  if (id && document.querySelector(`#messages [data-share="${id}"]`)) return;
+  const turn = addAssistant(text);
+  if (id) turn.row.dataset.share = id;
+  turn.row.classList.add("proactive");
+  turn.row.insertBefore(el("div", "meta", "她主动说的（在“她的房间”→右上角“设置”里可以调整多久一次或关掉）"), turn.row.firstChild);
+}
+async function pollFeed() {
+  if (feedBusy) return;
+  feedBusy = true;
+  try {
+    const visible = document.visibilityState === "visible" ? 1 : 0;
+    const r = await api(`/api/feed?after=${feedAfter}&visible=${visible}&tab=${feedTab}`);
+    for (const it of r.items) addProactive(it.text, it.id);
+    feedAfter = Math.max(feedAfter, r.last || 0);
+  } catch (_) { /* 后台关了：下次再试 */ } finally { feedBusy = false; }
+}
+setInterval(pollFeed, 15000);
+document.addEventListener("visibilitychange", pollFeed);
+
+// ================================================================ 记忆
+let memoryReq = 0;
+async function loadMemories() {
+  const list = $("#memory-list");
+  const my = ++memoryReq;            // 连续刷新时只显示最后一次的结果，避免重复
+  try {
+    const r = await api("/api/memories");
+    if (my !== memoryReq) return;
+    renderKeeper(r.keeper);
+    const showNeg = $("#show-negated").checked;
+    const items = r.memories.filter((m) => showNeg || m.status === "active");
+    list.innerHTML = "";
+    if (!items.length) { list.append(el("div", "empty-list", r.memories.length ? "没有有效的记忆（勾选上面可以查看已否定的）" : "还没有记忆。在上面写下想让远黛记住的事。")); return; }
+    for (const m of items) list.append(renderMemory(m));
+  } catch (e) { toast(e.message, true); }
+}
+
+const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "学到的" };
+const MEMORY_VIA = { agent: "聊天时记下", auto: "自动整理", manual: "手动添加" };
+
+function renderKeeper(k) {
+  if (!k) return;
+  $("#memory-auto").checked = !!k.enabled;
+  const s = $("#memory-auto-status");
+  s.classList.toggle("neg", !!k.last_error);
+  if (k.running) s.textContent = "正在整理…";
+  else if (k.last_error) s.textContent = `上次整理没成功：${k.last_error}（会自动再试）`;
+  else if (k.pending) s.textContent = k.enabled ? `还有 ${k.pending} 段聊天等远黛空闲时整理` : `有 ${k.pending} 段聊天没整理`;
+  else if (k.last_run) s.textContent = "聊天都整理过了（" + new Date(k.last_run * 1000).toLocaleString("zh-CN") + "）";
+  else s.textContent = "";
+}
+
+async function organizeMemories(includeOld, btn) {
+  btn.disabled = true;
+  const s = $("#memory-auto-status");
+  s.classList.remove("neg"); s.textContent = "正在整理…（要调用模型，可能要等十几秒）";
+  try {
+    const r = await api("/api/memories/organize", { include_old: includeOld });
+    if (!r.ok) toast("整理没成功：" + r.error, true);
+    else {
+      const learned = r.added.filter((a) => a.kind === "lesson").length;
+      toast(r.added.length || r.corrected.length
+        ? `记下 ${r.added.length - learned} 条，更正 ${r.corrected.length} 条` + (learned ? `，从你的纠正里学到 ${learned} 条做事方法` : "")
+        : (r.turns ? "看过了，没有新的需要记住" : "没有需要整理的聊天"));
+    }
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false;
+  loadMemories();
+}
+$("#memory-organize").addEventListener("click", (e) => organizeMemories(false, e.currentTarget));
+$("#memory-organize-old").addEventListener("click", (e) => organizeMemories(true, e.currentTarget));
+// ----- 按意思找记忆（向量服务）
+let meaningInfo = null;
+function setMeaningResult(text, cls) { const r = $("#mn-result"); r.textContent = text; r.className = "test-result " + (cls || ""); }
+function meaningStatusText(m) {
+  if (!m.enabled) return [m.problem ? `现在只按关键词找：${m.problem}` : "现在只按关键词找", "warn"];
+  if (m.error) return [`上次没成功，暂时只按关键词找：${m.error}`, "neg"];
+  return [`已开启${m.cached ? `（已算好 ${m.cached} 条记忆）` : ""}`, "ok"];
+}
+function renderMeaning(keepSelection) {
+  const m = meaningInfo;
+  if (!m) return;
+  const sel = $("#mn-provider");
+  const current = keepSelection ? sel.value : m.provider;
+  sel.innerHTML = "";
+  for (const p of m.providers) { const o = document.createElement("option"); o.value = p.id; o.textContent = p.name; sel.append(o); }
+  sel.value = current || m.provider;
+  if (!keepSelection) { $("#mn-url").value = m.base_url || ""; $("#mn-model").value = m.model || ""; }
+  updateMeaningForm();
+  if (!keepSelection) { const [t, c] = meaningStatusText(m); setMeaningResult(t, c); }
+}
+function updateMeaningForm() {
+  const p = meaningInfo.providers.find((x) => x.id === $("#mn-provider").value) || meaningInfo.providers[0];
+  $("#mn-custom").hidden = p.id !== "custom";
+  const showKey = !!p.key_env && p.id !== "off";
+  $("#mn-key-field").hidden = !showKey;
+  $("#mn-key").value = "";
+  const link = $("#mn-key-link");
+  link.hidden = !p.key_url; if (p.key_url) link.href = p.key_url;
+  const shared = { SILICONFLOW_API_KEY: "语音、聊天模型里填过硅基流动的 Key 也算", OPENAI_API_KEY: "聊天模型里填过 OpenAI 的 Key 也算" }[p.key_env] || "";
+  $("#mn-key").placeholder = p.key_saved ? "已保存，不改就留空" : (p.needs_key ? "粘贴 Key" : "没有就留空");
+  $("#mn-key-hint").textContent = p.key_saved ? `已保存 ${p.key_masked}（${shared || "不改就留空"}）` : (shared ? `还没有 Key。${shared}` : "");
+}
+async function loadMeaning() {
+  try { meaningInfo = await api("/api/memory/meaning"); renderMeaning(false); }
+  catch (e) { setMeaningResult("读取设置失败：" + e.message, "neg"); }
+}
+async function saveMeaning() {
+  const r = await api("/api/memory/meaning", { provider: $("#mn-provider").value, base_url: $("#mn-url").value.trim(),
+    model: $("#mn-model").value.trim(), api_key: $("#mn-key").value.trim() });
+  meaningInfo = r.meaning; renderMeaning(false);
+  return r.meaning;
+}
+$("#mn-provider").addEventListener("change", () => updateMeaningForm());
+$("#mn-save").addEventListener("click", async () => {
+  try {
+    const m = await saveMeaning();
+    if (m.enabled) setMeaningResult("已保存。可以点“测试”看看效果。", "ok");
+    else setMeaningResult("已保存。" + (m.provider === "off" ? "现在只按关键词找。" : "还差一步：" + m.problem), "warn");
+  } catch (e) { setMeaningResult(e.message, "neg"); }
+});
+$("#mn-test").addEventListener("click", async () => {
+  const btn = $("#mn-test");
+  btn.disabled = true; setMeaningResult("正在测试…", "");
+  try {
+    const m = await saveMeaning();
+    if (!m.enabled) { setMeaningResult("还不能测试：" + m.problem, "warn"); return; }
+    const r = await api("/api/memory/meaning/test", {});
+    if (!r.ok) { setMeaningResult("测试没成功：" + r.error, "neg"); return; }
+    const [a, b] = r.pairs;
+    setMeaningResult(`能用（${r.ms} 毫秒）。“${r.query}”和“${a.text}”相近度 ${a.score}，和“${b.text}”只有 ${b.score}——意思相近的分数更高。`, a.score > b.score ? "ok" : "warn");
+  } catch (e) { setMeaningResult(e.message, "neg"); }
+  finally { btn.disabled = false; }
+});
+
+$("#memory-auto").addEventListener("change", async (e) => {
+  try { renderKeeper((await api("/api/memory/auto", { enabled: e.target.checked })).keeper); }
+  catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+});
+
+function renderMemory(m) {
+  const neg = m.status !== "active";
+  const card = el("div", "memory" + (neg ? " negated" : ""));
+  const body = el("div", "m-body");
+  body.append(el("div", "m-content", m.content));
+  const meta = el("div", "m-meta");
+  if (m.created_at) meta.append(el("span", "", new Date(m.created_at * 1000).toLocaleDateString("zh-CN")));
+  if (MEMORY_KINDS[m.kind]) meta.append(el("span", "tag", MEMORY_KINDS[m.kind]));
+  meta.append(el("span", "", m.kind === "lesson" ? "她从你的纠正里学的" : m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的"));
+  if (MEMORY_VIA[m.via]) meta.append(el("span", "", MEMORY_VIA[m.via]));
+  if (m.replaces) meta.append(el("span", "", "更正了旧的一条"));
+  (m.tags || []).forEach((t) => meta.append(el("span", "tag", "#" + t)));
+  if (neg) {
+    const last = (m.events || []).filter((e) => e.action === "negated").pop();
+    meta.append(el("span", "badge neg", "已否定" + (last && last.reason ? `：${last.reason}` : "")));
+  }
+  body.append(meta);
+  if (m.evidence) body.append(el("div", "m-evidence", m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”` : `依据：“${m.evidence}”`));
+  const btn = el("button", "ghost small", neg ? "撤回否定" : "否定");
+  btn.title = neg ? "让这条记忆重新生效" : "不再作为依据（原文保留，可撤回）";
+  btn.addEventListener("click", async () => {
+    try {
+      if (neg) await api(`/api/memories/${encodeURIComponent(m.id)}/restore`, {});
+      else {
+        const reason = prompt("为什么这条不再适用？（可以不填）", "");
+        if (reason === null) return;
+        await api(`/api/memories/${encodeURIComponent(m.id)}/forget`, { reason });
+      }
+      loadMemories();
+    } catch (e) { toast(e.message, true); }
+  });
+  card.append(body, btn);
+  return card;
+}
+
+$("#show-negated").addEventListener("change", loadMemories);
+$("#memory-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const content = $("#memory-content").value.trim();
+  if (!content) return;
+  const tags = $("#memory-tags").value.split(/[\s,，]+/).filter(Boolean);
+  try {
+    await api("/api/memories", { content, tags });
+    $("#memory-content").value = ""; $("#memory-tags").value = "";
+    toast("记住了");
+    loadMemories();
+  } catch (err) { toast(err.message, true); }
+});
+
+// ================================================================ Skills / MCP
+const SKILL_STATUS = { enabled: ["已启用", "ok"], disabled: ["已停用", ""], pending: ["已停用", ""] };
+const skillOpen = new Set();        // 展开了“详情”的 Skill
+const MCP_STATUS = { connected: ["已连接", "ok"], connecting: ["连接中", "warn"], error: ["连接失败", "neg"], disabled: ["已停用", ""] };
+
+async function loadExtensions(withConfig) {
+  try {
+    renderExtensions(await api("/api/extensions"));
+    if (withConfig) {
+      const c = await api("/api/mcp/config");
+      $("#mcp-config").value = c.text;
+      $("#mcp-path").textContent = "保存在 " + c.path;
+    }
+  } catch (e) { toast(e.message, true); }
+}
+
+function renderExtensions(info) {
+  const sl = $("#skill-list");
+  sl.innerHTML = "";
+  $("#skill-count").textContent = info.skills.length ? `（${info.skills.length} 个）` : "";
+  if (!info.skills.length) sl.append(el("div", "empty-list", "还没有 Skill。点“打开 Skills 文件夹”，把 Skill 文件夹放进去，再点“刷新”。"));
+  for (const s of info.skills) {
+    const wrap = el("div", "skill-wrap");
+    const card = el("div", "memory");
+    const body = el("div", "m-body");
+    body.append(el("div", "m-content", s.name));
+    body.append(el("div", "tool-names", s.description));
+    const meta = el("div", "m-meta");
+    const [label, cls] = SKILL_STATUS[s.status] || [s.status, ""];
+    meta.append(el("span", "badge " + cls, label));
+    meta.append(el("span", "", s.created_by === "yuandai" ? "远黛写的" : s.source_text));
+    if (s.version) meta.append(el("span", "", "版本 " + s.version));
+    if (s.has_evals) meta.append(el("span", "badge", "有评估用例"));
+    (s.warnings || []).forEach((w) => meta.append(el("span", "badge warn", w)));
+    body.append(meta);
+    const on = s.status === "enabled";
+    const btns = el("div", "skill-btns");
+    const btn = el("button", on ? "ghost small" : "primary small", on ? "停用" : "启用");
+    btn.addEventListener("click", async () => {
+      try { renderExtensions(await api(`/api/skills/${encodeURIComponent(s.name)}`, { enabled: !on })); }
+      catch (e) { toast(e.message, true); }
+    });
+    const more = el("button", "ghost small skill-more", skillOpen.has(s.name) ? "收起" : "详情");
+    more.addEventListener("click", () => {
+      if (skillOpen.has(s.name)) skillOpen.delete(s.name); else skillOpen.add(s.name);
+      loadExtensions(false);
+    });
+    btns.append(btn, more);
+    if (s.installed_from) {
+      const up = el("button", "ghost small", "更新");
+      up.title = "从 " + s.installed_from + " 下载最新版（旧版本保留在历史里）";
+      up.addEventListener("click", () => skillAction(`/api/skills/${encodeURIComponent(s.name)}/update`, {}, up, "检查更新"));
+      btns.append(up);
+    }
+    if (!s.read_only) {
+      const del = el("button", "ghost small danger", "删除");
+      del.addEventListener("click", () => {
+        if (!confirm(`删除 Skill“${s.name}”？删除前会完整保存一份，之后可以在它的历史里恢复。`)) return;
+        skillAction(`/api/skills/${encodeURIComponent(s.name)}/delete`, {}, del, "已删除");
+      });
+      btns.append(del);
+    }
+    card.append(body, btns);
+    wrap.append(card);
+    if (skillOpen.has(s.name)) {
+      const panel = el("div", "skill-detail", "读取中…");
+      wrap.append(panel);
+      loadSkillDetail(s.name, panel);
+    }
+    sl.append(wrap);
+  }
+  for (const sh of info.skill_shadowed || []) sl.append(el("div", "hint", `${sh.path} 里也有一个 ${sh.name}，被同名的盖住了，没有使用。`));
+  for (const r of info.skill_removed || []) {
+    const row = el("div", "skill-fact skill-removed");
+    row.append(el("span", "hint", `已删除：${r.name}（${r.at}${r.version ? "，版本 " + r.version : ""}）`));
+    const b = el("button", "ghost small", "恢复");
+    b.addEventListener("click", () => skillAction(`/api/skills/${encodeURIComponent(r.name)}/restore`, { id: r.id }, b, "已恢复"));
+    row.append(b);
+    sl.append(row);
+  }
+  for (const e of info.skill_errors || []) sl.append(el("div", "hint err", `无法读取 ${e.path}：${e.error}`));
+
+  const ml = $("#mcp-list");
+  ml.innerHTML = "";
+  if (info.mcp.config_error) ml.append(el("div", "hint err", "配置有问题：" + info.mcp.config_error));
+  if (!info.mcp.servers.length && !info.mcp.config_error) ml.append(el("div", "empty-list", "还没有 MCP 服务。"));
+  for (const s of info.mcp.servers) {
+    const card = el("div", "memory");
+    const body = el("div", "m-body");
+    body.append(el("div", "m-content", s.name));
+    const meta = el("div", "m-meta");
+    const [label, cls] = MCP_STATUS[s.status] || [s.status, ""];
+    meta.append(el("span", "badge " + cls, label));
+    meta.append(el("span", "", s.kind));
+    if (s.status === "connected") meta.append(el("span", "", `${s.tools.length} 个工具`));
+    body.append(meta);
+    if (s.error) body.append(el("div", "hint err", s.error));
+    if (s.tools.length) body.append(el("div", "tool-names", s.tools.map((t) => t.name).join("、")));
+    card.append(body);
+    ml.append(card);
+  }
+  if (info.mcp.servers.some((s) => s.status === "connecting")) setTimeout(() => loadExtensions(false), 2000);
+}
+
+$("#refresh-ext").addEventListener("click", () => loadExtensions(false));
+
+async function skillAction(path, body, button, doneText) {
+  if (button) button.disabled = true;
+  try {
+    const r = await api(path, body);
+    renderExtensions(r);
+    if (r.result) {
+      const inst = r.result.installed || [];
+      const words = { new: "新装", updated: "已更新", same: "已经是最新" };
+      const lines = inst.map((i) => `${i.name}（${words[i.action] || i.action}）`);
+      const skipped = (r.result.skipped || []).map((x) => `${x.path}：${x.reason}`);
+      toast((lines.length ? lines.join("、") : "没有装上任何 Skill") + (skipped.length ? "；跳过 " + skipped.join("；") : ""), !lines.length);
+    } else if (doneText) toast(doneText);
+  } catch (e) { toast(e.message, true); }
+  finally { if (button) button.disabled = false; }
+}
+
+$("#skill-install").addEventListener("click", async () => {
+  const url = $("#skill-url").value.trim();
+  if (!url) return toast("先粘贴 GitHub 上 Skill 的网页地址", true);
+  const b = $("#skill-install");
+  b.textContent = "下载中…";
+  await skillAction("/api/skills-install", { url }, b);
+  b.textContent = "安装";
+});
+
+let skillEvalTimer = null;
+async function loadSkillDetail(name, panel) {
+  let d;
+  try { d = await api(`/api/skills/${encodeURIComponent(name)}`); } catch (e) { panel.textContent = e.message; return; }
+  panel.innerHTML = "";
+  const facts = [["位置", d.path]];
+  if (d.installed_from) facts.push(["装自", d.installed_from]);
+  if (d.compatibility) facts.push(["运行环境", d.compatibility]);
+  if (d.license) facts.push(["许可", d.license]);
+  facts.push(["指纹", d.fingerprint + "（内容改过一个字就会变）"]);
+  if (d.model === "strong") facts.push(["模型", "用这个 Skill 时换成“复杂任务”的模型"]);
+  if (d.allowed_tools.length) facts.push(["要用的工具", d.allowed_tools.join(" ") + (d.maps_to.length ? `（对应远黛的 ${d.maps_to.join("、")}）` : "")]);
+  if (d.needs_shell) facts.push(["注意", "这个 Skill 要运行脚本：需要在“设置”里开启“执行系统命令”"]);
+  for (const [k, v] of facts) {
+    const row = el("div", "skill-fact");
+    row.append(el("b", "", k + "："), el("span", "", v));
+    panel.append(row);
+  }
+  if (d.criteria.length) {
+    panel.append(el("div", "skill-sub", "验收标准（用了这个 Skill 的任务，检查员会逐条核对）"));
+    const ul = el("ul", "");
+    d.criteria.forEach((c) => ul.append(el("li", "", c)));
+    panel.append(ul);
+  }
+  const det = el("details", "");
+  det.append(el("summary", "", `说明全文（附带 ${d.file_list.length} 个文件）`));
+  det.append(el("pre", "skill-body", d.body));
+  if (d.file_list.length) det.append(el("div", "tool-names", d.file_list.join("、")));
+  panel.append(det);
+
+  // 历史版本
+  if (d.history.length) {
+    panel.append(el("div", "skill-sub", "历史版本（更新、换回、删除前自动保存的）"));
+    const reasons = { updated: "更新前", rollback: "换回旧版前", removed: "删除前" };
+    for (const h of d.history.slice(0, 10)) {
+      const row = el("div", "skill-fact");
+      row.append(el("span", "", `${h.at}　${reasons[h.reason] || h.reason}${h.version ? "　版本 " + h.version : ""}　指纹 ${h.fingerprint}`));
+      const b = el("button", "ghost small", "换回这一版");
+      b.addEventListener("click", () => {
+        if (!confirm("换回这一版？现在这份会先保存进历史，可以再换回来。")) return;
+        skillAction(`/api/skills/${encodeURIComponent(name)}/restore`, { id: h.id }, b, "已换回");
+      });
+      row.append(b);
+      panel.append(row);
+    }
+  }
+
+  // 评估
+  panel.append(el("div", "skill-sub", "评估这个 Skill"));
+  if (!d.has_evals) {
+    panel.append(el("div", "hint", "这个 Skill 没有评估用例（evals/evals.json）。有用例的 Skill 可以一键比较“用它”和“不用它”的结果。"));
+    return;
+  }
+  if (d.evals.error) { panel.append(el("div", "hint err", "评估用例有问题：" + d.evals.error)); return; }
+  panel.append(el("div", "hint", `${d.evals.count} 个用例。每个用例“装了这个 Skill（用不用由她自己判断，和平时一样）”和“没装”各做一遍（共 ${d.evals.count * 2} 次，都在临时文件夹里做，不碰你的文件），再由评分员逐条核对。会花模型额度；评估的是这个 Skill，不影响远黛的记忆和做法。`));
+  const row = el("div", "ext-actions");
+  const run = el("button", "primary small skill-eval-run", "一键评估");
+  const stop = el("button", "ghost small", "停止");
+  const status = el("span", "hint skill-eval-status", "");
+  row.append(run, stop, status);
+  panel.append(row);
+  const out = el("div", "skill-eval-result");
+  panel.append(out);
+  if (d.eval_reports.length) showSkillReport(name, d.eval_reports[0].id, out);
+  run.addEventListener("click", async () => {
+    try { await api(`/api/skills/${encodeURIComponent(name)}/evals/run`, {}); } catch (e) { return toast(e.message, true); }
+    pollSkillEval(name, status, out, run);
+  });
+  stop.addEventListener("click", () => api("/api/skill-evals/stop", {}).catch(() => {}));
+  pollSkillEval(name, status, out, run, true);
+}
+
+async function pollSkillEval(name, statusEl, out, runBtn, once) {
+  clearTimeout(skillEvalTimer);
+  let st;
+  try { st = await api("/api/skill-evals/status"); } catch (_) { return; }
+  if (!document.body.contains(statusEl)) return;
+  if (st.running) {
+    runBtn.disabled = true;
+    statusEl.textContent = st.skill === name ? `评估中 ${st.index}/${st.total}：${st.current || "准备中"}` : `正在评估 ${st.skill}，等它结束`;
+    skillEvalTimer = setTimeout(() => pollSkillEval(name, statusEl, out, runBtn), 1500);
+    return;
+  }
+  runBtn.disabled = false;
+  if (st.skill !== name || once) return;
+  if (st.error) { statusEl.textContent = "评估出错：" + st.error; return; }
+  statusEl.textContent = st.aborted ? `评估停止了（${st.aborted}）` : "评估完成";
+  if (st.report_id) showSkillReport(name, st.report_id, out);
+}
+
+async function showSkillReport(name, id, out) {
+  let r;
+  try { r = await api(`/api/skills/${encodeURIComponent(name)}/evals/${encodeURIComponent(id)}`); } catch (e) { out.textContent = e.message; return; }
+  out.innerHTML = "";
+  const s = r.summary;
+  const pct = (x) => Math.round(x * 100) + "%";
+  out.append(el("div", "skill-verdict", `${r.started}（版本 ${r.version || "未标"}，指纹 ${r.fingerprint}，模型 ${r.model}）：${s.verdict}`));
+  const t = el("table", "skill-table");
+  const tok = (x) => (x == null ? "接口没报告" : x);
+  const rows = [["", "装了这个 Skill", "没装"],
+    ["检查条件通过", `${s.with_skill.passed}/${s.with_skill.total}（${pct(s.with_skill.pass_rate)}）`, `${s.without_skill.passed}/${s.without_skill.total}（${pct(s.without_skill.pass_rate)}）`],
+    ["平均用时", s.with_skill.seconds + " 秒", s.without_skill.seconds + " 秒"],
+    ["平均 token", tok(s.with_skill.tokens), tok(s.without_skill.tokens)],
+    ["平均模型调用", s.with_skill.model_calls + " 次", s.without_skill.model_calls + " 次"],
+    ["她自己用上了这个 Skill", `${s.with_skill.used_skill ?? "-"}/${s.with_skill.runs ?? "-"} 次`, "—"]];
+  rows.forEach((cells, i) => {
+    const tr = el("tr", "");
+    cells.forEach((c) => tr.append(el(i ? "td" : "th", "", String(c))));
+    t.append(tr);
+  });
+  out.append(t);
+  for (const c of r.cases) {
+    const det = el("details", "skill-case");
+    const w = c.with_skill.grading, wo = c.without_skill.grading;
+    det.append(el("summary", "", `用例 ${c.id}：装了 ${w.passed}/${w.total}${c.with_skill.skills_used.length ? "" : "（她没用它）"}，没装 ${wo.passed}/${wo.total}　${c.prompt.slice(0, 60)}`));
+    for (const [side, run] of [["装了这个 Skill", c.with_skill], ["没装", c.without_skill]]) {
+      const usedNote = run.with_skill ? (run.skills_used.length ? "，她用了它" : "，她没想到用它") : "";
+      det.append(el("div", "skill-sub", `${side}（${run.seconds} 秒${usedNote}${run.error ? "，出错：" + run.error : ""}）`));
+      for (const a of run.grading.assertions) det.append(el("div", "skill-fact", `${a.passed ? "✓" : "✗"} ${a.text} —— ${a.evidence}`));
+      det.append(el("div", "tool-names", `${run.model_calls} 次模型调用（含完成检查）；用过的工具：${run.tools.length ? run.tools.join("、") : "没有"}${run.tokens != null ? "；" + run.tokens + " token" : ""}`));
+      det.append(el("pre", "skill-body", run.answer || "（没有回答）"));
+    }
+    out.append(det);
+  }
+}
+$("#goto-ext").addEventListener("click", () => showView("ext"));
+$("#open-skills").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/skills-folder", {});
+    if (!r.ok) toast("没能自动打开，请手动打开：" + r.path, true);
+  } catch (e) { toast(e.message, true); }
+});
+async function mcpAction(path, body, btn, doneText) {
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = "连接中…（第一次可能要下载，最多约 1 分钟）";
+  try { renderExtensions(await api(path, body)); toast(doneText); }
+  catch (e) { toast(e.message, true); }
+  finally { btn.disabled = false; btn.textContent = old; }
+}
+$("#mcp-save").addEventListener("click", (e) => mcpAction("/api/mcp/config", { text: $("#mcp-config").value }, e.currentTarget, "已保存"));
+$("#mcp-reload").addEventListener("click", (e) => mcpAction("/api/mcp/reload", {}, e.currentTarget, "已重新连接"));
+
+// ================================================================ 任务
+const TASK_STATUS = {
+  completed: "ok", running: "warn", failed: "neg", stopped: "", paused: "warn", interrupted: "warn",
+  timed_out: "warn", partial: "warn",
+};
+const EVENT_LABELS = {
+  "task.started": "开始", "task.resumed": "继续", "task.interrupted": "被中断", "task.completed": "完成",
+  "task.failed": "出错", "task.stopped": "停止", "task.paused": "步数用完", "task.repair_requested": "要求修正",
+  "model.responded": "模型回复", "model.failed": "模型出错", "tool.called": "调用工具", "tool.finished": "工具结果",
+  "tool.unknown_outcome": "结果不明", "verification.finished": "完成检查",
+  "plan.updated": "更新计划", "plan.unfinished": "提醒：计划没做完", "loop.hint": "自我提醒",
+  "model.escalated": "换成复杂任务的模型", "model.fallback": "换了模型",
+  "task.timed_out": "超时", "task.partial": "部分完成", "task.time_limit": "到了时间上限", "task.resume_note": "继续前的进度说明",
+  "tool.abandoned": "不再等这个工具", "model.abandoned": "不再等模型", "skill.loaded": "使用 Skill",
+};
+function fmtTime(t) { return t ? new Date(t * 1000).toLocaleString("zh-CN", { hour12: false }) : ""; }
+
+function eventText(e) {
+  const d = e.data || {};
+  if (e.type === "tool.called") return `${TOOL_LABELS[d.name] || d.name} ${briefArgs(d.arguments || {})}`;
+  if (e.type === "tool.finished") return `${d.ok ? "✓" : d.unknown ? "?" : "✗"} ${(d.result_preview || "").slice(0, 160)}`;
+  if (e.type === "tool.abandoned" || e.type === "model.abandoned") return `${d.name || ""} ${d.why === "stopped" ? "你点了停止" : "太久没有结果"}（${d.after_s} 秒）`;
+  if (e.type === "model.responded") return d.tool_calls && d.tool_calls.length ? "要调用：" + d.tool_calls.join("、") : (d.content || "").slice(0, 160);
+  if (e.type === "verification.finished") return `${(VERDICT[d.verdict] || VERDICT.unsure)[0]} ${d.reason || ""}`;
+  if (e.type === "task.started") return d.goal || "";
+  if (e.type === "plan.updated") {
+    const steps = d.steps || [];
+    const done = steps.filter((s) => s.status === "done").length;
+    return `第 ${d.version} 版：完成 ${done}/${steps.length} 步` + (d.reason ? `；${d.reason}` : "");
+  }
+  if (e.type === "plan.unfinished") return "还没做完：" + (d.steps || []).join("、");
+  if (e.type === "loop.hint") return (d.hint || "").slice(0, 160);
+  if (e.type === "model.escalated") return `${d.reason || ""}，换成 ${d.model || ""}`;
+  if (e.type === "skill.loaded") return `${d.name}${d.version ? " 版本 " + d.version : ""}（指纹 ${d.fingerprint}，她自己选的）`;
+  return d.error || d.reason || (d.answer || "").slice(0, 160) || "";
+}
+
+let taskReq = 0;
+async function loadTasks() {
+  const my = ++taskReq;
+  let r;
+  try { r = await api("/api/tasks"); } catch (e) { return toast(e.message, true); }
+  if (my !== taskReq) return;
+  const list = $("#task-list");
+  list.innerHTML = "";
+  if (!r.tasks.length) list.append(el("div", "empty-list", "还没有任务。在“对话”里交给远黛一件事，就会出现在这里。"));
+  for (const t of r.tasks) {
+    const card = el("div", "memory task");
+    const body = el("div", "m-body");
+    body.append(el("div", "m-content", t.goal || "（空）"));
+    const meta = el("div", "m-meta");
+    meta.append(el("span", "badge " + (TASK_STATUS[t.status] || ""), t.status_text));
+    if (t.verification) meta.append(el("span", "badge " + (VERDICT[t.verification.verdict] || VERDICT.unsure)[1], (VERDICT[t.verification.verdict] || VERDICT.unsure)[0]));
+    meta.append(el("span", "", fmtTime(t.created)));
+    meta.append(el("span", "", `模型 ${t.model_calls} 次 · 工具 ${t.tool_calls} 次` + (t.runs > 1 ? ` · 做了 ${t.runs} 次` : "")));
+    body.append(meta);
+    if (t.error && t.status !== "completed" && t.status !== "partial") {
+      const err = el("div", "hint err task-error");
+      err.innerHTML = renderMarkdown(t.error);
+      body.append(err);
+    }
+    const detail = el("details", "task-events");
+    detail.append(el("summary", "", "查看过程"));
+    detail.addEventListener("toggle", async () => {
+      if (!detail.open || detail.dataset.loaded) return;
+      detail.dataset.loaded = "1";
+      try {
+        const d = await api(`/api/tasks/${encodeURIComponent(t.task_id)}`);
+        const ol = el("ol", "event-list");
+        for (const e of d.events) {
+          const li = el("li");
+          li.append(el("b", "", EVENT_LABELS[e.type] || e.type), el("span", "", " " + eventText(e)));
+          ol.append(li);
+        }
+        if (d.sequence_problems.length) ol.append(el("li", "err", "记录不完整：" + d.sequence_problems.join("；")));
+        detail.append(ol);
+      } catch (e) { detail.append(el("div", "hint err", e.message)); }
+    });
+    body.append(detail);
+    card.append(body);
+    if (t.resumable) {
+      const b = el("button", "primary", "继续");
+      b.addEventListener("click", () => resumeTask(t.task_id, t.goal));
+      card.append(b);
+    }
+    list.append(card);
+  }
+}
+$("#tasks-refresh").addEventListener("click", loadTasks);
+
+// ---------- 能力评估 ----------
+let evalTimer = null;
+function evalResultRow(r) {
+  const card = el("div", "memory eval-row");
+  const body = el("div", "m-body");
+  body.append(el("div", "m-content", r.title));
+  const meta = el("div", "m-meta");
+  const [label, cls] = r.passed ? ["通过", "ok"] : r.model_error ? ["模型调用出错", "warn"] : ["没通过", "neg"];
+  meta.append(el("span", "badge " + cls, label), el("span", "", r.category), el("span", "", `${r.seconds} 秒`));
+  if (r.retried) meta.append(el("span", "", "被限流后补做"));
+  body.append(meta);
+  if (!r.passed && r.failed && r.failed.length) body.append(el("div", "hint err", r.failed.join("；")));
+  if (!r.passed && r.answer) body.append(el("div", "hint eval-answer", "远黛的回答：" + r.answer));
+  card.append(body);
+  return card;
+}
+
+function renderEvalStatus(st) {
+  const running = !!(st && st.running);
+  $("#eval-run").hidden = running;
+  $("#eval-stop").hidden = !running;
+  const box = $("#eval-results");
+  box.innerHTML = "";
+  $("#eval-alert").hidden = true;
+  if (!st || (!running && !st.report_id && !st.error && !st.aborted)) { $("#eval-progress").textContent = ""; return; }
+  const done = (st.results || []).length;
+  const passed = (st.results || []).filter((r) => r.passed).length;
+  const modelErrors = (st.results || []).filter((r) => r.model_error).length;
+  if (running) {
+    $("#eval-progress").textContent = (st.planning === false ? "（关掉计划对比）" : "")
+      + (st.current === "检查模型连接" ? "正在检查模型连接…" : `正在进行 ${Math.min(done + 1, st.total)}/${st.total}：${st.current || ""}`);
+  } else if (st.error) {
+    $("#eval-progress").textContent = "评估出错：" + st.error;
+  } else {
+    let t = done ? `完成：通过 ${passed}/${done - modelErrors}` : "没有完成任何任务";
+    if (modelErrors) t += `（另有 ${modelErrors} 个是模型调用出错，不算进成绩）`;
+    else if (done < st.total && !st.aborted) t += `（停止时还有 ${st.total - done} 个没做）`;
+    $("#eval-progress").textContent = t;
+  }
+  // 出错原因单独醒目地显示，而不是藏在每一行里
+  if (!running && st.aborted) {
+    $("#eval-alert").textContent = st.aborted;
+    $("#eval-alert").hidden = false;
+  }
+  (st.results || []).forEach((r) => box.append(evalResultRow(r)));
+}
+
+async function loadEvals() {
+  let r;
+  try { r = await api("/api/evals"); } catch (e) { return toast(e.message, true); }
+  $("#eval-count").textContent = r.suite.count ? `（${r.suite.count} 个任务）` : "";
+  if (r.suite.error) $("#eval-progress").textContent = r.suite.error;
+  else renderEvalStatus(r.status);
+  const hist = $("#eval-history");
+  hist.innerHTML = "";
+  $("#eval-history-box").hidden = !r.reports.length;
+  for (const rep of r.reports) {
+    const s = rep.summary || {};
+    const row = el("div", "memory");
+    const body = el("div", "m-body");
+    body.append(el("div", "m-content", `通过 ${s.passed}/${s.valid ?? s.total}（${Math.round((s.rate || 0) * 100)}%）· ${rep.model}`
+      + (s.model_errors ? ` · ${s.model_errors} 个模型调用出错` : "")));
+    const meta = el("div", "m-meta");
+    meta.append(el("span", "", fmtTime(rep.started)), el("span", "", `模型调用 ${s.model_calls} 次`), el("span", "", `${s.seconds} 秒`),
+      el("span", "", `版本 ${rep.runtime}`));
+    if (rep.purpose) meta.append(el("span", "badge", rep.purpose === "improve-before" ? "自我改进·改进前" : "自我改进·改进后"));
+    if (rep.planning === false) meta.append(el("span", "badge warn", "关掉计划（对比用）"));
+    if (!rep.complete) meta.append(el("span", "badge warn", rep.aborted ? "中途停止" : "没做完"));
+    body.append(meta);
+    row.append(body);
+    hist.append(row);
+  }
+  clearTimeout(evalTimer);
+  if (r.status && r.status.running) evalTimer = setTimeout(loadEvals, 1500);
+}
+
+$("#eval-run").addEventListener("click", async () => {
+  $("#eval-run").disabled = true;
+  try {
+    if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
+    await api("/api/evals/run", { planning: !$("#eval-noplan").checked });
+    await loadEvals();
+  } catch (e) { toast(e.message, true); } finally { $("#eval-run").disabled = false; }
+});
+$("#eval-stop").addEventListener("click", async () => {
+  try { await api("/api/evals/stop", {}); toast("当前任务做完后停止"); } catch (e) { toast(e.message, true); }
+});
+
+// ---------- 自我改进 ----------
+let improveTimer = null;
+const IMPROVE_STATUS = { ready: "等你决定", approved: "已采用", rejected: "没采用", nothing: "没有可改进的", failed: "没做完", running: "进行中" };
+function fmtScore(x) { return Number.isInteger(x) ? String(x) : x.toFixed(1); }
+
+function renderProposal(p, activeId) {
+  const box = el("div", "improve-proposal");
+  const s = (p.comparison || {}).summary;
+  const head = el("div", "m-meta");
+  const label = p.status === "approved" && activeId !== p.id ? "采用过，现在没在用（撤回了或换成了别的版本）" : (IMPROVE_STATUS[p.status] || p.status);
+  head.append(el("span", "badge " + (p.status === "ready" ? "warn" : p.status === "approved" ? "ok" : ""), label),
+    el("span", "", fmtTime(p.created)), el("span", "", p.model || ""));
+  box.append(head);
+  if (p.message) box.append(el("div", "hint", p.message));
+  if (p.diagnosis) box.append(el("div", "", "发现的问题：" + p.diagnosis));
+  if (p.changes) box.append(el("div", "", "改了什么：" + p.changes));
+  if (p.rules) {
+    const old = new Set(p.old_rules || []);
+    const ul = el("ul", "improve-rules");
+    p.rules.forEach((r) => ul.append(el("li", old.has(r) ? "" : "new", (old.has(r) ? "" : "【新】") + r)));
+    (p.old_rules || []).filter((r) => !p.rules.includes(r)).forEach((r) => ul.append(el("li", "gone", "【去掉】" + r)));
+    box.append(el("div", "hint", "新的工作心得："), ul);
+  }
+  if (p.dropped && p.dropped.length) box.append(el("div", "hint", "程序去掉的不合格心得：" + p.dropped.join("；")));
+  if (p.checker_doubts && p.checker_doubts.length) box.append(el("div", "hint", "远黛觉得这些检查可能不合理（可以转告开发者）：" + p.checker_doubts.join("；")));
+  if (s) {
+    const total = s.valid;
+    box.append(el("div", "m-content", `改进前 ${fmtScore(s.before)}/${total} → 改进后 ${fmtScore(s.after)}/${total}`
+      + (s.held_count ? `（其中没给远黛看的 ${s.held_count} 个任务：${fmtScore(s.held_before)} → ${fmtScore(s.held_after)}）` : "")));
+    box.append(el("div", s.recommend ? "hint" : "hint err", (s.recommend ? "建议采用：" : "不建议采用：") + s.reason));
+    const changed = (p.comparison.rows || []).filter((r) => r.change === "better" || r.change === "worse");
+    if (changed.length) {
+      const ul = el("ul", "improve-rules");
+      changed.forEach((r) => ul.append(el("li", r.change === "better" ? "new" : "gone",
+        `${r.change === "better" ? "变好" : "变差"}：${r.title}（${r.category}）` + (r.runs > 1 ? `，复核 ${r.runs} 次` : ""))));
+      box.append(ul);
+    }
+  }
+  if (p.status === "ready") {
+    const actions = el("div", "ext-actions");
+    const yes = el("button", "primary small", "采用");
+    const no = el("button", "ghost small", "不采用");
+    yes.addEventListener("click", async () => {
+      try { await api(`/api/improve/proposals/${p.id}/approve`, {}); toast("已采用，下一句话开始生效"); } catch (e) { toast(e.message, true); }
+      loadImprove();
+    });
+    no.addEventListener("click", async () => {
+      try { await api(`/api/improve/proposals/${p.id}/reject`, {}); toast("没采用，记录会保留"); } catch (e) { toast(e.message, true); }
+      loadImprove();
+    });
+    actions.append(yes, no);
+    box.append(actions);
+  }
+  return box;
+}
+
+async function loadImprove() {
+  let r;
+  try { r = await api("/api/improve"); } catch (e) { return toast(e.message, true); }
+  const st = r.status || {};
+  $("#improve-run").hidden = !!st.running;
+  $("#improve-stop").hidden = !st.running;
+  let t = "";
+  if (st.running) {
+    t = `第 ${st.step || 1}/4 步：${st.phase || ""}` + (st.total ? `（${Math.min((st.index || 0) + 1, st.total)}/${st.total}：${st.current || ""}）` : "");
+  } else if (st.error) t = "出错：" + st.error;
+  $("#improve-progress").textContent = t;
+  const pbox = $("#improve-proposal");
+  pbox.innerHTML = "";
+  const latest = (r.proposals || []).find((p) => p.status !== "running");
+  if (latest) {
+    let full = latest;
+    if (latest.status !== "nothing" && latest.status !== "failed") {
+      try { full = await api(`/api/improve/proposals/${latest.id}`); } catch (e) { full = latest; }
+      if (full.status === "running" && latest.status === "failed") full = latest;
+    }
+    pbox.append(el("div", "hint", "最近一次："), renderProposal(full, (r.active || {}).proposal_id));
+  }
+  const abox = $("#improve-active");
+  abox.innerHTML = "";
+  const a = r.active || { rules: [] };
+  abox.append(el("div", "hint", a.rules.length ? `现在生效的工作心得（第 ${a.version} 版）：` : "现在没有工作心得（最初的版本）。"));
+  if (a.rules.length) {
+    const ul = el("ul", "improve-rules");
+    a.rules.forEach((x) => ul.append(el("li", "", x)));
+    const back = el("button", "ghost small", "撤回到上一版");
+    back.addEventListener("click", async () => {
+      if (!confirm("撤回到上一版工作心得？现在这版会保留在记录里。")) return;
+      try { await api("/api/improve/rollback", {}); toast("已撤回"); } catch (e) { toast(e.message, true); }
+      loadImprove();
+    });
+    abox.append(ul, back);
+  }
+  clearTimeout(improveTimer);
+  if (st.running) improveTimer = setTimeout(loadImprove, 1500);
+  else if (improveWasRunning) loadEvals();          // 刚做完：评估历史里多了两份报告
+  improveWasRunning = !!st.running;
+}
+let improveWasRunning = false;
+
+$("#improve-run").addEventListener("click", async () => {
+  $("#improve-run").disabled = true;
+  try {
+    if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
+    await api("/api/improve/run", {});
+    improveWasRunning = true;
+    await loadImprove();
+  } catch (e) { toast(e.message, true); } finally { $("#improve-run").disabled = false; }
+});
+$("#improve-stop").addEventListener("click", async () => {
+  try { await api("/api/improve/stop", {}); toast("当前任务做完后停止"); } catch (e) { toast(e.message, true); }
+});
+
+// ================================================================ 启动
+// 检查后台是不是旧版本（例如拉取更新后没关掉之前的黑色窗口）
+let staleDismissed = false;
+async function checkStale() {
+  try {
+    const r = await api("/api/ping");
+    const stale = (!r.version || r.stale) && !staleDismissed;
+    $("#stale-banner").hidden = !stale;
+    if (!stale) return;
+    $("#stale-files").textContent = r.version
+      ? (r.changed && r.changed.length ? "有变化的文件：" + r.changed.join("、") : "")
+      : "后台没有版本信息（是更新前的旧程序）";
+    $("#stale-restart").hidden = !r.can_restart;
+    $("#stale-how").textContent = r.can_restart
+      ? "点下面的按钮重启一下就好（大约几秒，对话记录不会丢）。"
+      : "请关掉所有远黛的黑色窗口，再双击“启动远黛.bat”重新打开（新版本会自动关掉旧的）。";
+  } catch (_) { /* 后台关了：不提示 */ }
+}
+window.addEventListener("focus", checkStale);
+
+$("#stale-close").addEventListener("click", () => { staleDismissed = true; $("#stale-banner").hidden = true; });
+
+$("#stale-restart").addEventListener("click", async () => {
+  const btn = $("#stale-restart");
+  btn.disabled = true; btn.textContent = "正在重启…";
+  try {
+    const r = await fetch("/api/restart", { method: "POST", headers: { "X-Yuandai": "1" } });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      throw new Error(d.detail || `重启失败（${r.status}）`);
+    }
+  } catch (e) {
+    toast(e.message, true); btn.disabled = false; btn.textContent = "立即重启远黛"; return;
+  }
+  await waitForRestart(btn);
+});
+
+// 等新版本起来再刷新页面（第一次需要安装新组件时可能要一两分钟）
+async function waitForRestart(btn) {
+  for (let i = 0; i < 240; i++) {
+    await new Promise((res) => setTimeout(res, 1000));
+    try {
+      const p = await (await fetch("/api/ping", { cache: "no-store" })).json();
+      if (p.version && !p.stale) { location.reload(); return; }
+    } catch (_) { /* 还在重启 */ }
+    if (i === 8) btn.textContent = "正在重启…（如果在安装新组件，可能要一两分钟）";
+  }
+  btn.textContent = "重启时间太长了，请看一下远黛的黑色窗口";
+}
+
+
+// ================================================================ 语音对话
+// 浏览器 ⇄ 远黛 之间用 WebRTC 传声音（浏览器会对它做回声消除，外放时远黛不会被自己的声音打断），
+// 对话记录通过同一连接里的数据通道推过来，格式和打字聊天一样。
+let voiceInfo = null;
+const voice = { pc: null, dc: null, stream: null, ping: null, turn: null, on: false };
+const VOICE_STATES = {
+  connecting: "正在连接…", listening: "正在听，请说话", hearing: "正在听你说…",
+  thinking: "远黛在想…", speaking: "远黛在说话（你开口可以打断她）",
+};
+
+function setVoiceState(st) {
+  $("#voice-state").textContent = VOICE_STATES[st] || st;
+  $("#voice-dot").className = "voice-dot " + st;
+}
+
+function setVoiceUi(on) {
+  voice.on = on;
+  $("#voice-btn").classList.toggle("on", on);
+  $("#voice-label").textContent = on ? "挂断" : "语音";
+  $("#voice-btn").title = on ? "结束语音对话" : "用麦克风和远黛说话";
+  $("#voice-bar").hidden = !on;
+  if (on) setVoiceState("connecting");
+}
+
+function onVoiceEvent(ev) {
+  if (ev.type === "voice_state") { setVoiceState(ev.state); return; }
+  if (ev.type === "voice_error") { toast(ev.text, true); return; }
+  if (ev.type === "voice_cut" || ev.type === "voice_resume") {
+    // 她说话被你打断 / 打断后你没说什么，她接着说：标在最近一条回答下面
+    const rows = document.querySelectorAll("#messages .msg.assistant");
+    const row = rows[rows.length - 1];
+    if (row) row.append(el("div", "meta voice-note", ev.type === "voice_cut"
+      ? (ev.heard ? `↳ 说到“${ev.heard.slice(-12)}”时被你打断了` : "↳ 还没说出来就被你打断了")
+      : "↳ 你没说什么，她接着说完"));
+    scrollDown();
+    return;
+  }
+  if (ev.type === "voice_interject") return;   // 接下来的 done（interjected）和新一句会显示
+  if (ev.type === "voice_timing") {
+    // 这一轮慢在哪：你说完 → 听懂（含识别接口）→ 想好第一句（模型）→ 开口（朗读接口）
+    const parts = [];
+    if (ev.hear != null) parts.push(`听懂 ${ev.hear} 秒（识别 ${ev.stt} 秒）`);
+    parts.push(`想 ${ev.think} 秒`, `朗读 ${ev.voice} 秒`);
+    const note = el("div", "meta voice-note", "⏱ 你说完到她开口：" + parts.join(" · "));
+    if (voice.turn) voice.turn.steps.append(note);
+    else {
+      const rows = document.querySelectorAll("#messages .msg.assistant");
+      if (rows.length) rows[rows.length - 1].append(note);
+    }
+    return;
+  }
+  if (ev.type === "done" && ev.interjected) {
+    if (voice.turn) {
+      setThinking(voice.turn, false);
+      voice.turn.steps.append(el("div", "thought model-note", "↳ 你插话了，她先停下来听你说"));
+    }
+    voice.turn = null;
+    return;
+  }
+  if (ev.type === "user") {
+    addUser(ev.text, true);
+    voice.turn = addAssistant();
+    voice.turn.goal = ev.text;
+    setThinking(voice.turn, true);
+    return;
+  }
+  if (!voice.turn) voice.turn = addAssistant();
+  setThinking(voice.turn, ev.type !== "done");
+  handleEvent(voice.turn, ev);
+  if (ev.type === "done") voice.turn = null;
+}
+
+function waitIceGathering(pc, ms) {
+  if (pc.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    pc.addEventListener("icegatheringstatechange", () => {
+      if (pc.iceGatheringState === "complete") { clearTimeout(t); resolve(); }
+    });
+  });
+}
+
+// 浏览器缺少语音通话需要的功能时，说清楚缺的是什么、为什么、怎么办（返回 Markdown；都有则返回 null）
+function voiceSupportProblem() {
+  const PC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+  const hasMic = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  if (hasMic && PC) return null;
+  const local = "http://127.0.0.1:" + (location.port || "80");
+  const m = navigator.userAgent.match(/Edg\/([\d.]+)/) || navigator.userAgent.match(/Chrome\/([\d.]+)/);
+  const detail = `（检测结果：地址 \`${location.origin}\`；安全地址 ${window.isSecureContext ? "是" : "否"}；` +
+    `麦克风功能 ${hasMic ? "有" : "没有"}；网页通话功能（WebRTC） ${PC ? "有" : "没有"}；` +
+    `浏览器 ${m ? (m[0].startsWith("Edg") ? "Edge " : "Chrome ") + m[1] : navigator.userAgent}）`;
+  if (!window.isSecureContext) {
+    return "**语音用不了：现在这个地址浏览器认为不安全，所以关掉了麦克风。**\n\n" +
+      `请在浏览器地址栏输入 \`${local}\` 按回车，用这个地址打开远黛，再点“语音”。\n\n` + detail;
+  }
+  const what = !hasMic && !PC ? "麦克风功能和网页通话功能（WebRTC）" : !hasMic ? "麦克风功能" : "网页通话功能（WebRTC）";
+  return `**语音用不了：浏览器里的${what}被关掉了。** 这不是浏览器版本的问题，` +
+    "通常是装了某个隐私、防追踪、广告拦截或“防止 WebRTC 泄露 IP”之类的扩展把它关掉了，少数情况是公司或学校电脑的管理策略。\n\n" +
+    "**先确认是不是扩展导致的：**\n" +
+    "1. 在 Edge 里按 `Ctrl + Shift + N`，打开一个 InPrivate 窗口（扩展默认不在 InPrivate 里运行）。\n" +
+    `2. 在这个窗口的地址栏输入 \`${local}\` 按回车，再点“语音”。\n\n` +
+    "**如果 InPrivate 里能用**，就是某个扩展的问题：在地址栏输入 `edge://extensions` 按回车，把扩展的开关一个个关掉，" +
+    "每关一个就回到远黛按 `F5` 刷新再试，能用了就找到了。可以只对远黛关掉它，或者以后语音时用 InPrivate 窗口。\n\n" +
+    "**如果 InPrivate 里也不能用**，在地址栏输入 `edge://policy` 按回车，把页面上列出的内容截图发给开发者。\n\n" + detail;
+}
+
+async function startVoice() {
+  if (voice.on) return;
+  if (!state || !state.configured) { toast("先选一个模型吧", true); showView("settings"); return; }
+  let info;
+  try { info = voiceInfo = await api("/api/voice"); } catch (e) { toast(e.message, true); return; }
+  if (!info.installed) {
+    toast("语音组件还没装好，请在“设置 → 语音对话”里点“安装语音组件”。", true);
+    showView("settings"); $("#voice-card").scrollIntoView({ block: "start" }); return;
+  }
+  if (info.problems.length) {
+    toast(info.problems[0], true);
+    showView("settings"); $("#voice-card").scrollIntoView({ block: "start" }); return;
+  }
+  const unsupported = voiceSupportProblem();
+  if (unsupported) {
+    toast("语音用不了：浏览器的麦克风或通话功能被关掉了，原因和解决办法见对话框里的说明。", true);
+    addAssistant(unsupported, true);
+    return;
+  }
+  setVoiceUi(true);
+  try {
+    voice.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+  } catch (e) {
+    stopVoice(false);
+    toast("没有拿到麦克风：请点浏览器地址栏左边的图标，把“麦克风”改成“允许”，然后再点一次“语音”。（" + e.name + "）", true);
+    return;
+  }
+  try {
+    const pc = voice.pc = new (window.RTCPeerConnection || window.webkitRTCPeerConnection)();
+    pc.addTransceiver(voice.stream.getAudioTracks()[0], { direction: "sendrecv" });
+    const dc = voice.dc = pc.createDataChannel("chat", { ordered: true });
+    dc.onopen = () => {
+      voice.ping = setInterval(() => { if (dc.readyState === "open") dc.send("ping: " + Date.now()); }, 1000);
+    };
+    dc.onmessage = (e) => {
+      let m; try { m = JSON.parse(e.data); } catch (_) { return; }
+      if (m && m.type === "yuandai" && m.event) onVoiceEvent(m.event);
+    };
+    pc.ontrack = (e) => {
+      const audio = $("#voice-audio");
+      audio.srcObject = (e.streams && e.streams[0]) || new MediaStream([e.track]);
+      audio.play().catch(() => {});
+    };
+    pc.onconnectionstatechange = () => {
+      if (voice.pc !== pc) return;
+      if (pc.connectionState === "failed") {
+        stopVoice();
+        toast("语音连接断了：浏览器和远黛之间的声音通道没连上。请再点一次“语音”；如果一直这样，请把这句话告诉开发者。", true);
+      }
+    };
+    await pc.setLocalDescription(await pc.createOffer());
+    await waitIceGathering(pc, 2000);
+    const answer = await api("/api/voice/offer", { sdp: pc.localDescription.sdp, type: pc.localDescription.type });
+    if (voice.pc !== pc) return;            // 等待期间用户已经挂断
+    await pc.setRemoteDescription({ sdp: answer.sdp, type: answer.type });
+  } catch (e) {
+    stopVoice();
+    toast("开始语音对话失败：" + e.message, true);
+  }
+}
+
+function stopVoice(tellServer = true) {
+  if (voice.ping) clearInterval(voice.ping);
+  if (voice.pc) { try { voice.pc.close(); } catch (_) { /* ignore */ } }
+  if (voice.stream) voice.stream.getTracks().forEach((t) => t.stop());
+  if (voice.turn) setThinking(voice.turn, false);
+  Object.assign(voice, { pc: null, dc: null, stream: null, ping: null, turn: null });
+  $("#voice-audio").srcObject = null;
+  setVoiceUi(false);
+  if (tellServer) api("/api/voice/hangup", {}).catch(() => {});
+}
+
+$("#voice-btn").addEventListener("click", () => (voice.on ? stopVoice() : startVoice()));
+window.addEventListener("pagehide", () => { if (voice.on) navigator.sendBeacon("/api/voice/hangup"); });
+
+// ---------- 设置 → 语音对话 ----------
+function fillSelect(sel, items, value) {
+  sel.innerHTML = "";
+  for (const it of items) {
+    const o = el("option", "", it.name); o.value = it.id; sel.append(o);
+  }
+  if (value !== undefined && items.some((it) => it.id === value)) sel.value = value;
+}
+
+function keyHint(env) {
+  const masked = voiceInfo && voiceInfo.keys[env];
+  return masked ? `已保存（${masked}），不改就留空。` + (/SILICONFLOW|GROQ|OPENAI/.test(env) ? "和模型服务里同一家的 Key 是共用的。" : "") : "";
+}
+
+function renderVoiceForm() {
+  const info = voiceInfo, s = info.settings;
+  if (!voiceInstalling) {
+    $("#voice-install").hidden = info.installed;
+    $("#voice-install-text").textContent = info.installed ? "" :
+      "语音组件还没装好（缺少：" + info.missing.join("、") + "）。点“安装语音组件”，在这里直接安装（约 80 MB），下面会显示进度。";
+  }
+  fillSelect($("#v-stt"), info.stt_providers, s.stt);
+  fillSelect($("#v-tts"), info.tts_providers, s.tts);
+  $("#v-stt-url").value = s.stt_base_url || "";
+  $("#v-stt-model").value = s.stt_model || "";
+  $("#v-tts-url").value = s.tts_base_url || "";
+  $("#v-tts-model").value = s.tts_model || "";
+  $("#v-tts-voice-text").value = s.tts === "custom" ? (s.tts_voice || "") : "";
+  $("#v-stt-key").value = ""; $("#v-tts-key").value = "";
+  updateVoiceForm(s.tts_voice);
+}
+
+function updateVoiceForm(voiceValue) {
+  const info = voiceInfo;
+  const sp = info.stt_providers.find((p) => p.id === $("#v-stt").value);
+  const tp = info.tts_providers.find((p) => p.id === $("#v-tts").value);
+  $("#v-stt-custom").hidden = sp.id !== "custom";
+  $("#v-stt-key-field").hidden = false;
+  $("#v-stt-key-hint").textContent = keyHint(sp.key_env) || (sp.needs_key ? "" : "不需要 Key 的接口可以留空。");
+  const sl = $("#v-stt-key-link"); sl.hidden = !sp.key_url; if (sp.key_url) sl.href = sp.key_url;
+  $("#v-tts-custom").hidden = tp.id !== "custom";
+  $("#v-tts-key-field").hidden = tp.id === "edge";
+  $("#v-tts-key-hint").textContent = keyHint(tp.key_env) || (tp.needs_key ? "" : "不需要 Key 的接口可以留空。");
+  const tl = $("#v-tts-key-link"); tl.hidden = !tp.key_url; if (tp.key_url) tl.href = tp.key_url;
+  const voices = info.voices[tp.id] || [];
+  $("#v-voice-field").hidden = !voices.length;
+  const current = voiceValue !== undefined ? voiceValue : $("#v-voice").value;
+  fillSelect($("#v-voice"), voices, current);
+}
+
+// ================================================================ 按任务选模型
+const ROUTE_ROLES = ["strong", "background"];
+let routingInfo = null;
+function setRouteResult(text, cls) { const r = $("#r-result"); r.textContent = text; r.className = "test-result " + (cls || ""); }
+function routeProvider(role) { return state && state.providers.find((p) => p.id === $(`#r-${role}-provider`).value); }
+function updateRouteForm(role, clearModel) {
+  const p = routeProvider(role);
+  $(`#r-${role}-detail`).hidden = !p;
+  $(`#r-${role}-list`).hidden = true;
+  if (clearModel) $(`#r-${role}-model`).value = "";
+  if (!p) return;
+  const needKey = p.needs_key || (p.user && !p.key_saved);
+  $(`#r-${role}-key-field`).hidden = p.group === "local";
+  $(`#r-${role}-key`).value = "";
+  $(`#r-${role}-key`).placeholder = p.key_saved ? "已保存，不改就留空" : (needKey ? "粘贴 Key" : "没有就留空");
+  $(`#r-${role}-key-hint`).textContent = p.key_saved ? `已保存 ${p.key_masked}（和“选择模型服务”里的是同一个 Key）` : "";
+  const link = $(`#r-${role}-key-link`);
+  link.hidden = !p.key_url; if (p.key_url) link.href = p.key_url;
+}
+function renderRouting() {
+  if (!routingInfo || !state) return;
+  $("#r-main-model").textContent = routingInfo.main.model || "未设置";
+  for (const role of ROUTE_ROLES) {
+    const r = routingInfo.roles[role];
+    const sel = $(`#r-${role}-provider`);
+    sel.innerHTML = "";
+    const off = document.createElement("option"); off.value = ""; off.textContent = "不单独设置（用日常模型）"; sel.append(off);
+    for (const p of state.providers.filter((x) => x.id !== "custom")) {
+      const o = document.createElement("option"); o.value = p.id; o.textContent = p.name; sel.append(o);
+    }
+    sel.value = r.provider || "";
+    if (sel.value !== (r.provider || "")) sel.value = "";
+    updateRouteForm(role, false);
+    $(`#r-${role}-model`).value = r.model || "";
+    const st = $(`#r-${role}-status`);
+    st.textContent = r.enabled ? `正在用：${r.provider_name} · ${r.model}` : (r.provider ? "还不能用：" + r.problem : "");
+    st.className = "hint" + (r.provider && !r.enabled ? " neg" : "");
+  }
+  $("#r-verifier").value = routingInfo.verifier;
+}
+async function loadRouting() {
+  try {
+    if (!state) await loadState();
+    routingInfo = await api("/api/routing");
+    renderRouting();
+  } catch (e) { setRouteResult("读取设置失败：" + e.message, "neg"); }
+}
+function routingBody() {
+  const body = { verifier: $("#r-verifier").value };
+  for (const role of ROUTE_ROLES) {
+    body[role] = { provider: $(`#r-${role}-provider`).value, model: $(`#r-${role}-model`).value.trim(), api_key: $(`#r-${role}-key`).value.trim() };
+  }
+  return body;
+}
+async function saveRouting() {
+  const r = await api("/api/routing", routingBody());
+  await loadState();
+  routingInfo = r.routing; renderRouting();
+  return r.routing;
+}
+for (const role of ROUTE_ROLES) {
+  $(`#r-${role}-provider`).addEventListener("change", () => updateRouteForm(role, true));
+  $(`#r-${role}-fetch`).addEventListener("click", async () => {
+    const p = routeProvider(role);
+    if (!p) return;
+    const btn = $(`#r-${role}-fetch`), list = $(`#r-${role}-list`);
+    btn.disabled = true; btn.textContent = "获取中…";
+    try {
+      const r = await api("/api/models", { provider: p.id, base_url: p.base_url, api_key: $(`#r-${role}-key`).value.trim() });
+      if (!r.ok) throw new Error(r.error);
+      const chats = r.models.filter((m) => m.kind === "chat");
+      list.innerHTML = "";
+      const first = document.createElement("option"); first.value = ""; first.textContent = `从 ${chats.length} 个模型里选…`; list.append(first);
+      for (const m of chats) { const o = document.createElement("option"); o.value = m.id; o.textContent = m.id; list.append(o); }
+      list.hidden = false;
+    } catch (e) { setRouteResult(`${p.name} 的模型列表拿不到：${e.message}。可以直接在框里输入模型名。`, "warn"); }
+    finally { btn.disabled = false; btn.textContent = "获取列表"; }
+  });
+  $(`#r-${role}-list`).addEventListener("change", (e) => { if (e.target.value) $(`#r-${role}-model`).value = e.target.value; });
+}
+$("#r-save").addEventListener("click", async () => {
+  try {
+    const info = await saveRouting();
+    const bad = ROUTE_ROLES.map((k) => info.roles[k]).filter((r) => r.provider && !r.enabled);
+    if (bad.length) setRouteResult("已保存。还差一步：" + bad.map((r) => `${r.name}${r.problem}`).join("；"), "warn");
+    else setRouteResult("已保存。", "ok");
+  } catch (e) { setRouteResult(e.message, "neg"); }
+});
+$("#r-test").addEventListener("click", async () => {
+  const btn = $("#r-test");
+  btn.disabled = true; setRouteResult("正在测试…", "");
+  try {
+    const info = await saveRouting();
+    const parts = [];
+    let allOk = true;
+    for (const role of ROUTE_ROLES) {
+      const r = info.roles[role];
+      if (!r.provider) continue;
+      if (!r.enabled) { parts.push(`${r.name}：${r.problem}`); allOk = false; continue; }
+      const p = state.providers.find((x) => x.id === r.provider);
+      const t = await api("/api/test", { provider: r.provider, base_url: p ? p.base_url : "", model: r.model });
+      if (!t.ok) allOk = false;
+      parts.push(t.ok ? `${r.name}（${r.model}）能用，${t.ms} 毫秒` : `${r.name}（${r.model}）不能用：${t.error}`);
+    }
+    setRouteResult(parts.length ? parts.join("；") : "两栏都没有单独设置，全部用日常模型。", parts.length ? (allOk ? "ok" : "neg") : "");
+  } catch (e) { setRouteResult(e.message, "neg"); }
+  finally { btn.disabled = false; }
+});
+
+// ---------------------------------------------------------------- UE5 形象（face.py）
+
+const FACE_STATE = { idle: "看着你", away: "在做自己的事", sleep: "睡着了", listening: "等你说话", hearing: "在听你说",
+  thinking: "在想", speaking: "在说话" };
+const FACE_GESTURE = { laugh: "笑", shy: "害羞", pout: "嘟嘴", wave: "挥手", lean_in: "凑近" };
+let avatarTimer = null;
+
+function renderAvatar(info) {
+  const a = info.settings;
+  $("#av-enabled").checked = a.enabled;
+  if (document.activeElement?.closest?.("#avatar-card") == null) {
+    $("#av-host").value = a.host; $("#av-port").value = a.port; $("#av-subject").value = a.subject;
+    $("#av-delay").value = a.lip_delay_ms; $("#av-head").value = a.head_motion;
+  }
+  const s = info.sender, f = info.face;
+  let text;
+  if (!a.enabled) text = "没有打开。";
+  else if (s.error) text = `发不出去：${s.error}`;
+  else text = `正在发给 ${s.target}（UE 里的名字：${s.subject}），已发 ${s.sent} 帧。她现在：${FACE_STATE[f.state] || f.state}` +
+    (f.gesture ? `，${FACE_GESTURE[f.gesture] || f.gesture}` : "") + "。UE 那边看不到动作的话，按 docs/UE5.md 的“排查”一节检查。";
+  $("#av-status").textContent = text;
+}
+
+async function loadAvatar() {
+  try { renderAvatar(await api("/api/avatar")); }
+  catch (e) { $("#av-status").textContent = "读取 UE5 形象设置失败：" + e.message; }
+  clearInterval(avatarTimer);
+  avatarTimer = setInterval(async () => {
+    if (!$("#view-settings").classList.contains("active")) { clearInterval(avatarTimer); return; }
+    try { renderAvatar(await api("/api/avatar")); } catch (_) { /* 下次再试 */ }
+  }, 2000);
+}
+
+function avatarBody() {
+  const n = (sel) => { const v = $(sel).value.trim(); return v === "" ? null : Number(v); };
+  return { enabled: $("#av-enabled").checked, host: $("#av-host").value.trim() || null, port: n("#av-port"),
+    subject: $("#av-subject").value.trim() || null, lip_delay_ms: n("#av-delay"), head_motion: n("#av-head") };
+}
+
+function setAvatarResult(text, cls) { const r = $("#av-result"); r.textContent = text; r.className = "test-result " + cls; }
+
+async function saveAvatar() {
+  const info = await api("/api/avatar/settings", avatarBody());
+  renderAvatar(info);
+  return info;
+}
+
+$("#av-enabled").addEventListener("change", async () => {
+  try { const info = await saveAvatar(); setAvatarResult(info.settings.enabled ? "已打开。" : "已关闭。", "ok"); }
+  catch (e) { setAvatarResult(e.message, "neg"); }
+});
+$("#av-save").addEventListener("click", async () => {
+  try { await saveAvatar(); setAvatarResult("已保存。", "ok"); } catch (e) { setAvatarResult(e.message, "neg"); }
+});
+$("#av-test").addEventListener("click", async () => {
+  try {
+    if (!$("#av-enabled").checked) { $("#av-enabled").checked = true; }
+    await saveAvatar();
+    renderAvatar(await api("/api/avatar/test", {}));
+    setAvatarResult("她正在 UE 里笑着说一句话（大约 6 秒）。", "ok");
+  } catch (e) { setAvatarResult(e.message, "neg"); }
+});
+
+// ---------------------------------------------------------------- 摄像头与 Windows Hello（camera.py、hello.py）
+
+let camTimer = null, camInstalling = false;
+const CAM_SOURCE = { rgb: "普通摄像头", ir: "红外摄像头" };
+
+function minutesAgo(t) {
+  const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
+  return m < 1 ? "刚刚" : m < 60 ? `${m} 分钟前` : `${Math.round(m / 60)} 小时前`;
+}
+
+function renderCamera(info) {
+  const c = info.settings, s = info.status, comp = info.components;
+  $("#cam-enabled").checked = c.enabled;
+  if (document.activeElement?.closest?.("#eyes-card") == null) {
+    $("#cam-source").value = c.source; $("#cam-index").value = c.index; $("#cam-mirror").checked = c.mirror;
+  }
+  const missing = !comp.installed;
+  $("#cam-install").hidden = !missing && !camInstalling;
+  if (missing) $("#cam-install-text").textContent = "要用摄像头，先装摄像头组件（约 50 MB，只装一次）：";
+  let text;
+  if (!c.enabled) text = "没有打开。";
+  else if (s.error) text = `摄像头没开起来：${s.error}`;
+  else if (!s.running) text = "正在打开摄像头……";
+  else if (!s.frames) text = "正在打开摄像头……";
+  else {
+    text = `正在看（${CAM_SOURCE[s.source] || s.source}，每秒 ${s.fps} 帧，亮度 ${s.brightness}）：` +
+      (s.present ? `你在电脑前（${minutesAgo(s.present_since)}来的）` + (s.looking ? "，正看着屏幕" : "") : (s.face ? "看到一张脸，再确认一下……" : "没看到你")) + "。";
+    if (s.ir_error && c.source === "auto") text += ` 红外摄像头用不了：${s.ir_error}`;
+    if (info.face && info.face.sees_you) text += " UE5 里的她正看着你。";
+  }
+  $("#cam-status").textContent = text;
+}
+
+function renderHello(info) {
+  $("#hello-enabled").checked = info.settings.enabled;
+  $("#hello-status").textContent = (info.available ? "Windows Hello：" : "Windows Hello 用不了：") + info.reason +
+    (info.settings.enabled ? "。已打开：重要操作前会弹出确认。" : "。");
+}
+
+async function loadEyes() {
+  try { renderCamera(await api("/api/camera")); } catch (e) { $("#cam-status").textContent = "读取摄像头设置失败：" + e.message; }
+  try { renderHello(await api("/api/hello")); } catch (e) { $("#hello-status").textContent = "读取 Windows Hello 状态失败：" + e.message; }
+  clearInterval(camTimer);
+  camTimer = setInterval(async () => {
+    if (!$("#view-settings").classList.contains("active")) { clearInterval(camTimer); return; }
+    try { renderCamera(await api("/api/camera")); } catch (_) { /* 下次再试 */ }
+    if (!$("#cam-snap").hidden) peekCamera(true);
+  }, 2000);
+}
+
+function camBody() {
+  const idx = $("#cam-index").value.trim();
+  return { enabled: $("#cam-enabled").checked, source: $("#cam-source").value, index: idx === "" ? null : Number(idx),
+    mirror: $("#cam-mirror").checked };
+}
+
+function camResult(text, cls) { const r = $("#cam-result"); r.textContent = text; r.className = "test-result " + cls; }
+
+async function saveCamera() {
+  const info = await api("/api/camera/settings", camBody());
+  renderCamera(info);
+  return info;
+}
+
+async function peekCamera(quiet) {
+  const img = $("#cam-snap");
+  try {
+    const r = await fetch("/api/camera/snapshot?t=" + Date.now());
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `出错了（${r.status}）`);
+    const url = URL.createObjectURL(await r.blob());
+    if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+    img.src = url; img.hidden = false;
+    if (!quiet) camResult("绿框 = 找到你、正看着屏幕；橙框 = 找到你、没看屏幕。再点一次收起。", "ok");
+  } catch (e) { img.hidden = true; if (!quiet) camResult(e.message, "neg"); }
+}
+
+$("#cam-enabled").addEventListener("change", async () => {
+  try { const info = await saveCamera(); camResult(info.settings.enabled ? "已打开。" : "已关闭。", "ok"); if (!info.settings.enabled) $("#cam-snap").hidden = true; }
+  catch (e) { camResult(e.message, "neg"); }
+});
+$("#cam-save").addEventListener("click", async () => {
+  try { await saveCamera(); camResult("已保存。", "ok"); } catch (e) { camResult(e.message, "neg"); }
+});
+$("#cam-peek").addEventListener("click", async () => {
+  if (!$("#cam-snap").hidden) { $("#cam-snap").hidden = true; camResult("", ""); return; }
+  await peekCamera(false);
+});
+$("#cam-install-btn").addEventListener("click", async () => {
+  if (camInstalling) return;
+  camInstalling = true;
+  const btn = $("#cam-install-btn"), logBox = $("#cam-install-log"), msg = $("#cam-install-text");
+  btn.disabled = true; btn.textContent = "正在安装……";
+  logBox.hidden = false; logBox.textContent = "";
+  msg.textContent = "正在安装摄像头组件，请不要关闭远黛。"; msg.classList.remove("neg");
+  let done = null;
+  try {
+    const r = await fetch("/api/camera/install", { method: "POST" });
+    if (!r.ok) throw new Error(`安装请求失败（${r.status}）`);
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done: end } = await reader.read();
+      if (end) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+        for (const line of chunk.split("\n")) {
+          if (!line.startsWith("data: ")) continue;
+          const ev = JSON.parse(line.slice(6));
+          if (ev.type === "log") { logBox.textContent += ev.line + "\n"; logBox.scrollTop = logBox.scrollHeight; }
+          if (ev.type === "done") done = ev;
+        }
+      }
+    }
+    if (!done) throw new Error("安装过程中连接断了，请再点一次“安装摄像头组件”。");
+  } catch (e) { done = { ok: false, message: e.message }; }
+  camInstalling = false;
+  btn.disabled = false; btn.textContent = "安装摄像头组件";
+  if (done.ok) { toast(done.message); await loadEyes(); }
+  else { msg.textContent = done.message; msg.classList.add("neg"); }
+});
+
+function helloResult(text, cls) { const r = $("#hello-result"); r.textContent = text; r.className = "test-result " + cls; }
+$("#hello-test").addEventListener("click", async () => {
+  helloResult("请看 Windows Hello 弹出的窗口……", "");
+  try { const r = await api("/api/hello/test", {}); renderHello(r); helloResult(r.ok ? "通过了：" + r.message : "没通过：" + r.message, r.ok ? "ok" : "neg"); }
+  catch (e) { helloResult(e.message, "neg"); }
+});
+$("#hello-enabled").addEventListener("change", async (ev) => {
+  const want = ev.target.checked;
+  ev.target.checked = !want;          // 确认通过了才改
+  helloResult("请看 Windows Hello 弹出的窗口……", "");
+  try { renderHello(await api("/api/hello/settings", { enabled: want })); helloResult(want ? "已打开。" : "已关闭。", "ok"); }
+  catch (e) { helloResult(e.message, "neg"); }
+});
+
+async function loadVoice() {
+  try { voiceInfo = await api("/api/voice"); renderVoiceForm(); }
+  catch (e) { $("#v-result").textContent = "读取语音设置失败：" + e.message; $("#v-result").className = "test-result neg"; }
+}
+
+function voiceBody() {
+  const tts = $("#v-tts").value;
+  return {
+    stt: $("#v-stt").value, stt_base_url: $("#v-stt-url").value.trim(), stt_model: $("#v-stt-model").value.trim(),
+    stt_key: $("#v-stt-key").value.trim(),
+    tts, tts_voice: tts === "custom" ? $("#v-tts-voice-text").value.trim() : $("#v-voice").value,
+    tts_base_url: $("#v-tts-url").value.trim(), tts_model: $("#v-tts-model").value.trim(),
+    tts_key: $("#v-tts-key").value.trim(),
+  };
+}
+
+function setVoiceResult(text, cls) { const r = $("#v-result"); r.textContent = text; r.className = "test-result " + cls; }
+
+async function saveVoice() {
+  const r = await api("/api/voice/settings", voiceBody());
+  voiceInfo = r.voice; renderVoiceForm();
+  return r.voice;
+}
+
+$("#v-stt").addEventListener("change", () => updateVoiceForm());
+$("#v-tts").addEventListener("change", () => updateVoiceForm(""));
+$("#v-save").addEventListener("click", async () => {
+  try {
+    const info = await saveVoice();
+    if (info.problems.length) setVoiceResult("已保存。还差一步：" + info.problems[0], "warn");
+    else setVoiceResult("已保存。回到“对话”页点“语音”就能开始说话。", "ok");
+  } catch (e) { setVoiceResult(e.message, "neg"); }
+});
+$("#v-preview").addEventListener("click", async () => {
+  const btn = $("#v-preview");
+  btn.disabled = true; setVoiceResult("正在合成…", "");
+  try {
+    await saveVoice();
+    const r = await fetch("/api/voice/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    if (!r.ok) {
+      let msg = `试听失败（${r.status}）`;
+      try { msg = (await r.json()).detail || msg; } catch (_) { /* ignore */ }
+      throw new Error(msg);
+    }
+    const url = URL.createObjectURL(await r.blob());
+    const a = new Audio(url);
+    a.onended = () => URL.revokeObjectURL(url);
+    await a.play().catch(() => {});
+    setVoiceResult("正在播放试听（设置已保存）。", "ok");
+  } catch (e) { setVoiceResult(e.message, "neg"); }
+  finally { btn.disabled = false; }
+});
+let voiceInstalling = false;
+$("#voice-install-btn").addEventListener("click", async () => {
+  const btn = $("#voice-install-btn"), logBox = $("#voice-install-log"), msg = $("#voice-install-text");
+  btn.disabled = true; btn.textContent = "正在安装…"; voiceInstalling = true;
+  logBox.hidden = false; logBox.textContent = "";
+  msg.textContent = "正在安装语音组件（约 80 MB），请不要关闭远黛。"; msg.classList.remove("neg");
+  let done = null;
+  try {
+    const r = await fetch("/api/voice/install", { method: "POST" });
+    if (!r.ok) throw new Error(`安装请求失败（${r.status}）`);
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done: end } = await reader.read();
+      if (end) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+        for (const line of chunk.split("\n")) {
+          if (!line.startsWith("data: ")) continue;
+          const ev = JSON.parse(line.slice(6));
+          if (ev.type === "log") { logBox.textContent += ev.line + "\n"; logBox.scrollTop = logBox.scrollHeight; }
+          if (ev.type === "done") done = ev;
+        }
+      }
+    }
+    if (!done) throw new Error("安装过程中连接断了，请再点一次“安装语音组件”。");
+  } catch (e) { done = { ok: false, message: e.message }; }
+  voiceInstalling = false;
+  btn.disabled = false; btn.textContent = "安装语音组件";
+  if (done.ok) {
+    toast(done.message);
+    await loadVoice();
+  } else {
+    msg.textContent = done.message;
+    msg.classList.add("neg");
+  }
+});
+
+(async () => {
+  checkStale();
+  try {
+    await loadState();
+    await loadHistory();
+    pollFeed();
+    if (state.interrupted && state.interrupted.length) {
+      toast(`有 ${state.interrupted.length} 个任务上次没做完，可以在左边“任务”页点“继续”`);
+    }
+    if (!state.configured) showView("settings");
+    else $("#input").focus();
+  } catch (e) {
+    toast("连接远黛失败：" + e.message, true);
+  }
+})();
+
+// ================================================================ 云端记忆（PI）
+let piInfo = null, piReq = 0;
+function piResult(id, text, cls) { const r = $(id); r.textContent = text; r.className = "test-result " + (cls || ""); }
+function piAgo(t) {
+  if (!t) return "";
+  const s = Math.max(0, Math.round(Date.now() / 1000 - t));
+  return s < 60 ? "刚刚" : s < 3600 ? `${Math.round(s / 60)} 分钟前` : new Date(t * 1000).toLocaleString();
+}
+function renderPI(d) {
+  piInfo = d;
+  const status = $("#pi-status");
+  let text, cls;
+  if (d.signed_in) {
+    const waiting = d.pending + d.tasks_unsent;
+    text = `已登录 ${d.email || ""}。` + (d.last_error ? `同步没成功：${d.last_error}` :
+      d.syncing ? "正在同步…" : waiting ? `还有 ${d.pending} 条记忆改动、${d.tasks_unsent} 个任务等着发到云端。` :
+      `全部已同步${d.last_sync ? `（${piAgo(d.last_sync)}）` : ""}。`);
+    cls = d.last_error ? "neg" : "ok";
+  } else if (d.active) {
+    text = `没有登录：新的记忆先存在这台电脑上（${d.pending} 条），登录后自动发到云端。`; cls = "warn";
+  } else if (!d.key_saved) {
+    text = "还没有开启。现在记忆只存在这台电脑上。按下面的步骤开启（大约 3 分钟）。"; cls = "";
+  } else {
+    text = "Key 已保存。下一步：注册或登录。登录后，这台电脑上原有的记忆会搬到云端（原文件留一份只读备份）。"; cls = "";
+  }
+  if (d.migration && d.migration.at && d.signed_in) text += ` 第一次登录时搬上去 ${d.migration.memories} 条原有记忆${d.migration.backup ? `，备份在 data/pi/backup/${d.migration.backup}` : ""}。`;
+  status.textContent = text; status.className = "pi-status " + cls;
+  $("#pi-setup").hidden = d.signed_in;
+  $("#pi-key-how").open = !d.key_saved;
+  $("#pi-key").placeholder = d.key_saved ? "已保存，不改就留空" : "sb_publishable_…";
+  $("#pi-key-hint").textContent = d.key_saved ? `已保存 ${d.key_masked}` : "";
+  if (document.activeElement !== $("#pi-url")) $("#pi-url").value = d.url || d.default_url;
+  $("#pi-login").hidden = d.signed_in || !d.key_saved;
+  $("#pi-online").hidden = !d.signed_in;
+  const rej = $("#pi-rejected");
+  const lines = (d.rejected || []).map((r) => `“${(r.content || r.key || "").slice(0, 40)}”没有存进云端：${r.text}`)
+    .concat((d.task_problems || []).map((p) => `任务 ${p.task_id} 的一条记录没有存进云端：${p.error === "conflict" ? "云端已有内容不同的同一条记录（没有覆盖）" : p.error}`));
+  rej.hidden = !lines.length; rej.textContent = lines.join("\n");
+}
+async function loadPI() {
+  const n = ++piReq;
+  try { const d = await api("/api/pi"); if (n === piReq) renderPI(d); }
+  catch (e) { $("#pi-status").textContent = "读取云端记忆状态失败：" + e.message; }
+}
+async function piDo(btn, resultId, fn) {
+  btn.disabled = true; piResult(resultId, "请稍候…", "");
+  try { await fn(); } catch (e) { piResult(resultId, e.message, "neg"); }
+  finally { btn.disabled = false; }
+}
+$("#pi-save").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-save-result", async () => {
+  const key = $("#pi-key").value.trim();
+  if (!key && !piInfo?.key_saved) throw new Error("先粘贴 Publishable key");
+  ++piReq; renderPI(await api("/api/pi/config", { url: $("#pi-url").value.trim(), key }));
+  $("#pi-key").value = "";
+  piResult("#pi-save-result", "已保存。下一步：在下面注册或登录。", "ok");
+}));
+function piCreds() {
+  const email = $("#pi-email").value.trim(), password = $("#pi-password").value;
+  if (!email || !password) throw new Error("请填写邮箱和密码");
+  return { email, password };
+}
+$("#pi-signin").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-login-result", async () => {
+  const d = await api("/api/pi/login", piCreds());
+  ++piReq; renderPI(d); $("#pi-password").value = "";
+  piResult("#pi-login-result", "", "");
+  toast(d.migrated_now ? `已登录。原有的 ${d.migrated_now.memories} 条记忆正在搬到云端` : "已登录云端记忆");
+  setTimeout(loadPI, 3000);
+}));
+$("#pi-signup").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-login-result", async () => {
+  const d = await api("/api/pi/signup", piCreds());
+  ++piReq; renderPI(d);
+  if (d.confirm) piResult("#pi-login-result", "确认邮件已发出：打开邮箱（也看看垃圾邮件），点邮件里的链接，然后回到这里点“登录”。", "ok");
+  else { piResult("#pi-login-result", "", ""); toast("已注册并登录"); }
+}));
+$("#pi-sync").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-sync-result", async () => {
+  const d = await api("/api/pi/sync", {});
+  ++piReq; renderPI(d);
+  piResult("#pi-sync-result", d.last_error ? "" : "已同步", d.last_error ? "" : "ok");
+}));
+$("#pi-signout").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-sync-result", async () => {
+  ++piReq; renderPI(await api("/api/pi/logout", {}));
+  piResult("#pi-sync-result", "", "");
+}));

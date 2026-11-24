@@ -1,0 +1,210 @@
+"""界面自检用的假模型服务（OpenAI 兼容接口），不联网、不需要 Key。
+
+python tests/e2e/fake_model.py <端口>
+
+- GET  /v1/models：返回一批聊天模型 + 画图/向量等其他类型
+- POST /v1/chat/completions：
+  - “连接测试” → 回复“你好”
+  - 消息里有“读文件” → 调用 read_file 读 hello.txt
+  - 消息里有“加法” → 调用 MCP 工具 demo__add(2, 3)
+  - 消息里有“慢任务” → 等 2 秒再调用 read_file（用来测试“停止”和“继续”）
+  - 回答末尾写着是哪个模型做的（用来测“按任务选模型”：多步骤任务换成复杂任务的模型）
+  - 刚收到工具结果 → 回复“工具结果：…”（任务里有“要修正”时先回复一份“初稿”）
+  - 检查员（完成检查）→ 回答里有“初稿”判为发现问题，否则通过
+  - “【独立检查发现问题】” → 回复修正后的回答（任务里有“修不好”时仍是初稿 → 部分完成）
+  - “【继续】用户让你把上次没做好的部分补上” → 回复补好的完整回答
+  - 她自己过日子的提示（“（这条不是用户发的…”且要求回答 JSON）→ 接下来做一件 1 分钟的事；
+    只在她刚“凑近了说”过、之后还没主动说过时，记下一个想跟你说的念头（让界面自检能等到她主动说话）
+  - 主动找你说话的提示（“（这条不是用户发的…”）→ 带【动作：挥手】的一句
+  - “撒个娇” → 系统提示里有配动作的说明时，回答开头带【动作：凑近】
+  - 其他 → 回复“收到：<原话>”
+  - 评估 Skill：“评估演示”且技能目录里有 ui-demo → 她自己调用 load_skill 读它，读到后回答“按演示做法：…”；
+    评分员 → 回答里有“演示做法”判为做到了（所以“用 Skill”通过、“不用”不通过）
+  - 模型名为 bad-key-model 时一律返回 401（模拟 Key 不对）
+- POST /v1/embeddings：假向量，同一组里的词（猫/小家伙/团子……）方向相同，用来测“按意思找记忆”
+"""
+import json
+import math
+import struct
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+MODELS = ["deepseek-chat", "deepseek-reasoner", "gpt-4o", "gpt-4o-mini", "claude-sonnet-4-5",
+          "gemini-2.5-pro", "gemini-2.5-flash", "qwen3-max", "kimi-k2", "glm-4.6",
+          "text-embedding-3-small", "dall-e-3", "whisper-1", "flux-1-schnell"]
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _send(self, obj, code=200):
+        out = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def do_GET(self):  # noqa: N802
+        if self.path.rstrip("/").endswith("/models"):
+            self._send({"object": "list", "data": [{"id": m} for m in MODELS]})
+        else:
+            self._send({"error": "not found"}, 404)
+
+    def do_POST(self):  # noqa: N802
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path.rstrip("/").endswith("/audio/transcriptions"):
+            # 语音识别：收到的应该是一段 WAV（multipart 上传）
+            if b"RIFF" not in raw or b"WAVE" not in raw or len(raw) < 4000:
+                self._send({"error": {"message": "没有收到音频"}}, 400)
+            else:
+                self._send({"text": "现在几点了"})
+            return
+        if self.path.rstrip("/").endswith("/audio/speech"):
+            # 语音合成：返回 0.6 秒 24 kHz 的 16 位 PCM（440 Hz 正弦波）
+            out = b"".join(struct.pack("<h", int(6000 * math.sin(2 * math.pi * 440 * i / 24000)))
+                           for i in range(int(24000 * 0.6)))
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/pcm")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+            return
+        body = json.loads(raw)
+        if self.path.rstrip("/").endswith("/embeddings"):
+            groups = [("猫", "小家伙", "团子", "宠物"), ("例会", "开会", "会议")]
+            inputs = body["input"] if isinstance(body["input"], list) else [body["input"]]
+            data = [{"index": i, "embedding": [0.1] + [float(sum(t.count(w) for w in g)) for g in groups]}
+                    for i, t in enumerate(inputs)]
+            self._send({"data": data, "model": body.get("model")})
+            return
+        if body.get("model") == "bad-key-model":  # 模拟 Key 不对
+            out = b'{"error": {"message": "Incorrect API key provided"}}'
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+            return
+        msgs = body["messages"]
+        last = msgs[-1]
+        text = last.get("content") or ""
+        goal = next((m.get("content") or "" for m in reversed(msgs)
+                     if m["role"] == "user" and not (m.get("content") or "").startswith("【")), "")
+        if msgs[0]["role"] == "user" and text.startswith("你是远黛的记忆整理员"):
+            # 自动整理记忆：只认“最近的对话”里的“我家的狗叫旺财”
+            recent = text.split("## 最近的对话")[-1]
+            found = [{"content": "用户家的狗叫旺财", "kind": "fact", "said_by_user": True,
+                      "evidence": "我家的狗叫旺财"}] if "我家的狗叫旺财" in recent else []
+            # 被纠正：“不是这样的，我说的晚点是晚上九点以后” → 学到一条做事方法
+            lessons = [{"lesson": "用户说“晚点”一般指晚上九点以后，约时间时按这个理解",
+                        "evidence": "我说的晚点是晚上九点以后"}] if "我说的晚点是晚上九点以后" in recent else []
+            msg = {"role": "assistant", "content": json.dumps({"memories": found, "corrections": [], "lessons": lessons},
+                                                              ensure_ascii=False)}
+        elif msgs[0]["role"] == "user" and text.startswith("你是远黛的改进顾问"):
+            # 自我改进：提出一条通用的心得（不含任何任务答案）
+            msg = {"role": "assistant", "content": json.dumps({
+                "diagnosis": "简单的知识问题没有直接给出答案。", "changes": "加了一条：简单问题直接给出答案。",
+                "rules": ["简单的知识问题直接给出答案和单位，不要复述问题。"]}, ensure_ascii=False)}
+        elif "## 工作心得" in msgs[0]["content"] and "公里" in text and last["role"] == "user":
+            msg = {"role": "assistant", "content": "1 公里等于 1000 米。"}   # 采用心得后这题能做对
+        elif msgs[0]["role"] == "system" and msgs[0]["content"].startswith("你是评分员"):
+            ok = "演示做法" in text.split("## 助手的最终回答")[-1].split("## 助手写出")[0]
+            msg = {"role": "assistant", "content": json.dumps({"results": [
+                {"text": "回答里用了演示做法", "passed": ok, "evidence": "看到了“演示做法”" if ok else "回答里没有演示做法"}],
+                "summary": "ok"}, ensure_ascii=False)}
+        elif last["role"] == "user" and "评估演示" in text and "- ui-demo：" in msgs[0]["content"]:
+            msg = self._call("load_skill", {"name": "ui-demo"})
+        elif last["role"] == "tool" and '<skill_content name="ui-demo">' in text:
+            msg = {"role": "assistant", "content": "按演示做法：先打招呼，再回答。"}
+        elif text.startswith("记住：") and last["role"] == "user":
+            msg = self._call("remember", {"content": "用户" + text[3:].lstrip("我"), "kind": "fact",
+                                          "said_by_user": True, "evidence": text[3:]})
+        elif msgs[0]["role"] == "system" and msgs[0]["content"].startswith("你是远黛的独立检查员"):
+            final = text.split("## 远黛的最终回答")[-1]
+            if "初稿" in final:
+                verdict = {"verdict": "fail", "reason": "回答不完整", "problems": ["初稿不完整"]}
+            else:
+                verdict = {"verdict": "pass", "reason": "回答和工具结果一致", "problems": []}
+            msg = {"role": "assistant", "content": json.dumps(verdict, ensure_ascii=False)}
+        elif last["role"] == "user" and text.startswith("【独立检查发现问题】"):
+            # 任务里有“修不好”：修正后还是不完整 → 部分完成
+            msg = {"role": "assistant", "content": "初稿：还是只写了一半" if "修不好" in goal else "修正后的完整回答"}
+        elif last["role"] == "user" and text.startswith("【继续】用户让你把上次没做好的部分补上"):
+            msg = {"role": "assistant", "content": "补好了：这次是完整的回答"}
+        elif "分步任务" in goal and msgs[0]["role"] == "system" and "update_plan" in msgs[0]["content"]:
+            # 多步骤任务：先列计划 → 读文件 → 按读到的更新计划 → 回答（证明计划说明送到了模型、计划显示在页面上）
+            after = msgs[max(i for i, m in enumerate(msgs) if m["role"] == "user" and m.get("content") == goal) + 1:]
+            n = sum(1 for m in after if m["role"] == "tool")
+            if n == 0:
+                msg = self._call("update_plan", {"requirements": ["读 hello.txt", "告诉用户里面写了什么"],
+                                                 "steps": [{"text": "读 hello.txt", "status": "in_progress"},
+                                                           {"text": "回答", "status": "pending"}]})
+            elif n == 1:
+                msg = self._call("read_file", {"path": "hello.txt"})
+            elif n == 2:
+                msg = self._call("update_plan", {"steps": [{"text": "读 hello.txt", "status": "done"},
+                                                           {"text": "回答", "status": "done"}],
+                                                 "reason": "已经读到文件内容"})
+            else:
+                msg = {"role": "assistant", "content": f"分步任务完成：hello.txt 里写着问候语。（{body.get('model')} 做的）"}
+        elif last["role"] == "tool":
+            msg = {"role": "assistant", "content": ("初稿：只写了一半" if ("要修正" in goal or "修不好" in goal)
+                                                    else "工具结果：" + text[:200])}
+        elif "连接测试" in text:
+            msg = {"role": "assistant", "content": "你好"}
+        elif "慢任务" in text:
+            time.sleep(2)
+            msg = self._call("read_file", {"path": "hello.txt"})
+        elif "读文件" in text:
+            msg = self._call("read_file", {"path": "hello.txt"})
+        elif "几点" in text:   # 语音对话：能看出系统提示里有没有“语音对话”的要求
+            voice = "## 语音对话" in msgs[0]["content"]
+            msg = {"role": "assistant", "content": ("语音模式：" if voice else "") + "现在是下午三点。"}
+        elif last["role"] == "user" and text.startswith("（这条不是用户发的") and "只回答一个 JSON" in text:
+            msg = {"role": "assistant", "content": json.dumps(self._life(text), ensure_ascii=False)}
+        elif last["role"] == "user" and text.startswith("（这条不是用户发的"):
+            # 她主动找你说话：带个挥手的动作
+            msg = {"role": "assistant", "content": "【动作：挥手】\n跟你说一声，我刚刚在房间里忙自己的事呢。"}
+        elif "撒个娇" in text and last["role"] == "user":
+            # 屏幕小世界：系统提示里有配动作的说明时，她选“凑近”（证明说明真的送到了模型）
+            gesture = "【动作：凑近】\n" if "【动作：X】" in msgs[0]["content"] else ""
+            msg = {"role": "assistant", "content": gesture + "收到：" + text[:100]}
+        elif "加法" in text:
+            msg = self._call("demo__add", {"a": 2, "b": 3})
+        else:
+            msg = {"role": "assistant", "content": "收到：" + text.split("\n")[0][:100]}
+        self._send({"choices": [{"message": msg}], "usage": {"prompt_tokens": 40, "completion_tokens": 10,
+                                                             "total_tokens": 50}})
+
+    PLAN = [("在书架前挑一本书", "bookshelf", "stand_browse"), ("窝在沙发上看书", "sofa", "sit_read"),
+            ("站在窗边看外面", "window", "stand_window"), ("在桌前写写画画", "desk", "sit_write"),
+            ("托着腮发会儿呆", "desk", "sit_chin"), ("靠在沙发上刷手机", "sofa", "sit_phone"),
+            ("无聊了躺一会儿", "sofa", "lie_rest")]
+    step = 0
+
+    @classmethod
+    def _life(cls, text):
+        cls.step += 1
+        doing, spot, pose = cls.PLAN[cls.step % len(cls.PLAN)]
+        nxt = {"doing": doing, "spot": spot, "pose": pose, "minutes": 1}
+        if "\"away\"" in text:          # 回想没运行的那段
+            return {"away": [{"doing": "窝在沙发上看书", "spot": "sofa", "pose": "sit_read", "minutes": 30,
+                              "happened": "书里写到一片海"}], "next": nxt}
+        recent = text.split("最近的事：")[-1]
+        tell = ""
+        if (recent.rfind("凑近了说") > recent.rfind("她想跟你说件事") and "你还记着想跟用户说" not in text):
+            tell = "窗台上落了一只小鸟"
+        return {"happened": "窗台上落了一只小鸟" if tell else "", "tell": tell, "next": nxt}
+
+    @staticmethod
+    def _call(name, args):
+        return {"role": "assistant", "content": "", "tool_calls": [{
+            "id": "call_1", "type": "function",
+            "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}]}
+
+    def log_message(self, *a):
+        pass
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()

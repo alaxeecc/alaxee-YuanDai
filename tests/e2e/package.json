@@ -1,0 +1,10 @@
+{
+  "name": "yuandai-ui-check",
+  "private": true,
+  "type": "module",
+  "description": "远黛网页界面自检（开发用）：python tests/e2e/run_ui_check.py",
+  "devDependencies": {
+    "@sparticuz/chromium": "^153.0.0",
+    "puppeteer-core": "^25.18.1"
+  }
+}

@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>远黛</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23395b64'/%3E%3Cpath d='M8 44 L24 26 L33 35 L42 22 L56 44 Z' fill='%23e8efe9'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16"/><path d="M8 44 L24 26 L33 35 L42 22 L56 44 Z"/></svg>
+      <div><b>远黛</b><small>Yuandai</small></div>
+    </div>
+    <button id="new-chat" class="new-chat">＋ 新对话</button>
+    <nav>
+      <button class="nav active" data-view="chat"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z"/></svg><span>对话</span></button>
+      <button class="nav" data-view="memory"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6c0 2.2 1.2 3.6 2.2 4.6.6.6.8 1.1.8 1.9V18h6v-2.5c0-.8.2-1.3.8-1.9 1-1 2.2-2.4 2.2-4.6a6 6 0 0 0-6-6zM9.5 21h5"/></svg><span>记忆</span></button>
+      <button class="nav" data-view="tasks"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg><span>任务</span></button>
+      <button class="nav" data-view="ext"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v4h4v6h-4v4H9v-4H5V7h4zM9 7v6h6V7z"/></svg><span>Skills / MCP</span></button>
+      <button class="nav" data-view="settings"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4z"/></svg><span>设置</span></button>
+      <a class="nav-link" href="/world" target="_blank" rel="noopener" title="在新标签页打开她的房间"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9H3zM9 20v-6h6v6"/></svg><span>她的房间</span></a>
+    </nav>
+    <button class="model-status" id="model-status" title="点击修改模型设置">
+      <span class="dot" id="model-dot"></span>
+      <span class="model-text"><small>当前模型</small><span id="model-name">未设置</span></span>
+    </button>
+  </aside>
+
+  <main>
+    <!-- 对话 -->
+    <section id="view-chat" class="view active">
+      <div class="chat-top">
+        <div class="switcher">
+          <button type="button" id="switch-btn" class="switch-btn" title="切换模型">
+            <span class="dot" id="switch-dot"></span>
+            <span id="switch-label">选择模型</span>
+            <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div id="switch-panel" class="switch-panel" hidden>
+            <input id="switch-search" placeholder="搜索模型…" spellcheck="false" autocomplete="off">
+            <div id="switch-body" class="switch-body"></div>
+            <div class="switch-foot">
+              <button type="button" id="switch-refresh" class="link">刷新列表</button>
+              <button type="button" id="switch-manage" class="link">换服务 / 管理 Key…</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="messages" class="messages">
+        <div id="empty" class="empty">
+          <svg class="logo big" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16"/><path d="M8 44 L24 26 L33 35 L42 22 L56 44 Z"/></svg>
+          <h1>你好，我是远黛</h1>
+          <p>可以直接聊天，也可以让我查资料、读写工作目录里的文件。</p>
+          <div class="chips">
+            <button class="chip" data-prompt="你能帮我做些什么？">你能帮我做些什么？</button>
+            <button class="chip" data-prompt="看看工作目录里有哪些文件，简单介绍一下这个项目。">看看工作目录里有什么</button>
+            <button class="chip" data-prompt="帮我搜一下今天的科技新闻，挑三条最重要的。">搜一下今天的科技新闻</button>
+          </div>
+        </div>
+      </div>
+      <div id="voice-bar" class="voice-bar" hidden>
+        <span class="voice-dot" id="voice-dot"></span>
+        <span id="voice-state">正在连接…</span>
+        <small class="hint">直接说话就行；远黛说话时你开口，她会停下来听你说。用扬声器外放时，打断她的那句话可能混进她的声音听不清，戴耳机最灵敏、最准。</small>
+      </div>
+      <form id="composer" class="composer">
+        <textarea id="input" rows="1" placeholder="和远黛说点什么…" title="Enter 发送，Shift+Enter 换行"></textarea>
+        <button type="button" id="voice-btn" class="ghost voice-btn" title="用麦克风和远黛说话">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span id="voice-label">语音</span>
+        </button>
+        <button type="submit" id="send" class="primary">发送</button>
+        <button type="button" id="stop" class="danger" hidden>停止</button>
+      </form>
+    </section>
+
+    <!-- 记忆 -->
+    <section id="view-memory" class="view">
+      <div class="page">
+        <header class="page-head">
+          <h2>记忆</h2>
+          <p>远黛在每次对话里都会参考这些内容，换了新对话、重启以后也记得。你在聊天里说“记住……”或者“那条不对”，她会自己记下或更正。记忆不会被删除：不再适用的可以“否定”，原文和原因都会保留，随时可以撤回。</p>
+        </header>
+        <div class="card memory-auto">
+          <label class="switch-line"><input type="checkbox" id="memory-auto">
+            <span>从聊天里自动记住<small>对话停下 20 秒后，远黛把刚才的聊天看一遍，记下以后用得上的关于你的事（每次多用一次模型调用）。只记你亲口说的；她猜的会标明“远黛猜的”。你纠正过她的结论（“不是这样的，我的情况是……”），她会顺便总结一条“学到的”做事方法，以后遇到类似情况照着做；学歪了点“否定”。</small></span></label>
+          <div class="row">
+            <span id="memory-auto-status" class="hint"></span>
+            <span class="grow"></span>
+            <button type="button" class="ghost small" id="memory-organize">现在整理</button>
+            <button type="button" class="ghost small" id="memory-organize-old" title="把开启这个功能以前的聊天记录也看一遍（已经记着的不会重复记）">整理以前的聊天</button>
+          </div>
+        </div>
+        <div class="card" id="meaning-card">
+          <h3>按意思找记忆 <span class="hint">记忆多了以后，换个说法也能想起来（例如问“我家那只小家伙”，能找到“养了一只英短猫”）</span></h3>
+          <label class="field">
+            <span>向量服务 <a id="mn-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
+            <select id="mn-provider"></select>
+          </label>
+          <div id="mn-custom" hidden>
+            <label class="field"><span>接口地址</span><input id="mn-url" placeholder="https://…/v1" spellcheck="false"></label>
+            <label class="field"><span>模型名</span><input id="mn-model" placeholder="例如 BAAI/bge-m3" spellcheck="false"></label>
+          </div>
+          <label class="field" id="mn-key-field">
+            <span>API Key</span>
+            <input id="mn-key" type="password" autocomplete="off" spellcheck="false">
+            <small id="mn-key-hint" class="hint"></small>
+          </label>
+          <div class="test-row">
+            <button type="button" id="mn-save" class="primary small">保存</button>
+            <button type="button" id="mn-test" class="ghost small">测试</button>
+            <span id="mn-result" class="test-result"></span>
+          </div>
+        </div>
+        <form id="memory-form" class="card memory-form">
+          <textarea id="memory-content" rows="2" placeholder="让远黛记住一件事，例如：我喜欢简洁的回答"></textarea>
+          <div class="row">
+            <input id="memory-tags" placeholder="标签（可选，用空格分隔，例如：偏好 饮食）">
+            <button type="submit" class="primary">记住</button>
+          </div>
+        </form>
+        <label class="switch-line small"><input type="checkbox" id="show-negated"> 显示已否定的记忆</label>
+        <div id="memory-list" class="memory-list"></div>
+      </div>
+    </section>
+
+    <!-- 任务 -->
+    <section id="view-tasks" class="view">
+      <div class="page">
+        <header class="page-head">
+          <h2>任务</h2>
+          <p>你交给远黛的每件事都是一个任务，过程会一步步记下来。没做完的（被停止、出错、步数用完、远黛被关掉）可以点“继续”接着做，不用从头再来。</p>
+        </header>
+
+        <div class="card">
+          <h3>能力评估 <span class="hint" id="eval-count"></span></h3>
+          <p class="hint">用一套固定的日常任务测试远黛，看看现在的模型和设置能做好多少。每个任务都在临时文件夹里进行，不会动你的文件。会调用模型几十次，大约需要几分钟。</p>
+          <div class="ext-actions">
+            <button class="primary" id="eval-run">开始评估</button>
+            <button class="ghost small" id="eval-stop" hidden>停止评估</button>
+            <span class="hint" id="eval-progress"></span>
+          </div>
+          <label class="switch-line small"><input type="checkbox" id="eval-noplan"> 对比用：这次关掉“任务计划和自我提醒”（这次更新之前的做法），看看它们有没有帮上忙</label>
+          <div id="eval-alert" class="eval-alert" hidden></div>
+          <div id="eval-results" class="memory-list"></div>
+          <details class="eval-history" id="eval-history-box" hidden>
+            <summary>以前的评估</summary>
+            <div id="eval-history" class="memory-list"></div>
+          </details>
+        </div>
+
+        <div class="card" id="improve-card">
+          <h3>自我改进</h3>
+          <p class="hint">远黛看自己在评估里没做好的任务，总结出几条“工作心得”（做事习惯，不改代码），再用同一套任务对比改前改后。你点“采用”才生效，随时可以撤回。会跑两遍评估，需要十几分钟。</p>
+          <div class="ext-actions">
+            <button class="primary" id="improve-run">让远黛自我改进</button>
+            <button class="ghost small" id="improve-stop" hidden>停止</button>
+            <span class="hint" id="improve-progress"></span>
+          </div>
+          <div id="improve-proposal"></div>
+          <div id="improve-active"></div>
+        </div>
+
+        <div class="card">
+          <h3>最近的任务</h3>
+          <div class="ext-actions">
+            <button class="ghost small" id="tasks-refresh">刷新</button>
+          </div>
+          <div id="task-list" class="memory-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Skills / MCP -->
+    <section id="view-ext" class="view">
+      <div class="page">
+        <header class="page-head">
+          <h2>Skills / MCP</h2>
+          <p>Skills 教远黛做特定的事；MCP 让她能用别的软件和网站的功能。两者和用哪个模型无关，换模型不用重新设置。</p>
+        </header>
+
+        <div class="card">
+          <h3>Skills <span class="hint" id="skill-count"></span></h3>
+          <p class="hint">安装方法：在 GitHub 上找到 Skill，复制网页地址（整个仓库或其中某个 Skill 文件夹都行），粘贴到下面的框里，点“安装”。也可以把 Skill 文件夹（里面有 SKILL.md）放进 Skills 文件夹，再点“刷新”。</p>
+          <p class="hint">你给 Claude、Codex 等装过的 Skills（~/.claude/skills、~/.agents/skills）也会出现在这里，可以直接用，也可以单独停用。远黛自己写的 Skill 写好就生效，觉得不对可以停用或删除（删除后能在“详情”里恢复）。</p>
+          <div class="ext-actions">
+            <input id="skill-url" type="text" placeholder="粘贴 GitHub 地址，例如 https://github.com/anthropics/skills" style="flex:1;min-width:260px">
+            <button class="primary small" id="skill-install">安装</button>
+          </div>
+          <div class="ext-actions">
+            <button class="ghost small" id="open-skills">打开 Skills 文件夹</button>
+            <button class="ghost small" id="refresh-ext">刷新</button>
+          </div>
+          <div id="skill-list" class="memory-list"></div>
+        </div>
+
+        <div class="card">
+          <h3>MCP</h3>
+          <p class="hint">配置要从<b>那个 MCP 服务自己的网页</b>（通常是它的 GitHub 页面）复制，是一段以 {"mcpServers": 开头的文字。粘贴到下面的空白框里，点“保存并连接”。需要 Key 的地方可以写成 ${变量名}，远黛会从 .env 读取。</p>
+          <div id="mcp-list" class="memory-list"></div>
+          <textarea id="mcp-config" class="mono" rows="10" spellcheck="false" placeholder="（空白）把从 MCP 服务网页复制的配置粘贴到这里"></textarea>
+          <div class="ext-actions">
+            <button class="primary" id="mcp-save">保存并连接</button>
+            <button class="ghost small" id="mcp-reload">重新连接</button>
+            <span class="hint" id="mcp-path"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 设置 -->
+    <section id="view-settings" class="view">
+      <div class="page">
+        <div id="welcome" class="welcome" hidden>
+          <b>欢迎！先选一个模型就能开始。</b>
+          <span>选服务 → 粘贴 Key（本机模型不需要）→ 选模型 → 保存。以后随时可以在这里换。</span>
+        </div>
+        <header class="page-head"><h2>设置</h2></header>
+
+        <div class="card">
+          <h3><span class="step">1</span>选择模型服务</h3>
+          <div class="provider-group-title">云端服务</div>
+          <div id="providers-cloud" class="providers"></div>
+          <div class="provider-group-title">本机模型程序</div>
+          <div class="test-row scan-row">
+            <button type="button" id="scan-local" class="ghost small">查找本机正在运行的模型程序</button>
+            <span id="scan-result" class="hint"></span>
+          </div>
+          <div id="providers-local" class="providers"></div>
+          <div class="provider-group-title">自定义接口（可以添加多个，互不影响）</div>
+          <div id="providers-custom" class="providers"></div>
+        </div>
+
+        <div class="card">
+          <h3><span class="step">2</span>连接信息</h3>
+          <label class="field" id="name-field" hidden>
+            <span>名称（自己起，方便认出来）</span>
+            <input id="f-name" placeholder="留空会按地址自动起名" spellcheck="false" autocomplete="off" maxlength="40">
+          </label>
+          <label class="field">
+            <span>接口地址</span>
+            <input id="f-base-url" placeholder="https://…/v1" spellcheck="false">
+          </label>
+          <label class="field" id="key-field">
+            <span>API Key <a id="key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
+            <div class="input-with-btn">
+              <input id="f-api-key" type="password" autocomplete="off" spellcheck="false">
+              <button type="button" id="toggle-key" class="ghost small">显示</button>
+            </div>
+            <small id="key-hint" class="hint"></small>
+          </label>
+          <label class="field">
+            <span>模型</span>
+            <div class="input-with-btn">
+              <input id="f-model" placeholder="从下面的列表里选，或直接输入模型名" spellcheck="false" autocomplete="off">
+              <button type="button" id="fetch-models" class="ghost small">获取列表</button>
+            </div>
+            <small id="models-hint" class="hint"></small>
+            <div id="settings-models" class="model-picker" hidden>
+              <input id="settings-model-search" placeholder="搜索模型…" spellcheck="false" autocomplete="off">
+              <div id="settings-model-list" class="model-list"></div>
+            </div>
+          </label>
+          <div class="test-row">
+            <button type="button" id="test-btn" class="ghost">测试连接</button>
+            <span id="test-result" class="test-result"></span>
+            <button type="button" id="delete-provider" class="ghost small danger" hidden>删除这个接口</button>
+          </div>
+          <details class="advanced">
+            <summary>高级</summary>
+            <label class="field">
+              <span>温度 <b id="temp-value">0.7</b>（越低越稳定，越高越有变化）</span>
+              <input id="f-temperature" type="range" min="0" max="1.5" step="0.1" value="0.7">
+            </label>
+            <label class="field">
+              <span>工作目录（远黛读写文件的范围）</span>
+              <input id="f-working-dir" spellcheck="false">
+            </label>
+          </details>
+        </div>
+
+        <div class="card">
+          <h3><span class="step">3</span>权限</h3>
+          <label class="switch-line">
+            <input type="checkbox" id="p-shell">
+            <span><b>允许执行系统命令</b><small>能跑脚本、处理数据，但命令会真的在你电脑上执行。不确定就先别开。</small></span>
+          </label>
+          <label class="switch-line">
+            <input type="checkbox" id="p-read-out">
+            <span><b>允许读取工作目录以外的文件</b><small>关闭时，只能看工作目录里的文件。</small></span>
+          </label>
+          <label class="switch-line">
+            <input type="checkbox" id="p-write-out">
+            <span><b>允许修改工作目录以外的文件</b><small>建议保持关闭。</small></span>
+          </label>
+          <label class="switch-line">
+            <input type="checkbox" id="p-verify">
+            <span><b>做完后自动检查结果</b><small>用过工具的任务做完后，再请模型对照证据核对一遍，发现问题会让远黛自己修正。每个任务多用一次模型调用。关闭时只做不花钱的基本核对（例如文件是否真的写好）。</small></span>
+          </label>
+        </div>
+
+        <div class="save-bar">
+          <button type="button" id="save-btn" class="primary big">保存并开始使用</button>
+        </div>
+
+        <div class="card" id="routing-card">
+          <h3>按任务选模型 <span class="hint">不设置就全部用上面选的模型</span></h3>
+          <p class="hint">和你聊天、简单的事用上面选的<b>日常模型</b>（现在是 <b id="r-main-model"></b>）。远黛判断一件事要分几步做、或者检查发现做得不对时，这件事剩下的部分自动换成<b>复杂任务</b>的模型。她自己过日子、整理记忆用<b>后台</b>的模型（适合免费的）。哪个模型连不上或限流，会自动换下一个能用的。</p>
+          <div class="route" id="r-strong">
+            <label class="field">
+              <span><b>复杂任务</b> <small class="hint">强一些的模型，例如 DeepSeek 的 deepseek-v4-pro</small></span>
+              <select id="r-strong-provider"></select>
+            </label>
+            <div id="r-strong-detail" hidden>
+              <label class="field">
+                <span>模型</span>
+                <div class="input-with-btn">
+                  <input id="r-strong-model" placeholder="例如 deepseek-v4-pro" spellcheck="false" autocomplete="off">
+                  <button type="button" id="r-strong-fetch" class="ghost small">获取列表</button>
+                </div>
+                <select id="r-strong-list" hidden></select>
+              </label>
+              <label class="field" id="r-strong-key-field">
+                <span>API Key <a id="r-strong-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
+                <input id="r-strong-key" type="password" autocomplete="off" spellcheck="false">
+                <small id="r-strong-key-hint" class="hint"></small>
+              </label>
+            </div>
+            <small id="r-strong-status" class="hint"></small>
+          </div>
+          <div class="route" id="r-background">
+            <label class="field">
+              <span><b>后台的事</b> <small class="hint">免费的就够，例如智谱的 GLM Flash</small></span>
+              <select id="r-background-provider"></select>
+            </label>
+            <div id="r-background-detail" hidden>
+              <label class="field">
+                <span>模型</span>
+                <div class="input-with-btn">
+                  <input id="r-background-model" placeholder="例如 glm-4.7-flash" spellcheck="false" autocomplete="off">
+                  <button type="button" id="r-background-fetch" class="ghost small">获取列表</button>
+                </div>
+                <select id="r-background-list" hidden></select>
+              </label>
+              <label class="field" id="r-background-key-field">
+                <span>API Key <a id="r-background-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
+                <input id="r-background-key" type="password" autocomplete="off" spellcheck="false">
+                <small id="r-background-key-hint" class="hint"></small>
+              </label>
+            </div>
+            <small id="r-background-status" class="hint"></small>
+          </div>
+          <label class="field">
+            <span><b>检查员</b> <small class="hint">用过工具的任务做完后，谁来核对</small></span>
+            <select id="r-verifier">
+              <option value="strong">用复杂任务的模型（更可靠，每次多花一点）</option>
+              <option value="main">和干活的同一个模型</option>
+            </select>
+          </label>
+          <div class="test-row">
+            <button type="button" id="r-save" class="primary small">保存</button>
+            <button type="button" id="r-test" class="ghost small">测试这两个模型</button>
+            <span id="r-result" class="test-result"></span>
+          </div>
+        </div>
+
+        <div class="card" id="voice-card">
+          <h3>语音对话 <span class="hint">点对话框旁边的“语音”按钮，就能直接和远黛说话</span></h3>
+          <div id="voice-install" class="voice-install" hidden>
+            <span id="voice-install-text"></span>
+            <button type="button" id="voice-install-btn" class="primary small">安装语音组件</button>
+            <pre id="voice-install-log" class="voice-install-log" hidden></pre>
+          </div>
+          <label class="field">
+            <span>语音识别（把你说的话变成文字） <a id="v-stt-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
+            <select id="v-stt"></select>
+          </label>
+          <div id="v-stt-custom" hidden>
+            <label class="field"><span>接口地址</span><input id="v-stt-url" placeholder="https://…/v1" spellcheck="false"></label>
+            <label class="field"><span>模型名</span><input id="v-stt-model" placeholder="例如 whisper-1" spellcheck="false"></label>
+          </div>
+          <label class="field" id="v-stt-key-field">
+            <span>语音识别的 API Key</span>
+            <input id="v-stt-key" type="password" autocomplete="off" spellcheck="false">
+            <small id="v-stt-key-hint" class="hint"></small>
+          </label>
+          <label class="field">
+            <span>语音合成（把远黛的回答读出来） <a id="v-tts-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
+            <select id="v-tts"></select>
+          </label>
+          <div id="v-tts-custom" hidden>
+            <label class="field"><span>接口地址</span><input id="v-tts-url" placeholder="https://…/v1" spellcheck="false"></label>
+            <label class="field"><span>模型名</span><input id="v-tts-model" placeholder="例如 tts-1" spellcheck="false"></label>
+            <label class="field"><span>声音名</span><input id="v-tts-voice-text" placeholder="例如 alloy" spellcheck="false"></label>
+          </div>
+          <label class="field" id="v-voice-field">
+            <span>声音</span>
+            <select id="v-voice"></select>
+          </label>
+          <label class="field" id="v-tts-key-field">
+            <span>语音合成的 API Key</span>
+            <input id="v-tts-key" type="password" autocomplete="off" spellcheck="false">
+            <small id="v-tts-key-hint" class="hint"></small>
+          </label>
+          <div class="test-row">
+            <button type="button" id="v-save" class="primary small">保存语音设置</button>
+            <button type="button" id="v-preview" class="ghost small">试听声音</button>
+            <span id="v-result" class="test-result"></span>
+          </div>
+        </div>
+
+        <div class="card" id="avatar-card">
+          <h3>UE5 形象 <span class="hint">把远黛的表情、口型和头的动作发给 Unreal Engine 里的 MetaHuman（不需要 iPhone）。怎么装 UE、怎么接上，见项目里的 docs/UE5.md</span></h3>
+          <label class="switch-line">
+            <input type="checkbox" id="av-enabled">
+            <span><b>发给 UE5</b><small>她在想、听你说话、说话、配的动作（笑、害羞……）都会变成表情；语音通话时嘴型跟着她真实的声音，打字聊天时按字数估计。</small></span>
+          </label>
+          <details class="pi-how">
+            <summary>连接设置（一般不用改）</summary>
+            <label class="field"><span>UE 所在电脑的地址</span><input id="av-host" spellcheck="false" placeholder="127.0.0.1"></label>
+            <label class="field"><span>端口</span><input id="av-port" type="number" min="1" max="65535" placeholder="11111"></label>
+            <label class="field"><span>在 UE 里显示的名字（Live Link 主体名）</span><input id="av-subject" spellcheck="false" placeholder="YuanDai"></label>
+            <label class="field"><span>嘴型往后挪多少毫秒 <small class="hint">嘴比声音快就调大，慢就调小</small></span><input id="av-delay" type="number" min="-300" max="1000" step="10"></label>
+            <label class="field"><span>头的动作幅度 <small class="hint">0 = 头不动，1 = 默认，方向反了或太大就调小</small></span><input id="av-head" type="number" min="0" max="3" step="0.1"></label>
+          </details>
+          <div class="test-row">
+            <button type="button" id="av-save" class="primary small">保存</button>
+            <button type="button" id="av-test" class="ghost small">让她笑着说一句</button>
+            <span id="av-result" class="test-result"></span>
+          </div>
+          <p id="av-status" class="hint"></p>
+        </div>
+
+        <div class="card" id="eyes-card">
+          <h3>摄像头与 Windows Hello <span class="hint">都只在你的电脑上处理：不存画面、不上传。说明见项目里的 docs/CAMERA.md</span></h3>
+          <div id="cam-install" class="voice-install" hidden>
+            <span id="cam-install-text"></span>
+            <button type="button" id="cam-install-btn" class="primary small">安装摄像头组件</button>
+            <pre id="cam-install-log" class="voice-install-log" hidden></pre>
+          </div>
+          <label class="switch-line">
+            <input type="checkbox" id="cam-enabled">
+            <span><b>用摄像头看你在不在</b><small>坐下了她知道，走开了她不会对着空屋子说话；UE5 里的她会看着你坐的位置，每次看到你（你回来了、或者刚打开时你就在）都会冲你笑一下。只记“有没有人、坐在哪”，不认人、不存画面。</small></span>
+          </label>
+          <details class="pi-how">
+            <summary>摄像头设置</summary>
+            <label class="field"><span>用哪个摄像头</span>
+              <select id="cam-source">
+                <option value="auto">自动（平时用普通摄像头，关灯了换红外）</option>
+                <option value="rgb">普通摄像头</option>
+                <option value="ir">Windows Hello 的红外摄像头（关灯也看得见）</option>
+              </select>
+            </label>
+            <label class="field"><span>普通摄像头的编号 <small class="hint">有好几个摄像头时：0 是第一个，1 是第二个……</small></span><input id="cam-index" type="number" min="0" max="9"></label>
+            <label class="switch-line"><input type="checkbox" id="cam-mirror"><span><b>左右反过来</b><small>UE5 里她看的方向和你坐的位置左右相反时勾上</small></span></label>
+          </details>
+          <div class="test-row">
+            <button type="button" id="cam-save" class="primary small">保存</button>
+            <button type="button" id="cam-peek" class="ghost small">看看画面</button>
+            <span id="cam-result" class="test-result"></span>
+          </div>
+          <p id="cam-status" class="hint"></p>
+          <img id="cam-snap" class="cam-snap" alt="摄像头画面（框出了找到的脸）" hidden>
+          <hr class="soft">
+          <label class="switch-line">
+            <input type="checkbox" id="hello-enabled">
+            <span><b>重要操作要 Windows Hello 确认</b><small>放宽权限（允许运行命令、读写工作目录以外的文件）、修改外部服务、从网上安装技能、批准工作心得之前，先刷脸 / 指纹 / PIN 确认是你本人。打开和关掉这个开关本身也要确认。</small></span>
+          </label>
+          <div class="test-row">
+            <button type="button" id="hello-test" class="ghost small">试一下 Windows Hello</button>
+            <span id="hello-result" class="test-result"></span>
+          </div>
+          <p id="hello-status" class="hint"></p>
+        </div>
+
+        <div class="card" id="pi-card">
+          <h3>云端记忆 <span class="hint">记忆和做过的事存在云端：换电脑、以后在手机或 3D 形象里，都是同一个她</span></h3>
+          <p id="pi-status" class="pi-status"></p>
+          <div id="pi-setup">
+            <details id="pi-key-how" class="pi-how">
+              <summary>第一步：填 Publishable key（只要填一次）</summary>
+              <ol>
+                <li>打开 <a href="https://supabase.com/dashboard/project/tctpvythljtfetyeyelc/settings/api-keys" target="_blank" rel="noopener noreferrer">supabase.com 上项目 alaxee-momory 的 API Keys 页 ↗</a>（没登录的话先登录 Supabase）。</li>
+                <li>也可以手动找：登录后点项目 <b>alaxee-momory</b> → 左下角齿轮 <b>Project Settings</b> → <b>API Keys</b>。</li>
+                <li>在 <b>Publishable key</b> 那一行点复制按钮（以 <code>sb_publishable_</code> 开头），粘贴到下面。</li>
+                <li><b>不要</b>复制下面的 <b>Secret keys</b>（<code>sb_secret_</code> 开头），远黛会拒收。</li>
+              </ol>
+            </details>
+            <label class="field">
+              <span>Publishable key</span>
+              <input id="pi-key" type="password" autocomplete="off" spellcheck="false" placeholder="sb_publishable_…">
+              <small id="pi-key-hint" class="hint"></small>
+            </label>
+            <details class="pi-how">
+              <summary>项目地址（一般不用改）</summary>
+              <label class="field"><span>项目地址</span><input id="pi-url" spellcheck="false" autocomplete="off"></label>
+            </details>
+            <div class="test-row">
+              <button type="button" id="pi-save" class="ghost small">保存 Key</button>
+              <span id="pi-save-result" class="test-result"></span>
+            </div>
+          </div>
+          <div id="pi-login">
+            <p class="hint" id="pi-login-how">第一次用：填邮箱和密码（至少 6 位），点“注册新账号” → 去邮箱打开 Supabase 发来的邮件，点里面的链接（在这台电脑上点会自动登录）→ 回到这里。以后换电脑：用同一个邮箱和密码点“登录”。</p>
+            <label class="field"><span>邮箱</span><input id="pi-email" type="email" autocomplete="username" spellcheck="false"></label>
+            <label class="field"><span>密码</span><input id="pi-password" type="password" autocomplete="current-password"></label>
+            <div class="test-row">
+              <button type="button" id="pi-signin" class="primary small">登录</button>
+              <button type="button" id="pi-signup" class="ghost small">注册新账号</button>
+              <span id="pi-login-result" class="test-result"></span>
+            </div>
+          </div>
+          <div id="pi-online" class="test-row" hidden>
+            <button type="button" id="pi-sync" class="ghost small">立即同步</button>
+            <button type="button" id="pi-signout" class="ghost small">退出登录</button>
+            <span id="pi-sync-result" class="test-result"></span>
+          </div>
+          <div id="pi-rejected" class="hint" hidden></div>
+        </div>
+
+        <div class="card goto-ext">
+          <span>想让远黛使用 <b>Skills</b> 或 <b>MCP</b>？在左边的“Skills / MCP”页添加。</span>
+          <button type="button" class="ghost small" id="goto-ext">去添加 →</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="stale-banner" class="stale-banner" hidden>
+  <b>远黛已经更新，但现在运行的还是旧版本，部分功能会不正常。</b>
+  <span id="stale-how">请关掉所有远黛的黑色窗口，再双击“启动远黛.bat”重新打开。</span>
+  <button id="stale-restart" class="stale-btn" hidden>立即重启远黛</button>
+  <small id="stale-files" class="stale-files"></small>
+  <button id="stale-close" class="stale-close" title="先不管它">×</button>
+</div>
+<div id="toast" class="toast" hidden></div>
+<audio id="voice-audio" autoplay hidden></audio>
+<script src="/static/app.js"></script>
+</body>
+</html>

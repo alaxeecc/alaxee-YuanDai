@@ -1,0 +1,7 @@
+# 语音对话需要的组件（约 80 MB）。双击“启动远黛”时会自动安装；装不上也不影响打字聊天。
+# Pipecat：实时语音管道（说话检测 Silero VAD、说完判断 Smart Turn v3 都是它自带的 ONNX 小模型，CPU 运行）
+pipecat-ai==1.16.0
+# aiortc：WebRTC（浏览器和远黛之间传声音）；不装 pipecat 的 webrtc 扩展，是为了不多下 70 MB 的 opencv（只有视频才用）
+aiortc>=1.14,<2
+# 微软 Edge 朗读：7.3.1 起适配了微软 2026-10 的新校验，旧版会 403
+edge-tts>=7.3.1,<8

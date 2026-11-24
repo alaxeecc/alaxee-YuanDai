@@ -1,0 +1,232 @@
+"""技能（skills）与外部服务（MCP）测试：不联网，MCP 用 tests/fixtures/mcp_demo_server.py 在本机启动。"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from yuandai.agent import Agent
+from yuandai.config import Settings
+from yuandai.extensions import Extensions
+from yuandai.mcp_client import McpManager, clean_schema, parse_config
+from yuandai.memory import FileMemoryService
+from yuandai.models import MockLLM
+from yuandai.server import AppState, create_app
+from yuandai.skills import SkillLibrary
+from yuandai.tools import ToolRegistry
+
+DEMO = ROOT / "tests" / "fixtures" / "mcp_demo_server.py"
+
+
+def write_skill(root: Path, folder: str, front: str, body: str = "# 做法\n1. 第一步", files: dict | None = None):
+    d = root / folder
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "SKILL.md").write_text(f"---\n{front}\n---\n\n{body}\n", encoding="utf-8")
+    for rel, text in (files or {}).items():
+        (d / rel).parent.mkdir(parents=True, exist_ok=True)
+        (d / rel).write_text(text, encoding="utf-8")
+    return d
+
+
+@pytest.fixture
+def dirs(tmp_path):
+    builtin, data = tmp_path / "builtin", tmp_path / "data"
+    write_skill(builtin, "weekly-report", "name: weekly-report\ndescription: 写周报。用户提到周报时使用。",
+                files={"references/format.md": "周报格式：本周/下周", "scripts/run.py": "print(1)"})
+    write_skill(builtin, "trip", "name: trip\ndescription: 旧版行程规划")
+    write_skill(builtin, "broken", "name: broken")                       # 缺描述
+    write_skill(data / "skills", "trip", "name: trip\ndescription: 新版行程规划（用户自己装的）")
+    return {"builtin": builtin, "data": data, "tmp": tmp_path}
+
+
+def library(dirs) -> SkillLibrary:
+    return SkillLibrary(dirs["builtin"], dirs["data"] / "skills", dirs["data"] / "skills-state.json")
+
+
+def demo_config(path: Path, extra: dict | None = None) -> Path:
+    servers = {"demo": {"command": sys.executable, "args": [str(DEMO)], "env": {"DEMO_TOKEN": "${DEMO_TOKEN}"}}}
+    servers.update(extra or {})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
+    return path
+
+
+# ---------------------------------------------------------------- 技能
+
+def test_skill_scan_override_and_errors(dirs):
+    lib = library(dirs)
+    assert set(lib.skills) == {"weekly-report", "trip"}
+    assert lib.skills["trip"].description.startswith("新版") and lib.skills["trip"].source == "user"
+    assert len(lib.errors) == 1 and "description" in lib.errors[0]["error"]
+
+
+def test_skill_tools_progressive_loading(dirs):
+    lib = library(dirs)
+    reg = ToolRegistry(Settings(working_dir=dirs["tmp"], data_dir=dirs["data"]))
+    from yuandai.skills import register_skill_tools, skills_prompt
+    register_skill_tools(reg, lib)
+    prompt = skills_prompt(lib.enabled())
+    assert "weekly-report：写周报" in prompt and "第一步" not in prompt      # 平时只有名字和描述
+
+    out = reg.call("load_skill", {"name": "weekly-report"})
+    assert "第一步" in out and "references/format.md" in out and "scripts/run.py" in out
+    assert "周报格式" in reg.call("read_skill_file", {"name": "weekly-report", "path": "references/format.md"})
+    assert "只能读取技能目录" in reg.call("read_skill_file", {"name": "weekly-report", "path": "../trip/SKILL.md"})
+    assert "没有可用的技能" in reg.call("load_skill", {"name": "nope"})
+
+    assert lib.set_status("weekly-report", "disabled")
+    assert "没有可用的技能" in reg.call("load_skill", {"name": "weekly-report"})
+    assert "weekly-report" not in skills_prompt(library(dirs).enabled())      # 状态持久保存
+
+
+def test_save_skill_takes_effect_immediately(dirs):
+    lib = library(dirs)
+    reg = ToolRegistry(Settings(working_dir=dirs["tmp"], data_dir=dirs["data"]))
+    from yuandai.skills import register_skill_tools
+    register_skill_tools(reg, lib)
+    assert "错误" in reg.call("save_skill", {"name": "Bad Name", "description": "x", "instructions": "y"})
+    assert "已经有" in reg.call("save_skill", {"name": "trip", "description": "x", "instructions": "y"})
+    out = reg.call("save_skill", {"name": "tea-notes", "description": "记录用户喝茶偏好时使用",
+                                  "instructions": "1. 先问茶名"})
+    assert "现在就生效" in out and "待确认" not in out
+    skill = lib.get("tea-notes")
+    assert skill.status == "enabled" and skill.to_dict()["created_by"] == "yuandai" and skill.version == "1"
+    assert "先问茶名" in reg.call("load_skill", {"name": "tea-notes"})
+
+
+# ---------------------------------------------------------------- MCP 配置
+
+def test_parse_config_variants():
+    assert parse_config("") == {}
+    assert parse_config('{"mcpServers": {}}') == {}
+    assert "a" in parse_config('{"a": {"command": "x"}}')                    # 只粘贴了内层
+    assert "a" in parse_config('{"servers": {"a": {"url": "https://x/mcp"}}}')
+    with pytest.raises(ValueError, match="第 1 行"):
+        parse_config('{"mcpServers": {"a": {"command": "x"},}}')
+    with pytest.raises(ValueError, match="command"):
+        parse_config('{"mcpServers": {"a": {"args": []}}}')
+    with pytest.raises(ValueError, match="args"):
+        parse_config('{"mcpServers": {"a": {"command": "x", "args": "-y"}}}')
+
+
+def test_clean_schema():
+    assert clean_schema(None) == {"type": "object", "properties": {}}
+    assert clean_schema({"$schema": "x", "title": "T", "type": "object"}) == {"type": "object", "properties": {}}
+
+
+# ---------------------------------------------------------------- MCP 连接
+
+def test_mcp_manager_end_to_end(tmp_path):
+    cfg = demo_config(tmp_path / "mcp.json", {
+        "missing": {"command": "no-such-program-yuandai"},
+        "paused": {"command": "x", "disabled": True},
+        "我的 服务": {"command": sys.executable, "args": [str(DEMO)]},
+    })
+    m = McpManager(cfg, tmp_path / "logs", environ={"DEMO_TOKEN": "t"})
+    try:
+        m.reload()
+        st = {s["name"]: s for s in m.status()["servers"]}
+        assert st["demo"]["status"] == "connected" and len(st["demo"]["tools"]) == 2
+        assert st["missing"]["status"] == "error" and "找不到要启动的程序" in st["missing"]["error"]
+        assert st["paused"]["status"] == "disabled"
+
+        tools = {t.name: t for t in m.tools()}
+        assert {"demo__add", "demo__fail-always"} <= set(tools)
+        odd = [n for n in tools if n.endswith("__add") and n != "demo__add"][0]
+        assert all(ch.isascii() for ch in odd) and " " not in odd                 # 名字符合函数名规则
+        assert tools["demo__add"].parameters["required"] == ["a", "b"]
+
+        reg = ToolRegistry(Settings(working_dir=tmp_path, data_dir=tmp_path))
+        reg.add_provider(m.tools)
+        assert "demo__add" in [s["function"]["name"] for s in reg.schemas()]
+        assert reg.call("demo__add", {"a": 2, "b": 40}) == "结果是 42"
+        assert reg.call("demo__fail-always", {"reason": "x"}).startswith("错误：")
+        assert (tmp_path / "logs" / "mcp-demo.log").exists()                      # 服务的报错写进日志
+
+        m.reload()                                                                # 重新连接后照常可用
+        assert reg.call("demo__add", {"a": 1, "b": 1}) == "结果是 2"
+    finally:
+        m.close()
+
+
+def test_mcp_bad_config_does_not_break(tmp_path):
+    (tmp_path / "mcp.json").write_text("{坏的", encoding="utf-8")
+    m = McpManager(tmp_path / "mcp.json", tmp_path / "logs", environ={})
+    try:
+        m.reload()
+        assert "JSON" in m.status()["config_error"] and m.tools() == []
+    finally:
+        m.close()
+
+
+def test_agent_uses_skill_and_mcp_tool(dirs):
+    data = dirs["data"]
+    demo_config(data / "mcp.json")
+    ext = Extensions(data, env_path=dirs["tmp"] / ".env", builtin_skills=dirs["builtin"], environ={})
+    try:
+        ext.start(wait=True)
+        settings = Settings(working_dir=dirs["tmp"], data_dir=data, max_steps=6)
+        llm = MockLLM([
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "c1", "name": "load_skill", "arguments": {"name": "weekly-report"}}]},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "c2", "name": "demo__add", "arguments": {"a": 3, "b": 4}}]},
+            {"role": "assistant", "content": "算好了：7", "tool_calls": []},
+            {"role": "assistant", "content": '{"verdict": "pass", "reason": "ok", "problems": []}'},
+        ])
+        agent = Agent(settings, llm, memory=FileMemoryService(settings.memory_file), extensions=ext)
+        agent.progress = lambda _l: None
+        result = agent.chat("帮我写周报，顺便算 3+4")
+        assert result.ok and result.answer == "算好了：7"
+        system = llm.calls[0][0]["content"]
+        assert "## 可用技能" in system and "weekly-report" in system
+        tool_msgs = [m["content"] for m in llm.calls[2] if m["role"] == "tool"]
+        assert result.verification["verdict"] == "pass"
+        assert "第一步" in tool_msgs[0] and tool_msgs[1] == "结果是 7"
+    finally:
+        ext.close()
+
+
+# ---------------------------------------------------------------- 网页接口
+
+def test_extension_endpoints(dirs):
+    tmp = dirs["tmp"]
+    work = tmp / "work"
+    work.mkdir()
+    cfg = tmp / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {dirs['data']}\n", encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp / ".env", local_path=dirs["data"] / "settings.local.yaml",
+                  environ={"DEMO_TOKEN": "t"}, builtin_skills=dirs["builtin"])
+    c = TestClient(create_app(st, transport=httpx.MockTransport(lambda r: httpx.Response(500))),
+                   base_url="http://127.0.0.1:8765")
+    try:
+        info = c.get("/api/extensions").json()
+        assert {s["name"] for s in info["skills"]} == {"weekly-report", "trip"}
+        assert info["mcp"]["servers"] == []
+
+        info = c.post("/api/skills/trip", json={"enabled": False}).json()
+        assert [s["status"] for s in info["skills"] if s["name"] == "trip"] == ["disabled"]
+        assert c.post("/api/skills/nope", json={"enabled": True}).status_code == 404
+
+        r = c.post("/api/mcp/config", json={"text": '{"mcpServers": {"a": {}}}'})
+        assert r.status_code == 400 and "command" in r.json()["detail"]
+        assert c.get("/api/mcp/config").json()["text"] == ""                     # 不合法的不保存
+
+        text = json.dumps({"mcpServers": {"demo": {"command": sys.executable, "args": [str(DEMO)]}}})
+        info = c.post("/api/mcp/config", json={"text": text}).json()
+        assert info["mcp"]["servers"][0]["status"] == "connected"
+        assert json.loads(c.get("/api/mcp/config").json()["text"]) == json.loads(text)
+        assert "demo__add" in [s["function"]["name"] for s in st.agent.tools.schemas()]
+
+        # 改模型设置后，外部服务的连接保留
+        st.reload()
+        assert "demo__add" in [s["function"]["name"] for s in st.agent.tools.schemas()]
+    finally:
+        st.extensions.close()

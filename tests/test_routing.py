@@ -1,0 +1,290 @@
+"""按任务选模型（routing.py）：设置、出错自动换、多步骤任务换强模型、检查员用强模型、后台的事用后台模型。不联网。"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from yuandai import routing
+from yuandai.agent import Agent
+from yuandai.config import Settings, read_env_file
+from yuandai.memory import FileMemoryService
+from yuandai.models import MockLLM
+from yuandai.server import AppState, create_app
+from yuandai.tools import ToolRegistry
+
+PASS = {"role": "assistant", "content": '{"verdict": "pass", "reason": "有证据", "problems": []}'}
+FAIL = {"role": "assistant", "content": '{"verdict": "fail", "reason": "没写文件", "problems": ["文件没写"]}'}
+
+
+def call(name, args, cid="c1"):
+    return {"role": "assistant", "content": "", "tool_calls": [{"id": cid, "name": name, "arguments": args}]}
+
+
+def answer(text):
+    return {"role": "assistant", "content": text, "tool_calls": []}
+
+
+class Broken:
+    def __init__(self, error="RateLimitError: 429 Too Many Requests"):
+        self.error, self.calls = error, 0
+
+    def chat(self, messages, tools=None):
+        self.calls += 1
+        raise RuntimeError(self.error)
+
+
+def labeled(llm, label):
+    llm.label = label
+    return llm
+
+
+@pytest.fixture
+def settings(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "a.txt").write_text("一", encoding="utf-8")
+    return Settings(working_dir=work, data_dir=tmp_path / "data", max_steps=12)
+
+
+def make_agent(settings, main, strong=None, verify=None):
+    agent = Agent(settings, main, ToolRegistry(settings), FileMemoryService(settings.memory_file))
+    agent.strong_llm, agent.verify_llm = strong, verify
+    agent.progress = lambda _l: None
+    return agent
+
+
+# ---------------------------------------------------------------- 设置
+
+def test_resolve_roles():
+    env = {"DEEPSEEK_API_KEY": "sk-1"}
+    r = routing.resolve({}, env, [])
+    assert not r["strong"]["enabled"] and not r["background"]["enabled"] and r["verifier"] == "strong"
+    local = {"routing": {"strong": {"provider": "deepseek", "model": "deepseek-v4-pro"},
+                         "background": {"provider": "zhipu", "model": "glm-4.7-flash"}, "verifier": "nope"}}
+    r = routing.resolve(local, env, [])
+    assert r["strong"]["enabled"] and r["strong"]["base_url"] == "https://api.deepseek.com/v1"
+    assert r["strong"]["api_key"] == "sk-1"
+    assert not r["background"]["enabled"] and "智谱" in r["background"]["problem"] and "Key" in r["background"]["problem"]
+    assert r["verifier"] == "strong"
+    r = routing.resolve({"routing": {"strong": {"provider": "c-gone", "model": "x"}}}, env, [])
+    assert "删除" in r["strong"]["problem"]
+    r = routing.resolve({"routing": {"background": {"provider": "ollama", "model": "qwen3"}}}, {}, [])
+    assert r["background"]["enabled"]                              # 本机程序不需要 Key
+
+
+def test_routed_llm_falls_back_and_says_so():
+    good = labeled(MockLLM([answer("好")]), "flash")
+    broken = Broken()
+    llm = routing.RoutedLLM([("glm-flash", broken), ("flash", good)])
+    assert llm.chat([{"role": "user", "content": "hi"}])["content"] == "好"
+    note = llm.take_notice()
+    assert "glm-flash（限流）" in note and "换成 flash" in note and llm.take_notice() == ""
+    both = routing.RoutedLLM([("a", Broken("ConnectError")), ("b", Broken("Timeout"))])
+    with pytest.raises(RuntimeError, match="ConnectError"):        # 都不行：报第一个错
+        both.chat([])
+
+
+def test_build_orders_and_verifier(settings):
+    made = {}
+
+    def factory(s):
+        made[s.model] = MockLLM([])
+        made[s.model].settings = s
+        return made[s.model]
+
+    base = Settings(model="flash", base_url="https://api.deepseek.com/v1", routes={
+        "strong": {"enabled": True, "model": "pro", "base_url": "https://api.deepseek.com/v1", "api_key": "k"},
+        "background": {"enabled": True, "model": "glm", "base_url": "https://open.bigmodel.cn/api/paas/v4",
+                       "api_key": "z"},
+        "verifier": "strong"})
+    main = factory(base)
+    out = routing.build(base, main, factory)
+    assert [lab for lab, _ in out["main"].chain] == ["flash", "pro", "glm"]
+    assert [lab for lab, _ in out["strong"].chain] == ["pro", "flash", "glm"]
+    assert [lab for lab, _ in out["background"].chain] == ["glm", "flash"]      # 后台不换到贵的
+    assert out["verify"] is out["strong"]
+    assert made["glm"].settings.api_key == "z"
+    # 什么都没设置：和以前完全一样
+    plain = routing.build(Settings(model="flash"), main, factory)
+    assert plain["main"] is main and plain["strong"] is None and plain["background"] is None and plain["verify"] is None
+
+
+# ---------------------------------------------------------------- 换强模型
+
+def test_multi_step_task_switches_to_strong_model(settings):
+    main = MockLLM([call("update_plan", {"steps": [{"text": "读文件", "status": "in_progress"},
+                                                  {"text": "回答", "status": "pending"}]}, "p1")])
+    strong = labeled(MockLLM([
+        call("read_file", {"path": "a.txt"}, "r1"),
+        call("update_plan", {"steps": [{"text": "读文件", "status": "done"}, {"text": "回答", "status": "done"}]}, "p2"),
+        answer("文件里是“一”"),
+        PASS,
+    ]), "deepseek-v4-pro")
+    agent = make_agent(settings, main, strong, verify=strong)
+    steps = []
+    r = agent.chat("看看 a.txt 写了什么，分步做", on_step=steps.append)
+    assert r.ok and r.answer == "文件里是“一”"
+    assert len(main.calls) == 1 and len(strong.calls) == 4        # 第一轮之后全由强模型做，检查也是
+    notes = [s.data for s in steps if s.kind == "model"]
+    assert len(notes) == 1 and "换成 deepseek-v4-pro" in notes[0]["text"] and notes[0]["kind"] == "escalated"
+    meta = agent.tasks.meta(r.task_id)
+    assert meta["escalated"] is True
+    assert any(e["type"] == "model.escalated" for e in agent.tasks.events(r.task_id))
+    # 下一件简单的事又从日常模型开始
+    main.script.append(answer("在呢"))
+    agent.chat("在吗")
+    assert len(main.calls) == 2
+
+
+def test_simple_chat_never_uses_strong(settings):
+    main = MockLLM([answer("你好呀")])
+    strong = labeled(MockLLM([]), "pro")
+    agent = make_agent(settings, main, strong, verify=strong)
+    assert agent.chat("你好").ok
+    assert strong.calls == []
+
+
+def test_verifier_fail_switches_and_strong_checks(settings):
+    main = MockLLM([call("read_file", {"path": "a.txt"}, "r1"), answer("写好了")])
+    strong = labeled(MockLLM([FAIL, call("read_file", {"path": "a.txt"}, "r2"), answer("其实只读了文件，内容是“一”"),
+                              PASS]), "pro")
+    agent = make_agent(settings, main, strong, verify=strong)
+    steps = []
+    r = agent.chat("读 a.txt", on_step=steps.append)
+    assert r.ok and "内容是" in r.answer
+    assert len(main.calls) == 2                                    # 检查员说不对之后，修正由强模型做
+    assert any(s.kind == "model" and "检查发现做得不对" in s.data["text"] for s in steps)
+
+
+def test_no_strong_model_is_the_old_behaviour(settings):
+    main = MockLLM([call("update_plan", {"steps": [{"text": "回答", "status": "done"}]}, "p1"), answer("好")])
+    agent = make_agent(settings, main)
+    steps = []
+    assert agent.chat("分步做", on_step=steps.append).ok
+    assert not [s for s in steps if s.kind == "model"]
+
+
+def test_fallback_is_shown_in_chat(settings):
+    llm = routing.RoutedLLM([("flash", Broken()), ("glm", MockLLM([answer("我在")]))])
+    agent = make_agent(settings, llm)
+    steps = []
+    r = agent.chat("在吗", on_step=steps.append)
+    assert r.ok and r.answer == "我在"
+    note = [s.data for s in steps if s.kind == "model"][0]
+    assert note["kind"] == "fallback" and "换成 glm" in note["text"]
+    assert any(e["type"] == "model.fallback" for e in agent.tasks.events(r.task_id))
+
+
+def test_resume_keeps_strong_model(settings):
+    main = MockLLM([call("update_plan", {"steps": [{"text": "读", "status": "in_progress"}]}, "p1")])
+    strong = labeled(MockLLM([call("read_file", {"path": "a.txt"}, "r1")]), "pro")
+    agent = make_agent(settings, main, strong)
+    stop = {"n": 0}
+
+    def should_stop():
+        stop["n"] += 1
+        return stop["n"] > 2            # 做两轮后停下
+    r = agent.chat("分步读 a.txt", should_stop=should_stop)
+    assert not r.ok
+    strong.script += [answer("内容是“一”"), PASS]
+    agent2 = make_agent(settings, MockLLM([]), strong)
+    r2 = agent2.resume(r.task_id)
+    assert r2.ok and agent2.llm.calls == []                       # 继续时接着用强模型
+
+
+# ---------------------------------------------------------------- 网页接口与后台
+
+@pytest.fixture
+def client(tmp_path):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {tmp_path}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    state = AppState(config_path=cfg, env_path=tmp_path / ".env",
+                     local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    made = []
+
+    def factory(s):
+        m = MockLLM([])
+        m.settings = s
+        made.append(m)
+        return m
+    state.client_factory = factory
+    state.reload()
+    return TestClient(create_app(state), base_url="http://127.0.0.1:8765"), state, tmp_path
+
+
+def test_routing_api_and_wiring(client):
+    c, st, tmp = client
+    info = c.get("/api/routing").json()
+    assert not info["roles"]["strong"]["enabled"] and info["verifier"] == "strong"
+    assert st.agent.strong_llm is None and st.background_llm() is st.agent.llm
+
+    r = c.post("/api/routing", json={
+        "strong": {"provider": "deepseek", "model": "deepseek-v4-pro", "api_key": "sk-deep-123456"},
+        "background": {"provider": "zhipu", "model": "glm-4.7-flash"}, "verifier": "strong"}).json()
+    roles = r["routing"]["roles"]
+    assert roles["strong"]["enabled"] and not roles["background"]["enabled"]
+    assert "Key" in roles["background"]["problem"]
+    assert read_env_file(tmp / ".env")["DEEPSEEK_API_KEY"] == "sk-deep-123456"
+    assert st.agent.strong_llm.label == "deepseek-v4-pro" and st.agent.verify_llm is st.agent.strong_llm
+
+    c.post("/api/routing", json={
+        "strong": {"provider": "deepseek", "model": "deepseek-v4-pro"},
+        "background": {"provider": "zhipu", "model": "glm-4.7-flash", "api_key": "zp-key-999"}, "verifier": "main"})
+    bg = st.background_llm()
+    assert bg.label == "glm-4.7-flash" and bg.chain[0][1].settings.api_key == "zp-key-999"
+    assert st.keeper.llm_getter() is bg                                          # 整理记忆用后台模型
+    assert st.agent.verify_llm is None                                           # 检查员：和干活的同一个
+
+    assert c.post("/api/routing", json={"strong": {"provider": "deepseek"}}).status_code == 400   # 没选模型
+    assert c.post("/api/routing", json={"strong": {"provider": "nope", "model": "x"}}).status_code == 400
+    assert c.post("/api/routing", json={"verifier": "x"}).status_code == 400
+    c.post("/api/routing", json={})                                              # 全部取消
+    assert st.agent.strong_llm is None and st.background_llm() is st.agent.llm
+
+
+def test_custom_provider_in_use_cannot_be_deleted(client):
+    c, st, tmp = client
+    r = c.post("/api/settings", json={"provider": "custom", "name": "我的云端", "base_url": "http://h:1/v1",
+                                      "model": "m", "working_dir": str(tmp)}).json()
+    cid = next(p["id"] for p in r["state"]["providers"] if p.get("user"))
+    c.post("/api/settings", json={"provider": "deepseek", "base_url": "https://api.deepseek.com/v1",
+                                  "model": "deepseek-flash", "working_dir": str(tmp)})
+    c.post("/api/routing", json={"background": {"provider": cid, "model": "small"}})
+    resp = c.delete(f"/api/providers/{cid}")
+    assert resp.status_code == 409 and "后台的事" in resp.json()["detail"]
+
+
+def test_routed_streaming_does_not_switch_model_after_speaking():
+    from yuandai.routing import RoutedLLM
+
+    class Half:
+        def chat(self, messages, tools=None, on_text=None):
+            on_text("我先说一句，")
+            raise RuntimeError("断了")
+
+    class Backup:
+        def __init__(self):
+            self.used = False
+
+        def chat(self, messages, tools=None):          # 不支持边写边传的旧接入：整段交给 on_text
+            self.used = True
+            return {"role": "assistant", "content": "备用模型的回答。", "tool_calls": []}
+
+    b = Backup()
+    seen = []
+    with pytest.raises(RuntimeError):
+        RoutedLLM([("a", Half()), ("b", b)]).chat([], on_text=seen.append)
+    assert seen == ["我先说一句，"] and not b.used          # 换模型会从头再说一遍：直接报错
+
+    class Down:
+        def chat(self, messages, tools=None, on_text=None):
+            raise RuntimeError("连不上")
+
+    seen.clear()
+    r = RoutedLLM([("a", Down()), ("b", Backup())])
+    assert r.chat([], on_text=seen.append)["content"] == "备用模型的回答。" and seen == ["备用模型的回答。"]

@@ -1,0 +1,2471 @@
+"""远黛网页界面的本机服务：python -m yuandai 启动后在浏览器里使用。
+
+- 默认只监听本机 127.0.0.1，局域网里的其他设备访问不到。
+- 只接受 Host 为 localhost / 127.0.0.1 的请求，并拒绝其他网站发起的跨站请求
+  （防止你浏览别的网页时，那个网页偷偷调用远黛）。
+- 设置保存在 data/settings.local.yaml，API Key 保存在 .env，两者都不会被 git 提交；
+  Key 只从浏览器发到本机，界面上只显示末尾 4 位。
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import json
+import os
+import queue
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import camera as cam
+from . import config as cfg
+from . import evals
+from . import face as fc
+from . import gestures
+from . import hello as hl
+from . import improve as imp
+from . import life
+from . import pi_cloud as pc
+from . import routing
+from . import voice as vc
+from . import share as sh
+from . import skill_evals as se
+from . import skills_install as si
+from . import world as wd
+from .agent import Agent, StepRecord
+from .extensions import Extensions
+from .mcp_client import validate_config_text
+from .memory import FileMemoryService, Memory
+from .memory_keeper import MemoryKeeper
+from .models import OpenAICompatibleClient, explain_error
+from .providers import (
+    NEW_CUSTOM,
+    PROVIDERS,
+    all_providers,
+    clean_customs,
+    default_name,
+    get_provider,
+    guess_provider,
+    key_env_for_new,
+    migrate_legacy_custom,
+    new_custom_id,
+)
+from .tasks import INTERRUPTED, RESUMABLE, STOPPED, STATUS_TEXT, TaskStore, check_sequence, summarize
+
+WEBUI_DIR = Path(__file__).resolve().parent / "webui"
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
+
+
+class CodeWatch:
+    """记录启动时加载的程序文件（Python 代码 + 网页文件），之后能发现“文件已更新，但运行的还是旧程序”。
+
+    只有内容真的变了才算更新：先比大小和修改时间，变了再比内容。启动时某个文件恰好被占用
+    （杀毒软件扫描、OneDrive 同步等）读不到时，以之后第一次读到的内容为准，避免误报。
+    """
+
+    SUFFIXES = (".py", ".html", ".js", ".css")
+
+    def __init__(self, pkg: Path | None = None):
+        self.pkg = pkg or Path(__file__).resolve().parent
+        self.base: dict[str, list] = {}          # 相对路径 → [大小, 修改时间, 内容指纹或 None]
+        for rel, f in self._files():
+            st = self._stat(f)
+            if st:
+                self.base[rel] = [st[0], st[1], self._digest(f)]
+        h = hashlib.sha256()
+        for rel in sorted(self.base):
+            h.update(rel.encode())
+            h.update((self.base[rel][2] or "?").encode())
+        self.version = h.hexdigest()[:12]
+
+    def _files(self):
+        for f in sorted(self.pkg.rglob("*")):
+            if f.suffix in self.SUFFIXES and "__pycache__" not in f.parts and f.is_file():
+                yield f.relative_to(self.pkg).as_posix(), f
+
+    @staticmethod
+    def _stat(f: Path):
+        try:
+            st = f.stat()
+            return st.st_size, st.st_mtime_ns
+        except OSError:
+            return None
+
+    @staticmethod
+    def _digest(f: Path) -> str | None:
+        for _ in range(3):
+            try:
+                return hashlib.sha256(f.read_bytes()).hexdigest()
+            except OSError:
+                time.sleep(0.05)
+        return None
+
+    def changed(self) -> list[str]:
+        """启动后内容有变化的文件（新增、删除、修改）。"""
+        out, seen = [], set()
+        for rel, f in self._files():
+            seen.add(rel)
+            st = self._stat(f)
+            b = self.base.get(rel)
+            if st is None:
+                continue
+            if b is None:
+                out.append(rel)
+                continue
+            if (st[0], st[1]) == (b[0], b[1]):
+                continue
+            d = self._digest(f)
+            if d is None:
+                continue
+            if b[2] is None or b[2] == d:        # 启动时没读到，或只是修改时间变了
+                b[0], b[1], b[2] = st[0], st[1], d
+                continue
+            out.append(rel)
+        out += [rel for rel in self.base if rel not in seen]
+        return out
+
+
+CODE = CodeWatch()
+RUNNING_VERSION = CODE.version
+RESTART_CODE = 75   # 和 launch.py 一致：退出码为它时，启动器会重新启动远黛
+
+
+# ---------------------------------------------------------------- 状态
+
+class AppState:
+    """进程内唯一的远黛实例。改设置时重建模型与工具，保留会话和记忆。"""
+
+    MIND_EVERY: float | None = 2.0   # mind 线程多久看一次“该不该想想了 / 要不要说”（秒）；None 表示不自动看（测试用）
+
+    def __init__(self, config_path: Path | None = None, env_path: Path | None = None,
+                 local_path: Path | None = None, environ: dict[str, str] | None = None,
+                 builtin_skills: Path | None = None):
+        self.config_path = config_path
+        self.env_path = env_path or cfg.DEFAULT_ENV_PATH
+        self.local_path = local_path or cfg.DEFAULT_LOCAL_PATH
+        self.environ = environ  # 测试时传入；None 表示用真实环境变量
+        self.lock = threading.Lock()
+        self.busy = False
+        self.stop_event = threading.Event()
+        self.agent: Agent | None = None
+        self.memory: FileMemoryService | pc.CloudMemoryService | None = None
+        self.pi: pc.PIManager | None = None          # 云端记忆（pi_cloud.py）
+        self.keeper: MemoryKeeper | None = None
+        self.keeper_delay = 20.0                 # 对话停下来多少秒后自动整理记忆（测试时调短）
+        self.extensions: Extensions | None = None
+        self.builtin_skills = builtin_skills
+        self.tasks: TaskStore | None = None
+        self.interrupted: list[str] = []
+        self.eval_status: dict = {"running": False}
+        self.eval_stop = threading.Event()
+        self.eval_suite: Path | None = None      # 测试时可换成别的任务集
+        self.eval_llm_factory = None             # 测试时可换成假模型；None 表示用当前设置的模型
+        self.skill_eval_status: dict = {"running": False}
+        self.skill_eval_stop = threading.Event()
+        self.skill_install_client: httpx.Client | None = None   # 测试时换成假的 GitHub
+        self.world_hub: wd.WorldHub | None = None
+        self.world_definition: Path | None = None   # 测试时可换成别的世界定义
+        self.improve_status: dict = {"running": False}
+        self.improve_stop = threading.Event()
+        # 她自己过日子（life.py）和主动找你说话（share.py）
+        self.sharer: sh.Sharer | None = None
+        self.sharing = False
+        self.thinking_life = False
+        self.mind_every: float | None = self.MIND_EVERY
+        self.client_factory = OpenAICompatibleClient   # 模型客户端（测试里换成假的）
+        self.background: object | None = None          # 后台的事用的模型（routing.py）；None = 用日常模型
+        self.mind_stop = threading.Event()
+        self.presence: dict[str, dict] = {}       # 开着的远黛页面：{"visible", "since", "seen"}
+        self.presence_lock = threading.Lock()
+        self.in_call = lambda: False              # 语音通话中？（create_app 里接上）
+        # UE5 里的脸（face.py）：表情、口型一直在算，打开“UE5 形象”才发给 Unreal
+        self.face = fc.FaceDriver()
+        self.face_sender: fc.FaceSender | None = None
+        # 摄像头（camera.py）：你在不在、你在屏幕前的哪个位置；Windows Hello（hello.py）：重要操作前确认是你
+        self.camera: cam.CameraWatcher | None = None
+        self.camera_factory = lambda c: cam.CameraWatcher(c["source"], c["index"], c["mirror"],
+                                                          on_event=self._camera_event, on_viewer=self.face.viewer)
+        self.camera_back: dict = {}          # 你最近一次回到电脑前：{"at", "away", "done"（她已经反应过了）}
+        self.hello = hl.WindowsHello()
+        self.reload()
+
+    def load(self) -> cfg.Settings:
+        return cfg.load_settings(self.config_path, self.env_path, self.environ, self.local_path)
+
+    def customs(self) -> list[dict]:
+        """用户添加的自定义接口（可以有多个）。"""
+        return clean_customs(cfg.read_local_settings(self.local_path).get("custom_providers"))
+
+    def reload(self) -> None:
+        local = cfg.read_local_settings(self.local_path)
+        if migrate_legacy_custom(local):   # 旧版的单个“自定义接口”转成列表里的一项，Key 不变
+            cfg.write_local_settings(local, self.local_path)
+        settings = self.load()
+        # 云端记忆：登录过一次（本机记忆已经搬上云端）以后，记忆一律走云端；没登录时改动先存在本机待发送
+        pi_root = settings.data_dir / "pi"
+        if self.pi is None or self.pi.root != pi_root:
+            if self.pi:
+                self.pi.stop()
+            pi_local = local.get("pi") if isinstance(local.get("pi"), dict) else {}
+            self.pi = pc.PIManager(settings.data_dir, str(pi_local.get("url") or ""),
+                                   self.env_values().get(pc.KEY_ENV, ""))
+        cloud = self.pi.migrated
+        memory_path = pi_root / "cache.jsonl" if cloud else settings.memory_file
+        if self.memory is None or self.memory.path != memory_path:
+            self.memory = pc.CloudMemoryService(pi_root) if cloud else FileMemoryService(settings.memory_file)
+            if cloud:
+                self.pi.attach(self.memory, lambda: self.tasks)
+            if self.keeper:
+                self.keeper.cancel()
+            self.keeper = MemoryKeeper(
+                self.memory, settings.chat_log, settings.data_dir / "memory" / "keeper.json",
+                llm_getter=self.background_llm, enabled=lambda: self.settings.memory_auto,
+                busy=lambda: self.busy, delay=self.keeper_delay)
+        if self.extensions is None or self.extensions.data_dir != settings.data_dir:
+            # 技能和外部服务与模型无关：换模型、改设置时保留连接，只有数据目录变了才重建
+            if self.extensions:
+                self.extensions.close()
+            self.extensions = Extensions(settings.data_dir, env_path=self.env_path, environ=self.environ,
+                                         builtin_skills=self.builtin_skills)
+            self.extensions.start(wait=False)
+        # 当前对话：改设置时沿用内存里的；刚启动（包括“立即重启”）时从 data/session.json 恢复
+        history = self.agent.history if self.agent else self._load_session(settings)
+        if self.tasks is None or self.tasks.root != settings.data_dir / "tasks":
+            # 任务记录：启动时把上次没结束的任务标记为“被中断”，之后可以在“任务”页继续
+            self.tasks = TaskStore(settings.data_dir / "tasks")
+            self.interrupted = self.tasks.recover()
+        self._reload_world(local, settings)
+        self._reload_avatar(local)
+        self._reload_camera(local)
+        session_id = self.agent.session_id if self.agent else ""
+        # 按任务选模型（routing.py）：日常（带后备）、复杂任务、后台的事、检查员
+        llms = routing.build(settings, self.client_factory(settings), self.client_factory)
+        self.agent = Agent(settings, llms["main"], memory=self.memory,
+                           extensions=self.extensions, tasks=self.tasks)
+        self.agent.strong_llm, self.agent.verify_llm = llms["strong"], llms["verify"]
+        self.background = llms["background"]
+        if session_id:
+            self.agent.session_id = session_id
+        self.agent._history.extend(history)
+        self.agent.progress = lambda _line: None
+        self.agent.world_prompt = self.world_prompt
+        self.settings = settings
+        if self.world_hub is not None:
+            self.world_hub.world.retry_soon()   # 换了模型/设置：上次没想成的，马上再想（不等 10 分钟）
+
+    # ----- UE5 形象（face.py）
+    @staticmethod
+    def avatar_settings(local: dict) -> dict:
+        a = local.get("avatar") if isinstance(local.get("avatar"), dict) else {}
+
+        def num(key, default, lo, hi, cast):
+            try:
+                return min(hi, max(lo, cast(a.get(key, default))))
+            except (TypeError, ValueError):
+                return default
+        return {"enabled": bool(a.get("enabled", False)),
+                "host": str(a.get("host") or fc.DEFAULT_HOST).strip() or fc.DEFAULT_HOST,
+                "port": num("port", fc.DEFAULT_PORT, 1, 65535, int),
+                "subject": re.sub(r"[^\w.-]", "", str(a.get("subject") or "")) or fc.DEFAULT_SUBJECT,
+                "lip_delay_ms": num("lip_delay_ms", int(fc.LIP_DELAY * 1000), -300, 1000, int),
+                "head_motion": num("head_motion", 1.0, 0.0, 3.0, float)}
+
+    def _reload_avatar(self, local: dict) -> None:
+        a = self.avatar_settings(local)
+        self.face.lip_delay = a["lip_delay_ms"] / 1000
+        self.face.head_motion = a["head_motion"]
+        s = self.face_sender
+        target = (a["host"], a["port"], a["subject"])
+        if s is not None and (not a["enabled"] or (s.host, s.port, s.subject) != target):
+            s.stop()
+            s = self.face_sender = None
+        if a["enabled"] and s is None:
+            self.face_sender = fc.FaceSender(self.face, *target)
+            self.face_sender.start()
+
+    def avatar_on(self) -> bool:
+        return self.face_sender is not None
+
+    # ----- 摄像头与 Windows Hello
+    @staticmethod
+    def camera_settings(local: dict) -> dict:
+        c = local.get("camera") if isinstance(local.get("camera"), dict) else {}
+        try:
+            index = min(9, max(0, int(c.get("index", 0))))
+        except (TypeError, ValueError):
+            index = 0
+        source = c.get("source") if c.get("source") in ("auto", "rgb", "ir") else "auto"
+        return {"enabled": bool(c.get("enabled", False)), "source": source, "index": index,
+                "mirror": bool(c.get("mirror", False))}
+
+    @staticmethod
+    def hello_settings(local: dict) -> dict:
+        h = local.get("hello") if isinstance(local.get("hello"), dict) else {}
+        return {"enabled": bool(h.get("enabled", False))}
+
+    def _reload_camera(self, local: dict) -> None:
+        c = self.camera_settings(local)
+        w = self.camera
+        if w is not None and (not c["enabled"] or (w.source, w.index, w.mirror) != (c["source"], c["index"], c["mirror"])):
+            w.stop()
+            w = self.camera = None
+            self.face.viewer(None)
+        if c["enabled"] and w is None:
+            self.camera = self.camera_factory(c)
+            self.camera.start()
+
+    def _camera_event(self, kind: str, secs: float) -> None:
+        """只要看到你就有反应：离开再回来（离开多久她知道），或者摄像头刚打开时你本来就在（secs == 0）。
+        怎么反应、说不说话她自己决定。"""
+        if kind == "arrived":
+            first = secs <= 0
+            self.camera_back = {"at": time.time(), "away": secs, "done": False, "first": first}
+            self.face.greet("first" if first else "back")   # UE5 里：刚看到你轻轻笑一下 / 你回来了抬头笑
+
+    def camera_presence(self):
+        """摄像头正常工作时：你在不在（cam.Presence）；没开或出错时 None。"""
+        return self.camera.presence() if self.camera is not None else None
+
+    def back_note(self, now: float | None = None) -> str:
+        """摄像头刚看到你：你从别处回来（离开了多久），或者摄像头刚打开时你本来就在（上次跟她说话是多久以前）。
+        两分钟以后就不算“刚看到”了。"""
+        now = time.time() if now is None else now
+        b = self.camera_back
+        if not b or now - b["at"] > 120:
+            return ""
+        if not b.get("first"):
+            return f"用户刚回到电脑前（离开了{away_text(b['away'])}）"
+        sh_ = self.sharer
+        if sh_ is None or not sh_.state_path.exists():
+            last = "你们还没说过话"
+        else:
+            last = f"上次跟你说话是{away_text(max(0.0, now - sh_.last_user_at))}以前"
+        return f"你刚看到用户在电脑前（他不是离开后回来，是本来就在；{last}）"
+
+    def back_pending(self, now: float | None = None) -> bool:
+        """你刚回来、她还没反应过（说了或想了想没说都算反应过）。"""
+        return bool(self.back_note(now)) and not self.camera_back.get("done")
+
+    def _world_to_face(self, snap: dict) -> None:
+        self.face.world_state(snap if getattr(self, "world_enabled", False) else None)
+
+    # ----- 屏幕小世界
+    @staticmethod
+    def world_settings(local: dict) -> dict:
+        w = local.get("world") if isinstance(local.get("world"), dict) else {}
+        return {"enabled": bool(w.get("enabled", True)), "closeup": bool(w.get("closeup", True)),
+                "life_running": bool(w.get("life_running", True))}
+
+    def _reload_world(self, local: dict, settings: cfg.Settings) -> None:
+        ws = self.world_settings(local)
+        hub = self.world_hub
+        if hub is not None and hub.world.dir != settings.data_dir / "world":
+            hub.stop()
+            hub = self.world_hub = None
+        if hub is None:
+            try:
+                defn = wd.load_definition(self.world_definition)
+                self.world_hub = wd.WorldHub(wd.World(settings.data_dir, defn))
+            except Exception as e:  # noqa: BLE001 — 世界定义坏了：聊天照常，房间页显示原因
+                self.world_error = f"{type(e).__name__}: {e}"
+                return
+        self.world_error = ""
+        self.world_hub.world.configure(closeup=ws["closeup"], life_running=ws["life_running"])
+        self.world_enabled = ws["enabled"]
+        self.world_hub.on_state = self._world_to_face   # 她在房间里做自己的事、睡着时，UE5 里的脸跟着
+        self._world_to_face(self.world_hub.world.snapshot())
+        if self.sharer is None or self.sharer.world is not self.world_hub.world:
+            self.sharer = sh.Sharer(self.world_hub.world)
+
+    # ----- 她自己过日子 + 主动找你说话
+    def touch_presence(self, key: str, visible: bool) -> None:
+        """网页报到：它开着、是否在前台。"""
+        now = time.time()
+        with self.presence_lock:
+            p = self.presence.get(key)
+            if p is None or (visible and not p["visible"]):
+                p = self.presence[key] = {"visible": visible, "since": now, "seen": now}
+            p["visible"], p["seen"] = visible, now
+
+    def drop_presence(self, key: str) -> None:
+        with self.presence_lock:
+            self.presence.pop(key, None)
+
+    def present_since(self) -> float | None:
+        now = time.time()
+        with self.presence_lock:
+            live = [p["since"] for p in self.presence.values() if p["visible"] and now - p["seen"] < sh.PRESENCE_TTL]
+        page = min(live) if live else None
+        seen = self.camera_presence()
+        if seen is None:            # 没开摄像头：按网页判断
+            return page
+        if not seen.present or page is None:   # 开着摄像头：网页在前台，并且摄像头看到你在电脑前
+            return None
+        return max(page, seen.since or page)
+
+    def note_user(self) -> None:
+        if self.sharer is not None:
+            self.sharer.note_user()
+
+    def side_busy(self) -> bool:
+        """评估或改进在跑：先不占用模型。"""
+        return bool(self.eval_status.get("running")) or bool(self.improve_status.get("running"))
+
+    def share_ctx(self) -> dict:
+        return {"world_enabled": self.world_active() is not None,
+                "busy": self.busy or self.sharing or self.side_busy(),
+                "in_call": bool(self.in_call()), "present_since": self.present_since(),
+                "camera_absent": (lambda p: p is not None and not p.present)(self.camera_presence()),
+                "back": self.back_pending()}
+
+    def think_once(self) -> dict:
+        """该她想想了（手上的事做完了 / 遇到了什么 / 刚重新打开要回想）：问一次模型。"""
+        hub = self.world_active()
+        if hub is None or self.side_busy():
+            return {"outcome": "idle"}
+        w = hub.world
+        req = w.take_request()
+        if req is None:
+            return {"outcome": "idle"}
+        self.thinking_life = True
+        hub.push_if_changed()
+        try:
+            chat = {"last_user_at": self.sharer.last_user_at if self.sharer else None}
+            try:
+                resp = self.background_llm().chat(life.messages(self.agent, w.life_context(), req, chat), None)
+                res = life.parse(resp.get("content") or "")
+                if res is None:
+                    raise ValueError("模型的回答不是要求的 JSON：" + (resp.get("content") or "")[:120])
+            except Exception as e:  # noqa: BLE001 — 接不上模型：接着做手上的事，过一会儿再想；不编事
+                w.decision_failed(explain_error(f"{type(e).__name__}: {e}"))
+                print(f"[远黛的房间] 她想下一件事时没接上模型（{req['kind']}）：{type(e).__name__}: {str(e)[:200]}",
+                      flush=True)
+                return {"outcome": "failed", "kind": req["kind"], "error": f"{type(e).__name__}: {e}"}
+            w.apply_decision(res)
+            return {"outcome": "decided", "kind": req["kind"], "result": res}
+        finally:
+            self.thinking_life = False
+            hub.push_if_changed()
+
+    def share_once(self) -> dict:
+        """看一次她要不要主动说（有念头、你在、她没在忙）。说不说、怎么说由她自己决定。"""
+        hub, sharer = self.world_active(), self.sharer
+        if hub is None or sharer is None:
+            return {"outcome": "waiting", "reason": "屏幕小世界关着"}
+        ctx, now = self.share_ctx(), time.time()
+        with self.lock:
+            reason = sharer.blocked(ctx, now)
+            if reason:
+                return {"outcome": "waiting", "reason": reason}
+            urges = sharer.pending(now)
+            self.sharing = True
+            user_at = sharer.last_user_at
+            back = self.back_note(now) if ctx.get("back") else ""
+            if back:
+                self.camera_back["done"] = True       # 一次回来只反应一次
+        try:
+            try:
+                resp = self.agent.llm.chat(sharer.messages(self.agent, urges, ctx["present_since"], back,
+                                                           first=bool(self.camera_back.get("first"))), None)
+            except Exception as e:  # noqa: BLE001 — 模型没回答成功：念头还记着，过一会儿再想
+                sharer.next_try = time.time() + sh.RETRY_AFTER
+                sharer.record("failed", urges, error=f"{type(e).__name__}: {e}", back=back)
+                return {"outcome": "failed", "reason": "模型没回答成功：" + explain_error(f"{type(e).__name__}: {e}")}
+            text, gesture, skip = sh.Sharer.parse(resp.get("content") or "")
+            ids = [u["id"] for u in urges]
+            if skip:
+                sharer.record("skipped", urges, back=back)
+                hub.world.clear_urges(ids)
+                return {"outcome": "skipped", "reason": "她想了想，这次没说"}
+            with self.lock:
+                if self.busy or sharer.last_user_at != user_at:
+                    sharer.record("dropped", urges, text=text, gesture=gesture, back=back)
+                    return {"outcome": "dropped", "reason": "你先开口了，她就没说（念头还记着）"}
+                rec = sharer.record("said", urges, text=text, gesture=gesture, back=back)
+                hub.world.clear_urges(ids)
+                self.agent._history.append({"role": "assistant", "content": text, "proactive": {
+                    "id": rec["id"], "t": rec["t"], "about": [u["tell"] for u in urges]}})
+            self.save_session()
+            w = hub.world
+            w.call("share")
+            w.say(text, gesture=gesture)
+            w.release()
+            hub.push_if_changed()
+            return {"outcome": "said", "id": rec["id"], "text": text, "gesture": gesture}
+        finally:
+            self.sharing = False
+
+    def mind_once(self) -> dict:
+        return {"life": self.think_once(), "share": self.share_once()}
+
+    def mind_loop(self) -> None:
+        while self.mind_every and not self.mind_stop.wait(self.mind_every):
+            try:
+                self.mind_once()
+            except Exception:  # noqa: BLE001 — 出错不能拖垮别的
+                import traceback
+                traceback.print_exc()
+
+    def background_llm(self):
+        """她自己过日子、整理记忆用的模型：设置了“后台的事”就用它（用不了换日常的），否则用日常模型。"""
+        return self.background if self.background is not None else self.agent.llm
+
+    def world_prompt(self) -> str:
+        if self.world_hub is None or not getattr(self, "world_enabled", False):
+            # 屏幕小世界关着、UE5 形象开着：也可以配动作（只是表情，没有“凑近”）
+            return gestures.prompt(allow_lean=False) if self.avatar_on() else ""
+        return self.world_hub.world.prompt_block()
+
+    def world_active(self) -> wd.WorldHub | None:
+        return self.world_hub if self.world_hub is not None and getattr(self, "world_enabled", False) else None
+
+    @staticmethod
+    def _session_file(settings: cfg.Settings) -> Path:
+        return settings.data_dir / "session.json"
+
+    def _load_session(self, settings: cfg.Settings) -> list[dict]:
+        try:
+            data = json.loads(self._session_file(settings).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        if not isinstance(data, list):
+            return []
+        return [m for m in data if isinstance(m, dict) and m.get("role") in ("user", "assistant")
+                and isinstance(m.get("content"), str)][-40:]
+
+    def save_session(self) -> None:
+        """保存当前对话，重启后还能接着聊。"""
+        path = self._session_file(self.settings)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.agent.history[-40:], ensure_ascii=False), encoding="utf-8")
+            tmp.replace(path)
+        except OSError:
+            pass
+
+    def env_values(self) -> dict[str, str]:
+        env = cfg.read_env_file(self.env_path)
+        env.update(os.environ if self.environ is None else self.environ)
+        return env
+
+
+def _host_name(host_header: str) -> str:
+    """"127.0.0.1:8765" → "127.0.0.1"；"[::1]:8765" → "[::1]"。"""
+    if host_header.startswith("["):
+        return host_header.split("]", 1)[0] + "]"
+    return host_header.rsplit(":", 1)[0]
+
+
+def _mask(key: str) -> str:
+    return f"••••{key[-4:]}" if len(key) >= 8 else ("已保存" if key else "")
+
+
+def _memory_dict(m: Memory) -> dict:
+    return asdict(m)
+
+
+def away_text(secs: float) -> str:
+    """离开了多久，用她会说的话。"""
+    m = secs / 60
+    if m < 1:
+        return "不到一分钟"
+    if m < 90:
+        return f"大约 {round(m)} 分钟"
+    if m < 36 * 60:
+        return f"大约 {round(m / 60)} 小时"
+    return f"大约 {round(m / 1440)} 天"
+
+
+# ---------------------------------------------------------------- 请求格式
+
+class Permissions(BaseModel):
+    allow_shell: bool = False
+    allow_read_outside_root: bool = False
+    allow_write_outside_root: bool = False
+
+
+class SettingsIn(BaseModel):
+    provider: str = "custom"    # “custom” 表示新添加一个自定义接口；c-xxxx 是已添加的自定义接口
+    name: str = ""              # 自定义接口的名字（留空按地址自动起名）
+    base_url: str
+    model: str
+    temperature: float = Field(0.7, ge=0, le=2)
+    api_key: str = ""          # 留空表示沿用已保存的 Key
+    working_dir: str = ""
+    permissions: Permissions = Permissions()
+    verify: bool | None = None  # 完成检查是否请检查员；None 表示不改（兼容旧网页）
+
+
+class RouteIn(BaseModel):
+    provider: str = ""          # 空或 "off" = 不单独设置，用日常对话的模型
+    model: str = ""
+    api_key: str = ""           # 留空表示沿用已保存的 Key
+
+
+class RoutingIn(BaseModel):
+    strong: RouteIn = RouteIn()
+    background: RouteIn = RouteIn()
+    verifier: str = "strong"
+
+
+class ProbeIn(BaseModel):
+    provider: str = "custom"
+    base_url: str
+    model: str = ""
+    api_key: str = ""          # 留空表示用已保存的 Key
+
+
+class SwitchIn(BaseModel):
+    model: str = Field(min_length=1)
+    provider: str = ""          # 留空表示沿用当前服务
+    base_url: str = ""
+
+
+class SkillToggleIn(BaseModel):
+    enabled: bool
+
+
+class SkillInstallIn(BaseModel):
+    url: str = Field(min_length=1, max_length=500)
+
+
+class SkillRestoreIn(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+
+
+class McpConfigIn(BaseModel):
+    text: str = Field(max_length=200_000)
+
+
+class EvalRunIn(BaseModel):
+    planning: bool = True     # False：关掉任务计划和自我提醒，和 P2 之前的做法对比
+
+
+class ChatIn(BaseModel):
+    message: str = Field(min_length=1, max_length=50_000)
+
+
+class MemoryIn(BaseModel):
+    content: str = Field(min_length=1, max_length=5_000)
+    tags: list[str] = []
+
+
+class ForgetIn(BaseModel):
+    reason: str = ""
+
+
+class MemoryAutoIn(BaseModel):
+    enabled: bool
+
+
+class MeaningIn(BaseModel):
+    provider: str = "siliconflow"
+    base_url: str = ""
+    model: str = ""
+    api_key: str = ""
+
+
+class AvatarSettingsIn(BaseModel):
+    enabled: bool | None = None
+    host: str | None = None
+    port: int | None = None
+    subject: str | None = None
+    lip_delay_ms: int | None = None
+    head_motion: float | None = None
+
+
+class CameraSettingsIn(BaseModel):
+    enabled: bool | None = None
+    source: str | None = None
+    index: int | None = None
+    mirror: bool | None = None
+
+
+class HelloSettingsIn(BaseModel):
+    enabled: bool
+
+
+class WorldSettingsIn(BaseModel):
+    enabled: bool | None = None
+    closeup: bool | None = None
+    life_running: bool | None = None
+
+
+class OrganizeIn(BaseModel):
+    include_old: bool = False
+
+
+class PIConfigIn(BaseModel):
+    url: str = ""
+    key: str = ""
+
+
+class PILoginIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class PISessionIn(BaseModel):
+    access_token: str = Field(min_length=10, max_length=8000)
+    refresh_token: str = Field(min_length=4, max_length=2000)
+    expires_in: float = 3600
+
+
+# ---------------------------------------------------------------- 工具函数
+
+def _key_env_for(provider_id: str, customs: list[dict] | None = None) -> str:
+    p = get_provider(provider_id, customs)
+    return p["key_env"] if p else "YUANDAI_API_KEY"
+
+
+def _check_base_url(url: str) -> str:
+    url = url.strip().rstrip("/")
+    if not (url.startswith("http://") or url.startswith("https://")):
+        raise HTTPException(400, "地址要以 http:// 或 https:// 开头")
+    return url
+
+
+# 名字里带这些词的通常不是聊天模型（画图、向量、语音、审核等），列表里单独归一组
+_NON_CHAT = re.compile(
+    r"embed|rerank|whisper|tts|speech|transcri|audio|dall-e|gpt-image|imagen|image-gen|-image|"
+    r"veo|sora|moderation|stable-diffusion|sdxl|flux|kolors|cogview|wanx|text-to-|video|bge-|m3e", re.I)
+
+
+def _model_info(item: Any) -> dict | None:
+    mid = item.get("id") if isinstance(item, dict) else item
+    if not isinstance(mid, str) or not mid:
+        return None
+    mid = mid.removeprefix("models/")
+    info: dict[str, Any] = {"id": mid, "kind": "other" if _NON_CHAT.search(mid) else "chat", "tools": None}
+    if isinstance(item, dict):
+        # OpenRouter 等会给出更准确的信息：输出类型、是否支持工具调用
+        arch = item.get("architecture") or {}
+        outs = arch.get("output_modalities") if isinstance(arch, dict) else None
+        if isinstance(outs, list) and outs:
+            info["kind"] = "chat" if "text" in outs else "other"
+        params = item.get("supported_parameters")
+        if isinstance(params, list):
+            info["tools"] = "tools" in params
+        name = item.get("name") or item.get("display_name") or item.get("displayName")
+        if isinstance(name, str) and name and name != mid:
+            info["name"] = name
+    return info
+
+
+def _list_models(base_url: str, api_key: str, transport: httpx.BaseTransport | None = None,
+                 timeout: float = 20) -> list[dict]:
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    with httpx.Client(timeout=timeout, transport=transport) as c:
+        r = c.get(base_url + "/models", headers=headers)
+    if r.status_code != 200:
+        raise RuntimeError(f"获取模型列表失败（{r.status_code}）：{r.text[:300]}")
+    data = r.json()
+    if isinstance(data, dict):
+        items = data.get("data") or data.get("models") or []
+    else:
+        items = data
+    seen: dict[str, dict] = {}
+    for it in items or []:
+        info = _model_info(it)
+        if info and info["id"] not in seen:
+            seen[info["id"]] = info
+    return sorted(seen.values(), key=lambda m: (m["kind"] != "chat", m["id"].lower()))
+
+
+def _remember_recent(local: dict, provider: str, base_url: str, model: str) -> None:
+    """记录最近用过的模型（最多 8 个），供对话页快速切换。"""
+    # 同一个地址可以添加成多个自定义接口（例如不同的 Key），所以按“服务 + 地址 + 模型”去重
+    recent = [r for r in (local.get("recent") or [])
+              if isinstance(r, dict) and not (r.get("provider") == provider and r.get("base_url") == base_url
+                                               and r.get("model") == model)]
+    local["recent"] = [{"provider": provider, "base_url": base_url, "model": model}] + recent[:7]
+
+
+def _eval_brief(r: dict) -> dict:
+    return {"id": r["id"], "title": r["title"], "category": r["category"], "passed": r["passed"],
+            "model_error": r.get("model_error", False),
+            "failed": [f"{c['check']}：{c['detail']}" for c in r["checks"] if not c["ok"]],
+            # 没通过时把远黛的原话给用户看，才知道是答错了、说法不同，还是模型没认自己是远黛
+            "answer": "" if r["passed"] or r.get("model_error") else (r.get("answer") or "")[:300],
+            "retried": r.get("retried", False), "seconds": r["seconds"]}
+
+
+def _proposal_brief(p: dict) -> dict:
+    comp = p.get("comparison") or {}
+    return {k: p.get(k) for k in ("id", "created", "status", "message", "model", "suite_version", "from_version",
+                                  "diagnosis", "changes")} | {"summary": comp.get("summary")}
+
+
+def _friendly_error(e: Exception) -> str:
+    if isinstance(e, httpx.ConnectError):
+        return explain_error("ConnectError: " + str(e))
+    if isinstance(e, httpx.TimeoutException):
+        return explain_error("Timeout: " + str(e))
+    return explain_error(str(e))
+
+
+# ---------------------------------------------------------------- 应用
+
+def _done_event(result, t0: float) -> dict:
+    """一个任务结束时推给网页的消息（打字聊天和语音对话共用）。"""
+    return {"type": "done", "ok": result.ok, "answer": result.answer, "error": result.error,
+            "model_calls": result.model_calls, "tool_calls": result.tool_calls,
+            "verify_calls": result.verify_calls, "task_id": result.task_id,
+            "status": result.status, "resumable": result.status in RESUMABLE,
+            "verification": result.verification, "gesture": getattr(result, "gesture", ""),
+            "progress": getattr(result, "progress", None),
+            "seconds": round(time.time() - t0, 1)}
+
+
+class VoiceIn(BaseModel):
+    stt: str = "siliconflow"
+    stt_base_url: str = ""
+    stt_model: str = ""
+    stt_key: str = ""
+    tts: str = "edge"
+    tts_voice: str = ""
+    tts_base_url: str = ""
+    tts_model: str = ""
+    tts_key: str = ""
+
+
+class VoiceOfferIn(BaseModel):
+    sdp: str
+    type: str
+    pc_id: str | None = None
+    restart_pc: bool | None = None
+
+
+class IceCandidateIn(BaseModel):
+    candidate: str = ""
+    sdp_mid: str | None = None
+    sdp_mline_index: int | None = None
+
+
+class VoicePatchIn(BaseModel):
+    pc_id: str
+    candidates: list[IceCandidateIn] = Field(default_factory=list)
+
+
+class VoicePreviewIn(BaseModel):
+    text: str = "你好，我是远黛。这是现在选的声音。"
+
+
+PI_CONFIRMED_PAGE = """<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>远黛 · 云端记忆</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font:16px/1.7 system-ui,sans-serif;max-width:560px;margin:15vh auto;padding:0 20px;color:#333}
+h1{font-size:22px}.err{color:#b33}</style></head><body><h1>邮箱已确认</h1><p id="msg">正在登录……</p>
+<script>
+(async () => {
+  const msg = document.getElementById("msg");
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (p.get("error_description")) { msg.className = "err"; msg.textContent = "确认没有成功：" + p.get("error_description") +
+    "。回到远黛的“设置 → 云端记忆”，点“注册新账号”重新发一封确认邮件。"; return; }
+  if (!p.get("access_token")) { msg.textContent = "回到远黛的“设置 → 云端记忆”，填上邮箱和密码，点“登录”。"; return; }
+  history.replaceState(null, "", location.pathname);   // 凭证不留在地址栏
+  try {
+    const r = await fetch("/api/pi/session", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({access_token: p.get("access_token"), refresh_token: p.get("refresh_token"),
+                            expires_in: Number(p.get("expires_in") || 3600)})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || r.status);
+    msg.textContent = "已经登录好了（" + (d.email || "") + "）。可以关掉这个页面，回到远黛。";
+  } catch (e) {
+    msg.className = "err";
+    msg.textContent = "自动登录没成功（" + e.message + "）。回到远黛的“设置 → 云端记忆”，填上邮箱和密码，点“登录”。";
+  }
+})();
+</script></body></html>"""
+
+
+def create_app(state: AppState | None = None, allow_any_host: bool = False,
+               transport: httpx.BaseTransport | None = None,
+               voice_transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
+    """transport / voice_transport：测试时换成假的网络（模型服务 / 语音识别和合成）。"""
+    st = state or AppState()
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app):
+        if st.world_hub is not None:
+            st.world_hub.start()      # 生活推进的后台线程
+        if st.mind_every:
+            st.mind_stop.clear()
+            threading.Thread(target=st.mind_loop, name="yuandai-mind", daemon=True).start()
+        yield
+        st.mind_stop.set()
+        if st.face_sender is not None:
+            await asyncio.to_thread(st.face_sender.stop)
+        if st.camera is not None:
+            await asyncio.to_thread(st.camera.stop)
+        if st.world_hub is not None:
+            await asyncio.to_thread(st.world_hub.stop)
+        handler = getattr(_app.state, "voice_handler", None)
+        if handler is not None:   # 退出时挂断语音通话
+            with contextlib.suppress(Exception):
+                await handler.close()
+        if st.extensions:  # 退出时关掉 MCP 服务的连接和子进程
+            await asyncio.to_thread(st.extensions.close)
+
+    app = FastAPI(title="远黛", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.state.yd = st
+    st.in_call = lambda: bool(getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map)
+
+    @app.middleware("http")
+    async def local_only(request: Request, call_next):
+        if not allow_any_host:
+            if _host_name(request.headers.get("host") or "") not in LOCAL_HOSTS:
+                return JSONResponse({"detail": "只允许本机访问"}, status_code=403)
+            origin = request.headers.get("origin")
+            if origin and origin.split("://", 1)[-1] != request.headers.get("host"):
+                return JSONResponse({"detail": "拒绝跨站请求"}, status_code=403)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    # ---------- 页面 ----------
+
+    @app.get("/")
+    def index():
+        return FileResponse(WEBUI_DIR / "index.html")
+
+    app.mount("/static", StaticFiles(directory=WEBUI_DIR), name="static")
+
+    @app.get("/world")
+    def world_page():
+        """远黛的房间（网页临时窗口；可以全屏，也可以用动态壁纸软件当壁纸）。"""
+        return FileResponse(WEBUI_DIR / "world.html")
+
+    @app.get("/api/ping")
+    def ping():
+        # stale=True：程序文件已经更新，但这个后台还是旧的，需要重启
+        changed = CODE.changed()
+        return {"app": "yuandai", "version": RUNNING_VERSION, "stale": bool(changed), "changed": changed[:5],
+                "pid": os.getpid(), "can_restart": _can_restart()}
+
+    def _can_restart() -> bool:
+        return getattr(app.state, "uvicorn_server", None) is not None and os.environ.get("YUANDAI_LAUNCHER") == "1"
+
+    @app.post("/api/restart")
+    def restart(request: Request):
+        """网页上点“立即重启”：退出并让启动器（launch.py）用更新后的程序重新启动，地址不变。"""
+        if request.headers.get("x-yuandai") != "1":
+            raise HTTPException(403, "缺少请求头")
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完再重启")
+        if not _can_restart():
+            raise HTTPException(409, "这个远黛不是双击启动的，请关掉窗口后重新打开")
+        app.state.exit_code = RESTART_CODE
+        app.state.uvicorn_server.should_exit = True
+        return {"ok": True}
+
+    @app.post("/api/shutdown")
+    def shutdown(request: Request):
+        """让新启动的远黛替换掉还开着的旧版本。要求自定义请求头：其他网站的页面发不出这种请求。"""
+        if request.headers.get("x-yuandai") != "1":
+            raise HTTPException(403, "缺少请求头")
+        server = getattr(app.state, "uvicorn_server", None)
+        if server is None:
+            raise HTTPException(409, "这个远黛不是由启动器运行的")
+        server.should_exit = True
+        return {"ok": True}
+
+    # ---------- 设置 ----------
+
+    @app.get("/api/state")
+    def get_state():
+        s = st.settings
+        env = st.env_values()
+        customs = st.customs()
+        provider = s.provider or guess_provider(s.base_url, customs)
+        if provider not in {pp["id"] for pp in all_providers(customs)}:
+            provider = guess_provider(s.base_url, customs)
+        p = get_provider(provider, customs)
+        needs_key = p["needs_key"] if p else False
+        configured = st.local_path.exists() or bool(s.api_key) or not needs_key
+        return {
+            "configured": configured,
+            "busy": st.busy,
+            "interrupted": [t for t in st.interrupted
+                            if (st.tasks.meta(t) or {}).get("status") == INTERRUPTED],
+            "settings": {
+                "provider": provider,
+                "base_url": s.base_url,
+                "model": s.model,
+                "temperature": s.temperature,
+                "working_dir": str(s.working_dir),
+                "key_saved": bool(s.api_key),
+                "key_masked": _mask(s.api_key),
+                "verify": s.verify != "off",
+                "permissions": {
+                    "allow_shell": s.allow_shell,
+                    "allow_read_outside_root": s.allow_read_outside_root,
+                    "allow_write_outside_root": s.allow_write_outside_root,
+                },
+            },
+            "recent": [r for r in (cfg.read_local_settings(st.local_path).get("recent") or []) if isinstance(r, dict)],
+            "providers": [
+                {**pp, "key_saved": bool(env.get(pp["key_env"])), "key_masked": _mask(env.get(pp["key_env"], ""))}
+                for pp in all_providers(customs)
+            ],
+        }
+
+    @app.post("/api/settings")
+    def save_settings(body: SettingsIn):
+        base_url = _check_base_url(body.base_url)
+        model = body.model.strip()
+        if not model:
+            raise HTTPException(400, "请选择或填写模型名")
+        working_dir = body.working_dir.strip() or "."
+        wd = Path(working_dir).expanduser()
+        wd_abs = wd if wd.is_absolute() else cfg.PROJECT_ROOT / wd
+        if not wd_abs.is_dir():
+            raise HTTPException(400, f"工作目录不存在：{working_dir}")
+
+        local = cfg.read_local_settings(st.local_path)
+        customs = clean_customs(local.get("custom_providers"))
+        provider = body.provider
+        name = body.name.strip()[:40]
+        if provider == NEW_CUSTOM:
+            # 添加一个新的自定义接口：自己的 id 和 Key 变量，不会覆盖已有的
+            provider = new_custom_id()
+            customs.append({"id": provider, "name": name or default_name(base_url), "base_url": base_url,
+                            "key_env": key_env_for_new(provider)})
+        elif provider.startswith("c-"):
+            entry = next((c for c in customs if c["id"] == provider), None)
+            if entry is None:
+                raise HTTPException(404, "这个自定义接口已经被删除了，请重新添加")
+            entry["base_url"] = base_url
+            if name:
+                entry["name"] = name
+        elif get_provider(provider) is None:
+            raise HTTPException(400, f"不认识的服务：{provider}")
+        local["custom_providers"] = [{k: c[k] for k in ("id", "name", "base_url", "key_env")} for c in customs]
+        key_env = _key_env_for(provider, clean_customs(local["custom_providers"]))
+        warnings = []
+        if body.api_key.strip():
+            cfg.write_env_value(st.env_path, key_env, body.api_key.strip())
+            real_env = os.environ if st.environ is None else st.environ
+            if real_env.get(key_env) and real_env.get(key_env) != body.api_key.strip():
+                warnings.append(f"系统环境变量里已经有 {key_env}，远黛会优先用环境变量里的那个 Key。")
+
+        local["provider"] = provider
+        local["working_dir"] = working_dir
+        local["model"] = {**(local.get("model") or {}), "base_url": base_url, "model": model,
+                          "api_key_env": key_env, "temperature": body.temperature}
+        old = st.settings      # 现在实际生效的权限
+        looser = [label for key, label in (("allow_shell", "允许运行命令"),
+                                           ("allow_read_outside_root", "允许读工作目录以外的文件"),
+                                           ("allow_write_outside_root", "允许写工作目录以外的文件"))
+                  if getattr(body.permissions, key) and not getattr(old, key)]
+        if looser:
+            _confirm("放宽权限：" + "、".join(looser))
+        local["permissions"] = body.permissions.model_dump()
+        if body.verify is not None:
+            local["verify"] = "auto" if body.verify else "off"
+        _remember_recent(local, provider, base_url, model)
+        cfg.write_local_settings(local, st.local_path)
+        with st.lock:
+            st.reload()
+        return {"ok": True, "warnings": warnings, "state": get_state()}
+
+    def _routing_info() -> dict:
+        s = st.settings
+        routes = s.routes or routing.resolve({}, {}, [])
+        roles = {}
+        for role, name in routing.ROLES.items():
+            r = routes.get(role) or {}
+            roles[role] = {"name": name, "provider": r.get("provider", ""), "model": r.get("model", ""),
+                           "enabled": bool(r.get("enabled")), "problem": r.get("problem", ""),
+                           "provider_name": r.get("name", "")}
+        return {"main": {"model": s.model, "provider": s.provider or guess_provider(s.base_url, st.customs())},
+                "roles": roles, "verifier": routes.get("verifier", "strong")}
+
+    @app.get("/api/routing")
+    def routing_info():
+        return _routing_info()
+
+    @app.post("/api/routing")
+    def routing_save(body: RoutingIn):
+        """保存“按任务选模型”。Key 存进 .env 里这家服务的变量（和“模型服务”里同一个，填一次就行）。"""
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完或先停止再改")
+        if body.verifier not in routing.VERIFIERS:
+            raise HTTPException(400, f"不认识的检查员设置：{body.verifier}")
+        customs = st.customs()
+        entry: dict = {"verifier": body.verifier}
+        for role, name in routing.ROLES.items():
+            r: RouteIn = getattr(body, role)
+            pid = r.provider.strip()
+            if not pid or pid == "off":
+                entry[role] = {"provider": "", "model": ""}
+                continue
+            p = get_provider(pid, customs)
+            if p is None:
+                raise HTTPException(400, f"{name}：不认识的服务 {pid}")
+            if not r.model.strip():
+                raise HTTPException(400, f"{name}：请选择或填写模型名")
+            if r.api_key.strip() and p.get("key_env"):
+                cfg.write_env_value(st.env_path, p["key_env"], r.api_key.strip())
+            entry[role] = {"provider": pid, "model": r.model.strip()}
+        local = cfg.read_local_settings(st.local_path)
+        local["routing"] = entry
+        cfg.write_local_settings(local, st.local_path)
+        with st.lock:
+            st.reload()
+        return {"ok": True, "routing": _routing_info()}
+
+    def _probe_key(body: ProbeIn) -> str:
+        if body.api_key.strip():
+            return body.api_key.strip()
+        if body.provider == NEW_CUSTOM:   # 还没保存的新接口：没有已保存的 Key，不能借用别的接口的
+            return ""
+        return st.env_values().get(_key_env_for(body.provider, st.customs()), "")
+
+    @app.post("/api/models")
+    def list_models(body: ProbeIn):
+        base_url = _check_base_url(body.base_url)
+        try:
+            return {"ok": True, "models": _list_models(base_url, _probe_key(body), transport)}
+        except Exception as e:  # noqa: BLE001 — 错误原样告诉用户
+            return {"ok": False, "error": _friendly_error(e), "models": []}
+
+    model_cache: dict[tuple, tuple[float, list]] = {}
+
+    @app.get("/api/models/current")
+    def current_models(refresh: bool = False):
+        """当前服务的全部模型（用已保存的 Key），缓存 10 分钟。"""
+        s = st.settings
+        cache_key = (s.base_url, s.api_key_env, bool(s.api_key))
+        hit = model_cache.get(cache_key)
+        if hit and not refresh and time.time() - hit[0] < 600:
+            return {"ok": True, "models": hit[1]}
+        try:
+            models = _list_models(s.base_url, s.api_key, transport)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": _friendly_error(e), "models": []}
+        model_cache[cache_key] = (time.time(), models)
+        return {"ok": True, "models": models}
+
+    @app.post("/api/switch")
+    def switch_model(body: SwitchIn):
+        """对话页里快速换模型：只改模型（以及从“最近使用”里选时的服务和地址），其他设置不变。"""
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完或先停止再换模型")
+        local = cfg.read_local_settings(st.local_path)
+        current = st.settings
+        customs = st.customs()
+        provider = body.provider or current.provider or guess_provider(current.base_url, customs)
+        base_url = _check_base_url(body.base_url) if body.base_url else current.base_url
+        key_env = _key_env_for(provider, customs) if body.provider else current.api_key_env
+        local["provider"] = provider
+        local["model"] = {**(local.get("model") or {}), "base_url": base_url, "model": body.model.strip(),
+                          "api_key_env": key_env, "temperature": current.temperature}
+        _remember_recent(local, provider, base_url, body.model.strip())
+        cfg.write_local_settings(local, st.local_path)
+        with st.lock:
+            st.reload()
+        return {"ok": True, "state": get_state()}
+
+    @app.delete("/api/providers/{provider_id}")
+    def delete_provider(provider_id: str):
+        """删除一个自定义接口（预设不能删）。它的 Key 也从 .env 里清掉。"""
+        local = cfg.read_local_settings(st.local_path)
+        customs = clean_customs(local.get("custom_providers"))
+        entry = next((c for c in customs if c["id"] == provider_id), None)
+        if entry is None:
+            raise HTTPException(404, "没有这个自定义接口")
+        if st.settings.provider == provider_id:
+            raise HTTPException(409, "远黛正在用这个接口，先换到别的服务或模型再删除")
+        for role, name in routing.ROLES.items():
+            if (st.settings.routes.get(role) or {}).get("provider") == provider_id:
+                raise HTTPException(409, f"“按任务选模型”的「{name}」正在用这个接口，先在那里换掉再删除")
+        local["custom_providers"] = [{k: c[k] for k in ("id", "name", "base_url", "key_env")}
+                                     for c in customs if c["id"] != provider_id]
+        local["recent"] = [r for r in (local.get("recent") or []) if isinstance(r, dict) and r.get("provider") != provider_id]
+        cfg.write_local_settings(local, st.local_path)
+        if entry["key_env"].startswith("YUANDAI_KEY_") and entry["key_env"] in cfg.read_env_file(st.env_path):
+            cfg.write_env_value(st.env_path, entry["key_env"], "")
+        return {"ok": True, "state": get_state()}
+
+    @app.post("/api/local/scan")
+    def scan_local():
+        """看看本机正在运行哪些模型程序（Ollama、LM Studio、Lemonade……），以及各有几个模型。"""
+        locals_ = [p for p in PROVIDERS if p["group"] == "local"]
+
+        def probe(p: dict) -> dict:
+            try:
+                models = _list_models(p["base_url"], "", transport, timeout=1.5)
+                return {"id": p["id"], "name": p["name"], "base_url": p["base_url"], "running": True,
+                        "models": len([m for m in models if m["kind"] == "chat"])}
+            except Exception:  # noqa: BLE001 — 没开就是没开
+                return {"id": p["id"], "name": p["name"], "base_url": p["base_url"], "running": False, "models": 0}
+
+        with ThreadPoolExecutor(max_workers=len(locals_)) as ex:
+            found = list(ex.map(probe, locals_))
+        return {"found": [f for f in found if f["running"]], "checked": len(found)}
+
+    @app.post("/api/test")
+    def test_connection(body: ProbeIn):
+        """用一次很小的对话（带一个工具定义）确认：地址、Key、模型都对，并且接受工具调用参数。"""
+        base_url = _check_base_url(body.base_url)
+        if not body.model.strip():
+            return {"ok": False, "error": "请先选择或填写模型名"}
+        test_settings = cfg.Settings(base_url=base_url, model=body.model.strip(), api_key=_probe_key(body), timeout=60)
+        client = OpenAICompatibleClient(test_settings, transport=transport, retry_waits=(2,))
+        tool = {"type": "function", "function": {
+            "name": "ping", "description": "连通性测试，不需要调用",
+            "parameters": {"type": "object", "properties": {}}}}
+        t0 = time.time()
+        try:
+            resp = client.chat([{"role": "user", "content": "这是连接测试。请只回复：你好"}], [tool])
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": _friendly_error(e)}
+        return {"ok": True, "reply": (resp.get("content") or "（模型发起了工具调用，说明支持工具）")[:200],
+                "ms": int((time.time() - t0) * 1000)}
+
+    # ---------- 对话 ----------
+
+    @app.get("/api/history")
+    def history():
+        return {"messages": st.agent.history, "share_last": st.sharer.last_id if st.sharer else 0}
+
+    @app.get("/api/feed")
+    def feed(after: int = 0, visible: bool = True, tab: str = ""):
+        """对话页每十几秒来问一次：她有没有主动说新的话；顺便报到“页面开着、在不在前台”。"""
+        if tab:
+            st.touch_presence("chat:" + tab[:40], visible)
+        items = []
+        if st.sharer is not None:
+            items = [{"id": r["id"], "t": r["t"], "text": r["text"]} for r in st.sharer.said() if r["id"] > after]
+        return {"items": items, "last": st.sharer.last_id if st.sharer else 0}
+
+    @app.post("/api/reset")
+    def reset():
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，先停止再开新对话")
+        st.agent.reset()
+        st.save_session()
+        return {"ok": True}
+
+    @app.post("/api/stop")
+    def stop():
+        st.stop_event.set()
+        return {"ok": True}
+
+    def _stream_job(job, log_input: str | None):
+        """在后台线程里跑一个 Agent 任务（新对话或继续任务），把每一步推给网页（SSE）。"""
+        with st.lock:
+            if st.busy:
+                raise HTTPException(409, "远黛还在回答上一条")
+            st.busy = True
+            st.stop_event.clear()
+        agent = st.agent
+        q: queue.Queue = queue.Queue()
+        hub = st.world_active()
+        if log_input is not None:
+            st.note_user()                   # 你说话了：她之前主动说的都算回过了
+
+        def on_step(step: StepRecord) -> None:
+            q.put({"type": step.kind, **step.data})
+
+        def run() -> None:
+            t0 = time.time()
+            answer, gesture = "", ""
+            st.face.chat_started()               # UE5 里的脸：在想
+            if hub is not None:
+                with contextlib.suppress(Exception):
+                    hub.on_chat_start()          # 屏幕小世界：她放下手上的事，走到屏幕前
+            try:
+                result = job(agent, on_step, st.stop_event.is_set)
+                answer = result.answer if result.ok else ""
+                gesture = result.gesture if result.ok else ""
+                if log_input is not None:
+                    agent.log_turn(log_input, result.answer)
+                    st.keeper.poke()
+                q.put(_done_event(result, t0))
+            except Exception as e:  # noqa: BLE001
+                q.put({"type": "done", "ok": False, "answer": "", "error": f"{type(e).__name__}: {e}"})
+            finally:
+                with contextlib.suppress(Exception):
+                    st.face.chat_done(answer, gesture)
+                if hub is not None:
+                    with contextlib.suppress(Exception):
+                        hub.on_chat_done(answer, gesture)
+                st.save_session()
+                st.busy = False
+                q.put(None)
+
+        threading.Thread(target=run, daemon=True).start()
+
+        def stream():
+            try:
+                while True:
+                    try:
+                        item = q.get(timeout=15)
+                    except queue.Empty:
+                        yield ": keep-alive\n\n"
+                        continue
+                    if item is None:
+                        break
+                    yield "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
+            finally:
+                st.stop_event.set()  # 浏览器断开时让 Agent 尽快停下
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"X-Accel-Buffering": "no"})
+
+    @app.post("/api/chat")
+    def chat(body: ChatIn):
+        return _stream_job(lambda agent, on_step, stop: agent.chat(body.message, on_step=on_step, should_stop=stop),
+                           body.message)
+
+    # ---------- 语音对话 ----------
+
+    def _voice_settings() -> vc.VoiceSettings:
+        return vc.VoiceSettings.from_local(cfg.read_local_settings(st.local_path))
+
+    def _voice_info() -> dict:
+        info = vc.public_info(_voice_settings(), st.env_values(), _mask)
+        info["active"] = bool(getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map)
+        return info
+
+    @app.get("/api/voice")
+    def voice_info():
+        return _voice_info()
+
+    @app.post("/api/voice/settings")
+    def voice_save(body: VoiceIn):
+        s = vc.VoiceSettings(stt=body.stt, stt_base_url=body.stt_base_url.strip(), stt_model=body.stt_model.strip(),
+                             tts=body.tts, tts_voice=body.tts_voice.strip(), tts_base_url=body.tts_base_url.strip(),
+                             tts_model=body.tts_model.strip())
+        if s.stt not in {p["id"] for p in vc.STT_PROVIDERS}:
+            raise HTTPException(400, f"不认识的语音识别服务：{s.stt}")
+        if s.tts not in {p["id"] for p in vc.TTS_PROVIDERS}:
+            raise HTTPException(400, f"不认识的语音合成服务：{s.tts}")
+        if s.stt == "custom":
+            s.stt_base_url = _check_base_url(s.stt_base_url)
+        if s.tts == "custom":
+            s.tts_base_url = _check_base_url(s.tts_base_url)
+        for key, pid, providers in ((body.stt_key, s.stt, vc.STT_PROVIDERS), (body.tts_key, s.tts, vc.TTS_PROVIDERS)):
+            env_name = next(p["key_env"] for p in providers if p["id"] == pid)
+            if key.strip() and env_name:
+                cfg.write_env_value(st.env_path, env_name, key.strip())
+        local = cfg.read_local_settings(st.local_path)
+        local["voice"] = s.to_local()
+        cfg.write_local_settings(local, st.local_path)
+        return {"ok": True, "voice": _voice_info()}
+
+    def _voice_resolved() -> dict:
+        return vc.resolve(_voice_settings(), st.env_values())
+
+    def _need_voice_installed() -> None:
+        inst = vc.installed()
+        if not inst["installed"]:
+            raise HTTPException(409, "语音组件还没装好（缺少：" + "、".join(inst["missing"]) + "）。"
+                                     "请在“设置 → 语音对话”里点“安装语音组件”（约 80 MB）。")
+
+    @app.post("/api/voice/preview")
+    async def voice_preview(body: VoicePreviewIn):
+        _need_voice_installed()
+        r = _voice_resolved()
+        probs = [p for p in vc.problems(r) if "语音合成" in p]
+        if probs:
+            raise HTTPException(400, probs[0])
+        from .voice_pipeline import preview_tts
+        try:
+            wav = await preview_tts(r["tts"], body.text.strip()[:200] or VoicePreviewIn().text, transport=voice_transport)
+        except RuntimeError as e:
+            raise HTTPException(502, str(e)) from e
+        return Response(wav, media_type="audio/wav")
+
+    def _voice_brain():
+        from .voice_pipeline import Brain, BrainBusy
+
+        owns = {"flag": False}
+        # 插话：她做事时你说了话 → 停下（interject），下一句交给同一个任务（task）
+        talk = {"interjected": False, "task": ""}
+
+        def run(text: str, emit) -> str:
+            with st.lock:
+                if st.busy:
+                    raise BrainBusy("我还在忙上一件事，等我做完再说吧。")
+                st.busy = True
+                owns["flag"] = True
+                st.stop_event.clear()
+                talk["interjected"] = False
+            st.note_user()
+            agent, t0 = st.agent, time.time()
+            on_step = lambda step: emit({"type": step.kind, **step.data})  # noqa: E731
+            try:
+                task, talk["task"] = talk["task"], ""
+                result = None
+                if task:
+                    try:
+                        result = agent.resume(task, on_step=on_step, should_stop=st.stop_event.is_set,
+                                              interjection=text)
+                    except (KeyError, ValueError):   # 任务没了 / 不能继续：当成新的一句话
+                        result = None
+                if result is None:
+                    result = agent.chat(text, on_step=on_step, should_stop=st.stop_event.is_set, voice=True)
+                if talk["interjected"] and result.status == STOPPED:
+                    # 被你的插话停下的：不算出错，下一句接着这个任务
+                    talk["task"] = result.task_id
+                    emit({"type": "done", "ok": True, "answer": "", "error": "", "interjected": True,
+                          "task_id": result.task_id, "status": result.status, "resumable": False,
+                          "seconds": round(time.time() - t0, 1)})
+                    return ""
+                agent.log_turn(text, result.answer)
+                st.keeper.poke()
+                emit(_done_event(result, t0))
+                if result.ok:
+                    return result.answer
+                if st.stop_event.is_set():
+                    return ""
+                return "抱歉，这次没做成，原因显示在屏幕上了。"
+            finally:
+                st.save_session()
+                st.busy = False
+                owns["flag"] = False
+
+        def stop() -> None:
+            if owns["flag"]:
+                st.stop_event.set()
+
+        def interject() -> None:
+            if owns["flag"]:
+                talk["interjected"] = True
+                st.stop_event.set()
+
+        def heard(spoken: str, part: str) -> None:
+            if st.agent.mark_cut(spoken, part):
+                st.save_session()
+
+        return Brain(run=run, stop=stop, interject=interject, heard=heard)
+
+    app.state.make_voice_brain = _voice_brain   # 测试用：不经过 WebRTC 直接检查语音和远黛之间的衔接
+
+    @app.post("/api/voice/offer")
+    async def voice_offer(body: VoiceOfferIn):
+        _need_voice_installed()
+        r = _voice_resolved()
+        probs = vc.problems(r)
+        if probs:
+            raise HTTPException(400, probs[0])
+        from .voice_pipeline import run_call  # 先导入它：它会先把 pipecat 的日志调成只显示警告
+
+        from pipecat.transports.smallwebrtc.request_handler import SmallWebRTCRequest, SmallWebRTCRequestHandler  # noqa: I001
+
+        handler = getattr(app.state, "voice_handler", None)
+        if handler is None:
+            handler = app.state.voice_handler = SmallWebRTCRequestHandler()
+        if not body.pc_id and handler._pcs_map:
+            await handler.close()     # 同一时间只有一个通话：新开的替换旧的（比如刷新了网页）
+        brain = _voice_brain()
+
+        async def on_connection(connection):
+            hub = st.world_active()
+
+            def observer(ev: dict) -> None:
+                st.face.voice_event(ev)          # UE5 里的脸：听、想、说
+                if hub is not None:
+                    hub.on_voice_event(ev)
+
+            task = asyncio.create_task(run_call(connection, r, brain, http_transport=voice_transport,
+                                                observer=observer, audio_observer=st.face.audio))
+            app.state.voice_tasks = getattr(app.state, "voice_tasks", set())
+            app.state.voice_tasks.add(task)
+            task.add_done_callback(app.state.voice_tasks.discard)
+
+        return await handler.handle_web_request(
+            SmallWebRTCRequest(sdp=body.sdp, type=body.type, pc_id=body.pc_id, restart_pc=body.restart_pc),
+            on_connection)
+
+    @app.patch("/api/voice/offer")
+    async def voice_ice(body: VoicePatchIn):
+        from . import voice_pipeline  # noqa: F401  先调低 pipecat 的日志
+
+        from pipecat.transports.smallwebrtc.request_handler import IceCandidate, SmallWebRTCPatchRequest  # noqa: I001
+
+        handler = getattr(app.state, "voice_handler", None)
+        if handler is None:
+            raise HTTPException(404, "没有正在进行的语音通话")
+        await handler.handle_patch_request(SmallWebRTCPatchRequest(pc_id=body.pc_id, candidates=[
+            IceCandidate(candidate=c.candidate, sdp_mid=c.sdp_mid, sdp_mline_index=c.sdp_mline_index)
+            for c in body.candidates]))
+        return {"ok": True}
+
+    @app.post("/api/voice/install")
+    def voice_install():
+        """“安装语音组件”：在这里直接装（不依赖启动器的版本），进度逐行推给网页（SSE）。"""
+        from . import voice_install as vi
+
+        q: queue.Queue = queue.Queue()
+
+        def run() -> None:
+            try:
+                ok, message = vi.install(lambda line: q.put({"type": "log", "line": line}))
+            except Exception as e:  # noqa: BLE001
+                ok, message = False, f"安装出错：{type(e).__name__}: {e}"
+            q.put({"type": "done", "ok": ok, "message": message})
+            q.put(None)
+
+        threading.Thread(target=run, daemon=True).start()
+
+        def stream():
+            while True:
+                try:
+                    item = q.get(timeout=15)
+                except queue.Empty:
+                    yield ": keep-alive\n\n"
+                    continue
+                if item is None:
+                    break
+                yield "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
+
+        return StreamingResponse(stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
+
+    @app.post("/api/voice/hangup")
+    async def voice_hangup():
+        handler = getattr(app.state, "voice_handler", None)
+        if handler is not None:
+            await handler.close()
+        return {"ok": True}
+
+    # ---------- 任务：记录、继续 ----------
+
+    @app.get("/api/tasks")
+    def tasks_list(limit: int = 50):
+        metas = st.tasks.list(limit=max(1, min(limit, 200)))
+        return {"tasks": [summarize(m) for m in metas],
+                "interrupted": [m["task_id"] for m in metas if m.get("status") == INTERRUPTED]}
+
+    @app.get("/api/tasks/{task_id}")
+    def task_detail(task_id: str):
+        meta = st.tasks.meta(task_id)
+        if meta is None:
+            raise HTTPException(404, "找不到这个任务")
+        events = st.tasks.events(task_id)
+        return {"task": summarize(meta), "events": events, "sequence_problems": check_sequence(events)}
+
+    @app.post("/api/tasks/{task_id}/resume")
+    def task_resume(task_id: str):
+        meta = st.tasks.meta(task_id)
+        if meta is None:
+            raise HTTPException(404, "找不到这个任务")
+        if meta.get("status") not in RESUMABLE:
+            raise HTTPException(400, f"这个任务{STATUS_TEXT.get(meta.get('status'), '')}，不需要继续")
+        return _stream_job(lambda agent, on_step, stop: agent.resume(task_id, on_step=on_step, should_stop=stop),
+                           None)
+
+    # ---------- 能力评估 ----------
+
+    @app.get("/api/evals")
+    def evals_overview():
+        try:
+            suite = evals.load_suite(st.eval_suite)
+            suite_info = {"version": suite["version"], "count": len(suite["tasks"]),
+                          "tasks": [{k: t[k] for k in ("id", "title", "category")} for t in suite["tasks"]]}
+        except Exception as e:  # noqa: BLE001
+            suite_info = {"error": f"评估任务集读不出来：{e}"}
+        return {"suite": suite_info, "status": st.eval_status, "reports": evals.list_reports(st.settings.data_dir)}
+
+    @app.post("/api/evals/run")
+    def evals_run(body: EvalRunIn | None = None):
+        planning = True if body is None else body.planning
+        with st.lock:
+            if st.eval_status.get("running"):
+                raise HTTPException(409, "评估已经在进行")
+            if st.improve_status.get("running"):
+                raise HTTPException(409, "自我改进正在进行（它会自己跑评估），等它结束再评估")
+            try:
+                suite = evals.load_suite(st.eval_suite)
+            except Exception as e:  # noqa: BLE001 — 任务集缺失或写错：给出明确提示，不报 500
+                raise HTTPException(400, f"评估任务集读不出来：{e}") from e
+            st.eval_stop.clear()
+            st.eval_status = {"running": True, "planning": planning, "index": 0, "total": len(suite["tasks"]),
+                              "current": "", "results": [], "report_id": "", "error": "", "aborted": ""}
+        settings = st.settings
+        factory = st.eval_llm_factory
+
+        def progress(p: dict) -> None:
+            st.eval_status.update(index=p["index"], current=p["current"],
+                                  results=[_eval_brief(r) for r in p["results"]])
+
+        def run() -> None:
+            try:
+                report = evals.run_suite(settings, suite, llm_factory=factory, on_progress=progress,
+                                         should_stop=st.eval_stop.is_set, check_first=True, planning=planning)
+                report_id = ""
+                if report["results"]:  # 一个任务都没跑（连接检查没通过）就不存报告，免得历史里全是空记录
+                    report_id = evals.save_report(report, settings.data_dir).stem
+                st.eval_status.update(results=[_eval_brief(r) for r in report["results"]],
+                                      index=len(report["results"]), report_id=report_id, current="",
+                                      aborted=report["aborted"], summary=report["summary"])
+            except Exception as e:  # noqa: BLE001
+                st.eval_status["error"] = f"{type(e).__name__}: {e}"
+            finally:
+                st.eval_status["running"] = False
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "total": len(suite["tasks"])}
+
+    @app.post("/api/evals/stop")
+    def evals_stop():
+        st.eval_stop.set()
+        return {"ok": True}
+
+    @app.get("/api/evals/{report_id}")
+    def evals_report(report_id: str):
+        report = evals.load_report(st.settings.data_dir, report_id)
+        if report is None:
+            raise HTTPException(404, "找不到这份评估报告")
+        return report
+
+    # ---------- UE5 形象 ----------
+
+    def _avatar_info() -> dict:
+        a = AppState.avatar_settings(cfg.read_local_settings(st.local_path))
+        s = st.face_sender
+        return {"settings": a, "sender": s.status() if s is not None else {"running": False, "sent": 0, "error": ""},
+                "face": st.face.status()}
+
+    @app.get("/api/avatar")
+    def avatar_info():
+        return _avatar_info()
+
+    @app.post("/api/avatar/settings")
+    def avatar_settings(body: AvatarSettingsIn):
+        local = cfg.read_local_settings(st.local_path)
+        a = AppState.avatar_settings(local)
+        for k in ("enabled", "host", "port", "subject", "lip_delay_ms", "head_motion"):
+            v = getattr(body, k)
+            if v is not None:
+                a[k] = v
+        local["avatar"] = a
+        local["avatar"] = AppState.avatar_settings(local)   # 清理一遍（范围、名字里的怪字符）
+        cfg.write_local_settings(local, st.local_path)
+        st._reload_avatar(local)
+        return _avatar_info()
+
+    @app.post("/api/avatar/test")
+    def avatar_test():
+        """让 UE 里的她笑着说一句话（嘴型按字数估计），看连没连上。"""
+        if st.face_sender is None:
+            raise HTTPException(409, "先打开“UE5 形象”")
+        st.face.demo()
+        return _avatar_info()
+
+    # ---------- 摄像头与 Windows Hello ----------
+
+    def _camera_info() -> dict:
+        c = AppState.camera_settings(cfg.read_local_settings(st.local_path))
+        w = st.camera
+        status = w.status() if w is not None else {"running": False, "error": "", "present": False}
+        return {"settings": c, "components": cam.installed(), "status": status,
+                "back": st.camera_back or None, "face": st.face.status()}
+
+    @app.get("/api/camera")
+    def camera_info():
+        return _camera_info()
+
+    @app.post("/api/camera/settings")
+    def camera_settings(body: CameraSettingsIn):
+        local = cfg.read_local_settings(st.local_path)
+        c = AppState.camera_settings(local)
+        for k in ("enabled", "source", "index", "mirror"):
+            v = getattr(body, k)
+            if v is not None:
+                c[k] = v
+        local["camera"] = c
+        local["camera"] = AppState.camera_settings(local)
+        cfg.write_local_settings(local, st.local_path)
+        st._reload_camera(local)
+        return _camera_info()
+
+    @app.get("/api/camera/snapshot")
+    def camera_snapshot():
+        """最后一帧画面（框出找到的脸），排查用；只在内存里，不保存。"""
+        data = st.camera.snapshot_jpeg() if st.camera is not None else None
+        if not data:
+            raise HTTPException(404, "现在没有画面（摄像头没开或者还没看到第一帧）")
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/camera/install")
+    def camera_install():
+        """“安装摄像头组件”（OpenCV；Windows 上还有读红外摄像头的 winrt），进度逐行推给网页。"""
+        from . import voice_install as vi
+
+        q: queue.Queue = queue.Queue()
+
+        def run() -> None:
+            try:
+                ok, message = vi.install(lambda line: q.put({"type": "log", "line": line}),
+                                         requirements=cfg.PROJECT_ROOT / "requirements-camera.txt",
+                                         label="摄像头组件", check=cam.installed, marker=".yuandai-camera.sha256",
+                                         done="摄像头组件装好了。")
+            except Exception as e:  # noqa: BLE001
+                ok, message = False, f"安装出错：{type(e).__name__}: {e}"
+            if ok and st.camera is not None and st.camera.error:   # 之前因为没装组件没开起来：再开一次
+                local = cfg.read_local_settings(st.local_path)
+                st.camera.stop()
+                st.camera = None
+                st._reload_camera(local)
+            q.put({"type": "done", "ok": ok, "message": message})
+            q.put(None)
+
+        threading.Thread(target=run, daemon=True).start()
+
+        def stream():
+            while True:
+                try:
+                    item = q.get(timeout=15)
+                except queue.Empty:
+                    yield ": keep-alive\n\n"
+                    continue
+                if item is None:
+                    break
+                yield "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
+
+        return StreamingResponse(stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
+
+    def _hello_info(refresh: bool = False) -> dict:
+        ok, why = st.hello.availability(refresh)
+        return {"settings": AppState.hello_settings(cfg.read_local_settings(st.local_path)),
+                "available": ok, "reason": why}
+
+    def _confirm(action: str, force: bool = False) -> None:
+        """打开了“重要操作要 Windows Hello 确认”时：弹 Windows Hello，不是你就拒绝。"""
+        if not force and not AppState.hello_settings(cfg.read_local_settings(st.local_path))["enabled"]:
+            return
+        ok, why = st.hello.verify(f"远黛：{action}")
+        if not ok:
+            raise HTTPException(403, f"没有通过 Windows Hello 确认（{why}），所以没有{action}。")
+
+    @app.get("/api/hello")
+    def hello_info():
+        return _hello_info()
+
+    @app.post("/api/hello/test")
+    def hello_test():
+        ok, why = st.hello.verify("远黛：试一下 Windows Hello")
+        return _hello_info(refresh=True) | {"ok": ok, "message": why}
+
+    @app.post("/api/hello/settings")
+    def hello_settings(body: HelloSettingsIn):
+        local = cfg.read_local_settings(st.local_path)
+        cur = AppState.hello_settings(local)["enabled"]
+        if body.enabled != cur:   # 打开时确认它能用；关掉时也要确认是你（不然别人一关就绕过了）
+            _confirm("打开重要操作的 Windows Hello 确认" if body.enabled else "关掉重要操作的 Windows Hello 确认",
+                     force=True)
+        local["hello"] = {"enabled": body.enabled}
+        cfg.write_local_settings(local, st.local_path)
+        return _hello_info()
+
+    # ---------- 屏幕小世界 ----------
+
+    def _world_info() -> dict:
+        ws = AppState.world_settings(cfg.read_local_settings(st.local_path))
+        hub = st.world_hub
+        if hub is None:
+            return {"settings": ws, "error": getattr(st, "world_error", "") or "世界没有加载"}
+        return {"settings": ws, "error": "", "state": hub.world.snapshot(), "hello": hub.hello(),
+                "today": hub.world.today_events(40), "share": _share_info()}
+
+    def _share_info() -> dict:
+        out = {"status": None}
+        if st.sharer is not None:
+            out["status"] = st.sharer.status(st.share_ctx())
+        return out
+
+    @app.get("/api/world/shares")
+    def shares(limit: int = 50):
+        """她主动说过的话（和想了想没说的）：说了什么、依据房间里哪几件事。"""
+        return {"records": list(st.sharer.records)[-max(1, min(limit, 300)):] if st.sharer else []}
+
+    @app.get("/api/world")
+    def world_info():
+        return _world_info()
+
+    @app.post("/api/world/settings")
+    def world_settings(body: WorldSettingsIn):
+        local = cfg.read_local_settings(st.local_path)
+        w = AppState.world_settings(local)
+        for k in ("enabled", "closeup", "life_running"):
+            v = getattr(body, k)
+            if v is not None:
+                w[k] = v
+        local["world"] = w
+        cfg.write_local_settings(local, st.local_path)
+        st._reload_world(local, st.settings)
+        if st.world_hub is not None:
+            st.world_hub.push_if_changed()
+        return _world_info()
+
+    @app.post("/api/world/call")
+    def world_call():
+        """在房间窗口里点她：她走到屏幕前，过一会儿没有交流就回去。"""
+        hub = st.world_active()
+        if hub is None:
+            raise HTTPException(409, "屏幕小世界关着（在房间页右上角的设置里可以打开）")
+        hub.world.call("window")
+        hub.world.release()
+        hub.push_if_changed()
+        return {"ok": True, "state": hub.world.snapshot()}
+
+    @app.websocket("/api/world/ws")
+    async def world_ws(ws: WebSocket):
+        """渲染端的实时连接：先发 hello（场景、地点、活动），之后状态一变就发 state。协议见 docs/WORLD.md。"""
+        if not allow_any_host:   # 和网页请求一样：只允许本机、拒绝跨站（HTTP 中间件管不到 WebSocket）
+            host = ws.headers.get("host") or ""
+            origin = ws.headers.get("origin")
+            if _host_name(host) not in LOCAL_HOSTS or (origin and origin.split("://", 1)[-1] != host):
+                await ws.close(code=4403)
+                return
+        hub = st.world_hub
+        await ws.accept()
+        if hub is None:
+            await ws.send_json({"type": "error", "message": getattr(st, "world_error", "") or "世界没有加载"})
+            await ws.close()
+            return
+        q = hub.subscribe()
+        pkey = f"ws:{id(ws)}"
+        st.touch_presence(pkey, True)      # 渲染端默认算“在前台”；网页切到后台时会告诉我们
+        try:
+            await ws.send_json(hub.hello())
+            await ws.send_json(hub.world.snapshot())
+
+            async def reader():
+                while True:
+                    msg = await ws.receive_json()
+                    if isinstance(msg, dict) and msg.get("type") == "call" and st.world_active() is not None:
+                        await asyncio.to_thread(world_call)
+                    elif isinstance(msg, dict) and msg.get("type") == "ping":
+                        q.put_nowait({"type": "pong"})      # 只在一个地方发送，免得两个任务同时写
+                    elif isinstance(msg, dict) and msg.get("type") == "visible":
+                        st.touch_presence(pkey, bool(msg.get("on")))
+
+            read_task = asyncio.create_task(reader())
+            try:
+                while not read_task.done():
+                    try:
+                        msg = await asyncio.wait_for(q.get(), timeout=10)
+                    except asyncio.TimeoutError:
+                        msg = hub.world.snapshot()      # 每 10 秒至少发一次，渲染端据此知道连接还活着
+                    await ws.send_json(msg)
+                    with st.presence_lock:
+                        if pkey in st.presence:
+                            st.presence[pkey]["seen"] = time.time()
+            finally:
+                read_task.cancel()
+                if read_task.done() and not read_task.cancelled():
+                    read_task.exception()                # 断开时的异常：取出来，免得报“没人处理”
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            hub.unsubscribe(q)
+            st.drop_presence(pkey)
+
+    # ---------- 自我改进（工作心得：提出 → 对比 → 用户批准 → 生效，可撤回） ----------
+
+    def guidance_store() -> imp.GuidanceStore:
+        return imp.GuidanceStore(st.settings.data_dir)
+
+    @app.get("/api/improve")
+    def improve_overview():
+        store = guidance_store()
+        return {"active": store.active(), "versions": store.versions(), "history": store.history(),
+                "proposals": [_proposal_brief(p) | ({"status": "failed", "message": "上次没做完就中断了（比如程序被关掉）"}
+                                                    if p.get("status") == "running" and not st.improve_status.get("running")
+                                                    else {}) for p in store.proposals()],
+                "status": st.improve_status}
+
+    @app.post("/api/improve/run")
+    def improve_run():
+        with st.lock:
+            if st.improve_status.get("running"):
+                raise HTTPException(409, "自我改进已经在进行")
+            if st.eval_status.get("running"):
+                raise HTTPException(409, "能力评估正在进行，等它结束再开始自我改进")
+            try:
+                suite = evals.load_suite(st.eval_suite)
+            except Exception as e:  # noqa: BLE001
+                raise HTTPException(400, f"评估任务集读不出来：{e}") from e
+            st.improve_stop.clear()
+            st.improve_status = {"running": True, "step": 0, "phase": "准备", "index": 0, "total": 0,
+                                 "current": "", "proposal_id": "", "error": ""}
+        settings = st.settings
+        factory = st.eval_llm_factory
+        store = guidance_store()
+
+        def progress(p: dict) -> None:
+            st.improve_status.update(p)
+
+        def run() -> None:
+            try:
+                result = imp.run_cycle(settings, suite, store, evals.prompt_template(True), llm_factory=factory,
+                                       on_progress=progress, should_stop=st.improve_stop.is_set)
+                st.improve_status.update(proposal_id=result["id"], result=result["status"],
+                                         message=result.get("message", ""), phase="完成")
+            except Exception as e:  # noqa: BLE001
+                st.improve_status["error"] = f"{type(e).__name__}: {e}"
+            finally:
+                st.improve_status["running"] = False
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True}
+
+    @app.post("/api/improve/stop")
+    def improve_stop():
+        st.improve_stop.set()
+        return {"ok": True}
+
+    @app.get("/api/improve/proposals/{pid}")
+    def improve_proposal(pid: str):
+        p = guidance_store().proposal(pid)
+        if p is None:
+            raise HTTPException(404, "找不到这个改进提议")
+        return p
+
+    @app.post("/api/improve/proposals/{pid}/approve")
+    def improve_approve(pid: str):
+        _confirm("批准一条工作心得（她以后会照着做）")
+        try:
+            return {"ok": True, "active": guidance_store().approve(pid)}
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+
+    class RejectBody(BaseModel):
+        reason: str = ""
+
+    @app.post("/api/improve/proposals/{pid}/reject")
+    def improve_reject(pid: str, body: RejectBody | None = None):
+        try:
+            guidance_store().reject(pid, (body.reason if body else "")[:300])
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+        return {"ok": True}
+
+    @app.post("/api/improve/rollback")
+    def improve_rollback():
+        try:
+            return {"ok": True, "active": guidance_store().rollback()}
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+
+    # ---------- 扩展：技能 + 外部服务（MCP） ----------
+
+    def ext_status() -> dict:
+        return st.extensions.status() | {"skill_eval": st.skill_eval_status}
+
+    def skill_or_404(name: str):
+        st.extensions.skills.reload()
+        s = st.extensions.skills.get(name)
+        if s is None:
+            raise HTTPException(404, "找不到这个 Skill")
+        return s
+
+    @app.get("/api/extensions")
+    def extensions_state():
+        return ext_status()
+
+    @app.post("/api/skills/{name}")
+    def toggle_skill(name: str, body: SkillToggleIn):
+        if not st.extensions.skills.set_status(name, "enabled" if body.enabled else "disabled"):
+            raise HTTPException(404, "找不到这个技能")
+        return ext_status()
+
+    @app.get("/api/skills/{name}")
+    def skill_detail(name: str):
+        """一个 Skill 的全部信息：说明正文、附带文件、历史版本、评估用例和评估报告。"""
+        s = skill_or_404(name)
+        try:
+            body = s.body()
+        except OSError as e:
+            body = f"（读不出来：{e}）"
+        try:
+            suite = se.load_evals(s.path)
+            evals_info = {"count": len(suite["evals"]), "error": "",
+                          "cases": [{"id": c["id"], "prompt": c["prompt"][:200], "assertions": len(c["assertions"])}
+                                    for c in suite["evals"]]}
+        except ValueError as e:
+            evals_info = {"count": 0, "error": "" if s.evals_file() is None else str(e), "cases": []}
+        info = next((x for x in st.extensions.status()["skills"] if x["name"] == name), s.to_dict())
+        return info | {"body": body[:20000], "file_list": s.files(200), "history": st.extensions.skills.history(name),
+                       "evals": evals_info, "eval_reports": se.list_reports(st.settings.data_dir, name)}
+
+    @app.post("/api/skills/{name}/delete")
+    def delete_skill(name: str):
+        skill_or_404(name)
+        try:
+            st.extensions.skills.remove(name)
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+        si.forget_source(st.extensions.skills, name)
+        return ext_status()
+
+    @app.post("/api/skills/{name}/restore")
+    def restore_skill(name: str, body: SkillRestoreIn):
+        try:
+            st.extensions.skills.restore(name, body.id)
+        except ValueError as e:
+            raise HTTPException(404, str(e)) from e
+        return ext_status()
+
+    @app.post("/api/skills/{name}/update")
+    def update_skill(name: str):
+        skill_or_404(name)
+        try:
+            r = si.update(st.extensions.skills, name, client=st.skill_install_client)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return ext_status() | {"result": r}
+
+    @app.post("/api/skills-install")
+    def install_skills(body: SkillInstallIn):
+        _confirm("从网上安装技能")
+        try:
+            r = si.install(st.extensions.skills, body.url, client=st.skill_install_client)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return ext_status() | {"result": r}
+
+    @app.post("/api/skills/{name}/evals/run")
+    def skill_evals_run(name: str):
+        s = skill_or_404(name)
+        try:
+            suite = se.load_evals(s.path)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        with st.lock:
+            if st.skill_eval_status.get("running"):
+                raise HTTPException(409, f"正在评估 {st.skill_eval_status.get('skill')}，等它结束再开始")
+            st.skill_eval_stop.clear()
+            st.skill_eval_status = {"running": True, "skill": name, "index": 0, "total": len(suite["evals"]) * 2,
+                                    "current": "", "report_id": "", "error": "", "summary": None}
+        settings = st.settings
+        factory = st.eval_llm_factory or evals._default_llm
+        # 评分员：和任务检查员用同一个模型（设置里选的“检查”模型）；测试时用假模型
+        grader = factory(settings) if st.eval_llm_factory else ((st.agent.verify_llm if st.agent else None)
+                                                                 or factory(settings))
+
+        def progress(p: dict) -> None:
+            st.skill_eval_status.update(index=p["index"], current=p["current"])
+
+        def run() -> None:
+            try:
+                report = se.run_skill_evals(s, settings, factory, grader, on_progress=progress,
+                                            should_stop=st.skill_eval_stop.is_set)
+                report_id = se.save_report(report, settings.data_dir).stem if report["cases"] else ""
+                st.skill_eval_status.update(report_id=report_id, summary=report["summary"],
+                                            aborted=report["aborted"], current="")
+            except Exception as e:  # noqa: BLE001
+                st.skill_eval_status["error"] = f"{type(e).__name__}: {e}"
+            finally:
+                st.skill_eval_status["running"] = False
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "total": len(suite["evals"]) * 2}
+
+    @app.post("/api/skill-evals/stop")
+    def skill_evals_stop():
+        st.skill_eval_stop.set()
+        return {"ok": True}
+
+    @app.get("/api/skill-evals/status")
+    def skill_evals_status():
+        return st.skill_eval_status
+
+    @app.get("/api/skills/{name}/evals/{report_id}")
+    def skill_eval_report(name: str, report_id: str):
+        report = se.load_report(st.settings.data_dir, name, report_id)
+        if report is None:
+            raise HTTPException(404, "找不到这份评估报告")
+        return report
+
+    @app.post("/api/skills-folder")
+    def open_skills_folder():
+        """在资源管理器（访达）里打开 data/skills，方便把技能文件夹拖进去。"""
+        folder = st.extensions.skills.user_dir
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            if sys.platform == "win32":
+                os.startfile(folder)  # type: ignore[attr-defined]  # noqa: S606
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(folder)])  # noqa: S603,S607
+            else:
+                subprocess.Popen(["xdg-open", str(folder)])  # noqa: S603,S607
+        except Exception:  # noqa: BLE001 — 打不开就只告诉路径
+            return {"ok": False, "path": str(folder)}
+        return {"ok": True, "path": str(folder)}
+
+    @app.get("/api/mcp/config")
+    def mcp_config():
+        path = st.extensions.mcp.config_path
+        text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+        return {"text": text, "path": str(path)}
+
+    @app.post("/api/mcp/config")
+    def save_mcp_config(body: McpConfigIn):
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完再改外部服务")
+        try:
+            validate_config_text(body.text)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        path = st.extensions.mcp.config_path
+        try:
+            old_text = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            old_text = ""
+        if body.text.strip() != old_text:
+            _confirm("修改外部服务（它们可以在你电脑上运行程序）")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body.text.strip() + "\n" if body.text.strip() else "", encoding="utf-8")
+        st.extensions.mcp.reload(wait=True)
+        return st.extensions.status()
+
+    @app.post("/api/mcp/reload")
+    def reload_mcp():
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完再重新连接")
+        st.extensions.mcp.reload(wait=True)
+        return st.extensions.status()
+
+    # ---------- 记忆 ----------
+
+    @app.get("/api/memories")
+    def memories():
+        return {"memories": [_memory_dict(m) for m in reversed(st.memory.list_all())],
+                "keeper": st.keeper.status(), "cloud": st.pi.migrated}
+
+    @app.post("/api/memory/auto")
+    def memory_auto(body: MemoryAutoIn):
+        """打开/关闭“从聊天里自动记住”。关闭期间的聊天不会在打开后补整理。"""
+        local = cfg.read_local_settings(st.local_path)
+        mem = local.get("memory") if isinstance(local.get("memory"), dict) else {}
+        local["memory"] = {**mem, "auto": body.enabled}
+        cfg.write_local_settings(local, st.local_path)
+        if body.enabled and not st.settings.memory_auto:
+            st.keeper.skip_to_end()
+        if not body.enabled:
+            st.keeper.cancel()
+        st.settings.memory_auto = body.enabled
+        return {"ok": True, "keeper": st.keeper.status()}
+
+    def _meaning_info() -> dict:
+        from . import meaning as mn
+        local = cfg.read_local_settings(st.local_path)
+        raw = local.get("meaning") if isinstance(local.get("meaning"), dict) else {}
+        env = st.env_values()
+        r = mn.resolve(raw, env)
+        providers = [{"id": p["id"], "name": p["name"], "needs_key": p["needs_key"], "key_url": p["key_url"],
+                      "key_env": p["key_env"], "model": p["model"],
+                      "key_saved": bool(p["key_env"] and env.get(p["key_env"])),
+                      "key_masked": _mask(env.get(p["key_env"], "")) if p["key_env"] else ""}
+                     for p in mn.PROVIDERS]
+        return {"provider": r["provider"], "base_url": raw.get("base_url", "") if r["provider"] == "custom" else "",
+                "model": raw.get("model", "") if r["provider"] == "custom" else "", "providers": providers,
+                **st.agent.meaning.status()}
+
+    @app.get("/api/memory/meaning")
+    def meaning_info():
+        return _meaning_info()
+
+    @app.post("/api/memory/meaning")
+    def meaning_save(body: MeaningIn):
+        """保存“按意思找记忆”的向量服务。Key 存进 .env（和聊天模型、语音同名的变量共用）。"""
+        from . import meaning as mn
+        pid = body.provider.strip()
+        p = next((x for x in mn.PROVIDERS if x["id"] == pid), None)
+        if p is None:
+            raise HTTPException(400, f"不认识的向量服务：{pid}")
+        entry: dict = {"provider": pid}
+        if pid == "custom":
+            entry["base_url"] = _check_base_url(body.base_url)
+            if not body.model.strip():
+                raise HTTPException(400, "请填写模型名（例如 BAAI/bge-m3）")
+            entry["model"] = body.model.strip()
+        if body.api_key.strip() and p["key_env"]:
+            cfg.write_env_value(st.env_path, p["key_env"], body.api_key.strip())
+        local = cfg.read_local_settings(st.local_path)
+        local["meaning"] = entry
+        cfg.write_local_settings(local, st.local_path)
+        settings = st.load()
+        st.settings.meaning = settings.meaning
+        st.agent.meaning = mn.MeaningIndex(settings.data_dir / "memory" / "vectors.json", settings.meaning)
+        return {"ok": True, "meaning": _meaning_info()}
+
+    @app.post("/api/memory/meaning/test")
+    def meaning_test():
+        if not st.agent.meaning.enabled:
+            return {"ok": False, "error": st.agent.meaning.cfg.get("problem") or "没有开启"}
+        return st.agent.meaning.test()
+
+    @app.post("/api/memories/organize")
+    def organize_memories(body: OrganizeIn):
+        """现在就整理还没整理的聊天（include_old：把以前的聊天也从头整理一遍，已有的不会重复记）。"""
+        if body.include_old:
+            st.keeper.rewind()
+        result = st.keeper.process_pending()
+        return {**result, "keeper": st.keeper.status()}
+
+    @app.post("/api/memories")
+    def add_memory(body: MemoryIn):
+        tags = [t.strip().lstrip("#") for t in body.tags if t.strip().lstrip("#")]
+        m = st.agent.remember(body.content.strip(), tags)
+        return {"ok": True, "memory": _memory_dict(m)}
+
+    @app.post("/api/memories/{memory_id}/forget")
+    def forget_memory(memory_id: str, body: ForgetIn):
+        if not st.agent.forget(memory_id, body.reason.strip()):
+            raise HTTPException(404, "找不到这条记忆")
+        return {"ok": True}
+
+    @app.post("/api/memories/{memory_id}/restore")
+    def restore_memory(memory_id: str):
+        if not st.agent.restore(memory_id):
+            raise HTTPException(404, "找不到这条记忆")
+        return {"ok": True}
+
+    # ---------- 云端记忆（PI） ----------
+
+    def _pi_status() -> dict:
+        return st.pi.status(_mask)
+
+    def _pi_call(fn, *args):
+        try:
+            return fn(*args)
+        except pc.PIError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.get("/api/pi")
+    def pi_status():
+        return _pi_status()
+
+    @app.post("/api/pi/config")
+    def pi_config(body: PIConfigIn):
+        """保存云端项目地址和 Publishable key（Key 存进 .env；Secret key 拒收）。"""
+        _pi_call(st.pi.configure, body.url, body.key)
+        if body.key.strip():
+            cfg.write_env_value(st.env_path, pc.KEY_ENV, st.pi.key)
+        local = cfg.read_local_settings(st.local_path)
+        local["pi"] = {"url": st.pi.url} if st.pi.url != pc.DEFAULT_URL else {}
+        cfg.write_local_settings(local, st.local_path)
+        return _pi_status()
+
+    @app.post("/api/pi/signup")
+    def pi_signup(body: PILoginIn, request: Request):
+        host = request.headers.get("host") or ""
+        redirect = f"http://{host}/pi/confirmed" if _host_name(host) in LOCAL_HOSTS else ""
+        r = _pi_call(st.pi.sign_up, body.email, body.password, redirect)
+        if not r["confirm"]:
+            return _pi_signed_in()
+        return {**_pi_status(), "confirm": True}
+
+    def _pi_signed_in() -> dict:
+        """登录成功以后：第一次就把本机原有的记忆搬上云端，之后记忆一律走云端。"""
+        migration = None
+        if not st.pi.migrated:
+            if st.busy:
+                st.pi.sign_out()
+                raise HTTPException(409, "远黛正在回答，等她说完再登录")
+            with st.lock:
+                svc = pc.CloudMemoryService(st.pi.root)
+                migration = svc.migrate_from(st.settings.memory_file)
+                st.reload()     # 换成云端记忆（Agent、自动整理记忆都跟着换）
+        elif st.pi.sync:
+            st.memory.wake.set()
+        return {**_pi_status(), "migrated_now": migration}
+
+    @app.post("/api/pi/login")
+    def pi_login(body: PILoginIn):
+        _pi_call(st.pi.sign_in, body.email, body.password)
+        return _pi_signed_in()
+
+    @app.post("/api/pi/session")
+    def pi_session(body: PISessionIn):
+        """点了确认邮件里的链接后，那个页面把登录凭证交给这里（只在本机）。"""
+        _pi_call(st.pi.adopt_session, body.access_token, body.refresh_token, body.expires_in)
+        return _pi_signed_in()
+
+    @app.post("/api/pi/logout")
+    def pi_logout():
+        st.pi.sign_out()
+        return _pi_status()
+
+    @app.post("/api/pi/sync")
+    def pi_sync():
+        """现在就同步一次（发出待发送的改动和任务过程，再从云端拉回整份记忆）。"""
+        if st.pi.sync is None:
+            raise HTTPException(400, "还没有登录云端记忆")
+        st.pi.sync.cycle(st.pi.client, force_refresh=True)
+        return _pi_status()
+
+    @app.get("/pi/confirmed")
+    def pi_confirmed():
+        return Response(PI_CONFIRMED_PAGE, media_type="text/html; charset=utf-8")
+
+    return app
+
+
+# ---------------------------------------------------------------- 启动
+
+def _port_free(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind((host, port))
+            return True
+        except OSError:
+            return False
+
+
+def _ping(port: int) -> dict | None:
+    """端口上是远黛就返回它的 /api/ping 内容，否则 None。"""
+    try:
+        r = httpx.get(f"http://127.0.0.1:{port}/api/ping", timeout=1)
+        data = r.json() if r.status_code == 200 else None
+        return data if isinstance(data, dict) and data.get("app") == "yuandai" else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _is_yuandai(port: int) -> bool:
+    return _ping(port) is not None
+
+
+def _listening_pid(port: int) -> int | None:
+    """找出在本机这个端口上监听的进程号（给不会自己退出的旧版远黛用）。"""
+    try:
+        if sys.platform == "win32":
+            out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True,
+                                 timeout=10, errors="replace").stdout
+            for line in out.splitlines():
+                cols = line.split()
+                # 例：TCP  127.0.0.1:8765  0.0.0.0:0  LISTENING  12345（状态词可能被翻译，所以不比较它）
+                if len(cols) >= 5 and cols[1] in (f"127.0.0.1:{port}", f"0.0.0.0:{port}") \
+                        and cols[2] in ("0.0.0.0:0", "*:*") and cols[-1].isdigit():
+                    return int(cols[-1])
+            return None
+        try:   # macOS 和大多数 Linux
+            out = subprocess.run(["lsof", "-t", f"-iTCP:{port}", "-sTCP:LISTEN"], capture_output=True,
+                                 text=True, timeout=10).stdout.split()
+            if out and out[0].isdigit():
+                return int(out[0])
+        except FileNotFoundError:
+            pass
+        out = subprocess.run(["ss", "-ltnpH", f"sport = :{port}"], capture_output=True, text=True, timeout=10).stdout
+        m = re.search(r"pid=(\d+)", out)
+        return int(m.group(1)) if m else None
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def _kill(pid: int) -> None:
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=10)
+        else:
+            os.kill(pid, 15)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _replace_old(host: str, port: int, info: dict) -> bool:
+    """让还开着的旧版远黛退出，并等端口空出来。
+
+    新一些的版本会响应 /api/shutdown；更早的版本没有这个功能，就按端口找到它的进程结束掉
+    （前面已经通过 /api/ping 确认这个端口上确实是远黛）。
+    """
+    asked = False
+    try:
+        r = httpx.post(f"http://127.0.0.1:{port}/api/shutdown", headers={"X-Yuandai": "1"}, timeout=2)
+        asked = r.status_code == 200
+    except Exception:  # noqa: BLE001
+        pass
+    if not asked:
+        pid = info.get("pid") if isinstance(info.get("pid"), int) else _listening_pid(port)
+        if not pid or pid == os.getpid():
+            return False
+        _kill(pid)
+    for _ in range(80):
+        if _port_free(host, port):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def _open_when_ready(url: str, port: int) -> None:
+    for _ in range(100):
+        if _ping(port):
+            webbrowser.open(url)
+            return
+        time.sleep(0.1)
+
+
+def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True,
+          allow_any_host: bool = False) -> None:
+    import uvicorn
+
+    if os.environ.get("YUANDAI_NO_BROWSER") == "1":
+        open_browser = False
+    chosen = port
+    old_left: list[int] = []
+    for candidate in range(port, port + 20):
+        if _port_free(host, candidate):
+            chosen = candidate
+            break
+        info = _ping(candidate)
+        if info is None:
+            continue                      # 别的程序占着，换下一个端口
+        if info.get("version") == RUNNING_VERSION and not info.get("stale"):
+            url = f"http://127.0.0.1:{candidate}"  # 同一版本的远黛已经开着：直接打开它
+            print(f"远黛已经在运行：{url}（已为你打开浏览器）")
+            if open_browser:
+                webbrowser.open(url)
+            return
+        # 开着的是旧版本：让它退出，用新版本替换；实在关不掉才换个端口并提醒
+        if _replace_old(host, candidate, info):
+            print("  已关闭旧版本的远黛，换成新版本。")
+            chosen = candidate
+            break
+        old_left.append(candidate)
+    url = f"http://127.0.0.1:{chosen}"
+    print("─" * 52)
+    print(f"  远黛已启动：{url}")
+    print("  浏览器会自动打开；如果没有，复制上面的地址到浏览器。")
+    print("  关闭这个窗口（或按 Ctrl+C）就会退出远黛。")
+    if old_left:
+        print(f"  注意：旧版本的远黛还开着（端口 {', '.join(map(str, old_left))}），")
+        print("        请关掉之前那个远黛的黑色窗口，以后只用这个新的。")
+    print("─" * 52, flush=True)
+    if open_browser:
+        threading.Thread(target=_open_when_ready, args=(url, chosen), daemon=True).start()
+    app = create_app(allow_any_host=allow_any_host)
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=chosen, log_level="warning"))
+    app.state.uvicorn_server = server
+    server.run()
+    if getattr(app.state, "exit_code", 0) == RESTART_CODE:
+        sys.exit(RESTART_CODE)

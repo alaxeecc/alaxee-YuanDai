@@ -1,0 +1,194 @@
+# UE5 形象：让 MetaHuman 跟着远黛动（粗版）
+
+> 2026-11。用户定的第一阶段：口型和状态表现都要，先做粗糙版，以后再细调。
+> 代码：`yuandai/face.py`（表情、口型、发送）；接线在 `yuandai/server.py`、`yuandai/voice_pipeline.py`（`AudioTap`）、`yuandai/world.py`（`on_state`）。
+
+## 现在能做到什么
+
+远黛每秒 60 次把她的表情、口型、头和眼睛的动作发给 Unreal Engine 里的 MetaHuman：
+
+| 她此刻 | UE 里的脸 |
+|---|---|
+| 平时 | 看着你，偶尔眨眼，视线和头有很小的自然晃动、呼吸 |
+| 在想怎么回答 / 在做任务 | 视线往上飘、左右换，抿着嘴，眉头微皱；想得久了有时低头像在专心做事 |
+| 语音通话里你在说话 | 专心听：眉毛微抬、眼睛睁大一点、头微微歪着 |
+| 说话 | 语音通话：嘴型跟着**她真实播放出去的声音**（每 10 毫秒的音量，每个音节换一种嘴型，“嘶嘶”声嘴扁一些），说到重音时眉毛和头跟着动一点。打字聊天：没有声音，按字数和标点估计（每秒约 6.5 个字，标点处停顿） |
+| 她给回答配了动作 | 笑（笑眯眯）、害羞（低头抿嘴笑）、嘟嘴、挥手（笑）、凑近（歪头笑）——由她自己决定，和屏幕小世界用的是同一个【动作：X】 |
+| 开了摄像头（`docs/CAMERA.md`） | 视线和头跟着你坐的位置；你每次离开再回来都抬头看你、笑一下；摄像头刚打开时你本来就在，就看向你、轻轻笑一下 |
+| 屏幕小世界开着、她在房间里做自己的事 | 看着别处（低头看手上的事）；睡着时闭着眼。你一叫她就转过来看着你 |
+
+**还不能做的（这一版）**：身体动作（走路、坐、拿书、挥手的手臂动作）、房间场景、她在 UE 里自己发出声音——
+声音还是从远黛网页的语音通话里出来，UE 只负责画脸。以后接 `docs/WORLD.md` 的世界协议做身体和房间。
+
+### 为什么这样做
+
+MetaHuman 本来就能被 iPhone 上的“Live Link Face”应用驱动（演员对着手机做表情，MetaHuman 跟着做）。
+远黛直接**冒充这个应用**，用同样的格式把表情发给 UE。所以：
+
+- UE 那边**不用写代码、不用买插件**，只要勾几个选项；也**不需要 iPhone**。
+- 表情和口型都在远黛这边算，换别的 MetaHuman、以后换 UE 版本都不用改远黛。
+- 不用 NVIDIA Audio2Face（它要 NVIDIA 显卡，你的是 AMD），也不用 200 美元左右的口型插件。
+  代价是口型是“粗版”：按音量和简单的声音特征，不认具体的字。以后想要更准再换。
+
+## 一、装 Unreal Engine 5.8（只做一次）
+
+> 5.8 是现在最新的正式版（2026 年 6 月发布）；5.9 还是预览版，先不用。
+
+1. 下载安装 **Epic Games Launcher**（epicgames.com），用 Epic 账号登录（MetaHuman 捏脸要用 Epic 的云服务，必须登录）。
+2. 左边点 **Unreal Engine** → 上面 **库（Library）** → **引擎版本** 旁边的 **+** → 选 **5.8.x**。
+3. 先别急着安装：点版本卡片上的 **▼ / 选项（Options）**，勾上 **MetaHuman Creator Core Data**（不勾的话之后捏脸会报错），其他保持默认 → **应用** → 安装。
+   - 空间：引擎加 MetaHuman 数据再加项目，**大约**要几十到上百 GB（估计值，没有实测），装在固态硬盘上。
+4. 显卡驱动：AMD Adrenalin 更新到最新。RX 9060 XT 16GB 跑一个 MetaHuman 的特写足够；UE 默认用 DirectX 12，不用改。
+
+## 二、建项目、开插件
+
+1. 启动 UE 5.8 → **影视与现场活动（Film / Video & Live Events）** → **空白（Blank）** → 起个名字（例如 `YuanDai`）→ 创建。
+2. 菜单 **编辑（Edit）→ 插件（Plugins）**，搜索并勾上：
+   - **MetaHuman Creator**（搜 “MetaHuman”）
+   - **Live Link**
+   - **Apple ARKit Face Support**（搜 “ARKit”；名字里有 Apple，但它就是接收 Live Link Face 数据的插件，Windows 上也能用）
+   - 点右下角 **立即重启（Restart Now）**。
+3. **很重要**：菜单 **编辑 → 编辑器偏好设置（Editor Preferences）→ 通用 → 性能（Performance）**，**取消** “**处于后台时占用较少 CPU（Use Less CPU when in Background）**”。
+   不取消的话，你切到浏览器打语音电话时 UE 窗口会卡住、她的脸不动。
+
+## 三、做一个 MetaHuman
+
+1. 在 **内容浏览器（Content Browser）** 的空白处右键 → **MetaHuman → MetaHuman Character**，起名 `MHC_YuanDai`，双击打开（这就是 MetaHuman Creator）。
+2. 左边 **预设（Preset）** 里挑一个最接近的脸（以后可以慢慢捏）。
+3. 点 **Download Texture Sources**（下载贴图，2K 就够，快一些）。
+4. 点 **Create Full Rig**（建骨骼，**要选 Full Rig**，表情更细；建好后脸型就不能改了，要改得先删掉骨骼）。
+5. 打开 **Assembly（组装）** 面板 → 起名 → **Assemble**，等它做完 → 点工具栏的保存。
+6. 回到关卡，在内容浏览器里找到组装出来的 **BP_…** 蓝图（在 Assembly 面板设置的目录里，默认是 `MetaHumans/名字/`），拖进场景。
+
+## 四、接上远黛
+
+1. 打开远黛 → **设置** → **UE5 形象** → 勾上 **发给 UE5**。下面的状态会显示“正在发给 127.0.0.1:11111……已发 N 帧”。
+2. 回到 UE：菜单 **窗口（Window）→ 虚拟制片（Virtual Production）→ Live Link**。列表里应该出现 **YuanDai**，前面的点是绿的。
+   - 出现了 = 远黛发的数据 UE 收到了。没出现看下面的“排查”。
+3. 在场景里点选你的 MetaHuman → 右边 **细节（Details）** 面板 → 顶上搜索框输入 **ARKit** 或 **Live Link**：
+   - **ARKit Face Subj**（有的版本叫 **LLink Face Subj**）选 **YuanDai**
+   - 勾上 **Use ARKit Face**
+   - 想要头也跟着动，再勾上 **Use ARKit Face Head**（或 **LLink Face Head**）
+4. 点工具栏的 **▶ 运行** 旁边的 **⋮** → **模拟（Simulate）**（或直接按 Alt+S）。回到远黛设置页点 **让她笑着说一句**：UE 里的她应该会笑着说一句话（嘴按字数动，大约 6 秒）。
+5. 之后正常聊天、打语音电话就行。
+
+> **找不到第 3 步的选项？** 5.6 以后 MetaHuman 改成在 UE 里组装，Epic 的新文档没写清楚这些选项是否还在原来的位置（网上 5.6 的用户还在用“Use Live Link”这个勾选框）。
+> 如果你的版本里搜不到 ARKit / Live Link，**把细节面板截图发给我**，我按你看到的界面写下一步（另一种接法是在脸的动画蓝图里加一个 Live Link Pose 节点，步骤比较多，确定需要再写）。
+
+## 五、看起来顺眼一点
+
+- **镜头**：选中她的脸，按 **F** 对准；滚轮推近到头和肩膀（这一版身体不会动，可能保持着 A 字形的站姿，特写里看不到手臂就好）。
+- **隐藏编辑器图标**：在视口里按 **G**（游戏视图）；按 **F11** 让视口全屏。
+- **卡的话**：组装时改用 **UE Optimized**，或者在视口左上角把 **画质（Scalability）** 调到“高”。
+
+## 五点五、用别人做好的角色（不是 MetaHuman）
+
+> 2026-11 用户嫌预设的 MetaHuman 不好看，换成了网上的角色工程（例如 K-POP SERIES: Ryu）。
+> 第 1–4 步 2026-11 用户用 Ryu 走通了（动画蓝图预览里会眨眼）；第 5、6 步和“头不会转”还没确认。
+> 注意：搜 Live Link Pose 时别点成 **Blend Poses (ELiveLinkSubjectState)**；Subject 下拉框里要远黛开着“发给 UE5”（设置 → UE5 形象 → 勾上 → 保存）才有 YuanDai。
+
+**前提：角色的脸上要有 ARKit 的 52 个变形目标（Morph Targets）**，名字像 `jawOpen`、`eyeBlinkLeft`、`mouthSmileLeft`
+（大小写无所谓）。商品页写着 “ARKit / Apple Blendshapes / Perfect Sync / 支持 Live Link Face” 的一般都有；
+只有 `A I U E O`、`Joy` 这类（VRM 常见）或者没有的，远黛发的表情对不上，要先在 Blender / Maya 里加。
+
+1. **检查变形目标**：在内容浏览器里双击角色的骨骼网格体（整身的那个，例如 `SK_RYU_PERFORMANCE`；脸也可能在单独的 `…_HEAD` 上）
+   → 菜单 **窗口 → 变形目标预览器（Morph Target Previewer）**，看列表里有没有上面那些名字。拖一下 `jawOpen` 的滑条，嘴应该张开。
+2. **开插件**：编辑 → 插件，勾 **Live Link**、**Apple ARKit Face Support**，重启。
+   再按第二节第 3 步取消“处于后台时占用较少 CPU”。
+3. **先看看工程里有没有现成的**：角色包常在 `Demo` 之类的目录里带一个用 Live Link Face 的动画蓝图（名字里常有 `ABP`、`LiveLink`、`Face`）。
+   有的话直接用它，把里面的 Subject 改成 **YuanDai**，跳到第 5 步。
+4. **没有就自己做一个动画蓝图**：
+   - 在骨骼网格体上右键 → **创建 → 动画蓝图（Anim Blueprint）**，起名 `ABP_YuanDai`，双击打开；
+   - 在 **AnimGraph** 里右键搜 **Live Link Pose**，放一个，**Live Link Subject Name** 选 **YuanDai**（远黛要开着“发给 UE5”才会出现）；
+   - 把它的输出连到 **Output Pose** → 编译 → 保存。
+   - 远黛只发表情，不发骨骼动作，所以身体会是默认的 T / A 字形站姿，和 MetaHuman 粗版一样。
+   - 角色包里带了待机动画（例如 Ryu 的 `Demo/Animations/ThirdPersonIdle`）的话，可以把它拖进 AnimGraph、接到 Live Link Pose 的
+     **输入姿势（Input Pose）**：身体做待机的呼吸小动作，脸照样跟远黛走（2026-11 用户用 Ryu 试过：动画蓝图预览里眨眼正常、待机动画正常）。
+   - 2026-11 已确认：Ryu 的 `SK_RYU_PERFORMANCE` 上直接有 ARKit 名字的变形目标；`Demo` 里只有走跑跳用的 `ThirdPerson_AnimBP`，没有 Live Link 的，要自己做。
+5. **给场景里的她用上**：在场景里点选她（大纲里的 `SK_RYU_…`，其他角色可以删掉，或另建一个空关卡只放一个）
+   → 细节面板 **动画（Animation）** → **动画模式** 选 **使用动画蓝图（Use Animation Blueprint）** → **动画类** 选 `ABP_YuanDai`
+   （角色由好几块拼起来时，选**头/脸所在的那一块**）。
+6. **试**：按 Alt+S 模拟 → 远黛设置页点 **让她笑着说一句**。嘴和眼睛动 = 接好了。
+
+**脸不动时**：
+- 先在 **窗口 → 虚拟制片 → Live Link** 里确认 YuanDai 是绿点（没有就看下面的“排查”）。
+- 曲线驱动变形目标还要看骨架里的曲线设置：打开她的骨架（Skeleton）→ **窗口 → 动画曲线（Anim Curves）**，
+  看有没有 `JawOpen` 这些曲线、是否勾了 **变形目标（Morph Target）**；没有就添加、勾上（这条没实测，对不上截图给我）。
+- **头不会转**：远黛发的头部转动是 `HeadYaw / HeadPitch / HeadRoll` 三条曲线，MetaHuman 会自己接，普通角色要在动画蓝图里
+  用 **变换（修改）骨骼（Transform (Modify) Bone）** 接到头/脖子骨骼上。这一版先不做，脸能动了再说。
+
+**授权**：这类角色多是付费资产（Ryu 在 ArtStation 标价 149 美元），要用正规渠道买来的版本；角色工程放在远黛仓库外面，别提交进来。
+
+## 五点六、让 AI 直接操作 UE（不用一步步点）
+
+> 2026-11 用户嫌一步步截图教太慢。UE 5.8 自带实验性的 **Unreal MCP** 插件（内部名 ModelContextProtocol），
+> 在编辑器里开一个本机 MCP 服务 `http://127.0.0.1:8000/mcp`（HTTP / SSE，没有鉴权、只给本机用），
+> 能放物体、打光、改材质和蓝图等。远黛的 MCP 客户端支持 Streamable HTTP，所以**远黛自己就能接上去操作 UE**。
+> 2026-11 用户实测：远黛接上后能列出工程里的资产、按类型和修改时间找关卡、打开关卡。放角色、打光、导入文件还没试；能不能看到画面还不清楚。
+> 跟她说要改哪个关卡时**直接说名字**（例如 `Modern_living_room_interior_scene`），别让她猜“刚迁移来的那个”——她会按修改时间去猜，可能猜错。
+
+1. UE：编辑 → 插件，搜 **Unreal MCP** 勾上（看到 **All Toolsets** 也勾上）→ 重启。
+2. UE：编辑 → 编辑器偏好设置 → 通用 → **Model Context Protocol** → 勾 **Auto Start Server**（端口默认 8000）。
+3. 远黛：左边 **Skills / MCP** → MCP 的框里粘贴下面这段 → **保存并连接**：
+   ```json
+   {"mcpServers": {"unreal": {"url": "http://127.0.0.1:8000/mcp"}}}
+   ```
+   UE 要先开着；后开的话点 **重新连接**。列表里显示 unreal 和工具数 = 接上了。
+4. 然后直接跟她说要做什么（例如“把 SK_RYU_PERFORMANCE 放到卧室窗边，动画类用 ABP_YuanDai，打一盏暖色的灯”）。
+   复杂的事建议在设置里让她用 `deepseek-v4-pro`。
+
+注意：让 AI 动工程之前先**保存、备份**整个工程文件夹（每次调用一般是一步撤销）；8000 端口别开到局域网外。
+另一种：在 UE 的控制台输入 `ModelContextProtocol.GenerateClientConfig ClaudeCode`（或 `Codex`）生成配置，
+在工程目录里用 Claude Code / Codex 操作。
+
+## 六、可以调的（远黛设置 → UE5 形象 → 连接设置）
+
+| 设置 | 默认 | 什么时候改 |
+|---|---|---|
+| UE 所在电脑的地址 | `127.0.0.1` | UE 装在另一台电脑上时，填那台电脑的局域网 IP（那台电脑的防火墙要允许 UDP 11111） |
+| 端口 | `11111` | 一般不改（Live Link Face 的默认端口） |
+| 在 UE 里显示的名字 | `YuanDai` | 想换名字时改，UE 里第 3 步也要选新名字 |
+| 嘴型往后挪多少毫秒 | `80` | 语音通话时嘴比声音快就调大，比声音慢就调小（耳机和外放的延迟不一样） |
+| 头的动作幅度 | `1` | 头的方向反了、动得太多就调小；`0` = 头不动 |
+
+## 排查
+
+| 现象 | 检查 |
+|---|---|
+| 远黛设置里显示“发不出去” / “地址不对” | 地址写错了；本机就填 `127.0.0.1` |
+| 远黛显示在发，但 UE 的 Live Link 窗口里没有 YuanDai | 1. 插件 **Apple ARKit Face Support** 和 **Live Link** 都开了、重启过 UE；2. 端口是 11111；3. 别的程序（例如 iPhone 的 Live Link Face 测试工具、`python -m yuandai.face listen`）没占着 11111；4. 关掉 UE 再开一次 |
+| Live Link 里有 YuanDai，但脸不动 | 第 3 步的 **Use ARKit Face** 没勾，或者 Subj 没选 YuanDai；在 **模拟/运行** 状态下看；“处于后台时占用较少 CPU”没取消时，切走 UE 窗口就不动 |
+| 脸在动但头往反方向转、转太多 | 把“头的动作幅度”调小或调成 0，告诉我，我改方向 |
+| 嘴和声音对不上 | 调“嘴型往后挪多少毫秒”，每次 ±50 试 |
+| 想确认远黛到底有没有发 | 先关掉 UE，在远黛目录里运行 `.venv\Scripts\python -m yuandai.face listen`，会每半秒打印一次收到的张嘴、眨眼、笑、头的数值 |
+| 想不开远黛、只测 UE 那边 | 运行 `.venv\Scripts\python -m yuandai.face demo`，给 UE 发 8 秒“笑着说一句话” |
+
+## 技术说明
+
+- **协议**：iPhone 应用 Live Link Face 的 UDP 格式（UE 源码 `AppleARKitLiveLinkSource.cpp`，开源实现 PyLiveLinkFace、
+  Live-Link-Face-iPhone-App-Deserialization 都是同一格式）：`uint8 版本 6 | int32 长度 + 设备 id | int32 长度 + 主体名 |
+  int32 帧号, float 子帧, int32 帧率分子, int32 分母 | uint8 数量 61 | 61 个 float`，网络字节序。
+  61 个数 = ARKit 的 52 个表情（0–1）+ 头的 yaw/pitch/roll + 左右眼的 yaw/pitch/roll。
+- **口型（语音）**：`AudioTap` 放在 Pipecat 播放端后面。播放端把一段声音真正发出去以后才往下传，所以收到时就是“刚说出这一段”；
+  被打断后没播的声音不会来，嘴自然就停了。每 10 毫秒算音量（相对最近的最大音量，每秒降 6 dB，适应不同朗读服务的音量）和过零率
+  （高 = 嘶嘶声）；音量从低到高时算一个新音节，随机换 a/e/i/o/u 五种嘴型之一。浏览器播放的缓冲让你听到的比发出去的晚一点，
+  所以嘴型默认往后挪 80 毫秒（可调）。
+- **口型（打字聊天）**：汉字、假名、韩文一个字一个音节，英文按元音数，逗号、句号处停顿；每个音节前 70% 张合、后 30% 闭着。
+- **状态**：语音通话的事件（`voice_state`：hearing / listening / thinking / speaking，`done` 带动作，`call_ended`）和屏幕小世界收到的是同一份；
+  打字聊天在 `/api/chat` 开始时“在想”、出回答时“说话 + 动作”；屏幕小世界的状态变化通过 `WorldHub.on_state` 传过来（关着时不跟）。
+- **屏幕小世界关着、UE5 形象开着**时，系统提示里也告诉她可以配【动作：X】（没有“凑近”）；两个都关着时不提。
+- **平滑**：嘴 0.045 秒、视线 0.06 秒、表情 0.22 秒、头 0.35 秒；眨眼不平滑（不然眨完眼会慢慢才睁开）。
+- **测试**：`tests/test_face.py`（包格式按开源解析器独立再解析一遍；平时眨眼次数、睁眼时间、嘴闭着、头和视线微动；打字回答一张一合、说完合上；
+  音节按字和标点；真实声音一张一合、声音停了 0.1 秒多就合上；嘴型延迟；嘶嘶声嘴扁；在想/专心听/挂断；想得久了会低头；5 个动作的表情和消失；
+  语音里动作保持的时间；小世界里做自己的事看着别处、睡着闭眼、叫她转过来；头的幅度为 0 时头不动；数值范围；发送线程每秒约 60 个包、
+  地址错误；设置接口（默认值、清理名字、截到范围、存盘重启后接着发、关掉就停）；聊天驱动脸、只开 UE5 形象时提示里有动作；
+  小世界状态传给脸、关掉后不跟；设置页有这一块）。`tests/test_voice.py` 的整条语音管道测试里，合成出来的每一段声音都到了脸这边。
+
+## 未验证
+
+**我这边没有 Windows 和 UE，下面这些只能在你的电脑上确认：**
+
+- UE 5.8 里 Apple ARKit Face Support 插件是否还叫这个名字、是否自动在 11111 端口收包；组装出来的 MetaHuman 细节面板里是否还有 ARKit Face Subj / Use ARKit Face。
+- 头的转动在 MetaHuman 上的方向和幅度（正负号、单位）。
+- 口型看起来自不自然、和声音差多少毫秒；表情的幅度合不合适（这些数值都是按 ARKit 的含义估的，没对着真的 MetaHuman 调过）。
+- RX 9060 XT 上的帧率。
