@@ -191,11 +191,33 @@ class OpenCVSource:
         self.cap.release()
 
 
+def ir_to_gray8(raw, np) -> tuple[object, dict]:
+    """红外原始画面（8 位或 16 位灰度）→ 给找脸用的 8 位灰度图，顺便量一下有多亮。
+
+    很多 Windows Hello 摄像头给的是 16 位画面，而且有效数据只占低几位（10～12 位），直接取高 8 位就是一片黑；
+    补光灯弱的也很暗。所以按这一帧实际的亮度范围拉伸（相对有效量程最多放大 16 倍，免得把纯噪点拉成“画面”）。
+    返回（图, {"mean": 原始平均亮度, "top": 原始最亮（99.5%）, "full": 满量程, "black": 是不是基本全黑}）。"""
+    wide = raw.dtype == np.uint16
+    full = 65535.0 if wide else 255.0
+    # 16 位画面按“可能只有 10 位有效数据（0–1023）”来定门槛：
+    base = 1023.0 if wide else 255.0
+    a = raw.astype(np.float32)
+    lo, top = (float(v) for v in np.percentile(a, (1.0, 99.5)))
+    mean = float(a.mean())
+    black = top < base * 0.012          # 最亮的地方都不到（有效）量程的 1.2%（8 位≈3）：基本全黑
+    span = max(top - lo, base / 16.0)   # 相对有效量程最多放大 16 倍
+    img = np.clip((a - lo) * (255.0 / span), 0, 255).astype(np.uint8)
+    return img, {"mean": mean, "top": top, "full": full, "black": black}
+
+
 class WinIRSource:
     """Windows Hello 的红外摄像头。只能用 Windows 自带的 MediaFrameReader 读（OpenCV、浏览器都拿不到红外画面）。
 
-    **未在真机上验证**（开发环境没有 Windows）：不同电脑的红外摄像头格式不一样，读不了的话状态里会写原因。"""
+    先用“只读共享”打开（不和 Windows Hello 抢摄像头）。一直是全黑（多半是补光灯没亮）时，换成独占打开并把红外补光灯打开；
+    独占期间锁屏刷脸可能要等远黛放开（远黛自己弹 Windows Hello 前会先放开）。
+    **只在开发环境里模拟过，没在真机上验证**：读不了的话状态里写原因和画面参数（detail）。"""
     kind = "ir"
+    BLACK_FRAMES = 15        # 连着这么多帧全黑就试着打开补光灯
 
     def __init__(self):
         if sys.platform != "win32":
@@ -211,72 +233,171 @@ class WinIRSource:
         except ImportError as e:
             raise OSError("缺少读红外摄像头的组件（winrt），请在设置里点“安装摄像头组件”") from e
         import numpy as np
-        self.np, self.SoftwareBitmap, self.Gray8 = np, SoftwareBitmap, BitmapPixelFormat.GRAY8
+        self.np, self.SoftwareBitmap, self.Fmt = np, SoftwareBitmap, BitmapPixelFormat
+        self.MC, self.MCSettings, self.Mem, self.Share, self.Video = (
+            MediaCapture, MediaCaptureInitializationSettings, MediaCaptureMemoryPreference,
+            MediaCaptureSharingMode, StreamingCaptureMode)
         self.loop = asyncio.new_event_loop()
         run = self.loop.run_until_complete
-        group = info = None
+        self.group = self.info = None
         for g in run(MediaFrameSourceGroup.find_all_async()):
             for i in g.source_infos:
                 if i.source_kind == MediaFrameSourceKind.INFRARED:
-                    group, info = g, i
+                    self.group, self.info = g, i
                     break
-            if group:
+            if self.group:
                 break
-        if group is None:
+        if self.group is None:
             self.loop.close()
             raise OSError("这台电脑上没找到红外摄像头")
-        self.name = group.display_name
+        self.name = self.group.display_name
+        self.mc = self.reader = None
+        self.mode = ""
+        self.torch = "没试"
+        self.tried_exclusive = False
+        self.black_run = 0
+        self.peak = 0.0
+        self.last: dict = {}
+        self.fmt = ""
+        self.size = (0, 0)
         last = None
-        # 先用“只读共享”（不和 Windows Hello 抢摄像头），不行再独占
-        for mode in (MediaCaptureSharingMode.SHARED_READ_ONLY, MediaCaptureSharingMode.EXCLUSIVE_CONTROL):
+        for exclusive in (False, True):       # 先“只读共享”（不和 Windows Hello 抢），不行再独占
             try:
-                st = MediaCaptureInitializationSettings()
-                st.source_group = group
-                st.sharing_mode = mode
-                st.memory_preference = MediaCaptureMemoryPreference.CPU
-                st.streaming_capture_mode = StreamingCaptureMode.VIDEO
-                self.mc = MediaCapture()
-                run(self.mc.initialize_async(st))
-                self.reader = run(self.mc.create_frame_reader_async(self.mc.frame_sources[info.id]))
-                run(self.reader.start_async())
+                self._open(exclusive)
                 break
             except Exception as e:  # noqa: BLE001
                 last = e
-                self.reader = None
+                self._shutdown()
         if self.reader is None:
             self.loop.close()
-            raise OSError(f"打不开红外摄像头：{type(last).__name__}: {last}")
-        self.peak = 0.0
+            raise OSError(f"打不开红外摄像头（{self.name}）：{type(last).__name__}: {last}")
+
+    # ----- 打开 / 关闭
+    def _open(self, exclusive: bool) -> None:
+        run = self.loop.run_until_complete
+        st = self.MCSettings()
+        st.source_group = self.group
+        st.sharing_mode = self.Share.EXCLUSIVE_CONTROL if exclusive else self.Share.SHARED_READ_ONLY
+        st.memory_preference = self.Mem.CPU
+        st.streaming_capture_mode = self.Video.VIDEO
+        self.mc = self.MC()
+        run(self.mc.initialize_async(st))
+        src = self.mc.frame_sources[self.info.id]
+        if exclusive:
+            self.torch = self._torch_on(src)
+        self.reader = run(self.mc.create_frame_reader_async(src))
+        run(self.reader.start_async())
+        self.mode = "独占" if exclusive else "共享"
+        self.peak, self.black_run = 0.0, 0
+
+    def _torch_on(self, src) -> str:
+        """打开红外补光灯（Windows 10 2004 以后的 InfraredTorchControl）。返回给人看的结果。"""
+        try:
+            from winrt.windows.media.devices import InfraredTorchMode
+            t = src.controller.video_device_controller.infrared_torch_control
+            if not t.is_supported:
+                return "这个摄像头不让程序控制补光灯"
+            modes = list(t.supported_modes)
+            for m, label in ((InfraredTorchMode.ALTERNATING_FRAME_ILLUMINATION, "已打开（一帧亮一帧暗）"),
+                             (InfraredTorchMode.ON, "已打开")):
+                if m in modes:
+                    t.current_mode = m
+                    try:
+                        t.power = t.max_power
+                    except Exception:  # noqa: BLE001
+                        pass
+                    return label
+            return f"不支持打开（支持的模式：{modes}）"
+        except Exception as e:  # noqa: BLE001
+            return f"打不开：{type(e).__name__}: {e}"
+
+    def _shutdown(self) -> None:
+        run = self.loop.run_until_complete
+        if self.reader is not None:
+            try:
+                run(self.reader.stop_async())
+            except Exception:  # noqa: BLE001
+                pass
+        if self.mc is not None:
+            try:
+                self.mc.close()
+            except Exception:  # noqa: BLE001
+                pass
+        self.reader = self.mc = None
+
+    @property
+    def detail(self) -> str:
+        """给人看的画面参数，排查“全黑”用。"""
+        if not self.last:
+            return f"{self.name}（{self.mode}打开，还没拿到画面）"
+        L = self.last
+        bits = "16 位" if L["full"] > 255 else "8 位"
+        pct = 100.0 * L["top"] / L["full"]
+        return (f"{self.name}：{self.mode}打开，{self.size[0]}×{self.size[1]}，{self.fmt}（{bits}），"
+                f"原始亮度 平均 {100.0 * L['mean'] / L['full']:.1f}% / 最亮 {pct:.1f}%"
+                f"{'（基本全黑）' if L['black'] else ''}，补光灯：{self.torch}")
+
+    # ----- 读一帧
+    def _grab(self):
+        """拿最新一帧的原始灰度（uint8 或 uint16）；还没有新帧时返回 None。"""
+        np, Fmt = self.np, self.Fmt
+        ref = self.reader.try_acquire_latest_frame()
+        vmf = ref.video_media_frame if ref is not None else None
+        bmp = vmf.software_bitmap if vmf is not None else None
+        if bmp is None:
+            return None
+        fmt = bmp.bitmap_pixel_format
+        self.fmt = getattr(fmt, "name", str(fmt))
+        if fmt == Fmt.GRAY16:
+            dtype, bpp = np.uint16, 2
+        else:
+            if fmt != Fmt.GRAY8:
+                bmp = self.SoftwareBitmap.convert(bmp, Fmt.GRAY8)
+            dtype, bpp = np.uint8, 1
+        w, h = bmp.pixel_width, bmp.pixel_height
+        self.size = (w, h)
+        buf = bytearray(w * h * bpp)        # 任何可写的缓冲区都行（winrt.system.WriteableBuffer）
+        bmp.copy_to_buffer(buf)
+        return np.frombuffer(bytes(buf), dtype=dtype)[: w * h].reshape(h, w)
 
     def read(self):
         np = self.np
         for _ in range(40):
-            ref = self.reader.try_acquire_latest_frame()
-            vmf = ref.video_media_frame if ref is not None else None
-            bmp = vmf.software_bitmap if vmf is not None else None
-            if bmp is None:
+            raw = self._grab()
+            if raw is None:
                 time.sleep(0.02)
                 continue
-            if bmp.bitmap_pixel_format != self.Gray8:
-                bmp = self.SoftwareBitmap.convert(bmp, self.Gray8)
-            w, h = bmp.pixel_width, bmp.pixel_height
-            buf = bytearray(w * h)          # 任何可写的缓冲区都行（winrt.system.WriteableBuffer）
-            bmp.copy_to_buffer(buf)
-            img = np.frombuffer(buf, dtype=np.uint8)[: w * h].reshape(h, w).copy()
-            m = float(img.mean())
+            img, info = ir_to_gray8(raw, np)
+            self.last = info
+            if info["black"]:
+                self.black_run += 1
+                if self.black_run >= self.BLACK_FRAMES and not self.tried_exclusive and self.mode == "共享":
+                    # 一直全黑：多半是补光灯没亮（只读共享不能控制它）。换成独占打开、打开补光灯再试
+                    self.tried_exclusive = True
+                    self._shutdown()
+                    try:
+                        self._open(True)
+                    except Exception as e:  # noqa: BLE001
+                        self.torch = f"想独占打开来开补光灯，没成功：{type(e).__name__}: {e}"
+                        self._shutdown()
+                        self._open(False)
+                    else:
+                        if not self.torch.startswith("已打开"):   # 补光灯开不了：独占没用，放回共享（别挡着 Windows Hello）
+                            self._shutdown()
+                            self._open(False)
+                    continue
+                return img                  # 全黑也交出去：找不到脸，状态里能看到“基本全黑”
+            self.black_run = 0
+            m = info["mean"]
             self.peak = max(m, self.peak * 0.98)
-            if m < 0.55 * self.peak:     # 补光灯没亮的那一帧：太暗，丢掉
+            if m < 0.55 * self.peak:        # 补光灯一帧亮一帧暗：暗的那帧丢掉
                 time.sleep(0.02)
                 continue
             return img
-        raise OSError("红外摄像头没有画面")
+        raise OSError(f"红外摄像头没有画面（{self.detail}）")
 
     def close(self) -> None:
-        try:
-            self.loop.run_until_complete(self.reader.stop_async())
-            self.mc.close()
-        except Exception:  # noqa: BLE001
-            pass
+        self._shutdown()
         self.loop.close()
 
 
@@ -350,7 +471,8 @@ class CameraWatcher:
             t = list(self.fps_log)
             fps = (len(t) - 1) / (t[-1] - t[0]) if len(t) > 1 and t[-1] > t[0] else 0.0
             return {"running": self.running, "source": self.cur.kind if self.cur else "", "error": self.error,
-                    "ir_error": self.ir_error, "frames": self.frames, "fps": round(fps, 1),
+                    "ir_error": self.ir_error, "detail": str(getattr(self.cur, "detail", "") or ""),
+                    "frames": self.frames, "fps": round(fps, 1),
                     "brightness": round(self.mean), "face": bool(self.last_faces), "present": p.present,
                     "present_since": p.since, "looking": p.looking,
                     "viewer": [round(v, 2) for v in p.viewer] if p.viewer else None}
@@ -511,7 +633,7 @@ def _main(argv: list[str]) -> int:
         try:
             s = WinIRSource()
             f = s.read()
-            print(f"红外摄像头（{s.name}）：能用，画面 {f.shape[1]}×{f.shape[0]}", flush=True)
+            print(f"红外摄像头：能用，{s.detail}", flush=True)
             s.close()
         except Exception as e:  # noqa: BLE001
             print(f"红外摄像头：{e}", flush=True)

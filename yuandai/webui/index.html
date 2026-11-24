@@ -317,10 +317,10 @@
             <input type="checkbox" id="p-write-out">
             <span><b>允许修改工作目录以外的文件</b><small>建议保持关闭。</small></span>
           </label>
-          <label class="field-line" for="p-max-steps">
-            <span><b>一次任务最多几步</b><small>她每想一次、用一次工具算一步，到了就先停下（可以点“继续”）。操作 UE、改一堆文件这类活一步只做一点，步数要多些；防止卡在死循环里烧钱。5–300，默认 60。</small></span>
-            <input type="number" id="p-max-steps" min="5" max="300" step="5">
-          </label>
+          <div class="field-line">
+            <span><b>一次任务最多几步</b><small>她每想一次、用一次工具算一步，到了先停下（可以点“继续”）。操作 UE 这类活要多些。5–300，默认 60。</small></span>
+            <input type="number" id="p-max-steps" min="5" max="300" step="5" aria-label="一次任务最多几步">
+          </div>
           <label class="switch-line">
             <input type="checkbox" id="p-verify">
             <span><b>做完后自动检查结果</b><small>用过工具的任务做完后，再请模型对照证据核对一遍，发现问题会让远黛自己修正。每个任务多用一次模型调用。关闭时只做不花钱的基本核对（例如文件是否真的写好）。</small></span>
@@ -483,7 +483,7 @@
               <select id="cam-source">
                 <option value="auto">自动（平时用普通摄像头，关灯了换红外）</option>
                 <option value="rgb">普通摄像头</option>
-                <option value="ir">Windows Hello 的红外摄像头（关灯也看得见）</option>
+                <option value="ir">Windows Hello 的红外摄像头（关灯也看得见；普通摄像头不是对着你时选这个）</option>
               </select>
             </label>
             <label class="field"><span>普通摄像头的编号 <small class="hint">有好几个摄像头时：0 是第一个，1 是第二个……</small></span><input id="cam-index" type="number" min="0" max="9"></label>

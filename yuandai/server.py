@@ -1761,11 +1761,24 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return {"settings": AppState.hello_settings(cfg.read_local_settings(st.local_path)),
                 "available": ok, "reason": why}
 
+    def _hello_verify(message: str) -> tuple[bool, str]:
+        """弹 Windows Hello。远黛正独占着红外摄像头（为了打开补光灯）时先放开，确认完再接着看。"""
+        w = st.camera
+        holding = w is not None and getattr(getattr(w, "cur", None), "mode", "") == "独占"
+        if holding:
+            w.stop()
+            st.camera = None
+        try:
+            return st.hello.verify(message)
+        finally:
+            if holding:
+                st._reload_camera(cfg.read_local_settings(st.local_path))
+
     def _confirm(action: str, force: bool = False) -> None:
         """打开了“重要操作要 Windows Hello 确认”时：弹 Windows Hello，不是你就拒绝。"""
         if not force and not AppState.hello_settings(cfg.read_local_settings(st.local_path))["enabled"]:
             return
-        ok, why = st.hello.verify(f"远黛：{action}")
+        ok, why = _hello_verify(f"远黛：{action}")
         if not ok:
             raise HTTPException(403, f"没有通过 Windows Hello 确认（{why}），所以没有{action}。")
 
@@ -1775,7 +1788,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.post("/api/hello/test")
     def hello_test():
-        ok, why = st.hello.verify("远黛：试一下 Windows Hello")
+        ok, why = _hello_verify("远黛：试一下 Windows Hello")
         return _hello_info(refresh=True) | {"ok": ok, "message": why}
 
     @app.post("/api/hello/settings")

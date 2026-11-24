@@ -401,6 +401,9 @@ async function testConnection() {
   }
 }
 
+// 鼠标停在数字框上滚动页面时，别顺手把数字改了
+$("#p-max-steps").addEventListener("wheel", (e) => { if (document.activeElement === e.target) e.target.blur(); }, { passive: true });
+
 async function saveSettings(stay = false) {
   const p = providerById(selectedProvider);
   const body = {
@@ -1965,6 +1968,7 @@ function renderCamera(info) {
     text = `正在看（${CAM_SOURCE[s.source] || s.source}，每秒 ${s.fps} 帧，亮度 ${s.brightness}）：` +
       (s.present ? `你在电脑前（${minutesAgo(s.present_since)}来的）` + (s.looking ? "，正看着屏幕" : "") : (s.face ? "看到一张脸，再确认一下……" : "没看到你")) + "。";
     if (s.ir_error && c.source === "auto") text += ` 红外摄像头用不了：${s.ir_error}`;
+    if (s.source === "ir" && s.detail) text += ` 红外画面：${s.detail}。`;
     if (info.face && info.face.sees_you) text += " UE5 里的她正看着你。";
   }
   $("#cam-status").textContent = text;

@@ -48,6 +48,8 @@ Blender 是米、Z 朝上；UE 是厘米、Z 朝上。glTF 导入后通常是 **
 - 亮度换不准（两边单位不一样），只当起点：Point / Spot / Rect 先用 **Candela ≈ 瓦数 × 54**，
   保持各盏灯之间的比例，再看截图整体调。
 - 名字带上来源，比如 `BL_Area_011`，以后好找。
+- **所有灯的 Mobility 都设成 Movable（可移动）**。用的是 Lumen 实时光照，不需要烘焙；
+  默认的 Stationary（固定）灯重叠超过 4 盏会在图标上打红叉、不投影，视口还会一直提示“光照需要重建”。
 
 `emissive` 里的材质：在 UE 里找到对应的材质实例，把自发光强度调上来（Lumen 会让它照亮周围一点）；
 灯带要真的照亮墙面，就沿着它再放一条细长的 Rect Light。
@@ -70,6 +72,9 @@ Blender 是米、Z 朝上；UE 是厘米、Z 朝上。glTF 导入后通常是 **
 - 还冷的话，Post Process Volume → White Balance → Temp 小步调（每次 300–500），看画面往哪边变，调反了就往回。
 
 ## 4. 常见毛病
+
+- **灯图标上有红叉、左上角“光照需要重建（N 未构建对象）”**：灯是 Stationary / Static。把关卡里所有灯
+  （包括原来的 DirectionalLight、SkyLight）的 Mobility 改成 Movable，红叉和提示就没了，不用点“构建”。
 
 - **窗帘、薄墙发白或有黑斑、墙角漏光**：太薄的模型 Lumen 算不好。
   - 材质勾 Two Sided。
