@@ -1,0 +1,910 @@
+{
+  "blend_file": "C:\\ProgramData\\Epic\\EpicGamesLauncher\\VaultCache\\FabLibrary\\Modern_Minimalist_Bedroom_Interior_with_LED_Accent_Wall___Wooden_Paneling-fe517195\\blender\\bedroom_1.blend",
+  "blender_version": "5.3.0",
+  "units": {
+    "system": "METRIC",
+    "scale_length": 1.0
+  },
+  "axes": "Blender：米，Z 朝上，右手坐标系；用 reference 里的物体和 UE 里同名 Actor 对照换算",
+  "render": {
+    "engine": "CYCLES",
+    "view_transform": "Filmic",
+    "look": "High Contrast",
+    "exposure": 0.0,
+    "gamma": 1.0
+  },
+  "lights": [
+    {
+      "name": "Sun",
+      "type": "SUN",
+      "location": [
+        6.3388,
+        1.4367,
+        2.3067
+      ],
+      "rotation_deg": [
+        -0.0,
+        66.48,
+        -39.05
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "direction": [
+        -0.712,
+        0.5777,
+        -0.3991
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "energy": 20.0,
+      "energy_unit": "W/m²",
+      "hidden_in_render": false,
+      "cast_shadow": true,
+      "angle_deg": 24.23,
+      "node_strength": 1.0
+    },
+    {
+      "name": "Area",
+      "type": "AREA",
+      "location": [
+        3.3404,
+        1.7431,
+        2.5049
+      ],
+      "rotation_deg": [
+        0.0,
+        -0.0,
+        0.0
+      ],
+      "scale": [
+        0.0616,
+        3.254,
+        0.3871
+      ],
+      "direction": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "energy": 15.0,
+      "energy_unit": "W",
+      "hidden_in_render": false,
+      "cast_shadow": true,
+      "shape": "SQUARE",
+      "size_m": [
+        0.0616,
+        3.254
+      ],
+      "spread_deg": 180.0,
+      "node_strength": 1.0
+    },
+    {
+      "name": "Area.001",
+      "type": "AREA",
+      "location": [
+        0.4246,
+        3.3279,
+        2.5008
+      ],
+      "rotation_deg": [
+        -0.0,
+        -180.0,
+        -90.0
+      ],
+      "scale": [
+        0.0616,
+        5.7695,
+        0.3871
+      ],
+      "direction": [
+        0.0,
+        -0.0,
+        1.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "energy": 15.0,
+      "energy_unit": "W",
+      "hidden_in_render": false,
+      "cast_shadow": true,
+      "shape": "SQUARE",
+      "size_m": [
+        0.0616,
+        5.7695
+      ],
+      "spread_deg": 180.0,
+      "node_strength": 1.0
+    },
+    {
+      "name": "Area.002",
+      "type": "AREA",
+      "location": [
+        0.4246,
+        3.36,
+        2.4434
+      ],
+      "rotation_deg": [
+        90.0,
+        90.0,
+        0.0
+      ],
+      "scale": [
+        0.0616,
+        5.7695,
+        0.3871
+      ],
+      "direction": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "energy": 15.0,
+      "energy_unit": "W",
+      "hidden_in_render": false,
+      "cast_shadow": true,
+      "shape": "SQUARE",
+      "size_m": [
+        0.0616,
+        5.7695
+      ],
+      "spread_deg": 180.0,
+      "node_strength": 1.0
+    },
+    {
+      "name": "Area.003",
+      "type": "AREA",
+      "location": [
+        -0.7254,
+        3.36,
+        1.8734
+      ],
+      "rotation_deg": [
+        90.0,
+        122.25,
+        0.0
+      ],
+      "scale": [
+        0.0616,
+        0.2946,
+        0.3871
+      ],
+      "direction": [
+        -0.0,
+        1.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "energy": 15.0,
+      "energy_unit": "W",
+      "hidden_in_render": false,
+      "cast_shadow": true,
+      "shape": "SQUARE",
+      "size_m": [
+        0.0616,
+        0.2946
+      ],
+      "spread_deg": 180.0,
+      "node_strength": 1.0
+    },
+    {
+      "name": "Area.004",
+      "type": "AREA",
+      "location": [
+        -0.895,
+        3.36,
+        2.1384
+      ],
+      "rotation_deg": [
+        90.0,
+        175.58,
+        0.0
+      ],
+      "scale": [
+        0.0616,
+        0.2946,
+        0.3871
+      ],
+      "direction": [
+        -0.0,
+        1.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "energy": 15.0,
+      "energy_unit": "W",
+      "hidden_in_render": false,
+      "cast_shadow": true,
+      "shape": "SQUARE",
+      "size_m": [
+        0.0616,
+        0.2946
+      ],
+      "spread_deg": 180.0,
+      "node_strength": 1.0
+    },
+    {
+      "name": "Area.005",
+      "type": "AREA",
+      "location": [
+        -0.7855,
+        3.36,
+        2.3151
+      ],
+      "rotation_deg": [
+        90.0,
+        -136.79,
+        0.0
+      ],
+      "scale": [
+        0.0616,
+        0.2946,
+        0.3871
+      ],
+      "direction": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "energy": 15.0,
+      "energy_unit": "W",
+      "hidden_in_render": false,
+      "cast_shadow": true,
+      "shape": "SQUARE",
+      "size_m": [
+        0.0616,
+        0.2946
+      ],
+      "spread_deg": 180.0,
+      "node_strength": 1.0
+    },
+    {
+      "name": "Area.006",
+      "type": "AREA",
+      "location": [
+        -0.2166,
+        3.36,
+        1.6401
+      ],
+      "rotation_deg": [
+        90.0,
+        116.0,
+        -0.0
+      ],
+      "scale": [
+        0.0616,
+        0.6773,
+        0.3871
+      ],
+      "direction": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "energy": 15.0,
+      "energy_unit": "W",
+      "hidden_in_render": false,
+      "cast_shadow": true,
+      "shape": "SQUARE",
+      "size_m": [
+        0.0616,
+        0.6773
+      ],
+      "spread_deg": 180.0,
+      "node_strength": 1.0
+    },
+    {
+      "name": "Area.007",
+      "type": "AREA",
+      "location": [
+        0.2463,
+        3.36,
+        1.3892
+      ],
+      "rotation_deg": [
+        90.0,
+        122.25,
+        0.0
+      ],
+      "scale": [
+        0.0616,
+        0.2946,
+        0.3871
+      ],
+      "direction": [
+        -0.0,
+        1.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "energy": 15.0,
+      "energy_unit": "W",
+      "hidden_in_render": false,
+      "cast_shadow": true,
+      "shape": "SQUARE",
+      "size_m": [
+        0.0616,
+        0.2946
+      ],
+      "spread_deg": 180.0,
+      "node_strength": 1.0
+    },
+    {
+      "name": "Area.008",
+      "type": "AREA",
+      "location": [
+        0.4866,
+        3.36,
+        1.1913
+      ],
+      "rotation_deg": [
+        90.0,
+        140.33,
+        0.0
+      ],
+      "scale": [
+        0.0616,
+        0.2946,
+        0.3871
+      ],
+      "direction": [
+        -0.0,
+        1.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "energy": 15.0,
+      "energy_unit": "W",
+      "hidden_in_render": false,
+      "cast_shadow": true,
+      "shape": "SQUARE",
+      "size_m": [
+        0.0616,
+        0.2946
+      ],
+      "spread_deg": 180.0,
+      "node_strength": 1.0
+    },
+    {
+      "name": "Area.009",
+      "type": "AREA",
+      "location": [
+        0.6456,
+        3.36,
+        0.9299
+      ],
+      "rotation_deg": [
+        90.0,
+        159.96,
+        0.0
+      ],
+      "scale": [
+        0.0616,
+        0.2946,
+        0.3871
+      ],
+      "direction": [
+        -0.0,
+        1.0,
+        -0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "energy": 15.0,
+      "energy_unit": "W",
+      "hidden_in_render": false,
+      "cast_shadow": true,
+      "shape": "SQUARE",
+      "size_m": [
+        0.0616,
+        0.2946
+      ],
+      "spread_deg": 180.0,
+      "node_strength": 1.0
+    },
+    {
+      "name": "Area.010",
+      "type": "AREA",
+      "location": [
+        0.628,
+        3.36,
+        0.3821
+      ],
+      "rotation_deg": [
+        90.0,
+        -168.48,
+        0.0
+      ],
+      "scale": [
+        0.0616,
+        0.7188,
+        0.3871
+      ],
+      "direction": [
+        -0.0,
+        1.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "energy": 15.0,
+      "energy_unit": "W",
+      "hidden_in_render": false,
+      "cast_shadow": true,
+      "shape": "SQUARE",
+      "size_m": [
+        0.0616,
+        0.7188
+      ],
+      "spread_deg": 180.0,
+      "node_strength": 1.0
+    },
+    {
+      "name": "Area.011",
+      "type": "AREA",
+      "location": [
+        0.7902,
+        -1.9475,
+        1.1119
+      ],
+      "rotation_deg": [
+        90.0,
+        0.0,
+        10.64
+      ],
+      "scale": [
+        2.4905,
+        2.4905,
+        2.4905
+      ],
+      "direction": [
+        -0.1847,
+        0.9828,
+        -0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "energy": 10.0,
+      "energy_unit": "W",
+      "hidden_in_render": false,
+      "cast_shadow": true,
+      "shape": "SQUARE",
+      "size_m": [
+        2.4905,
+        2.4905
+      ],
+      "spread_deg": 180.0,
+      "node_strength": 1.0
+    },
+    {
+      "name": "Area.012",
+      "type": "AREA",
+      "location": [
+        0.8139,
+        1.1154,
+        2.3615
+      ],
+      "rotation_deg": [
+        0.0,
+        -0.0,
+        0.0
+      ],
+      "scale": [
+        3.3707,
+        3.3707,
+        3.3707
+      ],
+      "direction": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "energy": 15.0,
+      "energy_unit": "W",
+      "hidden_in_render": false,
+      "cast_shadow": true,
+      "shape": "SQUARE",
+      "size_m": [
+        3.3707,
+        3.3707
+      ],
+      "spread_deg": 180.0,
+      "node_strength": 1.0
+    }
+  ],
+  "emissive": [
+    {
+      "material": "Light",
+      "strength": 15.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "objects": [
+        "Lamp"
+      ]
+    }
+  ],
+  "world": {
+    "name": "World",
+    "color": [
+      0.0509,
+      0.0509,
+      0.0509
+    ],
+    "background_strength": 1.0,
+    "background_color": [
+      0.7447,
+      0.7447,
+      0.7447
+    ]
+  },
+  "camera": {
+    "name": "Camera",
+    "location": [
+      0.7542,
+      -2.5437,
+      1.3467
+    ],
+    "rotation_deg": [
+      84.8,
+      0.0,
+      -1.46
+    ],
+    "scale": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "direction": [
+      0.0253,
+      0.9956,
+      -0.0906
+    ],
+    "type": "PERSP",
+    "focal_length_mm": 32.0,
+    "sensor_width_mm": 36.0,
+    "horizontal_fov_deg": 58.72,
+    "resolution": [
+      1080,
+      1080
+    ]
+  },
+  "reference": [
+    {
+      "name": "Cube",
+      "location": [
+        0.0,
+        0.0,
+        1.2091
+      ],
+      "rotation_deg": [
+        0.0,
+        -0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "dimensions_m": [
+        6.8857,
+        6.7728,
+        2.5535
+      ]
+    },
+    {
+      "name": "Cube.001",
+      "location": [
+        0.0,
+        0.0,
+        1.2091
+      ],
+      "rotation_deg": [
+        0.0,
+        -0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "dimensions_m": [
+        5.6111,
+        0.0071,
+        2.5152
+      ]
+    },
+    {
+      "name": "Cube.013",
+      "location": [
+        3.4429,
+        1.4367,
+        1.2091
+      ],
+      "rotation_deg": [
+        0.0,
+        -0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "dimensions_m": [
+        0.0425,
+        5.4824,
+        2.1415
+      ]
+    },
+    {
+      "name": "Cube.014",
+      "location": [
+        3.4429,
+        1.4367,
+        1.2091
+      ],
+      "rotation_deg": [
+        0.0,
+        -0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "dimensions_m": [
+        0.0,
+        5.3444,
+        2.0035
+      ]
+    },
+    {
+      "name": "Plane",
+      "location": [
+        -0.3849,
+        3.37,
+        1.2691
+      ],
+      "rotation_deg": [
+        90.0,
+        -0.0,
+        0.0
+      ],
+      "scale": [
+        0.2076,
+        1.1967,
+        0.2076
+      ],
+      "dimensions_m": [
+        5.1517,
+        2.486,
+        0.0364
+      ]
+    },
+    {
+      "name": "Cube.002",
+      "location": [
+        -0.0002,
+        -0.0087,
+        1.2091
+      ],
+      "rotation_deg": [
+        0.0,
+        -0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "dimensions_m": [
+        1.2792,
+        0.014,
+        2.5152
+      ]
+    },
+    {
+      "name": "Cube.007",
+      "location": [
+        0.3008,
+        0.0,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        -0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "dimensions_m": [
+        1.6914,
+        2.475,
+        0.35
+      ]
+    },
+    {
+      "name": "curtain_2",
+      "location": [
+        3.4174,
+        2.0746,
+        -0.0006
+      ],
+      "rotation_deg": [
+        0.0,
+        -0.0,
+        -90.0
+      ],
+      "scale": [
+        1.0601,
+        0.5327,
+        0.9984
+      ],
+      "dimensions_m": [
+        1.2447,
+        0.188,
+        2.468
+      ]
+    },
+    {
+      "name": "curtain_2.001",
+      "location": [
+        3.4174,
+        0.7042,
+        -0.0006
+      ],
+      "rotation_deg": [
+        0.0,
+        -0.0,
+        -90.0
+      ],
+      "scale": [
+        1.0601,
+        0.5327,
+        0.9984
+      ],
+      "dimensions_m": [
+        1.2447,
+        0.188,
+        2.468
+      ]
+    },
+    {
+      "name": "curtain_2.002",
+      "location": [
+        3.4174,
+        -0.3122,
+        -0.0006
+      ],
+      "rotation_deg": [
+        0.0,
+        -0.0,
+        -90.0
+      ],
+      "scale": [
+        1.0601,
+        0.5327,
+        0.9984
+      ],
+      "dimensions_m": [
+        1.2447,
+        0.188,
+        2.468
+      ]
+    },
+    {
+      "name": "curtain_2.003",
+      "location": [
+        3.4174,
+        -1.9256,
+        -0.0006
+      ],
+      "rotation_deg": [
+        0.0,
+        -0.0,
+        -90.0
+      ],
+      "scale": [
+        1.0601,
+        0.5327,
+        0.9984
+      ],
+      "dimensions_m": [
+        1.2447,
+        0.188,
+        2.468
+      ]
+    },
+    {
+      "name": "curtain_2.004",
+      "location": [
+        3.4174,
+        -0.9554,
+        -0.0006
+      ],
+      "rotation_deg": [
+        0.0,
+        -0.0,
+        -90.0
+      ],
+      "scale": [
+        1.0601,
+        0.5327,
+        0.9984
+      ],
+      "dimensions_m": [
+        1.2447,
+        0.188,
+        2.468
+      ]
+    }
+  ]
+}
