@@ -1996,6 +1996,7 @@ function renderCamera(info) {
     if (s.ir_error && c.source === "auto") text += ` 红外摄像头用不了：${s.ir_error}`;
     if (s.source === "ir" && s.detail) text += ` 红外画面：${s.detail}。`;
     if (s.note) text += ` ${s.note}。`;
+    if (s.blind) text += " 画面太暗看不清：先不靠摄像头判断你在不在（按网页判断），亮了会接着看。";
     if (info.face && info.face.sees_you) text += " UE5 里的她正看着你。";
   }
   $("#cam-status").textContent = text;

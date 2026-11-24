@@ -895,3 +895,31 @@ def test_ir_held_exclusively_is_released_while_screen_locked():
     assert w._yield_while_locked() is True and len(opened) == 1          # 没锁：不动
     assert w._yield_while_locked() is True                                # 锁了：放开，等解锁，再打开
     assert len(closed) == 1 and len(opened) == 2 and w.cur is opened[1] and w.note == ""
+
+
+def test_too_dark_to_see_means_unknown_not_away():
+    """红外摄像头的补光灯不让程序开（用户的易来挂灯）：屋里一黑就什么都看不见。
+    这时不能当“你走了”——先不靠摄像头判断（按网页），亮了重新看，再看到你算“刚看到”。"""
+    reads = {"n": 0}
+    holder = {}
+
+    def script(kind):
+        reads["n"] += 1
+        dark = 40 <= reads["n"] < 400
+        holder["w"].cur.last = {"dim": dark}
+        return Frame(3, False) if dark else Frame(120, True)
+
+    w, clk, log, events, viewers = make_watcher("ir", script=script, steps=460)
+    holder["w"] = w
+    seen = []
+    real_switch = w._maybe_switch
+
+    def switch(now):
+        seen.append((reads["n"], w.blind, w.presence()))
+        real_switch(now)
+    w._maybe_switch = switch
+    w._run()
+    assert events == [("arrived", 0), ("arrived", 0)]          # 黑的时候没有“你走了”；亮了再看到算刚看到
+    assert any(b for _, b, _ in seen) and all(p is None for n, b, p in seen if b)
+    assert any(40 < n < 400 and not b and p is not None and p.present for n, b, p in seen)   # 刚黑那几秒：还当你在
+    assert w.presence().present and not w.status()["blind"]

@@ -33,6 +33,8 @@ ARRIVE_FRAMES = 2         # 连着几帧看到脸才算你来了（免得一闪�
 AWAY_AFTER = 20.0         # 多少秒看不到脸算你走了（低头看手机、转身拿东西时脸会暂时找不到）
 DARK = 35.0               # 普通摄像头的画面平均亮度低于这个（0–255）算太暗
 DARK_FOR = 5.0            # 暗了多少秒换红外
+BLIND_AFTER = 10.0        # 画面一直太暗（又没看到脸）多少秒算“看不清”：不再判断你在不在，远黛退回按网页判断
+                          # （要比 AWAY_AFTER 短，免得先误判成“你走了”）
 RECHECK_RGB = 120.0       # 用红外时每隔多久看一眼普通摄像头亮了没有
 
 
@@ -460,6 +462,8 @@ class CameraWatcher:
         self.dark_since: float | None = None
         self.next_rgb_check = 0.0
         self.mean = 0.0
+        self.blind_since: float | None = None
+        self.blind = False                    # 太暗看不清：presence() 返回 None
 
     # ----- 开关
     @property
@@ -483,7 +487,7 @@ class CameraWatcher:
     def presence(self) -> Presence | None:
         """摄像头正常工作时返回你在不在；没开、出错时返回 None（远黛退回按网页判断）。"""
         with self.lock:
-            if not self.running or self.cur is None or self.error or self.frames == 0:
+            if not self.running or self.cur is None or self.error or self.frames == 0 or self.blind:
                 return None
             return replace(self.tracker.state, events=[])
 
@@ -494,7 +498,7 @@ class CameraWatcher:
             fps = (len(t) - 1) / (t[-1] - t[0]) if len(t) > 1 and t[-1] > t[0] else 0.0
             return {"running": self.running, "source": self.cur.kind if self.cur else "", "error": self.error,
                     "ir_error": self.ir_error, "detail": str(getattr(self.cur, "detail", "") or ""),
-                    "note": self.note,
+                    "note": self.note, "blind": self.blind,
                     "frames": self.frames, "fps": round(fps, 1),
                     "brightness": round(self.mean), "face": bool(self.last_faces), "present": p.present,
                     "present_since": p.since, "looking": p.looking,
@@ -595,15 +599,36 @@ class CameraWatcher:
                 self.frames += 1
                 self.fps_log.append(now)
                 self.mean = brightness(frame)
-                events = self.tracker.feed(faces, now)
-                viewer = self.tracker.state.viewer
-                present = self.tracker.state.present
+                self._update_blind(faces, now)
+                if self.blind:              # 看不清：不判断你在不在（不会因为黑就当你走了），等亮了重新看
+                    events, viewer, present = [], None, False
+                else:
+                    events = self.tracker.feed(faces, now)
+                    viewer = self.tracker.state.viewer
+                    present = self.tracker.state.present
             for kind, secs in events:
                 self.on_event(kind, secs)
             self.on_viewer(viewer if present else None)
             self._maybe_switch(now)
             period = 1.0 / (FPS_ACTIVE if present or faces else FPS_IDLE)
             self._sleep(max(0.0, period - (self.clock() - t0)))
+
+    def _update_blind(self, faces, now: float) -> None:
+        """画面一直太暗、又没看到脸 → 看不清（例如红外摄像头的补光灯不让程序开、屋里没有红外光）。
+        看清了以后重新开始判断：再看到你算“刚看到”（first），因为不知道这段时间你走没走。"""
+        if self.cur is not None and self.cur.kind == "ir":
+            dim = bool((getattr(self.cur, "last", None) or {}).get("dim"))
+        else:
+            dim = self.mean < DARK
+        if faces or not dim:
+            self.blind_since = None
+            self.blind = False
+            return
+        if self.blind_since is None:
+            self.blind_since = now
+        if not self.blind and now - self.blind_since >= BLIND_AFTER:
+            self.blind = True
+            self.tracker = PresenceTracker(self.clock)
 
     def _yield_while_locked(self) -> bool:
         """独占着红外摄像头（为了开补光灯）时锁屏了：先放开，让 Windows Hello 刷脸解锁；解锁后再打开。

@@ -562,3 +562,159 @@ def test_bundled_skills_are_valid():
         assert s.criteria() and s.version == "2"
         suite = se.load_evals(s.path)
         assert suite["skill_name"] == name and all(c["assertions"] for c in suite["evals"])
+
+
+def test_ue_open_window_script_helpers():
+    """ue-room-lighting 的“开窗”脚本：在 UE 外只测纯函数（认玻璃、窗帘、太阳朝向、窗外的东西）。"""
+    import importlib.util
+    from pathlib import Path
+    p = Path(__file__).resolve().parents[1] / "skills" / "ue-room-lighting" / "scripts" / "ue_open_window.py"
+    spec = importlib.util.spec_from_file_location("ue_open_window", p)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert m.is_glass("Glass.001") and m.is_glass("M_Window_Glass") and m.is_glass("玻璃")
+    assert not m.is_glass("Window_Frame") and not m.is_glass("curtain_glass_like")
+    assert m.is_glass("Material.012", "window_glass_mesh") and not m.is_glass("Material.012", "window_frame")
+    assert m.is_windowish("Window") and not m.is_windowish("Glass") and not m.is_windowish("Curtain")
+    assert m.is_curtain("curtain_2_001") and m.is_curtain("", "窗帘")
+    assert abs(m.sun_yaw((0, 300), (0, 0)) - (-90)) < 1e-6       # 窗在 +Y：光往 −Y 照进屋
+    assert m.beyond_window((0, 500), (0, 300), (0, 0)) and not m.beyond_window((0, 100), (0, 300), (0, 0))
+    assert not m.beyond_window((900, 500), (0, 300), (0, 0))      # 偏得太远：不算挡着窗
+
+
+def test_ue_open_window_script_runs_against_a_fake_ue():
+    """用假的 unreal 模块把整段跑一遍（只看也好、真改也好），确认脚本本身没写错。"""
+    import sys
+    import types
+    from pathlib import Path
+    p = Path(__file__).resolve().parents[1] / "skills" / "ue-room-lighting" / "scripts" / "ue_open_window.py"
+    u = types.ModuleType("unreal")
+    calls = []
+
+    class V:
+        def __init__(self, x=0.0, y=0.0, z=0.0):
+            self.x, self.y, self.z = x, y, z
+
+    class Named:
+        def __init__(self, name):
+            self.name = name
+
+        def get_name(self):
+            return self.name
+
+    class Mat(Named):
+        def get_base_material(self):
+            return types.SimpleNamespace(get_editor_property=lambda k: "BLEND_OPAQUE")
+
+    class Comp:
+        def __init__(self, mesh, mats):
+            self.mesh, self.mats, self.props = Named(mesh), [Mat(x) for x in mats], {}
+
+        def get_editor_property(self, k):
+            return self.mesh
+
+        def get_num_materials(self):
+            return len(self.mats)
+
+        def get_material(self, i):
+            return self.mats[i]
+
+        def set_material(self, i, m):
+            calls.append(("set_material", i, m.get_name()))
+
+        def set_mobility(self, v):
+            self.props["mobility"] = v
+
+        def set_editor_property(self, k, v):
+            self.props[k] = v
+
+    class Actor:
+        def __init__(self, label, loc=(0, 0, 0), comps=()):
+            self.label, self.loc, self.comps, self.comp = label, loc, list(comps), Comp("", [])
+
+        def get_actor_label(self):
+            return self.label
+
+        def set_actor_label(self, v):
+            self.label = v
+
+        def get_components_by_class(self, c):
+            return self.comps
+
+        def get_component_by_class(self, c):
+            return self.comp
+
+        def get_actor_bounds(self, only_colliding):
+            return V(*self.loc), V(50, 50, 50)
+
+        def get_actor_location(self):
+            return V(*self.loc)
+
+        def set_actor_rotation(self, r, teleport):
+            calls.append(("rotate", round(r.yaw), r.pitch))
+
+    class DirectionalLight(Actor):
+        pass
+
+    class SkyLight(Actor):
+        pass
+
+    class SkyAtmosphere(Actor):
+        pass
+
+    actors = [Actor("Bedroom_1_node_5", (0, 300, 150), [Comp("window", ["Window_Frame", "Glass.001"])]),
+              Actor("Bedroom_1_node_6", (0, 280, 150), [Comp("curtain_2_001", ["Fabric"])]),
+              Actor("Bedroom_1_node_9", (0, 600, 150), [Comp("backdrop", ["White"])]),
+              Actor("YuanDai", (0, 0, 0)), DirectionalLight("DirectionalLight")]
+
+    class EAS:
+        def get_all_level_actors(self):
+            return actors
+
+        def spawn_actor_from_class(self, cls, loc):
+            a = cls(cls.__name__)
+            calls.append(("spawn", cls.__name__))
+            return a
+
+    class Expr:
+        def set_editor_property(self, k, v):
+            pass
+
+    u.EditorActorSubsystem, u.LevelEditorSubsystem = EAS, type("LES", (), {"save_current_level": lambda s: calls.append(("save",))})
+    u.get_editor_subsystem = lambda c: c()
+    u.DirectionalLight, u.SkyLight, u.SkyAtmosphere = DirectionalLight, SkyLight, SkyAtmosphere
+    u.StaticMeshComponent = u.SkyLightComponent = u.DirectionalLightComponent = object
+    u.Vector, u.LinearColor = V, lambda *a: a
+    u.Rotator = lambda roll, pitch, yaw: types.SimpleNamespace(roll=roll, pitch=pitch, yaw=yaw)
+    u.ComponentMobility = types.SimpleNamespace(MOVABLE="MOVABLE")
+    u.BlendMode = types.SimpleNamespace(BLEND_TRANSLUCENT="T")
+    u.MaterialProperty = types.SimpleNamespace(MP_BASE_COLOR=1, MP_OPACITY=2, MP_ROUGHNESS=3, MP_SPECULAR=4)
+    u.Material = u.MaterialFactoryNew = u.MaterialExpressionConstant = u.MaterialExpressionConstant3Vector = object
+    u.EditorAssetLibrary = types.SimpleNamespace(does_asset_exist=lambda p: False, save_asset=lambda p: True,
+                                                 load_asset=lambda p: None)
+    u.AssetToolsHelpers = types.SimpleNamespace(get_asset_tools=lambda: types.SimpleNamespace(
+        create_asset=lambda n, pkg, c, f: type("M", (Expr,), {"get_name": lambda s: n})()))
+    u.MaterialEditingLibrary = types.SimpleNamespace(create_material_expression=lambda *a: Expr(),
+                                                     connect_material_property=lambda *a: True,
+                                                     recompile_material=lambda m: None)
+    code = p.read_text(encoding="utf-8")
+    sys.modules["unreal"] = u
+    try:
+        import io
+        import contextlib
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            exec(compile(code, str(p), "exec"), {"YD_APPLY": False})
+        rep = json.loads(out.getvalue())
+        assert [(g["actor"], g["slot"], g["material"]) for g in rep["glass"]] == [("Bedroom_1_node_5", 1, "Glass.001")]
+        assert rep["curtains"][0]["actor"] == "Bedroom_1_node_6" and rep["beyond_window"] == ["Bedroom_1_node_9"]
+        assert rep["sky_atmosphere"] is None and not calls
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            exec(compile(code, str(p), "exec"), {"YD_APPLY": True})
+        rep = json.loads(out.getvalue())
+        assert rep["applied"] and rep["errors"] == []
+        assert ("set_material", 1, "M_YD_WindowGlass") in calls and ("spawn", "SkyAtmosphere") in calls
+        assert ("rotate", -90, -35.0) in calls and ("save",) in calls
+    finally:
+        sys.modules.pop("unreal", None)
