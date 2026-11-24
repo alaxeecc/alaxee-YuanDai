@@ -13,12 +13,16 @@
   4. 保存关卡。窗帘不动（它挡着的话用 MCP 把窗帘往两边挪，只改位置别缩放）。
 - 没找到玻璃：看 maybe_window（名字带“窗”的材质槽），截图 / 问用户确认后用 YD_GLASS_SLOTS 指定。
 - 其他可选参数：YD_GLASS_SLOTS=[["物体名", 槽号], ...]：自动没找到 / 找错时直接指定哪些槽是玻璃；
-  YD_SUN_PITCH=35；YD_OPACITY=0.06。
+  YD_SUN_PITCH=35；YD_OPACITY=0.06；
+  YD_WINDOW_ACTOR="Cube_014"：没有玻璃时用这个物体的位置当窗户（太阳朝它照进来、量窗外挡着的东西）；
+  YD_HIDE=["Cube_014"]：改的时候把这些物体真正藏起来（关掉“可见”+ 游戏中隐藏，存进关卡；
+  只在大纲里点眼睛是临时的，点“模拟”/ 运行时又会出现）。
 
 没有 ue_python（UE5 形象没开、接收脚本没装）：请用户在 UE 底部的控制台
 （Cmd）里输入一行，参数写在后面：
     py "<技能目录>/scripts/ue_open_window.py"                      只看
     py "<技能目录>/scripts/ue_open_window.py" --apply --glass=Cube_014:0 --pitch=35
+    py "<技能目录>/scripts/ue_open_window.py" --apply --window=Cube_014 --hide=Cube_014
 结果在输出日志里（搜 "glass"），请他把那段 JSON 复制或截图给你。
 
 只用 UE 自带的 Python 接口；某个函数在这个版本里不存在时会写在 errors 里，不会半途崩掉。
@@ -78,6 +82,10 @@ def parse_args(argv: list[str]) -> dict:
             g["YD_SUN_PITCH"] = float(a.split("=", 1)[1])
         elif a.startswith("--opacity="):
             g["YD_OPACITY"] = float(a.split("=", 1)[1])
+        elif a.startswith("--window="):
+            g["YD_WINDOW_ACTOR"] = a.split("=", 1)[1]
+        elif a.startswith("--hide="):
+            g.setdefault("YD_HIDE", []).append(a.split("=", 1)[1])
         elif a.startswith("--glass="):
             name, _, slot = a.split("=", 1)[1].rpartition(":")
             g.setdefault("YD_GLASS_SLOTS", []).append([name, int(slot or 0)])
@@ -177,11 +185,18 @@ def main(g: dict) -> dict:
     else:
         room = (0.0, 0.0)
     window = None
+    by_label = {a.get_actor_label(): a for a in actors}
+    wa = g.get("YD_WINDOW_ACTOR")
     if glass:
         window = (sum(x["center"][0] for x in glass) / len(glass), sum(x["center"][1] for x in glass) / len(glass))
+    elif wa in by_label:
+        o, _ = by_label[wa].get_actor_bounds(False)
+        window = (o.x, o.y)
+    elif wa:
+        errors.append(f"没找到叫 {wa} 的物体")
     outside = []
     if window is not None:
-        names = {x["actor"] for x in glass}
+        names = {x["actor"] for x in glass} | ({wa} if wa else set())
         for x, y, z, label in centers:
             if label not in names and beyond_window((x, y), window, room):
                 outside.append(label)
@@ -200,6 +215,23 @@ def main(g: dict) -> dict:
     }
     if not apply:
         return report
+    report["hidden"] = []
+    for label in g.get("YD_HIDE") or []:
+        a = by_label.get(label)
+        if a is None:
+            errors.append(f"要藏的 {label} 没找到")
+            continue
+        try:
+            for comp in a.get_components_by_class(unreal.PrimitiveComponent):
+                comp.set_visibility(False, True)
+            a.set_actor_hidden_in_game(True)
+            try:
+                a.set_is_temporarily_hidden_in_editor(False)   # 不再靠临时隐藏，免得以后点眼睛也找不回来
+            except Exception:  # noqa: BLE001
+                pass
+            report["hidden"].append(label)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"藏 {label} 失败：{type(e).__name__}: {e}")
     if glass:
         try:
             mat = _glass_material(opacity, errors)
