@@ -560,3 +560,17 @@ def test_guess_provider_treats_localhost_as_127():
     from yuandai.providers import guess_provider
     assert guess_provider("http://localhost:11434/v1/") == "ollama"
     assert guess_provider("http://127.0.0.1:8686/v1") == "locmodel"
+
+
+def test_max_steps_setting(env):
+    """用户反馈：操作 UE 时老是“达到最大步数 25”。默认放宽到 60，并且能在 设置 → 权限 里改（5–300）。"""
+    c, st = env["client"], env["state"]
+    r = save(c, env["work"])
+    assert r.status_code == 200 and r.json()["state"]["settings"]["max_steps"] == 60
+    assert save(c, env["work"], max_steps=500).status_code == 422
+    assert save(c, env["work"], max_steps=2).status_code == 422
+    r = save(c, env["work"], max_steps=120)
+    assert r.json()["state"]["settings"]["max_steps"] == 120 and st.settings.max_steps == 120
+    assert st.agent.settings.max_steps == 120
+    r = save(c, env["work"])                                    # 不带 max_steps（旧网页）：不改
+    assert r.json()["state"]["settings"]["max_steps"] == 120

@@ -631,7 +631,8 @@ class Agent:
                 break
             if steps >= self.settings.max_steps:
                 status = PAUSED
-                result.error = f"达到最大步数 {self.settings.max_steps}，任务还没做完。可以点“继续”接着做。"
+                result.error = (f"达到最大步数 {self.settings.max_steps}，任务还没做完。可以点“继续”接着做；"
+                                "这类活经常做不完的话，可以在 设置 → 权限 里把“一次任务最多几步”调大。")
                 break
             if stopped():
                 status = STOPPED

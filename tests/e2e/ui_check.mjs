@@ -454,7 +454,7 @@ async function run(viewport, label, full) {
       await nav("chat");
     });
 
-    await step("设置：分栏——一次只显示一类、刷新后回到同一栏、权限单独保存", async () => {
+    await step("设置：分栏——一次只显示一类、刷新后回到同一栏、权限（含最多几步）单独保存", async () => {
       await nav("settings", "voice");
       expect(await visible("#voice-card"), "点“语音”后没显示语音设置");
       expect(!(await visible("#avatar-card")) && !(await visible("#providers-cloud")) && !(await visible("#p-shell")), "别的栏不该同时显示");
@@ -464,14 +464,18 @@ async function run(viewport, label, full) {
       await page.click('.set-tab[data-tab="perm"]');
       expect(await visible("#p-shell") && await visible("#perm-save") && !(await visible("#voice-card")), "权限栏不对");
       const before = await page.$eval("#p-verify", (e) => e.checked);
+      expect((await page.$eval("#p-max-steps", (e) => e.value)) === "60", "一次任务最多几步默认应是 60");
       await page.click("#p-verify");
+      await page.$eval("#p-max-steps", (e) => { e.value = "120"; });
       await page.click("#perm-save");
       await sleep(800);
       expect(await visible("#view-settings"), "保存权限后不该跳走");
       await page.reload({ waitUntil: "networkidle0" });
       await nav("settings", "perm");
       expect((await page.$eval("#p-verify", (e) => e.checked)) === !before, "权限没保存上");
+      expect((await page.$eval("#p-max-steps", (e) => e.value)) === "120", "一次任务最多几步没保存上");
       await page.click("#p-verify");
+      await page.$eval("#p-max-steps", (e) => { e.value = "60"; });
       await page.click("#perm-save");
       await sleep(800);
       await nav("chat");

@@ -196,6 +196,7 @@ function fillSettings() {
   $("#f-working-dir").value = s.working_dir;
   $("#p-shell").checked = s.permissions.allow_shell;
   $("#p-verify").checked = s.verify !== false;
+  $("#p-max-steps").value = s.max_steps || 60;
   $("#p-read-out").checked = s.permissions.allow_read_outside_root;
   $("#p-write-out").checked = s.permissions.allow_write_outside_root;
   selectProvider(s.provider, false);
@@ -407,6 +408,7 @@ async function saveSettings(stay = false) {
     temperature: parseFloat($("#f-temperature").value),
     working_dir: $("#f-working-dir").value.trim(),
     verify: $("#p-verify").checked,
+    max_steps: Math.max(5, Math.min(300, parseInt($("#p-max-steps").value, 10) || 60)),
     permissions: {
       allow_shell: $("#p-shell").checked,
       allow_read_outside_root: $("#p-read-out").checked,

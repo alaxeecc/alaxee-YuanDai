@@ -317,6 +317,10 @@
             <input type="checkbox" id="p-write-out">
             <span><b>允许修改工作目录以外的文件</b><small>建议保持关闭。</small></span>
           </label>
+          <label class="field-line" for="p-max-steps">
+            <span><b>一次任务最多几步</b><small>她每想一次、用一次工具算一步，到了就先停下（可以点“继续”）。操作 UE、改一堆文件这类活一步只做一点，步数要多些；防止卡在死循环里烧钱。5–300，默认 60。</small></span>
+            <input type="number" id="p-max-steps" min="5" max="300" step="5">
+          </label>
           <label class="switch-line">
             <input type="checkbox" id="p-verify">
             <span><b>做完后自动检查结果</b><small>用过工具的任务做完后，再请模型对照证据核对一遍，发现问题会让远黛自己修正。每个任务多用一次模型调用。关闭时只做不花钱的基本核对（例如文件是否真的写好）。</small></span>

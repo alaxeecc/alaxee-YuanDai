@@ -610,6 +610,7 @@ class SettingsIn(BaseModel):
     working_dir: str = ""
     permissions: Permissions = Permissions()
     verify: bool | None = None  # 完成检查是否请检查员；None 表示不改（兼容旧网页）
+    max_steps: int | None = Field(None, ge=cfg.MIN_STEPS, le=cfg.MAX_STEPS)   # 一次任务最多几步；None = 不改
 
 
 class RouteIn(BaseModel):
@@ -1019,6 +1020,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 "key_saved": bool(s.api_key),
                 "key_masked": _mask(s.api_key),
                 "verify": s.verify != "off",
+                "max_steps": s.max_steps,
                 "permissions": {
                     "allow_shell": s.allow_shell,
                     "allow_read_outside_root": s.allow_read_outside_root,
@@ -1085,6 +1087,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         local["permissions"] = body.permissions.model_dump()
         if body.verify is not None:
             local["verify"] = "auto" if body.verify else "off"
+        if body.max_steps is not None:
+            local["budget"] = {**(local.get("budget") if isinstance(local.get("budget"), dict) else {}),
+                               "max_steps": body.max_steps}
         _remember_recent(local, provider, base_url, model)
         cfg.write_local_settings(local, st.local_path)
         with st.lock:
