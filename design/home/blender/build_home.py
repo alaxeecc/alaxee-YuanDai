@@ -43,9 +43,11 @@ VIEWS = {"dusk": {"image": HOME / "view" / "view_dusk.jpg", "horizon": 0.58, "fo
 
 # 机位：位置、看向哪里、焦距（mm）
 CAMERAS = {
-    # 站在卧室门口西南角，看向落地窗：左边是床，正前方是窗和江景，右边是书桌
+    # 站在卧室门口，看向落地窗：左边是床，正前方是窗和江景，右边是书桌和梳妆台
     # 焦距 24mm ≈ 手机主摄（1x），人眼看着比较自然；更广的镜头会把房间和家具拉得变形、显得更大
-    "bedroom_main": {"loc": (3.4, 2.95, 1.5), "look": (7.6, 5.75, 1.15), "lens": 24},
+    "bedroom_main": {"loc": (3.45, 4.15, 1.5), "look": (7.6, 4.75, 1.15), "lens": 24},
+    # 西南角（书架前）斜着看
+    "bedroom_corner": {"loc": (3.85, 3.0, 1.5), "look": (7.6, 6.0, 1.1), "lens": 24},
     "bedroom_main_wide": {"loc": (3.5, 3.12, 1.45), "look": (7.6, 5.6, 1.2), "lens": 18},
     # 从床尾往窗外看
     "bedroom_window": {"loc": (4.4, 4.2, 1.35), "look": (7.6, 4.9, 1.35), "lens": 22},
@@ -415,13 +417,23 @@ def build_lights(rid, col):
     ob.location = ((x0 + x1) / 2 - 0.3, (y0 + y1) / 2, CEIL - 0.02)
     ob.visible_glossy = False          # 不在玻璃和地板上反出一个白圆盘
     col.objects.link(ob)
-    for name, (x, y) in {"床头灯_左": (4.0, 6.62), "床头灯_右": (6.4, 6.62)}.items():
+    # 台灯的光源跟着家具走（床头柜台灯、书桌台灯）
+    furn = {i["id"]: i for i in PLAN.get("furniture", {}).get(rid, [])}
+    lamps = {}
+    for key, name in (("nightstand_l", "床头灯_左"), ("nightstand_r", "床头灯_右")):
+        if key in furn:
+            a0, b0, a1, b1 = furn[key]["rect"]
+            lamps[name] = ((a0 + a1) / 2 + 0.04, (b0 + b1) / 2 + 0.05, furn[key].get("h", 0.55) + 0.36, 18)
+    if "desk" in furn:
+        a0, b0, a1, b1 = furn["desk"]["rect"]
+        lamps["书桌台灯"] = (a1 - 0.12, b1 - 0.15, furn["desk"].get("h", 0.75) + 0.33, 10)
+    for name, (x, y, z, energy) in lamps.items():
         lp = bpy.data.lights.new(name, "POINT")
-        lp.energy = 18
+        lp.energy = energy
         lp.shadow_soft_size = 0.12
         lp.color = (1.0, 0.66, 0.42)
         o = bpy.data.objects.new(name, lp)
-        o.location = (x, y, 0.95)
+        o.location = (x, y, z)
         o.visible_glossy = False
         col.objects.link(o)
 

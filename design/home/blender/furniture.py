@@ -296,15 +296,42 @@ def nightstand(it, M, lamp=True):
     K["box"]("相框", x0 + 0.06, y1 - 0.16, h, x0 + 0.2, y1 - 0.14, h + 0.17, M["gold"], K["col"])
 
 
+def drawers(name, x0, y0, z0, x1, y1, z1, front, n, M):
+    """落地的抽屉柜：柜体 + n 个抽屉面板（中间留细缝）+ 金色小把手。front = 抽屉朝哪边（west / north ...）。"""
+    soft_box(name, x0, y0, z0, x1, y1, z1, M["white"], round_=0.008, subd=0)
+    gap, hgt = 0.006, (z1 - z0 - 0.06) / n
+    for k in range(n):
+        za, zb = z0 + 0.05 + k * hgt + gap, z0 + 0.05 + (k + 1) * hgt - gap
+        zc = (za + zb) / 2
+        if front == "west":
+            K["box"](f"{name}_抽屉", x0 - 0.012, y0 + 0.02, za, x0, y1 - 0.02, zb, M["white"], K["col"], bevel=0.003)
+            K["box"](f"{name}_把手", x0 - 0.03, (y0 + y1) / 2 - 0.05, zc - 0.006, x0 - 0.012, (y0 + y1) / 2 + 0.05,
+                     zc + 0.006, M["gold"], K["col"])
+        elif front == "north":
+            K["box"](f"{name}_抽屉", x0 + 0.02, y1, za, x1 - 0.02, y1 + 0.012, zb, M["white"], K["col"], bevel=0.003)
+            K["box"](f"{name}_把手", (x0 + x1) / 2 - 0.05, y1 + 0.012, zc - 0.006, (x0 + x1) / 2 + 0.05, y1 + 0.03,
+                     zc + 0.006, M["gold"], K["col"])
+        elif front == "east":
+            K["box"](f"{name}_抽屉", x1, y0 + 0.02, za, x1 + 0.012, y1 - 0.02, zb, M["white"], K["col"], bevel=0.003)
+            K["box"](f"{name}_把手", x1 + 0.012, (y0 + y1) / 2 - 0.05, zc - 0.006, x1 + 0.03, (y0 + y1) / 2 + 0.05,
+                     zc + 0.006, M["gold"], K["col"])
+    # 底下一圈缩进的踢脚，柜子看着“落地”但不笨重
+    K["box"](f"{name}_底座", x0 + 0.02, y0 + 0.02, 0, x1 - 0.02, y1 - 0.02, z0 + 0.05, M["gold"], K["col"])
+
+
 def desk(it, M):
-    x0, y0, x1, y1 = it["rect"]                      # 面朝窗（东）
+    """书桌：面朝窗（东）。南头是落地抽屉柜（和梳妆台连成 L 形），北头是一块侧板；桌面 4 厘米厚。"""
+    x0, y0, x1, y1 = it["rect"]
     h = it.get("h", 0.75)
-    soft_box("书桌面", x0, y0, h - 0.03, x1, y1, h, M["white"], round_=0.01, subd=0)
-    for dy in (y0 + 0.03, y1 - 0.06):
-        for dx in (x0 + 0.03, x1 - 0.06):
-            K["box"]("桌腿", dx, dy, 0, dx + 0.03, dy + 0.03, h - 0.03, M["gold"], K["col"])
-    # 小笔记本电脑：屏幕朝人（朝西）
-    cy = (y0 + y1) / 2
+    ped = y0 + 0.5                                   # 抽屉柜占南头 0.5 米（正好在梳妆台的拐角）
+    drawers("书桌抽屉柜", x0 + 0.02, y0, 0.0, x1, ped, h - 0.04, "west", 3, M)
+    soft_box("书桌侧板", x0 + 0.04, y1 - 0.045, 0, x1, y1, h - 0.04, M["white"], round_=0.008, subd=0)
+    soft_box("书桌面", x0 - 0.02, y0, h - 0.04, x1, y1, h, M["white"], round_=0.01, subd=0)
+    # 桌面下一个薄抽屉
+    K["box"]("书桌薄抽屉", x0 - 0.014, ped + 0.04, h - 0.12, x0 + 0.02, y1 - 0.08, h - 0.045, M["white"], K["col"],
+             bevel=0.003)
+    # 小笔记本电脑：屏幕朝人（朝西），在空出来的那段中间
+    cy = (ped + y1) / 2
     K["box"]("电脑底座", x0 + 0.1, cy - 0.17, h, x0 + 0.34, cy + 0.17, h + 0.015, M["book_d"], K["col"])
     scr = K["box"]("电脑屏幕", 0, -0.17, 0, 0.012, 0.17, 0.23, M["book_d"], K["col"])
     scr.location = (x0 + 0.34, cy, h + 0.012)
@@ -312,11 +339,16 @@ def desk(it, M):
     glow = K["box"]("电脑画面", -0.002, -0.155, 0.015, 0.0, 0.155, 0.215, M["screen"], K["col"])
     glow.location = scr.location
     glow.rotation_euler = scr.rotation_euler
-    # 小盆栽、一摞书
-    cylinder("小花盆", (x1 - 0.12, y1 - 0.12, h), 0.05, 0.08, M["pot"], seg=20)
-    sphere("小绿植", (x1 - 0.12, y1 - 0.12, h + 0.14), 0.07, M["leaf"], seg=12)
+    # 桌上：台灯、小盆栽、一摞书、笔筒
+    cylinder("桌上台灯底", (x1 - 0.12, y1 - 0.15, h), 0.07, 0.02, M["gold"], seg=24)
+    cylinder("桌上台灯杆", (x1 - 0.12, y1 - 0.15, h + 0.02), 0.008, 0.3, M["gold"], seg=12)
+    sphere("桌上台灯罩", (x1 - 0.12, y1 - 0.15, h + 0.36), 0.08, M["shade"], scale=(1, 1, 0.8))
+    sphere("桌上台灯泡", (x1 - 0.12, y1 - 0.15, h + 0.35), 0.025, M["bulb"], seg=12)
+    cylinder("小花盆", (x1 - 0.14, ped + 0.12, h), 0.05, 0.08, M["pot"], seg=20)
+    sphere("小绿植", (x1 - 0.14, ped + 0.12, h + 0.14), 0.07, M["leaf"], seg=12)
     for i, m in enumerate(("book_a", "book_c", "book_b")):
-        K["box"]("书", x1 - 0.22, y0 + 0.06, h + i * 0.03, x1 - 0.04, y0 + 0.3, h + i * 0.03 + 0.028, M[m], K["col"])
+        K["box"]("书", x0 + 0.06, y0 + 0.08, h + i * 0.03, x0 + 0.3, y0 + 0.3, h + i * 0.03 + 0.028, M[m], K["col"])
+    cylinder("笔筒", (x0 + 0.42, y0 + 0.2, h), 0.035, 0.1, M["pot"], seg=20)
 
 
 def fluffy_chair(it, M):
@@ -329,29 +361,41 @@ def fluffy_chair(it, M):
 
 
 def vanity(it, M):
-    x0, y0, x1, y1 = it["rect"]                      # 靠南墙，镜子挂在墙上
+    """梳妆台：靠南墙，朝北。两头是落地抽屉柜，中间放腿；墙上灯泡圆镜，两边各一块小搁板。"""
+    x0, y0, x1, y1 = it["rect"]
     h = it.get("h", 0.75)
-    soft_box("梳妆台面", x0, y0, h - 0.04, x1, y1, h, M["white"], round_=0.01, subd=0)
-    soft_box("梳妆台抽屉", x0 + 0.05, y0 + 0.02, h - 0.2, x1 - 0.05, y1, h - 0.04, M["white"], round_=0.008, subd=0)
-    for dx in (x0 + 0.04, x1 - 0.07):
-        for dy in (y0 + 0.03, y1 - 0.06):
-            K["box"]("梳妆台腿", dx, dy, 0, dx + 0.03, dy + 0.03, h - 0.2, M["gold"], K["col"])
+    w = 0.42
+    drawers("梳妆台左柜", x0, y0, 0.0, x0 + w, y1, h - 0.04, "north", 3, M)
+    drawers("梳妆台右柜", x1 - w, y0, 0.0, x1, y1, h - 0.04, "north", 3, M)
+    soft_box("梳妆台面", x0 - 0.01, y0, h - 0.04, x1, y1 + 0.02, h, M["white"], round_=0.01, subd=0)
+    K["box"]("梳妆台中间抽屉", x0 + w + 0.02, y1, h - 0.14, x1 - w - 0.02, y1 + 0.012, h - 0.05, M["white"], K["col"],
+             bevel=0.003)
     cx = (x0 + x1) / 2
-    wall_y = y0 - 0.0
+    zc = h + 0.6
     mirror = cylinder("圆镜", (0, 0, 0), 0.36, 0.01, M["mirror"], seg=64)
     mirror.rotation_euler = (math.pi / 2, 0, 0)
-    mirror.location = (cx, wall_y + 0.02, h + 0.62)
-    torus("镜框", (cx, wall_y + 0.025, h + 0.62), 0.38, 0.025, M["white"], rot=(math.pi / 2, 0, 0))
+    mirror.location = (cx, y0 + 0.02, zc)
+    torus("镜框", (cx, y0 + 0.025, zc), 0.38, 0.025, M["white"], rot=(math.pi / 2, 0, 0))
     for i in range(14):
         a = 2 * math.pi * i / 14
-        sphere("镜前灯泡", (cx + 0.38 * math.cos(a), wall_y + 0.05, h + 0.62 + 0.38 * math.sin(a)), 0.022, M["bulb"],
-               seg=12)
-    # 台面上：香水瓶、首饰盒、花
-    cylinder("香水瓶", (x0 + 0.2, y1 - 0.15, h), 0.03, 0.1, M["book_a"], seg=16)
-    soft_box("首饰盒", x1 - 0.35, y0 + 0.08, h, x1 - 0.15, y0 + 0.22, h + 0.08, M["velvet"], round_=0.01, subd=0)
-    # 粉色蝴蝶结软凳
-    sphere("梳妆凳", (cx, y1 + 0.35, 0.24), 0.22, M["velvet"], scale=(1, 1, 0.75))
-    cylinder("梳妆凳脚", (cx, y1 + 0.35, 0), 0.12, 0.08, M["gold"], seg=24)
+        sphere("镜前灯泡", (cx + 0.38 * math.cos(a), y0 + 0.05, zc + 0.38 * math.sin(a)), 0.022, M["bulb"], seg=12)
+    # 镜子两边的小搁板 + 小东西
+    for sx, xa in ((-1, x0 + 0.02), (1, x1 - 0.34)):
+        K["box"]("小搁板", xa, y0, zc + 0.05, xa + 0.32, y0 + 0.16, zc + 0.075, M["white"], K["col"], bevel=0.003)
+        K["box"]("搁板金托", xa + 0.03, y0, zc + 0.0, xa + 0.04, y0 + 0.14, zc + 0.05, M["gold"], K["col"])
+        K["box"]("搁板金托", xa + 0.28, y0, zc + 0.0, xa + 0.29, y0 + 0.14, zc + 0.05, M["gold"], K["col"])
+    cylinder("小花瓶", (x0 + 0.12, y0 + 0.08, zc + 0.075), 0.035, 0.12, M["pot"], seg=16)
+    for k in range(3):
+        sphere("小玫瑰", (x0 + 0.12 + 0.025 * math.cos(k * 2.1), y0 + 0.08 + 0.025 * math.sin(k * 2.1), zc + 0.22),
+               0.025, M["rose"], seg=12)
+    bunny((x1 - 0.18, y0 + 0.08, zc + 0.075), 0.45, M["fur_pink"], M, facing=math.pi)
+    # 台面上：香水瓶、首饰盒
+    cylinder("香水瓶", (x0 + 0.2, y0 + 0.15, h), 0.03, 0.1, M["book_a"], seg=16)
+    cylinder("香水瓶2", (x0 + 0.28, y0 + 0.12, h), 0.025, 0.07, M["book_b"], seg=16)
+    soft_box("首饰盒", x1 - 0.38, y0 + 0.08, h, x1 - 0.16, y0 + 0.22, h + 0.08, M["velvet"], round_=0.01, subd=0)
+    # 粉色软凳
+    sphere("梳妆凳", (cx, y1 + 0.32, 0.24), 0.22, M["velvet"], scale=(1, 1, 0.75))
+    cylinder("梳妆凳脚", (cx, y1 + 0.32, 0), 0.12, 0.08, M["gold"], seg=24)
 
 
 def loveseat(it, M):
@@ -376,22 +420,64 @@ def loveseat(it, M):
 
 
 def shelf(it, M):
+    """书架（高柜）：几层隔板，放书、玩偶、花。front = 开口朝哪边（east / north）。"""
     x0, y0, x1, y1 = it["rect"]
     h = it.get("h", 1.0)
-    soft_box("矮书架", x0, y0, 0, x1, y1, h, M["white"], round_=0.01, subd=0)
-    for z in (0.33, 0.66):
-        K["box"]("书架隔层阴影", x0 + 0.02, y1, z, x1 - 0.02, y1 + 0.001, z + 0.29, M["black"], K["col"])
-    x = x0 + 0.05
-    for i, m in enumerate(("book_a", "book_b", "book_d", "book_c", "book_a", "book_d", "book_b")):
-        w = 0.035 + 0.01 * (i % 3)
-        K["box"]("书", x, y1 - 0.25, 0.36, x + w, y1 - 0.02, 0.36 + 0.2 + 0.03 * (i % 2), M[m], K["col"])
-        x += w + 0.004
-    bunny((x1 - 0.18, (y0 + y1) / 2 + 0.02, h), 0.55, M["fur_white"], M, facing=math.pi / 2)
-    cylinder("花瓶", (x0 + 0.15, (y0 + y1) / 2, h), 0.045, 0.15, M["pot"], seg=20)
-    for k in range(5):
-        a = k * 1.3
-        sphere("玫瑰", (x0 + 0.15 + 0.04 * math.cos(a), (y0 + y1) / 2 + 0.04 * math.sin(a), h + 0.2 + 0.02 * (k % 2)),
-               0.03, M["rose"], seg=12)
+    front = it.get("front", "north")
+    t = 0.02
+    col = K["col"]
+    if front == "east":                                   # 背板在西（x0），开口朝东
+        K["box"]("书架背板", x0, y0, 0, x0 + t, y1, h, M["white"], col)
+        for yy in (y0, y1 - t):
+            K["box"]("书架侧板", x0, yy, 0, x1, yy + t, h, M["white"], col, bevel=0.003)
+        levels = [0.06, h * 0.27, h * 0.52, h * 0.77, h - t]
+        for z in levels:
+            K["box"]("书架隔板", x0, y0, z - t, x1, y1, z, M["white"], col, bevel=0.003)
+        K["box"]("书架底座", x0, y0, 0, x1, y1, 0.06, M["white"], col)
+        # 第一层：书；第二层：小熊；第三层：书 + 兔子；顶上：花和一只兔子
+        def books(z, y_start, n):
+            y = y_start
+            for i in range(n):
+                m = ("book_a", "book_b", "book_d", "book_c")[i % 4]
+                w = 0.03 + 0.01 * (i % 3)
+                K["box"]("书", x0 + 0.04, y, z, x1 - 0.05, y + w, z + 0.2 + 0.03 * (i % 2), M[m], col)
+                y += w + 0.003
+        books(levels[0], y0 + 0.04, 12)
+        teddy(((x0 + x1) / 2 + 0.02, (y0 + y1) / 2, levels[1]), 0.85, M["fur_brown"], M, facing=math.pi / 2)
+        books(levels[2], y0 + 0.04, 6)
+        bunny(((x0 + x1) / 2 + 0.02, y1 - 0.2, levels[2]), 0.7, M["fur_white"], M, facing=math.pi / 2)
+        bunny(((x0 + x1) / 2, y0 + 0.25, levels[3]), 0.65, M["fur_pink"], M, facing=math.pi / 2)
+        cylinder("花瓶", ((x0 + x1) / 2, y1 - 0.2, levels[3]), 0.045, 0.15, M["pot"], seg=20)
+        for k in range(5):
+            a = k * 1.3
+            sphere("玫瑰", ((x0 + x1) / 2 + 0.04 * math.cos(a), y1 - 0.2 + 0.04 * math.sin(a),
+                           levels[3] + 0.2 + 0.02 * (k % 2)), 0.03, M["rose"], seg=12)
+        cylinder("顶上小花盆", ((x0 + x1) / 2, (y0 + y1) / 2, h), 0.07, 0.1, M["pot"], seg=20)
+        for k in range(7):
+            a = k * 0.9
+            sphere("垂下的叶子", ((x0 + x1) / 2 + 0.09 * math.cos(a), (y0 + y1) / 2 + 0.09 * math.sin(a),
+                              h + 0.08 - 0.06 * (k % 3)), 0.045, M["leaf"], seg=10)
+    else:
+        soft_box("矮书架", x0, y0, 0, x1, y1, h, M["white"], round_=0.01, subd=0)
+        bunny((x1 - 0.18, (y0 + y1) / 2 + 0.02, h), 0.55, M["fur_white"], M, facing=math.pi / 2)
+
+
+def side_table(it, M):
+    """小圆边几：金色细腿，上面蜡烛、玫瑰、两本书。"""
+    cx, cy, r = it["circle"]
+    h = it.get("h", 0.55)
+    cylinder("边几面", (cx, cy, h - 0.025), r, 0.025, M["white"], seg=48)
+    cylinder("边几底盘", (cx, cy, 0), r * 0.6, 0.015, M["gold"], seg=32)
+    cylinder("边几杆", (cx, cy, 0.015), 0.018, h - 0.04, M["gold"], seg=16)
+    for i, (dx, dy, hh) in enumerate(((-0.07, -0.05, 0.1), (-0.02, -0.09, 0.07))):
+        cylinder("蜡烛", (cx + dx, cy + dy, h), 0.03, hh, M["sheet"], seg=16)
+        sphere("烛光", (cx + dx, cy + dy, h + hh + 0.018), 0.01, M["fairy"], scale=(1, 1, 1.8), seg=10)
+    cylinder("花瓶", (cx + 0.07, cy + 0.04, h), 0.035, 0.12, M["pot"], seg=16)
+    for k in range(3):
+        sphere("玫瑰", (cx + 0.07 + 0.025 * math.cos(k * 2.1), cy + 0.04 + 0.025 * math.sin(k * 2.1), h + 0.16), 0.026,
+               M["rose"], seg=12)
+    K["box"]("书", cx - 0.1, cy + 0.02, h, cx + 0.04, cy + 0.14, h + 0.025, M["book_a"], K["col"])
+    K["box"]("书", cx - 0.09, cy + 0.03, h + 0.025, cx + 0.03, cy + 0.13, h + 0.045, M["book_d"], K["col"])
 
 
 def rug(it, M):
@@ -461,7 +547,8 @@ def curtains(rect, M):
 
 
 BUILDERS = {"bed": bed, "nightstand_l": nightstand, "nightstand_r": nightstand, "desk": desk,
-            "desk_chair": fluffy_chair, "vanity": vanity, "loveseat": loveseat, "shelf": shelf, "rug_bed": rug}
+            "desk_chair": fluffy_chair, "vanity": vanity, "loveseat": loveseat, "shelf": shelf, "rug_bed": rug,
+            "side_table": side_table}
 
 
 def build_bedroom(plan, col, kit):
