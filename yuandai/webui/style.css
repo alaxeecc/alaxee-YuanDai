@@ -380,3 +380,13 @@ button.danger { color: var(--danger); }
 /* 摄像头与 Windows Hello */
 .cam-snap { display: block; width: 320px; max-width: 100%; border-radius: 8px; border: 1px solid var(--line); margin-top: 8px; }
 hr.soft { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+
+/* 设置页分栏：一次只看一类，不用长长地往下翻 */
+.set-tabs { position: sticky; top: 0; z-index: 5; display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none;
+  margin: 6px -4px 16px; padding: 6px 4px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.set-tabs::-webkit-scrollbar { display: none; }
+.set-tab { flex-shrink: 0; padding: 7px 13px; border-radius: 999px; color: var(--muted); white-space: nowrap; }
+.set-tab:hover { background: var(--accent-soft); color: var(--ink); }
+.set-tab.active { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.set-pane { display: none; }
+.set-pane.active { display: block; }

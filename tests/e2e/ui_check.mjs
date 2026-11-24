@@ -59,8 +59,9 @@ async function invariants(name) {
   await shot(name);
 }
 
-async function nav(view) {
+async function nav(view, tab) {
   await page.click(`.nav[data-view="${view}"]`);
+  if (tab) await page.click(`.set-tab[data-tab="${tab}"]`);   // 设置页分栏
   await sleep(300);
 }
 
@@ -113,7 +114,7 @@ async function run(viewport, label, full) {
     await step("设置：保存后欢迎提示消失、左下角显示模型", async () => {
       await page.click("#save-btn");
       await waitFor(async () => (await text("#model-name")).includes("gpt-4o-mini"), 8000, "左下角没有显示新模型");
-      await nav("settings");
+      await nav("settings", "model");
       expect(!(await visible("#welcome")), "保存后仍显示欢迎提示");
     });
 
@@ -226,7 +227,7 @@ async function run(viewport, label, full) {
     });
 
     await step("设置页有去“Skills / MCP”的入口", async () => {
-      await nav("settings");
+      await nav("settings", "model");
       expect((await text('.nav[data-view="ext"]')).includes("Skills / MCP"), "导航里没有“Skills / MCP”");
       await page.click("#goto-ext");
       await sleep(300);
@@ -415,7 +416,7 @@ async function run(viewport, label, full) {
     });
 
     await step("设置：再添加一个自定义接口，原来的保留", async () => {
-      await nav("settings");
+      await nav("settings", "model");
       const before = await page.$$eval("#providers-custom .provider:not(.add)", (xs) => xs.map((e) => e.textContent));
       expect(before.length === 1, "应该已有 1 个自定义接口：" + before.join(" | "));
       await page.click("#providers-custom .provider.add");
@@ -426,7 +427,7 @@ async function run(viewport, label, full) {
       await page.$eval("#f-model", (e) => { e.value = "deepseek-chat"; });
       await page.click("#save-btn");
       await waitFor(async () => (await text("#switch-label")).includes("备用接口"), 8000, "保存后标签没显示新接口名：" + (await text("#switch-label")));
-      await nav("settings");
+      await nav("settings", "model");
       const after = await page.$$eval("#providers-custom .provider:not(.add)", (xs) => xs.map((e) => e.textContent));
       expect(after.length === 2 && after.some((t) => t.includes("备用接口")) && after.some((t) => t.includes(before[0].slice(0, 6))),
         "两个自定义接口应该都在：" + after.join(" | "));
@@ -437,7 +438,7 @@ async function run(viewport, label, full) {
       expect(await visible("#delete-provider"), "已添加的接口应该能删除");
       await page.click("#save-btn");
       await waitFor(async () => !(await text("#switch-label")).includes("备用接口"), 8000, "没有切回原来的接口");
-      await nav("settings");
+      await nav("settings", "model");
       await page.evaluate(() => [...document.querySelectorAll("#providers-custom .provider:not(.add)")].find((b) => b.textContent.includes("备用接口")).click());
       await page.click("#delete-provider");
       await waitFor(async () => (await page.$$("#providers-custom .provider:not(.add)")).length === 1, 8000, "删除后还剩不止 1 个");
@@ -453,8 +454,31 @@ async function run(viewport, label, full) {
       await nav("chat");
     });
 
-    await step("设置：语音对话（识别、合成用测试接口）并试听", async () => {
+    await step("设置：分栏——一次只显示一类、刷新后回到同一栏、权限单独保存", async () => {
+      await nav("settings", "voice");
+      expect(await visible("#voice-card"), "点“语音”后没显示语音设置");
+      expect(!(await visible("#avatar-card")) && !(await visible("#providers-cloud")) && !(await visible("#p-shell")), "别的栏不该同时显示");
+      await page.reload({ waitUntil: "networkidle0" });
       await nav("settings");
+      expect(await visible("#voice-card"), "刷新后没回到上次看的那一栏");
+      await page.click('.set-tab[data-tab="perm"]');
+      expect(await visible("#p-shell") && await visible("#perm-save") && !(await visible("#voice-card")), "权限栏不对");
+      const before = await page.$eval("#p-verify", (e) => e.checked);
+      await page.click("#p-verify");
+      await page.click("#perm-save");
+      await sleep(800);
+      expect(await visible("#view-settings"), "保存权限后不该跳走");
+      await page.reload({ waitUntil: "networkidle0" });
+      await nav("settings", "perm");
+      expect((await page.$eval("#p-verify", (e) => e.checked)) === !before, "权限没保存上");
+      await page.click("#p-verify");
+      await page.click("#perm-save");
+      await sleep(800);
+      await nav("chat");
+    });
+
+    await step("设置：语音对话（识别、合成用测试接口）并试听", async () => {
+      await nav("settings", "voice");
       await waitFor(async () => (await page.$$("#v-stt option")).length > 0, 8000, "语音设置没有加载");
       await page.$eval("#voice-card", (e) => e.scrollIntoView());
       expect(!(await visible("#voice-install")), "语音组件显示为没装好：" + (await text("#voice-install-text")));
@@ -602,7 +626,7 @@ async function run(viewport, label, full) {
     });
 
     await step("设置：按任务选模型 → 多步骤任务自动换成复杂任务的模型", async () => {
-      await nav("settings");
+      await nav("settings", "routing");
       await waitFor(async () => (await page.$$("#r-strong-provider option")).length > 2, 8000, "复杂任务的服务列表没出来");
       expect((await text("#r-main-model")).includes("deepseek-chat"), "没显示日常模型：" + (await text("#r-main-model")));
       expect(!(await visible("#r-strong-detail")), "没选服务时不该显示模型框");
@@ -618,7 +642,7 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await text("#r-result")).includes("能用"), 10000, "测试没成功：" + (await text("#r-result")));
       expect((await text("#r-strong-status")).includes("正在用") && (await text("#r-strong-status")).includes("gpt-4o"), "状态不对：" + (await text("#r-strong-status")));
       await page.reload({ waitUntil: "networkidle0" });
-      await nav("settings");
+      await nav("settings", "routing");
       await waitFor(async () => (await page.$eval("#r-strong-model", (e) => e.value)) === "gpt-4o", 8000, "刷新后设置没保留");
       await nav("chat");
       await page.type("#input", "分步任务：看看 hello.txt");
@@ -630,7 +654,7 @@ async function run(viewport, label, full) {
       await page.click("#send");
       await waitFor(async () => (await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText)).includes("收到：你好远黛"), 10000, "简单聊天没回答");
       expect(!(await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText)).includes("换成"), "简单聊天不该换模型");
-      await nav("settings");
+      await nav("settings", "routing");
       await page.select("#r-strong-provider", "");
       await page.click("#r-save");
       await waitFor(async () => (await text("#r-result")).includes("已保存"), 8000, "取消后没保存");
@@ -638,7 +662,7 @@ async function run(viewport, label, full) {
     });
 
     await step("设置：UE5 形象 → 打开后开始发、改设置、让她笑着说一句、关掉", async () => {
-      await nav("settings");
+      await nav("settings", "avatar");
       await waitFor(async () => (await text("#av-status")).includes("没有打开"), 8000, "UE5 形象状态没出来：" + (await text("#av-status")));
       expect(!(await page.$eval("#av-host", (e) => e.closest("details").open)), "连接设置应该默认收起");
       await page.click("#av-test");
@@ -652,14 +676,14 @@ async function run(viewport, label, full) {
       await page.click("#av-save");
       await waitFor(async () => (await text("#av-result")).includes("已保存"), 8000, "没保存：" + (await text("#av-result")));
       await page.reload({ waitUntil: "networkidle0" });
-      await nav("settings");
+      await nav("settings", "avatar");
       await waitFor(async () => (await page.$eval("#av-head", (e) => e.value)) === "0.5", 8000, "刷新后设置没保留");
       await page.click("#av-enabled");
       await waitFor(async () => (await text("#av-status")).includes("没有打开"), 8000, "关掉后状态不对：" + (await text("#av-status")));
     });
 
     await step("设置：摄像头与 Windows Hello → 打开摄像头（这里没有摄像头，显示原因）、Hello 不能用时开关不变", async () => {
-      await nav("settings");
+      await nav("settings", "eyes");
       await waitFor(async () => (await text("#cam-status")).includes("没有打开"), 8000, "摄像头状态没出来：" + (await text("#cam-status")));
       expect(!(await visible("#cam-install")), "组件已经装好，不该显示安装按钮");
       expect(!(await page.$eval("#cam-source", (e) => e.closest("details").open)), "摄像头设置应该默认收起");
@@ -680,7 +704,7 @@ async function run(viewport, label, full) {
     });
 
     await step("设置：云端记忆 → 拒收 Secret key、注册、点确认链接自动登录、原有记忆搬上云端", async () => {
-      await nav("settings");
+      await nav("settings", "cloud");
       await waitFor(async () => (await text("#pi-status")).length > 0, 8000, "云端记忆状态没出来");
       expect((await text("#pi-status")).includes("还没有开启"), "初始状态不对：" + (await text("#pi-status")));
       expect(await visible("#pi-key") && !(await visible("#pi-login")) && !(await visible("#pi-online")), "没填 Key 时只该显示第一步");
@@ -714,7 +738,7 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await text("#msg")).includes("已经登录好了"), 10000, "确认页没有自动登录：" + (await text("#msg")));
       expect(!(await page.evaluate(() => location.hash)), "登录凭证还留在地址栏里");
       await page.goto(BASE, { waitUntil: "networkidle0" });
-      await nav("settings");
+      await nav("settings", "cloud");
       await waitFor(async () => (await text("#pi-status")).includes("已登录"), 8000, "设置页没显示已登录：" + (await text("#pi-status")));
       expect(await visible("#pi-online") && !(await visible("#pi-login")) && !(await visible("#pi-setup")), "登录后该只显示同步/退出");
       await page.click("#pi-sync");
@@ -725,7 +749,7 @@ async function run(viewport, label, full) {
       await page.type("#memory-content", "自检：云端记忆");
       await page.click("#memory-form button[type=submit]");
       await waitFor(async () => (await page.$$eval(".memory .m-content", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("自检：云端记忆")), 8000, "新记忆没显示");
-      await nav("settings");
+      await nav("settings", "cloud");
       await page.click("#pi-sync");
       await waitFor(async () => (await text("#pi-status")).includes("全部已同步"), 10000, "新记忆没同步：" + (await text("#pi-status")));
       const cloud = await (await fetch(shimUrl + "/rest/v1/rpc/pi_memory_list", { method: "POST",
