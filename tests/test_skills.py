@@ -554,7 +554,8 @@ def test_bundled_skills_are_valid():
     root = Path(__file__).resolve().parent.parent / "skills"
     lib = SkillLibrary(root, root / "_none", root / "_none" / "state.json", external_dirs=[])
     assert lib.errors == [] and all(not s.warnings for s in lib.skills.values())
-    assert {"skill-writing", "meeting-minutes", "korean-translation"} <= set(lib.skills)
+    assert {"skill-writing", "meeting-minutes", "korean-translation", "ue-room-lighting"} <= set(lib.skills)
+    assert lib.get("ue-room-lighting").needs_shell()      # 带了读 .blend 的脚本
     for name in ("meeting-minutes", "korean-translation"):
         s = lib.get(name)
         assert s.criteria() and s.version == "2"

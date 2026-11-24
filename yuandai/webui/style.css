@@ -208,6 +208,10 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .switch-line small { color: var(--muted); font-size: 12.5px; }
 .switch-line.small { font-size: 13.5px; color: var(--muted); align-items: center; margin-bottom: 8px; }
 .switch-line.small input { margin-top: 0; width: 16px; height: 16px; }
+.field-line { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 0; }
+.field-line > span { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.field-line small { color: var(--muted); font-size: 12.5px; }
+.field-line input[type=number] { width: 96px; flex: none; text-align: center; }
 .save-bar { display: flex; justify-content: flex-end; }
 
 /* ---------- 记忆 ---------- */
@@ -390,3 +394,7 @@ hr.soft { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 .set-tab.active { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .set-pane { display: none; }
 .set-pane.active { display: block; }
+
+/* 工具返回的图片（UE 视口截图等） */
+.tool-shot { display: block; margin: 8px 0 4px; }
+.tool-shot img { max-width: 100%; max-height: 420px; border-radius: 10px; border: 1px solid var(--line); display: block; }

@@ -610,6 +610,7 @@ class SettingsIn(BaseModel):
     working_dir: str = ""
     permissions: Permissions = Permissions()
     verify: bool | None = None  # 完成检查是否请检查员；None 表示不改（兼容旧网页）
+    max_steps: int | None = Field(None, ge=cfg.MIN_STEPS, le=cfg.MAX_STEPS)   # 一次任务最多几步；None = 不改
 
 
 class RouteIn(BaseModel):
@@ -926,6 +927,12 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     app.state.yd = st
     st.in_call = lambda: bool(getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map)
 
+    @app.exception_handler(Exception)
+    async def unexpected_error(request: Request, exc: Exception):
+        """没想到的出错：把原因告诉网页（不然只显示“请求失败（500）”，你和我都不知道哪里坏了）。
+        完整的出错经过照样打在远黛的窗口里。"""
+        return JSONResponse({"detail": f"远黛这边出错了：{type(exc).__name__}: {exc}"}, status_code=500)
+
     @app.middleware("http")
     async def local_only(request: Request, call_next):
         if not allow_any_host:
@@ -1013,6 +1020,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 "key_saved": bool(s.api_key),
                 "key_masked": _mask(s.api_key),
                 "verify": s.verify != "off",
+                "max_steps": s.max_steps,
                 "permissions": {
                     "allow_shell": s.allow_shell,
                     "allow_read_outside_root": s.allow_read_outside_root,
@@ -1079,6 +1087,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         local["permissions"] = body.permissions.model_dump()
         if body.verify is not None:
             local["verify"] = "auto" if body.verify else "off"
+        if body.max_steps is not None:
+            local["budget"] = {**(local.get("budget") if isinstance(local.get("budget"), dict) else {}),
+                               "max_steps": body.max_steps}
         _remember_recent(local, provider, base_url, model)
         cfg.write_local_settings(local, st.local_path)
         with st.lock:
@@ -1707,6 +1718,16 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(404, "现在没有画面（摄像头没开或者还没看到第一帧）")
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
+    @app.get("/api/media/{name}")
+    def media(name: str):
+        """工具（例如 UE 的视口截图）返回的图片：存在 data/media，聊天的工具记录里显示。只给看这个文件夹里按规则命名的文件。"""
+        from .mcp_client import MEDIA_NAME
+        path = st.settings.data_dir / "media" / name
+        if not MEDIA_NAME.match(name) or not path.is_file():
+            raise HTTPException(404, "没有这张图片（可能已经被清理掉了，只保留最近 200 张）")
+        kind = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}[name.rsplit(".", 1)[1]]
+        return FileResponse(path, media_type=kind, headers={"Cache-Control": "private, max-age=86400"})
+
     @app.post("/api/camera/install")
     def camera_install():
         """“安装摄像头组件”（OpenCV；Windows 上还有读红外摄像头的 winrt），进度逐行推给网页。"""
@@ -1750,11 +1771,24 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return {"settings": AppState.hello_settings(cfg.read_local_settings(st.local_path)),
                 "available": ok, "reason": why}
 
+    def _hello_verify(message: str) -> tuple[bool, str]:
+        """弹 Windows Hello。远黛正独占着红外摄像头（为了打开补光灯）时先放开，确认完再接着看。"""
+        w = st.camera
+        holding = w is not None and getattr(getattr(w, "cur", None), "mode", "") == "独占"
+        if holding:
+            w.stop()
+            st.camera = None
+        try:
+            return st.hello.verify(message)
+        finally:
+            if holding:
+                st._reload_camera(cfg.read_local_settings(st.local_path))
+
     def _confirm(action: str, force: bool = False) -> None:
         """打开了“重要操作要 Windows Hello 确认”时：弹 Windows Hello，不是你就拒绝。"""
         if not force and not AppState.hello_settings(cfg.read_local_settings(st.local_path))["enabled"]:
             return
-        ok, why = st.hello.verify(f"远黛：{action}")
+        ok, why = _hello_verify(f"远黛：{action}")
         if not ok:
             raise HTTPException(403, f"没有通过 Windows Hello 确认（{why}），所以没有{action}。")
 
@@ -1764,7 +1798,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.post("/api/hello/test")
     def hello_test():
-        ok, why = st.hello.verify("远黛：试一下 Windows Hello")
+        ok, why = _hello_verify("远黛：试一下 Windows Hello")
         return _hello_info(refresh=True) | {"ok": ok, "message": why}
 
     @app.post("/api/hello/settings")

@@ -12,6 +12,7 @@ from .meaning import resolve as meaning_resolve
 from .providers import clean_customs
 from .routing import resolve as routing_resolve
 
+MIN_STEPS, MAX_STEPS = 5, 300   # 一次任务最多几步（模型调用次数）：设置 → 权限 里能改
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.yaml"
 DEFAULT_ENV_PATH = PROJECT_ROOT / ".env"
@@ -29,7 +30,7 @@ class Settings:
     timeout: int = 120
     temperature: float = 0.7
     working_dir: Path = field(default_factory=Path.cwd)
-    max_steps: int = 25
+    max_steps: int = 60
     tool_output_limit: int = 20000
     tool_timeout: int = 120
     task_time_limit: int = 1800           # 一个任务（每次“继续”重新算）最多做多久（秒）；到时停下并说明做到了哪一步；0 = 不限
@@ -171,7 +172,7 @@ def load_settings(
         timeout=int(m.get("timeout", 120)),
         temperature=float(m.get("temperature", 0.7)),
         working_dir=wd,
-        max_steps=int(b.get("max_steps", 25)),
+        max_steps=max(MIN_STEPS, min(MAX_STEPS, int(b.get("max_steps", 60)))),
         tool_output_limit=int(b.get("tool_output_limit", 20000)),
         tool_timeout=int(b.get("tool_timeout", 120)),
         task_time_limit=max(0, int(b.get("task_time_limit", 1800))),

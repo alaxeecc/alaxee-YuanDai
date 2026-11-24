@@ -661,3 +661,193 @@ def test_she_reacts_when_she_first_sees_you_already_there(env):
         assert "你刚看到用户在电脑前（他不是离开后回来" in prompt and "别弄得像久别重逢" in prompt
         assert "离开一小会儿" not in prompt
         assert "没有特别想" in st.share_once()["reason"]          # 一次只反应一次
+
+
+def test_components_check_on_windows_without_winrt_does_not_crash(env, monkeypatch):
+    """用户报告：Windows 上摄像头设置一直“请求失败（500）”。原因：没装 winrt 时，
+    find_spec("winrt.windows.media.capture.frames") 不是返回 None，而是直接报 ModuleNotFoundError。"""
+    import importlib.util
+    real = importlib.util.find_spec
+
+    def fake_find_spec(name, *a, **k):
+        if name.startswith("winrt"):
+            raise ModuleNotFoundError("No module named 'winrt'")
+        return real(name, *a, **k)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
+    info = cam.installed()
+    assert any(m.startswith("winrt") for m in info["missing"])
+    with TestClient(env["app"], base_url="http://127.0.0.1:8765") as c:
+        r = c.get("/api/camera")
+        assert r.status_code == 200 and any(m.startswith("winrt") for m in r.json()["components"]["missing"])
+
+
+def test_unexpected_errors_tell_the_page_why(env, monkeypatch):
+    """没想到的出错不再只是“请求失败（500）”：网页能看到原因。"""
+    def boom():
+        raise RuntimeError("摄像头驱动不见了")
+    monkeypatch.setattr(cam, "installed", boom)
+    with TestClient(env["app"], base_url="http://127.0.0.1:8765", raise_server_exceptions=False) as c:
+        r = c.get("/api/camera")
+        assert r.status_code == 500
+        assert "RuntimeError" in r.json()["detail"] and "摄像头驱动不见了" in r.json()["detail"]
+
+
+def test_ir_frames_16bit_and_dim_are_stretched_and_black_is_flagged():
+    """用户报告：Windows Hello 红外摄像头画面全黑。16 位画面（有效数据只在低 10 位）、很暗的 8 位画面都要拉亮；
+    真的全黑时标出来（状态里能看到），而不是把噪点拉成“画面”。"""
+    np = pytest.importorskip("numpy")
+    ten_bit = (np.tile(np.linspace(0, 1023, 320), (240, 1))).astype(np.uint16)
+    img, info = cam.ir_to_gray8(ten_bit, np)
+    assert img.dtype == np.uint8 and img.max() >= 250 and not info["black"] and info["full"] == 65535.0
+    assert (ten_bit >> 8).max() <= 3                       # 以前的做法（取高 8 位）几乎全黑
+
+    dim = (np.tile(np.linspace(0, 40, 320), (240, 1))).astype(np.uint8)
+    img, info = cam.ir_to_gray8(dim, np)
+    assert img.max() >= 200 and not info["black"]
+
+    rng = np.random.default_rng(0)
+    for black in (rng.integers(0, 3, (240, 320)).astype(np.uint8), rng.integers(0, 10, (240, 320)).astype(np.uint16)):
+        img, info = cam.ir_to_gray8(black, np)
+        assert info["black"] and img.max() <= 48                     # 最多放大 16 倍：噪点不会变成亮画面
+
+
+def test_hello_verify_releases_ir_camera_held_exclusively(env):
+    """为了开补光灯独占着红外摄像头时，弹 Windows Hello 前先放开（不然 Hello 用不了摄像头），确认完再接着看。"""
+    from types import SimpleNamespace
+    st = env["state"]
+    with TestClient(env["app"], base_url="http://127.0.0.1:8765") as c:
+        c.post("/api/camera/settings", json={"enabled": True, "source": "ir"})
+        first = st.camera
+        first.cur = SimpleNamespace(mode="独占")
+        st.hello.answers = [(True, "是你")]
+        assert c.post("/api/hello/test").json()["ok"] is True
+        assert first.stopped and st.camera is not first and st.camera.started
+
+        second = st.camera
+        second.cur = SimpleNamespace(mode="共享")             # 只读共享：不用放开
+        st.hello.answers = [(True, "是你")]
+        c.post("/api/hello/test")
+        assert st.camera is second and not second.stopped
+
+
+def _fake_winrt(monkeypatch, np, torch_supported=True):
+    """假的 winrt：只读共享时补光灯不亮（16 位全黑），独占并打开补光灯后有画面（10 位数据）。"""
+    import enum
+    import types
+
+    class Fmt(enum.Enum):
+        GRAY8 = 62
+        GRAY16 = 57
+
+    class Share(enum.Enum):
+        SHARED_READ_ONLY = 0
+        EXCLUSIVE_CONTROL = 1
+
+    class Torch(enum.Enum):
+        OFF = 0
+        ON = 1
+        ALTERNATING_FRAME_ILLUMINATION = 2
+
+    log = {"opened": [], "torch": None}
+
+    async def done(v=None):
+        return v
+
+    class Bmp:
+        def __init__(self, arr):
+            self.arr, self.bitmap_pixel_format = arr, Fmt.GRAY16
+            self.pixel_height, self.pixel_width = arr.shape
+
+        def copy_to_buffer(self, buf):
+            buf[:] = self.arr.tobytes()
+
+    class TorchCtl:
+        is_supported = torch_supported
+        supported_modes = [Torch.OFF, Torch.ON, Torch.ALTERNATING_FRAME_ILLUMINATION]
+        max_power = 100
+        power = 0
+
+        @property
+        def current_mode(self):
+            return log["torch"]
+
+        @current_mode.setter
+        def current_mode(self, m):
+            log["torch"] = m
+
+    class Reader:
+        def __init__(self, lit):
+            self.lit = lit
+
+        def start_async(self):
+            return done()
+
+        def stop_async(self):
+            return done()
+
+        def try_acquire_latest_frame(self):
+            arr = (np.tile(np.linspace(0, 1023, 64), (48, 1)).astype(np.uint16) if self.lit
+                   else np.zeros((48, 64), np.uint16))
+            vmf = types.SimpleNamespace(software_bitmap=Bmp(arr))
+            return types.SimpleNamespace(video_media_frame=vmf)
+
+    class MC:
+        def initialize_async(self, st):
+            self.mode = st.sharing_mode
+            log["opened"].append(st.sharing_mode)
+            ctl = types.SimpleNamespace(video_device_controller=types.SimpleNamespace(infrared_torch_control=TorchCtl()))
+            self.frame_sources = {"ir1": types.SimpleNamespace(controller=ctl)}
+            return done()
+
+        def create_frame_reader_async(self, src):
+            lit = self.mode == Share.EXCLUSIVE_CONTROL and log["torch"] not in (None, Torch.OFF)
+            return done(Reader(lit))
+
+        def close(self):
+            pass
+
+    info = types.SimpleNamespace(source_kind="IR", id="ir1")
+    group = types.SimpleNamespace(source_infos=[info], display_name="Yeelight 挂灯 IR")
+    mods = {
+        "winrt": types.ModuleType("winrt"),
+        "winrt.windows.graphics.imaging": types.SimpleNamespace(BitmapPixelFormat=Fmt, SoftwareBitmap=None),
+        "winrt.windows.media.capture": types.SimpleNamespace(
+            MediaCapture=MC, MediaCaptureInitializationSettings=types.SimpleNamespace,
+            MediaCaptureMemoryPreference=types.SimpleNamespace(CPU=1), MediaCaptureSharingMode=Share,
+            StreamingCaptureMode=types.SimpleNamespace(VIDEO=1)),
+        "winrt.windows.media.capture.frames": types.SimpleNamespace(
+            MediaFrameSourceGroup=types.SimpleNamespace(find_all_async=lambda: done([group])),
+            MediaFrameSourceKind=types.SimpleNamespace(INFRARED="IR")),
+        "winrt.windows.media.devices": types.SimpleNamespace(InfraredTorchMode=Torch),
+    }
+    for k, v in mods.items():
+        monkeypatch.setitem(sys.modules, k, v)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(cam.time, "sleep", lambda s: None)
+    return log, Share, Torch
+
+
+def test_ir_source_all_black_turns_on_illuminator(monkeypatch):
+    np = pytest.importorskip("numpy")
+    log, Share, Torch = _fake_winrt(monkeypatch, np)
+    src = cam.WinIRSource()
+    assert src.mode == "共享" and log["opened"] == [Share.SHARED_READ_ONLY]
+    imgs = [src.read() for _ in range(cam.WinIRSource.BLACK_FRAMES + 1)]
+    assert src.mode == "独占" and log["opened"] == [Share.SHARED_READ_ONLY, Share.EXCLUSIVE_CONTROL]
+    assert log["torch"] == Torch.ALTERNATING_FRAME_ILLUMINATION and imgs[-1].max() >= 250
+    assert "16 位" in src.detail and "Yeelight" in src.detail and "已打开" in src.detail
+    src.close()
+
+
+def test_ir_source_without_illuminator_control_says_so(monkeypatch):
+    np = pytest.importorskip("numpy")
+    log, Share, Torch = _fake_winrt(monkeypatch, np, torch_supported=False)
+    src = cam.WinIRSource()
+    for _ in range(cam.WinIRSource.BLACK_FRAMES + 3):
+        img = src.read()
+    assert img.max() < 50 and src.mode == "共享"                 # 补光灯开不了：别一直独占着
+    assert log["opened"] == [Share.SHARED_READ_ONLY, Share.EXCLUSIVE_CONTROL, Share.SHARED_READ_ONLY]
+    assert "基本全黑" in src.detail and "不让程序控制补光灯" in src.detail
+    src.close()

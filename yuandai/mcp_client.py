@@ -25,6 +25,7 @@ import json
 import os
 import re
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
@@ -106,26 +107,106 @@ def _expand(value: Any, env: Mapping[str, str]) -> Any:
     return value
 
 
-def tool_text(result: Any) -> str:
-    """把 MCP 工具结果转成给模型看的文字。"""
+MEDIA_KEEP = 200                 # data/media 里最多留几张工具返回的图片（旧的删掉）
+MEDIA_MAX_BYTES = 25 * 1024 * 1024
+MEDIA_NAME = re.compile(r"^mcp-[0-9]{8}-[0-9]{6}-[0-9a-f]{6}\.(png|jpg|webp|gif)$")
+_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp", "image/gif": "gif"}
+_MAGIC = {"png": b"\x89PNG", "jpg": b"\xff\xd8\xff", "gif": b"GIF8", "webp": b"RIFF"}
+# 文字里夹着的图片：data URI，或者一长串以 PNG / JPEG / WebP / GIF 文件头开头的 base64（UE 的视口截图就是这样返回的）
+_B64_IMAGE = re.compile(r"(?:data:image/[a-z+]+;base64,)?((?:iVBORw0KGgo|/9j/|UklGR|R0lGOD)[A-Za-z0-9+/=\\\s]{400,})")
+
+
+def _sniff(data: bytes) -> str:
+    for ext, magic in _MAGIC.items():
+        if data.startswith(magic) and (ext != "webp" or data[8:12] == b"WEBP"):
+            return ext
+    return ""
+
+
+def save_media(data: bytes, media_dir: Path, mime: str = "") -> str | None:
+    """把工具返回的图片存到 data/media，返回文件名（不是图片、太大时返回 None）。"""
+    import secrets
+    ext = _sniff(data) or _EXT.get(mime.lower(), "")
+    if not ext or not data or len(data) > MEDIA_MAX_BYTES or not _sniff(data):
+        return None
+    media_dir.mkdir(parents=True, exist_ok=True)
+    name = f"mcp-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}.{ext}"
+    (media_dir / name).write_bytes(data)
+    old = sorted((f for f in media_dir.iterdir() if MEDIA_NAME.match(f.name)), key=lambda f: f.name)
+    for f in old[:-MEDIA_KEEP]:
+        try:
+            f.unlink()
+        except OSError:
+            pass
+    return name
+
+
+def _image_note(name: str | None, media_dir: Path | None, what: str) -> str:
+    if not name or media_dir is None:
+        return f"[{what}（没有保存）]"
+    return (f"[图片 {name}] 已保存到 {media_dir / name}。用户在聊天的工具记录里能看到这张图；"
+            "你自己看不到图片内容，不要描述你没看到的东西，可以请用户看了告诉你。")
+
+
+def _decode(b64: str) -> bytes | None:
+    import base64
+    import binascii
+    clean = re.sub(r"[\s\\]", "", b64)
+    try:
+        return base64.b64decode(clean + "=" * (-len(clean) % 4), validate=False)
+    except (binascii.Error, ValueError):
+        return None
+
+
+def _strip_inline_images(text: str, media_dir: Path | None) -> str:
+    """文字里夹着的 base64 图片：存成文件，换成一句说明（几 MB 的 base64 给模型看没有意义，只会被截断、撑爆上下文）。"""
+    if len(text) < 500 or not _B64_IMAGE.search(text):
+        return text
+
+    def repl(m: re.Match) -> str:
+        data = _decode(m.group(1))
+        if not data or not _sniff(data):
+            return m.group(0)
+        name = save_media(data, media_dir) if media_dir is not None else None
+        return _image_note(name, media_dir, "图片")
+
+    return _B64_IMAGE.sub(repl, text)
+
+
+def tool_text(result: Any, media_dir: Path | None = None) -> str:
+    """把 MCP 工具结果转成给模型看的文字。图片（不管是图片块、资源，还是夹在文字里的 base64）存到 media_dir，
+    文字里只留一句说明和文件名，网页的工具记录里会把图显示出来。"""
     parts = []
     for c in getattr(result, "content", None) or []:
         kind = getattr(c, "type", "")
         if kind == "text":
-            parts.append(c.text)
+            parts.append(_strip_inline_images(c.text or "", media_dir))
         elif kind == "image":
-            parts.append(f"[图片 {getattr(c, 'mime_type', '')}]")
+            mime = getattr(c, "mime_type", None) or getattr(c, "mimeType", "") or ""
+            data = _decode(getattr(c, "data", "") or "")
+            name = save_media(data, media_dir, mime) if data and media_dir is not None else None
+            parts.append(_image_note(name, media_dir, f"图片 {mime}"))
         elif kind == "audio":
             parts.append(f"[音频 {getattr(c, 'mime_type', '')}]")
         elif kind == "resource":
             res = getattr(c, "resource", None)
-            parts.append(getattr(res, "text", None) or f"[资源 {getattr(res, 'uri', '')}]")
+            blob = getattr(res, "blob", None)
+            mime = str(getattr(res, "mime_type", None) or getattr(res, "mimeType", "") or "")
+            if getattr(res, "text", None):
+                parts.append(_strip_inline_images(res.text, media_dir))
+            elif blob and (mime.startswith("image/") or not mime):
+                data = _decode(blob)
+                name = save_media(data, media_dir, mime) if data and media_dir is not None else None
+                parts.append(_image_note(name, media_dir, f"图片 {getattr(res, 'uri', '')}") if name or mime
+                             else f"[资源 {getattr(res, 'uri', '')}]")
+            else:
+                parts.append(f"[资源 {getattr(res, 'uri', '')}]")
         elif kind == "resource_link":
             parts.append(f"[链接 {getattr(c, 'uri', '')}] {getattr(c, 'name', '')}")
     text = "\n".join(p for p in parts if p)
     structured = getattr(result, "structured_content", None)
     if not text and structured is not None:
-        text = json.dumps(structured, ensure_ascii=False)
+        text = _strip_inline_images(json.dumps(structured, ensure_ascii=False), media_dir)
     if getattr(result, "is_error", False):
         return "错误：" + (text or "工具执行失败")
     return text or "（工具没有返回内容）"
@@ -228,7 +309,7 @@ class McpManager:
             return f"错误：MCP 服务 {server} 没有连接"
         fut = asyncio.run_coroutine_threadsafe(state.client.call_tool(tool, arguments), self._loop)
         try:
-            return tool_text(fut.result(timeout=CALL_TIMEOUT))
+            return tool_text(fut.result(timeout=CALL_TIMEOUT), self.config_path.parent / "media")
         except concurrent.futures.TimeoutError:
             fut.cancel()
             return f"错误：MCP 工具 {server}/{tool} 超过 {CALL_TIMEOUT} 秒没有返回"

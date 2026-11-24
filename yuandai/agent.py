@@ -7,6 +7,7 @@ P1 形态：单主 Agent Loop + 工具调用 + 运行预算 + 记忆注入。
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -530,8 +531,9 @@ class Agent:
                   ok=not tool_result.startswith("错误") and not unknown, unknown=unknown,
                   result_preview=tool_result[:1000], result_chars=len(tool_result), ms=ms)
         run.checkpoint(messages)
+        images = re.findall(r"\[图片 (mcp-\d{8}-\d{6}-[0-9a-f]{6}\.(?:png|jpg|webp|gif))\]", tool_result)[:8]
         emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
-                                        "result_preview": tool_result[:500], "ms": ms}))
+                                        "result_preview": tool_result[:500], "ms": ms, "images": images}))
 
     def _library(self):
         ext = self.extensions
@@ -631,7 +633,8 @@ class Agent:
                 break
             if steps >= self.settings.max_steps:
                 status = PAUSED
-                result.error = f"达到最大步数 {self.settings.max_steps}，任务还没做完。可以点“继续”接着做。"
+                result.error = (f"达到最大步数 {self.settings.max_steps}，任务还没做完。可以点“继续”接着做；"
+                                "这类活经常做不完的话，可以在 设置 → 权限 里把“一次任务最多几步”调大。")
                 break
             if stopped():
                 status = STOPPED

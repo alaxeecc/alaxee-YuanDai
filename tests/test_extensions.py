@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -133,7 +134,7 @@ def test_mcp_manager_end_to_end(tmp_path):
     try:
         m.reload()
         st = {s["name"]: s for s in m.status()["servers"]}
-        assert st["demo"]["status"] == "connected" and len(st["demo"]["tools"]) == 2
+        assert st["demo"]["status"] == "connected" and len(st["demo"]["tools"]) == 3
         assert st["missing"]["status"] == "error" and "找不到要启动的程序" in st["missing"]["error"]
         assert st["paused"]["status"] == "disabled"
 
@@ -149,6 +150,10 @@ def test_mcp_manager_end_to_end(tmp_path):
         assert reg.call("demo__add", {"a": 2, "b": 40}) == "结果是 42"
         assert reg.call("demo__fail-always", {"reason": "x"}).startswith("错误：")
         assert (tmp_path / "logs" / "mcp-demo.log").exists()                      # 服务的报错写进日志
+        shot = reg.call("demo__viewport-shot", {})                               # 像 UE：base64 夹在 JSON 里
+        name = re.search(r"\[图片 (mcp-[^\]]+)\]", shot).group(1)
+        assert len(shot) < 1500 and '"success": true' in shot
+        assert (tmp_path / "media" / name).read_bytes().startswith(b"\x89PNG")
 
         m.reload()                                                                # 重新连接后照常可用
         assert reg.call("demo__add", {"a": 1, "b": 1}) == "结果是 2"
@@ -230,3 +235,66 @@ def test_extension_endpoints(dirs):
         assert "demo__add" in [s["function"]["name"] for s in st.agent.tools.schemas()]
     finally:
         st.extensions.close()
+
+
+# ---------------------------------------------------------------- 工具返回的图片（UE 视口截图）
+
+
+def _png(w=48, h=48) -> bytes:
+    import os
+    import struct
+    import zlib
+    raw = b"".join(b"\x00" + os.urandom(w * 3) for _ in range(h))     # 噪点：压不小，base64 够长
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def test_mcp_images_are_saved_not_dumped_as_base64(tmp_path):
+    """用户反馈：远黛让 UE 截视口图，返回几 MB 的 base64 文字，被截断，谁也看不到。
+    现在：不管是图片块、资源，还是夹在文字（JSON）里的 base64，都存成文件，文字里只留一句说明。"""
+    import base64
+    from types import SimpleNamespace as NS
+
+    from yuandai import mcp_client as mc
+    png = _png()
+    b64 = base64.b64encode(png).decode()
+    media = tmp_path / "media"
+    text_json = '{"success": true, "image_base64": "' + b64.replace("/", "\\/") + '", "width": 48}'
+    result = NS(content=[NS(type="text", text=text_json),
+                         NS(type="image", data=b64, mime_type="image/png"),
+                         NS(type="resource", resource=NS(blob=b64, mime_type="image/png", uri="ue://shot", text=None)),
+                         NS(type="text", text="data:image/png;base64," + b64)],
+                structured_content=None, is_error=False)
+    out = mc.tool_text(result, media)
+    names = re.findall(r"\[图片 (mcp-[^\]]+)\]", out)
+    assert len(names) == 4 and b64[:50] not in out and len(out) < 2000
+    assert '"success": true' in out and '"width": 48' in out          # 其余文字原样保留
+    for n in names:
+        assert mc.MEDIA_NAME.match(n) and (media / n).read_bytes() == png
+    assert "你自己看不到图片内容" in out
+
+    # 普通的长文字（不是图片）不动；不是图片的 base64 不动
+    plain = "abc " * 500
+    assert mc.tool_text(NS(content=[NS(type="text", text=plain)], structured_content=None, is_error=False), media) == plain
+
+
+def test_media_route_serves_only_saved_images(dirs):
+    from yuandai import mcp_client as mc
+    tmp = dirs["tmp"]
+    (tmp / "work").mkdir()
+    cfg = tmp / "config.yaml"
+    cfg.write_text(f"working_dir: {tmp / 'work'}\ndata_dir: {dirs['data']}\n", encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp / ".env", local_path=dirs["data"] / "settings.local.yaml",
+                  environ={}, builtin_skills=dirs["builtin"])
+    with TestClient(create_app(st, transport=httpx.MockTransport(lambda r: httpx.Response(500))),
+                    base_url="http://127.0.0.1:8765") as c:
+        name = mc.save_media(_png(), st.settings.data_dir / "media")
+        assert name and mc.MEDIA_NAME.match(name)
+        r = c.get(f"/api/media/{name}")
+        assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content.startswith(b"\x89PNG")
+        (dirs["data"] / "settings.local.yaml").write_text("secret: 1", encoding="utf-8")
+        assert c.get("/api/media/..%2Fsettings.local.yaml").status_code == 404
+        assert c.get("/api/media/mcp-20260101-000000-abcdef.png").status_code == 404

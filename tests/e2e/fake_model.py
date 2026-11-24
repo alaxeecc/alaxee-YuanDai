@@ -7,6 +7,7 @@ python tests/e2e/fake_model.py <端口>
   - “连接测试” → 回复“你好”
   - 消息里有“读文件” → 调用 read_file 读 hello.txt
   - 消息里有“加法” → 调用 MCP 工具 demo__add(2, 3)
+  - 消息里有“截个图” → 调用 MCP 工具 demo__viewport-shot（像 UE 那样把图片当 base64 文字返回）
   - 消息里有“慢任务” → 等 2 秒再调用 read_file（用来测试“停止”和“继续”）
   - 回答末尾写着是哪个模型做的（用来测“按任务选模型”：多步骤任务换成复杂任务的模型）
   - 刚收到工具结果 → 回复“工具结果：…”（任务里有“要修正”时先回复一份“初稿”）
@@ -171,6 +172,8 @@ class Handler(BaseHTTPRequestHandler):
             msg = {"role": "assistant", "content": gesture + "收到：" + text[:100]}
         elif "加法" in text:
             msg = self._call("demo__add", {"a": 2, "b": 3})
+        elif "截个图" in text:
+            msg = self._call("demo__viewport-shot", {})
         else:
             msg = {"role": "assistant", "content": "收到：" + text.split("\n")[0][:100]}
         self._send({"choices": [{"message": msg}], "usage": {"prompt_tokens": 40, "completion_tokens": 10,

@@ -196,6 +196,7 @@ function fillSettings() {
   $("#f-working-dir").value = s.working_dir;
   $("#p-shell").checked = s.permissions.allow_shell;
   $("#p-verify").checked = s.verify !== false;
+  $("#p-max-steps").value = s.max_steps || 60;
   $("#p-read-out").checked = s.permissions.allow_read_outside_root;
   $("#p-write-out").checked = s.permissions.allow_write_outside_root;
   selectProvider(s.provider, false);
@@ -400,6 +401,9 @@ async function testConnection() {
   }
 }
 
+// 鼠标停在数字框上滚动页面时，别顺手把数字改了
+$("#p-max-steps").addEventListener("wheel", (e) => { if (document.activeElement === e.target) e.target.blur(); }, { passive: true });
+
 async function saveSettings(stay = false) {
   const p = providerById(selectedProvider);
   const body = {
@@ -407,6 +411,7 @@ async function saveSettings(stay = false) {
     temperature: parseFloat($("#f-temperature").value),
     working_dir: $("#f-working-dir").value.trim(),
     verify: $("#p-verify").checked,
+    max_steps: Math.max(5, Math.min(300, parseInt($("#p-max-steps").value, 10) || 60)),
     permissions: {
       allow_shell: $("#p-shell").checked,
       allow_read_outside_root: $("#p-read-out").checked,
@@ -588,6 +593,14 @@ function handleEvent(turn, ev) {
       t.state.className = "t-state " + (failed ? "err" : unknown ? "warn" : "ok");
       t.state.textContent = (failed ? "✗ 失败" : unknown ? "? 不确定" : "✓") + ` ${ev.ms} ms`;
       t.d.append(el("pre", "", ev.result_preview || "（无输出）"));
+      // 工具返回的图片（例如 UE 视口截图）：直接显示出来，并把这条记录展开
+      const shots = ev.images || [];
+      for (const name of shots) {
+        const a = el("a", "tool-shot"); a.href = "/api/media/" + name; a.target = "_blank"; a.rel = "noopener";
+        const img = el("img"); img.src = a.href; img.alt = "工具返回的图片"; img.loading = "lazy";
+        a.append(img); t.d.append(a);
+      }
+      if (shots.length) t.d.open = true;
     }
   } else if (ev.type === "model") {
     turn.steps.append(el("div", "thought model-note", "⇄ " + ev.text));
@@ -1963,6 +1976,7 @@ function renderCamera(info) {
     text = `正在看（${CAM_SOURCE[s.source] || s.source}，每秒 ${s.fps} 帧，亮度 ${s.brightness}）：` +
       (s.present ? `你在电脑前（${minutesAgo(s.present_since)}来的）` + (s.looking ? "，正看着屏幕" : "") : (s.face ? "看到一张脸，再确认一下……" : "没看到你")) + "。";
     if (s.ir_error && c.source === "auto") text += ` 红外摄像头用不了：${s.ir_error}`;
+    if (s.source === "ir" && s.detail) text += ` 红外画面：${s.detail}。`;
     if (info.face && info.face.sees_you) text += " UE5 里的她正看着你。";
   }
   $("#cam-status").textContent = text;
