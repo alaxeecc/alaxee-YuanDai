@@ -1,22 +1,23 @@
-# 远黛的家：户型（草案 v3）
+# 远黛的家：户型（草案 v4）
 # 单位：米。x 朝东（朝黄浦江 / 陆家嘴），y 朝北。原点在西南角。
 # 这个文件是“母版”：户型图（floorplan_svg.py → floorplan.svg）和以后 Blender 里自动搭房子都读它。
 # 位置设定：外滩、南京东路口的一栋高楼，四十多层；落地窗朝东，正对面是陆家嘴滨江，东方明珠在窗外正前方偏左。
 # v2：南北对调——站在客厅面朝江，右手边（南边）是卧室。
 # v3：卧室里面也南北对调（床头回到北墙）；浴室搬到东南角靠江，泡在浴缸里侧头就是江景；
 #     原来的浴室位置改成衣帽间；整体往南加长 1.4 米（10.6 → 12.0）。
+# v4：客厅和衣帽间往里缩（太大显得空旷），12.0 → 11.0。
 # rect = [x0, y0, x1, y1]（俯视占地）；circle = [cx, cy, 半径]；h = 高度；walls / line / at = [x0, y0, x1, y1]
 # 门：at 的第一个点是门轴；swing = 门往哪边开（east / west / north / south）
 
-version: 3
+version: 4
 name: 远黛的家
 floor_height_m: 120
 ceiling_m: 2.8
-outline: [7.6, 12.0]
+outline: [7.6, 11.0]
 rooms:
 - id: living
   name: 客厅
-  rect: [3.2, 7.0, 7.6, 12.0]
+  rect: [3.2, 7.0, 7.6, 11.0]
   label_at: [4.95, 7.85]
 - id: bedroom
   name: 卧室
@@ -28,28 +29,28 @@ rooms:
   label_at: [5.1, 1.55]
 - id: kitchen
   name: 开放式厨房
-  rect: [0.0, 6.8, 3.2, 12.0]
-  label_at: [0.85, 7.15]
+  rect: [0.0, 6.0, 3.2, 11.0]
+  label_at: [0.85, 6.35]
 - id: hall
   name: 玄关 / 走廊
-  rect: [0.0, 3.6, 3.2, 6.8]
-  label_at: [0.6, 6.45]
+  rect: [0.0, 2.8, 3.2, 6.0]
+  label_at: [0.6, 5.65]
 - id: closet
   name: 衣帽间
-  rect: [0.0, 0.0, 3.2, 3.6]
-  label_at: [0.75, 2.45]
+  rect: [0.0, 0.0, 3.2, 2.8]
+  label_at: [0.75, 1.9]
 walls:
-- [0.0, 12.0, 7.6, 12.0]
+- [0.0, 11.0, 7.6, 11.0]
 - [0.0, 0.0, 7.6, 0.0]
-- [0.0, 12.0, 0.0, 0.0]
+- [0.0, 11.0, 0.0, 0.0]
 - [3.2, 0.0, 3.2, 7.0]      # 卧室、浴室 和 西边一排（衣帽间、玄关）之间
 - [3.2, 7.0, 7.6, 7.0]      # 卧室 / 客厅
 - [3.2, 2.6, 7.6, 2.6]      # 卧室 / 浴室
-- [0.0, 3.6, 3.2, 3.6]      # 衣帽间 / 玄关
+- [0.0, 2.8, 3.2, 2.8]      # 衣帽间 / 玄关
 windows:
 - id: east_glass
   name: 落地窗（整面）
-  line: [7.6, 0.0, 7.6, 12.0]
+  line: [7.6, 0.0, 7.6, 11.0]
   sill_m: 0.0
   mullion_every_m: 1.45
   openable:
@@ -57,13 +58,13 @@ windows:
     y: [5.6, 6.3]
     name: 可推开的窗扇（床边）
   - room: living
-    y: [9.6, 10.3]
+    y: [9.0, 9.7]
     name: 可推开的窗扇
   note: 浴室那一段是固定玻璃，配可以拉上的白纱帘
 doors:
 - id: entry
   name: 入户门
-  at: [0.0, 5.6, 0.0, 4.6]
+  at: [0.0, 4.9, 0.0, 3.9]
   swing: east
 - id: bedroom_door
   name: 卧室门
@@ -75,7 +76,7 @@ doors:
   swing: south
 - id: closet_door
   name: 衣帽间门
-  at: [1.4, 3.6, 2.2, 3.6]
+  at: [1.4, 2.8, 2.2, 2.8]
   swing: south
 furniture:
   bedroom:
@@ -137,54 +138,54 @@ furniture:
   living:
   - id: sofa
     name: 粉色圆润沙发
-    rect: [4.1, 8.6, 5.0, 11.2]
+    rect: [4.1, 8.2, 5.0, 10.4]
     h: 0.8
     note: 面朝落地窗，坐着看江
   - id: rug_living
     name: 长毛地毯
-    rect: [5.1, 8.7, 6.9, 11.1]
+    rect: [5.1, 8.3, 6.9, 10.3]
   - id: coffee_table
     name: 圆茶几
-    circle: [5.95, 9.9, 0.45]
+    circle: [5.95, 9.3, 0.45]
   - id: pouf
     name: 软凳
-    circle: [6.9, 11.5, 0.3]
+    circle: [6.9, 10.6, 0.3]
   - id: tv
     name: 电视柜（小电视）
     rect: [4.6, 7.05, 6.6, 7.5]
     h: 0.5
   - id: plush_bunny
     name: 大兔子玩偶
-    circle: [4.45, 8.15, 0.3]
+    circle: [4.45, 7.85, 0.3]
   - id: floor_lamp
     name: 落地灯
-    circle: [4.4, 11.6, 0.2]
+    circle: [4.4, 10.65, 0.2]
   kitchen:
   - id: counter_w
     name: 橱柜（灶台、水槽）
-    rect: [0.05, 7.4, 0.65, 11.4]
+    rect: [0.05, 6.6, 0.65, 10.4]
     h: 0.9
   - id: counter_n
     name: 橱柜
-    rect: [0.05, 11.35, 2.4, 11.95]
+    rect: [0.05, 10.35, 2.4, 10.95]
     h: 0.9
   - id: fridge
     name: 冰箱
-    rect: [0.05, 6.8, 0.75, 7.4]
+    rect: [0.05, 6.0, 0.75, 6.6]
     h: 1.8
   - id: bar
     name: 早餐吧台 + 两把高脚凳
-    rect: [1.8, 8.4, 2.4, 10.4]
+    rect: [1.8, 7.6, 2.4, 9.6]
     h: 1.0
   hall:
   - id: shoe_cabinet
     name: 鞋柜
-    rect: [0.05, 3.65, 0.45, 4.45]
+    rect: [0.05, 2.85, 0.45, 3.65]
     h: 1.0
   closet:
   - id: wardrobe_w
     name: 衣柜
-    rect: [0.05, 0.7, 0.65, 3.0]
+    rect: [0.05, 0.7, 0.65, 2.75]
     h: 2.4
   - id: wardrobe_s
     name: 衣柜
@@ -192,9 +193,9 @@ furniture:
     h: 2.4
   - id: closet_ottoman
     name: 换鞋软凳
-    circle: [1.75, 1.75, 0.35]
+    circle: [1.75, 1.05, 0.28]
   - id: mirror
     name: 全身镜
-    rect: [2.95, 1.0, 3.15, 2.2]
+    rect: [2.95, 0.6, 3.15, 1.8]
     h: 1.8
 view: {direction_deg: 90, landmarks: 正前方偏左：东方明珠；右边往后：金茂大厦、环球金融中心、上海中心；楼下：外滩、黄浦江、对岸陆家嘴滨江步道}

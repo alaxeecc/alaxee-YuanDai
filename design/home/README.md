@@ -20,6 +20,26 @@
 - 客厅也是粉色调，有沙发。要厨房（生活感）。浴室。
 - 温馨但**不能逼仄**：靠家具摆放留出走动的空间，不一定是面积问题。
 
+## Blender 搭房子（`blender/`）
+
+- `blender/build_home.py`：读 `floorplan.yaml`，搭卧室的墙、地板、天花板、石膏线、门、落地窗（竖框 + 一扇落地推窗）、
+  窗外江景、灯，然后渲染预览图或存 .blend。
+- `blender/furniture.py`：卧室家具第一版（公主床 + 纱帐 + 串灯、床头柜台灯、书桌小电脑、毛绒椅、灯泡圆镜梳妆台、
+  粉色小沙发、矮书架、毛绒圆地毯、小熊和兔子玩偶、白纱帘）。都是脚本拼的简单形状，靠材质和灯光出感觉。
+- `view/view_dusk.jpg`：窗外江景（AI 生成的全景图，傍晚）。贴在楼外 60 米的半圆柱面上，水平视角按 100° 算，
+  东方明珠在正东稍偏左。以后加白天 / 夜景版本。
+- `renders/`：每一步的预览图。
+
+在你电脑上（Windows，Blender 5.x）：
+
+```powershell
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b -P design\home\blender\build_home.py -- --save 远黛卧室.blend
+```
+
+然后用 Blender 打开 `远黛卧室.blend` 就能到处看。加 `--render 图.png` 直接出图；`--no-furniture` 只要空房间。
+（脚本只用到 Blender 自带的 Python 和 PyYAML；如果 Blender 的 Python 没有 yaml，先
+`& "<blender目录>\5.3\python\bin\python.exe" -m pip install pyyaml`。）
+
 ## 计划
 
 1. 户型确认（这一版是草案）。
