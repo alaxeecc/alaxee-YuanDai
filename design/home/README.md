@@ -1,6 +1,6 @@
 # 远黛的家（设计稿）
 
-> 状态：**草案**（2026-11）。房子还没开始搭，这里是对齐“感觉”和户型用的。
+> 状态：**整套房子第一版**（2026-11）：卧室、客厅、开放式厨房、景观浴室、玄关、衣帽间都搭好了家具，下一步一起细调。
 
 - `concept_bedroom.jpg`：用户选定的卧室**风格参考**（AI 生成）。只用来对齐感觉：粉色暖调、公主床纱帐和串灯、
   毛绒地毯和玩偶、书桌小电脑、灯泡圆镜梳妆台、落地窗外是黄浦江和陆家嘴夜景。3D 里不追求和它一模一样。
@@ -22,10 +22,16 @@
 
 ## Blender 搭房子（`blender/`）
 
-- `blender/build_home.py`：读 `floorplan.yaml`，搭卧室的墙、地板、天花板、石膏线、门、落地窗（竖框 + 一扇落地推窗）、
-  窗外江景、灯，然后渲染预览图或存 .blend。
+- `blender/build_home.py`：读 `floorplan.yaml`，搭**整套房子**的墙（`walls` 里每段墙一次，门洞、门头、两面踢脚线）、
+  每个房间的地板、天花板、石膏线、东面整面落地窗（竖框 + 卧室和客厅各一扇推窗）、窗外江景、灯，
+  然后渲染预览图或存 .blend。`--rooms living,kitchen` 只摆这几个房间的家具（默认全部）。
+  `--camera a,b,c` 一次搭好、每个机位各出一张图。
 - `blender/furniture.py`：卧室家具第一版（公主床 + 纱帐 + 串灯、床头柜台灯、书桌小电脑、毛绒椅、灯泡圆镜梳妆台、
   粉色小沙发、矮书架、毛绒圆地毯、小熊和兔子玩偶、白纱帘）。都是脚本拼的简单形状，靠材质和灯光出感觉。
+- `blender/rooms.py`：其余房间的家具。客厅（粉色毛绒沙发、圆茶几、毛绒地毯、电视柜、落地灯、大盆栽、窗帘、挂画）、
+  开放式厨房（两排橱柜 + 吊柜、灶台烟机、水槽、冰箱、带高脚凳的吧台、开放搁板、吊灯）、
+  浴室（靠落地窗的独立浴缸 + 落地龙头、洗手台圆镜、淋浴间、马桶、墙砖、纱帘）、
+  玄关（鞋柜 + 圆镜、衣帽架、入户地垫）、衣帽间（挂衣区、鞋架、衣柜、穿衣凳）。
 - `blender/soft.py`：软东西。被子、床尾盖毯用布料模拟从上面落下来（自然搭在床沿、起皱）；枕头充气鼓起来；
   玩偶的几个球融成一整块再长短绒毛；长毛地毯是一根根的毛（Cycles 毛发）；心形抱枕。
   搭房子时现算几十秒，算完定住。`--no-soft` 跳过这些（快，只看摆放）。
@@ -33,22 +39,23 @@
   东方明珠在正东稍偏左。以后加白天 / 夜景版本。
 - `renders/`：每一步的预览图。`*_top_check.png` 是俯视图叠户型线框（蓝 = 房间、绿 = 家具占地），
   用来核对 3D 里的位置、大小、方向和户型图一致。
-- `blender/check_top.py`：生成上面那张核对图（俯视图机位 `bedroom_top`，需要 opencv）。
+- `blender/check_top.py`：生成上面那张核对图（需要 opencv）。机位 `bedroom_top` = 卧室，`house_top` = 整套
+  （渲染 `house_top` 要用正方形画面，比如 `--size 900x900`）。
 - 透视图默认 24mm 焦距（≈ 手机 1x 主摄）。更广的镜头（`bedroom_main_wide`，18mm）会把房间拉大、家具变形，只作参考。
 
 在你电脑上（Windows，Blender 5.x）：
 
 ```powershell
-& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b -P design\home\blender\build_home.py -- --save 远黛卧室.blend
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b -P design\home\blender\build_home.py -- --save 远黛的家.blend
 ```
 
-然后用 Blender 打开 `远黛卧室.blend` 就能到处看。加 `--render 图.png` 直接出图；`--no-furniture` 只要空房间。
+然后用 Blender 打开 `远黛的家.blend` 就能到处看。加 `--render 图.png` 直接出图；`--no-furniture` 只要空房间。
 （脚本只用到 Blender 自带的 Python 和 PyYAML；如果 Blender 的 Python 没有 yaml，先
 `& "<blender目录>\5.3\python\bin\python.exe" -m pip install pyyaml`。）
 
 ## 计划
 
-1. 户型确认（这一版是草案）。
+1. 户型确认（v6）。
 2. Blender 里按 `floorplan.yaml` 自动搭墙、地板、落地窗、门；窗外是单独的江景全景图（白天 / 夜景可换）。
 3. 家具：脚本做简单形状 + 材质；玩偶、地毯这类软东西最难，另外想办法（现成素材 / AI 生成 3D）。
 4. Cycles 烘焙灯光 → 导出给网页 3D（桌面小窗口 / 动态壁纸）；同一个 Blender 母版以后也能给 UE 用。

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="942" height="950" viewBox="0 0 942 950" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
 <rect width="942" height="950" fill="#fffdfb"/>
-<text x="90.0" y="40" font-size="22" fill="#6b4a55" font-weight="bold">远黛的家（户型草案 v5，约 84 平方米，层高 2.8 米）</text>
+<text x="90.0" y="40" font-size="22" fill="#6b4a55" font-weight="bold">远黛的家（户型草案 v6，约 84 平方米，层高 2.8 米）</text>
 <rect x="314.0" y="90.0" width="308.0" height="280.0" fill="#fff0e6"/>
 <rect x="314.0" y="370.0" width="308.0" height="308.0" fill="#fde4ec"/>
 <rect x="314.0" y="678.0" width="308.0" height="182.0" fill="#e9f3f5"/>
@@ -49,6 +49,8 @@
 <text x="401.5" y="314.5" font-size="11" text-anchor="middle" fill="#4a3038">大兔子玩偶</text>
 <circle cx="398.0" cy="114.5" r="14.0" fill="#f9c9b0" fill-opacity="0.9" stroke="#a07080" stroke-width="1"/>
 <text x="398.0" y="118.5" font-size="11" text-anchor="middle" fill="#4a3038">落地灯</text>
+<circle cx="594.0" cy="340.6" r="17.5" fill="#f9c9b0" fill-opacity="0.9" stroke="#a07080" stroke-width="1"/>
+<text x="594.0" y="344.6" font-size="11" text-anchor="middle" fill="#4a3038">大盆栽（龟背竹）</text>
 <rect x="93.5" y="132.0" width="42.0" height="266.0" rx="4" fill="#f2dca0" fill-opacity="0.9" stroke="#a07080" stroke-width="1"/>
 <text x="114.5" y="269.0" font-size="11" text-anchor="middle" fill="#4a3038" transform="rotate(-90 114.5 265.0)">橱柜（灶台、水槽）</text>
 <rect x="93.5" y="93.5" width="164.5" height="42.0" rx="4" fill="#f2dca0" fill-opacity="0.9" stroke="#a07080" stroke-width="1"/>
@@ -58,7 +60,11 @@
 <rect x="216.0" y="188.0" width="42.0" height="140.0" rx="4" fill="#f2dca0" fill-opacity="0.9" stroke="#a07080" stroke-width="1"/>
 <text x="237.0" y="262.0" font-size="11" text-anchor="middle" fill="#4a3038" transform="rotate(-90 237.0 258.0)">早餐吧台 + 两把高脚凳</text>
 <rect x="93.5" y="604.5" width="28.0" height="56.0" rx="4" fill="#d9cfc4" fill-opacity="0.9" stroke="#a07080" stroke-width="1"/>
-<text x="107.5" y="636.5" font-size="11" text-anchor="middle" fill="#4a3038" transform="rotate(-90 107.5 632.5)">鞋柜</text>
+<text x="107.5" y="636.5" font-size="11" text-anchor="middle" fill="#4a3038" transform="rotate(-90 107.5 632.5)">鞋柜（上面挂圆镜）</text>
+<rect x="104.0" y="510.0" width="70.0" height="84.0" rx="4" fill="#d9cfc4" fill-opacity="0.45" stroke="#a07080" stroke-width="1"/>
+<text x="139.0" y="556.0" font-size="11" text-anchor="middle" fill="#4a3038">门口小地毯</text>
+<circle cx="118.0" cy="471.5" r="15.4" fill="#d9cfc4" fill-opacity="0.9" stroke="#a07080" stroke-width="1"/>
+<text x="118.0" y="475.5" font-size="11" text-anchor="middle" fill="#4a3038">衣帽架</text>
 <rect x="93.5" y="667.5" width="42.0" height="143.5" rx="4" fill="#e3c6d8" fill-opacity="0.9" stroke="#a07080" stroke-width="1"/>
 <text x="114.5" y="743.2" font-size="11" text-anchor="middle" fill="#4a3038" transform="rotate(-90 114.5 739.2)">衣柜</text>
 <rect x="93.5" y="814.5" width="178.5" height="42.0" rx="4" fill="#e3c6d8" fill-opacity="0.9" stroke="#a07080" stroke-width="1"/>

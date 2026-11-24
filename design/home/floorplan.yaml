@@ -7,10 +7,11 @@
 #     原来的浴室位置改成衣帽间；整体往南加长 1.4 米（10.6 → 12.0）。
 # v4：客厅和衣帽间往里缩（太大显得空旷），12.0 → 11.0。
 # v5：卧室重新摆：床靠近落地窗；书桌 + 梳妆台做成 L 形柜体；书架改高柜放玩偶。
+# v6：整套房子在 Blender 里搭起来：客厅加大盆栽，玄关加门口地毯和衣帽架（户型不变）。
 # rect = [x0, y0, x1, y1]（俯视占地）；circle = [cx, cy, 半径]；h = 高度；walls / line / at = [x0, y0, x1, y1]
 # 门：at 的第一个点是门轴；swing = 门往哪边开（east / west / north / south）
 
-version: 5
+version: 6
 name: 远黛的家
 floor_height_m: 120
 ceiling_m: 2.8
@@ -169,6 +170,10 @@ furniture:
   - id: floor_lamp
     name: 落地灯
     circle: [4.4, 10.65, 0.2]
+  - id: plant
+    name: 大盆栽（龟背竹）
+    circle: [7.2, 7.42, 0.25]
+    h: 1.5
   kitchen:
   - id: counter_w
     name: 橱柜（灶台、水槽）
@@ -188,9 +193,16 @@ furniture:
     h: 1.0
   hall:
   - id: shoe_cabinet
-    name: 鞋柜
+    name: 鞋柜（上面挂圆镜）
     rect: [0.05, 2.85, 0.45, 3.65]
     h: 1.0
+  - id: entry_rug
+    name: 门口小地毯
+    rect: [0.2, 3.8, 1.2, 5.0]
+  - id: coat_rack
+    name: 衣帽架
+    circle: [0.4, 5.55, 0.22]
+    h: 1.75
   closet:
   - id: wardrobe_w
     name: 衣柜

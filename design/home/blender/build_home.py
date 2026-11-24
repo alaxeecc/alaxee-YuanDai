@@ -1,4 +1,4 @@
-"""按 floorplan.yaml 在 Blender 里搭“远黛的家”（现在先搭卧室）。
+"""按 floorplan.yaml 在 Blender 里搭“远黛的家”（整套：卧室、客厅、开放式厨房、景观浴室、玄关、衣帽间）。
 
 两种跑法（都不用开 Blender 界面）：
 
@@ -15,7 +15,9 @@
     --size WxH        分辨率（默认 1280x720）
     --camera NAME     用哪个机位（见 CAMERAS）
     --time dusk       窗外时间（现在只有 dusk = 傍晚；以后加 day / night）
+    --rooms a,b       只摆这几个房间的家具（默认 all；墙、地板、灯总是整套都搭）
     --no-furniture    只搭空房间（墙、地板、落地窗、窗外江景、灯）
+    --no-soft         不做布料模拟和毛发（快，用来看摆放）
 
 单位：米。坐标和 floorplan.yaml 一致：x 朝东（朝江），y 朝北，z 朝上，地面 z = 0。
 """
@@ -57,6 +59,24 @@ CAMERAS = {
     "bedroom_rug_close": {"loc": (3.9, 3.05, 1.1), "look": (5.3, 4.3, 0.15), "lens": 30},
     # 正上方往下看的俯视图（正交，没有透视）：用来和户型图对比尺寸、方向。画面正上方 = 北，右边 = 东（江）
     "bedroom_top": {"loc": (5.4, 4.8, 2.4), "ortho": 4.8, "room": "bedroom"},
+    # ── 客厅、厨房 ──
+    # 站在客厅西南角（厨房和卧室墙的拐角），看向落地窗：沙发侧背影、茶几、地毯、窗外江景
+    "living_main": {"loc": (3.05, 7.3, 1.5), "look": (7.6, 9.9, 1.0), "lens": 24},
+    # 站在窗边（东南角盆栽旁）往回看：沙发正面，后面是开放式厨房
+    "living_sofa": {"loc": (6.9, 7.65, 1.45), "look": (3.0, 10.1, 0.9), "lens": 24},
+    # 从客厅看厨房：吧台、高脚凳、两排橱柜、烟机、冰箱
+    "kitchen_main": {"loc": (3.55, 7.3, 1.55), "look": (0.3, 9.7, 1.15), "lens": 24},
+    # ── 浴室 ──
+    # 站在浴室门口，看向浴缸和落地窗
+    "bath_main": {"loc": (4.75, 2.35, 1.55), "look": (7.6, 0.95, 0.8), "lens": 22},
+    # 从浴缸那头往回看：洗手台、圆镜、淋浴间、马桶
+    "bath_vanity": {"loc": (6.55, 2.2, 1.5), "look": (3.4, 0.6, 1.0), "lens": 22},
+    # ── 玄关、衣帽间 ──
+    # 一进门：玄关往客厅和厨房看
+    "hall_entry": {"loc": (0.35, 4.0, 1.6), "look": (2.6, 8.6, 1.1), "lens": 22},
+    "closet_main": {"loc": (2.75, 2.55, 1.55), "look": (0.3, 0.6, 1.05), "lens": 22},
+    # 整套房子的俯视图（核对用）
+    "house_top": {"loc": (3.8, 5.5, 2.6), "ortho": 11.6},
 }
 
 
@@ -186,6 +206,41 @@ def mat_wood_floor():
     return m
 
 
+def mat_tile(name, color, grout, scale=(5.0, 5.0, 1.0), rough=0.25, offset=0.0, coord="Object"):
+    """方砖：砖块纹理（offset = 0 不错缝）+ 砖缝一点点凹。scale = 每米几块。
+    coord：地面用 Object（按 x、y）；墙面用 UV（贴的时候 u = 沿墙的米数，v = 高度）。"""
+    m = bpy.data.materials.get(name)
+    if m:
+        return m
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    N, L = nt.nodes, nt.links
+    bsdf = N["Principled BSDF"]
+    tc = N.new("ShaderNodeTexCoord")
+    mp = N.new("ShaderNodeMapping")
+    mp.inputs["Scale"].default_value = scale
+    L.new(tc.outputs[coord], mp.inputs["Vector"])
+    br = N.new("ShaderNodeTexBrick")
+    br.offset = offset
+    br.inputs["Scale"].default_value = 1.0
+    br.inputs["Brick Width"].default_value = 1.0
+    br.inputs["Row Height"].default_value = 1.0
+    br.inputs["Mortar Size"].default_value = 0.025
+    br.inputs["Color1"].default_value = hexcol(color)
+    br.inputs["Color2"].default_value = hexcol(color)
+    br.inputs["Mortar"].default_value = hexcol(grout)
+    L.new(mp.outputs["Vector"], br.inputs["Vector"])
+    L.new(br.outputs["Color"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = rough
+    bump = N.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.15
+    bump.invert = True
+    L.new(br.outputs["Fac"], bump.inputs["Height"])
+    L.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    return m
+
+
 def mat_glass():
     """窗玻璃：大部分直接透过去（不产生噪点），叠一点点反光。"""
     m = bpy.data.materials.get("窗玻璃")
@@ -245,17 +300,46 @@ def doors_on(x0, y0, x1, y1):
     return sorted(res, key=lambda t: t[0])
 
 
-def build_walls(rect, col, mats):
-    """只搭这个房间四周的墙（东边是落地窗不搭墙）。墙中心线在户型线上。"""
-    x0, y0, x1, y1 = rect
+def _outer(a0, b0, a1, b1) -> bool:
     W, H = PLAN["outline"]
-    sides = [("南墙", (x0, y0, x1, y0)), ("北墙", (x0, y1, x1, y1)), ("西墙", (x0, y0, x0, y1))]
-    for name, (a0, b0, a1, b1) in sides:
-        outer = (b0 in (0, H)) or (a0 == 0)
+    return (a0 == a1 == 0) or (b0 == b1 and b0 in (0, H))
+
+
+def _wall_end(px, py, horiz, t):
+    """墙的一头怎么收：返回往外伸多少（负数 = 缩回来）。
+    两段墙不能有重叠的共面（Cycles 里重叠的面会渲出一条黑缝），所以：
+    横墙在拐角处伸出去盖住拐角、碰到竖墙中间（T 字）就停在竖墙表面；竖墙碰到横墙一律停在横墙表面。"""
+    for a0, b0, a1, b1 in PLAN["walls"]:
+        other_h = b0 == b1
+        if other_h == horiz:
+            continue
+        to = (OUTER_T if _outer(a0, b0, a1, b1) else WALL_T) / 2
+        if other_h:
+            on = abs(py - b0) < 1e-6 and min(a0, a1) - 1e-6 <= px <= max(a0, a1) + 1e-6
+            end = on and (abs(px - a0) < 1e-6 or abs(px - a1) < 1e-6)
+        else:
+            on = abs(px - a0) < 1e-6 and min(b0, b1) - 1e-6 <= py <= max(b0, b1) + 1e-6
+            end = on and (abs(py - b0) < 1e-6 or abs(py - b1) < 1e-6)
+        if on:
+            return to if (horiz and end) else -to
+    return t                                 # 这头没碰到别的墙（比如东边接落地窗）
+
+
+def build_walls(col, mats):
+    """按 floorplan.yaml 的 walls 搭整套房子的墙（东边整面是落地窗不搭墙）。墙中心线在户型线上，门的位置开洞。"""
+    for k, (a0, b0, a1, b1) in enumerate(PLAN["walls"]):
+        outer = _outer(a0, b0, a1, b1)
         t = (OUTER_T if outer else WALL_T) / 2
         horiz = b0 == b1
-        lo, hi = (a0, a1) if horiz else (b0, b1)
-        lo, hi = lo - t, hi + t
+        lo, hi = sorted((a0, a1)) if horiz else sorted((b0, b1))
+        if horiz:
+            e_lo, e_hi = _wall_end(lo, b0, True, t), _wall_end(hi, b0, True, t)
+        else:
+            e_lo, e_hi = _wall_end(a0, lo, False, t), _wall_end(a0, hi, False, t)
+        # 踢脚线从墙面到墙面：拐角 / T 字处退到对面墙的表面
+        sk_lo, sk_hi = lo + abs(e_lo), hi - abs(e_hi)
+        lo, hi = lo - e_lo, hi + e_hi
+        name = f"墙{k}"
         cuts = doors_on(a0, b0, a1, b1)
         segs, cur = [], lo
         for ca, cb, d in cuts:
@@ -271,19 +355,41 @@ def build_walls(rect, col, mats):
                 box(f"{name}_{i}", s0, b0 - t, z0, s1, b0 + t, z1, mats["wall"], col)
             else:
                 box(f"{name}_{i}", a0 - t, s0, z0, a0 + t, s1, z1, mats["wall"], col)
-        # 踢脚线（房间里那一面）
-        inward = 1 if (horiz and b0 == y0) or (not horiz) else -1
+        # 踢脚线：外墙只有里面一面，内墙两面都有；门洞处断开
+        W, H = PLAN["outline"]
+        faces = []
+        if horiz:
+            faces = [s_ for s_ in (1, -1) if not (outer and ((b0 == 0 and s_ < 0) or (b0 == H and s_ > 0)))]
+        else:
+            faces = [s_ for s_ in (1, -1) if not (outer and s_ < 0)]
         sk = 0.012
-        last = lo
-        for ca, cb, _ in cuts + [(hi, hi, None)]:
-            if ca - last > 0.02:
-                if horiz:
-                    yy = b0 + inward * t
-                    box(f"{name}_踢脚线", last, yy, 0, ca, yy + inward * sk, 0.09, mats["trim"], col)
-                else:
-                    xx = a0 + t
-                    box(f"{name}_踢脚线", xx, last, 0, xx + sk, ca, 0.09, mats["trim"], col)
-            last = cb
+        for side in faces:
+            last = sk_lo
+            for ca, cb, _ in cuts + [(sk_hi, sk_hi, None)]:
+                if ca - last > 0.02:
+                    if horiz:
+                        yy = b0 + side * t
+                        box(f"{name}_踢脚线", last, yy, 0, ca, yy + side * sk, 0.09, mats["trim"], col)
+                    else:
+                        xx = a0 + side * t
+                        box(f"{name}_踢脚线", xx, last, 0, xx + side * sk, ca, 0.09, mats["trim"], col)
+                last = cb
+
+
+def wall_cover(edge):
+    """房间的一条边上哪几段有墙：返回沿边方向的区间列表。"""
+    ex0, ey0, ex1, ey1 = edge
+    out = []
+    for a0, b0, a1, b1 in PLAN["walls"]:
+        if ey0 == ey1 and b0 == b1 == ey0:
+            lo, hi = max(min(a0, a1), min(ex0, ex1)), min(max(a0, a1), max(ex0, ex1))
+        elif ex0 == ex1 and a0 == a1 == ex0:
+            lo, hi = max(min(b0, b1), min(ey0, ey1)), min(max(b0, b1), max(ey0, ey1))
+        else:
+            continue
+        if hi - lo > 0.05:
+            out.append((lo, hi))
+    return out
 
 
 def build_door(d, horiz, at, a, b, t, col, mats):
@@ -307,12 +413,12 @@ def build_door(d, horiz, at, a, b, t, col, mats):
             box(f"{d['name']}_把手", at + dx, b - 0.14, 0.98, at + dx + 0.04, b - 0.10, 1.02, mats["brass"], col)
 
 
-def build_window(rect, col, mats):
-    """这个房间那一段落地窗：玻璃 + 竖框 + 上下框 + 可推开的窗扇。"""
-    x0, y0, x1, y1 = rect
+def build_window(col, mats):
+    """整面落地窗：玻璃 + 竖框 + 上下框 + 可推开的窗扇。"""
     win = PLAN["windows"][0]
     wx = win["line"][0]
     W0, W1 = win["line"][1], win["line"][3]
+    y0, y1 = W0, W1
     n = int((W1 - W0) / win.get("mullion_every_m", 1.5))
     mull = [W0 + (W1 - W0) * i / (n + 1) for i in range(1, n + 1)]
     fw, fd = 0.05, 0.10      # 框宽、框深
@@ -393,34 +499,64 @@ def build_view(time: str, col):
 
 
 def build_room_shell(rid, col, mats):
+    """一个房间的地板、天花板和天花板四周的石膏线（只沿着有墙的地方）。"""
     r = room(rid)
     x0, y0, x1, y1 = r["rect"]
-    plane(f"{r['name']}_地板", [(x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0)], mats["floor"], col)
+    floor = mats.get(f"floor_{rid}", mats["floor"])
+    plane(f"{r['name']}_地板", [(x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0)], floor, col)
     plane(f"{r['name']}_天花板", [(x0, y0, CEIL), (x0, y1, CEIL), (x1, y1, CEIL), (x1, y0, CEIL)], mats["ceiling"], col)
-    build_walls(r["rect"], col, mats)
-    build_window(r["rect"], col, mats)
-    # 天花板四周一圈石膏线（少女风的小细节）
-    t = WALL_T / 2
     cm = 0.06
-    xa, xb, ya, yb = x0 + t, x1 - 0.1, y0 + t, y1 - t
-    box("石膏线_南", xa, ya, CEIL - cm, xb, ya + cm, CEIL, mats["trim"], col)
-    box("石膏线_北", xa, yb - cm, CEIL - cm, xb, yb, CEIL, mats["trim"], col)
-    box("石膏线_西", xa, ya, CEIL - cm, xa + cm, yb, CEIL, mats["trim"], col)
+    W, H = PLAN["outline"]
+    for name, edge, inward in (("南", (x0, y0, x1, y0), 1), ("北", (x0, y1, x1, y1), -1),
+                               ("西", (x0, y0, x0, y1), 1), ("东", (x1, y0, x1, y1), -1)):
+        horiz = edge[1] == edge[3]
+        at = edge[1] if horiz else edge[0]
+        if not horiz and at == W:
+            continue                                   # 落地窗
+        t = (OUTER_T if (at in ((0, H) if horiz else (0,))) else WALL_T) / 2
+        f = at + inward * t
+        for lo, hi in wall_cover(edge):
+            lo, hi = lo + (0 if horiz else 0), min(hi, W - 0.1) if horiz else hi
+            if horiz:
+                box(f"石膏线_{name}", lo, f, CEIL - cm, hi, f + inward * cm, CEIL, mats["trim"], col)
+            else:
+                box(f"石膏线_{name}", f, lo, CEIL - cm, f + inward * cm, hi, CEIL, mats["trim"], col)
+
+
+# 傍晚各房间吸顶灯的亮度（瓦）：调暗，主要靠台灯、串灯、镜前灯、吊灯这些小灯
+CEILING_W = {"bedroom": 35, "living": 30, "kitchen": 28, "bath": 18, "hall": 14, "closet": 16}
+CEILING_AT = {"bedroom": (-0.3, 0.0), "kitchen": (-0.3, 0.6), "hall": (0.0, -0.2)}   # 灯的位置相对房间中心挪一点
+
+
+def add_lamps(lamps, col):
+    """家具自带的小灯（落地灯、吊灯、镜前灯…）：(名字, x, y, z, 瓦数)。"""
+    for name, x, y, z, energy in lamps:
+        lp = bpy.data.lights.new(name, "POINT")
+        lp.energy = energy
+        lp.shadow_soft_size = 0.1
+        lp.color = (1.0, 0.68, 0.45)
+        o = bpy.data.objects.new(name, lp)
+        o.location = (x, y, z)
+        o.visible_glossy = False
+        col.objects.link(o)
 
 
 def build_lights(rid, col):
-    """傍晚室内灯：天花板一大片暖光（像吸顶灯透过灯罩），床头一盏小暖灯。"""
+    """傍晚室内灯：天花板一大片暖光（像吸顶灯透过灯罩）；卧室再按家具放床头灯、台灯、镜前灯、串灯。"""
     r = room(rid)
     x0, y0, x1, y1 = r["rect"]
-    ld = bpy.data.lights.new("吸顶暖光", "AREA")
+    ld = bpy.data.lights.new(f"吸顶暖光_{rid}", "AREA")
     ld.shape = "DISK"
-    ld.size = 1.2
-    ld.energy = 35                     # 傍晚：吸顶灯调暗，主要靠台灯、串灯、镜前灯
+    ld.size = 1.2 if (x1 - x0) * (y1 - y0) > 12 else 0.8
+    ld.energy = CEILING_W.get(rid, 20)
     ld.color = (1.0, 0.78, 0.6)
-    ob = bpy.data.objects.new("吸顶暖光", ld)
-    ob.location = ((x0 + x1) / 2 - 0.3, (y0 + y1) / 2, CEIL - 0.02)
+    ob = bpy.data.objects.new(f"吸顶暖光_{rid}", ld)
+    dx, dy = CEILING_AT.get(rid, (0.0, 0.0))
+    ob.location = ((x0 + x1) / 2 + dx, (y0 + y1) / 2 + dy, CEIL - 0.02)
     ob.visible_glossy = False          # 不在玻璃和地板上反出一个白圆盘
     col.objects.link(ob)
+    if rid != "bedroom":
+        return
     # 台灯的光源跟着家具走（床头柜台灯、书桌台灯）
     furn = {i["id"]: i for i in PLAN.get("furniture", {}).get(rid, [])}
     lamps = {}
@@ -458,6 +594,7 @@ def materials():
         "frame": mat_basic("窗框（香槟色）", "#d9c6b0", rough=0.35),
         "brass": mat_basic("金色把手", "#c9a46a", rough=0.25),
         "glass": mat_glass(),
+        "floor_bath": mat_tile("浴室地砖（暖白）", "#efe4dc", "#d9c8bd", scale=(6.0, 6.0, 1.0)),
     }
 
 
@@ -517,35 +654,53 @@ def main(argv):
     ap.add_argument("--save")
     ap.add_argument("--samples", type=int, default=96)
     ap.add_argument("--size", default="1280x720")
-    ap.add_argument("--camera", default="bedroom_main", choices=sorted(CAMERAS))
+    ap.add_argument("--camera", default="bedroom_main",
+                    help="机位（见 CAMERAS）；逗号分隔多个 = 搭一次、每个机位各渲染一张：--render 给的是文件名前缀")
     ap.add_argument("--time", default="dusk", choices=sorted(VIEWS))
     ap.add_argument("--exposure", type=float, default=0.0)
-    ap.add_argument("--rooms", default="bedroom")
+    ap.add_argument("--rooms", default="all", help="摆哪些房间的家具（逗号分隔的 id，all = 全部）")
     ap.add_argument("--no-furniture", action="store_true", help="只搭空房间")
     ap.add_argument("--no-soft", action="store_true", help="不做布料模拟和毛发（快，用来看摆放）")
     args = ap.parse_args(argv)
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     mats = materials()
-    for rid in args.rooms.split(","):
-        col = collection(room(rid)["name"])
-        build_room_shell(rid, col, mats)
-        build_lights(rid, col)
-        if rid == "bedroom" and not args.no_furniture:
-            sys.path.insert(0, str(HERE))
-            import furniture
-            furniture.build_bedroom(PLAN, collection("卧室家具"),
-                                    {"box": box, "hexcol": hexcol, "CEIL": CEIL, "soft": not args.no_soft})
+    shell = collection("墙和窗")
+    build_walls(shell, mats)
+    build_window(shell, mats)
+    for r in PLAN["rooms"]:
+        col = collection(r["name"])
+        build_room_shell(r["id"], col, mats)
+        build_lights(r["id"], col)
+    wanted = [r["id"] for r in PLAN["rooms"]] if args.rooms == "all" else args.rooms.split(",")
+    if not args.no_furniture:
+        sys.path.insert(0, str(HERE))
+        import furniture
+        import rooms
+        kit = {"box": box, "plane": plane, "hexcol": hexcol, "CEIL": CEIL, "soft": not args.no_soft,
+               "mat_tile": mat_tile, "glass": mats["glass"], "WALL_T": WALL_T, "OUTER_T": OUTER_T}
+        for rid in wanted:
+            col = collection(room(rid)["name"] + "家具")
+            if rid == "bedroom":
+                furniture.build_bedroom(PLAN, col, kit)
+            else:
+                add_lamps(rooms.build_room(rid, PLAN, col, kit), col)
     build_view(args.time, collection("窗外"))
-    setup_render(args)
-    setup_camera(args.camera)
-    if args.save:
-        bpy.ops.wm.save_as_mainfile(filepath=str(Path(args.save).resolve()))
-        print("saved", args.save)
-    if args.render:
-        bpy.context.scene.render.filepath = str(Path(args.render).resolve())
-        bpy.ops.render.render(write_still=True)
-        print("rendered", args.render)
+    cams = args.camera.split(",")
+    for c in cams:
+        if c not in CAMERAS:
+            raise SystemExit(f"没有这个机位：{c}（有：{', '.join(sorted(CAMERAS))}）")
+    for i, cam in enumerate(cams):
+        setup_render(args)
+        setup_camera(cam)
+        if args.save and i == 0:
+            bpy.ops.wm.save_as_mainfile(filepath=str(Path(args.save).resolve()))
+            print("saved", args.save)
+        if args.render:
+            out = args.render if len(cams) == 1 else f"{args.render.removesuffix('.png')}_{cam}.png"
+            bpy.context.scene.render.filepath = str(Path(out).resolve())
+            bpy.ops.render.render(write_still=True)
+            print("rendered", out)
 
 
 if __name__ == "__main__":
