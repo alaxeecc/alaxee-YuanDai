@@ -176,7 +176,7 @@ MetaHuman 本来就能被 iPhone 上的“Live Link Face”应用驱动（演员
 
    | 名字开头 | 什么时候播 |
    |---|---|
-   | `wave` `laugh` `shy` `pout` `lean`（或 `lean_in`） | 她配了这个动作时（挥手、笑、害羞、嘟嘴、凑近），会打断别的；“凑近”现在只有开着屏幕小世界时她才会选 |
+   | `wave` `laugh` `shy` `pout` `lean`（或 `lean_in`；Mixamo 的 `Waving` `Bashful` 也认） | 她配了这个动作时（挥手、笑、害羞、嘟嘴、凑近），会打断别的；“凑近”现在只有开着屏幕小世界时她才会选 |
    | `greet` | 摄像头看到你时（你回来了 / 刚打开就在） |
    | `think` | 她开始想的时候播一次 |
    | `talk` | 她说话时每隔 4–8 秒一个手势 |

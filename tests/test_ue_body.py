@@ -37,6 +37,8 @@ def test_motion_names_are_sorted_into_categories():
     assert ub.category("A_lean_in") == "lean_in" and ub.category("LeanForward") == "lean_in"
     assert ub.category("idle_look_around") == "idle" and ub.category("Talk2") == "talk"
     assert ub.category("ThirdPersonIdle") == "" and ub.category("Run_Fwd") == ""
+    assert ub.category("Bashful_01") == "shy" and ub.category("Waving") == "wave"
+    assert ub.category("Laughing") == "laugh" and ub.category("Talking") == "talk"
 
 
 def _msg(state="idle", g="", gs=0, greet_seq=0, src="a"):
