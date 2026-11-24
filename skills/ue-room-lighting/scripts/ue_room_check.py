@@ -16,6 +16,10 @@
 - sun / sky / exposure：太阳朝向（pitch 大于 0 是朝上照 = 太阳在地平线下 = 天黑）、阳光从窗口进来会被什么挡住、
   有没有大气、天光、曝光锁在多少。
 - editor_only_hidden：只在编辑器里点了眼睛藏起来的物体 —— 点“模拟”或运行时它们会重新出现、继续挡光。
+- blender：给了 "YD_BLEND_JSON"（Blender 导出的 bedroom_scene_info.json 的完整路径）就逐盏对照原作：
+  先用同名参照物（Cube.014 ↔ Cube_014、curtain_2.003 ↔ curtain_2_003）算出 Blender → UE 的换算，
+  再看每盏 BL_ 灯的位置差多少厘米、方向差多少度、大小对不对，还有太阳应该是什么朝向。
+- sky_spheres：包住整个场景的大球（天空球）。材质是黑的 / 没设好时会盖住大气天空，窗外一片黑。
 - notes：总结出来的问题，按要紧程度排。
 """
 from __future__ import annotations
@@ -56,10 +60,11 @@ def light_problems(light: dict, box, median: float | None) -> list[str]:
         out.append("在房间外面（或者墙里），照不到屋里")
     front = light.get("front_hit_cm")
     if kind in ("RectLightComponent", "SpotLightComponent") and front is not None and front < 25:
-        out.append(f"正前方 {round(front)} 厘米就碰到 {light.get('front_hit') or '东西'}：对着墙 / 贴着东西照")
+        out.append(f"正前方 {round(front)} 厘米就碰到 {light.get('front_hit') or '东西'}：贴着墙照"
+                   "（LED 墙那种洗墙灯带是故意的，原作就这样；别的灯就是方向反了）")
     fwd = light.get("fwd")
     if kind in ("RectLightComponent", "SpotLightComponent") and fwd and fwd[2] > 0.5:
-        out.append("朝上照（照天花板）；想照屋里的话要朝下或朝人")
+        out.append("朝上照（天花板灯槽是故意的；别的灯想照屋里要朝下或朝人）")
     inten = light.get("intensity")
     if median and inten and inten > median * 8:
         out.append(f"比别的灯亮很多（{round(inten, 1)}，大家中间值 {round(median, 1)}），可能是这盏灯把画面弄怪")
@@ -112,6 +117,100 @@ def window_notes(hits: list[dict]) -> list[str]:
         elif h.get("visible", True):
             out.append(f"窗外 {round(h['dist_cm'])} 厘米处是 {h['actor']}，挡住了天空")
             break
+    return out
+
+
+def blend_key(name: str) -> str:
+    """Blender 名字 / UE 标签 → 用来配对的名字：Area.001 ↔ BL_Area_001，Area ↔ BL_Area_000，Cube.014 ↔ Cube_014。"""
+    n = str(name).lower().replace(".", "_")
+    if n.startswith("bl_"):
+        n = n[3:]
+    return n[:-4] if n.endswith("_000") else n
+
+
+def to_ue(p, flip_y: bool = True, offset=(0.0, 0.0, 0.0)):
+    return (p[0] * 100 + offset[0], (-p[1] if flip_y else p[1]) * 100 + offset[1], p[2] * 100 + offset[2])
+
+
+def to_ue_dir(d, flip_y: bool = True):
+    return (d[0], -d[1] if flip_y else d[1], d[2])
+
+
+def fit_blend(pairs: list) -> dict | None:
+    """同名参照物 [(Blender 米, UE 厘米), ...] → 换算（翻不翻 Y、平移多少）和误差（厘米）。"""
+    best = None
+    for flip in (True, False):
+        raw = [(to_ue(b, flip), u) for b, u in pairs]
+        if not raw:
+            return None
+        off = tuple(sum(u[i] - r[i] for r, u in raw) / len(raw) for i in range(3))
+        err = max(math.dist(to_ue(b, flip, off), u) for b, u in pairs)
+        if best is None or err < best["error_cm"]:
+            best = {"flip_y": flip, "offset": [round(x, 1) for x in off], "error_cm": round(err, 1)}
+    return best
+
+
+def _dir_angle(a, b) -> float:
+    na, nb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(x * x for x in b))
+    if na < 1e-9 or nb < 1e-9:
+        return 0.0
+    c = sum(x * y for x, y in zip(a, b)) / (na * nb)
+    return math.degrees(math.acos(max(-1.0, min(1.0, c))))
+
+
+def sun_rotation(d) -> dict:
+    """光走的方向（UE 坐标）→ 太阳光要设的 pitch / yaw。"""
+    return {"pitch": round(math.degrees(math.asin(max(-1.0, min(1.0, d[2])))), 1),
+            "yaw": round(math.degrees(math.atan2(d[1], d[0])), 1)}
+
+
+def compare_blend(blend: dict, ue_lights: list[dict], ue_refs: dict) -> dict:
+    """逐盏对照原作的灯。ue_lights: label, loc, fwd, size(可选)；ue_refs: {UE 标签: UE 位置}。"""
+    keyed = {blend_key(k): v for k, v in ue_refs.items()}
+    pairs = [(r["location"], keyed[blend_key(r["name"])]) for r in blend.get("reference", [])
+             if blend_key(r["name"]) in keyed]
+    fit = fit_blend(pairs)
+    out: dict = {"matched_refs": len(pairs), "fit": fit, "lights": [], "missing_in_ue": [], "notes": []}
+    if fit is None:
+        out["notes"].append("关卡里一个同名参照物都没找到（Cube_014、curtain_2_003 这些），没法对照位置")
+        return out
+    if fit["error_cm"] > 30:
+        out["notes"].append(f"参照物对不齐（最大差 {fit['error_cm']} 厘米）：房间可能整体缩放 / 旋转过，下面的位置差只当参考")
+    flip, off = fit["flip_y"], fit["offset"]
+    by = {blend_key(x["label"]): x for x in ue_lights}
+    for bl in blend.get("lights", []):
+        if bl.get("hidden_in_render"):
+            continue
+        exp_dir = to_ue_dir(bl.get("direction", (0, 0, -1)), flip)
+        if bl.get("type") == "SUN":
+            out["sun"] = {"blender": bl["name"], **sun_rotation(exp_dir)}
+            continue
+        ue = by.get(blend_key(bl["name"]))
+        if ue is None:
+            out["missing_in_ue"].append(bl["name"])
+            continue
+        exp = to_ue(bl["location"], flip, off)
+        row = {"blender": bl["name"], "ue": ue["label"], "pos_err_cm": round(math.dist(exp, ue["loc"]), 1),
+               "dir_err_deg": round(_dir_angle(exp_dir, ue["fwd"]), 1), "should_be_at": [round(x, 1) for x in exp],
+               "should_face": [round(x, 2) for x in exp_dir]}
+        if bl.get("size_m") and ue.get("size"):
+            want = sorted(round(x * 100, 1) for x in bl["size_m"])
+            row["size_should_be_cm"], row["size_cm"] = want, sorted(round(x, 1) for x in ue["size"])
+        problems = []
+        if row["pos_err_cm"] > 30:
+            problems.append(f"位置差 {row['pos_err_cm']} 厘米")
+        if row["dir_err_deg"] > 20:
+            problems.append(f"方向差 {row['dir_err_deg']}°" + ("（正好反了）" if row["dir_err_deg"] > 160 else ""))
+        if "size_cm" in row and any(abs(a - b) > max(10.0, 0.3 * a) for a, b in zip(row["size_should_be_cm"],
+                                                                                   row["size_cm"])):
+            problems.append(f"大小应该是 {row['size_should_be_cm']} 厘米，现在是 {row['size_cm']}")
+        row["problems"] = problems
+        out["lights"].append(row)
+    bad = [r for r in out["lights"] if r["problems"]]
+    if bad:
+        out["notes"].append("和原作不一样的灯：" + "；".join(f"{r['ue']} {'、'.join(r['problems'])}" for r in bad[:15]))
+    if out["missing_in_ue"]:
+        out["notes"].append("原作有、UE 里没有的灯：" + "、".join(out["missing_in_ue"]))
     return out
 
 
@@ -232,6 +331,10 @@ def main(g: dict) -> dict:
                 info["visible"] = bool(comp.is_visible()) and not _hidden_state(a)["hidden_in_game"]
             except Exception:  # noqa: BLE001
                 info["visible"] = True
+            if kind == "RectLightComponent":
+                w, hh = _get(comp, "source_width"), _get(comp, "source_height")
+                if isinstance(w, (int, float)) and isinstance(hh, (int, float)):
+                    info["size"] = [w, hh]
             if kind in ("RectLightComponent", "SpotLightComponent"):
                 h = _hit(world, loc, tuple(loc[i] + fwd[i] * FAR for i in range(3)), [a])
                 info["front_hit_cm"] = round(math.dist(loc, h[1]), 1) if h else None
@@ -320,6 +423,38 @@ def main(g: dict) -> dict:
         exposure.append({"label": v.get_actor_label(), "unbound": _get(v, "unbound"),
                          "min": _get(s, "auto_exposure_min_brightness"), "max": _get(s, "auto_exposure_max_brightness"),
                          "bias": _get(s, "auto_exposure_bias"), "method": str(_get(s, "auto_exposure_method", ""))})
+    spheres = []
+    for a in actors:
+        try:
+            o, ext = a.get_actor_bounds(False)
+        except Exception:  # noqa: BLE001
+            continue
+        if min(ext.x, ext.y, ext.z) < 5000:
+            continue
+        mats = []
+        try:
+            for comp in a.get_components_by_class(unreal.StaticMeshComponent):
+                mats += [m.get_name() for m in (comp.get_material(i) for i in range(comp.get_num_materials())) if m]
+        except Exception:  # noqa: BLE001
+            pass
+        st = _hidden_state(a)
+        spheres.append({"actor": a.get_actor_label(), "half_size_cm": round(min(ext.x, ext.y, ext.z)),
+                        "materials": mats[:4], "visible": st["component_visible"] and not st["hidden_in_game"]})
+    if any(x["visible"] for x in spheres) and atmosphere is not None:
+        notes.append("有天空大气，又有可见的天空球（" + "、".join(x["actor"] for x in spheres if x["visible"]) +
+                     "）：天空球会把大气天空盖住，它的材质没设好就是一片黑。窗外黑的话先把天空球真藏起来试试")
+    blend = None
+    if g.get("YD_BLEND_JSON"):
+        try:
+            with open(str(g["YD_BLEND_JSON"]), encoding="utf-8") as fh:
+                data = json.load(fh)
+            refs = {a.get_actor_label(): _uv(a.get_actor_location()) for a in actors}
+            blend = compare_blend(data, lights, refs)
+            notes.extend(blend["notes"])
+            if "sun" in blend:
+                blend["sun"]["note"] = "原作太阳的朝向（换算到 UE）"
+        except Exception as e:  # noqa: BLE001
+            notes.append(f"Blender 的 JSON 没读成：{type(e).__name__}: {e}")
     hidden = [a.get_actor_label() for a in actors
               if _hidden_state(a)["editor_temp_hidden"] and not _hidden_state(a)["hidden_in_game"]][:20]
     if hidden:
@@ -327,7 +462,7 @@ def main(g: dict) -> dict:
     bad = [f"{x['label']}：{'；'.join(x['problems'])}" for x in lights if x["problems"]]
     notes.extend(bad[:15])
     return {"room": room, "lights": lights, "window": win, "sun": sun_info, "sky": sky_info, "exposure": exposure,
-            "editor_only_hidden": hidden, "notes": notes}
+            "editor_only_hidden": hidden, "sky_spheres": spheres, "blender": blend, "notes": notes}
 
 
 if unreal is not None:

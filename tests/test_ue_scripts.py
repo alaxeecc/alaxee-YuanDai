@@ -111,7 +111,7 @@ def test_room_check_light_problems():
     wall = dict(ok, loc=(0, 450, 150), fwd=(0, 1, 0), front_hit_cm=8, front_hit="Wall", intensity=200,
                 mobility="ComponentMobility.STATIONARY", use_temperature=True, temperature=9000)
     p = " ".join(rc.light_problems(wall, box, 10))
-    for word in ("房间外面", "对着墙", "亮很多", "偏冷", "可移动"):
+    for word in ("房间外面", "贴着墙", "亮很多", "偏冷", "可移动"):
         assert word in p
     up = dict(ok, fwd=(0, 0, 1))
     assert "朝上照" in " ".join(rc.light_problems(up, box, 10))
@@ -135,6 +135,38 @@ def test_room_check_sun_and_window_notes():
     assert "模拟" in n[0] and "Cube_014" in n[0] and "Outer_Shell" in n[1]
     n = rc.window_notes([{"actor": "curtain_2", "dist_cm": 250, "visible": True, "beyond_window": False}])
     assert "屋里挡在窗前" in n[0]
+
+
+def test_room_check_compares_lights_with_the_blender_scene():
+    assert rc.blend_key("Area.001") == rc.blend_key("BL_Area_001") == "area_001"
+    assert rc.blend_key("Area") == rc.blend_key("BL_Area_000") == "area"
+    assert rc.blend_key("curtain_2.003") == rc.blend_key("curtain_2_003")
+    blend = {"reference": [{"name": "Cube.014", "location": [3.4429, 1.4367, 1.2091]},
+                           {"name": "curtain_2.003", "location": [3.4174, -1.9256, 0.0]},
+                           {"name": "Plane", "location": [-0.3849, 3.37, 1.2691]}],
+             "lights": [{"name": "Sun", "type": "SUN", "direction": [-0.712, 0.5777, -0.3991]},
+                        {"name": "Area", "type": "AREA", "location": [3.3404, 1.7431, 2.5049], "direction": [0, 0, -1],
+                         "size_m": [0.0616, 3.254]},
+                        {"name": "Area.002", "type": "AREA", "location": [0.4246, 3.36, 2.4434], "direction": [0, 1, 0],
+                         "size_m": [0.0616, 5.7695]},
+                        {"name": "Area.003", "type": "AREA", "location": [-0.7254, 3.36, 1.8734], "direction": [0, 1, 0]},
+                        {"name": "Area.009", "type": "AREA", "location": [0, 0, 0], "hidden_in_render": True}]}
+    off = (12.0, -40.0, 5.0)                       # glTF 导进来整体挪了一点
+    refs = {r["name"].replace(".", "_"): rc.to_ue(r["location"], True, off) for r in blend["reference"]}
+    lights = [{"label": "BL_Area_000", "loc": rc.to_ue([3.3404, 1.7431, 2.5049], True, off), "fwd": (0, 0, -1),
+               "size": [6.2, 325.0]},
+              {"label": "BL_Area_002", "loc": rc.to_ue([0.4246, -3.36, 2.4434], True, off), "fwd": (0, 1, 0),   # Y 没翻
+               "size": [50.0, 50.0]}]
+    res = rc.compare_blend(blend, lights, refs)
+    assert res["matched_refs"] == 3 and res["fit"]["flip_y"] is True and res["fit"]["error_cm"] < 0.1
+    assert res["fit"]["offset"] == [12.0, -40.0, 5.0]
+    rows = {r["ue"]: r for r in res["lights"]}
+    assert rows["BL_Area_000"]["problems"] == []
+    p = " ".join(rows["BL_Area_002"]["problems"])
+    assert "位置差 672" in p and "正好反了" in p and "大小应该是" in p
+    assert res["missing_in_ue"] == ["Area.003"]                       # 藏起来的 Area.009 不算
+    assert res["sun"]["pitch"] < -20 and abs(res["sun"]["yaw"] - (-140.9)) < 0.5
+    assert rc.compare_blend(blend, lights, {})["fit"] is None
 
 
 def test_open_window_accepts_window_actor_and_hide():
@@ -272,7 +304,7 @@ def test_room_check_runs_against_a_fake_ue(monkeypatch, capsys):
                                                                get_editor_world=lambda: "world")
     u.EditorActorSubsystem = u.UnrealEditorSubsystem = object
     monkeypatch.setitem(sys.modules, "unreal", u)
-    g = {"YD_WINDOW_ACTOR": "Cube_014"}
+    g = {"YD_WINDOW_ACTOR": "Cube_014", "YD_BLEND_JSON": str(ROOT / "bedroom_scene_info.json")}
     exec(compile((ROOT / "skills/ue-room-lighting/scripts/ue_room_check.py").read_text(encoding="utf-8"),
                  "ue_room_check.py", "exec"), g)
     import json
@@ -284,6 +316,7 @@ def test_room_check_runs_against_a_fake_ue(monkeypatch, capsys):
     hits = out["window"]["hits"]
     assert hits[0]["actor"] == "Cube_014" and hits[0]["editor_hidden_only"] and hits[1]["actor"] == "Outer_Shell"
     assert out["sun"]["pitch"] == 30 and out["editor_only_hidden"] == ["Cube_014"]
+    assert out["blender"]["matched_refs"] == 1 and out["blender"]["sun"]["pitch"] < -20   # 只有 Cube_014 对得上
     a0 = next(x for x in out["lights"] if x["label"] == "BL_Area_000")
     assert a0["problems"] == [] and a0["front_hit_cm"] == 260
 
