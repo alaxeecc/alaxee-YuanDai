@@ -44,9 +44,13 @@ VIEWS = {"dusk": {"image": HOME / "view" / "view_dusk.jpg", "horizon": 0.58, "fo
 # 机位：位置、看向哪里、焦距（mm）
 CAMERAS = {
     # 站在卧室门口西南角，看向落地窗：左边是床，正前方是窗和江景，右边是书桌
-    "bedroom_main": {"loc": (3.5, 3.12, 1.45), "look": (7.6, 5.6, 1.2), "lens": 18},
+    # 焦距 24mm ≈ 手机主摄（1x），人眼看着比较自然；更广的镜头会把房间和家具拉得变形、显得更大
+    "bedroom_main": {"loc": (3.4, 2.95, 1.5), "look": (7.6, 5.75, 1.15), "lens": 24},
+    "bedroom_main_wide": {"loc": (3.5, 3.12, 1.45), "look": (7.6, 5.6, 1.2), "lens": 18},
     # 从床尾往窗外看
     "bedroom_window": {"loc": (4.4, 4.2, 1.35), "look": (7.6, 4.9, 1.35), "lens": 22},
+    # 正上方往下看的俯视图（正交，没有透视）：用来和户型图对比尺寸、方向。画面正上方 = 北，右边 = 东（江）
+    "bedroom_top": {"loc": (5.4, 4.8, 2.4), "ortho": 4.8, "room": "bedroom"},
 }
 
 
@@ -459,6 +463,19 @@ def setup_render(args):
 def setup_camera(name):
     c = CAMERAS[name]
     cd = bpy.data.cameras.new(name)
+    if "ortho" in c:
+        cd.type = "ORTHO"
+        cd.ortho_scale = c["ortho"]
+        cd.clip_start = 0.01
+        cd.clip_end = 10
+        ob = bpy.data.objects.new(name, cd)
+        bpy.context.scene.collection.objects.link(ob)
+        ob.location = c["loc"]
+        ob.rotation_euler = (0, 0, 0)          # 朝下看，画面上方 = +y（北）
+        bpy.context.scene.camera = ob
+        sc = bpy.context.scene
+        sc.render.resolution_y = sc.render.resolution_x
+        return
     cd.lens = c["lens"]
     cd.sensor_width = 36
     cd.clip_start = 0.05
