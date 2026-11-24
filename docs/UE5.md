@@ -124,7 +124,8 @@ MetaHuman 本来就能被 iPhone 上的“Live Link Face”应用驱动（演员
 > 2026-11 用户嫌一步步截图教太慢。UE 5.8 自带实验性的 **Unreal MCP** 插件（内部名 ModelContextProtocol），
 > 在编辑器里开一个本机 MCP 服务 `http://127.0.0.1:8000/mcp`（HTTP / SSE，没有鉴权、只给本机用），
 > 能放物体、打光、改材质和蓝图等。远黛的 MCP 客户端支持 Streamable HTTP，所以**远黛自己就能接上去操作 UE**。
-> **没有实测**：远黛和这个插件之间没试过；插件是实验性的，工具多少、能不能看到画面都还不清楚。
+> 2026-11 用户实测：远黛接上后能列出工程里的资产、按类型和修改时间找关卡、打开关卡。放角色、打光、导入文件还没试；能不能看到画面还不清楚。
+> 跟她说要改哪个关卡时**直接说名字**（例如 `Modern_living_room_interior_scene`），别让她猜“刚迁移来的那个”——她会按修改时间去猜，可能猜错。
 
 1. UE：编辑 → 插件，搜 **Unreal MCP** 勾上（看到 **All Toolsets** 也勾上）→ 重启。
 2. UE：编辑 → 编辑器偏好设置 → 通用 → **Model Context Protocol** → 勾 **Auto Start Server**（端口默认 8000）。
