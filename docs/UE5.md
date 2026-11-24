@@ -81,6 +81,40 @@ MetaHuman 本来就能被 iPhone 上的“Live Link Face”应用驱动（演员
 - **隐藏编辑器图标**：在视口里按 **G**（游戏视图）；按 **F11** 让视口全屏。
 - **卡的话**：组装时改用 **UE Optimized**，或者在视口左上角把 **画质（Scalability）** 调到“高”。
 
+## 五点五、用别人做好的角色（不是 MetaHuman）
+
+> 2026-11 用户嫌预设的 MetaHuman 不好看，换成了网上的角色工程（例如 K-POP SERIES: Ryu）。
+> 下面的步骤按 UE 的通用做法写，**还没在用户电脑上走通过**；哪一步界面对不上，截图再改。
+
+**前提：角色的脸上要有 ARKit 的 52 个变形目标（Morph Targets）**，名字像 `jawOpen`、`eyeBlinkLeft`、`mouthSmileLeft`
+（大小写无所谓）。商品页写着 “ARKit / Apple Blendshapes / Perfect Sync / 支持 Live Link Face” 的一般都有；
+只有 `A I U E O`、`Joy` 这类（VRM 常见）或者没有的，远黛发的表情对不上，要先在 Blender / Maya 里加。
+
+1. **检查变形目标**：在内容浏览器里双击角色的骨骼网格体（整身的那个，例如 `SK_RYU_PERFORMANCE`；脸也可能在单独的 `…_HEAD` 上）
+   → 菜单 **窗口 → 变形目标预览器（Morph Target Previewer）**，看列表里有没有上面那些名字。拖一下 `jawOpen` 的滑条，嘴应该张开。
+2. **开插件**：编辑 → 插件，勾 **Live Link**、**Apple ARKit Face Support**，重启。
+   再按第二节第 3 步取消“处于后台时占用较少 CPU”。
+3. **先看看工程里有没有现成的**：角色包常在 `Demo` 之类的目录里带一个用 Live Link Face 的动画蓝图（名字里常有 `ABP`、`LiveLink`、`Face`）。
+   有的话直接用它，把里面的 Subject 改成 **YuanDai**，跳到第 5 步。
+4. **没有就自己做一个动画蓝图**：
+   - 在骨骼网格体上右键 → **创建 → 动画蓝图（Anim Blueprint）**，起名 `ABP_YuanDai`，双击打开；
+   - 在 **AnimGraph** 里右键搜 **Live Link Pose**，放一个，**Live Link Subject Name** 选 **YuanDai**（远黛要开着“发给 UE5”才会出现）；
+   - 把它的输出连到 **Output Pose** → 编译 → 保存。
+   - 远黛只发表情，不发骨骼动作，所以身体会是默认的 T / A 字形站姿，和 MetaHuman 粗版一样。
+5. **给场景里的她用上**：在场景里点选她（大纲里的 `SK_RYU_…`，其他角色可以删掉，或另建一个空关卡只放一个）
+   → 细节面板 **动画（Animation）** → **动画模式** 选 **使用动画蓝图（Use Animation Blueprint）** → **动画类** 选 `ABP_YuanDai`
+   （角色由好几块拼起来时，选**头/脸所在的那一块**）。
+6. **试**：按 Alt+S 模拟 → 远黛设置页点 **让她笑着说一句**。嘴和眼睛动 = 接好了。
+
+**脸不动时**：
+- 先在 **窗口 → 虚拟制片 → Live Link** 里确认 YuanDai 是绿点（没有就看下面的“排查”）。
+- 曲线驱动变形目标还要看骨架里的曲线设置：打开她的骨架（Skeleton）→ **窗口 → 动画曲线（Anim Curves）**，
+  看有没有 `JawOpen` 这些曲线、是否勾了 **变形目标（Morph Target）**；没有就添加、勾上（这条没实测，对不上截图给我）。
+- **头不会转**：远黛发的头部转动是 `HeadYaw / HeadPitch / HeadRoll` 三条曲线，MetaHuman 会自己接，普通角色要在动画蓝图里
+  用 **变换（修改）骨骼（Transform (Modify) Bone）** 接到头/脖子骨骼上。这一版先不做，脸能动了再说。
+
+**授权**：这类角色多是付费资产（Ryu 在 ArtStation 标价 149 美元），要用正规渠道买来的版本；角色工程放在远黛仓库外面，别提交进来。
+
 ## 六、可以调的（远黛设置 → UE5 形象 → 连接设置）
 
 | 设置 | 默认 | 什么时候改 |
