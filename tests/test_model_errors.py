@@ -348,10 +348,11 @@ def test_thinking_only_is_enough_to_never_resend_the_request():
 
 
 def test_local_model_that_is_slow_to_start_is_not_sent_the_same_request_again():
-    from yuandai.models import LOCAL_READ_TIMEOUT, is_local_url, read_timeout
+    from yuandai.models import is_local_url, read_timeout
     assert is_local_url("http://127.0.0.1:11434/v1") and is_local_url("http://192.168.1.5:1234/v1")
     assert not is_local_url("https://api.deepseek.com/v1")
-    assert read_timeout(Settings(base_url="http://127.0.0.1:11434/v1")) == LOCAL_READ_TIMEOUT
+    assert read_timeout(Settings(base_url="http://127.0.0.1:11434/v1")) == 600 + 30     # 比卡住判定多等半分钟
+    assert read_timeout(Settings(base_url="http://127.0.0.1:11434/v1", stall_timeout=1800)) == 1830
     assert read_timeout(Settings(base_url="https://api.deepseek.com/v1")) == 120
     c = client([httpx.ReadTimeout("还在加载"), httpx.Response(200, json=OK)],
                settings=Settings(base_url="http://127.0.0.1:11434/v1"))

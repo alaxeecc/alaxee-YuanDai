@@ -159,11 +159,6 @@ class StreamAbandoned(Exception):
     """这一步已经被停下 / 超时了：不再要模型后面写的字（由边写边传的回调抛出，中止读取）。"""
 
 
-# 本机模型（Ollama、LM Studio…）第一次回应前可能要先加载模型、处理很长的上下文：
-# 一个字都还没出来时最多等这么久（秒）；之后每来一段字重新计时。设置里的 timeout 更大时按设置
-LOCAL_READ_TIMEOUT = 600
-
-
 def is_local_url(url: str) -> bool:
     """模型接口是不是在本机 / 局域网（本机模型：重发请求只会让它再从头算一遍）。"""
     host = (urlparse(url or "").hostname or "").lower()
@@ -177,9 +172,13 @@ def is_local_url(url: str) -> bool:
 
 
 def read_timeout(settings: Settings) -> float:
-    """连续多久收不到模型的任何字节就算超时（秒）。"""
+    """连续多久收不到模型的任何字节就算连接超时（秒）。
+    本机 / 局域网模型加载、处理长上下文时可能很久不出字：比“卡住判定”（stall_timeout）多等半分钟——
+    由远黛自己的卡住判定先停下、说清楚做到了哪一步，这个只是兜底。"""
     t = float(settings.timeout)
-    return max(t, LOCAL_READ_TIMEOUT) if is_local_url(settings.base_url) else t
+    if not is_local_url(settings.base_url):
+        return t
+    return max(t, float(settings.stall_timeout) + 30)
 
 
 class ThinkSplit:

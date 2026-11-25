@@ -580,22 +580,23 @@ def tub(it, M):
     F.sphere("托盘烛光", (cx + 0.12, ty, h + 0.11), 0.01, M["fairy"], scale=(1, 1, 1.8), seg=10)
     box("托盘上的书", cx - 0.2, ty - 0.07, h + 0.02, cx - 0.02, ty + 0.07, h + 0.045, M["book_a"])
     F.sphere("托盘玫瑰", (cx + 0.02, ty + 0.07, h + 0.04), 0.025, M["rose"], seg=12)
-    # 窗边台面上：一摞毛巾、几个瓶子、一小瓶花、一支香薰蜡烛
+    # 窗边那条台面（中段；两头垂着纱帘）：几个瓶子、一小瓶花、一支香薰蜡烛
     ex = x1 - 0.06
-    for k in range(3):
-        F.soft_box("叠好的毛巾", ex - 0.05, y1 - 0.5, h + k * 0.05, ex + 0.04, y1 - 0.25, h + 0.045 + k * 0.05,
-                   M["towel"] if k % 2 == 0 else M["towel_white"], round_=0.015)
     for k, (yy, hh, mat) in enumerate(((cy + 0.35, 0.18, "porcelain"), (cy + 0.45, 0.14, "pot"), (cy + 0.53, 0.11, "gold"))):
         F.cylinder("浴室瓶子", (ex, yy, h), 0.028, hh, M[mat], seg=16)
-    F.cylinder("小花瓶", (ex, cy - 0.55, h), 0.03, 0.12, M["porcelain"], seg=16)
+    F.cylinder("小花瓶", (ex, cy - 0.5, h), 0.03, 0.12, M["porcelain"], seg=16)
     for k in range(4):
-        F.sphere("花", (ex + 0.025 * math.cos(k * 1.6), cy - 0.55 + 0.025 * math.sin(k * 1.6), h + 0.15), 0.022,
+        F.sphere("花", (ex + 0.025 * math.cos(k * 1.6), cy - 0.5 + 0.025 * math.sin(k * 1.6), h + 0.15), 0.022,
                  M["rose"] if k % 2 else M["fur_pink"], seg=10)
-    F.cylinder("香薰蜡烛", (ex, cy - 0.85, h), 0.035, 0.07, M["pot"], seg=16)
+    F.cylinder("香薰蜡烛", (ex, cy - 0.3, h), 0.035, 0.07, M["pot"], seg=16)
+    # 南头台面（龙头旁边，靠屋里这侧）：一摞叠好的毛巾
+    for k in range(3):
+        F.soft_box("叠好的毛巾", cx - 0.36, y0 + 0.03, h + k * 0.05, cx - 0.12, y0 + 0.19, h + 0.045 + k * 0.05,
+                   M["towel"] if k % 2 == 0 else M["towel_white"], round_=0.015)
     # 缸边地上一块粉色毛绒防滑垫
     F.soft_box("浴室地垫", x0 - 0.6, cy - 0.45, 0, x0 - 0.06, cy + 0.45, 0.02, M["rug_pink"], round_=0.01, subd=0)
     lamp("浴缸边烛光", cx + 0.12, ty, h + 0.18, 3)
-    lamp("窗台香薰烛光", ex, cy - 0.85, h + 0.15, 2)
+    lamp("窗台香薰烛光", ex, cy - 0.3, h + 0.15, 2)
 
 
 def basin(it, M):
@@ -676,7 +677,7 @@ def toilet(it, M):
 
 
 def bath_extras(room, M, plan):
-    """浴室墙面贴砖（洗手台、马桶那几面墙贴到 1.2 米，淋浴间贴到顶）。浴缸台面贴着落地窗，不挂纱帘。"""
+    """浴室墙面贴砖（洗手台、马桶那几面墙贴到 1.2 米，淋浴间贴到顶）；落地窗两头白纱帘，垂到浴缸台面上方。"""
     x0, y0, x1, y1 = room["rect"]
     t = K["WALL_T"] / 2
     to = K["OUTER_T"] / 2
@@ -697,6 +698,15 @@ def bath_extras(room, M, plan):
     tile_wall("北墙瓷砖", db, W - 0.1, y1 - t, 0.09, 1.2, True, -1, wt)
     for zb in (1.2,):
         box("瓷砖收边", x0 + t, y0 + to, zb, W - 0.1, y0 + to + 0.015, zb + 0.015, M["gold"])
+    # 白纱帘：落地窗两头各收一片（拉开的样子），不落地，垂到浴缸台面上方一点
+    tub = next(i for i in plan["furniture"]["bath"] if i["id"] == "tub")
+    bottom = tub.get("h", 0.56) + 0.07
+    cx = W - 0.145                                  # 贴着窗框里侧（窗框里面是 W - 0.10），台面上的东西放在它外面
+    ya, yb = y0 + to + 0.02, y1 - t - 0.02
+    for name, (a, b) in (("南", (ya, ya + 0.5)), ("北", (yb - 0.5, yb))):
+        d = F.drape(f"浴室纱帘_{name}", a, b, K["CEIL"] - 0.06, bottom, M["sheer_white"], folds=5, depth=0.03, flare=1.04)
+        d.location.x = cx
+    box("浴室窗帘轨道", cx - 0.015, ya, K["CEIL"] - 0.06, cx + 0.015, yb, K["CEIL"] - 0.03, M["gold"])
 
 
 # ───────────────────────── 玄关、衣帽间 ─────────────────────────

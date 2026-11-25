@@ -335,7 +335,7 @@ def test_tasks_list_detail_and_resume(env):
     task_id = done["task_id"]
 
     lst = c.get("/api/tasks").json()["tasks"]
-    assert lst[0]["task_id"] == task_id and lst[0]["status_text"] == "步数用完" and lst[0]["resumable"]
+    assert lst[0]["task_id"] == task_id and lst[0]["status_text"] == "暂停" and lst[0]["resumable"]
     detail = c.get(f"/api/tasks/{task_id}").json()
     assert detail["sequence_problems"] == [] and detail["events"][0]["type"] == "task.started"
     assert c.get("/api/tasks/t-nope").status_code == 404
@@ -562,15 +562,24 @@ def test_guess_provider_treats_localhost_as_127():
     assert guess_provider("http://127.0.0.1:8686/v1") == "locmodel"
 
 
-def test_max_steps_setting(env):
-    """用户反馈：操作 UE 时老是“达到最大步数 25”。默认放宽到 60，并且能在 设置 → 权限 里改（5–300）。"""
+def test_stall_setting_and_no_step_or_time_limit(env):
+    """用户（2026-11-25）：长任务别再被步数、时间限制掐断；只在卡住（一长段时间没有任何动静）时才停。
+    设置 → 权限 里改“卡住多久就停下”（3–60 分钟，默认 10）；以前网页存过的步数上限不再生效。"""
+    import yuandai.config as config
     c, st = env["client"], env["state"]
+    local = env["state"].local_path
+    local.parent.mkdir(parents=True, exist_ok=True)
+    config.write_local_settings({"budget": {"max_steps": 60, "task_time_limit": 1800}}, local)   # 旧网页存的
+    with st.lock:
+        st.reload()
+    assert st.settings.max_steps == 0 and st.agent.settings.max_steps == 0
     r = save(c, env["work"])
-    assert r.status_code == 200 and r.json()["state"]["settings"]["max_steps"] == 60
-    assert save(c, env["work"], max_steps=500).status_code == 422
-    assert save(c, env["work"], max_steps=2).status_code == 422
-    r = save(c, env["work"], max_steps=120)
-    assert r.json()["state"]["settings"]["max_steps"] == 120 and st.settings.max_steps == 120
-    assert st.agent.settings.max_steps == 120
-    r = save(c, env["work"])                                    # 不带 max_steps（旧网页）：不改
-    assert r.json()["state"]["settings"]["max_steps"] == 120
+    assert r.status_code == 200 and r.json()["state"]["settings"]["stall_minutes"] == 10
+    assert "budget" not in config.read_local_settings(local)            # 旧的步数 / 时间上限顺手清掉
+    assert save(c, env["work"], stall_minutes=90).status_code == 422
+    assert save(c, env["work"], stall_minutes=1).status_code == 422
+    r = save(c, env["work"], stall_minutes=25)
+    assert r.json()["state"]["settings"]["stall_minutes"] == 25 and st.agent.settings.stall_timeout == 1500
+    r = save(c, env["work"], max_steps=120)                            # 旧网页还带着 max_steps：不理它
+    assert r.status_code == 200 and st.agent.settings.max_steps == 0
+    assert r.json()["state"]["settings"]["stall_minutes"] == 25        # 不带 stall_minutes：不改

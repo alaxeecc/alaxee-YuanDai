@@ -25,7 +25,7 @@ RUNNING = "running"
 COMPLETED = "completed"
 FAILED = "failed"          # 模型调用出错等
 STOPPED = "stopped"        # 用户点了停止
-PAUSED = "paused"          # 步数用完
+PAUSED = "paused"          # 先停下：原地打转（同样的调用、同样的结果反复出现），或到了 config.yaml 里设的步数上限
 INTERRUPTED = "interrupted"  # 远黛被关闭/崩溃时任务还在进行
 TIMED_OUT = "timed_out"      # 整个任务超过时间上限，或模型太久没有回应
 PARTIAL = "partial"          # 给出了回答，但检查员修正之后仍认为有没做好的地方
@@ -37,7 +37,7 @@ ANSWERED = {COMPLETED, PARTIAL}
 
 STATUS_TEXT = {
     RUNNING: "进行中", COMPLETED: "已完成", FAILED: "出错", STOPPED: "已停止",
-    PAUSED: "步数用完", INTERRUPTED: "被中断", TIMED_OUT: "超时", PARTIAL: "部分完成",
+    PAUSED: "暂停", INTERRUPTED: "被中断", TIMED_OUT: "超时", PARTIAL: "部分完成",
 }
 
 _SECRET_KEY = re.compile(r"(api[_-]?key|token|secret|password|passwd|authorization|cookie)", re.I)
