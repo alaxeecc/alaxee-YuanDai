@@ -14,7 +14,7 @@
     --samples N       采样数（默认 96；越大越干净越慢）
     --size WxH        分辨率（默认 1280x720）
     --camera NAME     用哪个机位（见 CAMERAS）
-    --time dusk       窗外时间（现在只有 dusk = 傍晚；以后加 day / night）
+    --time dusk       窗外时间：day = 白天（上午）、dusk = 傍晚、night = 夜里；光照跟着变
     --rooms a,b       只摆这几个房间的家具（默认 all；墙、地板、灯总是整套都搭）
     --no-furniture    只搭空房间（墙、地板、落地窗、窗外江景、灯）
     --no-soft         不做布料模拟和毛发（快，用来看摆放）
@@ -29,6 +29,7 @@ import sys
 from pathlib import Path
 
 import bpy
+from mathutils import Vector
 import yaml
 
 HERE = Path(__file__).resolve().parent
@@ -40,8 +41,31 @@ WALL_T = 0.12          # 内墙厚
 OUTER_T = 0.24         # 外墙厚
 
 # horizon：地平线在图里从上往下的比例；fov_deg：这张图的水平视角；center_bearing：图中心朝哪（从北顺时针）
-VIEWS = {"dusk": {"image": HOME / "view" / "view_dusk.jpg", "horizon": 0.58, "fov_deg": 100, "center_bearing": 86,
-                  "strength": 1.6, "world": (0.32, 0.30, 0.45)}}
+# 三张图是同一个构图：夜景是 AI 生成的高处俯视（约 100 米高，在外滩南京东路口往东看，楼的左右顺序照着用户在外滩拍的照片
+# view/ref/bund_photo_*.jpg），再往左右扩宽（江保持笔直），中间贴回原图保持清晰；白天、傍晚从夜景改光线出来。
+# 量的：东方明珠在图里 39.4%、上海中心 60.8%，对岸江边线在 66.8% 高，远处城市的地平线在 44%。
+# fov 120：东方明珠和上海中心差约 26°（实际约 22°）。AI 图里楼画得比实际矮，按水平间距贴楼会显得太矮太远，
+#   按高度贴间距又太宽，取个中间值：东方明珠顶在视平线上约 13°（实际约 20°）。
+# 原图里远处地平线（= 视平线）在 44% 高；对岸江边线在视平线下约 7.6°，是“高层往下看”的感觉。
+# center_bearing 80：用户看了 101、91 两版都说视觉重心偏右、左边太空，要“图往左移、视角往右（往南）移”，
+#   一共往左挪了 21°。东方明珠在方位约 67°，环球 / 上海中心在约 84°~90°，楼最密的那块落在东偏北一点，
+#   从卧室、客厅看都大致在窗的正中，左边也有楼。（圆柱贴图只能转、不能真的平移视点；1 公里外的楼，
+#   视点往南挪几百米看起来基本就是整体往左移。）
+# 俯视的图天空占得少：图的上面补了一截和原图一样高的天空渐变（原图在 view/work/view_*_raw.jpg），所以视平线 0.44 → 0.72。
+_VIEW = {"horizon": 0.72, "fov_deg": 120, "center_bearing": 80}
+VIEWS = {
+    # 白天（上午十点多）：太阳在东南偏东、斜着照进来；屋里不开灯，主要靠窗外的天光
+    "day": {**_VIEW, "image": HOME / "view" / "view_day.jpg", "strength": 2.6, "world": (0.62, 0.74, 0.92),
+            "world_strength": 1.0, "lamps": 0.0, "sky": 350.0, "sun": (118, 38, 25.0), "exposure": -0.9},
+    # 傍晚：第一版一直用的这个
+    "dusk": {**_VIEW, "image": HOME / "view" / "view_dusk.jpg", "strength": 1.6, "world": (0.32, 0.30, 0.45),
+             "world_strength": 0.3, "lamps": 1.0, "sky": 0.0, "sun": None, "exposure": 0.0},
+    # 夜里（九点）：窗外暗，屋里暖灯稍微亮一点
+    "night": {**_VIEW, "image": HOME / "view" / "view_night.jpg", "strength": 1.1, "world": (0.05, 0.06, 0.12),
+              "world_strength": 0.15, "lamps": 1.3, "sky": 0.0, "sun": None, "exposure": 0.1,
+              # 玻璃反光调弱：夜里窗外暗，玻璃上反出的屋里（采样少）是一片麻点，降噪去不掉
+              "glass_ior": 1.06},
+}
 
 # 机位：位置、看向哪里、焦距（mm）
 CAMERAS = {
@@ -52,7 +76,7 @@ CAMERAS = {
     "bedroom_corner": {"loc": (3.85, 3.0, 1.5), "look": (7.6, 6.0, 1.1), "lens": 24},
     "bedroom_main_wide": {"loc": (3.5, 3.12, 1.45), "look": (7.6, 5.6, 1.2), "lens": 18},
     # 从床尾往窗外看
-    "bedroom_window": {"loc": (4.4, 4.2, 1.35), "look": (7.6, 4.9, 1.35), "lens": 22},
+    "bedroom_window": {"loc": (4.4, 3.9, 1.35), "look": (7.6, 4.6, 1.35), "lens": 22},
     # 近看床（检查被子、枕头、玩偶）
     "bedroom_bed_close": {"loc": (4.55, 4.2, 1.3), "look": (6.0, 6.0, 0.65), "lens": 32},
     # 近看地毯和书架那一侧
@@ -478,10 +502,11 @@ def build_view(time: str, col):
         x = cx + radius * math.sin(az)
         y = cy + radius * math.cos(az)
         u = 0.5 + (az - c) / fov
-        # 往下多延伸一截（从 120 米高往下看得到），图下面的部分用镜像的江面补
-        verts += [(x, y, zb - 0.6 * height), (x, y, zt)]
-        uvs += [(u, -0.6), (u, 1.0)]
-    faces = [(2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1) for i in range(steps)]
+        # 往下多延伸一截（从高处往下看得到），图下面的部分用镜像的江面补；往上也延伸一截，用镜像的天空补
+        # （俯视的图天空占得少，不补的话从屋里抬头能看到图的上边缘）
+        verts += [(x, y, zb - 0.6 * height), (x, y, zt), (x, y, zt + 0.8 * height)]
+        uvs += [(u, -0.6), (u, 1.0), (u, 1.8)]
+    faces = [(3 * i + k, 3 * i + 3 + k, 3 * i + 4 + k, 3 * i + 1 + k) for i in range(steps) for k in (0, 1)]
     me = bpy.data.meshes.new("窗外江景")
     me.from_pydata(verts, [], faces)
     me.update()
@@ -497,7 +522,50 @@ def build_view(time: str, col):
     bpy.context.scene.world = world
     world.use_nodes = True
     world.node_tree.nodes["Background"].inputs["Color"].default_value = (*v["world"], 1)
-    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.3
+    world.node_tree.nodes["Background"].inputs["Strength"].default_value = v.get("world_strength", 0.3)
+
+
+def apply_time(time: str, col):
+    """按时间调灯：室内灯整体乘一个系数；白天在落地窗内侧放一排朝屋里的面光源（天光）和一个太阳。
+    要在家具（带的小灯）都摆好之后调用。"""
+    v = VIEWS[time]
+    g = bpy.data.materials.get("窗玻璃")
+    if g and "glass_ior" in v:
+        g.node_tree.nodes["Fresnel"].inputs["IOR"].default_value = v["glass_ior"]
+    k = v.get("lamps", 1.0)
+    for ld in bpy.data.lights:
+        if ld.type != "SUN":
+            ld.energy *= k
+    win = PLAN["windows"][0]
+    wx, W0, W1 = win["line"][0], win["line"][1], win["line"][3]
+    if v.get("sky"):
+        # 每 1.5 米一块，贴着玻璃内侧、朝西（屋里）照；相机看不到它，也不在玻璃上反出来
+        n = max(1, round((W1 - W0) / 1.5))
+        for i in range(n):
+            ld = bpy.data.lights.new(f"窗口天光_{i}", "AREA")
+            ld.shape = "RECTANGLE"
+            ld.size = (W1 - W0) / n * 0.95
+            ld.size_y = CEIL - 0.3
+            ld.energy = v["sky"] / n
+            ld.color = (0.86, 0.92, 1.0)
+            ob = bpy.data.objects.new(ld.name, ld)
+            ob.location = (wx - 0.07, W0 + (i + 0.5) * (W1 - W0) / n, CEIL / 2)
+            ob.rotation_euler = (math.pi / 2, 0, math.pi / 2)    # 面光默认朝 -z；转成朝 -x（屋里）
+            ob.visible_camera = False
+            ob.visible_glossy = False
+            col.objects.link(ob)
+    if v.get("sun"):
+        bearing, elev, strength = v["sun"]
+        ld = bpy.data.lights.new("太阳", "SUN")
+        ld.energy = strength
+        ld.angle = math.radians(1.5)
+        ld.color = (1.0, 0.95, 0.86)
+        ob = bpy.data.objects.new("太阳", ld)
+        # 太阳光朝自己的 -z 照。光从 bearing 方向来 → 灯的 -z 指向 bearing 的反方向
+        b, e = math.radians(bearing), math.radians(elev)
+        d = Vector((-math.sin(b) * math.cos(e), -math.cos(b) * math.cos(e), -math.sin(e)))
+        ob.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
+        col.objects.link(ob)
 
 
 def build_room_shell(rid, col, mats):
@@ -659,7 +727,7 @@ def main(argv):
     ap.add_argument("--camera", default="bedroom_main",
                     help="机位（见 CAMERAS）；逗号分隔多个 = 搭一次、每个机位各渲染一张：--render 给的是文件名前缀")
     ap.add_argument("--time", default="dusk", choices=sorted(VIEWS))
-    ap.add_argument("--exposure", type=float, default=0.0)
+    ap.add_argument("--exposure", type=float, default=None, help="曝光（不填 = 按 --time 的默认）")
     ap.add_argument("--rooms", default="all", help="摆哪些房间的家具（逗号分隔的 id，all = 全部）")
     ap.add_argument("--no-furniture", action="store_true", help="只搭空房间")
     ap.add_argument("--no-soft", action="store_true", help="不做布料模拟和毛发（快，用来看摆放）")
@@ -688,6 +756,9 @@ def main(argv):
             else:
                 add_lamps(rooms.build_room(rid, PLAN, col, kit), col)
     build_view(args.time, collection("窗外"))
+    apply_time(args.time, collection("时间光照"))
+    if args.exposure is None:
+        args.exposure = VIEWS[args.time].get("exposure", 0.0)
     cams = args.camera.split(",")
     for c in cams:
         if c not in CAMERAS:
