@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import random
 import socket
 import sys
@@ -485,7 +486,7 @@ def test_walker_follows_the_route_and_switches_room_where_she_actually_is():
     assert c["walking"] and c["room"] == "hall" and c["camera"] == "hall_entry"
     d = w.where(105.0)                                            # 走到了：停在地点上，转向地点的朝向
     assert d == {"pos": (1.0, 4.0), "face": 270.0, "walking": False, "room": "hall", "camera": "hall_entry",
-                 "spot": "hall_spot", "pose": ""}                 # 走到了、远黛的新状态还没到：先站着（不接着播走路）
+                 "spot": "hall_spot", "pose": "", "dest_camera": ""}                 # 走到了、远黛的新状态还没到：先站着（不接着播走路）
     assert c["pose"] == "walk"
     w.feed({"v": 1, "state": "idle"}, 106.0)                      # 旧版远黛 / 小世界关着：不带 world，原地不动
     assert w.where(106.0)["pos"] == (1.0, 4.0)
@@ -569,21 +570,45 @@ def test_body_walks_her_and_cuts_to_the_room_camera(monkeypatch):
     class CameraActor(Actor):
         def __init__(self, *a):
             super().__init__(*a)
-            self.comp = Struct(filmback=Struct(sensor_width=23.76, sensor_height=13.365))
+            self.comp = Struct(filmback=Struct(sensor_width=23.76, sensor_height=13.365), current_focal_length=22.0)
 
         def get_cine_camera_component(self):
             return self.comp
 
+        def get_actor_forward_vector(self):
+            r = math.radians(self.rot.yaw)
+            return Vector(math.cos(r), math.sin(r), 0.0)
+
+        def get_actor_right_vector(self):
+            r = math.radians(self.rot.yaw)
+            return Vector(-math.sin(r), math.cos(r), 0.0)
+
+        def get_actor_up_vector(self):
+            return Vector(0.0, 0.0, 1.0)
+
+    def trace(world, a, b, *rest):
+        """卧室和玄关之间的墙在 x = 320，门在 y -460 … -370（UE 坐标）。"""
+        if (a.x - 320) * (b.x - 320) >= 0:
+            return None
+        k = (320 - a.x) / (b.x - a.x)
+        y = a.y + (b.y - a.y) * k
+        if -460 <= y <= -370:
+            return None
+        return ("hit", math.dist((a.x, a.y), (320, y)))
+
     class Character(Actor):
         pass
 
-    cams = [CameraActor("CAM_bedroom_main", (345, -415, 150)), CameraActor("CAM_hall_entry", (35, -400, 160))]
+    cams = [CameraActor("CAM_bedroom_main", (345, -415, 150), -8.23),     # 卧室：在卧室门边朝东看
+            CameraActor("CAM_hall_entry", (35, -400, 160), -63.9)]         # 玄关：朝东北（厨房）看
     views = []
     pc = V(set_view_target_with_blend=lambda cam, t: views.append(cam.label))
     fake = V(Vector=Vector, Rotator=Rot, CameraActor=CameraActor, Character=Character,
-             SystemLibrary=V(is_valid=lambda o: o is not None),
+             SystemLibrary=V(is_valid=lambda o: o is not None, line_trace_single=trace),
+             TraceTypeQuery=V(TRACE_TYPE_QUERY1=1), DrawDebugTrace=V(NONE=0),
              GameplayStatics=V(get_all_actors_of_class=lambda world, cls: [c for c in cams if isinstance(c, cls)],
-                               get_player_controller=lambda world, i: pc))
+                               get_player_controller=lambda world, i: pc,
+                               break_hit_result=lambda h: (True, False, 0.0, h[1])))
     monkeypatch.setattr(ub, "unreal", fake)
     b = ub.Body.__new__(ub.Body)
     b.cfg, b.walker, b.walk_info, b.world, b.assets, b.played, b.played_at = dict(ub.DEFAULT_CONFIG), ub.Walker(), {}, "w", {}, "", 0
@@ -598,21 +623,25 @@ def test_body_walks_her_and_cuts_to_the_room_camera(monkeypatch):
     assert cams[0].comp.filmback.sensor_width == 36.0 and cams[0].comp.filmback.sensor_height == 20.25
     b._walk(None, 0.1)
     assert views == ["CAM_bedroom_main"]                          # 同一个房间不重复切
-    # 去玄关：过了门才切镜头；朝北的方位角（0°）在 UE 里是 -Y（yaw -90）
-    b.walker.feed({"world": {"spot": "x", "at": {"pos": [1.0, 4.0], "face": 0.0},
-                             "move": {"path": [[6.55, 3.85], [3.2, 4.15], [1.0, 4.0]], "dur": 6.0, "left": 6.0}},
+    # 去玄关：镜头看得到她才切过去（走到卧室镜头背后、玄关镜头又还看不到时，先不乱切）；
+    # 朝北的方位角（0°）在 UE 里是 -Y（yaw -90）
+    b.walker.feed({"world": {"spot": "x", "room": "hall", "at": {"pos": [2.0, 5.5], "face": 0.0},
+                             "move": {"path": [[6.55, 3.85], [3.2, 4.15], [2.0, 5.5]], "dur": 6.0, "left": 6.0}},
                    "rooms": ROOMS}, 1.0)
+    seen = []
     for k in range(80):
         b._walk(None, 1.0 + k * 0.1)
+        seen.append((round(b.actor.loc.x), b.view_name))
     assert views == ["CAM_bedroom_main", "CAM_hall_entry"]
-    assert (b.actor.loc.x, b.actor.loc.y) == pytest.approx((100, -400))
+    assert all(v == "bedroom_main" for x, v in seen if x > 400)    # 在卧室里走：卧室镜头一直看得到
+    assert (b.actor.loc.x, b.actor.loc.y) == pytest.approx((200, -550))
     assert b.actor.rot.yaw == pytest.approx(-90.0 - 90.0)
+    assert b.walk_info["camera"] == "CAM_hall_entry"
     # 屏幕前没有朝向：面对这个房间的镜头
     b.walker.feed({"world": {"spot": "screen_front", "at": {"pos": [0.9, 5.15], "face": None}, "move": None},
                    "rooms": ROOMS}, 20.0)
     for k in range(20):
         b._walk(None, 20.0 + k * 0.1)
-    import math
     want = math.degrees(math.atan2(-400 - (-515), 35 - 90))
     assert (b.actor.rot.yaw + 90.0 - want + 180) % 360 - 180 == pytest.approx(0.0, abs=0.01)
     # 镜头摆错了位置：报出来
@@ -756,3 +785,15 @@ def test_describe_tells_where_she_is_and_what_is_missing():
                                       "problem": "挪不动她：要到 (1, 2)，她还在 (3, 4)"}})
     assert "bedroom" in text and "缺动画" in text and "挪不动她" in text
     assert "点“运行”" in ue_body.describe({"world": "编辑器（点“模拟”后才播动作）", "actor": True})
+
+
+def test_in_view_and_choose_camera():
+    loc, f, r, u = (0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)
+    assert ub.in_view(loc, f, r, u, 90, 60, (300, 100, 0))
+    assert not ub.in_view(loc, f, r, u, 90, 60, (300, 400, 0))          # 太偏
+    assert not ub.in_view(loc, f, r, u, 90, 60, (-300, 0, 0))           # 在背后
+    sees = {"a": True, "b": True, "c": False}
+    assert ub.choose_camera("a", sees, "c", "b", walking=True) == "a"   # 走路时现在这个还看得到：不切
+    assert ub.choose_camera("c", sees, "c", "b", walking=True) == "b"   # 看不到了：目的地的
+    assert ub.choose_camera("a", sees, "b", "", walking=False) == "b"   # 停下来：她所在房间的
+    assert ub.choose_camera("a", {"a": False, "b": False}, "b", "", walking=True) == "b"   # 都看不到：所在房间的
