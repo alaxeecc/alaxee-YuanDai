@@ -18,6 +18,7 @@ python tests/e2e/fake_model.py <端口>
     只在她刚“凑近了说”过、之后还没主动说过时，记下一个想跟你说的念头（让界面自检能等到她主动说话）
   - 主动找你说话的提示（“（这条不是用户发的…”）→ 带【动作：挥手】的一句
   - “撒个娇” → 系统提示里有配动作的说明时，回答开头带【动作：凑近】
+  - “想一想” → 边写边传（stream）：先慢慢吐 1.5 秒思考过程（reasoning_content 和 <think>），再回答
   - 其他 → 回复“收到：<原话>”
   - 评估 Skill：“评估演示”且技能目录里有 ui-demo → 她自己调用 load_skill 读它，读到后回答“按演示做法：…”；
     评分员 → 回答里有“演示做法”判为做到了（所以“用 Skill”通过、“不用”不通过）
@@ -170,6 +171,9 @@ class Handler(BaseHTTPRequestHandler):
             # 屏幕小世界：系统提示里有配动作的说明时，她选“凑近”（证明说明真的送到了模型）
             gesture = "【动作：凑近】\n" if "【动作：X】" in msgs[0]["content"] else ""
             msg = {"role": "assistant", "content": gesture + "收到：" + text[:100]}
+        elif "想一想" in text and last["role"] == "user" and body.get("stream"):
+            self._think_then_answer()
+            return
         elif "加法" in text:
             msg = self._call("demo__add", {"a": 2, "b": 3})
         elif "截个图" in text:
@@ -198,6 +202,26 @@ class Handler(BaseHTTPRequestHandler):
         if (recent.rfind("凑近了说") > recent.rfind("她想跟你说件事") and "你还记着想跟用户说" not in text):
             tell = "窗台上落了一只小鸟"
         return {"happened": "窗台上落了一只小鸟" if tell else "", "tell": tell, "next": nxt}
+
+    def _think_then_answer(self):
+        """像本机推理模型那样：想很久（一直在吐思考），最后才回答。"""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+
+        def put(delta):
+            chunk = {"choices": [{"index": 0, "delta": delta}]}
+            self.wfile.write(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode())
+            self.wfile.flush()
+
+        put({"role": "assistant"})
+        for i in range(6):
+            time.sleep(0.25)
+            put({"reasoning_content": f"第{i + 1}步，"})
+        put({"content": "<think>再核对一遍。</think>"})
+        put({"content": "想好了：答案是 42。"})
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
 
     @staticmethod
     def _call(name, args):

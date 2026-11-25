@@ -12,7 +12,9 @@ from .meaning import resolve as meaning_resolve
 from .providers import clean_customs
 from .routing import resolve as routing_resolve
 
-MIN_STEPS, MAX_STEPS = 5, 300   # 一次任务最多几步（模型调用次数）：设置 → 权限 里能改
+MIN_STEPS = 5                  # 步数上限（只在 config.yaml 里明确写了才有）最少几步
+STALL_MIN, STALL_MAX = 180, 3600   # “连续多久没动静算卡住”（秒）的范围：设置 → 权限 里按分钟改，3–60 分钟
+STALL_DEFAULT = 600
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.yaml"
 DEFAULT_ENV_PATH = PROJECT_ROOT / ".env"
@@ -30,10 +32,10 @@ class Settings:
     timeout: int = 120
     temperature: float = 0.7
     working_dir: Path = field(default_factory=Path.cwd)
-    max_steps: int = 60
+    max_steps: int = 0                    # 一次任务最多几步；0 = 不限（默认）。只看有没有卡住（stall_timeout）
     tool_output_limit: int = 20000
     tool_timeout: int = 120
-    task_time_limit: int = 1800           # 一个任务（每次“继续”重新算）最多做多久（秒）；到时停下并说明做到了哪一步；0 = 不限
+    stall_timeout: int = STALL_DEFAULT    # 她连续多久没有任何动静（没在想、没在写）就算卡住、停下来（秒）；任务本身不限时、不限步数
     allow_shell: bool = False             # 执行系统命令：默认关闭，需要在 config.yaml 明确开启
     allow_read_outside_root: bool = False # 读取/列出/搜索工作目录以外的文件：默认关闭
     allow_write_outside_root: bool = False
@@ -131,6 +133,23 @@ def write_local_settings(data: dict[str, Any], path: Path | None = None) -> None
         yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
 
 
+def _steps(v: Any) -> int:
+    """config.yaml 里写的步数上限：不写 / 0 = 不限。"""
+    try:
+        n = int(v or 0)
+    except (TypeError, ValueError):
+        return 0
+    return 0 if n <= 0 else max(MIN_STEPS, n)
+
+
+def clamp_stall(v: Any) -> int:
+    try:
+        n = int(v) if v not in (None, "") else STALL_DEFAULT
+    except (TypeError, ValueError):
+        n = STALL_DEFAULT
+    return max(STALL_MIN, min(STALL_MAX, n))
+
+
 def load_settings(
     path: Path | None = None,
     env_path: Path | None = None,
@@ -141,7 +160,11 @@ def load_settings(
 
     API Key：真实环境变量 > .env 文件。
     """
-    raw = _deep_merge(_read_yaml(path or DEFAULT_CONFIG_PATH), read_local_settings(local_path))
+    local = read_local_settings(local_path)
+    if isinstance(local.get("budget"), dict):
+        # 以前网页里能设“一次任务最多几步”，现在取消了（只看有没有卡住）：网页存过的旧值不再生效
+        local["budget"] = {k: v for k, v in local["budget"].items() if k not in ("max_steps", "task_time_limit")}
+    raw = _deep_merge(_read_yaml(path or DEFAULT_CONFIG_PATH), local)
 
     # 真实环境变量优先，其次才是 .env 文件
     env: dict[str, str] = read_env_file(env_path or DEFAULT_ENV_PATH)
@@ -172,10 +195,10 @@ def load_settings(
         timeout=int(m.get("timeout", 120)),
         temperature=float(m.get("temperature", 0.7)),
         working_dir=wd,
-        max_steps=max(MIN_STEPS, min(MAX_STEPS, int(b.get("max_steps", 60)))),
+        max_steps=_steps(b.get("max_steps")),
         tool_output_limit=int(b.get("tool_output_limit", 20000)),
         tool_timeout=int(b.get("tool_timeout", 120)),
-        task_time_limit=max(0, int(b.get("task_time_limit", 1800))),
+        stall_timeout=clamp_stall(b.get("stall_timeout")),
         allow_shell=bool(p.get("allow_shell", False)),
         allow_read_outside_root=bool(p.get("allow_read_outside_root", False)),
         allow_write_outside_root=bool(p.get("allow_write_outside_root", False)),

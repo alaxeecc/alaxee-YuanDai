@@ -617,7 +617,8 @@ class SettingsIn(BaseModel):
     working_dir: str = ""
     permissions: Permissions = Permissions()
     verify: bool | None = None  # 完成检查是否请检查员；None 表示不改（兼容旧网页）
-    max_steps: int | None = Field(None, ge=cfg.MIN_STEPS, le=cfg.MAX_STEPS)   # 一次任务最多几步；None = 不改
+    # 她连续多久没有任何动静就算卡住、停下来（分钟，3–60）；None = 不改（兼容旧网页）。任务本身不限时、不限步数
+    stall_minutes: int | None = Field(None, ge=cfg.STALL_MIN // 60, le=cfg.STALL_MAX // 60)
 
 
 class RouteIn(BaseModel):
@@ -1028,7 +1029,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 "key_saved": bool(s.api_key),
                 "key_masked": _mask(s.api_key),
                 "verify": s.verify != "off",
-                "max_steps": s.max_steps,
+                "stall_minutes": round(s.stall_timeout / 60),
                 "permissions": {
                     "allow_shell": s.allow_shell,
                     "allow_read_outside_root": s.allow_read_outside_root,
@@ -1095,9 +1096,14 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         local["permissions"] = body.permissions.model_dump()
         if body.verify is not None:
             local["verify"] = "auto" if body.verify else "off"
-        if body.max_steps is not None:
-            local["budget"] = {**(local.get("budget") if isinstance(local.get("budget"), dict) else {}),
-                               "max_steps": body.max_steps}
+        budget = {k: v for k, v in (local.get("budget") if isinstance(local.get("budget"), dict) else {}).items()
+                  if k not in ("max_steps", "task_time_limit")}           # 以前网页存的步数 / 时间上限：取消了
+        if body.stall_minutes is not None:
+            budget["stall_timeout"] = body.stall_minutes * 60
+        if budget:
+            local["budget"] = budget
+        else:
+            local.pop("budget", None)
         _remember_recent(local, provider, base_url, model)
         cfg.write_local_settings(local, st.local_path)
         with st.lock:

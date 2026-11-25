@@ -16,8 +16,8 @@ from yuandai.config import Settings
 from yuandai.memory import FileMemoryService
 from yuandai.models import MockLLM
 from yuandai.progress import collect, report
-from yuandai.tasks import (COMPLETED, FAILED, PARTIAL, RESUMABLE, STATUS_TEXT, STOPPED, TIMED_OUT, check_sequence,
-                           summarize)
+from yuandai.tasks import (COMPLETED, FAILED, PARTIAL, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TIMED_OUT,
+                           check_sequence, summarize)
 from yuandai.tools import Tool, ToolRegistry
 from yuandai.verify import UNKNOWN_OUTCOME
 
@@ -128,7 +128,7 @@ def test_model_that_never_answers_times_out(settings):
     r = agent.chat("你好")
     assert time.time() - t0 < 2
     assert r.status == TIMED_OUT and TIMED_OUT in RESUMABLE and STATUS_TEXT[TIMED_OUT] == "超时"
-    assert "没有回应" in r.error and "继续" in r.error
+    assert "没有任何动静" in r.error and "卡住" in r.error and "继续" in r.error and "设置 → 权限" in r.error
     assert summarize(agent.tasks.meta(r.task_id))["resumable"] is True
 
 
@@ -149,15 +149,42 @@ def test_stuck_tool_is_given_up_and_the_task_goes_on(settings, monkeypatch):
     assert abandoned == ["stuck_write", "stuck_read"]
 
 
-def test_task_time_limit(settings):
-    settings.task_time_limit = 1
-    llm = MockLLM([call("slow_look", {})])
-    agent = make_agent(settings, llm)
-    slow_tool(agent, "slow_look", 1.2, read_only=True)
-    r = agent.chat("查很久")
-    assert r.status == TIMED_OUT and "时间上限" in r.error
-    assert "只查看过资料或文件（1 次）" in r.error
-    assert "task.time_limit" in [e["type"] for e in agent.tasks.events(r.task_id)]
+def test_no_step_or_time_limit_by_default(tmp_path):
+    """用户（2026-11-25）：任务不限时、不限步数，只要她还在做事就一直做。"""
+    s = Settings()
+    assert s.max_steps == 0 and not hasattr(s, "task_time_limit") and s.stall_timeout == 600
+    work = tmp_path / "w"
+    work.mkdir()
+    s = Settings(working_dir=work, data_dir=tmp_path / "data", verify="off")
+    script = [call("look", {"n": i}, cid=f"c{i}") for i in range(70)] + [answer("看完了")]
+    agent = make_agent(s, MockLLM(script))
+    agent.tools.register(Tool("look", "看一眼", {"type": "object", "properties": {"n": {"type": "integer"}}},
+                              lambda n=0: f"第 {n} 页", read_only=True))
+    r = agent.chat("一页一页看完")
+    assert r.ok and r.answer == "看完了" and r.model_calls == 71         # 以前 60 步就停了
+
+
+def test_spinning_in_place_is_stopped(settings):
+    """一直用完全一样的参数做同一件事、结果也一样：算原地打转（卡住），停下；参数或结果在变就不算。"""
+    settings.max_steps = 0
+    settings.verify = "off"
+    script = [call("check", {}, cid=f"c{i}") for i in range(20)] + [answer("好了")]
+    agent = make_agent(settings, MockLLM(script))
+    agent.tools.register(Tool("check", "看看好了没", {"type": "object", "properties": {}}, lambda: "还没好",
+                              read_only=True))
+    r = agent.chat("等它好")
+    assert r.status == PAUSED and "原地打转" in r.error and r.model_calls == 6
+    assert "task.spinning" in [e["type"] for e in agent.tasks.events(r.task_id)]
+    # 结果在变（比如进度在涨）：她在等一件真的在进行的事，不算打转
+    n = {"i": 0}
+
+    def progress():
+        n["i"] += 1
+        return f"进度 {n['i'] * 10}%"
+    agent = make_agent(settings, MockLLM(list(script)))
+    agent.tools.register(Tool("check", "看看好了没", {"type": "object", "properties": {}}, progress, read_only=True))
+    r = agent.chat("等它好")
+    assert r.ok and r.answer == "好了"
 
 
 def test_run_command_deadline_follows_its_own_timeout(settings):
@@ -251,3 +278,54 @@ def test_stop_during_verification_still_gives_the_answer(settings):
     assert time.time() - t0 < 2.5
     assert r.ok and r.answer == "写好了" and r.status == COMPLETED
     assert r.verification["verdict"] == "unsure" and "检查没做完" in r.verification["reason"]
+
+
+# ---------------------------------------------------------------- 思考很久的模型（本机推理模型）
+
+class LongThinker(MockLLM):
+    """想很久（一直在吐思考过程），总时长远超“没动静”的时限，最后才回答。"""
+
+    def __init__(self, script, seconds=1.5):
+        super().__init__(script)
+        self.seconds = seconds
+
+    def chat(self, messages, tools=None, on_text=None, on_reasoning=None, on_alive=None):
+        end = time.monotonic() + self.seconds
+        while time.monotonic() < end:
+            time.sleep(0.1)
+            if on_reasoning is not None:
+                on_reasoning("嗯，")
+        return super().chat(messages, tools, on_text=on_text, on_alive=on_alive)
+
+
+def test_model_still_thinking_is_not_cut_off_and_thinking_is_shown(settings):
+    agent = make_agent(settings, LongThinker([answer("想好了")], seconds=1.5))
+    agent.model_deadline = lambda: 0.5          # 连续 0.5 秒没动静才算卡住；它一直在想
+    steps = []
+    r = agent.chat("你好", on_step=steps.append)
+    assert r.ok and r.answer == "想好了"
+    kinds = [s.kind for s in steps]
+    assert "reasoning" in kinds and kinds.index("reasoning_end") > max(i for i, k in enumerate(kinds) if k == "reasoning")
+    shown = "".join(s.data["text"] for s in steps if s.kind == "reasoning")
+    assert shown.startswith("嗯，嗯，") and "想好了" not in shown
+    end = next(s for s in steps if s.kind == "reasoning_end")
+    assert end.data["chars"] == len(shown)
+
+
+def test_thinking_from_think_tags_and_reasoning_field_is_shown_not_answered(settings):
+    llm = MockLLM([{"role": "assistant", "content": "<think>先算一下：1 公里 = 1000 米</think>\n\n1 公里是 1000 米。",
+                    "reasoning": "用户问单位换算。"}])
+    agent = make_agent(settings, llm)
+    steps = []
+    r = agent.chat("1 公里多少米", on_step=steps.append)
+    assert r.answer == "1 公里是 1000 米。"
+    shown = "".join(s.data["text"] for s in steps if s.kind == "reasoning")
+    assert shown == "用户问单位换算。先算一下：1 公里 = 1000 米"
+
+
+def test_stall_setting_is_how_long_silence_counts_as_stuck(settings):
+    agent = make_agent(settings, MockLLM([answer("好")]))
+    settings.stall_timeout = 1500
+    assert agent.model_deadline() == 1500
+    settings.stall_timeout = 10                                          # 太短：至少 3 分钟
+    assert agent.model_deadline() == 180

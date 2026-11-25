@@ -196,7 +196,7 @@ function fillSettings() {
   $("#f-working-dir").value = s.working_dir;
   $("#p-shell").checked = s.permissions.allow_shell;
   $("#p-verify").checked = s.verify !== false;
-  $("#p-max-steps").value = s.max_steps || 60;
+  $("#p-stall").value = s.stall_minutes || 10;
   $("#p-read-out").checked = s.permissions.allow_read_outside_root;
   $("#p-write-out").checked = s.permissions.allow_write_outside_root;
   selectProvider(s.provider, false);
@@ -402,7 +402,7 @@ async function testConnection() {
 }
 
 // 鼠标停在数字框上滚动页面时，别顺手把数字改了
-$("#p-max-steps").addEventListener("wheel", (e) => { if (document.activeElement === e.target) e.target.blur(); }, { passive: true });
+$("#p-stall").addEventListener("wheel", (e) => { if (document.activeElement === e.target) e.target.blur(); }, { passive: true });
 
 async function saveSettings(stay = false) {
   const p = providerById(selectedProvider);
@@ -411,7 +411,7 @@ async function saveSettings(stay = false) {
     temperature: parseFloat($("#f-temperature").value),
     working_dir: $("#f-working-dir").value.trim(),
     verify: $("#p-verify").checked,
-    max_steps: Math.max(5, Math.min(300, parseInt($("#p-max-steps").value, 10) || 60)),
+    stall_minutes: Math.max(3, Math.min(60, parseInt($("#p-stall").value, 10) || 10)),
     permissions: {
       allow_shell: $("#p-shell").checked,
       allow_read_outside_root: $("#p-read-out").checked,
@@ -567,7 +567,46 @@ function verifyLine(v) {
   return d;
 }
 
+// 模型的思考过程：边想边显示在一个可以收起的框里，想完自动收起（点一下能再展开）
+function addReasoning(turn, text) {
+  if (!turn.reasoning) {
+    const d = el("details", "reasoning");
+    d.open = true;
+    const s = el("summary");
+    const label = el("span", "r-label", "正在思考");
+    const spin = el("span", "spinner");
+    s.append(spin, label);
+    const body = el("div", "r-body");
+    d.append(s, body);
+    turn.steps.append(d);
+    turn.reasoning = { d, label, spin, body };
+  }
+  const b = turn.reasoning.body;
+  const follow = b.scrollHeight - b.scrollTop - b.clientHeight < 40;
+  b.append(document.createTextNode(text));
+  if (follow) b.scrollTop = b.scrollHeight;
+}
+
+function endReasoning(turn, ev) {
+  const r = turn.reasoning;
+  if (!r) return;
+  r.spin.remove();
+  const secs = ev && ev.seconds >= 1 ? ` · ${Math.round(ev.seconds)} 秒` : "";
+  r.label.textContent = `思考过程（${ev && ev.chars ? ev.chars : r.body.textContent.length} 字${secs}）`;
+  r.d.open = false;
+  turn.reasoning = null;
+}
+
 function handleEvent(turn, ev) {
+  if (ev.type === "reasoning") {
+    const m = $("#messages");
+    const atBottom = m.scrollHeight - m.scrollTop - m.clientHeight < 80;
+    addReasoning(turn, ev.text || "");
+    if (atBottom) scrollDown();             // 你往上翻着看别的时，不把你拉回底部
+    return;
+  }
+  if (ev.type === "reasoning_end") { endReasoning(turn, ev); return; }
+  if (turn.reasoning && ev.type !== "answer_delta") endReasoning(turn, null);
   if ((ev.type === "tool_call" || ev.type === "tool_result") && ev.name === "update_plan") {
     // 计划工具不单独显示一行，计划本身见下面的 plan
   } else if (ev.type === "plan") {
@@ -1207,12 +1246,12 @@ const TASK_STATUS = {
 };
 const EVENT_LABELS = {
   "task.started": "开始", "task.resumed": "继续", "task.interrupted": "被中断", "task.completed": "完成",
-  "task.failed": "出错", "task.stopped": "停止", "task.paused": "步数用完", "task.repair_requested": "要求修正",
+  "task.failed": "出错", "task.stopped": "停止", "task.paused": "暂停", "task.repair_requested": "要求修正",
   "model.responded": "模型回复", "model.failed": "模型出错", "tool.called": "调用工具", "tool.finished": "工具结果",
   "tool.unknown_outcome": "结果不明", "verification.finished": "完成检查",
   "plan.updated": "更新计划", "plan.unfinished": "提醒：计划没做完", "loop.hint": "自我提醒",
   "model.escalated": "换成复杂任务的模型", "model.fallback": "换了模型",
-  "task.timed_out": "超时", "task.partial": "部分完成", "task.time_limit": "到了时间上限", "task.resume_note": "继续前的进度说明",
+  "task.timed_out": "超时", "task.partial": "部分完成", "task.time_limit": "到了时间上限", "task.spinning": "原地打转，先停下", "task.resume_note": "继续前的进度说明",
   "tool.abandoned": "不再等这个工具", "model.abandoned": "不再等模型", "skill.loaded": "使用 Skill",
 };
 function fmtTime(t) { return t ? new Date(t * 1000).toLocaleString("zh-CN", { hour12: false }) : ""; }

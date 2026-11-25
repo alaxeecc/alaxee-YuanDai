@@ -341,15 +341,26 @@ def test_agent_tool_failure_recovery(settings):
 
 
 def test_agent_budget_limit(settings):
-    # 模型一直调用工具 → 应该在 max_steps 内停下
+    # 默认不限步数；config.yaml 里明确写了 max_steps 才有上限：一直调用工具（每次参数不同，不算原地打转）→ 到上限停下
     script = [{"role": "assistant", "content": None, "tool_calls": [
-        {"id": f"t{i}", "name": "list_files", "arguments": {}}
+        {"id": f"t{i}", "name": "list_files", "arguments": {"path": f"d{i}"}}
     ]} for i in range(50)]
     agent, _ = make_agent(settings, script)
     r = agent.chat("死循环测试")
     assert r.ok is False
     assert "最大步数" in r.error
     assert r.model_calls <= settings.max_steps
+
+
+def test_agent_spinning_in_place_stops(settings):
+    # 一直用完全一样的参数调用同一个工具、结果也一样 → 原地打转，停下（不管有没有步数上限）
+    settings.max_steps = 0
+    script = [{"role": "assistant", "content": None, "tool_calls": [
+        {"id": f"t{i}", "name": "list_files", "arguments": {}}
+    ]} for i in range(50)]
+    agent, _ = make_agent(settings, script)
+    r = agent.chat("死循环测试")
+    assert r.ok is False and "原地打转" in r.error and r.model_calls == 6
 
 
 def test_agent_memory_injection(settings):

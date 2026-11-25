@@ -6,6 +6,7 @@ P1 形态：单主 Agent Loop + 工具调用 + 运行预算 + 记忆注入。
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
@@ -18,7 +19,7 @@ from .gestures import _LINE as GESTURE_LINE, split_gesture
 from .memory import (LESSON, FileMemoryService, Memory, MemoryService, format_memory_prompt, select_for_prompt,
                      select_lessons)
 from .memory_tools import register_memory_tools
-from .models import LLM, chat_with, explain_error, to_wire_message
+from .models import LLM, StreamAbandoned, chat_with, explain_error, to_wire_message
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
@@ -112,13 +113,53 @@ class RunResult:
 
 MODEL_ERROR_PREFIX = "模型调用失败："
 
-# 一次模型调用最多等多久：max(下限, 设置里的单次超时 × 2 + 60)。模型接口自己会重试，这是重试也卡住时的最后一道
+# 任务本身不限时、不限步数（2026-11-25 起）：只要她还在做事——模型在想、在写，工具在跑、有结果——就一直做下去。
+# 卡住才停：模型连续 stall_timeout 秒（设置 → 权限，默认 10 分钟，至少 3 分钟）没有任何动静；
+# 或者原地打转：用完全一样的参数调用同一个工具、结果也一模一样，累计 SPIN_AT 次。
 MODEL_DEADLINE_FLOOR = 180
+SPIN_AT = 6
 POLL = 0.2   # 等模型、等工具时，每隔多久看一次用户有没有点停止
 
 
-class StreamAbandoned(Exception):
-    """这一步已经被停下 / 超时了：不再要模型后面写的字。"""
+class ThinkingRelay:
+    """模型的思考过程 → 界面：攒一小段再发（每个字发一次太碎），这一步结束时发 reasoning_end。"""
+
+    MIN_CHARS, MAX_WAIT = 40, 0.25
+
+    def __init__(self, emit: Callable[[Any], None]):
+        self._emit = emit
+        self._lock = threading.Lock()
+        self.buf = ""
+        self.chars = 0
+        self.started = 0.0
+        self._last = 0.0
+
+    def feed(self, text: str) -> None:
+        with self._lock:
+            if not self.chars and not self.buf:
+                text = text.lstrip()
+                if not text:
+                    return
+                self.started = time.monotonic()
+            self.buf += text
+            if len(self.buf) >= self.MIN_CHARS or time.monotonic() - self._last >= self.MAX_WAIT:
+                self._flush()
+
+    def _flush(self) -> None:
+        if self.buf:
+            self.chars += len(self.buf)
+            out, self.buf = self.buf, ""
+            self._last = time.monotonic()
+            self._emit(StepRecord("reasoning", {"text": out}))
+
+    def end(self) -> None:
+        with self._lock:
+            self.buf = self.buf.rstrip()
+            self._flush()
+            if self.chars:
+                self._emit(StepRecord("reasoning_end", {"chars": self.chars,
+                                                        "seconds": round(self._last - self.started, 1)}))
+                self.chars = 0
 
 
 class SpokenStream:
@@ -188,9 +229,22 @@ class SpokenStream:
             return                                  # 等后面的字，看是不是动作标记
 
 
-def wait_for(fn: Callable[[], Any], seconds: float, stopped: Callable[[], bool]) -> tuple[str, Any]:
+def _spin_key(tc: dict, result: str) -> str:
+    """原地打转的判定依据：工具名 + 参数 + 结果都一模一样。"""
+    try:
+        args = json.dumps(tc.get("arguments") or {}, ensure_ascii=False, sort_keys=True)
+    except (TypeError, ValueError):
+        args = repr(tc.get("arguments"))
+    digest = hashlib.sha1(result.encode("utf-8", "replace")).hexdigest()
+    return f"{tc.get('name', '')}\n{args}\n{digest}"
+
+
+def wait_for(fn: Callable[[], Any], seconds: float, stopped: Callable[[], bool],
+             last_activity: Callable[[], float] | None = None) -> tuple[str, Any]:
     """在后台线程里做 fn，同时盯着“停止”和时限。返回 ("ok", 结果) / ("stopped", None) / ("timeout", None)。
 
+    last_activity：fn 最近一次有动静的时间（time.monotonic()）。给了它，seconds 就是“连续多久没动静”，
+    而不是总时长。
     超时或停止时不再等它（Python 线程没法强行结束，它做完的结果会被丢掉）。fn 抛出的异常原样抛出。
     """
     box: dict = {}
@@ -205,11 +259,13 @@ def wait_for(fn: Callable[[], Any], seconds: float, stopped: Callable[[], bool])
             done.set()
 
     threading.Thread(target=work, daemon=True, name="yuandai-step").start()
-    end = time.monotonic() + seconds
+    start = time.monotonic()
     while not done.wait(POLL):
         if stopped():
             return "stopped", None
-        if time.monotonic() >= end:
+        now = time.monotonic()
+        since = max(start, last_activity()) if last_activity is not None else start
+        if now - since >= seconds:
             return "timeout", None
     if "error" in box:
         raise box["error"]
@@ -386,7 +442,7 @@ class Agent:
         should_stop: Callable[[], bool] | None = None,
         interjection: str | None = None,
     ) -> RunResult:
-        """接着做一个没做完的任务（出错、被停止、步数用完、远黛被关闭）。
+        """接着做一个没做完的任务（出错、被停止、卡住、远黛被关闭）。
 
         interjection：语音对话里她做事时用户插的话（任务因此被停下），交给同一个任务，由她判断怎么办。
 
@@ -483,7 +539,8 @@ class Agent:
                 "不要直接重做：先用只读的方式检查当前状态（例如读文件、列目录），再决定是否需要重做。")
 
     def _exec_tool(self, run: TaskRun, messages: list[dict], tc: dict, emit, result: RunResult,
-                   stopped: Callable[[], bool] = lambda: False) -> None:
+                   stopped: Callable[[], bool] = lambda: False) -> str:
+        """做一个工具调用，结果放进 messages。返回工具原本的结果（不含附加的提醒，用来判断有没有原地打转）。"""
         name, args = tc["name"], tc.get("arguments", {})
         result.tool_calls += 1
         emit(StepRecord("tool_call", {"name": name, "id": tc.get("id", ""), "arguments": args}))
@@ -510,6 +567,7 @@ class Agent:
                 run.event("tool.abandoned", name=name, call_id=tc.get("id", ""), why=how,
                           after_s=round(time.time() - t0, 1))
         ms = int((time.time() - t0) * 1000)
+        raw = tool_result
         if self.planning:
             hint = self._watch.after_tool(name, args, tool_result)
             if hint:
@@ -534,6 +592,7 @@ class Agent:
         images = re.findall(r"\[图片 (mcp-\d{8}-\d{6}-[0-9a-f]{6}\.(?:png|jpg|webp|gif))\]", tool_result)[:8]
         emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
                                         "result_preview": tool_result[:500], "ms": ms, "images": images}))
+        return raw
 
     def _library(self):
         ext = self.extensions
@@ -587,27 +646,47 @@ class Agent:
         return False
 
     def model_deadline(self) -> float:
-        return float(max(MODEL_DEADLINE_FLOOR, int(self.settings.timeout) * 2 + 60))
+        """模型连续多久没有任何动静（没有输出，也没有在思考）就算卡住（秒）。"""
+        return float(max(MODEL_DEADLINE_FLOOR, int(getattr(self.settings, "stall_timeout", 0) or 0)))
 
     def _ask_model(self, llm, messages: list[dict], stopped, emit=None) -> tuple[str, Any]:
         tools = self.tools.schemas()
+        # 一律边写边传：思考过程边想边显示；只要模型还在写或还在想，就一直等（不按总时长掐断）
+        live = {"on": True}
+        last = [time.monotonic()]
+
+        def alive() -> None:
+            if not live["on"]:
+                raise StreamAbandoned()             # 已经停下 / 超时：别再读了（断开连接，本机模型也就不再算了）
+            last[0] = time.monotonic()
+
+        think = ThinkingRelay(emit) if emit is not None else None
         # 语音对话里普通的聊天（还没用过会影响结果的工具、没有计划没做完）：边写边说，写出第一句就开始说。
         # 用过工具的回答要先给检查员看，不能边写边说。
-        if not (emit is not None and self.speak_while_writing and not self._used_real_tools(messages)
+        spoken = None
+        if (emit is not None and self.speak_while_writing and not self._used_real_tools(messages)
                 and not self._plan.open_steps() and not self._skill_criteria(messages)):
-            return wait_for(lambda: llm.chat(messages, tools), self.model_deadline(), stopped)
-        live = {"on": True}
-        spoken = SpokenStream(lambda t: emit(StepRecord("answer_delta", {"text": t})))
+            spoken = SpokenStream(lambda t: emit(StepRecord("answer_delta", {"text": t})))
 
         def on_text(delta: str) -> None:
-            if not live["on"]:
-                raise StreamAbandoned()             # 已经停下 / 超时：别再读了
+            alive()
             spoken.feed(delta)
 
+        def on_reasoning(delta: str) -> None:
+            alive()
+            think.feed(delta)
+
         try:
-            how, resp = wait_for(lambda: chat_with(llm, messages, tools, on_text), self.model_deadline(), stopped)
+            how, resp = wait_for(
+                lambda: chat_with(llm, messages, tools, on_text if spoken is not None else None,
+                                  on_reasoning=on_reasoning if think is not None else None, on_alive=alive),
+                self.model_deadline(), stopped, last_activity=lambda: last[0])
         finally:
             live["on"] = False
+            if think is not None:
+                think.end()
+        if spoken is None:
+            return how, resp
         if how == "ok":
             spoken.end()
         if spoken.started:
@@ -622,19 +701,21 @@ class Agent:
         repairs_left = self.settings.repair_rounds
         status = ""
         steps = 0
-        started = time.monotonic()
-        limit = int(getattr(self.settings, "task_time_limit", 0) or 0)
+        cap = int(self.settings.max_steps or 0)          # 0 = 不限（默认）；只有 config.yaml 里明确写了才有上限
+        spins: dict[str, int] = {}                       # 同样的调用 + 同样的结果出现了几次（原地打转）
         while True:
-            if limit and time.monotonic() - started >= limit:
-                status = TIMED_OUT
-                result.error = (f"这个任务做了 {_minutes(limit)} 还没做完，先停在这里（时间上限）。"
-                                "可以点“继续”接着做。")
-                run.event("task.time_limit", seconds=limit)
-                break
-            if steps >= self.settings.max_steps:
+            if cap and steps >= cap:
                 status = PAUSED
-                result.error = (f"达到最大步数 {self.settings.max_steps}，任务还没做完。可以点“继续”接着做；"
-                                "这类活经常做不完的话，可以在 设置 → 权限 里把“一次任务最多几步”调大。")
+                result.error = (f"达到 config.yaml 里设的最大步数 {cap}，任务还没做完。可以点“继续”接着做；"
+                                "不想要这个上限的话，把 config.yaml 里的 budget.max_steps 删掉。")
+                break
+            spin = max(spins.items(), key=lambda kv: kv[1], default=("", 0))
+            if spin[1] >= SPIN_AT:
+                status = PAUSED
+                name = spin[0].split("\n", 1)[0]
+                result.error = (f"她好像在原地打转：用完全一样的参数调用 {name} 已经 {spin[1]} 次，每次结果都一样，"
+                                "再做下去也不会有进展，先停在这里。可以点“继续”让她换个办法，或者换个说法告诉她。")
+                run.event("task.spinning", name=name, times=spin[1])
                 break
             if stopped():
                 status = STOPPED
@@ -652,8 +733,9 @@ class Agent:
                     break
                 if how == "timeout":
                     status = TIMED_OUT
-                    result.error = (f"模型（{label_of(llm)}）{_minutes(self.model_deadline())}没有回应，"
-                                    "可能是网络或模型服务卡住了，先停在这里。可以稍后点“继续”接着做，或换一个模型。")
+                    result.error = (f"模型（{label_of(llm)}）连续 {_minutes(self.model_deadline())}没有任何动静"
+                                    "（没有输出，也没有在思考），像是卡住了（网络或模型服务出了问题），先停在这里。"
+                                    "可以稍后点“继续”接着做，或换一个模型。要等得更久，在 设置 → 权限 里调“卡住多久就停下”。")
                     run.event("model.abandoned", why="timeout", after_s=round(time.time() - t0, 1))
                     break
             except Exception as e:
@@ -677,8 +759,9 @@ class Agent:
                 if content:
                     emit(StepRecord("thought", {"content": content}))
                 for tc in tool_calls:
-                    self._exec_tool(run, messages, tc, emit, result, stopped)
-                hint = self._watch.budget_hint(steps, self.settings.max_steps) if self.planning else ""
+                    key = _spin_key(tc, self._exec_tool(run, messages, tc, emit, result, stopped))
+                    spins[key] = spins.get(key, 0) + 1
+                hint = self._watch.budget_hint(steps, cap) if self.planning and cap else ""
                 if hint and messages[-1].get("role") == "tool":
                     messages[-1]["content"] += "\n\n" + hint
                     run.event("loop.hint", hint=hint)
@@ -692,7 +775,7 @@ class Agent:
             run.checkpoint(messages)
             # 计划里还有没做完的步骤：提醒一次（做完，或标为放弃并说明），再给最终回答
             if (self.planning and self._plan.open_steps() and not self._watch.unfinished_asked
-                    and not stopped() and steps < self.settings.max_steps):
+                    and not stopped() and not (cap and steps >= cap)):
                 self._watch.unfinished_asked = True
                 if answer:
                     emit(StepRecord("thought", {"content": answer}))

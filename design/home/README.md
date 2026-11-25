@@ -1,0 +1,82 @@
+# 远黛的家（设计稿）
+
+> 状态：**整套房子第一版**（2026-11）：卧室、客厅、开放式厨房、景观浴室、玄关、衣帽间都搭好了家具，下一步一起细调。
+
+- `concept_bedroom.jpg`：用户选定的卧室**风格参考**（AI 生成）。只用来对齐感觉：粉色暖调、公主床纱帐和串灯、
+  毛绒地毯和玩偶、书桌小电脑、灯泡圆镜梳妆台、落地窗外是黄浦江和陆家嘴夜景。3D 里不追求和它一模一样。
+- `floorplan.yaml`：户型的**母版数据**（米；x 朝东 = 朝江，y 朝北）。户型图和以后 Blender 里自动搭房子都读它。
+- `floorplan_svg.py` → `floorplan.svg` / `floorplan.png`：户型图。改了 yaml 后运行
+  `python design/home/floorplan_svg.py` 重新生成 SVG（用浏览器打开看）。
+
+## 用户的要求（原话整理）
+
+- 高层江景房；窗外是**外滩南京东路口这一段**，对面陆家嘴滨江步道，要能看到东方明珠等地标（用户在上海住过，熟悉这一段）。
+- 少女风：粉色、暖色，温馨的小窝，毛茸茸、软乎乎；不要生硬的冷色。
+- 卧室是重点：公主床、玩偶、小沙发、书桌小电脑、梳妆台、小地毯；落地窗，能推开窗吹江风、看夜景。
+  床不贴着落地窗。
+- 方位：站在客厅面朝江，右手边（南边）是卧室（v2 按这个南北对调）。
+- 卧室里面也对调：床头靠北墙（v3）。
+- 浴室要能泡在浴缸里看江景（v3：浴室搬到东南角靠落地窗，从卧室进；原浴室位置改衣帽间）。
+- 客厅也是粉色调，有沙发。要厨房（生活感）。浴室。
+- 客厅沙发靠北墙，和南边的电视柜面对面（v7）。
+- 浴缸是**嵌入式大浴缸**，占满浴室落地窗前那一整段（南墙到北墙），不是摆在那里的独立浴缸（v7）。
+- 玩偶要真的可爱（造型、比例、表情），不是“熊的形状 + 毛茸茸”就行——以后专门做（见计划）。
+- 温馨但**不能逼仄**：靠家具摆放留出走动的空间，不一定是面积问题。
+
+## Blender 搭房子（`blender/`）
+
+- `blender/build_home.py`：读 `floorplan.yaml`，搭**整套房子**的墙（`walls` 里每段墙一次，门洞、门头、两面踢脚线）、
+  每个房间的地板、天花板、石膏线、东面整面落地窗（竖框 + 卧室和客厅各一扇推窗）、窗外江景、灯，
+  然后渲染预览图或存 .blend。`--rooms living,kitchen` 只摆这几个房间的家具（默认全部）。
+  `--camera a,b,c` 一次搭好、每个机位各出一张图。
+- `blender/furniture.py`：卧室家具第一版（公主床 + 纱帐 + 串灯、床头柜台灯、书桌小电脑、毛绒椅、灯泡圆镜梳妆台、
+  粉色小沙发、矮书架、毛绒圆地毯、小熊和兔子玩偶、白纱帘）。都是脚本拼的简单形状，靠材质和灯光出感觉。
+- `blender/rooms.py`：其余房间的家具。客厅（粉色毛绒沙发、圆茶几、毛绒地毯、电视柜、落地灯、大盆栽、窗帘、挂画）、
+  开放式厨房（两排橱柜 + 吊柜、灶台烟机、水槽、冰箱、带高脚凳的吧台、开放搁板、吊灯）、
+  浴室（落地窗前南墙到北墙的嵌入式大浴缸：白色台面 + 深缸 + 粉色墙砖裙边，台面上龙头、浴枕、托盘、毛巾和小摆件；
+  洗手台圆镜、淋浴间、马桶、墙砖）、
+  玄关（鞋柜 + 圆镜、衣帽架、入户地垫）、衣帽间（挂衣区、鞋架、衣柜、穿衣凳）。
+- `blender/soft.py`：软东西。被子、床尾盖毯用布料模拟从上面落下来（自然搭在床沿、起皱）；枕头充气鼓起来；
+  玩偶的几个球融成一整块再长短绒毛；长毛地毯是一根根的毛（Cycles 毛发）；心形抱枕。
+  搭房子时现算几十秒，算完定住。`--no-soft` 跳过这些（快，只看摆放）。
+- `view/view_dusk.jpg`：窗外江景（AI 生成的全景图，傍晚）。贴在楼外 60 米的半圆柱面上，水平视角按 100° 算，
+  东方明珠在正东稍偏左。以后加白天 / 夜景版本。
+- `renders/`：每一步的预览图。`*_top_check.png` 是俯视图叠户型线框（蓝 = 房间、绿 = 家具占地），
+  用来核对 3D 里的位置、大小、方向和户型图一致。
+- `blender/check_top.py`：生成上面那张核对图（需要 opencv）。机位 `bedroom_top` = 卧室，`house_top` = 整套
+  （渲染 `house_top` 要用正方形画面，比如 `--size 900x900`）。
+- 透视图默认 24mm 焦距（≈ 手机 1x 主摄）。更广的镜头（`bedroom_main_wide`，18mm）会把房间拉大、家具变形，只作参考。
+
+在你电脑上（Windows，Blender 5.x）：
+
+```powershell
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b -P design\home\blender\build_home.py -- --save 远黛的家.blend
+```
+
+然后用 Blender 打开 `远黛的家.blend` 就能到处看。加 `--render 图.png` 直接出图；`--no-furniture` 只要空房间。
+（脚本只用到 Blender 自带的 Python 和 PyYAML；如果 Blender 的 Python 没有 yaml，先
+`& "<blender目录>\5.3\python\bin\python.exe" -m pip install pyyaml`。）
+
+## 计划
+
+1. 户型确认（v6）。
+2. Blender 里按 `floorplan.yaml` 自动搭墙、地板、落地窗、门；窗外是单独的江景全景图（白天 / 夜景可换）。
+3. 家具：脚本做简单形状 + 材质；玩偶、地毯这类软东西最难，另外想办法（现成素材 / AI 生成 3D）。
+   玩偶：脚本拼球做不出“可爱”。打算先画（AI 出图）几版可爱的设计稿让用户挑，再用图生 3D 做成模型，
+   在 Blender 里修形、上绒毛材质，替换掉现在的球拼玩偶。
+4. Cycles 烘焙灯光 → 导出给网页 3D（桌面小窗口 / 动态壁纸）；同一个 Blender 母版以后也能给 UE 用。
+
+## 在开发用的 Linux 沙箱里跑 Blender（给开发者）
+
+PyPI 的 `bpy` 能装，但缺几个图形库（沙箱没有 apt 源）。做法：给缺的库编空壳（后台模式用不到它们）：
+
+```bash
+python3.11 -m venv /tmp/bpyenv && /tmp/bpyenv/bin/pip install "bpy==4.2.0"
+# 缺：libGL libICE libSM libXfixes libXi libXrender libXxf86vm libxkbcommon（xkb 的符号要带 V_0.5.0 版本）
+# 把 bpy 及其 lib/ 里引用、但系统 libX11/libXext 没有的符号编成空函数，按这几个 soname 各编一份放 /tmp/stubs，
+# libxkbcommon 用 --version-script 给 xkb_* 符号加 V_0.5.0。只编 gl*/GL*/X*/_X*/Ice*/Sm*/xkb_* 和 *ShellWidgetClass：
+# 别把 Py*（解释器提供）、scalable_malloc / __TBB_* / ZSTD_trace_* 这类弱符号也编成空函数，否则 import 时 bad_alloc。然后：
+LD_LIBRARY_PATH=/tmp/stubs /tmp/bpyenv/bin/python -c "import bpy"   # Cycles CPU 渲染可用
+```
+
+户型图截图要中文字体：`npm install @fontsource/noto-sans-sc`，在 HTML 里用 @font-face 引用它的 woff2。

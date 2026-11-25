@@ -135,6 +135,19 @@ async function run(viewport, label, full) {
       expect(await visible(".msg.assistant .verdict.ok"), "检查结果不可见");
     });
 
+    await step("对话：边想边显示思考过程，想完收起，回答里没有思考", async () => {
+      await page.type("#input", "想一想再告诉我");
+      await page.click("#send");
+      await waitFor(async () => (await text(".msg.assistant:last-child .reasoning .r-body")).includes("第2步"), 8000, "思考过程没有边想边显示");
+      expect(await page.$eval(".msg.assistant:last-child .reasoning", (d) => d.open), "思考中的框应该是展开的");
+      await waitFor(async () => (await text(".msg.assistant:last-child .answer")).includes("答案是 42"), 10000, "没有收到回答");
+      const body = await text(".msg.assistant:last-child .reasoning .r-body");
+      expect(body.includes("第6步") && body.includes("再核对一遍"), "思考过程不完整：" + body);
+      expect(!(await text(".msg.assistant:last-child .answer")).includes("第1步"), "回答里混进了思考过程");
+      expect(!(await page.$eval(".msg.assistant:last-child .reasoning", (d) => d.open)), "想完后思考框没有收起");
+      expect((await text(".msg.assistant:last-child .reasoning summary")).includes("思考过程"), "收起后的标题不对");
+    });
+
     await step("对话页：切换模型", async () => {
       await page.click("#switch-btn");
       await waitFor(async () => (await page.$$("#switch-body .model-item")).length > 3, 8000, "切换面板里没有模型");
@@ -473,18 +486,18 @@ async function run(viewport, label, full) {
       await page.click('.set-tab[data-tab="perm"]');
       expect(await visible("#p-shell") && await visible("#perm-save") && !(await visible("#voice-card")), "权限栏不对");
       const before = await page.$eval("#p-verify", (e) => e.checked);
-      expect((await page.$eval("#p-max-steps", (e) => e.value)) === "60", "一次任务最多几步默认应是 60");
+      expect((await page.$eval("#p-stall", (e) => e.value)) === "10", "卡住多久就停下默认应是 10 分钟");
       await page.click("#p-verify");
-      await page.$eval("#p-max-steps", (e) => { e.value = "120"; });
+      await page.$eval("#p-stall", (e) => { e.value = "25"; });
       await page.click("#perm-save");
       await sleep(800);
       expect(await visible("#view-settings"), "保存权限后不该跳走");
       await page.reload({ waitUntil: "networkidle0" });
       await nav("settings", "perm");
       expect((await page.$eval("#p-verify", (e) => e.checked)) === !before, "权限没保存上");
-      expect((await page.$eval("#p-max-steps", (e) => e.value)) === "120", "一次任务最多几步没保存上");
+      expect((await page.$eval("#p-stall", (e) => e.value)) === "25", "卡住多久就停下没保存上");
       await page.click("#p-verify");
-      await page.$eval("#p-max-steps", (e) => { e.value = "60"; });
+      await page.$eval("#p-stall", (e) => { e.value = "10"; });
       await page.click("#perm-save");
       await sleep(800);
       await nav("chat");
