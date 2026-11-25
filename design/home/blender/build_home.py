@@ -41,11 +41,17 @@ WALL_T = 0.12          # 内墙厚
 OUTER_T = 0.24         # 外墙厚
 
 # horizon：地平线在图里从上往下的比例；fov_deg：这张图的水平视角；center_bearing：图中心朝哪（从北顺时针）
-# 三张图是同一个构图（白天、夜景是从傍晚那张改光线出来的），所以 horizon / fov / center_bearing 一样。
+# 三张图是同一个构图：夜景 = 用户自己在外滩（南京东路口往南一点）拍的照片，AI 往左右、下方扩成全景；
+# 白天、傍晚是从夜景改光线出来的。所以 horizon / fov / center_bearing 一样。
+# 量的：东方明珠在图里 43.7%、上海中心 63.3%，对岸江边线在 60% 高。
+# fov 110：两者差 21.7°，和从南京东路口实际看过去差不多（东方明珠约 1 公里、上海中心约 1.6 公里）；
+#   照片是在地面拍的，按它自己的视角（扩完 ≈ 130°）贴，楼会显得太高、从屋里看被窗框切掉顶。
+# horizon 0.51：照片里江边线在眼睛高度（地面拍的）；家在 70~80 米高，往下看对岸江边线要低约 4.6°，所以视平线往下挪。
+# center_bearing 96 → 东方明珠在方位约 89°（正东稍偏左），上海中心 / 环球 / 金茂在正东偏右。
 # strength：江景自己发光多亮；world / world_strength：世界背景（反光里看得到）；
 # lamps：室内灯（吸顶灯、台灯、串灯…）乘多少；sky：窗口一排“天光”面光源的总瓦数（白天从窗外进来的漫射光）；
 # sun：(方位角 从北顺时针, 高度角, 强度) 太阳直射光，None = 没有；exposure：默认曝光。
-_VIEW = {"horizon": 0.58, "fov_deg": 100, "center_bearing": 86}
+_VIEW = {"horizon": 0.51, "fov_deg": 110, "center_bearing": 96}
 VIEWS = {
     # 白天（上午十点多）：太阳在东南偏东、斜着照进来；屋里不开灯，主要靠窗外的天光
     "day": {**_VIEW, "image": HOME / "view" / "view_day.jpg", "strength": 2.6, "world": (0.62, 0.74, 0.92),
@@ -54,7 +60,7 @@ VIEWS = {
     "dusk": {**_VIEW, "image": HOME / "view" / "view_dusk.jpg", "strength": 1.6, "world": (0.32, 0.30, 0.45),
              "world_strength": 0.3, "lamps": 1.0, "sky": 0.0, "sun": None, "exposure": 0.0},
     # 夜里（九点）：窗外暗，屋里暖灯稍微亮一点
-    "night": {**_VIEW, "image": HOME / "view" / "view_night.jpg", "strength": 1.4, "world": (0.05, 0.06, 0.12),
+    "night": {**_VIEW, "image": HOME / "view" / "view_night.jpg", "strength": 1.1, "world": (0.05, 0.06, 0.12),
               "world_strength": 0.15, "lamps": 1.3, "sky": 0.0, "sun": None, "exposure": 0.1,
               # 玻璃反光调弱：夜里窗外暗，玻璃上反出的屋里（采样少）是一片麻点，降噪去不掉
               "glass_ior": 1.06},
