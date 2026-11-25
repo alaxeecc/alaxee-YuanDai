@@ -40,19 +40,17 @@ DOOR_H = 2.1
 WALL_T = 0.12          # 内墙厚
 OUTER_T = 0.24         # 外墙厚
 
-# horizon：地平线在图里从上往下的比例；fov_deg：这张图的水平视角；center_bearing：图中心朝哪（从北顺时针）
-# 三张图是同一个构图：夜景是 AI 生成的高处俯视（约 100 米高，在外滩南京东路口往东看，楼的左右顺序照着用户在外滩拍的照片
-# view/ref/bund_photo_*.jpg），再往左右扩宽（江保持笔直），中间贴回原图保持清晰；白天、傍晚从夜景改光线出来。
-# 量的：东方明珠在图里 39.4%、上海中心 60.8%，对岸江边线在 66.8% 高，远处城市的地平线在 44%。
-# fov 120：东方明珠和上海中心差约 26°（实际约 22°）。AI 图里楼画得比实际矮，按水平间距贴楼会显得太矮太远，
-#   按高度贴间距又太宽，取个中间值：东方明珠顶在视平线上约 13°（实际约 20°）。
-# 原图里远处地平线（= 视平线）在 44% 高；对岸江边线在视平线下约 7.6°，是“高层往下看”的感觉。
-# center_bearing 80：用户看了 101、91 两版都说视觉重心偏右、左边太空，要“图往左移、视角往右（往南）移”，
-#   一共往左挪了 21°。东方明珠在方位约 67°，环球 / 上海中心在约 84°~90°，楼最密的那块落在东偏北一点，
-#   从卧室、客厅看都大致在窗的正中，左边也有楼。（圆柱贴图只能转、不能真的平移视点；1 公里外的楼，
-#   视点往南挪几百米看起来基本就是整体往左移。）
-# 俯视的图天空占得少：图的上面补了一截和原图一样高的天空渐变（原图在 view/work/view_*_raw.jpg），所以视平线 0.44 → 0.72。
-_VIEW = {"horizon": 0.72, "fov_deg": 120, "center_bearing": 80}
+# 窗外江景：一张从高处往下看的照片，贴在窗外 300 米、和落地窗平行的一块平面上（见 build_view）。
+# - 夜景：AI 按用户在外滩南京东路口拍的照片的位置和楼序，生成“外滩边 250 米高楼往下看”的陆家嘴（view/work/high_night.png），
+#   白天、傍晚从夜景改光线（high_day / high_dusk），三张一样大、构图一样；图上面补了一截天空渐变 → view/view_*.jpg。
+# - 照片是正对着江拍的（江岸在图里是水平直线），平面又和窗平行 → 江岸和窗平行。左右“平移”= 图在平面上左右滑
+#   （相当于移轴镜头，直线、平行都不变），不是转角度。
+# horizon：远处地平线（= 视平线）在图里从上往下的比例（原图 8%，上面补了一倍高的天空 → 0.54）
+# focal：照片的焦距（以图宽为单位）。0.75：楼够大、江和对岸都落在窗里（0.44 时江掉到窗台下面、楼很小）；
+#   代价是东方明珠和上海中心只差约 14°（实际约 22°），比实际挤一点
+# ahead_u：从家里正东方向看出去对着图的哪一列（0 = 最左 / 北，1 = 最右 / 南）。0.73 → 楼群中心（约 0.52）
+#   在正东偏北约 16°，从卧室、客厅看都在窗的正中（用户要的“图往左、视角往南”）；0.69 时卧室主机位的东方明珠正好被窗框挡住
+_VIEW = {"horizon": 0.54, "focal": 0.75, "ahead_u": 0.73}
 VIEWS = {
     # 白天（上午十点多）：太阳在东南偏东、斜着照进来；屋里不开灯，主要靠窗外的天光
     "day": {**_VIEW, "image": HOME / "view" / "view_day.jpg", "strength": 2.6, "world": (0.62, 0.74, 0.92),
@@ -477,36 +475,32 @@ def build_window(col, mats):
 
 
 def build_view(time: str, col):
-    """窗外江景：一张全景图贴在楼外一圈半圆柱面上（半径 60 米），自己发光，也是房间里傍晚环境光的来源。
+    """窗外江景：一张正对江拍的俯视照片，贴在窗外 300 米、和落地窗平行的平面上，自己发光，也是傍晚环境光的来源。
 
-    用圆柱而不是平面：这样从房间各个角度看过去，楼的大小都对（平面贴图斜着看会被拉大）。
-    图的水平视角 = fov_deg；东方明珠放在正东稍偏左（户型里写的“正前方偏左”）。
-    图外面的部分镜像延伸（只是江面和天空，不容易看出来）。
+    平面而不是圆柱：照片是“平”的（直线还是直线），贴在和窗平行的平面上，江岸就是一条和窗平行的直线，
+    从哪个角度看都不歪（之前用圆柱，斜着看江岸是弯 / 斜的）。照片的焦距和平面距离配好，从家里看大小、角度都对。
     """
     v = VIEWS[time]
     img = bpy.data.images.load(str(v["image"]), check_existing=True)
     iw, ih = img.size
-    fov = math.radians(v["fov_deg"])
-    radius = 60.0
-    cx, cy = 5.4, 5.5                      # 圆柱中心（卧室附近）
+    dist = 300.0                           # 平面离家多远（东边）
+    cx, cy = 5.4, 5.5                      # 家里的参考点（卧室附近）
     eye = 1.45
-    height = radius * fov * ih / iw        # 圆柱展开后保持图片比例 → 水平、竖直的角度一致
-    zt = eye + v["horizon"] * height
-    zb = zt - height
-    # 方位角：从北顺时针。图中心对着 center_bearing
-    c = math.radians(v["center_bearing"])
-    steps = 96
+    width = dist / v["focal"]              # 图在平面上的宽（米）
+    height = width * ih / iw
+    x = cx + dist
+    # 图上 (u, v)（v 从下往上）对应平面上的点：u 往右 = 往南（-y）；视平线那一行在眼睛高度。
+    # 图外面镜像延伸（贴图 MIRROR）：左右各多 1.5 张、上下各多 1 张，斜着看、抬头低头都看不到边
+    us = [-1.5 + 0.25 * i for i in range(17)]
+    vs = [-1.0, 0.0, 1.0, 2.0]
     verts, uvs = [], []
-    for i in range(steps + 1):
-        az = math.radians(-5) + math.radians(190) * i / steps          # 从北偏西 5° 到南偏西 5°
-        x = cx + radius * math.sin(az)
-        y = cy + radius * math.cos(az)
-        u = 0.5 + (az - c) / fov
-        # 往下多延伸一截（从高处往下看得到），图下面的部分用镜像的江面补；往上也延伸一截，用镜像的天空补
-        # （俯视的图天空占得少，不补的话从屋里抬头能看到图的上边缘）
-        verts += [(x, y, zb - 0.6 * height), (x, y, zt), (x, y, zt + 0.8 * height)]
-        uvs += [(u, -0.6), (u, 1.0), (u, 1.8)]
-    faces = [(3 * i + k, 3 * i + 3 + k, 3 * i + 4 + k, 3 * i + 1 + k) for i in range(steps) for k in (0, 1)]
+    for u in us:
+        for vv in vs:
+            verts.append((x, cy + (v["ahead_u"] - u) * width, eye + (vv - (1 - v["horizon"])) * height))
+            uvs.append((u, vv))
+    n = len(vs)
+    faces = [(i * n + k, i * n + k + 1, (i + 1) * n + k + 1, (i + 1) * n + k)
+             for i in range(len(us) - 1) for k in range(n - 1)]
     me = bpy.data.meshes.new("窗外江景")
     me.from_pydata(verts, [], faces)
     me.update()
@@ -709,7 +703,7 @@ def setup_camera(name):
     cd.lens = c["lens"]
     cd.sensor_width = 36
     cd.clip_start = 0.05
-    cd.clip_end = 500
+    cd.clip_end = 2000                    # 窗外江景的平面在 300 米外，斜着看更远
     ob = bpy.data.objects.new(name, cd)
     bpy.context.scene.collection.objects.link(ob)
     ob.location = c["loc"]
