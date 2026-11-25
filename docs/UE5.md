@@ -200,6 +200,41 @@ MetaHuman 本来就能被 iPhone 上的“Live Link Face”应用驱动（演员
 **UE 因为它出问题时先关掉它**：在项目的 `Content\Python\` 里新建一个空文件 `yuandai_body_off.txt`，重启 UE 就不开了（删掉这个文件再重启就恢复）。
 UE 崩溃的记录在项目的 `Saved\Crashes\` 最新的文件夹里（`.log` 文件最后几十行有原因）和 `Saved\Logs\项目名.log`。
 
+## 五点八、在家里走动、按房间切镜头（整套房子）
+
+> 2026-11 加的。房子是 `design/home/export/yuandai_home.glb`（Blender 母版导出，见 `design/home/README.md`），
+> 远黛已经把它导进 `/Game/YuanDai/Home/yuandai_home`，摆进关卡 `YuanDai_Home`，6 个房间的镜头叫 `CAM_bedroom_main`、`CAM_living_main`、
+> `CAM_kitchen_main`、`CAM_hall_entry`、`CAM_closet_main`、`CAM_bath_main`。
+> **没在真机上验证过**（我这边没有 UE）。
+
+远黛每秒 10 次发给 UE 的身体动作消息里，现在还带着她在家里哪儿、正往哪走（路线经过哪些门、还要走几秒）和每个房间的范围、镜头名。
+`yuandai_body.py` 收到后（**只在点了“运行”或“模拟”时**，不改编辑器里的关卡）：
+
+- 把关卡里的 `YuanDai` 挪到她该在的位置、转到该朝的方向；走路时沿着路线匀速走、朝着前面，起步前和停下后原地转身。高度不改（摆的时候放在地板上就行）。
+- 走路时播 `/Game/YuanDai/Motions` 里名字以 `walk` 开头的动画（Mixamo 的 `Walking` 也认），循环到走到为止；没有就平移过去（先跑起来，动画以后补）。
+- 按她**实际走到**哪个房间切到那个房间的镜头（走路途中穿过别的房间时也跟着切）。“运行”时切玩家看的镜头；“模拟”时把视口挪到镜头的位置。
+  切过去的镜头会把感光片设成和 Blender 一样（36 × 20.25 毫米），视野和 Blender 的效果图一样宽。
+- 凑近你说话（屏幕前）时，她面对那个房间的镜头。
+- 坐着、躺着这些姿势还没有动画：现在只是站在那个地点（以后补动画）。
+
+**更新**：`git pull` 后再运行一次 `.venv\Scripts\python -m yuandai.ue_body install "<UE 项目目录>"`（把新的脚本复制过去），**重启 UE**。
+远黛的 屏幕小世界 要开着（设置里默认开）。然后打开关卡 `YuanDai_Home`，点 **运行**（或 Alt+S 模拟）。
+
+**看情况**：`.venv\Scripts\python -m yuandai.ue_body send wave` 打印的回话里有 `walk`：`room`（她在哪个房间）、`camera`（用的镜头）、
+`spot`、`walking`、`y_sign`（坐标方向，自动认的）、`problem`（有问题时写原因，例如关卡里没有某个镜头、镜头的位置和房子对不上）。
+远黛用 `ue_python` 运行 `print(yuandai_body.status())` 也能看到。
+
+**可以调的**（让远黛用 `ue_python` 运行，改了会记住，存在 `Content/Python/yuandai_body_cfg.json`）：
+
+| 情况 | 运行 |
+|---|---|
+| 她走路时侧着身子、倒着走 | `yuandai_body.configure(yaw_offset=0)`（默认自动：Character 蓝图 0，直接摆的骨骼网格体 -90；也可以试 90、180） |
+| 她走到了房子外面 / 镜像的位置 | `yuandai_body.configure(y_sign=1)`（或 -1；默认按 `CAM_bedroom_main` 的位置自动认） |
+| 不要切镜头 / 不要走 | `yuandai_body.configure(cameras=False)` / `yuandai_body.configure(walk=False)` |
+| 走路动画脚步太快 / 太慢 | `yuandai_body.configure(walk_rate=0.8)` |
+
+“运行”时如果画面里多出一个灰色的球（UE 默认的玩家），在 世界场景设置 → 游戏模式重载 里选一个没有默认 Pawn 的游戏模式，或者让远黛处理。
+
 ## 六、可以调的（远黛设置 → UE5 形象 → 连接设置）
 
 | 设置 | 默认 | 什么时候改 |

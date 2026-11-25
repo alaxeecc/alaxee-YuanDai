@@ -32,6 +32,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import math
 import os
 import random
 import socket
@@ -50,11 +51,12 @@ MOTIONS = "/Game/YuanDai/Motions"
 SLOT = "DefaultSlot"
 BLEND = 0.3                 # 淡入淡出秒数
 GESTURES = ("lean_in", "wave", "laugh", "shy", "pout")
-CATEGORIES = GESTURES + ("greet", "idle", "talk", "think")
+CATEGORIES = GESTURES + ("greet", "idle", "talk", "think", "walk")
 _PREFIXES = ("am_", "as_", "a_", "anim_", "mm_")
 _ALIASES = {"lean": "lean_in", "waving": "wave", "bashful": "shy", "embarrass": "shy"}  # Mixamo 的名字也认
 PLAY_IN_EDITOR_WORLD = False   # 不点“模拟”也在编辑器世界里播（先关着，见 Body._anim）
 STALE = 5.0                 # 这么久没收到远黛的消息：当她不在说话（远黛关了）
+RECV_MAX = 65536            # 一条消息最多多大（整套房子时带房间和路线，比以前大）
 PY_MAX = 2 * 1024 * 1024    # 一次最多收多少字节的代码
 OUT_MAX = 200_000           # 输出最多回多少字
 
@@ -160,6 +162,122 @@ class Brain:
         return ""
 
 
+# ---------------------------------------------------------------- 在家里走动、按房间切镜头
+
+CAM_PREFIX = "CAM_"          # 关卡里每个房间的镜头叫 CAM_<镜头名>（例如 CAM_bedroom_main）
+CONFIG_FILE = "yuandai_body_cfg.json"   # 同目录；远黛可以用 configure() 改，改了记住
+DEFAULT_CONFIG = {
+    "walk": True,            # 跟着远黛在家里走动（只在点了“模拟 / 运行”时）
+    "cameras": True,         # 按她所在的房间切镜头
+    "scale": 100.0,          # 户型图 1 米 = UE 100 厘米
+    "y_sign": None,          # 户型图的 y（朝北）在 UE 里是 +Y 还是 -Y；None = 按 CAM_bedroom_main 的位置自动认
+    "yaw_offset": None,      # 角色模型本身朝哪：None = 自动（Character 蓝图 0；直接摆的骨骼网格体 -90）
+    "turn_speed": 300.0,     # 转身多快（度/秒）
+    "walk_rate": 1.0,        # 走路动画播放速度
+}
+# 自动认坐标方向用：Blender 里这个镜头的位置（米，户型图坐标）
+CALIBRATION = {"CAM_bedroom_main": (3.45, 4.15), "CAM_living_main": (3.05, 7.3)}
+
+
+def point_on_path(path: list, frac: float) -> tuple[tuple[float, float], float | None]:
+    """沿路线走到 frac（0…1）时的位置（米）和这一段的方位角（度，0 = 北，90 = 东）。"""
+    pts = [(float(p[0]), float(p[1])) for p in path]
+    if len(pts) < 2:
+        return (pts[0] if pts else (0.0, 0.0)), None
+    segs = [math.dist(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
+    total = sum(segs)
+    d = max(0.0, min(1.0, frac)) * total
+    for i, L in enumerate(segs):
+        if L <= 1e-9:
+            continue
+        if d <= L or i == len(segs) - 1:
+            k = min(1.0, d / L)
+            (x0, y0), (x1, y1) = pts[i], pts[i + 1]
+            return (x0 + (x1 - x0) * k, y0 + (y1 - y0) * k), bearing((x0, y0), (x1, y1))
+        d -= L
+    return pts[-1], None
+
+
+def bearing(a, b) -> float:
+    """从 a 看向 b 的方位角（户型图：0 = 北 / +y，90 = 东 / +x）。"""
+    return math.degrees(math.atan2(b[0] - a[0], b[1] - a[1])) % 360.0
+
+
+def room_at(pos, rooms: dict, prefer: str = "") -> str:
+    """这个位置在哪个房间（在两个房间的分界上时，优先原来那个）。"""
+    hits = [rid for rid, r in rooms.items()
+            if r.get("rect") and r["rect"][0] - 0.01 <= pos[0] <= r["rect"][2] + 0.01
+            and r["rect"][1] - 0.01 <= pos[1] <= r["rect"][3] + 0.01]
+    if prefer in hits:
+        return prefer
+    return hits[0] if hits else prefer
+
+
+class Walker:
+    """她在家里此刻该在哪、面朝哪、是不是在走、画面该用哪个房间的镜头（只算数，不碰 UE，方便测试）。
+    远黛每次发来：world = {spot, room, pose, at: {pos, face}, move: {path, dur, left} 或 null}，rooms = {房间: {rect, camera}}。"""
+
+    START, STOP = 0.4, 0.4    # 远黛算的走路时间里，起步、停下各占这么多秒（站着转身），中间匀速走
+
+    def __init__(self):
+        self.world: dict = {}
+        self.rooms: dict = {}
+        self.got = -1e9           # 收到这条的时间
+        self.room = ""
+
+    def feed(self, msg: dict | None, now: float) -> None:
+        if msg is None or not isinstance(msg.get("world"), dict):
+            return
+        self.world, self.got = msg["world"], now
+        if isinstance(msg.get("rooms"), dict):
+            self.rooms = msg["rooms"]
+
+    def where(self, now: float) -> dict | None:
+        """{"pos": (x, y) 米, "face": 方位角或 None（None = 面对镜头）, "walking", "room", "camera", "spot"}；
+        还没收到远黛的家（没开小世界 / 旧版远黛）时是 None。"""
+        w = self.world
+        at = w.get("at") or {}
+        if not at.get("pos"):
+            return None
+        mv = w.get("move")
+        walking = False
+        face = at.get("face")
+        pos = (float(at["pos"][0]), float(at["pos"][1]))
+        if mv and mv.get("path"):
+            dur = max(0.1, float(mv.get("dur") or 0.1))
+            elapsed = dur - float(mv.get("left") or 0.0) + (now - self.got)
+            if elapsed < dur:
+                span = max(0.1, dur - self.START - self.STOP)
+                frac = (elapsed - self.START) / span
+                pos, seg = point_on_path(mv["path"], frac)
+                walking = 0.0 < frac < 1.0
+                if seg is not None and frac < 1.0:
+                    face = seg            # 起步前先转向要走的方向，走的时候朝着前面
+        self.room = room_at(pos, self.rooms, self.room) if self.rooms else str(w.get("room") or "")
+        cam = str((self.rooms.get(self.room) or {}).get("camera") or "")
+        return {"pos": pos, "face": None if face is None else float(face), "walking": walking,
+                "room": self.room, "camera": cam, "spot": str(w.get("spot") or "")}
+
+
+def turn_toward(cur: float, want: float, max_step: float) -> float:
+    """从 cur 转向 want（度），一次最多转 max_step，走近的那边。"""
+    diff = (want - cur + 180.0) % 360.0 - 180.0
+    return want if abs(diff) <= max_step else cur + math.copysign(max_step, diff)
+
+
+def load_config(folder: str | None = None) -> dict:
+    cfg = dict(DEFAULT_CONFIG)
+    try:
+        folder = folder or os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(folder, CONFIG_FILE), encoding="utf-8") as f:
+            saved = json.load(f)
+        if isinstance(saved, dict):
+            cfg.update({k: v for k, v in saved.items() if k in DEFAULT_CONFIG})
+    except (OSError, ValueError, NameError):
+        pass
+    return cfg
+
+
 class Body:
     """在 UE 编辑器里：每帧收消息、找角色、播动画，并把情况回给远黛。"""
 
@@ -197,9 +315,24 @@ class Body:
         self.error = ""
         self.in_tick = False
         self.skipped: dict[str, str] = {}     # 骨架对不上、没播的动画 → 原因
+        self.cfg = load_config()
+        self.walker = Walker()
+        self.walk_info: dict = {}             # 回给远黛的情况（在哪个房间、用哪个镜头、有什么问题）
+        self._reset_walk()
         self.handle = unreal.register_slate_post_tick_callback(self._tick)
         unreal.log(f"[远黛] 身体动作：在 UDP {BIND}:{port} 等远黛；动画放在 {MOTIONS}，角色名 {ACTOR}"
                    + (f"；运行 Python 的通道 TCP {self.py.getsockname()[1]}" if self.py else "；没有口令，不开运行 Python 的通道"))
+
+    def _reset_walk(self) -> None:
+        self.walk_z = None                    # 她原来的高度（不改）
+        self.walk_yaw = None                  # 现在的朝向（方位角）
+        self.walking = False
+        self.cam_room = None
+        self.cam_actor = None
+        self.cams: dict = {}
+        self.y_sign = self.cfg.get("y_sign")
+        self.walk_problem = ""
+        self.last_walk = None
 
     def stop(self) -> None:
         try:
@@ -289,7 +422,7 @@ class Body:
         msg = None
         while True:
             try:
-                data, addr = self.sock.recvfrom(4096)
+                data, addr = self.sock.recvfrom(RECV_MAX)
             except OSError:          # 没有更多了（Windows 上对方端口关着时也会报错，一样当没有）
                 break
             try:
@@ -298,11 +431,14 @@ class Body:
                 continue
             if isinstance(m, dict) and m.get("v") == 1:
                 msg, self.peer = m, addr
+        self.walker.feed(msg, now)
         if now - self.scanned > 10.0:
             self._scan()
             self.scanned = now
         anim = self._anim(now)
-        busy = bool(anim is not None and anim.is_any_montage_playing())
+        if self.world_kind.startswith("运行") and self.actor is not None:
+            self._walk(anim, now)
+        busy = bool(anim is not None and anim.is_any_montage_playing()) or self.walking
         cat = self.brain.decide(msg, now, busy, set(self.assets))
         if cat and anim is not None:
             self._play(anim, cat, now)
@@ -340,12 +476,14 @@ class Body:
             world, kind = ues.get_editor_world(), "编辑器（点“模拟”后才播动作）"
             if world != self.world:
                 self.world, self.world_kind, self.actor, self.anim, self.looked = world, kind, None, None, -1e9
+                self._reset_walk()
             self._find_actor(world, now)
             return None
         if world is None:
             world, kind = ues.get_editor_world(), "编辑器"
         if world != self.world:
             self.world, self.world_kind, self.actor, self.anim, self.looked = world, kind, None, None, -1e9
+            self._reset_walk()
         if self.actor is not None and not unreal.SystemLibrary.is_valid(self.actor):
             self.actor = self.anim = None
         self._find_actor(world, now)
@@ -372,6 +510,132 @@ class Body:
                 if ACTOR in (a.get_actor_label(), a.get_name()):
                     self.actor = a
                     break
+
+    # ----- 在家里走动、切镜头（只在“模拟 / 运行”的世界里：不改编辑器里的关卡）
+    def _label(self, a) -> str:
+        try:
+            return a.get_actor_label()
+        except Exception:  # noqa: BLE001 — 打包后的游戏里没有 label
+            return a.get_name()
+
+    def _camera(self, name: str):
+        if not name:
+            return None
+        cam = self.cams.get(name)
+        if cam is not None and unreal.SystemLibrary.is_valid(cam):
+            return cam
+        want = (CAM_PREFIX + name, name)
+        for a in unreal.GameplayStatics.get_all_actors_of_class(self.world, unreal.CameraActor):
+            if self._label(a) in want:
+                self._fix_filmback(a)
+                self.cams[name] = a
+                return a
+        return None
+
+    @staticmethod
+    def _fix_filmback(cam) -> None:
+        """电影相机的感光片改成和 Blender 一样（36 × 20.25 毫米），焦距不变，视野才和 Blender 的图一样宽。"""
+        try:
+            comp = cam.get_cine_camera_component()
+        except Exception:  # noqa: BLE001 — 普通相机：不用改
+            return
+        fb = comp.get_editor_property("filmback")
+        fb.set_editor_property("sensor_width", 36.0)
+        fb.set_editor_property("sensor_height", 20.25)
+        comp.set_editor_property("filmback", fb)
+
+    def _calibrate(self) -> None:
+        """户型图的 y（朝北）在 UE 里朝哪：看导进来的镜头在哪。认不出来就按 glTF 导入的惯例（-Y）。"""
+        if self.y_sign is not None:
+            return
+        scale = float(self.cfg["scale"])
+        for a in unreal.GameplayStatics.get_all_actors_of_class(self.world, unreal.CameraActor):
+            ref = CALIBRATION.get(self._label(a))
+            if ref is None:
+                continue
+            loc = a.get_actor_location()
+            self.y_sign = 1 if abs(loc.y - ref[1] * scale) < abs(loc.y + ref[1] * scale) else -1
+            if abs(loc.x - ref[0] * scale) > 30 or abs(abs(loc.y) - ref[1] * scale) > 30:
+                self.walk_problem = (f"{self._label(a)} 在 ({loc.x:.0f}, {loc.y:.0f})，和房子对不上"
+                                     f"（应该在 ({ref[0] * scale:.0f}, ±{ref[1] * scale:.0f})）：房子是不是挪过？")
+            return
+        self.y_sign = -1
+
+    def _to_ue(self, pos) -> tuple[float, float]:
+        s = float(self.cfg["scale"])
+        return pos[0] * s, self.y_sign * pos[1] * s
+
+    def _yaw(self, b: float) -> float:
+        """户型图的方位角 → UE 的 yaw（0 = +X，90 = +Y）。"""
+        r = math.radians(b)
+        return math.degrees(math.atan2(self.y_sign * math.cos(r), math.sin(r)))
+
+    def _yaw_offset(self) -> float:
+        off = self.cfg.get("yaw_offset")
+        if off is not None:
+            return float(off)
+        return 0.0 if isinstance(self.actor, unreal.Character) else -90.0   # 骨骼网格体本身朝 +Y
+
+    def _walk(self, anim, now: float) -> None:
+        if not self.cfg.get("walk"):
+            return
+        w = self.walker.where(now)
+        if w is None:
+            self.walk_info = {"home": False}
+            return
+        self._calibrate()
+        x, y = self._to_ue(w["pos"])
+        if self.walk_z is None:
+            self.walk_z = self.actor.get_actor_location().z
+        cam = self._camera(w["camera"]) if self.cfg.get("cameras") else None
+        face = w["face"]
+        if face is None and cam is not None:      # 屏幕前：面对这个房间的镜头
+            c = cam.get_actor_location()
+            want_yaw = math.degrees(math.atan2(c.y - y, c.x - x))
+        else:
+            want_yaw = self._yaw(face) if face is not None else None
+        dt = 0.0 if self.last_walk is None else min(0.2, now - self.last_walk)
+        self.last_walk = now
+        if want_yaw is not None:
+            self.walk_yaw = want_yaw if self.walk_yaw is None else \
+                turn_toward(self.walk_yaw, want_yaw, float(self.cfg["turn_speed"]) * dt)
+        yaw = (self.walk_yaw if self.walk_yaw is not None else self.actor.get_actor_rotation().yaw - self._yaw_offset())
+        self.actor.set_actor_location_and_rotation(unreal.Vector(x, y, self.walk_z),
+                                                   unreal.Rotator(roll=0.0, pitch=0.0, yaw=yaw + self._yaw_offset()),
+                                                   False, True)
+        self._walk_anim(anim, w["walking"], now)
+        if cam is not None and w["room"] != self.cam_room:
+            self.cam_room = w["room"]
+            self._view(cam)
+        self.walk_info = {"home": True, "room": w["room"], "camera": self._label(cam) if cam else "",
+                          "spot": w["spot"], "walking": w["walking"], "y_sign": self.y_sign,
+                          "problem": self.walk_problem or ("" if cam or not self.cfg.get("cameras")
+                                                           else f"关卡里没有镜头 {CAM_PREFIX}{w['camera']}")}
+
+    def _walk_anim(self, anim, walking: bool, now: float) -> None:
+        if walking == self.walking:
+            return
+        self.walking = walking
+        if anim is None:
+            return
+        if walking:
+            choices = [c for c in (self.assets.get("walk") or []) if self._skeleton_ok(c)]
+            if choices:
+                asset = self.rng.choice(choices)
+                anim.play_slot_animation_as_dynamic_montage(asset, SLOT, 0.25, 0.25, float(self.cfg["walk_rate"]), 1000)
+                self.played, self.played_at = f"walk：{asset.get_name()}", now
+        else:
+            anim.montage_stop(0.25)
+
+    def _view(self, cam) -> None:
+        """画面切到这个镜头：运行时让玩家看这个镜头；模拟时把视口挪到镜头的位置。"""
+        pc = unreal.GameplayStatics.get_player_controller(self.world, 0)
+        if pc is not None:
+            pc.set_view_target_with_blend(cam, 0.0)
+        else:
+            unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).set_level_viewport_camera_info(
+                cam.get_actor_location(), cam.get_actor_rotation())
+        self.cam_actor = cam
 
     def _skeleton_ok(self, asset) -> bool:
         """动画的骨架和她的一样才播（骨架不对的动画硬播可能把编辑器弄崩）。查不出来也不播。"""
@@ -408,7 +672,7 @@ class Body:
         return {"v": 1, "type": "ue_body", "actor": self.actor is not None, "actor_name": ACTOR,
                 "world": self.world_kind, "motions": {k: len(v) for k, v in sorted(self.assets.items())},
                 "folder": MOTIONS, "played": self.played, "slot": self.slot_ok, "error": self.error,
-                "state": self.brain.state, "python": self.py is not None,
+                "state": self.brain.state, "python": self.py is not None, "walk": self.walk_info,
                 "skipped": dict(list(self.skipped.items())[:10])}
 
 
@@ -435,6 +699,23 @@ def stop() -> None:
     if _BODY is not None:
         _BODY.stop()
         _BODY = None
+
+
+def configure(**changes) -> dict:
+    """改走动 / 切镜头的设置并记住（例如 configure(yaw_offset=0) 她走路时侧着身子的话；configure(cameras=False) 不切镜头）。
+    不认识的项会报错。返回改完的全部设置。"""
+    bad = [k for k in changes if k not in DEFAULT_CONFIG]
+    if bad:
+        raise KeyError(f"没有这些设置：{bad}；能改的：{list(DEFAULT_CONFIG)}")
+    folder = os.path.dirname(os.path.abspath(__file__))
+    cfg = load_config(folder)
+    cfg.update(changes)
+    with open(os.path.join(folder, CONFIG_FILE), "w", encoding="utf-8") as f:
+        json.dump({k: v for k, v in cfg.items() if v != DEFAULT_CONFIG[k]}, f, ensure_ascii=False, indent=1)
+    if _BODY is not None:
+        _BODY.cfg = cfg
+        _BODY._reset_walk()
+    return cfg
 
 
 def status() -> dict:

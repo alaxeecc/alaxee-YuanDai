@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -953,8 +954,30 @@ def test_home_rooms_in_hello_and_state(tmp_path):
     decide(w, {"next": {"doing": "去梳妆台前擦个面霜", "spot": "vanity", "pose": "sit_vanity", "minutes": 10}})
     s = w.snapshot()
     assert s["room"] == "bedroom" and s["pose"] == "walk"
-    # 客厅沙发 (5.6, 10.45) → 卧室梳妆台 (6.1, 3.45)：按米算、跨房间绕门（7.02 米 × 1.35 ÷ 1.1 米/秒 + 0.8 ≈ 9.4 秒）
-    assert s["move"]["end"] - s["move"]["start"] == pytest.approx(0.8 + 7.018 * wd.DETOUR / wd.WALK_SPEED, abs=0.2)
+    # 客厅沙发 → 卧室梳妆台：卧室和客厅之间是墙，沿着门走：厨房口 → 玄关口 → 卧室门（不穿墙）
+    path = [tuple(p) for p in s["move"]["path"]]
+    assert path == [(5.6, 10.45), (3.2, 7.6), (2.0, 6.0), (3.2, 4.15), (6.1, 3.45)]
+    length = sum(math.dist(path[i], path[i + 1]) for i in range(len(path) - 1))
+    assert s["move"]["end"] - s["move"]["start"] == pytest.approx(0.8 + length / wd.WALK_SPEED, abs=0.01)
+    assert s["at"] == {"pos": [6.1, 3.45], "face": 180.0}          # 走到哪、面朝哪（梳妆台的镜子在南边）
+    assert w.layout()["kitchen"] == {"rect": [0.0, 6.0, 3.2, 11.0], "camera": "kitchen_main"}
+    assert hello["passages"][0]["between"] == ["hall", "bedroom"]
+
+
+def test_home_route_goes_through_doors():
+    P = [{"between": ["a", "b"], "pos": [1, 0]}, {"between": ["b", "c"], "pos": [2, 1]}, {"between": ["a", "c"], "pos": [0, 5]}]
+    assert wd.route((0.5, 0.5), "a", (0.7, 0.2), "a", P) == [(0.5, 0.5), (0.7, 0.2)]          # 同一个房间：直线
+    assert wd.route((0.5, 0.5), "a", (2.5, 1.5), "c", P) == [(0.5, 0.5), (1.0, 0.0), (2.0, 1.0), (2.5, 1.5)]  # 近的那条
+    assert wd.route((0.5, 4.0), "a", (2.5, 1.5), "c", P)[1] == (0.0, 5.0)                      # 离另一扇门近
+    assert wd.route((0, 0), "a", (1, 1), "b", []) == [(0, 0), (1, 1)]                           # 没写门：直线
+
+
+def test_home_lint_catches_bad_passages():
+    d = copy.deepcopy(wd.load_definition())
+    d["passages"] = [{"between": ["hall", "bedroom"], "pos": [2.0, 4.0]}]            # 不在分界上
+    assert any("passages" in e for e in wd.lint_definition(d))
+    d["passages"] = [{"between": ["hall", "bedroom"], "pos": [3.2, 4.15]}]           # 别的房间走不到
+    assert any("走不到" in e for e in wd.lint_definition(d))
 
 
 def test_home_screen_front_is_in_the_room_she_is_in(tmp_path):

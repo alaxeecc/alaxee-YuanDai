@@ -78,6 +78,7 @@ def lint_definition(d: dict) -> list[str]:
                 raise ValueError
         except (KeyError, TypeError, ValueError):
             out.append(f"房间 {rid} 的 rect / screen 不对（screen 要在房间里）")
+    out += _lint_passages(d.get("passages") or [], rooms)
     for sid, s in spots.items():
         if not (0 <= float(s.get("x", -1)) <= 1 and 0 <= float(s.get("z", -1)) <= 1):
             out.append(f"位置 {sid} 的坐标要在 0–1 之间")
@@ -128,6 +129,84 @@ class WorldOptions:
     life_running: bool = True     # 生活推进（关掉后她停在当前的事上，时间不推进她的日子）
     return_delay: float = 15.0    # 说完多久没有新的交流就回去继续（秒）
 
+def _on_edge(p: tuple[float, float], rect, tol: float = 0.06) -> bool:
+    """点在房间的边上（门、开敞的口子都在两个房间的分界线上）。"""
+    x0, y0, x1, y1 = (float(v) for v in rect)
+    x, y = p
+    inside = x0 - tol <= x <= x1 + tol and y0 - tol <= y <= y1 + tol
+    return inside and min(abs(x - x0), abs(x - x1), abs(y - y0), abs(y - y1)) <= tol
+
+
+def _lint_passages(passages: list, rooms: dict) -> list[str]:
+    """房间之间的门 / 口子：两个房间都存在、点在两个房间的分界上、所有房间都走得到。"""
+    out = []
+    if not passages:
+        return out
+    links: dict[str, set] = {r: set() for r in rooms}
+    for i, ps in enumerate(passages):
+        try:
+            a, b = ps["between"]
+            p = (float(ps["pos"][0]), float(ps["pos"][1]))
+            if a not in rooms or b not in rooms or a == b or not (_on_edge(p, rooms[a]["rect"]) and _on_edge(p, rooms[b]["rect"])):
+                raise ValueError
+        except (KeyError, TypeError, ValueError, IndexError):
+            out.append(f"第 {i + 1} 个 passages 不对（between 两个房间，pos 要在它们的分界上）：{ps}")
+            continue
+        links[a].add(b)
+        links[b].add(a)
+    if rooms and not out:
+        seen, todo = set(), [next(iter(rooms))]
+        while todo:
+            r = todo.pop()
+            if r not in seen:
+                seen.add(r)
+                todo += list(links[r])
+        if len(seen) < len(rooms):
+            out.append(f"这些房间走不到：{', '.join(sorted(set(rooms) - seen))}（passages 里少了门）")
+    return out
+
+
+def route(a: tuple[float, float], room_a: str, b: tuple[float, float], room_b: str,
+          passages: list) -> list[tuple[float, float]]:
+    """从 a 走到 b 的路线（经过哪些门），包含起点和终点。同一个房间或者没写门：直线。
+    房间都是长方形，房间里两点连线不会穿墙；家具不绕（以后要绕再加）。"""
+    if room_a == room_b or not passages:
+        return [a, b]
+    nodes = [(float(p["pos"][0]), float(p["pos"][1])) for p in passages]
+    rooms_of = [set(p["between"]) for p in passages]
+    dist = {i: math.dist(a, nodes[i]) for i in range(len(nodes)) if room_a in rooms_of[i]}
+    prev: dict[int, int | None] = {i: None for i in dist}
+    done: set[int] = set()
+    best, last = math.inf, None
+    while True:
+        cand = [(d_, i) for i, d_ in dist.items() if i not in done]
+        if not cand:
+            break
+        d_, i = min(cand)
+        if d_ >= best:
+            break
+        done.add(i)
+        if room_b in rooms_of[i] and d_ + math.dist(nodes[i], b) < best:
+            best, last = d_ + math.dist(nodes[i], b), i
+        for j in range(len(nodes)):
+            if j not in done and rooms_of[i] & rooms_of[j]:
+                nd = d_ + math.dist(nodes[i], nodes[j])
+                if nd < dist.get(j, math.inf):
+                    dist[j], prev[j] = nd, i
+    if last is None:
+        return [a, b]
+    path = [b]
+    i: int | None = last
+    while i is not None:
+        path.append(nodes[i])
+        i = prev[i]
+    path.append(a)
+    return path[::-1]
+
+
+def path_length(path: list) -> float:
+    return sum(math.dist(path[k], path[k + 1]) for k in range(len(path) - 1))
+
 
 @dataclass
 class _Live:
@@ -137,6 +216,7 @@ class _Live:
     move_to: str = ""
     move_start: float = 0.0
     move_end: float = 0.0
+    move_path: list = field(default_factory=list)   # 整套房子：走的路线（米，经过的门），给渲染端
     paused_at: float | None = None
     hold: bool = False            # 语音通话中：不走
     thinking: bool = False
@@ -596,15 +676,32 @@ class World:
         pos = self.spots[spot].get("pos")
         return (float(pos[0]), float(pos[1])) if pos else None
 
+    def _at(self, spot: str) -> dict:
+        """地点在户型图里的位置和朝向（给 UE：她该站在哪、面朝哪）。屏幕前没有朝向：渲染端让她面对那个房间的镜头。"""
+        pos = self._pos_m(spot)
+        face = None if spot == SCREEN_SPOT else self.spots.get(spot, {}).get("face")
+        return {"pos": [round(pos[0], 3), round(pos[1], 3)] if pos else None,
+                "face": float(face) if face is not None else None}
+
+    def layout(self) -> dict:
+        """房间（范围、镜头）给 UE 里切镜头用；没有分房间时是空的。"""
+        return {rid: {"rect": [float(v) for v in r["rect"]], "camera": r.get("camera", "")}
+                for rid, r in self.rooms.items()}
+
     def _move(self, a: str, b: str, now: float) -> None:
         lv = self.live
         pa, pb = self._pos_m(a), self._pos_m(b)
+        lv.move_path = []
         if pa and pb:
-            # 整套房子：按米算，跨房间要绕门
-            dist = math.hypot(pb[0] - pa[0], pb[1] - pa[1])
-            if self.room_of(a) != self.room_of(b):
+            # 整套房子：按米算，跨房间沿着门走（没写门时按直线 × DETOUR 估）
+            passages = self.defn.get("passages") or []
+            ra, rb = self.room_of(a), self.room_of(b)
+            path = route(pa, ra, pb, rb, passages)
+            dist = path_length(path)
+            if ra != rb and not passages:
                 dist *= DETOUR
             secs = 0.8 + dist / WALK_SPEED
+            lv.move_path = [[round(x, 3), round(y, 3)] for x, y in path]
         else:
             (x1, z1), (x2, z2) = self._pos(a), self._pos(b)
             secs = 0.8 + math.hypot(x2 - x1, (z2 - z1) * 1.4) * 3.2
@@ -859,8 +956,10 @@ class World:
                 "scene": self.defn["scene"]["id"], "definition_version": self.defn.get("version", 1),
                 "phase": lv.phase, "spot": spot, "room": self.room_of(spot), "pose": pose, "base_pose": base,
                 "look": "viewer" if lv.phase in ("turned", "at_screen") else "",
-                "move": {"from": lv.move_from, "to": lv.move_to, "start": lv.move_start, "end": lv.move_end}
+                "move": {"from": lv.move_from, "to": lv.move_to, "start": lv.move_start, "end": lv.move_end,
+                         "path": lv.move_path}
                 if moving else None,
+                "at": self._at(spot),
                 # 原地转头说话时手里的东西还拿着（躺着的先坐起来，手机放下）；走去屏幕前就放下
                 "prop": pose_def.get("prop", "") if lv.phase == "living"
                 else self.poses.get(base, {}).get("prop", "") if lv.phase == "turned" else "",
@@ -999,6 +1098,8 @@ class WorldHub:
                "poses": d["poses"]}
         if d.get("rooms"):
             out["rooms"] = d["rooms"]
+        if d.get("passages"):
+            out["passages"] = d["passages"]
         return out
 
     # ----- 和对话、语音的衔接
