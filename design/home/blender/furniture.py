@@ -570,61 +570,20 @@ def rug(it, M):
 
 # ───────────────────────── 玩偶 ─────────────────────────
 
+def _plush_color(fur, default):
+    return {"粉色绒毛": "pink", "白色绒毛": "white", "小熊绒毛": "cream"}.get(getattr(fur, "name", ""), default)
+
+
 def teddy(c, s, fur, M, facing=0.0):
-    """小熊：几个球拼起来。c = 屁股着地的位置，s = 大小倍数，facing = 朝向（弧度，0 = 朝 -y）。"""
-    parts = []
-    x, y, z = c
-    parts.append(sphere("小熊身体", (0, 0, 0.13 * s), 0.12 * s, fur, scale=(1, 0.9, 1.1)))
-    parts.append(sphere("小熊头", (0, -0.01 * s, 0.33 * s), 0.1 * s, fur))
-    parts.append(sphere("小熊嘴", (0, -0.09 * s, 0.31 * s), 0.04 * s, M["fur_white"], scale=(1.1, 0.8, 0.8)))
-    for sx in (-1, 1):
-        parts.append(sphere("小熊耳朵", (sx * 0.075 * s, 0, 0.42 * s), 0.035 * s, fur, scale=(1, 0.6, 1)))
-        parts.append(sphere("小熊手", (sx * 0.12 * s, -0.04 * s, 0.17 * s), 0.045 * s, fur, scale=(0.8, 0.8, 1.4)))
-        parts.append(sphere("小熊脚", (sx * 0.07 * s, -0.1 * s, 0.04 * s), 0.05 * s, fur, scale=(0.9, 1.3, 0.8)))
-        parts.append(sphere("小熊眼睛", (sx * 0.035 * s, -0.085 * s, 0.36 * s), 0.012 * s, M["eye"], seg=12))
-    parts.append(sphere("小熊鼻子", (0, -0.125 * s, 0.32 * s), 0.014 * s, M["eye"], seg=12))
-    _group(parts, (x, y, z), facing)
+    """小熊（第二版造型在 plush.py）。c = 屁股着地的位置，s = 大小倍数（坐着高 ≈ 0.4·s 米），facing = 朝向（0 = 朝 -y）。"""
+    import plush
+    return plush.bear(c, 0.4 * s, M, facing=facing, color="cream")
 
 
 def bunny(c, s, fur, M, facing=0.0):
-    parts = []
-    x, y, z = c
-    parts.append(sphere("兔子身体", (0, 0, 0.12 * s), 0.11 * s, fur, scale=(1, 0.9, 1.15)))
-    parts.append(sphere("兔子头", (0, -0.01 * s, 0.3 * s), 0.09 * s, fur))
-    for sx in (-1, 1):
-        # 耳朵根部贴着头顶，往外歪一点
-        parts.append(sphere("兔子耳朵", (sx * 0.045 * s, 0.0, 0.44 * s), 0.028 * s, fur, scale=(0.9, 0.5, 3.0),
-                            tilt=(0.0, sx * 0.3)))
-        parts.append(sphere("兔子手", (sx * 0.1 * s, -0.04 * s, 0.15 * s), 0.035 * s, fur, scale=(0.8, 0.8, 1.4)))
-        parts.append(sphere("兔子脚", (sx * 0.06 * s, -0.09 * s, 0.03 * s), 0.045 * s, fur, scale=(0.9, 1.4, 0.7)))
-        parts.append(sphere("兔子眼睛", (sx * 0.032 * s, -0.08 * s, 0.32 * s), 0.011 * s, M["eye"], seg=12))
-    parts.append(sphere("兔子鼻子", (0, -0.098 * s, 0.29 * s), 0.01 * s, M["rose"], seg=12))
-    _group(parts, (x, y, z), facing)
-
-
-def _group(parts, loc, facing):
-    """把玩偶的零件挂在一个空物体下面一起摆放；开了 soft 的话，同一种绒毛的零件融成一整块再长短绒毛。"""
-    root = bpy.data.objects.new("玩偶", None)
-    K["col"].objects.link(root)
-    for p in parts:
-        p.parent = root
-    root.location = loc
-    root.rotation_euler = (0, 0, facing)
-    if not K.get("soft", True):
-        return
-    bpy.context.view_layer.update()
-    by_mat = {}
-    for p in parts:
-        m = p.data.materials[0] if p.data.materials else None
-        if m is not None and m.name in FUR_MATS:
-            by_mat.setdefault(m.name, []).append(p)
-    size = max(p.dimensions.z for p in parts)
-    for name, ps in by_mat.items():
-        if len(ps) < 2:
-            continue
-        body = soft.fuse("玩偶身体", ps, K["col"], ps[0].data.materials[0], voxel=max(0.002, size * 0.012))
-        soft.fur(body, length=max(0.004, size * 0.05), count=2500, children=10, radius=0.00025, clump=0.1,
-                 rough=0.002)
+    """垂耳兔（第二版造型在 plush.py）。坐着高 ≈ 0.42·s 米。粉色绒毛 → 樱花粉兔子，白色绒毛 → 奶白兔子（粉色内耳）。"""
+    import plush
+    return plush.bunny(c, 0.42 * s, M, facing=facing, color=_plush_color(fur, "pink"))
 
 
 def curtains(rect, M):

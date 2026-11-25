@@ -336,7 +336,6 @@ def floor_lamp(it, M):
 def big_bunny(it, M):
     cx, cy, r = it["circle"]
     F.bunny((cx, cy, 0), 1.75, M["fur_white"], M, facing=math.radians(45))   # 0 = 朝南；45° = 朝东南（看着客厅）
-    F.sphere("兔子的小抱枕", (cx + 0.05, cy - 0.17, 0.1), 0.09, M["fur_pink"], scale=(1.2, 0.6, 0.8))
 
 
 def big_plant(it, M):
