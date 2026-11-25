@@ -919,3 +919,53 @@ def test_prop_follows_protocol_when_turned(tmp_path):
     w.call("window")                                 # 躺着的先坐起来：手机放下
     snap = w.snapshot()
     assert snap["base_pose"] == "sit_rest" and snap["prop"] == ""
+
+
+# ---------------------------------------------------------------- 整套房子（版本 5）
+
+def test_home_definition_has_rooms_and_metric_spots():
+    d = wd.load_definition()
+    assert set(d["rooms"]) == {"bedroom", "living", "kitchen", "hall", "closet", "bath"}
+    for sid, s in d["spots"].items():
+        if sid != wd.SCREEN_SPOT:
+            x0, y0, x1, y1 = d["rooms"][s["room"]]["rect"]
+            assert x0 <= s["pos"][0] <= x1 and y0 <= s["pos"][1] <= y1, sid
+    # 只说姿势时去的地点：睡觉去床上，发呆还是客厅沙发（老的日子接着过）
+    assert next(s for s, v in d["spots"].items() if "lie_sleep" in v["poses"]) == "bed"
+    assert next(s for s, v in d["spots"].items() if "sit_rest" in v["poses"]) == "sofa"
+
+
+def test_home_lint_catches_bad_rooms():
+    d = copy.deepcopy(wd.load_definition())
+    d["spots"]["desk"]["room"] = "garage"
+    d["spots"]["bed"]["pos"] = [0.5, 0.5]            # 不在卧室里
+    d["rooms"]["bath"]["screen"] = [0.0, 10.0]        # 镜头前的位置不在浴室里
+    problems = "；".join(wd.lint_definition(d))
+    assert "desk" in problems and "bed" in problems and "bath" in problems
+
+
+def test_home_rooms_in_hello_and_state(tmp_path):
+    w, clk = make(tmp_path)
+    hello = wd.WorldHub(w).hello()
+    assert hello["protocol"] == 5 and hello["rooms"]["bedroom"]["camera"] == "bedroom_main"
+    assert w.snapshot()["room"] == "living"           # 在客厅沙发上看书
+    step(w, clk, 30 * 60)
+    decide(w, {"next": {"doing": "去梳妆台前擦个面霜", "spot": "vanity", "pose": "sit_vanity", "minutes": 10}})
+    s = w.snapshot()
+    assert s["room"] == "bedroom" and s["pose"] == "walk"
+    # 客厅沙发 (5.6, 10.45) → 卧室梳妆台 (6.1, 3.45)：按米算、跨房间绕门（7.02 米 × 1.35 ÷ 1.1 米/秒 + 0.8 ≈ 9.4 秒）
+    assert s["move"]["end"] - s["move"]["start"] == pytest.approx(0.8 + 7.018 * wd.DETOUR / wd.WALK_SPEED, abs=0.2)
+
+
+def test_home_screen_front_is_in_the_room_she_is_in(tmp_path):
+    w, clk = make(tmp_path)
+    step(w, clk, 30 * 60)
+    decide(w, {"next": {"doing": "在厨房泡杯茶", "spot": "kitchen", "pose": "stand_cook", "minutes": 20}})
+    clk.t += 60
+    w.tick()
+    w.call("chat")
+    w.say("我跟你说个秘密", gesture="lean_in")
+    s = w.snapshot()
+    assert s["phase"] == "approaching" and s["spot"] == wd.SCREEN_SPOT and s["room"] == "kitchen"
+    # 走到厨房镜头前（不是别的房间）：灶台前 (1.0, 8.6) → (2.9, 7.5) 约 2.2 米，同一个房间不绕
+    assert s["move"]["end"] - s["move"]["start"] == pytest.approx(0.8 + 2.195 / wd.WALK_SPEED, abs=0.1)

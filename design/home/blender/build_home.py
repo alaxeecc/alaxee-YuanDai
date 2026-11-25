@@ -718,6 +718,100 @@ def setup_camera(name):
     bpy.context.scene.camera = ob
 
 
+WORLD_DEF = HOME.parent.parent / "world" / "room.yaml"     # 远黛过日子用的家（房间、地点、镜头）
+
+
+def _upstream_colors(sock, seen=None) -> list:
+    """一个颜色输入往上游找：程序化纹理（木纹、混色、渐变）里写死的颜色都收集起来。"""
+    seen = seen if seen is not None else set()
+    out = []
+    for link in sock.links:
+        n = link.from_node
+        if n.name in seen:
+            continue
+        seen.add(n.name)
+        if n.type == "RGB":
+            out.append(tuple(n.outputs[0].default_value))
+        elif n.type == "VALTORGB":
+            out += [tuple(e.color) for e in n.color_ramp.elements]
+        for i in n.inputs:
+            if i.type == "RGBA":
+                out += _upstream_colors(i, seen) if i.is_linked else [tuple(i.default_value)]
+    return out
+
+
+def _flatten_for_gltf() -> None:
+    """glTF 只认图片纹理：程序化的底色（木地板、玩偶的混色……）导出去会变成白的。导出前把它们换成平均的纯色；
+    玻璃换成简单的半透明（原来的玻璃是自己拼的节点，导出去是不透明的白板，会挡住窗外）。只影响导出，不影响渲染。"""
+    for m in bpy.data.materials:
+        if not m.use_nodes:
+            continue
+        nt = m.node_tree
+        if "玻璃" in m.name:
+            nt.nodes.clear()
+            bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+            bsdf.inputs["Base Color"].default_value = (0.95, 0.97, 1.0, 1.0)
+            bsdf.inputs["Roughness"].default_value = 0.03
+            bsdf.inputs["Alpha"].default_value = 0.08
+            o = nt.nodes.new("ShaderNodeOutputMaterial")
+            nt.links.new(bsdf.outputs[0], o.inputs["Surface"])
+            m.surface_render_method = "BLENDED"
+            continue
+        for n in nt.nodes:
+            if n.type != "BSDF_PRINCIPLED":
+                continue
+            bc = n.inputs["Base Color"]
+            if bc.is_linked and bc.links[0].from_node.type != "TEX_IMAGE":
+                cols = [c for c in _upstream_colors(bc) if len(c) >= 3]
+                if cols:
+                    avg = [sum(c[i] for c in cols) / len(cols) for i in range(3)]
+                    for link in list(bc.links):
+                        nt.links.remove(link)
+                    bc.default_value = (*avg, 1.0)
+            for name in ("Roughness", "Metallic"):
+                sk = n.inputs[name]
+                if sk.is_linked and sk.links[0].from_node.type != "TEX_IMAGE":
+                    for link in list(sk.links):
+                        nt.links.remove(link)
+
+
+def export_home(path: str) -> None:
+    """导出给 UE 用的整套房子（.glb）：墙、窗、家具、玩偶、窗外江景，加上
+    - 每个房间跟拍用的镜头（world/room.yaml 里 rooms.*.camera，名字和 CAMERAS 一样）；
+    - 每个地点一个空物体 spot_<id>（站 / 坐的位置，+X 轴 = 面朝的方向），每个房间一个 screen_<id>（凑近说话时站的位置）。
+      空物体带自定义属性（room、poses），glTF 里在 extras。
+    UE 那边以远黛发来的 hello（同一份 room.yaml）为准，这些空物体是方便在编辑器里看、对位置。
+    导出时不带：毛发（glTF 不支持，UE 里另做）、程序化材质的纹理（只带底色、粗糙度）、面光源（UE 里重新打光）。
+    """
+    defn = yaml.safe_load(WORLD_DEF.read_text(encoding="utf-8"))
+    col = collection("标记点")
+    for rid, r in defn["rooms"].items():
+        if r.get("camera") in CAMERAS and r["camera"] not in bpy.data.objects:
+            setup_camera(r["camera"])
+        e = bpy.data.objects.new(f"screen_{rid}", None)
+        e.empty_display_type = "SINGLE_ARROW"
+        e.location = (float(r["screen"][0]), float(r["screen"][1]), 0.0)
+        e["room"] = rid
+        col.objects.link(e)
+    for sid, sp in defn["spots"].items():
+        if not sp.get("pos"):
+            continue
+        e = bpy.data.objects.new(f"spot_{sid}", None)
+        e.empty_display_type = "ARROWS"
+        e.empty_display_size = 0.3
+        e.location = (float(sp["pos"][0]), float(sp["pos"][1]), 0.0)
+        e.rotation_euler = (0.0, 0.0, math.radians(90.0 - float(sp.get("face", 0))))   # 方位角（0 = 北）→ 从 +X 逆时针
+        e["room"] = sp["room"]
+        e["poses"] = ",".join(sp.get("poses") or [])
+        col.objects.link(e)
+    _flatten_for_gltf()
+    out = Path(path).resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    bpy.ops.export_scene.gltf(filepath=str(out), export_format="GLB", export_apply=True, export_cameras=True,
+                              export_lights=True, export_extras=True, export_yup=True)
+    print("exported", out, f"{out.stat().st_size / 1e6:.1f} MB")
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("--render")
@@ -731,6 +825,7 @@ def main(argv):
     ap.add_argument("--rooms", default="all", help="摆哪些房间的家具（逗号分隔的 id，all = 全部）")
     ap.add_argument("--no-furniture", action="store_true", help="只搭空房间")
     ap.add_argument("--no-soft", action="store_true", help="不做布料模拟和毛发（快，用来看摆放）")
+    ap.add_argument("--export", help="导出给 UE 用的整套房子（.glb，带每个房间的镜头和地点标记），见 export_home")
     args = ap.parse_args(argv)
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -747,6 +842,8 @@ def main(argv):
         sys.path.insert(0, str(HERE))
         import furniture
         import rooms
+        import soft
+        soft.NO_FUR = bool(args.export)
         kit = {"box": box, "plane": plane, "hexcol": hexcol, "CEIL": CEIL, "soft": not args.no_soft,
                "mat_tile": mat_tile, "glass": mats["glass"], "WALL_T": WALL_T, "OUTER_T": OUTER_T}
         for rid in wanted:
@@ -759,6 +856,10 @@ def main(argv):
     apply_time(args.time, collection("时间光照"))
     if args.exposure is None:
         args.exposure = VIEWS[args.time].get("exposure", 0.0)
+    if args.export:
+        export_home(args.export)
+        if not args.render and not args.save:
+            return
     cams = args.camera.split(",")
     for c in cams:
         if c not in CAMERAS:

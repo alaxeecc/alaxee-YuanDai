@@ -121,8 +121,13 @@ def strip_collision(ob):
 
 # ───────────────────────── 毛 ─────────────────────────
 
+NO_FUR = False          # 导出给 UE 时不长毛（glTF 不支持毛发，长了只占内存）
+
+
 def fur(ob, *, length, count, children=8, radius=0.0004, mat_index=1, clump=0.2, rough=0.004, kink=False):
     """在模型表面长毛（Blender 粒子毛发）。渲染时用 Cycles 的毛发曲线，近看是一根根的毛。"""
+    if NO_FUR:
+        return
     ps_mod = ob.modifiers.new("毛", "PARTICLE_SYSTEM")
     ps = ps_mod.particle_system
     st = ps.settings

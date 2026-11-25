@@ -275,7 +275,8 @@ function drawGirl(t, pose, prop, turned = false) {
   // turned：原地转过头来和你说话（背对着的活动也转过身来，头微微歪着）
   const p = proj(V.x, V.z), u = charH(p.s);
   ctx.save(); ctx.translate(p.x, p.y); ctx.scale(u, u);
-  const back = !turned && (pose === "stand_window" || pose === "sit_write" || (pose === "walk" && V.facing === -1) || pose === "stand_browse" || pose === "stand_tidy");
+  const back = !turned && (pose === "stand_window" || pose === "sit_write" || (pose === "walk" && V.facing === -1) || pose === "stand_browse" || pose === "stand_tidy" ||
+    pose === "sit_pc" || pose === "sit_vanity" || pose === "stand_cook" || pose === "stand_wardrobe" || pose === "stand_wash");   // 背对屏幕做的事
   const squat = pose === "squat_look";
   const sit = pose.startsWith("sit_") || squat;
   const fid = turned ? "" : fidget(t, pose);    // 待机的小动作（只是画面，不是事件）
