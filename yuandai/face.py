@@ -317,6 +317,8 @@ class FaceDriver:
         self.text_end = 0.0
         self.audio_mouth = _AudioMouth()
         self.world: dict = {}
+        self.body_world: dict = {}    # 整套房子里她在哪、往哪走（发给 UE 让身体走过去、切镜头）
+        self.layout: dict = {}        # 房间范围和镜头名
         self.viewer_pos: tuple[float, float] | None = None
         self.greet_until = 0.0
         self.greet_kind = "back"
@@ -381,11 +383,27 @@ class FaceDriver:
         with self.lock:
             self.audio_mouth.add(pcm, sample_rate, self.clock(), self.lip_delay)
 
-    def world_state(self, snap: dict | None) -> None:
-        """屏幕小世界的状态：她在做自己的事时看着别处，睡着时闭眼。小世界关着时传空的。"""
+    def world_state(self, snap: dict | None, layout: dict | None = None) -> None:
+        """屏幕小世界的状态：她在做自己的事时看着别处，睡着时闭眼。小世界关着时传空的。
+        整套房子（snap 里有 at）时也记下她在哪、往哪走，随身体动作一起发给 UE；layout = 房间范围和镜头（World.layout()）。"""
         with self.lock:
             snap = snap or {}
             self.world = {"phase": snap.get("phase", ""), "pose": snap.get("pose", "")}
+            if layout is not None:
+                self.layout = layout
+            at = snap.get("at") or {}
+            if not at.get("pos"):
+                self.body_world = {}
+                return
+            mv = snap.get("move") or {}
+            move = None
+            if mv.get("path"):
+                # 世界的时钟和这边不一样：记下还要走多久，换成这边的时钟
+                left = max(0.0, float(mv.get("end", 0)) - float(snap.get("now", mv.get("end", 0))))
+                move = {"path": mv["path"], "dur": max(0.1, float(mv["end"]) - float(mv["start"])),
+                        "end": self.clock() + left}
+            self.body_world = {"spot": snap.get("spot", ""), "room": snap.get("room", ""), "pose": snap.get("pose", ""),
+                               "phase": snap.get("phase", ""), "look": snap.get("look", ""), "at": at, "move": move}
 
     def viewer(self, pos: tuple[float, float] | None) -> None:
         """摄像头看到的你在哪（-1…1；None = 没看到你）。"""
@@ -418,7 +436,19 @@ class FaceDriver:
             return {"v": 1, "src": src, "state": self._state(now),
                     "gesture": self.gesture if now < self.gesture_until else "", "gesture_seq": self.gesture_seq,
                     "greet": self.greet_kind if now < self.greet_until else "", "greet_seq": self.greet_seq,
-                    "in_call": self.in_call}
+                    "in_call": self.in_call, **self._body_world(now)}
+
+    def _body_world(self, now: float) -> dict:
+        """整套房子里她在哪：{"world": {spot, room, pose, phase, look, at: {pos, face},
+        move: {path, dur, left} 或 null}, "rooms": {房间: {rect, camera}}}。小世界关着 / 没有分房间时不带。"""
+        if not self.body_world:
+            return {}
+        w = dict(self.body_world)
+        mv = w.get("move")
+        if mv:
+            left = mv["end"] - now
+            w["move"] = {"path": mv["path"], "dur": round(mv["dur"], 2), "left": round(left, 2)} if left > 0 else None
+        return {"world": w, "rooms": self.layout}
 
     # ----- 每一帧
     def _state(self, now: float) -> str:
@@ -630,7 +660,7 @@ class FaceSender:
                 continue
             if isinstance(m, dict) and m.get("type") == "ue_body":
                 self.body = {k: m.get(k) for k in ("actor", "actor_name", "world", "motions", "folder", "played",
-                                                   "slot", "error", "python", "skipped")}
+                                                   "slot", "error", "python", "skipped", "walk")}
                 self.body_at = time.monotonic()
 
     def _run(self) -> None:

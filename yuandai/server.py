@@ -369,7 +369,9 @@ class AppState:
         return bool(self.back_note(now)) and not self.camera_back.get("done")
 
     def _world_to_face(self, snap: dict) -> None:
-        self.face.world_state(snap if getattr(self, "world_enabled", False) else None)
+        on = getattr(self, "world_enabled", False)
+        hub = getattr(self, "world_hub", None)
+        self.face.world_state(snap if on else None, hub.world.layout() if on and hub is not None else {})
 
     # ----- 屏幕小世界
     @staticmethod
