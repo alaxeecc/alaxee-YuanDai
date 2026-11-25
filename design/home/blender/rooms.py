@@ -205,8 +205,29 @@ def stool(c, h, M, seat="velvet"):
 
 # ───────────────────────── 客厅 ─────────────────────────
 
+def _facing(it, build):
+    """家具按“面朝东”写的（靠背在西）。front 是别的方向时：在同样的中心按朝东搭好，再整组转过去。"""
+    rot = {"east": 0, "north": 90, "west": 180, "south": -90}[it.get("front", "east")]
+    if rot == 0:
+        return build(it)
+    x0, y0, x1, y1 = it["rect"]
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    w, d = (x1 - x0, y1 - y0) if rot in (90, -90) else (y1 - y0, x1 - x0)   # w = 沿靠背的长度，d = 进深
+    local = dict(it, rect=[cx - d / 2, cy - w / 2, cx + d / 2, cy + w / 2])
+    before = set(K["col"].objects)
+    build(local)
+    R = Matrix.Translation((cx, cy, 0)) @ Matrix.Rotation(math.radians(rot), 4, "Z") @ Matrix.Translation((-cx, -cy, 0))
+    for ob in K["col"].objects:
+        if ob not in before and ob.parent is None:
+            ob.matrix_world = R @ ob.matrix_world
+
+
 def sofa(it, M):
-    """粉色圆润沙发（羊羔绒）：靠西，面朝落地窗坐着看江。"""
+    """粉色圆润沙发（羊羔绒）。front = 坐着面朝哪边（默认东 = 看江；现在靠北墙面朝南边的电视）。"""
+    _facing(it, lambda it_: _sofa_east(it_, M))
+
+
+def _sofa_east(it, M):
     x0, y0, x1, y1 = it["rect"]
     sb = F.soft_box
     sb("沙发底座", x0 + 0.04, y0 + 0.04, 0.06, x1, y1 - 0.04, 0.4, M["sofa"], round_=0.12)
@@ -314,7 +335,7 @@ def floor_lamp(it, M):
 
 def big_bunny(it, M):
     cx, cy, r = it["circle"]
-    F.bunny((cx, cy, 0), 1.75, M["fur_white"], M, facing=math.radians(135))
+    F.bunny((cx, cy, 0), 1.75, M["fur_white"], M, facing=math.radians(45))   # 0 = 朝南；45° = 朝东南（看着客厅）
     F.sphere("兔子的小抱枕", (cx + 0.05, cy - 0.17, 0.1), 0.09, M["fur_pink"], scale=(1.2, 0.6, 0.8))
 
 
@@ -326,8 +347,8 @@ def big_plant(it, M):
 def living_extras(room, M):
     x0, y0, x1, y1 = room["rect"]
     F.curtains(room["rect"], M)
-    # 北墙一幅大画（沙发和落地灯之间看过去）
-    frame_art("客厅大画", 5.75, y1 - 0.06, 1.6, 0.9, 0.65, "south", ("art_cream", "art_peach", "art_rose", "art_sage"),
+    # 北墙一幅大画（挂在沙发正上方）
+    frame_art("客厅大画", 5.6, y1 - 0.06, 1.65, 0.9, 0.6, "south", ("art_cream", "art_peach", "art_rose", "art_sage"),
               M)
 
 
@@ -468,61 +489,113 @@ def bar(it, M):
 
 # ───────────────────────── 浴室 ─────────────────────────
 
+def _superellipse_r(phi, a, b, n=4.0):
+    """圆角矩形（超椭圆）在极角 phi 方向上的半径。"""
+    c, si = abs(math.cos(phi)), abs(math.sin(phi))
+    return 1.0 / ((c / a) ** n + (si / b) ** n) ** (1.0 / n)
+
+
 def tub(it, M):
-    """独立式椭圆浴缸（贴着落地窗）：白色陶瓷壳（加厚 + 细分变圆润），一缸热水和几团泡泡；
-    北头落地式金色龙头，浴缸上架一块木托盘（蜡烛、书、玫瑰）。"""
+    """嵌入式大浴缸：占满落地窗前南墙到北墙那一整段。
+    白色台面一整块（窗边、两头都能放东西），中间一个圆角长方形的深缸；朝屋里那面贴粉色墙砖。
+    一缸牛奶浴和几团泡泡；台面上金色龙头（南头）、浴枕（北头）、横搭一块木托盘（蜡烛、书、玫瑰）。"""
     x0, y0, x1, y1 = it["rect"]
-    h = it.get("h", 0.6)
+    h = it.get("h", 0.56)
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    rx, ry = (x1 - x0) / 2, (y1 - y0) / 2
+    X, Y = (x1 - x0) / 2, (y1 - y0) / 2            # 台面半宽、半长
+    a, b = X - 0.12, Y - 0.22                       # 缸口半宽、半长（东西两边台面 12cm，两头 22cm）
+    slab = 0.05                                     # 台面厚
+    lip = 0.03                                      # 台面朝屋里多出来一点
+    # 极角采样：均匀一圈 + 台面四个角的方向（这样外圈正好经过四个角，不会切掉角）
+    corners = [math.atan2(sy * Y, sx * (X + (lip if sx < 0 else 0))) for sx in (1, -1) for sy in (1, -1)]
+    phis = sorted(set([2 * math.pi * i / 160 - math.pi for i in range(160)] + corners))
+
+    def rect_pt(phi):
+        c, si = math.cos(phi), math.sin(phi)
+        xe = X + (lip if c < 0 else 0)
+        t = min(xe / abs(c) if abs(c) > 1e-9 else 1e9, Y / abs(si) if abs(si) > 1e-9 else 1e9)
+        return t * c, t * si
+
+    # 台面：外圈（矩形）到缸口（圆角矩形）之间一圈面 + 四周的边
     bm = bmesh.new()
-    rings = [(0.0, 0.84), (0.06, 0.93), (0.45, 1.0), (h, 1.0)]
-    seg = 64
+    outer = [bm.verts.new((cx + rect_pt(p)[0], cy + rect_pt(p)[1], h)) for p in phis]
+    rim = [bm.verts.new((cx + _superellipse_r(p, a, b) * math.cos(p), cy + _superellipse_r(p, a, b) * math.sin(p), h))
+           for p in phis]
+    n = len(phis)
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((outer[i], outer[j], rim[j], rim[i]))
+    low = [bm.verts.new((v.co.x, v.co.y, h - slab)) for v in outer]
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((outer[j], outer[i], low[i], low[j]))
+    deck = F._obj("浴缸台面", bm, M["counter"])
+    for poly in deck.data.polygons:
+        poly.use_smooth = False
+    # 缸体：从缸口往下收（侧壁微斜、底部圆角），一个底
+    bm = bmesh.new()
+    rings = [(0.0, 1.0), (0.015, 0.996), (0.08, 0.985), (0.25, 0.965), (0.36, 0.94), (0.41, 0.9), (0.435, 0.84),
+             (0.45, 0.76)]
     loops = []
-    for z, s in rings:
-        loops.append([bm.verts.new((rx * s * math.cos(2 * math.pi * i / seg), ry * s * math.sin(2 * math.pi * i / seg), z))
-                      for i in range(seg)])
-    for a, b in zip(loops, loops[1:]):
-        for i in range(seg):
-            bm.faces.new((a[i], a[(i + 1) % seg], b[(i + 1) % seg], b[i]))
-    bm.faces.new(list(reversed(loops[0])))
-    bmesh.ops.translate(bm, vec=Vector((cx, cy, 0)), verts=bm.verts)
-    shell = F._obj("浴缸", bm, M["porcelain"])
-    so = shell.modifiers.new("厚度", "SOLIDIFY")
-    so.thickness = 0.05
-    so.offset = -1
-    sd = shell.modifiers.new("细分", "SUBSURF")
-    sd.levels = sd.render_levels = 2
-    water = F.cylinder("洗澡水", (0, 0, 0), 1.0, 0.002, M["water"], seg=64)
-    water.scale = (rx - 0.07, ry - 0.07, 1)
-    water.location = (cx, cy, h - 0.12)
-    for k in range(9):
-        a = k * 2.2
-        rr = 0.5 + 0.35 * ((k * 37) % 10) / 10
-        F.sphere("泡泡", (cx + (rx - 0.12) * rr * math.cos(a), cy + (ry - 0.15) * rr * math.sin(a), h - 0.115),
-                 0.06 + 0.03 * (k % 3), M["foam"], scale=(1.3, 1.1, 0.45), seg=16)
-    # 龙头（北头，落地）
-    fx, fy = cx, y1 + 0.12
-    F.cylinder("浴缸龙头", (fx, fy, 0), 0.018, h + 0.32, M["gold"], seg=16)
-    sp = F.cylinder("龙头出水口", (0, 0, 0), 0.014, 0.22, M["gold"], seg=16)
-    sp.rotation_euler = (math.radians(90), 0, 0)
-    sp.location = (fx, fy, h + 0.3)
-    F.cylinder("龙头底座", (fx, fy, 0), 0.06, 0.02, M["gold"], seg=24)
-    # 托盘
-    ty = cy - 0.15
-    box("浴缸托盘", x0 - 0.02, ty - 0.11, h, x1 + 0.0, ty + 0.11, h + 0.02, M["wood"], bevel=0.004)
+    for dz, sc in rings:
+        loops.append([bm.verts.new((cx + _superellipse_r(p, a, b) * sc * math.cos(p),
+                                    cy + _superellipse_r(p, a, b) * sc * math.sin(p), h - dz)) for p in phis])
+    for la, lb in zip(loops, loops[1:]):
+        for i in range(n):
+            j = (i + 1) % n
+            bm.faces.new((la[i], la[j], lb[j], lb[i]))
+    bm.faces.new(loops[-1])
+    F._obj("浴缸", bm, M["porcelain"])
+    # 朝屋里那面：粉色墙砖（台面下）+ 底下一条踢脚凹槽
+    tile_wall("浴缸裙边瓷砖", y0, y1, x0, 0.06, h - slab, False, -1, M["wall_tile"])
+    box("浴缸踢脚", x0 + 0.02, y0, 0, x0 + 0.05, y1, 0.06, M["counter"])
+    # 牛奶浴：水面按缸壁在那个深度的形状
+    wz = 0.13
+    sc_w = 0.985 + (0.965 - 0.985) * (wz - 0.08) / (0.25 - 0.08)
+    bm = bmesh.new()
+    wv = [bm.verts.new((cx + _superellipse_r(p, a, b) * sc_w * math.cos(p), cy + _superellipse_r(p, a, b) * sc_w * math.sin(p),
+                        h - wz)) for p in phis]
+    bm.faces.new(wv)
+    F._obj("洗澡水", bm, M["water"])
+    for k in range(11):
+        ang = k * 2.2
+        rr = 0.35 + 0.5 * ((k * 37) % 10) / 10
+        F.sphere("泡泡", (cx + (a - 0.1) * rr * math.cos(ang), cy + (b - 0.15) * rr * math.sin(ang), h - wz + 0.005),
+                 0.06 + 0.03 * (k % 3), M["foam"], scale=(1.1, 1.3, 0.45), seg=16)
+    # 龙头：南头台面上，鹅颈出水口朝北伸进缸里
+    fx, fy = cx, y0 + 0.1
+    F.cylinder("浴缸龙头底座", (fx, fy, h), 0.035, 0.015, M["gold"], seg=24)
+    F.cylinder("浴缸龙头", (fx, fy, h), 0.016, 0.26, M["gold"], seg=16)
+    sp = F.cylinder("龙头出水口", (0, 0, 0), 0.013, 0.16, M["gold"], seg=16)
+    sp.rotation_euler = (-math.radians(90), 0, 0)
+    sp.location = (fx, fy, h + 0.25)
+    for dx in (-0.07, 0.07):
+        F.cylinder("龙头把手", (fx + dx, fy, h), 0.02, 0.05, M["gold"], seg=16)
+    # 浴枕：北头靠着缸沿
+    F.soft_box("浴枕", cx - 0.17, y1 - 0.24, h - 0.12, cx + 0.17, y1 - 0.13, h + 0.06, M["towel_white"], round_=0.04)
+    # 木托盘横搭在缸上（东西向）
+    ty = cy - 0.1
+    box("浴缸托盘", cx - a - 0.06, ty - 0.12, h, cx + a + 0.06, ty + 0.12, h + 0.02, M["wood"], bevel=0.004)
     F.cylinder("托盘蜡烛", (cx + 0.12, ty, h + 0.02), 0.035, 0.07, M["sheet"], seg=16)
     F.sphere("托盘烛光", (cx + 0.12, ty, h + 0.11), 0.01, M["fairy"], scale=(1, 1, 1.8), seg=10)
     box("托盘上的书", cx - 0.2, ty - 0.07, h + 0.02, cx - 0.02, ty + 0.07, h + 0.045, M["book_a"])
-    F.sphere("托盘玫瑰", (cx + 0.02, ty + 0.06, h + 0.04), 0.025, M["rose"], seg=12)
-    # 旁边一个小圆凳放毛巾，地上一块粉色防滑毛绒垫
-    sx, sy = x0 - 0.35, y0 + 0.25
-    F.cylinder("毛巾凳", (sx, sy, 0), 0.17, 0.45, M["wood"], seg=32)
+    F.sphere("托盘玫瑰", (cx + 0.02, ty + 0.07, h + 0.04), 0.025, M["rose"], seg=12)
+    # 窗边台面上：一摞毛巾、几个瓶子、一小瓶花、一支香薰蜡烛
+    ex = x1 - 0.06
     for k in range(3):
-        F.soft_box("叠好的毛巾", sx - 0.13, sy - 0.11, 0.45 + k * 0.055, sx + 0.13, sy + 0.11, 0.5 + k * 0.055,
-                   M["towel"] if k % 2 == 0 else M["towel_white"], round_=0.02)
+        F.soft_box("叠好的毛巾", ex - 0.05, y1 - 0.5, h + k * 0.05, ex + 0.04, y1 - 0.25, h + 0.045 + k * 0.05,
+                   M["towel"] if k % 2 == 0 else M["towel_white"], round_=0.015)
+    for k, (yy, hh, mat) in enumerate(((cy + 0.35, 0.18, "porcelain"), (cy + 0.45, 0.14, "pot"), (cy + 0.53, 0.11, "gold"))):
+        F.cylinder("浴室瓶子", (ex, yy, h), 0.028, hh, M[mat], seg=16)
+    F.cylinder("小花瓶", (ex, cy - 0.55, h), 0.03, 0.12, M["porcelain"], seg=16)
+    for k in range(4):
+        F.sphere("花", (ex + 0.025 * math.cos(k * 1.6), cy - 0.55 + 0.025 * math.sin(k * 1.6), h + 0.15), 0.022,
+                 M["rose"] if k % 2 else M["fur_pink"], seg=10)
+    F.cylinder("香薰蜡烛", (ex, cy - 0.85, h), 0.035, 0.07, M["pot"], seg=16)
+    # 缸边地上一块粉色毛绒防滑垫
     F.soft_box("浴室地垫", x0 - 0.6, cy - 0.45, 0, x0 - 0.06, cy + 0.45, 0.02, M["rug_pink"], round_=0.01, subd=0)
     lamp("浴缸边烛光", cx + 0.12, ty, h + 0.18, 3)
+    lamp("窗台香薰烛光", ex, cy - 0.85, h + 0.15, 2)
 
 
 def basin(it, M):
@@ -603,7 +676,7 @@ def toilet(it, M):
 
 
 def bath_extras(room, M, plan):
-    """浴室墙面贴砖（洗手台、马桶那几面墙贴到 1.2 米，淋浴间贴到顶），落地窗两头一点白纱帘。"""
+    """浴室墙面贴砖（洗手台、马桶那几面墙贴到 1.2 米，淋浴间贴到顶）。浴缸台面贴着落地窗，不挂纱帘。"""
     x0, y0, x1, y1 = room["rect"]
     t = K["WALL_T"] / 2
     to = K["OUTER_T"] / 2
@@ -624,12 +697,6 @@ def bath_extras(room, M, plan):
     tile_wall("北墙瓷砖", db, W - 0.1, y1 - t, 0.09, 1.2, True, -1, wt)
     for zb in (1.2,):
         box("瓷砖收边", x0 + t, y0 + to, zb, W - 0.1, y0 + to + 0.015, zb + 0.015, M["gold"])
-    # 白纱帘：落地窗两头（浴缸那段不挡）
-    wx = W - 0.16
-    for name, (a, b) in (("南", (y0 + to + 0.02, y0 + 0.35)), ("北", (y1 - 0.42, y1 - t - 0.02))):
-        d = F.drape(f"浴室纱帘_{name}", a, b, K["CEIL"] - 0.04, 0.01, M["sheer_white"], folds=4, depth=0.05, flare=1.05)
-        d.location.x = wx + 0.06
-    box("浴室窗帘轨道", wx + 0.04, y0 + 0.1, K["CEIL"] - 0.04, wx + 0.08, y1 - 0.1, K["CEIL"] - 0.01, M["gold"])
 
 
 # ───────────────────────── 玄关、衣帽间 ─────────────────────────

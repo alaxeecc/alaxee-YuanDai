@@ -1,4 +1,4 @@
-# 远黛的家：户型（草案 v5）
+# 远黛的家：户型（草案 v7）
 # 单位：米。x 朝东（朝黄浦江 / 陆家嘴），y 朝北。原点在西南角。
 # 这个文件是“母版”：户型图（floorplan_svg.py → floorplan.svg）和以后 Blender 里自动搭房子都读它。
 # 位置设定：外滩、南京东路口的一栋高楼，四十多层；落地窗朝东，正对面是陆家嘴滨江，东方明珠在窗外正前方偏左。
@@ -8,10 +8,11 @@
 # v4：客厅和衣帽间往里缩（太大显得空旷），12.0 → 11.0。
 # v5：卧室重新摆：床靠近落地窗；书桌 + 梳妆台做成 L 形柜体；书架改高柜放玩偶。
 # v6：整套房子在 Blender 里搭起来：客厅加大盆栽，玄关加门口地毯和衣帽架（户型不变）。
+# v7：浴缸改成嵌入式大浴缸，占满浴室落地窗那一整段（南墙到北墙）；客厅沙发靠北墙、面朝南边的电视。
 # rect = [x0, y0, x1, y1]（俯视占地）；circle = [cx, cy, 半径]；h = 高度；walls / line / at = [x0, y0, x1, y1]
 # 门：at 的第一个点是门轴；swing = 门往哪边开（east / west / north / south）
 
-version: 6
+version: 7
 name: 远黛的家
 floor_height_m: 120
 ceiling_m: 2.8
@@ -129,10 +130,10 @@ furniture:
     front: east
   bath:
   - id: tub
-    name: 浴缸（贴着落地窗）
-    rect: [6.75, 0.4, 7.5, 2.1]
-    h: 0.6
-    note: 泡澡时侧头就是江景和东方明珠
+    name: 嵌入式大浴缸（落地窗前）
+    rect: [6.7, 0.0, 7.5, 2.6]
+    h: 0.56
+    note: 占满落地窗前南墙到北墙那一整段；泡澡时侧头就是江景和东方明珠
   - id: basin
     name: 洗手台（镜子）
     rect: [4.7, 0.05, 6.0, 0.6]
@@ -148,28 +149,29 @@ furniture:
   living:
   - id: sofa
     name: 粉色圆润沙发
-    rect: [4.1, 8.2, 5.0, 10.4]
+    rect: [4.5, 10.05, 6.7, 11.0]
     h: 0.8
-    note: 面朝落地窗，坐着看江
+    front: south
+    note: 靠北墙，面朝南边的电视；侧头就是落地窗
   - id: rug_living
     name: 长毛地毯
-    rect: [5.1, 8.3, 6.9, 10.3]
+    rect: [4.5, 8.05, 6.7, 9.95]
   - id: coffee_table
     name: 圆茶几
-    circle: [5.95, 9.3, 0.45]
+    circle: [5.6, 9.1, 0.45]
   - id: pouf
     name: 软凳
-    circle: [6.9, 10.6, 0.3]
+    circle: [7.0, 8.6, 0.3]
   - id: tv
     name: 电视柜（小电视）
     rect: [4.6, 7.05, 6.6, 7.5]
     h: 0.5
   - id: plush_bunny
     name: 大兔子玩偶
-    circle: [4.45, 7.85, 0.3]
+    circle: [3.85, 10.5, 0.3]
   - id: floor_lamp
     name: 落地灯
-    circle: [4.4, 10.65, 0.2]
+    circle: [7.05, 10.55, 0.2]
   - id: plant
     name: 大盆栽（龟背竹）
     circle: [7.2, 7.42, 0.25]
