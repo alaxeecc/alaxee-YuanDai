@@ -76,6 +76,20 @@
 （脚本只用到 Blender 自带的 Python 和 PyYAML；如果 Blender 的 Python 没有 yaml，先
 `& "<blender目录>\5.3\python\bin\python.exe" -m pip install pyyaml`。）
 
+## 给 UE 用（`export/`）
+
+- `export/yuandai_home.glb`：整套房子（墙、地板、落地窗、家具、布料模拟过的被子枕头、玩偶、窗外白天江景），约 23 MB。
+  用 `build_home.py --time day --export export/yuandai_home.glb` 导出。坐标：户型图的米（x 朝东 / 朝江，y 朝北），glTF 导进 UE 后按 UE 的轴向自动换算。
+  - 里面有 6 个镜头：`bedroom_main`、`living_main`、`kitchen_main`、`hall_entry`、`closet_main`、`bath_main`，
+    就是 `world/room.yaml` 里每个房间跟拍用的镜头。
+  - 空物体 `spot_<地点>`：她在那儿站 / 坐的位置，红色 X 轴指向她面朝的方向；`screen_<房间>`：她凑近你说话时站的位置。
+    数据以 `world/room.yaml`（远黛发的 `hello`）为准，这些标记是方便在 UE 编辑器里看、对位置。
+  - 导出时去掉 / 简化了：毛发（地毯、玩偶的绒毛，glTF 不支持，UE 里另做）、程序化纹理（木纹、混色变成平均的纯色）、
+    玻璃（换成简单的半透明）、面光源（UE 里重新打光）。所以 UE 里一开始会比 Blender 渲染图“平”，靠 UE 的灯光和材质补。
+- `export/spots_top.png`：户型俯视图 + 所有地点（蓝点 + 朝向）+ 每个房间镜头前的位置（绿框），核对地点不在家具里。
+- 自查：把 `.glb` 导回空的 Blender，用里面自带的镜头渲染，四个房间都正常（家具、颜色、窗外江景都在）。图：`export/glb_check.jpg`（只补了几盏点光源，所以比正式渲染图平）。
+  **在 UE 里的效果还没看过。**
+
 ## 计划
 
 1. 户型确认（v6）。

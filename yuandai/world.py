@@ -29,7 +29,8 @@ import yaml
 from . import gestures
 from .config import PROJECT_ROOT
 
-PROTOCOL_VERSION = 4            # 4：日子由她自己决定（activity.doing 是她自己说的事，hello 里是地点和姿势）
+PROTOCOL_VERSION = 5            # 5：整套房子（hello 里有 rooms，地点带房间和米制坐标；state 里有 room）
+                                # 4：日子由她自己决定（activity.doing 是她自己说的事，hello 里是地点和姿势）
 DEFAULT_DEFINITION = PROJECT_ROOT / "world" / "room.yaml"
 SCREEN_SPOT = "screen_front"
 OFFLINE_GAP = 120.0            # 两次推进相隔超过这么久（秒），认为中间远黛没在运行（或电脑睡眠了）→ 离线推演
@@ -40,6 +41,8 @@ GESTURE_HOLD = 2.5             # 原地的动作（挥手、笑……）说完�
 RETRY_MIND = 10 * 60           # 想下一件事时接不上模型：先接着做手上的事，过一会儿再想
 MAX_URGES = 5                  # 想跟你说、还没说的念头最多记几个（再多就忘掉最早的）
 MINUTES = (1, 720)             # 一件事做多久（分钟）的范围：最短 1 分钟，最长 12 小时（睡一整夜）
+WALK_SPEED = 1.1               # 在家里走路的速度（米/秒）；跨房间时绕门，路程按直线 × DETOUR 算
+DETOUR = 1.35
 
 
 class DefinitionError(ValueError):
@@ -66,9 +69,29 @@ def lint_definition(d: dict) -> list[str]:
         out.append(f"缺少屏幕前的位置 {SCREEN_SPOT}")
     if not poses:
         out.append("没有姿势")
+    rooms = d.get("rooms") or {}
+    for rid, r in rooms.items():
+        try:
+            x0, y0, x1, y1 = (float(v) for v in r["rect"])
+            sx, sy = (float(v) for v in r["screen"])
+            if not (x0 < x1 and y0 < y1 and x0 <= sx <= x1 and y0 <= sy <= y1):
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            out.append(f"房间 {rid} 的 rect / screen 不对（screen 要在房间里）")
     for sid, s in spots.items():
         if not (0 <= float(s.get("x", -1)) <= 1 and 0 <= float(s.get("z", -1)) <= 1):
             out.append(f"位置 {sid} 的坐标要在 0–1 之间")
+        if rooms and sid != SCREEN_SPOT:
+            # 整套房子：每个地点要说在哪个房间、站 / 坐在哪（米，户型图坐标：x 朝东，y 朝北）、面朝哪（度，0 = 北，90 = 东）
+            r = rooms.get(s.get("room")) or {}
+            try:
+                px, py = (float(v) for v in s["pos"])
+                float(s.get("face", 0))
+                x0, y0, x1, y1 = (float(v) for v in r["rect"])
+                if not (x0 <= px <= x1 and y0 <= py <= y1):
+                    raise ValueError
+            except (KeyError, TypeError, ValueError):
+                out.append(f"位置 {sid} 的 room / pos / face 不对（pos 要在那个房间里）")
         for p in s.get("poses") or []:
             if p not in poses:
                 out.append(f"位置 {sid} 的姿势 {p} 没有定义")
@@ -138,6 +161,7 @@ class World:
         self.lock = threading.RLock()
         self.spots = self.defn["spots"]
         self.poses = self.defn["poses"]
+        self.rooms = self.defn.get("rooms") or {}
         self.books = {b["title"]: b for b in self.defn["books"]}
         self.needs_cfg = self.defn.get("needs") or {}
         self.events: deque[dict] = deque(maxlen=EVENT_MEMORY)
@@ -545,7 +569,7 @@ class World:
                 "now": now, "doing": a["doing"], "since": a["started"], "pose": a["pose"], "spot": a["spot"],
                 "room": room, "books": "\n".join(f"- {x}" for x in books),
                 "reading": cur["title"],
-                "needs": f"花的水分 {n['plant_water']:.0f}%（0 是干透），花的长势 {n['plant_growth']:.0f}/100，书桌整洁度 {n['desk_tidy']:.0f}%",
+                "needs": f"{self.defn['scene'].get('plant') or '花'}：花的水分 {n['plant_water']:.0f}%（0 是干透），花的长势 {n['plant_growth']:.0f}/100，书桌整洁度 {n['desk_tidy']:.0f}%",
                 "recent": "\n".join(evs),
                 "awake": self._awake_since(),
                 "urges": [u["tell"] for u in self.state.get("urges", [])],
@@ -556,12 +580,36 @@ class World:
         s = self.spots[spot]
         return float(s["x"]), float(s["z"])
 
+    def room_of(self, spot: str) -> str:
+        """地点在哪个房间（没有分房间时是空的）。屏幕前 = 她正在做的事所在的房间（凑近你说话时走到那个房间的镜头前）。"""
+        if spot == SCREEN_SPOT:
+            spot = self.state["activity"]["spot"]
+        return str(self.spots.get(spot, {}).get("room") or "")
+
+    def _pos_m(self, spot: str) -> tuple[float, float] | None:
+        """地点在户型图里的位置（米）；屏幕前是那个房间镜头前的位置。没有米制坐标时返回 None。"""
+        if not self.rooms:
+            return None
+        if spot == SCREEN_SPOT:
+            r = self.rooms.get(self.room_of(spot))
+            return (float(r["screen"][0]), float(r["screen"][1])) if r else None
+        pos = self.spots[spot].get("pos")
+        return (float(pos[0]), float(pos[1])) if pos else None
+
     def _move(self, a: str, b: str, now: float) -> None:
-        (x1, z1), (x2, z2) = self._pos(a), self._pos(b)
-        dist = math.hypot(x2 - x1, (z2 - z1) * 1.4)
         lv = self.live
+        pa, pb = self._pos_m(a), self._pos_m(b)
+        if pa and pb:
+            # 整套房子：按米算，跨房间要绕门
+            dist = math.hypot(pb[0] - pa[0], pb[1] - pa[1])
+            if self.room_of(a) != self.room_of(b):
+                dist *= DETOUR
+            secs = 0.8 + dist / WALK_SPEED
+        else:
+            (x1, z1), (x2, z2) = self._pos(a), self._pos(b)
+            secs = 0.8 + math.hypot(x2 - x1, (z2 - z1) * 1.4) * 3.2
         lv.move_from, lv.move_to, lv.move_start = a, b, now
-        lv.move_end = now + 0.8 + dist * 3.2     # 走路时间：大约按距离算（渲染端照这个时间走完）
+        lv.move_end = now + secs                 # 走路时间：大约按距离算（渲染端照这个时间走完）
 
     def configure(self, closeup: bool | None = None, life_running: bool | None = None) -> None:
         """改设置。暂停生活期间她停在当前活动；恢复后接着做，暂停的时间不算进去（不会一下子补出一串活动）。"""
@@ -809,7 +857,7 @@ class World:
             return {
                 "type": "state", "protocol": PROTOCOL_VERSION, "seq": self.seq, "now": now,
                 "scene": self.defn["scene"]["id"], "definition_version": self.defn.get("version", 1),
-                "phase": lv.phase, "spot": spot, "pose": pose, "base_pose": base,
+                "phase": lv.phase, "spot": spot, "room": self.room_of(spot), "pose": pose, "base_pose": base,
                 "look": "viewer" if lv.phase in ("turned", "at_screen") else "",
                 "move": {"from": lv.move_from, "to": lv.move_to, "start": lv.move_start, "end": lv.move_end}
                 if moving else None,
@@ -854,7 +902,8 @@ class World:
             urges = [u["tell"] for u in self.state.get("urges", [])]
             return (
                 "## 你的屏幕小世界（虚构）\n"
-                "你在屏幕里有一个自己的房间（书架、书桌、窗、花架、沙发），平时在里面过自己的日子，做什么、做多久都是你自己定的。"
+                f"你在屏幕里有一个自己的家（{self.defn['scene'].get('about') or '书架、书桌、窗、花、沙发'}），"
+                "平时在里面过自己的日子，做什么、做多久都是你自己定的。"
                 "下面是那个世界此刻的状态和今天发生过的事。用户问起你在做什么、今天做了什么时，照这些自然地说，不要另外编；"
                 "这些是虚构世界里的事，不要说成现实中发生的，也不要说成和用户一起做的；"
                 "你看不见用户，也不知道用户在哪里、在做什么。"
@@ -945,9 +994,12 @@ class WorldHub:
 
     def hello(self) -> dict:
         d = self.world.defn
-        return {"type": "hello", "protocol": PROTOCOL_VERSION, "scene": d["scene"],
-                "definition_version": d.get("version", 1), "spots": d["spots"],
-                "poses": d["poses"]}
+        out = {"type": "hello", "protocol": PROTOCOL_VERSION, "scene": d["scene"],
+               "definition_version": d.get("version", 1), "spots": d["spots"],
+               "poses": d["poses"]}
+        if d.get("rooms"):
+            out["rooms"] = d["rooms"]
+        return out
 
     # ----- 和对话、语音的衔接
     def on_chat_start(self) -> None:

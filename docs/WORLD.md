@@ -7,7 +7,7 @@
 
 | 层 | 现在 | 以后 | 说明 |
 |---|---|---|---|
-| 世界定义 | `world/room.yaml`（版本 4） | 更多场景、可编辑 | 地点、每个地点能摆的姿势（带一般/最多几分钟）、书、房间自己的变化速度。纯数据，**不是日程表** |
+| 世界定义 | `world/room.yaml`（版本 5：整套房子） | 更多场景、可编辑 | 房间（范围、跟拍镜头、镜头前的位置）、地点（在哪个房间、站 / 坐的位置和朝向、能摆的姿势，带一般/最多几分钟）、书、家里自己的变化速度。纯数据，**不是日程表** |
 | 世界状态 | `yuandai/world.py`（`World`） | 不变 | 房间的变化（花、书桌、读书进度）按规则算；她正在做的事、念头；存 `data/world/` |
 | 她自己过日子 | `yuandai/life.py` + server 的 mind 线程 | 不变 | 接下来做什么、做多久、遇到了什么、想不想跟你说，都问模型（用她自己的身份） |
 | 实时连接 | `WorldHub` + `/api/world/ws` | 不变 | 状态一变就推给渲染端 |
@@ -85,7 +85,16 @@
 
 躺着（`lie_*`）时有人跟她说话，她先坐起来再转头（`base_pose` 是 `sit_rest`）；睡着时是“醒过来，坐起来转过头”。
 
-## 4. 协议（版本 4）
+## 4. 协议（版本 5）
+
+版本 5（相对版本 4，2026-11）：从一个房间换成整套房子（`design/home/` 那套，户型 `design/home/floorplan.yaml`）。只加字段，版本 4 的渲染端照样能用：
+- `hello` 新增 `rooms`：房间 id → `{"name", "rect": [x0, y0, x1, y1], "camera", "screen": [x, y]}`。坐标是米，户型图坐标（x 朝东 / 朝江，y 朝北，原点在西南角）；`camera` 是跟拍这个房间的镜头名（Blender 导出的 `.glb` 里同名）；`screen` 是她凑近你说话时站的位置（那个房间的镜头前）。
+- `hello.spots` 每个地点新增 `room`、`pos: [x, y]`（米）、`face`（面朝的方位角，0 = 北，90 = 东）。`screen_front` 没有 `pos`：它是“她所在房间的 `screen`”。
+- `state` 新增 `room`：她在 / 正走向的地点所在的房间（`screen_front` 时 = 她手上那件事所在的房间）。画面跟着她换房间：渲染端按她**实际走到**哪个房间的 `rect` 切到那个房间的 `camera`（走路途中穿过别的房间时也跟着切）。
+- 走路时间按米算：`0.8 + 距离 ÷ 1.1 米/秒`，跨房间时距离 × 1.35（绕门）。
+- 地点 id 书架 `bookshelf`、窗边 `window`、书桌 `desk`、花 `plant`（现在是客厅的龟背竹）、沙发 `sofa` 不变，原来的日子接着过；新增床、梳妆台、卧室小沙发、客厅窗边、厨房灶台、吧台、衣柜、全身镜、洗手台、浴缸边，姿势新增 `sit_pc`、`sit_vanity`、`sit_tv`、`sit_eat`、`sit_tub`、`stand_cook`、`stand_wardrobe`、`stand_mirror`、`stand_wash`，道具新增 `cup`。睡觉 `lie_sleep` 只在床上。
+- 房子给 UE：`design/home/blender/build_home.py --export <文件>.glb`（见 `design/home/README.md`），里面有每个房间的镜头和 `spot_<id>` / `screen_<id>` 标记点。
+
 
 版本 4（相对版本 3）：没有固定的活动表了。`hello` 里 `activities` 换成 `poses`（姿势 id → 名字、道具、对房间的影响）；`state.activity` 是 `{"doing", "spot", "pose", "started", "ends", "paused", "text"}`，`doing` 是她自己说的事；新增 `mind`（`thinking` 在想接下来做什么、`recalling` 在回想没运行那段、`error` 上次没想成的原因、`urges` 还记着几个想说的念头）。新增道具 `pen`（桌前写写画画）。
 
@@ -104,7 +113,7 @@
  "poses": {"sit_read": {"name": "坐着看书", "prop": "book", "effect": "read"}, "...": {}}}
 ```
 
-- 坐标：`x` 0 最左 → 1 最右；`z` 0 屏幕这一面 → 1 最里面的墙。渲染端自己把它映射到场景里的真实位置（UE5 里可以给每个 spot 放一个标记点）。
+- 坐标：`x` 0 最左 → 1 最右；`z` 0 屏幕这一面 → 1 最里面的墙（只给网页占位窗口用）。真实位置看版本 5 的 `room` / `pos` / `face` 和 `rooms`（见上）。
 - `screen_front` 一定存在：她来和你说话时站的位置。
 
 ### 4.2 state（此刻的状态）
@@ -204,7 +213,7 @@
 
 > 脸已经先接上了（粗版）：表情、口型、头和眼睛走 Live Link Face 协议，见 `docs/UE5.md`。下面是身体和房间要做的。
 
-UE5 端只要：连 `/api/world/ws` → 收 `hello` 布置场景的地点 → 收 `state` 驱动角色（`move` 走路、`pose` 播动画、`prop` 拿道具、`utterance`/`speaking` 动嘴和字幕、`turned` 时原地转身/转头看向观察点，`gesture` 播对应动作，`phase == at_screen && pose == lean_in` 时播前倾凑近的动作和镜头）→ 用户点她时发 `call`。世界状态、生活线、和大脑的衔接都不用改。
+UE5 端只要：连 `/api/world/ws` → 收 `hello` 布置场景的地点（版本 5：房子用 `build_home.py --export` 导出的 `.glb`，地点和镜头按 `rooms` / `spots` 的米制坐标，画面按她实际在哪个房间切镜头） → 收 `state` 驱动角色（`move` 走路、`pose` 播动画、`prop` 拿道具、`utterance`/`speaking` 动嘴和字幕、`turned` 时原地转身/转头看向观察点，`gesture` 播对应动作，`phase == at_screen && pose == lean_in` 时播前倾凑近的动作和镜头）→ 用户点她时发 `call`。世界状态、生活线、和大脑的衔接都不用改。
 
 ## 8. 验证
 
