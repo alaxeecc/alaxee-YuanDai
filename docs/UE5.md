@@ -215,7 +215,26 @@ UE 崩溃的记录在项目的 `Saved\Crashes\` 最新的文件夹里（`.log` �
 - 按她**实际走到**哪个房间切到那个房间的镜头（走路途中穿过别的房间时也跟着切）。“运行”时切玩家看的镜头；“模拟”时把视口挪到镜头的位置。
   切过去的镜头会把感光片设成和 Blender 一样（36 × 20.25 毫米），视野和 Blender 的效果图一样宽。
 - 凑近你说话（屏幕前）时，她面对那个房间的镜头。
-- 坐着、躺着这些姿势还没有动画：现在只是站在那个地点（以后补动画）。
+- 到了地点，她在做的事是什么姿势，就**一直循环播**对应的姿势动画（坐着写东西、窝在沙发上看电视、躺着睡觉……），见下面“姿势动画”。
+  配的动作（挥手、笑）会打断它，播完自动接着循环。
+- 她得是“可移动”的才挪得动：关卡里她是“静态 / 固定”时，UE 不报错、直接不动（2026-11 用户试运行时就是这样：镜头会切，她不动）。
+  现在运行时会自动把她改成可移动，并在回话里说一声；关卡里最好也把她（YuanDai → 细节 → 变换 → 移动性）改成“可移动”。
+  挪了还是没挪动时，回话的 `problem` 里会写“挪不动她：要到……她还在……”。
+
+**姿势动画**（放进 `/Game/YuanDai/Motions`，骨架要和她一样，名字以 `pose_` 开头）：
+先找这个姿势专门的动画，没有就用同一类的通用动画，再没有就站着待机。同一个名字后面加 `_2`、`_3` 就是多放几个随机挑。
+
+| 名字 | 什么时候播 |
+|---|---|
+| `pose_sit`（通用） | 所有“坐”的事，没有专门动画时：`sit_read` 看书、`sit_write` 写画、`sit_pc` 用电脑、`sit_chin` 托腮、`sit_phone` 玩手机、`sit_hug` 抱抱枕、`sit_tv` 看电视、`sit_vanity` 化妆、`sit_eat` 吃东西、`sit_tub` 浴缸边、`sit_rest` 发呆 |
+| `pose_lie`（通用） | 所有“躺”的事：`lie_rest` 躺着歇、`lie_phone` 躺着玩手机、`lie_sleep` 睡觉 |
+| `pose_squat`（通用） | `squat_look` 蹲着看植物 |
+| `pose_stand`（通用，可以不放） | 所有“站”的事：`stand_read`、`stand_browse`、`stand_water`、`stand_tidy`、`stand_cook`、`stand_wardrobe`、`stand_mirror`、`stand_wash`、`stand_window`、`stand_stretch`；不放就是动画蓝图里的待机 |
+| `pose_<姿势>` | 这个姿势专门的，例如 `pose_sit_pc`（打字）、`pose_sit_phone`（看手机）、`pose_lie_sleep`（睡着）、`pose_stand_cook`（做饭） |
+| `walk`（或 Mixamo 的 `Walking`） | 走路（要“原地走”的版本：Mixamo 下载前勾 **In Place**） |
+
+回话里 `pose` 是她现在的姿势、`playing` 是正在循环播的动画、`missing` 写着缺哪个动画该放什么名字。
+坐下、躺下的位置先就是地点本身（书桌的椅子、沙发、床的中间），对不准的以后按地点微调。
 
 **更新**：`git pull` 后再运行一次 `.venv\Scripts\python -m yuandai.ue_body install "<UE 项目目录>"`（把新的脚本复制过去），**重启 UE**。
 远黛的 屏幕小世界 要开着（设置里默认开）。然后打开关卡 `YuanDai_Home`，点 **运行**（或 Alt+S 模拟）。

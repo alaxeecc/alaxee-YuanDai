@@ -401,9 +401,9 @@ class FaceDriver:
                 # 世界的时钟和这边不一样：记下还要走多久，换成这边的时钟
                 left = max(0.0, float(mv.get("end", 0)) - float(snap.get("now", mv.get("end", 0))))
                 move = {"path": mv["path"], "dur": max(0.1, float(mv["end"]) - float(mv["start"])),
-                        "end": self.clock() + left}
+                        "end": self.clock() + left, "then": mv.get("then", "")}
             self.body_world = {"spot": snap.get("spot", ""), "room": snap.get("room", ""), "pose": snap.get("pose", ""),
-                               "phase": snap.get("phase", ""), "look": snap.get("look", ""), "at": at, "move": move}
+                               "base_pose": snap.get("base_pose", ""), "phase": snap.get("phase", ""), "look": snap.get("look", ""), "at": at, "move": move}
 
     def viewer(self, pos: tuple[float, float] | None) -> None:
         """摄像头看到的你在哪（-1…1；None = 没看到你）。"""
@@ -447,7 +447,10 @@ class FaceDriver:
         mv = w.get("move")
         if mv:
             left = mv["end"] - now
-            w["move"] = {"path": mv["path"], "dur": round(mv["dur"], 2), "left": round(left, 2)} if left > 0 else None
+            w["move"] = {"path": mv["path"], "dur": round(mv["dur"], 2), "left": round(left, 2),
+                         "then": mv.get("then", "")} if left > 0 else None
+            if left <= 0 and w.get("pose") == "walk":
+                w["pose"] = mv.get("then", "")     # 走到了、世界的新状态还没来：先按到了以后要做的姿势
         return {"world": w, "rooms": self.layout}
 
     # ----- 每一帧
