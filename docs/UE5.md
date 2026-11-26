@@ -263,6 +263,36 @@ UE 崩溃的记录在项目的 `Saved\Crashes\` 最新的文件夹里（`.log` �
 > 所以走路和站着的动作从 GASP 里拿：它是真人动捕，几百个动画，骨架是 UE5 的 Manny。**下面这些步骤由远黛做**，用户只在她卡住时帮忙点一下。
 > 没在真机上验证过（我这边没有 UE），GASP 里资产的具体名字和文件夹以她实际看到的为准。
 
+### 一键做完（2026-11-17 起，先用这个）
+
+用户说不想一步步点，所以上面的 1–5 步写成了一个脚本 `yuandai/assets/ue/gasp_import.py`，用一条命令跑完：
+
+1. 先打开 KpopGirlRyu（`YuanDai_Home` 关卡，远黛连得上 UE 的那个状态），**GASP 项目不用开**。
+2. 在远黛目录里运行（两个路径换成实际的项目文件夹，就是放 `.uproject` 的那个）：
+
+   ```
+   .venv\Scripts\python -m yuandai.ue_body gasp "D:\...\GameAnimationSample" "C:\Users\Alaxee\Documents\Unreal Projects\KpopGirlRyu"
+   ```
+
+   - 它先把脚本装进 KpopGirlRyu 的 `Content/Python`，然后**自己开一个 GASP 编辑器**：按名字挑动画（往前走的循环、站着待机、
+     站着的小动作、蹲着待机）、连同骨架和 Manny 网格体迁移到 KpopGirlRyu，做完**自己关掉**。第一次打开 GASP 要编译着色器，可能很久。
+   - 然后让开着的 KpopGirlRyu 跑第 2 步：给 Manny 和她各建一个 IK Rig（`/Game/YuanDai/Retarget/IK_YD_GASP`、`IK_YD_Her`）和重定向器
+     `RTG_YD_GASP_to_Her`，批量重定向，按上面的表改名放进 `/Game/YuanDai/Motions`，打开 Force Root Lock，量走路速度设 `walk_rate`，保存。
+   - 原来 Motions 里的 `walk*`、`idle*`、`pose_stand*`、`pose_squat*`（Mixamo 那些）**挪到 `/Game/YuanDai/OldMotions`，不删**；
+     挥手、笑这些手势不动。再跑一次会把上次这个脚本做的删掉重做。
+   - 找不到 UnrealEditor.exe 时加 `--editor "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe"`。
+3. 最后打印每一步做了什么；GASP 那边的结果也留在 `<GASP>/Saved/yuandai_gasp_report.txt`，挑了什么在 `<KpopGirlRyu>/Saved/yuandai_gasp.json`。
+   **报错原文整段发回来**，按报错改脚本（没在真机上跑过，预计要来回一两次）。
+4. 跑成以后点 运行，看第 6 步。
+
+- 原版（Manny 骨架）留在 KpopGirlRyu 里它在 GASP 里原来的路径（一般是 `/Game/Characters/...`），没有挪到 `GASP_Source`。
+- 迁移时只带挑中的动画、骨架和一个 Manny 网格体，不带它们的其它依赖（GASP 的动画通知会连到一大串蓝图）。如果报告里的
+  `missing_after_migrate` 不是空的，或者第 2 步说加载不了，就改成连依赖一起迁。
+- 第 2 步也可以单独跑（第 1 步已经做完、KpopGirlRyu 当时没开时）：远黛用 `ue_python` 运行
+  `import importlib, gasp_import; importlib.reload(gasp_import); print(gasp_import.run())`。
+
+### 手动（脚本跑不通时）
+
 1. **拿进 KpopGirlRyu**：GASP 是一个单独的项目，不是插件。用 UE 打开 GASP 项目，在内容浏览器里找到动画所在的文件夹，
    右键 → 资产操作 → **迁移**，目标选 KpopGirlRyu 的 `Content` 文件夹。迁移会把依赖（骨架、Manny 网格体）一起带过去。
    不要把整个 GASP 项目迁过去，只要挑中的动画。
