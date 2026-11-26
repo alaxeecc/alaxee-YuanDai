@@ -86,9 +86,12 @@ def open_window(url: str, data_dir: Path, popen=subprocess.Popen, finder=find_ap
         try:
             popen(window_command(browser, url, profile), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                   stderr=subprocess.DEVNULL, close_fds=True)
+            print(f"打开窗口：{browser} --app={url}", flush=True)
             return browser
-        except OSError:
-            pass
+        except OSError as e:
+            print(f"用 {browser} 打开窗口失败：{e}，改用默认浏览器", flush=True)
+    else:
+        print("没找到 Edge / Chrome，用默认浏览器打开", flush=True)
     webbrowser.open(url)
     return "browser"
 
@@ -269,7 +272,8 @@ class Desktop:
         """显示托盘图标（会一直占着主线程，直到退出）。没装 pystray 返回 False。"""
         try:
             import pystray  # type: ignore
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            print(f"托盘图标用不了：{type(e).__name__}: {e}", flush=True)
             return False
         entries = []
         for it in self.menu_items():
@@ -280,7 +284,15 @@ class Desktop:
             entries.append(pystray.MenuItem(text, (lambda f: lambda _i, _m: f())(fn), default=default,
                                             checked=(lambda c: lambda _m: c())(checked) if checked else None))
         self.icon = pystray.Icon("yuandai", make_icon(), f"{APP_NAME} · 在家", menu=pystray.Menu(*entries))
-        self.icon.run()
+
+        def ready(icon) -> None:
+            icon.visible = True
+            print("托盘图标已显示", flush=True)
+            try:                                   # Windows 11 新图标常藏在“^”里：弹一条通知告诉他在哪
+                icon.notify("远黛在右下角的托盘里（可能在“^”里面）。双击图标打开，右键可以退出、设开机启动。", APP_NAME)
+            except Exception:  # noqa: BLE001
+                pass
+        self.icon.run(setup=ready)
         return True
 
     def wait(self) -> None:
@@ -305,10 +317,31 @@ def _quiet_streams(data_dir: Path) -> None:
 def main(host: str = "127.0.0.1", port: int = 8765, quiet: bool = False) -> int:
     d = Desktop(host, port, quiet)
     _quiet_streams(d.data_dir())
+    try:
+        return _run(d, quiet)
+    except Exception:  # noqa: BLE001 — 没有黑窗口：报错写日志并弹框，不能悄悄退出
+        import traceback
+        err = traceback.format_exc()
+        print(err, flush=True)
+        _popup("远黛桌面版出错了：\n\n" + err[-1500:] + "\n\n完整内容在 data\\logs\\desktop.log")
+        return 1
+
+
+def _popup(text: str) -> None:
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, text, APP_NAME, 0x10)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _run(d: Desktop, quiet: bool) -> int:
     if sys.platform == "win32":
         refresh_autostart()
     existing = d.start_server()
     if existing:                                    # 已经开着：只打开窗口
+        print(f"远黛已经在运行：{existing}，只打开窗口", flush=True)
         if not quiet:
             open_window(existing, d.data_dir())
         return 0
@@ -316,7 +349,7 @@ def main(host: str = "127.0.0.1", port: int = 8765, quiet: bool = False) -> int:
     if not quiet and os.environ.get("YUANDAI_NO_BROWSER") != "1":
         d.open()
     if not d.run_tray():
-        print("没有托盘图标（没装 pystray）：关掉这个程序就会退出远黛。", flush=True)
+        print("没有托盘图标：远黛照常在后台运行，窗口关了用浏览器打开上面的地址。", flush=True)
         try:
             d.wait()
         except KeyboardInterrupt:

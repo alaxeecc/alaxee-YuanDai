@@ -32,6 +32,17 @@ def venv_pythonw() -> Path:
     return w if os.name == "nt" and w.exists() else venv_python()
 
 
+def note(text: str) -> None:
+    """桌面版没有黑窗口：每一步记一行到 data/logs/launcher.log，出问题时能看出卡在哪。"""
+    try:
+        logs = ROOT / "data" / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        with open(logs / "launcher.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
+    except OSError:
+        pass
+
+
 def show_error(text: str) -> None:
     """桌面版没有黑窗口：出错时弹一个对话框，同时写进 data/logs/launcher.log。"""
     try:
@@ -113,6 +124,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     py = venv_python()
+    if desktop:
+        note(f"启动器：运行环境 {py}（{'有' if py.exists() else '还没有，先建'}）")
     if not py.exists():
         print("第一次启动：正在准备远黛的运行环境（只需要这一次，大约一分钟）…", flush=True)
         try:
@@ -130,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
         # 每次（包括网页上点“立即重启”之后）都检查依赖：更新后需要的新组件会自动装上
         digest = hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()
         if not STAMP.exists() or STAMP.read_text(encoding="utf-8").strip() != digest:
+            if desktop:
+                note("启动器：组件有更新，正在安装（会弹一个窗口显示进度）")
             if not install_requirements(py):
                 print()
                 print("依赖安装失败：官方源和备用镜像都连不上。")
@@ -145,12 +160,15 @@ def main(argv: list[str] | None = None) -> int:
             if desktop:
                 # 桌面版：用没有黑窗口的 pythonw 跑远黛；她跑命令时也不弹窗口（tools.py）
                 flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+                note(f"启动器：启动远黛 {venv_pythonw()} -m yuandai {' '.join(argv)}")
                 code = subprocess.call([str(venv_pythonw()), "-m", "yuandai", *argv], env=env, cwd=str(ROOT),
                                        creationflags=flags)
             else:
                 code = subprocess.call([str(py), "-m", "yuandai", *argv], env=env)
         except KeyboardInterrupt:
             return 0
+        if desktop:
+            note(f"启动器：远黛退出，代码 {code}")
         if code != RESTART_CODE:
             if desktop and code not in (0, None):
                 show_error(f"远黛意外退出了（代码 {code}）。详细情况在 data\\logs\\desktop.log，可以发给开发者。")
