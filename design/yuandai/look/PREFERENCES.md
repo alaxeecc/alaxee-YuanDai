@@ -97,6 +97,8 @@ KR 1 那张一度丢了（我生成的，还没提交就遇上沙盒恢复），
 
 - `head_front.jpg`（A，素颜）、`head_front_v2.jpg`（B，淡妆）：头发全扎起、露额头和耳朵、表情放松、白底平光。对比 `model/compare_base.jpg`。
 - 去掉刘海、笑容和浓妆后，眼睛显得小、额头露出来，和 KR 1 的观感差别不小。等他确认底图过关，再做左 / 背 / 右。
+- 他的反馈：“no makeup 和淡妆怎么感觉脸型都不太一样了。”→ 改成**一步只改一处**：从 `front_kr_1` 出发，step 1 只去掉笑（`model/step1_neutral.jpg`），step 2 只把头发扎起、换白底（`model/step2_hairback.jpg`）。对比 `model/compare_steps.jpg`，脸型保持得好得多。多出来的金耳环之后去掉。
+- 身材：他有一张做好的身材图，但不方便给我看（未穿衣服）。
 
 ## 定脸以后要做的
 
