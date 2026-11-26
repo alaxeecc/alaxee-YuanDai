@@ -48,7 +48,7 @@ _CRITERIA_HEAD = re.compile(r"^(#{1,4})\s*(验收标准|完成标准|验收条�
                             re.I | re.M)
 # allowed-tools（实验字段）里常见的写法 → 远黛的工具
 _TOOL_MAP = {"bash": "run_command", "shell": "run_command", "read": "read_file", "write": "write_file",
-             "edit": "write_file", "glob": "list_files", "grep": "search_files", "ls": "list_files",
+             "edit": "edit_file", "multiedit": "edit_file", "glob": "find_files", "grep": "search_files", "ls": "list_files",
              "webfetch": "web_fetch", "websearch": "web_search"}
 SCRIPT_SUFFIXES = {".py", ".sh", ".js", ".mjs", ".ts", ".ps1", ".bat", ".rb", ".pl"}
 

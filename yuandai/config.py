@@ -35,6 +35,7 @@ class Settings:
     working_dir: Path = field(default_factory=Path.cwd)
     max_steps: int = 0                    # 一次任务最多几步；0 = 不限（默认）。只看有没有卡住（stall_timeout）
     tool_output_limit: int = 20000
+    context_chars: int = 0                # 发给模型的上下文最多多少字符（超了剪短较早的工具结果）；0 = 按模型自动（本机 4.8 万，云端 16 万）
     tool_timeout: int = 120
     stall_timeout: int = STALL_DEFAULT    # 她连续多久没有任何动静（没在想、没在写）就算卡住、停下来（秒）；任务本身不限时、不限步数
     allow_shell: bool = False             # 执行系统命令：默认关闭，需要在 config.yaml 明确开启
@@ -200,6 +201,7 @@ def load_settings(
         working_dir=wd,
         max_steps=_steps(b.get("max_steps")),
         tool_output_limit=int(b.get("tool_output_limit", 20000)),
+        context_chars=max(0, int(b.get("context_chars", 0) or 0)),
         tool_timeout=int(b.get("tool_timeout", 120)),
         stall_timeout=clamp_stall(b.get("stall_timeout")),
         allow_shell=bool(p.get("allow_shell", False)),

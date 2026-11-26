@@ -5,11 +5,16 @@
 """
 from __future__ import annotations
 
+import fnmatch
 import json
+import os
+import re
+import signal
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
 
 class OutsideRootError(Exception):
@@ -38,6 +43,78 @@ class Tool:
 # 每次问模型都要把全部工具说明发一遍，Unreal MCP 这种几十个工具的说明很长，聊天时带着它们白花钱。
 LAZY_GROUP_MIN = 8
 OPEN_TOOLS = "open_tools"
+
+
+# 遍历目录时不进去的文件夹（依赖、缓存、构建产物：又大又不是用户写的）
+SKIP_DIRS = {"node_modules", "__pycache__", ".git", ".venv", "venv", "Intermediate", "DerivedDataCache", "Binaries",
+             "Saved", ".mypy_cache", ".pytest_cache", "dist", "build", "target"}
+SEARCH_MAX_BYTES = 2_000_000          # 比这大的文件不搜内容（多半是数据或二进制）
+RUN_HEAD, RUN_TAIL = 2000, 6000       # 命令输出太长时留开头和结尾（报错一般在最后）
+
+
+def read_text(p: Path) -> tuple[str, str]:
+    """读文本文件，返回 (内容, 编码)。先按 UTF-8（带不带 BOM 都行），不是再按 GB18030（中文 Windows 上记事本、Excel 存的文件）。"""
+    data = p.read_bytes()
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data[3:].decode("utf-8", errors="replace"), "utf-8-sig"
+    try:
+        return data.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        pass
+    try:
+        return data.decode("gb18030"), "gb18030"
+    except UnicodeDecodeError:
+        return data.decode("utf-8", errors="replace"), "utf-8"
+
+
+def looks_binary(p: Path) -> bool:
+    try:
+        with p.open("rb") as f:
+            return b"\0" in f.read(4096)
+    except OSError:
+        return True
+
+
+def decode_output(data: bytes) -> str:
+    """命令输出：UTF-8 优先，不是就按系统编码（中文 Windows 是 GBK）。"""
+    if not data:
+        return ""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    for enc in ("gb18030",) if sys.platform == "win32" else ():
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            pass
+    return data.decode("utf-8", errors="replace")
+
+
+def clip_middle(text: str, head: int = RUN_HEAD, tail: int = RUN_TAIL) -> str:
+    if len(text) <= head + tail + 200:
+        return text
+    return (text[:head] + f"\n…（中间省略了 {len(text) - head - tail} 字符；要看全部就把输出写进文件再分段读）…\n"
+            + text[-tail:])
+
+
+def kill_tree(proc: subprocess.Popen) -> None:
+    """连同它启动的子进程一起结束（只结束 shell 的话，它跑起来的程序还会在后台占着）。"""
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=15)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
+def _skip_dir(name: str) -> bool:
+    return name.startswith(".") or name in SKIP_DIRS
 
 
 # 工具自己的超时之外再多等几秒，让工具有机会自己报告“超时”；超过就不再等它（见 Agent._exec_tool）
@@ -84,11 +161,10 @@ class ToolRegistry:
         return tools
 
     def _register_defaults(self):
-        s = self.settings
-
         self._add(Tool(
             name="read_file",
-            description="读取文本文件内容。返回带行号的内容。用于查看已有文件、文档、代码。",
+            description="读取文本文件内容。返回带行号的内容（行号和“│”不是文件内容）。用于查看已有文件、文档、代码。"
+                        "长文件分段读：看结尾的提示接着用 start_line。",
             parameters={
                 "type": "object",
                 "properties": {
@@ -105,7 +181,7 @@ class ToolRegistry:
 
         self._add(Tool(
             name="write_file",
-            description="创建新文件或完整覆盖已有文件。适合写报告、代码、笔记。",
+            description="创建新文件或完整覆盖已有文件。适合写新文件；改已有文件的一部分用 edit_file（更准，不会误删别的内容）。",
             parameters={
                 "type": "object",
                 "properties": {
@@ -115,6 +191,43 @@ class ToolRegistry:
                 "required": ["path", "content"],
             },
             fn=self._write_file,
+            requires_root=True,
+        ))
+
+        self._add(Tool(
+            name="edit_file",
+            description="修改已有文件里的一段：把 old_text 原样替换成 new_text。old_text 必须和文件里一字不差"
+                        "（包括空格、缩进、换行；不要带 read_file 显示的行号），并且在文件里只出现一次——"
+                        "不唯一时多带几行上下文；确实要全部替换时 replace_all=true。改完会显示改动附近的内容，看一眼确认对了。"
+                        "new_text 为空就是删掉这段。",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "文件路径，相对工作目录"},
+                    "old_text": {"type": "string", "description": "要替换的原文（一字不差）"},
+                    "new_text": {"type": "string", "description": "替换成的内容"},
+                    "replace_all": {"type": "boolean", "description": "替换所有出现的地方，默认 false"},
+                },
+                "required": ["path", "old_text", "new_text"],
+            },
+            fn=self._edit_file,
+            requires_root=True,
+        ))
+
+        self._add(Tool(
+            name="find_files",
+            description="按文件名找文件（通配符，如 *.py、report*.docx、**/config.yaml），返回路径、大小、修改时间，新的在前。"
+                        "不知道文件在哪时先用它。",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string", "description": "文件名通配符"},
+                    "path": {"type": "string", "description": "从哪个目录找，相对工作目录，默认 ."},
+                },
+                "required": ["pattern"],
+            },
+            fn=self._find_files,
+            read_only=True,
             requires_root=True,
         ))
 
@@ -135,13 +248,15 @@ class ToolRegistry:
 
         self._add(Tool(
             name="search_files",
-            description="在文件内容里搜索文字（不区分大小写），返回 文件:行号: 内容。适合在资料堆里找信息。",
+            description="在文件内容里搜索文字（不区分大小写），返回 文件:行号: 内容。适合在资料堆、代码里找信息。"
+                        "regex=true 时 pattern 按正则表达式。跳过二进制文件和依赖、缓存文件夹。",
             parameters={
                 "type": "object",
                 "properties": {
                     "pattern": {"type": "string", "description": "要搜索的文字"},
-                    "path": {"type": "string", "description": "目录，相对工作目录，默认 ."},
+                    "path": {"type": "string", "description": "目录或单个文件，相对工作目录，默认 ."},
                     "file_types": {"type": "string", "description": "只搜这些扩展名，逗号分隔，如 md,py,txt"},
+                    "regex": {"type": "boolean", "description": "pattern 是正则表达式，默认 false"},
                 },
                 "required": ["pattern"],
             },
@@ -152,12 +267,18 @@ class ToolRegistry:
 
         self._add(Tool(
             name="run_command",
-            description="在工作目录执行系统命令（Windows 上由 cmd 执行，Linux/macOS 上由 sh 执行）。适合数据处理、跑脚本。注意：命令会真正执行；默认关闭，需用户在配置中开启。",
+            description="在工作目录执行系统命令（Windows 上默认由 cmd 执行，shell=powershell 时由 PowerShell；Linux/macOS 上由 sh）。"
+                        "适合跑脚本、测试、git、数据处理。返回退出码和输出（太长时保留开头和结尾）。"
+                        "命令不能等键盘输入（没有输入，会直接读到结束）；不要启动一直不退出的程序（服务器、监视器），会等到超时。"
+                        "注意：命令会真正执行；默认关闭，需用户在配置中开启。",
             parameters={
                 "type": "object",
                 "properties": {
                     "command": {"type": "string", "description": "要执行的命令"},
                     "timeout": {"type": "integer", "description": "超时秒数，默认见配置，最长 600"},
+                    "cwd": {"type": "string", "description": "在哪个目录里执行，相对工作目录，默认工作目录"},
+                    "shell": {"type": "string", "enum": ["cmd", "powershell"],
+                              "description": "只在 Windows 上有用：cmd（默认）或 powershell"},
                 },
                 "required": ["command"],
             },
@@ -335,7 +456,11 @@ class ToolRegistry:
         p = self._resolve(path)
         if not p.exists():
             return f"错误：文件不存在 {path}"
-        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        if p.is_dir():
+            return f"错误：{path} 是文件夹，用 list_files 看里面有什么"
+        if looks_binary(p):
+            return f"错误：{path} 是二进制文件（{p.stat().st_size} 字节），不能当文本读"
+        lines = read_text(p)[0].splitlines()
         start_line = max(1, int(start_line))
         max_lines = min(max(1, int(max_lines)), 2000)
         chunk = lines[start_line - 1 : start_line - 1 + max_lines]
@@ -349,6 +474,76 @@ class ToolRegistry:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
         return f"已写入 {p}（{len(content)} 字符）"
+
+    def _edit_file(self, path: str, old_text: str, new_text: str, replace_all: bool = False) -> str:
+        p = self._resolve(path, write=True)
+        if not p.is_file():
+            return f"错误：文件不存在 {path}（新文件用 write_file）"
+        if looks_binary(p):
+            return f"错误：{path} 是二进制文件，不能改"
+        if not old_text:
+            return "错误：old_text 不能是空的（要写整个文件用 write_file）"
+        text, enc = read_text(p)
+        crlf = "\r\n" in text
+        body = text.replace("\r\n", "\n")
+        old, new = old_text.replace("\r\n", "\n"), new_text.replace("\r\n", "\n")
+        n = body.count(old)
+        if n == 0:
+            return "错误：" + _not_found_hint(body, old, path)
+        if n > 1 and not replace_all:
+            at = _line_numbers(body, old)
+            return (f"错误：old_text 在 {path} 里出现了 {n} 次（第 {'、'.join(map(str, at[:10]))} 行）。"
+                    "多带几行上下文让它唯一；确实要全部替换就设 replace_all=true。")
+        first = body.index(old)
+        out = body.replace(old, new) if replace_all else body.replace(old, new, 1)
+        if out == body:
+            return f"没有改动：old_text 和 new_text 一样（{path}）"
+        p.write_bytes((out.replace("\n", "\r\n") if crlf else out).encode(enc))
+        start = body.count("\n", 0, first) + 1
+        lines = out.split("\n")
+        a, b = max(1, start - 3), min(len(lines), start + new.count("\n") + 3)
+        shown = "\n".join(f"{i:5d}│ {lines[i - 1]}" for i in range(a, b + 1))
+        what = f"替换了 {n} 处" if replace_all and n > 1 else "改好了"
+        return f"已修改 {p}：{what}（第 {start} 行起）。改动附近现在是：\n{shown}"
+
+    def _find_files(self, pattern: str, path: str = ".") -> str:
+        root = self._resolve(path)
+        if not root.is_dir():
+            return f"错误：不是目录 {path}"
+        pat = str(pattern or "*").replace("\\", "/")
+        name_only = "/" not in pat
+        if pat.startswith("**/"):
+            pat, name_only = pat[3:], "/" not in pat[3:]
+        found: list[Path] = []
+        for dirpath, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if not _skip_dir(d) and self._may_follow(Path(dirpath) / d)]
+            for f in files:
+                fp = Path(dirpath) / f
+                target = f if name_only else fp.relative_to(root).as_posix()
+                if fnmatch.fnmatch(target.lower(), pat.lower()) and self._may_follow(fp):
+                    found.append(fp)
+            if len(found) > 2000:
+                break
+        if not found:
+            return f"没有找到符合 {pattern} 的文件"
+
+        def mtime(f: Path) -> float:
+            try:
+                return f.stat().st_mtime
+            except OSError:
+                return 0.0
+        found.sort(key=mtime, reverse=True)
+        import time as _t
+        rows = []
+        for f in found[:200]:
+            try:
+                st = f.stat()
+                rows.append(f"{_display_path(f, self._root())}  {_size(st.st_size)}  "
+                            f"{_t.strftime('%Y-%m-%d %H:%M', _t.localtime(st.st_mtime))}")
+            except OSError:
+                continue
+        more = f"\n…（共 {len(found)} 个，只列最新的 200 个）" if len(found) > 200 else ""
+        return "\n".join(rows) + more
 
     def _list_files(self, path: str = ".", depth: int = 2) -> str:
         root = self._resolve(path)
@@ -377,54 +572,93 @@ class ToolRegistry:
         walk(root, 0)
         return "\n".join(lines[:300]) or "（空目录）"
 
-    def _search_files(self, pattern: str, path: str = ".", file_types: str = "") -> str:
+    def _search_files(self, pattern: str, path: str = ".", file_types: str = "", regex: bool = False) -> str:
         root = self._resolve(path)
-        exts = {("." + e.strip()) for e in (file_types or "").split(",") if e.strip()} if file_types else None
-        low = pattern.lower()
+        exts = ({("." + e.strip().lstrip(".")).lower() for e in (file_types or "").split(",") if e.strip()}
+                if file_types else None)
+        if regex:
+            try:
+                rx = re.compile(pattern, re.IGNORECASE)
+            except re.error as e:
+                return f"错误：正则表达式写错了：{e}"
+            match = rx.search
+        else:
+            low = pattern.lower()
+            match = lambda line: low in line.lower()  # noqa: E731
         hits: list[str] = []
-        base = root if root.is_dir() else root.parent
-        for f in base.rglob("*"):
+
+        def files():
+            if root.is_file():
+                yield root
+                return
+            for dirpath, dirs, names in os.walk(root):
+                dirs[:] = sorted(d for d in dirs if not _skip_dir(d) and self._may_follow(Path(dirpath) / d))
+                for n in sorted(names):
+                    yield Path(dirpath) / n
+
+        for f in files():
             if len(hits) >= 80:
                 hits.append("…（结果太多，已截断，请用更具体的词或限定目录/文件类型）")
                 break
-            if any(part.startswith(".") for part in f.relative_to(base).parts) or not f.is_file():
-                continue
             if not self._may_follow(f):
                 continue
             if exts and f.suffix.lower() not in exts:
                 continue
             try:
-                text = f.read_text(encoding="utf-8", errors="replace")
+                if f.stat().st_size > SEARCH_MAX_BYTES or looks_binary(f):
+                    continue
+                text = read_text(f)[0]
             except OSError:
                 continue
             for i, line in enumerate(text.splitlines(), 1):
-                if low in line.lower():
+                if match(line):
                     hits.append(f"{_display_path(f, self._root())}:{i}: {line.strip()[:200]}")
                     if len(hits) >= 80:
                         break
         return "\n".join(hits) or "没有找到匹配内容"
 
-    def _run_command(self, command: str, timeout: int | None = None) -> str:
+    def _run_command(self, command: str, timeout: int | None = None, cwd: str = "", shell: str = "cmd") -> str:
         if not self.settings.allow_shell:
             return "错误：配置中已关闭 shell 命令执行（permissions.allow_shell=false）"
-        timeout = min(timeout or self.settings.tool_timeout, 600)
+        timeout = min(int(timeout or self.settings.tool_timeout), 600)
+        where = self._resolve(cwd) if cwd else self.settings.working_dir
+        if not Path(where).is_dir():
+            return f"错误：目录不存在 {cwd}"
         # 这里有意交给系统 shell 执行（shell=True）：这个工具的用途就是让模型跑命令，
         # 管道、重定向、&& 都是正常需求。改成 shlex 切分并不会更安全——模型照样能
         # 运行 python -c 之类的任意代码。真正的安全边界是 allow_shell 默认关闭、
         # 由用户自己决定开不开；开启后命令在 working_dir 下运行并受超时限制。
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}   # 她跑的 Python 脚本按 UTF-8 输出中文
+        kw: dict = {}
+        if sys.platform == "win32":
+            kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)    # 桌面版没有黑窗口，命令也别弹
+        else:
+            kw["start_new_session"] = True                                   # 超时能连子进程一起结束
+        if sys.platform == "win32" and str(shell).lower() == "powershell":
+            args: str | list = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + command]
+            use_shell = False
+        else:
+            args, use_shell = command, True
         try:
-            r = subprocess.run(
-                command,
-                shell=True,
-                capture_output=True,
-                text=True,
-                cwd=str(self.settings.working_dir),
-                timeout=timeout,
-            )
+            proc = subprocess.Popen(args, shell=use_shell, cwd=str(where), env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+        except OSError as e:
+            return f"错误：启动不了命令：{e}"
+        try:
+            out_b, err_b = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            return f"错误：命令超时（{timeout}s）：{command}"
-        out = (r.stdout or "") + (("\n[stderr]\n" + r.stderr) if r.stderr else "")
-        return f"[exit={r.returncode}]\n{out.strip()[:5000] or '（无输出）'}"
+            kill_tree(proc)
+            try:
+                out_b, err_b = proc.communicate(timeout=5)
+            except (subprocess.TimeoutExpired, ValueError):
+                out_b, err_b = b"", b""
+            got = clip_middle((decode_output(out_b) + "\n" + decode_output(err_b)).strip(), 1000, 3000)
+            return (f"错误：命令超时（{timeout}s），已经连同它启动的程序一起结束：{command}"
+                    + (f"\n超时前的输出：\n{got}" if got else ""))
+        out, err = decode_output(out_b), decode_output(err_b)
+        text = out + (("\n[stderr]\n" + err) if err.strip() else "")
+        return f"[exit={proc.returncode}]\n{clip_middle(text.strip()) or '（无输出）'}"
 
     def _web_search(self, query: str) -> str:
         s = self.settings
@@ -496,6 +730,38 @@ class ToolRegistry:
         text = re.sub(r"[ \t]+", " ", text)
         text = re.sub(r"\n\s*\n+", "\n", text).strip()
         return text[:8000] or "（页面没有可读文本，可能是纯图片/JS 渲染页面）"
+
+
+def _size(n: int) -> str:
+    for unit in ("B", "KB", "MB"):
+        if n < 1024:
+            return f"{n:.0f}{unit}" if unit == "B" else f"{n:.1f}{unit}"
+        n /= 1024
+    return f"{n:.1f}GB"
+
+
+def _line_numbers(body: str, needle: str) -> list[int]:
+    out, i = [], body.find(needle)
+    while i >= 0 and len(out) < 50:
+        out.append(body.count("\n", 0, i) + 1)
+        i = body.find(needle, i + 1)
+    return out
+
+
+def _not_found_hint(body: str, old: str, path: str) -> str:
+    """old_text 没找到：看看是不是只差空白 / 带了行号，告诉她哪里最像。"""
+    msg = f"在 {path} 里没找到 old_text（必须一字不差，包括空格和缩进）。"
+    if re.search(r"^\s*\d+│ ", old, re.M):
+        return msg + "old_text 里带了 read_file 显示的行号（“  12│ ”），去掉行号再试。"
+    squash = lambda t: re.sub(r"[ \t]+", " ", t).strip()  # noqa: E731
+    first = next((ln for ln in old.split("\n") if ln.strip()), "")
+    if first:
+        lines = body.split("\n")
+        near = [i + 1 for i, ln in enumerate(lines) if squash(ln) == squash(first)]
+        if near:
+            return msg + (f"第一行的内容在第 {'、'.join(map(str, near[:5]))} 行有（空格或缩进不一样，或者后面几行对不上）。"
+                          "先用 read_file 读那几行，照原样复制。")
+    return msg + "先用 read_file 或 search_files 看看现在文件里实际是什么。"
 
 
 def _display_path(f: Path, root: Path) -> str:

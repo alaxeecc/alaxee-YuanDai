@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .config import Settings
+from .context import Compactor, default_budget
 from .gestures import _LINE as GESTURE_LINE, split_gesture
 from .memory import (LESSON, FileMemoryService, Memory, MemoryService, format_memory_prompt, select_for_prompt,
                      select_lessons)
@@ -80,6 +81,8 @@ WORKFLOW_PLANNING = """## 工作方式（先判断任务的大小，再决定怎
   3. 资料互相矛盾时，找出以哪份为准的依据（日期、更正说明、来源）；用户的说法和文件里的实际情况不一致时，按实际情况做。这两种情况都要在回答里告诉用户。
   4. 给最终回答前，对照 requirements 逐条确认做到了；步骤都应是 done 或 dropped（放弃的写明原因），做不到的如实说明。
 - 产出文件时：写完后用 read_file 或运行验证确认真的可用，再告诉用户完成了什么。
+- 改已有文件用 edit_file 只改需要改的那一段，不要整个重写；改代码、脚本、配置后，能运行的就运行一下（测试、脚本、检查命令）看结果，不要只凭“应该没问题”。
+- 不知道文件在哪就先 find_files / search_files 找，不要猜路径。
 - 连续失败、或反复做同一件事没有进展时，停下来想原因、换办法；实在做不到就如实告诉用户做到了哪一步。
 - 最终回答直接给结果，不要提“计划”“技能”“工具”这些你自己的工作过程（例如不要说“计划已全部完成”“根据技能”）。"""
 
@@ -433,6 +436,7 @@ class Agent:
 
         run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
         self._plan, self._watch = Plan(), LoopWatch()
+        self._compactor = None
         self.tools.opened = set()                     # 工具多的外部服务：每个任务要用时再打开
         self._escalated = False
         self.speak_while_writing = voice
@@ -469,6 +473,7 @@ class Agent:
         messages: list[dict] = cp["messages"]
         previous = meta.get("status")
         self._plan, self._watch = Plan.from_dict(meta.get("plan")), LoopWatch()
+        self._compactor = None
         self.tools.reopen_from(messages)
         self._escalated = bool(meta.get("escalated"))       # 上次已经换成复杂任务的模型：接着用
         run = self.tasks.reopen(task_id)
@@ -604,6 +609,17 @@ class Agent:
         emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
                                         "result_preview": tool_result[:500], "ms": ms, "images": images}))
         return raw
+
+    def _context_view(self, run: TaskRun, llm, messages: list[dict]) -> list[dict]:
+        """发给模型的那一份：太长时把较早的工具结果剪短（context.py）。任务记录本身不动。"""
+        comp = getattr(self, "_compactor", None)
+        if comp is None:
+            comp = self._compactor = Compactor(int(getattr(self.settings, "context_chars", 0) or 0)
+                                               or default_budget(llm))
+        view = comp.view(messages)
+        for ev in comp.take_events():
+            run.event("context.compacted", **ev)
+        return view
 
     def _library(self):
         ext = self.extensions
@@ -754,7 +770,7 @@ class Agent:
             t0 = time.time()
             llm = self._current_llm()
             try:
-                how, resp = self._ask_model(llm, messages, stopped, emit)
+                how, resp = self._ask_model(llm, self._context_view(run, llm, messages), stopped, emit)
                 self._model_notice(llm, run, emit)
                 if how == "stopped":
                     status = STOPPED
