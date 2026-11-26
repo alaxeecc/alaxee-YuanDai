@@ -66,33 +66,53 @@ function renderMarkdown(src) {
 }
 
 // ================================================================ 视图切换
-// 设置页分栏：一次只看一类（模型、权限、语音……），记住上次看的是哪一栏
+// 设置页两层分栏：上面一排是大类（模型与花费、声音……），下面是这一类里的几页；一次只看一页，不用长长地往下翻。
+// 记住上次看的是哪一页
 const SET_TAB_KEY = "yuandai-settings-tab";
+const TAB_LOADERS = { ext: () => loadExtensions(true), evals: () => loadEvals(), improve: () => loadImprove() };
 function showSettingsTab(tab) {
   const tabs = [...document.querySelectorAll(".set-tab")];
   if (!tabs.some((b) => b.dataset.tab === tab)) tab = "model";
-  tabs.forEach((b) => { b.classList.toggle("active", b.dataset.tab === tab); b.setAttribute("aria-selected", b.dataset.tab === tab); });
+  const group = tabs.find((b) => b.dataset.tab === tab).dataset.group;
+  document.querySelectorAll(".set-group").forEach((b) => {
+    b.classList.toggle("active", b.dataset.group === group); b.setAttribute("aria-selected", b.dataset.group === group);
+  });
+  const inGroup = tabs.filter((b) => b.dataset.group === group);
+  tabs.forEach((b) => {
+    b.hidden = b.dataset.group !== group;
+    b.classList.toggle("active", b.dataset.tab === tab); b.setAttribute("aria-selected", b.dataset.tab === tab);
+  });
+  $("#set-tabs").hidden = inGroup.length < 2;   // 这一类只有一页：不用第二排
   document.querySelectorAll(".set-pane").forEach((p) => p.classList.toggle("active", p.dataset.pane === tab));
   try { localStorage.setItem(SET_TAB_KEY, tab); } catch (_) { /* 无痕模式等存不了就算了 */ }
   $("#view-settings").scrollTop = 0;
-  const active = tabs.find((b) => b.dataset.tab === tab);
-  if (active) active.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (TAB_LOADERS[tab]) TAB_LOADERS[tab]();
+  if (tab === "appearance") fillAppearance();
 }
 document.querySelectorAll(".set-tab").forEach((b) => b.addEventListener("click", () => showSettingsTab(b.dataset.tab)));
+// 点大类：打开这一类上次看的那页（没看过就第一页）
+const lastTabOf = {};
+document.querySelectorAll(".set-group").forEach((g) => g.addEventListener("click", () => {
+  const first = document.querySelector(`.set-tab[data-group="${g.dataset.group}"]`);
+  showSettingsTab(lastTabOf[g.dataset.group] || first.dataset.tab);
+}));
+document.querySelectorAll(".set-tab").forEach((b) => b.addEventListener("click", () => { lastTabOf[b.dataset.group] = b.dataset.tab; }));
 
 function showView(name, tab) {
+  if (name === "ext") { name = "settings"; tab = "ext"; }              // 以前的“Skills / MCP”页现在在 设置 → 能力
+  if (name === "evals" || name === "improve") { tab = name; name = "settings"; }
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+  document.body.dataset.view = name;
   if (name === "memory") { loadMemories(); loadMeaning(); }
-  if (name === "ext") loadExtensions(true);
-  if (name === "tasks") { loadTasks(); loadEvals(); loadImprove(); }
+  if (name === "tasks") loadTasks();
   if (name === "settings") {
     let saved = null;
     try { saved = localStorage.getItem(SET_TAB_KEY); } catch (_) { /* 存不了 */ }
     showSettingsTab(tab || (state && !state.configured ? "model" : saved) || "model");
     loadVoice(); loadRouting(); loadCost(); loadPI(); loadAvatar(); loadEyes();
   }
-  if (name === "chat") $("#input").focus();
+  if (name === "chat") { $("#input").focus(); scrollDown(); }
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
 $("#model-status").addEventListener("click", () => showView("settings", "model"));
@@ -106,6 +126,7 @@ function providerById(id) { return state.providers.find((p) => p.id === id); }
 function updateSidebar() {
   const s = state.settings;
   $("#model-name").textContent = state.configured ? s.model : "未设置，点这里设置";
+  refreshCostLine();
   $("#model-dot").classList.toggle("ok", state.configured);
   updateSwitcher();
 }
@@ -516,6 +537,7 @@ function addUser(text, isVoice) {
 function addAssistant(answerText, isErr) {
   hideEmpty();
   const row = el("div", "msg assistant");
+  row.append(el("div", "who", "远黛"));
   const steps = el("div", "steps");
   row.append(steps);
   $("#messages").append(row);
@@ -524,19 +546,23 @@ function addAssistant(answerText, isErr) {
   return turn;
 }
 
+// 她在想的时候：小曦（图标里的小精灵）在打字的位置晃，旁边一句“远黛正在想…”
 function setThinking(turn, on) {
   if (turn.thinking) { turn.thinking.remove(); turn.thinking = null; }
   if (on) {
     turn.thinking = el("div", "thinking");
-    turn.thinking.append(el("span", "spinner"), el("span", "", "远黛正在思考…"));
+    const xi = el("img", "xi"); xi.src = xiIcon(); xi.alt = "";
+    turn.thinking.append(xi, el("span", "", "远黛正在想…"));
     turn.row.append(turn.thinking);
   }
+  stageThinking(on);
 }
 
 function setAnswer(turn, text, isErr) {
   const a = el("div", "answer" + (isErr ? " err" : ""));
   a.innerHTML = renderMarkdown(text || "（没有回答）");
   turn.row.append(a);
+  if (!isErr) setSubtitle(text);
   scrollDown();
 }
 
@@ -713,13 +739,14 @@ async function streamTurn(url, body, turn) {
         }
       }
     }
-    if (!gotDone) { setThinking(turn, false); setAnswer(turn, "连接中断了，可以到“任务”页点“继续”。", true); }
+    if (!gotDone) { setThinking(turn, false); setAnswer(turn, "连接中断了，可以到“她在做的事”页点“继续”。", true); }
   } catch (e) {
     setThinking(turn, false);
     setAnswer(turn, e.message, true);
   } finally {
     setRunning(false);
     $("#input").focus();
+    loadChats(); refreshCostLine(); loadTaskBadge();
   }
 }
 
@@ -756,14 +783,21 @@ $("#new-chat").addEventListener("click", async () => {
   if (running) return toast("远黛还在回答，先点“停止”", true);
   try {
     await api("/api/reset", {});
-    document.querySelectorAll("#messages .msg").forEach((m) => m.remove());
-    $("#empty").hidden = false;
+    clearMessages();
     showView("chat");
+    loadChats();
   } catch (e) { toast(e.message, true); }
 });
 
+function clearMessages() {
+  document.querySelectorAll("#messages .msg").forEach((m) => m.remove());
+  $("#empty").hidden = false;
+  setSubtitle("");
+}
+
 async function loadHistory() {
   const r = await api("/api/history");
+  currentChat = r.chat_id || "";
   for (const m of r.messages) {
     if (m.role === "user") addUser(m.content);
     else if (m.role === "assistant" && m.proactive) addProactive(m.content, m.proactive.id);
@@ -1221,7 +1255,7 @@ async function showSkillReport(name, id, out) {
     out.append(det);
   }
 }
-$("#goto-ext").addEventListener("click", () => showView("ext"));
+$("#goto-ext").addEventListener("click", () => showView("settings", "ext"));
 $("#open-skills").addEventListener("click", async () => {
   try {
     const r = await api("/api/skills-folder", {});
@@ -2328,17 +2362,252 @@ $("#voice-install-btn").addEventListener("click", async () => {
   }
 });
 
+// ================================================================ 外观：晨粉 / 暮粉、图标、动效
+// 跟着时间：6–18 点晨粉（A），其余暮粉（B）；设置 → 形象与房间 → 界面外观 可以固定一种。只存在这台电脑的浏览器里。
+let presenceInfo = null, presenceBusy = false;   // 她此刻（下面“她此刻”一节用）
+const THEME_KEY = "yuandai-theme", CALM_KEY = "yuandai-calm", HOME_KEY = "yuandai-home", MODE_KEY = "yuandai-mode";
+function lsGet(k, d) { try { return localStorage.getItem(k) ?? d; } catch (_) { return d; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) { /* 存不了就算了 */ } }
+function themeNow() {
+  const pref = lsGet(THEME_KEY, "auto");
+  if (pref === "a" || pref === "b") return pref;
+  const h = new Date().getHours();
+  return h >= 6 && h < 18 ? "a" : "b";
+}
+function xiIcon() { return `/static/icons/xi-${document.documentElement.dataset.theme === "b" ? "night" : "day"}.svg`; }
+function applyTheme() {
+  const t = themeNow(), root = document.documentElement;
+  const icon = `/static/icons/icon-${t === "a" ? "day" : "night"}.svg`;
+  if (root.dataset.theme !== t) root.dataset.theme = t;
+  if (!$("#favicon").href.endsWith(icon)) $("#favicon").href = icon;
+  if (!$("#brand-icon").src.endsWith(icon)) $("#brand-icon").src = icon;
+  document.querySelectorAll("img.xi").forEach((i) => { if (!i.src.endsWith(xiIcon())) i.src = xiIcon(); });
+  root.classList.toggle("calm", lsGet(CALM_KEY, "0") === "1");
+  if (presenceInfo) renderPresence(presenceInfo);    // 房间图也跟着白天 / 晚上换
+}
+setInterval(applyTheme, 60000);
+applyTheme();
+
+function fillAppearance() {
+  const pick = (name, v) => document.querySelectorAll(`input[name="${name}"]`).forEach((i) => { i.checked = i.value === v; });
+  pick("ui-theme", lsGet(THEME_KEY, "auto"));
+  pick("ui-home", lsGet(HOME_KEY, "last"));
+  $("#ui-calm").checked = lsGet(CALM_KEY, "0") === "1";
+}
+document.querySelectorAll('input[name="ui-theme"]').forEach((i) => i.addEventListener("change", () => { lsSet(THEME_KEY, i.value); applyTheme(); }));
+document.querySelectorAll('input[name="ui-home"]').forEach((i) => i.addEventListener("change", () => lsSet(HOME_KEY, i.value)));
+$("#ui-calm").addEventListener("change", (e) => { lsSet(CALM_KEY, e.target.checked ? "1" : "0"); applyTheme(); });
+
+// ================================================================ 主画面：聊天为主 / 陪伴（她为主）
+// 陪伴：她的房间铺满窗口，她说的话变成字幕，输入框浮在下面；对话记录还在，切回“聊天”就看得到。
+let mode = "chat";
+function setMode(m) {
+  mode = m === "her" ? "her" : "chat";
+  document.body.classList.toggle("mode-her", mode === "her");
+  document.querySelectorAll(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mode === mode); b.setAttribute("aria-selected", b.dataset.mode === mode);
+  });
+  lsSet(MODE_KEY, mode);
+  if (mode === "chat") scrollDown();
+  if (presenceInfo) renderPresence(presenceInfo);
+  else if (mode === "her" && !$("#stage-img").dataset.src) {
+    $("#stage-img").dataset.src = roomImage("bedroom");
+    $("#stage-img").style.backgroundImage = `url("${roomImage("bedroom")}")`;
+  }
+}
+document.querySelectorAll(".seg-btn").forEach((b) => b.addEventListener("click", () => { showView("chat"); setMode(b.dataset.mode); }));
+$("#presence").addEventListener("click", () => { showView("chat"); setMode("her"); });
+$("#now-pic").addEventListener("click", () => setMode("her"));
+{
+  const home = lsGet(HOME_KEY, "last");
+  setMode(home === "last" ? lsGet(MODE_KEY, "chat") : home);
+}
+
+function setSubtitle(text) {
+  const t = (text || "").replace(/```[\s\S]*?```/g, "（代码，切到“聊天”看）").replace(/[#*`>]/g, "").replace(/\s+/g, " ").trim();
+  $("#stage-sub-text").textContent = t.length > 140 ? t.slice(0, 139) + "…" : t;
+  $("#stage-sub").classList.toggle("empty", !t);
+}
+function stageThinking(on) {
+  const sub = $("#stage-sub");
+  sub.classList.toggle("thinking", on);
+  if (on) {
+    $("#stage-sub-text").textContent = "";
+    const xi = el("img", "xi"); xi.src = xiIcon(); xi.alt = "";
+    $("#stage-sub-text").append(xi, document.createTextNode(" 她在想…"));
+    sub.classList.remove("empty");
+  }
+}
+// 陪伴模式下按空格：开始 / 结束语音通话（光标在输入框里时空格还是空格）
+document.addEventListener("keydown", (e) => {
+  if (e.code !== "Space" || mode !== "her" || e.repeat || !$("#view-chat").classList.contains("active")) return;
+  const t = e.target;
+  if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT" || t.isContentEditable || t.tagName === "BUTTON")) return;
+  e.preventDefault();
+  $("#voice-btn").click();
+});
+
+// ================================================================ 她此刻：在哪个房间、在做什么（顶上的光球 + 右边的小窗 + 陪伴的背景）
+const ROOM_SHOTS = { bedroom: true, living: true, kitchen: false, hall: false, closet: false, bath: false };
+function roomImage(room) {
+  if (!(room in ROOM_SHOTS)) room = "bedroom";
+  if (!ROOM_SHOTS[room]) return `/static/rooms/${room}.jpg`;
+  const h = new Date().getHours();
+  const when = h >= 7 && h < 17 ? "day" : (h >= 17 && h < 19) || (h >= 5 && h < 7) ? "dusk" : "night";
+  return `/static/rooms/${room}_${when}.jpg`;
+}
+const NEED_LABEL = { plant_water: "花的水分", desk_tidy: "书桌整洁" };
+function renderPresence(info) {
+  presenceInfo = info;
+  const s = info.state;
+  let where = "在家", doing = "", room = "bedroom", roomName = "她的家";
+  if (s) {
+    room = s.room || room;
+    roomName = (info.rooms && info.rooms[room]) || ROOM_NAMES[room] || roomName;
+    doing = (s.activity && s.activity.text) || "";
+    if (s.phase === "at_screen" || s.phase === "turned") doing = s.speaking ? "在跟你说话" : "在看着你";
+    else if (s.move) doing = "正在走过去";
+    if (s.thinking || running) doing = "在想事情";
+    where = `在${roomName}` + (doing ? ` · ${doing}` : "");
+  } else if (info.error) {
+    where = "在线";
+  }
+  $("#presence-where").textContent = where;
+  $("#presence").title = where + "（点一下看着她）";
+  $("#presence-orb").classList.toggle("busy", running);
+  $("#now-room").textContent = roomName;
+  $("#now-doing").textContent = s ? (doing || "在家") : (info.error ? "她的房间没有打开：" + info.error : "…");
+  const img = roomImage(room);
+  const bg = `url("${img}")`;
+  if ($("#now-pic").style.backgroundImage !== bg) $("#now-pic").style.backgroundImage = bg;
+  if (mode === "her" && $("#stage-img").dataset.src !== img) { $("#stage-img").dataset.src = img; $("#stage-img").style.backgroundImage = bg; }
+  $("#stage-room").textContent = s ? `${roomName}${doing ? " · " + doing : ""}` : "";
+  // 心情、精神这些（有就显示，最多 3 个）
+  const mood = $("#now-mood");
+  mood.innerHTML = "";
+  if (s && s.needs) {
+    Object.entries(s.needs).filter(([k]) => NEED_LABEL[k]).slice(0, 3)
+      .forEach(([k, v]) => mood.append(el("span", "", `${NEED_LABEL[k]} ${Math.round(v)}%`)));
+  }
+  if (s && s.book && s.book.title) mood.append(el("span", "", `在读《${s.book.title}》`));
+  mood.hidden = !mood.children.length;
+  // 今天：她家里发生的事（最近 5 件）
+  const list = $("#today-list");
+  list.innerHTML = "";
+  const evs = (info.today || []).filter((e) => e.text).slice(-5).reverse();
+  for (const e of evs) {
+    const li = el("li");
+    li.append(el("time", "", new Date(e.t * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })), el("span", "", e.text));
+    list.append(li);
+  }
+  list.hidden = !evs.length;
+}
+const ROOM_NAMES = { bedroom: "卧室", living: "客厅", kitchen: "厨房", hall: "玄关", closet: "衣帽间", bath: "浴室" };
+async function loadPresence() {
+  if (presenceBusy) return;
+  presenceBusy = true;
+  try { renderPresence(await api("/api/world")); } catch (_) { /* 后台关了：下次再试 */ } finally { presenceBusy = false; }
+}
+setInterval(() => { if (document.visibilityState === "visible") loadPresence(); }, 15000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadPresence(); applyTheme(); } });
+
+// ================================================================ 花费一行（左下角）+ “今天”小窗
+let costBusy = false;
+async function refreshCostLine() {
+  if (costBusy) return;
+  costBusy = true;
+  try {
+    const u = await api("/api/usage");
+    const sm = u.summary || u;
+    const cur = (sm.currency || "USD") === "USD" ? "$" : (sm.currency || "") + " ";
+    const fmt = (v) => cur + (v >= 1 ? v.toFixed(2) : v.toFixed(3));
+    if (sm.today && sm.month) {
+      $("#model-cost").textContent = `今天 ${fmt(sm.today.cost || 0)} · 本月 ${fmt(sm.month.cost || 0)}`;
+      const mini = $("#today-mini");
+      mini.innerHTML = "";
+      const p1 = el("p"); p1.append(el("span", "", "和你聊、帮你做事"), el("b", "", `${sm.today.calls || 0} 次`));
+      const p2 = el("p"); p2.append(el("span", "", "今天花了"), el("b", "", fmt(sm.today.cost || 0)));
+      mini.append(p1, p2);
+    }
+  } catch (_) { /* 没有花费记录也没关系 */ } finally { costBusy = false; }
+}
+
+// ================================================================ 以前的对话（左边栏）
+let currentChat = "";
+function agoText(t) {
+  const d = new Date(t * 1000), now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  const days = Math.floor((now - d) / 86400000);
+  return days < 7 ? `${Math.max(1, days)} 天前` : `${d.getMonth() + 1}/${d.getDate()}`;
+}
+async function loadChats() {
+  let r;
+  try { r = await api("/api/chats"); } catch (_) { return; }
+  currentChat = r.current || currentChat;
+  const box = $("#history-list");
+  box.innerHTML = "";
+  if (!r.chats.length) { box.append(el("div", "history-empty", "说过的话会存在这里，点一下就能接着聊。")); return; }
+  for (const c of r.chats) {
+    const item = el("div", "history-item" + (c.id === currentChat ? " current" : ""));
+    const open = el("button", "h-open");
+    open.type = "button";
+    open.title = c.title;
+    open.append(el("span", "h-title", c.title), el("small", "", agoText(c.updated)));
+    open.addEventListener("click", () => openChat(c.id));
+    const del = el("button", "h-del", "×");
+    del.type = "button";
+    del.title = "删掉这段对话";
+    del.setAttribute("aria-label", "删掉这段对话：" + c.title);
+    del.addEventListener("click", (e) => { e.stopPropagation(); deleteChat(c); });
+    item.append(open, del);
+    box.append(item);
+  }
+}
+async function openChat(id) {
+  if (running) return toast("远黛还在回答，先点“停止”", true);
+  if (id === currentChat) { showView("chat"); return; }
+  try {
+    await api(`/api/chats/${encodeURIComponent(id)}/open`, {});
+    clearMessages();
+    await loadHistory();
+    showView("chat");
+    loadChats();
+  } catch (e) { toast(e.message, true); }
+}
+async function deleteChat(c) {
+  if (!confirm(`删掉“${c.title}”这段对话？删了就找不回来了（她记住的事不受影响）。`)) return;
+  try {
+    const r = await api(`/api/chats/${encodeURIComponent(c.id)}/delete`, {});
+    if (c.id === currentChat) { clearMessages(); currentChat = r.current; }
+    loadChats();
+  } catch (e) { toast(e.message, true); }
+}
+
+// ================================================================ “她在做的事”上的小红点：没做完、可以继续的任务
+async function loadTaskBadge() {
+  try {
+    const r = await api("/api/tasks?limit=30");
+    const n = r.tasks.filter((t) => t.resumable).length;
+    const b = $("#tasks-badge");
+    b.textContent = n > 9 ? "9+" : String(n);
+    b.hidden = !n;
+    b.title = n ? `${n} 件事没做完，可以点“继续”` : "";
+  } catch (_) { /* 下次再说 */ }
+}
+setInterval(() => { if (document.visibilityState === "visible" && !running) loadTaskBadge(); }, 60000);
+
 (async () => {
   checkStale();
   try {
     await loadState();
     await loadHistory();
     pollFeed();
+    loadChats(); loadPresence(); loadTaskBadge();
     if (state.interrupted && state.interrupted.length) {
-      toast(`有 ${state.interrupted.length} 个任务上次没做完，可以在左边“任务”页点“继续”`);
+      toast(`有 ${state.interrupted.length} 个任务上次没做完，可以在左边“她在做的事”页点“继续”`);
     }
     if (!state.configured) showView("settings");
-    else $("#input").focus();
+    else { $("#input").focus(); scrollDown(); }
   } catch (e) {
     toast("连接远黛失败：" + e.message, true);
   }

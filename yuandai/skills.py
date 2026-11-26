@@ -544,7 +544,7 @@ def register_skill_tools(registry, library: SkillLibrary, allow_shell=lambda: Tr
             return f"错误：{e}"
         what = f"已更新你写的技能 {s.name}（第 {s.version} 版，上一版保留在历史里）" if before else f"已保存新技能 {s.name}"
         return (f"{what}，现在就生效。请用一两句话告诉用户这个技能做什么、什么时候会用；"
-                f"用户觉得不对可以在“Skills / MCP”页停用或删除。文件位置：{s.skill_md}")
+                f"用户觉得不对可以在“设置 → 能力 → Skills / MCP”里停用或删除。文件位置：{s.skill_md}")
 
     save_tool = Tool(
         name="save_skill",

@@ -49,6 +49,7 @@ from . import share as sh
 from . import skill_evals as se
 from . import skills_install as si
 from . import world as wd
+from .chats import ChatStore
 from .agent import Agent, StepRecord
 from .extensions import Extensions
 from .mcp_client import validate_config_text
@@ -172,6 +173,8 @@ class AppState:
         self.extensions: Extensions | None = None
         self.builtin_skills = builtin_skills
         self.tasks: TaskStore | None = None
+        self.chats: ChatStore | None = None      # 以前的对话（chats.py）
+        self.chat_id = ""                        # 现在开着的是哪一段对话
         self.interrupted: list[str] = []
         self.eval_status: dict = {"running": False}
         self.eval_stop = threading.Event()
@@ -253,7 +256,10 @@ class AppState:
             self.extensions = Extensions(settings.data_dir, env_path=self.env_path, environ=self.environ,
                                          builtin_skills=self.builtin_skills)
             self.extensions.start(wait=False)
-        # 当前对话：改设置时沿用内存里的；刚启动（包括“立即重启”）时从 data/session.json 恢复
+        # 当前对话：改设置时沿用内存里的；刚启动（包括“立即重启”）时从 data/chats 里上次开着的那段恢复
+        if self.chats is None or self.chats.root != settings.data_dir / "chats":
+            self.chats = ChatStore(settings.data_dir / "chats")
+            self.chat_id = ""
         history = self.agent.history if self.agent else self._load_session(settings)
         if self.tasks is None or self.tasks.root != settings.data_dir / "tasks":
             # 任务记录：启动时把上次没结束的任务标记为“被中断”，之后可以在“任务”页继续
@@ -575,6 +581,16 @@ class AppState:
         return settings.data_dir / "session.json"
 
     def _load_session(self, settings: cfg.Settings) -> list[dict]:
+        """刚启动：接着上次开着的那段对话；以前（只有一段对话时）的 session.json 也认。"""
+        cid = self.chats.current() if self.chats else ""
+        if cid:
+            data = self.chats.read(cid)
+            if data is not None:
+                self.chat_id = cid
+                return data["messages"]
+        self.chat_id = cid or ChatStore.new_id()
+        if self.chats:
+            self.chats.set_current(self.chat_id)
         try:
             data = json.loads(self._session_file(settings).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
@@ -594,6 +610,32 @@ class AppState:
             tmp.replace(path)
         except OSError:
             pass
+        if self.chats is not None:
+            if not self.chat_id:
+                self.chat_id = ChatStore.new_id()
+                self.chats.set_current(self.chat_id)
+            self.chats.save(self.chat_id, self.agent.history)
+
+    def new_chat(self) -> None:
+        """开新对话：现在这段已经存好了，换个新编号。"""
+        self.save_session()
+        self.agent.reset()
+        self.chat_id = ChatStore.new_id()
+        if self.chats is not None:
+            self.chats.set_current(self.chat_id)
+        self.save_session()
+
+    def open_chat(self, chat_id: str) -> bool:
+        data = self.chats.read(chat_id) if self.chats and self.chats.valid(chat_id) else None
+        if data is None:
+            return False
+        self.save_session()
+        self.agent.reset()
+        self.agent._history.extend(data["messages"])
+        self.chat_id = chat_id
+        self.chats.set_current(chat_id)
+        self.save_session()
+        return True
 
     def env_values(self) -> dict[str, str]:
         env = cfg.read_env_file(self.env_path)
@@ -1358,7 +1400,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.get("/api/history")
     def history():
-        return {"messages": st.agent.history, "share_last": st.sharer.last_id if st.sharer else 0}
+        return {"messages": st.agent.history, "chat_id": st.chat_id, "share_last": st.sharer.last_id if st.sharer else 0}
 
     @app.get("/api/feed")
     def feed(after: int = 0, visible: bool = True, tab: str = ""):
@@ -1374,9 +1416,38 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def reset():
         if st.busy:
             raise HTTPException(409, "远黛正在回答，先停止再开新对话")
-        st.agent.reset()
-        st.save_session()
-        return {"ok": True}
+        st.new_chat()
+        return {"ok": True, "chat_id": st.chat_id}
+
+    # ---------- 以前的对话（左边栏的列表） ----------
+
+    @app.get("/api/chats")
+    def chats_list(limit: int = 60):
+        return {"chats": st.chats.list(max(1, min(limit, 300))) if st.chats else [], "current": st.chat_id}
+
+    @app.post("/api/chats/{chat_id}/open")
+    def chats_open(chat_id: str):
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，先停止再换对话")
+        if not st.open_chat(chat_id):
+            raise HTTPException(404, "找不到这段对话")
+        return {"ok": True, "chat_id": st.chat_id}
+
+    @app.post("/api/chats/{chat_id}/delete")
+    def chats_delete(chat_id: str):
+        if not st.chats or not st.chats.valid(chat_id):
+            raise HTTPException(404, "找不到这段对话")
+        if chat_id == st.chat_id:
+            if st.busy:
+                raise HTTPException(409, "远黛正在回答，先停止再删")
+            st.chats.delete(chat_id)
+            st.agent.reset()
+            st.chat_id = ChatStore.new_id()
+            st.chats.set_current(st.chat_id)
+            st.save_session()
+        else:
+            st.chats.delete(chat_id)
+        return {"ok": True, "current": st.chat_id}
 
     @app.post("/api/stop")
     def stop():

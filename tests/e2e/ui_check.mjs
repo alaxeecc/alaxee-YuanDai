@@ -59,9 +59,17 @@ async function invariants(name) {
   await shot(name);
 }
 
+// 以前的“Skills / MCP”页现在在 设置 → 能力；能力评估、自我改进在 设置 → 高级
+const MOVED = { ext: ["settings", "ext"], evals: ["settings", "evals"], improve: ["settings", "improve"] };
 async function nav(view, tab) {
+  if (MOVED[view]) [view, tab] = MOVED[view];
   await page.click(`.nav[data-view="${view}"]`);
-  if (tab) await page.click(`.set-tab[data-tab="${tab}"]`);   // 设置页分栏
+  if (tab) {   // 设置页两层分栏：先点大类，再点这一类里的那一页（只有一页时第二排不显示）
+    const group = await page.$eval(`.set-tab[data-tab="${tab}"]`, (e) => e.dataset.group);
+    await page.click(`.set-group[data-group="${group}"]`);
+    if (await visible(`.set-tab[data-tab="${tab}"]`)) await page.click(`.set-tab[data-tab="${tab}"]`);
+    expect(await visible(`.set-pane[data-pane="${tab}"]`), `设置页 ${tab} 没显示`);
+  }
   await sleep(300);
 }
 
@@ -79,7 +87,7 @@ async function run(viewport, label, full) {
     await page.goto(BASE, { waitUntil: "networkidle0" });
     await sleep(500);
     expect(!(await visible("#stale-banner")), "不应显示“版本过期”提示");
-    for (const v of ["chat", "tasks", "memory", "ext", "settings"]) {
+    for (const v of ["chat", "tasks", "memory", "settings"]) {
       expect(await visible(`.nav[data-view="${v}"]`), `左侧导航缺少 ${v}`);
       const t = await text(`.nav[data-view="${v}"]`);
       expect(t.length > 0, `导航按钮 ${v} 没有文字`);
@@ -241,10 +249,10 @@ async function run(viewport, label, full) {
 
     await step("设置页有去“Skills / MCP”的入口", async () => {
       await nav("settings", "model");
-      expect((await text('.nav[data-view="ext"]')).includes("Skills / MCP"), "导航里没有“Skills / MCP”");
+      expect((await text('.set-tab[data-tab="ext"]')).includes("Skills / MCP"), "设置里没有“Skills / MCP”");
       await page.click("#goto-ext");
       await sleep(300);
-      expect(await visible("#view-ext"), "点“去添加”没有打开 Skills / MCP 页");
+      expect(await visible('.set-pane[data-pane="ext"]'), "点“去添加”没有打开 Skills / MCP 页");
     });
 
     await step("扩展：技能列表、停用和启用", async () => {
@@ -389,7 +397,8 @@ async function run(viewport, label, full) {
       expect(ev2.includes("停止") && ev2.includes("你点了停止"), "慢任务过程记录不完整：" + ev2.slice(0, 300));
     });
 
-    await step("任务页：能力评估跑完并显示结果", async () => {
+    await step("设置 → 高级：能力评估跑完并显示结果", async () => {
+      await nav("settings", "evals");
       expect(await visible("#eval-noplan"), "没有“关掉计划对比”的选项");
       await page.click("#eval-run");
       await waitFor(async () => (await text("#eval-progress")).startsWith("完成"), 90000, "评估没有跑完：" + (await text("#eval-progress")));
@@ -402,7 +411,8 @@ async function run(viewport, label, full) {
       expect(await visible("#eval-run"), "评估结束后“开始评估”按钮没回来");
     });
 
-    await step("任务页：自我改进 → 对比 → 采用 → 撤回", async () => {
+    await step("设置 → 高级：自我改进 → 对比 → 采用 → 撤回", async () => {
+      await nav("settings", "improve");
       expect(await visible("#improve-run"), "没有“让远黛自我改进”按钮");
       await page.click("#improve-run");
       await waitFor(async () => (await text("#improve-proposal")).includes("等你决定"), 120000,
@@ -422,7 +432,8 @@ async function run(viewport, label, full) {
       expect((await text("#improve-proposal")).includes("采用过，现在没在用"), "撤回后提议还显示“已采用”");
     });
 
-    await step("任务页：模型连不上时评估不开始，并醒目地说明原因", async () => {
+    await step("设置 → 高级：模型连不上时评估不开始，并醒目地说明原因", async () => {
+      await nav("settings", "evals");
       const sw = (model) => page.evaluate(async (m) => (await fetch("/api/switch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: m }) })).ok, model);
       expect(await sw("bad-key-model"), "切换到测试模型失败");
       await page.click("#eval-run");
@@ -483,7 +494,7 @@ async function run(viewport, label, full) {
       await page.reload({ waitUntil: "networkidle0" });
       await nav("settings");
       expect(await visible("#voice-card"), "刷新后没回到上次看的那一栏");
-      await page.click('.set-tab[data-tab="perm"]');
+      await nav("settings", "perm");
       expect(await visible("#p-shell") && await visible("#perm-save") && !(await visible("#voice-card")), "权限栏不对");
       const before = await page.$eval("#p-verify", (e) => e.checked);
       expect((await page.$eval("#p-stall", (e) => e.value)) === "10", "卡住多久就停下默认应是 10 分钟");
@@ -670,6 +681,12 @@ async function run(viewport, label, full) {
       await page.reload({ waitUntil: "networkidle0" });
       await nav("settings", "routing");
       await waitFor(async () => (await page.$eval("#r-strong-model", (e) => e.value)) === "gpt-4o", 8000, "刷新后设置没保留");
+      // 默认是“卡住了才换”（省钱）；这里测“一开始要分几步做就换”
+      await nav("settings", "cost");
+      await waitFor(async () => (await page.$$("#cost-escalate option")).length === 2, 8000, "花费页没出来");
+      await page.select("#cost-escalate", "plan");
+      await page.click("#cost-save");
+      await waitFor(async () => (await text("#cost-result")).length > 0, 8000, "花费设置没保存");
       await nav("chat");
       await page.type("#input", "分步任务：看看 hello.txt");
       await page.click("#send");
@@ -802,9 +819,24 @@ async function run(viewport, label, full) {
     });
   } else {
     // 其他窗口大小：已配置好，逐页查看
-    for (const v of ["chat", "tasks", "memory", "ext", "settings"]) {
+    for (const v of ["chat", "tasks", "memory", "settings"]) {
       await step(`查看页面 ${v}`, async () => { await nav(v); expect(await visible(`#view-${v}`), `页面 ${v} 没显示`); });
     }
+    for (const t of ["routing", "cost", "voice", "appearance", "avatar", "eyes", "perm", "ext", "cloud", "evals", "improve"]) {
+      await step(`查看设置 ${t}`, async () => { await nav("settings", t); });
+    }
+    await step("陪伴模式：房间铺满、输入框还在，切回聊天", async () => {
+      await nav("chat");
+      await page.click('.seg-btn[data-mode="her"]');
+      await sleep(400);
+      expect(await visible("#stage"), "陪伴模式没有显示房间");
+      expect(await visible("#input"), "陪伴模式没有输入框");
+      expect(!(await visible("#messages")), "陪伴模式还显示着对话记录");
+      await shot("陪伴模式");
+      await page.click('.seg-btn[data-mode="chat"]');
+      await sleep(300);
+      expect(await visible("#messages") && !(await visible("#stage")), "切回聊天不对");
+    });
     await step("对话页：切换面板", async () => {
       await nav("chat");
       await page.click("#switch-btn");

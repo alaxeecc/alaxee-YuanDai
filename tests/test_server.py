@@ -314,6 +314,38 @@ def test_session_survives_restart(env):
         s.extensions.close()
 
 
+def test_chat_history_list_open_delete(env):
+    """以前的对话：开新对话时旧的存进列表，能打开接着聊、能删；重启后接着上次开着的那段。"""
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    st.agent.llm = MockLLM([{"role": "assistant", "content": "好的", "tool_calls": []},
+                            {"role": "assistant", "content": "收到", "tool_calls": []}])
+    with c.stream("POST", "/api/chat", json={"message": "第一段对话的问题"}) as r:
+        list(r.iter_lines())
+    first = c.get("/api/chats").json()
+    assert [x["title"] for x in first["chats"]] == ["第一段对话的问题"]
+    old_id = first["current"]
+    assert c.post("/api/reset", json={}).json()["chat_id"] != old_id
+    assert c.get("/api/history").json()["messages"] == []
+    with c.stream("POST", "/api/chat", json={"message": "第二段"}) as r:
+        list(r.iter_lines())
+    lst = c.get("/api/chats").json()
+    assert [x["title"] for x in lst["chats"]] == ["第二段", "第一段对话的问题"]
+    # 打开第一段：内容回来了，第二段还在列表里
+    assert c.post(f"/api/chats/{old_id}/open").json()["chat_id"] == old_id
+    assert [m["content"] for m in c.get("/api/history").json()["messages"]] == ["第一段对话的问题", "好的"]
+    # 重启后接着第一段
+    st2 = AppState(config_path=st.config_path, env_path=st.env_path, local_path=st.local_path, environ={})
+    assert st2.chat_id == old_id and [m["content"] for m in st2.agent.history] == ["第一段对话的问题", "好的"]
+    st2.extensions.close()
+    # 删掉现在开着的：换成空的新对话
+    r = c.post(f"/api/chats/{old_id}/delete").json()
+    assert r["current"] != old_id and c.get("/api/history").json()["messages"] == []
+    assert [x["title"] for x in c.get("/api/chats").json()["chats"]] == ["第二段"]
+    assert c.post("/api/chats/../open").status_code == 404
+    assert c.post("/api/chats/cnope12345/open").status_code == 404
+
+
 # ---------------------------------------------------------------- 任务与评估
 
 def _sse(c, url, body=None):
