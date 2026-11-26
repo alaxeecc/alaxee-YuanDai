@@ -7,7 +7,7 @@
   界面改版草图（静态，只用来看样子，不接后端）。参数：
     ?theme=a  晨粉（浅色，白天）      ?theme=b  暮粉（暖深色，晚上）
     ?mode=chat 聊天为主                ?mode=her  陪伴（她为主）
-    ?brand=yuandai 名字叫远黛          ?brand=alaxee  品牌 alaxee，她叫远黛
+    ?brand=yuandai 名字叫远黛（已定）  不写 theme 时按时间：6–18 点晨粉，其余暮粉
   颜色取自 她的房间（墙 #f2d6d3、丝绒 #e9a3b4）+ 用户的 ALAXEE V11（樱粉 #E880BE、蜜桃 #FFA894、晨金 #FFD9A8）；
   动效沿用 V11 的“强呼吸”：scale .84→1.26 · 3.6s · cubic-bezier(.4,0,.6,1)，光晕同步，涟漪同周期，星点错峰闪烁。
 -->
@@ -47,14 +47,12 @@ body{font-family:"Noto Sans SC","Microsoft YaHei UI","Microsoft YaHei",system-ui
 
 /* ---------------- 图标：月牙 + 呼吸的四角星（V11 破晓图标改成粉金天色） */
 .icon{width:30px;height:30px;flex:none}
-.icon .star{transform-origin:68% 46%;animation:breath var(--breath) var(--ease-breath) infinite}
-.icon .aura{transform-origin:68% 46%;animation:aura var(--breath) var(--ease-breath) infinite}
 
 /* ---------------- 左栏 */
 .rail{width:216px;flex:none;background:var(--rail);backdrop-filter:blur(18px);border-right:1px solid var(--line);
   display:flex;flex-direction:column;padding:18px 14px}
 .brand{display:flex;align-items:center;gap:10px;padding:2px 6px 18px}
-.brand .icon{width:38px;height:38px}
+.brand .icon{width:46px;height:46px;border-radius:14px;box-shadow:0 6px 16px rgba(220,120,150,.3)}
 .brand b{font-size:19px;font-weight:600;letter-spacing:1px}
 .brand small{display:block;font-size:11.5px;color:var(--muted);margin-top:-2px}
 .wordmark{font-family:"Jost",sans-serif;font-weight:300;font-size:25px;letter-spacing:1.5px;display:flex;align-items:center}
@@ -173,20 +171,11 @@ body{font-family:"Noto Sans SC","Microsoft YaHei UI","Microsoft YaHei",system-ui
     <linearGradient id="moon" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#F6DDEA"/></linearGradient>
     <path id="sp" d="M0 -1 C.08 -.2 .2 -.08 1 0 C.2 .08 .08 .2 0 1 C-.08 .2 -.2 .08 -1 0 C-.2 -.08 -.08 -.2 0 -1Z"/>
   </defs>
-  <symbol id="ico" viewBox="0 0 100 100">
-    <rect x="2" y="2" width="96" height="96" rx="31" fill="url(#sky)"/>
-    <rect x="2" y="70" width="96" height="28" rx="0" fill="#FFFFFF" opacity=".18"/>
-    <path d="M10 72 H90" stroke="#FFFFFF" stroke-opacity=".7" stroke-width="1.6"/>
-    <path d="M44 22 a24 24 0 1 0 6 42 a19 19 0 1 1 -6 -42z" fill="url(#moon)"/>
-    <circle class="aura" cx="68" cy="46" r="20" fill="url(#glowg)"/>
-    <use class="star" href="#sp" transform="translate(68 46) scale(15)" fill="#FFFFFF"/>
-    <circle cx="80" cy="22" r="1.8" fill="#fff"/><circle cx="24" cy="80" r="1.2" fill="#fff" opacity=".8"/>
-  </symbol>
   <symbol id="star" viewBox="-1 -1 2 2"><use href="#sp" fill="#FFD9A8"/></symbol>
 </svg>
 
 <div class="win" id="win">
-  <div class="titlebar"><svg class="icon" style="width:18px;height:18px"><use href="#ico"/></svg><span id="title">远黛</span><span class="ctl">—　☐　✕</span></div>
+  <div class="titlebar"><img class="icon appicon" style="width:18px;height:18px;border-radius:5px" alt=""><span id="title">远黛</span><span class="ctl">—　☐　✕</span></div>
   <div class="app">
     <aside class="rail">
       <div class="brand" id="brand"></div>
@@ -229,7 +218,7 @@ body{font-family:"Noto Sans SC","Microsoft YaHei UI","Microsoft YaHei",system-ui
               <div class="step">在客厅走一圈给你看</div>
               <div class="bar"><i></i><b><svg width="14" height="14"><use href="#star"/></svg></b></div>
             </div>
-            <div class="row her"><span class="orb" style="margin-top:4px"></span><div class="bub"><div class="typing"><i></i><i></i><i></i></div></div></div>
+            <div class="row her"><img class="xi" alt="" style="width:34px;height:34px;margin:-2px -4px 0 -4px"><div class="bub"><div class="typing"><i></i><i></i><i></i></div></div></div>
           </div>
           <div class="composer"><span>和远黛说点什么…（Enter 发送）</span>
             <div class="mic"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
@@ -260,7 +249,8 @@ body{font-family:"Noto Sans SC","Microsoft YaHei UI","Microsoft YaHei",system-ui
 
 <script>
 const q = new URLSearchParams(location.search);
-const theme = q.get("theme") || "a", mode = q.get("mode") || "chat", brand = q.get("brand") || "yuandai";
+const hour = new Date().getHours();
+const theme = q.get("theme") || (hour >= 6 && hour < 18 ? "a" : "b")   // 白天晨粉、晚上暮粉, mode = q.get("mode") || "chat", brand = q.get("brand") || "yuandai";
 document.documentElement.dataset.theme = theme;
 const room = theme === "a" ? "bedroom_day.png" : "living_dusk.png";
 const roomUrl = (q.get("img") || "../../home/renders/") + room;
@@ -269,8 +259,12 @@ document.getElementById("stage").style.backgroundImage = `url(${roomUrl})`;
 if (theme === "b") document.querySelector("#pic span").lastChild.textContent = "客厅 · 窝在沙发上";
 const star = '<i><svg viewBox="-1 -1 2 2" width="15" height="15"><use href="#sp" fill="#F7A3C2"/></svg></i>';
 document.getElementById("brand").innerHTML = brand === "alaxee"
-  ? `<svg class="icon"><use href="#ico"/></svg><div><div class="wordmark">ala${star}ee</div><small>和远黛在一起</small></div>`
-  : `<svg class="icon"><use href="#ico"/></svg><div><b>远黛</b><small>在家 · 陪着你</small></div>`;
+  ? `<img class="icon appicon" alt=""><div><div class="wordmark">ala${star}ee</div><small>和远黛在一起</small></div>`
+  : `<img class="icon appicon" alt=""><div><b>远黛</b><small>在家 · 陪着你</small></div>`;
+// 图标：用户 V11 的原图标换成粉色（design/ui/build_icons.py），SVG 自带动画：白天=破晓，晚上=深夜
+const ICONS = q.get("icons") || "../../../yuandai/webui/icons/";
+document.querySelectorAll(".appicon").forEach((i) => { i.src = ICONS + (theme === "a" ? "icon-day.svg" : "icon-night.svg"); });
+document.querySelectorAll(".xi").forEach((i) => { i.src = ICONS + (theme === "a" ? "xi-day.svg" : "xi-night.svg"); });
 document.getElementById("title").textContent = brand === "alaxee" ? "alaxee" : "远黛";
 document.getElementById("s-" + mode).classList.add("on");
 document.getElementById("r-" + theme).classList.add("on");
