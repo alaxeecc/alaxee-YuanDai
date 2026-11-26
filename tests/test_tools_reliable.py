@@ -214,3 +214,23 @@ def test_agent_uses_compacted_view_for_long_tasks(tmp_path):
     assert any("省略了中间" in str(m.get("content")) for m in msgs)
     cp = agent.tasks.checkpoint(res.task_id)["messages"]
     assert total_size(cp) > 150_000                                    # 记录是完整的
+
+
+def test_system_prompt_is_identical_between_turns_so_cache_works(tmp_path):
+    """记忆、她此刻在做什么每句话都变：附在用户的话后面；系统提示和前面的对话两次完全一样（缓存能用上）。"""
+    from yuandai.agent import Agent
+    from yuandai.models import MockLLM
+
+    s = Settings(working_dir=tmp_path, data_dir=tmp_path / "data", verify="off")
+    llm = MockLLM([{"content": "好"}, {"content": "好的"}])
+    agent = Agent(s, llm=llm)
+    agent.remember("用户养了一只猫叫团子")
+    agent.world_parts = lambda: ("## 你的屏幕小世界（虚构）\n说明", ["她在看书", "她在浇花"][min(len(llm.calls), 1)])
+    agent.chat("早")
+    agent.chat("猫呢")
+    first, second = llm.calls
+    assert first[0] == second[0]                                     # 系统提示一样
+    assert "说明" in first[0]["content"] and "她在看书" not in first[0]["content"]
+    assert second[1] == {"role": "user", "content": "早"}           # 上一轮记的是原话，不带背景
+    assert second[-1]["content"].startswith("猫呢\n\n【此刻的背景") and "她在浇花" in second[-1]["content"]
+    assert "团子" in second[-1]["content"]

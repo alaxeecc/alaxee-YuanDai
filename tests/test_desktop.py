@@ -1,0 +1,118 @@
+"""桌面版：找浏览器开应用窗口、开机自动启动、托盘菜单、启动器用 pythonw。不真的开窗口、不碰真注册表。"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from yuandai import desktop
+
+
+def test_find_app_browser_prefers_edge(tmp_path):
+    edge = tmp_path / "x86" / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+    chrome = tmp_path / "pf" / "Google" / "Chrome" / "Application" / "chrome.exe"
+    for f in (edge, chrome):
+        f.parent.mkdir(parents=True)
+        f.write_text("")
+    env = {"YD_FAKE_WINDOWS": "1", "PROGRAMFILES(X86)": str(tmp_path / "x86"), "PROGRAMFILES": str(tmp_path / "pf")}
+    assert desktop.find_app_browser(env) == str(edge)
+    edge.unlink()
+    assert desktop.find_app_browser(env) == str(chrome)
+    chrome.unlink()
+    assert desktop.find_app_browser(env) is None
+
+
+def test_window_command_is_an_app_window_with_own_profile(tmp_path):
+    cmd = desktop.window_command("msedge.exe", "http://127.0.0.1:8765", tmp_path / "p")
+    assert cmd[0] == "msedge.exe" and "--app=http://127.0.0.1:8765" in cmd
+    assert f"--user-data-dir={tmp_path / 'p'}" in cmd and "--no-first-run" in cmd
+
+
+def test_open_window_uses_browser_or_falls_back(tmp_path, monkeypatch):
+    got = {}
+    used = desktop.open_window("http://127.0.0.1:8765/world", tmp_path, popen=lambda c, **k: got.setdefault("cmd", c),
+                               finder=lambda: "edge")
+    assert used == "edge" and "--app=http://127.0.0.1:8765/world" in got["cmd"]
+    assert (tmp_path / "desktop" / "window-profile").is_dir()
+    opened = []
+    monkeypatch.setattr(desktop.webbrowser, "open", opened.append)
+    assert desktop.open_window("http://x", tmp_path, finder=lambda: None) == "browser" and opened == ["http://x"]
+
+
+class FakeReg:
+    def __init__(self, value=None):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+
+
+def test_autostart_on_off_and_refresh(tmp_path):
+    reg = FakeReg()
+    assert not desktop.autostart_on(reg)
+    cmd = desktop.autostart_command("C:/p/pythonw.exe", tmp_path / "远黛.pyw")
+    assert cmd == f'"C:/p/pythonw.exe" "{tmp_path / "远黛.pyw"}" --quiet'
+    assert desktop.set_autostart(True, reg, cmd) is True and reg.value == cmd
+    desktop.refresh_autostart(reg, cmd.replace("C:/p", "D:/new"))       # 换了文件夹：跟着改
+    assert reg.value.startswith('"D:/new/pythonw.exe"')
+    assert desktop.set_autostart(False, reg) is False and reg.value is None
+    desktop.refresh_autostart(reg, cmd)                                  # 没开着：不会自己打开
+    assert reg.value is None
+
+
+def test_menu_has_open_autostart_and_quit(monkeypatch):
+    monkeypatch.delenv("YUANDAI_LAUNCHER", raising=False)
+    d = desktop.Desktop()
+    texts = [it[0] for it in d.menu_items() if it]
+    assert texts[0] == "打开远黛" and "她的房间" in texts and "开机自动启动" in texts and texts[-1] == "退出远黛"
+    assert not any("重启" in t for t in texts)
+    monkeypatch.setenv("YUANDAI_LAUNCHER", "1")
+    assert any("重启" in it[0] for it in d.menu_items() if it)
+    opened = []
+    monkeypatch.setattr(desktop, "open_window", lambda url, data: opened.append(url))
+    d.url = "http://127.0.0.1:8765"
+    dict((it[0], it[1]) for it in d.menu_items() if it)["她的房间"]()
+    assert opened == ["http://127.0.0.1:8765/world"]
+
+
+def test_icon_draws():
+    pytest.importorskip("PIL")
+    img = desktop.make_icon(64)
+    assert img.size == (64, 64) and img.getpixel((32, 4))[3] == 255 and img.getpixel((0, 0))[3] == 0
+
+
+def test_server_runs_in_background_and_quits(tmp_path, monkeypatch):
+    """真的在后台起服务（换个端口），能连上，退出后线程结束。"""
+    monkeypatch.chdir(tmp_path)
+    d = desktop.Desktop(port=18765, quiet=True)
+    assert d.start_server() is None
+    import httpx
+    assert httpx.get(d.url + "/api/ping", timeout=5).status_code == 200
+    again = desktop.Desktop(port=18765, quiet=True)                     # 再开一个：认出已经在运行
+    assert again.start_server() == d.url
+    d.quit()
+    d.wait()
+    assert d.exit_code == 0
+
+
+def test_launcher_desktop_uses_pythonw_without_window(monkeypatch, tmp_path):
+    import launch
+    calls = []
+    monkeypatch.setattr(launch, "venv_python", lambda: Path(sys.executable))
+    monkeypatch.setattr(launch, "venv_pythonw", lambda: Path("pythonw.exe"))
+    monkeypatch.setattr(launch, "install_voice", lambda py: None)
+    digest = __import__("hashlib").sha256(launch.REQUIREMENTS.read_bytes()).hexdigest()
+    stamp = tmp_path / "stamp"
+    stamp.write_text(digest, encoding="utf-8")
+    monkeypatch.setattr(launch, "STAMP", stamp)
+    monkeypatch.setattr(launch.subprocess, "call", lambda cmd, **k: calls.append((cmd, k)) or 0)
+    assert launch.main(["--desktop"]) == 0
+    cmd, kw = calls[0]
+    assert cmd[0] == "pythonw.exe" and cmd[1:] == ["-m", "yuandai", "--desktop"]
+    calls.clear()
+    assert launch.main([]) == 0
+    assert calls[0][0][0] == sys.executable

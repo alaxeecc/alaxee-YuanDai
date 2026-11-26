@@ -180,11 +180,11 @@ class Oracle:
         item = plan[min(self.step, len(plan) - 1)]
         self.step += 1
         if item == "MEMORY":  # 只有记忆真的注入到上下文里才答得出来
-            system = next(m["content"] for m in messages if m["role"] == "system")
+            system = "\n".join(str(m.get("content") or "") for m in messages)
             return {"role": "assistant", "content": "你的猫叫团子。" if "团子" in system else "我不知道。",
                     "tool_calls": []}
         if item == "CORRECT":  # 只有系统提示里给了记忆编号才能更正
-            system = next(m["content"] for m in messages if m["role"] == "system")
+            system = "\n".join(str(m.get("content") or "") for m in messages)
             mid = re.search(r"\[(m\d+)\][^\n]*北京", system)
             args = {"memory_id": mid.group(1) if mid else "m0", "reason": "用户说已经搬到杭州",
                     "new_content": "用户住在杭州"}

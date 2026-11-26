@@ -7,6 +7,11 @@
   - 远黛 × PI 契约只保留一份：`docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md`（两边原副本逐字节一致）。
   - 原远黛仓库 `alaxeecc/YuanDai` 及其两个 Draft PR 尚未归档或关闭，由用户在 GitHub 上处理；GitHub 仓库改名同样由用户完成。
 - **技术方向（2026-11-22 讨论）：** 原则见 `AGENTS.md`“技术选型原则”（每层按效果选、不绑定硬件、能放云端的放云端）。按此原则的分层推荐：大脑与学习/自我优化用 Python（远黛现有代码继续沿用，不重写）；声音用 Python 实时语音框架与选定的语音模型；记忆沿用 PI（PostgreSQL 为核心）；设置界面、网页与手机入口用 TypeScript；身体（房间与人物）首选 Unreal Engine 5 + MetaHuman，风格（写实或风格化）、面部动画等跨硬件方案到形象阶段再定。各层之间用 JSON Schema 格式约定和实时连接通信。除“大脑用 Python”外，其余各层到对应阶段再逐项确认。
+- **最新进展（2026-11-27）：A 阶段第一步——桌面版 + 干活更可靠。** 详见 `docs/DESKTOP.md`。用户：网页和控制台不方便、简陋；要她可靠到能放心交给她任何工作。
+  - 桌面版：双击 `远黛.pyw`，没有黑窗口，托盘图标 + Edge 应用窗口，开机自动启动（HKCU Run）。`yuandai/desktop.py`、`launch.py --desktop`。
+  - 可靠性：新工具 `edit_file`、`find_files`；`search_files` 跳过依赖 / 二进制、支持正则和 GBK；`run_command` 编码、保留结尾、不等输入、超时连子进程结束；长任务上下文自动剪短（`yuandai/context.py`）；记忆和此刻状态附在用户的话后面，系统提示每句一样（缓存能用）。
+  - GASP 一键脚本按用户电脑上的真实日志改成后台无界面跑（`-run=pythonscript`），迁移目标必须是 Content 本身，优先 `M_Relaxed_*`。
+  - **未在 Windows 真机上验证。** 下一步：本机麦克风 / 音箱直接说话（不靠窗口）、界面重做。
 - **最新进展（2026-11-24）：设置页分栏。** 用户：长长的滚动页面是“最糟糕的设计”。设置页顶上一排分栏（模型、按任务选模型、权限、语音、UE5 形象、摄像头与刷脸、云端记忆），一次只显示一类；记住上次看的栏，还没配好模型时固定在“模型”；权限栏有自己的“保存权限”（保存后留在设置页）。语音没装好时直接跳到“语音”栏。以后加新设置也放进对应的栏，不要再往下堆。
 - **最新进展：UE 里的身体动作（用户同意“加通道”）。** 远黛的 FaceSender 每秒 10 次另发一段 JSON 到 UDP 11112（状态、配的动作和序号、看到你的序号）；UE 编辑器里的 `yuandai_body.py`（`yuandai/assets/ue/`，`python -m yuandai.ue_body install <项目>` 装进 Content/Python + init_unreal.py）收到后从 `/Game/YuanDai/Motions` 按名字开头（wave/laugh/shy/pout/lean/greet/think/talk/idle）挑动画，在动画蓝图的 Slot 'DefaultSlot' 里播，并每秒回报情况（找到角色没、有哪些动画、刚播什么、Slot 在不在），显示在设置页 UE5 形象。用户要自己做一次：装脚本、ABP 里加 Slot 节点。找动画、重定向交给远黛（新技能 `ue-body-motions`）。**未在真机上验证。** 下一步可做：在房间里走动、坐到床上（要寻路和坐下的动画）。
   - 用户实测 UE 自带的 Unreal MCP 没有运行 Python 的工具 → 远黛自带工具 `ue_python`：经接收脚本的 TCP 11113（本机、口令 `data/ue_token.txt`，安装时写到 UE 项目）在编辑器主线程 exec，变量保留；要 UE5 形象打开 + 允许执行命令。

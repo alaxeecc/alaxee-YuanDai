@@ -283,6 +283,7 @@ class AppState:
         self.agent._history.extend(history)
         self.agent.progress = lambda _line: None
         self.agent.world_prompt = self.world_prompt
+        self.agent.world_parts = self.world_parts
         self.settings = settings
         if self.world_hub is not None:
             self.world_hub.world.retry_soon()   # 换了模型/设置：上次没想成的，马上再想（不等 10 分钟）
@@ -559,6 +560,12 @@ class AppState:
             # 屏幕小世界关着、UE5 形象开着：也可以配动作（只是表情，没有“凑近”）
             return gestures.prompt(allow_lean=False) if self.avatar_on() else ""
         return self.world_hub.world.prompt_block()
+
+    def world_parts(self) -> tuple[str, str]:
+        """(不变的说明, 此刻的状态)：不变的进系统提示，此刻的附在用户这句话后面（agent.dynamic_context）。"""
+        if self.world_hub is None or not getattr(self, "world_enabled", False):
+            return (gestures.prompt(allow_lean=False) if self.avatar_on() else "", "")
+        return self.world_hub.world.prompt_parts()
 
     def world_active(self) -> wd.WorldHub | None:
         return self.world_hub if self.world_hub is not None and getattr(self, "world_enabled", False) else None
@@ -2555,12 +2562,8 @@ def _open_when_ready(url: str, port: int) -> None:
         time.sleep(0.1)
 
 
-def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True,
-          allow_any_host: bool = False) -> None:
-    import uvicorn
-
-    if os.environ.get("YUANDAI_NO_BROWSER") == "1":
-        open_browser = False
+def choose_port(host: str, port: int) -> tuple[int, str | None, list[int]]:
+    """找一个能用的端口：(端口, 已经在运行的同一版本远黛的地址或 None, 关不掉的旧版本占着的端口)。"""
     chosen = port
     old_left: list[int] = []
     for candidate in range(port, port + 20):
@@ -2571,17 +2574,28 @@ def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True,
         if info is None:
             continue                      # 别的程序占着，换下一个端口
         if info.get("version") == RUNNING_VERSION and not info.get("stale"):
-            url = f"http://127.0.0.1:{candidate}"  # 同一版本的远黛已经开着：直接打开它
-            print(f"远黛已经在运行：{url}（已为你打开浏览器）")
-            if open_browser:
-                webbrowser.open(url)
-            return
+            return candidate, f"http://127.0.0.1:{candidate}", old_left   # 同一版本的远黛已经开着
         # 开着的是旧版本：让它退出，用新版本替换；实在关不掉才换个端口并提醒
         if _replace_old(host, candidate, info):
             print("  已关闭旧版本的远黛，换成新版本。")
             chosen = candidate
             break
         old_left.append(candidate)
+    return chosen, None, old_left
+
+
+def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True,
+          allow_any_host: bool = False) -> None:
+    import uvicorn
+
+    if os.environ.get("YUANDAI_NO_BROWSER") == "1":
+        open_browser = False
+    chosen, existing, old_left = choose_port(host, port)
+    if existing:
+        print(f"远黛已经在运行：{existing}（已为你打开浏览器）")
+        if open_browser:
+            webbrowser.open(existing)
+        return
     url = f"http://127.0.0.1:{chosen}"
     print("─" * 52)
     print(f"  远黛已启动：{url}")
