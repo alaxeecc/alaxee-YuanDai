@@ -18,6 +18,11 @@ from yuandai.memory_tools import correct, looks_secret, remember
 from yuandai.models import MockLLM
 from yuandai.tools import ToolRegistry
 
+def _prompt(messages) -> str:
+    """发给模型的全部文字（系统提示 + 每句话前面附的“此刻的背景”）。"""
+    return "\n".join(str(m.get("content") or "") for m in messages)
+
+
 
 @pytest.fixture
 def settings(tmp_path):
@@ -104,7 +109,7 @@ def test_agent_remembers_without_triggering_the_checker(settings):
     # 新对话（甚至重启）以后也带着
     agent2 = Agent(settings, MockLLM([say("好")]), ToolRegistry(settings), FileMemoryService(settings.memory_file))
     agent2.chat("推荐个零食")
-    assert "用户对花生过敏" in agent2.llm.calls[0][0]["content"]
+    assert "用户对花生过敏" in _prompt(agent2.llm.calls[0])
 
 
 def test_agent_corrects_memory_from_chat(settings):
@@ -116,7 +121,7 @@ def test_agent_corrects_memory_from_chat(settings):
     ])
     agent = Agent(settings, llm, ToolRegistry(settings), mem)
     agent.chat("我搬到杭州了")
-    assert f"[{old.id}]" in llm.calls[0][0]["content"]         # 编号在系统提示里，模型才能指认
+    assert f"[{old.id}]" in _prompt(llm.calls[0])         # 编号在系统提示里，模型才能指认
     assert mem.get(old.id).status == NEGATED
     assert [m.content for m in mem.list_all() if m.status == ACTIVE] == ["用户住在杭州"]
 
@@ -310,7 +315,7 @@ def test_lessons_go_into_prompt_in_their_own_section(settings):
     mem.negate(wrong.id, "不对，我也要知道下不下雨")
     agent = Agent(settings, MockLLM([say("好")]), ToolRegistry(settings), mem)
     agent.chat("我们晚点打电话吧")
-    system = agent.llm.calls[0][0]["content"]
+    system = _prompt(agent.llm.calls[0])
     learned = system.split("## 你从用户的纠正里学到的")[1].split("## 你记得的")[0]
     assert "晚上 9 点以后" in learned and "远黛猜的" not in learned
     facts = system.split("## 你记得的关于用户的事")[1]

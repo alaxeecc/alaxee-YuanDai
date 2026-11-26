@@ -26,6 +26,31 @@ def venv_python() -> Path:
     return VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+def venv_pythonw() -> Path:
+    """没有黑窗口的 Python（只有 Windows 有；别的系统就是普通的 python）。"""
+    w = VENV / "Scripts" / "pythonw.exe"
+    return w if os.name == "nt" and w.exists() else venv_python()
+
+
+def show_error(text: str) -> None:
+    """桌面版没有黑窗口：出错时弹一个对话框，同时写进 data/logs/launcher.log。"""
+    try:
+        logs = ROOT / "data" / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        with open(logs / "launcher.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
+    except OSError:
+        pass
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, text, "远黛", 0x10)
+            return
+        except Exception:  # noqa: BLE001
+            pass
+    print(text, flush=True)
+
+
 # 依次尝试的软件包来源：官方源连不上时自动换国内镜像
 PACKAGE_INDEXES = [
     ("官方源 PyPI", None),
@@ -79,7 +104,9 @@ def launcher_changed() -> bool:
         return False
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    desktop = "--desktop" in argv
     if sys.version_info < (3, 10):
         print(f"远黛需要 Python 3.10 或更高版本，当前是 {sys.version.split()[0]}。")
         print("请到 https://www.python.org/downloads/ 安装新版本后再启动。")
@@ -109,14 +136,24 @@ def main() -> int:
                 print("请检查网络后重新双击启动。如果你用 Clash 等代理软件，请开启 TUN 模式并选“规则”模式")
                 print("（只开“系统代理”时，命令行程序可能不走代理；“全局”模式下国内镜像可能连不上）；或者换个节点再试。")
                 print("如果还是不行，把上面的文字复制给远黛的开发者。")
+                if desktop:
+                    show_error("远黛需要的组件没装上：网络连不上官方源和备用镜像。请检查网络（代理）后再打开一次。")
                 return 1
             STAMP.write_text(digest, encoding="utf-8")
         install_voice(py)
         try:
-            code = subprocess.call([str(py), "-m", "yuandai", *sys.argv[1:]], env=env)
+            if desktop:
+                # 桌面版：用没有黑窗口的 pythonw 跑远黛；她跑命令时也不弹窗口（tools.py）
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+                code = subprocess.call([str(venv_pythonw()), "-m", "yuandai", *argv], env=env, cwd=str(ROOT),
+                                       creationflags=flags)
+            else:
+                code = subprocess.call([str(py), "-m", "yuandai", *argv], env=env)
         except KeyboardInterrupt:
             return 0
         if code != RESTART_CODE:
+            if desktop and code not in (0, None):
+                show_error(f"远黛意外退出了（代码 {code}）。详细情况在 data\\logs\\desktop.log，可以发给开发者。")
             return code
         print()
         print("正在重启远黛（加载更新后的版本）……", flush=True)
@@ -124,7 +161,7 @@ def main() -> int:
         if launcher_changed():
             # 启动器自己也更新了：换成新版本的启动器接着运行（不然新加的组件不会安装）
             print("启动器也更新了，换成新版本……", flush=True)
-            return subprocess.call([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]], env=env)
+            return subprocess.call([sys.executable, str(Path(__file__).resolve()), *argv], env=env)
 
 
 if __name__ == "__main__":

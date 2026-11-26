@@ -64,3 +64,11 @@
    - 眼睛：深棕色。
 6. 套完先截一张正面、一张 3/4 侧给他看，过关了再做 Create Full Rig、下载贴图、Assemble。
 7. 之后把她换进家里：现在的代码按 Ryu（SkeletalMeshActor + `ABP_YuanDai`）写的，MetaHuman 是身体和脸分开的蓝图角色，`yuandai_body.py` 要跟着改（走路、姿势、表情接到 MetaHuman 上）。**这一步还没做。**
+
+## 4. 2026-11-26：脸先暂停
+
+- 混元3D 2mv 出来的灰模把脸"平均化"了（下颌宽、下巴钝、眼小、鼻翼宽），不像 KR 1，套它没有意义。
+  远黛那次错误 conform 存进了旧的 `MHC_YuanDai`（脸严重变形），要删掉重建一个空的。
+- 看过的路：FaceNinja（$9.99 一个头，照片直接出 MetaHuman 头；规则不允许任何性暗示用途）、远黛自动调 MHC 参数、
+  Pixel3DMM（只支持 NVIDIA）。他觉得麻烦、要花钱、达不到林离那种精致，**决定先不做脸**，回到 Step 1（GASP 动画、走动），先用 Ryu 的身体。
+- 以后再做时的备选：远景用 MetaHuman、近景说话用照片实时驱动的头像（LivePortrait 一类，没核实能否在 AMD 上实时跑）。

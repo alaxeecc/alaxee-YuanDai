@@ -4,6 +4,8 @@
   python -m yuandai.ue_body send <动作> [端口]                    不开远黛，直接让 UE 里的她做一个动作并看 UE 回的情况
                                                                   动作：wave laugh shy pout lean_in greet think talk idle
   python -m yuandai.ue_body py "<Python 代码>"                    在 UE 编辑器里运行一段 Python（试通道用）
+  python -m yuandai.ue_body gasp <GASP 项目> <她的 UE 项目>        把 GASP 的走路 / 站着动画一次弄到她身上
+                                                                  （后台无界面跑 GASP 挑动画并迁移；再让开着的她的项目重定向）
 
 安装时还会生成一个口令（远黛的 data/ue_token.txt，同时写到 UE 项目的 Content/Python/yuandai_token.txt）：
 有了它，远黛的工具 ue_python 才能通过 TCP 11113 在 UE 里运行 Python（UE 自带的 Unreal MCP 没有这个工具）。
@@ -15,7 +17,9 @@ from __future__ import annotations
 import json
 import secrets
 import shutil
+import os
 import socket
+import subprocess
 import sys
 import time
 import uuid
@@ -27,6 +31,8 @@ PY_TIMEOUT = 120              # ue_python 默认等多久（秒）
 PY_TIMEOUT_MAX = 600
 
 SCRIPT = Path(__file__).parent / "assets" / "ue" / "yuandai_body.py"
+GASP_SCRIPT = Path(__file__).parent / "assets" / "ue" / "gasp_import.py"
+GASP_TIMEOUT = 1800           # 无界面跑一般几十秒；资产表要重新扫时会久一些
 MARK = "# 远黛的身体动作（python -m yuandai.ue_body install 加的）"
 INIT_BLOCK = f'''{MARK}
 try:
@@ -77,7 +83,8 @@ def install(path: str | Path, data_dir: str | Path | None = None) -> list[str]:
     py = proj / "Content" / "Python"
     py.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(SCRIPT, py / "yuandai_body.py")
-    done = [f"复制了 {py / 'yuandai_body.py'}"]
+    shutil.copyfile(GASP_SCRIPT, py / "gasp_import.py")
+    done = [f"复制了 {py / 'yuandai_body.py'}（还有 gasp_import.py）"]
     if data_dir is not None:
         (py / "yuandai_token.txt").write_text(ensure_token(data_dir), encoding="utf-8")
         done.append("写了口令（远黛可以在 UE 里运行 Python 了）")
@@ -89,6 +96,85 @@ def install(path: str | Path, data_dir: str | Path | None = None) -> list[str]:
         init.write_text((old.rstrip() + "\n\n" if old.strip() else "") + INIT_BLOCK, encoding="utf-8")
         done.append(f"在 {init} 里加了启动的那几行")
     return done
+
+
+def find_editor(uproject: Path, launcher_dat: Path | None = None) -> Path | None:
+    """这个 .uproject 用的 UE 版本的 UnrealEditor.exe：先看 Epic 启动器的安装清单，再看默认安装位置。找不到是 None。"""
+    try:
+        assoc = str(json.loads(Path(uproject).read_text(encoding="utf-8-sig")).get("EngineAssociation") or "")
+    except (OSError, ValueError):
+        assoc = ""
+    if launcher_dat is None:
+        launcher_dat = Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "Epic" / "UnrealEngineLauncher" / "LauncherInstalled.dat"
+    places = []
+    try:
+        for it in json.loads(Path(launcher_dat).read_text(encoding="utf-8-sig")).get("InstallationList", []):
+            if assoc and str(it.get("AppName", "")) == f"UE_{assoc}":
+                places.insert(0, Path(it["InstallLocation"]))
+            elif str(it.get("AppName", "")).startswith("UE_"):
+                places.append(Path(it["InstallLocation"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    if assoc:
+        places.append(Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Epic Games" / f"UE_{assoc}")
+    for base in places:
+        for name in ("UnrealEditor-Cmd.exe", "UnrealEditor.exe"):     # -Cmd 是命令行版：等它跑完、输出在这个窗口
+            exe = base / "Engine" / "Binaries" / "Win64" / name
+            if exe.is_file():
+                return exe
+    return None
+
+
+GASP_FLAGS = ("-unattended", "-nopause", "-nosplash", "-nullrhi")
+
+
+def gasp_command(editor: Path, uproject: Path, script: Path):
+    """无界面地打开 GASP 项目跑脚本（-run=pythonscript，远黛在用户电脑上试过能跑，不开窗口、不编译着色器）。
+    Windows 上拼成一整行（路径里有空格，UE 要 -参数="值" 这种写法）。"""
+    if os.name == "nt":
+        return f'"{editor}" "{uproject}" -run=pythonscript -script="{script}" ' + " ".join(GASP_FLAGS)
+    return [str(editor), str(uproject), "-run=pythonscript", f"-script={script}", *GASP_FLAGS]
+
+
+def gasp(gasp_path: str | Path, target_path: str | Path, data_dir: str | Path | None,
+         editor: str | Path | None = None, runner=subprocess.run, timeout: float = GASP_TIMEOUT) -> list[str]:
+    """把 GASP 的动画弄到她身上：装脚本 → 开 GASP 编辑器导出（跑完自己关）→ 让开着的她的项目重定向。返回给人看的过程。"""
+    g, t = find_project(gasp_path), find_project(target_path)
+    if os.path.normcase(str(g.resolve())) == os.path.normcase(str(t.resolve())):
+        raise ValueError("两个文件夹是同一个项目：第一个要 GASP 项目，第二个要她所在的项目（KpopGirlRyu）")
+    out = install(t, data_dir)
+    script = t / "Content" / "Python" / "gasp_import.py"
+    manifest = t / "Saved" / "yuandai_gasp.json"
+    report = g / "Saved" / "yuandai_gasp_report.txt"
+    for f in (manifest, report):
+        try:
+            f.unlink()
+        except OSError:
+            pass
+    exe = Path(editor) if editor else find_editor(next(g.glob("*.uproject")))
+    if exe is None or not exe.is_file():
+        raise FileNotFoundError("找不到 UnrealEditor.exe：用 --editor \"C:\\...\\Engine\\Binaries\\Win64\\UnrealEditor.exe\" 指定")
+    env = dict(os.environ, YD_GASP_TARGET=str(t), YD_GASP_AUTORUN="1")
+    out.append(f"在后台（不开窗口）跑 GASP 项目挑动画、迁移：{g}")
+    try:
+        runner(gasp_command(exe, next(g.glob("*.uproject")), script), env=env, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        out.append(f"等了 {timeout / 60:.0f} 分钟 GASP 那边还没跑完，停下了")
+    try:
+        out.append("GASP 那边：" + report.read_text(encoding="utf-8").strip())
+    except OSError:
+        out.append(f"GASP 那边没有留下结果（{report}）：脚本可能没跑起来，看上面 UE 打印的内容里有没有“[远黛 GASP]”或 Error")
+    if not manifest.is_file():
+        out.append("没有迁移清单，第 2 步不做。")
+        return out
+    code = "import importlib, gasp_import; importlib.reload(gasp_import); print(gasp_import.run())"
+    res = run_python(code, read_token(data_dir) if data_dir is not None else "", timeout=PY_TIMEOUT_MAX)
+    if res.get("ok"):
+        out.append("她的项目那边：" + str(res.get("output") or "").strip())
+    else:
+        out.append("她的项目那边没跑成：" + str(res.get("output") or "") +
+                   "\n打开 KpopGirlRyu（YuanDai_Home 关卡）后，让远黛用 ue_python 运行：" + code)
+    return out
 
 
 def send(action: str, port: int = DEFAULT_BODY_PORT, host: str = "127.0.0.1", seconds: float = 3.0) -> dict:
@@ -236,6 +322,23 @@ def _main(argv: list[str]) -> int:
         secs = 14.0 if argv[1] == "idle" else 3.0        # 平时的小动作十几秒才来一次
         print(f"给 127.0.0.1:{port} 发 {argv[1]}，等 {secs:.0f} 秒…", flush=True)
         print(describe(send(argv[1], port, seconds=secs)))
+        return 0
+    if cmd == "gasp" and len(argv) >= 3:
+        rest = list(argv[1:])
+        editor = None
+        if "--editor" in rest:
+            i = rest.index("--editor")
+            editor = rest[i + 1] if i + 1 < len(rest) else None
+            del rest[i:i + 2]
+        if len(rest) != 2:
+            print(__doc__)
+            return 2
+        try:
+            for line in gasp(rest[0], rest[1], _data_dir(), editor=editor):
+                print(line, flush=True)
+        except (OSError, ValueError) as e:
+            print(e)
+            return 1
         return 0
     if cmd == "py" and len(argv) >= 2:
         res = run_python(" ".join(argv[1:]), read_token(_data_dir()), timeout=60)

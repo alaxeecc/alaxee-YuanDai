@@ -989,6 +989,25 @@ class World:
 
     def prompt_block(self) -> str:
         """给远黛的系统提示：她自己世界此刻的状态和今天的事（明确标为虚构）。"""
+        rules, state = self.prompt_parts()
+        return rules.replace("\n" + gestures.prompt(allow_lean=self.opts.closeup), "") + "\n" + state + "\n" + \
+            gestures.prompt(allow_lean=self.opts.closeup)
+
+    def prompt_parts(self) -> tuple[str, str]:
+        """(不变的说明 + 怎么配动作, 此刻的状态和今天的事)。不变的放系统提示（缓存能用），变的附在用户这句话后面。"""
+        rules = (
+            "## 你的屏幕小世界（虚构）\n"
+            f"你在屏幕里有一个自己的家（{self.defn['scene'].get('about') or '书架、书桌、窗、花、沙发'}），"
+            "平时在里面过自己的日子，做什么、做多久都是你自己定的。"
+            "“此刻的背景”里会写那个世界此刻的状态和今天发生过的事。用户问起你在做什么、今天做了什么时，照这些自然地说，不要另外编；"
+            "这些是虚构世界里的事，不要说成现实中发生的，也不要说成和用户一起做的；"
+            "你看不见用户，也不知道用户在哪里、在做什么。"
+            "标着“离线推演”的，是你没在运行的时段、重新打开后你回想的。\n"
+            + gestures.prompt(allow_lean=self.opts.closeup)
+        )
+        return rules, self._state_text()
+
+    def _state_text(self) -> str:
         with self.lock:
             n = self.state["needs"]
             lines = []
@@ -1000,19 +1019,12 @@ class World:
             lines = lines[-12:]
             urges = [u["tell"] for u in self.state.get("urges", [])]
             return (
-                "## 你的屏幕小世界（虚构）\n"
-                f"你在屏幕里有一个自己的家（{self.defn['scene'].get('about') or '书架、书桌、窗、花、沙发'}），"
-                "平时在里面过自己的日子，做什么、做多久都是你自己定的。"
-                "下面是那个世界此刻的状态和今天发生过的事。用户问起你在做什么、今天做了什么时，照这些自然地说，不要另外编；"
-                "这些是虚构世界里的事，不要说成现实中发生的，也不要说成和用户一起做的；"
-                "你看不见用户，也不知道用户在哪里、在做什么。"
-                "标着“离线推演”的，是你没在运行的时段、重新打开后你回想的。\n"
+                "## 你的屏幕小世界此刻（虚构）\n"
                 f"现在：{self.activity_text()}（用户来找你时你会暂停，说完再回去继续）；"
                 f"花的水分 {n['plant_water']:.0f}%，书桌整洁度 {n['desk_tidy']:.0f}%；"
                 f"读完的书 {len(self.state['books_done'])} 本。\n"
                 + ("今天：\n" + "\n".join(lines) if lines else "今天还没有记录。")
                 + ("\n你记着想跟用户说、还没说的：" + "；".join(urges) if urges else "")
-                + "\n" + gestures.prompt(allow_lean=self.opts.closeup)
             )
 
 

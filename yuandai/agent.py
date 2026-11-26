@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .config import Settings
+from .context import Compactor, default_budget
 from .gestures import _LINE as GESTURE_LINE, split_gesture
 from .memory import (LESSON, FileMemoryService, Memory, MemoryService, format_memory_prompt, select_for_prompt,
                      select_lessons)
@@ -49,7 +50,7 @@ SYSTEM_PROMPT = """你是「远黛（Yuandai）」，用户的专属个人 AI �
 - 隐私：涉及用户个人信息时谨慎，不主动扩散。
 
 ## 长期记忆
-- 你有跨对话的长期记忆（见下方“你记得的关于用户的事”，如果有的话），换了新对话、重启以后都还在。
+- 你有跨对话的长期记忆（见用户的话后面附的“你记得的关于用户的事”，如果有的话），换了新对话、重启以后都还在。
 - 用户让你记住某件事，或说出以后用得上的个人信息（喜好习惯、身份背景、重要的人、禁忌、计划、对你的要求）时，
   用 remember 记下来；用户说某条记忆不对、变了或让你忘掉时，用 correct_memory。记完简短告诉用户一声即可。
 - 只有工具返回“已记住”才算记住了；没调用工具就不要说“我记住了”。
@@ -80,8 +81,16 @@ WORKFLOW_PLANNING = """## 工作方式（先判断任务的大小，再决定怎
   3. 资料互相矛盾时，找出以哪份为准的依据（日期、更正说明、来源）；用户的说法和文件里的实际情况不一致时，按实际情况做。这两种情况都要在回答里告诉用户。
   4. 给最终回答前，对照 requirements 逐条确认做到了；步骤都应是 done 或 dropped（放弃的写明原因），做不到的如实说明。
 - 产出文件时：写完后用 read_file 或运行验证确认真的可用，再告诉用户完成了什么。
+- 改已有文件用 edit_file 只改需要改的那一段，不要整个重写；改代码、脚本、配置后，能运行的就运行一下（测试、脚本、检查命令）看结果，不要只凭“应该没问题”。
+- 不知道文件在哪就先 find_files / search_files 找，不要猜路径。
 - 连续失败、或反复做同一件事没有进展时，停下来想原因、换办法；实在做不到就如实告诉用户做到了哪一步。
 - 最终回答直接给结果，不要提“计划”“技能”“工具”这些你自己的工作过程（例如不要说“计划已全部完成”“根据技能”）。"""
+
+
+# 每句话都会变的背景附在用户这句话后面（不放进系统提示：系统提示一变，后面整段对话的缓存就都用不上了）
+DYNAMIC_NOTE = ("## 此刻的背景\n用户的话后面可能附有一段【此刻的背景】（你在家里正在做什么、和这句话相关的记忆），"
+                "那是远黛自己附上的参考，不是用户说的话；用户说的只是这段前面的内容。回答时自然地用上，不要提“背景”这个词。")
+BACKGROUND_HEAD = "【此刻的背景（远黛自己附上的参考，不是用户说的话）】"
 
 
 def prompt_template(planning: bool = True) -> str:
@@ -340,6 +349,8 @@ class Agent:
         self._guidance = guidance
         # 屏幕小世界（world.py）：返回“她自己的世界此刻的状态”这段提示；None 表示没有世界（例如评估时）
         self.world_prompt: Callable[[], str] | None = None
+        # 分开的两部分：(不变的说明, 此刻的状态)。设置了它就用它（不变的进系统提示），没设置就整段当作每句话会变的
+        self.world_parts: Callable[[], tuple[str, str]] | None = None
         self.progress: Callable[[str], None] = print_step  # 进度输出，网页界面里换成不打印
 
     # ---------- 对外 ----------
@@ -376,7 +387,9 @@ class Agent:
         total = sum(1 for m in facts if m.status == "active")
         return format_memory_prompt(chosen, denied + denied_lessons, total, lessons), chosen + lessons
 
-    def system_prompt(self, voice: bool = False, query: str = "") -> str:
+    def system_prompt(self, voice: bool = False, query: str = "", dynamic: bool = True) -> str:
+        """dynamic=False：不带每句话都会变的部分（她此刻在做什么、相关的记忆），这些由 chat() 附在用户这句话后面，
+        这样系统提示和前面的对话每次都一样，本机模型和云端服务的缓存都能用上（回得更快、更便宜）。"""
         system = prompt_template(self.planning).format(
             model=self.settings.model or "未设置",
             today=time.strftime("%Y-%m-%d"),
@@ -396,17 +409,35 @@ class Agent:
             system += "\n\n" + lazy
         if voice:
             system += "\n\n" + VOICE_HINT
-        if self.world_prompt is not None:
-            try:
-                block = self.world_prompt()
-            except Exception:  # noqa: BLE001 — 世界出错不能影响对话
-                block = ""
-            if block:
-                system += "\n\n" + block
+        if not dynamic:
+            rules = self._world_split()[0]
+            return system + ("\n\n" + rules if rules else "") + "\n\n" + DYNAMIC_NOTE
+        return system + self.dynamic_context(query, lead="\n\n", whole_world=True)
+
+    def _world_split(self) -> tuple[str, str]:
+        try:
+            if self.world_parts is not None:
+                rules, state = self.world_parts()
+                return rules or "", state or ""
+            if self.world_prompt is not None:
+                return "", self.world_prompt() or ""
+        except Exception:  # noqa: BLE001 — 世界出错不能影响对话
+            pass
+        return "", ""
+
+    def dynamic_context(self, query: str = "", lead: str = "", whole_world: bool = False) -> str:
+        """每句话都可能变的背景：她此刻在家里做什么、和这句话相关的记忆。没有就是空字符串。
+        whole_world：连世界的不变说明一起（老的整段写法，给 life.py 这类只用 system_prompt() 的地方）。"""
+        out = ""
+        rules, state = self._world_split()
+        block = "\n".join(x for x in ((rules, state) if whole_world else (state,)) if x)
+        if block:
+            out += lead + block
+            lead = "\n\n"
         block, _ = self.memory_prompt(query)
         if block:
-            system += "\n\n" + block
-        return system
+            out += lead + block
+        return out
 
     def chat(
         self,
@@ -427,12 +458,14 @@ class Agent:
 
         # 会话上下文：只保留最近 N 轮，避免上下文无限膨胀
         context = plain_context(self._history[-12:])
-        messages = [{"role": "system", "content": self.system_prompt(voice=voice, query=user_input)}] + context + [
-            {"role": "user", "content": user_input}
-        ]
+        background = self.dynamic_context(user_input)
+        said = f"{user_input}\n\n{BACKGROUND_HEAD}\n{background}" if background else user_input
+        messages = [{"role": "system", "content": self.system_prompt(voice=voice, query=user_input, dynamic=False)}] \
+            + context + [{"role": "user", "content": said}]
 
         run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
         self._plan, self._watch = Plan(), LoopWatch()
+        self._compactor = None
         self.tools.opened = set()                     # 工具多的外部服务：每个任务要用时再打开
         self._escalated = False
         self.speak_while_writing = voice
@@ -469,6 +502,7 @@ class Agent:
         messages: list[dict] = cp["messages"]
         previous = meta.get("status")
         self._plan, self._watch = Plan.from_dict(meta.get("plan")), LoopWatch()
+        self._compactor = None
         self.tools.reopen_from(messages)
         self._escalated = bool(meta.get("escalated"))       # 上次已经换成复杂任务的模型：接着用
         run = self.tasks.reopen(task_id)
@@ -604,6 +638,17 @@ class Agent:
         emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
                                         "result_preview": tool_result[:500], "ms": ms, "images": images}))
         return raw
+
+    def _context_view(self, run: TaskRun, llm, messages: list[dict]) -> list[dict]:
+        """发给模型的那一份：太长时把较早的工具结果剪短（context.py）。任务记录本身不动。"""
+        comp = getattr(self, "_compactor", None)
+        if comp is None:
+            comp = self._compactor = Compactor(int(getattr(self.settings, "context_chars", 0) or 0)
+                                               or default_budget(llm))
+        view = comp.view(messages)
+        for ev in comp.take_events():
+            run.event("context.compacted", **ev)
+        return view
 
     def _library(self):
         ext = self.extensions
@@ -754,7 +799,7 @@ class Agent:
             t0 = time.time()
             llm = self._current_llm()
             try:
-                how, resp = self._ask_model(llm, messages, stopped, emit)
+                how, resp = self._ask_model(llm, self._context_view(run, llm, messages), stopped, emit)
                 self._model_notice(llm, run, emit)
                 if how == "stopped":
                     status = STOPPED

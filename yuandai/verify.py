@@ -64,6 +64,11 @@ def _failed(result: str | None) -> bool:
     return result is None or result.startswith("错误") or result.startswith(UNKNOWN_OUTCOME)
 
 
+def _read_any(p: Path) -> str:
+    from .tools import read_text
+    return read_text(p)[0]
+
+
 def objective_checks(trace: list[dict], working_dir: Path, read_only: Any = None) -> list[dict]:
     """客观核对。read_only(name) -> bool 用来判断之后的调用会不会改动文件。"""
     is_ro = read_only or (lambda _n: False)
@@ -85,7 +90,7 @@ def objective_checks(trace: list[dict], working_dir: Path, read_only: Any = None
                            "detail": f"写入后又执行了 {later[0]}，可能被改动，未核对内容"})
             continue
         try:
-            actual = p.read_text(encoding="utf-8")
+            actual = _read_any(p)
         except OSError:
             checks.append({"name": f"文件 {path}", "ok": False, "detail": "写入后文件不存在或读不出来"})
             continue
@@ -94,6 +99,32 @@ def objective_checks(trace: list[dict], working_dir: Path, read_only: Any = None
             checks.append({"name": f"文件 {path}", "ok": True, "detail": f"存在，内容与写入一致（{len(expected)} 字符）"})
         else:
             checks.append({"name": f"文件 {path}", "ok": False, "detail": "文件内容和写入的内容不一致"})
+
+    # 1b) 改过的文件（edit_file）：每个路径最后一次成功修改之后没有别的改动时，核对新内容还在
+    last_edit: dict[str, int] = {}
+    for i, c in enumerate(trace):
+        if c["name"] == "edit_file" and not _failed(c["result"]) and isinstance(c["args"].get("path"), str):
+            last_edit[c["args"]["path"]] = i
+    for path, i in last_edit.items():
+        if path in last_write and last_write[path] > i:
+            continue                                    # 后来整个重写了：上面核对过
+        later = [c["name"] for c in trace[i + 1:]
+                 if not is_ro(c["name"]) and not (c["name"] in ("edit_file", "write_file")
+                                                  and c["args"].get("path") != path)]
+        new = str(trace[i]["args"].get("new_text", "")).replace("\r\n", "\n")
+        if later or not new.strip():
+            continue                                    # 又被改过，或者是删除：不核对
+        p = Path(path)
+        if not p.is_absolute():
+            p = working_dir / p
+        try:
+            actual = _read_any(p).replace("\r\n", "\n")
+        except OSError:
+            checks.append({"name": f"文件 {path}", "ok": False, "detail": "修改后文件不存在或读不出来"})
+            continue
+        ok = new in actual
+        checks.append({"name": f"文件 {path}", "ok": ok,
+                       "detail": "改动在文件里" if ok else "最后一次修改的新内容不在文件里"})
 
     # 2) 失败的工具调用：之后同名工具成功过算已恢复
     for i, c in enumerate(trace):

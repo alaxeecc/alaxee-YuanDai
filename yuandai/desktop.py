@@ -1,0 +1,326 @@
+"""远黛桌面版：不用开浏览器、不用开黑色窗口。
+
+- 远黛在后台运行；屏幕右下角的托盘里有她的图标（粉色圆点）。双击图标或点“打开远黛”，弹出一个独立的程序窗口
+  （用系统自带的 Edge 的“应用窗口”模式打开：没有地址栏和标签页，任务栏上单独一个图标；界面和以前的网页是同一套）。
+  关掉窗口远黛不退出，她照常在家里过日子；要退出就在托盘菜单里点“退出远黛”。
+- 托盘菜单里可以勾“开机自动启动”（写进当前用户的“启动”注册表项，不需要管理员权限；开机时只在托盘里，不弹窗口）。
+- 网页上点“立即重启”（更新以后）照常能用：退出码交给启动器（launch.py），它重新启动远黛，窗口里的页面自己刷新。
+
+双击仓库里的 远黛.pyw 打开（它调用 launch.py --desktop：没有运行环境时先装好）。
+也可以：.venv\\Scripts\\pythonw -m yuandai --desktop
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ENTRY = ROOT / "远黛.pyw"
+APP_NAME = "远黛"
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_VALUE = "YuanDai"
+PINK = (233, 163, 180)          # 和房间里的丝绒粉一样（#e9a3b4）
+
+
+# ---------------------------------------------------------------- 程序窗口
+
+def find_app_browser(env: dict | None = None, exists=os.path.isfile) -> str | None:
+    """能开“应用窗口”的浏览器（Edge 优先，Windows 11 都自带；其次 Chrome）。找不到是 None。"""
+    env = env if env is not None else dict(os.environ)
+    if sys.platform == "win32" or env.get("YD_FAKE_WINDOWS") == "1":
+        bases = [env.get("PROGRAMFILES(X86)") or env.get("ProgramFiles(x86)"), env.get("PROGRAMFILES")
+                 or env.get("ProgramFiles"), env.get("LOCALAPPDATA")]
+        rel = [("Microsoft", "Edge", "Application", "msedge.exe"), ("Google", "Chrome", "Application", "chrome.exe")]
+        for parts in rel:
+            for b in bases:
+                if b:
+                    p = os.path.join(b, *parts)
+                    if exists(p):
+                        return p
+        for exe in ("msedge.exe", "chrome.exe"):
+            p = _app_path(exe)
+            if p and exists(p):
+                return p
+        return None
+    for name in ("microsoft-edge", "microsoft-edge-stable", "google-chrome", "chromium", "chromium-browser"):
+        p = shutil.which(name)
+        if p:
+            return p
+    return None
+
+
+def _app_path(exe: str) -> str | None:
+    try:
+        import winreg  # type: ignore
+    except ImportError:
+        return None
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(hive, rf"Software\Microsoft\Windows\CurrentVersion\App Paths\{exe}") as k:
+                return str(winreg.QueryValue(k, None))
+        except OSError:
+            continue
+    return None
+
+
+def window_command(browser: str, url: str, profile: Path, size: tuple[int, int] = (1180, 860)) -> list[str]:
+    """应用窗口的命令。单独的用户资料文件夹：和你平时用的 Edge 分开（不混书签和登录），麦克风只问这一个窗口。"""
+    return [browser, f"--app={url}", f"--user-data-dir={profile}", f"--window-size={size[0]},{size[1]}",
+            "--no-first-run", "--no-default-browser-check", "--disable-features=Translate",
+            # 远黛自己的窗口：语音通话要麦克风时不再弹“是否允许”（这个资料文件夹只用来开远黛）
+            "--use-fake-ui-for-media-stream"]
+
+
+def open_window(url: str, data_dir: Path, popen=subprocess.Popen, finder=find_app_browser) -> str:
+    """打开远黛的窗口。返回用什么打开的（给日志 / 测试看）。"""
+    browser = finder()
+    if browser:
+        profile = Path(data_dir) / "desktop" / "window-profile"
+        profile.mkdir(parents=True, exist_ok=True)
+        try:
+            popen(window_command(browser, url, profile), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL, close_fds=True)
+            return browser
+        except OSError:
+            pass
+    webbrowser.open(url)
+    return "browser"
+
+
+# ---------------------------------------------------------------- 开机自动启动
+
+def autostart_command(pythonw: str | None = None, entry: Path = ENTRY) -> str:
+    """开机时运行的命令：用运行环境里的 pythonw（没有窗口）打开 远黛.pyw，--quiet = 只在托盘里，不弹窗口。"""
+    if pythonw is None:
+        exe = Path(sys.executable)
+        cand = exe.with_name("pythonw.exe")
+        pythonw = str(cand if cand.exists() else exe)
+    return f'"{pythonw}" "{entry}" --quiet'
+
+
+class WinRegistry:
+    """当前用户的“启动”注册表项（HKCU\\...\\Run）。测试里换成假的。"""
+
+    def get(self) -> str | None:
+        import winreg  # type: ignore
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+                return str(winreg.QueryValueEx(k, RUN_VALUE)[0])
+        except OSError:
+            return None
+
+    def set(self, value: str | None) -> None:
+        import winreg  # type: ignore
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            if value is None:
+                try:
+                    winreg.DeleteValue(k, RUN_VALUE)
+                except OSError:
+                    pass
+            else:
+                winreg.SetValueEx(k, RUN_VALUE, 0, winreg.REG_SZ, value)
+
+
+def autostart_on(reg=None) -> bool:
+    reg = reg or WinRegistry()
+    try:
+        return bool(reg.get())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def set_autostart(on: bool, reg=None, command: str | None = None) -> bool:
+    """打开 / 关掉开机自动启动。返回现在的状态。"""
+    reg = reg or WinRegistry()
+    reg.set((command or autostart_command()) if on else None)
+    return autostart_on(reg)
+
+
+def refresh_autostart(reg=None, command: str | None = None) -> None:
+    """已经开着自动启动、但路径变了（例如换了文件夹、重建了运行环境）：改成现在的。"""
+    reg = reg or WinRegistry()
+    try:
+        old = reg.get()
+        new = command or autostart_command()
+        if old and old != new:
+            reg.set(new)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+# ---------------------------------------------------------------- 托盘图标
+
+def make_icon(size: int = 64, busy: bool = False):
+    """托盘图标：粉色圆点里一弯白色月牙（远黛的“黛”是远山的颜色，用月牙不用字，不依赖字体）。"""
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    pad = max(1, size // 16)
+    d.ellipse((pad, pad, size - pad, size - pad), fill=PINK + (255,))
+    r = size * 0.28
+    cx, cy = size * 0.5, size * 0.5
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(255, 255, 255, 255))
+    off = r * 0.55
+    d.ellipse((cx - r + off, cy - r - off * 0.35, cx + r + off, cy + r - off * 0.35), fill=PINK + (255,))
+    if busy:
+        dot = size * 0.13
+        d.ellipse((size - 2 * dot - pad, pad, size - pad, pad + 2 * dot), fill=(255, 240, 120, 255))
+    return img
+
+
+# ---------------------------------------------------------------- 运行
+
+class Desktop:
+    """后台跑远黛的服务 + 托盘图标。"""
+
+    def __init__(self, host: str = "127.0.0.1", port: int = 8765, quiet: bool = False):
+        self.host, self.port, self.quiet = host, port, quiet
+        self.server = None
+        self.app = None
+        self.url = ""
+        self.icon = None
+        self.exit_code = 0
+        self._thread: threading.Thread | None = None
+
+    # -- 服务
+    def start_server(self) -> str | None:
+        """启动服务（后台线程）。已经有同一版本的远黛在运行：返回它的地址，不再启动。"""
+        import uvicorn
+
+        from . import server as srv
+
+        chosen, existing, _old = srv.choose_port(self.host, self.port)
+        if existing:
+            return existing
+        self.app = srv.create_app()
+        self.server = uvicorn.Server(uvicorn.Config(self.app, host=self.host, port=chosen, log_level="warning"))
+        self.app.state.uvicorn_server = self.server
+        self.url = f"http://127.0.0.1:{chosen}"
+        self._thread = threading.Thread(target=self._serve, name="yuandai-server", daemon=True)
+        self._thread.start()
+        for _ in range(300):                       # 最多等 30 秒
+            if srv._ping(chosen):
+                break
+            if not self._thread.is_alive():
+                raise RuntimeError("远黛的服务没能启动，看 data/logs/desktop.log")
+            time.sleep(0.1)
+        return None
+
+    def _serve(self) -> None:
+        try:
+            self.server.run()
+        finally:
+            from .server import RESTART_CODE
+            self.exit_code = RESTART_CODE if getattr(self.app.state, "exit_code", 0) == RESTART_CODE else 0
+            if self.icon is not None:
+                try:
+                    self.icon.stop()               # 服务停了（重启 / 被新版本替换）：托盘也退出
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def data_dir(self) -> Path:
+        try:
+            from .config import load_settings
+            return Path(load_settings().data_dir)
+        except Exception:  # noqa: BLE001
+            from .config import PROJECT_ROOT
+            return PROJECT_ROOT / "data"
+
+    # -- 托盘动作
+    def open(self, path: str = "") -> None:
+        open_window(self.url + path, self.data_dir())
+
+    def quit(self) -> None:
+        if self.server is not None:
+            self.server.should_exit = True
+        if self.icon is not None:
+            self.icon.stop()
+
+    def restart(self) -> None:
+        from .server import RESTART_CODE
+        if self.app is not None and os.environ.get("YUANDAI_LAUNCHER") == "1":
+            self.app.state.exit_code = RESTART_CODE
+        self.quit()
+
+    def menu_items(self):
+        """托盘菜单：(文字, 动作, 是否默认, 勾选状态函数或 None)。抽出来方便测试。"""
+        items = [
+            ("打开远黛", lambda: self.open(), True, None),
+            ("她的房间", lambda: self.open("/world"), False, None),
+            None,
+            ("开机自动启动", self.toggle_autostart, False, lambda: autostart_on()),
+        ]
+        if os.environ.get("YUANDAI_LAUNCHER") == "1":
+            items.append(("重启远黛（更新以后用）", self.restart, False, None))
+        items += [None, ("退出远黛", self.quit, False, None)]
+        return items
+
+    def toggle_autostart(self) -> None:
+        set_autostart(not autostart_on())
+
+    def run_tray(self) -> bool:
+        """显示托盘图标（会一直占着主线程，直到退出）。没装 pystray 返回 False。"""
+        try:
+            import pystray  # type: ignore
+        except Exception:  # noqa: BLE001
+            return False
+        entries = []
+        for it in self.menu_items():
+            if it is None:
+                entries.append(pystray.Menu.SEPARATOR)
+                continue
+            text, fn, default, checked = it
+            entries.append(pystray.MenuItem(text, (lambda f: lambda _i, _m: f())(fn), default=default,
+                                            checked=(lambda c: lambda _m: c())(checked) if checked else None))
+        self.icon = pystray.Icon("yuandai", make_icon(), f"{APP_NAME} · 在家", menu=pystray.Menu(*entries))
+        self.icon.run()
+        return True
+
+    def wait(self) -> None:
+        while self._thread is not None and self._thread.is_alive():
+            self._thread.join(0.5)
+
+
+def _quiet_streams(data_dir: Path) -> None:
+    """pythonw 没有黑窗口，print 和报错没地方去：写进 data/logs/desktop.log。"""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    logs = data_dir / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    f = open(logs / "desktop.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115 — 一直开着到退出
+    f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} 远黛桌面版启动 =====\n")
+    if sys.stdout is None:
+        sys.stdout = f
+    if sys.stderr is None:
+        sys.stderr = f
+
+
+def main(host: str = "127.0.0.1", port: int = 8765, quiet: bool = False) -> int:
+    d = Desktop(host, port, quiet)
+    _quiet_streams(d.data_dir())
+    if sys.platform == "win32":
+        refresh_autostart()
+    existing = d.start_server()
+    if existing:                                    # 已经开着：只打开窗口
+        if not quiet:
+            open_window(existing, d.data_dir())
+        return 0
+    print(f"远黛已在后台启动：{d.url}", flush=True)
+    if not quiet and os.environ.get("YUANDAI_NO_BROWSER") != "1":
+        d.open()
+    if not d.run_tray():
+        print("没有托盘图标（没装 pystray）：关掉这个程序就会退出远黛。", flush=True)
+        try:
+            d.wait()
+        except KeyboardInterrupt:
+            d.quit()
+    d.quit()
+    d.wait()
+    return d.exit_code

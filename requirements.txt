@@ -7,3 +7,5 @@ uvicorn>=0.29
 websockets>=12
 # 外部服务（MCP）连接：官方 Python SDK 2.x
 mcp>=2.3,<3
+# 桌面版的托盘图标（只在 Windows 上装；会顺带装上 Pillow 画图标）
+pystray>=0.19.5; sys_platform == "win32"

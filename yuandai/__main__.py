@@ -1,5 +1,6 @@
-"""python -m yuandai           打开网页界面（默认）
-python -m yuandai --cli     命令行界面
+"""python -m yuandai             打开网页界面（默认）
+python -m yuandai --desktop   桌面版：后台运行 + 托盘图标 + 独立窗口（不用浏览器、没有黑窗口时用 pythonw）
+python -m yuandai --cli       命令行界面
 """
 import argparse
 
@@ -7,6 +8,8 @@ import argparse
 def main() -> None:
     ap = argparse.ArgumentParser(prog="yuandai", description="远黛 Yuandai Agent")
     ap.add_argument("--cli", action="store_true", help="使用命令行界面，而不是网页界面")
+    ap.add_argument("--desktop", action="store_true", help="桌面版：后台运行，托盘图标，独立窗口")
+    ap.add_argument("--quiet", action="store_true", help="桌面版启动时不弹窗口，只在托盘里（开机自动启动用）")
     ap.add_argument("--port", type=int, default=8765, help="网页界面端口（默认 8765，被占用时自动换）")
     ap.add_argument("--host", default="127.0.0.1", help="监听地址（默认只允许本机访问）")
     ap.add_argument("--no-browser", action="store_true", help="启动后不自动打开浏览器")
@@ -16,6 +19,11 @@ def main() -> None:
     if args.cli:
         from .cli import main as cli_main
         cli_main()
+    elif args.desktop:
+        import sys
+
+        from .desktop import main as desktop_main
+        sys.exit(desktop_main(args.host, args.port, quiet=args.quiet))
     else:
         from .server import serve
         serve(args.host, args.port, open_browser=not args.no_browser, allow_any_host=args.allow_any_host)

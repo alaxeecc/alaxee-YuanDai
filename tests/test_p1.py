@@ -18,6 +18,11 @@ from yuandai.tools import ToolRegistry
 from yuandai.memory import FileMemoryService, Memory, NEGATED, ACTIVE
 from yuandai.cli import parse_remember
 
+def _prompt(messages) -> str:
+    """发给模型的全部文字（系统提示 + 每句话前面附的“此刻的背景”）。"""
+    return "\n".join(str(m.get("content") or "") for m in messages)
+
+
 
 @pytest.fixture
 def settings(tmp_path):
@@ -370,14 +375,17 @@ def test_agent_memory_injection(settings):
     ])
     m = agent.remember("用户在做远黛项目的 P1 阶段", ["项目", "远黛"])
     agent.chat("今天天气怎么样")            # 关键词对不上也要带上（记忆不多时全部放进系统提示）
-    system = llm.calls[0][0]["content"]
+    system = _prompt(llm.calls[0])
     assert "远黛项目的 P1 阶段" in system and f"[{m.id}]" in system
-    assert llm.calls[0][-1]["content"] == "今天天气怎么样"     # 不再塞进用户的话里
+    # 记忆附在用户这句话后面（标明是远黛自己附的背景），系统提示每句都一样：缓存能用上
+    said = llm.calls[0][-1]["content"]
+    assert said.startswith("今天天气怎么样\n\n【此刻的背景") and "远黛项目的 P1 阶段" in said
+    assert "远黛项目的 P1 阶段" not in llm.calls[0][0]["content"]
 
     # 被否定的记忆不再作为依据，但会列在“用户否定过”里提醒别再这样认为
     agent.forget(m.id, "已经做完了")
     agent.chat("远黛项目进展如何")
-    system = llm.calls[1][0]["content"]
+    system = _prompt(llm.calls[1])
     active, denied = system.split("用户否定过")
     assert "远黛项目的 P1 阶段" not in active.split("长期记忆")[-1]
     assert "远黛项目的 P1 阶段" in denied and "已经做完了" in denied
