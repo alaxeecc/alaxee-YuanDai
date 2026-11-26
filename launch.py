@@ -139,6 +139,7 @@ def ensure_requirements(py: Path, desktop: bool = False) -> bool:
 
 def setup_desktop(py: Path) -> int:
     """“创建桌面图标.bat”：在看得见的窗口里装好组件，桌面和开始菜单放“远黛”图标，然后打开桌面版。"""
+    note(f"创建桌面图标：Python {sys.version.split()[0]}（{sys.executable}）")
     if not ensure_requirements(py):
         return 1
     install_voice(py)
@@ -147,7 +148,9 @@ def setup_desktop(py: Path) -> int:
     r = subprocess.run([str(venv_python()), "-m", "yuandai.desktop", "--install"], cwd=str(ROOT))
     if r.returncode != 0:
         print("图标没放成（上面是原因）。可以把这个窗口里的文字发给开发者。")
+        note(f"创建桌面图标：失败，代码 {r.returncode}")
         return 1
+    note("创建桌面图标：建好了，打开桌面版")
     print()
     print("好了。以后双击桌面上的“远黛”图标打开她（没有黑窗口）。现在先帮你打开一次……", flush=True)
     flags = 0
