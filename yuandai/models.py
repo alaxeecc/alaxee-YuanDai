@@ -28,6 +28,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from . import usage as usage_mod
 from .config import Settings
 
 
@@ -366,6 +367,7 @@ class OpenAICompatibleClient:
         self.on_wait: Any = None
         # 累计用掉的 token（接口在回复里报告了才有；边写边传的回复大多不报告）。评估 Skills 时用来比较花费
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "reported": 0}
+        self._no_stream_usage = False        # 这个接口不认 stream_options（边写边传时不报告用量）
         headers = {"Content-Type": "application/json"}
         if settings.api_key:  # 本地模型通常不需要 key，没有就不发认证头
             headers["Authorization"] = f"Bearer {settings.api_key}"
@@ -395,10 +397,22 @@ class OpenAICompatibleClient:
             payload["tool_choice"] = "auto"
         hooks = Hooks(on_text, on_reasoning, on_alive)
         if hooks.any:
+            streamed = dict(payload, stream=True)
+            if not self.local and not self._no_stream_usage:
+                # 云端服务边写边传时，请它在最后报告用了多少 token（记账用，usage.py）
+                streamed["stream_options"] = {"include_usage": True}
             try:
-                return self._request(dict(payload, stream=True), hooks)
+                return self._request(streamed, hooks)
             except _NoStream:
-                pass        # 这个接口不接受 stream：下面一次性返回，整段交给回调
+                if "stream_options" in streamed:
+                    # 可能是不认 stream_options：去掉它再试一次边写边传（以后都不带）
+                    self._no_stream_usage = True
+                    streamed.pop("stream_options")
+                    try:
+                        return self._request(streamed, hooks)
+                    except _NoStream:
+                        pass
+            # 这个接口不接受 stream：下面一次性返回，整段交给回调
             return self._request(payload, hooks)
         return self._request(payload, None)
 
@@ -418,7 +432,9 @@ class OpenAICompatibleClient:
                     with self._http.stream("POST", "/chat/completions", json=payload) as r:
                         if r.status_code == 200:
                             self.pacer.ok()
-                            return self._read_stream(r, hooks, sent)
+                            resp = self._read_stream(r, hooks, sent)
+                            self._count_usage(resp.pop("_usage", None))
+                            return resp
                         r.read()
                         if r.status_code in (400, 422):
                             raise _NoStream()      # 可能是不支持边写边传：改回一次性返回再试（真有错时那次会报出来）
@@ -456,6 +472,7 @@ class OpenAICompatibleClient:
         return _deliver(msg, hooks, sent) if hooks is not None else _unify(msg)
 
     def _count_usage(self, usage: Any) -> None:
+        usage_mod.record(self.settings.model, self.settings.base_url, self.local, usage)
         if not isinstance(usage, dict):
             return
         for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
@@ -469,12 +486,14 @@ class OpenAICompatibleClient:
         """读边写边传的回答（SSE）：思考过程、文字片段马上交给回调，工具调用按编号拼起来。"""
         if "text/event-stream" not in (r.headers.get("content-type") or ""):
             r.read()                         # 有的服务忽略 stream，直接一次性返回
-            choices = r.json().get("choices") or []
+            whole = r.json()
+            choices = whole.get("choices") or []
             if not choices:
                 raise RuntimeError(f"模型接口没有返回 choices：{r.text[:500]}")
-            return _deliver(choices[0].get("message") or {}, hooks, sent)
+            return dict(_deliver(choices[0].get("message") or {}, hooks, sent), _usage=whole.get("usage"))
         content: list[str] = []
         calls: dict[int, dict] = {}
+        usage = None
         split = ThinkSplit(hooks.reasoning, hooks.text) if hooks.reasoning else None
         for line in r.iter_lines():
             if hooks.alive:
@@ -492,6 +511,8 @@ class OpenAICompatibleClient:
                 continue
             if chunk.get("error"):
                 raise RuntimeError(f"模型接口返回错误：{str(chunk['error'])[:500]}")
+            if isinstance(chunk.get("usage"), dict):
+                usage = chunk["usage"]       # 要了 include_usage 的话，最后一段会带上这次的用量
             for ch in chunk.get("choices") or []:
                 delta = ch.get("delta") or {}
                 thought = delta.get("reasoning_content") or delta.get("reasoning")
@@ -517,7 +538,8 @@ class OpenAICompatibleClient:
                         c["function"]["arguments"] += a if isinstance(a, str) else json.dumps(a, ensure_ascii=False)
         if split is not None:
             split.end()
-        return _unify({"content": "".join(content) or None, "tool_calls": [calls[k] for k in sorted(calls)]})
+        return dict(_unify({"content": "".join(content) or None, "tool_calls": [calls[k] for k in sorted(calls)]}),
+                    _usage=usage)
 
     def _wait(self, seconds: float, attempt: int, reason: str) -> None:
         if self.on_wait:

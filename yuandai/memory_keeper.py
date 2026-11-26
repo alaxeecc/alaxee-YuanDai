@@ -22,6 +22,7 @@ from typing import Callable
 
 from .memory import ACTIVE, KINDS, LESSON, FileMemoryService, negation_reason
 from .memory_tools import correct, remember
+from .usage import as_purpose
 
 MAX_TURNS_PER_CALL = 12        # 一次最多整理几轮对话
 MAX_CHARS_PER_TURN = 1500      # 每轮对话交给模型的字数上限（长回答截短）
@@ -262,7 +263,7 @@ class MemoryKeeper:
             turns=text, max_lessons=MAX_LESSONS,
         )
         llm = self.llm_getter()
-        resp = llm.chat([{"role": "user", "content": prompt}], None)
+        resp = as_purpose("整理记忆", lambda: llm.chat([{"role": "user", "content": prompt}], None))
         data = _parse_json(resp.get("content") or "")
 
         added, corrected = [], []

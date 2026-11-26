@@ -43,6 +43,7 @@ from . import improve as imp
 from . import life
 from . import pi_cloud as pc
 from . import routing
+from . import usage
 from . import voice as vc
 from . import share as sh
 from . import skill_evals as se
@@ -53,7 +54,7 @@ from .extensions import Extensions
 from .mcp_client import validate_config_text
 from .memory import FileMemoryService, Memory
 from .memory_keeper import MemoryKeeper
-from .models import OpenAICompatibleClient, explain_error
+from .models import OpenAICompatibleClient, explain_error, is_local_url
 from .providers import (
     NEW_CUSTOM,
     PROVIDERS,
@@ -190,6 +191,9 @@ class AppState:
         self.mind_every: float | None = self.MIND_EVERY
         self.client_factory = OpenAICompatibleClient   # 模型客户端（测试里换成假的）
         self.background: object | None = None          # 后台的事用的模型（routing.py）；None = 用日常模型
+        self.ledger: usage.UsageLedger | None = None    # 记账（usage.py）
+        self.gate: usage.Gate | None = None
+        self.heavy = usage.HeavyApps(lambda: self.cost()["heavy_apps"])   # UE 开着没有
         self.mind_stop = threading.Event()
         self.presence: dict[str, dict] = {}       # 开着的远黛页面：{"visible", "since", "seen"}
         self.presence_lock = threading.Lock()
@@ -204,6 +208,11 @@ class AppState:
         self.camera_back: dict = {}          # 你最近一次回到电脑前：{"at", "away", "done"（她已经反应过了）}
         self.hello = hl.WindowsHello()
         self.reload()
+
+    def cost(self) -> dict:
+        """花费与省钱的设置（usage.resolve）。"""
+        s = getattr(self, "settings", None)
+        return getattr(s, "cost", None) or usage.resolve({})
 
     def load(self) -> cfg.Settings:
         return cfg.load_settings(self.config_path, self.env_path, self.environ, self.local_path)
@@ -254,8 +263,13 @@ class AppState:
         self._reload_avatar(local)
         self._reload_camera(local)
         session_id = self.agent.session_id if self.agent else ""
-        # 按任务选模型（routing.py）：日常（带后备）、复杂任务、后台的事、检查员
-        llms = routing.build(settings, self.client_factory(settings), self.client_factory)
+        # 花了多少钱（usage.py）：每次问模型记一笔；省钱的规矩（预算、UE 开着时本机模型让出显卡）由 gate 把关
+        if self.ledger is None or self.ledger.root != settings.data_dir / "usage":
+            self.ledger = usage.UsageLedger(settings.data_dir / "usage", overrides=lambda: self.cost()["prices"])
+            usage.set_ledger(self.ledger)
+        gate = self.gate = usage.Gate(self.cost, self.ledger, self.heavy)
+        # 按任务选模型（routing.py）：日常（带后备）、复杂任务、后台的事、备用、检查员
+        llms = routing.build(settings, self.client_factory(settings), self.client_factory, gate=gate)
         self.agent = Agent(settings, llms["main"], memory=self.memory,
                            extensions=self.extensions, tasks=self.tasks)
         self.agent.strong_llm, self.agent.verify_llm = llms["strong"], llms["verify"]
@@ -456,7 +470,8 @@ class AppState:
         try:
             chat = {"last_user_at": self.sharer.last_user_at if self.sharer else None}
             try:
-                resp = self.background_llm().chat(life.messages(self.agent, w.life_context(), req, chat), None)
+                llm, msgs = self.background_llm(), life.messages(self.agent, w.life_context(), req, chat)
+                resp = usage.as_purpose("过日子", lambda: llm.chat(msgs, None))
                 res = life.parse(resp.get("content") or "")
                 if res is None:
                     raise ValueError("模型的回答不是要求的 JSON：" + (resp.get("content") or "")[:120])
@@ -489,8 +504,9 @@ class AppState:
                 self.camera_back["done"] = True       # 一次回来只反应一次
         try:
             try:
-                resp = self.agent.llm.chat(sharer.messages(self.agent, urges, ctx["present_since"], back,
-                                                           first=bool(self.camera_back.get("first"))), None)
+                msgs = sharer.messages(self.agent, urges, ctx["present_since"], back,
+                                       first=bool(self.camera_back.get("first")))
+                resp = usage.as_purpose("主动说话", lambda: self.agent.llm.chat(msgs, None))
             except Exception as e:  # noqa: BLE001 — 模型没回答成功：念头还记着，过一会儿再想
                 sharer.next_try = time.time() + sh.RETRY_AFTER
                 sharer.record("failed", urges, error=f"{type(e).__name__}: {e}", back=back)
@@ -532,7 +548,11 @@ class AppState:
 
     def background_llm(self):
         """她自己过日子、整理记忆用的模型：设置了“后台的事”就用它（用不了换日常的），否则用日常模型。"""
-        return self.background if self.background is not None else self.agent.llm
+        if self.background is not None:
+            return self.background
+        llm = self.agent.llm
+        # 没单独设置：用日常模型，但按“后台的事”守规矩（预算快用完时不用付费模型）
+        return routing.RoutedLLM([(routing.label_of(llm), llm)], gate=self.gate, kind="background") if self.gate else llm
 
     def world_prompt(self) -> str:
         if self.world_hub is None or not getattr(self, "world_enabled", False):
@@ -632,7 +652,22 @@ class RouteIn(BaseModel):
 class RoutingIn(BaseModel):
     strong: RouteIn = RouteIn()
     background: RouteIn = RouteIn()
+    spare: RouteIn = RouteIn()
     verifier: str = "strong"
+
+
+class PriceIn(BaseModel):
+    model_config = {"populate_by_name": True}
+    inp: float = Field(0, ge=0, alias="in")
+    cached: float | None = Field(None, ge=0)
+    out: float = Field(0, ge=0)
+
+
+class CostIn(BaseModel):
+    monthly_budget: float = Field(0, ge=0, le=100000)      # 每月预算（美元，估算）；0 = 不限
+    local_yield: bool = True                               # UE 开着时不用本机模型
+    escalate: str = "stuck"                                # stuck = 卡住才换复杂任务的模型；plan = 一分步骤就换
+    prices: dict[str, PriceIn] = {}                        # 你填的价（每百万 token）
 
 
 class ProbeIn(BaseModel):
@@ -1123,6 +1158,51 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                            "provider_name": r.get("name", "")}
         return {"main": {"model": s.model, "provider": s.provider or guess_provider(s.base_url, st.customs())},
                 "roles": roles, "verifier": routes.get("verifier", "strong")}
+
+    # ----- 花费（usage.py）
+    def _usage_info() -> dict:
+        s = st.settings
+        ledger = st.ledger
+        summary = ledger.summary() if ledger is not None else usage.UsageLedger(s.data_dir / "usage").summary()
+        cost = s.cost
+        models: dict[str, bool] = {s.model: is_local_url(s.base_url)} if s.model else {}
+        for r in (s.routes or {}).values():
+            if isinstance(r, dict) and r.get("enabled") and r.get("model"):
+                models.setdefault(r["model"], is_local_url(r.get("base_url", "")))
+        for m in summary["by_model"]:
+            models.setdefault(m["model"], bool(m.get("local")))
+        spent, budget = st.gate.level() if st.gate is not None else (summary["month"]["cost"], 0.0)
+        level = "none" if budget <= 0 else ("over" if spent >= budget else ("soft" if spent >= budget * usage.BUDGET_SOFT
+                                                                               else "ok"))
+        return {**summary,
+                "budget": {"monthly": budget, "spent": round(spent, 4), "level": level, "soft": usage.BUDGET_SOFT},
+                "settings": {"monthly_budget": cost["monthly_budget"], "local_yield": cost["local_yield"],
+                             "escalate": cost["escalate"], "heavy_apps": cost["heavy_apps"]},
+                "heavy_running": st.heavy.running() if cost["local_yield"] else "",
+                "prices": [{"model": m} | usage.price_of(m, local, cost["prices"]).to_dict()
+                           for m, local in models.items()]}
+
+    @app.get("/api/usage")
+    def usage_info():
+        return _usage_info()
+
+    @app.post("/api/usage/settings")
+    def usage_save(body: CostIn):
+        """保存 设置 → 花费：预算、UE 开着时本机模型让出显卡、什么时候换复杂任务的模型、你填的价。"""
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完或先停止再改")
+        if body.escalate not in ("stuck", "plan"):
+            raise HTTPException(400, f"不认识的设置：{body.escalate}")
+        local = cfg.read_local_settings(st.local_path)
+        old = local.get("cost") if isinstance(local.get("cost"), dict) else {}
+        prices = {m.strip()[:100]: {"in": p.inp, "out": p.out, **({} if p.cached is None else {"cached": p.cached})}
+                  for m, p in body.prices.items() if m.strip()}
+        local["cost"] = {**old, "monthly_budget": round(body.monthly_budget, 2), "local_yield": body.local_yield,
+                         "escalate": body.escalate, "prices": prices}
+        cfg.write_local_settings(local, st.local_path)
+        with st.lock:
+            st.reload()
+        return {"ok": True, "usage": _usage_info()}
 
     @app.get("/api/routing")
     def routing_info():

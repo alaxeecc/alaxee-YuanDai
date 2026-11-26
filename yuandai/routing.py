@@ -4,10 +4,13 @@
 - 复杂任务：她判断这是多步骤任务（开始列计划，update_plan），或者检查员说做得不对时，
   这个任务剩下的部分换成它（agent.py 的 _escalate）。检查员也用它（用户选的“用强模型检查”）。
 - 后台的事：她自己过日子（life.py）、整理记忆（memory_keeper.py）。这些晚几分钟也没关系，适合放免费模型。
-- 出错自动换：选的模型连不上、限流（重试完仍然 429）、服务出错，就换下一个能用的，并告诉界面换成了哪个。
-  顺序：日常 → 复杂 → 后台；复杂 → 日常 → 后台；后台 → 日常（后台的事不换到贵的复杂任务模型）。
+- 备用：最好是免费的（本机模型以外的，例如智谱的 glm-4.7-flash）。本机模型把显卡让给 UE、
+  或这个月的预算用完时（usage.py 的 Gate），就轮到它。
+- 出错自动换：选的模型连不上、限流（重试完仍然 429）、服务出错，或者按省钱的规矩这次不能用（usage.Gate），
+  就换下一个能用的，并告诉界面换成了哪个。
+  顺序：日常 → 复杂 → 后台 → 备用；复杂 → 日常 → 后台 → 备用；后台 → 备用 → 日常（后台的事不换到贵的复杂任务模型）。
 
-设置存在 data/settings.local.yaml 的 routing 一节：{strong: {provider, model}, background: {...}, verifier}。
+设置存在 data/settings.local.yaml 的 routing 一节：{strong: {provider, model}, background: {...}, spare: {...}, verifier}。
 服务和 Key 用“模型服务”里已有的那一套（同一家服务只填一次 Key）。没设置的那一栏就用日常对话的模型。
 """
 from __future__ import annotations
@@ -17,7 +20,7 @@ from typing import Any
 
 from .providers import get_provider
 
-ROLES = {"strong": "复杂任务", "background": "后台的事"}
+ROLES = {"strong": "复杂任务", "background": "后台的事", "spare": "备用"}
 VERIFIERS = ("strong", "main")
 
 
@@ -71,9 +74,12 @@ def _brief(e: Exception) -> str:
 
 
 class RoutedLLM:
-    """按顺序试几个模型：第一个用不了就换下一个。notice 里记着这次换了什么（界面显示一次后清掉）。"""
+    """按顺序试几个模型：第一个用不了就换下一个。notice 里记着这次换了什么（界面显示一次后清掉）。
 
-    def __init__(self, chain: list[tuple[str, Any]]):
+    gate（usage.Gate）：每试一个之前问一次能不能用（预算、显卡让给 UE）；kind = main / strong / background。"""
+
+    def __init__(self, chain: list[tuple[str, Any]], gate=None, kind: str = "main"):
+        self.gate, self.kind = gate, kind
         seen, uniq = set(), []
         for label, client in chain:
             key = (getattr(getattr(client, "settings", None), "base_url", id(client)),
@@ -110,8 +116,9 @@ class RoutedLLM:
     def chat(self, messages: list[dict], tools: list[dict] | None = None, on_text=None,
              on_reasoning=None, on_alive=None) -> dict:
         from .models import StreamAbandoned, chat_with
+        from .usage import Blocked
         first: Exception | None = None
-        reasons = []
+        reasons, blocked = [], []
         said = {"any": False}
 
         def relay(text: str) -> None:
@@ -119,6 +126,11 @@ class RoutedLLM:
             on_text(text)
 
         for i, (label, client) in enumerate(self.chain):
+            why = self.gate.check(self.kind, client) if self.gate is not None else ""
+            if why:
+                blocked.append(f"{label}：{why}")
+                reasons.append(f"{label}（{why}）")
+                continue
             try:
                 resp = chat_with(client, messages, tools, relay if on_text is not None else None,
                                  on_reasoning=on_reasoning, on_alive=on_alive)
@@ -133,14 +145,16 @@ class RoutedLLM:
                 self.notice = f"{'、'.join(reasons)}暂时用不了，这次换成 {label}"
             self.used = label
             return resp
-        assert first is not None
+        if first is None:
+            raise Blocked("现在没有能用的模型。" + "；".join(blocked) + "。可以在 设置 → 按任务选模型 里加一个免费的「备用」"
+                          "模型（例如智谱的 glm-4.7-flash），或在 设置 → 花费 里调预算。")
         raise first
 
 
-def build(settings, main_client, client_factory) -> dict:
+def build(settings, main_client, client_factory, gate=None) -> dict:
     """按设置组装：{"main": 日常（带后备）, "strong": 复杂任务或 None, "background": 后台, "verify": 检查员或 None}。
 
-    client_factory(settings) → 一个模型客户端（测试里换成假的）。"""
+    client_factory(settings) → 一个模型客户端（测试里换成假的）。gate：省钱的规矩（usage.Gate），没有就不管。"""
     routes = getattr(settings, "routes", None) or {}
     main_label = settings.model or "日常模型"
     clients = {"main": (main_label, main_client)}
@@ -149,8 +163,12 @@ def build(settings, main_client, client_factory) -> dict:
         if r.get("enabled"):
             clients[role] = (r["model"], client_factory(settings_for(settings, r)))
     has = clients.keys()
-    main = RoutedLLM([clients[k] for k in ("main", "strong", "background") if k in has]) if len(has) > 1 else main_client
-    strong = RoutedLLM([clients[k] for k in ("strong", "main", "background") if k in has]) if "strong" in has else None
-    background = RoutedLLM([clients[k] for k in ("background", "main") if k in has]) if "background" in has else None
+
+    def chain(order, kind):
+        return RoutedLLM([clients[k] for k in order if k in has], gate=gate, kind=kind)
+    main = chain(("main", "strong", "background", "spare"), "main") if len(has) > 1 or gate is not None else main_client
+    strong = chain(("strong", "main", "background", "spare"), "strong") if "strong" in has else None
+    # 没设后台、也没设备用：None（用的地方自己拿日常模型，见 server.background_llm）
+    background = chain(("background", "spare", "main"), "background") if has & {"background", "spare"} else None
     verify = strong if strong is not None and routes.get("verifier", "strong") == "strong" else None
     return {"main": main, "strong": strong, "background": background, "verify": verify}

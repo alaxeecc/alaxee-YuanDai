@@ -222,6 +222,7 @@
         <nav class="set-tabs" id="set-tabs" role="tablist">
           <button type="button" class="set-tab" role="tab" data-tab="model">模型</button>
           <button type="button" class="set-tab" role="tab" data-tab="routing">按任务选模型</button>
+          <button type="button" class="set-tab" role="tab" data-tab="cost">花费</button>
           <button type="button" class="set-tab" role="tab" data-tab="perm">权限</button>
           <button type="button" class="set-tab" role="tab" data-tab="voice">语音</button>
           <button type="button" class="set-tab" role="tab" data-tab="avatar">UE5 形象</button>
@@ -334,7 +335,7 @@
         <div class="set-pane" data-pane="routing">
         <div class="card" id="routing-card">
           <h3>按任务选模型 <span class="hint">不设置就全部用“模型”页选的模型</span></h3>
-          <p class="hint">和你聊天、简单的事用“模型”页选的<b>日常模型</b>（现在是 <b id="r-main-model"></b>）。远黛判断一件事要分几步做、或者检查发现做得不对时，这件事剩下的部分自动换成<b>复杂任务</b>的模型。她自己过日子、整理记忆用<b>后台</b>的模型（适合免费的）。哪个模型连不上或限流，会自动换下一个能用的。</p>
+          <p class="hint">和你聊天、简单的事用“模型”页选的<b>日常模型</b>（现在是 <b id="r-main-model"></b>）。她做事卡住了（反复做同一件事、连着出错）或者检查发现做得不对时，这件事剩下的部分自动换成<b>复杂任务</b>的模型（想一分步骤就换，在“花费”页改）。她自己过日子、整理记忆用<b>后台</b>的模型（适合免费的）。<b>备用</b>的最好是免费的云端模型：本机模型把显卡让给 UE、或者这个月的预算用完时就用它。哪个模型连不上或限流，也会自动换下一个能用的。</p>
           <div class="route" id="r-strong">
             <label class="field">
               <span><b>复杂任务</b> <small class="hint">强一些的模型，例如 DeepSeek 的 deepseek-v4-pro</small></span>
@@ -379,6 +380,28 @@
             </div>
             <small id="r-background-status" class="hint"></small>
           </div>
+          <div class="route" id="r-spare">
+            <label class="field">
+              <span><b>备用</b> <small class="hint">免费的云端模型，例如智谱的 glm-4.7-flash；本机模型让出显卡、预算用完时用它</small></span>
+              <select id="r-spare-provider"></select>
+            </label>
+            <div id="r-spare-detail" hidden>
+              <label class="field">
+                <span>模型</span>
+                <div class="input-with-btn">
+                  <input id="r-spare-model" placeholder="例如 glm-4.7-flash" spellcheck="false" autocomplete="off">
+                  <button type="button" id="r-spare-fetch" class="ghost small">获取列表</button>
+                </div>
+                <select id="r-spare-list" hidden></select>
+              </label>
+              <label class="field" id="r-spare-key-field">
+                <span>API Key <a id="r-spare-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
+                <input id="r-spare-key" type="password" autocomplete="off" spellcheck="false">
+                <small id="r-spare-key-hint" class="hint"></small>
+              </label>
+            </div>
+            <small id="r-spare-status" class="hint"></small>
+          </div>
           <label class="field">
             <span><b>检查员</b> <small class="hint">用过工具的任务做完后，谁来核对</small></span>
             <select id="r-verifier">
@@ -388,8 +411,44 @@
           </label>
           <div class="test-row">
             <button type="button" id="r-save" class="primary small">保存</button>
-            <button type="button" id="r-test" class="ghost small">测试这两个模型</button>
+            <button type="button" id="r-test" class="ghost small">测试这几个模型</button>
             <span id="r-result" class="test-result"></span>
+          </div>
+        </div>
+        </div>
+
+        <div class="set-pane" data-pane="cost">
+        <div class="card" id="cost-card">
+          <h3>花了多少钱 <span class="hint">按公开价估算，以服务商后台的账单为准</span></h3>
+          <div id="cost-summary" class="cost-summary"></div>
+          <div class="cost-tables">
+            <div><h4>按用途（这个月）</h4><table class="skill-table cost-table" id="cost-purpose"></table></div>
+            <div><h4>按模型（这个月）</h4><table class="skill-table cost-table" id="cost-model"></table></div>
+          </div>
+          <h4>最近每天</h4>
+          <div id="cost-days" class="cost-days"></div>
+          <p class="hint">“缓存命中”：和上一次开头一样的部分，云端服务按便宜很多的价算。“没报告用量”的调用只记了次数（有的接口边写边传时不说用了多少）。</p>
+        </div>
+        <div class="card">
+          <h3>省钱的规矩</h3>
+          <label class="field">
+            <span><b>每月预算</b> <small class="hint">美元，按估算算；0 = 不限。到 80% 时她自己过日子、整理记忆只用免费模型；到 100% 时所有事都只用免费模型（本机的，或“按任务选模型”里的备用）</small></span>
+            <input id="cost-budget" type="number" min="0" step="1" style="max-width:10em">
+          </label>
+          <label class="switch-line"><input type="checkbox" id="cost-yield"> UE 开着时不用本机模型（把显卡让给 UE，换成别的模型）<small id="cost-heavy" class="hint"></small></label>
+          <label class="field">
+            <span><b>什么时候换成复杂任务的模型</b></span>
+            <select id="cost-escalate">
+              <option value="stuck">先用日常模型做，卡住了或检查没过才换（省钱）</option>
+              <option value="plan">一开始要分几步做就换（以前的做法，更稳但贵）</option>
+            </select>
+          </label>
+          <h4>价格 <small class="hint">每百万 token，美元。“默认”是 2026-11 的公开价；不对或“未知”的可以自己填</small></h4>
+          <table class="skill-table cost-table" id="cost-prices"></table>
+          <div class="test-row">
+            <button type="button" id="cost-save" class="primary small">保存</button>
+            <button type="button" id="cost-refresh" class="ghost small">刷新</button>
+            <span id="cost-result" class="test-result"></span>
           </div>
         </div>
         </div>

@@ -11,6 +11,7 @@ import yaml
 from .meaning import resolve as meaning_resolve
 from .providers import clean_customs
 from .routing import resolve as routing_resolve
+from .usage import resolve as cost_resolve
 
 MIN_STEPS = 5                  # 步数上限（只在 config.yaml 里明确写了才有）最少几步
 STALL_MIN, STALL_MAX = 180, 3600   # “连续多久没动静算卡住”（秒）的范围：设置 → 权限 里按分钟改，3–60 分钟
@@ -53,6 +54,8 @@ class Settings:
     # 按任务选模型（routing.resolve 的结果）：复杂任务、后台的事各用哪个模型，检查员用哪个；空 = 全用日常模型
     routes: dict = field(default_factory=dict)
     memory_auto: bool = True              # 对话停下来以后，自动从聊天里整理出要记住的事（多一次模型调用）
+    # 花费与省钱（usage.resolve 的结果）：每月预算、UE 开着时本机模型让出显卡、复杂任务什么时候换强模型、用户填的价
+    cost: dict = field(default_factory=lambda: cost_resolve({}))
 
     @property
     def memory_file(self) -> Path:
@@ -209,4 +212,5 @@ def load_settings(
         memory_auto=str((raw.get("memory") or {}).get("auto", True)).lower() not in ("off", "false", "0", "no"),
         meaning=meaning_resolve(raw.get("meaning"), env),
         routes=routing_resolve(raw, env, clean_customs(raw.get("custom_providers"))),
+        cost=cost_resolve(raw.get("cost")),
     )

@@ -90,7 +90,7 @@ function showView(name, tab) {
     let saved = null;
     try { saved = localStorage.getItem(SET_TAB_KEY); } catch (_) { /* 存不了 */ }
     showSettingsTab(tab || (state && !state.configured ? "model" : saved) || "model");
-    loadVoice(); loadRouting(); loadPI(); loadAvatar(); loadEyes();
+    loadVoice(); loadRouting(); loadCost(); loadPI(); loadAvatar(); loadEyes();
   }
   if (name === "chat") $("#input").focus();
 }
@@ -1816,7 +1816,7 @@ function updateVoiceForm(voiceValue) {
 }
 
 // ================================================================ 按任务选模型
-const ROUTE_ROLES = ["strong", "background"];
+const ROUTE_ROLES = ["strong", "background", "spare"];
 let routingInfo = null;
 function setRouteResult(text, cls) { const r = $("#r-result"); r.textContent = text; r.className = "test-result " + (cls || ""); }
 function routeProvider(role) { return state && state.providers.find((p) => p.id === $(`#r-${role}-provider`).value); }
@@ -1919,9 +1919,98 @@ $("#r-test").addEventListener("click", async () => {
       if (!t.ok) allOk = false;
       parts.push(t.ok ? `${r.name}（${r.model}）能用，${t.ms} 毫秒` : `${r.name}（${r.model}）不能用：${t.error}`);
     }
-    setRouteResult(parts.length ? parts.join("；") : "两栏都没有单独设置，全部用日常模型。", parts.length ? (allOk ? "ok" : "neg") : "");
+    setRouteResult(parts.length ? parts.join("；") : "都没有单独设置，全部用日常模型。", parts.length ? (allOk ? "ok" : "neg") : "");
   } catch (e) { setRouteResult(e.message, "neg"); }
   finally { btn.disabled = false; }
+});
+
+// ================================================================ 花费（usage.py）
+let costInfo = null;
+function setCostResult(text, cls) { const r = $("#cost-result"); r.textContent = text; r.className = "test-result " + (cls || ""); }
+function money(v, cur) { return (cur || "$") + (v >= 1 ? v.toFixed(2) : v >= 0.01 ? v.toFixed(3) : v.toFixed(4)); }
+function tokens(n) { return n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : String(n); }
+function hitRate(a) { return a.in ? Math.round((a.cached / a.in) * 100) + "%" : "—"; }
+function costRow(cells, head) {
+  const tr = document.createElement("tr");
+  for (const c of cells) { const td = document.createElement(head ? "th" : "td"); td.textContent = c; tr.append(td); }
+  return tr;
+}
+function renderCost() {
+  const u = costInfo; if (!u) return;
+  const cur = u.currency, b = u.budget, m = u.month;
+  const sum = $("#cost-summary"); sum.innerHTML = "";
+  const parts = [
+    `这个月估算 <b>${money(m.cost, cur)}</b>` + (b.monthly > 0 ? `（预算 ${money(b.monthly, cur)}，用了 ${Math.round((b.spent / b.monthly) * 100)}%）` : "（没设预算）"),
+    `今天 <b>${money(u.today.cost, cur)}</b>，${u.today.calls} 次`,
+    `这个月 ${m.calls} 次，输入 ${tokens(m.in)}（缓存命中 ${hitRate(m)}），输出 ${tokens(m.out)}`,
+  ];
+  if (m.unpriced) parts.push(`<span class="warn">${m.unpriced} 次用的模型价格未知，没算进去：在下面填上价格</span>`);
+  if (m.unreported) parts.push(`${m.unreported} 次没报告用量（只记了次数）`);
+  if (b.level === "soft") parts.push('<span class="warn">预算快用完了：她自己过日子、整理记忆只用免费模型</span>');
+  if (b.level === "over") parts.push('<span class="neg">这个月的预算用完了：所有事都只用免费模型</span>');
+  for (const p of parts) { const d = document.createElement("div"); d.innerHTML = p; sum.append(d); }
+  const tp = $("#cost-purpose"); tp.innerHTML = ""; tp.append(costRow(["用途", "花费", "次数", "缓存命中"], true));
+  for (const r of u.by_purpose) tp.append(costRow([r.purpose, money(r.cost, cur), r.calls, hitRate(r)]));
+  if (!u.by_purpose.length) tp.append(costRow(["还没有记录", "", "", ""]));
+  const tm = $("#cost-model"); tm.innerHTML = ""; tm.append(costRow(["模型", "花费", "次数", "缓存命中"], true));
+  for (const r of u.by_model) tm.append(costRow([r.model + (r.local ? "（本机）" : ""), r.unpriced && !r.cost ? "价格未知" : money(r.cost, cur), r.calls, hitRate(r)]));
+  if (!u.by_model.length) tm.append(costRow(["还没有记录", "", "", ""]));
+  const days = $("#cost-days"); days.innerHTML = "";
+  const max = Math.max(0.0001, ...u.days.map((d) => d.cost));
+  for (const d of u.days) {
+    const row = document.createElement("div"); row.className = "cost-day";
+    row.innerHTML = `<span class="cost-date"></span><span class="cost-bar"><i style="width:${Math.max(1, (d.cost / max) * 100)}%"></i></span><span class="cost-val"></span>`;
+    row.querySelector(".cost-date").textContent = d.date.slice(5);
+    row.querySelector(".cost-val").textContent = `${money(d.cost, cur)} · ${d.calls} 次`;
+    days.append(row);
+  }
+  if (!u.days.length) days.textContent = "还没有记录。";
+  $("#cost-budget").value = u.settings.monthly_budget || 0;
+  $("#cost-yield").checked = u.settings.local_yield;
+  $("#cost-heavy").textContent = u.heavy_running ? `（现在 ${u.heavy_running} 开着）` : "";
+  $("#cost-escalate").value = u.settings.escalate;
+  const pt = $("#cost-prices"); pt.innerHTML = ""; pt.append(costRow(["模型", "输入", "缓存命中", "输出", "来源"], true));
+  for (const p of u.prices) {
+    const tr = document.createElement("tr"); tr.dataset.model = p.model;
+    const name = document.createElement("td"); name.textContent = p.model; tr.append(name);
+    for (const k of ["in", "cached", "out"]) {
+      const td = document.createElement("td");
+      if (p.source === "本机") { td.textContent = "0"; }
+      else {
+        const inp = document.createElement("input"); inp.type = "number"; inp.min = "0"; inp.step = "0.01"; inp.dataset.k = k;
+        inp.style.width = "6em"; inp.value = p.source === "未知" ? "" : p[k]; inp.placeholder = "?";
+        inp.dataset.orig = inp.value; td.append(inp);
+      }
+      tr.append(td);
+    }
+    const src = document.createElement("td");
+    src.textContent = p.source + (p.offpeak && p.offpeak !== 1 ? `（非高峰 ${p.offpeak * 10} 折）` : "");
+    tr.append(src); pt.append(tr);
+  }
+}
+async function loadCost() {
+  try { costInfo = await api("/api/usage"); renderCost(); }
+  catch (e) { setCostResult("读取失败：" + e.message, "neg"); }
+}
+$("#cost-refresh").addEventListener("click", loadCost);
+$("#cost-save").addEventListener("click", async () => {
+  const prices = {};
+  for (const tr of document.querySelectorAll("#cost-prices tr[data-model]")) {
+    const ins = [...tr.querySelectorAll("input")];
+    if (!ins.length) continue;
+    const src = (costInfo.prices.find((p) => p.model === tr.dataset.model) || {}).source;
+    const changed = ins.some((i) => i.value !== i.dataset.orig);
+    if (!(changed || src === "你填的")) continue;          // 没改过的默认价不存（以后默认价更新了还能跟着变）
+    const v = Object.fromEntries(ins.map((i) => [i.dataset.k, i.value === "" ? null : Number(i.value)]));
+    if (v.in === null || v.out === null) continue;
+    prices[tr.dataset.model] = v;
+  }
+  try {
+    const r = await api("/api/usage/settings", {
+      monthly_budget: Number($("#cost-budget").value || 0), local_yield: $("#cost-yield").checked,
+      escalate: $("#cost-escalate").value, prices });
+    costInfo = r.usage; renderCost(); setCostResult("已保存。", "ok");
+  } catch (e) { setCostResult(e.message, "neg"); }
 });
 
 // ---------------------------------------------------------------- UE5 形象（face.py）

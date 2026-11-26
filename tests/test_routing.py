@@ -117,6 +117,7 @@ def test_build_orders_and_verifier(settings):
 # ---------------------------------------------------------------- 换强模型
 
 def test_multi_step_task_switches_to_strong_model(settings):
+    settings.cost = dict(settings.cost, escalate="plan")           # 以前的做法：一分步骤就换
     main = MockLLM([call("update_plan", {"steps": [{"text": "读文件", "status": "in_progress"},
                                                   {"text": "回答", "status": "pending"}]}, "p1")])
     strong = labeled(MockLLM([
@@ -139,6 +140,36 @@ def test_multi_step_task_switches_to_strong_model(settings):
     main.script.append(answer("在呢"))
     agent.chat("在吗")
     assert len(main.calls) == 2
+
+
+def test_default_keeps_daily_model_for_multi_step_task(settings):
+    """默认（省钱）：分步骤做也先用日常模型，不换。"""
+    main = MockLLM([
+        call("update_plan", {"steps": [{"text": "读文件", "status": "in_progress"}, {"text": "回答", "status": "pending"}]}, "p1"),
+        call("read_file", {"path": "a.txt"}, "r1"),
+        call("update_plan", {"steps": [{"text": "读文件", "status": "done"}, {"text": "回答", "status": "done"}]}, "p2"),
+        answer("文件里是“一”"),
+    ])
+    strong = labeled(MockLLM([PASS]), "deepseek-v4-pro")
+    agent = make_agent(settings, main, strong, verify=strong)
+    steps = []
+    r = agent.chat("看看 a.txt 写了什么，分步做", on_step=steps.append)
+    assert r.ok and r.answer == "文件里是“一”"
+    assert len(main.calls) == 4 and len(strong.calls) == 1            # 强模型只做了检查
+    assert not [s for s in steps if s.kind == "model"]
+
+
+def test_default_switches_when_stuck(settings):
+    """默认：连着出错（自我提醒出现）才换强模型。"""
+    bad = [call("read_file", {"path": f"nope{i}.txt"}, f"r{i}") for i in range(3)]
+    main = MockLLM(bad)
+    strong = labeled(MockLLM([call("read_file", {"path": "a.txt"}, "r9"), answer("文件里是“一”"), PASS]), "pro")
+    agent = make_agent(settings, main, strong, verify=strong)
+    steps = []
+    r = agent.chat("读一下那个文件", on_step=steps.append)
+    assert r.ok and r.answer == "文件里是“一”"
+    assert len(main.calls) == 3
+    assert any(s.kind == "model" and "连着出错" in s.data["text"] for s in steps)
 
 
 def test_simple_chat_never_uses_strong(settings):
@@ -181,6 +212,7 @@ def test_fallback_is_shown_in_chat(settings):
 
 
 def test_resume_keeps_strong_model(settings):
+    settings.cost = dict(settings.cost, escalate="plan")
     main = MockLLM([call("update_plan", {"steps": [{"text": "读", "status": "in_progress"}]}, "p1")])
     strong = labeled(MockLLM([call("read_file", {"path": "a.txt"}, "r1")]), "pro")
     agent = make_agent(settings, main, strong)
@@ -221,7 +253,7 @@ def test_routing_api_and_wiring(client):
     c, st, tmp = client
     info = c.get("/api/routing").json()
     assert not info["roles"]["strong"]["enabled"] and info["verifier"] == "strong"
-    assert st.agent.strong_llm is None and st.background_llm() is st.agent.llm
+    assert st.agent.strong_llm is None and st.background_llm().chain[0][1] is st.agent.llm
 
     r = c.post("/api/routing", json={
         "strong": {"provider": "deepseek", "model": "deepseek-v4-pro", "api_key": "sk-deep-123456"},
@@ -244,7 +276,7 @@ def test_routing_api_and_wiring(client):
     assert c.post("/api/routing", json={"strong": {"provider": "nope", "model": "x"}}).status_code == 400
     assert c.post("/api/routing", json={"verifier": "x"}).status_code == 400
     c.post("/api/routing", json={})                                              # 全部取消
-    assert st.agent.strong_llm is None and st.background_llm() is st.agent.llm
+    assert st.agent.strong_llm is None and st.background_llm().chain[0][1] is st.agent.llm
 
 
 def test_custom_provider_in_use_cannot_be_deleted(client):
