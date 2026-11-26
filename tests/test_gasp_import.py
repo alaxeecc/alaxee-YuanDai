@@ -106,7 +106,7 @@ def _project(root: Path, name: str, assoc: str = "5.8") -> Path:
 def test_find_editor_from_launcher_list(tmp_path, monkeypatch):
     proj = _project(tmp_path, "GASP")
     eng = tmp_path / "Epic Games" / "UE_5.8"
-    exe = eng / "Engine" / "Binaries" / "Win64" / "UnrealEditor.exe"
+    exe = eng / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
     exe.parent.mkdir(parents=True)
     exe.write_text("")
     dat = tmp_path / "LauncherInstalled.dat"
@@ -149,9 +149,9 @@ def test_gasp_runs_editor_then_retargets_in_open_project(tmp_path, monkeypatch):
     monkeypatch.setattr(ue_body, "run_python", fake_run_python)
     out = ue_body.gasp(g, t, tmp_path / "data", editor=exe, runner=runner)
     cmd = calls["cmd"] if isinstance(calls["cmd"], str) else " ".join(calls["cmd"])
-    assert "GASP.uproject" in cmd and "-ExecutePythonScript" in cmd
+    assert "GASP.uproject" in cmd and "-run=pythonscript" in cmd and "-nullrhi" in cmd
     assert str(t / "Content" / "Python" / "gasp_import.py") in cmd
-    assert calls["env"]["YD_GASP_TARGET"] == str(t) and calls["env"]["YD_GASP_QUIT"] == "1"
+    assert calls["env"]["YD_GASP_TARGET"] == str(t) and calls["env"]["YD_GASP_AUTORUN"] == "1"
     assert "gasp_import.run()" in sent["code"] and sent["token"]
     text = "\n".join(out)
     assert "GASP 那边：成功" in text and "她的项目那边：成功" in text
@@ -172,3 +172,16 @@ def test_gasp_rejects_same_project(tmp_path):
     t = _project(tmp_path, "KpopGirlRyu")
     with pytest.raises(ValueError):
         ue_body.gasp(t, t, tmp_path / "data", editor=tmp_path / "x.exe", runner=lambda *a, **k: None)
+
+
+def test_pick_real_gasp_names_prefers_relaxed():
+    """用户电脑上 GASP（UE 5.8）里真实的名字（远黛 2026-11-26 列出来的）。"""
+    names = ["M_Relaxed_Walk_Loop_F", "M_Neutral_Walk_Loop_F", "M_Relaxed_Stand_Idle_Loop", "M_Neutral_Stand_Idle_Loop",
+             "M_Relaxed_Stand_Idle_Break_v02", "M_Relaxed_Stand_Idle_Break_v05", "M_Relaxed_Stand_Idle_Break_v09",
+             "M_Relaxed_Stand_Idle_Break_v12", "M_Neutral_Crouch_Idle_Loop"]
+    c = gi.pick(names)
+    assert c["walk"] == ["M_Relaxed_Walk_Loop_F"]
+    assert c["pose_stand"][:2] == ["M_Relaxed_Stand_Idle_Loop", "M_Neutral_Stand_Idle_Loop"]
+    assert c["idle"] == ["M_Relaxed_Stand_Idle_Break_v02", "M_Relaxed_Stand_Idle_Break_v05",
+                         "M_Relaxed_Stand_Idle_Break_v09", "M_Relaxed_Stand_Idle_Break_v12"]
+    assert c["pose_squat"] == ["M_Neutral_Crouch_Idle_Loop"]

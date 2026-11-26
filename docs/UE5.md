@@ -271,11 +271,14 @@ UE 崩溃的记录在项目的 `Saved\Crashes\` 最新的文件夹里（`.log` �
 2. 在远黛目录里运行（两个路径换成实际的项目文件夹，就是放 `.uproject` 的那个）：
 
    ```
-   .venv\Scripts\python -m yuandai.ue_body gasp "D:\...\GameAnimationSample" "C:\Users\Alaxee\Documents\Unreal Projects\KpopGirlRyu"
+   .venv\Scripts\python -m yuandai.ue_body gasp "C:\Users\Alaxee\Documents\Unreal Projects\游戏动画示例" "C:\Users\Alaxee\Documents\Unreal Projects\KpopGirlRyu"
    ```
 
-   - 它先把脚本装进 KpopGirlRyu 的 `Content/Python`，然后**自己开一个 GASP 编辑器**：按名字挑动画（往前走的循环、站着待机、
-     站着的小动作、蹲着待机）、连同骨架和 Manny 网格体迁移到 KpopGirlRyu，做完**自己关掉**。第一次打开 GASP 要编译着色器，可能很久。
+   - 它先把脚本装进 KpopGirlRyu 的 `Content/Python`，然后**在后台无界面地跑 GASP 项目**（`UnrealEditor-Cmd -run=pythonscript … -nullrhi`，
+     不开窗口、不编译着色器；远黛 2026-11-26 在用户电脑上试过这种跑法）：按名字挑动画（往前走的循环、站着待机、站着的小动作、蹲着待机，
+     优先 `M_Relaxed_*`，比 `M_Neutral_*` 放松，像在家里），连同骨架和 Manny 网格体迁移到 KpopGirlRyu。
+   - 迁移的目标必须正好是 KpopGirlRyu 的 `Content` 文件夹本身；指到子文件夹（例如 `Content/YuanDai/GASP_Source`）UE 会拒绝：
+     “does not appear to be a game Content folder”。
    - 然后让开着的 KpopGirlRyu 跑第 2 步：给 Manny 和她各建一个 IK Rig（`/Game/YuanDai/Retarget/IK_YD_GASP`、`IK_YD_Her`）和重定向器
      `RTG_YD_GASP_to_Her`，批量重定向，按上面的表改名放进 `/Game/YuanDai/Motions`，打开 Force Root Lock，量走路速度设 `walk_rate`，保存。
    - 原来 Motions 里的 `walk*`、`idle*`、`pose_stand*`、`pose_squat*`（Mixamo 那些）**挪到 `/Game/YuanDai/OldMotions`，不删**；

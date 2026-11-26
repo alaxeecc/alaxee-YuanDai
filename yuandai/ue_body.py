@@ -5,7 +5,7 @@
                                                                   动作：wave laugh shy pout lean_in greet think talk idle
   python -m yuandai.ue_body py "<Python 代码>"                    在 UE 编辑器里运行一段 Python（试通道用）
   python -m yuandai.ue_body gasp <GASP 项目> <她的 UE 项目>        把 GASP 的走路 / 站着动画一次弄到她身上
-                                                                  （开 GASP 编辑器挑动画并迁移，跑完自己关；再让开着的她的项目重定向）
+                                                                  （后台无界面跑 GASP 挑动画并迁移；再让开着的她的项目重定向）
 
 安装时还会生成一个口令（远黛的 data/ue_token.txt，同时写到 UE 项目的 Content/Python/yuandai_token.txt）：
 有了它，远黛的工具 ue_python 才能通过 TCP 11113 在 UE 里运行 Python（UE 自带的 Unreal MCP 没有这个工具）。
@@ -32,7 +32,7 @@ PY_TIMEOUT_MAX = 600
 
 SCRIPT = Path(__file__).parent / "assets" / "ue" / "yuandai_body.py"
 GASP_SCRIPT = Path(__file__).parent / "assets" / "ue" / "gasp_import.py"
-GASP_TIMEOUT = 3600           # GASP 编辑器第一次打开要编译着色器，可能很久
+GASP_TIMEOUT = 1800           # 无界面跑一般几十秒；资产表要重新扫时会久一些
 MARK = "# 远黛的身体动作（python -m yuandai.ue_body install 加的）"
 INIT_BLOCK = f'''{MARK}
 try:
@@ -118,17 +118,22 @@ def find_editor(uproject: Path, launcher_dat: Path | None = None) -> Path | None
     if assoc:
         places.append(Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Epic Games" / f"UE_{assoc}")
     for base in places:
-        exe = base / "Engine" / "Binaries" / "Win64" / "UnrealEditor.exe"
-        if exe.is_file():
-            return exe
+        for name in ("UnrealEditor-Cmd.exe", "UnrealEditor.exe"):     # -Cmd 是命令行版：等它跑完、输出在这个窗口
+            exe = base / "Engine" / "Binaries" / "Win64" / name
+            if exe.is_file():
+                return exe
     return None
 
 
+GASP_FLAGS = ("-unattended", "-nopause", "-nosplash", "-nullrhi")
+
+
 def gasp_command(editor: Path, uproject: Path, script: Path):
-    """打开 GASP 项目并在启动后运行脚本的命令。Windows 上拼成一整行（路径里有空格，UE 要 -参数="值" 这种写法）。"""
+    """无界面地打开 GASP 项目跑脚本（-run=pythonscript，远黛在用户电脑上试过能跑，不开窗口、不编译着色器）。
+    Windows 上拼成一整行（路径里有空格，UE 要 -参数="值" 这种写法）。"""
     if os.name == "nt":
-        return f'"{editor}" "{uproject}" -ExecutePythonScript="{script}"'
-    return [str(editor), str(uproject), f"-ExecutePythonScript={script}"]
+        return f'"{editor}" "{uproject}" -run=pythonscript -script="{script}" ' + " ".join(GASP_FLAGS)
+    return [str(editor), str(uproject), "-run=pythonscript", f"-script={script}", *GASP_FLAGS]
 
 
 def gasp(gasp_path: str | Path, target_path: str | Path, data_dir: str | Path | None,
@@ -149,16 +154,16 @@ def gasp(gasp_path: str | Path, target_path: str | Path, data_dir: str | Path | 
     exe = Path(editor) if editor else find_editor(next(g.glob("*.uproject")))
     if exe is None or not exe.is_file():
         raise FileNotFoundError("找不到 UnrealEditor.exe：用 --editor \"C:\\...\\Engine\\Binaries\\Win64\\UnrealEditor.exe\" 指定")
-    env = dict(os.environ, YD_GASP_TARGET=str(t), YD_GASP_QUIT="1")
-    out.append(f"打开 GASP 编辑器挑动画、迁移（第一次打开要编译着色器，可能要很久；做完它自己关）：{g}")
+    env = dict(os.environ, YD_GASP_TARGET=str(t), YD_GASP_AUTORUN="1")
+    out.append(f"在后台（不开窗口）跑 GASP 项目挑动画、迁移：{g}")
     try:
         runner(gasp_command(exe, next(g.glob("*.uproject")), script), env=env, timeout=timeout)
     except subprocess.TimeoutExpired:
-        out.append(f"等了 {timeout / 60:.0f} 分钟 GASP 编辑器还没关：看看它是不是卡在某个对话框上")
+        out.append(f"等了 {timeout / 60:.0f} 分钟 GASP 那边还没跑完，停下了")
     try:
         out.append("GASP 那边：" + report.read_text(encoding="utf-8").strip())
     except OSError:
-        out.append(f"GASP 那边没有留下结果（{report}）：脚本可能没跑起来，看 GASP 编辑器的输出日志里有没有“[远黛 GASP]”")
+        out.append(f"GASP 那边没有留下结果（{report}）：脚本可能没跑起来，看上面 UE 打印的内容里有没有“[远黛 GASP]”或 Error")
     if not manifest.is_file():
         out.append("没有迁移清单，第 2 步不做。")
         return out

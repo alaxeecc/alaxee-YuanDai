@@ -74,9 +74,11 @@ def make_fake(tmp: Path, project: Path, assets: dict, actor_mesh=None):
 
     class Tools:
         def migrate_packages(self, pkgs, dest, opts):
+            assert dest.endswith("/Content/") and "\\" not in dest       # UE 只认 Content 文件夹本身
             migrated.extend(pkgs)
             for p in pkgs:
-                f = Path(dest, *p[len("/Game/"):].split("/")).with_suffix(".uasset")
+                f = Path(dest, *p[len("/Game/"):].split("/"))
+                f = f.with_name(f.name + ".uasset")
                 f.parent.mkdir(parents=True, exist_ok=True)
                 f.write_text("")
 
@@ -235,10 +237,9 @@ def test_export_then_retarget_end_to_end(tmp_path, monkeypatch):
     fake, logs, migrated, _ = make_fake(tmp_path, gasp, g_assets)
     m = _load(fake)
     monkeypatch.setenv("YD_GASP_TARGET", str(kpop))
-    monkeypatch.setenv("YD_GASP_QUIT", "1")
     text = m.run()
     assert text.startswith("成功"), text
-    assert "QUIT" in logs
+    assert "QUIT" not in logs
     man = json.loads((kpop / "Saved" / "yuandai_gasp.json").read_text(encoding="utf-8"))
     assert man["source_mesh"].endswith("SKM_Manny")
     assert man["names"] == {"M_Neutral_Walk_Loop_F": "walk", "M_Neutral_Stand_Idle_Loop": "pose_stand",

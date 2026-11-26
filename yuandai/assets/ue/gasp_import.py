@@ -12,7 +12,7 @@
 
 最省事：在远黛目录里运行
     .venv\\Scripts\\python -m yuandai.ue_body gasp "<GASP 项目文件夹>" "<KpopGirlRyu 项目文件夹>"
-它会装好这个脚本、开 GASP 编辑器跑第 1 步（跑完自己关），再让开着的 KpopGirlRyu 跑第 2 步。
+它会装好这个脚本、在后台无界面地跑 GASP 项目做第 1 步（不开窗口），再让开着的 KpopGirlRyu 跑第 2 步。
 
 手动：GASP 项目里，输出日志下面的 Cmd 输入框：py "<KpopGirlRyu>/Content/Python/gasp_import.py"
      KpopGirlRyu 里（或远黛用 ue_python）：import gasp_import; print(gasp_import.run())
@@ -64,9 +64,11 @@ def _bad(n: str, allow: tuple = ()) -> bool:
 
 
 def _score(n: str) -> float:
-    """名字越“普通”分越高：neutral、女性风格优先，短名字优先（变体少）。"""
+    """名字越“普通”分越高：relaxed（放松，在家里更像）> neutral，女性风格优先，短名字优先（变体少）。"""
     s = 0.0
-    if "neutral" in n:
+    if "relaxed" in n:
+        s += 3.5
+    elif "neutral" in n:
         s += 3
     if "fem" in n or n.startswith("f_") or "_f_" in n.replace("_f_l_", "").replace("_f_r_", ""):
         s += 0.5
@@ -177,7 +179,20 @@ def _registry():
     return unreal.AssetRegistryHelpers.get_asset_registry()
 
 
+_scanned = False
+
+
 def _assets_of(cls_name: str, path: str = "/Game"):
+    global _scanned
+    if not _scanned:                       # 无界面（commandlet）跑时资产表可能还没扫完
+        _scanned = True
+        reg = _registry()
+        for f in ("wait_for_completion", "search_all_assets"):
+            try:
+                getattr(reg, f)(*(() if f == "wait_for_completion" else (True,)))
+                break
+            except Exception:  # noqa: BLE001
+                continue
     f = unreal.ARFilter(class_paths=[unreal.TopLevelAssetPath("/Script/Engine", cls_name)],
                         package_paths=[path], recursive_paths=True)
     return list(_registry().get_assets(f))
@@ -259,6 +274,8 @@ def export(target: str) -> dict:
     dest = os.path.join(target, "Content")
     if not os.path.isdir(dest):
         raise RuntimeError(f"目标项目没有 Content 文件夹：{dest}")
+    # 必须正好是 Content 文件夹本身（子文件夹 UE 会拒绝：“does not appear to be a game Content folder”），用正斜杠、结尾带 /
+    dest = dest.replace("\\", "/").rstrip("/") + "/"
     opts = unreal.MigrationOptions()
     for k, v in (("prompt", False), ("ignore_dependencies", True),
                  ("asset_conflict", unreal.AssetMigrationConflict.SKIP)):
@@ -269,7 +286,7 @@ def export(target: str) -> dict:
     unreal.AssetToolsHelpers.get_asset_tools().migrate_packages(packages, dest, opts)
     missing = []
     for p in packages:                    # /Game/A/B → Content/A/B.uasset
-        f = os.path.join(dest, *p[len("/Game/"):].split("/")) + ".uasset"
+        f = os.path.join(target, "Content", *p[len("/Game/"):].split("/")) + ".uasset"
         if not os.path.isfile(f):
             missing.append(p)
     manifest = {
@@ -546,5 +563,6 @@ def run() -> str:
     return text
 
 
-if __name__ == "__main__" and unreal is not None:
+# 无界面跑（ue_body gasp 用 -run=pythonscript）时由环境变量触发；在编辑器里 import 不会自己跑
+if unreal is not None and (__name__ == "__main__" or os.environ.get("YD_GASP_AUTORUN") == "1"):
     print(run())
