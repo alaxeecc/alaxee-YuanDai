@@ -158,3 +158,21 @@ def test_launcher_setup_desktop_installs_then_starts(monkeypatch, tmp_path):
     assert launch.setup_desktop(tmp_path / "py") == 0
     assert calls[0][0] == "run" and calls[0][1][-2:] == ["yuandai.desktop", "--install"]
     assert calls[1][0] == "popen" and calls[1][1][-1].endswith("远黛.pyw")
+
+
+def test_window_has_no_unsupported_flag_and_media_is_preallowed(tmp_path):
+    """--use-fake-ui-for-media-stream 会让 Edge 挂一条安全提示：去掉，改成在专用资料文件夹里预先允许麦克风。"""
+    import json
+    cmd = desktop.window_command("msedge.exe", "http://127.0.0.1:8765", tmp_path / "p")
+    assert not any("fake-ui" in c for c in cmd)
+    pref = tmp_path / "p" / "Default" / "Preferences"
+    pref.parent.mkdir(parents=True)
+    pref.write_text(json.dumps({"browser": {"x": 1}}), encoding="utf-8")
+    assert desktop.allow_media(tmp_path / "p", "http://127.0.0.1:8765/world")
+    data = json.loads(pref.read_text(encoding="utf-8"))
+    assert data["browser"] == {"x": 1}
+    ex = data["profile"]["content_settings"]["exceptions"]
+    assert ex["media_stream_mic"]["http://127.0.0.1:8765,*"]["setting"] == 1
+    assert ex["media_stream_camera"]["http://127.0.0.1:8765,*"]["setting"] == 1
+    pref.write_text("{坏的", encoding="utf-8")
+    assert desktop.allow_media(tmp_path / "p", "http://127.0.0.1:8765") is False

@@ -72,9 +72,37 @@ def _app_path(exe: str) -> str | None:
 def window_command(browser: str, url: str, profile: Path, size: tuple[int, int] = (1180, 860)) -> list[str]:
     """应用窗口的命令。单独的用户资料文件夹：和你平时用的 Edge 分开（不混书签和登录），麦克风只问这一个窗口。"""
     return [browser, f"--app={url}", f"--user-data-dir={profile}", f"--window-size={size[0]},{size[1]}",
-            "--no-first-run", "--no-default-browser-check", "--disable-features=Translate",
-            # 远黛自己的窗口：语音通话要麦克风时不再弹“是否允许”（这个资料文件夹只用来开远黛）
-            "--use-fake-ui-for-media-stream"]
+            "--no-first-run", "--no-default-browser-check", "--disable-features=Translate"]
+    # 不用 --use-fake-ui-for-media-stream：Edge 会在窗口顶上挂一条“不受支持的命令行标志”的安全提示。
+    # 麦克风改成事先在这个资料文件夹里写好“允许”（allow_media），写不进去最多就是第一次问一下。
+
+
+def allow_media(profile: Path, url: str) -> bool:
+    """在远黛窗口专用的资料文件夹里，预先允许远黛的地址用麦克风和摄像头（Chromium 的站点权限设置）。"""
+    import json
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    pref = Path(profile) / "Default" / "Preferences"
+    try:
+        data = json.loads(pref.read_text(encoding="utf-8")) if pref.exists() else {}
+        if not isinstance(data, dict):
+            data = {}
+        ex = data.setdefault("profile", {}).setdefault("content_settings", {}).setdefault("exceptions", {})
+        changed = False
+        for kind in ("media_stream_mic", "media_stream_camera"):
+            slot = ex.setdefault(kind, {})
+            key = f"{origin},*"
+            if (slot.get(key) or {}).get("setting") != 1:
+                slot[key] = {"setting": 1, "last_modified": "13300000000000000"}
+                changed = True
+        if changed:
+            pref.parent.mkdir(parents=True, exist_ok=True)
+            pref.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def open_window(url: str, data_dir: Path, popen=subprocess.Popen, finder=find_app_browser) -> str:
@@ -83,6 +111,7 @@ def open_window(url: str, data_dir: Path, popen=subprocess.Popen, finder=find_ap
     if browser:
         profile = Path(data_dir) / "desktop" / "window-profile"
         profile.mkdir(parents=True, exist_ok=True)
+        allow_media(profile, url)
         try:
             popen(window_command(browser, url, profile), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                   stderr=subprocess.DEVNULL, close_fds=True)
