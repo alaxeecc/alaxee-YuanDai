@@ -299,6 +299,7 @@ class McpManager:
                     fn=self._make_caller(server.name, t.name),
                     # 服务自己声明只读才算只读；没声明的按有副作用处理
                     read_only=bool(getattr(t.annotations, "read_only_hint", False)),
+                    group=server.name,
                 ))
         self._names = names
         return out

@@ -27,6 +27,7 @@ from .skills import SKILL_TAG, loaded_skill_names
 from .tasks import (ANSWERED, COMPLETED, FAILED, PARTIAL, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TIMED_OUT, TaskRun,
                     TaskStore, new_task_id)
 from .tools import ToolRegistry
+from .usage import as_purpose
 from .verify import FAIL, UNKNOWN_OUTCOME, UNSURE, VERDICT_TEXT, verify
 
 SYSTEM_PROMPT = """你是「远黛（Yuandai）」，用户的专属个人 AI 智能体。
@@ -381,9 +382,20 @@ class Agent:
             today=time.strftime("%Y-%m-%d"),
             working_dir=str(self.settings.working_dir),
         )
+        # 顺序：不常变的在前（规矩、心得、技能、语音提示），每次都可能变的在后（她此刻在做什么、相关的记忆）。
+        # 云端服务对“和上次开头一样”的部分按缓存价收费（便宜很多），变的东西放前面会让后面整段都命中不了。
         rules = self.guidance()
         if rules:
             system += "\n\n## 工作心得（从以往任务中总结、经用户批准）\n" + "\n".join(f"- {r}" for r in rules)
+        if self.extensions is not None:
+            extra = self.extensions.prompt()
+            if extra:
+                system += "\n\n" + extra
+        lazy = self.tools.lazy_prompt()
+        if lazy:
+            system += "\n\n" + lazy
+        if voice:
+            system += "\n\n" + VOICE_HINT
         if self.world_prompt is not None:
             try:
                 block = self.world_prompt()
@@ -391,15 +403,9 @@ class Agent:
                 block = ""
             if block:
                 system += "\n\n" + block
-        if self.extensions is not None:
-            extra = self.extensions.prompt()
-            if extra:
-                system += "\n\n" + extra
         block, _ = self.memory_prompt(query)
         if block:
             system += "\n\n" + block
-        if voice:
-            system += "\n\n" + VOICE_HINT
         return system
 
     def chat(
@@ -427,6 +433,7 @@ class Agent:
 
         run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
         self._plan, self._watch = Plan(), LoopWatch()
+        self.tools.opened = set()                     # 工具多的外部服务：每个任务要用时再打开
         self._escalated = False
         self.speak_while_writing = voice
         run.event("task.started", actor="user", goal=user_input, model=self.settings.model,
@@ -462,6 +469,7 @@ class Agent:
         messages: list[dict] = cp["messages"]
         previous = meta.get("status")
         self._plan, self._watch = Plan.from_dict(meta.get("plan")), LoopWatch()
+        self.tools.reopen_from(messages)
         self._escalated = bool(meta.get("escalated"))       # 上次已经换成复杂任务的模型：接着用
         run = self.tasks.reopen(task_id)
         run.event("task.resumed", actor="user", previous_status=previous)
@@ -573,6 +581,8 @@ class Agent:
             if hint:
                 tool_result += "\n\n" + hint
                 run.event("loop.hint", name=name, hint=hint)
+                if self._escalate_when() == "stuck":
+                    self._escalate(run, emit, "反复做同一件事、或者连着出错")
         messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": tool_result})
         if name == "load_skill" and tool_result.startswith(SKILL_TAG) and self._library() is not None:
             skill = self._library().get(str(args.get("name", "")))
@@ -583,7 +593,8 @@ class Agent:
             run.event("plan.updated", **plan)
             run.update(plan=plan)
             emit(StepRecord("plan", plan))
-            self._escalate(run, emit, "这件事要分几步做")
+            if self._escalate_when() == "plan":
+                self._escalate(run, emit, "这件事要分几步做")
         unknown = tool_result.startswith(UNKNOWN_OUTCOME)
         run.event("tool.finished", name=name, call_id=tc.get("id", ""),
                   ok=not tool_result.startswith("错误") and not unknown, unknown=unknown,
@@ -618,6 +629,23 @@ class Agent:
     def _current_llm(self):
         return self.strong_llm if self._escalated and self.strong_llm is not None else self.llm
 
+    def _escalate_when(self) -> str:
+        """什么时候换成复杂任务的模型：stuck = 先用日常模型做，卡住了（反复、连着出错、检查没过）才换（默认，省钱）；
+        plan = 一开始分步骤就换（以前的做法）。"""
+        return str((getattr(self.settings, "cost", None) or {}).get("escalate") or "stuck")
+
+    def _purpose(self, messages: list[dict]) -> str:
+        """这次问模型算哪一类花费（usage.py 记账用）。"""
+        used = False
+        for m in messages:
+            for tc in (m.get("tool_calls") or []) if m.get("role") == "assistant" else []:
+                name = ((tc.get("function") or {}).get("name") or tc.get("name", "")).lower()
+                if name.startswith("ue_") or "unreal" in name:
+                    return "UE 里干活"
+                if not self.tools.is_bookkeeping(name):
+                    used = True
+        return "任务" if used else "聊天"
+
     def _escalate(self, run: TaskRun, emit, reason: str) -> None:
         """换成复杂任务的模型（这个任务剩下的部分）。没设置复杂任务的模型就什么都不做。"""
         if self.strong_llm is None or self._escalated:
@@ -650,7 +678,7 @@ class Agent:
         return float(max(MODEL_DEADLINE_FLOOR, int(getattr(self.settings, "stall_timeout", 0) or 0)))
 
     def _ask_model(self, llm, messages: list[dict], stopped, emit=None) -> tuple[str, Any]:
-        tools = self.tools.schemas()
+        tools = self.tools.schemas(lazy=True)
         # 一律边写边传：思考过程边想边显示；只要模型还在写或还在想，就一直等（不按总时长掐断）
         live = {"on": True}
         last = [time.monotonic()]
@@ -676,10 +704,12 @@ class Agent:
             alive()
             think.feed(delta)
 
+        purpose = self._purpose(messages)
         try:
             how, resp = wait_for(
-                lambda: chat_with(llm, messages, tools, on_text if spoken is not None else None,
-                                  on_reasoning=on_reasoning if think is not None else None, on_alive=alive),
+                lambda: as_purpose(purpose, lambda: chat_with(
+                    llm, messages, tools, on_text if spoken is not None else None,
+                    on_reasoning=on_reasoning if think is not None else None, on_alive=alive)),
                 self.model_deadline(), stopped, last_activity=lambda: last[0])
         finally:
             live["on"] = False
@@ -787,11 +817,12 @@ class Agent:
             if self._used_real_tools(messages) or criteria:
                 emit(StepRecord("verifying", {}))
                 checker = self.verify_llm or self._current_llm()
-                how, v = wait_for(lambda: verify(checker, goal, messages, answer, self.settings.working_dir,
-                                                 read_only=self.tools.is_read_only,
-                                                 use_model=self.settings.verify != "off",
-                                                 requirements=self._plan.requirements if self.planning else None,
-                                                 criteria=criteria),
+                how, v = wait_for(lambda: as_purpose("检查", lambda: verify(
+                                      checker, goal, messages, answer, self.settings.working_dir,
+                                      read_only=self.tools.is_read_only,
+                                      use_model=self.settings.verify != "off",
+                                      requirements=self._plan.requirements if self.planning else None,
+                                      criteria=criteria)),
                                   self.model_deadline(), stopped)
                 if how != "ok":       # 检查被停止或卡住：回答照样给，标明没检查完
                     why = "你点了停止" if how == "stopped" else f"{_minutes(self.model_deadline())}没有结果"

@@ -404,3 +404,15 @@ hr.soft { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 /* 工具返回的图片（UE 视口截图等） */
 .tool-shot { display: block; margin: 8px 0 4px; }
 .tool-shot img { max-width: 100%; max-height: 420px; border-radius: 10px; border: 1px solid var(--line); display: block; }
+
+/* 花费（设置 → 花费） */
+.cost-summary { display: grid; gap: 4px; margin: 6px 0 10px; }
+.cost-summary .warn { color: #b7791f; }
+.cost-summary .neg { color: #c53030; }
+.cost-tables { display: flex; flex-wrap: wrap; gap: 16px; }
+.cost-tables h4, #cost-card h4 { margin: 10px 0 4px; }
+.cost-table td, .cost-table th { font-size: 13px; }
+.cost-days { display: grid; gap: 3px; max-width: 520px; }
+.cost-day { display: grid; grid-template-columns: 3.5em 1fr 9em; gap: 8px; align-items: center; font-size: 13px; }
+.cost-bar { background: var(--line); border-radius: 3px; height: 8px; overflow: hidden; }
+.cost-bar i { display: block; height: 100%; background: #e9a3b4; }

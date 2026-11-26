@@ -30,6 +30,14 @@ class Tool:
     bookkeeping: bool = False
     # 最多等多少秒（不含 TOOL_GRACE）；None = 设置里的 tool_timeout
     timeout: int | None = None
+    # 属于哪一组（MCP 服务名）。工具多的组平时不发给模型，要用时她先 open_tools（见 ToolRegistry.schemas）
+    group: str = ""
+
+
+# 一组工具（一个 MCP 服务）有这么多个以上：平时只在系统提示里列一行，她要用时先调 open_tools 打开。
+# 每次问模型都要把全部工具说明发一遍，Unreal MCP 这种几十个工具的说明很长，聊天时带着它们白花钱。
+LAZY_GROUP_MIN = 8
+OPEN_TOOLS = "open_tools"
 
 
 # 工具自己的超时之外再多等几秒，让工具有机会自己报告“超时”；超过就不再等它（见 Agent._exec_tool）
@@ -42,7 +50,15 @@ class ToolRegistry:
         self._tools: dict[str, Tool] = {}
         # 动态工具来源（如 MCP 服务）：每次取工具列表时调用，连接变化后自动更新
         self._providers: list[Callable[[], list[Tool]]] = []
+        self.opened: set[str] = set()      # 这个任务里已经打开的工具组（Agent 每个任务开始时清空）
         self._register_defaults()
+        self._add(Tool(
+            name=OPEN_TOOLS,
+            description="打开一组外部服务的工具（系统提示“外部服务的工具”里列的组）。打开后下一步就能调用这组工具；"
+                        "同一个任务里打开一次就够了。",
+            parameters={"type": "object", "properties": {"name": {"type": "string", "description": "组名"}},
+                        "required": ["name"]},
+            fn=self._open_group, read_only=True, bookkeeping=True))
 
     # ---------- 注册 ----------
 
@@ -174,8 +190,26 @@ class ToolRegistry:
 
     # ---------- 分发 ----------
 
-    def schemas(self) -> list[dict]:
-        """OpenAI tools 格式。"""
+    def lazy_groups(self, tools: dict[str, Tool] | None = None) -> dict[str, list[str]]:
+        """工具多、平时不发给模型的组：{组名: [工具名]}。"""
+        groups: dict[str, list[str]] = {}
+        for t in (tools or self.all_tools()).values():
+            if t.group:
+                groups.setdefault(t.group, []).append(t.name)
+        return {g: names for g, names in groups.items() if len(names) >= LAZY_GROUP_MIN}
+
+    def schemas(self, lazy: bool = False) -> list[dict]:
+        """OpenAI tools 格式。lazy=True：工具多的组只发已经打开（open_tools）的。"""
+        tools = self.all_tools()
+        hidden = set()
+        if lazy:
+            for g, names in self.lazy_groups(tools).items():
+                if g not in self.opened:
+                    hidden.update(names)
+        elif OPEN_TOOLS in tools:
+            hidden.add(OPEN_TOOLS)
+        if lazy and not self.lazy_groups(tools):
+            hidden.add(OPEN_TOOLS)
         return [
             {
                 "type": "function",
@@ -185,8 +219,50 @@ class ToolRegistry:
                     "parameters": t.parameters,
                 },
             }
-            for t in self.all_tools().values()
+            for t in tools.values() if t.name not in hidden
         ]
+
+    def lazy_prompt(self) -> str:
+        """系统提示里的一段：有哪些没打开的工具组。没有就是空字符串。"""
+        groups = self.lazy_groups()
+        if not groups:
+            return ""
+        lines = ["## 外部服务的工具",
+                 "下面这些外部服务的工具很多，平时没有放在你的工具列表里。要用时先调用 open_tools(name=组名) 打开，"
+                 "打开后就能直接调用（同一个任务里打开一次就够）。用不上就不要打开。"]
+        for g, names in sorted(groups.items()):
+            short = [n.split("__", 1)[-1] for n in names[:12]]
+            more = f" 等 {len(names)} 个" if len(names) > 12 else f"，共 {len(names)} 个"
+            lines.append(f"- {g}：{'、'.join(short)}{more}")
+        return "\n".join(lines)
+
+    def _open_group(self, name: str = "") -> str:
+        groups = self.lazy_groups()
+        name = str(name or "").strip()
+        if name not in groups:
+            return f"错误：没有叫 {name} 的工具组。可以打开的：{'、'.join(sorted(groups)) or '（没有）'}"
+        self.opened.add(name)
+        return f"已打开 {name} 的 {len(groups[name])} 个工具，现在可以直接调用：{'、'.join(groups[name])}"
+
+    def reopen_from(self, messages: list[dict]) -> None:
+        """接着做一个任务时：上次打开过的组（调过 open_tools，或用过组里的工具）重新打开。"""
+        groups = self.lazy_groups()
+        owner = {n: g for g, names in groups.items() for n in names}
+        self.opened = set()
+        for m in messages:
+            for tc in (m.get("tool_calls") or []) if m.get("role") == "assistant" else []:
+                fn = tc.get("function") or {}
+                name = fn.get("name") or tc.get("name", "")
+                if name in owner:
+                    self.opened.add(owner[name])
+                elif name == OPEN_TOOLS:
+                    args = fn.get("arguments") if fn else tc.get("arguments")
+                    try:
+                        args = json.loads(args) if isinstance(args, str) else (args or {})
+                    except ValueError:
+                        args = {}
+                    if isinstance(args, dict) and args.get("name") in groups:
+                        self.opened.add(args["name"])
 
     def is_bookkeeping(self, name: str) -> bool:
         tool = self.all_tools().get(name)
