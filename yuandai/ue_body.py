@@ -201,6 +201,19 @@ def describe(reply: dict) -> str:
         lines.append("动画在播但看不到：动画蓝图的 AnimGraph 里少了 Slot 'DefaultSlot' 节点")
     for name, why in (reply.get("skipped") or {}).items():
         lines.append(f"没播 {name}：{why}")
+    w = reply.get("walk") or {}
+    if w.get("home"):
+        lines.append(f"在家里：{w.get('room') or '?'}（{w.get('spot') or '?'}），镜头 {w.get('camera') or '没有'}，"
+                     f"位置 {w.get('at')}，{'在走' if w.get('walking') else '没在走'}，"
+                     f"姿势 {w.get('pose') or '站着'}，循环播 {w.get('playing') or '没有'}")
+        if w.get("missing"):
+            lines.append(f"缺动画：{w['missing']}")
+        if w.get("problem"):
+            lines.append(f"走动的问题：{w['problem']}")
+    elif w:
+        lines.append("在家里：还没收到远黛的家（远黛的屏幕小世界开着吗？远黛要是旧版，git pull 后重启）")
+    elif (reply.get("world") or "").startswith("编辑器"):
+        lines.append("在家里：要点“运行”或“模拟”她才会走动")
     if "python" in reply:
         lines.append("运行 Python 的通道：" + ("开着" if reply.get("python") else "没开（重新运行 install，再重启 UE）"))
     return "\n".join(lines)

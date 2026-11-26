@@ -11,6 +11,8 @@
 动画放在 /Game/YuanDai/Motions（子文件夹也行），按名字开头分类，大小写随意，前面可以带 A_ / AM_ / AS_：
   wave_01、Laugh、AM_shy_cover_face、idle_look_around、talk_2 ……
 同一类有好几个就随机挑。动画序列（AnimSequence）和蒙太奇（AnimMontage）都行，骨架要和角色一样。
+整套房子（远黛的消息里带着 world）：点了“运行 / 模拟”时把她挪到远黛说的位置、沿路线走，按房间切 CAM_ 镜头；
+走路时循环播 walk*，在做事时循环播 pose_<姿势>（没有就 pose_sit / pose_lie / pose_squat / pose_stand 这类通用的）。
 新放进去的动画 10 秒内自动认出来，不用重启。
 
 角色这边只要一件事：动画蓝图的 AnimGraph 里有一个 Slot 'DefaultSlot' 节点（接在原来的待机动画后面、
@@ -51,7 +53,9 @@ MOTIONS = "/Game/YuanDai/Motions"
 SLOT = "DefaultSlot"
 BLEND = 0.3                 # 淡入淡出秒数
 GESTURES = ("lean_in", "wave", "laugh", "shy", "pout")
-CATEGORIES = GESTURES + ("greet", "idle", "talk", "think", "walk")
+CATEGORIES = GESTURES + ("greet", "idle", "talk", "think", "walk", "pose")
+POSE_GROUPS = ("sit", "lie", "stand", "squat")   # 姿势 id 的第一段：没有这个姿势专门的动画时，用同一类的通用动画
+NO_POSE_LOOP = ("walk", "stand_talk", "lean_in")    # 这些时候不循环姿势动画（走路另放，屏幕前站着用待机）
 _PREFIXES = ("am_", "as_", "a_", "anim_", "mm_")
 _ALIASES = {"lean": "lean_in", "waving": "wave", "bashful": "shy", "embarrass": "shy"}  # Mixamo 的名字也认
 PLAY_IN_EDITOR_WORLD = False   # 不点“模拟”也在编辑器世界里播（先关着，见 Body._anim）
@@ -84,6 +88,38 @@ def run_code(code: str, env: dict) -> dict:
     if len(out) > OUT_MAX:
         out = out[:OUT_MAX] + f"\n…（输出太长，截掉了，共 {len(out)} 字）"
     return {"ok": ok, "output": out}
+
+
+def _strip(name: str) -> str:
+    n = name.lower()
+    for p in _PREFIXES:
+        if n.startswith(p):
+            return n[len(p):]
+    return n
+
+
+def pose_key(name: str) -> str:
+    """姿势动画的名字 → 姿势：pose_sit_write → sit_write，AM_pose_lie_02 → lie_02；不是姿势动画就是空。"""
+    n = _strip(name)
+    return n[5:] if n.startswith("pose_") else ""
+
+
+def _matches(key: str, base: str) -> bool:
+    return key == base or (key.startswith(base + "_") and key[len(base) + 1:].isdigit())
+
+
+def pose_choices(pose: str, keyed: dict) -> list:
+    """这个姿势能循环播的动画：先找这个姿势专门的（pose_sit_write、pose_sit_write_2），
+    没有就用同一类的通用动画（pose_sit、pose_sit_2），再没有就是空（站着待机）。keyed：姿势 → 动画列表。"""
+    if not pose:
+        return []
+    exact = [a for k, lst in keyed.items() if _matches(k, pose) for a in lst]
+    if exact:
+        return exact
+    group = pose.split("_")[0]
+    if group not in POSE_GROUPS:
+        return []
+    return [a for k, lst in keyed.items() if _matches(k, group) for a in lst]
 
 
 def category(name: str) -> str:
@@ -240,12 +276,17 @@ class Walker:
         if not at.get("pos"):
             return None
         mv = w.get("move")
+        pose = str(w.get("pose") or "")
+        if pose == "turn_talk":                       # 原地转头说话：身体还是原来的姿势（躺着的先坐起来）
+            pose = str(w.get("base_pose") or "")
         walking = False
         face = at.get("face")
         pos = (float(at["pos"][0]), float(at["pos"][1]))
         if mv and mv.get("path"):
             dur = max(0.1, float(mv.get("dur") or 0.1))
             elapsed = dur - float(mv.get("left") or 0.0) + (now - self.got)
+            if elapsed >= dur and pose == "walk":
+                pose = str(mv.get("then") or "")     # 走到了、远黛的新状态还没来：先摆到了以后要做的姿势
             if elapsed < dur:
                 span = max(0.1, dur - self.START - self.STOP)
                 frac = (elapsed - self.START) / span
@@ -256,7 +297,34 @@ class Walker:
         self.room = room_at(pos, self.rooms, self.room) if self.rooms else str(w.get("room") or "")
         cam = str((self.rooms.get(self.room) or {}).get("camera") or "")
         return {"pos": pos, "face": None if face is None else float(face), "walking": walking,
-                "room": self.room, "camera": cam, "spot": str(w.get("spot") or "")}
+                "room": self.room, "camera": cam, "spot": str(w.get("spot") or ""),
+                "dest_camera": str((self.rooms.get(str(w.get("room") or "")) or {}).get("camera") or "") if walking else "",
+                "pose": "walk" if walking else ("" if pose in NO_POSE_LOOP else pose)}
+
+
+def in_view(loc, fwd, right, up, hfov: float, vfov: float, target, margin: float = 0.9) -> bool:
+    """target 在不在镜头的画面里（只看视锥，不管有没有被挡住）。向量都是 (x, y, z)，视角是度。"""
+    d = [target[i] - loc[i] for i in range(3)]
+    f = sum(d[i] * fwd[i] for i in range(3))
+    if f < 30.0:                                        # 在镜头后面或者贴着镜头
+        return False
+    r = sum(d[i] * right[i] for i in range(3))
+    u = sum(d[i] * up[i] for i in range(3))
+    return abs(r / f) <= math.tan(math.radians(hfov / 2)) * margin and abs(u / f) <= math.tan(math.radians(vfov / 2)) * margin
+
+
+def choose_camera(current: str, sees: dict, room_cam: str, dest_cam: str, walking: bool) -> str:
+    """挑用哪个镜头（固定机位，按房间）：
+    走路时：现在这个还看得到她就不切（不跳来跳去）→ 目的地房间的看得到 → 她所在房间的看得到 → 别的看得到的；
+    停下来时：她所在房间的看得到就用它 → 现在这个看得到 → 别的看得到的。都看不到：她所在房间的。"""
+    order = [current, dest_cam, room_cam] if walking else [room_cam, current]
+    for c in order:
+        if c and sees.get(c):
+            return c
+    for c, ok in sees.items():
+        if ok:
+            return c
+    return room_cam or current
 
 
 def turn_toward(cur: float, want: float, max_step: float) -> float:
@@ -327,7 +395,13 @@ class Body:
         self.walk_z = None                    # 她原来的高度（不改）
         self.walk_yaw = None                  # 现在的朝向（方位角）
         self.walking = False
+        self.loop_key, self.loop_name = "", ""   # 正在循环播的（walk / 姿势）
+        self.mobility_checked = False
+        self.move_problem = ""
         self.cam_room = None
+        self.view_name = ""                   # 现在画面用的镜头（镜头名，不带 CAM_）
+        self.view_checked = -1e9
+        self.trace_ok = True
         self.cam_actor = None
         self.cams: dict = {}
         self.y_sign = self.cfg.get("y_sign")
@@ -438,7 +512,7 @@ class Body:
         anim = self._anim(now)
         if self.world_kind.startswith("运行") and self.actor is not None:
             self._walk(anim, now)
-        busy = bool(anim is not None and anim.is_any_montage_playing()) or self.walking
+        busy = bool(anim is not None and anim.is_any_montage_playing()) or self.walking or bool(self.loop_name)
         cat = self.brain.decide(msg, now, busy, set(self.assets))
         if cat and anim is not None:
             self._play(anim, cat, now)
@@ -465,6 +539,8 @@ class Body:
             obj = d.get_asset()
             if isinstance(obj, unreal.AnimSequenceBase):
                 found.setdefault(cat, []).append(obj)
+        if {k: len(v) for k, v in found.items()} != {k: len(v) for k, v in self.assets.items()}:
+            self.loop_key = None              # 新放进来动画：重新挑要循环播的
         self.assets = found
 
     def _anim(self, now: float):
@@ -600,32 +676,139 @@ class Body:
             self.walk_yaw = want_yaw if self.walk_yaw is None else \
                 turn_toward(self.walk_yaw, want_yaw, float(self.cfg["turn_speed"]) * dt)
         yaw = (self.walk_yaw if self.walk_yaw is not None else self.actor.get_actor_rotation().yaw - self._yaw_offset())
+        self._ensure_movable()
         self.actor.set_actor_location_and_rotation(unreal.Vector(x, y, self.walk_z),
                                                    unreal.Rotator(roll=0.0, pitch=0.0, yaw=yaw + self._yaw_offset()),
                                                    False, True)
-        self._walk_anim(anim, w["walking"], now)
-        if cam is not None and w["room"] != self.cam_room:
-            self.cam_room = w["room"]
-            self._view(cam)
-        self.walk_info = {"home": True, "room": w["room"], "camera": self._label(cam) if cam else "",
-                          "spot": w["spot"], "walking": w["walking"], "y_sign": self.y_sign,
-                          "problem": self.walk_problem or ("" if cam or not self.cfg.get("cameras")
-                                                           else f"关卡里没有镜头 {CAM_PREFIX}{w['camera']}")}
+        got = self.actor.get_actor_location()
+        if math.hypot(got.x - x, got.y - y) > 5.0:       # 挪了没挪动（静态的、被别的东西拽回去了……）
+            self.move_problem = (f"挪不动她：要到 ({x:.0f}, {y:.0f})，她还在 ({got.x:.0f}, {got.y:.0f})"
+                                 + (f"；{self.mobility_note}" if self.mobility_note else ""))
+        else:
+            self.move_problem = ""
+        self.walking = w["walking"]
+        self._loop(anim, w["pose"], now)
+        if self.cfg.get("cameras") and now - self.view_checked >= 0.25:
+            self.view_checked = now
+            self._pick_view(w, x, y)
+        problems = [p for p in (self.walk_problem, self.move_problem,
+                                "" if cam or not self.cfg.get("cameras") else f"关卡里没有镜头 {CAM_PREFIX}{w['camera']}") if p]
+        missing = ""
+        if w["pose"] and not self.loop_name:
+            missing = f"没有 {w['pose']} 的动画（放 walk*）" if w["pose"] == "walk" else \
+                f"没有 {w['pose']} 的动画（放 pose_{w['pose']} 或 pose_{w['pose'].split('_')[0]}）"
+        self.walk_info = {"home": True, "room": w["room"], "camera": CAM_PREFIX + self.view_name if self.view_name else "",
+                          "spot": w["spot"], "walking": w["walking"], "pose": w["pose"], "playing": self.loop_name,
+                          "missing": missing, "at": [round(got.x), round(got.y)], "y_sign": self.y_sign,
+                          "problem": "；".join(problems)}
 
-    def _walk_anim(self, anim, walking: bool, now: float) -> None:
-        if walking == self.walking:
+    mobility_note = ""
+
+    def _ensure_movable(self) -> None:
+        """她得是“可移动”的才挪得动（静态 / 固定的，UE 不报错、直接不动）。只改运行时的这一份，不改关卡。"""
+        if self.mobility_checked:
             return
-        self.walking = walking
+        self.mobility_checked = True
+        try:
+            root = self.actor.get_editor_property("root_component")
+            mob = root.get_editor_property("mobility")
+            if mob != unreal.ComponentMobility.MOVABLE:
+                root.set_mobility(unreal.ComponentMobility.MOVABLE)
+                self.mobility_note = f"她原来是 {mob}，运行时改成了可移动（关卡里最好也改成“可移动”）"
+        except Exception as e:  # noqa: BLE001
+            self.mobility_note = f"查不了她能不能移动：{type(e).__name__}: {e}"
+
+    def _loop(self, anim, pose: str, now: float) -> None:
+        """一直循环播的动画：走路时 walk，在做事时这件事的姿势（坐着写东西、躺着……）。
+        配的动作（挥手、笑）会打断它，播完自动接着循环。"""
         if anim is None:
             return
-        if walking:
-            choices = [c for c in (self.assets.get("walk") or []) if self._skeleton_ok(c)]
-            if choices:
-                asset = self.rng.choice(choices)
-                anim.play_slot_animation_as_dynamic_montage(asset, SLOT, 0.25, 0.25, float(self.cfg["walk_rate"]), 1000)
-                self.played, self.played_at = f"walk：{asset.get_name()}", now
-        else:
-            anim.montage_stop(0.25)
+        key = pose or ""
+        playing = bool(anim.is_any_montage_playing())
+        if key == self.loop_key and (playing or not key or not self.loop_name):
+            return
+        if key != self.loop_key or not playing:
+            if key == "walk":
+                choices = self.assets.get("walk") or []
+            else:
+                keyed: dict[str, list] = {}
+                for a in self.assets.get("pose") or []:
+                    keyed.setdefault(pose_key(a.get_name()), []).append(a)
+                choices = pose_choices(key, keyed)
+            choices = [c for c in choices if self._skeleton_ok(c)]
+            self.loop_key = key
+            if not choices:
+                if self.loop_name and playing:
+                    anim.montage_stop(0.25)
+                self.loop_name = ""
+                return
+            asset = self.rng.choice(choices)
+            rate = float(self.cfg["walk_rate"]) if key == "walk" else 1.0
+            anim.play_slot_animation_as_dynamic_montage(asset, SLOT, 0.3, 0.3, rate, 100000)
+            self.loop_name = asset.get_name()
+            self.played, self.played_at = f"{key}：{asset.get_name()}", now
+
+    def _cam_view(self, cam):
+        """镜头的位置、朝向和视角（水平、竖直，度）。"""
+        loc = cam.get_actor_location()
+        f, r, u = cam.get_actor_forward_vector(), cam.get_actor_right_vector(), cam.get_actor_up_vector()
+        hfov = 90.0
+        try:
+            comp = cam.get_cine_camera_component()
+            fb = comp.get_editor_property("filmback")
+            hfov = math.degrees(2 * math.atan(fb.get_editor_property("sensor_width") / 2.0
+                                              / max(1.0, comp.get_editor_property("current_focal_length"))))
+        except Exception:  # noqa: BLE001 — 普通相机
+            try:
+                hfov = float(cam.get_editor_property("camera_component").get_editor_property("field_of_view"))
+            except Exception:  # noqa: BLE001
+                pass
+        vfov = math.degrees(2 * math.atan(math.tan(math.radians(hfov) / 2) * 9.0 / 16.0))
+        return (loc.x, loc.y, loc.z), (f.x, f.y, f.z), (r.x, r.y, r.z), (u.x, u.y, u.z), hfov, vfov
+
+    def _blocked(self, a, b) -> bool:
+        """镜头到她之间有没有墙挡着（射线检测）。检测不了就当没挡，但只用她所在房间的镜头。"""
+        try:
+            hit = unreal.SystemLibrary.line_trace_single(
+                self.world, unreal.Vector(*a), unreal.Vector(*b), unreal.TraceTypeQuery.TRACE_TYPE_QUERY1,
+                True, [self.actor], unreal.DrawDebugTrace.NONE, True)
+        except Exception:  # noqa: BLE001
+            self.trace_ok = False
+            return False
+        if isinstance(hit, tuple):
+            hit = hit[-1] if hit and not isinstance(hit[0], bool) else (hit[1] if len(hit) > 1 and hit[0] else None)
+        if hit is None:
+            return False
+        try:
+            parts = unreal.GameplayStatics.break_hit_result(hit)
+            blocking, dist = bool(parts[0]), float(parts[3])
+        except Exception:  # noqa: BLE001
+            return False
+        return blocking and dist < math.dist(a, b) - 40.0
+
+    def _sees(self, cam, x: float, y: float) -> bool:
+        loc, f, r, u, hfov, vfov = self._cam_view(cam)
+        for h in (150.0, 95.0):                          # 头、腰：看得到一处就算
+            t = (x, y, (self.walk_z or 0.0) + h)
+            if in_view(loc, f, r, u, hfov, vfov, t) and not self._blocked(loc, t):
+                return True
+        return False
+
+    def _pick_view(self, w: dict, x: float, y: float) -> None:
+        """按她在哪、看不看得到她，挑一个房间的固定镜头（见 choose_camera）。"""
+        names = {str(r.get("camera") or "") for r in self.walker.rooms.values()} - {""}
+        sees = {}
+        for n in sorted(names):
+            cam = self._camera(n)
+            if cam is not None:
+                sees[n] = self._sees(cam, x, y)
+        if not self.trace_ok:                            # 检测不了墙：只信她所在房间的镜头
+            sees = {n: ok for n, ok in sees.items() if n in (w["camera"], w.get("dest_camera"))}
+        name = choose_camera(self.view_name, sees, w["camera"], w.get("dest_camera", ""), w["walking"])
+        cam = self._camera(name)
+        if cam is not None and name != self.view_name:
+            self.view_name = name
+            self._view(cam)
 
     def _view(self, cam) -> None:
         """画面切到这个镜头：运行时让玩家看这个镜头；模拟时把视口挪到镜头的位置。"""

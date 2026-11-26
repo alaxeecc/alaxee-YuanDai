@@ -957,7 +957,7 @@ class World:
                 "phase": lv.phase, "spot": spot, "room": self.room_of(spot), "pose": pose, "base_pose": base,
                 "look": "viewer" if lv.phase in ("turned", "at_screen") else "",
                 "move": {"from": lv.move_from, "to": lv.move_to, "start": lv.move_start, "end": lv.move_end,
-                         "path": lv.move_path}
+                         "path": lv.move_path, "then": a["pose"] if lv.phase == "living" else ""}
                 if moving else None,
                 "at": self._at(spot),
                 # 原地转头说话时手里的东西还拿着（躺着的先坐起来，手机放下）；走去屏幕前就放下
