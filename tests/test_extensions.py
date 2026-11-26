@@ -298,3 +298,78 @@ def test_media_route_serves_only_saved_images(dirs):
         (dirs["data"] / "settings.local.yaml").write_text("secret: 1", encoding="utf-8")
         assert c.get("/api/media/..%2Fsettings.local.yaml").status_code == 404
         assert c.get("/api/media/mcp-20260101-000000-abcdef.png").status_code == 404
+
+
+def _free_port() -> int:
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _wait(cond, seconds: float) -> bool:
+    import time
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_mcp_remote_not_running_explains_and_reconnects_by_itself(tmp_path, monkeypatch):
+    """像 Unreal MCP：UE 没开时连不上——说清楚原因；之后那边起来了，远黛自己连上，不用点“重新连接”。"""
+    import yuandai.mcp_client as mc
+    monkeypatch.setattr(mc, "WATCH_EVERY", 0.2)
+    monkeypatch.setattr(mc, "retry_after", lambda fails, remote: 0.3)
+    port = _free_port()
+    script = tmp_path / "later_server.py"                 # 一开始还“没打开”
+    cfg = demo_config(tmp_path / "mcp.json", {
+        "unreal": {"url": f"http://127.0.0.1:{port}/mcp"},
+        "later": {"command": sys.executable, "args": [str(script)]},
+    })
+    m = McpManager(cfg, tmp_path / "logs", environ={"DEMO_TOKEN": "t"})
+    try:
+        m.reload()
+        st = {s["name"]: s for s in m.status()["servers"]}
+        assert st["unreal"]["status"] == "error"
+        err = st["unreal"]["error"]
+        assert "那边没有在运行" in err and "Unreal MCP" in err and "远黛会自己连上" in err, err
+        assert st["later"]["status"] == "error" and st["demo"]["status"] == "connected"
+        script.write_text(DEMO.read_text(encoding="utf-8"), encoding="utf-8")     # 现在“打开”了
+        assert _wait(lambda: {s["name"]: s["status"] for s in m.status()["servers"]}["later"] == "connected", 30), \
+            m.status()
+        assert "later__add" in [t.name for t in m.tools()]
+        assert m.servers["later"].fails == 0 and m.servers["later"].next_try == 0
+        assert {s["name"]: s for s in m.status()["servers"]}["unreal"]["status"] == "error"   # 还是连不上的照样等着
+        assert m.servers["unreal"].fails >= 1
+    finally:
+        m.close()
+
+
+def test_mcp_retry_backoff():
+    from yuandai.mcp_client import retry_after
+    assert [retry_after(n, True) for n in range(5)] == [10, 20, 40, 60, 60]
+    assert retry_after(0, False) == 30 and retry_after(10, False) == 600
+
+
+def test_mcp_save_does_not_overwrite_changes_made_elsewhere(dirs):
+    tmp = dirs["tmp"]
+    (tmp / "work").mkdir()
+    cfg = tmp / "config.yaml"
+    cfg.write_text(f"working_dir: {tmp / 'work'}\ndata_dir: {dirs['data']}\n", encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp / ".env", local_path=dirs["data"] / "settings.local.yaml",
+                  environ={}, builtin_skills=dirs["builtin"])
+    c = TestClient(create_app(st, transport=httpx.MockTransport(lambda r: httpx.Response(500))),
+                   base_url="http://127.0.0.1:8765")
+    cfgp = st.extensions.mcp.config_path
+    cfgp.parent.mkdir(parents=True, exist_ok=True)
+    cfgp.write_text('{"mcpServers": {"a": {"command": "x", "disabled": true}}}', encoding="utf-8")
+    base = c.get("/api/mcp/config").json()["text"]
+    newer = '{"mcpServers": {"a": {"command": "x", "disabled": true}, "b": {"command": "y", "disabled": true}}}'
+    cfgp.write_text(newer, encoding="utf-8")              # 比如“给她加本事”刚加了一项
+    r = c.post("/api/mcp/config", json={"text": '{"mcpServers": {"c": {"command": "z", "disabled": true}}}', "base": base})
+    assert r.status_code == 409 and "别处改过" in r.json()["detail"]
+    assert cfgp.read_text(encoding="utf-8") == newer
+    r = c.post("/api/mcp/config", json={"text": '{"mcpServers": {"c": {"command": "z", "disabled": true}}}', "base": newer})
+    assert r.status_code == 200 and [s["name"] for s in r.json()["mcp"]["servers"]] == ["c"]

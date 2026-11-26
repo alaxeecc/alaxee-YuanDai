@@ -872,6 +872,17 @@ async function run(viewport, label, full) {
       expect(await visible("#input"), "陪伴模式没有输入框");
       expect(!(await visible("#messages")), "陪伴模式还显示着对话记录");
       await shot("陪伴模式");
+      // 停在陪伴时关掉再打开（刷新）：整页脚本要正常跑完——房间图有、登录等按钮能用、对话列表加载了
+      await page.reload({ waitUntil: "networkidle0" });
+      await sleep(800);
+      await waitFor(async () => (await page.$eval("#stage-img", (e) => getComputedStyle(e).backgroundImage)).includes("/static/rooms/"),
+        5000, "停在陪伴时刷新，房间图没有了");
+      await nav("settings", "cloud");
+      await page.$eval("#pi-login", (e) => { e.hidden = false; });
+      await page.$eval("#pi-email", (e) => { e.value = ""; });
+      await page.click("#pi-signin");
+      await waitFor(async () => (await text("#pi-login-result")).includes("请填写邮箱和密码"), 3000, "停在陪伴时刷新后，点“登录”没反应");
+      await nav("chat");
       await page.click('.seg-btn[data-mode="chat"]');
       await sleep(300);
       expect(await visible("#messages") && !(await visible("#stage")), "切回聊天不对");

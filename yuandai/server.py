@@ -29,7 +29,6 @@ from typing import Any
 import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import camera as cam
@@ -145,6 +144,36 @@ class CodeWatch:
 
 CODE = CodeWatch()
 RUNNING_VERSION = CODE.version
+
+
+def _snapshot_webui() -> dict[str, bytes]:
+    """启动时把网页的 html / js / css 读进内存，之后一直用这一份。
+
+    更新了程序文件但还没重启时，网页仍是和后台配套的旧版（顶上提示重启），
+    不会出现“新网页 + 旧后台”对不上、按钮点了没反应的情况。图片等其他文件照常从磁盘读。"""
+    out: dict[str, bytes] = {}
+    for f in WEBUI_DIR.rglob("*"):
+        if f.suffix in (".html", ".js", ".css") and f.is_file():
+            try:
+                out[f.relative_to(WEBUI_DIR).as_posix()] = f.read_bytes()
+            except OSError:
+                pass
+    return out
+
+
+WEB_SNAPSHOT = _snapshot_webui()
+_WEB_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+
+
+def _web_file(rel: str):
+    data = WEB_SNAPSHOT.get(rel)
+    if data is not None:
+        return Response(data, media_type=_WEB_TYPES[Path(rel).suffix])
+    root = WEBUI_DIR.resolve()
+    path = (WEBUI_DIR / rel).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise HTTPException(404, "没有这个文件")
+    return FileResponse(path)
 RESTART_CODE = 75   # 和 launch.py 一致：退出码为它时，启动器会重新启动远黛
 
 
@@ -746,6 +775,7 @@ class SkillRestoreIn(BaseModel):
 
 class McpConfigIn(BaseModel):
     text: str = Field(max_length=200_000)
+    base: str | None = Field(default=None, max_length=200_000)   # 网页打开时读到的内容：文件在别处改过就不覆盖
 
 
 class EvalRunIn(BaseModel):
@@ -1046,14 +1076,16 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.get("/")
     def index():
-        return FileResponse(WEBUI_DIR / "index.html")
+        return _web_file("index.html")
 
-    app.mount("/static", StaticFiles(directory=WEBUI_DIR), name="static")
+    @app.get("/static/{rel:path}")
+    def static_file(rel: str):
+        return _web_file(rel)
 
     @app.get("/world")
     def world_page():
         """远黛的房间（网页临时窗口；可以全屏，也可以用动态壁纸软件当壁纸）。"""
-        return FileResponse(WEBUI_DIR / "world.html")
+        return _web_file("world.html")
 
     @app.get("/api/ping")
     def ping():
@@ -2428,9 +2460,13 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(400, str(e)) from e
         path = st.extensions.mcp.config_path
         try:
-            old_text = path.read_text(encoding="utf-8").strip()
+            old_text = path.read_text(encoding="utf-8-sig").strip()
         except OSError:
             old_text = ""
+        if body.base is not None and body.base.strip() != old_text and body.text.strip() != old_text:
+            # 比如刚在“给她加本事”里加了一项：框里还是旧内容，直接保存会把刚加的冲掉
+            raise HTTPException(409, "配置在别处改过了（比如刚在“给她加本事”里加了一项），为了不把它冲掉，这次没有保存。"
+                                     "框里已经换成最新的内容，请在上面再改一次")
         if body.text.strip() != old_text:
             _confirm("修改外部服务（它们可以在你电脑上运行程序）")
         path.parent.mkdir(parents=True, exist_ok=True)

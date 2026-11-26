@@ -1139,16 +1139,21 @@ const SKILL_STATUS = { enabled: ["已启用", "ok"], disabled: ["已停用", ""]
 const skillOpen = new Set();        // 展开了“详情”的 Skill
 const MCP_STATUS = { connected: ["已连接", "ok"], connecting: ["连接中", "warn"], error: ["连接失败", "neg"], disabled: ["已停用", ""] };
 
+var mcpBase = null;          // 框里的配置是基于哪一版读到的（保存时带上，文件在别处改过就不覆盖）
+var mcpDirty = false;        // 框里有没保存的修改
+var extPoll = 0;
+async function loadMcpConfig(force) {
+  const c = await api("/api/mcp/config");
+  if (force || !mcpDirty) { $("#mcp-config").value = c.text; mcpDirty = false; mcpBase = c.text; }
+  $("#mcp-path").textContent = "保存在 " + c.path;
+}
 async function loadExtensions(withConfig) {
   try {
     renderExtensions(await api("/api/extensions"));
-    if (withConfig) {
-      const c = await api("/api/mcp/config");
-      $("#mcp-config").value = c.text;
-      $("#mcp-path").textContent = "保存在 " + c.path;
-    }
+    if (withConfig) await loadMcpConfig(false);
   } catch (e) { toast(e.message, true); }
 }
+$("#mcp-config").addEventListener("input", () => { mcpDirty = true; });
 
 function renderExtensions(info) {
   const sl = $("#skill-list");
@@ -1235,7 +1240,11 @@ function renderExtensions(info) {
     card.append(body);
     ml.append(card);
   }
-  if (info.mcp.servers.some((s) => s.status === "connecting")) setTimeout(() => loadExtensions(false), 2000);
+  // 连接中的勤一点看；断开的远黛会自己重连，隔一会儿看一眼（只在这一页开着时）
+  clearTimeout(extPoll);
+  const wait = info.mcp.servers.some((s) => s.status === "connecting") ? 2000
+    : info.mcp.servers.some((s) => s.status === "error") ? 8000 : 0;
+  if (wait) extPoll = setTimeout(() => { if (ml.offsetParent) { loadExtensions(false); loadCatalog(); } }, wait);
 }
 
 $("#refresh-ext").addEventListener("click", () => loadExtensions(false));
@@ -1312,10 +1321,17 @@ async function catalogCall(url, btn, busyText) {
     out.className = "hint " + (r.ok ? "ok" : "err");
     toast(r.message || "好了", !r.ok);
     loadExtensions(false);
+    loadMcpConfig(false).catch(() => {});
   } catch (e) {
     out.textContent = e.message; out.className = "hint err";
     toast(e.message, true);
     btn.disabled = false; btn.textContent = label;
+    // 错误写在这一项上，一直留着（只弹一下提示，容易以为“加上又消失了”）
+    const card = btn.closest(".cat-item");
+    if (card) {
+      card.querySelector(".cat-error")?.remove();
+      card.insertBefore(el("p", "hint err cat-error", "没加上：" + e.message), card.querySelector(".cat-foot"));
+    }
   }
 }
 
@@ -1480,11 +1496,17 @@ async function mcpAction(path, body, btn, doneText) {
   btn.disabled = true;
   const old = btn.textContent;
   btn.textContent = "连接中…（第一次可能要下载，最多约 1 分钟）";
-  try { renderExtensions(await api(path, body)); toast(doneText); }
-  catch (e) { toast(e.message, true); }
-  finally { btn.disabled = false; btn.textContent = old; }
+  try {
+    renderExtensions(await api(path, body));
+    toast(doneText);
+    await loadMcpConfig(true);
+    loadCatalog();
+  } catch (e) {
+    toast(e.message, true);
+    if (path === "/api/mcp/config" && /别处改过/.test(e.message)) await loadMcpConfig(true).catch(() => {});
+  } finally { btn.disabled = false; btn.textContent = old; }
 }
-$("#mcp-save").addEventListener("click", (e) => mcpAction("/api/mcp/config", { text: $("#mcp-config").value }, e.currentTarget, "已保存"));
+$("#mcp-save").addEventListener("click", (e) => mcpAction("/api/mcp/config", { text: $("#mcp-config").value, base: mcpBase }, e.currentTarget, "已保存"));
 $("#mcp-reload").addEventListener("click", (e) => mcpAction("/api/mcp/reload", {}, e.currentTarget, "已重新连接"));
 
 // ================================================================ 任务
@@ -2677,6 +2699,17 @@ $("#ui-calm").addEventListener("change", (e) => { lsSet(CALM_KEY, e.target.check
 // ================================================================ 主画面：聊天为主 / 陪伴（她为主）
 // 陪伴：她的房间铺满窗口，她说的话变成字幕，输入框浮在下面；对话记录还在，切回“聊天”就看得到。
 let mode = "chat";
+// 房间图（setMode 在页面一打开就会用到，所以放在它前面：放在后面时，上次停在“陪伴”会让整页脚本中断）
+const ROOM_SHOTS = { bedroom: true, living: true, kitchen: false, hall: false, closet: false, bath: false };
+function roomImage(room) {
+  if (!(room in ROOM_SHOTS)) room = "bedroom";
+  if (!ROOM_SHOTS[room]) return `/static/rooms/${room}.jpg`;
+  const h = new Date().getHours();
+  const when = h >= 7 && h < 17 ? "day" : (h >= 17 && h < 19) || (h >= 5 && h < 7) ? "dusk" : "night";
+  return `/static/rooms/${room}_${when}.jpg`;
+}
+const NEED_LABEL = { plant_water: "花的水分", desk_tidy: "书桌整洁" };
+const ROOM_NAMES = { bedroom: "卧室", living: "客厅", kitchen: "厨房", hall: "玄关", closet: "衣帽间", bath: "浴室" };
 function setMode(m) {
   mode = m === "her" ? "her" : "chat";
   document.body.classList.toggle("mode-her", mode === "her");
@@ -2724,15 +2757,6 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ================================================================ 她此刻：在哪个房间、在做什么（顶上的光球 + 右边的小窗 + 陪伴的背景）
-const ROOM_SHOTS = { bedroom: true, living: true, kitchen: false, hall: false, closet: false, bath: false };
-function roomImage(room) {
-  if (!(room in ROOM_SHOTS)) room = "bedroom";
-  if (!ROOM_SHOTS[room]) return `/static/rooms/${room}.jpg`;
-  const h = new Date().getHours();
-  const when = h >= 7 && h < 17 ? "day" : (h >= 17 && h < 19) || (h >= 5 && h < 7) ? "dusk" : "night";
-  return `/static/rooms/${room}_${when}.jpg`;
-}
-const NEED_LABEL = { plant_water: "花的水分", desk_tidy: "书桌整洁" };
 function renderPresence(info) {
   presenceInfo = info;
   const s = info.state;
@@ -2778,7 +2802,6 @@ function renderPresence(info) {
   }
   list.hidden = !evs.length;
 }
-const ROOM_NAMES = { bedroom: "卧室", living: "客厅", kitchen: "厨房", hall: "玄关", closet: "衣帽间", bath: "浴室" };
 async function loadPresence() {
   if (presenceBusy) return;
   presenceBusy = true;
@@ -2873,20 +2896,22 @@ async function loadTaskBadge() {
 setInterval(() => { if (document.visibilityState === "visible" && !running) loadTaskBadge(); }, 60000);
 
 (async () => {
+  // 每一块各自加载：哪一块出错只影响它自己（以前一处出错，后面的房间、对话列表都不加载了）
+  const step = async (what, fn) => {
+    try { await fn(); return true; } catch (e) { console.error(what, e); toast(`${what}没加载出来：${e.message}`, true); return false; }
+  };
   checkStale();
-  try {
-    await loadState();
-    await loadHistory();
-    pollFeed();
-    loadChats(); loadPresence(); loadTaskBadge();
-    if (state.interrupted && state.interrupted.length) {
-      toast(`有 ${state.interrupted.length} 个任务上次没做完，可以在左边“她在做的事”页点“继续”`);
-    }
-    if (!state.configured) showView("settings");
-    else { $("#input").focus(); scrollDown(); }
-  } catch (e) {
-    toast("连接远黛失败：" + e.message, true);
+  const ok = await step("远黛的状态", loadState);
+  loadPresence(); loadTaskBadge();
+  step("以前的对话列表", loadChats);
+  await step("这次对话", loadHistory);
+  pollFeed();
+  if (!ok) return;
+  if (state.interrupted && state.interrupted.length) {
+    toast(`有 ${state.interrupted.length} 个任务上次没做完，可以在左边“她在做的事”页点“继续”`);
   }
+  if (!state.configured) showView("settings");
+  else { $("#input").focus(); scrollDown(); }
 })();
 
 // ================================================================ 云端记忆（PI）

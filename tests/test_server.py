@@ -665,3 +665,16 @@ def test_ext_catalog_endpoints(env):
     assert c.post("/api/ext/catalog/nope/add").status_code == 404
     assert c.post("/api/ext/runtime/java").status_code == 404
     assert c.post("/api/ext/catalog/docx/remove").json()["ok"]          # 没加过也能“拿掉”，不报错
+
+
+def test_webpage_matches_the_running_backend(env, monkeypatch):
+    """更新了文件但还没重启：网页仍用启动时那一份（和后台配套），不会“新网页 + 旧后台”对不上。"""
+    import yuandai.server as srv
+    c = env["client"]
+    monkeypatch.setitem(srv.WEB_SNAPSHOT, "app.js", b"// started with this one")
+    r = c.get("/static/app.js")
+    assert r.text == "// started with this one" and r.headers["content-type"].startswith("text/javascript")
+    assert c.get("/static/rooms/bedroom_day.jpg").headers["content-type"] == "image/jpeg"   # 图片照常从磁盘读
+    assert c.get("/static/../server.py").status_code == 404
+    assert c.get("/static/%2e%2e/server.py").status_code == 404
+    assert c.get("/static/nope.js").status_code == 404
