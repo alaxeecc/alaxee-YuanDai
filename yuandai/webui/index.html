@@ -136,20 +136,55 @@
       <div class="page">
         <header class="page-head">
           <h2>她记得的</h2>
-          <p>远黛在每次对话里都会参考这些内容，换了新对话、重启以后也记得。你在聊天里说“记住……”或者“那条不对”，她会自己记下或更正。记忆不会被删除：不再适用的可以“否定”，原文和原因都会保留，随时可以撤回。</p>
+          <p>远黛每次对话都会参考这些。记忆按类别放好；说的是同一件事的几条，她会合成一条更完整的。不对的点“否定”——原文和原因都留着，随时能撤回。</p>
         </header>
+
+        <div class="card mem-overview">
+          <div class="mem-summary">
+            <div><b id="mem-total">0</b><span>件事</span></div>
+            <p id="mem-sub" class="hint"></p>
+          </div>
+          <div class="mem-kinds" id="mem-kinds" role="tablist" aria-label="按类别看"></div>
+          <div class="mem-search">
+            <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+            <input id="mem-search" type="search" placeholder="找一条记忆，例如：咖啡、生日、团子" autocomplete="off">
+          </div>
+        </div>
+
+        <div id="memory-list" class="mem-groups"></div>
+
+        <details class="card mem-history" id="mem-history">
+          <summary><span>改过的和你否定的</span><small class="hint" id="mem-history-count"></small></summary>
+          <p class="hint">被合并的：内容都在合并后的那条里，在那条上点“拆开”可以恢复。被更正的：你说过不对，新的说法替代了它。你否定的：远黛不会再这样认为，也不会换个说法再猜。</p>
+          <div id="memory-old" class="memory-list"></div>
+        </details>
+
+        <form id="memory-form" class="card memory-form">
+          <h3>让她记住一件事</h3>
+          <textarea id="memory-content" rows="2" placeholder="例如：我喜欢简洁的回答"></textarea>
+          <div class="row">
+            <select id="memory-kind" aria-label="类别">
+              <option value="fact">关于你</option><option value="preference">喜好习惯</option>
+              <option value="plan">计划</option><option value="event">经历</option><option value="other">其他</option>
+            </select>
+            <input id="memory-tags" placeholder="标签（可选，空格分隔）">
+            <button type="submit" class="primary">记住</button>
+          </div>
+        </form>
+
         <div class="card memory-auto">
           <label class="switch-line"><input type="checkbox" id="memory-auto">
-            <span>从聊天里自动记住<small>对话停下 20 秒后，远黛把刚才的聊天看一遍，记下以后用得上的关于你的事（每次多用一次模型调用）。只记你亲口说的；她猜的会标明“远黛猜的”。你纠正过她的结论（“不是这样的，我的情况是……”），她会顺便总结一条“学到的”做事方法，以后遇到类似情况照着做；学歪了点“否定”。</small></span></label>
+            <span><b>从聊天里自动记住</b><small>对话停下 20 秒后，她把刚才的聊天看一遍，记下以后用得上的关于你的事；记多了会顺便把重复的合成一条。只把你亲口说的算“你说的”，她猜的会标出来。你纠正过她（“不是这样的……”），她会总结一条“学到的”做事方法。</small></span></label>
           <div class="row">
             <span id="memory-auto-status" class="hint"></span>
             <span class="grow"></span>
             <button type="button" class="ghost small" id="memory-organize">现在整理</button>
+            <button type="button" class="ghost small" id="memory-merge" title="把说的是同一件事的几条合成一条（旧的保留，可以拆开）">合并重复的</button>
             <button type="button" class="ghost small" id="memory-organize-old" title="把开启这个功能以前的聊天记录也看一遍（已经记着的不会重复记）">整理以前的聊天</button>
           </div>
         </div>
-        <div class="card" id="meaning-card">
-          <h3>按意思找记忆 <span class="hint">记忆多了以后，换个说法也能想起来（例如问“我家那只小家伙”，能找到“养了一只英短猫”）</span></h3>
+        <details class="card fold" id="meaning-card">
+          <summary><b>按意思找记忆</b><span class="hint">可选 · 换个说法也能想起来（问“我家那只小家伙”能找到“养了一只英短猫”）</span></summary>
           <label class="field">
             <span>向量服务 <a id="mn-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
             <select id="mn-provider"></select>
@@ -168,16 +203,7 @@
             <button type="button" id="mn-test" class="ghost small">测试</button>
             <span id="mn-result" class="test-result"></span>
           </div>
-        </div>
-        <form id="memory-form" class="card memory-form">
-          <textarea id="memory-content" rows="2" placeholder="让远黛记住一件事，例如：我喜欢简洁的回答"></textarea>
-          <div class="row">
-            <input id="memory-tags" placeholder="标签（可选，用空格分隔，例如：偏好 饮食）">
-            <button type="submit" class="primary">记住</button>
-          </div>
-        </form>
-        <label class="switch-line small"><input type="checkbox" id="show-negated"> 显示已否定的记忆</label>
-        <div id="memory-list" class="memory-list"></div>
+        </details>
       </div>
     </section>
 
@@ -186,15 +212,14 @@
       <div class="page">
         <header class="page-head">
           <h2>她在做的事</h2>
-          <p>你交给远黛的每件事都会一步步记下来。没做完的（被停止、出错、卡住、远黛被关掉）点“继续”接着做，不用从头再来。测她的能力、让她自我改进在“设置 → 高级”。</p>
+          <p>交给她的每件事都一步步记着。没做完的（被停止、出错、卡住、远黛被关掉）放在最上面，点“继续”接着做；做完的按日子收好，不会越堆越长。</p>
         </header>
-        <div class="card">
-          <h3>最近的任务</h3>
-          <div class="ext-actions">
-            <button class="ghost small" id="tasks-refresh">刷新</button>
-          </div>
-          <div id="task-list" class="memory-list"></div>
+        <div class="card task-overview">
+          <div class="task-counts" id="task-counts"></div>
+          <button class="ghost small" id="tasks-refresh">刷新</button>
         </div>
+        <div id="task-list" class="task-groups"></div>
+        <div class="more-row"><button class="ghost" id="tasks-more" hidden>再看 20 件</button></div>
       </div>
     </section>
 
@@ -588,7 +613,18 @@
         </div>
         </div>
         <div class="set-pane" data-pane="ext">
-        <p class="pane-intro">Skills 教远黛做特定的事；MCP 让她能用别的软件和网站的功能。两者和用哪个模型无关，换模型不用重新设置。</p>
+        <div class="card catalog-card" id="catalog-card">
+          <h3>给她加本事 <span class="hint">挑需要的点“加上”，不需要了点“拿掉”。都是来源可靠、在 Windows 上能用的。</span></h3>
+          <div class="explain">
+            <div><b>Skill = 一份做事说明书</b><span>教她把某一类事做好（比如做 Word、做 Excel）。她遇到这类事时自己翻出来照着做。</span></div>
+            <div><b>MCP = 一个新工具</b><span>让她能用别的软件（比如自己开浏览器、操作 Windows 窗口）。加上后她自己决定什么时候用。</span></div>
+          </div>
+          <div id="catalog-runtime" class="catalog-runtime" hidden></div>
+          <div id="catalog-list" class="catalog-list"></div>
+          <p class="hint" id="catalog-result"></p>
+        </div>
+        <h4 class="pane-sub">自己装</h4>
+        <p class="pane-intro">在 GitHub 上看到别的 Skill 或 MCP 服务，也可以自己装。两者和用哪个模型无关，换模型不用重新设置。</p>
         <div class="card">
           <h3>Skills <span class="hint" id="skill-count"></span></h3>
           <p class="hint">安装方法：在 GitHub 上找到 Skill，复制网页地址（整个仓库或其中某个 Skill 文件夹都行），粘贴到下面的框里，点“安装”。也可以把 Skill 文件夹（里面有 SKILL.md）放进 Skills 文件夹，再点“刷新”。</p>

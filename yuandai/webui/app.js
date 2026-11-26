@@ -69,7 +69,7 @@ function renderMarkdown(src) {
 // 设置页两层分栏：上面一排是大类（模型与花费、声音……），下面是这一类里的几页；一次只看一页，不用长长地往下翻。
 // 记住上次看的是哪一页
 const SET_TAB_KEY = "yuandai-settings-tab";
-const TAB_LOADERS = { ext: () => loadExtensions(true), evals: () => loadEvals(), improve: () => loadImprove() };
+const TAB_LOADERS = { ext: () => { loadExtensions(true); loadCatalog(); }, evals: () => loadEvals(), improve: () => loadImprove() };
 function showSettingsTab(tab) {
   const tabs = [...document.querySelectorAll(".set-tab")];
   if (!tabs.some((b) => b.dataset.tab === tab)) tab = "model";
@@ -832,20 +832,105 @@ document.addEventListener("visibilitychange", pollFeed);
 
 // ================================================================ 记忆
 let memoryReq = 0;
+let memAll = [];                 // 全部记忆（新的在前），每条带 info：来龙去脉
+const memState = { kind: "", open: {}, query: "" };
 async function loadMemories() {
-  const list = $("#memory-list");
   const my = ++memoryReq;            // 连续刷新时只显示最后一次的结果，避免重复
   try {
     const r = await api("/api/memories");
     if (my !== memoryReq) return;
     renderKeeper(r.keeper);
-    const showNeg = $("#show-negated").checked;
-    const items = r.memories.filter((m) => showNeg || m.status === "active");
-    list.innerHTML = "";
-    if (!items.length) { list.append(el("div", "empty-list", r.memories.length ? "没有有效的记忆（勾选上面可以查看已否定的）" : "还没有记忆。在上面写下想让远黛记住的事。")); return; }
-    for (const m of items) list.append(renderMemory(m));
+    memAll = r.memories;
+    renderMemoryPage();
   } catch (e) { toast(e.message, true); }
 }
+
+// 一条记忆现在是什么情况：active 在用 / merged 被合并 / corrected 被更正 / denied 你否定的
+function memState_(m) { return (m.info && m.info.state) || (m.status === "active" ? "active" : "denied"); }
+const KIND_ORDER = ["fact", "preference", "plan", "event", "lesson", "other"];
+const KIND_NOTE = { fact: "你是谁、身边的人和事", preference: "你喜欢什么、希望她怎么做", plan: "你打算做的事", event: "发生过的事",
+  lesson: "她被你纠正后总结的做事方法", other: "" };
+const GROUP_PREVIEW = 5, GROUP_PAGE = 30;
+function kindOf(m) { return KIND_ORDER.includes(m.kind) ? m.kind : "other"; }
+function memMatches(m, q) {
+  if (!q) return true;
+  const hay = (m.content + " " + (m.evidence || "") + " " + (m.tags || []).join(" ")).toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+}
+
+function renderMemoryPage() {
+  const active = memAll.filter((m) => memState_(m) === "active");
+  const old = memAll.filter((m) => memState_(m) !== "active");
+  const byId = Object.fromEntries(memAll.map((m) => [m.id, m]));
+  // 概况
+  $("#mem-total").textContent = active.length;
+  const week = active.filter((m) => m.created_at && Date.now() / 1000 - m.created_at < 7 * 86400).length;
+  const guessed = active.filter((m) => m.source === "agent_inferred" && m.kind !== "lesson").length;
+  $("#mem-sub").textContent = [week ? `最近 7 天新记了 ${week} 件` : "最近 7 天没有新记的",
+    guessed ? `${guessed} 件是她猜的` : "", old.length ? `${old.length} 条改过或否定过` : ""].filter(Boolean).join(" · ");
+  // 类别
+  const counts = {};
+  for (const m of active) counts[kindOf(m)] = (counts[kindOf(m)] || 0) + 1;
+  const kinds = $("#mem-kinds");
+  kinds.innerHTML = "";
+  const tab = (id, label, n) => {
+    const b = el("button", "mem-kind" + (memState.kind === id ? " active" : ""));
+    b.type = "button"; b.setAttribute("role", "tab");
+    b.append(el("span", "", label), el("b", "", String(n)));
+    b.addEventListener("click", () => { memState.kind = memState.kind === id ? "" : id; renderMemoryPage(); });
+    kinds.append(b);
+  };
+  tab("", "全部", active.length);
+  for (const k of KIND_ORDER) if (counts[k]) tab(k, MEMORY_KINDS[k], counts[k]);
+  // 分组列表
+  const list = $("#memory-list");
+  list.innerHTML = "";
+  const q = memState.query.trim();
+  const shown = active.filter((m) => (!memState.kind || kindOf(m) === memState.kind) && memMatches(m, q));
+  if (!active.length) {
+    list.append(el("div", "card empty-list", "还没有记忆。在聊天里说“记住……”，或者在下面写一件想让她记住的事。"));
+  } else if (!shown.length) {
+    list.append(el("div", "card empty-list", q ? `没有找到和“${q}”有关的记忆` : "这一类还没有记忆"));
+  }
+  for (const k of KIND_ORDER) {
+    const items = shown.filter((m) => kindOf(m) === k);
+    if (!items.length) continue;
+    const sec = el("section", "card mem-group");
+    sec.dataset.kind = k;
+    const head = el("header", "mem-group-head");
+    head.append(el("h3", "", MEMORY_KINDS[k]), el("span", "count", String(items.length)));
+    if (KIND_NOTE[k]) head.append(el("span", "hint", KIND_NOTE[k]));
+    sec.append(head);
+    const box = el("div", "mem-rows");
+    // 搜索或只看这一类时全部展开；否则每类先看最近几条
+    const limit = q || memState.kind ? Math.max(GROUP_PAGE, memState.open[k] || 0) : (memState.open[k] || GROUP_PREVIEW);
+    for (const m of items.slice(0, limit)) box.append(renderMemory(m, byId));
+    sec.append(box);
+    if (items.length > limit) {
+      const more = el("button", "mem-more", limit <= GROUP_PREVIEW ? `展开全部 ${items.length} 条` : `再显示 ${Math.min(GROUP_PAGE, items.length - limit)} 条`);
+      more.type = "button";
+      more.addEventListener("click", () => { memState.open[k] = limit <= GROUP_PREVIEW ? GROUP_PAGE : limit + GROUP_PAGE; renderMemoryPage(); });
+      sec.append(more);
+    } else if (!q && !memState.kind && (memState.open[k] || 0) > GROUP_PREVIEW) {
+      const less = el("button", "mem-more", "收起");
+      less.type = "button";
+      less.addEventListener("click", () => { memState.open[k] = 0; renderMemoryPage(); });
+      sec.append(less);
+    }
+    list.append(sec);
+  }
+  // 改过的和否定的
+  $("#mem-history").hidden = !old.length;
+  $("#mem-history-count").textContent = old.length ? `${old.length} 条` : "";
+  const oldBox = $("#memory-old");
+  oldBox.innerHTML = "";
+  for (const m of old.filter((m) => memMatches(m, q)).slice(0, 200)) oldBox.append(renderMemory(m, byId));
+}
+let memSearchTimer = null;
+$("#mem-search").addEventListener("input", (e) => {
+  clearTimeout(memSearchTimer);
+  memSearchTimer = setTimeout(() => { memState.query = e.target.value; renderMemoryPage(); }, 120);
+});
 
 const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "学到的" };
 const MEMORY_VIA = { agent: "聊天时记下", auto: "自动整理", manual: "手动添加" };
@@ -860,6 +945,7 @@ function renderKeeper(k) {
   else if (k.pending) s.textContent = k.enabled ? `还有 ${k.pending} 段聊天等远黛空闲时整理` : `有 ${k.pending} 段聊天没整理`;
   else if (k.last_run) s.textContent = "聊天都整理过了（" + new Date(k.last_run * 1000).toLocaleString("zh-CN") + "）";
   else s.textContent = "";
+  if (k.merge_error && !k.running) s.textContent += `${s.textContent ? " · " : ""}上次合并没成功：${k.merge_error}`;
 }
 
 async function organizeMemories(includeOld, btn) {
@@ -881,6 +967,20 @@ async function organizeMemories(includeOld, btn) {
 }
 $("#memory-organize").addEventListener("click", (e) => organizeMemories(false, e.currentTarget));
 $("#memory-organize-old").addEventListener("click", (e) => organizeMemories(true, e.currentTarget));
+$("#memory-merge").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  const s = $("#memory-auto-status");
+  s.classList.remove("neg"); s.textContent = "正在找说的是同一件事的记忆…（要调用模型，可能要等十几秒）";
+  try {
+    const r = await api("/api/memories/merge", {});
+    if (!r.ok) toast("合并没成功：" + r.error, true);
+    else toast(r.merged.length ? `合并了 ${r.merged.length} 组（旧的都留着，可以拆开）` : "看过了，没有需要合并的");
+    renderKeeper(r.keeper);
+  } catch (err) { toast(err.message, true); }
+  btn.disabled = false;
+  loadMemories();
+});
 // ----- 按意思找记忆（向量服务）
 let meaningInfo = null;
 function setMeaningResult(text, cls) { const r = $("#mn-result"); r.textContent = text; r.className = "test-result " + (cls || ""); }
@@ -950,49 +1050,84 @@ $("#memory-auto").addEventListener("change", async (e) => {
   catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
 });
 
-function renderMemory(m) {
-  const neg = m.status !== "active";
-  const card = el("div", "memory" + (neg ? " negated" : ""));
+function memWho(m) {
+  return m.kind === "lesson" ? "她从你的纠正里学的" : m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的";
+}
+function memDate(t) { return t ? new Date(t * 1000).toLocaleDateString("zh-CN", { year: "numeric", month: "numeric", day: "numeric" }) : ""; }
+
+function renderMemory(m, byId = {}) {
+  const state = memState_(m);
+  const info = m.info || {};
+  const card = el("div", "memory" + (state !== "active" ? " negated " + state : ""));
+  card.dataset.id = m.id;
   const body = el("div", "m-body");
   body.append(el("div", "m-content", m.content));
   const meta = el("div", "m-meta");
-  if (m.created_at) meta.append(el("span", "", new Date(m.created_at * 1000).toLocaleDateString("zh-CN")));
-  if (MEMORY_KINDS[m.kind]) meta.append(el("span", "tag", MEMORY_KINDS[m.kind]));
-  meta.append(el("span", "", m.kind === "lesson" ? "她从你的纠正里学的" : m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的"));
+  meta.append(el("span", "who " + (m.source === "agent_inferred" && m.kind !== "lesson" ? "guess" : ""), memWho(m)));
+  if (m.created_at) meta.append(el("span", "", memDate(m.created_at)));
   if (MEMORY_VIA[m.via]) meta.append(el("span", "", MEMORY_VIA[m.via]));
-  if (m.replaces) meta.append(el("span", "", "更正了旧的一条"));
+  if (state !== "active" && MEMORY_KINDS[m.kind]) meta.append(el("span", "tag", MEMORY_KINDS[m.kind]));
+  if ((info.parts || []).length) meta.append(el("span", "tag", `合并了 ${info.parts.length} 条`));
+  if (m.replaces && state === "active") meta.append(el("span", "", "更正过"));
   (m.tags || []).forEach((t) => meta.append(el("span", "tag", "#" + t)));
-  if (neg) {
+  if (state === "merged") meta.append(el("span", "badge", "已合并进新的一条"));
+  else if (state === "corrected") meta.append(el("span", "badge warn", "已更正"));
+  else if (state === "denied") {
     const last = (m.events || []).filter((e) => e.action === "negated").pop();
     meta.append(el("span", "badge neg", "已否定" + (last && last.reason ? `：${last.reason}` : "")));
   }
+  // 展开看：依据、合并来历、被谁替代
+  const toggle = el("button", "m-toggle", m.kind === "lesson" ? "你纠正她时说的" : "依据和来历");
+  toggle.type = "button";
+  toggle.addEventListener("click", () => card.classList.toggle("open"));
+  meta.append(toggle);
   body.append(meta);
-  if (m.evidence) body.append(el("div", "m-evidence", m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”` : `依据：“${m.evidence}”`));
-  const btn = el("button", "ghost small", neg ? "撤回否定" : "否定");
-  btn.title = neg ? "让这条记忆重新生效" : "不再作为依据（原文保留，可撤回）";
-  btn.addEventListener("click", async () => {
-    try {
-      if (neg) await api(`/api/memories/${encodeURIComponent(m.id)}/restore`, {});
-      else {
-        const reason = prompt("为什么这条不再适用？（可以不填）", "");
-        if (reason === null) return;
-        await api(`/api/memories/${encodeURIComponent(m.id)}/forget`, { reason });
-      }
-      loadMemories();
-    } catch (e) { toast(e.message, true); }
-  });
-  card.append(body, btn);
+  const more = body;
+  const inner = el("div", "m-more-body m-more");
+  if (m.evidence) inner.append(el("div", "m-evidence", m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”` : `依据：“${m.evidence}”`));
+  if ((info.parts || []).length) {
+    inner.append(el("div", "m-sub", "由这几条合成："));
+    const ul = el("ul", "m-parts");
+    for (const id of info.parts) ul.append(el("li", "", (byId[id] && byId[id].content) || id));
+    inner.append(ul);
+  }
+  if (info.into && byId[info.into]) inner.append(el("div", "m-sub", (state === "merged" ? "合并进了：" : "现在的说法：") + byId[info.into].content));
+  if (m.replaces && byId[m.replaces]) inner.append(el("div", "m-sub", "以前记的是：" + byId[m.replaces].content));
+  if (!inner.children.length) inner.append(el("div", "m-sub", "没有记下原话（" + (MEMORY_VIA[m.via] || "手动添加") + "）"));
+  more.append(inner);
+  card.append(body);
+
+  const acts = el("div", "m-acts");
+  const act = (label, title, fn) => {
+    const b = el("button", "ghost small", label);
+    b.type = "button"; b.title = title;
+    b.addEventListener("click", async () => { try { if ((await fn()) !== false) loadMemories(); } catch (e) { toast(e.message, true); } });
+    acts.append(b);
+  };
+  if (state === "active") {
+    act("否定", "不再作为依据（原文保留，可撤回）", async () => {
+      const reason = prompt("为什么这条不再适用？（可以不填）", "");
+      if (reason === null) return false;
+      await api(`/api/memories/${encodeURIComponent(m.id)}/forget`, { reason });
+    });
+    if ((info.parts || []).length) act("拆开", "恢复成原来的几条", async () => {
+      const r = await api(`/api/memories/${encodeURIComponent(m.id)}/split`, {});
+      toast(`已拆开，恢复了 ${r.restored.length} 条`);
+    });
+  } else if (state === "denied" || state === "corrected") {
+    act("撤回否定", "让这条记忆重新生效", () => api(`/api/memories/${encodeURIComponent(m.id)}/restore`, {}));
+  }
+  if (acts.children.length) card.append(acts);
   return card;
 }
 
-$("#show-negated").addEventListener("change", loadMemories);
 $("#memory-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const content = $("#memory-content").value.trim();
   if (!content) return;
   const tags = $("#memory-tags").value.split(/[\s,，]+/).filter(Boolean);
   try {
-    await api("/api/memories", { content, tags });
+    await api("/api/memories", { content, tags, kind: $("#memory-kind").value });
     $("#memory-content").value = ""; $("#memory-tags").value = "";
     toast("记住了");
     loadMemories();
@@ -1104,6 +1239,85 @@ function renderExtensions(info) {
 }
 
 $("#refresh-ext").addEventListener("click", () => loadExtensions(false));
+
+// ---------- 给她加本事（精选的 Skills / MCP）----------
+const CAT_STATE = { connected: ["已连上", "ok"], connecting: ["连接中…", "warn"], error: ["没连上", "neg"], disabled: ["已停用", ""],
+  on: ["已加上", "ok"], off: ["已停用", ""] };
+function renderCatalog(c) {
+  const list = $("#catalog-list");
+  list.innerHTML = "";
+  const rt = $("#catalog-runtime");
+  const missing = Object.entries(c.runtimes).filter(([, v]) => !v.path).map(([k, v]) => [k, v.name]);
+  rt.hidden = !missing.length;
+  rt.innerHTML = "";
+  if (missing.length) {
+    rt.append(el("span", "", `有几项需要先准备运行环境（${missing.map((m) => m[1]).join("、")}）。点一下会装进远黛自己的环境里，不改系统设置，大约要下载 30–60 MB。`));
+    for (const [k, name] of missing) {
+      const b = el("button", "ghost small go", "准备 " + name);
+      b.type = "button";
+      b.addEventListener("click", () => catalogCall(`/api/ext/runtime/${k}`, b, "正在下载安装…"));
+      rt.append(b);
+    }
+  }
+  for (const it of c.items) {
+    const card = el("div", "cat-item" + (it.added ? " added" : "") + (it.advanced ? " advanced" : ""));
+    card.dataset.id = it.id;
+    const top = el("div", "cat-top");
+    top.append(el("span", "cat-type " + it.type, it.type === "skill" ? "Skill" : "MCP"), el("b", "", it.name));
+    if (it.advanced) top.append(el("span", "badge warn", "进阶"));
+    const st = it.added ? CAT_STATE[it.state] : null;
+    if (st) top.append(el("span", "badge " + st[1], st[0] + (it.state === "connected" && it.tools ? ` · ${it.tools} 个功能` : "")));
+    card.append(top);
+    card.append(el("p", "cat-gives", it.gives));
+    card.append(el("p", "cat-try", `试试对她说：“${it.try}”`));
+    if (it.warn) card.append(el("p", "cat-warn", it.warn));
+    if (it.added && it.error) card.append(el("p", "hint err", it.error));
+    if (it.conflict) card.append(el("p", "hint err", "mcp.json 里已经有一个同名的服务（你自己加的），这一项没有覆盖它"));
+    const foot = el("div", "cat-foot");
+    foot.append(el("small", "hint", it.source));
+    if (it.blocked && (!it.added || it.type === "skill")) {
+      const note = el("small", "cat-blocked", it.blocked);
+      if (it.type === "skill") {
+        const go = el("button", "link", "去打开");
+        go.type = "button";
+        go.addEventListener("click", () => showView("settings", "perm"));
+        note.append(go);
+      }
+      foot.append(note);
+    }
+    const btn = el("button", it.added ? "ghost small" : "primary small", it.added ? "拿掉" : "加上");
+    btn.type = "button";
+    btn.disabled = !it.added && it.type === "mcp" && !!it.blocked;
+    btn.addEventListener("click", () => {
+      if (!it.added && it.advanced && !confirm(`${it.name}：${it.warn}\n\n确定加上吗？`)) return;
+      catalogCall(`/api/ext/catalog/${it.id}/${it.added ? "remove" : "add"}`, btn, it.added ? "正在拿掉…" : (it.type === "mcp" ? "正在连接…（第一次要下载）" : "正在下载…"));
+    });
+    foot.append(btn);
+    card.append(foot);
+    list.append(card);
+  }
+}
+async function loadCatalog() {
+  try { renderCatalog(await api("/api/ext/catalog")); } catch (e) { $("#catalog-result").textContent = e.message; }
+}
+async function catalogCall(url, btn, busyText) {
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = busyText;
+  const out = $("#catalog-result");
+  out.className = "hint"; out.textContent = "";
+  try {
+    const r = await api(url, {});
+    renderCatalog(r);
+    out.textContent = r.message || "";
+    out.className = "hint " + (r.ok ? "ok" : "err");
+    toast(r.message || "好了", !r.ok);
+    loadExtensions(false);
+  } catch (e) {
+    out.textContent = e.message; out.className = "hint err";
+    toast(e.message, true);
+    btn.disabled = false; btn.textContent = label;
+  }
+}
 
 async function skillAction(path, body, button, doneText) {
   if (button) button.disabled = true;
@@ -1310,58 +1524,120 @@ function eventText(e) {
   return d.error || d.reason || (d.answer || "").slice(0, 160) || "";
 }
 
-let taskReq = 0;
-async function loadTasks() {
-  const my = ++taskReq;
-  let r;
-  try { r = await api("/api/tasks"); } catch (e) { return toast(e.message, true); }
-  if (my !== taskReq) return;
+function renderTask(t) {
+  const card = el("div", "memory task");
+  const body = el("div", "m-body");
+  body.append(el("div", "m-content", t.goal || "（空）"));
+  const meta = el("div", "m-meta");
+  meta.append(el("span", "badge " + (TASK_STATUS[t.status] || ""), t.status_text));
+  if (t.verification) meta.append(el("span", "badge " + (VERDICT[t.verification.verdict] || VERDICT.unsure)[1], (VERDICT[t.verification.verdict] || VERDICT.unsure)[0]));
+  meta.append(el("span", "", fmtTime(t.created)));
+  meta.append(el("span", "", `模型 ${t.model_calls} 次 · 工具 ${t.tool_calls} 次` + (t.runs > 1 ? ` · 做了 ${t.runs} 次` : "")));
+  body.append(meta);
+  if (t.error && t.status !== "completed" && t.status !== "partial") {
+    const err = el("div", "hint err task-error");
+    err.innerHTML = renderMarkdown(t.error);
+    body.append(err);
+  }
+  const detail = el("details", "task-events");
+  detail.append(el("summary", "", "查看过程"));
+  detail.addEventListener("toggle", async () => {
+    if (!detail.open || detail.dataset.loaded) return;
+    detail.dataset.loaded = "1";
+    try {
+      const d = await api(`/api/tasks/${encodeURIComponent(t.task_id)}`);
+      const ol = el("ol", "event-list");
+      for (const e of d.events) {
+        const li = el("li");
+        li.append(el("b", "", EVENT_LABELS[e.type] || e.type), el("span", "", " " + eventText(e)));
+        ol.append(li);
+      }
+      if (d.sequence_problems.length) ol.append(el("li", "err", "记录不完整：" + d.sequence_problems.join("；")));
+      detail.append(ol);
+    } catch (e) { detail.append(el("div", "hint err", e.message)); }
+  });
+  body.append(detail);
+  card.append(body);
+  if (t.resumable) {
+    const b = el("button", "ghost small go", "继续");
+    b.addEventListener("click", () => resumeTask(t.task_id, t.goal));
+    card.append(b);
+  }
+  return card;
+}
+
+// 做完的按日子分组：今天 / 昨天 / 这周 / 某年某月
+function dayLabel(t) {
+  const d = new Date(t * 1000), now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
+  if (t >= start) return "今天";
+  if (t >= start - 86400) return "昨天";
+  if (t >= start - 6 * 86400) return "这周";
+  return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
+}
+let taskReq = 0, taskDone = [], taskDoneTotal = 0;
+const taskOpen = {};
+function taskSection(title, items, opts = {}) {
+  const sec = el("section", "card task-group" + (opts.cls ? " " + opts.cls : ""));
+  const head = el("header", "mem-group-head");
+  head.append(el("h3", "", title), el("span", "count", String(opts.count ?? items.length)));
+  if (opts.note) head.append(el("span", "hint", opts.note));
+  sec.append(head);
+  const box = el("div", "mem-rows");
+  const limit = opts.preview && !taskOpen[title] ? opts.preview : items.length;
+  for (const t of items.slice(0, limit)) box.append(renderTask(t));
+  sec.append(box);
+  if (items.length > limit) {
+    const more = el("button", "mem-more", `展开全部 ${items.length} 件`);
+    more.type = "button";
+    more.addEventListener("click", () => { taskOpen[title] = true; renderTaskGroups(); });
+    sec.append(more);
+  }
+  return sec;
+}
+let taskData = null;
+function renderTaskGroups() {
+  const r = taskData;
   const list = $("#task-list");
   list.innerHTML = "";
-  if (!r.tasks.length) list.append(el("div", "empty-list", "还没有任务。在“对话”里交给远黛一件事，就会出现在这里。"));
-  for (const t of r.tasks) {
-    const card = el("div", "memory task");
-    const body = el("div", "m-body");
-    body.append(el("div", "m-content", t.goal || "（空）"));
-    const meta = el("div", "m-meta");
-    meta.append(el("span", "badge " + (TASK_STATUS[t.status] || ""), t.status_text));
-    if (t.verification) meta.append(el("span", "badge " + (VERDICT[t.verification.verdict] || VERDICT.unsure)[1], (VERDICT[t.verification.verdict] || VERDICT.unsure)[0]));
-    meta.append(el("span", "", fmtTime(t.created)));
-    meta.append(el("span", "", `模型 ${t.model_calls} 次 · 工具 ${t.tool_calls} 次` + (t.runs > 1 ? ` · 做了 ${t.runs} 次` : "")));
-    body.append(meta);
-    if (t.error && t.status !== "completed" && t.status !== "partial") {
-      const err = el("div", "hint err task-error");
-      err.innerHTML = renderMarkdown(t.error);
-      body.append(err);
-    }
-    const detail = el("details", "task-events");
-    detail.append(el("summary", "", "查看过程"));
-    detail.addEventListener("toggle", async () => {
-      if (!detail.open || detail.dataset.loaded) return;
-      detail.dataset.loaded = "1";
-      try {
-        const d = await api(`/api/tasks/${encodeURIComponent(t.task_id)}`);
-        const ol = el("ol", "event-list");
-        for (const e of d.events) {
-          const li = el("li");
-          li.append(el("b", "", EVENT_LABELS[e.type] || e.type), el("span", "", " " + eventText(e)));
-          ol.append(li);
-        }
-        if (d.sequence_problems.length) ol.append(el("li", "err", "记录不完整：" + d.sequence_problems.join("；")));
-        detail.append(ol);
-      } catch (e) { detail.append(el("div", "hint err", e.message)); }
-    });
-    body.append(detail);
-    card.append(body);
-    if (t.resumable) {
-      const b = el("button", "primary", "继续");
-      b.addEventListener("click", () => resumeTask(t.task_id, t.goal));
-      card.append(b);
-    }
-    list.append(card);
+  const counts = $("#task-counts");
+  counts.innerHTML = "";
+  const stat = (n, label, cls) => { const d = el("div", "task-count " + (cls || "")); d.append(el("b", "", String(n)), el("span", "", label)); counts.append(d); };
+  stat(r.running.length, "正在做", r.running.length ? "warn" : "");
+  stat(r.unfinished.length, "没做完", r.unfinished.length ? "neg" : "");
+  stat(taskDoneTotal, "做完 / 放下的");
+  if (!r.running.length && !r.unfinished.length && !taskDoneTotal) {
+    list.append(el("div", "card empty-list", "还没有任务。在“对话”里交给远黛一件事，就会出现在这里。"));
   }
+  if (r.running.length) list.append(taskSection("正在做", r.running));
+  if (r.unfinished.length) list.append(taskSection("没做完，可以继续", r.unfinished, { cls: "attention", note: "点“继续”从停下的地方接着做", preview: 5 }));
+  const byDay = new Map();
+  for (const t of taskDone) {
+    const k = dayLabel(t.created || 0);
+    if (!byDay.has(k)) byDay.set(k, []);
+    byDay.get(k).push(t);
+  }
+  let first = true;
+  for (const [k, items] of byDay) {
+    list.append(taskSection(k, items, { preview: first ? 8 : 3, cls: "done" }));
+    first = false;
+  }
+  const more = $("#tasks-more");
+  more.hidden = taskDone.length >= taskDoneTotal;
+  more.textContent = `再看更早的 ${Math.min(20, taskDoneTotal - taskDone.length)} 件（还有 ${taskDoneTotal - taskDone.length} 件）`;
 }
-$("#tasks-refresh").addEventListener("click", loadTasks);
+async function loadTasks(append = false) {
+  const my = ++taskReq;
+  let r;
+  try { r = await api(`/api/tasks/overview?offset=${append ? taskDone.length : 0}&limit=20`); } catch (e) { return toast(e.message, true); }
+  if (my !== taskReq) return;
+  taskData = r;
+  taskDone = append ? taskDone.concat(r.done) : r.done;
+  taskDoneTotal = r.done_total;
+  renderTaskGroups();
+}
+$("#tasks-more").addEventListener("click", () => loadTasks(true));
+$("#tasks-refresh").addEventListener("click", () => loadTasks());
 
 // ---------- 能力评估 ----------
 let evalTimer = null;
@@ -2586,8 +2862,8 @@ async function deleteChat(c) {
 // ================================================================ “她在做的事”上的小红点：没做完、可以继续的任务
 async function loadTaskBadge() {
   try {
-    const r = await api("/api/tasks?limit=30");
-    const n = r.tasks.filter((t) => t.resumable).length;
+    const r = await api("/api/tasks/overview?limit=1");
+    const n = r.unfinished.length;
     const b = $("#tasks-badge");
     b.textContent = n > 9 ? "9+" : String(n);
     b.hidden = !n;

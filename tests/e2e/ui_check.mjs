@@ -172,14 +172,21 @@ async function run(viewport, label, full) {
       await page.type("#memory-content", "我喜欢简洁的回答");
       await page.click('#memory-form button[type="submit"]');
       await waitFor(async () => (await text("#memory-list")).includes("我喜欢简洁的回答"), 5000, "记忆没有出现");
-      await page.click("#memory-list .memory button");
+      expect((await text('#memory-list .mem-group[data-kind="fact"]')).includes("我喜欢简洁的回答"), "手动加的没有放进“关于你”");
+      expect(Number(await text("#mem-total")) >= 1, "概况里的条数不对：" + (await text("#mem-total")));
+      await page.click("#memory-list .memory .m-acts button");
       await waitFor(async () => !(await text("#memory-list")).includes("我喜欢简洁的回答"), 5000, "否定后仍在有效列表");
-      await page.click("#show-negated");
-      await waitFor(async () => (await page.$$("#memory-list .memory.negated")).length === 1, 5000, "勾选后看不到已否定的记忆");
-      await page.click("#memory-list .memory.negated button");
-      await waitFor(async () => (await page.$$("#memory-list .memory.negated")).length === 0
+      expect(await visible("#mem-history"), "否定后没有出现“改过的和你否定的”");
+      await page.click("#mem-history summary");
+      await waitFor(async () => (await page.$$("#memory-old .memory.denied")).length === 1, 5000, "看不到已否定的记忆");
+      await page.click("#memory-old .memory.denied .m-acts button");
+      await waitFor(async () => ((await page.$$("#memory-old .memory")).length === 0 || !(await visible("#mem-history")))
         && (await page.$$("#memory-list .memory")).length === 1, 5000, "撤回没有生效");
-      await page.click("#show-negated");
+      // 搜索：找不到时有提示，清空后恢复
+      await page.type("#mem-search", "没有这回事");
+      await waitFor(async () => (await text("#memory-list")).includes("没有找到"), 3000, "搜索没有生效");
+      await page.$eval("#mem-search", (e) => { e.value = ""; e.dispatchEvent(new Event("input")); });
+      await waitFor(async () => (await text("#memory-list")).includes("我喜欢简洁的回答"), 3000, "清空搜索后没有恢复");
     });
 
     await step("记忆：聊天里说“记住”，远黛真的记下（新对话也带着）", async () => {
@@ -191,7 +198,8 @@ async function run(viewport, label, full) {
       await nav("memory");
       await waitFor(async () => (await text("#memory-list")).includes("用户对花生过敏"), 5000, "记忆页没有这条");
       const card = await page.$$eval("#memory-list .memory", (xs) => xs.map((e) => e.innerText).find((t) => t.includes("花生")));
-      expect(card.includes("聊天时记下") && card.includes("依据") && card.includes("关于你"), "记忆没有显示来源/依据/类别：" + card);
+      expect(card.includes("聊天时记下") && card.includes("依据"), "记忆没有显示来源/依据：" + card);
+      expect((await text('#memory-list .mem-group[data-kind="fact"]')).includes("花生"), "没有放进“关于你”这一类");
     });
 
     await step("记忆：自动整理聊天（现在整理）", async () => {
@@ -219,13 +227,31 @@ async function run(viewport, label, full) {
       await page.click("#memory-organize");
       await waitFor(async () => (await text("#memory-list")).includes("晚上九点以后"), 15000, "整理后没有学到");
       const card = await page.$$eval("#memory-list .memory", (xs) => xs.map((e) => e.innerText).find((t) => t.includes("九点以后")));
-      expect(card.includes("学到的") && card.includes("她从你的纠正里学的") && card.includes("你纠正她时说的"),
-        "学到的做事方法标注不对：" + card);
+      expect(card.includes("她从你的纠正里学的") && card.includes("你纠正她时说的"), "学到的做事方法标注不对：" + card);
+      expect((await text('#memory-list .mem-group[data-kind="lesson"]')).includes("九点以后"), "没有放进“学到的”这一类");
       expect(!card.includes("远黛猜的"), "学到的不该标“远黛猜的”：" + card);
+    });
+
+    await step("记忆：同一件事的几条合成一条，可以拆开", async () => {
+      await nav("memory");
+      await page.type("#memory-content", "旺财是一只柴犬");
+      await page.click('#memory-form button[type="submit"]');
+      await waitFor(async () => (await text("#memory-list")).includes("旺财是一只柴犬"), 5000, "没有记下柴犬");
+      await page.click("#memory-merge");
+      await waitFor(async () => (await text("#memory-list")).includes("用户家的狗叫旺财，是一只柴犬"), 15000, "没有合并");
+      const card = await page.$$eval("#memory-list .memory", (xs) => xs.map((e) => e.innerText).find((t) => t.includes("是一只柴犬")));
+      expect(card.includes("合并了 2 条") && card.includes("拆开"), "合并后的那条标注不对：" + card);
+      const contents = await page.$$eval("#memory-list .m-content", (xs) => xs.map((e) => e.textContent));
+      expect(!contents.includes("旺财是一只柴犬") && !contents.includes("用户家的狗叫旺财"), "合并前的还在有效列表里：" + contents.join(" | "));
+      await page.evaluate(() => [...document.querySelectorAll("#memory-list .memory")].find((e) => e.innerText.includes("是一只柴犬"))
+        .querySelectorAll(".m-acts button")[1].click());
+      await waitFor(async () => { const c = await page.$$eval("#memory-list .m-content", (xs) => xs.map((e) => e.textContent));
+        return c.includes("旺财是一只柴犬") && c.includes("用户家的狗叫旺财") && !c.includes("用户家的狗叫旺财，是一只柴犬"); }, 5000, "拆开没有恢复原来的几条");
     });
 
     await step("记忆：按意思找（向量服务设置和测试）", async () => {
       await nav("memory");
+      await page.$eval("#meaning-card", (e) => { e.open = true; });
       await waitFor(async () => (await page.$$("#mn-provider option")).length >= 4, 8000, "向量服务列表没有加载");
       const first = await text("#mn-result");
       expect(first.includes("只按关键词") && first.includes("Key"), "没设置时的提示不对：" + first);
@@ -253,6 +279,10 @@ async function run(viewport, label, full) {
       await page.click("#goto-ext");
       await sleep(300);
       expect(await visible('.set-pane[data-pane="ext"]'), "点“去添加”没有打开 Skills / MCP 页");
+      await waitFor(async () => (await page.$$("#catalog-list .cat-item")).length >= 6, 5000, "“给她加本事”没有列出推荐");
+      const cat = await text("#catalog-list");
+      expect(cat.includes("Word 文档") && cat.includes("自己用浏览器") && cat.includes("试试对她说"), "推荐列表内容不对：" + cat.slice(0, 200));
+      expect(cat.includes("允许执行系统命令"), "没打开执行命令时应该提示 Skill 用不了");
     });
 
     await step("扩展：技能列表、停用和启用", async () => {
@@ -382,18 +412,24 @@ async function run(viewport, label, full) {
     await step("任务页：列表、过程记录", async () => {
       await nav("tasks");
       await waitFor(async () => (await page.$$("#task-list .memory")).length >= 5, 5000, "任务列表没有内容");
-      const first = await page.$eval("#task-list .memory", (e) => e.innerText);
-      expect(first.includes("修不好") && first.includes("已完成") && first.includes("做了 2 次"), "最新任务的状态不对：" + first.slice(0, 200));
-      const second = await page.$eval("#task-list .memory:nth-child(2)", (e) => e.innerText);
-      expect(second.includes("慢任务") && second.includes("已完成") && second.includes("做了 2 次"), "慢任务的状态不对：" + second.slice(0, 200));
-      await page.click("#task-list .memory .task-events summary");
-      await waitFor(async () => (await text("#task-list .memory .event-list")).includes("继续"), 5000, "过程记录里没有“继续”");
-      const ev = await text("#task-list .memory .event-list");
+      expect((await text("#task-counts")).includes("做完"), "任务概况不对：" + (await text("#task-counts")));
+      expect((await text("#task-list")).includes("今天"), "做完的任务没有按日子分组");
+      const cardText = (goal) => page.$$eval("#task-list .memory", (xs, g) => (xs.find((e) => e.innerText.includes(g)) || {}).innerText || "", goal);
+      const openEvents = (goal) => page.evaluate((g) => [...document.querySelectorAll("#task-list .memory")].find((e) => e.innerText.includes(g))
+        .querySelector(".task-events summary").click(), goal);
+      const eventsOf = (goal) => page.$$eval("#task-list .memory", (xs, g) => { const c = xs.find((e) => e.innerText.includes(g)); const l = c && c.querySelector(".event-list"); return l ? l.innerText : ""; }, goal);
+      const first = await cardText("修不好");
+      expect(first.includes("已完成") && first.includes("做了 2 次"), "“修不好”任务的状态不对：" + first.slice(0, 200));
+      const second = await cardText("慢任务");
+      expect(second.includes("已完成") && second.includes("做了 2 次"), "慢任务的状态不对：" + second.slice(0, 200));
+      await openEvents("修不好");
+      await waitFor(async () => (await eventsOf("修不好")).includes("继续"), 5000, "过程记录里没有“继续”");
+      const ev = await eventsOf("修不好");
       expect(ev.includes("部分完成") && ev.includes("继续前的进度说明") && ev.includes("调用工具") && ev.includes("完成检查"),
         "过程记录不完整：" + ev.slice(0, 300));
-      await page.click("#task-list .memory:nth-child(2) .task-events summary");
-      await waitFor(async () => (await text("#task-list .memory:nth-child(2) .event-list")).includes("不再等模型"), 5000, "慢任务的过程记录里没有“不再等模型”");
-      const ev2 = await text("#task-list .memory:nth-child(2) .event-list");
+      await openEvents("慢任务");
+      await waitFor(async () => (await eventsOf("慢任务")).includes("不再等模型"), 5000, "慢任务的过程记录里没有“不再等模型”");
+      const ev2 = await eventsOf("慢任务");
       expect(ev2.includes("停止") && ev2.includes("你点了停止"), "慢任务过程记录不完整：" + ev2.slice(0, 300));
     });
 
@@ -498,6 +534,9 @@ async function run(viewport, label, full) {
       expect(await visible("#p-shell") && await visible("#perm-save") && !(await visible("#voice-card")), "权限栏不对");
       const before = await page.$eval("#p-verify", (e) => e.checked);
       expect((await page.$eval("#p-stall", (e) => e.value)) === "10", "卡住多久就停下默认应是 10 分钟");
+      const stall = await page.$eval("#p-stall", (e) => e.getBoundingClientRect().width);
+      const stallText = await page.$eval("#p-stall", (e) => e.previousElementSibling.getBoundingClientRect().width);
+      expect(stall < 160 && stallText > 200, `“卡住多久就停下”排版不对：输入框 ${stall}px，说明 ${stallText}px`);
       await page.click("#p-verify");
       await page.$eval("#p-stall", (e) => { e.value = "25"; });
       await page.click("#perm-save");

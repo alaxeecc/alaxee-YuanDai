@@ -139,7 +139,7 @@ def test_install_shortcuts_runs_powershell_with_encoded_script(tmp_path):
 
     made = desktop.install_shortcuts("pyw.exe", tmp_path / "远黛.pyw", tmp_path / "data", run=run)
     assert made == ["C:\\Users\\a\\Desktop\\远黛.lnk", "C:\\x\\Programs\\远黛.lnk"]
-    assert (tmp_path / "data" / "desktop" / "yuandai.ico").stat().st_size > 0
+    assert (tmp_path / "data" / "desktop" / f"yuandai-{desktop.ICON_VERSION}.ico").stat().st_size > 0
     script = base64.b64decode(seen["cmd"][-1]).decode("utf-16-le")
     assert seen["cmd"][0] == "powershell" and "'pyw.exe'" in script and "远黛.pyw" in script
 
@@ -176,3 +176,18 @@ def test_window_has_no_unsupported_flag_and_media_is_preallowed(tmp_path):
     assert ex["media_stream_camera"]["http://127.0.0.1:8765,*"]["setting"] == 1
     pref.write_text("{坏的", encoding="utf-8")
     assert desktop.allow_media(tmp_path / "p", "http://127.0.0.1:8765") is False
+
+
+def test_shortcuts_rebuilt_once_when_icon_changes(tmp_path):
+    """以前建过快捷方式（有旧图标文件）：换了图标后启动时重建一次；没建过的不自作主张去建。"""
+    calls = []
+    assert desktop.refresh_shortcuts(tmp_path, install=lambda data_dir: calls.append(data_dir)) is False   # 从没建过
+    folder = tmp_path / "desktop"
+    folder.mkdir()
+    (folder / "yuandai.ico").write_bytes(b"old")
+    def fake_install(data_dir):
+        calls.append(data_dir)
+        desktop.save_ico(folder / f"yuandai-{desktop.ICON_VERSION}.ico")
+    assert desktop.refresh_shortcuts(tmp_path, install=fake_install) is True
+    assert calls == [tmp_path] and not (folder / "yuandai.ico").exists()
+    assert desktop.refresh_shortcuts(tmp_path, install=fake_install) is False   # 已经是新图标：不再重建

@@ -615,3 +615,53 @@ def test_stall_setting_and_no_step_or_time_limit(env):
     r = save(c, env["work"], max_steps=120)                            # 旧网页还带着 max_steps：不理它
     assert r.status_code == 200 and st.agent.settings.max_steps == 0
     assert r.json()["state"]["settings"]["stall_minutes"] == 25        # 不带 stall_minutes：不改
+
+
+def test_memories_info_merge_and_split(env):
+    """记忆页：每条带来龙去脉；合并后旧的挂在新的下面，拆开能原样恢复。"""
+    from yuandai import memory_merge
+    c, st = env["client"], env["state"]
+    ids = [c.post("/api/memories", json={"content": t, "kind": "fact"}).json()["memory"]["id"]
+           for t in ("用户养了一只猫", "用户的猫叫团子", "用户在仁川工作")]
+    assert c.post("/api/memories", json={"content": "x", "kind": "lesson"}).json()["memory"]["kind"] == ""  # 页面上不能手动加“学到的”
+    new = memory_merge.apply_group(st.memory, [st.memory.get(ids[0]), st.memory.get(ids[1])], "用户养了一只叫团子的猫")
+    got = {m["id"]: m for m in c.get("/api/memories").json()["memories"]}
+    assert got[ids[0]]["info"] == {"state": "merged", "into": new.id, "parts": []}
+    assert sorted(got[new.id]["info"]["parts"]) == sorted(ids[:2]) and got[new.id]["kind"] == "fact"
+    assert got[ids[2]]["info"]["state"] == "active"
+    assert c.post(f"/api/memories/{ids[2]}/split").status_code == 400
+    assert c.post("/api/memories/nope/split").status_code == 404
+    r = c.post(f"/api/memories/{new.id}/split").json()
+    assert sorted(r["restored"]) == sorted(ids[:2])
+    got = {m["id"]: m for m in c.get("/api/memories").json()["memories"]}
+    assert got[ids[0]]["info"]["state"] == "active" and got[new.id]["status"] == "negated"
+
+
+def test_tasks_overview_groups(env):
+    """任务页：正在做 / 没做完 / 做完的（分页）；很久没继续的没做完任务归到做完那边。"""
+    from yuandai.tasks import STALE_DAYS
+    c, st = env["client"], env["state"]
+    old = time.time() - (STALE_DAYS + 1) * 86400
+    for i in range(25):
+        st.tasks.start(f"做完的 {i}").update(status="completed")
+    st.tasks.start("停下的").update(status="stopped")
+    stale = st.tasks.start("很久以前停下的")
+    stale.update(status="stopped")
+    stale.meta.update(created=old, updated=old)
+    from yuandai.tasks import _write_atomic
+    _write_atomic(stale.dir / "meta.json", stale.meta)
+    r = c.get("/api/tasks/overview?limit=20").json()
+    assert [t["goal"] for t in r["unfinished"]] == ["停下的"] and r["running"] == []
+    assert r["done_total"] == 26 and len(r["done"]) == 20
+    r2 = c.get("/api/tasks/overview?offset=20&limit=20").json()
+    assert len(r2["done"]) == 6 and r2["done"][-1]["goal"] == "很久以前停下的" and r2["done"][-1]["resumable"]
+
+
+def test_ext_catalog_endpoints(env):
+    c = env["client"]
+    r = c.get("/api/ext/catalog").json()
+    assert {x["id"] for x in r["items"]} >= {"pdf", "docx", "xlsx", "pptx", "browser", "docs"} and r["allow_shell"] is False
+    assert all(not x["added"] for x in r["items"])
+    assert c.post("/api/ext/catalog/nope/add").status_code == 404
+    assert c.post("/api/ext/runtime/java").status_code == 404
+    assert c.post("/api/ext/catalog/docx/remove").json()["ok"]          # 没加过也能“拿掉”，不报错

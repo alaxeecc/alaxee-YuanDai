@@ -759,6 +759,7 @@ class ChatIn(BaseModel):
 class MemoryIn(BaseModel):
     content: str = Field(min_length=1, max_length=5_000)
     tags: list[str] = []
+    kind: str = ""
 
 
 class ForgetIn(BaseModel):
@@ -1741,6 +1742,18 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return {"tasks": [summarize(m) for m in metas],
                 "interrupted": [m["task_id"] for m in metas if m.get("status") == INTERRUPTED]}
 
+    @app.get("/api/tasks/overview")
+    def tasks_overview(offset: int = 0, limit: int = 20):
+        """任务页：正在做的、没做完可以继续的（最近 STALE_DAYS 天）全列出；做完的（以及放了很久没继续的）分页，
+        新的在前。任务记录一条都不删，只是不再堆在一个列表里。"""
+        from .tasks import group_tasks
+        g = group_tasks(st.tasks.list(limit=0))
+        offset, limit = max(0, offset), max(1, min(limit, 100))
+        return {"running": [summarize(m) for m in g["running"]],
+                "unfinished": [summarize(m) for m in g["unfinished"]],
+                "done": [summarize(m) for m in g["done"][offset:offset + limit]],
+                "done_total": len(g["done"]), "offset": offset}
+
     @app.get("/api/tasks/{task_id}")
     def task_detail(task_id: str):
         meta = st.tasks.meta(task_id)
@@ -2327,6 +2340,78 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             return {"ok": False, "path": str(folder)}
         return {"ok": True, "path": str(folder)}
 
+    # ---------- 给她加本事：精选的 Skills / MCP（ext_catalog）----------
+
+    def _catalog() -> dict:
+        from . import ext_catalog as ec
+        return ec.overview(st.extensions.status(), st.extensions.mcp.config_path, bool(st.settings.allow_shell))
+
+    @app.get("/api/ext/catalog")
+    def ext_catalog_list():
+        return _catalog()
+
+    @app.post("/api/ext/catalog/{item_id}/add")
+    def ext_catalog_add(item_id: str):
+        from . import ext_catalog as ec
+        item = ec.get(item_id)
+        if item is None:
+            raise HTTPException(404, "没有这一项")
+        if item["type"] == "skill":
+            _confirm("从网上安装技能")
+            try:
+                si.install(st.extensions.skills, item["url"], client=st.skill_install_client)
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+            st.extensions.skills.set_status(item["skill"], "enabled")
+            return _catalog() | {"ok": True, "message": f"“{item['name']}”加好了"}
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完再加")
+        _confirm("添加外部服务（它们可以在你电脑上运行程序）")
+        try:
+            ec.add_mcp(st.extensions.mcp.config_path, item)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        st.extensions.mcp.reload(wait=True)
+        cat = _catalog()
+        it = next(x for x in cat["items"] if x["id"] == item_id)
+        if it["state"] == "connected":
+            msg, ok = f"“{item['name']}”加好了，连上了（{it['tools']} 个功能）", True
+        else:
+            msg, ok = f"已经加上，但还没连上：{it['error'] or '第一次要下载，可能要一两分钟，稍后点“重新连接”'}", False
+        return cat | {"ok": ok, "message": msg}
+
+    @app.post("/api/ext/catalog/{item_id}/remove")
+    def ext_catalog_remove(item_id: str):
+        from . import ext_catalog as ec
+        item = ec.get(item_id)
+        if item is None:
+            raise HTTPException(404, "没有这一项")
+        if item["type"] == "skill":
+            if st.extensions.skills.get(item["skill"]) is not None:
+                try:
+                    st.extensions.skills.remove(item["skill"])
+                except ValueError as e:
+                    raise HTTPException(409, str(e)) from e
+                si.forget_source(st.extensions.skills, item["skill"])
+            return _catalog() | {"ok": True, "message": f"拿掉了“{item['name']}”（Skills 列表的历史里能恢复）"}
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完再改")
+        try:
+            ec.remove_mcp(st.extensions.mcp.config_path, item)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        st.extensions.mcp.reload(wait=True)
+        return _catalog() | {"ok": True, "message": f"拿掉了“{item['name']}”"}
+
+    @app.post("/api/ext/runtime/{kind}")
+    def ext_runtime(kind: str):
+        """一键准备运行环境：把 Node.js / uv 装进远黛自己的 Python 环境。"""
+        from . import ext_catalog as ec
+        if kind not in ec.RUNTIMES:
+            raise HTTPException(404, "不认识的运行环境")
+        ok, message = ec.install_runtime(kind)
+        return _catalog() | {"ok": ok, "message": message}
+
     @app.get("/api/mcp/config")
     def mcp_config():
         path = st.extensions.mcp.config_path
@@ -2364,8 +2449,28 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.get("/api/memories")
     def memories():
-        return {"memories": [_memory_dict(m) for m in reversed(st.memory.list_all())],
+        """全部记忆（新的在前），每条带来龙去脉 info：在用 / 被合并（into）/ 被更正（into）/ 你否定的；合并来的有 parts。"""
+        from .memory import describe
+        all_mem = st.memory.list_all()
+        info = describe(all_mem)
+        return {"memories": [{**_memory_dict(m), "info": info.get(m.id, {})} for m in reversed(all_mem)],
                 "keeper": st.keeper.status(), "cloud": st.pi.migrated}
+
+    @app.post("/api/memories/merge")
+    def merge_memories():
+        """把说的是同一件事的几条合成一条（旧的保留，可以拆开）。"""
+        return {**st.keeper.merge_now(), "keeper": st.keeper.status()}
+
+    @app.post("/api/memories/{memory_id}/split")
+    def split_memory(memory_id: str):
+        from . import memory_merge
+        try:
+            restored = memory_merge.split(st.memory, memory_id)
+        except KeyError:
+            raise HTTPException(404, "找不到这条记忆")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True, "restored": restored}
 
     @app.post("/api/memory/auto")
     def memory_auto(body: MemoryAutoIn):
@@ -2441,7 +2546,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/memories")
     def add_memory(body: MemoryIn):
         tags = [t.strip().lstrip("#") for t in body.tags if t.strip().lstrip("#")]
-        m = st.agent.remember(body.content.strip(), tags)
+        from .memory import KINDS, LESSON
+        kind = body.kind if body.kind in KINDS and body.kind != LESSON else ""
+        m = st.agent.remember(body.content.strip(), tags, kind=kind)
         return {"ok": True, "memory": _memory_dict(m)}
 
     @app.post("/api/memories/{memory_id}/forget")

@@ -77,6 +77,49 @@ KINDS = {"preference": "喜好习惯", "fact": "关于你", "event": "经历", "
 LESSON = "lesson"
 
 
+# ---------- 一条记忆的“现在是什么情况” ----------
+# 存储上只有两种状态（active / negated，和云端 PI 一致）；界面和提示里按来龙去脉分成四种：
+#   在用（active）
+#   被合并（negated，原因是 MERGE_MARK + 新那条的编号）：几条说的是同一件事，合成了一条更完整的；内容都在新的那条里，
+#       不算“你否定的”，可以在新的那条上“拆开”恢复
+#   被更正（negated，有一条在用的记忆 replaces 它）：你说过“那条不对，应该是……”，新的说法替代了它
+#   你否定的（其他 negated）：你说不对 / 不再适用，远黛不会再这样猜
+MERGE_MARK = "合并成了 "
+_MERGE_RE = re.compile(r"^合并成了 (\S+?)(?:[：:]|$)")
+
+
+def merged_into(m: "Memory") -> str:
+    """这条被合并进了哪条（没有被合并返回空）。"""
+    if m.status == ACTIVE:
+        return ""
+    last = next((e for e in reversed(m.events) if e.get("action") == "negated"), None)
+    hit = _MERGE_RE.match(str((last or {}).get("reason") or ""))
+    return hit.group(1) if hit else ""
+
+
+def is_denied(m: "Memory") -> bool:
+    """你否定过的（包括被你更正的）：远黛不能再据此回答，也不能换个说法再猜。被合并的不算。"""
+    return m.status == NEGATED and not merged_into(m)
+
+
+def describe(memories: list["Memory"]) -> dict[str, dict]:
+    """每条记忆的来龙去脉：{id: {"state": active|merged|corrected|denied, "into": 新的编号, "parts": [合并来的编号]}}。"""
+    by_replaces = {m.replaces: m.id for m in memories if m.replaces and m.status == ACTIVE}
+    out: dict[str, dict] = {m.id: {"state": "active" if m.status == ACTIVE else "denied", "into": "", "parts": []}
+                            for m in memories}
+    for m in memories:
+        if m.status == ACTIVE:
+            continue
+        into = merged_into(m)
+        if into:
+            out[m.id].update(state="merged", into=into)
+            if into in out:
+                out[into]["parts"].append(m.id)
+        elif m.id in by_replaces:
+            out[m.id].update(state="corrected", into=by_replaces[m.id])
+    return out
+
+
 def normalize(text: str) -> str:
     """比较两条记忆是不是“一字不差”：忽略空白、标点和大小写。"""
     return re.sub(r"[\s\W_]+", "", text.lower())
@@ -164,8 +207,8 @@ class FileMemoryService:
             for m in self._load():
                 if normalize(m.content) != key:
                     continue
-                if m.status == ACTIVE:
-                    return None
+                if m.status == ACTIVE or merged_into(m):
+                    return None          # 已经记着（被合并的内容在合并后的那条里）
                 if memory.source != "user_stated":
                     raise DeniedGuess(f"你否定过这条（{m.id}），远黛不会再这样猜")
             self.add(memory)
@@ -305,7 +348,7 @@ def select_for_prompt(memories: list[Memory], query: str, budget: int = PROMPT_B
     按“和这句话的相关程度（关键词 + 意思）→ 喜好习惯和关于你的事 → 越新越优先”挑选。
     否定过的只列最近几条，用来提醒“别再这样认为/别再这样猜”。"""
     active = [m for m in memories if m.status == ACTIVE]
-    denied = [m for m in memories if m.status == NEGATED][-DENIED_LIMIT:]
+    denied = [m for m in memories if is_denied(m)][-DENIED_LIMIT:]
     if sum(len(m.content) + 30 for m in active) <= budget:
         return sorted(active, key=lambda m: m.created_at), denied
     ranked, _ = rank_memories(active, query, meaning)

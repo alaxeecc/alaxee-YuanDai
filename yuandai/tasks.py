@@ -223,6 +223,25 @@ class TaskStore:
         return metas[:limit] if limit else metas
 
 
+STALE_DAYS = 14   # 没做完的放了这么多天没继续，就不再算“等你决定”，归到做完的那边（随时还能继续）
+
+
+def group_tasks(metas: list[dict], now: float | None = None) -> dict[str, list[dict]]:
+    """把任务分成：running（正在做）/ unfinished（没做完、可以继续，最近的）/ done（做完的和放了很久的）。
+    每组都是新的在前。"""
+    now = now or time.time()
+    out: dict[str, list[dict]] = {"running": [], "unfinished": [], "done": []}
+    for m in sorted(metas, key=lambda m: m.get("created", 0), reverse=True):
+        status = m.get("status")
+        if status == RUNNING:
+            out["running"].append(m)
+        elif status in RESUMABLE and now - float(m.get("updated") or m.get("created") or 0) < STALE_DAYS * 86400:
+            out["unfinished"].append(m)
+        else:
+            out["done"].append(m)
+    return out
+
+
 def check_sequence(events: list[dict]) -> list[str]:
     """检查事件序号：缺号、重复、乱序。返回发现的问题（空列表表示完整）。"""
     problems, expected = [], 1

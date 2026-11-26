@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 import time
 
-from .memory import KINDS, LESSON, ACTIVE, NEGATED, DeniedGuess, FileMemoryService, Memory, negation_reason, rank_memories
+from .memory import KINDS, LESSON, ACTIVE, NEGATED, DeniedGuess, is_denied, FileMemoryService, Memory, negation_reason, rank_memories
 from .tools import Tool, ToolRegistry
 
 # 不该进长期记忆的东西：密码、各种 Key / Token（PI 契约 §2.1）
@@ -87,7 +87,7 @@ def search(memory: FileMemoryService, query: str, meaning=None, limit: int = SEA
     ranked, method = rank_memories(all_mem, query, meaning)
     top = [m for m, score in ranked if score > 0][:limit]
     hits = [m for m in top if m.status == ACTIVE]
-    denied = [m for m in top if m.status == NEGATED][:3]
+    denied = [m for m in top if is_denied(m)][:3]
     if method == "keyword":
         why = ""
         if meaning is not None and getattr(meaning, "enabled", False) and getattr(meaning, "error", ""):

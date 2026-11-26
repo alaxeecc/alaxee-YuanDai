@@ -17,8 +17,8 @@ from typing import Any, Callable
 from .config import Settings
 from .context import Compactor, default_budget
 from .gestures import _LINE as GESTURE_LINE, split_gesture
-from .memory import (LESSON, FileMemoryService, Memory, MemoryService, format_memory_prompt, select_for_prompt,
-                     select_lessons)
+from .memory import (LESSON, FileMemoryService, Memory, MemoryService, format_memory_prompt, is_denied,
+                     select_for_prompt, select_lessons)
 from .memory_tools import register_memory_tools
 from .models import LLM, StreamAbandoned, chat_with, explain_error, to_wire_message
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
@@ -383,7 +383,7 @@ class Agent:
         facts = [m for m in memories if m.kind != LESSON]
         chosen, denied = select_for_prompt(facts, query, meaning=self.meaning)
         lessons = select_lessons(memories, query, meaning=self.meaning)
-        denied_lessons = [m for m in memories if m.kind == LESSON and m.status != "active"][-3:]
+        denied_lessons = [m for m in memories if m.kind == LESSON and is_denied(m)][-3:]
         total = sum(1 for m in facts if m.status == "active")
         return format_memory_prompt(chosen, denied + denied_lessons, total, lessons), chosen + lessons
 

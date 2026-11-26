@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .memory import ACTIVE, KINDS, LESSON, FileMemoryService, negation_reason
+from .memory import ACTIVE, KINDS, LESSON, FileMemoryService, is_denied, negation_reason
 from .memory_tools import correct, remember
 from .usage import as_purpose
 
@@ -172,6 +172,8 @@ class MemoryKeeper:
             "last_error": st.get("last_error", ""),
             "last_added": st.get("last_added", []),
             "last_corrected": st.get("last_corrected", []),
+            "last_merge": st.get("last_merge"),
+            "merge_error": st.get("merge_error", ""),
         }
 
     # ---------- 触发 ----------
@@ -238,7 +240,52 @@ class MemoryKeeper:
                 if turns:
                     st.update(last_added=total["added"][-20:], last_corrected=total["corrected"][-20:])
                 self._save_state(st)
+            if total["ok"] and total["turns"]:
+                total["merged"] = self._auto_merge()
             return total
+        finally:
+            self.running = False
+            self._lock.release()
+
+    # ---------- 合并（memory_merge）----------
+    def _auto_merge(self) -> list[dict]:
+        """新记下的多了就顺便合并一次（见 memory_merge.due）。失败不影响记忆，下次再试。"""
+        from . import memory_merge
+        st = self._state()
+        try:
+            count = sum(1 for m in self.memory.list_all() if m.status == ACTIVE)
+            if not memory_merge.due(count, st.get("merge_count")):
+                return []
+            r = memory_merge.merge(self.memory, self.llm_getter)
+        except Exception as e:  # noqa: BLE001
+            st = self._state()
+            st["merge_error"] = _explain(e)
+            self._save_state(st)
+            return []
+        return self._note_merge(r)["merged"]
+
+    def _note_merge(self, r: dict) -> dict:
+        st = self._state()
+        st.update(merge_count=sum(1 for m in self.memory.list_all() if m.status == ACTIVE),
+                  last_merge=time.time(), merge_error="", last_merged=r["merged"][-20:])
+        self._save_state(st)
+        return r
+
+    def merge_now(self) -> dict:
+        """记忆页“现在合并”。"""
+        from . import memory_merge
+        if not self._lock.acquire(blocking=False):
+            return {"ok": False, "error": "正在整理中，等一会儿再点", "merged": []}
+        self.running = True
+        try:
+            try:
+                r = memory_merge.merge(self.memory, self.llm_getter)
+            except Exception as e:  # noqa: BLE001
+                st = self._state()
+                st["merge_error"] = _explain(e)
+                self._save_state(st)
+                return {"ok": False, "error": st["merge_error"], "merged": []}
+            return {"ok": True, "error": "", **self._note_merge(r)}
         finally:
             self.running = False
             self._lock.release()
@@ -246,7 +293,7 @@ class MemoryKeeper:
     def _process(self, turns: list[dict]) -> tuple[list[dict], list[dict]]:
         memories = self.memory.list_all()
         active = [m for m in memories if m.status == ACTIVE]
-        denied = [m for m in memories if m.status != ACTIVE][-30:]
+        denied = [m for m in memories if is_denied(m)][-30:]
 
         def line(m, why=""):
             who = "，远黛猜的" if m.source == "agent_inferred" else ""

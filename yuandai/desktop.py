@@ -188,13 +188,27 @@ def refresh_autostart(reg=None, command: str | None = None) -> None:
 
 # ---------------------------------------------------------------- 托盘图标
 
-def make_icon(size: int = 64, busy: bool = False):
-    """托盘图标：粉色圆点里一弯白色月牙（远黛的“黛”是远山的颜色，用月牙不用字，不依赖字体）。"""
+ICON_DIR = ROOT / "yuandai" / "webui" / "icons"
+ICON_VERSION = "v11-pink-2"      # 换了图标就改这个：快捷方式会自动重建，桌面上的图标跟着换
+
+
+def make_icon(size: int = 64, busy: bool = False, night: bool = False):
+    """托盘图标：和窗口里一样的远黛图标（V11 粉色版的静止画面）；图标文件不在时退回画一个粉色月牙。"""
     from PIL import Image, ImageDraw
 
+    src = ICON_DIR / f"icon-{'night' if night else 'day'}-256.png"
+    pad = max(1, size // 16)
+    try:
+        img = Image.open(src).convert("RGBA").resize((size, size), Image.LANCZOS)
+        if busy:
+            d = ImageDraw.Draw(img)
+            dot = size * 0.13
+            d.ellipse((size - 2 * dot - pad, pad, size - pad, pad + 2 * dot), fill=(255, 240, 120, 255))
+        return img
+    except OSError:
+        pass
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    pad = max(1, size // 16)
     d.ellipse((pad, pad, size - pad, size - pad), fill=PINK + (255,))
     r = size * 0.28
     cx, cy = size * 0.5, size * 0.5
@@ -365,9 +379,27 @@ def _popup(text: str) -> None:
             pass
 
 
+def refresh_shortcuts(data_dir: Path, install=None) -> bool:
+    """以前建过快捷方式、但图标换过了：重建一次，桌面上的图标跟着换（图标文件名带版本号，Windows 不会用旧缓存）。"""
+    folder = data_dir / "desktop"
+    if not any(folder.glob("yuandai*.ico")) or (folder / f"yuandai-{ICON_VERSION}.ico").exists():
+        return False
+    try:
+        (install or install_shortcuts)(data_dir=data_dir)
+        for old in folder.glob("yuandai*.ico"):
+            if old.name != f"yuandai-{ICON_VERSION}.ico":
+                old.unlink(missing_ok=True)
+        print("图标换了：已重建桌面和开始菜单的快捷方式", flush=True)
+        return True
+    except Exception as e:  # noqa: BLE001
+        print(f"重建快捷方式没成功：{e}", flush=True)
+        return False
+
+
 def _run(d: Desktop, quiet: bool) -> int:
     if sys.platform == "win32":
         refresh_autostart()
+        threading.Thread(target=refresh_shortcuts, args=(d.data_dir(),), daemon=True).start()
     existing = d.start_server()
     if existing:                                    # 已经开着：只打开窗口
         print(f"远黛已经在运行：{existing}，只打开窗口", flush=True)
@@ -394,7 +426,12 @@ SHORTCUT_NAME = f"{APP_NAME}.lnk"
 
 
 def save_ico(path: Path) -> Path:
-    """把托盘图标存成 .ico（快捷方式、任务栏用）。"""
+    """快捷方式、任务栏用的 .ico：用图标目录里画好的那份（多尺寸），没有就用托盘图标现画。"""
+    src = ICON_DIR / "icon-day.ico"
+    if src.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(src.read_bytes())
+        return path
     path.parent.mkdir(parents=True, exist_ok=True)
     make_icon(256).save(path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     return path
@@ -435,7 +472,7 @@ def install_shortcuts(pythonw: str | None = None, entry: Path = ENTRY, data_dir:
         exe = Path(sys.executable)
         cand = exe.with_name("pythonw.exe")
         pythonw = str(cand if cand.exists() else exe)
-    icon = save_ico((data_dir or ROOT / "data") / "desktop" / "yuandai.ico")
+    icon = save_ico((data_dir or ROOT / "data") / "desktop" / f"yuandai-{ICON_VERSION}.ico")
     script = shortcut_script(pythonw, f'"{entry}"', str(entry.parent), str(icon))
     encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")   # 中文路径原样传过去，不受代码页影响
     r = run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],

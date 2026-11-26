@@ -122,6 +122,24 @@ def main() -> None:
         for name, svg in files.items():
             (out / name).write_text(svg, encoding="utf-8")
     print("写好：", ", ".join(files), "→", ", ".join(str(o) for o in OUTS))
+    write_bitmaps(files)
+
+
+def write_bitmaps(files: dict) -> None:
+    """桌面快捷方式、任务栏、托盘要位图：把图标静止的样子画成 PNG 和多尺寸 .ico（需要 resvg-py、Pillow）。"""
+    import io
+
+    import resvg_py
+    from PIL import Image
+
+    for out in OUTS:
+        for name in ("icon-day", "icon-night"):
+            png = bytes(resvg_py.svg_to_bytes(svg_string=files[name + ".svg"], width=256, height=256))
+            img = Image.open(io.BytesIO(png)).convert("RGBA")
+            img.save(out / f"{name}-256.png", optimize=True)
+            img.save(out / f"{name}.ico", sizes=[(16, 16), (20, 20), (24, 24), (32, 32), (40, 40), (48, 48),
+                                                 (64, 64), (128, 128), (256, 256)])
+    print("位图：icon-day/night-256.png、.ico")
 
 
 if __name__ == "__main__":

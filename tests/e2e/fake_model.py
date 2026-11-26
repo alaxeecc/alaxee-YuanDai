@@ -26,6 +26,7 @@ python tests/e2e/fake_model.py <端口>
 - POST /v1/embeddings：假向量，同一组里的词（猫/小家伙/团子……）方向相同，用来测“按意思找记忆”
 """
 import json
+import re
 import math
 import struct
 import sys
@@ -92,7 +93,12 @@ class Handler(BaseHTTPRequestHandler):
         text = last.get("content") or ""
         goal = next((m.get("content") or "" for m in reversed(msgs)
                      if m["role"] == "user" and not (m.get("content") or "").startswith("【")), "")
-        if msgs[0]["role"] == "user" and text.startswith("你是远黛的记忆整理员"):
+        if msgs[0]["role"] == "user" and text.startswith("你是远黛的记忆整理员") and "## 记忆\n" in text:
+            # 整理合并：说旺财的几条合成一条
+            ids = re.findall(r"^- \[([^\]]+)\] .*旺财", text, re.M)
+            groups = [{"ids": ids, "content": "用户家的狗叫旺财，是一只柴犬"}] if len(ids) >= 2 else []
+            msg = {"role": "assistant", "content": json.dumps({"groups": groups}, ensure_ascii=False)}
+        elif msgs[0]["role"] == "user" and text.startswith("你是远黛的记忆整理员"):
             # 自动整理记忆：只认“最近的对话”里的“我家的狗叫旺财”
             recent = text.split("## 最近的对话")[-1]
             found = [{"content": "用户家的狗叫旺财", "kind": "fact", "said_by_user": True,
@@ -119,8 +125,9 @@ class Handler(BaseHTTPRequestHandler):
         elif last["role"] == "tool" and '<skill_content name="ui-demo">' in text:
             msg = {"role": "assistant", "content": "按演示做法：先打招呼，再回答。"}
         elif text.startswith("记住：") and last["role"] == "user":
-            msg = self._call("remember", {"content": "用户" + text[3:].lstrip("我"), "kind": "fact",
-                                          "said_by_user": True, "evidence": text[3:]})
+            said = text.split("\n\n【")[0]          # 去掉远黛自己附上的“此刻的背景”
+            msg = self._call("remember", {"content": "用户" + said[3:].lstrip("我"), "kind": "fact",
+                                          "said_by_user": True, "evidence": said[3:]})
         elif msgs[0]["role"] == "system" and msgs[0]["content"].startswith("你是远黛的独立检查员"):
             final = text.split("## 远黛的最终回答")[-1]
             if "初稿" in final:
