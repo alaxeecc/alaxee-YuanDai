@@ -37,8 +37,22 @@
    - **多余部分**：只要头和脖子。肩膀、发髻可能干扰对齐；套歪了就先把肩膀切掉（发髻最好也去掉），再套一次。
    - **没有颜色**：如果 Conform 认不出五官、对不上特征点，告诉他；办法是先给模型投上正面照片的颜色再套（Blender 里可以做）。
 1. 把 glb 导入 KpopGirlRyu，比如放在 `/Game/YuanDai/Character/Source/`。
-2. 打开 `/Game/YuanDai/MHC_YuanDai`（MetaHuman Character），用 **Head → Conform**，选从网格（mesh）套。UE 5.8 的 Mesh to MetaHuman 接受任意布线的模型。
-3. 能用 Python 就用 Python（UE 5.7 起有 MetaHuman Creator 的 Python / 蓝图接口，涵盖 conform、雕刻、衣服、绑定、贴图、组装）。具体类名和函数要在他的 UE 里查，不要凭印象写；查不到、跑不通就告诉他点哪里。
+2. **套脸要走 MetaHuman Identity，不是直接在 MHC 里对网格求解**（2026-11-26 更正）。
+   远黛试过用 Python 直接对网格跑 conform 求解器：没有五官特征点做锚，两次都收敛到错的位置（脸宽 26.33 cm、9.42 cm，正常约 18 cm），
+   硬塞特征点还把 UE 卡死过一次。Epic 文档的正规流程（UE 5.6 起，From Mesh）：
+   1. 内容浏览器右键 → MetaHuman → **MetaHuman Identity**，起名 `MHI_YuanDai`，双击打开；
+   2. 工具栏 **Create Components → From Mesh**，选缩放好的 `YuanDai_HeadScan_Scaled`；
+   3. 在视图里把脸摆正（正对镜头，填满画面），点 **Promote Frame**；
+   4. 点 **Track Markers (Active Frame)**：自动在眼睛、眉毛、鼻子、嘴、脸的轮廓上画出特征线；
+      **对不准的地方用鼠标拖到位**（重点：眼角、上下眼皮、嘴角、上下唇线、下巴和下颌的轮廓——他最在意尖下巴）；
+   5. 点 **MetaHuman Identity Solve**；
+   6. 打开 `MHC_YuanDai` → **Head → Conform → From Identity**，选 `MHI_YuanDai`；
+      关掉 Use Eye Meshes、Use Teeth Mesh、Use Metric Scale，点 **Conform**。
+   - 模型没有颜色：文档要求光照平、正面、左右对称（Identity 编辑器里视图光照调成平光/无光照再 Track）。
+     自动追踪还是对不准、拖也拖不好，就先给模型投上正面照片的颜色再来（Blender 里可以做）。
+   - 这一套要看着屏幕判断特征线准不准，**由他在 UE 里点**；远黛只做准备（导入、缩放）和之后的截图验收，
+     不要再用 Python 跑 conform 求解器。
+3. Identity 和 MHC 的 Python 接口（UE 5.7 起有）可以以后再研究；在没确认能自动追踪特征点之前，不用脚本代替上面这几步。
 4. **身体**不用图转 3D：用 MetaHuman 的 Body 参数（Model 页的比例滑块）照 `model/body_a.jpg` 调，目标如下：
    - 真人范围内的极致沙漏型：胸大而饱满、腰很细、臀圆而饱满、薄背、直角肩；
    - 腿很长、很直、没有肌肉感，手臂细长；
