@@ -115,6 +115,50 @@ def launcher_changed() -> bool:
         return False
 
 
+def ensure_requirements(py: Path, desktop: bool = False) -> bool:
+    """依赖有变（或还没装）就装上。"""
+    digest = hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()
+    if STAMP.exists() and STAMP.read_text(encoding="utf-8").strip() == digest:
+        return True
+    if desktop:
+        note("启动器：组件有更新，正在安装（没有窗口，可能要一两分钟）")
+    if not install_requirements(py):
+        print()
+        print("依赖安装失败：官方源和备用镜像都连不上。")
+        print("请检查网络后重新双击启动。如果你用 Clash 等代理软件，请开启 TUN 模式并选“规则”模式")
+        print("（只开“系统代理”时，命令行程序可能不走代理；“全局”模式下国内镜像可能连不上）；或者换个节点再试。")
+        print("如果还是不行，把上面的文字复制给远黛的开发者。")
+        if desktop:
+            show_error("远黛需要的组件没装上：网络连不上官方源和备用镜像。请检查网络（代理）后再打开一次。")
+        return False
+    STAMP.write_text(digest, encoding="utf-8")
+    if desktop:
+        note("启动器：组件装好了")
+    return True
+
+
+def setup_desktop(py: Path) -> int:
+    """“创建桌面图标.bat”：在看得见的窗口里装好组件，桌面和开始菜单放“远黛”图标，然后打开桌面版。"""
+    if not ensure_requirements(py):
+        return 1
+    install_voice(py)
+    print()
+    print("正在桌面和“开始”菜单里放“远黛”图标……", flush=True)
+    r = subprocess.run([str(venv_python()), "-m", "yuandai.desktop", "--install"], cwd=str(ROOT))
+    if r.returncode != 0:
+        print("图标没放成（上面是原因）。可以把这个窗口里的文字发给开发者。")
+        return 1
+    print()
+    print("好了。以后双击桌面上的“远黛”图标打开她（没有黑窗口）。现在先帮你打开一次……", flush=True)
+    flags = 0
+    if os.name == "nt":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen([str(venv_pythonw()), str(ROOT / "远黛.pyw")], cwd=str(ROOT), creationflags=flags,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print("她的粉色图标在屏幕右下角的托盘里（看不到就点任务栏右边的“^”）。这个窗口可以关了。")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     desktop = "--desktop" in argv
@@ -138,23 +182,13 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     os.chdir(ROOT)
+    if "--setup-desktop" in argv:
+        return setup_desktop(py)
     env = {**os.environ, "YUANDAI_LAUNCHER": "1"}
     while True:
         # 每次（包括网页上点“立即重启”之后）都检查依赖：更新后需要的新组件会自动装上
-        digest = hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()
-        if not STAMP.exists() or STAMP.read_text(encoding="utf-8").strip() != digest:
-            if desktop:
-                note("启动器：组件有更新，正在安装（会弹一个窗口显示进度）")
-            if not install_requirements(py):
-                print()
-                print("依赖安装失败：官方源和备用镜像都连不上。")
-                print("请检查网络后重新双击启动。如果你用 Clash 等代理软件，请开启 TUN 模式并选“规则”模式")
-                print("（只开“系统代理”时，命令行程序可能不走代理；“全局”模式下国内镜像可能连不上）；或者换个节点再试。")
-                print("如果还是不行，把上面的文字复制给远黛的开发者。")
-                if desktop:
-                    show_error("远黛需要的组件没装上：网络连不上官方源和备用镜像。请检查网络（代理）后再打开一次。")
-                return 1
-            STAMP.write_text(digest, encoding="utf-8")
+        if not ensure_requirements(py, desktop):
+            return 1
         install_voice(py)
         try:
             if desktop:

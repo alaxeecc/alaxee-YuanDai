@@ -116,3 +116,45 @@ def test_launcher_desktop_uses_pythonw_without_window(monkeypatch, tmp_path):
     calls.clear()
     assert launch.main([]) == 0
     assert calls[0][0][0] == sys.executable
+
+
+def test_shortcut_points_at_pythonw_explicitly(tmp_path):
+    """快捷方式写明用哪个 pythonw 打开 远黛.pyw：不靠 .pyw 文件关联（没关联时双击 .pyw 毫无反应）。"""
+    s = desktop.shortcut_script(r"C:\A'b\.venv\Scripts\pythonw.exe", r'"C:\远黛\远黛.pyw"', r"C:\远黛", r"C:\远黛\i.ico")
+    assert "GetFolderPath('Desktop')" in s and "GetFolderPath('Programs')" in s
+    assert r"$l.TargetPath = 'C:\A''b\.venv\Scripts\pythonw.exe'" in s       # 单引号转义
+    assert r"""$l.Arguments = '"C:\远黛\远黛.pyw"'""" in s and r"'C:\远黛\i.ico,0'" in s
+
+
+def test_install_shortcuts_runs_powershell_with_encoded_script(tmp_path):
+    import base64
+    seen = {}
+
+    class R:
+        returncode, stdout, stderr = 0, "C:\\Users\\a\\Desktop\\远黛.lnk\nC:\\x\\Programs\\远黛.lnk\n", ""
+
+    def run(cmd, **kw):
+        seen["cmd"] = cmd
+        return R()
+
+    made = desktop.install_shortcuts("pyw.exe", tmp_path / "远黛.pyw", tmp_path / "data", run=run)
+    assert made == ["C:\\Users\\a\\Desktop\\远黛.lnk", "C:\\x\\Programs\\远黛.lnk"]
+    assert (tmp_path / "data" / "desktop" / "yuandai.ico").stat().st_size > 0
+    script = base64.b64decode(seen["cmd"][-1]).decode("utf-16-le")
+    assert seen["cmd"][0] == "powershell" and "'pyw.exe'" in script and "远黛.pyw" in script
+
+    R.returncode, R.stdout, R.stderr = 1, "", "拒绝访问"
+    with pytest.raises(RuntimeError, match="拒绝访问"):
+        desktop.install_shortcuts("pyw.exe", tmp_path / "远黛.pyw", tmp_path / "data", run=run)
+
+
+def test_launcher_setup_desktop_installs_then_starts(monkeypatch, tmp_path):
+    import launch
+    calls = []
+    monkeypatch.setattr(launch, "ensure_requirements", lambda py, desktop=False: True)
+    monkeypatch.setattr(launch, "install_voice", lambda py: None)
+    monkeypatch.setattr(launch.subprocess, "run", lambda cmd, **k: calls.append(("run", cmd)) or type("R", (), {"returncode": 0})())
+    monkeypatch.setattr(launch.subprocess, "Popen", lambda cmd, **k: calls.append(("popen", cmd)))
+    assert launch.setup_desktop(tmp_path / "py") == 0
+    assert calls[0][0] == "run" and calls[0][1][-2:] == ["yuandai.desktop", "--install"]
+    assert calls[1][0] == "popen" and calls[1][1][-1].endswith("远黛.pyw")

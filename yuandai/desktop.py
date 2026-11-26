@@ -357,3 +357,72 @@ def _run(d: Desktop, quiet: bool) -> int:
     d.quit()
     d.wait()
     return d.exit_code
+
+
+# ---------------------------------------------------------------- 桌面快捷方式
+
+SHORTCUT_NAME = f"{APP_NAME}.lnk"
+
+
+def save_ico(path: Path) -> Path:
+    """把托盘图标存成 .ico（快捷方式、任务栏用）。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    make_icon(256).save(path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    return path
+
+
+def shortcut_script(target: str, arguments: str, workdir: str, icon: str) -> str:
+    """PowerShell：在桌面和“开始”菜单各放一个“远黛”快捷方式。
+
+    快捷方式直接写明用哪个 pythonw 打开 远黛.pyw——不依赖 Windows 有没有把 .pyw 文件关联到 Python
+    （新版 Python 安装管理器不一定关联，那样双击 远黛.pyw 什么都不会发生）。
+    """
+    def q(s: str) -> str:
+        return "'" + str(s).replace("'", "''") + "'"
+
+    return "\n".join([
+        "$ErrorActionPreference = 'Stop'",
+        "$s = New-Object -ComObject WScript.Shell",
+        "foreach ($f in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {",
+        f"  $p = Join-Path $f {q(SHORTCUT_NAME)}",
+        "  $l = $s.CreateShortcut($p)",
+        f"  $l.TargetPath = {q(target)}",
+        f"  $l.Arguments = {q(arguments)}",
+        f"  $l.WorkingDirectory = {q(workdir)}",
+        f"  $l.IconLocation = {q(icon + ',0')}",
+        f"  $l.Description = {q(APP_NAME)}",
+        "  $l.Save()",
+        "  Write-Output $p",
+        "}",
+    ])
+
+
+def install_shortcuts(pythonw: str | None = None, entry: Path = ENTRY, data_dir: Path | None = None,
+                      run=subprocess.run) -> list[str]:
+    """建桌面 / 开始菜单快捷方式，返回建好的路径。只在 Windows 上有用。"""
+    import base64
+
+    if pythonw is None:
+        exe = Path(sys.executable)
+        cand = exe.with_name("pythonw.exe")
+        pythonw = str(cand if cand.exists() else exe)
+    icon = save_ico((data_dir or ROOT / "data") / "desktop" / "yuandai.ico")
+    script = shortcut_script(pythonw, f'"{entry}"', str(entry.parent), str(icon))
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")   # 中文路径原样传过去，不受代码页影响
+    r = run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+            capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout or f"PowerShell 退出代码 {r.returncode}").strip())
+    return [line.strip() for line in (r.stdout or "").splitlines() if line.strip().lower().endswith(".lnk")]
+
+
+if __name__ == "__main__":       # python -m yuandai.desktop --install：建快捷方式（创建桌面图标.bat 调用）
+    if "--install" in sys.argv:
+        try:
+            made = install_shortcuts()
+        except Exception as e:  # noqa: BLE001
+            print(f"快捷方式没建成：{e}")
+            sys.exit(1)
+        for p in made:
+            print(f"已建好：{p}")
+        sys.exit(0 if made else 1)
