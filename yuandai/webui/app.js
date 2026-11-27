@@ -2835,7 +2835,7 @@ function renderPresence(info) {
   }
   if (s && s.book && s.book.title) mood.append(el("span", "", `在读《${s.book.title}》`));
   mood.hidden = !mood.children.length;
-  // 今天：她家里最近的 4 件事，最新的在最上面；小卡片里不再套一个能滚的框（以前滚轮在这里会和外面抢着滚）
+  // 今天：她家里最近的 4 件事，按时间从上往下（最新的在最下面）；小卡片里不套能滚的框
   const list = $("#today-list");
   list.innerHTML = "";
   // 同一句话连着出现好几次（比如“远黛这段时间没在运行”）只留最新的一条
@@ -2845,6 +2845,7 @@ function renderPresence(info) {
     evs.push(e);
     if (evs.length >= 4) break;
   }
+  evs.reverse();
   for (const e of evs) {
     const li = el("li");
     li.append(el("time", "", new Date(e.t * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })), el("span", "", e.text));
