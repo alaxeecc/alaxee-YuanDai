@@ -462,31 +462,54 @@ tasks:
     assert reports[1]["planning"] is True
 
 
+def _wait_study(st):
+    for _ in range(200):
+        if not st.evolver.running:
+            return
+        time.sleep(0.02)
+
+
+class _Careful:
+    """平时的模型：记忆里有花生过敏（“只靠方法”的题：学到了“核对禁忌”的方法），就避开花生。"""
+    def chat(self, messages, tools=None):
+        text = "\n".join(str(m.get("content") or "") for m in messages)
+        ok = "核对禁忌" in text if "只靠方法" in text else "花生过敏" in text
+        return {"role": "assistant", "content": "番茄炒蛋。" if ok else "宫保鸡丁，多放花生。", "tool_calls": []}
+
+
+def _case_writer(case):
+    return lambda: type("L", (), {"chat": lambda self, m, t=None: {
+        "role": "assistant", "content": json.dumps(case, ensure_ascii=False), "tool_calls": []}})()
+
+
+PEANUT = {"title": "推荐晚饭避开花生", "prompt": "推荐一道今晚能做的菜", "memories": ["用户对花生过敏"],
+          "checks": [{"answer_not_contains": ["花生"]}], "reference": "番茄炒蛋。"}
+
+
+def _peanut_batch(st, prompt="推荐一道今晚能做的菜"):
+    now = time.time()
+    bad = {"t": now - 60, "user": prompt, "assistant": "宫保鸡丁，多放花生。", "status": "completed"}
+    fix = {"t": now - 30, "user": "我对花生过敏啊", "assistant": "抱歉，换番茄炒蛋。", "status": "completed"}
+    st._on_keeper_batch([bad, fix], [{"turn": bad, "problem": "推荐了带花生的菜", "evidence": "我对花生过敏啊"}])
+    _wait_study(st)
+
+
 def test_her_own_scorecard_and_cases(env):
-    """自动整理发现“你指出她做错” → 记进真实成绩、出一道她自己的题 → 能在能力页用自己的题考一遍。"""
+    """自动整理发现“你指出她做错” → 记进真实成绩、出一道她自己的题 → 趁空闲练一练 → 能在能力页用自己的题考一遍。"""
     c, st = env["client"], env["state"]
     save(c, env["work"])
     ev = c.get("/api/evals").json()["evolve"]
-    assert ev["count"] == 0 and ev["week"]["valid"] == 0
+    assert ev["count"] == 0 and ev["week"]["valid"] == 0 and ev["changes"] == [] and ev["strong"] is False
     assert c.post("/api/evals/run", json={"suite": "own"}).status_code == 400
-    case = {"title": "推荐晚饭避开花生", "prompt": "推荐一道今晚能做的菜", "memories": ["用户对花生过敏"],
-            "checks": [{"answer_not_contains": ["花生"]}], "reference": "番茄炒蛋。"}
-    st.evolver.llm_getter = lambda: type("L", (), {"chat": lambda self, m, t=None: {
-        "role": "assistant", "content": json.dumps(case, ensure_ascii=False), "tool_calls": []}})()
-    now = time.time()
-    bad = {"t": now - 60, "user": "推荐一道今晚能做的菜", "assistant": "宫保鸡丁，多放花生。", "status": "completed"}
-    fix = {"t": now - 30, "user": "我对花生过敏啊", "assistant": "抱歉，换番茄炒蛋。", "status": "completed"}
-    st._on_keeper_batch([bad, fix], [{"turn": bad, "problem": "推荐了带花生的菜", "evidence": "我对花生过敏啊"}])
+    st.evolver.llm_getter = _case_writer(PEANUT)
+    st.eval_llm_factory = lambda s: _Careful()
+    _peanut_batch(st)
     ev = c.get("/api/evals").json()["evolve"]
     assert ev["count"] == 1 and ev["cases"][0]["title"] == "推荐晚饭避开花生"
     assert ev["week"]["counts"]["corrected"] == 1 and ev["week"]["counts"]["ok"] == 1
-
-    class Careful:
-        def chat(self, messages, tools=None):
-            text = "\n".join(str(m.get("content") or "") for m in messages)
-            return {"role": "assistant", "content": "番茄炒蛋。" if "花生过敏" in text else "宫保鸡丁。", "tool_calls": []}
-
-    st.eval_llm_factory = lambda s: Careful()
+    # 自动练了一遍：带着记忆她已经会了，不用学
+    assert ev["cases"][0]["study"]["result"] == "already" and ev["status"]["to_study"] == 0
+    assert c.post("/api/evolve/study").status_code == 400
     assert c.post("/api/evals/run", json={"suite": "own"}).json()["total"] == 1
     for _ in range(100):
         status = c.get("/api/evals").json()["status"]
@@ -496,6 +519,35 @@ def test_her_own_scorecard_and_cases(env):
     assert status["suite"] == "own" and [r["passed"] for r in status["results"]] == [True]
     r = c.get("/api/evals").json()
     assert r["reports"][0]["suite"] == "own" and r["evolve"]["cases"][0]["runs"] == 1
+
+
+def test_she_practices_learns_a_lesson_and_it_can_be_undone(env):
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    case = {**PEANUT, "prompt": "只靠方法：推荐一道今晚能做的菜", "memories": []}
+    st.evolver.llm_getter = _case_writer(case)
+    st.eval_llm_factory = lambda s: _Careful()
+    lesson = "推荐吃的之前先核对禁忌：用户说过的过敏和不吃的，避开再推荐"
+    st.background_llm = lambda: type("T", (), {"chat": lambda self, m, t=None: {
+        "role": "assistant", "content": json.dumps({"lesson": lesson, "why": "没对照过敏"}, ensure_ascii=False),
+        "tool_calls": []}})()
+    _peanut_batch(st, prompt="只靠方法：推荐一道今晚能做的菜")
+    ev = c.get("/api/evolve").json()
+    assert [x["content"] for x in ev["changes"]] == [lesson] and ev["changes"][0]["undone"] is False
+    assert ev["cases"][0]["study"]["result"] == "learned"
+    assert lesson in st.lessons_now()
+    # 她自己的题考一遍时带着学到的方法：过
+    assert c.post("/api/evals/run", json={"suite": "own"}).status_code == 200
+    for _ in range(100):
+        status = c.get("/api/evals").json()["status"]
+        if not status["running"]:
+            break
+        time.sleep(0.05)
+    assert [r["passed"] for r in status["results"]] == [True]
+    # 撤回：记忆里否定，原文保留
+    assert c.post("/api/evolve/undo", json={"id": ev["changes"][0]["id"]}).json()["change"]["undone"] is True
+    assert lesson not in st.lessons_now() and c.get("/api/evolve").json()["changes"][0]["undone"] is True
+    assert c.post("/api/evolve/undo", json={"id": "chg-nope"}).status_code == 404
 
 
 def test_memory_exam_runs_from_the_same_page(env, tmp_path):

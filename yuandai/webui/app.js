@@ -1042,7 +1042,7 @@ $("#mem-search").addEventListener("input", (e) => {
 });
 
 const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "学到的", episode: "聊过的事" };
-const MEMORY_VIA = { agent: "聊天时记下", auto: "自动整理", manual: "手动添加" };
+const MEMORY_VIA = { agent: "聊天时记下", auto: "自动整理", manual: "手动添加", evolve: "自己练习学到" };
 
 function renderKeeper(k) {
   if (!k) return;
@@ -1952,6 +1952,18 @@ function renderEvolve(ev) {
   }
   $("#evolve-count").textContent = ev.count ? `${ev.count} 道` : "";
   $("#eval-own").disabled = !ev.count;
+  const stt = ev.status || {};
+  const canStudy = !stt.running && stt.to_study > 0 && stt.studied_today < stt.max_study_per_day;
+  $("#evolve-study").hidden = !ev.count;
+  $("#evolve-study").disabled = !canStudy;
+  $("#evolve-study").title = stt.running ? "她正在练" : !stt.to_study ? "现在没有要练的题"
+    : stt.studied_today >= stt.max_study_per_day ? "今天已经练够了" : "";
+  const prog = $("#evolve-progress");
+  const progText = stt.progress || (stt.study_error ? "上次练习停下了：" + stt.study_error : "");
+  prog.hidden = !progText;
+  prog.textContent = progText;
+  renderLearned(ev.changes || []);
+  if (stt.running) { clearTimeout(evolveTimer); evolveTimer = setTimeout(loadEvals, 2000); }
   const box = $("#evolve-cases");
   box.innerHTML = "";
   if (!ev.count) {
@@ -1970,11 +1982,52 @@ function renderEvolve(ev) {
       meta.append(el("span", "", `考过 ${c.runs} 次，过了 ${c.passes} 次`));
       meta.append(el("span", "badge " + (c.last_passed ? "ok" : "neg"), c.last_passed ? "最近一次过了" : "最近一次没过"));
     }
+    if (c.study && STUDY_TEXT[c.study.result]) meta.append(el("span", "", STUDY_TEXT[c.study.result]));
     body.append(meta);
+    if (c.study && c.study.result === "not_learned" && c.study.note) body.append(el("div", "hint", "没练会：" + c.study.note));
     row.append(body);
     box.append(row);
   }
 }
+const STUDY_TEXT = { learned: "练过，学会了", already: "练过，已经会了", not_learned: "练过，还没学会", error: "练习时出错了" };
+let evolveTimer = null;
+function renderLearned(changes) {
+  const box = $("#evolve-learned");
+  box.innerHTML = "";
+  if (!changes.length) {
+    box.append(el("div", "hint", "还没有。她自己的题练会了，学到的方法会出现在这里。"));
+    return;
+  }
+  for (const c of changes) {
+    const row = el("div", "memory" + (c.undone ? " negated" : ""));
+    const body = el("div", "m-body");
+    body.append(el("div", "m-content", c.content));
+    if (c.why) body.append(el("div", "hint", "那次错在：" + c.why));
+    const meta = el("div", "m-meta");
+    meta.append(el("span", "", memDate(c.at)), el("span", "", `从“${c.case_title}”学的`),
+      el("span", "", c.teacher ? "示范：" + c.teacher : ""), el("span", "", c.checked ? `验证了 ${c.checked} 道以前会的题` : ""));
+    if (c.undone) meta.append(el("span", "badge neg", "已撤回"));
+    body.append(meta);
+    row.append(body);
+    if (!c.undone) {
+      const undo = el("button", "ghost small", "撤回");
+      undo.addEventListener("click", async () => {
+        undo.disabled = true;
+        try { await api("/api/evolve/undo", { id: c.id }); toast("撤回了，她以后不按这条做"); }
+        catch (e) { toast(e.message, true); }
+        await loadEvals();
+      });
+      row.append(undo);
+    }
+    box.append(row);
+  }
+}
+$("#evolve-study").addEventListener("click", async () => {
+  $("#evolve-study").disabled = true;
+  try { await api("/api/evolve/study", {}); toast("她开始练了，你一说话她就先停下"); }
+  catch (e) { toast(e.message, true); }
+  await loadEvals();
+});
 $("#eval-own").addEventListener("click", async () => {
   $("#eval-own").disabled = true;
   try {

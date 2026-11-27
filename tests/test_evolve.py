@@ -201,3 +201,152 @@ def test_own_suite_runs_like_an_eval_and_records_results(tmp_path):
     ev.record_run(report)
     c = ev.cases()[0]
     assert c["runs"] == 1 and c["passes"] == 1 and c["last_passed"] is True
+
+
+# ---------------------------------------------------------------- 3. 自己练习：强的教弱的
+
+PEANUT_LESSON = "推荐吃的、用的东西之前，先对照记忆里用户的忌口和过敏，避开再推荐"
+
+
+def _put_case(ev, data=GOOD_CASE, item=ITEM, now=None, **extra):
+    case, why = check_case(dict(data), dict(item), ev.cases(), now or time.time())
+    assert case, why
+    case.update(extra)
+    ev._append(ev.cases_path, case)
+    return case
+
+
+def _result(task, answer, tmp_path):
+    checks = evals.grade(task, tmp_path, answer, [], "completed", {})
+    return {"passed": all(c["ok"] for c in checks), "answer": answer, "checks": checks, "status": "completed",
+            "model_error": False, "error": ""}
+
+
+def _weak(tmp_path, calls, breaks=None):
+    """平时的模型：带着“忌口”这类方法才会避开花生；breaks：带着这个词时会把另一道题做坏。"""
+    def run(task, lessons):
+        calls.append((task["title"], list(lessons)))
+        text = " ".join(lessons)
+        if task["title"] == "推荐晚饭避开花生":
+            return _result(task, "番茄炒蛋。" if "忌口" in text else "宫保鸡丁，多放花生。", tmp_path)
+        good = not (breaks and breaks in text)
+        return _result(task, "好的，三句话说完。" if good else "好的。" + "很长" * 200, tmp_path)
+    return run
+
+
+def _mem_store(tmp_path):
+    mem = FileMemoryService(tmp_path / "facts.jsonl")
+
+    def adopt(lesson, evidence):
+        _msg, m = remember(mem, lesson, "lesson", False, evidence, via="evolve")
+        return m.id if m else ""
+
+    def lessons():
+        return [m.content for m in mem.list_all() if m.kind == "lesson" and m.status == "active"]
+    return mem, adopt, lessons
+
+
+def test_study_strong_model_shows_weak_one_learns_a_checked_lesson(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    case = _put_case(ev)
+    mem, adopt, lessons = _mem_store(tmp_path)
+    calls, strong_calls, notices = [], [], []
+
+    def strong(task, ls):
+        strong_calls.append(task["title"])
+        return _result(task, "清炒时蔬配米饭（避开了花生）。".replace("（避开了花生）", ""), tmp_path)
+
+    teacher = Scripted({"lesson": "推荐菜的时候不要放花生", "why": "没注意过敏"},       # 写进了答案：程序拒绝
+                       {"lesson": PEANUT_LESSON, "why": "推荐前没对照记忆里的过敏"})
+    learned = ev.study(_weak(tmp_path, calls), teacher, lessons, adopt, strong_runner=strong,
+                       teacher_label="deepseek-v4-pro", notify=notices.append)
+    assert [c["content"] for c in learned] == [PEANUT_LESSON]
+    assert lessons() == [PEANUT_LESSON]                              # 进了记忆里“学到的做事方法”
+    assert strong_calls == ["推荐晚饭避开花生"]
+    assert "清炒时蔬配米饭" in teacher.prompts[0] and "deepseek-v4-pro做对的回答" in teacher.prompts[0]
+    assert "写进了这道题的答案：花生" in teacher.prompts[1]          # 第二次知道上一条为什么不行
+    assert calls[0] == ("推荐晚饭避开花生", []) and calls[-1] == ("推荐晚饭避开花生", [PEANUT_LESSON])
+    ch = ev.changes()[0]
+    assert ch["teacher"] == "deepseek-v4-pro" and ch["strong_passed"] is True and ch["case_id"] == case["id"]
+    assert notices == [f"我练了“推荐晚饭避开花生”那道题，学会了：{PEANUT_LESSON}"]
+    assert ev.cases()[0]["study"]["result"] == "learned" and ev.to_study() == []
+    assert ev.study(_weak(tmp_path, calls), teacher, lessons, adopt) == []      # 学会了就不再练
+
+
+def test_study_rejects_a_lesson_that_breaks_what_she_could_do(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    short = {"title": "回答要简短", "prompt": "日语长音怎么写", "memories": ["用户希望回答简短"],
+             "checks": [{"answer_max_chars": 60}], "reference": "好的，三句话说完。"}
+    _put_case(ev, short, {**ITEM, "user": "日语长音怎么写", "answer": "很长" * 100, "problem": "太长"},
+              now=time.time() - 10, last_passed=True, last_run=time.time() - 5, runs=1, passes=1)
+    _put_case(ev)
+    mem, adopt, lessons = _mem_store(tmp_path)
+    calls = []
+    teacher = Scripted({"lesson": PEANUT_LESSON, "why": "x"},
+                       {"lesson": "给建议前把用户的忌口逐条核对一遍，再写详细的理由", "why": "x"})
+    learned = ev.study(_weak(tmp_path, calls, breaks="忌口"), teacher, lessons, adopt)
+    assert learned == [] and lessons() == []
+    peanut = next(c for c in ev.cases() if c["task"]["title"] == "推荐晚饭避开花生")
+    assert peanut["study"]["result"] == "not_learned" and "回答要简短" in peanut["study"]["note"]
+    # 没带新方法时“回答要简短”是过的：确实怪新方法（而不是那道题本身不稳）
+    assert ("回答要简短", []) in calls
+    assert "以前做对的“回答要简短”变差了" in teacher.prompts[1]
+    assert ev.to_study() == []                                       # 没学会：隔几天再练
+    assert [c["task"]["title"] for c in ev.to_study(now=time.time() + 4 * 86400)] == ["推荐晚饭避开花生"]
+
+
+def test_study_already_knows_stops_on_model_error_or_when_user_talks(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    _put_case(ev)
+    mem, adopt, lessons = _mem_store(tmp_path)
+    teacher = Scripted()                                             # 一次都不该问它
+
+    def down(task, ls):
+        return {"passed": False, "model_error": True, "error": "模型调用失败：HTTP 429", "status": "failed"}
+
+    assert ev.study(down, teacher, lessons, adopt) == []
+    assert ev.status()["study_error"].startswith("模型没接上") and ev.studied_today() == 0
+    assert ev.study(_weak(tmp_path, []), teacher, lessons, adopt, should_stop=lambda: True) == []
+    assert ev.studied_today() == 0 and ev.to_study()                  # 你在说话：没练，下次再练
+    adopt(PEANUT_LESSON, "以前学的")
+    assert ev.study(_weak(tmp_path, []), teacher, lessons, adopt) == []
+    assert ev.cases()[0]["study"]["result"] == "already" and ev.to_study() == []
+
+
+def test_study_daily_cap_and_undo(tmp_path):
+    from yuandai.evolve import MAX_STUDY_PER_DAY, brief_change
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    for k in range(MAX_STUDY_PER_DAY + 1):
+        _put_case(ev, {**GOOD_CASE, "title": f"题{k}", "prompt": f"第{k}个完全不同的问题：" + "甲乙丙丁戊己"[k] * 8},
+                  {**ITEM, "user": f"q{k}"}, now=time.time() + k)
+    mem, adopt, lessons = _mem_store(tmp_path)
+
+    def never(task, ls):
+        return _result(task, "宫保鸡丁，多放花生。", tmp_path)
+    teacher = Scripted(*[{"lesson": f"方法{i}：" + "子丑寅卯辰巳午未"[i] * 10, "why": "x"} for i in range(8)])
+    ev.study(never, teacher, lessons, adopt)
+    assert ev.studied_today() == MAX_STUDY_PER_DAY and len(ev.to_study()) == 1
+    assert ev.study(never, teacher, lessons, adopt) == []            # 今天练够了
+
+    ev2 = Evolver(tmp_path / "b", llm_getter=lambda: None)
+    _put_case(ev2)
+    mem2, adopt2, lessons2 = _mem_store(tmp_path / "b")
+    ev2.study(_weak(tmp_path, []), Scripted({"lesson": PEANUT_LESSON, "why": "x"}), lessons2, adopt2)
+    ch = ev2.changes()[0]
+    ev2.undo(ch["id"], lambda mid, why: mem2.negate(mid, why))
+    assert lessons2() == [] and mem2.get(ch["memory_id"]).status == "negated"
+    assert brief_change(ev2.changes()[0])["undone"] is True
+    assert brief_change({**ch, "undone": None}, "negated")["undone"] is True     # 在记忆页否定也算撤回
+
+
+def test_run_task_puts_lessons_into_her_memory(tmp_path):
+    seen = []
+
+    class Look:
+        def chat(self, messages, tools=None):
+            seen.append("\n".join(str(m.get("content") or "") for m in messages))
+            return {"role": "assistant", "content": "好。", "tool_calls": []}
+
+    task = {"id": "x", "category": CATEGORY, "title": "t", "prompt": "推荐一道菜", "checks": [{"answer_contains": ["好"]}]}
+    r = evals.run_task(task, _settings(tmp_path), lambda s: Look(), lessons=[PEANUT_LESSON])
+    assert r["passed"] and PEANUT_LESSON in seen[0]

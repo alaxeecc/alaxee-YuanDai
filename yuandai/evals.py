@@ -30,7 +30,7 @@ from . import __version__
 from . import planning as plan_mod
 from .agent import MODEL_ERROR_PREFIX, Agent, prompt_template
 from .config import PROJECT_ROOT, Settings
-from .memory import FileMemoryService, Memory
+from .memory import LESSON, FileMemoryService, Memory
 from .models import explain_error
 from .tasks import ANSWERED, STATUS_TEXT
 from .tools import ToolRegistry
@@ -224,7 +224,9 @@ def _default_llm(settings: Settings):
 def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], Any] | None = None,
              should_stop: Callable[[], bool] | None = None,
              on_wait: Callable[[float, int, str], None] | None = None,
-             guidance: list[str] | None = None) -> dict:
+             guidance: list[str] | None = None, lessons: list[str] | None = None) -> dict:
+    """lessons：她学到的做事方法（记忆里 kind=lesson 的那些），和平时一样放进她的记忆。
+    “用她自己的题考一遍”和她自己练习（evolve.study）都带上，考的才是她现在的样子。"""
     tmp = Path(tempfile.mkdtemp(prefix="yuandai-eval-"))
     work, data = tmp / "work", tmp / "data"
     work.mkdir()
@@ -242,6 +244,8 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
     memory = FileMemoryService(s.memory_file)
     for m in task.get("memories") or []:
         memory.add(Memory(content=str(m), source="user_stated"))
+    for text in lessons or []:
+        memory.add(Memory(content=str(text), source="agent_inferred", kind=LESSON, evidence="她学到的", via="auto"))
     llm = (llm_factory or _default_llm)(s)
     if on_wait is not None and hasattr(llm, "on_wait"):
         llm.on_wait = on_wait
@@ -322,7 +326,8 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
               llm_factory: Callable[[Settings], Any] | None = None,
               on_progress: Callable[[dict], None] | None = None,
               should_stop: Callable[[], bool] | None = None,
-              check_first: bool = False, guidance: list[str] | None = None, planning: bool = True) -> dict:
+              check_first: bool = False, guidance: list[str] | None = None, planning: bool = True,
+              lessons: list[str] | None = None) -> dict:
     """check_first=True：先调用一次模型确认连得上，连不上就不开始（报告里 aborted 写明原因）。
     评估中连续 2 个任务都是模型调用出错，也会停下并写明原因，不会把剩下的任务都白跑一遍。
     guidance：评估时用的“工作心得”；None 表示用户现在生效的那一版（data/improve/active.json）。
@@ -362,7 +367,7 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
             report["stopped"] = True
             break
         r = _run_with_progress(t, i, len(tasks), settings, llm_factory, stop, on_progress, report["results"],
-                               guidance=guidance)
+                               guidance=guidance, lessons=lessons)
         report["results"].append(r)
         in_a_row = in_a_row + 1 if r["model_error"] else 0
         if in_a_row >= MAX_MODEL_ERRORS_IN_A_ROW and i + 1 < len(tasks):
@@ -376,7 +381,7 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
             if not r["model_error"] or stop():
                 continue
             again = _run_with_progress(by_id[r["id"]], k, len(tasks), settings, llm_factory, stop, on_progress,
-                                       report["results"], prefix="补做：", guidance=guidance)
+                                       report["results"], prefix="补做：", guidance=guidance, lessons=lessons)
             again["retried"] = True
             report["results"][k] = again
     report["finished"] = time.time()
@@ -386,7 +391,8 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
 
 
 def _run_with_progress(task: dict, i: int, total: int, settings: Settings, llm_factory, stop, on_progress,
-                       results: list[dict], prefix: str = "", guidance: list[str] | None = None) -> dict:
+                       results: list[dict], prefix: str = "", guidance: list[str] | None = None,
+                       lessons: list[str] | None = None) -> dict:
     title = prefix + task["title"]
 
     def tell(current: str) -> None:
@@ -397,7 +403,7 @@ def _run_with_progress(task: dict, i: int, total: int, settings: Settings, llm_f
         tell(f"{title}（{reason}，等 {round(seconds)} 秒后第 {attempt} 次重试）")
 
     tell(title)
-    return run_task(task, settings, llm_factory, should_stop=stop, on_wait=on_wait, guidance=guidance)
+    return run_task(task, settings, llm_factory, should_stop=stop, on_wait=on_wait, guidance=guidance, lessons=lessons)
 
 
 def suite_tasks_count(suite: dict, ids: list[str] | None) -> list[dict]:

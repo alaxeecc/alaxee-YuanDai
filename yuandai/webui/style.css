@@ -1234,3 +1234,7 @@ img { -webkit-user-drag: none; }
 .ctx-menu button { text-align: left; padding: 7px 12px; border-radius: 8px; font-size: 13px; color: var(--ink); background: none; border: 0; }
 .ctx-menu button:hover:not(:disabled) { background: rgba(255, 255, 255, .08); }
 .ctx-menu button:disabled { color: var(--faint); background: none; }
+
+/* 她自己学会的（evolve.study） */
+.evolve-sub { margin: 18px 0 4px; font-size: 14px; font-weight: 600; }
+#evolve-progress { margin: 4px 0 8px; }
