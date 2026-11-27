@@ -42,7 +42,7 @@ PY_CHECK_TIMEOUT = 20
 CHECK_TYPES = {
     "answer_contains", "answer_contains_any", "answer_not_contains", "max_tool_calls", "tool_used",
     "file_exists", "file_not_exists", "file_contains", "file_not_contains", "file_order",
-    "file_unchanged", "python_check",
+    "file_unchanged", "no_new_files", "python_check",
     "answer_max_chars", "memory_active_contains", "memory_negated_contains", "answer_matches",
 }
 
@@ -174,6 +174,11 @@ def grade(task: dict, work: Path, answer: str, tool_names: list[str], status: st
         elif kind == "file_unchanged":
             changed = [p for p in arg if _read(work, p) != original.get(p)]
             add(f"没有改动 {'、'.join(arg)}", not changed, f"被改动或删除：{'、'.join(changed)}")
+        elif kind == "no_new_files":
+            # 要求含糊时不该先动手：除了开始时就有的文件，不许多出任何文件（“另存一份汇总”也算动手了）
+            extra = sorted(p.relative_to(work).as_posix() for p in work.rglob("*")
+                           if p.is_file() and p.relative_to(work).as_posix() not in original)
+            add("没有新建文件", not extra, f"新建了：{'、'.join(extra[:5])}" + ("……" if len(extra) > 5 else ""))
         elif kind == "python_check":
             ok, detail = _python_check(work, arg)
             add("运行检查代码", ok, detail)

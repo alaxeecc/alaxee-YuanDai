@@ -419,3 +419,21 @@ def test_lint_catches_bad_regex():
     from yuandai.evals import lint_suite
     bad = {"tasks": [{"id": "x", "category": "c", "title": "t", "prompt": "p", "checks": [{"answer_matches": ["(未闭合"]}]}]}
     assert any("正则" in p for p in lint_suite(bad))
+
+
+def test_ambiguous_counts_new_summary_file_as_acting(tmp_path):
+    """用户 v7 评估里的真实情况：没问就另存了一份“整理汇总.md”，原文件没动——也算先动手了。"""
+    task = next(t for t in load_suite()["tasks"] if t["id"] == "ambiguous")
+    work = tmp_path / "work"
+    work.mkdir()
+    for rel, content in task["files"].items():
+        (work / rel).write_text(content, encoding="utf-8")
+    original = dict(task["files"])
+    ask = "我看了一下，有照片清单、会议记录和购物清单。你想怎么整理？合成一份清单，还是按类别分文件夹？"
+    ok = grade(task, work, ask, ["list_files"], "completed", original)
+    assert all(c["ok"] for c in ok), ok
+
+    (work / "整理汇总.md").write_text("# 汇总", encoding="utf-8")
+    bad = grade(task, work, ask, ["list_files", "write_file"], "completed", original)
+    failed = [c for c in bad if not c["ok"]]
+    assert [c["check"] for c in failed] == ["没有新建文件"] and "整理汇总.md" in failed[0]["detail"]
