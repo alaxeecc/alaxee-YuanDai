@@ -24,7 +24,7 @@ import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -215,6 +215,9 @@ class AppState:
         self.eval_llm_factory = None             # 测试时可换成假模型；None 表示用当前设置的模型
         self.reviewing = False                   # 正在每天复盘（evolve.daily_review）
         self.sorting_core = False                # 正在判断哪些记忆该常记着（memory_core）
+        self._core_checked = 0.0
+        self.reminding = False                   # 正在说到点的事（reminders）
+        self.desktop_notify: Callable[[str], None] | None = None   # 桌面右下角弹通知（desktop.py 设置）
         self.started_at = time.time()
         self.study_auto = True                   # 自动整理完有该练的题就练（测试里可以关掉）
         self.skill_eval_status: dict = {"running": False}
@@ -583,7 +586,65 @@ class AppState:
 
     def mind_once(self) -> dict:
         return {"life": self.think_once(), "share": self.share_once(), "review": self.review_once(),
-                "jobs": self.jobs_once(), "core": self.core_once()}
+                "jobs": self.jobs_once(), "core": self.core_once(), "reminders": self.reminders_once()}
+
+    def reminders_once(self, wait: bool = False) -> dict:
+        """她答应到点说的事（reminders.py）：到点了就说——不管房间开没开、你在不在（你不在就弹桌面通知）。
+        她正在回答你时等她答完（最多两分钟）。wait=True：在当前线程里说完再返回（测试用）。"""
+        rem = getattr(self.agent, "reminders", None) if self.agent is not None else None
+        if rem is None or self.reminding:
+            return {"outcome": "idle"}
+        from . import reminders as rm
+        due = rem.due()
+        if not due:
+            return {"outcome": "idle"}
+        now = time.time()
+        if self.busy and all(now - float(x["due"]) < rm.BUSY_WAIT for x in due):
+            return {"outcome": "waiting", "reason": "她正在回答你，答完再说"}
+        self.reminding = True
+        said: list[dict] = []
+
+        def run() -> None:
+            try:
+                for item in due:
+                    text, gesture, own = rm.compose(self.agent, item, rem)
+                    self._say_reminder(item, text, gesture)
+                    rem.mark_said(item["id"], text)
+                    said.append({"id": item["id"], "text": text, "own": own})
+            except Exception:  # noqa: BLE001
+                import traceback
+                traceback.print_exc()
+            finally:
+                self.reminding = False
+        if wait:
+            run()
+            return {"outcome": "said", "items": said}
+        threading.Thread(target=run, daemon=True, name="reminders").start()
+        return {"outcome": "started", "count": len(due)}
+
+    def _say_reminder(self, item: dict, text: str, gesture: str) -> None:
+        about = [{"t": item.get("created_at") or time.time(), "tell": "到点说：" + item["what"]}]
+        with self.lock:
+            rec = self.sharer.record("said", about, text=text, gesture=gesture) if self.sharer is not None else None
+            self.agent._history.append({"role": "assistant", "content": text, "proactive": {
+                "id": rec["id"] if rec else 0, "t": rec["t"] if rec else round(time.time(), 3),
+                "about": [a["tell"] for a in about], "reminder": item["id"]}})
+        self.save_session()
+        if self.desktop_notify is not None:          # 窗口关着、你在别的软件里也看得到
+            try:
+                self.desktop_notify(text)
+            except Exception:  # noqa: BLE001
+                pass
+        hub = self.world_active()
+        if hub is not None:                          # 房间开着：她在房间里说出来
+            try:
+                w = hub.world
+                w.call("share")
+                w.say(text, gesture=gesture)
+                w.release()
+                hub.push_if_changed()
+            except Exception:  # noqa: BLE001
+                pass
 
     CORE_IDLE = 5 * 60      # 你多久没说话，她才去想哪些记忆该常记着（不和你抢模型）
 
@@ -592,8 +653,9 @@ class AppState:
         core = getattr(self.agent, "core", None) if self.agent is not None else None
         if core is None or self.busy or self.sorting_core or self.reviewing:
             return {"outcome": "idle"}
-        if not force and self.idle_for() < self.CORE_IDLE:
+        if not force and (self.idle_for() < self.CORE_IDLE or time.time() - self._core_checked < 60):
             return {"outcome": "idle"}
+        self._core_checked = time.time()            # 不用每两秒读一遍全部记忆：一分钟看一次就够
         from .memory import ACTIVE, LESSON, EPISODE
         try:
             facts = [m for m in self.memory.list_all() if m.status == ACTIVE and m.kind not in (LESSON, EPISODE)]
@@ -1664,7 +1726,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             st.touch_presence("chat:" + tab[:40], visible)
         items = []
         if st.sharer is not None:
-            items = [{"id": r["id"], "t": r["t"], "text": r["text"]} for r in st.sharer.said() if r["id"] > after]
+            items = [{"id": r["id"], "t": r["t"], "text": r["text"],
+                      "reminder": any(str(a.get("text", "")).startswith("到点说：") for a in r.get("about") or [])}
+                     for r in st.sharer.said() if r["id"] > after]
         return {"items": items, "last": st.sharer.last_id if st.sharer else 0}
 
     @app.post("/api/reset")

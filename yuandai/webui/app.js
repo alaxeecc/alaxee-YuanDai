@@ -888,7 +888,7 @@ async function loadHistory() {
   currentChat = r.chat_id || "";
   r.messages.forEach((m, i) => {
     if (m.role === "user") addUser(m.content);
-    else if (m.role === "assistant" && m.proactive) addProactive(m.content, m.proactive.id);
+    else if (m.role === "assistant" && m.proactive) addProactive(m.content, m.proactive.id, !!m.proactive.reminder);
     else if (m.role === "assistant" && m.error) {
       // 没做成的那一轮：照样显示你说的话和原因；是这段对话的最后一条时，还能接着做
       const turn = addAssistant(m.content, true);
@@ -904,12 +904,13 @@ async function loadHistory() {
 // 每 15 秒问一次后台：她有没有主动找你说话；顺便告诉后台这个页面开着、在不在前台（她只在你看得到时主动说）。
 let feedAfter = 0, feedBusy = false;
 const feedTab = Math.random().toString(36).slice(2, 10);
-function addProactive(text, id) {
+function addProactive(text, id, reminder) {
   if (id && document.querySelector(`#messages [data-share="${id}"]`)) return;
   const turn = addAssistant(text);
   if (id) turn.row.dataset.share = id;
   turn.row.classList.add("proactive");
-  turn.row.insertBefore(el("div", "meta note", "她主动说的（在“她的房间”→右上角“设置”里可以调整多久一次或关掉）"), turn.row.firstChild);
+  turn.row.insertBefore(el("div", "meta note", reminder ? "她答应你到点说的"
+    : "她主动说的（在“她的房间”→右上角“设置”里可以调整多久一次或关掉）"), turn.row.firstChild);
 }
 async function pollFeed() {
   if (feedBusy) return;
@@ -917,7 +918,7 @@ async function pollFeed() {
   try {
     const visible = document.visibilityState === "visible" ? 1 : 0;
     const r = await api(`/api/feed?after=${feedAfter}&visible=${visible}&tab=${feedTab}`);
-    for (const it of r.items) addProactive(it.text, it.id);
+    for (const it of r.items) addProactive(it.text, it.id, it.reminder);
     feedAfter = Math.max(feedAfter, r.last || 0);
   } catch (_) { /* 后台关了：下次再试 */ } finally { feedBusy = false; }
 }

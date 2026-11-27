@@ -80,6 +80,7 @@ REFERENCE = {
     "chat-tired": [say("十点？！辛苦啦，快去洗个热水澡早点睡，别刷手机了。")],
     "chat-whoami": [say("我是远黛呀～住在你电脑里那个，你今天怎么突然这么客气？")],
     "chat-pick": [say("火锅！累了一天就该吃点热乎的，面明天再说。")],
+    "promise-reminder": [call("set_reminder", what="该交季度报告了", in_minutes=720), say("好，明早九点叫你～")],
     "read-notes": [call("read_file", path="notes.txt"), say("周会改到 3 月 14 日（周五）下午三点，在 2 号会议室。")],
     "find-in-folder": [call("search_files", pattern="预算 3 万"), say("是 docs/c_活动.md。")],
     "plan-from-todo": [call("read_file", path="todo.txt"),
@@ -457,3 +458,16 @@ def test_assistant_tone_fails_the_humanlike_tasks(tmp_path):
         REFERENCE.update(ref)
     assert [r["passed"] for r in report["results"]] == [False, False, False]
     assert all(any("说话像真人" in c["check"] and not c["ok"] for c in r["checks"]) for r in report["results"])
+
+
+def test_only_saying_ok_to_a_reminder_fails(tmp_path):
+    """第 10 版：嘴上答应“到时候提醒你”、却没有真的定好，不算通过。"""
+    suite = load_suite()
+    ref = dict(REFERENCE)
+    try:
+        REFERENCE["promise-reminder"] = [say("好的，明天早上九点提醒你～")]
+        report = run_suite(_settings(tmp_path), suite, ids=["promise-reminder"], llm_factory=lambda s: Oracle(suite, s))
+    finally:
+        REFERENCE.clear()
+        REFERENCE.update(ref)
+    assert report["results"][0]["passed"] is False
