@@ -1161,6 +1161,7 @@ $("#memory-auto").addEventListener("change", async (e) => {
 });
 
 function memWho(m) {
+  if (m.kind === "lesson" && (m.tags || []).some((t) => t.startsWith("tool:"))) return "她做事时自己摸索的";
   return m.kind === "lesson" ? "她从你的纠正里学的" : m.kind === "episode" ? "聊天后整理" : m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的";
 }
 // 记忆的日子：最近的说“今天 / 昨天 / 3 天前”，更早的说几月几日（不是今年再带上年份）
@@ -1192,7 +1193,7 @@ function renderMemory(m, byId = {}) {
   if ((info.parts || []).length) meta.append(el("span", "tag", `合并了 ${info.parts.length} 条`));
   if (m.replaces && state === "active") meta.append(el("span", "", "更正过"));
   if (m.core && state === "active") meta.append(el("span", "tag", "常记着"));   // 不管聊什么她都记着（memory_core）
-  (m.tags || []).forEach((t) => meta.append(el("span", "tag", "#" + t)));
+  (m.tags || []).forEach((t) => meta.append(el("span", "tag", t.startsWith("tool:") ? `用 ${t.slice(5)} 的经验` : "#" + t)));
   if (state === "merged") meta.append(el("span", "badge", "已合并进新的一条"));
   else if (state === "corrected") meta.append(el("span", "badge warn", "已更正"));
   else if (state === "denied") {
@@ -1200,14 +1201,15 @@ function renderMemory(m, byId = {}) {
     meta.append(el("span", "badge neg", "已否定" + (last && last.reason ? `：${last.reason}` : "")));
   }
   // 展开看：依据、合并来历、被谁替代
-  const toggle = el("button", "m-toggle", m.kind === "lesson" ? "你纠正她时说的" : "依据和来历");
+  const toolNote = (m.tags || []).some((t) => t.startsWith("tool:"));     // 她做事时自己摸索的工具经验（detours.py）
+  const toggle = el("button", "m-toggle", m.kind === "lesson" && !toolNote ? "你纠正她时说的" : "依据和来历");
   toggle.type = "button";
   toggle.addEventListener("click", () => card.classList.toggle("open"));
   meta.append(toggle);
   body.append(meta);
   const more = body;
   const inner = el("div", "m-more-body m-more");
-  if (m.evidence) inner.append(el("div", "m-evidence", m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”`
+  if (m.evidence) inner.append(el("div", "m-evidence", toolNote ? `那次：${m.evidence}` : m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”`
     : m.kind === "episode" ? `那天你先说的是：“${m.evidence}”` : `依据：“${m.evidence}”`));
   if ((info.parts || []).length) {
     inner.append(el("div", "m-sub", "由这几条合成："));

@@ -377,6 +377,9 @@ class Agent:
         from .reminders import Reminders, register_reminder_tools
         self.reminders = Reminders(settings.data_dir / "reminders.json", clock=lambda: self.now())
         register_reminder_tools(self.tools, self.reminders)
+        # 她自己用工具时摸索出的经验（detours.py）：写进工具说明里
+        from .detours import tool_notes
+        self.tools.notes = lambda: tool_notes(self.memory.list_all())
         # 任务计划与自我提醒（planning.py）；settings.planning 为 False 时是 P2 之前的做法（评估对比用）
         self.planning = bool(getattr(settings, "planning", True))
         self._plan = Plan()
@@ -430,7 +433,9 @@ class Agent:
         chosen, denied = select_for_prompt(facts, query, meaning=self.meaning, core=core)
         if core_index is not None:
             core_index.last_prompt = {m.id for m in chosen}
-        lessons = select_lessons(memories, query, meaning=self.meaning)
+        # 工具经验（detours.py）写在工具说明里，每次都看得到，不占这里的字数
+        from .detours import tool_of
+        lessons = select_lessons([m for m in memories if not tool_of(m)], query, meaning=self.meaning)
         episodes = select_episodes(memories, query, meaning=self.meaning)
         denied_lessons = [m for m in memories if m.kind == LESSON and is_denied(m)][-3:]
         total = sum(1 for m in facts if m.status == "active")

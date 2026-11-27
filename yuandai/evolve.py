@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .memory import ACTIVE, EPISODE, LESSON, normalize
+from . import detours
 from .humanlike import tells
 from .memory_tools import looks_secret
 from .usage import as_purpose
@@ -224,10 +225,13 @@ def similar(a: str, b: str) -> float:
 
 
 class Evolver:
-    def __init__(self, data_dir: Path, llm_getter: Callable[[], Any], memory_getter: Callable[[], Any] | None = None):
+    def __init__(self, data_dir: Path, llm_getter: Callable[[], Any], memory_getter: Callable[[], Any] | None = None,
+                 trace_getter: Callable[[str], list[dict]] | None = None):
+        """trace_getter(任务编号) → 任务记录的事件（tasks.TaskStore.events）：从走过的弯路里学要看工具调用的经过。"""
         self.root = Path(data_dir) / "evolve"
         self.llm_getter = llm_getter
         self.memory_getter = memory_getter
+        self.trace_getter = trace_getter
         self._lock = threading.RLock()
         self.running = False
         self.progress = ""
@@ -308,6 +312,17 @@ class Evolver:
                        "user": str(t.get("user") or "")[:200], "answer": str(t.get("assistant") or "")[:300],
                        "lessons": [str(x) for x in t.get("lessons") or []][:10],
                        "skills": [str(x) for x in t.get("skills") or []][:10]}
+                events = self._trace(rec["task_id"]) if int(t.get("tool_calls") or 0) else []
+                slips = detours.stumbles(events)
+                if slips:
+                    rec["stumbles"] = [{"tool": x["tool"], "err": x["err"][:160]} for x in slips[:10]]
+                    fixed = detours.recovered(events)
+                    if fixed and sig == OK and not fb:
+                        # 做成了，但中间走了弯路：等这批整理完总结一条经验（learn_detours）
+                        st.setdefault("detours", []).append({
+                            "t": rec["t"], "task_id": rec["task_id"], "user": str(t.get("user") or "")[:500],
+                            "tools": fixed, "trace": detours.trace_text(events),
+                            "errors": [x for x in rec["stumbles"] if x["tool"] in fixed][:5]})
                 ai = tells(str(t.get("assistant") or ""), str(t.get("user") or ""), tool_calls=int(t.get("tool_calls") or 0))
                 if ai and sig != MODEL_ERROR:
                     rec["tells"] = ai
@@ -329,8 +344,111 @@ class Evolver:
                 recorded.append(rec)
             st["pending"] = pending[-50:]
             st["candidates"] = (st.get("candidates") or [])[-MAX_CANDIDATES:]
+            st["detours"] = (st.get("detours") or [])[-detours.MAX_CANDIDATES:]
             self._save_state(st)
             return recorded
+
+    def _trace(self, task_id: str) -> list[dict]:
+        if not task_id or self.trace_getter is None:
+            return []
+        try:
+            return list(self.trace_getter(task_id) or [])
+        except Exception:  # noqa: BLE001 — 任务记录读不了：这一轮就不看弯路
+            return []
+
+    # ---------- 6. 从走过的弯路里学（detours.py） ----------
+    def learn_detours(self, notify: Callable[[str], None] | None = None, now: float | None = None) -> list[dict]:
+        """先检验学过的工具经验有没有用（同样的错又出现就改掉），再把新走的弯路总结成经验。返回这次的改动。"""
+        now = now or time.time()
+        mem = self.memory_getter() if self.memory_getter is not None else None
+        if mem is None:
+            return []
+        out: list[dict] = []
+
+        def tell(change: dict) -> None:
+            out.append(change)
+            if notify and change.get("notice"):
+                try:
+                    notify(change["notice"])
+                except Exception:  # noqa: BLE001
+                    pass
+
+        with self._lock:
+            for change in self._recheck_detours(mem, now):
+                tell(change)
+            st = self._state()
+            queue = st.get("detours") or []
+            st["detours"] = []
+            self._save_state(st)
+        today = sum(1 for c in self.changes() if c.get("kind") == "detour" and _now_day(float(c.get("at") or 0)) == _now_day(now))
+        tried = 0
+        for item in reversed(queue):          # 新的先
+            if today >= detours.PER_DAY or tried >= detours.PER_RUN:
+                break
+            tried += 1
+            try:
+                change = self._learn_detour(mem, item, now)
+            except Exception:  # noqa: BLE001 — 模型出错：这次弯路就算了（下次再走弯路还会再学）
+                change = None
+            if change:
+                today += 1
+                tell(change)
+        return out
+
+    def _learn_detour(self, mem, item: dict, now: float) -> dict | None:
+        from .memory import Memory
+        from .memory_keeper import _parse_json
+        all_mem = mem.list_all()
+        lessons = [m for m in all_mem if m.kind == LESSON and detours.tool_of(m) in item["tools"]]
+        existing = "\n".join(f"- {detours.tool_of(m)}：{m.content}" + ("" if m.status == ACTIVE else "（以前学过、后来发现没用，改掉了）")
+                             for m in lessons[-20:]) or "（没有）"
+        llm = self.llm_getter()
+        prompt = detours.PROMPT.format(user=item["user"], trace=item["trace"], existing=existing)
+        resp = as_purpose("从弯路里学", lambda: llm.chat([{"role": "user", "content": prompt}], None))
+        data = _parse_json((resp or {}).get("content") or "")
+        tool, note = str(data.get("tool") or "").strip(), " ".join(str(data.get("note") or "").split())
+        if not note or tool not in item["tools"] or len(note) > detours.NOTE_MAX_CHARS or looks_secret(note):
+            return None
+        if any(similar(note, m.content) >= 0.6 for m in lessons):
+            return None
+        err = next((x["err"] for x in item.get("errors") or [] if x["tool"] == tool), "")
+        m = Memory(content=note, kind=LESSON, source="agent_inferred", via="evolve", tags=[detours.TOOL_TAG + tool],
+                   evidence=f"用 {tool} 时出错：{' '.join(err.split())[:150]}", created_at=now)
+        saved = mem.add_checked(m)
+        if saved is None:
+            return None
+        # 每个工具最多带几条：多了换掉最旧的
+        mine = sorted((x for x in mem.list_all() if x.kind == LESSON and x.status == ACTIVE and detours.tool_of(x) == tool),
+                      key=lambda x: x.created_at)
+        dropped = []
+        for old in mine[:-detours.TOOL_NOTES_MAX]:
+            mem.negate(old.id, "她自己换掉的：这个工具的经验多了，留下新的")
+            dropped.append((old.id, old.content))
+        return self._log_change("detour", None, memory_id=saved.id, content=note, tool=tool, err=err[:300], at=now,
+                                why=f"用 {tool} 时出错：{' '.join(err.split())[:80]}", case_title=_short(item["user"], 30),
+                                dropped=dropped, checked=0,
+                                notice=f"刚才做事时在 {tool} 上走了点弯路，记下了：{_short(note, 40)}")
+
+    def _recheck_detours(self, mem, now: float) -> list[dict]:
+        """学到的工具经验，学到以后同样的错（同一个工具、错误信息很像）又出现了 RECUR_LIMIT 次：没帮上，改掉。"""
+        active = {m.id for m in mem.list_all() if m.kind == LESSON and m.status == ACTIVE}
+        learned = [c for c in self.changes() if c.get("kind") == "detour" and c.get("memory_id") in active
+                   and not c.get("undone") and c.get("err")]
+        if not learned:
+            return []
+        outcomes = [o for o in self._read_jsonl(self.outcomes_path)[-500:] if o.get("stumbles")]
+        out = []
+        for c in learned:
+            times = sum(1 for o in outcomes if float(o.get("t") or 0) > float(c["at"])
+                        and any(x.get("tool") == c["tool"] and similar(x.get("err", ""), c["err"][:160]) >= detours.SAME_ERROR
+                                for x in o["stumbles"]))
+            if times < detours.RECUR_LIMIT:
+                continue
+            why = f"学到以后，用 {c['tool']} 时同样的错又出了 {times} 次"
+            mem.negate(c["memory_id"], "她自己在实践中发现这条没帮上：" + why)
+            out.append(self._log_change("retire", None, why=why, dropped=[(c["memory_id"], c["content"])], checked=0,
+                                        notice=f"我发现以前摸索出的“{_short(c['content'])}”没帮上，改掉了，下次再好好想想"))
+        return out
 
     def scorecard(self, days: int = 7, now: float | None = None) -> dict:
         """最近 days 天的真实成绩。同一轮先记了“做好了”、后来又被指出做错的，以后来的为准。"""
