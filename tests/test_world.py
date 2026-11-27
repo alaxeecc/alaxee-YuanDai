@@ -10,6 +10,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -954,14 +955,73 @@ def test_home_rooms_in_hello_and_state(tmp_path):
     decide(w, {"next": {"doing": "去梳妆台前擦个面霜", "spot": "vanity", "pose": "sit_vanity", "minutes": 10}})
     s = w.snapshot()
     assert s["room"] == "bedroom" and s["pose"] == "walk"
-    # 客厅沙发 → 卧室梳妆台：卧室和客厅之间是墙，沿着门走：厨房口 → 玄关口 → 卧室门（不穿墙）
+    # 客厅沙发 → 卧室梳妆台：卧室和客厅之间是墙，要经过厨房、玄关，从卧室门进去（不穿墙、不穿家具）
     path = [tuple(p) for p in s["move"]["path"]]
-    assert path == [(5.6, 10.45), (3.2, 7.6), (2.0, 6.0), (3.2, 4.15), (6.1, 3.45)]
+    assert path[0] == (5.6, 10.45) and path[-1] == (6.1, 3.45)
+    assert_walkable(path)
     length = sum(math.dist(path[i], path[i + 1]) for i in range(len(path) - 1))
     assert s["move"]["end"] - s["move"]["start"] == pytest.approx(0.8 + length / wd.WALK_SPEED, abs=0.01)
     assert s["at"] == {"pos": [6.1, 3.45], "face": 180.0}          # 走到哪、面朝哪（梳妆台的镜子在南边）
     assert w.layout()["kitchen"] == {"rect": [0.0, 6.0, 3.2, 11.0], "camera": "kitchen_main"}
     assert hello["passages"][0]["between"] == ["hall", "bedroom"]
+
+
+PLAN = yaml.safe_load((wd.PROJECT_ROOT / "design" / "home" / "floorplan.yaml").read_text(encoding="utf-8"))
+
+
+def _crosses(a, b, c, d) -> bool:
+    def side(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    return side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
+
+
+def assert_walkable(path):
+    """路线不穿墙（门的地方可以过）、不穿落地窗、不穿家具（地毯可以踩）。按户型图独立检查，不用 home_nav 自己的判断。"""
+    from yuandai.home_nav import _subtract_doors
+    doors = [d["at"] for d in PLAN["doors"]]
+    walls = [s for w_ in PLAN["walls"] for s in _subtract_doors(w_, doors)]
+    walls += [((g["line"][0], g["line"][1]), (g["line"][2], g["line"][3])) for g in PLAN["windows"]]
+    segs = list(zip(path, path[1:]))
+    for a, b in segs:
+        for c, d in walls:
+            assert not _crosses(a, b, c, d), f"{a}→{b} 穿过了墙 {c}→{d}"
+    furn = [f for items in PLAN["furniture"].values() for f in items if "rug" not in f["id"]]
+
+    def inside(f, x, y):
+        if f.get("rect"):
+            x0, y0, x1, y1 = f["rect"]
+            return x0 < x < x1 and y0 < y < y1
+        cx, cy, r = f["circle"]
+        return math.hypot(x - cx, y - cy) < r
+    for k, (a, b) in enumerate(segs):
+        for f in furn:
+            # 起点 / 终点本身在家具里（坐在沙发上、躺在床上）：第一段 / 最后一段可以进出这件家具
+            if (k == 0 and inside(f, *path[0])) or (k == len(segs) - 1 and inside(f, *path[-1])):
+                continue
+            n = 40
+            for t in range(n + 1):
+                x, y = a[0] + (b[0] - a[0]) * t / n, a[1] + (b[1] - a[1]) * t / n
+                assert not inside(f, x, y), f"{a}→{b} 穿过了 {f['id']}"
+
+
+def test_home_nav_walks_around_walls_glass_and_furniture():
+    """家里任意两个地点之间都走得到，路线不穿墙、不穿家具；窗边的地点离玻璃至少半米。"""
+    import itertools
+    from yuandai import home_nav
+    nav = home_nav.load(wd.PROJECT_ROOT / "design" / "home" / "floorplan.yaml")
+    d = wd.load_definition()
+    pts = {k: tuple(v["pos"]) for k, v in d["spots"].items() if v.get("pos")}
+    pts.update({"screen_" + k: tuple(v["screen"]) for k, v in d["rooms"].items()})
+    for a, b in itertools.permutations(pts, 2):
+        path = nav.route(pts[a], pts[b])
+        assert path and path[0] == pts[a] and path[-1] == pts[b], (a, b)
+        assert_walkable(path)
+    for sid in ("window", "living_window"):
+        assert 7.6 - pts[sid][0] >= 0.5
+    # 书架 → 窗边：以前直线擦过书桌角；现在绕开
+    p = nav.route(pts["bookshelf"], pts["window"])
+    assert len(p) >= 3
+    assert d["floorplan"] and nav is not None
 
 
 def test_home_route_goes_through_doors():
@@ -990,5 +1050,10 @@ def test_home_screen_front_is_in_the_room_she_is_in(tmp_path):
     w.say("我跟你说个秘密", gesture="lean_in")
     s = w.snapshot()
     assert s["phase"] == "approaching" and s["spot"] == wd.SCREEN_SPOT and s["room"] == "kitchen"
-    # 走到厨房镜头前（不是别的房间）：灶台前 (1.0, 8.6) → (2.9, 7.5) 约 2.2 米，同一个房间不绕
-    assert s["move"]["end"] - s["move"]["start"] == pytest.approx(0.8 + 2.195 / wd.WALK_SPEED, abs=0.1)
+    # 走到厨房镜头前（不是别的房间）：灶台前 (1.0, 8.6) → (2.9, 7.5)；直线会穿过吧台，要从吧台南头绕过去
+    path = [tuple(p) for p in s["move"]["path"]]
+    assert path[0] == (1.0, 8.6) and path[-1] == (2.9, 7.5) and len(path) >= 3
+    assert all(p[1] < 7.6 - 0.1 or p[0] < 1.8 - 0.1 for p in path[1:-1])          # 拐点在吧台外面
+    length = sum(math.dist(path[i], path[i + 1]) for i in range(len(path) - 1))
+    assert 2.195 < length < 3.2
+    assert s["move"]["end"] - s["move"]["start"] == pytest.approx(0.8 + length / wd.WALK_SPEED, abs=0.01)

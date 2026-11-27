@@ -93,8 +93,11 @@
 - `state` 新增 `room`：她在 / 正走向的地点所在的房间（`screen_front` 时 = 她手上那件事所在的房间）。画面跟着她换房间：渲染端按她**实际走到**哪个房间的 `rect` 切到那个房间的 `camera`（走路途中穿过别的房间时也跟着切）。
 - `hello` 新增 `passages`：房间之间的门 / 开敞的口子 `{"between": [房间, 房间], "pos": [x, y]}`（在两个房间的分界线上）。
   卧室和客厅之间是墙，卧室 → 客厅要经过卧室门、玄关、厨房。
-- 走路沿着门走（`world.route`，最短的那条；房间里直线，家具不绕），时间按路的长度算：`0.8 + 米数 ÷ 1.1 米/秒`。
-  `state.move` 新增 `path`：路线上的点（米，含起点、经过的门、终点）。没写 `passages` 时按直线 × 1.35 估。
+- 走路按户型图绕开墙、落地窗和家具（2026-11-27 起，`yuandai/home_nav.py`：10 厘米格子上找最短路再拉直；离墙 22 厘米、离玻璃 40 厘米、离家具 18 厘米，地毯能踩；
+  坐 / 躺的地点在家具里时先走到最近能站的地方再过去）。`room.yaml` 的 `floorplan` 指向 `design/home/floorplan.yaml`；读不到时退回沿着门走
+  （`world.route`，房间里直线、家具不绕）。时间按路的长度算：`0.8 + 米数 ÷ 1.1 米/秒`。
+  起因：UE 里实测她“撞到窗户上”——窗边的地点离玻璃只有 35 厘米（已改成 60 厘米），房间里走直线还会穿过吧台、擦过书桌角。
+  `state.move` 新增 `path`：路线上的点（米，含起点、拐弯的点、终点）。没写 `passages` 时按直线 × 1.35 估。
 - `state` 新增 `at`：`{"pos": [x, y], "face": 方位角}`，她在 / 正走向的地点的位置和朝向（`screen_front` 的 `face` 是 null：面对那个房间的镜头）。
 - 同样的信息（`world`：spot、room、pose、at、move 的 path / dur / left；`rooms`：每个房间的 rect 和 camera）也随身体动作的 UDP 消息每秒 10 次发给 UE（`face.py` 的 `body_message`），UE 里的 `yuandai_body.py` 照着让她走、切镜头，见 `docs/UE5.md` 五点八。
 - 地点 id 书架 `bookshelf`、窗边 `window`、书桌 `desk`、花 `plant`（现在是客厅的龟背竹）、沙发 `sofa` 不变，原来的日子接着过；新增床、梳妆台、卧室小沙发、客厅窗边、厨房灶台、吧台、衣柜、全身镜、洗手台、浴缸边，姿势新增 `sit_pc`、`sit_vanity`、`sit_tv`、`sit_eat`、`sit_tub`、`stand_cook`、`stand_wardrobe`、`stand_mirror`、`stand_wash`，道具新增 `cup`。睡觉 `lie_sleep` 只在床上。

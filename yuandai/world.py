@@ -688,6 +688,15 @@ class World:
         return {rid: {"rect": [float(v) for v in r["rect"]], "camera": r.get("camera", "")}
                 for rid, r in self.rooms.items()}
 
+    def _nav(self):
+        """户型图上的走路格子（room.yaml 的 floorplan，相对 world/ 目录）；没写或读不了是 None。"""
+        fp = self.defn.get("floorplan")
+        if not fp:
+            return None
+        from . import home_nav
+        path = Path(fp)
+        return home_nav.load(path if path.is_absolute() else DEFAULT_DEFINITION.parent / path)
+
     def _move(self, a: str, b: str, now: float) -> None:
         lv = self.live
         pa, pb = self._pos_m(a), self._pos_m(b)
@@ -696,9 +705,12 @@ class World:
             # 整套房子：按米算，跨房间沿着门走（没写门时按直线 × DETOUR 估）
             passages = self.defn.get("passages") or []
             ra, rb = self.room_of(a), self.room_of(b)
-            path = route(pa, ra, pb, rb, passages)
+            nav = self._nav()
+            path = nav.route(pa, pb) if nav is not None else None     # 按户型图绕开墙、窗、家具
+            if path is None:
+                path = route(pa, ra, pb, rb, passages)
             dist = path_length(path)
-            if ra != rb and not passages:
+            if ra != rb and not passages and nav is None:
                 dist *= DETOUR
             secs = 0.8 + dist / WALK_SPEED
             lv.move_path = [[round(x, 3), round(y, 3)] for x, y in path]
