@@ -43,6 +43,20 @@ def note(text: str) -> None:
         pass
 
 
+QUIT_MARK = ROOT / "data" / "logs" / "quit-requested"   # 远黛退出 / 重启前记的一笔（yuandai/desktop.py 写）
+
+
+def requested_exit(max_age: float = 120) -> str | None:
+    """远黛刚才是不是按你的意思退出 / 重启的："quit" / "restart" / None。读完就删。"""
+    try:
+        fresh = time.time() - QUIT_MARK.stat().st_mtime <= max_age
+        intent = QUIT_MARK.read_text(encoding="utf-8").strip()
+        QUIT_MARK.unlink()
+    except OSError:
+        return None
+    return intent if fresh and intent in ("quit", "restart") else None
+
+
 def show_error(text: str) -> None:
     """桌面版没有黑窗口：出错时弹一个对话框，同时写进 data/logs/launcher.log。"""
     try:
@@ -193,6 +207,7 @@ def main(argv: list[str] | None = None) -> int:
         if not ensure_requirements(py, desktop):
             return 1
         install_voice(py)
+        requested_exit()                  # 清掉上次留下的
         try:
             if desktop:
                 # 桌面版：用没有黑窗口的 pythonw 跑远黛；她跑命令时也不弹窗口（tools.py）
@@ -206,6 +221,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if desktop:
             note(f"启动器：远黛退出，代码 {code}")
+            if code not in (0, None, RESTART_CODE):
+                # 退出的最后一刻出错，但退出 / 重启本来就是你点的：照你的意思办，不弹“意外退出”
+                intent = requested_exit()
+                if intent:
+                    note(f"启动器：代码 {code}，但这是按你的意思{'重启' if intent == 'restart' else '退出'}的，不算意外")
+                    code = RESTART_CODE if intent == "restart" else 0
         if code != RESTART_CODE:
             if desktop and code not in (0, None):
                 show_error(f"远黛意外退出了（代码 {code}）。详细情况在 data\\logs\\desktop.log，可以发给开发者。")

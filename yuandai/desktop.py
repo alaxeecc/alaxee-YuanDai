@@ -223,6 +223,22 @@ def make_icon(size: int = 64, busy: bool = False, night: bool = False):
 
 # ---------------------------------------------------------------- 运行
 
+def quit_mark() -> Path:
+    """退出 / 重启是你要的：先在这里记一笔。万一退出的最后一刻出错（Windows 上关掉时偶尔会），
+    启动器看到这一笔就知道不是意外，不再弹“远黛意外退出了”。路径和 launch.py 一致。"""
+    from .config import PROJECT_ROOT
+    return PROJECT_ROOT / "data" / "logs" / "quit-requested"
+
+
+def mark_quit(intent: str) -> None:
+    try:
+        p = quit_mark()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(intent, encoding="utf-8")
+    except OSError:
+        pass
+
+
 class Desktop:
     """后台跑远黛的服务 + 托盘图标。"""
 
@@ -265,6 +281,7 @@ class Desktop:
         finally:
             from .server import RESTART_CODE
             self.exit_code = RESTART_CODE if getattr(self.app.state, "exit_code", 0) == RESTART_CODE else 0
+            mark_quit("restart" if self.exit_code == RESTART_CODE else "quit")
             if self.icon is not None:
                 try:
                     self.icon.stop()               # 服务停了（重启 / 被新版本替换）：托盘也退出
@@ -284,6 +301,8 @@ class Desktop:
         open_window(self.url + path, self.data_dir())
 
     def quit(self) -> None:
+        if getattr(self.app, "state", None) is None or getattr(self.app.state, "exit_code", 0) == 0:
+            mark_quit("quit")
         if self.server is not None:
             self.server.should_exit = True
         if self.icon is not None:
@@ -338,8 +357,12 @@ class Desktop:
         self.icon.run(setup=ready)
         return True
 
-    def wait(self) -> None:
+    def wait(self, timeout: float | None = None) -> None:
+        end = None if timeout is None else time.time() + timeout
         while self._thread is not None and self._thread.is_alive():
+            if end is not None and time.time() >= end:
+                print(f"服务 {timeout:.0f} 秒还没停完，直接退出", flush=True)
+                return
             self._thread.join(0.5)
 
 
@@ -355,6 +378,11 @@ def _quiet_streams(data_dir: Path) -> None:
         sys.stdout = f
     if sys.stderr is None:
         sys.stderr = f
+    try:                                            # 真的崩了（不是 Python 报错）也留下是哪一行、哪个线程
+        import faulthandler
+        faulthandler.enable(file=f, all_threads=True)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def main(host: str = "127.0.0.1", port: int = 8765, quiet: bool = False) -> int:
@@ -416,8 +444,21 @@ def _run(d: Desktop, quiet: bool) -> int:
         except KeyboardInterrupt:
             d.quit()
     d.quit()
-    d.wait()
+    d.wait(timeout=15)
+    print(f"远黛正常退出（{'重启' if d.exit_code else '退出'}）", flush=True)
     return d.exit_code
+
+
+def hard_exit(code: int) -> None:
+    """该关的都关好了以后直接结束进程，跳过 Python 最后的清理。
+    Windows 上那一步会和还没停的后台线程（托盘、语音、模型库）撞上，偶尔崩掉（代码 3221225477），
+    而那时候已经没有需要保存的东西了。"""
+    for st in (sys.stdout, sys.stderr):
+        try:
+            st.flush()
+        except Exception:  # noqa: BLE001
+            pass
+    os._exit(code)
 
 
 # ---------------------------------------------------------------- 桌面快捷方式
