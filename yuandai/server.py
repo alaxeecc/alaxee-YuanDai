@@ -286,7 +286,8 @@ class AppState:
             if self.keeper:
                 self.keeper.cancel()
             # 她自己进化的地基（evolve.py）：自动整理每整理完一批，顺便记下真实成绩、把被你指出做错的那次变成她自己的题
-            self.evolver = Evolver(settings.data_dir, llm_getter=self.background_llm, memory_getter=lambda: self.memory)
+            self.evolver = Evolver(settings.data_dir, llm_getter=self.background_llm, memory_getter=lambda: self.memory,
+                                   trace_getter=lambda tid: self.tasks.events(tid) if self.tasks is not None else [])
             self.keeper = MemoryKeeper(
                 self.memory, settings.chat_log, settings.data_dir / "memory" / "keeper.json",
                 llm_getter=self.background_llm, enabled=lambda: self.settings.memory_auto,
@@ -756,6 +757,8 @@ class AppState:
         ev.observe(turns, feedback)
         if ev.status()["pending"]:
             ev.make_cases()
+        # 做成了但走了弯路的：总结一条工具经验；学过的经验同样的错又出现就改掉（不用你插手）
+        ev.learn_detours(notify=self._evolve_notify)
         # 实践里发现学错了：某条方法常出现在你指出没做好的那几轮里，就自己改掉（不用模型，也不用你插手）
         ev.review_usage(self.lessons_now(), self._retire_lesson, notify=self._evolve_notify,
                         skills=[s["name"] for s in self.skills_now() if s["mine"]], disable_skill=self._disable_own_skill)

@@ -128,6 +128,8 @@ class ToolRegistry:
         # 动态工具来源（如 MCP 服务）：每次取工具列表时调用，连接变化后自动更新
         self._providers: list[Callable[[], list[Tool]]] = []
         self.opened: set[str] = set()      # 这个任务里已经打开的工具组（Agent 每个任务开始时清空）
+        # 她自己用工具时摸索出的经验（detours.py）：{工具名: [经验]}，写进那个工具的说明里
+        self.notes: Callable[[], dict[str, list[str]]] | None = None
         self._register_defaults()
         self._add(Tool(
             name=OPEN_TOOLS,
@@ -368,12 +370,19 @@ class ToolRegistry:
             hidden.add(OPEN_TOOLS)
         if lazy and not self.lazy_groups(tools):
             hidden.add(OPEN_TOOLS)
+        notes: dict[str, list[str]] = {}
+        if self.notes is not None:
+            try:
+                notes = self.notes() or {}
+            except Exception:  # noqa: BLE001 — 记忆读不了也不能影响用工具
+                notes = {}
+        from .detours import describe
         return [
             {
                 "type": "function",
                 "function": {
                     "name": t.name,
-                    "description": t.description,
+                    "description": describe(t.description, notes.get(t.name) or []),
                     "parameters": t.parameters,
                 },
             }
