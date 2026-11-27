@@ -373,6 +373,10 @@ class Agent:
         if hasattr(self.memory, "add_checked"):
             register_memory_tools(self.tools, self.memory, lambda: self.meaning, chat_log=settings.chat_log,
                                   on_found=lambda ids: self.core.note_found(ids) if self.core is not None else None)
+        # 答应他的事到点真的说（reminders.py）：工具在这里，到点开口在服务里（AppState.reminders_once）
+        from .reminders import Reminders, register_reminder_tools
+        self.reminders = Reminders(settings.data_dir / "reminders.json", clock=lambda: self.now())
+        register_reminder_tools(self.tools, self.reminders)
         # 任务计划与自我提醒（planning.py）；settings.planning 为 False 时是 P2 之前的做法（评估对比用）
         self.planning = bool(getattr(settings, "planning", True))
         self._plan = Plan()
@@ -477,6 +481,12 @@ class Agent:
         """每句话都可能变的背景：她此刻在家里做什么、和这句话相关的记忆。没有就是空字符串。
         whole_world：连世界的不变说明一起（老的整段写法，给 life.py 这类只用 system_prompt() 的地方）。"""
         out = ""
+        reminders = getattr(self, "reminders", None)      # 此刻几点 + 答应过、还没到点的事（reminders.py）
+        if reminders is not None:
+            try:
+                out, lead = lead + reminders.note(), "\n\n"
+            except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
+                pass
         rules, state = self._world_split()
         block = "\n".join(x for x in ((rules, state) if whole_world else (state,)) if x)
         if block:

@@ -223,7 +223,7 @@ def test_she_chooses_skills_herself_no_slash_commands(roots):
     agent, llm = agent_with(roots, [say("好的")])
     agent.chat("/trip 去釜山三天")
     system, user = llm.calls[0][0]["content"], llm.calls[0][-1]["content"]
-    assert user == "/trip 去釜山三天" and "<skill_content" not in user
+    assert user.split("\n\n")[0] == "/trip 去釜山三天" and "<skill_content" not in user
     assert "- trip：规划行程" in system and "- manual：只能手动" in system
     assert "要你自己判断" in system and "/技能名" not in system
     assert "技能里的步骤就是做法，不用再抄成计划" in system and "不要说“计划已全部完成”" in system

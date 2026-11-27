@@ -1,0 +1,202 @@
+"""答应他的事到点真的说（reminders.py）。"""
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from yuandai.agent import Agent
+from yuandai.config import load_settings
+from yuandai.memory import FileMemoryService
+from yuandai.models import MockLLM
+from yuandai.reminders import Reminders, next_time, parse_when, when_text
+from yuandai.server import AppState, create_app
+from yuandai.tools import ToolRegistry
+
+
+def ts(text: str) -> float:
+    return datetime.strptime(text, "%Y-%m-%d %H:%M").timestamp()
+
+
+class Clock:
+    def __init__(self, text: str):
+        self.t = ts(text)
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def call(name, **args):
+    return {"role": "assistant", "content": None, "tool_calls": [{"id": f"c-{name}", "name": name, "arguments": args}]}
+
+
+def say(text):
+    return {"role": "assistant", "content": text, "tool_calls": []}
+
+
+# ---------------------------------------------------------------- 时间
+
+def test_parse_when():
+    now = ts("2026-11-17 20:00")
+    assert parse_when("2026-11-18 09:00", now=now) == ts("2026-11-18 09:00")
+    assert parse_when("2026-11-18T09:00", now=now) == ts("2026-11-18 09:00")
+    assert parse_when("2026-11-18 9：30", now=now) == ts("2026-11-18 09:30")
+    assert parse_when("2026-11-20", now=now) == ts("2026-11-20 09:00")       # 只说哪天：早上九点
+    assert parse_when("", in_minutes=30, now=now) == now + 1800
+    assert parse_when("2026-11-18 09:00", in_minutes="5", now=now) == now + 300
+    for bad in ("明天早上", "9点"):
+        with pytest.raises(ValueError):
+            parse_when(bad, now=now)
+    with pytest.raises(ValueError):
+        parse_when("", in_minutes=-3, now=now)
+
+
+def test_repeats_and_labels():
+    fri = ts("2026-11-20 09:00")                      # 星期五
+    assert next_time(fri, "daily", fri) == ts("2026-11-21 09:00")
+    assert next_time(fri, "workdays", fri) == ts("2026-11-23 09:00")   # 跳过周末
+    assert next_time(fri, "weekly", fri) == ts("2026-11-27 09:00")
+    assert next_time(fri, "daily", ts("2026-11-25 10:00")) == ts("2026-11-26 09:00")   # 错过的几次不一个个补
+    assert next_time(fri, "", fri) is None
+    now = ts("2026-11-17 20:00")
+    assert when_text(ts("2026-11-17 21:00"), now) == "今天 21:00"
+    assert when_text(ts("2026-11-18 09:00"), now) == "明天 09:00"
+    assert when_text(ts("2026-11-25 09:00"), now).startswith("2026-11-25 周三")
+
+
+def test_add_list_cancel(tmp_path):
+    clock = Clock("2026-11-17 20:00")
+    r = Reminders(tmp_path / "reminders.json", clock=clock)
+    out = r.add("该交季度报告了", at="2026-11-18 09:00", said="明天早上九点提醒我交季度报告")
+    assert out.startswith("定好了 [r1]：明天 09:00") and "弹通知" in out
+    assert "不用重复定" in r.add("该交季度报告了", at="2026-11-18 09:00")
+    assert r.add("吃药", at="2026-11-17 08:00").startswith("错误：") and "已经过去" in r.add("吃药", at="2026-11-17 08:00")
+    assert "定好了 [r2]" in r.add("吃药", at="2026-11-17 08:00", repeat="daily")   # 重复的：排到下一次
+    assert r.pending()[0]["due"] == ts("2026-11-18 08:00")
+    assert r.add("x", at="2026-11-18 09:00", repeat="hourly").startswith("错误：repeat")
+    assert r.add("", at="2026-11-18 09:00").startswith("错误：what")
+    listed = r.list_text()
+    assert listed.index("[r2] 明天 08:00，每天：吃药") < listed.index("[r1] 明天 09:00：该交季度报告了")
+    note = r.note()
+    assert note.startswith("此刻：2026-11-17 周二 20:00") and "[r1] 明天 09:00：该交季度报告了" in note
+    assert r.cancel("r2").startswith("取消了 [r2]") and "没有找到" in r.cancel("r2")
+    # 存在磁盘上
+    again = Reminders(tmp_path / "reminders.json", clock=clock)
+    assert [x["id"] for x in again.pending()] == ["r1"]
+    assert again.pending()[0]["said"] == "明天早上九点提醒我交季度报告"
+
+
+def test_due_say_and_late(tmp_path):
+    clock = Clock("2026-11-17 20:00")
+    r = Reminders(tmp_path / "reminders.json", clock=clock)
+    r.add("该交季度报告了", at="2026-11-18 09:00")
+    r.add("喝水", in_minutes=60, repeat="daily")
+    assert r.due() == []
+    clock.t = ts("2026-11-18 09:00")
+    assert sorted(x["what"] for x in r.due()) == sorted(["喝水", "该交季度报告了"])
+    assert "此刻" in r.note() and "该交季度报告了" not in r.note()      # 到点了的不算“还没到点”
+    item = next(x for x in r.due() if x["id"] == "r1")
+    assert "晚了" not in r.prompt_for(item) and r.fallback_text(item) == "到点啦，该交季度报告了"
+    clock.t = ts("2026-11-18 12:00")                                       # 电脑关着，晚了三小时
+    assert "晚了 3 小时" in r.prompt_for(item) and r.fallback_text(item).startswith("抱歉晚了 3 小时")
+    r.mark_said("r1", "报告交了没？")
+    r.mark_said("r2", "喝口水")
+    left = r.pending()
+    assert [x["id"] for x in left] == ["r2"] and left[0]["due"] == ts("2026-11-18 21:00")
+    assert "最近说过的" in r.list_text() and "该交季度报告了" in r.list_text()
+
+
+# ---------------------------------------------------------------- 对话里定
+
+@pytest.fixture
+def settings(tmp_path):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {tmp_path}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    return load_settings(cfg, env_path=tmp_path / ".env", environ={}, local_path=tmp_path / "local.yaml")
+
+
+def test_agent_sets_a_reminder_and_sees_the_time(settings):
+    llm = MockLLM([call("set_reminder", what="该交季度报告了", at="2026-11-18 09:00", said="明天早上九点提醒我交季度报告"),
+                   say("好，明早九点叫你～")])
+    agent = Agent(settings, llm, ToolRegistry(settings), FileMemoryService(settings.memory_file))
+    agent.now = lambda: ts("2026-11-17 20:00")
+    res = agent.chat("明天早上九点提醒我交季度报告")
+    assert res.answer == "好，明早九点叫你～" and res.verification is None     # 记账类：不用检查员
+    first = llm.calls[0][-1]["content"]
+    assert "此刻：2026-11-17 周二 20:00" in first
+    assert agent.reminders.pending()[0]["due"] == ts("2026-11-18 09:00")
+    # 下一句：她知道自己答应过什么
+    agent.llm = MockLLM([say("记着呢")])
+    agent.chat("你明天要提醒我啥来着")
+    assert "[r1] 明天 09:00：该交季度报告了" in agent.llm.calls[0][-1]["content"]
+
+
+# ---------------------------------------------------------------- 到点开口
+
+@pytest.fixture
+def env(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp_path / ".env",
+                  local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    st.mind_every = None
+    app = create_app(st, transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []})))
+    return st, app
+
+
+def test_when_due_she_says_it_in_her_own_words(env):
+    st, app = env
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        st.agent.reminders.add("该交季度报告了", in_minutes=1, said="一会儿提醒我交报告")
+        assert st.reminders_once(wait=True)["outcome"] == "idle"          # 还没到点
+        item = st.agent.reminders._load()[0]
+        item["due"] = time.time() - 1
+        notes: list[str] = []
+        st.desktop_notify = notes.append
+        st.agent.llm = MockLLM([say("诶，季度报告该交啦，别忘了～")])
+        r = st.reminders_once(wait=True)
+        assert r["outcome"] == "said" and r["items"][0]["own"] is True
+        prompt = st.agent.llm.calls[0][-1]["content"]
+        assert "一会儿提醒我交报告" in prompt and "不是用户发的" in prompt and "晚了" not in prompt
+        assert notes == ["诶，季度报告该交啦，别忘了～"]
+        h = c.get("/api/history").json()["messages"]
+        assert h[-1]["content"] == "诶，季度报告该交啦，别忘了～" and h[-1]["proactive"]["reminder"] == "r1"
+        feed = c.get("/api/feed?after=0").json()["items"]
+        if st.sharer is not None:
+            assert feed[-1]["text"] == "诶，季度报告该交啦，别忘了～" and feed[-1]["reminder"] is True
+        assert st.agent.reminders.pending() == []
+        assert st.reminders_once(wait=True)["outcome"] == "idle"          # 只说一次
+
+
+def test_model_down_still_says_it(env):
+    st, app = env
+    with TestClient(app, base_url="http://127.0.0.1:8765"):
+        st.agent.reminders.add("吃药", in_minutes=1)
+        st.agent.reminders._load()[0]["due"] = time.time() - 3 * 3600      # 电脑关了三小时
+
+        class Down:
+            def chat(self, *_a, **_k):
+                raise httpx.ConnectError("连不上")
+        st.agent.llm = Down()
+        r = st.reminders_once(wait=True)
+        assert r["items"][0] == {"id": "r1", "text": "抱歉晚了 3 小时——吃药", "own": False}
+        assert st.agent.history[-1]["content"] == "抱歉晚了 3 小时——吃药"
+
+
+def test_waits_while_she_is_answering(env):
+    st, app = env
+    with TestClient(app, base_url="http://127.0.0.1:8765"):
+        st.agent.reminders.add("喝水", in_minutes=1)
+        st.agent.reminders._load()[0]["due"] = time.time() - 5
+        st.busy = True
+        assert st.reminders_once(wait=True)["outcome"] == "waiting"
+        st.agent.reminders._load()[0]["due"] = time.time() - 300          # 等太久了：照样说
+        st.agent.llm = MockLLM([say("喝口水歇一下")])
+        assert st.reminders_once(wait=True)["outcome"] == "said"
+        st.busy = False

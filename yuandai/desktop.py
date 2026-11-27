@@ -293,6 +293,8 @@ class Desktop:
         self.server = uvicorn.Server(uvicorn.Config(self.app, host=self.host, port=chosen, log_level="warning"))
         self.app.state.uvicorn_server = self.server
         self.app.state.desktop_show = self.open          # 再双击一次图标：让这个远黛把窗口拿出来
+        if getattr(self.app.state, "yd", None) is not None:
+            self.app.state.yd.desktop_notify = self.notify   # 到点说的事：右下角弹通知（窗口关着也看得到）
         self.url = f"http://127.0.0.1:{chosen}"
         self._thread = threading.Thread(target=self._serve, name="yuandai-server", daemon=True)
         self._thread.start()
@@ -328,6 +330,12 @@ class Desktop:
             return PROJECT_ROOT / "data"
 
     # -- 托盘动作
+    def notify(self, text: str) -> None:
+        """右下角弹一条通知（Windows 的托盘通知最多显示两百多字）。"""
+        if self.icon is not None:
+            text = " ".join(str(text or "").split())
+            self.icon.notify(text if len(text) <= 200 else text[:199] + "…", APP_NAME)
+
     def open(self, mode: str = "") -> None:
         """打开窗口；mode="her" 直接到“她的房间”（同一个界面里的房间，不是旧的 /world 页面）。"""
         if self.native is not None and self.native.window is not None:
