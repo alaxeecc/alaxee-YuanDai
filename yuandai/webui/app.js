@@ -114,7 +114,21 @@ function showView(name, tab) {
   }
   if (name === "chat") { $("#input").focus(); scrollDown(); }
 }
-document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
+// 右边的圆按钮：点“对话”打开对话面板（聊天），其他的打开各自的面板；面板右上角的 × 或 Esc 回到她的房间
+document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => {
+  showView(b.dataset.view);
+  if (b.dataset.view === "chat") setMode("chat");
+}));
+function closePanel() { showView("chat"); setMode("her"); }
+$("#panel-close").addEventListener("click", closePanel);
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.defaultPrevented) return;
+  if (!$("#switch-panel").hidden || document.querySelector("dialog[open]")) return;   // 先关掉弹出来的那个
+  const t = e.target;
+  if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT")) return;
+  if (document.body.dataset.view === "chat" && document.body.classList.contains("mode-her")) return;
+  closePanel();
+}, true);
 $("#model-status").addEventListener("click", () => showView("settings", "model"));
 
 // ================================================================ 状态 & 设置
@@ -2733,8 +2747,9 @@ const ROOM_SHOTS = { bedroom: true, living: true, kitchen: false, hall: false, c
 function roomImage(room) {
   if (!(room in ROOM_SHOTS)) room = "bedroom";
   if (!ROOM_SHOTS[room]) return `/static/rooms/${room}.jpg`;
-  const h = new Date().getHours();
-  const when = h >= 7 && h < 17 ? "day" : (h >= 17 && h < 19) || (h >= 5 && h < 7) ? "dusk" : "night";
+  const pref = lsGet(THEME_KEY, "auto"), h = new Date().getHours();   // 设置里可以固定白天 / 夜里
+  const when = pref === "a" ? "day" : pref === "b" ? "night"
+    : h >= 7 && h < 17 ? "day" : (h >= 17 && h < 19) || (h >= 5 && h < 7) ? "dusk" : "night";
   return `/static/rooms/${room}_${when}.jpg`;
 }
 const NEED_LABEL = { plant_water: "花的水分", desk_tidy: "书桌整洁" };
@@ -2748,7 +2763,7 @@ function setMode(m) {
   lsSet(MODE_KEY, mode);
   if (mode === "chat") scrollDown();
   if (presenceInfo) renderPresence(presenceInfo);
-  else if (mode === "her" && !$("#stage-img").dataset.src) {
+  else if (!$("#stage-img").dataset.src) {
     $("#stage-img").dataset.src = roomImage("bedroom");
     $("#stage-img").style.backgroundImage = `url("${roomImage("bedroom")}")`;
   }
@@ -2758,7 +2773,7 @@ $("#presence").addEventListener("click", () => { showView("chat"); setMode("her"
 $("#now-pic").addEventListener("click", () => setMode("her"));
 {
   const home = lsGet(HOME_KEY, "last");
-  setMode(home === "last" ? lsGet(MODE_KEY, "chat") : home);
+  setMode(home === "last" ? lsGet(MODE_KEY, "her") : home);
 }
 
 function setSubtitle(text) {
@@ -2809,7 +2824,7 @@ function renderPresence(info) {
   const img = roomImage(room);
   const bg = `url("${img}")`;
   if ($("#now-pic").style.backgroundImage !== bg) $("#now-pic").style.backgroundImage = bg;
-  if (mode === "her" && $("#stage-img").dataset.src !== img) { $("#stage-img").dataset.src = img; $("#stage-img").style.backgroundImage = bg; }
+  if ($("#stage-img").dataset.src !== img) { $("#stage-img").dataset.src = img; $("#stage-img").style.backgroundImage = bg; }
   $("#stage-room").textContent = s ? `${roomName}${doing ? " · " + doing : ""}` : "";
   // 心情、精神这些（有就显示，最多 3 个）
   const mood = $("#now-mood");

@@ -864,11 +864,13 @@ async function run(viewport, label, full) {
     for (const t of ["routing", "cost", "voice", "appearance", "avatar", "eyes", "perm", "ext", "cloud", "evals", "improve"]) {
       await step(`查看设置 ${t}`, async () => { await nav("settings", t); });
     }
-    await step("陪伴模式：房间铺满、输入框还在，切回聊天", async () => {
+    await step("她的房间：关掉面板回到房间、输入框还在，再打开对话", async () => {
       await nav("chat");
-      await page.click('.seg-btn[data-mode="her"]');
+      expect(await visible("#panel-close"), "对话面板没有“关掉”按钮");
+      await page.click("#panel-close");
       await sleep(400);
-      expect(await visible("#stage"), "陪伴模式没有显示房间");
+      expect(await visible("#stage"), "没有显示她的房间");
+      expect(!(await visible("#panel-close")), "回到房间了还显示着面板的“关掉”按钮");
       expect(await visible("#input"), "陪伴模式没有输入框");
       expect(!(await visible("#messages")), "陪伴模式还显示着对话记录");
       await shot("陪伴模式");
@@ -883,9 +885,15 @@ async function run(viewport, label, full) {
       await page.click("#pi-signin");
       await waitFor(async () => (await text("#pi-login-result")).includes("请填写邮箱和密码"), 3000, "停在陪伴时刷新后，点“登录”没反应");
       await nav("chat");
-      await page.click('.seg-btn[data-mode="chat"]');
       await sleep(300);
-      expect(await visible("#messages") && !(await visible("#stage")), "切回聊天不对");
+      expect(await visible("#messages") && await visible("#new-chat"), "点“对话”没有打开对话面板");
+      await page.click("#panel-close");
+      await sleep(300);
+      expect(!(await visible("#messages")), "点 × 没有回到她的房间");
+      await nav("tasks");
+      await page.keyboard.press("Escape");
+      await sleep(300);
+      expect(!(await visible("#view-tasks")) && await visible("#input"), "按 Esc 没有关掉面板");
     });
     await step("对话页：切换面板", async () => {
       await nav("chat");

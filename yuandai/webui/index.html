@@ -22,31 +22,28 @@
 <body data-view="chat">
 <div class="bg-glow" aria-hidden="true"><i></i><i></i></div>
 <div class="app">
+  <div class="stage" id="stage" aria-hidden="true">
+    <div class="stage-img" id="stage-img"></div>
+    <div class="stage-shade"></div>
+    <div class="stage-room" id="stage-room"></div>
+    <div class="stage-sub empty" id="stage-sub"><small id="stage-sub-who">远黛</small><span id="stage-sub-text"></span></div>
+  </div>
   <aside class="sidebar">
     <div class="brand">
       <img class="appicon" id="brand-icon" src="/static/icons/icon-day.svg" alt="">
       <div class="brand-text"><b class="wordmark">远黛</b><small>Yuandai</small></div>
     </div>
-    <button id="new-chat" class="new-chat" title="开一段新对话（现在这段会存进下面的列表）"><span>＋</span> 新对话</button>
     <nav class="nav-list">
       <button class="nav active" data-view="chat"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z"/></svg><span>对话</span></button>
       <button class="nav" data-view="memory"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6c0 2.2 1.2 3.6 2.2 4.6.6.6.8 1.1.8 1.9V18h6v-2.5c0-.8.2-1.3.8-1.9 1-1 2.2-2.4 2.2-4.6a6 6 0 0 0-6-6zM9.5 21h5"/></svg><span>她记得的</span></button>
       <button class="nav" data-view="tasks"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg><span>她在做的事</span><b class="nav-badge" id="tasks-badge" hidden></b></button>
       <button class="nav" data-view="settings"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4z"/></svg><span>设置</span></button>
     </nav>
-    <div class="history" id="history">
-      <div class="history-head">以前的对话</div>
-      <div id="history-list" class="history-list"></div>
-    </div>
-    <button class="model-status" id="model-status" title="点击修改模型设置">
-      <span class="dot" id="model-dot"></span>
-      <span class="model-text"><small id="model-cost">日常模型</small><span id="model-name">未设置</span></span>
-    </button>
   </aside>
 
   <main>
     <header class="topbar">
-      <button type="button" class="presence" id="presence" title="她现在在家里做什么（点一下看着她）">
+      <button type="button" class="presence" id="presence" title="她现在在家里做什么（点一下回到她的房间）">
         <span class="orb" id="presence-orb"><i class="rip"></i></span>
         <span class="presence-text"><b>远黛</b><em id="presence-where">在家</em></span>
       </button>
@@ -72,15 +69,29 @@
     </header>
 
     <div class="views">
+    <button type="button" class="panel-close" id="panel-close" title="回到她的房间（Esc）" aria-label="关掉，回到她的房间"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     <!-- 对话（聊天为主 / 陪伴：她为主） -->
     <section id="view-chat" class="view active">
-      <div class="stage" id="stage" aria-hidden="true">
-        <div class="stage-img" id="stage-img"></div>
-        <div class="stage-shade"></div>
-        <div class="stage-room" id="stage-room"></div>
-        <div class="stage-sub" id="stage-sub"><small id="stage-sub-who">远黛</small><span id="stage-sub-text"></span></div>
-      </div>
       <div class="chat-body">
+        <aside class="chat-side" id="chat-side">
+          <h2 class="panel-title">对话</h2>
+          <button id="new-chat" class="new-chat" title="开一段新对话（现在这段会存进下面的列表）"><span>＋</span> 新对话</button>
+          <div class="history" id="history">
+            <div class="history-head">以前的对话</div>
+            <div id="history-list" class="history-list"></div>
+          </div>
+          <div class="card today-card">
+            <div class="in">
+              <h6>今天</h6>
+              <div class="mini" id="today-mini"></div>
+              <ul class="today-list" id="today-list"></ul>
+            </div>
+          </div>
+          <button class="model-status" id="model-status" title="点击修改模型设置">
+            <span class="dot" id="model-dot"></span>
+            <span class="model-text"><small id="model-cost">日常模型</small><span id="model-name">未设置</span></span>
+          </button>
+        </aside>
         <div class="chat-col">
           <div id="messages" class="messages">
             <div id="empty" class="empty">
@@ -118,13 +129,6 @@
               <div class="now-links">
                 <a class="nav-link" href="/world" target="_blank" rel="noopener" title="在新标签页打开她的房间（平面图、主动说话的设置）">房间平面图 ↗</a>
               </div>
-            </div>
-          </div>
-          <div class="card today-card">
-            <div class="in">
-              <h6>今天</h6>
-              <div class="mini" id="today-mini"></div>
-              <ul class="today-list" id="today-list"></ul>
             </div>
           </div>
         </aside>
@@ -493,19 +497,19 @@
         </div>
         <div class="set-pane" data-pane="appearance">
         <div class="card">
-          <h3>界面颜色 <span class="hint">晨粉像白天的卧室，暮粉像晚上开着暖灯的卧室</span></h3>
+          <h3>她的房间 <span class="hint">房间的光跟着白天、傍晚、夜里换；面板一直是深色磨砂玻璃</span></h3>
           <div class="theme-pick" role="radiogroup" aria-label="界面颜色">
-            <label class="theme-opt"><input type="radio" name="ui-theme" value="auto"><span class="sw sw-auto"></span><b>跟着时间</b><small>6:00–18:00 晨粉，其余时间暮粉</small></label>
-            <label class="theme-opt"><input type="radio" name="ui-theme" value="a"><span class="sw sw-a"></span><b>一直晨粉</b><small>浅色</small></label>
-            <label class="theme-opt"><input type="radio" name="ui-theme" value="b"><span class="sw sw-b"></span><b>一直暮粉</b><small>暖深色</small></label>
+            <label class="theme-opt"><input type="radio" name="ui-theme" value="auto"><span class="sw sw-auto"></span><b>跟着时间</b><small>按电脑的时间换</small></label>
+            <label class="theme-opt"><input type="radio" name="ui-theme" value="a"><span class="sw sw-a"></span><b>一直白天</b><small>房间一直是白天的光</small></label>
+            <label class="theme-opt"><input type="radio" name="ui-theme" value="b"><span class="sw sw-b"></span><b>一直夜里</b><small>房间一直是夜里开着暖灯</small></label>
           </div>
         </div>
         <div class="card">
           <h3>打开时先看哪个</h3>
           <div class="theme-pick" role="radiogroup" aria-label="打开时先看哪个">
             <label class="theme-opt"><input type="radio" name="ui-home" value="last"><b>上次关掉时的样子</b><small>默认</small></label>
-            <label class="theme-opt"><input type="radio" name="ui-home" value="chat"><b>聊天</b><small>对话在中间，右边小窗看她在做什么</small></label>
-            <label class="theme-opt"><input type="radio" name="ui-home" value="her"><b>陪伴</b><small>她的房间铺满窗口，她说的话变成字幕</small></label>
+            <label class="theme-opt"><input type="radio" name="ui-home" value="chat"><b>对话</b><small>一打开就是对话面板</small></label>
+            <label class="theme-opt"><input type="radio" name="ui-home" value="her"><b>她的房间</b><small>她说的话变成字幕，点右边“对话”看完整记录</small></label>
           </div>
         </div>
         <div class="card">
