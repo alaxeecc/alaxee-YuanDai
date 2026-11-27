@@ -1947,6 +1947,9 @@ function renderEvolve(ev) {
       c.failed ? `出错 ${c.failed} 件` : "", c.stopped ? `被你停下 ${c.stopped} 件` : "",
       c.model_error ? `模型连不上 ${c.model_error} 次（不算她的）` : ""].filter(Boolean);
     if (bits.length) score.append(el("div", "hint", bits.join(" · ")));
+    if (w.humanlike != null) score.append(el("div", "hint", w.ai_tells
+      ? `说话像她自己：${Math.round(w.humanlike * 100)}%（有 ${w.ai_tells} 次说得像客服、像机器，她会自己回看着改）`
+      : "说话像她自己：这几天没有说得像客服、像机器的时候"));
     const m = ev.month;
     if (m && m.valid > w.valid) score.append(el("div", "hint", `最近 30 天：${m.valid} 件，做好 ${Math.round((m.rate || 0) * 100)}%`));
   }
@@ -1958,6 +1961,13 @@ function renderEvolve(ev) {
   $("#evolve-study").disabled = !canStudy;
   $("#evolve-study").title = stt.running ? "她正在练" : !stt.to_study ? "现在没有要练的题"
     : stt.studied_today >= stt.max_study_per_day ? "今天已经练够了" : "";
+  const rv = stt.review;
+  if (rv) {
+    const bits = [rv.self_made ? `自己发现 ${rv.self_made} 处说得不好，出成了题` : "",
+      rv.retested ? `用自己的题考了 ${rv.retested} 道，过了 ${rv.passed} 道` : "",
+      rv.regressed && rv.regressed.length ? `${rv.regressed.length} 道退步了，会重新练` : ""].filter(Boolean);
+    score.append(el("div", "hint", `${memDate(rv.at)} 她自己复盘了一次` + (bits.length ? "：" + bits.join("，") : "，没发现要改的")));
+  }
   const prog = $("#evolve-progress");
   const progText = stt.progress || (stt.study_error ? "上次练习停下了：" + stt.study_error : "");
   prog.hidden = !progText;
@@ -1974,7 +1984,8 @@ function renderEvolve(ev) {
   for (const c of ev.cases) {
     const row = el("div", "memory");
     const body = el("div", "m-body");
-    body.append(el("div", "m-content", c.title), el("div", "hint", "那次的问题：" + c.problem));
+    body.append(el("div", "m-content", c.title), el("div", "hint",
+      (c.source === "self" ? "她自己回看时发现的：" : "那次的问题：") + c.problem));
     const meta = el("div", "m-meta");
     meta.append(el("span", "", memDate(c.created)));
     if (!c.runs) meta.append(el("span", "", "还没考过"));

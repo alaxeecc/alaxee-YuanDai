@@ -213,6 +213,8 @@ class AppState:
         self.eval_suite: Path | None = None      # 测试时可换成别的任务集
         self.memory_exam: Path | None = None     # 测试时可换成别的记忆考试题
         self.eval_llm_factory = None             # 测试时可换成假模型；None 表示用当前设置的模型
+        self.reviewing = False                   # 正在每天复盘（evolve.daily_review）
+        self.started_at = time.time()
         self.study_auto = True                   # 自动整理完有该练的题就练（测试里可以关掉）
         self.skill_eval_status: dict = {"running": False}
         self.skill_eval_stop = threading.Event()
@@ -579,7 +581,52 @@ class AppState:
             self.sharing = False
 
     def mind_once(self) -> dict:
-        return {"life": self.think_once(), "share": self.share_once()}
+        return {"life": self.think_once(), "share": self.share_once(), "review": self.review_once()}
+
+    # ----- 每天空闲时复盘（evolve 第 5 步）：你一段时间没说话时，她自己回看、出题、考一遍、改掉不好的做法
+    def idle_for(self) -> float:
+        """你多久没跟她说话了（秒）：看对话日志最后一次写入；没有日志就从启动算起。"""
+        last = self.started_at
+        try:
+            last = max(last, self.settings.chat_log.stat().st_mtime)
+        except (OSError, AttributeError):
+            pass
+        return max(0.0, time.time() - last)
+
+    def review_once(self, force: bool = False) -> dict:
+        ev = self.evolver
+        if ev is None or self.agent is None or self.busy or self.reviewing or ev.running \
+                or self.eval_status.get("running") or self.improve_status.get("running"):
+            return {"outcome": "idle"}
+        if not force and (not self.study_auto or not ev.review_due(self.idle_for())):
+            return {"outcome": "idle"}
+        self.reviewing = True
+        threading.Thread(target=self.review_now, daemon=True, name="evolve-review").start()
+        return {"outcome": "started"}
+
+    def review_now(self) -> dict:
+        self.reviewing = True
+        try:
+            factory, settings = self._practice_factory("main"), self.settings
+
+            def retest(suite: dict) -> dict | None:
+                report = usage.as_purpose("每天复盘", lambda: evals.run_suite(
+                    settings, suite, llm_factory=factory, should_stop=lambda: self.busy, check_first=True,
+                    lessons=[c for _i, c in self.lessons_now()], skill_dirs=[x["path"] for x in self.skills_now()]))
+                if report.get("results"):
+                    report["suite"] = "own"
+                    report["via"] = "review"
+                    evals.save_report(report, settings.data_dir)
+                return report
+
+            rec = self.evolver.daily_review(
+                retest, self.lessons_now(), self._retire_lesson, skills=[s["name"] for s in self.skills_now() if s["mine"]],
+                disable_skill=self._disable_own_skill, notify=self._evolve_notify)
+        finally:
+            self.reviewing = False
+        if self.study_auto and not self.busy:
+            self.start_study()           # 复盘出了新题、或发现有题退步了：照常趁空闲练（一天最多几道）
+        return rec
 
     def mind_loop(self) -> None:
         while self.mind_every and not self.mind_stop.wait(self.mind_every):

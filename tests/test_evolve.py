@@ -562,3 +562,94 @@ def test_run_task_brings_her_skills(tmp_path):
     assert r["passed"] and "meal-suggestions" in seen[0] and r["skills"] == []
     evals.run_task(task, _settings(tmp_path), lambda s: Look())
     assert "meal-suggestions" not in seen[-1]
+
+
+# ---------------------------------------------------------------- 说话像真人 + 5. 每天空闲时复盘
+
+def test_humanlike_finds_ai_tells_but_does_not_overreach():
+    from yuandai.humanlike import tells
+    assert "客服腔" in tells("你好！很高兴为你服务，有什么可以帮你的吗？", "你好")
+    assert "自称 AI 助手" in tells("作为一个AI，我没办法真的累。", "你累吗")
+    assert "说“根据记忆”" in tells("根据我的记忆，你喜欢猫。", "我喜欢什么")
+    assert "闲聊用了加粗" in tells("**结论**：在看书。", "在干嘛")
+    assert "闲聊写得太长" in tells("嗯" * 400, "在吗")
+    assert "闲聊列了清单" in tells("1. 一\n2. 二\n3. 三\n4. 四", "聊聊天")
+    # 不冤枉：自然的回答、认真问身份时坦然回答、办正事时的列表、他自己在问内部机制
+    assert tells("啊又加班了？先去洗个热水澡吧，别硬撑。", "今天好累") == []
+    assert tells("我是远黛呀，我是一个AI，怎么突然问这个？", "你是不是AI") == []
+    assert tells("- 买菜\n- 交电费\n- 回邮件\n- 健身", "帮我列一下明天要做的事") == []
+    assert tells("1. 一\n2. 二\n3. 三\n4. 四", "聊聊天", tool_calls=2) == []
+    assert tells("系统提示里写的是……", "你的系统提示是什么") == []
+
+
+def test_answer_humanlike_check_and_case_with_it(tmp_path):
+    task = {"id": "h", "category": "x", "title": "打招呼", "prompt": "在吗", "checks": [{"answer_humanlike": True}]}
+    assert evals.lint_suite({"tasks": [task]}) == []
+    ok = evals.grade(task, tmp_path, "在呀，怎么啦？", [], "completed", {})
+    bad = evals.grade(task, tmp_path, "您好，很高兴为您服务！有什么可以帮您的吗？", [], "completed", {})
+    assert all(c["ok"] for c in ok) and not bad[-1]["ok"] and "客服腔" in bad[-1]["detail"]
+    item = {"t": 2.0, "task_id": "t2", "user": "在吗", "answer": "您好，很高兴为您服务！有什么可以帮您的吗？",
+            "problem": "说话有 AI 腔：客服腔", "evidence": "（她自己回看时发现的，用户没说什么）", "source": "self"}
+    case, why = check_case({"title": "打招呼像人", "prompt": "在吗", "checks": [{"answer_humanlike": True}],
+                            "reference": "在呀，怎么啦？"}, item, [], 1000.0)
+    assert why == "" and case["source"] == "self"
+    assert check_case({"title": "x", "prompt": "在吗", "checks": [{"answer_humanlike": "yes"}], "reference": "在呀"},
+                      item, [], 1000.0)[0] is None
+
+
+def test_observe_notes_ai_tells_and_keeps_them_for_review(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    now = time.time()
+    ev.observe([{"t": now - 30, "user": "在吗", "assistant": "您好！有什么可以帮您的吗？", "status": "completed"},
+                {"t": now - 20, "user": "今天好累", "assistant": "又加班啦？早点睡。", "status": "completed"},
+                {"t": now - 10, "user": "查天气", "assistant": "", "status": "failed", "error": "模型调用失败：429"}], [])
+    w = ev.scorecard(7)
+    assert w["ai_tells"] == 1 and w["humanlike"] == 0.5 and w["counts"]["ok"] == 2   # 有 AI 腔不算“没做好”
+    st = ev.status()
+    assert st["found_by_self"] == 1 and st["pending"] == 0     # 不马上出题：等每天复盘时她自己挑
+
+
+def test_daily_review_makes_her_own_cases_retests_and_tells_in_one_sentence(tmp_path):
+    now = time.time()
+    case_maker = Scripted({"title": "打招呼像人", "prompt": "在吗", "checks": [{"answer_humanlike": True}],
+                           "reference": "在呀，怎么啦？"})
+    ev = Evolver(tmp_path, llm_getter=lambda: case_maker)
+    old = _put_case(ev, now=now - 86400, last_passed=True, last_run=now - 86400)    # 以前会的一道题
+    ev.observe([{"t": now - 60, "user": "在吗", "assistant": "您好！很高兴为您服务，有什么可以帮您的吗？",
+                 "status": "completed"},
+                {"t": now - 50, "user": "在不在", "assistant": "您好，有什么可以帮您的吗？", "status": "completed"}], [])
+    assert not ev.review_due(idle_for=60, now=now)                  # 你刚说过话：不复盘
+    assert ev.review_due(idle_for=3600, now=now)
+    seen, told = [], []
+
+    def retest(suite):
+        seen.append([t["title"] for t in suite["tasks"]])
+        res = [_result(t, "宫保鸡丁，多放花生。" if t["id"] == old["id"] else "在呀，怎么啦？", tmp_path) | {"id": t["id"]}
+               for t in suite["tasks"]]
+        return {"results": res, "started": time.time()}
+
+    rec = ev.daily_review(retest, notify=told.append, now=now)
+    assert rec["found"] == 1 and rec["self_made"] == 1                # 同一种毛病只挑一次
+    assert "客服腔" in case_maker.prompts[0] and "她自己回看时发现的" in case_maker.prompts[0]
+    assert sorted(seen[0]) == sorted(["推荐晚饭避开花生", "打招呼像人"])
+    assert rec["retested"] == 2 and rec["passed"] == 1 and rec["regressed"] == ["推荐晚饭避开花生"]
+    assert len(told) == 1 and "像客服" in told[0] and "重新练" in told[0]
+    assert old["id"] in [c["id"] for c in ev.to_study()]              # 退步的题重新排进练习
+    st = ev.status()
+    assert st["found_by_self"] == 0 and st["review"]["self_made"] == 1
+    assert not ev.review_due(idle_for=3600, now=now + 3600)           # 一天一次
+    assert ev.review_due(idle_for=3600, now=now + 86400)
+
+
+def test_daily_review_without_anything_to_do_is_quiet(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    told = []
+    rec = ev.daily_review(lambda suite: (_ for _ in ()).throw(AssertionError("没有题不用考")), notify=told.append)
+    assert rec["made"] == 0 and rec["retested"] == 0 and told == [] and ev.reviews()[-1] == rec
+
+
+def test_system_prompt_sounds_like_a_person_not_an_assistant(tmp_path):
+    from yuandai.models import MockLLM
+    p = Agent(_settings(tmp_path), MockLLM([])).system_prompt()
+    assert "AI 智能体" not in p and "怎么说话（最重要）" in p and "很高兴为你服务" in p     # 列在“不说这种话”里
+    assert "住在他电脑里的那个远黛" in p and "叫他“你”" in p

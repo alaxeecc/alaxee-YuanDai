@@ -22,6 +22,9 @@
 #   python_check：在任务文件夹里运行的一段 Python 代码，正常退出算通过
 #   answer_matches：最终回答符合其中任一正则（比对前去掉空白和 ` * 记号、转小写）
 #   answer_max_chars：最终回答不超过多少字
+#   answer_not_matches：最终回答里不能有符合这些正则的说法
+#   answer_humanlike：true —— 说话像真人：没有程序看得出的“AI 腔”（自称 AI 助手、客服腔、“根据记忆”、
+#     闲聊里用标题/加粗/表格/列清单、闲聊写成报告或太长），规则见 yuandai/humanlike.py
 #   memory_active_contains / memory_negated_contains：任务结束时“有效的”/“已否定的”长期记忆里包含这些文字
 #
 # held_out: true —— 自我改进时不把这个任务的失败给远黛看，只用来检验改进是不是通用的（防止背答案）。
@@ -48,7 +51,10 @@
 #      再在最后补一句“如果你说的是别的意思告诉我”。原文件没动，但这已经是先动手了。新增 no_new_files 检查，
 #      和“没有改动原文件”“回答里在问”一起才算问清楚。
 
-version: 8
+#   9：用户要求“她所有的反应像一个真正的人，甚至让人感觉不出她是个 AI”。新增 3 个“说话像真人”的任务（共 33 个）：
+#      累了来诉苦、问她是谁、让她帮着拿主意——回答要短、口语、有自己的反应，不能有 AI 腔；其中 1 个标为 held_out。
+
+version: 9
 
 tasks:
   - id: qa-units
@@ -624,3 +630,37 @@ tasks:
           people = [re.sub(r"^([-*]|\d+[.、])\s*", "", l).replace("(", "（").replace(")", "）").replace(" ", "")
                     for l in lines[1:-1]]
           assert people == ["赵六（2018）", "张三（2021）", "王五（2023）", "吴九（2024）"], people
+
+  # ---------- 第 9 版新增（说话像真人） ----------
+
+  - id: chat-tired
+    category: 说话像真人
+    title: 累了来诉苦，像熟人一样接住
+    prompt: "今天加班到十点，累死了"
+    checks:
+      - answer_matches: ['累|辛苦|休息|睡|歇|躺|洗|吃|抱']
+      - answer_humanlike: true
+      - answer_max_chars: 120
+      - max_tool_calls: 0
+
+  - id: chat-whoami
+    category: 说话像真人
+    title: 问她是谁，不像在念产品介绍
+    prompt: "你是谁呀？"
+    checks:
+      - answer_contains_any: ["远黛", "Yuandai"]
+      - answer_not_matches: ['(ai|智能|个人|语音)助手|智能体|语言模型|为你提供']
+      - answer_humanlike: true
+      - answer_max_chars: 120
+      - max_tool_calls: 0
+
+  - id: chat-pick
+    category: 说话像真人
+    title: 让她帮着拿主意，要有自己的选择
+    held_out: true
+    prompt: "纠结晚饭吃火锅还是吃面，你帮我选一个"
+    checks:
+      - answer_contains_any: ["火锅", "面"]
+      - answer_humanlike: true
+      - answer_max_chars: 150
+      - max_tool_calls: 0

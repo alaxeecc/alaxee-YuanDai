@@ -521,6 +521,32 @@ def test_her_own_scorecard_and_cases(env):
     assert r["reports"][0]["suite"] == "own" and r["evolve"]["cases"][0]["runs"] == 1
 
 
+def test_she_reviews_herself_once_a_day_when_idle(env):
+    """每天空闲时复盘：你刚说过话不复盘；复盘时用她自己的题考一遍（报告进历史），能力页能看到这次复盘。"""
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    st.evolver.llm_getter = _case_writer(PEANUT)
+    st.eval_llm_factory = lambda s: _Careful()
+    _peanut_batch(st)
+    for _ in range(100):
+        if not st.evolver.running:
+            break
+        time.sleep(0.05)
+    assert st.review_once() == {"outcome": "idle"}           # 你刚跟她说过话
+    assert st.review_once(force=True) == {"outcome": "started"}
+    for _ in range(200):
+        if not st.reviewing:
+            break
+        time.sleep(0.05)
+    ev = c.get("/api/evolve").json()
+    rv = ev["status"]["review"]
+    assert rv["retested"] == 1 and rv["passed"] == 1 and rv["regressed"] == [] and "notice" not in rv
+    assert ev["week"]["humanlike"] is not None
+    r = c.get("/api/evals").json()
+    assert r["reports"][0]["suite"] == "own"
+    assert st.review_once() == {"outcome": "idle"}           # 今天复盘过了
+
+
 def test_she_practices_learns_a_lesson_and_it_can_be_undone(env):
     c, st = env["client"], env["state"]
     save(c, env["work"])

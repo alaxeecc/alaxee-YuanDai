@@ -44,7 +44,7 @@ CHECK_TYPES = {
     "file_exists", "file_not_exists", "file_contains", "file_not_contains", "file_order",
     "file_unchanged", "no_new_files", "python_check",
     "answer_max_chars", "memory_active_contains", "memory_negated_contains", "answer_matches",
-    "answer_not_matches",
+    "answer_not_matches", "answer_humanlike",
 }
 
 
@@ -147,6 +147,11 @@ def grade(task: dict, work: Path, answer: str, tool_names: list[str], status: st
         elif kind == "answer_not_contains":
             bad = [x for x in arg if plain(str(x)) in low]
             add(f"回答不包含 {'、'.join(map(str, arg))}", not bad, f"回答里出现了：{'、'.join(map(str, bad))}")
+        elif kind == "answer_humanlike":
+            # 说话像真人（humanlike.py）：没有程序有把握的“AI 腔”。聊天还是办正事按题目的话判断（查记忆用了工具不算办正事）
+            from .humanlike import is_chat, tells
+            bad = tells(answer or "", str(task.get("prompt") or ""), chat=is_chat(str(task.get("prompt") or "")))
+            add("说话像真人（没有 AI 腔）", bool(arg) is False or not bad, empty or "有 AI 腔：" + "、".join(bad))
         elif kind == "max_tool_calls":
             add(f"工具调用不超过 {arg} 次", len(tool_names) <= int(arg), f"实际 {len(tool_names)} 次")
         elif kind == "tool_used":

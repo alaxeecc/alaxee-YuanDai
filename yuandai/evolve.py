@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .memory import ACTIVE, EPISODE, LESSON, normalize
+from .humanlike import tells
 from .memory_tools import looks_secret
 from .usage import as_purpose
 
@@ -46,7 +47,7 @@ MAX_PER_DAY = 5               # 一天最多出几道题
 MAX_ATTEMPTS = 3              # 出一道题最多试几次（模型出错、回复看不懂）
 CATEGORY = "自己出的题"
 CASE_CHECKS = {"answer_contains", "answer_contains_any", "answer_not_contains", "answer_matches", "answer_not_matches",
-               "answer_max_chars"}
+               "answer_max_chars", "answer_humanlike"}
 SIMILAR = 0.8                 # 和已有的题这么像就不重复出
 MAX_STUDY_PER_DAY = 3         # 一天最多练几道题（练一道要让模型做好几遍，花钱）
 LESSON_TRIES = 2              # 一道题最多试几条方法
@@ -54,6 +55,11 @@ REGRESSION_CHECKS = 5         # 学到一条方法后，拿以前做对的几道
 STUDY_AGAIN_AFTER = 3 * 86400 # 没学会的题，隔几天再练（那时她学到的别的方法可能已经变了）
 MAX_STUDY_TRIES = 2           # 一道题最多练几轮
 LESSON_MAX_CHARS = 100
+MAX_CANDIDATES = 30           # 她自己发现、等着每天复盘时练的（用户没说什么的）
+REVIEW_PICK = 3               # 每天复盘最多挑几次自己发现的毛病出题
+REVIEW_EVERY = 20 * 3600      # 每天复盘：离上次至少这么久
+REVIEW_IDLE = 30 * 60         # 你这么久没说话，才算她空闲下来
+REVIEW_SUITE_MAX = 20         # 复盘时用自己的题考一遍，最多考几道（最近出的）
 MAX_SUSPECTS = 3              # 一道题最多怀疑几条旧方法
 BAD_USES = 3                  # 一条方法用上时被指出没做好至少这么多次……
 SKILL_MAX_CHARS = 3000        # 她写的技能（做法说明）最长多少字
@@ -64,7 +70,7 @@ OK, CORRECTED, UNFINISHED, FAILED, STOPPED_, MODEL_ERROR = "ok", "corrected", "u
 SIGNAL_TEXT = {OK: "做好了", CORRECTED: "你指出没做好", UNFINISHED: "没做完", FAILED: "出错了", STOPPED_: "被停下",
                MODEL_ERROR: "模型连不上"}
 
-CASE_PROMPT = """你是远黛的出题员。远黛在下面这次真实对话里没做好，用户指出了问题。
+CASE_PROMPT = """你是远黛的出题员。远黛在下面这次真实对话里没做好，{who}。
 请把它变成一道以后可以反复考远黛的题，检验她以后遇到同样的情况会不会再犯。
 
 要求：
@@ -75,12 +81,16 @@ CASE_PROMPT = """你是远黛的出题员。远黛在下面这次真实对话里
   answer_contains（回答里必须有这些词，列表）、answer_contains_any（至少有其中一个，列表）、
   answer_not_contains（不能有这些词，列表）、answer_matches（符合其中一个正则，列表）、
   answer_not_matches（不能有符合这些正则的说法，列表；比 answer_not_contains 准，例如可以提到妹妹的生日、不能说成是用户的生日）、
-  answer_max_chars（不超过多少字，数字）。正则是对去掉空白、星号、反引号并转成小写后的回答匹配的。
+  answer_max_chars（不超过多少字，数字）、
+  answer_humanlike（true：说话像真人，没有 AI 腔——自称 AI 助手、客服腔、“根据记忆”、闲聊里用标题加粗表格列表、
+  闲聊写成报告或写得太长；问题是“说话像 AI / 像客服 / 太官方 / 太长太正式”时用它，常和别的检查一起用）。
+  正则是对去掉空白、星号、反引号并转成小写后的回答匹配的。
   检查要抓住这次犯的错：用这次的错误回答去判，至少一项不通过；用正确的回答去判，全部通过。
   只查关键的事实和要求，正确答案换个说法也要能通过；词尽量短（“杭州”而不是“现在住在杭州”）。
 - reference：一个正确的回答（用来核对检查写得对不对）。
 - title：十个字以内的题目名。
-- 这次的问题程序判断不了（例如只是语气不好、文件改得好不好、要看图），就只输出 {{"skip": "原因"}}。
+- reference 要像远黛平时那样说话：像一个真实的人在聊天，自然、口语，长短跟着用户走。
+- 这次的问题程序判断不了（例如文件改得好不好、要看图），就只输出 {{"skip": "原因"}}。
 
 只输出一个 JSON 对象，不要输出其他文字：
 {{"title": "...", "prompt": "...", "memories": [], "checks": [{{"answer_contains": ["..."]}}], "reference": "..."}}
@@ -89,9 +99,9 @@ CASE_PROMPT = """你是远黛的出题员。远黛在下面这次真实对话里
 用户：{user}
 远黛（没做好的回答）：{answer}
 
-## 用户指出的问题
+## {problem_head}
 问题：{problem}
-用户的原话：{evidence}
+{evidence_line}
 
 ## 她记得的关于用户的事
 {memories}"""
@@ -298,6 +308,17 @@ class Evolver:
                        "user": str(t.get("user") or "")[:200], "answer": str(t.get("assistant") or "")[:300],
                        "lessons": [str(x) for x in t.get("lessons") or []][:10],
                        "skills": [str(x) for x in t.get("skills") or []][:10]}
+                ai = tells(str(t.get("assistant") or ""), str(t.get("user") or ""), tool_calls=int(t.get("tool_calls") or 0))
+                if ai and sig != MODEL_ERROR:
+                    rec["tells"] = ai
+                if not fb and ai and sig in (OK, UNFINISHED):
+                    # 用户没说什么，但程序看得出说话有 AI 腔：每天复盘时她自己拿来出题、练习（只挑程序有把握的毛病，
+                    # 不拿“检查员说没做完”这种来出题——那样正确答案只能靠模型编，容易教错）
+                    st.setdefault("candidates", []).append({
+                        "t": rec["t"], "task_id": rec["task_id"], "user": str(t.get("user") or "")[:1500],
+                        "answer": str(t.get("assistant") or "")[:1500], "attempts": 0, "lessons": rec["lessons"],
+                        "skills": rec["skills"], "source": "self", "evidence": "（她自己回看时发现的，用户没说什么）",
+                        "problem": "说话有 AI 腔：" + "、".join(ai)})
                 if fb:
                     rec.update(problem=fb["problem"], evidence=fb["evidence"])
                     pending.append({"t": rec["t"], "task_id": rec["task_id"], "user": str(t.get("user") or "")[:1500],
@@ -307,6 +328,7 @@ class Evolver:
                 self._append(self.outcomes_path, rec)
                 recorded.append(rec)
             st["pending"] = pending[-50:]
+            st["candidates"] = (st.get("candidates") or [])[-MAX_CANDIDATES:]
             self._save_state(st)
             return recorded
 
@@ -318,11 +340,15 @@ class Evolver:
             if now - float(o.get("t") or 0) <= days * 86400:
                 latest[(o.get("t"), o.get("user"))] = o
         counts = {k: 0 for k in SIGNAL_TEXT}
+        ai = 0
         for o in latest.values():
             counts[o.get("signal", OK) if o.get("signal") in counts else OK] += 1
+            ai += int(bool(o.get("tells")) and o.get("signal") != MODEL_ERROR)
         valid = sum(counts.values()) - counts[MODEL_ERROR]
         return {"days": days, "total": sum(counts.values()), "valid": valid, "counts": counts,
-                "rate": round(counts[OK] / valid, 3) if valid else None}
+                "rate": round(counts[OK] / valid, 3) if valid else None,
+                # 说话像真人：没有程序看得出的 AI 腔的比例（humanlike.py）
+                "ai_tells": ai, "humanlike": round(1 - ai / valid, 3) if valid else None}
 
     # ---------- 2. 自己出的题 ----------
     def cases(self, active_only: bool = True) -> list[dict]:
@@ -380,8 +406,12 @@ class Evolver:
 
     def _make_one(self, item: dict, now: float) -> tuple[dict | None, str]:
         from .memory_keeper import _parse_json
-        prompt = CASE_PROMPT.format(user=item["user"], answer=item["answer"] or "（没有回答）", problem=item["problem"],
-                                    evidence=item["evidence"], memories=self._memories_text())
+        mine = item.get("source") == "self"
+        prompt = CASE_PROMPT.format(
+            who="是她自己回看时发现的（用户没说什么）" if mine else "用户指出了问题",
+            user=item["user"], answer=item["answer"] or "（没有回答）", problem=item["problem"],
+            problem_head="她自己发现的问题" if mine else "用户指出的问题",
+            evidence_line="" if mine else f"用户的原话：{item['evidence']}", memories=self._memories_text())
         llm = self.llm_getter()
         resp = as_purpose("自己出题", lambda: llm.chat([{"role": "user", "content": prompt}], None))
         data = _parse_json(resp.get("content") or "")
@@ -846,13 +876,105 @@ class Evolver:
                     return c
         raise KeyError(change_id)
 
+    # ---------- 5. 每天空闲时复盘 ----------
+    def review_due(self, idle_for: float, now: float | None = None) -> bool:
+        """该不该复盘了：你至少 REVIEW_IDLE 没跟她说话，离上次复盘至少 REVIEW_EVERY，也没在练习。"""
+        now = now or time.time()
+        if self.running or idle_for < REVIEW_IDLE:
+            return False
+        return now - float(self._state().get("last_review") or 0) >= REVIEW_EVERY
+
+    def _pick_candidates(self, now: float) -> list[dict]:
+        """从她自己发现的毛病里挑几次出题：新的优先，同一种问题、差不多的话只挑一次；一周前的就算了。"""
+        with self._lock:
+            st = self._state()
+            fresh = [c for c in st.get("candidates") or [] if now - float(c.get("t") or 0) <= 7 * 86400]
+            picked, rest = [], []
+            for c in reversed(fresh):
+                dup = any(c["problem"] == p["problem"] or similar(c["user"], p["user"]) >= SIMILAR for p in picked)
+                (rest if dup or len(picked) >= REVIEW_PICK else picked).append(c)
+            # 挑剩下的：同一种问题已经挑过的就不留了（出了题、练会了，自然就不再犯），别的留着下次
+            probs = {p["problem"] for p in picked}
+            st["candidates"] = [c for c in reversed(rest) if c["problem"] not in probs][-MAX_CANDIDATES:]
+            st["pending"] = (st.get("pending") or []) + picked
+            self._save_state(st)
+            return picked
+
+    def daily_review(self, retest: Callable[[dict], dict | None] | None = None,
+                     lessons: list[tuple[str, str]] | None = None, retire: Callable[[str, str], Any] | None = None,
+                     skills: list[str] | None = None, disable_skill: Callable[[str, str], Any] | None = None,
+                     notify: Callable[[str], Any] | None = None, now: float | None = None) -> dict:
+        """每天空闲时自己复盘一次（不用用户插手）：
+        1. 看看这几天的真实成绩（做好了几成、说话像不像真人）；
+        2. 用户没说什么、但她自己看得出说得不好的那几次（AI 腔），挑几次出成题——和被指出的一样把关；
+        3. 用自己的题考一遍（retest：题库 → 报告），以前会、现在不会了的，重新排进练习；
+        4. 实践里常出问题的方法和她自己写的技能，自己停掉；
+        5. 记一条复盘记录；有值得说的，用一句话告诉用户。之后有该练的题，照常趁空闲练。"""
+        now = now or time.time()
+        st = self._state()
+        st["last_review"] = now
+        self._save_state(st)
+        card = self.scorecard(7, now)
+        picked = self._pick_candidates(now)
+        made = self.make_cases(now) if self._state().get("pending") else []
+        self_made = [c for c in made if c.get("source") == "self"]
+        retested = passed = 0
+        regressed: list[str] = []
+        cases = sorted(self.cases(), key=lambda c: float(c.get("created") or 0))[-REVIEW_SUITE_MAX:]
+        if retest is not None and cases:
+            before = {c["task"]["id"]: _passing(c) for c in cases}
+            suite = self.suite()
+            ids = set(before)
+            suite["tasks"] = [t for t in suite["tasks"] if t["id"] in ids]
+            report = None
+            try:
+                report = retest(suite)
+            except Exception as e:  # noqa: BLE001 — 模型连不上：今天先不考了
+                st = self._state()
+                st["review_error"] = _explain(e)
+                self._save_state(st)
+            if report:
+                self.record_run(report)
+                titles = {c["task"]["id"]: c["task"]["title"] for c in cases}
+                for r in report.get("results") or []:
+                    if r.get("model_error") or r.get("id") not in ids:
+                        continue
+                    retested += 1
+                    passed += int(bool(r.get("passed")))
+                    if before.get(r["id"]) and not r.get("passed"):
+                        regressed.append(titles[r["id"]])
+        if lessons is not None and retire is not None:
+            self.review_usage(lessons, retire, notify=notify, skills=skills, disable_skill=disable_skill)
+        rec = {"at": now, "rate": card["rate"], "humanlike": card.get("humanlike"), "turns": card["valid"],
+               "found": len(picked), "made": len(made), "self_made": len(self_made),
+               "self_titles": [c["task"]["title"] for c in self_made],
+               "retested": retested, "passed": passed, "regressed": regressed}
+        parts = []
+        if self_made:
+            parts.append(f"回看这几天跟你说的话，有几次说得太像客服、不像我自己了，我记下来了（{_short('、'.join(rec['self_titles']), 30)}），会自己练着改")
+        if regressed:
+            parts.append(f"有 {len(regressed)} 件以前会做的事现在没做好（{_short('、'.join(regressed), 30)}），我会重新练")
+        if parts:
+            rec["notice"] = "；".join(parts) + "。"
+            if notify:
+                notify(rec["notice"])
+        st = self._state()
+        st["reviews"] = ((st.get("reviews") or []) + [rec])[-30:]
+        self._save_state(st)
+        return rec
+
+    def reviews(self) -> list[dict]:
+        return list(self._state().get("reviews") or [])
+
     def status(self) -> dict:
         st = self._state()
         return {"pending": len(st.get("pending") or []), "running": self.running, "last_run": st.get("last_run"),
                 "last_error": st.get("last_error", ""), "skipped": (st.get("skipped") or [])[-10:],
                 "progress": getattr(self, "progress", ""), "to_study": len(self.to_study()),
                 "studied_today": self.studied_today(), "max_study_per_day": MAX_STUDY_PER_DAY,
-                "last_study": st.get("last_study"), "study_error": st.get("study_error", "")}
+                "last_study": st.get("last_study"), "study_error": st.get("study_error", ""),
+                "last_review": st.get("last_review"), "found_by_self": len(st.get("candidates") or []),
+                "review": (st.get("reviews") or [None])[-1]}
 
 
 def check_case(data: dict, item: dict, existing: list[dict], now: float) -> tuple[dict | None, str]:
@@ -873,6 +995,9 @@ def check_case(data: dict, item: dict, existing: list[dict], now: float) -> tupl
         if kind == "answer_max_chars":
             if not isinstance(arg, int) or arg <= 0:
                 return None, "字数检查写得不对"
+        elif kind == "answer_humanlike":
+            if arg is not True:
+                return None, "说话像真人的检查要写成 true"
         elif not isinstance(arg, list) or not arg or not all(isinstance(x, (str, int, float)) and str(x) for x in arg):
             return None, "检查项要写成列表"
     cid = f"own-{int(now * 1000)}"
@@ -901,6 +1026,7 @@ def check_case(data: dict, item: dict, existing: list[dict], now: float) -> tupl
     return {"id": cid, "created": now, "status": ACTIVE, "task": task, "reference": reference[:1500],
             "from": {"t": item.get("t"), "task_id": item.get("task_id", "")}, "problem": item["problem"],
             "evidence": item["evidence"], "bad_answer": (item.get("answer") or "")[:800],
+            "source": item.get("source") or "user",      # user：用户指出的；self：她自己复盘时发现的
             "runs": 0, "passes": 0, "last_passed": None, "lessons_in_play": list(item.get("lessons") or []),
             "skills_in_play": list(item.get("skills") or [])}, ""
 
@@ -939,7 +1065,7 @@ def _explain(e: Exception) -> str:
 def brief_case(c: dict) -> dict:
     return {"id": c["id"], "title": c["task"]["title"], "prompt": c["task"]["prompt"], "problem": c.get("problem", ""),
             "evidence": c.get("evidence", ""), "created": c.get("created"), "runs": c.get("runs", 0),
-            "passes": c.get("passes", 0), "last_passed": c.get("last_passed"),
+            "passes": c.get("passes", 0), "last_passed": c.get("last_passed"), "source": c.get("source", "user"),
             "study": {k: (c.get("study") or {}).get(k) for k in ("result", "note", "lesson", "at", "strong_passed")}
             if c.get("study") else None}
 
