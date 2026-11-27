@@ -298,6 +298,8 @@ def describe(reply: dict) -> str:
         lines.append(f"在家里：{w.get('room') or '?'}（{w.get('spot') or '?'}），镜头 {w.get('camera') or '没有'}，"
                      f"位置 {w.get('at')}，{'在走' if w.get('walking') else '没在走'}，"
                      f"姿势 {w.get('pose') or '站着'}，循环播 {w.get('playing') or '没有'}")
+        if w.get("fit"):
+            lines.append(w["fit"])
         if w.get("missing"):
             lines.append(f"缺动画：{w['missing']}")
         if w.get("problem"):

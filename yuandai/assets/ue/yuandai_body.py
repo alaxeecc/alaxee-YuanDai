@@ -214,8 +214,57 @@ DEFAULT_CONFIG = {
     "turn_speed": 300.0,     # 转身多快（度/秒）
     "walk_rate": 1.0,        # 走路动画播放速度
 }
-# 自动认坐标方向用：Blender 里这个镜头的位置（米，户型图坐标）
-CALIBRATION = {"CAM_bedroom_main": (3.45, 4.15), "CAM_living_main": (3.05, 7.3)}
+# 对位用：Blender 里每个房间镜头的位置（米，户型图坐标；和 design/home/blender/build_home.py 的 CAMERAS 一致）
+CALIBRATION = {"CAM_bedroom_main": (3.45, 4.15), "CAM_living_main": (3.05, 7.3), "CAM_kitchen_main": (3.55, 7.3),
+               "CAM_bath_main": (4.75, 2.35), "CAM_hall_entry": (0.35, 4.0), "CAM_closet_main": (2.75, 2.55)}
+FIT_TOLERANCE = 30.0     # 厘米：对位后镜头平均差超过这个就报“对不上”
+
+
+def fit_plan_to_ue(pairs: list, mirror: int | None = None) -> dict | None:
+    """从“户型图位置（米）↔ UE 里的位置（厘米）”几对点算出怎么换算：缩放、旋转、平移，以及是不是镜像。
+    以前只假设“1 米 = 100 厘米、y 可能反过来”，房子导进 UE 时被转了 90°（glTF 导入常见）或挪了位置，她就会走进墙里、窗户上。
+    3 对以上自己判断镜像；有一对偏得厉害（镜头被手动挪过）就去掉它再算，最多去到剩 3 对。
+    pairs = [(名字, (x, y) 米, (x, y) 厘米)]；返回 {"m", "a", "t", "rms", "scale", "rot", "used", "dropped"}。"""
+    def solve(ps, m):
+        zs = [complex(p[1][0], m * p[1][1]) for p in ps]
+        us = [complex(p[2][0], p[2][1]) for p in ps]
+        zc, uc = sum(zs) / len(zs), sum(us) / len(us)
+        den = sum(abs(z - zc) ** 2 for z in zs)
+        if den < 1e-9:
+            return None
+        a = sum((u - uc) * (z - zc).conjugate() for z, u in zip(zs, us)) / den
+        t = uc - a * zc
+        errs = [abs(a * z + t - u) for z, u in zip(zs, us)]
+        return {"m": m, "a": a, "t": t, "errs": errs, "rms": math.sqrt(sum(e * e for e in errs) / len(errs))}
+
+    used, dropped = list(pairs), []
+    while True:
+        if len(used) < 2:
+            return None
+        ms = [mirror] if mirror in (1, -1) else ([1, -1] if len(used) >= 3 else [-1])
+        fits = [f for f in (solve(used, m) for m in ms) if f]
+        if not fits:
+            return None
+        best = min(fits, key=lambda f: f["rms"])
+        if best["rms"] <= FIT_TOLERANCE or len(used) <= 3:
+            break
+        worst = max(range(len(used)), key=lambda i: best["errs"][i])
+        dropped.append(used.pop(worst)[0])
+    a = best["a"]
+    return {"m": best["m"], "a": a, "t": best["t"], "rms": best["rms"], "scale": abs(a),
+            "rot": math.degrees(math.atan2(a.imag, a.real)), "used": [p[0] for p in used], "dropped": dropped}
+
+
+def plan_to_ue(fit: dict, pos) -> tuple[float, float]:
+    u = fit["a"] * complex(float(pos[0]), fit["m"] * float(pos[1])) + fit["t"]
+    return u.real, u.imag
+
+
+def plan_yaw(fit: dict, b: float) -> float:
+    """户型图的方位角（0 = 北 / +y，90 = 东 / +x）→ UE 的 yaw（0 = +X，90 = +Y）。"""
+    r = math.radians(b)
+    d = fit["a"] * complex(math.sin(r), fit["m"] * math.cos(r))
+    return math.degrees(math.atan2(d.imag, d.real))
 
 
 def point_on_path(path: list, frac: float) -> tuple[tuple[float, float], float | None]:
@@ -425,6 +474,8 @@ class Body:
         self.cam_actor = None
         self.cams: dict = {}
         self.y_sign = self.cfg.get("y_sign")
+        self.fit = None                       # 户型图 → UE 的换算（_calibrate 算）
+        self.fit_note = ""
         self.walk_problem = ""
         self.last_walk = None
 
@@ -641,30 +692,45 @@ class Body:
         comp.set_editor_property("filmback", fb)
 
     def _calibrate(self) -> None:
-        """户型图的 y（朝北）在 UE 里朝哪：看导进来的镜头在哪。认不出来就按 glTF 导入的惯例（-Y）。"""
-        if self.y_sign is not None:
+        """户型图（米）怎么换成 UE 的位置：用关卡里各房间的镜头（CAM_*）在户型图里和在 UE 里的位置对位
+        （缩放、旋转、平移、镜像都算出来）。认不出镜头时按 1 米 = 100 厘米、glTF 导入的惯例（y → -Y）。"""
+        if self.fit is not None:
             return
         scale = float(self.cfg["scale"])
+        pairs = []
         for a in unreal.GameplayStatics.get_all_actors_of_class(self.world, unreal.CameraActor):
             ref = CALIBRATION.get(self._label(a))
-            if ref is None:
-                continue
-            loc = a.get_actor_location()
-            self.y_sign = 1 if abs(loc.y - ref[1] * scale) < abs(loc.y + ref[1] * scale) else -1
-            if abs(loc.x - ref[0] * scale) > 30 or abs(abs(loc.y) - ref[1] * scale) > 30:
-                self.walk_problem = (f"{self._label(a)} 在 ({loc.x:.0f}, {loc.y:.0f})，和房子对不上"
-                                     f"（应该在 ({ref[0] * scale:.0f}, ±{ref[1] * scale:.0f})）：房子是不是挪过？")
-            return
-        self.y_sign = -1
+            if ref is not None:
+                loc = a.get_actor_location()
+                pairs.append((self._label(a), ref, (loc.x, loc.y)))
+        forced = self.cfg.get("y_sign")
+        fit = fit_plan_to_ue(pairs, forced if forced in (1, -1) else None)
+        if fit is None:
+            m = forced if forced in (1, -1) else -1
+            self.fit = {"m": m, "a": complex(scale, 0.0), "t": 0j, "rms": 0.0, "scale": scale, "rot": 0.0,
+                        "used": [], "dropped": []}
+            self.fit_note = "对位：关卡里认不出房间的镜头（CAM_bedroom_main 这些），按默认方向"
+        else:
+            self.fit = fit
+            self.fit_note = (f"对位：用了 {len(fit['used'])} 个镜头，平均差 {fit['rms']:.0f} 厘米，"
+                             f"转了 {fit['rot']:.0f}°，{'不' if fit['m'] < 0 else ''}镜像"
+                             f"（户型 y → UE {'-' if fit['m'] < 0 else '+'}），1 米 = {fit['scale']:.0f} 厘米")
+            bad = []
+            if fit["dropped"]:
+                bad.append(f"这些镜头好像被挪过，没用来对位：{'、'.join(fit['dropped'])}")
+            if fit["rms"] > FIT_TOLERANCE:
+                bad.append(f"镜头的位置和房子对不上（平均差 {fit['rms']:.0f} 厘米）：房子或镜头是不是挪过？")
+            if abs(fit["scale"] - scale) > 0.15 * scale:
+                bad.append(f"镜头的位置和房子对不上：算出来 1 米 = {fit['scale']:.0f} 厘米（应该是 {scale:.0f}）")
+            self.walk_problem = "；".join(bad)
+        self.y_sign = self.fit["m"]
 
     def _to_ue(self, pos) -> tuple[float, float]:
-        s = float(self.cfg["scale"])
-        return pos[0] * s, self.y_sign * pos[1] * s
+        return plan_to_ue(self.fit, pos)
 
     def _yaw(self, b: float) -> float:
         """户型图的方位角 → UE 的 yaw（0 = +X，90 = +Y）。"""
-        r = math.radians(b)
-        return math.degrees(math.atan2(self.y_sign * math.cos(r), math.sin(r)))
+        return plan_yaw(self.fit, b)
 
     def _yaw_offset(self) -> float:
         off = self.cfg.get("yaw_offset")
@@ -719,7 +785,7 @@ class Body:
                 f"没有 {w['pose']} 的动画（放 pose_{w['pose']} 或 pose_{w['pose'].split('_')[0]}）"
         self.walk_info = {"home": True, "room": w["room"], "camera": CAM_PREFIX + self.view_name if self.view_name else "",
                           "spot": w["spot"], "walking": w["walking"], "pose": w["pose"], "playing": self.loop_name,
-                          "missing": missing, "at": [round(got.x), round(got.y)], "y_sign": self.y_sign,
+                          "missing": missing, "at": [round(got.x), round(got.y)], "y_sign": self.y_sign, "fit": self.fit_note,
                           "problem": "；".join(problems)}
 
     mobility_note = ""

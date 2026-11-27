@@ -243,7 +243,11 @@ UE 崩溃的记录在项目的 `Saved\Crashes\` 最新的文件夹里（`.log` �
 远黛的 屏幕小世界 要开着（设置里默认开）。然后打开关卡 `YuanDai_Home`，点 **运行**（或 Alt+S 模拟）。
 
 **看情况**：`.venv\Scripts\python -m yuandai.ue_body send wave` 打印的回话里有 `walk`：`room`（她在哪个房间）、`camera`（用的镜头）、
-`spot`、`walking`、`y_sign`（坐标方向，自动认的）、`problem`（有问题时写原因，例如关卡里没有某个镜头、镜头的位置和房子对不上）。
+`spot`、`walking`、`y_sign`（坐标方向，自动认的）、`fit`（对位：用了几个镜头、平均差几厘米、房子转了多少度）、`problem`（有问题时写原因，例如关卡里没有某个镜头、镜头的位置和房子对不上）。
+
+**对位**（2026-11-27 起）：户型图（米）怎么换成 UE 里的位置，用关卡里 6 个房间镜头（`CAM_bedroom_main` 等）在户型图里和在 UE 里的位置算出来——
+缩放、旋转、平移、镜像都算。以前只假设“1 米 = 100 厘米、y 可能反过来”；用户实测她“走是走了，但是撞到窗户上，没走到隔壁”，
+多半是房子导进 UE 时被转了 90°（glTF 导入常见）或挪了位置，路线整个转错了方向。某个镜头被手动挪过（调构图）会被认出来、不用它对位。
 远黛用 `ue_python` 运行 `print(yuandai_body.status())` 也能看到。
 
 **可以调的**（让远黛用 `ue_python` 运行，改了会记住，存在 `Content/Python/yuandai_body_cfg.txt`，内容是 JSON；以前是 `.json`，UE 会弹窗要把它导入成数据表，现在自动改名）：
@@ -251,7 +255,7 @@ UE 崩溃的记录在项目的 `Saved\Crashes\` 最新的文件夹里（`.log` �
 | 情况 | 运行 |
 |---|---|
 | 她走路时侧着身子、倒着走 | `yuandai_body.configure(yaw_offset=0)`（默认自动：Character 蓝图 0，直接摆的骨骼网格体 -90；也可以试 90、180） |
-| 她走到了房子外面 / 镜像的位置 | `yuandai_body.configure(y_sign=1)`（或 -1；默认按 `CAM_bedroom_main` 的位置自动认） |
+| 她走到了房子外面 / 镜像的位置 | 先看回话里的 `fit`；镜头少于 3 个时才可能认错镜像，用 `yuandai_body.configure(y_sign=1)`（或 -1）指定 |
 | 不要切镜头 / 不要走 | `yuandai_body.configure(cameras=False)` / `yuandai_body.configure(walk=False)` |
 | 走路动画脚步太快 / 太慢 | `yuandai_body.configure(walk_rate=0.8)` |
 
