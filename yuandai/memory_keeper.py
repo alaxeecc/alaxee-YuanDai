@@ -79,13 +79,22 @@ reason 写用户的原话；旧记忆里还成立的部分（名字、别的细�
   不要写成用户的打算。memories 里也只记用户自己的打算，不要把远黛的建议记成用户的计划。
 - 只是打招呼、闲聊、一次性的小问答（问个单词、算个数）不用写；“这几天已经记下的聊过的事”里有的不要重复。
 
+还有，像朋友那样**事后问问他**（follow_ups）：用户提到**对他重要、有具体时间、还没发生**的事——面试、考试、看病、手术、
+重要的会、出远门、搬家、比赛、见家长、交付上线这类——但没让远黛提醒，一个真的朋友事后会问一句“怎么样了”。
+- at：事情结束后合适的时候问（本地时间 YYYY-MM-DD HH:MM，按那轮的日期换算）：白天的事一般当天晚上 20:00 左右，
+  晚上的事第二天中午，出远门的回来那天晚上；不要半夜、不要早于事情结束。
+- what：到时候问什么，一句话，例如“问问他面试怎么样了”；evidence：用户提到这件事的原话。
+- 不要写：日常小事（吃饭、开会、上班）、已经过去的事、远黛已经答应提醒的（对话里她用 set_reminder 定过的）、用户只是假设或随口说说的。
+  最多写 1 条；拿不准就不写。
+
 只输出一个 JSON 对象，不要输出其他文字：
 {{"memories": [{{"content": "...", "kind": "preference", "said_by_user": true, "evidence": "..."}}],
  "corrections": [{{"memory_id": "m...", "reason": "用户的原话", "new_content": "正确的说法（只是让忘掉就留空）"}}],
  "lessons": [{{"lesson": "...", "evidence": "用户纠正时的原话"}}],
  "episodes": [{{"date": "2026-09-03", "summary": "..."}}],
- "feedback": [{{"turn": 2, "problem": "...", "evidence": "用户指出问题的原话"}}]}}
-没有要记的就输出 {{"memories": [], "corrections": [], "lessons": [], "episodes": [], "feedback": []}}。
+ "feedback": [{{"turn": 2, "problem": "...", "evidence": "用户指出问题的原话"}}],
+ "follow_ups": [{{"at": "2026-09-05 20:00", "what": "问问他面试怎么样了", "evidence": "用户的原话"}}]}}
+没有要记的就输出 {{"memories": [], "corrections": [], "lessons": [], "episodes": [], "feedback": [], "follow_ups": []}}。
 
 ## 已有的长期记忆
 {active}
@@ -119,9 +128,13 @@ class MemoryKeeper:
     def __init__(self, memory: FileMemoryService, chat_log: Path, state_path: Path,
                  llm_getter: Callable[[], object], enabled: Callable[[], bool] = lambda: True,
                  busy: Callable[[], bool] = lambda: False, delay: float = 20.0,
-                 on_batch: Callable[[list[dict], list[dict]], None] | None = None):
+                 on_batch: Callable[[list[dict], list[dict]], None] | None = None,
+                 followups: Callable[[], object] | None = None):
         """on_batch(这批对话, 远黛没做好的地方)：每整理完一批调用一次（evolve.py 用它记“真实成绩”）。
-        “没做好的地方”是 [{"turn": 对话记录, "problem": ..., "evidence": 用户原话}]。"""
+        “没做好的地方”是 [{"turn": 对话记录, "problem": ..., "evidence": 用户原话}]。
+        followups：返回她的 Reminders（reminders.py）——用户提到重要的事，替她记一件“事后问问他”。"""
+        self.followups = followups
+        self.last_followups: list[dict] = []
         self.on_batch = on_batch
         self._feedback: list[dict] = []
         self.memory = memory
@@ -454,6 +467,18 @@ class MemoryKeeper:
                               created_at=days.get(date, last))
             if m is not None:
                 added.append({"id": m.id, "content": m.content, "said_by_user": False, "kind": EPISODE})
+        # 事后问问他：依据必须是用户的原话；时间、次数、重复的把关在 Reminders.add_followup
+        rem = self.followups() if self.followups is not None else None
+        for item in (data.get("follow_ups") or [])[:1] if rem is not None else []:
+            if not isinstance(item, dict):
+                continue
+            what = " ".join(str(item.get("what") or "").split())[:100]
+            evidence = str(item.get("evidence") or "").strip()
+            if not what or not _quoted(evidence, user_text):
+                continue
+            why = rem.add_followup(what, str(item.get("at") or ""), evidence[:200])
+            self.last_followups.append({"what": what, "at": str(item.get("at") or ""), "skipped": why, "t": time.time()})
+            self.last_followups = self.last_followups[-20:]
         return added, corrected
 
 

@@ -200,3 +200,92 @@ def test_waits_while_she_is_answering(env):
         st.agent.llm = MockLLM([say("喝口水歇一下")])
         assert st.reminders_once(wait=True)["outcome"] == "said"
         st.busy = False
+
+
+# ---------------------------------------------------------------- 她自己想着要问的（自动整理替她记）
+
+def test_followup_rules(tmp_path):
+    clock = Clock("2026-11-17 20:00")
+    r = Reminders(tmp_path / "reminders.json", clock=clock)
+    assert r.add_followup("问问他面试怎么样了", "2026-11-20 20:00", "周五下午我要去面试") == ""
+    assert r.pending()[0]["by"] == "keeper"
+    assert r.add_followup("问问他面试结果", "2026-11-21 12:00", "周五下午我要去面试").startswith("和 [r1]")  # 同一件事
+    assert r.add_followup("问问他看牙怎么样", "2026-11-20 21:00", "周五晚上去拔智齿") == "那天已经有一件想问的了"
+    assert r.add_followup("问问考试", "2026-11-16 20:00", "昨天考试") == "时间已经过去了"
+    assert r.add_followup("问问旅行", "2027-03-01 20:00", "明年三月去日本") == "太远了"
+    assert r.add_followup("问问", "下周", "下周").startswith("看不懂")
+    # 你让她提醒的事，她不再另外想着问
+    r.add("该去拔智齿了", at="2026-11-22 14:00", said="周日下午两点提醒我去拔智齿")
+    assert r.add_followup("问问他拔智齿疼不疼", "2026-11-22 20:00", "周日下午去拔智齿").startswith("和 [r2]")
+    assert r.add_followup("问问搬家顺不顺利", "2026-11-23 20:00", "周一搬家") == ""
+    assert r.add_followup("问问体检结果", "2026-11-24 20:00", "周二体检") == ""
+    assert r.add_followup("问问比赛", "2026-11-25 20:00", "周三比赛") == "已经有 3 件想问的了"
+    assert "（你自己想问的）" in r.list_text() and "（你自己想问的）" in r.note()
+
+
+def test_keeper_writes_a_followup_only_from_the_users_words(settings):
+    from yuandai.memory_keeper import MemoryKeeper
+    rem = Reminders(settings.data_dir / "reminders.json")
+    future = datetime.fromtimestamp(time.time() + 3 * 86400).strftime("%Y-%m-%d") + " 20:00"
+    replies = [json.dumps({"memories": [], "follow_ups": [
+                   {"at": future, "what": "问问他面试怎么样了", "evidence": "周五下午我要去字节面试"},
+                   {"at": future, "what": "第二条不要", "evidence": "周五下午我要去字节面试"}]}, ensure_ascii=False),
+               json.dumps({"memories": [], "follow_ups": [
+                   {"at": future, "what": "问问他体检", "evidence": "我下周体检"}]}, ensure_ascii=False)]   # 原话里没有
+
+    class LLM:
+        def chat(self, messages, tools=None):
+            assert "事后问问他" in messages[0]["content"]
+            return {"role": "assistant", "content": replies.pop(0)}
+    keeper = MemoryKeeper(FileMemoryService(settings.memory_file), settings.chat_log,
+                          settings.data_dir / "memory" / "keeper.json", llm_getter=lambda: LLM(), delay=0.05,
+                          followups=lambda: rem)
+    settings.chat_log.parent.mkdir(parents=True, exist_ok=True)
+    with open(settings.chat_log, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"t": time.time(), "user": "周五下午我要去字节面试，有点紧张", "assistant": "你可以的"},
+                           ensure_ascii=False) + "\n")
+    assert keeper.process_pending()["ok"]
+    assert [(x["what"], x["by"]) for x in rem.pending()] == [("问问他面试怎么样了", "keeper")]
+    with open(settings.chat_log, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"t": time.time(), "user": "好累", "assistant": "抱抱"}, ensure_ascii=False) + "\n")
+    assert keeper.process_pending()["ok"]
+    assert len(rem.pending()) == 1
+
+
+def test_followup_she_may_decide_not_to_ask(env):
+    st, app = env
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        rem = st.agent.reminders
+        future = datetime.fromtimestamp(time.time() + 86400).strftime("%Y-%m-%d %H:%M")
+        assert rem.add_followup("问问他面试怎么样了", future, "周五下午我要去面试") == ""
+        assert rem.add_followup("问问他搬家顺不顺利", datetime.fromtimestamp(time.time() + 3 * 86400).strftime("%Y-%m-%d %H:%M"),
+                                "下周一搬家") == ""
+        for x in rem._load():
+            x["due"] = time.time() - 1
+        notes: list[str] = []
+        st.desktop_notify = notes.append
+        st.agent.llm = MockLLM([say("【不说】"), say("诶，面试怎么样啦？")])
+        r = st.reminders_once(wait=True)
+        assert [x["text"] for x in r["items"]] == ["", "诶，面试怎么样啦？"]
+        assert "就只回答 【不说】" in st.agent.llm.calls[0][-1]["content"]
+        assert notes == ["诶，面试怎么样啦？"]
+        h = st.agent.history
+        assert h[-1]["content"] == "诶，面试怎么样啦？" and "reminder" not in h[-1]["proactive"]
+        feed = c.get("/api/feed?after=0").json()["items"]
+        assert feed[-1]["reminder"] is False
+        assert rem.pending() == [] and "最近说过的" in rem.list_text()
+
+
+def test_followup_is_dropped_when_the_model_is_down(env):
+    st, app = env
+    with TestClient(app, base_url="http://127.0.0.1:8765"):
+        rem = st.agent.reminders
+        rem.add_followup("问问他面试怎么样了", datetime.fromtimestamp(time.time() + 86400).strftime("%Y-%m-%d %H:%M"), "面试")
+        rem._load()[0]["due"] = time.time() - 1
+
+        class Down:
+            def chat(self, *_a, **_k):
+                raise httpx.ConnectError("连不上")
+        st.agent.llm = Down()
+        assert st.reminders_once(wait=True)["items"][0]["text"] == ""     # 不是答应过的事：不硬问
+        assert st.agent.history == [] and rem.pending() == []
