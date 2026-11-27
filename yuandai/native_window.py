@@ -15,6 +15,7 @@ pywebview 要求 GUI 占着主线程，所以桌面版有它时：窗口在主�
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import threading
 from pathlib import Path
@@ -103,15 +104,28 @@ class NativeWindow:
             kw["icon"] = str(self.icon)
         webview.start(on_start, **kw)          # 一直到窗口被 quit() 关掉才返回
 
-    # -- 托盘线程调用
-    def show(self, path: str = "") -> None:
+    # -- 托盘线程调用（不能卡住、不能抛错：托盘的菜单回调里出错或卡住，整个远黛会卡死甚至闪退）
+    def show(self, mode: str = "") -> None:
+        """把窗口拿出来。mode="her"：同一个页面切到“她的房间”（不换页面、不重新加载）。
+        以前“她的房间”是让窗口整页换成旧的 /world 小世界页面：要先等 WebView2 准备好、再整页重新加载，
+        托盘就在那里等着，用户反馈“托盘区右键打开房间卡死闪退”。"""
         w = self.window
         if w is None:
             return
-        if path:
-            w.load_url(self.url + path)
-        w.show()
+        try:
+            w.show()
+        except Exception as e:  # noqa: BLE001
+            print(f"窗口拿不出来：{type(e).__name__}: {e}", flush=True)
+            return
         unminimize(w)
+        if mode:
+            threading.Thread(target=self._switch, args=(mode,), daemon=True, name="window-mode").start()
+
+    def _switch(self, mode: str) -> None:
+        try:
+            self.window.evaluate_js(f"window.yuandaiOpen && window.yuandaiOpen({json.dumps(mode)})")
+        except Exception as e:  # noqa: BLE001 — 页面还没准备好：就停在原来的样子，不影响别的
+            print(f"切到“{mode}”没成功：{type(e).__name__}: {e}", flush=True)
 
 
     def quit(self) -> None:

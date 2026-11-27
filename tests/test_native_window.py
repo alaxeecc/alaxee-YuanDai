@@ -38,6 +38,9 @@ class FakeWindow:
     def load_url(self, url):
         self.calls.append("load " + url)
 
+    def evaluate_js(self, script):
+        self.calls.append("js " + script)
+
     def destroy(self):
         self.calls.append("destroy")
         self.destroyed.set()
@@ -92,8 +95,10 @@ def test_close_button_only_hides_quit_really_closes(tmp_path):
         assert w.events.closing.fire() == [False]           # 点 ×：不关
         time.sleep(0.05)
         assert "hide" in w.calls and not w.destroyed.is_set()
-        win.show("/world")                                  # 托盘里“她的房间”
-        assert w.calls[-2:] == ["load http://127.0.0.1:8765/world", "show"]
+        win.show("her")                                     # 托盘里“她的房间”：同一个页面切过去，不整页换
+        time.sleep(0.1)
+        assert w.calls[-2:] == ["show", 'js window.yuandaiOpen && window.yuandaiOpen("her")']
+        assert not any(c.startswith("load") for c in w.calls)
         win.quit()                                          # 托盘里“退出远黛”
         assert w.events.closing.fire() == [None]            # 这次真的关
 

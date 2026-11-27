@@ -76,7 +76,24 @@ def test_menu_has_open_autostart_and_quit(monkeypatch):
     monkeypatch.setattr(desktop, "open_window", lambda url, data: opened.append(url))
     d.url = "http://127.0.0.1:8765"
     dict((it[0], it[1]) for it in d.menu_items() if it)["她的房间"]()
-    assert opened == ["http://127.0.0.1:8765/world"]
+    assert opened == ["http://127.0.0.1:8765/?mode=her"]           # 同一个界面里的房间，不是旧的 /world 页面
+
+
+def test_tray_action_never_blocks_or_raises_in_the_tray(capsys):
+    """用户反馈“托盘区右键打开房间卡死闪退”：菜单动作放到别的线程，出错只写日志。"""
+    import threading as th
+    import time as tm
+    gate = th.Event()
+    started = tm.time()
+    t = desktop.tray_action("慢的", lambda: gate.wait(5))
+    assert tm.time() - started < 0.5                                  # 托盘没被卡住
+    gate.set()
+    t.join(2)
+
+    def boom():
+        raise RuntimeError("Main window failed to start")
+    desktop.tray_action("她的房间", boom).join(2)
+    assert "托盘里点“她的房间”出错了" in capsys.readouterr().out
 
 
 def test_icon_draws():

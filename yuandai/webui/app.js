@@ -539,7 +539,7 @@ $("#p-shell").addEventListener("change", (e) => {
 // ================================================================ 对话
 const TOOL_LABELS = {
   read_file: "读取文件", write_file: "写入文件", list_files: "查看目录", search_files: "搜索文件",
-  run_command: "执行命令", web_search: "联网搜索", web_fetch: "打开网页",
+  run_command: "执行命令", start_command: "后台运行命令", check_command: "看后台命令", stop_command: "结束后台命令", web_search: "联网搜索", web_fetch: "打开网页",
   load_skill: "使用 Skill", read_skill_file: "读取 Skill 资料", save_skill: "保存新 Skill",
   remember: "记住", correct_memory: "更正记忆", update_plan: "更新计划",
 };
@@ -3048,9 +3048,12 @@ document.querySelectorAll(".seg-btn").forEach((b) => b.addEventListener("click",
 $("#presence").addEventListener("click", () => { showView("chat"); setMode("her"); });
 $("#now-pic").addEventListener("click", () => setMode("her"));
 {
+  // 桌面版托盘里点“她的房间”：Edge 窗口带 ?mode=her 打开；远黛自己的窗口直接调 yuandaiOpen（不重新加载页面）
+  const asked = new URLSearchParams(location.search).get("mode");
   const home = lsGet(HOME_KEY, "last");
-  setMode(home === "last" ? lsGet(MODE_KEY, "her") : home);
+  setMode(asked === "her" || asked === "chat" ? asked : home === "last" ? lsGet(MODE_KEY, "her") : home);
 }
+window.yuandaiOpen = (m) => { showView("chat"); setMode(m === "chat" ? "chat" : "her"); };
 
 // 房间里的字幕：像电影字幕一样只放一两句。长回答（有标题、列表、表格、代码）只放第一段，
 // 下面一个“看完整的”打开对话；不再把整篇压成一行带着 | --- 1. 的乱码。

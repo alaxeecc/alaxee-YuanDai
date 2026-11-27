@@ -328,12 +328,13 @@ class Desktop:
             return PROJECT_ROOT / "data"
 
     # -- 托盘动作
-    def open(self, path: str = "") -> None:
+    def open(self, mode: str = "") -> None:
+        """打开窗口；mode="her" 直接到“她的房间”（同一个界面里的房间，不是旧的 /world 页面）。"""
         if self.native is not None and self.native.window is not None:
-            self.native.show(path)
+            self.native.show(mode)
             return
         self._edge_used = True
-        open_window(self.url + path, self.data_dir())
+        open_window(self.url + (f"/?mode={mode}" if mode else ""), self.data_dir())
 
     def quit(self) -> None:
         if getattr(self.app, "state", None) is None or getattr(self.app.state, "exit_code", 0) == 0:
@@ -358,7 +359,7 @@ class Desktop:
         """托盘菜单：(文字, 动作, 是否默认, 勾选状态函数或 None)。抽出来方便测试。"""
         items = [
             ("打开远黛", lambda: self.open(), True, None),
-            ("她的房间", lambda: self.open("/world"), False, None),
+            ("她的房间", lambda: self.open("her"), False, None),
             None,
             ("开机自动启动", self.toggle_autostart, False, lambda: autostart_on()),
         ]
@@ -384,7 +385,7 @@ class Desktop:
                 entries.append(pystray.Menu.SEPARATOR)
                 continue
             text, fn, default, checked = it
-            entries.append(pystray.MenuItem(text, (lambda f: lambda _i, _m: f())(fn), default=default,
+            entries.append(pystray.MenuItem(text, (lambda f, t: lambda _i, _m: tray_action(t, f))(fn, text), default=default,
                                             checked=(lambda c: lambda _m: c())(checked) if checked else None))
         self.icon = pystray.Icon("yuandai", make_icon(), f"{APP_NAME} · 在家", menu=pystray.Menu(*entries))
 
@@ -408,6 +409,20 @@ class Desktop:
                 print(f"服务 {timeout:.0f} 秒还没停完，直接退出", flush=True)
                 return
             self._thread.join(0.5)
+
+
+def tray_action(text: str, fn) -> threading.Thread:
+    """托盘菜单的动作放到单独的线程里做，出错只写日志：
+    菜单回调跑在托盘自己的消息循环里，在那里等窗口、或者抛出错误，托盘会卡死，严重时整个远黛闪退。"""
+    def run() -> None:
+        try:
+            fn()
+        except Exception:  # noqa: BLE001
+            import traceback
+            print(f"托盘里点“{text}”出错了：\n" + traceback.format_exc(), flush=True)
+    t = threading.Thread(target=run, daemon=True, name=f"tray-{text}")
+    t.start()
+    return t
 
 
 def _quiet_streams(data_dir: Path) -> None:
