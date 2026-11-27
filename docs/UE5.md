@@ -246,7 +246,7 @@ UE 崩溃的记录在项目的 `Saved\Crashes\` 最新的文件夹里（`.log` �
 `spot`、`walking`、`y_sign`（坐标方向，自动认的）、`problem`（有问题时写原因，例如关卡里没有某个镜头、镜头的位置和房子对不上）。
 远黛用 `ue_python` 运行 `print(yuandai_body.status())` 也能看到。
 
-**可以调的**（让远黛用 `ue_python` 运行，改了会记住，存在 `Content/Python/yuandai_body_cfg.json`）：
+**可以调的**（让远黛用 `ue_python` 运行，改了会记住，存在 `Content/Python/yuandai_body_cfg.txt`，内容是 JSON；以前是 `.json`，UE 会弹窗要把它导入成数据表，现在自动改名）：
 
 | 情况 | 运行 |
 |---|---|

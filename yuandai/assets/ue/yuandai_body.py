@@ -201,7 +201,10 @@ class Brain:
 # ---------------------------------------------------------------- 在家里走动、按房间切镜头
 
 CAM_PREFIX = "CAM_"          # 关卡里每个房间的镜头叫 CAM_<镜头名>（例如 CAM_bedroom_main）
-CONFIG_FILE = "yuandai_body_cfg.json"   # 同目录；远黛可以用 configure() 改，改了记住
+# 同目录；远黛可以用 configure() 改，改了记住。内容是 JSON，但扩展名用 .txt：
+# Content 里出现 .json 时 UE 会弹“检测到源内容文件的变更，要导入吗”，把它当数据表导入（用户 2026-11-27 遇到）
+CONFIG_FILE = "yuandai_body_cfg.txt"
+OLD_CONFIG_FILE = "yuandai_body_cfg.json"
 DEFAULT_CONFIG = {
     "walk": True,            # 跟着远黛在家里走动（只在点了“模拟 / 运行”时）
     "cameras": True,         # 按她所在的房间切镜头
@@ -333,10 +336,27 @@ def turn_toward(cur: float, want: float, max_step: float) -> float:
     return want if abs(diff) <= max_step else cur + math.copysign(max_step, diff)
 
 
+def _migrate_config(folder: str) -> None:
+    """旧版存成 .json：搬到 .txt 并删掉旧文件（新文件已有就只删旧的）。"""
+    old, new = os.path.join(folder, OLD_CONFIG_FILE), os.path.join(folder, CONFIG_FILE)
+    try:
+        if not os.path.exists(old):
+            return
+        if not os.path.exists(new):
+            with open(old, encoding="utf-8") as f:
+                text = f.read()
+            with open(new, "w", encoding="utf-8") as f:
+                f.write(text)
+        os.remove(old)
+    except OSError:
+        pass
+
+
 def load_config(folder: str | None = None) -> dict:
     cfg = dict(DEFAULT_CONFIG)
     try:
         folder = folder or os.path.dirname(os.path.abspath(__file__))
+        _migrate_config(folder)
         with open(os.path.join(folder, CONFIG_FILE), encoding="utf-8") as f:
             saved = json.load(f)
         if isinstance(saved, dict):

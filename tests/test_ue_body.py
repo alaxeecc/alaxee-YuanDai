@@ -302,6 +302,13 @@ def test_install_copies_script_and_adds_startup_once(tmp_path):
     assert (proj / "Content" / "Python" / "yuandai_body.py").read_text(encoding="utf-8") == \
         ue_body.SCRIPT.read_text(encoding="utf-8")
     compile(text, "init_unreal.py", "exec")
+    # 旧版留下的 yuandai_body_cfg.json（UE 会弹窗要导入成数据表）：装的时候改成 .txt
+    py = proj / "Content" / "Python"
+    (py / "yuandai_body_cfg.json").write_text('{"walk_rate": 0.7}', encoding="utf-8")
+    out = ue_body.install(proj, tmp_path / "data")
+    assert not (py / "yuandai_body_cfg.json").exists()
+    assert (py / "yuandai_body_cfg.txt").read_text(encoding="utf-8") == '{"walk_rate": 0.7}'
+    assert any(".txt" in line for line in out)
 
 
 def test_body_message_counts_gestures_and_greetings():
@@ -501,6 +508,12 @@ def test_walker_screen_front_has_no_face_so_she_faces_the_camera():
 
 def test_config_is_remembered(tmp_path, monkeypatch):
     assert ub.load_config(str(tmp_path))["scale"] == 100.0
+    # 旧版的 .json（UE 会弹窗要导入成数据表）：读出来、搬到 .txt、删掉 .json
+    (tmp_path / ub.OLD_CONFIG_FILE).write_text('{"walk_rate": 0.7}', encoding="utf-8")
+    assert ub.load_config(str(tmp_path))["walk_rate"] == 0.7
+    assert not (tmp_path / ub.OLD_CONFIG_FILE).exists() and (tmp_path / ub.CONFIG_FILE).is_file()
+    assert not ub.CONFIG_FILE.endswith(".json")
+    (tmp_path / ub.CONFIG_FILE).unlink()
     (tmp_path / ub.CONFIG_FILE).write_text('{"yaw_offset": 0, "nonsense": 1}', encoding="utf-8")
     cfg = ub.load_config(str(tmp_path))
     assert cfg["yaw_offset"] == 0 and "nonsense" not in cfg and cfg["walk"] is True

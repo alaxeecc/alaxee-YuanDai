@@ -85,6 +85,12 @@ def install(path: str | Path, data_dir: str | Path | None = None) -> list[str]:
     shutil.copyfile(SCRIPT, py / "yuandai_body.py")
     shutil.copyfile(GASP_SCRIPT, py / "gasp_import.py")
     done = [f"复制了 {py / 'yuandai_body.py'}（还有 gasp_import.py）"]
+    old_cfg, new_cfg = py / "yuandai_body_cfg.json", py / "yuandai_body_cfg.txt"
+    if old_cfg.exists():   # 旧版的设置是 .json：UE 会弹窗要导入成数据表。改成 .txt
+        if not new_cfg.exists():
+            new_cfg.write_text(old_cfg.read_text(encoding="utf-8"), encoding="utf-8")
+        old_cfg.unlink()
+        done.append("设置文件 yuandai_body_cfg.json 改名成 .txt（UE 不会再弹窗要导入它）")
     if data_dir is not None:
         (py / "yuandai_token.txt").write_text(ensure_token(data_dir), encoding="utf-8")
         done.append("写了口令（远黛可以在 UE 里运行 Python 了）")
