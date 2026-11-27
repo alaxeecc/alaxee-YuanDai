@@ -161,6 +161,25 @@ def test_mcp_manager_end_to_end(tmp_path):
         m.close()
 
 
+def test_mcp_server_that_exits_says_what_it_printed(tmp_path):
+    """程序一启动就退出（比如 windows-mcp 少了 serve 子命令只打印用法）：错误里要带上它最后说的话，不能只有 Connection closed。"""
+    script = tmp_path / "quits.py"
+    script.write_text("import sys\nprint('Usage: windows-mcp [OPTIONS] COMMAND [ARGS]...', file=sys.stderr)\n"
+                      "print(\"Error: Missing command.\", file=sys.stderr)\nsys.exit(2)\n", encoding="utf-8")
+    cfg = tmp_path / "mcp.json"
+    cfg.write_text(json.dumps({"mcpServers": {"quits": {"command": sys.executable, "args": [str(script)]}}}), encoding="utf-8")
+    m = McpManager(cfg, tmp_path / "logs", environ={})
+    try:
+        m.reload()
+        st = m.status()["servers"][0]
+        assert st["status"] == "error"
+        assert "它最后输出" in st["error"] and "Missing command" in st["error"]
+        m.reload()                                   # 再连一次：只带这一次的输出，不重复上一次的
+        assert m.status()["servers"][0]["error"].count("Missing command") == 1
+    finally:
+        m.close()
+
+
 def test_mcp_bad_config_does_not_break(tmp_path):
     (tmp_path / "mcp.json").write_text("{坏的", encoding="utf-8")
     m = McpManager(tmp_path / "mcp.json", tmp_path / "logs", environ={})

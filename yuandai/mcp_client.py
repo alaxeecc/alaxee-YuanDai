@@ -355,6 +355,11 @@ class McpManager:
         await self._stop_all()
         self.config_error = ""
         try:
+            from .ext_catalog import upgrade_config
+            upgrade_config(self.config_path)       # 以前“给她加本事”加的、现在已经不能用的写法，先换成新的
+        except Exception:  # noqa: BLE001 — 升级不了就按原样连，不能因此连不上别的
+            pass
+        try:
             specs = read_config(self.config_path)
         except ValueError as e:
             self.config_error = str(e)
@@ -419,13 +424,16 @@ class McpManager:
     async def _run_server(self, state: ServerState, spec: dict, ready: asyncio.Future) -> None:
         from mcp import Client
         log = None
+        log_path, log_start = None, 0
         try:
             if spec.get("url"):
                 transport = self._http_transport(spec)
             else:
                 from mcp.client.stdio import StdioServerParameters, stdio_client
                 self.log_dir.mkdir(parents=True, exist_ok=True)
-                log = open(self.log_dir / f"mcp-{_NAME_OK.sub('_', state.name)}.log", "a", encoding="utf-8")
+                log_path = self.log_dir / f"mcp-{_NAME_OK.sub('_', state.name)}.log"
+                log = open(log_path, "a", encoding="utf-8")
+                log_start = log.tell()
                 params = StdioServerParameters(
                     command=str(spec["command"]), args=[str(a) for a in spec.get("args") or []],
                     env={str(k): str(v) for k, v in (spec.get("env") or {}).items()} or None,
@@ -448,6 +456,12 @@ class McpManager:
         except Exception as e:  # noqa: BLE001 — 包括 anyio 的 ExceptionGroup
             if not state.stop.is_set():
                 state.status, state.error = "error", _describe(e, spec.get("url"), state.name)
+                if log_path:
+                    if log:
+                        log.flush()
+                    said = _log_tail(log_path, log_start)
+                    if said:   # 程序自己退出时，它最后说的话往往就是原因（缺参数、缺依赖、版本不对……）
+                        state.error = f"{state.error}。它最后输出：{said}"[:700]
         finally:
             state.client = None
             if state.status == "connected" and not state.stop.is_set():
@@ -486,6 +500,18 @@ def _describe(e: BaseException, url: str | None = None, name: str = "") -> str:
         return f"找不到要启动的程序：{e.filename or e}。如果是 npx，需要先装 Node.js；如果是 uvx，需要先装 uv。"
     text = str(e) or type(e).__name__
     return f"{type(e).__name__}: {text}"[:500]
+
+
+def _log_tail(path: Path, start: int, lines: int = 3) -> str:
+    """这次启动以来服务写到 stderr 的最后几行（跳过空行），给错误信息用。"""
+    try:
+        with open(path, "rb") as f:
+            f.seek(start)
+            text = f.read()[-8000:].decode("utf-8", "replace")
+    except OSError:
+        return ""
+    rows = [r.strip() for r in text.splitlines() if r.strip()]
+    return " / ".join(rows[-lines:])[:400]
 
 
 def _dotenv(path: Path) -> dict[str, str]:

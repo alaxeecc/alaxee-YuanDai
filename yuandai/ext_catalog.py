@@ -46,7 +46,11 @@ CATALOG: list[dict] = [
      "gives": "写代码时先查各个库最新版本的官方用法，少用过时的写法、少编不存在的函数。",
      "try": "用最新版的 FastAPI 写一个上传文件的接口", "source": "Upstash Context7（@upstash/context7-mcp）"},
     {"id": "windows", "type": "mcp", "server": "windows", "runtime": "uv", "name": "操作 Windows 软件",
-     "spec": {"command": "uvx", "args": ["windows-mcp"]}, "advanced": True,
+     # 0.9 起必须写 serve 子命令（只写 windows-mcp 会打印用法就退出 → “Connection closed”）；固定版本，免得它再改命令行把她弄坏。
+     # 它要 Python 3.14：写明 --python 3.14，电脑上 PATH 里先找到的是别的版本时 uv 也会用 3.14（没有就自己下一个）。
+     # 关掉它自带的匿名统计（posthog），启动时不用连外网。
+     "spec": {"command": "uvx", "args": ["--python", "3.14", "windows-mcp@0.9.0", "serve"], "env": {"ANONYMIZED_TELEMETRY": "false"}},
+     "old_args": [["windows-mcp"]], "advanced": True,
      "gives": "她能看到你屏幕上的窗口，打开软件、点按钮、打字、切换窗口。",
      "warn": "会真的移动你的鼠标、敲你的键盘：她在用的时候你别同时操作电脑；不需要时拿掉。",
      "try": "打开记事本，把今天的待办写进去", "source": "CursorTouch Windows-MCP（windows-mcp）"},
@@ -153,11 +157,35 @@ def remove_mcp(config_path: Path, item: dict) -> bool:
 
 
 def _is_ours(spec: dict, item: dict) -> bool:
-    """mcp.json 里同名的这段是不是这里加的（参数一样，命令是同一个程序）。"""
+    """mcp.json 里同名的这段是不是这里加的（参数一样或是以前版本加的，命令是同一个程序）。"""
     if not isinstance(spec, dict) or spec.get("url"):
         return False
-    cmd = Path(str(spec.get("command") or "")).name.lower()
-    return cmd.split(".")[0] == item["spec"]["command"] and list(spec.get("args") or []) == item["spec"]["args"]
+    cmd = str(spec.get("command") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()   # Windows 路径在哪都拆得开
+    args = list(spec.get("args") or [])
+    return cmd.split(".")[0] == item["spec"]["command"] and (args == item["spec"]["args"] or args in item.get("old_args", []))
+
+
+def upgrade_config(config_path: Path) -> list[str]:
+    """以前版本加进 mcp.json、现在已经不能用的写法换成新的（命令路径、disabled 等保留），返回改了哪些服务。
+    例如 windows-mcp 0.9 以后要写 serve 子命令，老配置一启动就退出。别的服务、用户自己写的都不动。"""
+    try:
+        data = _read_json(config_path)
+    except (ValueError, OSError):
+        return []
+    changed = []
+    for item in CATALOG:
+        if item["type"] != "mcp":
+            continue
+        spec = data["mcpServers"].get(item["server"])
+        if not isinstance(spec, dict) or not _is_ours(spec, item) or list(spec.get("args") or []) == item["spec"]["args"]:
+            continue
+        spec["args"] = list(item["spec"]["args"])
+        for k, v in (item["spec"].get("env") or {}).items():
+            spec.setdefault("env", {}).setdefault(k, v)
+        changed.append(item["server"])
+    if changed:
+        _write_json(config_path, data)
+    return changed
 
 
 # ---------- 给界面看的状态 ----------

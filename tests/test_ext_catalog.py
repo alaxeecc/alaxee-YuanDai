@@ -103,3 +103,30 @@ def test_install_runtime_reports_pip_failure(scripts, monkeypatch):
     monkeypatch.setattr(ec.subprocess, "run", lambda *a, **k: R())
     ok, msg = ec.install_runtime("node")
     assert not ok and "No matching distribution" in msg
+
+
+def test_windows_mcp_uses_serve_and_old_config_is_upgraded(tmp_path, scripts):
+    """windows-mcp 0.9 起必须写 serve，不然一启动就退出（“Connection closed”）。以前加的老写法自动换新，路径、停用状态保留。"""
+    item = ec.get("windows")
+    assert "serve" in item["spec"]["args"] and item["spec"]["env"]["ANONYMIZED_TELEMETRY"] == "false"
+    uvx = r"C:\\yd\\.venv\\Scripts\\uvx.exe"
+    cfg = tmp_path / "mcp.json"
+    cfg.write_text(json.dumps({"mcpServers": {
+        "windows": {"command": uvx, "args": ["windows-mcp"], "disabled": True},
+        "mine": {"command": "uvx", "args": ["windows-mcp"]},           # 用户自己起的名字：不动
+    }}), encoding="utf-8")
+    assert ec.upgrade_config(cfg) == ["windows"]
+    data = json.loads(cfg.read_text(encoding="utf-8"))["mcpServers"]
+    assert data["windows"] == {"command": uvx, "args": item["spec"]["args"], "disabled": True,
+                               "env": {"ANONYMIZED_TELEMETRY": "false"}}
+    assert data["mine"] == {"command": "uvx", "args": ["windows-mcp"]}
+    assert ec.upgrade_config(cfg) == []                                 # 已经是新的：不再写文件
+    ov = ec.overview({"skills": [], "mcp": {"servers": []}}, cfg, True)
+    w = next(x for x in ov["items"] if x["id"] == "windows")
+    assert w["added"] and not w["conflict"]
+    # 老写法也认得是“这里加的”，可以直接拿掉
+    cfg.write_text(json.dumps({"mcpServers": {"windows": {"command": uvx, "args": ["windows-mcp"]}}}), encoding="utf-8")
+    assert ec.remove_mcp(cfg, item) and json.loads(cfg.read_text(encoding="utf-8"))["mcpServers"] == {}
+    bad = tmp_path / "bad.json"
+    bad.write_text("{ 不是 json", encoding="utf-8")
+    assert ec.upgrade_config(bad) == [] and bad.read_text(encoding="utf-8") == "{ 不是 json"
