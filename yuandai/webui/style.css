@@ -10,7 +10,7 @@
   --radius: 20px; --r-pill: 999px;
   --font: "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
   --font-latin: "Jost", "Segoe UI Variable Display", "Segoe UI", var(--font);
-  --mono: ui-monospace, "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+  --mono: ui-monospace, "Cascadia Mono", "Cascadia Code", Consolas, "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", monospace;
 }
 [data-theme=a] {
   --bg: #FBF0EE;
@@ -1133,3 +1133,53 @@ body.mode-her .voice-bar { max-width: 580px; }
 /* 说明文字里的链接（“去哪里拿 Key”、Supabase 步骤里的网址）：上下多给一点点击范围，不改变排版 */
 .card a[href]:not(.primary):not(.ghost) { display: inline-block; padding: 4px 0; margin: -4px 0; }
 @media (max-width: 760px) { .card a[href]:not(.primary):not(.ghost) { padding: 9px 0; margin: -9px 0; } }
+
+/* 房间字幕下面的“看完整的”：长回答只放第一段，点这里打开对话 */
+.stage-more { order: -1; align-self: center; margin-top: 6px; padding: 8px 14px; min-height: 36px; border-radius: 999px; font-family: var(--font); font-size: 13px;
+  letter-spacing: .06em; color: rgba(255, 255, 255, .86); background: rgba(20, 16, 18, .32); border: 1px solid rgba(255, 255, 255, .18);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); text-shadow: none; pointer-events: auto; cursor: pointer; transition: background var(--ui); }
+.stage-more:hover { background: rgba(20, 16, 18, .55); }
+.stage-more[hidden] { display: none; }
+
+/* 回答里的表格：细线、表头淡一点；窄窗口里表格自己左右滑，不撑宽整页 */
+.answer .table-wrap { overflow-x: auto; margin: 8px 0 12px; border: 1px solid var(--line); border-radius: 12px; }
+.answer table { border-collapse: collapse; width: 100%; font-family: var(--font); font-size: 13px; line-height: 1.6; }
+.answer th, .answer td { padding: 8px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.answer td:last-child, .answer th:last-child { white-space: normal; min-width: 8em; }
+.answer th { color: var(--muted); font-weight: 600; background: rgba(255, 255, 255, .03); }
+.answer tbody tr:last-child td { border-bottom: 0; }
+/* 很长的网址在窄窗口里断行，不撑出去 */
+.answer a { overflow-wrap: anywhere; }
+
+/* 对话往上翻时，最上面的字在面板边上渐隐，不是被一刀切掉 */
+body:not(.mode-her) .messages, body:not([data-view=chat]) .messages {
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 28px); mask-image: linear-gradient(180deg, transparent 0, #000 28px); }
+
+/* 没做成：不是一大段粉红色的宋体报错，而是一张安静的小卡片——标题、一句原因、做到哪一步、能点的下一步 */
+.answer.err { color: var(--ink); font-family: var(--font); font-size: 14px; line-height: 1.7; padding: 14px 16px; border-radius: 14px;
+  background: rgba(238, 138, 156, .07); border: 1px solid rgba(238, 138, 156, .22); max-width: 640px; }
+.answer.err .err-title { font-weight: 600; color: var(--danger); display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
+.answer.err .err-title::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--danger); }
+.answer.err .err-why { color: var(--ink); }
+.answer.err .err-rest { color: var(--muted); margin-top: 8px; font-size: 13px; }
+.answer.err .err-rest strong { color: var(--ink); font-weight: 600; }
+.answer.err .err-rest p, .answer.err .err-rest ul { margin: 4px 0; }
+.answer.err .err-raw { margin-top: 8px; font-size: 12px; color: var(--muted); }
+.answer.err .err-raw summary { cursor: pointer; width: fit-content; padding: 4px 0; }
+.answer.err .err-raw code { display: block; margin-top: 4px; padding: 8px 10px; border-radius: 8px; background: var(--code); font-family: var(--mono);
+  white-space: pre-wrap; word-break: break-all; }
+.answer.err .err-go { margin-top: 10px; }
+.msg.assistant .answer.err ~ .resume-btn { margin-top: 10px; }
+#view-tasks .more-row { margin: 0 0 12px; }
+
+/* 任务卡片里的出错说明：小一号、不加底色（卡片本身已经在“没做完”那组里） */
+.task .answer.err.task-error { background: transparent; border: 0; padding: 0; margin-top: 6px; font-size: 13px; max-width: none; }
+.task .answer.err.task-error .err-why { color: var(--muted); }
+/* 手机上“继续 / 不做了”放到下面一排，不把说明挤成一条窄缝 */
+@media (max-width: 760px) {
+  .memory.task { flex-wrap: wrap; }
+  .memory.task .task-acts { width: 100%; justify-content: flex-start; margin-top: 8px; }
+}
+/* 面板里的页面往下滚时，最上面一行在面板边上渐隐，不是被一刀切掉 */
+#view-memory.active, #view-settings.active, #view-tasks.active {
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 24px); mask-image: linear-gradient(180deg, transparent 0, #000 24px); }

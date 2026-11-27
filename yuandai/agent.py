@@ -893,6 +893,7 @@ class Agent:
             # 修正过（或不能再修正）检查员仍认为有没做好的：如实标为“部分完成”，可以继续补
             status = PARTIAL if (result.verification or {}).get("verdict") == FAIL else COMPLETED
             result.answer = answer
+            self._drop_failed(run.task_id)       # 接着做成了：之前那次“没做成”的记录换成这次的结果
             self._history.append({"role": "user", "content": history_goal or goal})
             self._history.append({"role": "assistant", "content": answer})
             emit(StepRecord("answer", {"content": answer}))
@@ -906,6 +907,12 @@ class Agent:
             result.error = result.error + "\n\n" + progress_report(result.progress)
             result.ok = False
             result.answer = result.error
+            # 没做成也记进这段对话：不然关掉再打开、切到别的对话再回来，你说过的这句话和出错原因都不见了。
+            # 打上标记：只给你看，不当作上下文发给模型（plain_context 会跳过），免得模型把出错说明当成自己说过的话。
+            self._drop_failed(run.task_id)       # 同一个任务又没做成：只留最新这次
+            self._history.append({"role": "user", "content": history_goal or goal, "failed": True})
+            self._history.append({"role": "assistant", "content": result.error, "error": True,
+                                  "task_id": run.task_id, "status": status, "resumable": status in RESUMABLE})
             emit(StepRecord("error", {"error": result.error, "task_id": run.task_id,
                                       "resumable": status in RESUMABLE, "progress": result.progress}))
         run.event(f"task.{status}", answer=result.answer[:2000], error=result.error[:2000],
@@ -923,6 +930,15 @@ class Agent:
         )
         return result
 
+    def _drop_failed(self, task_id: str) -> None:
+        """去掉对话记录里这个任务之前“没做成”的那一轮（出错说明和它前面那句你说的话）。"""
+        for i in range(len(self._history) - 1, -1, -1):
+            m = self._history[i]
+            if m.get("error") and m.get("task_id") == task_id:
+                start = i - 1 if i > 0 and self._history[i - 1].get("failed") else i
+                del self._history[start:i + 1]
+                return
+
     def mark_cut(self, spoken: str, heard: str) -> bool:
         """语音对话里她的回答被打断了：对话记录里只算用户听到的部分，并写明后面哪些没说出来。
 
@@ -933,7 +949,7 @@ class Agent:
             return False
         for m in reversed(self._history):
             if m["role"] == "assistant":
-                if "被用户打断了" in m["content"]:
+                if "被用户打断了" in m["content"] or m.get("error"):
                     return False
                 rest = spoken[len(heard):].strip() if spoken.startswith(heard) else spoken
                 m["content"] = (CUT_NOTE.format(heard=heard, rest=rest) if heard
@@ -978,6 +994,8 @@ def plain_context(history: list[dict]) -> list[dict]:
     她主动说的话会让两条 assistant 挨在一起，有的接口不接受，合成一条。"""
     out: list[dict] = []
     for m in history:
+        if m.get("failed") or m.get("error"):      # 没做成的那一轮：只给人看
+            continue
         if out and out[-1]["role"] == m["role"]:
             out[-1]["content"] += "\n\n" + m["content"]
         else:

@@ -26,7 +26,7 @@
     <div class="stage-img" id="stage-img"></div>
     <div class="stage-shade"></div>
     <div class="stage-room" id="stage-room"></div>
-    <div class="stage-sub empty" id="stage-sub"><small id="stage-sub-who">远黛</small><span id="stage-sub-text"></span></div>
+    <div class="stage-sub empty" id="stage-sub"><small id="stage-sub-who">远黛</small><span id="stage-sub-text"></span><button type="button" class="stage-more" id="stage-more" hidden>看完整的 ›</button></div>
   </div>
   <aside class="sidebar">
     <div class="brand">
@@ -216,14 +216,14 @@
       <div class="page">
         <header class="page-head">
           <h2>她在做的事</h2>
-          <p>交给她的每件事都一步步记着。没做完的（被停止、出错、卡住、远黛被关掉）放在最上面，点“继续”接着做；做完的按日子收好，不会越堆越长。</p>
+          <p>交给她的每件事都一步步记着，和对话一样从上往下按时间排：最下面是正在做的和没做完的（点“继续”接着做），往上是做完的，按日子收好。</p>
         </header>
         <div class="card task-overview">
           <div class="task-counts" id="task-counts"></div>
           <button class="ghost small" id="tasks-refresh">刷新</button>
         </div>
+        <div class="more-row"><button class="ghost" id="tasks-more" hidden>再看更早的</button></div>
         <div id="task-list" class="task-groups"></div>
-        <div class="more-row"><button class="ghost" id="tasks-more" hidden>再看 20 件</button></div>
       </div>
     </section>
 

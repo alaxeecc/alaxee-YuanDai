@@ -942,7 +942,8 @@ class World:
         b = self.state["book"]
         text = a["doing"]
         if self.poses[a["pose"]].get("effect") == "read":
-            text += f"（《{b['title']}》第 {int(b['page'])}/{b['pages']} 页）"
+            # 正在读的是第 int(page)+1 页（刚翻开时 page 是 0，不能显示“第 0 页”）
+            text += f"（《{b['title']}》第 {min(int(b['pages']), int(b['page']) + 1)}/{b['pages']} 页）"
         return text
 
     def snapshot(self) -> dict:

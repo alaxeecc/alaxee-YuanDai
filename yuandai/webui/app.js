@@ -51,9 +51,27 @@ function renderMarkdown(src) {
     let list = null, para = [];
     const flushPara = () => { if (para.length) { html += `<p>${para.map(inlineMd).join("<br>")}</p>`; para = []; } };
     const closeList = () => { if (list) { html += `</${list}>`; list = null; } };
-    for (const line of part.split("\n")) {
+    const lines = part.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
       let m;
       if (!line.trim()) { flushPara(); closeList(); continue; }
+      // 表格：| a | b | 下一行是 |---|---|
+      if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i + 1])) {
+        flushPara(); closeList();
+        const cells = (l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => inlineMd(c.trim()));
+        const head = cells(line);
+        let t = `<div class="table-wrap"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>`;
+        i += 2;
+        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) {
+          const row = cells(lines[i]);
+          t += `<tr>${head.map((_, k) => `<td>${row[k] ?? ""}</td>`).join("")}</tr>`;
+          i++;
+        }
+        html += t + "</tbody></table></div>";
+        i--;
+        continue;
+      }
       if ((m = line.match(/^(#{1,4})\s+(.*)$/))) { flushPara(); closeList(); const n = m[1].length; html += `<h${n}>${inlineMd(m[2])}</h${n}>`; continue; }
       if ((m = line.match(/^\s*[-*+]\s+(.*)$/))) { flushPara(); if (list !== "ul") { closeList(); html += "<ul>"; list = "ul"; } html += `<li>${inlineMd(m[1])}</li>`; continue; }
       if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { flushPara(); if (list !== "ol") { closeList(); html += "<ol>"; list = "ol"; } html += `<li>${inlineMd(m[1])}</li>`; continue; }
@@ -588,9 +606,38 @@ function setThinking(turn, on) {
   stageThinking(on);
 }
 
+// 没做成时：一句人话的原因 + 能做什么；接口原样返回的英文 / JSON 收进“原始信息”，需要时再点开
+function renderError(box, text) {
+  const src = (text || "").trim();
+  const cut = src.indexOf("\n\n");
+  let head = cut >= 0 ? src.slice(0, cut) : src;
+  const rest = cut >= 0 ? src.slice(cut + 2).trim() : "";
+  let raw = "";
+  const k = head.indexOf("原始信息：");
+  if (k >= 0) { raw = head.slice(k + 5).trim(); head = head.slice(0, k).trim(); }
+  const title = el("div", "err-title", /停止|停下/.test(head) ? "停下了" : "这次没做成");
+  box.append(title, el("div", "err-why", head || "出了点问题"));
+  if (rest) {
+    const r = el("div", "err-rest");
+    r.innerHTML = renderMarkdown(rest);
+    box.append(r);
+  }
+  if (raw) {
+    const d = el("details", "err-raw");
+    d.append(el("summary", "", "原始信息"), el("code", "", raw));
+    box.append(d);
+  }
+  if (/Key|模型|接口/.test(head) && !/停止|停下/.test(head)) {
+    const go = el("button", "ghost small err-go", "打开模型设置");
+    go.type = "button";
+    go.addEventListener("click", () => showView("settings", "model"));
+    box.append(go);
+  }
+}
 function setAnswer(turn, text, isErr) {
   const a = el("div", "answer" + (isErr ? " err" : ""));
-  a.innerHTML = renderMarkdown(text || "（没有回答）");
+  if (isErr) renderError(a, text || "（没有回答）");
+  else a.innerHTML = renderMarkdown(text || "（没有回答）");
   turn.row.append(a);
   if (!isErr) setSubtitle(text);
   scrollDown();
@@ -828,11 +875,19 @@ function clearMessages() {
 async function loadHistory() {
   const r = await api("/api/history");
   currentChat = r.chat_id || "";
-  for (const m of r.messages) {
+  r.messages.forEach((m, i) => {
     if (m.role === "user") addUser(m.content);
     else if (m.role === "assistant" && m.proactive) addProactive(m.content, m.proactive.id);
-    else if (m.role === "assistant") addAssistant(m.content);
-  }
+    else if (m.role === "assistant" && m.error) {
+      // 没做成的那一轮：照样显示你说的话和原因；是这段对话的最后一条时，还能接着做
+      const turn = addAssistant(m.content, true);
+      if (m.resumable && m.task_id && i === r.messages.length - 1) {
+        const b = el("button", "primary small resume-btn", m.status === "partial" ? "把没做好的补上" : "继续这个任务");
+        b.addEventListener("click", () => { b.disabled = true; resumeTask(m.task_id, r.messages[i - 1] ? r.messages[i - 1].content : ""); });
+        turn.row.append(b);
+      }
+    } else if (m.role === "assistant") addAssistant(m.content);
+  });
   feedAfter = Math.max(feedAfter, r.share_last || 0);
 }
 
@@ -1583,12 +1638,15 @@ function renderTask(t) {
   const meta = el("div", "m-meta");
   meta.append(el("span", "badge " + (TASK_STATUS[t.status] || ""), t.status_text));
   if (t.verification) meta.append(el("span", "badge " + (VERDICT[t.verification.verdict] || VERDICT.unsure)[1], (VERDICT[t.verification.verdict] || VERDICT.unsure)[0]));
-  meta.append(el("span", "", fmtTime(t.created)));
+  meta.append(el("span", "", taskTime(t.created)));
   meta.append(el("span", "", `模型 ${t.model_calls} 次 · 工具 ${t.tool_calls} 次` + (t.runs > 1 ? ` · 做了 ${t.runs} 次` : "")));
   body.append(meta);
   if (t.error && !["completed", "partial", "dismissed"].includes(t.status)) {
-    const err = el("div", "hint err task-error");
-    err.innerHTML = renderMarkdown(t.error);
+    // 和对话里一样：一句人话的原因，做到哪一步，接口原话收起来
+    const err = el("div", "answer err task-error");
+    renderError(err, t.error);
+    err.querySelector(".err-title")?.remove();          // 上面已经有“出错 / 已停止”的标签
+    err.querySelector(".err-go")?.remove();
     body.append(err);
   }
   const detail = el("details", "task-events");
@@ -1640,6 +1698,16 @@ async function dismissTask(url, btn) {
 }
 
 // 做完的按日子分组：今天 / 昨天 / 这周 / 某年某月
+// 任务卡片上的时间：今天、昨天只写几点（上面的分组已经写了哪天），更早的写日期
+function taskTime(t) {
+  if (!t) return "";
+  const d = new Date(t * 1000), now = new Date();
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
+  if (t >= start) return hm;
+  if (t >= start - 86400) return "昨天 " + hm;
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${hm}`;
+}
 function dayLabel(t) {
   const d = new Date(t * 1000), now = new Date();
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
@@ -1657,16 +1725,21 @@ function taskSection(title, items, opts = {}) {
   if (opts.note) head.append(el("span", "hint", opts.note));
   if (opts.action) head.append(opts.action);
   sec.append(head);
-  const box = el("div", "mem-rows");
+  // items 已经按时间从早到晚排好；收起时只留最近的几件（在下面），“展开更早的”放在上面
   const limit = opts.preview && !taskOpen[title] ? opts.preview : items.length;
-  for (const t of items.slice(0, limit)) box.append(renderTask(t));
-  sec.append(box);
   if (items.length > limit) {
-    const more = el("button", "mem-more", `展开全部 ${items.length} 件`);
+    const more = el("button", "mem-more", `展开更早的 ${items.length - limit} 件`);
     more.type = "button";
-    more.addEventListener("click", () => { taskOpen[title] = true; renderTaskGroups(); });
+    more.addEventListener("click", () => {
+      const view = $("#view-tasks"), fromBottom = view.scrollHeight - view.scrollTop;
+      taskOpen[title] = true; renderTaskGroups();
+      view.scrollTop = view.scrollHeight - fromBottom;     // 展开后眼前的内容不跳
+    });
     sec.append(more);
   }
+  const box = el("div", "mem-rows");
+  for (const t of items.slice(items.length - limit)) box.append(renderTask(t));
+  sec.append(box);
   return sec;
 }
 let taskData = null;
@@ -1683,26 +1756,25 @@ function renderTaskGroups() {
   if (!r.running.length && !r.unfinished.length && !taskDoneTotal) {
     list.append(el("div", "card empty-list", "还没有任务。在“对话”里交给远黛一件事，就会出现在这里。"));
   }
-  if (r.running.length) list.append(taskSection("正在做", r.running));
+  // 和对话一样从上往下按时间排：最早做完的在最上面，往下是没做完的，最下面是正在做的（离输入框最近、打开就看到）
+  const byTime = (xs) => [...xs].sort((a, b) => (a.created || 0) - (b.created || 0));
+  const byDay = new Map();
+  for (const t of byTime(taskDone)) {
+    const k = dayLabel(t.created || 0);
+    if (!byDay.has(k)) byDay.set(k, []);
+    byDay.get(k).push(t);
+  }
+  const days = [...byDay];
+  days.forEach(([k, items], i) => list.append(taskSection(k, items, { preview: i === days.length - 1 ? 8 : 3, cls: "done" })));
   if (r.unfinished.length) {
     const all = el("button", "ghost small", "全部不做了");
     all.type = "button";
     all.addEventListener("click", () => {
       if (confirm(`把这 ${r.unfinished.length} 件没做完的都放下？记录都留着，挪到“做完 / 放下的”里。`)) dismissTask("/api/tasks/dismiss-unfinished", all);
     });
-    list.append(taskSection("没做完，可以继续", r.unfinished, { cls: "attention", note: "点“继续”接着做；不想做了点“不做了”", preview: 5, action: all }));
+    list.append(taskSection("没做完，可以继续", byTime(r.unfinished), { cls: "attention", note: "点“继续”接着做；不想做了点“不做了”", preview: 5, action: all }));
   }
-  const byDay = new Map();
-  for (const t of taskDone) {
-    const k = dayLabel(t.created || 0);
-    if (!byDay.has(k)) byDay.set(k, []);
-    byDay.get(k).push(t);
-  }
-  let first = true;
-  for (const [k, items] of byDay) {
-    list.append(taskSection(k, items, { preview: first ? 8 : 3, cls: "done" }));
-    first = false;
-  }
+  if (r.running.length) list.append(taskSection("正在做", byTime(r.running)));
   const more = $("#tasks-more");
   more.hidden = taskDone.length >= taskDoneTotal;
   more.textContent = `再看更早的 ${Math.min(20, taskDoneTotal - taskDone.length)} 件（还有 ${taskDoneTotal - taskDone.length} 件）`;
@@ -1715,7 +1787,10 @@ async function loadTasks(append = false) {
   taskData = r;
   taskDone = append ? taskDone.concat(r.done) : r.done;
   taskDoneTotal = r.done_total;
+  const view = $("#view-tasks"), fromBottom = view.scrollHeight - view.scrollTop;
   renderTaskGroups();
+  // 刚打开：停在最下面（最近的事）；往上加载更早的：眼前的内容不跳
+  view.scrollTop = append ? view.scrollHeight - fromBottom : view.scrollHeight;
 }
 $("#tasks-more").addEventListener("click", () => loadTasks(true));
 $("#tasks-refresh").addEventListener("click", () => loadTasks());
@@ -2792,16 +2867,38 @@ $("#now-pic").addEventListener("click", () => setMode("her"));
   setMode(home === "last" ? lsGet(MODE_KEY, "her") : home);
 }
 
+// 房间里的字幕：像电影字幕一样只放一两句。长回答（有标题、列表、表格、代码）只放第一段，
+// 下面一个“看完整的”打开对话；不再把整篇压成一行带着 | --- 1. 的乱码。
+const SUB_MAX = 90;
+function subtitleOf(text) {
+  const src = (text || "").replace(/\r/g, "").replace(/【动作：[^】]*】/g, "").trim();
+  if (!src) return { text: "", more: false };
+  const blocks = src.split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean);
+  const isProse = (b) => !/^(#{1,6}\s|[-*+]\s|\d+[.)]\s|\||```|>)/.test(b);
+  let first = blocks.find(isProse) || blocks[0];
+  first = first.replace(/```[\s\S]*?```/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[#*`>|]/g, "").replace(/\s+/g, " ").trim();
+  let more = blocks.length > 1 || /```/.test(src);
+  if (first.length > SUB_MAX) {
+    const cut = first.slice(0, SUB_MAX);
+    const end = Math.max(cut.lastIndexOf("。"), cut.lastIndexOf("！"), cut.lastIndexOf("？"), cut.lastIndexOf("；"));
+    first = end > SUB_MAX * 0.4 ? cut.slice(0, end + 1) : cut.replace(/[，、,\s]*$/, "") + "…";
+    more = true;
+  }
+  return { text: first, more };
+}
 function setSubtitle(text) {
-  const t = (text || "").replace(/```[\s\S]*?```/g, "（代码，切到“聊天”看）").replace(/[#*`>]/g, "").replace(/\s+/g, " ").trim();
-  $("#stage-sub-text").textContent = t.length > 140 ? t.slice(0, 139) + "…" : t;
+  const { text: t, more } = subtitleOf(text);
+  $("#stage-sub-text").textContent = t;
+  $("#stage-more").hidden = !more;
   $("#stage-sub").classList.toggle("empty", !t);
 }
+$("#stage-more").addEventListener("click", () => { showView("chat"); setMode("chat"); });
 function stageThinking(on) {
   const sub = $("#stage-sub");
   sub.classList.toggle("thinking", on);
   if (on) {
     $("#stage-sub-text").textContent = "";
+    $("#stage-more").hidden = true;
     const xi = el("img", "xi"); xi.src = xiIcon(); xi.alt = "";
     $("#stage-sub-text").append(xi, document.createTextNode(" 她在想…"));
     sub.classList.remove("empty");

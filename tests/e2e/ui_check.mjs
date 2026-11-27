@@ -156,6 +156,31 @@ async function run(viewport, label, full) {
       expect((await text(".msg.assistant:last-child .reasoning summary")).includes("思考过程"), "收起后的标题不对");
     });
 
+    await step("对话：长回答里的表格显示成表格；房间字幕只放第一段", async () => {
+      await page.type("#input", "帮我做个长回答：周末去釜山");
+      await page.click("#send");
+      await waitFor(async () => (await page.$$(".msg.assistant:last-child .answer table")).length === 1, 10000, "表格没有显示成表格");
+      const th = await page.$$eval(".msg.assistant:last-child .answer th", (xs) => xs.map((e) => e.textContent));
+      expect(th.join("|") === "项目|大概花费|备注", "表头不对：" + th.join("|"));
+      expect(!(await text(".msg.assistant:last-child .answer")).includes("|---"), "回答里还有表格的原始符号");
+      const sub = await text("#stage-sub-text");
+      expect(sub.startsWith("好的，我把周末去釜山的安排整理好了") && !sub.includes("|") && !sub.includes("行程"), "字幕不是第一段：" + sub);
+      expect(!(await page.$eval("#stage-more", (e) => e.hidden)), "长回答的字幕没有“看完整的”");
+    });
+
+    await step("对话：出错的那一轮刷新后还在，可以接着做", async () => {
+      await page.type("#input", "模拟出错一次看看");
+      await page.click("#send");
+      await waitFor(() => visible(".msg.assistant:last-child .answer.err"), 10000, "出错时没有显示原因");
+      await page.reload({ waitUntil: "networkidle0" });
+      await sleep(600);
+      await nav("chat");
+      const users = await page.$$eval(".msg.user .bubble", (xs) => xs.map((e) => e.textContent));
+      expect(users.includes("模拟出错一次看看"), "刷新后你说的那句话不见了");
+      expect((await text(".msg.assistant:last-child .answer.err")).includes("Key"), "刷新后出错原因不见了");
+      expect(await visible(".msg.assistant:last-child .resume-btn"), "刷新后没有“继续这个任务”");
+    });
+
     await step("对话页：切换模型", async () => {
       await page.click("#switch-btn");
       await waitFor(async () => (await page.$$("#switch-body .model-item")).length > 3, 8000, "切换面板里没有模型");

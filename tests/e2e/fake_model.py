@@ -38,6 +38,36 @@ MODELS = ["deepseek-chat", "deepseek-reasoner", "gpt-4o", "gpt-4o-mini", "claude
           "text-embedding-3-small", "dall-e-3", "whisper-1", "flux-1-schnell"]
 
 
+LONG_ANSWER = """好的，我把周末去釜山的安排整理好了。
+
+## 行程
+
+1. **周六上午**：从仁川坐 KTX 到釜山站，大约 2 小时 40 分钟。
+2. **周六下午**：海云台海边走走，傍晚去广安里看大桥的灯。
+3. **周日**：甘川文化村，下午回程。
+
+## 预算
+
+| 项目 | 大概花费 | 备注 |
+|---|---|---|
+| KTX 往返 | 120,000 韩元 | 提前一周买有折扣 |
+| 住宿一晚 | 90,000 韩元 | 海云台附近 |
+| 吃饭 | 80,000 韩元 | 猪肉汤饭、生鱼片 |
+
+## 小提示
+
+- 周末人多，景点早点去；
+- 订票的网址是 https://www.letskorail.com/ebizbf/EbizBfTicketSearch.do?from=incheon&to=busan&date=2026-11-28&adult=1&return=true 这个页面；
+- 下面这段可以直接复制到备忘录：
+
+```
+周六 07:10 仁川 → 09:50 釜山
+周日 16:30 釜山 → 19:10 仁川
+```
+
+需要的话我再帮你查天气。"""
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, obj, code=200):
         out = json.dumps(obj, ensure_ascii=False).encode()
@@ -91,6 +121,14 @@ class Handler(BaseHTTPRequestHandler):
         msgs = body["messages"]
         last = msgs[-1]
         text = last.get("content") or ""
+        if last["role"] == "user" and text.startswith("模拟出错"):   # 只认用户直接说的（记忆整理的提示里也会带着这句聊天）     # 界面体检：回答出错时界面怎么显示
+            out = b'{"error": {"message": "Incorrect API key provided"}}'
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+            return
         goal = next((m.get("content") or "" for m in reversed(msgs)
                      if m["role"] == "user" and not (m.get("content") or "").startswith("【")), "")
         if msgs[0]["role"] == "user" and text.startswith("你是远黛的记忆整理员") and "## 记忆\n" in text:
@@ -181,6 +219,8 @@ class Handler(BaseHTTPRequestHandler):
         elif "想一想" in text and last["role"] == "user" and body.get("stream"):
             self._think_then_answer()
             return
+        elif text.startswith("帮我做个长回答") and last["role"] == "user":     # 界面体检：标题、列表、代码、表格、很长的网址
+            msg = {"role": "assistant", "content": LONG_ANSWER}
         elif "加法" in text:
             msg = self._call("demo__add", {"a": 2, "b": 3})
         elif "截个图" in text:

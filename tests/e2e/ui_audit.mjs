@@ -250,7 +250,22 @@ async function transitionCheck(label) {
   await sleep(600);
 }
 
+async function send(msg) {
+  await page.type("#input", msg);
+  await page.click("#send");
+  await page.waitForFunction(() => !document.querySelector("#stop") || document.querySelector("#stop").hidden
+    || getComputedStyle(document.querySelector("#stop")).display === "none", { timeout: 20000 }).catch(() => {});
+  await sleep(1500);
+}
+
 async function setup() {
+  // 第一次打开（还没选模型）：用户看到的第一眼
+  for (const [label, vp] of [["桌面", { width: 1280, height: 800 }], ["手机", { width: 390, height: 844 }]]) {
+    page = await newPage(vp);
+    await page.goto(BASE, { waitUntil: "networkidle0" });
+    await check("第一次打开", label);
+    await page.close();
+  }
   page = await newPage({ width: 1280, height: 800 });
   await page.goto(BASE, { waitUntil: "networkidle0" });
   await sleep(400);
@@ -266,13 +281,11 @@ async function setup() {
   await sleep(800);
   // 一段有内容的对话：普通回答、读文件、分步任务
   await page.click('.nav[data-view="chat"]');
-  for (const msg of ["你好远黛", "帮我读文件 hello.txt", "分步任务：读 hello.txt 告诉我里面写了什么"]) {
-    await page.type("#input", msg);
-    await page.click("#send");
-    await page.waitForFunction(() => !document.querySelector("#stop") || document.querySelector("#stop").hidden
-      || getComputedStyle(document.querySelector("#stop")).display === "none", { timeout: 20000 }).catch(() => {});
-    await sleep(1500);
-  }
+  for (const msg of ["你好远黛", "帮我读文件 hello.txt", "分步任务：读 hello.txt 告诉我里面写了什么"]) await send(msg);
+  // 第二段对话：很长的回答（标题、列表、表格、代码、很长的网址）和一次出错
+  await page.click("#new-chat");
+  await sleep(600);
+  for (const msg of ["帮我做个长回答：周末去釜山的安排", "模拟出错一次看看"]) await send(msg);
   await page.close();
 }
 
@@ -286,6 +299,27 @@ for (const [label, vp] of [["桌面", { width: 1280, height: 800 }], ["小窗口
   for (const v of ["chat", "tasks", "memory"]) {
     await page.click(`.nav[data-view="${v}"]`);
     await check({ chat: "对话", tasks: "她在做的事", memory: "她记得的" }[v], label);
+    if (v !== "chat") continue;
+    // 往上滚到长回答那里看一眼；再开一个新对话（空白页）；再打开前一段（工具调用、分步任务）
+    await page.evaluate(() => { const m = document.querySelector("#messages"); m.scrollTop = Math.max(0, m.scrollHeight - m.clientHeight * 2); });
+    await check("对话-往上翻", label);
+    await page.click("#new-chat");
+    await check("对话-新对话", label);
+    const opened = await page.evaluate(() => {
+      const it = [...document.querySelectorAll(".history-item")].find((x) => x.offsetParent && x.textContent.includes("你好远黛"));
+      if (it) it.click();
+      return !!it;
+    });
+    if (opened) await check("对话-工具和分步", label);
+    // 回到有长回答和出错的那段（下一种窗口宽度也从这段开始看）
+    await page.evaluate(async () => {
+      const r = await (await fetch("/api/chats")).json();
+      const c = r.chats.find((x) => (x.title || "").includes("长回答"));
+      if (c) await fetch(`/api/chats/${c.id}/open`, { method: "POST" });
+    });
+    await page.reload({ waitUntil: "networkidle0" });
+    await sleep(600);
+    await page.click('.nav[data-view="chat"]');
   }
   await page.click('.nav[data-view="settings"]');
   for (const g of await page.$$eval(".set-group", (xs) => xs.map((x) => [x.dataset.group, x.textContent.trim()]))) {
