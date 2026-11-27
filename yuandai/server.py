@@ -581,7 +581,22 @@ class AppState:
             self.sharing = False
 
     def mind_once(self) -> dict:
-        return {"life": self.think_once(), "share": self.share_once(), "review": self.review_once()}
+        return {"life": self.think_once(), "share": self.share_once(), "review": self.review_once(),
+                "jobs": self.jobs_once()}
+
+    def jobs_once(self) -> int:
+        """她在后台跑的命令结束了：屏幕小世界开着时变成她想说的一件事，她自己找时机告诉你（像人说“诶，那个跑完了”）。
+        小世界关着时不打扰，下次你说话时“此刻的背景”里会提醒她。"""
+        hub = self.world_active()
+        if hub is None:
+            return 0
+        from .jobs import JOBS
+        done = JOBS.newly_finished()
+        for j in done:
+            how = "跑完了，成功了" if j.code == 0 else f"跑完了，但出错了（退出码 {j.code}）"
+            hub.world.add_urge(f"之前在后台跑的「{j.label()}」{how}（编号 {j.id}，可以用 check_command 看结果）",
+                               happened="后台命令结束了")
+        return len(done)
 
     # ----- 每天空闲时复盘（evolve 第 5 步）：你一段时间没说话时，她自己回看、出题、考一遍、改掉不好的做法
     def idle_for(self) -> float:
@@ -1197,6 +1212,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             threading.Thread(target=st.mind_loop, name="yuandai-mind", daemon=True).start()
         yield
         st.mind_stop.set()
+        from .jobs import JOBS
+        await asyncio.to_thread(JOBS.stop_all)     # 她开的后台命令一起结束，不留没人管的进程
         if st.face_sender is not None:
             await asyncio.to_thread(st.face_sender.stop)
         if st.camera is not None:

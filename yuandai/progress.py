@@ -22,6 +22,11 @@ def describe_call(name: str, args: dict) -> str:
     if name == "run_command":
         cmd = str(a.get("command", "")).strip().replace("\n", " ")
         return f"运行命令 `{cmd[:80]}{'…' if len(cmd) > 80 else ''}`"
+    if name == "start_command":
+        cmd = str(a.get("name") or a.get("command", "")).strip().replace("\n", " ")
+        return f"在后台开始运行 `{cmd[:80]}{'…' if len(cmd) > 80 else ''}`"
+    if name == "stop_command":
+        return f"结束后台命令 {a.get('job_id', '')}"
     if name == "save_skill":
         return f"保存技能 {a.get('name', '')}"
     brief = ", ".join(f"{k}={str(v)[:40]}" for k, v in list(a.items())[:2])

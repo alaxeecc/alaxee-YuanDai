@@ -269,7 +269,8 @@ class ToolRegistry:
             name="run_command",
             description="在工作目录执行系统命令（Windows 上默认由 cmd 执行，shell=powershell 时由 PowerShell；Linux/macOS 上由 sh）。"
                         "适合跑脚本、测试、git、数据处理。返回退出码和输出（太长时保留开头和结尾）。"
-                        "命令不能等键盘输入（没有输入，会直接读到结束）；不要启动一直不退出的程序（服务器、监视器），会等到超时。"
+                        "命令不能等键盘输入（没有输入，会直接读到结束）。要跑很久的（装依赖、编译、长测试、大批数据）"
+                        "或一直不退出的（本机服务、监视器）用 start_command 放到后台。"
                         "注意：命令会真正执行；默认关闭，需用户在配置中开启。",
             parameters={
                 "type": "object",
@@ -283,6 +284,42 @@ class ToolRegistry:
                 "required": ["command"],
             },
             fn=self._run_command,
+        ))
+
+        bg = {"type": "object", "properties": {"job_id": {"type": "string", "description": "start_command 返回的编号"}},
+              "required": ["job_id"]}
+        self._add(Tool(
+            name="start_command",
+            description="把要跑很久或一直不退出的命令放到后台跑，马上返回编号和开头几秒的输出，你可以接着做别的事、"
+                        "也可以先回答用户。之后用 check_command 看进度和结果（可以让它最多等一会儿），不要了用 stop_command 结束。"
+                        "这次回答完命令也还在跑；之后每句话的背景里会列出它。一般的短命令用 run_command。"
+                        "和 run_command 一样会真正执行，需用户开启“允许运行命令”。",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "要执行的命令"},
+                    "name": {"type": "string", "description": "给它起个短名字，比如“装依赖”“跑全部测试”"},
+                    "cwd": {"type": "string", "description": "在哪个目录里执行，相对工作目录，默认工作目录"},
+                    "shell": {"type": "string", "enum": ["cmd", "powershell"],
+                              "description": "只在 Windows 上有用：cmd（默认）或 powershell"},
+                },
+                "required": ["command"],
+            },
+            fn=self._start_command,
+        ))
+        self._add(Tool(
+            name="check_command",
+            description="看一个后台命令现在怎么样：还在跑还是结束了、退出码、最新的输出。wait 秒数内跑完就马上返回，"
+                        "没跑完到时间也返回（最多 600 秒）；只想瞄一眼就不填。不填 job_id 列出所有后台命令。",
+            parameters={"type": "object", "properties": {
+                "job_id": {"type": "string", "description": "start_command 返回的编号；不填就列出全部"},
+                "wait": {"type": "integer", "description": "最多等几秒等它跑完，默认 0，最多 600"}}},
+            fn=self._check_command, read_only=True,
+        ))
+        self._add(Tool(
+            name="stop_command",
+            description="结束一个后台命令（连同它启动的子程序）。",
+            parameters=bg, fn=self._stop_command,
         ))
 
         self._add(Tool(
@@ -402,6 +439,11 @@ class ToolRegistry:
                 base = min(int((arguments or {}).get("timeout") or self.settings.tool_timeout), 600)
             except (TypeError, ValueError):
                 base = self.settings.tool_timeout
+        elif name == "check_command":           # 让它等多久就多给多久
+            try:
+                base = max(float(base), min(int((arguments or {}).get("wait") or 0), 600) + 10)
+            except (TypeError, ValueError):
+                pass
         return float(base) + TOOL_GRACE
 
     def call(self, name: str, arguments: dict) -> str:
@@ -659,6 +701,57 @@ class ToolRegistry:
         out, err = decode_output(out_b), decode_output(err_b)
         text = out + (("\n[stderr]\n" + err) if err.strip() else "")
         return f"[exit={proc.returncode}]\n{clip_middle(text.strip()) or '（无输出）'}"
+
+    # ---------- 后台命令（jobs.py） ----------
+    def _start_command(self, command: str, name: str = "", cwd: str = "", shell: str = "cmd") -> str:
+        from .jobs import JOBS, START_PEEK
+        if not self.settings.allow_shell:
+            return "错误：配置中已关闭 shell 命令执行（permissions.allow_shell=false）"
+        if not str(command or "").strip():
+            return "错误：命令是空的"
+        where = self._resolve(cwd) if cwd else self.settings.working_dir
+        if not Path(where).is_dir():
+            return f"错误：目录不存在 {cwd}"
+        try:
+            job = JOBS.start(command, Path(where), self.settings.data_dir / "jobs", name=name, shell=shell)
+        except RuntimeError as e:
+            return f"错误：{e}"
+        except OSError as e:
+            return f"错误：启动不了命令：{e}"
+        JOBS.wait(job, START_PEEK)
+        if job.running:
+            text, _new = JOBS.output(job, 1500)
+            return (f"已在后台开始：{job.id}（{job.label()}）。现在还在跑；用 check_command(job_id=\"{job.id}\") 看进度，"
+                    f"可以带 wait 等它跑完。\n开头的输出：\n{text or '（还没有输出）'}")
+        return "它很快就结束了：\n" + JOBS.report(job)
+
+    def _check_command(self, job_id: str = "", wait: int = 0) -> str:
+        from .jobs import JOBS
+        if not str(job_id or "").strip():
+            jobs = JOBS.jobs()
+            if not jobs:
+                return "现在没有后台命令。"
+            return "\n".join(f"- {j.id}：{j.label()}（" + ("在跑" if j.running else "被结束了" if j.stopped
+                              else f"跑完了，退出码 {j.code}") + "）" for j in jobs[-20:])
+        job = JOBS.get(job_id)
+        if job is None:
+            return f"错误：没有编号是 {job_id} 的后台命令（不填 job_id 可以列出全部）"
+        try:
+            secs = int(wait or 0)
+        except (TypeError, ValueError):
+            secs = 0
+        JOBS.wait(job, secs)
+        return JOBS.report(job)
+
+    def _stop_command(self, job_id: str = "") -> str:
+        from .jobs import JOBS
+        job = JOBS.get(job_id)
+        if job is None:
+            return f"错误：没有编号是 {job_id} 的后台命令"
+        if not job.running:
+            return "它已经结束了：\n" + JOBS.report(job)
+        JOBS.stop(job)
+        return JOBS.report(job)
 
     def _web_search(self, query: str) -> str:
         s = self.settings

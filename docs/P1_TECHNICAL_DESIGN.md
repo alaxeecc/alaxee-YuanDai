@@ -102,6 +102,7 @@ MemoryService（协议）
 | list_files | 目录树 | 工作区内 |
 | search_files | 全文搜索 | 工作区内 |
 | run_command | 系统命令（Windows 由 cmd、Linux/macOS 由 sh 执行） | 默认关闭（`allow_shell`） |
+| start_command / check_command / stop_command | 后台命令（`yuandai/jobs.py`，2026-11-27）：要跑很久或一直不退出的命令放后台，马上返回编号和开头几秒的输出；check 可以带 wait（最多 600 秒）等它跑完；输出写进 `data/jobs/<编号>.log`，只给最后一段。同时最多 4 个；回答完了也还在跑，之后每句话的“此刻的背景”列出在跑的和结束了还没看结果的；屏幕小世界开着时，结束了会变成她想说的一件事；远黛退出时一起结束 | 和 run_command 一样受 `allow_shell` 管 |
 | web_search | DuckDuckGo（默认）/ Tavily | 网络 |
 | web_fetch | 抓网页正文 | 网络 |
 

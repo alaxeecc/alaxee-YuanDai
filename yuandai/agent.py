@@ -110,6 +110,8 @@ WORKFLOW_PLANNING = """## 工作方式（先判断任务的大小，再决定怎
 - 产出文件时：写完后用 read_file 或运行验证确认真的可用，再告诉用户完成了什么。
 - 改已有文件用 edit_file 只改需要改的那一段，不要整个重写；改代码、脚本、配置后，能运行的就运行一下（测试、脚本、检查命令）看结果，不要只凭“应该没问题”。
 - 不知道文件在哪就先 find_files / search_files 找，不要猜路径。
+- 要跑好几分钟以上的命令（装依赖、编译、长测试、大批数据）用 start_command 放到后台，别用 run_command 干等到超时：
+  用户在等结果的，用 check_command 带 wait 等它跑完再回答；要跑很久的，先告诉用户开始跑了、大概要多久，之后再看结果。
 - 连续失败、或反复做同一件事没有进展时，停下来想原因、换办法；实在做不到就如实告诉用户做到了哪一步。
 - 最终回答直接给结果，不要提“计划”“技能”“工具”这些你自己的工作过程（例如不要说“计划已全部完成”“根据技能”）。"""
 
@@ -467,6 +469,12 @@ class Agent:
         if block:
             out += lead + block
             lead = "\n\n"
+        if getattr(self.settings, "allow_shell", False):     # 她在后台跑着的命令（jobs.py）：回答完了也记得去看
+            from .jobs import JOBS
+            block = JOBS.background_note()
+            if block:
+                out += lead + block
+                lead = "\n\n"
         block, _ = self.memory_prompt(query)
         if block:
             out += lead + block
