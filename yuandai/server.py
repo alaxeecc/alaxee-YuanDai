@@ -290,7 +290,8 @@ class AppState:
             self.keeper = MemoryKeeper(
                 self.memory, settings.chat_log, settings.data_dir / "memory" / "keeper.json",
                 llm_getter=self.background_llm, enabled=lambda: self.settings.memory_auto,
-                busy=lambda: self.busy, delay=self.keeper_delay, on_batch=self._on_keeper_batch)
+                busy=lambda: self.busy, delay=self.keeper_delay, on_batch=self._on_keeper_batch,
+                followups=lambda: getattr(self.agent, "reminders", None) if self.agent is not None else None)
         if self.extensions is None or self.extensions.data_dir != settings.data_dir:
             # 技能和外部服务与模型无关：换模型、改设置时保留连接，只有数据目录变了才重建
             if self.extensions:
@@ -608,7 +609,8 @@ class AppState:
             try:
                 for item in due:
                     text, gesture, own = rm.compose(self.agent, item, rem)
-                    self._say_reminder(item, text, gesture)
+                    if text:                         # 空的：她自己想问的事，想了想没问
+                        self._say_reminder(item, text, gesture)
                     rem.mark_said(item["id"], text)
                     said.append({"id": item["id"], "text": text, "own": own})
             except Exception:  # noqa: BLE001
@@ -623,12 +625,13 @@ class AppState:
         return {"outcome": "started", "count": len(due)}
 
     def _say_reminder(self, item: dict, text: str, gesture: str) -> None:
-        about = [{"t": item.get("created_at") or time.time(), "tell": "到点说：" + item["what"]}]
+        followup = item.get("by") == "keeper"         # 她自己想着要问的：和她平常主动说的话一样显示
+        about = [{"t": item.get("created_at") or time.time(), "tell": ("想问问：" if followup else "到点说：") + item["what"]}]
         with self.lock:
             rec = self.sharer.record("said", about, text=text, gesture=gesture) if self.sharer is not None else None
             self.agent._history.append({"role": "assistant", "content": text, "proactive": {
                 "id": rec["id"] if rec else 0, "t": rec["t"] if rec else round(time.time(), 3),
-                "about": [a["tell"] for a in about], "reminder": item["id"]}})
+                "about": [a["tell"] for a in about], **({} if followup else {"reminder": item["id"]})}})
         self.save_session()
         if self.desktop_notify is not None:          # 窗口关着、你在别的软件里也看得到
             try:

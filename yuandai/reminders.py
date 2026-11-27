@@ -11,6 +11,14 @@
   进当前对话（她主动说的）、对话页马上显示、桌面右下角弹通知（窗口关着也能看到）、房间开着时她在房间里说。
 - 电脑关着错过了：开机后马上补说，并告诉模型晚了多久（让她自然地道个歉）；重复的只补说一次，然后排到下一次。
 - 每句话都附上“此刻”（几点、星期几）和她答应过、还没到点的事，她知道现在几点、答应过什么，不会重复定，也能回答“我明天有什么事”。
+
+**她自己想着要问的**（by="keeper"，2026-11-27）：你随口说“周五下午面试”“明天去拔智齿”，没让她提醒，
+一个真的朋友事后也会问一句“面试怎么样？”。自动整理（memory_keeper）看到你说了**对你重要、有具体时间的事**，
+就替她记一件“事后问问他”（`add_followup`）。底线（不是频率规则，是不打扰）：
+- 依据必须是你的原话；时间必须在将来、60 天以内；同一天最多一件，同时最多 MAX_FOLLOWUPS 件；
+  和已经定好的（你让她提醒的、她自己想问的）说的是同一件事就不重复记。
+- 到点她先想想：最近的聊天里你已经说过结果了、或者现在问不合适，就不问（【不说】），只记下“想了想没问”。
+- 你说“别问了”她照样可以 cancel_reminder；list_reminders 里标着“你自己想问的”。
 """
 from __future__ import annotations
 
@@ -32,6 +40,10 @@ MAX_ACTIVE = 100             # 同时最多记着多少件（防止模型出错�
 LATE_NOTE = 10 * 60          # 晚了超过这么久，告诉她“晚了”
 KEEP_DONE = 30 * 86400       # 说过的保留多久（list 里能看到“说过了”）
 NOTE_SHOW = 5                # 每句话附上的“答应过的事”最多几件
+MAX_FOLLOWUPS = 3            # 她自己想着要问的，同时最多几件
+FOLLOWUP_DAYS = 60           # 多远以后的事才不记（太远的到时候多半已经聊过了）
+KEEPER = "keeper"            # by：自动整理替她记下的“事后问问他”
+SKIP_MARK = "【不说】"
 
 _TIME_FORMATS = ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S",
                  "%Y/%m/%d %H:%M", "%Y-%m-%d")
@@ -135,7 +147,7 @@ class Reminders:
         return f"r{n}"
 
     # ---------- 工具 ----------
-    def add(self, what: str, at: str = "", in_minutes=None, repeat: str = "", said: str = "") -> str:
+    def add(self, what: str, at: str = "", in_minutes=None, repeat: str = "", said: str = "", by: str = "") -> str:
         what = " ".join(str(what or "").split())
         if not what:
             return "错误：what 不能为空（到点要跟他说什么）"
@@ -163,11 +175,40 @@ class Reminders:
                     return f"这件事已经定好了 [{x['id']}]：{when_text(due, now)}，不用重复定。"
             item = {"id": self._new_id(), "what": what, "due": round(due, 1), "repeat": repeat,
                     "status": "pending", "created_at": round(now, 1), "said": str(said or "")[:300]}
+            if by:
+                item["by"] = by
             items.append(item)
             self._save()
         rep = f"，{REPEATS[repeat]}" if repeat else ""
         return (f"定好了 [{item['id']}]：{when_text(due, now)}（{day_label(due, with_time=True)}{rep}）跟他说“{what}”。"
                 "到点你会主动开口（窗口关着也会在电脑右下角弹通知）。")
+
+    def add_followup(self, what: str, at: str, said: str) -> str:
+        """自动整理替她记一件“事后问问他”。返回空字符串表示记下了，否则是没记的原因（给日志/测试看）。"""
+        now = self.clock()
+        try:
+            due = parse_when(at, None, now)
+        except ValueError as e:
+            return str(e)
+        if due <= now + 60:
+            return "时间已经过去了"
+        if due > now + FOLLOWUP_DAYS * 86400:
+            return "太远了"
+        day = time.strftime("%Y-%m-%d", time.localtime(due))
+        pending = self.pending()
+        mine = [x for x in pending if x.get("by") == KEEPER]
+        if len(mine) >= MAX_FOLLOWUPS:
+            return f"已经有 {MAX_FOLLOWUPS} 件想问的了"
+        if any(time.strftime("%Y-%m-%d", time.localtime(x["due"])) == day for x in mine):
+            return "那天已经有一件想问的了"
+        key = _grams(what + said)
+        for x in pending:
+            other = _grams(x["what"] + x.get("said", ""))
+            near = abs(float(x["due"]) - due) < 3 * 86400
+            if near and key and other and len(key & other) / min(len(key), len(other)) >= 0.4:
+                return f"和 [{x['id']}] 说的是同一件事"
+        out = self.add(what, at=time.strftime("%Y-%m-%d %H:%M", time.localtime(due)), said=said, by=KEEPER)
+        return "" if out.startswith("定好了") else out
 
     def cancel(self, reminder_id: str) -> str:
         with self._lock:
@@ -190,9 +231,10 @@ class Reminders:
         else:
             out = "还没到点的（按时间排）：\n" + "\n".join(
                 f"- [{x['id']}] {when_text(x['due'], now)}{('，' + REPEATS[x['repeat']]) if x.get('repeat') else ''}：{x['what']}"
+                + ("（你自己想问的）" if x.get("by") == KEEPER else "")
                 for x in items)
         with self._lock:
-            done = [x for x in self._load() if x.get("status") == "done"][-5:]
+            done = [x for x in self._load() if x.get("status") == "done" and x.get("last_text")][-5:]
         if done:
             out += "\n最近说过的：\n" + "\n".join(f"- {day_label(float(x['done_at']), with_time=True)}：{x['what']}" for x in done)
         return out
@@ -204,7 +246,7 @@ class Reminders:
             return [dict(x) for x in self._load() if x.get("status") == "pending" and float(x["due"]) <= now]
 
     def mark_said(self, reminder_id: str, text: str) -> None:
-        """说过了：不重复的标为说过；重复的排到下一次（错过的几次不一个个补）。"""
+        """说过了（text 为空 = 她想了想没说）：不重复的标为说过；重复的排到下一次（错过的几次不一个个补）。"""
         now = self.clock()
         with self._lock:
             for x in self._load():
@@ -228,7 +270,8 @@ class Reminders:
             shown = items[:NOTE_SHOW]
             more = f"（还有 {len(items) - len(shown)} 件，用 list_reminders 看）" if len(items) > len(shown) else ""
             out += "\n你答应到点跟他说的事（到点你会自动开口，不用现在说）：\n" + "\n".join(
-                f"- [{x['id']}] {when_text(x['due'], now)}：{x['what']}" for x in shown) + more
+                f"- [{x['id']}] {when_text(x['due'], now)}：{x['what']}" + ("（你自己想问的）" if x.get("by") == KEEPER else "")
+                for x in shown) + more
         return out
 
     # ---------- 到点说什么 ----------
@@ -236,6 +279,15 @@ class Reminders:
         now = self.clock()
         late = now - float(item["due"])
         lines = [f"现在是 {day_label(now, with_time=True)}。"]
+        if item.get("by") == KEEPER:
+            made = day_label(float(item.get("created_at") or now), with_time=True)
+            lines.append(f"你在 {made} 前后听他说过：“{item.get('said') or item['what']}”。你当时就想着，到这会儿要{item['what']}。")
+            if late > LATE_NOTE:
+                lines.append(f"（比你想问的时候晚了 {ago_text(late)}。）")
+            lines.append("像关心朋友那样，用你自己的话问一句：口语、一两句，别像在查岗，也别说你是怎么记得的。"
+                         f"如果最近的聊天里他已经说过结果了、这事显然不用再问了，或者现在问不合适，就只回答 {SKIP_MARK}。"
+                         "只输出你要说的话。")
+            return "\n".join(lines)
         made = day_label(float(item.get("created_at") or now), with_time=True)
         lines.append(f"你在 {made} 答应过：到 {day_label(float(item['due']), with_time=True)} 跟他说——{item['what']}。")
         if item.get("said"):
@@ -314,11 +366,20 @@ def compose(agent, item: dict, reminders: "Reminders", timeout: float = 60.0) ->
         if how == "ok":
             text, gesture = split_gesture((resp or {}).get("content") or "")
             text = text.strip().strip("“”\"").strip()
+            if item.get("by") == KEEPER and (SKIP_MARK in text or text.strip("【】") == "不说"):
+                return "", "", True                  # 她自己想问的：想了想，不问了
             if text:
                 return text[:400], gesture, True
     except Exception:  # noqa: BLE001 — 模型出错：照样说
         pass
+    if item.get("by") == KEEPER:
+        return "", "", False                         # 她自己想问的：模型出错就不硬问（不是答应过你的事）
     return reminders.fallback_text(item), "", False
+
+
+def _grams(text: str) -> set[str]:
+    t = re.sub(r"[\s\W_]+", "", str(text or "").lower())
+    return {t[i:i + 2] for i in range(len(t) - 1)}
 
 
 __all__ = ["Reminders", "register_reminder_tools", "parse_when", "next_time", "when_text"]
