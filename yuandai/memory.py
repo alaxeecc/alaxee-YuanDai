@@ -155,7 +155,7 @@ class FileMemoryService:
         """先写临时文件再替换，写到一半出错也不会损坏原文件。"""
         fd, tmp = tempfile.mkstemp(prefix=".facts-", suffix=".tmp", dir=self.path.parent)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
+            with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as f:
                 for m in memories:
                     f.write(m.to_json() + "\n")
                 f.flush()

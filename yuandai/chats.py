@@ -93,7 +93,7 @@ class ChatStore:
             self.root.mkdir(parents=True, exist_ok=True)
             path = self._file(chat_id)
             tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8", errors="replace")
             tmp.replace(path)
         except OSError:
             pass

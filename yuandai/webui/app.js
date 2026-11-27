@@ -1515,7 +1515,7 @@ const TASK_STATUS = {
   timed_out: "warn", partial: "warn",
 };
 const EVENT_LABELS = {
-  "task.started": "开始", "task.resumed": "继续", "task.interrupted": "被中断", "task.completed": "完成",
+  "task.started": "开始", "task.resumed": "继续", "task.interrupted": "被中断", "task.completed": "完成", "task.dismissed": "你说不做了",
   "task.failed": "出错", "task.stopped": "停止", "task.paused": "暂停", "task.repair_requested": "要求修正",
   "model.responded": "模型回复", "model.failed": "模型出错", "tool.called": "调用工具", "tool.finished": "工具结果",
   "tool.unknown_outcome": "结果不明", "verification.finished": "完成检查",
@@ -1556,7 +1556,7 @@ function renderTask(t) {
   meta.append(el("span", "", fmtTime(t.created)));
   meta.append(el("span", "", `模型 ${t.model_calls} 次 · 工具 ${t.tool_calls} 次` + (t.runs > 1 ? ` · 做了 ${t.runs} 次` : "")));
   body.append(meta);
-  if (t.error && t.status !== "completed" && t.status !== "partial") {
+  if (t.error && !["completed", "partial", "dismissed"].includes(t.status)) {
     const err = el("div", "hint err task-error");
     err.innerHTML = renderMarkdown(t.error);
     body.append(err);
@@ -1580,12 +1580,33 @@ function renderTask(t) {
   });
   body.append(detail);
   card.append(body);
+  const acts = el("div", "task-acts");
   if (t.resumable) {
     const b = el("button", "ghost small go", "继续");
     b.addEventListener("click", () => resumeTask(t.task_id, t.goal));
-    card.append(b);
+    const drop = el("button", "ghost small", "不做了");
+    drop.title = "放下这件事：记录都留着，挪到“做完 / 放下的”里";
+    drop.addEventListener("click", () => dismissTask(`/api/tasks/${encodeURIComponent(t.task_id)}/dismiss`, drop));
+    acts.append(b, drop);
+  } else if (t.status === "running") {
+    const b = el("button", "ghost small", "停下");
+    b.addEventListener("click", async () => {
+      b.disabled = true; b.textContent = "正在停…";
+      try { await api("/api/stop", {}); } catch (e) { toast(e.message, true); }
+      setTimeout(loadTasks, 1500);
+    });
+    acts.append(b);
   }
+  if (acts.children.length) card.append(acts);
   return card;
+}
+async function dismissTask(url, btn) {
+  btn.disabled = true;
+  try {
+    const r = await api(url, {});
+    if (r.dismissed !== undefined) toast(`放下了 ${r.dismissed} 件（记录都在“做完 / 放下的”里）`);
+    await loadTasks(); loadTaskBadge();
+  } catch (e) { toast(e.message, true); btn.disabled = false; }
 }
 
 // 做完的按日子分组：今天 / 昨天 / 这周 / 某年某月
@@ -1604,6 +1625,7 @@ function taskSection(title, items, opts = {}) {
   const head = el("header", "mem-group-head");
   head.append(el("h3", "", title), el("span", "count", String(opts.count ?? items.length)));
   if (opts.note) head.append(el("span", "hint", opts.note));
+  if (opts.action) head.append(opts.action);
   sec.append(head);
   const box = el("div", "mem-rows");
   const limit = opts.preview && !taskOpen[title] ? opts.preview : items.length;
@@ -1632,7 +1654,14 @@ function renderTaskGroups() {
     list.append(el("div", "card empty-list", "还没有任务。在“对话”里交给远黛一件事，就会出现在这里。"));
   }
   if (r.running.length) list.append(taskSection("正在做", r.running));
-  if (r.unfinished.length) list.append(taskSection("没做完，可以继续", r.unfinished, { cls: "attention", note: "点“继续”从停下的地方接着做", preview: 5 }));
+  if (r.unfinished.length) {
+    const all = el("button", "ghost small", "全部不做了");
+    all.type = "button";
+    all.addEventListener("click", () => {
+      if (confirm(`把这 ${r.unfinished.length} 件没做完的都放下？记录都留着，挪到“做完 / 放下的”里。`)) dismissTask("/api/tasks/dismiss-unfinished", all);
+    });
+    list.append(taskSection("没做完，可以继续", r.unfinished, { cls: "attention", note: "点“继续”接着做；不想做了点“不做了”", preview: 5, action: all }));
+  }
   const byDay = new Map();
   for (const t of taskDone) {
     const k = dayLabel(t.created || 0);

@@ -345,3 +345,80 @@ def test_web_api_login_migrates_and_switches_to_cloud(shim, tmp_path):
     assert r.status_code == 400 and "不是这份云端记忆的主人" in r.json()["detail"]
     assert c.get("/api/pi").json()["signed_in"] is False
     state.pi.stop()
+
+
+def test_null_characters_do_not_block_sync(shim, tmp_path):
+    """真实遇到过（2026-11-27）：工具结果里夹着空字符（\\x00），云端报 “unsupported Unicode escape sequence”，
+    整次同步一直失败。现在发之前清掉；万一某个任务的内容云端还是不收，也只影响那一个任务。"""
+    mgr = _signed_up(shim, tmp_path, "nul@example.com")
+    shim["test"]("/_test/confirm", {"email": "nul@example.com"})
+    mgr.sign_in("nul@example.com", "secret123")
+    with pytest.raises(pc.PIError, match="Unicode"):                 # 先确认云端确实不收空字符
+        _raise(mgr.client.http.post(
+            f"{mgr.client.url}/rest/v1/rpc/pi_task_append",
+            content=json.dumps({"task_id": "t-raw", "meta": {"goal": "a\x00b"}, "events": []}),
+            headers={"apikey": mgr.client.key, "Authorization": f"Bearer {mgr.client._token()}",
+                     "Content-Type": "application/json"}))
+
+    svc = pc.CloudMemoryService(tmp_path / "pi" / "pi")
+    svc.add(Memory(content="用户的日志里有\x00空字符", created_at=3000, id="mz"))
+    tasks = TaskStore(tmp_path / "tasks")
+    bad = tasks.start("读一个二进制文件", session_id="s1", model="m")
+    bad.event("tool.finished", ok=True, result_preview="PK\x03\x04\x00\x00 二进制\udcff")
+    bad.update(status="completed")
+    good = tasks.start("说你好", session_id="s1", model="m")
+    good.event("model.answer", text="你好")
+    good.update(status="completed")
+    mgr.attach(svc, lambda: tasks)
+    mgr.sync.stop()
+    assert mgr.sync.cycle(mgr.client, force_refresh=True), mgr.sync.status
+    assert svc.pending() == [] and mgr.sync.shipper.unsent() == 0
+    tl = mgr.client.rpc("pi_task_timeline", task_id=bad.task_id)
+    assert tl["missing"] == []
+    preview = next(e for e in tl["events"] if e["type"] == "tool.finished")["data"]["result_preview"]
+    assert "\x00" not in preview and "二进制" in preview
+    assert any(m.content == "用户的日志里有空字符" for m in svc.list_all())
+
+
+def _raise(r: httpx.Response) -> None:
+    if r.status_code >= 400:
+        raise pc._rpc_error(r)
+
+
+def test_one_task_the_cloud_refuses_does_not_block_the_others(tmp_path):
+    """某个任务的内容云端怎么都不收：逐条发，发不了的那条换成说明；别的任务照常发。"""
+    tasks = TaskStore(tmp_path / "tasks")
+    a = tasks.start("任务 A", session_id="s", model="m")
+    a.event("tool.finished", result_preview="云端不收的内容")
+    a.event("model.answer", text="好了")
+    a.update(status="completed")
+    b = tasks.start("任务 B", session_id="s", model="m")
+    b.event("model.answer", text="B 好了")
+    b.update(status="completed")
+    sent = []
+
+    class Client:
+        def rpc(self, fn, **args):
+            if any("云端不收" in json.dumps(e, ensure_ascii=False) for e in args["events"]):
+                raise pc.PIError("rpc_error", "云端出错：坏内容")
+            sent.append((args["task_id"], [e["seq"] for e in args["events"]], [e.get("data", {}).get("unsendable") for e in args["events"]]))
+            return {"stored": len(args["events"])}
+
+    sh = pc.TaskShipper(tmp_path, lambda: tasks)
+    sh.ship(Client())
+    by = {}
+    for tid, seqs, flags in sent:
+        for s, f in zip(seqs, flags):
+            by.setdefault(tid, []).append((s, bool(f)))
+    assert [s for s, _ in by[a.task_id]] == sorted(s for s, _ in by[a.task_id])     # 序号不断
+    assert any(f for _, f in by[a.task_id]) and b.task_id in by
+    assert sh.unsent() == 0 and any(p["task_id"] == a.task_id for p in sh.problems)
+
+    class Down:
+        def rpc(self, fn, **args):
+            raise pc.PIError("network", "连不上云端")
+    c = tasks.start("任务 C", session_id="s", model="m")
+    c.update(status="completed")
+    with pytest.raises(pc.PIError):                     # 连不上：整次停下，过会儿再来（不当成“这个任务坏了”）
+        pc.TaskShipper(tmp_path, lambda: tasks).ship(Down())
+    assert pc.clean_json({"a\x00": ["x\x00y", 1, {"z": "\udcff"}]}) == {"a": ["xy", 1, {"z": "?"}]}

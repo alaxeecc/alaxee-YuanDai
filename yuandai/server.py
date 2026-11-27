@@ -1779,12 +1779,43 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         """任务页：正在做的、没做完可以继续的（最近 STALE_DAYS 天）全列出；做完的（以及放了很久没继续的）分页，
         新的在前。任务记录一条都不删，只是不再堆在一个列表里。"""
         from .tasks import group_tasks
+        _unstick()
         g = group_tasks(st.tasks.list(limit=0))
         offset, limit = max(0, offset), max(1, min(limit, 100))
         return {"running": [summarize(m) for m in g["running"]],
                 "unfinished": [summarize(m) for m in g["unfinished"]],
                 "done": [summarize(m) for m in g["done"][offset:offset + limit]],
                 "done_total": len(g["done"]), "offset": offset}
+
+    def _unstick() -> None:
+        """确认眼下没有任务在跑时，把还挂着“进行中”的任务改成“被中断”（可以继续，也可以不做了）。"""
+        if not (st.busy or st.sharing or st.side_busy()):
+            st.tasks.recover_stuck()
+
+    @app.post("/api/tasks/{task_id}/dismiss")
+    def task_dismiss(task_id: str):
+        _unstick()
+        try:
+            st.tasks.dismiss(task_id)
+        except KeyError:
+            raise HTTPException(404, "找不到这个任务") from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True}
+
+    @app.post("/api/tasks/dismiss-unfinished")
+    def task_dismiss_all():
+        """“没做完”的全部放下（记录都留着）。"""
+        from .tasks import group_tasks
+        _unstick()
+        n = 0
+        for m in group_tasks(st.tasks.list(limit=0))["unfinished"]:
+            try:
+                st.tasks.dismiss(m["task_id"])
+                n += 1
+            except (KeyError, ValueError):
+                pass
+        return {"ok": True, "dismissed": n}
 
     @app.get("/api/tasks/{task_id}")
     def task_detail(task_id: str):
@@ -1796,6 +1827,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.post("/api/tasks/{task_id}/resume")
     def task_resume(task_id: str):
+        _unstick()
         meta = st.tasks.meta(task_id)
         if meta is None:
             raise HTTPException(404, "找不到这个任务")

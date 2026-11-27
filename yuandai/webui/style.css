@@ -785,6 +785,8 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .task-groups { display: flex; flex-direction: column; }
 .task-group.attention { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
 .task-group .memory .ghost.small { align-self: center; }
+.task-acts { display: flex; gap: 6px; align-self: center; flex-shrink: 0; }
+.mem-group-head > button { margin-left: 8px; align-self: center; }
 .ghost.go { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); font-weight: 600; }
 .ghost.go:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .task-group.done .m-content { color: var(--ink); }
@@ -832,6 +834,7 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
   .mem-kinds { grid-row: auto; }
   .mem-kinds { justify-content: flex-start; }
   .mem-group-head .hint { display: none; }
+  .mem-group-head > button { margin-left: auto; }
   .task-counts { gap: 16px; }
   .app { flex-direction: column; }
   .sidebar { width: 100%; flex-direction: row; align-items: center; padding: 8px 10px; gap: 8px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; flex-shrink: 0; }

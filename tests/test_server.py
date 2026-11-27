@@ -678,3 +678,37 @@ def test_webpage_matches_the_running_backend(env, monkeypatch):
     assert c.get("/static/../server.py").status_code == 404
     assert c.get("/static/%2e%2e/server.py").status_code == 404
     assert c.get("/static/nope.js").status_code == 404
+
+
+def test_unfinished_tasks_can_be_dropped_and_stuck_ones_do_not_hang_forever(env):
+    """没做完的可以“不做了”（一件或全部，记录留着）；没有任务在跑却还显示“进行中”的，改成“被中断”。"""
+    from yuandai.tasks import _write_atomic
+    c, st = env["client"], env["state"]
+    a = st.tasks.start("停下的 A"); a.update(status="stopped")
+    b = st.tasks.start("出错的 B"); b.update(status="failed")
+    st.tasks.start("做完的").update(status="completed")
+    stuck = st.tasks.start("卡在进行中的")              # 线程意外退出：状态还是 running
+    stuck.meta.update(updated=time.time() - 600)
+    _write_atomic(stuck.dir / "meta.json", stuck.meta)
+    fresh = st.tasks.start("刚开始的")                  # 刚开始不久的不动
+
+    st.busy = True                                       # 真有任务在跑时：一个都不动
+    r = c.get("/api/tasks/overview").json()
+    assert {t["goal"] for t in r["running"]} == {"卡在进行中的", "刚开始的"}
+    st.busy = False
+    r = c.get("/api/tasks/overview").json()
+    assert [t["goal"] for t in r["running"]] == ["刚开始的"]
+    assert {t["goal"] for t in r["unfinished"]} == {"停下的 A", "出错的 B", "卡在进行中的"}
+    assert st.tasks.meta(stuck.task_id)["status"] == "interrupted"
+
+    assert c.post(f"/api/tasks/{a.task_id}/dismiss").json()["ok"]
+    assert c.post(f"/api/tasks/{a.task_id}/dismiss").status_code == 400          # 已经放下了
+    assert c.post("/api/tasks/t-nope/dismiss").status_code == 404
+    events = [e["type"] for e in st.tasks.events(a.task_id)]
+    assert events[-1] == "task.dismissed"
+    assert c.post("/api/tasks/dismiss-unfinished").json()["dismissed"] == 2
+    r = c.get("/api/tasks/overview").json()
+    assert r["unfinished"] == [] and r["done_total"] == 4
+    dropped = {t["goal"]: t for t in r["done"]}
+    assert dropped["出错的 B"]["status_text"] == "不做了" and not dropped["出错的 B"]["resumable"]
+    assert fresh.task_id in [t["task_id"] for t in r["running"]]
