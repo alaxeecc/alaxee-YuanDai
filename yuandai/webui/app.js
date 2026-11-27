@@ -631,8 +631,21 @@ function renderError(box, text) {
     const go = el("button", "ghost small err-go", "打开模型设置");
     go.type = "button";
     go.addEventListener("click", () => showView("settings", "model"));
-    box.append(go);
+    errActs(box).append(go);
   }
+}
+// 没做成那张卡片底部的一排按钮（“继续这个任务”“打开模型设置”放在一起，不要一个在卡里一个在卡外）
+function errActs(box) {
+  let row = box.querySelector(":scope > .err-acts");
+  if (!row) { row = el("div", "err-acts"); box.append(row); }
+  return row;
+}
+function addResumeButton(turn, status, taskId, goal) {
+  const b = el("button", "primary small resume-btn", status === "partial" ? "把没做好的补上" : "继续这个任务");
+  b.type = "button";
+  b.addEventListener("click", () => { b.disabled = true; resumeTask(taskId, goal); });
+  const card = [...turn.row.querySelectorAll(":scope > .answer.err")].pop();
+  if (card) errActs(card).prepend(b); else turn.row.append(b);
 }
 function setAnswer(turn, text, isErr) {
   const a = el("div", "answer" + (isErr ? " err" : ""));
@@ -767,9 +780,7 @@ function handleEvent(turn, ev) {
       turn.row.append(el("div", "meta", `${ev.seconds} 秒 · 模型调用 ${ev.model_calls} 次 · 工具 ${ev.tool_calls} 次${extra}`));
     }
     if (ev.resumable && ev.task_id) {
-      const b = el("button", "primary small resume-btn", ev.status === "partial" ? "把没做好的补上" : "继续这个任务");
-      b.addEventListener("click", () => { b.disabled = true; resumeTask(ev.task_id, turn.goal); });
-      turn.row.append(b);
+      addResumeButton(turn, ev.status, ev.task_id, turn.goal);
     }
   }
   scrollDown();
@@ -882,9 +893,7 @@ async function loadHistory() {
       // 没做成的那一轮：照样显示你说的话和原因；是这段对话的最后一条时，还能接着做
       const turn = addAssistant(m.content, true);
       if (m.resumable && m.task_id && i === r.messages.length - 1) {
-        const b = el("button", "primary small resume-btn", m.status === "partial" ? "把没做好的补上" : "继续这个任务");
-        b.addEventListener("click", () => { b.disabled = true; resumeTask(m.task_id, r.messages[i - 1] ? r.messages[i - 1].content : ""); });
-        turn.row.append(b);
+        addResumeButton(turn, m.status, m.task_id, r.messages[i - 1] ? r.messages[i - 1].content : "");
       }
     } else if (m.role === "assistant") addAssistant(m.content);
   });
@@ -1675,7 +1684,8 @@ function renderTask(t) {
   meta.append(el("span", "badge " + (TASK_STATUS[t.status] || ""), t.status_text));
   if (t.verification) meta.append(el("span", "badge " + (VERDICT[t.verification.verdict] || VERDICT.unsure)[1], (VERDICT[t.verification.verdict] || VERDICT.unsure)[0]));
   meta.append(el("span", "", taskTime(t.created)));
-  meta.append(el("span", "", `模型 ${t.model_calls} 次 · 工具 ${t.tool_calls} 次` + (t.runs > 1 ? ` · 做了 ${t.runs} 次` : "")));
+  const counts = [t.model_calls ? `模型 ${t.model_calls} 次` : "", t.tool_calls ? `工具 ${t.tool_calls} 次` : "", t.runs > 1 ? `做了 ${t.runs} 次` : ""].filter(Boolean);
+  if (counts.length) meta.append(el("span", "", counts.join(" · ")));
   body.append(meta);
   if (t.error && !["completed", "partial", "dismissed"].includes(t.status)) {
     // 和对话里一样：一句人话的原因，做到哪一步，接口原话收起来
@@ -3019,7 +3029,7 @@ async function refreshCostLine() {
     const u = await api("/api/usage");
     const sm = u.summary || u;
     const cur = (sm.currency || "USD") === "USD" ? "$" : (sm.currency || "") + " ";
-    const fmt = (v) => cur + (v >= 1 ? v.toFixed(2) : v.toFixed(3));
+    const fmt = (v) => v <= 0 ? cur + "0" : v < 0.01 ? "不到 " + cur + "0.01" : cur + v.toFixed(2);  // 小钱不写一串 0
     if (sm.today && sm.month) {
       $("#model-cost").textContent = `今天 ${fmt(sm.today.cost || 0)} · 本月 ${fmt(sm.month.cost || 0)}`;
       const mini = $("#today-mini");

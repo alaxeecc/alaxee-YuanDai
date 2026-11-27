@@ -1212,3 +1212,15 @@ body:not(.mode-her) .messages, body:not([data-view=chat]) .messages {
 .theme-opt { align-content: center; row-gap: 2px; }
 /* 手机上模型服务两列排，不然要往下划很久 */
 @media (max-width: 560px) { .providers { grid-template-columns: 1fr 1fr; } }
+/* 没做成的卡片：底部一排按钮 */
+.answer.err .err-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.answer.err .err-acts .err-go, .answer.err .err-acts .resume-btn { margin: 0; }
+@media (min-width: 761px) {
+  /* 往上翻时字从右上角“关掉”按钮下面淡出，不再叠在按钮上 */
+  body:not(.mode-her) .messages, body:not([data-view=chat]) .messages {
+    -webkit-mask-image: linear-gradient(180deg, transparent 0, transparent 40px, #000 68px); mask-image: linear-gradient(180deg, transparent 0, transparent 40px, #000 68px); }
+  /* 右边一列按钮背后压一点暗，房间亮（白天、绿植）时字也看得清 */
+  .stage-shade { background: linear-gradient(270deg, rgba(8, 6, 7, .42) 0, rgba(8, 6, 7, .18) 110px, transparent 200px),
+    linear-gradient(180deg, rgba(8, 6, 7, .5) 0%, rgba(8, 6, 7, 0) 20%, rgba(8, 6, 7, 0) 56%, rgba(8, 6, 7, .62) 100%); }
+  body.mode-her .nav .ico { background: rgba(24, 19, 21, .55); }
+}
