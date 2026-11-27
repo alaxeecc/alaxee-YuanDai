@@ -230,6 +230,19 @@ async function check(view, label) {
   const items = await page.evaluate(pageAudit, {});
   const file = `${label}-${view}.png`;
   await page.screenshot({ path: path.join(OUT, file) });
+  // 面板里的页面很长时，再截一张滚到另一头的（任务页打开时停在最下面，就截最上面），人看截图时不漏掉下半页
+  const other = await page.evaluate(() => {
+    const v = document.querySelector(".view.active");
+    if (!v || v.id === "view-chat" || v.scrollHeight <= v.clientHeight + 80) return null;
+    const atTop = v.scrollTop < 10;
+    v.scrollTop = atTop ? v.scrollHeight : 0;
+    return atTop ? "下半页" : "上半页";
+  });
+  if (other) {
+    await sleep(250);
+    await page.screenshot({ path: path.join(OUT, `${label}-${view}-${other}.png`) });
+    await page.evaluate(() => { const v = document.querySelector(".view.active"); v.scrollTop = 0; });
+  }
   for (const it of items) report.push({ page: view, size: label, ...it });
   const n = (l) => items.filter((i) => i.level === l).length;
   console.log(`[${label}] ${view}：错 ${n("错")}，提醒 ${n("提醒")}`);
@@ -264,6 +277,8 @@ async function setup() {
     page = await newPage(vp);
     await page.goto(BASE, { waitUntil: "networkidle0" });
     await check("第一次打开", label);
+    await page.click('.nav[data-view="memory"]');
+    await check("她记得的-空", label);
     await page.close();
   }
   page = await newPage({ width: 1280, height: 800 });
@@ -282,6 +297,20 @@ async function setup() {
   // 一段有内容的对话：普通回答、读文件、分步任务
   await page.click('.nav[data-view="chat"]');
   for (const msg of ["你好远黛", "帮我读文件 hello.txt", "分步任务：读 hello.txt 告诉我里面写了什么"]) await send(msg);
+  // 一些记忆：各个类别、很长的一条、带标签的、被否定的（记忆页有内容时才看得出排版问题）
+  await page.evaluate(async () => {
+    const add = async (content, kind, tags = []) => (await (await fetch("/api/memories", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, kind, tags }) })).json()).memory;
+    await add("我家的猫叫团子，三岁，橘色，很黏人", "fact", ["猫"]);
+    await add("我喜欢简洁的回答，先说结论", "preference");
+    await add("早上一般喝美式，不加糖", "preference", ["咖啡"]);
+    await add("下个月 12 号要去东京出差三天，住新宿附近，需要提前订酒店和换日元；回来那天晚上还要和朋友吃饭", "plan", ["出差", "东京"]);
+    await add("上周第一次在 UE5 里把角色的走路动画接上了", "event", ["UE5"]);
+    await add("生日是 3 月 14 日", "fact");
+    const wrong = await add("喜欢喝拿铁", "preference");
+    await fetch(`/api/memories/${wrong.id}/forget`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "其实是美式" }) });
+  });
   // 第二段对话：很长的回答（标题、列表、表格、代码、很长的网址）和一次出错
   await page.click("#new-chat");
   await sleep(600);

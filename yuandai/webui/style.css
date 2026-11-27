@@ -1183,3 +1183,32 @@ body:not(.mode-her) .messages, body:not([data-view=chat]) .messages {
 /* 面板里的页面往下滚时，最上面一行在面板边上渐隐，不是被一刀切掉 */
 #view-memory.active, #view-settings.active, #view-tasks.active {
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 24px); mask-image: linear-gradient(180deg, transparent 0, #000 24px); }
+
+/* 记忆一行：“依据和来历”上下多给点击范围；“否定 / 拆开”平时淡出，鼠标移到这一行（或用键盘选中）才出现——
+   一页十几个“否定”按钮排成一列太吵。触屏没有“移上去”，一直显示 */
+.memory .m-toggle { padding: 5px 6px; margin: -5px -6px; border-radius: 6px; }
+.memory .m-toggle:hover { color: var(--ink); background: var(--chip); }
+@media (hover: hover) {
+  .mem-rows > .memory .m-acts { opacity: 0; transition: opacity var(--ui); }
+  .mem-rows > .memory:hover .m-acts, .mem-rows > .memory:focus-within .m-acts { opacity: 1; }
+}
+
+.mem-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 34px 24px; text-align: center; }
+.mem-empty b { font-family: var(--serif); font-weight: 600; font-size: 19px; letter-spacing: .08em; color: var(--ink); }
+.mem-empty span { color: var(--muted); max-width: 30em; }
+.mem-overview[hidden] { display: none; }
+
+/* 按下去、用键盘选中的反馈全站一样：按下轻轻缩一点；用 Tab 键走到的地方有一圈象牙白的框（鼠标点的不显示） */
+:where(button, a, summary, [role=tab], select) { -webkit-tap-highlight-color: transparent; }
+:where(button, a, summary, [role=tab], select, .provider, .history-item):focus-visible { outline: 2px solid rgba(243, 237, 231, .6); outline-offset: 2px; }
+:where(.primary, .ghost, .chip, .mem-kind, .set-group, .set-tab, .provider, .history-item, .send-btn, .new-chat, .stage-more, .mem-more, .switch-btn):active:not(:disabled) { transform: scale(.97); }
+.nav:active .ico { transform: scale(.94); }
+@media (prefers-reduced-motion: reduce) { :where(.primary, .ghost, .chip, .mem-kind, .set-group, .set-tab, .provider, .history-item, .send-btn, .new-chat, .stage-more, .mem-more, .switch-btn):active:not(:disabled), .nav:active .ico { transform: none; } }
+.mem-empty span { text-wrap: balance; }
+@media (max-width: 760px) { .memory .m-toggle { padding: 9px 6px; margin: -9px -6px; } }
+/* 设置大类那一排滚动时会贴在顶上：底色要实，否则下面的字会从中间透出来叠在一起 */
+.set-groups, [data-theme] .set-groups { background: rgba(38, 31, 34, .97); box-shadow: 0 6px 18px rgba(0, 0, 0, .28); }
+/* 选项卡片一排高度不一时，字整体居中，不要标题贴顶、说明掉到底 */
+.theme-opt { align-content: center; row-gap: 2px; }
+/* 手机上模型服务两列排，不然要往下划很久 */
+@media (max-width: 560px) { .providers { grid-template-columns: 1fr 1fr; } }

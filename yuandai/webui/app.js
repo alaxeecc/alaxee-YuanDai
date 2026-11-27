@@ -972,13 +972,22 @@ function renderMemoryPage() {
   list.innerHTML = "";
   const q = memState.query.trim();
   const shown = active.filter((m) => (!memState.kind || kindOf(m) === memState.kind) && memMatches(m, q));
-  if (!active.length) {
-    list.append(el("div", "card empty-list", "还没有记忆。在聊天里说“记住……”，或者在下面写一件想让她记住的事。"));
+  // 一条都没有时：不摆“0 件事 / 全部 0 / 搜索框”这些空架子，只说清楚怎么开始
+  document.querySelector(".mem-overview").hidden = !memAll.length;
+  if (!active.length && !old.length) {
+    const e = el("div", "card empty-list mem-empty");
+    e.append(el("b", "", "她还不记得你的事"),
+      el("span", "", "聊天时说“记住……”她就会记下；平时聊到的，她也会自己整理。也可以在下面直接写一件。"));
+    list.append(e);
+  } else if (!active.length) {
+    list.append(el("div", "card empty-list", "现在没有生效的记忆。改过的和你否定的在下面。"));
   } else if (!shown.length) {
     list.append(el("div", "card empty-list", q ? `没有找到和“${q}”有关的记忆` : "这一类还没有记忆"));
   }
+  // 和对话、任务一样从上往下按时间排：每一类里早记的在上、最近记的在下；收起时只留最近几条，“展开更早的”在上面
+  const byTime = (xs) => [...xs].sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
   for (const k of KIND_ORDER) {
-    const items = shown.filter((m) => kindOf(m) === k);
+    const items = byTime(shown.filter((m) => kindOf(m) === k));
     if (!items.length) continue;
     const sec = el("section", "card mem-group");
     sec.dataset.kind = k;
@@ -989,14 +998,20 @@ function renderMemoryPage() {
     const box = el("div", "mem-rows");
     // 搜索或只看这一类时全部展开；否则每类先看最近几条
     const limit = q || memState.kind ? Math.max(GROUP_PAGE, memState.open[k] || 0) : (memState.open[k] || GROUP_PREVIEW);
-    for (const m of items.slice(0, limit)) box.append(renderMemory(m, byId));
-    sec.append(box);
+    for (const m of items.slice(Math.max(0, items.length - limit))) box.append(renderMemory(m, byId));
     if (items.length > limit) {
-      const more = el("button", "mem-more", limit <= GROUP_PREVIEW ? `展开全部 ${items.length} 条` : `再显示 ${Math.min(GROUP_PAGE, items.length - limit)} 条`);
+      const n = limit <= GROUP_PREVIEW ? items.length - limit : Math.min(GROUP_PAGE, items.length - limit);
+      const more = el("button", "mem-more", limit <= GROUP_PREVIEW ? `展开更早的 ${n} 条` : `再显示更早的 ${n} 条`);
       more.type = "button";
-      more.addEventListener("click", () => { memState.open[k] = limit <= GROUP_PREVIEW ? GROUP_PAGE : limit + GROUP_PAGE; renderMemoryPage(); });
+      more.addEventListener("click", () => {
+        const view = $("#view-memory"), fromBottom = view.scrollHeight - view.scrollTop;
+        memState.open[k] = limit <= GROUP_PREVIEW ? GROUP_PAGE : limit + GROUP_PAGE; renderMemoryPage();
+        view.scrollTop = view.scrollHeight - fromBottom;     // 展开后眼前的内容不跳
+      });
       sec.append(more);
-    } else if (!q && !memState.kind && (memState.open[k] || 0) > GROUP_PREVIEW) {
+    }
+    sec.append(box);
+    if (items.length <= limit && !q && !memState.kind && (memState.open[k] || 0) > GROUP_PREVIEW) {
       const less = el("button", "mem-more", "收起");
       less.type = "button";
       less.addEventListener("click", () => { memState.open[k] = 0; renderMemoryPage(); });
@@ -1009,7 +1024,7 @@ function renderMemoryPage() {
   $("#mem-history-count").textContent = old.length ? `${old.length} 条` : "";
   const oldBox = $("#memory-old");
   oldBox.innerHTML = "";
-  for (const m of old.filter((m) => memMatches(m, q)).slice(0, 200)) oldBox.append(renderMemory(m, byId));
+  for (const m of byTime(old.filter((m) => memMatches(m, q))).slice(-200)) oldBox.append(renderMemory(m, byId));
 }
 let memSearchTimer = null;
 $("#mem-search").addEventListener("input", (e) => {
@@ -1028,7 +1043,7 @@ function renderKeeper(k) {
   if (k.running) s.textContent = "正在整理…";
   else if (k.last_error) s.textContent = `上次整理没成功：${k.last_error}（会自动再试）`;
   else if (k.pending) s.textContent = k.enabled ? `还有 ${k.pending} 段聊天等远黛空闲时整理` : `有 ${k.pending} 段聊天没整理`;
-  else if (k.last_run) s.textContent = "聊天都整理过了（" + new Date(k.last_run * 1000).toLocaleString("zh-CN") + "）";
+  else if (k.last_run) s.textContent = "聊天都整理过了（" + fmtTime(k.last_run) + "）";
   else s.textContent = "";
   if (k.merge_error && !k.running) s.textContent += `${s.textContent ? " · " : ""}上次合并没成功：${k.merge_error}`;
 }
@@ -1138,7 +1153,17 @@ $("#memory-auto").addEventListener("change", async (e) => {
 function memWho(m) {
   return m.kind === "lesson" ? "她从你的纠正里学的" : m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的";
 }
-function memDate(t) { return t ? new Date(t * 1000).toLocaleDateString("zh-CN", { year: "numeric", month: "numeric", day: "numeric" }) : ""; }
+// 记忆的日子：最近的说“今天 / 昨天 / 3 天前”，更早的说几月几日（不是今年再带上年份）
+function memDate(t) {
+  if (!t) return "";
+  const d = new Date(t * 1000), now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
+  if (t >= start) return "今天";
+  if (t >= start - 86400) return "昨天";
+  const days = Math.ceil((start - t) / 86400);
+  if (days <= 6) return `${days} 天前`;
+  return (d.getFullYear() === now.getFullYear() ? "" : `${d.getFullYear()} 年 `) + `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+}
 
 function renderMemory(m, byId = {}) {
   const state = memState_(m);
@@ -1148,9 +1173,11 @@ function renderMemory(m, byId = {}) {
   const body = el("div", "m-body");
   body.append(el("div", "m-content", m.content));
   const meta = el("div", "m-meta");
-  meta.append(el("span", "who " + (m.source === "agent_inferred" && m.kind !== "lesson" ? "guess" : ""), memWho(m)));
+  // “你说的 · 手动添加”说的是一回事：你自己写进来的就叫“你写的”
+  const typed = m.via === "manual" && memWho(m) === "你说的";
+  meta.append(el("span", "who " + (m.source === "agent_inferred" && m.kind !== "lesson" ? "guess" : ""), typed ? "你写的" : memWho(m)));
   if (m.created_at) meta.append(el("span", "", memDate(m.created_at)));
-  if (MEMORY_VIA[m.via]) meta.append(el("span", "", MEMORY_VIA[m.via]));
+  if (MEMORY_VIA[m.via] && !typed) meta.append(el("span", "", MEMORY_VIA[m.via]));
   if (state !== "active" && MEMORY_KINDS[m.kind]) meta.append(el("span", "tag", MEMORY_KINDS[m.kind]));
   if ((info.parts || []).length) meta.append(el("span", "tag", `合并了 ${info.parts.length} 条`));
   if (m.replaces && state === "active") meta.append(el("span", "", "更正过"));
@@ -1609,7 +1636,16 @@ const EVENT_LABELS = {
   "task.timed_out": "超时", "task.partial": "部分完成", "task.time_limit": "到了时间上限", "task.spinning": "原地打转，先停下", "task.resume_note": "继续前的进度说明",
   "tool.abandoned": "不再等这个工具", "model.abandoned": "不再等模型", "skill.loaded": "使用 Skill",
 };
-function fmtTime(t) { return t ? new Date(t * 1000).toLocaleString("zh-CN", { hour12: false }) : ""; }
+// 时间说人话：今天 11:23、昨天 09:10、11 月 2 日 10:00（不是今年再带上年份），不写到秒
+function fmtTime(t) {
+  if (!t) return "";
+  const d = new Date(t * 1000), now = new Date();
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
+  if (t >= start) return "今天 " + hm;
+  if (t >= start - 86400) return "昨天 " + hm;
+  return (d.getFullYear() === now.getFullYear() ? "" : `${d.getFullYear()} 年 `) + `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${hm}`;
+}
 
 function eventText(e) {
   const d = e.data || {};
@@ -3084,7 +3120,7 @@ function piResult(id, text, cls) { const r = $(id); r.textContent = text; r.clas
 function piAgo(t) {
   if (!t) return "";
   const s = Math.max(0, Math.round(Date.now() / 1000 - t));
-  return s < 60 ? "刚刚" : s < 3600 ? `${Math.round(s / 60)} 分钟前` : new Date(t * 1000).toLocaleString();
+  return s < 60 ? "刚刚" : s < 3600 ? `${Math.round(s / 60)} 分钟前` : fmtTime(t);
 }
 function renderPI(d) {
   piInfo = d;
