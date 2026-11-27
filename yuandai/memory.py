@@ -71,10 +71,25 @@ class MemoryService(Protocol):
 
 
 KINDS = {"preference": "喜好习惯", "fact": "关于你", "event": "经历", "plan": "计划", "other": "其他",
-         "lesson": "学到的"}
+         "lesson": "学到的", "episode": "聊过的事"}
 # lesson：她的结论被用户纠正后，自己总结的“以后遇到类似情况怎么做”（不是关于用户的事实，是她做事的方法）。
 # 总是记为她自己总结的（agent_inferred），依据是用户纠正时的原话；学歪了用户否定即可，和其他记忆一样不删除。
 LESSON = "lesson"
+# episode：某一天聊过什么（她给过的建议、推荐，用户最后怎么决定的）。关于用户的事实记在别的类别里；
+# 这里记的是“那次聊天”，用户回头问“你上次推荐的那本书”“我最后选了哪个”时靠它。由自动整理按聊天日期写，
+# created_at 是那次聊天的时间（不是整理的时间）。不参与合并（每天一条，合了就分不清哪天了）。
+EPISODE = "episode"
+# 远黛在对话里用 remember 能记的类别（聊过的事只由自动整理写）
+TOOL_KINDS = [k for k in KINDS if k != EPISODE]
+
+WEEKDAYS = "一二三四五六日"
+
+
+def day_label(ts: float, with_time: bool = False) -> str:
+    """2026-09-03 周四（with_time 再带上 20:15）。日期都按本机时区。"""
+    t = time.localtime(ts)
+    s = time.strftime("%Y-%m-%d", t) + f" 周{WEEKDAYS[t.tm_wday]}"
+    return s + time.strftime(" %H:%M", t) if with_time else s
 
 
 # ---------- 一条记忆的“现在是什么情况” ----------
@@ -291,6 +306,8 @@ def format_memory_block(memories: list[Memory]) -> str:
 
 def _memory_line(m: Memory, reason: str = "") -> str:
     tags = f" #{' #'.join(m.tags)}" if m.tags else ""
+    if m.kind == EPISODE:     # 聊过的事：日期带星期，方便算“上周”“那天”
+        return f"- ({day_label(m.created_at) if m.created_at else '?'}){tags} {m.content}"
     ts = time.strftime("%Y-%m-%d", time.localtime(m.created_at)) if m.created_at else "?"
     kind = f"，{KINDS[m.kind]}" if m.kind in KINDS and m.kind != LESSON else ""
     origin = "，远黛猜的" if m.source == "agent_inferred" and m.kind != LESSON else ""
@@ -346,9 +363,12 @@ def select_for_prompt(memories: list[Memory], query: str, budget: int = PROMPT_B
 
     记忆不多时全部放进去（不会因为没对上就“想不起来”，也不用调用向量服务）；超过字数上限时，
     按“和这句话的相关程度（关键词 + 意思）→ 喜好习惯和关于你的事 → 越新越优先”挑选。
-    否定过的只列最近几条，用来提醒“别再这样认为/别再这样猜”。"""
+    否定过的只列最近几条，用来提醒“别再这样认为/别再这样猜”；被新说法替代的（以前的情况）另算几条。"""
     active = [m for m in memories if m.status == ACTIVE]
-    denied = [m for m in memories if is_denied(m)][-DENIED_LIMIT:]
+    newer = superseded_ids(memories)
+    denied_all = [m for m in memories if is_denied(m)]
+    denied = sorted([m for m in denied_all if m.id not in newer][-DENIED_LIMIT:]
+                    + [m for m in denied_all if m.id in newer][-DENIED_LIMIT:], key=lambda m: m.created_at)
     if sum(len(m.content) + 30 for m in active) <= budget:
         return sorted(active, key=lambda m: m.created_at), denied
     ranked, _ = rank_memories(active, query, meaning)
@@ -386,11 +406,43 @@ def select_lessons(memories: list[Memory], query: str, budget: int = LESSON_BUDG
     return sorted(chosen, key=lambda m: m.created_at)
 
 
+EPISODE_BUDGET = 1200       # 系统提示里给“以前聊过的事”的字数上限
+EPISODE_RECENT = 3          # 最近几次聊过的事总是放进去（接着上次聊）
+
+
+def select_episodes(memories: list[Memory], query: str, budget: int = EPISODE_BUDGET, meaning=None) -> list[Memory]:
+    """放进系统提示的“聊过的事”：最近几次总放；其余按和这句话的相关程度挑，放到字数上限为止。按时间排。"""
+    eps = sorted((m for m in memories if m.kind == EPISODE and m.status == ACTIVE), key=lambda m: m.created_at)
+    if sum(len(m.content) + 20 for m in eps) <= budget:
+        return eps
+    chosen = eps[-EPISODE_RECENT:]
+    used = sum(len(m.content) + 20 for m in chosen)
+    rest = eps[:-EPISODE_RECENT]
+    ranked, _ = rank_memories(rest, query, meaning) if rest else ([], "")
+    for m, score in ranked:
+        if score <= 0:
+            break
+        cost = len(m.content) + 20
+        if used + cost <= budget:
+            chosen.append(m)
+            used += cost
+    return sorted(chosen, key=lambda m: m.created_at)
+
+
+def superseded_ids(memories: list[Memory]) -> set[str]:
+    """被一条在用的新说法替代了的旧记忆（情况变了 / 用户更正过）。"""
+    return {m.replaces for m in memories if m.replaces and m.status == ACTIVE}
+
+
 def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_active: int,
-                         lessons: list[Memory] | None = None) -> str:
-    """系统提示里的“长期记忆”一节（以及“从用户的纠正里学到的”）。"""
-    lessons = lessons or []
-    if not chosen and not denied and not lessons:
+                         lessons: list[Memory] | None = None, episodes: list[Memory] | None = None,
+                         total_episodes: int = 0, superseded: set[str] | None = None) -> str:
+    """系统提示里的“长期记忆”一节（以及“从用户的纠正里学到的”“以前聊过的事”）。
+
+    denied 里被新说法替代的（superseded）单独列成“以前的情况”：问到以前可以照这个说，回答现在以新的为准；
+    其余是用户否定的：不再成立，也不能换个说法再猜。"""
+    lessons, episodes, superseded = lessons or [], episodes or [], superseded or set()
+    if not chosen and not denied and not lessons and not episodes:
         return ""
     out = []
     if lessons:
@@ -398,17 +450,31 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
         out.append("以前你下的结论或做法被用户纠正后，你自己总结的。遇到类似的情况照这些做，不用提起是“学到的”；"
                    "和用户现在说的矛盾时以现在为准。")
         out += [_memory_line(m) for m in lessons]
-        if not chosen and not denied:
-            return "\n".join(out)
         out.append("")
-    out.append("## 你记得的关于用户的事（长期记忆）")
+    if chosen or denied:
+        out.append("## 你记得的关于用户的事（长期记忆）")
     if chosen:
         more = (f"（共 {total_active} 条，这里是和当前话题最相关的 {len(chosen)} 条；"
                 "需要其他的用 search_memory 找）") if total_active > len(chosen) else ""
-        out.append("下面是以前记下的，跨对话有效。自然地用上，不用每次都说“根据记忆”。"
+        out.append("下面是以前记下的，跨对话有效，括号里是记下的日期。自然地用上，不用每次都说“根据记忆”。"
                    "标了“远黛猜的”只当参考，不要当成用户说过的话；和用户现在说的矛盾时以现在为准。" + more)
         out += [_memory_line(m) for m in chosen]
-    if denied:
+    old = [m for m in denied if m.id in superseded]
+    wrong = [m for m in denied if m.id not in superseded]
+    if old:
+        out.append("以前的情况（后来变了或更正过，上面有新的说法）：回答现在的事以新的为准；用户问起以前，可以照这些说。")
+        out += [_memory_line(m) for m in old]
+    if wrong:
         out.append("用户否定过下面这些（原文保留，但不再成立）：不要再据此回答，也不要换个说法再猜一遍。")
-        out += [_memory_line(m, negation_reason(m)) for m in denied]
+        out += [_memory_line(m, negation_reason(m)) for m in wrong]
+    if episodes:
+        if out:
+            out.append("")
+        more = (f"（共 {total_episodes} 次，这里是最近的和跟当前话题有关的；更早的用 search_memory 或 search_chats 找）"
+                if total_episodes > len(episodes) else "")
+        out.append("## 你们以前聊过的事（按日期）")
+        out.append("自动整理时记下的：那天聊了什么、你给过什么建议、用户最后怎么决定的。用户提起“上次”“那天”时对照日期。" + more)
+        out += [_memory_line(m) for m in episodes]
+    while out and out[-1] == "":
+        out.pop()
     return "\n".join(out)

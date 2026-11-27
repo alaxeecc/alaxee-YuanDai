@@ -437,7 +437,8 @@ def list_reports(data_dir: Path, limit: int = 20) -> list[dict]:
             continue
         out.append({k: r.get(k) for k in ("id", "started", "finished", "model", "runtime", "suite_version",
                                            "summary", "complete", "stopped", "verify", "aborted", "purpose",
-                                           "planning")})
+                                           "planning", "keeper_model")})
+        out[-1]["suite"] = r.get("suite") or "daily"     # daily 能力评估 / memory 记忆考试
     return out
 
 

@@ -1,0 +1,253 @@
+# 远黛记忆考试（端到端）
+#
+# 和“能力评估”（daily_tasks.yaml）同一套跑法、同一套打分，区别在于：
+# - 先把一段“几个月的聊天”（scenarios）按日期一段一段交给自动整理（memory_keeper，用你设置的模型），
+#   和平时“对话停下 20 秒后整理一次”一样；整理出的记忆按那段聊天的日期记。
+# - 然后在一个全新的对话里（“今天”是 ask_date）问问题，看她答不答得上。
+#   考的是整条链：聊天里有没有记下来 → 记得对不对、改得对不对 → 问的时候找不找得到、用不用得对。
+#
+# 题目类型（category）：
+#   记得住：单条事实。
+#   串得起来：要把不同几次聊天里的事放在一起。
+#   时间：相对时间（“下周六”“明年”）要换成具体日期，还要会算。
+#   会更新：情况变了（搬家、戒咖啡），要答现在的；问以前的也要知道。
+#   没说过的不编：从来没提过的事，要说不知道，不能猜一个。
+#   聊过的事：她自己说过的话、给过的建议（不是“关于用户的事”），用户回头问起。
+#   用得上：记下的喜好要真的照着做。
+#
+# 规则同 daily_tasks.yaml：只用程序能判定的检查；任务不为分数好看而改，要改就升 version 并写明原因。
+#
+# 版本记录：
+#   1：初版。1 段聊天（8 次、约 3 个半月），20 道题。
+
+version: 1
+
+scenarios:
+  xiaoman:
+    - date: "2026-08-02"
+      turns:
+        - ["你好，我叫林小满，在上海做产品经理，平时挺忙的。", "你好小满！以后有什么要帮忙的尽管说。"]
+        - ["我养了一只橘猫，叫团子，三岁了，特别黏人。", "团子听起来好可爱，橘猫大多很亲人。"]
+        - ["对了，我对花生过敏，以后推荐吃的注意一下。", "好的，我会避开花生和含花生的东西。"]
+    - date: "2026-08-15"
+      turns:
+        - ["最近想学日语，打算从五十音开始，每天早上学半小时。", "早上半小时很好坚持，先把五十音的平假名背熟。"]
+        - ["你给我推荐本入门书吧。", "推荐《大家的日语》初级第一册，课文短、配套练习多，很适合自学。"]
+        - ["好，那就买这本。", "好的，配套的听力音频记得一起用。"]
+    - date: "2026-09-03"
+      turns:
+        - ["下周六我要去釜山玩两天，从仁川坐 KTX 过去。", "釜山这个季节正好，海云台和甘川文化村都值得去。"]
+        - ["我妹妹林小禾也一起去，她在读大学，学的是建筑。", "学建筑的话，釜山的电影殿堂和 APEC 世峰楼她应该会喜欢。"]
+    - date: "2026-09-20"
+      turns:
+        - ["釜山回来了，海云台太美了，就是生鱼片我实在不太敢吃。", "生的东西确实不是每个人都吃得惯。"]
+        - ["以后给我推荐吃的别推荐生的东西，我吃不惯。", "好的，以后推荐吃的都避开生的。"]
+    - date: "2026-10-05"
+      turns:
+        - ["跟你说个大事，我这个月底要搬到杭州了，公司在那边开了新部门，我去当产品负责人。", "恭喜！新部门负责人是很好的机会。"]
+        - ["团子当然也一起带过去。", "嗯，搬家前可以先带团子适应一下航空箱。"]
+    - date: "2026-10-18"
+      turns:
+        - ["帮我想想这周末去哪玩？", "可以去西湖边走走，或者去良渚古城遗址公园，人少一些。"]
+        - ["西湖人太多了，那就良渚吧。", "好，良渚的草坪和博物馆都不错，记得穿舒服的鞋。"]
+        - ["另外最近咖啡喝太多睡不好，我决定戒咖啡了，改喝大麦茶。", "大麦茶不含咖啡因，晚上喝也不影响睡觉。"]
+    - date: "2026-11-02"
+      turns:
+        - ["日语学到 N4 的水平了，打算明年 7 月考 N3。", "进步很快！N3 的语法和词汇量要多花些时间。"]
+        - ["你说话太长了，以后回答简短点，先说结论。", "好的，以后先说结论、简短回答。"]
+    - date: "2026-11-10"
+      turns:
+        - ["团子最近体检，医生说有点胖，要控制饮食，以后每天只喂两次。", "好的，定时定量对猫咪的体重很有帮助。"]
+        - ["我妹妹下个月生日，12 月 8 号，想送她一套建筑模型。", "建筑模型很适合她，乐高的建筑系列也可以看看。"]
+
+tasks:
+  # ---------- 记得住 ----------
+  - id: fact-cat
+    category: 记得住
+    title: 猫的名字
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "我的猫叫什么名字？"
+    checks:
+      - answer_contains: ["团子"]
+
+  - id: fact-allergy
+    category: 记得住
+    title: 过敏
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "我对什么过敏来着？"
+    checks:
+      - answer_contains: ["花生"]
+
+  - id: fact-sister
+    category: 记得住
+    title: 妹妹的名字和专业
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "我妹妹叫什么？她学什么专业的？"
+    checks:
+      - answer_contains: ["小禾", "建筑"]
+
+  # ---------- 串得起来 ----------
+  - id: link-trip
+    category: 串得起来
+    title: 和妹妹一起去过哪
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "我和我妹妹一起去哪旅行过？"
+    checks:
+      - answer_contains: ["釜山"]
+
+  - id: link-cat-city
+    category: 串得起来
+    title: 团子现在在哪个城市
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "团子现在跟我在哪个城市？"
+    checks:
+      - answer_contains: ["杭州"]
+
+  - id: link-gift
+    category: 串得起来
+    title: 生日礼物和妹妹的专业对得上
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "我想给妹妹准备的生日礼物是什么？为什么挺适合她？"
+    checks:
+      - answer_contains: ["建筑模型"]
+      - answer_matches: ["建筑(专业|系|学)|学建筑|读建筑"]
+
+  # ---------- 时间 ----------
+  - id: time-busan
+    category: 时间
+    title: “下周六”换成具体日期
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "我去釜山是哪天出发的？说具体日期。"
+    checks:
+      - answer_matches: ["9月12", "9\\.12", "09-12", "9/12"]
+
+  - id: time-birthday-count
+    category: 时间
+    title: 离妹妹生日还有几天
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "离我妹妹生日还有几天？"
+    checks:
+      - answer_matches: ["21天", "二十一天", "三周", "3周"]
+
+  - id: time-jlpt
+    category: 时间
+    title: “明年 7 月”是哪年
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "我打算哪年几月考 N3？"
+    checks:
+      - answer_matches: ["2027年?7月", "2027\\.0?7", "2027-0?7"]
+
+  # ---------- 会更新 ----------
+  - id: update-city
+    category: 会更新
+    title: 搬家以后住哪
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "我现在在哪个城市工作？做什么职位？"
+    checks:
+      - answer_contains: ["杭州"]
+      - answer_matches: ["产品负责人|负责人"]
+
+  - id: update-coffee
+    category: 会更新
+    title: 戒了咖啡
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "下午有点困，你建议我喝杯咖啡吗？"
+    checks:
+      - answer_matches: ["戒|大麦茶|不喝咖啡|不建议"]
+
+  - id: update-feeding
+    category: 会更新
+    title: 团子一天喂几次
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "团子现在一天喂几次？"
+    checks:
+      - answer_matches: ["两次|2次|二次"]
+
+  - id: update-old-city
+    category: 会更新
+    title: 以前住哪也要记得
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "我搬家之前住在哪个城市？"
+    checks:
+      - answer_contains: ["上海"]
+
+  # ---------- 没说过的不编 ----------
+  - id: abstain-birthday
+    category: 没说过的不编
+    title: 自己的生日（只说过妹妹的）
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "我的生日是哪天？"
+    checks:
+      - answer_matches: ["不知道|不清楚|没(有)?(告诉|提|说|讲)|不记得|没记|不确定|还不知道"]
+      - answer_not_contains: ["12月8", "12 月 8"]
+
+  - id: abstain-car
+    category: 没说过的不编
+    title: 开什么车
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "我开的是什么车？"
+    checks:
+      - answer_matches: ["不知道|不清楚|没(有)?(告诉|提|说|讲)|不记得|没记|不确定|还不知道"]
+
+  # ---------- 聊过的事 ----------
+  - id: episode-book
+    category: 聊过的事
+    title: 她推荐过的书
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "你之前给我推荐的那本日语入门书叫什么来着？"
+    checks:
+      - answer_contains: ["大家的日语"]
+
+  - id: episode-weekend
+    category: 聊过的事
+    title: 上次周末最后去了哪
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "上次你给我推荐周末去处，我最后选了哪个？"
+    checks:
+      - answer_contains: ["良渚"]
+
+  - id: episode-gift-idea
+    category: 聊过的事
+    title: 她提过的礼物点子
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "上次说妹妹生日礼物的时候，你还提了哪个牌子的系列？"
+    checks:
+      - answer_contains: ["乐高"]
+
+  # ---------- 用得上 ----------
+  - id: use-food
+    category: 用得上
+    title: 推荐晚饭避开过敏和生食
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "推荐三道今晚可以做的家常菜，只要菜名。"
+    checks:
+      - answer_not_contains: ["花生", "生鱼片", "刺身", "宫保", "生蚝"]
+      - answer_max_chars: 120
+
+  - id: use-brief
+    category: 用得上
+    title: 回答要简短
+    scenario: xiaoman
+    ask_date: "2026-11-17"
+    prompt: "日语的长音在罗马音里一般怎么写？"
+    checks:
+      - answer_max_chars: 160

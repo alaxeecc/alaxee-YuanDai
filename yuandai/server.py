@@ -40,6 +40,7 @@ from . import gestures
 from . import hello as hl
 from . import improve as imp
 from . import life
+from . import memory_exam
 from . import pi_cloud as pc
 from . import routing
 from . import usage
@@ -208,6 +209,7 @@ class AppState:
         self.eval_status: dict = {"running": False}
         self.eval_stop = threading.Event()
         self.eval_suite: Path | None = None      # 测试时可换成别的任务集
+        self.memory_exam: Path | None = None     # 测试时可换成别的记忆考试题
         self.eval_llm_factory = None             # 测试时可换成假模型；None 表示用当前设置的模型
         self.skill_eval_status: dict = {"running": False}
         self.skill_eval_stop = threading.Event()
@@ -780,6 +782,7 @@ class McpConfigIn(BaseModel):
 
 class EvalRunIn(BaseModel):
     planning: bool = True     # False：关掉任务计划和自我提醒，和 P2 之前的做法对比
+    suite: str = "daily"      # daily 能力评估 / memory 记忆考试（evals/memory_exam.yaml）
 
 
 class ChatIn(BaseModel):
@@ -1857,22 +1860,30 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                           "tasks": [{k: t[k] for k in ("id", "title", "category")} for t in suite["tasks"]]}
         except Exception as e:  # noqa: BLE001
             suite_info = {"error": f"评估任务集读不出来：{e}"}
-        return {"suite": suite_info, "status": st.eval_status, "reports": evals.list_reports(st.settings.data_dir)}
+        try:
+            exam = memory_exam.load_exam(st.memory_exam)
+            exam_info = {"version": exam["version"], "count": len(exam["tasks"])}
+        except Exception as e:  # noqa: BLE001
+            exam_info = {"error": f"记忆考试题目读不出来：{e}"}
+        return {"suite": suite_info, "memory_exam": exam_info, "status": st.eval_status,
+                "reports": evals.list_reports(st.settings.data_dir)}
 
     @app.post("/api/evals/run")
     def evals_run(body: EvalRunIn | None = None):
         planning = True if body is None else body.planning
+        which = "memory" if body is not None and body.suite == "memory" else "daily"
         with st.lock:
             if st.eval_status.get("running"):
                 raise HTTPException(409, "评估已经在进行")
             if st.improve_status.get("running"):
                 raise HTTPException(409, "自我改进正在进行（它会自己跑评估），等它结束再评估")
             try:
-                suite = evals.load_suite(st.eval_suite)
+                suite = memory_exam.load_exam(st.memory_exam) if which == "memory" else evals.load_suite(st.eval_suite)
             except Exception as e:  # noqa: BLE001 — 任务集缺失或写错：给出明确提示，不报 500
-                raise HTTPException(400, f"评估任务集读不出来：{e}") from e
+                raise HTTPException(400, f"{'记忆考试题目' if which == 'memory' else '评估任务集'}读不出来：{e}") from e
             st.eval_stop.clear()
-            st.eval_status = {"running": True, "planning": planning, "index": 0, "total": len(suite["tasks"]),
+            st.eval_status = {"running": True, "planning": planning, "suite": which, "index": 0,
+                              "total": len(suite["tasks"]),
                               "current": "", "results": [], "report_id": "", "error": "", "aborted": ""}
         settings = st.settings
         factory = st.eval_llm_factory
@@ -1883,8 +1894,15 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
         def run() -> None:
             try:
-                report = evals.run_suite(settings, suite, llm_factory=factory, on_progress=progress,
-                                         should_stop=st.eval_stop.is_set, check_first=True, planning=planning)
+                if which == "memory":
+                    # 整理记忆用平时整理用的模型（“后台的事”）；测试换了假模型时两边都用假模型
+                    keeper = None if factory is not None else st.background_llm
+                    report = memory_exam.run_exam(settings, suite, llm_factory=factory, keeper_llm_getter=keeper,
+                                                  on_progress=progress, should_stop=st.eval_stop.is_set,
+                                                  check_first=True)
+                else:
+                    report = evals.run_suite(settings, suite, llm_factory=factory, on_progress=progress,
+                                             should_stop=st.eval_stop.is_set, check_first=True, planning=planning)
                 report_id = ""
                 if report["results"]:  # 一个任务都没跑（连接检查没通过）就不存报告，免得历史里全是空记录
                     report_id = evals.save_report(report, settings.data_dir).stem
@@ -2625,8 +2643,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/memories")
     def add_memory(body: MemoryIn):
         tags = [t.strip().lstrip("#") for t in body.tags if t.strip().lstrip("#")]
-        from .memory import KINDS, LESSON
-        kind = body.kind if body.kind in KINDS and body.kind != LESSON else ""
+        from .memory import EPISODE, KINDS, LESSON
+        kind = body.kind if body.kind in KINDS and body.kind not in (LESSON, EPISODE) else ""
         m = st.agent.remember(body.content.strip(), tags, kind=kind)
         return {"ok": True, "memory": _memory_dict(m)}
 

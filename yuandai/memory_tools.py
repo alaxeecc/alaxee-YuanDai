@@ -5,10 +5,13 @@
 """
 from __future__ import annotations
 
+import json
 import re
 import time
+from pathlib import Path
 
-from .memory import KINDS, LESSON, ACTIVE, NEGATED, DeniedGuess, is_denied, FileMemoryService, Memory, negation_reason, rank_memories
+from .memory import (KINDS, LESSON, EPISODE, TOOL_KINDS, ACTIVE, NEGATED, DeniedGuess, is_denied, FileMemoryService, Memory,
+                     negation_reason, rank_memories, day_label, _tokenize)
 from .tools import Tool, ToolRegistry
 
 # 不该进长期记忆的东西：密码、各种 Key / Token（PI 契约 §2.1）
@@ -25,8 +28,10 @@ def looks_secret(text: str) -> bool:
 
 
 def remember(memory: FileMemoryService, content: str, kind: str = "other", said_by_user: bool = True,
-             evidence: str = "", via: str = "agent", replaces: str = "") -> tuple[str, Memory | None]:
-    """记下一条。返回 (给模型/日志看的结果, 新记忆或 None)。"""
+             evidence: str = "", via: str = "agent", replaces: str = "",
+             created_at: float = 0.0) -> tuple[str, Memory | None]:
+    """记下一条。返回 (给模型/日志看的结果, 新记忆或 None)。
+    created_at：这件事是什么时候说的（自动整理按那轮聊天的时间记；不给就是现在）。"""
     content = " ".join(str(content or "").split())
     if not content:
         return "错误：content 不能为空", None
@@ -41,7 +46,7 @@ def remember(memory: FileMemoryService, content: str, kind: str = "other", said_
             return "错误：学到的做事方法要附上用户纠正你时的原话（evidence）", None
     m = Memory(content=content, kind=kind,
                source="user_stated" if said_by_user else "agent_inferred",
-               evidence=str(evidence or "")[:300], via=via, replaces=replaces)
+               evidence=str(evidence or "")[:300], via=via, replaces=replaces, created_at=float(created_at or 0))
     try:
         saved = memory.add_checked(m)
     except DeniedGuess as e:
@@ -52,7 +57,7 @@ def remember(memory: FileMemoryService, content: str, kind: str = "other", said_
 
 
 def correct(memory: FileMemoryService, memory_id: str, reason: str, new_content: str = "",
-            kind: str = "", evidence: str = "", via: str = "agent") -> tuple[str, Memory | None]:
+            kind: str = "", evidence: str = "", via: str = "agent", created_at: float = 0.0) -> tuple[str, Memory | None]:
     """否定一条记忆（保留原文），可选地记下正确的说法。"""
     old = memory.get(str(memory_id or "").strip().strip("[]"))
     if old is None:
@@ -65,7 +70,7 @@ def correct(memory: FileMemoryService, memory_id: str, reason: str, new_content:
     if str(new_content or "").strip():
         # 纠正来自用户的话，所以新的说法算“用户说的”
         res, new = remember(memory, new_content, kind or old.kind or "other", True,
-                            evidence or reason, via=via, replaces=old.id)
+                            evidence or reason, via=via, replaces=old.id, created_at=created_at)
         msg += "；" + res
     return msg, new
 
@@ -101,7 +106,9 @@ def search(memory: FileMemoryService, query: str, meaning=None, limit: int = SEA
     lines = [f"和“{query}”最相关的记忆{why}："]
     for m in hits:
         ts = time.strftime("%Y-%m-%d", time.localtime(m.created_at)) if m.created_at else "?"
-        origin = "，远黛猜的" if m.source == "agent_inferred" and m.kind != LESSON else ""
+        if m.kind == EPISODE:
+            ts = day_label(m.created_at) if m.created_at else "?"
+        origin = "，远黛猜的" if m.source == "agent_inferred" and m.kind not in (LESSON, EPISODE) else ""
         lines.append(f"- [{m.id}] ({ts}，{KINDS.get(m.kind, '其他')}{origin}) {m.content}")
     if denied:
         lines.append("用户否定过的（不再成立，不要据此回答）：")
@@ -109,9 +116,82 @@ def search(memory: FileMemoryService, query: str, meaning=None, limit: int = SEA
     return "\n".join(lines)
 
 
-def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, meaning=None) -> None:
-    """meaning：向量服务（MeaningIndex），或返回它的函数（设置里换了服务时取到新的）。"""
-    kinds = list(KINDS)
+CHAT_HITS = 6               # search_chats 最多返回几轮
+CHAT_CLIP = 400             # 每轮的用户话 / 远黛的话最多给多少字
+CHAT_SCAN_MAX = 20000       # 最多看最近多少轮（聊天记录很长时也要快）
+
+
+def read_chat_log(path: Path, max_turns: int = CHAT_SCAN_MAX) -> list[dict]:
+    """对话日志 data/memory/chat_history.jsonl → [{t, user, assistant}]（最近 max_turns 轮，坏行跳过）。"""
+    out: list[dict] = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                try:
+                    rec = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(rec, dict) and rec.get("user"):
+                    out.append(rec)
+    except OSError:
+        return []
+    return out[-max_turns:]
+
+
+def search_chats(path: Path, query: str, limit: int = CHAT_HITS) -> str:
+    """在以前的聊天原文里找（关键词：中文按两个字一组）。长期记忆只记“以后用得上的”，
+    她自己说过的话、给过的具体建议、哪天聊的什么，原文都在这里。"""
+    query = " ".join(str(query or "").split())
+    if not query:
+        return "错误：query 不能为空"
+    words = _tokenize(query)
+    if not words:
+        return f"没有找到和“{query}”有关的聊天：换几个具体的词再试（比如书名、地名、人名）。"
+    turns = read_chat_log(path)
+    scored = []
+    for i, r in enumerate(turns):
+        text = (str(r.get("user") or "") + " " + str(r.get("assistant") or "")).lower()
+        hit = sum(1 for w in words if w in text)          # 对上的词越多越相关
+        if hit:
+            scored.append((hit, i))
+    if not scored:
+        return f"以前的聊天里没有找到和“{query}”有关的内容（共看了 {len(turns)} 轮）。"
+    best = sorted(scored, key=lambda x: (-x[0], -x[1]))[:limit]
+
+    def clip(s: str) -> str:
+        s = " ".join(str(s or "").split())
+        return s if len(s) <= CHAT_CLIP else s[:CHAT_CLIP] + "…"
+
+    lines = [f"和“{query}”有关的以前的聊天（按时间排，最多 {limit} 轮）："]
+    for _, i in sorted(best, key=lambda x: x[1]):
+        r = turns[i]
+        when = day_label(float(r["t"]), with_time=True) if r.get("t") else "?"
+        lines.append(f"[{when}]\n  用户：{clip(r.get('user'))}\n  远黛：{clip(r.get('assistant'))}")
+    return "\n".join(lines)
+
+
+def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, meaning=None,
+                          chat_log: Path | None = None) -> None:
+    """meaning：向量服务（MeaningIndex），或返回它的函数（设置里换了服务时取到新的）。
+    chat_log：对话日志，给了就注册 search_chats（在以前的聊天原文里找）。"""
+    kinds = list(TOOL_KINDS)
+    if chat_log is not None:
+        registry.register(Tool(
+            name="search_chats",
+            description=(
+                "在你和用户以前的聊天原文里找（跨对话，带日期）。用户问起以前聊过的内容——你说过什么、推荐过什么、"
+                "他当时怎么说、哪天聊的——而长期记忆和“以前聊过的事”里没有或不够具体时，用这个查原话再回答。"
+                "按关键词找：用具体的词（书名、地名、人名、事情），不要整句话。"
+            ),
+            parameters={
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "要找的事的几个关键词，例如“日语 入门书”"}},
+                "required": ["query"],
+            },
+            fn=lambda query="": search_chats(chat_log, query),
+            read_only=True,
+            bookkeeping=True,
+        ))
     registry.register(Tool(
         name="search_memory",
         description=(

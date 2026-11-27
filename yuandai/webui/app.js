@@ -941,9 +941,9 @@ async function loadMemories() {
 
 // 一条记忆现在是什么情况：active 在用 / merged 被合并 / corrected 被更正 / denied 你否定的
 function memState_(m) { return (m.info && m.info.state) || (m.status === "active" ? "active" : "denied"); }
-const KIND_ORDER = ["fact", "preference", "plan", "event", "lesson", "other"];
+const KIND_ORDER = ["fact", "preference", "plan", "event", "episode", "lesson", "other"];
 const KIND_NOTE = { fact: "你是谁、身边的人和事", preference: "你喜欢什么、希望她怎么做", plan: "你打算做的事", event: "发生过的事",
-  lesson: "她被你纠正后总结的做事方法", other: "" };
+  episode: "哪天聊了什么、她给过什么建议、你最后怎么定的", lesson: "她被你纠正后总结的做事方法", other: "" };
 const GROUP_PREVIEW = 5, GROUP_PAGE = 30;
 function kindOf(m) { return KIND_ORDER.includes(m.kind) ? m.kind : "other"; }
 function memMatches(m, q) {
@@ -959,7 +959,7 @@ function renderMemoryPage() {
   // 概况
   $("#mem-total").textContent = active.length;
   const week = active.filter((m) => m.created_at && Date.now() / 1000 - m.created_at < 7 * 86400).length;
-  const guessed = active.filter((m) => m.source === "agent_inferred" && m.kind !== "lesson").length;
+  const guessed = active.filter((m) => m.source === "agent_inferred" && m.kind !== "lesson" && m.kind !== "episode").length;
   $("#mem-sub").textContent = [week ? `最近 7 天新记了 ${week} 件` : "最近 7 天没有新记的",
     guessed ? `${guessed} 件是她猜的` : "", old.length ? `${old.length} 条改过或否定过` : ""].filter(Boolean).join(" · ");
   // 类别
@@ -1041,7 +1041,7 @@ $("#mem-search").addEventListener("input", (e) => {
   memSearchTimer = setTimeout(() => { memState.query = e.target.value; renderMemoryPage(); }, 120);
 });
 
-const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "学到的" };
+const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "学到的", episode: "聊过的事" };
 const MEMORY_VIA = { agent: "聊天时记下", auto: "自动整理", manual: "手动添加" };
 
 function renderKeeper(k) {
@@ -1160,7 +1160,7 @@ $("#memory-auto").addEventListener("change", async (e) => {
 });
 
 function memWho(m) {
-  return m.kind === "lesson" ? "她从你的纠正里学的" : m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的";
+  return m.kind === "lesson" ? "她从你的纠正里学的" : m.kind === "episode" ? "聊天后整理" : m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的";
 }
 // 记忆的日子：最近的说“今天 / 昨天 / 3 天前”，更早的说几月几日（不是今年再带上年份）
 function memDate(t) {
@@ -1184,9 +1184,9 @@ function renderMemory(m, byId = {}) {
   const meta = el("div", "m-meta");
   // “你说的 · 手动添加”说的是一回事：你自己写进来的就叫“你写的”
   const typed = m.via === "manual" && memWho(m) === "你说的";
-  meta.append(el("span", "who " + (m.source === "agent_inferred" && m.kind !== "lesson" ? "guess" : ""), typed ? "你写的" : memWho(m)));
+  meta.append(el("span", "who " + (m.source === "agent_inferred" && m.kind !== "lesson" && m.kind !== "episode" ? "guess" : ""), typed ? "你写的" : memWho(m)));
   if (m.created_at) meta.append(el("span", "", memDate(m.created_at)));
-  if (MEMORY_VIA[m.via] && !typed) meta.append(el("span", "", MEMORY_VIA[m.via]));
+  if (MEMORY_VIA[m.via] && !typed && m.kind !== "episode") meta.append(el("span", "", MEMORY_VIA[m.via]));
   if (state !== "active" && MEMORY_KINDS[m.kind]) meta.append(el("span", "tag", MEMORY_KINDS[m.kind]));
   if ((info.parts || []).length) meta.append(el("span", "tag", `合并了 ${info.parts.length} 条`));
   if (m.replaces && state === "active") meta.append(el("span", "", "更正过"));
@@ -1205,7 +1205,8 @@ function renderMemory(m, byId = {}) {
   body.append(meta);
   const more = body;
   const inner = el("div", "m-more-body m-more");
-  if (m.evidence) inner.append(el("div", "m-evidence", m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”` : `依据：“${m.evidence}”`));
+  if (m.evidence) inner.append(el("div", "m-evidence", m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”`
+    : m.kind === "episode" ? `那天你先说的是：“${m.evidence}”` : `依据：“${m.evidence}”`));
   if ((info.parts || []).length) {
     inner.append(el("div", "m-sub", "由这几条合成："));
     const ul = el("ul", "m-parts");
@@ -1861,6 +1862,7 @@ function evalResultRow(r) {
 function renderEvalStatus(st) {
   const running = !!(st && st.running);
   $("#eval-run").hidden = running;
+  $("#eval-memory").hidden = running;
   $("#eval-stop").hidden = !running;
   const box = $("#eval-results");
   box.innerHTML = "";
@@ -1870,12 +1872,14 @@ function renderEvalStatus(st) {
   const passed = (st.results || []).filter((r) => r.passed).length;
   const modelErrors = (st.results || []).filter((r) => r.model_error).length;
   if (running) {
-    $("#eval-progress").textContent = (st.planning === false ? "（关掉计划对比）" : "")
-      + (st.current === "检查模型连接" ? "正在检查模型连接…" : `正在进行 ${Math.min(done + 1, st.total)}/${st.total}：${st.current || ""}`);
+    const label = st.suite === "memory" ? "记忆考试：" : st.planning === false ? "（关掉计划对比）" : "";
+    $("#eval-progress").textContent = label + (st.current === "检查模型连接" ? "正在检查模型连接…"
+      : (st.current || "").startsWith("整理聊天") ? `先把聊天交给她整理：${st.current.replace(/^整理聊天/, "")}`
+      : `正在进行 ${Math.min(done + 1, st.total)}/${st.total}：${st.current || ""}`);
   } else if (st.error) {
     $("#eval-progress").textContent = "评估出错：" + st.error;
   } else {
-    let t = done ? `完成：通过 ${passed}/${done - modelErrors}` : "没有完成任何任务";
+    let t = (st.suite === "memory" ? "记忆考试" : "") + (done ? `完成：通过 ${passed}/${done - modelErrors}` : "没有完成任何任务");
     if (modelErrors) t += `（另有 ${modelErrors} 个是模型调用出错，不算进成绩）`;
     else if (done < st.total && !st.aborted) t += `（停止时还有 ${st.total - done} 个没做）`;
     $("#eval-progress").textContent = t;
@@ -1901,7 +1905,9 @@ async function loadEvals() {
     const s = rep.summary || {};
     const row = el("div", "memory");
     const body = el("div", "m-body");
-    body.append(el("div", "m-content", `通过 ${s.passed}/${s.valid ?? s.total}（${Math.round((s.rate || 0) * 100)}%）· ${rep.model}`
+    body.append(el("div", "m-content", (rep.suite === "memory" ? "记忆考试 · " : "")
+      + `通过 ${s.passed}/${s.valid ?? s.total}（${Math.round((s.rate || 0) * 100)}%）· ${rep.model}`
+      + (rep.suite === "memory" && rep.keeper_model && rep.keeper_model !== rep.model ? `（整理：${rep.keeper_model}）` : "")
       + (s.model_errors ? ` · ${s.model_errors} 个模型调用出错` : "")));
     const meta = el("div", "m-meta");
     meta.append(el("span", "", fmtTime(rep.started)), el("span", "", `模型调用 ${s.model_calls} 次`), el("span", "", `${s.seconds} 秒`),
@@ -1924,6 +1930,14 @@ $("#eval-run").addEventListener("click", async () => {
     await api("/api/evals/run", { planning: !$("#eval-noplan").checked });
     await loadEvals();
   } catch (e) { toast(e.message, true); } finally { $("#eval-run").disabled = false; }
+});
+$("#eval-memory").addEventListener("click", async () => {
+  $("#eval-memory").disabled = true;
+  try {
+    if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
+    await api("/api/evals/run", { suite: "memory" });
+    await loadEvals();
+  } catch (e) { toast(e.message, true); } finally { $("#eval-memory").disabled = false; }
 });
 $("#eval-stop").addEventListener("click", async () => {
   try { await api("/api/evals/stop", {}); toast("当前任务做完后停止"); } catch (e) { toast(e.message, true); }

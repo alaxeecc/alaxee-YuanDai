@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .memory import ACTIVE, KINDS, LESSON, FileMemoryService, is_denied, negation_reason
+from .memory import ACTIVE, EPISODE, KINDS, LESSON, FileMemoryService, day_label, is_denied, negation_reason
 from .memory_tools import correct, remember
 from .usage import as_purpose
 
@@ -28,6 +28,7 @@ MAX_TURNS_PER_CALL = 12        # 一次最多整理几轮对话
 MAX_CHARS_PER_TURN = 1500      # 每轮对话交给模型的字数上限（长回答截短）
 RETRY_AFTER = 120              # 整理失败后至少隔多久再试（秒）
 MAX_LESSONS = 2                # 一次整理最多学几条做事方法（宁缺毋滥）
+MAX_EPISODE_CHARS = 200        # 一条“聊过的事”最多多少字
 
 PROMPT = """你是远黛的记忆整理员。下面是用户和远黛最近的几轮对话，以及远黛现在已有的长期记忆。
 请找出**以后的对话还用得上的、关于用户本人的信息**，以及用户对已有记忆的**纠正**。
@@ -44,6 +45,15 @@ PROMPT = """你是远黛的记忆整理员。下面是用户和远黛最近的�
 evidence 摘用户的原话（最关键的一句）。kind 取值：preference（喜好习惯/要求）、fact（关于用户的事实）、
 event（经历）、plan（计划）、other。
 
+**时间**：每轮对话前面方括号里是那轮的日期和星期。用户说的“明天”“下周六”“下个月”“明年 7 月”“上周”，
+按那轮的日期换算成具体日期（或年月）写进记忆，例如那轮是 2026-09-03 周四，“下周六去釜山”记成
+“用户 2026-09-12（周六）去釜山玩两天”；不要留“下周六”这种过几天就看不懂的说法。说了具体日期的照写。
+
+**情况变了**（搬家、换工作、戒了某样东西、改了习惯）：已有记忆里有旧的情况 → 放进 corrections，
+new_content 把变化写完整，例如“用户原来在上海工作，2026 年 10 月底搬到杭州，任新部门的产品负责人”，
+reason 写用户的原话；旧记忆里还成立的部分（名字、别的细节）要留在 new_content 里，不要丢；
+已有记忆里没有旧的情况，就照常放进 memories（同样写清楚以前和现在）。
+
 另外看看远黛有没有**被用户纠正**：远黛下了结论、做了判断或假设、按某种理解去做了，
 用户明确说不对、并说了真实情况或他的本意（例如“不是这样的，我的情况是……”“我说的意思是……”）。
 有的话，替远黛总结她学到的做事方法，放进 lessons：
@@ -54,17 +64,27 @@ event（经历）、plan（计划）、other。
 - 只在用户**明确**纠正时才写；用户只是补充信息、换了话题、语气不满但没说哪里不对，都不算。拿不准就不写。
 - 已有记忆里“学到的”已经有同样意思的，不要再写；最多写 {max_lessons} 条。
 
+最后，替远黛记下**这几天聊过的事**（episodes），以后用户问“你上次推荐的那本书叫什么”“我最后选了哪个”时要靠它：
+- 每个日期最多一条（date 用对话前面方括号里的日期，YYYY-MM-DD），一两句话、120 字以内，用第三人称。
+- 写以后可能被问起或接着聊的：聊了什么事、远黛给的**具体**建议和推荐（书名、地点、方案、数字）、用户最后的决定。
+  例如“用户想学日语，远黛推荐了《大家的日语》初级第一册，用户决定买这本”。
+- 只是打招呼、闲聊、一次性的小问答（问个单词、算个数）不用写；“这几天已经记下的聊过的事”里有的不要重复。
+
 只输出一个 JSON 对象，不要输出其他文字：
 {{"memories": [{{"content": "...", "kind": "preference", "said_by_user": true, "evidence": "..."}}],
  "corrections": [{{"memory_id": "m...", "reason": "用户的原话", "new_content": "正确的说法（只是让忘掉就留空）"}}],
- "lessons": [{{"lesson": "...", "evidence": "用户纠正时的原话"}}]}}
-没有要记的就输出 {{"memories": [], "corrections": [], "lessons": []}}。
+ "lessons": [{{"lesson": "...", "evidence": "用户纠正时的原话"}}],
+ "episodes": [{{"date": "2026-09-03", "summary": "..."}}]}}
+没有要记的就输出 {{"memories": [], "corrections": [], "lessons": [], "episodes": []}}。
 
 ## 已有的长期记忆
 {active}
 
 ## 用户否定过的（不要再提出）
 {denied}
+
+## 这几天已经记下的聊过的事
+{episodes}
 
 ## 最近的对话
 {turns}"""
@@ -253,7 +273,7 @@ class MemoryKeeper:
         from . import memory_merge
         st = self._state()
         try:
-            count = sum(1 for m in self.memory.list_all() if m.status == ACTIVE)
+            count = _mergeable(self.memory.list_all())
             if not memory_merge.due(count, st.get("merge_count")):
                 return []
             r = memory_merge.merge(self.memory, self.llm_getter)
@@ -266,7 +286,7 @@ class MemoryKeeper:
 
     def _note_merge(self, r: dict) -> dict:
         st = self._state()
-        st.update(merge_count=sum(1 for m in self.memory.list_all() if m.status == ACTIVE),
+        st.update(merge_count=_mergeable(self.memory.list_all()),
                   last_merge=time.time(), merge_error="", last_merged=r["merged"][-20:])
         self._save_state(st)
         return r
@@ -292,26 +312,46 @@ class MemoryKeeper:
 
     def _process(self, turns: list[dict]) -> tuple[list[dict], list[dict]]:
         memories = self.memory.list_all()
-        active = [m for m in memories if m.status == ACTIVE]
-        denied = [m for m in memories if is_denied(m)][-30:]
+        active = [m for m in memories if m.status == ACTIVE and m.kind != EPISODE]
+        denied = [m for m in memories if is_denied(m) and m.kind != EPISODE][-30:]
+        # 每轮的时间：记忆按“那句话是哪天说的”记，不按整理的时间（“把以前的聊天也整理一遍”时尤其重要）
+        stamps = [_turn_time(t) for t in turns]
+        days = {}
+        for ts in stamps:
+            if ts:
+                days[time.strftime("%Y-%m-%d", time.localtime(ts))] = ts     # 每天最后一轮的时间
+        last = next((ts for ts in reversed(stamps) if ts), 0.0)
+        episodes = [m for m in memories if m.kind == EPISODE and m.status == ACTIVE
+                    and time.strftime("%Y-%m-%d", time.localtime(m.created_at)) in days]
 
         def line(m, why=""):
-            who = "，远黛猜的" if m.source == "agent_inferred" else ""
+            who = "，远黛猜的" if m.source == "agent_inferred" and m.kind != LESSON else ""
             return f"- [{m.id}]（{KINDS.get(m.kind, '其他')}{who}）{m.content}" + (f"（用户说：{why}）" if why else "")
 
         def clip(s: str) -> str:
             s = str(s or "")
             return s if len(s) <= MAX_CHARS_PER_TURN else s[:MAX_CHARS_PER_TURN] + "…（后面省略）"
 
-        text = "\n\n".join(f"用户：{clip(t.get('user'))}\n远黛：{clip(t.get('assistant'))}" for t in turns)
+        text = "\n\n".join((f"[{day_label(ts, with_time=True)}]\n" if ts else "")
+                            + f"用户：{clip(t.get('user'))}\n远黛：{clip(t.get('assistant'))}"
+                            for t, ts in zip(turns, stamps))
         prompt = PROMPT.format(
             active="\n".join(line(m) for m in active[-150:]) or "（还没有）",
             denied="\n".join(line(m, negation_reason(m)) for m in denied) or "（没有）",
+            episodes="\n".join(f"- {day_label(m.created_at)}：{m.content}" for m in episodes) or "（没有）",
             turns=text, max_lessons=MAX_LESSONS,
         )
         llm = self.llm_getter()
         resp = as_purpose("整理记忆", lambda: llm.chat([{"role": "user", "content": prompt}], None))
         data = _parse_json(resp.get("content") or "")
+
+        def said_when(evidence: str) -> float:
+            """这条依据是哪一轮说的：找得到就用那轮的时间，找不到用这批最后一轮的时间。"""
+            if evidence:
+                for t, ts in zip(reversed(turns), reversed(stamps)):
+                    if ts and _quoted(evidence, str(t.get("user") or "")):
+                        return ts
+            return last
 
         added, corrected = [], []
         user_text = "\n".join(str(t.get("user") or "") for t in turns)
@@ -319,7 +359,8 @@ class MemoryKeeper:
             if not isinstance(c, dict) or not c.get("memory_id"):
                 continue
             msg, new = correct(self.memory, str(c["memory_id"]), str(c.get("reason") or ""),
-                               str(c.get("new_content") or ""), via="auto")
+                               str(c.get("new_content") or ""), via="auto",
+                               created_at=said_when(str(c.get("reason") or "")))
             if not msg.startswith("错误"):
                 corrected.append({"id": str(c["memory_id"]).strip("[] "), "reason": str(c.get("reason") or ""),
                                   "new": new.content if new else ""})
@@ -331,8 +372,11 @@ class MemoryKeeper:
             # 模型说“用户说的”，但给的原话在对话里找不到 → 按“远黛猜的”记，不冒充用户的话
             if said and not _quoted(evidence, user_text):
                 said = False
-            msg, m = remember(self.memory, str(item["content"]), str(item.get("kind") or "other"), said,
-                              evidence, via="auto")
+            kind = str(item.get("kind") or "other")
+            if kind in (LESSON, EPISODE):         # 这两类有自己的栏目和规矩，不从这里混进来
+                kind = "other"
+            msg, m = remember(self.memory, str(item["content"]), kind, said,
+                              evidence, via="auto", created_at=said_when(evidence))
             if m is not None:
                 added.append({"id": m.id, "content": m.content, "said_by_user": said, "kind": m.kind})
         learned = 0
@@ -345,11 +389,41 @@ class MemoryKeeper:
             # 只从用户明确说过的纠正里学：给的原话在对话里找不到就不学（不凭空总结）
             if not lesson or not _quoted(evidence, user_text):
                 continue
-            msg, m = remember(self.memory, lesson, LESSON, False, evidence, via="auto")
+            msg, m = remember(self.memory, lesson, LESSON, False, evidence, via="auto", created_at=said_when(evidence))
             if m is not None:
                 learned += 1
                 added.append({"id": m.id, "content": m.content, "said_by_user": False, "kind": LESSON})
+        # 聊过的事：每天最多一条；日期必须是这批对话里出现过的日期（模型写错日期就放到最后一天）
+        written: set[str] = set()
+        for item in data.get("episodes") or []:
+            if not isinstance(item, dict):
+                continue
+            summary = " ".join(str(item.get("summary") or "").split())[:MAX_EPISODE_CHARS]
+            date = str(item.get("date") or "").strip()
+            if date not in days:
+                date = time.strftime("%Y-%m-%d", time.localtime(last)) if last else ""
+            if not summary or date in written:
+                continue
+            written.add(date)
+            first = next((str(t.get("user") or "") for t, ts in zip(turns, stamps)
+                          if ts and time.strftime("%Y-%m-%d", time.localtime(ts)) == date), "")
+            msg, m = remember(self.memory, summary, EPISODE, False, first[:120], via="auto",
+                              created_at=days.get(date, last))
+            if m is not None:
+                added.append({"id": m.id, "content": m.content, "said_by_user": False, "kind": EPISODE})
         return added, corrected
+
+
+def _turn_time(t: dict) -> float:
+    try:
+        return float(t.get("t") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _mergeable(memories) -> int:
+    """会参与合并的在用记忆有几条（聊过的事不合并，不算）。"""
+    return sum(1 for m in memories if m.status == ACTIVE and m.kind != EPISODE)
 
 
 def _squash(s: str) -> str:

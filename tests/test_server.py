@@ -462,6 +462,48 @@ tasks:
     assert reports[1]["planning"] is True
 
 
+def test_memory_exam_runs_from_the_same_page(env, tmp_path):
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    exam = tmp_path / "exam.yaml"
+    exam.write_text("""version: 1
+scenarios:
+  s:
+    - date: "2026-08-02"
+      turns:
+        - ["我养了一只猫叫团子", "好可爱"]
+tasks:
+  - {id: cat, category: 记得住, title: 猫, scenario: s, ask_date: "2026-11-17", prompt: "我的猫叫什么", checks: [{answer_contains: ["团子"]}]}
+""", encoding="utf-8")
+    st.memory_exam = exam
+    keeper_prompts = []
+
+    class Fake:
+        def chat(self, messages, tools=None):
+            text = "\n".join(str(m.get("content") or "") for m in messages)
+            if tools is None and "## 最近的对话" in text:
+                keeper_prompts.append(text)
+                return {"role": "assistant", "content": '{"memories": [{"content": "用户的猫叫团子", "kind": "fact", '
+                        '"said_by_user": true, "evidence": "我养了一只猫叫团子"}]}', "tool_calls": []}
+            return {"role": "assistant", "content": "团子" if "用户的猫叫团子" in text else "不知道", "tool_calls": []}
+
+    st.eval_llm_factory = lambda s: Fake()
+    ov = c.get("/api/evals").json()
+    assert ov["memory_exam"]["count"] == 1
+    assert c.post("/api/evals/run", json={"suite": "memory"}).json()["total"] == 1
+    for _ in range(100):
+        status = c.get("/api/evals").json()["status"]
+        if not status["running"]:
+            break
+        time.sleep(0.05)
+    assert status["error"] == "" and status["suite"] == "memory" and status["report_id"]
+    assert [r["passed"] for r in status["results"]] == [True] and keeper_prompts
+    rep = c.get("/api/evals").json()["reports"][0]
+    assert rep["suite"] == "memory" and rep["summary"]["passed"] == 1
+    # 用户自己的记忆没被动过
+    assert not any("团子" in m["content"] for m in c.get("/api/memories").json()["memories"])
+
+
 def test_evals_missing_suite_is_clear_error(env, tmp_path):
     c, st = env["client"], env["state"]
     st.eval_suite = tmp_path / "nope.yaml"

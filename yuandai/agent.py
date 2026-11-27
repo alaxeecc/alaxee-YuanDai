@@ -17,8 +17,8 @@ from typing import Any, Callable
 from .config import Settings
 from .context import Compactor, default_budget
 from .gestures import _LINE as GESTURE_LINE, split_gesture
-from .memory import (LESSON, FileMemoryService, Memory, MemoryService, format_memory_prompt, is_denied,
-                     select_for_prompt, select_lessons)
+from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, day_label, format_memory_prompt,
+                     is_denied, select_episodes, select_for_prompt, select_lessons, superseded_ids)
 from .memory_tools import register_memory_tools
 from .models import LLM, StreamAbandoned, chat_with, explain_error, to_wire_message
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
@@ -58,6 +58,11 @@ SYSTEM_PROMPT = """你是「远黛（Yuandai）」，用户的专属个人 AI �
 - 用户让你记住某件事，或说出以后用得上的个人信息（喜好习惯、身份背景、重要的人、禁忌、计划、对你的要求）时，
   用 remember 记下来；用户说某条记忆不对、变了或让你忘掉时，用 correct_memory。记完简短告诉用户一声即可。
 - 只有工具返回“已记住”才算记住了；没调用工具就不要说“我记住了”。
+- 用户问起以前聊过的内容（你说过什么、推荐过什么、他最后怎么决定的、哪天聊的），先看“你们以前聊过的事”；
+  没有或不够具体，用 search_chats 查聊天原文；关于他本人的事系统提示里没有，用 search_memory 找。
+- 关于用户本人的事（生日、住址、经历、开什么车……）记忆和聊天记录里都没有，就直接说你不知道、他还没告诉过你，
+  可以顺便问他；不要猜，也不要把别人的事（比如家人的生日）当成他的。
+- 记忆和聊天记录都带日期。说到时间（“还有几天”“那是哪天”“明年”）按今天的日期仔细算，给出具体日期或天数。
 
 ## 当前环境
 - 今天：{today}
@@ -332,6 +337,8 @@ class Agent:
         self.speak_while_writing = False   # 语音对话：回答边写边说（chat(voice=True) 时打开）
         self.tools = tools or ToolRegistry(settings)
         self.memory = memory or FileMemoryService(settings.memory_file)
+        # “现在”：系统提示里的今天、星期从这里取。记忆考试在一个假定的日子提问时换掉它。
+        self.now: Callable[[], float] = time.time
         self.tasks = tasks if tasks is not None else TaskStore(settings.data_dir / "tasks")
         self.session_id = new_task_id().replace("t", "s", 1)
         self.extensions = extensions      # 技能 + MCP 外部服务（extensions.py），可选
@@ -341,7 +348,7 @@ class Agent:
         from .meaning import MeaningIndex
         self.meaning = MeaningIndex(settings.data_dir / "memory" / "vectors.json", getattr(settings, "meaning", {}) or {})
         if hasattr(self.memory, "add_checked"):
-            register_memory_tools(self.tools, self.memory, lambda: self.meaning)
+            register_memory_tools(self.tools, self.memory, lambda: self.meaning, chat_log=settings.chat_log)
         # 任务计划与自我提醒（planning.py）；settings.planning 为 False 时是 P2 之前的做法（评估对比用）
         self.planning = bool(getattr(settings, "planning", True))
         self._plan = Plan()
@@ -384,19 +391,23 @@ class Agent:
             memories = self.memory.list_all()
         except Exception:  # noqa: BLE001 — 记忆文件坏了也不能影响对话
             return "", []
-        facts = [m for m in memories if m.kind != LESSON]
+        facts = [m for m in memories if m.kind not in (LESSON, EPISODE)]
         chosen, denied = select_for_prompt(facts, query, meaning=self.meaning)
         lessons = select_lessons(memories, query, meaning=self.meaning)
+        episodes = select_episodes(memories, query, meaning=self.meaning)
         denied_lessons = [m for m in memories if m.kind == LESSON and is_denied(m)][-3:]
         total = sum(1 for m in facts if m.status == "active")
-        return format_memory_prompt(chosen, denied + denied_lessons, total, lessons), chosen + lessons
+        total_eps = sum(1 for m in memories if m.kind == EPISODE and m.status == "active")
+        return (format_memory_prompt(chosen, denied + denied_lessons, total, lessons, episodes=episodes,
+                                     total_episodes=total_eps, superseded=superseded_ids(memories)),
+                chosen + lessons + episodes)
 
     def system_prompt(self, voice: bool = False, query: str = "", dynamic: bool = True) -> str:
         """dynamic=False：不带每句话都会变的部分（她此刻在做什么、相关的记忆），这些由 chat() 附在用户这句话后面，
         这样系统提示和前面的对话每次都一样，本机模型和云端服务的缓存都能用上（回得更快、更便宜）。"""
         system = prompt_template(self.planning).format(
             model=self.settings.model or "未设置",
-            today=time.strftime("%Y-%m-%d"),
+            today=day_label(self.now()).replace(" 周", "（星期") + "）",
             working_dir=str(self.settings.working_dir),
         )
         # 顺序：不常变的在前（规矩、心得、技能、语音提示），每次都可能变的在后（她此刻在做什么、相关的记忆）。

@@ -383,7 +383,7 @@ def find_baseline(data_dir: Path, settings, suite: dict, rules: list[str]) -> di
             "runtime": evals.runtime_fingerprint(rules),
             "base_url_host": urlparse(settings.base_url).netloc or settings.base_url}
     for brief in evals.list_reports(data_dir, limit=30):
-        if not brief.get("complete") or brief.get("stopped"):
+        if not brief.get("complete") or brief.get("stopped") or brief.get("suite") != "daily":
             continue
         if time.time() - float(brief.get("started") or 0) > BASELINE_MAX_AGE:
             break
