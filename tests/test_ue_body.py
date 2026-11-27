@@ -302,6 +302,13 @@ def test_install_copies_script_and_adds_startup_once(tmp_path):
     assert (proj / "Content" / "Python" / "yuandai_body.py").read_text(encoding="utf-8") == \
         ue_body.SCRIPT.read_text(encoding="utf-8")
     compile(text, "init_unreal.py", "exec")
+    # 旧版留下的 yuandai_body_cfg.json（UE 会弹窗要导入成数据表）：装的时候改成 .txt
+    py = proj / "Content" / "Python"
+    (py / "yuandai_body_cfg.json").write_text('{"walk_rate": 0.7}', encoding="utf-8")
+    out = ue_body.install(proj, tmp_path / "data")
+    assert not (py / "yuandai_body_cfg.json").exists()
+    assert (py / "yuandai_body_cfg.txt").read_text(encoding="utf-8") == '{"walk_rate": 0.7}'
+    assert any(".txt" in line for line in out)
 
 
 def test_body_message_counts_gestures_and_greetings():
@@ -501,6 +508,12 @@ def test_walker_screen_front_has_no_face_so_she_faces_the_camera():
 
 def test_config_is_remembered(tmp_path, monkeypatch):
     assert ub.load_config(str(tmp_path))["scale"] == 100.0
+    # 旧版的 .json（UE 会弹窗要导入成数据表）：读出来、搬到 .txt、删掉 .json
+    (tmp_path / ub.OLD_CONFIG_FILE).write_text('{"walk_rate": 0.7}', encoding="utf-8")
+    assert ub.load_config(str(tmp_path))["walk_rate"] == 0.7
+    assert not (tmp_path / ub.OLD_CONFIG_FILE).exists() and (tmp_path / ub.CONFIG_FILE).is_file()
+    assert not ub.CONFIG_FILE.endswith(".json")
+    (tmp_path / ub.CONFIG_FILE).unlink()
     (tmp_path / ub.CONFIG_FILE).write_text('{"yaw_offset": 0, "nonsense": 1}', encoding="utf-8")
     cfg = ub.load_config(str(tmp_path))
     assert cfg["yaw_offset"] == 0 and "nonsense" not in cfg and cfg["walk"] is True
@@ -797,3 +810,84 @@ def test_in_view_and_choose_camera():
     assert ub.choose_camera("c", sees, "c", "b", walking=True) == "b"   # 看不到了：目的地的
     assert ub.choose_camera("a", sees, "b", "", walking=False) == "b"   # 停下来：她所在房间的
     assert ub.choose_camera("a", {"a": False, "b": False}, "b", "", walking=True) == "b"   # 都看不到：所在房间的
+
+
+GLTF_TURNED = lambda p: (-p[1] * 100 + 250.0, p[0] * 100 - 80.0)     # noqa: E731  房子导进 UE 时转了 90° 还挪了位置
+OLD_WAY = lambda p: (p[0] * 100, -p[1] * 100)                         # noqa: E731  以前假设的：1 米 = 100 厘米，y → -Y
+
+
+@pytest.mark.parametrize("to_ue", [GLTF_TURNED, OLD_WAY])
+def test_fit_plan_to_ue_from_room_cameras(to_ue):
+    """用 6 个房间镜头对位：不管房子导进来被怎么转、挪，算出来的换算都对（以前只认 y 反不反，转了 90° 她就走进窗户里）。"""
+    pairs = [(n, p, to_ue(p)) for n, p in ub.CALIBRATION.items()]
+    fit = ub.fit_plan_to_ue(pairs)
+    assert fit["rms"] < 0.01 and fit["scale"] == pytest.approx(100.0) and not fit["dropped"]
+    for p in [(3.2, 4.15), (2.0, 6.0), (7.25, 9.6)]:                  # 卧室门、玄关→厨房、客厅窗边
+        assert ub.plan_to_ue(fit, p) == pytest.approx(to_ue(p))
+    for b, (dx, dy) in [(0.0, (0, 1)), (90.0, (1, 0))]:                # 朝北、朝东（江）在 UE 里的方向
+        u0, u1 = to_ue((0, 0)), to_ue((dx, dy))
+        want = math.degrees(math.atan2(u1[1] - u0[1], u1[0] - u0[0]))
+        assert (ub.plan_yaw(fit, b) - want + 180) % 360 - 180 == pytest.approx(0.0, abs=1e-6)
+    # 有一个镜头被手动挪过（调过构图）：去掉它，其余的照样对得上
+    moved = [(n, p, (u[0] + 120, u[1] - 90) if n == "CAM_kitchen_main" else u) for n, p, u in pairs]
+    fit2 = ub.fit_plan_to_ue(moved)
+    assert fit2["dropped"] == ["CAM_kitchen_main"] and fit2["rms"] < 0.01
+    assert ub.plan_to_ue(fit2, (3.2, 4.15)) == pytest.approx(to_ue((3.2, 4.15)))
+
+
+def test_body_walks_through_the_door_when_the_house_was_turned_on_import(monkeypatch):
+    """房子在 UE 里转了 90°：她从卧室去客厅时经过的每个门口，在 UE 里都正好在门口（不往窗户那边走）。"""
+    V = types.SimpleNamespace
+
+    class Vector:
+        def __init__(self, x, y, z):
+            self.x, self.y, self.z = x, y, z
+
+    class Rot:
+        def __init__(self, roll=0.0, pitch=0.0, yaw=0.0):
+            self.yaw = yaw
+
+    class Actor:
+        def __init__(self, label, loc):
+            self.label, self.loc, self.rot = label, Vector(*loc), Rot()
+
+        def get_actor_label(self):
+            return self.label
+
+        def get_actor_location(self):
+            return self.loc
+
+        def get_actor_rotation(self):
+            return self.rot
+
+        def set_actor_location_and_rotation(self, loc, rot, sweep, teleport):
+            self.loc, self.rot = loc, rot
+
+    class CameraActor(Actor):
+        pass
+
+    class Character(Actor):
+        pass
+
+    cams = [CameraActor(n, (*GLTF_TURNED(p), 150.0)) for n, p in ub.CALIBRATION.items()]
+    fake = V(Vector=Vector, Rotator=Rot, CameraActor=CameraActor, Character=Character,
+             GameplayStatics=V(get_all_actors_of_class=lambda world, cls: [c for c in cams if isinstance(c, cls)]))
+    monkeypatch.setattr(ub, "unreal", fake)
+    b = ub.Body.__new__(ub.Body)
+    b.cfg = dict(ub.DEFAULT_CONFIG, cameras=False)
+    b.walker, b.walk_info, b.world, b.assets, b.played, b.played_at = ub.Walker(), {}, "w", {}, "", 0
+    b._reset_walk()
+    b.mobility_checked = True
+    b.actor = Character("YuanDai", (0, 0, 0))
+    path = [[6.0, 4.0], [3.2, 4.15], [2.0, 6.0], [3.2, 7.6], [5.0, 9.0]]     # 卧室 → 卧室门 → 玄关/厨房 → 客厅
+    b.walker.feed({"world": {"spot": "sofa", "room": "living", "at": {"pos": [5.0, 9.0], "face": 0.0},
+                             "move": {"path": path, "dur": 12.0, "left": 12.0}}, "rooms": ROOMS}, 0.0)
+    trail = []
+    for k in range(130):
+        b._walk(None, k * 0.1)
+        trail.append((b.actor.loc.x, b.actor.loc.y))
+    for door in path[1:4]:                                             # 每个门口她都经过了（UE 坐标）
+        want = GLTF_TURNED(door)
+        assert min(math.dist(t, want) for t in trail) < 15.0, door
+    assert trail[-1] == pytest.approx(GLTF_TURNED((5.0, 9.0)))
+    assert not b.walk_info["problem"] and "6 个镜头" in b.walk_info["fit"]

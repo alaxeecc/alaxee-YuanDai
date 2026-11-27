@@ -72,9 +72,37 @@ def _app_path(exe: str) -> str | None:
 def window_command(browser: str, url: str, profile: Path, size: tuple[int, int] = (1180, 860)) -> list[str]:
     """应用窗口的命令。单独的用户资料文件夹：和你平时用的 Edge 分开（不混书签和登录），麦克风只问这一个窗口。"""
     return [browser, f"--app={url}", f"--user-data-dir={profile}", f"--window-size={size[0]},{size[1]}",
-            "--no-first-run", "--no-default-browser-check", "--disable-features=Translate",
-            # 远黛自己的窗口：语音通话要麦克风时不再弹“是否允许”（这个资料文件夹只用来开远黛）
-            "--use-fake-ui-for-media-stream"]
+            "--no-first-run", "--no-default-browser-check", "--disable-features=Translate"]
+    # 不用 --use-fake-ui-for-media-stream：Edge 会在窗口顶上挂一条“不受支持的命令行标志”的安全提示。
+    # 麦克风改成事先在这个资料文件夹里写好“允许”（allow_media），写不进去最多就是第一次问一下。
+
+
+def allow_media(profile: Path, url: str) -> bool:
+    """在远黛窗口专用的资料文件夹里，预先允许远黛的地址用麦克风和摄像头（Chromium 的站点权限设置）。"""
+    import json
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    pref = Path(profile) / "Default" / "Preferences"
+    try:
+        data = json.loads(pref.read_text(encoding="utf-8")) if pref.exists() else {}
+        if not isinstance(data, dict):
+            data = {}
+        ex = data.setdefault("profile", {}).setdefault("content_settings", {}).setdefault("exceptions", {})
+        changed = False
+        for kind in ("media_stream_mic", "media_stream_camera"):
+            slot = ex.setdefault(kind, {})
+            key = f"{origin},*"
+            if (slot.get(key) or {}).get("setting") != 1:
+                slot[key] = {"setting": 1, "last_modified": "13300000000000000"}
+                changed = True
+        if changed:
+            pref.parent.mkdir(parents=True, exist_ok=True)
+            pref.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def open_window(url: str, data_dir: Path, popen=subprocess.Popen, finder=find_app_browser) -> str:
@@ -83,12 +111,16 @@ def open_window(url: str, data_dir: Path, popen=subprocess.Popen, finder=find_ap
     if browser:
         profile = Path(data_dir) / "desktop" / "window-profile"
         profile.mkdir(parents=True, exist_ok=True)
+        allow_media(profile, url)
         try:
             popen(window_command(browser, url, profile), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                   stderr=subprocess.DEVNULL, close_fds=True)
+            print(f"打开窗口：{browser} --app={url}", flush=True)
             return browser
-        except OSError:
-            pass
+        except OSError as e:
+            print(f"用 {browser} 打开窗口失败：{e}，改用默认浏览器", flush=True)
+    else:
+        print("没找到 Edge / Chrome，用默认浏览器打开", flush=True)
     webbrowser.open(url)
     return "browser"
 
@@ -156,13 +188,27 @@ def refresh_autostart(reg=None, command: str | None = None) -> None:
 
 # ---------------------------------------------------------------- 托盘图标
 
-def make_icon(size: int = 64, busy: bool = False):
-    """托盘图标：粉色圆点里一弯白色月牙（远黛的“黛”是远山的颜色，用月牙不用字，不依赖字体）。"""
+ICON_DIR = ROOT / "yuandai" / "webui" / "icons"
+ICON_VERSION = "v11-pink-2"      # 换了图标就改这个：快捷方式会自动重建，桌面上的图标跟着换
+
+
+def make_icon(size: int = 64, busy: bool = False, night: bool = False):
+    """托盘图标：和窗口里一样的远黛图标（V11 粉色版的静止画面）；图标文件不在时退回画一个粉色月牙。"""
     from PIL import Image, ImageDraw
 
+    src = ICON_DIR / f"icon-{'night' if night else 'day'}-256.png"
+    pad = max(1, size // 16)
+    try:
+        img = Image.open(src).convert("RGBA").resize((size, size), Image.LANCZOS)
+        if busy:
+            d = ImageDraw.Draw(img)
+            dot = size * 0.13
+            d.ellipse((size - 2 * dot - pad, pad, size - pad, pad + 2 * dot), fill=(255, 240, 120, 255))
+        return img
+    except OSError:
+        pass
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    pad = max(1, size // 16)
     d.ellipse((pad, pad, size - pad, size - pad), fill=PINK + (255,))
     r = size * 0.28
     cx, cy = size * 0.5, size * 0.5
@@ -269,7 +315,8 @@ class Desktop:
         """显示托盘图标（会一直占着主线程，直到退出）。没装 pystray 返回 False。"""
         try:
             import pystray  # type: ignore
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            print(f"托盘图标用不了：{type(e).__name__}: {e}", flush=True)
             return False
         entries = []
         for it in self.menu_items():
@@ -280,7 +327,15 @@ class Desktop:
             entries.append(pystray.MenuItem(text, (lambda f: lambda _i, _m: f())(fn), default=default,
                                             checked=(lambda c: lambda _m: c())(checked) if checked else None))
         self.icon = pystray.Icon("yuandai", make_icon(), f"{APP_NAME} · 在家", menu=pystray.Menu(*entries))
-        self.icon.run()
+
+        def ready(icon) -> None:
+            icon.visible = True
+            print("托盘图标已显示", flush=True)
+            try:                                   # Windows 11 新图标常藏在“^”里：弹一条通知告诉他在哪
+                icon.notify("远黛在右下角的托盘里（可能在“^”里面）。双击图标打开，右键可以退出、设开机启动。", APP_NAME)
+            except Exception:  # noqa: BLE001
+                pass
+        self.icon.run(setup=ready)
         return True
 
     def wait(self) -> None:
@@ -305,10 +360,49 @@ def _quiet_streams(data_dir: Path) -> None:
 def main(host: str = "127.0.0.1", port: int = 8765, quiet: bool = False) -> int:
     d = Desktop(host, port, quiet)
     _quiet_streams(d.data_dir())
+    try:
+        return _run(d, quiet)
+    except Exception:  # noqa: BLE001 — 没有黑窗口：报错写日志并弹框，不能悄悄退出
+        import traceback
+        err = traceback.format_exc()
+        print(err, flush=True)
+        _popup("远黛桌面版出错了：\n\n" + err[-1500:] + "\n\n完整内容在 data\\logs\\desktop.log")
+        return 1
+
+
+def _popup(text: str) -> None:
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, text, APP_NAME, 0x10)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def refresh_shortcuts(data_dir: Path, install=None) -> bool:
+    """以前建过快捷方式、但图标换过了：重建一次，桌面上的图标跟着换（图标文件名带版本号，Windows 不会用旧缓存）。"""
+    folder = data_dir / "desktop"
+    if not any(folder.glob("yuandai*.ico")) or (folder / f"yuandai-{ICON_VERSION}.ico").exists():
+        return False
+    try:
+        (install or install_shortcuts)(data_dir=data_dir)
+        for old in folder.glob("yuandai*.ico"):
+            if old.name != f"yuandai-{ICON_VERSION}.ico":
+                old.unlink(missing_ok=True)
+        print("图标换了：已重建桌面和开始菜单的快捷方式", flush=True)
+        return True
+    except Exception as e:  # noqa: BLE001
+        print(f"重建快捷方式没成功：{e}", flush=True)
+        return False
+
+
+def _run(d: Desktop, quiet: bool) -> int:
     if sys.platform == "win32":
         refresh_autostart()
+        threading.Thread(target=refresh_shortcuts, args=(d.data_dir(),), daemon=True).start()
     existing = d.start_server()
     if existing:                                    # 已经开着：只打开窗口
+        print(f"远黛已经在运行：{existing}，只打开窗口", flush=True)
         if not quiet:
             open_window(existing, d.data_dir())
         return 0
@@ -316,7 +410,7 @@ def main(host: str = "127.0.0.1", port: int = 8765, quiet: bool = False) -> int:
     if not quiet and os.environ.get("YUANDAI_NO_BROWSER") != "1":
         d.open()
     if not d.run_tray():
-        print("没有托盘图标（没装 pystray）：关掉这个程序就会退出远黛。", flush=True)
+        print("没有托盘图标：远黛照常在后台运行，窗口关了用浏览器打开上面的地址。", flush=True)
         try:
             d.wait()
         except KeyboardInterrupt:
@@ -324,3 +418,77 @@ def main(host: str = "127.0.0.1", port: int = 8765, quiet: bool = False) -> int:
     d.quit()
     d.wait()
     return d.exit_code
+
+
+# ---------------------------------------------------------------- 桌面快捷方式
+
+SHORTCUT_NAME = f"{APP_NAME}.lnk"
+
+
+def save_ico(path: Path) -> Path:
+    """快捷方式、任务栏用的 .ico：用图标目录里画好的那份（多尺寸），没有就用托盘图标现画。"""
+    src = ICON_DIR / "icon-day.ico"
+    if src.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(src.read_bytes())
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    make_icon(256).save(path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    return path
+
+
+def shortcut_script(target: str, arguments: str, workdir: str, icon: str) -> str:
+    """PowerShell：在桌面和“开始”菜单各放一个“远黛”快捷方式。
+
+    快捷方式直接写明用哪个 pythonw 打开 远黛.pyw——不依赖 Windows 有没有把 .pyw 文件关联到 Python
+    （新版 Python 安装管理器不一定关联，那样双击 远黛.pyw 什么都不会发生）。
+    """
+    def q(s: str) -> str:
+        return "'" + str(s).replace("'", "''") + "'"
+
+    return "\n".join([
+        "$ErrorActionPreference = 'Stop'",
+        "$s = New-Object -ComObject WScript.Shell",
+        "foreach ($f in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {",
+        f"  $p = Join-Path $f {q(SHORTCUT_NAME)}",
+        "  $l = $s.CreateShortcut($p)",
+        f"  $l.TargetPath = {q(target)}",
+        f"  $l.Arguments = {q(arguments)}",
+        f"  $l.WorkingDirectory = {q(workdir)}",
+        f"  $l.IconLocation = {q(icon + ',0')}",
+        f"  $l.Description = {q(APP_NAME)}",
+        "  $l.Save()",
+        "  Write-Output $p",
+        "}",
+    ])
+
+
+def install_shortcuts(pythonw: str | None = None, entry: Path = ENTRY, data_dir: Path | None = None,
+                      run=subprocess.run) -> list[str]:
+    """建桌面 / 开始菜单快捷方式，返回建好的路径。只在 Windows 上有用。"""
+    import base64
+
+    if pythonw is None:
+        exe = Path(sys.executable)
+        cand = exe.with_name("pythonw.exe")
+        pythonw = str(cand if cand.exists() else exe)
+    icon = save_ico((data_dir or ROOT / "data") / "desktop" / f"yuandai-{ICON_VERSION}.ico")
+    script = shortcut_script(pythonw, f'"{entry}"', str(entry.parent), str(icon))
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")   # 中文路径原样传过去，不受代码页影响
+    r = run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+            capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout or f"PowerShell 退出代码 {r.returncode}").strip())
+    return [line.strip() for line in (r.stdout or "").splitlines() if line.strip().lower().endswith(".lnk")]
+
+
+if __name__ == "__main__":       # python -m yuandai.desktop --install：建快捷方式（创建桌面图标.bat 调用）
+    if "--install" in sys.argv:
+        try:
+            made = install_shortcuts()
+        except Exception as e:  # noqa: BLE001
+            print(f"快捷方式没建成：{e}")
+            sys.exit(1)
+        for p in made:
+            print(f"已建好：{p}")
+        sys.exit(0 if made else 1)

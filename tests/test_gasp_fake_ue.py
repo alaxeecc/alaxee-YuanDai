@@ -6,6 +6,8 @@ import json
 import types
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -218,7 +220,36 @@ class SkeletalMesh(Obj):
     pass
 
 
-def test_export_then_retarget_end_to_end(tmp_path, monkeypatch):
+class Dup58:
+    """UE 5.8 的样子：inspect 读不出参数，只有说明文字；多了 target_path（字符串），传 bool 就报错。"""
+    __doc__ = ('X.duplicate_and_retarget(assets_to_retarget, source_mesh, target_mesh, ik_retarget_asset, '
+               'search="", replace="", prefix="", suffix="", target_path="", include_referenced_assets=True) '
+               '-> Array[AssetData]')
+    NAMES = ["assets_to_retarget", "source_mesh", "target_mesh", "ik_retarget_asset", "search", "replace",
+             "prefix", "suffix", "target_path", "include_referenced_assets"]
+
+    def __init__(self, old):
+        self.old, self.calls = old, []
+
+    def __call__(self, *a, **k):
+        v = dict(zip(self.NAMES, a))
+        v.update(k)
+        self.calls.append(v)
+        if not isinstance(v.get("target_path", ""), str):
+            raise TypeError("IKRetargetBatchOperation: Failed to convert parameter 'target_path'\n"
+                            "  TypeError: Nativize: Cannot nativize 'bool' as 'String'")
+        return self.old(v["assets_to_retarget"], v["source_mesh"], v["target_mesh"], v["ik_retarget_asset"],
+                        v.get("search", ""), v.get("replace", ""), v.get("prefix", ""), v.get("suffix", ""),
+                        v.get("include_referenced_assets", True))
+
+
+def test_param_names_from_ue_doc():
+    m = _load(types.SimpleNamespace())
+    assert m._param_names(Dup58(None)) == Dup58.NAMES
+
+
+@pytest.mark.parametrize("ue58", [False, True])
+def test_export_then_retarget_end_to_end(tmp_path, monkeypatch, ue58):
     gasp, kpop = _proj(tmp_path, "GASP"), _proj(tmp_path, "KpopGirlRyu")
     manny_skel = Obj("/Game/Characters/Mannequins/SK_Mannequin.SK_Mannequin")
     A = "/Game/Characters/UEFN_Mannequin/Animations/"
@@ -257,6 +288,9 @@ def test_export_then_retarget_end_to_end(tmp_path, monkeypatch):
         k_assets[f"/Game/YuanDai/Motions/{old}.{old}"] = Anim(f"/Game/YuanDai/Motions/{old}.{old}", skeleton=ryu_skel)
     monkeypatch.delenv("YD_GASP_TARGET")
     fake2, logs2, _, calls = make_fake(tmp_path, kpop, k_assets, actor_mesh=her)
+    if ue58:
+        dup58 = Dup58(fake2.IKRetargetBatchOperation.duplicate_and_retarget)
+        fake2.IKRetargetBatchOperation = types.SimpleNamespace(duplicate_and_retarget=dup58)
     m2 = _load(fake2)
     monkeypatch.setattr(m2, "target_project", lambda: str(kpop))
     configured = {}
@@ -273,6 +307,9 @@ def test_export_then_retarget_end_to_end(tmp_path, monkeypatch):
     assert configured["walk_rate"] == round(110 / 150, 3)
     assert ("auto_map_chains", "fuzzy", True) in calls
     assert "QUIT" not in logs2
+    if ue58:   # 按名字传：一次就对，target_path 是字符串，没带引用的资产
+        assert len(dup58.calls) == 1 and dup58.calls[0]["target_path"] == ""
+        assert dup58.calls[0]["include_referenced_assets"] is False
 
     # 再跑一次：IK Rig / 重定向器直接用已有的，结果一样
     text3 = m2.run()

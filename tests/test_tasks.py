@@ -109,7 +109,12 @@ def test_stopped_task_can_be_resumed(settings):
     r = agent.chat("会议哪天？", should_stop=stop_after_first_step)
     assert not r.ok and r.status == STOPPED and "继续" in r.error
     assert agent.tasks.meta(r.task_id)["status"] == STOPPED
-    assert agent.history == []
+    # 没做成的这一轮也留在对话里（关掉再打开还看得到你说了什么、为什么没做成），但打了标记
+    assert [m["role"] for m in agent.history] == ["user", "assistant"]
+    assert agent.history[0] == {"role": "user", "content": "会议哪天？", "failed": True}
+    err = agent.history[1]
+    assert err["error"] is True and err["task_id"] == r.task_id and err["resumable"] is True and err["status"] == STOPPED
+    assert "继续" in err["content"]
 
     llm.script = [answer("会议在周三。"), PASS]
     steps = []
@@ -119,12 +124,16 @@ def test_stopped_task_can_be_resumed(settings):
     # 继续时模型拿到的是完整的原始上下文（含之前的工具结果），而不是从头再来
     resumed_msgs = llm.calls[1]
     assert any(m["role"] == "tool" and "会议在周三" in m["content"] for m in resumed_msgs)
+    # 出错说明不会被当成她说过的话发给模型
+    assert not any("继续" in (m.get("content") or "") and m["role"] == "assistant" for m in resumed_msgs)
     meta = agent.tasks.meta(r.task_id)
     assert meta["status"] == COMPLETED and meta["runs"] == 2 and meta["tool_calls"] == 1
     types = [e["type"] for e in agent.tasks.events(r.task_id)]
     assert "task.stopped" in types and "task.resumed" in types and types[-1] == "task.completed"
     assert check_sequence(agent.tasks.events(r.task_id)) == []
     assert agent.history[-1] == {"role": "assistant", "content": "会议在周三。"}
+    # 接着做成了：之前那次“没做成”的记录换成结果，不会一句话出现两遍
+    assert agent.history == [{"role": "user", "content": "会议哪天？"}, {"role": "assistant", "content": "会议在周三。"}]
 
 
 def test_paused_on_max_steps_then_resume(settings):
@@ -307,3 +316,14 @@ def test_system_prompt_states_identity_and_current_model(tmp_path):
     s = Settings(working_dir=tmp_path, data_dir=tmp_path / "d", model="Agnes-3.0-flash")
     p = Agent(s, MockLLM([])).system_prompt()
     assert "你的名字是远黛" in p and "「Agnes-3.0-flash」" in p and "不要自称这个模型的名字" in p
+
+
+def test_failed_turn_is_shown_but_not_sent_to_the_model(settings):
+    """模型出错的那一轮：对话里看得到，下一句话发给模型的上下文里没有它。"""
+    from yuandai.agent import plain_context
+    agent, llm = make_agent(settings, [])
+    agent._history.extend([{"role": "user", "content": "你好"}, {"role": "assistant", "content": "你好呀"},
+                           {"role": "user", "content": "帮我查天气", "failed": True},
+                           {"role": "assistant", "content": "模型调用失败：Key 不对", "error": True, "task_id": "t1"}])
+    assert plain_context(agent.history) == [{"role": "user", "content": "你好"}, {"role": "assistant", "content": "你好呀"}]
+    assert agent.mark_cut("模型调用失败：Key 不对", "模型") is False      # 语音打断不会去改出错说明

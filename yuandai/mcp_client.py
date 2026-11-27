@@ -32,6 +32,15 @@ from typing import Any, Mapping
 
 CONNECT_TIMEOUT = 60      # 首次连接（含 npx/uvx 下载）最长等多久
 CALL_TIMEOUT = 120
+WATCH_EVERY = 5           # 每隔几秒看一眼有没有断开的服务要重连
+
+
+def retry_after(fails: int, remote: bool) -> float:
+    """断开或连不上的服务过多久再自动试一次：远程的（比如 Unreal，开着 UE 才连得上）勤一点，
+    本机程序（每次要启动进程）慢一点。越连不上隔得越久，但一直会试。"""
+    if remote:
+        return min(10 * 2 ** fails, 60)
+    return min(30 * 2 ** fails, 600)
 _NAME_OK = re.compile(r"[^a-zA-Z0-9_-]")
 
 
@@ -45,10 +54,16 @@ class ServerState:
     client: Any = None
     stop: asyncio.Event | None = None
     task: asyncio.Future | None = None
+    fails: int = 0                   # 连续几次自动重连没成功
+    next_try: float = 0.0            # 下一次自动重连的时间（time.monotonic）；0 = 还没排
 
     def to_dict(self) -> dict:
         kind = "远程" if self.spec.get("url") else "本机"
-        return {"name": self.name, "status": self.status, "error": self.error, "kind": kind,
+        error = self.error
+        if self.status == "error" and self.next_try:
+            wait = max(0, round(self.next_try - time.monotonic()))
+            error += f"（{wait} 秒后自动再试）" if wait else "（正在自动重连…）"
+        return {"name": self.name, "status": self.status, "error": error, "kind": kind,
                 "tools": [{"name": t.name, "description": (t.description or "")[:200],
                            "destructive": bool(getattr(t.annotations, "destructive_hint", False)),
                            "read_only": bool(getattr(t.annotations, "read_only_hint", False))} for t in self.tools]}
@@ -238,6 +253,8 @@ class McpManager:
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._names: dict[str, tuple[str, str]] = {}    # 给模型的工具名 → (服务名, MCP 工具名)
+        self._env: dict[str, str] = {}
+        self._watch: asyncio.Future | None = None
 
     # ---------- 生命周期 ----------
     def start(self) -> None:
@@ -267,6 +284,10 @@ class McpManager:
             return
         try:
             asyncio.run_coroutine_threadsafe(self._stop_all(), self._loop).result(timeout=15)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            asyncio.run_coroutine_threadsafe(self._stop_watch(), self._loop).result(timeout=5)
         except Exception:  # noqa: BLE001
             pass
         self._loop.call_soon_threadsafe(self._loop.stop)
@@ -334,12 +355,20 @@ class McpManager:
         await self._stop_all()
         self.config_error = ""
         try:
+            from .ext_catalog import upgrade_config
+            upgrade_config(self.config_path)       # 以前“给她加本事”加的、现在已经不能用的写法，先换成新的
+        except Exception:  # noqa: BLE001 — 升级不了就按原样连，不能因此连不上别的
+            pass
+        try:
             specs = read_config(self.config_path)
         except ValueError as e:
             self.config_error = str(e)
             return
         env = dict(_dotenv(self.env_path)) if self.env_path else {}
         env.update(os.environ if self.environ is None else self.environ)
+        self._env = env
+        if self._watch is None or self._watch.done():
+            self._watch = asyncio.ensure_future(self._watchdog())
         waits = []
         for name, spec in specs.items():
             state = ServerState(name=name, spec=spec)
@@ -357,16 +386,54 @@ class McpManager:
             if s.status == "connecting":
                 s.status, s.error = "error", f"{CONNECT_TIMEOUT} 秒内没有连上（可能还在下载，稍后点“重新连接”）"
 
+    async def _stop_watch(self) -> None:
+        watch, self._watch = self._watch, None
+        if watch is not None:
+            watch.cancel()
+            await asyncio.gather(watch, return_exceptions=True)
+
+    async def _watchdog(self) -> None:
+        """断开的、没连上的服务自动重连（比如 UE 关了又打开、换关卡时 Unreal MCP 断一下）。
+        不用用户去点“重新连接”；重连成功后她马上又能用这个服务的工具。"""
+        while True:
+            await asyncio.sleep(WATCH_EVERY)
+            try:
+                self._retry_due(time.monotonic())
+            except Exception:  # noqa: BLE001 — 看门的不能自己倒下
+                pass
+
+    def _retry_due(self, now: float) -> list[str]:
+        started = []
+        for state in list(self.servers.values()):
+            if state.status != "error" or state.spec.get("disabled") or (state.task and not state.task.done()):
+                continue
+            remote = bool(state.spec.get("url"))
+            if not state.next_try:
+                state.next_try = now + retry_after(state.fails, remote)
+                continue
+            if now < state.next_try:
+                continue
+            state.fails += 1
+            state.next_try = now + retry_after(state.fails, remote)
+            ready = asyncio.get_running_loop().create_future()
+            state.stop = asyncio.Event()
+            state.task = asyncio.ensure_future(self._run_server(state, _expand(state.spec, self._env), ready))
+            started.append(state.name)
+        return started
+
     async def _run_server(self, state: ServerState, spec: dict, ready: asyncio.Future) -> None:
         from mcp import Client
         log = None
+        log_path, log_start = None, 0
         try:
             if spec.get("url"):
                 transport = self._http_transport(spec)
             else:
                 from mcp.client.stdio import StdioServerParameters, stdio_client
                 self.log_dir.mkdir(parents=True, exist_ok=True)
-                log = open(self.log_dir / f"mcp-{_NAME_OK.sub('_', state.name)}.log", "a", encoding="utf-8")
+                log_path = self.log_dir / f"mcp-{_NAME_OK.sub('_', state.name)}.log"
+                log = open(log_path, "a", encoding="utf-8")
+                log_start = log.tell()
                 params = StdioServerParameters(
                     command=str(spec["command"]), args=[str(a) for a in spec.get("args") or []],
                     env={str(k): str(v) for k, v in (spec.get("env") or {}).items()} or None,
@@ -382,16 +449,23 @@ class McpManager:
                     if not cursor:
                         break
                 state.client, state.tools, state.status, state.error = client, tools, "connected", ""
+                state.fails, state.next_try = 0, 0.0
                 if not ready.done():
                     ready.set_result(True)
                 await state.stop.wait()
         except Exception as e:  # noqa: BLE001 — 包括 anyio 的 ExceptionGroup
             if not state.stop.is_set():
-                state.status, state.error = "error", _describe(e)
+                state.status, state.error = "error", _describe(e, spec.get("url"), state.name)
+                if log_path:
+                    if log:
+                        log.flush()
+                    said = _log_tail(log_path, log_start)
+                    if said:   # 程序自己退出时，它最后说的话往往就是原因（缺参数、缺依赖、版本不对……）
+                        state.error = f"{state.error}。它最后输出：{said}"[:700]
         finally:
             state.client = None
             if state.status == "connected" and not state.stop.is_set():
-                state.status, state.error = "error", "连接意外断开，可以点“重新连接”"
+                state.status, state.error, state.tools = "error", "连接断开了", []
             if not ready.done():
                 ready.set_result(False)
             if log:
@@ -414,14 +488,30 @@ def _client_info():
     return Implementation(name="yuandai", version="0.1")
 
 
-def _describe(e: BaseException) -> str:
+def _describe(e: BaseException, url: str | None = None, name: str = "") -> str:
     """把异常（可能是层层包裹的 ExceptionGroup）变成一句话。"""
     while getattr(e, "exceptions", None):      # ExceptionGroup（Python 3.10 没有这个内置类型）
         e = e.exceptions[0]
+    if url and (type(e).__name__ in ("ConnectError", "ConnectTimeout") or "All connection attempts failed" in str(e)):
+        hint = ("先打开 UE 工程，并确认 编辑 → 插件 里勾上了 Unreal MCP" if re.search(r":8000\b|unreal", f"{url} {name}", re.I)
+                else "确认那个程序已经打开")
+        return f"连不上 {url}：那边没有在运行。{hint}。打开后不用管，远黛会自己连上"
     if isinstance(e, FileNotFoundError):
         return f"找不到要启动的程序：{e.filename or e}。如果是 npx，需要先装 Node.js；如果是 uvx，需要先装 uv。"
     text = str(e) or type(e).__name__
     return f"{type(e).__name__}: {text}"[:500]
+
+
+def _log_tail(path: Path, start: int, lines: int = 3) -> str:
+    """这次启动以来服务写到 stderr 的最后几行（跳过空行），给错误信息用。"""
+    try:
+        with open(path, "rb") as f:
+            f.seek(start)
+            text = f.read()[-8000:].decode("utf-8", "replace")
+    except OSError:
+        return ""
+    rows = [r.strip() for r in text.splitlines() if r.strip()]
+    return " / ".join(rows[-lines:])[:400]
 
 
 def _dotenv(path: Path) -> dict[str, str]:

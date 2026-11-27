@@ -314,6 +314,38 @@ def test_session_survives_restart(env):
         s.extensions.close()
 
 
+def test_chat_history_list_open_delete(env):
+    """以前的对话：开新对话时旧的存进列表，能打开接着聊、能删；重启后接着上次开着的那段。"""
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    st.agent.llm = MockLLM([{"role": "assistant", "content": "好的", "tool_calls": []},
+                            {"role": "assistant", "content": "收到", "tool_calls": []}])
+    with c.stream("POST", "/api/chat", json={"message": "第一段对话的问题"}) as r:
+        list(r.iter_lines())
+    first = c.get("/api/chats").json()
+    assert [x["title"] for x in first["chats"]] == ["第一段对话的问题"]
+    old_id = first["current"]
+    assert c.post("/api/reset", json={}).json()["chat_id"] != old_id
+    assert c.get("/api/history").json()["messages"] == []
+    with c.stream("POST", "/api/chat", json={"message": "第二段"}) as r:
+        list(r.iter_lines())
+    lst = c.get("/api/chats").json()
+    assert [x["title"] for x in lst["chats"]] == ["第二段", "第一段对话的问题"]
+    # 打开第一段：内容回来了，第二段还在列表里
+    assert c.post(f"/api/chats/{old_id}/open").json()["chat_id"] == old_id
+    assert [m["content"] for m in c.get("/api/history").json()["messages"]] == ["第一段对话的问题", "好的"]
+    # 重启后接着第一段
+    st2 = AppState(config_path=st.config_path, env_path=st.env_path, local_path=st.local_path, environ={})
+    assert st2.chat_id == old_id and [m["content"] for m in st2.agent.history] == ["第一段对话的问题", "好的"]
+    st2.extensions.close()
+    # 删掉现在开着的：换成空的新对话
+    r = c.post(f"/api/chats/{old_id}/delete").json()
+    assert r["current"] != old_id and c.get("/api/history").json()["messages"] == []
+    assert [x["title"] for x in c.get("/api/chats").json()["chats"]] == ["第二段"]
+    assert c.post("/api/chats/../open").status_code == 404
+    assert c.post("/api/chats/cnope12345/open").status_code == 404
+
+
 # ---------------------------------------------------------------- 任务与评估
 
 def _sse(c, url, body=None):
@@ -583,3 +615,100 @@ def test_stall_setting_and_no_step_or_time_limit(env):
     r = save(c, env["work"], max_steps=120)                            # 旧网页还带着 max_steps：不理它
     assert r.status_code == 200 and st.agent.settings.max_steps == 0
     assert r.json()["state"]["settings"]["stall_minutes"] == 25        # 不带 stall_minutes：不改
+
+
+def test_memories_info_merge_and_split(env):
+    """记忆页：每条带来龙去脉；合并后旧的挂在新的下面，拆开能原样恢复。"""
+    from yuandai import memory_merge
+    c, st = env["client"], env["state"]
+    ids = [c.post("/api/memories", json={"content": t, "kind": "fact"}).json()["memory"]["id"]
+           for t in ("用户养了一只猫", "用户的猫叫团子", "用户在仁川工作")]
+    assert c.post("/api/memories", json={"content": "x", "kind": "lesson"}).json()["memory"]["kind"] == ""  # 页面上不能手动加“学到的”
+    new = memory_merge.apply_group(st.memory, [st.memory.get(ids[0]), st.memory.get(ids[1])], "用户养了一只叫团子的猫")
+    got = {m["id"]: m for m in c.get("/api/memories").json()["memories"]}
+    assert got[ids[0]]["info"] == {"state": "merged", "into": new.id, "parts": []}
+    assert sorted(got[new.id]["info"]["parts"]) == sorted(ids[:2]) and got[new.id]["kind"] == "fact"
+    assert got[ids[2]]["info"]["state"] == "active"
+    assert c.post(f"/api/memories/{ids[2]}/split").status_code == 400
+    assert c.post("/api/memories/nope/split").status_code == 404
+    r = c.post(f"/api/memories/{new.id}/split").json()
+    assert sorted(r["restored"]) == sorted(ids[:2])
+    got = {m["id"]: m for m in c.get("/api/memories").json()["memories"]}
+    assert got[ids[0]]["info"]["state"] == "active" and got[new.id]["status"] == "negated"
+
+
+def test_tasks_overview_groups(env):
+    """任务页：正在做 / 没做完 / 做完的（分页）；很久没继续的没做完任务归到做完那边。"""
+    from yuandai.tasks import STALE_DAYS
+    c, st = env["client"], env["state"]
+    old = time.time() - (STALE_DAYS + 1) * 86400
+    for i in range(25):
+        st.tasks.start(f"做完的 {i}").update(status="completed")
+    st.tasks.start("停下的").update(status="stopped")
+    stale = st.tasks.start("很久以前停下的")
+    stale.update(status="stopped")
+    stale.meta.update(created=old, updated=old)
+    from yuandai.tasks import _write_atomic
+    _write_atomic(stale.dir / "meta.json", stale.meta)
+    r = c.get("/api/tasks/overview?limit=20").json()
+    assert [t["goal"] for t in r["unfinished"]] == ["停下的"] and r["running"] == []
+    assert r["done_total"] == 26 and len(r["done"]) == 20
+    r2 = c.get("/api/tasks/overview?offset=20&limit=20").json()
+    assert len(r2["done"]) == 6 and r2["done"][-1]["goal"] == "很久以前停下的" and r2["done"][-1]["resumable"]
+
+
+def test_ext_catalog_endpoints(env):
+    c = env["client"]
+    r = c.get("/api/ext/catalog").json()
+    assert {x["id"] for x in r["items"]} >= {"pdf", "docx", "xlsx", "pptx", "browser", "docs"} and r["allow_shell"] is False
+    assert all(not x["added"] for x in r["items"])
+    assert c.post("/api/ext/catalog/nope/add").status_code == 404
+    assert c.post("/api/ext/runtime/java").status_code == 404
+    assert c.post("/api/ext/catalog/docx/remove").json()["ok"]          # 没加过也能“拿掉”，不报错
+
+
+def test_webpage_matches_the_running_backend(env, monkeypatch):
+    """更新了文件但还没重启：网页仍用启动时那一份（和后台配套），不会“新网页 + 旧后台”对不上。"""
+    import yuandai.server as srv
+    c = env["client"]
+    monkeypatch.setitem(srv.WEB_SNAPSHOT, "app.js", b"// started with this one")
+    r = c.get("/static/app.js")
+    assert r.text == "// started with this one" and r.headers["content-type"].startswith("text/javascript")
+    assert c.get("/static/rooms/bedroom_day.jpg").headers["content-type"] == "image/jpeg"   # 图片照常从磁盘读
+    assert c.get("/static/../server.py").status_code == 404
+    assert c.get("/static/%2e%2e/server.py").status_code == 404
+    assert c.get("/static/nope.js").status_code == 404
+
+
+def test_unfinished_tasks_can_be_dropped_and_stuck_ones_do_not_hang_forever(env):
+    """没做完的可以“不做了”（一件或全部，记录留着）；没有任务在跑却还显示“进行中”的，改成“被中断”。"""
+    from yuandai.tasks import _write_atomic
+    c, st = env["client"], env["state"]
+    a = st.tasks.start("停下的 A"); a.update(status="stopped")
+    b = st.tasks.start("出错的 B"); b.update(status="failed")
+    st.tasks.start("做完的").update(status="completed")
+    stuck = st.tasks.start("卡在进行中的")              # 线程意外退出：状态还是 running
+    stuck.meta.update(updated=time.time() - 600)
+    _write_atomic(stuck.dir / "meta.json", stuck.meta)
+    fresh = st.tasks.start("刚开始的")                  # 刚开始不久的不动
+
+    st.busy = True                                       # 真有任务在跑时：一个都不动
+    r = c.get("/api/tasks/overview").json()
+    assert {t["goal"] for t in r["running"]} == {"卡在进行中的", "刚开始的"}
+    st.busy = False
+    r = c.get("/api/tasks/overview").json()
+    assert [t["goal"] for t in r["running"]] == ["刚开始的"]
+    assert {t["goal"] for t in r["unfinished"]} == {"停下的 A", "出错的 B", "卡在进行中的"}
+    assert st.tasks.meta(stuck.task_id)["status"] == "interrupted"
+
+    assert c.post(f"/api/tasks/{a.task_id}/dismiss").json()["ok"]
+    assert c.post(f"/api/tasks/{a.task_id}/dismiss").status_code == 400          # 已经放下了
+    assert c.post("/api/tasks/t-nope/dismiss").status_code == 404
+    events = [e["type"] for e in st.tasks.events(a.task_id)]
+    assert events[-1] == "task.dismissed"
+    assert c.post("/api/tasks/dismiss-unfinished").json()["dismissed"] == 2
+    r = c.get("/api/tasks/overview").json()
+    assert r["unfinished"] == [] and r["done_total"] == 4
+    dropped = {t["goal"]: t for t in r["done"]}
+    assert dropped["出错的 B"]["status_text"] == "不做了" and not dropped["出错的 B"]["resumable"]
+    assert fresh.task_id in [t["task_id"] for t in r["running"]]

@@ -139,7 +139,7 @@ P1 已实现：Agent 核心循环、7 个工具、记忆系统、技能（Agent 
 
 1. 需要 Python 3.10 或更高版本。Windows 上如果没找到可用的 Python，启动脚本会询问是否自动安装（按 Y，用系统自带的 winget 安装 Python 3.13）；也可以[手动下载](https://www.python.org/downloads/)，安装时勾选 “Add python.exe to PATH”。
 2. **Windows：双击 `启动远黛.bat`。** macOS / Linux：双击或在终端运行 `启动远黛.command`。
-   **桌面版（推荐）**：Windows 上双击 `远黛.pyw`——没有黑窗口，托盘里有她的图标，弹出独立窗口，可以设开机自动启动（见 `docs/DESKTOP.md`）。
+   **桌面版（推荐）**：Windows 上第一次双击 `创建桌面图标.bat`，以后双击桌面上的“远黛”图标（`.pyw` 已关联 Python 的电脑也可以直接双击 `远黛.pyw`）——没有黑窗口，托盘里有她的图标，弹出独立窗口，可以设开机自动启动（见 `docs/DESKTOP.md`）。
 3. 浏览器会自动打开远黛。第一次会先准备运行环境（大约一分钟，只有这一次），以后几秒就能打开。
 4. 第一次打开会进入设置页：**选服务 → 粘贴 Key（本机模型不需要）→ 点“获取列表”选模型 → 测试连接 → 保存**，然后就能聊天。
    - 本机模型：点“查找本机正在运行的模型程序”，自动找出开着的 Ollama、LM Studio、Lemonade、llama.cpp、Jan、KoboldCpp、text-generation-webui、GPT4All、vLLM、Xinference、LocModel。
@@ -198,6 +198,7 @@ python -m yuandai --cli        # 命令行界面（/help 查看指令）
 python -m yuandai.evals        # 能力评估（命令行版，结果存 data/evals/）
 python -m pytest -q tests      # 自测，不需要 Key、不联网
 python tests/e2e/run_ui_check.py  # 网页界面自检（先在 tests/e2e 运行 npm install）
+python tests/e2e/run_ui_audit.py  # 界面体检：按钮大小、对比度、字号、溢出等，出报告和截图
 ```
 
 也可以直接编辑 `config.yaml`（里面有云端与本机模型的写法示例）；网页里保存的设置会覆盖其中的同名项。

@@ -32,6 +32,17 @@ def venv_pythonw() -> Path:
     return w if os.name == "nt" and w.exists() else venv_python()
 
 
+def note(text: str) -> None:
+    """桌面版没有黑窗口：每一步记一行到 data/logs/launcher.log，出问题时能看出卡在哪。"""
+    try:
+        logs = ROOT / "data" / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        with open(logs / "launcher.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
+    except OSError:
+        pass
+
+
 def show_error(text: str) -> None:
     """桌面版没有黑窗口：出错时弹一个对话框，同时写进 data/logs/launcher.log。"""
     try:
@@ -104,6 +115,53 @@ def launcher_changed() -> bool:
         return False
 
 
+def ensure_requirements(py: Path, desktop: bool = False) -> bool:
+    """依赖有变（或还没装）就装上。"""
+    digest = hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()
+    if STAMP.exists() and STAMP.read_text(encoding="utf-8").strip() == digest:
+        return True
+    if desktop:
+        note("启动器：组件有更新，正在安装（没有窗口，可能要一两分钟）")
+    if not install_requirements(py):
+        print()
+        print("依赖安装失败：官方源和备用镜像都连不上。")
+        print("请检查网络后重新双击启动。如果你用 Clash 等代理软件，请开启 TUN 模式并选“规则”模式")
+        print("（只开“系统代理”时，命令行程序可能不走代理；“全局”模式下国内镜像可能连不上）；或者换个节点再试。")
+        print("如果还是不行，把上面的文字复制给远黛的开发者。")
+        if desktop:
+            show_error("远黛需要的组件没装上：网络连不上官方源和备用镜像。请检查网络（代理）后再打开一次。")
+        return False
+    STAMP.write_text(digest, encoding="utf-8")
+    if desktop:
+        note("启动器：组件装好了")
+    return True
+
+
+def setup_desktop(py: Path) -> int:
+    """“创建桌面图标.bat”：在看得见的窗口里装好组件，桌面和开始菜单放“远黛”图标，然后打开桌面版。"""
+    note(f"创建桌面图标：Python {sys.version.split()[0]}（{sys.executable}）")
+    if not ensure_requirements(py):
+        return 1
+    install_voice(py)
+    print()
+    print("正在桌面和“开始”菜单里放“远黛”图标……", flush=True)
+    r = subprocess.run([str(venv_python()), "-m", "yuandai.desktop", "--install"], cwd=str(ROOT))
+    if r.returncode != 0:
+        print("图标没放成（上面是原因）。可以把这个窗口里的文字发给开发者。")
+        note(f"创建桌面图标：失败，代码 {r.returncode}")
+        return 1
+    note("创建桌面图标：建好了，打开桌面版")
+    print()
+    print("好了。以后双击桌面上的“远黛”图标打开她（没有黑窗口）。现在先帮你打开一次……", flush=True)
+    flags = 0
+    if os.name == "nt":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen([str(venv_pythonw()), str(ROOT / "远黛.pyw")], cwd=str(ROOT), creationflags=flags,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print("她的粉色图标在屏幕右下角的托盘里（看不到就点任务栏右边的“^”）。这个窗口可以关了。")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     desktop = "--desktop" in argv
@@ -113,6 +171,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     py = venv_python()
+    if desktop:
+        note(f"启动器：运行环境 {py}（{'有' if py.exists() else '还没有，先建'}）")
     if not py.exists():
         print("第一次启动：正在准备远黛的运行环境（只需要这一次，大约一分钟）…", flush=True)
         try:
@@ -125,32 +185,27 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     os.chdir(ROOT)
+    if "--setup-desktop" in argv:
+        return setup_desktop(py)
     env = {**os.environ, "YUANDAI_LAUNCHER": "1"}
     while True:
         # 每次（包括网页上点“立即重启”之后）都检查依赖：更新后需要的新组件会自动装上
-        digest = hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()
-        if not STAMP.exists() or STAMP.read_text(encoding="utf-8").strip() != digest:
-            if not install_requirements(py):
-                print()
-                print("依赖安装失败：官方源和备用镜像都连不上。")
-                print("请检查网络后重新双击启动。如果你用 Clash 等代理软件，请开启 TUN 模式并选“规则”模式")
-                print("（只开“系统代理”时，命令行程序可能不走代理；“全局”模式下国内镜像可能连不上）；或者换个节点再试。")
-                print("如果还是不行，把上面的文字复制给远黛的开发者。")
-                if desktop:
-                    show_error("远黛需要的组件没装上：网络连不上官方源和备用镜像。请检查网络（代理）后再打开一次。")
-                return 1
-            STAMP.write_text(digest, encoding="utf-8")
+        if not ensure_requirements(py, desktop):
+            return 1
         install_voice(py)
         try:
             if desktop:
                 # 桌面版：用没有黑窗口的 pythonw 跑远黛；她跑命令时也不弹窗口（tools.py）
                 flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+                note(f"启动器：启动远黛 {venv_pythonw()} -m yuandai {' '.join(argv)}")
                 code = subprocess.call([str(venv_pythonw()), "-m", "yuandai", *argv], env=env, cwd=str(ROOT),
                                        creationflags=flags)
             else:
                 code = subprocess.call([str(py), "-m", "yuandai", *argv], env=env)
         except KeyboardInterrupt:
             return 0
+        if desktop:
+            note(f"启动器：远黛退出，代码 {code}")
         if code != RESTART_CODE:
             if desktop and code not in (0, None):
                 show_error(f"远黛意外退出了（代码 {code}）。详细情况在 data\\logs\\desktop.log，可以发给开发者。")

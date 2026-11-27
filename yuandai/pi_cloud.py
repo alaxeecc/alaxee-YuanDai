@@ -38,6 +38,7 @@ from .tasks import redact
 DEFAULT_URL = "https://tctpvythljtfetyeyelc.supabase.co"
 KEY_ENV = "PI_SUPABASE_KEY"
 BATCH_OPS = 200          # pi_apply 一次最多 200 个改动
+TASK_LOCAL_ERRORS = {"rpc_error"}   # 只和这次发的内容有关的错误（别的任务照常发）
 BATCH_EVENTS = 100       # pi_task_append 一次最多 100 条事件
 EVENT_LIMIT = 60000      # 单条事件 JSON 超过这么多字节，只发摘要 + 指纹
 REFRESH_EVERY = 60.0     # 多久从云端拉一次整份记忆（秒）
@@ -108,7 +109,7 @@ def _write_atomic(path: Path, text: str, private: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix="." + path.name + "-", suffix=".tmp", dir=path.parent)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
@@ -149,7 +150,7 @@ def _read_jsonl(path: Path) -> list[dict]:
 
 def _append_jsonl(path: Path, items: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as f:
+    with open(path, "a", encoding="utf-8", errors="replace") as f:
         for item in items:
             f.write(json.dumps(item, ensure_ascii=False) + "\n")
         f.flush()
@@ -268,6 +269,7 @@ class PIClient:
             return self.session["access_token"]
 
     def rpc(self, fn: str, **args):
+        args = clean_json(args)
         for attempt in (1, 2):
             token = self._token()
             try:
@@ -285,6 +287,28 @@ class PIClient:
                 raise _rpc_error(r)
             return r.json()
         raise PIError("pi_session_expired")
+
+
+def _clean_text(s: str) -> str:
+    if "\x00" in s:
+        s = s.replace("\x00", "")
+    try:
+        s.encode("utf-8")
+    except UnicodeEncodeError:                 # 落单的代理字符（读坏的文件名、截断的表情等）
+        s = s.encode("utf-8", "replace").decode("utf-8")
+    return s
+
+
+def clean_json(value):
+    """发到云端前清理：云端（PostgreSQL 的 jsonb）不收 \u0000 这种空字符，
+    以前工具读到二进制内容、日志里夹着空字符，会让整次同步失败（“unsupported Unicode escape sequence”）。"""
+    if isinstance(value, str):
+        return _clean_text(value)
+    if isinstance(value, dict):
+        return {(_clean_text(k) if isinstance(k, str) else k): clean_json(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [clean_json(v) for v in value]
+    return value
 
 
 def _auth_error(r: httpx.Response) -> PIError:
@@ -620,19 +644,50 @@ class TaskShipper:
                 events.sort(key=lambda e: e["seq"])
                 clean_meta = _clamp_meta(meta)
                 chunks = [events[i:i + BATCH_EVENTS] for i in range(0, len(events), BATCH_EVENTS)] or [[]]
-                for chunk in chunks:
-                    r = client.rpc("pi_task_append", task_id=tid, meta=clean_meta,
-                                   events=[_clamp_event(e) for e in chunk])
-                    stored += int(r.get("stored") or 0)
-                    for p in r.get("problems") or []:
-                        self.problems = (self.problems + [{"task_id": tid, **p}])[-20:]
-                    if chunk:
-                        cur = {**cur, "seq": chunk[-1]["seq"]}
-                    cursor[tid] = cur
-                    _write_atomic(self.path, json.dumps(cursor, ensure_ascii=False))
+                try:
+                    for chunk in chunks:
+                        r = self._send(client, tid, clean_meta, chunk)
+                        stored += int(r.get("stored") or 0)
+                        for p in r.get("problems") or []:
+                            self._problem({"task_id": tid, **p})
+                        if chunk:
+                            cur = {**cur, "seq": chunk[-1]["seq"]}
+                        cursor[tid] = cur
+                        _write_atomic(self.path, json.dumps(cursor, ensure_ascii=False))
+                except PIError as e:
+                    if e.code not in TASK_LOCAL_ERRORS:
+                        raise                       # 连不上、没登录这类：整次同步停下，过会儿再来
+                    # 只是这一个任务的内容云端不收：记下来，别的任务照常发，不让一个任务卡住全部
+                    self._problem({"task_id": tid, "error": str(e)})
+                    continue
                 cursor[tid] = {**cur, "updated": meta.get("updated")}
                 _write_atomic(self.path, json.dumps(cursor, ensure_ascii=False))
         return stored
+
+    def _problem(self, p: dict) -> None:
+        self.problems = ([x for x in self.problems if x != p] + [p])[-20:]
+
+    def _send(self, client: PIClient, tid: str, meta: dict, chunk: list[dict]) -> dict:
+        """发一批；云端不收这一批时逐条发，实在发不了的那条换成一条说明（序号不断，后面的照常发）。"""
+        try:
+            return client.rpc("pi_task_append", task_id=tid, meta=meta, events=[_clamp_event(e) for e in chunk])
+        except PIError as e:
+            if e.code not in TASK_LOCAL_ERRORS or not chunk:
+                raise
+        out = {"stored": 0, "problems": []}
+        for ev in chunk:
+            try:
+                r = client.rpc("pi_task_append", task_id=tid, meta=meta, events=[_clamp_event(ev)])
+            except PIError as e:
+                if e.code not in TASK_LOCAL_ERRORS:
+                    raise
+                stub = {k: ev[k] for k in ("schema", "event_id", "task_id", "session_id", "seq", "ts", "type", "actor") if k in ev}
+                stub["data"] = {"unsendable": True, "error": str(e)[:300]}
+                r = client.rpc("pi_task_append", task_id=tid, meta=meta, events=[stub])
+                out["problems"].append({"seq": ev.get("seq"), "error": "这条记录的内容云端不收，只存了一条说明"})
+            out["stored"] += int(r.get("stored") or 0)
+            out["problems"] += r.get("problems") or []
+        return out
 
 
 # ---------------------------------------------------------------- 后台同步

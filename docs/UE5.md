@@ -243,15 +243,19 @@ UE 崩溃的记录在项目的 `Saved\Crashes\` 最新的文件夹里（`.log` �
 远黛的 屏幕小世界 要开着（设置里默认开）。然后打开关卡 `YuanDai_Home`，点 **运行**（或 Alt+S 模拟）。
 
 **看情况**：`.venv\Scripts\python -m yuandai.ue_body send wave` 打印的回话里有 `walk`：`room`（她在哪个房间）、`camera`（用的镜头）、
-`spot`、`walking`、`y_sign`（坐标方向，自动认的）、`problem`（有问题时写原因，例如关卡里没有某个镜头、镜头的位置和房子对不上）。
+`spot`、`walking`、`y_sign`（坐标方向，自动认的）、`fit`（对位：用了几个镜头、平均差几厘米、房子转了多少度）、`problem`（有问题时写原因，例如关卡里没有某个镜头、镜头的位置和房子对不上）。
+
+**对位**（2026-11-27 起）：户型图（米）怎么换成 UE 里的位置，用关卡里 6 个房间镜头（`CAM_bedroom_main` 等）在户型图里和在 UE 里的位置算出来——
+缩放、旋转、平移、镜像都算。以前只假设“1 米 = 100 厘米、y 可能反过来”；用户实测她“走是走了，但是撞到窗户上，没走到隔壁”，
+多半是房子导进 UE 时被转了 90°（glTF 导入常见）或挪了位置，路线整个转错了方向。某个镜头被手动挪过（调构图）会被认出来、不用它对位。
 远黛用 `ue_python` 运行 `print(yuandai_body.status())` 也能看到。
 
-**可以调的**（让远黛用 `ue_python` 运行，改了会记住，存在 `Content/Python/yuandai_body_cfg.json`）：
+**可以调的**（让远黛用 `ue_python` 运行，改了会记住，存在 `Content/Python/yuandai_body_cfg.txt`，内容是 JSON；以前是 `.json`，UE 会弹窗要把它导入成数据表，现在自动改名）：
 
 | 情况 | 运行 |
 |---|---|
 | 她走路时侧着身子、倒着走 | `yuandai_body.configure(yaw_offset=0)`（默认自动：Character 蓝图 0，直接摆的骨骼网格体 -90；也可以试 90、180） |
-| 她走到了房子外面 / 镜像的位置 | `yuandai_body.configure(y_sign=1)`（或 -1；默认按 `CAM_bedroom_main` 的位置自动认） |
+| 她走到了房子外面 / 镜像的位置 | 先看回话里的 `fit`；镜头少于 3 个时才可能认错镜像，用 `yuandai_body.configure(y_sign=1)`（或 -1）指定 |
 | 不要切镜头 / 不要走 | `yuandai_body.configure(cameras=False)` / `yuandai_body.configure(walk=False)` |
 | 走路动画脚步太快 / 太慢 | `yuandai_body.configure(walk_rate=0.8)` |
 
@@ -287,6 +291,11 @@ UE 崩溃的记录在项目的 `Saved\Crashes\` 最新的文件夹里（`.log` �
 3. 最后打印每一步做了什么；GASP 那边的结果也留在 `<GASP>/Saved/yuandai_gasp_report.txt`，挑了什么在 `<KpopGirlRyu>/Saved/yuandai_gasp.json`。
    **报错原文整段发回来**，按报错改脚本（没在真机上跑过，预计要来回一两次）。
 4. 跑成以后点 运行，看第 6 步。
+
+**真机记录：**
+- 2026-11-27 第 1 次：GASP 那边成功，挑中 walk = `M_Relaxed_Walk_Loop_F`、站着 3 个、小动作 4 个、蹲 1 个，源网格体 `SKM_UEFN_Mannequin`，迁移 11 个包。
+  她的项目那边在批量重定向报错：UE 5.8 的 `IKRetargetBatchOperation.DuplicateAndRetarget` 多了一个 `target_path`（字符串），按位置传的最后一个 `False` 落到了它上面。
+  已改成按参数名传（参数名从 UE 的说明文字里读），读不出时再按位置试几种，都不行就把这个 UE 的参数说明整段打印出来。重跑同一条命令即可。
 
 - 原版（Manny 骨架）留在 KpopGirlRyu 里它在 GASP 里原来的路径（一般是 `/Game/Characters/...`），没有挪到 `GASP_Source`。
 - 迁移时只带挑中的动画、骨架和一个 Manny 网格体，不带它们的其它依赖（GASP 的动画通知会连到一大串蓝图）。如果报告里的

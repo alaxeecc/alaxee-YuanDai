@@ -657,8 +657,13 @@ $("#chat").addEventListener("submit", async (e) => {
 async function loadToday() {
   try {
     const r = await (await fetch("/api/world")).json();
-    const ul = $("#today-list"); ul.innerHTML = "";
-    const evs = (r.today || []).slice().reverse();
+    const ul = $("#today-list");
+    const box = ul.closest(".panel") || ul;
+    // 正在往上翻看早的事时，刷新不把人拽回最下面
+    const stick = !box.dataset.seen || box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    ul.innerHTML = "";
+    // 按时间从上往下：早的在上，最新的在最下面（和聊天一样），打开时直接停在最新那条
+    const evs = (r.today || []).slice();
     if (!evs.length) { const li = document.createElement("li"); li.textContent = "今天还没有记录。"; ul.append(li); }
     for (const ev of evs) {
       const li = document.createElement("li");
@@ -669,6 +674,8 @@ async function loadToday() {
       if (ev.kind === "interaction") { const s = document.createElement("span"); s.className = "tag"; s.textContent = "和你"; li.append(s); }
       ul.append(li);
     }
+    if (stick) box.scrollTop = box.scrollHeight;
+    box.dataset.seen = "1";
   } catch { /* 下次再试 */ }
 }
 
@@ -711,6 +718,7 @@ let shareTimer = null;
 function togglePanel(id) {
   for (const p of ["#panel-today", "#panel-settings"]) if (p !== id) $(p).hidden = true;
   $(id).hidden = !$(id).hidden;
+  if (!$(id).hidden) delete $(id).dataset.seen;  // 每次打开都从最新那条看起
   $("#tools").classList.toggle("show", !$(id).hidden);
   if (!$(id).hidden) (id === "#panel-today" ? loadToday : loadSettings)();
   clearInterval(shareTimer);

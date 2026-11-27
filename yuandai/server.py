@@ -29,7 +29,6 @@ from typing import Any
 import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import camera as cam
@@ -49,6 +48,7 @@ from . import share as sh
 from . import skill_evals as se
 from . import skills_install as si
 from . import world as wd
+from .chats import ChatStore
 from .agent import Agent, StepRecord
 from .extensions import Extensions
 from .mcp_client import validate_config_text
@@ -144,6 +144,36 @@ class CodeWatch:
 
 CODE = CodeWatch()
 RUNNING_VERSION = CODE.version
+
+
+def _snapshot_webui() -> dict[str, bytes]:
+    """启动时把网页的 html / js / css 读进内存，之后一直用这一份。
+
+    更新了程序文件但还没重启时，网页仍是和后台配套的旧版（顶上提示重启），
+    不会出现“新网页 + 旧后台”对不上、按钮点了没反应的情况。图片等其他文件照常从磁盘读。"""
+    out: dict[str, bytes] = {}
+    for f in WEBUI_DIR.rglob("*"):
+        if f.suffix in (".html", ".js", ".css") and f.is_file():
+            try:
+                out[f.relative_to(WEBUI_DIR).as_posix()] = f.read_bytes()
+            except OSError:
+                pass
+    return out
+
+
+WEB_SNAPSHOT = _snapshot_webui()
+_WEB_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+
+
+def _web_file(rel: str):
+    data = WEB_SNAPSHOT.get(rel)
+    if data is not None:
+        return Response(data, media_type=_WEB_TYPES[Path(rel).suffix])
+    root = WEBUI_DIR.resolve()
+    path = (WEBUI_DIR / rel).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise HTTPException(404, "没有这个文件")
+    return FileResponse(path)
 RESTART_CODE = 75   # 和 launch.py 一致：退出码为它时，启动器会重新启动远黛
 
 
@@ -172,6 +202,8 @@ class AppState:
         self.extensions: Extensions | None = None
         self.builtin_skills = builtin_skills
         self.tasks: TaskStore | None = None
+        self.chats: ChatStore | None = None      # 以前的对话（chats.py）
+        self.chat_id = ""                        # 现在开着的是哪一段对话
         self.interrupted: list[str] = []
         self.eval_status: dict = {"running": False}
         self.eval_stop = threading.Event()
@@ -253,7 +285,10 @@ class AppState:
             self.extensions = Extensions(settings.data_dir, env_path=self.env_path, environ=self.environ,
                                          builtin_skills=self.builtin_skills)
             self.extensions.start(wait=False)
-        # 当前对话：改设置时沿用内存里的；刚启动（包括“立即重启”）时从 data/session.json 恢复
+        # 当前对话：改设置时沿用内存里的；刚启动（包括“立即重启”）时从 data/chats 里上次开着的那段恢复
+        if self.chats is None or self.chats.root != settings.data_dir / "chats":
+            self.chats = ChatStore(settings.data_dir / "chats")
+            self.chat_id = ""
         history = self.agent.history if self.agent else self._load_session(settings)
         if self.tasks is None or self.tasks.root != settings.data_dir / "tasks":
             # 任务记录：启动时把上次没结束的任务标记为“被中断”，之后可以在“任务”页继续
@@ -575,6 +610,16 @@ class AppState:
         return settings.data_dir / "session.json"
 
     def _load_session(self, settings: cfg.Settings) -> list[dict]:
+        """刚启动：接着上次开着的那段对话；以前（只有一段对话时）的 session.json 也认。"""
+        cid = self.chats.current() if self.chats else ""
+        if cid:
+            data = self.chats.read(cid)
+            if data is not None:
+                self.chat_id = cid
+                return data["messages"]
+        self.chat_id = cid or ChatStore.new_id()
+        if self.chats:
+            self.chats.set_current(self.chat_id)
         try:
             data = json.loads(self._session_file(settings).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
@@ -594,6 +639,32 @@ class AppState:
             tmp.replace(path)
         except OSError:
             pass
+        if self.chats is not None:
+            if not self.chat_id:
+                self.chat_id = ChatStore.new_id()
+                self.chats.set_current(self.chat_id)
+            self.chats.save(self.chat_id, self.agent.history)
+
+    def new_chat(self) -> None:
+        """开新对话：现在这段已经存好了，换个新编号。"""
+        self.save_session()
+        self.agent.reset()
+        self.chat_id = ChatStore.new_id()
+        if self.chats is not None:
+            self.chats.set_current(self.chat_id)
+        self.save_session()
+
+    def open_chat(self, chat_id: str) -> bool:
+        data = self.chats.read(chat_id) if self.chats and self.chats.valid(chat_id) else None
+        if data is None:
+            return False
+        self.save_session()
+        self.agent.reset()
+        self.agent._history.extend(data["messages"])
+        self.chat_id = chat_id
+        self.chats.set_current(chat_id)
+        self.save_session()
+        return True
 
     def env_values(self) -> dict[str, str]:
         env = cfg.read_env_file(self.env_path)
@@ -704,6 +775,7 @@ class SkillRestoreIn(BaseModel):
 
 class McpConfigIn(BaseModel):
     text: str = Field(max_length=200_000)
+    base: str | None = Field(default=None, max_length=200_000)   # 网页打开时读到的内容：文件在别处改过就不覆盖
 
 
 class EvalRunIn(BaseModel):
@@ -717,6 +789,7 @@ class ChatIn(BaseModel):
 class MemoryIn(BaseModel):
     content: str = Field(min_length=1, max_length=5_000)
     tags: list[str] = []
+    kind: str = ""
 
 
 class ForgetIn(BaseModel):
@@ -1003,14 +1076,16 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.get("/")
     def index():
-        return FileResponse(WEBUI_DIR / "index.html")
+        return _web_file("index.html")
 
-    app.mount("/static", StaticFiles(directory=WEBUI_DIR), name="static")
+    @app.get("/static/{rel:path}")
+    def static_file(rel: str):
+        return _web_file(rel)
 
     @app.get("/world")
     def world_page():
         """远黛的房间（网页临时窗口；可以全屏，也可以用动态壁纸软件当壁纸）。"""
-        return FileResponse(WEBUI_DIR / "world.html")
+        return _web_file("world.html")
 
     @app.get("/api/ping")
     def ping():
@@ -1358,7 +1433,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.get("/api/history")
     def history():
-        return {"messages": st.agent.history, "share_last": st.sharer.last_id if st.sharer else 0}
+        return {"messages": st.agent.history, "chat_id": st.chat_id, "share_last": st.sharer.last_id if st.sharer else 0}
 
     @app.get("/api/feed")
     def feed(after: int = 0, visible: bool = True, tab: str = ""):
@@ -1374,9 +1449,38 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def reset():
         if st.busy:
             raise HTTPException(409, "远黛正在回答，先停止再开新对话")
-        st.agent.reset()
-        st.save_session()
-        return {"ok": True}
+        st.new_chat()
+        return {"ok": True, "chat_id": st.chat_id}
+
+    # ---------- 以前的对话（左边栏的列表） ----------
+
+    @app.get("/api/chats")
+    def chats_list(limit: int = 60):
+        return {"chats": st.chats.list(max(1, min(limit, 300))) if st.chats else [], "current": st.chat_id}
+
+    @app.post("/api/chats/{chat_id}/open")
+    def chats_open(chat_id: str):
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，先停止再换对话")
+        if not st.open_chat(chat_id):
+            raise HTTPException(404, "找不到这段对话")
+        return {"ok": True, "chat_id": st.chat_id}
+
+    @app.post("/api/chats/{chat_id}/delete")
+    def chats_delete(chat_id: str):
+        if not st.chats or not st.chats.valid(chat_id):
+            raise HTTPException(404, "找不到这段对话")
+        if chat_id == st.chat_id:
+            if st.busy:
+                raise HTTPException(409, "远黛正在回答，先停止再删")
+            st.chats.delete(chat_id)
+            st.agent.reset()
+            st.chat_id = ChatStore.new_id()
+            st.chats.set_current(st.chat_id)
+            st.save_session()
+        else:
+            st.chats.delete(chat_id)
+        return {"ok": True, "current": st.chat_id}
 
     @app.post("/api/stop")
     def stop():
@@ -1670,6 +1774,49 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return {"tasks": [summarize(m) for m in metas],
                 "interrupted": [m["task_id"] for m in metas if m.get("status") == INTERRUPTED]}
 
+    @app.get("/api/tasks/overview")
+    def tasks_overview(offset: int = 0, limit: int = 20):
+        """任务页：正在做的、没做完可以继续的（最近 STALE_DAYS 天）全列出；做完的（以及放了很久没继续的）分页，
+        新的在前。任务记录一条都不删，只是不再堆在一个列表里。"""
+        from .tasks import group_tasks
+        _unstick()
+        g = group_tasks(st.tasks.list(limit=0))
+        offset, limit = max(0, offset), max(1, min(limit, 100))
+        return {"running": [summarize(m) for m in g["running"]],
+                "unfinished": [summarize(m) for m in g["unfinished"]],
+                "done": [summarize(m) for m in g["done"][offset:offset + limit]],
+                "done_total": len(g["done"]), "offset": offset}
+
+    def _unstick() -> None:
+        """确认眼下没有任务在跑时，把还挂着“进行中”的任务改成“被中断”（可以继续，也可以不做了）。"""
+        if not (st.busy or st.sharing or st.side_busy()):
+            st.tasks.recover_stuck()
+
+    @app.post("/api/tasks/{task_id}/dismiss")
+    def task_dismiss(task_id: str):
+        _unstick()
+        try:
+            st.tasks.dismiss(task_id)
+        except KeyError:
+            raise HTTPException(404, "找不到这个任务") from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True}
+
+    @app.post("/api/tasks/dismiss-unfinished")
+    def task_dismiss_all():
+        """“没做完”的全部放下（记录都留着）。"""
+        from .tasks import group_tasks
+        _unstick()
+        n = 0
+        for m in group_tasks(st.tasks.list(limit=0))["unfinished"]:
+            try:
+                st.tasks.dismiss(m["task_id"])
+                n += 1
+            except (KeyError, ValueError):
+                pass
+        return {"ok": True, "dismissed": n}
+
     @app.get("/api/tasks/{task_id}")
     def task_detail(task_id: str):
         meta = st.tasks.meta(task_id)
@@ -1680,6 +1827,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.post("/api/tasks/{task_id}/resume")
     def task_resume(task_id: str):
+        _unstick()
         meta = st.tasks.meta(task_id)
         if meta is None:
             raise HTTPException(404, "找不到这个任务")
@@ -2256,6 +2404,78 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             return {"ok": False, "path": str(folder)}
         return {"ok": True, "path": str(folder)}
 
+    # ---------- 给她加本事：精选的 Skills / MCP（ext_catalog）----------
+
+    def _catalog() -> dict:
+        from . import ext_catalog as ec
+        return ec.overview(st.extensions.status(), st.extensions.mcp.config_path, bool(st.settings.allow_shell))
+
+    @app.get("/api/ext/catalog")
+    def ext_catalog_list():
+        return _catalog()
+
+    @app.post("/api/ext/catalog/{item_id}/add")
+    def ext_catalog_add(item_id: str):
+        from . import ext_catalog as ec
+        item = ec.get(item_id)
+        if item is None:
+            raise HTTPException(404, "没有这一项")
+        if item["type"] == "skill":
+            _confirm("从网上安装技能")
+            try:
+                si.install(st.extensions.skills, item["url"], client=st.skill_install_client)
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+            st.extensions.skills.set_status(item["skill"], "enabled")
+            return _catalog() | {"ok": True, "message": f"“{item['name']}”加好了"}
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完再加")
+        _confirm("添加外部服务（它们可以在你电脑上运行程序）")
+        try:
+            ec.add_mcp(st.extensions.mcp.config_path, item)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        st.extensions.mcp.reload(wait=True)
+        cat = _catalog()
+        it = next(x for x in cat["items"] if x["id"] == item_id)
+        if it["state"] == "connected":
+            msg, ok = f"“{item['name']}”加好了，连上了（{it['tools']} 个功能）", True
+        else:
+            msg, ok = f"已经加上，但还没连上：{it['error'] or '第一次要下载，可能要一两分钟，稍后点“重新连接”'}", False
+        return cat | {"ok": ok, "message": msg}
+
+    @app.post("/api/ext/catalog/{item_id}/remove")
+    def ext_catalog_remove(item_id: str):
+        from . import ext_catalog as ec
+        item = ec.get(item_id)
+        if item is None:
+            raise HTTPException(404, "没有这一项")
+        if item["type"] == "skill":
+            if st.extensions.skills.get(item["skill"]) is not None:
+                try:
+                    st.extensions.skills.remove(item["skill"])
+                except ValueError as e:
+                    raise HTTPException(409, str(e)) from e
+                si.forget_source(st.extensions.skills, item["skill"])
+            return _catalog() | {"ok": True, "message": f"拿掉了“{item['name']}”（Skills 列表的历史里能恢复）"}
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完再改")
+        try:
+            ec.remove_mcp(st.extensions.mcp.config_path, item)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        st.extensions.mcp.reload(wait=True)
+        return _catalog() | {"ok": True, "message": f"拿掉了“{item['name']}”"}
+
+    @app.post("/api/ext/runtime/{kind}")
+    def ext_runtime(kind: str):
+        """一键准备运行环境：把 Node.js / uv 装进远黛自己的 Python 环境。"""
+        from . import ext_catalog as ec
+        if kind not in ec.RUNTIMES:
+            raise HTTPException(404, "不认识的运行环境")
+        ok, message = ec.install_runtime(kind)
+        return _catalog() | {"ok": ok, "message": message}
+
     @app.get("/api/mcp/config")
     def mcp_config():
         path = st.extensions.mcp.config_path
@@ -2272,9 +2492,13 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(400, str(e)) from e
         path = st.extensions.mcp.config_path
         try:
-            old_text = path.read_text(encoding="utf-8").strip()
+            old_text = path.read_text(encoding="utf-8-sig").strip()
         except OSError:
             old_text = ""
+        if body.base is not None and body.base.strip() != old_text and body.text.strip() != old_text:
+            # 比如刚在“给她加本事”里加了一项：框里还是旧内容，直接保存会把刚加的冲掉
+            raise HTTPException(409, "配置在别处改过了（比如刚在“给她加本事”里加了一项），为了不把它冲掉，这次没有保存。"
+                                     "框里已经换成最新的内容，请在上面再改一次")
         if body.text.strip() != old_text:
             _confirm("修改外部服务（它们可以在你电脑上运行程序）")
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -2293,8 +2517,28 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.get("/api/memories")
     def memories():
-        return {"memories": [_memory_dict(m) for m in reversed(st.memory.list_all())],
+        """全部记忆（新的在前），每条带来龙去脉 info：在用 / 被合并（into）/ 被更正（into）/ 你否定的；合并来的有 parts。"""
+        from .memory import describe
+        all_mem = st.memory.list_all()
+        info = describe(all_mem)
+        return {"memories": [{**_memory_dict(m), "info": info.get(m.id, {})} for m in reversed(all_mem)],
                 "keeper": st.keeper.status(), "cloud": st.pi.migrated}
+
+    @app.post("/api/memories/merge")
+    def merge_memories():
+        """把说的是同一件事的几条合成一条（旧的保留，可以拆开）。"""
+        return {**st.keeper.merge_now(), "keeper": st.keeper.status()}
+
+    @app.post("/api/memories/{memory_id}/split")
+    def split_memory(memory_id: str):
+        from . import memory_merge
+        try:
+            restored = memory_merge.split(st.memory, memory_id)
+        except KeyError:
+            raise HTTPException(404, "找不到这条记忆")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True, "restored": restored}
 
     @app.post("/api/memory/auto")
     def memory_auto(body: MemoryAutoIn):
@@ -2370,7 +2614,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/memories")
     def add_memory(body: MemoryIn):
         tags = [t.strip().lstrip("#") for t in body.tags if t.strip().lstrip("#")]
-        m = st.agent.remember(body.content.strip(), tags)
+        from .memory import KINDS, LESSON
+        kind = body.kind if body.kind in KINDS and body.kind != LESSON else ""
+        m = st.agent.remember(body.content.strip(), tags, kind=kind)
         return {"ok": True, "memory": _memory_dict(m)}
 
     @app.post("/api/memories/{memory_id}/forget")

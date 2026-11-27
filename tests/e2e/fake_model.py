@@ -26,6 +26,7 @@ python tests/e2e/fake_model.py <端口>
 - POST /v1/embeddings：假向量，同一组里的词（猫/小家伙/团子……）方向相同，用来测“按意思找记忆”
 """
 import json
+import re
 import math
 import struct
 import sys
@@ -35,6 +36,36 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 MODELS = ["deepseek-chat", "deepseek-reasoner", "gpt-4o", "gpt-4o-mini", "claude-sonnet-4-5",
           "gemini-2.5-pro", "gemini-2.5-flash", "qwen3-max", "kimi-k2", "glm-4.6",
           "text-embedding-3-small", "dall-e-3", "whisper-1", "flux-1-schnell"]
+
+
+LONG_ANSWER = """好的，我把周末去釜山的安排整理好了。
+
+## 行程
+
+1. **周六上午**：从仁川坐 KTX 到釜山站，大约 2 小时 40 分钟。
+2. **周六下午**：海云台海边走走，傍晚去广安里看大桥的灯。
+3. **周日**：甘川文化村，下午回程。
+
+## 预算
+
+| 项目 | 大概花费 | 备注 |
+|---|---|---|
+| KTX 往返 | 120,000 韩元 | 提前一周买有折扣 |
+| 住宿一晚 | 90,000 韩元 | 海云台附近 |
+| 吃饭 | 80,000 韩元 | 猪肉汤饭、生鱼片 |
+
+## 小提示
+
+- 周末人多，景点早点去；
+- 订票的网址是 https://www.letskorail.com/ebizbf/EbizBfTicketSearch.do?from=incheon&to=busan&date=2026-11-28&adult=1&return=true 这个页面；
+- 下面这段可以直接复制到备忘录：
+
+```
+周六 07:10 仁川 → 09:50 釜山
+周日 16:30 釜山 → 19:10 仁川
+```
+
+需要的话我再帮你查天气。"""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -90,9 +121,22 @@ class Handler(BaseHTTPRequestHandler):
         msgs = body["messages"]
         last = msgs[-1]
         text = last.get("content") or ""
+        if last["role"] == "user" and text.startswith("模拟出错"):   # 只认用户直接说的（记忆整理的提示里也会带着这句聊天）     # 界面体检：回答出错时界面怎么显示
+            out = b'{"error": {"message": "Incorrect API key provided"}}'
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+            return
         goal = next((m.get("content") or "" for m in reversed(msgs)
                      if m["role"] == "user" and not (m.get("content") or "").startswith("【")), "")
-        if msgs[0]["role"] == "user" and text.startswith("你是远黛的记忆整理员"):
+        if msgs[0]["role"] == "user" and text.startswith("你是远黛的记忆整理员") and "## 记忆\n" in text:
+            # 整理合并：说旺财的几条合成一条
+            ids = re.findall(r"^- \[([^\]]+)\] .*旺财", text, re.M)
+            groups = [{"ids": ids, "content": "用户家的狗叫旺财，是一只柴犬"}] if len(ids) >= 2 else []
+            msg = {"role": "assistant", "content": json.dumps({"groups": groups}, ensure_ascii=False)}
+        elif msgs[0]["role"] == "user" and text.startswith("你是远黛的记忆整理员"):
             # 自动整理记忆：只认“最近的对话”里的“我家的狗叫旺财”
             recent = text.split("## 最近的对话")[-1]
             found = [{"content": "用户家的狗叫旺财", "kind": "fact", "said_by_user": True,
@@ -119,8 +163,9 @@ class Handler(BaseHTTPRequestHandler):
         elif last["role"] == "tool" and '<skill_content name="ui-demo">' in text:
             msg = {"role": "assistant", "content": "按演示做法：先打招呼，再回答。"}
         elif text.startswith("记住：") and last["role"] == "user":
-            msg = self._call("remember", {"content": "用户" + text[3:].lstrip("我"), "kind": "fact",
-                                          "said_by_user": True, "evidence": text[3:]})
+            said = text.split("\n\n【")[0]          # 去掉远黛自己附上的“此刻的背景”
+            msg = self._call("remember", {"content": "用户" + said[3:].lstrip("我"), "kind": "fact",
+                                          "said_by_user": True, "evidence": said[3:]})
         elif msgs[0]["role"] == "system" and msgs[0]["content"].startswith("你是远黛的独立检查员"):
             final = text.split("## 远黛的最终回答")[-1]
             if "初稿" in final:
@@ -174,6 +219,8 @@ class Handler(BaseHTTPRequestHandler):
         elif "想一想" in text and last["role"] == "user" and body.get("stream"):
             self._think_then_answer()
             return
+        elif text.startswith("帮我做个长回答") and last["role"] == "user":     # 界面体检：标题、列表、代码、表格、很长的网址
+            msg = {"role": "assistant", "content": LONG_ANSWER}
         elif "加法" in text:
             msg = self._call("demo__add", {"a": 2, "b": 3})
         elif "截个图" in text:

@@ -116,3 +116,78 @@ def test_launcher_desktop_uses_pythonw_without_window(monkeypatch, tmp_path):
     calls.clear()
     assert launch.main([]) == 0
     assert calls[0][0][0] == sys.executable
+
+
+def test_shortcut_points_at_pythonw_explicitly(tmp_path):
+    """快捷方式写明用哪个 pythonw 打开 远黛.pyw：不靠 .pyw 文件关联（没关联时双击 .pyw 毫无反应）。"""
+    s = desktop.shortcut_script(r"C:\A'b\.venv\Scripts\pythonw.exe", r'"C:\远黛\远黛.pyw"', r"C:\远黛", r"C:\远黛\i.ico")
+    assert "GetFolderPath('Desktop')" in s and "GetFolderPath('Programs')" in s
+    assert r"$l.TargetPath = 'C:\A''b\.venv\Scripts\pythonw.exe'" in s       # 单引号转义
+    assert r"""$l.Arguments = '"C:\远黛\远黛.pyw"'""" in s and r"'C:\远黛\i.ico,0'" in s
+
+
+def test_install_shortcuts_runs_powershell_with_encoded_script(tmp_path):
+    import base64
+    seen = {}
+
+    class R:
+        returncode, stdout, stderr = 0, "C:\\Users\\a\\Desktop\\远黛.lnk\nC:\\x\\Programs\\远黛.lnk\n", ""
+
+    def run(cmd, **kw):
+        seen["cmd"] = cmd
+        return R()
+
+    made = desktop.install_shortcuts("pyw.exe", tmp_path / "远黛.pyw", tmp_path / "data", run=run)
+    assert made == ["C:\\Users\\a\\Desktop\\远黛.lnk", "C:\\x\\Programs\\远黛.lnk"]
+    assert (tmp_path / "data" / "desktop" / f"yuandai-{desktop.ICON_VERSION}.ico").stat().st_size > 0
+    script = base64.b64decode(seen["cmd"][-1]).decode("utf-16-le")
+    assert seen["cmd"][0] == "powershell" and "'pyw.exe'" in script and "远黛.pyw" in script
+
+    R.returncode, R.stdout, R.stderr = 1, "", "拒绝访问"
+    with pytest.raises(RuntimeError, match="拒绝访问"):
+        desktop.install_shortcuts("pyw.exe", tmp_path / "远黛.pyw", tmp_path / "data", run=run)
+
+
+def test_launcher_setup_desktop_installs_then_starts(monkeypatch, tmp_path):
+    import launch
+    calls = []
+    monkeypatch.setattr(launch, "ensure_requirements", lambda py, desktop=False: True)
+    monkeypatch.setattr(launch, "install_voice", lambda py: None)
+    monkeypatch.setattr(launch.subprocess, "run", lambda cmd, **k: calls.append(("run", cmd)) or type("R", (), {"returncode": 0})())
+    monkeypatch.setattr(launch.subprocess, "Popen", lambda cmd, **k: calls.append(("popen", cmd)))
+    assert launch.setup_desktop(tmp_path / "py") == 0
+    assert calls[0][0] == "run" and calls[0][1][-2:] == ["yuandai.desktop", "--install"]
+    assert calls[1][0] == "popen" and calls[1][1][-1].endswith("远黛.pyw")
+
+
+def test_window_has_no_unsupported_flag_and_media_is_preallowed(tmp_path):
+    """--use-fake-ui-for-media-stream 会让 Edge 挂一条安全提示：去掉，改成在专用资料文件夹里预先允许麦克风。"""
+    import json
+    cmd = desktop.window_command("msedge.exe", "http://127.0.0.1:8765", tmp_path / "p")
+    assert not any("fake-ui" in c for c in cmd)
+    pref = tmp_path / "p" / "Default" / "Preferences"
+    pref.parent.mkdir(parents=True)
+    pref.write_text(json.dumps({"browser": {"x": 1}}), encoding="utf-8")
+    assert desktop.allow_media(tmp_path / "p", "http://127.0.0.1:8765/world")
+    data = json.loads(pref.read_text(encoding="utf-8"))
+    assert data["browser"] == {"x": 1}
+    ex = data["profile"]["content_settings"]["exceptions"]
+    assert ex["media_stream_mic"]["http://127.0.0.1:8765,*"]["setting"] == 1
+    assert ex["media_stream_camera"]["http://127.0.0.1:8765,*"]["setting"] == 1
+    pref.write_text("{坏的", encoding="utf-8")
+    assert desktop.allow_media(tmp_path / "p", "http://127.0.0.1:8765") is False
+
+
+def test_shortcuts_rebuilt_once_when_icon_changes(tmp_path):
+    """以前建过快捷方式（有旧图标文件）：换了图标后启动时重建一次；没建过的不自作主张去建。"""
+    calls = []
+    assert desktop.refresh_shortcuts(tmp_path, install=lambda data_dir: calls.append(data_dir)) is False   # 从没建过
+    folder = tmp_path / "desktop"
+    folder.mkdir()
+    (folder / "yuandai.ico").write_bytes(b"old")
+    def fake_install(data_dir):
+        calls.append(data_dir)
+        desktop.save_ico(folder / f"yuandai-{desktop.ICON_VERSION}.ico")
+    assert desktop.refresh_shortcuts(tmp_path, install=fake_install) is True
+    assert calls == [tmp_path] and not (folder / "yuandai.ico").exists()
+    assert desktop.refresh_shortcuts(tmp_path, install=fake_install) is False   # 已经是新图标：不再重建

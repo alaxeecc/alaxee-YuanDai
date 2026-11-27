@@ -29,6 +29,7 @@ PAUSED = "paused"          # 先停下：原地打转（同样的调用、同样
 INTERRUPTED = "interrupted"  # 远黛被关闭/崩溃时任务还在进行
 TIMED_OUT = "timed_out"      # 整个任务超过时间上限，或模型太久没有回应
 PARTIAL = "partial"          # 给出了回答，但检查员修正之后仍认为有没做好的地方
+DISMISSED = "dismissed"      # 没做完，你说“不做了”（记录都留着，只是不再等你决定）
 
 # 这些状态可以“继续”（PARTIAL 继续 = 只补检查员指出没做好的部分）
 RESUMABLE = {FAILED, STOPPED, PAUSED, INTERRUPTED, TIMED_OUT, PARTIAL}
@@ -37,7 +38,7 @@ ANSWERED = {COMPLETED, PARTIAL}
 
 STATUS_TEXT = {
     RUNNING: "进行中", COMPLETED: "已完成", FAILED: "出错", STOPPED: "已停止",
-    PAUSED: "暂停", INTERRUPTED: "被中断", TIMED_OUT: "超时", PARTIAL: "部分完成",
+    PAUSED: "暂停", INTERRUPTED: "被中断", TIMED_OUT: "超时", PARTIAL: "部分完成", DISMISSED: "不做了",
 }
 
 _SECRET_KEY = re.compile(r"(api[_-]?key|token|secret|password|passwd|authorization|cookie)", re.I)
@@ -66,7 +67,7 @@ def new_task_id() -> str:
 
 def _write_atomic(path: Path, data: Any) -> None:
     tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
+    with open(tmp, "w", encoding="utf-8", errors="replace") as f:
         json.dump(data, f, ensure_ascii=False)
         f.flush()
         os.fsync(f.fileno())
@@ -106,7 +107,8 @@ class TaskRun:
             "data": redact(data),
         }
         try:
-            with open(self.dir / "events.jsonl", "a", encoding="utf-8") as f:
+            # errors="replace"：内容里有落单的代理字符（读坏的文件名等）时换成 ?，不能让任务因为记录失败而出错
+            with open(self.dir / "events.jsonl", "a", encoding="utf-8", errors="replace") as f:
                 f.write(json.dumps(ev, ensure_ascii=False) + "\n")
                 f.flush()
                 os.fsync(f.fileno())
@@ -170,6 +172,30 @@ class TaskStore:
                 found.append(meta["task_id"])
         return found
 
+    def recover_stuck(self, older_than: float = 120.0) -> list[str]:
+        """远黛开着、但已经没有任务在跑时：还显示“进行中”的任务（线程意外退出等）标成“被中断”，
+        不然它会一直挂在“正在做”里，停不掉也继续不了。只在确认没有任务在跑时调用。"""
+        found, now = [], time.time()
+        for meta in self.list(limit=0):
+            if meta.get("status") == RUNNING and now - float(meta.get("updated") or 0) > older_than:
+                run = TaskRun(self, meta["task_id"], meta, seq=self._last_seq(meta["task_id"]))
+                run.event("task.interrupted", reason="任务已经没有在运行了（可能中途出错退出）")
+                run.update(status=INTERRUPTED)
+                found.append(meta["task_id"])
+        return found
+
+    def dismiss(self, task_id: str) -> dict:
+        """没做完的任务：你说“不做了”。记录都留着，归到做完 / 放下的那边。"""
+        meta = self.meta(task_id)
+        if meta is None:
+            raise KeyError(task_id)
+        if meta.get("status") not in RESUMABLE:
+            raise ValueError(f"这个任务{STATUS_TEXT.get(meta.get('status'), '')}，不用放下")
+        run = TaskRun(self, task_id, meta, seq=self._last_seq(task_id))
+        run.event("task.dismissed", actor="user", was=meta.get("status"))
+        run.update(status=DISMISSED, dismissed_from=meta.get("status"))
+        return run.meta
+
     # ---------- 读 ----------
 
     def _last_seq(self, task_id: str) -> int:
@@ -221,6 +247,25 @@ class TaskStore:
                     metas.append(m)
         metas.sort(key=lambda m: m.get("created", 0), reverse=True)
         return metas[:limit] if limit else metas
+
+
+STALE_DAYS = 14   # 没做完的放了这么多天没继续，就不再算“等你决定”，归到做完的那边（随时还能继续）
+
+
+def group_tasks(metas: list[dict], now: float | None = None) -> dict[str, list[dict]]:
+    """把任务分成：running（正在做）/ unfinished（没做完、可以继续，最近的）/ done（做完的和放了很久的）。
+    每组都是新的在前。"""
+    now = now or time.time()
+    out: dict[str, list[dict]] = {"running": [], "unfinished": [], "done": []}
+    for m in sorted(metas, key=lambda m: m.get("created", 0), reverse=True):
+        status = m.get("status")
+        if status == RUNNING:
+            out["running"].append(m)
+        elif status in RESUMABLE and now - float(m.get("updated") or m.get("created") or 0) < STALE_DAYS * 86400:
+            out["unfinished"].append(m)
+        else:
+            out["done"].append(m)
+    return out
 
 
 def check_sequence(events: list[dict]) -> list[str]:

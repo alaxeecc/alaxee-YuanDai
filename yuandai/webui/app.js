@@ -51,9 +51,27 @@ function renderMarkdown(src) {
     let list = null, para = [];
     const flushPara = () => { if (para.length) { html += `<p>${para.map(inlineMd).join("<br>")}</p>`; para = []; } };
     const closeList = () => { if (list) { html += `</${list}>`; list = null; } };
-    for (const line of part.split("\n")) {
+    const lines = part.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
       let m;
       if (!line.trim()) { flushPara(); closeList(); continue; }
+      // 表格：| a | b | 下一行是 |---|---|
+      if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i + 1])) {
+        flushPara(); closeList();
+        const cells = (l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => inlineMd(c.trim()));
+        const head = cells(line);
+        let t = `<div class="table-wrap"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>`;
+        i += 2;
+        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) {
+          const row = cells(lines[i]);
+          t += `<tr>${head.map((_, k) => `<td>${row[k] ?? ""}</td>`).join("")}</tr>`;
+          i++;
+        }
+        html += t + "</tbody></table></div>";
+        i--;
+        continue;
+      }
       if ((m = line.match(/^(#{1,4})\s+(.*)$/))) { flushPara(); closeList(); const n = m[1].length; html += `<h${n}>${inlineMd(m[2])}</h${n}>`; continue; }
       if ((m = line.match(/^\s*[-*+]\s+(.*)$/))) { flushPara(); if (list !== "ul") { closeList(); html += "<ul>"; list = "ul"; } html += `<li>${inlineMd(m[1])}</li>`; continue; }
       if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { flushPara(); if (list !== "ol") { closeList(); html += "<ol>"; list = "ol"; } html += `<li>${inlineMd(m[1])}</li>`; continue; }
@@ -66,35 +84,85 @@ function renderMarkdown(src) {
 }
 
 // ================================================================ 视图切换
-// 设置页分栏：一次只看一类（模型、权限、语音……），记住上次看的是哪一栏
+// 设置页两层分栏：上面一排是大类（模型与花费、声音……），下面是这一类里的几页；一次只看一页，不用长长地往下翻。
+// 记住上次看的是哪一页
 const SET_TAB_KEY = "yuandai-settings-tab";
+const TAB_LOADERS = { ext: () => { loadExtensions(true); loadCatalog(); }, evals: () => loadEvals(), improve: () => loadImprove() };
 function showSettingsTab(tab) {
   const tabs = [...document.querySelectorAll(".set-tab")];
   if (!tabs.some((b) => b.dataset.tab === tab)) tab = "model";
-  tabs.forEach((b) => { b.classList.toggle("active", b.dataset.tab === tab); b.setAttribute("aria-selected", b.dataset.tab === tab); });
+  const group = tabs.find((b) => b.dataset.tab === tab).dataset.group;
+  document.querySelectorAll(".set-group").forEach((b) => {
+    b.classList.toggle("active", b.dataset.group === group); b.setAttribute("aria-selected", b.dataset.group === group);
+  });
+  const inGroup = tabs.filter((b) => b.dataset.group === group);
+  tabs.forEach((b) => {
+    b.hidden = b.dataset.group !== group;
+    b.classList.toggle("active", b.dataset.tab === tab); b.setAttribute("aria-selected", b.dataset.tab === tab);
+  });
+  $("#set-tabs").hidden = inGroup.length < 2;   // 这一类只有一页：不用第二排
   document.querySelectorAll(".set-pane").forEach((p) => p.classList.toggle("active", p.dataset.pane === tab));
   try { localStorage.setItem(SET_TAB_KEY, tab); } catch (_) { /* 无痕模式等存不了就算了 */ }
   $("#view-settings").scrollTop = 0;
-  const active = tabs.find((b) => b.dataset.tab === tab);
-  if (active) active.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (TAB_LOADERS[tab]) TAB_LOADERS[tab]();
+  if (tab === "appearance") fillAppearance();
 }
 document.querySelectorAll(".set-tab").forEach((b) => b.addEventListener("click", () => showSettingsTab(b.dataset.tab)));
+// 点大类：打开这一类上次看的那页（没看过就第一页）
+const lastTabOf = {};
+document.querySelectorAll(".set-group").forEach((g) => g.addEventListener("click", () => {
+  const first = document.querySelector(`.set-tab[data-group="${g.dataset.group}"]`);
+  showSettingsTab(lastTabOf[g.dataset.group] || first.dataset.tab);
+}));
+document.querySelectorAll(".set-tab").forEach((b) => b.addEventListener("click", () => { lastTabOf[b.dataset.group] = b.dataset.tab; }));
 
 function showView(name, tab) {
+  if (name === "ext") { name = "settings"; tab = "ext"; }              // 以前的“Skills / MCP”页现在在 设置 → 能力
+  if (name === "evals" || name === "improve") { tab = name; name = "settings"; }
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+  document.body.dataset.view = name;
   if (name === "memory") { loadMemories(); loadMeaning(); }
-  if (name === "ext") loadExtensions(true);
-  if (name === "tasks") { loadTasks(); loadEvals(); loadImprove(); }
+  if (name === "tasks") loadTasks();
   if (name === "settings") {
     let saved = null;
     try { saved = localStorage.getItem(SET_TAB_KEY); } catch (_) { /* 存不了 */ }
     showSettingsTab(tab || (state && !state.configured ? "model" : saved) || "model");
     loadVoice(); loadRouting(); loadCost(); loadPI(); loadAvatar(); loadEyes();
   }
-  if (name === "chat") $("#input").focus();
+  if (name === "chat") { $("#input").focus(); scrollDown(); }
 }
-document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
+// 右边的圆按钮：点“对话”打开对话面板（聊天），其他的打开各自的面板；面板右上角的 × 或 Esc 回到她的房间
+document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => {
+  cancelClosing();
+  showView(b.dataset.view);
+  if (b.dataset.view === "chat") setMode("chat");
+}));
+// 关面板：先让面板淡出、下沉一点（170 毫秒），再回到房间；房间本身的变清楚、变亮由样式里的过渡接上
+let closingTimer = 0;
+function cancelClosing() {
+  if (!closingTimer) return;
+  clearTimeout(closingTimer);
+  closingTimer = 0;
+  document.body.classList.remove("panel-closing");
+}
+function closePanel() {
+  if (document.body.dataset.view === "chat" && document.body.classList.contains("mode-her")) return;
+  const done = () => { closingTimer = 0; document.body.classList.remove("panel-closing"); showView("chat"); setMode("her"); };
+  if (closingTimer) return;
+  if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return done();
+  document.body.classList.add("panel-closing");
+  closingTimer = setTimeout(done, 170);
+}
+$("#panel-close").addEventListener("click", closePanel);
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.defaultPrevented) return;
+  if (!$("#switch-panel").hidden || document.querySelector("dialog[open]")) return;   // 先关掉弹出来的那个
+  const t = e.target;
+  if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT")) return;
+  if (document.body.dataset.view === "chat" && document.body.classList.contains("mode-her")) return;
+  closePanel();
+}, true);
 $("#model-status").addEventListener("click", () => showView("settings", "model"));
 
 // ================================================================ 状态 & 设置
@@ -106,6 +174,7 @@ function providerById(id) { return state.providers.find((p) => p.id === id); }
 function updateSidebar() {
   const s = state.settings;
   $("#model-name").textContent = state.configured ? s.model : "未设置，点这里设置";
+  refreshCostLine();
   $("#model-dot").classList.toggle("ok", state.configured);
   updateSwitcher();
 }
@@ -516,6 +585,7 @@ function addUser(text, isVoice) {
 function addAssistant(answerText, isErr) {
   hideEmpty();
   const row = el("div", "msg assistant");
+  row.append(el("div", "who", "远黛"));
   const steps = el("div", "steps");
   row.append(steps);
   $("#messages").append(row);
@@ -524,19 +594,65 @@ function addAssistant(answerText, isErr) {
   return turn;
 }
 
+// 她在想的时候：小曦（图标里的小精灵）在打字的位置晃，旁边一句“远黛正在想…”
 function setThinking(turn, on) {
   if (turn.thinking) { turn.thinking.remove(); turn.thinking = null; }
   if (on) {
     turn.thinking = el("div", "thinking");
-    turn.thinking.append(el("span", "spinner"), el("span", "", "远黛正在思考…"));
+    const xi = el("img", "xi"); xi.src = xiIcon(); xi.alt = "";
+    turn.thinking.append(xi, el("span", "", "远黛正在想…"));
     turn.row.append(turn.thinking);
   }
+  stageThinking(on);
 }
 
+// 没做成时：一句人话的原因 + 能做什么；接口原样返回的英文 / JSON 收进“原始信息”，需要时再点开
+function renderError(box, text) {
+  const src = (text || "").trim();
+  const cut = src.indexOf("\n\n");
+  let head = cut >= 0 ? src.slice(0, cut) : src;
+  const rest = cut >= 0 ? src.slice(cut + 2).trim() : "";
+  let raw = "";
+  const k = head.indexOf("原始信息：");
+  if (k >= 0) { raw = head.slice(k + 5).trim(); head = head.slice(0, k).trim(); }
+  const title = el("div", "err-title", /停止|停下/.test(head) ? "停下了" : "这次没做成");
+  box.append(title, el("div", "err-why", head || "出了点问题"));
+  if (rest) {
+    const r = el("div", "err-rest");
+    r.innerHTML = renderMarkdown(rest);
+    box.append(r);
+  }
+  if (raw) {
+    const d = el("details", "err-raw");
+    d.append(el("summary", "", "原始信息"), el("code", "", raw));
+    box.append(d);
+  }
+  if (/Key|模型|接口/.test(head) && !/停止|停下/.test(head)) {
+    const go = el("button", "ghost small err-go", "打开模型设置");
+    go.type = "button";
+    go.addEventListener("click", () => showView("settings", "model"));
+    errActs(box).append(go);
+  }
+}
+// 没做成那张卡片底部的一排按钮（“继续这个任务”“打开模型设置”放在一起，不要一个在卡里一个在卡外）
+function errActs(box) {
+  let row = box.querySelector(":scope > .err-acts");
+  if (!row) { row = el("div", "err-acts"); box.append(row); }
+  return row;
+}
+function addResumeButton(turn, status, taskId, goal) {
+  const b = el("button", "primary small resume-btn", status === "partial" ? "把没做好的补上" : "继续这个任务");
+  b.type = "button";
+  b.addEventListener("click", () => { b.disabled = true; resumeTask(taskId, goal); });
+  const card = [...turn.row.querySelectorAll(":scope > .answer.err")].pop();
+  if (card) errActs(card).prepend(b); else turn.row.append(b);
+}
 function setAnswer(turn, text, isErr) {
   const a = el("div", "answer" + (isErr ? " err" : ""));
-  a.innerHTML = renderMarkdown(text || "（没有回答）");
+  if (isErr) renderError(a, text || "（没有回答）");
+  else a.innerHTML = renderMarkdown(text || "（没有回答）");
   turn.row.append(a);
+  if (!isErr) setSubtitle(text);
   scrollDown();
 }
 
@@ -664,9 +780,7 @@ function handleEvent(turn, ev) {
       turn.row.append(el("div", "meta", `${ev.seconds} 秒 · 模型调用 ${ev.model_calls} 次 · 工具 ${ev.tool_calls} 次${extra}`));
     }
     if (ev.resumable && ev.task_id) {
-      const b = el("button", "primary small resume-btn", ev.status === "partial" ? "把没做好的补上" : "继续这个任务");
-      b.addEventListener("click", () => { b.disabled = true; resumeTask(ev.task_id, turn.goal); });
-      turn.row.append(b);
+      addResumeButton(turn, ev.status, ev.task_id, turn.goal);
     }
   }
   scrollDown();
@@ -713,13 +827,14 @@ async function streamTurn(url, body, turn) {
         }
       }
     }
-    if (!gotDone) { setThinking(turn, false); setAnswer(turn, "连接中断了，可以到“任务”页点“继续”。", true); }
+    if (!gotDone) { setThinking(turn, false); setAnswer(turn, "连接中断了，可以到“她在做的事”页点“继续”。", true); }
   } catch (e) {
     setThinking(turn, false);
     setAnswer(turn, e.message, true);
   } finally {
     setRunning(false);
     $("#input").focus();
+    loadChats(); refreshCostLine(); loadTaskBadge();
   }
 }
 
@@ -756,19 +871,32 @@ $("#new-chat").addEventListener("click", async () => {
   if (running) return toast("远黛还在回答，先点“停止”", true);
   try {
     await api("/api/reset", {});
-    document.querySelectorAll("#messages .msg").forEach((m) => m.remove());
-    $("#empty").hidden = false;
+    clearMessages();
     showView("chat");
+    loadChats();
   } catch (e) { toast(e.message, true); }
 });
 
+function clearMessages() {
+  document.querySelectorAll("#messages .msg").forEach((m) => m.remove());
+  $("#empty").hidden = false;
+  setSubtitle("");
+}
+
 async function loadHistory() {
   const r = await api("/api/history");
-  for (const m of r.messages) {
+  currentChat = r.chat_id || "";
+  r.messages.forEach((m, i) => {
     if (m.role === "user") addUser(m.content);
     else if (m.role === "assistant" && m.proactive) addProactive(m.content, m.proactive.id);
-    else if (m.role === "assistant") addAssistant(m.content);
-  }
+    else if (m.role === "assistant" && m.error) {
+      // 没做成的那一轮：照样显示你说的话和原因；是这段对话的最后一条时，还能接着做
+      const turn = addAssistant(m.content, true);
+      if (m.resumable && m.task_id && i === r.messages.length - 1) {
+        addResumeButton(turn, m.status, m.task_id, r.messages[i - 1] ? r.messages[i - 1].content : "");
+      }
+    } else if (m.role === "assistant") addAssistant(m.content);
+  });
   feedAfter = Math.max(feedAfter, r.share_last || 0);
 }
 
@@ -781,7 +909,7 @@ function addProactive(text, id) {
   const turn = addAssistant(text);
   if (id) turn.row.dataset.share = id;
   turn.row.classList.add("proactive");
-  turn.row.insertBefore(el("div", "meta", "她主动说的（在“她的房间”→右上角“设置”里可以调整多久一次或关掉）"), turn.row.firstChild);
+  turn.row.insertBefore(el("div", "meta note", "她主动说的（在“她的房间”→右上角“设置”里可以调整多久一次或关掉）"), turn.row.firstChild);
 }
 async function pollFeed() {
   if (feedBusy) return;
@@ -798,20 +926,120 @@ document.addEventListener("visibilitychange", pollFeed);
 
 // ================================================================ 记忆
 let memoryReq = 0;
+let memAll = [];                 // 全部记忆（新的在前），每条带 info：来龙去脉
+const memState = { kind: "", open: {}, query: "" };
 async function loadMemories() {
-  const list = $("#memory-list");
   const my = ++memoryReq;            // 连续刷新时只显示最后一次的结果，避免重复
   try {
     const r = await api("/api/memories");
     if (my !== memoryReq) return;
     renderKeeper(r.keeper);
-    const showNeg = $("#show-negated").checked;
-    const items = r.memories.filter((m) => showNeg || m.status === "active");
-    list.innerHTML = "";
-    if (!items.length) { list.append(el("div", "empty-list", r.memories.length ? "没有有效的记忆（勾选上面可以查看已否定的）" : "还没有记忆。在上面写下想让远黛记住的事。")); return; }
-    for (const m of items) list.append(renderMemory(m));
+    memAll = r.memories;
+    renderMemoryPage();
   } catch (e) { toast(e.message, true); }
 }
+
+// 一条记忆现在是什么情况：active 在用 / merged 被合并 / corrected 被更正 / denied 你否定的
+function memState_(m) { return (m.info && m.info.state) || (m.status === "active" ? "active" : "denied"); }
+const KIND_ORDER = ["fact", "preference", "plan", "event", "lesson", "other"];
+const KIND_NOTE = { fact: "你是谁、身边的人和事", preference: "你喜欢什么、希望她怎么做", plan: "你打算做的事", event: "发生过的事",
+  lesson: "她被你纠正后总结的做事方法", other: "" };
+const GROUP_PREVIEW = 5, GROUP_PAGE = 30;
+function kindOf(m) { return KIND_ORDER.includes(m.kind) ? m.kind : "other"; }
+function memMatches(m, q) {
+  if (!q) return true;
+  const hay = (m.content + " " + (m.evidence || "") + " " + (m.tags || []).join(" ")).toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+}
+
+function renderMemoryPage() {
+  const active = memAll.filter((m) => memState_(m) === "active");
+  const old = memAll.filter((m) => memState_(m) !== "active");
+  const byId = Object.fromEntries(memAll.map((m) => [m.id, m]));
+  // 概况
+  $("#mem-total").textContent = active.length;
+  const week = active.filter((m) => m.created_at && Date.now() / 1000 - m.created_at < 7 * 86400).length;
+  const guessed = active.filter((m) => m.source === "agent_inferred" && m.kind !== "lesson").length;
+  $("#mem-sub").textContent = [week ? `最近 7 天新记了 ${week} 件` : "最近 7 天没有新记的",
+    guessed ? `${guessed} 件是她猜的` : "", old.length ? `${old.length} 条改过或否定过` : ""].filter(Boolean).join(" · ");
+  // 类别
+  const counts = {};
+  for (const m of active) counts[kindOf(m)] = (counts[kindOf(m)] || 0) + 1;
+  const kinds = $("#mem-kinds");
+  kinds.innerHTML = "";
+  const tab = (id, label, n) => {
+    const b = el("button", "mem-kind" + (memState.kind === id ? " active" : ""));
+    b.type = "button"; b.setAttribute("role", "tab");
+    b.append(el("span", "", label), el("b", "", String(n)));
+    b.addEventListener("click", () => { memState.kind = memState.kind === id ? "" : id; renderMemoryPage(); });
+    kinds.append(b);
+  };
+  tab("", "全部", active.length);
+  for (const k of KIND_ORDER) if (counts[k]) tab(k, MEMORY_KINDS[k], counts[k]);
+  // 分组列表
+  const list = $("#memory-list");
+  list.innerHTML = "";
+  const q = memState.query.trim();
+  const shown = active.filter((m) => (!memState.kind || kindOf(m) === memState.kind) && memMatches(m, q));
+  // 一条都没有时：不摆“0 件事 / 全部 0 / 搜索框”这些空架子，只说清楚怎么开始
+  document.querySelector(".mem-overview").hidden = !memAll.length;
+  if (!active.length && !old.length) {
+    const e = el("div", "card empty-list mem-empty");
+    e.append(el("b", "", "她还不记得你的事"),
+      el("span", "", "聊天时说“记住……”她就会记下；平时聊到的，她也会自己整理。也可以在下面直接写一件。"));
+    list.append(e);
+  } else if (!active.length) {
+    list.append(el("div", "card empty-list", "现在没有生效的记忆。改过的和你否定的在下面。"));
+  } else if (!shown.length) {
+    list.append(el("div", "card empty-list", q ? `没有找到和“${q}”有关的记忆` : "这一类还没有记忆"));
+  }
+  // 和对话、任务一样从上往下按时间排：每一类里早记的在上、最近记的在下；收起时只留最近几条，“展开更早的”在上面
+  const byTime = (xs) => [...xs].sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+  for (const k of KIND_ORDER) {
+    const items = byTime(shown.filter((m) => kindOf(m) === k));
+    if (!items.length) continue;
+    const sec = el("section", "card mem-group");
+    sec.dataset.kind = k;
+    const head = el("header", "mem-group-head");
+    head.append(el("h3", "", MEMORY_KINDS[k]), el("span", "count", String(items.length)));
+    if (KIND_NOTE[k]) head.append(el("span", "hint", KIND_NOTE[k]));
+    sec.append(head);
+    const box = el("div", "mem-rows");
+    // 搜索或只看这一类时全部展开；否则每类先看最近几条
+    const limit = q || memState.kind ? Math.max(GROUP_PAGE, memState.open[k] || 0) : (memState.open[k] || GROUP_PREVIEW);
+    for (const m of items.slice(Math.max(0, items.length - limit))) box.append(renderMemory(m, byId));
+    if (items.length > limit) {
+      const n = limit <= GROUP_PREVIEW ? items.length - limit : Math.min(GROUP_PAGE, items.length - limit);
+      const more = el("button", "mem-more", limit <= GROUP_PREVIEW ? `展开更早的 ${n} 条` : `再显示更早的 ${n} 条`);
+      more.type = "button";
+      more.addEventListener("click", () => {
+        const view = $("#view-memory"), fromBottom = view.scrollHeight - view.scrollTop;
+        memState.open[k] = limit <= GROUP_PREVIEW ? GROUP_PAGE : limit + GROUP_PAGE; renderMemoryPage();
+        view.scrollTop = view.scrollHeight - fromBottom;     // 展开后眼前的内容不跳
+      });
+      sec.append(more);
+    }
+    sec.append(box);
+    if (items.length <= limit && !q && !memState.kind && (memState.open[k] || 0) > GROUP_PREVIEW) {
+      const less = el("button", "mem-more", "收起");
+      less.type = "button";
+      less.addEventListener("click", () => { memState.open[k] = 0; renderMemoryPage(); });
+      sec.append(less);
+    }
+    list.append(sec);
+  }
+  // 改过的和否定的
+  $("#mem-history").hidden = !old.length;
+  $("#mem-history-count").textContent = old.length ? `${old.length} 条` : "";
+  const oldBox = $("#memory-old");
+  oldBox.innerHTML = "";
+  for (const m of byTime(old.filter((m) => memMatches(m, q))).slice(-200)) oldBox.append(renderMemory(m, byId));
+}
+let memSearchTimer = null;
+$("#mem-search").addEventListener("input", (e) => {
+  clearTimeout(memSearchTimer);
+  memSearchTimer = setTimeout(() => { memState.query = e.target.value; renderMemoryPage(); }, 120);
+});
 
 const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "学到的" };
 const MEMORY_VIA = { agent: "聊天时记下", auto: "自动整理", manual: "手动添加" };
@@ -824,8 +1052,9 @@ function renderKeeper(k) {
   if (k.running) s.textContent = "正在整理…";
   else if (k.last_error) s.textContent = `上次整理没成功：${k.last_error}（会自动再试）`;
   else if (k.pending) s.textContent = k.enabled ? `还有 ${k.pending} 段聊天等远黛空闲时整理` : `有 ${k.pending} 段聊天没整理`;
-  else if (k.last_run) s.textContent = "聊天都整理过了（" + new Date(k.last_run * 1000).toLocaleString("zh-CN") + "）";
+  else if (k.last_run) s.textContent = "聊天都整理过了（" + fmtTime(k.last_run) + "）";
   else s.textContent = "";
+  if (k.merge_error && !k.running) s.textContent += `${s.textContent ? " · " : ""}上次合并没成功：${k.merge_error}`;
 }
 
 async function organizeMemories(includeOld, btn) {
@@ -847,6 +1076,20 @@ async function organizeMemories(includeOld, btn) {
 }
 $("#memory-organize").addEventListener("click", (e) => organizeMemories(false, e.currentTarget));
 $("#memory-organize-old").addEventListener("click", (e) => organizeMemories(true, e.currentTarget));
+$("#memory-merge").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  const s = $("#memory-auto-status");
+  s.classList.remove("neg"); s.textContent = "正在找说的是同一件事的记忆…（要调用模型，可能要等十几秒）";
+  try {
+    const r = await api("/api/memories/merge", {});
+    if (!r.ok) toast("合并没成功：" + r.error, true);
+    else toast(r.merged.length ? `合并了 ${r.merged.length} 组（旧的都留着，可以拆开）` : "看过了，没有需要合并的");
+    renderKeeper(r.keeper);
+  } catch (err) { toast(err.message, true); }
+  btn.disabled = false;
+  loadMemories();
+});
 // ----- 按意思找记忆（向量服务）
 let meaningInfo = null;
 function setMeaningResult(text, cls) { const r = $("#mn-result"); r.textContent = text; r.className = "test-result " + (cls || ""); }
@@ -916,49 +1159,96 @@ $("#memory-auto").addEventListener("change", async (e) => {
   catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
 });
 
-function renderMemory(m) {
-  const neg = m.status !== "active";
-  const card = el("div", "memory" + (neg ? " negated" : ""));
+function memWho(m) {
+  return m.kind === "lesson" ? "她从你的纠正里学的" : m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的";
+}
+// 记忆的日子：最近的说“今天 / 昨天 / 3 天前”，更早的说几月几日（不是今年再带上年份）
+function memDate(t) {
+  if (!t) return "";
+  const d = new Date(t * 1000), now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
+  if (t >= start) return "今天";
+  if (t >= start - 86400) return "昨天";
+  const days = Math.ceil((start - t) / 86400);
+  if (days <= 6) return `${days} 天前`;
+  return (d.getFullYear() === now.getFullYear() ? "" : `${d.getFullYear()} 年 `) + `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+}
+
+function renderMemory(m, byId = {}) {
+  const state = memState_(m);
+  const info = m.info || {};
+  const card = el("div", "memory" + (state !== "active" ? " negated " + state : ""));
+  card.dataset.id = m.id;
   const body = el("div", "m-body");
   body.append(el("div", "m-content", m.content));
   const meta = el("div", "m-meta");
-  if (m.created_at) meta.append(el("span", "", new Date(m.created_at * 1000).toLocaleDateString("zh-CN")));
-  if (MEMORY_KINDS[m.kind]) meta.append(el("span", "tag", MEMORY_KINDS[m.kind]));
-  meta.append(el("span", "", m.kind === "lesson" ? "她从你的纠正里学的" : m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的"));
-  if (MEMORY_VIA[m.via]) meta.append(el("span", "", MEMORY_VIA[m.via]));
-  if (m.replaces) meta.append(el("span", "", "更正了旧的一条"));
+  // “你说的 · 手动添加”说的是一回事：你自己写进来的就叫“你写的”
+  const typed = m.via === "manual" && memWho(m) === "你说的";
+  meta.append(el("span", "who " + (m.source === "agent_inferred" && m.kind !== "lesson" ? "guess" : ""), typed ? "你写的" : memWho(m)));
+  if (m.created_at) meta.append(el("span", "", memDate(m.created_at)));
+  if (MEMORY_VIA[m.via] && !typed) meta.append(el("span", "", MEMORY_VIA[m.via]));
+  if (state !== "active" && MEMORY_KINDS[m.kind]) meta.append(el("span", "tag", MEMORY_KINDS[m.kind]));
+  if ((info.parts || []).length) meta.append(el("span", "tag", `合并了 ${info.parts.length} 条`));
+  if (m.replaces && state === "active") meta.append(el("span", "", "更正过"));
   (m.tags || []).forEach((t) => meta.append(el("span", "tag", "#" + t)));
-  if (neg) {
+  if (state === "merged") meta.append(el("span", "badge", "已合并进新的一条"));
+  else if (state === "corrected") meta.append(el("span", "badge warn", "已更正"));
+  else if (state === "denied") {
     const last = (m.events || []).filter((e) => e.action === "negated").pop();
     meta.append(el("span", "badge neg", "已否定" + (last && last.reason ? `：${last.reason}` : "")));
   }
+  // 展开看：依据、合并来历、被谁替代
+  const toggle = el("button", "m-toggle", m.kind === "lesson" ? "你纠正她时说的" : "依据和来历");
+  toggle.type = "button";
+  toggle.addEventListener("click", () => card.classList.toggle("open"));
+  meta.append(toggle);
   body.append(meta);
-  if (m.evidence) body.append(el("div", "m-evidence", m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”` : `依据：“${m.evidence}”`));
-  const btn = el("button", "ghost small", neg ? "撤回否定" : "否定");
-  btn.title = neg ? "让这条记忆重新生效" : "不再作为依据（原文保留，可撤回）";
-  btn.addEventListener("click", async () => {
-    try {
-      if (neg) await api(`/api/memories/${encodeURIComponent(m.id)}/restore`, {});
-      else {
-        const reason = prompt("为什么这条不再适用？（可以不填）", "");
-        if (reason === null) return;
-        await api(`/api/memories/${encodeURIComponent(m.id)}/forget`, { reason });
-      }
-      loadMemories();
-    } catch (e) { toast(e.message, true); }
-  });
-  card.append(body, btn);
+  const more = body;
+  const inner = el("div", "m-more-body m-more");
+  if (m.evidence) inner.append(el("div", "m-evidence", m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”` : `依据：“${m.evidence}”`));
+  if ((info.parts || []).length) {
+    inner.append(el("div", "m-sub", "由这几条合成："));
+    const ul = el("ul", "m-parts");
+    for (const id of info.parts) ul.append(el("li", "", (byId[id] && byId[id].content) || id));
+    inner.append(ul);
+  }
+  if (info.into && byId[info.into]) inner.append(el("div", "m-sub", (state === "merged" ? "合并进了：" : "现在的说法：") + byId[info.into].content));
+  if (m.replaces && byId[m.replaces]) inner.append(el("div", "m-sub", "以前记的是：" + byId[m.replaces].content));
+  if (!inner.children.length) inner.append(el("div", "m-sub", "没有记下原话（" + (MEMORY_VIA[m.via] || "手动添加") + "）"));
+  more.append(inner);
+  card.append(body);
+
+  const acts = el("div", "m-acts");
+  const act = (label, title, fn) => {
+    const b = el("button", "ghost small", label);
+    b.type = "button"; b.title = title;
+    b.addEventListener("click", async () => { try { if ((await fn()) !== false) loadMemories(); } catch (e) { toast(e.message, true); } });
+    acts.append(b);
+  };
+  if (state === "active") {
+    act("否定", "不再作为依据（原文保留，可撤回）", async () => {
+      const reason = prompt("为什么这条不再适用？（可以不填）", "");
+      if (reason === null) return false;
+      await api(`/api/memories/${encodeURIComponent(m.id)}/forget`, { reason });
+    });
+    if ((info.parts || []).length) act("拆开", "恢复成原来的几条", async () => {
+      const r = await api(`/api/memories/${encodeURIComponent(m.id)}/split`, {});
+      toast(`已拆开，恢复了 ${r.restored.length} 条`);
+    });
+  } else if (state === "denied" || state === "corrected") {
+    act("撤回否定", "让这条记忆重新生效", () => api(`/api/memories/${encodeURIComponent(m.id)}/restore`, {}));
+  }
+  if (acts.children.length) card.append(acts);
   return card;
 }
 
-$("#show-negated").addEventListener("change", loadMemories);
 $("#memory-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const content = $("#memory-content").value.trim();
   if (!content) return;
   const tags = $("#memory-tags").value.split(/[\s,，]+/).filter(Boolean);
   try {
-    await api("/api/memories", { content, tags });
+    await api("/api/memories", { content, tags, kind: $("#memory-kind").value });
     $("#memory-content").value = ""; $("#memory-tags").value = "";
     toast("记住了");
     loadMemories();
@@ -970,16 +1260,21 @@ const SKILL_STATUS = { enabled: ["已启用", "ok"], disabled: ["已停用", ""]
 const skillOpen = new Set();        // 展开了“详情”的 Skill
 const MCP_STATUS = { connected: ["已连接", "ok"], connecting: ["连接中", "warn"], error: ["连接失败", "neg"], disabled: ["已停用", ""] };
 
+var mcpBase = null;          // 框里的配置是基于哪一版读到的（保存时带上，文件在别处改过就不覆盖）
+var mcpDirty = false;        // 框里有没保存的修改
+var extPoll = 0;
+async function loadMcpConfig(force) {
+  const c = await api("/api/mcp/config");
+  if (force || !mcpDirty) { $("#mcp-config").value = c.text; mcpDirty = false; mcpBase = c.text; }
+  $("#mcp-path").textContent = "保存在 " + c.path;
+}
 async function loadExtensions(withConfig) {
   try {
     renderExtensions(await api("/api/extensions"));
-    if (withConfig) {
-      const c = await api("/api/mcp/config");
-      $("#mcp-config").value = c.text;
-      $("#mcp-path").textContent = "保存在 " + c.path;
-    }
+    if (withConfig) await loadMcpConfig(false);
   } catch (e) { toast(e.message, true); }
 }
+$("#mcp-config").addEventListener("input", () => { mcpDirty = true; });
 
 function renderExtensions(info) {
   const sl = $("#skill-list");
@@ -1066,10 +1361,100 @@ function renderExtensions(info) {
     card.append(body);
     ml.append(card);
   }
-  if (info.mcp.servers.some((s) => s.status === "connecting")) setTimeout(() => loadExtensions(false), 2000);
+  // 连接中的勤一点看；断开的远黛会自己重连，隔一会儿看一眼（只在这一页开着时）
+  clearTimeout(extPoll);
+  const wait = info.mcp.servers.some((s) => s.status === "connecting") ? 2000
+    : info.mcp.servers.some((s) => s.status === "error") ? 8000 : 0;
+  if (wait) extPoll = setTimeout(() => { if (ml.offsetParent) { loadExtensions(false); loadCatalog(); } }, wait);
 }
 
 $("#refresh-ext").addEventListener("click", () => loadExtensions(false));
+
+// ---------- 给她加本事（精选的 Skills / MCP）----------
+const CAT_STATE = { connected: ["已连上", "ok"], connecting: ["连接中…", "warn"], error: ["没连上", "neg"], disabled: ["已停用", ""],
+  on: ["已加上", "ok"], off: ["已停用", ""] };
+function renderCatalog(c) {
+  const list = $("#catalog-list");
+  list.innerHTML = "";
+  const rt = $("#catalog-runtime");
+  const missing = Object.entries(c.runtimes).filter(([, v]) => !v.path).map(([k, v]) => [k, v.name]);
+  rt.hidden = !missing.length;
+  rt.innerHTML = "";
+  if (missing.length) {
+    rt.append(el("span", "", `有几项需要先准备运行环境（${missing.map((m) => m[1]).join("、")}）。点一下会装进远黛自己的环境里，不改系统设置，大约要下载 30–60 MB。`));
+    for (const [k, name] of missing) {
+      const b = el("button", "ghost small go", "准备 " + name);
+      b.type = "button";
+      b.addEventListener("click", () => catalogCall(`/api/ext/runtime/${k}`, b, "正在下载安装…"));
+      rt.append(b);
+    }
+  }
+  for (const it of c.items) {
+    const card = el("div", "cat-item" + (it.added ? " added" : "") + (it.advanced ? " advanced" : ""));
+    card.dataset.id = it.id;
+    const top = el("div", "cat-top");
+    top.append(el("span", "cat-type " + it.type, it.type === "skill" ? "Skill" : "MCP"), el("b", "", it.name));
+    if (it.advanced) top.append(el("span", "badge warn", "进阶"));
+    const st = it.added ? CAT_STATE[it.state] : null;
+    if (st) top.append(el("span", "badge " + st[1], st[0] + (it.state === "connected" && it.tools ? ` · ${it.tools} 个功能` : "")));
+    card.append(top);
+    card.append(el("p", "cat-gives", it.gives));
+    card.append(el("p", "cat-try", `试试对她说：“${it.try}”`));
+    if (it.warn) card.append(el("p", "cat-warn", it.warn));
+    if (it.added && it.error) card.append(el("p", "hint err", it.error));
+    if (it.conflict) card.append(el("p", "hint err", "mcp.json 里已经有一个同名的服务（你自己加的），这一项没有覆盖它"));
+    const foot = el("div", "cat-foot");
+    foot.append(el("small", "hint", it.source));
+    if (it.blocked && (!it.added || it.type === "skill")) {
+      const note = el("small", "cat-blocked", it.blocked);
+      if (it.type === "skill") {
+        const go = el("button", "link", "去打开");
+        go.type = "button";
+        go.addEventListener("click", () => showView("settings", "perm"));
+        note.append(go);
+      }
+      foot.append(note);
+    }
+    const btn = el("button", it.added ? "ghost small" : "primary small", it.added ? "拿掉" : "加上");
+    btn.type = "button";
+    btn.disabled = !it.added && it.type === "mcp" && !!it.blocked;
+    btn.addEventListener("click", () => {
+      if (!it.added && it.advanced && !confirm(`${it.name}：${it.warn}\n\n确定加上吗？`)) return;
+      catalogCall(`/api/ext/catalog/${it.id}/${it.added ? "remove" : "add"}`, btn, it.added ? "正在拿掉…" : (it.type === "mcp" ? "正在连接…（第一次要下载）" : "正在下载…"));
+    });
+    foot.append(btn);
+    card.append(foot);
+    list.append(card);
+  }
+}
+async function loadCatalog() {
+  try { renderCatalog(await api("/api/ext/catalog")); } catch (e) { $("#catalog-result").textContent = e.message; }
+}
+async function catalogCall(url, btn, busyText) {
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = busyText;
+  const out = $("#catalog-result");
+  out.className = "hint"; out.textContent = "";
+  try {
+    const r = await api(url, {});
+    renderCatalog(r);
+    out.textContent = r.message || "";
+    out.className = "hint " + (r.ok ? "ok" : "err");
+    toast(r.message || "好了", !r.ok);
+    loadExtensions(false);
+    loadMcpConfig(false).catch(() => {});
+  } catch (e) {
+    out.textContent = e.message; out.className = "hint err";
+    toast(e.message, true);
+    btn.disabled = false; btn.textContent = label;
+    // 错误写在这一项上，一直留着（只弹一下提示，容易以为“加上又消失了”）
+    const card = btn.closest(".cat-item");
+    if (card) {
+      card.querySelector(".cat-error")?.remove();
+      card.insertBefore(el("p", "hint err cat-error", "没加上：" + e.message), card.querySelector(".cat-foot"));
+    }
+  }
+}
 
 async function skillAction(path, body, button, doneText) {
   if (button) button.disabled = true;
@@ -1221,7 +1606,7 @@ async function showSkillReport(name, id, out) {
     out.append(det);
   }
 }
-$("#goto-ext").addEventListener("click", () => showView("ext"));
+$("#goto-ext").addEventListener("click", () => showView("settings", "ext"));
 $("#open-skills").addEventListener("click", async () => {
   try {
     const r = await api("/api/skills-folder", {});
@@ -1232,11 +1617,17 @@ async function mcpAction(path, body, btn, doneText) {
   btn.disabled = true;
   const old = btn.textContent;
   btn.textContent = "连接中…（第一次可能要下载，最多约 1 分钟）";
-  try { renderExtensions(await api(path, body)); toast(doneText); }
-  catch (e) { toast(e.message, true); }
-  finally { btn.disabled = false; btn.textContent = old; }
+  try {
+    renderExtensions(await api(path, body));
+    toast(doneText);
+    await loadMcpConfig(true);
+    loadCatalog();
+  } catch (e) {
+    toast(e.message, true);
+    if (path === "/api/mcp/config" && /别处改过/.test(e.message)) await loadMcpConfig(true).catch(() => {});
+  } finally { btn.disabled = false; btn.textContent = old; }
 }
-$("#mcp-save").addEventListener("click", (e) => mcpAction("/api/mcp/config", { text: $("#mcp-config").value }, e.currentTarget, "已保存"));
+$("#mcp-save").addEventListener("click", (e) => mcpAction("/api/mcp/config", { text: $("#mcp-config").value, base: mcpBase }, e.currentTarget, "已保存"));
 $("#mcp-reload").addEventListener("click", (e) => mcpAction("/api/mcp/reload", {}, e.currentTarget, "已重新连接"));
 
 // ================================================================ 任务
@@ -1245,7 +1636,7 @@ const TASK_STATUS = {
   timed_out: "warn", partial: "warn",
 };
 const EVENT_LABELS = {
-  "task.started": "开始", "task.resumed": "继续", "task.interrupted": "被中断", "task.completed": "完成",
+  "task.started": "开始", "task.resumed": "继续", "task.interrupted": "被中断", "task.completed": "完成", "task.dismissed": "你说不做了",
   "task.failed": "出错", "task.stopped": "停止", "task.paused": "暂停", "task.repair_requested": "要求修正",
   "model.responded": "模型回复", "model.failed": "模型出错", "tool.called": "调用工具", "tool.finished": "工具结果",
   "tool.unknown_outcome": "结果不明", "verification.finished": "完成检查",
@@ -1254,7 +1645,16 @@ const EVENT_LABELS = {
   "task.timed_out": "超时", "task.partial": "部分完成", "task.time_limit": "到了时间上限", "task.spinning": "原地打转，先停下", "task.resume_note": "继续前的进度说明",
   "tool.abandoned": "不再等这个工具", "model.abandoned": "不再等模型", "skill.loaded": "使用 Skill",
 };
-function fmtTime(t) { return t ? new Date(t * 1000).toLocaleString("zh-CN", { hour12: false }) : ""; }
+// 时间说人话：今天 11:23、昨天 09:10、11 月 2 日 10:00（不是今年再带上年份），不写到秒
+function fmtTime(t) {
+  if (!t) return "";
+  const d = new Date(t * 1000), now = new Date();
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
+  if (t >= start) return "今天 " + hm;
+  if (t >= start - 86400) return "昨天 " + hm;
+  return (d.getFullYear() === now.getFullYear() ? "" : `${d.getFullYear()} 年 `) + `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${hm}`;
+}
 
 function eventText(e) {
   const d = e.data || {};
@@ -1276,58 +1676,170 @@ function eventText(e) {
   return d.error || d.reason || (d.answer || "").slice(0, 160) || "";
 }
 
-let taskReq = 0;
-async function loadTasks() {
-  const my = ++taskReq;
-  let r;
-  try { r = await api("/api/tasks"); } catch (e) { return toast(e.message, true); }
-  if (my !== taskReq) return;
+function renderTask(t) {
+  const card = el("div", "memory task");
+  const body = el("div", "m-body");
+  body.append(el("div", "m-content", t.goal || "（空）"));
+  const meta = el("div", "m-meta");
+  meta.append(el("span", "badge " + (TASK_STATUS[t.status] || ""), t.status_text));
+  if (t.verification) meta.append(el("span", "badge " + (VERDICT[t.verification.verdict] || VERDICT.unsure)[1], (VERDICT[t.verification.verdict] || VERDICT.unsure)[0]));
+  meta.append(el("span", "", taskTime(t.created)));
+  const counts = [t.model_calls ? `模型 ${t.model_calls} 次` : "", t.tool_calls ? `工具 ${t.tool_calls} 次` : "", t.runs > 1 ? `做了 ${t.runs} 次` : ""].filter(Boolean);
+  if (counts.length) meta.append(el("span", "", counts.join(" · ")));
+  body.append(meta);
+  if (t.error && !["completed", "partial", "dismissed"].includes(t.status)) {
+    // 和对话里一样：一句人话的原因，做到哪一步，接口原话收起来
+    const err = el("div", "answer err task-error");
+    renderError(err, t.error);
+    err.querySelector(".err-title")?.remove();          // 上面已经有“出错 / 已停止”的标签
+    err.querySelector(".err-go")?.remove();
+    body.append(err);
+  }
+  const detail = el("details", "task-events");
+  detail.append(el("summary", "", "查看过程"));
+  detail.addEventListener("toggle", async () => {
+    if (!detail.open || detail.dataset.loaded) return;
+    detail.dataset.loaded = "1";
+    try {
+      const d = await api(`/api/tasks/${encodeURIComponent(t.task_id)}`);
+      const ol = el("ol", "event-list");
+      for (const e of d.events) {
+        const li = el("li");
+        li.append(el("b", "", EVENT_LABELS[e.type] || e.type), el("span", "", " " + eventText(e)));
+        ol.append(li);
+      }
+      if (d.sequence_problems.length) ol.append(el("li", "err", "记录不完整：" + d.sequence_problems.join("；")));
+      detail.append(ol);
+    } catch (e) { detail.append(el("div", "hint err", e.message)); }
+  });
+  body.append(detail);
+  card.append(body);
+  const acts = el("div", "task-acts");
+  if (t.resumable) {
+    const b = el("button", "ghost small go", "继续");
+    b.addEventListener("click", () => resumeTask(t.task_id, t.goal));
+    const drop = el("button", "ghost small", "不做了");
+    drop.title = "放下这件事：记录都留着，挪到“做完 / 放下的”里";
+    drop.addEventListener("click", () => dismissTask(`/api/tasks/${encodeURIComponent(t.task_id)}/dismiss`, drop));
+    acts.append(b, drop);
+  } else if (t.status === "running") {
+    const b = el("button", "ghost small", "停下");
+    b.addEventListener("click", async () => {
+      b.disabled = true; b.textContent = "正在停…";
+      try { await api("/api/stop", {}); } catch (e) { toast(e.message, true); }
+      setTimeout(loadTasks, 1500);
+    });
+    acts.append(b);
+  }
+  if (acts.children.length) card.append(acts);
+  return card;
+}
+async function dismissTask(url, btn) {
+  btn.disabled = true;
+  try {
+    const r = await api(url, {});
+    if (r.dismissed !== undefined) toast(`放下了 ${r.dismissed} 件（记录都在“做完 / 放下的”里）`);
+    await loadTasks(); loadTaskBadge();
+  } catch (e) { toast(e.message, true); btn.disabled = false; }
+}
+
+// 做完的按日子分组：今天 / 昨天 / 这周 / 某年某月
+// 任务卡片上的时间：今天、昨天只写几点（上面的分组已经写了哪天），更早的写日期
+function taskTime(t) {
+  if (!t) return "";
+  const d = new Date(t * 1000), now = new Date();
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
+  if (t >= start) return hm;
+  if (t >= start - 86400) return "昨天 " + hm;
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${hm}`;
+}
+function dayLabel(t) {
+  const d = new Date(t * 1000), now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
+  if (t >= start) return "今天";
+  if (t >= start - 86400) return "昨天";
+  if (t >= start - 6 * 86400) return "这周";
+  return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
+}
+let taskReq = 0, taskDone = [], taskDoneTotal = 0;
+const taskOpen = {};
+function taskSection(title, items, opts = {}) {
+  const sec = el("section", "card task-group" + (opts.cls ? " " + opts.cls : ""));
+  const head = el("header", "mem-group-head");
+  head.append(el("h3", "", title), el("span", "count", String(opts.count ?? items.length)));
+  if (opts.note) head.append(el("span", "hint", opts.note));
+  if (opts.action) head.append(opts.action);
+  sec.append(head);
+  // items 已经按时间从早到晚排好；收起时只留最近的几件（在下面），“展开更早的”放在上面
+  const limit = opts.preview && !taskOpen[title] ? opts.preview : items.length;
+  if (items.length > limit) {
+    const more = el("button", "mem-more", `展开更早的 ${items.length - limit} 件`);
+    more.type = "button";
+    more.addEventListener("click", () => {
+      const view = $("#view-tasks"), fromBottom = view.scrollHeight - view.scrollTop;
+      taskOpen[title] = true; renderTaskGroups();
+      view.scrollTop = view.scrollHeight - fromBottom;     // 展开后眼前的内容不跳
+    });
+    sec.append(more);
+  }
+  const box = el("div", "mem-rows");
+  for (const t of items.slice(items.length - limit)) box.append(renderTask(t));
+  sec.append(box);
+  return sec;
+}
+let taskData = null;
+function renderTaskGroups() {
+  const r = taskData;
   const list = $("#task-list");
   list.innerHTML = "";
-  if (!r.tasks.length) list.append(el("div", "empty-list", "还没有任务。在“对话”里交给远黛一件事，就会出现在这里。"));
-  for (const t of r.tasks) {
-    const card = el("div", "memory task");
-    const body = el("div", "m-body");
-    body.append(el("div", "m-content", t.goal || "（空）"));
-    const meta = el("div", "m-meta");
-    meta.append(el("span", "badge " + (TASK_STATUS[t.status] || ""), t.status_text));
-    if (t.verification) meta.append(el("span", "badge " + (VERDICT[t.verification.verdict] || VERDICT.unsure)[1], (VERDICT[t.verification.verdict] || VERDICT.unsure)[0]));
-    meta.append(el("span", "", fmtTime(t.created)));
-    meta.append(el("span", "", `模型 ${t.model_calls} 次 · 工具 ${t.tool_calls} 次` + (t.runs > 1 ? ` · 做了 ${t.runs} 次` : "")));
-    body.append(meta);
-    if (t.error && t.status !== "completed" && t.status !== "partial") {
-      const err = el("div", "hint err task-error");
-      err.innerHTML = renderMarkdown(t.error);
-      body.append(err);
-    }
-    const detail = el("details", "task-events");
-    detail.append(el("summary", "", "查看过程"));
-    detail.addEventListener("toggle", async () => {
-      if (!detail.open || detail.dataset.loaded) return;
-      detail.dataset.loaded = "1";
-      try {
-        const d = await api(`/api/tasks/${encodeURIComponent(t.task_id)}`);
-        const ol = el("ol", "event-list");
-        for (const e of d.events) {
-          const li = el("li");
-          li.append(el("b", "", EVENT_LABELS[e.type] || e.type), el("span", "", " " + eventText(e)));
-          ol.append(li);
-        }
-        if (d.sequence_problems.length) ol.append(el("li", "err", "记录不完整：" + d.sequence_problems.join("；")));
-        detail.append(ol);
-      } catch (e) { detail.append(el("div", "hint err", e.message)); }
-    });
-    body.append(detail);
-    card.append(body);
-    if (t.resumable) {
-      const b = el("button", "primary", "继续");
-      b.addEventListener("click", () => resumeTask(t.task_id, t.goal));
-      card.append(b);
-    }
-    list.append(card);
+  const counts = $("#task-counts");
+  counts.innerHTML = "";
+  const stat = (n, label, cls) => { const d = el("div", "task-count " + (cls || "")); d.append(el("b", "", String(n)), el("span", "", label)); counts.append(d); };
+  stat(r.running.length, "正在做", r.running.length ? "warn" : "");
+  stat(r.unfinished.length, "没做完", r.unfinished.length ? "neg" : "");
+  stat(taskDoneTotal, "做完 / 放下的");
+  if (!r.running.length && !r.unfinished.length && !taskDoneTotal) {
+    list.append(el("div", "card empty-list", "还没有任务。在“对话”里交给远黛一件事，就会出现在这里。"));
   }
+  // 和对话一样从上往下按时间排：最早做完的在最上面，往下是没做完的，最下面是正在做的（离输入框最近、打开就看到）
+  const byTime = (xs) => [...xs].sort((a, b) => (a.created || 0) - (b.created || 0));
+  const byDay = new Map();
+  for (const t of byTime(taskDone)) {
+    const k = dayLabel(t.created || 0);
+    if (!byDay.has(k)) byDay.set(k, []);
+    byDay.get(k).push(t);
+  }
+  const days = [...byDay];
+  days.forEach(([k, items], i) => list.append(taskSection(k, items, { preview: i === days.length - 1 ? 8 : 3, cls: "done" })));
+  if (r.unfinished.length) {
+    const all = el("button", "ghost small", "全部不做了");
+    all.type = "button";
+    all.addEventListener("click", () => {
+      if (confirm(`把这 ${r.unfinished.length} 件没做完的都放下？记录都留着，挪到“做完 / 放下的”里。`)) dismissTask("/api/tasks/dismiss-unfinished", all);
+    });
+    list.append(taskSection("没做完，可以继续", byTime(r.unfinished), { cls: "attention", note: "点“继续”接着做；不想做了点“不做了”", preview: 5, action: all }));
+  }
+  if (r.running.length) list.append(taskSection("正在做", byTime(r.running)));
+  const more = $("#tasks-more");
+  more.hidden = taskDone.length >= taskDoneTotal;
+  more.textContent = `再看更早的 ${Math.min(20, taskDoneTotal - taskDone.length)} 件（还有 ${taskDoneTotal - taskDone.length} 件）`;
 }
-$("#tasks-refresh").addEventListener("click", loadTasks);
+async function loadTasks(append = false) {
+  const my = ++taskReq;
+  let r;
+  try { r = await api(`/api/tasks/overview?offset=${append ? taskDone.length : 0}&limit=20`); } catch (e) { return toast(e.message, true); }
+  if (my !== taskReq) return;
+  taskData = r;
+  taskDone = append ? taskDone.concat(r.done) : r.done;
+  taskDoneTotal = r.done_total;
+  const view = $("#view-tasks"), fromBottom = view.scrollHeight - view.scrollTop;
+  renderTaskGroups();
+  // 刚打开：停在最下面（最近的事）；往上加载更早的：眼前的内容不跳
+  view.scrollTop = append ? view.scrollHeight - fromBottom : view.scrollHeight;
+}
+$("#tasks-more").addEventListener("click", () => loadTasks(true));
+$("#tasks-refresh").addEventListener("click", () => loadTasks());
 
 // ---------- 能力评估 ----------
 let evalTimer = null;
@@ -2328,20 +2840,288 @@ $("#voice-install-btn").addEventListener("click", async () => {
   }
 });
 
-(async () => {
-  checkStale();
-  try {
-    await loadState();
-    await loadHistory();
-    pollFeed();
-    if (state.interrupted && state.interrupted.length) {
-      toast(`有 ${state.interrupted.length} 个任务上次没做完，可以在左边“任务”页点“继续”`);
-    }
-    if (!state.configured) showView("settings");
-    else $("#input").focus();
-  } catch (e) {
-    toast("连接远黛失败：" + e.message, true);
+// ================================================================ 外观：晨粉 / 暮粉、图标、动效
+// 跟着时间：6–18 点晨粉（A），其余暮粉（B）；设置 → 形象与房间 → 界面外观 可以固定一种。只存在这台电脑的浏览器里。
+let presenceInfo = null, presenceBusy = false;   // 她此刻（下面“她此刻”一节用）
+const THEME_KEY = "yuandai-theme", CALM_KEY = "yuandai-calm", HOME_KEY = "yuandai-home", MODE_KEY = "yuandai-mode";
+function lsGet(k, d) { try { return localStorage.getItem(k) ?? d; } catch (_) { return d; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) { /* 存不了就算了 */ } }
+function themeNow() {
+  const pref = lsGet(THEME_KEY, "auto");
+  if (pref === "a" || pref === "b") return pref;
+  const h = new Date().getHours();
+  return h >= 6 && h < 18 ? "a" : "b";
+}
+function xiIcon() { return `/static/icons/xi-${document.documentElement.dataset.theme === "b" ? "night" : "day"}.svg`; }
+function applyTheme() {
+  const t = themeNow(), root = document.documentElement;
+  const icon = `/static/icons/icon-${t === "a" ? "day" : "night"}.svg`;
+  if (root.dataset.theme !== t) root.dataset.theme = t;
+  if (!$("#favicon").href.endsWith(icon)) $("#favicon").href = icon;
+  if (!$("#brand-icon").src.endsWith(icon)) $("#brand-icon").src = icon;
+  document.querySelectorAll("img.xi").forEach((i) => { if (!i.src.endsWith(xiIcon())) i.src = xiIcon(); });
+  root.classList.toggle("calm", lsGet(CALM_KEY, "0") === "1");
+  if (presenceInfo) renderPresence(presenceInfo);    // 房间图也跟着白天 / 晚上换
+}
+setInterval(applyTheme, 60000);
+applyTheme();
+
+function fillAppearance() {
+  const pick = (name, v) => document.querySelectorAll(`input[name="${name}"]`).forEach((i) => { i.checked = i.value === v; });
+  pick("ui-theme", lsGet(THEME_KEY, "auto"));
+  pick("ui-home", lsGet(HOME_KEY, "last"));
+  $("#ui-calm").checked = lsGet(CALM_KEY, "0") === "1";
+}
+document.querySelectorAll('input[name="ui-theme"]').forEach((i) => i.addEventListener("change", () => { lsSet(THEME_KEY, i.value); applyTheme(); }));
+document.querySelectorAll('input[name="ui-home"]').forEach((i) => i.addEventListener("change", () => lsSet(HOME_KEY, i.value)));
+$("#ui-calm").addEventListener("change", (e) => { lsSet(CALM_KEY, e.target.checked ? "1" : "0"); applyTheme(); });
+
+// ================================================================ 主画面：聊天为主 / 陪伴（她为主）
+// 陪伴：她的房间铺满窗口，她说的话变成字幕，输入框浮在下面；对话记录还在，切回“聊天”就看得到。
+let mode = "chat";
+// 房间图（setMode 在页面一打开就会用到，所以放在它前面：放在后面时，上次停在“陪伴”会让整页脚本中断）
+const ROOM_SHOTS = { bedroom: true, living: true, kitchen: false, hall: false, closet: false, bath: false };
+function roomImage(room) {
+  if (!(room in ROOM_SHOTS)) room = "bedroom";
+  if (!ROOM_SHOTS[room]) return `/static/rooms/${room}.jpg`;
+  const pref = lsGet(THEME_KEY, "auto"), h = new Date().getHours();   // 设置里可以固定白天 / 夜里
+  const when = pref === "a" ? "day" : pref === "b" ? "night"
+    : h >= 7 && h < 17 ? "day" : (h >= 17 && h < 19) || (h >= 5 && h < 7) ? "dusk" : "night";
+  return `/static/rooms/${room}_${when}.jpg`;
+}
+const NEED_LABEL = { plant_water: "花的水分", desk_tidy: "书桌整洁" };
+const ROOM_NAMES = { bedroom: "卧室", living: "客厅", kitchen: "厨房", hall: "玄关", closet: "衣帽间", bath: "浴室" };
+function setMode(m) {
+  mode = m === "her" ? "her" : "chat";
+  document.body.classList.toggle("mode-her", mode === "her");
+  document.querySelectorAll(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mode === mode); b.setAttribute("aria-selected", b.dataset.mode === mode);
+  });
+  lsSet(MODE_KEY, mode);
+  if (mode === "chat") scrollDown();
+  if (presenceInfo) renderPresence(presenceInfo);
+  else if (!$("#stage-img").dataset.src) {
+    $("#stage-img").dataset.src = roomImage("bedroom");
+    $("#stage-img").style.backgroundImage = `url("${roomImage("bedroom")}")`;
   }
+}
+document.querySelectorAll(".seg-btn").forEach((b) => b.addEventListener("click", () => { showView("chat"); setMode(b.dataset.mode); }));
+$("#presence").addEventListener("click", () => { showView("chat"); setMode("her"); });
+$("#now-pic").addEventListener("click", () => setMode("her"));
+{
+  const home = lsGet(HOME_KEY, "last");
+  setMode(home === "last" ? lsGet(MODE_KEY, "her") : home);
+}
+
+// 房间里的字幕：像电影字幕一样只放一两句。长回答（有标题、列表、表格、代码）只放第一段，
+// 下面一个“看完整的”打开对话；不再把整篇压成一行带着 | --- 1. 的乱码。
+const SUB_MAX = 90;
+function subtitleOf(text) {
+  const src = (text || "").replace(/\r/g, "").replace(/【动作：[^】]*】/g, "").trim();
+  if (!src) return { text: "", more: false };
+  const blocks = src.split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean);
+  const isProse = (b) => !/^(#{1,6}\s|[-*+]\s|\d+[.)]\s|\||```|>)/.test(b);
+  let first = blocks.find(isProse) || blocks[0];
+  first = first.replace(/```[\s\S]*?```/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[#*`>|]/g, "").replace(/\s+/g, " ").trim();
+  let more = blocks.length > 1 || /```/.test(src);
+  if (first.length > SUB_MAX) {
+    const cut = first.slice(0, SUB_MAX);
+    const end = Math.max(cut.lastIndexOf("。"), cut.lastIndexOf("！"), cut.lastIndexOf("？"), cut.lastIndexOf("；"));
+    first = end > SUB_MAX * 0.4 ? cut.slice(0, end + 1) : cut.replace(/[，、,\s]*$/, "") + "…";
+    more = true;
+  }
+  return { text: first, more };
+}
+function setSubtitle(text) {
+  const { text: t, more } = subtitleOf(text);
+  $("#stage-sub-text").textContent = t;
+  $("#stage-more").hidden = !more;
+  $("#stage-sub").classList.toggle("empty", !t);
+}
+$("#stage-more").addEventListener("click", () => { showView("chat"); setMode("chat"); });
+function stageThinking(on) {
+  const sub = $("#stage-sub");
+  sub.classList.toggle("thinking", on);
+  if (on) {
+    $("#stage-sub-text").textContent = "";
+    $("#stage-more").hidden = true;
+    const xi = el("img", "xi"); xi.src = xiIcon(); xi.alt = "";
+    $("#stage-sub-text").append(xi, document.createTextNode(" 她在想…"));
+    sub.classList.remove("empty");
+  }
+}
+// 陪伴模式下按空格：开始 / 结束语音通话（光标在输入框里时空格还是空格）
+document.addEventListener("keydown", (e) => {
+  if (e.code !== "Space" || mode !== "her" || e.repeat || !$("#view-chat").classList.contains("active")) return;
+  const t = e.target;
+  if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT" || t.isContentEditable || t.tagName === "BUTTON")) return;
+  e.preventDefault();
+  $("#voice-btn").click();
+});
+
+// ================================================================ 她此刻：在哪个房间、在做什么（顶上的光球 + 右边的小窗 + 陪伴的背景）
+function renderPresence(info) {
+  presenceInfo = info;
+  const s = info.state;
+  let where = "在家", doing = "", room = "bedroom", roomName = "她的家";
+  if (s) {
+    room = s.room || room;
+    roomName = (info.rooms && info.rooms[room]) || ROOM_NAMES[room] || roomName;
+    doing = (s.activity && s.activity.text) || "";
+    if (s.phase === "at_screen" || s.phase === "turned") doing = s.speaking ? "在跟你说话" : "在看着你";
+    else if (s.move) doing = "正在走过去";
+    if (s.thinking || running) doing = "在想事情";
+    where = `在${roomName}` + (doing ? ` · ${doing}` : "");
+  } else if (info.error) {
+    where = "在线";
+  }
+  $("#presence-where").textContent = where;
+  $("#presence").title = where + "（点一下看着她）";
+  $("#presence-orb").classList.toggle("busy", running);
+  $("#now-room").textContent = roomName;
+  $("#now-doing").textContent = s ? (doing || "在家") : (info.error ? "她的房间没有打开：" + info.error : "…");
+  const img = roomImage(room);
+  const bg = `url("${img}")`;
+  if ($("#now-pic").style.backgroundImage !== bg) $("#now-pic").style.backgroundImage = bg;
+  if ($("#stage-img").dataset.src !== img) { $("#stage-img").dataset.src = img; $("#stage-img").style.backgroundImage = bg; }
+  $("#stage-room").textContent = s ? `${roomName}${doing ? " · " + doing : ""}` : "";
+  // 心情、精神这些（有就显示，最多 3 个）
+  const mood = $("#now-mood");
+  mood.innerHTML = "";
+  if (s && s.needs) {
+    Object.entries(s.needs).filter(([k]) => NEED_LABEL[k]).slice(0, 3)
+      .forEach(([k, v]) => mood.append(el("span", "", `${NEED_LABEL[k]} ${Math.round(v)}%`)));
+  }
+  if (s && s.book && s.book.title) mood.append(el("span", "", `在读《${s.book.title}》`));
+  mood.hidden = !mood.children.length;
+  // 今天：她家里最近的 4 件事，按时间从上往下（最新的在最下面）；小卡片里不套能滚的框
+  const list = $("#today-list");
+  list.innerHTML = "";
+  // 同一句话连着出现好几次（比如“远黛这段时间没在运行”）只留最新的一条
+  const evs = [];
+  for (const e of (info.today || []).filter((e) => e.text).reverse()) {
+    if (evs.some((x) => x.text === e.text)) continue;
+    evs.push(e);
+    if (evs.length >= 4) break;
+  }
+  evs.reverse();
+  for (const e of evs) {
+    const li = el("li");
+    li.append(el("time", "", new Date(e.t * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })), el("span", "", e.text));
+    list.append(li);
+  }
+  list.hidden = !evs.length;
+}
+async function loadPresence() {
+  if (presenceBusy) return;
+  presenceBusy = true;
+  try { renderPresence(await api("/api/world")); } catch (_) { /* 后台关了：下次再试 */ } finally { presenceBusy = false; }
+}
+setInterval(() => { if (document.visibilityState === "visible") loadPresence(); }, 15000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadPresence(); applyTheme(); } });
+
+// ================================================================ 花费一行（左下角）+ “今天”小窗
+let costBusy = false;
+async function refreshCostLine() {
+  if (costBusy) return;
+  costBusy = true;
+  try {
+    const u = await api("/api/usage");
+    const sm = u.summary || u;
+    const cur = (sm.currency || "USD") === "USD" ? "$" : (sm.currency || "") + " ";
+    const fmt = (v) => v <= 0 ? cur + "0" : v < 0.01 ? "不到 " + cur + "0.01" : cur + v.toFixed(2);  // 小钱不写一串 0
+    if (sm.today && sm.month) {
+      $("#model-cost").textContent = `今天 ${fmt(sm.today.cost || 0)} · 本月 ${fmt(sm.month.cost || 0)}`;
+      const mini = $("#today-mini");
+      mini.innerHTML = "";
+      const p1 = el("p"); p1.append(el("span", "", "和你聊、帮你做事"), el("b", "", `${sm.today.calls || 0} 次`));
+      const p2 = el("p"); p2.append(el("span", "", "今天花了"), el("b", "", fmt(sm.today.cost || 0)));
+      mini.append(p1, p2);
+    }
+  } catch (_) { /* 没有花费记录也没关系 */ } finally { costBusy = false; }
+}
+
+// ================================================================ 以前的对话（左边栏）
+let currentChat = "";
+function agoText(t) {
+  const d = new Date(t * 1000), now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  const days = Math.floor((now - d) / 86400000);
+  return days < 7 ? `${Math.max(1, days)} 天前` : `${d.getMonth() + 1}/${d.getDate()}`;
+}
+async function loadChats() {
+  let r;
+  try { r = await api("/api/chats"); } catch (_) { return; }
+  currentChat = r.current || currentChat;
+  const box = $("#history-list");
+  box.innerHTML = "";
+  if (!r.chats.length) { box.append(el("div", "history-empty", "说过的话会存在这里，点一下就能接着聊。")); return; }
+  for (const c of r.chats) {
+    const item = el("div", "history-item" + (c.id === currentChat ? " current" : ""));
+    const open = el("button", "h-open");
+    open.type = "button";
+    open.title = c.title;
+    open.append(el("span", "h-title", c.title), el("small", "", agoText(c.updated)));
+    open.addEventListener("click", () => openChat(c.id));
+    const del = el("button", "h-del", "×");
+    del.type = "button";
+    del.title = "删掉这段对话";
+    del.setAttribute("aria-label", "删掉这段对话：" + c.title);
+    del.addEventListener("click", (e) => { e.stopPropagation(); deleteChat(c); });
+    item.append(open, del);
+    box.append(item);
+  }
+}
+async function openChat(id) {
+  if (running) return toast("远黛还在回答，先点“停止”", true);
+  if (id === currentChat) { showView("chat"); return; }
+  try {
+    await api(`/api/chats/${encodeURIComponent(id)}/open`, {});
+    clearMessages();
+    await loadHistory();
+    showView("chat");
+    loadChats();
+  } catch (e) { toast(e.message, true); }
+}
+async function deleteChat(c) {
+  if (!confirm(`删掉“${c.title}”这段对话？删了就找不回来了（她记住的事不受影响）。`)) return;
+  try {
+    const r = await api(`/api/chats/${encodeURIComponent(c.id)}/delete`, {});
+    if (c.id === currentChat) { clearMessages(); currentChat = r.current; }
+    loadChats();
+  } catch (e) { toast(e.message, true); }
+}
+
+// ================================================================ “她在做的事”上的小红点：没做完、可以继续的任务
+async function loadTaskBadge() {
+  try {
+    const r = await api("/api/tasks/overview?limit=1");
+    const n = r.unfinished.length;
+    const b = $("#tasks-badge");
+    b.textContent = n > 9 ? "9+" : String(n);
+    b.hidden = !n;
+    b.title = n ? `${n} 件事没做完，可以点“继续”` : "";
+  } catch (_) { /* 下次再说 */ }
+}
+setInterval(() => { if (document.visibilityState === "visible" && !running) loadTaskBadge(); }, 60000);
+
+(async () => {
+  // 每一块各自加载：哪一块出错只影响它自己（以前一处出错，后面的房间、对话列表都不加载了）
+  const step = async (what, fn) => {
+    try { await fn(); return true; } catch (e) { console.error(what, e); toast(`${what}没加载出来：${e.message}`, true); return false; }
+  };
+  checkStale();
+  const ok = await step("远黛的状态", loadState);
+  loadPresence(); loadTaskBadge();
+  step("以前的对话列表", loadChats);
+  await step("这次对话", loadHistory);
+  pollFeed();
+  if (!ok) return;
+  if (state.interrupted && state.interrupted.length) {
+    toast(`有 ${state.interrupted.length} 个任务上次没做完，可以在左边“她在做的事”页点“继续”`);
+  }
+  if (!state.configured) showView("settings");
+  else { $("#input").focus(); scrollDown(); }
 })();
 
 // ================================================================ 云端记忆（PI）
@@ -2350,7 +3130,7 @@ function piResult(id, text, cls) { const r = $(id); r.textContent = text; r.clas
 function piAgo(t) {
   if (!t) return "";
   const s = Math.max(0, Math.round(Date.now() / 1000 - t));
-  return s < 60 ? "刚刚" : s < 3600 ? `${Math.round(s / 60)} 分钟前` : new Date(t * 1000).toLocaleString();
+  return s < 60 ? "刚刚" : s < 3600 ? `${Math.round(s / 60)} 分钟前` : fmtTime(t);
 }
 function renderPI(d) {
   piInfo = d;
