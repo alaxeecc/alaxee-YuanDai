@@ -288,6 +288,11 @@ UE 崩溃的记录在项目的 `Saved\Crashes\` 最新的文件夹里（`.log` �
    **报错原文整段发回来**，按报错改脚本（没在真机上跑过，预计要来回一两次）。
 4. 跑成以后点 运行，看第 6 步。
 
+**真机记录：**
+- 2026-11-27 第 1 次：GASP 那边成功，挑中 walk = `M_Relaxed_Walk_Loop_F`、站着 3 个、小动作 4 个、蹲 1 个，源网格体 `SKM_UEFN_Mannequin`，迁移 11 个包。
+  她的项目那边在批量重定向报错：UE 5.8 的 `IKRetargetBatchOperation.DuplicateAndRetarget` 多了一个 `target_path`（字符串），按位置传的最后一个 `False` 落到了它上面。
+  已改成按参数名传（参数名从 UE 的说明文字里读），读不出时再按位置试几种，都不行就把这个 UE 的参数说明整段打印出来。重跑同一条命令即可。
+
 - 原版（Manny 骨架）留在 KpopGirlRyu 里它在 GASP 里原来的路径（一般是 `/Game/Characters/...`），没有挪到 `GASP_Source`。
 - 迁移时只带挑中的动画、骨架和一个 Manny 网格体，不带它们的其它依赖（GASP 的动画通知会连到一大串蓝图）。如果报告里的
   `missing_after_migrate` 不是空的，或者第 2 步说加载不了，就改成连依赖一起迁。

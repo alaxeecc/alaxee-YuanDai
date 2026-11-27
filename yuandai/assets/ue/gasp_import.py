@@ -427,6 +427,70 @@ def _move_old(path: str, name: str, lines: list) -> None:
         raise RuntimeError(f"旧的 {name} 挪不走（{path} → {dst}），为了不覆盖它先停下")
 
 
+def _param_names(fn) -> list:
+    """函数的参数名。UE 自带的函数 inspect 读不出来，就从说明文字第一行
+    “duplicate_and_retarget(assets_to_retarget, source_mesh, ...) -> Array[AssetData]” 里抠。"""
+    try:
+        import inspect
+        ps = inspect.signature(fn).parameters.values()
+        named = [x.name for x in ps if x.kind not in (x.VAR_POSITIONAL, x.VAR_KEYWORD)]
+        if named:
+            return named
+    except (TypeError, ValueError):
+        pass
+    m = re.search(r"duplicate_and_retarget\((.*?)\)\s*(?:->|$)", getattr(fn, "__doc__", "") or "", re.S | re.M)
+    if not m:
+        return []
+    names = []
+    for part in m.group(1).split(","):
+        n = re.split(r"[:=]", part.strip(), 1)[0].strip()
+        if re.fullmatch(r"[A-Za-z_]\w*", n) and n not in ("self", "cls"):
+            names.append(n)
+    return names
+
+
+def _duplicate_and_retarget(datas, src, dst, rtg, prefix: str, lines: list):
+    """批量重定向。各版本 UE 的参数不一样：5.8 多了 target_path（放到哪个文件夹），以前按位置传的
+    “是否带上引用的资产 False”被当成了 target_path 报错。所以按参数名传：认识的名字给值，其余用默认。"""
+    fn = unreal.IKRetargetBatchOperation.duplicate_and_retarget
+    names = _param_names(fn)
+    known = {
+        "assets_to_retarget": datas, "source_mesh": src, "target_mesh": dst,
+        "ik_retarget_asset": rtg, "retarget_asset": rtg, "ik_retargeter": rtg,
+        "search": "", "replace": "", "prefix": prefix, "suffix": "",
+        "include_referenced_assets": False, "b_include_referenced_assets": False,
+    }
+    tries = []
+    if names:
+        kw = {n: known[n] for n in names if n in known}
+        path_args = [n for n in names if "path" in n or "folder" in n]
+        if path_args:
+            # 先空着（和源动画放一起），不行再直接放到 Motions
+            for folder in ("", MOTIONS):
+                tries.append(("参数名：" + ", ".join(names) + f"；{path_args[0]}={folder!r}",
+                              lambda f=folder: fn(**kw, **{p: f for p in path_args})))
+        else:
+            tries.append(("参数名：" + ", ".join(names), lambda: fn(**kw)))
+    # 读不出参数名时按位置试：老版本（9 个）→ 5.8（target_path 插在最后一个之前或之后）
+    base = [datas, src, dst, rtg, "", "", prefix, ""]
+    tries += [("按位置（老版本）", lambda: fn(*base, False)),
+              ("按位置（带 target_path，在后）", lambda: fn(*base, False, "")),
+              ("按位置（带 target_path，在前）", lambda: fn(*base, "", False))]
+    errors = []
+    for how, call in tries:
+        try:
+            made = list(call() or [])
+        except TypeError as e:          # 参数不对：换下一种
+            errors.append(f"{how}：{str(e).splitlines()[0]}")
+            continue
+        if made:
+            _log(lines, f"重定向调用方式：{how}")
+            return made
+        errors.append(f"{how}：没有出结果")
+    raise RuntimeError("批量重定向（IKRetargetBatchOperation.duplicate_and_retarget）各种方式都没成功：\n  "
+                       + "\n  ".join(errors) + f"\n  这个 UE 的参数说明：{(getattr(fn, '__doc__', '') or '').strip()[:400]}")
+
+
 def retarget(project: str) -> dict:
     """（在 KpopGirlRyu 里）按清单重定向、改名、锁根骨骼、设走路速度、保存。"""
     lines: list = []
@@ -479,8 +543,7 @@ def retarget(project: str) -> dict:
 
     prefix = "YDR_"
     datas = [eal.find_asset_data(a.get_path_name()) for a in sources]
-    made = unreal.IKRetargetBatchOperation.duplicate_and_retarget(
-        datas, src_mesh, her, rtg, "", "", prefix, "", False)
+    made = _duplicate_and_retarget(datas, src_mesh, her, rtg, prefix, lines)
     made_by = {str(d.asset_name): d for d in made}
     _log(lines, f"重定向出 {len(made_by)} 个动画")
 
