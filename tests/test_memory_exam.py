@@ -118,7 +118,7 @@ class Oracle:
     def _keep(self, prompt):
         self.keeper_prompts.append(prompt)
         turns = prompt.split("## 最近的对话", 1)[1]
-        date = re.search(r"\[(\d{4}-\d\d-\d\d) 周", turns).group(1)
+        date = re.search(r"#1 \[(\d{4}-\d\d-\d\d) 周", turns).group(1)     # #0 是上一批的最后一轮
         out = json.loads(json.dumps(KEEPER.get(date, {}), ensure_ascii=False))
         for c in out.get("corrections", []):
             word = c["memory_id"][1]

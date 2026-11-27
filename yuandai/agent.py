@@ -988,13 +988,20 @@ class Agent:
         """撤回否定。"""
         return self.memory.restore(memory_id)
 
-    def log_turn(self, user_input: str, answer: str) -> None:
-        """对话日志：为 P3 的长期记忆挖掘留原始数据。"""
+    def log_turn(self, user_input: str, answer: str, result: "RunResult | None" = None) -> None:
+        """对话日志：长期记忆的来源，也是她的“真实成绩”的来源（evolve.py）。
+        给了 result 就顺便记下这一轮的结果：任务编号、做成没有、检查员的结论、用了几次工具、用的模型。"""
+        rec = {"t": time.time(), "user": user_input, "assistant": answer}
+        if result is not None:
+            rec.update(task_id=result.task_id, status=result.status, tool_calls=result.tool_calls,
+                       verdict=(result.verification or {}).get("verdict", ""), model=self.settings.model or "")
+            if result.error:
+                rec["error"] = result.error[:300]
         try:
             p = self.settings.chat_log
             p.parent.mkdir(parents=True, exist_ok=True)
             with open(p, "a", encoding="utf-8") as f:
-                f.write(json.dumps({"t": time.time(), "user": user_input, "assistant": answer}, ensure_ascii=False) + "\n")
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         except OSError:
             pass
 

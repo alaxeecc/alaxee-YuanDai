@@ -64,6 +64,13 @@ reason 写用户的原话；旧记忆里还成立的部分（名字、别的细�
 - 只在用户**明确**纠正时才写；用户只是补充信息、换了话题、语气不满但没说哪里不对，都不算。拿不准就不写。
 - 已有记忆里“学到的”已经有同样意思的，不要再写；最多写 {max_lessons} 条。
 
+再看看**远黛有没有做好**（feedback）：用户的话说明远黛**前面某一轮的回答**错了、没做到、理解错了、漏了要求，
+或者让她重做（例如“不对”“不是这个意思”“你没改那个文件”“我说的是……”“重新来”），放进 feedback：
+- turn：没做好的那一轮的编号（对话前面的 #编号）；
+- problem：一句话说清远黛哪里没做好、用户真正要的是什么；
+- evidence：用户指出问题的原话（必须是对话里用户说过的、在那一轮之后说的）。
+用户只是追问、补充新的要求、换了话题，或者语气不耐烦但没说哪里不对，都不算。拿不准就不写。
+
 最后，替远黛记下**这几天聊过的事**（episodes），以后用户问“你上次推荐的那本书叫什么”“我最后选了哪个”时要靠它：
 - 每个日期最多一条（date 用对话前面方括号里的日期，YYYY-MM-DD），一两句话、120 字以内，用第三人称。
 - 写以后可能被问起或接着聊的：聊了什么事、远黛给的**具体**建议和推荐（书名、地点、方案、数字）、用户最后的决定。
@@ -74,8 +81,9 @@ reason 写用户的原话；旧记忆里还成立的部分（名字、别的细�
 {{"memories": [{{"content": "...", "kind": "preference", "said_by_user": true, "evidence": "..."}}],
  "corrections": [{{"memory_id": "m...", "reason": "用户的原话", "new_content": "正确的说法（只是让忘掉就留空）"}}],
  "lessons": [{{"lesson": "...", "evidence": "用户纠正时的原话"}}],
- "episodes": [{{"date": "2026-09-03", "summary": "..."}}]}}
-没有要记的就输出 {{"memories": [], "corrections": [], "lessons": [], "episodes": []}}。
+ "episodes": [{{"date": "2026-09-03", "summary": "..."}}],
+ "feedback": [{{"turn": 2, "problem": "...", "evidence": "用户指出问题的原话"}}]}}
+没有要记的就输出 {{"memories": [], "corrections": [], "lessons": [], "episodes": [], "feedback": []}}。
 
 ## 已有的长期记忆
 {active}
@@ -108,7 +116,12 @@ def _parse_json(text: str) -> dict:
 class MemoryKeeper:
     def __init__(self, memory: FileMemoryService, chat_log: Path, state_path: Path,
                  llm_getter: Callable[[], object], enabled: Callable[[], bool] = lambda: True,
-                 busy: Callable[[], bool] = lambda: False, delay: float = 20.0):
+                 busy: Callable[[], bool] = lambda: False, delay: float = 20.0,
+                 on_batch: Callable[[list[dict], list[dict]], None] | None = None):
+        """on_batch(这批对话, 远黛没做好的地方)：每整理完一批调用一次（evolve.py 用它记“真实成绩”）。
+        “没做好的地方”是 [{"turn": 对话记录, "problem": ..., "evidence": 用户原话}]。"""
+        self.on_batch = on_batch
+        self._feedback: list[dict] = []
         self.memory = memory
         self.chat_log = chat_log
         self.state_path = state_path
@@ -256,6 +269,13 @@ class MemoryKeeper:
                     total["added"] += added
                     total["corrected"] += corrected
                     total["turns"] += len(turns)
+                    if self.on_batch is not None:
+                        try:
+                            self.on_batch(turns, self._feedback)
+                        except Exception:  # noqa: BLE001 — 记成绩出错不能影响记忆
+                            pass
+                    st = self._state()
+                    st["prev_turn"] = _brief_turn(turns[-1])
                 st.update(offset=batch[-1][0], last_run=time.time(), last_error="")
                 if turns:
                     st.update(last_added=total["added"][-20:], last_corrected=total["corrected"][-20:])
@@ -332,9 +352,14 @@ class MemoryKeeper:
             s = str(s or "")
             return s if len(s) <= MAX_CHARS_PER_TURN else s[:MAX_CHARS_PER_TURN] + "…（后面省略）"
 
-        text = "\n\n".join((f"[{day_label(ts, with_time=True)}]\n" if ts else "")
-                            + f"用户：{clip(t.get('user'))}\n远黛：{clip(t.get('assistant'))}"
-                            for t, ts in zip(turns, stamps))
+        # 上一批的最后一轮（已经整理过）编号 #0：用户隔了一会儿才说“不对”时，也能对上是哪一轮没做好
+        prev = self._state().get("prev_turn") if isinstance(self._state().get("prev_turn"), dict) else None
+        numbered = ([(0, prev, _turn_time(prev))] if prev and prev.get("user") else []) \
+            + [(i + 1, t, ts) for i, (t, ts) in enumerate(zip(turns, stamps))]
+        text = "\n\n".join(f"#{n}" + (f" [{day_label(ts, with_time=True)}]" if ts else "")
+                            + ("（上次整理过的，只用来判断 feedback，不要从这一轮记记忆）" if n == 0 else "")
+                            + f"\n用户：{clip(t.get('user'))}\n远黛：{clip(t.get('assistant'))}"
+                            for n, t, ts in numbered)
         prompt = PROMPT.format(
             active="\n".join(line(m) for m in active[-150:]) or "（还没有）",
             denied="\n".join(line(m, negation_reason(m)) for m in denied) or "（没有）",
@@ -352,6 +377,22 @@ class MemoryKeeper:
                     if ts and _quoted(evidence, str(t.get("user") or "")):
                         return ts
             return last
+
+        # 远黛没做好的地方：编号要对得上，用户的原话要在那一轮之后真的说过
+        by_no = {n: t for n, t, _ in numbered}
+        self._feedback = []
+        for f in data.get("feedback") or []:
+            if not isinstance(f, dict):
+                continue
+            try:
+                no = int(str(f.get("turn")).lstrip("#"))
+            except (TypeError, ValueError):
+                continue
+            problem, evidence = str(f.get("problem") or "").strip(), str(f.get("evidence") or "").strip()
+            later = "\n".join(str(t.get("user") or "") for n, t, _ in numbered if n > no)
+            if no in by_no and problem and evidence and _quoted(evidence, later) \
+                    and all(x["turn"] is not by_no[no] for x in self._feedback):
+                self._feedback.append({"turn": by_no[no], "problem": problem[:300], "evidence": evidence[:300]})
 
         added, corrected = [], []
         user_text = "\n".join(str(t.get("user") or "") for t in turns)
@@ -412,6 +453,14 @@ class MemoryKeeper:
             if m is not None:
                 added.append({"id": m.id, "content": m.content, "said_by_user": False, "kind": EPISODE})
         return added, corrected
+
+
+def _brief_turn(t: dict) -> dict:
+    """记在 keeper.json 里的“上一轮”：下次整理时当作 #0 给模型看。"""
+    out = {k: t[k] for k in ("t", "task_id", "status", "verdict", "model") if k in t}
+    out["user"] = str(t.get("user") or "")[:MAX_CHARS_PER_TURN]
+    out["assistant"] = str(t.get("assistant") or "")[:MAX_CHARS_PER_TURN]
+    return out
 
 
 def _turn_time(t: dict) -> float:

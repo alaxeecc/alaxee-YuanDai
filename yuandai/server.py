@@ -54,6 +54,7 @@ from .agent import Agent, StepRecord
 from .extensions import Extensions
 from .mcp_client import validate_config_text
 from .memory import FileMemoryService, Memory
+from .evolve import Evolver, brief_case
 from .memory_keeper import MemoryKeeper
 from .models import OpenAICompatibleClient, explain_error, is_local_url
 from .providers import (
@@ -199,6 +200,7 @@ class AppState:
         self.memory: FileMemoryService | pc.CloudMemoryService | None = None
         self.pi: pc.PIManager | None = None          # 云端记忆（pi_cloud.py）
         self.keeper: MemoryKeeper | None = None
+        self.evolver: Evolver | None = None
         self.keeper_delay = 20.0                 # 对话停下来多少秒后自动整理记忆（测试时调短）
         self.extensions: Extensions | None = None
         self.builtin_skills = builtin_skills
@@ -276,10 +278,12 @@ class AppState:
                 self.pi.attach(self.memory, lambda: self.tasks)
             if self.keeper:
                 self.keeper.cancel()
+            # 她自己进化的地基（evolve.py）：自动整理每整理完一批，顺便记下真实成绩、把被你指出做错的那次变成她自己的题
+            self.evolver = Evolver(settings.data_dir, llm_getter=self.background_llm, memory_getter=lambda: self.memory)
             self.keeper = MemoryKeeper(
                 self.memory, settings.chat_log, settings.data_dir / "memory" / "keeper.json",
                 llm_getter=self.background_llm, enabled=lambda: self.settings.memory_auto,
-                busy=lambda: self.busy, delay=self.keeper_delay)
+                busy=lambda: self.busy, delay=self.keeper_delay, on_batch=self._on_keeper_batch)
         if self.extensions is None or self.extensions.data_dir != settings.data_dir:
             # 技能和外部服务与模型无关：换模型、改设置时保留连接，只有数据目录变了才重建
             if self.extensions:
@@ -583,6 +587,14 @@ class AppState:
             except Exception:  # noqa: BLE001 — 出错不能拖垮别的
                 import traceback
                 traceback.print_exc()
+
+    def _on_keeper_batch(self, turns: list[dict], feedback: list[dict]) -> None:
+        ev = getattr(self, "evolver", None)
+        if ev is None:
+            return
+        ev.observe(turns, feedback)
+        if ev.status()["pending"]:
+            ev.make_cases()
 
     def background_llm(self):
         """她自己过日子、整理记忆用的模型：设置了“后台的事”就用它（用不了换日常的），否则用日常模型。"""
@@ -1529,7 +1541,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 answer = result.answer if result.ok else ""
                 gesture = result.gesture if result.ok else ""
                 if log_input is not None:
-                    agent.log_turn(log_input, result.answer)
+                    agent.log_turn(log_input, result.answer, result)
                     st.keeper.poke()
                 q.put(_done_event(result, t0))
             except Exception as e:  # noqa: BLE001
@@ -1663,7 +1675,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                           "task_id": result.task_id, "status": result.status, "resumable": False,
                           "seconds": round(time.time() - t0, 1)})
                     return ""
-                agent.log_turn(text, result.answer)
+                agent.log_turn(text, result.answer, result)
                 st.keeper.poke()
                 emit(_done_event(result, t0))
                 if result.ok:
@@ -1866,21 +1878,36 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         except Exception as e:  # noqa: BLE001
             exam_info = {"error": f"记忆考试题目读不出来：{e}"}
         return {"suite": suite_info, "memory_exam": exam_info, "status": st.eval_status,
-                "reports": evals.list_reports(st.settings.data_dir)}
+                "reports": evals.list_reports(st.settings.data_dir), "evolve": _evolve_info()}
+
+    def _evolve_info() -> dict:
+        ev = st.evolver
+        if ev is None:
+            return {"week": None, "month": None, "count": 0, "cases": [], "status": {}}
+        cases = ev.cases()
+        return {"week": ev.scorecard(7), "month": ev.scorecard(30), "count": len(cases),
+                "cases": [brief_case(c) for c in cases[-30:]], "status": ev.status()}
+
+    @app.get("/api/evolve")
+    def evolve_info():
+        return _evolve_info()
 
     @app.post("/api/evals/run")
     def evals_run(body: EvalRunIn | None = None):
         planning = True if body is None else body.planning
-        which = "memory" if body is not None and body.suite == "memory" else "daily"
+        which = body.suite if body is not None and body.suite in ("memory", "own") else "daily"
         with st.lock:
             if st.eval_status.get("running"):
                 raise HTTPException(409, "评估已经在进行")
             if st.improve_status.get("running"):
                 raise HTTPException(409, "自我改进正在进行（它会自己跑评估），等它结束再评估")
             try:
-                suite = memory_exam.load_exam(st.memory_exam) if which == "memory" else evals.load_suite(st.eval_suite)
+                suite = (memory_exam.load_exam(st.memory_exam) if which == "memory"
+                         else st.evolver.suite() if which == "own" else evals.load_suite(st.eval_suite))
             except Exception as e:  # noqa: BLE001 — 任务集缺失或写错：给出明确提示，不报 500
                 raise HTTPException(400, f"{'记忆考试题目' if which == 'memory' else '评估任务集'}读不出来：{e}") from e
+            if not suite["tasks"]:
+                raise HTTPException(400, "她还没有自己出的题：你指出她哪里做错以后，她会自己把那次变成题")
             st.eval_stop.clear()
             st.eval_status = {"running": True, "planning": planning, "suite": which, "index": 0,
                               "total": len(suite["tasks"]),
@@ -1903,6 +1930,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 else:
                     report = evals.run_suite(settings, suite, llm_factory=factory, on_progress=progress,
                                              should_stop=st.eval_stop.is_set, check_first=True, planning=planning)
+                    if which == "own":           # 她自己的题：报告单独标出来，每道题记下考过几次、过了几次
+                        report["suite"] = "own"
+                        st.evolver.record_run(report)
                 report_id = ""
                 if report["results"]:  # 一个任务都没跑（连接检查没通过）就不存报告，免得历史里全是空记录
                     report_id = evals.save_report(report, settings.data_dir).stem

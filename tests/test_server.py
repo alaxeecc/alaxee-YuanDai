@@ -462,6 +462,42 @@ tasks:
     assert reports[1]["planning"] is True
 
 
+def test_her_own_scorecard_and_cases(env):
+    """自动整理发现“你指出她做错” → 记进真实成绩、出一道她自己的题 → 能在能力页用自己的题考一遍。"""
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    ev = c.get("/api/evals").json()["evolve"]
+    assert ev["count"] == 0 and ev["week"]["valid"] == 0
+    assert c.post("/api/evals/run", json={"suite": "own"}).status_code == 400
+    case = {"title": "推荐晚饭避开花生", "prompt": "推荐一道今晚能做的菜", "memories": ["用户对花生过敏"],
+            "checks": [{"answer_not_contains": ["花生"]}], "reference": "番茄炒蛋。"}
+    st.evolver.llm_getter = lambda: type("L", (), {"chat": lambda self, m, t=None: {
+        "role": "assistant", "content": json.dumps(case, ensure_ascii=False), "tool_calls": []}})()
+    now = time.time()
+    bad = {"t": now - 60, "user": "推荐一道今晚能做的菜", "assistant": "宫保鸡丁，多放花生。", "status": "completed"}
+    fix = {"t": now - 30, "user": "我对花生过敏啊", "assistant": "抱歉，换番茄炒蛋。", "status": "completed"}
+    st._on_keeper_batch([bad, fix], [{"turn": bad, "problem": "推荐了带花生的菜", "evidence": "我对花生过敏啊"}])
+    ev = c.get("/api/evals").json()["evolve"]
+    assert ev["count"] == 1 and ev["cases"][0]["title"] == "推荐晚饭避开花生"
+    assert ev["week"]["counts"]["corrected"] == 1 and ev["week"]["counts"]["ok"] == 1
+
+    class Careful:
+        def chat(self, messages, tools=None):
+            text = "\n".join(str(m.get("content") or "") for m in messages)
+            return {"role": "assistant", "content": "番茄炒蛋。" if "花生过敏" in text else "宫保鸡丁。", "tool_calls": []}
+
+    st.eval_llm_factory = lambda s: Careful()
+    assert c.post("/api/evals/run", json={"suite": "own"}).json()["total"] == 1
+    for _ in range(100):
+        status = c.get("/api/evals").json()["status"]
+        if not status["running"]:
+            break
+        time.sleep(0.05)
+    assert status["suite"] == "own" and [r["passed"] for r in status["results"]] == [True]
+    r = c.get("/api/evals").json()
+    assert r["reports"][0]["suite"] == "own" and r["evolve"]["cases"][0]["runs"] == 1
+
+
 def test_memory_exam_runs_from_the_same_page(env, tmp_path):
     c, st = env["client"], env["state"]
     save(c, env["work"])

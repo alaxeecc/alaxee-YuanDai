@@ -1863,6 +1863,7 @@ function renderEvalStatus(st) {
   const running = !!(st && st.running);
   $("#eval-run").hidden = running;
   $("#eval-memory").hidden = running;
+  $("#eval-own").hidden = running;
   $("#eval-stop").hidden = !running;
   const box = $("#eval-results");
   box.innerHTML = "";
@@ -1872,14 +1873,14 @@ function renderEvalStatus(st) {
   const passed = (st.results || []).filter((r) => r.passed).length;
   const modelErrors = (st.results || []).filter((r) => r.model_error).length;
   if (running) {
-    const label = st.suite === "memory" ? "记忆考试：" : st.planning === false ? "（关掉计划对比）" : "";
+    const label = st.suite === "memory" ? "记忆考试：" : st.suite === "own" ? "她自己的题：" : st.planning === false ? "（关掉计划对比）" : "";
     $("#eval-progress").textContent = label + (st.current === "检查模型连接" ? "正在检查模型连接…"
       : (st.current || "").startsWith("整理聊天") ? `先把聊天交给她整理：${st.current.replace(/^整理聊天/, "")}`
       : `正在进行 ${Math.min(done + 1, st.total)}/${st.total}：${st.current || ""}`);
   } else if (st.error) {
     $("#eval-progress").textContent = "评估出错：" + st.error;
   } else {
-    let t = (st.suite === "memory" ? "记忆考试" : "") + (done ? `完成：通过 ${passed}/${done - modelErrors}` : "没有完成任何任务");
+    let t = (st.suite === "memory" ? "记忆考试" : st.suite === "own" ? "她自己的题" : "") + (done ? `完成：通过 ${passed}/${done - modelErrors}` : "没有完成任何任务");
     if (modelErrors) t += `（另有 ${modelErrors} 个是模型调用出错，不算进成绩）`;
     else if (done < st.total && !st.aborted) t += `（停止时还有 ${st.total - done} 个没做）`;
     $("#eval-progress").textContent = t;
@@ -1896,6 +1897,7 @@ async function loadEvals() {
   let r;
   try { r = await api("/api/evals"); } catch (e) { return toast(e.message, true); }
   $("#eval-count").textContent = r.suite.count ? `（${r.suite.count} 个任务）` : "";
+  renderEvolve(r.evolve);
   if (r.suite.error) $("#eval-progress").textContent = r.suite.error;
   else renderEvalStatus(r.status);
   const hist = $("#eval-history");
@@ -1905,7 +1907,7 @@ async function loadEvals() {
     const s = rep.summary || {};
     const row = el("div", "memory");
     const body = el("div", "m-body");
-    body.append(el("div", "m-content", (rep.suite === "memory" ? "记忆考试 · " : "")
+    body.append(el("div", "m-content", (rep.suite === "memory" ? "记忆考试 · " : rep.suite === "own" ? "她自己的题 · " : "")
       + `通过 ${s.passed}/${s.valid ?? s.total}（${Math.round((s.rate || 0) * 100)}%）· ${rep.model}`
       + (rep.suite === "memory" && rep.keeper_model && rep.keeper_model !== rep.model ? `（整理：${rep.keeper_model}）` : "")
       + (s.model_errors ? ` · ${s.model_errors} 个模型调用出错` : "")));
@@ -1930,6 +1932,56 @@ $("#eval-run").addEventListener("click", async () => {
     await api("/api/evals/run", { planning: !$("#eval-noplan").checked });
     await loadEvals();
   } catch (e) { toast(e.message, true); } finally { $("#eval-run").disabled = false; }
+});
+// 她平时做得怎么样（evolve.py）：真实成绩 + 她自己出的题
+function renderEvolve(ev) {
+  if (!ev) return;
+  const w = ev.week, score = $("#evolve-score");
+  score.innerHTML = "";
+  if (!w || !w.valid) {
+    score.append(el("div", "hint", "最近 7 天还没有可以算的记录：和她聊天、让她做事，自动整理后这里就有了。"));
+  } else {
+    const c = w.counts;
+    score.append(el("div", "m-content", `最近 7 天：帮你做了 ${w.valid} 件事，做好 ${c.ok} 件（${Math.round((w.rate || 0) * 100)}%）`));
+    const bits = [c.corrected ? `你指出没做好 ${c.corrected} 件` : "", c.unfinished ? `没做完 ${c.unfinished} 件` : "",
+      c.failed ? `出错 ${c.failed} 件` : "", c.stopped ? `被你停下 ${c.stopped} 件` : "",
+      c.model_error ? `模型连不上 ${c.model_error} 次（不算她的）` : ""].filter(Boolean);
+    if (bits.length) score.append(el("div", "hint", bits.join(" · ")));
+    const m = ev.month;
+    if (m && m.valid > w.valid) score.append(el("div", "hint", `最近 30 天：${m.valid} 件，做好 ${Math.round((m.rate || 0) * 100)}%`));
+  }
+  $("#evolve-count").textContent = ev.count ? `${ev.count} 道` : "";
+  $("#eval-own").disabled = !ev.count;
+  const box = $("#evolve-cases");
+  box.innerHTML = "";
+  if (!ev.count) {
+    box.append(el("div", "hint", "她还没有自己出的题。你说她哪里做错了，自动整理时她会把那一次变成题。"
+      + (ev.status && ev.status.pending ? `（有 ${ev.status.pending} 次正在出题）` : "")));
+    return;
+  }
+  for (const c of ev.cases) {
+    const row = el("div", "memory");
+    const body = el("div", "m-body");
+    body.append(el("div", "m-content", c.title), el("div", "hint", "那次的问题：" + c.problem));
+    const meta = el("div", "m-meta");
+    meta.append(el("span", "", memDate(c.created)));
+    if (!c.runs) meta.append(el("span", "", "还没考过"));
+    else {
+      meta.append(el("span", "", `考过 ${c.runs} 次，过了 ${c.passes} 次`));
+      meta.append(el("span", "badge " + (c.last_passed ? "ok" : "neg"), c.last_passed ? "最近一次过了" : "最近一次没过"));
+    }
+    body.append(meta);
+    row.append(body);
+    box.append(row);
+  }
+}
+$("#eval-own").addEventListener("click", async () => {
+  $("#eval-own").disabled = true;
+  try {
+    if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
+    await api("/api/evals/run", { suite: "own" });
+  } catch (e) { toast(e.message, true); }
+  await loadEvals();        // 按钮能不能点由题目数决定（renderEvolve）
 });
 $("#eval-memory").addEventListener("click", async () => {
   $("#eval-memory").disabled = true;
