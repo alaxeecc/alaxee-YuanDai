@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from typing import Callable
 
-from .memory import ACTIVE, KINDS, LESSON, MERGE_MARK, Memory, NEGATED, merged_into, normalize
+from .memory import ACTIVE, EPISODE, KINDS, LESSON, MERGE_MARK, Memory, NEGATED, merged_into, normalize
 from .usage import as_purpose
 
 MIN_GROUP, MAX_GROUP = 2, 6
@@ -131,7 +131,8 @@ def merge(memory, llm_getter: Callable[[], object], kinds: list[str] | None = No
     forbidden = split_sets(all_mem)
     out = {"merged": [], "skipped": [], "calls": 0}
     llm = None
-    for kind in kinds or list(KINDS):
+    # 聊过的事不合并：每天一条，合了就分不清是哪天聊的
+    for kind in kinds or [k for k in KINDS if k != EPISODE]:
         items = [m for m in active if (m.kind or "other") == kind]
         if len(items) < MIN_KIND_SIZE:
             continue

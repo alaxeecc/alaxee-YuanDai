@@ -368,14 +368,36 @@ def clean_key(key: str) -> str:
     return (re.sub(r"[^A-Za-z0-9._:-]", "-", key or "")[:70] or "m") + "-" + hashlib.sha1((key or "").encode()).hexdigest()[:8]
 
 
+# 云端表（pi_cloud_v1）认的类别。之后新加的本地类别按 event 存上去，再加一个标记标签，取回来时还原
+# （不用为了一个新类别改云端的表和函数）。
+CLOUD_KINDS = {"", "preference", "fact", "event", "plan", "other", "lesson"}
+KIND_TAG = "kind:"
+
+
+def kind_to_cloud(kind: str, tags: list[str]) -> tuple[str, list[str]]:
+    if kind in CLOUD_KINDS:
+        return kind, tags
+    if kind in KINDS:
+        return "event", [KIND_TAG + kind] + [t for t in tags if not t.startswith(KIND_TAG)]
+    return "other", tags
+
+
+def kind_from_cloud(kind: str, tags: list[str]) -> tuple[str, list[str]]:
+    marked = next((t[len(KIND_TAG):] for t in tags if t.startswith(KIND_TAG)), "")
+    if marked in KINDS:
+        return marked, [t for t in tags if not t.startswith(KIND_TAG)]
+    return kind, tags
+
+
 def add_op(m: Memory, op_id: str = "") -> dict:
     content = m.content[:4000]
+    kind, tags = kind_to_cloud(m.kind, [str(t)[:60] for t in (m.tags or [])])
     return {"op_id": op_id or uuid.uuid4().hex, "type": "memory.add", "key": clean_key(m.id),
             "content": content, "norm": (normalize(content) or content)[:4000],
-            "kind": m.kind if m.kind in KINDS or m.kind == "" else "other",
+            "kind": kind,
             "source": m.source if m.source in ("user_stated", "agent_inferred", "system") else "user_stated",
             "via": m.via if m.via in ("manual", "agent", "auto") else "manual",
-            "evidence": (m.evidence or "")[:4000], "tags": [str(t)[:60] for t in (m.tags or [])][:20],
+            "evidence": (m.evidence or "")[:4000], "tags": tags[:20],
             "replaces": clean_key(m.replaces) if m.replaces else "",
             "said_at": float(m.created_at or time.time())}
 
@@ -411,15 +433,17 @@ def memory_from_cloud(x: dict) -> Memory:
         if e.get("reason"):
             ev["reason"] = e["reason"]
         events.append(ev)
-    return Memory(content=x.get("content", ""), tags=list(x.get("tags") or []), source=x.get("source", "user_stated"),
+    kind, tags = kind_from_cloud(x.get("kind", ""), list(x.get("tags") or []))
+    return Memory(content=x.get("content", ""), tags=tags, source=x.get("source", "user_stated"),
                   created_at=float(x.get("said_at") or 0), id=x.get("key", ""), status=x.get("status", ACTIVE),
-                  events=events, kind=x.get("kind", ""), evidence=x.get("evidence", ""), via=x.get("via", "manual"),
+                  events=events, kind=kind, evidence=x.get("evidence", ""), via=x.get("via", "manual"),
                   replaces=x.get("replaces", ""))
 
 
 def memory_from_op(op: dict) -> Memory:
-    return Memory(content=op["content"], tags=list(op.get("tags") or []), source=op.get("source", "user_stated"),
-                  created_at=float(op.get("said_at") or time.time()), id=op["key"], kind=op.get("kind", ""),
+    kind, tags = kind_from_cloud(op.get("kind", ""), list(op.get("tags") or []))
+    return Memory(content=op["content"], tags=tags, source=op.get("source", "user_stated"),
+                  created_at=float(op.get("said_at") or time.time()), id=op["key"], kind=kind,
                   evidence=op.get("evidence", ""), via=op.get("via", "manual"), replaces=op.get("replaces", ""))
 
 

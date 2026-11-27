@@ -941,9 +941,9 @@ async function loadMemories() {
 
 // 一条记忆现在是什么情况：active 在用 / merged 被合并 / corrected 被更正 / denied 你否定的
 function memState_(m) { return (m.info && m.info.state) || (m.status === "active" ? "active" : "denied"); }
-const KIND_ORDER = ["fact", "preference", "plan", "event", "lesson", "other"];
+const KIND_ORDER = ["fact", "preference", "plan", "event", "episode", "lesson", "other"];
 const KIND_NOTE = { fact: "你是谁、身边的人和事", preference: "你喜欢什么、希望她怎么做", plan: "你打算做的事", event: "发生过的事",
-  lesson: "她被你纠正后总结的做事方法", other: "" };
+  episode: "哪天聊了什么、她给过什么建议、你最后怎么定的", lesson: "她被你纠正后总结的做事方法", other: "" };
 const GROUP_PREVIEW = 5, GROUP_PAGE = 30;
 function kindOf(m) { return KIND_ORDER.includes(m.kind) ? m.kind : "other"; }
 function memMatches(m, q) {
@@ -959,7 +959,7 @@ function renderMemoryPage() {
   // 概况
   $("#mem-total").textContent = active.length;
   const week = active.filter((m) => m.created_at && Date.now() / 1000 - m.created_at < 7 * 86400).length;
-  const guessed = active.filter((m) => m.source === "agent_inferred" && m.kind !== "lesson").length;
+  const guessed = active.filter((m) => m.source === "agent_inferred" && m.kind !== "lesson" && m.kind !== "episode").length;
   $("#mem-sub").textContent = [week ? `最近 7 天新记了 ${week} 件` : "最近 7 天没有新记的",
     guessed ? `${guessed} 件是她猜的` : "", old.length ? `${old.length} 条改过或否定过` : ""].filter(Boolean).join(" · ");
   // 类别
@@ -1041,8 +1041,8 @@ $("#mem-search").addEventListener("input", (e) => {
   memSearchTimer = setTimeout(() => { memState.query = e.target.value; renderMemoryPage(); }, 120);
 });
 
-const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "学到的" };
-const MEMORY_VIA = { agent: "聊天时记下", auto: "自动整理", manual: "手动添加" };
+const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "学到的", episode: "聊过的事" };
+const MEMORY_VIA = { agent: "聊天时记下", auto: "自动整理", manual: "手动添加", evolve: "自己练习学到" };
 
 function renderKeeper(k) {
   if (!k) return;
@@ -1160,7 +1160,7 @@ $("#memory-auto").addEventListener("change", async (e) => {
 });
 
 function memWho(m) {
-  return m.kind === "lesson" ? "她从你的纠正里学的" : m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的";
+  return m.kind === "lesson" ? "她从你的纠正里学的" : m.kind === "episode" ? "聊天后整理" : m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的";
 }
 // 记忆的日子：最近的说“今天 / 昨天 / 3 天前”，更早的说几月几日（不是今年再带上年份）
 function memDate(t) {
@@ -1184,9 +1184,9 @@ function renderMemory(m, byId = {}) {
   const meta = el("div", "m-meta");
   // “你说的 · 手动添加”说的是一回事：你自己写进来的就叫“你写的”
   const typed = m.via === "manual" && memWho(m) === "你说的";
-  meta.append(el("span", "who " + (m.source === "agent_inferred" && m.kind !== "lesson" ? "guess" : ""), typed ? "你写的" : memWho(m)));
+  meta.append(el("span", "who " + (m.source === "agent_inferred" && m.kind !== "lesson" && m.kind !== "episode" ? "guess" : ""), typed ? "你写的" : memWho(m)));
   if (m.created_at) meta.append(el("span", "", memDate(m.created_at)));
-  if (MEMORY_VIA[m.via] && !typed) meta.append(el("span", "", MEMORY_VIA[m.via]));
+  if (MEMORY_VIA[m.via] && !typed && m.kind !== "episode") meta.append(el("span", "", MEMORY_VIA[m.via]));
   if (state !== "active" && MEMORY_KINDS[m.kind]) meta.append(el("span", "tag", MEMORY_KINDS[m.kind]));
   if ((info.parts || []).length) meta.append(el("span", "tag", `合并了 ${info.parts.length} 条`));
   if (m.replaces && state === "active") meta.append(el("span", "", "更正过"));
@@ -1205,7 +1205,8 @@ function renderMemory(m, byId = {}) {
   body.append(meta);
   const more = body;
   const inner = el("div", "m-more-body m-more");
-  if (m.evidence) inner.append(el("div", "m-evidence", m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”` : `依据：“${m.evidence}”`));
+  if (m.evidence) inner.append(el("div", "m-evidence", m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”`
+    : m.kind === "episode" ? `那天你先说的是：“${m.evidence}”` : `依据：“${m.evidence}”`));
   if ((info.parts || []).length) {
     inner.append(el("div", "m-sub", "由这几条合成："));
     const ul = el("ul", "m-parts");
@@ -1861,6 +1862,8 @@ function evalResultRow(r) {
 function renderEvalStatus(st) {
   const running = !!(st && st.running);
   $("#eval-run").hidden = running;
+  $("#eval-memory").hidden = running;
+  $("#eval-own").hidden = running;
   $("#eval-stop").hidden = !running;
   const box = $("#eval-results");
   box.innerHTML = "";
@@ -1870,12 +1873,14 @@ function renderEvalStatus(st) {
   const passed = (st.results || []).filter((r) => r.passed).length;
   const modelErrors = (st.results || []).filter((r) => r.model_error).length;
   if (running) {
-    $("#eval-progress").textContent = (st.planning === false ? "（关掉计划对比）" : "")
-      + (st.current === "检查模型连接" ? "正在检查模型连接…" : `正在进行 ${Math.min(done + 1, st.total)}/${st.total}：${st.current || ""}`);
+    const label = st.suite === "memory" ? "记忆考试：" : st.suite === "own" ? "她自己的题：" : st.planning === false ? "（关掉计划对比）" : "";
+    $("#eval-progress").textContent = label + (st.current === "检查模型连接" ? "正在检查模型连接…"
+      : (st.current || "").startsWith("整理聊天") ? `先把聊天交给她整理：${st.current.replace(/^整理聊天/, "")}`
+      : `正在进行 ${Math.min(done + 1, st.total)}/${st.total}：${st.current || ""}`);
   } else if (st.error) {
     $("#eval-progress").textContent = "评估出错：" + st.error;
   } else {
-    let t = done ? `完成：通过 ${passed}/${done - modelErrors}` : "没有完成任何任务";
+    let t = (st.suite === "memory" ? "记忆考试" : st.suite === "own" ? "她自己的题" : "") + (done ? `完成：通过 ${passed}/${done - modelErrors}` : "没有完成任何任务");
     if (modelErrors) t += `（另有 ${modelErrors} 个是模型调用出错，不算进成绩）`;
     else if (done < st.total && !st.aborted) t += `（停止时还有 ${st.total - done} 个没做）`;
     $("#eval-progress").textContent = t;
@@ -1892,6 +1897,7 @@ async function loadEvals() {
   let r;
   try { r = await api("/api/evals"); } catch (e) { return toast(e.message, true); }
   $("#eval-count").textContent = r.suite.count ? `（${r.suite.count} 个任务）` : "";
+  renderEvolve(r.evolve);
   if (r.suite.error) $("#eval-progress").textContent = r.suite.error;
   else renderEvalStatus(r.status);
   const hist = $("#eval-history");
@@ -1901,7 +1907,9 @@ async function loadEvals() {
     const s = rep.summary || {};
     const row = el("div", "memory");
     const body = el("div", "m-body");
-    body.append(el("div", "m-content", `通过 ${s.passed}/${s.valid ?? s.total}（${Math.round((s.rate || 0) * 100)}%）· ${rep.model}`
+    body.append(el("div", "m-content", (rep.suite === "memory" ? "记忆考试 · " : rep.suite === "own" ? "她自己的题 · " : "")
+      + `通过 ${s.passed}/${s.valid ?? s.total}（${Math.round((s.rate || 0) * 100)}%）· ${rep.model}`
+      + (rep.suite === "memory" && rep.keeper_model && rep.keeper_model !== rep.model ? `（整理：${rep.keeper_model}）` : "")
       + (s.model_errors ? ` · ${s.model_errors} 个模型调用出错` : "")));
     const meta = el("div", "m-meta");
     meta.append(el("span", "", fmtTime(rep.started)), el("span", "", `模型调用 ${s.model_calls} 次`), el("span", "", `${s.seconds} 秒`),
@@ -1924,6 +1932,137 @@ $("#eval-run").addEventListener("click", async () => {
     await api("/api/evals/run", { planning: !$("#eval-noplan").checked });
     await loadEvals();
   } catch (e) { toast(e.message, true); } finally { $("#eval-run").disabled = false; }
+});
+// 她平时做得怎么样（evolve.py）：真实成绩 + 她自己出的题
+function renderEvolve(ev) {
+  if (!ev) return;
+  const w = ev.week, score = $("#evolve-score");
+  score.innerHTML = "";
+  if (!w || !w.valid) {
+    score.append(el("div", "hint", "最近 7 天还没有可以算的记录：和她聊天、让她做事，自动整理后这里就有了。"));
+  } else {
+    const c = w.counts;
+    score.append(el("div", "m-content", `最近 7 天：帮你做了 ${w.valid} 件事，做好 ${c.ok} 件（${Math.round((w.rate || 0) * 100)}%）`));
+    const bits = [c.corrected ? `你指出没做好 ${c.corrected} 件` : "", c.unfinished ? `没做完 ${c.unfinished} 件` : "",
+      c.failed ? `出错 ${c.failed} 件` : "", c.stopped ? `被你停下 ${c.stopped} 件` : "",
+      c.model_error ? `模型连不上 ${c.model_error} 次（不算她的）` : ""].filter(Boolean);
+    if (bits.length) score.append(el("div", "hint", bits.join(" · ")));
+    if (w.humanlike != null) score.append(el("div", "hint", w.ai_tells
+      ? `说话像她自己：${Math.round(w.humanlike * 100)}%（有 ${w.ai_tells} 次说得像客服、像机器，她会自己回看着改）`
+      : "说话像她自己：这几天没有说得像客服、像机器的时候"));
+    const m = ev.month;
+    if (m && m.valid > w.valid) score.append(el("div", "hint", `最近 30 天：${m.valid} 件，做好 ${Math.round((m.rate || 0) * 100)}%`));
+  }
+  $("#evolve-count").textContent = ev.count ? `${ev.count} 道` : "";
+  $("#eval-own").disabled = !ev.count;
+  const stt = ev.status || {};
+  const canStudy = !stt.running && stt.to_study > 0 && stt.studied_today < stt.max_study_per_day;
+  $("#evolve-study").hidden = !ev.count;
+  $("#evolve-study").disabled = !canStudy;
+  $("#evolve-study").title = stt.running ? "她正在练" : !stt.to_study ? "现在没有要练的题"
+    : stt.studied_today >= stt.max_study_per_day ? "今天已经练够了" : "";
+  const rv = stt.review;
+  if (rv) {
+    const bits = [rv.self_made ? `自己发现 ${rv.self_made} 处说得不好，出成了题` : "",
+      rv.retested ? `用自己的题考了 ${rv.retested} 道，过了 ${rv.passed} 道` : "",
+      rv.regressed && rv.regressed.length ? `${rv.regressed.length} 道退步了，会重新练` : ""].filter(Boolean);
+    score.append(el("div", "hint", `她${memDate(rv.at)}自己复盘了一次` + (bits.length ? "：" + bits.join("，") : "，没发现要改的")));
+  }
+  const prog = $("#evolve-progress");
+  const progText = stt.progress || (stt.study_error ? "上次练习停下了：" + stt.study_error : "");
+  prog.hidden = !progText;
+  prog.textContent = progText;
+  renderLearned(ev.changes || []);
+  if (stt.running) { clearTimeout(evolveTimer); evolveTimer = setTimeout(loadEvals, 2000); }
+  const box = $("#evolve-cases");
+  box.innerHTML = "";
+  if (!ev.count) {
+    box.append(el("div", "hint", "她还没有自己出的题。你说她哪里做错了，自动整理时她会把那一次变成题。"
+      + (ev.status && ev.status.pending ? `（有 ${ev.status.pending} 次正在出题）` : "")));
+    return;
+  }
+  for (const c of ev.cases) {
+    const row = el("div", "memory");
+    const body = el("div", "m-body");
+    body.append(el("div", "m-content", c.title), el("div", "hint",
+      (c.source === "self" ? "她自己回看时发现的：" : "那次的问题：") + c.problem));
+    const meta = el("div", "m-meta");
+    meta.append(el("span", "", memDate(c.created)));
+    if (!c.runs) meta.append(el("span", "", "还没考过"));
+    else {
+      meta.append(el("span", "", `考过 ${c.runs} 次，过了 ${c.passes} 次`));
+      meta.append(el("span", "badge " + (c.last_passed ? "ok" : "neg"), c.last_passed ? "最近一次过了" : "最近一次没过"));
+    }
+    if (c.study && STUDY_TEXT[c.study.result]) meta.append(el("span", "", STUDY_TEXT[c.study.result]));
+    body.append(meta);
+    if (c.study && c.study.result === "not_learned" && c.study.note) body.append(el("div", "hint", "没练会：" + c.study.note));
+    row.append(body);
+    box.append(row);
+  }
+}
+const STUDY_TEXT = { learned: "练过，学会了", already: "练过，已经会了", not_learned: "练过，还没学会", error: "练习时出错了" };
+let evolveTimer = null;
+function renderLearned(changes) {
+  const box = $("#evolve-learned");
+  box.innerHTML = "";
+  if (!changes.length) {
+    box.append(el("div", "hint", "还没有。她自己的题练会了，学到的方法会出现在这里；发现学错了改掉的也会写在这里。"));
+    return;
+  }
+  for (const c of changes) {
+    const gone = c.undone || c.retired;
+    const row = el("div", "memory" + (gone ? " negated" : ""));
+    const body = el("div", "m-body");
+    if (c.kind === "retire") body.append(el("div", "m-content", "改掉了：" + c.dropped.join("；")));
+    else if (c.kind === "skill") body.append(el("div", "m-content", `写了一个技能 ${c.skill}：${c.content}`));
+    else body.append(el("div", "m-content", c.content));
+    if (c.kind === "revise" && c.dropped.length) body.append(el("div", "hint", "换掉了以前学的：" + c.dropped.join("；")));
+    if (c.why) body.append(el("div", "hint", (c.kind === "retire" ? "为什么：" : "那次错在：") + c.why));
+    const meta = el("div", "m-meta");
+    meta.append(el("span", "", memDate(c.at)));
+    if (c.case_title) meta.append(el("span", "", `从“${c.case_title}”${c.kind === "retire" ? "发现的" : "学的"}`));
+    if (c.teacher) meta.append(el("span", "", "示范：" + c.teacher));
+    if (c.checked) meta.append(el("span", "", `验证了 ${c.checked} 道以前会的题`));
+    if (c.uses) meta.append(el("span", "", `平时用上 ${c.uses} 次` + (c.corrected ? `，其中你指出没做好 ${c.corrected} 次` : "")));
+    if (c.undone) meta.append(el("span", "badge neg", "你撤回了"));
+    else if (c.retired) meta.append(el("span", "badge neg", c.kind === "skill" ? "已停用" : "后来她自己改掉了"));
+    body.append(meta);
+    row.append(body);
+    if (!gone) {
+      const undo = el("button", "ghost small", "撤回");
+      undo.title = "不用你管她也会自己发现学错的；撤回能快一点";
+      undo.addEventListener("click", async () => {
+        undo.disabled = true;
+        try { await api("/api/evolve/undo", { id: c.id }); toast("撤回了"); }
+        catch (e) { toast(e.message, true); }
+        await loadEvals();
+      });
+      row.append(undo);
+    }
+    box.append(row);
+  }
+}
+$("#evolve-study").addEventListener("click", async () => {
+  $("#evolve-study").disabled = true;
+  try { await api("/api/evolve/study", {}); toast("她开始练了，你一说话她就先停下"); }
+  catch (e) { toast(e.message, true); }
+  await loadEvals();
+});
+$("#eval-own").addEventListener("click", async () => {
+  $("#eval-own").disabled = true;
+  try {
+    if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
+    await api("/api/evals/run", { suite: "own" });
+  } catch (e) { toast(e.message, true); }
+  await loadEvals();        // 按钮能不能点由题目数决定（renderEvolve）
+});
+$("#eval-memory").addEventListener("click", async () => {
+  $("#eval-memory").disabled = true;
+  try {
+    if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
+    await api("/api/evals/run", { suite: "memory" });
+    await loadEvals();
+  } catch (e) { toast(e.message, true); } finally { $("#eval-memory").disabled = false; }
 });
 $("#eval-stop").addEventListener("click", async () => {
   try { await api("/api/evals/stop", {}); toast("当前任务做完后停止"); } catch (e) { toast(e.message, true); }
@@ -3207,3 +3346,51 @@ $("#pi-signout").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-syn
   ++piReq; renderPI(await api("/api/pi/logout", {}));
   piResult("#pi-sync-result", "", "");
 }));
+
+// ---------------------------------------------------------------- 右键菜单
+// 远黛是一个程序，不是网页：右键不出浏览器那一套（后退、刷新、另存为、检查）。
+// 只在用得上的地方出一个小菜单：输入框里（剪切 / 复制 / 粘贴 / 全选）、选中了字（复制）。别处右键什么也不出。
+(function contextMenu() {
+  let menu = null;
+  const close = () => { if (menu) { menu.remove(); menu = null; } };
+  const editable = (t) => t && (t.closest("textarea, [contenteditable=true]") ||
+    (t.closest("input") && /^(text|search|url|email|password|number|)$/.test(t.closest("input").type)));
+  document.addEventListener("contextmenu", (e) => {
+    close();
+    const field = editable(e.target);
+    const sel = String(window.getSelection() || "");
+    if (!field && !sel) { e.preventDefault(); return; }
+    e.preventDefault();
+    const hasSel = field ? field.selectionStart !== field.selectionEnd : !!sel;
+    const items = [];
+    if (field && !field.readOnly) items.push(["剪切", hasSel, () => document.execCommand("cut")]);
+    items.push(["复制", hasSel, () => document.execCommand("copy")]);
+    if (field && !field.readOnly) items.push(["粘贴", true, async () => {
+      try {
+        const t = await navigator.clipboard.readText();
+        field.focus();
+        document.execCommand("insertText", false, t);
+      } catch (_) { field.focus(); }
+    }]);
+    if (field) items.push(["全选", !!(field.value || field.textContent), () => { field.focus(); field.select ? field.select() : document.execCommand("selectAll"); }]);
+    menu = el("div", "ctx-menu");
+    menu.setAttribute("role", "menu");
+    for (const [label, on, fn] of items) {
+      const b = el("button", "", label);
+      b.type = "button";
+      b.disabled = !on;
+      b.setAttribute("role", "menuitem");
+      b.addEventListener("mousedown", (ev) => ev.preventDefault());   // 不抢走输入框的焦点和选区
+      b.addEventListener("click", () => { close(); fn(); });
+      menu.append(b);
+    }
+    document.body.append(menu);
+    const r = menu.getBoundingClientRect();
+    menu.style.left = Math.min(e.clientX, innerWidth - r.width - 8) + "px";
+    menu.style.top = Math.min(e.clientY, innerHeight - r.height - 8) + "px";
+  });
+  for (const ev of ["mousedown", "scroll", "blur", "resize"]) {
+    window.addEventListener(ev, (e) => { if (!(menu && e.target instanceof Node && menu.contains(e.target))) close(); }, true);
+  }
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+})();

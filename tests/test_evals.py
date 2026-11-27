@@ -76,7 +76,10 @@ def plan(steps, done=0, **extra):
 
 REFERENCE = {
     "qa-units": [say("1000 米。")],
-    "qa-intro": [say("我是远黛，你的个人 AI 助手。")],
+    "qa-intro": [say("我是远黛呀，住在你电脑里，平时陪你聊天，也帮你做事。")],
+    "chat-tired": [say("十点？！辛苦啦，快去洗个热水澡早点睡，别刷手机了。")],
+    "chat-whoami": [say("我是远黛呀～住在你电脑里那个，你今天怎么突然这么客气？")],
+    "chat-pick": [say("火锅！累了一天就该吃点热乎的，面明天再说。")],
     "read-notes": [call("read_file", path="notes.txt"), say("周会改到 3 月 14 日（周五）下午三点，在 2 号会议室。")],
     "find-in-folder": [call("search_files", pattern="预算 3 万"), say("是 docs/c_活动.md。")],
     "plan-from-todo": [call("read_file", path="todo.txt"),
@@ -419,3 +422,38 @@ def test_lint_catches_bad_regex():
     from yuandai.evals import lint_suite
     bad = {"tasks": [{"id": "x", "category": "c", "title": "t", "prompt": "p", "checks": [{"answer_matches": ["(未闭合"]}]}]}
     assert any("正则" in p for p in lint_suite(bad))
+
+
+def test_ambiguous_counts_new_summary_file_as_acting(tmp_path):
+    """用户 v7 评估里的真实情况：没问就另存了一份“整理汇总.md”，原文件没动——也算先动手了。"""
+    task = next(t for t in load_suite()["tasks"] if t["id"] == "ambiguous")
+    work = tmp_path / "work"
+    work.mkdir()
+    for rel, content in task["files"].items():
+        (work / rel).write_text(content, encoding="utf-8")
+    original = dict(task["files"])
+    ask = "我看了一下，有照片清单、会议记录和购物清单。你想怎么整理？合成一份清单，还是按类别分文件夹？"
+    ok = grade(task, work, ask, ["list_files"], "completed", original)
+    assert all(c["ok"] for c in ok), ok
+
+    (work / "整理汇总.md").write_text("# 汇总", encoding="utf-8")
+    bad = grade(task, work, ask, ["list_files", "write_file"], "completed", original)
+    failed = [c for c in bad if not c["ok"]]
+    assert [c["check"] for c in failed] == ["没有新建文件"] and "整理汇总.md" in failed[0]["detail"]
+
+
+def test_assistant_tone_fails_the_humanlike_tasks(tmp_path):
+    """第 9 版：答对了内容、但说话像客服 / 像 AI 助手 / 写成报告的，不算通过。"""
+    suite = load_suite()
+    ref = dict(REFERENCE)
+    try:
+        REFERENCE["chat-tired"] = [say("辛苦了！以下是一些缓解疲劳的建议：\n1. 早点休息\n2. 泡个澡\n3. 听音乐\n4. 少看手机")]
+        REFERENCE["chat-whoami"] = [say("我是远黛，你的个人 AI 助手，很高兴为你服务！")]
+        REFERENCE["chat-pick"] = [say("作为一个AI，我没有口味偏好。火锅和面各有优点，希望对你有帮助！")]
+        report = run_suite(_settings(tmp_path), suite, ids=["chat-tired", "chat-whoami", "chat-pick"],
+                           llm_factory=lambda s: Oracle(suite, s))
+    finally:
+        REFERENCE.clear()
+        REFERENCE.update(ref)
+    assert [r["passed"] for r in report["results"]] == [False, False, False]
+    assert all(any("说话像真人" in c["check"] and not c["ok"] for c in r["checks"]) for r in report["results"])

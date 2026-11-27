@@ -19,6 +19,8 @@ REQUIREMENTS = ROOT / "requirements.txt"
 STAMP = VENV / ".yuandai-requirements.sha256"
 VOICE_REQUIREMENTS = ROOT / "requirements-voice.txt"   # 语音对话的组件：装不上也不影响打字聊天
 VOICE_STAMP = VENV / ".yuandai-voice.sha256"
+WINDOW_REQUIREMENTS = ROOT / "requirements-desktop.txt"   # 远黛自己的窗口（桌面版）：装不上就用 Edge 应用窗口
+WINDOW_STAMP = VENV / ".yuandai-window.sha256"
 RESTART_CODE = 75   # 远黛请求重启（网页上点了“立即重启”）时的退出码，和 yuandai/server.py 一致
 
 
@@ -41,6 +43,20 @@ def note(text: str) -> None:
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
     except OSError:
         pass
+
+
+QUIT_MARK = ROOT / "data" / "logs" / "quit-requested"   # 远黛退出 / 重启前记的一笔（yuandai/desktop.py 写）
+
+
+def requested_exit(max_age: float = 120) -> str | None:
+    """远黛刚才是不是按你的意思退出 / 重启的："quit" / "restart" / None。读完就删。"""
+    try:
+        fresh = time.time() - QUIT_MARK.stat().st_mtime <= max_age
+        intent = QUIT_MARK.read_text(encoding="utf-8").strip()
+        QUIT_MARK.unlink()
+    except OSError:
+        return None
+    return intent if fresh and intent in ("quit", "restart") else None
 
 
 def show_error(text: str) -> None:
@@ -104,6 +120,23 @@ def install_voice(py: Path) -> None:
     print("网络好了以后，在网页的“设置 → 语音对话”里点“安装语音组件”就会再装一次。")
 
 
+def install_window(py: Path) -> None:
+    """安装远黛自己的窗口（pywebview）。失败时照常启动（用 Edge 应用窗口），同一天不重复尝试。"""
+    if os.name != "nt" or not WINDOW_REQUIREMENTS.exists():
+        return
+    digest = hashlib.sha256(WINDOW_REQUIREMENTS.read_bytes()).hexdigest()
+    old = WINDOW_STAMP.read_text(encoding="utf-8").strip() if WINDOW_STAMP.exists() else ""
+    if old == digest or old == f"failed:{digest}:{time.strftime('%Y-%m-%d')}":
+        return
+    note("启动器：安装远黛自己的窗口（pywebview）")
+    if install_requirements(py, WINDOW_REQUIREMENTS, "远黛的程序窗口（约 10 MB，只需要这一次"):
+        WINDOW_STAMP.write_text(digest, encoding="utf-8")
+        note("启动器：程序窗口装好了")
+        return
+    WINDOW_STAMP.write_text(f"failed:{digest}:{time.strftime('%Y-%m-%d')}", encoding="utf-8")
+    note("启动器：程序窗口没装上，先用 Edge 应用窗口")
+
+
 _SELF_DIGEST = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
@@ -143,6 +176,7 @@ def setup_desktop(py: Path) -> int:
     if not ensure_requirements(py):
         return 1
     install_voice(py)
+    install_window(py)
     print()
     print("正在桌面和“开始”菜单里放“远黛”图标……", flush=True)
     r = subprocess.run([str(venv_python()), "-m", "yuandai.desktop", "--install"], cwd=str(ROOT))
@@ -193,6 +227,9 @@ def main(argv: list[str] | None = None) -> int:
         if not ensure_requirements(py, desktop):
             return 1
         install_voice(py)
+        if desktop:
+            install_window(py)
+        requested_exit()                  # 清掉上次留下的
         try:
             if desktop:
                 # 桌面版：用没有黑窗口的 pythonw 跑远黛；她跑命令时也不弹窗口（tools.py）
@@ -206,6 +243,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if desktop:
             note(f"启动器：远黛退出，代码 {code}")
+            if code not in (0, None, RESTART_CODE):
+                # 退出的最后一刻出错，但退出 / 重启本来就是你点的：照你的意思办，不弹“意外退出”
+                intent = requested_exit()
+                if intent:
+                    note(f"启动器：代码 {code}，但这是按你的意思{'重启' if intent == 'restart' else '退出'}的，不算意外")
+                    code = RESTART_CODE if intent == "restart" else 0
         if code != RESTART_CODE:
             if desktop and code not in (0, None):
                 show_error(f"远黛意外退出了（代码 {code}）。详细情况在 data\\logs\\desktop.log，可以发给开发者。")

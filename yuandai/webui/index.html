@@ -703,11 +703,27 @@
         </div>
         </div>
         <div class="set-pane" data-pane="evals">
+        <div class="card" id="evolve-card">
+          <h3>她平时做得怎么样</h3>
+          <p class="hint">这里不是考卷分数，是她平时真的帮你做事的结果。你指出她哪里做错了，或者她每天复盘时自己发现哪里说得不好，她会把那一次变成自己的一道题，以后拿来反复考自己；以后她改做法，也要先在这些题上不变差才算数。</p>
+          <div class="evolve-score" id="evolve-score"></div>
+          <div class="ext-actions">
+            <button class="ghost" id="eval-own">用她自己的题考一遍</button>
+            <button class="ghost" id="evolve-study">让她现在练一练</button>
+            <span class="hint" id="evolve-count"></span>
+          </div>
+          <div class="hint" id="evolve-progress" hidden></div>
+          <div id="evolve-cases" class="memory-list"></div>
+          <h4 class="evolve-sub">她自己学到和改掉的</h4>
+          <p class="hint">她自己的题平时用的模型还做不对时，她会趁空闲练习：有复杂任务的模型就请它示范，把做法总结成一条方法（一句话不够的写成一个技能），带着它重做做对了、以前会的题也没变差，才留下。学错了她会在实践里自己发现并改掉（常在做错的那几次里出现的、把别的题带偏的）。你不用管；想快一点也可以直接撤回。</p>
+          <div id="evolve-learned" class="memory-list"></div>
+        </div>
         <div class="card">
           <h3>能力评估 <span class="hint" id="eval-count"></span></h3>
           <p class="hint">用一套固定的日常任务测试远黛，看看现在的模型和设置能做好多少。每个任务都在临时文件夹里进行，不会动你的文件。会调用模型几十次，大约需要几分钟。</p>
           <div class="ext-actions">
             <button class="primary" id="eval-run">开始评估</button>
+            <button class="ghost" id="eval-memory" title="把一段几个月的聊天交给她自动整理，再在新对话里问她 20 个问题：记没记住、改没改对、日期算没算对、没说过的会不会编">记忆考试</button>
             <button class="ghost small" id="eval-stop" hidden>停止评估</button>
             <span class="hint" id="eval-progress"></span>
           </div>

@@ -22,8 +22,12 @@ def main() -> None:
     elif args.desktop:
         import sys
 
+        from .desktop import hard_exit
         from .desktop import main as desktop_main
-        sys.exit(desktop_main(args.host, args.port, quiet=args.quiet))
+        code = desktop_main(args.host, args.port, quiet=args.quiet)
+        if sys.platform == "win32":
+            hard_exit(code)
+        sys.exit(code)
     else:
         from .server import serve
         serve(args.host, args.port, open_browser=not args.no_browser, allow_any_host=args.allow_any_host)

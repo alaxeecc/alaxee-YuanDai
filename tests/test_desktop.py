@@ -88,6 +88,8 @@ def test_icon_draws():
 def test_server_runs_in_background_and_quits(tmp_path, monkeypatch):
     """真的在后台起服务（换个端口），能连上，退出后线程结束。"""
     monkeypatch.chdir(tmp_path)
+    mark = tmp_path / "logs" / "quit-requested"
+    monkeypatch.setattr(desktop, "quit_mark", lambda: mark)
     d = desktop.Desktop(port=18765, quiet=True)
     assert d.start_server() is None
     import httpx
@@ -97,6 +99,56 @@ def test_server_runs_in_background_and_quits(tmp_path, monkeypatch):
     d.quit()
     d.wait()
     assert d.exit_code == 0
+    assert mark.read_text(encoding="utf-8") == "quit"                    # 记下了：这次退出是你要的
+
+
+def _launcher(monkeypatch, tmp_path, codes):
+    """跑启动器（桌面版），远黛依次以 codes 里的代码退出；返回 (启动器结果, 弹框文字, 启动次数)。"""
+    import launch
+    mark = tmp_path / "quit-requested"
+    monkeypatch.setattr(launch, "QUIT_MARK", mark)
+    monkeypatch.setattr(launch, "venv_python", lambda: Path(sys.executable))
+    monkeypatch.setattr(launch, "venv_pythonw", lambda: Path("pythonw.exe"))
+    monkeypatch.setattr(launch, "install_voice", lambda py: None)
+    monkeypatch.setattr(launch, "ensure_requirements", lambda py, desktop: True)
+    monkeypatch.setattr(launch, "launcher_changed", lambda: False)
+    monkeypatch.setattr(launch, "note", lambda text: None)
+    popups, runs = [], []
+
+    def call(cmd, **kw):
+        intent, code = codes[len(runs)]
+        runs.append(cmd)
+        if intent:
+            mark.write_text(intent, encoding="utf-8")
+        return code
+
+    monkeypatch.setattr(launch.subprocess, "call", call)
+    monkeypatch.setattr(launch, "show_error", popups.append)
+    return launch.main(["--desktop"]), popups, len(runs)
+
+
+def test_tray_quit_that_crashes_at_the_end_is_not_reported(monkeypatch, tmp_path):
+    """用户反馈：托盘右键“退出远黛”每次都弹“远黛意外退出了（代码 3221225477）”。
+    退出是他点的：最后一刻崩了也不弹框；重启同理，照样重启。"""
+    crash = 3221225477
+    assert _launcher(monkeypatch, tmp_path, [("quit", crash)]) == (0, [], 1)
+    assert _launcher(monkeypatch, tmp_path, [("restart", crash), ("quit", 0)]) == (0, [], 2)
+    # 没点退出、自己崩的：照样告诉他
+    code, popups, _ = _launcher(monkeypatch, tmp_path, [(None, crash)])
+    assert code == crash and "意外退出" in popups[0]
+
+
+def test_stale_quit_mark_does_not_hide_a_real_crash(monkeypatch, tmp_path):
+    import os
+    import time
+
+    import launch
+    mark = tmp_path / "quit-requested"
+    monkeypatch.setattr(launch, "QUIT_MARK", mark)
+    mark.write_text("quit", encoding="utf-8")
+    old = time.time() - 600
+    os.utime(mark, (old, old))
+    assert launch.requested_exit() is None and not mark.exists()
 
 
 def test_launcher_desktop_uses_pythonw_without_window(monkeypatch, tmp_path):

@@ -1,0 +1,185 @@
+"""远黛自己的程序窗口（Windows）：不再借 Edge 的“应用窗口”。
+
+以前双击打开的是 Edge 的 --app 窗口：标题栏、右键菜单、Ctrl+F / F5、缩放都是浏览器的，一看就是网页；
+托盘里点“退出远黛”时它也不会跟着关（它是另一个程序）。
+
+现在用 pywebview：窗口是远黛自己的（WinForms + 系统自带的 WebView2 内核），
+- 标题栏是深色的，颜色和面板接上，没有浏览器的菜单、右键、快捷键、状态栏；
+- 点窗口的 × 只是收起来（远黛照常在家里过日子），托盘里点“打开远黛”再拿出来；
+- 托盘里点“退出远黛”，窗口和远黛一起关掉；
+- 外部链接（例如“去哪里拿 Key ↗”）用你平时的浏览器打开。
+
+装不上 pywebview（或者这台电脑的 WebView2 有问题）时，自动退回以前的 Edge 应用窗口，不影响使用。
+pywebview 要求 GUI 占着主线程，所以桌面版有它时：窗口在主线程，托盘在后台线程（pystray 在 Windows 上支持）。
+"""
+from __future__ import annotations
+
+import importlib.util
+import sys
+import threading
+from pathlib import Path
+from typing import Any, Callable
+
+TITLE = "远黛"
+BACKGROUND = "#141012"            # 页面加载出来之前窗口的底色：和房间的深色接上，不闪白
+CAPTION = (0x1A, 0x15, 0x17)      # 标题栏底色（和面板 rgba(20,16,18,.76) 叠在房间上的颜色接近）
+CAPTION_TEXT = (0xF3, 0xED, 0xE7)  # 标题文字：象牙白，和界面的字一个颜色
+APP_ID = "Alaxee.YuanDai"         # 任务栏上单独一组、用远黛的图标（不和别的 Python 程序挤在一起）
+SIZE = (1280, 820)
+MIN_SIZE = (420, 560)
+
+
+def available() -> bool:
+    """这台电脑能不能用远黛自己的窗口。"""
+    if sys.platform != "win32":
+        return False
+    return importlib.util.find_spec("webview") is not None
+
+
+def colorref(rgb: tuple[int, int, int]) -> int:
+    """Windows 的颜色写法是 0x00BBGGRR。"""
+    r, g, b = rgb
+    return (b << 16) | (g << 8) | r
+
+
+def set_app_id(app_id: str = APP_ID) -> None:
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def dark_caption(hwnd: int) -> bool:
+    """标题栏换成深色、颜色和面板接上（Windows 11；Windows 10 只认“深色”那一项，其余忽略）。"""
+    try:
+        import ctypes
+        dwm = ctypes.windll.dwmapi
+
+        def put(attr: int, value: int) -> None:
+            v = ctypes.c_int(value)
+            dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
+        put(20, 1)                        # DWMWA_USE_IMMERSIVE_DARK_MODE
+        put(35, colorref(CAPTION))        # DWMWA_CAPTION_COLOR
+        put(36, colorref(CAPTION_TEXT))   # DWMWA_TEXT_COLOR
+        put(34, colorref(CAPTION))        # DWMWA_BORDER_COLOR：边框也不要一圈亮色
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+class NativeWindow:
+    """一个远黛窗口：关掉 = 收起来；quit() 才真的关。"""
+
+    def __init__(self, url: str, data_dir: Path, hidden: bool = False, icon: Path | None = None,
+                 webview_module: Any = None):
+        self.url = url.rstrip("/")
+        self.data_dir = Path(data_dir)
+        self.hidden = hidden
+        self.icon = icon
+        self.window = None
+        self._webview = webview_module
+        self._quitting = False
+        self._styled = False
+        self._mic_hooked = False
+
+    # -- 主线程：显示窗口，直到 quit()
+    def run(self, on_start: Callable[[], None] | None = None) -> None:
+        webview = self._webview
+        if webview is None:
+            import webview  # type: ignore
+            self._webview = webview
+        set_app_id()
+        self.window = webview.create_window(
+            TITLE, self.url, width=SIZE[0], height=SIZE[1], min_size=MIN_SIZE, hidden=self.hidden,
+            background_color=BACKGROUND, text_select=True)
+        self.window.events.closing += self._on_closing
+        self.window.events.shown += self._on_shown
+        self.window.events.loaded += self._on_loaded
+        storage = self.data_dir / "desktop" / "webview"
+        storage.mkdir(parents=True, exist_ok=True)
+        kw: dict[str, Any] = {"gui": "edgechromium", "private_mode": False, "storage_path": str(storage)}
+        if self.icon is not None and Path(self.icon).exists():
+            kw["icon"] = str(self.icon)
+        webview.start(on_start, **kw)          # 一直到窗口被 quit() 关掉才返回
+
+    # -- 托盘线程调用
+    def show(self, path: str = "") -> None:
+        w = self.window
+        if w is None:
+            return
+        if path:
+            w.load_url(self.url + path)
+        w.show()
+        unminimize(w)
+
+
+    def quit(self) -> None:
+        self._quitting = True
+        if self.window is not None:
+            try:
+                self.window.destroy()
+            except Exception:  # noqa: BLE001
+                pass
+
+    # -- 窗口事件
+    def _on_closing(self) -> bool | None:
+        if self._quitting:
+            return None
+        # 点 × 只是收起来：远黛照常在家里过日子，托盘里再打开（和以前一样）
+        threading.Thread(target=self.window.hide, daemon=True).start()
+        return False
+
+    def _on_shown(self) -> None:
+        if self._styled:
+            return
+        try:
+            self._styled = dark_caption(int(self.window.native.Handle.ToInt64()))
+        except Exception as e:  # noqa: BLE001
+            print(f"标题栏换深色没成功：{e}", flush=True)
+
+    def _on_loaded(self) -> None:
+        if not self._styled:
+            self._on_shown()
+        if not self._mic_hooked:
+            self._mic_hooked = allow_local_media(self.window, self.url)
+
+
+def unminimize(window: Any) -> None:
+    """最小化着的拿出来、放到最前面；最大化着的保持最大化（不能用 restore，它会把最大化也还原掉）。"""
+    try:
+        import ctypes
+        hwnd = int(window.native.Handle.ToInt64())
+        user32 = ctypes.windll.user32
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)          # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def allow_local_media(window: Any, url: str) -> bool:
+    """远黛自己的地址要用麦克风（语音对话）、摄像头（刷脸）时直接允许，不再弹 WebView2 的询问框。
+    别的地址照常问。只在 WebView2 里有用；失败了最多就是第一次问一下。"""
+    try:
+        from Microsoft.Web.WebView2.Core import CoreWebView2PermissionState  # type: ignore
+        from System import Func, Type  # type: ignore
+
+        form = window.native
+        core = form.browser.webview.CoreWebView2
+        origin = url.rstrip("/")
+
+        def on_request(_sender, args) -> None:
+            try:
+                if str(args.Uri).startswith(origin):
+                    args.State = CoreWebView2PermissionState.Allow
+            except Exception:  # noqa: BLE001
+                pass
+
+        def hook():
+            core.PermissionRequested += on_request
+        form.Invoke(Func[Type](hook))
+        return True
+    except Exception as e:  # noqa: BLE001
+        print(f"麦克风自动允许没接上（第一次用语音时会问一下）：{e}", flush=True)
+        return False

@@ -21,7 +21,7 @@ UNKNOWN_OUTCOME = "【结果不明】"
 PASS, FAIL, UNSURE = "pass", "fail", "unsure"
 VERDICT_TEXT = {PASS: "通过", FAIL: "发现问题", UNSURE: "无法确认"}
 
-REVIEW_PROMPT = """你是远黛的独立检查员。远黛是一个 AI 助手，刚刚为用户做完一个任务。
+REVIEW_PROMPT = """你是远黛的独立检查员。远黛是用户的个人伙伴，刚刚为用户做完一个任务（她说话口语、随意，这是她的风格，不影响判断）。
 你的工作：只根据下面给出的证据，判断远黛是否真的完成了用户的要求，以及最终回答是否有证据支撑。
 
 判断规则：

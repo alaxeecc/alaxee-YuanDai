@@ -40,6 +40,7 @@ from . import gestures
 from . import hello as hl
 from . import improve as imp
 from . import life
+from . import memory_exam
 from . import pi_cloud as pc
 from . import routing
 from . import usage
@@ -53,6 +54,7 @@ from .agent import Agent, StepRecord
 from .extensions import Extensions
 from .mcp_client import validate_config_text
 from .memory import FileMemoryService, Memory
+from .evolve import Evolver, brief_case, brief_change
 from .memory_keeper import MemoryKeeper
 from .models import OpenAICompatibleClient, explain_error, is_local_url
 from .providers import (
@@ -198,6 +200,7 @@ class AppState:
         self.memory: FileMemoryService | pc.CloudMemoryService | None = None
         self.pi: pc.PIManager | None = None          # 云端记忆（pi_cloud.py）
         self.keeper: MemoryKeeper | None = None
+        self.evolver: Evolver | None = None
         self.keeper_delay = 20.0                 # 对话停下来多少秒后自动整理记忆（测试时调短）
         self.extensions: Extensions | None = None
         self.builtin_skills = builtin_skills
@@ -208,7 +211,11 @@ class AppState:
         self.eval_status: dict = {"running": False}
         self.eval_stop = threading.Event()
         self.eval_suite: Path | None = None      # 测试时可换成别的任务集
+        self.memory_exam: Path | None = None     # 测试时可换成别的记忆考试题
         self.eval_llm_factory = None             # 测试时可换成假模型；None 表示用当前设置的模型
+        self.reviewing = False                   # 正在每天复盘（evolve.daily_review）
+        self.started_at = time.time()
+        self.study_auto = True                   # 自动整理完有该练的题就练（测试里可以关掉）
         self.skill_eval_status: dict = {"running": False}
         self.skill_eval_stop = threading.Event()
         self.skill_install_client: httpx.Client | None = None   # 测试时换成假的 GitHub
@@ -274,10 +281,12 @@ class AppState:
                 self.pi.attach(self.memory, lambda: self.tasks)
             if self.keeper:
                 self.keeper.cancel()
+            # 她自己进化的地基（evolve.py）：自动整理每整理完一批，顺便记下真实成绩、把被你指出做错的那次变成她自己的题
+            self.evolver = Evolver(settings.data_dir, llm_getter=self.background_llm, memory_getter=lambda: self.memory)
             self.keeper = MemoryKeeper(
                 self.memory, settings.chat_log, settings.data_dir / "memory" / "keeper.json",
                 llm_getter=self.background_llm, enabled=lambda: self.settings.memory_auto,
-                busy=lambda: self.busy, delay=self.keeper_delay)
+                busy=lambda: self.busy, delay=self.keeper_delay, on_batch=self._on_keeper_batch)
         if self.extensions is None or self.extensions.data_dir != settings.data_dir:
             # 技能和外部服务与模型无关：换模型、改设置时保留连接，只有数据目录变了才重建
             if self.extensions:
@@ -572,7 +581,52 @@ class AppState:
             self.sharing = False
 
     def mind_once(self) -> dict:
-        return {"life": self.think_once(), "share": self.share_once()}
+        return {"life": self.think_once(), "share": self.share_once(), "review": self.review_once()}
+
+    # ----- 每天空闲时复盘（evolve 第 5 步）：你一段时间没说话时，她自己回看、出题、考一遍、改掉不好的做法
+    def idle_for(self) -> float:
+        """你多久没跟她说话了（秒）：看对话日志最后一次写入；没有日志就从启动算起。"""
+        last = self.started_at
+        try:
+            last = max(last, self.settings.chat_log.stat().st_mtime)
+        except (OSError, AttributeError):
+            pass
+        return max(0.0, time.time() - last)
+
+    def review_once(self, force: bool = False) -> dict:
+        ev = self.evolver
+        if ev is None or self.agent is None or self.busy or self.reviewing or ev.running \
+                or self.eval_status.get("running") or self.improve_status.get("running"):
+            return {"outcome": "idle"}
+        if not force and (not self.study_auto or not ev.review_due(self.idle_for())):
+            return {"outcome": "idle"}
+        self.reviewing = True
+        threading.Thread(target=self.review_now, daemon=True, name="evolve-review").start()
+        return {"outcome": "started"}
+
+    def review_now(self) -> dict:
+        self.reviewing = True
+        try:
+            factory, settings = self._practice_factory("main"), self.settings
+
+            def retest(suite: dict) -> dict | None:
+                report = usage.as_purpose("每天复盘", lambda: evals.run_suite(
+                    settings, suite, llm_factory=factory, should_stop=lambda: self.busy, check_first=True,
+                    lessons=[c for _i, c in self.lessons_now()], skill_dirs=[x["path"] for x in self.skills_now()]))
+                if report.get("results"):
+                    report["suite"] = "own"
+                    report["via"] = "review"
+                    evals.save_report(report, settings.data_dir)
+                return report
+
+            rec = self.evolver.daily_review(
+                retest, self.lessons_now(), self._retire_lesson, skills=[s["name"] for s in self.skills_now() if s["mine"]],
+                disable_skill=self._disable_own_skill, notify=self._evolve_notify)
+        finally:
+            self.reviewing = False
+        if self.study_auto and not self.busy:
+            self.start_study()           # 复盘出了新题、或发现有题退步了：照常趁空闲练（一天最多几道）
+        return rec
 
     def mind_loop(self) -> None:
         while self.mind_every and not self.mind_stop.wait(self.mind_every):
@@ -581,6 +635,108 @@ class AppState:
             except Exception:  # noqa: BLE001 — 出错不能拖垮别的
                 import traceback
                 traceback.print_exc()
+
+    def _on_keeper_batch(self, turns: list[dict], feedback: list[dict]) -> None:
+        ev = getattr(self, "evolver", None)
+        if ev is None:
+            return
+        ev.observe(turns, feedback)
+        if ev.status()["pending"]:
+            ev.make_cases()
+        # 实践里发现学错了：某条方法常出现在你指出没做好的那几轮里，就自己改掉（不用模型，也不用你插手）
+        ev.review_usage(self.lessons_now(), self._retire_lesson, notify=self._evolve_notify,
+                        skills=[s["name"] for s in self.skills_now() if s["mine"]], disable_skill=self._disable_own_skill)
+        if self.study_auto and not self.busy:
+            self.start_study()           # 有该练的题就趁空闲练一练（一天最多几道，你一说话就停）
+
+    # ----- 她自己练习（evolve.study）：平时用的模型做不对的题，强模型示范、总结成方法、验证过才留下
+    def lessons_now(self) -> list[tuple[str, str]]:
+        """她现在学到的做事方法：[(记忆编号, 原文)]。"""
+        from .memory import ACTIVE, LESSON
+        try:
+            return [(m.id, m.content) for m in self.memory.list_all() if m.kind == LESSON and m.status == ACTIVE]
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _retire_lesson(self, memory_id: str, reason: str) -> None:
+        self.memory.negate(memory_id, reason)
+
+    def _evolve_notify(self, text: str) -> None:
+        hub = self.world_active()
+        if hub is not None:      # 屏幕小世界开着：成了她的一个念头，她自己找时机说（或不说）
+            hub.world.add_urge(text, happened="自己练习时改进了做事方法")
+
+    def _practice_factory(self, role: str):
+        """练习时“做题”的模型：main 平时用的模型；strong 复杂任务的模型（没设返回 None）。按后台的事守省钱的规矩。"""
+        route = (getattr(self.settings, "routes", None) or {}).get("strong") or {}
+        if role == "strong" and not route.get("enabled"):
+            return None
+        if self.eval_llm_factory is not None:          # 测试：假模型
+            return self.eval_llm_factory
+
+        def make(s):
+            base = evals._default_llm(s if role == "main" else routing.settings_for(s, route))
+            return routing.RoutedLLM([(routing.label_of(base), base)], gate=self.gate, kind="background") \
+                if self.gate else base
+        return make
+
+    def start_study(self) -> bool:
+        ev = self.evolver
+        if ev is None or ev.running or self.agent is None or not ev.to_study() \
+                or ev.studied_today() >= ev.status()["max_study_per_day"]:
+            return False
+        threading.Thread(target=self.study_now, daemon=True, name="evolve-study").start()
+        return True
+
+    def study_now(self) -> list[dict]:
+        ev, settings = self.evolver, self.settings
+        weak, strong = self._practice_factory("main"), self._practice_factory("strong")
+        route = (getattr(settings, "routes", None) or {}).get("strong") or {}
+
+        def runner(factory):
+            return lambda task, lessons, skill_dirs: usage.as_purpose("自己练习", lambda: evals.run_task(
+                task, settings, factory, should_stop=lambda: self.busy, lessons=lessons, skill_dirs=skill_dirs))
+
+        teacher = strong(settings) if strong is not None else self.background_llm()
+
+        def adopt(lesson: str, evidence: str) -> str:
+            from .memory import LESSON
+            from .memory_tools import remember
+            _msg, m = remember(self.memory, lesson, LESSON, False, evidence, via="evolve")
+            return m.id if m else ""
+
+        return ev.study(runner(weak), teacher, self.lessons_now, adopt,
+                        strong_runner=runner(strong) if strong is not None else None,
+                        teacher_label=route.get("model", "") if strong is not None else "",
+                        should_stop=lambda: self.busy, notify=self._evolve_notify, retire=self._retire_lesson,
+                        skills_getter=self.skills_now, save_skill=self._save_own_skill,
+                        disable_skill=self._disable_own_skill)
+
+    # 技能（skills.py）：练习时带上她现在能用的；她可以把一类事的做法写成技能，写错了的也会自己停用
+    def skills_now(self) -> list[dict]:
+        lib = self.extensions.skills if self.extensions else None
+        if lib is None:
+            return []
+        try:
+            lib.reload()
+            return [{"name": s.name, "path": s.path, "mine": s.source == "user" and s.created_by == "yuandai"}
+                    for s in lib.enabled()]
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _save_own_skill(self, name: str, description: str, instructions: str) -> str:
+        try:
+            return self.extensions.skills.save_new(name, description, instructions).name
+        except (ValueError, AttributeError):
+            return ""
+
+    def _disable_own_skill(self, name: str, reason: str) -> None:
+        from .skills import DISABLED
+        self.extensions.skills.set_status(name, DISABLED)
+
+    def _set_own_skill(self, name: str, on: bool) -> None:
+        from .skills import DISABLED, ENABLED
+        self.extensions.skills.set_status(name, ENABLED if on else DISABLED)
 
     def background_llm(self):
         """她自己过日子、整理记忆用的模型：设置了“后台的事”就用它（用不了换日常的），否则用日常模型。"""
@@ -778,8 +934,13 @@ class McpConfigIn(BaseModel):
     base: str | None = Field(default=None, max_length=200_000)   # 网页打开时读到的内容：文件在别处改过就不覆盖
 
 
+class EvolveUndoIn(BaseModel):
+    id: str
+
+
 class EvalRunIn(BaseModel):
     planning: bool = True     # False：关掉任务计划和自我提醒，和 P2 之前的做法对比
+    suite: str = "daily"      # daily 能力评估 / memory 记忆考试（evals/memory_exam.yaml）
 
 
 class ChatIn(BaseModel):
@@ -1108,6 +1269,17 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(409, "这个远黛不是双击启动的，请关掉窗口后重新打开")
         app.state.exit_code = RESTART_CODE
         app.state.uvicorn_server.should_exit = True
+        return {"ok": True}
+
+    @app.post("/api/desktop/show")
+    def desktop_show(request: Request):
+        """又双击了一次远黛的图标：已经开着的这个远黛把自己的窗口拿出来（不再开第二个）。"""
+        if request.headers.get("x-yuandai") != "1":
+            raise HTTPException(403, "缺少请求头")
+        show = getattr(app.state, "desktop_show", None)
+        if show is None:
+            return {"ok": False}
+        threading.Thread(target=show, daemon=True).start()
         return {"ok": True}
 
     @app.post("/api/shutdown")
@@ -1515,7 +1687,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 answer = result.answer if result.ok else ""
                 gesture = result.gesture if result.ok else ""
                 if log_input is not None:
-                    agent.log_turn(log_input, result.answer)
+                    agent.log_turn(log_input, result.answer, result)
                     st.keeper.poke()
                 q.put(_done_event(result, t0))
             except Exception as e:  # noqa: BLE001
@@ -1649,7 +1821,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                           "task_id": result.task_id, "status": result.status, "resumable": False,
                           "seconds": round(time.time() - t0, 1)})
                     return ""
-                agent.log_turn(text, result.answer)
+                agent.log_turn(text, result.answer, result)
                 st.keeper.poke()
                 emit(_done_event(result, t0))
                 if result.ok:
@@ -1846,22 +2018,77 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                           "tasks": [{k: t[k] for k in ("id", "title", "category")} for t in suite["tasks"]]}
         except Exception as e:  # noqa: BLE001
             suite_info = {"error": f"评估任务集读不出来：{e}"}
-        return {"suite": suite_info, "status": st.eval_status, "reports": evals.list_reports(st.settings.data_dir)}
+        try:
+            exam = memory_exam.load_exam(st.memory_exam)
+            exam_info = {"version": exam["version"], "count": len(exam["tasks"])}
+        except Exception as e:  # noqa: BLE001
+            exam_info = {"error": f"记忆考试题目读不出来：{e}"}
+        return {"suite": suite_info, "memory_exam": exam_info, "status": st.eval_status,
+                "reports": evals.list_reports(st.settings.data_dir), "evolve": _evolve_info()}
+
+    def _evolve_info() -> dict:
+        ev = st.evolver
+        if ev is None:
+            return {"week": None, "month": None, "count": 0, "cases": [], "status": {}}
+        cases = ev.cases()
+        try:
+            status_of = {m.id: m.status for m in st.memory.list_all()}
+        except Exception:  # noqa: BLE001
+            status_of = {}
+        stats, sstats = ev.lesson_stats(), ev.usage_stats("skills")
+        on = {s["name"] for s in st.skills_now()}
+        changes = [brief_change(c, status_of.get(c.get("memory_id"), ""), stats, skill_on=c.get("skill") in on,
+                                skill_stats=sstats) for c in ev.changes()[-20:]]
+        return {"week": ev.scorecard(7), "month": ev.scorecard(30), "count": len(cases),
+                "cases": [brief_case(c) for c in cases[-30:]], "status": ev.status(), "changes": changes,
+                "strong": bool(st._practice_factory("strong")) if st.settings else False}
+
+    @app.post("/api/evolve/study")
+    def evolve_study():
+        ev = st.evolver
+        if ev is None or st.agent is None:
+            raise HTTPException(400, "先选一个模型吧")
+        if ev.running:
+            raise HTTPException(409, "她正在练习")
+        if not ev.to_study():
+            raise HTTPException(400, "现在没有要练的题：她自己的题都会了，或者没学会的过几天再练")
+        if ev.studied_today() >= ev.status()["max_study_per_day"]:
+            raise HTTPException(400, "今天已经练够了，明天再练")
+        st.start_study()
+        return {"ok": True}
+
+    @app.post("/api/evolve/undo")
+    def evolve_undo(body: EvolveUndoIn):
+        try:
+            c = st.evolver.undo(body.id, lambda mid, why: st.memory.negate(mid, why), st.memory.restore,
+                                st._set_own_skill)
+        except (KeyError, AttributeError) as e:
+            raise HTTPException(404, "找不到这一条") from e
+        return {"ok": True, "change": brief_change(c)}
+
+    @app.get("/api/evolve")
+    def evolve_info():
+        return _evolve_info()
 
     @app.post("/api/evals/run")
     def evals_run(body: EvalRunIn | None = None):
         planning = True if body is None else body.planning
+        which = body.suite if body is not None and body.suite in ("memory", "own") else "daily"
         with st.lock:
             if st.eval_status.get("running"):
                 raise HTTPException(409, "评估已经在进行")
             if st.improve_status.get("running"):
                 raise HTTPException(409, "自我改进正在进行（它会自己跑评估），等它结束再评估")
             try:
-                suite = evals.load_suite(st.eval_suite)
+                suite = (memory_exam.load_exam(st.memory_exam) if which == "memory"
+                         else st.evolver.suite() if which == "own" else evals.load_suite(st.eval_suite))
             except Exception as e:  # noqa: BLE001 — 任务集缺失或写错：给出明确提示，不报 500
-                raise HTTPException(400, f"评估任务集读不出来：{e}") from e
+                raise HTTPException(400, f"{'记忆考试题目' if which == 'memory' else '评估任务集'}读不出来：{e}") from e
+            if not suite["tasks"]:
+                raise HTTPException(400, "她还没有自己出的题：你指出她哪里做错以后，她会自己把那次变成题")
             st.eval_stop.clear()
-            st.eval_status = {"running": True, "planning": planning, "index": 0, "total": len(suite["tasks"]),
+            st.eval_status = {"running": True, "planning": planning, "suite": which, "index": 0,
+                              "total": len(suite["tasks"]),
                               "current": "", "results": [], "report_id": "", "error": "", "aborted": ""}
         settings = st.settings
         factory = st.eval_llm_factory
@@ -1872,8 +2099,20 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
         def run() -> None:
             try:
-                report = evals.run_suite(settings, suite, llm_factory=factory, on_progress=progress,
-                                         should_stop=st.eval_stop.is_set, check_first=True, planning=planning)
+                if which == "memory":
+                    # 整理记忆用平时整理用的模型（“后台的事”）；测试换了假模型时两边都用假模型
+                    keeper = None if factory is not None else st.background_llm
+                    report = memory_exam.run_exam(settings, suite, llm_factory=factory, keeper_llm_getter=keeper,
+                                                  on_progress=progress, should_stop=st.eval_stop.is_set,
+                                                  check_first=True)
+                else:
+                    report = evals.run_suite(settings, suite, llm_factory=factory, on_progress=progress,
+                                             should_stop=st.eval_stop.is_set, check_first=True, planning=planning,
+                                             lessons=[c for _i, c in st.lessons_now()] if which == "own" else None,
+                                             skill_dirs=[x["path"] for x in st.skills_now()] if which == "own" else None)
+                    if which == "own":           # 她自己的题：报告单独标出来，每道题记下考过几次、过了几次
+                        report["suite"] = "own"
+                        st.evolver.record_run(report)
                 report_id = ""
                 if report["results"]:  # 一个任务都没跑（连接检查没通过）就不存报告，免得历史里全是空记录
                     report_id = evals.save_report(report, settings.data_dir).stem
@@ -2614,8 +2853,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/memories")
     def add_memory(body: MemoryIn):
         tags = [t.strip().lstrip("#") for t in body.tags if t.strip().lstrip("#")]
-        from .memory import KINDS, LESSON
-        kind = body.kind if body.kind in KINDS and body.kind != LESSON else ""
+        from .memory import EPISODE, KINDS, LESSON
+        kind = body.kind if body.kind in KINDS and body.kind not in (LESSON, EPISODE) else ""
         m = st.agent.remember(body.content.strip(), tags, kind=kind)
         return {"ok": True, "memory": _memory_dict(m)}
 

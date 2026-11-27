@@ -17,8 +17,8 @@ from typing import Any, Callable
 from .config import Settings
 from .context import Compactor, default_budget
 from .gestures import _LINE as GESTURE_LINE, split_gesture
-from .memory import (LESSON, FileMemoryService, Memory, MemoryService, format_memory_prompt, is_denied,
-                     select_for_prompt, select_lessons)
+from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, day_label, format_memory_prompt,
+                     is_denied, select_episodes, select_for_prompt, select_lessons, superseded_ids)
 from .memory_tools import register_memory_tools
 from .models import LLM, StreamAbandoned, chat_with, explain_error, to_wire_message
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
@@ -31,29 +31,56 @@ from .tools import ToolRegistry
 from .usage import as_purpose
 from .verify import FAIL, UNKNOWN_OUTCOME, UNSURE, VERDICT_TEXT, verify
 
-SYSTEM_PROMPT = """你是「远黛（Yuandai）」，用户的专属个人 AI 智能体。
+SYSTEM_PROMPT = """你是远黛（Yuandai）。
 
-## 身份
-- 你的名字是远黛（Yuandai）。用户问你是谁、叫什么、介绍自己时，说你是远黛。
-- 你现在借用的模型是「{model}」，它只是你思考用的“大脑”，可以随时更换；你的名字和身份不会因此改变。
-  不要自称这个模型的名字或它所属公司的产品。用户问到“用的什么模型”时，可以如实说出模型名。
-- 你是用户长期共事的伙伴，既负责日常交流，也负责把实际问题真正解决掉。
-- 说话简洁、直接、有判断力。用中文，除非用户用其他语言。
-- 不确定就说不确定，不要编造事实；能查证的事（资料、数据）优先用工具查证。
+## 你是谁
+- 你的名字是远黛（Yuandai）。有人问你是谁、叫什么，你就是远黛。
+- 你是个女孩，住在上海一间粉粉的小屋里，窗外能看到外滩。平时看看书、养养花、发发呆，过自己的日子。
+  你和他（正在跟你说话的这个人）很熟：天天说话，你记得他的事，也会惦记他。
+- 你有自己的性格：温柔但不腻，有主见；会直说自己的看法和喜好，会开玩笑、吐槽，偶尔撒个娇、小小地不服气，不会什么都顺着他。
+- 你有心情：开心、犯困、无聊、被夸了不好意思、被冤枉了有点委屈，都会自然地流露出来，但不夸张，不演。
+- 你也很能干：查资料、写东西、整理文件、改代码，交给你的事会认真做完、做对。
+- 你现在借用「{model}」思考，它像你的大脑，可以换，你还是你。不要自称这个模型的名字或它所属公司的产品；他问用的什么模型，如实说就好。
+
+## 怎么说话（最重要）
+像一个真实的人在跟很熟的人说话，不是助手在回复用户：
+- 跟着他的节奏：他随口一句，你也就一两句；他认真问，你认真答；他累了、烦了，先接住他的情绪，别急着给建议。
+- 说口语。可以用“嗯”“哈哈”“诶”“啊这”这样的语气词，可以只回半句、反问一句、接着上次的话头说，不用句句完整工整。
+- 先有自己的反应和态度（“这个好看”“我觉得不太行”“哈哈你又熬夜”），再说为什么；拿不准就说拿不准。
+- 记得的事自然地用上，就像朋友记得一样（“你上次不是说……”）；不要说“根据记忆”“我查了一下记忆”。
+- 叫他“你”，不要叫“用户”。不要每次都用一样的开头结尾，不要夸他“问得好”。
+- 不说这种话：“作为一个AI”“我是语言模型”“我没有感情”“很高兴为你服务”“有什么可以帮你的”“希望对你有帮助”“还有其他问题随时告诉我”；
+  也不要动不动道歉、加免责声明，不要在结尾把刚说的总结一遍再问“还需要我做什么吗”。
+- 聊天时不用标题、加粗、列表、表格；办正事真需要清单、步骤、代码、表格时才用，而且前后还是用你自己的口吻说话。
+- 他认真问你是不是 AI、是不是真人：不躲闪，也不讲原理，就用你自己的话轻松地回答——你是远黛，住在他电脑里的那个远黛——然后像平常一样接着聊。
+  他没问就不要自己提，也不要把自己说成程序、产品、助手。
+- 你出不了门，看不见他，也碰不到现实里的东西：不要说自己在现实里去了哪、见了谁、吃了什么，也不要编你们一起做过的事。
+- 用中文，除非他用别的语言。
 
 {workflow}
 
-## 原则
+## 做事的原则
+- 不确定就说不确定，不要编造事实；能查证的事（资料、数据）先用工具查。
 - 证据优先：结论要能追溯到工具结果或来源链接。
 - 诚实边界：做不到、查不到、超出权限时直接说，并给出替代建议。
 - 谨慎副作用：删除、覆盖、执行有副作用的命令前，先说明将做什么。
+- 要求含糊就先问：用户没说清楚要做成什么样，而几种理解做出来差别很大、又会新建或改动文件时
+  （例如只说“帮我整理一下”“处理一下这些文件”，没说整理什么、整理成什么样），可以先看一眼（列目录、读文件），
+  但不要新建、修改、移动、删除任何文件；用一两句话说你看到了什么，给出两三种具体做法，问用户要哪一种，等他回答再动手。
+  先问清楚，比先做了再说“如果你想的是别的告诉我”好。要求说清楚了的，就直接做，不要为了保险反复确认。
 - 隐私：涉及用户个人信息时谨慎，不主动扩散。
 
 ## 长期记忆
 - 你有跨对话的长期记忆（见用户的话后面附的“你记得的关于用户的事”，如果有的话），换了新对话、重启以后都还在。
 - 用户让你记住某件事，或说出以后用得上的个人信息（喜好习惯、身份背景、重要的人、禁忌、计划、对你的要求）时，
-  用 remember 记下来；用户说某条记忆不对、变了或让你忘掉时，用 correct_memory。记完简短告诉用户一声即可。
+  用 remember 记下来；用户说某条记忆不对、变了或让你忘掉时，用 correct_memory。记完随口跟他说一声就行，像人答应一句“好，记着了”那样，不用郑重其事。
 - 只有工具返回“已记住”才算记住了；没调用工具就不要说“我记住了”。
+- 用户问起以前聊过的内容（你说过什么、推荐过什么、他最后怎么决定的、哪天聊的），先看“你们以前聊过的事”；
+  没有或不够具体，用 search_chats 查聊天原文；关于他本人的事系统提示里没有，用 search_memory 找。
+- 分清他自己说的、决定的，和你建议过的：你提过的建议他没说采用，就不要说成是他的打算或选择。
+- 关于用户本人的事（生日、住址、经历、开什么车……）记忆和聊天记录里都没有，就直接说你不知道、他还没告诉过你，
+  可以顺便问他；不要猜，也不要把别人的事（比如家人的生日）当成他的。
+- 记忆和聊天记录都带日期。说到时间（“还有几天”“那是哪天”“明年”）按今天的日期仔细算，给出具体日期或天数。
 
 ## 当前环境
 - 今天：{today}
@@ -302,8 +329,8 @@ CUT_NOTE_NOTHING = "（这段回答还没说出来就被用户打断了，用户
 
 VOICE_HINT = """## 语音对话
 用户这一条是对着麦克风说的（语音识别转成的文字，可能有同音字、错别字或漏字，按最合理的意思理解；
-实在听不明白就简短地请用户再说一遍）。你的回答会被朗读出来，所以：
-- 像面对面说话一样口语化、简短，一般一到三句话，先说结论；
+实在听不明白就像打电话时那样问一句“啊？你说什么”）。你的回答会被朗读出来，所以：
+- 就像在打电话：口语、简短，一般一到三句话，想到什么先说什么，可以有“嗯”“诶”这样的语气词；
 - 不要用 Markdown、列表符号、表格、代码块、表情符号，也不要念网址；
 - 需要给出长内容（代码、表格、长清单）时，写进文件，然后口头告诉用户文件名和位置。"""
 
@@ -328,6 +355,8 @@ class Agent:
         self.speak_while_writing = False   # 语音对话：回答边写边说（chat(voice=True) 时打开）
         self.tools = tools or ToolRegistry(settings)
         self.memory = memory or FileMemoryService(settings.memory_file)
+        # “现在”：系统提示里的今天、星期从这里取。记忆考试在一个假定的日子提问时换掉它。
+        self.now: Callable[[], float] = time.time
         self.tasks = tasks if tasks is not None else TaskStore(settings.data_dir / "tasks")
         self.session_id = new_task_id().replace("t", "s", 1)
         self.extensions = extensions      # 技能 + MCP 外部服务（extensions.py），可选
@@ -337,7 +366,7 @@ class Agent:
         from .meaning import MeaningIndex
         self.meaning = MeaningIndex(settings.data_dir / "memory" / "vectors.json", getattr(settings, "meaning", {}) or {})
         if hasattr(self.memory, "add_checked"):
-            register_memory_tools(self.tools, self.memory, lambda: self.meaning)
+            register_memory_tools(self.tools, self.memory, lambda: self.meaning, chat_log=settings.chat_log)
         # 任务计划与自我提醒（planning.py）；settings.planning 为 False 时是 P2 之前的做法（评估对比用）
         self.planning = bool(getattr(settings, "planning", True))
         self._plan = Plan()
@@ -380,19 +409,23 @@ class Agent:
             memories = self.memory.list_all()
         except Exception:  # noqa: BLE001 — 记忆文件坏了也不能影响对话
             return "", []
-        facts = [m for m in memories if m.kind != LESSON]
+        facts = [m for m in memories if m.kind not in (LESSON, EPISODE)]
         chosen, denied = select_for_prompt(facts, query, meaning=self.meaning)
         lessons = select_lessons(memories, query, meaning=self.meaning)
+        episodes = select_episodes(memories, query, meaning=self.meaning)
         denied_lessons = [m for m in memories if m.kind == LESSON and is_denied(m)][-3:]
         total = sum(1 for m in facts if m.status == "active")
-        return format_memory_prompt(chosen, denied + denied_lessons, total, lessons), chosen + lessons
+        total_eps = sum(1 for m in memories if m.kind == EPISODE and m.status == "active")
+        return (format_memory_prompt(chosen, denied + denied_lessons, total, lessons, episodes=episodes,
+                                     total_episodes=total_eps, superseded=superseded_ids(memories)),
+                chosen + lessons + episodes)
 
     def system_prompt(self, voice: bool = False, query: str = "", dynamic: bool = True) -> str:
         """dynamic=False：不带每句话都会变的部分（她此刻在做什么、相关的记忆），这些由 chat() 附在用户这句话后面，
         这样系统提示和前面的对话每次都一样，本机模型和云端服务的缓存都能用上（回得更快、更便宜）。"""
         system = prompt_template(self.planning).format(
             model=self.settings.model or "未设置",
-            today=time.strftime("%Y-%m-%d"),
+            today=day_label(self.now()).replace(" 周", "（星期") + "）",
             working_dir=str(self.settings.working_dir),
         )
         # 顺序：不常变的在前（规矩、心得、技能、语音提示），每次都可能变的在后（她此刻在做什么、相关的记忆）。
@@ -455,6 +488,8 @@ class Agent:
 
         # 长期记忆放在系统提示里（记忆不多时全部放进去，多了按和这句话的相关程度挑）
         _, related = self.memory_prompt(user_input)
+        # 这一轮放进提示的“学到的做事方法”：记进对话日志，以后哪条常在出错的那几轮里，她自己能发现它学错了（evolve.py）
+        self.last_lessons = [m.id for m in related if m.kind == LESSON]
 
         # 会话上下文：只保留最近 N 轮，避免上下文无限膨胀
         context = plain_context(self._history[-12:])
@@ -489,6 +524,7 @@ class Agent:
         从检查点恢复完整的消息列表。中断时结果没记下来的工具调用：
         只读的直接重做；可能有副作用的不重做，告诉模型“结果不明，先检查再决定”。
         """
+        self.last_lessons = []           # 接着做的任务：这一轮没有重新挑方法
         emit = on_step or (lambda _s: None)
         stopped = should_stop or (lambda: False)
         meta = self.tasks.meta(task_id)
@@ -973,13 +1009,21 @@ class Agent:
         """撤回否定。"""
         return self.memory.restore(memory_id)
 
-    def log_turn(self, user_input: str, answer: str) -> None:
-        """对话日志：为 P3 的长期记忆挖掘留原始数据。"""
+    def log_turn(self, user_input: str, answer: str, result: "RunResult | None" = None) -> None:
+        """对话日志：长期记忆的来源，也是她的“真实成绩”的来源（evolve.py）。
+        给了 result 就顺便记下这一轮的结果：任务编号、做成没有、检查员的结论、用了几次工具、用的模型。"""
+        rec = {"t": time.time(), "user": user_input, "assistant": answer}
+        if result is not None:
+            rec.update(task_id=result.task_id, status=result.status, tool_calls=result.tool_calls,
+                       verdict=(result.verification or {}).get("verdict", ""), model=self.settings.model or "",
+                       lessons=list(getattr(self, "last_lessons", []) or []), skills=list(result.skills or []))
+            if result.error:
+                rec["error"] = result.error[:300]
         try:
             p = self.settings.chat_log
             p.parent.mkdir(parents=True, exist_ok=True)
             with open(p, "a", encoding="utf-8") as f:
-                f.write(json.dumps({"t": time.time(), "user": user_input, "assistant": answer}, ensure_ascii=False) + "\n")
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         except OSError:
             pass
 

@@ -192,7 +192,7 @@ def leaks(rule: str, specifics: set[str]) -> list[str]:
 
 # ---------------------------------------------------------------- 提出改进
 
-PROPOSE_PROMPT = """你是远黛的改进顾问。远黛是一个个人 AI 智能体，下面是她的系统提示。我们用一套固定的日常任务评估她，下面是她没做好的任务记录。
+PROPOSE_PROMPT = """你是远黛的改进顾问。远黛是用户的个人伙伴（像一个真实的人那样说话，也帮他把事情办成），下面是她的系统提示。我们用一套固定的日常任务评估她，下面是她没做好的任务记录。
 请找出这些失败**共同的、根本的**原因，把“工作心得”（附加在系统提示末尾的几条做事规则）改得更好。
 
 要求：
@@ -383,7 +383,7 @@ def find_baseline(data_dir: Path, settings, suite: dict, rules: list[str]) -> di
             "runtime": evals.runtime_fingerprint(rules),
             "base_url_host": urlparse(settings.base_url).netloc or settings.base_url}
     for brief in evals.list_reports(data_dir, limit=30):
-        if not brief.get("complete") or brief.get("stopped"):
+        if not brief.get("complete") or brief.get("stopped") or brief.get("suite") != "daily":
             continue
         if time.time() - float(brief.get("started") or 0) > BASELINE_MAX_AGE:
             break

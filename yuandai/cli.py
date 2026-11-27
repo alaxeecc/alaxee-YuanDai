@@ -220,7 +220,7 @@ def _main():
             "seconds": round(time.time() - t0, 1),
             "ok": result.ok,
         }
-        agent.log_turn(user_input, result.answer)
+        agent.log_turn(user_input, result.answer, result)
 
         if console:
             console.print(Panel(result.answer, title="远黛", border_style="green" if result.ok else "red", expand=False))
