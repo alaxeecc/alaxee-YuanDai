@@ -198,6 +198,7 @@ python -m yuandai --cli        # 命令行界面（/help 查看指令）
 python -m yuandai.evals        # 能力评估（命令行版，结果存 data/evals/）
 python -m pytest -q tests      # 自测，不需要 Key、不联网
 python tests/e2e/run_ui_check.py  # 网页界面自检（先在 tests/e2e 运行 npm install）
+python tests/e2e/run_ui_audit.py  # 界面体检：按钮大小、对比度、字号、溢出等，出报告和截图
 ```
 
 也可以直接编辑 `config.yaml`（里面有云端与本机模型的写法示例）；网页里保存的设置会覆盖其中的同名项。

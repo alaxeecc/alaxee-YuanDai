@@ -116,10 +116,26 @@ function showView(name, tab) {
 }
 // 右边的圆按钮：点“对话”打开对话面板（聊天），其他的打开各自的面板；面板右上角的 × 或 Esc 回到她的房间
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => {
+  cancelClosing();
   showView(b.dataset.view);
   if (b.dataset.view === "chat") setMode("chat");
 }));
-function closePanel() { showView("chat"); setMode("her"); }
+// 关面板：先让面板淡出、下沉一点（170 毫秒），再回到房间；房间本身的变清楚、变亮由样式里的过渡接上
+let closingTimer = 0;
+function cancelClosing() {
+  if (!closingTimer) return;
+  clearTimeout(closingTimer);
+  closingTimer = 0;
+  document.body.classList.remove("panel-closing");
+}
+function closePanel() {
+  if (document.body.dataset.view === "chat" && document.body.classList.contains("mode-her")) return;
+  const done = () => { closingTimer = 0; document.body.classList.remove("panel-closing"); showView("chat"); setMode("her"); };
+  if (closingTimer) return;
+  if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return done();
+  document.body.classList.add("panel-closing");
+  closingTimer = setTimeout(done, 170);
+}
 $("#panel-close").addEventListener("click", closePanel);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented) return;
@@ -829,7 +845,7 @@ function addProactive(text, id) {
   const turn = addAssistant(text);
   if (id) turn.row.dataset.share = id;
   turn.row.classList.add("proactive");
-  turn.row.insertBefore(el("div", "meta", "她主动说的（在“她的房间”→右上角“设置”里可以调整多久一次或关掉）"), turn.row.firstChild);
+  turn.row.insertBefore(el("div", "meta note", "她主动说的（在“她的房间”→右上角“设置”里可以调整多久一次或关掉）"), turn.row.firstChild);
 }
 async function pollFeed() {
   if (feedBusy) return;

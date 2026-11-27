@@ -121,7 +121,7 @@ async function run(viewport, label, full) {
 
     await step("设置：保存后欢迎提示消失、左下角显示模型", async () => {
       await page.click("#save-btn");
-      await waitFor(async () => (await text("#model-name")).includes("gpt-4o-mini"), 8000, "左下角没有显示新模型");
+      await waitFor(async () => (await text("#switch-label")).includes("gpt-4o-mini"), 8000, "右上角没有显示新模型");
       await nav("settings", "model");
       expect(!(await visible("#welcome")), "保存后仍显示欢迎提示");
     });
@@ -511,7 +511,7 @@ async function run(viewport, label, full) {
       await page.evaluate(() => [...document.querySelectorAll("#providers-custom .provider:not(.add)")].find((b) => b.textContent.includes("备用接口")).click());
       await page.click("#delete-provider");
       await waitFor(async () => (await page.$$("#providers-custom .provider:not(.add)")).length === 1, 8000, "删除后还剩不止 1 个");
-      expect((await text("#model-name")).includes("deepseek-chat"), "删除别的接口后当前模型变了");
+      expect((await text("#switch-label")).includes("deepseek-chat"), "删除别的接口后当前模型变了");
     });
 
     await step("设置：查找本机正在运行的模型程序", async () => {
@@ -852,7 +852,7 @@ async function run(viewport, label, full) {
       await page.waitForNavigation({ timeout: 60000 });
       await sleep(800);
       expect(!(await visible("#stale-banner")), "重启后仍有提示");
-      expect((await text("#model-name")).includes("deepseek-chat"), "重启后设置丢了");
+      expect((await text("#switch-label")).includes("deepseek-chat"), "重启后设置丢了");
       await nav("chat");
       await waitFor(async () => (await text("#messages")).includes("做个加法"), 5000, "重启后对话记录丢了");
     });
