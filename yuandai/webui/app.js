@@ -1966,7 +1966,7 @@ function renderEvolve(ev) {
     const bits = [rv.self_made ? `自己发现 ${rv.self_made} 处说得不好，出成了题` : "",
       rv.retested ? `用自己的题考了 ${rv.retested} 道，过了 ${rv.passed} 道` : "",
       rv.regressed && rv.regressed.length ? `${rv.regressed.length} 道退步了，会重新练` : ""].filter(Boolean);
-    score.append(el("div", "hint", `${memDate(rv.at)} 她自己复盘了一次` + (bits.length ? "：" + bits.join("，") : "，没发现要改的")));
+    score.append(el("div", "hint", `她${memDate(rv.at)}自己复盘了一次` + (bits.length ? "：" + bits.join("，") : "，没发现要改的")));
   }
   const prog = $("#evolve-progress");
   const progText = stt.progress || (stt.study_error ? "上次练习停下了：" + stt.study_error : "");
