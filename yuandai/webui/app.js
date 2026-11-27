@@ -3048,9 +3048,12 @@ document.querySelectorAll(".seg-btn").forEach((b) => b.addEventListener("click",
 $("#presence").addEventListener("click", () => { showView("chat"); setMode("her"); });
 $("#now-pic").addEventListener("click", () => setMode("her"));
 {
+  // 桌面版托盘里点“她的房间”：Edge 窗口带 ?mode=her 打开；远黛自己的窗口直接调 yuandaiOpen（不重新加载页面）
+  const asked = new URLSearchParams(location.search).get("mode");
   const home = lsGet(HOME_KEY, "last");
-  setMode(home === "last" ? lsGet(MODE_KEY, "her") : home);
+  setMode(asked === "her" || asked === "chat" ? asked : home === "last" ? lsGet(MODE_KEY, "her") : home);
 }
+window.yuandaiOpen = (m) => { showView("chat"); setMode(m === "chat" ? "chat" : "her"); };
 
 // 房间里的字幕：像电影字幕一样只放一两句。长回答（有标题、列表、表格、代码）只放第一段，
 // 下面一个“看完整的”打开对话；不再把整篇压成一行带着 | --- 1. 的乱码。
