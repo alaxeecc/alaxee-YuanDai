@@ -1995,25 +1995,33 @@ function renderLearned(changes) {
   const box = $("#evolve-learned");
   box.innerHTML = "";
   if (!changes.length) {
-    box.append(el("div", "hint", "还没有。她自己的题练会了，学到的方法会出现在这里。"));
+    box.append(el("div", "hint", "还没有。她自己的题练会了，学到的方法会出现在这里；发现学错了改掉的也会写在这里。"));
     return;
   }
   for (const c of changes) {
-    const row = el("div", "memory" + (c.undone ? " negated" : ""));
+    const gone = c.undone || c.retired;
+    const row = el("div", "memory" + (gone ? " negated" : ""));
     const body = el("div", "m-body");
-    body.append(el("div", "m-content", c.content));
-    if (c.why) body.append(el("div", "hint", "那次错在：" + c.why));
+    if (c.kind === "retire") body.append(el("div", "m-content", "改掉了：" + c.dropped.join("；")));
+    else body.append(el("div", "m-content", c.content));
+    if (c.kind === "revise" && c.dropped.length) body.append(el("div", "hint", "换掉了以前学的：" + c.dropped.join("；")));
+    if (c.why) body.append(el("div", "hint", (c.kind === "retire" ? "为什么：" : "那次错在：") + c.why));
     const meta = el("div", "m-meta");
-    meta.append(el("span", "", memDate(c.at)), el("span", "", `从“${c.case_title}”学的`),
-      el("span", "", c.teacher ? "示范：" + c.teacher : ""), el("span", "", c.checked ? `验证了 ${c.checked} 道以前会的题` : ""));
-    if (c.undone) meta.append(el("span", "badge neg", "已撤回"));
+    meta.append(el("span", "", memDate(c.at)));
+    if (c.case_title) meta.append(el("span", "", `从“${c.case_title}”${c.kind === "retire" ? "发现的" : "学的"}`));
+    if (c.teacher) meta.append(el("span", "", "示范：" + c.teacher));
+    if (c.checked) meta.append(el("span", "", `验证了 ${c.checked} 道以前会的题`));
+    if (c.uses) meta.append(el("span", "", `平时用上 ${c.uses} 次` + (c.corrected ? `，其中你指出没做好 ${c.corrected} 次` : "")));
+    if (c.undone) meta.append(el("span", "badge neg", "你撤回了"));
+    else if (c.retired) meta.append(el("span", "badge neg", "后来她自己改掉了"));
     body.append(meta);
     row.append(body);
-    if (!c.undone) {
+    if (!gone) {
       const undo = el("button", "ghost small", "撤回");
+      undo.title = "不用你管她也会自己发现学错的；撤回能快一点";
       undo.addEventListener("click", async () => {
         undo.disabled = true;
-        try { await api("/api/evolve/undo", { id: c.id }); toast("撤回了，她以后不按这条做"); }
+        try { await api("/api/evolve/undo", { id: c.id }); toast("撤回了"); }
         catch (e) { toast(e.message, true); }
         await loadEvals();
       });

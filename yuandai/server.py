@@ -596,16 +596,27 @@ class AppState:
         ev.observe(turns, feedback)
         if ev.status()["pending"]:
             ev.make_cases()
+        # 实践里发现学错了：某条方法常出现在你指出没做好的那几轮里，就自己改掉（不用模型，也不用你插手）
+        ev.review_usage(self.lessons_now(), self._retire_lesson, notify=self._evolve_notify)
         if self.study_auto and not self.busy:
             self.start_study()           # 有该练的题就趁空闲练一练（一天最多几道，你一说话就停）
 
     # ----- 她自己练习（evolve.study）：平时用的模型做不对的题，强模型示范、总结成方法、验证过才留下
-    def lessons_now(self) -> list[str]:
+    def lessons_now(self) -> list[tuple[str, str]]:
+        """她现在学到的做事方法：[(记忆编号, 原文)]。"""
         from .memory import ACTIVE, LESSON
         try:
-            return [m.content for m in self.memory.list_all() if m.kind == LESSON and m.status == ACTIVE]
+            return [(m.id, m.content) for m in self.memory.list_all() if m.kind == LESSON and m.status == ACTIVE]
         except Exception:  # noqa: BLE001
             return []
+
+    def _retire_lesson(self, memory_id: str, reason: str) -> None:
+        self.memory.negate(memory_id, reason)
+
+    def _evolve_notify(self, text: str) -> None:
+        hub = self.world_active()
+        if hub is not None:      # 屏幕小世界开着：成了她的一个念头，她自己找时机说（或不说）
+            hub.world.add_urge(text, happened="自己练习时改进了做事方法")
 
     def _practice_factory(self, role: str):
         """练习时“做题”的模型：main 平时用的模型；strong 复杂任务的模型（没设返回 None）。按后台的事守省钱的规矩。"""
@@ -646,15 +657,10 @@ class AppState:
             _msg, m = remember(self.memory, lesson, LESSON, False, evidence, via="evolve")
             return m.id if m else ""
 
-        def notify(text: str) -> None:
-            hub = self.world_active()
-            if hub is not None:      # 屏幕小世界开着：成了她的一个念头，她自己找时机说（或不说）
-                hub.world.add_urge(text, happened="自己练习时学会了一条做事方法")
-
         return ev.study(runner(weak), teacher, self.lessons_now, adopt,
                         strong_runner=runner(strong) if strong is not None else None,
                         teacher_label=route.get("model", "") if strong is not None else "",
-                        should_stop=lambda: self.busy, notify=notify)
+                        should_stop=lambda: self.busy, notify=self._evolve_notify, retire=self._retire_lesson)
 
     def background_llm(self):
         """她自己过日子、整理记忆用的模型：设置了“后台的事”就用它（用不了换日常的），否则用日常模型。"""
@@ -1953,7 +1959,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             status_of = {m.id: m.status for m in st.memory.list_all()}
         except Exception:  # noqa: BLE001
             status_of = {}
-        changes = [brief_change(c, status_of.get(c.get("memory_id"), "")) for c in ev.changes()[-20:]]
+        stats = ev.lesson_stats()
+        changes = [brief_change(c, status_of.get(c.get("memory_id"), ""), stats) for c in ev.changes()[-20:]]
         return {"week": ev.scorecard(7), "month": ev.scorecard(30), "count": len(cases),
                 "cases": [brief_case(c) for c in cases[-30:]], "status": ev.status(), "changes": changes,
                 "strong": bool(st._practice_factory("strong")) if st.settings else False}
@@ -1975,10 +1982,10 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/evolve/undo")
     def evolve_undo(body: EvolveUndoIn):
         try:
-            c = st.evolver.undo(body.id, lambda mid, why: st.memory.negate(mid, why))
+            c = st.evolver.undo(body.id, lambda mid, why: st.memory.negate(mid, why), st.memory.restore)
         except (KeyError, AttributeError) as e:
             raise HTTPException(404, "找不到这一条") from e
-        return {"ok": True, "change": brief_change(c, "negated")}
+        return {"ok": True, "change": brief_change(c)}
 
     @app.get("/api/evolve")
     def evolve_info():
@@ -2022,7 +2029,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 else:
                     report = evals.run_suite(settings, suite, llm_factory=factory, on_progress=progress,
                                              should_stop=st.eval_stop.is_set, check_first=True, planning=planning,
-                                             lessons=st.lessons_now() if which == "own" else None)
+                                             lessons=[c for _i, c in st.lessons_now()] if which == "own" else None)
                     if which == "own":           # 她自己的题：报告单独标出来，每道题记下考过几次、过了几次
                         report["suite"] = "own"
                         st.evolver.record_run(report)

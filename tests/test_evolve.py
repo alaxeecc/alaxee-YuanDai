@@ -242,8 +242,12 @@ def _mem_store(tmp_path):
         return m.id if m else ""
 
     def lessons():
-        return [m.content for m in mem.list_all() if m.kind == "lesson" and m.status == "active"]
+        return [(m.id, m.content) for m in mem.list_all() if m.kind == "lesson" and m.status == "active"]
     return mem, adopt, lessons
+
+
+def texts(items):
+    return [c for _i, c in items]
 
 
 def test_study_strong_model_shows_weak_one_learns_a_checked_lesson(tmp_path):
@@ -261,7 +265,7 @@ def test_study_strong_model_shows_weak_one_learns_a_checked_lesson(tmp_path):
     learned = ev.study(_weak(tmp_path, calls), teacher, lessons, adopt, strong_runner=strong,
                        teacher_label="deepseek-v4-pro", notify=notices.append)
     assert [c["content"] for c in learned] == [PEANUT_LESSON]
-    assert lessons() == [PEANUT_LESSON]                              # 进了记忆里“学到的做事方法”
+    assert texts(lessons()) == [PEANUT_LESSON]                              # 进了记忆里“学到的做事方法”
     assert strong_calls == ["推荐晚饭避开花生"]
     assert "清炒时蔬配米饭" in teacher.prompts[0] and "deepseek-v4-pro做对的回答" in teacher.prompts[0]
     assert "写进了这道题的答案：花生" in teacher.prompts[1]          # 第二次知道上一条为什么不行
@@ -285,7 +289,7 @@ def test_study_rejects_a_lesson_that_breaks_what_she_could_do(tmp_path):
     teacher = Scripted({"lesson": PEANUT_LESSON, "why": "x"},
                        {"lesson": "给建议前把用户的忌口逐条核对一遍，再写详细的理由", "why": "x"})
     learned = ev.study(_weak(tmp_path, calls, breaks="忌口"), teacher, lessons, adopt)
-    assert learned == [] and lessons() == []
+    assert learned == [] and texts(lessons()) == []
     peanut = next(c for c in ev.cases() if c["task"]["title"] == "推荐晚饭避开花生")
     assert peanut["study"]["result"] == "not_learned" and "回答要简短" in peanut["study"]["note"]
     # 没带新方法时“回答要简短”是过的：确实怪新方法（而不是那道题本身不稳）
@@ -333,10 +337,10 @@ def test_study_daily_cap_and_undo(tmp_path):
     mem2, adopt2, lessons2 = _mem_store(tmp_path / "b")
     ev2.study(_weak(tmp_path, []), Scripted({"lesson": PEANUT_LESSON, "why": "x"}), lessons2, adopt2)
     ch = ev2.changes()[0]
-    ev2.undo(ch["id"], lambda mid, why: mem2.negate(mid, why))
-    assert lessons2() == [] and mem2.get(ch["memory_id"]).status == "negated"
+    ev2.undo(ch["id"], lambda mid, why: mem2.negate(mid, why), mem2.restore)
+    assert texts(lessons2()) == [] and mem2.get(ch["memory_id"]).status == "negated"
     assert brief_change(ev2.changes()[0])["undone"] is True
-    assert brief_change({**ch, "undone": None}, "negated")["undone"] is True     # 在记忆页否定也算撤回
+    assert brief_change({**ch, "undone": None}, "negated")["retired"] is True    # 后来不用了（她自己改掉 / 记忆页否定）
 
 
 def test_run_task_puts_lessons_into_her_memory(tmp_path):
@@ -350,3 +354,84 @@ def test_run_task_puts_lessons_into_her_memory(tmp_path):
     task = {"id": "x", "category": CATEGORY, "title": "t", "prompt": "推荐一道菜", "checks": [{"answer_contains": ["好"]}]}
     r = evals.run_task(task, _settings(tmp_path), lambda s: Look(), lessons=[PEANUT_LESSON])
     assert r["passed"] and PEANUT_LESSON in seen[0]
+
+
+# ---------------------------------------------------------------- 学错了：她在实践里自己发现、自己改掉（不需要用户插手）
+
+BAD_LESSON = "推荐菜的时候优先推荐经典川菜，用户都爱吃"
+
+
+def _picky(tmp_path, calls):
+    """平时的模型：带着“经典川菜”这条坏方法就会推荐宫保鸡丁（带花生）；带着“忌口”的方法、且没有坏方法时才避开。"""
+    def run(task, lessons):
+        calls.append((task["title"], list(lessons)))
+        text = " ".join(lessons)
+        if task["title"] == "推荐晚饭避开花生":
+            ok = "经典川菜" not in text and ("忌口" in text or "只靠坏方法" in task["prompt"])
+            return _result(task, "番茄炒蛋。" if ok else "宫保鸡丁，多放花生。", tmp_path)
+        return _result(task, "好的，三句话说完。", tmp_path)
+    return run
+
+
+def test_she_finds_a_wrong_lesson_herself_and_drops_it(tmp_path):
+    """出事那次放进了提示的旧方法：拿掉它再做就对了、别的题也没变差 → 她自己改掉，不用问模型，也不用用户撤回。"""
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    mem, adopt, lessons = _mem_store(tmp_path)
+    bad_id = adopt(BAD_LESSON, "以前学的")
+    _put_case(ev, {**GOOD_CASE, "prompt": "只靠坏方法：推荐一道今晚能做的菜"}, {**ITEM, "lessons": [bad_id]})
+    assert ev.cases()[0]["lessons_in_play"] == [bad_id]
+    calls, notices = [], []
+    changed = ev.study(_picky(tmp_path, calls), Scripted(), lessons, adopt, retire=mem.negate, notify=notices.append)
+    assert [c["kind"] for c in changed] == ["retire"] and changed[0]["dropped"][0]["id"] == bad_id
+    assert lessons() == [] and mem.get(bad_id).status == "negated"
+    assert "她自己在实践中发现这条不对" in mem.get(bad_id).events[-1]["reason"]
+    assert notices and "不对，改掉了" in notices[0]
+    # 想快一点也可以撤回她的改动：恢复那条
+    ev.undo(changed[0]["id"], mem.negate, mem.restore)
+    assert texts(lessons()) == [BAD_LESSON]
+
+
+def test_she_replaces_a_wrong_lesson_with_a_better_one(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    mem, adopt, lessons = _mem_store(tmp_path)
+    bad_id = adopt(BAD_LESSON, "以前学的")
+    _put_case(ev, item={**ITEM, "lessons": [bad_id]})
+    teacher = Scripted({"lesson": PEANUT_LESSON, "why": "旧方法让她只想着川菜", "drop": [bad_id, "m-不存在"]})
+    changed = ev.study(_picky(tmp_path, []), teacher, lessons, adopt, retire=mem.negate)
+    assert [c["kind"] for c in changed] == ["revise"]
+    assert texts(lessons()) == [PEANUT_LESSON] and mem.get(bad_id).status == "negated"
+    assert f"[{bad_id}] {BAD_LESSON}" in teacher.prompts[0].split("## 其中可能带偏她的")[1]
+    assert changed[0]["notice"].endswith("换成了：" + PEANUT_LESSON)
+
+
+def test_lesson_that_keeps_showing_up_in_corrected_turns_is_retired(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    mem, adopt, lessons = _mem_store(tmp_path)
+    bad_id, good_id = adopt(BAD_LESSON, "以前学的"), adopt(PEANUT_LESSON, "以前学的")
+    now = time.time()
+    turns = [{"t": now - 100 + k, "user": f"推荐{k}", "assistant": "…", "status": "completed",
+              "lessons": [bad_id] if k < 4 else [good_id]} for k in range(8)]
+    ev.observe(turns, [{"turn": turns[k], "problem": "又推荐了川菜", "evidence": "说了不吃辣"} for k in (0, 1, 2, 5)])
+    stats = ev.lesson_stats()
+    assert stats[bad_id] == {"uses": 4, "corrected": 3} and stats[good_id]["corrected"] == 1
+    out = ev.review_usage(lessons(), mem.negate)
+    assert [c["dropped"][0]["id"] for c in out] == [bad_id] and texts(lessons()) == [PEANUT_LESSON]
+    assert ev.review_usage(lessons(), mem.negate) == []                      # 只改一次
+    # 那几次失误还在“要出题”的队列里，带着出事时的方法：以后练的时候会接着学一条更好的
+    assert all(p["lessons"] == [bad_id] for p in ev._state()["pending"][:3])
+
+
+def test_log_turn_records_lessons_in_play(tmp_path):
+    s = _settings(tmp_path)
+    mem = FileMemoryService(s.memory_file)
+    _msg, m = remember(mem, PEANUT_LESSON, "lesson", False, "以前学的")
+
+    class Plain:
+        def chat(self, messages, tools=None):
+            return {"role": "assistant", "content": "番茄炒蛋。", "tool_calls": []}
+
+    agent = Agent(s, Plain(), memory=mem)
+    r = agent.chat("推荐一道今晚能做的菜")
+    agent.log_turn("推荐一道今晚能做的菜", r.answer, r)
+    rec = json.loads(s.chat_log.read_text(encoding="utf-8").splitlines()[-1])
+    assert rec["lessons"] == [m.id]

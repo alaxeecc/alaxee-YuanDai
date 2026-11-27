@@ -535,7 +535,7 @@ def test_she_practices_learns_a_lesson_and_it_can_be_undone(env):
     ev = c.get("/api/evolve").json()
     assert [x["content"] for x in ev["changes"]] == [lesson] and ev["changes"][0]["undone"] is False
     assert ev["cases"][0]["study"]["result"] == "learned"
-    assert lesson in st.lessons_now()
+    assert lesson in [c for _i, c in st.lessons_now()]
     # 她自己的题考一遍时带着学到的方法：过
     assert c.post("/api/evals/run", json={"suite": "own"}).status_code == 200
     for _ in range(100):
@@ -546,7 +546,7 @@ def test_she_practices_learns_a_lesson_and_it_can_be_undone(env):
     assert [r["passed"] for r in status["results"]] == [True]
     # 撤回：记忆里否定，原文保留
     assert c.post("/api/evolve/undo", json={"id": ev["changes"][0]["id"]}).json()["change"]["undone"] is True
-    assert lesson not in st.lessons_now() and c.get("/api/evolve").json()["changes"][0]["undone"] is True
+    assert lesson not in [c for _i, c in st.lessons_now()] and c.get("/api/evolve").json()["changes"][0]["undone"] is True
     assert c.post("/api/evolve/undo", json={"id": "chg-nope"}).status_code == 404
 
 

@@ -471,6 +471,8 @@ class Agent:
 
         # 长期记忆放在系统提示里（记忆不多时全部放进去，多了按和这句话的相关程度挑）
         _, related = self.memory_prompt(user_input)
+        # 这一轮放进提示的“学到的做事方法”：记进对话日志，以后哪条常在出错的那几轮里，她自己能发现它学错了（evolve.py）
+        self.last_lessons = [m.id for m in related if m.kind == LESSON]
 
         # 会话上下文：只保留最近 N 轮，避免上下文无限膨胀
         context = plain_context(self._history[-12:])
@@ -505,6 +507,7 @@ class Agent:
         从检查点恢复完整的消息列表。中断时结果没记下来的工具调用：
         只读的直接重做；可能有副作用的不重做，告诉模型“结果不明，先检查再决定”。
         """
+        self.last_lessons = []           # 接着做的任务：这一轮没有重新挑方法
         emit = on_step or (lambda _s: None)
         stopped = should_stop or (lambda: False)
         meta = self.tasks.meta(task_id)
@@ -995,7 +998,8 @@ class Agent:
         rec = {"t": time.time(), "user": user_input, "assistant": answer}
         if result is not None:
             rec.update(task_id=result.task_id, status=result.status, tool_calls=result.tool_calls,
-                       verdict=(result.verification or {}).get("verdict", ""), model=self.settings.model or "")
+                       verdict=(result.verification or {}).get("verdict", ""), model=self.settings.model or "",
+                       lessons=list(getattr(self, "last_lessons", []) or []))
             if result.error:
                 rec["error"] = result.error[:300]
         try:

@@ -53,6 +53,9 @@ REGRESSION_CHECKS = 5         # 学到一条方法后，拿以前做对的几道
 STUDY_AGAIN_AFTER = 3 * 86400 # 没学会的题，隔几天再练（那时她学到的别的方法可能已经变了）
 MAX_STUDY_TRIES = 2           # 一道题最多练几轮
 LESSON_MAX_CHARS = 100
+MAX_SUSPECTS = 3              # 一道题最多怀疑几条旧方法
+BAD_USES = 3                  # 一条方法用上时被指出没做好至少这么多次……
+BAD_SHARE = 0.5               # ……并且占用上次数的这么多，就当它在帮倒忙，改掉
 
 # 每一轮的结果
 OK, CORRECTED, UNFINISHED, FAILED, STOPPED_, MODEL_ERROR = "ok", "corrected", "unfinished", "failed", "stopped", "model_error"
@@ -100,8 +103,11 @@ LESSON_PROMPT = """你在教远黛。远黛平时用的模型在下面这道题�
 - 要通用：写方法和习惯，**不要写这道题的答案、人名、数字和具体的词**（程序会拒绝，而且以后换个说法就没用了）。
 - 针对她错的根本原因；不要迎合检查的字面形式，不要让她因此变得啰嗦或过分保守。
 - 不要和她已经学到的重复；已经有类似的一条却没起作用，就写得更具体、更容易照做。
+- 她已经学到的方法也可能是错的（学歪了、太绝对、和别的冲突）。如果是某条旧方法把她带偏了，把它的编号写进 drop，
+  需要的话在 lesson 里写一条正确的替换它；只拿掉就够的话 lesson 可以留空。下面“可能带偏她的”是出事那次放进了提示、
+  或这道题上次做对以后才学的方法，优先看这些。
 只输出一个 JSON 对象，不要输出其他文字：
-{{"lesson": "……", "why": "她错在哪（一句话，给用户看）"}}
+{{"lesson": "……", "why": "她错在哪（一句话，给用户看）", "drop": []}}
 
 ## 题目（用户对她说的话）
 {prompt}
@@ -120,6 +126,9 @@ LESSON_PROMPT = """你在教远黛。远黛平时用的模型在下面这道题�
 
 ## 她已经学到的做事方法
 {lessons}
+
+## 其中可能带偏她的
+{suspects}
 {retry}"""
 
 
@@ -234,12 +243,13 @@ class Evolver:
                     continue
                 rec = {"t": t.get("t") or time.time(), "task_id": t.get("task_id", ""), "signal": sig,
                        "status": t.get("status", ""), "verdict": t.get("verdict", ""), "model": t.get("model", ""),
-                       "user": str(t.get("user") or "")[:200], "answer": str(t.get("assistant") or "")[:300]}
+                       "user": str(t.get("user") or "")[:200], "answer": str(t.get("assistant") or "")[:300],
+                       "lessons": [str(x) for x in t.get("lessons") or []][:10]}
                 if fb:
                     rec.update(problem=fb["problem"], evidence=fb["evidence"])
                     pending.append({"t": rec["t"], "task_id": rec["task_id"], "user": str(t.get("user") or "")[:1500],
                                     "answer": str(t.get("assistant") or "")[:1500], "problem": fb["problem"],
-                                    "evidence": fb["evidence"], "attempts": 0})
+                                    "evidence": fb["evidence"], "attempts": 0, "lessons": rec["lessons"]})
                 self._append(self.outcomes_path, rec)
                 recorded.append(rec)
             st["pending"] = pending[-50:]
@@ -375,20 +385,23 @@ class Evolver:
         return sum(1 for x in self._state().get("studied") or [] if _now_day(float(x.get("at") or 0)) == day)
 
     def study(self, runner: Callable[[dict, list[str]], dict], teacher_llm: Any,
-              lessons_getter: Callable[[], list[str]], adopt: Callable[[str, str], str],
+              lessons_getter: Callable[[], list[tuple[str, str]]], adopt: Callable[[str, str], str],
               strong_runner: Callable[[dict, list[str]], dict] | None = None, teacher_label: str = "",
               should_stop: Callable[[], bool] | None = None, notify: Callable[[str], None] | None = None,
+              retire: Callable[[str, str], Any] | None = None,
               now: float | None = None, limit: int | None = None) -> list[dict]:
-        """练她自己的题。返回这次学会的（changes 记录）。
+        """练她自己的题。返回这次改了什么（changes 记录：学会一条 / 改掉一条 / 换成更好的一条）。
 
-        runner(task, lessons) / strong_runner(task, lessons)：用平时的模型 / 强模型做一道题（evals.run_task 的结果）；
+        runner(task, lessons) / strong_runner(task, lessons)：用平时的模型 / 强模型做一道题（evals.run_task 的结果），
+        lessons 是方法的原文列表；lessons_getter() → 她现在学到的方法 [(记忆编号, 原文)]；
         teacher_llm：写方法的模型（有强模型就是强模型）；adopt(lesson, evidence) → 记进记忆后的编号（失败返回空字符串）；
-        should_stop：用户开始说话了就停；notify(一句话)：学会了告诉用户。"""
+        retire(记忆编号, 原因)：改掉一条学错的（在记忆里否定，原文保留）；should_stop：用户开始说话了就停；
+        notify(一句话)：告诉用户。"""
         if not self._lock.acquire(blocking=False):
             return []
         stop = should_stop or (lambda: False)
         self.running = True
-        learned: list[dict] = []
+        changed: list[dict] = []
         try:
             now = now or time.time()
             room = MAX_STUDY_PER_DAY - self.studied_today(now)
@@ -399,30 +412,43 @@ class Evolver:
                 self._set_progress(f"在练：{case['task']['title']}")
                 try:
                     outcome = self._study_one(case, runner, strong_runner, teacher_llm, teacher_label,
-                                              lessons_getter, adopt, stop)
+                                              lessons_getter, adopt, retire, stop)
                 except _Abort as e:            # 模型连不上 / 你开始说话了：这道题不算练过，下次再来
                     self._finish_study(error=str(e))
-                    return learned
+                    return changed
                 except Exception as e:  # noqa: BLE001 — 一道题出错不影响别的
                     outcome = {"result": "error", "note": _explain(e)}
                 self._record_study(case, outcome, now)
                 if outcome.get("change"):
-                    learned.append(outcome["change"])
+                    changed.append(outcome["change"])
                     if notify:
                         try:
                             notify(outcome["change"]["notice"])
                         except Exception:  # noqa: BLE001
                             pass
             self._finish_study()
-            return learned
+            return changed
         finally:
             self.running = False
             self._set_progress("")
             self._lock.release()
 
-    def _study_one(self, case, runner, strong_runner, teacher_llm, teacher_label, lessons_getter, adopt, stop) -> dict:
+    def _suspects(self, case: dict, current: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        """这道题没做对，可能是哪几条学到的方法带偏的：出事那次放进了提示的；以及这道题上次做对以后才学的。"""
+        ids = set(case.get("lessons_in_play") or [])
+        since = float(case.get("last_run") or 0) if case.get("last_passed") else None
+        if since is not None:
+            ids |= {c.get("memory_id") for c in self.changes() if c.get("kind") in ("lesson", "revise")
+                    and float(c.get("at") or 0) > since}
+        return [x for x in current if x[0] in ids][:MAX_SUSPECTS]
+
+    def _study_one(self, case, runner, strong_runner, teacher_llm, teacher_label, lessons_getter, adopt, retire,
+                   stop) -> dict:
         task = case["task"]
         current = list(lessons_getter())
+
+        def texts(items) -> list[str]:
+            return [c for _, c in items]
 
         def run(fn, t, lessons) -> dict:
             r = fn(t, lessons)
@@ -432,13 +458,33 @@ class Evolver:
                 raise _Abort("你开始和她说话了，先停下")
             return r
 
-        weak = run(runner, task, current)
+        weak = run(runner, task, texts(current))
         if weak["passed"]:
             return {"result": "already", "note": "带着现在学到的方法，平时用的模型已经能做对"}
+
+        # 1) 先看是不是以前学的哪条方法带偏了：拿掉它再做一遍（一条一条试，最后全拿掉试一次）
+        suspects = self._suspects(case, current) if retire is not None else []
+        trials = [[s] for s in suspects] + ([suspects] if len(suspects) > 1 else [])
+        for drop in trials:
+            self._set_progress(f"在练：{task['title']}（看看是不是以前学的方法带偏了）")
+            keep = [x for x in current if x not in drop]
+            if not run(runner, task, texts(keep))["passed"]:
+                continue
+            checked, broke = self._regression(case, runner, texts(current), texts(keep), run)
+            if broke:
+                continue
+            why = "这条方法让她在“" + task["title"] + "”上做错了，拿掉以后做对了"
+            for mid, _c in drop:
+                retire(mid, "她自己在实践中发现这条不对：" + why)
+            change = self._log_change("retire", case, why=why, dropped=drop, checked=checked,
+                                      notice=f"我发现以前学的“{_short(drop[0][1])}”不对，改掉了")
+            return {"result": "learned", "note": why, "change": change}
+
+        # 2) 学一条新方法（可以顺带换掉带偏的旧方法）
         example, example_from, strong_ok = "", "", None
         if strong_runner is not None:
             self._set_progress(f"在练：{task['title']}（强模型示范）")
-            strong = run(strong_runner, task, current)
+            strong = run(strong_runner, task, texts(current))
             strong_ok = bool(strong["passed"])
             if strong_ok:
                 example, example_from = strong["answer"], f"{teacher_label or '强模型'}做对的回答"
@@ -452,47 +498,66 @@ class Evolver:
             if stop():
                 raise _Abort("你开始和她说话了，先停下")
             self._set_progress(f"在练：{task['title']}（总结方法）")
-            lesson, why, problem = self._write_lesson(teacher_llm, case, weak, example, example_from, current, tried,
-                                                      last_problem, specifics, leaks)
-            if not lesson:
+            lesson, why, drop_ids, problem = self._write_lesson(teacher_llm, case, weak, example, example_from,
+                                                                current, suspects, tried, last_problem, specifics,
+                                                                leaks)
+            if problem:
                 last_problem = problem
                 continue
-            tried.append(lesson)
+            drop = [x for x in current if x[0] in drop_ids] if retire is not None else []
+            keep = [x for x in current if x not in drop]
+            tried.append(lesson or "拿掉：" + "；".join(c for _, c in drop))
             self._set_progress(f"在练：{task['title']}（带着新方法再做一遍）")
-            again = run(runner, task, current + [lesson])
+            new = texts(keep) + ([lesson] if lesson else [])
+            again = run(runner, task, new)
             if not again["passed"]:
                 last_problem = "带着这条方法再做还是没通过：" + _failed_text(again)
                 continue
-            checked, broke = self._regression(case, runner, current, lesson, run)
+            checked, broke = self._regression(case, runner, texts(current), new, run)
             if broke:
                 last_problem = f"这条方法让以前做对的“{broke}”变差了"
                 continue
-            mid = adopt(lesson, f"自己练习“{task['title']}”时学到的（那次的问题：{case.get('problem', '')}）")
-            if not mid:
-                return {"result": "not_learned", "note": "这条方法没能记进记忆（可能和否定过的重复）", "lesson": lesson}
-            change = {"id": f"chg-{int(time.time() * 1000)}", "at": time.time(), "kind": "lesson", "memory_id": mid,
-                      "content": lesson, "why": why, "case_id": case["id"], "case_title": task["title"],
-                      "teacher": teacher_label if strong_ok else "她自己（对照正确回答）",
-                      "strong_passed": strong_ok, "checked": checked,
-                      "notice": f"我练了“{task['title']}”那道题，学会了：{lesson}"}
-            self._append(self.changes_path, change)
+            mid = ""
+            if lesson:
+                mid = adopt(lesson, f"自己练习“{task['title']}”时学到的（那次的问题：{case.get('problem', '')}）")
+                if not mid:
+                    return {"result": "not_learned", "note": "这条方法没能记进记忆（可能和否定过的重复）", "lesson": lesson}
+            for old_id, _c in drop:
+                retire(old_id, f"她自己在实践中发现这条不对，换成了：{lesson}" if lesson else "她自己在实践中发现这条不对")
+            kind = "revise" if drop and lesson else "retire" if drop else "lesson"
+            notice = (f"我练了“{task['title']}”那道题，学会了：{lesson}" if kind == "lesson" else
+                      f"我发现以前学的“{_short(drop[0][1])}”不对，换成了：{lesson}" if kind == "revise" else
+                      f"我发现以前学的“{_short(drop[0][1])}”不对，改掉了")
+            change = self._log_change(kind, case, why=why, content=lesson, memory_id=mid, dropped=drop,
+                                      teacher=teacher_label if strong_ok else "她自己（对照正确回答）",
+                                      strong_passed=strong_ok, checked=checked, notice=notice)
             return {"result": "learned", "note": why, "lesson": lesson, "change": change}
         return {"result": "not_learned", "note": last_problem or "没总结出有用的方法", "tried": tried,
                 "strong_passed": strong_ok}
 
-    def _regression(self, case, runner, current, lesson, run) -> tuple[int, str]:
-        """以前做对的几道题带着新方法重做；没过的再不带新方法做一次——不带也没过，说明是那道题本身不稳，不怪新方法。"""
+    def _log_change(self, kind: str, case: dict | None, **fields) -> dict:
+        dropped = fields.pop("dropped", None) or []
+        change = {"id": f"chg-{int(time.time() * 1000)}", "at": time.time(), "kind": kind,
+                  "memory_id": fields.pop("memory_id", ""), "content": fields.pop("content", ""),
+                  "case_id": case["id"] if case else "", "case_title": case["task"]["title"] if case else "",
+                  "dropped": [{"id": i, "content": c} for i, c in dropped], **fields}
+        self._append(self.changes_path, change)
+        return change
+
+    def _regression(self, case, runner, base: list[str], new: list[str], run) -> tuple[int, str]:
+        """以前做对的几道题换成新的方法组合重做；没过的再用原来的组合做一次——原来的也没过，说明是那道题本身不稳，不怪新方法。"""
         others = [c for c in self.cases() if c["id"] != case["id"] and _passing(c)][-REGRESSION_CHECKS:]
         for c in others:
             self._set_progress(f"在练：{case['task']['title']}（验证“{c['task']['title']}”没变差）")
-            if run(runner, c["task"], current + [lesson])["passed"]:
+            if run(runner, c["task"], new)["passed"]:
                 continue
-            if run(runner, c["task"], current)["passed"]:
+            if run(runner, c["task"], base)["passed"]:
                 return len(others), c["task"]["title"]
         return len(others), ""
 
-    def _write_lesson(self, llm, case, weak, example, example_from, current, tried, last_problem, specifics,
-                      leaks) -> tuple[str, str, str]:
+    def _write_lesson(self, llm, case, weak, example, example_from, current, suspects, tried, last_problem,
+                      specifics, leaks) -> tuple[str, str, list[str], str]:
+        """→ (新方法, 错在哪, 要拿掉的旧方法编号, 不合格的原因)。"""
         from .memory_keeper import _parse_json
         retry = ""
         if tried or last_problem:
@@ -503,24 +568,28 @@ class Evolver:
             memories="\n".join(f"- {m}" for m in case["task"].get("memories") or []) or "（没有）",
             answer=(weak.get("answer") or "（没有回答）")[:1200], failed=_failed_text(weak),
             example=(example or "")[:1200], example_from=example_from,
-            lessons="\n".join(f"- {x}" for x in current[-30:]) or "（还没有）", retry=retry)
+            lessons="\n".join(f"- [{i}] {c}" for i, c in current[-30:]) or "（还没有）",
+            suspects="\n".join(f"- [{i}] {c}" for i, c in suspects) or "（没有）", retry=retry)
         resp = as_purpose("自己练习", lambda: llm.chat([{"role": "user", "content": prompt}], None))
         data = _parse_json(resp.get("content") or "")
         lesson = " ".join(str(data.get("lesson") or "").split())
         why = " ".join(str(data.get("why") or "").split())[:120]
-        if not lesson:
-            return "", "", "没写出方法"
-        if len(lesson) > LESSON_MAX_CHARS * 1.5:
-            return "", "", "写得太长了"
-        bad = leaks(lesson, specifics)
-        if bad:
-            return "", "", "写进了这道题的答案：" + "、".join(bad[:3])
-        if looks_secret(lesson):
-            return "", "", "像是密钥"
-        for old in current + tried:
-            if similar(lesson, old) >= SIMILAR:
-                return "", "", "和已经学到的一条几乎一样"
-        return lesson, why, ""
+        known = {i for i, _c in current}
+        drop = [str(x).strip().strip("[]") for x in data.get("drop") or [] if str(x).strip().strip("[]") in known][:3]
+        if not lesson and not drop:
+            return "", "", [], "没写出方法"
+        if lesson:
+            if len(lesson) > LESSON_MAX_CHARS * 1.5:
+                return "", "", [], "写得太长了"
+            bad = leaks(lesson, specifics)
+            if bad:
+                return "", "", [], "写进了这道题的答案：" + "、".join(bad[:3])
+            if looks_secret(lesson):
+                return "", "", [], "像是密钥"
+            for old in [c for i, c in current if i not in drop] + tried:
+                if similar(lesson, old) >= SIMILAR:
+                    return "", "", [], "和已经学到的一条几乎一样"
+        return lesson, why, drop, ""
 
     def _record_study(self, case: dict, outcome: dict, now: float) -> None:
         with self._lock:
@@ -547,14 +616,59 @@ class Evolver:
         st.update(last_study=time.time(), study_error=error)
         self._save_state(st)
 
-    def undo(self, change_id: str, negate: Callable[[str, str], Any]) -> dict:
-        """撤回她自己学的一条：在记忆里否定它（原文保留），记下撤回的时间。"""
+    # ---------- 实践里发现学错了：自己改掉 ----------
+    def lesson_stats(self, days: int = 30, now: float | None = None) -> dict[str, dict]:
+        """每条学到的方法在真实对话里用上过几次（放进了提示）、其中几次被用户指出没做好。"""
+        now = now or time.time()
+        latest: dict[tuple, dict] = {}
+        for o in self._read_jsonl(self.outcomes_path):
+            if now - float(o.get("t") or 0) <= days * 86400 and o.get("lessons"):
+                latest[(o.get("t"), o.get("user"))] = o
+        stats: dict[str, dict] = {}
+        for o in latest.values():
+            if o.get("signal") == MODEL_ERROR:
+                continue
+            for mid in o["lessons"]:
+                s = stats.setdefault(mid, {"uses": 0, "corrected": 0})
+                s["uses"] += 1
+                s["corrected"] += int(o.get("signal") == CORRECTED)
+        return stats
+
+    def review_usage(self, lessons: list[tuple[str, str]], retire: Callable[[str, str], Any],
+                     notify: Callable[[str], None] | None = None, now: float | None = None) -> list[dict]:
+        """不用模型、不用用户插手：一条方法放进提示的那些对话里，用户指出没做好的占了一半以上（至少 BAD_USES 次），
+        说明它多半在帮倒忙——改掉（记忆里否定，原文保留）。改掉以后那几次失误出的题还会接着练，学一条更好的。"""
+        stats = self.lesson_stats(now=now)
+        out = []
+        with self._lock:
+            for mid, content in lessons:
+                s = stats.get(mid)
+                if not s or s["corrected"] < BAD_USES or s["corrected"] / s["uses"] < BAD_SHARE:
+                    continue
+                why = f"最近带着这条做的 {s['uses']} 次里，你指出没做好 {s['corrected']} 次"
+                retire(mid, "她自己在实践中发现这条不对：" + why)
+                change = self._log_change("retire", None, why=why, dropped=[(mid, content)], checked=0,
+                                          notice=f"我发现以前学的“{_short(content)}”在帮倒忙，改掉了")
+                out.append(change)
+                if notify:
+                    try:
+                        notify(change["notice"])
+                    except Exception:  # noqa: BLE001
+                        pass
+        return out
+
+    def undo(self, change_id: str, negate: Callable[[str, str], Any], restore: Callable[[str], Any] | None = None) -> dict:
+        """撤回她自己的一次改动（用户可以插手加快，但不是必须的）：学到的方法在记忆里否定；改掉的旧方法恢复。"""
         with self._lock:
             cs = self.changes()
             for c in cs:
                 if c.get("id") == change_id:
                     if not c.get("undone"):
-                        negate(c["memory_id"], "撤回了她自己练习时学到的这条")
+                        if c.get("memory_id"):
+                            negate(c["memory_id"], "撤回了她自己练习时学到的这条")
+                        for d in c.get("dropped") or []:
+                            if restore is not None:
+                                restore(d["id"])
                         c["undone"] = time.time()
                         self._write_jsonl(self.changes_path, cs)
                     return c
@@ -615,7 +729,7 @@ def check_case(data: dict, item: dict, existing: list[dict], now: float) -> tupl
     return {"id": cid, "created": now, "status": ACTIVE, "task": task, "reference": reference[:1500],
             "from": {"t": item.get("t"), "task_id": item.get("task_id", "")}, "problem": item["problem"],
             "evidence": item["evidence"], "bad_answer": (item.get("answer") or "")[:800],
-            "runs": 0, "passes": 0, "last_passed": None}, ""
+            "runs": 0, "passes": 0, "last_passed": None, "lessons_in_play": list(item.get("lessons") or [])}, ""
 
 
 def _passing(c: dict) -> bool | None:
@@ -629,6 +743,10 @@ def _passing(c: dict) -> bool | None:
 
 class _Abort(Exception):
     """这次练习要整个停下（模型连不上、你开始说话了）。"""
+
+
+def _short(text: str, n: int = 24) -> str:
+    return text if len(text) <= n else text[:n] + "…"
 
 
 def _failed_text(r: dict) -> str:
@@ -653,11 +771,17 @@ def brief_case(c: dict) -> dict:
             if c.get("study") else None}
 
 
-def brief_change(c: dict, memory_status: str = "") -> dict:
-    """memory_status：这条方法在记忆里现在的状态（用户在记忆页否定了，也算撤回了）。"""
-    return {"id": c["id"], "at": c.get("at"), "content": c.get("content", ""), "why": c.get("why", ""),
-            "case_title": c.get("case_title", ""), "teacher": c.get("teacher", ""), "checked": c.get("checked", 0),
-            "notice": c.get("notice", ""), "undone": bool(c.get("undone")) or (memory_status not in ("", ACTIVE))}
+def brief_change(c: dict, memory_status: str = "", stats: dict | None = None) -> dict:
+    """memory_status：学到的这条在记忆里现在的状态（被否定了 = 已经不用了：她自己后来改掉的，或用户在记忆页否定的）。
+    stats：这条在真实对话里用上几次、其中几次被指出没做好（lesson_stats）。"""
+    s = (stats or {}).get(c.get("memory_id") or "") or {}
+    gone = bool(c.get("memory_id")) and memory_status not in ("", ACTIVE)
+    return {"id": c["id"], "at": c.get("at"), "kind": c.get("kind", "lesson"), "content": c.get("content", ""),
+            "why": c.get("why", ""), "case_title": c.get("case_title", ""), "teacher": c.get("teacher", ""),
+            "checked": c.get("checked", 0), "notice": c.get("notice", ""),
+            "dropped": [d.get("content", "") for d in c.get("dropped") or []],
+            "undone": bool(c.get("undone")), "retired": gone and not c.get("undone"),
+            "uses": s.get("uses", 0), "corrected": s.get("corrected", 0)}
 
 
 __all__ = ["Evolver", "check_case", "signal_of", "brief_case", "brief_change", "SIGNAL_TEXT", "CATEGORY"]
