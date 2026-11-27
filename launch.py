@@ -19,6 +19,8 @@ REQUIREMENTS = ROOT / "requirements.txt"
 STAMP = VENV / ".yuandai-requirements.sha256"
 VOICE_REQUIREMENTS = ROOT / "requirements-voice.txt"   # 语音对话的组件：装不上也不影响打字聊天
 VOICE_STAMP = VENV / ".yuandai-voice.sha256"
+WINDOW_REQUIREMENTS = ROOT / "requirements-desktop.txt"   # 远黛自己的窗口（桌面版）：装不上就用 Edge 应用窗口
+WINDOW_STAMP = VENV / ".yuandai-window.sha256"
 RESTART_CODE = 75   # 远黛请求重启（网页上点了“立即重启”）时的退出码，和 yuandai/server.py 一致
 
 
@@ -118,6 +120,23 @@ def install_voice(py: Path) -> None:
     print("网络好了以后，在网页的“设置 → 语音对话”里点“安装语音组件”就会再装一次。")
 
 
+def install_window(py: Path) -> None:
+    """安装远黛自己的窗口（pywebview）。失败时照常启动（用 Edge 应用窗口），同一天不重复尝试。"""
+    if os.name != "nt" or not WINDOW_REQUIREMENTS.exists():
+        return
+    digest = hashlib.sha256(WINDOW_REQUIREMENTS.read_bytes()).hexdigest()
+    old = WINDOW_STAMP.read_text(encoding="utf-8").strip() if WINDOW_STAMP.exists() else ""
+    if old == digest or old == f"failed:{digest}:{time.strftime('%Y-%m-%d')}":
+        return
+    note("启动器：安装远黛自己的窗口（pywebview）")
+    if install_requirements(py, WINDOW_REQUIREMENTS, "远黛的程序窗口（约 10 MB，只需要这一次"):
+        WINDOW_STAMP.write_text(digest, encoding="utf-8")
+        note("启动器：程序窗口装好了")
+        return
+    WINDOW_STAMP.write_text(f"failed:{digest}:{time.strftime('%Y-%m-%d')}", encoding="utf-8")
+    note("启动器：程序窗口没装上，先用 Edge 应用窗口")
+
+
 _SELF_DIGEST = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
@@ -157,6 +176,7 @@ def setup_desktop(py: Path) -> int:
     if not ensure_requirements(py):
         return 1
     install_voice(py)
+    install_window(py)
     print()
     print("正在桌面和“开始”菜单里放“远黛”图标……", flush=True)
     r = subprocess.run([str(venv_python()), "-m", "yuandai.desktop", "--install"], cwd=str(ROOT))
@@ -207,6 +227,8 @@ def main(argv: list[str] | None = None) -> int:
         if not ensure_requirements(py, desktop):
             return 1
         install_voice(py)
+        if desktop:
+            install_window(py)
         requested_exit()                  # 清掉上次留下的
         try:
             if desktop:

@@ -712,3 +712,19 @@ def test_unfinished_tasks_can_be_dropped_and_stuck_ones_do_not_hang_forever(env)
     dropped = {t["goal"]: t for t in r["done"]}
     assert dropped["出错的 B"]["status_text"] == "不做了" and not dropped["出错的 B"]["resumable"]
     assert fresh.task_id in [t["task_id"] for t in r["running"]]
+
+
+def test_second_launch_asks_running_one_to_show_its_window(env):
+    """又双击了一次图标：已经开着的远黛把自己的窗口拿出来，不再开第二个。"""
+    import time as _t
+    c = env["client"]
+    assert c.post("/api/desktop/show").status_code == 403
+    assert c.post("/api/desktop/show", headers={"X-Yuandai": "1"}).json() == {"ok": False}   # 不是桌面版
+    shown = []
+    c.app.state.desktop_show = lambda: shown.append(1)
+    assert c.post("/api/desktop/show", headers={"X-Yuandai": "1"}).json() == {"ok": True}
+    for _ in range(100):
+        if shown:
+            break
+        _t.sleep(0.01)
+    assert shown == [1]

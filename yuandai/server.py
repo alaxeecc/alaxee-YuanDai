@@ -1110,6 +1110,17 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         app.state.uvicorn_server.should_exit = True
         return {"ok": True}
 
+    @app.post("/api/desktop/show")
+    def desktop_show(request: Request):
+        """又双击了一次远黛的图标：已经开着的这个远黛把自己的窗口拿出来（不再开第二个）。"""
+        if request.headers.get("x-yuandai") != "1":
+            raise HTTPException(403, "缺少请求头")
+        show = getattr(app.state, "desktop_show", None)
+        if show is None:
+            return {"ok": False}
+        threading.Thread(target=show, daemon=True).start()
+        return {"ok": True}
+
     @app.post("/api/shutdown")
     def shutdown(request: Request):
         """让新启动的远黛替换掉还开着的旧版本。要求自定义请求头：其他网站的页面发不出这种请求。"""

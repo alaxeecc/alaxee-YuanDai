@@ -1,0 +1,175 @@
+"""远黛自己的程序窗口（native_window.py）：用假的 pywebview 测窗口的行为（真窗口只在 Windows 上有）。"""
+from __future__ import annotations
+
+import threading
+import time
+
+from yuandai import desktop
+from yuandai import native_window as nw
+
+
+class Event(list):
+    def __iadd__(self, fn):
+        self.append(fn)
+        return self
+
+    def fire(self):
+        return [fn() for fn in self]
+
+
+class FakeWindow:
+    def __init__(self, **kw):
+        self.kw = kw
+        self.calls: list[str] = []
+        self.destroyed = threading.Event()
+        self.events = type("E", (), {})()
+        for name in ("closing", "shown", "loaded"):
+            setattr(self.events, name, Event())
+
+    def show(self):
+        self.calls.append("show")
+
+    def hide(self):
+        self.calls.append("hide")
+
+    def restore(self):
+        self.calls.append("restore")
+
+    def load_url(self, url):
+        self.calls.append("load " + url)
+
+    def destroy(self):
+        self.calls.append("destroy")
+        self.destroyed.set()
+
+
+class FakeWebview:
+    def __init__(self):
+        self.window = None
+        self.start_kw = None
+
+    def create_window(self, title, url, **kw):
+        self.window = FakeWindow(title=title, url=url, **kw)
+        return self.window
+
+    def start(self, func=None, **kw):
+        self.start_kw = kw
+        if func:
+            threading.Thread(target=func, daemon=True).start()
+        assert self.window.destroyed.wait(5), "窗口一直没关"
+
+
+def _run(win: nw.NativeWindow, during):
+    """在后台“开窗口”，during() 模拟用户 / 托盘的操作，最后等窗口真的关掉。"""
+    t = threading.Thread(target=win.run, daemon=True)
+    t.start()
+    for _ in range(100):
+        if win.window is not None:
+            break
+        time.sleep(0.01)
+    during(win.window)
+    t.join(5)
+    assert not t.is_alive()
+
+
+def test_window_looks_like_an_app_and_keeps_data(tmp_path):
+    fake = FakeWebview()
+    win = nw.NativeWindow("http://127.0.0.1:8765/", tmp_path, icon=None, webview_module=fake)
+    _run(win, lambda w: win.quit())
+    kw = fake.window.kw
+    assert kw["title"] == "远黛" and kw["url"] == "http://127.0.0.1:8765"
+    assert kw["background_color"] == nw.BACKGROUND          # 加载前不闪白
+    assert kw["text_select"] is True                        # 聊天里的字还能选中复制
+    assert fake.start_kw["gui"] == "edgechromium" and fake.start_kw["private_mode"] is False
+    assert (tmp_path / "desktop" / "webview").is_dir()      # 设置、登录状态留在远黛自己的文件夹里
+
+
+def test_close_button_only_hides_quit_really_closes(tmp_path):
+    fake = FakeWebview()
+    win = nw.NativeWindow("http://127.0.0.1:8765", tmp_path, webview_module=fake)
+
+    def during(w):
+        assert w.events.closing.fire() == [False]           # 点 ×：不关
+        time.sleep(0.05)
+        assert "hide" in w.calls and not w.destroyed.is_set()
+        win.show("/world")                                  # 托盘里“她的房间”
+        assert w.calls[-2:] == ["load http://127.0.0.1:8765/world", "show"]
+        win.quit()                                          # 托盘里“退出远黛”
+        assert w.events.closing.fire() == [None]            # 这次真的关
+
+    _run(win, during)
+    assert fake.window.destroyed.is_set()
+
+
+def test_hidden_when_started_quietly(tmp_path):
+    fake = FakeWebview()
+    win = nw.NativeWindow("http://x", tmp_path, hidden=True, webview_module=fake)
+    _run(win, lambda w: win.quit())
+    assert fake.window.kw["hidden"] is True                 # 开机自启：只在托盘里
+
+
+def test_caption_colors_are_windows_colorrefs():
+    assert nw.colorref((0x1A, 0x15, 0x17)) == 0x17151A
+    assert nw.colorref((0xF3, 0xED, 0xE7)) == 0xE7EDF3
+
+
+def test_desktop_uses_own_window_and_tray_quit_closes_it(tmp_path, monkeypatch):
+    """托盘里点“退出远黛”：窗口跟着关（用户反馈：以前退出了，窗口还开着）。"""
+    fake = FakeWebview()
+    monkeypatch.setattr(nw, "available", lambda: True)
+    real = nw.NativeWindow
+    monkeypatch.setattr(nw, "NativeWindow", lambda *a, **k: real(*a, webview_module=fake, **k))
+    monkeypatch.setattr(desktop, "quit_mark", lambda: tmp_path / "quit-requested")
+    d = desktop.Desktop()
+    d.url = "http://127.0.0.1:8765"
+    monkeypatch.setattr(d, "data_dir", lambda: tmp_path)
+    trays = []
+    monkeypatch.setattr(d, "run_tray", lambda detached=False: trays.append(detached) or True)
+    opened = []
+    monkeypatch.setattr(desktop, "open_window", lambda *a, **k: opened.append(a))
+
+    def tray_quit():
+        for _ in range(200):
+            if d.native is not None and d.native.window is not None:
+                break
+            time.sleep(0.01)
+        d.open()                                           # 托盘“打开远黛”：拿出自己的窗口，不开 Edge
+        d.quit()
+    threading.Thread(target=tray_quit, daemon=True).start()
+    assert desktop._run_native(d, quiet=False) is True
+    assert trays == [True]                                 # 托盘放后台，主线程留给窗口
+    assert fake.window.destroyed.is_set() and "show" in fake.window.calls
+    assert opened == []
+
+
+def test_falls_back_to_edge_when_own_window_breaks(tmp_path, monkeypatch):
+    class Broken(FakeWebview):
+        def start(self, func=None, **kw):
+            raise RuntimeError("WebView2 没装")
+
+    monkeypatch.setattr(nw, "available", lambda: True)
+    real = nw.NativeWindow
+    monkeypatch.setattr(nw, "NativeWindow", lambda *a, **k: real(*a, webview_module=Broken(), **k))
+    d = desktop.Desktop()
+    d.url = "http://127.0.0.1:8765"
+    monkeypatch.setattr(d, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(d, "run_tray", lambda detached=False: True)
+    opened = []
+    monkeypatch.setattr(desktop, "open_window", lambda url, data: opened.append(url))
+    assert desktop._run_native(d, quiet=False) is True     # d.wait() 没有服务线程，马上返回
+    assert d.native is None and opened == ["http://127.0.0.1:8765"]
+
+
+def test_edge_mode_can_be_forced(monkeypatch):
+    monkeypatch.setenv("YUANDAI_EDGE_WINDOW", "1")
+    monkeypatch.setattr(nw, "available", lambda: True)
+    assert desktop._run_native(desktop.Desktop(), quiet=False) is False
+
+
+def test_tray_quit_closes_edge_app_window_of_our_profile_only(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(desktop.sys, "platform", "win32")
+    assert desktop.close_app_windows(tmp_path / "it's", run=lambda cmd, **k: seen.update(cmd=cmd)) is True
+    script = seen["cmd"][-1]
+    assert seen["cmd"][0] == "powershell" and "CloseMainWindow" in script and "Stop-Process" in script
+    assert str(tmp_path / "it''s") in script                # 只认远黛的资料文件夹；单引号转义了

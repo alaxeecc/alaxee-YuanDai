@@ -1,8 +1,8 @@
 """远黛桌面版：不用开浏览器、不用开黑色窗口。
 
-- 远黛在后台运行；屏幕右下角的托盘里有她的图标（粉色圆点）。双击图标或点“打开远黛”，弹出一个独立的程序窗口
-  （用系统自带的 Edge 的“应用窗口”模式打开：没有地址栏和标签页，任务栏上单独一个图标；界面和以前的网页是同一套）。
-  关掉窗口远黛不退出，她照常在家里过日子；要退出就在托盘菜单里点“退出远黛”。
+- 远黛在后台运行；屏幕右下角的托盘里有她的图标（粉色圆点）。双击图标或点“打开远黛”，弹出远黛自己的程序窗口
+  （native_window.py：深色标题栏，没有浏览器的菜单和右键；装不上时退回 Edge 的“应用窗口”）。
+  关掉窗口远黛不退出，她照常在家里过日子；要退出就在托盘菜单里点“退出远黛”（窗口一起关掉）。
 - 托盘菜单里可以勾“开机自动启动”（写进当前用户的“启动”注册表项，不需要管理员权限；开机时只在托盘里，不弹窗口）。
 - 网页上点“立即重启”（更新以后）照常能用：退出码交给启动器（launch.py），它重新启动远黛，窗口里的页面自己刷新。
 
@@ -105,11 +105,37 @@ def allow_media(profile: Path, url: str) -> bool:
         return False
 
 
+def window_profile(data_dir: Path) -> Path:
+    return Path(data_dir) / "desktop" / "window-profile"
+
+
+def close_app_windows(profile: Path, run=subprocess.run) -> bool:
+    """关掉用远黛专用资料文件夹打开的 Edge / Chrome 应用窗口（托盘里点“退出远黛”时）。
+    先像点 × 一样请它关（下次打开不会提示“意外关闭”），1.5 秒后还在的再结束掉。只认远黛自己的资料文件夹，不碰你平时的浏览器。"""
+    if sys.platform != "win32":
+        return False
+    p = str(profile).replace("'", "''")
+    find = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' OR Name='chrome.exe'\" | "
+            f"Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains('{p}') }}")
+    script = (f"$ps = @({find}); if ($ps.Count -eq 0) {{ exit 0 }}; "
+              "foreach ($x in $ps) { $g = Get-Process -Id $x.ProcessId -ErrorAction SilentlyContinue; "
+              "if ($g -and $g.MainWindowHandle -ne 0) { [void]$g.CloseMainWindow() } }; "
+              "Start-Sleep -Milliseconds 1500; "
+              f"foreach ($x in @({find})) {{ Stop-Process -Id $x.ProcessId -Force -ErrorAction SilentlyContinue }}")
+    try:
+        run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return True
+    except Exception as e:  # noqa: BLE001
+        print(f"关应用窗口没成功：{e}", flush=True)
+        return False
+
+
 def open_window(url: str, data_dir: Path, popen=subprocess.Popen, finder=find_app_browser) -> str:
     """打开远黛的窗口。返回用什么打开的（给日志 / 测试看）。"""
     browser = finder()
     if browser:
-        profile = Path(data_dir) / "desktop" / "window-profile"
+        profile = window_profile(data_dir)
         profile.mkdir(parents=True, exist_ok=True)
         allow_media(profile, url)
         try:
@@ -250,6 +276,8 @@ class Desktop:
         self.icon = None
         self.exit_code = 0
         self._thread: threading.Thread | None = None
+        self.native = None                 # 远黛自己的窗口（native_window.NativeWindow）；没有就用 Edge 应用窗口
+        self._edge_used = False
 
     # -- 服务
     def start_server(self) -> str | None:
@@ -264,6 +292,7 @@ class Desktop:
         self.app = srv.create_app()
         self.server = uvicorn.Server(uvicorn.Config(self.app, host=self.host, port=chosen, log_level="warning"))
         self.app.state.uvicorn_server = self.server
+        self.app.state.desktop_show = self.open          # 再双击一次图标：让这个远黛把窗口拿出来
         self.url = f"http://127.0.0.1:{chosen}"
         self._thread = threading.Thread(target=self._serve, name="yuandai-server", daemon=True)
         self._thread.start()
@@ -282,6 +311,8 @@ class Desktop:
             from .server import RESTART_CODE
             self.exit_code = RESTART_CODE if getattr(self.app.state, "exit_code", 0) == RESTART_CODE else 0
             mark_quit("restart" if self.exit_code == RESTART_CODE else "quit")
+            if self.native is not None:
+                self.native.quit()                 # 服务停了：窗口也关掉（主线程接着收尾）
             if self.icon is not None:
                 try:
                     self.icon.stop()               # 服务停了（重启 / 被新版本替换）：托盘也退出
@@ -298,6 +329,10 @@ class Desktop:
 
     # -- 托盘动作
     def open(self, path: str = "") -> None:
+        if self.native is not None and self.native.window is not None:
+            self.native.show(path)
+            return
+        self._edge_used = True
         open_window(self.url + path, self.data_dir())
 
     def quit(self) -> None:
@@ -305,6 +340,11 @@ class Desktop:
             mark_quit("quit")
         if self.server is not None:
             self.server.should_exit = True
+        if self.native is not None:
+            self.native.quit()
+        if self._edge_used:
+            self._edge_used = False
+            threading.Thread(target=close_app_windows, args=(window_profile(self.data_dir()),), daemon=True).start()
         if self.icon is not None:
             self.icon.stop()
 
@@ -330,8 +370,9 @@ class Desktop:
     def toggle_autostart(self) -> None:
         set_autostart(not autostart_on())
 
-    def run_tray(self) -> bool:
-        """显示托盘图标（会一直占着主线程，直到退出）。没装 pystray 返回 False。"""
+    def run_tray(self, detached: bool = False) -> bool:
+        """显示托盘图标。detached=False 时一直占着主线程直到退出；True 时放到后台线程（主线程留给窗口）。
+        没装 pystray 返回 False。"""
         try:
             import pystray  # type: ignore
         except Exception as e:  # noqa: BLE001
@@ -354,7 +395,10 @@ class Desktop:
                 icon.notify("远黛在右下角的托盘里（可能在“^”里面）。双击图标打开，右键可以退出、设开机启动。", APP_NAME)
             except Exception:  # noqa: BLE001
                 pass
-        self.icon.run(setup=ready)
+        if detached:
+            self.icon.run_detached(setup=ready)
+        else:
+            self.icon.run(setup=ready)
         return True
 
     def wait(self, timeout: float | None = None) -> None:
@@ -431,10 +475,15 @@ def _run(d: Desktop, quiet: bool) -> int:
     existing = d.start_server()
     if existing:                                    # 已经开着：只打开窗口
         print(f"远黛已经在运行：{existing}，只打开窗口", flush=True)
-        if not quiet:
+        if not quiet and not ask_to_show(existing):
             open_window(existing, d.data_dir())
         return 0
     print(f"远黛已在后台启动：{d.url}", flush=True)
+    if _run_native(d, quiet):
+        d.quit()
+        d.wait(timeout=15)
+        print(f"远黛正常退出（{'重启' if d.exit_code else '退出'}）", flush=True)
+        return d.exit_code
     if not quiet and os.environ.get("YUANDAI_NO_BROWSER") != "1":
         d.open()
     if not d.run_tray():
@@ -447,6 +496,42 @@ def _run(d: Desktop, quiet: bool) -> int:
     d.wait(timeout=15)
     print(f"远黛正常退出（{'重启' if d.exit_code else '退出'}）", flush=True)
     return d.exit_code
+
+
+def ask_to_show(url: str) -> bool:
+    """已经有一个远黛开着：请它把自己的窗口拿出来。它是旧版本（没有这个功能）就返回 False。"""
+    try:
+        import httpx
+        r = httpx.post(url + "/api/desktop/show", headers={"x-yuandai": "1"}, timeout=3)
+        return r.status_code == 200 and bool(r.json().get("ok"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _run_native(d: Desktop, quiet: bool) -> bool:
+    """用远黛自己的窗口：窗口占主线程，托盘放后台。用不了返回 False（退回 Edge 应用窗口）。
+    返回 True 时窗口已经关掉（托盘里点了退出 / 服务停了）。"""
+    from . import native_window as nw
+    if os.environ.get("YUANDAI_EDGE_WINDOW") == "1" or not nw.available():
+        return False
+    try:
+        icon = save_ico(d.data_dir() / "desktop" / f"yuandai-{ICON_VERSION}.ico")
+    except Exception:  # noqa: BLE001
+        icon = None
+    d.native = nw.NativeWindow(d.url, d.data_dir(), hidden=quiet, icon=icon)
+    d.run_tray(detached=True)
+    try:
+        d.native.run()
+        print("远黛的窗口关了", flush=True)
+        return True
+    except Exception:  # noqa: BLE001 — 这台电脑的 WebView2 / .NET 有问题：退回 Edge 应用窗口，照常能用
+        import traceback
+        print("远黛自己的窗口打不开，改用 Edge 应用窗口：\n" + traceback.format_exc(), flush=True)
+        d.native = None
+        if not quiet:
+            d.open()
+        d.wait()                                    # 托盘在后台：等托盘里点退出（服务停下）
+        return True
 
 
 def hard_exit(code: int) -> None:

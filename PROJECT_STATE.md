@@ -8,7 +8,7 @@
   - 原远黛仓库 `alaxeecc/YuanDai` 及其两个 Draft PR 尚未归档或关闭，由用户在 GitHub 上处理；GitHub 仓库改名同样由用户完成。
 - **技术方向（2026-11-22 讨论）：** 原则见 `AGENTS.md`“技术选型原则”（每层按效果选、不绑定硬件、能放云端的放云端）。按此原则的分层推荐：大脑与学习/自我优化用 Python（远黛现有代码继续沿用，不重写）；声音用 Python 实时语音框架与选定的语音模型；记忆沿用 PI（PostgreSQL 为核心）；设置界面、网页与手机入口用 TypeScript；身体（房间与人物）首选 Unreal Engine 5 + MetaHuman，风格（写实或风格化）、面部动画等跨硬件方案到形象阶段再定。各层之间用 JSON Schema 格式约定和实时连接通信。除“大脑用 Python”外，其余各层到对应阶段再逐项确认。
 - **最新进展（2026-11-27）：A 阶段第一步——桌面版 + 干活更可靠。** 详见 `docs/DESKTOP.md`。用户：网页和控制台不方便、简陋；要她可靠到能放心交给她任何工作。
-  - 桌面版：双击 `远黛.pyw`，没有黑窗口，托盘图标 + Edge 应用窗口，开机自动启动（HKCU Run）。`yuandai/desktop.py`、`launch.py --desktop`。
+  - 桌面版：双击 `远黛.pyw`，没有黑窗口，托盘图标 + 远黛自己的窗口（pywebview / WebView2，深色标题栏；装不上退回 Edge 应用窗口），托盘退出时窗口一起关，开机自动启动（HKCU Run）。`yuandai/desktop.py`、`yuandai/native_window.py`、`launch.py --desktop`。
   - 可靠性：新工具 `edit_file`、`find_files`；`search_files` 跳过依赖 / 二进制、支持正则和 GBK；`run_command` 编码、保留结尾、不等输入、超时连子进程结束；长任务上下文自动剪短（`yuandai/context.py`）；记忆和此刻状态附在用户的话后面，系统提示每句一样（缓存能用）。
   - GASP 一键脚本按用户电脑上的真实日志改成后台无界面跑（`-run=pythonscript`），迁移目标必须是 Content 本身，优先 `M_Relaxed_*`。
   - **未在 Windows 真机上验证。** 下一步：本机麦克风 / 音箱直接说话（不靠窗口）、界面重做。

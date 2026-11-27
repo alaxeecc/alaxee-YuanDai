@@ -1,0 +1,4 @@
+# 桌面版用远黛自己的窗口（不是 Edge 的应用窗口）：pywebview + 系统自带的 WebView2。
+# 只在 Windows 上装；装不上也照常启动（退回 Edge 应用窗口）。pythonnet 3.2 起支持 Python 3.14。
+pywebview>=6.2,<7; sys_platform == "win32"
+pythonnet>=3.2; sys_platform == "win32"

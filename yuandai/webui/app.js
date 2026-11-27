@@ -3207,3 +3207,51 @@ $("#pi-signout").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-syn
   ++piReq; renderPI(await api("/api/pi/logout", {}));
   piResult("#pi-sync-result", "", "");
 }));
+
+// ---------------------------------------------------------------- 右键菜单
+// 远黛是一个程序，不是网页：右键不出浏览器那一套（后退、刷新、另存为、检查）。
+// 只在用得上的地方出一个小菜单：输入框里（剪切 / 复制 / 粘贴 / 全选）、选中了字（复制）。别处右键什么也不出。
+(function contextMenu() {
+  let menu = null;
+  const close = () => { if (menu) { menu.remove(); menu = null; } };
+  const editable = (t) => t && (t.closest("textarea, [contenteditable=true]") ||
+    (t.closest("input") && /^(text|search|url|email|password|number|)$/.test(t.closest("input").type)));
+  document.addEventListener("contextmenu", (e) => {
+    close();
+    const field = editable(e.target);
+    const sel = String(window.getSelection() || "");
+    if (!field && !sel) { e.preventDefault(); return; }
+    e.preventDefault();
+    const hasSel = field ? field.selectionStart !== field.selectionEnd : !!sel;
+    const items = [];
+    if (field && !field.readOnly) items.push(["剪切", hasSel, () => document.execCommand("cut")]);
+    items.push(["复制", hasSel, () => document.execCommand("copy")]);
+    if (field && !field.readOnly) items.push(["粘贴", true, async () => {
+      try {
+        const t = await navigator.clipboard.readText();
+        field.focus();
+        document.execCommand("insertText", false, t);
+      } catch (_) { field.focus(); }
+    }]);
+    if (field) items.push(["全选", !!(field.value || field.textContent), () => { field.focus(); field.select ? field.select() : document.execCommand("selectAll"); }]);
+    menu = el("div", "ctx-menu");
+    menu.setAttribute("role", "menu");
+    for (const [label, on, fn] of items) {
+      const b = el("button", "", label);
+      b.type = "button";
+      b.disabled = !on;
+      b.setAttribute("role", "menuitem");
+      b.addEventListener("mousedown", (ev) => ev.preventDefault());   // 不抢走输入框的焦点和选区
+      b.addEventListener("click", () => { close(); fn(); });
+      menu.append(b);
+    }
+    document.body.append(menu);
+    const r = menu.getBoundingClientRect();
+    menu.style.left = Math.min(e.clientX, innerWidth - r.width - 8) + "px";
+    menu.style.top = Math.min(e.clientY, innerHeight - r.height - 8) + "px";
+  });
+  for (const ev of ["mousedown", "scroll", "blur", "resize"]) {
+    window.addEventListener(ev, (e) => { if (!(menu && e.target instanceof Node && menu.contains(e.target))) close(); }, true);
+  }
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+})();
