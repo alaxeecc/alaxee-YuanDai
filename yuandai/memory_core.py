@@ -1,0 +1,162 @@
+"""常记着的事：不管聊什么，她心里都该有的那些（2026-11-27）。
+
+问题（tests/test_memory_core.py 的压力测试）：记忆多到放不进提示以后，只按“和这句话像不像”挑——
+700 条记忆时，16 个日常问题里只有 5 个挑中了要用的那条。“晚上做什么菜好”挑不中“对花生过敏”，
+“我对象最近加班好多”挑不中“女朋友叫苏晴”，“帮我解释一下通胀”挑不中“希望先说结论”。
+一个真的熟人不会这样：你是谁、身边有谁、养了什么、住哪、身体有什么禁忌、你希望她怎么说话，
+她不用“想起来”，一直就记着。
+
+做法：
+- 每条记忆另外记一个“常记着”（不改记忆本身：这是她对记忆的理解，和向量一样是缓存，
+  放在 data/memory/core.json，删了会重新判断）。
+- 谁来定：
+  1. 后台的模型在空闲时把还没判断过的记忆分一分（自动整理完、每天复盘时；每次最多几十条），标准写在 PROMPT 里，宁缺毋滥；
+  2. 她自己在实践里发现：系统提示里没放、她却得用 search_memory 才找到的那条——同一条找了 NEEDED_TO_PROMOTE 次，
+     就说明它该常记着（不用模型、不用用户）。
+- 放进提示时，常记着的先放（最多 CORE_BUDGET 字，按“被找过几次 → 新的”排），剩下的字数再按和这句话的相关程度挑。
+- 被否定、被新说法替代的自然就不在了（只看有效的记忆）。
+"""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+CORE_BUDGET = 1500          # 常记着的事最多占多少字（总的记忆字数上限见 memory.PROMPT_BUDGET）
+NEEDED_TO_PROMOTE = 2       # 不在提示里、却被 search_memory 找出来用了几次，就改成常记着
+CLASSIFY_BATCH = 40         # 一次让模型判断几条
+CLASSIFY_MAX = 120          # 一次空闲最多判断几条（记忆很多时分几次判断完，不一下子花很多钱）
+
+PROMPT = """你在帮远黛整理她对用户的记忆。远黛是用户很熟的人（像一个真实的朋友那样陪他聊天、帮他做事）。
+下面是她记得的关于用户的一些事，每条前面方括号里是编号。请挑出“不管聊什么话题，一个很熟的朋友心里都一直记着”的那些：
+- 他是谁：名字、年龄段、职业和在哪工作、住在哪；
+- 身边重要的人和宠物：伴侣、家人、孩子、好朋友、宠物（名字、关系）；
+- 健康和禁忌：过敏、不能吃的、身体情况、不想被提起的事；
+- 他对远黛的要求：说话多长、什么语气、什么格式、不要做什么；
+- 正在进行、持续好几周以上的大事：在备考、在找工作、在装修、怀孕……（带日期的写清楚）；
+- 生日、纪念日这类每年都要记得的日子。
+不要挑：一次性的经历、随口一提的小喜好（某次觉得某个菜好吃）、已经过去的短期安排、只和某个话题有关的细节。
+宁缺毋滥：拿不准的不挑。
+
+只输出一个 JSON 对象，不要输出其他文字：{{"core": ["编号", ...]}}
+
+{items}"""
+
+
+class CoreIndex:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self._lock = threading.Lock()
+        self.last_prompt: set[str] = set()     # 这一轮放进提示的记忆（search_memory 找到的不在里面，才算“得自己去找”）
+        self._data: dict | None = None
+
+    # ---------- 存取 ----------
+    def _load(self) -> dict:
+        if self._data is None:
+            try:
+                self._data = json.loads(self.path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                self._data = {}
+            self._data.setdefault("items", {})
+        return self._data
+
+    def _save(self) -> None:
+        data = self._load()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".core-", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp, self.path)
+
+    def info(self, memory_id: str) -> dict:
+        with self._lock:
+            return dict(self._load()["items"].get(memory_id) or {})
+
+    def is_core(self, memory_id: str) -> bool:
+        return bool(self.info(memory_id).get("core"))
+
+    # ---------- 放进提示时用 ----------
+    def pick(self, memories: list, budget: int = CORE_BUDGET) -> list:
+        """有效记忆里常记着的，按“被找过几次多 → 新”排，放到 budget 字为止。"""
+        with self._lock:
+            items = self._load()["items"]
+            core = [m for m in memories if (items.get(m.id) or {}).get("core")]
+            core.sort(key=lambda m: (int((items.get(m.id) or {}).get("needed") or 0), m.created_at), reverse=True)
+        out, used = [], 0
+        for m in core:
+            cost = len(m.content) + 30
+            if used + cost <= budget:
+                out.append(m)
+                used += cost
+        return out
+
+    # ---------- 她在实践里发现 ----------
+    def note_found(self, ids: list[str]) -> list[str]:
+        """search_memory 找出来的（不在这一轮的提示里）：记一次“得自己去找”；到次数了改成常记着。返回刚改成常记着的。"""
+        promoted = []
+        with self._lock:
+            items = self._load()["items"]
+            for mid in ids:
+                if mid in self.last_prompt:
+                    continue
+                it = items.setdefault(mid, {})
+                it["needed"] = int(it.get("needed") or 0) + 1
+                if not it.get("core") and it["needed"] >= NEEDED_TO_PROMOTE:
+                    it.update(core=True, by="use", at=time.time())
+                    promoted.append(mid)
+            if ids:
+                self._save()
+        return promoted
+
+    # ---------- 后台的模型判断 ----------
+    def pending(self, memories: list) -> list:
+        with self._lock:
+            items = self._load()["items"]
+            return [m for m in memories if "by" not in (items.get(m.id) or {})]
+
+    def classify(self, memories: list, llm_getter: Callable[[], Any], limit: int = CLASSIFY_MAX,
+                 should_stop: Callable[[], bool] | None = None) -> int:
+        """还没判断过的有效记忆，让模型分一分。返回这次判断了几条。模型出错就留着下次再判断。"""
+        from .memory_keeper import _parse_json
+        from .usage import as_purpose
+        todo = self.pending(memories)[:limit]
+        done = 0
+        for i in range(0, len(todo), CLASSIFY_BATCH):
+            if should_stop and should_stop():
+                break
+            batch = todo[i:i + CLASSIFY_BATCH]
+            text = "\n".join(f"[{m.id}] {m.content}" for m in batch)
+            llm = llm_getter()
+            resp = as_purpose("整理记忆", lambda: llm.chat([{"role": "user", "content": PROMPT.format(items=text)}], None))
+            try:
+                data = _parse_json((resp or {}).get("content") or "")
+            except ValueError:
+                data = None
+            if not isinstance(data, dict) or not isinstance(data.get("core"), list):
+                continue                             # 没按格式回答：这批留着下次再判断
+            chosen = {str(x) for x in data["core"]}
+            now = time.time()
+            with self._lock:
+                items = self._load()["items"]
+                for m in batch:
+                    it = items.setdefault(m.id, {})
+                    if it.get("by") == "use":
+                        continue                     # 她在实践里发现的，以实践为准
+                    it.update(core=m.id in chosen, by="model", at=now)
+                self._save()
+            done += len(batch)
+        return done
+
+    def stats(self) -> dict:
+        with self._lock:
+            items = self._load()["items"]
+            return {"core": sum(1 for x in items.values() if x.get("core")),
+                    "by_use": sum(1 for x in items.values() if x.get("core") and x.get("by") == "use"),
+                    "judged": sum(1 for x in items.values() if "by" in x)}
+
+
+__all__ = ["CoreIndex", "CORE_BUDGET", "NEEDED_TO_PROMOTE"]

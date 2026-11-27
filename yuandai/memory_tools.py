@@ -9,6 +9,7 @@ import json
 import re
 import time
 from pathlib import Path
+from typing import Any, Callable
 
 from .memory import (KINDS, LESSON, EPISODE, TOOL_KINDS, ACTIVE, NEGATED, DeniedGuess, is_denied, FileMemoryService, Memory,
                      negation_reason, rank_memories, day_label, _tokenize)
@@ -78,7 +79,8 @@ def correct(memory: FileMemoryService, memory_id: str, reason: str, new_content:
 SEARCH_LIMIT = 8
 
 
-def search(memory: FileMemoryService, query: str, meaning=None, limit: int = SEARCH_LIMIT) -> str:
+def search(memory: FileMemoryService, query: str, meaning=None, limit: int = SEARCH_LIMIT,
+           on_found: Callable[[list[str]], Any] | None = None) -> str:
     """在全部长期记忆里找和 query 相关的（关键词 + 意思）。否定过的也列出来，但写明不再成立。"""
     query = " ".join(str(query or "").split())
     if not query:
@@ -103,6 +105,11 @@ def search(memory: FileMemoryService, query: str, meaning=None, limit: int = SEA
         why = "（按意思 + 关键词找，按相关程度排，不一定每条都相关）"
     if not hits and not denied:
         return f"没有找到和“{query}”相关的记忆{why}。共 {len(active)} 条有效记忆。"
+    if on_found is not None and hits:
+        try:            # 提示里没放、她得自己找的：常找的以后就常记着（memory_core）。只算最相关的前两条
+            on_found([m.id for m in hits[:2] if m.kind not in (LESSON, EPISODE)])
+        except Exception:  # noqa: BLE001
+            pass
     lines = [f"和“{query}”最相关的记忆{why}："]
     for m in hits:
         ts = time.strftime("%Y-%m-%d", time.localtime(m.created_at)) if m.created_at else "?"
@@ -171,7 +178,7 @@ def search_chats(path: Path, query: str, limit: int = CHAT_HITS) -> str:
 
 
 def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, meaning=None,
-                          chat_log: Path | None = None) -> None:
+                          chat_log: Path | None = None, on_found: Callable[[list[str]], Any] | None = None) -> None:
     """meaning：向量服务（MeaningIndex），或返回它的函数（设置里换了服务时取到新的）。
     chat_log：对话日志，给了就注册 search_chats（在以前的聊天原文里找）。"""
     kinds = list(TOOL_KINDS)
@@ -203,7 +210,7 @@ def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, mea
             "properties": {"query": {"type": "string", "description": "要找的事，用一句话或几个词描述，例如“用户的宠物”"}},
             "required": ["query"],
         },
-        fn=lambda query="": search(memory, query, meaning() if callable(meaning) else meaning),
+        fn=lambda query="": search(memory, query, meaning() if callable(meaning) else meaning, on_found=on_found),
         read_only=True,
         bookkeeping=True,
     ))

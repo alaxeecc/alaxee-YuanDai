@@ -358,11 +358,12 @@ def rank_memories(memories: list[Memory], query: str, meaning=None) -> tuple[lis
 
 
 def select_for_prompt(memories: list[Memory], query: str, budget: int = PROMPT_BUDGET,
-                      meaning=None) -> tuple[list[Memory], list[Memory]]:
+                      meaning=None, core: list[Memory] | None = None) -> tuple[list[Memory], list[Memory]]:
     """挑出放进系统提示的记忆：(有效的, 你否定过的)。
 
     记忆不多时全部放进去（不会因为没对上就“想不起来”，也不用调用向量服务）；超过字数上限时，
-    按“和这句话的相关程度（关键词 + 意思）→ 喜好习惯和关于你的事 → 越新越优先”挑选。
+    先放“常记着的事”（core：memory_core.CoreIndex.pick 挑好的，已经限了字数），
+    剩下的字数按“和这句话的相关程度（关键词 + 意思）→ 喜好习惯和关于你的事 → 越新越优先”挑选。
     否定过的只列最近几条，用来提醒“别再这样认为/别再这样猜”；被新说法替代的（以前的情况）另算几条。"""
     active = [m for m in memories if m.status == ACTIVE]
     newer = superseded_ids(memories)
@@ -371,8 +372,11 @@ def select_for_prompt(memories: list[Memory], query: str, budget: int = PROMPT_B
                     + [m for m in denied_all if m.id in newer][-DENIED_LIMIT:], key=lambda m: m.created_at)
     if sum(len(m.content) + 30 for m in active) <= budget:
         return sorted(active, key=lambda m: m.created_at), denied
-    ranked, _ = rank_memories(active, query, meaning)
-    chosen, used = [], 0
+    live = {m.id for m in active}
+    chosen = [m for m in core or [] if m.id in live]
+    used = sum(len(m.content) + 30 for m in chosen)
+    picked = {m.id for m in chosen}
+    ranked, _ = rank_memories([m for m in active if m.id not in picked], query, meaning)
     for m, _score in ranked:
         cost = len(m.content) + 30
         if used + cost > budget:
