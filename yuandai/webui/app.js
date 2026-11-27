@@ -1190,6 +1190,7 @@ function renderMemory(m, byId = {}) {
   if (state !== "active" && MEMORY_KINDS[m.kind]) meta.append(el("span", "tag", MEMORY_KINDS[m.kind]));
   if ((info.parts || []).length) meta.append(el("span", "tag", `合并了 ${info.parts.length} 条`));
   if (m.replaces && state === "active") meta.append(el("span", "", "更正过"));
+  if (m.core && state === "active") meta.append(el("span", "tag", "常记着"));   // 不管聊什么她都记着（memory_core）
   (m.tags || []).forEach((t) => meta.append(el("span", "tag", "#" + t)));
   if (state === "merged") meta.append(el("span", "badge", "已合并进新的一条"));
   else if (state === "corrected") meta.append(el("span", "badge warn", "已更正"));

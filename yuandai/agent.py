@@ -367,8 +367,12 @@ class Agent:
         # 按意思找记忆（meaning.py）：向量缓存放在数据目录；没设置向量服务时只按关键词
         from .meaning import MeaningIndex
         self.meaning = MeaningIndex(settings.data_dir / "memory" / "vectors.json", getattr(settings, "meaning", {}) or {})
+        # 常记着的事（memory_core.py）：不管聊什么都放进提示；后台的模型判断 + 她自己在实践里发现
+        from .memory_core import CoreIndex
+        self.core: CoreIndex | None = CoreIndex(settings.data_dir / "memory" / "core.json")
         if hasattr(self.memory, "add_checked"):
-            register_memory_tools(self.tools, self.memory, lambda: self.meaning, chat_log=settings.chat_log)
+            register_memory_tools(self.tools, self.memory, lambda: self.meaning, chat_log=settings.chat_log,
+                                  on_found=lambda ids: self.core.note_found(ids) if self.core is not None else None)
         # 任务计划与自我提醒（planning.py）；settings.planning 为 False 时是 P2 之前的做法（评估对比用）
         self.planning = bool(getattr(settings, "planning", True))
         self._plan = Plan()
@@ -412,7 +416,16 @@ class Agent:
         except Exception:  # noqa: BLE001 — 记忆文件坏了也不能影响对话
             return "", []
         facts = [m for m in memories if m.kind not in (LESSON, EPISODE)]
-        chosen, denied = select_for_prompt(facts, query, meaning=self.meaning)
+        # 接着上一句聊的（“那它呢”“后来呢”）：上一句他说的话也算进“和什么相关”
+        prev = next((str(m.get("content") or "") for m in reversed(getattr(self, "_history", []))
+                     if m.get("role") == "user" and not m.get("failed")), "")
+        query = f"{query}\n{prev[:300]}" if prev and prev != query else query
+        active = [m for m in facts if m.status == "active"]
+        core_index = getattr(self, "core", None)
+        core = core_index.pick(active) if core_index is not None else []
+        chosen, denied = select_for_prompt(facts, query, meaning=self.meaning, core=core)
+        if core_index is not None:
+            core_index.last_prompt = {m.id for m in chosen}
         lessons = select_lessons(memories, query, meaning=self.meaning)
         episodes = select_episodes(memories, query, meaning=self.meaning)
         denied_lessons = [m for m in memories if m.kind == LESSON and is_denied(m)][-3:]

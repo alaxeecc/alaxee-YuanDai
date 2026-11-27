@@ -214,6 +214,7 @@ class AppState:
         self.memory_exam: Path | None = None     # 测试时可换成别的记忆考试题
         self.eval_llm_factory = None             # 测试时可换成假模型；None 表示用当前设置的模型
         self.reviewing = False                   # 正在每天复盘（evolve.daily_review）
+        self.sorting_core = False                # 正在判断哪些记忆该常记着（memory_core）
         self.started_at = time.time()
         self.study_auto = True                   # 自动整理完有该练的题就练（测试里可以关掉）
         self.skill_eval_status: dict = {"running": False}
@@ -582,7 +583,39 @@ class AppState:
 
     def mind_once(self) -> dict:
         return {"life": self.think_once(), "share": self.share_once(), "review": self.review_once(),
-                "jobs": self.jobs_once()}
+                "jobs": self.jobs_once(), "core": self.core_once()}
+
+    CORE_IDLE = 5 * 60      # 你多久没说话，她才去想哪些记忆该常记着（不和你抢模型）
+
+    def core_once(self, force: bool = False) -> dict:
+        """空闲时把还没判断过的记忆分一分：哪些不管聊什么都该记着（memory_core）。一次最多几十条，在后台线程里做。"""
+        core = getattr(self.agent, "core", None) if self.agent is not None else None
+        if core is None or self.busy or self.sorting_core or self.reviewing:
+            return {"outcome": "idle"}
+        if not force and self.idle_for() < self.CORE_IDLE:
+            return {"outcome": "idle"}
+        from .memory import ACTIVE, LESSON, EPISODE
+        try:
+            facts = [m for m in self.memory.list_all() if m.status == ACTIVE and m.kind not in (LESSON, EPISODE)]
+        except Exception:  # noqa: BLE001
+            return {"outcome": "idle"}
+        if not core.pending(facts):
+            return {"outcome": "idle"}
+        self.sorting_core = True
+
+        def run() -> None:
+            try:
+                core.classify(facts, self.background_llm, should_stop=lambda: self.busy)
+            except Exception:  # noqa: BLE001 — 模型出错就下次再判断
+                import traceback
+                traceback.print_exc()
+            finally:
+                self.sorting_core = False
+        if force:
+            run()
+            return {"outcome": "done", **core.stats()}
+        threading.Thread(target=run, daemon=True, name="memory-core").start()
+        return {"outcome": "started"}
 
     def jobs_once(self) -> int:
         """她在后台跑的命令结束了：屏幕小世界开着时变成她想说的一件事，她自己找时机告诉你（像人说“诶，那个跑完了”）。
@@ -2777,7 +2810,10 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         from .memory import describe
         all_mem = st.memory.list_all()
         info = describe(all_mem)
-        return {"memories": [{**_memory_dict(m), "info": info.get(m.id, {})} for m in reversed(all_mem)],
+        core = getattr(st.agent, "core", None)
+        return {"memories": [{**_memory_dict(m), "info": info.get(m.id, {}),
+                              "core": bool(core and m.status == "active" and core.is_core(m.id))}
+                             for m in reversed(all_mem)],
                 "keeper": st.keeper.status(), "cloud": st.pi.migrated}
 
     @app.post("/api/memories/merge")
