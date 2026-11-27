@@ -597,7 +597,8 @@ class AppState:
         if ev.status()["pending"]:
             ev.make_cases()
         # 实践里发现学错了：某条方法常出现在你指出没做好的那几轮里，就自己改掉（不用模型，也不用你插手）
-        ev.review_usage(self.lessons_now(), self._retire_lesson, notify=self._evolve_notify)
+        ev.review_usage(self.lessons_now(), self._retire_lesson, notify=self._evolve_notify,
+                        skills=[s["name"] for s in self.skills_now() if s["mine"]], disable_skill=self._disable_own_skill)
         if self.study_auto and not self.busy:
             self.start_study()           # 有该练的题就趁空闲练一练（一天最多几道，你一说话就停）
 
@@ -646,8 +647,8 @@ class AppState:
         route = (getattr(settings, "routes", None) or {}).get("strong") or {}
 
         def runner(factory):
-            return lambda task, lessons: usage.as_purpose("自己练习", lambda: evals.run_task(
-                task, settings, factory, should_stop=lambda: self.busy, lessons=lessons))
+            return lambda task, lessons, skill_dirs: usage.as_purpose("自己练习", lambda: evals.run_task(
+                task, settings, factory, should_stop=lambda: self.busy, lessons=lessons, skill_dirs=skill_dirs))
 
         teacher = strong(settings) if strong is not None else self.background_llm()
 
@@ -660,7 +661,35 @@ class AppState:
         return ev.study(runner(weak), teacher, self.lessons_now, adopt,
                         strong_runner=runner(strong) if strong is not None else None,
                         teacher_label=route.get("model", "") if strong is not None else "",
-                        should_stop=lambda: self.busy, notify=self._evolve_notify, retire=self._retire_lesson)
+                        should_stop=lambda: self.busy, notify=self._evolve_notify, retire=self._retire_lesson,
+                        skills_getter=self.skills_now, save_skill=self._save_own_skill,
+                        disable_skill=self._disable_own_skill)
+
+    # 技能（skills.py）：练习时带上她现在能用的；她可以把一类事的做法写成技能，写错了的也会自己停用
+    def skills_now(self) -> list[dict]:
+        lib = self.extensions.skills if self.extensions else None
+        if lib is None:
+            return []
+        try:
+            lib.reload()
+            return [{"name": s.name, "path": s.path, "mine": s.source == "user" and s.created_by == "yuandai"}
+                    for s in lib.enabled()]
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _save_own_skill(self, name: str, description: str, instructions: str) -> str:
+        try:
+            return self.extensions.skills.save_new(name, description, instructions).name
+        except (ValueError, AttributeError):
+            return ""
+
+    def _disable_own_skill(self, name: str, reason: str) -> None:
+        from .skills import DISABLED
+        self.extensions.skills.set_status(name, DISABLED)
+
+    def _set_own_skill(self, name: str, on: bool) -> None:
+        from .skills import DISABLED, ENABLED
+        self.extensions.skills.set_status(name, ENABLED if on else DISABLED)
 
     def background_llm(self):
         """她自己过日子、整理记忆用的模型：设置了“后台的事”就用它（用不了换日常的），否则用日常模型。"""
@@ -1959,8 +1988,10 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             status_of = {m.id: m.status for m in st.memory.list_all()}
         except Exception:  # noqa: BLE001
             status_of = {}
-        stats = ev.lesson_stats()
-        changes = [brief_change(c, status_of.get(c.get("memory_id"), ""), stats) for c in ev.changes()[-20:]]
+        stats, sstats = ev.lesson_stats(), ev.usage_stats("skills")
+        on = {s["name"] for s in st.skills_now()}
+        changes = [brief_change(c, status_of.get(c.get("memory_id"), ""), stats, skill_on=c.get("skill") in on,
+                                skill_stats=sstats) for c in ev.changes()[-20:]]
         return {"week": ev.scorecard(7), "month": ev.scorecard(30), "count": len(cases),
                 "cases": [brief_case(c) for c in cases[-30:]], "status": ev.status(), "changes": changes,
                 "strong": bool(st._practice_factory("strong")) if st.settings else False}
@@ -1982,7 +2013,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/evolve/undo")
     def evolve_undo(body: EvolveUndoIn):
         try:
-            c = st.evolver.undo(body.id, lambda mid, why: st.memory.negate(mid, why), st.memory.restore)
+            c = st.evolver.undo(body.id, lambda mid, why: st.memory.negate(mid, why), st.memory.restore,
+                                st._set_own_skill)
         except (KeyError, AttributeError) as e:
             raise HTTPException(404, "找不到这一条") from e
         return {"ok": True, "change": brief_change(c)}
@@ -2029,7 +2061,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 else:
                     report = evals.run_suite(settings, suite, llm_factory=factory, on_progress=progress,
                                              should_stop=st.eval_stop.is_set, check_first=True, planning=planning,
-                                             lessons=[c for _i, c in st.lessons_now()] if which == "own" else None)
+                                             lessons=[c for _i, c in st.lessons_now()] if which == "own" else None,
+                                             skill_dirs=[x["path"] for x in st.skills_now()] if which == "own" else None)
                     if which == "own":           # 她自己的题：报告单独标出来，每道题记下考过几次、过了几次
                         report["suite"] = "own"
                         st.evolver.record_run(report)

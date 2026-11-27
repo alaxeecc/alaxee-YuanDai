@@ -14,7 +14,8 @@ Markdown 说明），可以附带 scripts/、references/、assets/、evals/ 等�
 - ~/.agents/skills/、~/.claude/skills/：给其他 AI 工具装的技能（跨工具通用的位置），只读。
 
 启用状态记在 data/skills-state.json，不改动 SKILL.md 本身。远黛自己写的技能写好就生效
-（和“从纠正里学”一样，用户在 Skills 页看到不对的可以停用或删除）。
+（和“从纠正里学”一样，用户在 Skills 页看到不对的可以停用或删除）。她自己练习时也会写技能（验证过才保存），
+她写的技能在实践里常帮倒忙的，她会自己停用（evolve.py，docs/EVOLVE.md）——用户插手只是加快，不是必须。
 
 版本：每个技能有“版本”（头信息 metadata.version，没写就空）和“指纹”（全部文件内容的哈希）。
 data/skills 里的技能被更新、回滚或删除时，旧的一份完整保留在 data/skills-history/，可以恢复。

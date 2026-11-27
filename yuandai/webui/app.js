@@ -2003,6 +2003,7 @@ function renderLearned(changes) {
     const row = el("div", "memory" + (gone ? " negated" : ""));
     const body = el("div", "m-body");
     if (c.kind === "retire") body.append(el("div", "m-content", "改掉了：" + c.dropped.join("；")));
+    else if (c.kind === "skill") body.append(el("div", "m-content", `写了一个技能 ${c.skill}：${c.content}`));
     else body.append(el("div", "m-content", c.content));
     if (c.kind === "revise" && c.dropped.length) body.append(el("div", "hint", "换掉了以前学的：" + c.dropped.join("；")));
     if (c.why) body.append(el("div", "hint", (c.kind === "retire" ? "为什么：" : "那次错在：") + c.why));
@@ -2013,7 +2014,7 @@ function renderLearned(changes) {
     if (c.checked) meta.append(el("span", "", `验证了 ${c.checked} 道以前会的题`));
     if (c.uses) meta.append(el("span", "", `平时用上 ${c.uses} 次` + (c.corrected ? `，其中你指出没做好 ${c.corrected} 次` : "")));
     if (c.undone) meta.append(el("span", "badge neg", "你撤回了"));
-    else if (c.retired) meta.append(el("span", "badge neg", "后来她自己改掉了"));
+    else if (c.retired) meta.append(el("span", "badge neg", c.kind === "skill" ? "已停用" : "后来她自己改掉了"));
     body.append(meta);
     row.append(body);
     if (!gone) {

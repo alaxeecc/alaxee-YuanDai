@@ -999,7 +999,7 @@ class Agent:
         if result is not None:
             rec.update(task_id=result.task_id, status=result.status, tool_calls=result.tool_calls,
                        verdict=(result.verification or {}).get("verdict", ""), model=self.settings.model or "",
-                       lessons=list(getattr(self, "last_lessons", []) or []))
+                       lessons=list(getattr(self, "last_lessons", []) or []), skills=list(result.skills or []))
             if result.error:
                 rec["error"] = result.error[:300]
         try:

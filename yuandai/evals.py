@@ -224,8 +224,10 @@ def _default_llm(settings: Settings):
 def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], Any] | None = None,
              should_stop: Callable[[], bool] | None = None,
              on_wait: Callable[[float, int, str], None] | None = None,
-             guidance: list[str] | None = None, lessons: list[str] | None = None) -> dict:
+             guidance: list[str] | None = None, lessons: list[str] | None = None,
+             skill_dirs: list[Path] | None = None) -> dict:
     """lessons：她学到的做事方法（记忆里 kind=lesson 的那些），和平时一样放进她的记忆。
+    skill_dirs：她能用的技能文件夹（复制一份到临时目录，和平时一样按需 load_skill）；None 表示不带技能。
     “用她自己的题考一遍”和她自己练习（evolve.study）都带上，考的才是她现在的样子。"""
     tmp = Path(tempfile.mkdtemp(prefix="yuandai-eval-"))
     work, data = tmp / "work", tmp / "data"
@@ -249,9 +251,21 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
     llm = (llm_factory or _default_llm)(s)
     if on_wait is not None and hasattr(llm, "on_wait"):
         llm.on_wait = on_wait
-    agent = Agent(s, llm, memory=memory, guidance=list(guidance or []))
+    extensions = None
+    if skill_dirs is not None:
+        from .extensions import SkillsOnly
+        from .skills import SkillLibrary
+        lib_root = tmp / "skills"
+        lib_root.mkdir()
+        for d in skill_dirs:
+            d = Path(d)
+            if (d / "SKILL.md").is_file() and not (lib_root / d.name).exists():
+                shutil.copytree(d, lib_root / d.name, ignore=shutil.ignore_patterns("evals", ".git", "__pycache__"))
+        extensions = SkillsOnly(SkillLibrary(None, lib_root, data / "skills-state.json", external_dirs=[]))
+    agent = Agent(s, llm, memory=memory, guidance=list(guidance or []), extensions=extensions)
     agent.progress = lambda _l: None
     tools: list[str] = []
+    skills_used: list[str] = []
 
     def on_step(step) -> None:
         if step.kind == "tool_call":
@@ -262,6 +276,7 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
         r = agent.chat(str(task["prompt"]), on_step=on_step, should_stop=should_stop)
         answer, status, error = r.answer, r.status, r.error
         model_calls, verify_calls, verification = r.model_calls, r.verify_calls, r.verification
+        skills_used = list(r.skills or [])
     except Exception as e:  # noqa: BLE001 — 一个任务出错不能中断整套评估
         answer, status, error = "", "failed", f"远黛内部出错：{type(e).__name__}: {e}"
         model_calls, verify_calls, verification = 0, 0, None
@@ -276,7 +291,7 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
         # 模型调用出错（连不上、限流、Key 不对）：说明不了远黛的能力，单独统计
         "model_error": status not in ANSWERED and (error or "").startswith(MODEL_ERROR_PREFIX), "answer": (answer or "")[:1500], "status": status,
         "error": (error or "")[:500], "tools": tools, "model_calls": model_calls, "verify_calls": verify_calls,
-        "verification": (verification or {}).get("verdict"), "seconds": seconds,
+        "verification": (verification or {}).get("verdict"), "seconds": seconds, "skills": skills_used,
     }
 
 
@@ -327,7 +342,7 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
               on_progress: Callable[[dict], None] | None = None,
               should_stop: Callable[[], bool] | None = None,
               check_first: bool = False, guidance: list[str] | None = None, planning: bool = True,
-              lessons: list[str] | None = None) -> dict:
+              lessons: list[str] | None = None, skill_dirs: list[Path] | None = None) -> dict:
     """check_first=True：先调用一次模型确认连得上，连不上就不开始（报告里 aborted 写明原因）。
     评估中连续 2 个任务都是模型调用出错，也会停下并写明原因，不会把剩下的任务都白跑一遍。
     guidance：评估时用的“工作心得”；None 表示用户现在生效的那一版（data/improve/active.json）。
@@ -367,7 +382,7 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
             report["stopped"] = True
             break
         r = _run_with_progress(t, i, len(tasks), settings, llm_factory, stop, on_progress, report["results"],
-                               guidance=guidance, lessons=lessons)
+                               guidance=guidance, lessons=lessons, skill_dirs=skill_dirs)
         report["results"].append(r)
         in_a_row = in_a_row + 1 if r["model_error"] else 0
         if in_a_row >= MAX_MODEL_ERRORS_IN_A_ROW and i + 1 < len(tasks):
@@ -381,7 +396,8 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
             if not r["model_error"] or stop():
                 continue
             again = _run_with_progress(by_id[r["id"]], k, len(tasks), settings, llm_factory, stop, on_progress,
-                                       report["results"], prefix="补做：", guidance=guidance, lessons=lessons)
+                                       report["results"], prefix="补做：", guidance=guidance, lessons=lessons,
+                                       skill_dirs=skill_dirs)
             again["retried"] = True
             report["results"][k] = again
     report["finished"] = time.time()
@@ -392,7 +408,7 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
 
 def _run_with_progress(task: dict, i: int, total: int, settings: Settings, llm_factory, stop, on_progress,
                        results: list[dict], prefix: str = "", guidance: list[str] | None = None,
-                       lessons: list[str] | None = None) -> dict:
+                       lessons: list[str] | None = None, skill_dirs: list[Path] | None = None) -> dict:
     title = prefix + task["title"]
 
     def tell(current: str) -> None:
@@ -403,7 +419,8 @@ def _run_with_progress(task: dict, i: int, total: int, settings: Settings, llm_f
         tell(f"{title}（{reason}，等 {round(seconds)} 秒后第 {attempt} 次重试）")
 
     tell(title)
-    return run_task(task, settings, llm_factory, should_stop=stop, on_wait=on_wait, guidance=guidance, lessons=lessons)
+    return run_task(task, settings, llm_factory, should_stop=stop, on_wait=on_wait, guidance=guidance, lessons=lessons,
+                    skill_dirs=skill_dirs)
 
 
 def suite_tasks_count(suite: dict, ids: list[str] | None) -> list[dict]:

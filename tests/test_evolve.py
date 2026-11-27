@@ -224,7 +224,7 @@ def _result(task, answer, tmp_path):
 
 def _weak(tmp_path, calls, breaks=None):
     """平时的模型：带着“忌口”这类方法才会避开花生；breaks：带着这个词时会把另一道题做坏。"""
-    def run(task, lessons):
+    def run(task, lessons, skills=()):
         calls.append((task["title"], list(lessons)))
         text = " ".join(lessons)
         if task["title"] == "推荐晚饭避开花生":
@@ -256,7 +256,7 @@ def test_study_strong_model_shows_weak_one_learns_a_checked_lesson(tmp_path):
     mem, adopt, lessons = _mem_store(tmp_path)
     calls, strong_calls, notices = [], [], []
 
-    def strong(task, ls):
+    def strong(task, ls, skills=()):
         strong_calls.append(task["title"])
         return _result(task, "清炒时蔬配米饭（避开了花生）。".replace("（避开了花生）", ""), tmp_path)
 
@@ -305,7 +305,7 @@ def test_study_already_knows_stops_on_model_error_or_when_user_talks(tmp_path):
     mem, adopt, lessons = _mem_store(tmp_path)
     teacher = Scripted()                                             # 一次都不该问它
 
-    def down(task, ls):
+    def down(task, ls, skills=()):
         return {"passed": False, "model_error": True, "error": "模型调用失败：HTTP 429", "status": "failed"}
 
     assert ev.study(down, teacher, lessons, adopt) == []
@@ -325,7 +325,7 @@ def test_study_daily_cap_and_undo(tmp_path):
                   {**ITEM, "user": f"q{k}"}, now=time.time() + k)
     mem, adopt, lessons = _mem_store(tmp_path)
 
-    def never(task, ls):
+    def never(task, ls, skills=()):
         return _result(task, "宫保鸡丁，多放花生。", tmp_path)
     teacher = Scripted(*[{"lesson": f"方法{i}：" + "子丑寅卯辰巳午未"[i] * 10, "why": "x"} for i in range(8)])
     ev.study(never, teacher, lessons, adopt)
@@ -363,7 +363,7 @@ BAD_LESSON = "推荐菜的时候优先推荐经典川菜，用户都爱吃"
 
 def _picky(tmp_path, calls):
     """平时的模型：带着“经典川菜”这条坏方法就会推荐宫保鸡丁（带花生）；带着“忌口”的方法、且没有坏方法时才避开。"""
-    def run(task, lessons):
+    def run(task, lessons, skills=()):
         calls.append((task["title"], list(lessons)))
         text = " ".join(lessons)
         if task["title"] == "推荐晚饭避开花生":
@@ -435,3 +435,130 @@ def test_log_turn_records_lessons_in_play(tmp_path):
     agent.log_turn("推荐一道今晚能做的菜", r.answer, r)
     rec = json.loads(s.chat_log.read_text(encoding="utf-8").splitlines()[-1])
     assert rec["lessons"] == [m.id]
+
+
+# ---------------------------------------------------------------- 4. 自己造工具：把一类事的做法写成技能（验证过才留下，写错了自己停用）
+
+def _lib(tmp_path):
+    from yuandai.skills import SkillLibrary
+    lib = SkillLibrary(None, tmp_path / "skills", tmp_path / "skills-state.json", external_dirs=[])
+
+    def skills():
+        lib.reload()
+        return [{"name": s.name, "path": s.path, "mine": s.created_by == "yuandai"} for s in lib.enabled()]
+
+    def save(name, desc, instr):
+        try:
+            return lib.save_new(name, desc, instr).name
+        except ValueError:
+            return ""
+
+    def disable(name, why):
+        lib.set_status(name, "disabled")
+    return lib, skills, save, disable
+
+
+def _skillful(tmp_path, calls):
+    """平时的模型：一句话的方法帮不上；带着一个写了“先列出忌口”步骤的技能才做对；带着“乱推荐”的技能会做错。"""
+    def run(task, lessons, skills=()):
+        calls.append((task["title"], list(lessons), [Path(p).name for p in skills]))
+        body = " ".join((Path(p) / "SKILL.md").read_text(encoding="utf-8") for p in skills)
+        if task["title"] == "推荐晚饭避开花生":
+            ok = "先列出忌口" in body and "乱推荐" not in body
+            return _result(task, "番茄炒蛋。" if ok else "宫保鸡丁，多放花生。", tmp_path)
+        return _result(task, "好的，三句话说完。", tmp_path)
+    return run
+
+
+SKILL = {"name": "meal-suggestions", "description": "给用户推荐吃什么、做什么菜时用",
+         "instructions": "## 步骤\n1. 先列出忌口：翻记忆里的过敏、不吃的东西。\n2. 再按口味和做法挑三道。\n\n## 验收标准\n- 推荐里没有忌口的食材",
+         "why": "推荐前没有系统地查忌口"}
+
+
+def test_when_a_lesson_is_not_enough_she_writes_a_checked_skill(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    _put_case(ev)
+    mem, adopt, lessons = _mem_store(tmp_path)
+    lib, skills, save, disable = _lib(tmp_path)
+    calls, notices = [], []
+    teacher = Scripted({"lesson": "推荐之前想一想用户的口味", "why": "x"},
+                       {"lesson": "推荐时尽量选家常菜，做法简单", "why": "x"},
+                       {**SKILL, "instructions": SKILL["instructions"] + "\n- 不要放花生"},   # 写进了答案：拒绝
+                       )
+    out = ev.study(_skillful(tmp_path, calls), teacher, lessons, adopt, skills_getter=skills, save_skill=save,
+                   disable_skill=disable, notify=notices.append)
+    assert out == [] and lessons() == [] and lib.get("meal-suggestions") is None
+    assert "技能里写进了这道题的答案：花生" in ev.cases()[0]["study"]["note"]
+    assert "试过、没用上的方法" in teacher.prompts[2] and "推荐时尽量选家常菜" in teacher.prompts[2]
+
+    ev2 = Evolver(tmp_path / "b", llm_getter=lambda: None)
+    _put_case(ev2)
+    teacher = Scripted({"lesson": "推荐之前想一想用户的口味", "why": "x"},
+                       {"lesson": "推荐时尽量选家常菜，做法简单", "why": "x"}, SKILL)
+    out = ev2.study(_skillful(tmp_path, calls), teacher, lessons, adopt, skills_getter=skills, save_skill=save,
+                    disable_skill=disable, notify=notices.append)
+    assert [c["kind"] for c in out] == ["skill"] and out[0]["skill"] == "meal-suggestions"
+    s = lib.get("meal-suggestions")
+    assert s is not None and s.created_by == "yuandai" and "先列出忌口" in s.body()
+    assert calls[-1][2] == ["meal-suggestions"]                    # 保存前用草稿验证过
+    assert notices[-1].startswith("我练了“推荐晚饭避开花生”那道题，把这类事的做法写成了技能 meal-suggestions")
+    assert lessons() == []                                          # 没留下没用的方法
+    # 撤回（用户想快一点时）：技能停用
+    ev2.undo(out[0]["id"], mem.negate, mem.restore, lambda n, on: lib.set_status(n, "enabled" if on else "disabled"))
+    assert lib.get("meal-suggestions").status == "disabled"
+
+
+def test_she_turns_off_her_own_skill_that_led_her_astray(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    lib, skills, save, disable = _lib(tmp_path)
+    save("meal-suggestions", "推荐吃什么时用", "## 步骤\n1. 先列出忌口\n2. 乱推荐也没关系，挑最有名的")
+    _put_case(ev, item={**ITEM, "skills": ["meal-suggestions"]})
+    assert ev.cases()[0]["skills_in_play"] == ["meal-suggestions"]
+    mem, adopt, lessons = _mem_store(tmp_path)
+    out = ev.study(_skillful(tmp_path, []), Scripted(), lessons, adopt, skills_getter=skills, save_skill=save,
+                   disable_skill=disable, retire=mem.negate)
+    # 拿掉它也没做对（还缺“先列出忌口”）：不怪它，接着去学；这里老师没话说 → 没学会，技能也没被冤枉
+    assert out == [] and lib.get("meal-suggestions").status == "enabled"
+
+    # 换一道“只要不乱推荐就行”的题：拿掉这个技能就做对了 → 她自己停用它
+    ev2 = Evolver(tmp_path / "b", llm_getter=lambda: None)
+    _put_case(ev2, {**GOOD_CASE, "prompt": "随便推荐一道今晚能做的菜"}, {**ITEM, "skills": ["meal-suggestions"]})
+
+    def run(task, ls, skill_dirs=()):
+        body = " ".join((Path(p) / "SKILL.md").read_text(encoding="utf-8") for p in skill_dirs)
+        return _result(task, "宫保鸡丁，多放花生。" if "乱推荐" in body else "番茄炒蛋。", tmp_path)
+    out = ev2.study(run, Scripted(), lessons, adopt, skills_getter=skills, save_skill=save, disable_skill=disable,
+                    retire=mem.negate)
+    assert [c["kind"] for c in out] == ["retire"] and out[0]["dropped_skills"] == ["meal-suggestions"]
+    assert lib.get("meal-suggestions").status == "disabled"      # 只怀疑她自己写的（mine）；用户装的、自带的不动
+
+
+def test_her_skill_that_keeps_failing_in_real_use_is_turned_off(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    lib, skills, save, disable = _lib(tmp_path)
+    save("meal-suggestions", "推荐吃什么时用", "## 步骤\n1. 挑最有名的")
+    now = time.time()
+    turns = [{"t": now - 50 + k, "user": f"推荐{k}", "assistant": "…", "status": "completed",
+              "skills": ["meal-suggestions"]} for k in range(4)]
+    ev.observe(turns, [{"turn": turns[k], "problem": "推荐了不能吃的", "evidence": "我不能吃这个"} for k in (0, 1, 3)])
+    assert ev.usage_stats("skills")["meal-suggestions"] == {"uses": 4, "corrected": 3}
+    out = ev.review_usage([], lambda *a: None, skills=["meal-suggestions"], disable_skill=disable)
+    assert [c["dropped_skills"] for c in out] == [["meal-suggestions"]]
+    assert lib.get("meal-suggestions").status == "disabled"
+
+
+def test_run_task_brings_her_skills(tmp_path):
+    seen = []
+
+    class Look:
+        def chat(self, messages, tools=None):
+            seen.append(messages[0]["content"])
+            return {"role": "assistant", "content": "好。", "tool_calls": []}
+
+    lib, skills, save, _d = _lib(tmp_path)
+    save("meal-suggestions", "给用户推荐吃什么时用", "## 步骤\n1. 先列出忌口")
+    task = {"id": "x", "category": CATEGORY, "title": "t", "prompt": "推荐一道菜", "checks": [{"answer_contains": ["好"]}]}
+    r = evals.run_task(task, _settings(tmp_path), lambda s: Look(), skill_dirs=[x["path"] for x in skills()])
+    assert r["passed"] and "meal-suggestions" in seen[0] and r["skills"] == []
+    evals.run_task(task, _settings(tmp_path), lambda s: Look())
+    assert "meal-suggestions" not in seen[-1]

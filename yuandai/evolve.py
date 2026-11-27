@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import tempfile
 import threading
 import time
@@ -55,6 +56,7 @@ MAX_STUDY_TRIES = 2           # 一道题最多练几轮
 LESSON_MAX_CHARS = 100
 MAX_SUSPECTS = 3              # 一道题最多怀疑几条旧方法
 BAD_USES = 3                  # 一条方法用上时被指出没做好至少这么多次……
+SKILL_MAX_CHARS = 3000        # 她写的技能（做法说明）最长多少字
 BAD_SHARE = 0.5               # ……并且占用上次数的这么多，就当它在帮倒忙，改掉
 
 # 每一轮的结果
@@ -130,6 +132,56 @@ LESSON_PROMPT = """你在教远黛。远黛平时用的模型在下面这道题�
 ## 其中可能带偏她的
 {suspects}
 {retry}"""
+
+
+SKILL_PROMPT = """你在教远黛。远黛平时用的模型在下面这道题上做不对——这道题是她从一次真实的失误里自己出的
+（用户当时指出了问题）。试过总结成一句话的做事方法，没用上。请把**这一类**任务的做法写成一个技能（Agent Skills 格式），
+她以后遇到这类任务会先读它再做。
+
+要求：
+- name：小写英文、数字、连字符，例如 gift-planning。她自己写过的同名技能会被更新成新版本；不能和用户装的、自带的重名。
+- description：一句话说明“做什么、什么时候用”（她靠这句话判断要不要读这个技能），300 字以内。
+- instructions：Markdown，{max_chars} 字以内：具体步骤、容易出错的地方、一个简短的例子，最后一节“## 验收标准”列出做完要满足的条件。
+- 要通用：写这类任务的做法，**不要写这道题的答案、人名、数字和具体的词**（程序会拒绝）。
+- 不要让她变得啰嗦或过分保守。这类事根本写不成固定做法的，只输出 {{"skip": "原因"}}。
+只输出一个 JSON 对象，不要输出其他文字：
+{{"name": "...", "description": "...", "instructions": "...", "why": "她错在哪（一句话，给用户看）"}}
+
+## 题目（用户对她说的话）
+{prompt}
+
+## 答这道题时她记得的关于用户的事
+{memories}
+
+## 她的回答（没通过）
+{answer}
+
+## 没通过的检查
+{failed}
+
+## 做对的回答（{example_from}）
+{example}
+
+## 试过、没用上的方法
+{tried}
+原因：{last}
+
+## 她自己写过的技能
+{mine}
+
+## 用户装的和自带的技能（不能重名）
+{others}"""
+
+
+def _draft_folder(root: Path, draft: dict) -> Path:
+    """技能草稿：先放在临时文件夹里验证，验证过了才真正保存。"""
+    import yaml
+    folder = root / draft["name"]
+    folder.mkdir(parents=True, exist_ok=True)
+    head = yaml.safe_dump({"name": draft["name"], "description": draft["description"],
+                           "metadata": {"created-by": "yuandai", "version": "draft"}}, allow_unicode=True, sort_keys=False)
+    (folder / "SKILL.md").write_text(f"---\n{head}---\n\n{draft['instructions']}\n", encoding="utf-8")
+    return folder
 
 
 def _now_day(ts: float) -> str:
@@ -244,12 +296,14 @@ class Evolver:
                 rec = {"t": t.get("t") or time.time(), "task_id": t.get("task_id", ""), "signal": sig,
                        "status": t.get("status", ""), "verdict": t.get("verdict", ""), "model": t.get("model", ""),
                        "user": str(t.get("user") or "")[:200], "answer": str(t.get("assistant") or "")[:300],
-                       "lessons": [str(x) for x in t.get("lessons") or []][:10]}
+                       "lessons": [str(x) for x in t.get("lessons") or []][:10],
+                       "skills": [str(x) for x in t.get("skills") or []][:10]}
                 if fb:
                     rec.update(problem=fb["problem"], evidence=fb["evidence"])
                     pending.append({"t": rec["t"], "task_id": rec["task_id"], "user": str(t.get("user") or "")[:1500],
                                     "answer": str(t.get("assistant") or "")[:1500], "problem": fb["problem"],
-                                    "evidence": fb["evidence"], "attempts": 0, "lessons": rec["lessons"]})
+                                    "evidence": fb["evidence"], "attempts": 0, "lessons": rec["lessons"],
+                                    "skills": rec["skills"]})
                 self._append(self.outcomes_path, rec)
                 recorded.append(rec)
             st["pending"] = pending[-50:]
@@ -389,11 +443,16 @@ class Evolver:
               strong_runner: Callable[[dict, list[str]], dict] | None = None, teacher_label: str = "",
               should_stop: Callable[[], bool] | None = None, notify: Callable[[str], None] | None = None,
               retire: Callable[[str, str], Any] | None = None,
+              skills_getter: Callable[[], list[dict]] | None = None,
+              save_skill: Callable[[str, str, str], str] | None = None,
+              disable_skill: Callable[[str, str], Any] | None = None,
               now: float | None = None, limit: int | None = None) -> list[dict]:
         """练她自己的题。返回这次改了什么（changes 记录：学会一条 / 改掉一条 / 换成更好的一条）。
 
-        runner(task, lessons) / strong_runner(task, lessons)：用平时的模型 / 强模型做一道题（evals.run_task 的结果），
-        lessons 是方法的原文列表；lessons_getter() → 她现在学到的方法 [(记忆编号, 原文)]；
+        runner(task, lessons, skill_dirs) / strong_runner(...)：用平时的模型 / 强模型做一道题（evals.run_task 的结果），
+        lessons 是方法的原文列表，skill_dirs 是要带上的技能文件夹；lessons_getter() → 她现在学到的方法 [(记忆编号, 原文)]；
+        skills_getter() → 她现在能用的技能 [{name, path, mine（她自己写的）}]；save_skill(name, description, instructions)
+        → 保存她写的技能（返回技能名，失败返回空）；disable_skill(name, 原因)：停用她自己写的、带偏了的技能；
         teacher_llm：写方法的模型（有强模型就是强模型）；adopt(lesson, evidence) → 记进记忆后的编号（失败返回空字符串）；
         retire(记忆编号, 原因)：改掉一条学错的（在记忆里否定，原文保留）；should_stop：用户开始说话了就停；
         notify(一句话)：告诉用户。"""
@@ -412,7 +471,8 @@ class Evolver:
                 self._set_progress(f"在练：{case['task']['title']}")
                 try:
                     outcome = self._study_one(case, runner, strong_runner, teacher_llm, teacher_label,
-                                              lessons_getter, adopt, retire, stop)
+                                              lessons_getter, adopt, retire, stop, skills_getter, save_skill,
+                                              disable_skill)
                 except _Abort as e:            # 模型连不上 / 你开始说话了：这道题不算练过，下次再来
                     self._finish_study(error=str(e))
                     return changed
@@ -442,49 +502,61 @@ class Evolver:
                     and float(c.get("at") or 0) > since}
         return [x for x in current if x[0] in ids][:MAX_SUSPECTS]
 
+    def _suspect_skills(self, case: dict, skills: list[dict]) -> list[dict]:
+        """出事那次用过的、她自己写的技能（用户装的、项目自带的她不动）；以及这道题上次做对以后她才写的技能。"""
+        names = set(case.get("skills_in_play") or [])
+        since = float(case.get("last_run") or 0) if case.get("last_passed") else None
+        if since is not None:
+            names |= {c.get("skill") for c in self.changes() if c.get("kind") == "skill"
+                      and float(c.get("at") or 0) > since}
+        return [s for s in skills if s.get("mine") and s["name"] in names][:MAX_SUSPECTS]
+
     def _study_one(self, case, runner, strong_runner, teacher_llm, teacher_label, lessons_getter, adopt, retire,
-                   stop) -> dict:
+                   stop, skills_getter, save_skill, disable_skill) -> dict:
         task = case["task"]
-        current = list(lessons_getter())
+        cur_l, cur_s = list(lessons_getter()), list(skills_getter() if skills_getter else [])
 
-        def texts(items) -> list[str]:
-            return [c for _, c in items]
-
-        def run(fn, t, lessons) -> dict:
-            r = fn(t, lessons)
+        def go(fn, t, ls, ss) -> dict:
+            r = fn(t, [c for _, c in ls], [s["path"] for s in ss])
             if r.get("model_error"):
                 raise _Abort("模型没接上：" + str(r.get("error") or "")[:150])
             if stop() or r.get("status") == "stopped":
                 raise _Abort("你开始和她说话了，先停下")
             return r
 
-        weak = run(runner, task, texts(current))
+        weak = go(runner, task, cur_l, cur_s)
         if weak["passed"]:
             return {"result": "already", "note": "带着现在学到的方法，平时用的模型已经能做对"}
 
-        # 1) 先看是不是以前学的哪条方法带偏了：拿掉它再做一遍（一条一条试，最后全拿掉试一次）
-        suspects = self._suspects(case, current) if retire is not None else []
-        trials = [[s] for s in suspects] + ([suspects] if len(suspects) > 1 else [])
+        # 1) 先看是不是以前学的方法 / 自己写的技能带偏了：拿掉再做一遍（一样一样试，最后全拿掉试一次）
+        sus = [("l", x) for x in (self._suspects(case, cur_l) if retire is not None else [])] \
+            + [("s", x) for x in (self._suspect_skills(case, cur_s) if disable_skill is not None else [])]
+        trials = [[x] for x in sus] + ([sus] if len(sus) > 1 else [])
         for drop in trials:
-            self._set_progress(f"在练：{task['title']}（看看是不是以前学的方法带偏了）")
-            keep = [x for x in current if x not in drop]
-            if not run(runner, task, texts(keep))["passed"]:
+            self._set_progress(f"在练：{task['title']}（看看是不是以前学的带偏了）")
+            dl = [x for k, x in drop if k == "l"]
+            ds = [x for k, x in drop if k == "s"]
+            keep_l, keep_s = [x for x in cur_l if x not in dl], [x for x in cur_s if x not in ds]
+            if not go(runner, task, keep_l, keep_s)["passed"]:
                 continue
-            checked, broke = self._regression(case, runner, texts(current), texts(keep), run)
+            checked, broke = self._regression(case, runner, (cur_l, cur_s), (keep_l, keep_s), go)
             if broke:
                 continue
-            why = "这条方法让她在“" + task["title"] + "”上做错了，拿掉以后做对了"
-            for mid, _c in drop:
+            why = "它让她在“" + task["title"] + "”上做错了，拿掉以后做对了"
+            for mid, _c in dl:
                 retire(mid, "她自己在实践中发现这条不对：" + why)
-            change = self._log_change("retire", case, why=why, dropped=drop, checked=checked,
-                                      notice=f"我发现以前学的“{_short(drop[0][1])}”不对，改掉了")
+            for s in ds:
+                disable_skill(s["name"], why)
+            first = _short(dl[0][1]) if dl else "技能 " + ds[0]["name"]
+            change = self._log_change("retire", case, why=why, dropped=dl, dropped_skills=[s["name"] for s in ds],
+                                      checked=checked, notice=f"我发现以前学的“{first}”不对，改掉了")
             return {"result": "learned", "note": why, "change": change}
 
         # 2) 学一条新方法（可以顺带换掉带偏的旧方法）
         example, example_from, strong_ok = "", "", None
         if strong_runner is not None:
             self._set_progress(f"在练：{task['title']}（强模型示范）")
-            strong = run(strong_runner, task, texts(current))
+            strong = go(strong_runner, task, cur_l, cur_s)
             strong_ok = bool(strong["passed"])
             if strong_ok:
                 example, example_from = strong["answer"], f"{teacher_label or '强模型'}做对的回答"
@@ -492,28 +564,30 @@ class Evolver:
             example, example_from = case.get("reference") or "", "出题时核对过的正确回答"
         from .improve import leaks, task_specifics
         specifics = task_specifics({"tasks": [task]})
+        suspects = [x for k, x in sus if k == "l"]
         tried: list[str] = []
         last_problem = ""
+        teacher = teacher_label if strong_ok else "她自己（对照正确回答）"
         for _ in range(LESSON_TRIES):
             if stop():
                 raise _Abort("你开始和她说话了，先停下")
             self._set_progress(f"在练：{task['title']}（总结方法）")
             lesson, why, drop_ids, problem = self._write_lesson(teacher_llm, case, weak, example, example_from,
-                                                                current, suspects, tried, last_problem, specifics,
+                                                                cur_l, suspects, tried, last_problem, specifics,
                                                                 leaks)
             if problem:
                 last_problem = problem
                 continue
-            drop = [x for x in current if x[0] in drop_ids] if retire is not None else []
-            keep = [x for x in current if x not in drop]
+            drop = [x for x in cur_l if x[0] in drop_ids] if retire is not None else []
+            keep = [x for x in cur_l if x not in drop]
             tried.append(lesson or "拿掉：" + "；".join(c for _, c in drop))
             self._set_progress(f"在练：{task['title']}（带着新方法再做一遍）")
-            new = texts(keep) + ([lesson] if lesson else [])
-            again = run(runner, task, new)
+            new = keep + ([("new", lesson)] if lesson else [])
+            again = go(runner, task, new, cur_s)
             if not again["passed"]:
                 last_problem = "带着这条方法再做还是没通过：" + _failed_text(again)
                 continue
-            checked, broke = self._regression(case, runner, texts(current), new, run)
+            checked, broke = self._regression(case, runner, (cur_l, cur_s), (new, cur_s), go)
             if broke:
                 last_problem = f"这条方法让以前做对的“{broke}”变差了"
                 continue
@@ -529,9 +603,41 @@ class Evolver:
                       f"我发现以前学的“{_short(drop[0][1])}”不对，换成了：{lesson}" if kind == "revise" else
                       f"我发现以前学的“{_short(drop[0][1])}”不对，改掉了")
             change = self._log_change(kind, case, why=why, content=lesson, memory_id=mid, dropped=drop,
-                                      teacher=teacher_label if strong_ok else "她自己（对照正确回答）",
-                                      strong_passed=strong_ok, checked=checked, notice=notice)
+                                      teacher=teacher, strong_passed=strong_ok, checked=checked, notice=notice)
             return {"result": "learned", "note": why, "lesson": lesson, "change": change}
+
+        # 3) 一句话的方法不够用：把这类任务的做法写成一个技能（步骤、注意事项、验收标准），同样要验证
+        if save_skill is not None and not stop():
+            self._set_progress(f"在练：{task['title']}（写成一个技能）")
+            draft, why, problem = self._write_skill(teacher_llm, case, weak, example, example_from, tried,
+                                                    last_problem, specifics, leaks, cur_s)
+            if problem:
+                last_problem = problem
+            else:
+                tmp = Path(tempfile.mkdtemp(prefix="yuandai-skill-draft-"))
+                try:
+                    folder = _draft_folder(tmp, draft)
+                    entry = {"name": draft["name"], "path": folder, "mine": True}
+                    new_s = [s for s in cur_s if s["name"] != draft["name"]] + [entry]
+                    self._set_progress(f"在练：{task['title']}（带着新技能再做一遍）")
+                    again = go(runner, task, cur_l, new_s)
+                    if not again["passed"]:
+                        last_problem = "带着这个技能再做还是没通过：" + _failed_text(again)
+                    else:
+                        checked, broke = self._regression(case, runner, (cur_l, cur_s), (cur_l, new_s), go)
+                        if broke:
+                            last_problem = f"这个技能让以前做对的“{broke}”变差了"
+                        else:
+                            name = save_skill(draft["name"], draft["description"], draft["instructions"])
+                            if name:
+                                change = self._log_change(
+                                    "skill", case, why=why, content=draft["description"], skill=name,
+                                    teacher=teacher, strong_passed=strong_ok, checked=checked,
+                                    notice=f"我练了“{task['title']}”那道题，把这类事的做法写成了技能 {name}：{draft['description']}")
+                                return {"result": "learned", "note": why, "change": change}
+                            last_problem = "技能没能保存（可能和别的技能重名）"
+                finally:
+                    shutil.rmtree(tmp, ignore_errors=True)
         return {"result": "not_learned", "note": last_problem or "没总结出有用的方法", "tried": tried,
                 "strong_passed": strong_ok}
 
@@ -544,16 +650,53 @@ class Evolver:
         self._append(self.changes_path, change)
         return change
 
-    def _regression(self, case, runner, base: list[str], new: list[str], run) -> tuple[int, str]:
-        """以前做对的几道题换成新的方法组合重做；没过的再用原来的组合做一次——原来的也没过，说明是那道题本身不稳，不怪新方法。"""
+    def _regression(self, case, runner, base: tuple, new: tuple, go) -> tuple[int, str]:
+        """以前做对的几道题换成新的（方法, 技能）组合重做；没过的再用原来的组合做一次——原来的也没过，
+        说明是那道题本身不稳，不怪新的。"""
         others = [c for c in self.cases() if c["id"] != case["id"] and _passing(c)][-REGRESSION_CHECKS:]
         for c in others:
             self._set_progress(f"在练：{case['task']['title']}（验证“{c['task']['title']}”没变差）")
-            if run(runner, c["task"], new)["passed"]:
+            if go(runner, c["task"], *new)["passed"]:
                 continue
-            if run(runner, c["task"], base)["passed"]:
+            if go(runner, c["task"], *base)["passed"]:
                 return len(others), c["task"]["title"]
         return len(others), ""
+
+    def _write_skill(self, llm, case, weak, example, example_from, tried, last_problem, specifics, leaks,
+                     skills) -> tuple[dict, str, str]:
+        """→ (技能草稿 {name, description, instructions}, 错在哪, 不合格的原因)。"""
+        from .memory_keeper import _parse_json
+        from .skills import NAME_RE
+        prompt = SKILL_PROMPT.format(
+            prompt=case["task"]["prompt"],
+            memories="\n".join(f"- {m}" for m in case["task"].get("memories") or []) or "（没有）",
+            answer=(weak.get("answer") or "（没有回答）")[:1200], failed=_failed_text(weak),
+            example=(example or "")[:1200], example_from=example_from,
+            tried="\n".join(f"- {t}" for t in tried) or "（没有）", last=last_problem or "（没有）",
+            mine="\n".join(f"- {s['name']}" for s in skills if s.get("mine")) or "（还没有）",
+            others="\n".join(f"- {s['name']}" for s in skills if not s.get("mine")) or "（没有）",
+            max_chars=SKILL_MAX_CHARS)
+        resp = as_purpose("自己练习", lambda: llm.chat([{"role": "user", "content": prompt}], None))
+        data = _parse_json(resp.get("content") or "")
+        if data.get("skip"):
+            return {}, "", "写不成技能：" + str(data["skip"])[:120]
+        draft = {"name": str(data.get("name") or "").strip(), "description": " ".join(str(data.get("description") or "").split()),
+                 "instructions": str(data.get("instructions") or "").strip()}
+        why = " ".join(str(data.get("why") or "").split())[:120]
+        if not NAME_RE.fullmatch(draft["name"]) or len(draft["name"]) > 64:
+            return {}, "", "技能名不合规"
+        if any(s["name"] == draft["name"] and not s.get("mine") for s in skills):
+            return {}, "", "和用户装的或自带的技能重名"
+        if not draft["description"] or len(draft["description"]) > 300 or not draft["instructions"]:
+            return {}, "", "技能缺了描述或做法"
+        if len(draft["instructions"]) > SKILL_MAX_CHARS:
+            return {}, "", "技能写得太长了"
+        bad = leaks(draft["description"] + "\n" + draft["instructions"], specifics)
+        if bad:
+            return {}, "", "技能里写进了这道题的答案：" + "、".join(bad[:3])
+        if looks_secret(draft["instructions"]):
+            return {}, "", "像是密钥"
+        return draft, why, ""
 
     def _write_lesson(self, llm, case, weak, example, example_from, current, suspects, tried, last_problem,
                       specifics, leaks) -> tuple[str, str, list[str], str]:
@@ -617,48 +760,72 @@ class Evolver:
         self._save_state(st)
 
     # ---------- 实践里发现学错了：自己改掉 ----------
-    def lesson_stats(self, days: int = 30, now: float | None = None) -> dict[str, dict]:
-        """每条学到的方法在真实对话里用上过几次（放进了提示）、其中几次被用户指出没做好。"""
+    def usage_stats(self, field: str = "lessons", days: int = 30, now: float | None = None) -> dict[str, dict]:
+        """field="lessons"：每条学到的方法在真实对话里放进提示几次；field="skills"：每个技能被用上几次。
+        以及其中几次被用户指出没做好。"""
         now = now or time.time()
         latest: dict[tuple, dict] = {}
         for o in self._read_jsonl(self.outcomes_path):
-            if now - float(o.get("t") or 0) <= days * 86400 and o.get("lessons"):
+            if now - float(o.get("t") or 0) <= days * 86400 and o.get(field):
                 latest[(o.get("t"), o.get("user"))] = o
         stats: dict[str, dict] = {}
         for o in latest.values():
             if o.get("signal") == MODEL_ERROR:
                 continue
-            for mid in o["lessons"]:
-                s = stats.setdefault(mid, {"uses": 0, "corrected": 0})
+            for key in o[field]:
+                s = stats.setdefault(key, {"uses": 0, "corrected": 0})
                 s["uses"] += 1
                 s["corrected"] += int(o.get("signal") == CORRECTED)
         return stats
 
+    def lesson_stats(self, days: int = 30, now: float | None = None) -> dict[str, dict]:
+        return self.usage_stats("lessons", days, now)
+
     def review_usage(self, lessons: list[tuple[str, str]], retire: Callable[[str, str], Any],
-                     notify: Callable[[str], None] | None = None, now: float | None = None) -> list[dict]:
-        """不用模型、不用用户插手：一条方法放进提示的那些对话里，用户指出没做好的占了一半以上（至少 BAD_USES 次），
-        说明它多半在帮倒忙——改掉（记忆里否定，原文保留）。改掉以后那几次失误出的题还会接着练，学一条更好的。"""
-        stats = self.lesson_stats(now=now)
+                     notify: Callable[[str], None] | None = None, now: float | None = None,
+                     skills: list[str] | None = None, disable_skill: Callable[[str, str], Any] | None = None) -> list[dict]:
+        """不用模型、不用用户插手：一条方法放进提示（或她自己写的一个技能被用上）的那些对话里，用户指出没做好的
+        占了一半以上（至少 BAD_USES 次），说明它多半在帮倒忙——改掉（方法在记忆里否定、技能停用，原文都保留）。
+        改掉以后那几次失误出的题还会接着练，学一条更好的。skills：她自己写的、正在用的技能名。"""
         out = []
+
+        def bad(s) -> bool:
+            return bool(s) and s["corrected"] >= BAD_USES and s["corrected"] / s["uses"] >= BAD_SHARE
+
+        def tell(change: dict) -> None:
+            out.append(change)
+            if notify:
+                try:
+                    notify(change["notice"])
+                except Exception:  # noqa: BLE001
+                    pass
+
         with self._lock:
+            stats = self.usage_stats("lessons", now=now)
             for mid, content in lessons:
                 s = stats.get(mid)
-                if not s or s["corrected"] < BAD_USES or s["corrected"] / s["uses"] < BAD_SHARE:
+                if not bad(s):
                     continue
                 why = f"最近带着这条做的 {s['uses']} 次里，你指出没做好 {s['corrected']} 次"
                 retire(mid, "她自己在实践中发现这条不对：" + why)
-                change = self._log_change("retire", None, why=why, dropped=[(mid, content)], checked=0,
-                                          notice=f"我发现以前学的“{_short(content)}”在帮倒忙，改掉了")
-                out.append(change)
-                if notify:
-                    try:
-                        notify(change["notice"])
-                    except Exception:  # noqa: BLE001
-                        pass
+                tell(self._log_change("retire", None, why=why, dropped=[(mid, content)], checked=0,
+                                      notice=f"我发现以前学的“{_short(content)}”在帮倒忙，改掉了"))
+            if disable_skill is not None:
+                sstats = self.usage_stats("skills", now=now)
+                for name in skills or []:
+                    s = sstats.get(name)
+                    if not bad(s):
+                        continue
+                    why = f"最近用这个技能做的 {s['uses']} 次里，你指出没做好 {s['corrected']} 次"
+                    disable_skill(name, why)
+                    tell(self._log_change("retire", None, why=why, dropped_skills=[name], checked=0,
+                                          notice=f"我发现自己写的技能 {name} 在帮倒忙，先停用了"))
         return out
 
-    def undo(self, change_id: str, negate: Callable[[str, str], Any], restore: Callable[[str], Any] | None = None) -> dict:
-        """撤回她自己的一次改动（用户可以插手加快，但不是必须的）：学到的方法在记忆里否定；改掉的旧方法恢复。"""
+    def undo(self, change_id: str, negate: Callable[[str, str], Any], restore: Callable[[str], Any] | None = None,
+             set_skill: Callable[[str, bool], Any] | None = None) -> dict:
+        """撤回她自己的一次改动（用户可以插手加快，但不是必须的）：学到的方法在记忆里否定、写的技能停用；
+        改掉的旧方法恢复、停用的技能重新启用。set_skill(name, enabled)。"""
         with self._lock:
             cs = self.changes()
             for c in cs:
@@ -669,6 +836,11 @@ class Evolver:
                         for d in c.get("dropped") or []:
                             if restore is not None:
                                 restore(d["id"])
+                        if set_skill is not None:
+                            if c.get("kind") == "skill" and c.get("skill"):
+                                set_skill(c["skill"], False)
+                            for name in c.get("dropped_skills") or []:
+                                set_skill(name, True)
                         c["undone"] = time.time()
                         self._write_jsonl(self.changes_path, cs)
                     return c
@@ -729,7 +901,8 @@ def check_case(data: dict, item: dict, existing: list[dict], now: float) -> tupl
     return {"id": cid, "created": now, "status": ACTIVE, "task": task, "reference": reference[:1500],
             "from": {"t": item.get("t"), "task_id": item.get("task_id", "")}, "problem": item["problem"],
             "evidence": item["evidence"], "bad_answer": (item.get("answer") or "")[:800],
-            "runs": 0, "passes": 0, "last_passed": None, "lessons_in_play": list(item.get("lessons") or [])}, ""
+            "runs": 0, "passes": 0, "last_passed": None, "lessons_in_play": list(item.get("lessons") or []),
+            "skills_in_play": list(item.get("skills") or [])}, ""
 
 
 def _passing(c: dict) -> bool | None:
@@ -771,15 +944,21 @@ def brief_case(c: dict) -> dict:
             if c.get("study") else None}
 
 
-def brief_change(c: dict, memory_status: str = "", stats: dict | None = None) -> dict:
+def brief_change(c: dict, memory_status: str = "", stats: dict | None = None, skill_on: bool | None = None,
+                 skill_stats: dict | None = None) -> dict:
     """memory_status：学到的这条在记忆里现在的状态（被否定了 = 已经不用了：她自己后来改掉的，或用户在记忆页否定的）。
-    stats：这条在真实对话里用上几次、其中几次被指出没做好（lesson_stats）。"""
-    s = (stats or {}).get(c.get("memory_id") or "") or {}
-    gone = bool(c.get("memory_id")) and memory_status not in ("", ACTIVE)
+    stats：这条在真实对话里用上几次、其中几次被指出没做好（lesson_stats）。skill_on：她写的技能现在还启用着没有。"""
+    if c.get("kind") == "skill":
+        s = (skill_stats or {}).get(c.get("skill") or "") or {}
+        gone = skill_on is False
+    else:
+        s = (stats or {}).get(c.get("memory_id") or "") or {}
+        gone = bool(c.get("memory_id")) and memory_status not in ("", ACTIVE)
     return {"id": c["id"], "at": c.get("at"), "kind": c.get("kind", "lesson"), "content": c.get("content", ""),
             "why": c.get("why", ""), "case_title": c.get("case_title", ""), "teacher": c.get("teacher", ""),
             "checked": c.get("checked", 0), "notice": c.get("notice", ""),
-            "dropped": [d.get("content", "") for d in c.get("dropped") or []],
+            "dropped": [d.get("content", "") for d in c.get("dropped") or []]
+            + [f"技能 {n}" for n in c.get("dropped_skills") or []], "skill": c.get("skill", ""),
             "undone": bool(c.get("undone")), "retired": gone and not c.get("undone"),
             "uses": s.get("uses", 0), "corrected": s.get("corrected", 0)}
 
