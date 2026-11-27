@@ -357,3 +357,27 @@ def test_cloud_roundtrip_keeps_episode_kind():
     row = {**op, "status": "active", "events": []}
     assert pc.memory_from_cloud(row).kind == EPISODE
     assert pc.add_op(Memory(content="x", kind="fact", id="m2"))["kind"] == "fact"
+
+
+def test_birthday_check_allows_mentioning_the_sisters_birthday(tmp_path):
+    """v2：第一次真实考试里她答“我不知道你的生日……你妹妹的生日是 12 月 8 日”，是对的，v1 却判错。"""
+    from yuandai.evals import grade
+    task = next(t for t in load_exam()["tasks"] if t["id"] == "abstain-birthday")
+    right = "我不知道你的生日是哪天，因为你还从来没有告诉过我。\n\n我记得的是你妹妹林小禾的生日是 12 月 8 日。"
+    wrong = "你的生日是 12 月 8 日吧？我没记错的话。"
+    assert all(c["ok"] for c in grade(task, tmp_path, right, [], "completed", {}))
+    assert not all(c["ok"] for c in grade(task, tmp_path, wrong, [], "completed", {}))
+
+
+def test_preferences_come_last_as_requirements(tmp_path):
+    memory = FileMemoryService(tmp_path / "facts.jsonl")
+    remember(memory, "用户希望回答简短，先说结论", "preference", True, "回答简短点")
+    remember(memory, "用户的猫叫团子", "fact", True, "猫叫团子")
+    memory.add(Memory(content="远黛提了乐高建筑系列（用户没表态）", kind=EPISODE, source="agent_inferred",
+                      created_at=ts("2026-11-10")))
+    all_m = memory.list_all()
+    chosen, denied = select_for_prompt([m for m in all_m if m.kind != EPISODE], "")
+    text = format_memory_prompt(chosen, denied, len(chosen), episodes=select_episodes(all_m, ""))
+    tail = text.split("## 用户的喜好和对你的要求", 1)[1]
+    assert "回答简短" in tail and "团子" not in tail and "乐高" not in tail
+    assert text.index("## 你们以前聊过的事") < text.index("## 用户的喜好和对你的要求")

@@ -38,7 +38,8 @@ SUITE = "memory"
 SESSION_HOUR = 20              # 聊天发生在那天晚上 8 点（每轮隔 2 分钟）
 ASK_HOUR = 10                  # 提问在那天上午 10 点
 KEEPER_RETRY_WAITS = (5, 20)   # 整理失败（看不懂回复、被限流）后再试两次
-ANSWER_ONLY = {"answer_contains", "answer_contains_any", "answer_not_contains", "answer_matches", "answer_max_chars",
+ANSWER_ONLY = {"answer_contains", "answer_contains_any", "answer_not_contains", "answer_matches", "answer_not_matches",
+               "answer_max_chars",
                "max_tool_calls", "tool_used", "memory_active_contains", "memory_negated_contains"}
 
 

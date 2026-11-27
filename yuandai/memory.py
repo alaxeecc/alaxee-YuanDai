@@ -451,14 +451,18 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
                    "和用户现在说的矛盾时以现在为准。")
         out += [_memory_line(m) for m in lessons]
         out.append("")
-    if chosen or denied:
+    # 喜好习惯（含对她说话方式的要求）单独放在最后、紧挨着要回答的地方：
+    # 第一次真实记忆考试里，她记得“回答简短、先说结论”，开头也写了“结论：”，却还是写了 444 字。
+    prefs = [m for m in chosen if m.kind == "preference"]
+    facts = [m for m in chosen if m.kind != "preference"]
+    if facts or denied:
         out.append("## 你记得的关于用户的事（长期记忆）")
-    if chosen:
+    if facts:
         more = (f"（共 {total_active} 条，这里是和当前话题最相关的 {len(chosen)} 条；"
                 "需要其他的用 search_memory 找）") if total_active > len(chosen) else ""
         out.append("下面是以前记下的，跨对话有效，括号里是记下的日期。自然地用上，不用每次都说“根据记忆”。"
                    "标了“远黛猜的”只当参考，不要当成用户说过的话；和用户现在说的矛盾时以现在为准。" + more)
-        out += [_memory_line(m) for m in chosen]
+        out += [_memory_line(m) for m in facts]
     old = [m for m in denied if m.id in superseded]
     wrong = [m for m in denied if m.id not in superseded]
     if old:
@@ -473,8 +477,16 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
         more = (f"（共 {total_episodes} 次，这里是最近的和跟当前话题有关的；更早的用 search_memory 或 search_chats 找）"
                 if total_episodes > len(episodes) else "")
         out.append("## 你们以前聊过的事（按日期）")
-        out.append("自动整理时记下的：那天聊了什么、你给过什么建议、用户最后怎么决定的。用户提起“上次”“那天”时对照日期。" + more)
+        out.append("自动整理时记下的：那天聊了什么、你给过什么建议、用户最后怎么决定的。用户提起“上次”“那天”时对照日期。"
+                   "你的建议用户没说采用的，不要说成是他的打算。" + more)
         out += [_memory_line(m) for m in episodes]
+    if prefs:
+        if out:
+            out.append("")
+        out.append("## 用户的喜好和对你的要求（这次回答前逐条对照）")
+        out.append("说话方式的要求（多长、先说什么、格式、语气）每次回答都要做到，除非他这次明确要别的；"
+                   "要求简短就真的短，不要“先给结论再展开一大段”，也不要列表格。推荐和建议避开他不喜欢、不能吃的。")
+        out += [_memory_line(m) for m in prefs]
     while out and out[-1] == "":
         out.pop()
     return "\n".join(out)

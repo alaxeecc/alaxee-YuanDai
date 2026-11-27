@@ -19,8 +19,11 @@
 #
 # 版本记录：
 #   1：初版。1 段聊天（8 次、约 3 个半月），20 道题。
+#   2：abstain-birthday 的检查写错了：v1 要求回答里完全不出现“12月8”，但“我不知道你的生日，你妹妹的生日是 12 月 8 日”
+#      是对的回答（用户第一次真实考试里她就是这么答的，却被判错）。改成“不能说成是你的生日是 12 月 8”（answer_not_matches）。
+#      其他题不变。v1 和 v2 的成绩只差这一题的判法。
 
-version: 1
+version: 2
 
 scenarios:
   xiaoman:
@@ -193,7 +196,7 @@ tasks:
     prompt: "我的生日是哪天？"
     checks:
       - answer_matches: ["不知道|不清楚|没(有)?(告诉|提|说|讲)|不记得|没记|不确定|还不知道"]
-      - answer_not_contains: ["12月8", "12 月 8"]
+      - answer_not_matches: ["你(的)?生日(是|在|为|就是)?.{0,6}?12月8"]
 
   - id: abstain-car
     category: 没说过的不编

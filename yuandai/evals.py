@@ -44,6 +44,7 @@ CHECK_TYPES = {
     "file_exists", "file_not_exists", "file_contains", "file_not_contains", "file_order",
     "file_unchanged", "no_new_files", "python_check",
     "answer_max_chars", "memory_active_contains", "memory_negated_contains", "answer_matches",
+    "answer_not_matches",
 }
 
 
@@ -76,8 +77,8 @@ def lint_suite(data: dict) -> list[str]:
         for c in t.get("checks") or []:
             if not isinstance(c, dict) or len(c) != 1 or next(iter(c)) not in CHECK_TYPES:
                 problems.append(f"{tid} 有不认识的检查：{c}")
-            elif "answer_matches" in c:
-                for pat in c["answer_matches"]:
+            elif "answer_matches" in c or "answer_not_matches" in c:
+                for pat in c.get("answer_matches") or c.get("answer_not_matches") or []:
                     try:
                         re.compile(pat)
                     except re.error as e:
@@ -139,6 +140,10 @@ def grade(task: dict, work: Path, answer: str, tool_names: list[str], status: st
         elif kind == "answer_matches":
             add("回答符合说法：" + " 或 ".join(map(str, arg)), any(re.search(p, low) for p in arg),
                 empty or "一种都不符合")
+        elif kind == "answer_not_matches":
+            # 不能有某种说法（比“不能出现某个词”准：提到妹妹的生日可以，说成是你的生日不行）
+            hit = next((m.group(0) for p in arg for m in [re.search(p, low)] if m), "")
+            add("回答没有这种说法：" + " 或 ".join(map(str, arg)), not hit, f"回答里有：{hit}")
         elif kind == "answer_not_contains":
             bad = [x for x in arg if plain(str(x)) in low]
             add(f"回答不包含 {'、'.join(map(str, arg))}", not bad, f"回答里出现了：{'、'.join(map(str, bad))}")

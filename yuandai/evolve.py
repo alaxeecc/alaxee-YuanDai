@@ -35,7 +35,8 @@ from .usage import as_purpose
 MAX_PER_DAY = 5               # 一天最多出几道题
 MAX_ATTEMPTS = 3              # 出一道题最多试几次（模型出错、回复看不懂）
 CATEGORY = "自己出的题"
-CASE_CHECKS = {"answer_contains", "answer_contains_any", "answer_not_contains", "answer_matches", "answer_max_chars"}
+CASE_CHECKS = {"answer_contains", "answer_contains_any", "answer_not_contains", "answer_matches", "answer_not_matches",
+               "answer_max_chars"}
 SIMILAR = 0.8                 # 和已有的题这么像就不重复出
 
 # 每一轮的结果
@@ -52,7 +53,9 @@ CASE_PROMPT = """你是远黛的出题员。远黛在下面这次真实对话里
 - memories：答这道题需要她记得的关于用户的事，从下面“她记得的”里原样抄；不需要就留空列表。
 - checks：程序能自动判断的检查，只能用这几种：
   answer_contains（回答里必须有这些词，列表）、answer_contains_any（至少有其中一个，列表）、
-  answer_not_contains（不能有这些词，列表）、answer_matches（符合其中一个正则，列表）、answer_max_chars（不超过多少字，数字）。
+  answer_not_contains（不能有这些词，列表）、answer_matches（符合其中一个正则，列表）、
+  answer_not_matches（不能有符合这些正则的说法，列表；比 answer_not_contains 准，例如可以提到妹妹的生日、不能说成是用户的生日）、
+  answer_max_chars（不超过多少字，数字）。正则是对去掉空白、星号、反引号并转成小写后的回答匹配的。
   检查要抓住这次犯的错：用这次的错误回答去判，至少一项不通过；用正确的回答去判，全部通过。
   只查关键的事实和要求，正确答案换个说法也要能通过；词尽量短（“杭州”而不是“现在住在杭州”）。
 - reference：一个正确的回答（用来核对检查写得对不对）。
