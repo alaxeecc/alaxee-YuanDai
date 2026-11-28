@@ -3012,7 +3012,8 @@ function applyTheme() {
   const t = themeNow(), root = document.documentElement;
   const icon = `/static/icons/icon-${t === "a" ? "day" : "night"}.svg`;
   if (root.dataset.theme !== t) root.dataset.theme = t;
-  if (!$("#favicon").href.endsWith(icon)) $("#favicon").href = icon;
+  const fav = icon.replace(".svg", "-small.svg");     // 标签页小图标只有 16 像素：用小图标版
+  if (!$("#favicon").href.endsWith(fav)) $("#favicon").href = fav;
   if (!$("#brand-icon").src.endsWith(icon)) $("#brand-icon").src = icon;
   document.querySelectorAll("img.xi").forEach((i) => { if (!i.src.endsWith(xiIcon())) i.src = xiIcon(); });
   root.classList.toggle("calm", lsGet(CALM_KEY, "0") === "1");

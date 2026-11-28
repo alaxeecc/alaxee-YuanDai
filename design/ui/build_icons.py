@@ -8,7 +8,13 @@
 
 动画全是 SVG 自带的 <animate>（SMIL），<img> 里也会动；系统“减少动态效果”时由界面自己换静态图。
 
-用法：python design/ui/build_icons.py   → 写到 yuandai/webui/icons/
+V12 打磨（2026-11-28，动效和构图都不改，只是让它更好）：
+- 缓动：原来除了主星，其余来回的动画都是匀速折返（到头“咯噔”一下）；全部换成呼吸式缓入缓出，光晕、月边、光芒和主星一起起伏。
+- 小尺寸：16–32 像素（任务栏、托盘、网页标签）原图会糊成一团、那颗“曦”星看不见；另画一版只留月牙 + 胖四角星 + 光晕的小图标。
+- 破晓开场（-rise.svg）：天从梅子夜色亮起来，晨星从云海后面升起、闪一下，再进入平时的呼吸；用在启动画面、网页首屏。
+- 只留用到的部分：原文件把四种天色、字标、小曦都带着（54 KB），现在每个图标只带自己用到的。
+
+用法：python design/ui/build_icons.py   → 写到 yuandai/webui/icons/ 和 design/brand/
 """
 from __future__ import annotations
 
@@ -17,7 +23,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SRC = HERE / "alaxee-v11" / "1-icons-wordmark.svg"
-OUTS = [HERE.parent.parent / "yuandai" / "webui" / "icons"]
+ROOT = HERE.parent.parent
+OUTS = [ROOT / "yuandai" / "webui" / "icons"]
+BRAND = ROOT / "design" / "brand"
+KIT = ROOT / "design" / "alaxee-ui" / "assets"     # 界面模板里带的图标
 
 
 def grad(kind: str, gid: str, attrs: str, stops: list[tuple]) -> str:
@@ -108,6 +117,121 @@ def build_mascot(gid: str, grads: dict, scale: float = 1.0) -> str:
             f'{defs}\n<use href="#{gid}" transform="scale({scale})"/>\n</svg>\n')
 
 
+EASE = ".45 0 .55 1"          # 呼吸式缓入缓出（和主星的 .4 0 .6 1 一个味道，稍柔一点）
+EASE_OUT = ".2 .6 .35 1"      # 涟漪：一下推开、越走越慢
+
+
+def ease_loops(svg: str) -> str:
+    """来回的动画（a;b;a）加缓动；涟漪扩散（r 从小到大）用缓出。已有 calcMode / keyTimes 的不动。"""
+    def fix(m: re.Match) -> str:
+        tag = m.group(0)
+        if "calcMode" in tag or "keyTimes" in tag or "values=" not in tag:
+            return tag
+        vals = re.search(r'values="([^"]+)"', tag).group(1).split(";")
+        if len(vals) == 3 and vals[0].strip() == vals[2].strip():
+            add = f' calcMode="spline" keyTimes="0;.5;1" keySplines="{EASE};{EASE}"'
+        elif len(vals) == 2 and 'attributeName="r"' in tag:
+            add = f' calcMode="spline" keyTimes="0;1" keySplines="{EASE_OUT}"'
+        else:
+            return tag
+        return tag[:-2] + add + "/>" if tag.endswith("/>") else tag[:-1] + add + ">"
+    return re.sub(r"<animate(?:Transform)?\b[^>]*>", fix, svg)
+
+
+def prune(svg: str) -> str:
+    """去掉 <defs> 里没用到的东西（四种天色、字标、小曦都在一个文件里，每个图标只留自己的）。"""
+    head, rest = svg.split("<defs>", 1)
+    defs, tail = rest.split("</defs>", 1)
+    items, i = [], 0
+    pat = re.compile(r"<(\w+)\b[^>]*?\bid=\"([^\"]+)\"[^>]*?(/?)>")
+    while True:
+        m = pat.search(defs, i)
+        if not m:
+            break
+        tag, gid, selfclose = m.group(1), m.group(2), m.group(3)
+        if selfclose:
+            end = m.end()
+        else:                                             # 找到同名标签的配对结尾
+            depth, j = 1, m.end()
+            for t in re.finditer(rf"<{tag}\b[^>]*?(/?)>|</{tag}>", defs[m.end():]):
+                if t.group(0).startswith("</"):
+                    depth -= 1
+                elif not t.group(1):
+                    depth += 1
+                if depth == 0:
+                    j = m.end() + t.end()
+                    break
+            end = j
+        items.append((gid, m.start(), end))
+        i = end
+    keep: set[str] = set()
+    todo = re.findall(r'(?:href="#|url\(#)([^")]+)', head + tail)
+    body = {gid: defs[a:b] for gid, a, b in items}
+    while todo:
+        gid = todo.pop()
+        if gid in keep or gid not in body:
+            continue
+        keep.add(gid)
+        todo += re.findall(r'(?:href="#|url\(#)([^")]+)', body[gid])
+    out = "".join(defs[a:b] + "\n" for gid, a, b in items if gid in keep)
+    return f"{head}<defs>\n{out}</defs>{tail}"
+
+
+def add_rise(svg: str) -> str:
+    """破晓开场：天从梅子夜色亮起、晨星从云海后升起闪一下，2.4 秒后进入平时的呼吸（只放一次）。"""
+    star = '<g transform="translate(88 53)">'
+    assert svg.count(star) == 1
+    night = ('<rect width="140" height="140" fill="#2B1428" opacity="0">'
+             '<animate attributeName="opacity" values=".92;.92;0" keyTimes="0;.15;1" dur="2.4s" fill="freeze"'
+             f' calcMode="spline" keySplines="0 0 1 1;{EASE}"/></rect>')
+    rise = ('<animate attributeName="opacity" values="0;0;1;1" keyTimes="0;.18;.42;1" dur="2.2s" fill="freeze"/>'
+            f'<animateTransform attributeName="transform" type="translate" additive="sum" values="0 58;0 58;0 0"'
+            f' keyTimes="0;.12;1" dur="2.2s" fill="freeze" calcMode="spline" keySplines="0 0 1 1;.2 .7 .25 1"/>'
+            f'<animateTransform attributeName="transform" type="scale" additive="sum" values=".35;.35;1"'
+            f' keyTimes="0;.12;1" dur="2.2s" fill="freeze" calcMode="spline" keySplines="0 0 1 1;.3 .6 .3 1"/>'
+            '<circle r="10" fill="none" stroke="#FFF6DC" stroke-width="2.4" opacity="0">'
+            f'<animate attributeName="r" values="10;96" begin="1.9s" dur="1.5s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="{EASE_OUT}"/>'
+            '<animate attributeName="opacity" values=".95;0" begin="1.9s" dur="1.5s" fill="freeze"/></circle>'
+            '<circle r="22" fill="#FFFDF2" opacity="0" filter="url(#soft)">'
+            '<animate attributeName="opacity" values="0;.95;0" keyTimes="0;.3;1" begin="1.8s" dur="1s" fill="freeze"/></circle>')
+    svg = svg.replace(star, night + star + rise, 1)
+    veil = ('<rect width="140" height="140" fill="#2B1428" opacity="0">'
+            '<animate attributeName="opacity" values=".55;.55;0" keyTimes="0;.15;1" dur="2s" fill="freeze"/></rect>')
+    last = svg.rindex('<use href="#glass"/>\n  </g>')                # 云在晨星前面，也跟着从夜色里亮起来
+    return svg[:last] + veil + svg[last:]
+
+
+def build_small(night: bool) -> str:
+    """16–32 像素用：只留月牙 + 胖四角星 + 光晕，颜色更饱和，边更清楚。"""
+    if night:
+        sky = '<stop offset="0" stop-color="#2A1424"/><stop offset=".6" stop-color="#4A2240"/><stop offset="1" stop-color="#6E3556"/>'
+        moon = '<stop offset="0" stop-color="#FFFFFF"/><stop offset=".55" stop-color="#FFE0EC"/><stop offset="1" stop-color="#E9A6C6"/>'
+        star_fill, glow, star_at, star_s, rim = "#FFE6EF", "#FFC4DA", (98, 46), 22, "#FFD6E6"
+    else:
+        sky = '<stop offset="0" stop-color="#D9659C"/><stop offset=".55" stop-color="#EE8FB0"/><stop offset="1" stop-color="#FFC9A4"/>'
+        moon = '<stop offset="0" stop-color="#FFFFFF"/><stop offset=".55" stop-color="#FFEAF2"/><stop offset="1" stop-color="#F5B9D2"/>'
+        star_fill, glow, star_at, star_s, rim = "#FFF8E8", "#FFE7B8", (97, 47), 27, "#FFFFFF"
+    x, y = star_at
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" width="140" height="140">
+<defs>
+  <linearGradient id="k" x1=".1" y1="0" x2=".7" y2="1">{sky}</linearGradient>
+  <radialGradient id="m" cx=".75" cy=".3" r=".85">{moon}</radialGradient>
+  <radialGradient id="g"><stop offset="0" stop-color="{glow}" stop-opacity=".95"/><stop offset=".45" stop-color="{glow}" stop-opacity=".35"/><stop offset="1" stop-color="{glow}" stop-opacity="0"/></radialGradient>
+  <mask id="c" maskUnits="userSpaceOnUse" x="0" y="0" width="140" height="140"><rect width="140" height="140" fill="#fff"/><circle cx="84" cy="54" r="38" fill="#000"/></mask>
+  <clipPath id="r"><rect width="140" height="140" rx="32"/></clipPath>
+</defs>
+<g clip-path="url(#r)">
+  <rect width="140" height="140" fill="url(#k)"/>
+  <circle cx="{x}" cy="{y}" r="46" fill="url(#g)"/>
+  <circle cx="58" cy="72" r="50" fill="url(#m)" mask="url(#c)"/>
+  <path transform="translate({x} {y}) scale({star_s})" d="M0 -1 C.2 -.3 .3 -.2 1 0 C.3 .2 .2 .3 0 1 C-.2 .3 -.3 .2 -1 0 C-.3 -.2 -.2 -.3 0 -1Z" fill="{star_fill}"/>
+  <circle cx="{x}" cy="{y}" r="{star_s * .22:.1f}" fill="#FFF"/>
+</g>
+<rect x="2" y="2" width="136" height="136" rx="30" fill="none" stroke="{rim}" stroke-opacity=".55" stroke-width="4"/>
+</svg>
+"""
+
+
 def main() -> None:
     files = {
         "icon-day.svg": build("sDawn", "eDawn", DAY, DAY_SCENE, None),
@@ -117,30 +241,50 @@ def main() -> None:
     for name, gid, grads in (("xi-day.svg", "xiDawn", DAY), ("xi-night.svg", "xiNight", NIGHT)):
         if f'id="{gid}"' in text:
             files[name] = build_mascot(gid, grads)
+    files["icon-day-rise.svg"] = add_rise(files["icon-day.svg"])
+    files = {name: prune(ease_loops(svg)) for name, svg in files.items()}
+    files["icon-day-small.svg"] = build_small(night=False)
+    files["icon-night-small.svg"] = build_small(night=True)
     for out in OUTS:
         out.mkdir(parents=True, exist_ok=True)
         for name, svg in files.items():
-            (out / name).write_text(svg, encoding="utf-8")
-    print("写好：", ", ".join(files), "→", ", ".join(str(o) for o in OUTS))
+            if name != "icon-day-rise.svg":
+                (out / name).write_text(svg, encoding="utf-8")
+    BRAND.mkdir(parents=True, exist_ok=True)
+    for name, svg in files.items():
+        brand_name = name.replace(".svg", "-animated.svg") if name in ("icon-day.svg", "icon-night.svg") else name
+        (BRAND / brand_name).write_text(svg, encoding="utf-8")
+    KIT.mkdir(parents=True, exist_ok=True)
+    for name, svg in files.items():
+        (KIT / name).write_text(svg, encoding="utf-8")
+    print("写好：", ", ".join(f"{n}（{len(v) // 1024} KB）" for n, v in files.items()))
     write_bitmaps(files)
 
 
 def write_bitmaps(files: dict) -> None:
-    """桌面快捷方式、任务栏、托盘要位图：把图标静止的样子画成 PNG 和多尺寸 .ico（需要 resvg-py、Pillow）。"""
+    """桌面快捷方式、任务栏、托盘要位图：把图标静止的样子画成 PNG 和多尺寸 .ico（需要 resvg-py、Pillow）。
+    32 像素及以下用小图标那一版（原图在那么小时会糊成一团），40 像素起用完整的。"""
     import io
 
     import resvg_py
     from PIL import Image
 
-    for out in OUTS:
-        for name in ("icon-day", "icon-night"):
-            png = bytes(resvg_py.svg_to_bytes(svg_string=files[name + ".svg"], width=256, height=256))
-            img = Image.open(io.BytesIO(png)).convert("RGBA")
-            img.save(out / f"{name}-256.png", optimize=True)
-            img.save(out / f"{name}.ico", sizes=[(16, 16), (20, 20), (24, 24), (32, 32), (40, 40), (48, 48),
-                                                 (64, 64), (128, 128), (256, 256)])
-    print("位图：icon-day/night-256.png、.ico")
+    def render(svg: str, size: int) -> Image.Image:
+        return Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=size, height=size)))).convert("RGBA")
 
+    for name in ("icon-day", "icon-night"):
+        full, small = files[name + ".svg"], files[name + "-small.svg"]
+        sizes = {s: render(small if s <= 32 else full, s) for s in (16, 20, 24, 32, 40, 48, 64, 128, 256)}
+        for out in OUTS:
+            sizes[256].save(out / f"{name}-256.png", optimize=True)
+            render(small, 64).save(out / f"{name}-small-64.png", optimize=True)
+            sizes[256].save(out / f"{name}.ico", sizes=[(s, s) for s in sizes], append_images=[sizes[s] for s in sizes if s != 256])
+        for size in (1024, 512, 256, 128, 64):
+            render(full, size).save(BRAND / f"{name}-{size}.png", optimize=True)
+        for size in (32, 24, 16):
+            render(small, size).save(BRAND / f"{name}-{size}.png", optimize=True)
+        sizes[256].save(BRAND / f"{name}.ico", sizes=[(s, s) for s in sizes], append_images=[sizes[s] for s in sizes if s != 256])
+    print("位图：icon-day/night 各尺寸 PNG、.ico（小尺寸用小图标）")
 
 if __name__ == "__main__":
     main()

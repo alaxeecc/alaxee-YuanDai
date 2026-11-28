@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>远黛</title>
-  <link rel="icon" id="favicon" type="image/svg+xml" href="/static/icons/icon-day.svg">
+  <link rel="icon" id="favicon" type="image/svg+xml" href="/static/icons/icon-day-small.svg">
   <script>
     // 页面出错时告诉后台，写进远黛的日志（data/logs/desktop.log）：窗口“显示出来了但点什么都没反应”时能查到是哪一行坏了
     (function () {
@@ -36,7 +36,7 @@
       var t = pref === "a" || pref === "b" ? pref : (h >= 6 && h < 18 ? "a" : "b");
       document.documentElement.dataset.theme = t;
       if (calm) document.documentElement.classList.add("calm");
-      document.getElementById("favicon").href = "/static/icons/icon-" + (t === "a" ? "day" : "night") + ".svg";
+      document.getElementById("favicon").href = "/static/icons/icon-" + (t === "a" ? "day" : "night") + "-small.svg";
     })();
   </script>
   <link rel="stylesheet" href="/static/style.css">

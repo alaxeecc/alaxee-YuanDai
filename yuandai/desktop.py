@@ -216,14 +216,16 @@ def refresh_autostart(reg=None, command: str | None = None) -> None:
 # ---------------------------------------------------------------- 托盘图标
 
 ICON_DIR = ROOT / "yuandai" / "webui" / "icons"
-ICON_VERSION = "v11-pink-2"      # 换了图标就改这个：快捷方式会自动重建，桌面上的图标跟着换
+ICON_VERSION = "v12-pink"      # 换了图标就改这个：快捷方式会自动重建，桌面上的图标跟着换
 
 
 def make_icon(size: int = 64, busy: bool = False, night: bool = False):
     """托盘图标：和窗口里一样的远黛图标（V11 粉色版的静止画面）；图标文件不在时退回画一个粉色月牙。"""
     from PIL import Image, ImageDraw
 
-    src = ICON_DIR / f"icon-{'night' if night else 'day'}-256.png"
+    # 托盘里只有 16–24 像素：用只留月牙和晨星的小图标，不然会糊成一团
+    kind = 'night' if night else 'day'
+    src = ICON_DIR / (f"icon-{kind}-small-64.png" if size <= 64 else f"icon-{kind}-256.png")
     pad = max(1, size // 16)
     try:
         img = Image.open(src).convert("RGBA").resize((size, size), Image.LANCZOS)
