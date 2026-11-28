@@ -359,6 +359,9 @@ class Agent:
         self.memory = memory or FileMemoryService(settings.memory_file)
         # “现在”：系统提示里的今天、星期从这里取。记忆考试在一个假定的日子提问时换掉它。
         self.now: Callable[[], float] = time.time
+        # 他的作息（rhythm.py）：按聊天记录里他每句话的时间算，“现在”跟着 self.now（记忆考试换日子时也对）
+        from .rhythm import Rhythm
+        self.rhythm = Rhythm(settings.chat_log, clock=lambda: self.now())
         self.tasks = tasks if tasks is not None else TaskStore(settings.data_dir / "tasks")
         self.session_id = new_task_id().replace("t", "s", 1)
         self.extensions = extensions      # 技能 + MCP 外部服务（extensions.py），可选
@@ -517,6 +520,10 @@ class Agent:
                 out, lead = lead + reminders.note(), "\n\n"
             except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
                 pass
+        rhythm = getattr(self, "rhythm", None)              # 他的作息（rhythm.py）：看不出规律时是空的
+        block = rhythm.describe() if rhythm is not None else ""
+        if block:
+            out, lead = out + lead + block, "\n\n"
         rules, state = self._world_split()
         block = "\n".join(x for x in ((rules, state) if whole_world else (state,)) if x)
         if block:
@@ -563,6 +570,8 @@ class Agent:
         context = plain_context(stamped(recent, self._turn_started))       # 隔了一阵的话标上时间（同一段聊天隔了一夜也分得清）
         notes = self.earlier.block(earlier)
         gap = gap_note(self._history, self._turn_started)
+        odd = self.rhythm.note_now(self._turn_started) if getattr(self, "rhythm", None) is not None else ""
+        gap = "\n".join(x for x in (gap, odd) if x)      # 比他平时晚 / 早很多：和“上一句是多久以前”放在一起
         background = self.dynamic_context(user_input, lead="\n\n" if notes else "")
         if gap:                                        # 放在“此刻几点”后面
             head, sep, rest = background.partition("\n")
@@ -705,7 +714,10 @@ class Agent:
             run.checkpoint(messages)
         if previous == PARTIAL and not interjection:
             history_goal = "（接着把上次没做好的部分补上）"
-        return self._run(run, messages, meta.get("goal", ""), emit, stopped, result, history_goal=history_goal)
+        try:
+            return self._run(run, messages, meta.get("goal", ""), emit, stopped, result, history_goal=history_goal)
+        finally:
+            self.note_earlier()        # 和 chat() 一样：刚滑出窗口的话，后台并进这次聊天的笔记（conversation.py）
 
     # ---------- 循环 ----------
 

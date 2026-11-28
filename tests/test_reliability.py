@@ -111,8 +111,10 @@ def test_stop_during_a_tool_then_resume_checks_first(settings):
 
     # 继续：模型先收到进度说明（不确定的先检查），而不是从头再做
     llm.script = [answer("检查过了，已经做好。"), PASS]
+    noted = []
+    agent.note_earlier = lambda: noted.append(1)       # 接着做完也要更新这次聊天的笔记（和 chat() 一样）
     r2 = agent.resume(r.task_id)
-    assert r2.ok and r2.status == COMPLETED
+    assert r2.ok and r2.status == COMPLETED and noted == [1]
     note = llm.calls[-2][-1]
     assert note["role"] == "user" and note["content"].startswith("【继续】") and "slow_job" in note["content"]
     assert "先用只读的方式检查" in note["content"]

@@ -92,7 +92,7 @@ reason 写用户的原话；旧记忆里还成立的部分（名字、别的细�
 还有，像朋友那样**事后问问他**（follow_ups）：用户提到**对他重要、有具体时间、还没发生**的事——面试、考试、看病、手术、
 重要的会、出远门、搬家、比赛、见家长、交付上线这类——但没让远黛提醒，一个真的朋友事后会问一句“怎么样了”。
 - at：事情结束后合适的时候问（本地时间 YYYY-MM-DD HH:MM，按那轮的日期换算）：白天的事一般当天晚上 20:00 左右，
-  晚上的事第二天中午，出远门的回来那天晚上；不要半夜、不要早于事情结束。
+  晚上的事第二天中午，出远门的回来那天晚上；不要半夜、不要早于事情结束。{rhythm}
 - what：到时候问什么，一句话，例如“问问他面试怎么样了”；evidence：用户提到这件事的原话。
 - 不要写：日常小事（吃饭、开会、上班）、已经过去的事、远黛已经答应提醒的（对话里她用 set_reminder 定过的）、用户只是假设或随口说说的。
   最多写 1 条；拿不准就不写。
@@ -158,6 +158,7 @@ class MemoryKeeper:
         self.on_reminded = on_reminded
         self.last_reminded: list[dict] = []
         self.last_kept: list[dict] = []          # 答应的事做到了 / 不用了，收起来的（selfhood.py）
+        self._rhythm = None                      # 他的作息（rhythm.py），用到时再建
         self.last_followups: list[dict] = []
         self.on_batch = on_batch
         self._feedback: list[dict] = []
@@ -408,7 +409,7 @@ class MemoryKeeper:
             active="\n".join(line(m) for m in active[-150:]) or "（还没有）",
             denied="\n".join(line(m, negation_reason(m)) for m in denied) or "（没有）",
             episodes="\n".join(f"- {day_label(m.created_at)}：{m.content}" for m in episodes) or "（没有）",
-            turns=text, max_lessons=MAX_LESSONS, self_rules=SELF_RULES,
+            turns=text, max_lessons=MAX_LESSONS, self_rules=SELF_RULES, rhythm=self._rhythm_hint(),
             calendar="\n".join(f"{day_label(ts)}：{week_calendar(ts)}" for ts in days.values()) or "（没有日期）",
         )
         llm = self.llm_getter()
@@ -534,6 +535,14 @@ class MemoryKeeper:
             self.last_followups = self.last_followups[-20:]
         return added, corrected
 
+
+    def _rhythm_hint(self) -> str:
+        """他平时常在的钟点（rhythm.py）：定 follow_ups / 答应的事的 at 时挑他多半在的时候。看不出规律就不写。"""
+        from .rhythm import Rhythm
+        if self._rhythm is None:
+            self._rhythm = Rhythm(self.chat_log)
+        w = self._rhythm.windows()
+        return f"\n  他平时常在的时候（按他来找远黛的时间算的）：{w}。at 尽量挑他多半在的时候。" if w else ""
 
     def _self_notes(self, data: dict, turns: list[dict], stamps: list[float], last: float,
                     active: list, user_text: str) -> list[dict]:
