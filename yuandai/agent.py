@@ -450,7 +450,7 @@ class Agent:
         self.last_reply_limit = min(limits.values()) if limits else 0
         return (format_memory_prompt(chosen, denied + denied_lessons, total, lessons, episodes=episodes,
                                      total_episodes=total_eps, superseded=superseded_ids(memories), asks=asks,
-                                     limits=limits),
+                                     limits=limits, now=self.now()),
                 chosen + lessons + episodes)
 
     def system_prompt(self, voice: bool = False, query: str = "", dynamic: bool = True) -> str:

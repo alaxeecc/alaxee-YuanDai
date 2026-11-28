@@ -372,7 +372,58 @@ def format_memory_block(memories: list[Memory]) -> str:
     return "\n".join(lines)
 
 
-def _memory_line(m: Memory, reason: str = "") -> str:
+_YEARLY = re.compile(r"生日|纪念日|每年|周年|忌日")
+
+
+def _dates_in(m: Memory) -> list[_dt.date]:
+    """记忆里写的具体日期（2026-09-12、9月12日、2026年9月12号）。没写年份的按记下那年算，
+    比记下的日子早一个月以上的算下一年（12 月说的“1月5日”）。"""
+    made = _dt.date.fromtimestamp(m.created_at) if m.created_at else _dt.date.today()
+    out = []
+    for x in _FULL_DATE.finditer(m.content or ""):
+        try:
+            if x.group(1):
+                d = _dt.date(int(x.group(1)), int(x.group(2)), int(x.group(3)))
+            else:
+                d = _dt.date(int(x.group(4) or made.year), int(x.group(5)), int(x.group(6)))
+                if not x.group(4) and (made - d).days > 31:
+                    d = d.replace(year=d.year + 1)
+        except ValueError:
+            continue
+        out.append(d)
+    return out
+
+
+def when_note(m: Memory, now: float) -> str:
+    """记忆里的日子离今天多远（程序按日历算，不让模型心算）：“（就是明天）”“（还有 5 天）”“（那天已经过去 3 天）”。
+    生日、纪念日这类每年都有的：“（下一次还有 N 天）”。有好几个日子的（9月12日到14日）按最后一个算。没有日子的是空字符串。"""
+    if m.kind in (EPISODE, LESSON):
+        return ""
+    dates = _dates_in(m)
+    if not dates:
+        return ""
+    today = _dt.date.fromtimestamp(now)
+    if _YEARLY.search(m.content or "") and len(dates) == 1:
+        d = dates[0]
+        try:
+            nxt = d.replace(year=today.year)
+            if nxt < today:
+                nxt = d.replace(year=today.year + 1)
+        except ValueError:                                  # 2 月 29 日
+            return ""
+        n = (nxt - today).days
+        return "（就是今天）" if n == 0 else ("（就是明天）" if n == 1 else f"（下一次还有 {n} 天）")
+    n = (max(dates) - today).days
+    if n == 0:
+        return "（就是今天）"
+    if n == 1:
+        return "（就是明天）"
+    if n == -1:
+        return "（那天是昨天）"
+    return f"（还有 {n} 天）" if n > 0 else f"（那天已经过去 {-n} 天）"
+
+
+def _memory_line(m: Memory, reason: str = "", now: float | None = None) -> str:
     tags = f" #{' #'.join(m.tags)}" if m.tags else ""
     if m.kind == EPISODE:     # 聊过的事：日期带星期，方便算“上周”“那天”
         return f"- ({day_label(m.created_at) if m.created_at else '?'}){tags} {m.content}"
@@ -380,7 +431,8 @@ def _memory_line(m: Memory, reason: str = "") -> str:
     kind = f"，{KINDS[m.kind]}" if m.kind in KINDS and m.kind != LESSON else ""
     origin = "，远黛猜的" if m.source == "agent_inferred" and m.kind != LESSON else ""
     why = f"（用户说：{reason}）" if reason else ""
-    return f"- [{m.id}] ({ts}{kind}{origin}){tags} {m.content}{why}"
+    when = when_note(m, now) if now else ""
+    return f"- [{m.id}] ({ts}{kind}{origin}){tags} {m.content}{when}{why}"
 
 
 PROMPT_BUDGET = 3000        # 系统提示里给记忆的字数上限（大约 80 条普通记忆）
@@ -509,11 +561,13 @@ def superseded_ids(memories: list[Memory]) -> set[str]:
 def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_active: int,
                          lessons: list[Memory] | None = None, episodes: list[Memory] | None = None,
                          total_episodes: int = 0, superseded: set[str] | None = None,
-                         asks: set[str] | None = None, limits: dict[str, int] | None = None) -> str:
+                         asks: set[str] | None = None, limits: dict[str, int] | None = None,
+                         now: float | None = None) -> str:
     """系统提示里的“长期记忆”一节（以及“从用户的纠正里学到的”“以前聊过的事”）。
 
     denied 里被新说法替代的（superseded）单独列成“以前的情况”：问到以前可以照这个说，回答现在以新的为准；
-    其余是用户否定的：不再成立，也不能换个说法再猜。"""
+    其余是用户否定的：不再成立，也不能换个说法再猜。
+    now：给了就在写了日子的记忆后面标上离今天多远（when_note）。"""
     lessons, episodes, superseded = lessons or [], episodes or [], superseded or set()
     if not chosen and not denied and not lessons and not episodes:
         return ""
@@ -539,8 +593,10 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
         more = (f"（共 {total_active} 条，这里是和当前话题最相关的 {len(chosen)} 条；"
                 "需要其他的用 search_memory 找）") if total_active > len(chosen) else ""
         out.append("下面是以前记下的，跨对话有效，括号里是记下的日期。自然地用上，不用每次都说“根据记忆”。"
-                   "标了“远黛猜的”只当参考，不要当成用户说过的话；和用户现在说的矛盾时以现在为准。" + more)
-        out += [_memory_line(m) for m in facts]
+                   "标了“远黛猜的”只当参考，不要当成用户说过的话；和用户现在说的矛盾时以现在为准。"
+                   + ("后面括号里的“还有几天”“已经过去几天”是按今天算好的：过去了的计划别再说成要去做，可以问问怎么样了。" if now else "")
+                   + more)
+        out += [_memory_line(m, now=now) for m in facts]
     old = [m for m in denied if m.id in superseded]
     wrong = [m for m in denied if m.id not in superseded]
     if old:
@@ -565,7 +621,7 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
         out.append("说话方式的要求（多长、先说什么、格式、语气）每次回答都要做到，除非他这次明确要别的；"
                    "要求简短就真的短，不要“先给结论再展开一大段”，也不要列表格。推荐和建议避开他不喜欢、不能吃的。")
         limits = limits or {}
-        out += [_memory_line(m) + (f"（照这条：这次回答 {limits[m.id]} 字以内，他这次明确要详细的除外）" if m.id in limits else "")
+        out += [_memory_line(m, now=now) + (f"（照这条：这次回答 {limits[m.id]} 字以内，他这次明确要详细的除外）" if m.id in limits else "")
                 for m in prefs]
     while out and out[-1] == "":
         out.pop()
