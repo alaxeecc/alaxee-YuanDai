@@ -56,6 +56,7 @@ REGRESSION_CHECKS = 5         # 学到一条方法后，拿以前做对的几道
 STUDY_AGAIN_AFTER = 3 * 86400 # 没学会的题，隔几天再练（那时她学到的别的方法可能已经变了）
 MAX_STUDY_TRIES = 2           # 一道题最多练几轮
 LESSON_MAX_CHARS = 100
+OVER_LIMIT = 1.3              # 写到他要的字数的这么多倍，才算“没做到他要的长短”（差一点不算）
 MAX_CANDIDATES = 30           # 她自己发现、等着每天复盘时练的（用户没说什么的）
 REVIEW_PICK = 3               # 每天复盘最多挑几次自己发现的毛病出题
 REVIEW_EVERY = 20 * 3600      # 每天复盘：离上次至少这么久
@@ -334,6 +335,17 @@ class Evolver:
                         "answer": str(t.get("assistant") or "")[:1500], "attempts": 0, "lessons": rec["lessons"],
                         "skills": rec["skills"], "source": "self", "evidence": "（她自己回看时发现的，用户没说什么）",
                         "problem": "说话有 AI 腔：" + "、".join(ai)})
+                limit, said = int(t.get("limit") or 0), len(str(t.get("assistant") or "").strip())
+                if limit and said > limit * OVER_LIMIT:
+                    rec["over_limit"] = [said, limit]
+                    if not fb and sig in (OK, UNFINISHED) and not int(t.get("tool_calls") or 0):
+                        # 他要过“简短”（后台的模型换成了字数），这次却写长了：他不一定每次都说，她自己回看时能发现，
+                        # 每天复盘时出题练（题里带着那条要求，检查用 answer_max_chars）
+                        st.setdefault("candidates", []).append({
+                            "t": rec["t"], "task_id": rec["task_id"], "user": str(t.get("user") or "")[:1500],
+                            "answer": str(t.get("assistant") or "")[:1500], "attempts": 0, "lessons": rec["lessons"],
+                            "skills": rec["skills"], "source": "self", "evidence": "（她自己回看时发现的，用户没说什么）",
+                            "problem": f"没做到他对回答长短的要求：要 {limit} 字以内，这次写了 {said} 字"})
                 if fb:
                     rec.update(problem=fb["problem"], evidence=fb["evidence"])
                     pending.append({"t": rec["t"], "task_id": rec["task_id"], "user": str(t.get("user") or "")[:1500],
@@ -1069,7 +1081,10 @@ class Evolver:
                "retested": retested, "passed": passed, "regressed": regressed}
         parts = []
         if self_made:
-            parts.append(f"回看这几天跟你说的话，有几次说得太像客服、不像我自己了，我记下来了（{_short('、'.join(rec['self_titles']), 30)}），会自己练着改")
+            long_ = [c for c in self_made if str(c.get("problem") or "").startswith("没做到他对回答长短的要求")]
+            what = "有几次说得太长了，没照你说的简短" if len(long_) == len(self_made) else \
+                "有几次说得太像客服、不像我自己了" if not long_ else "有几次说得太长、或者太像客服了"
+            parts.append(f"回看这几天跟你说的话，{what}，我记下来了（{_short('、'.join(rec['self_titles']), 30)}），会自己练着改")
         if regressed:
             parts.append(f"有 {len(regressed)} 件以前会做的事现在没做好（{_short('、'.join(regressed), 30)}），我会重新练")
         if parts:

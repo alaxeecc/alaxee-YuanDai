@@ -278,7 +278,6 @@
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="ext">Skills / MCP</button>
           <button type="button" class="set-tab" role="tab" data-group="account" data-tab="cloud">云端记忆</button>
           <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="evals">能力评估</button>
-          <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="improve">自我改进</button>
         </nav>
 
         <div class="set-pane" data-pane="model">
@@ -732,13 +731,12 @@
           <div class="evolve-score" id="evolve-score"></div>
           <div class="ext-actions">
             <button class="ghost" id="eval-own">用她自己的题考一遍</button>
-            <button class="ghost" id="evolve-study">让她现在练一练</button>
             <span class="hint" id="evolve-count"></span>
           </div>
           <div class="hint" id="evolve-progress" hidden></div>
           <div id="evolve-cases" class="memory-list"></div>
           <h4 class="evolve-sub">她自己学到和改掉的</h4>
-          <p class="hint">她自己的题平时用的模型还做不对时，她会趁空闲练习：有复杂任务的模型就请它示范，把做法总结成一条方法（一句话不够的写成一个技能），带着它重做做对了、以前会的题也没变差，才留下。学错了她会在实践里自己发现并改掉（常在做错的那几次里出现的、把别的题带偏的）。你不用管；想快一点也可以直接撤回。</p>
+          <p class="hint">这些都是她自己做的，不用你点：自动整理完、每天空闲时复盘，她会自己出题、自己练、自己检查。她自己的题平时用的模型还做不对时，她会趁空闲练习：有复杂任务的模型就请它示范，把做法总结成一条方法（一句话不够的写成一个技能），带着它重做做对了、以前会的题也没变差，才留下。学错了她会在实践里自己发现并改掉（常在做错的那几次里出现的、把别的题带偏的）。你不用管；想快一点也可以直接撤回。</p>
           <div id="evolve-learned" class="memory-list"></div>
         </div>
         <div class="card">
@@ -758,19 +756,6 @@
             <summary>以前的评估</summary>
             <div id="eval-history" class="memory-list"></div>
           </details>
-        </div>
-        </div>
-        <div class="set-pane" data-pane="improve">
-        <div class="card" id="improve-card">
-          <h3>自我改进</h3>
-          <p class="hint">远黛看自己在评估里没做好的任务，总结出几条“工作心得”（做事习惯，不改代码），再用同一套任务对比改前改后。你点“采用”才生效，随时可以撤回。会跑两遍评估，需要十几分钟。</p>
-          <div class="ext-actions">
-            <button class="primary" id="improve-run">让远黛自我改进</button>
-            <button class="ghost small" id="improve-stop" hidden>停止</button>
-            <span class="hint" id="improve-progress"></span>
-          </div>
-          <div id="improve-proposal"></div>
-          <div id="improve-active"></div>
         </div>
         </div>
       </div>

@@ -17,6 +17,7 @@ P1 保持简单可靠（JSONL 文件），为 P3 接入 ALAXEE Personal Intellig
 """
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import os
 import re
@@ -90,6 +91,73 @@ def day_label(ts: float, with_time: bool = False) -> str:
     t = time.localtime(ts)
     s = time.strftime("%Y-%m-%d", t) + f" 周{WEEKDAYS[t.tm_wday]}"
     return s + time.strftime(" %H:%M", t) if with_time else s
+
+
+def week_calendar(ts: float) -> str:
+    """这周、下周每天是几号（周一算一周的开始）。放在“今天”旁边：人说“下周六”时看一眼日历，不用心算。
+    记忆大考里，9 月 3 日（周四）说的“下周六”，她两次都算成了 9 月 5 日（这周六）。"""
+    d = _dt.date.fromtimestamp(ts)
+    monday = d - _dt.timedelta(days=d.weekday())
+
+    def row(start: _dt.date) -> str:
+        return "、".join(f"周{WEEKDAYS[i]} {(start + _dt.timedelta(days=i)).strftime('%m-%d')}" for i in range(7))
+    return f"这周：{row(monday)}；下周：{row(monday + _dt.timedelta(days=7))}"
+
+
+# 说法 → 从那天算起的日子。只收没有歧义的（“周六”单说可能指这周也可能指下周，不收）
+_REL_DAY = {"今天": 0, "明天": 1, "后天": 2, "大后天": 3}
+_REL_WEEK = re.compile(r"(下下|下|这|本)(?:周|个?星期|个?礼拜)([一二三四五六日天])")
+
+
+def resolve_relative(text: str, ts: float) -> list[tuple[str, str]]:
+    """text 里没有歧义的相对日期（明天、后天、下周六、这周三……）按 ts 那天换算：[(原说法, "2026-09-12"), ...]。"""
+    d = _dt.date.fromtimestamp(ts)
+    out: list[tuple[str, str]] = []
+    for m in _REL_WEEK.finditer(text):
+        weeks = {"下下": 2, "下": 1}.get(m.group(1), 0)
+        day = "一二三四五六日".index(m.group(2).replace("天", "日"))
+        target = d - _dt.timedelta(days=d.weekday()) + _dt.timedelta(days=7 * weeks + day)
+        out.append((m.group(0), target.isoformat()))
+    rest = _REL_WEEK.sub("", text)
+    for word in sorted(_REL_DAY, key=len, reverse=True):
+        if word in rest:
+            out.append((word, (d + _dt.timedelta(days=_REL_DAY[word])).isoformat()))
+            rest = rest.replace(word, "")
+    return out
+
+
+_FULL_DATE = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})|(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]")
+
+
+def fix_relative_dates(content: str, evidence: str, ts: float) -> str:
+    """自动整理写下的记忆，日期按用户原话核对一遍：原话里只有一个没有歧义的相对日期（“下周六”），
+    记忆里只写了一个日期、却和日历对不上 → 改成对的；记忆里还留着“下周六”这种说法 → 换成具体日期。
+    别的情况（原话里有好几个日子、记忆里写了好几个日期）不动，交给模型。"""
+    found = {iso for _w, iso in resolve_relative(evidence or "", ts)}
+    if len(found) != 1:
+        return content
+    iso = found.pop()
+    y, mo, da = (int(x) for x in iso.split("-"))
+    left = resolve_relative(content, ts)
+    if left:                                  # 记忆里还是“下周六”：换成具体日期
+        for word, _ in left:
+            content = content.replace(word, f"{iso}（周{WEEKDAYS[_dt.date(y, mo, da).weekday()]}）", 1)
+        return content
+    dates = list(_FULL_DATE.finditer(content))
+    if len(dates) != 1:
+        return content
+    m = dates[0]
+    if m.group(1):
+        if (int(m.group(2)), int(m.group(3))) == (mo, da):
+            return content
+        new = iso
+    else:
+        if (int(m.group(5)), int(m.group(6))) == (mo, da):
+            return content
+        new = (f"{m.group(4)}年" if m.group(4) else "") + f"{mo}月{da}" + m.group(0)[-1]
+    wd = f"周{WEEKDAYS[_dt.date(y, mo, da).weekday()]}"
+    content = content[:m.start()] + new + content[m.end():]
+    return re.sub(r"(?<=" + re.escape(new) + r")([（(]?)周[一二三四五六日]", lambda x: x.group(1) + wd, content, count=1)
 
 
 # ---------- 一条记忆的“现在是什么情况” ----------
@@ -441,7 +509,7 @@ def superseded_ids(memories: list[Memory]) -> set[str]:
 def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_active: int,
                          lessons: list[Memory] | None = None, episodes: list[Memory] | None = None,
                          total_episodes: int = 0, superseded: set[str] | None = None,
-                         asks: set[str] | None = None) -> str:
+                         asks: set[str] | None = None, limits: dict[str, int] | None = None) -> str:
     """系统提示里的“长期记忆”一节（以及“从用户的纠正里学到的”“以前聊过的事”）。
 
     denied 里被新说法替代的（superseded）单独列成“以前的情况”：问到以前可以照这个说，回答现在以新的为准；
@@ -496,7 +564,9 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
         out.append("## 他对你的要求（这次回答前逐条对照）" if asks else "## 用户的喜好和对你的要求（这次回答前逐条对照）")
         out.append("说话方式的要求（多长、先说什么、格式、语气）每次回答都要做到，除非他这次明确要别的；"
                    "要求简短就真的短，不要“先给结论再展开一大段”，也不要列表格。推荐和建议避开他不喜欢、不能吃的。")
-        out += [_memory_line(m) for m in prefs]
+        limits = limits or {}
+        out += [_memory_line(m) + (f"（照这条：这次回答 {limits[m.id]} 字以内，他这次明确要详细的除外）" if m.id in limits else "")
+                for m in prefs]
     while out and out[-1] == "":
         out.pop()
     return "\n".join(out)

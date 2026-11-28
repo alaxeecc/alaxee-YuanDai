@@ -87,7 +87,7 @@ function renderMarkdown(src) {
 // 设置页两层分栏：上面一排是大类（模型与花费、声音……），下面是这一类里的几页；一次只看一页，不用长长地往下翻。
 // 记住上次看的是哪一页
 const SET_TAB_KEY = "yuandai-settings-tab";
-const TAB_LOADERS = { ext: () => { loadExtensions(true); loadCatalog(); }, evals: () => loadEvals(), improve: () => loadImprove() };
+const TAB_LOADERS = { ext: () => { loadExtensions(true); loadCatalog(); }, evals: () => loadEvals() };
 function showSettingsTab(tab) {
   const tabs = [...document.querySelectorAll(".set-tab")];
   if (!tabs.some((b) => b.dataset.tab === tab)) tab = "model";
@@ -118,7 +118,7 @@ document.querySelectorAll(".set-tab").forEach((b) => b.addEventListener("click",
 
 function showView(name, tab) {
   if (name === "ext") { name = "settings"; tab = "ext"; }              // 以前的“Skills / MCP”页现在在 设置 → 能力
-  if (name === "evals" || name === "improve") { tab = name; name = "settings"; }
+  if (name === "evals" || name === "improve") { tab = "evals"; name = "settings"; }   // 以前的“自我改进”页：现在她自己做，看结果在能力评估
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
   document.body.dataset.view = name;
@@ -1962,14 +1962,12 @@ function renderEvolve(ev) {
     const m = ev.month;
     if (m && m.valid > w.valid) score.append(el("div", "hint", `最近 30 天：${m.valid} 件，做好 ${Math.round((m.rate || 0) * 100)}%`));
   }
-  $("#evolve-count").textContent = ev.count ? `${ev.count} 道` : "";
   $("#eval-own").disabled = !ev.count;
   const stt = ev.status || {};
-  const canStudy = !stt.running && stt.to_study > 0 && stt.studied_today < stt.max_study_per_day;
-  $("#evolve-study").hidden = !ev.count;
-  $("#evolve-study").disabled = !canStudy;
-  $("#evolve-study").title = stt.running ? "她正在练" : !stt.to_study ? "现在没有要练的题"
-    : stt.studied_today >= stt.max_study_per_day ? "今天已经练够了" : "";
+  // 练习是她自己做的（自动整理完、空闲时），这里只说她在做什么
+  $("#evolve-count").textContent = (ev.count ? `${ev.count} 道` : "")
+    + (stt.running ? " · 她正在练" : stt.to_study ? ` · 还有 ${stt.to_study} 道要练，她空闲时自己练` : "")
+    + (stt.studied_today ? ` · 今天练了 ${stt.studied_today} 道` : "");
   const rv = stt.review;
   if (rv) {
     const bits = [rv.self_made ? `自己发现 ${rv.self_made} 处说得不好，出成了题` : "",
@@ -2051,12 +2049,6 @@ function renderLearned(changes) {
     box.append(row);
   }
 }
-$("#evolve-study").addEventListener("click", async () => {
-  $("#evolve-study").disabled = true;
-  try { await api("/api/evolve/study", {}); toast("她开始练了，你一说话她就先停下"); }
-  catch (e) { toast(e.message, true); }
-  await loadEvals();
-});
 $("#eval-own").addEventListener("click", async () => {
   $("#eval-own").disabled = true;
   try {
@@ -2083,119 +2075,6 @@ $("#eval-memory-big").addEventListener("click", async () => {
 });
 $("#eval-stop").addEventListener("click", async () => {
   try { await api("/api/evals/stop", {}); toast("当前任务做完后停止"); } catch (e) { toast(e.message, true); }
-});
-
-// ---------- 自我改进 ----------
-let improveTimer = null;
-const IMPROVE_STATUS = { ready: "等你决定", approved: "已采用", rejected: "没采用", nothing: "没有可改进的", failed: "没做完", running: "进行中" };
-function fmtScore(x) { return Number.isInteger(x) ? String(x) : x.toFixed(1); }
-
-function renderProposal(p, activeId) {
-  const box = el("div", "improve-proposal");
-  const s = (p.comparison || {}).summary;
-  const head = el("div", "m-meta");
-  const label = p.status === "approved" && activeId !== p.id ? "采用过，现在没在用（撤回了或换成了别的版本）" : (IMPROVE_STATUS[p.status] || p.status);
-  head.append(el("span", "badge " + (p.status === "ready" ? "warn" : p.status === "approved" ? "ok" : ""), label),
-    el("span", "", fmtTime(p.created)), el("span", "", p.model || ""));
-  box.append(head);
-  if (p.message) box.append(el("div", "hint", p.message));
-  if (p.diagnosis) box.append(el("div", "", "发现的问题：" + p.diagnosis));
-  if (p.changes) box.append(el("div", "", "改了什么：" + p.changes));
-  if (p.rules) {
-    const old = new Set(p.old_rules || []);
-    const ul = el("ul", "improve-rules");
-    p.rules.forEach((r) => ul.append(el("li", old.has(r) ? "" : "new", (old.has(r) ? "" : "【新】") + r)));
-    (p.old_rules || []).filter((r) => !p.rules.includes(r)).forEach((r) => ul.append(el("li", "gone", "【去掉】" + r)));
-    box.append(el("div", "hint", "新的工作心得："), ul);
-  }
-  if (p.dropped && p.dropped.length) box.append(el("div", "hint", "程序去掉的不合格心得：" + p.dropped.join("；")));
-  if (p.checker_doubts && p.checker_doubts.length) box.append(el("div", "hint", "远黛觉得这些检查可能不合理（可以转告开发者）：" + p.checker_doubts.join("；")));
-  if (s) {
-    const total = s.valid;
-    box.append(el("div", "m-content", `改进前 ${fmtScore(s.before)}/${total} → 改进后 ${fmtScore(s.after)}/${total}`
-      + (s.held_count ? `（其中没给远黛看的 ${s.held_count} 个任务：${fmtScore(s.held_before)} → ${fmtScore(s.held_after)}）` : "")));
-    box.append(el("div", s.recommend ? "hint" : "hint err", (s.recommend ? "建议采用：" : "不建议采用：") + s.reason));
-    const changed = (p.comparison.rows || []).filter((r) => r.change === "better" || r.change === "worse");
-    if (changed.length) {
-      const ul = el("ul", "improve-rules");
-      changed.forEach((r) => ul.append(el("li", r.change === "better" ? "new" : "gone",
-        `${r.change === "better" ? "变好" : "变差"}：${r.title}（${r.category}）` + (r.runs > 1 ? `，复核 ${r.runs} 次` : ""))));
-      box.append(ul);
-    }
-  }
-  if (p.status === "ready") {
-    const actions = el("div", "ext-actions");
-    const yes = el("button", "primary small", "采用");
-    const no = el("button", "ghost small", "不采用");
-    yes.addEventListener("click", async () => {
-      try { await api(`/api/improve/proposals/${p.id}/approve`, {}); toast("已采用，下一句话开始生效"); } catch (e) { toast(e.message, true); }
-      loadImprove();
-    });
-    no.addEventListener("click", async () => {
-      try { await api(`/api/improve/proposals/${p.id}/reject`, {}); toast("没采用，记录会保留"); } catch (e) { toast(e.message, true); }
-      loadImprove();
-    });
-    actions.append(yes, no);
-    box.append(actions);
-  }
-  return box;
-}
-
-async function loadImprove() {
-  let r;
-  try { r = await api("/api/improve"); } catch (e) { return toast(e.message, true); }
-  const st = r.status || {};
-  $("#improve-run").hidden = !!st.running;
-  $("#improve-stop").hidden = !st.running;
-  let t = "";
-  if (st.running) {
-    t = `第 ${st.step || 1}/4 步：${st.phase || ""}` + (st.total ? `（${Math.min((st.index || 0) + 1, st.total)}/${st.total}：${st.current || ""}）` : "");
-  } else if (st.error) t = "出错：" + st.error;
-  $("#improve-progress").textContent = t;
-  const pbox = $("#improve-proposal");
-  pbox.innerHTML = "";
-  const latest = (r.proposals || []).find((p) => p.status !== "running");
-  if (latest) {
-    let full = latest;
-    if (latest.status !== "nothing" && latest.status !== "failed") {
-      try { full = await api(`/api/improve/proposals/${latest.id}`); } catch (e) { full = latest; }
-      if (full.status === "running" && latest.status === "failed") full = latest;
-    }
-    pbox.append(el("div", "hint", "最近一次："), renderProposal(full, (r.active || {}).proposal_id));
-  }
-  const abox = $("#improve-active");
-  abox.innerHTML = "";
-  const a = r.active || { rules: [] };
-  abox.append(el("div", "hint", a.rules.length ? `现在生效的工作心得（第 ${a.version} 版）：` : "现在没有工作心得（最初的版本）。"));
-  if (a.rules.length) {
-    const ul = el("ul", "improve-rules");
-    a.rules.forEach((x) => ul.append(el("li", "", x)));
-    const back = el("button", "ghost small", "撤回到上一版");
-    back.addEventListener("click", async () => {
-      if (!confirm("撤回到上一版工作心得？现在这版会保留在记录里。")) return;
-      try { await api("/api/improve/rollback", {}); toast("已撤回"); } catch (e) { toast(e.message, true); }
-      loadImprove();
-    });
-    abox.append(ul, back);
-  }
-  clearTimeout(improveTimer);
-  if (st.running) improveTimer = setTimeout(loadImprove, 1500);
-  else if (improveWasRunning) loadEvals();          // 刚做完：评估历史里多了两份报告
-  improveWasRunning = !!st.running;
-}
-let improveWasRunning = false;
-
-$("#improve-run").addEventListener("click", async () => {
-  $("#improve-run").disabled = true;
-  try {
-    if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
-    await api("/api/improve/run", {});
-    improveWasRunning = true;
-    await loadImprove();
-  } catch (e) { toast(e.message, true); } finally { $("#improve-run").disabled = false; }
-});
-$("#improve-stop").addEventListener("click", async () => {
-  try { await api("/api/improve/stop", {}); toast("当前任务做完后停止"); } catch (e) { toast(e.message, true); }
 });
 
 // ================================================================ 启动

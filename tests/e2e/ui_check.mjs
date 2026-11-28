@@ -59,8 +59,8 @@ async function invariants(name) {
   await shot(name);
 }
 
-// 以前的“Skills / MCP”页现在在 设置 → 能力；能力评估、自我改进在 设置 → 高级
-const MOVED = { ext: ["settings", "ext"], evals: ["settings", "evals"], improve: ["settings", "improve"] };
+// 以前的“Skills / MCP”页现在在 设置 → 能力；能力评估在 设置 → 高级（自我改进不再是一个页面，她自己做）
+const MOVED = { ext: ["settings", "ext"], evals: ["settings", "evals"] };
 async function nav(view, tab) {
   if (MOVED[view]) [view, tab] = MOVED[view];
   await page.click(`.nav[data-view="${view}"]`);
@@ -472,25 +472,12 @@ async function run(viewport, label, full) {
       expect(await visible("#eval-run"), "评估结束后“开始评估”按钮没回来");
     });
 
-    await step("设置 → 高级：自我改进 → 对比 → 采用 → 撤回", async () => {
-      await nav("settings", "improve");
-      expect(await visible("#improve-run"), "没有“让远黛自我改进”按钮");
-      await page.click("#improve-run");
-      await waitFor(async () => (await text("#improve-proposal")).includes("等你决定"), 120000,
-        "自我改进没有做完：" + (await text("#improve-progress")) + " " + (await text("#improve-proposal")));
-      const card = await text("#improve-proposal");
-      expect(card.includes("建议采用") && card.includes("变好：单位换算"), "对比结果不对：" + card.slice(0, 300));
-      expect(card.includes("【新】简单的知识问题"), "没有显示新的心得：" + card.slice(0, 300));
-      expect(await visible("#improve-run"), "做完后按钮没回来");
-      await waitFor(async () => (await text("#eval-history")).includes("自我改进·改进后"), 5000, "评估历史里没有“改进后”的报告");
-      await page.evaluate(() => [...document.querySelectorAll("#improve-proposal button")].find((b) => b.textContent === "采用").click());
-      await waitFor(async () => (await text("#improve-active")).includes("第 1 版"), 5000, "采用后没有显示生效的心得");
-      expect((await text("#improve-proposal")).includes("已采用"), "提议状态没变成“已采用”");
-      const sys = await page.evaluate(async () => (await (await fetch("/api/improve")).json()).active.rules);
-      expect(sys.length === 1, "后台生效的心得不对：" + JSON.stringify(sys));
-      await page.evaluate(() => [...document.querySelectorAll("#improve-active button")].find((b) => b.textContent === "撤回到上一版").click());
-      await waitFor(async () => (await text("#improve-active")).includes("现在没有工作心得"), 5000, "撤回后还显示旧心得");
-      expect((await text("#improve-proposal")).includes("采用过，现在没在用"), "撤回后提议还显示“已采用”");
+    await step("设置 → 高级：进化不用按按钮（没有“自我改进”页、没有“让她现在练一练”）", async () => {
+      expect(!(await page.$('.set-tab[data-tab="improve"]')), "还有“自我改进”页");
+      expect(!(await page.$("#improve-run")) && !(await page.$("#evolve-study")), "还有要点了才改进 / 练习的按钮");
+      await page.evaluate(() => showView("improve"));        // 以前的链接：落到能力评估
+      await waitFor(() => visible("#evolve-card"), 5000, "以前的“自我改进”链接没落到能力评估");
+      expect((await text("#evolve-card")).includes("不用你点"), "没说明这些是她自己做的");
     });
 
     await step("设置 → 高级：模型连不上时评估不开始，并醒目地说明原因", async () => {
@@ -886,7 +873,7 @@ async function run(viewport, label, full) {
     for (const v of ["chat", "tasks", "memory", "settings"]) {
       await step(`查看页面 ${v}`, async () => { await nav(v); expect(await visible(`#view-${v}`), `页面 ${v} 没显示`); });
     }
-    for (const t of ["routing", "cost", "voice", "appearance", "avatar", "eyes", "perm", "ext", "cloud", "evals", "improve"]) {
+    for (const t of ["routing", "cost", "voice", "appearance", "avatar", "eyes", "perm", "ext", "cloud", "evals"]) {
       await step(`查看设置 ${t}`, async () => { await nav("settings", t); });
     }
     await step("她的房间：关掉面板回到房间、输入框还在，再打开对话", async () => {
