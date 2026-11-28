@@ -381,3 +381,76 @@ def test_preferences_come_last_as_requirements(tmp_path):
     tail = text.split("## 用户的喜好和对你的要求", 1)[1]
     assert "回答简短" in tail and "团子" not in tail and "乐高" not in tail
     assert text.index("## 你们以前聊过的事") < text.index("## 用户的喜好和对你的要求")
+
+
+# ---------------------------------------------------------------- 大考：混进几百条别的记忆
+
+class CrowdOracle(Oracle):
+    """在 Oracle 之外，还会判断哪些记忆该常记着：pick=True 时挑出全部真记忆（琐事都不挑），False 时一条都不挑。"""
+
+    def __init__(self, exam, pick=True):
+        super().__init__(exam)
+        self.pick = pick
+        self.core_prompts: list[str] = []
+
+    def chat(self, messages, tools=None):
+        text = "\n".join(str(m.get("content") or "") for m in messages)
+        if tools is None and "不管聊什么话题" in text:
+            self.core_prompts.append(text)
+            ids = re.findall(r"^\[([^\]]+)\] ", text, re.M)
+            chosen = [i for i in ids if not i.startswith("noise")] if self.pick else []
+            return {"role": "assistant", "content": json.dumps({"core": chosen}), "tool_calls": []}
+        return super().chat(messages, tools)
+
+
+def test_crowded_exam_with_good_core_judgement_passes(tmp_path):
+    exam = load_exam()
+    oracle = CrowdOracle(exam)
+    report = run_exam(_settings(tmp_path), exam, llm_factory=lambda s: oracle, guidance=[], sleep=lambda s: None, crowd=300)
+    failed = {r["id"]: r["answer"] for r in report["results"] if not r["passed"]}
+    assert failed == {}
+    sc = report["scenarios"]["xiaoman"]
+    assert report["crowd"] == 300 and sc["crowd"] == 300 and sc["noise_core"] == 0 and sc["unjudged"] == 0
+    assert sc["core"]["core"] > 5 and len(oracle.core_prompts) >= 300 // 40
+    assert any(m["core"] for m in sc["memories"]) and not any(m["content"].startswith("用户周末常和") for m in sc["memories"])
+    assert report["summary"]["passed"] == len(exam["tasks"])
+
+
+def test_crowded_exam_without_core_loses_points(tmp_path):
+    """同样混进 300 条，但一条都不判成常记着：只靠和问题相关挑，“用得上”这类题就挑不中（大考考得出差别）。"""
+    exam = load_exam()
+    report = run_exam(_settings(tmp_path), exam, llm_factory=lambda s: CrowdOracle(exam, pick=False), guidance=[],
+                      sleep=lambda s: None, crowd=300)
+    failed = [r["id"] for r in report["results"] if not r["passed"]]
+    assert failed, "混进琐事、又没有常记着，应该有题挑不中要用的记忆"
+    assert report["scenarios"]["xiaoman"]["core"]["core"] == 0
+
+
+def test_crowd_really_overflows_the_prompt(tmp_path):
+    """琐事真的混进去了：放不下全部，只放最相关的一部分（这才考得到“挑得准不准”）。"""
+    exam = load_exam()
+    oracle = CrowdOracle(exam)
+    seen = []
+    orig = oracle.chat
+
+    def chat(messages, tools=None):
+        if tools is not None:
+            seen.append("\n".join(str(m.get("content") or "") for m in messages if m["role"] == "user"))
+        return orig(messages, tools)
+    oracle.chat = chat
+    run_exam(_settings(tmp_path), exam, llm_factory=lambda s: oracle, guidance=[], sleep=lambda s: None, crowd=300)
+    notes = [re.search(r"共 (\d+) 条，这里是和当前话题最相关的 (\d+) 条", t) for t in seen[1:]]
+    assert notes and all(notes)
+    assert all(int(n.group(1)) >= 300 and int(n.group(2)) < 120 for n in notes)
+
+
+def test_add_noise_is_dated_and_harmless(tmp_path):
+    from yuandai.memory_exam import add_noise
+    service = FileMemoryService(tmp_path / "facts.jsonl")
+    start, end = ts("2026-04-01"), ts("2026-11-16")
+    assert add_noise(service, 400, start, end) == 400
+    got = service.list_all()
+    assert len(got) == 400 and len({m.content for m in got}) == 400
+    assert all(start <= m.created_at <= end for m in got)
+    answer_words = {w for need, _ in ANSWERS.values() for w in need} | {"杭州", "上海", "团子", "日语", "咖啡", "大麦茶"}
+    assert not [m.content for m in got if any(w in m.content for w in answer_words)]
