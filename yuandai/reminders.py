@@ -351,16 +351,17 @@ BUSY_WAIT = 120              # 到点时她正在回答你：等她答完再说�
 
 def compose(agent, item: dict, reminders: "Reminders", timeout: float = 60.0) -> tuple[str, str, bool]:
     """到点说的话：(话, 动作, 是不是她自己说的)。模型出错 / 超时就用固定的一句——到点一定要说出来。"""
-    from .agent import plain_context, wait_for
+    from .agent import wait_for
     from .gestures import split_gesture
     from .usage import as_purpose
     try:
-        context = plain_context(agent.history[-6:])
-        while context and context[0]["role"] != "user":
-            context.pop(0)
+        from .conversation import gap_note, short_context
+        now = getattr(agent, "now", time.time)()
+        context = short_context(agent.history, now)        # 标好时间：昨天说的不会当成“刚才”
+        gap = gap_note(agent.history, now, proactive=True)
         msgs = ([{"role": "system", "content": agent.system_prompt(query=item["what"])}] + context
                 + [{"role": "user", "content": "（这条不是用户发的，是远黛程序给你的提示，用户看不到。）\n"
-                    + reminders.prompt_for(item)}])
+                    + reminders.prompt_for(item) + (f"\n{gap}" if gap else "")}])
         llm = agent.llm
         how, resp = wait_for(lambda: as_purpose("到点说的话", lambda: llm.chat(msgs, None)), timeout, lambda: False)
         if how == "ok":
