@@ -433,7 +433,8 @@ class Agent:
             memories = self.memory.list_all()
         except Exception:  # noqa: BLE001 — 记忆文件坏了也不能影响对话
             return "", []
-        facts = [m for m in memories if m.kind not in (LESSON, EPISODE)]
+        from .memory import NOT_ABOUT_HIM
+        facts = [m for m in memories if m.kind not in NOT_ABOUT_HIM]
         # 接着上一句聊的（“那它呢”“后来呢”）：上一句他说的话也算进“和什么相关”
         prev = next((str(m.get("content") or "") for m in reversed(getattr(self, "_history", []))
                      if m.get("role") == "user" and not m.get("failed")), "")
@@ -455,10 +456,16 @@ class Agent:
         limits = core_index.limits(chosen) if core_index is not None else {}
         # 这一轮该写多长：记进对话日志，写超了她自己回看时能发现（evolve.observe）
         self.last_reply_limit = min(limits.values()) if limits else 0
-        return (format_memory_prompt(chosen, denied + denied_lessons, total, lessons, episodes=episodes,
-                                     total_episodes=total_eps, superseded=superseded_ids(memories), asks=asks,
-                                     limits=limits, now=self.now()),
-                chosen + lessons + episodes)
+        text = format_memory_prompt(chosen, denied + denied_lessons, total, lessons, episodes=episodes,
+                                    total_episodes=total_eps, superseded=superseded_ids(memories), asks=asks,
+                                    limits=limits, now=self.now())
+        # 她自己说过的喜好、看法、答应他的事（selfhood.py）：放在最前面，先是“她是谁”，再是“她记得他什么”
+        from .selfhood import format_self, select_self
+        mine = select_self(memories, query, meaning=self.meaning)
+        own = format_self(mine, now=self.now())
+        if own:
+            text = own + ("\n\n" + text if text else "")
+        return text, chosen + lessons + episodes + mine
 
     def system_prompt(self, voice: bool = False, query: str = "", dynamic: bool = True) -> str:
         """dynamic=False：不带每句话都会变的部分（她此刻在做什么、相关的记忆），这些由 chat() 附在用户这句话后面，

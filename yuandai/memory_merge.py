@@ -131,8 +131,8 @@ def merge(memory, llm_getter: Callable[[], object], kinds: list[str] | None = No
     forbidden = split_sets(all_mem)
     out = {"merged": [], "skipped": [], "calls": 0}
     llm = None
-    # 聊过的事不合并：每天一条，合了就分不清是哪天聊的
-    for kind in kinds or [k for k in KINDS if k != EPISODE]:
+    # 聊过的事不合并：每天一条，合了就分不清是哪天聊的。她自己的不合并：喜好、答应他的事各有用处，合了就分不清了
+    for kind in kinds or [k for k in KINDS if k not in (EPISODE, "self")]:
         items = [m for m in active if (m.kind or "other") == kind]
         if len(items) < MIN_KIND_SIZE:
             continue

@@ -239,6 +239,10 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await text("#memory-list")).includes("用户家的狗叫旺财"), 15000, "整理后没有记下旺财");
       const card = await page.$$eval("#memory-list .memory", (xs) => xs.map((e) => e.innerText).find((t) => t.includes("旺财")));
       expect(card.includes("自动整理") && card.includes("你说的"), "自动整理的记忆标注不对：" + card);
+      // 她自己说过的（selfhood.py）：单独一类“她自己”，标“她自己说的”，不算“远黛猜的”
+      await waitFor(async () => (await text('#memory-list .mem-group[data-kind="self"]')).includes("远黛说她也很喜欢狗"), 5000, "没有放进“她自己”这一类");
+      const mine = await page.$$eval("#memory-list .memory", (xs) => xs.map((e) => e.innerText).find((t) => t.includes("也很喜欢狗")));
+      expect(mine.includes("她自己说的") && !mine.includes("远黛猜的"), "她自己说过的标注不对：" + mine);
       const status = await text("#memory-auto-status");
       expect(!status.includes("没成功"), "整理状态显示出错：" + status);
     });

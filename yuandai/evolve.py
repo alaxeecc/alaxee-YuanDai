@@ -38,7 +38,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from .memory import ACTIVE, EPISODE, LESSON, normalize
+from .memory import ACTIVE, EPISODE, LESSON, NOT_ABOUT_HIM, normalize
 from . import detours
 from .humanlike import tells
 from .memory_tools import looks_secret
@@ -531,7 +531,7 @@ class Evolver:
             mems = self.memory_getter().list_all() if self.memory_getter else []
         except Exception:  # noqa: BLE001
             mems = []
-        facts = [m for m in mems if m.status == ACTIVE and m.kind not in (LESSON, EPISODE)][-60:]
+        facts = [m for m in mems if m.status == ACTIVE and m.kind not in NOT_ABOUT_HIM][-60:]
         return "\n".join(f"- {m.content}" for m in facts) or "（没有）"
 
     def _make_one(self, item: dict, now: float) -> tuple[dict | None, str]:

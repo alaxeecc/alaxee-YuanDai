@@ -20,9 +20,12 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .memory import (ACTIVE, EPISODE, KINDS, LESSON, FileMemoryService, day_label, fix_relative_dates, is_denied,
+from .memory import (ACTIVE, EPISODE, KINDS, LESSON, SELF, FileMemoryService, day_label, fix_relative_dates, is_denied,
                      negation_reason, week_calendar)
 from .memory_tools import correct, remember
+from .selfhood import KEEPER_PROMPT as _SELF_PROMPT, MAX_NOTES as _MAX_SELF
+
+SELF_RULES = _SELF_PROMPT.format(max_self=_MAX_SELF)
 from .usage import as_purpose
 
 MAX_TURNS_PER_CALL = 12        # 一次最多整理几轮对话
@@ -94,6 +97,8 @@ reason 写用户的原话；旧记忆里还成立的部分（名字、别的细�
 - 不要写：日常小事（吃饭、开会、上班）、已经过去的事、远黛已经答应提醒的（对话里她用 set_reminder 定过的）、用户只是假设或随口说说的。
   最多写 1 条；拿不准就不写。
 
+{self_rules}
+
 只输出一个 JSON 对象，不要输出其他文字：
 {{"memories": [{{"content": "...", "kind": "preference", "said_by_user": true, "evidence": "..."}}],
  "corrections": [{{"memory_id": "m...", "reason": "用户的原话", "new_content": "正确的说法（只是让忘掉就留空）"}}],
@@ -101,8 +106,11 @@ reason 写用户的原话；旧记忆里还成立的部分（名字、别的细�
  "episodes": [{{"date": "2026-09-03", "summary": "..."}}],
  "feedback": [{{"turn": 2, "problem": "...", "evidence": "用户指出问题的原话"}}],
  "reminded": [{{"memory_id": "m...", "evidence": "用户提醒时的原话"}}],
- "follow_ups": [{{"at": "2026-09-05 20:00", "what": "问问他面试怎么样了", "evidence": "用户的原话"}}]}}
-没有要记的就输出 {{"memories": [], "corrections": [], "lessons": [], "episodes": [], "feedback": [], "reminded": [], "follow_ups": []}}。
+ "follow_ups": [{{"at": "2026-09-05 20:00", "what": "问问他面试怎么样了", "evidence": "用户的原话"}}],
+ "self_notes": [{{"kind": "taste", "content": "远黛……", "evidence": "远黛自己的原话", "replaces": "", "at": ""}}],
+ "kept": [{{"memory_id": "m...", "evidence": "说明做到了 / 不用了的原话"}}]}}
+没有要记的就输出 {{"memories": [], "corrections": [], "lessons": [], "episodes": [], "feedback": [], "reminded": [], "follow_ups": [],
+ "self_notes": [], "kept": []}}。
 
 ## 已有的长期记忆
 {active}
@@ -149,6 +157,7 @@ class MemoryKeeper:
         # 他不得不提醒她已经知道的事：交给常记着（memory_core.CoreIndex.note_reminded），以后不管聊什么都记着
         self.on_reminded = on_reminded
         self.last_reminded: list[dict] = []
+        self.last_kept: list[dict] = []          # 答应的事做到了 / 不用了，收起来的（selfhood.py）
         self.last_followups: list[dict] = []
         self.on_batch = on_batch
         self._feedback: list[dict] = []
@@ -363,7 +372,7 @@ class MemoryKeeper:
     def _process(self, turns: list[dict]) -> tuple[list[dict], list[dict]]:
         memories = self.memory.list_all()
         active = [m for m in memories if m.status == ACTIVE and m.kind != EPISODE]
-        denied = [m for m in memories if is_denied(m) and m.kind != EPISODE][-30:]
+        denied = [m for m in memories if is_denied(m) and m.kind not in (EPISODE, SELF)][-30:]
         # 每轮的时间：记忆按“那句话是哪天说的”记，不按整理的时间（“把以前的聊天也整理一遍”时尤其重要）
         stamps = [_turn_time(t) for t in turns]
         days = {}
@@ -374,9 +383,12 @@ class MemoryKeeper:
         episodes = [m for m in memories if m.kind == EPISODE and m.status == ACTIVE
                     and time.strftime("%Y-%m-%d", time.localtime(m.created_at)) in days]
 
+        from .selfhood import self_type
+
         def line(m, why=""):
-            who = "，远黛猜的" if m.source == "agent_inferred" and m.kind != LESSON else ""
-            return f"- [{m.id}]（{KINDS.get(m.kind, '其他')}{who}）{m.content}" + (f"（用户说：{why}）" if why else "")
+            who = "，远黛猜的" if m.source == "agent_inferred" and m.kind not in (LESSON, SELF) else ""
+            kind = KINDS.get(m.kind, '其他') + (f"·{self_type(m)}" if m.kind == SELF else "")
+            return f"- [{m.id}]（{kind}{who}）{m.content}" + (f"（用户说：{why}）" if why else "")
 
         def clip(s: str) -> str:
             s = str(s or "")
@@ -396,7 +408,7 @@ class MemoryKeeper:
             active="\n".join(line(m) for m in active[-150:]) or "（还没有）",
             denied="\n".join(line(m, negation_reason(m)) for m in denied) or "（没有）",
             episodes="\n".join(f"- {day_label(m.created_at)}：{m.content}" for m in episodes) or "（没有）",
-            turns=text, max_lessons=MAX_LESSONS,
+            turns=text, max_lessons=MAX_LESSONS, self_rules=SELF_RULES,
             calendar="\n".join(f"{day_label(ts)}：{week_calendar(ts)}" for ts in days.values()) or "（没有日期）",
         )
         llm = self.llm_getter()
@@ -447,7 +459,7 @@ class MemoryKeeper:
             if said and not _quoted(evidence, user_text):
                 said = False
             kind = str(item.get("kind") or "other")
-            if kind in (LESSON, EPISODE):         # 这两类有自己的栏目和规矩，不从这里混进来
+            if kind in (LESSON, EPISODE, SELF):   # 这几类有自己的栏目和规矩，不从这里混进来
                 kind = "other"
             # 日期再对一遍日历：原话是“下周六”，记忆里的日期得是下周六（模型常把“下周六”算成这周六）
             content = fix_relative_dates(str(item["content"]), evidence, said_when(evidence))
@@ -506,6 +518,8 @@ class MemoryKeeper:
             except Exception:  # noqa: BLE001 — 记“常记着”出错不能影响记忆
                 pass
 
+        added += self._self_notes(data, turns, stamps, last, active, user_text)
+
         # 事后问问他：依据必须是用户的原话；时间、次数、重复的把关在 Reminders.add_followup
         rem = self.followups() if self.followups is not None else None
         for item in (data.get("follow_ups") or [])[:1] if rem is not None else []:
@@ -519,6 +533,69 @@ class MemoryKeeper:
             self.last_followups.append({"what": what, "at": str(item.get("at") or ""), "skipped": why, "t": time.time()})
             self.last_followups = self.last_followups[-20:]
         return added, corrected
+
+
+    def _self_notes(self, data: dict, turns: list[dict], stamps: list[float], last: float,
+                    active: list, user_text: str) -> list[dict]:
+        """她自己说过的（selfhood.py）：依据必须是她自己的原话；改了主意的旧的那条收起来；答应的事做到了收起来。"""
+        from .selfhood import CHANGED_MARK, DONE_MARK, MAX_NOTES, SELF_TYPES, is_promise
+        her_text = "\n".join(str(t.get("assistant") or "") for t in turns)
+        mine = {m.id: m for m in active if m.kind == SELF}
+        added = []
+
+        def her_when(evidence: str) -> float:
+            for t, ts in zip(reversed(turns), reversed(stamps)):
+                if ts and _quoted(evidence, str(t.get("assistant") or "")):
+                    return ts
+            return last
+
+        for item in (data.get("self_notes") or [])[:MAX_NOTES]:
+            if not isinstance(item, dict):
+                continue
+            content = " ".join(str(item.get("content") or "").split())
+            evidence = str(item.get("evidence") or "").strip()
+            label = SELF_TYPES.get(str(item.get("kind") or "").strip().lower(), SELF_TYPES["about"])
+            # 只记她真说过的：原话在她的回答里找不到就不记（不替她编性格）
+            if not content or not evidence or not _quoted(evidence, her_text):
+                continue
+            when = her_when(evidence)
+            content = fix_relative_dates(content, evidence, when)       # “下周陪你弄”写成具体日子
+            old = mine.get(str(item.get("replaces") or "").strip("[] "))
+            msg, m = remember(self.memory, content, SELF, False, evidence, via="auto", created_at=when,
+                              replaces=old.id if old else "", tags=[label])
+            if m is None:
+                continue
+            if old is not None:                       # 改了主意：旧的保留，不再作数
+                self.memory.negate(old.id, CHANGED_MARK + evidence[:120])
+                mine.pop(old.id, None)
+            added.append({"id": m.id, "content": m.content, "said_by_user": False, "kind": SELF})
+            # 答应他、有具体时间的：到时候她主动提起（时间、次数、重复的把关在 Reminders.add_followup）
+            at = str(item.get("at") or "").strip()
+            rem = self.followups() if (self.followups is not None and at and label == SELF_TYPES["promise"]) else None
+            if rem is not None:
+                from .reminders import PROMISE
+                why = rem.add_followup(m.content[:100], at, evidence[:200], by=PROMISE)
+                self.last_followups.append({"what": m.content[:100], "at": at, "skipped": why, "t": time.time(),
+                                            "promise": True})
+                self.last_followups = self.last_followups[-20:]
+        everything = user_text + "\n" + her_text
+        for item in data.get("kept") or []:
+            if not isinstance(item, dict):
+                continue
+            m = mine.get(str(item.get("memory_id") or "").strip("[] "))
+            evidence = str(item.get("evidence") or "").strip()
+            if m is not None and is_promise(m) and evidence and _quoted(evidence, everything):
+                self.memory.negate(m.id, DONE_MARK + evidence[:120])
+                mine.pop(m.id, None)
+                rem = self.followups() if self.followups is not None else None
+                if rem is not None:                   # 定好到时候提起的，也不用提了
+                    from .reminders import PROMISE
+                    for x in rem.pending():
+                        if x.get("by") == PROMISE and x["what"] == m.content[:100]:
+                            rem.cancel(x["id"])
+                self.last_kept.append({"memory_id": m.id, "content": m.content, "evidence": evidence[:200], "t": time.time()})
+        self.last_kept = self.last_kept[-20:]
+        return added
 
 
 def _brief_turn(t: dict) -> dict:
@@ -538,7 +615,7 @@ def _turn_time(t: dict) -> float:
 
 def _mergeable(memories) -> int:
     """会参与合并的在用记忆有几条（聊过的事不合并，不算）。"""
-    return sum(1 for m in memories if m.status == ACTIVE and m.kind != EPISODE)
+    return sum(1 for m in memories if m.status == ACTIVE and m.kind not in (EPISODE, SELF))
 
 
 def _squash(s: str) -> str:

@@ -635,8 +635,10 @@ class AppState:
         return {"outcome": "started", "count": len(due)}
 
     def _say_reminder(self, item: dict, text: str, gesture: str) -> None:
-        followup = item.get("by") == "keeper"         # 她自己想着要问的：和她平常主动说的话一样显示
-        about = [{"t": item.get("created_at") or time.time(), "tell": ("想问问：" if followup else "到点说：") + item["what"]}]
+        from .reminders import OWN, PROMISE
+        followup = item.get("by") in OWN              # 她自己想着要问的 / 答应他的：和她平常主动说的话一样显示
+        head = "想起答应他的：" if item.get("by") == PROMISE else ("想问问：" if followup else "到点说：")
+        about = [{"t": item.get("created_at") or time.time(), "tell": head + item["what"]}]
         with self.lock:
             rec = self.sharer.record("said", about, text=text, gesture=gesture) if self.sharer is not None else None
             self.agent._history.append({"role": "assistant", "content": text, "proactive": {
@@ -669,9 +671,9 @@ class AppState:
         if not force and (self.idle_for() < self.CORE_IDLE or time.time() - self._core_checked < 60):
             return {"outcome": "idle"}
         self._core_checked = time.time()            # 不用每两秒读一遍全部记忆：一分钟看一次就够
-        from .memory import ACTIVE, LESSON, EPISODE
+        from .memory import ACTIVE, NOT_ABOUT_HIM
         try:
-            facts = [m for m in self.memory.list_all() if m.status == ACTIVE and m.kind not in (LESSON, EPISODE)]
+            facts = [m for m in self.memory.list_all() if m.status == ACTIVE and m.kind not in NOT_ABOUT_HIM]
         except Exception:  # noqa: BLE001
             return {"outcome": "idle"}
         if not core.pending(facts):

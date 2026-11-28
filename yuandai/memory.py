@@ -72,7 +72,7 @@ class MemoryService(Protocol):
 
 
 KINDS = {"preference": "喜好习惯", "fact": "关于你", "event": "经历", "plan": "计划", "other": "其他",
-         "lesson": "学到的", "episode": "聊过的事"}
+         "lesson": "学到的", "episode": "聊过的事", "self": "她自己"}
 # lesson：她的结论被用户纠正后，自己总结的“以后遇到类似情况怎么做”（不是关于用户的事实，是她做事的方法）。
 # 总是记为她自己总结的（agent_inferred），依据是用户纠正时的原话；学歪了用户否定即可，和其他记忆一样不删除。
 LESSON = "lesson"
@@ -80,8 +80,15 @@ LESSON = "lesson"
 # 这里记的是“那次聊天”，用户回头问“你上次推荐的那本书”“我最后选了哪个”时靠它。由自动整理按聊天日期写，
 # created_at 是那次聊天的时间（不是整理的时间）。不参与合并（每天一条，合了就分不清哪天了）。
 EPISODE = "episode"
-# 远黛在对话里用 remember 能记的类别（聊过的事只由自动整理写）
-TOOL_KINDS = [k for k in KINDS if k != EPISODE]
+# self：她自己说过的喜好、看法、关于自己的小事、答应他的事（selfhood.py）。依据是她自己的原话，由自动整理写，
+# 他也可以在记忆页添。不是关于用户的事：不进“关于用户的事”，也不算“远黛猜的”。
+SELF = "self"
+# 不是“关于他”的几类：选记忆、记忆考试、“远黛猜的”统计都不算它们
+NOT_ABOUT_HIM = (LESSON, EPISODE, SELF)
+# 她自己收起来的“她自己”（不是他否定的）：否定原因以这些开头
+SELF_RETIRED = ("做到了或不用了：", "她后来说：")
+# 远黛在对话里用 remember 能记的类别（聊过的事、她自己只由自动整理写）
+TOOL_KINDS = [k for k in KINDS if k not in (EPISODE, SELF)]
 
 WEEKDAYS = "一二三四五六日"
 
@@ -381,6 +388,8 @@ class FileMemoryService:
                     continue
                 if m.status == ACTIVE or merged_into(m):
                     return None          # 已经记着（被合并的内容在合并后的那条里）
+                if memory.kind == SELF and negation_reason(m).startswith(SELF_RETIRED):
+                    continue             # 她自己收起来的（答应的事做完了、改过主意）：又说了一样的，可以再记
                 if memory.source != "user_stated":
                     raise DeniedGuess(f"你否定过这条（{m.id}），远黛不会再这样猜")
             self.add(memory)
@@ -518,7 +527,7 @@ def _memory_line(m: Memory, reason: str = "", now: float | None = None) -> str:
         return f"- ({day_label(m.created_at) if m.created_at else '?'}){tags} {m.content}"
     ts = time.strftime("%Y-%m-%d", time.localtime(m.created_at)) if m.created_at else "?"
     kind = f"，{KINDS[m.kind]}" if m.kind in KINDS and m.kind != LESSON else ""
-    origin = "，远黛猜的" if m.source == "agent_inferred" and m.kind != LESSON else ""
+    origin = "，远黛猜的" if m.source == "agent_inferred" and m.kind not in (LESSON, SELF) else ""
     why = f"（用户说：{reason}）" if reason else ""
     when = when_note(m, now) if now else ""
     return f"- [{m.id}] ({ts}{kind}{origin}){tags} {m.content}{when}{why}"

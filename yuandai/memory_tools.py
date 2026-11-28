@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from .memory import (in_ranges, past_ranges, strip_dates, KINDS, LESSON, EPISODE, TOOL_KINDS, ACTIVE, NEGATED, DeniedGuess, is_denied, FileMemoryService, Memory,
+from .memory import (NOT_ABOUT_HIM, in_ranges, past_ranges, strip_dates, KINDS, LESSON, EPISODE, TOOL_KINDS, ACTIVE, NEGATED, DeniedGuess, is_denied, FileMemoryService, Memory,
                      negation_reason, rank_memories, day_label, _tokenize)
 from .tools import Tool, ToolRegistry
 
@@ -30,7 +30,7 @@ def looks_secret(text: str) -> bool:
 
 def remember(memory: FileMemoryService, content: str, kind: str = "other", said_by_user: bool = True,
              evidence: str = "", via: str = "agent", replaces: str = "",
-             created_at: float = 0.0) -> tuple[str, Memory | None]:
+             created_at: float = 0.0, tags: list[str] | None = None) -> tuple[str, Memory | None]:
     """记下一条。返回 (给模型/日志看的结果, 新记忆或 None)。
     created_at：这件事是什么时候说的（自动整理按那轮聊天的时间记；不给就是现在）。"""
     content = " ".join(str(content or "").split())
@@ -47,7 +47,8 @@ def remember(memory: FileMemoryService, content: str, kind: str = "other", said_
             return "错误：学到的做事方法要附上用户纠正你时的原话（evidence）", None
     m = Memory(content=content, kind=kind,
                source="user_stated" if said_by_user else "agent_inferred",
-               evidence=str(evidence or "")[:300], via=via, replaces=replaces, created_at=float(created_at or 0))
+               evidence=str(evidence or "")[:300], via=via, replaces=replaces, created_at=float(created_at or 0),
+               tags=list(tags or []))
     try:
         saved = memory.add_checked(m)
     except DeniedGuess as e:
@@ -107,7 +108,7 @@ def search(memory: FileMemoryService, query: str, meaning=None, limit: int = SEA
         return f"没有找到和“{query}”相关的记忆{why}。共 {len(active)} 条有效记忆。"
     if on_found is not None and hits:
         try:            # 提示里没放、她得自己找的：常找的以后就常记着（memory_core）。只算最相关的前两条
-            on_found([m.id for m in hits[:2] if m.kind not in (LESSON, EPISODE)])
+            on_found([m.id for m in hits[:2] if m.kind not in NOT_ABOUT_HIM])
         except Exception:  # noqa: BLE001
             pass
     lines = [f"和“{query}”最相关的记忆{why}："]
@@ -115,7 +116,7 @@ def search(memory: FileMemoryService, query: str, meaning=None, limit: int = SEA
         ts = time.strftime("%Y-%m-%d", time.localtime(m.created_at)) if m.created_at else "?"
         if m.kind == EPISODE:
             ts = day_label(m.created_at) if m.created_at else "?"
-        origin = "，远黛猜的" if m.source == "agent_inferred" and m.kind not in (LESSON, EPISODE) else ""
+        origin = "，远黛猜的" if m.source == "agent_inferred" and m.kind not in NOT_ABOUT_HIM else ""
         lines.append(f"- [{m.id}] ({ts}，{KINDS.get(m.kind, '其他')}{origin}) {m.content}")
     if denied:
         lines.append("用户否定过的（不再成立，不要据此回答）：")
