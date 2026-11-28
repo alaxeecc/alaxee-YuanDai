@@ -377,3 +377,24 @@
   是的话：keeper_wait() = max(20 秒, LOCAL_QUIET 180 秒)（MemoryKeeper 的 delay 可以是函数）；think_once 在他正在聊 / 停下不到 3 分钟时先不想（请求留着，之后再想）。
   项目（10 分钟）、常记着（5 分钟）、复盘本来就要空闲很久，不用改。云端模型照旧。
 - 测试 `tests/test_local_model.py` 3 个；全部 704 passed。
+
+## 2026-11-28 · 本机大脑：她自己运行本机模型（#63）
+
+- 他说：“调用 API 不太方便控制，如果她自己可以调用模型就方便得多了。”LocModel 只给一个接口，参数和思考开关都在它界面里点，不能一句一句改。
+- `yuandai/local_brain.py`：远黛自己启动 llama.cpp 的 llama-server（端口 8091，模型名 yuandai-brain）。
+  - 引擎：点“下载引擎”从 GitHub ggml-org/llama.cpp 最新 Release 下（Windows：Vulkan 版，AMD/NVIDIA/Intel 都能用），解到 data/brain/engine/<版本>；
+    也可以填已经装好的 llama-server（例如 LocModel 自带的）所在文件夹。模型：任何 GGUF，“在电脑上找”限时扫下载、LM Studio、LocModel 等文件夹（跳过 mmproj、草稿、分卷的后几卷、<300MB）。
+  - 参数：--jinja --parallel 2 --kv-unified（聊天一路、后台一路，各自留着读过的内容）-fa on -b/-ub 2048 --cache-reuse 256，KV 8 位；上下文默认 32K。
+    显存分配交给新版 llama.cpp 的自动适配（不写 -ngl）。老版本不认参数：自动换最少的参数再起一次。
+  - server.brain_loop 每 5 秒 tick：设置开着就保持运行；UE 这类程序开着（usage.HeavyApps）就停掉让出显存、关了再开；意外退出 10 分钟内最多重开 3 次。
+    远黛启动时就开始加载，退出时一起关。日志在 data/brain/brain.log，设置页能看最后几行。
+  - 接口：GET/POST /api/brain、/api/brain/restart、/api/brain/engine（后台下载）、/api/brain/scan、/api/brain/use（日常、复杂任务、后台改成本机大脑，备用不动）。
+  - providers 加“远黛自己运行（本机大脑）”，选模型 / 按任务分工里也能选。设置 → 模型与花费 → 本机大脑。
+- 每句话想不想（models.thinking + Agent._wants_thinking）：发给本机模型的请求带 chat_template_kwargs.enable_thinking（llama.cpp、LM Studio、LocModel 都是它）。
+  - 设置 thinking：auto（默认）/ on / off / server（不带，跟着模型程序）。云端请求不带。
+  - auto：做项目、换了复杂任务模型、用过工具、计划没做完、带了文件、检查员 → 想；语音聊天 → 不想；
+    文字聊天看他这句话（agent.needs_thought：≥120 字、“为什么 / 怎么办 / 方案 / 算一下 / 帮我 / 推荐……”、算式）→ 想，其他随口聊天不想，回得快。
+  - 接口回 400/422 且说不认这个参数：去掉重发一次，以后这个客户端都不带。
+  - 后台整理记忆、她过日子的调用不经过 Agent：不带开关，跟着模型程序默认。
+- 没在真 Windows 上跑过：Vulkan 包解压、CREATE_NO_WINDOW、dll 路径（cwd 设成引擎文件夹）、首次加载时间。
+- 测试 `tests/test_local_brain.py` 19 个（假的进程和网络）；全部 723 passed。

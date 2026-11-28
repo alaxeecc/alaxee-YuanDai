@@ -22,7 +22,7 @@ from .gestures import _LINE as GESTURE_LINE, split_gesture
 from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, day_label, format_memory_prompt, week_calendar,
                      is_denied, select_episodes, select_for_prompt, select_lessons, superseded_ids)
 from .memory_tools import register_memory_tools
-from .models import LLM, StreamAbandoned, chat_with, explain_error, to_wire_message
+from .models import LLM, StreamAbandoned, chat_with, explain_error, thinking, to_wire_message
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
@@ -281,6 +281,23 @@ def _spin_key(tc: dict, result: str) -> str:
         args = repr(tc.get("arguments"))
     digest = hashlib.sha1(result.encode("utf-8", "replace")).hexdigest()
     return f"{tc.get('name', '')}\n{args}\n{digest}"
+
+
+# 聊天里这些话多半要动脑（算、比较、做决定、写东西、解决问题）：先想再答。别的随口聊天不想，回得快
+THINK_WORDS = ("为什么", "怎么办", "怎么做", "怎么弄", "如何", "分析", "比较", "对比", "区别", "优缺点", "利弊", "哪个好", "选哪",
+               "推荐", "建议", "计划", "方案", "安排", "规划", "决定", "算一下", "算算", "计算", "多少钱", "几天", "哪天", "多久",
+               "总结", "整理", "帮我", "写一", "改一", "代码", "报错", "bug", "翻译", "步骤", "预算", "划算", "值不值", "靠谱吗", "原理")
+
+
+def needs_thought(text: str) -> bool:
+    """他这句话要不要她先想一想（本机模型的思考模式）。长的、带这些词的、带算式的要想。"""
+    t = " ".join(str(text or "").split())
+    if len(t) >= 120:
+        return True
+    low = t.lower()
+    if any(w in low for w in THINK_WORDS):
+        return True
+    return bool(re.search(r"\d\s*[+\-*/×÷^%]\s*\d", t))
 
 
 def wait_for(fn: Callable[[], Any], seconds: float, stopped: Callable[[], bool],
@@ -896,6 +913,24 @@ class Agent:
         plan = 一开始分步骤就换（以前的做法）。"""
         return str((getattr(self.settings, "cost", None) or {}).get("escalate") or "stuck")
 
+    def _think_mode(self, wanted: bool) -> bool | None:
+        """设置里的“想不想”：auto 按 wanted；on / off 一直想 / 不想；server 不管（None）。只对本机模型起作用（models.thinking）。"""
+        mode = getattr(self.settings, "thinking", "auto")
+        return None if mode == "server" else True if mode == "on" else False if mode == "off" else bool(wanted)
+
+    def _wants_thinking(self, messages: list[dict]) -> bool:
+        """这一步要不要先想（本机模型想一次要多等半分钟到一分钟）：做事、做项目、要动脑的问题想；平常聊天不想，回得快。
+        记得的事不受影响——记忆是远黛挑好附上的，不靠模型自己回想。"""
+        if getattr(self, "purpose", "") or self._escalated:      # 自己的项目 / 换了复杂任务的模型
+            return True
+        if self._used_real_tools(messages) or self._plan.open_steps() or getattr(self, "_turn_files", None):
+            return True
+        if self.speak_while_writing:                              # 语音聊天：要快
+            return False
+        last = next((m for m in reversed(messages) if m.get("role") == "user"), None)
+        text = str((last or {}).get("content") or "") if not isinstance((last or {}).get("content"), list) else ""
+        return needs_thought(text.split(BACKGROUND_HEAD, 1)[0])
+
     def _purpose(self, messages: list[dict]) -> str:
         """这次问模型算哪一类花费（usage.py 记账用）。设了 self.purpose（比如她自己的项目）就全记在它下面。"""
         if getattr(self, "purpose", ""):
@@ -969,11 +1004,12 @@ class Agent:
             think.feed(delta)
 
         purpose = self._purpose(messages)
+        flag = self._think_mode(self._wants_thinking(messages))
         try:
             how, resp = wait_for(
-                lambda: as_purpose(purpose, lambda: chat_with(
+                lambda: thinking(flag, lambda: as_purpose(purpose, lambda: chat_with(
                     llm, messages, tools, on_text if spoken is not None else None,
-                    on_reasoning=on_reasoning if think is not None else None, on_alive=alive)),
+                    on_reasoning=on_reasoning if think is not None else None, on_alive=alive))),
                 self.model_deadline(), stopped, last_activity=lambda: last[0])
         finally:
             live["on"] = False
@@ -1081,12 +1117,13 @@ class Agent:
             if self._used_real_tools(messages) or criteria:
                 emit(StepRecord("verifying", {}))
                 checker = self.verify_llm or self._current_llm()
-                how, v = wait_for(lambda: as_purpose(getattr(self, "purpose", "") or "检查", lambda: verify(
+                how, v = wait_for(lambda: thinking(self._think_mode(True), lambda: as_purpose(
+                                      getattr(self, "purpose", "") or "检查", lambda: verify(
                                       checker, goal, messages, answer, self.settings.working_dir,
                                       read_only=self.tools.is_read_only,
                                       use_model=self.settings.verify != "off",
                                       requirements=self._plan.requirements if self.planning else None,
-                                      criteria=criteria)),
+                                      criteria=criteria))),
                                   self.model_deadline(), stopped)
                 if how != "ok":       # 检查被停止或卡住：回答照样给，标明没检查完
                     why = "你点了停止" if how == "stopped" else f"{_minutes(self.model_deadline())}没有结果"

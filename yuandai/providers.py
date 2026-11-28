@@ -47,6 +47,9 @@ PROVIDERS: list[dict] = [
     {"id": "openai", "name": "OpenAI", "base_url": "https://api.openai.com/v1",
      "key_env": "OPENAI_API_KEY", "needs_key": True, "default_model": "",
      "key_url": "https://platform.openai.com/api-keys", "group": "cloud"},
+    # 远黛自己运行的本机大脑（local_brain.py）：设置 → 本机大脑 里选模型文件、开起来
+    {**_local("yuandai", "远黛自己运行", "http://127.0.0.1:8091/v1"), "name": "远黛自己运行（本机大脑）",
+     "default_model": "yuandai-brain"},
     _local("ollama", "Ollama", "http://127.0.0.1:11434/v1"),
     _local("lmstudio", "LM Studio", "http://127.0.0.1:1234/v1"),
     _local("lemonade", "Lemonade", "http://127.0.0.1:13305/api/v1"),
