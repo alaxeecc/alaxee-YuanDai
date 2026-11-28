@@ -118,7 +118,11 @@ def test_plan_tool_prompt_and_events(settings):
     assert r.ok and r.status == COMPLETED and r.answer == "a.txt 的内容是：内容"
     assert "update_plan" in tool_names(seen_tools[0])
     system = llm.calls[0][0]["content"]
-    assert WORKFLOW_PLANNING in system and WORKFLOW_BASIC not in system and "{workflow}" not in system
+    # 没开“允许运行命令”：怎么跑命令那段不带（其余一字不差）
+    import re as _re
+    planning = _re.sub(r"\n- 要跑好几分钟以上的命令.*?再看结果。", "", WORKFLOW_PLANNING, count=1, flags=_re.S)
+    assert planning != WORKFLOW_PLANNING and "start_command" not in system
+    assert planning in system and WORKFLOW_BASIC not in system and "{workflow}" not in system
     plans = [s.data for s in steps if s.kind == "plan"]
     assert len(plans) == 2 and plans[0]["version"] == 1 and plans[1]["reason"] == "读到了"
     assert plans[1]["requirements"] == ["说出 a.txt 的内容"]               # 第二次没写 requirements，沿用

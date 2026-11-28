@@ -324,3 +324,17 @@ def test_server_runs_a_session_only_when_idle(tmp_path):
         info = c.get("/api/ventures").json()
         assert info["items"][0]["title"] == "模板小店" and info["items"][0]["log"][-1]["summary"] == "做了第一个模板"
         assert info["last"]["venture"] == v["id"]
+
+
+def test_she_knows_she_can_earn_and_shell_tools_hide_when_off(settings):
+    import dataclasses
+    agent = Agent(settings, MockLLM([say("好")]), ToolRegistry(settings), FileMemoryService(settings.memory_file))
+    prompt = agent.system_prompt(dynamic=False)
+    assert "start_venture" in prompt and "别推说做不到" in prompt
+    names = {t["function"]["name"] for t in agent.tools.schemas(lazy=True)}
+    assert "start_venture" in names and not names & {"run_command", "start_command", "check_command", "stop_command"}
+    assert "start_command" not in prompt                               # 不能运行命令：说明也不带
+    on = dataclasses.replace(settings, allow_shell=True)
+    agent2 = Agent(on, MockLLM([say("好")]), ToolRegistry(on), FileMemoryService(on.memory_file))
+    assert {"run_command", "start_command"} <= {t["function"]["name"] for t in agent2.tools.schemas(lazy=True)}
+    assert "start_command" in agent2.system_prompt(dynamic=False)
