@@ -6,6 +6,28 @@
   <title>远黛</title>
   <link rel="icon" id="favicon" type="image/svg+xml" href="/static/icons/icon-day.svg">
   <script>
+    // 页面出错时告诉后台，写进远黛的日志（data/logs/desktop.log）：窗口“显示出来了但点什么都没反应”时能查到是哪一行坏了
+    (function () {
+      var sent = 0;
+      function report(kind, text) {
+        if (sent++ >= 20) return;
+        try {
+          fetch("/api/client-log", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ kind: kind, text: String(text).slice(0, 2000) }) })
+            .then(function (r) { return r.text(); }).catch(function () {});   // 读完回答：不读的话这个请求一直算“没结束”
+        } catch (e) {}
+      }
+      window.yuandaiReport = report;
+      window.addEventListener("error", function (e) {
+        report("error", (e.message || e) + " @ " + (e.filename || "") + ":" + (e.lineno || 0) + ":" + (e.colno || 0)
+          + (e.error && e.error.stack ? "\n" + e.error.stack : ""));
+      });
+      window.addEventListener("unhandledrejection", function (e) {
+        var r = e.reason; report("promise", r && r.stack ? r.stack : String(r));
+      });
+    })();
+  </script>
+  <script>
     // 先定颜色再画页面（不闪一下白）：跟着时间 6–18 点晨粉，其余暮粉；设置 → 形象与房间 → 界面外观 里可以固定
     (function () {
       var pref = "auto", calm = false;

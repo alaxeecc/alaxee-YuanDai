@@ -433,17 +433,126 @@ def tray_action(text: str, fn) -> threading.Thread:
     return t
 
 
+class HangWatch:
+    """卡住时留下“卡在哪”：每隔一会儿问一下自己的服务（/api/ping）。
+    问之前先让 faulthandler 定个闹钟——它在 C 层面计时，Python 整个卡死（被某个线程占着不放）也照样响——
+    超过 limit 秒没问完，就把所有线程正在做什么写进日志（data/logs/desktop.log）。
+    问完了但慢（超过 slow 秒）也记一行。不改变任何行为，只记录。"""
+
+    def __init__(self, url: str, every: float = 10.0, limit: float = 30.0, slow: float = 5.0,
+                 out=None, ping=None, clock=time.monotonic, window=None):
+        self.url, self.every, self.limit, self.slow = url.rstrip("/"), every, limit, slow
+        self.window = window or (lambda: None)     # 返回远黛窗口的句柄（hwnd）；没有窗口返回 None
+        self.window_hung = False
+        self.out = out
+        self.ping = ping or self._ping
+        self.clock = clock
+        self.stop_event = threading.Event()
+        self.slow_count = 0
+        self.thread: threading.Thread | None = None
+
+    def _ping(self) -> bool:
+        import httpx
+        try:
+            return httpx.get(self.url + "/api/ping", timeout=self.limit + 5).status_code == 200
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _stream(self):
+        out = self.out or sys.stderr
+        try:
+            out.fileno()
+            return out
+        except Exception:  # noqa: BLE001 — 没有真的文件（测试 / 没有日志）：不定闹钟，只记慢
+            return None
+
+    def once(self) -> float:
+        import faulthandler
+        stream = self._stream()
+        armed = False
+        if stream is not None:
+            try:
+                faulthandler.dump_traceback_later(self.limit, repeat=False, file=stream, exit=False)
+                armed = True
+            except Exception:  # noqa: BLE001
+                armed = False
+        t0 = self.clock()
+        ok = self.ping()
+        spent = self.clock() - t0
+        if armed:
+            faulthandler.cancel_dump_traceback_later()
+        self.check_window()
+        if not ok or spent >= self.slow:
+            self.slow_count += 1
+            print(f"[卡顿 {time.strftime('%H:%M:%S')}] 远黛自己的服务{'没回答' if not ok else '回答得很慢'}"
+                  f"（{spent:.1f} 秒）" + ("，超过 %d 秒时已把各线程在做什么写进日志" % self.limit if spent >= self.limit else ""),
+                  flush=True)
+        return spent
+
+    def check_window(self) -> bool | None:
+        """窗口还在处理消息吗（Windows 自己判断“未响应”的同一个办法：发一条空消息，5 秒内没处理就算卡住）。
+        卡住时把各线程在做什么写进日志（每次卡住只写一次）。返回 True 正常 / False 卡住 / None 没法判断。"""
+        hwnd = None
+        try:
+            hwnd = self.window()
+        except Exception:  # noqa: BLE001
+            hwnd = None
+        if not hwnd or sys.platform != "win32":
+            return None
+        try:
+            import ctypes
+            from ctypes import wintypes
+            result = wintypes.DWORD()
+            ok = ctypes.windll.user32.SendMessageTimeoutW(wintypes.HWND(hwnd), 0, 0, 0, 0x0002, 5000,
+                                                          ctypes.byref(result))      # WM_NULL, SMTO_ABORTIFHUNG
+        except Exception:  # noqa: BLE001
+            return None
+        if ok:
+            if self.window_hung:
+                print(f"[卡顿 {time.strftime('%H:%M:%S')}] 窗口又能响应了", flush=True)
+            self.window_hung = False
+            return True
+        if not self.window_hung:
+            self.window_hung = True
+            print(f"[卡顿 {time.strftime('%H:%M:%S')}] 远黛的窗口没响应（5 秒没处理消息），下面是各线程在做什么：", flush=True)
+            stream = self._stream()
+            if stream is not None:
+                try:
+                    import faulthandler
+                    faulthandler.dump_traceback(file=stream, all_threads=True)
+                except Exception:  # noqa: BLE001
+                    pass
+        return False
+
+    def run(self) -> None:
+        while not self.stop_event.wait(self.every):
+            try:
+                self.once()
+            except Exception:  # noqa: BLE001 — 记录工具自己出错不能影响远黛
+                pass
+
+    def start(self) -> "HangWatch":
+        self.thread = threading.Thread(target=self.run, daemon=True, name="hang-watch")
+        self.thread.start()
+        return self
+
+    def stop(self) -> None:
+        self.stop_event.set()
+
+
 def _quiet_streams(data_dir: Path) -> None:
     """pythonw 没有黑窗口，print 和报错没地方去：写进 data/logs/desktop.log。"""
-    if sys.stdout is not None and sys.stderr is not None:
+    # pythonw 从“创建桌面图标”那一步启动时，输出被接到了“空设备”（不是 None），以前那次的记录就丢了：pythonw 一律写日志
+    pythonw = os.path.basename(sys.executable or "").lower() == "pythonw.exe"
+    if sys.stdout is not None and sys.stderr is not None and not pythonw:
         return
     logs = data_dir / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     f = open(logs / "desktop.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115 — 一直开着到退出
     f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} 远黛桌面版启动 =====\n")
-    if sys.stdout is None:
+    if sys.stdout is None or pythonw:
         sys.stdout = f
-    if sys.stderr is None:
+    if sys.stderr is None or pythonw:
         sys.stderr = f
     try:                                            # 真的崩了（不是 Python 报错）也留下是哪一行、哪个线程
         import faulthandler
@@ -502,6 +611,10 @@ def _run(d: Desktop, quiet: bool) -> int:
             open_window(existing, d.data_dir())
         return 0
     print(f"远黛已在后台启动：{d.url}", flush=True)
+    try:
+        HangWatch(d.url, window=lambda: getattr(d.native, "hwnd", None)).start()   # 卡住时把“卡在哪”写进日志
+    except Exception:  # noqa: BLE001
+        pass
     if _run_native(d, quiet):
         d.quit()
         d.wait(timeout=15)

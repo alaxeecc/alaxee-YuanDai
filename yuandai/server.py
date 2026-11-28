@@ -1059,6 +1059,11 @@ class EvalRunIn(BaseModel):
     suite: str = "daily"      # daily 能力评估 / memory 记忆考试（evals/memory_exam.yaml）/ memory_big 记忆大考 / own
 
 
+class ClientLogIn(BaseModel):
+    kind: str = Field(default="error", max_length=20)
+    text: str = Field(default="", max_length=4000)
+
+
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=50_000)
 
@@ -1733,9 +1738,20 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         items = []
         if st.sharer is not None:
             items = [{"id": r["id"], "t": r["t"], "text": r["text"],
-                      "reminder": any(str(a.get("text", "")).startswith("到点说：") for a in r.get("about") or [])}
+                      "reminder": any(str(a.get("tell") or a.get("text") or "").startswith("到点说：")
+                                     for a in r.get("about") or [])}
                      for r in st.sharer.said() if r["id"] > after]
         return {"items": items, "last": st.sharer.last_id if st.sharer else 0}
+
+    client_logs = {"n": 0}
+
+    @app.post("/api/client-log")
+    def client_log(body: ClientLogIn):
+        """页面出错 / 加载完成：写进远黛的日志（桌面版是 data/logs/desktop.log）。一次运行最多记 200 条。"""
+        client_logs["n"] += 1
+        if client_logs["n"] <= 200:
+            print(f"[页面 {time.strftime('%H:%M:%S')}] {body.kind}: {body.text}", flush=True)
+        return {"ok": True}
 
     @app.post("/api/reset")
     def reset():

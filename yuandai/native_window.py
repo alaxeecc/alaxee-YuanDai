@@ -83,6 +83,7 @@ class NativeWindow:
         self._quitting = False
         self._styled = False
         self._mic_hooked = False
+        self.hwnd: int | None = None           # 窗口句柄：卡顿记录（desktop.HangWatch）用来问窗口还响不响应
 
     # -- 主线程：显示窗口，直到 quit()
     def run(self, on_start: Callable[[], None] | None = None) -> None:
@@ -145,6 +146,12 @@ class NativeWindow:
         return False
 
     def _on_shown(self) -> None:
+        if self.hwnd is None:
+            try:
+                self.hwnd = int(self.window.native.Handle.ToInt64())
+                print("远黛的窗口显示出来了", flush=True)
+            except Exception:  # noqa: BLE001
+                pass
         if self._styled:
             return
         try:
@@ -153,6 +160,7 @@ class NativeWindow:
             print(f"标题栏换深色没成功：{e}", flush=True)
 
     def _on_loaded(self) -> None:
+        print("远黛的窗口：页面载入了", flush=True)
         if not self._styled:
             self._on_shown()
         if not self._mic_hooked:
