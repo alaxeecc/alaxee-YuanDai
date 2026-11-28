@@ -87,7 +87,7 @@ function renderMarkdown(src) {
 // 设置页两层分栏：上面一排是大类（模型与花费、声音……），下面是这一类里的几页；一次只看一页，不用长长地往下翻。
 // 记住上次看的是哪一页
 const SET_TAB_KEY = "yuandai-settings-tab";
-const TAB_LOADERS = { ext: () => { loadExtensions(true); loadCatalog(); }, evals: () => loadEvals() };
+const TAB_LOADERS = { ext: () => { loadExtensions(true); loadCatalog(); }, evals: () => loadEvals(), brain: () => loadBrain() };
 function showSettingsTab(tab) {
   const tabs = [...document.querySelectorAll(".set-tab")];
   if (!tabs.some((b) => b.dataset.tab === tab)) tab = "model";
@@ -3501,3 +3501,75 @@ $("#pi-signout").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-syn
 
 // 整个脚本跑到了最后（按钮都接上了）：告诉后台一声，日志里能看出页面是不是半路出错停下了
 if (window.yuandaiReport) window.yuandaiReport("ready", `页面加载完成（${innerWidth}×${innerHeight}）`);
+
+// ================================================================ 本机大脑（远黛自己运行 llama.cpp）
+let brainTimer = null;
+let brainFilled = false;
+function renderBrain(b) {
+  const c = b.conf || {};
+  if (!brainFilled) {             // 只在第一次填表：之后刷新状态不覆盖他正在改的
+    $("#brain-enabled").checked = !!c.enabled;
+    $("#brain-gguf").value = c.gguf || "";
+    $("#brain-engine").value = c.engine || "";
+    $("#brain-thinking").value = b.thinking || "auto";
+    $("#brain-yield").checked = c.yield_to_heavy !== false;
+    $("#brain-ctx").value = String(c.ctx || 32768);
+    $("#brain-parallel").value = String(c.parallel || 2);
+    $("#brain-batch").value = String(c.batch || 2048);
+    $("#brain-kv").checked = c.kv_q8 !== false;
+    $("#brain-extra").value = c.extra || "";
+    brainFilled = true;
+  }
+  $("#brain-status").dataset.state = b.status;
+  $("#brain-state").textContent = b.status_text || b.status;
+  $("#brain-error").textContent = b.error || (c.enabled && b.problem ? b.problem : "");
+  const job = b.engine_job || {};
+  $("#brain-engine-hint").textContent = job.running ? job.progress : job.error ? job.error
+    : b.engine ? "现在用的：" + b.engine + (b.minimal ? "（版本较老，只用了最基本的参数）" : "") : "还没有引擎";
+  $("#brain-download").disabled = !!job.running;
+  $("#brain-used").textContent = (b.used_by || []).length ? "现在在用它的：" + b.used_by.join("、")
+    : "还没有哪个任务在用它：点上面“用它当……”，或在“选模型 / 按任务分工”里选“远黛自己运行（本机大脑）”。";
+  $("#brain-log").textContent = b.log || "（还没有）";
+  const busy = job.running || b.status === "starting";
+  clearTimeout(brainTimer);
+  if (busy && $(".set-pane[data-pane=brain]").classList.contains("active")) brainTimer = setTimeout(loadBrain, 2000);
+}
+async function loadBrain() {
+  try { renderBrain(await api("/api/brain")); } catch (e) { $("#brain-result").textContent = e.message; }
+}
+function brainForm() {
+  return {
+    enabled: $("#brain-enabled").checked, gguf: $("#brain-gguf").value.trim(), engine: $("#brain-engine").value.trim(),
+    thinking: $("#brain-thinking").value, yield_to_heavy: $("#brain-yield").checked,
+    ctx: +$("#brain-ctx").value, parallel: +$("#brain-parallel").value, batch: +$("#brain-batch").value,
+    kv_q8: $("#brain-kv").checked, extra: $("#brain-extra").value,
+  };
+}
+async function brainAction(path, body, okText) {
+  const out = $("#brain-result");
+  out.textContent = "…"; out.className = "test-result";
+  try {
+    renderBrain(await api(path, body === undefined ? {} : body));
+    out.textContent = okText; out.className = "test-result ok";
+  } catch (e) { out.textContent = e.message; out.className = "test-result err"; }
+}
+$("#brain-save").addEventListener("click", () => brainAction("/api/brain", brainForm(), "已保存"));
+$("#brain-restart").addEventListener("click", () => brainAction("/api/brain/restart", {}, "正在重新启动"));
+$("#brain-download").addEventListener("click", () => brainAction("/api/brain/engine", {}, "开始下载"));
+$("#brain-use").addEventListener("click", async () => {
+  await brainAction("/api/brain/use", { roles: ["main", "strong", "background"] }, "日常、复杂任务和后台都换成本机大脑了（备用不变）");
+  if (typeof loadState === "function") loadState();
+});
+$("#brain-scan").addEventListener("click", async () => {
+  const out = $("#brain-scan-result"), list = $("#brain-gguf-list");
+  out.textContent = "正在找（最多十来秒）…";
+  try {
+    const r = await api("/api/brain/scan", {});
+    list.innerHTML = "";
+    if (!r.found.length) { out.textContent = "没找到 .gguf 文件，可以直接把路径粘贴进来"; list.hidden = true; return; }
+    list.append(el("option", "", `找到 ${r.found.length} 个，选一个…`));
+    r.found.forEach((f) => { const o = el("option", "", `${f.name}（${f.gb} GB）`); o.value = f.path; list.append(o); });
+    list.hidden = false; out.textContent = "";
+  } catch (e) { out.textContent = e.message; }
+});
+$("#brain-gguf-list").addEventListener("change", (e) => { if (e.target.value) $("#brain-gguf").value = e.target.value; });

@@ -160,6 +160,24 @@ class StreamAbandoned(Exception):
     """这一步已经被停下 / 超时了：不再要模型后面写的字（由边写边传的回调抛出，中止读取）。"""
 
 
+# ---------------------------------------------------------------- 想不想（本机模型的思考模式）
+_think = threading.local()
+
+
+def thinking(flag: bool | None, fn: Callable[[], Any]) -> Any:
+    """在“想 / 不想”下做 fn（fn 里发给本机模型的请求带上 enable_thinking）。None = 不管，跟着模型程序的设置。"""
+    prev = getattr(_think, "flag", None)
+    _think.flag = flag
+    try:
+        return fn()
+    finally:
+        _think.flag = prev
+
+
+def current_thinking() -> bool | None:
+    return getattr(_think, "flag", None)
+
+
 def is_local_url(url: str) -> bool:
     """模型接口是不是在本机 / 局域网（本机模型：重发请求只会让它再从头算一遍）。"""
     host = (urlparse(url or "").hostname or "").lower()
@@ -368,6 +386,7 @@ class OpenAICompatibleClient:
         # 累计用掉的 token（接口在回复里报告了才有；边写边传的回复大多不报告）。评估 Skills 时用来比较花费
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "reported": 0}
         self._no_stream_usage = False        # 这个接口不认 stream_options（边写边传时不报告用量）
+        self._no_think_switch = False        # 这个接口不认 chat_template_kwargs（想不想的开关）
         headers = {"Content-Type": "application/json"}
         if settings.api_key:  # 本地模型通常不需要 key，没有就不发认证头
             headers["Authorization"] = f"Bearer {settings.api_key}"
@@ -395,6 +414,22 @@ class OpenAICompatibleClient:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
+        flag = current_thinking()
+        if flag is not None and self.local and not self._no_think_switch:
+            # llama.cpp（LocModel、LM Studio、远黛自己运行的本机大脑都是它）认这个：这一句想不想，不用去软件里点开关
+            payload["chat_template_kwargs"] = {"enable_thinking": bool(flag)}
+            try:
+                return self._chat(payload, on_text, on_reasoning, on_alive)
+            except RuntimeError as e:
+                text = str(e)
+                if not (("返回 400" in text or "返回 422" in text)
+                        and any(w in text for w in ("chat_template_kwargs", "enable_thinking", "extra", "Extra"))):
+                    raise                                # 别的原因的错：照常报
+                self._no_think_switch = True          # 这个程序不认：以后不带了，跟着它自己的设置
+                payload.pop("chat_template_kwargs", None)
+        return self._chat(payload, on_text, on_reasoning, on_alive)
+
+    def _chat(self, payload: dict, on_text, on_reasoning, on_alive) -> dict:
         hooks = Hooks(on_text, on_reasoning, on_alive)
         if hooks.any:
             streamed = dict(payload, stream=True)

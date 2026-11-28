@@ -8,6 +8,7 @@ from typing import Any, Mapping
 
 import yaml
 
+from .local_brain import BrainConf
 from .meaning import resolve as meaning_resolve
 from .providers import clean_customs
 from .routing import resolve as routing_resolve
@@ -54,6 +55,11 @@ class Settings:
     meaning: dict = field(default_factory=dict)
     # 按任务选模型（routing.resolve 的结果）：复杂任务、后台的事各用哪个模型，检查员用哪个；空 = 全用日常模型
     routes: dict = field(default_factory=dict)
+    # 本机模型想不想（思考模式）：auto = 她按情况定（聊天不想、要动脑和做事时想）；on / off = 一直想 / 一直不想；
+    # server = 不管，跟着模型程序自己的设置。只对本机模型（llama.cpp 一类）起作用
+    thinking: str = "auto"
+    # 远黛自己运行的本机大脑（local_brain.py）：模型文件、引擎、参数；enabled 才会启动
+    brain: BrainConf = field(default_factory=BrainConf)
     memory_auto: bool = True              # 对话停下来以后，自动从聊天里整理出要记住的事（多一次模型调用）
     # 花费与省钱（usage.resolve 的结果）：每月预算、UE 开着时本机模型让出显卡、复杂任务什么时候换强模型、用户填的价
     cost: dict = field(default_factory=lambda: cost_resolve({}))
@@ -212,6 +218,9 @@ def load_settings(
         verify="off" if str(raw.get("verify", "auto")).lower() in ("off", "false", "0", "no") else "auto",
         repair_rounds=max(0, min(3, int(b.get("repair_rounds", 1)))),
         memory_auto=str((raw.get("memory") or {}).get("auto", True)).lower() not in ("off", "false", "0", "no"),
+        brain=BrainConf.load(raw.get("brain")),
+        thinking=(str(raw.get("thinking") or "auto").lower() if str(raw.get("thinking") or "auto").lower()
+                  in ("auto", "on", "off", "server") else "auto"),
         meaning=meaning_resolve(raw.get("meaning"), env),
         routes=routing_resolve(raw, env, clean_customs(raw.get("custom_providers"))),
         cost=cost_resolve(raw.get("cost")),

@@ -274,6 +274,7 @@
         <nav class="set-tabs" id="set-tabs" role="tablist">
           <button type="button" class="set-tab" role="tab" data-group="models" data-tab="model">选模型</button>
           <button type="button" class="set-tab" role="tab" data-group="models" data-tab="routing">按任务分工</button>
+          <button type="button" class="set-tab" role="tab" data-group="models" data-tab="brain">本机大脑</button>
           <button type="button" class="set-tab" role="tab" data-group="models" data-tab="cost">花费</button>
           <button type="button" class="set-tab" role="tab" data-group="voice" data-tab="voice">语音</button>
           <button type="button" class="set-tab" role="tab" data-group="look" data-tab="appearance">界面外观</button>
@@ -461,6 +462,67 @@
             <button type="button" id="r-test" class="ghost small">测试这几个模型</button>
             <span id="r-result" class="test-result"></span>
           </div>
+        </div>
+        </div>
+        <div class="set-pane" data-pane="brain">
+        <div class="card" id="brain-card">
+          <h3>本机大脑 <span class="hint">远黛自己运行本机模型，不用另开 LocModel / LM Studio</span></h3>
+          <p class="hint">她自己开模型（llama.cpp）：<b>每句话想不想她自己定</b>（随口聊天不想、回得快；算账、做决定、做事时先想），参数她来调，<b>开 UE 时她自己把模型停掉、让出显卡</b>，UE 关了再开起来；跟着远黛一起开、一起关。LocModel / LM Studio 下好的模型文件（.gguf）可以直接用。</p>
+          <div class="brain-status" id="brain-status"><span class="brain-dot"></span><b id="brain-state">没开</b><span id="brain-error" class="hint"></span></div>
+          <label class="switch-line">
+            <input type="checkbox" id="brain-enabled">
+            <span><b>让远黛自己运行本机模型</b><small>打开后远黛一启动就加载模型（大模型第一次要一两分钟）</small></span>
+          </label>
+          <label class="field">
+            <span><b>模型文件（GGUF）</b> <small class="hint">例如 Qwen3.6-35B-A3B-Q4_K_M.gguf</small></span>
+            <div class="input-with-btn">
+              <input id="brain-gguf" placeholder="D:\Models\xxx.gguf" spellcheck="false" autocomplete="off">
+              <button type="button" id="brain-scan" class="ghost small">在电脑上找</button>
+            </div>
+            <select id="brain-gguf-list" hidden></select>
+            <small id="brain-scan-result" class="hint"></small>
+          </label>
+          <label class="field">
+            <span><b>引擎（llama-server）</b> <small class="hint">空着 = 用远黛自己下载的。也可以填 LocModel 装好的 llama-server 所在文件夹</small></span>
+            <div class="input-with-btn">
+              <input id="brain-engine" placeholder="空着就用自己下载的" spellcheck="false" autocomplete="off">
+              <button type="button" id="brain-download" class="ghost small">下载引擎</button>
+            </div>
+            <small id="brain-engine-hint" class="hint"></small>
+          </label>
+          <label class="field">
+            <span><b>想不想</b> <small class="hint">本机模型的“思考模式”</small></span>
+            <select id="brain-thinking">
+              <option value="auto">她按情况定（聊天不想、要动脑和做事时想）</option>
+              <option value="off">一直不想（最快）</option>
+              <option value="on">一直想（最稳，但每句都要多等）</option>
+              <option value="server">不管，跟着模型程序自己的设置</option>
+            </select>
+          </label>
+          <label class="switch-line"><input type="checkbox" id="brain-yield"><span><b>UE 开着时停掉</b><small>把显存让给 UE；这时候用“按任务分工”里的备用模型</small></span></label>
+          <details class="pi-how">
+            <summary>参数（一般不用改）</summary>
+            <label class="field"><span>上下文长度 <small class="hint">几路共用；越大越占显存</small></span>
+              <select id="brain-ctx"><option value="16384">16K</option><option value="32768">32K</option><option value="65536">64K</option><option value="131072">128K</option></select></label>
+            <label class="field"><span>几路同时 <small class="hint">2 = 聊天一路、后台的事一路，后台不会挤掉聊天读过的内容</small></span>
+              <select id="brain-parallel"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></label>
+            <label class="field"><span>一次读多少 <small class="hint">越大读长提示越快，也多占一点显存</small></span>
+              <select id="brain-batch"><option value="512">512</option><option value="1024">1024</option><option value="2048">2048</option><option value="4096">4096</option></select></label>
+            <label class="switch-line"><input type="checkbox" id="brain-kv"><span><b>压缩记忆缓存（8 位）</b><small>省一半显存，几乎不影响效果</small></span></label>
+            <label class="field"><span>额外参数 <small class="hint">原样加在启动命令后面，不懂就空着</small></span>
+              <input id="brain-extra" spellcheck="false" autocomplete="off"></label>
+          </details>
+          <div class="test-row">
+            <button type="button" id="brain-save" class="primary small">保存</button>
+            <button type="button" id="brain-restart" class="ghost small">重新启动</button>
+            <button type="button" id="brain-use" class="ghost small">用它当日常、复杂任务和后台的模型</button>
+            <span id="brain-result" class="test-result"></span>
+          </div>
+          <small id="brain-used" class="hint"></small>
+          <details class="pi-how">
+            <summary>运行记录</summary>
+            <pre id="brain-log" class="brain-log"></pre>
+          </details>
         </div>
         </div>
         <div class="set-pane" data-pane="cost">

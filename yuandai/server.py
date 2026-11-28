@@ -40,6 +40,7 @@ from . import gestures
 from . import hello as hl
 from . import improve as imp
 from . import life
+from . import local_brain as lb
 from . import memory_exam
 from . import pi_cloud as pc
 from . import routing
@@ -241,6 +242,12 @@ class AppState:
         self.ledger: usage.UsageLedger | None = None    # 记账（usage.py）
         self.gate: usage.Gate | None = None
         self.heavy = usage.HeavyApps(lambda: self.cost()["heavy_apps"])   # UE 开着没有
+        # 她自己运行的本机模型（local_brain.py）：跟着远黛开关，UE 开着时让出显卡
+        self.brain: lb.LocalBrain | None = None
+        self.brain_popen = None                  # 测试时换成假的进程
+        self.brain_transport: httpx.BaseTransport | None = None
+        self.brain_every = 5.0
+        self.brain_stop = threading.Event()
         self.mind_stop = threading.Event()
         self.presence: dict[str, dict] = {}       # 开着的远黛页面：{"visible", "since", "seen"}
         self.presence_lock = threading.Lock()
@@ -349,6 +356,12 @@ class AppState:
         self.agent.world_prompt = self.world_prompt
         self.agent.world_parts = self.world_parts
         self.settings = settings
+        if self.brain is None or self.brain.root != settings.data_dir / "brain":
+            if self.brain is not None:
+                self.brain.stop()
+            kw = {"popen": self.brain_popen} if self.brain_popen is not None else {}
+            self.brain = lb.LocalBrain(settings.data_dir, lambda: self.settings.brain, self.heavy,
+                                       transport=self.brain_transport, **kw)
         if self.world_hub is not None:
             self.world_hub.world.retry_soon()   # 换了模型/设置：上次没想成的，马上再想（不等 10 分钟）
 
@@ -846,6 +859,16 @@ class AppState:
             self.start_study()           # 复盘出了新题、或发现有题退步了：照常趁空闲练（一天最多几道）
         return rec
 
+    def brain_loop(self) -> None:
+        """隔几秒看一眼本机大脑：设置开着就让它一直在运行，UE 开着就停，意外退出就重开。"""
+        while not self.brain_stop.wait(self.brain_every):
+            try:
+                if self.brain is not None:
+                    self.brain.tick()
+            except Exception:  # noqa: BLE001
+                import traceback
+                traceback.print_exc()
+
     def mind_loop(self) -> None:
         while self.mind_every and not self.mind_stop.wait(self.mind_every):
             try:
@@ -1321,6 +1344,23 @@ def _list_models(base_url: str, api_key: str, transport: httpx.BaseTransport | N
     return sorted(seen.values(), key=lambda m: (m["kind"] != "chat", m["id"].lower()))
 
 
+class BrainIn(BaseModel):
+    enabled: bool | None = None
+    gguf: str | None = Field(None, max_length=1000)
+    engine: str | None = Field(None, max_length=1000)
+    ctx: int | None = None
+    parallel: int | None = None
+    batch: int | None = None
+    kv_q8: bool | None = None
+    yield_to_heavy: bool | None = None
+    extra: str | None = Field(None, max_length=500)
+    thinking: str | None = None
+
+
+class BrainUseIn(BaseModel):
+    roles: list[str] = Field(default_factory=lambda: ["main", "strong", "background"])
+
+
 def _remember_recent(local: dict, provider: str, base_url: str, model: str) -> None:
     """记录最近用过的模型（最多 8 个），供对话页快速切换。"""
     # 同一个地址可以添加成多个自定义接口（例如不同的 Key），所以按“服务 + 地址 + 模型”去重
@@ -1440,8 +1480,16 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if st.mind_every:
             st.mind_stop.clear()
             threading.Thread(target=st.mind_loop, name="yuandai-mind", daemon=True).start()
+        if st.brain_every:
+            st.brain_stop.clear()
+            if st.brain is not None and st.settings.brain.enabled:
+                await asyncio.to_thread(st.brain.tick)      # 一开远黛就开始加载模型，不等第一个 5 秒
+            threading.Thread(target=st.brain_loop, name="yuandai-brain", daemon=True).start()
         yield
         st.mind_stop.set()
+        st.brain_stop.set()
+        if st.brain is not None:
+            await asyncio.to_thread(st.brain.stop)      # 本机大脑跟着远黛一起关，不留着占显存
         from .jobs import JOBS
         await asyncio.to_thread(JOBS.stop_all)     # 她开的后台命令一起结束，不留没人管的进程
         if st.face_sender is not None:
@@ -1811,6 +1859,94 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if entry["key_env"].startswith("YUANDAI_KEY_") and entry["key_env"] in cfg.read_env_file(st.env_path):
             cfg.write_env_value(st.env_path, entry["key_env"], "")
         return {"ok": True, "state": get_state()}
+
+    # ----- 本机大脑（local_brain.py）：远黛自己运行 llama.cpp
+    def _brain_info() -> dict:
+        info = st.brain.info()
+        s_ = st.settings
+        uses = [name for role, name in (("main", "日常"),) if s_.base_url.rstrip("/") == st.brain.url]
+        routes = s_.routes or {}
+        uses += [routing.ROLES[r] for r in routing.ROLES
+                 if (routes.get(r) or {}).get("enabled") and str((routes.get(r) or {}).get("base_url", "")).rstrip("/")
+                 == st.brain.url]
+        info["used_by"] = uses
+        info["thinking"] = s_.thinking
+        return info
+
+    @app.get("/api/brain")
+    def brain_get():
+        return _brain_info()
+
+    @app.post("/api/brain")
+    def brain_save(body: BrainIn):
+        """保存本机大脑的设置。开着的话按新设置重新启动。"""
+        local = cfg.read_local_settings(st.local_path)
+        old = lb.BrainConf.load(local.get("brain"))
+        raw = {**old.dump(), **{k: v for k, v in body.model_dump().items() if v is not None and k != "thinking"}}
+        conf = lb.BrainConf.load(raw)
+        if conf.gguf and not Path(conf.gguf).expanduser().is_file():
+            raise HTTPException(400, f"找不到这个模型文件：{conf.gguf}")
+        if conf.engine and lb.find_server(Path(conf.engine)) is None:
+            raise HTTPException(400, f"这里没找到 llama-server：{conf.engine}")
+        local["brain"] = conf.dump()
+        if body.thinking is not None:
+            if body.thinking not in ("auto", "on", "off", "server"):
+                raise HTTPException(400, f"不认识的思考设置：{body.thinking}")
+            local["thinking"] = body.thinking
+        cfg.write_local_settings(local, st.local_path)
+        with st.lock:
+            st.reload()
+        changed = {k: v for k, v in conf.dump().items() if old.dump().get(k) != v and k != "enabled"}
+        if not conf.enabled:
+            st.brain.stop()
+        elif changed or not old.enabled or st.brain.status in (lb.FAILED, lb.OFF):
+            threading.Thread(target=st.brain.restart, daemon=True, name="brain-restart").start()
+        return _brain_info()
+
+    @app.post("/api/brain/restart")
+    def brain_restart():
+        if not st.settings.brain.enabled:
+            raise HTTPException(400, "本机大脑还没打开")
+        why = st.brain.problem()
+        if why:
+            raise HTTPException(400, why)
+        threading.Thread(target=st.brain.restart, daemon=True, name="brain-restart").start()
+        return _brain_info()
+
+    @app.post("/api/brain/engine")
+    def brain_engine():
+        """从 GitHub 下载 llama.cpp 官方构建（后台下载，界面隔几秒看一次进度）。"""
+        st.brain.download_engine()
+        return _brain_info()
+
+    @app.post("/api/brain/scan")
+    def brain_scan():
+        """找电脑上已经下好的 GGUF 模型文件（LocModel / LM Studio / 下载文件夹……）。"""
+        found = lb.scan_ggufs(lb.default_roots())
+        return {"found": found}
+
+    @app.post("/api/brain/use")
+    def brain_use(body: BrainUseIn):
+        """把本机大脑设成日常 / 复杂任务 / 后台的模型（“备用”留着，本机大脑让给 UE 时有它顶上）。"""
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完或先停止再改")
+        local = cfg.read_local_settings(st.local_path)
+        p = get_provider("yuandai")
+        if "main" in body.roles:
+            local["provider"] = "yuandai"
+            local["model"] = {**(local.get("model") or {}), "base_url": st.brain.url, "model": lb.ALIAS,
+                              "api_key_env": p["key_env"]}
+            _remember_recent(local, "yuandai", st.brain.url, lb.ALIAS)
+        routing_ = local.get("routing") if isinstance(local.get("routing"), dict) else {}
+        for role in ("strong", "background"):
+            if role in body.roles:
+                routing_[role] = {"provider": "yuandai", "model": lb.ALIAS}
+        if routing_:
+            local["routing"] = routing_
+        cfg.write_local_settings(local, st.local_path)
+        with st.lock:
+            st.reload()
+        return _brain_info()
 
     @app.post("/api/local/scan")
     def scan_local():
