@@ -1038,9 +1038,10 @@ async function loadMemories() {
 
 // 一条记忆现在是什么情况：active 在用 / merged 被合并 / corrected 被更正 / denied 你否定的
 function memState_(m) { return (m.info && m.info.state) || (m.status === "active" ? "active" : "denied"); }
-const KIND_ORDER = ["fact", "preference", "plan", "event", "episode", "lesson", "other"];
+const KIND_ORDER = ["fact", "preference", "plan", "event", "episode", "self", "lesson", "other"];
 const KIND_NOTE = { fact: "你是谁、身边的人和事", preference: "你喜欢什么、希望她怎么做", plan: "你打算做的事", event: "发生过的事",
-  episode: "哪天聊了什么、她给过什么建议、你最后怎么定的", lesson: "她被你纠正后总结的做事方法", other: "" };
+  episode: "哪天聊了什么、她给过什么建议、你最后怎么定的", self: "她说过的喜好、看法、她自己的小事，和答应你的事",
+  lesson: "她被你纠正后总结的做事方法", other: "" };
 const GROUP_PREVIEW = 5, GROUP_PAGE = 30;
 function kindOf(m) { return KIND_ORDER.includes(m.kind) ? m.kind : "other"; }
 function memMatches(m, q) {
@@ -1056,7 +1057,7 @@ function renderMemoryPage() {
   // 概况
   $("#mem-total").textContent = active.length;
   const week = active.filter((m) => m.created_at && Date.now() / 1000 - m.created_at < 7 * 86400).length;
-  const guessed = active.filter((m) => m.source === "agent_inferred" && m.kind !== "lesson" && m.kind !== "episode").length;
+  const guessed = active.filter((m) => m.source === "agent_inferred" && !NOT_ABOUT_YOU.includes(m.kind)).length;
   $("#mem-sub").textContent = [week ? `最近 7 天新记了 ${week} 件` : "最近 7 天没有新记的",
     guessed ? `${guessed} 件是她猜的` : "", old.length ? `${old.length} 条改过或否定过` : ""].filter(Boolean).join(" · ");
   // 类别
@@ -1138,7 +1139,9 @@ $("#mem-search").addEventListener("input", (e) => {
   memSearchTimer = setTimeout(() => { memState.query = e.target.value; renderMemoryPage(); }, 120);
 });
 
-const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "学到的", episode: "聊过的事" };
+const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "学到的", episode: "聊过的事", self: "她自己" };
+const NOT_ABOUT_YOU = ["lesson", "episode", "self"];            // 不是“关于你”的：不算“远黛猜的”
+const SELF_RETIRED = ["做到了或不用了：", "她后来说："];        // 她自己收起来的“她自己”（selfhood.py）
 const MEMORY_VIA = { agent: "聊天时记下", auto: "自动整理", manual: "手动添加", evolve: "自己练习学到" };
 
 function renderKeeper(k) {
@@ -1258,6 +1261,7 @@ $("#memory-auto").addEventListener("change", async (e) => {
 
 function memWho(m) {
   if (m.kind === "lesson" && (m.tags || []).some((t) => t.startsWith("tool:"))) return "她做事时自己摸索的";
+  if (m.kind === "self" && m.source === "agent_inferred") return "她自己说的";
   return m.kind === "lesson" ? "她从你的纠正里学的" : m.kind === "episode" ? "聊天后整理" : m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的";
 }
 // 记忆的日子：最近的说“今天 / 昨天 / 3 天前”，更早的说几月几日（不是今年再带上年份）
@@ -1282,7 +1286,7 @@ function renderMemory(m, byId = {}) {
   const meta = el("div", "m-meta");
   // “你说的 · 手动添加”说的是一回事：你自己写进来的就叫“你写的”
   const typed = m.via === "manual" && memWho(m) === "你说的";
-  meta.append(el("span", "who " + (m.source === "agent_inferred" && m.kind !== "lesson" && m.kind !== "episode" ? "guess" : ""), typed ? "你写的" : memWho(m)));
+  meta.append(el("span", "who " + (m.source === "agent_inferred" && !NOT_ABOUT_YOU.includes(m.kind) ? "guess" : ""), typed ? "你写的" : memWho(m)));
   if (m.created_at) meta.append(el("span", "", memDate(m.created_at)));
   if (MEMORY_VIA[m.via] && !typed && m.kind !== "episode") meta.append(el("span", "", MEMORY_VIA[m.via]));
   if (state !== "active" && MEMORY_KINDS[m.kind]) meta.append(el("span", "tag", MEMORY_KINDS[m.kind]));
@@ -1294,7 +1298,10 @@ function renderMemory(m, byId = {}) {
   else if (state === "corrected") meta.append(el("span", "badge warn", "已更正"));
   else if (state === "denied") {
     const last = (m.events || []).filter((e) => e.action === "negated").pop();
-    meta.append(el("span", "badge neg", "已否定" + (last && last.reason ? `：${last.reason}` : "")));
+    const why = (last && last.reason) || "";
+    const retired = m.kind === "self" && SELF_RETIRED.find((p) => why.startsWith(p));
+    if (retired) meta.append(el("span", "badge", (retired === SELF_RETIRED[0] ? "收起来了：" : "改了主意：") + why.slice(retired.length)));
+    else meta.append(el("span", "badge neg", "已否定" + (why ? `：${why}` : "")));
   }
   // 展开看：依据、合并来历、被谁替代
   const toolNote = (m.tags || []).some((t) => t.startsWith("tool:"));     // 她做事时自己摸索的工具经验（detours.py）
@@ -1306,7 +1313,8 @@ function renderMemory(m, byId = {}) {
   const more = body;
   const inner = el("div", "m-more-body m-more");
   if (m.evidence) inner.append(el("div", "m-evidence", toolNote ? `那次：${m.evidence}` : m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”`
-    : m.kind === "episode" ? `那天你先说的是：“${m.evidence}”` : `依据：“${m.evidence}”`));
+    : m.kind === "episode" ? `那天你先说的是：“${m.evidence}”` : m.kind === "self" && m.source === "agent_inferred" ? `她说的：“${m.evidence}”`
+    : `依据：“${m.evidence}”`));
   if ((info.parts || []).length) {
     inner.append(el("div", "m-sub", "由这几条合成："));
     const ul = el("ul", "m-parts");

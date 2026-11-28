@@ -154,8 +154,11 @@ class Handler(BaseHTTPRequestHandler):
             # 被纠正：“不是这样的，我说的晚点是晚上九点以后” → 学到一条做事方法
             lessons = [{"lesson": "用户说“晚点”一般指晚上九点以后，约时间时按这个理解",
                         "evidence": "我说的晚点是晚上九点以后"}] if "我说的晚点是晚上九点以后" in recent else []
-            msg = {"role": "assistant", "content": json.dumps({"memories": found, "corrections": [], "lessons": lessons},
-                                                              ensure_ascii=False)}
+            # 她自己说过的（selfhood.py）：依据是她回答里的原话
+            mine = [{"kind": "taste", "content": "远黛说她也很喜欢狗", "evidence": "收到：我家的狗叫旺财"}] \
+                if "远黛：收到：我家的狗叫旺财" in recent else []
+            msg = {"role": "assistant", "content": json.dumps({"memories": found, "corrections": [], "lessons": lessons,
+                                                               "self_notes": mine}, ensure_ascii=False)}
         elif msgs[0]["role"] == "user" and text.startswith("你是远黛的改进顾问"):
             # 自我改进：提出一条通用的心得（不含任何任务答案）
             msg = {"role": "assistant", "content": json.dumps({

@@ -169,7 +169,8 @@ def crowd_scenario(built: dict, sessions: list[dict], crowd: int, keeper_llm_get
     last = _ts(sessions[-1]["date"], 23) + 6 * 86400
     built["crowd"] = add_noise(memory, crowd, first, last)
     core = CoreIndex(mem_dir / "core.json")
-    facts = [m for m in memory.list_all() if m.status == ACTIVE and m.kind not in (LESSON, EPISODE)]
+    from .memory import NOT_ABOUT_HIM
+    facts = [m for m in memory.list_all() if m.status == ACTIVE and m.kind not in NOT_ABOUT_HIM]
     for _attempt in range(3):          # 模型的回答不合格式的那批，再判断两次
         try:
             core.classify(facts, keeper_llm_getter, limit=10 ** 6, should_stop=should_stop)
