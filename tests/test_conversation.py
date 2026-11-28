@@ -232,3 +232,29 @@ def test_agent_records_time_and_tells_her_after_a_night(settings):
     bg = sent[-1]["content"]
     assert bg.startswith("早\n\n【此刻的背景")
     assert "此刻：2026-11-28 周六 08:30\n他这句话离上一句隔了" in bg and "别当成现在" in bg
+
+
+def test_when_she_speaks_up_yesterday_is_not_just_now():
+    h = [{"role": "assistant", "content": "早呀", "proactive": {"t": at(27, 20)}},
+         {"role": "user", "content": "明天上午面试", "t": at(27, 21)},
+         {"role": "assistant", "content": "加油", "t": at(27, 21, 1)},
+         {"role": "user", "content": "坏的", "failed": True, "t": at(27, 21, 2)},
+         {"role": "assistant", "content": "出错了", "error": True, "t": at(27, 21, 2)}]
+    ctx = conv.short_context(h, at(28, 9))
+    assert ctx == [{"role": "user", "content": "〔11-27 周五 21:00〕明天上午面试"}, {"role": "assistant", "content": "加油"}]
+    note = conv.gap_note(h, at(28, 9), proactive=True)
+    assert note.startswith("你们上一句话是 12 小时前（11-27 周五 21:01）") and "别当成现在" in note
+
+
+def test_reminder_prompt_carries_the_time(settings):
+    from yuandai.reminders import Reminders, compose
+    llm = MockLLM([{"role": "assistant", "content": "面试加油！"}])
+    agent = Agent(settings, llm, ToolRegistry(settings), FileMemoryService(settings.memory_file))
+    agent.now = lambda: at(28, 8, 30)
+    agent._history.extend([{"role": "user", "content": "明天上午面试", "t": at(27, 21)},
+                           {"role": "assistant", "content": "加油", "t": at(27, 21)}])
+    rem = Reminders(settings.data_dir / "r.json", clock=agent.now)
+    item = {"id": "r1", "what": "提醒他面试", "due": at(28, 8, 30), "created_at": at(27, 21)}
+    text, _, _ = compose(agent, item, rem, timeout=5)
+    sent = llm.calls[0]
+    assert sent[1]["content"].startswith("〔11-27 周五 21:00〕") and "不是“刚才”" in sent[-1]["content"]

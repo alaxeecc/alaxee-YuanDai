@@ -137,16 +137,29 @@ def stamped(recent: list[dict], now: float | None = None) -> list[dict]:
     return out
 
 
-def gap_note(history: list[dict], now: float) -> str:
-    """这句话离上一句隔了多久（隔了 GAP 以上才说）；换了一天，提醒“今天/明天”是按那天说的。"""
+def gap_note(history: list[dict], now: float, proactive: bool = False) -> str:
+    """这句话离上一句隔了多久（隔了 GAP 以上才说）；换了一天，提醒“今天/明天”是按那天说的。
+    proactive：她要主动开口（到点提醒、想分享），说的是“你们上一句话是多久以前”。"""
     last = next((msg_time(m) for m in reversed(_plain(history)) if msg_time(m)), 0.0)
     if not last or now - last < GAP:
         return ""
     from .reminders import ago_text
-    out = f"他这句话离上一句隔了 {ago_text(now - last)}（上一句是 {stamp_label(last)}）。"
+    if proactive:
+        out = f"你们上一句话是 {ago_text(now - last)}前（{stamp_label(last)}）说的，不是“刚才”。"
+    else:
+        out = f"他这句话离上一句隔了 {ago_text(now - last)}（上一句是 {stamp_label(last)}）。"
     if _day(now) != _day(last):
         out += "前面对话里的“今天”“明天”“刚才”是按当时说的，别当成现在。"
     return out
+
+
+def short_context(history: list[dict], now: float, n: int = 6) -> list[dict]:
+    """她主动开口时带的最近几句（到点提醒、想分享）：标好时间，从他说的话开始（有的接口要求）。"""
+    from .agent import plain_context
+    ctx = plain_context(stamped(_plain(history)[-n:], now))
+    while ctx and ctx[0]["role"] != "user":
+        ctx.pop(0)
+    return ctx
 
 
 def _dialog(msgs: list[dict], clip: int = 600) -> str:
