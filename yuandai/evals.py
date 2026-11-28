@@ -472,6 +472,11 @@ def list_reports(data_dir: Path, limit: int = 20) -> list[dict]:
                                            "summary", "complete", "stopped", "verify", "aborted", "purpose",
                                            "planning", "keeper_model")})
         out[-1]["suite"] = r.get("suite") or "daily"     # daily 能力评估 / memory 记忆考试
+        if r.get("crowd"):          # 记忆大考：混进了几条别的记忆，其中几条被误当成常记着、几条没判断完
+            scs = (r.get("scenarios") or {}).values()
+            out[-1]["crowd"] = r["crowd"]
+            out[-1]["noise_core"] = sum(int(x.get("noise_core") or 0) for x in scs)
+            out[-1]["core_count"] = sum(int((x.get("core") or {}).get("core") or 0) for x in scs)
     return out
 
 

@@ -9,6 +9,11 @@
   每道题在整理结果的一份拷贝上提问，互不影响。
 - 整理用“后台的事”的模型（和平时一样），回答用当前的对话模型。
 - 报告和能力评估放在一起（data/evals/），suite 字段是 "memory"；自我改进不会拿它当基准。
+
+**大考**（crowd，2026-11-27）：平时用久了记忆会有几百条，放不进系统提示，只能挑。小考的记忆量放得下，考不出“挑得准不准”。
+大考在整理完以后再混进 crowd 条别的、琐碎的记忆（`add_noise`，日期分布在这几个月里，内容和题目无关、不和答案冲突），
+然后像平时空闲时一样让后台的模型判断哪些该“常记着”（memory_core），再提问。报告里写着混进了多少条、
+哪些真记忆被判成常记着、有几条琐事也被判成了常记着。
 """
 from __future__ import annotations
 
@@ -32,6 +37,7 @@ from .config import PROJECT_ROOT, Settings
 from .memory import ACTIVE, KINDS, FileMemoryService, day_label, describe
 from .memory_keeper import PROMPT as KEEPER_PROMPT, MemoryKeeper
 from .tasks import ANSWERED
+from .memory import Memory
 
 DEFAULT_EXAM = PROJECT_ROOT / "evals" / "memory_exam.yaml"
 SUITE = "memory"
@@ -109,6 +115,73 @@ def runtime_fingerprint(guidance: list[str]) -> str:
     """能力评估的指纹 + 整理记忆提示词：两边哪个改了，成绩都不再直接可比。"""
     h = hashlib.sha256(KEEPER_PROMPT.encode("utf-8")).hexdigest()[:6]
     return f"{evals.runtime_fingerprint(guidance)}+k{h}"
+
+
+# ---------------------------------------------------------------- 大考：混进别的记忆
+
+# 和题目无关、不和答案冲突：不出现用户住哪/在哪工作、车、自己的生日、妹妹、猫、咖啡、花生、生食、日语、釜山这些
+_NOISE_PEOPLE = ["小林", "阿杰", "王姐", "老周", "佳佳", "陈哥", "小美", "大刘", "阿May", "舅舅", "室友小赵", "同事 Kevin"]
+_NOISE_PLACES = ["成都", "厦门", "青岛", "大理", "苏州", "西安", "长沙", "重庆", "南京", "武汉", "昆明", "三亚"]
+_NOISE_FOODS = ["火锅", "螺蛳粉", "烤鸭", "煎饼", "拉面", "披萨", "麻辣烫", "粤式早茶", "炸鸡", "牛排", "饺子", "烧烤"]
+_NOISE_THINGS = ["耳机", "机械键盘", "跑鞋", "相机", "吉他", "自行车", "平板", "显示器", "投影仪", "台灯", "书架", "空气净化器"]
+_NOISE_ACTS = ["跑步", "游泳", "瑜伽", "爬山", "看展", "打羽毛球", "练字", "做陶艺", "钓鱼", "画画", "看话剧", "骑行"]
+_NOISE_TPL = [   # 和真实整理出来的一样，大多是“关于你的事”和“喜好习惯”
+    ("用户周末常和{p}去{a}", "preference"), ("用户觉得{f}一般般，不太爱吃", "preference"), ("用户{y}年去过{c}出差", "event"),
+    ("用户的朋友{p}在{c}工作", "fact"), ("用户买了新的{t}，用着还行", "fact"), ("用户想学{a}但一直没开始", "plan"),
+    ("用户和{p}约过一起吃{f}", "event"), ("用户的{t}坏了，在考虑换", "fact"), ("用户上次在{c}吃的{f}很好吃", "preference"),
+    ("用户觉得{p}最近压力很大", "fact"), ("用户打算年底换{t}", "plan"), ("用户每周有一天晚上{a}", "preference"),
+    ("用户公司在讨论{c}那边的合作项目", "fact"), ("用户说{p}很会挑{t}", "fact"), ("用户喜欢看讲{c}的纪录片", "preference"),
+    ("用户和{p}是大学同学", "fact"), ("用户喜欢{a}完去吃{f}", "preference"), ("用户觉得{c}的冬天太冷", "preference"),
+]
+
+
+CROWD = 300        # 大考默认混进多少条别的记忆（用了几个月的量级）
+
+
+def add_noise(memory: FileMemoryService, n: int, start: float, end: float, seed: int = 7) -> int:
+    """混进 n 条琐碎的记忆（编号 noise…），日期均匀分布在 start～end 之间。返回实际加了几条（去掉重复的）。"""
+    import random
+    rnd = random.Random(seed)
+    seen, added = set(), 0
+    tries = 0
+    while added < n and tries < n * 20:
+        tries += 1
+        tpl, kind = rnd.choice(_NOISE_TPL)
+        text = tpl.format(p=rnd.choice(_NOISE_PEOPLE), c=rnd.choice(_NOISE_PLACES), f=rnd.choice(_NOISE_FOODS),
+                          t=rnd.choice(_NOISE_THINGS), a=rnd.choice(_NOISE_ACTS), y=rnd.choice([2019, 2021, 2023, 2024]))
+        if text in seen:
+            continue
+        seen.add(text)
+        memory.add(Memory(id=f"noise{added}", content=text, kind=kind, source="user_stated", via="auto",
+                          created_at=start + rnd.random() * max(0.0, end - start)))
+        added += 1
+    return added
+
+
+def crowd_scenario(built: dict, sessions: list[dict], crowd: int, keeper_llm_getter: Callable[[], Any],
+                   should_stop: Callable[[], bool] = lambda: False) -> None:
+    """整理好的结果里混进 crowd 条琐碎的记忆，再让后台的模型判断哪些该常记着（和平时空闲时一样）。结果写进 built。"""
+    from .memory import EPISODE, LESSON
+    from .memory_core import CoreIndex
+    mem_dir = Path(built["data"]) / "memory"
+    memory = FileMemoryService(mem_dir / "facts.jsonl")
+    first = _ts(sessions[0]["date"], 9) - 120 * 86400        # 从第一段聊天前四个月，到最后一段聊天之后几天（之后也一直在聊）
+    last = _ts(sessions[-1]["date"], 23) + 6 * 86400
+    built["crowd"] = add_noise(memory, crowd, first, last)
+    core = CoreIndex(mem_dir / "core.json")
+    facts = [m for m in memory.list_all() if m.status == ACTIVE and m.kind not in (LESSON, EPISODE)]
+    for _attempt in range(3):          # 模型的回答不合格式的那批，再判断两次
+        try:
+            core.classify(facts, keeper_llm_getter, limit=10 ** 6, should_stop=should_stop)
+        except Exception as e:  # noqa: BLE001 — 连不上、限流：说明不了能力
+            built["error"], built["model_error"] = f"判断哪些记忆该常记着时出错：{type(e).__name__}: {e}", True
+            break
+        if not core.pending(facts) or should_stop():
+            break
+    built["unjudged"] = len(core.pending(facts))
+    built["core"] = core.stats()
+    built["noise_core"] = sum(1 for m in facts if m.id.startswith("noise") and core.is_core(m.id))
+    built["memories"] = [dict(x, core=core.is_core(x["id"])) for x in built["memories"]]
 
 
 # ---------------------------------------------------------------- 整理聊天
@@ -228,8 +301,9 @@ def run_exam(settings: Settings, exam: dict | None = None, ids: list[str] | None
              on_progress: Callable[[dict], None] | None = None,
              should_stop: Callable[[], bool] | None = None,
              check_first: bool = False, guidance: list[str] | None = None,
-             sleep: Callable[[float], None] = time.sleep) -> dict:
-    """keeper_llm_getter：整理记忆用的模型（平时是“后台的事”的模型）；None 表示和回答用同一个。"""
+             sleep: Callable[[float], None] = time.sleep, crowd: int = 0) -> dict:
+    """keeper_llm_getter：整理记忆用的模型（平时是“后台的事”的模型）；None 表示和回答用同一个。
+    crowd：大考——整理完再混进这么多条琐碎的记忆（见文件开头）。"""
     exam = exam or load_exam()
     if guidance is None:
         from .improve import GuidanceStore
@@ -261,6 +335,7 @@ def run_exam(settings: Settings, exam: dict | None = None, ids: list[str] | None
         "scenarios": {},
         "stopped": False,
         "aborted": "",
+        "crowd": int(crowd or 0),
     }
     if check_first and tasks:
         tell("检查模型连接")
@@ -276,7 +351,11 @@ def run_exam(settings: Settings, exam: dict | None = None, ids: list[str] | None
             built = build_scenario(
                 name, exam["scenarios"][name], root, keeper_llm_getter, stop,
                 on_session=lambda i, n, date: tell(f"整理聊天（第 {i + 1}/{n} 段，{date}）"), sleep=sleep)
-            report["scenarios"][name] = {k: built[k] for k in ("error", "model_error", "memories", "seconds", "calls")}
+            if crowd and not built["error"] and not stop():
+                tell(f"混进 {crowd} 条别的记忆，让她判断哪些该常记着")
+                crowd_scenario(built, exam["scenarios"][name], crowd, keeper_llm_getter, stop)
+            report["scenarios"][name] = {k: built[k] for k in ("error", "model_error", "memories", "seconds", "calls",
+                                                                "crowd", "core", "noise_core", "unjudged") if k in built}
             mine = [t for t in tasks if t["scenario"] == name]
             if built["error"]:
                 if stop():
@@ -342,7 +421,14 @@ def main(argv: list[str] | None = None) -> int:
     def progress(p: dict) -> None:
         print(f"[{min(p['index'] + 1, p['total'])}/{p['total']}] {p['current']} …", flush=True)
 
-    report = run_exam(settings, exam, ids=argv or None, on_progress=progress, check_first=True)
+    crowd = 0
+    if "--crowd" in argv:           # 大考：python -m yuandai.memory_exam --crowd [条数] [题号…]
+        i = argv.index("--crowd")
+        nxt = argv[i + 1] if i + 1 < len(argv) else ""
+        crowd = int(nxt) if nxt.isdigit() else CROWD
+        argv = argv[:i] + argv[i + (2 if nxt.isdigit() else 1):]
+        print(f"大考：整理完再混进 {crowd} 条别的记忆")
+    report = run_exam(settings, exam, ids=argv or None, on_progress=progress, check_first=True, crowd=crowd)
     if report["aborted"]:
         print(report["aborted"])
     for r in report["results"]:
@@ -350,6 +436,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {'✓' if r['passed'] else '✗'} [{r['category']}] {r['title']}" + (f"（{bad}）" if bad else ""))
     s = report["summary"]
     path = evals.save_report(report, settings.data_dir)
+    for name, sc in report["scenarios"].items():
+        if sc.get("crowd"):
+            print(f"  {name}：混进 {sc['crowd']} 条，判成常记着的 {(sc.get('core') or {}).get('core', 0)} 条"
+                  f"（其中琐事 {sc.get('noise_core', 0)} 条），没判断完 {sc.get('unjudged', 0)} 条")
     print(f"\n通过 {s['passed']}/{s['valid']}（{s['rate']:.0%}），用时 {s['seconds']} 秒")
     print(f"报告：{path}")
     return 0 if s["passed"] == s["total"] else 1

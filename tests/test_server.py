@@ -616,6 +616,17 @@ tasks:
     assert rep["suite"] == "memory" and rep["summary"]["passed"] == 1
     # 用户自己的记忆没被动过
     assert not any("团子" in m["content"] for m in c.get("/api/memories").json()["memories"])
+    # 记忆大考：同样的题，整理完混进几百条别的记忆，后台模型判断哪些常记着（这个假模型一条都不挑）
+    assert c.post("/api/evals/run", json={"suite": "memory_big"}).json()["total"] == 1
+    for _ in range(200):
+        status = c.get("/api/evals").json()["status"]
+        if not status["running"]:
+            break
+        time.sleep(0.05)
+    assert status["error"] == "" and status["suite"] == "memory" and status["crowd"] == 300
+    rep = c.get("/api/evals").json()["reports"][0]
+    assert rep["crowd"] == 300 and rep["noise_core"] == 0 and rep["summary"]["passed"] == 1
+    assert not any("团子" in m["content"] for m in c.get("/api/memories").json()["memories"])
 
 
 def test_evals_missing_suite_is_clear_error(env, tmp_path):

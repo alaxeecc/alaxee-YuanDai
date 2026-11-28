@@ -1056,7 +1056,7 @@ class EvolveUndoIn(BaseModel):
 
 class EvalRunIn(BaseModel):
     planning: bool = True     # False：关掉任务计划和自我提醒，和 P2 之前的做法对比
-    suite: str = "daily"      # daily 能力评估 / memory 记忆考试（evals/memory_exam.yaml）
+    suite: str = "daily"      # daily 能力评估 / memory 记忆考试（evals/memory_exam.yaml）/ memory_big 记忆大考 / own
 
 
 class ChatIn(BaseModel):
@@ -2193,7 +2193,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/evals/run")
     def evals_run(body: EvalRunIn | None = None):
         planning = True if body is None else body.planning
-        which = body.suite if body is not None and body.suite in ("memory", "own") else "daily"
+        which = body.suite if body is not None and body.suite in ("memory", "memory_big", "own") else "daily"
+        crowd = memory_exam.CROWD if which == "memory_big" else 0      # 大考：混进几百条别的记忆再考
+        which = "memory" if crowd else which
         with st.lock:
             if st.eval_status.get("running"):
                 raise HTTPException(409, "评估已经在进行")
@@ -2207,7 +2209,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             if not suite["tasks"]:
                 raise HTTPException(400, "她还没有自己出的题：你指出她哪里做错以后，她会自己把那次变成题")
             st.eval_stop.clear()
-            st.eval_status = {"running": True, "planning": planning, "suite": which, "index": 0,
+            st.eval_status = {"running": True, "planning": planning, "suite": which, "crowd": crowd, "index": 0,
                               "total": len(suite["tasks"]),
                               "current": "", "results": [], "report_id": "", "error": "", "aborted": ""}
         settings = st.settings
@@ -2224,7 +2226,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                     keeper = None if factory is not None else st.background_llm
                     report = memory_exam.run_exam(settings, suite, llm_factory=factory, keeper_llm_getter=keeper,
                                                   on_progress=progress, should_stop=st.eval_stop.is_set,
-                                                  check_first=True)
+                                                  check_first=True, crowd=crowd)
                 else:
                     report = evals.run_suite(settings, suite, llm_factory=factory, on_progress=progress,
                                              should_stop=st.eval_stop.is_set, check_first=True, planning=planning,
