@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 
 import httpx
 
+from .net import GH_ACCEL, NET
 from .skills import SkillLibrary, _load_skill, folder_fingerprint
 
 MAX_ZIP_BYTES = 80 * 1024 * 1024
@@ -39,9 +40,28 @@ def parse_github_url(url: str) -> tuple[str, str, str, str]:
 
 
 def _download(owner: str, repo: str, ref: str, client: httpx.Client | None = None) -> bytes:
+    """下载仓库的 zip。自己下时：直连 / 走代理 / 国内 GitHub 加速，哪个通用哪个（net.py）。"""
     url = f"https://codeload.github.com/{owner}/{repo}/zip/{ref}"
-    own = client is None
-    c = client or httpx.Client(timeout=60, follow_redirects=True)
+    if client is not None:
+        return _download_one(client, url)
+    via = NET.route(url)
+    tries: list[tuple[str, str | None]] = [(url, via)]
+    if NET.proxy():
+        tries.append((url, None if via else NET.proxy()))
+    tries += [(a + url, None) for a in GH_ACCEL]
+    errors = []
+    for u, proxy in tries:
+        try:
+            with NET.client(u, via=proxy or False, timeout=httpx.Timeout(60, connect=10)) as c:
+                return _download_one(c, u)
+        except ValueError as e:
+            if "找不到" in str(e) or "太大" in str(e):
+                raise
+            errors.append(str(e))
+    raise ValueError(errors[0] + "（试过直连、代理和国内加速）" if errors else "连不上 GitHub")
+
+
+def _download_one(c: httpx.Client, url: str) -> bytes:
     try:
         with c.stream("GET", url) as r:
             if r.status_code == 404:
@@ -53,12 +73,12 @@ def _download(owner: str, repo: str, ref: str, client: httpx.Client | None = Non
                 buf.write(chunk)
                 if buf.tell() > MAX_ZIP_BYTES:
                     raise ValueError("这个仓库太大了（超过 80MB），请改用其中某个 Skill 文件夹的链接")
-            return buf.getvalue()
+            data = buf.getvalue()
+            if not data.startswith(b"PK"):
+                raise ValueError("下载到的不是压缩包")
+            return data
     except httpx.HTTPError as e:
         raise ValueError(f"连不上 GitHub：{type(e).__name__}") from e
-    finally:
-        if own:
-            c.close()
 
 
 def _extract(data: bytes, sub: str, dest: Path) -> Path:

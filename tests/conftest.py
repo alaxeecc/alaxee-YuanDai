@@ -11,3 +11,8 @@ from yuandai.server import AppState  # noqa: E402
 AppState.MIND_EVERY = None
 # 测试不读本机给其他 AI 工具装的技能（~/.agents/skills、~/.claude/skills），结果不随电脑变化
 skills.default_external_dirs = lambda: []
+# 测试不找本机代理（不扫 Clash 端口、不读系统代理），网络走测试自己给的假 transport
+from yuandai.net import NET  # noqa: E402
+
+NET.configure(mode="off")
+NET.locked = True

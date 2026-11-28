@@ -435,9 +435,13 @@ class McpManager:
                 log_path = self.log_dir / f"mcp-{_NAME_OK.sub('_', state.name)}.log"
                 log = open(log_path, "a", encoding="utf-8")
                 log_start = log.tell()
+                # 代理 / 国内源告诉子程序（npx、uvx 第一次要下载东西；MCP 默认不把这些环境变量传下去）
+                from .net import NET
+                net_env = await asyncio.to_thread(NET.subprocess_env)
+                own_env = {str(k): str(v) for k, v in (spec.get("env") or {}).items()}
                 params = StdioServerParameters(
                     command=str(spec["command"]), args=[str(a) for a in spec.get("args") or []],
-                    env={str(k): str(v) for k, v in (spec.get("env") or {}).items()} or None,
+                    env={**net_env, **own_env} or None,
                     cwd=spec.get("cwd") or None)
                 transport = stdio_client(params, errlog=log)
             async with Client(transport, read_timeout_seconds=CALL_TIMEOUT,

@@ -9,6 +9,7 @@ from typing import Any, Mapping
 import yaml
 
 from .local_brain import BrainConf
+from .net import resolve as net_resolve
 from .meaning import resolve as meaning_resolve
 from .providers import clean_customs
 from .routing import resolve as routing_resolve
@@ -60,6 +61,8 @@ class Settings:
     thinking: str = "auto"
     # 远黛自己运行的本机大脑（local_brain.py）：模型文件、引擎、参数；enabled 才会启动
     brain: BrainConf = field(default_factory=BrainConf)
+    # 上网（net.py）：auto = 自己找代理（Clash 等），国内直连、国外走代理；off = 都直连；manual = 用 proxy 这个代理
+    network: dict = field(default_factory=lambda: {"mode": "auto", "proxy": ""})
     memory_auto: bool = True              # 对话停下来以后，自动从聊天里整理出要记住的事（多一次模型调用）
     # 花费与省钱（usage.resolve 的结果）：每月预算、UE 开着时本机模型让出显卡、复杂任务什么时候换强模型、用户填的价
     cost: dict = field(default_factory=lambda: cost_resolve({}))
@@ -219,6 +222,7 @@ def load_settings(
         repair_rounds=max(0, min(3, int(b.get("repair_rounds", 1)))),
         memory_auto=str((raw.get("memory") or {}).get("auto", True)).lower() not in ("off", "false", "0", "no"),
         brain=BrainConf.load(raw.get("brain")),
+        network=net_resolve(raw.get("network")),
         thinking=(str(raw.get("thinking") or "auto").lower() if str(raw.get("thinking") or "auto").lower()
                   in ("auto", "on", "off", "server") else "auto"),
         meaning=meaning_resolve(raw.get("meaning"), env),

@@ -421,3 +421,30 @@
 - 聊天里要动脑的一句：想，但最多 1200 个字（thinking_budget_tokens，只发给本机大脑）；做事不限。
 - 没在真 Windows / 真 llama-server 上跑过（沙箱下不了 GitHub 的构建文件）：参数名对照了 llama.cpp 当前源码（arg.cpp、speculative.cpp、server-common.cpp）。
 - 测试 test_local_brain.py 25 个（假 GGUF、假进程、假网络）；全部 729 passed。
+
+## 2026-11-28 · 网络：自己找代理、国内直连国外走代理、下载挑最快的地址（#65）
+
+- 他说：“下载东西好慢，有时候要开 clash tun 模式才能下载，你用的下载地址有研究过吗，或者让她可以走代理，现在我也不知道该怎么改网络她才能正常使用。”
+- 原因：以前上网全靠系统设置。Clash 开着但没开“系统代理”时，httpx 不知道有代理，GitHub / Hugging Face 不通；
+  开了系统代理又可能把国内服务、甚至本机地址绕进代理。模型只从 huggingface.co / hf-mirror.com 一个连接从头下。
+- 新的 `yuandai/net.py`（全局 `NET`，server.reload 按设置 configure）：
+  - **找代理**（默认“自动”）：环境变量 HTTPS_PROXY… → Windows 系统代理（注册表 Internet Settings）→ 本机常见端口
+    （Clash 7890/7891、Clash Verge 7897/7899、v2rayN 10809、v2rayA 20171、V2rayU 1087、1080、8118、8889；真的发一次 CONNECT 看回不回 200）。
+    两分钟重新找一次（Clash 后开也能发现）。socks 的跳过（没装 socksio；Clash / v2rayN 的混合端口都是 http）。
+  - **走哪条路**（route）：本机和局域网永远直连；国内服务（DeepSeek、智谱、阿里云、硅基流动、Kimi、魔搭、hf-mirror、Gitee、必应国内版……，DIRECT_SUFFIXES）直连；
+    其他有代理就走代理。连不上（ConnectError / ProxyError）换另一条马上再试，记 30 分钟（failed）。所有客户端 trust_env=False，不再听系统设置。
+  - **下载**（download）：同一个文件列几个地址，先各试 1MB 比速度，大小对不上的（镜像给了出错网页）不用；支持分块的分成 32MB（小文件 4MB）、4 路同时下，
+    出错的地址降分、换别的地址下这一块；进度和下完了哪些块记在 `.part.json`，断了下次接着下（以前版本一个连接下的 `.part` 也接着用）；
+    下完核对 sha256，坏了删掉；先看硬盘空间够不够。
+  - **模型地址**：魔搭社区 `modelscope.cn/models/<repo>/resolve/master/<文件>`（unsloth 的 Qwen3.6-35B-A3B-MTP-GGUF 在魔搭有一模一样的副本，sha256 和 HF 的一样）、
+    hf-mirror、Hugging Face（直连 / 走代理）。推荐的三个文件的大小和 sha256 写在 `local_brain.KNOWN_FILES`。
+  - **引擎地址**：GitHub releases 接口和构建文件：直连 / 走代理 / 国内加速前缀（gh-proxy.com、ghfast.top、ghproxy.net）；按 GitHub 给的 digest（sha256）核对，镜像给错东西也不会用上。
+- 走 NET 的地方：models.py（每次请求前看路线，Clash 开关后跟着换；连不上换路）、meaning.py、server 的模型列表、pi_cloud（Supabase）、
+  voice_pipeline（识别 / 合成）、skills_install（codeload.github.com，失败换代理 / 加速）、tools 的搜索和网页读取。本机的 ping / shutdown / 桌面窗口显式直连。
+- **搜索**：有代理或 DuckDuckGo 通时用 DuckDuckGo，不然（或没结果）用必应国内版 cn.bing.com（解析 li.b_algo）。
+- **她开的子程序**：MCP 的 npx / uvx 拿到 HTTP(S)_PROXY + NO_PROXY（MCP SDK 默认不传这些环境变量）；没代理又连不上官方源时用 npmmirror / 清华 PyPI。
+  语音组件的 pip 也走找到的代理；官方 PyPI 不通时先用镜像。launch.py 装依赖前几个源各试几秒，快的先用。
+- 设置 → 高级 → **网络**：显示“找到代理：127.0.0.1:7890（Clash（端口 7890））”；代理：自动找 / 我自己填 / 不用代理；“测一下各个网站”列出直连 / 走代理各多少毫秒和她会怎么走。
+  接口 GET/POST `/api/network`、POST `/api/network/check`。
+- 测试：tests/test_net.py 19 个、test_local_brain.py 加 2 个（GitHub 不通走国内加速装好引擎；网络页保存和测试）；conftest 把 NET 锁成不用代理。全部 888 passed；界面自检 84/85（没过的“她的房间：自己决定接下来做什么”在 main 上也一样没过，和这次无关）。
+- 没在真 Windows + Clash 上试过：注册表读法、端口探测、魔搭的大文件分块下载（沙箱连不上魔搭的下载地址）。

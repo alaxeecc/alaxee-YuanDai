@@ -87,7 +87,7 @@ function renderMarkdown(src) {
 // 设置页两层分栏：上面一排是大类（模型与花费、声音……），下面是这一类里的几页；一次只看一页，不用长长地往下翻。
 // 记住上次看的是哪一页
 const SET_TAB_KEY = "yuandai-settings-tab";
-const TAB_LOADERS = { ext: () => { loadExtensions(true); loadCatalog(); }, evals: () => loadEvals(), brain: () => loadBrain() };
+const TAB_LOADERS = { ext: () => { loadExtensions(true); loadCatalog(); }, evals: () => loadEvals(), brain: () => loadBrain(), network: () => loadNetwork() };
 function showSettingsTab(tab) {
   const tabs = [...document.querySelectorAll(".set-tab")];
   if (!tabs.some((b) => b.dataset.tab === tab)) tab = "model";
@@ -3604,3 +3604,58 @@ $("#brain-scan").addEventListener("click", async () => {
   } catch (e) { out.textContent = e.message; }
 });
 $("#brain-gguf-list").addEventListener("change", (e) => { if (e.target.value) $("#brain-gguf").value = e.target.value; });
+
+// ---------- 网络（net.py）：自己找代理、国内直连国外走代理、测一下各个网站
+function renderNetwork(n) {
+  $("#net-mode").value = n.mode || "auto";
+  if (document.activeElement !== $("#net-proxy")) $("#net-proxy").value = n.manual || "";
+  $("#net-proxy-field").hidden = $("#net-mode").value !== "manual";
+  const dot = $("#net-status");
+  if (n.mode === "off") {
+    $("#net-state").textContent = "不用代理"; $("#net-source").textContent = "全部直连"; dot.dataset.state = "";
+  } else if (n.proxy) {
+    $("#net-state").textContent = "找到代理：" + n.proxy.replace(/^http:\/\//, "");
+    $("#net-source").textContent = "（" + n.source + "）国外的网站走它，国内的直连"; dot.dataset.state = "ready";
+  } else {
+    $("#net-state").textContent = n.mode === "manual" ? "还没填代理" : "没找到代理";
+    $("#net-source").textContent = "全部直连。国外网站连不上时：打开 Clash 等代理软件就行（不用 TUN），她两分钟内自己发现";
+    dot.dataset.state = "yielded";
+  }
+}
+async function loadNetwork() {
+  try { renderNetwork(await api("/api/network")); } catch (e) { $("#net-result").textContent = e.message; }
+}
+function msText(v) { return v == null ? "连不上" : v < 1000 ? v + " 毫秒" : (v / 1000).toFixed(1) + " 秒"; }
+$("#net-mode").addEventListener("change", () => { $("#net-proxy-field").hidden = $("#net-mode").value !== "manual"; });
+$("#net-save").addEventListener("click", async () => {
+  const out = $("#net-result");
+  out.textContent = "…"; out.className = "test-result";
+  try {
+    renderNetwork(await api("/api/network", { mode: $("#net-mode").value, proxy: $("#net-proxy").value.trim() }));
+    out.textContent = "已保存"; out.className = "test-result ok";
+  } catch (e) { out.textContent = e.message; out.className = "test-result err"; }
+});
+$("#net-check").addEventListener("click", async () => {
+  const out = $("#net-result"), table = $("#net-sites");
+  out.textContent = "正在测（十来秒）…"; out.className = "test-result";
+  try {
+    const r = await api("/api/network/check", {});
+    renderNetwork(r);
+    table.innerHTML = "";
+    const head = el("tr");
+    ["网站", "直连", "走代理", "她会怎么走"].forEach((t) => head.append(el("th", "", t)));
+    table.append(head);
+    let bad = 0;
+    r.sites.forEach((s) => {
+      const tr = el("tr");
+      const ok = s.route === "proxy" ? s.proxy != null : s.direct != null;
+      if (!ok && s.direct == null && s.proxy == null) bad++;
+      tr.append(el("td", "", s.name), el("td", s.direct == null ? "err" : "ok", msText(s.direct)),
+        el("td", s.proxy == null ? "err" : "ok", r.proxy ? msText(s.proxy) : "—"),
+        el("td", "", s.route === "proxy" ? "走代理" : "直连"));
+      table.append(tr);
+    });
+    table.hidden = false;
+    out.textContent = bad ? `${bad} 个网站两条路都连不上` : "都能连上"; out.className = "test-result " + (bad ? "err" : "ok");
+  } catch (e) { out.textContent = e.message; out.className = "test-result err"; }
+});

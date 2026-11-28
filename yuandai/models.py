@@ -28,6 +28,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from . import net
 from . import usage as usage_mod
 from .config import Settings
 
@@ -395,12 +396,35 @@ class OpenAICompatibleClient:
         headers = {"Content-Type": "application/json"}
         if settings.api_key:  # 本地模型通常不需要 key，没有就不发认证头
             headers["Authorization"] = f"Bearer {settings.api_key}"
-        self._http = httpx.Client(
-            base_url=settings.base_url,
-            timeout=httpx.Timeout(read_timeout(settings), connect=min(30.0, float(settings.timeout))),
-            headers=headers,
-            transport=transport,
+        self._headers = headers
+        self._transport = transport
+        self._via: str | None = None
+        self._http = self._make_http(self._route())
+
+    def _route(self) -> str | None:
+        """走不走代理（net.py 定：本机直连，国内服务直连，国外的有代理就走代理）。"""
+        if self._transport is not None or self.local:
+            return None
+        return net.NET.route(self.settings.base_url)
+
+    def _make_http(self, via: str | None) -> httpx.Client:
+        self._via = via
+        return httpx.Client(
+            base_url=self.settings.base_url,
+            timeout=httpx.Timeout(read_timeout(self.settings), connect=min(30.0, float(self.settings.timeout))),
+            headers=self._headers,
+            transport=self._transport,
+            proxy=via,
+            trust_env=False,
         )
+
+    def _reroute(self, via: str | None) -> None:
+        if via != self._via:
+            old, self._http = self._http, self._make_http(via)
+            try:
+                old.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None,
              on_text: Callable[[str], None] | None = None,
@@ -467,6 +491,7 @@ class OpenAICompatibleClient:
             if pause > 0:
                 self._sleep(pause)
             sent = {"any": False}
+            self._reroute(self._route())          # Clash 后开 / 关了：跟着换
             try:
                 if not payload.get("stream"):
                     r = self._http.post("/chat/completions", json=payload)
@@ -491,6 +516,12 @@ class OpenAICompatibleClient:
                                        f"{type(e).__name__}: {e}") from e
                 if last:
                     raise RuntimeError(f"连不上模型服务（重试 {attempt} 次后仍失败）：{type(e).__name__}: {e}") from e
+                if (not self.local and self._transport is None
+                        and isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout, httpx.ProxyError))):
+                    other = net.NET.failed(self.settings.base_url, self._via)
+                    if other != self._via:          # 直连不通就走代理、代理不通就直连，马上再试
+                        self._reroute(other)
+                        continue
                 self._wait(self.retry_waits[attempt], attempt + 1, "连接失败")
                 continue
             if r.status_code == 429:
