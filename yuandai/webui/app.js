@@ -3551,6 +3551,7 @@ function renderBrain(b) {
   } else if (b.status === "ready") {
     facts.append(brainFact("实测", b.tuning ? "正在试哪种设置最快…" : "还没试：你离开 5 分钟以上时她会自己试"));
   }
+  renderBrainModels(b);
   const hw = b.hardware || {};
   if (hw.gpu || hw.ram_gb) facts.append(brainFact("这台电脑", `${hw.gpu || "没找到显卡"}${hw.vram_gb ? ` ${hw.vram_gb} GB` : ""} · 内存 ${hw.ram_gb} GB`));
   if (b.engine_build) facts.append(brainFact("引擎", `llama.cpp b${b.engine_build}`));
@@ -3571,6 +3572,44 @@ function renderBrain(b) {
   const busy = job.running || b.tuning || ["preparing", "starting", "waiting"].includes(b.status);
   clearTimeout(brainTimer);
   if (busy && $(".set-pane[data-pane=brain]").classList.contains("active")) brainTimer = setTimeout(loadBrain, 2500);
+}
+// 电脑上的模型：她用哪个、为什么不用别的；可以排除、也可以指定就用某一个
+function renderBrainModels(b) {
+  const list = b.models || [], box = $("#brain-models-box"), wrap = $("#brain-models");
+  box.hidden = !list.length;
+  if (!list.length) return;
+  const c = b.conf || {}, ex = c.exclude || [];
+  const using = list.find((m) => m.using);
+  $("#brain-models-sum").textContent = `找到 ${list.length} 个` + (using ? ` · 在用 ${using.name}` : "") + (ex.length ? ` · 排除了 ${ex.length} 个` : "");
+  wrap.innerHTML = "";
+  list.forEach((m) => {
+    const row = el("div", "brain-model");
+    row.dataset.verdict = m.verdict;
+    const size = m.total ? `约 ${m.total >= 10 ? Math.round(m.total) : m.total}B${m.active && m.active < m.total ? `（每次用 ${m.active}B）` : ""}` : "";
+    const tag = m.using ? "在用 · " : (m.verdict === "best" ? "她会用这个 · " : "");
+    row.append(el("b", "", m.name));
+    const acts = el("div", "brain-model-acts");
+    const pinned = c.gguf && c.gguf.toLowerCase() === m.path.toLowerCase();
+    if (!["no", "bad", "excluded"].includes(m.verdict) && !pinned) {
+      const use = el("button", "ghost small", "就用这个");
+      use.type = "button";
+      use.title = "不让她挑了，固定用这个（在“自己指定”里清空就恢复她自己挑）";
+      use.addEventListener("click", () => { $("#brain-gguf").value = m.path; brainAction("/api/brain", { gguf: m.path }, "好，固定用这个"); });
+      acts.append(use);
+    }
+    const lab = el("label", "switch-line"), cb = el("input");
+    cb.type = "checkbox"; cb.checked = ex.some((x) => x.toLowerCase() === m.path.toLowerCase());
+    cb.addEventListener("change", () => {
+      const next = ex.filter((x) => x.toLowerCase() !== m.path.toLowerCase());
+      if (cb.checked) next.push(m.path);
+      brainAction("/api/brain", { exclude: next }, cb.checked ? "她不会再用这个" : "她又可以用这个了");
+    });
+    lab.append(cb, el("span", "", "不用"));
+    acts.append(lab);
+    row.append(acts);
+    row.append(el("small", "hint", [tag + [size, m.gb ? `${m.gb} GB` : "", m.mtp ? "带 MTP" : ""].filter(Boolean).join(" · "), m.why].filter(Boolean).join(" — ")));
+    wrap.append(row);
+  });
 }
 async function loadBrain() {
   try { renderBrain(await api("/api/brain")); } catch (e) { $("#brain-result").textContent = e.message; }

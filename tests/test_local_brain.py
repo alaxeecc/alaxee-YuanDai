@@ -192,12 +192,19 @@ def test_scan_skips_sidecars_and_later_split_parts(tmp_path):
     assert names == ["Qwen3.6-27B-Q4_K_M-mtp.gguf", "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"]
 
 
+def sized(path: Path, gb: float, **kw) -> Path:
+    write_gguf(path, big=False, **kw)
+    with open(path, "r+b") as f:
+        f.truncate(int(gb * 1024 ** 3))          # 稀疏文件：看起来这么大，不真占硬盘
+    return path
+
+
 def test_pick_model_prefers_what_fits_and_runs_fast(tmp_path):
-    moe = write_gguf(tmp_path / "moe.gguf", experts=8)
-    dense = write_gguf(tmp_path / "dense.gguf", experts=0)
-    found = [{"path": str(dense), "name": "dense.gguf"}, {"path": str(moe), "name": "moe.gguf"}]
-    best = lb.pick_model(found, {"vram_gb": 0.2, "ram_gb": 32})
-    assert best["name"] == "moe.gguf"                                  # 放不进显卡的稠密模型慢：选 MoE
+    moe = sized(tmp_path / "Qwen3-30B-A3B-Q4_K_M.gguf", 17.3, experts=128, name="Qwen3 30B A3B")
+    dense = sized(tmp_path / "Llama-3.3-70B-Q4_K_M.gguf", 39.6, experts=0, name="Llama 3.3 70B")
+    found = [{"path": str(dense), "name": dense.name}, {"path": str(moe), "name": moe.name}]
+    best = lb.pick_model(found, {"vram_gb": 15.9, "ram_gb": 31.9})
+    assert best["name"] == moe.name                                    # 放不进显卡的 70B 稠密模型太慢：选 MoE
     assert lb.pick_model(found, {"vram_gb": 0.1, "ram_gb": 6.1}) is None             # 哪个都放不下
     assert lb.recommend({"vram_gb": 16, "ram_gb": 32})["file"].endswith("Q4_K_XL.gguf")
     assert lb.recommend({"vram_gb": 8, "ram_gb": 16})["file"].endswith("IQ3_XXS.gguf")
@@ -227,7 +234,7 @@ def test_opening_it_prepares_everything_by_itself(env):
     assert cmd[cmd.index("--mmproj") + 1].endswith("mmproj-F16.gguf")    # 旁边有看图文件：带上
     assert '{"enable_thinking":false}' in cmd                            # 默认不想，要想的那句单独开
     info = b.info()
-    assert info["vision"] and info["profile"]["mtp"] and info["model"]["source"] == "她在电脑上找到的"
+    assert info["vision"] and info["profile"]["mtp"] and info["model"]["source"].startswith("她在电脑上找到的")
 
 
 def test_mtp_sidecar_file_is_passed_as_draft(env):
@@ -411,6 +418,100 @@ def test_tuning_stops_when_he_comes_back(env):
     b.idle = idle
     b.tune()
     assert not b.tuned() and b.status == lb.READY
+
+
+# ---------------------------------------------------------------- 挑模型：能力够的里面挑够快的、可以排除
+HW = {"gpu": "RX 9060 XT", "vram_gb": 15.9, "ram_gb": 31.9}
+
+
+def shelf(root: Path) -> dict:
+    """像他电脑上那样：一个大 MoE（带 MTP）、一个 27B 稠密、几个小模型、一个向量模型、一个放不下的。"""
+    specs = {"big": ("Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf", 21.3, 256, "Qwen3.6-35B-A3B", True),
+             "dense": ("Qwen3.6-27B-Q4_K_M.gguf", 16.5, 0, "Qwen3.6 27B", False),
+             "small": ("Qwen3-4B-Q4_K_M.gguf", 2.4, 0, "Qwen3 4B", False),
+             "tiny": ("qwen2.5-0.5b-instruct-q8_0.gguf", 0.6, 0, "Qwen2.5 0.5B Instruct", False),
+             "mid": ("gemma-3-12b-it-Q4_K_M.gguf", 7.3, 0, "gemma 3 12b it", False),
+             "embed": ("nomic-embed-text-v1.5.f16.gguf", 0.5, 0, "nomic-embed-text-v1.5", False),
+             "huge": ("Qwen3-235B-A22B-Q4_K_M.gguf", 133.0, 128, "Qwen3 235B A22B", False)}
+    out = {}
+    for k, (n, gb, ex, name, mtp) in specs.items():
+        out[k] = sized(root / n, gb, experts=ex, name=name, mtp=mtp)
+    return out
+
+
+def test_small_fast_models_are_never_picked_over_a_capable_one(tmp_path):
+    m = shelf(tmp_path)
+    found = [{"path": str(p), "name": p.name} for p in m.values()]
+    rows = {Path(r["path"]).name: r for r in lb.rank_models(found, HW)}
+    assert rows[m["big"].name]["verdict"] == "best"                      # 能力够、又快（MoE + MTP）
+    for k in ("small", "tiny", "mid"):
+        assert rows[m[k].name]["verdict"] == "weak" and "能力不够" in rows[m[k].name]["why"]
+    assert rows[m["small"].name]["speed"] > rows[m["big"].name]["speed"]  # 小模型确实更快，但不用
+    assert rows[m["embed"].name]["verdict"] == "no" and "不能对话" in rows[m["embed"].name]["why"]
+    assert rows[m["huge"].name]["verdict"] == "no" and "放不下" in rows[m["huge"].name]["why"]
+    assert rows[m["dense"].name]["verdict"] == "ok"                       # 27B：能力够，备选（放不进显卡，慢）
+    # 只剩小模型：还是用最强的那个，但说清楚偏弱
+    only = [{"path": str(m[k]), "name": m[k].name} for k in ("small", "tiny")]
+    best = lb.pick_model(only, HW)
+    assert best["name"] == m["small"].name
+
+
+def test_size_labels():
+    assert lb._size_b("35B-A3B") == (35.0, 3.0)
+    assert lb._size_b("Qwen2.5-0.5B-Instruct")[0] == 0.5
+    assert lb._size_b("Mixtral-8x7B")[0] > 40
+    assert lb._size_b("gemma-3-12b-it")[0] == 12.0
+    assert lb._size_b("Q4_K_M") == (0.0, 0.0)
+
+
+def test_excluded_models_are_skipped_and_the_page_lists_why(env):
+    m = shelf(env["tmp"] / "models")
+    b, h, popen = make(env)
+    b.tick()
+    using = b.model["path"]
+    assert Path(using).name in (env["model"].name, m["big"].name)
+    h["c"] = lb.BrainConf(enabled=True, exclude=[env["model"].as_posix(), m["big"].as_posix()])
+    b.restart()
+    assert b.model["path"] == str(m["dense"])                            # 两个大 MoE 都不让用：用 27B，不用小模型
+    cmd = popen.calls[-1]
+    assert cmd[cmd.index("-m") + 1] == str(m["dense"])
+    rows = {r["name"]: r for r in b.info()["models"]}
+    assert rows[m["big"].name]["verdict"] == "excluded" and rows[m["dense"].name]["using"]
+    assert rows[m["small"].name]["verdict"] == "weak"
+
+
+def test_an_old_pick_is_redone_with_the_new_rule(env):
+    m = shelf(env["tmp"] / "models")
+    b, h, popen = make(env)
+    b._state = {"model": str(m["small"])}                               # 以前的规则挑了个小的
+    b.tick()
+    assert b.model["path"] != str(m["small"]) and b._state["pick_v"] == lb.PICK_V
+    b.stop()
+    b.model = {}
+    b._state["model"] = str(m["dense"])                                  # 新规则挑过的（或他固定的）：不再改
+    b.tick()
+    assert b.model["path"] == str(m["dense"])
+
+
+def test_a_weak_model_open_in_locmodel_is_not_taken_over(env):
+    m = shelf(env["tmp"] / "models")
+    procs = [{"pid": 77, "exe": "C:\\LocModel\\llama-server.exe", "cmd": f'llama-server.exe -m "{m["small"]}"'}]
+    b, _, _ = make(env, procs=procs)
+    assert b.choose_model()["path"] != str(m["small"])
+
+
+def test_page_can_exclude_without_restarting(app_state, env):
+    st, c = app_state
+    m = shelf(env["tmp"] / "models")
+    c.post("/api/brain", json={"enabled": True})
+    deadline = time.time() + 5
+    while st.brain.status != lb.READY and time.time() < deadline:
+        time.sleep(0.05)
+    n = len(st.brain_popen.calls)
+    r = c.post("/api/brain", json={"exclude": [str(m["small"])]})
+    assert r.status_code == 200 and r.json()["conf"]["exclude"] == [str(m["small"])]
+    time.sleep(0.3)
+    assert len(st.brain_popen.calls) == n                                 # 排除的不是她在用的：不打断
 
 
 # ---------------------------------------------------------------- MTP 整合在模型里 / 回答出毛病

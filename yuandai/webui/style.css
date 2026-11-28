@@ -1284,6 +1284,13 @@ a.msg-file:hover { border-color: var(--accent); }
 .brain-facts { display: grid; gap: 6px; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); }
 .brain-fact { display: flex; gap: 10px; align-items: baseline; font-size: 13px; }
 .brain-fact > span { flex: none; min-width: 4.5em; }
+.brain-models { display: grid; gap: 6px; }
+.brain-model { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line, rgba(0,0,0,.08)); font-size: 13px; }
+.brain-model[data-verdict="best"] { border-color: var(--accent); background: var(--accent-soft); }
+.brain-model[data-verdict="weak"], .brain-model[data-verdict="no"], .brain-model[data-verdict="excluded"], .brain-model[data-verdict="bad"] { opacity: .65; }
+.brain-model b { overflow-wrap: anywhere; }
+.brain-model small { grid-column: 1; }
+.brain-model .brain-model-acts { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 8px; align-items: center; white-space: nowrap; }
 .brain-progress { font-size: 12.5px; margin: 0 0 10px; color: var(--accent); }
 .brain-status[data-state="preparing"] .brain-dot, .brain-status[data-state="waiting"] .brain-dot { background: #e0b04a; animation: brainPulse 1.6s ease-in-out infinite; }
 
