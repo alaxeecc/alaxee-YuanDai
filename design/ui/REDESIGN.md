@@ -82,6 +82,7 @@
 - 图标 V12（`build_icons.py`）：缓动、小尺寸版（ico 和托盘用）、破晓开场版、只带用到的部分。详见 `design/brand/README.md`。
 - 界面模板 `design/alaxee-ui/`：纯 CSS + 可选小脚本，四个主题（曦·晨粉 / 暮·梅子 / 磨砂玻璃 / V11 夜空 + 跟随时间），展示页 `index.html`，截图 `preview/`。
 
+- 2026-11-28：图标、logo、界面模板、字体、设计变量整理成一套能整个拿走的 `design/alaxee-kit/`（`design/brand/` 和 `design/alaxee-ui/` 合并进去，由 `build_kit.py` 生成）。
 
 ## V13 · 一天四时 + 跟着她（2026-11-28）
 

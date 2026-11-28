@@ -14,7 +14,8 @@ V12 打磨（2026-11-28，动效和构图都不改，只是让它更好）：
 - 破晓开场（-rise.svg）：天从梅子夜色亮起来，晨星从云海后面升起、闪一下，再进入平时的呼吸；用在启动画面、网页首屏。
 - 只留用到的部分：原文件把四种天色、字标、小曦都带着（54 KB），现在每个图标只带自己用到的。
 
-用法：python design/ui/build_icons.py   → 写到 yuandai/webui/icons/ 和 design/brand/
+用法：python design/ui/build_icons.py   → 写到 yuandai/webui/icons/（远黛用）和 design/alaxee-kit/brand/icons/（PNG、ico）
+然后跑 design/ui/build_kit.py 把整套（图标、logo、字体、变量、界面模板）整理好。
 """
 from __future__ import annotations
 
@@ -25,8 +26,7 @@ HERE = Path(__file__).resolve().parent
 SRC = HERE / "alaxee-v11" / "1-icons-wordmark.svg"
 ROOT = HERE.parent.parent
 OUTS = [ROOT / "yuandai" / "webui" / "icons"]
-BRAND = ROOT / "design" / "brand"
-KIT = ROOT / "design" / "alaxee-ui" / "assets"     # 界面模板里带的图标
+KIT_ICONS = ROOT / "design" / "alaxee-kit" / "brand" / "icons"   # 拿去别的项目用的那一套：PNG、ico 直接写进去，SVG 由 build_kit.py 整理
 
 
 def grad(kind: str, gid: str, attrs: str, stops: list[tuple]) -> str:
@@ -591,12 +591,6 @@ def main() -> None:
         out.mkdir(parents=True, exist_ok=True)
         for name, svg in files.items():
             (out / name).write_text(svg, encoding="utf-8")
-    for folder in (BRAND, KIT):
-        folder.mkdir(parents=True, exist_ok=True)
-        for name, svg in files.items():
-            plain = name.removesuffix(".svg")
-            brand_name = f"{plain}-animated.svg" if folder == BRAND and plain in (f"icon-{p}" for p in PERIODS) else name
-            (folder / brand_name).write_text(svg, encoding="utf-8")
     print("写好：", ", ".join(f"{n}（{len(v) // 1024} KB）" for n, v in files.items()))
     write_bitmaps(files)
 
@@ -618,6 +612,12 @@ def write_bitmaps(files: dict) -> None:
 
     for out in OUTS:                               # 她睡着时托盘用的那张
         render(files["icon-night-sleep-small.svg"], 64).save(out / "icon-night-sleep-small-64.png", optimize=True)
+    for sub in ("png", "ico"):
+        (KIT_ICONS / sub).mkdir(parents=True, exist_ok=True)
+    for size in (1024, 512, 256, 128, 64):         # 她睡着时那一版，给别的项目也备好位图
+        render(files["icon-night-sleep.svg"], size).save(KIT_ICONS / "png" / f"icon-night-sleep-{size}.png", optimize=True)
+    for size in (48, 32, 24, 16):
+        render(files["icon-night-sleep-small.svg"], size).save(KIT_ICONS / "png" / f"icon-night-sleep-small-{size}.png", optimize=True)
     for period in PERIODS:
         name = f"icon-{period}"
         full, small = files[name + ".svg"], files[name + "-small.svg"]
@@ -627,10 +627,10 @@ def write_bitmaps(files: dict) -> None:
             render(small, 64).save(out / f"{name}-small-64.png", optimize=True)
             sizes[256].save(out / f"{name}.ico", sizes=[(s, s) for s in sizes], append_images=[sizes[s] for s in sizes if s != 256])
         for size in (1024, 512, 256, 128, 64):
-            render(full, size).save(BRAND / f"{name}-{size}.png", optimize=True)
+            render(full, size).save(KIT_ICONS / "png" / f"{name}-{size}.png", optimize=True)
         for size in (48, 32, 24, 16):
-            render(small, size).save(BRAND / f"{name}-small-{size}.png", optimize=True)
-        sizes[256].save(BRAND / f"{name}.ico", sizes=[(s, s) for s in sizes], append_images=[sizes[s] for s in sizes if s != 256])
+            render(small, size).save(KIT_ICONS / "png" / f"{name}-small-{size}.png", optimize=True)
+        sizes[256].save(KIT_ICONS / "ico" / f"{name}.ico", sizes=[(s, s) for s in sizes], append_images=[sizes[s] for s in sizes if s != 256])
 
         # 托盘：她在想事情时，晨星在托盘里呼吸（底图 + 一层晨星，按呼吸曲线放大缩小）
         base_svg, hero_svg = split_hero(small)

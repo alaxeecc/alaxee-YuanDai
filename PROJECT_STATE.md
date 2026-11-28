@@ -187,3 +187,11 @@
 - 简短：后台的模型把管长短的要求换成字数（`memory_core` 的 limits），提示里写“这次回答 N 字以内”；写超 1.3 倍她自己回看时发现，出题练（`evolve.observe` → candidates），复盘时用一句话告诉他。
 - 自我改进不再是按钮：去掉“自我改进”页和“让她现在练一练”，进化全由 evolve 自己做。
 - 待他重跑大考验证。
+
+## 2026-11-28 · 图标、logo、界面整理成一套（alaxee-kit）
+
+- 用户要把这一整套图标、logo 和配套的界面拿去别的项目用。
+- `design/alaxee-kit/`：`brand/`（会动 / 静止的图标 SVG、PNG、ico、logo、网页和 PWA 图标、托盘帧、小曦、动效预览）、`ui/`（原 `design/alaxee-ui/`，v1.1）、`tokens/`（tokens.css / tokens.json / Tailwind 预设）、`fonts/`（思源宋体 + OFL）、`tools/make_logo.py`（换名字生成整套 logo）、总览页 `index.html`、说明 `README.md`。
+- `design/brand/` 和 `design/alaxee-ui/` 合并进来，不再重复存两份；`build_icons.py` 的 PNG / ico 直接写进 kit，`design/ui/build_kit.py` 整理其余部分（`--zip` 另打压缩包）。
+- `alaxee-ui.js` v1.1：四个时段（和远黛一样的规则）、`data-ax-icon` 自动换图标、`AX.state('think'|'sleep')`、破晓开场、`AX.period()`；`auto` 主题和图标时段一致（19–5 点暮·梅子）。
+- 远黛本身用的 `yuandai/webui/icons/` 没变。
