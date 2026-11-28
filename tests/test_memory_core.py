@@ -222,3 +222,27 @@ def test_memories_api_marks_core(tmp_path):
         got = {m["id"]: m["core"] for m in c.get("/api/memories").json()["memories"]}
         assert got == {"a1": True, "a2": False}
         assert st.core_once(force=True)["outcome"] == "idle"     # 都判断过了
+
+
+def test_requests_to_her_are_marked_and_old_core_items_rejudged(tmp_path):
+    from yuandai.memory import Memory, format_memory_prompt
+    from yuandai.memory_core import CoreIndex
+    mems = [Memory(id="a", content="用户希望回答简短，先说结论", kind="preference"),
+            Memory(id="b", content="用户对花生过敏", kind="fact"),
+            Memory(id="c", content="用户周末常去爬山", kind="preference")]
+    idx = CoreIndex(tmp_path / "core.json")
+    # 以前判断过（那时还不分要求）：常记着的要再判断一次，不是常记着的不用
+    idx._load()["items"].update(a={"core": True, "by": "model"}, b={"core": True, "by": "model"}, c={"core": False, "by": "model"})
+    assert [m.id for m in idx.pending(mems)] == ["a", "b"]
+
+    class Judge:
+        def chat(self, messages, tools=None):
+            return {"role": "assistant", "content": '{"core": ["a", "b"], "asks": ["a"]}', "tool_calls": []}
+    idx.classify(mems, lambda: Judge())
+    assert idx.pending(mems) == [] and idx.asks(mems) == {"a"}
+    assert [m.id for m in idx.pick(mems)][0] == "a"                     # 要求排最前
+    text = format_memory_prompt(mems, [], 3, asks=idx.asks(mems))
+    tail = text.split("## 他对你的要求", 1)[1]
+    assert "回答简短" in tail and "爬山" not in tail and "爬山" in text  # 别的喜好放在前面，不和要求挤在一起
+    # 不知道哪些是要求（还没判断）时照旧：喜好一节放最后
+    assert "## 用户的喜好和对你的要求" in format_memory_prompt(mems, [], 3)

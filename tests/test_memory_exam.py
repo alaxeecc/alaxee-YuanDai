@@ -397,9 +397,10 @@ class CrowdOracle(Oracle):
         text = "\n".join(str(m.get("content") or "") for m in messages)
         if tools is None and "不管聊什么话题" in text:
             self.core_prompts.append(text)
-            ids = re.findall(r"^\[([^\]]+)\] ", text, re.M)
-            chosen = [i for i in ids if not i.startswith("noise")] if self.pick else []
-            return {"role": "assistant", "content": json.dumps({"core": chosen}), "tool_calls": []}
+            lines = re.findall(r"^\[([^\]]+)\] (.*)$", text, re.M)
+            chosen = [i for i, _c in lines if not i.startswith("noise")] if self.pick else []
+            asks = [i for i, c in lines if i in chosen and "回答" in c]       # 判断“这是他对远黛的要求”
+            return {"role": "assistant", "content": json.dumps({"core": chosen, "asks": asks}), "tool_calls": []}
         return super().chat(messages, tools)
 
 
@@ -454,3 +455,22 @@ def test_add_noise_is_dated_and_harmless(tmp_path):
     assert all(start <= m.created_at <= end for m in got)
     answer_words = {w for need, _ in ANSWERS.values() for w in need} | {"杭州", "上海", "团子", "日语", "咖啡", "大麦茶"}
     assert not [m.content for m in got if any(w in m.content for w in answer_words)]
+
+
+def test_crowd_keeps_his_requests_apart_from_other_likes(tmp_path):
+    """混进几百条以后，喜好里一大堆“周末常去爬山”；他对她说话的要求单独放在最后，不被埋掉。"""
+    exam = load_exam()
+    oracle = CrowdOracle(exam)
+    seen = []
+    orig = oracle.chat
+
+    def chat(messages, tools=None):
+        if tools is not None:
+            seen.append("\n".join(str(m.get("content") or "") for m in messages if m["role"] == "user"))
+        return orig(messages, tools)
+    oracle.chat = chat
+    run_exam(_settings(tmp_path), exam, llm_factory=lambda s: oracle, guidance=[], sleep=lambda s: None, crowd=300)
+    for text in seen[1:]:
+        tail = text.split("## 他对你的要求", 1)[1]
+        lines = [x for x in tail.splitlines() if x.startswith("- ")]
+        assert len(lines) == 1 and "回答简短" in lines[0]

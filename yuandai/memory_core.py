@@ -41,8 +41,9 @@ PROMPT = """你在帮远黛整理她对用户的记忆。远黛是用户很熟�
 - 生日、纪念日这类每年都要记得的日子。
 不要挑：一次性的经历、随口一提的小喜好（某次觉得某个菜好吃）、已经过去的短期安排、只和某个话题有关的细节。
 宁缺毋滥：拿不准的不挑。
+挑出的里面，属于“他对远黛的要求”（说话多长、先说什么、语气、格式、怎么称呼他、不要做什么）的，编号再另外列进 asks。
 
-只输出一个 JSON 对象，不要输出其他文字：{{"core": ["编号", ...]}}
+只输出一个 JSON 对象，不要输出其他文字：{{"core": ["编号", ...], "asks": ["编号", ...]}}
 
 {items}"""
 
@@ -85,7 +86,9 @@ class CoreIndex:
         with self._lock:
             items = self._load()["items"]
             core = [m for m in memories if (items.get(m.id) or {}).get("core")]
-            core.sort(key=lambda m: (int((items.get(m.id) or {}).get("needed") or 0), m.created_at), reverse=True)
+            # 他对她的要求排最前：常记着的多了放不下时，最不能丢的是“怎么跟他说话”
+            core.sort(key=lambda m: (bool((items.get(m.id) or {}).get("ask")),
+                                     int((items.get(m.id) or {}).get("needed") or 0), m.created_at), reverse=True)
         out, used = [], 0
         for m in core:
             cost = len(m.content) + 30
@@ -93,6 +96,12 @@ class CoreIndex:
                 out.append(m)
                 used += cost
         return out
+
+    def asks(self, memories: list) -> set[str]:
+        """这些记忆里，哪些是“他对远黛的要求”（后台的模型判断的）。放进提示时单独放在最后、每次照做。"""
+        with self._lock:
+            items = self._load()["items"]
+            return {m.id for m in memories if (items.get(m.id) or {}).get("core") and (items.get(m.id) or {}).get("ask")}
 
     # ---------- 她在实践里发现 ----------
     def note_found(self, ids: list[str]) -> list[str]:
@@ -116,7 +125,9 @@ class CoreIndex:
     def pending(self, memories: list) -> list:
         with self._lock:
             items = self._load()["items"]
-            return [m for m in memories if "by" not in (items.get(m.id) or {})]
+            # 还没判断过的；以及以前判断成常记着、但那时还不分“是不是对她的要求”的（2026-11-28 加的 asks），再判断一次
+            return [m for m in memories if "by" not in (items.get(m.id) or {})
+                    or ((items.get(m.id) or {}).get("core") and "ask" not in (items.get(m.id) or {}))]
 
     def classify(self, memories: list, llm_getter: Callable[[], Any], limit: int = CLASSIFY_MAX,
                  should_stop: Callable[[], bool] | None = None) -> int:
@@ -139,14 +150,16 @@ class CoreIndex:
             if not isinstance(data, dict) or not isinstance(data.get("core"), list):
                 continue                             # 没按格式回答：这批留着下次再判断
             chosen = {str(x) for x in data["core"]}
+            asks = {str(x) for x in data.get("asks") or []} if isinstance(data.get("asks"), list) else set()
             now = time.time()
             with self._lock:
                 items = self._load()["items"]
                 for m in batch:
                     it = items.setdefault(m.id, {})
-                    if it.get("by") == "use":
-                        continue                     # 她在实践里发现的，以实践为准
-                    it.update(core=m.id in chosen, by="model", at=now)
+                    if it.get("by") == "use":        # 她在实践里发现的，以实践为准（常记着不变），只补上是不是要求
+                        it["ask"] = m.id in asks
+                        continue
+                    it.update(core=m.id in chosen, ask=m.id in chosen and m.id in asks, by="model", at=now)
                 self._save()
             done += len(batch)
         return done

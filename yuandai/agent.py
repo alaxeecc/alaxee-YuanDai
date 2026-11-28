@@ -440,8 +440,9 @@ class Agent:
         denied_lessons = [m for m in memories if m.kind == LESSON and is_denied(m)][-3:]
         total = sum(1 for m in facts if m.status == "active")
         total_eps = sum(1 for m in memories if m.kind == EPISODE and m.status == "active")
+        asks = core_index.asks(chosen) if core_index is not None else set()
         return (format_memory_prompt(chosen, denied + denied_lessons, total, lessons, episodes=episodes,
-                                     total_episodes=total_eps, superseded=superseded_ids(memories)),
+                                     total_episodes=total_eps, superseded=superseded_ids(memories), asks=asks),
                 chosen + lessons + episodes)
 
     def system_prompt(self, voice: bool = False, query: str = "", dynamic: bool = True) -> str:
