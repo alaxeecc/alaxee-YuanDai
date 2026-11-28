@@ -360,8 +360,11 @@ class Agent:
         # “现在”：系统提示里的今天、星期从这里取。记忆考试在一个假定的日子提问时换掉它。
         self.now: Callable[[], float] = time.time
         # 他的作息（rhythm.py）：按聊天记录里他每句话的时间算，“现在”跟着 self.now（记忆考试换日子时也对）
+        from .mood import Mood
         from .rhythm import Rhythm
         self.rhythm = Rhythm(settings.chat_log, clock=lambda: self.now())
+        # 她自己的心情（mood.py）：会留下来、会慢慢淡掉；自动整理和她自己过日子时更新
+        self.mood = Mood(settings.data_dir / "mood.json", clock=lambda: self.now())
         self.tasks = tasks if tasks is not None else TaskStore(settings.data_dir / "tasks")
         self.session_id = new_task_id().replace("t", "s", 1)
         self.extensions = extensions      # 技能 + MCP 外部服务（extensions.py），可选
@@ -522,6 +525,10 @@ class Agent:
                 pass
         rhythm = getattr(self, "rhythm", None)              # 他的作息（rhythm.py）：看不出规律时是空的
         block = rhythm.describe() if rhythm is not None else ""
+        if block:
+            out, lead = out + lead + block, "\n\n"
+        mood = getattr(self, "mood", None)                  # 她自己的心情（mood.py）：没什么特别的时候是空的
+        block = mood.describe() if mood is not None else ""
         if block:
             out, lead = out + lead + block, "\n\n"
         rules, state = self._world_split()
