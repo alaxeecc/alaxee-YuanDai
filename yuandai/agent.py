@@ -372,7 +372,8 @@ class Agent:
         self.core: CoreIndex | None = CoreIndex(settings.data_dir / "memory" / "core.json")
         if hasattr(self.memory, "add_checked"):
             register_memory_tools(self.tools, self.memory, lambda: self.meaning, chat_log=settings.chat_log,
-                                  on_found=lambda ids: self.core.note_found(ids) if self.core is not None else None)
+                                  on_found=lambda ids: self.core.note_found(ids) if self.core is not None else None,
+                                  clock=lambda: self.now())
         # 答应他的事到点真的说（reminders.py）：工具在这里，到点开口在服务里（AppState.reminders_once）
         from .reminders import Reminders, register_reminder_tools
         self.reminders = Reminders(settings.data_dir / "reminders.json", clock=lambda: self.now())
@@ -440,7 +441,7 @@ class Agent:
         # 工具经验（detours.py）写在工具说明里，每次都看得到，不占这里的字数
         from .detours import tool_of
         lessons = select_lessons([m for m in memories if not tool_of(m)], query, meaning=self.meaning)
-        episodes = select_episodes(memories, query, meaning=self.meaning)
+        episodes = select_episodes(memories, query, meaning=self.meaning, now=self.now())
         denied_lessons = [m for m in memories if m.kind == LESSON and is_denied(m)][-3:]
         total = sum(1 for m in facts if m.status == "active")
         total_eps = sum(1 for m in memories if m.kind == EPISODE and m.status == "active")
