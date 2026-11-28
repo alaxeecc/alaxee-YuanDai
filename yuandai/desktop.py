@@ -575,7 +575,7 @@ def tray_action(text: str, fn) -> threading.Thread:
 
 class TrayLook:
     """托盘图标跟着时间和她走：平常是这个时段的小图标；她在想事情，晨星在托盘里一下一下地呼吸
-    （画好的 12 帧，1.6 秒一轮，和窗口里“在想”一样快）；她睡着了，换成守夜那颗打盹的星。
+    （画好的 12 帧，1.6 秒一轮，和窗口里“在想”一样快）；她睡着了，换成守夜那颗打盹的星（冒着 z）。
     look() 返回 (时段, 状态)，状态是 "" / "think" / "sleep"。出任何错都只是不换图标。"""
 
     FRAMES = 12
@@ -596,7 +596,7 @@ class TrayLook:
             try:
                 self._cache[name] = Image.open(path).convert("RGBA")
             except OSError:
-                self._cache[name] = make_icon(64, period=name.split("-")[0] if "-" in name else name)
+                self._cache[name] = make_icon(64, period=name.split("-")[0])
         return self._cache[name]
 
     def step(self) -> float:
@@ -606,7 +606,7 @@ class TrayLook:
         except Exception:  # noqa: BLE001
             period, state = icon_period(time.localtime().tm_hour), ""
         if state == "sleep":
-            name, wait, title = "night", 2.0, f"{APP_NAME} · 睡着了"
+            name, wait, title = "night-sleep", 2.0, f"{APP_NAME} · 睡着了"
         elif state == "think":
             self.frame = (self.frame + 1) % self.FRAMES
             name, wait, title = f"{period}-{self.frame:02d}", self.CYCLE / self.FRAMES, f"{APP_NAME} · 在想事情"

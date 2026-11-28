@@ -3010,7 +3010,7 @@ function themeNow() {
 }
 function xiIcon() { return `/static/icons/xi-${document.documentElement.dataset.theme === "b" ? "night" : "day"}.svg`; }
 // 图标跟着一天走：守夜（19–5 点）→ 破晓（5–7 点，傍晚 17–19 点也是它）→ 晨曦（7–10 点）→ 白昼（10–17 点）。
-// 也跟着她：在想事情，晨星呼吸变快；睡着了，换成守夜里打盹的那颗星（冒着 z）。
+// 也跟着她：在想事情，晨星呼吸变快；睡着了，换成守夜里打盹的那颗星（冒着 z）；平常的夜里星最亮。
 // 夜里过到早上、或者她睡醒，播一遍“破晓”：晨星从云海升起、涟漪推开，再接上平常的图标。
 function iconPeriod(t, h = new Date().getHours()) {
   if (t === "b" && lsGet(THEME_KEY, "auto") === "b") return "night";      // 固定暮粉：一直是守夜
@@ -3031,11 +3031,11 @@ function applyIcon(t) {
   iconWas = look;
   if ((was === "night" && look !== "night") || (was === null && look === "day")) riseUntil = Date.now() + 3600;  // 天亮了 / 她醒了 / 清早打开
   const rising = Date.now() < riseUntil;
-  const name = rising ? "day-rise" : `${look}${state === "think" ? "-think" : ""}`;
+  const name = rising ? "day-rise" : state === "sleep" ? "night-sleep" : `${look}${state === "think" ? "-think" : ""}`;
   const icon = `/static/icons/icon-${name}.svg`;
   if (!$("#brand-icon").src.endsWith(icon)) $("#brand-icon").src = icon;
   if (rising) setTimeout(() => applyIcon(themeNow()), riseUntil - Date.now() + 50);
-  const fav = `/static/icons/icon-${look}-small.svg`;   // 标签页只有 16 像素：用小图标版（小图标自己也在动）
+  const fav = `/static/icons/icon-${state === "sleep" ? "night-sleep" : look}-small.svg`;   // 标签页只有 16 像素：用小图标版（小图标自己也在动）
   if (!$("#favicon").href.endsWith(fav)) $("#favicon").href = fav;
 }
 function applyTheme() {
