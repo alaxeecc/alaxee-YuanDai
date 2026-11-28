@@ -11,7 +11,9 @@
   放在 data/memory/core.json，删了会重新判断）。
 - 谁来定：
   1. 后台的模型在空闲时把还没判断过的记忆分一分（自动整理完、每天复盘时；每次最多几十条），标准写在 PROMPT 里，宁缺毋滥；
-  2. 她自己在实践里发现：系统提示里没放、她却得用 search_memory 才找到的那条——同一条找了 NEEDED_TO_PROMOTE 次，
+  2. 他不得不提醒她（“我说过我对花生过敏啊”）：自动整理时发现的，那一条马上改成常记着，放进提示时排在前面
+     （note_reminded；忘了一次就够了，一个真的朋友被提醒过一次就不会再忘）；
+  3. 她自己在实践里发现：系统提示里没放、她却得用 search_memory 才找到的那条——同一条找了 NEEDED_TO_PROMOTE 次，
      就说明它该常记着（不用模型、不用用户）。
 - 放进提示时，常记着的先放（最多 CORE_BUDGET 字，按“被找过几次 → 新的”排），剩下的字数再按和这句话的相关程度挑。
 - 被否定、被新说法替代的自然就不在了（只看有效的记忆）。
@@ -88,8 +90,9 @@ class CoreIndex:
         with self._lock:
             items = self._load()["items"]
             core = [m for m in memories if (items.get(m.id) or {}).get("core")]
-            # 他对她的要求排最前：常记着的多了放不下时，最不能丢的是“怎么跟他说话”
+            # 他对她的要求排最前：常记着的多了放不下时，最不能丢的是“怎么跟他说话”；再是他提醒过她的（忘过一次的）
             core.sort(key=lambda m: (bool((items.get(m.id) or {}).get("ask")),
+                                     int((items.get(m.id) or {}).get("reminded") or 0),
                                      int((items.get(m.id) or {}).get("needed") or 0), m.created_at), reverse=True)
         out, used = [], 0
         for m in core:
@@ -130,6 +133,21 @@ class CoreIndex:
                 it["needed"] = int(it.get("needed") or 0) + 1
                 if not it.get("core") and it["needed"] >= NEEDED_TO_PROMOTE:
                     it.update(core=True, by="use", at=time.time())
+                    promoted.append(mid)
+            if ids:
+                self._save()
+        return promoted
+
+    def note_reminded(self, ids: list[str]) -> list[str]:
+        """他不得不提醒她的（自动整理时发现）：马上改成常记着、记一次。返回刚改成常记着的。"""
+        promoted = []
+        with self._lock:
+            items = self._load()["items"]
+            for mid in ids:
+                it = items.setdefault(mid, {})
+                it["reminded"] = int(it.get("reminded") or 0) + 1
+                if not it.get("core"):
+                    it.update(core=True, by="reminded", at=time.time())
                     promoted.append(mid)
             if ids:
                 self._save()
@@ -180,7 +198,7 @@ class CoreIndex:
                 items = self._load()["items"]
                 for m in batch:
                     it = items.setdefault(m.id, {})
-                    if it.get("by") == "use":        # 她在实践里发现的，以实践为准（常记着不变），只补上是不是要求
+                    if it.get("by") in ("use", "reminded"):   # 实践里发现的 / 他提醒过的：以实践为准（常记着不变），只补上是不是要求
                         it["ask"] = m.id in asks
                     else:
                         it.update(core=m.id in chosen, ask=m.id in chosen and m.id in asks, by="model", at=now)
@@ -194,6 +212,7 @@ class CoreIndex:
             items = self._load()["items"]
             return {"core": sum(1 for x in items.values() if x.get("core")),
                     "by_use": sum(1 for x in items.values() if x.get("core") and x.get("by") == "use"),
+                    "by_reminded": sum(1 for x in items.values() if x.get("core") and x.get("by") == "reminded"),
                     "judged": sum(1 for x in items.values() if "by" in x)}
 
 

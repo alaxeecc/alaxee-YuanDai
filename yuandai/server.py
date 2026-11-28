@@ -292,7 +292,8 @@ class AppState:
                 self.memory, settings.chat_log, settings.data_dir / "memory" / "keeper.json",
                 llm_getter=self.background_llm, enabled=lambda: self.settings.memory_auto,
                 busy=lambda: self.busy, delay=self.keeper_delay, on_batch=self._on_keeper_batch,
-                followups=lambda: getattr(self.agent, "reminders", None) if self.agent is not None else None)
+                followups=lambda: getattr(self.agent, "reminders", None) if self.agent is not None else None,
+                on_reminded=self._on_reminded)
         if self.extensions is None or self.extensions.data_dir != settings.data_dir:
             # 技能和外部服务与模型无关：换模型、改设置时保留连接，只有数据目录变了才重建
             if self.extensions:
@@ -752,6 +753,12 @@ class AppState:
             except Exception:  # noqa: BLE001 — 出错不能拖垮别的
                 import traceback
                 traceback.print_exc()
+
+    def _on_reminded(self, ids: list[str]) -> None:
+        """他不得不提醒她已经知道的事：那几条改成常记着（以后不管聊什么都在她心里）。"""
+        core = getattr(self.agent, "core", None) if self.agent is not None else None
+        if core is not None:
+            core.note_reminded(ids)
 
     def _on_keeper_batch(self, turns: list[dict], feedback: list[dict]) -> None:
         ev = getattr(self, "evolver", None)

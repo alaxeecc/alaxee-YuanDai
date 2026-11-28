@@ -80,6 +80,12 @@ reason 写用户的原话；旧记忆里还成立的部分（名字、别的细�
   不要写成用户的打算。memories 里也只记用户自己的打算，不要把远黛的建议记成用户的计划。
 - 只是打招呼、闲聊、一次性的小问答（问个单词、算个数）不用写；“这几天已经记下的聊过的事”里有的不要重复。
 
+他**不得不提醒远黛已经知道的事**（reminded）：已有记忆里明明有，远黛却忘了、没用上、说反了，用户又说了一遍
+（例如“我说过我对花生过敏啊”“你忘了？我女朋友叫苏晴”“上次就跟你说了我不吃香菜”，或者远黛推荐了他说过不喜欢的、
+他又重复了一遍原来说过的情况）：
+- memory_id：已有记忆里被他提醒的那一条的编号；evidence：用户提醒时的原话。
+- 只算已有记忆里**有**的；他第一次说的新情况放进 memories，不算这里。拿不准就不写。
+
 还有，像朋友那样**事后问问他**（follow_ups）：用户提到**对他重要、有具体时间、还没发生**的事——面试、考试、看病、手术、
 重要的会、出远门、搬家、比赛、见家长、交付上线这类——但没让远黛提醒，一个真的朋友事后会问一句“怎么样了”。
 - at：事情结束后合适的时候问（本地时间 YYYY-MM-DD HH:MM，按那轮的日期换算）：白天的事一般当天晚上 20:00 左右，
@@ -94,8 +100,9 @@ reason 写用户的原话；旧记忆里还成立的部分（名字、别的细�
  "lessons": [{{"lesson": "...", "evidence": "用户纠正时的原话"}}],
  "episodes": [{{"date": "2026-09-03", "summary": "..."}}],
  "feedback": [{{"turn": 2, "problem": "...", "evidence": "用户指出问题的原话"}}],
+ "reminded": [{{"memory_id": "m...", "evidence": "用户提醒时的原话"}}],
  "follow_ups": [{{"at": "2026-09-05 20:00", "what": "问问他面试怎么样了", "evidence": "用户的原话"}}]}}
-没有要记的就输出 {{"memories": [], "corrections": [], "lessons": [], "episodes": [], "feedback": [], "follow_ups": []}}。
+没有要记的就输出 {{"memories": [], "corrections": [], "lessons": [], "episodes": [], "feedback": [], "reminded": [], "follow_ups": []}}。
 
 ## 已有的长期记忆
 {active}
@@ -133,11 +140,15 @@ class MemoryKeeper:
                  llm_getter: Callable[[], object], enabled: Callable[[], bool] = lambda: True,
                  busy: Callable[[], bool] = lambda: False, delay: float = 20.0,
                  on_batch: Callable[[list[dict], list[dict]], None] | None = None,
-                 followups: Callable[[], object] | None = None):
+                 followups: Callable[[], object] | None = None,
+                 on_reminded: Callable[[list[str]], object] | None = None):
         """on_batch(这批对话, 远黛没做好的地方)：每整理完一批调用一次（evolve.py 用它记“真实成绩”）。
         “没做好的地方”是 [{"turn": 对话记录, "problem": ..., "evidence": 用户原话}]。
         followups：返回她的 Reminders（reminders.py）——用户提到重要的事，替她记一件“事后问问他”。"""
         self.followups = followups
+        # 他不得不提醒她已经知道的事：交给常记着（memory_core.CoreIndex.note_reminded），以后不管聊什么都记着
+        self.on_reminded = on_reminded
+        self.last_reminded: list[dict] = []
         self.last_followups: list[dict] = []
         self.on_batch = on_batch
         self._feedback: list[dict] = []
@@ -475,6 +486,24 @@ class MemoryKeeper:
                               created_at=days.get(date, last))
             if m is not None:
                 added.append({"id": m.id, "content": m.content, "said_by_user": False, "kind": EPISODE})
+        # 他不得不提醒她的：编号要是有效的记忆，原话要真的是他说的（找不到原话不算）
+        live = {m.id: m for m in active}
+        reminded = []
+        for r in data.get("reminded") or []:
+            if not isinstance(r, dict):
+                continue
+            mid, evidence = str(r.get("memory_id") or "").strip("[] "), str(r.get("evidence") or "").strip()
+            if mid in live and evidence and _quoted(evidence, user_text) and mid not in reminded:
+                reminded.append(mid)
+                self.last_reminded.append({"memory_id": mid, "content": live[mid].content, "evidence": evidence[:200],
+                                           "t": time.time()})
+        self.last_reminded = self.last_reminded[-20:]
+        if reminded and self.on_reminded is not None:
+            try:
+                self.on_reminded(reminded)
+            except Exception:  # noqa: BLE001 — 记“常记着”出错不能影响记忆
+                pass
+
         # 事后问问他：依据必须是用户的原话；时间、次数、重复的把关在 Reminders.add_followup
         rem = self.followups() if self.followups is not None else None
         for item in (data.get("follow_ups") or [])[:1] if rem is not None else []:
