@@ -388,7 +388,9 @@ class MemoryKeeper:
             + [(i + 1, t, ts) for i, (t, ts) in enumerate(zip(turns, stamps))]
         text = "\n\n".join(f"#{n}" + (f" [{day_label(ts, with_time=True)}]" if ts else "")
                             + ("（上次整理过的，只用来判断 feedback，不要从这一轮记记忆）" if n == 0 else "")
-                            + f"\n用户：{clip(t.get('user'))}\n远黛：{clip(t.get('assistant'))}"
+                            + f"\n用户：{clip(t.get('user'))}"
+                            + (f"\n（用户发来的图片里：{clip(t.get('seen'))}——这是看图写下的，不是用户的原话）" if t.get("seen") else "")
+                            + f"\n远黛：{clip(t.get('assistant'))}"
                             for n, t, ts in numbered)
         prompt = PROMPT.format(
             active="\n".join(line(m) for m in active[-150:]) or "（还没有）",

@@ -330,6 +330,11 @@ class AppState:
                                     lambda: self.avatar_settings(cfg.read_local_settings(self.local_path)))
         self.agent.tools.add_provider(lambda: [ue_py] if self.face_sender is not None else [])
         self.background = llms["background"]
+        self.vision = llms.get("vision")
+        # 看图（vision.py）：设了“看图”就用它，没设就试日常模型
+        from .vision import Looker
+        self.agent.looker = Looker(lambda: self.vision or self.agent.llm, settings.data_dir / "media",
+                                   settings.working_dir, has_vision_model=lambda: self.vision is not None)
         if session_id:
             self.agent.session_id = session_id
         self.agent._history.extend(history)
@@ -1015,6 +1020,7 @@ class RoutingIn(BaseModel):
     strong: RouteIn = RouteIn()
     background: RouteIn = RouteIn()
     spare: RouteIn = RouteIn()
+    vision: RouteIn = RouteIn()
     verifier: str = "strong"
 
 
@@ -1077,7 +1083,12 @@ class ClientLogIn(BaseModel):
 
 
 class ChatIn(BaseModel):
-    message: str = Field(min_length=1, max_length=50_000)
+    message: str = Field(default="", max_length=50_000)
+    images: list[str] = Field(default_factory=list, max_length=6)     # 他这句话带的图片（/api/images 存下的文件名）
+
+
+class ImageIn(BaseModel):
+    data: str = Field(min_length=10, max_length=25_000_000)            # data:image/png;base64,… 或纯 base64
 
 
 class MemoryIn(BaseModel):
@@ -1871,8 +1882,30 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.post("/api/chat")
     def chat(body: ChatIn):
-        return _stream_job(lambda agent, on_step, stop: agent.chat(body.message, on_step=on_step, should_stop=stop),
-                           body.message)
+        from .vision import ANY_NAME
+        media = st.settings.data_dir / "media"
+        images = [n for n in body.images if ANY_NAME.match(n) and (media / n).is_file()]
+        if len(images) != len(body.images):
+            raise HTTPException(400, "有的图片找不到了，请重新选一次")
+        text = body.message.strip() or ("（发来一张图片）" if len(images) == 1 else f"（发来 {len(images)} 张图片）" if images else "")
+        if not text:
+            raise HTTPException(422, "说点什么，或者发张图片")
+        return _stream_job(lambda agent, on_step, stop: agent.chat(text, on_step=on_step, should_stop=stop,
+                                                                    images=images or None), text)
+
+    @app.post("/api/images")
+    def image_upload(body: ImageIn):
+        """他要发的图片：先存到 data/media，返回文件名；发送时跟着这句话一起（/api/chat 的 images）。"""
+        from .vision import UPLOAD_MAX_BYTES, decode_upload, save_upload
+        data = decode_upload(body.data)
+        if not data:
+            raise HTTPException(400, "图片读不出来")
+        if len(data) > UPLOAD_MAX_BYTES:
+            raise HTTPException(413, f"图片太大了（最大 {UPLOAD_MAX_BYTES // 1024 // 1024} MB）")
+        name = save_upload(data, st.settings.data_dir / "media")
+        if name is None:
+            raise HTTPException(400, "这不是图片（能发 png、jpg、webp、gif）")
+        return {"name": name}
 
     # ---------- 语音对话 ----------
 
@@ -2361,9 +2394,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.get("/api/media/{name}")
     def media(name: str):
         """工具（例如 UE 的视口截图）返回的图片：存在 data/media，聊天的工具记录里显示。只给看这个文件夹里按规则命名的文件。"""
-        from .mcp_client import MEDIA_NAME
+        from .vision import ANY_NAME
         path = st.settings.data_dir / "media" / name
-        if not MEDIA_NAME.match(name) or not path.is_file():
+        if not ANY_NAME.match(name) or not path.is_file():
             raise HTTPException(404, "没有这张图片（可能已经被清理掉了，只保留最近 200 张）")
         kind = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}[name.rsplit(".", 1)[1]]
         return FileResponse(path, media_type=kind, headers={"Cache-Control": "private, max-age=86400"})

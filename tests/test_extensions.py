@@ -293,7 +293,7 @@ def test_mcp_images_are_saved_not_dumped_as_base64(tmp_path):
     assert '"success": true' in out and '"width": 48' in out          # 其余文字原样保留
     for n in names:
         assert mc.MEDIA_NAME.match(n) and (media / n).read_bytes() == png
-    assert "你自己看不到图片内容" in out
+    assert "用 look_at_image 看" in out and "不要描述你没看到的东西" in out
 
     # 普通的长文字（不是图片）不动；不是图片的 base64 不动
     plain = "abc " * 500

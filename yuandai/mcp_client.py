@@ -159,8 +159,9 @@ def save_media(data: bytes, media_dir: Path, mime: str = "") -> str | None:
 def _image_note(name: str | None, media_dir: Path | None, what: str) -> str:
     if not name or media_dir is None:
         return f"[{what}（没有保存）]"
-    return (f"[图片 {name}] 已保存到 {media_dir / name}。用户在聊天的工具记录里能看到这张图；"
-            "你自己看不到图片内容，不要描述你没看到的东西，可以请用户看了告诉你。")
+    return (f"[图片 {name}] 已保存到 {media_dir / name}。用户在聊天的工具记录里能看到这张图。"
+            f"要知道图里有什么，用 look_at_image 看（image 填 {name}，带上你想知道的）；"
+            "没有这个工具时你看不到图片内容，不要描述你没看到的东西。")
 
 
 def _decode(b64: str) -> bytes | None:

@@ -374,6 +374,30 @@ async function run(viewport, label, full) {
       expect(!pre.includes("iVBORw0KGgo"), "工具记录里不该出现 base64");
     });
 
+    await step("对话：发图片——选图、显示在他的话上面、她先看图再回答", async () => {
+      const png = path.join(SHOTS, "测试图片.png");
+      fs.writeFileSync(png, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4/5/hPwAHAQL/2sLx5wAAAABJRU5ErkJggg==", "base64"));
+      expect(await visible("#image-btn"), "输入框旁边没有发图片的按钮");
+      await (await page.$("#image-file")).uploadFile(png);
+      await waitFor(async () => page.evaluate(() => pendingImages.length === 1 && !!pendingImages[0].name), 8000, "选的图片没有传上去");
+      expect(await visible("#pending-images .pending-image"), "要发的图片没显示在输入框上面");
+      await page.type("#input", "这是什么图");
+      await page.click("#send");
+      await waitFor(async () => (await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText)).includes("收到：这是什么图"), 15000, "发图后没有回答");
+      const info = await page.evaluate(() => {
+        const users = document.querySelectorAll(".msg.user"), me = users[users.length - 1];
+        const her = [...document.querySelectorAll(".msg.assistant")].pop();
+        return { imgs: me.querySelectorAll(".msg-images img").length, note: (her.querySelector(".look-note") || {}).textContent || "",
+                 pending: document.querySelector("#pending-images").hidden };
+      });
+      expect(info.imgs === 1, "他发的图没有显示在他的话上面");
+      expect(info.note.includes("看了图") && info.note.includes("粉色"), "没显示她看到了什么：" + info.note);
+      expect(info.pending, "发出去以后，要发的图片还留在输入框上面");
+      const hist = await (await fetch(BASE + "/api/history")).json();
+      const last = hist.messages.filter((m) => m.role === "user").pop();
+      expect(last.images && last.images.length === 1 && (last.images[0].seen || "").includes("粉色"), "聊天记录里没存下图片和她看到的内容");
+    });
+
     await step("对话：多步骤任务显示计划，按进展更新", async () => {
       await page.type("#input", "分步任务：看看 hello.txt");
       await page.click("#send");
