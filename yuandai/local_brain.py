@@ -42,6 +42,7 @@ from . import net as netmod
 
 PORT = 8091
 ALIAS = "yuandai-brain"
+PICK_V = 2                 # 挑模型的规则版本：规则改了，以前挑的重新挑一次（#67：先看能力再看速度）
 RELEASES = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15"
 HF_HOSTS = ("https://huggingface.co", "https://hf-mirror.com")   # 第二个是国内镜像
 MS_HOST = "https://modelscope.cn"      # 魔搭社区：unsloth 的模型在这里有一模一样的副本，国内最快
@@ -107,6 +108,7 @@ class BrainConf:
     yield_to_heavy: bool = True    # UE 这类吃显卡的程序开着时停掉，让出显存
     port: int = PORT
     extra: str = ""                # 额外参数（高手用），原样加在后面
+    exclude: list = field(default_factory=list)   # 不让她用的模型文件（完整路径）
 
     @classmethod
     def load(cls, raw) -> "BrainConf":
@@ -117,7 +119,9 @@ class BrainConf:
                 continue
             default = getattr(c, k)
             try:
-                if isinstance(default, bool):
+                if isinstance(default, list):
+                    v = [str(x).strip() for x in (v if isinstance(v, (list, tuple)) else [v]) if str(x).strip()][:200]
+                elif isinstance(default, bool):
                     v = v if isinstance(v, bool) else str(v).strip().lower() in ("1", "true", "on", "yes")
                 else:
                     v = type(default)(v)
@@ -285,6 +289,7 @@ def read_gguf(path) -> dict:
         blocks = int(kv.get(f"{arch}.block_count", 0) or 0)
         nextn = kv.get(f"{arch}.nextn_predict_layers", 0)
         nextn = int(nextn) if isinstance(nextn, (int, float)) else 0
+        used = kv.get(f"{arch}.expert_used_count", 0)
         info = {"arch": arch, "title": str(kv.get("general.name", "") or path.stem),
                 "blocks": blocks, "experts": int(kv.get(f"{arch}.expert_count", 0) or 0),
                 "ctx": int(kv.get(f"{arch}.context_length", 0) or 0),
@@ -292,6 +297,10 @@ def read_gguf(path) -> dict:
                 # 有的转换工具层号不一样、或者只写了 nextn_predict_layers——这些也算（llama.cpp 用 --spec-type 指定时一样能用）
                 "mtp": bool(f"blk.{blocks - 1}.nextn.eh_proj.weight" in names or nextn > 0 or names),
                 "mtp_layers": nextn or (1 if names else 0),
+                "label": str(kv.get("general.size_label", "") or ""),
+                "kind": str(kv.get("general.type", "") or ""),
+                "chat": "tokenizer.chat_template" in kv,
+                "experts_used": int(used) if isinstance(used, (int, float)) else 0,
                 "size": size, "gb": round(size / 1024 ** 3, 1)}
     except (OSError, ValueError, struct.error) as e:
         info = {"error": f"{type(e).__name__}: {e}", "size": st.st_size, "gb": round(st.st_size / 1024 ** 3, 1)}
@@ -408,21 +417,131 @@ def default_roots(extra: list[Path] | None = None) -> list[Path]:
     return [r for r in dict.fromkeys(roots) if r.exists()]
 
 
-def pick_model(found: list[dict], hw: dict) -> dict | None:
-    """在找到的模型里挑一个：放得下（显存 + 内存 - 6GB）；优先 MoE 或整个放得进显卡的（快）、有 MTP 的、大一点的。"""
-    room = hw.get("vram_gb", 0) + hw.get("ram_gb", 0) - 6
-    best, best_key = None, None
+# ---------------------------------------------------------------- 挑模型：先看能力够不够，再看快不快
+MIN_ABILITY = 7.0          # 折合稠密模型不到 7B 的：聊天、用工具、记事都太弱，不自动用
+ENOUGH = 0.6               # 能力在“能跑的里面最强的”六成以上算够
+FAST_ENOUGH = 15.0         # 估计每秒能写这么多字就算够快：再快不加分，比能力
+TOO_SLOW = 4.0             # 估计每秒写不到这么多：太慢
+NOT_CHAT_ARCHS = {"bert", "nomic-bert", "nomic-bert-moe", "jina-bert-v2", "jina-bert-v3", "neo-bert", "modern-bert",
+                  "t5encoder", "clip", "wavtokenizer-dec", "gemma-embedding"}
+_BPW = [("iq1", 1.8), ("iq2", 2.5), ("q2", 2.9), ("iq3", 3.3), ("q3", 3.7), ("iq4", 4.4), ("q4", 4.8), ("mxfp4", 4.3),
+        ("q5", 5.6), ("q6", 6.6), ("q8", 8.5), ("bf16", 16.0), ("f16", 16.0), ("f32", 32.0)]
+
+
+def _size_b(text: str) -> tuple[float, float]:
+    """“35B-A3B” / “8x7B” / “27B” / “500M” → (总参数, 激活参数)，单位 B；认不出 = (0, 0)。"""
+    t = (text or "").replace("_", "-")
+    m = re.search(r"(?<![\d.])(\d+)x(\d+(?:\.\d+)?)([BM])\b", t, re.I)
+    if m:
+        one = float(m.group(2)) / (1000 if m.group(3).upper() == "M" else 1)
+        return int(m.group(1)) * one * 0.85, one * 2 * 0.85          # 8x7B：两个专家同时算，有共享的部分
+    m = re.search(r"(?<![\d.A-Za-z])(\d+(?:\.\d+)?)([BM])(?:-A(\d+(?:\.\d+)?)([BM]))?(?![A-Za-z])", t, re.I)
+    if not m:
+        return 0.0, 0.0
+    total = float(m.group(1)) / (1000 if m.group(2).upper() == "M" else 1)
+    active = float(m.group(3)) / (1000 if (m.group(4) or "B").upper() == "M" else 1) if m.group(3) else 0.0
+    return total, active
+
+
+def assess(f: dict, hw: dict) -> dict:
+    """一个模型的能力和速度（大概）：
+    total / active：参数量（B）；ability：折合稠密模型的能力（MoE 激活少，打个折；量化太狠也打折）；
+    speed：估计每秒写几个字（激活参数要读的字节数 ÷ 显卡 / 内存的速度）；chat：是不是能对话的模型。"""
+    info = f if "arch" in f else {**f, **read_gguf(f["path"])}
+    name = f"{info.get('title', '')} {info.get('name', '')} {Path(info.get('path', '')).name}"
+    low = name.lower()
+    gb = float(info.get("gb") or 0)
+    total, active = _size_b(info.get("label", ""))
+    if not total:
+        total, active = _size_b(name)
+    bpw = next((b for k, b in _BPW if re.search(rf"(?<![a-z]){k}", low)), 0.0)
+    if not total and gb:
+        total = gb * 1.074 * 8 / (bpw or 4.8)                       # 认不出参数量：按文件大小和量化估
+    if total and not bpw and gb:
+        bpw = gb * 1.074 * 8 / total
+    experts = int(info.get("experts") or 0)
+    if experts <= 1:
+        active = total
+    elif not active:
+        used = int(info.get("experts_used") or 0) or 8
+        active = total * min(1.0, used / experts) + total * 0.05    # 没写激活多少：按用几个专家估（加上共享层）
+    ability = total if active >= total else total * 0.6 + active * 0.4
+    if bpw and bpw < 3.0:
+        ability *= 0.8
+    elif bpw and bpw < 3.6:
+        ability *= 0.92
+    not_chat = ""
+    if info.get("arch") in NOT_CHAT_ARCHS or re.search(r"embed|rerank|bge-|e5-|gte-", low):
+        not_chat = "是向量 / 排序模型，不能对话"
+    elif info.get("kind") in ("mmproj", "adapter"):
+        not_chat = "是附属文件，不能单独对话"
+    elif "arch" in info and info.get("chat") is False and re.search(r"\bbase\b|-base|pretrain", low):
+        not_chat = "是没调教过的基础模型（不会好好聊天）"
+    vram, ram = float(hw.get("vram_gb") or 0), float(hw.get("ram_gb") or 0)
+    on_gpu = min(1.0, max(vram - 2.0, 0) / gb) if gb else 0.0
+    per_token = gb * (active / total if total else 1.0)            # 每写一个字要读的 GB
+    gpu_bw = 250.0 if vram else 0.0
+    t = per_token * ((on_gpu / gpu_bw if gpu_bw else 0) + (1 - on_gpu) / 45.0)
+    speed = round(1 / t, 1) if t > 0 else 0.0
+    room = vram + ram - 6
+    return {"total": round(total, 1), "active": round(active, 1), "ability": round(ability, 1), "speed": speed,
+            "bpw": round(bpw, 1), "fits": room <= 0 or gb <= room, "not_chat": not_chat}
+
+
+def rank_models(found: list[dict], hw: dict, exclude=()) -> list[dict]:
+    """找到的模型各打个分、写上为什么用 / 不用，最好的排第一（verdict == "best"）。
+    规则：能对话、放得下、不太慢的里面，先要能力够（不小于 MIN_ABILITY、不低于最强的那个的六成），
+    再看够不够快（够快就不再比速度），最后比能力；MTP 只在前面都差不多时加分。"""
+    ex = {str(Path(x)).lower() for x in exclude or ()}
+    rows = []
     for f in found:
-        info = read_gguf(f["path"])
+        info = {**f, **read_gguf(f["path"])}
         if info.get("error"):
+            rows.append({**f, "verdict": "bad", "why": "读不了（可能没下完或损坏）"})
             continue
-        gb = info.get("gb", f.get("gb", 0))
-        fits = room <= 0 or gb <= room
-        fast = info.get("experts", 0) > 0 or gb <= max(hw.get("vram_gb", 0) - 1.5, 0)
-        key = (fits, fast, info.get("mtp", False), gb if fits else -gb, f.get("mtime", 0))
-        if best_key is None or key > best_key:
-            best, best_key = {**f, **info}, key
-    return best if best_key and best_key[0] else None
+        a = assess(info, hw)
+        row = {**info, **a}
+        if str(Path(f["path"])).lower() in ex:
+            row.update(verdict="excluded", why="你设了不让她用")
+        elif a["not_chat"]:
+            row.update(verdict="no", why=a["not_chat"])
+        elif not a["fits"]:
+            row.update(verdict="no", why=f"太大，这台电脑放不下（{info.get('gb')} GB）")
+        elif a["speed"] and a["speed"] < TOO_SLOW:
+            row.update(verdict="slow", why=f"太慢（估计每秒只能写 {a['speed']:.0f} 个字）")
+        else:
+            row.update(verdict="ok", why="")
+        rows.append(row)
+    ok = [r for r in rows if r["verdict"] == "ok"]
+    pool = ok or [r for r in rows if r["verdict"] == "slow"]       # 都太慢：慢也比没有强
+    if pool:
+        strongest = max(r["ability"] for r in pool)
+        need = max(MIN_ABILITY if strongest >= MIN_ABILITY else 0, strongest * ENOUGH)
+        for r in pool:
+            if r["ability"] < need:
+                size = f"约 {r['total']:g}B" + (f"，每次只用 {r['active']:g}B" if r["active"] < r["total"] else "")
+                r.update(verdict="weak", why=f"能力不够（{size}），比电脑上最强的那个弱太多")
+        good = [r for r in pool if r["verdict"] in ("ok", "slow")]
+
+        def key(r):
+            return (r["verdict"] == "ok", round(min(r["speed"], FAST_ENOUGH) / 3),
+                    round(r["ability"] / max(strongest * 0.08, 0.5)), bool(r.get("mtp")), r["speed"], r.get("mtime", 0))
+        good.sort(key=key, reverse=True)
+        if good:
+            good[0]["verdict"] = "best"
+            good[0]["why"] = "能力够、速度也够" + ("（带 MTP）" if good[0].get("mtp") else "")
+            if strongest < MIN_ABILITY:
+                good[0]["why"] = f"电脑上只有小模型（约 {good[0]['total']:g}B），能力偏弱，建议下载推荐的模型"
+            for r in good[1:]:
+                r["why"] = r["why"] or ("备选：比她用的那个慢" if key(r)[1] < key(good[0])[1] else "备选：能力比她用的那个弱一点")
+    order = {"best": 0, "ok": 1, "slow": 2, "weak": 3, "excluded": 4, "no": 5, "bad": 6}
+    return sorted(rows, key=lambda r: (order.get(r["verdict"], 9), -float(r.get("ability") or 0)))
+
+
+def pick_model(found: list[dict], hw: dict, exclude=()) -> dict | None:
+    """在找到的模型里挑一个：能力够的里面挑够快的（不是光挑最快的——小模型快但弱）。"""
+    best = next((r for r in rank_models(found, hw, exclude) if r["verdict"] == "best"), None)
+    return best
 
 
 def recommend(hw: dict) -> dict | None:
@@ -878,26 +997,65 @@ class LocalBrain:
         if c.gguf:
             p = Path(c.gguf).expanduser()
             return {"path": str(p), "name": p.name, "source": "你指定的", **read_gguf(p)} if p.is_file() else {}
+        ex = {str(Path(x)).lower() for x in c.exclude}
         for f in self.foreign():
             p = Path(f["model"])
-            if p.is_file():
+            if p.is_file() and str(p).lower() not in ex and self._strong_enough(p):
                 self._state["model"] = str(p)
+                self._state["pick_v"] = PICK_V
                 if f.get("exe") and find_server(Path(f["exe"])):
                     self._state["borrowed_engine"] = str(find_server(Path(f["exe"])))
                 self._save_state()
                 return {"path": str(p), "name": p.name, "source": f"{f['app']} 正在用的", **read_gguf(p)}
         last = self._state.get("model")
-        if last and Path(last).is_file():
+        if (last and Path(last).is_file() and str(Path(last)).lower() not in ex
+                and self._state.get("pick_v") == PICK_V):
+            self._scan_bg()                          # 设置页要列出电脑上所有模型：后台找
             return {"path": last, "name": Path(last).name, "source": "她挑的", **read_gguf(Path(last))}
+        self._scan()
+        best = pick_model(self.found, self.hardware(), c.exclude)
+        if best:
+            self._state["model"] = best["path"]
+            self._state["pick_v"] = PICK_V
+            self._save_state()
+            return {**best, "source": "她在电脑上找到的（能力够的里面最快的）"}
+        return {}
+
+    def _scan(self) -> None:
         if not self._scan_done:
             self.found = scan_ggufs(self.roots(), deadline=60)
             self._scan_done = True
-        best = pick_model(self.found, self.hardware())
-        if best:
-            self._state["model"] = best["path"]
-            self._save_state()
-            return {**best, "source": "她在电脑上找到的"}
-        return {}
+
+    def _scan_bg(self) -> None:
+        if self._scan_done:
+            return
+        if not self.background:
+            self._scan()
+            return
+        threading.Thread(target=self._scan, daemon=True, name="brain-scan").start()
+
+    def _strong_enough(self, p: Path) -> bool:
+        """别的程序正在用的模型：能力够才接手它（LocModel 里开着个小模型时，她用电脑上更强的那个）。"""
+        self._scan()
+        ranked = rank_models(self.found + ([] if any(f["path"] == str(p) for f in self.found)
+                                           else [{"path": str(p), "name": p.name}]), self.hardware(), self.conf().exclude)
+        mine = next((r for r in ranked if r["path"] == str(p)), None)
+        return mine is None or mine["verdict"] not in ("weak", "no", "excluded")
+
+    def models(self) -> list[dict]:
+        """设置页的模型列表：每个找到的模型，她用不用、为什么。"""
+        if not self.found:
+            return []
+        hw = self.hardware()
+        rows = rank_models(self.found, hw, self.conf().exclude)
+        using = self.model.get("path", "")
+        out = []
+        for r in rows:
+            out.append({"path": r["path"], "name": r.get("name") or Path(r["path"]).name, "gb": r.get("gb"),
+                        "total": r.get("total"), "active": r.get("active"), "mtp": bool(r.get("mtp")),
+                        "speed": r.get("speed"), "verdict": r["verdict"], "why": r.get("why", ""),
+                        "using": bool(using) and str(Path(r["path"])).lower() == str(Path(using)).lower()})
+        return out
 
     # ---------- 启动参数 ----------
     def tune_key(self) -> str:
@@ -1450,7 +1608,7 @@ class LocalBrain:
                 "results": [r for r in rec.get("results", []) if not r.get("failed")],
                 "hardware": {k: hw.get(k) for k in ("gpu", "vram_gb", "ram_gb")} if hw else {},
                 "recommend": recommend(hw) if hw and not self.model else None,
-                "job": dict(self.job), "found": len(self.found), "log": self.log_tail(20), "args": self._args_used}
+                "job": dict(self.job), "found": len(self.found), "models": self.models(), "log": self.log_tail(20), "args": self._args_used}
 
 
 def _mtime(p: Path | None) -> int:

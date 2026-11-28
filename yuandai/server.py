@@ -1365,6 +1365,7 @@ class BrainIn(BaseModel):
     yield_to_heavy: bool | None = None
     extra: str | None = Field(None, max_length=500)
     thinking: str | None = None
+    exclude: list[str] | None = Field(None, max_length=200)
 
 
 class NetworkIn(BaseModel):
@@ -1931,6 +1932,11 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         with st.lock:
             st.reload()
         changed = {k for k, v in conf.dump().items() if old.dump().get(k) != v and k != "enabled"}
+        if changed == {"exclude"}:
+            # 只是改了排除哪些：她正在用的被排除了才重开（换一个），不然不打断
+            using = str(st.brain.model.get("path") or "").lower()
+            if not using or using not in {str(Path(x)).lower() for x in conf.exclude}:
+                changed = set()
         if not conf.enabled:
             st.brain.stop()
         elif changed or not old.enabled:
