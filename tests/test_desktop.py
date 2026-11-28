@@ -260,3 +260,25 @@ def test_shortcuts_rebuilt_once_when_icon_changes(tmp_path):
     assert desktop.refresh_shortcuts(tmp_path, install=fake_install) is True
     assert calls == [tmp_path] and not (folder / "yuandai.ico").exists()
     assert desktop.refresh_shortcuts(tmp_path, install=fake_install) is False   # 已经是新图标：不再重建
+
+
+def test_hang_watch_notes_slow_or_dead_server_and_never_raises(capsys):
+    from yuandai.desktop import HangWatch
+    t = iter([0.0, 0.2, 10.0, 17.5, 20.0, 20.1])
+    answers = iter([True, True, False])
+    w = HangWatch("http://127.0.0.1:1", ping=lambda: next(answers), clock=lambda: next(t), out=object())
+    assert w.once() == 0.2 and w.slow_count == 0               # 正常：不记
+    assert w.once() == 7.5 and w.slow_count == 1               # 慢：记一行
+    w.once()                                                   # 没回答：也记
+    out = capsys.readouterr().out
+    assert "回答得很慢（7.5 秒）" in out and "没回答" in out and w.slow_count == 2
+    assert w.check_window() is None                            # 没有窗口 / 不是 Windows：不判断
+
+
+def test_hang_watch_arms_faulthandler_with_a_real_file(tmp_path):
+    from yuandai.desktop import HangWatch
+    log = open(tmp_path / "desktop.log", "w", encoding="utf-8")
+    w = HangWatch("http://127.0.0.1:1", ping=lambda: True, out=log, limit=30)
+    assert w.once() < 1                                        # 闹钟定上又取消：不会写出线程信息
+    log.close()
+    assert "Thread" not in (tmp_path / "desktop.log").read_text(encoding="utf-8")

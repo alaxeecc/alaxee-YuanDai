@@ -895,3 +895,11 @@ def test_second_launch_asks_running_one_to_show_its_window(env):
             break
         _t.sleep(0.01)
     assert shown == [1]
+
+
+def test_page_errors_are_written_to_the_log(env, capsys):
+    c = env["client"]
+    assert c.post("/api/client-log", json={"kind": "error", "text": "TypeError: x is null @ app.js:12"}).json()["ok"]
+    assert c.post("/api/client-log", json={"kind": "ready", "text": "页面加载完成"}).status_code == 200
+    out = capsys.readouterr().out
+    assert "error: TypeError: x is null @ app.js:12" in out and "ready: 页面加载完成" in out

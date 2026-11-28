@@ -3413,3 +3413,6 @@ $("#pi-signout").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-syn
   }
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
 })();
+
+// 整个脚本跑到了最后（按钮都接上了）：告诉后台一声，日志里能看出页面是不是半路出错停下了
+if (window.yuandaiReport) window.yuandaiReport("ready", `页面加载完成（${innerWidth}×${innerHeight}）`);
