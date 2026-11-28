@@ -83,6 +83,10 @@ def messages(agent, ctx: dict, req: dict, chat: dict | None = None) -> list[dict
         lines.append("你还记着想跟用户说、还没说的：" + "；".join(ctx["urges"]))
     if chat and chat.get("last_user_at"):
         lines.append(f"用户上次跟你说话是 {_ago(now - chat['last_user_at'])}前。")
+    rhythm = getattr(agent, "rhythm", None)          # 他的作息（rhythm.py）：他常来的时候你多半醒着
+    windows = rhythm.windows() if rhythm is not None else ""
+    if windows:
+        lines.append(f"他平时常来找你的时候：{windows}（那时候你多半醒着、在房间里，不会正好睡着）。")
     lines.append("")
     if kind == "recall":
         lines += [
