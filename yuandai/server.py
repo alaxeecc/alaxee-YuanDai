@@ -293,7 +293,8 @@ class AppState:
                 llm_getter=self.background_llm, enabled=lambda: self.settings.memory_auto,
                 busy=lambda: self.busy, delay=self.keeper_delay, on_batch=self._on_keeper_batch,
                 followups=lambda: getattr(self.agent, "reminders", None) if self.agent is not None else None,
-                on_reminded=self._on_reminded)
+                on_reminded=self._on_reminded,
+                mood=lambda: getattr(self.agent, "mood", None) if self.agent is not None else None)
         if self.extensions is None or self.extensions.data_dir != settings.data_dir:
             # 技能和外部服务与模型无关：换模型、改设置时保留连接，只有数据目录变了才重建
             if self.extensions:
@@ -541,10 +542,22 @@ class AppState:
                       flush=True)
                 return {"outcome": "failed", "kind": req["kind"], "error": f"{type(e).__name__}: {e}"}
             w.apply_decision(res)
+            self._life_feeling(res)
             return {"outcome": "decided", "kind": req["kind"], "result": res}
         finally:
             self.thinking_life = False
             hub.push_if_changed()
+
+    def _life_feeling(self, res: dict) -> None:
+        """她自己过日子时的小心情（mood.py）：只算一点点，盖不过和他聊出来的心情。"""
+        mood = getattr(self.agent, "mood", None) if self.agent is not None else None
+        feeling = res.get("feeling") if isinstance(res, dict) else None
+        if mood is None or not isinstance(feeling, str) or not feeling.strip():
+            return
+        try:
+            mood.feel(feeling, str(res.get("happened") or ""), 1, source="life")
+        except Exception:  # noqa: BLE001 — 记心情出错不能影响她过日子
+            pass
 
     def share_once(self) -> dict:
         """看一次她要不要主动说（有念头、你在、她没在忙）。说不说、怎么说由她自己决定。"""
@@ -2502,6 +2515,12 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if st.sharer is not None:
             out["status"] = st.sharer.status(st.share_ctx())
         return out
+
+    @app.get("/api/mood")
+    def mood_info():
+        """她现在的心情（淡没了就是 null）和最近的变化（mood.py）。"""
+        mood = getattr(st.agent, "mood", None) if st.agent is not None else None
+        return mood.status() if mood is not None else {"now": None, "history": []}
 
     @app.get("/api/world/shares")
     def shares(limit: int = 50):
