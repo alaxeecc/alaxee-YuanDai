@@ -213,10 +213,14 @@ class AppState:
         self.eval_suite: Path | None = None      # 测试时可换成别的任务集
         self.memory_exam: Path | None = None     # 测试时可换成别的记忆考试题
         self.eval_llm_factory = None             # 测试时可换成假模型；None 表示用当前设置的模型
+        self.venture_llm_factory = None          # 测试：做项目用的假模型
         self.reviewing = False                   # 正在每天复盘（evolve.daily_review）
         self.sorting_core = False                # 正在判断哪些记忆该常记着（memory_core）
         self._core_checked = 0.0
         self.reminding = False                   # 正在说到点的事（reminders）
+        self.venturing = False                   # 正在做她自己的项目（ventures）
+        self._venture_checked = 0.0
+        self.venture_last: dict = {}
         self.desktop_notify: Callable[[str], None] | None = None   # 桌面右下角弹通知（desktop.py 设置）
         self.started_at = time.time()
         self.study_auto = True                   # 自动整理完有该练的题就练（测试里可以关掉）
@@ -610,7 +614,8 @@ class AppState:
 
     def mind_once(self) -> dict:
         return {"life": self.think_once(), "share": self.share_once(), "review": self.review_once(),
-                "jobs": self.jobs_once(), "core": self.core_once(), "reminders": self.reminders_once()}
+                "jobs": self.jobs_once(), "core": self.core_once(), "reminders": self.reminders_once(),
+                "ventures": self.ventures_once()}
 
     def reminders_once(self, wait: bool = False) -> dict:
         """她答应到点说的事（reminders.py）：到点了就说——不管房间开没开、你在不在（你不在就弹桌面通知）。
@@ -706,6 +711,52 @@ class AppState:
             return {"outcome": "done", **core.stats()}
         threading.Thread(target=run, daemon=True, name="memory-core").start()
         return {"outcome": "started"}
+
+    def ventures_once(self, force: bool = False, wait: bool = False) -> dict:
+        """她自己的项目（ventures.py）：你一段时间没说话、别的后台的事也没在用模型时，挑一个到时间的项目做一小段。
+        你一开口她就停（should_stop=busy），下次接着做。force：不管空闲多久；wait：在当前线程里做完（测试用）。"""
+        from . import ventures as vt
+        store = getattr(self.agent, "ventures", None) if self.agent is not None else None
+        if store is None or self.busy or self.venturing or self.reviewing or self.sorting_core or self.reminding \
+                or self.sharing or (self.evolver is not None and self.evolver.running) \
+                or self.eval_status.get("running") or self.improve_status.get("running"):
+            return {"outcome": "idle"}
+        if not force and (self.idle_for() < vt.IDLE_BEFORE or time.time() - self._venture_checked < 60):
+            return {"outcome": "idle"}
+        self._venture_checked = time.time()
+        v = store.due()
+        if v is None:
+            return {"outcome": "idle"}
+        self.venturing = True
+
+        def run() -> None:
+            try:
+                self.venture_last = vt.run_session(store, v, self._venture_agent, should_stop=lambda: self.busy)
+            except Exception:  # noqa: BLE001 — 出错就下次再做
+                import traceback
+                traceback.print_exc()
+            finally:
+                self.venturing = False
+        if wait:
+            run()
+            return {"outcome": "done", **self.venture_last}
+        threading.Thread(target=run, daemon=True, name="venture").start()
+        return {"outcome": "started", "venture": v["id"]}
+
+    def _venture_agent(self, folder: Path):
+        """做项目用的她：同样的模型（按“后台的事”守省钱的规矩）、同样的记忆和技能/外部服务（浏览器自动化之类），
+        但工作目录是这个项目自己的文件夹，不能跑命令、碰不到文件夹外面；对话记录不混进和你的聊天里。"""
+        import dataclasses
+        s = dataclasses.replace(self.settings, working_dir=folder, data_dir=folder.parent / "data", allow_shell=False,
+                                allow_read_outside_root=False, allow_write_outside_root=False)
+        llm = self.venture_llm_factory(s) if getattr(self, "venture_llm_factory", None) else self.background_llm()
+        a = Agent(s, llm, memory=self.memory, extensions=self.extensions)
+        main = self.agent
+        if main is not None and getattr(self, "venture_llm_factory", None) is None:
+            a.strong_llm, a.verify_llm = main.strong_llm, main.verify_llm
+            a.looker = getattr(main, "looker", None)
+        a.progress = lambda _l: None
+        return a
 
     def jobs_once(self) -> int:
         """她在后台跑的命令结束了：屏幕小世界开着时变成她想说的一件事，她自己找时机告诉你（像人说“诶，那个跑完了”）。
@@ -2556,6 +2607,19 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         """她现在的心情（淡没了就是 null）和最近的变化（mood.py）。"""
         mood = getattr(st.agent, "mood", None) if st.agent is not None else None
         return mood.status() if mood is not None else {"now": None, "history": []}
+
+    @app.get("/api/ventures")
+    def ventures_info():
+        """她自己的项目（ventures.py）：每个项目的状态、账、最近日志、等他回复的事；正在做哪个。"""
+        store = getattr(st.agent, "ventures", None) if st.agent is not None else None
+        if store is None:
+            return {"items": [], "running": False}
+        items = []
+        for v in store.all():
+            items.append({k: v.get(k) for k in ("id", "title", "goal", "status", "kind", "budget", "created_at", "next_at",
+                                                 "paused_why", "end_why", "needs", "ledger")}
+                         | {"totals": store.totals(v), "log": (v.get("log") or [])[-10:]})
+        return {"items": items, "running": st.venturing, "last": st.venture_last}
 
     @app.get("/api/world/shares")
     def shares(limit: int = 50):

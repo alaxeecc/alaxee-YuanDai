@@ -542,6 +542,7 @@ const TOOL_LABELS = {
   run_command: "执行命令", start_command: "后台运行命令", check_command: "看后台命令", stop_command: "结束后台命令", web_search: "联网搜索", web_fetch: "打开网页",
   load_skill: "使用 Skill", read_skill_file: "读取 Skill 资料", save_skill: "保存新 Skill",
   look_at_image: "看图",
+  list_ventures: "看自己的项目", start_venture: "开始自己的项目", venture_control: "处理项目",
   remember: "记住", correct_memory: "更正记忆", update_plan: "更新计划",
 };
 const PLAN_MARK = { pending: "○", in_progress: "▶", done: "✓", dropped: "✗" };

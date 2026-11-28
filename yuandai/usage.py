@@ -214,6 +214,20 @@ class UsageLedger:
         self._month_cache = (month, mtime, total)
         return total
 
+    def purpose_cost(self, purpose: str, month: str | None = None) -> float:
+        """这个月某个用途花了多少（她自己的项目按项目算预算用）。按文件修改时间缓存。"""
+        month = month or time.strftime("%Y-%m")
+        f = self.root / f"{month}.jsonl"
+        mtime = f.stat().st_mtime if f.exists() else 0.0
+        c = getattr(self, "_purpose_cache", None)
+        if not c or c[0] != month or c[1] != mtime:
+            costs: dict[str, float] = {}
+            for r in self.rows(month):
+                k = str(r.get("purpose") or "其他")
+                costs[k] = costs.get(k, 0.0) + float(r.get("cost") or 0)
+            c = self._purpose_cache = (month, mtime, costs)
+        return round(c[2].get(purpose, 0.0), 6)
+
     def summary(self, days: int = 14) -> dict:
         rows = self.rows()
         today = time.strftime("%Y-%m-%d")

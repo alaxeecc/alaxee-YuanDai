@@ -386,6 +386,10 @@ class Agent:
         from .reminders import Reminders, register_reminder_tools
         self.reminders = Reminders(settings.data_dir / "reminders.json", clock=lambda: self.now())
         register_reminder_tools(self.tools, self.reminders)
+        # 她自己的赚钱项目（ventures.py）：聊天时能看、能开、按他说的暂停/继续；做项目在服务里（AppState.ventures_once）
+        from .ventures import Ventures, register_chat_tools
+        self.ventures = Ventures(settings.data_dir / "ventures", clock=lambda: self.now(), notify=self._venture_notify)
+        register_chat_tools(self.tools, self.ventures)
         # 她自己用工具时摸索出的经验（detours.py）：写进工具说明里
         from .detours import tool_notes
         self.tools.notes = lambda: tool_notes(self.memory.list_all())
@@ -516,6 +520,19 @@ class Agent:
             pass
         return "", ""
 
+    def _venture_notify(self, v: dict, what: str, detail: str) -> None:
+        """她的项目赚到钱了 / 需要他：变成一件“到点说”的事（窗口关着也弹通知）。半夜不吵他，等到早上。"""
+        from .reminders import VENTURE
+        from .ventures import quiet_until
+        rem = getattr(self, "reminders", None)
+        if rem is None:
+            return
+        at = quiet_until(self.now())
+        if at:
+            rem.add(what[:200], at=time.strftime("%Y-%m-%d %H:%M", time.localtime(at)), said=detail, by=VENTURE)
+        else:
+            rem.add(what[:200], in_minutes=1, said=detail, by=VENTURE)
+
     def dynamic_context(self, query: str = "", lead: str = "", whole_world: bool = False) -> str:
         """每句话都可能变的背景：她此刻在家里做什么、和这句话相关的记忆。没有就是空字符串。
         whole_world：连世界的不变说明一起（老的整段写法，给 life.py 这类只用 system_prompt() 的地方）。"""
@@ -526,6 +543,10 @@ class Agent:
                 out, lead = lead + reminders.note(), "\n\n"
             except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
                 pass
+        ventures = getattr(self, "ventures", None)          # 她自己在做的项目（ventures.py）：没有就是空的
+        block = ventures.note() if ventures is not None else ""
+        if block:
+            out, lead = out + lead + block, "\n\n"
         rhythm = getattr(self, "rhythm", None)              # 他的作息（rhythm.py）：看不出规律时是空的
         block = rhythm.describe() if rhythm is not None else ""
         if block:
@@ -871,7 +892,9 @@ class Agent:
         return str((getattr(self.settings, "cost", None) or {}).get("escalate") or "stuck")
 
     def _purpose(self, messages: list[dict]) -> str:
-        """这次问模型算哪一类花费（usage.py 记账用）。"""
+        """这次问模型算哪一类花费（usage.py 记账用）。设了 self.purpose（比如她自己的项目）就全记在它下面。"""
+        if getattr(self, "purpose", ""):
+            return self.purpose
         used = False
         for m in messages:
             for tc in (m.get("tool_calls") or []) if m.get("role") == "assistant" else []:
@@ -1053,7 +1076,7 @@ class Agent:
             if self._used_real_tools(messages) or criteria:
                 emit(StepRecord("verifying", {}))
                 checker = self.verify_llm or self._current_llm()
-                how, v = wait_for(lambda: as_purpose("检查", lambda: verify(
+                how, v = wait_for(lambda: as_purpose(getattr(self, "purpose", "") or "检查", lambda: verify(
                                       checker, goal, messages, answer, self.settings.working_dir,
                                       read_only=self.tools.is_read_only,
                                       use_model=self.settings.verify != "off",
