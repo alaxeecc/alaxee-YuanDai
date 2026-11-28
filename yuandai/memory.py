@@ -440,7 +440,8 @@ def superseded_ids(memories: list[Memory]) -> set[str]:
 
 def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_active: int,
                          lessons: list[Memory] | None = None, episodes: list[Memory] | None = None,
-                         total_episodes: int = 0, superseded: set[str] | None = None) -> str:
+                         total_episodes: int = 0, superseded: set[str] | None = None,
+                         asks: set[str] | None = None) -> str:
     """系统提示里的“长期记忆”一节（以及“从用户的纠正里学到的”“以前聊过的事”）。
 
     denied 里被新说法替代的（superseded）单独列成“以前的情况”：问到以前可以照这个说，回答现在以新的为准；
@@ -457,8 +458,13 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
         out.append("")
     # 喜好习惯（含对她说话方式的要求）单独放在最后、紧挨着要回答的地方：
     # 第一次真实记忆考试里，她记得“回答简短、先说结论”，开头也写了“结论：”，却还是写了 444 字。
-    prefs = [m for m in chosen if m.kind == "preference"]
-    facts = [m for m in chosen if m.kind != "preference"]
+    # asks：后台的模型判断出的“他对你的要求”（memory_core）。知道的话，要求单独放最后，别的喜好（爱吃什么、周末做什么）
+    # 和关于他的事放在一起——记忆大考里混进几百条以后，“回答简短”被埋在三十几条“周末常去爬山”这类喜好中间，又写了 261 字。
+    asks = asks or set()
+    req = [m for m in chosen if m.id in asks]
+    prefs = req if asks else [m for m in chosen if m.kind == "preference"]
+    pref_ids = {m.id for m in prefs}
+    facts = [m for m in chosen if m.id not in pref_ids]
     if facts or denied:
         out.append("## 你记得的关于用户的事（长期记忆）")
     if facts:
@@ -487,7 +493,7 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
     if prefs:
         if out:
             out.append("")
-        out.append("## 用户的喜好和对你的要求（这次回答前逐条对照）")
+        out.append("## 他对你的要求（这次回答前逐条对照）" if asks else "## 用户的喜好和对你的要求（这次回答前逐条对照）")
         out.append("说话方式的要求（多长、先说什么、格式、语气）每次回答都要做到，除非他这次明确要别的；"
                    "要求简短就真的短，不要“先给结论再展开一大段”，也不要列表格。推荐和建议避开他不喜欢、不能吃的。")
         out += [_memory_line(m) for m in prefs]
