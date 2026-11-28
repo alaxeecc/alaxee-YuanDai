@@ -305,6 +305,7 @@ class AppState:
             self.chats = ChatStore(settings.data_dir / "chats")
             self.chat_id = ""
         history = self.agent.history if self.agent else self._load_session(settings)
+        earlier = self.agent.earlier.dump() if self.agent else getattr(self, "_earlier_loaded", None)
         if self.tasks is None or self.tasks.root != settings.data_dir / "tasks":
             # 任务记录：启动时把上次没结束的任务标记为“被中断”，之后可以在“任务”页继续
             self.tasks = TaskStore(settings.data_dir / "tasks")
@@ -331,6 +332,8 @@ class AppState:
         if session_id:
             self.agent.session_id = session_id
         self.agent._history.extend(history)
+        self.agent.earlier.load(earlier)
+        self.agent.earlier.llm_getter = self.background_llm   # 记这次聊天前面说过的：用后台的模型
         self.agent.progress = lambda _line: None
         self.agent.world_prompt = self.world_prompt
         self.agent.world_parts = self.world_parts
@@ -888,6 +891,7 @@ class AppState:
             data = self.chats.read(cid)
             if data is not None:
                 self.chat_id = cid
+                self._earlier_loaded = data.get("earlier")
                 return data["messages"]
         self.chat_id = cid or ChatStore.new_id()
         if self.chats:
@@ -915,7 +919,7 @@ class AppState:
             if not self.chat_id:
                 self.chat_id = ChatStore.new_id()
                 self.chats.set_current(self.chat_id)
-            self.chats.save(self.chat_id, self.agent.history)
+            self.chats.save(self.chat_id, self.agent.history, self.agent.earlier.dump())
 
     def new_chat(self) -> None:
         """开新对话：现在这段已经存好了，换个新编号。"""
@@ -933,6 +937,7 @@ class AppState:
         self.save_session()
         self.agent.reset()
         self.agent._history.extend(data["messages"])
+        self.agent.earlier.load(data.get("earlier"))
         self.chat_id = chat_id
         self.chats.set_current(chat_id)
         self.save_session()
