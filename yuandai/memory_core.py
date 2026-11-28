@@ -42,8 +42,10 @@ PROMPT = """你在帮远黛整理她对用户的记忆。远黛是用户很熟�
 不要挑：一次性的经历、随口一提的小喜好（某次觉得某个菜好吃）、已经过去的短期安排、只和某个话题有关的细节。
 宁缺毋滥：拿不准的不挑。
 挑出的里面，属于“他对远黛的要求”（说话多长、先说什么、语气、格式、怎么称呼他、不要做什么）的，编号再另外列进 asks。
+asks 里管回答长短的（“简短点”“一两句话就行”“别写那么长”），按他的意思换成一个回答字数的上限（中文字数，整数），
+放进 limits——“简短”“短一点”一般 80 到 120 字，“一两句话”50 字左右；他说了具体字数的照他说的。不管长短的不放。
 
-只输出一个 JSON 对象，不要输出其他文字：{{"core": ["编号", ...], "asks": ["编号", ...]}}
+只输出一个 JSON 对象，不要输出其他文字：{{"core": ["编号", ...], "asks": ["编号", ...], "limits": {{"编号": 字数}}}}
 
 {items}"""
 
@@ -97,6 +99,18 @@ class CoreIndex:
                 used += cost
         return out
 
+    def limits(self, memories: list) -> dict[str, int]:
+        """这些记忆里，管回答长短的要求换成的字数上限（后台的模型按他的原话定的）：{编号: 字数}。
+        “简短”这种词她记得也照着写了“结论：”，还是写了 444、261、257 字；给一个数，回答前就知道这次写多少。"""
+        with self._lock:
+            items = self._load()["items"]
+            out = {}
+            for m in memories:
+                it = items.get(m.id) or {}
+                if it.get("core") and it.get("ask") and int(it.get("limit") or 0) > 0:
+                    out[m.id] = int(it["limit"])
+            return out
+
     def asks(self, memories: list) -> set[str]:
         """这些记忆里，哪些是“他对远黛的要求”（后台的模型判断的）。放进提示时单独放在最后、每次照做。"""
         with self._lock:
@@ -126,8 +140,10 @@ class CoreIndex:
         with self._lock:
             items = self._load()["items"]
             # 还没判断过的；以及以前判断成常记着、但那时还不分“是不是对她的要求”的（2026-11-28 加的 asks），再判断一次
+            # 2026-11-28 又加了 limits（管长短的要求换成字数）：以前判断成“要求”的，补判一次
             return [m for m in memories if "by" not in (items.get(m.id) or {})
-                    or ((items.get(m.id) or {}).get("core") and "ask" not in (items.get(m.id) or {}))]
+                    or ((items.get(m.id) or {}).get("core") and "ask" not in (items.get(m.id) or {}))
+                    or ((items.get(m.id) or {}).get("ask") and "limit" not in (items.get(m.id) or {}))]
 
     def classify(self, memories: list, llm_getter: Callable[[], Any], limit: int = CLASSIFY_MAX,
                  should_stop: Callable[[], bool] | None = None) -> int:
@@ -151,6 +167,14 @@ class CoreIndex:
                 continue                             # 没按格式回答：这批留着下次再判断
             chosen = {str(x) for x in data["core"]}
             asks = {str(x) for x in data.get("asks") or []} if isinstance(data.get("asks"), list) else set()
+            limits = {}
+            for k, v in (data.get("limits") or {}).items() if isinstance(data.get("limits"), dict) else []:
+                try:
+                    n = int(v)
+                except (TypeError, ValueError):
+                    continue
+                if 20 <= n <= 2000:                  # 太离谱的数不收
+                    limits[str(k).strip("[] ")] = n
             now = time.time()
             with self._lock:
                 items = self._load()["items"]
@@ -158,8 +182,9 @@ class CoreIndex:
                     it = items.setdefault(m.id, {})
                     if it.get("by") == "use":        # 她在实践里发现的，以实践为准（常记着不变），只补上是不是要求
                         it["ask"] = m.id in asks
-                        continue
-                    it.update(core=m.id in chosen, ask=m.id in chosen and m.id in asks, by="model", at=now)
+                    else:
+                        it.update(core=m.id in chosen, ask=m.id in chosen and m.id in asks, by="model", at=now)
+                    it["limit"] = limits.get(m.id, 0) if it.get("ask") else 0
                 self._save()
             done += len(batch)
         return done

@@ -17,7 +17,7 @@ from typing import Any, Callable
 from .config import Settings
 from .context import Compactor, default_budget
 from .gestures import _LINE as GESTURE_LINE, split_gesture
-from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, day_label, format_memory_prompt,
+from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, day_label, format_memory_prompt, week_calendar,
                      is_denied, select_episodes, select_for_prompt, select_lessons, superseded_ids)
 from .memory_tools import register_memory_tools
 from .models import LLM, StreamAbandoned, chat_with, explain_error, to_wire_message
@@ -441,8 +441,12 @@ class Agent:
         total = sum(1 for m in facts if m.status == "active")
         total_eps = sum(1 for m in memories if m.kind == EPISODE and m.status == "active")
         asks = core_index.asks(chosen) if core_index is not None else set()
+        limits = core_index.limits(chosen) if core_index is not None else {}
+        # 这一轮该写多长：记进对话日志，写超了她自己回看时能发现（evolve.observe）
+        self.last_reply_limit = min(limits.values()) if limits else 0
         return (format_memory_prompt(chosen, denied + denied_lessons, total, lessons, episodes=episodes,
-                                     total_episodes=total_eps, superseded=superseded_ids(memories), asks=asks),
+                                     total_episodes=total_eps, superseded=superseded_ids(memories), asks=asks,
+                                     limits=limits),
                 chosen + lessons + episodes)
 
     def system_prompt(self, voice: bool = False, query: str = "", dynamic: bool = True) -> str:
@@ -453,6 +457,8 @@ class Agent:
             today=day_label(self.now()).replace(" 周", "（星期") + "）",
             working_dir=str(self.settings.working_dir),
         )
+        # 日历：这周、下周每天几号。他说“下周六”“这周三”时看一眼就知道是哪天（记忆大考里两次把“下周六”算成了这周六）
+        system = system.replace("\n- 工作目录：", f"\n- 日历（周一算一周的开始）：{week_calendar(self.now())}\n- 工作目录：", 1)
         # 顺序：不常变的在前（规矩、心得、技能、语音提示），每次都可能变的在后（她此刻在做什么、相关的记忆）。
         # 云端服务对“和上次开头一样”的部分按缓存价收费（便宜很多），变的东西放前面会让后面整段都命中不了。
         rules = self.guidance()
@@ -1054,6 +1060,8 @@ class Agent:
             rec.update(task_id=result.task_id, status=result.status, tool_calls=result.tool_calls,
                        verdict=(result.verification or {}).get("verdict", ""), model=self.settings.model or "",
                        lessons=list(getattr(self, "last_lessons", []) or []), skills=list(result.skills or []))
+            if getattr(self, "last_reply_limit", 0):
+                rec["limit"] = int(self.last_reply_limit)
             if result.error:
                 rec["error"] = result.error[:300]
         try:

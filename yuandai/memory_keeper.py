@@ -20,7 +20,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .memory import ACTIVE, EPISODE, KINDS, LESSON, FileMemoryService, day_label, is_denied, negation_reason
+from .memory import (ACTIVE, EPISODE, KINDS, LESSON, FileMemoryService, day_label, fix_relative_dates, is_denied,
+                     negation_reason, week_calendar)
 from .memory_tools import correct, remember
 from .usage import as_purpose
 
@@ -45,12 +46,12 @@ PROMPT = """你是远黛的记忆整理员。下面是用户和远黛最近的�
 evidence 摘用户的原话（最关键的一句）。kind 取值：preference（喜好习惯/要求）、fact（关于用户的事实）、
 event（经历）、plan（计划）、other。
 
-**时间**：每轮对话前面方括号里是那轮的日期和星期。用户说的“明天”“下周六”“下个月”“明年 7 月”“上周”，
-按那轮的日期换算成具体日期（或年月）写进记忆，例如那轮是 2026-09-03 周四，“下周六去釜山”记成
-“用户 2026-09-12（周六）去釜山玩两天”；不要留“下周六”这种过几天就看不懂的说法。说了具体日期的照写。
+**时间**：每轮对话前面方括号里是那轮的日期和星期。用户说的“明天”“下周三”“下个月”“明年 7 月”“上周”，
+按那轮的日期换算成具体日期（或年月）写进记忆，日子对照最后面的“日历”查（周一算一周的开始，“下周X”是日历里下周那一行的周X，
+“这周X”是这周那一行的），不要心算；不要留“下周三”这种过几天就看不懂的说法。说了具体日期的照写。
 
 **情况变了**（搬家、换工作、戒了某样东西、改了习惯）：已有记忆里有旧的情况 → 放进 corrections，
-new_content 把变化写完整，例如“用户原来在上海工作，2026 年 10 月底搬到杭州，任新部门的产品负责人”，
+new_content 把变化写完整，例如“用户原来在北京读研，2025 年 6 月毕业后去深圳做前端开发”，
 reason 写用户的原话；旧记忆里还成立的部分（名字、别的细节）要留在 new_content 里，不要丢；
 已有记忆里没有旧的情况，就照常放进 memories（同样写清楚以前和现在）。
 
@@ -106,7 +107,10 @@ reason 写用户的原话；旧记忆里还成立的部分（名字、别的细�
 {episodes}
 
 ## 最近的对话
-{turns}"""
+{turns}
+
+## 日历（这批对话里每一天的这周、下周）
+{calendar}"""
 
 
 def _parse_json(text: str) -> dict:
@@ -380,6 +384,7 @@ class MemoryKeeper:
             denied="\n".join(line(m, negation_reason(m)) for m in denied) or "（没有）",
             episodes="\n".join(f"- {day_label(m.created_at)}：{m.content}" for m in episodes) or "（没有）",
             turns=text, max_lessons=MAX_LESSONS,
+            calendar="\n".join(f"{day_label(ts)}：{week_calendar(ts)}" for ts in days.values()) or "（没有日期）",
         )
         llm = self.llm_getter()
         resp = as_purpose("整理记忆", lambda: llm.chat([{"role": "user", "content": prompt}], None))
@@ -431,7 +436,9 @@ class MemoryKeeper:
             kind = str(item.get("kind") or "other")
             if kind in (LESSON, EPISODE):         # 这两类有自己的栏目和规矩，不从这里混进来
                 kind = "other"
-            msg, m = remember(self.memory, str(item["content"]), kind, said,
+            # 日期再对一遍日历：原话是“下周六”，记忆里的日期得是下周六（模型常把“下周六”算成这周六）
+            content = fix_relative_dates(str(item["content"]), evidence, said_when(evidence))
+            msg, m = remember(self.memory, content, kind, said,
                               evidence, via="auto", created_at=said_when(evidence))
             if m is not None:
                 added.append({"id": m.id, "content": m.content, "said_by_user": said, "kind": m.kind})
@@ -463,6 +470,7 @@ class MemoryKeeper:
             written.add(date)
             first = next((str(t.get("user") or "") for t, ts in zip(turns, stamps)
                           if ts and time.strftime("%Y-%m-%d", time.localtime(ts)) == date), "")
+            summary = fix_relative_dates(summary, summary, days.get(date, last))   # 摘要里留着“下周六”的换成日期
             msg, m = remember(self.memory, summary, EPISODE, False, first[:120], via="auto",
                               created_at=days.get(date, last))
             if m is not None:

@@ -254,7 +254,7 @@ class MeaningIndex:
         """设置页“测试”：算三句话的相似度，让用户看到“意思相近的分数更高”。"""
         if not self.enabled:
             return {"ok": False, "error": self.cfg.get("problem") or "没有开启"}
-        texts = ["我家那只小家伙叫什么来着？", "用户养了一只英短猫，名叫团子", "用户每周三下午要开部门例会"]
+        texts = ["我家那只小家伙叫什么来着？", "用户养了一只英短猫，名叫年糕", "用户每周三下午要开部门例会"]
         t0 = time.time()
         try:
             vecs = self._embed(texts)
