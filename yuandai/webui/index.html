@@ -283,6 +283,7 @@
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="perm">权限</button>
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="ext">Skills / MCP</button>
           <button type="button" class="set-tab" role="tab" data-group="account" data-tab="cloud">云端记忆</button>
+          <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="network">网络</button>
           <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="evals">能力评估</button>
         </nav>
 
@@ -520,6 +521,31 @@
             <summary>运行记录</summary>
             <pre id="brain-log" class="brain-log"></pre>
           </details>
+        </div>
+        </div>
+        <div class="set-pane" data-pane="network">
+        <div class="card" id="net-card">
+          <h3>网络 <span class="hint">下载模型、引擎、Skills，上网搜索，连国外的模型服务</span></h3>
+          <p class="hint">开着 Clash（或 v2rayN 等）就行，<b>不用开 TUN</b>，也不用开“系统代理”：她自己找到代理，国外的网站走代理，国内的（DeepSeek、智谱、魔搭……）和本机的直连。下载模型时她会同时试魔搭、HF 国内镜像、Hugging Face，引擎试 GitHub 和国内加速，挑最快的，几路一起下，断了接着下，下完核对文件。</p>
+          <div class="brain-status" id="net-status"><span class="brain-dot"></span><b id="net-state">正在看…</b><span id="net-source" class="hint"></span></div>
+          <label class="field">
+            <span><b>代理</b></span>
+            <select id="net-mode">
+              <option value="auto">自动找（推荐）</option>
+              <option value="manual">我自己填</option>
+              <option value="off">不用代理（全部直连）</option>
+            </select>
+          </label>
+          <label class="field" id="net-proxy-field" hidden>
+            <span>代理地址 <small class="hint">Clash 里“端口”或“混合端口”那个数字，例如 127.0.0.1:7890</small></span>
+            <input id="net-proxy" placeholder="127.0.0.1:7890" spellcheck="false" autocomplete="off">
+          </label>
+          <div class="test-row">
+            <button type="button" id="net-save" class="primary small">保存</button>
+            <button type="button" id="net-check" class="ghost small">测一下各个网站</button>
+            <span id="net-result" class="test-result"></span>
+          </div>
+          <table class="skill-table net-table" id="net-sites" hidden></table>
         </div>
         </div>
         <div class="set-pane" data-pane="cost">

@@ -86,19 +86,42 @@ PACKAGE_INDEXES = [
 ]
 
 
+def rank_indexes(indexes=None, timeout: float = 4.0) -> list:
+    """几个来源各试一下（几秒），快的排前面：国内一般是镜像快，国外是官方源快。都没反应就按原来的顺序。"""
+    import concurrent.futures
+    import urllib.request
+    indexes = list(indexes or PACKAGE_INDEXES)
+
+    def one(item):
+        url = (item[1] or "https://pypi.org/simple").rstrip("/") + "/pip/"
+        t0 = time.time()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "pip"}), timeout=timeout) as r:
+                r.read(4096)
+            return time.time() - t0
+        except Exception:  # noqa: BLE001
+            return None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(indexes)) as ex:
+        times = list(ex.map(one, indexes))
+    ok = sorted((t, i) for i, t in enumerate(times) if t is not None)
+    order = [i for _, i in ok] + [i for i, t in enumerate(times) if t is None]
+    return [indexes[i] for i in order]
+
+
 def install_requirements(py: Path, requirements: Path = REQUIREMENTS,
                          what: str = "远黛需要的组件（约 15 MB") -> bool:
-    """安装依赖，显示进度；连接卡住会在大约一分钟内超时，然后换下一个来源。"""
+    """安装依赖，显示进度；先比一下哪个来源快，连接卡住会在大约一分钟内超时，然后换下一个来源。"""
     base = [str(py), "-m", "pip", "install", "--disable-pip-version-check", "--prefer-binary",
             "--timeout", "20", "--retries", "2", "-r", str(requirements)]
-    for i, (name, url) in enumerate(PACKAGE_INDEXES):
+    indexes = rank_indexes()
+    for i, (name, url) in enumerate(indexes):
         print()
         print(f"正在安装{what}，来源：{name}）。下面会显示下载进度：", flush=True)
         cmd = base + (["--index-url", url] if url else [])
         if subprocess.run(cmd).returncode == 0:
             print("组件安装完成。", flush=True)
             return True
-        if i + 1 < len(PACKAGE_INDEXES):
+        if i + 1 < len(indexes):
             print(f"从{name}安装没有成功，自动换下一个来源再试……", flush=True)
     return False
 

@@ -41,6 +41,8 @@ from . import hello as hl
 from . import improve as imp
 from . import life
 from . import local_brain as lb
+from . import net as netmod
+from .net import NET
 from . import memory_exam
 from . import pi_cloud as pc
 from . import routing
@@ -281,6 +283,7 @@ class AppState:
         if migrate_legacy_custom(local):   # 旧版的单个“自定义接口”转成列表里的一项，Key 不变
             cfg.write_local_settings(local, self.local_path)
         settings = self.load()
+        NET.configure(settings.network.get("mode", "auto"), settings.network.get("proxy", ""))   # 上网（net.py）
         # 云端记忆：登录过一次（本机记忆已经搬上云端）以后，记忆一律走云端；没登录时改动先存在本机待发送
         pi_root = settings.data_dir / "pi"
         if self.pi is None or self.pi.root != pi_root:
@@ -1332,7 +1335,8 @@ def _model_info(item: Any) -> dict | None:
 def _list_models(base_url: str, api_key: str, transport: httpx.BaseTransport | None = None,
                  timeout: float = 20) -> list[dict]:
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    with httpx.Client(timeout=timeout, transport=transport) as c:
+    with httpx.Client(timeout=timeout, transport=transport, trust_env=False,
+                      proxy=None if transport is not None else NET.route(base_url)) as c:
         r = c.get(base_url + "/models", headers=headers)
     if r.status_code != 200:
         raise RuntimeError(f"获取模型列表失败（{r.status_code}）：{r.text[:300]}")
@@ -1359,6 +1363,11 @@ class BrainIn(BaseModel):
     yield_to_heavy: bool | None = None
     extra: str | None = Field(None, max_length=500)
     thinking: str | None = None
+
+
+class NetworkIn(BaseModel):
+    mode: str = Field("auto", max_length=10)
+    proxy: str = Field("", max_length=300)
 
 
 class BrainUseIn(BaseModel):
@@ -1925,6 +1934,35 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         elif changed or not old.enabled:
             threading.Thread(target=st.brain.restart, daemon=True, name="brain-restart").start()
         return _brain_info()
+
+    # ----- 上网（net.py）：自己找代理（Clash 等），国内直连、国外走代理，下载挑快的地址
+    @app.get("/api/network")
+    def network_get():
+        return NET.status()
+
+    @app.post("/api/network")
+    def network_save(body: NetworkIn):
+        mode = body.mode if body.mode in ("auto", "off", "manual") else "auto"
+        proxy = body.proxy.strip()
+        if mode == "manual":
+            if not proxy:
+                raise HTTPException(400, "请填代理地址，例如 127.0.0.1:7890（Clash 设置里的“端口”）")
+            if proxy.lower().startswith("socks"):
+                raise HTTPException(400, "请填 http 代理（Clash / v2rayN 的混合端口就是，例如 127.0.0.1:7890），socks 的用不了")
+            if not re.fullmatch(r"(https?://)?[\w.\-]+(:\d{1,5})?/?", proxy):
+                raise HTTPException(400, "代理地址的样子不对，例如 127.0.0.1:7890")
+        local = cfg.read_local_settings(st.local_path)
+        local["network"] = {"mode": mode, "proxy": proxy}
+        cfg.write_local_settings(local, st.local_path)
+        with st.lock:
+            st.reload()
+        NET.detect(force=True)
+        return NET.status()
+
+    @app.post("/api/network/check")
+    def network_check():
+        """几个常用网站直连 / 走代理各要多久（设置页的“测一下”）。"""
+        return {**NET.status(), "sites": NET.check()}
 
     @app.post("/api/brain/restart")
     def brain_restart():
@@ -3460,7 +3498,7 @@ def _port_free(host: str, port: int) -> bool:
 def _ping(port: int, timeout: float = 1) -> dict | None:
     """端口上是远黛就返回它的 /api/ping 内容，否则 None。"""
     try:
-        r = httpx.get(f"http://127.0.0.1:{port}/api/ping", timeout=timeout)
+        r = httpx.get(f"http://127.0.0.1:{port}/api/ping", timeout=timeout, trust_env=False)
         data = r.json() if r.status_code == 200 else None
         return data if isinstance(data, dict) and data.get("app") == "yuandai" else None
     except Exception:  # noqa: BLE001
@@ -3517,7 +3555,7 @@ def _replace_old(host: str, port: int, info: dict) -> bool:
     """
     asked = False
     try:
-        r = httpx.post(f"http://127.0.0.1:{port}/api/shutdown", headers={"X-Yuandai": "1"}, timeout=2)
+        r = httpx.post(f"http://127.0.0.1:{port}/api/shutdown", headers={"X-Yuandai": "1"}, timeout=2, trust_env=False)
         asked = r.status_code == 200
     except Exception:  # noqa: BLE001
         pass

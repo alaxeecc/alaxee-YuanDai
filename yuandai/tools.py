@@ -840,8 +840,8 @@ class ToolRegistry:
     def _web_search(self, query: str) -> str:
         s = self.settings
         if s.search_provider == "tavily" and s.tavily_api_key:
-            import httpx
-            r = httpx.post(
+            from .net import NET
+            r = NET.post(
                 "https://api.tavily.com/search",
                 json={"api_key": s.tavily_api_key, "query": query, "max_results": 6},
                 timeout=30,
@@ -854,45 +854,41 @@ class ToolRegistry:
                 ]
                 return "\n".join(lines) or "无结果"
             return f"错误：Tavily 返回 {r.status_code}"
-        # DuckDuckGo 免费接口（HTML 版）
-        import httpx
+        # DuckDuckGo 免费接口（HTML 版）。国内没代理时连不上：改用必应国内版（net.py 记着通不通，不每次干等）
+        from .net import NET
+        ddg_error = ""
+        if NET.proxy() or NET.reachable("https://duckduckgo.com"):
+            try:
+                r = NET.get(
+                    "https://duckduckgo.com/html/",
+                    params={"q": query},
+                    headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+                    timeout=30,
+                )
+                r.raise_for_status()
+                out = _ddg_results(r.text)
+                if out:
+                    return out
+            except Exception as e:  # noqa: BLE001
+                ddg_error = f"DuckDuckGo 搜索失败：{e}"
         try:
-            r = httpx.get(
-                "https://duckduckgo.com/html/",
-                params={"q": query},
-                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
-                timeout=30,
-            )
+            r = NET.get("https://cn.bing.com/search", params={"q": query, "ensearch": "0"},
+                        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                               "(KHTML, like Gecko) Chrome/130.0 Safari/537.36",
+                                 "Accept-Language": "zh-CN,zh;q=0.9"}, timeout=20)
             r.raise_for_status()
-            html = r.text
-        except Exception as e:
-            return f"错误：DuckDuckGo 搜索失败：{e}"
-        import re
-        results = re.findall(
-            r'result__a[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?result__snippet[^>]*>(.*?)</a>',
-            html,
-            re.S,
-        )
-        if not results:
-            return "没有找到搜索结果（可换关键词再试）"
-        out = []
-        for i, (url, title, snippet) in enumerate(results[:6], 1):
-            t = re.sub(r"<[^>]+>", "", title).strip()
-            sn = re.sub(r"<[^>]+>", "", snippet).strip()
-            if url.startswith("//"):
-                url = "https:" + url
-            m = re.search(r"uddg=([^&]+)", url)
-            if m:
-                from urllib.parse import unquote
-                url = unquote(m.group(1))
-            out.append(f"{i}. {t}\n   {url}\n   {sn[:300]}")
-        return "\n".join(out)
+            out = _bing_results(r.text)
+            if out:
+                return out
+        except Exception as e:  # noqa: BLE001
+            return f"错误：{ddg_error + '；' if ddg_error else ''}必应搜索也失败：{e}"
+        return "没有找到搜索结果（可换关键词再试）"
 
     def _web_fetch(self, url: str) -> str:
-        import httpx
         import re
+        from .net import NET
         try:
-            r = httpx.get(
+            r = NET.get(
                 url,
                 headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
                 timeout=30,
@@ -947,3 +943,37 @@ def _display_path(f: Path, root: Path) -> str:
         return str(f.resolve().relative_to(root))
     except ValueError:
         return str(f)
+
+
+def _clean(fragment: str) -> str:
+    import html as h
+    import re
+    return re.sub(r"\s+", " ", h.unescape(re.sub(r"<[^>]+>", "", fragment or ""))).strip()
+
+
+def _ddg_results(html: str) -> str:
+    import re
+    from urllib.parse import unquote
+    results = re.findall(r'result__a[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?result__snippet[^>]*>(.*?)</a>', html, re.S)
+    out = []
+    for i, (url, title, snippet) in enumerate(results[:6], 1):
+        if url.startswith("//"):
+            url = "https:" + url
+        m = re.search(r"uddg=([^&]+)", url)
+        if m:
+            url = unquote(m.group(1))
+        out.append(f"{i}. {_clean(title)}\n   {url}\n   {_clean(snippet)[:300]}")
+    return "\n".join(out)
+
+
+def _bing_results(html: str) -> str:
+    """必应（cn.bing.com）的搜索结果页：每条是 <li class="b_algo">，标题在 h2 里，摘要在 p 里。"""
+    import re
+    out = []
+    for block in re.findall(r'<li class="b_algo"(.*?)</li>', html, re.S)[:6]:
+        m = re.search(r'<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', block, re.S)
+        if not m:
+            continue
+        p = re.search(r'<p[^>]*>(.*?)</p>', block, re.S)
+        out.append(f"{len(out) + 1}. {_clean(m.group(2))}\n   {m.group(1)}\n   {_clean(p.group(1) if p else '')[:300]}")
+    return "\n".join(out)

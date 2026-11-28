@@ -300,29 +300,40 @@ def test_no_model_anywhere_suggests_one_to_download(env):
     assert not popen.calls                                               # 隔一分钟才再看，不来回闪
 
 
-def test_download_model_resumes_and_falls_back_to_the_mirror(env):
+def ranged(body: bytes, req) -> httpx.Response:
+    rng = req.headers.get("range")
+    if not rng:
+        return httpx.Response(200, content=body, headers={"content-length": str(len(body))})
+    a, _, b = rng.removeprefix("bytes=").partition("-")
+    a, b = int(a), min(int(b) if b else len(body) - 1, len(body) - 1)
+    return httpx.Response(206, content=body[a:b + 1], headers={"content-range": f"bytes {a}-{b}/{len(body)}",
+                                                                "content-length": str(b - a + 1)})
+
+
+def test_download_model_races_mirrors_and_checks_the_file(env, monkeypatch):
+    import hashlib
+    model, proj = bytes(range(256)) * 40, b"vision" * 500
+    rec = dict(lb.RECOMMEND[1])
+    monkeypatch.setitem(lb.KNOWN_FILES, rec["file"], (len(model), hashlib.sha256(model).hexdigest()))
+    monkeypatch.setitem(lb.KNOWN_FILES, rec["mmproj"], (len(proj), hashlib.sha256(proj).hexdigest()))
     seen = []
 
     def handler(req):
-        seen.append((req.url.host, req.headers.get("range")))
+        seen.append(req.url.host)
         if req.url.host == "huggingface.co":
-            raise httpx.ConnectError("blocked")
-        body = b"0123456789"
-        if req.headers.get("range") == "bytes=4-":
-            return httpx.Response(206, content=body[4:], headers={"content-length": "6"})
-        return httpx.Response(200, content=body, headers={"content-length": "10"})
+            raise httpx.ConnectError("blocked")                         # 国外官方连不上
+        if req.url.host == "hf-mirror.com":
+            return httpx.Response(200, content=b"<html>error</html>")   # 镜像给了个出错网页
+        assert "/resolve/master/" in str(req.url)
+        return ranged(model if req.url.path.endswith(".gguf") and "mmproj" not in req.url.path else proj, req)
     b, _, _ = make(env)
     b.transport = httpx.MockTransport(handler)
-    rec = dict(lb.RECOMMEND[1])
-    part = b.root / "models" / (rec["file"] + ".part")
-    part.parent.mkdir(parents=True, exist_ok=True)
-    part.write_bytes(b"0123")                                           # 上次下了一半
     job = b.download_model(rec, wait=True)
     assert job["error"] == "", job
-    assert (b.root / "models" / rec["file"]).read_bytes() == b"0123456789"
-    assert (b.root / "models" / rec["mmproj"]).exists()
-    assert ("hf-mirror.com", "bytes=4-") in seen
-    assert b._state["model"].endswith(rec["file"])
+    assert (b.root / "models" / rec["file"]).read_bytes() == model
+    assert (b.root / "models" / rec["mmproj"]).read_bytes() == proj
+    assert {"modelscope.cn", "hf-mirror.com", "huggingface.co"} <= set(seen)
+    assert "魔搭" in job["progress"] and b._state["model"].endswith(rec["file"])
 
 
 # ---------------------------------------------------------------- 让出显卡、重开
@@ -502,3 +513,60 @@ def test_one_switch_turns_it_on_and_switches_the_models(app_state, env):
 def test_brain_provider_is_listed(app_state):
     _, c = app_state
     assert "yuandai" in [p["id"] for p in c.get("/api/state").json()["providers"]]
+
+
+# ---------------------------------------------------------------- 网络（#65）
+def test_engine_comes_through_the_china_accelerator_when_github_is_blocked(env, monkeypatch):
+    import hashlib
+    import shutil
+    shutil.rmtree(env["engine"])
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(f"build/bin/{lb.exe_name()}", "binary")
+    data = buf.getvalue()
+    monkeypatch.setattr(lb, "asset_patterns", lambda nvidia=None: [("bin-win-vulkan-x64.zip", "")])
+    _, server = server_transport()
+    url = "https://github.com/ggml-org/llama.cpp/releases/download/b12833/llama-b12833-bin-win-vulkan-x64.zip"
+    releases = [{"tag_name": "b12833", "assets": [
+        {"name": "llama-b12833-bin-win-vulkan-x64.zip", "browser_download_url": url, "size": len(data),
+         "digest": "sha256:" + hashlib.sha256(data).hexdigest()}]}]
+
+    def handler(req):
+        if req.url.host in ("api.github.com", "github.com"):
+            raise httpx.ConnectError("blocked")                         # 国内没代理：GitHub 不通
+        if req.url.host == "gh-proxy.com":
+            inner = str(req.url).split("gh-proxy.com/", 1)[1]
+            if "api.github.com" in inner:
+                return httpx.Response(200, json=releases)
+            return ranged(data, req)
+        if req.url.host in ("ghfast.top", "ghproxy.net"):
+            return httpx.Response(200, content=b"<html>busy</html>")
+        return server.handle_request(req)
+    b, _, popen = make(env)
+    b.transport = httpx.MockTransport(handler)
+    b.tick()
+    assert b.engine_path() is not None and "b12833" in str(b.engine_path()), b.job
+    assert b.status == lb.READY and popen.calls
+
+
+def test_network_page_saves_and_tests(app_state, monkeypatch):
+    from yuandai.net import NET
+    st, c = app_state
+    monkeypatch.setattr(NET, "locked", False)
+    monkeypatch.setattr(NET, "probe", lambda p: p == 7897)
+    monkeypatch.setattr(NET, "registry", lambda: "")
+    monkeypatch.setattr(NET, "environ", {})
+    try:
+        r = c.post("/api/network", json={"mode": "auto"})
+        assert r.status_code == 200 and r.json()["proxy"] == "http://127.0.0.1:7897"
+        assert "Clash Verge" in r.json()["source"]
+        assert c.post("/api/network", json={"mode": "manual", "proxy": ""}).status_code == 400
+        assert c.post("/api/network", json={"mode": "manual", "proxy": "socks5://127.0.0.1:7891"}).status_code == 400
+        r = c.post("/api/network", json={"mode": "manual", "proxy": "127.0.0.1:7890"})
+        assert r.json()["proxy"] == "http://127.0.0.1:7890" and st.settings.network["mode"] == "manual"
+        monkeypatch.setattr(NET, "check", lambda: [{"name": "GitHub", "direct": None, "proxy": 300, "route": "proxy"}])
+        assert c.post("/api/network/check").json()["sites"][0]["proxy"] == 300
+        assert c.get("/api/network").json()["mode"] == "manual"
+    finally:
+        NET.configure("off")
+        NET.locked = True

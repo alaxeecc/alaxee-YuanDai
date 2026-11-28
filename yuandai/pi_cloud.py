@@ -32,6 +32,7 @@ from typing import Callable
 
 import httpx
 
+from .net import NET
 from .memory import ACTIVE, KINDS, NEGATED, FileMemoryService, Memory, normalize
 from .tasks import redact
 
@@ -166,7 +167,7 @@ class PIClient:
         self.url = url.rstrip("/")
         self.key = key
         self.session_path = session_path
-        self.http = http or httpx.Client(timeout=20.0)
+        self.http = http or NET.client(self.url, timeout=20.0)   # supabase 在国外：有代理就走代理
         self._lock = threading.RLock()
         self.session: dict | None = _read_json(session_path, {}) or None
 

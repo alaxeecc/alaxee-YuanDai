@@ -655,7 +655,7 @@ class HangWatch:
     def _ping(self) -> bool:
         import httpx
         try:
-            return httpx.get(self.url + "/api/ping", timeout=self.limit + 5).status_code == 200
+            return httpx.get(self.url + "/api/ping", timeout=self.limit + 5, trust_env=False).status_code == 200
         except Exception:  # noqa: BLE001
             return False
 
@@ -841,7 +841,7 @@ def ask_to_show(url: str) -> bool:
     """已经有一个远黛开着：请它把自己的窗口拿出来。它是旧版本（没有这个功能）就返回 False。"""
     try:
         import httpx
-        r = httpx.post(url + "/api/desktop/show", headers={"x-yuandai": "1"}, timeout=3)
+        r = httpx.post(url + "/api/desktop/show", headers={"x-yuandai": "1"}, timeout=3, trust_env=False)
         return r.status_code == 200 and bool(r.json().get("ok"))
     except Exception:  # noqa: BLE001
         return False

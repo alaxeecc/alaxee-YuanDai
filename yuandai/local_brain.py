@@ -38,10 +38,13 @@ from typing import Any, Callable
 
 import httpx
 
+from . import net as netmod
+
 PORT = 8091
 ALIAS = "yuandai-brain"
 RELEASES = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15"
-HF_HOSTS = ("https://huggingface.co", "https://hf-mirror.com")   # 第二个是国内镜像：第一个连不上时用
+HF_HOSTS = ("https://huggingface.co", "https://hf-mirror.com")   # 第二个是国内镜像
+MS_HOST = "https://modelscope.cn"      # 魔搭社区：unsloth 的模型在这里有一模一样的副本，国内最快
 START_TIMEOUT = 900        # 大模型第一次加载可能要好几分钟（从硬盘读 20GB）
 RESTART_LIMIT = 3          # 意外退出后 10 分钟内最多自己重开几次
 MIN_GGUF = 300 * 1024 ** 2  # 小于这个的 GGUF 多半不是对话模型
@@ -56,12 +59,26 @@ STATUS_TEXT = {OFF: "没开", PREPARING: "正在准备", WAITING: "在等", STAR
                READY: "在运行", YIELDED: "UE 开着，先把显卡让给它了", FAILED: "没启动起来"}
 
 # 电脑上一个模型都没有时推荐的（按这台电脑显存 + 内存能放下的挑第一个）。都带 MTP 头和看图文件。
+# 大小和 sha256 是魔搭 / Hugging Face 上同一份文件的（两边一样，2026-11 核对过），下完按它核对。
 RECOMMEND = [
     {"need_gb": 36, "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "file": "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf",
      "mmproj": "mmproj-F16.gguf", "label": "Qwen3.6 35B-A3B（Q4，约 22GB，带 MTP 和看图）"},
     {"need_gb": 24, "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "file": "Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf",
      "mmproj": "mmproj-F16.gguf", "label": "Qwen3.6 35B-A3B（IQ3，约 14GB，带 MTP 和看图）"},
 ]
+KNOWN_FILES = {   # 文件名 → (大小, sha256)
+    "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf": (22853663008, "55983c5a75a1ab969824077b3bb3de4146e82a9234072b48ad4e8f92ad3fe9f1"),
+    "Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf": (14069266720, "36f9ec0e4c775f6efd3a61c1ea76f0875128469c3d012e3d9e2495a90e7a7150"),
+    "mmproj-F16.gguf": (899283584, "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160"),
+}
+
+
+def model_sources(repo: str, name: str, net=None) -> list:
+    """一个模型文件的下载地址：魔搭、hf-mirror（国内），Hugging Face 官方（直连 / 走代理）。一起比速度。"""
+    out = [netmod.Source("魔搭社区", f"{MS_HOST}/models/{repo}/resolve/master/{name}"),
+           netmod.Source("HF 国内镜像", f"{HF_HOSTS[1]}/{repo}/resolve/main/{name}")]
+    out += netmod.sources_for("Hugging Face", f"{HF_HOSTS[0]}/{repo}/resolve/main/{name}", net)
+    return out
 
 BENCH_TEXT = ("远黛住在上海外滩边上的一间小公寓里，窗外是黄浦江和陆家嘴的灯。她每天早上七点半醒，先看一眼手机里他发来的消息，"
               "再去楼下的面包店买一个可颂和一杯燕麦拿铁。第{n}天，她算了算这个月的开销：房租四千二，吃饭一千八，"
@@ -509,11 +526,12 @@ class LocalBrain:
                  transport: httpx.BaseTransport | None = None, popen=subprocess.Popen,
                  runner: Callable[[list[str]], str] | None = None, idle: Callable[[], bool] | None = None,
                  processes: Callable[[], list[dict]] | None = None, hardware: Callable[[], dict] | None = None,
-                 roots: Callable[[], list[Path]] | None = None, background: bool = True):
+                 roots: Callable[[], list[Path]] | None = None, background: bool = True, net=None):
         self.root = Path(data_dir) / "brain"
         self.conf = conf
         self.heavy = heavy                       # usage.HeavyApps：UE 开着没有
         self.transport = transport
+        self.net = net or netmod.NET
         self.popen = popen
         self.runner = runner or _run
         self.idle = idle or (lambda: False)      # 他不在（可以试速度、换新引擎）
@@ -649,70 +667,81 @@ class LocalBrain:
         """从 GitHub 下载 llama.cpp 官方构建到 data/brain/engine/<版本>。在后台线程里做。"""
         return self._job("engine", self._download_engine, wait)
 
+    def _github_json(self, url: str):
+        """GitHub 的接口：直连 / 走代理 / 国内加速，哪个通用哪个。"""
+        errs = []
+        for u in [url] + [a + url for a in netmod.GH_ACCEL]:
+            try:
+                r = self.net.get(u, transport=self.transport, timeout=httpx.Timeout(20, connect=8))
+                if r.status_code == 200:
+                    return r.json()
+                errs.append(f"{netmod.host_of(u)} 返回 {r.status_code}")
+            except Exception as e:  # noqa: BLE001
+                errs.append(f"{netmod.host_of(u)} {type(e).__name__}")
+        raise RuntimeError("查不到引擎的最新版本（GitHub 连不上：" + "；".join(errs[:3]) + "）。开着 Clash 就行，不用 TUN")
+
     def _download_engine(self, job: dict) -> None:
-        with httpx.Client(transport=self.transport, timeout=httpx.Timeout(60, connect=20), follow_redirects=True,
-                          headers={"User-Agent": "yuandai"}) as http:
-            job["progress"] = "正在查最新版本…"
-            releases = http.get(RELEASES).json()
-            pick = None
-            for rel in releases if isinstance(releases, list) else []:
-                assets = rel.get("assets") or []
-                for main, rt in asset_patterns():
-                    a = next((x for x in assets if str(x.get("name", "")).endswith(main)
-                              and not str(x.get("name", "")).startswith("cudart")), None)
-                    if a:
-                        r = next((x for x in assets if x.get("name") == rt), None) if rt else None
-                        if rt and r is None:
-                            continue
-                        pick = (rel, a, r)
-                        break
-                if pick:
+        job["progress"] = "正在查最新版本…"
+        releases = self._github_json(RELEASES)
+        pick = None
+        for rel in releases if isinstance(releases, list) else []:
+            assets = rel.get("assets") or []
+            for main, rt in asset_patterns():
+                a = next((x for x in assets if str(x.get("name", "")).endswith(main)
+                          and not str(x.get("name", "")).startswith("cudart")), None)
+                if a:
+                    r = next((x for x in assets if x.get("name") == rt), None) if rt else None
+                    if rt and r is None:
+                        continue
+                    pick = (rel, a, r)
                     break
-            if pick is None:
-                raise RuntimeError("最近的版本里没有适合这台电脑的构建")
-            rel, asset, runtime = pick
-            tag = str(rel.get("tag_name") or "latest")
-            dest = self.root / "engine" / tag
-            if find_server(dest):
-                job["progress"] = f"已经是最新版：{tag}"
-                job["done"] = str(find_server(dest))
-                return
-            tmp = self.root / "engine" / f".{tag}.part"
-            shutil.rmtree(tmp, ignore_errors=True)
-            tmp.mkdir(parents=True, exist_ok=True)
-            for a in [asset] + ([runtime] if runtime else []):
-                buf = io.BytesIO()
-                with http.stream("GET", a["browser_download_url"]) as r:
-                    r.raise_for_status()
-                    total = int(r.headers.get("content-length") or a.get("size") or 0)
-                    for chunk in r.iter_bytes(1 << 20):
-                        buf.write(chunk)
-                        if total:
-                            job["progress"] = f"正在下载引擎 {a['name']}：{buf.tell() * 100 // total}%"
-                buf.seek(0)
-                if a["name"].endswith(".zip"):
-                    with zipfile.ZipFile(buf) as z:
-                        z.extractall(tmp)
-                else:
-                    import tarfile
-                    with tarfile.open(fileobj=buf, mode="r:gz") as t:
-                        t.extractall(tmp)
-            server = find_server(tmp)
-            if server is None:
-                raise RuntimeError("下载的包里没找到 llama-server")
-            if runtime:          # CUDA 运行库要和 llama-server 在同一个文件夹
-                for dll in tmp.rglob("*.dll"):
-                    if dll.parent != server.parent and not (server.parent / dll.name).exists():
-                        shutil.copy2(dll, server.parent / dll.name)
-            if not sys.platform.startswith("win"):
-                server.chmod(0o755)
-            shutil.rmtree(dest, ignore_errors=True)
-            tmp.rename(dest)
+            if pick:
+                break
+        if pick is None:
+            raise RuntimeError("最近的版本里没有适合这台电脑的构建")
+        rel, asset, runtime = pick
+        tag = str(rel.get("tag_name") or "latest")
+        dest = self.root / "engine" / tag
+        if find_server(dest):
+            job["progress"] = f"已经是最新版：{tag}"
             job["done"] = str(find_server(dest))
-            job["progress"] = f"引擎装好了：{tag}"
-            self._state["engine_checked"] = time.time()
-            self._save_state()
-            self._hw = None
+            return
+        tmp = self.root / "engine" / f".{tag}.part"
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(parents=True, exist_ok=True)
+        dl = self.root / "downloads"
+        for a in [asset] + ([runtime] if runtime else []):
+            digest = str(a.get("digest") or "")
+            sha = digest.split(":", 1)[1] if digest.startswith("sha256:") else ""
+            file = dl / a["name"]
+            netmod.download(netmod.github_sources(a["browser_download_url"], self.net), file,
+                            size=int(a.get("size") or 0), sha256=sha, transport=self.transport,
+                            progress=lambda t: job.__setitem__("progress", t.replace("正在下载", "正在下载引擎")),
+                            name=a["name"])
+            if a["name"].endswith(".zip"):
+                with zipfile.ZipFile(file) as z:
+                    z.extractall(tmp)
+            else:
+                import tarfile
+                with tarfile.open(file, mode="r:gz") as t:
+                    t.extractall(tmp)
+            file.unlink(missing_ok=True)
+        server = find_server(tmp)
+        if server is None:
+            raise RuntimeError("下载的包里没找到 llama-server")
+        if runtime:          # CUDA 运行库要和 llama-server 在同一个文件夹
+            for dll in tmp.rglob("*.dll"):
+                if dll.parent != server.parent and not (server.parent / dll.name).exists():
+                    shutil.copy2(dll, server.parent / dll.name)
+        if not sys.platform.startswith("win"):
+            server.chmod(0o755)
+        shutil.rmtree(dest, ignore_errors=True)
+        tmp.rename(dest)
+        job["done"] = str(find_server(dest))
+        job["progress"] = f"引擎装好了：{tag}"
+        self._state["engine_checked"] = time.time()
+        self._save_state()
+        self._hw = None
 
     # ---------- 模型 ----------
     def download_model(self, choice: dict | None = None, wait: bool = False) -> dict:
@@ -725,53 +754,20 @@ class LocalBrain:
         return self._job("model", lambda job: self._download_model(job, choice), wait)
 
     def _download_model(self, job: dict, choice: dict) -> None:
+        """魔搭、hf-mirror、Hugging Face（直连 / 走代理）一起比速度，分块几路同时下，能接着下，下完核对。"""
         dest = self.root / "models"
         dest.mkdir(parents=True, exist_ok=True)
         files = [choice["file"]] + ([choice["mmproj"]] if choice.get("mmproj") else [])
-        last_err = None
-        for host in HF_HOSTS:
-            try:
-                for name in files:
-                    self._fetch(host, choice["repo"], name, dest / name, job)
-                last_err = None
-                break
-            except Exception as e:  # noqa: BLE001 — 换镜像再试
-                last_err = e
-        if last_err is not None:
-            raise last_err
+        used = []
+        for name in files:
+            size, sha = KNOWN_FILES.get(name, (0, ""))
+            used.append(netmod.download(model_sources(choice["repo"], name, self.net), dest / name, size=size,
+                                        sha256=sha, transport=self.transport, name=name,
+                                        progress=lambda t: job.__setitem__("progress", t)))
         self._state["model"] = str(dest / choice["file"])
         self._save_state()
-        job["progress"] = f"模型下好了：{choice['label']}"
+        job["progress"] = f"模型下好了：{choice['label']}（从{used[0]}）"
         job["done"] = str(dest / choice["file"])
-
-    def _fetch(self, host: str, repo: str, name: str, target: Path, job: dict) -> None:
-        if target.exists():
-            return
-        part = target.with_name(target.name + ".part")
-        url = f"{host}/{repo}/resolve/main/{name}"
-        have = part.stat().st_size if part.exists() else 0
-        headers = {"Range": f"bytes={have}-"} if have else {}
-        with httpx.Client(transport=self.transport, timeout=httpx.Timeout(60, connect=20), follow_redirects=True,
-                          headers={"User-Agent": "yuandai"}) as http:
-            with http.stream("GET", url, headers=headers) as r:
-                if r.status_code == 416:            # 已经下完
-                    part.rename(target)
-                    return
-                r.raise_for_status()
-                if r.status_code != 206:
-                    have = 0
-                total = have + int(r.headers.get("content-length") or 0)
-                with open(part, "ab" if have else "wb") as f:
-                    got = have
-                    t0, g0 = time.time(), got
-                    for chunk in r.iter_bytes(1 << 20):
-                        f.write(chunk)
-                        got += len(chunk)
-                        if total:
-                            speed = (got - g0) / max(time.time() - t0, 0.1) / 1024 ** 2
-                            job["progress"] = (f"正在下载 {name}：{got * 100 // total}%"
-                                               f"（{got / 1024 ** 3:.1f}/{total / 1024 ** 3:.1f} GB，{speed:.1f} MB/秒）")
-        part.rename(target)
 
     def _job(self, what: str, fn: Callable[[dict], None], wait: bool) -> dict:
         with self._lock:
@@ -784,7 +780,8 @@ class LocalBrain:
                 fn(job)
             except Exception as e:  # noqa: BLE001
                 word = "下载引擎" if what == "engine" else "下载模型"
-                job["error"] = f"{word}没成功：{type(e).__name__}: {e}"[:400]
+                plain = isinstance(e, (netmod.DownloadError, RuntimeError))     # 这两种的话本来就是给他看的
+                job["error"] = (f"{word}没成功：{e}" if plain else f"{word}没成功：{netmod.explain(e)}")[:400]
             finally:
                 job["running"] = False
         if wait or not self.background:

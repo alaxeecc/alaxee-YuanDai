@@ -55,7 +55,20 @@ def installed_version(name: str) -> str | None:
 
 
 def _env() -> dict[str, str]:
-    return {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    from .net import NET
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    p = NET.proxy()          # 找到了代理（Clash 等）就让 pip 也走它；国内镜像本来就直连得上
+    if p and not any(env.get(k) for k in ("HTTPS_PROXY", "https_proxy")):
+        env.update(HTTPS_PROXY=p, HTTP_PROXY=p, NO_PROXY="localhost,127.0.0.1,tsinghua.edu.cn,aliyun.com")
+    return env
+
+
+def _indexes() -> list[tuple[str, str | None]]:
+    """官方源连不上（国内又没代理）就先用镜像，不在官方源上白等一分钟。"""
+    from .net import NET
+    if NET.mode == "off" or NET.proxy() or NET.reachable("https://pypi.org/simple/"):
+        return list(PACKAGE_INDEXES)
+    return [x for x in PACKAGE_INDEXES if x[1]] + [x for x in PACKAGE_INDEXES if not x[1]]
 
 
 def dry_run(requirements: Path, index_url: str | None, runner=subprocess.run) -> tuple[bool, list[dict], str]:
@@ -102,13 +115,14 @@ def install(log: Callable[[str], None], requirements: Path = VOICE_REQUIREMENTS,
     try:
         loaded = loaded_distributions()
         last_error = ""
-        for i, (name, url) in enumerate(PACKAGE_INDEXES):
+        indexes = _indexes()
+        for i, (name, url) in enumerate(indexes):
             log(f"正在检查需要下载哪些组件（来源：{name}）……")
             ok, items, err = dry_run(requirements, url, runner=runner)
             if not ok:
                 last_error = err.strip().splitlines()[-1] if err.strip() else ""
                 log(f"从{name}没有成功：{last_error}")
-                if i + 1 < len(PACKAGE_INDEXES):
+                if i + 1 < len(indexes):
                     log("自动换下一个来源再试……")
                 continue
             bad = conflicts(items, loaded)
@@ -133,7 +147,7 @@ def install(log: Callable[[str], None], requirements: Path = VOICE_REQUIREMENTS,
                 if proc.wait() != 0:
                     last_error = tail[-1] if tail else ""
                     log(f"从{name}安装没有成功。")
-                    if i + 1 < len(PACKAGE_INDEXES):
+                    if i + 1 < len(indexes):
                         log("自动换下一个来源再试……")
                     continue
             importlib.invalidate_caches()

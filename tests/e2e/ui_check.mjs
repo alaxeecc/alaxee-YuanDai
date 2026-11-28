@@ -546,6 +546,20 @@ async function run(viewport, label, full) {
       expect((await page.$$("#eval-results .memory")).length === 0, "连接失败时不应该有任务结果");
     });
 
+    await step("设置 → 高级 → 网络：显示找没找到代理、自己填代理、改回自动", async () => {
+      await nav("settings", "network");
+      await waitFor(async () => (await text("#net-state")) !== "正在看…", 10000, "网络状态没显示");
+      expect(await visible("#net-mode") && !(await visible("#net-proxy-field")), "自动模式下不该显示代理地址框");
+      await page.select("#net-mode", "manual");
+      expect(await visible("#net-proxy-field"), "选“我自己填”后没显示代理地址框");
+      await page.$eval("#net-proxy", (e) => { e.value = "127.0.0.1:7890"; });
+      await page.click("#net-save");
+      await waitFor(async () => (await text("#net-state")).includes("127.0.0.1:7890"), 10000, "保存后没显示填的代理");
+      await page.select("#net-mode", "auto");
+      await page.click("#net-save");
+      await waitFor(async () => (await text("#net-result")) === "已保存" && !(await visible("#net-proxy-field")), 10000, "改回自动没成功");
+    });
+
     await step("切换回原来的模型", async () => {
       expect(await page.evaluate(async () => (await fetch("/api/switch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "deepseek-chat" }) })).ok), "切换回原模型失败");
       await page.reload({ waitUntil: "networkidle0" });
@@ -928,7 +942,7 @@ async function run(viewport, label, full) {
     for (const v of ["chat", "tasks", "memory", "settings"]) {
       await step(`查看页面 ${v}`, async () => { await nav(v); expect(await visible(`#view-${v}`), `页面 ${v} 没显示`); });
     }
-    for (const t of ["routing", "cost", "voice", "appearance", "avatar", "eyes", "perm", "ext", "cloud", "evals"]) {
+    for (const t of ["routing", "cost", "voice", "appearance", "avatar", "eyes", "perm", "ext", "cloud", "network", "evals"]) {
       await step(`查看设置 ${t}`, async () => { await nav("settings", t); });
     }
     await step("她的房间：关掉面板回到房间、输入框还在，再打开对话", async () => {

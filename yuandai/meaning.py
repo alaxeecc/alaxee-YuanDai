@@ -25,6 +25,8 @@ from typing import Any
 
 import httpx
 
+from .net import NET
+
 # 服务预设：key_env 和聊天模型、语音用的是同一套变量名（同一家服务只填一次 Key）
 PROVIDERS = [
     {"id": "siliconflow", "name": "硅基流动 BAAI/bge-m3（免费，中文好）", "base_url": "https://api.siliconflow.cn/v1",
@@ -101,7 +103,8 @@ def embed_remote(cfg: dict, texts: list[str], transport: httpx.BaseTransport | N
         headers["Authorization"] = f"Bearer {cfg['api_key']}"
     out: list[list[float]] = []
     try:
-        with httpx.Client(base_url=cfg["base_url"], timeout=TIMEOUT, headers=headers, transport=transport) as http:
+        with httpx.Client(base_url=cfg["base_url"], timeout=TIMEOUT, headers=headers, transport=transport, trust_env=False,
+                          proxy=None if transport is not None else NET.route(cfg["base_url"])) as http:
             for i in range(0, len(texts), BATCH):
                 part = texts[i:i + BATCH]
                 r = http.post("/embeddings", json={"model": cfg["model"], "input": part, "encoding_format": "float"})

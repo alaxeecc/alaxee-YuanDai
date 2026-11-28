@@ -25,6 +25,8 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 
 import httpx
+
+from .net import NET
 from loguru import logger
 
 # Pipecat 默认把调试日志全打到黑色窗口里；只留警告和错误
@@ -213,7 +215,7 @@ class OpenAICompatSTT(SegmentedSTTService):
         self._extra = extra or {}
         self._report = report or (lambda _ev: None)
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(30, connect=10), transport=transport,
-                                         trust_env=True)
+                                         trust_env=False, proxy=None if transport else NET.route(self._url))
         # 这一段没识别出字（咳嗽、杂音）：马上告诉 YuanDaiBrain（不然要等 Pipecat 的 5 秒超时才知道这一轮没说话）
         self.on_no_words: Callable[[], Awaitable[None]] | None = None
         self._she_talks = False
@@ -369,7 +371,7 @@ class OpenAICompatTTS(_ChunkingTTS):
         self._model = kwargs.get("model", "")
         self._extra = extra or {}
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(60, connect=10), transport=transport,
-                                         trust_env=True)
+                                         trust_env=False, proxy=None if transport else NET.route(self._url))
 
     async def cleanup(self):
         await super().cleanup()

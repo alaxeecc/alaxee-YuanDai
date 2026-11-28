@@ -1286,3 +1286,8 @@ a.msg-file:hover { border-color: var(--accent); }
 .brain-fact > span { flex: none; min-width: 4.5em; }
 .brain-progress { font-size: 12.5px; margin: 0 0 10px; color: var(--accent); }
 .brain-status[data-state="preparing"] .brain-dot, .brain-status[data-state="waiting"] .brain-dot { background: #e0b04a; animation: brainPulse 1.6s ease-in-out infinite; }
+
+/* 网络（设置 → 高级 → 网络） */
+.net-table td.ok { color: #5cc48a; }
+.net-table td.err { color: #e05a5a; }
+.net-table { font-size: 13px; }
