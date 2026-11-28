@@ -1100,6 +1100,12 @@ class ClientLogIn(BaseModel):
 class ChatIn(BaseModel):
     message: str = Field(default="", max_length=50_000)
     images: list[str] = Field(default_factory=list, max_length=6)     # 他这句话带的图片（/api/images 存下的文件名）
+    files: list[str] = Field(default_factory=list, max_length=6)      # 他这句话带的文件（/api/files 存下的相对路径）
+
+
+class FileIn(BaseModel):
+    name: str = Field(min_length=1, max_length=300)
+    data: str = Field(min_length=4, max_length=70_000_000)            # data:…;base64,… 或纯 base64
 
 
 class ImageIn(BaseModel):
@@ -1902,11 +1908,40 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         images = [n for n in body.images if ANY_NAME.match(n) and (media / n).is_file()]
         if len(images) != len(body.images):
             raise HTTPException(400, "有的图片找不到了，请重新选一次")
-        text = body.message.strip() or ("（发来一张图片）" if len(images) == 1 else f"（发来 {len(images)} 张图片）" if images else "")
+        from .documents import find_saved
+        box = st.settings.data_dir / "files"
+        files = [find_saved(r, box) for r in body.files]
+        if any(f is None for f in files):
+            raise HTTPException(400, "有的文件找不到了，请重新选一次")
+        text = body.message.strip() or ("（发来一张图片）" if len(images) == 1 else f"（发来 {len(images)} 张图片）" if images else "") \
+            or (f"（发来文件：{'、'.join(f.name for f in files)}）" if files else "")
         if not text:
             raise HTTPException(422, "说点什么，或者发张图片")
         return _stream_job(lambda agent, on_step, stop: agent.chat(text, on_step=on_step, should_stop=stop,
-                                                                    images=images or None), text)
+                                                                    images=images or None,
+                                                                    files=[str(f) for f in files] or None), text)
+
+    @app.post("/api/files")
+    def file_upload(body: FileIn):
+        """他要发的文件（文档、表格、文本……）：先存到 data/files/日期/，返回相对路径；发送时跟着这句话一起（/api/chat 的 files）。"""
+        from .documents import UPLOAD_MAX_BYTES, save_file, size_text
+        from .vision import decode_upload
+        data = decode_upload(body.data)
+        if data is None:
+            raise HTTPException(400, "文件读不出来")
+        if len(data) > UPLOAD_MAX_BYTES:
+            raise HTTPException(413, f"文件太大了（最大 {UPLOAD_MAX_BYTES // 1024 // 1024} MB）")
+        rel = save_file(data, body.name, st.settings.data_dir / "files")
+        return {"path": rel, "name": rel.split("/", 1)[1], "size": len(data), "size_text": size_text(len(data))}
+
+    @app.get("/api/files/{rel:path}")
+    def file_download(rel: str):
+        """他发过的文件（聊天里点文件名打开）。只给 data/files 里的。"""
+        from .documents import find_saved
+        path = find_saved(rel, st.settings.data_dir / "files")
+        if path is None:
+            raise HTTPException(404, "没有这个文件（可能被删掉了）")
+        return FileResponse(path, filename=path.name)
 
     @app.post("/api/images")
     def image_upload(body: ImageIn):

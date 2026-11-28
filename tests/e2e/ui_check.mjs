@@ -402,6 +402,33 @@ async function run(viewport, label, full) {
       expect(last.images && last.images.length === 1 && (last.images[0].seen || "").includes("粉色"), "聊天记录里没存下图片和她看到的内容");
     });
 
+    await step("对话：发文件——选文件、显示文件卡片、她读了再回答", async () => {
+      const txt = path.join(SHOTS, "给远黛的笔记.txt");
+      fs.writeFileSync(txt, "第一行随便写写\n今天的暗号是樱花\n");
+      await (await page.$("#image-file")).uploadFile(txt);
+      await waitFor(async () => page.evaluate(() => pendingFiles.length === 1 && !!pendingFiles[0].path), 8000, "选的文件没有传上去");
+      expect(await visible("#pending-images .pending-file .msg-file"), "要发的文件没显示在输入框上面");
+      await page.type("#input", "看看这个");
+      await page.click("#send");
+      await waitFor(async () => (await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText)).includes("读到了：暗号是樱花"), 15000, "发文件后她没读到内容");
+      const info = await page.evaluate(() => {
+        const users = document.querySelectorAll(".msg.user"), me = users[users.length - 1];
+        const her = [...document.querySelectorAll(".msg.assistant")].pop();
+        const chip = me.querySelector(".msg-files a.msg-file");
+        return { chip: chip ? chip.textContent : "", href: chip ? chip.getAttribute("href") : "",
+                 note: [...her.querySelectorAll(".look-note")].map((e) => e.textContent).join(" "),
+                 pending: document.querySelector("#pending-images").hidden };
+      });
+      expect(info.chip.includes("给远黛的笔记.txt"), "他发的文件没显示在他的话上面：" + info.chip);
+      expect(info.note.includes("读了 给远黛的笔记.txt"), "没显示她读了文件：" + info.note);
+      expect(info.pending, "发出去以后，要发的文件还留在输入框上面");
+      const got = await (await fetch(BASE + info.href)).text();
+      expect(got.includes("暗号是樱花"), "点文件卡片打不开原文件");
+      const hist = await (await fetch(BASE + "/api/history")).json();
+      const last = hist.messages.filter((m) => m.role === "user").pop();
+      expect(last.files && last.files[0].name === "给远黛的笔记.txt", "聊天记录里没存下文件");
+    });
+
     await step("对话：多步骤任务显示计划，按进展更新", async () => {
       await page.type("#input", "分步任务：看看 hello.txt");
       await page.click("#send");

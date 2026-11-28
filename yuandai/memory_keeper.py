@@ -416,6 +416,7 @@ class MemoryKeeper:
                             + ("（上次整理过的，只用来判断 feedback，不要从这一轮记记忆）" if n == 0 else "")
                             + f"\n用户：{clip(t.get('user'))}"
                             + (f"\n（用户发来的图片里：{clip(t.get('seen'))}——这是看图写下的，不是用户的原话）" if t.get("seen") else "")
+                            + (f"\n（用户发来了文件：{'、'.join(map(str, t['files']))}）" if t.get("files") else "")
                             + f"\n远黛：{clip(t.get('assistant'))}"
                             for n, t, ts in numbered)
         prompt = PROMPT.format(

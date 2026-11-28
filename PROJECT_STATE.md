@@ -307,3 +307,16 @@
 - 用处：每句话背景里“## 你现在的心情”（life / 主动说话的系统提示里也有）：自然带进语气，不演、不要挟、不冷战、不耽误做事。
 - 存 data/mood.json（现在的 + 最近 40 次变化）；`GET /api/mood` 能看。界面暂不加（UI 往后放）。
 - 测试 `tests/test_mood.py` 4 个；全部 676 passed。
+
+## 2026-11-28 · 她能读文档，也能收他发的文件（documents.py）
+
+- 以前 read_file 碰到 PDF / Word / Excel / PPT 只会说“二进制文件不能读”，他发合同、报表、课件她看不了；聊天里也只能发图片。
+- documents.extract：Word（段落、标题 #、列表 -、表格 | 按原顺序）、Excel（每个工作表、每行带 Excel 行号，日期格式写成日期，空格子留位置）、
+  PPT（按放映顺序 + 备注）用标准库 zip/XML；PDF 用 pypdf（requirements.txt 新加，纯 Python）。读不了如实说：老格式 .doc/.xls/.ppt 让他另存、
+  有密码、扫描版（几乎没字 → 建议截图让她看图）、文件坏了。防炸弹：单个部分 ≤200 MB、PDF ≤300 页、Excel ≤20 万格、文档 ≤60 MB。转过的按（路径、大小、修改时间）缓存 24 个。
+- 工具：read_file 自动转（分段读照旧）；search_files 也搜文档（一次最多转 60 个）；write_file 写 .docx/.xlsx/.pptx/.pdf 会拦下（写出来打不开），提示用技能 / Python / 改写成 .md/.csv。
+- 他发文件：附件按钮（原来的图片按钮，图片照旧走看图），也能粘贴、拖进来；`POST /api/files {name, data}` 存到 data/files/日期/文件名（重名加 (2)，≤50 MB），
+  `/api/chat` 带 `files`（相对路径），`GET /api/files/日期/文件名` 点卡片打开。data/files 在工作目录外也能读（只读）。
+- 她这句话里：每个文件写名字、类型、页数/字数、路径；8000 字以内整篇给，长的给开头 3000 字并提醒用 read_file / search_files 看后面、别凭开头猜。
+  以前的话里只留名字和路径（全文不占上下文），要用再读。对话日志记文件名，自动整理知道他发过什么。
+- 测试 `tests/test_documents.py` 6 个；e2e 加一步“发文件”（82/82）。全部 682 passed。
