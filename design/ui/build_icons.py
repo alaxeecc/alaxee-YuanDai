@@ -386,6 +386,17 @@ NIGHT_DEFS = """<defs>
   <radialGradient id="n13Star" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".3" stop-color="#FFEAF4"/><stop offset=".7" stop-color="#FFB8D8"/><stop offset="1" stop-color="#EE8CBC"/></radialGradient>
   <radialGradient id="n13Bloom" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#FFE6F2" stop-opacity=".6"/><stop offset=".25" stop-color="#FFD0E6" stop-opacity=".42"/><stop offset=".6" stop-color="#E890C0" stop-opacity=".18"/><stop offset="1" stop-color="#E890C0" stop-opacity="0"/></radialGradient>
   <linearGradient id="n13Met" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFC4DC" stop-opacity="0"/><stop offset="1" stop-color="#FFFFFF"/></linearGradient>
+  <linearGradient id="n13FHot" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#FFE8F4"/></linearGradient>
+  <linearGradient id="n13FWarm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFD8EC"/><stop offset="1" stop-color="#F488BE"/></linearGradient>
+  <linearGradient id="n13FRose" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE4F2"/><stop offset="1" stop-color="#D46AB2"/></linearGradient>
+  <linearGradient id="n13FCold" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#B496F2"/><stop offset="1" stop-color="#F2E4FF"/></linearGradient>
+  <g id="n13Prism"><g transform="rotate(45)">
+    <path d="M0 0 L-5.8 -5.8 Q-2 -17 0 -41 Z" fill="url(#n13FHot)"/><path d="M0 0 L0 -41 Q2 -17 5.8 -5.8 Z" fill="url(#n13FWarm)"/>
+    <path d="M0 0 L5.8 -5.8 Q12 -1.6 27 0 Z" fill="url(#n13FHot)"/><path d="M0 0 L27 0 Q12 1.6 5.8 5.8 Z" fill="url(#n13FRose)"/>
+    <path d="M0 0 L5.8 5.8 Q2 17 0 41 Z" fill="url(#n13FRose)"/><path d="M0 0 L0 41 Q-2 17 -5.8 5.8 Z" fill="url(#n13FCold)"/>
+    <path d="M0 0 L-5.8 5.8 Q-12 1.6 -27 0 Z" fill="url(#n13FCold)"/><path d="M0 0 L-27 0 Q-12 -1.6 -5.8 -5.8 Z" fill="url(#n13FHot)"/>
+    <line x1="0" y1="-39" x2="0" y2="39" stroke="#FFF" stroke-width=".9" opacity=".9"/><line x1="-25" y1="0" x2="25" y2="0" stroke="#FFF" stroke-width=".75" opacity=".8"/>
+    <polygon points="0,-6.2 4.6,0 0,6.2 -4.6,0" fill="#FFF"/></g></g>
 </defs>"""
 
 
@@ -398,7 +409,11 @@ def night_scene(small: bool, sleep: bool = False) -> str:
     rnd = random.Random(13)
     k = 2.2 if small else 1.0                    # 小图标：线条和点都加粗
     hz = 106 if small else 104                    # 地平线
-    sx, sy = (100, 46) if small else (96, 48)     # 晨星
+    if sleep:                                     # 晨星：睡着时缩在右上
+        sx, sy = (100, 46) if small else (96, 48)
+    else:                                         # 醒着：站到画面中间偏右，和破晓同一个位置
+        sx, sy = (84, 56) if small else (86, 52)
+    dim = "1" if sleep else ".5"                  # 醒着时月亮退后当背景（像破晓那样半透明），睡着时月亮守着她
     out = [f'<rect width="140" height="140" fill="url(#n13Sky)"/>',
            f'<ellipse cx="70" cy="{hz}" rx="110" ry="40" fill="url(#n13Horizon)">{_a("opacity", ".7;1;.7", "6s")}</ellipse>',
            '<ellipse cx="84" cy="32" rx="96" ry="17" fill="url(#milky)" transform="rotate(-22 84 32)"/>']
@@ -436,7 +451,7 @@ def night_scene(small: bool, sleep: bool = False) -> str:
                    f'<animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0;{at};.45;.6;1" dur="{d}" repeatCount="indefinite"/></g></g>')
     # 月晕
     mx, my = (54, 70) if small else (46, 66)
-    out.append(f'<circle cx="{mx}" cy="{my}" r="62" fill="url(#n13Glow)">{_a("r", "52;68;52", "5s")}{_a("opacity", ".7;1;.7", "5s")}</circle>')
+    out.append(f'<circle cx="{mx}" cy="{my}" r="62" fill="url(#n13Glow)">{_a("r", "52;68;52", "5s")}{_a("opacity", ".7;1;.7" if sleep else ".3;.45;.3", "5s")}</circle>')
     out.append(f'<circle cx="{mx}" cy="{my}" r="56" fill="none" stroke="#FFD6E6" stroke-width="{.7 * k:.1f}" opacity=".4">{_a("r", "52;62;52", "5s")}{_a("opacity", ".5;.15;.5", "5s")}</circle>')
     # 轨道和走着的珍珠
     out.append(f'<g transform="translate(72 64) rotate(-21)"><ellipse rx="60" ry="18" fill="none" stroke="#FFD0E0" stroke-width="{1.1 * k:.1f}" stroke-dasharray="{.6 * k:.1f} {5.5 * k:.1f}" stroke-linecap="round" opacity=".85">{_a("stroke-dashoffset", "0;-26", "3.5s")}</ellipse>'
@@ -479,32 +494,33 @@ def night_scene(small: bool, sleep: bool = False) -> str:
                    f'<animate attributeName="cy" values="{hz};{hz - 40}" dur="{d}" begin="{b}" repeatCount="indefinite"/>{_a("opacity", "0;.9;0", d, b)}</circle>')
     # 月亮
     if small:
-        out.append(moon("url(#moonNight)", rim=False, float_dur="5s"))
+        out.append(moon("url(#moonNight)", rim=False, float_dur="5s", opacity=dim))
     else:
-        out.append('<g><use href="#cres" fill="url(#moonNight)" filter="url(#moonDrop)"/>'
+        out.append(f'<g opacity="{dim}"><use href="#cres" fill="url(#moonNight)" filter="url(#moonDrop)"/>'
                    '<g mask="url(#moonMask)" fill="#8A4A6A"><circle cx="36" cy="50" r="4.2" opacity=".2"/><circle cx="34" cy="74" r="3.6" opacity=".18"/><circle cx="46" cy="88" r="2.8" opacity=".16"/><circle cx="40" cy="62" r="2" opacity=".16"/><circle cx="28" cy="60" r="1.6" opacity=".14"/></g>'
                    '<path d="M56 17 A49 49 0 0 0 10 83" fill="none" stroke="#FFF" stroke-width="1.6" stroke-linecap="round"/>'
                    f'<path d="M56 17 A49 49 0 0 0 10 83" fill="none" stroke="#FFD6E8" stroke-width="4" stroke-linecap="round" opacity=".3" filter="url(#soft)">{_a("opacity", ".15;.5;.15", "5s")}</path>'
                    '<animateTransform attributeName="transform" type="translate" values="0,-3;0,3;0,-3" dur="5s" repeatCount="indefinite"/></g>')
     if not sleep:
-        # 守夜的星：夜里正是它最亮的时候——大的光晕、长长的十字光芒、慢慢转的光冠、涟漪、尖上一闪一闪
-        g = 1.3 if small else 1.0
-        tips = "".join(f'<g transform="translate({x * g:.1f} {y * g:.1f})"><g><use href="#sp" transform="scale({2.6 * k:.1f} {2.6 * k:.1f})" fill="#FFF"/>'
+        # 守夜的星：夜里正是它最亮的时候。和白天是同一颗棱镜星（同样的切面），夜色里换成珍珠白-粉-淡紫，
+        # 个头是四个时段里最大的（破晓的 1.25 倍）；长长的十字光芒、慢慢转的光冠、两圈涟漪、光芒尖上一闪一闪。
+        # 光晕不能太白太浓，不然星的形状被糊成一团亮斑（V13 第一版就是这样）。
+        ps = 1.26 if small else 1.25                       # 棱镜星的大小（破晓大图标是 1，小图标 1.32）
+        rx_, ry_ = (64, 52) if small else (66, 54)          # 十字光芒的长短
+        tips = "".join(f'<g transform="translate({x} {y})"><g><use href="#sp" transform="scale({2.8 * (1.6 if small else 1):.1f})" fill="#FFF"/>'
                        f'<animateTransform attributeName="transform" type="scale" values="0;1.2;0;0" keyTimes="0;.15;.3;1" dur="5s" begin="{b}" repeatCount="indefinite"/></g></g>'
-                       for x, y, b in ((-38, 0, "0s"), (0, -32, "1.2s"), (36, 0, "2.5s"), (0, 30, "3.7s")))
+                       for x, y, b in ((-rx_ + 8, 0, "0s"), (0, -ry_ + 8, "1.2s"), (rx_ - 8, 0, "2.5s"), (0, ry_ - 8, "3.7s")))
         out.append(f'<!--hero--><g transform="translate({sx} {sy})">'
-                   f'<circle r="{44 * g:.0f}" fill="url(#n13Bloom)">{_a("r", f"{34 * g:.0f};{50 * g:.0f};{34 * g:.0f}", "5s")}{_a("opacity", ".75;1;.75", "5s")}</circle>'
-                   f'<circle r="10" fill="none" stroke="#FFE0EE" stroke-width="{1 * k:.1f}">{_a("r", f"10;{48 * g:.0f}", "5s")}{_a("opacity", ".85;0", "5s")}</circle>'
-                   f'<circle r="10" fill="none" stroke="#FFE0EE" stroke-width="{.7 * k:.1f}">{_a("r", f"10;{48 * g:.0f}", "5s", "2.5s")}{_a("opacity", ".6;0", "5s", "2.5s")}</circle>'
-                   f'<g opacity=".4"><use href="#sp" transform="rotate(22.5) scale({30 * g:.0f})" fill="#FFD6EC"/><use href="#sp" transform="rotate(67.5) scale({24 * g:.0f})" fill="#F4E0FF"/>'
-                   '<animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="28.8s" repeatCount="indefinite"/></g>'
-                   f'<g><use href="#sp" transform="scale({50 * g:.0f} {1.9 * k:.1f})" fill="#FFF"/><use href="#sp" transform="scale({1.9 * k:.1f} {42 * g:.0f})" fill="#FFF"/>'
-                   f'<use href="#sp" transform="rotate(45) scale({22 * g:.0f} {1.2 * k:.1f})" fill="#FFE6F2" opacity=".8"/><use href="#sp" transform="rotate(-45) scale({22 * g:.0f} {1.2 * k:.1f})" fill="#FFE6F2" opacity=".8"/>'
-                   f'{_a("opacity", ".45;1;.45", "5s")}</g>'
-                   f'<g filter="url(#starDrop)"><use href="#sp" transform="scale({17 * g:.1f} {22 * g:.1f})" fill="url(#n13Star)"/>'
-                   f'<use href="#sp" transform="rotate(45) scale({8 * g:.1f} {10 * g:.1f})" fill="#FFF" opacity=".75"/>'
-                   f'<circle r="{3 * g:.1f}" fill="#FFF" filter="url(#soft)">{_a("r", f"{2.2 * g:.1f};{4.2 * g:.1f};{2.2 * g:.1f}", "5s")}</circle>'
-                   '<animateTransform attributeName="transform" type="scale" values=".86;1.2;.86" dur="5s" calcMode="spline" keyTimes="0;.5;1" keySplines=".4 0 .6 1;.4 0 .6 1" repeatCount="indefinite"/></g>'
+                   f'<circle r="54" fill="url(#n13Bloom)">{_a("r", "42;60;42", "5s")}{_a("opacity", ".7;1;.7", "5s")}</circle>'
+                   f'<circle r="14" fill="none" stroke="#FFE0EE" stroke-width="{1.4 * k:.1f}">{_a("r", "12;62", "5s")}{_a("opacity", ".85;0", "5s")}</circle>'
+                   f'<circle r="14" fill="none" stroke="#E8D4FF" stroke-width="{1.1 * k:.1f}">{_a("r", "12;62", "5s", "2.5s")}{_a("opacity", ".65;0", "5s", "2.5s")}</circle>'
+                   f'<g><use href="#sp" transform="scale({rx_} {2.2 * (1.5 if small else 1):.1f})" fill="#FFF"/><use href="#sp" transform="scale({2.2 * (1.5 if small else 1):.1f} {ry_})" fill="#FFF"/>'
+                   f'{_a("opacity", ".4;1;.4", "5s")}</g>'
+                   '<g opacity=".42"><use href="#sp" transform="scale(46)" fill="#FFD6EC"/><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="28.8s" repeatCount="indefinite"/></g>'
+                   '<g opacity=".55"><use href="#sp" transform="rotate(22.5) scale(30)" fill="#EBD8FF"/><animateTransform attributeName="transform" type="rotate" from="360" to="0" dur="16s" repeatCount="indefinite"/></g>'
+                   f'<g filter="url(#starDrop)"><use href="#n13Prism" transform="scale({ps})"/>'
+                   f'<circle r="5" fill="#FFF" filter="url(#soft)">{_a("r", "3.6;6.6;3.6", "5s")}</circle>'
+                   '<animateTransform attributeName="transform" type="scale" values=".9;1.14;.9" dur="5s" calcMode="spline" keyTimes="0;.5;1" keySplines=".4 0 .6 1;.4 0 .6 1" repeatCount="indefinite"/></g>'
                    f'{tips}</g><!--/hero-->')
         return "\n".join(out)
     # 她睡着了：守夜那颗打盹的星——光晕 + 慢呼吸 + 一串 z
