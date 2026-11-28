@@ -10,11 +10,20 @@
   （第一人称、按时间、保留原话里的数字名字时间、答应过的和没聊完的）。写笔记在后台，不让回答变慢。
 - **笔记还没赶上时**：没并进笔记的那几条，用每句的开头几十个字先顶着，不会有一段话凭空消失。
 - 没有后台模型（例如测试、评估）：只用每句的开头顶着。
+
+时间（2026-11-28 第二步）：以前对话记录里没有时间，同一段聊天隔了一夜接着聊，前一天说的“明天面试”她会当成明天；
+他说“我去吃饭了”，两小时后回来，她也不知道过了多久。现在每句话记下时间（`t`）：
+- 原样带着的话里，他的话和前一句隔了 GAP 以上（或换了一天）、以及已经是一阵子以前的第一句，前面标上“〔11-27 周五 21:30〕”。
+  用的是绝对时间（不写“昨天”），同一句话每次标得都一样，接口缓存不受影响。
+- 这句话离上一句隔了 GAP 以上：背景里说一声隔了多久；换了一天，提醒她前面说的“今天/明天”是按那天说的。
+- 写笔记时对话按天分开、标上日期，笔记里把“今天/明天”写成具体日期。
+- 以前没记时间的话：不标，照旧。
 """
 from __future__ import annotations
 
 import hashlib
 import threading
+import time
 from typing import Callable
 
 RECENT_CHARS = 8000      # 原样带着的最近的话：最多这么多字
@@ -26,6 +35,8 @@ CLIP_USER, CLIP_ME = 80, 50   # 还没写进笔记的话：每句留开头多少
 CLIP_BUDGET = 1500       # ……一共最多这么多字（太多时只留最近的）
 MIN_NEW = 4              # 滑出窗口的话攒够这么多条才去写笔记
 
+GAP = 30 * 60            # 隔了这么久，就标出时间、说一声隔了多久
+
 HEAD = "## 这次聊天前面说过的（更早的话不在下面的对话里了，这是我记的）"
 
 PROMPT = """你是远黛。下面是你和他这次聊天里比较早的一段对话。把它并进你自己的笔记里，以后聊天时看笔记就知道前面聊过什么。
@@ -34,6 +45,7 @@ PROMPT = """你是远黛。下面是你和他这次聊天里比较早的一段�
 - 用第一人称（“我”是你，“他”是他），按时间顺序，一件事一行，以“- ”开头。
 - 他说的要紧的话：数字、名字、地点、时间、他的决定和心情，照原话的意思保留，别改。
 - 我答应过的事、他问了还没答完的、说到一半的，单独写清楚。
+- 对话里的“今天”“明天”“下周六”这类说法，按那句话所在的日期换成具体日期写（例如“11-28（周六）要面试”）。
 - 闲聊和客套一笔带过；不要编没说过的事；不要写成对话。
 - 整份笔记不超过 {limit} 字；超了就把最早、最不要紧的合并或删掉。
 - 只输出笔记本身，不要别的话。
@@ -84,8 +96,68 @@ def _clip(text: str, n: int) -> str:
     return t if len(t) <= n else t[:n] + "…"
 
 
+def msg_time(m: dict) -> float:
+    """这句话是什么时候说的；以前没记时间的是 0。她主动说的话时间在 proactive.t 里。"""
+    t = m.get("t")
+    if not t and isinstance(m.get("proactive"), dict):
+        t = m["proactive"].get("t")
+    try:
+        return float(t or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _day(ts: float) -> tuple:
+    t = time.localtime(ts)
+    return t.tm_year, t.tm_yday
+
+
+def stamp_label(ts: float) -> str:
+    """“11-27 周五 21:30”：绝对时间，同一句话每次都标得一样。"""
+    from .memory import WEEKDAYS
+    t = time.localtime(ts)
+    return time.strftime("%m-%d", t) + f" 周{WEEKDAYS[t.tm_wday]} " + time.strftime("%H:%M", t)
+
+
+def stamped(recent: list[dict], now: float | None = None) -> list[dict]:
+    """原样带着的话：他的话和前一句隔了 GAP 以上（或换了一天），前面标上时间；第一句要是离现在已经 GAP 以上
+    （或不是今天）也标上，让她知道这段话是什么时候的。返回新的列表，不改原来的。"""
+    now = time.time() if now is None else now
+    out, prev, first = [], 0.0, True
+    for m in recent:
+        t = msg_time(m)
+        old = first and (now - t >= GAP or _day(t) != _day(now))
+        if m.get("role") == "user" and t and (old or (prev and (t - prev >= GAP or _day(t) != _day(prev)))):
+            m = {**m, "content": f"〔{stamp_label(t)}〕{m.get('content')}"}
+        if m.get("role") == "user":
+            first = False
+        if t:
+            prev = t
+        out.append(m)
+    return out
+
+
+def gap_note(history: list[dict], now: float) -> str:
+    """这句话离上一句隔了多久（隔了 GAP 以上才说）；换了一天，提醒“今天/明天”是按那天说的。"""
+    last = next((msg_time(m) for m in reversed(_plain(history)) if msg_time(m)), 0.0)
+    if not last or now - last < GAP:
+        return ""
+    from .reminders import ago_text
+    out = f"他这句话离上一句隔了 {ago_text(now - last)}（上一句是 {stamp_label(last)}）。"
+    if _day(now) != _day(last):
+        out += "前面对话里的“今天”“明天”“刚才”是按当时说的，别当成现在。"
+    return out
+
+
 def _dialog(msgs: list[dict], clip: int = 600) -> str:
-    return "\n".join(f'{"他" if m.get("role") == "user" else "我"}：{_clip(m.get("content"), clip)}' for m in msgs)
+    lines, day = [], None
+    for m in msgs:
+        t = msg_time(m)
+        if t and _day(t) != day:
+            day = _day(t)
+            lines.append(f"（{stamp_label(t)[:8]}）")
+        lines.append(f'{"他" if m.get("role") == "user" else "我"}：{_clip(m.get("content"), clip)}')
+    return "\n".join(lines)
 
 
 class EarlierNotes:

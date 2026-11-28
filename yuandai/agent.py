@@ -540,10 +540,16 @@ class Agent:
 
         # 会话上下文：最近的话原样带着（按字数），更早的话用她记的笔记（conversation.py）
         from .conversation import split
+        from .conversation import gap_note, stamped
+        self._turn_started = self.now()
         earlier, recent = split(self._history)
-        context = plain_context(recent)
+        context = plain_context(stamped(recent, self._turn_started))       # 隔了一阵的话标上时间（同一段聊天隔了一夜也分得清）
         notes = self.earlier.block(earlier)
+        gap = gap_note(self._history, self._turn_started)
         background = self.dynamic_context(user_input, lead="\n\n" if notes else "")
+        if gap:                                        # 放在“此刻几点”后面
+            head, sep, rest = background.partition("\n")
+            background = (head + "\n" + gap + sep + rest) if head.startswith("此刻") else (gap + "\n\n" + background if background else gap)
         background = notes + background
         said = f"{user_input}\n\n{BACKGROUND_HEAD}\n{background}" if background else user_input
         messages = [{"role": "system", "content": self.system_prompt(voice=voice, query=user_input, dynamic=False)}] \
@@ -587,6 +593,9 @@ class Agent:
         只读的直接重做；可能有副作用的不重做，告诉模型“结果不明，先检查再决定”。
         """
         self.last_lessons = []           # 接着做的任务：这一轮没有重新挑方法
+        # 接着做的：他这句话的时间用当初说的时候（没做成的那条记录里有）
+        self._turn_started = next((self._history[i - 1].get("t") for i in range(len(self._history) - 1, 0, -1)
+                                   if self._history[i].get("task_id") == task_id), None)
         emit = on_step or (lambda _s: None)
         stopped = should_stop or (lambda: False)
         meta = self.tasks.meta(task_id)
@@ -992,8 +1001,9 @@ class Agent:
             status = PARTIAL if (result.verification or {}).get("verdict") == FAIL else COMPLETED
             result.answer = answer
             self._drop_failed(run.task_id)       # 接着做成了：之前那次“没做成”的记录换成这次的结果
-            self._history.append({"role": "user", "content": history_goal or goal})
-            self._history.append({"role": "assistant", "content": answer})
+            said_at, now = getattr(self, "_turn_started", None) or self.now(), self.now()
+            self._history.append({"role": "user", "content": history_goal or goal, "t": round(said_at, 3)})
+            self._history.append({"role": "assistant", "content": answer, "t": round(now, 3)})
             emit(StepRecord("answer", {"content": answer}))
             break
 
@@ -1008,8 +1018,9 @@ class Agent:
             # 没做成也记进这段对话：不然关掉再打开、切到别的对话再回来，你说过的这句话和出错原因都不见了。
             # 打上标记：只给你看，不当作上下文发给模型（plain_context 会跳过），免得模型把出错说明当成自己说过的话。
             self._drop_failed(run.task_id)       # 同一个任务又没做成：只留最新这次
-            self._history.append({"role": "user", "content": history_goal or goal, "failed": True})
-            self._history.append({"role": "assistant", "content": result.error, "error": True,
+            said_at, now = getattr(self, "_turn_started", None) or self.now(), self.now()
+            self._history.append({"role": "user", "content": history_goal or goal, "failed": True, "t": round(said_at, 3)})
+            self._history.append({"role": "assistant", "content": result.error, "error": True, "t": round(now, 3),
                                   "task_id": run.task_id, "status": status, "resumable": status in RESUMABLE})
             emit(StepRecord("error", {"error": result.error, "task_id": run.task_id,
                                       "resumable": status in RESUMABLE, "progress": result.progress}))
