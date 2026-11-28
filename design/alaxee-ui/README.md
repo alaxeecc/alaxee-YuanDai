@@ -81,7 +81,9 @@
 |---|---|
 | `icon-day.svg` / `icon-night.svg` | 会动的应用图标（白天破晓 / 晚上守夜） |
 | `icon-day-rise.svg` | 破晓开场版：天从夜色亮起、晨星从云海后升起，放一次后进入平时的呼吸。启动画面、首屏用 |
-| `icon-day-small.svg` / `icon-night-small.svg` | 32 像素以下用（网页标签小图标、列表里的小图标） |
+| `icon-day-small.svg` / `icon-night-small.svg` | 64 像素以下用（网页标签小图标、列表里的小图标），也在动 |
+| `icon-morning*.svg` / `icon-noon*.svg` | 另外两个时段：晨曦（太阳从云海升起）、白昼（日晕、积云、海面碎光），各有完整版和小图标版 |
+| `icon-*-think.svg` | “在想事情”版：主星呼吸快一倍多，配合 `.ax-orb[data-state="thinking"]` 用 |
 | `xi-day.svg` / `xi-night.svg` | 小曦（白天 / 晚上的表情），空状态、吉祥物 |
 
 更多尺寸的 PNG、Windows `.ico`、横竖版 logo（含会动的 SVG 版）在仓库的 `design/brand/`。
