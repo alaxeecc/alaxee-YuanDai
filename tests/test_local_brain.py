@@ -103,15 +103,27 @@ class Heavy:
         return self.name
 
 
-def server_transport(speed=None):
-    """假的 llama-server：/health 正常；chat 返回 timings（speed(args) → (读, 写)）。"""
-    state = {"args": []}
+QUIZ_ANSWERS = {"苹果": "apple", "17 加 25": "42", "首都": "北京", "星期": "7"}
+
+
+def server_transport(speed=None, broken=None):
+    """假的 llama-server：/health 正常；chat 返回 timings（speed(args) → (读, 写)）；会答自检题。
+    broken(args) 为真：像 MTP 出毛病时那样，把上一次的回答又说一遍。"""
+    state = {"args": [], "last": "", "quiz": 0}
 
     def handler(req: httpx.Request) -> httpx.Response:
         if req.url.path.endswith("/health"):
             return httpx.Response(200, json={"status": "ok"})
         pp, tg = speed(state["args"]) if speed else (300.0, 25.0)
-        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "好"}}],
+        body = json.loads(req.content or b"{}")
+        q = str((body.get("messages") or [{}])[-1].get("content") or "")
+        answer = next((v for k, v in QUIZ_ANSWERS.items() if k in q), "好")
+        if answer != "好":
+            state["quiz"] += 1
+        if broken and broken(state["args"]) and state["last"]:
+            answer = state["last"]
+        state["last"] = answer
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": answer}}],
                                          "usage": {"completion_tokens": 128},
                                          "timings": {"prompt_per_second": pp, "predicted_per_second": tg}})
     return state, httpx.MockTransport(handler)
@@ -127,10 +139,10 @@ def env(tmp_path):
     return {"tmp": tmp_path, "engine": engine, "model": model}
 
 
-def make(env, popen=None, heavy=None, procs=None, idle=False, speed=None, hw=None, **conf):
+def make(env, popen=None, heavy=None, procs=None, idle=False, speed=None, hw=None, broken=None, busy=None, **conf):
     c = lb.BrainConf(enabled=True, **conf)
-    holder = {"c": c, "idle": idle}
-    state, transport = server_transport(speed)
+    holder = {"c": c, "idle": idle, "busy": busy or False}
+    state, transport = server_transport(speed, broken)
     popen = popen or Popen()
 
     def tracking(cmd, **kw):
@@ -139,7 +151,8 @@ def make(env, popen=None, heavy=None, procs=None, idle=False, speed=None, hw=Non
     b = lb.LocalBrain(env["tmp"] / "data", lambda: holder["c"], heavy, transport=transport, popen=tracking,
                       runner=runner, idle=lambda: holder["idle"], processes=lambda: (procs or []),
                       hardware=lambda: hw or {"gpu": "RX 9060 XT", "vram_gb": 15.9, "ram_gb": 31.9},
-                      roots=lambda: [env["tmp"] / "models"], background=False)
+                      roots=lambda: [env["tmp"] / "models"], background=False, busy=lambda: holder["busy"])
+    b._fake = state
     return b, holder, popen
 
 
@@ -232,13 +245,14 @@ def test_when_it_cannot_start_it_drops_one_thing_at_a_time(env):
     b, _, _ = make(env, popen=popen)
     b.tick()
     assert b.status == lb.READY
-    assert len(popen.calls) == 3
-    assert "-np" in popen.calls[0] and popen.calls[0][popen.calls[0].index("-np") + 1] == "2"
-    assert popen.calls[1][popen.calls[1].index("-np") + 1] == "1"        # MTP 一路
-    assert "--spec-type" not in popen.calls[2]                           # 再不行就不用 MTP
+    assert len(popen.calls) == 2
+    assert popen.calls[0][popen.calls[0].index("-np") + 1] == "1"        # MTP 只开一路（多路共用缓存会互相带坏）
+    assert "--kv-unified" not in popen.calls[0]
+    assert "--spec-type" not in popen.calls[1]                           # 起不来就不用 MTP
+    assert popen.calls[1][popen.calls[1].index("-np") + 1] == "2"
     b.stop()
     b.start()                                                            # 下次直接用能跑的那种
-    assert "--spec-type" not in popen.calls[-1] and len(popen.calls) == 4
+    assert "--spec-type" not in popen.calls[-1] and len(popen.calls) == 3
 
 
 def test_no_engine_means_she_downloads_one(env, monkeypatch):
@@ -397,6 +411,155 @@ def test_tuning_stops_when_he_comes_back(env):
     b.idle = idle
     b.tune()
     assert not b.tuned() and b.status == lb.READY
+
+
+# ---------------------------------------------------------------- MTP 整合在模型里 / 回答出毛病
+def write_integrated(path: Path, blocks=5, layer=None, key=True, tensor=True):
+    """像 llama.cpp 转换的 Qwen3.6-MTP：block_count 含 MTP 层，写 nextn_predict_layers，张量叫 blk.N.nextn.*"""
+    arch = "qwen35moe"
+    kv = [("general.architecture", 8, _s(arch)), ("general.name", 8, _s("Qwen3.6-35B-A3B")),
+          (f"{arch}.block_count", 4, struct.pack("<I", blocks)),
+          (f"{arch}.expert_count", 4, struct.pack("<I", 8))]
+    if key:
+        kv.append((f"{arch}.nextn_predict_layers", 4, struct.pack("<I", 1)))
+    kv.append(("tokenizer.ggml.merges", 9, struct.pack("<IQ", 9, 2) + struct.pack("<IQ", 4, 1) + struct.pack("<I", 7)
+               + struct.pack("<IQ", 4, 0)))                          # 数组的数组：要能跳过
+    tensors = [f"blk.{i}.attn_q.weight" for i in range(blocks - 1)]
+    if tensor:
+        tensors.append(f"blk.{blocks - 1 if layer is None else layer}.nextn.enorm.weight")
+    out = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(kv))
+    for k, t, v in kv:
+        out += _s(k) + struct.pack("<I", t) + v
+    for t in tensors:
+        out += _s(t) + struct.pack("<I", 1) + struct.pack("<Q", 16) + struct.pack("<IQ", 0, 0)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(out)
+    return path
+
+
+def test_mtp_merged_into_the_model_file_is_found(tmp_path):
+    a = lb.read_gguf(write_integrated(tmp_path / "a.gguf"))                     # 只有 enorm、不是 eh_proj
+    assert a["mtp"] is True and a["mtp_layers"] == 1 and a["blocks"] == 5
+    assert lb.read_gguf(write_integrated(tmp_path / "b.gguf", tensor=False))["mtp"] is True   # 只写了层数
+    assert lb.read_gguf(write_integrated(tmp_path / "c.gguf", key=False, layer=2))["mtp"] is True  # 层号不一样
+    assert lb.read_gguf(write_integrated(tmp_path / "d.gguf", key=False, tensor=False))["mtp"] is False
+
+
+def test_mtp_head_with_another_name_but_not_a_whole_model(tmp_path):
+    model = write_gguf(tmp_path / "Qwen3.6-27B-Q4_K_M.gguf", mtp=False)
+    (tmp_path / "Qwen3.6-27B-MTP-head-Q8_0.gguf").write_bytes(b"GGUF" + b"0" * 100)
+    assert lb.sidecars(model)["mtp"].endswith("MTP-head-Q8_0.gguf")
+    (tmp_path / "Qwen3.6-27B-MTP-head-Q8_0.gguf").unlink()
+    write_gguf(tmp_path / "Qwen3.6-27B-Q4_K_M-mtp.gguf", mtp=True)            # 一样大：是完整模型
+    assert lb.sidecars(model)["mtp"] == ""
+
+
+def test_settings_page_says_why_mtp_is_off(env):
+    b, h, _ = make(env)
+    b.tick()
+    assert b.info()["mtp_reason"].startswith("MTP 开着（整合在模型文件里")
+    old = "--fit-ctx N --mmproj FILE"                                           # LocModel 带的旧引擎：不认 draft-mtp
+    b.runner = lambda cmd: DEVICES if "--list-devices" in cmd else old
+    b._caps.clear()
+    b.restart()
+    info = b.info()
+    assert info["has_mtp"] and not info["can_mtp"] and "引擎版本太老" in info["mtp_reason"]
+    plain = write_gguf(env["tmp"] / "m3" / "Plain-Q4_K_M.gguf", mtp=False)
+    h["c"] = lb.BrainConf(enabled=True, gguf=str(plain))
+    b.restart()
+    assert "没有 MTP 头" in b.info()["mtp_reason"]
+
+
+def test_old_engine_with_an_mtp_model_fetches_a_new_engine_once_a_day(env, monkeypatch):
+    b, h, _ = make(env)
+    b.runner = lambda cmd: DEVICES if "--list-devices" in cmd else "--fit-ctx N"
+    b.tick()
+    got = []
+    monkeypatch.setattr(b, "download_engine", lambda wait=False: got.append(1) or {})
+    b.tick()
+    b.tick()
+    assert got == [1]
+
+
+def test_selftest_catches_mtp_repeating_the_last_answer_and_turns_it_off(env):
+    b, h, popen = make(env, broken=lambda args: "--spec-type" in args)       # 开着 MTP 就重复上一句
+    b.tick()
+    assert b.status == lb.READY
+    assert "--spec-type" in popen.calls[0] and "--spec-type" not in popen.calls[-1]
+    info = b.info()
+    assert not info["profile"]["mtp"] and "回答会乱" in info["mtp_reason"]
+    assert info["selftest"]["ok"] is True                                     # 换了以后再测：过了
+    n = len(popen.calls)
+    b.stop()
+    b.start()                                                                 # 记住了：下次直接不开 MTP、也不再自检
+    assert "--spec-type" not in popen.calls[-1] and len(popen.calls) == n + 1
+
+
+def test_selftest_falls_back_to_safe_mode_then_just_tells_him(env):
+    b, h, popen = make(env, broken=lambda args: True, mtp=False)
+    b.tick()
+    assert b.status == lb.READY
+    last = popen.calls[-1]
+    assert last[last.index("-np") + 1] == "1" and "-ctk" not in last and "--cache-reuse" not in last
+    info = b.info()
+    assert info["safe"] and info["broken"] and info["profile"]["safe"]
+
+
+def test_selftest_passes_quietly_once_per_setting(env):
+    b, h, popen = make(env)
+    b.tick()
+    assert b._fake["quiz"] == len(lb.QUIZ) and b.info()["selftest"]["ok"]
+    b.stop()
+    b.start()
+    assert b._fake["quiz"] == len(lb.QUIZ)
+
+
+def test_quiz_ok():
+    assert lb.quiz_ok("<think>嗯</think>42", ("42",), "apple") is True
+    assert lb.quiz_ok("apple", ("42",), "apple") is False
+    assert lb.quiz_ok("", ("42",), "apple") is None
+
+
+def test_glitch_in_chat_waits_until_she_is_done_then_restarts_without_mtp(env):
+    b, h, popen = make(env)
+    b.tick()
+    assert b.profile.mtp
+    h["busy"] = True
+    b.glitch("echo", "上一句")
+    n = len(popen.calls)
+    b.tick()
+    assert len(popen.calls) == n                         # 她还在说：不重开
+    h["busy"] = False
+    b.tick()
+    assert len(popen.calls) == n + 1 and "--spec-type" not in popen.calls[-1]
+    assert b.info()["glitches"] == 1
+
+
+def test_repeated_glitches_without_mtp_switch_to_safe_mode(env):
+    b, h, popen = make(env, mtp=False)
+    b.tick()
+    b.glitch("echo")
+    b.tick()
+    assert "-ctk" in popen.calls[-1]                     # 第一次：只是重开清掉状态
+    b.glitch("echo")
+    b.tick()
+    assert "-ctk" not in popen.calls[-1] and b.profile.safe
+
+
+def test_tuning_does_not_restart_when_he_comes_back_mid_way(env):
+    b, h, popen = make(env)
+    b.tick()
+    calls = {"n": 0}
+
+    def idle():
+        calls["n"] += 1
+        return calls["n"] <= 1                           # 试第一种的时候他就回来了
+    b.idle = idle
+    b.tune()
+    n = len(popen.calls)
+    assert b.status == lb.READY and b._fake["quiz"] >= len(lb.QUIZ)
+    b.tune()
+    assert len(popen.calls) == n                         # 他在：开着能用就不换
 
 
 # ---------------------------------------------------------------- 每句话想不想

@@ -22,7 +22,7 @@ from .gestures import _LINE as GESTURE_LINE, split_gesture
 from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, day_label, format_memory_prompt, week_calendar,
                      is_denied, select_episodes, select_for_prompt, select_lessons, superseded_ids)
 from .memory_tools import register_memory_tools
-from .models import LLM, StreamAbandoned, chat_with, explain_error, thinking, to_wire_message
+from .models import LLM, StreamAbandoned, chat_with, explain_error, fresh, is_local_url, thinking, to_wire_message
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
@@ -1009,12 +1009,17 @@ class Agent:
         flag = self._think_mode(wanted)
         # 只是聊天里要动脑的一句（不是在做事）：想一会儿就答，最多想 CHAT_THINK_BUDGET 个字
         budget = CHAT_THINK_BUDGET if wanted == "chat" else None
+        self._spoken_this_step = spoken is not None
+        retry_fresh = getattr(self, "_fresh_next", False)
+        self._fresh_next = False
+
+        def ask():
+            call = lambda: thinking(flag, lambda: as_purpose(purpose, lambda: chat_with(   # noqa: E731
+                llm, messages, tools, on_text if spoken is not None else None,
+                on_reasoning=on_reasoning if think is not None else None, on_alive=alive)), budget)
+            return fresh(call) if retry_fresh else call()
         try:
-            how, resp = wait_for(
-                lambda: thinking(flag, lambda: as_purpose(purpose, lambda: chat_with(
-                    llm, messages, tools, on_text if spoken is not None else None,
-                    on_reasoning=on_reasoning if think is not None else None, on_alive=alive)), budget),
-                self.model_deadline(), stopped, last_activity=lambda: last[0])
+            how, resp = wait_for(ask, self.model_deadline(), stopped, last_activity=lambda: last[0])
         finally:
             live["on"] = False
             if think is not None:
@@ -1029,9 +1034,35 @@ class Agent:
                                                   "ok": how == "ok"}))
         return how, resp
 
+    def _echoes(self, answer: str, goal: str, llm) -> bool:
+        """这次的回答几乎就是上一句回答（他问的却是别的）：本机模型的毛病，不是真的回答。"""
+        if len(answer or "") < 12 or not is_local_url(getattr(getattr(llm, "settings", None), "base_url", "") or ""):
+            return False
+        hist = [m for m in getattr(self, "_history", []) if not m.get("failed") and not m.get("error")]
+        prev_a = next((str(m.get("content") or "") for m in reversed(hist) if m.get("role") == "assistant"), "")
+        prev_q = next((str(m.get("content") or "") for m in reversed(hist) if m.get("role") == "user"), "")
+        if len(prev_a) < 12 or (goal or "").strip() == prev_q.strip():
+            return False                                   # 他把同一句话又问了一遍：答得一样很正常
+        import difflib
+        a, b = re.sub(r"\s+", "", answer), re.sub(r"\s+", "", prev_a)
+        sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+        return sm.quick_ratio() >= 0.85 and sm.ratio() >= 0.85
+
+    def _report_glitch(self, llm, answer: str) -> None:
+        try:
+            from . import local_brain as lb
+            brain = lb.CURRENT
+            base = (getattr(getattr(llm, "settings", None), "base_url", "") or "").rstrip("/")
+            if brain is not None and base == brain.url:
+                brain.glitch("echo", answer[:80])
+        except Exception:  # noqa: BLE001
+            pass
+
     def _run(self, run: TaskRun, messages: list[dict], goal: str, emit, stopped,
              result: RunResult | None = None, history_goal: str | None = None) -> RunResult:
         result = result or RunResult(answer="", task_id=run.task_id)
+        self._echo_retried = False
+        self._fresh_next = False
         repairs_left = self.settings.repair_rounds
         status = ""
         steps = 0
@@ -1105,6 +1136,19 @@ class Agent:
             # 本轮模型不再调用工具 → 候选最终回答，用过工具的先做完成检查
             # 回答开头可能有她配的动作【动作：凑近】：取出来交给屏幕小世界，用户、检查员、记忆都只看到正文
             answer, result.gesture = split_gesture(content or "")
+            # 本机模型偶尔会把上一句回答原样又说一遍（llama.cpp 留着上一次请求的状态）：不交给他，整段重新读再问一次，
+            # 并告诉本机大脑（它会在她说完后换稳妥的设置重开）
+            echo = self._echoes(answer, history_goal or goal, llm)
+            if echo and (getattr(self, "_echo_retried", False) or getattr(self, "_spoken_this_step", False)):
+                self._report_glitch(llm, answer)            # 已经边写边说出去了 / 重问还是这样：至少让本机大脑换设置
+            elif echo:
+                self._echo_retried = True
+                self._fresh_next = True
+                run.event("model.echo", repeated=answer[:200])
+                emit(StepRecord("model", {"text": "她刚才把上一句又说了一遍（本机模型的小毛病），整段重新读、再想一次",
+                                          "model": label_of(llm), "kind": "fallback"}))
+                self._report_glitch(llm, answer)
+                continue
             messages.append({"role": "assistant", "content": answer})
             run.checkpoint(messages)
             # 计划里还有没做完的步骤：提醒一次（做完，或标为放弃并说明），再给最终回答

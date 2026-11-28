@@ -80,6 +80,16 @@ def model_sources(repo: str, name: str, net=None) -> list:
     out += netmod.sources_for("Hugging Face", f"{HF_HOSTS[0]}/{repo}/resolve/main/{name}", net)
     return out
 
+# 开起来以后的自检：几道有标准答案的小题，中间换着开关“想”（llama.cpp 的 MTP 有已知问题：上一次请求的状态留下来，
+# 换着开关想的时候回答会乱、会重复上一句——issue #26425、#23577）。答错或者把上一题的答案又说一遍 = 没过。
+QUIZ = [
+    ("只回答一个英文单词，不要别的：苹果的英文是什么？", False, ("apple",)),
+    ("只回答一个数字，不要别的：17 加 25 等于多少？", True, ("42", "四十二")),
+    ("只回答城市名，不要别的：中国的首都是哪座城市？", False, ("北京", "beijing")),
+    ("只回答一个数字，不要别的：一个星期有几天？", False, ("7", "七")),
+]
+GLITCH_LIMIT = 2           # 聊天里发现几次“把上一句又说一遍”就换稳妥的设置
+
 BENCH_TEXT = ("远黛住在上海外滩边上的一间小公寓里，窗外是黄浦江和陆家嘴的灯。她每天早上七点半醒，先看一眼手机里他发来的消息，"
               "再去楼下的面包店买一个可颂和一杯燕麦拿铁。第{n}天，她算了算这个月的开销：房租四千二，吃饭一千八，"
               "买书三百六，给他准备的生日礼物还差六百。她想着要不要把周末的项目再多做两个小时。")
@@ -130,12 +140,31 @@ class Profile:
     ubatch: int = 512
     vision: bool = True
     minimal: bool = False          # 引擎太老：只用最基本的参数
+    safe: bool = False             # 稳妥模式：一路、不共用缓存、缓存不压缩（自检发现回答不对时用）
 
     def name(self) -> str:
         parts = ["MTP" if self.mtp else "普通", f"{self.parallel} 路", f"批 {self.ubatch}"]
+        if self.safe:
+            parts.append("稳妥")
         if self.minimal:
             parts.append("基本参数")
         return "·".join(parts)
+
+
+def as_profile(d: dict) -> Profile:
+    """state.json 里记的设置（旧版本记的可能少几项、多几项）。"""
+    names = set(Profile.__dataclass_fields__)
+    return Profile(**{k: v for k, v in (d or {}).items() if k in names})
+
+
+def quiz_ok(answer: str, expect: tuple, previous: str) -> bool | None:
+    """一道自检题过没过：True / False；没写出答案（只在想）= None，不算错。"""
+    a = re.sub(r"(?s)<think>.*?</think>", "", answer or "").strip().lower()
+    if not a:
+        return None
+    if previous and a == previous.strip().lower():
+        return False
+    return any(e in a for e in expect)
 
 
 def next_fallback(p: Profile) -> Profile | None:
@@ -180,6 +209,10 @@ def _read_gguf_file(path: Path, tensors: bool = True) -> tuple[dict, set]:
                 return rstr()
             if t == 9:
                 et, n = rd("<I"), rd("<Q")
+                if et == 9:                                  # 数组的数组（少见）：一个个跳过
+                    for _ in range(n):
+                        val(9)
+                    return n
                 if et == 8:
                     if n > 64:                               # 词表这类大数组：跳过，只记个数
                         for _ in range(n):
@@ -250,10 +283,15 @@ def read_gguf(path) -> dict:
                 pass
         arch = str(kv.get("general.architecture", ""))
         blocks = int(kv.get(f"{arch}.block_count", 0) or 0)
+        nextn = kv.get(f"{arch}.nextn_predict_layers", 0)
+        nextn = int(nextn) if isinstance(nextn, (int, float)) else 0
         info = {"arch": arch, "title": str(kv.get("general.name", "") or path.stem),
                 "blocks": blocks, "experts": int(kv.get(f"{arch}.expert_count", 0) or 0),
                 "ctx": int(kv.get(f"{arch}.context_length", 0) or 0),
-                "mtp": f"blk.{blocks - 1}.nextn.eh_proj.weight" in names,
+                # MTP 头整合在模型文件里：llama.cpp 认的标准放法是最后一层 blk.{n-1}.nextn.*；
+                # 有的转换工具层号不一样、或者只写了 nextn_predict_layers——这些也算（llama.cpp 用 --spec-type 指定时一样能用）
+                "mtp": bool(f"blk.{blocks - 1}.nextn.eh_proj.weight" in names or nextn > 0 or names),
+                "mtp_layers": nextn or (1 if names else 0),
                 "size": size, "gb": round(size / 1024 ** 3, 1)}
     except (OSError, ValueError, struct.error) as e:
         info = {"error": f"{type(e).__name__}: {e}", "size": st.st_size, "gb": round(st.st_size / 1024 ** 3, 1)}
@@ -287,7 +325,20 @@ def sidecars(model: Path) -> dict:
         return (common(core), max((v for k, v in prec.items() if k in low), default=0))
 
     mm = [p for p in files if "mmproj" in p.name.lower()]
-    mt = [p for p in files if p.name.lower().startswith("mtp-")]
+    # MTP 头：mtp-xxx.gguf（llama.cpp 转换工具的名字），或者名字里带 mtp、但比模型小得多的文件（xxx-mtp-head.gguf 之类）；
+    # “Qwen3.6-27B-Q4_K_M-mtp.gguf”这种和模型差不多大的，是带 MTP 的完整模型，不是附属文件
+    try:
+        whole = model.stat().st_size
+    except OSError:
+        whole = 0
+
+    def small(p: Path) -> bool:
+        try:
+            return bool(whole) and p.stat().st_size < whole * 0.25
+        except OSError:
+            return False
+    mt = [p for p in files if "mmproj" not in p.name.lower()
+          and (p.name.lower().startswith("mtp-") or ("mtp" in p.name.lower() and small(p)))]
     if mm:
         out["mmproj"] = str(max(mm, key=rank))
     if mt:
@@ -521,12 +572,16 @@ def model_processes() -> list[dict]:
 
 
 # ---------------------------------------------------------------- 本机大脑
+CURRENT = None             # server 里正在用的那个（agent 发现回答不对劲时告诉它）
+
+
 class LocalBrain:
     def __init__(self, data_dir: Path, conf: Callable[[], BrainConf], heavy=None,
                  transport: httpx.BaseTransport | None = None, popen=subprocess.Popen,
                  runner: Callable[[list[str]], str] | None = None, idle: Callable[[], bool] | None = None,
                  processes: Callable[[], list[dict]] | None = None, hardware: Callable[[], dict] | None = None,
-                 roots: Callable[[], list[Path]] | None = None, background: bool = True, net=None):
+                 roots: Callable[[], list[Path]] | None = None, background: bool = True, net=None,
+                 busy: Callable[[], bool] | None = None):
         self.root = Path(data_dir) / "brain"
         self.conf = conf
         self.heavy = heavy                       # usage.HeavyApps：UE 开着没有
@@ -535,6 +590,10 @@ class LocalBrain:
         self.popen = popen
         self.runner = runner or _run
         self.idle = idle or (lambda: False)      # 他不在（可以试速度、换新引擎）
+        self.busy = busy or (lambda: False)      # 她正在回答（这时候不重启）
+        self.glitches: list[dict] = []           # 聊天里发现的“把上一句又说一遍”
+        self._pending_fix = ""                   # 等她说完这句再换的设置
+        self.selftest: dict = {}                 # 最近一次自检
         self.processes = processes or model_processes
         self.hardware_fn = hardware
         self.roots = roots or (lambda: default_roots([self.root / "models"]))
@@ -847,15 +906,52 @@ class LocalBrain:
 
     def initial_profile(self) -> Profile:
         rec = (self._state.get("tune") or {}).get(self.tune_key()) or {}
-        if rec.get("best"):
-            return Profile(**rec["best"])
-        if rec.get("works"):
-            return Profile(**rec["works"])
         c = self.conf()
-        return Profile(mtp=bool(c.mtp and self.can_mtp()), vision=bool(c.vision and self.extras.get("mmproj")))
+        if rec.get("best"):
+            prof = as_profile(rec["best"])
+        elif rec.get("works"):
+            prof = as_profile(rec["works"])
+        else:
+            mtp = bool(c.mtp and self.can_mtp())
+            # MTP 只开一路：多路共用缓存时 MTP 的状态坏了会传给所有路（llama.cpp #23577），多路也不会更快
+            prof = Profile(mtp=mtp, parallel=1 if mtp else 2, vision=bool(c.vision and self.extras.get("mmproj")))
+        if prof.mtp and not (c.mtp and self.can_mtp()):          # 后来发现 MTP 不稳 / 关掉了
+            prof = replace(prof, mtp=False, parallel=2)
+        if rec.get("safe") and not prof.safe:
+            prof = replace(prof, safe=True)
+        return prof
+
+    def _rec(self) -> dict:
+        return self._state.setdefault("tune", {}).setdefault(self.tune_key(), {})
+
+    def has_mtp(self) -> bool:
+        """模型带 MTP 头（整合在模型文件里，或者旁边有 mtp- 文件）。"""
+        return bool(self.model.get("mtp") or self.extras.get("mtp"))
 
     def can_mtp(self) -> bool:
-        return bool((self.model.get("mtp") or self.extras.get("mtp")) and self.caps().get("mtp"))
+        return bool(self.has_mtp() and self.caps().get("mtp") and not self._rec().get("mtp_unstable"))
+
+    def mtp_reason(self) -> str:
+        """MTP 现在开没开、为什么（给设置页看，大白话）。"""
+        if not self.model:
+            return ""
+        where = "旁边的 MTP 文件" if self.extras.get("mtp") and not self.model.get("mtp") else "整合在模型文件里"
+        if self.profile and self.profile.mtp:
+            return f"MTP 开着（{where}）"
+        if not self.has_mtp():
+            return "这个模型文件里没有 MTP 头，旁边也没有 mtp- 文件（换成带 MTP 的模型才能开，比如推荐的那个）"
+        if not self.conf().mtp:
+            return f"模型带 MTP（{where}），你在“自己指定”里关掉了"
+        if not self.caps().get("mtp"):
+            mine = self.engine_path() in self.own_engines()
+            return (f"模型带 MTP（{where}），但现在用的引擎{'' if mine else '（借用别的程序的）'}版本太老，不支持 MTP"
+                    + ("，她在下新的" if self.job.get("running") else "，她会自己下新引擎"))
+        rec = self._rec()
+        if rec.get("mtp_unstable"):
+            return f"模型带 MTP（{where}），但自检发现开着 MTP 回答会乱（{rec['mtp_unstable']}），先关着"
+        if rec.get("best") and not rec["best"].get("mtp"):
+            return f"模型带 MTP（{where}），实测关着更快"
+        return f"模型带 MTP（{where}），这次没开起来，用的普通模式"
 
     def command(self, prof: Profile) -> list[str]:
         c = self.conf()
@@ -872,14 +968,17 @@ class LocalBrain:
                 cmd += ["--fit", "on", "--fit-ctx", str(FIT_CTX)]   # 显存怎么分交给它；上下文至少 32K
             else:
                 cmd += ["-c", str(FIT_CTX), "-ngl", "999"]
-            cmd += ["-np", str(prof.parallel)]
-            if prof.parallel > 1 and caps.get("kv_unified"):
+            parallel = 1 if prof.safe else prof.parallel
+            cmd += ["-np", str(parallel)]
+            if parallel > 1 and caps.get("kv_unified"):
                 cmd += ["--kv-unified"]
             if caps.get("flash", True):
                 cmd += ["-fa", "on"]
-            cmd += ["-b", "2048", "-ub", str(prof.ubatch), "-ctk", "q8_0", "-ctv", "q8_0"]
-            if caps.get("cache_reuse", True):
-                cmd += ["--cache-reuse", "256"]
+            cmd += ["-b", "2048", "-ub", str(prof.ubatch)]
+            if not prof.safe:                  # 稳妥模式：缓存不压缩、不挪用
+                cmd += ["-ctk", "q8_0", "-ctv", "q8_0"]
+                if caps.get("cache_reuse", True):
+                    cmd += ["--cache-reuse", "256"]
             if caps.get("template_kwargs", True):
                 # 默认不想：整理记忆、过日子这些后台的事不用想；要想的那句她单独打开（models.thinking）
                 cmd += ["--chat-template-kwargs", '{"enable_thinking":false}']
@@ -997,6 +1096,10 @@ class LocalBrain:
                 with self._http(2) as http:
                     r = http.get(self.url[:-3] + "/health")
                 if r.status_code == 200:
+                    if not self._check_answers():
+                        proc = self.proc                  # 自检没过：已经换了设置重新开，接着等
+                        deadline = time.time() + START_TIMEOUT
+                        continue
                     self.status, self.note = READY, ""
                     self._remember_works()
                     return
@@ -1004,6 +1107,83 @@ class LocalBrain:
                 pass
             time.sleep(1.0)
         self.status, self.error = FAILED, f"{START_TIMEOUT // 60} 分钟还没加载好（模型太大，或者放到了硬盘上）"
+
+    # ---------- 自检：开起来以后答几道小题，答错就换稳妥的设置 ----------
+    def quiz(self) -> dict:
+        """答 QUIZ 里的题（中间换着开关“想”）。返回 {"ok": bool, "wrong": [...], "answers": [...]}。"""
+        answers, wrong, prev = [], [], ""
+        with self._http(240) as http:
+            for q, think, expect in QUIZ:
+                body = {"model": ALIAS, "temperature": 0, "max_tokens": 160 if think else 24,
+                        "messages": [{"role": "system", "content": "你是远黛。照要求简短回答。"},
+                                     {"role": "user", "content": q}],
+                        "chat_template_kwargs": {"enable_thinking": think}}
+                if think:
+                    body["thinking_budget_tokens"] = 48
+                r = http.post(self.url + "/chat/completions", json=body)
+                r.raise_for_status()
+                msg = ((r.json().get("choices") or [{}])[0].get("message") or {})
+                a = str(msg.get("content") or "").strip()
+                ok = quiz_ok(a, expect, prev)
+                answers.append(a[:60])
+                if ok is False:
+                    wrong.append(f"问“{q.split('：')[-1]}”答了“{a[:30]}”")
+                if a:
+                    prev = a
+        return {"ok": not wrong, "wrong": wrong, "answers": answers, "at": time.time()}
+
+    def _check_answers(self) -> bool:
+        """这种设置第一次开起来时自检一次。没过：MTP 开着就关掉 MTP；不然换稳妥模式；都试过了就照常用、说明情况。
+        返回 False = 换了设置正在重开。"""
+        rec = self._rec()
+        name = json.dumps(asdict(self.profile), sort_keys=True) if self.profile else ""
+        checked = rec.setdefault("checked", {})
+        if not self.profile or name in checked:
+            return True
+        self.note = "开起来了，答几道小题自检一下回答对不对"
+        try:
+            res = self.quiz()
+        except Exception as e:  # noqa: BLE001 — 自检本身出错（超时之类）：不算没过
+            res = {"ok": True, "wrong": [], "error": f"{type(e).__name__}: {e}"[:200], "at": time.time()}
+        self.selftest = {**res, "profile": self.profile.name()}
+        checked[name] = res["ok"]
+        if res["ok"]:
+            self._save_state()
+            return True
+        why = "；".join(res["wrong"][:2])
+        nxt = None
+        if self.profile.mtp:
+            rec["mtp_unstable"] = why
+            nxt = replace(self.profile, mtp=False, parallel=2)
+        elif not self.profile.safe:
+            rec["safe"] = True
+            nxt = replace(self.profile, safe=True)
+        self._save_state()
+        if nxt is None:
+            rec["broken"] = why                     # 都试过了还答不对：照常用，设置页说清楚
+            self._save_state()
+            return True
+        self.note = f"自检没过（{why}），换“{nxt.name()}”再开"
+        with self._lock:
+            self.stop(STARTING)
+            self.profile = nxt
+            self._launch()
+        return False
+
+    def glitch(self, kind: str, detail: str = "") -> None:
+        """聊天里发现回答不对劲（把上一句又说一遍）：记下来，等她说完这句换稳妥的设置重开。"""
+        self.glitches = (self.glitches + [{"kind": kind, "detail": detail[:80], "at": time.time()}])[-10:]
+        recent = [g for g in self.glitches if time.time() - g["at"] < 3600]
+        rec = self._rec()
+        if self.profile and self.profile.mtp:
+            rec["mtp_unstable"] = "聊天时把上一句又说了一遍"
+            self._pending_fix = "关掉 MTP"
+        elif len(recent) >= GLITCH_LIMIT and self.profile and not self.profile.safe:
+            rec["safe"] = True
+            self._pending_fix = "换稳妥模式"
+        else:
+            self._pending_fix = self._pending_fix or "重新开一下（清掉模型里留着的状态）"
+        self._save_state()
 
     def _remember_works(self) -> None:
         tune = self._state.setdefault("tune", {})
@@ -1056,7 +1236,9 @@ class LocalBrain:
                 "max_tokens": 128, "temperature": 0, "cache_prompt": False, "ignore_eos": True,
                 "chat_template_kwargs": {"enable_thinking": False}}
         best: dict = {}
-        for _ in range(2):                      # 第一次可能还在预热：取好的那次
+        for i in range(2):                      # 第一次可能还在预热：取好的那次
+            if i and not self.idle():
+                break                           # 他回来了：测一次就够，别跟他抢显卡
             t0 = time.time()
             with self._http(600) as http:
                 r = http.post(self.url + "/chat/completions", json=body)
@@ -1075,7 +1257,7 @@ class LocalBrain:
     def tune_candidates(self, base: Profile) -> list[Profile]:
         out = [replace(base, mtp=False, parallel=2)]
         if self.conf().mtp and self.can_mtp():
-            out.append(replace(base, mtp=True))
+            out.append(replace(base, mtp=True, parallel=1))
         out += [replace(p, ubatch=2048) for p in list(out)]
         seen, uniq = set(), []
         for p in out:
@@ -1117,8 +1299,9 @@ class LocalBrain:
             if all(json.dumps(asdict(p), sort_keys=True) in tried for p in self.tune_candidates(base)):
                 rec["done"] = time.time()          # 都试过了（没试完的下次他不在时接着试）
             self._save_state()
-            want = Profile(**rec["best"]) if rec.get("best") else base
-            if self.conf().enabled and (self.profile != want or self.status != READY):
+            want = as_profile(rec["best"]) if rec.get("best") else base
+            back = not self.idle()                 # 他回来了：开着能用就先别换（换要重开，他得等）
+            if self.conf().enabled and (self.status != READY or (self.profile != want and not back)):
                 self.stop()
                 self.start(wait=True, prof=want)
             self.note = ""
@@ -1151,7 +1334,22 @@ class LocalBrain:
             self.status = OFF
         alive = self.proc is not None and self.proc.poll() is None
         if alive:
+            if self.status == READY and self._pending_fix and not self.busy():
+                self.note = f"刚才回答不对劲，{self._pending_fix}"
+                self._pending_fix = ""
+                self.stop()
+                self._restarts.clear()
+                self._start_bg()
+                return self.status
+            if self.status == READY and self._want_new_engine() and not self.job.get("running"):
+                self._state["mtp_engine_at"] = time.time()
+                self._save_state()
+                self.download_engine()               # 模型带 MTP、引擎太老：下新的（下好了他不在时换上）
             if self.status == READY and self.idle():
+                if self._args_used and self.engine_path() and str(self.engine_path()) != self._args_used[0] \
+                        and not self.busy():
+                    self.restart()                   # 新引擎下好了：换上
+                    return self.status
                 self._idle_work()
             return self.status
         if self.status == STARTING and self.proc is not None:
@@ -1175,6 +1373,12 @@ class LocalBrain:
             self._restarts.append(now)
         self._start_bg()
         return self.status
+
+    def _want_new_engine(self) -> bool:
+        """模型带 MTP，可现在的引擎不认 MTP（多半是借用的 LocModel 的旧引擎）：该自己下一个新的了（一天最多试一次）。"""
+        if self.conf().engine or not self.conf().mtp or not self.has_mtp() or self.caps().get("mtp"):
+            return False
+        return time.time() - float(self._state.get("mtp_engine_at", 0)) > 86400
 
     def _start_bg(self) -> None:
         if not self.background:
@@ -1233,6 +1437,13 @@ class LocalBrain:
                 "vision": bool(self.profile and self.profile.vision and self.extras.get("mmproj")),
                 "mmproj": self.extras.get("mmproj", ""),
                 "can_mtp": self.can_mtp() if self.model else False,
+                "has_mtp": self.has_mtp() if self.model else False,
+                "mtp_reason": self.mtp_reason(),
+                "selftest": self.selftest or None,
+                "safe": bool(rec.get("safe")), "broken": rec.get("broken", ""),
+                "glitches": len([g for g in self.glitches if time.time() - g["at"] < 86400]),
+                "offload": bool(self.model and hw and hw.get("vram_gb")
+                                and float(self.model.get("gb") or 0) > float(hw["vram_gb"]) - 1.5),
                 "profile": asdict(self.profile) if self.profile else None,
                 "profile_name": self.profile.name() if self.profile else "",
                 "tuning": self.tuning, "tuned": bool(rec.get("done")),
