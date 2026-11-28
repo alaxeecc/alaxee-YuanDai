@@ -80,8 +80,9 @@ class ChatStore:
         data["messages"] = clean(data.get("messages"))
         return data
 
-    def save(self, chat_id: str, messages: list[dict]) -> None:
-        """存这段对话；还没说过话的不存（不在列表里留一堆空对话）。"""
+    def save(self, chat_id: str, messages: list[dict], earlier: dict | None = None) -> None:
+        """存这段对话；还没说过话的不存（不在列表里留一堆空对话）。
+        earlier：这次聊天更早那段话的笔记（conversation.py），跟着对话一起存；None 表示保留原来的。"""
         messages = clean(messages)
         if not messages or not self.valid(chat_id):
             return
@@ -89,6 +90,9 @@ class ChatStore:
         now = time.time()
         data = {"id": chat_id, "title": title_of(messages),
                 "created": old.get("created") or now, "updated": now, "messages": messages}
+        note = earlier if earlier is not None else old.get("earlier")
+        if isinstance(note, dict) and note.get("notes"):
+            data["earlier"] = note
         try:
             self.root.mkdir(parents=True, exist_ok=True)
             path = self._file(chat_id)

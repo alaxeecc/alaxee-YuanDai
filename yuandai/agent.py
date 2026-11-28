@@ -387,6 +387,9 @@ class Agent:
         if self.planning:
             register_plan_tool(self.tools, lambda: self._plan)
         self._history: list[dict] = []
+        # 这次聊天更早那段话的笔记（conversation.py）：服务里给它后台模型；没有就只用每句的开头顶着
+        from .conversation import EarlierNotes
+        self.earlier = EarlierNotes()
         # 工作心得：经用户批准的自我改进（improve.py）；None 表示读 data/improve/active.json 里生效的那一版
         self._guidance = guidance
         # 屏幕小世界（world.py）：返回“她自己的世界此刻的状态”这段提示；None 表示没有世界（例如评估时）
@@ -405,6 +408,7 @@ class Agent:
     def reset(self) -> None:
         """开始新对话：清空会话上下文（长期记忆不受影响）。"""
         self._history.clear()
+        self.earlier.clear()
         self.session_id = new_task_id().replace("t", "s", 1)
 
     def guidance(self) -> list[str]:
@@ -534,9 +538,13 @@ class Agent:
         # 这一轮放进提示的“学到的做事方法”：记进对话日志，以后哪条常在出错的那几轮里，她自己能发现它学错了（evolve.py）
         self.last_lessons = [m.id for m in related if m.kind == LESSON]
 
-        # 会话上下文：只保留最近 N 轮，避免上下文无限膨胀
-        context = plain_context(self._history[-12:])
-        background = self.dynamic_context(user_input)
+        # 会话上下文：最近的话原样带着（按字数），更早的话用她记的笔记（conversation.py）
+        from .conversation import split
+        earlier, recent = split(self._history)
+        context = plain_context(recent)
+        notes = self.earlier.block(earlier)
+        background = self.dynamic_context(user_input, lead="\n\n" if notes else "")
+        background = notes + background
         said = f"{user_input}\n\n{BACKGROUND_HEAD}\n{background}" if background else user_input
         messages = [{"role": "system", "content": self.system_prompt(voice=voice, query=user_input, dynamic=False)}] \
             + context + [{"role": "user", "content": said}]
@@ -551,7 +559,18 @@ class Agent:
                   memories=[m.id for m in related], context_turns=len(context) // 2)
         run.checkpoint(messages)
         emit(StepRecord("task", {"task_id": run.task_id, "resumed": False}))
-        return self._run(run, messages, user_input, emit, should_stop or (lambda: False))
+        try:
+            return self._run(run, messages, user_input, emit, should_stop or (lambda: False))
+        finally:
+            self.note_earlier()
+
+    def note_earlier(self) -> None:
+        """说完一句：刚滑出窗口的话，后台并进“这次聊天前面说过的”笔记（不让回答变慢）。"""
+        try:
+            from .conversation import split
+            self.earlier.refresh_later(split(self._history)[0])
+        except Exception:  # noqa: BLE001 — 记不成也不能影响对话
+            pass
 
     def resume(
         self,
