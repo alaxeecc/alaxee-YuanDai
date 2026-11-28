@@ -1,54 +1,82 @@
-"""她自己运行本机模型（本机大脑）：不用另开 LocModel / LM Studio，远黛自己启动 llama.cpp 的 llama-server（2026-11-28）。
+"""她自己运行本机模型（本机大脑）：远黛自己启动 llama.cpp 的 llama-server，什么都不用他调（2026-11-28）。
 
-他说：“调用 API 不太方便控制，如果她自己可以调用模型就方便得多了。”自己运行的好处：
-- 每句话想不想（思考开关）由她按情况定（models.thinking：聊天不想、做事想），不用去别的软件里点；
-- 参数她自己定：上下文、几路同时（聊天和后台的事各占一路，后台不会挤掉聊天读过的内容）、批次大小、KV 缓存压缩；
-- 开 UE5 时她自己把模型停掉、把显存让出来，UE 关了再自己开起来（别的软件做不到这一步）；
-- 跟着远黛一起开、一起关，不用记着先开另一个软件。
+他说：“调用 API 不太方便控制，如果她自己可以调用模型就方便得多了。”又说：“不要让我去调一堆参数，还有 MTP、看图。”
+所以打开开关以后，下面这些都是她自己做：
 
-引擎：llama.cpp 官方构建（GitHub ggml-org/llama.cpp 的 Release）。Windows 默认下 Vulkan 版（AMD / NVIDIA / Intel 都能用）。
-也可以指向已经有的 llama-server（比如 LocModel 装好的那个），不用再下。模型文件：任何 GGUF（LocModel / LM Studio 下好的都能直接用）。
-新版 llama.cpp 默认按显存自动分配（放不下的专家层放内存），所以不用自己算 -ngl。老版本不认识的参数：自动退回最少的参数再试一次。
+- **引擎**：没有就自己从 GitHub（ggml-org/llama.cpp 的构建）下载：NVIDIA 显卡下 CUDA 版，别的（AMD / Intel）下 Vulkan 版；
+  每周看一次有没有新版，新版下好了等他不在的时候换上。
+- **模型**：先看 LocModel / LM Studio 这类程序正在用哪个模型文件（从它们的进程参数里读），再在电脑上找 .gguf，
+  按这台电脑的显存和内存挑一个放得下、最合适的；电脑上一个都没有，就推荐一个（点一下下载，大文件要他同意）。
+- **看图**：模型旁边有 mmproj 文件就带上（他发的图本机模型自己看）；没有的话推荐的模型会一起下。
+- **MTP**（模型自带的“一次猜几个字”，同样的模型写得快 1.4–2 倍）：模型文件里有 MTP 头、或旁边有 mtp- 文件就打开。
+- **参数**：显存怎么分交给 llama.cpp 自己适配（--fit：先放显卡，放不下的专家层放内存，上下文至少 32K）；
+  两路同时（聊天一路、后台一路，各自留着读过的内容）、KV 缓存 8 位、默认不想（要想的那句由她单独打开，models.thinking）。
+- **自己试哪种最快**：第一次跑起来以后，等他不在的时候把几种设置（MTP 开/关、一次读多少）各跑一遍测速度，
+  留下最快的那种；模型或引擎换了再试一次。结果存在 data/brain/state.json，设置页能看到。
+- **起不来自己少开一样再试**：MTP → 两路 → 看图 → 大批次 → 新参数，一样一样去掉，能跑的那种记下来下次直接用。
+- **让出显卡**：UE 开着时停掉，关了再开；LocModel 之类别的程序占着模型时先等它关掉（两个一起开显存不够）。
+- 跟着远黛一起开、一起关；意外退出 10 分钟内最多自己重开 3 次。
 
-设置存在 settings.local.yaml 的 brain 下（BrainConf）。状态：off（没开）/ starting / ready / yielded（给 UE 让出显卡）/ failed。
+设置存在 settings.local.yaml 的 brain 下（BrainConf），平时只有一个 enabled；其他都是“想自己指定时”才用的。
 """
 from __future__ import annotations
 
 import io
 import json
 import os
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import threading
 import time
 import zipfile
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 import httpx
 
 PORT = 8091
 ALIAS = "yuandai-brain"
-RELEASES = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
-START_TIMEOUT = 600        # 大模型第一次加载可能要几分钟（从硬盘读 20GB）
+RELEASES = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15"
+HF_HOSTS = ("https://huggingface.co", "https://hf-mirror.com")   # 第二个是国内镜像：第一个连不上时用
+START_TIMEOUT = 900        # 大模型第一次加载可能要好几分钟（从硬盘读 20GB）
 RESTART_LIMIT = 3          # 意外退出后 10 分钟内最多自己重开几次
-MIN_GGUF = 300 * 1024 ** 2  # 小于这个的 GGUF 多半不是对话模型（mmproj、草稿模型……）
-OFF, STARTING, READY, YIELDED, FAILED = "off", "starting", "ready", "yielded", "failed"
-STATUS_TEXT = {OFF: "没开", STARTING: "正在启动（第一次加载大模型要一两分钟）", READY: "在运行",
-               YIELDED: "UE 开着，先把显卡让给它了", FAILED: "没启动起来"}
+MIN_GGUF = 300 * 1024 ** 2  # 小于这个的 GGUF 多半不是对话模型
+FIT_CTX = 32768            # 上下文至少这么长（她的提示加记忆加对话一万多字，留够余地）
+TUNE_IDLE = 300            # 他离开 5 分钟以上才试速度（试的时候要重启几次模型）
+ENGINE_CHECK = 7 * 86400   # 多久看一次引擎有没有新版
+FOREIGN_EVERY = 30         # 多久看一次别的程序是不是占着模型
+
+OFF, PREPARING, WAITING, STARTING, READY, YIELDED, FAILED = (
+    "off", "preparing", "waiting", "starting", "ready", "yielded", "failed")
+STATUS_TEXT = {OFF: "没开", PREPARING: "正在准备", WAITING: "在等", STARTING: "正在加载模型（大模型要一两分钟）",
+               READY: "在运行", YIELDED: "UE 开着，先把显卡让给它了", FAILED: "没启动起来"}
+
+# 电脑上一个模型都没有时推荐的（按这台电脑显存 + 内存能放下的挑第一个）。都带 MTP 头和看图文件。
+RECOMMEND = [
+    {"need_gb": 36, "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "file": "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf",
+     "mmproj": "mmproj-F16.gguf", "label": "Qwen3.6 35B-A3B（Q4，约 22GB，带 MTP 和看图）"},
+    {"need_gb": 24, "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "file": "Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf",
+     "mmproj": "mmproj-F16.gguf", "label": "Qwen3.6 35B-A3B（IQ3，约 14GB，带 MTP 和看图）"},
+]
+
+BENCH_TEXT = ("远黛住在上海外滩边上的一间小公寓里，窗外是黄浦江和陆家嘴的灯。她每天早上七点半醒，先看一眼手机里他发来的消息，"
+              "再去楼下的面包店买一个可颂和一杯燕麦拿铁。第{n}天，她算了算这个月的开销：房租四千二，吃饭一千八，"
+              "买书三百六，给他准备的生日礼物还差六百。她想着要不要把周末的项目再多做两个小时。")
 
 
+# ---------------------------------------------------------------- 设置
 @dataclass
 class BrainConf:
     enabled: bool = False
-    gguf: str = ""                 # 模型文件
-    engine: str = ""               # llama-server 的路径（或所在文件夹）；空 = 用远黛自己下载的
-    ctx: int = 32768               # 上下文（所有并行路共用）
-    parallel: int = 2              # 几路同时：聊天一路、后台的事一路（各自记着读过的内容）
-    batch: int = 2048              # 一次读多少（越大读长提示越快，专家层放在内存里时尤其明显）
-    kv_q8: bool = True             # KV 缓存压缩成 8 位：省一半显存，几乎不影响效果
+    gguf: str = ""                 # 指定模型文件；空 = 她自己挑
+    engine: str = ""               # 指定 llama-server（或所在文件夹）；空 = 用她自己下载的
+    ctx: int = 0                   # 指定上下文；0 = 自动（至少 32K，显存够就更长）
+    vision: bool = True            # 有看图文件就带上
+    mtp: bool = True               # 模型支持 MTP 就试
     yield_to_heavy: bool = True    # UE 这类吃显卡的程序开着时停掉，让出显存
     port: int = PORT
     extra: str = ""                # 额外参数（高手用），原样加在后面
@@ -69,9 +97,7 @@ class BrainConf:
             except (TypeError, ValueError):
                 continue
             setattr(c, k, v)
-        c.ctx = max(4096, min(c.ctx, 262144))
-        c.parallel = max(1, min(c.parallel, 4))
-        c.batch = max(256, min(c.batch, 8192))
+        c.ctx = 0 if c.ctx <= 0 else max(4096, min(c.ctx, 262144))
         c.port = max(1024, min(c.port, 65535))
         return c
 
@@ -79,17 +105,315 @@ class BrainConf:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class Profile:
+    """一种启动方式。她自己试、自己降级，不用他填。"""
+    mtp: bool = False
+    parallel: int = 2
+    ubatch: int = 512
+    vision: bool = True
+    minimal: bool = False          # 引擎太老：只用最基本的参数
+
+    def name(self) -> str:
+        parts = ["MTP" if self.mtp else "普通", f"{self.parallel} 路", f"批 {self.ubatch}"]
+        if self.minimal:
+            parts.append("基本参数")
+        return "·".join(parts)
+
+
+def next_fallback(p: Profile) -> Profile | None:
+    """起不来时少开一样再试（顺序：MTP 两路 → MTP → 看图 → 大批次 → 新参数）。"""
+    if p.mtp and p.parallel > 1:
+        return replace(p, parallel=1)
+    if p.mtp:
+        return replace(p, mtp=False, parallel=2)
+    if p.vision:
+        return replace(p, vision=False)
+    if p.ubatch > 512:
+        return replace(p, ubatch=512)
+    if not p.minimal:
+        return replace(p, minimal=True)
+    return None
+
+
+# ---------------------------------------------------------------- 读 GGUF 文件头（不读权重）
+_SCALAR = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d"}
+_gguf_cache: dict[tuple, dict] = {}
+
+
+def _read_gguf_file(path: Path, tensors: bool = True) -> tuple[dict, set]:
+    with open(path, "rb") as f:
+        def rd(fmt):
+            n = struct.calcsize(fmt)
+            b = f.read(n)
+            if len(b) < n:
+                raise ValueError("文件不完整")
+            return struct.unpack(fmt, b)[0]
+
+        def rstr():
+            n = rd("<Q")
+            if n > 1 << 24:
+                raise ValueError("字符串太长")
+            return f.read(n).decode("utf-8", "replace")
+
+        def val(t):
+            if t in _SCALAR:
+                return rd(_SCALAR[t])
+            if t == 8:
+                return rstr()
+            if t == 9:
+                et, n = rd("<I"), rd("<Q")
+                if et == 8:
+                    if n > 64:                               # 词表这类大数组：跳过，只记个数
+                        for _ in range(n):
+                            f.seek(rd("<Q"), 1)
+                        return n
+                    return [rstr() for _ in range(n)]
+                if et in _SCALAR:
+                    size = struct.calcsize(_SCALAR[et])
+                    if n > 64:
+                        f.seek(size * n, 1)
+                        return n
+                    return [rd(_SCALAR[et]) for _ in range(n)]
+                raise ValueError("不认识的数组")
+            raise ValueError(f"不认识的类型 {t}")
+
+        if f.read(4) != b"GGUF":
+            raise ValueError("不是 GGUF 文件")
+        version = rd("<I")
+        if version < 2:
+            raise ValueError("GGUF 版本太老")
+        n_tensors, n_kv = rd("<Q"), rd("<Q")
+        kv = {}
+        for _ in range(n_kv):
+            key = rstr()
+            kv[key] = val(rd("<I"))
+        names = set()
+        if tensors:
+            for _ in range(n_tensors):
+                name = rstr()
+                nd = rd("<I")
+                f.seek(8 * nd + 4 + 8, 1)
+                if ".nextn." in name:
+                    names.add(name)
+        return kv, names
+
+
+def split_parts(path: Path) -> list[Path]:
+    m = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", path.name, re.I)
+    if not m:
+        return [path]
+    total = int(m.group(2))
+    return [path.with_name(path.name[:m.start()] + f"-{i:05d}-of-{total:05d}.gguf") for i in range(1, total + 1)]
+
+
+def read_gguf(path) -> dict:
+    """模型的基本情况：架构、名字、层数、是不是 MoE、有没有 MTP 头、总大小。读不了返回 {"error": ...}。"""
+    path = Path(path)
+    try:
+        st = path.stat()
+    except OSError as e:
+        return {"error": str(e)}
+    key = (str(path), st.st_size, int(st.st_mtime))
+    if key in _gguf_cache:
+        return _gguf_cache[key]
+    try:
+        kv, names = _read_gguf_file(path)
+        parts = split_parts(path)
+        size = 0
+        for p in parts:
+            try:
+                size += p.stat().st_size
+            except OSError:
+                pass
+        for p in parts[1:]:
+            try:
+                names |= _read_gguf_file(p)[1]
+            except (OSError, ValueError):
+                pass
+        arch = str(kv.get("general.architecture", ""))
+        blocks = int(kv.get(f"{arch}.block_count", 0) or 0)
+        info = {"arch": arch, "title": str(kv.get("general.name", "") or path.stem),
+                "blocks": blocks, "experts": int(kv.get(f"{arch}.expert_count", 0) or 0),
+                "ctx": int(kv.get(f"{arch}.context_length", 0) or 0),
+                "mtp": f"blk.{blocks - 1}.nextn.eh_proj.weight" in names,
+                "size": size, "gb": round(size / 1024 ** 3, 1)}
+    except (OSError, ValueError, struct.error) as e:
+        info = {"error": f"{type(e).__name__}: {e}", "size": st.st_size, "gb": round(st.st_size / 1024 ** 3, 1)}
+    _gguf_cache[key] = info
+    return info
+
+
+def sidecars(model: Path) -> dict:
+    """模型旁边的看图文件（mmproj）和 MTP 头（mtp-*.gguf）。名字和模型越像、精度越合适的越优先。"""
+    model = Path(model)
+    out = {"mmproj": "", "mtp": ""}
+    try:
+        files = [p for p in model.parent.iterdir() if p.is_file() and p.suffix.lower() == ".gguf" and p != model]
+    except OSError:
+        return out
+    stem = model.name.lower()
+
+    def common(a: str) -> int:
+        n = 0
+        for x, y in zip(a, stem):
+            if x != y:
+                break
+            n += 1
+        return n
+
+    prec = {"f16": 3, "bf16": 2, "q8": 1, "f32": 0}
+
+    def rank(p: Path) -> tuple:
+        low = p.name.lower()
+        core = re.sub(r"^(mmproj|mtp)-", "", low)
+        return (common(core), max((v for k, v in prec.items() if k in low), default=0))
+
+    mm = [p for p in files if "mmproj" in p.name.lower()]
+    mt = [p for p in files if p.name.lower().startswith("mtp-")]
+    if mm:
+        out["mmproj"] = str(max(mm, key=rank))
+    if mt:
+        out["mtp"] = str(max(mt, key=rank))
+    return out
+
+
+# ---------------------------------------------------------------- 找模型文件
+def _is_sidecar(low: str) -> bool:
+    """看图文件、MTP 头、草稿模型这些附属文件（不是能单独对话的模型）。"Qwen3.6-27B-Q4_K_M-mtp.gguf" 这种是带 MTP 的完整模型，不算。"""
+    return ("mmproj" in low or low.startswith(("mtp-", "dflash-", "eagle3-", "dspark-")) or "draft" in low
+            or "imatrix" in low)
+
+
+def scan_ggufs(roots: list[Path], deadline: float = 8.0, depth: int = 6) -> list[dict]:
+    """找电脑上的 GGUF 模型文件（LocModel / LM Studio / 下载文件夹……）。限时，找到多少算多少。"""
+    stop = time.monotonic() + deadline
+    seen, out = set(), []
+    skip = {"windows", "program files (x86)", "$recycle.bin", "node_modules", ".git", "system volume information",
+            "temp", "tmp", "winsxs"}
+    for root in roots:
+        stack = [(Path(root).expanduser(), 0)]
+        while stack and time.monotonic() < stop:
+            d, n = stack.pop()
+            try:
+                entries = list(os.scandir(d))
+            except OSError:
+                continue
+            for e in entries:
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        low = e.name.lower()
+                        if n < depth and low not in skip and (not e.name.startswith(".") or low in (".lmstudio", ".cache", ".ollama")):
+                            stack.append((Path(e.path), n + 1))
+                    elif e.name.lower().endswith(".gguf"):
+                        low = e.name.lower()
+                        size = e.stat().st_size
+                        if size < MIN_GGUF or _is_sidecar(low):
+                            continue
+                        if "-of-" in low and "-00001-of-" not in low:      # 分卷：只列第一卷
+                            continue
+                        real = os.path.realpath(e.path)
+                        if real not in seen:
+                            seen.add(real)
+                            out.append({"path": e.path, "name": e.name, "gb": round(size / 1024 ** 3, 1),
+                                        "mtime": e.stat().st_mtime})
+                except OSError:
+                    continue
+    return sorted(out, key=lambda x: x["name"].lower())
+
+
+def default_roots(extra: list[Path] | None = None) -> list[Path]:
+    home = Path.home()
+    roots = list(extra or []) + [home / ".lmstudio", home / ".cache" / "lm-studio", home / ".cache" / "llama.cpp",
+                                 home / "LocModel", home / "Downloads", home / "Documents", home / "Desktop"]
+    if sys.platform.startswith("win"):
+        for var in ("LOCALAPPDATA", "APPDATA", "ProgramData", "ProgramFiles"):
+            v = os.environ.get(var)
+            if v:
+                roots += [Path(v) / "LocModel", Path(v) / "locmodel", Path(v) / "llama.cpp"]
+        for letter in "CDEFGH":
+            p = Path(f"{letter}:\\")
+            if p.exists():
+                roots.append(p)
+    else:
+        roots.append(home)
+    return [r for r in dict.fromkeys(roots) if r.exists()]
+
+
+def pick_model(found: list[dict], hw: dict) -> dict | None:
+    """在找到的模型里挑一个：放得下（显存 + 内存 - 6GB）；优先 MoE 或整个放得进显卡的（快）、有 MTP 的、大一点的。"""
+    room = hw.get("vram_gb", 0) + hw.get("ram_gb", 0) - 6
+    best, best_key = None, None
+    for f in found:
+        info = read_gguf(f["path"])
+        if info.get("error"):
+            continue
+        gb = info.get("gb", f.get("gb", 0))
+        fits = room <= 0 or gb <= room
+        fast = info.get("experts", 0) > 0 or gb <= max(hw.get("vram_gb", 0) - 1.5, 0)
+        key = (fits, fast, info.get("mtp", False), gb if fits else -gb, f.get("mtime", 0))
+        if best_key is None or key > best_key:
+            best, best_key = {**f, **info}, key
+    return best if best_key and best_key[0] else None
+
+
+def recommend(hw: dict) -> dict | None:
+    room = hw.get("vram_gb", 0) + hw.get("ram_gb", 0)
+    return next((r for r in RECOMMEND if room >= r["need_gb"]), None)
+
+
+# ---------------------------------------------------------------- 这台电脑
 def exe_name() -> str:
     return "llama-server.exe" if sys.platform.startswith("win") else "llama-server"
 
 
-def asset_patterns() -> list[str]:
-    """这台电脑该下哪个构建（按顺序试）。"""
+def ram_gb() -> float:
+    try:
+        if sys.platform.startswith("win"):
+            import ctypes
+
+            class MS(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            m = MS()
+            m.dwLength = ctypes.sizeof(MS)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return round(m.ullTotalPhys / 1024 ** 3, 1)
+        if sys.platform == "darwin":
+            out = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=5).stdout
+            return round(int(out.strip()) / 1024 ** 3, 1)
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                return round(int(line.split()[1]) / 1024 ** 2, 1)
+    except Exception:  # noqa: BLE001
+        pass
+    return 0.0
+
+
+def parse_devices(text: str) -> list[dict]:
+    """llama-server --list-devices 的输出 → [{"id", "name", "mib", "free"}]。"""
+    out = []
+    for m in re.finditer(r"^\s*(\S+):\s*(.+?)\s*\((\d+) MiB,\s*(\d+) MiB free\)", text or "", re.M):
+        out.append({"id": m.group(1), "name": m.group(2), "mib": int(m.group(3)), "free": int(m.group(4))})
+    return out
+
+
+def has_nvidia() -> bool:
+    return bool(shutil.which("nvidia-smi"))
+
+
+def asset_patterns(nvidia: bool | None = None) -> list[tuple[str, str]]:
+    """这台电脑该下哪个构建（按顺序试）：[(主包结尾, 运行库包结尾或空)]。"""
+    nvidia = has_nvidia() if nvidia is None else nvidia
     if sys.platform.startswith("win"):
-        return ["bin-win-vulkan-x64.zip", "bin-win-cpu-x64.zip"]
+        out = [("bin-win-cuda-12.4-x64.zip", "cudart-llama-bin-win-cuda-12.4-x64.zip")] if nvidia else []
+        return out + [("bin-win-vulkan-x64.zip", ""), ("bin-win-cpu-x64.zip", "")]
     if sys.platform == "darwin":
-        return ["bin-macos-arm64.zip", "bin-macos-arm64.tar.gz"]
-    return ["bin-ubuntu-vulkan-x64.zip", "bin-ubuntu-vulkan-x64.tar.gz", "bin-ubuntu-x64.zip", "bin-ubuntu-x64.tar.gz"]
+        return [("bin-macos-arm64.tar.gz", ""), ("bin-macos-arm64.zip", "")]
+    return [("bin-ubuntu-vulkan-x64.tar.gz", ""), ("bin-ubuntu-x64.tar.gz", "")]
 
 
 def find_server(where: Path, depth: int = 4) -> Path | None:
@@ -115,77 +439,134 @@ def find_server(where: Path, depth: int = 4) -> Path | None:
     return None
 
 
-def scan_ggufs(roots: list[Path], deadline: float = 8.0, depth: int = 6) -> list[dict]:
-    """找电脑上的 GGUF 模型文件（LocModel / LM Studio / 下载文件夹……）。限时，找到多少算多少。"""
-    stop = time.monotonic() + deadline
-    seen, out = set(), []
-    skip = {"windows", "program files", "program files (x86)", "$recycle.bin", "node_modules", ".git", "appdata\\local\\temp"}
-    for root in roots:
-        stack = [(Path(root).expanduser(), 0)]
-        while stack and time.monotonic() < stop:
-            d, n = stack.pop()
-            try:
-                entries = list(os.scandir(d))
-            except OSError:
-                continue
-            for e in entries:
-                try:
-                    if e.is_dir(follow_symlinks=False):
-                        if n < depth and e.name.lower() not in skip and not e.name.startswith("."):
-                            stack.append((Path(e.path), n + 1))
-                        elif n < depth and e.name in (".lmstudio", ".cache"):
-                            stack.append((Path(e.path), n + 1))
-                    elif e.name.lower().endswith(".gguf"):
-                        size = e.stat().st_size
-                        low = e.name.lower()
-                        if size < MIN_GGUF or "mmproj" in low or "-mtp-" in low or "draft" in low:
-                            continue
-                        if "-of-" in low and "-00001-of-" not in low:      # 分卷：只列第一卷
-                            continue
-                        real = os.path.realpath(e.path)
-                        if real not in seen:
-                            seen.add(real)
-                            out.append({"path": e.path, "name": e.name, "gb": round(size / 1024 ** 3, 1)})
-                except OSError:
-                    continue
-    return sorted(out, key=lambda x: x["name"].lower())
+def _build_no(p: Path) -> int:
+    m = re.search(r"b(\d{3,6})", str(p))
+    return int(m.group(1)) if m else 0
 
 
-def default_roots() -> list[Path]:
-    home = Path.home()
-    roots = [home / "Downloads", home / ".lmstudio", home / ".cache" / "lm-studio", home / "LocModel", home / "Documents", home]
-    if sys.platform.startswith("win"):
-        for var in ("LOCALAPPDATA", "APPDATA", "ProgramData"):
-            v = os.environ.get(var)
-            if v:
-                roots += [Path(v) / "LocModel", Path(v) / "locmodel"]
-        for letter in "CDEFG":
-            p = Path(f"{letter}:\\")
-            if p.exists():
-                roots.append(p)
-    return [r for r in dict.fromkeys(roots) if r.exists()]
+def parse_caps(help_text: str) -> dict:
+    """从 llama-server --help 看这个引擎认哪些参数。"""
+    h = help_text or ""
+    return {"fit": "--fit-ctx" in h, "kv_unified": "--kv-unified" in h, "mtp": "draft-mtp" in h,
+            "mmproj": "--mmproj" in h, "cache_reuse": "--cache-reuse" in h, "flash": "--flash-attn" in h,
+            "template_kwargs": "--chat-template-kwargs" in h, "known": bool(h.strip())}
 
 
+def parse_cmdline(cmd: str) -> dict:
+    """别的程序启动 llama.cpp 的命令行 → 它用的模型、看图文件、引擎。"""
+    import shlex
+    try:
+        args = shlex.split(cmd, posix=not sys.platform.startswith("win"))
+    except ValueError:
+        args = cmd.split()
+    args = [a.strip('"') for a in args]
+    out = {"exe": args[0] if args else "", "model": "", "mmproj": ""}
+    for i, a in enumerate(args[:-1]):
+        if a in ("-m", "--model"):
+            out["model"] = args[i + 1]
+        elif a in ("-mm", "--mmproj"):
+            out["mmproj"] = args[i + 1]
+    if not out["model"]:
+        out["model"] = next((a for a in args if a.lower().endswith(".gguf") and "mmproj" not in a.lower()), "")
+    return out
+
+
+def _run(cmd: list[str], timeout: float = 20) -> str:
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, errors="replace", creationflags=flags,
+                       cwd=str(Path(cmd[0]).parent) if os.path.isabs(cmd[0]) else None)
+    return (r.stdout or "") + (r.stderr or "")
+
+
+def model_processes() -> list[dict]:
+    """正在运行、命令行里带 .gguf 的进程（LocModel、LM Studio 的 llama.cpp……）：[{pid, exe, cmd}]。"""
+    try:
+        if sys.platform.startswith("win"):
+            ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*.gguf*' } | "
+                  "Select-Object ProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress")
+            text = _run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], timeout=20).strip()
+            if not text:
+                return []
+            data = json.loads(text)
+            data = data if isinstance(data, list) else [data]
+            return [{"pid": int(d.get("ProcessId") or 0), "exe": d.get("ExecutablePath") or "",
+                     "cmd": d.get("CommandLine") or ""} for d in data]
+        text = subprocess.run(["ps", "-eo", "pid=,args="], capture_output=True, text=True, timeout=10).stdout
+        out = []
+        for line in text.splitlines():
+            line = line.strip()
+            if ".gguf" in line:
+                pid, _, cmd = line.partition(" ")
+                out.append({"pid": int(pid), "exe": cmd.split()[0] if cmd else "", "cmd": cmd})
+        return out
+    except Exception:  # noqa: BLE001
+        return []
+
+
+# ---------------------------------------------------------------- 本机大脑
 class LocalBrain:
     def __init__(self, data_dir: Path, conf: Callable[[], BrainConf], heavy=None,
-                 transport: httpx.BaseTransport | None = None, popen=subprocess.Popen):
+                 transport: httpx.BaseTransport | None = None, popen=subprocess.Popen,
+                 runner: Callable[[list[str]], str] | None = None, idle: Callable[[], bool] | None = None,
+                 processes: Callable[[], list[dict]] | None = None, hardware: Callable[[], dict] | None = None,
+                 roots: Callable[[], list[Path]] | None = None, background: bool = True):
         self.root = Path(data_dir) / "brain"
         self.conf = conf
         self.heavy = heavy                       # usage.HeavyApps：UE 开着没有
         self.transport = transport
         self.popen = popen
+        self.runner = runner or _run
+        self.idle = idle or (lambda: False)      # 他不在（可以试速度、换新引擎）
+        self.processes = processes or model_processes
+        self.hardware_fn = hardware
+        self.roots = roots or (lambda: default_roots([self.root / "models"]))
+        self.background = background             # 测试里关掉：准备、试速度都在当前线程做
         self.proc = None
         self.status = OFF
         self.error = ""
+        self.note = ""                           # 正在做什么（给设置页看）
         self.started_at = 0.0
-        self.engine_job: dict = {"running": False, "error": "", "done": "", "progress": ""}
+        self.profile: Profile | None = None
+        self.model: dict = {}
+        self.extras: dict = {"mmproj": "", "mtp": ""}
+        self.job: dict = {"running": False, "what": "", "progress": "", "error": ""}   # 下载引擎 / 模型
+        self.tuning = False
+        self.found: list[dict] = []
         self._restarts: list[float] = []
         self._lock = threading.RLock()
-        self._minimal = False                    # 引擎太老、不认识新参数：用最少的参数
-        self._args_used: list[str] = []
         self._log = None
+        self._args_used: list[str] = []
+        self._caps: dict[str, dict] = {}
+        self._hw: dict | None = None
+        self._foreign_at = 0.0
+        self._foreign: list[dict] = []
+        self._preparing = False
+        self._scan_done = False
+        self._retry_at = 0.0
+        self._state = self._load_state()
 
-    # ---------- 地址 ----------
+    # ---------- 记下来的东西（选了哪个模型、哪种设置最快、引擎多久查过） ----------
+    @property
+    def state_path(self) -> Path:
+        return self.root / "state.json"
+
+    def _load_state(self) -> dict:
+        try:
+            data = json.loads(self.state_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save_state(self) -> None:
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+            tmp = self.state_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self._state, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp.replace(self.state_path)
+        except OSError:
+            pass
+
+    # ---------- 地址、日志 ----------
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.conf().port}/v1"
@@ -201,160 +582,437 @@ class LocalBrain:
             return ""
         return "\n".join(lines[-n:])
 
+    def _http(self, timeout: float = 5) -> httpx.Client:
+        return httpx.Client(transport=self.transport, timeout=timeout, trust_env=False, follow_redirects=True,
+                            headers={"User-Agent": "yuandai"})
+
     # ---------- 引擎 ----------
+    def own_engines(self) -> list[Path]:
+        found = []
+        base = self.root / "engine"
+        try:
+            for d in base.iterdir():
+                s = find_server(d) if d.is_dir() else None
+                if s:
+                    found.append(s)
+        except OSError:
+            pass
+        return sorted(found, key=_build_no, reverse=True)
+
     def engine_path(self) -> Path | None:
         c = self.conf()
         if c.engine:
             found = find_server(Path(c.engine))
             if found:
                 return found
-        return find_server(self.root / "engine")
+        own = self.own_engines()
+        if own:
+            return own[0]
+        borrowed = self._state.get("borrowed_engine")      # LocModel 等程序自带的（自己的还没下好时先借用）
+        if borrowed and Path(borrowed).is_file():
+            return Path(borrowed)
+        return None
+
+    def caps(self, engine: Path | None = None) -> dict:
+        engine = engine or self.engine_path()
+        if engine is None:
+            return parse_caps("")
+        key = f"{engine}|{_mtime(engine)}"
+        if key not in self._caps:
+            try:
+                self._caps[key] = parse_caps(self.runner([str(engine), "--help"]))
+            except Exception:  # noqa: BLE001
+                self._caps[key] = parse_caps("")
+        return self._caps[key]
+
+    def hardware(self) -> dict:
+        """显卡（显存）和内存。显卡用引擎自己的 --list-devices 查（AMD / NVIDIA / Intel 都准）。"""
+        if self.hardware_fn is not None:
+            return self.hardware_fn()
+        if self._hw is not None:
+            return self._hw
+        devices = []
+        engine = self.engine_path()
+        if engine is not None:
+            try:
+                devices = parse_devices(self.runner([str(engine), "--list-devices"]))
+            except Exception:  # noqa: BLE001
+                devices = []
+        gpu = max(devices, key=lambda d: d["mib"], default=None)
+        hw = {"gpu": gpu["name"] if gpu else "", "vram_gb": round(gpu["mib"] / 1024, 1) if gpu else 0.0,
+              "ram_gb": ram_gb(), "devices": devices}
+        if engine is not None:
+            self._hw = hw
+        return hw
 
     def download_engine(self, wait: bool = False) -> dict:
-        """从 GitHub 下载 llama.cpp 官方构建（Windows：Vulkan 版）到 data/brain/engine。在后台线程里做。"""
-        with self._lock:
-            if self.engine_job.get("running"):
-                return self.engine_job
-            self.engine_job = {"running": True, "error": "", "done": "", "progress": "正在查最新版本…"}
+        """从 GitHub 下载 llama.cpp 官方构建到 data/brain/engine/<版本>。在后台线程里做。"""
+        return self._job("engine", self._download_engine, wait)
 
-        def run() -> None:
-            job = self.engine_job
-            try:
-                with httpx.Client(transport=self.transport, timeout=httpx.Timeout(60, connect=20),
-                                  follow_redirects=True, headers={"User-Agent": "yuandai"}) as http:
-                    rel = http.get(RELEASES).json()
-                    assets = rel.get("assets") or []
-                    pick = None
-                    for pat in asset_patterns():
-                        pick = next((a for a in assets if str(a.get("name", "")).endswith(pat)), None)
-                        if pick:
-                            break
-                    if pick is None:
-                        raise RuntimeError("最新版里没有适合这台电脑的构建")
-                    job["progress"] = f"正在下载 {pick['name']}（约 {int(pick.get('size', 0)) // 1024 ** 2} MB）…"
-                    buf = io.BytesIO()
-                    with http.stream("GET", pick["browser_download_url"]) as r:
-                        r.raise_for_status()
-                        total = int(r.headers.get("content-length") or pick.get("size") or 0)
-                        for chunk in r.iter_bytes(1 << 20):
-                            buf.write(chunk)
-                            if total:
-                                job["progress"] = f"正在下载 {pick['name']}：{buf.tell() * 100 // total}%"
-                dest = self.root / "engine" / str(rel.get("tag_name") or "latest")
-                if dest.exists():
-                    shutil.rmtree(dest, ignore_errors=True)
-                dest.mkdir(parents=True, exist_ok=True)
+    def _download_engine(self, job: dict) -> None:
+        with httpx.Client(transport=self.transport, timeout=httpx.Timeout(60, connect=20), follow_redirects=True,
+                          headers={"User-Agent": "yuandai"}) as http:
+            job["progress"] = "正在查最新版本…"
+            releases = http.get(RELEASES).json()
+            pick = None
+            for rel in releases if isinstance(releases, list) else []:
+                assets = rel.get("assets") or []
+                for main, rt in asset_patterns():
+                    a = next((x for x in assets if str(x.get("name", "")).endswith(main)
+                              and not str(x.get("name", "")).startswith("cudart")), None)
+                    if a:
+                        r = next((x for x in assets if x.get("name") == rt), None) if rt else None
+                        if rt and r is None:
+                            continue
+                        pick = (rel, a, r)
+                        break
+                if pick:
+                    break
+            if pick is None:
+                raise RuntimeError("最近的版本里没有适合这台电脑的构建")
+            rel, asset, runtime = pick
+            tag = str(rel.get("tag_name") or "latest")
+            dest = self.root / "engine" / tag
+            if find_server(dest):
+                job["progress"] = f"已经是最新版：{tag}"
+                job["done"] = str(find_server(dest))
+                return
+            tmp = self.root / "engine" / f".{tag}.part"
+            shutil.rmtree(tmp, ignore_errors=True)
+            tmp.mkdir(parents=True, exist_ok=True)
+            for a in [asset] + ([runtime] if runtime else []):
+                buf = io.BytesIO()
+                with http.stream("GET", a["browser_download_url"]) as r:
+                    r.raise_for_status()
+                    total = int(r.headers.get("content-length") or a.get("size") or 0)
+                    for chunk in r.iter_bytes(1 << 20):
+                        buf.write(chunk)
+                        if total:
+                            job["progress"] = f"正在下载引擎 {a['name']}：{buf.tell() * 100 // total}%"
                 buf.seek(0)
-                if pick["name"].endswith(".zip"):
+                if a["name"].endswith(".zip"):
                     with zipfile.ZipFile(buf) as z:
-                        z.extractall(dest)
+                        z.extractall(tmp)
                 else:
                     import tarfile
                     with tarfile.open(fileobj=buf, mode="r:gz") as t:
-                        t.extractall(dest)
-                server = find_server(dest)
-                if server is None:
-                    raise RuntimeError("下载的包里没找到 llama-server")
-                if not sys.platform.startswith("win"):
-                    server.chmod(0o755)
-                job["done"] = str(server)
-                job["progress"] = f"装好了：{rel.get('tag_name', '')}"
-                self._minimal = False
+                        t.extractall(tmp)
+            server = find_server(tmp)
+            if server is None:
+                raise RuntimeError("下载的包里没找到 llama-server")
+            if runtime:          # CUDA 运行库要和 llama-server 在同一个文件夹
+                for dll in tmp.rglob("*.dll"):
+                    if dll.parent != server.parent and not (server.parent / dll.name).exists():
+                        shutil.copy2(dll, server.parent / dll.name)
+            if not sys.platform.startswith("win"):
+                server.chmod(0o755)
+            shutil.rmtree(dest, ignore_errors=True)
+            tmp.rename(dest)
+            job["done"] = str(find_server(dest))
+            job["progress"] = f"引擎装好了：{tag}"
+            self._state["engine_checked"] = time.time()
+            self._save_state()
+            self._hw = None
+
+    # ---------- 模型 ----------
+    def download_model(self, choice: dict | None = None, wait: bool = False) -> dict:
+        """下载推荐的模型（和它的看图文件）到 data/brain/models。大文件，要他点一下才下。"""
+        choice = choice or recommend(self.hardware())
+        if not choice:
+            self.job = {"running": False, "what": "model", "progress": "",
+                        "error": "这台电脑的显存加内存不够放推荐的模型，建议用免费的云端模型"}
+            return self.job
+        return self._job("model", lambda job: self._download_model(job, choice), wait)
+
+    def _download_model(self, job: dict, choice: dict) -> None:
+        dest = self.root / "models"
+        dest.mkdir(parents=True, exist_ok=True)
+        files = [choice["file"]] + ([choice["mmproj"]] if choice.get("mmproj") else [])
+        last_err = None
+        for host in HF_HOSTS:
+            try:
+                for name in files:
+                    self._fetch(host, choice["repo"], name, dest / name, job)
+                last_err = None
+                break
+            except Exception as e:  # noqa: BLE001 — 换镜像再试
+                last_err = e
+        if last_err is not None:
+            raise last_err
+        self._state["model"] = str(dest / choice["file"])
+        self._save_state()
+        job["progress"] = f"模型下好了：{choice['label']}"
+        job["done"] = str(dest / choice["file"])
+
+    def _fetch(self, host: str, repo: str, name: str, target: Path, job: dict) -> None:
+        if target.exists():
+            return
+        part = target.with_name(target.name + ".part")
+        url = f"{host}/{repo}/resolve/main/{name}"
+        have = part.stat().st_size if part.exists() else 0
+        headers = {"Range": f"bytes={have}-"} if have else {}
+        with httpx.Client(transport=self.transport, timeout=httpx.Timeout(60, connect=20), follow_redirects=True,
+                          headers={"User-Agent": "yuandai"}) as http:
+            with http.stream("GET", url, headers=headers) as r:
+                if r.status_code == 416:            # 已经下完
+                    part.rename(target)
+                    return
+                r.raise_for_status()
+                if r.status_code != 206:
+                    have = 0
+                total = have + int(r.headers.get("content-length") or 0)
+                with open(part, "ab" if have else "wb") as f:
+                    got = have
+                    t0, g0 = time.time(), got
+                    for chunk in r.iter_bytes(1 << 20):
+                        f.write(chunk)
+                        got += len(chunk)
+                        if total:
+                            speed = (got - g0) / max(time.time() - t0, 0.1) / 1024 ** 2
+                            job["progress"] = (f"正在下载 {name}：{got * 100 // total}%"
+                                               f"（{got / 1024 ** 3:.1f}/{total / 1024 ** 3:.1f} GB，{speed:.1f} MB/秒）")
+        part.rename(target)
+
+    def _job(self, what: str, fn: Callable[[dict], None], wait: bool) -> dict:
+        with self._lock:
+            if self.job.get("running"):
+                return self.job
+            job = self.job = {"running": True, "what": what, "progress": "", "error": "", "done": ""}
+
+        def run() -> None:
+            try:
+                fn(job)
             except Exception as e:  # noqa: BLE001
-                job["error"] = f"下载引擎没成功：{type(e).__name__}: {e}"[:400]
+                word = "下载引擎" if what == "engine" else "下载模型"
+                job["error"] = f"{word}没成功：{type(e).__name__}: {e}"[:400]
             finally:
                 job["running"] = False
-        if wait:
+        if wait or not self.background:
             run()
         else:
-            threading.Thread(target=run, daemon=True, name="brain-engine").start()
-        return self.engine_job
+            threading.Thread(target=run, daemon=True, name=f"brain-{what}").start()
+        return job
 
-    # ---------- 启动 / 停止 ----------
-    def command(self, minimal: bool = False) -> list[str]:
+    def foreign(self, force: bool = False) -> list[dict]:
+        """别的程序（LocModel、LM Studio……）正在跑的模型。隔 30 秒才真查一次（查进程要一两秒）。"""
+        now = time.time()
+        if force or now - self._foreign_at > FOREIGN_EVERY:
+            self._foreign_at = now
+            mine = self.proc.pid if self.proc is not None and hasattr(self.proc, "pid") else None
+            try:
+                procs = self.processes()
+            except Exception:  # noqa: BLE001
+                procs = []
+            out = []
+            for p in procs:
+                if p.get("pid") == mine or ALIAS in str(p.get("cmd", "")):
+                    continue
+                info = parse_cmdline(str(p.get("cmd", "")))
+                if info["model"]:
+                    info["exe"] = p.get("exe") or info["exe"]
+                    info["pid"] = p.get("pid")
+                    info["app"] = _app_name(info["exe"])
+                    out.append(info)
+            self._foreign = out
+        return self._foreign
+
+    def choose_model(self) -> dict:
+        """用哪个模型文件：他指定的 → 别的程序正在用的 → 上次挑的 → 电脑上找到的里面最合适的。"""
         c = self.conf()
+        if c.gguf:
+            p = Path(c.gguf).expanduser()
+            return {"path": str(p), "name": p.name, "source": "你指定的", **read_gguf(p)} if p.is_file() else {}
+        for f in self.foreign():
+            p = Path(f["model"])
+            if p.is_file():
+                self._state["model"] = str(p)
+                if f.get("exe") and find_server(Path(f["exe"])):
+                    self._state["borrowed_engine"] = str(find_server(Path(f["exe"])))
+                self._save_state()
+                return {"path": str(p), "name": p.name, "source": f"{f['app']} 正在用的", **read_gguf(p)}
+        last = self._state.get("model")
+        if last and Path(last).is_file():
+            return {"path": last, "name": Path(last).name, "source": "她挑的", **read_gguf(Path(last))}
+        if not self._scan_done:
+            self.found = scan_ggufs(self.roots(), deadline=60)
+            self._scan_done = True
+        best = pick_model(self.found, self.hardware())
+        if best:
+            self._state["model"] = best["path"]
+            self._save_state()
+            return {**best, "source": "她在电脑上找到的"}
+        return {}
+
+    # ---------- 启动参数 ----------
+    def tune_key(self) -> str:
+        m, e = self.model.get("path", ""), self.engine_path()
+        return f"{m}|{self.model.get('size', 0)}|{e}|{_mtime(e) if e else 0}"
+
+    def initial_profile(self) -> Profile:
+        rec = (self._state.get("tune") or {}).get(self.tune_key()) or {}
+        if rec.get("best"):
+            return Profile(**rec["best"])
+        if rec.get("works"):
+            return Profile(**rec["works"])
+        c = self.conf()
+        return Profile(mtp=bool(c.mtp and self.can_mtp()), vision=bool(c.vision and self.extras.get("mmproj")))
+
+    def can_mtp(self) -> bool:
+        return bool((self.model.get("mtp") or self.extras.get("mtp")) and self.caps().get("mtp"))
+
+    def command(self, prof: Profile) -> list[str]:
+        c = self.conf()
+        caps = self.caps()
         server = self.engine_path()
-        cmd = [str(server), "-m", c.gguf, "--host", "127.0.0.1", "--port", str(c.port), "--alias", ALIAS,
-               "-c", str(c.ctx), "--jinja"]
-        if not minimal:
-            cmd += ["--parallel", str(c.parallel), "--kv-unified", "-fa", "on", "-b", str(c.batch), "-ub", str(c.batch),
-                    "--cache-reuse", "256"]
-            if c.kv_q8:
-                cmd += ["-ctk", "q8_0", "-ctv", "q8_0"]
+        cmd = [str(server), "-m", self.model.get("path", c.gguf), "--host", "127.0.0.1", "--port", str(c.port),
+               "--alias", ALIAS, "--jinja"]
+        if prof.minimal:
+            cmd += ["-c", str(c.ctx or 16384)]
+        else:
+            if c.ctx:
+                cmd += ["-c", str(c.ctx)]
+            elif caps.get("fit"):
+                cmd += ["--fit", "on", "--fit-ctx", str(FIT_CTX)]   # 显存怎么分交给它；上下文至少 32K
+            else:
+                cmd += ["-c", str(FIT_CTX), "-ngl", "999"]
+            cmd += ["-np", str(prof.parallel)]
+            if prof.parallel > 1 and caps.get("kv_unified"):
+                cmd += ["--kv-unified"]
+            if caps.get("flash", True):
+                cmd += ["-fa", "on"]
+            cmd += ["-b", "2048", "-ub", str(prof.ubatch), "-ctk", "q8_0", "-ctv", "q8_0"]
+            if caps.get("cache_reuse", True):
+                cmd += ["--cache-reuse", "256"]
+            if caps.get("template_kwargs", True):
+                # 默认不想：整理记忆、过日子这些后台的事不用想；要想的那句她单独打开（models.thinking）
+                cmd += ["--chat-template-kwargs", '{"enable_thinking":false}']
+            if prof.mtp:
+                if self.extras.get("mtp") and not self.model.get("mtp"):
+                    cmd += ["--spec-draft-model", self.extras["mtp"]]
+                cmd += ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"]
+        if prof.vision and self.extras.get("mmproj"):
+            cmd += ["--mmproj", self.extras["mmproj"]]
         if c.extra.strip():
             import shlex
             cmd += shlex.split(c.extra, posix=not sys.platform.startswith("win"))
         return cmd
 
+    # ---------- 准备（引擎、模型）----------
     def problem(self) -> str:
         """现在为什么开不了（空 = 可以开）。"""
         c = self.conf()
-        if not c.gguf:
-            return "还没选模型文件（GGUF）"
-        if not Path(c.gguf).expanduser().is_file():
-            return f"找不到模型文件：{c.gguf}"
+        if c.gguf and not Path(c.gguf).expanduser().is_file():
+            return f"找不到你指定的模型文件：{c.gguf}"
+        if c.engine and find_server(Path(c.engine)) is None:
+            return f"你指定的位置没有 llama-server：{c.engine}"
         if self.engine_path() is None:
-            return "还没有 llama.cpp 引擎：点“下载引擎”，或者填 LocModel 等已经装好的 llama-server 位置"
+            return "还没有引擎（正在自己下载）" if self.job.get("running") and self.job.get("what") == "engine" \
+                else "还没有引擎"
+        if not self.model.get("path"):
+            return "电脑上没找到能用的模型文件"
         return ""
 
-    def start(self, wait: bool = False) -> str:
+    def prepare(self) -> bool:
+        """开之前把引擎和模型准备好（缺什么自己去弄）。准备好了返回 True。"""
+        if self.engine_path() is None:
+            if not self.job.get("running"):
+                self.note = "正在下载引擎（llama.cpp，约 40MB）"
+                self.download_engine(wait=not self.background)
+            if self.engine_path() is None:
+                if self.job.get("error") and not self.job.get("running"):
+                    self.status, self.error = FAILED, self.job["error"]
+                else:
+                    self.status = PREPARING
+                return False
+        if not self.model.get("path") or (self.conf().gguf and self.model.get("path") != self.conf().gguf):
+            self.note = "正在找模型文件"
+            self.model = self.choose_model()
+            if not self.model.get("path"):
+                rec = recommend(self.hardware())
+                self.status, self.note = FAILED, ""
+                self.error = ("电脑上没找到能用的模型文件。" + (f"可以点“下载推荐的模型”：{rec['label']}" if rec
+                              else "这台电脑显存加内存不够放推荐的模型，建议用免费的云端模型"))
+                return False
+        self.extras = sidecars(Path(self.model["path"]))      # 看图文件、MTP 头（也许刚下好）
+        self.note = ""
+        return True
+
+    # ---------- 启动 / 停止 ----------
+    def start(self, wait: bool = False, prof: Profile | None = None) -> str:
         with self._lock:
             if self.proc is not None and self.proc.poll() is None:
                 return ""
+            if not self.prepare():
+                return self.error or STATUS_TEXT[self.status]
             why = self.problem()
             if why:
                 self.status, self.error = FAILED, why
                 return why
-            self.root.mkdir(parents=True, exist_ok=True)
-            cmd = self.command(self._minimal)
-            self._args_used = cmd
-            self._close_log()
-            log = self._log = open(self.log_path, "w", encoding="utf-8", errors="replace")  # noqa: SIM115 — 进程活着时一直写
-            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            try:
-                # 引擎放在自己的文件夹里运行（Windows 上它旁边的 dll 才找得到）
-                self.proc = self.popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                       creationflags=flags, cwd=str(Path(cmd[0]).parent))
-            except OSError as e:
-                self._close_log()
-                self.status, self.error = FAILED, f"引擎启动不了：{e}"
-                return self.error
-            self.status, self.error, self.started_at = STARTING, "", time.time()
-        if wait:
+            self.profile = prof or self.initial_profile()
+            self._launch()
+        if wait or not self.background:
             self._wait_ready()
         else:
             threading.Thread(target=self._wait_ready, daemon=True, name="brain-start").start()
         return ""
 
+    def _launch(self) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        cmd = self.command(self.profile)
+        self._args_used = cmd
+        self._close_log()
+        log = self._log = open(self.log_path, "w", encoding="utf-8", errors="replace")  # noqa: SIM115
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            # 引擎放在自己的文件夹里运行（Windows 上它旁边的 dll 才找得到）
+            self.proc = self.popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                   creationflags=flags, cwd=str(Path(cmd[0]).parent))
+        except OSError as e:
+            self._close_log()
+            self.proc = None
+            self.status, self.error = FAILED, f"引擎启动不了：{e}"
+            return
+        self.status, self.error, self.started_at = STARTING, "", time.time()
+
     def _wait_ready(self) -> None:
         proc = self.proc
         deadline = time.time() + START_TIMEOUT
-        base = self.url[:-3]
         while time.time() < deadline:
             if proc is None or proc is not self.proc:
                 return
             if proc.poll() is not None:
                 tail = self.log_tail(40)
-                old_engine = any(w in tail for w in ("unknown argument", "invalid argument", "error: unrecognized",
-                                                     "unknown option"))
-                if old_engine and not self._minimal:     # 引擎太老：换最少的参数再试一次
-                    self._minimal = True
-                    self.proc = None
-                    self.start()
+                if "error loading model" in tail and "mmproj" not in tail.lower() and "spec" not in tail.lower():
+                    self.status, self.error = FAILED, "模型文件读不了（可能没下完或损坏）"
                     return
+                nxt = next_fallback(self.profile) if self.profile else None
+                if nxt is not None:                       # 起不来：少开一样再试
+                    self.note = f"“{self.profile.name()}”没起来，换“{nxt.name()}”再试"
+                    with self._lock:
+                        self.profile = nxt
+                        self._launch()
+                    proc = self.proc
+                    continue
                 self.status = FAILED
                 self.error = "引擎退出了：" + (tail.splitlines()[-1] if tail else f"退出码 {proc.returncode}")
                 return
             try:
-                with httpx.Client(transport=self.transport, timeout=2, trust_env=False) as http:
-                    r = http.get(base + "/health")
+                with self._http(2) as http:
+                    r = http.get(self.url[:-3] + "/health")
                 if r.status_code == 200:
-                    self.status = READY
+                    self.status, self.note = READY, ""
+                    self._remember_works()
                     return
             except httpx.HTTPError:
                 pass
             time.sleep(1.0)
         self.status, self.error = FAILED, f"{START_TIMEOUT // 60} 分钟还没加载好（模型太大，或者放到了硬盘上）"
+
+    def _remember_works(self) -> None:
+        tune = self._state.setdefault("tune", {})
+        rec = tune.setdefault(self.tune_key(), {})
+        rec["works"] = asdict(self.profile)
+        self._save_state()
 
     def _close_log(self) -> None:
         if self._log is not None:
@@ -365,10 +1023,13 @@ class LocalBrain:
             self._log = None
 
     def restart(self) -> str:
-        """他点了“重新启动”（或改了设置）：停掉，忘掉之前的失败次数，再开。"""
+        """他点了“重新启动”（或改了设置）：停掉，忘掉之前的失败次数，重新挑模型，再开。"""
         self.stop()
         self._restarts.clear()
-        self._minimal = False
+        self._retry_at = 0.0
+        self.model = {}
+        self._scan_done = False
+        self._hw = None
         if not self.conf().enabled:
             return ""
         return self.start()
@@ -390,14 +1051,98 @@ class LocalBrain:
                 pass
         self._close_log()
 
-    # ---------- 看着它（server 的 mind 线程隔几秒调一次） ----------
+    # ---------- 自己试哪种设置最快 ----------
+    def bench(self) -> dict:
+        """测一次：读一段约 1500 字的提示、写 128 个字，各多快（llama-server 返回的 timings）。"""
+        text = "\n".join(BENCH_TEXT.format(n=i) for i in range(1, 13))
+        body = {"model": ALIAS, "messages": [{"role": "user", "content": text + "\n\n照这个口吻接着写一段。"}],
+                "max_tokens": 128, "temperature": 0, "cache_prompt": False, "ignore_eos": True,
+                "chat_template_kwargs": {"enable_thinking": False}}
+        best: dict = {}
+        for _ in range(2):                      # 第一次可能还在预热：取好的那次
+            t0 = time.time()
+            with self._http(600) as http:
+                r = http.post(self.url + "/chat/completions", json=body)
+            r.raise_for_status()
+            data = r.json()
+            t = data.get("timings") or {}
+            n_out = (data.get("usage") or {}).get("completion_tokens") or 128
+            pp = float(t.get("prompt_per_second") or 0) or 1500 / max(time.time() - t0, 0.1)
+            tg = float(t.get("predicted_per_second") or 0) or n_out / max(time.time() - t0, 0.1)
+            one = {"read": round(pp, 1), "write": round(tg, 1),
+                   "turn": round(1500 / max(pp, 0.1) + 150 / max(tg, 0.1), 1)}   # 一句平常的话大概要几秒
+            if not best or one["turn"] < best["turn"]:
+                best = one
+        return best
+
+    def tune_candidates(self, base: Profile) -> list[Profile]:
+        out = [replace(base, mtp=False, parallel=2)]
+        if self.conf().mtp and self.can_mtp():
+            out.append(replace(base, mtp=True))
+        out += [replace(p, ubatch=2048) for p in list(out)]
+        seen, uniq = set(), []
+        for p in out:
+            if p not in seen:
+                seen.add(p)
+                uniq.append(p)
+        return uniq
+
+    def tune(self) -> dict:
+        """把几种设置各跑一遍、测速度，留下最快的（他回来了就停，用目前最好的）。"""
+        key = self.tune_key()
+        rec = self._state.setdefault("tune", {}).setdefault(key, {})
+        base = self.profile or self.initial_profile()
+        results = rec.setdefault("results", [])
+        self.tuning = True
+        try:
+            for prof in self.tune_candidates(base):
+                if any(r.get("profile") == asdict(prof) for r in results):
+                    continue
+                if not self.idle() or not self.conf().enabled:
+                    self.note = "他回来了，先不试了"
+                    break
+                self.note = f"正在试“{prof.name()}”有多快"
+                if self.profile != prof or self.status != READY:
+                    self.stop()
+                    self.start(wait=True, prof=prof)
+                if self.status != READY or self.profile != prof:
+                    results.append({"profile": asdict(prof), "failed": True})
+                    continue
+                try:
+                    results.append({"profile": asdict(prof), **self.bench()})
+                except Exception as e:  # noqa: BLE001
+                    results.append({"profile": asdict(prof), "failed": True, "error": str(e)[:200]})
+                self._save_state()
+            ok = [r for r in results if not r.get("failed") and r.get("turn")]
+            if ok:
+                rec["best"] = min(ok, key=lambda r: r["turn"])["profile"]
+            tried = {json.dumps(r.get("profile"), sort_keys=True) for r in results}
+            if all(json.dumps(asdict(p), sort_keys=True) in tried for p in self.tune_candidates(base)):
+                rec["done"] = time.time()          # 都试过了（没试完的下次他不在时接着试）
+            self._save_state()
+            want = Profile(**rec["best"]) if rec.get("best") else base
+            if self.conf().enabled and (self.profile != want or self.status != READY):
+                self.stop()
+                self.start(wait=True, prof=want)
+            self.note = ""
+            return rec
+        finally:
+            self.tuning = False
+
+    def tuned(self) -> bool:
+        rec = (self._state.get("tune") or {}).get(self.tune_key()) or {}
+        return bool(rec.get("done"))
+
+    # ---------- 看着它（server 的线程隔几秒调一次） ----------
     def tick(self) -> str:
-        """开着设置就保持运行；UE 开着时让出显卡；意外退出就重开（10 分钟内最多 RESTART_LIMIT 次）。返回现在的状态。"""
+        """开着设置就保持运行；UE 开着时让出显卡；别的程序占着模型时等它；意外退出就重开；他不在时试速度、换新引擎。"""
         c = self.conf()
         if not c.enabled:
             if self.proc is not None:
                 self.stop()
-            self.status, self.error = OFF, ""
+            self.status, self.error, self.note = OFF, "", ""
+            return self.status
+        if self.tuning or self._preparing:
             return self.status
         heavy = self.heavy.running() if (self.heavy is not None and c.yield_to_heavy) else ""
         if heavy:
@@ -408,28 +1153,113 @@ class LocalBrain:
         if self.status == YIELDED:
             self.status = OFF
         alive = self.proc is not None and self.proc.poll() is None
-        if alive or (self.status == STARTING and self.proc is not None):
+        if alive:
+            if self.status == READY and self.idle():
+                self._idle_work()
             return self.status
-        if self.status == FAILED and self.problem():
+        if self.status == STARTING and self.proc is not None:
             return self.status
+        others = self.foreign()
+        if others:                                   # LocModel 之类还开着：两个一起开显存不够，等它关
+            names = "、".join(dict.fromkeys(f["app"] for f in others))
+            self.status, self.error = WAITING, f"{names} 还开着（占着显卡），关掉它我就接手"
+            if not self.model.get("path"):
+                self.choose_model()                  # 顺便记下它用的模型和引擎，接手时直接用
+            return self.status
+        if self.status == FAILED and (self.job.get("running") or time.time() < self._retry_at):
+            return self.status                      # 没准备好（没模型、下载中）：隔一分钟再看，不来回闪
         now = time.time()
         self._restarts = [t for t in self._restarts if now - t < 600]
         if self.status in (READY, FAILED) and self.started_at:
             if len(self._restarts) >= RESTART_LIMIT:
-                if self.status != FAILED:
-                    self.status, self.error = FAILED, "反复退出，先不重开了（看下面的日志）"
+                if "反复" not in self.error:
+                    self.status, self.error = FAILED, "反复退出，先不重开了（看下面的运行记录）"
                 return self.status
             self._restarts.append(now)
-        self.start()
+        self._start_bg()
         return self.status
+
+    def _start_bg(self) -> None:
+        if not self.background:
+            self.start()
+            if self.status == FAILED:
+                self._retry_at = time.time() + 60
+            return
+        self._preparing = True
+        if self.status not in (STARTING,):
+            self.status = PREPARING
+
+        def run() -> None:
+            try:
+                self.start()
+            finally:
+                self._preparing = False
+                if self.status == FAILED:
+                    self._retry_at = time.time() + 60
+        threading.Thread(target=run, daemon=True, name="brain-prepare").start()
+
+    def _idle_work(self) -> None:
+        """他不在：没试过速度就试；引擎一周没查就查一下新版，下好了换上（换了引擎会再试一次速度）。"""
+        if not self.tuned():
+            self._bg(self.tune)
+            return
+        if self.conf().engine or self.job.get("running"):
+            return
+        if time.time() - float(self._state.get("engine_checked", 0)) > ENGINE_CHECK:
+            self._state["engine_checked"] = time.time()
+            self._save_state()
+            before = self.engine_path()
+
+            def update(job: dict) -> None:
+                self._download_engine(job)
+                if self.engine_path() != before and self.idle():
+                    self.restart()
+            self._job("engine", update, wait=False)
+
+    def _bg(self, fn: Callable[[], Any]) -> None:
+        if not self.background:
+            fn()
+        else:
+            self.tuning = True
+            threading.Thread(target=fn, daemon=True, name="brain-tune").start()
 
     def info(self) -> dict:
         c = self.conf()
         engine = self.engine_path()
+        rec = ((self._state.get("tune") or {}).get(self.tune_key()) or {}) if self.model else {}
+        hw = self._hw or (self.hardware_fn() if self.hardware_fn else {})
         return {"conf": c.dump(), "status": self.status, "status_text": STATUS_TEXT.get(self.status, self.status),
-                "error": self.error, "url": self.url, "model": ALIAS, "engine": str(engine) if engine else "",
-                "problem": self.problem(), "engine_job": dict(self.engine_job), "log": self.log_tail(20),
-                "minimal": self._minimal, "args": self._args_used}
+                "error": self.error, "note": self.note, "url": self.url, "alias": ALIAS,
+                "engine": str(engine) if engine else "", "engine_build": _build_no(engine) if engine else 0,
+                "model": {k: self.model.get(k) for k in ("path", "name", "gb", "mtp", "experts", "source")
+                          if self.model.get(k) is not None},
+                "vision": bool(self.profile and self.profile.vision and self.extras.get("mmproj")),
+                "mmproj": self.extras.get("mmproj", ""),
+                "can_mtp": self.can_mtp() if self.model else False,
+                "profile": asdict(self.profile) if self.profile else None,
+                "profile_name": self.profile.name() if self.profile else "",
+                "tuning": self.tuning, "tuned": bool(rec.get("done")),
+                "results": [r for r in rec.get("results", []) if not r.get("failed")],
+                "hardware": {k: hw.get(k) for k in ("gpu", "vram_gb", "ram_gb")} if hw else {},
+                "recommend": recommend(hw) if hw and not self.model else None,
+                "job": dict(self.job), "found": len(self.found), "log": self.log_tail(20), "args": self._args_used}
 
 
-__all__ = ["LocalBrain", "BrainConf", "ALIAS", "PORT", "scan_ggufs", "default_roots", "find_server"]
+def _mtime(p: Path | None) -> int:
+    try:
+        return int(Path(p).stat().st_mtime) if p else 0
+    except OSError:
+        return 0
+
+
+def _app_name(exe: str) -> str:
+    low = exe.lower().replace("\\", "/")
+    for key, name in (("locmodel", "LocModel"), ("lm studio", "LM Studio"), ("lmstudio", "LM Studio"),
+                      ("ollama", "Ollama"), ("jan", "Jan"), ("koboldcpp", "KoboldCpp"), ("lemonade", "Lemonade")):
+        if key in low:
+            return name
+    return Path(exe.replace("\\", "/")).name or "别的模型程序"
+
+
+__all__ = ["LocalBrain", "BrainConf", "Profile", "ALIAS", "PORT", "scan_ggufs", "default_roots", "find_server",
+           "read_gguf", "sidecars", "pick_model", "recommend", "parse_devices", "parse_caps", "parse_cmdline"]

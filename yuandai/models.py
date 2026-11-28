@@ -164,18 +164,23 @@ class StreamAbandoned(Exception):
 _think = threading.local()
 
 
-def thinking(flag: bool | None, fn: Callable[[], Any]) -> Any:
-    """在“想 / 不想”下做 fn（fn 里发给本机模型的请求带上 enable_thinking）。None = 不管，跟着模型程序的设置。"""
-    prev = getattr(_think, "flag", None)
-    _think.flag = flag
+def thinking(flag: bool | None, fn: Callable[[], Any], budget: int | None = None) -> Any:
+    """在“想 / 不想”下做 fn（fn 里发给本机模型的请求带上 enable_thinking）。None = 不管，跟着模型程序的设置。
+    budget：最多想多少个字（只发给远黛自己运行的本机大脑；聊天里要动脑的问题想一会儿就答，不想太久）。"""
+    prev = (getattr(_think, "flag", None), getattr(_think, "budget", None))
+    _think.flag, _think.budget = flag, budget
     try:
         return fn()
     finally:
-        _think.flag = prev
+        _think.flag, _think.budget = prev
 
 
 def current_thinking() -> bool | None:
     return getattr(_think, "flag", None)
+
+
+def current_budget() -> int | None:
+    return getattr(_think, "budget", None)
 
 
 def is_local_url(url: str) -> bool:
@@ -418,6 +423,8 @@ class OpenAICompatibleClient:
         if flag is not None and self.local and not self._no_think_switch:
             # llama.cpp（LocModel、LM Studio、远黛自己运行的本机大脑都是它）认这个：这一句想不想，不用去软件里点开关
             payload["chat_template_kwargs"] = {"enable_thinking": bool(flag)}
+            if flag and current_budget() and self.settings.model == "yuandai-brain":
+                payload["thinking_budget_tokens"] = int(current_budget())
             try:
                 return self._chat(payload, on_text, on_reasoning, on_alive)
             except RuntimeError as e:
@@ -427,6 +434,7 @@ class OpenAICompatibleClient:
                     raise                                # 别的原因的错：照常报
                 self._no_think_switch = True          # 这个程序不认：以后不带了，跟着它自己的设置
                 payload.pop("chat_template_kwargs", None)
+                payload.pop("thinking_budget_tokens", None)
         return self._chat(payload, on_text, on_reasoning, on_alive)
 
     def _chat(self, payload: dict, on_text, on_reasoning, on_alive) -> dict:

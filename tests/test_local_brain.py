@@ -1,10 +1,12 @@
-"""她自己运行本机模型（local_brain.py）+ 每句话想不想（models.thinking）。"""
+"""她自己运行本机模型（local_brain.py）+ 每句话想不想（models.thinking）。全部用假的进程、假的网络、假的模型文件。"""
 from __future__ import annotations
 
 import io
 import json
+import struct
 import time
 import zipfile
+from dataclasses import asdict
 from pathlib import Path
 
 import httpx
@@ -16,15 +18,44 @@ from yuandai.agent import needs_thought
 from yuandai.config import Settings
 from yuandai.models import OpenAICompatibleClient, thinking
 
+HELP = ("--fit [on|off] --fit-ctx N --kv-unified --flash-attn --mmproj FILE --cache-reuse N "
+        "--chat-template-kwargs STRING --spec-type [none,draft-simple,draft-mtp,ngram-mod]")
+DEVICES = "Available devices:\n  Vulkan0: AMD Radeon RX 9060 XT (16304 MiB, 15800 MiB free)\n"
 
-# ---------------------------------------------------------------- 假的进程和网络
+
+# ---------------------------------------------------------------- 假的 GGUF
+def _s(text: str) -> bytes:
+    b = text.encode()
+    return struct.pack("<Q", len(b)) + b
+
+
+def write_gguf(path: Path, arch="qwen35moe", blocks=4, experts=8, mtp=False, big=True, name="Qwen3.6-35B-A3B"):
+    kv = [("general.architecture", 8, _s(arch)), ("general.name", 8, _s(name)),
+          (f"{arch}.block_count", 4, struct.pack("<I", blocks)),
+          (f"{arch}.context_length", 4, struct.pack("<I", 262144)),
+          (f"{arch}.expert_count", 4, struct.pack("<I", experts))]
+    vocab = struct.pack("<IQ", 8, 100) + b"".join(_s(f"tok{i}") for i in range(100))   # 大数组：要能跳过
+    tensors = [f"blk.{i}.attn_q.weight" for i in range(blocks)]
+    if mtp:
+        tensors.append(f"blk.{blocks - 1}.nextn.eh_proj.weight")
+    out = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(kv) + 1)
+    for key, t, val in kv:
+        out += _s(key) + struct.pack("<I", t) + val
+    out += _s("tokenizer.ggml.tokens") + struct.pack("<I", 9) + vocab
+    for t in tensors:
+        out += _s(t) + struct.pack("<I", 2) + struct.pack("<QQ", 16, 16) + struct.pack("<IQ", 0, 0)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(out)
+        if big:
+            f.truncate(lb.MIN_GGUF + 1024)        # 稀疏文件：不真占硬盘
+    return path
+
+
+# ---------------------------------------------------------------- 假的进程
 class FakeProc:
-    def __init__(self, log=None, exit_code=None, write=""):
-        self.code = exit_code
-        self.terminated = False
-        if write and log is not None:
-            log.write(write)
-            log.flush()
+    def __init__(self, code=None, pid=4242):
+        self.code, self.pid, self.terminated = code, pid, False
 
     def poll(self):
         return self.code
@@ -34,8 +65,7 @@ class FakeProc:
         return self.code
 
     def terminate(self):
-        self.terminated = True
-        self.code = 0
+        self.terminated, self.code = True, 0
 
     def wait(self, timeout=None):
         return self.code
@@ -45,198 +75,317 @@ class FakeProc:
 
 
 class Popen:
-    """记下每次启动的命令；plan 里按顺序给出每次启动的结果（(退出码, 写进日志的话)）。"""
+    """记下每次启动的命令；fail(cmd) 返回要写进日志的错误（返回空 = 正常启动）。"""
 
-    def __init__(self, plan=None):
+    def __init__(self, fail=None):
         self.calls, self.procs = [], []
-        self.plan = list(plan or [])
+        self.fail = fail or (lambda cmd: "")
 
     def __call__(self, cmd, stdout=None, **kw):
         self.calls.append(cmd)
-        code, text = self.plan.pop(0) if self.plan else (None, "")
-        p = FakeProc(stdout, code, text)
+        err = self.fail(cmd)
+        if err and stdout is not None:
+            stdout.write(err)
+            stdout.flush()
+        p = FakeProc(1 if err else None)
         self.procs.append(p)
         return p
 
 
-def healthy(req: httpx.Request) -> httpx.Response:
-    return httpx.Response(200, json={"status": "ok"})
+def runner(cmd):
+    return DEVICES if "--list-devices" in cmd else HELP
 
 
 class Heavy:
-    def __init__(self):
-        self.name = ""
+    name = ""
 
     def running(self):
         return self.name
 
 
+def server_transport(speed=None):
+    """假的 llama-server：/health 正常；chat 返回 timings（speed(args) → (读, 写)）。"""
+    state = {"args": []}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/health"):
+            return httpx.Response(200, json={"status": "ok"})
+        pp, tg = speed(state["args"]) if speed else (300.0, 25.0)
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "好"}}],
+                                         "usage": {"completion_tokens": 128},
+                                         "timings": {"prompt_per_second": pp, "predicted_per_second": tg}})
+    return state, httpx.MockTransport(handler)
+
+
 @pytest.fixture
-def files(tmp_path):
-    gguf = tmp_path / "models" / "Qwen3.6-35B-A3B-Q4_K_M.gguf"
-    gguf.parent.mkdir()
-    gguf.write_bytes(b"GGUF")
-    engine = tmp_path / "engine"
-    engine.mkdir()
+def env(tmp_path):
+    engine = tmp_path / "data" / "brain" / "engine" / "b12833"
+    engine.mkdir(parents=True)
     (engine / lb.exe_name()).write_text("x")
-    return gguf, engine
+    model = write_gguf(tmp_path / "models" / "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf", mtp=True)
+    (tmp_path / "models" / "mmproj-F16.gguf").write_bytes(b"GGUF")
+    return {"tmp": tmp_path, "engine": engine, "model": model}
 
 
-def make(tmp_path, files, popen=None, heavy=None, **conf):
-    gguf, engine = files
-    c = lb.BrainConf(enabled=True, gguf=str(gguf), engine=str(engine), **conf)
-    holder = {"c": c}
-    b = lb.LocalBrain(tmp_path / "data", lambda: holder["c"], heavy, transport=httpx.MockTransport(healthy),
-                      popen=popen or Popen())
-    return b, holder
+def make(env, popen=None, heavy=None, procs=None, idle=False, speed=None, hw=None, **conf):
+    c = lb.BrainConf(enabled=True, **conf)
+    holder = {"c": c, "idle": idle}
+    state, transport = server_transport(speed)
+    popen = popen or Popen()
+
+    def tracking(cmd, **kw):
+        state["args"] = cmd
+        return popen(cmd, **kw)
+    b = lb.LocalBrain(env["tmp"] / "data", lambda: holder["c"], heavy, transport=transport, popen=tracking,
+                      runner=runner, idle=lambda: holder["idle"], processes=lambda: (procs or []),
+                      hardware=lambda: hw or {"gpu": "RX 9060 XT", "vram_gb": 15.9, "ram_gb": 31.9},
+                      roots=lambda: [env["tmp"] / "models"], background=False)
+    return b, holder, popen
 
 
-# ---------------------------------------------------------------- 设置
-def test_conf_load_clamps_and_reads_text_bools():
-    c = lb.BrainConf.load({"enabled": "false", "kv_q8": "on", "ctx": 999999, "parallel": 9, "batch": 10,
-                           "nope": 1, "port": "abc"})
-    assert c.enabled is False and c.kv_q8 is True
-    assert c.ctx == 262144 and c.parallel == 4 and c.batch == 256 and c.port == lb.PORT
-    assert lb.BrainConf.load(None) == lb.BrainConf()
+# ---------------------------------------------------------------- 文件和电脑
+def test_conf_load_reads_text_bools_and_clamps():
+    c = lb.BrainConf.load({"enabled": "false", "mtp": "on", "ctx": 999999, "nope": 1, "port": "abc"})
+    assert c.enabled is False and c.mtp is True and c.ctx == 262144 and c.port == lb.PORT
+    assert lb.BrainConf.load({"ctx": -5}).ctx == 0 and lb.BrainConf.load(None) == lb.BrainConf()
 
 
-def test_command_has_the_speed_flags_and_a_minimal_fallback(tmp_path, files):
-    b, _ = make(tmp_path, files, parallel=2, batch=2048, kv_q8=True, extra="--threads 6")
-    cmd = b.command()
-    assert cmd[0].endswith(lb.exe_name())
-    for flag in ("--jinja", "--kv-unified", "--cache-reuse", "-ctk", "--alias"):
-        assert flag in cmd
-    assert cmd[cmd.index("--parallel") + 1] == "2" and cmd[cmd.index("-b") + 1] == "2048"
-    assert cmd[-2:] == ["--threads", "6"]
-    mini = b.command(minimal=True)
-    assert "--kv-unified" not in mini and "-ctk" not in mini and "--jinja" in mini
+def test_read_gguf_finds_moe_and_the_mtp_head(tmp_path):
+    a = lb.read_gguf(write_gguf(tmp_path / "a.gguf", mtp=True, big=False))
+    assert a["arch"] == "qwen35moe" and a["experts"] == 8 and a["blocks"] == 4 and a["ctx"] == 262144
+    assert a["mtp"] is True and a["title"] == "Qwen3.6-35B-A3B"
+    b = lb.read_gguf(write_gguf(tmp_path / "b.gguf", mtp=False, big=False))
+    assert b["mtp"] is False
+    (tmp_path / "bad.gguf").write_bytes(b"nope")
+    assert "error" in lb.read_gguf(tmp_path / "bad.gguf")
 
 
-def test_problem_explains_what_is_missing(tmp_path, files):
-    b, h = make(tmp_path, files)
-    assert b.problem() == ""
-    h["c"].gguf = ""
-    assert "GGUF" in b.problem()
-    h["c"].gguf = str(tmp_path / "nope.gguf")
-    assert "找不到" in b.problem()
-    h["c"].gguf, h["c"].engine = str(files[0]), str(tmp_path / "empty")
-    assert "引擎" in b.problem()
+def test_sidecars_pick_the_matching_vision_file_and_mtp_head(tmp_path):
+    m = write_gguf(tmp_path / "Qwen3.6-27B-Q4_K_M.gguf", big=False)
+    for n in ("mmproj-F32.gguf", "mmproj-F16.gguf", "mtp-Qwen3.6-27B-Q8_0.gguf"):
+        (tmp_path / n).write_bytes(b"GGUF")
+    s = lb.sidecars(m)
+    assert s["mmproj"].endswith("mmproj-F16.gguf") and s["mtp"].endswith("mtp-Qwen3.6-27B-Q8_0.gguf")
 
 
-# ---------------------------------------------------------------- 启动、让出显卡、重开
-def test_start_becomes_ready_and_stop_ends_the_process(tmp_path, files):
-    popen = Popen()
-    b, _ = make(tmp_path, files, popen=popen)
-    assert b.start(wait=True) == ""
-    assert b.status == lb.READY and len(popen.calls) == 1
-    assert b.info()["status_text"] == lb.STATUS_TEXT[lb.READY]
+def test_scan_skips_sidecars_and_later_split_parts(tmp_path):
+    root = tmp_path / "LocModel" / "models"
+    write_gguf(root / "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf")
+    write_gguf(root / "Qwen3.6-27B-Q4_K_M-mtp.gguf")             # 带 MTP 的完整模型：要列出来
+    for n in ("mmproj-F16.gguf", "mtp-Qwen3.6-Q8_0.gguf", "Big-00002-of-00002.gguf", "tiny.gguf"):
+        with open(root / n, "wb") as f:
+            f.truncate(lb.MIN_GGUF + 1 if n != "tiny.gguf" else 1000)
+    names = [f["name"] for f in lb.scan_ggufs([tmp_path])]
+    assert names == ["Qwen3.6-27B-Q4_K_M-mtp.gguf", "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"]
+
+
+def test_pick_model_prefers_what_fits_and_runs_fast(tmp_path):
+    moe = write_gguf(tmp_path / "moe.gguf", experts=8)
+    dense = write_gguf(tmp_path / "dense.gguf", experts=0)
+    found = [{"path": str(dense), "name": "dense.gguf"}, {"path": str(moe), "name": "moe.gguf"}]
+    best = lb.pick_model(found, {"vram_gb": 0.2, "ram_gb": 32})
+    assert best["name"] == "moe.gguf"                                  # 放不进显卡的稠密模型慢：选 MoE
+    assert lb.pick_model(found, {"vram_gb": 0.1, "ram_gb": 6.1}) is None             # 哪个都放不下
+    assert lb.recommend({"vram_gb": 16, "ram_gb": 32})["file"].endswith("Q4_K_XL.gguf")
+    assert lb.recommend({"vram_gb": 8, "ram_gb": 16})["file"].endswith("IQ3_XXS.gguf")
+    assert lb.recommend({"vram_gb": 4, "ram_gb": 8}) is None
+
+
+def test_parsers():
+    assert lb.parse_devices(DEVICES) == [{"id": "Vulkan0", "name": "AMD Radeon RX 9060 XT", "mib": 16304, "free": 15800}]
+    caps = lb.parse_caps(HELP)
+    assert caps["fit"] and caps["mtp"] and caps["kv_unified"] and caps["mmproj"]
+    assert not lb.parse_caps("--ctx-size N")["mtp"]
+    info = lb.parse_cmdline('"C:\\LocModel\\bin\\llama-server.exe" -m "D:\\models\\Qwen 3.6.gguf" --port 8686')
+    assert info["model"].endswith("Qwen 3.6.gguf") and info["exe"].endswith("llama-server.exe")
+    assert lb._app_name("C:\\Program Files\\LocModel\\bin\\llama-server.exe") == "LocModel"
+
+
+# ---------------------------------------------------------------- 打开就能用：自己准备、自己配
+def test_opening_it_prepares_everything_by_itself(env):
+    b, _, popen = make(env)
+    b.tick()
+    assert b.status == lb.READY, (b.status, b.error)
+    cmd = popen.calls[0]
+    assert cmd[cmd.index("-m") + 1] == str(env["model"])
+    assert "--fit-ctx" in cmd and "-c" not in cmd                        # 显存怎么分交给 llama.cpp
+    assert cmd[cmd.index("--spec-type") + 1] == "draft-mtp"              # 模型里有 MTP 头：打开
+    assert "--spec-draft-model" not in cmd
+    assert cmd[cmd.index("--mmproj") + 1].endswith("mmproj-F16.gguf")    # 旁边有看图文件：带上
+    assert '{"enable_thinking":false}' in cmd                            # 默认不想，要想的那句单独开
+    info = b.info()
+    assert info["vision"] and info["profile"]["mtp"] and info["model"]["source"] == "她在电脑上找到的"
+
+
+def test_mtp_sidecar_file_is_passed_as_draft(env):
+    plain = write_gguf(env["tmp"] / "m2" / "Qwen3.6-27B-Q4_K_M.gguf", mtp=False)
+    (plain.parent / "mtp-Qwen3.6-27B-Q8_0.gguf").write_bytes(b"GGUF")
+    b, _, popen = make(env, gguf=str(plain))
+    b.tick()
+    cmd = popen.calls[0]
+    assert cmd[cmd.index("--spec-draft-model") + 1].endswith("mtp-Qwen3.6-27B-Q8_0.gguf")
+    assert "--mmproj" not in cmd
+
+
+def test_when_it_cannot_start_it_drops_one_thing_at_a_time(env):
+    popen = Popen(fail=lambda cmd: "error: MTP failed\n" if "--spec-type" in cmd else "")
+    b, _, _ = make(env, popen=popen)
+    b.tick()
+    assert b.status == lb.READY
+    assert len(popen.calls) == 3
+    assert "-np" in popen.calls[0] and popen.calls[0][popen.calls[0].index("-np") + 1] == "2"
+    assert popen.calls[1][popen.calls[1].index("-np") + 1] == "1"        # MTP 一路
+    assert "--spec-type" not in popen.calls[2]                           # 再不行就不用 MTP
     b.stop()
-    assert popen.procs[0].terminated and b.status == lb.OFF
+    b.start()                                                            # 下次直接用能跑的那种
+    assert "--spec-type" not in popen.calls[-1] and len(popen.calls) == 4
 
 
-def test_tick_yields_to_ue_and_comes_back(tmp_path, files):
-    popen, heavy = Popen(), Heavy()
-    b, _ = make(tmp_path, files, popen=popen, heavy=heavy)
-    b.start(wait=True)
+def test_no_engine_means_she_downloads_one(env, monkeypatch):
+    import shutil
+    shutil.rmtree(env["engine"])
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(f"build/bin/{lb.exe_name()}", "binary")
+    data = buf.getvalue()
+    monkeypatch.setattr(lb, "asset_patterns", lambda nvidia=None: [("bin-win-vulkan-x64.zip", "")])
+    _, server = server_transport()
+
+    def handler(req):
+        if req.url.host == "api.github.com":
+            return httpx.Response(200, json=[
+                {"tag_name": "v1.1.0", "assets": [{"name": "nightly-tag.txt", "browser_download_url": "x", "size": 1}]},
+                {"tag_name": "b12833", "assets": [
+                    {"name": "llama-b12833-bin-win-vulkan-x64.zip", "browser_download_url": "https://dl.example/e.zip",
+                     "size": len(data)}]}])
+        if req.url.host == "dl.example":
+            return httpx.Response(200, content=data, headers={"content-length": str(len(data))})
+        return server.handle_request(req)
+    b, _, popen = make(env)
+    b.transport = httpx.MockTransport(handler)
+    b.tick()
+    assert b.engine_path() is not None and "b12833" in str(b.engine_path())
+    assert b.status == lb.READY and popen.calls
+
+
+def test_nvidia_gets_cuda_with_its_runtime(monkeypatch):
+    monkeypatch.setattr(lb.sys, "platform", "win32")
+    pats = lb.asset_patterns(nvidia=True)
+    assert pats[0] == ("bin-win-cuda-12.4-x64.zip", "cudart-llama-bin-win-cuda-12.4-x64.zip")
+    assert lb.asset_patterns(nvidia=False)[0][0] == "bin-win-vulkan-x64.zip"
+
+
+def test_locmodel_running_means_wait_then_take_over_its_model(env):
+    other = write_gguf(env["tmp"] / "LocModel" / "models" / "Qwen3.6-35B-A3B-Q4_K_M.gguf")
+    procs = [{"pid": 77, "exe": "C:\\Program Files\\LocModel\\bin\\llama-server.exe",
+              "cmd": f'llama-server.exe -m "{other}" --port 8686'}]
+    b, _, popen = make(env, procs=procs)
+    b.tick()
+    assert b.status == lb.WAITING and "LocModel" in b.error and not popen.calls
+    procs.clear()
+    b._foreign_at = 0
+    b.tick()
+    assert b.status == lb.READY
+    cmd = popen.calls[0]
+    assert cmd[cmd.index("-m") + 1] == str(other)                       # 接着用 LocModel 下好的模型
+
+
+def test_no_model_anywhere_suggests_one_to_download(env):
+    env["model"].unlink()
+    b, _, popen = make(env)
+    b.tick()
+    assert b.status == lb.FAILED and "下载推荐的模型" in b.error and not popen.calls
+    assert b.info()["recommend"]["repo"] == "unsloth/Qwen3.6-35B-A3B-MTP-GGUF"
+    b.tick()
+    assert not popen.calls                                               # 隔一分钟才再看，不来回闪
+
+
+def test_download_model_resumes_and_falls_back_to_the_mirror(env):
+    seen = []
+
+    def handler(req):
+        seen.append((req.url.host, req.headers.get("range")))
+        if req.url.host == "huggingface.co":
+            raise httpx.ConnectError("blocked")
+        body = b"0123456789"
+        if req.headers.get("range") == "bytes=4-":
+            return httpx.Response(206, content=body[4:], headers={"content-length": "6"})
+        return httpx.Response(200, content=body, headers={"content-length": "10"})
+    b, _, _ = make(env)
+    b.transport = httpx.MockTransport(handler)
+    rec = dict(lb.RECOMMEND[1])
+    part = b.root / "models" / (rec["file"] + ".part")
+    part.parent.mkdir(parents=True, exist_ok=True)
+    part.write_bytes(b"0123")                                           # 上次下了一半
+    job = b.download_model(rec, wait=True)
+    assert job["error"] == "", job
+    assert (b.root / "models" / rec["file"]).read_bytes() == b"0123456789"
+    assert (b.root / "models" / rec["mmproj"]).exists()
+    assert ("hf-mirror.com", "bytes=4-") in seen
+    assert b._state["model"].endswith(rec["file"])
+
+
+# ---------------------------------------------------------------- 让出显卡、重开
+def test_yields_to_ue_and_comes_back(env):
+    heavy = Heavy()
+    b, _, popen = make(env, heavy=heavy)
+    b.tick()
     heavy.name = "UnrealEditor.exe"
-    assert b.tick() == lb.YIELDED
-    assert popen.procs[0].terminated and "UnrealEditor" in b.error
-    assert b.tick() == lb.YIELDED and len(popen.calls) == 1        # UE 还开着：不重开
+    assert b.tick() == lb.YIELDED and popen.procs[0].terminated
+    assert b.tick() == lb.YIELDED and len(popen.calls) == 1
     heavy.name = ""
     b.tick()
-    assert len(popen.calls) == 2                                     # UE 关了：自己开起来
+    assert b.status == lb.READY and len(popen.calls) == 2
 
 
-def test_yield_can_be_turned_off(tmp_path, files):
-    heavy = Heavy()
-    heavy.name = "UnrealEditor.exe"
-    b, _ = make(tmp_path, files, heavy=heavy, yield_to_heavy=False)
-    b.start(wait=True)
-    assert b.tick() == lb.READY
-
-
-def test_disabled_stops_it(tmp_path, files):
-    popen = Popen()
-    b, h = make(tmp_path, files, popen=popen)
-    b.start(wait=True)
-    h["c"].enabled = False
-    assert b.tick() == lb.OFF and popen.procs[0].terminated
-
-
-def test_crash_restarts_but_not_forever(tmp_path, files):
-    popen = Popen()
-    b, _ = make(tmp_path, files, popen=popen)
-    b.start(wait=True)
+def test_disabled_stops_it_and_crashes_restart_but_not_forever(env):
+    b, h, popen = make(env)
+    b.tick()
     for _ in range(lb.RESTART_LIMIT):
-        b.proc.code = 1                         # 意外退出
-        b.status = lb.READY
+        b.proc.code = 1
         b.tick()
-        b._wait_ready()
     n = len(popen.calls)
     assert n == 1 + lb.RESTART_LIMIT
     b.proc.code = 1
     assert b.tick() == lb.FAILED and len(popen.calls) == n and "反复" in b.error
-    b.restart()                                 # 他点“重新启动”：重新算
+    b.restart()
     assert len(popen.calls) == n + 1
+    h["c"].enabled = False
+    assert b.tick() == lb.OFF and popen.procs[-1].terminated
 
 
-def test_old_engine_falls_back_to_minimal_flags(tmp_path, files):
-    popen = Popen(plan=[(1, "error: unknown argument: --kv-unified\n"), (None, "")])
-    b, _ = make(tmp_path, files, popen=popen)
-    b.start(wait=True)
-    deadline = time.time() + 5
-    while b.status != lb.READY and time.time() < deadline:
-        time.sleep(0.05)
-    assert len(popen.calls) == 2
-    assert "--kv-unified" in popen.calls[0] and "--kv-unified" not in popen.calls[1]
-    assert b.status == lb.READY and b.info()["minimal"]
+# ---------------------------------------------------------------- 自己试哪种最快
+def test_tuning_keeps_the_fastest_setting(env):
+    def speed(args):           # MTP 写得快，大批次读得快
+        tg = 40.0 if "--spec-type" in args else 25.0
+        pp = 600.0 if args[args.index("-ub") + 1] == "2048" else 300.0
+        return pp, tg
+    b, h, popen = make(env, speed=speed)
+    b.tick()
+    assert b.status == lb.READY and not b.tuned()
+    h["idle"] = True
+    b.tick()                                    # 他不在：试一遍
+    assert b.tuned()
+    best = b._state["tune"][b.tune_key()]["best"]
+    assert best["mtp"] and best["ubatch"] == 2048
+    assert b.profile == lb.Profile(**best) and b.status == lb.READY
+    assert len(b.info()["results"]) == 4
+    n = len(popen.calls)
+    b.tick()
+    assert len(popen.calls) == n                # 试过了不再试
 
 
-def test_engine_exit_is_reported_with_the_log(tmp_path, files):
-    popen = Popen(plan=[(1, "loading model\nerror: out of memory\n")])
-    b, _ = make(tmp_path, files, popen=popen)
-    b.start(wait=True)
-    assert b.status == lb.FAILED and "out of memory" in b.error
+def test_tuning_stops_when_he_comes_back(env):
+    b, h, popen = make(env)
+    b.tick()
+    calls = {"n": 0}
 
-
-# ---------------------------------------------------------------- 找模型文件、下载引擎
-def test_scan_ggufs_lists_chat_models_only(tmp_path):
-    root = tmp_path / "LocModel" / "models"
-    root.mkdir(parents=True)
-
-    def big(name, size=lb.MIN_GGUF + 1):
-        with open(root / name, "wb") as f:
-            f.truncate(size)                  # 稀疏文件：不真占硬盘
-
-    big("Qwen3.6-35B-A3B-Q4_K_M.gguf")
-    big("mmproj-Qwen3.6-F16.gguf")
-    big("tiny.gguf", 1000)
-    big("Big-Model-00001-of-00002.gguf")
-    big("Big-Model-00002-of-00002.gguf")
-    found = lb.scan_ggufs([tmp_path])
-    assert [f["name"] for f in found] == ["Big-Model-00001-of-00002.gguf", "Qwen3.6-35B-A3B-Q4_K_M.gguf"]
-
-
-def test_download_engine_from_github_release(tmp_path):
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as z:
-        z.writestr(f"build/bin/{lb.exe_name()}", "binary")
-        z.writestr("build/bin/ggml-vulkan.dll", "dll")
-    data = buf.getvalue()
-    names = [p for p in lb.asset_patterns()]
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        if req.url.host == "api.github.com":
-            return httpx.Response(200, json={"tag_name": "b9999", "assets": [
-                {"name": "llama-b9999-bin-other.zip", "browser_download_url": "https://x/other.zip", "size": 1},
-                {"name": f"llama-b9999-{names[0]}", "browser_download_url": "https://dl.example/engine.zip",
-                 "size": len(data)}]})
-        return httpx.Response(200, content=data, headers={"content-length": str(len(data))})
-
-    b = lb.LocalBrain(tmp_path, lambda: lb.BrainConf(), transport=httpx.MockTransport(handler))
-    job = b.download_engine(wait=True)
-    assert job["error"] == "" and job["done"].endswith(lb.exe_name())
-    assert "b9999" in job["done"] and b.engine_path() is not None
+    def idle():
+        calls["n"] += 1
+        return calls["n"] <= 2                  # 试第二种的时候他回来了
+    b.idle = idle
+    b.tune()
+    assert not b.tuned() and b.status == lb.READY
 
 
 # ---------------------------------------------------------------- 每句话想不想
@@ -251,15 +400,19 @@ def capture(status_first=200, body_first=None):
     return seen, httpx.MockTransport(handler)
 
 
-def test_local_requests_carry_the_thinking_switch():
+def test_local_requests_carry_the_thinking_switch_and_budget():
     seen, t = capture()
     c = OpenAICompatibleClient(Settings(base_url="http://127.0.0.1:8091/v1", model=lb.ALIAS), transport=t)
     thinking(False, lambda: c.chat([{"role": "user", "content": "嗨"}]))
-    thinking(True, lambda: c.chat([{"role": "user", "content": "嗨"}]))
+    thinking(True, lambda: c.chat([{"role": "user", "content": "嗨"}]), 1200)
     c.chat([{"role": "user", "content": "嗨"}])
-    assert seen[0]["chat_template_kwargs"] == {"enable_thinking": False}
-    assert seen[1]["chat_template_kwargs"] == {"enable_thinking": True}
-    assert "chat_template_kwargs" not in seen[2]                       # 没说：跟着模型程序自己的设置
+    assert seen[0]["chat_template_kwargs"] == {"enable_thinking": False} and "thinking_budget_tokens" not in seen[0]
+    assert seen[1]["chat_template_kwargs"] == {"enable_thinking": True} and seen[1]["thinking_budget_tokens"] == 1200
+    assert "chat_template_kwargs" not in seen[2]
+    seen2, t2 = capture()
+    other = OpenAICompatibleClient(Settings(base_url="http://127.0.0.1:1234/v1", model="qwen"), transport=t2)
+    thinking(True, lambda: other.chat([{"role": "user", "content": "嗨"}]), 1200)
+    assert "thinking_budget_tokens" not in seen2[0]                      # 想多久只告诉自己运行的本机大脑
 
 
 def test_cloud_requests_never_carry_it():
@@ -270,22 +423,19 @@ def test_cloud_requests_never_carry_it():
     assert "chat_template_kwargs" not in seen[0]
 
 
-def test_a_server_that_rejects_it_gets_one_retry_without(tmp_path):
+def test_a_server_that_rejects_it_gets_one_retry_without():
     seen, t = capture(400, {"error": {"message": "Unrecognized request argument: chat_template_kwargs"}})
     c = OpenAICompatibleClient(Settings(base_url="http://127.0.0.1:1234/v1", model="m"), transport=t, retry_waits=())
     r = thinking(False, lambda: c.chat([{"role": "user", "content": "嗨"}]))
     assert r["content"] == "好" and "chat_template_kwargs" not in seen[1]
     thinking(False, lambda: c.chat([{"role": "user", "content": "嗨"}]))
-    assert "chat_template_kwargs" not in seen[2]                       # 记住了：以后不带
+    assert "chat_template_kwargs" not in seen[2]
 
 
 def test_needs_thought_heuristic():
-    assert not needs_thought("今天好累啊")
-    assert not needs_thought("晚安～")
-    assert needs_thought("这两个方案哪个好？")
-    assert needs_thought("帮我算一下 128*3 是多少")
-    assert needs_thought("为什么我总是睡不好")
-    assert needs_thought("长" * 130)
+    assert not needs_thought("今天好累啊") and not needs_thought("晚安～")
+    assert needs_thought("这两个方案哪个好？") and needs_thought("帮我算一下 128*3 是多少")
+    assert needs_thought("为什么我总是睡不好") and needs_thought("长" * 130)
 
 
 def test_agent_think_mode_follows_the_setting():
@@ -293,7 +443,7 @@ def test_agent_think_mode_follows_the_setting():
 
     from yuandai.agent import Agent
     fake = SimpleNamespace(settings=SimpleNamespace(thinking="auto"))
-    assert Agent._think_mode(fake, True) is True and Agent._think_mode(fake, False) is False
+    assert Agent._think_mode(fake, "chat") is True and Agent._think_mode(fake, False) is False
     fake.settings.thinking = "off"
     assert Agent._think_mode(fake, True) is False
     fake.settings.thinking = "on"
@@ -302,20 +452,24 @@ def test_agent_think_mode_follows_the_setting():
     assert Agent._think_mode(fake, True) is None
 
 
-# ---------------------------------------------------------------- 设置页
+# ---------------------------------------------------------------- 设置页：一个开关
 @pytest.fixture
-def app_state(tmp_path):
+def app_state(env):
     from yuandai.server import AppState, create_app
-    work = tmp_path / "work"
+    tmp = env["tmp"]
+    work = tmp / "work"
     work.mkdir()
-    cfg = tmp_path / "config.yaml"
-    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
-    s = AppState(config_path=cfg, env_path=tmp_path / ".env", local_path=tmp_path / "data" / "settings.local.yaml",
-                 environ={})
+    cfg = tmp / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp / 'data'}\n", encoding="utf-8")
+    s = AppState(config_path=cfg, env_path=tmp / ".env", local_path=tmp / "data" / "settings.local.yaml", environ={})
     s.mind_every = None
     s.brain_every = 0
     s.brain_popen = Popen()
-    s.brain_transport = httpx.MockTransport(healthy)
+    s.brain_transport = server_transport()[1]
+    s.brain_runner = runner
+    s.brain_processes = lambda: []
+    s.brain_hardware = lambda: {"gpu": "RX 9060 XT", "vram_gb": 15.9, "ram_gb": 31.9}
+    s.brain_roots = lambda: [tmp / "models"]
     s.brain = None
     s.reload()
     app = create_app(s, transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []})))
@@ -323,31 +477,28 @@ def app_state(tmp_path):
         yield s, c
 
 
-def test_brain_settings_save_start_and_use(app_state, files):
+def test_one_switch_turns_it_on_and_switches_the_models(app_state, env):
     st, c = app_state
-    gguf, engine = files
     info = c.get("/api/brain").json()
-    assert info["status"] == lb.OFF and info["model"] == lb.ALIAS and info["thinking"] == "auto"
-    r = c.post("/api/brain", json={"gguf": str(gguf) + "x"})
-    assert r.status_code == 400 and "找不到" in r.json()["detail"]
-    r = c.post("/api/brain", json={"enabled": True, "gguf": str(gguf), "engine": str(engine), "thinking": "off",
-                                   "ctx": 16384})
-    assert r.status_code == 200, r.text
-    assert st.settings.brain.enabled and st.settings.brain.ctx == 16384 and st.settings.thinking == "off"
-    deadline = time.time() + 5
-    while st.brain.status != lb.READY and time.time() < deadline:
-        time.sleep(0.05)
-    assert st.brain.status == lb.READY and st.brain_popen.calls
-    assert c.get("/api/brain").json()["used_by"] == []
-    r = c.post("/api/brain/use", json={"roles": ["main", "strong", "background"]})
+    assert info["status"] == lb.OFF and info["thinking"] == "auto" and info["used_by"] == []
+    r = c.post("/api/brain", json={"enabled": True})
     assert r.status_code == 200, r.text
     assert st.settings.base_url == "http://127.0.0.1:8091/v1" and st.settings.model == lb.ALIAS
     assert r.json()["used_by"] == ["日常", "复杂任务", "后台的事"]
+    deadline = time.time() + 5
+    while st.brain.status != lb.READY and time.time() < deadline:
+        time.sleep(0.05)
+    assert st.brain.status == lb.READY, (st.brain.status, st.brain.error)
+    info = c.get("/api/brain").json()
+    assert info["model"]["name"] == env["model"].name and info["vision"] and info["profile"]["mtp"]
+    r = c.post("/api/brain", json={"thinking": "off"})
+    assert r.status_code == 200 and st.settings.thinking == "off"
+    r = c.post("/api/brain", json={"gguf": str(env["model"]) + "x"})
+    assert r.status_code == 400
     r = c.post("/api/brain", json={"enabled": False})
     assert r.status_code == 200 and st.brain.status == lb.OFF
 
 
 def test_brain_provider_is_listed(app_state):
     _, c = app_state
-    ids = [p["id"] for p in c.get("/api/state").json()["providers"]]
-    assert "yuandai" in ids
+    assert "yuandai" in [p["id"] for p in c.get("/api/state").json()["providers"]]

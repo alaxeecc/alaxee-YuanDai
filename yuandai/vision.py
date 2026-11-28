@@ -146,7 +146,9 @@ class Looker:
         url = f"data:{MIME.get(ext, 'image/png')};base64,{base64.b64encode(data).decode('ascii')}"
         msg = {"role": "user", "content": [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": url}}]}
         llm = self.llm_getter()
-        resp = as_purpose("看图", lambda: llm.chat([msg], None))
+        from .models import thinking
+        # 描述图片不用想：本机模型想一遍要多等半分钟
+        resp = thinking(False, lambda: as_purpose("看图", lambda: llm.chat([msg], None)))
         text = str((resp or {}).get("content") or "").strip()
         if not text:
             raise RuntimeError("看图的模型没有回答")

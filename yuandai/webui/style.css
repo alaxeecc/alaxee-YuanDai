@@ -1281,3 +1281,8 @@ a.msg-file:hover { border-color: var(--accent); }
 @keyframes brainPulse { 50% { opacity: .35; transform: scale(.8); } }
 .brain-log { max-height: 220px; overflow: auto; font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-all;
   background: rgba(0,0,0,.18); border-radius: 8px; padding: 8px 10px; margin: 6px 0 0; }
+.brain-facts { display: grid; gap: 6px; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); }
+.brain-fact { display: flex; gap: 10px; align-items: baseline; font-size: 13px; }
+.brain-fact > span { flex: none; min-width: 4.5em; }
+.brain-progress { font-size: 12.5px; margin: 0 0 10px; color: var(--accent); }
+.brain-status[data-state="preparing"] .brain-dot, .brain-status[data-state="waiting"] .brain-dot { background: #e0b04a; animation: brainPulse 1.6s ease-in-out infinite; }

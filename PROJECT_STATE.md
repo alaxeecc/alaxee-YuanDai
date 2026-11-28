@@ -398,3 +398,26 @@
   - 后台整理记忆、她过日子的调用不经过 Agent：不带开关，跟着模型程序默认。
 - 没在真 Windows 上跑过：Vulkan 包解压、CREATE_NO_WINDOW、dll 路径（cwd 设成引擎文件夹）、首次加载时间。
 - 测试 `tests/test_local_brain.py` 19 个（假的进程和网络）；全部 723 passed。
+
+## 2026-11-28 · 本机大脑不用调参数：自己配、自己试、MTP、看图（#64）
+
+- 他问：“你确定完善吗，要设置参数要推理引擎等等，不要让我去调一堆参数，还有 MTP，看图。”
+- 现在设置页只有一个开关（设置 → 模型与花费 → 本机大脑），打开后：
+  - **引擎**：没有就自己下（GitHub ggml-org/llama.cpp 构建；现在构建都标成 prerelease，releases/latest 只剩一个 v1.1.0 空壳，所以查 releases 列表）。
+    NVIDIA 下 win-cuda-12.4 + cudart；AMD/Intel 下 Vulkan。每周他不在时查新版，换了引擎自动重新试速度。LocModel 的引擎在自己的下好前可以借用。
+  - **模型**：他指定的 → LocModel 等程序正在用的（读进程命令行里的 -m，Windows 用 PowerShell Get-CimInstance）→ 上次挑的 → 扫电脑（60 秒）按显存+内存挑
+    （放得下、MoE 或整个进显卡、有 MTP、大一点）。都没有：推荐 unsloth/Qwen3.6-35B-A3B-MTP-GGUF（Q4_K_XL / IQ3_XXS，带 mmproj-F16），
+    点一下下载（huggingface.co 不通换 hf-mirror.com，断点续传，存 data/brain/models）。
+  - **读 GGUF 文件头**（不读权重）：架构、层数、专家数、上下文；MTP 头 = 有 blk.{n-1}.nextn.eh_proj.weight 张量（和 llama.cpp 判断方法一样）。
+  - **MTP**：文件里有 MTP 头 → --spec-type draft-mtp --spec-draft-n-max 2；旁边有 mtp-*.gguf → 再加 --spec-draft-model。
+  - **看图**：旁边有 mmproj → --mmproj（F16 优先、名字最像的）。看图描述那次不想（vision.py 用 thinking(False)）。
+  - **参数**：--fit on --fit-ctx 32768（不写 -c，显存怎么分交给 llama.cpp）、-np 2 --kv-unified、-fa on、-b 2048、KV q8、--cache-reuse 256、
+    --chat-template-kwargs {"enable_thinking":false}（后台的事默认不想，要想的那句请求里单独开）。用 --help 看引擎认哪些参数再加。
+  - **起不来少开一样再试**：MTP 两路 → MTP 一路 → 不用 MTP → 不看图 → 小批次 → 最基本参数；能跑的那种记在 data/brain/state.json，下次直接用。
+  - **自己试速度**：他离开 5 分钟以上时把（MTP 开/关）×（-ub 512/2048）各起一次，用一段约 1500 字提示 + 写 128 字测（llama-server 的 timings），
+    按“平常一句的秒数”（1500/读速 + 150/写速）留最快的；他回来就停，下次接着试。设置页显示实测速度。
+  - **LocModel 开着**：等它关（两个一起开显存不够），状态写“LocModel 还开着，关掉它我就接手”，接手时用它的模型。
+  - 打开开关时日常、复杂任务、后台自动改用本机大脑，备用不变。
+- 聊天里要动脑的一句：想，但最多 1200 个字（thinking_budget_tokens，只发给本机大脑）；做事不限。
+- 没在真 Windows / 真 llama-server 上跑过（沙箱下不了 GitHub 的构建文件）：参数名对照了 llama.cpp 当前源码（arg.cpp、speculative.cpp、server-common.cpp）。
+- 测试 test_local_brain.py 25 个（假 GGUF、假进程、假网络）；全部 729 passed。
