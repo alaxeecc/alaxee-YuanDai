@@ -575,9 +575,31 @@ let running = false;
 function hideEmpty() { $("#empty").hidden = true; }
 function scrollDown() { const m = $("#messages"); m.scrollTop = m.scrollHeight; }
 
-function addUser(text, isVoice, images) {
+function fileRel(f) {
+  // 存好的文件路径 → /api/files/ 后面那段（日期/文件名）
+  const parts = String((f && (f.rel || f.path)) || "").split(/[\\/]/);
+  return parts.slice(-2).map(encodeURIComponent).join("/");
+}
+function fileChip(f, tag) {
+  const a = el(tag || "a", "msg-file" + (f.error ? " neg" : ""));
+  if (!tag) { a.href = "/api/files/" + fileRel(f); a.target = "_blank"; a.rel = "noopener"; }
+  a.append(el("span", "msg-file-ico", (String(f.name).split(".").pop() || "").slice(0, 4).toUpperCase() || "FILE"));
+  const t = el("span", "msg-file-text");
+  t.append(el("span", "msg-file-name", f.name), el("small", "", f.error ? "读不了" : (f.summary || f.size_text || "")));
+  a.append(t);
+  if (f.error) a.title = f.error;
+  return a;
+}
+
+function addUser(text, isVoice, images, files) {
   hideEmpty();
   const row = el("div", "msg user");
+  if (files && files.length) {
+    // 他发的文件：文件名卡片排在话的上面，点开是原文件
+    const box = el("div", "msg-images msg-files");
+    for (const f of files) box.append(fileChip(f));
+    row.append(box);
+  }
   if (images && images.length) {
     // 他发的图：小图排在话的上面，点开看大图
     const box = el("div", "msg-images");
@@ -770,6 +792,15 @@ function handleEvent(turn, ev) {
       }
       if (shots.length) t.d.open = true;
     }
+  } else if (ev.type === "attach") {
+    // 她在读你发的文件
+    if (ev.state === "reading") {
+      turn.reading = el("div", "thought look-note", `正在读 ${ev.name}…`);
+      turn.steps.append(turn.reading);
+    } else if (turn.reading) {
+      turn.reading.textContent = `读了 ${ev.name}` + (ev.summary ? `（${ev.summary}）` : "");
+      turn.reading = null;
+    }
   } else if (ev.type === "look") {
     // 她在看你发的图
     if (ev.state === "looking") {
@@ -866,30 +897,36 @@ async function streamTurn(url, body, turn) {
 async function send(text) {
   text = text.trim();
   if (running) return;
-  if (pendingImages.some((p) => !p.name)) return toast("图片还在传，稍等一下", true);
+  if (pendingImages.some((p) => !p.name) || pendingFiles.some((p) => !p.path)) return toast("还在传，稍等一下", true);
   const images = pendingImages.map((p) => p.name);
-  if (!text && !images.length) return;
+  const files = pendingFiles.map((p) => p.path);
+  if (!text && !images.length && !files.length) return;
   if (!state.configured) { toast("先选一个模型吧", true); showView("settings"); return; }
-  addUser(text || (images.length > 1 ? `（发来 ${images.length} 张图片）` : "（发来一张图片）"), false, images);
+  const shown = text || (images.length ? (images.length > 1 ? `（发来 ${images.length} 张图片）` : "（发来一张图片）")
+    : `（发来文件：${pendingFiles.map((p) => p.name).join("、")}）`);
+  addUser(shown, false, images, pendingFiles.map((p) => ({ name: p.name, rel: p.path, size_text: p.size_text })));
   $("#input").value = ""; autoGrow();
   clearPendingImages();
   const turn = addAssistant();
   turn.goal = text;
-  await streamTurn("/api/chat", { message: text, images }, turn);
+  await streamTurn("/api/chat", { message: text, images, files }, turn);
 }
 
 // ---------------------------------------------------------------- 发图片：选、粘贴、拖进来
 const MAX_IMAGES = 6;
 let pendingImages = [];          // [{name, url, box}]：name 是传好以后服务给的文件名
+let pendingFiles = [];           // [{name, path, size_text}]：path 是传好以后服务给的相对路径（日期/文件名）
+const MAX_FILES = 6;
 function clearPendingImages() {
   for (const p of pendingImages) URL.revokeObjectURL(p.url);
   pendingImages = [];
+  pendingFiles = [];
   renderPendingImages();
 }
 function renderPendingImages() {
   const tray = $("#pending-images");
   tray.innerHTML = "";
-  tray.hidden = !pendingImages.length;
+  tray.hidden = !pendingImages.length && !pendingFiles.length;
   for (const p of pendingImages) {
     const box = el("div", "pending-image" + (p.name ? "" : " uploading"));
     const img = el("img"); img.src = p.url; img.alt = "要发的图片";
@@ -898,6 +935,36 @@ function renderPendingImages() {
     box.append(img, x);
     tray.append(box);
   }
+  for (const p of pendingFiles) {
+    const box = el("div", "pending-file" + (p.path ? "" : " uploading"));
+    box.append(fileChip(p, "div"));
+    const x = el("button", "pending-remove", "×"); x.type = "button"; x.title = "不发这个文件";
+    x.addEventListener("click", () => { pendingFiles = pendingFiles.filter((q) => q !== p); renderPendingImages(); });
+    box.append(x);
+    tray.append(box);
+  }
+}
+async function addAnyFiles(files) {
+  // 图片走看图；别的（文档、表格、文本……）存好，发送时她会读
+  files = [...files];
+  const isImg = (f) => /^image\/(png|jpe?g|webp|gif)$/.test(f.type);
+  if (files.some(isImg)) await addImageFiles(files.filter(isImg));
+  for (const f of files.filter((f) => !isImg(f))) {
+    if (pendingFiles.length >= MAX_FILES) { toast(`一次最多发 ${MAX_FILES} 个文件`, true); break; }
+    if (f.size > 50 * 1024 * 1024) { toast(`${f.name} 太大了（最大 50 MB）`, true); continue; }
+    const p = { name: f.name, path: "", size_text: "上传中…" };
+    pendingFiles.push(p);
+    renderPendingImages();
+    try {
+      const r = await api("/api/files", { name: f.name, data: await readAsDataURL(f) });
+      Object.assign(p, { path: r.path, name: r.name, size_text: r.size_text });
+    } catch (e) {
+      toast(`${f.name} 没传上：` + e.message, true);
+      pendingFiles = pendingFiles.filter((q) => q !== p);
+    }
+    renderPendingImages();
+  }
+  $("#input").focus();
 }
 function readAsDataURL(file) {
   return new Promise((resolve, reject) => {
@@ -928,10 +995,10 @@ async function addImageFiles(files) {
   return true;
 }
 $("#image-btn").addEventListener("click", () => $("#image-file").click());
-$("#image-file").addEventListener("change", async (e) => { await addImageFiles(e.target.files); e.target.value = ""; });
+$("#image-file").addEventListener("change", async (e) => { const fs = [...e.target.files]; e.target.value = ""; await addAnyFiles(fs); });
 $("#input").addEventListener("paste", (e) => {
   const files = [...(e.clipboardData ? e.clipboardData.files : [])];
-  if (files.some((f) => f.type.startsWith("image/"))) { e.preventDefault(); addImageFiles(files); }
+  if (files.length) { e.preventDefault(); addAnyFiles(files); }
 });
 for (const target of ["#messages", "#composer"]) {
   const t = $(target);
@@ -941,7 +1008,7 @@ for (const target of ["#messages", "#composer"]) {
   t.addEventListener("dragleave", () => $("#composer").classList.remove("dropping"));
   t.addEventListener("drop", (e) => {
     $("#composer").classList.remove("dropping");
-    if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); addImageFiles(e.dataTransfer.files); }
+    if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); addAnyFiles(e.dataTransfer.files); }
   });
 }
 
@@ -983,7 +1050,7 @@ async function loadHistory() {
   const r = await api("/api/history");
   currentChat = r.chat_id || "";
   r.messages.forEach((m, i) => {
-    if (m.role === "user") addUser(m.content, false, m.images);
+    if (m.role === "user") addUser(m.content, false, m.images, m.files);
     else if (m.role === "assistant" && m.proactive) addProactive(m.content, m.proactive.id, !!m.proactive.reminder);
     else if (m.role === "assistant" && m.error) {
       // 没做成的那一轮：照样显示你说的话和原因；是这段对话的最后一条时，还能接着做

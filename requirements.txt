@@ -9,3 +9,5 @@ websockets>=12
 mcp>=2.3,<3
 # 桌面版的托盘图标（只在 Windows 上装；会顺带装上 Pillow 画图标）
 pystray>=0.19.5; sys_platform == "win32"
+# 读 PDF（纯 Python，documents.py）；Word / Excel / PPT 用 Python 自带的 zip / XML 读，不用另外装
+pypdf>=5

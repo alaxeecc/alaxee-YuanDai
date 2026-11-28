@@ -12,9 +12,11 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 from .config import Settings
+from .documents import MAX_FILES
 from .context import Compactor, default_budget
 from .gestures import _LINE as GESTURE_LINE, split_gesture
 from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, day_label, format_memory_prompt, week_calendar,
@@ -400,6 +402,7 @@ class Agent:
         self._look_tool = image_tool(lambda: self.looker)
         self.tools.add_provider(lambda: [self._look_tool] if self.looker is not None else [])
         self._turn_images: list[dict] | None = None
+        self._turn_files: list[dict] | None = None      # 他这句话带的文件（documents.py）
         # 这次聊天更早那段话的笔记（conversation.py）：服务里给它后台模型；没有就只用每句的开头顶着
         from .conversation import EarlierNotes
         self.earlier = EarlierNotes()
@@ -554,15 +557,18 @@ class Agent:
         should_stop: Callable[[], bool] | None = None,
         voice: bool = False,
         images: list[str] | None = None,
+        files: list[str] | None = None,
     ) -> RunResult:
         """处理一条用户输入，内部循环直到模型给出最终回答、触顶预算或被用户停止。
         images：他这句话带的图片（data/media 里的文件名）；回答前先看一遍（vision.Looker.describe）。
+        files：他这句话带的文件（存好的完整路径）；文档转成文字跟着这句话给她（documents.py）。
 
         每条输入是一个任务：有编号、有按顺序的事件记录，每一步之后存检查点，
         中断后可以用 resume() 接着做。
         """
         emit = on_step or (lambda _s: None)
         self._turn_images = self.look(images or [], user_input, emit) or None
+        self._turn_files = self.read_files(files or [], emit) or None
 
         # 长期记忆放在系统提示里（记忆不多时全部放进去，多了按和这句话的相关程度挑）
         _, related = self.memory_prompt(user_input)
@@ -585,7 +591,9 @@ class Agent:
             background = (head + "\n" + gap + sep + rest) if head.startswith("此刻") else (gap + "\n\n" + background if background else gap)
         background = notes + background
         from .vision import seen_block
-        spoken = user_input + ("\n\n" + seen_block(self._turn_images) if self._turn_images else "")
+        from .documents import attach_block
+        spoken = user_input + ("\n\n" + seen_block(self._turn_images) if self._turn_images else "") \
+            + ("\n\n" + attach_block(self._turn_files) if self._turn_files else "")
         said = f"{spoken}\n\n{BACKGROUND_HEAD}\n{background}" if background else spoken
         messages = [{"role": "system", "content": self.system_prompt(voice=voice, query=user_input, dynamic=False)}] \
             + context + [{"role": "user", "content": said}]
@@ -619,6 +627,28 @@ class Agent:
                 emit(StepRecord("look", {"name": name, "state": "done", "seen": seen[:200]}))
         return out
 
+    def read_files(self, paths: list[str], emit: Callable[[StepRecord], None] | None = None) -> list[dict]:
+        """他发来的文件：转成文字（documents.read_attached）。返回的每项带 text（全文，只用在这一句里）。"""
+        from .documents import read_attached
+        out = []
+        for path in paths[:MAX_FILES]:
+            if emit is not None:
+                emit(StepRecord("attach", {"name": Path(path).name, "state": "reading"}))
+            try:
+                info = read_attached(Path(path))
+            except Exception as e:  # noqa: BLE001 — 一个文件出问题不能让整句话失败
+                info = {"name": Path(path).name, "path": str(path), "size": 0, "kind": "文件", "summary": "",
+                        "text": "", "note": "", "error": f"读不了：{type(e).__name__}"}
+            out.append(info)
+            if emit is not None:
+                emit(StepRecord("attach", {"name": info["name"], "state": "done",
+                                                       "summary": info.get("summary") or info.get("error")}))
+        return out
+
+    def _files_kept(self) -> list[dict]:
+        """记进对话里的文件信息（不带全文：以前的话里只说是什么、在哪）。"""
+        return [{k: v for k, v in f.items() if k != "text"} for f in (self._turn_files or [])]
+
     def note_earlier(self) -> None:
         """说完一句：刚滑出窗口的话，后台并进“这次聊天前面说过的”笔记（不让回答变慢）。"""
         try:
@@ -644,6 +674,7 @@ class Agent:
         self.last_lessons = []           # 接着做的任务：这一轮没有重新挑方法
         # 接着做的：他这句话的时间用当初说的时候（没做成的那条记录里有）
         self._turn_images = None
+        self._turn_files = None
         self._turn_started = next((self._history[i - 1].get("t") for i in range(len(self._history) - 1, 0, -1)
                                    if self._history[i].get("task_id") == task_id), None)
         emit = on_step or (lambda _s: None)
@@ -1056,7 +1087,8 @@ class Agent:
             self._drop_failed(run.task_id)       # 接着做成了：之前那次“没做成”的记录换成这次的结果
             said_at, now = getattr(self, "_turn_started", None) or self.now(), self.now()
             self._history.append({"role": "user", "content": history_goal or goal, "t": round(said_at, 3),
-                                  **({"images": self._turn_images} if self._turn_images else {})})
+                                  **({"images": self._turn_images} if self._turn_images else {}),
+                                  **({"files": self._files_kept()} if self._turn_files else {})})
             self._history.append({"role": "assistant", "content": answer, "t": round(now, 3)})
             emit(StepRecord("answer", {"content": answer}))
             break
@@ -1074,7 +1106,8 @@ class Agent:
             self._drop_failed(run.task_id)       # 同一个任务又没做成：只留最新这次
             said_at, now = getattr(self, "_turn_started", None) or self.now(), self.now()
             self._history.append({"role": "user", "content": history_goal or goal, "failed": True, "t": round(said_at, 3),
-                                  **({"images": self._turn_images} if self._turn_images else {})})
+                                  **({"images": self._turn_images} if self._turn_images else {}),
+                                  **({"files": self._files_kept()} if self._turn_files else {})})
             self._history.append({"role": "assistant", "content": result.error, "error": True, "t": round(now, 3),
                                   "task_id": run.task_id, "status": status, "resumable": status in RESUMABLE})
             emit(StepRecord("error", {"error": result.error, "task_id": run.task_id,
@@ -1144,6 +1177,8 @@ class Agent:
         if self._turn_images:                       # 他发的图：看到了什么（自动整理时也知道）
             rec["images"] = [im.get("name") for im in self._turn_images]
             rec["seen"] = "；".join(str(im.get("seen") or "")[:300] for im in self._turn_images)
+        if self._turn_files:                        # 他发的文件：叫什么、是什么（自动整理时也知道）
+            rec["files"] = [f"{f['name']}（{f.get('summary') or f.get('kind') or '文件'}）" for f in self._turn_files]
         if result is not None:
             rec.update(task_id=result.task_id, status=result.status, tool_calls=result.tool_calls,
                        verdict=(result.verification or {}).get("verdict", ""), model=self.settings.model or "",
@@ -1169,12 +1204,14 @@ def _minutes(seconds: float) -> str:
 def plain_context(history: list[dict]) -> list[dict]:
     """对话记录 → 发给模型的上下文：只留 role/content（她主动说的话带着 proactive 等附加信息，不发给接口）；
     她主动说的话会让两条 assistant 挨在一起，有的接口不接受，合成一条。他发过的图：看到的跟着那句话（vision.seen_block）。"""
+    from .documents import attach_block
     from .vision import seen_block
     out: list[dict] = []
     for m in history:
         if m.get("failed") or m.get("error"):      # 没做成的那一轮：只给人看
             continue
-        content = m["content"] + ("\n\n" + seen_block(m["images"]) if m.get("images") else "")
+        content = m["content"] + ("\n\n" + seen_block(m["images"]) if m.get("images") else "") \
+            + ("\n\n" + attach_block(m["files"], full=False) if m.get("files") else "")
         if out and out[-1]["role"] == m["role"]:
             out[-1]["content"] += "\n\n" + content
         else:

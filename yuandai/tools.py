@@ -49,6 +49,7 @@ OPEN_TOOLS = "open_tools"
 SKIP_DIRS = {"node_modules", "__pycache__", ".git", ".venv", "venv", "Intermediate", "DerivedDataCache", "Binaries",
              "Saved", ".mypy_cache", ".pytest_cache", "dist", "build", "target"}
 SEARCH_MAX_BYTES = 2_000_000          # 比这大的文件不搜内容（多半是数据或二进制）
+SEARCH_MAX_DOCS = 60                  # 一次搜索最多把几个文档（PDF、Word……）转成文字来搜
 RUN_HEAD, RUN_TAIL = 2000, 6000       # 命令输出太长时留开头和结尾（报错一般在最后）
 
 
@@ -165,7 +166,8 @@ class ToolRegistry:
     def _register_defaults(self):
         self._add(Tool(
             name="read_file",
-            description="读取文本文件内容。返回带行号的内容（行号和“│”不是文件内容）。用于查看已有文件、文档、代码。"
+            description="读取文件内容。返回带行号的内容（行号和“│”不是文件内容）。用于查看已有文件、文档、代码。"
+                        "PDF、Word（.docx）、Excel（.xlsx）、PPT（.pptx）会自动转成文字再读（只能读，改要另外写文件）。"
                         "长文件分段读：看结尾的提示接着用 start_line。",
             parameters={
                 "type": "object",
@@ -251,7 +253,8 @@ class ToolRegistry:
         self._add(Tool(
             name="search_files",
             description="在文件内容里搜索文字（不区分大小写），返回 文件:行号: 内容。适合在资料堆、代码里找信息。"
-                        "regex=true 时 pattern 按正则表达式。跳过二进制文件和依赖、缓存文件夹。",
+                        "PDF、Word、Excel、PPT 里的文字也会搜（行号对应 read_file 读这个文档时的行号）。"
+                        "regex=true 时 pattern 按正则表达式。跳过其他二进制文件和依赖、缓存文件夹。",
             parameters={
                 "type": "object",
                 "properties": {
@@ -485,13 +488,18 @@ class ToolRegistry:
         p = p.resolve()
         return p == root or root in p.parents
 
+    def _received(self, p: Path) -> bool:
+        """他在对话里发来的文件（存在 data/files，见 documents.py）：在工作目录外，也可以读。"""
+        box = (Path(self.settings.data_dir) / "files").resolve()
+        return p == box or box in p.parents
+
     def _resolve(self, path: str, write: bool = False) -> Path:
         """把模型给的路径解析成绝对路径，并检查是否允许访问工作目录以外。"""
         p = Path(path)
         if not p.is_absolute():
             p = self.settings.working_dir / p
         p = p.resolve()
-        if not self._inside_root(p):
+        if not self._inside_root(p) and not (not write and self._received(p)):
             allowed = self.settings.allow_write_outside_root if write else self.settings.allow_read_outside_root
             if not allowed:
                 kind = "写" if write else "读取"
@@ -501,7 +509,7 @@ class ToolRegistry:
 
     def _may_follow(self, p: Path) -> bool:
         """遍历目录时，是否可以进入/读取这一项（防止通过符号链接跑到工作目录外）。"""
-        return self.settings.allow_read_outside_root or self._inside_root(p)
+        return self.settings.allow_read_outside_root or self._inside_root(p) or self._received(p.resolve())
 
     def _read_file(self, path: str, start_line: int = 1, max_lines: int = 400) -> str:
         p = self._resolve(path)
@@ -509,19 +517,33 @@ class ToolRegistry:
             return f"错误：文件不存在 {path}"
         if p.is_dir():
             return f"错误：{path} 是文件夹，用 list_files 看里面有什么"
-        if looks_binary(p):
+        head = ""
+        from .documents import DocError, extract, is_document
+        if is_document(p):
+            try:
+                d = extract(p)
+            except DocError as e:
+                return f"错误：{path} 读不了：{e}"
+            lines = d.text.splitlines()
+            head = f"（{d.summary()}，转成了文字{'；' + d.note if d.note else ''}）\n"
+        elif looks_binary(p):
             return f"错误：{path} 是二进制文件（{p.stat().st_size} 字节），不能当文本读"
-        lines = read_text(p)[0].splitlines()
+        else:
+            lines = read_text(p)[0].splitlines()
         start_line = max(1, int(start_line))
         max_lines = min(max(1, int(max_lines)), 2000)
         chunk = lines[start_line - 1 : start_line - 1 + max_lines]
         body = "\n".join(f"{start_line + i:5d}│ {line}" for i, line in enumerate(chunk))
         total = len(lines)
         tail = f"\n（共 {total} 行，已显示 {start_line}-{start_line + len(chunk) - 1}）" if total > start_line + len(chunk) - 1 else f"\n（共 {total} 行）"
-        return body + tail
+        return head + body + tail
 
     def _write_file(self, path: str, content: str) -> str:
         p = self._resolve(path, write=True)
+        from .documents import is_document
+        if is_document(p):          # 写进去的是纯文字，Word / Excel 打开会说文件损坏
+            return (f"错误：{p.suffix} 不是纯文本格式，write_file 写出来的文件打不开。"
+                    "要交 Word / Excel / PPT / PDF：有相应的技能就用技能，能跑命令就用 Python 生成；都不行就写成 .md / .csv / .txt 并告诉用户")
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
         return f"已写入 {p}（{len(content)} 字符）"
@@ -637,6 +659,8 @@ class ToolRegistry:
             low = pattern.lower()
             match = lambda line: low in line.lower()  # noqa: E731
         hits: list[str] = []
+        from .documents import DOCS, DocError, extract, is_document
+        docs_left = SEARCH_MAX_DOCS
 
         def files():
             if root.is_file():
@@ -656,10 +680,16 @@ class ToolRegistry:
             if exts and f.suffix.lower() not in exts:
                 continue
             try:
-                if f.stat().st_size > SEARCH_MAX_BYTES or looks_binary(f):
+                if is_document(f):                       # 文档里的文字也搜（documents.py；转过的记着，不重复转）
+                    if f.suffix.lower() not in DOCS or docs_left <= 0:
+                        continue
+                    docs_left -= 1
+                    text = extract(f).text
+                elif f.stat().st_size > SEARCH_MAX_BYTES or looks_binary(f):
                     continue
-                text = read_text(f)[0]
-            except OSError:
+                else:
+                    text = read_text(f)[0]
+            except (OSError, DocError):
                 continue
             for i, line in enumerate(text.splitlines(), 1):
                 if match(line):

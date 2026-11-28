@@ -238,6 +238,9 @@ class Handler(BaseHTTPRequestHandler):
             msg = self._call("demo__add", {"a": 2, "b": 3})
         elif "截个图" in said:
             msg = self._call("demo__viewport-shot", {})
+        elif "〔他随这句话发来的文件" in said:   # 他发来的文件（documents.py）：看得到转好的文字
+            found = re.search(r"暗号是\S+", said)
+            msg = {"role": "assistant", "content": "读到了：" + (found.group(0) if found else "什么也没读到")}
         else:
             msg = {"role": "assistant", "content": "收到：" + text.split("\n")[0][:100]}
         self._send({"choices": [{"message": msg}], "usage": {"prompt_tokens": 40, "completion_tokens": 10,

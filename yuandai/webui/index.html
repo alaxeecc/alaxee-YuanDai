@@ -135,11 +135,11 @@
           </div>
           <div id="pending-images" class="pending-images" hidden></div>
           <form id="composer" class="composer">
-            <input type="file" id="image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
-            <button type="button" id="image-btn" class="image-btn" title="发图片（也可以直接粘贴或拖进来）">
-              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M5 17l4.5-4.5 3 3 2.5-2.5L19.5 17"/></svg><span>图片</span>
+            <input type="file" id="image-file" multiple hidden>
+            <button type="button" id="image-btn" class="image-btn" title="发图片或文件：PDF、Word、Excel、PPT、文本都行（也可以直接粘贴或拖进来）">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg><span>附件</span>
             </button>
-            <textarea id="input" rows="1" placeholder="和远黛说点什么…" title="Enter 发送，Shift+Enter 换行；图片可以直接粘贴或拖进来"></textarea>
+            <textarea id="input" rows="1" placeholder="和远黛说点什么…" title="Enter 发送，Shift+Enter 换行；图片和文件可以直接粘贴或拖进来"></textarea>
             <button type="button" id="voice-btn" class="voice-btn" title="用麦克风和远黛说话（陪伴模式下按空格也行）">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span id="voice-label">语音</span>
             </button>
