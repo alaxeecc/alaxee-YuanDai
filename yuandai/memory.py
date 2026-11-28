@@ -126,6 +126,95 @@ def resolve_relative(text: str, ts: float) -> list[tuple[str, str]]:
     return out
 
 
+# ---------- 说到以前的哪天（“上周三我们聊了什么”“前天我说的那个”）----------
+_CN_NUM = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+_PAST_DAY = {"大前天": -3, "前天": -2, "昨天": -1, "昨晚": -1, "昨儿": -1, "今天": 0, "今晚": 0, "今早": 0}
+_PAST_WEEKDAY = re.compile(r"(上上|上|这|本)(?:周|个?星期|个?礼拜)([一二三四五六日天])")
+_PAST_WEEK = re.compile(r"(上上|上|这|本)(?:周|个?星期|个?礼拜)")
+_PAST_MONTH = re.compile(r"(上上|上|这|本)个?月")
+_DAYS_AGO = re.compile(r"([0-9]{1,2}|[一两二三四五六七八九十])\s*天(?:以)?前")
+_MONTH_DAY = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})|(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]?")
+_DAY_ONLY = re.compile(r"(?<![月\d-])(\d{1,2})号(?![线楼房门机位床球码])")
+
+
+def past_ranges(text: str, ts: float) -> list[tuple[_dt.date, _dt.date, str]]:
+    """text 里说到的以前（或今天）的日子 → [(开始, 结束, 原说法)]，都按 ts 那天算。
+    认得：今天 / 昨天 / 前天 / 大前天、上周三 / 这周一 / 上上周五、上周 / 这周、上个月 / 这个月、3 天前、9月5号 / 2026-09-05 / 5号。
+    没写年份、算出来在今天以后一个月以上的，算去年；单说“5号”在今天以后的，算上个月。"""
+    today = _dt.date.fromtimestamp(ts)
+    monday = today - _dt.timedelta(days=today.weekday())
+    out: list[tuple[_dt.date, _dt.date, str]] = []
+    rest = text or ""
+
+    def take(m) -> None:
+        nonlocal rest
+        rest = rest.replace(m.group(0), " ", 1)
+
+    for m in list(_MONTH_DAY.finditer(rest)):
+        year, mo, day = (m.group(1), m.group(2), m.group(3)) if m.group(1) else (m.group(4), m.group(5), m.group(6))
+        try:
+            d = _dt.date(int(year or today.year), int(mo), int(day))
+        except ValueError:
+            continue
+        if not year and (d - today).days > 31:
+            d = d.replace(year=d.year - 1)
+        out.append((d, d, m.group(0)))
+        take(m)
+    for m in list(_PAST_WEEKDAY.finditer(rest)):
+        weeks = {"上上": -2, "上": -1}.get(m.group(1), 0)
+        d = monday + _dt.timedelta(days=7 * weeks + "一二三四五六日".index(m.group(2).replace("天", "日")))
+        out.append((d, d, m.group(0)))
+        take(m)
+    for m in list(_PAST_WEEK.finditer(rest)):
+        weeks = {"上上": -2, "上": -1}.get(m.group(1), 0)
+        start = monday + _dt.timedelta(days=7 * weeks)
+        out.append((start, min(start + _dt.timedelta(days=6), today), m.group(0)))
+        take(m)
+    for m in list(_PAST_MONTH.finditer(rest)):
+        back = {"上上": 2, "上": 1}.get(m.group(1), 0)
+        y, mo = today.year, today.month - back
+        while mo < 1:
+            y, mo = y - 1, mo + 12
+        start = _dt.date(y, mo, 1)
+        nxt = _dt.date(y + (mo == 12), mo % 12 + 1, 1)
+        out.append((start, min(nxt - _dt.timedelta(days=1), today), m.group(0)))
+        take(m)
+    for m in list(_DAYS_AGO.finditer(rest)):
+        n = int(m.group(1)) if m.group(1).isdigit() else _CN_NUM[m.group(1)]
+        d = today - _dt.timedelta(days=n)
+        out.append((d, d, m.group(0)))
+        take(m)
+    for m in list(_DAY_ONLY.finditer(rest)):
+        day = int(m.group(1))
+        y, mo = today.year, today.month
+        if day > today.day:
+            y, mo = (y - 1, 12) if mo == 1 else (y, mo - 1)
+        try:
+            d = _dt.date(y, mo, day)
+        except ValueError:
+            continue
+        out.append((d, d, m.group(0)))
+        take(m)
+    for word in sorted(_PAST_DAY, key=len, reverse=True):
+        if word in rest:
+            d = today + _dt.timedelta(days=_PAST_DAY[word])
+            out.append((d, d, word))
+            rest = rest.replace(word, " ")
+    return out
+
+
+def strip_dates(text: str, ts: float) -> str:
+    """去掉日子的说法（找关键词时用：“上周三聊的那本书” → “聊的那本书”）。"""
+    for _s, _e, word in past_ranges(text, ts):
+        text = text.replace(word, " ", 1)
+    return text
+
+
+def in_ranges(t: float, ranges: list[tuple[_dt.date, _dt.date, str]]) -> bool:
+    d = _dt.date.fromtimestamp(t)
+    return any(s <= d <= e for s, e, _w in ranges)
+
+
 _FULL_DATE = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})|(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]")
 
 
@@ -534,14 +623,24 @@ EPISODE_BUDGET = 1200       # 系统提示里给“以前聊过的事”的字�
 EPISODE_RECENT = 3          # 最近几次聊过的事总是放进去（接着上次聊）
 
 
-def select_episodes(memories: list[Memory], query: str, budget: int = EPISODE_BUDGET, meaning=None) -> list[Memory]:
-    """放进系统提示的“聊过的事”：最近几次总放；其余按和这句话的相关程度挑，放到字数上限为止。按时间排。"""
+def select_episodes(memories: list[Memory], query: str, budget: int = EPISODE_BUDGET, meaning=None,
+                    now: float | None = None) -> list[Memory]:
+    """放进系统提示的“聊过的事”：最近几次总放；这句话说到的那几天（“上周三聊了什么”，给了 now 才认）的先放；
+    其余按和这句话的相关程度挑，放到字数上限为止。按时间排。"""
     eps = sorted((m for m in memories if m.kind == EPISODE and m.status == ACTIVE), key=lambda m: m.created_at)
     if sum(len(m.content) + 20 for m in eps) <= budget:
         return eps
     chosen = eps[-EPISODE_RECENT:]
     used = sum(len(m.content) + 20 for m in chosen)
-    rest = eps[:-EPISODE_RECENT]
+    ranges = past_ranges(query, now) if now else []
+    if ranges:
+        for m in reversed(eps[:-EPISODE_RECENT]):       # 说到的日子：近的先放（“上个月”很多天时放到字数为止）
+            cost = len(m.content) + 20
+            if m.created_at and in_ranges(m.created_at, ranges) and used + cost <= budget:
+                chosen.append(m)
+                used += cost
+    picked = {m.id for m in chosen}
+    rest = [m for m in eps[:-EPISODE_RECENT] if m.id not in picked]
     ranked, _ = rank_memories(rest, query, meaning) if rest else ([], "")
     for m, score in ranked:
         if score <= 0:

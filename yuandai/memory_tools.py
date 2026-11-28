@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from .memory import (KINDS, LESSON, EPISODE, TOOL_KINDS, ACTIVE, NEGATED, DeniedGuess, is_denied, FileMemoryService, Memory,
+from .memory import (in_ranges, past_ranges, strip_dates, KINDS, LESSON, EPISODE, TOOL_KINDS, ACTIVE, NEGATED, DeniedGuess, is_denied, FileMemoryService, Memory,
                      negation_reason, rank_memories, day_label, _tokenize)
 from .tools import Tool, ToolRegistry
 
@@ -145,16 +145,37 @@ def read_chat_log(path: Path, max_turns: int = CHAT_SCAN_MAX) -> list[dict]:
     return out[-max_turns:]
 
 
-def search_chats(path: Path, query: str, limit: int = CHAT_HITS) -> str:
+DAY_HITS = 12               # 只说了哪天（“上周三聊了什么”）：最多给那几天的几轮
+DAY_CLIP = 160
+# 说了哪天时，剩下的这些词不算关键词（“上周三我们聊了什么” → 只剩日子）
+_FILLER = re.compile(r"我们|咱们|聊了|聊过|聊的|聊天|说了|说过|说的|讲了|讲的|提过|提到|什么|啥|那个|那天|那次|时候|一下|哪些|"
+                     r"记得|还记得|吗|呢|吧|了|的|过|跟|和|在|是|都|有|没有|你|我|他|她")
+
+
+def search_chats(path: Path, query: str, limit: int = CHAT_HITS, now: float | None = None) -> str:
     """在以前的聊天原文里找（关键词：中文按两个字一组）。长期记忆只记“以后用得上的”，
-    她自己说过的话、给过的具体建议、哪天聊的什么，原文都在这里。"""
+    她自己说过的话、给过的具体建议、哪天聊的什么，原文都在这里。
+    说了哪天的（“上周三”“9月5号”“昨天”“上个月”，按 now 算）：只在那几天里找；只有日子没有别的词，就给那几天聊的。"""
     query = " ".join(str(query or "").split())
     if not query:
         return "错误：query 不能为空"
-    words = _tokenize(query)
+    now = time.time() if now is None else now
+    ranges = past_ranges(query, now)
+    turns = read_chat_log(path)
+    if ranges:
+        days = "、".join(w for _s, _e, w in ranges)
+        turns = [r for r in turns if r.get("t") and in_ranges(float(r["t"]), ranges)]
+        if not turns:
+            return f"{days}没有聊天记录（看的是 " + "、".join(
+                s.isoformat() if s == e else f"{s.isoformat()} 到 {e.isoformat()}" for s, e, _w in ranges) + "）。"
+        words = _tokenize(_FILLER.sub(" ", strip_dates(query, now)))
+        if not words or not any(any(w in (str(r.get("user") or "") + str(r.get("assistant") or "")).lower()
+                                    for w in words) for r in turns):
+            return _day_turns(turns, days)
+    else:
+        words = _tokenize(query)
     if not words:
         return f"没有找到和“{query}”有关的聊天：换几个具体的词再试（比如书名、地名、人名）。"
-    turns = read_chat_log(path)
     scored = []
     for i, r in enumerate(turns):
         text = (str(r.get("user") or "") + " " + str(r.get("assistant") or "")).lower()
@@ -177,8 +198,24 @@ def search_chats(path: Path, query: str, limit: int = CHAT_HITS) -> str:
     return "\n".join(lines)
 
 
+def _day_turns(turns: list[dict], days: str) -> str:
+    """那几天聊的（按时间）：太多时留开头和结尾，中间说一声省略了几轮。"""
+    def clip(s: str) -> str:
+        s = " ".join(str(s or "").split())
+        return s if len(s) <= DAY_CLIP else s[:DAY_CLIP] + "…"
+    shown = turns if len(turns) <= DAY_HITS else turns[:DAY_HITS // 2] + [None] + turns[-DAY_HITS // 2:]
+    lines = [f"{days}的聊天（共 {len(turns)} 轮，按时间排）："]
+    for r in shown:
+        if r is None:
+            lines.append(f"……（中间还有 {len(turns) - DAY_HITS} 轮，要找具体的事带上关键词再查）")
+            continue
+        lines.append(f"[{day_label(float(r['t']), with_time=True)}]\n  用户：{clip(r.get('user'))}\n  远黛：{clip(r.get('assistant'))}")
+    return "\n".join(lines)
+
+
 def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, meaning=None,
-                          chat_log: Path | None = None, on_found: Callable[[list[str]], Any] | None = None) -> None:
+                          chat_log: Path | None = None, on_found: Callable[[list[str]], Any] | None = None,
+                          clock: Callable[[], float] = time.time) -> None:
     """meaning：向量服务（MeaningIndex），或返回它的函数（设置里换了服务时取到新的）。
     chat_log：对话日志，给了就注册 search_chats（在以前的聊天原文里找）。"""
     kinds = list(TOOL_KINDS)
@@ -189,13 +226,14 @@ def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, mea
                 "在你和用户以前的聊天原文里找（跨对话，带日期）。用户问起以前聊过的内容——你说过什么、推荐过什么、"
                 "他当时怎么说、哪天聊的——而长期记忆和“以前聊过的事”里没有或不够具体时，用这个查原话再回答。"
                 "按关键词找：用具体的词（书名、地名、人名、事情），不要整句话。"
+                "问的是哪天聊了什么，就把日子写进去（“上周三”“9月5号”“昨天”“上个月 日语”），会只看那几天。"
             ),
             parameters={
                 "type": "object",
-                "properties": {"query": {"type": "string", "description": "要找的事的几个关键词，例如“日语 入门书”"}},
+                "properties": {"query": {"type": "string", "description": "要找的事的几个关键词，可以带日子，例如“日语 入门书”“上周三”“昨天 电影”"}},
                 "required": ["query"],
             },
-            fn=lambda query="": search_chats(chat_log, query),
+            fn=lambda query="": search_chats(chat_log, query, now=clock()),
             read_only=True,
             bookkeeping=True,
         ))
