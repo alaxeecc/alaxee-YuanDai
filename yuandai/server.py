@@ -295,7 +295,7 @@ class AppState:
             self.keeper = MemoryKeeper(
                 self.memory, settings.chat_log, settings.data_dir / "memory" / "keeper.json",
                 llm_getter=self.background_llm, enabled=lambda: self.settings.memory_auto,
-                busy=lambda: self.busy, delay=self.keeper_delay, on_batch=self._on_keeper_batch,
+                busy=lambda: self.busy, delay=self.keeper_wait, on_batch=self._on_keeper_batch,
                 followups=lambda: getattr(self.agent, "reminders", None) if self.agent is not None else None,
                 on_reminded=self._on_reminded,
                 mood=lambda: getattr(self.agent, "mood", None) if self.agent is not None else None)
@@ -510,6 +510,33 @@ class AppState:
         if self.sharer is not None:
             self.sharer.note_user()
 
+    LOCAL_QUIET = 180       # 聊天和后台的事用的是同一台电脑上的模型：他停下来这么久，后台的事才去用模型
+
+    def local_shared(self) -> bool:
+        """聊天和后台的事都用本机模型（LocModel / LM Studio / Ollama……）：后台一问，他的下一句就要排队，
+        本机模型记着的上一段对话（提示缓存）也会被挤掉，下一句得从头读一遍（他实测一句 78 秒）。"""
+        from .models import is_local_url
+
+        def url(llm) -> str:
+            for _ in range(5):                    # RoutedLLM 可能套着 RoutedLLM
+                chain = getattr(llm, "chain", None)
+                if not chain:
+                    break
+                llm = chain[0][1]
+            return str(getattr(getattr(llm, "settings", None), "base_url", "") or "")
+        try:
+            return self.agent is not None and is_local_url(url(self.agent.llm)) and is_local_url(url(self.background_llm()))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def keeper_wait(self) -> float:
+        """对话停下来多久以后自动整理记忆：平时 keeper_delay（20 秒）；本机模型时等他停下来 LOCAL_QUIET 以后，不和聊天抢。"""
+        return max(self.keeper_delay, self.LOCAL_QUIET) if self.local_shared() else self.keeper_delay
+
+    def local_quiet(self) -> bool:
+        """本机模型时：他正在聊（在回答，或者停下来还不到 LOCAL_QUIET）就先别用模型做后台的事。不是本机模型时总是 False。"""
+        return self.local_shared() and (self.busy or self.idle_for() < self.LOCAL_QUIET)
+
     def side_busy(self) -> bool:
         """评估或改进在跑：先不占用模型。"""
         return bool(self.eval_status.get("running")) or bool(self.improve_status.get("running"))
@@ -524,7 +551,7 @@ class AppState:
     def think_once(self) -> dict:
         """该她想想了（手上的事做完了 / 遇到了什么 / 刚重新打开要回想）：问一次模型。"""
         hub = self.world_active()
-        if hub is None or self.side_busy():
+        if hub is None or self.side_busy() or self.local_quiet():    # 本机模型：他在聊时先不想，等他停下来
             return {"outcome": "idle"}
         w = hub.world
         req = w.take_request()

@@ -270,7 +270,8 @@ class MemoryKeeper:
         with self._timer_lock:
             if self._timer is not None:
                 self._timer.cancel()
-            self._timer = threading.Timer(self.delay, self._on_timer)
+            delay = self.delay() if callable(self.delay) else self.delay   # 可以是函数：本地模型时等久一点（server.keeper_wait）
+            self._timer = threading.Timer(delay, self._on_timer)
             self._timer.daemon = True
             self._timer.start()
 
