@@ -731,7 +731,9 @@ class AppState:
 
         def run() -> None:
             try:
-                self.venture_last = vt.run_session(store, v, self._venture_agent, should_stop=lambda: self.busy)
+                minutes = vt.LONG_SESSION_MINUTES if self.idle_for() >= vt.LONG_IDLE else vt.SESSION_MINUTES
+                self.venture_last = vt.run_session(store, v, self._venture_agent, should_stop=lambda: self.busy,
+                                                   minutes=minutes) | {"minutes": minutes}
             except Exception:  # noqa: BLE001 — 出错就下次再做
                 import traceback
                 traceback.print_exc()

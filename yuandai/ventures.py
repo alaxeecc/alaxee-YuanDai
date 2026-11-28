@@ -31,6 +31,8 @@ DEFAULT_BUDGET = 3.0       # 每个项目每月模型花费的预算（美元，
 TOTAL_BUDGET = 10.0        # 全部项目合计每月不超过
 MAX_ACTIVE = 3             # 同时在做的项目最多几个
 SESSION_MINUTES = 20       # 一次最多做多久（本机模型慢，到点就停，下次接着做）
+LONG_SESSION_MINUTES = 60  # 他离开很久了（睡觉、出门）：一次可以做久一点（本机模型慢，20 分钟做不了几步；花钱的模型照样有预算管着）
+LONG_IDLE = 60 * 60        # 他多久没说话算“离开很久”
 IDLE_BEFORE = 10 * 60      # 他多久没说话，她才去做自己的项目（不和他抢模型）
 MIN_NEXT_HOURS = 0.25      # 两次之间最短隔多久
 MAX_NEXT_HOURS = 7 * 24    # 最长隔多久
@@ -197,7 +199,7 @@ class Ventures:
         self._give_up_stale(now)
         total = self.all_cost()
         for v in sorted(self.all(), key=lambda x: x.get("next_at", 0)):
-            if v["status"] != RUNNING or float(v.get("next_at") or 0) > now:
+            if v["status"] != RUNNING or float(v.get("next_at") or 0) > now + 1:   # 时间存到 0.1 秒，可能比现在多一点点
                 continue
             if total >= TOTAL_BUDGET:
                 return None

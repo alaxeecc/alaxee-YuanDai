@@ -313,8 +313,14 @@ def test_server_runs_a_session_only_when_idle(tmp_path):
         st.busy = False
         r = st.ventures_once(force=True, wait=True)
         assert r["outcome"] == "done" and r["venture"] == v["id"]
+        assert r["minutes"] == vt.SESSION_MINUTES                         # 他刚离开：做一小段
         assert st.agent.ventures.get(v["id"])["log"][-1]["summary"] == "查了平台规则"
         assert st.ventures_once(force=True, wait=True)["outcome"] == "idle"   # 还没到下次
+        st.agent.ventures._edit(v["id"], lambda x: x.update(next_at=0))
+        st.idle_for = lambda: vt.LONG_IDLE + 1                          # 他离开很久了：做久一点
+        st.venture_llm_factory = lambda s: MockLLM([
+            call("venture_log", summary="做了第一个模板", next_step="上架", next_in_hours=1), say("做完了")])
+        assert st.ventures_once(force=True, wait=True)["minutes"] == vt.LONG_SESSION_MINUTES
         info = c.get("/api/ventures").json()
-        assert info["items"][0]["title"] == "模板小店" and info["items"][0]["log"][-1]["summary"] == "查了平台规则"
+        assert info["items"][0]["title"] == "模板小店" and info["items"][0]["log"][-1]["summary"] == "做了第一个模板"
         assert info["last"]["venture"] == v["id"]
