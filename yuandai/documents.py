@@ -161,8 +161,29 @@ def _w_text(el: ET.Element) -> str:
     return "".join(out)
 
 
+def _num_formats(z: zipfile.ZipFile) -> dict[tuple[str, str], str]:
+    """numbering.xml：(numId, 层级) → 编号格式（decimal、bullet……）。"""
+    if not _has(z, "word/numbering.xml"):
+        return {}
+    root = _part(z, "word/numbering.xml")
+    abstract = {}
+    for a in root.iter(W + "abstractNum"):
+        for lvl in a.iter(W + "lvl"):
+            fmt = lvl.find(W + "numFmt")
+            abstract[(a.get(W + "abstractNumId"), lvl.get(W + "ilvl"))] = fmt.get(W + "val") if fmt is not None else "bullet"
+    out = {}
+    for n in root.iter(W + "num"):
+        aid = n.find(W + "abstractNumId")
+        for (a, lvl), fmt in abstract.items():
+            if aid is not None and a == aid.get(W + "val"):
+                out[(n.get(W + "numId"), lvl)] = fmt
+    return out
+
+
 def _docx(z: zipfile.ZipFile) -> Extracted:
     body = _part(z, "word/document.xml").find(W + "body")
+    formats = _num_formats(z)
+    counters: dict[tuple[str, str], int] = {}
     lines: list[str] = []
     paras = 0
     for el in list(body) if body is not None else []:
@@ -179,7 +200,15 @@ def _docx(z: zipfile.ZipFile) -> Extracted:
             elif val.lower() == "title":
                 text = "# " + text
             elif el.find(f"{W}pPr/{W}numPr") is not None:
-                text = "- " + text
+                num = el.find(f"{W}pPr/{W}numPr")
+                nid, lvl = num.find(W + "numId"), num.find(W + "ilvl")
+                key = (nid.get(W + "val") if nid is not None else "", lvl.get(W + "val") if lvl is not None else "0")
+                pad = "  " * int(key[1] or 0) if str(key[1]).isdigit() else ""
+                if formats.get(key, "bullet") in ("bullet", "none"):
+                    text = pad + "- " + text
+                else:                                  # 编号列表：按出现的顺序编号
+                    counters[key] = counters.get(key, 0) + 1
+                    text = pad + f"{counters[key]}. " + text
             lines.append(text)
         elif el.tag == W + "tbl":
             for tr in el.iter(W + "tr"):
@@ -230,10 +259,12 @@ def _xlsx(z: zipfile.ZipFile) -> Extracted:
         for si in _part(z, "xl/sharedStrings.xml").iter(S + "si"):
             shared.append("".join(t.text or "" for t in si.iter(S + "t")))
     dates: set[int] = set()                       # 哪些样式是日期格式
+    pcts: set[int] = set()                        # 哪些样式是百分比
     if _has(z, "xl/styles.xml"):
         st = _part(z, "xl/styles.xml")
-        custom = {}
+        custom, codes = {}, {}
         for f in st.iter(S + "numFmt"):
+            codes[int(f.get("numFmtId", "0"))] = f.get("formatCode", "")
             code = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", f.get("formatCode", "")).lower()
             custom[int(f.get("numFmtId", "0"))] = bool(re.search(r"[ydh]", code)) or \
                 ("m" in code and not re.search(r"[0#?]", code))
@@ -242,6 +273,8 @@ def _xlsx(z: zipfile.ZipFile) -> Extracted:
             fid = int(xf.get("numFmtId", "0"))
             if fid in _DATE_IDS or custom.get(fid):
                 dates.add(i)
+            elif fid in (9, 10) or "%" in codes.get(fid, ""):
+                pcts.add(i)
     wb = _part(z, "xl/workbook.xml")
     rels = _rels(z, "xl/workbook.xml")
     out: list[str] = []
@@ -262,7 +295,10 @@ def _xlsx(z: zipfile.ZipFile) -> Extracted:
                 if t == "inlineStr":
                     val = "".join(x.text or "" for x in c.iter(S + "t"))
                 elif v is None or v.text is None:
-                    continue
+                    f = c.find(S + "f")
+                    if f is None or not f.text:
+                        continue
+                    val = "=" + f.text                # 公式还没算过（新生成的文件）：写公式本身
                 elif t == "s":
                     i = int(v.text)
                     val = shared[i] if 0 <= i < len(shared) else ""
@@ -272,7 +308,9 @@ def _xlsx(z: zipfile.ZipFile) -> Extracted:
                     val = v.text
                 else:
                     try:
-                        val = _xl_date(float(v.text)) if int(c.get("s", "0")) in dates else _num(v.text)
+                        style = int(c.get("s", "0"))
+                        val = _xl_date(float(v.text)) if style in dates else \
+                            (_num(repr(round(float(v.text) * 100, 10))) + "%") if style in pcts else _num(v.text)
                     except (ValueError, OverflowError):
                         val = v.text
                 val = " ".join(str(val).split())

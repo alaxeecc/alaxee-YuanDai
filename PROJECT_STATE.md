@@ -320,3 +320,17 @@
 - 她这句话里：每个文件写名字、类型、页数/字数、路径；8000 字以内整篇给，长的给开头 3000 字并提醒用 read_file / search_files 看后面、别凭开头猜。
   以前的话里只留名字和路径（全文不占上下文），要用再读。对话日志记文件名，自动整理知道他发过什么。
 - 测试 `tests/test_documents.py` 6 个；e2e 加一步“发文件”（82/82）。全部 682 passed。
+
+## 2026-11-28 · 她能做 Word / Excel（doc_writer.py，工具 make_document）
+
+- 以前他要 Word / Excel，她只能交 .md / .csv（write_file 写 .docx 打不开，上一轮已拦下）；技能要开“运行命令”，默认关。
+- doc_writer：标准库 zip/XML 直接生成。Word 吃 Markdown（标题 1–6 级、第一个一级标题用 Title 样式、- 列表可缩进、1. 编号（每个列表重新从 1 编；
+  “2026.11.28”开头不当编号）、| 表格 |（表头加粗、粉底、跨页重复）、加粗 / 斜体 / 代码 / 链接、引用、代码块、分隔线；微软雅黑，A4）。
+  Excel 吃 Markdown 表格（前一行 “## 名字” 是工作表名，几个表格几个工作表；不是表格按 CSV/TSV）：数字成数字（0 开头编号、>15 位长数字仍是文字）、
+  千分位、12% / 3.5% 百分比、日期、= 开头公式（fullCalcOnLoad，打开时算）；表头加粗粉底、冻结首行、列宽按内容（中文两格）。
+- make_document(path, content, overwrite=false)：只做 .docx / .xlsx；同名不覆盖（要先问他）；先写临时文件再换上去；文件在 Excel 里开着会说“请先关掉”；
+  写完用 documents.extract 读回来，把开头给她核对。检查员（verify.objective_checks）核对生成的文件在、打得开。
+- 读文档顺带变好：Word 编号列表读成 “1. 2. 3.”（看 numbering.xml），缩进层级；Excel 百分比格式读成 12%，没算过的公式读成 “=SUM(...)”。
+- 评估集 v11（36 题）：read-word（读 Word 合同回答）、make-excel（必须用 make_document 交真正的 xlsx）；file_contains 会把文档转成文字比对；题目 files 可写 {word: Markdown}。
+- 沙盒里用 python-docx / openpyxl（不是依赖，只在 /tmp 装来核对）打开过生成的文件；test_doc_writer 里有一条装了它们才跑的测试。真 Office 还没打开过（他那边验）。
+- 测试 `tests/test_doc_writer.py` 4 个；全部 685 passed。

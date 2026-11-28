@@ -17,6 +17,8 @@ def describe_call(name: str, args: dict) -> str:
     a = args if isinstance(args, dict) else {}
     if name == "write_file":
         return f"写入文件 {a.get('path', '')}"
+    if name == "make_document":
+        return f"生成文档 {a.get('path', '')}"
     if name == "edit_file":
         return f"修改文件 {a.get('path', '')}"
     if name == "run_command":

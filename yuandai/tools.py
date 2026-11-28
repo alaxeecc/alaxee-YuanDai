@@ -199,6 +199,26 @@ class ToolRegistry:
         ))
 
         self._add(Tool(
+            name="make_document",
+            description="生成 Word（.docx）或 Excel（.xlsx）文件。用户要 Word / Excel（报告、方案、清单、表格、账单……）就用它，不要用 write_file。"
+                        "Word：content 写 Markdown（# 标题、段落、- 列表、1. 编号、| 表格 |、**加粗**、> 引用、``` 代码块、--- 分隔线）。"
+                        "Excel：content 写 Markdown 表格，第一行是表头；表格前一行写“## 工作表名”可以分几个工作表；"
+                        "数字直接写数字（能求和），12% 是百分比，2026-11-28 是日期，= 开头是公式（如 =SUM(C2:C9)）。"
+                        "写完会读回来给你核对。已有同名文件不覆盖，确定要覆盖（先问过用户）才设 overwrite=true。",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "文件路径，相对工作目录，以 .docx 或 .xlsx 结尾"},
+                    "content": {"type": "string", "description": "Word 用 Markdown 正文；Excel 用 Markdown 表格（或 CSV）"},
+                    "overwrite": {"type": "boolean", "description": "已有同名文件时是否覆盖，默认 false"},
+                },
+                "required": ["path", "content"],
+            },
+            fn=self._make_document,
+            requires_root=True,
+        ))
+
+        self._add(Tool(
             name="edit_file",
             description="修改已有文件里的一段：把 old_text 原样替换成 new_text。old_text 必须和文件里一字不差"
                         "（包括空格、缩进、换行；不要带 read_file 显示的行号），并且在文件里只出现一次——"
@@ -543,10 +563,30 @@ class ToolRegistry:
         from .documents import is_document
         if is_document(p):          # 写进去的是纯文字，Word / Excel 打开会说文件损坏
             return (f"错误：{p.suffix} 不是纯文本格式，write_file 写出来的文件打不开。"
-                    "要交 Word / Excel / PPT / PDF：有相应的技能就用技能，能跑命令就用 Python 生成；都不行就写成 .md / .csv / .txt 并告诉用户")
+                    "Word / Excel 用 make_document；PPT / PDF：有相应的技能就用技能，能跑命令就用 Python 生成；"
+                    "都不行就写成 .md / .docx 并告诉用户")
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
         return f"已写入 {p}（{len(content)} 字符）"
+
+    def _make_document(self, path: str, content: str, overwrite: bool = False) -> str:
+        from .doc_writer import FORMATS, MAX_CONTENT, make
+        p = self._resolve(path, write=True)
+        if p.suffix.lower() not in FORMATS:
+            return f"错误：make_document 只做 .docx（Word）和 .xlsx（Excel），{p.suffix or '没有扩展名'} 不行"
+        if not str(content or "").strip():
+            return "错误：content 是空的"
+        if len(content) > MAX_CONTENT:
+            return f"错误：内容太长（{len(content)} 字符），分成几个文件"
+        if p.exists() and not overwrite:
+            return f"错误：已经有 {p.name} 了。换个文件名；确定要覆盖（先问过用户）就设 overwrite=true"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            return make(p, content)
+        except ValueError as e:
+            return f"错误：{e}"
+        except PermissionError:
+            return f"错误：{p.name} 写不进去——多半正在 Word / Excel 里开着，请用户先关掉"
 
     def _edit_file(self, path: str, old_text: str, new_text: str, replace_all: bool = False) -> str:
         p = self._resolve(path, write=True)

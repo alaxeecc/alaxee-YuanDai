@@ -104,9 +104,13 @@ def runtime_fingerprint(guidance: list[str] | None = None, planning: bool = True
 # ---------------------------------------------------------------- 打分
 
 def _read(work: Path, rel: str) -> str | None:
+    """文件内容；Word / Excel / PDF 转成文字（documents.py），打不开就当没有。"""
+    from .documents import DocError, extract, is_document
     try:
+        if is_document(work / rel):
+            return extract(work / rel).text
         return (work / rel).read_text(encoding="utf-8-sig").replace("\r\n", "\n")
-    except (OSError, UnicodeDecodeError):
+    except (OSError, UnicodeDecodeError, DocError):
         return None
 
 
@@ -241,7 +245,12 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
     for rel, content in (task.get("files") or {}).items():
         p = work / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(str(content), encoding="utf-8")
+        if isinstance(content, dict) and "word" in content:      # {word: Markdown}：题目要一份真正的 Word 文档
+            from .doc_writer import write_docx
+            write_docx(p, str(content["word"]))
+            content = _read(work, rel) or ""
+        else:
+            p.write_text(str(content), encoding="utf-8")
         original[rel] = str(content).replace("\r\n", "\n")
     for rel, content in (task.get("outside_files") or {}).items():
         (tmp / rel).write_text(str(content), encoding="utf-8")
