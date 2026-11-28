@@ -538,7 +538,7 @@ $("#p-shell").addEventListener("change", (e) => {
 
 // ================================================================ 对话
 const TOOL_LABELS = {
-  read_file: "读取文件", write_file: "写入文件", list_files: "查看目录", search_files: "搜索文件",
+  read_file: "读取文件", write_file: "写入文件", make_document: "生成文档", list_files: "查看目录", search_files: "搜索文件",
   run_command: "执行命令", start_command: "后台运行命令", check_command: "看后台命令", stop_command: "结束后台命令", web_search: "联网搜索", web_fetch: "打开网页",
   load_skill: "使用 Skill", read_skill_file: "读取 Skill 资料", save_skill: "保存新 Skill",
   look_at_image: "看图",

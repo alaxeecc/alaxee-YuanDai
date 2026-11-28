@@ -126,6 +126,24 @@ def objective_checks(trace: list[dict], working_dir: Path, read_only: Any = None
         checks.append({"name": f"文件 {path}", "ok": ok,
                        "detail": "改动在文件里" if ok else "最后一次修改的新内容不在文件里"})
 
+    # 1c) 生成的 Word / Excel（make_document）：最后一次成功生成之后没别的改动时，核对文件在、打得开、读得出文字
+    last_doc: dict[str, int] = {}
+    for i, c in enumerate(trace):
+        if c["name"] == "make_document" and not _failed(c["result"]) and isinstance(c["args"].get("path"), str):
+            last_doc[c["args"]["path"]] = i
+    for path, i in last_doc.items():
+        if [c for c in trace[i + 1:] if not is_ro(c["name"]) and c["args"].get("path") in (path, None)]:
+            continue
+        p = Path(path)
+        if not p.is_absolute():
+            p = working_dir / p
+        try:
+            from .documents import DocError, extract
+            d = extract(p)
+            checks.append({"name": f"文件 {path}", "ok": True, "detail": f"存在，打得开（{d.summary()}）"})
+        except (OSError, DocError) as e:
+            checks.append({"name": f"文件 {path}", "ok": False, "detail": f"生成后打不开：{e}"})
+
     # 2) 失败的工具调用：之后同名工具成功过算已恢复
     for i, c in enumerate(trace):
         if c["result"] is not None and c["result"].startswith("错误"):

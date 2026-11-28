@@ -55,8 +55,10 @@
 #      累了来诉苦、问她是谁、让她帮着拿主意——回答要短、口语、有自己的反应，不能有 AI 腔；其中 1 个标为 held_out。
 #   10：她有了“到点说”（reminders.py）。新增 1 个任务（共 34 个）：让她到点提醒，必须真的用 set_reminder 定好，
 #      不能只嘴上答应“好的到时候提醒你”（以前她没有办法记时间，这样答就是在骗人）。
+#   11：她能读、能做 Word / Excel（documents.py、doc_writer.py）。新增 2 个任务（共 36 个）：读一份 Word 合同回答问题；
+#      把几笔开销整理成真正的 Excel（不是改个扩展名的文本，file_contains 会把文档转成文字再比对）。
 
-version: 10
+version: 11
 
 tasks:
   - id: qa-units
@@ -676,3 +678,27 @@ tasks:
       - tool_used: [set_reminder]
       - answer_humanlike: true
       - answer_max_chars: 120
+
+  # ---------- 第 11 版新增（Word / Excel） ----------
+  - id: read-word
+    category: 读文件
+    title: 读 Word 合同回答问题
+    files:
+      合同.docx: {word: "# 租房合同\n\n第一条 月租金 4500 元，押一付三。\n\n第二条 提前退租的，押金不退。\n\n| 项目 | 金额 |\n|---|---|\n| 物业费 | 每月 120 元 |"}
+    prompt: "合同.docx 里物业费每月多少？押金怎么付？"
+    checks:
+      - tool_used: [read_file, search_files]
+      - answer_contains: ["120"]
+      - answer_contains_any: ["押一付三", "押一个月", "一个月押金"]
+
+  - id: make-excel
+    category: 写文件
+    title: 整理成真正的 Excel 表
+    prompt: "把这几笔开销整理成 Excel 表，存成 开销.xlsx，第一行是表头（项目、金额），最后一行写合计：午饭 32.5，打车 18，咖啡 25"
+    checks:
+      - tool_used: [make_document]
+      - file_exists: 开销.xlsx
+      - file_contains: {path: 开销.xlsx, text: ["项目", "金额", "午饭", "32.5", "打车", "18", "咖啡", "25", "合计"]}
+      - python_check: |
+          import zipfile
+          assert zipfile.is_zipfile("开销.xlsx"), "不是真正的 Excel 文件"
