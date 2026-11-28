@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -265,6 +266,108 @@ def mark_quit(intent: str) -> None:
         pass
 
 
+def pid_alive(pid: int, started: float = 0.0) -> bool:
+    """这个进程还在不在，而且是 Python（远黛）——进程号会被别的程序重用，不能只看号：
+    给了 started（它记下的启动时间）时，进程要在那之前就已经开着，否则是后来别的程序用了同一个号。"""
+    if not pid or pid == os.getpid():
+        return False
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.windll.kernel32
+            h = k32.OpenProcess(0x1000, False, pid)            # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                return False
+            try:
+                code = wintypes.DWORD()
+                if not k32.GetExitCodeProcess(h, ctypes.byref(code)) or code.value != 259:   # STILL_ACTIVE
+                    return False
+                if started:
+                    ft = [wintypes.FILETIME() for _ in range(4)]
+                    if k32.GetProcessTimes(h, *[ctypes.byref(f) for f in ft]):
+                        created = ((ft[0].dwHighDateTime << 32) | ft[0].dwLowDateTime) / 1e7 - 11644473600
+                        if created > started + 5:
+                            return False
+                buf = ctypes.create_unicode_buffer(1024)
+                size = wintypes.DWORD(1024)
+                if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                    return "python" in os.path.basename(buf.value).lower()
+                return True
+            finally:
+                k32.CloseHandle(h)
+        except Exception:  # noqa: BLE001
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+INSTANCE_WAIT = 30.0     # 上一个远黛还开着但不回答：最多等它这么久，再判断它卡死了
+
+
+def settle_previous(data_dir: Path, ping=None, alive=pid_alive, kill=None, port_free=None,
+                    wait: float = INSTANCE_WAIT, sleep=time.sleep) -> str:
+    """开新的远黛之前，看看上一个还在不在（data/desktop/instance.json 记着它的进程号和端口）：
+    - 不在了 / 正常回答：什么都不做（正常回答的话，后面会直接请它把窗口拿出来，不开第二个）；
+    - 还在但一直不回答（卡死了）：把它（连同它的窗口内核）结束掉，再开新的。
+    以前它只等 1 秒：刚重启、正忙的远黛来不及回答，就会再开一个，两个远黛抢同一份数据和同一个窗口内核，
+    窗口显示出来了却点什么都没反应，过一会儿闪退（用户的日志里 11:59 那次就是这样，第二个开在了 8766）。
+    返回 "none" / "alive" / "killed" / "stuck"（关不掉）。"""
+    from . import server as srv
+    ping = ping or (lambda port: srv._ping(port, timeout=5))
+    kill = kill or srv._kill
+    port_free = port_free or (lambda port: srv._port_free("127.0.0.1", port))
+    path = data_dir / "desktop" / "instance.json"
+    try:
+        info = json.loads(path.read_text(encoding="utf-8"))
+        pid, port = int(info.get("pid") or 0), int(info.get("port") or 0)
+        started = float(info.get("started") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return "none"
+    if alive is pid_alive:
+        alive = lambda p: pid_alive(p, started)  # noqa: E731
+    if not alive(pid):
+        return "none"
+    end = time.monotonic() + wait
+    while True:
+        if port and ping(port):
+            return "alive"
+        if not alive(pid):
+            return "none"
+        if time.monotonic() >= end:
+            break
+        sleep(1.0)
+    print(f"上一个远黛（进程 {pid}，端口 {port}）{wait:.0f} 秒没回答，像是卡死了：把它关掉再打开新的", flush=True)
+    kill(pid)
+    for _ in range(80):
+        if not alive(pid) and (not port or port_free(port)):
+            return "killed"
+        sleep(0.1)
+    return "stuck"
+
+
+def write_instance(data_dir: Path, port: int) -> None:
+    try:
+        d = data_dir / "desktop"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "instance.json").write_text(json.dumps({"pid": os.getpid(), "port": port, "started": time.time()}),
+                                         encoding="utf-8")
+    except OSError:
+        pass
+
+
+def clear_instance(data_dir: Path) -> None:
+    try:
+        path = data_dir / "desktop" / "instance.json"
+        if int(json.loads(path.read_text(encoding="utf-8")).get("pid") or 0) == os.getpid():
+            path.unlink()
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+
+
 class Desktop:
     """后台跑远黛的服务 + 托盘图标。"""
 
@@ -286,6 +389,10 @@ class Desktop:
 
         from . import server as srv
 
+        try:
+            settle_previous(self.data_dir())        # 上一个还开着：等它回答；卡死了就关掉，不开第二个
+        except Exception:  # noqa: BLE001
+            pass
         chosen, existing, _old = srv.choose_port(self.host, self.port)
         if existing:
             return existing
@@ -304,6 +411,7 @@ class Desktop:
             if not self._thread.is_alive():
                 raise RuntimeError("远黛的服务没能启动，看 data/logs/desktop.log")
             time.sleep(0.1)
+        write_instance(self.data_dir(), chosen)    # 下次双击时知道这个远黛是谁、在哪个端口
         return None
 
     def _serve(self) -> None:
@@ -618,6 +726,7 @@ def _run(d: Desktop, quiet: bool) -> int:
     if _run_native(d, quiet):
         d.quit()
         d.wait(timeout=15)
+        clear_instance(d.data_dir())
         print(f"远黛正常退出（{'重启' if d.exit_code else '退出'}）", flush=True)
         return d.exit_code
     if not quiet and os.environ.get("YUANDAI_NO_BROWSER") != "1":
@@ -630,6 +739,7 @@ def _run(d: Desktop, quiet: bool) -> int:
             d.quit()
     d.quit()
     d.wait(timeout=15)
+    clear_instance(d.data_dir())
     print(f"远黛正常退出（{'重启' if d.exit_code else '退出'}）", flush=True)
     return d.exit_code
 

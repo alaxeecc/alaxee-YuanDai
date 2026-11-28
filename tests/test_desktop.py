@@ -282,3 +282,46 @@ def test_hang_watch_arms_faulthandler_with_a_real_file(tmp_path):
     assert w.once() < 1                                        # 闹钟定上又取消：不会写出线程信息
     log.close()
     assert "Thread" not in (tmp_path / "desktop.log").read_text(encoding="utf-8")
+
+
+def _instance(tmp_path, pid=4242, port=8765):
+    from yuandai.desktop import write_instance
+    write_instance(tmp_path, port)
+    p = tmp_path / "desktop" / "instance.json"
+    import json as _j
+    d = _j.loads(p.read_text(encoding="utf-8"))
+    d["pid"] = pid
+    p.write_text(_j.dumps(d), encoding="utf-8")
+
+
+def test_previous_instance_that_answers_is_left_alone(tmp_path):
+    from yuandai.desktop import settle_previous
+    _instance(tmp_path)
+    pings = iter([False, False, True])         # 刚重启、正忙：前两次没回答，第三次回答了
+    killed = []
+    out = settle_previous(tmp_path, ping=lambda port: next(pings), alive=lambda pid: True, kill=killed.append,
+                          sleep=lambda s: None, wait=30)
+    assert out == "alive" and killed == []
+
+
+def test_previous_instance_that_never_answers_is_ended_not_doubled(tmp_path, capsys):
+    from yuandai.desktop import settle_previous
+    _instance(tmp_path)
+    state = {"alive": True}
+    out = settle_previous(tmp_path, ping=lambda port: False, alive=lambda pid: state["alive"],
+                          kill=lambda pid: state.update(alive=False), port_free=lambda port: True,
+                          sleep=lambda s: None, wait=0)
+    assert out == "killed" and "像是卡死了" in capsys.readouterr().out
+
+
+def test_no_or_dead_previous_instance_does_nothing(tmp_path):
+    from yuandai.desktop import clear_instance, settle_previous, write_instance
+    assert settle_previous(tmp_path, ping=lambda p: False, alive=lambda pid: True, kill=lambda pid: 1 / 0) == "none"
+    _instance(tmp_path)
+    assert settle_previous(tmp_path, ping=lambda p: False, alive=lambda pid: False, kill=lambda pid: 1 / 0) == "none"
+    write_instance(tmp_path, 8765)                 # 自己写的，退出时自己清掉；别人的不清
+    clear_instance(tmp_path)
+    assert not (tmp_path / "desktop" / "instance.json").exists()
+    _instance(tmp_path)
+    clear_instance(tmp_path)
+    assert (tmp_path / "desktop" / "instance.json").exists()

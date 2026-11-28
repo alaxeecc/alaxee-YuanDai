@@ -3104,10 +3104,10 @@ def _port_free(host: str, port: int) -> bool:
             return False
 
 
-def _ping(port: int) -> dict | None:
+def _ping(port: int, timeout: float = 1) -> dict | None:
     """端口上是远黛就返回它的 /api/ping 内容，否则 None。"""
     try:
-        r = httpx.get(f"http://127.0.0.1:{port}/api/ping", timeout=1)
+        r = httpx.get(f"http://127.0.0.1:{port}/api/ping", timeout=timeout)
         data = r.json() if r.status_code == 200 else None
         return data if isinstance(data, dict) and data.get("app") == "yuandai" else None
     except Exception:  # noqa: BLE001
@@ -3196,7 +3196,7 @@ def choose_port(host: str, port: int) -> tuple[int, str | None, list[int]]:
         if _port_free(host, candidate):
             chosen = candidate
             break
-        info = _ping(candidate)
+        info = _ping(candidate) or _ping(candidate, timeout=5)   # 正忙的远黛 1 秒可能来不及回答：再等一会儿
         if info is None:
             continue                      # 别的程序占着，换下一个端口
         if info.get("version") == RUNNING_VERSION and not info.get("stale"):

@@ -83,6 +83,7 @@ class NativeWindow:
         self._quitting = False
         self._styled = False
         self._mic_hooked = False
+        self._loaded = False
         self.hwnd: int | None = None           # 窗口句柄：卡顿记录（desktop.HangWatch）用来问窗口还响不响应
 
     # -- 主线程：显示窗口，直到 quit()
@@ -150,6 +151,7 @@ class NativeWindow:
             try:
                 self.hwnd = int(self.window.native.Handle.ToInt64())
                 print("远黛的窗口显示出来了", flush=True)
+                threading.Thread(target=self._watch_load, daemon=True, name="window-load").start()
             except Exception:  # noqa: BLE001
                 pass
         if self._styled:
@@ -159,7 +161,20 @@ class NativeWindow:
         except Exception as e:  # noqa: BLE001
             print(f"标题栏换深色没成功：{e}", flush=True)
 
+    LOAD_WAIT = 45.0
+
+    def _watch_load(self) -> None:
+        """窗口显示出来了，页面却迟迟没载入（窗口内核卡住）：记一行，排查时知道是这一步。"""
+        import time
+        end = time.monotonic() + self.LOAD_WAIT
+        while time.monotonic() < end:
+            if self._loaded:
+                return
+            time.sleep(0.5)
+        print(f"远黛的窗口显示出来 {self.LOAD_WAIT:.0f} 秒了，页面还没载入（窗口内核可能卡住了）", flush=True)
+
     def _on_loaded(self) -> None:
+        self._loaded = True
         print("远黛的窗口：页面载入了", flush=True)
         if not self._styled:
             self._on_shown()
@@ -188,7 +203,6 @@ def allow_local_media(window: Any, url: str) -> bool:
         from System import Func, Type  # type: ignore
 
         form = window.native
-        core = form.browser.webview.CoreWebView2
         origin = url.rstrip("/")
 
         def on_request(_sender, args) -> None:
@@ -199,7 +213,10 @@ def allow_local_media(window: Any, url: str) -> bool:
                 pass
 
         def hook():
-            core.PermissionRequested += on_request
+            # CoreWebView2 只能在窗口自己的线程里碰（以前在别的线程里取，日志里每次都是
+            # “CoreWebView2 can only be accessed from the UI thread”）
+            form.browser.webview.CoreWebView2.PermissionRequested += on_request
+            return None
         form.Invoke(Func[Type](hook))
         return True
     except Exception as e:  # noqa: BLE001
