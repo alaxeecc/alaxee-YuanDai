@@ -122,6 +122,9 @@ def _skip_dir(name: str) -> bool:
 TOOL_GRACE = 15
 
 
+SHELL_TOOLS = ("run_command", "start_command", "check_command", "stop_command")
+
+
 class ToolRegistry:
     def __init__(self, settings):
         self.settings = settings
@@ -393,6 +396,8 @@ class ToolRegistry:
             hidden.add(OPEN_TOOLS)
         if lazy and not self.lazy_groups(tools):
             hidden.add(OPEN_TOOLS)
+        if not getattr(self.settings, "allow_shell", False):
+            hidden.update(SHELL_TOOLS)      # 没开“允许运行命令”：不发给模型（用不了，还白占两千字，本机模型每次都要多读）
         notes: dict[str, list[str]] = {}
         if self.notes is not None:
             try:
