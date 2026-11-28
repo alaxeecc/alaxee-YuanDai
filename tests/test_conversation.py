@@ -164,3 +164,71 @@ def test_notes_are_saved_with_the_chat(tmp_path):
     assert store.read(cid)["earlier"]["upto"] == 4
     store.save(cid, turns(3), {"notes": "", "upto": 0, "sig": ""})    # 空的：不存
     assert "earlier" not in store.read(cid)
+
+
+# ---------- 时间：同一段聊天隔了一阵、隔了一夜 ----------
+
+import datetime as dt  # noqa: E402
+
+
+def at(d, h, mi=0):
+    return time.mktime(dt.datetime(2026, 11, d, h, mi).timetuple())
+
+
+def test_gap_and_new_day_are_marked_with_absolute_time():
+    h = [{"role": "user", "content": "明天上午面试", "t": at(27, 21, 0)},
+         {"role": "assistant", "content": "加油", "t": at(27, 21, 1)},
+         {"role": "user", "content": "我先去洗澡", "t": at(27, 21, 5)},          # 才隔几分钟：不标
+         {"role": "assistant", "content": "去吧", "t": at(27, 21, 5)},
+         {"role": "user", "content": "回来了", "t": at(28, 8, 30)},               # 隔了一夜：标
+         {"role": "assistant", "content": "早", "t": at(28, 8, 31)}]
+    out = conv.stamped(h, now=at(28, 8, 40))
+    assert out[0]["content"] == "〔11-27 周五 21:00〕明天上午面试"              # 第一句是昨天的：标
+    assert out[2]["content"] == "我先去洗澡"
+    assert out[4]["content"] == "〔11-28 周六 08:30〕回来了"
+    assert out[1]["content"] == "加油" and h[0]["content"] == "明天上午面试"     # 她的话不标；原来的不改
+    # 刚开始聊的：第一句不标（没什么可说的）
+    fresh = conv.stamped(h[:2], now=at(27, 21, 3))
+    assert fresh[0]["content"] == "明天上午面试"
+    # 以前没记时间的话：照旧
+    assert conv.stamped(turns(2), now=at(28, 9)) == turns(2)
+
+
+def test_gap_note_says_how_long_and_warns_about_old_relative_days():
+    h = [{"role": "user", "content": "明天上午面试", "t": at(27, 21, 0)},
+         {"role": "assistant", "content": "加油", "t": at(27, 21, 1)}]
+    assert conv.gap_note(h, at(27, 21, 10)) == ""
+    same_day = conv.gap_note(h, at(27, 23, 30))
+    assert "隔了 2 小时" in same_day and "别当成现在" not in same_day
+    next_day = conv.gap_note(h, at(28, 8, 30))
+    assert "11-27 周五 21:01" in next_day and "别当成现在" in next_day
+    assert conv.gap_note(turns(2), at(28, 9)) == ""
+    # 她主动说的话也算一句（时间在 proactive.t）
+    h2 = h + [{"role": "assistant", "content": "早呀", "proactive": {"t": at(28, 8, 20)}}]
+    assert "10 分钟" not in conv.gap_note(h2, at(28, 8, 25)) and conv.gap_note(h2, at(28, 8, 25)) == ""
+
+
+def test_notes_dialog_is_split_by_day():
+    llm = NoteLLM()
+    notes = conv.EarlierNotes(lambda: llm)
+    h = [{"role": "user", "content": "明天面试", "t": at(27, 21)}, {"role": "assistant", "content": "加油", "t": at(27, 21)},
+         {"role": "user", "content": "面完了", "t": at(28, 12)}, {"role": "assistant", "content": "怎么样", "t": at(28, 12)}]
+    notes.refresh(h)
+    p = llm.prompts[0]
+    assert "（11-27 周五）\n他：明天面试" in p and "（11-28 周六）\n他：面完了" in p and "换成具体日期" in p
+
+
+def test_agent_records_time_and_tells_her_after_a_night(settings):
+    llm = MockLLM([{"role": "assistant", "content": "加油！"}, {"role": "assistant", "content": "早，今天面试加油。"}])
+    agent = Agent(settings, llm, ToolRegistry(settings), FileMemoryService(settings.memory_file))
+    clock = {"t": at(27, 21)}
+    agent.now = lambda: clock["t"]
+    agent.chat("明天上午面试")
+    assert agent.history[0]["t"] == at(27, 21) and agent.history[1]["t"] == at(27, 21)
+    clock["t"] = at(28, 8, 30)
+    agent.chat("早")
+    sent = llm.calls[1]
+    assert sent[1]["content"] == "〔11-27 周五 21:00〕明天上午面试"
+    bg = sent[-1]["content"]
+    assert bg.startswith("早\n\n【此刻的背景")
+    assert "此刻：2026-11-28 周六 08:30\n他这句话离上一句隔了" in bg and "别当成现在" in bg

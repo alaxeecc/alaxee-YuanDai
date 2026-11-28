@@ -111,7 +111,8 @@ def test_stopped_task_can_be_resumed(settings):
     assert agent.tasks.meta(r.task_id)["status"] == STOPPED
     # 没做成的这一轮也留在对话里（关掉再打开还看得到你说了什么、为什么没做成），但打了标记
     assert [m["role"] for m in agent.history] == ["user", "assistant"]
-    assert agent.history[0] == {"role": "user", "content": "会议哪天？", "failed": True}
+    assert {k: v for k, v in agent.history[0].items() if k != "t"} == {"role": "user", "content": "会议哪天？", "failed": True}
+    said_at = agent.history[0]["t"]
     err = agent.history[1]
     assert err["error"] is True and err["task_id"] == r.task_id and err["resumable"] is True and err["status"] == STOPPED
     assert "继续" in err["content"]
@@ -131,9 +132,11 @@ def test_stopped_task_can_be_resumed(settings):
     types = [e["type"] for e in agent.tasks.events(r.task_id)]
     assert "task.stopped" in types and "task.resumed" in types and types[-1] == "task.completed"
     assert check_sequence(agent.tasks.events(r.task_id)) == []
-    assert agent.history[-1] == {"role": "assistant", "content": "会议在周三。"}
+    assert {k: v for k, v in agent.history[-1].items() if k != "t"} == {"role": "assistant", "content": "会议在周三。"}
     # 接着做成了：之前那次“没做成”的记录换成结果，不会一句话出现两遍
-    assert agent.history == [{"role": "user", "content": "会议哪天？"}, {"role": "assistant", "content": "会议在周三。"}]
+    assert agent.history[0]["t"] == said_at                  # 他这句话的时间还是当初说的时候
+    assert [{k: v for k, v in m.items() if k != "t"} for m in agent.history] == [
+        {"role": "user", "content": "会议哪天？"}, {"role": "assistant", "content": "会议在周三。"}]
 
 
 def test_paused_on_max_steps_then_resume(settings):
