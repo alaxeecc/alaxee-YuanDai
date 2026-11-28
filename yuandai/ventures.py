@@ -1,0 +1,575 @@
+"""她自己的项目：自己找路子、自己做、自己算账，赚到钱或者需要他时才说（2026-11-28）。
+
+他说：“我希望她能自己赚钱，做一些自动的项目，不需要我过多插手。”他不知道做什么合适；可以花钱但要看回报；
+对外的事（发帖、上架、回买家）让她自己做；只在赚到钱或需要他时才汇报。
+
+怎么运作：
+- 一个项目 = 目标 + 她自己定的做法 + 工作日志 + 账本 + 等他回复的事。存在 data/ventures/ventures.json，
+  每个项目有自己的文件夹 data/ventures/<编号>/files（她做的东西都在这里，碰不到他别的文件）。
+- 他不知道做什么时，先开一个“调研”项目：她按自己的能力和他的条件比较几条路子，写成方案，挑一个开工（不用他拍板）。
+- 他没在跟她说话的时候（空闲 IDLE_BEFORE 以上），server 的 mind 线程挑一个到时间的项目，让她做一小段（SESSION_MINUTES 以内）：
+  给她看项目的目标、做法、最近的日志、账、等他回复的事和规矩，她用平常的工具（查资料、写文件、做 Word/Excel、
+  他装了的浏览器自动化之类）做事，最后用 venture_log 写下做了什么、下一步、多久以后再来。他一开口她就停下来，下次接着做。
+- 算账（“可以花钱但要看回报”）：模型的花费按用途“自己的项目：名字”记在用量账本里，每个项目每月有预算（默认 DEFAULT_BUDGET 美元），
+  全部项目合计不超过 TOTAL_BUDGET；花到预算就停下来问他要不要加。花真钱（买东西、开会员、付推广费）她做不了，只能用 venture_ask 问他，
+  说清花多少、预计多久回本。做了 REVIEW_DAYS 天还没收入，就得认真想换方向还是停；GIVE_UP_DAYS 天还没收入自动停下并告诉他。
+- 只在两种时候找他（他选的“只在赚到钱或需要我时”）：记下真实到账的收入；需要他做事（用他的身份注册/实名/收款、花真钱、拿不准能不能发的）。
+  通过“到点说”（reminders.py，by=VENTURE）开口：窗口关着也会弹通知；半夜不打扰，等到早上。
+- 规矩写在 RULES 里，每次都给她看：合法、守平台规则、不刷单不刷好评不群发、不抄袭、不碰灰产；对顾客说实话；账号密码不记。
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from pathlib import Path
+from typing import Callable
+
+from .memory import day_label
+
+DEFAULT_BUDGET = 3.0       # 每个项目每月模型花费的预算（美元，和用量账本一致）
+TOTAL_BUDGET = 10.0        # 全部项目合计每月不超过
+MAX_ACTIVE = 3             # 同时在做的项目最多几个
+SESSION_MINUTES = 20       # 一次最多做多久（本机模型慢，到点就停，下次接着做）
+IDLE_BEFORE = 10 * 60      # 他多久没说话，她才去做自己的项目（不和他抢模型）
+MIN_NEXT_HOURS = 0.25      # 两次之间最短隔多久
+MAX_NEXT_HOURS = 7 * 24    # 最长隔多久
+RETRY_HOURS = 0.5          # 这次没写日志（被打断、出错）：隔多久再来
+REVIEW_DAYS = 14           # 做了这么多天还没收入：必须认真想换方向还是停
+GIVE_UP_DAYS = 30          # 这么多天还没收入：自动停下，告诉他
+PAST_SHOW = 5              # 每次给她看以前几个结束了的项目（结果和原因：从做过的事里学）
+KEEP_LOG = 60              # 日志留最近几条
+SHOW_LOG = 8               # 每次给她看最近几条
+
+RUNNING, WAITING, PAUSED, STOPPED, DONE = "running", "waiting", "paused", "stopped", "done"
+STATUS_TEXT = {RUNNING: "在做", WAITING: "等他回复", PAUSED: "暂停了", STOPPED: "停了", DONE: "做完了"}
+ACTIVE = (RUNNING, WAITING)
+RESEARCH = "research"
+
+RULES = """- 只做合法、守平台规则的事：不刷单、不刷好评、不发垃圾广告、不群发私信、不冒充别人；不抄袭、不侵权（别人的图片、文字、字体、商标、课程）；
+  不碰赌博、色情、传销、灰产、炒币、代考代写作业、帮人规避监管这类事。拿不准算不算的就当不能做。
+- 对顾客说实话：东西是什么就写什么，不夸大、不编好评、不承诺做不到的事；交付前自己先检查一遍。
+- 花真钱（买东西、开会员、付推广费、买素材）你做不了：用 venture_ask 问他，说清楚花多少、为什么、预计多久回本。
+- 要用他的身份的（注册账号、实名认证、绑定收款、签协议）：用 venture_ask 请他做，说清楚要他做什么、大概几分钟。
+  他已经给你的账号可以用（比如浏览器里已经登录好的），但账号、密码、验证码不要写进记忆、日志和文件。
+- 收入只记真实到账的，附上证据（订单号、平台记录、截图文件名）。
+- 看回报：先做最小、最快能卖的东西验证有没有人要，有人买了再加大投入；别一上来就花大力气做大东西。
+- 对外发出去的东西（帖子、商品页、回复）要你自己读一遍觉得没问题才发；拿不准会不会出事（违规、得罪人、侵权）就先别发，问他。
+- 项目的事记在项目日志里（venture_log），不要用 remember 记成关于他的记忆。"""
+
+
+QUIET = (23, 8)            # 这段时间（本地时间，点钟）赚到钱/要他帮忙也先不说，等到 8:30
+
+
+def quiet_until(now: float) -> float:
+    """现在是不是半夜：是的话返回早上 8:30 的时间，否则 0。"""
+    t = time.localtime(now)
+    if QUIET[1] <= t.tm_hour < QUIET[0]:
+        return 0.0
+    day = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 8, 30, 0, 0, 0, -1))
+    return day if day > now else day + 86400
+
+
+def _ledger_cost(purpose: str) -> float:
+    from .usage import get_ledger
+    ledger = get_ledger()
+    return ledger.purpose_cost(purpose) if ledger is not None else 0.0
+
+
+def _clean(s, limit: int) -> str:
+    return " ".join(str(s or "").split())[:limit]
+
+
+class Ventures:
+    def __init__(self, root: Path, clock: Callable[[], float] = time.time,
+                 cost_of: Callable[[str], float] | None = None,
+                 notify: Callable[[dict, str, str], None] | None = None):
+        """cost_of(用途) → 这个月这个用途花了多少（美元）；notify(项目, 要说的事, 细节)：找他（server 接到“到点说”）。"""
+        self.root = Path(root)
+        self.clock = clock
+        self.cost_of = cost_of or _ledger_cost
+        self.notify = notify
+        self._lock = threading.RLock()
+
+    # ---------- 存取 ----------
+    @property
+    def path(self) -> Path:
+        return self.root / "ventures.json"
+
+    def _load(self) -> list[dict]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            return data if isinstance(data, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def _save(self, items: list[dict]) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def _edit(self, vid: str, fn: Callable[[dict], object]):
+        with self._lock:
+            items = self._load()
+            for v in items:
+                if v["id"] == str(vid).strip():
+                    out = fn(v)
+                    self._save(items)
+                    return v, out
+        return None, None
+
+    def all(self) -> list[dict]:
+        with self._lock:
+            return self._load()
+
+    def get(self, vid: str) -> dict | None:
+        return next((v for v in self.all() if v["id"] == str(vid).strip()), None)
+
+    def folder(self, vid: str) -> Path:
+        p = self.root / str(vid) / "files"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    # ---------- 开始 ----------
+    def create(self, title: str, goal: str, plan: str = "", budget: float | None = None, kind: str = "",
+               origin: str = "") -> tuple[str, dict | None]:
+        title, goal = _clean(title, 40), _clean(goal, 400)
+        if not title or not goal:
+            return "错误：title（名字）和 goal（要做成什么）都要写", None
+        now = self.clock()
+        with self._lock:
+            items = self._load()
+            active = [v for v in items if v["status"] in ACTIVE + (PAUSED,)]
+            if len([v for v in active if v["status"] in ACTIVE]) >= MAX_ACTIVE:
+                return f"错误：已经同时在做 {MAX_ACTIVE} 个项目了，先停掉一个（venture_control / venture_finish）", None
+            if any(v["title"] == title for v in active):
+                return f"错误：已经有一个叫「{title}」的项目了", None
+            try:
+                budget = float(budget) if budget not in (None, "") else DEFAULT_BUDGET
+            except (TypeError, ValueError):
+                budget = DEFAULT_BUDGET
+            budget = max(0.2, min(budget, TOTAL_BUDGET))
+            vid = f"v{len(items) + 1}"
+            v = {"id": vid, "title": title, "goal": goal, "plan": str(plan or "")[:3000], "kind": kind or "project",
+                 "status": RUNNING, "created_at": round(now, 1), "next_at": round(now, 1), "budget": budget,
+                 "purpose": f"自己的项目：{title}", "origin": str(origin or "")[:200],
+                 "log": [], "ledger": [], "needs": [], "sessions": 0}
+            items.append(v)
+            self._save(items)
+        self.folder(vid)
+        return f"开始了项目 [{vid}]「{title}」，每月模型预算 ${budget:g}。他空闲的时候你会自己接着做。", v
+
+    def start_research(self, about: str = "") -> tuple[str, dict | None]:
+        """他不知道做什么合适：先调研，比较几条路子，挑一个开工。"""
+        existing = next((v for v in self.all() if v.get("kind") == RESEARCH and v["status"] in ACTIVE), None)
+        if existing:
+            return f"已经在调研了 [{existing['id']}]", existing
+        goal = ("找一个适合你、真的能赚到钱的项目，然后开工。" + (f"他的想法：{_clean(about, 200)}" if about else ""))
+        plan = ("1. 想清楚自己的条件：你能查资料、写东西、做 Word/Excel、整理资料，他装了浏览器自动化的话还能自己上网操作；"
+                "他电脑上的模型可能比较慢；可以花钱但要看回报；对外的事你自己做，用他的身份的事要请他。\n"
+                "2. 查一查现在大家真的在买的、适合你做的东西（数字产品、模板、资料整理、内容号、接单……），"
+                "每个方向估一下：要做什么、多久能卖出第一单、要花多少、要他做什么、风险（平台规则、版权、竞争）。\n"
+                "3. 写成 方案.md（3–5 个方向，最后写你选哪个、为什么），选最快能验证、最不用他插手、风险最小的那个。\n"
+                "4. 用 start_venture 开这个项目（写清楚目标和做法），然后 venture_finish(decision=done) 结束调研。"
+                "需要他做的事（比如注册账号）在新项目里用 venture_ask 提。")
+        return self.create("找赚钱的路子", goal, plan, budget=1.0, kind=RESEARCH, origin="他说想让你自己赚钱")
+
+    # ---------- 账 ----------
+    def month_cost(self, v: dict) -> float:
+        try:
+            return float(self.cost_of(v["purpose"]) or 0.0)
+        except Exception:  # noqa: BLE001
+            return 0.0
+
+    def totals(self, v: dict) -> dict:
+        income = sum(float(x["amount"]) for x in v.get("ledger", []) if x["kind"] == "income")
+        expense = sum(float(x["amount"]) for x in v.get("ledger", []) if x["kind"] == "expense")
+        return {"income": round(income, 2), "expense": round(expense, 2), "model": round(self.month_cost(v), 4)}
+
+    def all_cost(self) -> float:
+        return sum(self.month_cost(v) for v in self.all() if v["status"] in ACTIVE + (PAUSED,))
+
+    # ---------- 轮到谁 ----------
+    def due(self) -> dict | None:
+        """到时间、没超预算的项目（最早到点的那个）。顺便执行“看回报”：太久没收入的自动停下。"""
+        now = self.clock()
+        self._give_up_stale(now)
+        total = self.all_cost()
+        for v in sorted(self.all(), key=lambda x: x.get("next_at", 0)):
+            if v["status"] != RUNNING or float(v.get("next_at") or 0) > now:
+                continue
+            if total >= TOTAL_BUDGET:
+                return None
+            if self.month_cost(v) >= float(v.get("budget") or DEFAULT_BUDGET):
+                self._over_budget(v)
+                continue
+            return v
+        return None
+
+    def _over_budget(self, v: dict) -> None:
+        self._edit(v["id"], lambda x: x.update(status=PAUSED, paused_why="这个月的预算花完了"))
+        t = self.totals(v)
+        self._tell(v, f"项目「{v['title']}」这个月的模型预算 ${v['budget']:g} 花完了，先停下来了，问他要不要加预算",
+                   f"到现在收入 {t['income']:g} 元、花出去 {t['expense']:g} 元；可以说“给项目加预算”或者“先停着”。")
+
+    def _give_up_stale(self, now: float) -> None:
+        for v in self.all():
+            if v["status"] not in ACTIVE or v.get("kind") == RESEARCH:
+                continue
+            days = (now - float(v["created_at"])) / 86400
+            if days >= GIVE_UP_DAYS and not self.totals(v)["income"]:
+                self._edit(v["id"], lambda x: x.update(status=STOPPED, ended_at=round(now, 1),
+                                                       end_why=f"做了 {int(days)} 天一直没有收入"))
+                self._tell(v, f"项目「{v['title']}」做了 {int(days)} 天一直没赚到钱，先停了",
+                           "做过的东西都还在项目文件夹里；想接着试可以跟她说“继续做那个项目”。")
+
+    # ---------- 她做事时用的 ----------
+    def log(self, vid: str, summary: str, next_step: str = "", next_in_hours=None, files: str = "",
+            auto: bool = False) -> str:
+        summary = str(summary or "").strip()[:1500]
+        if not summary:
+            return "错误：summary 要写这次做了什么"
+        now = self.clock()
+        try:
+            hours = float(next_in_hours) if next_in_hours not in (None, "") else 4.0
+        except (TypeError, ValueError):
+            hours = 4.0
+        hours = max(MIN_NEXT_HOURS, min(hours, MAX_NEXT_HOURS))
+
+        def do(v):
+            v["log"] = (v.get("log") or []) + [{"t": round(now, 1), "summary": summary, "next": str(next_step or "")[:500],
+                                               "files": str(files or "")[:300], **({"auto": True} if auto else {})}]
+            v["log"] = v["log"][-KEEP_LOG:]
+            v["next_at"] = round(now + hours * 3600, 1)
+            v["logged"] = True
+        v, _ = self._edit(vid, do)
+        if v is None:
+            return f"错误：没有项目 {vid}"
+        return f"记下了。下次 {day_label(now + hours * 3600, with_time=True)} 前后接着做：{next_step or '（没写下一步）'}"
+
+    def money(self, vid: str, kind: str, amount, what: str, evidence: str = "", currency: str = "元") -> str:
+        kind = str(kind or "").strip().lower()
+        if kind not in ("income", "expense"):
+            return "错误：kind 只能是 income（真实到账的收入）或 expense（真实花出去的钱）"
+        try:
+            amount = round(float(amount), 2)
+        except (TypeError, ValueError):
+            return "错误：amount 要写数字"
+        if amount <= 0:
+            return "错误：amount 要大于 0"
+        what, evidence = _clean(what, 200), _clean(evidence, 300)
+        if not what or (kind == "income" and not evidence):
+            return "错误：要写清楚是什么钱；收入必须附证据（订单号、平台记录、截图文件名）"
+        now = self.clock()
+        v, _ = self._edit(vid, lambda x: x.setdefault("ledger", []).append(
+            {"t": round(now, 1), "kind": kind, "amount": amount, "currency": _clean(currency, 8) or "元",
+             "what": what, "evidence": evidence}))
+        if v is None:
+            return f"错误：没有项目 {vid}"
+        if kind == "income":
+            t = self.totals(v)
+            self._tell(v, f"项目「{v['title']}」赚到钱了：{what}，{amount:g}{currency or '元'}",
+                       f"证据：{evidence}；这个项目到现在一共收入 {t['income']:g}、花出去 {t['expense']:g}。")
+        return f"记下了{'收入' if kind == 'income' else '支出'} {amount:g}{currency or '元'}：{what}"
+
+    def ask(self, vid: str, what: str, why: str = "", minutes=None, blocking: bool = False) -> str:
+        what, why = _clean(what, 300), _clean(why, 300)
+        if not what:
+            return "错误：what 要写清楚要他做什么 / 回答什么"
+        now = self.clock()
+        holder: dict = {}
+
+        def do(v):
+            open_ = [n for n in v.get("needs", []) if not n.get("answer")]
+            if any(n["what"] == what for n in open_):
+                holder["dup"] = True
+                return
+            n = {"id": f"n{len(v.get('needs', [])) + 1}", "t": round(now, 1), "what": what, "why": why,
+                 "minutes": minutes, "blocking": bool(blocking)}
+            v.setdefault("needs", []).append(n)
+            if blocking:
+                v["status"] = WAITING
+            holder["need"] = n
+        v, _ = self._edit(vid, do)
+        if v is None:
+            return f"错误：没有项目 {vid}"
+        if holder.get("dup"):
+            return "这件事已经问过他了，还在等他回复。先做别的能做的。"
+        mins = f"，大概要他 {minutes} 分钟" if minutes else ""
+        self._tell(v, f"项目「{v['title']}」需要他帮忙：{what}{mins}", why)
+        return ("问了，他回复以前" + ("这个项目先停着" if blocking else "先做别的能做的") + "。他回复了你会在下次看到。")
+
+    def finish(self, vid: str, decision: str, reason: str) -> str:
+        decision = str(decision or "").strip().lower()
+        if decision not in ("done", "stop", "pivot"):
+            return "错误：decision 只能是 done（做完了）、stop（不做了）、pivot（换方向：先用 start_venture 开新项目再结束这个）"
+        reason = _clean(reason, 400)
+        if not reason:
+            return "错误：reason 要写为什么"
+        now = self.clock()
+        status = DONE if decision == "done" else STOPPED
+        v, _ = self._edit(vid, lambda x: x.update(status=status, ended_at=round(now, 1), end_why=reason, decision=decision))
+        if v is None:
+            return f"错误：没有项目 {vid}"
+        if v.get("kind") != RESEARCH and decision != "done":
+            self._tell(v, f"项目「{v['title']}」{'换方向了' if decision == 'pivot' else '不做了'}：{reason}", "")
+        return f"项目「{v['title']}」{STATUS_TEXT[status]}。"
+
+    # ---------- 他说的 ----------
+    def control(self, vid: str, action: str, text: str = "", budget=None) -> str:
+        action = str(action or "").strip().lower()
+        now = self.clock()
+        v = self.get(vid)
+        if v is None:
+            return f"错误：没有项目 {vid}，用 list_ventures 看编号"
+        if action == "pause":
+            self._edit(vid, lambda x: x.update(status=PAUSED, paused_why=_clean(text, 200) or "他说先停一停"))
+            return f"「{v['title']}」暂停了。"
+        if action == "resume":
+            def do(x):
+                x.update(status=RUNNING, next_at=round(now, 1))
+                x.pop("paused_why", None)
+                if budget not in (None, ""):
+                    try:
+                        x["budget"] = max(0.2, min(float(budget), TOTAL_BUDGET))
+                    except (TypeError, ValueError):
+                        pass
+            self._edit(vid, do)
+            return f"「{v['title']}」接着做了。"
+        if action == "stop":
+            self._edit(vid, lambda x: x.update(status=STOPPED, ended_at=round(now, 1), end_why=_clean(text, 200) or "他说不做了"))
+            return f"「{v['title']}」停了。"
+        if action == "answer":
+            text = str(text or "").strip()[:1000]
+            if not text:
+                return "错误：text 写他的回复"
+
+            def do(x):
+                for n in x.get("needs", []):
+                    if not n.get("answer"):
+                        n["answer"], n["answered_at"] = text, round(now, 1)
+                if x["status"] == WAITING:
+                    x["status"] = RUNNING
+                x["next_at"] = round(now, 1)
+            self._edit(vid, do)
+            return f"记下了他的回复，「{v['title']}」会接着做。"
+        if action == "budget":
+            try:
+                b = max(0.2, min(float(budget), TOTAL_BUDGET))
+            except (TypeError, ValueError):
+                return "错误：budget 写每月多少美元"
+            self._edit(vid, lambda x: x.update(budget=b))
+            return f"「{v['title']}」每月预算改成 ${b:g}。"
+        return "错误：action 只能是 pause、resume、stop、answer、budget"
+
+    # ---------- 给她看的 ----------
+    def brief(self, v: dict) -> str:
+        now = self.clock()
+        days = int((now - float(v["created_at"])) // 86400) + 1
+        t = self.totals(v)
+        lines = ["（这条不是他发的，是远黛程序给你的提示，他看不到。）",
+                 "这是你做自己项目的时间：他现在没在跟你说话。你在给自己（也是给他）赚钱，像个靠谱的人那样认真做。",
+                 f"现在是 {day_label(now, with_time=True)}。", "",
+                 f"## 项目 [{v['id']}]「{v['title']}」（第 {days} 天）", f"目标：{v['goal']}"]
+        if v.get("plan"):
+            lines += ["你定的做法：", v["plan"]]
+        lines += ["", "## 账",
+                  f"这个月模型花费 ${t['model']:.2f}（预算 ${float(v['budget']):g}，所有项目合计不超过 ${TOTAL_BUDGET:g}）；"
+                  f"收入 {t['income']:g} 元，真钱支出 {t['expense']:g} 元。"]
+        if days >= REVIEW_DAYS and not t["income"] and v.get("kind") != RESEARCH:
+            lines.append(f"已经做了 {days} 天还没有收入：这次先认真想清楚，是这个方向不行（换方向用 start_venture 开新的，"
+                         f"再 venture_finish(pivot)）、该停（venture_finish(stop)），还是有明确理由再试一段（写进日志）。"
+                         f"做到第 {GIVE_UP_DAYS} 天还没收入会自动停下。")
+        log = (v.get("log") or [])[-SHOW_LOG:]
+        lines += ["", "## 最近做了什么（最新的在最后）"]
+        lines += [f"- {day_label(x['t'], with_time=True)}：{x['summary']}" + (f"（产出：{x['files']}）" if x.get("files") else "")
+                  + (f"\n  下一步：{x['next']}" if x.get("next") else "") for x in log] or ["（还没开始，这是第一次）"]
+        needs = v.get("needs") or []
+        open_ = [n for n in needs if not n.get("answer")]
+        answered = [n for n in needs if n.get("answer")][-3:]
+        if open_ or answered:
+            lines += ["", "## 问过他的"]
+            lines += [f"- [{n['id']}] {n['what']}（{day_label(n['t'], with_time=True)} 问的，还没回复）" for n in open_]
+            lines += [f"- [{n['id']}] {n['what']} → 他回复：{n['answer']}" for n in answered]
+        past = [x for x in self.all() if x["status"] in (STOPPED, DONE) and x["id"] != v["id"]][-PAST_SHOW:]
+        if past:
+            lines += ["", "## 以前的项目（结果和原因，别重复踩坑）"]
+            lines += [f"- 「{x['title']}」{STATUS_TEXT[x['status']]}：收入 {self.totals(x)['income']:g} 元；{x.get('end_why') or ''}"
+                      for x in past]
+        lines += ["", "## 规矩（每条都要守）", RULES, "",
+                  "## 这次",
+                  "从上次的“下一步”接着做一小段（几步就停，别贪多），文件都写在当前工作目录（这个项目自己的文件夹）。"
+                  "做完一定调用 venture_log：做了什么、产出在哪、下一步是什么、多久以后再来（next_in_hours，要等结果就隔久一点）。"
+                  "真实到账的钱用 venture_money 记；需要他的用 venture_ask；不值得做了用 venture_finish。"
+                  "最后用一两句话说说这次做了什么（他看不到这段，是给日志的）。"]
+        return "\n".join(lines)
+
+    def note(self) -> str:
+        """每句话附上的一小段：她自己在做的项目（没有就是空的）。他回复了她问的事，要记得 venture_control(answer)。"""
+        try:
+            items = [v for v in self.all() if v["status"] in ACTIVE + (PAUSED,)]
+        except Exception:  # noqa: BLE001
+            return ""
+        if not items:
+            return ""
+        parts = []
+        for v in items[:MAX_ACTIVE + 2]:
+            t = self.totals(v)
+            asks = [n["what"] for n in v.get("needs", []) if not n.get("answer")]
+            parts.append(f"[{v['id']}]「{v['title']}」{STATUS_TEXT[v['status']]}" + (f"，已收入 {t['income']:g} 元" if t["income"] else "")
+                         + (f"，在等他回复：{'；'.join(a[:80] for a in asks[:2])}" if asks else ""))
+        return ("你自己在做的赚钱项目（他空闲时你自己做，详情用 list_ventures）：" + "；".join(parts)
+                + "。他回复了你问的事，用 venture_control(answer) 记下；他说暂停/继续/不做了也用它。没聊到就别主动提。")
+
+    def summary_text(self) -> str:
+        items = self.all()
+        if not items:
+            return "还没有自己的项目。他想让你自己赚钱、又不知道做什么时，用 start_venture(research=true) 先调研。"
+        out = []
+        for v in items[-10:]:
+            t = self.totals(v)
+            last = (v.get("log") or [{}])[-1]
+            out.append(f"- [{v['id']}]「{v['title']}」{STATUS_TEXT.get(v['status'], v['status'])}"
+                       + (f"（{v.get('paused_why') or v.get('end_why')}）" if v.get("paused_why") or v.get("end_why") else "")
+                       + f"：收入 {t['income']:g} 元，真钱支出 {t['expense']:g} 元，本月模型 ${t['model']:.2f}/{float(v['budget']):g}"
+                       + (f"；最近：{last.get('summary', '')[:120]}" if last else "")
+                       + "".join(f"\n  等他回复 [{n['id']}]：{n['what']}" for n in v.get("needs", []) if not n.get("answer")))
+        return "她自己的项目：\n" + "\n".join(out)
+
+    # ---------- 找他 ----------
+    def _tell(self, v: dict, what: str, detail: str) -> None:
+        if self.notify is None:
+            return
+        try:
+            self.notify(v, what, detail)
+        except Exception:  # noqa: BLE001 — 找不到他也不能影响项目
+            pass
+
+
+# ---------------------------------------------------------------- 工具
+def register_chat_tools(registry, ventures: Ventures) -> None:
+    """和他聊天时用的：看项目、开项目、他说暂停 / 继续 / 停 / 回复她问的事 / 加预算。"""
+    for t in _chat_tools(ventures):
+        registry.register(t)
+
+
+def _chat_tools(ventures: Ventures) -> list:
+    from .tools import Tool
+    return [Tool(
+        name="list_ventures",
+        description="看你自己在做的赚钱项目：在做什么、收入支出、模型花费、还在等他回复的事。他问“项目怎么样了”“赚了多少”时用。",
+        parameters={"type": "object", "properties": {}},
+        fn=lambda: ventures.summary_text(), read_only=True, bookkeeping=True), Tool(
+        name="start_venture",
+        description="开始一个你自己做的赚钱项目（他空闲时你会自己接着做，赚到钱或需要他时才找他）。"
+                    "他想让你自己赚钱但没说做什么，就 research=true 先调研、自己挑方向；说了具体方向就写 title、goal、plan。",
+        parameters={"type": "object", "properties": {
+            "research": {"type": "boolean", "description": "true：先调研找方向（不用写别的）"},
+            "title": {"type": "string", "description": "项目名字，短一点"},
+            "goal": {"type": "string", "description": "要做成什么，怎么算赚到钱"},
+            "plan": {"type": "string", "description": "打算怎么做（几步）"},
+            "budget_usd": {"type": "number", "description": f"每月模型预算（美元），默认 {DEFAULT_BUDGET:g}"},
+            "about": {"type": "string", "description": "research 时：他提到的想法、条件"},
+        }},
+        fn=lambda research=False, title="", goal="", plan="", budget_usd=None, about="":
+            (ventures.start_research(about) if research else ventures.create(title, goal, plan, budget_usd))[0],
+        bookkeeping=True), Tool(
+        name="venture_control",
+        description="按他说的处理项目：pause 暂停、resume 继续（可同时改 budget）、stop 不做了、"
+                    "answer 把他对你问的事的回复记下（text 写他的原话，比如“账号登好了”）、budget 改每月预算（美元）。",
+        parameters={"type": "object", "properties": {
+            "venture_id": {"type": "string"}, "action": {"type": "string", "enum": ["pause", "resume", "stop", "answer", "budget"]},
+            "text": {"type": "string"}, "budget": {"type": "number"}}, "required": ["venture_id", "action"]},
+        fn=lambda venture_id, action, text="", budget=None: ventures.control(venture_id, action, text, budget),
+        bookkeeping=True)]
+
+
+def register_worker_tools(registry, ventures: Ventures, vid: str) -> None:
+    """做项目时用的（只在做项目的那个她身上有）。"""
+    from .tools import Tool
+    registry.register(Tool(
+        name="venture_log",
+        description="这次做完（或要停了）时必须调用：写下做了什么、产出在哪、下一步、多久以后再来。",
+        parameters={"type": "object", "properties": {
+            "summary": {"type": "string", "description": "这次做了什么、结果怎样（具体）"},
+            "next_step": {"type": "string", "description": "下次接着做什么"},
+            "next_in_hours": {"type": "number", "description": f"多久以后再来（{MIN_NEXT_HOURS}–{MAX_NEXT_HOURS} 小时；等结果就隔久点）"},
+            "files": {"type": "string", "description": "这次产出的文件（相对项目文件夹）"},
+        }, "required": ["summary", "next_step", "next_in_hours"]},
+        fn=lambda summary, next_step="", next_in_hours=None, files="": ventures.log(vid, summary, next_step, next_in_hours, files),
+        bookkeeping=True))
+    registry.register(Tool(
+        name="venture_money",
+        description="记一笔真实的钱：income 真实到账的收入（必须附证据）、expense 真实花出去的钱。没到账的、预计的不要记。",
+        parameters={"type": "object", "properties": {
+            "kind": {"type": "string", "enum": ["income", "expense"]}, "amount": {"type": "number"},
+            "currency": {"type": "string", "description": "默认 元"}, "what": {"type": "string"},
+            "evidence": {"type": "string", "description": "订单号、平台记录、截图文件名"}},
+            "required": ["kind", "amount", "what"]},
+        fn=lambda kind, amount, what, evidence="", currency="元": ventures.money(vid, kind, amount, what, evidence, currency),
+        bookkeeping=True))
+    registry.register(Tool(
+        name="venture_ask",
+        description="需要他的时候用（会找他说，他回复后你下次能看到）：用他的身份注册/实名/收款、花真钱、拿不准能不能发。"
+                    "说清楚要他做什么、为什么、大概几分钟；blocking=true 表示等他回复前这个项目做不下去。别为小事问。",
+        parameters={"type": "object", "properties": {
+            "what": {"type": "string"}, "why": {"type": "string"}, "minutes": {"type": "integer"},
+            "blocking": {"type": "boolean"}}, "required": ["what", "why"]},
+        fn=lambda what, why="", minutes=None, blocking=False: ventures.ask(vid, what, why, minutes, blocking),
+        bookkeeping=True))
+    registry.register(Tool(
+        name="venture_finish",
+        description="结束这个项目：done 做完了（调研项目开好新项目后用这个）、stop 不值得做了、pivot 换方向（先用 start_venture 开新的）。",
+        parameters={"type": "object", "properties": {
+            "decision": {"type": "string", "enum": ["done", "stop", "pivot"]}, "reason": {"type": "string"}},
+            "required": ["decision", "reason"]},
+        fn=lambda decision, reason: ventures.finish(vid, decision, reason),
+        bookkeeping=True))
+    registry.register(Tool(
+        name="start_venture",
+        description="开一个新的赚钱项目（调研完选定方向、或换方向时用）。写清楚 title、goal、plan。",
+        parameters={"type": "object", "properties": {
+            "title": {"type": "string"}, "goal": {"type": "string"}, "plan": {"type": "string"},
+            "budget_usd": {"type": "number"}}, "required": ["title", "goal", "plan"]},
+        fn=lambda title, goal, plan="", budget_usd=None: ventures.create(title, goal, plan, budget_usd,
+                                                                          origin=f"从项目 {vid} 来的")[0],
+        bookkeeping=True))
+
+
+# ---------------------------------------------------------------- 做一段
+def run_session(ventures: Ventures, v: dict, make_agent: Callable[[Path], object],
+                should_stop: Callable[[], bool], minutes: float = SESSION_MINUTES) -> dict:
+    """让她做一段这个项目。make_agent(项目文件夹) → 一个单独的 Agent（自己的工作目录，碰不到他别的文件）。"""
+    from .usage import as_purpose
+    started = ventures.clock()
+    deadline = time.time() + minutes * 60
+    ventures._edit(v["id"], lambda x: x.update(logged=False, sessions=int(x.get("sessions") or 0) + 1,
+                                               last_session=round(started, 1)))
+    agent = make_agent(ventures.folder(v["id"]))
+    agent.purpose = v["purpose"]        # 这次的花费（包括检查员）全记在这个项目下，按项目算预算
+    # 做项目的她：项目情况都在开头的提示里（不再每句附一遍）；到点说的事、他才能说的“暂停/继续”不在这里（这个她的到点说不会响）
+    agent.ventures = None
+    for name in ("set_reminder", "list_reminders", "cancel_reminder", "venture_control"):
+        agent.tools._tools.pop(name, None)
+    agent.tools.register(next(t for t in _chat_tools(ventures) if t.name == "list_ventures"))
+    register_worker_tools(agent.tools, ventures, v["id"])
+    tools_used: list[str] = []
+
+    def on_step(step) -> None:
+        if getattr(step, "kind", "") == "tool_call":
+            tools_used.append(step.data.get("name", ""))
+    stop = lambda: should_stop() or time.time() > deadline  # noqa: E731
+    try:
+        r = as_purpose(v["purpose"], lambda: agent.chat(ventures.brief(v), on_step=on_step, should_stop=stop))
+        status, answer, error = r.status, r.answer, r.error
+    except Exception as e:  # noqa: BLE001 — 出错不能拖垮 mind 线程
+        status, answer, error = "failed", "", f"{type(e).__name__}: {e}"
+    after = ventures.get(v["id"]) or {}
+    if not after.get("logged") and after.get("status") in ACTIVE:
+        why = "到时间了" if time.time() > deadline else ("他来找你说话了" if should_stop() else (error or "没写日志")[:200])
+        did = "、".join(dict.fromkeys(t for t in tools_used if t)) or "还没用工具"
+        ventures.log(v["id"], f"这次没做完就停了（{why}）。做过：{did}。" + (f"说到：{answer[:200]}" if answer else ""),
+                     "接着上次没做完的", RETRY_HOURS, auto=True)
+    return {"venture": v["id"], "status": status, "tools": tools_used, "seconds": round(ventures.clock() - started, 1),
+            "error": error[:300] if error else ""}

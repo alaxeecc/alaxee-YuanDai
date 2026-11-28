@@ -1,0 +1,320 @@
+"""她自己的赚钱项目（ventures.py）。"""
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from yuandai import ventures as vt
+from yuandai.agent import Agent
+from yuandai.config import load_settings
+from yuandai.memory import FileMemoryService
+from yuandai.models import MockLLM
+from yuandai.reminders import VENTURE, Reminders
+from yuandai.server import AppState, create_app
+from yuandai.tools import ToolRegistry
+from yuandai.usage import UsageLedger
+from yuandai.ventures import Ventures, quiet_until
+
+
+def ts(text: str) -> float:
+    return datetime.strptime(text, "%Y-%m-%d %H:%M").timestamp()
+
+
+class Clock:
+    def __init__(self, text: str):
+        self.t = ts(text)
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def call(name, **args):
+    return {"role": "assistant", "content": None, "tool_calls": [{"id": f"c-{name}", "name": name, "arguments": args}]}
+
+
+def say(text):
+    return {"role": "assistant", "content": text, "tool_calls": []}
+
+
+def store(tmp_path, clock=None, cost=None):
+    told: list[tuple[str, str]] = []
+    s = Ventures(tmp_path / "ventures", clock=clock or Clock("2026-11-28 14:00"),
+                 cost_of=cost or (lambda _p: 0.0), notify=lambda v, what, detail: told.append((what, detail)))
+    return s, told
+
+
+# ---------------------------------------------------------------- 开始、轮到谁、算账
+
+def test_create_research_limits_and_due_order(tmp_path):
+    clock = Clock("2026-11-28 14:00")
+    s, told = store(tmp_path, clock)
+    msg, r = s.start_research("他说可以花点钱")
+    assert r["kind"] == vt.RESEARCH and r["budget"] == 1.0 and "他说可以花点钱" in r["goal"]
+    assert "已经在调研" in s.start_research()[0]                       # 不重复调研
+    assert s.create("", "x")[1] is None and s.create("A", "")[1] is None
+    _m, a = s.create("模板小店", "在平台上卖 Excel 模板，卖出第一单", "1. 做三个模板", budget=99)
+    assert a["budget"] == vt.TOTAL_BUDGET                              # 预算有上限
+    assert "已经有一个叫" in s.create("模板小店", "又一个")[0]
+    s.create("第三个", "目标")
+    assert "同时在做" in s.create("第四个", "目标")[0]                  # 最多同时 3 个
+    assert (tmp_path / "ventures" / a["id"] / "files").is_dir()
+    assert s.due()["id"] == r["id"]                                    # 最早到点的先做
+    assert "下次" in s.log(r["id"], "比较了五个方向", "选一个开工", 3)
+    assert s.due()["id"] == a["id"]
+    clock.t += 3 * 3600 + 1
+    assert s.due()["id"] == a["id"]                                    # 还没做过的仍然最早
+    # 下次时间有上下限
+    s.log(a["id"], "做了", "接着做", 0)
+    assert s.get(a["id"])["next_at"] == clock.t + vt.MIN_NEXT_HOURS * 3600
+    s.log(a["id"], "做了", "接着做", 9999)
+    assert s.get(a["id"])["next_at"] == clock.t + vt.MAX_NEXT_HOURS * 3600
+    assert "错误" in s.log(a["id"], "")
+    assert not told
+
+
+def test_budget_pauses_and_asks_him(tmp_path):
+    spent = {"自己的项目：模板小店": 3.5}
+    s, told = store(tmp_path, cost=lambda p: spent.get(p, 0.0))
+    _m, v = s.create("模板小店", "卖模板")
+    assert s.due() is None                                             # 超了预算：不做
+    assert s.get(v["id"])["status"] == vt.PAUSED and "预算" in told[0][0]
+    assert "加预算" in told[0][1]
+    assert "接着做了" in s.control(v["id"], "resume", budget=6)
+    assert s.get(v["id"])["budget"] == 6 and s.due()["id"] == v["id"]
+    spent["自己的项目：模板小店"] = 0.1
+    spent["自己的项目：另一个"] = vt.TOTAL_BUDGET
+    s.create("另一个", "目标")
+    assert s.due() is None                                             # 所有项目合计到了上限：都不做
+
+
+def test_money_needs_evidence_and_income_tells_him(tmp_path):
+    s, told = store(tmp_path)
+    _m, v = s.create("模板小店", "卖模板")
+    assert "证据" in s.money(v["id"], "income", 9.9, "卖出一份周计划模板")
+    assert "错误" in s.money(v["id"], "maybe", 1, "x") and "错误" in s.money(v["id"], "income", -1, "x", "y")
+    assert "支出" in s.money(v["id"], "expense", 5, "买字体授权", "订单 A1")
+    assert not told                                                    # 花钱不打扰他（大钱之前已经问过他）
+    assert "收入" in s.money(v["id"], "income", 9.9, "卖出一份周计划模板", "订单 2026112801")
+    assert "赚到钱了" in told[0][0] and "9.9" in told[0][0] and "订单 2026112801" in told[0][1]
+    assert s.totals(s.get(v["id"])) == {"income": 9.9, "expense": 5.0, "model": 0.0}
+    assert "收入 9.9 元" in s.summary_text()
+
+
+def test_ask_waits_for_his_answer(tmp_path):
+    clock = Clock("2026-11-28 14:00")
+    s, told = store(tmp_path, clock)
+    _m, v = s.create("模板小店", "卖模板")
+    out = s.ask(v["id"], "帮我在小红书注册个账号并登录到浏览器里", "发帖要账号", minutes=5, blocking=True)
+    assert "停着" in out and s.get(v["id"])["status"] == vt.WAITING
+    assert "需要他帮忙" in told[0][0] and "5 分钟" in told[0][0]
+    assert "已经问过" in s.ask(v["id"], "帮我在小红书注册个账号并登录到浏览器里", "再问一次")
+    assert len(told) == 1
+    assert s.due() is None                                             # 等他回复：先不做
+    assert "在等他回复" in s.note() and "venture_control(answer)" in s.note()
+    clock.t += 3600
+    assert "记下了他的回复" in s.control(v["id"], "answer", "登好了，用户名在浏览器里")
+    after = s.get(v["id"])
+    assert after["status"] == vt.RUNNING and after["needs"][0]["answer"] == "登好了，用户名在浏览器里"
+    assert s.due()["id"] == v["id"]
+    assert "他回复：登好了" in s.brief(after)
+    assert "在等他回复" not in s.note()
+
+
+def test_no_income_for_too_long(tmp_path):
+    clock = Clock("2026-11-01 10:00")
+    s, told = store(tmp_path, clock)
+    _m, v = s.create("内容号", "做一个能接广告的号")
+    _m, r = s.start_research()
+    clock.t += vt.REVIEW_DAYS * 86400
+    assert "认真想清楚" in s.brief(s.get(v["id"]))                      # 做了两周没收入：要想换方向还是停
+    assert "认真想清楚" not in s.brief(s.get(r["id"]))
+    clock.t += (vt.GIVE_UP_DAYS - vt.REVIEW_DAYS) * 86400
+    assert s.due()["id"] == r["id"]                                    # 调研的不算
+    assert s.get(v["id"])["status"] == vt.STOPPED and "没赚到钱" in told[0][0]
+    assert s.get(r["id"])["status"] == vt.RUNNING
+
+
+def test_finish_and_pivot(tmp_path):
+    s, told = store(tmp_path)
+    _m, r = s.start_research()
+    assert "做完了" in s.finish(r["id"], "done", "选好了：卖 Excel 模板")
+    assert not told                                                    # 调研做完不用专门告诉他
+    _m, v = s.create("模板小店", "卖模板")
+    assert "错误" in s.finish(v["id"], "maybe", "x") and "错误" in s.finish(v["id"], "stop", "")
+    s.finish(v["id"], "pivot", "没人买，换成做简历模板")
+    assert "换方向" in told[0][0]
+    assert s.note() == ""                                              # 没有在做的项目：什么都不附
+    _m, w = s.create("简历模板", "卖简历模板")
+    assert "没人买，换成做简历模板" in s.brief(w) and "以前的项目" in s.brief(w)   # 以前的结果和原因：别重复踩坑
+
+
+def test_quiet_hours():
+    assert quiet_until(ts("2026-11-28 14:00")) == 0
+    assert quiet_until(ts("2026-11-28 23:30")) == ts("2026-11-29 08:30")
+    assert quiet_until(ts("2026-11-29 03:00")) == ts("2026-11-29 08:30")
+    assert quiet_until(ts("2026-11-29 08:00")) == 0
+
+
+def test_ledger_cost_by_purpose(tmp_path):
+    led = UsageLedger(tmp_path / "usage")
+    month = time.strftime("%Y-%m")
+    led.root.mkdir(parents=True)
+    rows = [{"purpose": "自己的项目：模板小店", "cost": 0.4}, {"purpose": "聊天", "cost": 1.0},
+            {"purpose": "自己的项目：模板小店", "cost": 0.1}]
+    (led.root / f"{month}.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+    assert led.purpose_cost("自己的项目：模板小店") == pytest.approx(0.5)
+    assert led.purpose_cost("没有的") == 0
+
+
+# ---------------------------------------------------------------- 和他聊天时
+
+@pytest.fixture
+def settings(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    return load_settings(cfg, env_path=tmp_path / ".env", environ={}, local_path=tmp_path / "local.yaml")
+
+
+def test_he_asks_her_to_make_money_and_she_hears_back(settings):
+    llm = MockLLM([call("start_venture", research=True, about="可以花钱但要看回报"), say("好，我先去看看做什么合适～")])
+    agent = Agent(settings, llm, ToolRegistry(settings), FileMemoryService(settings.memory_file))
+    agent.now = lambda: ts("2026-11-28 14:00")
+    res = agent.chat("你自己去赚点钱吧，我也不知道做什么合适")
+    assert res.verification is None                                    # 记账类：不用检查员
+    [r] = agent.ventures.all()
+    assert r["kind"] == vt.RESEARCH and "可以花钱但要看回报" in r["goal"]
+    # 下一句：她知道自己在做什么项目
+    agent.llm = MockLLM([say("在找呢")])
+    agent.chat("那个赚钱的事怎么样了")
+    assert "「找赚钱的路子」在做" in agent.llm.calls[0][-1]["content"]
+    # 她的项目找他：变成到点说的事；半夜不说，等到早上
+    agent.ventures.ask(r["id"], "帮我开个闲鱼账号", "要上架", minutes=5)
+    [item] = agent.reminders._load()
+    assert item["by"] == VENTURE and "闲鱼" in item["what"] and item["due"] == ts("2026-11-28 14:01")
+    agent.now = lambda: ts("2026-11-28 23:40")
+    agent.ventures.clock = agent.now
+    agent.ventures.money(r["id"], "income", 20, "第一单", "订单 1")
+    assert agent.reminders._load()[1]["due"] == ts("2026-11-29 08:30")
+    rem = agent.reminders
+    rem.clock = lambda: ts("2026-11-29 08:31")
+    prompt = rem.prompt_for(agent.reminders._load()[1])
+    assert "赚到钱了" in prompt and "订单 1" in prompt and "不夸大" in prompt
+    assert "第一单" in rem.fallback_text(agent.reminders._load()[1])
+
+
+def test_reminders_keep_venture_news_without_model(tmp_path):
+    r = Reminders(tmp_path / "r.json", clock=Clock("2026-11-28 14:00"))
+    r.add("项目「模板小店」赚到钱了：9.9元", in_minutes=1, said="证据：订单 1", by=VENTURE)
+    item = r._load()[0]
+    assert r.fallback_text(item) == "项目「模板小店」赚到钱了：9.9元（证据：订单 1）"
+
+
+# ---------------------------------------------------------------- 做一段
+
+def make_worker(settings, script):
+    import dataclasses
+
+    def make(folder):
+        s = dataclasses.replace(settings, working_dir=folder, data_dir=folder.parent / "data")
+        return Agent(s, MockLLM(script), memory=FileMemoryService(settings.memory_file))
+    return make
+
+
+def test_session_does_work_in_its_own_folder_and_logs(settings, tmp_path):
+    clock = Clock("2026-11-28 14:00")
+    s, told = store(tmp_path, clock)
+    _m, v = s.create("模板小店", "卖 Excel 模板", "1. 做第一个模板")
+    script = [call("write_file", path="周计划模板说明.md", content="# 周计划模板\n给上班族用"),
+              call("venture_log", summary="写好了第一个模板的说明", next_step="做成 Excel", next_in_hours=2,
+                   files="周计划模板说明.md"),
+              say("写好了模板说明，下次做成 Excel。")]
+    out = vt.run_session(s, v, make_worker(settings, script), should_stop=lambda: False)
+    assert out["status"] == "completed" and "write_file" in out["tools"] and "venture_log" in out["tools"]
+    assert (tmp_path / "ventures" / v["id"] / "files" / "周计划模板说明.md").exists()
+    after = s.get(v["id"])
+    assert after["log"][-1]["summary"] == "写好了第一个模板的说明" and after["sessions"] == 1
+    assert after["next_at"] == clock.t + 2 * 3600
+    assert not (settings.working_dir / "周计划模板说明.md").exists()     # 碰不到他的工作目录
+    assert not settings.chat_log.exists()                              # 不混进和他的聊天记录
+
+
+def test_session_brief_and_tools(settings, tmp_path):
+    s, _told = store(tmp_path)
+    _m, v = s.create("模板小店", "卖 Excel 模板", "1. 做第一个模板")
+    script = [say("先停在这")]
+    seen = {}
+
+    def make(folder):
+        a = make_worker(settings, script)(folder)
+        seen["agent"] = a
+        return a
+    vt.run_session(s, v, make, should_stop=lambda: False)
+    a = seen["agent"]
+    names = set(a.tools.all_tools())
+    assert {"venture_log", "venture_money", "venture_ask", "venture_finish", "start_venture", "list_ventures"} <= names
+    assert not names & {"set_reminder", "venture_control"}
+    assert a.purpose == "自己的项目：模板小店"
+    prompt = a.llm.calls[0][-1]["content"]
+    assert "不刷单" in prompt and "卖 Excel 模板" in prompt and "还没开始" in prompt
+    # 她没写日志就停了：自动记一笔，半小时后再来
+    after = s.get(v["id"])
+    assert after["log"][-1].get("auto") and "没做完就停了" in after["log"][-1]["summary"]
+    assert after["next_at"] == s.clock() + vt.RETRY_HOURS * 3600
+
+
+def test_session_stops_when_he_talks(settings, tmp_path):
+    s, _told = store(tmp_path)
+    _m, v = s.create("模板小店", "卖模板")
+    out = vt.run_session(s, v, make_worker(settings, [say("x")]), should_stop=lambda: True)
+    assert out["status"] != "completed"
+    assert "他来找你说话了" in s.get(v["id"])["log"][-1]["summary"]
+
+
+def test_worker_can_open_the_chosen_project(settings, tmp_path):
+    s, _told = store(tmp_path)
+    _m, r = s.start_research()
+    script = [call("write_file", path="方案.md", content="# 方案\n选：Excel 模板"),
+              call("start_venture", title="模板小店", goal="卖 Excel 模板", plan="1. 做三个"),
+              call("venture_finish", decision="done", reason="选好了"),
+              say("选好了")]
+    vt.run_session(s, r, make_worker(settings, script), should_stop=lambda: False)
+    items = {x["title"]: x for x in s.all()}
+    assert items["找赚钱的路子"]["status"] == vt.DONE
+    assert items["模板小店"]["status"] == vt.RUNNING and "从项目 v1" in items["模板小店"]["origin"]
+    assert not items["找赚钱的路子"]["log"]                            # 结束了：不用补日志
+
+
+# ---------------------------------------------------------------- 服务：空闲时自己做
+
+def test_server_runs_a_session_only_when_idle(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp_path / ".env",
+                  local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    st.mind_every = None
+    app = create_app(st, transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []})))
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        assert st.ventures_once(wait=True)["outcome"] == "idle"         # 没有项目
+        _m, v = st.agent.ventures.create("模板小店", "卖模板")
+        assert st.ventures_once(wait=True)["outcome"] == "idle"         # 他刚还在：不做
+        st.venture_llm_factory = lambda s: MockLLM([
+            call("venture_log", summary="查了平台规则", next_step="做模板", next_in_hours=1), say("查完了")])
+        st.busy = True
+        assert st.ventures_once(force=True, wait=True)["outcome"] == "idle"
+        st.busy = False
+        r = st.ventures_once(force=True, wait=True)
+        assert r["outcome"] == "done" and r["venture"] == v["id"]
+        assert st.agent.ventures.get(v["id"])["log"][-1]["summary"] == "查了平台规则"
+        assert st.ventures_once(force=True, wait=True)["outcome"] == "idle"   # 还没到下次
+        info = c.get("/api/ventures").json()
+        assert info["items"][0]["title"] == "模板小店" and info["items"][0]["log"][-1]["summary"] == "查了平台规则"
+        assert info["last"]["venture"] == v["id"]
