@@ -3505,45 +3505,68 @@ if (window.yuandaiReport) window.yuandaiReport("ready", `页面加载完成（${
 // ================================================================ 本机大脑（远黛自己运行 llama.cpp）
 let brainTimer = null;
 let brainFilled = false;
+function brainFact(label, value) {
+  const row = el("div", "brain-fact");
+  row.append(el("span", "hint", label), el("b", "", value));
+  return row;
+}
 function renderBrain(b) {
   const c = b.conf || {};
+  $("#brain-enabled").checked = !!c.enabled;
   if (!brainFilled) {             // 只在第一次填表：之后刷新状态不覆盖他正在改的
-    $("#brain-enabled").checked = !!c.enabled;
     $("#brain-gguf").value = c.gguf || "";
     $("#brain-engine").value = c.engine || "";
     $("#brain-thinking").value = b.thinking || "auto";
+    $("#brain-mtp").checked = c.mtp !== false;
+    $("#brain-vision").checked = c.vision !== false;
     $("#brain-yield").checked = c.yield_to_heavy !== false;
-    $("#brain-ctx").value = String(c.ctx || 32768);
-    $("#brain-parallel").value = String(c.parallel || 2);
-    $("#brain-batch").value = String(c.batch || 2048);
-    $("#brain-kv").checked = c.kv_q8 !== false;
     $("#brain-extra").value = c.extra || "";
     brainFilled = true;
   }
   $("#brain-status").dataset.state = b.status;
   $("#brain-state").textContent = b.status_text || b.status;
-  $("#brain-error").textContent = b.error || (c.enabled && b.problem ? b.problem : "");
-  const job = b.engine_job || {};
-  $("#brain-engine-hint").textContent = job.running ? job.progress : job.error ? job.error
-    : b.engine ? "现在用的：" + b.engine + (b.minimal ? "（版本较老，只用了最基本的参数）" : "") : "还没有引擎";
+  $("#brain-error").textContent = b.note || b.error || "";
+  // 她现在用的：模型、看图、MTP、试出来的速度、这台电脑
+  const facts = $("#brain-facts");
+  facts.innerHTML = "";
+  const m = b.model || {};
+  if (m.name) facts.append(brainFact("模型", `${m.name}${m.gb ? `（${m.gb} GB）` : ""}${m.source ? ` · ${m.source}` : ""}`));
+  if (b.profile) {
+    const bits = [b.profile.mtp ? "MTP 开着" : (b.can_mtp ? "MTP 没开（实测不划算或起不来）" : "这个模型没有 MTP"),
+                  b.vision ? "能看图" : "不能看图（没有看图文件）", `${b.profile.parallel} 路同时`];
+    facts.append(brainFact("怎么跑", bits.join(" · ")));
+  }
+  const res = (b.results || []).slice().sort((x, y) => x.turn - y.turn);
+  if (res.length) {
+    const r0 = res[0];
+    facts.append(brainFact("实测", `读 ${Math.round(r0.read)} 字/秒，写 ${Math.round(r0.write)} 字/秒，平常一句约 ${Math.round(r0.turn)} 秒` +
+      (res.length > 1 ? `（试了 ${res.length} 种，用最快的）` : "")));
+  } else if (b.status === "ready") {
+    facts.append(brainFact("实测", b.tuning ? "正在试哪种设置最快…" : "还没试：你离开 5 分钟以上时她会自己试"));
+  }
+  const hw = b.hardware || {};
+  if (hw.gpu || hw.ram_gb) facts.append(brainFact("这台电脑", `${hw.gpu || "没找到显卡"}${hw.vram_gb ? ` ${hw.vram_gb} GB` : ""} · 内存 ${hw.ram_gb} GB`));
+  if (b.engine_build) facts.append(brainFact("引擎", `llama.cpp b${b.engine_build}`));
+  facts.hidden = !facts.childElementCount;
+  // 电脑上没有模型：推荐一个（大文件，要他点）
+  const rec = b.recommend;
+  $("#brain-rec").hidden = !(rec && c.enabled && !m.name && b.status === "failed");
+  if (rec) $("#brain-rec-text").textContent = rec.label;
+  const job = b.job || {};
+  const jobText = job.running ? job.progress : job.error || "";
+  $("#brain-job").textContent = jobText;
+  $("#brain-job").hidden = !jobText;
+  $("#brain-get-model").disabled = !!job.running;
   $("#brain-download").disabled = !!job.running;
-  $("#brain-used").textContent = (b.used_by || []).length ? "现在在用它的：" + b.used_by.join("、")
-    : "还没有哪个任务在用它：点上面“用它当……”，或在“选模型 / 按任务分工”里选“远黛自己运行（本机大脑）”。";
+  $("#brain-used").textContent = !c.enabled ? "" : (b.used_by || []).length ? "现在在用它的：" + b.used_by.join("、")
+    : "还没有哪个任务在用它：在“选模型 / 按任务分工”里选“远黛自己运行（本机大脑）”。";
   $("#brain-log").textContent = b.log || "（还没有）";
-  const busy = job.running || b.status === "starting";
+  const busy = job.running || b.tuning || ["preparing", "starting", "waiting"].includes(b.status);
   clearTimeout(brainTimer);
-  if (busy && $(".set-pane[data-pane=brain]").classList.contains("active")) brainTimer = setTimeout(loadBrain, 2000);
+  if (busy && $(".set-pane[data-pane=brain]").classList.contains("active")) brainTimer = setTimeout(loadBrain, 2500);
 }
 async function loadBrain() {
   try { renderBrain(await api("/api/brain")); } catch (e) { $("#brain-result").textContent = e.message; }
-}
-function brainForm() {
-  return {
-    enabled: $("#brain-enabled").checked, gguf: $("#brain-gguf").value.trim(), engine: $("#brain-engine").value.trim(),
-    thinking: $("#brain-thinking").value, yield_to_heavy: $("#brain-yield").checked,
-    ctx: +$("#brain-ctx").value, parallel: +$("#brain-parallel").value, batch: +$("#brain-batch").value,
-    kv_q8: $("#brain-kv").checked, extra: $("#brain-extra").value,
-  };
 }
 async function brainAction(path, body, okText) {
   const out = $("#brain-result");
@@ -3551,15 +3574,23 @@ async function brainAction(path, body, okText) {
   try {
     renderBrain(await api(path, body === undefined ? {} : body));
     out.textContent = okText; out.className = "test-result ok";
-  } catch (e) { out.textContent = e.message; out.className = "test-result err"; }
+    setTimeout(loadBrain, 1500);
+  } catch (e) { out.textContent = e.message; out.className = "test-result err"; toast(e.message, true); }
 }
-$("#brain-save").addEventListener("click", () => brainAction("/api/brain", brainForm(), "已保存"));
-$("#brain-restart").addEventListener("click", () => brainAction("/api/brain/restart", {}, "正在重新启动"));
-$("#brain-download").addEventListener("click", () => brainAction("/api/brain/engine", {}, "开始下载"));
-$("#brain-use").addEventListener("click", async () => {
-  await brainAction("/api/brain/use", { roles: ["main", "strong", "background"] }, "日常、复杂任务和后台都换成本机大脑了（备用不变）");
+$("#brain-enabled").addEventListener("change", async (e) => {
+  await brainAction("/api/brain", { enabled: e.target.checked, thinking: $("#brain-thinking").value },
+    e.target.checked ? "打开了：她在准备" : "关掉了");
   if (typeof loadState === "function") loadState();
 });
+$("#brain-thinking").addEventListener("change", (e) => brainAction("/api/brain", { thinking: e.target.value }, "已保存"));
+$("#brain-save").addEventListener("click", () => brainAction("/api/brain", {
+  gguf: $("#brain-gguf").value.trim(), engine: $("#brain-engine").value.trim(), mtp: $("#brain-mtp").checked,
+  vision: $("#brain-vision").checked, yield_to_heavy: $("#brain-yield").checked, extra: $("#brain-extra").value,
+}, "已保存"));
+$("#brain-restart").addEventListener("click", () => brainAction("/api/brain/restart", {}, "正在重新启动"));
+$("#brain-retune").addEventListener("click", () => brainAction("/api/brain/retune", {}, "你离开 5 分钟以上时她会重新试"));
+$("#brain-download").addEventListener("click", () => brainAction("/api/brain/engine", {}, "开始更新"));
+$("#brain-get-model").addEventListener("click", () => brainAction("/api/brain/model", {}, "开始下载（可以关掉这页，下好她自己开）"));
 $("#brain-scan").addEventListener("click", async () => {
   const out = $("#brain-scan-result"), list = $("#brain-gguf-list");
   out.textContent = "正在找（最多十来秒）…";

@@ -283,6 +283,7 @@ def _spin_key(tc: dict, result: str) -> str:
     return f"{tc.get('name', '')}\n{args}\n{digest}"
 
 
+CHAT_THINK_BUDGET = 1200   # 聊天里要动脑的一句最多想多少个字（本机模型每秒二三十字：最多多等几十秒）
 # 聊天里这些话多半要动脑（算、比较、做决定、写东西、解决问题）：先想再答。别的随口聊天不想，回得快
 THINK_WORDS = ("为什么", "怎么办", "怎么做", "怎么弄", "如何", "分析", "比较", "对比", "区别", "优缺点", "利弊", "哪个好", "选哪",
                "推荐", "建议", "计划", "方案", "安排", "规划", "决定", "算一下", "算算", "计算", "多少钱", "几天", "哪天", "多久",
@@ -918,7 +919,7 @@ class Agent:
         mode = getattr(self.settings, "thinking", "auto")
         return None if mode == "server" else True if mode == "on" else False if mode == "off" else bool(wanted)
 
-    def _wants_thinking(self, messages: list[dict]) -> bool:
+    def _wants_thinking(self, messages: list[dict]) -> bool | str:
         """这一步要不要先想（本机模型想一次要多等半分钟到一分钟）：做事、做项目、要动脑的问题想；平常聊天不想，回得快。
         记得的事不受影响——记忆是远黛挑好附上的，不靠模型自己回想。"""
         if getattr(self, "purpose", "") or self._escalated:      # 自己的项目 / 换了复杂任务的模型
@@ -929,7 +930,7 @@ class Agent:
             return False
         last = next((m for m in reversed(messages) if m.get("role") == "user"), None)
         text = str((last or {}).get("content") or "") if not isinstance((last or {}).get("content"), list) else ""
-        return needs_thought(text.split(BACKGROUND_HEAD, 1)[0])
+        return "chat" if needs_thought(text.split(BACKGROUND_HEAD, 1)[0]) else False
 
     def _purpose(self, messages: list[dict]) -> str:
         """这次问模型算哪一类花费（usage.py 记账用）。设了 self.purpose（比如她自己的项目）就全记在它下面。"""
@@ -1004,12 +1005,15 @@ class Agent:
             think.feed(delta)
 
         purpose = self._purpose(messages)
-        flag = self._think_mode(self._wants_thinking(messages))
+        wanted = self._wants_thinking(messages)
+        flag = self._think_mode(wanted)
+        # 只是聊天里要动脑的一句（不是在做事）：想一会儿就答，最多想 CHAT_THINK_BUDGET 个字
+        budget = CHAT_THINK_BUDGET if wanted == "chat" else None
         try:
             how, resp = wait_for(
                 lambda: thinking(flag, lambda: as_purpose(purpose, lambda: chat_with(
                     llm, messages, tools, on_text if spoken is not None else None,
-                    on_reasoning=on_reasoning if think is not None else None, on_alive=alive))),
+                    on_reasoning=on_reasoning if think is not None else None, on_alive=alive)), budget),
                 self.model_deadline(), stopped, last_activity=lambda: last[0])
         finally:
             live["on"] = False
