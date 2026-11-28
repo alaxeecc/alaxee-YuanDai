@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" width="140" height="140">
+<defs>
+  <linearGradient id="k" x1=".1" y1="0" x2=".7" y2="1"><stop offset="0" stop-color="#2A1424"/><stop offset=".6" stop-color="#4A2240"/><stop offset="1" stop-color="#6E3556"/></linearGradient>
+  <radialGradient id="m" cx=".75" cy=".3" r=".85"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".55" stop-color="#FFE0EC"/><stop offset="1" stop-color="#E9A6C6"/></radialGradient>
+  <radialGradient id="g"><stop offset="0" stop-color="#FFC4DA" stop-opacity=".95"/><stop offset=".45" stop-color="#FFC4DA" stop-opacity=".35"/><stop offset="1" stop-color="#FFC4DA" stop-opacity="0"/></radialGradient>
+  <mask id="c" maskUnits="userSpaceOnUse" x="0" y="0" width="140" height="140"><rect width="140" height="140" fill="#fff"/><circle cx="84" cy="54" r="38" fill="#000"/></mask>
+  <clipPath id="r"><rect width="140" height="140" rx="32"/></clipPath>
+</defs>
+<g clip-path="url(#r)">
+  <rect width="140" height="140" fill="url(#k)"/>
+  <circle cx="98" cy="46" r="46" fill="url(#g)"/>
+  <circle cx="58" cy="72" r="50" fill="url(#m)" mask="url(#c)"/>
+  <path transform="translate(98 46) scale(22)" d="M0 -1 C.2 -.3 .3 -.2 1 0 C.3 .2 .2 .3 0 1 C-.2 .3 -.3 .2 -1 0 C-.3 -.2 -.2 -.3 0 -1Z" fill="#FFE6EF"/>
+  <circle cx="98" cy="46" r="4.8" fill="#FFF"/>
+</g>
+<rect x="2" y="2" width="136" height="136" rx="30" fill="none" stroke="#FFD6E6" stroke-opacity=".55" stroke-width="4"/>
+</svg>
