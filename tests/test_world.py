@@ -1057,3 +1057,13 @@ def test_home_screen_front_is_in_the_room_she_is_in(tmp_path):
     length = sum(math.dist(path[i], path[i + 1]) for i in range(len(path) - 1))
     assert 2.195 < length < 3.2
     assert s["move"]["end"] - s["move"]["start"] == pytest.approx(0.8 + length / wd.WALK_SPEED, abs=0.01)
+
+
+def test_empty_code_fences_are_dropped_from_answers():
+    """模型把动作包在代码框里、或者自己吐出空框：聊天里不该留一个空黑框；真的代码框不动。"""
+    from yuandai.gestures import split_gesture
+    assert split_gesture("图我记着了。\n\n```\n\n```\n") == ("图我记着了。", "")
+    assert split_gesture("好呀\n```\n【动作：笑】\n```") == ("好呀", "laugh")
+    code = "代码：\n```python\nprint(1)\n```\n结束"
+    assert split_gesture(code) == (code, "")
+    assert split_gesture("【动作：挥手】\n嗨") == ("嗨", "wave")

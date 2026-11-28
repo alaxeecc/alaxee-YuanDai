@@ -25,14 +25,28 @@ def split_gesture(text: str) -> tuple[str, str]:
 
     只认第一个标记；回答里其他位置出现的同样格式的行也一并删掉，免得露给用户。
     """
-    if not text or "动作" not in text:
+    if not text:
         return text, ""
+    if "动作" not in text:
+        return drop_empty_fences(text), ""
     gesture = ""
     m = _LINE.search(text)
     if m:
         gesture = GESTURES.get(m.group(1).strip(), "")
-    cleaned = _LINE.sub("", text).strip()
+    cleaned = drop_empty_fences(_LINE.sub("", text)).strip()
     return cleaned, gesture
+
+
+# 空的代码框：有的模型把【动作：笑】包在 ``` 里写在最后，删掉标记后只剩一个空框；模型自己也偶尔吐出空框
+_EMPTY_FENCE = re.compile(r"(?:^|\n)[ \t]*(`{3,}|~{3,})[\w+#.-]*[ \t]*\n(?:[ \t]*\n)*[ \t]*\1[ \t]*(?=\n|$)")
+
+
+def drop_empty_fences(text: str) -> str:
+    """去掉回答里什么都没有的代码框（聊天里会显示成一个空黑框）。"""
+    if not text or ("```" not in text and "~~~" not in text):
+        return text
+    out = _EMPTY_FENCE.sub("", text)
+    return out.strip() if out != text else text
 
 
 def prompt(allow_lean: bool = True) -> str:
