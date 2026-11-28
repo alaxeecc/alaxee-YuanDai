@@ -91,6 +91,14 @@ def _sig(msgs: list[dict]) -> str:
     return h.hexdigest()
 
 
+def _text(m: dict) -> str:
+    """一句话的文字；他发过图的，带上图里有什么（简短）。"""
+    out = str(m.get("content") or "")
+    for im in m.get("images") or []:
+        out += f"（发了图片：{str(im.get('seen') or '')[:120]}）"
+    return out
+
+
 def _clip(text: str, n: int) -> str:
     t = " ".join(str(text or "").split())
     return t if len(t) <= n else t[:n] + "…"
@@ -169,7 +177,7 @@ def _dialog(msgs: list[dict], clip: int = 600) -> str:
         if t and _day(t) != day:
             day = _day(t)
             lines.append(f"（{stamp_label(t)[:8]}）")
-        lines.append(f'{"他" if m.get("role") == "user" else "我"}：{_clip(m.get("content"), clip)}')
+        lines.append(f'{"他" if m.get("role") == "user" else "我"}：{_clip(_text(m), clip)}')
     return "\n".join(lines)
 
 
@@ -196,7 +204,7 @@ class EarlierNotes:
         rest = earlier[upto:]
         lines, used = [], 0
         for m in reversed(rest):                    # 还没写进笔记的：每句留个开头，太多时留最近的
-            line = f'{"他" if m.get("role") == "user" else "我"}：{_clip(m.get("content"), CLIP_USER if m.get("role") == "user" else CLIP_ME)}'
+            line = f'{"他" if m.get("role") == "user" else "我"}：{_clip(_text(m), CLIP_USER if m.get("role") == "user" else CLIP_ME)}'
             if used + len(line) > CLIP_BUDGET:
                 lines.append("（再早的几句没记全）")
                 break

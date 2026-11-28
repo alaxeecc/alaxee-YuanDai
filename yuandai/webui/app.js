@@ -541,6 +541,7 @@ const TOOL_LABELS = {
   read_file: "读取文件", write_file: "写入文件", list_files: "查看目录", search_files: "搜索文件",
   run_command: "执行命令", start_command: "后台运行命令", check_command: "看后台命令", stop_command: "结束后台命令", web_search: "联网搜索", web_fetch: "打开网页",
   load_skill: "使用 Skill", read_skill_file: "读取 Skill 资料", save_skill: "保存新 Skill",
+  look_at_image: "看图",
   remember: "记住", correct_memory: "更正记忆", update_plan: "更新计划",
 };
 const PLAN_MARK = { pending: "○", in_progress: "▶", done: "✓", dropped: "✗" };
@@ -574,9 +575,21 @@ let running = false;
 function hideEmpty() { $("#empty").hidden = true; }
 function scrollDown() { const m = $("#messages"); m.scrollTop = m.scrollHeight; }
 
-function addUser(text, isVoice) {
+function addUser(text, isVoice, images) {
   hideEmpty();
   const row = el("div", "msg user");
+  if (images && images.length) {
+    // 他发的图：小图排在话的上面，点开看大图
+    const box = el("div", "msg-images");
+    for (const im of images) {
+      const name = typeof im === "string" ? im : im.name;
+      const a = el("a", "msg-image"); a.href = "/api/media/" + name; a.target = "_blank"; a.rel = "noopener";
+      const img = el("img"); img.src = a.href; img.alt = "发给远黛的图片"; img.loading = "lazy";
+      if (im && im.seen) a.title = "她看到的：" + im.seen;
+      a.append(img); box.append(a);
+    }
+    row.append(box);
+  }
   row.append(el("div", "bubble" + (isVoice ? " voice" : ""), text));
   $("#messages").append(row);
   scrollDown();
@@ -757,6 +770,17 @@ function handleEvent(turn, ev) {
       }
       if (shots.length) t.d.open = true;
     }
+  } else if (ev.type === "look") {
+    // 她在看你发的图
+    if (ev.state === "looking") {
+      turn.looking = el("div", "thought look-note", "正在看图…");
+      turn.steps.append(turn.looking);
+    } else if (turn.looking) {
+      const failed = /^（没看成/.test(ev.seen || "");
+      turn.looking.textContent = failed ? ev.seen : "看了图：" + (ev.seen || "").slice(0, 80) + ((ev.seen || "").length > 80 ? "…" : "");
+      turn.looking.classList.toggle("neg", failed);
+      turn.looking = null;
+    }
   } else if (ev.type === "model") {
     turn.steps.append(el("div", "thought model-note", "⇄ " + ev.text));
   } else if (ev.type === "verifying") {
@@ -841,13 +865,84 @@ async function streamTurn(url, body, turn) {
 
 async function send(text) {
   text = text.trim();
-  if (!text || running) return;
+  if (running) return;
+  if (pendingImages.some((p) => !p.name)) return toast("图片还在传，稍等一下", true);
+  const images = pendingImages.map((p) => p.name);
+  if (!text && !images.length) return;
   if (!state.configured) { toast("先选一个模型吧", true); showView("settings"); return; }
-  addUser(text);
+  addUser(text || (images.length > 1 ? `（发来 ${images.length} 张图片）` : "（发来一张图片）"), false, images);
   $("#input").value = ""; autoGrow();
+  clearPendingImages();
   const turn = addAssistant();
   turn.goal = text;
-  await streamTurn("/api/chat", { message: text }, turn);
+  await streamTurn("/api/chat", { message: text, images }, turn);
+}
+
+// ---------------------------------------------------------------- 发图片：选、粘贴、拖进来
+const MAX_IMAGES = 6;
+let pendingImages = [];          // [{name, url, box}]：name 是传好以后服务给的文件名
+function clearPendingImages() {
+  for (const p of pendingImages) URL.revokeObjectURL(p.url);
+  pendingImages = [];
+  renderPendingImages();
+}
+function renderPendingImages() {
+  const tray = $("#pending-images");
+  tray.innerHTML = "";
+  tray.hidden = !pendingImages.length;
+  for (const p of pendingImages) {
+    const box = el("div", "pending-image" + (p.name ? "" : " uploading"));
+    const img = el("img"); img.src = p.url; img.alt = "要发的图片";
+    const x = el("button", "pending-remove", "×"); x.type = "button"; x.title = "不发这张";
+    x.addEventListener("click", () => { pendingImages = pendingImages.filter((q) => q !== p); URL.revokeObjectURL(p.url); renderPendingImages(); });
+    box.append(img, x);
+    tray.append(box);
+  }
+}
+function readAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result); r.onerror = () => reject(r.error || new Error("读不出来"));
+    r.readAsDataURL(file);
+  });
+}
+async function addImageFiles(files) {
+  const imgs = [...files].filter((f) => /^image\/(png|jpe?g|webp|gif)$/.test(f.type));
+  if (!imgs.length) return false;
+  for (const f of imgs) {
+    if (pendingImages.length >= MAX_IMAGES) { toast(`一次最多发 ${MAX_IMAGES} 张`, true); break; }
+    if (f.size > 15 * 1024 * 1024) { toast("这张图片太大了（最大 15 MB）", true); continue; }
+    const p = { name: "", url: URL.createObjectURL(f) };
+    pendingImages.push(p);
+    renderPendingImages();
+    try {
+      const r = await api("/api/images", { data: await readAsDataURL(f) });
+      p.name = r.name;
+    } catch (e) {
+      toast("图片没传上：" + e.message, true);
+      pendingImages = pendingImages.filter((q) => q !== p); URL.revokeObjectURL(p.url);
+    }
+    renderPendingImages();
+  }
+  $("#input").focus();
+  return true;
+}
+$("#image-btn").addEventListener("click", () => $("#image-file").click());
+$("#image-file").addEventListener("change", async (e) => { await addImageFiles(e.target.files); e.target.value = ""; });
+$("#input").addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData ? e.clipboardData.files : [])];
+  if (files.some((f) => f.type.startsWith("image/"))) { e.preventDefault(); addImageFiles(files); }
+});
+for (const target of ["#messages", "#composer"]) {
+  const t = $(target);
+  t.addEventListener("dragover", (e) => {
+    if (e.dataTransfer && [...e.dataTransfer.items].some((i) => i.kind === "file")) { e.preventDefault(); $("#composer").classList.add("dropping"); }
+  });
+  t.addEventListener("dragleave", () => $("#composer").classList.remove("dropping"));
+  t.addEventListener("drop", (e) => {
+    $("#composer").classList.remove("dropping");
+    if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); addImageFiles(e.dataTransfer.files); }
+  });
 }
 
 async function resumeTask(taskId, goal) {
@@ -888,7 +983,7 @@ async function loadHistory() {
   const r = await api("/api/history");
   currentChat = r.chat_id || "";
   r.messages.forEach((m, i) => {
-    if (m.role === "user") addUser(m.content);
+    if (m.role === "user") addUser(m.content, false, m.images);
     else if (m.role === "assistant" && m.proactive) addProactive(m.content, m.proactive.id, !!m.proactive.reminder);
     else if (m.role === "assistant" && m.error) {
       // 没做成的那一轮：照样显示你说的话和原因；是这段对话的最后一条时，还能接着做
@@ -2363,7 +2458,8 @@ function updateVoiceForm(voiceValue) {
 }
 
 // ================================================================ 按任务选模型
-const ROUTE_ROLES = ["strong", "background", "spare"];
+const ROUTE_ROLES = ["strong", "background", "spare", "vision"];
+const LOOKS_VISION = /vl\b|vl-|vision|4v|\dv\b|\dv-|omni|4o|gemini|claude|pixtral|llava|minicpm-v|qvq|glm-.*v/i;
 let routingInfo = null;
 function setRouteResult(text, cls) { const r = $("#r-result"); r.textContent = text; r.className = "test-result " + (cls || ""); }
 function routeProvider(role) { return state && state.providers.find((p) => p.id === $(`#r-${role}-provider`).value); }
@@ -2432,10 +2528,15 @@ for (const role of ROUTE_ROLES) {
     try {
       const r = await api("/api/models", { provider: p.id, base_url: p.base_url, api_key: $(`#r-${role}-key`).value.trim() });
       if (!r.ok) throw new Error(r.error);
-      const chats = r.models.filter((m) => m.kind === "chat");
+      let chats = r.models.filter((m) => m.kind === "chat");
+      if (role === "vision") chats = chats.filter((m) => LOOKS_VISION.test(m.id)).concat(chats.filter((m) => !LOOKS_VISION.test(m.id)));
       list.innerHTML = "";
       const first = document.createElement("option"); first.value = ""; first.textContent = `从 ${chats.length} 个模型里选…`; list.append(first);
-      for (const m of chats) { const o = document.createElement("option"); o.value = m.id; o.textContent = m.id; list.append(o); }
+      for (const m of chats) {
+        const o = document.createElement("option"); o.value = m.id;
+        o.textContent = m.id + (role === "vision" && LOOKS_VISION.test(m.id) ? "（可能会看图）" : "");
+        list.append(o);
+      }
       list.hidden = false;
     } catch (e) { setRouteResult(`${p.name} 的模型列表拿不到：${e.message}。可以直接在框里输入模型名。`, "warn"); }
     finally { btn.disabled = false; btn.textContent = "获取列表"; }

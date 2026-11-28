@@ -133,8 +133,13 @@
             <span id="voice-state">正在连接…</span>
             <small class="hint">直接说话就行；远黛说话时你开口，她会停下来听你说。用扬声器外放时，打断她的那句话可能混进她的声音听不清，戴耳机最灵敏、最准。</small>
           </div>
+          <div id="pending-images" class="pending-images" hidden></div>
           <form id="composer" class="composer">
-            <textarea id="input" rows="1" placeholder="和远黛说点什么…" title="Enter 发送，Shift+Enter 换行"></textarea>
+            <input type="file" id="image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+            <button type="button" id="image-btn" class="image-btn" title="发图片（也可以直接粘贴或拖进来）">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M5 17l4.5-4.5 3 3 2.5-2.5L19.5 17"/></svg><span>图片</span>
+            </button>
+            <textarea id="input" rows="1" placeholder="和远黛说点什么…" title="Enter 发送，Shift+Enter 换行；图片可以直接粘贴或拖进来"></textarea>
             <button type="button" id="voice-btn" class="voice-btn" title="用麦克风和远黛说话（陪伴模式下按空格也行）">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span id="voice-label">语音</span>
             </button>
@@ -421,6 +426,28 @@
               </label>
             </div>
             <small id="r-spare-status" class="hint"></small>
+          </div>
+          <div class="route" id="r-vision">
+            <label class="field">
+              <span><b>看图</b> <small class="hint">你发来图片、她要看截图时用。日常模型不会看图（例如 DeepSeek）就选一个会看图的，例如智谱 GLM 或通义千问里带 v / vl 的模型；不设就试日常模型</small></span>
+              <select id="r-vision-provider"></select>
+            </label>
+            <div id="r-vision-detail" hidden>
+              <label class="field">
+                <span>模型</span>
+                <div class="input-with-btn">
+                  <input id="r-vision-model" placeholder="会看图的模型名，以服务的模型列表为准" spellcheck="false" autocomplete="off">
+                  <button type="button" id="r-vision-fetch" class="ghost small">获取列表</button>
+                </div>
+                <select id="r-vision-list" hidden></select>
+              </label>
+              <label class="field" id="r-vision-key-field">
+                <span>API Key <a id="r-vision-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
+                <input id="r-vision-key" type="password" autocomplete="off" spellcheck="false">
+                <small id="r-vision-key-hint" class="hint"></small>
+              </label>
+            </div>
+            <small id="r-vision-status" class="hint"></small>
           </div>
           <label class="field">
             <span><b>检查员</b> <small class="hint">用过工具的任务做完后，谁来核对</small></span>

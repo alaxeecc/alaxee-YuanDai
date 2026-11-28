@@ -244,8 +244,8 @@ img.xi { width: 30px; height: 30px; display: inline-block; vertical-align: middl
   flex: 1; resize: none; border: 0; background: transparent; padding: 9px 0; max-height: 220px; outline: none; line-height: 1.55; min-width: 0;
 }
 .composer textarea::placeholder { color: var(--faint); }
-.voice-btn { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px; border-radius: var(--r-pill); border: 1px solid var(--line); color: var(--muted); flex-shrink: 0; }
-.voice-btn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+.voice-btn, .image-btn { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px; border-radius: var(--r-pill); border: 1px solid var(--line); color: var(--muted); flex-shrink: 0; }
+.voice-btn:hover:not(:disabled), .image-btn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
 .voice-btn.on { background: var(--danger); border-color: var(--danger); color: #fff; }
 .voice-btn.on:hover:not(:disabled) { color: #fff; filter: brightness(1.08); }
 .send-btn, .stop-btn { position: relative; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; color: #fff; }
@@ -301,7 +301,7 @@ body.mode-her .chat-col { justify-content: flex-end; }
 body.mode-her .composer, body.mode-her .voice-bar { pointer-events: auto; }
 body.mode-her .composer { width: min(640px, calc(100% - 32px)); margin-bottom: 24px; background: rgba(255, 255, 255, .22); border-color: rgba(255, 255, 255, .38); color: #fff; }
 body.mode-her .composer textarea::placeholder { color: rgba(255, 255, 255, .8); }
-body.mode-her .voice-btn { color: #fff; border-color: rgba(255, 255, 255, .5); }
+body.mode-her .voice-btn, body.mode-her .image-btn { color: #fff; border-color: rgba(255, 255, 255, .5); }
 body.mode-her .voice-bar { color: #fff; text-shadow: 0 1px 6px rgba(0, 0, 0, .5); max-width: 640px; }
 body.mode-her .voice-bar .hint { display: none; }
 
@@ -662,7 +662,7 @@ body { font-size: 14px; letter-spacing: .1px; font-feature-settings: "tnum" 0; }
 .ghost:hover:not(:disabled) { border-color: var(--line-strong); color: var(--ink); background: var(--sunken); }
 .danger { border-radius: 10px; }
 .send-btn { background: var(--btn); box-shadow: var(--btn-shadow); }
-.voice-btn { border-color: var(--line-strong); }
+.voice-btn, .image-btn { border-color: var(--line-strong); }
 
 /* 输入框 */
 input:not([type=checkbox]):not([type=range]):not([type=radio]), .card textarea, .card select {
@@ -1034,8 +1034,8 @@ select option { background: #231C20; color: var(--ink); }
 .messages > * { max-width: 720px; }
 .composer { max-width: 720px; margin: 6px auto 24px; background: rgba(255, 255, 255, .03); border: 1px solid var(--line-strong); box-shadow: none; backdrop-filter: none; border-radius: 18px; }
 .composer:focus-within { border-color: rgba(243, 237, 231, .42); box-shadow: none; }
-.voice-btn { border-color: var(--line-strong); color: var(--muted); }
-.voice-btn:hover:not(:disabled) { color: var(--ink); border-color: rgba(255, 255, 255, .32); }
+.voice-btn, .image-btn { border-color: var(--line-strong); color: var(--muted); }
+.voice-btn:hover:not(:disabled), .image-btn:hover:not(:disabled) { color: var(--ink); border-color: rgba(255, 255, 255, .32); }
 .msg.user .bubble { background: var(--user); color: var(--ink); box-shadow: none; border-radius: 16px 16px 4px 16px; }
 .who { font-size: 12px; color: var(--faint); letter-spacing: .12em; margin: 0 0 -2px 2px; }
 .answer { background: none; border: 0; box-shadow: none; backdrop-filter: none; padding: 0 2px; border-radius: 0;
@@ -1062,7 +1062,7 @@ body.mode-her .chat-col { padding: 0; }
 body.mode-her .composer, body.mode-her[data-view=chat] .composer { width: min(580px, calc(100% - 48px)); margin-bottom: 34px; border-radius: 26px;
   background: var(--glass-soft); border-color: var(--glass-edge); backdrop-filter: blur(18px) saturate(1.2); -webkit-backdrop-filter: blur(18px) saturate(1.2); color: var(--ink); }
 body.mode-her .composer textarea::placeholder { color: rgba(243, 237, 231, .55); }
-body.mode-her .voice-btn { color: var(--ink); border-color: var(--glass-edge); }
+body.mode-her .voice-btn, body.mode-her .image-btn { color: var(--ink); border-color: var(--glass-edge); }
 body.mode-her .voice-bar { max-width: 580px; }
 
 @media (max-width: 980px) {
@@ -1238,3 +1238,22 @@ img { -webkit-user-drag: none; }
 /* 她自己学会的（evolve.study） */
 .evolve-sub { margin: 18px 0 4px; font-size: 14px; font-weight: 600; }
 #evolve-progress { margin: 4px 0 8px; }
+
+/* 发图片（vision.py）：图片按钮、要发的图、消息里的图、拖进来时的提示 */
+.image-btn { width: 40px; padding: 0; justify-content: center; }
+.image-btn span { display: none; }
+.composer:has(.image-btn) { padding-left: 6px; }
+.composer.dropping { border-color: var(--accent); box-shadow: var(--shadow), 0 0 0 3px var(--accent-soft); }
+.pending-images { display: flex; gap: 8px; flex-wrap: wrap; max-width: 760px; width: 100%; margin: 6px auto 0; padding: 0 8px; }
+.pending-image { position: relative; width: 64px; height: 64px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line-strong); background: var(--panel); box-shadow: var(--shadow-sm); }
+.pending-image img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pending-image.uploading img { opacity: .45; }
+.pending-image.uploading::after { content: ""; position: absolute; inset: 0; margin: auto; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--accent); border-top-color: transparent; animation: spin .8s linear infinite; }
+.pending-remove { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; line-height: 1; color: #fff; background: rgba(40, 20, 30, .55); border: 0; padding: 0; }
+.pending-remove:hover { background: rgba(40, 20, 30, .8); }
+.msg.user:has(.msg-images) { flex-wrap: wrap; }
+.msg-images { flex-basis: 100%; display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.msg-image img { max-width: 220px; max-height: 220px; border-radius: 14px; border: 1px solid var(--line); display: block; object-fit: cover; box-shadow: var(--shadow-sm); }
+.look-note { color: var(--muted); }
+.look-note.neg { color: var(--danger); }
+body.mode-her .pending-images { pointer-events: auto; width: min(640px, calc(100% - 32px)); }

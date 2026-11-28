@@ -6,6 +6,8 @@
 - 后台的事：她自己过日子（life.py）、整理记忆（memory_keeper.py）。这些晚几分钟也没关系，适合放免费模型。
 - 备用：最好是免费的（本机模型以外的，例如智谱的 glm-4.7-flash）。本机模型把显卡让给 UE、
   或这个月的预算用完时（usage.py 的 Gate），就轮到它。
+- 看图：他发来图片、她要看工具返回的截图时用（vision.py）。日常模型不会看图（例如 DeepSeek）就在这里选一个会看图的；
+  没设置就试日常模型。只用来看图，不参与上面的“出错自动换”。
 - 出错自动换：选的模型连不上、限流（重试完仍然 429）、服务出错，或者按省钱的规矩这次不能用（usage.Gate），
   就换下一个能用的，并告诉界面换成了哪个。
   顺序：日常 → 复杂 → 后台 → 备用；复杂 → 日常 → 后台 → 备用；后台 → 备用 → 日常（后台的事不换到贵的复杂任务模型）。
@@ -20,7 +22,7 @@ from typing import Any
 
 from .providers import get_provider
 
-ROLES = {"strong": "复杂任务", "background": "后台的事", "spare": "备用"}
+ROLES = {"strong": "复杂任务", "background": "后台的事", "spare": "备用", "vision": "看图"}
 VERIFIERS = ("strong", "main")
 
 
@@ -152,7 +154,8 @@ class RoutedLLM:
 
 
 def build(settings, main_client, client_factory, gate=None) -> dict:
-    """按设置组装：{"main": 日常（带后备）, "strong": 复杂任务或 None, "background": 后台, "verify": 检查员或 None}。
+    """按设置组装：{"main": 日常（带后备）, "strong": 复杂任务或 None, "background": 后台, "verify": 检查员或 None,
+    "vision": 看图或 None}。
 
     client_factory(settings) → 一个模型客户端（测试里换成假的）。gate：省钱的规矩（usage.Gate），没有就不管。"""
     routes = getattr(settings, "routes", None) or {}
@@ -171,4 +174,6 @@ def build(settings, main_client, client_factory, gate=None) -> dict:
     # 没设后台、也没设备用：None（用的地方自己拿日常模型，见 server.background_llm）
     background = chain(("background", "spare", "main"), "background") if has & {"background", "spare"} else None
     verify = strong if strong is not None and routes.get("verifier", "strong") == "strong" else None
-    return {"main": main, "strong": strong, "background": background, "verify": verify}
+    # 看图：他发的图是要马上回答的事，按日常对话守省钱的规矩
+    vision = RoutedLLM([clients["vision"]], gate=gate, kind="main") if "vision" in has else None
+    return {"main": main, "strong": strong, "background": background, "verify": verify, "vision": vision}

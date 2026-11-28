@@ -120,7 +120,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         msgs = body["messages"]
         last = msgs[-1]
+        if isinstance(last.get("content"), list):          # 看图（vision.py）：带图片的请求，假装看到了
+            has_image = any(part.get("type") == "image_url" for part in last["content"])
+            seen = "一张粉色的小测试图，中间什么也没有。" if has_image else "没看到图片。"
+            self._send({"choices": [{"message": {"role": "assistant", "content": seen}}],
+                        "usage": {"prompt_tokens": 40, "completion_tokens": 10, "total_tokens": 50}})
+            return
+        # 只看他说的话：远黛附在后面的“此刻的背景”里有更早聊天的笔记（“读文件”“分步任务”…），别让假模型误认
+        BG = "【此刻的背景（远黛自己附上的参考，不是用户说的话）】"
+        own = lambda m: (m.get("content") or "").split(BG)[0].rstrip() if m.get("role") == "user" else (m.get("content") or "")  # noqa: E731
         text = last.get("content") or ""
+        said = own(last)                     # 他这句话本身（不带背景）：下面按“他说了什么”分支的用这个
         if last["role"] == "user" and text.startswith("模拟出错"):   # 只认用户直接说的（记忆整理的提示里也会带着这句聊天）     # 界面体检：回答出错时界面怎么显示
             out = b'{"error": {"message": "Incorrect API key provided"}}'
             self.send_response(401)
@@ -129,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(out)
             return
-        goal = next((m.get("content") or "" for m in reversed(msgs)
+        goal = next((own(m) for m in reversed(msgs)
                      if m["role"] == "user" and not (m.get("content") or "").startswith("【")), "")
         if msgs[0]["role"] == "user" and text.startswith("你是远黛的记忆整理员") and "## 记忆\n" in text:
             # 整理合并：说旺财的几条合成一条
@@ -180,7 +190,7 @@ class Handler(BaseHTTPRequestHandler):
             msg = {"role": "assistant", "content": "补好了：这次是完整的回答"}
         elif "分步任务" in goal and msgs[0]["role"] == "system" and "update_plan" in msgs[0]["content"]:
             # 多步骤任务：先列计划 → 读文件 → 按读到的更新计划 → 回答（证明计划说明送到了模型、计划显示在页面上）
-            after = msgs[max(i for i, m in enumerate(msgs) if m["role"] == "user" and m.get("content") == goal) + 1:]
+            after = msgs[max(i for i, m in enumerate(msgs) if m["role"] == "user" and own(m) == goal) + 1:]
             n = sum(1 for m in after if m["role"] == "tool")
             if n == 0:
                 msg = self._call("update_plan", {"requirements": ["读 hello.txt", "告诉用户里面写了什么"],
@@ -197,14 +207,14 @@ class Handler(BaseHTTPRequestHandler):
         elif last["role"] == "tool":
             msg = {"role": "assistant", "content": ("初稿：只写了一半" if ("要修正" in goal or "修不好" in goal)
                                                     else "工具结果：" + text[:200])}
-        elif "连接测试" in text:
+        elif "连接测试" in said:
             msg = {"role": "assistant", "content": "你好"}
-        elif "慢任务" in text:
+        elif "慢任务" in said:
             time.sleep(2)
             msg = self._call("read_file", {"path": "hello.txt"})
-        elif "读文件" in text:
+        elif "读文件" in said:
             msg = self._call("read_file", {"path": "hello.txt"})
-        elif "几点" in text:   # 语音对话：能看出系统提示里有没有“语音对话”的要求
+        elif "几点" in said:   # 语音对话：能看出系统提示里有没有“语音对话”的要求
             voice = "## 语音对话" in msgs[0]["content"]
             msg = {"role": "assistant", "content": ("语音模式：" if voice else "") + "现在是下午三点。"}
         elif last["role"] == "user" and text.startswith("（这条不是用户发的") and "只回答一个 JSON" in text:
@@ -212,18 +222,18 @@ class Handler(BaseHTTPRequestHandler):
         elif last["role"] == "user" and text.startswith("（这条不是用户发的"):
             # 她主动找你说话：带个挥手的动作
             msg = {"role": "assistant", "content": "【动作：挥手】\n跟你说一声，我刚刚在房间里忙自己的事呢。"}
-        elif "撒个娇" in text and last["role"] == "user":
+        elif "撒个娇" in said and last["role"] == "user":
             # 屏幕小世界：系统提示里有配动作的说明时，她选“凑近”（证明说明真的送到了模型）
             gesture = "【动作：凑近】\n" if "【动作：X】" in msgs[0]["content"] else ""
             msg = {"role": "assistant", "content": gesture + "收到：" + text[:100]}
-        elif "想一想" in text and last["role"] == "user" and body.get("stream"):
+        elif "想一想" in said and last["role"] == "user" and body.get("stream"):
             self._think_then_answer()
             return
         elif text.startswith("帮我做个长回答") and last["role"] == "user":     # 界面体检：标题、列表、代码、表格、很长的网址
             msg = {"role": "assistant", "content": LONG_ANSWER}
-        elif "加法" in text:
+        elif "加法" in said:
             msg = self._call("demo__add", {"a": 2, "b": 3})
-        elif "截个图" in text:
+        elif "截个图" in said:
             msg = self._call("demo__viewport-shot", {})
         else:
             msg = {"role": "assistant", "content": "收到：" + text.split("\n")[0][:100]}
