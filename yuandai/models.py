@@ -176,6 +176,20 @@ def thinking(flag: bool | None, fn: Callable[[], Any], budget: int | None = None
         _think.flag, _think.budget = prev
 
 
+def fresh(fn: Callable[[], Any]) -> Any:
+    """fn 里发给本机大脑的请求不用缓存（cache_prompt=false）：整段重新读。刚才的回答不对劲（把上一句又说一遍）时重问用。"""
+    prev = getattr(_think, "fresh", False)
+    _think.fresh = True
+    try:
+        return fn()
+    finally:
+        _think.fresh = prev
+
+
+def current_fresh() -> bool:
+    return bool(getattr(_think, "fresh", False))
+
+
 def current_thinking() -> bool | None:
     return getattr(_think, "flag", None)
 
@@ -443,6 +457,8 @@ class OpenAICompatibleClient:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
+        if current_fresh() and self.local:
+            payload["cache_prompt"] = False
         flag = current_thinking()
         if flag is not None and self.local and not self._no_think_switch:
             # llama.cpp（LocModel、LM Studio、远黛自己运行的本机大脑都是它）认这个：这一句想不想，不用去软件里点开关

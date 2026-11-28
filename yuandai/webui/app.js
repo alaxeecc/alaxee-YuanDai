@@ -3532,10 +3532,17 @@ function renderBrain(b) {
   const m = b.model || {};
   if (m.name) facts.append(brainFact("模型", `${m.name}${m.gb ? `（${m.gb} GB）` : ""}${m.source ? ` · ${m.source}` : ""}`));
   if (b.profile) {
-    const bits = [b.profile.mtp ? "MTP 开着" : (b.can_mtp ? "MTP 没开（实测不划算或起不来）" : "这个模型没有 MTP"),
-                  b.vision ? "能看图" : "不能看图（没有看图文件）", `${b.profile.parallel} 路同时`];
+    const bits = [b.vision ? "能看图" : "不能看图（没有看图文件）", `${b.profile.safe ? 1 : b.profile.parallel} 路同时`];
+    if (b.profile.safe) bits.push("稳妥模式");
     facts.append(brainFact("怎么跑", bits.join(" · ")));
   }
+  if (b.mtp_reason) facts.append(brainFact("MTP", b.mtp_reason));
+  const st = b.selftest;
+  if (st) facts.append(brainFact("自检", st.ok ? (st.error ? "没做完（" + st.error + "），先照常用" : "答对了几道小题，回答正常")
+    : "没过：" + (st.wrong || []).join("；") + "（已经自己换了设置）"));
+  if (b.broken) facts.append(brainFact("注意", `换了稳妥设置自检还是答不对（${b.broken}）。可能是显卡驱动或引擎的问题：更新显卡驱动，或者先用云端模型`));
+  if (b.glitches) facts.append(brainFact("小毛病", `今天有 ${b.glitches} 次把上一句又说了一遍，她已经重新问过、换了更稳的设置`));
+  if (b.offload) facts.append(brainFact("显卡占用", "模型比显存大，一部分放在内存里由 CPU 算：显卡等 CPU 时占用会掉下来，所以忽高忽低，这是正常的"));
   const res = (b.results || []).slice().sort((x, y) => x.turn - y.turn);
   if (res.length) {
     const r0 = res[0];

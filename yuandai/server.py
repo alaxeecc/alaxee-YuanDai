@@ -369,7 +369,9 @@ class AppState:
                     kw[k] = getattr(self, f"brain_{k}")
             self.brain = lb.LocalBrain(settings.data_dir, lambda: self.settings.brain, self.heavy,
                                        transport=self.brain_transport,
-                                       idle=lambda: not self.busy and self.idle_for() >= lb.TUNE_IDLE, **kw)
+                                       idle=lambda: not self.busy and self.idle_for() >= lb.TUNE_IDLE,
+                                       busy=lambda: bool(self.busy), **kw)
+            lb.CURRENT = self.brain
         if self.world_hub is not None:
             self.world_hub.world.retry_soon()   # 换了模型/设置：上次没想成的，马上再想（不等 10 分钟）
 
