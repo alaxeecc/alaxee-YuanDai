@@ -36,7 +36,8 @@
       var t = pref === "a" || pref === "b" ? pref : (h >= 6 && h < 18 ? "a" : "b");
       document.documentElement.dataset.theme = t;
       if (calm) document.documentElement.classList.add("calm");
-      document.getElementById("favicon").href = "/static/icons/icon-" + (t === "a" ? "day" : "night") + "-small.svg";
+      var p = pref === "b" ? "night" : (h >= 19 || h < 5) ? (pref === "a" ? "day" : "night") : (h < 7 || h >= 17) ? "day" : h < 10 ? "morning" : "noon";
+      document.getElementById("favicon").href = "/static/icons/icon-" + p + "-small.svg";
     })();
   </script>
   <link rel="stylesheet" href="/static/style.css">

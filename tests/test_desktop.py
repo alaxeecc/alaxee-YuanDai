@@ -325,3 +325,49 @@ def test_no_or_dead_previous_instance_does_nothing(tmp_path):
     _instance(tmp_path)
     clear_instance(tmp_path)
     assert (tmp_path / "desktop" / "instance.json").exists()
+
+
+def test_icon_period_follows_the_day():
+    assert [desktop.icon_period(h) for h in (0, 4, 5, 6, 7, 9, 10, 16, 17, 18, 19, 23)] == [
+        "night", "night", "day", "day", "morning", "morning", "noon", "noon", "day", "day", "night", "night"]
+
+
+def test_four_period_icons_exist():
+    for p in ("night", "day", "morning", "noon"):
+        for name in (f"icon-{p}.svg", f"icon-{p}-think.svg", f"icon-{p}-small.svg", f"icon-{p}-small-64.png", f"icon-{p}.ico"):
+            assert (desktop.ICON_DIR / name).exists(), name
+        assert len(list((desktop.ICON_DIR / "tray").glob(f"{p}-*.png"))) == desktop.TrayLook.FRAMES
+    assert (desktop.ICON_DIR / "icon-day-rise.svg").exists()
+
+
+def test_tray_look_breathes_when_thinking_and_dozes_when_asleep():
+    pytest.importorskip("PIL")
+
+    class Icon:
+        icon = None
+        title = ""
+        changes = 0
+
+        def __setattr__(self, k, v):
+            if k == "icon":
+                type(self).changes += 1
+            object.__setattr__(self, k, v)
+
+    icon = Icon()
+    state = {"v": ("noon", "")}
+    look = desktop.TrayLook(icon, lambda: state["v"])
+    assert look.step() == 2.0 and look.shown == "noon" and icon.title.endswith("在家")
+    look.step()
+    assert Icon.changes == 1                      # 没变就不重设图标
+    state["v"] = ("noon", "think")
+    waits = [look.step() for _ in range(13)]
+    assert all(abs(w - look.CYCLE / look.FRAMES) < 1e-9 for w in waits)
+    assert look.shown.startswith("noon-") and icon.title.endswith("在想事情") and Icon.changes == 14
+    state["v"] = ("noon", "sleep")
+    look.step()
+    assert look.shown == "night" and icon.title.endswith("睡着了")
+
+    def boom():
+        raise RuntimeError("x")
+    look.look = boom
+    look.step()                                   # 出错只是按时间选，不抛

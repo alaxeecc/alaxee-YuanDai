@@ -216,15 +216,26 @@ def refresh_autostart(reg=None, command: str | None = None) -> None:
 # ---------------------------------------------------------------- 托盘图标
 
 ICON_DIR = ROOT / "yuandai" / "webui" / "icons"
-ICON_VERSION = "v12-pink"      # 换了图标就改这个：快捷方式会自动重建，桌面上的图标跟着换
+ICON_VERSION = "v13-pink"      # 换了图标就改这个：快捷方式会自动重建，桌面上的图标跟着换
 
 
-def make_icon(size: int = 64, busy: bool = False, night: bool = False):
-    """托盘图标：和窗口里一样的远黛图标（V11 粉色版的静止画面）；图标文件不在时退回画一个粉色月牙。"""
+def icon_period(hour: int) -> str:
+    """图标跟着一天走（和网页里一样）：守夜 19–5 点、破晓 5–7 点和傍晚 17–19 点、晨曦 7–10 点、白昼 10–17 点。
+    文件名里破晓沿用原来的 day。"""
+    if hour >= 19 or hour < 5:
+        return "night"
+    if hour < 7 or hour >= 17:
+        return "day"
+    return "morning" if hour < 10 else "noon"
+
+
+def make_icon(size: int = 64, busy: bool = False, night: bool = False, period: str | None = None):
+    """托盘图标：和窗口里一样的远黛图标（粉色版的静止画面）；图标文件不在时退回画一个粉色月牙。
+    period 给了就用那个时段（night / day / morning / noon），不给按 night 选守夜或破晓。"""
     from PIL import Image, ImageDraw
 
     # 托盘里只有 16–24 像素：用只留月牙和晨星的小图标，不然会糊成一团
-    kind = 'night' if night else 'day'
+    kind = period or ('night' if night else 'day')
     src = ICON_DIR / (f"icon-{kind}-small-64.png" if size <= 64 else f"icon-{kind}-256.png")
     pad = max(1, size // 16)
     try:
@@ -455,6 +466,8 @@ class Desktop:
         open_window(self.url + (f"/?mode={mode}" if mode else ""), self.data_dir())
 
     def quit(self) -> None:
+        if getattr(self, "tray_look", None) is not None:
+            self.tray_look.stop()
         if getattr(self.app, "state", None) is None or getattr(self.app.state, "exit_code", 0) == 0:
             mark_quit("quit")
         if self.server is not None:
@@ -486,6 +499,20 @@ class Desktop:
         items += [None, ("退出远黛", self.quit, False, None)]
         return items
 
+    def her_look(self) -> tuple[str, str]:
+        """托盘图标用：(现在的时段, 她在想事情 "think" / 睡着了 "sleep" / 平常 "")。"""
+        period = icon_period(time.localtime().tm_hour)
+        st = getattr(getattr(self.app, "state", None), "yd", None)
+        if st is None:
+            return period, ""
+        hub = getattr(st, "world_hub", None)
+        try:
+            if hub is not None and hub.world.sleeping() and not st.busy:
+                return period, "sleep"
+        except Exception:  # noqa: BLE001
+            pass
+        return period, "think" if getattr(st, "busy", False) else ""
+
     def toggle_autostart(self) -> None:
         set_autostart(not autostart_on())
 
@@ -505,10 +532,13 @@ class Desktop:
             text, fn, default, checked = it
             entries.append(pystray.MenuItem(text, (lambda f, t: lambda _i, _m: tray_action(t, f))(fn, text), default=default,
                                             checked=(lambda c: lambda _m: c())(checked) if checked else None))
-        self.icon = pystray.Icon("yuandai", make_icon(), f"{APP_NAME} · 在家", menu=pystray.Menu(*entries))
+        self.icon = pystray.Icon("yuandai", make_icon(period=icon_period(time.localtime().tm_hour)),
+                                 f"{APP_NAME} · 在家", menu=pystray.Menu(*entries))
 
         def ready(icon) -> None:
             icon.visible = True
+            self.tray_look = TrayLook(icon, self.her_look)
+            self.tray_look.start()
             print("托盘图标已显示", flush=True)
             try:                                   # Windows 11 新图标常藏在“^”里：弹一条通知告诉他在哪
                 icon.notify("远黛在右下角的托盘里（可能在“^”里面）。双击图标打开，右键可以退出、设开机启动。", APP_NAME)
@@ -541,6 +571,67 @@ def tray_action(text: str, fn) -> threading.Thread:
     t = threading.Thread(target=run, daemon=True, name=f"tray-{text}")
     t.start()
     return t
+
+
+class TrayLook:
+    """托盘图标跟着时间和她走：平常是这个时段的小图标；她在想事情，晨星在托盘里一下一下地呼吸
+    （画好的 12 帧，1.6 秒一轮，和窗口里“在想”一样快）；她睡着了，换成守夜那颗打盹的星。
+    look() 返回 (时段, 状态)，状态是 "" / "think" / "sleep"。出任何错都只是不换图标。"""
+
+    FRAMES = 12
+    CYCLE = 1.62
+
+    def __init__(self, icon, look, clock=time.monotonic, sleep=None):
+        self.icon, self.look, self.clock = icon, look, clock
+        self.stop_event = threading.Event()
+        self.sleep = sleep or self.stop_event.wait
+        self._cache: dict[str, object] = {}
+        self.shown = None
+        self.frame = 0
+
+    def image(self, name: str):
+        if name not in self._cache:
+            from PIL import Image
+            path = ICON_DIR / (f"tray/{name}.png" if "-" in name and name[-1].isdigit() else f"icon-{name}-small-64.png")
+            try:
+                self._cache[name] = Image.open(path).convert("RGBA")
+            except OSError:
+                self._cache[name] = make_icon(64, period=name.split("-")[0] if "-" in name else name)
+        return self._cache[name]
+
+    def step(self) -> float:
+        """换一次图标，返回下次多久以后再看。"""
+        try:
+            period, state = self.look()
+        except Exception:  # noqa: BLE001
+            period, state = icon_period(time.localtime().tm_hour), ""
+        if state == "sleep":
+            name, wait, title = "night", 2.0, f"{APP_NAME} · 睡着了"
+        elif state == "think":
+            self.frame = (self.frame + 1) % self.FRAMES
+            name, wait, title = f"{period}-{self.frame:02d}", self.CYCLE / self.FRAMES, f"{APP_NAME} · 在想事情"
+        else:
+            name, wait, title = period, 2.0, f"{APP_NAME} · 在家"
+        if name != self.shown:
+            try:
+                self.icon.icon = self.image(name)
+                self.icon.title = title
+                self.shown = name
+            except Exception:  # noqa: BLE001
+                pass
+        return wait
+
+    def run(self) -> None:
+        while not self.stop_event.is_set():
+            self.sleep(self.step())
+
+    def start(self) -> threading.Thread:
+        t = threading.Thread(target=self.run, daemon=True, name="tray-look")
+        t.start()
+        return t
+
+    def stop(self) -> None:
+        self.stop_event.set()
 
 
 class HangWatch:
