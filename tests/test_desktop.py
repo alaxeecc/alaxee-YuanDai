@@ -337,7 +337,8 @@ def test_four_period_icons_exist():
         for name in (f"icon-{p}.svg", f"icon-{p}-think.svg", f"icon-{p}-small.svg", f"icon-{p}-small-64.png", f"icon-{p}.ico"):
             assert (desktop.ICON_DIR / name).exists(), name
         assert len(list((desktop.ICON_DIR / "tray").glob(f"{p}-*.png"))) == desktop.TrayLook.FRAMES
-    assert (desktop.ICON_DIR / "icon-day-rise.svg").exists()
+    for name in ("icon-day-rise.svg", "icon-night-sleep.svg", "icon-night-sleep-small.svg", "icon-night-sleep-small-64.png"):
+        assert (desktop.ICON_DIR / name).exists(), name
 
 
 def test_tray_look_breathes_when_thinking_and_dozes_when_asleep():
@@ -365,7 +366,7 @@ def test_tray_look_breathes_when_thinking_and_dozes_when_asleep():
     assert look.shown.startswith("noon-") and icon.title.endswith("在想事情") and Icon.changes == 14
     state["v"] = ("noon", "sleep")
     look.step()
-    assert look.shown == "night" and icon.title.endswith("睡着了")
+    assert look.shown == "night-sleep" and icon.title.endswith("睡着了")
 
     def boom():
         raise RuntimeError("x")

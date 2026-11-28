@@ -316,8 +316,8 @@ def mini_scene(period: str) -> str:
     <animateMotion path="M 60 0 A 60 18 0 0 1 -60 0" dur="7.2s" calcMode="spline" keyTimes="0;1" keySplines=".45 0 .55 1" repeatCount="indefinite"/></g></g>
 <g><path d="M44 110 Q60 99 78 105 Q96 95 116 103 Q132 97 152 105 L152 110 Z" fill="url(#cloudNear)"/><animateTransform attributeName="transform" type="translate" values="5,0;-5,0;5,0" dur="10.8s" repeatCount="indefinite"/></g>
 {meteor(18, 14, 24, "7.2s", ".2")}"""
-    if period == "night":          # 守夜：和大图标同一幅夜，主角放大、线条加粗
-        return night_scene(small=True)
+    if period.startswith("night"):  # 守夜：和大图标同一幅夜，主角放大、线条加粗
+        return night_scene(small=True, sleep=period == "night-sleep")
     if period == "morning":        # 晨曦：太阳从云海里升起，晨星还挂着，鸟飞过
         return f"""<rect width="140" height="140" fill="url(#skyMorn)"/>
 <g transform="translate(90 106)"><g>
@@ -383,6 +383,8 @@ NIGHT_DEFS = """<defs>
   <radialGradient id="n13Horizon" cx=".5" cy="1" r=".6"><stop offset="0" stop-color="#FFB6CF" stop-opacity=".7"/><stop offset="1" stop-color="#FFB6CF" stop-opacity="0"/></radialGradient>
   <linearGradient id="n13Mist" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E9A6C8" stop-opacity=".55"/><stop offset="1" stop-color="#7A3A66" stop-opacity="0"/></linearGradient>
   <linearGradient id="n13Refl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE0EC" stop-opacity=".75"/><stop offset="1" stop-color="#FFE0EC" stop-opacity="0"/></linearGradient>
+  <radialGradient id="n13Star" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".3" stop-color="#FFEAF4"/><stop offset=".7" stop-color="#FFB8D8"/><stop offset="1" stop-color="#EE8CBC"/></radialGradient>
+  <radialGradient id="n13Bloom" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#FFE6F2" stop-opacity=".6"/><stop offset=".25" stop-color="#FFD0E6" stop-opacity=".42"/><stop offset=".6" stop-color="#E890C0" stop-opacity=".18"/><stop offset="1" stop-color="#E890C0" stop-opacity="0"/></radialGradient>
   <linearGradient id="n13Met" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFC4DC" stop-opacity="0"/><stop offset="1" stop-color="#FFFFFF"/></linearGradient>
 </defs>"""
 
@@ -391,7 +393,7 @@ def _a(attr: str, values: str, dur: str, begin: str = "0s") -> str:
     return f'<animate attributeName="{attr}" values="{values}" dur="{dur}" begin="{begin}" repeatCount="indefinite"/>'
 
 
-def night_scene(small: bool) -> str:
+def night_scene(small: bool, sleep: bool = False) -> str:
     import random
     rnd = random.Random(13)
     k = 2.2 if small else 1.0                    # 小图标：线条和点都加粗
@@ -484,7 +486,28 @@ def night_scene(small: bool) -> str:
                    '<path d="M56 17 A49 49 0 0 0 10 83" fill="none" stroke="#FFF" stroke-width="1.6" stroke-linecap="round"/>'
                    f'<path d="M56 17 A49 49 0 0 0 10 83" fill="none" stroke="#FFD6E8" stroke-width="4" stroke-linecap="round" opacity=".3" filter="url(#soft)">{_a("opacity", ".15;.5;.15", "5s")}</path>'
                    '<animateTransform attributeName="transform" type="translate" values="0,-3;0,3;0,-3" dur="5s" repeatCount="indefinite"/></g>')
-    # 睡着的晨星：光晕 + 慢呼吸 + 一串 z
+    if not sleep:
+        # 守夜的星：夜里正是它最亮的时候——大的光晕、长长的十字光芒、慢慢转的光冠、涟漪、尖上一闪一闪
+        g = 1.3 if small else 1.0
+        tips = "".join(f'<g transform="translate({x * g:.1f} {y * g:.1f})"><g><use href="#sp" transform="scale({2.6 * k:.1f} {2.6 * k:.1f})" fill="#FFF"/>'
+                       f'<animateTransform attributeName="transform" type="scale" values="0;1.2;0;0" keyTimes="0;.15;.3;1" dur="5s" begin="{b}" repeatCount="indefinite"/></g></g>'
+                       for x, y, b in ((-38, 0, "0s"), (0, -32, "1.2s"), (36, 0, "2.5s"), (0, 30, "3.7s")))
+        out.append(f'<!--hero--><g transform="translate({sx} {sy})">'
+                   f'<circle r="{44 * g:.0f}" fill="url(#n13Bloom)">{_a("r", f"{34 * g:.0f};{50 * g:.0f};{34 * g:.0f}", "5s")}{_a("opacity", ".75;1;.75", "5s")}</circle>'
+                   f'<circle r="10" fill="none" stroke="#FFE0EE" stroke-width="{1 * k:.1f}">{_a("r", f"10;{48 * g:.0f}", "5s")}{_a("opacity", ".85;0", "5s")}</circle>'
+                   f'<circle r="10" fill="none" stroke="#FFE0EE" stroke-width="{.7 * k:.1f}">{_a("r", f"10;{48 * g:.0f}", "5s", "2.5s")}{_a("opacity", ".6;0", "5s", "2.5s")}</circle>'
+                   f'<g opacity=".4"><use href="#sp" transform="rotate(22.5) scale({30 * g:.0f})" fill="#FFD6EC"/><use href="#sp" transform="rotate(67.5) scale({24 * g:.0f})" fill="#F4E0FF"/>'
+                   '<animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="28.8s" repeatCount="indefinite"/></g>'
+                   f'<g><use href="#sp" transform="scale({50 * g:.0f} {1.9 * k:.1f})" fill="#FFF"/><use href="#sp" transform="scale({1.9 * k:.1f} {42 * g:.0f})" fill="#FFF"/>'
+                   f'<use href="#sp" transform="rotate(45) scale({22 * g:.0f} {1.2 * k:.1f})" fill="#FFE6F2" opacity=".8"/><use href="#sp" transform="rotate(-45) scale({22 * g:.0f} {1.2 * k:.1f})" fill="#FFE6F2" opacity=".8"/>'
+                   f'{_a("opacity", ".45;1;.45", "5s")}</g>'
+                   f'<g filter="url(#starDrop)"><use href="#sp" transform="scale({17 * g:.1f} {22 * g:.1f})" fill="url(#n13Star)"/>'
+                   f'<use href="#sp" transform="rotate(45) scale({8 * g:.1f} {10 * g:.1f})" fill="#FFF" opacity=".75"/>'
+                   f'<circle r="{3 * g:.1f}" fill="#FFF" filter="url(#soft)">{_a("r", f"{2.2 * g:.1f};{4.2 * g:.1f};{2.2 * g:.1f}", "5s")}</circle>'
+                   '<animateTransform attributeName="transform" type="scale" values=".86;1.2;.86" dur="5s" calcMode="spline" keyTimes="0;.5;1" keySplines=".4 0 .6 1;.4 0 .6 1" repeatCount="indefinite"/></g>'
+                   f'{tips}</g><!--/hero-->')
+        return "\n".join(out)
+    # 她睡着了：守夜那颗打盹的星——光晕 + 慢呼吸 + 一串 z
     zs = 1.6 if small else 1.0
     out.append(f'<!--hero--><g transform="translate({sx} {sy})">'
                f'<circle r="26" fill="url(#n13Glow)">{_a("r", "18;30;18", "5s")}</circle>'
@@ -501,19 +524,19 @@ def night_scene(small: bool) -> str:
     return "\n".join(out)
 
 
-def build_night(full: str) -> str:
-    """把 V11 夜景换成 V13 重画的守夜。"""
+def build_night(full: str, sleep: bool = False) -> str:
+    """把 V11 夜景换成 V13 重画的守夜；sleep=True 是她睡着时那一版（星在打盹）。"""
     full = full.replace('<use href="#sNight"/>', '<use href="#sNight13"/>')
     grads = NIGHT_DEFS.removeprefix("<defs>").removesuffix("</defs>")
-    return full.replace("</defs>", f'{grads}\n<g id="sNight13">\n{night_scene(small=False)}\n</g>\n</defs>', 1)
+    return full.replace("</defs>", f'{grads}\n<g id="sNight13">\n{night_scene(small=False, sleep=sleep)}\n</g>\n</defs>', 1)
 
 
 def build_mini(period: str, full_svg: str) -> str:
     """小图标：用这个时段完整图标的颜色和零件（渐变、棱镜星、玻璃边），重新排一幅主角更大的画。"""
     defs = full_svg[full_svg.index("<defs>"):full_svg.index("</defs>") + len("</defs>")]
-    if period == "night" and "n13Sky" not in defs:
+    if period.startswith("night") and "n13Sky" not in defs:
         defs = defs.replace("</defs>", NIGHT_DEFS.removeprefix("<defs>").removesuffix("</defs>") + "</defs>")
-    rim = "#FFD0E0" if period == "night" else "#FFF"
+    rim = "#FFD0E0" if period.startswith("night") else "#FFF"
     body = (f'{MINI_COMMON}\n<g clip-path="url(#mc)">\n{mini_scene(period)}\n<use href="#glass"/>\n</g>\n'
             f'<rect x="1" y="1" width="138" height="138" rx="31" fill="none" stroke="{rim}" stroke-opacity=".35" stroke-width="2"/>')
     return f"{MINI_HEAD}\n{defs}\n{body}\n</svg>\n"
@@ -534,6 +557,9 @@ def main() -> None:
     for period, (scene, frame, grads, colors) in PERIODS.items():
         full = build(scene, frame, grads, colors, None)
         if period == "night":
+            sleepy = build_night(full, sleep=True)
+            files["icon-night-sleep.svg"] = sleepy
+            files["icon-night-sleep-small.svg"] = build_mini("night-sleep", sleepy)
             full = build_night(full)
         files[f"icon-{period}.svg"] = full
         files[f"icon-{period}-think.svg"] = add_think(full, period)
@@ -574,6 +600,8 @@ def write_bitmaps(files: dict) -> None:
     def render(svg: str, size: int) -> Image.Image:
         return Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=size, height=size)))).convert("RGBA")
 
+    for out in OUTS:                               # 她睡着时托盘用的那张
+        render(files["icon-night-sleep-small.svg"], 64).save(out / "icon-night-sleep-small-64.png", optimize=True)
     for period in PERIODS:
         name = f"icon-{period}"
         full, small = files[name + ".svg"], files[name + "-small.svg"]
