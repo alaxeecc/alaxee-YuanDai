@@ -554,20 +554,26 @@ def assess(f: dict, hw: dict) -> dict:
     per_token = gb * (active / total if total else 1.0)            # 每写一个字要读的 GB
     # 实际用得上的带宽：显卡约七成、CPU 读内存约一半（他的电脑上 27B 稠密一部分放内存，以前按满带宽估每秒 8 个，实测 4 个）
     gpu_bw = GPU_BW * 0.7 if vram else 0.0
-    t = per_token * ((on_gpu / gpu_bw if gpu_bw else 0) + (1 - on_gpu) / (RAM_BW * 0.5))
-    speed = round(1 / t, 1) if t > 0 else 0.0
     room = vram + ram - 6
     fits = room <= 0 or gb <= room
-    # 显卡放不下的部分放内存；内存也放不下的，引擎只能边算边从硬盘读（LocModel 就会这样）——慢几十倍，不算“放得下”
+    # 显卡放不下的部分放内存；内存也放不下的，引擎边算边从硬盘读（模型文件是映射进来的，用到哪页读哪页）。
+    # 以前（#77）一律不用；他说要的是最终的体验，不在乎放在哪（2026-12-14）：放硬盘的那部分也算进速度里估，
+    # 估出来他等得起就试，最后看实测。稠密模型每个字都要把放硬盘的那部分读一遍，估出来就慢得没法用，自然不会选；
+    # MoE 每个字只用到一小部分专家，常用的还会留在内存的缓存里，有时候真能用。
     disk = 0.0
     free = float(hw.get("ram_free_gb") or 0)
-    if free and gb:
+    if gb:
         to_ram = max(gb - max(vram - 2.5, 0), 0)
-        disk = round(max(to_ram - (free - RAM_SPARE), 0), 1)
-        if disk > 0.3:
-            fits = False
-        else:
+        ram_room = (free - RAM_SPARE) if free else (ram - 6 if ram else to_ram)
+        disk = round(max(to_ram - max(ram_room, 0), 0), 1)
+        if disk <= 0.3:
             disk = 0.0
+    on_disk = min(disk / gb, 1.0) if gb else 0.0
+    on_ram = max(1 - on_gpu - on_disk, 0.0)
+    t = per_token * ((on_gpu / gpu_bw if gpu_bw else 0) + on_ram / (RAM_BW * 0.5) + on_disk / DISK_BW)
+    speed = round(1 / t, 1) if t > 0 else 0.0
+    if not fits and speed >= TOO_SLOW:
+        fits = True                    # 整台电脑都装不下，但估出来从硬盘读也够快（很稀疏的 MoE）：让实测决定
     return {"total": round(total, 1), "active": round(active, 1), "ability": round(ability, 1), "speed": speed,
             "bpw": round(bpw, 1), "fits": fits, "disk": disk, "not_chat": not_chat, "counted": counted}
 
@@ -576,6 +582,7 @@ def assess(f: dict, hw: dict) -> dict:
 GPU_BW = 250.0             # 显卡每秒能读多少 GB（一般的游戏卡；估的）
 RAM_SPARE = 2.0            # 内存至少给系统和别的程序留这么多 GB（再挤就要往硬盘换页，整台电脑都卡）
 RAM_BW = 45.0              # 内存每秒能读多少 GB（双通道 DDR4 / DDR5 实际能用到的）
+DISK_BW = 3.0              # 放在硬盘上的那部分，算的时候每秒大概能读多少 GB（NVMe 固态，常用的页会留在内存缓存里；估的，最后看实测）
 UNDER = 0.3                # 实测写字速度不到“按模型放的位置算出来的理论速度”的三成：多半是设置的问题，不是电脑不行
 READ_PER_WRITE = 12.0      # 没测过时：读提示大概比写快这么多倍（他的电脑实测读 128、写 7）
 
@@ -649,7 +656,10 @@ def ideal_speed(model: dict, rep: dict) -> float:
         dense_cpu = cpu - exp_cpu
     exp_gpu = max(exp_b - exp_cpu, 0.0)
     dense_gpu = max(gpu - exp_gpu, 0.0)
-    t = (dense_gpu + exp_gpu * k) / GPU_BW + (dense_cpu + exp_cpu * k) / RAM_BW
+    on_cpu = dense_cpu + exp_cpu * k
+    # 放内存的里面有一部分其实在硬盘上（开之前空着的内存不够，_read_placement 算的 disk_gb）：那部分按硬盘的速度算
+    fd = min(float(rep.get("disk_gb") or 0) / cpu, 1.0) if cpu else 0.0
+    t = (dense_gpu + exp_gpu * k) / GPU_BW + on_cpu * (1 - fd) / RAM_BW + on_cpu * fd / DISK_BW
     return round(1 / t, 1) if t > 0 else 0.0
 
 
@@ -692,12 +702,13 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
             row.update(verdict="no", why=a["not_chat"])
         elif broken:
             row.update(verdict="broken", why=broken)
-        elif not a["fits"] and a.get("disk") and gb_fits_total(info, hw):
-            row.update(verdict="no", why=f"现在放不下：显存和空着的内存加起来还差 {a['disk']:g} GB，只能从硬盘读，慢得没法用"
-                                         "（别的程序占着内存；关掉一些她会再看）")
         elif not a["fits"]:
-            row.update(verdict="no", why=f"太大，这台电脑放不下（{info.get('gb')} GB）"
-                       + ("：显存加内存都不够，只能从硬盘读，慢得没法用" if a.get("disk") else ""))
+            row.update(verdict="no", why=f"太大，这台电脑放不下（{info.get('gb')} GB）：大部分要从硬盘读，"
+                                         f"估计每秒只能写 {a['speed']:.1f} 个字")
+        elif a["speed"] and a["speed"] < TOO_SLOW and a.get("disk") and not a.get("measured"):
+            # 要从硬盘读、估出来又太慢：不拿它“慢也比没有强”地顶上（内存也挤，整台电脑都会卡）
+            row.update(verdict="no", why=f"现在用不了：有约 {a['disk']:g} GB 显存和空着的内存放不下，要从硬盘读，"
+                                         f"估计每秒只能写 {a['speed']:.1f} 个字（别的程序占着内存；关掉一些她会再看）")
         elif a["speed"] and a["speed"] < TOO_SLOW:
             row.update(verdict="slow", why=f"太慢（{'实测' if a.get('measured') else '估计'}每秒只能写 {a['speed']:.0f} 个字）")
         else:
@@ -736,6 +747,8 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
             else:
                 g["why"] = "能力够、速度也够"
             g["why"] += "（带 MTP）" if g.get("mtp") else ""
+            if g.get("disk") and not g.get("measured"):
+                g["why"] += f"（有约 {g['disk']:g} GB 要从硬盘读：估的不准，开起来看实测，慢了她会换）"
             if strongest < MIN_ABILITY:
                 good[0]["why"] = f"电脑上只有小模型（约 {good[0]['total']:g}B），能力偏弱，建议下载推荐的模型"
             for r in good[1:]:
@@ -1397,13 +1410,18 @@ class LocalBrain:
         return {}
 
     def _no_room(self, path: str) -> float:
-        """上次挑的现在放不下（别的程序占着内存，开了只能从硬盘读）：还差多少 GB；放得下 = 0。"""
+        """上次挑的现在放不下内存（别的程序占着），一部分要从硬盘读，而且按现在的情况估一句要比他能等的久得多：
+        还差多少 GB（该重新挑）；还行 = 0。放不放硬盘本身不要紧，要紧的是快不快（实测过的以实测为准，见 too_slow）。"""
         if self.proc is not None and self.proc.poll() is None:
             return 0.0
         try:
-            return float(assess({"path": path, **read_gguf(Path(path))}, self.hw_now()).get("disk") or 0)
+            a = assess({"path": path, **read_gguf(Path(path))}, self.hw_now())
         except Exception:  # noqa: BLE001
             return 0.0
+        disk = float(a.get("disk") or 0)
+        if disk and a.get("speed") and est_turn(a["speed"]) > self.wait_ok() * 1.5:
+            return disk
+        return 0.0
 
     def _slow_and_replaceable(self, path: str) -> bool:
         """上次挑的实测太慢（一句要 TURN_BAD 秒以上），而且按实测重新排有别的能力够的模型排在前面。"""
@@ -1693,7 +1711,7 @@ class LocalBrain:
                 if tight:
                     free = self.hw_now().get("ram_free_gb", 0)
                     self.error = (f"现在内存只空着 {free:g} GB（别的程序占着），能力够的模型放不下，"
-                                  "放到硬盘上又慢得没法用。先用云端模型；你关掉一些程序，她会自己开起来")
+                                  "从硬盘读估计慢得没法用。先用云端模型；你关掉一些程序，她会自己开起来")
                     return False
                 self.error = ("电脑上没找到能用的模型文件。" + (f"可以点“下载推荐的模型”：{rec['label']}" if rec
                               else "这台电脑显存加内存不够放推荐的模型，建议用免费的云端模型"))
@@ -2258,8 +2276,7 @@ class LocalBrain:
                 "next": (cand.get("name") or Path(cand["path"]).name) if cand else "", "others_gb": used}
 
     def too_slow(self) -> bool:
-        if (self.placement or {}).get("disk_gb") and self.proc is not None and self.proc.poll() is None:
-            return True                          # 一部分只能从硬盘读：不用等测速，肯定没法用
+        # 一部分放在硬盘上（placement.disk_gb）不算慢：看实测（2026-12-14 他说在意的是体验，不是放在哪）
         real = self.speed_now()
         return bool(real and float(real.get("turn") or 0) > self.wait_ok())
 

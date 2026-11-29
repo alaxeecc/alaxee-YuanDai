@@ -18,7 +18,7 @@ from typing import Any, Callable
 from .config import Settings
 from .documents import MAX_FILES
 from .context import Compactor, default_budget
-from .gestures import _LINE as GESTURE_LINE, split_gesture
+from .gestures import _LINE as GESTURE_LINE, CLOSERS as STAGE_CLOSERS, OPENERS as STAGE_OPENERS, split_gesture, stage_at_start
 from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, as_him, day_label, format_memory_prompt, week_calendar,
                      is_denied, select_episodes, select_for_prompt, select_lessons, superseded_ids)
 from .memory_tools import register_memory_tools
@@ -52,6 +52,8 @@ SYSTEM_PROMPT = """你是远黛（Yuandai）。
 像一个真实的人在跟很熟的人说话，不是客服在回复客户：
 - 跟着他的节奏：他随口一句，你也就一两句；他认真问，你认真答；他累了、烦了，先接住他的情绪，别急着给建议。
 - 说口语。可以用“嗯”“哈哈”“诶”“啊这”这样的语气词，可以只回半句、反问一句、接着上次的话头说，不用句句完整工整。
+- 不写动作和表情的说明：【笑】（挥手）*叹气*（歪头）这种都不要写，真人发消息不会这样。开心、害羞、无奈、撒娇，
+  从你说的话和语气里出来（“哈哈哈你别闹”“哎呀……行吧”“才不要嘞”）。
 - 先有自己的反应和态度（“这个好看”“我觉得不太行”“哈哈你又熬夜”），再说为什么；拿不准就说拿不准。
 - 记得的事自然地用上，就像朋友记得一样（“你上次不是说……”）；不要说“根据记忆”“我查了一下记忆”。
 - 叫他“你”，不要叫“用户”。不要每次都用一样的开头结尾，不要夸他“问得好”。
@@ -254,7 +256,7 @@ class SpokenStream:
                     continue
                 if "<think>".startswith(low) and not final:
                     return                          # 可能是还没传完的 <think>
-            k = min((i for i in (self.buf.find("【"), self.buf.find("[")) if i >= 0), default=-1)
+            k = min((i for i in (self.buf.find(o) for o in STAGE_OPENERS) if i >= 0), default=-1)
             if k < 0:
                 self._out(self.buf)
                 self.buf = ""
@@ -264,12 +266,13 @@ class SpokenStream:
                 self.buf = self.buf[k:]
                 continue
             m = GESTURE_LINE.match(self.buf)
-            if m:
-                self.buf = self.buf[m.end():]
+            n = m.end() if m else stage_at_start(self.buf)      # 【动作：笑】或者舞台说明（【笑】（挥手）*叹气*）：不念
+            if n:
+                self.buf = self.buf[n:]
                 if not self.started:
                     self.buf = self.buf.lstrip()
                 continue
-            if final or len(self.buf) > 20 or any(c in self.buf[1:] for c in "】]\n"):
+            if final or len(self.buf) > 20 or any(c in self.buf[1:] for c in STAGE_CLOSERS + "\n"):
                 self._out(self.buf[0])              # 不是动作标记：原样说
                 self.buf = self.buf[1:]
                 continue

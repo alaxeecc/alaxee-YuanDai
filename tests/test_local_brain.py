@@ -1514,29 +1514,40 @@ def test_settings_found_faster_stay_and_the_doctor_can_pick_them(env):
     assert "模型实际放在哪" in text and "计算图拆成 41 段" in text and "kv" in brain_doctor.ACTIONS
 
 
-# ---------------------------------------------------------------- #77 不往硬盘上放：显存 + 空着的内存放不下就不用
-def test_a_model_that_would_spill_to_disk_does_not_count_as_fitting(tmp_path):
+# ---------------------------------------------------------------- #77 → 2026-12-14：放不放硬盘不要紧，看估的 / 实测的快不快
+def test_a_model_that_spills_a_little_to_disk_is_judged_by_speed_not_by_where_it_sits(tmp_path):
     m = shelf(tmp_path)
     found = [{"path": str(m[k]), "name": m[k].name} for k in ("big", "dense", "small")]
     roomy = {**HW, "ram_free_gb": 24.0}
     assert lb.pick_model(found, roomy, wait=25)["path"] == str(m["big"])
     tight = {**HW, "vram_gb": 12.3, "ram_free_gb": 10.0}             # UE 开着：显存、内存都被占了一大块
-    rows = {Path(r["path"]).name: r for r in lb.rank_models(found, tight, wait=25)}
+    rows = {Path(r["path"]).name: r for r in lb.rank_models(found, tight, wait=60)}
     big = rows[m["big"].name]
-    assert big["verdict"] == "no" and "硬盘" in big["why"] and "现在放不下" in big["why"] and big["disk"] > 0
-    assert rows[m["dense"].name]["verdict"] in ("best", "ok", "slow")   # 16.5 GB：显卡 9.8 + 内存 6.7，空着 10 GB 放得下
+    # MoE 有约 3.5 GB 要从硬盘读，估出来还够快：照样用，说清楚要看实测
+    assert big["verdict"] == "best" and big["disk"] > 0 and "硬盘" in big["why"] and "实测" in big["why"]
+    a = lb.assess({"path": str(m["big"]), **lb.read_gguf(m["big"])}, tight)
+    b = lb.assess({"path": str(m["big"]), **lb.read_gguf(m["big"])}, roomy)
+    assert a["fits"] and 0 < a["speed"] < b["speed"]                 # 放硬盘的那部分算进速度里：慢一些
+    # 内存几乎没空的：稠密模型每个字都要把放硬盘的那部分读一遍，估出来没法用 → 不用，也不拿它顶
+    squeezed = {**HW, "vram_gb": 12.3, "ram_free_gb": 4.0}
+    rows = {Path(r["path"]).name: r for r in lb.rank_models(found, squeezed, wait=60)}
+    d = rows[m["dense"].name]
+    assert d["verdict"] == "no" and "硬盘" in d["why"] and d["speed"] < lb.TOO_SLOW
     a = lb.assess({"path": str(m["big"]), **lb.read_gguf(m["big"])}, HW)
-    assert a["disk"] == 0.0 and a["fits"]                              # 不知道空着多少：照旧
+    assert a["disk"] == 0.0 and a["fits"]                              # 不知道空着多少：按整台电脑的内存算，放得下
 
 
-def test_she_notices_when_part_of_the_model_landed_on_disk(env):
+def test_part_of_the_model_on_disk_is_judged_by_the_measured_speed(env):
     b, h, popen = make(env, popen=LogPopen())
     b.ram_free_fn = lambda: 6.0                                        # 开之前内存只空着 6 GB，模型要放 10.5 GB 进内存
     b.tick()
     assert b.status == lb.READY and b.placement["disk_gb"] == 5.5
-    assert b.too_slow()                                                # 不用等测速：肯定没法用
+    assert not b.too_slow()                                            # 放硬盘不等于没法用：等实测
     assert b.ram_free_now() == 6.0 + 10.5                              # 她自己占的算空的（换模型时会让出来）
     assert "硬盘" in __import__("yuandai.brain_doctor", fromlist=["report"]).report(b, "慢")
+    model = {"params": 35e9, "expert_params": 33e9, "experts": 256, "experts_used": 8}
+    rep = {"gpu_gb": 11.0, "cpu_gb": 10.5, "layers": 40, "layers_all": 40}
+    assert lb.ideal_speed(model, {**rep, "disk_gb": 5.5}) < lb.ideal_speed(model, rep)   # 该有多快也算上硬盘
 
 
 def test_when_nothing_fits_right_now_she_says_so_instead_of_asking_to_download(env):
