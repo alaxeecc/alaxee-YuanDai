@@ -618,7 +618,7 @@ function addUser(text, isVoice, images, files) {
   scrollDown();
 }
 
-function addAssistant(answerText, isErr) {
+function addAssistant(answerText, isErr, media) {
   hideEmpty();
   const row = el("div", "msg assistant");
   row.append(el("div", "who", "远黛"));
@@ -626,7 +626,7 @@ function addAssistant(answerText, isErr) {
   row.append(steps);
   $("#messages").append(row);
   const turn = { row, steps, tools: {} };
-  if (answerText !== undefined) setAnswer(turn, answerText, isErr);
+  if (answerText !== undefined) setAnswer(turn, answerText, isErr, media);
   return turn;
 }
 
@@ -683,13 +683,65 @@ function addResumeButton(turn, status, taskId, goal) {
   const card = [...turn.row.querySelectorAll(":scope > .answer.err")].pop();
   if (card) errActs(card).prepend(b); else turn.row.append(b);
 }
-function setAnswer(turn, text, isErr) {
-  const a = el("div", "answer" + (isErr ? " err" : ""));
-  if (isErr) renderError(a, text || "（没有回答）");
-  else a.innerHTML = renderMarkdown(text || "（没有回答）");
-  turn.row.append(a);
-  if (!isErr) setSubtitle(text);
+function setAnswer(turn, text, isErr, media) {
+  media = (!isErr && media) || {};
+  if (media.voice && media.voice.file) {
+    // 她发的语音条：像聊天软件里那样一条能点开听的语音，下面“转文字”能看她说了什么
+    turn.row.append(voiceNote(media.voice, text));
+  } else if (isErr || text || !(media.sticker || media.image)) {
+    const a = el("div", "answer" + (isErr ? " err" : ""));
+    if (isErr) renderError(a, text || "（没有回答）");
+    else a.innerHTML = renderMarkdown(text || "（没有回答）");
+    turn.row.append(a);
+  }
+  if (media.image && media.image.file) {
+    const box = el("div", "msg-images her-images");
+    const link = el("a", "msg-image"); link.href = "/api/media/" + media.image.file; link.target = "_blank"; link.rel = "noopener";
+    const img = el("img"); img.src = link.href; img.alt = "远黛发的图片"; img.loading = "lazy";
+    img.addEventListener("load", scrollDown, { once: true });
+    link.append(img); box.append(link); turn.row.append(box);
+  }
+  if (media.sticker && media.sticker.file) {
+    const img = el("img", "sticker"); img.src = "/api/stickers/" + encodeURIComponent(media.sticker.file);
+    img.alt = media.sticker.desc || "表情包"; img.title = media.sticker.desc || "";
+    img.addEventListener("load", scrollDown, { once: true });
+    turn.row.append(img);
+  }
+  if (!isErr && text) setSubtitle(text);
   scrollDown();
+}
+
+// 语音条：点一下播放 / 停，长度跟着秒数变；“转文字”展开她说的话
+let playingNote = null;
+function voiceNote(v, text) {
+  const box = el("div", "voice-note");
+  const btn = el("button", "vn-play");
+  btn.type = "button";
+  const secs = Math.max(1, Math.round(v.seconds || 0));
+  btn.style.width = Math.min(260, 90 + secs * 6) + "px";
+  const wave = el("span", "vn-wave", "))) ");
+  btn.append(wave, el("span", "vn-secs", secs + "″"));
+  const audio = new Audio("/api/media/" + v.file);
+  audio.preload = "none";
+  const stop = () => { box.classList.remove("playing"); if (playingNote === audio) playingNote = null; };
+  audio.addEventListener("ended", stop);
+  audio.addEventListener("pause", stop);
+  btn.addEventListener("click", () => {
+    if (!audio.paused) { audio.pause(); audio.currentTime = 0; return; }
+    if (playingNote && playingNote !== audio) playingNote.pause();
+    playingNote = audio;
+    box.classList.add("playing");
+    audio.play().catch(() => { stop(); toast("语音条放不出来（文件可能已经清理掉了），点“转文字”看她说了什么", true); });
+  });
+  box.append(btn);
+  if (text) {
+    const more = el("button", "vn-text-btn", "转文字");
+    more.type = "button";
+    const said = el("div", "vn-text hidden", text);
+    more.addEventListener("click", () => { said.classList.toggle("hidden"); more.textContent = said.classList.contains("hidden") ? "转文字" : "收起"; scrollDown(); });
+    box.append(more, said);
+  }
+  return box;
 }
 
 function toolIcon() {
@@ -837,6 +889,9 @@ function handleEvent(turn, ev) {
     }
   } else if (ev.type === "model") {
     turn.steps.append(el("div", "thought model-note", "⇄ " + ev.text));
+  } else if (ev.type === "recording") {
+    const say = turn.thinking && turn.thinking.querySelector("span");
+    if (say) say.textContent = "远黛在录语音…";
   } else if (ev.type === "verifying") {
     turn.verifying = el("div", "thought", "正在检查结果…");
     turn.steps.append(turn.verifying);
@@ -851,7 +906,7 @@ function handleEvent(turn, ev) {
     }
   } else if (ev.type === "done") {
     setThinking(turn, false);
-    setAnswer(turn, ev.answer || ev.error, !ev.ok);
+    setAnswer(turn, ev.answer || ev.error, !ev.ok, ev.media);
     if (turn.verdict) turn.row.append(turn.verdict);
     if (ev.ok && ev.model_calls !== undefined) {
       const extra = ev.verify_calls ? ` · 检查 ${ev.verify_calls} 次` : "";
@@ -1119,7 +1174,7 @@ async function loadHistory() {
       if (m.resumable && m.task_id && i === r.messages.length - 1) {
         addResumeButton(turn, m.status, m.task_id, r.messages[i - 1] ? r.messages[i - 1].content : "");
       }
-    } else if (m.role === "assistant") addAssistant(m.content);
+    } else if (m.role === "assistant") addAssistant(m.content, false, m.media);
   });
   feedAfter = Math.max(feedAfter, r.share_last || 0);
 }

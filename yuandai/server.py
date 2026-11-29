@@ -355,6 +355,11 @@ class AppState:
         from .vision import Looker
         self.agent.looker = Looker(lambda: self.vision or self.agent.llm, settings.data_dir / "media",
                                    settings.working_dir, has_vision_model=lambda: self.vision is not None)
+        # 不只打字（expressive.py）：她收藏的表情包、录语音条
+        from .expressive import Stickers
+        self.agent.stickers = Stickers(settings.data_dir / "stickers")
+        self.agent.voice_ready = self.voice_note_ready
+        self.agent.voice_note = self.voice_note
         if session_id:
             self.agent.session_id = session_id
         self.agent._history.extend(history)
@@ -1076,6 +1081,65 @@ class AppState:
         # 没单独设置：用日常模型，但按“后台的事”守规矩（预算快用完时不用付费模型）
         return routing.RoutedLLM([(routing.label_of(llm), llm)], gate=self.gate, kind="background") if self.gate else llm
 
+    # ---------- 语音条、表情包（expressive.py） ----------
+
+    def voice_note_ready(self) -> bool:
+        """能不能录语音条：语音组件装好了、语音合成设置好了（用“设置 → 语音对话”里的声音）。"""
+        try:
+            if not vc.installed()["installed"]:
+                return False
+            r = vc.resolve(vc.VoiceSettings.from_local(cfg.read_local_settings(self.local_path)), self.env_values())
+            return not [p for p in vc.problems(r) if "语音合成" in p]
+        except Exception:  # noqa: BLE001
+            return False
+
+    def voice_note(self, text: str) -> dict | None:
+        """把她这句话录成语音条：存到 data/media/voice-*.wav，返回 {"file", "seconds"}。录不了返回 None（照常打字发）。"""
+        import asyncio as _asyncio
+
+        from . import expressive as ex
+        if not self.voice_note_ready():
+            return None
+        from .voice_pipeline import preview_tts, speakable
+        words = speakable(text)
+        if not words:
+            return None
+        r = vc.resolve(vc.VoiceSettings.from_local(cfg.read_local_settings(self.local_path)), self.env_values())
+        try:
+            wav = _asyncio.run(_asyncio.wait_for(
+                preview_tts(r["tts"], words, transport=getattr(self, "voice_transport", None)), 40))
+        except Exception as e:  # noqa: BLE001
+            print(f"[语音条] 没录成：{type(e).__name__}: {e}"[:300], flush=True)
+            return None
+        media = self.settings.data_dir / "media"
+        name = ex.new_voice_name()
+        try:
+            media.mkdir(parents=True, exist_ok=True)
+            (media / name).write_bytes(wav)
+        except OSError:
+            return None
+        ex.prune_voices(media)
+        return {"file": name, "seconds": ex.wav_seconds(wav)}
+
+    def describe_stickers(self) -> None:
+        """他直接放进 data/stickers、文件名看不出意思的表情包：后台看一眼写上意思（一次只看几个，同时只跑一个）。"""
+        stickers = getattr(self.agent, "stickers", None) if self.agent is not None else None
+        looker = getattr(self.agent, "looker", None) if self.agent is not None else None
+        if stickers is None or looker is None or getattr(self, "_describing_stickers", False):
+            return
+        if not any(not e.get("desc") for e in stickers.entries()):
+            return
+        self._describing_stickers = True
+
+        def run() -> None:
+            try:
+                stickers.describe_missing(lambda p: looker._call(
+                    p, "这是一个聊天用的表情包。用一句话（15 字以内）说它表达的情绪或意思，图上有字就照抄进去。只写这一句。"))
+            finally:
+                self._describing_stickers = False
+
+        threading.Thread(target=run, daemon=True).start()
+
     def world_prompt(self) -> str:
         if self.world_hub is None or not getattr(self, "world_enabled", False):
             # 屏幕小世界关着、UE5 形象开着：也可以配动作（只是表情，没有“凑近”）
@@ -1489,6 +1553,7 @@ def _done_event(result, t0: float) -> dict:
             "verify_calls": result.verify_calls, "task_id": result.task_id,
             "status": result.status, "resumable": result.status in RESUMABLE,
             "verification": result.verification, "gesture": getattr(result, "gesture", ""),
+            "media": getattr(result, "media", None) or {},
             "progress": getattr(result, "progress", None),
             "seconds": round(time.time() - t0, 1)}
 
@@ -1559,6 +1624,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                voice_transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
     """transport / voice_transport：测试时换成假的网络（模型服务 / 语音识别和合成）。"""
     st = state or AppState()
+    st.voice_transport = voice_transport
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
@@ -2236,6 +2302,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 if log_input is not None:
                     agent.log_turn(log_input, result.answer, result)
                     st.keeper.poke()
+                    with contextlib.suppress(Exception):
+                        st.describe_stickers()       # 新放进来的表情包：后台看一眼写上意思
                 with st.lock:                        # 从这里起补充的话不收了（网页自己留着，答完一起发）
                     st.taking_added = False
                     unread = list(getattr(result, "unread", None) or []) + agent._left_unread()
@@ -2839,12 +2907,36 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.get("/api/media/{name}")
     def media(name: str):
         """工具（例如 UE 的视口截图）返回的图片：存在 data/media，聊天的工具记录里显示。只给看这个文件夹里按规则命名的文件。"""
+        from .expressive import VOICE_NAME
         from .vision import ANY_NAME
         path = st.settings.data_dir / "media" / name
+        if VOICE_NAME.match(name) and path.is_file():          # 她发的语音条
+            return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "private, max-age=86400"})
         if not ANY_NAME.match(name) or not path.is_file():
             raise HTTPException(404, "没有这张图片（可能已经被清理掉了，只保留最近 200 张）")
         kind = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}[name.rsplit(".", 1)[1]]
         return FileResponse(path, media_type=kind, headers={"Cache-Control": "private, max-age=86400"})
+
+    @app.get("/api/stickers/{name}")
+    def sticker_file(name: str):
+        """她收藏的表情包（data/stickers）：只给看登记过的文件。"""
+        stickers = getattr(st.agent, "stickers", None)
+        if stickers is None or "/" in name or "\\" in name or name.startswith("."):
+            raise HTTPException(404, "没有这个表情包")
+        if name not in {e["file"] for e in stickers.entries()}:
+            raise HTTPException(404, "没有这个表情包")
+        ext = name.rsplit(".", 1)[-1].lower()
+        kind = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}
+        return FileResponse(stickers.root / name, media_type=kind.get(ext, "application/octet-stream"),
+                            headers={"Cache-Control": "private, max-age=86400"})
+
+    @app.get("/api/stickers")
+    def stickers_list():
+        stickers = getattr(st.agent, "stickers", None)
+        items = stickers.entries() if stickers is not None else []
+        return {"folder": str(stickers.root) if stickers is not None else "",
+                "items": [{"file": e["file"], "desc": e.get("desc", ""), "by": e.get("by", ""), "used": e.get("used", 0)}
+                          for e in items]}
 
     @app.post("/api/camera/install")
     def camera_install():
