@@ -1,0 +1,203 @@
+"""2026-12-15：她不只会打字——发语音条、表情包、图（expressive.py）。"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import wave
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from yuandai.agent import Agent, plain_context
+from yuandai.config import Settings
+from yuandai.expressive import Stickers, looks_like_sticker, match_score, split_media
+from yuandai.models import MockLLM
+from yuandai.vision import Looker
+
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+
+def wav_bytes(seconds=1.0) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"\x00\x00" * int(16000 * seconds))
+    return buf.getvalue()
+
+
+def make_agent(tmp_path, replies):
+    work = tmp_path / "work"
+    work.mkdir(exist_ok=True)
+    agent = Agent(Settings(working_dir=work, data_dir=tmp_path / "data", verify="off"), llm=MockLLM(replies))
+    agent.looker = Looker(lambda: None, tmp_path / "data" / "media", work)
+    agent.stickers = Stickers(tmp_path / "data" / "stickers")
+    return agent
+
+
+def test_markers_are_taken_out_of_the_reply():
+    assert split_media("【语音】\n晚安呀，早点睡") == ("晚安呀，早点睡", {"voice": True})
+    assert split_media("哈哈哈\n【表情包：笑出眼泪】") == ("哈哈哈", {"sticker": "笑出眼泪"})
+    assert split_media("【表情包：抱抱】") == ("", {"sticker": "抱抱"})
+    assert split_media("你看\n【图片：shot.png】") == ("你看", {"image": "shot.png"})
+    for x in ("我发了语音给你", "表情包是什么", "【注意】先备份", "图片在桌面上"):
+        assert split_media(x) == (x, {}), x
+
+
+def test_folder_stickers_are_found_by_meaning(tmp_path):
+    st = Stickers(tmp_path / "stickers")
+    assert st.block() == "" and st.pick("开心") is None             # 一个都没有：提示里不提，也不会发
+    (tmp_path / "stickers").mkdir()
+    for name in ("开心.gif", "无语.png", "抱抱.webp", "IMG_0001.jpg"):
+        (tmp_path / "stickers" / name).write_bytes(PNG)
+    assert st.pick("高兴")["file"] == "开心.gif"                      # 换个说法也认得
+    assert st.pick("翻白眼")["file"] == "无语.png"
+    assert st.pick("生气") is None                                    # 没有对得上的就不硬发
+    block = st.block()
+    assert "## 你收藏的表情包" in block and "- 抱抱" in block and "IMG" not in block   # 看不出意思的先不列
+    st.describe_missing(lambda p: "震惊到说不出话")
+    assert st.pick("震惊")["file"] == "IMG_0001.jpg"
+    assert match_score("开心", "心累") < 0.4                          # 只沾一个字不算
+
+
+def test_she_keeps_the_stickers_he_sends(tmp_path):
+    assert looks_like_sticker("这是一个表情包，一只柴犬举着双手，配字“好耶”，表达开心。").startswith("好耶；")
+    assert looks_like_sticker("一张照片：橘猫在窗台上晒太阳。") == ""
+    assert looks_like_sticker("这不是表情包，是一张截图。") == ""
+    agent = make_agent(tmp_path, [{"content": "好耶！"}])
+
+    class Eyes:
+        def chat(self, messages, tools=None):
+            return {"role": "assistant", "content": "这是一个表情包：柴犬举手，配字“好耶”，表达开心庆祝。"}
+
+    agent.looker.llm_getter = lambda: Eyes()
+    media = tmp_path / "data" / "media"
+    media.mkdir(parents=True)
+    (media / "img-20261215-100000-abcdef.png").write_bytes(PNG)
+    agent.chat("", images=["img-20261215-100000-abcdef.png"])
+    assert agent.stickers.pick("好耶") is not None
+    # 同一张不存两遍
+    assert agent.stickers.add(media / "img-20261215-100000-abcdef.png", "再来一次") is None
+
+
+def test_voice_note_and_sticker_go_out_with_the_reply(tmp_path):
+    agent = make_agent(tmp_path, [{"content": "【语音】\n乖，快去睡吧，明天还要早起呢。\n【表情包：晚安】"},
+                                  {"content": "【表情包：抱抱】"}, {"content": "【表情包：生气】"}])
+    (tmp_path / "data" / "stickers").mkdir(parents=True)
+    (tmp_path / "data" / "stickers" / "晚安.gif").write_bytes(PNG)
+    (tmp_path / "data" / "stickers" / "抱抱.png").write_bytes(PNG)
+    said = []
+    agent.voice_ready = lambda: True
+    agent.voice_note = lambda text: said.append(text) or {"file": "voice-20261215-220000-abcdef.wav", "seconds": 2.5}
+    steps = []
+    r = agent.chat("我先睡了", on_step=steps.append)
+    assert r.answer == "乖，快去睡吧，明天还要早起呢。" and said == [r.answer]
+    assert r.media["voice"]["seconds"] == 2.5 and r.media["sticker"]["file"] == "晚安.gif"
+    assert any(s.kind == "recording" for s in steps)
+    assert agent.history[-1]["media"] == r.media and agent.history[-1]["content"] == r.answer
+    # 给模型看的对话里，她发过什么都还在（和她当时写的一样）
+    ctx = plain_context(agent.history)[-1]["content"]
+    assert ctx.startswith("【语音】\n乖") and ctx.endswith("【表情包：晚安】")
+    # 只发一个表情包、不说话
+    r = agent.chat("抱一下")
+    assert r.answer == "" and r.media == {"sticker": {"file": "抱抱.png", "desc": "抱抱", "want": "抱抱"}}
+    # 没有对得上的：把意思打出来
+    r = agent.chat("哼")
+    assert r.answer == "生气" and r.media == {}
+
+
+def test_she_is_only_told_what_she_can_actually_send(tmp_path):
+    agent = make_agent(tmp_path, [])
+    prompt = agent.system_prompt(dynamic=False)
+    assert "【图片：" in prompt and "【语音】" not in prompt and "【表情包：" not in prompt
+    agent.voice_note, agent.voice_ready = (lambda t: None), (lambda: True)
+    (tmp_path / "data" / "stickers").mkdir(parents=True)
+    (tmp_path / "data" / "stickers" / "开心.gif").write_bytes(PNG)
+    prompt = agent.system_prompt(dynamic=False)
+    assert "【语音】" in prompt and "【表情包：" in prompt
+    assert "## 你收藏的表情包" in agent.dynamic_context("嗨")
+    assert "【语音】" not in agent.system_prompt(voice=True, dynamic=False)   # 语音通话里本来就在说话
+    # 录不了就照常打字发
+    agent.llm = MockLLM([{"content": "【语音】\n好呀"}])
+    r = agent.chat("在吗")
+    assert r.answer == "好呀" and r.media == {}
+
+
+def test_she_can_send_a_picture_from_the_working_folder(tmp_path):
+    agent = make_agent(tmp_path, [{"content": "给你看\n【图片：pics/cat.png】"}, {"content": "【图片：../secret.png】"}])
+    (tmp_path / "work" / "pics").mkdir()
+    (tmp_path / "work" / "pics" / "cat.png").write_bytes(PNG)
+    r = agent.chat("猫呢")
+    name = r.media["image"]["file"]
+    assert r.answer == "给你看" and (tmp_path / "data" / "media" / name).read_bytes() == PNG
+    r = agent.chat("另一张")
+    assert r.media == {} and "图没发出去" in r.answer
+
+
+@pytest.fixture
+def env(tmp_path):
+    from yuandai.server import AppState, create_app
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    state = AppState(config_path=cfg, env_path=tmp_path / ".env",
+                     local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    client = TestClient(create_app(state, transport=httpx.MockTransport(lambda r: httpx.Response(500))),
+                        base_url="http://127.0.0.1:8765")
+    client.post("/api/settings", json={"provider": "deepseek", "base_url": "https://api.deepseek.com/v1/",
+                                       "model": "deepseek-chat", "api_key": "sk-good-key-1234",
+                                       "working_dir": str(work), "temperature": 0.3, "permissions": {"allow_shell": False}})
+    return {"client": client, "state": state, "tmp": tmp_path}
+
+
+def test_web_shows_voice_notes_and_stickers(env):
+    c, st, tmp = env["client"], env["state"], env["tmp"]
+    stickers = tmp / "data" / "stickers"
+    stickers.mkdir(parents=True)
+    (stickers / "抱抱.png").write_bytes(PNG)
+    wav = wav_bytes(1.5)
+
+    def record(text):
+        name = "voice-20261215-220000-abcdef.wav"
+        (tmp / "data" / "media").mkdir(parents=True, exist_ok=True)
+        (tmp / "data" / "media" / name).write_bytes(wav)
+        return {"file": name, "seconds": 1.5}
+
+    st.agent.voice_ready, st.agent.voice_note = (lambda: True), record
+    st.agent.llm = MockLLM([{"role": "assistant", "content": "【语音】\n抱抱你，不难过了\n【表情包：抱抱】"}])
+    with c.stream("POST", "/api/chat", json={"message": "今天好累"}) as resp:
+        events = [json.loads(line[6:]) for line in resp.iter_lines() if line.startswith("data: ")]
+    done = next(e for e in events if e["type"] == "done")
+    assert done["answer"] == "抱抱你，不难过了"
+    assert done["media"]["voice"]["file"] == "voice-20261215-220000-abcdef.wav"
+    assert done["media"]["sticker"]["file"] == "抱抱.png"
+    assert c.get("/api/media/voice-20261215-220000-abcdef.wav").content == wav
+    assert c.get("/api/stickers/抱抱.png").content == PNG
+    assert c.get("/api/stickers/..%2Fsettings.local.yaml").status_code == 404
+    assert c.get("/api/stickers/nothing.png").status_code == 404
+    assert [i["desc"] for i in c.get("/api/stickers").json()["items"]] == ["抱抱"]
+    hist = c.get("/api/history").json()["messages"]
+    assert hist[-1]["media"]["sticker"]["file"] == "抱抱.png"
+
+
+def test_voice_note_is_recorded_with_her_voice_settings(env, monkeypatch):
+    st, tmp = env["state"], env["tmp"]
+    import yuandai.voice as vc
+    monkeypatch.setattr(vc, "installed", lambda: {"installed": False, "missing": ["edge-tts"]})
+    assert st.voice_note_ready() is False and st.voice_note("你好") is None
+    monkeypatch.setattr(vc, "installed", lambda: {"installed": True, "missing": []})
+    assert st.voice_note_ready() is True                        # 默认用 Edge 朗读，不用 Key
+    pytest.importorskip("pipecat")
+    import yuandai.voice_pipeline as vp
+
+    async def fake_tts(tts, text, transport=None):
+        assert "**" not in text
+        return wav_bytes(2.0)
+
+    monkeypatch.setattr(vp, "preview_tts", fake_tts)
+    note = st.voice_note("**好呀**，等你")
+    assert note["seconds"] == 2.0 and (tmp / "data" / "media" / note["file"]).is_file()

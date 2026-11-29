@@ -18,6 +18,7 @@ from typing import Any, Callable
 from .config import Settings
 from .documents import MAX_FILES
 from .context import Compactor, default_budget
+from .expressive import split_media
 from .gestures import _LINE as GESTURE_LINE, CLOSERS as STAGE_CLOSERS, OPENERS as STAGE_OPENERS, split_gesture, stage_at_start
 from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, as_him, day_label, format_memory_prompt, week_calendar,
                      is_denied, select_episodes, select_for_prompt, select_lessons, superseded_ids)
@@ -156,6 +157,7 @@ class RunResult:
     verification: dict | None = None
     verify_calls: int = 0            # 检查员用掉的模型调用次数（不计入 model_calls）
     gesture: str = ""                # 她给这句回答配的动作（屏幕小世界用，见 gestures.py）
+    media: dict = field(default_factory=dict)   # 她这句发的语音条 / 表情包 / 图（expressive.py）
     skills: list[str] = field(default_factory=list)   # 这个任务用到的技能（按加载顺序）
     unread: list[str] = field(default_factory=list)   # 她做着的时候他补充的、她还没来得及看的话（答完接着回他）
 
@@ -462,6 +464,11 @@ class Agent:
         # 分开的两部分：(不变的说明, 此刻的状态)。设置了它就用它（不变的进系统提示），没设置就整段当作每句话会变的
         self.world_parts: Callable[[], tuple[str, str]] | None = None
         self.progress: Callable[[str], None] = print_step  # 进度输出，网页界面里换成不打印
+        # 不只打字（expressive.py）：她收藏的表情包；把一段话录成语音条（返回 {"file", "seconds"}，录不了返回 None）；
+        # 现在能不能录语音。服务里设好；None 表示没有（例如评估时，她也就不会被告知能发这些）
+        self.stickers = None
+        self.voice_note: Callable[[str], dict | None] | None = None
+        self.voice_ready: Callable[[], bool] | None = None
 
     # ---------- 对外 ----------
 
@@ -588,10 +595,23 @@ class Agent:
             system += "\n\n" + lazy
         if voice:
             system += "\n\n" + VOICE_HINT
+        elif not dynamic:                    # 打字聊天：她还能发语音条、表情包、图（expressive.py）
+            block = self._expressive_prompt()
+            if block:
+                system += "\n\n" + block
         if not dynamic:
             rules = self._world_split()[0]
             return system + ("\n\n" + rules if rules else "") + "\n\n" + DYNAMIC_NOTE
         return system + self.dynamic_context(query, lead="\n\n", whole_world=True)
+
+    def _expressive_prompt(self) -> str:
+        from . import expressive
+        try:
+            voice = bool(self.voice_note is not None and self.voice_ready is not None and self.voice_ready())
+            stickers = bool(self.stickers is not None and self.stickers.block())
+        except Exception:  # noqa: BLE001 — 查不了就当没有
+            voice = stickers = False
+        return expressive.prompt(voice, stickers, images=self.looker is not None)
 
     def _world_split(self) -> tuple[str, str]:
         try:
@@ -639,6 +659,13 @@ class Agent:
         block = mood.describe() if mood is not None else ""
         if block:
             out, lead = out + lead + block, "\n\n"
+        if not whole_world and self.stickers is not None:   # 打字聊天：她收藏了哪些表情包（变了才重新附）
+            try:
+                block = self.stickers.block()
+            except Exception:  # noqa: BLE001
+                block = ""
+            if block:
+                out, lead = out + lead + block, "\n\n"
         rules, state = self._world_split()
         block = "\n".join(x for x in ((rules, state) if whole_world else (state,)) if x)
         if block:
@@ -733,6 +760,52 @@ class Agent:
         finally:
             self.note_earlier()
 
+    def _send_media(self, answer: str, wants: dict, emit: Callable[[StepRecord], None]) -> tuple[str, dict]:
+        """她回答里要发的语音条 / 表情包 / 图（expressive.split_media 取出来的）→ 真的发出去。发不了的照常只留文字。"""
+        from . import expressive
+        media: dict = {}
+        if not wants:
+            return answer, media
+        if wants.get("image"):
+            media_dir = getattr(self.looker, "media_dir", None)
+            if media_dir is not None:
+                name, problem = expressive.share_image(wants["image"], media_dir, self.settings.working_dir)
+                if name:
+                    media["image"] = {"file": name}
+                elif not answer:
+                    answer = f"（图没发出去：{problem}）"
+        if wants.get("sticker"):
+            hit = None
+            if self.stickers is not None:
+                try:
+                    hit = self.stickers.pick(wants["sticker"])
+                except Exception:  # noqa: BLE001
+                    hit = None
+            if hit:
+                media["sticker"] = {"file": hit["file"], "desc": hit.get("desc", ""), "want": wants["sticker"]}
+            elif not answer:                 # 只想发个表情包、又没有对得上的：把意思打出来（总比什么都没有好）
+                answer = wants["sticker"]
+        if wants.get("voice") and answer and len(answer) <= expressive.VOICE_MAX and self.voice_note is not None:
+            emit(StepRecord("recording", {}))
+            try:
+                note = self.voice_note(answer)
+            except Exception:  # noqa: BLE001 — 录不了就打字发
+                note = None
+            if note:
+                media["voice"] = note
+        return answer, media
+
+    def _keep_sticker(self, name: str, seen: str) -> None:
+        """他发来的是表情包：她自己存一个（以后她也能发）。"""
+        from .expressive import looks_like_sticker
+        desc = looks_like_sticker(seen)
+        if not desc or self.stickers is None or self.looker is None:
+            return
+        try:
+            self.stickers.add(self.looker.media_dir / name, desc)
+        except Exception:  # noqa: BLE001 — 存不了不影响聊天
+            pass
+
     def look(self, names: list[str], said: str, emit: Callable[[StepRecord], None] | None = None) -> list[dict]:
         """他发来的图：一张张看过（看图的模型客观描述），返回 [{"name", "seen"}]。不能看图时如实写“没看成”。"""
         from .vision import ANY_NAME, MAX_IMAGES
@@ -743,6 +816,7 @@ class Agent:
             seen = self.looker.describe(name, said) if self.looker is not None else \
                 "（没看成：现在不能看图）"
             out.append({"name": name, "seen": seen})
+            self._keep_sticker(name, seen)
             if emit is not None:
                 emit(StepRecord("look", {"name": name, "state": "done", "seen": seen[:200]}))
         return out
@@ -1217,7 +1291,7 @@ class Agent:
                 # 发回模型时必须是接口要求的标准格式（type=function、参数为 JSON 字符串）。
                 messages.append(to_wire_message(resp))
                 run.checkpoint(messages)
-                content = split_gesture(content or "")[0]
+                content = split_gesture(split_media(content or "")[0])[0]
                 if content:
                     emit(StepRecord("thought", {"content": content}))
                 for tc in tool_calls:
@@ -1232,7 +1306,8 @@ class Agent:
 
             # 本轮模型不再调用工具 → 候选最终回答，用过工具的先做完成检查
             # 回答开头可能有她配的动作【动作：凑近】：取出来交给屏幕小世界，用户、检查员、记忆都只看到正文
-            answer, result.gesture = split_gesture(content or "")
+            answer, wants = split_media(content or "")
+            answer, result.gesture = split_gesture(answer)
             # 本机模型偶尔会把上一句回答原样又说一遍（llama.cpp 留着上一次请求的状态）：不交给他，整段重新读再问一次，
             # 并告诉本机大脑（它会在她说完后换稳妥的设置重开）
             echo = self._echoes(answer, history_goal or goal, llm)
@@ -1302,7 +1377,10 @@ class Agent:
                                   **({"context": self._turn_context} if getattr(self, "_turn_context", "") else {})})
             for text, at in self._added_heard:     # 她做着的时候他补充的话（看到了的）：跟在这句后面
                 self._history.append({"role": "user", "content": text, "t": round(at, 3), "added": True})
-            self._history.append({"role": "assistant", "content": answer, "t": round(now, 3)})
+            answer, result.media = self._send_media(answer, wants, emit)
+            result.answer = answer
+            self._history.append({"role": "assistant", "content": answer, "t": round(now, 3),
+                                  **({"media": result.media} if result.media else {})})
             emit(StepRecord("answer", {"content": answer}))
             break
 
@@ -1421,12 +1499,13 @@ def plain_context(history: list[dict], with_context: bool = False) -> list[dict]
     她主动说的话会让两条 assistant 挨在一起，有的接口不接受，合成一条。他发过的图：看到的跟着那句话（vision.seen_block）。
     with_context：他的话当时附的“此刻的背景”也跟着（聊天时用：发给模型的样子和当时一模一样，缓存接得上）。"""
     from .documents import attach_block
+    from .expressive import context_marks
     from .vision import seen_block
     out: list[dict] = []
     for m in history:
         if m.get("failed") or m.get("error"):      # 没做成的那一轮：只给人看
             continue
-        content = m["content"] + ("\n\n" + seen_block(m["images"]) if m.get("images") else "") \
+        content = context_marks(m["content"], m.get("media")) + ("\n\n" + seen_block(m["images"]) if m.get("images") else "") \
             + ("\n\n" + attach_block(m["files"], full=False) if m.get("files") else "")
         if with_context and m.get("context") and m["role"] == "user":
             content += f"\n\n{BACKGROUND_HEAD}\n{m['context']}"
