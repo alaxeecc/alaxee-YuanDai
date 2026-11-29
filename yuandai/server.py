@@ -559,6 +559,8 @@ class AppState:
     def turn_step(self, kind: str) -> None:
         if self._turn is not None and kind == "tool_call":
             self._turn["tools"] = True
+        if self._turn is not None and kind == "reasoning":
+            self._turn["thought"] = True
 
     def turn_end(self, result=None, interjected: bool = False) -> None:
         t, self._turn = self._turn, None
@@ -566,6 +568,10 @@ class AppState:
             return
         secs = time.time() - t["t0"]
         kind = "task" if (t["tools"] or getattr(result, "tool_calls", 0)) else "chat"
+        if (kind == "chat" and not interjected and result is not None and getattr(result, "ok", False)
+                and self.brain is not None and getattr(self.settings, "model", "") == lb.ALIAS):
+            with contextlib.suppress(Exception):
+                self.brain.note_turn(secs, thought=bool(t.get("thought")))   # 真实聊天一句多久（设置页给他看，思考上限也按它算）
         if not t["judged"] and not interjected and result is not None and getattr(result, "ok", False):
             self.patience.observe(kind, secs, "quiet")
         self._last_turn = {"end": time.time(), "secs": secs, "kind": kind}
