@@ -3664,7 +3664,10 @@ function renderBrain(b) {
   const res = (b.results || []).slice().sort((x, y) => x.turn - y.turn);
   if (res.length) {
     const r0 = res[0];
-    facts.append(brainFact("实测", `读 ${Math.round(r0.read)} 字/秒，写 ${Math.round(r0.write)} 字/秒，平常一句约 ${Math.round(r0.turn)} 秒` +
+    const wk = b.work || [1500, 150];
+    const turn = (b.measured_turn != null) ? b.measured_turn : r0.turn;
+    facts.append(brainFact("实测", `读 ${Math.round(r0.read)} 词/秒，写 ${Math.round(r0.write)} 词/秒，` +
+      (b.work_learned ? `按你们聊天一句实际的量（新读约 ${wk[0]}、写约 ${wk[1]} 个词）约 ${Math.round(turn)} 秒` : `平常一句约 ${Math.round(turn)} 秒`) +
       (res.length > 1 ? `（试了 ${res.length} 种，用最快的）` : "")));
   } else if (b.status === "ready") {
     facts.append(brainFact("实测", b.tuning ? "正在试哪种设置最快…" : "还没试：你离开 5 分钟以上时她会自己试"));
@@ -3673,7 +3676,10 @@ function renderBrain(b) {
   const ct = b.chat_turns;
   if (ct && ct.n) facts.append(brainFact("实际聊天", `最近一句平均 ${Math.round(ct.avg)} 秒` +
     (ct.plain ? `（不先想的约 ${Math.round(ct.plain)} 秒）` : "") + `，记了 ${ct.n} 句` +
-    (res.length && ct.avg > res[0].turn * 2 ? "——比测速慢很多：多出来的是读新内容和先想的时间" : "")));
+    (ct.read_s != null
+      ? `。时间花在：读新内容约 ${Math.round(ct.read_s)} 秒（新读 ${Math.round(ct.read_n)} 个词，前面 ${Math.round(ct.cache_n)} 个词上次读过、直接接着用）、` +
+        `写约 ${Math.round(ct.write_s)} 秒（${Math.round(ct.write_n)} 个词，含思考）` + (ct.other_s >= 3 ? `、别的约 ${Math.round(ct.other_s)} 秒（排队、等别的步骤）` : "")
+      : (res.length && ct.avg > res[0].turn * 2 ? "——比测速慢很多：多出来的是读新内容和先想的时间" : ""))));
   // 模型实际放在哪（引擎自己写的）、按这台电脑该有多快：差太多说明是设置的问题，她会自己一样样试
   const pl = b.placement;
   if (pl && (pl.gpu_gb || pl.cpu_gb)) {

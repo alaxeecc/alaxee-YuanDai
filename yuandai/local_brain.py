@@ -166,6 +166,7 @@ class Profile:
     kv: str = "q8_0"               # 上下文缓存：q8_0 压缩（省显存）/ f16 不压缩（有的显卡、驱动上压缩的缓存没有快的算法，会落到 CPU 上算）
     fa: bool = True                # flash attention（有的显卡上反而慢，或者落到 CPU 上）
     mm_cpu: bool = False           # 看图文件放内存（省 0.6–1 GB 显存给模型；看图时慢一点，平常聊天不受影响）
+    mmap: bool = True              # 模型文件映射进来（默认）；False = 放内存的那部分读进内存（--no-mmap）
     ctx: int = 0                   # 上下文开多长（token）：0 = 默认 FIT_CTX；模型放不下显卡时按她实际会发的开短一点，省下的显存放模型
 
     def name(self) -> str:
@@ -178,6 +179,8 @@ class Profile:
             parts.append("看图文件放内存")
         if self.ctx:
             parts.append(f"上下文 {self.ctx // 1024}K")
+        if not self.mmap:
+            parts.append("模型读进内存")
         if self.safe:
             parts.append("稳妥")
         if self.lean:
@@ -672,7 +675,9 @@ $p = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMe
     [pscustomobject]@{pid=[int]$matches[1]; luid=$matches[2]; name=$n[[int]$matches[1]]; ded=[int64]$_.DedicatedUsage; sh=[int64]$_.SharedUsage} } }
 $a = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory | ForEach-Object {
   if ($_.Name -match 'luid_(0x[0-9A-Fa-f]+_0x[0-9A-Fa-f]+)') { [pscustomobject]@{luid=$matches[1]; ded=[int64]$_.DedicatedUsage; sh=[int64]$_.SharedUsage} } }
-@{procs=@($p); adapters=@($a)} | ConvertTo-Json -Compress -Depth 3"""
+$m = Get-Process | Sort-Object PrivateMemorySize64 -Descending | Select-Object -First 8 | ForEach-Object {
+  [pscustomobject]@{pid=[int]$_.Id; name=$_.ProcessName; mem=[int64]$_.PrivateMemorySize64} }
+@{procs=@($p); adapters=@($a); mem=@($m)} | ConvertTo-Json -Compress -Depth 3"""
 
 FRIENDLY = {"dwm": "Windows 桌面显示", "explorer": "资源管理器", "chrome": "Chrome 浏览器", "msedge": "Edge 浏览器",
             "msedgewebview2": "Edge 网页组件（很多程序都用）", "firefox": "Firefox 浏览器", "code": "VS Code",
@@ -731,6 +736,11 @@ def parse_gpu_memory(raw: str, own_pid: int | None = None) -> dict:
                        "gb": gb(d["ded"])} for d in others if d["ded"] >= 0.15 * 1024 ** 3]}
     if own:
         out["own"] = {"gb": gb(own["ded"]), "shared_gb": gb(own["sh"])}
+    out["ram_top"] = [{"pid": int(x.get("pid") or 0),
+                       "name": "她的模型（llama.cpp）" if own_pid and x.get("pid") == own_pid
+                       else FRIENDLY.get(str(x.get("name") or "").lower(), str(x.get("name") or "")),
+                       "gb": gb(x.get("mem"))}
+                      for x in (data.get("mem") or []) if isinstance(x, dict) and float(x.get("mem") or 0) >= 0.3 * 1024 ** 3]
     return out
 
 
@@ -770,15 +780,20 @@ def gb_fits_total(info: dict, hw: dict) -> bool:
     return room <= 0 or float(info.get("gb") or 0) <= room
 
 
-def est_turn(write: float, read: float | None = None) -> float:
-    """一句平常的话大概几秒（读约 1500 字的提示 + 写约 150 字），和 bench 的算法一样。"""
+WORK = (1500, 150)         # 没学到时，一句平常的话按“新读 1500 个词、写 150 个词”算
+
+
+def est_turn(write: float, read: float | None = None, work: tuple | None = None) -> float:
+    """一句话大概几秒：新读 work[0] 个词 + 写 work[1] 个词（work 是从他们真实聊天里学的；没学到按 WORK）。"""
+    rn, wn = work or WORK
     w = max(float(write or 0), 0.1)
     r = max(float(read or w * READ_PER_WRITE), 0.1)
-    return round(1500 / r + 150 / w, 1)
+    return round(rn / r + wn / w, 1)
 
 
 def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], str] | None = None,
-                measured: Callable[[str], dict | None] | None = None, wait: float | None = None) -> list[dict]:
+                measured: Callable[[str], dict | None] | None = None, wait: float | None = None,
+                work: tuple | None = None) -> list[dict]:
     """找到的模型各打个分、写上为什么用 / 不用，最好的排第一（verdict == "best"）。
     wait（他聊天时能等几秒，patience.py）知道的话，就是“最优解”的定义：一句话能在他等得起的时间里答完的模型里，
     挑能力最强的；都答不完就挑最快的。不知道就按老规则（够快就不再比速度，比能力）。
@@ -826,7 +841,7 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
         good = [r for r in pool if r["verdict"] in ("ok", "slow")]
 
         for r in good:
-            r["turn_est"] = float(r["turn"]) if r.get("measured") and r.get("turn") else est_turn(r["speed"])
+            r["turn_est"] = float(r["turn"]) if r.get("measured") and r.get("turn") else est_turn(r["speed"], work=work)
 
         def key(r):
             ab = round(r["ability"] / max(strongest * 0.08, 0.5))
@@ -921,9 +936,10 @@ def load_error(tail: str) -> tuple[str, str]:
 
 
 def pick_model(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], str] | None = None,
-               measured: Callable[[str], dict | None] | None = None, wait: float | None = None) -> dict | None:
+               measured: Callable[[str], dict | None] | None = None, wait: float | None = None,
+               work: tuple | None = None) -> dict | None:
     """在找到的模型里挑一个：能力够的里面挑够快的（不是光挑最快的——小模型快但弱）。"""
-    best = next((r for r in rank_models(found, hw, exclude, bad, measured, wait) if r["verdict"] == "best"), None)
+    best = next((r for r in rank_models(found, hw, exclude, bad, measured, wait, work) if r["verdict"] == "best"), None)
     return best
 
 
@@ -1046,7 +1062,7 @@ def parse_caps(help_text: str) -> dict:
     return {"fit": "--fit-ctx" in h, "fit_target": "--fit-target" in h, "kv_unified": "--kv-unified" in h, "mtp": "draft-mtp" in h,
             "mmproj": "--mmproj" in h, "cache_reuse": "--cache-reuse" in h, "flash": "--flash-attn" in h,
             "template_kwargs": "--chat-template-kwargs" in h, "mmproj_offload": "--no-mmproj-offload" in h,
-            "device": "--device" in h,
+            "device": "--device" in h, "no_mmap": "--no-mmap" in h,
             "known": bool(h.strip())}
 
 
@@ -1506,7 +1522,7 @@ class LocalBrain:
             self._scan_bg()                          # 设置页要列出电脑上所有模型：后台找
             return {"path": last, "name": Path(last).name, "source": "她挑的", **read_gguf(Path(last))}
         self._scan()
-        best = pick_model(self.found, self.hw_now(), c.exclude, self.why_bad, self.measured, self.wait_ok())
+        best = pick_model(self.found, self.hw_now(), c.exclude, self.why_bad, self.measured, self.wait_ok(), work=self.work())
         self._maybe_newer_engine()
         if best:
             self._state["model"] = best["path"]
@@ -1525,7 +1541,7 @@ class LocalBrain:
         except Exception:  # noqa: BLE001
             return 0.0
         disk = float(a.get("disk") or 0)
-        if disk and a.get("speed") and est_turn(a["speed"]) > self.wait_ok() * 1.5:
+        if disk and a.get("speed") and est_turn(a["speed"], work=self.work()) > self.wait_ok() * 1.5:
             return disk
         return 0.0
 
@@ -1535,7 +1551,7 @@ class LocalBrain:
         if not real or float(real.get("turn") or 0) <= self.wait_ok():
             return False
         self._scan()
-        best = pick_model(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok())
+        best = pick_model(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok(), work=self.work())
         return bool(best and str(Path(best["path"])).lower() != str(Path(path)).lower())
 
     def _scan(self) -> None:
@@ -1640,7 +1656,7 @@ class LocalBrain:
         """设置页的模型列表：每个找到的模型，她用不用、为什么。"""
         if not self.found:
             return []
-        rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok())
+        rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok(), work=self.work())
         using = self.model.get("path", "")
         out = []
         for r in rows:
@@ -1778,6 +1794,8 @@ class LocalBrain:
             cmd += ["--mmproj", self.extras["mmproj"]]
             if prof.mm_cpu and caps.get("mmproj_offload"):
                 cmd += ["--no-mmproj-offload"]
+        if not prof.mmap and caps.get("no_mmap"):
+            cmd += ["--no-mmap"]               # 放内存的那部分真读进内存：Windows 内存紧时不会把它挤回硬盘、用到再读
         dev = self._rec().get("device") if self.model.get("path") else ""
         if dev and caps.get("device"):
             cmd += ["--device", dev]           # 引擎把集成显卡也用上了（模型被分到很慢的核显上）：只用独立显卡
@@ -2238,9 +2256,14 @@ class LocalBrain:
                 out.append(replace(one, lean=base.lean + 1))   # Windows 上显存快满时驱动会悄悄挪到内存里，慢好几倍
         p = self.placement or self._rec().get("placement") or {}
         need = self.ctx_need()
-        if float(p.get("cpu_gb") or 0) >= 0.5 and not base.minimal and need < (base.ctx or FIT_CTX):
+        spills = float(p.get("cpu_gb") or 0) >= 0.5 and not base.minimal
+        if spills and need < (base.ctx or FIT_CTX):
             # 模型放不下显卡：上下文按她实际会发的开（他等不了她读太长，发多了也没用），省下的显存多放几层模型
-            out.append(replace(base, mtp=False, parallel=1, ctx=need))
+            out.append(replace(base, ctx=need))
+        if spills and base.mmap and self.caps().get("no_mmap"):
+            # 模型有一部分在内存里：默认是把整个文件映射进来（Windows 上加载完也不放掉，15 GB 的文件就占着 15 GB 的“内存”），
+            # 内存紧时系统会把 CPU 要算的那部分挤掉、用到时再从硬盘读，一会儿快一会儿慢。真读进内存试试
+            out.append(replace(base, mmap=False))
         seen, uniq = set(), []
         for p in out:
             if p not in seen:
@@ -2285,7 +2308,7 @@ class LocalBrain:
             ok = [r for r in results if not r.get("failed") and r.get("turn") and float(r.get("at") or 0) >= since]
             ok = ok or [r for r in results if not r.get("failed") and r.get("turn")]
             if ok:
-                rec["best"] = min(ok, key=lambda r: r["turn"])["profile"]
+                rec["best"] = min(ok, key=self._turn_of)["profile"]
             tried = {json.dumps(r.get("profile"), sort_keys=True) for r in results if float(r.get("at") or 0) >= since}
             if all(json.dumps(asdict(p), sort_keys=True) in tried for p in self.tune_candidates(base)):
                 rec["done"] = time.time()          # 都试过了（没试完的下次他不在时接着试）
@@ -2350,9 +2373,8 @@ class LocalBrain:
         rec = (self._state.get("live") or {}).get(self._live_key(path)) or {}
         if not rec.get("write"):
             return None
-        read = float(rec.get("read") or 300)
         return {"write": rec["write"], "read": rec.get("read"),
-                "turn": round(1500 / max(read, 0.1) + 150 / max(float(rec["write"]), 0.1), 1)}
+                "turn": est_turn(float(rec["write"]), float(rec.get("read") or 300), self.work())}
 
     def speed_now(self) -> dict | None:
         """现在这个模型用起来多快：有真实聊天的就按聊天的（显存可能后来被别的程序占了），没有就按测速的。"""
@@ -2423,11 +2445,49 @@ class LocalBrain:
         rec = (self._state.get("live") or {}).get(self._live_key(self.model["path"])) or {}
         if not rec.get("chat_n"):
             return None
-        return {"avg": rec.get("chat_avg"), "plain": rec.get("chat_plain"), "n": rec.get("chat_n"),
-                "longest": rec.get("chat_max")}
+        out = {"avg": rec.get("chat_avg"), "plain": rec.get("chat_plain"), "n": rec.get("chat_n"),
+               "longest": rec.get("chat_max")}
+        if rec.get("chat_read_s") is not None:
+            out.update({k: rec.get(f"chat_{k}") for k in ("read_s", "write_s", "other_s", "read_n", "cache_n", "write_n")})
+        return out
+
+    def turn_begin(self) -> None:
+        """他发了一句：从这里开始记模型这一句新读了多少、写了多少（note_timings 一次次加上）。"""
+        self._acc = {"read_n": 0, "read_ms": 0.0, "write_n": 0, "write_ms": 0.0, "cache_n": 0, "calls": 0}
+
+    def note_timings(self, t: dict) -> None:
+        """本机大脑答完一次（models 交来的 llama.cpp timings）。只记聊天这一句的（后台的事在她回答时会等着，不混进来）。"""
+        acc = getattr(self, "_acc", None)
+        if acc is None or not isinstance(t, dict):
+            return
+        try:
+            acc["read_n"] += int(t.get("prompt_n") or 0)
+            acc["read_ms"] += float(t.get("prompt_ms") or 0)
+            acc["write_n"] += int(t.get("predicted_n") or 0)
+            acc["write_ms"] += float(t.get("predicted_ms") or 0)
+            acc["cache_n"] = max(acc["cache_n"], int(t.get("cache_n") or 0))
+            acc["calls"] += 1
+        except (TypeError, ValueError):
+            pass
+
+    def work(self) -> tuple:
+        """他们聊天一句，模型实际要新读多少词、写多少词（学了两句以上才用；没学到按 WORK）。
+        以前一律按“读 1500、写 150”算一句多久，测速说 27 秒，他实际每句等 130 秒——挑模型、判断慢不慢都按错的数。"""
+        w = self._state.get("work") or {}
+        if int(w.get("n") or 0) < 2:
+            return WORK
+        return (int(min(max(float(w.get("read") or WORK[0]), 300), 40000)),
+                int(min(max(float(w.get("write") or WORK[1]), 30), 4000)))
+
+    def _turn_of(self, r: dict) -> float:
+        """测速记录 r（读、写各多快）按他们聊天一句的真实工作量算要几秒。"""
+        if r.get("write") and r.get("read"):
+            return est_turn(float(r["write"]), float(r["read"]), self.work())
+        return float(r.get("turn") or 0)
 
     def note_turn(self, secs: float, thought: bool = False) -> None:
-        """聊天答完一句：记下他实际等了多久（按这个模型分开记）。"""
+        """聊天答完一句：记下他实际等了多久（按这个模型分开记），和模型这一句新读 / 写了多少（学一句的工作量）。"""
+        acc, self._acc = getattr(self, "_acc", None), None
         if not self.model.get("path") or secs <= 0:
             return
         rec = self._state.setdefault("live", {}).setdefault(self._live_key(self.model["path"]), {})
@@ -2438,6 +2498,20 @@ class LocalBrain:
             rec["chat_plain"] = ema(rec.get("chat_plain"), secs)
         rec["chat_max"] = round(max(float(rec.get("chat_max") or 0) * 0.95, secs), 1)
         rec["chat_n"] = n + 1
+        if acc and acc["calls"]:
+            # 这一句花的时间分到哪了：读新内容、写字、别的（排队、等后台的事、网络……）
+            read_s, write_s = acc["read_ms"] / 1000, acc["write_ms"] / 1000
+            rec["chat_read_s"] = ema(rec.get("chat_read_s"), read_s)
+            rec["chat_write_s"] = ema(rec.get("chat_write_s"), write_s)
+            rec["chat_other_s"] = ema(rec.get("chat_other_s"), max(secs - read_s - write_s, 0.0))
+            rec["chat_read_n"] = ema(rec.get("chat_read_n"), acc["read_n"])
+            rec["chat_cache_n"] = ema(rec.get("chat_cache_n"), acc["cache_n"])
+            rec["chat_write_n"] = ema(rec.get("chat_write_n"), acc["write_n"])
+            w = self._state.setdefault("work", {})
+            w["read"] = ema(w.get("read"), acc["read_n"])
+            if not thought:                     # 先想的那句写得多：思考另有上限，这里只学不想时一句写多少
+                w["write"] = ema(w.get("write"), acc["write_n"])
+            w["n"] = int(w.get("n") or 0) + 1
         self._save_state()
 
     def slow_info(self) -> dict:
@@ -2470,8 +2544,9 @@ class LocalBrain:
             for r in rec.get("results", []):
                 if not r.get("failed") and r.get("turn"):
                     n += 1
-                    if best is None or r["turn"] < best["turn"]:
-                        best = {"write": r.get("write"), "read": r.get("read"), "turn": r["turn"]}
+                    t = self._turn_of(r)
+                    if best is None or t < best["turn"]:
+                        best = {"write": r.get("write"), "read": r.get("read"), "turn": t}
         if (best and not raw and not done and n < 2 and self.model.get("path") != path
                 and self.suspect(path, float(best.get("write") or 0))):
             best = None
@@ -2494,7 +2569,7 @@ class LocalBrain:
         """该不该换个模型试试：按“能力够 → 够快（实测优先）→ 能力”排第一的不是现在这个，而且还没在这个引擎上试过。"""
         if self.conf().gguf or not self.model.get("path") or not self.found:
             return None
-        rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok())
+        rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok(), work=self.work())
         here = str(Path(self.model["path"])).lower()
         engine = str(self.engine_path() or "")
 
@@ -2537,7 +2612,7 @@ class LocalBrain:
             turn = float(real["turn"])
         else:                                   # 还没测过：按估的
             try:
-                turn = est_turn(assess({"path": path, **read_gguf(Path(path))}, self.hw_now()).get("speed") or 0)
+                turn = est_turn(assess({"path": path, **read_gguf(Path(path))}, self.hw_now()).get("speed") or 0, work=self.work())
             except Exception:  # noqa: BLE001
                 return False
         if turn > self.wait_ok():
@@ -2587,7 +2662,7 @@ class LocalBrain:
                           and not self.downgrade(cand, prev))
             if real and not better and self.found:
                 # 没更快，但按最优解（他等得起的里面最聪明的）实测以后排第一的就是它：也留下
-                top = pick_model(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok())
+                top = pick_model(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok(), work=self.work())
                 better = bool(top and str(Path(top["path"])).lower() == str(Path(cand["path"])).lower()
                               and real["turn"] <= self.wait_ok())
             self.away(f"试了模型 {name}：" + (f"每秒写 {real['write']:.0f} 字，一句约 {real['turn']:.0f} 秒，"
@@ -2754,6 +2829,15 @@ class LocalBrain:
             found.append(f"别的程序占着显存约 {total:g} GB：" + "、".join(f"{o['name']} {o['gb']:g} GB" for o in others[:5]))
         elif v.get("total") and float(v["total"]) - float(v.get("free") or 0) >= 1.5:
             found.append(f"开模型时别的程序占了 {float(v['total']) - float(v['free']):.1f} GB 显存（是哪些程序只有 Windows 上能查）")
+        free = self.ram_free_now() if self.ram_free_fn is not None else 0.0
+        if free and free < RAM_SPARE * 2:
+            top = [o for o in (g.get("ram_top") or []) if "她的模型" not in o["name"]][:5]
+            found.append(f"内存只空着约 {free:g} GB（她的模型占的那部分已经算成空的）"
+                         + ("：占得多的有 " + "、".join(f"{o['name']} {o['gb']:g} GB" for o in top) if top else "")
+                         + ("；她的模型是映射进来的，加载时读过的整个文件也可能算在“已用”里" if self.profile and self.profile.mmap else "")
+                         + "。内存紧时，模型放在内存里的那部分会被系统挤回硬盘、用到时再读，一会儿快一会儿慢")
+            if top:
+                todo.append("内存很紧：上面占内存多的程序不用时关掉；她也会试“模型读进内存”这种设置")
         sp = self.spill_gb()
         if sp:
             found.append(f"模型有约 {sp:g} GB 被挤出了显卡（Windows 悄悄挪到共享内存里，慢好几倍）")
@@ -2861,7 +2945,7 @@ class LocalBrain:
         do = act.get("do")
         if do == "switch_model":
             want = str(Path(str(act.get("path") or ""))).lower()
-            rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok())
+            rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok(), work=self.work())
             row = next((r for r in rows if str(Path(r["path"])).lower() == want), None)
             if row is None or row["verdict"] in ("no", "bad", "excluded", "broken", "weak"):
                 return f"没换：{Path(want).name or '?'} 不能用（{(row or {}).get('why') or '列表里没有'}）"
@@ -3161,6 +3245,8 @@ class LocalBrain:
                 "lean": int(rec.get("lean") or 0), "vram": self.vram or None,
                 "think_cap": self.think_cap() if self.model else None, "too_slow": self.too_slow(),
                 "chat_turns": self.chat_turns() if self.model else None,
+                "work": list(self.work()), "work_learned": self.work() != WORK,
+                "measured_turn": (self.measured(self.model["path"]) or {}).get("turn") if self.model.get("path") else None,
                 "slow": self.slow_info() if self.model and self.too_slow() else None,
                 "leftover": self.leftover, "idle_why": self.idle_why,
                 "away": list((self._state.get("away") or [])[-8:]), "placement": self.placement or None, "ram_free": self.ram_free_now() if self.model else 0, "lag": self.lag() if self.model else None,
