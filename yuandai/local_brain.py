@@ -595,6 +595,7 @@ GPU_BW = 250.0             # 显卡每秒能读多少 GB（一般的游戏卡；
 RAM_SPARE = 2.0            # 内存至少给系统和别的程序留这么多 GB（再挤就要往硬盘换页，整台电脑都卡）
 RAM_BW = 45.0              # 内存每秒能读多少 GB（双通道 DDR4 / DDR5 实际能用到的）
 DISK_BW = 3.0              # 放在硬盘上的那部分，算的时候每秒大概能读多少 GB（NVMe 固态，常用的页会留在内存缓存里；估的，最后看实测）
+BASELINE_V = 2             # 测显卡本身的规则版本：改了以后重新测（#88 挑小模型留足余地）
 BASELINE_OK = 0.4          # 放得进显卡的小模型也跑不到理论的四成：显卡本身（驱动、省电、引擎）有问题，不是模型的事
 GPU_CHECK_EVERY = 60.0     # 多久看一次“谁占着显存、模型有没有被挤出显卡”（秒）
 UNDER = 0.3                # 实测写字速度不到“按模型放的位置算出来的理论速度”的三成：多半是设置的问题，不是电脑不行
@@ -2754,6 +2755,11 @@ class LocalBrain:
         """测显卡本身用的模型：整个放得进显卡的稠密小模型里最大的那个（太小的测不准）。"""
         hw = self.hw_now()
         room = float(hw.get("vram_gb") or 0) - 2.5
+        g = self.gpu_mem or {}
+        if g.get("others") is not None and float((self.hardware() or {}).get("vram_gb") or 0):
+            # 按 Windows 说的别的程序实际占了多少算（开模型时空着的数不一定准）
+            room = min(room, float(self.hardware()["vram_gb"]) - sum(o["gb"] for o in g["others"]) - 2.0)
+        room *= 0.75             # 留足余地：测的是“整个在显卡里”的速度，差一点放不下就测不准（11/29 按旧算法会挑上 12.4 GB 的 27B）
         here = str(Path(self.model.get("path", ""))).lower()
         best = None
         for f in self.found:
@@ -2772,15 +2778,16 @@ class LocalBrain:
 
     def baseline_due(self) -> bool:
         b = self._state.get("baseline") or {}
-        return not (b.get("engine") == str(self.engine_path() or "")
-                    and time.time() - float(b.get("at") or 0) < RETUNE_DAYS * 86400)
+        days = 1 if b.get("error") else RETUNE_DAYS          # 没测成：一天后再试
+        return not (b.get("engine") == str(self.engine_path() or "") and int(b.get("v") or 1) == BASELINE_V
+                    and time.time() - float(b.get("at") or 0) < days * 86400)
 
     def baseline(self) -> dict:
         """他不在：开一个整个放得进显卡的小模型测一次，看显卡本身能不能跑到该有的速度——
         能 = 显卡正常，大模型慢是因为放不下显卡（显存被别的程序占了 / 模型太大）；
         不能 = 显卡本身有问题（驱动、省电模式、引擎），换哪个模型都一样慢。"""
         cand = self.baseline_model()
-        res: dict = {"engine": str(self.engine_path() or ""), "at": time.time()}
+        res: dict = {"engine": str(self.engine_path() or ""), "at": time.time(), "v": BASELINE_V}
         if cand is None:
             res["none"] = True
             self._state["baseline"] = res
@@ -2796,17 +2803,25 @@ class LocalBrain:
             self.model = {k: v for k, v in cand.items() if k not in ("verdict", "why")}
             self.start(wait=True, prof=Profile(mtp=False, parallel=1, vision=False))
             if self.status == READY and self.model.get("path") == cand["path"]:
+                pl = self.placement or {}
                 try:
                     one = self.bench()
-                    ideal = ideal_speed(self.model, self.placement or {})
+                    ideal = ideal_speed(self.model, pl)
                     res.update(write=one["write"], ideal=ideal, ratio=round(one["write"] / ideal, 2) if ideal else None,
-                               gpu_gb=(self.placement or {}).get("gpu_gb"), cpu_gb=(self.placement or {}).get("cpu_gb"))
+                               gpu_gb=pl.get("gpu_gb"), cpu_gb=pl.get("cpu_gb"))
+                    if float(pl.get("cpu_gb") or 0) > max(0.3, float(cand.get("gb") or 0) * 0.08):
+                        res["error"] = f"小模型也没整个放进显卡（{pl['cpu_gb']:g} GB 在内存里），测不准"
+                        res.pop("ratio", None)
+                    elif not ideal:
+                        res["error"] = "引擎没写模型放在哪，算不出该有多快"
                 except Exception as e:  # noqa: BLE001
-                    res["error"] = str(e)[:120]
+                    res["error"] = f"测速出错：{str(e)[:100]}"
             else:
-                res["error"] = "开不起来"
+                res["error"] = "小模型开不起来" + (f"（{self.error[:80]}）" if self.error else "")
             self._state["baseline"] = res
             self._save_state()
+            if res.get("error"):
+                self.away(f"想用 {name} 测显卡本身，没测成：{res['error']}；明天再试")
             if res.get("ratio") is not None:
                 ok = res["ratio"] >= BASELINE_OK
                 self.away(f"测了显卡本身（{name}，整个放在显卡里）：每秒 {res['write']:.0f} 字，该有约 {res['ideal']:.0f} 字——"
@@ -2865,6 +2880,10 @@ class LocalBrain:
                 todo.append("Windows 设置 → 电源：选“最佳性能”；AMD 驱动面板里不要开省电 / 静音模式")
         elif b.get("none"):
             found.append("电脑上没有整个放得进显卡的小模型，没法单独测显卡本身")
+        elif b.get("error"):
+            found.append(f"想用 {b.get('name')} 单独测显卡本身，没测成（{b['error']}），明天再试")
+        elif self.model.get("path"):
+            found.append("显卡本身正不正常还没测：你 5 分钟以上不跟她说话、别的都试完以后，她会开一个小模型测一次（一两分钟）")
         return {"found": found, "todo": list(dict.fromkeys(todo))}
 
     # ---------- 规则解决不了：自己想办法（brain_doctor.py） ----------
