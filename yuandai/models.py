@@ -193,6 +193,60 @@ def current_fresh() -> bool:
     return bool(getattr(_think, "fresh", False))
 
 
+class _ThinkTooLong(Exception):
+    """想得比给的字数多太多（模型不认 thinking_budget_tokens）：停下，不想了直接答。"""
+
+
+# 她正在回答他（agent 的一轮）：远黛自己的本机大脑上，后台的事（整理记忆、过日子、主动说话……）等这一轮做完再发。
+# 慢的电脑上两件事一起算，聊天要慢一倍；而且后台的请求会挤掉聊天记着的提示，她下一步又得从头读一遍。
+_fg = {"n": 0}
+_fg_lock = threading.Lock()
+BACKGROUND_WAIT = 300.0     # 后台的事最多等这么久（秒），再久就照常发
+
+
+def foreground_turn(call: Callable[[], Any]) -> Any:
+    """call 是她在回答他（同一个线程里发的请求都不用等）。"""
+    with _fg_lock:
+        _fg["n"] += 1
+    prev = getattr(_think, "fg", False)
+    _think.fg = True
+    try:
+        return call()
+    finally:
+        _think.fg = prev
+        with _fg_lock:
+            _fg["n"] -= 1
+
+
+def inherit_foreground(fn: Callable[[], Any]) -> Callable[[], Any]:
+    """要交给别的线程做的 fn（agent.wait_for）：在回答他的线程里交出去的，到那个线程也算在回答他（不然它等自己，卡住）。"""
+    if not _is_foreground():
+        return fn
+
+    def run() -> Any:
+        prev = getattr(_think, "fg", False)
+        _think.fg = True
+        try:
+            return fn()
+        finally:
+            _think.fg = prev
+    return run
+
+
+def _is_foreground() -> bool:
+    return bool(getattr(_think, "fg", False) or getattr(_think, "progress", None) is not None)
+
+
+def wait_for_foreground(limit: float = BACKGROUND_WAIT) -> float:
+    """后台的请求：她正在回答他就等她答完。返回等了几秒。"""
+    if _is_foreground() or _fg["n"] <= 0:
+        return 0.0
+    t0 = time.monotonic()
+    while _fg["n"] > 0 and time.monotonic() - t0 < limit:
+        time.sleep(0.2)
+    return time.monotonic() - t0
+
+
 def with_progress(fn: Callable[[int, int, float], None] | None, call: Callable[[], Any]) -> Any:
     """call 里发给本机大脑的请求：它读提示读到哪了（读完了几个字、一共几个、用了几秒）交给 fn。
     本机模型读一长段提示可能要一两分钟，这期间什么都不输出——有了这个界面能显示“正在读 45%”。"""
@@ -486,12 +540,14 @@ class OpenAICompatibleClient:
             payload["cache_prompt"] = False
         flag = current_thinking()
         cap = None
+        if self.settings.model == "yuandai-brain":
+            wait_for_foreground()
         if self.settings.model == "yuandai-brain" and think_cap is not None:
             try:
                 cap = think_cap()
             except Exception:  # noqa: BLE001
                 cap = None
-            if flag and cap == 0:
+            if cap == 0 and flag is not False:
                 flag = False                         # 这台电脑上这个模型写得太慢：想一会儿就要好几分钟，直接答
         if flag is not None and self.local and not self._no_think_switch:
             # llama.cpp（LocModel、LM Studio、远黛自己运行的本机大脑都是它）认这个：这一句想不想，不用去软件里点开关
@@ -499,10 +555,27 @@ class OpenAICompatibleClient:
             budget = current_budget()
             if flag and cap:
                 budget = min(int(budget), cap) if budget else cap
+            limit = None
             if flag and budget and self.settings.model == "yuandai-brain":
                 payload["thinking_budget_tokens"] = int(budget)
+                limit = int(budget) * 3 + 200        # 一个字（token）最多三个字符；超出这么多说明它不认上限
             try:
-                return self._chat(payload, on_text, on_reasoning, on_alive)
+                if limit is None or on_reasoning is None:
+                    return self._chat(payload, on_text, on_reasoning, on_alive)
+                seen = {"n": 0}
+
+                def capped(delta: str) -> None:
+                    seen["n"] += len(delta or "")
+                    on_reasoning(delta)
+                    if seen["n"] > limit:
+                        raise _ThinkTooLong()
+                try:
+                    return self._chat(payload, on_text, capped, on_alive)
+                except _ThinkTooLong:
+                    # 想太久了：不想了，直接答（前面读过的还在缓存里，不用重读）
+                    payload["chat_template_kwargs"] = {"enable_thinking": False}
+                    payload.pop("thinking_budget_tokens", None)
+                    return self._chat(payload, on_text, on_reasoning, on_alive)
             except RuntimeError as e:
                 text = str(e)
                 if not (("返回 400" in text or "返回 422" in text)

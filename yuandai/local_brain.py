@@ -1347,6 +1347,13 @@ class LocalBrain:
             return 999
         return max(0, int(blocks * room / gb))
 
+    def want_parallel(self, prof: Profile) -> int:
+        """开几路。慢的时候只开一路：两路时后台的事（整理记忆、过日子）会和聊天抢着算，
+        而且一路空着时另一路来活会把它记着的提示清掉（--kv-unified），她每走一步都要从头再读一遍。"""
+        if prof.safe or prof.lean >= 2 or self.too_slow():
+            return 1
+        return prof.parallel
+
     def command(self, prof: Profile) -> list[str]:
         c = self.conf()
         caps = self.caps()
@@ -1364,7 +1371,8 @@ class LocalBrain:
                     cmd += ["--fit-target", str(LEAN_MARGIN[min(prof.lean, 3)])]   # 给别的程序多留点显存
             else:
                 cmd += ["-c", str(FIT_CTX), "-ngl", str(self.gpu_layers(prof))]
-            parallel = 1 if (prof.safe or prof.lean >= 2) else prof.parallel
+            parallel = self.want_parallel(prof)
+            self._launched_np = parallel
             cmd += ["-np", str(parallel)]
             if parallel > 1 and caps.get("kv_unified"):
                 cmd += ["--kv-unified"]
@@ -1843,6 +1851,14 @@ class LocalBrain:
         path = self.model.get("path", "") if self.model else ""
         return (self.live(path) or self.measured(path)) if path else None
 
+    def context_chars(self) -> int | None:
+        """发给模型的内容最多多少字：按实测读的速度，新读一遍不超过两分钟左右（读得慢的电脑，长提示要读好几分钟）。
+        None = 不知道多快 / 够快，按默认。"""
+        real = self.speed_now()
+        if not real or not real.get("read"):
+            return None
+        return max(16000, min(48000, int(float(real["read"]) * 150)))
+
     def think_cap(self) -> int | None:
         """聊天时最多想多少个字：按现在这个模型实测的写字速度，想 THINK_SECONDS 秒；太慢（每秒不到 6 个字）就别想了。"""
         real = self.speed_now()
@@ -1850,6 +1866,18 @@ class LocalBrain:
             return None
         w = float(real["write"])
         return 0 if w < 6 else int(w * THINK_SECONDS)
+
+    def slow_info(self) -> dict:
+        """设置页“太慢”那一行：一句多少秒、还有没有能换的、别的程序占了多少显存。"""
+        real = self.speed_now() or {}
+        try:
+            cand = self.trial_target()
+        except Exception:  # noqa: BLE001
+            cand = None
+        v = self.vram or {}
+        used = round(float(v.get("total") or 0) - float(v.get("free") or 0), 1) if v.get("total") else 0.0
+        return {"turn": real.get("turn"), "write": real.get("write"), "read": real.get("read"),
+                "next": (cand.get("name") or Path(cand["path"]).name) if cand else "", "others_gb": used}
 
     def too_slow(self) -> bool:
         real = self.speed_now()
@@ -1967,6 +1995,13 @@ class LocalBrain:
                 if cand is not None:                  # 实测没法用：不等他走开，现在就换个模型试
                     self._bg(lambda: self.try_model(cand, urgent=True))
                     return self.status
+            if (self.status == READY and not self.busy() and not self.tuning and self.profile
+                    and getattr(self, "_launched_np", 1) > self.want_parallel(self.profile)):
+                self.note = "这个模型在这台电脑上慢：只开一路，聊天不和后台的事抢，读过的也不会被清掉"
+                self.stop()
+                self._restarts.clear()
+                self._start_bg()
+                return self.status
             if self.status == READY and self._pending_fix and not self.busy():
                 self.note = f"刚才回答不对劲，{self._pending_fix}"
                 self._pending_fix = ""
@@ -2081,6 +2116,7 @@ class LocalBrain:
                 "mtp_reason": self.mtp_reason(), "switched": self.switched, "memory": self.memory_note,
                 "lean": int(rec.get("lean") or 0), "vram": self.vram or None,
                 "think_cap": self.think_cap() if self.model else None, "too_slow": self.too_slow(),
+                "slow": self.slow_info() if self.model and self.too_slow() else None,
                 "selftest": self.selftest or None,
                 "safe": bool(rec.get("safe")), "broken": rec.get("broken", ""),
                 "glitches": len([g for g in self.glitches if time.time() - g["at"] < 86400]),

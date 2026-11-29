@@ -23,7 +23,7 @@ from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, 
                      is_denied, select_episodes, select_for_prompt, select_lessons, superseded_ids)
 from .memory_tools import register_memory_tools
 from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_local_url, thinking, to_wire_message,
-                     with_progress)
+                     foreground_turn, inherit_foreground, with_progress)
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
@@ -312,6 +312,7 @@ def wait_for(fn: Callable[[], Any], seconds: float, stopped: Callable[[], bool],
     """
     box: dict = {}
     done = threading.Event()
+    fn = inherit_foreground(fn)          # 在回答他的时候交出去的：那边发的请求也不用排在后台的事后面
 
     def work() -> None:
         try:
@@ -595,7 +596,13 @@ class Agent:
             out += lead + block
         return out
 
-    def chat(
+    def chat(self, user_input: str, on_step: Callable[[StepRecord], None] | None = None,
+             should_stop: Callable[[], bool] | None = None, voice: bool = False,
+             images: list[str] | None = None, files: list[str] | None = None) -> RunResult:
+        """她在回答他：这一轮里远黛自己的本机大脑先紧着她用，后台的事等她答完（models.foreground_turn）。"""
+        return foreground_turn(lambda: self._chat_turn(user_input, on_step, should_stop, voice, images, files))
+
+    def _chat_turn(
         self,
         user_input: str,
         on_step: Callable[[StepRecord], None] | None = None,
@@ -702,7 +709,11 @@ class Agent:
         except Exception:  # noqa: BLE001 — 记不成也不能影响对话
             pass
 
-    def resume(
+    def resume(self, task_id: str, on_step: Callable[[StepRecord], None] | None = None,
+               should_stop: Callable[[], bool] | None = None, interjection: str | None = None) -> RunResult:
+        return foreground_turn(lambda: self._resume_turn(task_id, on_step, should_stop, interjection))
+
+    def _resume_turn(
         self,
         task_id: str,
         on_step: Callable[[StepRecord], None] | None = None,
