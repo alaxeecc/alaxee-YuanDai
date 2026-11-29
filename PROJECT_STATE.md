@@ -737,3 +737,21 @@
 - **真实聊天记下来**：`note_turn(secs, thought)`（server 的 `turn_end`，只记日常模型是本机大脑、没用工具的聊天），
   按模型存 `chat_avg / chat_plain / chat_max / chat_n`；设置页多一行“实际聊天：最近一句平均 X 秒（不先想的约 Y 秒）”，比测速慢很多时说明多出来的是什么。
 - 测试：test_local_brain 新增 3 个，改了 1 个（思考上限）。全部 984 passed, 1 skipped。
+
+## 2026-12-17 · 一次慢得不对劲的实测不当真；再试模型时先调设置（#84）
+
+他问：为什么推荐比 IQ3_S（12.4 GB）还大的 Q3_K_M（13.3 GB），而且她现在连 IQ3_S 都不选；能不能用 Strata 跑 Qwen3.8 Flash-Next 125B。
+
+- **IQ3_S 为什么不选**：`try_model` 只用一种设置开起来测一次（每秒 4 字）就记成“太慢”，7 天内不再试，排名一直用这次的数。
+  但社区同一块 RX 9060 XT、同样 32 GB 内存，用 llama.cpp 跑 27B IQ3_S 是每秒 20–29 个（llamaperf 报告 9736f749），4 个不正常，
+  多半是那次的设置（缓存压缩 / flash attention / MTP / 看图文件占显存）不对，或者那时 UE 占着显卡。
+- **改了**：
+  - `try_model`：测出来 `underperforming()`（不到按放的位置算出来的三成）而他不在 → 先 `tune()` 把几种设置都试一遍，用最好的那次来比。
+  - `measured(path)`：只测过一次、没细调完、又不到估计速度一半（`SUSPECT`）的不当真（返回 None，排名按估的，`raw=True` 拿原始数）。
+  - `TRIAL_V = 2`：`tried` 记录带版本；以前（旧规则）试过的模型 7 天内也可以重新试一次。
+- **Q3_K_M 那条推荐**：我承认理由不够硬——UE 占着 4.6 GB 时 12.4 GB 和 13.3 GB 都放不进显卡，都会有一部分在 CPU 上算；
+  I-quant 在 CPU 上算得比 K-quant 慢，是唯一能说的理由，但大 0.9 GB 放出去的更多，谁快只能实测。先让她把 IQ3_S 重新测对。
+- **Flash-Next 125B（Strata）**：他 32 GB 内存 + 16 GB 显卡，Strata 自己的文档说只能跑 Coder 版（IQ1_M、砍一半专家，
+  中文 / 非代码明显变弱），完整版要 37.6–54.8 GB 内存+显存；llamaperf 上 9060 XT 每秒 29 个的那台有 94 GB 内存。结论：现在不值得；
+  内存加到 64 GB 才是真正的升级（Q2_0 / IQ2_XS / IQ3_XXS 满专家，9070 XT + 47 GB 实测 52–60 t/s），要接进来还得给 Strata 写一套启动。
+- 测试：`test_one_suspiciously_slow_measurement_is_retried_with_other_settings`。全部 985 passed, 1 skipped。

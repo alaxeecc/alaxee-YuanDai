@@ -1680,3 +1680,30 @@ def test_thinking_leaves_room_and_real_chat_turns_are_recorded(env):
     ct = b.info()["chat_turns"]
     assert ct["n"] == 4 and ct["plain"] == 50.0 and ct["avg"] > 50 and ct["longest"] == 108.0
     assert b.think_cap() == int((60 - 50) * 9)                            # 按真实的算：想的空间更小
+
+
+# ---------------------------------------------------------------- #84：一次慢得不对劲的实测不当真；再试时先调设置
+def test_one_suspiciously_slow_measurement_is_retried_with_other_settings(env):
+    """11/29：27B IQ3_S 只用一种设置测过一次、每秒 4 个字，从此一直被当成太慢；同样的卡、同样的内存别人跑 20–29 个。"""
+    dense, moe = two_models(env)
+    # 压缩的缓存在这块卡上落到了 CPU：27B 带 q8_0 每秒 4 个字，不压缩 15 个；MoE 每秒 20 个
+    speed = lambda args: ((89.0, 4.0 if "q8_0" in args else 15.0) if "27B" in args[args.index("-m") + 1] else (400.0, 20.0))
+    b, h, popen = make(env, popen=LogPopen(), speed=speed)
+    b.patience_fn = lambda: 120.0
+    b._state = {"model": str(moe), "pick_v": lb.PICK_V}
+    b.tick()
+    assert b.model["path"] == str(moe)
+    engine = str(b.engine_path())
+    b._state["tune"][f"{dense}|0|{engine}|0"] = {"results": [{"profile": asdict(lb.Profile()), "read": 89.0, "write": 4.0,
+                                                              "turn": 54.4, "at": time.time()}]}
+    b._state["tried"] = {str(dense): {"engine": engine, "at": time.time()}}           # 以前的版本试过（没有 v）
+    assert b.measured(str(dense), raw=True)["write"] == 4.0
+    assert b.measured(str(dense)) is None                                 # 估计每秒十几个，测出 4 个：不当真
+    target = b.trial_target()
+    assert target and target["path"] == str(dense)                        # 以前试过也重新试
+    h["idle"] = True
+    assert b.try_model(target) is True                                    # 慢得不对劲 → 先换几种设置 → 不压缩快很多 → 留下
+    assert b.model["path"] == str(dense) and b.profile.kv == "f16"
+    away = " ".join(e["what"] for e in b.info()["away"])
+    assert "比这台电脑该有的慢很多" in away and "换成它了" in away
+    assert b._state["tried"][str(dense)]["v"] == lb.TRIAL_V
