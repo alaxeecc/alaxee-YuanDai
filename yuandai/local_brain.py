@@ -154,9 +154,18 @@ class Profile:
     minimal: bool = False          # 引擎太老：只用最基本的参数
     safe: bool = False             # 稳妥模式：一路、不共用缓存、缓存不压缩（自检发现回答不对时用）
     lean: int = 0                  # 显存留多少余地：0 默认；1/2/3 越来越多（运行中显存不够过就加一级）
+    kv: str = "q8_0"               # 上下文缓存：q8_0 压缩（省显存）/ f16 不压缩（有的显卡、驱动上压缩的缓存没有快的算法，会落到 CPU 上算）
+    fa: bool = True                # flash attention（有的显卡上反而慢，或者落到 CPU 上）
+    mm_cpu: bool = False           # 看图文件放内存（省 0.6–1 GB 显存给模型；看图时慢一点，平常聊天不受影响）
 
     def name(self) -> str:
         parts = ["MTP" if self.mtp else "普通", f"{self.parallel} 路", f"批 {self.ubatch}"]
+        if self.kv != "q8_0" and not self.safe:
+            parts.append("缓存不压缩")
+        if not self.fa:
+            parts.append("不用 flash attention")
+        if self.mm_cpu:
+            parts.append("看图文件放内存")
         if self.safe:
             parts.append("稳妥")
         if self.lean:
@@ -540,17 +549,107 @@ def assess(f: dict, hw: dict) -> dict:
     vram, ram = float(hw.get("vram_gb") or 0), float(hw.get("ram_gb") or 0)
     on_gpu = min(1.0, max(vram - 2.5, 0) / gb) if gb else 0.0     # 1 GB 留给别的程序，1.5 GB 给上下文缓存和计算
     per_token = gb * (active / total if total else 1.0)            # 每写一个字要读的 GB
-    gpu_bw = 250.0 if vram else 0.0
-    t = per_token * ((on_gpu / gpu_bw if gpu_bw else 0) + (1 - on_gpu) / 45.0)
+    # 实际用得上的带宽：显卡约七成、CPU 读内存约一半（他的电脑上 27B 稠密一部分放内存，以前按满带宽估每秒 8 个，实测 4 个）
+    gpu_bw = GPU_BW * 0.7 if vram else 0.0
+    t = per_token * ((on_gpu / gpu_bw if gpu_bw else 0) + (1 - on_gpu) / (RAM_BW * 0.5))
     speed = round(1 / t, 1) if t > 0 else 0.0
     room = vram + ram - 6
     return {"total": round(total, 1), "active": round(active, 1), "ability": round(ability, 1), "speed": speed,
             "bpw": round(bpw, 1), "fits": room <= 0 or gb <= room, "not_chat": not_chat, "counted": counted}
 
 
+# ---------------------------------------------------------------- 模型实际放在哪、按这台电脑该有多快
+GPU_BW = 250.0             # 显卡每秒能读多少 GB（一般的游戏卡；估的）
+RAM_BW = 45.0              # 内存每秒能读多少 GB（双通道 DDR4 / DDR5 实际能用到的）
+UNDER = 0.3                # 实测写字速度不到“按模型放的位置算出来的理论速度”的三成：多半是设置的问题，不是电脑不行
+READ_PER_WRITE = 12.0      # 没测过时：读提示大概比写快这么多倍（他的电脑实测读 128、写 7）
+
+_BUF = re.compile(r"^\S*:\s+(\S+) model buffer size\s*=\s*([\d.]+) MiB", re.M)
+_KV = re.compile(r"^\S*:\s+(\S+) KV buffer size\s*=\s*([\d.]+) MiB", re.M)
+
+
+def _on_cpu(buf: str) -> bool:
+    b = buf.lower()
+    return b.startswith("cpu") or "host" in b
+
+
+def load_report(text: str) -> dict:
+    """llama-server 加载时自己写的：模型放在哪（显卡多少、内存多少）、上下文缓存放哪、算的时候拆成几段（拆得多 =
+    有的计算显卡做不了、落到了 CPU 上）、用了几个 CPU 线程。认不出 = 空 dict。"""
+    t = text or ""
+    out: dict = {}
+    gpu = cpu = kv_gpu = kv_cpu = 0.0
+    for m in _BUF.finditer(t):
+        if _on_cpu(m.group(1)):
+            cpu += float(m.group(2))
+        else:
+            gpu += float(m.group(2))
+    for m in _KV.finditer(t):
+        if _on_cpu(m.group(1)):
+            kv_cpu += float(m.group(2))
+        else:
+            kv_gpu += float(m.group(2))
+    if gpu or cpu:
+        out.update(gpu_gb=round(gpu / 1024, 2), cpu_gb=round(cpu / 1024, 2))
+    if kv_gpu or kv_cpu:
+        out.update(kv_gpu_gb=round(kv_gpu / 1024, 2), kv_cpu_gb=round(kv_cpu / 1024, 2))
+    m = re.search(r"offloaded (\d+)/(\d+) layers to GPU", t)
+    if m:
+        out.update(layers=int(m.group(1)), layers_all=int(m.group(2)))
+    m = re.search(r"graph splits\s*=\s*(\d+)", t)                       # 旧版：graph splits = 2
+    if m:
+        out["splits"] = int(m.group(1))
+    m = re.search(r"graph[^\n]*?splits\s*=\s*(\d+)(?:\s*/\s*(\d+))?", t)  # 新版：splits = 34 / 2（读 / 写）
+    if m:
+        out["splits"] = int(m.group(2) or m.group(1))
+    m = re.search(r"n_threads\s*=\s*(\d+)", t)
+    if m:
+        out["threads"] = int(m.group(1))
+    m = re.search(r"using device \S+ \(([^)]+)\)[^\n]*?(\d+) MiB free", t)
+    if m:
+        out.update(device=m.group(1).strip(), free_gb=round(int(m.group(2)) / 1024, 1))
+    return out
+
+
+def ideal_speed(model: dict, rep: dict) -> float:
+    """按模型实际放的位置（显卡里多少、内存里多少），这台电脑理论上每秒能写几个字：每写一个字，显卡里的那部分
+    要被显卡读一遍，内存里的那部分要被 CPU 读一遍（MoE 只读用到的那几个专家）。0 = 不知道。"""
+    gpu, cpu = float(rep.get("gpu_gb") or 0), float(rep.get("cpu_gb") or 0)
+    if gpu + cpu <= 0:
+        return 0.0
+    params, exp = float(model.get("params") or 0), float(model.get("expert_params") or 0)
+    experts, used = int(model.get("experts") or 0), int(model.get("experts_used") or 0)
+    if experts > 1 and params and exp:
+        ef, k = exp / params, min(1.0, (used or 8) / experts)
+    else:
+        ef, k = 0.0, 1.0
+    full = rep.get("layers") is not None and rep.get("layers") == rep.get("layers_all")
+    exp_b = (gpu + cpu) * ef
+    if full:
+        # 层都在显卡上：内存里的是 --fit 挪出去的专家（再加上词表，每个字只读一行，不算）
+        exp_cpu = min(cpu, exp_b)
+        dense_cpu = 0.0
+    else:
+        exp_cpu = cpu * ef                       # 整层放在内存里（旧引擎按层分）：专家和别的按比例
+        dense_cpu = cpu - exp_cpu
+    exp_gpu = max(exp_b - exp_cpu, 0.0)
+    dense_gpu = max(gpu - exp_gpu, 0.0)
+    t = (dense_gpu + exp_gpu * k) / GPU_BW + (dense_cpu + exp_cpu * k) / RAM_BW
+    return round(1 / t, 1) if t > 0 else 0.0
+
+
+def est_turn(write: float, read: float | None = None) -> float:
+    """一句平常的话大概几秒（读约 1500 字的提示 + 写约 150 字），和 bench 的算法一样。"""
+    w = max(float(write or 0), 0.1)
+    r = max(float(read or w * READ_PER_WRITE), 0.1)
+    return round(1500 / r + 150 / w, 1)
+
+
 def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], str] | None = None,
-                measured: Callable[[str], dict | None] | None = None) -> list[dict]:
+                measured: Callable[[str], dict | None] | None = None, wait: float | None = None) -> list[dict]:
     """找到的模型各打个分、写上为什么用 / 不用，最好的排第一（verdict == "best"）。
+    wait（他聊天时能等几秒，patience.py）知道的话，就是“最优解”的定义：一句话能在他等得起的时间里答完的模型里，
+    挑能力最强的；都答不完就挑最快的。不知道就按老规则（够快就不再比速度，比能力）。
     规则：能对话、放得下、不太慢的里面，先要能力够（不小于 MIN_ABILITY、不低于最强的那个的六成），
     再看够不够快（够快就不再比速度），最后比能力；MTP 只在前面都差不多时加分。"""
     ex = {str(Path(x)).lower() for x in exclude or ()}
@@ -589,17 +688,37 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
                 r.update(verdict="weak", why="能力不够，比电脑上最强的那个弱太多")
         good = [r for r in pool if r["verdict"] in ("ok", "slow")]
 
+        for r in good:
+            r["turn_est"] = float(r["turn"]) if r.get("measured") and r.get("turn") else est_turn(r["speed"])
+
         def key(r):
+            ab = round(r["ability"] / max(strongest * 0.08, 0.5))
+            if wait:
+                fast = r["turn_est"] <= wait
+                return (r["verdict"] == "ok", fast, ab if fast else 0, 0 if fast else -r["turn_est"],
+                        bool(r.get("mtp")), r["speed"], r.get("mtime", 0))
             return (r["verdict"] == "ok", round(min(r["speed"], FAST_ENOUGH) / 3),
-                    round(r["ability"] / max(strongest * 0.08, 0.5)), bool(r.get("mtp")), r["speed"], r.get("mtime", 0))
+                    ab, bool(r.get("mtp")), r["speed"], r.get("mtime", 0))
         good.sort(key=key, reverse=True)
         if good:
             good[0]["verdict"] = "best"
-            good[0]["why"] = "能力够、速度也够" + ("（带 MTP）" if good[0].get("mtp") else "")
+            g = good[0]
+            if wait and g["turn_est"] <= wait:
+                g["why"] = (f"你等得起的里面能力最强的（{'实测' if g.get('measured') else '估计'}一句约 {g['turn_est']:.0f} 秒，"
+                            f"你大概能等 {wait:.0f} 秒）")
+            elif wait:
+                g["why"] = f"哪个都比你能等的慢，它最快（{'实测' if g.get('measured') else '估计'}一句约 {g['turn_est']:.0f} 秒）"
+            else:
+                g["why"] = "能力够、速度也够"
+            g["why"] += "（带 MTP）" if g.get("mtp") else ""
             if strongest < MIN_ABILITY:
                 good[0]["why"] = f"电脑上只有小模型（约 {good[0]['total']:g}B），能力偏弱，建议下载推荐的模型"
             for r in good[1:]:
-                r["why"] = r["why"] or ("备选：比她用的那个慢" if key(r)[1] < key(good[0])[1] else "备选：能力比她用的那个弱一点")
+                if wait and r["turn_est"] > wait:
+                    slow_why = f"备选：一句约 {r['turn_est']:.0f} 秒，比你能等的久"
+                else:
+                    slow_why = "备选：比她用的那个慢" if key(r)[1] < key(good[0])[1] else ""
+                r["why"] = r["why"] or slow_why or "备选：能力比她用的那个弱一点"
     order = {"best": 0, "ok": 1, "slow": 2, "weak": 3, "broken": 4, "excluded": 5, "no": 6, "bad": 7}
     return sorted(rows, key=lambda r: (order.get(r["verdict"], 9), -float(r.get("ability") or 0)))
 
@@ -663,9 +782,9 @@ def load_error(tail: str) -> tuple[str, str]:
 
 
 def pick_model(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], str] | None = None,
-               measured: Callable[[str], dict | None] | None = None) -> dict | None:
+               measured: Callable[[str], dict | None] | None = None, wait: float | None = None) -> dict | None:
     """在找到的模型里挑一个：能力够的里面挑够快的（不是光挑最快的——小模型快但弱）。"""
-    best = next((r for r in rank_models(found, hw, exclude, bad, measured) if r["verdict"] == "best"), None)
+    best = next((r for r in rank_models(found, hw, exclude, bad, measured, wait) if r["verdict"] == "best"), None)
     return best
 
 
@@ -761,7 +880,8 @@ def parse_caps(help_text: str) -> dict:
     h = help_text or ""
     return {"fit": "--fit-ctx" in h, "fit_target": "--fit-target" in h, "kv_unified": "--kv-unified" in h, "mtp": "draft-mtp" in h,
             "mmproj": "--mmproj" in h, "cache_reuse": "--cache-reuse" in h, "flash": "--flash-attn" in h,
-            "template_kwargs": "--chat-template-kwargs" in h, "known": bool(h.strip())}
+            "template_kwargs": "--chat-template-kwargs" in h, "mmproj_offload": "--no-mmproj-offload" in h,
+            "known": bool(h.strip())}
 
 
 def parse_cmdline(cmd: str) -> dict:
@@ -841,6 +961,7 @@ class LocalBrain:
         self.switched = ""                       # 上一个模型为什么用不了、换成了哪个（设置页看）
         self.memory_note = ""                    # 运行中显存不够过（设置页看）
         self.vram: dict = {}                     # 上次开的时候显卡总共 / 空着多少 GB
+        self.placement: dict = {}                # 这次开的模型实际放在哪（引擎自己写的，load_report）
         self._oom_at = 0.0
         self._log_pos = 0
         self.processes = processes or model_processes
@@ -1148,13 +1269,13 @@ class LocalBrain:
             self._scan_bg()                          # 设置页要列出电脑上所有模型：后台找
             return {"path": last, "name": Path(last).name, "source": "她挑的", **read_gguf(Path(last))}
         self._scan()
-        best = pick_model(self.found, self.hw_now(), c.exclude, self.why_bad, self.measured)
+        best = pick_model(self.found, self.hw_now(), c.exclude, self.why_bad, self.measured, self.wait_ok())
         self._maybe_newer_engine()
         if best:
             self._state["model"] = best["path"]
             self._state["pick_v"] = PICK_V
             self._save_state()
-            return {**best, "source": "她在电脑上找到的（能力够的里面最快的）"}
+            return {**best, "source": "她在电脑上找到的（你等得起的里面能力最强的）"}
         return {}
 
     def _slow_and_replaceable(self, path: str) -> bool:
@@ -1163,7 +1284,7 @@ class LocalBrain:
         if not real or float(real.get("turn") or 0) <= self.wait_ok():
             return False
         self._scan()
-        best = pick_model(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured)
+        best = pick_model(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok())
         return bool(best and str(Path(best["path"])).lower() != str(Path(path)).lower())
 
     def _scan(self) -> None:
@@ -1268,7 +1389,7 @@ class LocalBrain:
         """设置页的模型列表：每个找到的模型，她用不用、为什么。"""
         if not self.found:
             return []
-        rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured)
+        rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok())
         using = self.model.get("path", "")
         out = []
         for r in rows:
@@ -1306,6 +1427,8 @@ class LocalBrain:
             lean -= 1                                       # 一天没再显存不够：少留一级（多留显存会变慢）
             rec["lean"], rec["oom_at"] = lean, time.time()
             self._save_state()
+        if rec.get("best"):
+            lean = max(lean, int(rec["best"].get("lean") or 0))   # 试出来多留显存反而快（显存满了驱动会往内存挪）
         if prof.lean != lean:
             prof = replace(prof, lean=lean)
         return prof
@@ -1382,10 +1505,11 @@ class LocalBrain:
             if parallel > 1 and caps.get("kv_unified"):
                 cmd += ["--kv-unified"]
             if caps.get("flash", True):
-                cmd += ["-fa", "on"]
+                cmd += ["-fa", "on" if prof.fa else "off"]
             cmd += ["-b", "2048", "-ub", str(512 if prof.lean >= 3 else prof.ubatch)]
             if not prof.safe:                  # 稳妥模式：缓存不压缩、不挪用
-                cmd += ["-ctk", "q8_0", "-ctv", "q8_0"]
+                if prof.kv == "q8_0":
+                    cmd += ["-ctk", "q8_0", "-ctv", "q8_0"]
                 if caps.get("cache_reuse", True):
                     cmd += ["--cache-reuse", "256"]
             if caps.get("template_kwargs", True):
@@ -1397,6 +1521,8 @@ class LocalBrain:
                 cmd += ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"]
         if prof.vision and self.extras.get("mmproj"):
             cmd += ["--mmproj", self.extras["mmproj"]]
+            if prof.mm_cpu and caps.get("mmproj_offload"):
+                cmd += ["--no-mmproj-offload"]
         if c.extra.strip():
             import shlex
             cmd += shlex.split(c.extra, posix=not sys.platform.startswith("win"))
@@ -1522,6 +1648,7 @@ class LocalBrain:
                         continue
                     self.status, self.note = READY, ""
                     self._switches = 0
+                    self._read_placement()
                     self._state.setdefault("good", {})[self.model.get("path", "")] = time.time()
                     self._remember_works()
                     return
@@ -1618,6 +1745,35 @@ class LocalBrain:
         gpu = max(devs, key=lambda d: d["mib"], default=None)
         if gpu:
             self.vram = {"total": round(gpu["mib"] / 1024, 1), "free": round(gpu["free"] / 1024, 1), "at": time.time()}
+
+    def _read_placement(self) -> None:
+        """开好了：从运行记录开头读引擎自己写的“模型放在哪”（显卡多少、内存多少、拆成几段）。"""
+        try:
+            with open(self.log_path, "rb") as f:
+                text = f.read(4 * 1024 ** 2).decode("utf-8", "replace")
+        except OSError:
+            text = ""
+        self.placement = load_report(text)
+        if self.placement and self.model.get("path"):
+            self._rec()["placement"] = {**self.placement, "profile": asdict(self.profile) if self.profile else None}
+            self._save_state()
+
+    def lag(self) -> dict | None:
+        """实测的写字速度和“按模型放的位置这台电脑该有的”差多少：{"ideal", "real", "ratio"}；不知道 = None。"""
+        rep = self.placement or (self._rec().get("placement") if self.model.get("path") else None) or {}
+        real = self.speed_now()
+        if not rep or not real or not real.get("write"):
+            return None
+        ideal = ideal_speed(self.model, rep)
+        if not ideal:
+            return None
+        return {"ideal": ideal, "real": float(real["write"]), "ratio": round(float(real["write"]) / ideal, 2)}
+
+    def underperforming(self) -> bool:
+        """比这台电脑该有的慢太多（不到三成）：多半是设置的问题（某种计算落到了 CPU 上、显存被挤到共享内存里……），
+        不是模型太大——值得试别的设置。"""
+        lag = self.lag()
+        return bool(lag and lag["ratio"] < UNDER)
 
     def _new_log(self) -> str:
         """运行记录里上次看过之后新写的部分。"""
@@ -1762,6 +1918,17 @@ class LocalBrain:
         if self.conf().mtp and self.can_mtp():
             out.append(replace(base, mtp=True, parallel=1))
         out += [replace(p, ubatch=2048) for p in list(out)]
+        if self.underperforming():
+            # 比这台电脑该有的慢很多：一样一样排除——哪种计算落到了 CPU 上、显存是不是被挤到了共享内存里
+            one = replace(base, mtp=False, parallel=1)
+            if not base.safe and base.kv == "q8_0":
+                out.append(replace(one, kv="f16"))         # 压缩的缓存在有的显卡上没有快的算法
+            if base.fa:
+                out.append(replace(one, fa=False))         # flash attention 在有的显卡上落到 CPU
+            if base.vision and self.extras.get("mmproj") and self.caps().get("mmproj_offload") and not base.mm_cpu:
+                out.append(replace(one, mm_cpu=True))      # 看图文件让出显存，多放模型
+            if base.lean < 3:
+                out.append(replace(one, lean=base.lean + 1))   # Windows 上显存快满时驱动会悄悄挪到内存里，慢好几倍
         seen, uniq = set(), []
         for p in out:
             if p not in seen:
@@ -1913,7 +2080,7 @@ class LocalBrain:
         """该不该换个模型试试：按“能力够 → 够快（实测优先）→ 能力”排第一的不是现在这个，而且还没在这个引擎上试过。"""
         if self.conf().gguf or not self.model.get("path") or not self.found:
             return None
-        rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured)
+        rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok())
         here = str(Path(self.model["path"])).lower()
         engine = str(self.engine_path() or "")
 
@@ -1984,12 +2151,27 @@ class LocalBrain:
             real = self.speed_now() or {}
             return (f"太慢：一句平常的话约 {real.get('turn', 0):.0f} 秒（读每秒 {real.get('read')}、写每秒 {real.get('write')} 个 token），"
                     f"他大概只能等 {self.wait_ok():.0f} 秒；能换的模型都试过了 / 没有能力够的")
+        if self.status == READY and self.tuned() and self.underperforming():
+            lag = self.lag() or {}
+            return (f"比该有的慢很多：按模型放的位置（{self._where()}），这台电脑每秒应该能写约 {lag.get('ideal')} 个 token，"
+                    f"实际只有 {lag.get('real')}；能想到的设置都试过了")
         rec = self._rec()
         if int(rec.get("lean") or 0) >= 3 and time.time() - float(rec.get("oom_at") or 0) < 3600:
             return "显存不够：已经给别的程序留到最多（6 GB），一小时内还是报显存不够"
         if len([g for g in self.glitches if time.time() - g["at"] < 3600]) >= 3:
             return "回答不对劲：一小时内三次以上把上一句又说一遍（换了稳妥模式也没好）"
         return ""
+
+    def _where(self) -> str:
+        p = self.placement or {}
+        if not p:
+            return "不知道"
+        bits = [f"显卡里 {p.get('gpu_gb', 0):g} GB", f"内存里 {p.get('cpu_gb', 0):g} GB"]
+        if p.get("layers_all"):
+            bits.append(f"{p.get('layers')}/{p.get('layers_all')} 层在显卡")
+        if p.get("splits"):
+            bits.append(f"计算拆成 {p['splits']} 段")
+        return "，".join(bits)
 
     def _doctor_due(self, problem: str) -> bool:
         if self.advisor is None or not problem:
@@ -2036,7 +2218,7 @@ class LocalBrain:
         do = act.get("do")
         if do == "switch_model":
             want = str(Path(str(act.get("path") or ""))).lower()
-            rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured)
+            rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok())
             row = next((r for r in rows if str(Path(r["path"])).lower() == want), None)
             if row is None or row["verdict"] in ("no", "bad", "excluded", "broken"):
                 return f"没换：{Path(want).name or '?'} 不能用（{(row or {}).get('why') or '列表里没有'}）"
@@ -2058,6 +2240,12 @@ class LocalBrain:
                 ch["mtp"] = act["mtp"] and self.can_mtp()
             if act.get("lean") in (0, 1, 2, 3):
                 ch["lean"] = int(act["lean"])
+            if act.get("kv") in ("q8_0", "f16"):
+                ch["kv"] = act["kv"]
+            if isinstance(act.get("fa"), bool):
+                ch["fa"] = act["fa"]
+            if isinstance(act.get("mm_cpu"), bool):
+                ch["mm_cpu"] = act["mm_cpu"] and bool(self.caps().get("mmproj_offload"))
             prof = replace(self.profile, **ch)
             if prof == self.profile:
                 return "没试：和现在的设置一样"
@@ -2101,7 +2289,13 @@ class LocalBrain:
 
     def tuned(self) -> bool:
         rec = (self._state.get("tune") or {}).get(self.tune_key()) or {}
-        return bool(rec.get("done"))
+        if not rec.get("done"):
+            return False
+        if self.underperforming() and self.profile is not None:
+            # 试完以后才发现比该有的慢很多：多出来的那几种（缓存不压缩、不用 flash attention……）还没试过就接着试
+            tried = {json.dumps(r.get("profile"), sort_keys=True) for r in rec.get("results", [])}
+            return all(json.dumps(asdict(p), sort_keys=True) in tried for p in self.tune_candidates(self.profile))
+        return True
 
     # ---------- 看着它（server 的线程隔几秒调一次） ----------
     def tick(self) -> str:
@@ -2266,6 +2460,8 @@ class LocalBrain:
                 "lean": int(rec.get("lean") or 0), "vram": self.vram or None,
                 "think_cap": self.think_cap() if self.model else None, "too_slow": self.too_slow(),
                 "slow": self.slow_info() if self.model and self.too_slow() else None,
+                "placement": self.placement or None, "lag": self.lag() if self.model else None,
+                "under": self.underperforming() if self.model else False,
                 "wait_ok": round(self.wait_ok()), "advice": self.advice or ((self._state.get("doctor") or [None])[-1]),
                 "selftest": self.selftest or None,
                 "safe": bool(rec.get("safe")), "broken": rec.get("broken", ""),
