@@ -587,6 +587,8 @@ GPU_BW = 250.0             # 显卡每秒能读多少 GB（一般的游戏卡；
 RAM_SPARE = 2.0            # 内存至少给系统和别的程序留这么多 GB（再挤就要往硬盘换页，整台电脑都卡）
 RAM_BW = 45.0              # 内存每秒能读多少 GB（双通道 DDR4 / DDR5 实际能用到的）
 DISK_BW = 3.0              # 放在硬盘上的那部分，算的时候每秒大概能读多少 GB（NVMe 固态，常用的页会留在内存缓存里；估的，最后看实测）
+BASELINE_OK = 0.4          # 放得进显卡的小模型也跑不到理论的四成：显卡本身（驱动、省电、引擎）有问题，不是模型的事
+GPU_CHECK_EVERY = 60.0     # 多久看一次“谁占着显存、模型有没有被挤出显卡”（秒）
 UNDER = 0.3                # 实测写字速度不到“按模型放的位置算出来的理论速度”的三成：多半是设置的问题，不是电脑不行
 READ_PER_WRITE = 12.0      # 没测过时：读提示大概比写快这么多倍（他的电脑实测读 128、写 7）
 
@@ -634,6 +636,93 @@ def load_report(text: str) -> dict:
     m = re.search(r"using device \S+ \(([^)]+)\)[^\n]*?(\d+) MiB free", t)
     if m:
         out.update(device=m.group(1).strip(), free_gb=round(int(m.group(2)) / 1024, 1))
+    return out
+
+
+_VK_DEV = re.compile(r"ggml_vulkan:\s*(\d+)\s*=\s*(.+?)\s*\(([^)]*)\)\s*\|\s*uma:\s*(\d)([^\n]*)")
+
+
+def parse_vulkan(text: str) -> list[dict]:
+    """llama-server 开头写的 Vulkan 显卡：[{"idx", "name", "driver", "uma"(集成显卡), "coopmat"(有没有矩阵加速), "used"}]。"""
+    t = text or ""
+    used = {int(m.group(1)) for m in re.finditer(r"using device Vulkan(\d+)", t)}
+    out = []
+    for m in _VK_DEV.finditer(t):
+        rest = m.group(5)
+        mc = re.search(r"matrix cores:\s*([^|\n]+)", rest)
+        out.append({"idx": int(m.group(1)), "name": m.group(2).strip(), "driver": m.group(3).strip(),
+                    "uma": m.group(4) == "1", "coopmat": bool(mc and mc.group(1).strip().lower() not in ("none", "0", "")),
+                    "used": int(m.group(1)) in used})
+    return out
+
+
+# Windows 自己记的“每个程序占了多少显存”（任务管理器用的同一份数据）。类名不随系统语言变（Get-Counter 的中文系统叫法不一样）
+GPU_MEM_PS = r"""$ErrorActionPreference='SilentlyContinue'
+$n=@{}; Get-Process | ForEach-Object { $n[[int]$_.Id]=$_.ProcessName }
+$p = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory | ForEach-Object {
+  if ($_.Name -match '^pid_(\d+)_luid_(0x[0-9A-Fa-f]+_0x[0-9A-Fa-f]+)') {
+    [pscustomobject]@{pid=[int]$matches[1]; luid=$matches[2]; name=$n[[int]$matches[1]]; ded=[int64]$_.DedicatedUsage; sh=[int64]$_.SharedUsage} } }
+$a = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory | ForEach-Object {
+  if ($_.Name -match 'luid_(0x[0-9A-Fa-f]+_0x[0-9A-Fa-f]+)') { [pscustomobject]@{luid=$matches[1]; ded=[int64]$_.DedicatedUsage; sh=[int64]$_.SharedUsage} } }
+@{procs=@($p); adapters=@($a)} | ConvertTo-Json -Compress -Depth 3"""
+
+FRIENDLY = {"dwm": "Windows 桌面显示", "explorer": "资源管理器", "chrome": "Chrome 浏览器", "msedge": "Edge 浏览器",
+            "msedgewebview2": "Edge 网页组件（很多程序都用）", "firefox": "Firefox 浏览器", "code": "VS Code",
+            "wallpaper32": "Wallpaper Engine", "wallpaper64": "Wallpaper Engine", "obs64": "OBS", "steamwebhelper": "Steam",
+            "discord": "Discord", "unrealeditor": "UE 编辑器", "ue4editor": "UE 编辑器", "radeonsoftware": "AMD 驱动面板",
+            "amdrsserv": "AMD 驱动服务", "wechat": "微信", "weixin": "微信", "qq": "QQ", "clash-verge": "Clash",
+            "llama-server": "llama.cpp（别的程序开的模型）", "lm studio": "LM Studio", "python": "Python 程序"}
+
+
+def gpu_memory_raw() -> str:
+    """Windows：每个程序占多少显存的原始数据（JSON）；别的系统 / 查不了 = 空。"""
+    if not sys.platform.startswith("win"):
+        return ""
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", GPU_MEM_PS], capture_output=True,
+                           text=True, timeout=25, errors="replace", creationflags=flags)
+        return r.stdout or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def parse_gpu_memory(raw: str, own_pid: int | None = None) -> dict:
+    """→ {"used_gb", "shared_gb"(整块卡), "own": {"gb", "shared_gb"}（她自己的模型）, "others": [{"name", "pid", "gb"}...]（大的在前）}。
+    只算独立显卡（她的模型在哪块卡上就是哪块；没开模型时取用得最多的那块）。认不出 = {}。"""
+    try:
+        data = json.loads(raw or "")
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    procs = [x for x in (data.get("procs") or []) if isinstance(x, dict)]
+    adapters = [x for x in (data.get("adapters") or []) if isinstance(x, dict)]
+    gb = lambda b: round(float(b or 0) / 1024 ** 3, 2)   # noqa: E731
+    mine = [x for x in procs if own_pid and x.get("pid") == own_pid]
+    if mine:
+        luid = max(mine, key=lambda x: float(x.get("ded") or 0)).get("luid")
+    elif adapters:
+        luid = max(adapters, key=lambda x: float(x.get("ded") or 0)).get("luid")
+    else:
+        return {}
+    ad = [x for x in adapters if x.get("luid") == luid]
+    per: dict[int, dict] = {}
+    for x in procs:
+        if x.get("luid") != luid:
+            continue
+        d = per.setdefault(int(x.get("pid") or 0), {"pid": int(x.get("pid") or 0), "name": str(x.get("name") or ""),
+                                                   "ded": 0.0, "sh": 0.0})
+        d["ded"] += float(x.get("ded") or 0)
+        d["sh"] += float(x.get("sh") or 0)
+    own = per.pop(own_pid, None) if own_pid else None
+    others = sorted(per.values(), key=lambda d: -d["ded"])
+    out = {"used_gb": gb(sum(float(x.get("ded") or 0) for x in ad)) if ad else gb(sum(d["ded"] for d in per.values())),
+           "shared_gb": gb(sum(float(x.get("sh") or 0) for x in ad)),
+           "others": [{"pid": d["pid"], "name": FRIENDLY.get(d["name"].lower(), d["name"] or f"进程 {d['pid']}"),
+                       "gb": gb(d["ded"])} for d in others if d["ded"] >= 0.15 * 1024 ** 3]}
+    if own:
+        out["own"] = {"gb": gb(own["ded"]), "shared_gb": gb(own["sh"])}
     return out
 
 
@@ -949,6 +1038,7 @@ def parse_caps(help_text: str) -> dict:
     return {"fit": "--fit-ctx" in h, "fit_target": "--fit-target" in h, "kv_unified": "--kv-unified" in h, "mtp": "draft-mtp" in h,
             "mmproj": "--mmproj" in h, "cache_reuse": "--cache-reuse" in h, "flash": "--flash-attn" in h,
             "template_kwargs": "--chat-template-kwargs" in h, "mmproj_offload": "--no-mmproj-offload" in h,
+            "device": "--device" in h,
             "known": bool(h.strip())}
 
 
@@ -1128,6 +1218,10 @@ class LocalBrain:
         self.patience_fn: Callable[[], float] | None = None   # 他聊天时能等多少秒（patience.py，从他的反应学的）
         self.advisor: Callable[[str], str] | None = None      # 规则解决不了时，问谁想办法（brain_doctor.py）
         self.advice: dict = {}                                # 最近一次自己想的办法（设置页看）
+        self.gpu_mem_fn: Callable[[], str] | None = None if hardware is not None else gpu_memory_raw   # 测试里换掉
+        self.gpu_mem: dict = {}                  # 最近一次看的：谁占着显存、她的模型在显卡里实际多少（parse_gpu_memory）
+        self._gpu_at = 0.0
+        self.vulkan: list[dict] = []             # 引擎看到的显卡（驱动、是不是集成显卡、有没有矩阵加速）
         self._state = self._load_state()
 
     # ---------- 记下来的东西（选了哪个模型、哪种设置最快、引擎多久查过） ----------
@@ -1672,6 +1766,9 @@ class LocalBrain:
             cmd += ["--mmproj", self.extras["mmproj"]]
             if prof.mm_cpu and caps.get("mmproj_offload"):
                 cmd += ["--no-mmproj-offload"]
+        dev = self._rec().get("device") if self.model.get("path") else ""
+        if dev and caps.get("device"):
+            cmd += ["--device", dev]           # 引擎把集成显卡也用上了（模型被分到很慢的核显上）：只用独立显卡
         if c.extra.strip():
             import shlex
             cmd += shlex.split(c.extra, posix=not sys.platform.startswith("win"))
@@ -1919,6 +2016,8 @@ class LocalBrain:
         except OSError:
             text = ""
         self.placement = load_report(text)
+        self.vulkan = parse_vulkan(text)
+        self._check_devices()
         if self.placement and self.ram_free_at:
             # 放在内存里的比开之前空着的内存还多：多出来的系统只能放到硬盘上，每写一个字都要从硬盘读
             need = float(self.placement.get("cpu_gb") or 0) + float(self.placement.get("kv_cpu_gb") or 0)
@@ -2470,6 +2569,181 @@ class LocalBrain:
         finally:
             self.tuning = False
 
+    # ---------- 速度体检（#85）：慢在哪——显存被谁占了、模型有没有被挤出显卡、显卡本身正不正常 ----------
+    def gpu_check(self) -> dict:
+        """看一眼 Windows 记的每个程序占多少显存（任务管理器用的同一份数据）。模型实际在显卡里的比引擎放进去的少很多 =
+        被别的程序挤出去了（Windows 不报错，悄悄挪到共享内存，慢好几倍）：多留显存，等她说完这句重开。"""
+        if self.gpu_mem_fn is None:
+            return {}
+        try:
+            raw = self.gpu_mem_fn()
+        except Exception:  # noqa: BLE001
+            raw = ""
+        alive = self.proc is not None and self.proc.poll() is None
+        g = parse_gpu_memory(raw, getattr(self.proc, "pid", None) if alive else None)
+        if not g:
+            return {}
+        g["at"] = time.time()
+        self.gpu_mem = g
+        self._check_spill(g)
+        return g
+
+    def spill_gb(self, g: dict | None = None) -> float:
+        """模型有多少 GB 被挤出了显卡（引擎放进显卡的 − Windows 说它实际在显卡里的）；0 = 没有 / 不知道。"""
+        g = g if g is not None else self.gpu_mem
+        p = self.placement or {}
+        own = (g or {}).get("own")
+        if not own or not p.get("gpu_gb"):
+            return 0.0
+        expect = float(p.get("gpu_gb") or 0) + float(p.get("kv_gpu_gb") or 0)
+        short = expect - float(own.get("gb") or 0)
+        return round(short, 1) if short >= max(0.5, expect * 0.08) else 0.0
+
+    def _check_spill(self, g: dict) -> None:
+        if self.status != READY or self.tuning or time.time() - self.started_at < 30 or not self.model.get("path"):
+            return
+        sp = self.spill_gb(g)
+        if not sp:
+            return
+        rec = self._rec()
+        if time.time() - float(rec.get("spill_at") or 0) < 600:
+            return                                     # 刚处理过
+        rec["spill_at"] = time.time()
+        rec["spill"] = int(rec.get("spill") or 0) + 1
+        who = "、".join(f"{o['name']} {o['gb']:g} GB" for o in (g.get("others") or [])[:3])
+        msg = (f"模型有约 {sp:g} GB 被挤出了显卡（Windows 不报错，悄悄挪到共享内存里，会慢好几倍）"
+               + (f"；现在占显存的别的程序：{who}" if who else ""))
+        lean = int(rec.get("lean") or 0)
+        if lean < 3:
+            rec["lean"], rec["oom_at"] = lean + 1, time.time()
+            self._pending_fix = "模型被挤出了显卡：多留点显存重开"
+            msg += "。她多留了显存，说完这句重开"
+        self.memory_note = msg
+        self._save_state()
+        self.away(msg)
+
+    def _check_devices(self) -> None:
+        """引擎把集成显卡（核显）也用上了：模型有一部分分到了很慢的核显上。记下只用独立显卡，等她说完这句重开。"""
+        used = [d for d in self.vulkan if d.get("used")]
+        if not self.model.get("path") or not self.caps().get("device") or not any(d["uma"] for d in used):
+            return
+        main = next((d for d in self.vulkan if not d["uma"]), None)
+        rec = self._rec()
+        if main is None or rec.get("device"):
+            return
+        rec["device"] = f"Vulkan{main['idx']}"
+        self._save_state()
+        self._pending_fix = f"引擎把核显也用上了：改成只用 {main['name']}"
+        self.away(f"发现模型有一部分分到了核显上（很慢）：改成只用 {main['name']}")
+
+    def baseline_model(self) -> dict | None:
+        """测显卡本身用的模型：整个放得进显卡的稠密小模型里最大的那个（太小的测不准）。"""
+        hw = self.hw_now()
+        room = float(hw.get("vram_gb") or 0) - 2.5
+        here = str(Path(self.model.get("path", ""))).lower()
+        best = None
+        for f in self.found:
+            if str(Path(f["path"])).lower() == here or f["path"] in self.conf().exclude:
+                continue
+            gb = float(f.get("gb") or 0)
+            if not 1.0 <= gb <= room:
+                continue
+            info = {**f, **read_gguf(Path(f["path"]))} if "params" not in f else dict(f)
+            a = assess(info, hw)
+            if a.get("not_chat") or int(info.get("experts") or 0) > 1:
+                continue
+            if best is None or gb > float(best.get("gb") or 0):
+                best = info
+        return best
+
+    def baseline_due(self) -> bool:
+        b = self._state.get("baseline") or {}
+        return not (b.get("engine") == str(self.engine_path() or "")
+                    and time.time() - float(b.get("at") or 0) < RETUNE_DAYS * 86400)
+
+    def baseline(self) -> dict:
+        """他不在：开一个整个放得进显卡的小模型测一次，看显卡本身能不能跑到该有的速度——
+        能 = 显卡正常，大模型慢是因为放不下显卡（显存被别的程序占了 / 模型太大）；
+        不能 = 显卡本身有问题（驱动、省电模式、引擎），换哪个模型都一样慢。"""
+        cand = self.baseline_model()
+        res: dict = {"engine": str(self.engine_path() or ""), "at": time.time()}
+        if cand is None:
+            res["none"] = True
+            self._state["baseline"] = res
+            self._save_state()
+            return res
+        prev = dict(self.model)
+        name = cand.get("name") or Path(cand["path"]).name
+        res["name"] = name
+        self.tuning = True
+        try:
+            self.note = f"测一下显卡本身：开一个整个放得进显卡的小模型（{name}），看能不能跑到该有的速度"
+            self.stop()
+            self.model = {k: v for k, v in cand.items() if k not in ("verdict", "why")}
+            self.start(wait=True, prof=Profile(mtp=False, parallel=1, vision=False))
+            if self.status == READY and self.model.get("path") == cand["path"]:
+                try:
+                    one = self.bench()
+                    ideal = ideal_speed(self.model, self.placement or {})
+                    res.update(write=one["write"], ideal=ideal, ratio=round(one["write"] / ideal, 2) if ideal else None,
+                               gpu_gb=(self.placement or {}).get("gpu_gb"), cpu_gb=(self.placement or {}).get("cpu_gb"))
+                except Exception as e:  # noqa: BLE001
+                    res["error"] = str(e)[:120]
+            else:
+                res["error"] = "开不起来"
+            self._state["baseline"] = res
+            self._save_state()
+            if res.get("ratio") is not None:
+                ok = res["ratio"] >= BASELINE_OK
+                self.away(f"测了显卡本身（{name}，整个放在显卡里）：每秒 {res['write']:.0f} 字，该有约 {res['ideal']:.0f} 字——"
+                          + ("显卡正常，大模型慢是因为放不下显卡" if ok else "显卡本身就慢，多半是驱动 / 省电模式的问题，换模型没用"))
+        finally:
+            self.stop()
+            self.model = prev
+            self.start(wait=True)
+            self.tuning = False
+            self.note = ""
+        return res
+
+    def checkup(self) -> dict:
+        """速度体检的结论（大白话，设置页和“医生”看）：{"found": [发现了什么], "todo": [他能做的]}。"""
+        found, todo = [], []
+        g, v = self.gpu_mem or {}, self.vram or {}
+        others = g.get("others") or []
+        if others:
+            total = round(sum(o["gb"] for o in others), 1)
+            found.append(f"别的程序占着显存约 {total:g} GB：" + "、".join(f"{o['name']} {o['gb']:g} GB" for o in others[:5]))
+        elif v.get("total") and float(v["total"]) - float(v.get("free") or 0) >= 1.5:
+            found.append(f"开模型时别的程序占了 {float(v['total']) - float(v['free']):.1f} GB 显存（是哪些程序只有 Windows 上能查）")
+        sp = self.spill_gb()
+        if sp:
+            found.append(f"模型有约 {sp:g} GB 被挤出了显卡（Windows 悄悄挪到共享内存里，慢好几倍）")
+        elif g.get("own"):
+            found.append(f"模型实际在显卡里 {g['own']['gb']:g} GB，没有被挤出去")
+        if self._rec().get("device"):
+            found.append(f"引擎原来把核显也用上了（模型分到核显上的部分很慢），已改成只用 {self._rec()['device']}")
+        for d in self.vulkan:
+            if d.get("used") and d.get("uma") and not self._rec().get("device"):
+                found.append(f"引擎用到了核显 {d['name']}（很慢）")
+            if d.get("used") and not d.get("uma") and not d.get("coopmat") and re.search(r"RX\s*[79]\d{3}", d["name"]):
+                found.append(f"{d['name']} 的驱动（{d['driver']}）没有提供矩阵加速，读长提示会慢很多")
+                todo.append("看一下 AMD 驱动是不是最新的（AMD Software 里“检查更新”），不是就更新：新驱动才给这块卡开矩阵加速")
+        b = self._state.get("baseline") or {}
+        if b.get("ratio") is not None:
+            if b["ratio"] >= BASELINE_OK:
+                found.append(f"显卡本身正常：放得进显卡的 {b['name']} 每秒 {b['write']:.0f} 字（该有约 {b['ideal']:.0f}）")
+                p = self.placement or {}
+                if float(p.get("cpu_gb") or 0) >= 1 and others:
+                    todo.append(f"大模型有 {p['cpu_gb']:g} GB 放不进显卡、只能用 CPU 算，这是慢的主要原因；"
+                                f"上面那些程序不用时关掉（浏览器可以关掉“硬件加速”），她会自己发现显存多了、重新试")
+            else:
+                found.append(f"显卡本身就慢：放得进显卡的 {b['name']} 每秒才 {b['write']:.0f} 字（该有约 {b['ideal']:.0f}），换哪个模型都一样")
+                todo.append("更新 AMD 显卡驱动（Adrenalin，装最新的），重启电脑")
+                todo.append("Windows 设置 → 电源：选“最佳性能”；AMD 驱动面板里不要开省电 / 静音模式")
+        elif b.get("none"):
+            found.append("电脑上没有整个放得进显卡的小模型，没法单独测显卡本身")
+        return {"found": found, "todo": list(dict.fromkeys(todo))}
+
     # ---------- 规则解决不了：自己想办法（brain_doctor.py） ----------
     def problem_now(self) -> str:
         """现在有没有规则管不了的问题（大白话；空 = 没有）。"""
@@ -2686,6 +2960,13 @@ class LocalBrain:
             if self.status == READY and MEMORY_ERROR.search(fresh_log):
                 self.out_of_memory("运行记录里有 ErrorOutOfDeviceMemory")
                 return self.status
+            if self.status == READY and self.gpu_mem_fn is not None and time.time() - self._gpu_at > GPU_CHECK_EVERY \
+                    and not self.tuning:
+                self._gpu_at = time.time()
+                if self.background:
+                    threading.Thread(target=self.gpu_check, daemon=True, name="brain-gpu").start()
+                else:
+                    self.gpu_check()
             if self.status == READY and not self.busy() and not self.tuning and self.too_slow():
                 cand = self.trial_target()
                 if cand is not None:                  # 实测没法用：不等他走开，现在就换个模型试
@@ -2791,6 +3072,12 @@ class LocalBrain:
         if cand is not None:
             self._bg(lambda: self.try_model(cand))
             return
+        if self.baseline_due():
+            if self.baseline_model() is not None:
+                self._bg(self.baseline)                # 测一下显卡本身正不正常（一周一次，换了引擎再测）
+                return
+            self._state["baseline"] = {"engine": str(self.engine_path() or ""), "at": time.time(), "none": True}
+            self._save_state()
         rec = self._rec()
         self.idle_why = ("现在这个模型的设置都试过了" + (f"（最快的是“{as_profile(rec['best']).name()}”）" if rec.get("best") else "")
                          + "，别的能力够的模型也都试过了，或者不会比现在的好；"
@@ -2839,6 +3126,7 @@ class LocalBrain:
                 "leftover": self.leftover, "idle_why": self.idle_why,
                 "away": list((self._state.get("away") or [])[-8:]), "placement": self.placement or None, "ram_free": self.ram_free_now() if self.model else 0, "lag": self.lag() if self.model else None,
                 "under": self.underperforming() if self.model else False,
+                "checkup": self.checkup() if self.model else None, "gpu_mem": self.gpu_mem or None,
                 "wait_ok": round(self.wait_ok()), "advice": self.advice or ((self._state.get("doctor") or [None])[-1]),
                 "selftest": self.selftest or None,
                 "safe": bool(rec.get("safe")), "broken": rec.get("broken", ""),

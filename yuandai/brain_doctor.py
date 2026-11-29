@@ -84,6 +84,10 @@ def report(brain, problem: str) -> str:
                         if place.get("disk_gb") else "")
                      + (f"\n- 按这样放，理论上每秒能写约 {lag['ideal']} 个 token，实际 {lag['real']}（{lag['ratio']:.0%}）"
                         "——一般能到理论的五到七成，不到三成多半是设置的问题" if lag else ""))
+    up = brain.checkup() if hasattr(brain, "checkup") and m.get("path") else {}
+    if up and (up.get("found") or up.get("todo")):
+        lines.append("## 速度体检（她自己查的）\n" + "\n".join(f"- {x}" for x in up.get("found") or [])
+                     + "".join(f"\n- 他能做的：{x}" for x in up.get("todo") or []))
     rec = brain._rec() if m.get("path") else {}
     tried = []
     for r in (rec.get("results") or [])[-12:]:
