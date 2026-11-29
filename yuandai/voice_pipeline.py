@@ -524,9 +524,64 @@ class OpenAICompatTTS(_ChunkingTTS):
                     yield chunk[:cut]
 
 
+class LocalLlamaTTS(_ChunkingTTS):
+    """本机朗读（local_tts.py）：远黛自己开的朗读用 llama-server 的 POST /tts，边合成边传 16 位 PCM。
+    每句都用同一段参考录音（她的声音）和同一个随机种子，听起来是同一个人。模型的采样率（VoxCPM2 是 48 kHz）
+    在响应头里，这里换成 24 kHz 再播。"""
+
+    def __init__(self, *, base_url: str, ref: str = "", ref_text: str = "", extra: dict | None = None,
+                 transport: httpx.AsyncBaseTransport | None = None, **kwargs):
+        super().__init__(**kwargs)
+        self._url = base_url.rstrip("/") + "/tts"
+        self._extra = dict(extra or {})
+        self._model = kwargs.get("model", "")
+        if ref:
+            try:
+                import base64
+                self._extra["speaker_ref_b64"] = base64.b64encode(Path(ref).read_bytes()).decode("ascii")
+                if ref_text:
+                    self._extra["speaker_ref_text"] = ref_text
+            except OSError:
+                pass                                   # 参考录音没了：用模型自己的声音
+        self._client = httpx.AsyncClient(timeout=httpx.Timeout(120, connect=5), transport=transport, trust_env=False)
+
+    async def cleanup(self):
+        await super().cleanup()
+        await self._client.aclose()
+
+    async def synthesize(self, text: str) -> AsyncGenerator[bytes, None]:
+        from . import local_tts as lt
+        # 开头括号里的字 VoxCPM2 会当成“声音描述”（不念出来、还会改掉声音）：去掉
+        text = re.sub(r"^\s*[（(][^）)]*[）)]\s*", "", text).strip()
+        if not text:
+            return
+        body = {"input": text, "response_format": "pcm16", "stream": True, **self._extra}
+        if self._model in lt.MODELS:
+            body["n_predict"] = lt.max_frames(self._model, text)
+        async with self._client.stream("POST", self._url, json=body) as r:
+            if r.status_code >= 400:
+                await r.aread()
+                r.raise_for_status()
+            ctype = r.headers.get("content-type", "")
+            conv = lt.RateStream(lt.rate_of(ctype, OUT_RATE), self.sample_rate or OUT_RATE, lt.channels_of(ctype))
+            async for chunk in r.aiter_bytes():
+                out = conv.feed(chunk)
+                if out:
+                    yield out
+
+    def explain(self, e: Exception) -> str:
+        if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
+            return "本机朗读还没开好（朗读模型正在加载，或者没开起来，看“设置 → 语音对话”）"
+        return friendly_http_error("本机朗读", e)
+
+
 def make_tts(tts: dict, report: Callable[[dict], None], transport: httpx.AsyncBaseTransport | None = None):
     if tts["id"] == "edge":
         return EdgeTTS(voice=tts["voice"], report=report)
+    if tts["id"] == "local":
+        return LocalLlamaTTS(base_url=tts["base_url"], ref=tts.get("ref", ""), ref_text=tts.get("ref_text", ""),
+                             model=tts["model"], voice=tts["voice"], extra=tts["extra"], report=report,
+                             transport=transport)
     return OpenAICompatTTS(base_url=tts["base_url"], api_key=tts["api_key"], model=tts["model"],
                            voice=tts["voice"], extra=tts["extra"], report=report, transport=transport)
 

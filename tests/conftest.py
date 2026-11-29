@@ -44,3 +44,19 @@ def _fake_prepare(data_dir, *a, **k):
 
 
 local_stt.prepare = _fake_prepare
+
+
+# 本机朗读：测试里不真下 5 GB 的模型、不开朗读引擎（要测的地方自己调 LocalTTS.real_prepare 并给假的）
+from yuandai import local_tts  # noqa: E402
+
+TTS_PREPARED: list = []
+if not hasattr(local_tts.LocalTTS, "real_prepare"):
+    local_tts.LocalTTS.real_prepare = local_tts.LocalTTS.prepare
+
+
+def _fake_tts_prepare(self, *a, **k):
+    TTS_PREPARED.append(str(self.root))
+    return dict(self.job)
+
+
+local_tts.LocalTTS.prepare = _fake_tts_prepare

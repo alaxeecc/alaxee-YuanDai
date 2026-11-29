@@ -2639,7 +2639,7 @@ function renderVoiceForm() {
 }
 
 // ---------- 挑声音：每个声音点 ▶ 试听（不改设置），喜欢就“用这个” ----------
-const PICK_TTS = ["siliconflow", "edge"];          // 更像真人的放前面
+const PICK_TTS = ["local", "siliconflow", "edge"];          // 更像真人的放前面（本机朗读免费又像真人，放最前）
 let pickAudio = null;
 
 function stopPickAudio() {
@@ -2681,6 +2681,7 @@ function renderVoicePick() {
     let note = (info.notes || {})[pid] || "";
     if (prov.key_env && !info.keys[prov.key_env]) note += " 还没填硅基流动的 Key：在上面“语音识别的 API Key”里填了，这里就能用。";
     if (note) group.append(el("div", "hint", note));
+    if (pid === "local") group.append(localTtsBox());
     for (const v of voices) {
       const using = s.tts === pid && info.voice_now === v.id;
       const row = el("div", "voice-row" + (using ? " using" : ""));
@@ -2717,6 +2718,47 @@ function renderVoicePick() {
   box.append(result);
 }
 
+// 本机朗读（Qwen3-TTS / VoxCPM2，在这台电脑的显卡上跑）：第一次要下载模型、做她的声音，这里显示进度
+let localTtsTimer = null;
+function localTtsText(info) {
+  const t = info.local_tts || {}, job = t.job || {}, models = t.models || {};
+  const all = Object.values(models).every((m) => m.downloaded) && (t.voices || []).length >= 3;
+  if (job.running) return { msg: (job.progress || "正在准备…") + "（准备好之前，打电话先用 Edge 朗读）", busy: true };
+  if (!t.engine_ok && !all) return { msg: (job.error ? job.error + " " : "") + (t.engine_why || "") + `。点“准备本机朗读”，会先下载新的 llama.cpp 引擎，再下载两个朗读模型（约 ${t.size_gb || 5} GB，只下一次）。`, btn: true };
+  if (!all) return { msg: (job.error ? job.error + " " : "") + `第一次用要下载 Qwen3-TTS 和 VoxCPM2 两个朗读模型（一共约 ${t.size_gb || 5} GB，只下一次），再用 VoxCPM2 做出她的声音。`, btn: true };
+  if (t.running && info.settings.tts === "local" && info.tts_instead) return { msg: "她的声音正在加载（第一次要半分钟左右）…", busy: true };
+  if (info.settings.tts === "local" && info.tts_instead) return { msg: "现在先用 Edge 朗读：" + info.tts_instead + (t.error ? "（" + t.error + "）" : "") };
+  return { msg: "✓ 已经准备好：点 ▶ 听听（第一次试听要先加载模型，等半分钟左右）。平时只开你选的那个模型。" };
+}
+function localTtsBox() {
+  const box = el("div", "voice-local"), text = el("small", "hint"), btn = el("button", "small", "");
+  box.id = "v-tts-local"; text.id = "v-tts-local-text"; btn.type = "button"; btn.id = "v-tts-local-btn";
+  box.append(text, btn);
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    try { const r = await api("/api/voice/local-tts", {}); voiceInfo = r.voice; updateLocalTts(); }
+    catch (e) { text.textContent = e.message; }
+    finally { btn.disabled = false; }
+  });
+  setTimeout(updateLocalTts, 0);
+  return box;
+}
+function updateLocalTts() {
+  const text = $("#v-tts-local-text"), btn = $("#v-tts-local-btn");
+  clearTimeout(localTtsTimer);
+  if (!text || !voiceInfo) return;
+  const t = voiceInfo.local_tts || {}, job = t.job || {}, r = localTtsText(voiceInfo);
+  text.textContent = r.msg;
+  btn.hidden = !r.btn;
+  btn.textContent = job.error ? "再试一次" : `准备本机朗读（约 ${t.size_gb || 5} GB）`;
+  if (r.busy) localTtsTimer = setTimeout(async () => {
+    const was = !!job.running;
+    try { voiceInfo = await api("/api/voice"); } catch (_e) { /* 下次再看 */ }
+    if (was && !((voiceInfo.local_tts || {}).job || {}).running) renderVoiceForm();   // 准备完了：整个列表刷新
+    else updateLocalTts();
+  }, 2000);
+}
+
 $("#vc-make").addEventListener("click", async () => {
   const file = $("#vc-file").files[0], res = $("#vc-result"), btn = $("#vc-make");
   if (!file) { res.textContent = "先选一个声音文件。"; res.className = "test-result warn"; return; }
@@ -2745,7 +2787,7 @@ function updateVoiceForm(voiceValue) {
   $("#v-stt-key-hint").textContent = keyHint(sp.key_env) || (sp.needs_key ? "" : "不需要 Key 的接口可以留空。");
   const sl = $("#v-stt-key-link"); sl.hidden = !sp.key_url; if (sp.key_url) sl.href = sp.key_url;
   $("#v-tts-custom").hidden = tp.id !== "custom";
-  $("#v-tts-key-field").hidden = tp.id === "edge";
+  $("#v-tts-key-field").hidden = tp.id === "edge" || tp.id === "local";
   $("#v-tts-key-hint").textContent = keyHint(tp.key_env) || (tp.needs_key ? "" : "不需要 Key 的接口可以留空。");
   const tl = $("#v-tts-key-link"); tl.hidden = !tp.key_url; if (tp.key_url) tl.href = tp.key_url;
   const voices = info.voices[tp.id] || [];

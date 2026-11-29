@@ -42,9 +42,10 @@ def _fake_speech_api(request: httpx.Request) -> httpx.Response:
 
 
 def test_voice_settings_defaults_and_shared_keys():
-    s = vc.VoiceSettings.from_local({"voice": {"stt": "nope", "tts": "edge", "tts_voice": " zh-CN-YunxiNeural "}})
+    s = vc.VoiceSettings.from_local({"voice": {"stt": "nope", "tts": "edge", "tts_voice": " zh-CN-YunxiNeural ",
+                                               "tts_v": 2}})
     assert s.stt == "local" and s.tts_voice == "zh-CN-YunxiNeural"      # 不认识的 → 默认的本机识别
-    s = vc.VoiceSettings.from_local({"voice": {"stt": "siliconflow", "stt_v": 2, "tts": "edge",
+    s = vc.VoiceSettings.from_local({"voice": {"stt": "siliconflow", "stt_v": 2, "tts": "edge", "tts_v": 2,
                                                "tts_voice": " zh-CN-YunxiNeural "}})
     r = vc.resolve(s, {"SILICONFLOW_API_KEY": "sk-sf"})
     # 和模型服务里的硅基流动共用同一个 Key
@@ -52,7 +53,7 @@ def test_voice_settings_defaults_and_shared_keys():
     assert r["tts"]["id"] == "edge" and r["tts"]["voice"] == "zh-CN-YunxiNeural"
     assert vc.problems(r) == []
     r = vc.resolve(vc.VoiceSettings(stt="groq"), {})
-    assert r["tts"]["voice"] == "zh-CN-XiaoxiaoNeural"
+    assert r["tts"]["voice"] == "zh-CN-XiaoxiaoNeural" and r["tts"]["instead_of"] == "local"   # 本机朗读没好：先用 Edge
     assert any("还没有填它的 Key" in p and "设置 → 语音对话" in p for p in vc.problems(r))
     r = vc.resolve(vc.VoiceSettings(stt="custom", tts="siliconflow"), {})
     probs = vc.problems(r)
@@ -110,7 +111,9 @@ def env(tmp_path):
 def test_voice_api_settings_and_problems(env):
     c = env["client"]
     info = c.get("/api/voice").json()
-    assert info["settings"]["stt"] == "local" and info["settings"]["tts"] == "edge"
+    assert info["settings"]["stt"] == "local" and info["settings"]["tts"] == "local"
+    assert info["tts_now"].startswith("微软 Edge") and "下载朗读模型" in info["tts_instead"]   # 本机朗读没好：先用 Edge
+    assert info["voice_now"] == "qwen3tts:sweet" and info["local_tts"]["models"]["voxcpm2"]["downloaded"] is False
     assert info["installed"] == HAS_VOICE and info["active"] is False
     assert info["problems"] and "本机语音识别还没准备好" in info["problems"][0]
     assert {v["id"] for v in info["voices"]["edge"]} >= {"zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural"}
@@ -996,7 +999,7 @@ def test_pick_a_voice_preview_use_clone_and_delete(tmp_path):
     r = c.post("/api/voice/preview", json={"tts": "siliconflow", "voice": "FunAudioLLM/CosyVoice2-0.5B:claire"})
     assert r.status_code == 200 and r.content[:4] == b"RIFF"
     assert seen["spoke"][-1]["voice"] == "FunAudioLLM/CosyVoice2-0.5B:claire" and seen["spoke"][-1]["input"] == vc.SAMPLE_LINE
-    assert c.get("/api/voice").json()["settings"]["tts"] == "edge"
+    assert c.get("/api/voice").json()["settings"]["tts"] == "local"
     assert c.post("/api/voice/preview", json={"tts": "siliconflow", "voice": "nope"}).status_code == 400
     # 用这个
     r = c.post("/api/voice/use", json={"tts": "siliconflow", "voice": "FunAudioLLM/CosyVoice2-0.5B:claire"}).json()
@@ -1189,3 +1192,86 @@ def test_voice_api_local_stt_status_and_prepare(env):
     c.post("/api/voice/settings", json={"stt": "siliconflow", "stt_key": "sk-1234", "tts": "edge"})
     v = c.post("/api/voice/settings", json={"stt": "local", "tts": "edge"}).json()["voice"]
     assert v["problems"] == [] and v["stt_now"].startswith("硅基流动")
+
+
+# ---------------------------------------------------------------- 本机朗读（#100）
+
+
+def test_local_tts_endpoints_prepare_and_reserve(env):
+    from conftest import TTS_PREPARED
+    c, st = env["client"], env["state"]
+    assert st.tts is not None and st.brain.voice_reserve == st.tts_reserve
+    assert st.tts_want() == "qwen3tts" and st.tts_reserve() == 0          # 默认就是本机朗读；还没下：不让显存
+    before = len(TTS_PREPARED)
+    r = c.post("/api/voice/local-tts")
+    if not HAS_VOICE:
+        assert r.status_code == 409 and "语音组件" in r.json()["detail"]      # 要先装语音组件
+        return
+    assert len(TTS_PREPARED) == before + 1 and "local_tts" in r.json()["voice"]
+    r = c.post("/api/voice/preview", json={"tts": "local", "voice": "voxcpm2:sweet"})
+    assert r.status_code == 409 and "准备本机朗读" in r.json()["detail"]
+    r = c.post("/api/voice/use", json={"tts": "local", "voice": "voxcpm2:whisper"}).json()
+    assert r["voice"]["settings"]["tts_voice"] == "voxcpm2:whisper" and r["voice"]["voice_now"] == "voxcpm2:whisper"
+    assert len(TTS_PREPARED) == before + 2                                 # 选了本机朗读、还没下：开始准备
+    assert st.tts_want() == "voxcpm2"
+    c.post("/api/voice/use", json={"tts": "edge", "voice": "zh-CN-XiaoyiNeural"})
+    assert st.tts_want() == "" and st.tts_reserve() == 0
+    assert c.post("/api/voice/use", json={"tts": "local", "voice": "nope:x"}).status_code == 400
+
+
+@needs_voice
+def test_local_tts_preview_starts_the_model_and_speaks(env):
+    import numpy as np
+
+    from yuandai import local_tts as lt
+    c, st = env["client"], env["state"]
+    t = st.tts
+    for part in ("model", "mmproj"):
+        p = t.path("qwen3tts", part)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "wb") as f:
+            f.truncate(lt.MODELS["qwen3tts"][part][1])
+    (t.root / "voices").mkdir(parents=True, exist_ok=True)
+    for v, *_ in lt.VOICES:
+        t.ref_path(v).write_bytes(lt.make_wav(b"\x00\x01" * 24000, 24000))
+    eng = env["tmp"] / "data" / "brain" / "engine" / "b12844"
+    eng.mkdir(parents=True, exist_ok=True)
+    from yuandai import local_brain as lb
+    (eng / lb.exe_name()).write_text("x")
+    t.engine = lambda: eng / lb.exe_name()
+    started, seen = [], []
+
+    class Proc:
+        pid, code = 99, None
+
+        def poll(self):
+            return self.code
+
+        def terminate(self):
+            self.code = 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    t.popen = lambda cmd, **kw: started.append(cmd) or Proc()
+
+    def handler(req):
+        if req.url.path == "/health":
+            return httpx.Response(200, json={"status": "ok"})
+        seen.append(json.loads(req.content))
+        return httpx.Response(200, content=(np.ones(24000, dtype=np.int16) * 500).tobytes(),
+                              headers={"content-type": "audio/pcm;rate=24000;encoding=signed-int;bits=16"})
+    t.transport = httpx.MockTransport(handler)
+    app_transport = httpx.MockTransport(handler)
+    import yuandai.voice_pipeline as vp
+    real = vp.make_tts
+    vp.make_tts = lambda tts, report, transport=None: real(tts, report, transport=app_transport)
+    try:
+        r = c.post("/api/voice/preview", json={"tts": "local", "voice": "qwen3tts:soft"})
+    finally:
+        vp.make_tts = real
+    assert r.status_code == 200, r.text
+    assert r.content[:4] == b"RIFF" and started and t.ready("qwen3tts")
+    assert seen[-1]["input"] == vc.SAMPLE_LINE and seen[-1]["speaker_ref_text"] == lt.REF_TEXT
+    assert t.target() == "qwen3tts"                                         # 试听完先开着一会儿（再听别的不用重新加载）
+    assert c.get("/api/voice").json()["settings"]["tts"] == "local"
