@@ -456,6 +456,66 @@ def test_small_fast_models_are_never_picked_over_a_capable_one(tmp_path):
     assert best["name"] == m["small"].name
 
 
+def real_gguf(path: Path, gb: float, arch="qwen3moe", label="", layers=48, hidden=2048, experts=128, used=8,
+              ffn=768, qtype=12, tokenizer=True, name="Some Model"):
+    """张量形状像真的（只有文件头，后面是稀疏的空白）：用来测“数出来的参数量”。"""
+    kv = [("general.architecture", 8, _s(arch)), ("general.name", 8, _s(name))]
+    if label:
+        kv.append(("general.size_label", 8, _s(label)))
+    kv += [(f"{arch}.block_count", 4, struct.pack("<I", layers)),
+           (f"{arch}.expert_count", 4, struct.pack("<I", experts)),
+           (f"{arch}.expert_used_count", 4, struct.pack("<I", used))]
+    if tokenizer:
+        kv.append(("tokenizer.ggml.model", 8, _s("gpt2")))
+    tensors = [("token_embd.weight", [hidden, 151936]), ("output.weight", [hidden, 151936])]
+    for i in range(layers):
+        tensors += [(f"blk.{i}.attn_{x}.weight", [hidden, hidden]) for x in ("q", "k", "v", "output")]
+        if experts > 1:
+            tensors += [(f"blk.{i}.ffn_{x}_exps.weight", [hidden, ffn, experts]) for x in ("gate", "up", "down")]
+        else:
+            tensors += [(f"blk.{i}.ffn_{x}.weight", [hidden, ffn]) for x in ("gate", "up", "down")]
+    out = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(kv))
+    for k, t, v in kv:
+        out += _s(k) + struct.pack("<I", t) + v
+    for t, dims in tensors:
+        out += _s(t) + struct.pack("<I", len(dims)) + b"".join(struct.pack("<Q", d) for d in dims) + struct.pack("<IQ", qtype, 0)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(out)
+        f.truncate(int(gb * 1024 ** 3))
+    return path
+
+
+def test_parameters_are_counted_from_the_tensors_not_the_name(tmp_path):
+    # 元数据照抄了原模型的“196B”，名字里也没写多大：数张量才知道其实约 30B（每次用约 3B），Q4_K 量化
+    p = real_gguf(tmp_path / "Inkling-2-Mini-Uncensored-AD-Q4_K.gguf", 15.4, label="196B-A3.1B")
+    info = lb.read_gguf(p)
+    assert info["quant"] == "Q4_K" and 29e9 < info["params"] < 32e9
+    a = lb.assess({"path": str(p), "name": p.name}, HW)
+    assert a["counted"] and 29 < a["total"] < 32 and 2.5 < a["active"] < 4 and 4 < a["bpw"] < 5
+    assert a["ability"] < 25                                            # 不会再把别的模型都比成“能力不够”
+    # 同一个模型，量化越狠能力打折越多
+    q3 = lb.assess({"path": str(real_gguf(tmp_path / "x-IQ3.gguf", 11.0, qtype=21)), "name": "x-IQ3.gguf"}, HW)
+    assert q3["ability"] < a["ability"]
+
+
+def test_image_models_without_a_vocabulary_are_not_chat_models(tmp_path):
+    flux = real_gguf(tmp_path / "flux1-schnell-Q4_K_M.gguf", 6.9, arch="flux", experts=0, tokenizer=False)
+    qie = real_gguf(tmp_path / "qwen-image-edit-2511-Q4_K_M.gguf", 12.0, arch="qwen_image", experts=0, tokenizer=False)
+    odd = real_gguf(tmp_path / "minimax_h3_image_pruned-Q4_K_M.gguf", 10.6, arch="minimax_h3", experts=0, tokenizer=False)
+    chat = real_gguf(tmp_path / "Qwen3-30B-A3B-Q4_K_M.gguf", 17.3)
+    found = [{"path": str(p), "name": p.name} for p in (flux, qie, odd, chat)]
+    rows = {r["name"]: r for r in lb.rank_models(found, HW)}
+    for p in (flux, qie, odd):
+        assert rows[p.name]["verdict"] == "no" and "画图" in rows[p.name]["why"]
+    assert rows[chat.name]["verdict"] == "best"
+
+
+def test_a_name_that_does_not_match_the_file_size_is_not_trusted():
+    a = lb.assess({"path": "x", "name": "Big-196B-Q4_K.gguf", "arch": "llama", "gb": 15.4, "experts": 0}, HW)
+    assert 20 < a["total"] < 35 and not a["counted"]
+
+
 def test_size_labels():
     assert lb._size_b("35B-A3B") == (35.0, 3.0)
     assert lb._size_b("Qwen2.5-0.5B-Instruct")[0] == 0.5
