@@ -2635,7 +2635,105 @@ function renderVoiceForm() {
   $("#v-tts-voice-text").value = s.tts === "custom" ? (s.tts_voice || "") : "";
   $("#v-stt-key").value = ""; $("#v-tts-key").value = "";
   updateVoiceForm(s.tts_voice);
+  renderVoicePick();
 }
+
+// ---------- 挑声音：每个声音点 ▶ 试听（不改设置），喜欢就“用这个” ----------
+const PICK_TTS = ["siliconflow", "edge"];          // 更像真人的放前面
+let pickAudio = null;
+
+function stopPickAudio() {
+  if (pickAudio) { pickAudio.pause(); URL.revokeObjectURL(pickAudio.src); pickAudio = null; }
+}
+
+async function playVoice(tts, voiceId, btn, result) {
+  stopPickAudio();
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = "…";
+  try {
+    const r = await fetch("/api/voice/preview", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tts, voice: voiceId }) });
+    if (!r.ok) {
+      let msg = `试听失败（${r.status}）`;
+      try { msg = (await r.json()).detail || msg; } catch (_) { /* ignore */ }
+      throw new Error(msg);
+    }
+    pickAudio = new Audio(URL.createObjectURL(await r.blob()));
+    await pickAudio.play().catch(() => {});
+    if (result) { result.textContent = ""; result.className = "test-result"; }
+  } catch (e) {
+    if (result) { result.textContent = e.message; result.className = "test-result neg"; }
+  } finally { btn.disabled = false; btn.textContent = old; }
+}
+
+function renderVoicePick() {
+  const info = voiceInfo, box = $("#voice-pick");
+  if (!box || !info) return;
+  box.innerHTML = "";
+  const s = info.settings;
+  const result = el("div", "test-result");
+  for (const pid of PICK_TTS) {
+    const prov = info.tts_providers.find((p) => p.id === pid);
+    const voices = info.voices[pid] || [];
+    if (!prov || !voices.length) continue;
+    const group = el("div", "voice-group");
+    group.append(el("div", "voice-group-name", prov.name));
+    let note = (info.notes || {})[pid] || "";
+    if (prov.key_env && !info.keys[prov.key_env]) note += " 还没填硅基流动的 Key：在上面“语音识别的 API Key”里填了，这里就能用。";
+    if (note) group.append(el("div", "hint", note));
+    for (const v of voices) {
+      const using = s.tts === pid && info.voice_now === v.id;
+      const row = el("div", "voice-row" + (using ? " using" : ""));
+      row.append(el("span", "voice-name", v.name + (v.custom ? "（你做的）" : "")));
+      const play = el("button", "ghost small", "▶ 试听"); play.type = "button";
+      play.addEventListener("click", () => playVoice(pid, v.id, play, result));
+      row.append(play);
+      if (using) row.append(el("span", "voice-using", "正在用"));
+      else {
+        const use = el("button", "primary small", "用这个"); use.type = "button";
+        use.addEventListener("click", async () => {
+          try {
+            const r = await api("/api/voice/use", { tts: pid, voice: v.id });
+            voiceInfo = r.voice; renderVoiceForm();
+            setVoiceResult(`换好了：${v.name}。下次打电话就用这个声音。` + (r.voice.problems.length ? "还差一步：" + r.voice.problems[0] : ""),
+              r.voice.problems.length ? "warn" : "ok");
+          } catch (e) { result.textContent = e.message; result.className = "test-result neg"; }
+        });
+        row.append(use);
+      }
+      if (v.custom) {
+        const del = el("button", "ghost small", "删掉"); del.type = "button";
+        del.addEventListener("click", async () => {
+          if (!confirm(`删掉“${v.name}”这个声音？`)) return;
+          try { const r = await api("/api/voice/clone/delete", { tts: pid, voice: v.id }); voiceInfo = r.voice; renderVoiceForm(); }
+          catch (e) { result.textContent = e.message; result.className = "test-result neg"; }
+        });
+        row.append(del);
+      }
+      group.append(row);
+    }
+    box.append(group);
+  }
+  box.append(result);
+}
+
+$("#vc-make").addEventListener("click", async () => {
+  const file = $("#vc-file").files[0], res = $("#vc-result"), btn = $("#vc-make");
+  if (!file) { res.textContent = "先选一个声音文件。"; res.className = "test-result warn"; return; }
+  btn.disabled = true; res.textContent = "正在做（要上传、听写，大概十几秒）…"; res.className = "test-result";
+  try {
+    const audio = await new Promise((ok, bad) => {
+      const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => bad(new Error("读不了这个文件")); fr.readAsDataURL(file);
+    });
+    const r = await api("/api/voice/clone", { name: $("#vc-name").value.trim(), text: $("#vc-text").value.trim(), audio });
+    voiceInfo = r.voice; renderVoiceForm();
+    res.textContent = `做好了：“${r.name}”（用了 ${r.secs} 秒${r.cut ? "，太长只用了前面" : ""}；听写的是“${r.text.slice(0, 40)}”）。` +
+      "在上面列表里点 ▶ 听听，喜欢就点“用这个”。";
+    res.className = "test-result ok";
+    $("#vc-file").value = ""; $("#vc-name").value = ""; $("#vc-text").value = "";
+  } catch (e) { res.textContent = e.message; res.className = "test-result neg"; }
+  finally { btn.disabled = false; }
+});
 
 function updateVoiceForm(voiceValue) {
   const info = voiceInfo;

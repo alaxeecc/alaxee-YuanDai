@@ -24,6 +24,7 @@ import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
+from dataclasses import replace as dc_replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -1623,7 +1624,20 @@ class VoicePatchIn(BaseModel):
 
 
 class VoicePreviewIn(BaseModel):
-    text: str = "你好，我是远黛。这是现在选的声音。"
+    text: str = ""       # 空 = 说一句像她平时打电话那样的话（voice.SAMPLE_LINE）
+    tts: str = ""        # 挑声音时试听别的（不保存）：哪家
+    voice: str = ""      # 哪个声音
+
+
+class VoiceCloneIn(BaseModel):
+    name: str = ""
+    audio: str           # data:audio/…;base64,…
+    text: str = ""       # 这段声音说的是什么（不写就听写）
+
+
+class VoiceUseIn(BaseModel):
+    tts: str
+    voice: str
 
 
 PI_CONFIRMED_PAGE = """<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>远黛 · 云端记忆</title>
@@ -2594,7 +2608,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def voice_save(body: VoiceIn):
         s = vc.VoiceSettings(stt=body.stt, stt_base_url=body.stt_base_url.strip(), stt_model=body.stt_model.strip(),
                              tts=body.tts, tts_voice=body.tts_voice.strip(), tts_base_url=body.tts_base_url.strip(),
-                             tts_model=body.tts_model.strip())
+                             tts_model=body.tts_model.strip(), custom_voices=_voice_settings().custom_voices)
         if s.stt not in {p["id"] for p in vc.STT_PROVIDERS}:
             raise HTTPException(400, f"不认识的语音识别服务：{s.stt}")
         if s.tts not in {p["id"] for p in vc.TTS_PROVIDERS}:
@@ -2607,9 +2621,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             env_name = next(p["key_env"] for p in providers if p["id"] == pid)
             if key.strip() and env_name:
                 cfg.write_env_value(st.env_path, env_name, key.strip())
-        local = cfg.read_local_settings(st.local_path)
-        local["voice"] = s.to_local()
-        cfg.write_local_settings(local, st.local_path)
+        _save_voice_settings(s)
         return {"ok": True, "voice": _voice_info()}
 
     def _voice_resolved() -> dict:
@@ -2621,19 +2633,74 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(409, "语音组件还没装好（缺少：" + "、".join(inst["missing"]) + "）。"
                                      "请在“设置 → 语音对话”里点“安装语音组件”（约 80 MB）。")
 
+    def _save_voice_settings(s: vc.VoiceSettings) -> None:
+        local = cfg.read_local_settings(st.local_path)
+        local["voice"] = s.to_local()
+        cfg.write_local_settings(local, st.local_path)
+
+    def _known_voice(s: vc.VoiceSettings, tts: str, voice: str) -> bool:
+        return any(v["id"] == voice for v in vc.voices_for(s).get(tts, []))
+
     @app.post("/api/voice/preview")
     async def voice_preview(body: VoicePreviewIn):
         _need_voice_installed()
-        r = _voice_resolved()
+        s = _voice_settings()
+        if body.tts:                       # 挑声音：试听列表里的某一个，不改设置
+            if body.tts not in {p["id"] for p in vc.TTS_PROVIDERS} or not _known_voice(s, body.tts, body.voice):
+                raise HTTPException(400, "没有这个声音")
+            s = dc_replace(s, tts=body.tts, tts_voice=body.voice)
+        r = vc.resolve(s, st.env_values())
         probs = [p for p in vc.problems(r) if "语音合成" in p]
         if probs:
             raise HTTPException(400, probs[0])
         from .voice_pipeline import preview_tts
+        text = body.text.strip()[:200] or vc.SAMPLE_LINE
         try:
-            wav = await preview_tts(r["tts"], body.text.strip()[:200] or VoicePreviewIn().text, transport=voice_transport)
+            wav = await preview_tts(r["tts"], text, transport=voice_transport)
         except RuntimeError as e:
             raise HTTPException(502, str(e)) from e
         return Response(wav, media_type="audio/wav")
+
+    @app.post("/api/voice/use")
+    def voice_use(body: VoiceUseIn):
+        """挑声音：用这个（换成这家、这个声音，别的设置不动）。"""
+        s = _voice_settings()
+        if body.tts not in {p["id"] for p in vc.TTS_PROVIDERS} or not _known_voice(s, body.tts, body.voice):
+            raise HTTPException(400, "没有这个声音")
+        s.tts, s.tts_voice = body.tts, body.voice
+        _save_voice_settings(s)
+        return {"ok": True, "voice": _voice_info()}
+
+    @app.post("/api/voice/clone")
+    async def voice_clone(body: VoiceCloneIn):
+        """用他找的一段声音做她的声音（硅基流动），做好就加进“挑声音”的列表（先不换，他试听了再决定）。"""
+        from . import voice_clone as vcl
+        s = _voice_settings()
+        key = st.env_values().get(vc.tts_provider(vc.CLONE_PROVIDER)["key_env"], "").strip()
+        try:
+            made = await vcl.make_voice(body.audio, body.text, key, transport=voice_transport)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(400, vcl.explain(e)) from e
+        name = " ".join(body.name.split())[:30] or f"我的声音 {len(s.custom_voices) + 1}"
+        s.custom_voices = ([v for v in s.custom_voices if v["id"] != made["id"]] + [{"id": made["id"], "name": name}])[-vc.CLONE_MAX:]
+        _save_voice_settings(s)
+        return {"ok": True, "id": made["id"], "name": name, "secs": made["secs"], "cut": made["cut"], "text": made["text"],
+                "voice": _voice_info()}
+
+    @app.post("/api/voice/clone/delete")
+    async def voice_clone_delete(body: VoiceUseIn):
+        from . import voice_clone as vcl
+        s = _voice_settings()
+        if not any(v["id"] == body.voice for v in s.custom_voices):
+            raise HTTPException(404, "没有这个声音")
+        s.custom_voices = [v for v in s.custom_voices if v["id"] != body.voice]
+        if s.tts_voice == body.voice:      # 正在用的被删了：换回硅基流动默认的声音
+            s.tts_voice = ""
+        _save_voice_settings(s)
+        key = st.env_values().get(vc.tts_provider(vc.CLONE_PROVIDER)["key_env"], "").strip()
+        if key:
+            await vcl.delete(body.voice, key, transport=voice_transport)
+        return {"ok": True, "voice": _voice_info()}
 
     def _voice_brain():
         from .voice_pipeline import Brain, BrainBusy
