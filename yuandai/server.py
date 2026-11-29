@@ -1334,6 +1334,10 @@ def away_text(secs: float) -> str:
 
 # ---------------------------------------------------------------- 请求格式
 
+class PlatformApproveIn(BaseModel):
+    secrets: dict[str, str] = {}      # {变量名: 他贴的 Token}
+
+
 class CatalogAddIn(BaseModel):
     secret: str = ""        # 平台账号那几项：他粘贴的 Token（核对后存进 .env，不写进 mcp.json）
 
@@ -3805,6 +3809,61 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         forgot = bool(item.get("secret")) and cfg.remove_env_value(st.env_path, item["secret"]["env"])
         st.extensions.mcp.reload(wait=True)
         return _catalog() | {"ok": True, "message": f"拿掉了“{item['name']}”" + ("，Token 也从这台电脑上删掉了" if forgot else "")}
+
+    # ---------- 她请他接入的平台（platforms.py）：卡片上贴 Token、同意 / 不要 ----------
+
+    def _platforms():
+        return getattr(st.agent, "platforms", None) if st.agent is not None else None
+
+    def _platform_view() -> dict:
+        p = _platforms()
+        return {"asks": p.pending() if p else [], "owned": p.owned() if p else []}
+
+    @app.get("/api/platforms")
+    def platforms_list():
+        return _platform_view()
+
+    @app.post("/api/platforms/{ask_id}/approve")
+    def platform_approve(ask_id: str, body: PlatformApproveIn | None = None):
+        p = _platforms()
+        if p is None:
+            raise HTTPException(404, "没有这张卡片")
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完再点")
+        ask = next((a for a in p.pending() if a["id"] == ask_id), None)
+        if ask is None:
+            raise HTTPException(404, "这张卡片已经处理过了")
+        _confirm(f"让远黛接入 {ask['title']}" + ("（会在你电脑上运行程序）" if ask["command"] else ""))
+        try:
+            r = p.approve(ask_id, (body.secrets if body else {}))
+        except KeyError as e:
+            raise HTTPException(404, "没有这张卡片") from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return _platform_view() | r
+
+    @app.post("/api/platforms/{ask_id}/reject")
+    def platform_reject(ask_id: str):
+        p = _platforms()
+        try:
+            r = p.reject(ask_id) if p else None
+        except (KeyError, ValueError) as e:
+            raise HTTPException(404, "这张卡片已经处理过了") from e
+        if r is None:
+            raise HTTPException(404, "没有这张卡片")
+        return _platform_view() | r
+
+    @app.post("/api/platforms/owned/{name}/remove")
+    def platform_remove(name: str):
+        p = _platforms()
+        if p is None:
+            raise HTTPException(404, "没有这个平台")
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完再改")
+        msg = p.disconnect(name)
+        if msg.startswith("错误："):
+            raise HTTPException(404, msg.removeprefix("错误："))
+        return _platform_view() | {"ok": True, "message": msg.replace("他电脑", "这台电脑")}
 
     @app.post("/api/ext/runtime/{kind}")
     def ext_runtime(kind: str):

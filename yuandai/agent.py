@@ -440,6 +440,21 @@ class Agent:
         from .reminders import Reminders, register_reminder_tools
         self.reminders = Reminders(settings.data_dir / "reminders.json", clock=lambda: self.now())
         register_reminder_tools(self.tools, self.reminders)
+        # 她自己接平台（platforms.py）：她找好官方 MCP、写好配置，他在界面卡片上贴 Token、同意了才接上
+        self.platforms = None
+        mcp = getattr(extensions, "mcp", None)
+        if mcp is not None:
+            from . import config as cfg
+            from .platforms import Platforms, register_platform_tools
+
+            def env_values(mcp=mcp) -> dict:
+                import os as _os
+                env = cfg.read_env_file(mcp.env_path) if mcp.env_path else {}
+                env.update(_os.environ if mcp.environ is None else mcp.environ)
+                return env
+            self.platforms = Platforms(settings.data_dir, lambda: extensions.mcp, mcp.env_path or cfg.DEFAULT_ENV_PATH,
+                                       env_values, lambda: bool(getattr(self.settings, "allow_shell", False)))
+            register_platform_tools(self.tools, self.platforms)
         # 她自己的赚钱项目（ventures.py）：聊天时能看、能开、按他说的暂停/继续；做项目在服务里（AppState.ventures_once）
         from .ventures import Ventures, register_chat_tools
         self.ventures = Ventures(settings.data_dir / "ventures", clock=lambda: self.now(), notify=self._venture_notify)
@@ -659,6 +674,13 @@ class Agent:
                 out, lead = lead + reminders.note(), "\n\n"
             except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
                 pass
+        platforms = getattr(self, "platforms", None)        # 她请他接入的平台：等确认的、他刚处理完的（platforms.py）
+        try:
+            block = platforms.note() if platforms is not None else ""
+        except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
+            block = ""
+        if block:
+            out, lead = out + lead + block, "\n\n"
         ventures = getattr(self, "ventures", None)          # 她自己在做的项目（ventures.py）：没有就是空的
         block = ventures.note() if ventures is not None else ""
         if block:

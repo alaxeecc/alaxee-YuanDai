@@ -383,6 +383,29 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("结果是 5")), 15000, "MCP 工具结果没有出现");
     });
 
+    await step("对话：她自己接平台——弹卡片、贴 Token、同意、设置里能拿掉", async () => {
+      await page.type("#input", "帮我接上示例平台");
+      await page.click("#send");
+      await waitFor(async () => visible("#platform-asks .platform-ask"), 15000, "她提了接入申请，但对话框下面没有卡片");
+      const card = await text("#platform-asks");
+      expect(card.includes("她想接入 示例平台") && card.includes("mcp.example.invalid") && card.includes("生成 Token"),
+        "卡片内容不对：" + card.slice(0, 200));
+      expect(await page.$eval("#platform-asks input", (i) => i.type) === "password", "Token 框应该是密码框");
+      await page.click("#platform-asks .pa-foot .primary");
+      await waitFor(async () => (await text("#toast")).includes("先粘贴"), 3000, "没贴 Token 时没有提示");
+      await page.type("#platform-asks input", "tok_example_e2e_123");
+      await page.click("#platform-asks .pa-foot .primary");
+      await waitFor(async () => (await text("#platform-asks")).includes("让她接着做"), 40000,
+        "同意后没有结果：" + (await text("#platform-asks")).slice(0, 200));
+      await page.click("#platform-asks .platform-ask.done .ghost");
+      await waitFor(async () => !(await visible("#platform-asks")), 3000, "点“知道了”卡片没收起");
+      await nav("settings", "ext");
+      await waitFor(async () => (await text("#platform-owned")).includes("示例平台"), 5000, "设置里没有她接入的平台");
+      await page.click("#platform-owned button");
+      await waitFor(async () => (await text("#platform-owned")).includes("还没有"), 15000, "拿掉没有生效");
+      await nav("chat");
+    });
+
     await step("对话：MCP 工具返回的截图直接显示在工具记录里", async () => {
       await page.type("#input", "帮我截个图");
       await page.click("#send");

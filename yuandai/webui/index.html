@@ -133,6 +133,7 @@
             <span id="voice-state">正在连接…</span>
             <small class="hint">直接说话就行；远黛说话时你开口，她会停下来听你说。用扬声器外放时，打断她的那句话可能混进她的声音听不清，戴耳机最灵敏、最准。</small>
           </div>
+          <div id="platform-asks" class="platform-asks" hidden></div>
           <div id="pending-images" class="pending-images" hidden></div>
           <form id="composer" class="composer">
             <input type="file" id="image-file" multiple hidden>
@@ -797,6 +798,11 @@
           <div id="catalog-runtime" class="catalog-runtime" hidden></div>
           <div id="catalog-list" class="catalog-list"></div>
           <p class="hint" id="catalog-result"></p>
+        </div>
+        <div class="card" id="platforms-card">
+          <h3>她接入的平台 <span class="hint">你跟她说“帮我接上 Notion / 飞书 / 高德……”，她会自己去找官方的接法，对话框下面弹出卡片，你贴上 Token、点同意就接上了。</span></h3>
+          <div id="platform-owned" class="memory-list"></div>
+          <p class="hint" id="platform-result"></p>
         </div>
         <h4 class="pane-sub">自己装</h4>
         <p class="pane-intro">在 GitHub 上看到别的 Skill 或 MCP 服务，也可以自己装。两者和用哪个模型无关，换模型不用重新设置。</p>
