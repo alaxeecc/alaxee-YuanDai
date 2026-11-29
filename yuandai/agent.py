@@ -18,7 +18,7 @@ from typing import Any, Callable
 from .config import Settings
 from .documents import MAX_FILES
 from .context import Compactor, default_budget
-from .expressive import split_media
+from .expressive import maybe_media, media_at_start, split_media
 from .gestures import _LINE as GESTURE_LINE, CLOSERS as STAGE_CLOSERS, OPENERS as STAGE_OPENERS, split_gesture, stage_at_start
 from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, as_him, day_label, format_memory_prompt, week_calendar,
                      is_denied, select_episodes, select_for_prompt, select_lessons, superseded_ids)
@@ -214,7 +214,7 @@ class ThinkingRelay:
 
 
 class SpokenStream:
-    """边写边传的回答 → 能直接说出来的文字片段：去掉开头的 <think>…</think> 和【动作：…】标记。
+    """边写边传的回答 → 能直接说出来的文字片段：去掉开头的 <think>…</think>、【动作：…】标记、舞台说明和【语音】【表情包】【图片】标记。
 
     结果和一次性返回时 strip_thinking + split_gesture 处理后的回答一致（只是分成了很多段）。
     """
@@ -268,12 +268,18 @@ class SpokenStream:
                 self.buf = self.buf[k:]
                 continue
             m = GESTURE_LINE.match(self.buf)
-            n = m.end() if m else stage_at_start(self.buf)      # 【动作：笑】或者舞台说明（【笑】（挥手）*叹气*）：不念
+            # 【动作：笑】、舞台说明（【笑】（挥手）*叹气*）、【语音】【表情包：…】【图片：…】：都不念、不显示
+            media = 0 if m else media_at_start(self.buf)
+            if media and media == len(self.buf.rstrip(" \t")) and not final:
+                return                              # 标记刚写完：等下一个字，后面紧跟的换行一起去掉
+            n = m.end() if m else (stage_at_start(self.buf) or media)
             if n:
                 self.buf = self.buf[n:]
                 if not self.started:
                     self.buf = self.buf.lstrip()
                 continue
+            if not final and maybe_media(self.buf):
+                return                              # 可能是还没写完的【图片：…】（可以很长）：等它写完
             if final or len(self.buf) > 20 or any(c in self.buf[1:] for c in STAGE_CLOSERS + "\n"):
                 self._out(self.buf[0])              # 不是动作标记：原样说
                 self.buf = self.buf[1:]

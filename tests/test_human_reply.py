@@ -43,3 +43,18 @@ def test_she_is_told_to_show_feelings_in_words(tmp_path):
                   llm=MockLLM([{"content": "【笑】\n哈哈，你又来了。\n【挥手】"}]))
     r = agent.chat("嗨")
     assert r.answer == "哈哈，你又来了。" and agent.history[-1]["content"] == "哈哈，你又来了。"
+
+
+def test_she_does_not_show_or_read_media_markers_while_typing():
+    """【语音】【表情包：…】【图片：…】边写边出来时就去掉（以前要等写完，聊天框和语音里会先冒出来）。"""
+    from yuandai.expressive import split_media
+    for x in ("【语音】\n晚安呀，早点睡", "好呀【表情包：开心】", "给你看【图片：C:/Users/me/Pictures/2026/海边日落那张.jpg】\n好看吧",
+              "【注意】别忘了", "[语音条]来啦", "我发个语音给你", "【笑】\n【表情包：得意】哼哼"):
+        out = []
+        sp = SpokenStream(out.append)
+        for ch in x:
+            sp.feed(ch)
+        sp.end()
+        want = split_media(split_gesture(x)[0])[0].strip()
+        assert "".join(out).strip() == want, (x, out)
+        assert not any(w in "".join(out) for w in ("【语音", "表情包", "【图片", "[语音"))

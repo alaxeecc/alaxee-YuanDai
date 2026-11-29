@@ -151,7 +151,7 @@ class Sharer:
     # ----------------------------------------------------- 让她想想怎么说
     def messages(self, agent, urges: list[dict], present_since: float | None = None, back_note: str = "",
                  first: bool = False) -> list[dict]:
-        """back_note：摄像头刚看到你（“用户刚回到电脑前（离开了大约 40 分钟）”），没有就是空的。
+        """back_note：摄像头刚看到你（“他刚回到电脑前（离开了大约 40 分钟）”），没有就是空的。
         first：不是离开后回来，是摄像头刚打开时你本来就在（back_note 里写着上次说话是多久以前）。"""
         now = self.clock()
         about = []
@@ -167,7 +167,7 @@ class Sharer:
             past.append(f"- {time.strftime('%m-%d %H:%M', time.localtime(r['t']))}：“{r['text'][:80]}”（{replied}）")
         back = present_since is not None and now - present_since < 120
         if not urges:      # 没有想说的事，只是你刚回来（摄像头看到的）
-            lines = ["（这条不是用户发的，是远黛程序给你的提示，用户看不到。）",
+            lines = ["（这条不是他发的，是远黛程序给你的提示，他看不到。）",
                      f"{back_note}，现在没有在跟你说话。"]
             if past:
                 lines += ["你之前主动说过：", *past]
@@ -184,8 +184,8 @@ class Sharer:
             ]
             return self._wrap(agent, lines, back_note)
         lines = [
-            "（这条不是用户发的，是远黛程序给你的提示，用户看不到。）",
-            (back_note or ("用户刚回到远黛的页面" if back else "用户在远黛的页面上")) + "，现在没有在跟你说话。"
+            "（这条不是他发的，是远黛程序给你的提示，他看不到。）",
+            (back_note or ("他刚回到远黛的页面" if back else "他在远黛的页面上")) + "，现在没有在跟你说话。"
             "你在自己房间里时想跟用户说这些（还没说）：",
             *about,
         ]
@@ -209,8 +209,9 @@ class Sharer:
         now = getattr(agent, "now", time.time)()
         context = short_context(agent.history, now)          # 标好时间，从用户的话开始（有的接口要求）
         gap = gap_note(agent.history, now, proactive=True)
+        from .memory import as_him                 # 她看到的说明里不出现“用户”（#75；她会跟着叫）
         return ([{"role": "system", "content": agent.system_prompt(query=query)}] + context
-                + [{"role": "user", "content": "\n".join(lines + ([gap] if gap else []))}])
+                + [{"role": "user", "content": as_him("\n".join(lines + ([gap] if gap else [])))}])
 
     @staticmethod
     def parse(content: str) -> tuple[str, str, bool]:

@@ -478,13 +478,13 @@ class AppState:
         if not b or now - b["at"] > 120:
             return ""
         if not b.get("first"):
-            return f"用户刚回到电脑前（离开了{away_text(b['away'])}）"
+            return f"他刚回到电脑前（离开了{away_text(b['away'])}）"
         sh_ = self.sharer
         if sh_ is None or not sh_.state_path.exists():
             last = "你们还没说过话"
         else:
             last = f"上次跟你说话是{away_text(max(0.0, now - sh_.last_user_at))}以前"
-        return f"你刚看到用户在电脑前（他不是离开后回来，是本来就在；{last}）"
+        return f"你刚看到他在电脑前（他不是离开后回来，是本来就在；{last}）"
 
     def back_pending(self, now: float | None = None) -> bool:
         """你刚回来、她还没反应过（说了或想了想没说都算反应过）。"""
