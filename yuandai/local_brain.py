@@ -94,6 +94,9 @@ MEMORY_ERROR = re.compile(r"outofdevicememory|out of memory|failed to allocate|u
 TURN_BAD = 40.0            # 不知道他能等多久时（没接 patience）：一句平常的话要这么多秒以上算太慢
 DOCTOR_GAP = 12 * 3600     # 同一个问题自己想办法，隔这么久才再想一次（想过的办法和结果都记着）
 DOCTOR_PER_DAY = 4
+RETUNE_DAYS = 7            # 设置试完以后隔这么久再试一轮（驱动、引擎、别的程序都可能变了）
+RETUNE_VRAM = 2.0          # 开模型时空着的显存比上一轮试的时候多 / 少这么多 GB（UE 关了 / 开了）：重新试一轮
+AWAY_KEEP = 40             # “你不在时她做的”留几条
 # llama-server 每答完一次在运行记录里写的速度（真实聊天的，比测速更说明问题）
 LIVE_PROMPT = re.compile(r"prompt eval time\s*=\s*[\d.]+\s*ms\s*/\s*(\d+)\s*tokens.*?([\d.]+)\s*tokens per second")
 LIVE_EVAL = re.compile(r"(?<!prompt )eval time\s*=\s*[\d.]+\s*ms\s*/\s*(\d+)\s*tokens.*?([\d.]+)\s*tokens per second")
@@ -1101,6 +1104,8 @@ class LocalBrain:
         self.closing = False                     # 远黛要退出 / 重启了：不再开模型（后台还在试速度的线程也不行）
         self.killer = kill_pid                   # 测试里换掉
         self.leftover = ""                       # 开之前发现、结束掉的上次留下的引擎（设置页看）
+        self.away_for: Callable[[], float] | None = None   # 他多久没说话了（秒；server 接上），设置页说还要等多久
+        self.idle_why = ""                       # 他不在、她却什么都没试的原因（设置页看）
         self._scan_done = False
         self._retry_at = 0.0
         self.patience_fn: Callable[[], float] | None = None   # 他聊天时能等多少秒（patience.py，从他的反应学的）
@@ -2087,8 +2092,8 @@ class LocalBrain:
         if self.conf().mtp and self.can_mtp():
             out.append(replace(base, mtp=True, parallel=1))
         out += [replace(p, ubatch=2048) for p in list(out)]
-        if self.underperforming():
-            # 比这台电脑该有的慢很多：一样一样排除——哪种计算落到了 CPU 上、显存是不是被挤到了共享内存里
+        if self.underperforming() or self.too_slow():
+            # 比这台电脑该有的慢很多 / 比他能等的慢：一样一样排除——哪种计算落到了 CPU 上、显存是不是被挤到了共享内存里
             one = replace(base, mtp=False, parallel=1)
             if not base.safe and base.kv == "q8_0":
                 out.append(replace(one, kv="f16"))         # 压缩的缓存在有的显卡上没有快的算法
@@ -2109,12 +2114,17 @@ class LocalBrain:
         """把几种设置各跑一遍、测速度，留下最快的（他回来了就停，用目前最好的）。"""
         key = self.tune_key()
         rec = self._state.setdefault("tune", {}).setdefault(key, {})
+        stale = self._round_stale(rec)
+        if stale:
+            self._new_round(rec, stale)
+        rec.setdefault("vram_free", (self.vram or {}).get("free"))
+        since = float(rec.get("round") or 0)
         base = self.profile or self.initial_profile()
         results = rec.setdefault("results", [])
         self.tuning = True
         try:
             for prof in self.tune_candidates(base):
-                if any(r.get("profile") == asdict(prof) for r in results):
+                if any(r.get("profile") == asdict(prof) and float(r.get("at") or 0) >= since for r in results):
                     continue
                 if not self.idle() or not self.conf().enabled:
                     self.note = "他回来了，先不试了"
@@ -2124,17 +2134,21 @@ class LocalBrain:
                     self.stop()
                     self.start(wait=True, prof=prof)
                 if self.status != READY or self.profile != prof:
-                    results.append({"profile": asdict(prof), "failed": True})
+                    results.append({"profile": asdict(prof), "failed": True, "at": time.time()})
+                    self.away(f"试了设置“{prof.name()}”：开不起来")
                     continue
                 try:
-                    results.append({"profile": asdict(prof), **self.bench()})
+                    one = self.bench()
+                    results.append({"profile": asdict(prof), **one, "at": time.time()})
+                    self.away(f"试了设置“{prof.name()}”：每秒写 {one['write']:.0f} 字，一句约 {one['turn']:.0f} 秒")
                 except Exception as e:  # noqa: BLE001
-                    results.append({"profile": asdict(prof), "failed": True, "error": str(e)[:200]})
+                    results.append({"profile": asdict(prof), "failed": True, "error": str(e)[:200], "at": time.time()})
                 self._save_state()
-            ok = [r for r in results if not r.get("failed") and r.get("turn")]
+            ok = [r for r in results if not r.get("failed") and r.get("turn") and float(r.get("at") or 0) >= since]
+            ok = ok or [r for r in results if not r.get("failed") and r.get("turn")]
             if ok:
                 rec["best"] = min(ok, key=lambda r: r["turn"])["profile"]
-            tried = {json.dumps(r.get("profile"), sort_keys=True) for r in results}
+            tried = {json.dumps(r.get("profile"), sort_keys=True) for r in results if float(r.get("at") or 0) >= since}
             if all(json.dumps(asdict(p), sort_keys=True) in tried for p in self.tune_candidates(base)):
                 rec["done"] = time.time()          # 都试过了（没试完的下次他不在时接着试）
             self._save_state()
@@ -2281,6 +2295,13 @@ class LocalBrain:
             # 现在这个慢得没法用：排第一的试过了也不行，就按顺序试别的能力够的（没实测过的）
             return next((r for r in rows if r["verdict"] in ("best", "ok") and str(Path(r["path"])).lower() != here
                          and fresh(r) and not self.measured(r["path"])), None)
+        # 找最优解：比现在这个聪明、估计也许他等得起的（估的不准，实际跑一下才知道）
+        mine = next((r for r in rows if str(Path(r["path"])).lower() == here), None)
+        if mine is not None and mine.get("ability"):
+            return next((r for r in rows if r["verdict"] in ("best", "ok", "slow") and str(Path(r["path"])).lower() != here
+                         and float(r.get("ability") or 0) > float(mine["ability"]) * 1.05
+                         and float(r.get("turn_est") or 1e9) <= self.wait_ok() * 1.5
+                         and fresh(r) and not self.measured(r["path"])), None)
         return None
 
     def try_model(self, cand: dict, urgent: bool = False) -> bool:
@@ -2310,6 +2331,13 @@ class LocalBrain:
                 except Exception:  # noqa: BLE001
                     real = None
             better = bool(real and (not prev_real.get("turn") or real["turn"] < prev_real["turn"] * 0.8))
+            if real and not better and self.found:
+                # 没更快，但按最优解（他等得起的里面最聪明的）实测以后排第一的就是它：也留下
+                top = pick_model(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok())
+                better = bool(top and str(Path(top["path"])).lower() == str(Path(cand["path"])).lower()
+                              and real["turn"] <= self.wait_ok())
+            self.away(f"试了模型 {name}：" + (f"每秒写 {real['write']:.0f} 字，一句约 {real['turn']:.0f} 秒，"
+                                            + ("换成它了" if better else "不如原来的，换回去了") if real else "开不起来，换回去了"))
             if better:
                 self._state["model"], self._state["pick_v"] = cand["path"], PICK_V
                 self._save_state()
@@ -2473,13 +2501,41 @@ class LocalBrain:
         self._save_state()
         return f"试了“{prof.name()}”：" + (f"一句约 {one['turn']:.0f} 秒，没更快，改回去了" if one else "开不起来，改回去了")
 
+    def away(self, what: str) -> None:
+        """记一条“你不在时她做的”（设置页看；他回来能知道她试了什么、结果怎样）。"""
+        log = self._state.setdefault("away", [])
+        log.append({"at": time.time(), "what": what})
+        del log[:-AWAY_KEEP]
+        self._save_state()
+
+    def _round_stale(self, rec: dict) -> str:
+        """这个模型的设置该重新试一轮的原因（空 = 不用）。"""
+        if not rec.get("done"):
+            return ""
+        if time.time() - float(rec["done"]) > RETUNE_DAYS * 86400:
+            return f"上一轮是 {RETUNE_DAYS} 天前试的"
+        v, then = (self.vram or {}).get("free"), rec.get("vram_free")
+        if v is not None and then is not None and abs(float(v) - float(then)) >= RETUNE_VRAM:
+            return f"空着的显存变了（上次 {float(then):g} GB，现在 {float(v):g} GB）"
+        return ""
+
+    def _new_round(self, rec: dict, why: str) -> None:
+        rec.pop("done", None)
+        rec["round"] = time.time()
+        rec["vram_free"] = (self.vram or {}).get("free")
+        self.away(f"重新试一轮设置：{why}")
+
     def tuned(self) -> bool:
         rec = (self._state.get("tune") or {}).get(self.tune_key()) or {}
         if not rec.get("done"):
             return False
-        if self.underperforming() and self.profile is not None:
+        if self._round_stale(rec):
+            return False
+        if (self.underperforming() or self.too_slow()) and self.profile is not None:
             # 试完以后才发现比该有的慢很多：多出来的那几种（缓存不压缩、不用 flash attention……）还没试过就接着试
-            tried = {json.dumps(r.get("profile"), sort_keys=True) for r in rec.get("results", [])}
+            since = float(rec.get("round") or 0)
+            tried = {json.dumps(r.get("profile"), sort_keys=True) for r in rec.get("results", [])
+                     if float(r.get("at") or 0) >= since}
             return all(json.dumps(asdict(p), sort_keys=True) in tried for p in self.tune_candidates(self.profile))
         return True
 
@@ -2498,6 +2554,7 @@ class LocalBrain:
             return self.status
         heavy = self.heavy.running() if (self.heavy is not None and c.yield_to_heavy) else ""
         if heavy:
+            self.idle_why = f"{heavy} 开着：模型让出了显卡，这时候没法试"
             if self.status != YIELDED:
                 self.stop(YIELDED)
                 self.error = f"{heavy} 开着"
@@ -2539,6 +2596,11 @@ class LocalBrain:
                 self._state["mtp_engine_at"] = time.time()
                 self._save_state()
                 self.download_engine()               # 模型带 MTP、引擎太老：下新的（下好了他不在时换上）
+            if self.status == READY and not self.idle():
+                gone = self.away_for() if self.away_for else None
+                self.idle_why = ("她正在回答" if self.busy() else
+                                 f"你 {gone / 60:.0f} 分钟前还在说话：离开 {TUNE_IDLE // 60} 分钟以上她才试（试的时候要重开模型）"
+                                 if gone is not None else "")
             if self.status == READY and self.idle():
                 if self._args_used and self.engine_path() and str(self.engine_path()) != self._args_used[0] \
                         and not self.busy():
@@ -2600,6 +2662,7 @@ class LocalBrain:
 
     def _idle_work(self) -> None:
         """他不在：没试过速度就试；有更合适的模型没试过就试一下；引擎一周没查就查一下新版，下好了换上（换了引擎会再试一次速度）。"""
+        self.idle_why = ""
         cand = self.trial_target()
         if cand is not None and self.too_slow():       # 现在这个慢得没法用：先换模型，别在它身上细调（一轮要好几分钟）
             self._bg(lambda: self.try_model(cand))
@@ -2610,6 +2673,10 @@ class LocalBrain:
         if cand is not None:
             self._bg(lambda: self.try_model(cand))
             return
+        rec = self._rec()
+        self.idle_why = ("现在这个模型的设置都试过了" + (f"（最快的是“{as_profile(rec['best']).name()}”）" if rec.get("best") else "")
+                         + "，别的能力够的模型也都试过了，或者不会比现在的好；"
+                         + f"{RETUNE_DAYS} 天后或者空着的显存变了（比如关了 UE）她会再试一轮")
         if self.conf().engine or self.job.get("running"):
             return
         if time.time() - float(self._state.get("engine_checked", 0)) > ENGINE_CHECK:
@@ -2619,6 +2686,8 @@ class LocalBrain:
 
             def update(job: dict) -> None:
                 self._download_engine(job)
+                if self.engine_path() != before:
+                    self.away(f"下好了新的引擎（{self._engine_label()}），换上后会重新试速度")
                 if self.engine_path() != before and self.idle():
                     self.restart()
             self._job("engine", update, wait=False)
@@ -2648,7 +2717,8 @@ class LocalBrain:
                 "lean": int(rec.get("lean") or 0), "vram": self.vram or None,
                 "think_cap": self.think_cap() if self.model else None, "too_slow": self.too_slow(),
                 "slow": self.slow_info() if self.model and self.too_slow() else None,
-                "leftover": self.leftover, "placement": self.placement or None, "ram_free": self.ram_free_now() if self.model else 0, "lag": self.lag() if self.model else None,
+                "leftover": self.leftover, "idle_why": self.idle_why,
+                "away": list((self._state.get("away") or [])[-8:]), "placement": self.placement or None, "ram_free": self.ram_free_now() if self.model else 0, "lag": self.lag() if self.model else None,
                 "under": self.underperforming() if self.model else False,
                 "wait_ok": round(self.wait_ok()), "advice": self.advice or ((self._state.get("doctor") or [None])[-1]),
                 "selftest": self.selftest or None,
