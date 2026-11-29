@@ -98,6 +98,9 @@ def to_wire_message(resp: dict) -> dict:
 
 # 临时性错误：请求太频繁、服务暂时不可用、网关超时。等一会儿重试通常就好了。
 RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
+MEMORY_ERROR = re.compile(r"outofdevicememory|out of memory|failed to allocate|unable to allocate|cudamalloc failed", re.I)
+# 本机大脑出了它自己能修的毛病（显存不够）时调用：local_trouble(地址, 错误内容) → True = 修好了（重开好了），可以马上再问一次
+local_trouble: "Callable[[str, str], bool] | None" = None
 RETRY_WAITS = (2, 5, 12)      # 对话：每次重试前等待的秒数（服务给了 Retry-After 时按它来，最长 30 秒）
 # 评估在后台跑，可以多等：免费服务常按“每分钟几次”限流，要等过一分钟的窗口才有用
 PATIENT_RETRY_WAITS = (5, 15, 30, 60, 60)
@@ -306,6 +309,9 @@ def explain_error(text: str) -> str:
     if "返回 429" in t:
         return ("请求太频繁或额度用完了（429）：这个服务限制了调用次数，已自动等待重试仍然不行。"
                 "可以过几分钟再试，或换一个额度更多的模型。原始信息：" + raw)
+    if MEMORY_ERROR.search(t):
+        return ("本机模型显存不够了（多半是别的程序后来占了显卡，比如 UE、画图软件、浏览器）。她会留出更多显存重新开模型，"
+                "稍等一下再问；常这样的话，关掉占显卡的程序。原始信息：" + raw)
     if any(f"返回 {c}" in t for c in (500, 502, 503, 504, 529)):
         return "模型服务暂时出错（5xx），已自动重试仍然不行，请稍后再试或换一个模型。原始信息：" + raw
     if "返回 " in t:
@@ -501,6 +507,7 @@ class OpenAICompatibleClient:
 
     def _request(self, payload: dict, hooks: "Hooks | None") -> dict:
         r = None
+        fixed = False
         for attempt in range(len(self.retry_waits) + 1):
             last = attempt == len(self.retry_waits)
             pause = self.pacer.reserve()
@@ -542,6 +549,12 @@ class OpenAICompatibleClient:
                 continue
             if r.status_code == 429:
                 self.pacer.limited()
+            if (r.status_code >= 500 and self.local and local_trouble is not None and not fixed
+                    and MEMORY_ERROR.search(r.text or "")):
+                # 本机模型显存不够（别的程序后来占了显存）：同样的请求再发几次也一样。让本机大脑留出更多显存重开，再问一次
+                fixed = True
+                if local_trouble(self.settings.base_url, r.text or ""):
+                    continue
             if r.status_code in RETRY_STATUS and not last:
                 wait = _retry_after(r)
                 self._wait(min(self.max_wait, wait if wait is not None else self.retry_waits[attempt]), attempt + 1,
