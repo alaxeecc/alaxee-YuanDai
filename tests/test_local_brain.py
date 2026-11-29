@@ -667,6 +667,79 @@ def test_old_engine_without_fit_does_not_put_every_layer_on_a_too_small_card(env
     assert b.gpu_layers(lb.Profile()) == 999                              # 整个放得下：全放
 
 
+def two_models(env):
+    env["model"].unlink()
+    root = env["tmp"] / "models"
+    dense = sized(root / "Qwen3.8-27B-Heretic_RVN-IQ3_S-multilingual-mtp.gguf", 12.0, experts=0, name="Qwen3.8 27B", mtp=True)
+    moe = sized(root / "Qwen3.6-35B-A3B-Uncensored-Q4_K_M.gguf", 19.7, experts=256, name="Qwen3.6 35B A3B")
+    return dense, moe
+
+
+def by_model(slow: str, slow_tg=4.0, fast_tg=20.0):
+    def speed(args):
+        m = args[args.index("-m") + 1] if "-m" in args else ""
+        return (89.0, slow_tg) if slow in m else (400.0, fast_tg)
+    return speed
+
+
+def test_measured_speed_beats_the_guess(env):
+    dense, moe = two_models(env)
+    found = [{"path": str(p), "name": p.name} for p in (dense, moe)]
+    assert lb.pick_model(found, HW)["path"] == str(dense)                 # 估的：27B 整个放得进显卡，能力更强
+    real = {str(dense): {"write": 4.0, "read": 89.0, "turn": 56.0}}
+    best = lb.pick_model(found, HW, measured=real.get)
+    assert best["path"] == str(moe)                                       # 实测每秒才 4 个字：换能力也够的 MoE
+
+
+def test_when_he_is_away_she_tries_a_model_that_might_be_faster(env):
+    dense, moe = two_models(env)
+    b, h, popen = make(env, speed=by_model("27B"))
+    b.tick()
+    assert b.model["path"] == str(dense)
+    h["idle"] = True
+    b.tick()                                                              # 先把现在这个的设置试完
+    assert b.tuned() and b.measured(str(dense))["write"] == 4.0
+    b.tick()                                                              # 再换 MoE 试一下：快得多 → 换过去
+    assert b.model["path"] == str(moe) and b.status == lb.READY
+    assert "换用了" in b.info()["switched"] and "实测每秒写 20 字" in b.info()["switched"]
+    rows = {r["name"]: r for r in b.info()["models"]}
+    assert rows[dense.name]["measured"] and rows[moe.name]["using"]
+    b.stop()
+    b.model = {}
+    b.start()
+    assert b.model["path"] == str(moe)                                    # 记住了
+
+
+def test_a_trial_that_is_not_faster_goes_back_and_is_not_repeated(env):
+    dense, moe = two_models(env)
+    b, h, popen = make(env, speed=by_model("27B", slow_tg=4.0, fast_tg=3.5))
+    b.tick()
+    h["idle"] = True
+    b.tick()
+    b.tick()
+    assert b.model["path"] == str(dense) and b.status == lb.READY          # 试过了，不比原来快：换回来
+    assert b.trial_target() is None
+    n = len(popen.calls)
+    b.tick()
+    assert len(popen.calls) == n
+
+
+def test_extra_vram_room_shrinks_again_after_a_quiet_day(env):
+    b, h, popen = make(env)
+    b.tick()
+    b.out_of_memory("x")
+    rec = b._rec()
+    assert rec["lean"] == 1
+    rec["oom_at"] = time.time() - 2 * 86400
+    assert b.initial_profile().lean == 0 and rec["lean"] == 0
+
+
+def test_the_page_says_how_much_vram_other_programs_use(env):
+    b, h, popen = make(env)
+    b.tick()
+    assert b.info()["vram"]["free"] == round(15800 / 1024, 1)
+
+
 def test_size_labels():
     assert lb._size_b("35B-A3B") == (35.0, 3.0)
     assert lb._size_b("Qwen2.5-0.5B-Instruct")[0] == 0.5
