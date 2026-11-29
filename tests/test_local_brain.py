@@ -1144,7 +1144,7 @@ def test_slow_models_think_less_or_not_at_all(env):
     assert b.think_cap() is None                                          # 不知道多快：不管
     b._state.setdefault("live", {})[b._live_key(b.model["path"])] = {"write": 25.0, "read": 400.0}
     turn = round(1500 / 400 + 150 / 25, 1)                                # 不想直接答要几秒
-    assert b.think_cap() == int((lb.TURN_BAD - turn) * 25)                # 他能等的减去答话的，剩下的时间用来想
+    assert b.think_cap() == int((lb.TURN_BAD * lb.THINK_SHARE - turn) * 25)   # 他能等的一半减去答话的，剩下的用来想（#83）
     b.patience_fn = lambda: 12.0                                          # 他是个急性子：剩不下几秒，不想
     assert b.think_cap() == 0
     b.patience_fn = None
@@ -1628,3 +1628,55 @@ def test_the_page_says_why_she_is_not_trying_yet(env):
     b.heavy = heavy
     b.tick()
     assert "UE5 开着" in b.info()["idle_why"]
+
+
+# ---------------------------------------------------------------- #83：不为了快把她换笨；不把他能等的时间全用来想
+def test_she_never_swaps_a_usable_model_for_a_much_weaker_one(env):
+    """11/29：她用着 27B（一句约 27 秒，他能等 120 秒），你不在时把它换成了 4B（快，但笨得多）。"""
+    env["model"].unlink()
+    root = env["tmp"] / "models"
+    dense = sized(root / "Qwen3.8-27B-Heretic_RVN-Q4_K_M-multilingual-mtp.gguf", 15.8, experts=0, name="Qwen3.8 27B")
+    small = sized(root / "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", 2.3, experts=0, name="Qwen3 4B")
+    b, h, popen = make(env, speed=by_model("27B", slow_tg=9.0, fast_tg=84.0))
+    b.patience_fn = lambda: 120.0
+    b.tick()
+    assert b.model["path"] == str(dense)
+    b.tick()
+    row = next(r for r in b.models() if r["name"] == small.name)
+    cand = {"path": str(small), "name": small.name, **lb.read_gguf(small), "ability": row.get("ability")}
+    assert b.downgrade(cand)                                              # 27B 他等得起：换 4B 就是换笨
+    assert b.try_model(cand, urgent=True) is False                        # 就算真去试了、快很多，也换回来
+    assert b.model["path"] == str(dense) and b.status == lb.READY
+    assert "不如原来的，换回去了" in " ".join(e["what"] for e in b.info()["away"])
+    # 规则管不了时请教的“医生”说换 4B：也不换
+    assert b._apply({"do": "switch_model", "path": str(small)}).startswith("没换")
+    # 27B 慢得他等不起（一句 3 分钟）：这时换个快的才说得过去
+    b.patience_fn = lambda: 20.0
+    assert not b.downgrade(cand)
+
+
+def test_an_old_weak_pick_is_dropped_on_the_next_start(env):
+    env["model"].unlink()
+    root = env["tmp"] / "models"
+    dense = sized(root / "Qwen3.8-27B-Heretic_RVN-Q4_K_M-multilingual-mtp.gguf", 15.8, experts=0, name="Qwen3.8 27B")
+    small = sized(root / "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", 2.3, experts=0, name="Qwen3 4B")
+    b, h, popen = make(env)
+    b._state = {"model": str(small), "pick_v": 3}                          # 上一版规则留下的 4B
+    b.tick()
+    assert b.model["path"] == str(dense)
+
+
+def test_thinking_leaves_room_and_real_chat_turns_are_recorded(env):
+    b, h, popen = make(env)
+    b.tick()
+    b.patience_fn = lambda: 120.0
+    b._state.setdefault("live", {})[b._live_key(b.model["path"])] = {"write": 9.0, "read": 117.0}
+    turn = round(1500 / 117 + 150 / 9, 1)
+    assert b.think_cap() == int((60 - turn) * 9)                          # 不再是 (120 - 29) × 9：一半时间内答完
+    assert b.info()["chat_turns"] is None
+    for secs in (50.0, 50.0, 50.0):                                       # 真实聊天不先想也要 50 秒（读新内容）
+        b.note_turn(secs)
+    b.note_turn(108.0, thought=True)
+    ct = b.info()["chat_turns"]
+    assert ct["n"] == 4 and ct["plain"] == 50.0 and ct["avg"] > 50 and ct["longest"] == 108.0
+    assert b.think_cap() == int((60 - 50) * 9)                            # 按真实的算：想的空间更小

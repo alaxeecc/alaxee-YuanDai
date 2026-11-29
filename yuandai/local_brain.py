@@ -42,7 +42,8 @@ from . import net as netmod
 
 PORT = 8091
 ALIAS = "yuandai-brain"
-PICK_V = 3                 # 挑模型的规则版本：规则改了，以前挑的重新挑一次（#67 先看能力再看速度；#68 参数量从张量数出来）
+PICK_V = 4                 # 挑模型的规则版本：规则改了，以前挑的重新挑一次（#67 先看能力再看速度；#68 参数量从张量数出来；
+                           # #83 不再因为“快”换成弱得多的模型——11/29 她把 27B 换成了 4B）
 RELEASES = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15"
 HF_HOSTS = ("https://huggingface.co", "https://hf-mirror.com")   # 第二个是国内镜像
 MS_HOST = "https://modelscope.cn"      # 魔搭社区：unsloth 的模型在这里有一模一样的副本，国内最快
@@ -91,6 +92,7 @@ QUIZ = [
 ]
 LEAN_MARGIN = {0: 1024, 1: 2560, 2: 4096, 3: 6144}   # 每级给别的程序留多少显存（MiB；llama.cpp --fit 默认留 1024）
 MEMORY_ERROR = re.compile(r"outofdevicememory|out of memory|failed to allocate|unable to allocate|cudamalloc failed", re.I)
+THINK_SHARE = 0.5          # 聊天时：他能等的时间里，拿多少当“这句想完答完”的目标（剩下的留给读新内容、答得长）
 TURN_BAD = 40.0            # 不知道他能等多久时（没接 patience）：一句平常的话要这么多秒以上算太慢
 DOCTOR_GAP = 12 * 3600     # 同一个问题自己想办法，隔这么久才再想一次（想过的办法和结果都记着）
 DOCTOR_PER_DAY = 4
@@ -2260,8 +2262,43 @@ class LocalBrain:
         real = self.speed_now()
         if not real or not real.get("write"):
             return None
-        room = self.wait_ok() - float(real.get("turn") or 0)
+        # 他能等的是“最多等这么久”，不是“每句都用这么久”：以前把剩下的时间全给了思考，一句就拖到快两分钟（11/29 他说常见）。
+        # 现在只拿一半当目标：另一半留给读新内容（换话题、记忆、背景）、答得长一点。
+        room = self.wait_ok() * THINK_SHARE - self.turn_typical()
         return 0 if room < 3 else int(room * float(real["write"]))
+
+    def turn_typical(self) -> float:
+        """不想的时候一句大概几秒：真实聊天记下的（含读新内容、写得长）和测速的，取大的。"""
+        real = self.speed_now() or {}
+        est = float(real.get("turn") or 0)
+        chat = self.chat_turns()
+        if chat and chat.get("plain"):
+            est = max(est, float(chat["plain"]))
+        return est
+
+    def chat_turns(self) -> dict | None:
+        """真实聊天一句花了多久（他从发出到看到回答）：{"avg", "plain"（没想的那些）, "n"}；没记到 = None。"""
+        if not self.model.get("path"):
+            return None
+        rec = (self._state.get("live") or {}).get(self._live_key(self.model["path"])) or {}
+        if not rec.get("chat_n"):
+            return None
+        return {"avg": rec.get("chat_avg"), "plain": rec.get("chat_plain"), "n": rec.get("chat_n"),
+                "longest": rec.get("chat_max")}
+
+    def note_turn(self, secs: float, thought: bool = False) -> None:
+        """聊天答完一句：记下他实际等了多久（按这个模型分开记）。"""
+        if not self.model.get("path") or secs <= 0:
+            return
+        rec = self._state.setdefault("live", {}).setdefault(self._live_key(self.model["path"]), {})
+        n = int(rec.get("chat_n") or 0)
+        ema = lambda old, new: round(new if old is None else old * 0.7 + new * 0.3, 1)   # noqa: E731
+        rec["chat_avg"] = ema(rec.get("chat_avg"), secs)
+        if not thought:
+            rec["chat_plain"] = ema(rec.get("chat_plain"), secs)
+        rec["chat_max"] = round(max(float(rec.get("chat_max") or 0) * 0.95, secs), 1)
+        rec["chat_n"] = n + 1
+        self._save_state()
 
     def slow_info(self) -> dict:
         """设置页“太慢”那一行：一句多少秒、还有没有能换的、别的程序占了多少显存。"""
@@ -2306,7 +2343,7 @@ class LocalBrain:
             return not (tried.get("engine") == engine and time.time() - float(tried.get("at", 0)) < 7 * 86400)
 
         top = next((r for r in rows if r["verdict"] == "best"), None)
-        if top and str(Path(top["path"])).lower() != here and fresh(top):
+        if top and str(Path(top["path"])).lower() != here and fresh(top) and not self.downgrade(top):
             return top
         if self.too_slow():
             # 现在这个慢得没法用：排第一的试过了也不行，就按顺序试别的能力够的（没实测过的）
@@ -2320,6 +2357,33 @@ class LocalBrain:
                          and float(r.get("turn_est") or 1e9) <= self.wait_ok() * 1.5
                          and fresh(r) and not self.measured(r["path"])), None)
         return None
+
+    def ability_of(self, path: str) -> float:
+        try:
+            return float(assess({"path": path, **read_gguf(Path(path))}, self.hw_now()).get("ability") or 0)
+        except Exception:  # noqa: BLE001
+            return 0.0
+
+    def downgrade(self, cand: dict, now: dict | None = None) -> bool:
+        """换成 cand 是不是“为了快把她换笨”：cand 的能力不到现在这个的六成，而现在这个他等得起（一句没超过他能等的）。
+        现在这个慢得等不起时可以换（慢得没法用比笨一点更糟），最优解本来就是“他等得起的里面最聪明的”。"""
+        now = now if now is not None else self.model
+        path = (now or {}).get("path")
+        if not path or str(Path(path)).lower() == str(Path(cand.get("path", ""))).lower():
+            return False
+        real = self.live(path) or self.measured(path)
+        if real and real.get("turn"):
+            turn = float(real["turn"])
+        else:                                   # 还没测过：按估的
+            try:
+                turn = est_turn(assess({"path": path, **read_gguf(Path(path))}, self.hw_now()).get("speed") or 0)
+            except Exception:  # noqa: BLE001
+                return False
+        if turn > self.wait_ok():
+            return False
+        mine = self.ability_of(path)
+        theirs = float(cand.get("ability") or 0) or self.ability_of(cand.get("path", ""))
+        return bool(mine and theirs < mine * ENOUGH)
 
     def try_model(self, cand: dict, urgent: bool = False) -> bool:
         """他不在：换成 cand 开起来、测一次速度。比现在的快就换过去（以后再细调设置），不然换回来。返回换没换。"""
@@ -2347,7 +2411,9 @@ class LocalBrain:
                     real = one
                 except Exception:  # noqa: BLE001
                     real = None
-            better = bool(real and (not prev_real.get("turn") or real["turn"] < prev_real["turn"] * 0.8))
+            # 快 20% 以上就换——只在不是换成弱得多的模型时（现在这个他等得起，就不为了快把她换笨）
+            better = bool(real and (not prev_real.get("turn") or real["turn"] < prev_real["turn"] * 0.8)
+                          and not self.downgrade(cand, prev))
             if real and not better and self.found:
                 # 没更快，但按最优解（他等得起的里面最聪明的）实测以后排第一的就是它：也留下
                 top = pick_model(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok())
@@ -2451,8 +2517,10 @@ class LocalBrain:
             want = str(Path(str(act.get("path") or ""))).lower()
             rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok())
             row = next((r for r in rows if str(Path(r["path"])).lower() == want), None)
-            if row is None or row["verdict"] in ("no", "bad", "excluded", "broken"):
+            if row is None or row["verdict"] in ("no", "bad", "excluded", "broken", "weak"):
                 return f"没换：{Path(want).name or '?'} 不能用（{(row or {}).get('why') or '列表里没有'}）"
+            if self.downgrade(row):
+                return f"没换：{Path(want).name} 比现在这个弱得多，现在这个你等得起，不为了快把她换笨"
             if self.model.get("path") and str(Path(self.model["path"])).lower() == want:
                 return "没换：就是现在这个"
             ok = self.try_model(row, urgent=True)
@@ -2733,6 +2801,7 @@ class LocalBrain:
                 "mtp_reason": self.mtp_reason(), "switched": self.switched, "memory": self.memory_note,
                 "lean": int(rec.get("lean") or 0), "vram": self.vram or None,
                 "think_cap": self.think_cap() if self.model else None, "too_slow": self.too_slow(),
+                "chat_turns": self.chat_turns() if self.model else None,
                 "slow": self.slow_info() if self.model and self.too_slow() else None,
                 "leftover": self.leftover, "idle_why": self.idle_why,
                 "away": list((self._state.get("away") or [])[-8:]), "placement": self.placement or None, "ram_free": self.ram_free_now() if self.model else 0, "lag": self.lag() if self.model else None,

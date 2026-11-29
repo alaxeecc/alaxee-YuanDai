@@ -3669,6 +3669,11 @@ function renderBrain(b) {
   } else if (b.status === "ready") {
     facts.append(brainFact("实测", b.tuning ? "正在试哪种设置最快…" : "还没试：你离开 5 分钟以上时她会自己试"));
   }
+  // 测速的“一句”是很短的一句；真实聊天还要读新内容（记忆、背景、换话题）、有时先想，实际要久得多
+  const ct = b.chat_turns;
+  if (ct && ct.n) facts.append(brainFact("实际聊天", `最近一句平均 ${Math.round(ct.avg)} 秒` +
+    (ct.plain ? `（不先想的约 ${Math.round(ct.plain)} 秒）` : "") + `，记了 ${ct.n} 句` +
+    (res.length && ct.avg > res[0].turn * 2 ? "——比测速慢很多：多出来的是读新内容和先想的时间" : "")));
   // 模型实际放在哪（引擎自己写的）、按这台电脑该有多快：差太多说明是设置的问题，她会自己一样样试
   const pl = b.placement;
   if (pl && (pl.gpu_gb || pl.cpu_gb)) {
@@ -3709,7 +3714,7 @@ function renderBrain(b) {
     ? `（从你的反应学的：嫌慢 / 按停止 ${pa.impatient} 次，等久了也没说什么 ${pa.quiet_long} 次）`
     : "（还没学到，先按一般人估；你按停止、催她、嫌慢，她都会记下来调整）")));
   if (b.think_cap === 0) facts.append(brainFact("思考", "这个模型答一句已经快用完你能等的时间了，聊天时她不先想，直接答"));
-  else if (b.think_cap) facts.append(brainFact("思考", `聊天时最多想约 ${b.think_cap} 个字（你能等的时间减去答话要的时间）`));
+  else if (b.think_cap) facts.append(brainFact("思考", `要动脑的话才先想，最多想约 ${b.think_cap} 个字（目标是一半的时间内答完，另一半留给读新内容；不会把你能等的时间全用掉）`));
   // 你不在时她做了什么；什么都没试的话，为什么
   const away = (b.away || []).slice().reverse();
   if (away.length) {
