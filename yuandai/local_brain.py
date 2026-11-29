@@ -618,14 +618,16 @@ GPU_BW = 250.0             # 显卡每秒能读多少 GB（一般的游戏卡；
 RAM_SPARE = 2.0            # 内存至少给系统和别的程序留这么多 GB（再挤就要往硬盘换页，整台电脑都卡）
 RAM_BW = 45.0              # 内存每秒能读多少 GB（双通道 DDR4 / DDR5 实际能用到的）
 DISK_BW = 3.0              # 放在硬盘上的那部分，算的时候每秒大概能读多少 GB（NVMe 固态，常用的页会留在内存缓存里；估的，最后看实测）
-BASELINE_V = 2             # 测显卡本身的规则版本：改了以后重新测（#88 挑小模型留足余地）
+BASELINE_V = 3             # 测显卡本身的规则版本：改了以后重新测（#88 挑小模型留足余地；#95 认不出放在哪时按 Windows 显存估）
 BASELINE_OK = 0.4          # 放得进显卡的小模型也跑不到理论的四成：显卡本身（驱动、省电、引擎）有问题，不是模型的事
 GPU_CHECK_EVERY = 60.0     # 多久看一次“谁占着显存、模型有没有被挤出显卡”（秒）
 UNDER = 0.3                # 实测写字速度不到“按模型放的位置算出来的理论速度”的三成：多半是设置的问题，不是电脑不行
 READ_PER_WRITE = 12.0      # 没测过时：读提示大概比写快这么多倍（他的电脑实测读 128、写 7）
 
-_BUF = re.compile(r"^\S*:\s+(\S+) model buffer size\s*=\s*([\d.]+) MiB", re.M)
-_KV = re.compile(r"^\S*:\s+(\S+) KV buffer size\s*=\s*([\d.]+) MiB", re.M)
+# 不要求在行首：新一点的引擎可能在前面加时间、级别、颜色（11/29 他那里 b12843 一行都没认出来）
+_BUF = re.compile(r"(?:^|[\s:])(\S+) model buffer size\s*=\s*([\d.]+) MiB", re.M)
+_KV = re.compile(r"(?:^|[\s:])(\S+) KV buffer size\s*=\s*([\d.]+) MiB", re.M)
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
 def _on_cpu(buf: str) -> bool:
@@ -636,7 +638,7 @@ def _on_cpu(buf: str) -> bool:
 def load_report(text: str) -> dict:
     """llama-server 加载时自己写的：模型放在哪（显卡多少、内存多少）、上下文缓存放哪、算的时候拆成几段（拆得多 =
     有的计算显卡做不了、落到了 CPU 上）、用了几个 CPU 线程。认不出 = 空 dict。"""
-    t = text or ""
+    t = _ANSI.sub("", text or "")
     out: dict = {}
     gpu = cpu = kv_gpu = kv_cpu = 0.0
     for m in _BUF.finditer(t):
@@ -2107,6 +2109,11 @@ class LocalBrain:
         except OSError:
             text = ""
         self.placement = load_report(text)
+        if not (self.placement.get("gpu_gb") or self.placement.get("cpu_gb")):
+            # 认不出：留几行相关的原文，下次好对着改；先按 Windows 的显存数估
+            hint = [ln.strip()[:160] for ln in text.splitlines() if re.search(r"buffer size|offload", ln)][:6]
+            self._state["placement_miss"] = {"at": time.time(), "lines": hint, "chars": len(text)}
+            self.placement.update(self._placement_from_windows())
         self.vulkan = parse_vulkan(text)
         self._check_devices()
         if self.placement and self.ram_free_at:
@@ -2118,6 +2125,21 @@ class LocalBrain:
         if self.placement and self.model.get("path"):
             self._rec()["placement"] = {**self.placement, "profile": asdict(self.profile) if self.profile else None}
             self._save_state()
+
+    def _placement_from_windows(self) -> dict:
+        """运行记录里认不出“模型放在哪”：按 Windows 记的、模型程序实际占的显存估（任务管理器那份数据）。
+        占的显存比模型文件还多 = 整个在显卡里；少 = 差的那部分在内存里（显存里还有上下文缓存和计算用的，约 1 GB）。"""
+        try:
+            g = self.gpu_check()
+        except Exception:  # noqa: BLE001
+            g = {}
+        own, size = float(((g or {}).get("own") or {}).get("gb") or 0), float(self.model.get("gb") or 0)
+        if not own or not size:
+            return {}
+        if own >= size * 0.97:
+            return {"gpu_gb": round(size, 2), "cpu_gb": 0.0, "guessed": True}
+        gpu = max(own - 1.0, 0.0)
+        return {"gpu_gb": round(gpu, 2), "cpu_gb": round(max(size - gpu, 0.0), 2), "guessed": True}
 
     def lag(self) -> dict | None:
         """实测的写字速度和“按模型放的位置这台电脑该有的”差多少：{"ideal", "real", "ratio"}；不知道 = None。"""
@@ -2796,7 +2818,7 @@ class LocalBrain:
         g = g if g is not None else self.gpu_mem
         p = self.placement or {}
         own = (g or {}).get("own")
-        if not own or not p.get("gpu_gb"):
+        if not own or not p.get("gpu_gb") or p.get("guessed"):     # 本来就是按 Windows 的数估的：比不出被挤出去多少
             return 0.0
         expect = float(p.get("gpu_gb") or 0) + float(p.get("kv_gpu_gb") or 0)
         short = expect - float(own.get("gb") or 0)
@@ -2901,7 +2923,10 @@ class LocalBrain:
                         res["error"] = f"小模型也没整个放进显卡（{pl['cpu_gb']:g} GB 在内存里），测不准"
                         res.pop("ratio", None)
                     elif not ideal:
-                        res["error"] = "引擎没写模型放在哪，算不出该有多快"
+                        miss = self._state.get("placement_miss") or {}
+                        res["error"] = ("运行记录里没认出模型放在哪，Windows 的显存数据也没读到，算不出该有多快"
+                                        + (f"（记录里相关的一行：{miss['lines'][0][:80]}）" if miss.get("lines") else
+                                           "（运行记录里一行相关的都没有）" if miss else ""))
                 except Exception as e:  # noqa: BLE001
                     res["error"] = f"测速出错：{str(e)[:100]}"
             else:

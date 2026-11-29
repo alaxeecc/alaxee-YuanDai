@@ -28,7 +28,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from . import net
+from . import api_health, net
 from . import usage as usage_mod
 from .config import Settings
 
@@ -447,6 +447,10 @@ def explain_error(text: str) -> str:
                 "要等更久可以把 config.yaml 里 model 下的 timeout 调大（秒）。原始信息：" + raw)
     if "Timeout" in t:
         return "连接模型服务超时，请检查网络或稍后再试。原始信息：" + raw
+    kind = api_health.classify(t) if "返回 " in t else ""
+    if kind in ("region", "balance", "daily", "too_big", "filter"):
+        _, why, fix = api_health.KINDS[kind]
+        return why + fix + "原始信息：" + raw
     if "返回 401" in t or "返回 403" in t:
         return "Key 不对、已失效，或没有这个模型的权限（401/403）。请在设置里重新粘贴 Key，或换一个模型。原始信息：" + raw
     if ("返回 400" in t or "返回 404" in t) and ("tool" in t.lower() or "function" in t.lower()):
@@ -597,6 +601,31 @@ class OpenAICompatibleClient:
              on_text: Callable[[str], None] | None = None,
              on_reasoning: Callable[[str], None] | None = None,
              on_alive: Callable[[], None] | None = None) -> dict:
+        """问一次模型，并记一笔成没成（api_health.py：为什么老失败、刚失败过的先跳过）。本机模型不记。"""
+        health = api_health.get_health() if not self.local else None
+        if health is None:
+            return self._ask(messages, tools, on_text, on_reasoning, on_alive)
+        t0 = time.time()
+        try:
+            chars = len(json.dumps(messages, ensure_ascii=False))
+        except (TypeError, ValueError):
+            chars = 0
+        s = self.settings
+        try:
+            resp = self._ask(messages, tools, on_text, on_reasoning, on_alive)
+        except Exception as e:
+            text = str(e)
+            if api_health.is_api_error(text):
+                health.record(s.base_url, s.model, False, text, (time.time() - t0) * 1000, chars, bool(tools),
+                              getattr(e, "retry_after", None), s.api_key)
+            raise
+        health.record(s.base_url, s.model, True, "", (time.time() - t0) * 1000, chars, bool(tools), api_key=s.api_key)
+        return resp
+
+    def _ask(self, messages: list[dict], tools: list[dict] | None = None,
+             on_text: Callable[[str], None] | None = None,
+             on_reasoning: Callable[[str], None] | None = None,
+             on_alive: Callable[[], None] | None = None) -> dict:
         """问一次模型。on_text：边写边把回答的文字片段交给它（语音对话用：写出第一句就能开始说）。
         on_reasoning：边想边把思考过程交给它（不进回答）；on_alive：每收到一段输出调一次。
 
@@ -741,6 +770,8 @@ class OpenAICompatibleClient:
                     continue
             if r.status_code in RETRY_STATUS and not last:
                 wait = _retry_after(r)
+                if r.status_code == 429 and api_health.spare_ready() and not (wait is not None and wait <= 3):
+                    break                          # 被限流、后面还有别的模型可换：不在这里干等重试，直接换（routing.RoutedLLM）
                 self._wait(min(self.max_wait, wait if wait is not None else self.retry_waits[attempt]), attempt + 1,
                            "被限流" if r.status_code == 429 else f"服务暂时出错（{r.status_code}）")
                 continue
@@ -749,7 +780,9 @@ class OpenAICompatibleClient:
             self.pacer.ok()
         if r.status_code != 200:
             # 原因说明由 explain_error 按错误类型给出（429 和 401 的处理办法完全不同）
-            raise RuntimeError(f"模型接口返回 {r.status_code}: {r.text[:500]}")
+            err = RuntimeError(f"模型接口返回 {r.status_code}: {r.text[:500]}")
+            err.status, err.retry_after = r.status_code, _retry_after(r)   # type: ignore[attr-defined]
+            raise err
         data = r.json()
         self._count_usage(data.get("usage"))
         if self.settings.model == "yuandai-brain":

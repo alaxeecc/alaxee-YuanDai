@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 from typing import Any
 
 from .providers import get_provider
@@ -117,25 +118,47 @@ class RoutedLLM:
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None, on_text=None,
              on_reasoning=None, on_alive=None) -> dict:
+        from . import api_health
         from .models import StreamAbandoned, chat_with
         from .usage import Blocked
         first: Exception | None = None
-        reasons, blocked = [], []
+        reasons, blocked, later = [], [], []
         said = {"any": False}
+        health = api_health.get_health()
+        chars = 0
+        if health is not None:
+            try:
+                chars = len(json.dumps(messages, ensure_ascii=False))
+            except (TypeError, ValueError):
+                chars = 0
 
         def relay(text: str) -> None:
             said["any"] = True
             on_text(text)
 
+        def attempt(client, more: bool):
+            return api_health.with_spare(more, lambda: chat_with(
+                client, messages, tools, relay if on_text is not None else None,
+                on_reasoning=on_reasoning, on_alive=on_alive))
+
+        n = len(self.chain)
         for i, (label, client) in enumerate(self.chain):
             why = self.gate.check(self.kind, client) if self.gate is not None else ""
             if why:
                 blocked.append(f"{label}：{why}")
                 reasons.append(f"{label}（{why}）")
                 continue
+            st = getattr(client, "settings", None)
+            # 刚失败过、短时间内肯定还会失败的（今天的免费次数用完、刚被限流、Key 不对、话太长它收不下……）：先跳过，
+            # 都不行再回头试它（api_health.py）
+            skip = health.skip_reason(st.base_url, st.model, chars, bool(tools), getattr(st, "api_key", "")) \
+                if health is not None and st is not None and getattr(st, "base_url", None) and n > 1 else ""
+            if skip:
+                later.append((label, client))
+                reasons.append(f"{label}（{skip}）")
+                continue
             try:
-                resp = chat_with(client, messages, tools, relay if on_text is not None else None,
-                                 on_reasoning=on_reasoning, on_alive=on_alive)
+                resp = attempt(client, i < n - 1 or bool(later))
             except Exception as e:  # noqa: BLE001 — 换下一个；都不行再把第一个错误报给用户
                 # 已经说出去一部分了：换模型会从头再说一遍，直接报错；这一步已经不要了：也别再换下一个
                 if said["any"] or isinstance(e, StreamAbandoned):
@@ -143,8 +166,19 @@ class RoutedLLM:
                 first = first or e
                 reasons.append(f"{label}（{_brief(e)}）")
                 continue
-            if i > 0:
+            if i > 0 or reasons:
                 self.notice = f"{'、'.join(reasons)}暂时用不了，这次换成 {label}"
+            self.used = label
+            return resp
+        for j, (label, client) in enumerate(later):          # 别的都不行：跳过的也试一下，总比直接报错好
+            try:
+                resp = attempt(client, j < len(later) - 1)
+            except Exception as e:  # noqa: BLE001
+                if said["any"] or isinstance(e, StreamAbandoned):
+                    raise
+                first = first or e
+                continue
+            self.notice = f"别的都用不了，这次还是用了 {label}"
             self.used = label
             return resp
         if first is None:
