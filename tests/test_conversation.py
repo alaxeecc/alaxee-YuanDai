@@ -228,9 +228,11 @@ def test_agent_records_time_and_tells_her_after_a_night(settings):
     clock["t"] = at(28, 8, 30)
     agent.chat("早")
     sent = llm.calls[1]
-    assert sent[1]["content"] == "〔11-27 周五 21:00〕明天上午面试"
+    assert sent[1]["content"].startswith("〔11-27 周五 21:00〕明天上午面试\n\n【此刻的背景")   # 当时附的背景原样跟着
+    assert sent[1] == {**llm.calls[0][1], "content": "〔11-27 周五 21:00〕" + llm.calls[0][1]["content"]} \
+        or sent[1]["content"].endswith(llm.calls[0][1]["content"].split("\n\n", 1)[1])
     bg = sent[-1]["content"]
-    assert bg.startswith("早\n\n【此刻的背景")
+    assert bg.startswith("〔11-28 周六 08:30〕早\n\n【此刻的背景")     # 隔了一夜：这句现在就标上时间，下一句不用改它
     assert "此刻：2026-11-28 周六 08:30\n他这句话离上一句隔了" in bg and "别当成现在" in bg
 
 

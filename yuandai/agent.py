@@ -124,7 +124,8 @@ WORKFLOW_PLANNING = """## 工作方式（先判断任务的大小，再决定怎
 
 # 每句话都会变的背景附在用户这句话后面（不放进系统提示：系统提示一变，后面整段对话的缓存就都用不上了）
 DYNAMIC_NOTE = ("## 此刻的背景\n用户的话后面可能附有一段【此刻的背景】（你在家里正在做什么、和这句话相关的记忆），"
-                "那是远黛自己附上的参考，不是用户说的话；用户说的只是这段前面的内容。回答时自然地用上，不要提“背景”这个词。")
+                "那是远黛自己附上的参考，不是用户说的话；用户说的只是这段前面的内容。回答时自然地用上，不要提“背景”这个词。"
+                "前面几句话后面附的是当时的背景，附过的记忆照样有效；时间、你在做什么这类会变的，以最后一句后面附的为准。")
 BACKGROUND_HEAD = "【此刻的背景（远黛自己附上的参考，不是用户说的话）】"
 
 
@@ -154,6 +155,7 @@ class RunResult:
     verify_calls: int = 0            # 检查员用掉的模型调用次数（不计入 model_calls）
     gesture: str = ""                # 她给这句回答配的动作（屏幕小世界用，见 gestures.py）
     skills: list[str] = field(default_factory=list)   # 这个任务用到的技能（按加载顺序）
+    unread: list[str] = field(default_factory=list)   # 她做着的时候他补充的、她还没来得及看的话（答完接着回他）
 
 
 MODEL_ERROR_PREFIX = "模型调用失败："
@@ -348,6 +350,10 @@ INTERJECTION_NOTE = """【用户插话】你正在做这个任务时，用户说
 - 让你别做了、算了：停下，简短回应一句；
 - 只是问了别的事或随口一说：简短回应，然后把原来的任务做完。"""
 
+# 打字聊天里，她在做事（用工具、好几步）时他补充的话：下一步之前交给她，不打断、不扔掉已经做了的
+ADDED_NOTE = """【他刚补充】你做这件事的时候，他又说：“{text}”
+按补充的意思接着做（改了要求就按新的来；让你别做了就停下简短回一句；只是随口一说就简短回应，把原来的做完）。"""
+
 CUT_NOTE = """{heard}
 
 （以上是用户听到的部分。你说到这里被用户打断了，后面这些没说出来，用户没听到：{rest}）"""
@@ -364,8 +370,9 @@ VOICE_HINT = """## 语音对话
 
 # 她看的说明里不叫他“用户”（她会跟着叫）：都换成“他”（memory.as_him；引号里的“用户”不换）
 SYSTEM_PROMPT, WORKFLOW_BASIC, WORKFLOW_PLANNING, DYNAMIC_NOTE, REPAIR_PROMPT, INTERJECTION_NOTE, CUT_NOTE, \
-    CUT_NOTE_NOTHING, VOICE_HINT = (as_him(x) for x in (SYSTEM_PROMPT, WORKFLOW_BASIC, WORKFLOW_PLANNING, DYNAMIC_NOTE,
-                                                        REPAIR_PROMPT, INTERJECTION_NOTE, CUT_NOTE, CUT_NOTE_NOTHING, VOICE_HINT))
+    CUT_NOTE_NOTHING, VOICE_HINT, ADDED_NOTE = (as_him(x) for x in (SYSTEM_PROMPT, WORKFLOW_BASIC, WORKFLOW_PLANNING, DYNAMIC_NOTE,
+                                                        REPAIR_PROMPT, INTERJECTION_NOTE, CUT_NOTE, CUT_NOTE_NOTHING, VOICE_HINT,
+                                                        ADDED_NOTE))
 BACKGROUND_HEAD = as_him(BACKGROUND_HEAD)
 
 
@@ -437,6 +444,11 @@ class Agent:
         self.tools.add_provider(lambda: [self._look_tool] if self.looker is not None else [])
         self._turn_images: list[dict] | None = None
         self._turn_files: list[dict] | None = None      # 他这句话带的文件（documents.py）
+        self._turn_context = ""                          # 这句话附的“此刻的背景”（只有新的；记进对话，下一句原样带着）
+        # 她在做的时候他补充的话（网页里一边等一边打字）：[(话, 时间)]；下一步之前交给她，看到了的记进对话
+        self._added_lock = threading.Lock()
+        self._added: list[tuple[str, float]] = []
+        self._added_heard: list[tuple[str, float]] = []
         # 这次聊天更早那段话的笔记（conversation.py）：服务里给它后台模型；没有就只用每句的开头顶着
         from .conversation import EarlierNotes
         self.earlier = EarlierNotes()
@@ -454,6 +466,36 @@ class Agent:
     def history(self) -> list[dict]:
         """本次会话的对话记录（只含用户输入和最终回答）。"""
         return list(self._history)
+
+    def add_while_busy(self, text: str) -> None:
+        """她还在回答 / 做事时他补充的一句：不打断她，下一步之前交给她（_take_added）；这一轮没有下一步了
+        （普通聊天只问一次模型），答完以后由网页接着发给她（RunResult.unread）。"""
+        text = str(text or "").strip()
+        if text:
+            with self._added_lock:
+                self._added.append((text, self.now()))
+
+    def _take_added(self, messages: list[dict], run, emit) -> int:
+        """把他补充的话交给正在做的这件事：跟在最后一条他的话后面，或者在工具结果后面加一条。"""
+        with self._added_lock:
+            got, self._added = self._added, []
+        for text, at in got:
+            note = ADDED_NOTE.format(text=text)
+            if messages and messages[-1].get("role") == "user":
+                messages[-1] = {**messages[-1], "content": str(messages[-1].get("content") or "") + "\n\n" + note}
+            else:
+                messages.append({"role": "user", "content": note})
+            self._added_heard.append((text, at))
+            run.event("task.added", text=text[:500])
+            emit(StepRecord("added", {"text": text}))
+        if got:
+            run.checkpoint(messages)
+        return len(got)
+
+    def _left_unread(self) -> list[str]:
+        with self._added_lock:
+            got, self._added = self._added, []
+        return [t for t, _ in got]
 
     def reset(self) -> None:
         """开始新对话：清空会话上下文（长期记忆不受影响）。"""
@@ -633,6 +675,7 @@ class Agent:
         中断后可以用 resume() 接着做。
         """
         emit = on_step or (lambda _s: None)
+        self._turn_context, self._added_heard = "", []
         self._turn_images = self.look(images or [], user_input, emit) or None
         self._turn_files = self.read_files(files or [], emit) or None
 
@@ -643,10 +686,12 @@ class Agent:
 
         # 会话上下文：最近的话原样带着（按字数），更早的话用她记的笔记（conversation.py）
         from .conversation import split
-        from .conversation import gap_note, stamped
+        from .conversation import fresh_background, gap_note, seen_context, stamped, trim_contexts
         self._turn_started = self.now()
         earlier, recent = split(self._history)
-        context = plain_context(stamped(recent, self._turn_started))       # 隔了一阵的话标上时间（同一段聊天隔了一夜也分得清）
+        trim_contexts(earlier, recent)          # 滑出窗口的话不再带当时附的背景；窗口里的背景太多时拿掉最早的
+        # 隔了一阵的话标上时间（同一段聊天隔了一夜也分得清）。以前附过的背景跟着那句话（和当时发的一模一样）
+        context = plain_context(stamped(recent, self._turn_started), with_context=True)
         notes = self.earlier.block(earlier)
         gap = gap_note(self._history, self._turn_started)
         odd = self.rhythm.note_now(self._turn_started) if getattr(self, "rhythm", None) is not None else ""
@@ -660,7 +705,13 @@ class Agent:
         from .documents import attach_block
         spoken = user_input + ("\n\n" + seen_block(self._turn_images) if self._turn_images else "") \
             + ("\n\n" + attach_block(self._turn_files) if self._turn_files else "")
-        said = f"{spoken}\n\n{BACKGROUND_HEAD}\n{as_him(background)}" if background else spoken
+        # 这句话以后在对话里会标上时间（隔了一阵才说的）：现在就标好，下一句发的时候这里不用变
+        mark = stamped(recent + [{"role": "user", "content": "", "t": self._turn_started}], self._turn_started)[-1]["content"]
+        spoken = mark + spoken
+        # 背景只附新的和变了的：前面附过、还在窗口里的不再重复（发给模型的开头每句都不变，引擎不用从头重读）
+        background = fresh_background(as_him(background), seen_context(recent)) if background else ""
+        self._turn_context = background
+        said = f"{spoken}\n\n{BACKGROUND_HEAD}\n{background}" if background else spoken
         messages = [{"role": "system", "content": self.system_prompt(voice=voice, query=user_input, dynamic=False)}] \
             + context + [{"role": "user", "content": said}]
 
@@ -745,6 +796,7 @@ class Agent:
         # 接着做的：他这句话的时间用当初说的时候（没做成的那条记录里有）
         self._turn_images = None
         self._turn_files = None
+        self._turn_context, self._added_heard = "", []
         self._turn_started = next((self._history[i - 1].get("t") for i in range(len(self._history) - 1, 0, -1)
                                    if self._history[i].get("task_id") == task_id), None)
         emit = on_step or (lambda _s: None)
@@ -1041,14 +1093,16 @@ class Agent:
 
         reading = {"at": 0.0}
 
-        def on_progress(done: int, total: int, secs: float) -> None:
-            """本机大脑读提示读到哪了：每秒最多告诉界面一次（还要多久按目前的速度算）。"""
+        def on_progress(done: int, total: int, secs: float, reused: int = 0) -> None:
+            """本机大脑读提示读到哪了：每秒最多告诉界面一次（还要多久按目前的速度算）。
+            reused：前面多少个词上次读过、这次直接接着用（界面上说一声，他就知道不是每次从头读）。"""
             alive()
+            self.last_reading = {"done": done, "total": total, "reused": reused}
             if emit is None or total <= 0 or (time.monotonic() - reading["at"] < 1.0 and done < total):
                 return
             reading["at"] = time.monotonic()
             left = (total - done) * secs / done if done > 0 and secs > 0 else None
-            emit(StepRecord("reading", {"done": done, "total": total, "seconds": round(secs, 1),
+            emit(StepRecord("reading", {"done": done, "total": total, "seconds": round(secs, 1), "reused": reused,
                                         "left": round(left) if left is not None else None}))
 
         def ask():
@@ -1125,6 +1179,7 @@ class Agent:
                 status = STOPPED
                 result.error = "已按你的要求停止。需要的话可以点“继续”接着做。"
                 break
+            self._take_added(messages, run, emit)        # 他刚补充的话：这一步就看到
             t0 = time.time()
             llm = self._current_llm()
             try:
@@ -1240,13 +1295,17 @@ class Agent:
             said_at, now = getattr(self, "_turn_started", None) or self.now(), self.now()
             self._history.append({"role": "user", "content": history_goal or goal, "t": round(said_at, 3),
                                   **({"images": self._turn_images} if self._turn_images else {}),
-                                  **({"files": self._files_kept()} if self._turn_files else {})})
+                                  **({"files": self._files_kept()} if self._turn_files else {}),
+                                  **({"context": self._turn_context} if getattr(self, "_turn_context", "") else {})})
+            for text, at in self._added_heard:     # 她做着的时候他补充的话（看到了的）：跟在这句后面
+                self._history.append({"role": "user", "content": text, "t": round(at, 3), "added": True})
             self._history.append({"role": "assistant", "content": answer, "t": round(now, 3)})
             emit(StepRecord("answer", {"content": answer}))
             break
 
         result.status = status
         result.skills = loaded_skill_names(messages)
+        result.unread = self._left_unread()          # 没来得及看的补充：答完接着回他
         if status not in ANSWERED:
             # 没做完：按任务记录说清楚做到了哪一步（不靠模型，模型可能正是出问题的那一方）
             result.progress = self._progress(messages)
@@ -1257,7 +1316,8 @@ class Agent:
             # 打上标记：只给你看，不当作上下文发给模型（plain_context 会跳过），免得模型把出错说明当成自己说过的话。
             self._drop_failed(run.task_id)       # 同一个任务又没做成：只留最新这次
             said_at, now = getattr(self, "_turn_started", None) or self.now(), self.now()
-            self._history.append({"role": "user", "content": history_goal or goal, "failed": True, "t": round(said_at, 3),
+            said = "\n".join([history_goal or goal] + [t for t, _ in self._added_heard])   # 看到了的补充也算在这句里
+            self._history.append({"role": "user", "content": said, "failed": True, "t": round(said_at, 3),
                                   **({"images": self._turn_images} if self._turn_images else {}),
                                   **({"files": self._files_kept()} if self._turn_files else {})})
             self._history.append({"role": "assistant", "content": result.error, "error": True, "t": round(now, 3),
@@ -1353,9 +1413,10 @@ def _minutes(seconds: float) -> str:
     return f"{s // 60} 分钟" if s >= 120 and s % 60 == 0 else (f"{s / 60:.1f} 分钟" if s >= 120 else f"{s} 秒")
 
 
-def plain_context(history: list[dict]) -> list[dict]:
+def plain_context(history: list[dict], with_context: bool = False) -> list[dict]:
     """对话记录 → 发给模型的上下文：只留 role/content（她主动说的话带着 proactive 等附加信息，不发给接口）；
-    她主动说的话会让两条 assistant 挨在一起，有的接口不接受，合成一条。他发过的图：看到的跟着那句话（vision.seen_block）。"""
+    她主动说的话会让两条 assistant 挨在一起，有的接口不接受，合成一条。他发过的图：看到的跟着那句话（vision.seen_block）。
+    with_context：他的话当时附的“此刻的背景”也跟着（聊天时用：发给模型的样子和当时一模一样，缓存接得上）。"""
     from .documents import attach_block
     from .vision import seen_block
     out: list[dict] = []
@@ -1364,6 +1425,8 @@ def plain_context(history: list[dict]) -> list[dict]:
             continue
         content = m["content"] + ("\n\n" + seen_block(m["images"]) if m.get("images") else "") \
             + ("\n\n" + attach_block(m["files"], full=False) if m.get("files") else "")
+        if with_context and m.get("context") and m["role"] == "user":
+            content += f"\n\n{BACKGROUND_HEAD}\n{m['context']}"
         if out and out[-1]["role"] == m["role"]:
             out[-1]["content"] += "\n\n" + content
         else:

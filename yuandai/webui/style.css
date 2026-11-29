@@ -1300,3 +1300,7 @@ a.msg-file:hover { border-color: var(--accent); }
 .net-table { font-size: 13px; }
 
 .reading-progress { font-size: 13px; color: var(--muted, #888); padding: 4px 0; }
+
+/* 她回答时他补充的话：气泡下面一行小字（不打断她 / 她看到了 / 她接着回这句） */
+.msg.user.has-added { flex-wrap: wrap; }
+.msg.user .added-note { flex-basis: 100%; text-align: right; font-size: 12px; color: var(--muted); margin-top: 4px; }
