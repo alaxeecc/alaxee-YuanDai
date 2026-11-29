@@ -3556,6 +3556,11 @@ function renderBrain(b) {
   renderBrainModels(b);
   const hw = b.hardware || {};
   if (hw.gpu || hw.ram_gb) facts.append(brainFact("这台电脑", `${hw.gpu || "没找到显卡"}${hw.vram_gb ? ` ${hw.vram_gb} GB` : ""} · 内存 ${hw.ram_gb} GB`));
+  const v = b.vram;
+  if (v && v.total) {
+    const used = Math.round((v.total - v.free) * 10) / 10;
+    facts.append(brainFact("显卡空着", `开模型时空着 ${v.free} GB` + (used >= 1.5 ? `（别的程序占了 ${used} GB，模型放不下的部分只能用 CPU 算，会慢很多）` : "")));
+  }
   if (b.engine_build) facts.append(brainFact("引擎", `llama.cpp b${b.engine_build}`));
   facts.hidden = !facts.childElementCount;
   // 电脑上没有模型：推荐一个（大文件，要他点）
@@ -3589,6 +3594,7 @@ function renderBrainModels(b) {
     row.dataset.verdict = m.verdict;
     const nB = (x) => (x >= 10 ? Math.round(x) : x);
     const size = m.total ? `${m.counted ? "" : "估计"}${nB(m.total)}B 参数${m.active && m.active < m.total ? `（每次用 ${nB(m.active)}B）` : ""}` : "";
+    const real = m.measured && m.speed ? `实测每秒写 ${Math.round(m.speed)} 字` : "";
     const quant = m.quant ? `${m.quant} 量化${m.bpw ? `（每个参数约 ${m.bpw} 位，完整的是 16 位）` : ""}` : "";
     const tag = m.using ? "在用 · " : (m.verdict === "best" ? "她会用这个 · " : "");
     row.append(el("b", "", m.name));
@@ -3611,7 +3617,7 @@ function renderBrainModels(b) {
     lab.append(cb, el("span", "", "不用"));
     acts.append(lab);
     row.append(acts);
-    row.append(el("small", "hint", [tag + [size, quant, m.gb ? `${m.gb} GB` : "", m.mtp ? "带 MTP" : ""].filter(Boolean).join(" · "), m.why].filter(Boolean).join(" — ")));
+    row.append(el("small", "hint", [tag + [size, quant, m.gb ? `${m.gb} GB` : "", m.mtp ? "带 MTP" : "", real].filter(Boolean).join(" · "), m.why].filter(Boolean).join(" — ")));
     wrap.append(row);
   });
 }
