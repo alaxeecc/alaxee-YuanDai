@@ -80,6 +80,8 @@ def report(brain, problem: str) -> str:
                      + (f"\n- 计算图拆成 {place['splits']} 段（2–3 段正常；几十段以上说明有的计算显卡做不了、落到了 CPU 上）"
                         if place.get("splits") else "")
                      + (f"\n- CPU 线程：{place['threads']}" if place.get("threads") else "")
+                     + (f"\n- 开之前内存空着 {brain.ram_free_at:g} GB；有约 {place['disk_gb']} GB 放不下内存，只能从硬盘读"
+                        if place.get("disk_gb") else "")
                      + (f"\n- 按这样放，理论上每秒能写约 {lag['ideal']} 个 token，实际 {lag['real']}（{lag['ratio']:.0%}）"
                         "——一般能到理论的五到七成，不到三成多半是设置的问题" if lag else ""))
     rec = brain._rec() if m.get("path") else {}
