@@ -3556,6 +3556,7 @@ function renderBrain(b) {
     facts.append(brainFact("怎么跑", bits.join(" · ")));
   }
   if (b.switched) facts.append(brainFact("换了模型", b.switched));
+  if (b.leftover) facts.append(brainFact("上次留下的", b.leftover));
   if (b.memory) facts.append(brainFact("显存", b.memory));
   if (b.mtp_reason) facts.append(brainFact("MTP", b.mtp_reason));
   const st = b.selftest;

@@ -637,3 +637,17 @@
   “现在放不下……只能从硬盘读……关掉一些她会再看”。上次挑的现在放不下（`_no_room`）→ 重挑。一个都放不下 → 不让他下载，说“先用云端，关掉程序她自己开”。
 - 开好以后：放在内存里的比开之前空着的还多（`placement["disk_gb"]`）→ `too_slow()` 马上为真（换模型、只开一路），设置页“放在哪”写出来，doctor 说明里也有。
 - 设置页加“内存空着”。测试加 3 个。全部 956 passed, 1 skipped。
+
+## 2026-12-11 · 重启 / 退出时模型一定释放（#78）
+
+- 他说：重启远黛更新的时候，加载的模型似乎没有释放。
+- 原因：引擎只在正常退出的最后一步（lifespan 收尾）才关。退出时 uvicorn 要等网页的长连接断开、别的东西收尾，桌面版等 15 秒没完就
+  `os._exit` 直接结束进程——引擎（llama-server）是单独的进程，留了下来，继续占显存和内存。新的远黛起来时 `foreign()` 又把带
+  `--alias yuandai-brain` 的进程当成自己的跳过了，于是再开一个，两个模型一起占着。
+- **Windows 作业对象**（`kill_with_us`）：引擎一开起来就放进 KILL_ON_JOB_CLOSE 的 Job Object；远黛不管怎么结束（正常、重启、被直接结束、崩溃、
+  任务管理器），Windows 都把引擎一起结束。
+- **开之前清掉上次留下的**（`_kill_leftovers`）：命令行带 `--alias yuandai-brain` 且端口一样的进程先结束（`kill_pid`：taskkill /F /T），
+  设置页“上次留下的”写出来；LocModel 之类不碰。
+- **先关模型再收尾**：网页“立即重启”和托盘退出 / 重启一开始就在后台 `brain.shutdown()`；`shutdown` 设 `closing`，之后 tick / start / 试速度的线程都不会再开。
+  uvicorn `timeout_graceful_shutdown=5`：网页还连着也最多等 5 秒。
+- 测试加 2 个。全部 958 passed, 1 skipped。Windows 上的作业对象没法在这里实测（结构体大小按 x64 核对过：64 / 144 字节）。

@@ -1545,3 +1545,30 @@ def test_when_nothing_fits_right_now_she_says_so_instead_of_asking_to_download(e
     sized(env["model"], 21.3, experts=256, name="Qwen3.6-35B-A3B", mtp=True)
     b.tick()
     assert b.status == lb.FAILED and "内存只空着" in b.error and "下载" not in b.error and not popen.calls
+
+
+# ---------------------------------------------------------------- #78 重启 / 退出时模型一定释放
+def test_a_leftover_engine_from_last_time_is_ended_before_starting(env):
+    old = {"pid": 999, "exe": "llama-server.exe",
+           "cmd": f"llama-server.exe -m {env['model']} --host 127.0.0.1 --port 8091 --alias yuandai-brain --jinja"}
+    other = {"pid": 998, "exe": "llama-server.exe",                       # 别的远黛 / 别的端口：不碰
+             "cmd": f"llama-server.exe -m {env['model']} --port 9999 --alias yuandai-brain"}
+    b, h, popen = make(env, procs=[old, other])
+    killed = []
+    b.killer = killed.append
+    b.tick()
+    assert killed == [999] and b.status == lb.READY and len(popen.calls) == 1
+    assert "上次没关掉" in b.info()["leftover"] and env["model"].name in b.leftover
+
+
+def test_after_shutdown_nothing_starts_the_model_again(env):
+    b, h, popen = make(env)
+    b.tick()
+    assert b.status == lb.READY
+    proc = popen.procs[-1]
+    b.shutdown()
+    assert proc.terminated and b.proc is None
+    b.tick()
+    b.start(wait=True)                                                    # 还在试速度的后台线程想再开：开不了
+    assert len(popen.calls) == 1 and b.proc is None
+    assert lb.kill_with_us(proc) is False                                 # 假进程 / 不是 Windows：什么都不做

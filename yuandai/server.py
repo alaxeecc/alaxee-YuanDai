@@ -1574,7 +1574,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         st.mind_stop.set()
         st.brain_stop.set()
         if st.brain is not None:
-            await asyncio.to_thread(st.brain.stop)      # 本机大脑跟着远黛一起关，不留着占显存
+            await asyncio.to_thread(st.brain.shutdown)  # 本机大脑跟着远黛一起关，不留着占显存（以后也不再开）
         from .jobs import JOBS
         await asyncio.to_thread(JOBS.stop_all)     # 她开的后台命令一起结束，不留没人管的进程
         if st.face_sender is not None:
@@ -1648,6 +1648,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if not _can_restart():
             raise HTTPException(409, "这个远黛不是双击启动的，请关掉窗口后重新打开")
         app.state.exit_code = RESTART_CODE
+        if st.brain is not None:
+            # 先关模型：退出时要等网页的连接断开、别的东西收尾，等太久会被直接结束，模型就留在显存里了
+            threading.Thread(target=st.brain.shutdown, daemon=True, name="brain-shutdown").start()
         app.state.uvicorn_server.should_exit = True
         return {"ok": True}
 
@@ -3717,7 +3720,8 @@ def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True,
     if open_browser:
         threading.Thread(target=_open_when_ready, args=(url, chosen), daemon=True).start()
     app = create_app(allow_any_host=allow_any_host)
-    server = uvicorn.Server(uvicorn.Config(app, host=host, port=chosen, log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=chosen, log_level="warning",
+                                            timeout_graceful_shutdown=5))   # 网页还连着也最多等 5 秒，再关模型等收尾
     app.state.uvicorn_server = server
     server.run()
     if getattr(app.state, "exit_code", 0) == RESTART_CODE:
