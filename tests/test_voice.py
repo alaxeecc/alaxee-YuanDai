@@ -113,7 +113,7 @@ def test_voice_api_settings_and_problems(env):
     info = c.get("/api/voice").json()
     assert info["settings"]["stt"] == "local" and info["settings"]["tts"] == "local"
     assert info["tts_now"].startswith("微软 Edge") and "下载朗读模型" in info["tts_instead"]   # 本机朗读没好：先用 Edge
-    assert info["voice_now"] == "qwen3tts:sweet" and info["local_tts"]["models"]["voxcpm2"]["downloaded"] is False
+    assert info["voice_now"] == "qwen3tts:whisper" and info["local_tts"]["models"]["voxcpm2"]["downloaded"] is False
     assert info["installed"] == HAS_VOICE and info["active"] is False
     assert info["problems"] and "本机语音识别还没准备好" in info["problems"][0]
     assert {v["id"] for v in info["voices"]["edge"]} >= {"zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural"}
@@ -364,11 +364,16 @@ def test_full_pipeline_with_real_speech():
 LONG = "第一句话在这里说完。第二句话也很长很长。第三句话是最后一句。"
 
 
-def _talk(stt_texts, brain, second_at, total, local=None, second_times=1):
+# 以前的测试按“停 0.2 秒就去判断说完没有”排的时间（#105 起默认要停 1 秒）：它们测的是打断，不是等你说完
+QUICK_TURN = {"pause": 0.2, "more": 2.0}
+
+
+def _talk(stt_texts, brain, second_at, total, local=None, second_times=1, turn=QUICK_TURN, gap=None):
     """两段真实录音：第一段在开头，第二段在 second_at 秒（从开始算）。合成的每句话播放 1 秒。
 
     返回 (网页收到的事件, 实际播放完的句子)。播放端模仿真实的 WebRTC 输出：按时长播放，被打断时丢掉没播的。
     local：用本机识别（边说边认），local(从开始算的秒数) 返回假识别器认出的字；second_times：第二段录音连说几遍（说得长一点）。
+    turn：等你说完的设置（voice.turn_params；None = 默认）；gap：第一段说完停多少秒接着说第二段（给了就不看 second_at）。
     """
     from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, InputAudioRawFrame,
                                        InterruptionFrame, StartFrame, TTSAudioRawFrame, TTSStoppedFrame,
@@ -410,7 +415,8 @@ def _talk(stt_texts, brain, second_at, total, local=None, second_times=1):
 
         async def feed(self):
             await self.chunks(bytes(16000 * 2) + speech)
-            while time.time() < t0 + second_at:
+            until = t0 + second_at if gap is None else time.time() + gap
+            while time.time() < until:
                 await self.chunks(bytes(640))
             await self.chunks(speech * second_times)
             while True:
@@ -446,6 +452,8 @@ def _talk(stt_texts, brain, second_at, total, local=None, second_times=1):
     resolved = {"stt": {"base_url": "https://stt.test/v1", "model": "m", "api_key": "", "extra": {}},
                 "tts": {"id": "custom", "base_url": "https://tts.test/v1", "model": "m", "voice": "v",
                         "api_key": "", "extra": {}}}
+    if turn is not None:
+        resolved["turn"] = turn
     if local is not None:
         import tempfile
 
@@ -505,6 +513,74 @@ def _brain(answers, **kw):
 
     b = vp.Brain(run=run, stop=lambda: None, heard=lambda full, part: heard.append((full, part)), **kw)
     return b, asked, heard
+
+
+def test_trails_off_and_turn_params():
+    from yuandai import voice_pipeline as vp
+    for t in ("我想问你一件事，", "就是那个", "我觉得然后", "因为", "我想想，呃", "帮我看看、"):
+        assert vp.trails_off(t), t
+    for t in ("现在几点了", "帮我查一下天气。", "好的", "你觉得呢？", "", "嗯。", "嗯嗯", "啊"):
+        assert not vp.trails_off(t), t
+    assert vc.turn_params("nope") == vc.turn_params("") == {"wait": "normal", "pause": 1.0, "more": 1.5}
+    assert vc.turn_params("patient")["pause"] > vc.turn_params("normal")["pause"] > vc.turn_params("quick")["pause"]
+    assert vc.turn_params("quick")["pause"] >= 0.5      # 他说“稍微一停她就回答”：最快也不能回到 0.2 秒
+    assert vp.vad_params({"pause": 1.6}).stop_secs == 1.6 and vp.vad_params(None).stop_secs == vp.TURN_PAUSE_SECS
+    # 设置里存“耐心”，展开后交给通话
+    s = vc.VoiceSettings.from_local({"voice": {"turn_wait": "patient"}})
+    assert s.turn_wait == "patient" and s.to_local()["turn_wait"] == "patient"
+    assert vc.resolve(s, {})["turn"] == vc.turn_params("patient")
+    assert vc.VoiceSettings.from_local({"voice": {"turn_wait": "bogus"}}).turn_wait == "normal"
+
+
+@needs_voice
+def test_short_pause_mid_sentence_stays_one_turn():
+    """#105：他说话中间停了大半秒（想一下；录音本身结尾有 0.3 秒安静 + 再停 0.3 秒），默认设置下不算说完：
+    整段话一次交给她，只问一次。以前停 0.2 秒就去判断，这里会被拆成两句。"""
+    if _ready_wav() is None:
+        pytest.skip("没有测试录音")
+    brain, asked, _ = _brain(["好，我听着呢。", "又一句"])
+    events, played = _talk(["我想问你一件事 就是明天要不要带伞"], brain, second_at=0, gap=0.3, total=8, turn=None)
+    assert asked == ["我想问你一件事 就是明天要不要带伞"]
+    assert [e["text"] for e in events if e.get("type") == "user"] == asked
+
+
+@needs_voice
+def test_trailing_words_wait_for_the_rest():
+    """停得比说话检测长（1.3 秒 > 0.2 + …），但认出来的字停在“就是”：再等一会儿，他接着说的算同一段话。"""
+    if _ready_wav() is None:
+        pytest.skip("没有测试录音")
+    brain, asked, _ = _brain(["好，我听着呢。", "又一句"])
+    events, played = _talk(["我想问你一件事，就是", "明天要不要带伞"], brain, second_at=0, gap=1.0, total=9,
+                           turn={"pause": 0.4, "more": 1.5})
+    assert len(asked) == 1, asked
+    assert "就是" in asked[0] and "带伞" in asked[0]
+
+
+@needs_voice
+def test_continuing_before_she_answers_merges_into_one_bubble():
+    """他说完了、她还在想（还没开口），他又接着说：她停下来听，网页上接在同一个气泡后面（user 事件带 more）。"""
+    if _ready_wav() is None:
+        pytest.skip("没有测试录音")
+    import threading
+    stop = threading.Event()
+    from yuandai import voice_pipeline as vp
+
+    def slow(emit):
+        stop.wait(6)          # 想得很慢：被插话停下
+        return ""
+
+    asked = []
+
+    def run(text, emit):
+        asked.append(text)
+        return slow(emit) if len(asked) == 1 else "好的。"
+
+    brain = vp.Brain(run=run, stop=stop.set, interject=stop.set)
+    events, played = _talk(["我明天要出门", "帮我看看天气"], brain, second_at=0, gap=1.4, total=9)
+    users = [e for e in events if e.get("type") == "user"]
+    assert [u["text"] for u in users] == ["我明天要出门", "帮我看看天气"]
+    assert users[1].get("more") is True and not users[0].get("more")
+    assert any(e.get("type") == "voice_interject" and e.get("more") for e in events)
 
 
 @needs_voice
@@ -1448,3 +1524,61 @@ def test_local_streaming_backchannel_echo_or_cough_does_not_stop_her(words):
     assert played[:3] == ["第一句话在这里说完。", "第二句话也很长很长。", "第三句话是最后一句。"]   # 没有“嗯，我接着说”
     assert not any(e.get("type") == "voice_cut" for e in events)
     assert heard == []
+
+
+# ---------------------------------------------------------------- 用一句话描述做她的声音（#105）
+
+
+@needs_voice
+def test_design_voice_from_words_then_pick_and_delete(env, monkeypatch):
+    from yuandai import local_tts as lt
+    c, st = env["client"], env["state"]
+    t = st.tts
+    r = c.post("/api/voice/design", json={"desc": "清甜的年轻女生"})
+    assert r.status_code == 409 and "准备本机朗读" in r.json()["detail"]        # 还没下 VoxCPM2
+    assert c.post("/api/voice/design", json={"desc": " （） "}).status_code == 400
+    made = []
+
+    def fake_design(desc, seed, vid):
+        made.append((desc, seed, vid))
+        (t.root / "voices").mkdir(parents=True, exist_ok=True)
+        t.ref_path(vid).write_bytes(lt.make_wav(b"\x00\x01" * 24000, 24000))
+    monkeypatch.setattr(t, "downloaded", lambda m: True)
+    monkeypatch.setattr(t, "design", fake_design)
+    r = c.post("/api/voice/design", json={"desc": "二十出头、声音清甜（有点慵懒）", "name": "慵懒"})
+    assert r.status_code == 200, r.text
+    for _ in range(50):
+        info = c.get("/api/voice").json()
+        if not info["design"]["running"]:
+            break
+        time.sleep(0.05)
+    assert info["design"]["error"] == "" and made and made[0][0] == "二十出头、声音清甜 有点慵懒"
+    vid = made[0][2]
+    assert lt.is_designed(vid) and info["design"]["done"] == f"qwen3tts:{vid}"
+    local = info["voices"]["local"]
+    # 做好的排最前面：Qwen3-TTS、VoxCPM2 各一个，标着是他做的
+    assert [v["id"] for v in local[:2]] == [f"qwen3tts:{vid}", f"voxcpm2:{vid}"]
+    assert local[0]["designed"] and local[0]["name"].startswith("慵懒") and "清甜" in local[0]["desc"]
+    assert info["settings"]["local_voices"][0]["name"] == "慵懒"
+    r = c.post("/api/voice/use", json={"tts": "local", "voice": f"qwen3tts:{vid}"}).json()
+    assert r["voice"]["settings"]["tts_voice"] == f"qwen3tts:{vid}" and r["voice"]["voice_now"] == f"qwen3tts:{vid}"
+    assert t.has_ref(vid) and t.voice_ready(f"qwen3tts:{vid}")[1] != "这个声音的参考录音找不到了，删掉重新做一个吧"
+    # 保存别的设置不会把他做的声音弄丢
+    v = c.post("/api/voice/settings", json={"stt": "local", "tts": "local", "tts_voice": f"qwen3tts:{vid}"}).json()["voice"]
+    assert v["settings"]["local_voices"] and v["voice_now"] == f"qwen3tts:{vid}"
+    # 删掉：两个模型的都没了，正在用的换回默认（悄悄）
+    r = c.post("/api/voice/design/delete", json={"tts": "local", "voice": f"voxcpm2:{vid}"}).json()["voice"]
+    assert not r["settings"]["local_voices"] and not any(x.get("designed") for x in r["voices"]["local"])
+    assert r["settings"]["tts_voice"] == "" and r["voice_now"] == lt.DEFAULT_VOICE == "qwen3tts:whisper"
+    assert not t.has_ref(vid)
+    assert c.post("/api/voice/design/delete", json={"tts": "local", "voice": f"qwen3tts:{vid}"}).status_code == 404
+
+
+def test_turn_wait_saved_from_settings(env):
+    c = env["client"]
+    v = c.get("/api/voice").json()
+    assert v["settings"]["turn_wait"] == "normal" and [w["id"] for w in v["turn_waits"]] == ["quick", "normal", "patient"]
+    v = c.post("/api/voice/settings", json={"stt": "local", "tts": "edge", "turn_wait": "patient"}).json()["voice"]
+    assert v["settings"]["turn_wait"] == "patient"
+    v = c.post("/api/voice/settings", json={"stt": "local", "tts": "edge"}).json()["voice"]   # 不传 = 不改
+    assert v["settings"]["turn_wait"] == "patient"

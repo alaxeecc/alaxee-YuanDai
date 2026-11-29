@@ -118,6 +118,23 @@ _TTS_BY_ID = {p["id"]: p for p in TTS_PROVIDERS}
 _VOICE_MODULES = {"pipecat-ai": "pipecat", "aiortc": "aiortc", "edge-tts": "edge_tts", "av": "av"}
 
 
+# 打电话时他停下来多久算说完了（#105：他说“稍微一停她就开始回答，一段话总被拆成几小段”）。
+# pause：安静多久说话检测才认为他停了、才去判断说完没有（Pipecat 默认 0.2 秒，太急）；
+# more：说完判断（Smart Turn）觉得话还没说完时，再多等多久安静。
+TURN_WAITS: dict[str, dict] = {
+    "quick": {"name": "快", "pause": 0.5, "more": 1.5, "hint": "停半秒左右她就接话，适合一问一答"},
+    "normal": {"name": "适中", "pause": 1.0, "more": 1.5, "hint": "停一秒左右才接话；想一想再说也不会被抢"},
+    "patient": {"name": "耐心", "pause": 1.6, "more": 2.0, "hint": "停一秒半以上才接话，适合边想边说、慢慢讲"},
+}
+DEFAULT_TURN_WAIT = "normal"
+LOCAL_VOICES_MAX = 12        # 他按描述做的本机声音最多留几个
+
+
+def turn_params(wait: str) -> dict:
+    w = wait if wait in TURN_WAITS else DEFAULT_TURN_WAIT
+    return {"wait": w, "pause": TURN_WAITS[w]["pause"], "more": TURN_WAITS[w]["more"]}
+
+
 @dataclass
 class VoiceSettings:
     stt: str = "local"
@@ -129,6 +146,9 @@ class VoiceSettings:
     tts_model: str = ""
     # 他用自己找的声音做的（硅基流动）：[{"id": "speech:…", "name": "…"}]
     custom_voices: list = field(default_factory=list)
+    # 他按描述在本机做的声音（local_tts.design）：[{"id": "my-1a2b3c", "name": "…", "desc": "…", "seed": 123}]
+    local_voices: list = field(default_factory=list)
+    turn_wait: str = DEFAULT_TURN_WAIT
     extra: dict = field(default_factory=dict)
 
     @classmethod
@@ -143,6 +163,14 @@ class VoiceSettings:
         if isinstance(cv, list):
             s.custom_voices = [{"id": str(v["id"]).strip(), "name": str(v.get("name") or "我的声音").strip()[:30]}
                                for v in cv if isinstance(v, dict) and str(v.get("id") or "").strip()][:CLONE_MAX]
+        lv = raw.get("local_voices")
+        if isinstance(lv, list):
+            s.local_voices = [{"id": str(v["id"]), "name": str(v.get("name") or "我描述的声音").strip()[:30],
+                               "desc": str(v.get("desc") or "")[:200], "seed": int(v.get("seed") or 0)}
+                              for v in lv if isinstance(v, dict) and lt.is_designed(str(v.get("id") or ""))
+                              ][-LOCAL_VOICES_MAX:]
+        if raw.get("turn_wait") in TURN_WAITS:
+            s.turn_wait = raw["turn_wait"]
         # 以前默认是硅基流动（那时还没有本机识别）：没换过的老设置换成本机识别（v2 起记下来，他再选回云端就不动了）
         if raw.get("stt_v", 1) < STT_V and s.stt == "siliconflow":
             s.stt = "local"
@@ -211,7 +239,7 @@ def _local_tts(tp: dict, s: VoiceSettings, env: dict[str, str], tts_state) -> di
     """本机朗读：模型加载好了就用；还没好（要先下载、正在加载）时先用 Edge 朗读顶着，告诉他为什么。
     tts_state：local_tts.LocalTTS（不给 = 当它还没准备好）。"""
     out = _tts(tp, s, env)
-    voice = out["voice"] if out["voice"] in {v for v, _ in TTS_VOICES["local"]} else lt.DEFAULT_VOICE
+    voice = out["voice"] if out["voice"] in {v["id"] for v in voices_for(s)["local"]} else lt.DEFAULT_VOICE
     info = tts_state.info(voice) if tts_state is not None else {"ready": False, "why": "", "downloaded": False}
     if info.get("ready"):
         return {**out, "voice": info["voice"], "base_url": info["url"], "model": info["model"], "ref": info["ref"],
@@ -229,6 +257,7 @@ def resolve(s: VoiceSettings, env: dict[str, str], local: dict | None = None, tt
     return {
         "stt": _local_stt(sp, s, env, local) if sp["id"] == "local" else _stt(sp, s, env),
         "tts": _local_tts(tp, s, env, tts_state) if tp["id"] == "local" else _tts(tp, s, env),
+        "turn": turn_params(s.turn_wait),
     }
 
 
@@ -237,6 +266,11 @@ def voices_for(s: VoiceSettings) -> dict:
     out = {k: [{"id": a, "name": b} for a, b in v] for k, v in TTS_VOICES.items()}
     out[CLONE_PROVIDER] = out.get(CLONE_PROVIDER, []) + [{"id": v["id"], "name": v["name"], "custom": True}
                                                          for v in s.custom_voices]
+    # 他按描述做的：两个模型各一个（同一段参考录音），Qwen3-TTS 在前（他觉得 Qwen3-TTS 念得好听），
+    # 放在预设的前面：新做的在最上面
+    out["local"] = [
+        {"id": f"{m}:{v['id']}", "name": f"{v['name']}（{lt.MODELS[m]['name']}）", "designed": True, "desc": v["desc"]}
+        for v in reversed(s.local_voices) for m in lt.ORDER] + out.get("local", [])
     return out
 
 
@@ -290,4 +324,6 @@ def public_info(s: VoiceSettings, env: dict[str, str], mask, local: dict | None 
         "problems": problems(r),
         "local_stt": {k: v for k, v in (local or {}).items() if k != "dir"},
         "stt_now": r["stt"]["name"],
+        "turn_waits": [{"id": k, **v} for k, v in TURN_WAITS.items()],
+        "design_example": lt.DESIGN_EXAMPLE,
     }

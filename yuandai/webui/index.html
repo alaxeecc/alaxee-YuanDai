@@ -645,6 +645,11 @@
             <input id="v-tts-key" type="password" autocomplete="off" spellcheck="false">
             <small id="v-tts-key-hint" class="hint"></small>
           </label>
+          <label class="field">
+            <span>等你说完的耐心 <small class="hint">你说话中间停一下，她等多久才接话</small></span>
+            <select id="v-turn-wait"></select>
+            <small id="v-turn-wait-hint" class="hint"></small>
+          </label>
           <div class="test-row">
             <button type="button" id="v-save" class="primary small">保存语音设置</button>
             <button type="button" id="v-preview" class="ghost small">试听声音</button>
@@ -654,6 +659,17 @@
         <div class="card" id="voice-pick-card">
           <h3>挑一个好听的声音 <span class="hint">点 ▶ 听她用这个声音说一句，喜欢就点“用这个”</span></h3>
           <div id="voice-pick" class="voice-pick"></div>
+          <details class="voice-clone" id="vd-box" open>
+            <summary>用一句话描述，做一个她的声音（本机做，免费）</summary>
+            <p class="hint">写你想要的声音：年龄、性别、音色、语气、说话快慢都可以写。在这台电脑上用 VoxCPM2 做一段参考录音，
+              以后 Qwen3-TTS 和 VoxCPM2 都照着这个声音说。做一个要半分钟到两分钟；同一句描述多做几次，每次出来都不太一样，挑最喜欢的。</p>
+            <label class="field"><span>想要什么样的声音</span><textarea id="vd-desc" rows="2" maxlength="120"></textarea></label>
+            <label class="field"><span>给它起个名字 <small class="hint">可以不填</small></span><input id="vd-name" maxlength="20" placeholder="例如：耳边小声"></label>
+            <div class="test-row">
+              <button type="button" id="vd-make" class="primary small">做这个声音</button>
+              <span id="vd-result" class="test-result"></span>
+            </div>
+          </details>
           <details class="voice-clone">
             <summary>用你喜欢的一段声音做她的声音</summary>
             <p class="hint">选一段 8～30 秒、一个人清楚说话、没有背景音乐的录音（mp3、wav、m4a 都行，长了只用前 25 秒）。
