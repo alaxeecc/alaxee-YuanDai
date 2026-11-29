@@ -661,10 +661,24 @@
           <div id="voice-pick" class="voice-pick"></div>
           <details class="voice-clone" id="vd-box" open>
             <summary>用一句话描述，做一个她的声音（本机做，免费）</summary>
-            <p class="hint">写你想要的声音：年龄、性别、音色、语气、说话快慢都可以写。在这台电脑上用 VoxCPM2 做一段参考录音，
-              以后 Qwen3-TTS 和 VoxCPM2 都照着这个声音说。做一个要半分钟到两分钟；同一句描述多做几次，每次出来都不太一样，挑最喜欢的。</p>
+            <p class="hint">在这台电脑上用 VoxCPM2 按你的描述念一段参考录音，以后 Qwen3-TTS 和 VoxCPM2 都照着这个声音说。
+              点一次做 <b id="vd-count">3</b> 个（同样的描述，每个都不太一样），每个半分钟到两分钟，做好了在上面一起试听、挑最喜欢的。</p>
+            <details class="vd-tips">
+              <summary>怎么写描述更像</summary>
+              <p class="hint">别写“魅惑”“性感”这种感觉词，写听起来是什么样：<br>
+                轻柔 → 气声多、声音很轻、贴在耳边小声说；慢 → 语速很慢、字和字之间拉长；<br>
+                慵懒 → 懒洋洋的、像刚睡醒、嗓音软软的有点沙；魅惑 → 声音偏低一点、带鼻音、带着笑意；<br>
+                撒娇 → 尾音拖长往上翘、黏黏的；甜 → 甜但不尖细（尖细容易变成童声）。别堆互相打架的词（活泼 + 慵懒），30～60 个字。
+                也可以试试英文描述。</p>
+            </details>
             <label class="field"><span>想要什么样的声音</span><textarea id="vd-desc" rows="2" maxlength="120"></textarea></label>
-            <label class="field"><span>给它起个名字 <small class="hint">可以不填</small></span><input id="vd-name" maxlength="20" placeholder="例如：耳边小声"></label>
+            <label class="field"><span>参考录音念的话 <small class="hint">可以不填。想要撒娇的感觉，就写一句撒娇的话（8～80 个字）</small></span>
+              <textarea id="vd-line" rows="2" maxlength="80"></textarea></label>
+            <label class="switch-line"><input type="checkbox" id="vd-use-style" checked>
+              <span><b>用 VoxCPM2 时，每句话都按这个语气说</b><small>不只是声音像，说话的慢、懒、撒娇也一直带着；下面不填就用上面的描述</small></span></label>
+            <label class="field" id="vd-style-field"><span>每句话的语气 <small class="hint">可以不填</small></span>
+              <input id="vd-style" maxlength="120" placeholder="例如：语速很慢，轻轻地、懒洋洋地撒娇，尾音拖长"></label>
+            <label class="field"><span>给它起个名字 <small class="hint">可以不填</small></span><input id="vd-name" maxlength="16" placeholder="例如：耳边小声"></label>
             <div class="test-row">
               <button type="button" id="vd-make" class="primary small">做这个声音</button>
               <span id="vd-result" class="test-result"></span>

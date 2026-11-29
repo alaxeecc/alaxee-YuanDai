@@ -394,6 +394,44 @@ def test_design_makes_a_reference_from_his_words(tmp_path):
     assert not ok
 
 
+def test_design_many_with_his_line_and_style_carried_into_every_sentence(tmp_path):
+    seen, got = [], []
+    t, _ = make(tmp_path, engine=engine_at(tmp_path), seen=seen)
+    put_models(t, "voxcpm2", "qwen3tts")
+    line = "嗯～你回来啦（小声）……人家等你好久了嘛，过来抱抱我好不好呀"
+    made = t.design_many("慵懒的年轻女生，气声多", [(11, "my-aaaaaa"), (22, "my-bbbbbb"), (33, "my-cccccc")],
+                         line=line, style="语速很慢，懒洋洋地撒娇", progress=lambda i, n: got.append((i, n)))
+    assert made == ["my-aaaaaa", "my-bbbbbb", "my-cccccc"] and got == [(1, 3), (2, 3), (3, 3)]
+    clean = "嗯～你回来啦……人家等你好久了嘛，过来抱抱我好不好呀"              # 括号里的去掉（会被当成描述）
+    assert [b["seed"] for b in seen[-3:]] == [11, 22, 33]
+    assert all(b["input"] == "(慵懒的年轻女生，气声多)" + clean for b in seen[-3:])
+    # Qwen3-TTS 克隆时给的是他写的那句话；VoxCPM2 每句话带语气
+    q = t.info("qwen3tts:my-bbbbbb")
+    assert q["ref_text"] == clean and q["style"] == "" and q["ref"].endswith("my-bbbbbb.wav")
+    x = t.info("voxcpm2:my-bbbbbb")
+    assert x["style"] == "语速很慢，懒洋洋地撒娇" and x["ref_text"] == ""
+    assert t.info("voxcpm2:whisper")["style"] == "" and t.info("qwen3tts:whisper")["ref_text"] == lt.REF_TEXT
+    # 念的话太短：用默认那句
+    assert lt.clean_line("嗯嗯") == lt.REF_TEXT and lt.clean_line("") == lt.REF_TEXT
+    t.forget("my-bbbbbb")
+    assert not t.meta_path("my-bbbbbb").exists() and t.meta("my-bbbbbb") == {}
+    # 合成时：开头带“(语气)”，最多生成多少帧还是按要说的字算
+    from yuandai import voice_pipeline as vp
+    bodies = []
+
+    def handler(req):
+        bodies.append(json.loads(req.content))
+        return httpx.Response(200, content=pcm_tone(0.2, 24000), headers={"content-type": "audio/pcm;rate=24000"})
+    tts = vp.LocalLlamaTTS(base_url="http://127.0.0.1:1", ref=x["ref"], style=x["style"], model="voxcpm2",
+                           voice="voxcpm2:my-aaaaaa", extra={}, transport=httpx.MockTransport(handler))
+
+    async def go():
+        return [p async for p in tts.synthesize("(乱写的)好呀，我陪你。")]
+    assert asyncio.run(go())
+    assert bodies[0]["input"] == "(语速很慢，懒洋洋地撒娇)好呀，我陪你。"
+    assert bodies[0]["n_predict"] == lt.max_frames("voxcpm2", "好呀，我陪你。")
+
+
 def test_designed_voices_in_settings_and_picker():
     s = vc.VoiceSettings.from_local({"voice": {"tts": "local", "local_voices": [
         {"id": "my-aaaaaa", "name": "第一", "desc": "温柔", "seed": 1},

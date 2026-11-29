@@ -1663,6 +1663,10 @@ class VoiceIn(BaseModel):
 class VoiceDesignIn(BaseModel):
     desc: str             # 他写的：想要什么样的声音
     name: str = ""
+    line: str = ""        # 参考录音念的话（空 = 默认那句）
+    style: str = ""       # VoxCPM2 每句话带的语气（空 = 用描述）
+    use_style: bool = True
+    count: int = 0        # 做几个（0 = local_tts.DESIGN_COUNT）
 
 
 class VoiceOfferIn(BaseModel):
@@ -2828,7 +2832,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             await vcl.delete(body.voice, key, transport=voice_transport)
         return {"ok": True, "voice": _voice_info()}
 
-    design_job: dict = {"running": False, "error": "", "done": ""}
+    design_job: dict = {"running": False, "error": "", "done": "", "progress": "", "made": 0}
 
     @app.post("/api/voice/design")
     def voice_design(body: VoiceDesignIn):
@@ -2846,26 +2850,38 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(409, f"做声音要用本机朗读的 VoxCPM2：先点“准备本机朗读”（下载约 {lt.total_gb()} GB，只要一次）")
         if st.tts.job.get("running"):
             raise HTTPException(409, "正在准备本机朗读（" + (st.tts.job.get("progress") or "下载模型") + "），好了再做")
-        if len(_voice_settings().local_voices) >= vc.LOCAL_VOICES_MAX:
+        room = vc.LOCAL_VOICES_MAX - len(_voice_settings().local_voices)
+        if room <= 0:
             raise HTTPException(409, f"已经做了 {vc.LOCAL_VOICES_MAX} 个声音了，先删掉几个不喜欢的")
+        count = max(1, min(body.count or lt.DESIGN_COUNT, 5, room))
         with st.lock:
             if design_job["running"]:
-                raise HTTPException(409, "上一个声音还在做，等它做好")
-            design_job.update(running=True, error="", done="")
-        vid, seed = "my-" + secrets.token_hex(3), secrets.randbelow(100000) + 1
-        name = (body.name or "").strip()[:20] or desc[:12]
+                raise HTTPException(409, "上一批声音还在做，等它做好")
+            design_job.update(running=True, error="", done="", progress="", made=0)
+        todo = [(secrets.randbelow(100000) + 1, "my-" + secrets.token_hex(3)) for _ in range(count)]
+        name = (body.name or "").strip()[:16] or desc[:10]
+        line = lt.clean_line(body.line)
+        style = (lt.clean_desc(body.style) or desc) if body.use_style else ""
+
+        def progress(i: int, n: int) -> None:
+            design_job["progress"] = f"正在做第 {i} 个（共 {n} 个）" if n > 1 else "正在做"
 
         def work():
             try:
-                st.tts.design(desc, seed, vid)
+                made = st.tts.design_many(desc, todo, line=line, style=style, progress=progress)
+                seeds = dict((v, sd) for sd, v in todo)
                 with st.lock:
                     s = _voice_settings()
-                    s.local_voices = (s.local_voices + [{"id": vid, "name": name, "desc": desc, "seed": seed}]
-                                      )[-vc.LOCAL_VOICES_MAX:]
+                    s.local_voices = (s.local_voices + [
+                        {"id": v, "name": f"{name} {i + 1}" if count > 1 else name, "desc": desc, "seed": seeds[v],
+                         "line": line, "style": style} for i, v in enumerate(made)])[-vc.LOCAL_VOICES_MAX:]
                     _save_voice_settings(s)
-                design_job["done"] = f"qwen3tts:{vid}"
+                design_job.update(done=f"qwen3tts:{made[0]}", made=len(made))
+                if len(made) < count:
+                    design_job["error"] = f"做了 {count} 个，成了 {len(made)} 个"
             except Exception as e:  # noqa: BLE001
-                st.tts.forget(vid)
+                for _sd, v in todo:
+                    st.tts.forget(v)
                 design_job["error"] = f"没做成：{e}"
             finally:
                 design_job["running"] = False

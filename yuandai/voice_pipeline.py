@@ -682,9 +682,11 @@ class LocalLlamaTTS(_ChunkingTTS):
     在响应头里，这里换成 24 kHz 再播。"""
 
     def __init__(self, *, base_url: str, ref: str = "", ref_text: str = "", extra: dict | None = None,
-                 transport: httpx.AsyncBaseTransport | None = None, **kwargs):
+                 style: str = "", transport: httpx.AsyncBaseTransport | None = None, **kwargs):
         super().__init__(**kwargs)
         self._url = base_url.rstrip("/") + "/tts"
+        # 他做的声音（VoxCPM2）：每句话开头带上语气描述“(慢一点，懒洋洋地撒娇)”，照着参考录音的声音、用这种语气说（不念出来）
+        self._style = re.sub(r"[()（）]", " ", style or "").strip()
         self._extra = dict(extra or {})
         self._model = kwargs.get("model", "")
         if ref:
@@ -707,7 +709,8 @@ class LocalLlamaTTS(_ChunkingTTS):
         text = re.sub(r"^\s*[（(][^）)]*[）)]\s*", "", text).strip()
         if not text:
             return
-        body = {"input": text, "response_format": "pcm16", "stream": True, **self._extra}
+        body = {"input": f"({self._style}){text}" if self._style else text,
+                "response_format": "pcm16", "stream": True, **self._extra}
         if self._model in lt.MODELS:
             body["n_predict"] = lt.max_frames(self._model, text)
         async with self._client.stream("POST", self._url, json=body) as r:
@@ -732,7 +735,7 @@ def make_tts(tts: dict, report: Callable[[dict], None], transport: httpx.AsyncBa
         return EdgeTTS(voice=tts["voice"], report=report)
     if tts["id"] == "local":
         return LocalLlamaTTS(base_url=tts["base_url"], ref=tts.get("ref", ""), ref_text=tts.get("ref_text", ""),
-                             model=tts["model"], voice=tts["voice"], extra=tts["extra"], report=report,
+                             style=tts.get("style", ""), model=tts["model"], voice=tts["voice"], extra=tts["extra"], report=report,
                              transport=transport)
     return OpenAICompatTTS(base_url=tts["base_url"], api_key=tts["api_key"], model=tts["model"],
                            voice=tts["voice"], extra=tts["extra"], report=report, transport=transport)
