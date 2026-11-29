@@ -3679,6 +3679,7 @@ function renderBrain(b) {
   if (pl && (pl.gpu_gb || pl.cpu_gb)) {
     const bits = [`显卡里 ${pl.gpu_gb || 0} GB`, `内存里 ${pl.cpu_gb || 0} GB（这部分 CPU 算）`];
     if (pl.splits) bits.push(pl.splits > 20 ? `计算拆成 ${pl.splits} 段（偏多：有的计算显卡做不了，落到了 CPU 上）` : `计算拆成 ${pl.splits} 段`);
+    if (pl.ctx) bits.push(`上下文开了 ${Math.round(pl.ctx / 1024)}K token` + (b.profile && b.profile.ctx ? "（放不下显卡：按她实际会发的开，省下的显存放模型）" : ""));
     if (pl.disk_gb) bits.push(`还有约 ${pl.disk_gb} GB 空着的内存放不下，要用时从硬盘读（快不快看实测：你等得起就留着，等不起她会换）`);
     facts.append(brainFact("放在哪", bits.join(" · ")));
   }

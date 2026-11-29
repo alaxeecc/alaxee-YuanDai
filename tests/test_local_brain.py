@@ -1704,7 +1704,7 @@ def test_one_suspiciously_slow_measurement_is_retried_with_other_settings(env):
     h["idle"] = True
     assert b.try_model(target) is True                                    # 慢得不对劲 → 先换几种设置 → 不压缩快很多 → 留下
     assert b.model["path"] == str(dense) and b.profile.kv == "f16"
-    away = " ".join(e["what"] for e in b.info()["away"])
+    away = " ".join(e["what"] for e in b._state["away"])
     assert "比这台电脑该有的慢很多" in away and "换成它了" in away
     assert b._state["tried"][str(dense)]["v"] == lb.TRIAL_V
 
@@ -1808,3 +1808,43 @@ def test_she_tests_the_card_itself_with_a_model_that_fits_entirely(env):
     assert "显卡本身就慢" in " ".join(up["found"]) and any("驱动" in t for t in up["todo"])
     assert "测了显卡本身" in " ".join(e["what"] for e in b.info()["away"])
     assert b.info()["checkup"]["found"]
+
+
+# ---------------------------------------------------------------- #86：放不下显卡时，上下文按她实际会发的开
+class CtxPopen(LogPopen):
+    def __call__(self, cmd, stdout=None, **kw):
+        if stdout is not None and "--fit-ctx" in cmd:
+            stdout.write(f"llama_context: n_ctx         = {cmd[cmd.index('--fit-ctx') + 1]}\\n"
+                         "llama_context: n_ctx_per_seq = 99999\\n")
+        return super().__call__(cmd, stdout=stdout, **kw)
+
+
+def test_a_model_that_does_not_fit_gets_only_the_context_she_really_uses(env):
+    popen = CtxPopen()
+    fit = lambda args: args[args.index("--fit-ctx") + 1]
+    # 上下文开短，省下的显存多放模型：快一些
+    b, h, _ = make(env, popen=popen, speed=lambda args: (120.0, 9.0 if fit(args) != str(lb.FIT_CTX) else 7.0))
+    b.patience_fn = lambda: 40.0
+    b.tick()
+    assert b.placement["cpu_gb"] == 10.5 and b.placement["ctx"] == lb.FIT_CTX
+    assert lb.load_report("llama_context: n_ctx_per_seq = 4096\n").get("ctx") is None
+    h["idle"] = True
+    b.tick()                                                              # 第一轮：测出读多快
+    assert not b.tuned()                                                  # 知道读多快以后，多了一种该试的
+    b.tick()
+    need = b.ctx_need()
+    assert lb.CTX_MIN <= need < lb.FIT_CTX and need % 4096 == 0          # 每秒读 120 个、他等 40 秒：发不了 3 万多 token
+    assert b.profile.ctx == need and fit(popen.calls[-1]) == str(need)   # 试出来快：留下
+    assert f"上下文 {need // 1024}K" in b.profile.name()
+    assert b.placement["ctx"] == need
+    assert b.context_chars() <= int((need - b._reserve()) * lb.CHARS_PER_TOKEN)   # 发的不会超过开的上下文
+    b.patience_fn = lambda: 600.0
+    assert b.ctx_need() == lb.FIT_CTX                                     # 他等得起很久：不缩
+    assert b.initial_profile().ctx == 0                                   # 下次开就按默认长度
+
+
+def test_context_is_never_overfilled_even_before_speed_is_known(env):
+    b, h, _ = make(env, popen=CtxPopen())
+    b.tick()
+    assert b.speed_now() is None
+    assert b.context_chars() == int((lb.FIT_CTX - b._reserve()) * lb.CHARS_PER_TOKEN)   # 以前默认 4.8 万字，可能超过 32K
