@@ -3585,7 +3585,9 @@ function renderBrainModels(b) {
   list.forEach((m) => {
     const row = el("div", "brain-model");
     row.dataset.verdict = m.verdict;
-    const size = m.total ? `约 ${m.total >= 10 ? Math.round(m.total) : m.total}B${m.active && m.active < m.total ? `（每次用 ${m.active}B）` : ""}` : "";
+    const nB = (x) => (x >= 10 ? Math.round(x) : x);
+    const size = m.total ? `${m.counted ? "" : "估计"}${nB(m.total)}B 参数${m.active && m.active < m.total ? `（每次用 ${nB(m.active)}B）` : ""}` : "";
+    const quant = m.quant ? `${m.quant} 量化${m.bpw ? `（每个参数约 ${m.bpw} 位，完整的是 16 位）` : ""}` : "";
     const tag = m.using ? "在用 · " : (m.verdict === "best" ? "她会用这个 · " : "");
     row.append(el("b", "", m.name));
     const acts = el("div", "brain-model-acts");
@@ -3607,7 +3609,7 @@ function renderBrainModels(b) {
     lab.append(cb, el("span", "", "不用"));
     acts.append(lab);
     row.append(acts);
-    row.append(el("small", "hint", [tag + [size, m.gb ? `${m.gb} GB` : "", m.mtp ? "带 MTP" : ""].filter(Boolean).join(" · "), m.why].filter(Boolean).join(" — ")));
+    row.append(el("small", "hint", [tag + [size, quant, m.gb ? `${m.gb} GB` : "", m.mtp ? "带 MTP" : ""].filter(Boolean).join(" · "), m.why].filter(Boolean).join(" — ")));
     wrap.append(row);
   });
 }

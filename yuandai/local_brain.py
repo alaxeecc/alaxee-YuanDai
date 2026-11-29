@@ -42,7 +42,7 @@ from . import net as netmod
 
 PORT = 8091
 ALIAS = "yuandai-brain"
-PICK_V = 2                 # 挑模型的规则版本：规则改了，以前挑的重新挑一次（#67：先看能力再看速度）
+PICK_V = 3                 # 挑模型的规则版本：规则改了，以前挑的重新挑一次（#67 先看能力再看速度；#68 参数量从张量数出来）
 RELEASES = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15"
 HF_HOSTS = ("https://huggingface.co", "https://hf-mirror.com")   # 第二个是国内镜像
 MS_HOST = "https://modelscope.cn"      # 魔搭社区：unsloth 的模型在这里有一模一样的副本，国内最快
@@ -191,7 +191,15 @@ _SCALAR = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?
 _gguf_cache: dict[tuple, dict] = {}
 
 
-def _read_gguf_file(path: Path, tensors: bool = True) -> tuple[dict, set]:
+GGML_TYPES = {0: "F32", 1: "F16", 2: "Q4_0", 3: "Q4_1", 6: "Q5_0", 7: "Q5_1", 8: "Q8_0", 9: "Q8_1", 10: "Q2_K",
+              11: "Q3_K", 12: "Q4_K", 13: "Q5_K", 14: "Q6_K", 15: "Q8_K", 16: "IQ2_XXS", 17: "IQ2_XS", 18: "IQ3_XXS",
+              19: "IQ1_S", 20: "IQ4_NL", 21: "IQ3_S", 22: "IQ2_S", 23: "IQ4_XS", 29: "IQ1_M", 30: "BF16",
+              34: "TQ1_0", 35: "TQ2_0", 39: "MXFP4"}
+
+
+def _read_gguf_file(path: Path, tensors: bool = True) -> tuple[dict, set, dict]:
+    """GGUF 文件头：键值、MTP 相关的张量名、以及数出来的参数量
+    （stats：params 总参数、expert_params 其中 MoE 专家的、quant 占参数最多的量化类型）。"""
     with open(path, "rb") as f:
         def rd(fmt):
             n = struct.calcsize(fmt)
@@ -243,14 +251,26 @@ def _read_gguf_file(path: Path, tensors: bool = True) -> tuple[dict, set]:
             key = rstr()
             kv[key] = val(rd("<I"))
         names = set()
+        stats = {"params": 0, "expert_params": 0, "by_type": {}}
         if tensors:
             for _ in range(n_tensors):
                 name = rstr()
                 nd = rd("<I")
-                f.seek(8 * nd + 4 + 8, 1)
+                if nd > 8:
+                    raise ValueError("张量维数不对")
+                n = 1
+                for _d in range(nd):
+                    n *= rd("<Q")
+                ttype = rd("<I")
+                f.seek(8, 1)
+                stats["params"] += n
+                if "_exps" in name or "_chexps" in name:     # MoE 的专家（ffn_up_exps 之类，每次只用其中几个）
+                    stats["expert_params"] += n
+                if nd >= 2:
+                    stats["by_type"][ttype] = stats["by_type"].get(ttype, 0) + n
                 if ".nextn." in name:
                     names.add(name)
-        return kv, names
+        return kv, names, stats
 
 
 def split_parts(path: Path) -> list[Path]:
@@ -272,7 +292,7 @@ def read_gguf(path) -> dict:
     if key in _gguf_cache:
         return _gguf_cache[key]
     try:
-        kv, names = _read_gguf_file(path)
+        kv, names, stats = _read_gguf_file(path)
         parts = split_parts(path)
         size = 0
         for p in parts:
@@ -282,9 +302,15 @@ def read_gguf(path) -> dict:
                 pass
         for p in parts[1:]:
             try:
-                names |= _read_gguf_file(p)[1]
-            except (OSError, ValueError):
+                _kv, more, st2 = _read_gguf_file(p)
+                names |= more
+                stats["params"] += st2["params"]
+                stats["expert_params"] += st2["expert_params"]
+                for t, n in st2["by_type"].items():
+                    stats["by_type"][t] = stats["by_type"].get(t, 0) + n
+            except (OSError, ValueError, struct.error):
                 pass
+        main_type = max(stats["by_type"].items(), key=lambda kv_: kv_[1])[0] if stats["by_type"] else None
         arch = str(kv.get("general.architecture", ""))
         blocks = int(kv.get(f"{arch}.block_count", 0) or 0)
         nextn = kv.get(f"{arch}.nextn_predict_layers", 0)
@@ -301,6 +327,10 @@ def read_gguf(path) -> dict:
                 "kind": str(kv.get("general.type", "") or ""),
                 "chat": "tokenizer.chat_template" in kv,
                 "experts_used": int(used) if isinstance(used, (int, float)) else 0,
+                "tokenizer": "tokenizer.ggml.model" in kv or "tokenizer.ggml.tokens" in kv,
+                # 数出来的（每个张量的形状相乘），不靠名字：量化后的文件参数个数不变，只是每个参数占的位数少了
+                "params": stats["params"], "expert_params": stats["expert_params"],
+                "quant": GGML_TYPES.get(main_type, f"类型{main_type}") if main_type is not None else "",
                 "size": size, "gb": round(size / 1024 ** 3, 1)}
     except (OSError, ValueError, struct.error) as e:
         info = {"error": f"{type(e).__name__}: {e}", "size": st.st_size, "gb": round(st.st_size / 1024 ** 3, 1)}
@@ -424,6 +454,8 @@ FAST_ENOUGH = 15.0         # 估计每秒能写这么多字就算够快：再快
 TOO_SLOW = 4.0             # 估计每秒写不到这么多：太慢
 NOT_CHAT_ARCHS = {"bert", "nomic-bert", "nomic-bert-moe", "jina-bert-v2", "jina-bert-v3", "neo-bert", "modern-bert",
                   "t5encoder", "clip", "wavtokenizer-dec", "gemma-embedding"}
+IMAGE_ARCHS = {"flux", "sd1", "sdxl", "sd3", "aura", "ltxv", "hyvid", "wan", "hidream", "cosmos", "lumina2",
+               "qwen_image", "chroma", "hunyuan_dit", "kontext", "pixart", "mochi", "cogvideox", "hunyuan_video"}
 _BPW = [("iq1", 1.8), ("iq2", 2.5), ("q2", 2.9), ("iq3", 3.3), ("q3", 3.7), ("iq4", 4.4), ("q4", 4.8), ("mxfp4", 4.3),
         ("q5", 5.6), ("q6", 6.6), ("q8", 8.5), ("bf16", 16.0), ("f16", 16.0), ("f32", 32.0)]
 
@@ -451,28 +483,45 @@ def assess(f: dict, hw: dict) -> dict:
     name = f"{info.get('title', '')} {info.get('name', '')} {Path(info.get('path', '')).name}"
     low = name.lower()
     gb = float(info.get("gb") or 0)
-    total, active = _size_b(info.get("label", ""))
-    if not total:
-        total, active = _size_b(name)
-    bpw = next((b for k, b in _BPW if re.search(rf"(?<![a-z]){k}", low)), 0.0)
-    if not total and gb:
-        total = gb * 1.074 * 8 / (bpw or 4.8)                       # 认不出参数量：按文件大小和量化估
-    if total and not bpw and gb:
-        bpw = gb * 1.074 * 8 / total
+    size = float(info.get("size") or gb * 1024 ** 3)
     experts = int(info.get("experts") or 0)
-    if experts <= 1:
-        active = total
-    elif not active:
-        used = int(info.get("experts_used") or 0) or 8
-        active = total * min(1.0, used / experts) + total * 0.05    # 没写激活多少：按用几个专家估（加上共享层）
+    used = int(info.get("experts_used") or 0)
+    params, exp_params = int(info.get("params") or 0), int(info.get("expert_params") or 0)
+    counted = params > 1e8
+    if counted:
+        # 文件里每个张量的形状乘起来：真实的参数量，名字、元数据写错（比如照抄原模型的“196B”）都不影响
+        total = params / 1e9
+        if experts > 1 and exp_params:
+            active = (params - exp_params + exp_params * min(1.0, (used or 8) / experts)) / 1e9
+        else:
+            active = total
+        bpw = size * 8 / params
+    else:
+        total, active = _size_b(info.get("label", ""))
+        if not total:
+            total, active = _size_b(name)
+        bpw = next((b for k, b in _BPW if re.search(rf"(?<![a-z]){k}", low)), 0.0)
+        if total and gb and not 1.2 <= gb * 1.074 * 8 / total <= 34:
+            total = active = 0.0                                    # 名字上的参数量和文件大小对不上：不信
+        if not total and gb:
+            total = gb * 1.074 * 8 / (bpw or 4.8)                   # 认不出参数量：按文件大小和量化估
+        if total and not bpw and gb:
+            bpw = gb * 1.074 * 8 / total
+        if experts <= 1:
+            active = total
+        elif not active or active > total:
+            active = total * min(1.0, (used or 8) / experts) + total * 0.05   # 按用几个专家估（加上共享层）
     ability = total if active >= total else total * 0.6 + active * 0.4
-    if bpw and bpw < 3.0:
-        ability *= 0.8
-    elif bpw and bpw < 3.6:
-        ability *= 0.92
+    # 量化越狠，比完整模型损失越多（Q8 几乎不损失，Q4 少一点，Q3 / Q2 明显）
+    for lim, k in ((6.0, 1.0), (4.5, 0.97), (3.8, 0.93), (3.2, 0.87), (2.5, 0.78), (0.0, 0.65)):
+        if not bpw or bpw >= lim:
+            ability *= k if bpw else 1.0
+            break
     not_chat = ""
     if info.get("arch") in NOT_CHAT_ARCHS or re.search(r"embed|rerank|bge-|e5-|gte-", low):
         not_chat = "是向量 / 排序模型，不能对话"
+    elif info.get("arch") in IMAGE_ARCHS or ("arch" in info and info.get("tokenizer") is False and counted):
+        not_chat = "是画图 / 视频之类的模型（文件里没有词表），不能对话"
     elif info.get("kind") in ("mmproj", "adapter"):
         not_chat = "是附属文件，不能单独对话"
     elif "arch" in info and info.get("chat") is False and re.search(r"\bbase\b|-base|pretrain", low):
@@ -485,7 +534,7 @@ def assess(f: dict, hw: dict) -> dict:
     speed = round(1 / t, 1) if t > 0 else 0.0
     room = vram + ram - 6
     return {"total": round(total, 1), "active": round(active, 1), "ability": round(ability, 1), "speed": speed,
-            "bpw": round(bpw, 1), "fits": room <= 0 or gb <= room, "not_chat": not_chat}
+            "bpw": round(bpw, 1), "fits": room <= 0 or gb <= room, "not_chat": not_chat, "counted": counted}
 
 
 def rank_models(found: list[dict], hw: dict, exclude=()) -> list[dict]:
@@ -519,8 +568,7 @@ def rank_models(found: list[dict], hw: dict, exclude=()) -> list[dict]:
         need = max(MIN_ABILITY if strongest >= MIN_ABILITY else 0, strongest * ENOUGH)
         for r in pool:
             if r["ability"] < need:
-                size = f"约 {r['total']:g}B" + (f"，每次只用 {r['active']:g}B" if r["active"] < r["total"] else "")
-                r.update(verdict="weak", why=f"能力不够（{size}），比电脑上最强的那个弱太多")
+                r.update(verdict="weak", why="能力不够，比电脑上最强的那个弱太多")
         good = [r for r in pool if r["verdict"] in ("ok", "slow")]
 
         def key(r):
@@ -1053,6 +1101,7 @@ class LocalBrain:
         for r in rows:
             out.append({"path": r["path"], "name": r.get("name") or Path(r["path"]).name, "gb": r.get("gb"),
                         "total": r.get("total"), "active": r.get("active"), "mtp": bool(r.get("mtp")),
+                        "quant": r.get("quant", ""), "bpw": r.get("bpw"), "counted": bool(r.get("counted")),
                         "speed": r.get("speed"), "verdict": r["verdict"], "why": r.get("why", ""),
                         "using": bool(using) and str(Path(r["path"])).lower() == str(Path(using)).lower()})
         return out
