@@ -30,6 +30,13 @@ RECENT_CHARS = 8000      # 原样带着的最近的话：最多这么多字
 RECENT_MAX = 24          # ……最多这么多条（12 来 12 回）
 RECENT_MIN = 4           # ……至少这么多条（两来两回），再长也带着
 STEP = 8                 # 窗口开头一跳的条数（让前面那段几轮不变，接口缓存能用上）
+# 窗口开头一动，后面的整段都得重读（本机模型只能接着用开头完全一样的部分）。他说“聊两句她就会读之前的内容”：
+# 以前窗口满了就往后挪一小步（4 来 4 回），每 4 句就整段重读一次。现在窗口开头尽量不动，长到 RECENT_HIGH 才跳，
+# 一跳就跳到只剩 RECENT_LOW：之后十几句都不用重读，跳的那句要读的也少（窗口短了）。跳出去的话进“前面说过的”笔记。
+RECENT_HIGH = 11000      # 开头不动时窗口最多长到这么多字……
+RECENT_HIGH_MAX = 36     # ……或这么多条
+RECENT_LOW = 4500        # 跳的时候跳到只剩这么多字……
+RECENT_LOW_MAX = 12      # ……或这么多条
 NOTE_CHARS = 1200        # 笔记最多这么多字
 CLIP_USER, CLIP_ME = 80, 50   # 还没写进笔记的话：每句留开头多少字
 CLIP_BUDGET = 1500       # ……一共最多这么多字（太多时只留最近的）
@@ -66,19 +73,38 @@ def _size(msgs: list[dict]) -> int:
     return sum(len(str(m.get("content") or "")) for m in msgs)
 
 
-def split(history: list[dict]) -> tuple[list[dict], list[dict]]:
-    """(更早的, 最近原样带着的)。最近的从一句“他说的”开始。"""
+def msg_key(m: dict) -> str:
+    """认出同一句话（窗口开头那句）：时间 + 角色 + 内容。"""
+    return f'{m.get("t") or ""}|{m.get("role")}|{hashlib.sha1(str(m.get("content") or "").encode("utf-8")).hexdigest()[:12]}'
+
+
+def split(history: list[dict], keep: str | None = None) -> tuple[list[dict], list[dict]]:
+    """(更早的, 最近原样带着的)。最近的从一句“他说的”开始。
+    keep：上一句窗口开头那句（msg_key）。还在、窗口没超过 RECENT_HIGH / RECENT_HIGH_MAX：开头不动（缓存接得上）；
+    超了：跳到只剩 RECENT_LOW / RECENT_LOW_MAX。"""
     msgs = _plain(history)
+    n = len(msgs)
+    if keep:
+        k = next((i for i in range(n - 1, -1, -1) if msg_key(msgs[i]) == keep), None)
+        if k is not None:
+            if _size(msgs[k:]) <= RECENT_HIGH and n - k <= RECENT_HIGH_MAX:
+                return msgs[:k], msgs[k:]
+            return _cut(msgs, RECENT_LOW, RECENT_LOW_MAX, align=False)
+    return _cut(msgs, RECENT_CHARS, RECENT_MAX, align=True)
+
+
+def _cut(msgs: list[dict], chars: int, most: int, align: bool) -> tuple[list[dict], list[dict]]:
     n = len(msgs)
     start = 0
     total = 0
     for i in range(n - 1, -1, -1):                 # 从后往前，装得下就装
         total += len(str(msgs[i].get("content") or ""))
-        if n - i > RECENT_MAX or (total > RECENT_CHARS and n - i > RECENT_MIN):
+        if n - i > most or (total > chars and n - i > RECENT_MIN):
             start = i + 1
             break
     if start:
-        start = min(-(-start // STEP) * STEP, max(n - RECENT_MIN, 0))   # 往后对齐到 STEP 的倍数，但至少留 RECENT_MIN 条
+        if align:
+            start = min(-(-start // STEP) * STEP, max(n - RECENT_MIN, 0))   # 往后对齐到 STEP 的倍数，但至少留 RECENT_MIN 条
         while start < n - 1 and msgs[start].get("role") != "user":    # 从“他说的”开始
             start += 1
     return msgs[:start], msgs[start:]

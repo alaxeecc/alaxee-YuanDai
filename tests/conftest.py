@@ -28,3 +28,19 @@ def _fresh_api_health():
     api_health.set_health(None)
     yield
     api_health.set_health(None)
+
+
+# 本机语音识别：测试里不真去装 sherpa-onnx、下 240 MB 的模型（要测的地方自己调 local_stt._prepare 并给假的）
+from yuandai import local_stt  # noqa: E402
+
+PREPARED: list = []
+if not hasattr(local_stt, "real_prepare"):
+    local_stt.real_prepare = local_stt.prepare     # 要测真的那个时用它
+
+
+def _fake_prepare(data_dir, *a, **k):
+    PREPARED.append(str(data_dir))
+    return local_stt.job()
+
+
+local_stt.prepare = _fake_prepare

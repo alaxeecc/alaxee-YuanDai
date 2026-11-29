@@ -20,12 +20,15 @@ import asyncio
 import io
 import re
 import sys
+import threading
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 
+from . import local_stt
 from .net import NET
 from loguru import logger
 
@@ -294,6 +297,35 @@ class OpenAICompatSTT(SegmentedSTTService):
             yield TranscriptionFrame(text, self._user_id, time_now_iso8601(), None, finalized=True)
         elif self.on_no_words is not None:
             await self.on_no_words()
+
+
+class LocalSTT(OpenAICompatSTT):
+    """在这台电脑上识别（SenseVoice-Small，sherpa-onnx，CPU）：不联网、不要 Key，几十到一两百毫秒出结果。"""
+
+    def __init__(self, *, model_dir: str, report: Callable[[dict], None] | None = None, factory=None, **kwargs):
+        kwargs.setdefault("ttfs_p99_latency", 0.5)
+        super().__init__(base_url="http://127.0.0.1", model="SenseVoice-Small", report=report, **kwargs)
+        self._data_dir = Path(model_dir).parent.parent      # model_dir = data/voice/sensevoice
+        self._factory = factory
+        # 通话一开始就在后台把模型加载好（一两秒），第一句话就不用等
+        threading.Thread(target=self._warm, daemon=True, name="local-stt-warm").start()
+
+    def _warm(self) -> None:
+        try:
+            local_stt.recognizer(self._data_dir, self._factory)
+        except Exception:  # noqa: BLE001  真识别时再报错
+            pass
+
+    async def transcribe(self, wav: bytes) -> str:
+        return clean_transcript(await asyncio.to_thread(local_stt.transcribe, self._data_dir, wav, self._factory))
+
+
+def make_stt(cfg: dict, notify: Callable[[dict], None], transport: httpx.AsyncBaseTransport | None = None,
+             factory=None):
+    if cfg.get("id") == "local":
+        return LocalSTT(model_dir=cfg["dir"], report=notify, factory=factory)
+    return OpenAICompatSTT(base_url=cfg["base_url"], model=cfg["model"], api_key=cfg["api_key"],
+                           extra=cfg["extra"], report=notify, transport=transport)
 
 
 # ---------------------------------------------------------------- 语音合成
@@ -927,8 +959,7 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
                    http_transport: httpx.AsyncBaseTransport | None = None,
                    audio_observer: Callable[[bytes, int], None] | None = None):
     stt_cfg = resolved["stt"]
-    stt = OpenAICompatSTT(base_url=stt_cfg["base_url"], model=stt_cfg["model"], api_key=stt_cfg["api_key"],
-                          extra=stt_cfg["extra"], report=notify, transport=http_transport)
+    stt = make_stt(stt_cfg, notify, transport=http_transport)
     context = LLMContext()
     # empty_user_turn=None：没说出字的一轮（咳嗽、杂音）不让 Pipecat 自己补一句，由 YuanDaiBrain 决定接着说
     aggregators = LLMContextAggregatorPair(

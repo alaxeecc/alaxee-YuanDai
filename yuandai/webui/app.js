@@ -2740,7 +2740,8 @@ function updateVoiceForm(voiceValue) {
   const sp = info.stt_providers.find((p) => p.id === $("#v-stt").value);
   const tp = info.tts_providers.find((p) => p.id === $("#v-tts").value);
   $("#v-stt-custom").hidden = sp.id !== "custom";
-  $("#v-stt-key-field").hidden = false;
+  $("#v-stt-key-field").hidden = sp.id === "local";
+  renderLocalStt(sp.id === "local");
   $("#v-stt-key-hint").textContent = keyHint(sp.key_env) || (sp.needs_key ? "" : "不需要 Key 的接口可以留空。");
   const sl = $("#v-stt-key-link"); sl.hidden = !sp.key_url; if (sp.key_url) sl.href = sp.key_url;
   $("#v-tts-custom").hidden = tp.id !== "custom";
@@ -2752,6 +2753,39 @@ function updateVoiceForm(voiceValue) {
   const current = voiceValue !== undefined ? voiceValue : $("#v-voice").value;
   fillSelect($("#v-voice"), voices, current);
 }
+
+// 本机语音识别（SenseVoice，在这台电脑上跑）：第一次要下载模型，这里显示进度
+let localSttTimer = null;
+function renderLocalStt(chosen) {
+  const box = $("#v-stt-local"), st = (voiceInfo && voiceInfo.local_stt) || {};
+  box.hidden = !chosen;
+  clearTimeout(localSttTimer);
+  if (!chosen) return;
+  const btn = $("#v-stt-local-btn"), text = $("#v-stt-local-text");
+  let msg;
+  if (st.ready) msg = "✓ 已经准备好：在这台电脑上识别，免费、不联网，说完一般零点几秒就出字。";
+  else if (st.running) msg = (st.progress || "正在准备…") + "（准备好之前，如果填了硅基流动的 Key，会先用云端识别顶着）";
+  else msg = (st.error ? st.error + " " : "") + `第一次用要下载识别模型（约 ${st.size_mb || 240} MB，只下一次）。`
+    + "点“准备本机识别”，或者保存设置时自动开始。";
+  text.textContent = msg;
+  btn.hidden = !!(st.ready || st.running);
+  btn.textContent = st.error ? "再试一次" : `准备本机识别（约 ${st.size_mb || 240} MB）`;
+  if (st.running) localSttTimer = setTimeout(async () => {
+    try {
+      const info = await api("/api/voice");
+      voiceInfo.local_stt = info.local_stt; voiceInfo.problems = info.problems; voiceInfo.stt_now = info.stt_now;
+    } catch (_e) { /* 下次再看 */ }
+    renderLocalStt($("#v-stt").value === "local");
+  }, 1500);
+}
+
+$("#v-stt-local-btn").addEventListener("click", async () => {
+  const btn = $("#v-stt-local-btn");
+  btn.disabled = true;
+  try { const r = await api("/api/voice/local-stt", {}); voiceInfo.local_stt = r.voice.local_stt; renderLocalStt(true); }
+  catch (e) { $("#v-stt-local-text").textContent = e.message; }
+  finally { btn.disabled = false; }
+});
 
 // ================================================================ 按任务选模型
 const ROUTE_ROLES = ["strong", "background", "spare", "vision"];

@@ -1594,7 +1594,7 @@ def _done_event(result, t0: float) -> dict:
 
 
 class VoiceIn(BaseModel):
-    stt: str = "siliconflow"
+    stt: str = "local"
     stt_base_url: str = ""
     stt_model: str = ""
     stt_key: str = ""
@@ -2595,8 +2595,18 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def _voice_settings() -> vc.VoiceSettings:
         return vc.VoiceSettings.from_local(cfg.read_local_settings(st.local_path))
 
+    def _local_stt() -> dict:
+        """本机语音识别的状态（local_stt.py），带上模型放在哪。"""
+        from . import local_stt
+        return {**local_stt.status(st.settings.data_dir), "dir": str(local_stt.model_dir(st.settings.data_dir))}
+
+    def _prepare_local_stt() -> dict:
+        from . import local_stt
+        prep = getattr(st, "local_stt_prepare", None) or local_stt.prepare     # 测试换成假的（不真下 240 MB）
+        return prep(st.settings.data_dir)
+
     def _voice_info() -> dict:
-        info = vc.public_info(_voice_settings(), st.env_values(), _mask)
+        info = vc.public_info(_voice_settings(), st.env_values(), _mask, _local_stt())
         info["active"] = bool(getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map)
         return info
 
@@ -2622,10 +2632,18 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             if key.strip() and env_name:
                 cfg.write_env_value(st.env_path, env_name, key.strip())
         _save_voice_settings(s)
+        if s.stt == "local" and vc.installed()["installed"]:
+            _prepare_local_stt()          # 选了本机识别：模型还没下就开始在后台下（约 240 MB）
+        return {"ok": True, "voice": _voice_info()}
+
+    @app.post("/api/voice/local-stt")
+    def voice_local_stt():
+        """准备本机语音识别：装 sherpa-onnx（没装的话）+ 下载 SenseVoice 模型，在后台做，进度在 /api/voice 里。"""
+        _prepare_local_stt()
         return {"ok": True, "voice": _voice_info()}
 
     def _voice_resolved() -> dict:
-        return vc.resolve(_voice_settings(), st.env_values())
+        return vc.resolve(_voice_settings(), st.env_values(), _local_stt())
 
     def _need_voice_installed() -> None:
         inst = vc.installed()
@@ -2780,6 +2798,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     async def voice_offer(body: VoiceOfferIn):
         _need_voice_installed()
         r = _voice_resolved()
+        if _voice_settings().stt == "local" and not r["stt"].get("ready"):
+            _prepare_local_stt()          # 本机识别还没好：后台接着准备，这次先用云端顶着（有 Key 的话）
         probs = vc.problems(r)
         if probs:
             raise HTTPException(400, probs[0])

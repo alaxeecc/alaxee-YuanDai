@@ -612,6 +612,10 @@
             <span>语音识别（把你说的话变成文字） <a id="v-stt-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
             <select id="v-stt"></select>
           </label>
+          <div id="v-stt-local" class="voice-local" hidden>
+            <small id="v-stt-local-text" class="hint"></small>
+            <button type="button" id="v-stt-local-btn" class="small" hidden>准备本机识别</button>
+          </div>
           <div id="v-stt-custom" hidden>
             <label class="field"><span>接口地址</span><input id="v-stt-url" placeholder="https://…/v1" spellcheck="false"></label>
             <label class="field"><span>模型名</span><input id="v-stt-model" placeholder="例如 whisper-1" spellcheck="false"></label>

@@ -43,13 +43,15 @@ def _fake_speech_api(request: httpx.Request) -> httpx.Response:
 
 def test_voice_settings_defaults_and_shared_keys():
     s = vc.VoiceSettings.from_local({"voice": {"stt": "nope", "tts": "edge", "tts_voice": " zh-CN-YunxiNeural "}})
-    assert s.stt == "siliconflow" and s.tts_voice == "zh-CN-YunxiNeural"
+    assert s.stt == "local" and s.tts_voice == "zh-CN-YunxiNeural"      # 不认识的 → 默认的本机识别
+    s = vc.VoiceSettings.from_local({"voice": {"stt": "siliconflow", "stt_v": 2, "tts": "edge",
+                                               "tts_voice": " zh-CN-YunxiNeural "}})
     r = vc.resolve(s, {"SILICONFLOW_API_KEY": "sk-sf"})
     # 和模型服务里的硅基流动共用同一个 Key
     assert r["stt"]["api_key"] == "sk-sf" and r["stt"]["model"] == "FunAudioLLM/SenseVoiceSmall"
     assert r["tts"]["id"] == "edge" and r["tts"]["voice"] == "zh-CN-YunxiNeural"
     assert vc.problems(r) == []
-    r = vc.resolve(vc.VoiceSettings(), {})
+    r = vc.resolve(vc.VoiceSettings(stt="groq"), {})
     assert r["tts"]["voice"] == "zh-CN-XiaoxiaoNeural"
     assert any("还没有填它的 Key" in p and "设置 → 语音对话" in p for p in vc.problems(r))
     r = vc.resolve(vc.VoiceSettings(stt="custom", tts="siliconflow"), {})
@@ -100,19 +102,22 @@ def env(tmp_path):
                      local_path=tmp_path / "data" / "settings.local.yaml", environ={})
     app = create_app(state, voice_transport=httpx.MockTransport(_fake_speech_api))
     client = TestClient(app, base_url="http://127.0.0.1:8765")
-    return {"client": client, "state": state, "tmp": tmp_path, "app": app}
+    prepared: list = []
+    state.local_stt_prepare = lambda data_dir: prepared.append(str(data_dir)) or {}
+    return {"client": client, "state": state, "tmp": tmp_path, "app": app, "prepared": prepared}
 
 
 def test_voice_api_settings_and_problems(env):
     c = env["client"]
     info = c.get("/api/voice").json()
-    assert info["settings"]["stt"] == "siliconflow" and info["settings"]["tts"] == "edge"
+    assert info["settings"]["stt"] == "local" and info["settings"]["tts"] == "edge"
     assert info["installed"] == HAS_VOICE and info["active"] is False
-    assert info["problems"] and "Key" in info["problems"][0]
+    assert info["problems"] and "本机语音识别还没准备好" in info["problems"][0]
     assert {v["id"] for v in info["voices"]["edge"]} >= {"zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural"}
     if HAS_VOICE:
         r = c.post("/api/voice/offer", json={"sdp": "v=0", "type": "offer"})
-        assert r.status_code == 400 and "Key" in r.json()["detail"]
+        assert r.status_code == 400 and "本机语音识别" in r.json()["detail"]
+        assert env["prepared"]           # 顺手在后台开始准备本机识别
 
     r = c.post("/api/voice/settings", json={"stt": "siliconflow", "stt_key": "sk-voice-1234",
                                              "tts": "edge", "tts_voice": "zh-CN-YunxiNeural"})
@@ -1034,3 +1039,153 @@ def test_voice_turns_think_like_typed_ones(tmp_path):
     hard = [{"role": "user", "content": "这两个方案哪个好，帮我分析一下优缺点（电话里说的）"}]
     easy = [{"role": "user", "content": "你在干嘛呀（电话里说的）"}]
     assert agent._wants_thinking(hard) == "chat" and agent._wants_thinking(easy) is False
+
+
+# ---------------------------------------------------------------- 本机语音识别（#99）
+
+
+def test_local_stt_is_the_default_and_old_cloud_default_moves_over():
+    assert vc.VoiceSettings().stt == "local" and vc.STT_PROVIDERS[0]["id"] == "local"
+    # 以前默认的硅基流动（没换过）→ 换成本机识别；存过一次（stt_v 2）以后他再选云端就不动
+    assert vc.VoiceSettings.from_local({"voice": {"stt": "siliconflow"}}).stt == "local"
+    assert vc.VoiceSettings.from_local({"voice": {"stt": "groq"}}).stt == "groq"
+    s = vc.VoiceSettings(stt="siliconflow")
+    assert vc.VoiceSettings.from_local({"voice": s.to_local()}).stt == "siliconflow"
+
+
+def test_local_stt_resolve_ready_fallback_and_problems():
+    s = vc.VoiceSettings()
+    ok = vc.resolve(s, {}, {"ready": True, "dir": "/x/voice/sensevoice"})
+    assert ok["stt"]["id"] == "local" and ok["stt"]["dir"] == "/x/voice/sensevoice" and vc.problems(ok) == []
+    # 还没准备好、也没有云端的 Key：说清楚怎么办
+    r = vc.resolve(s, {}, {"ready": False, "running": True, "progress": "下载 40%"})
+    assert r["stt"]["id"] == "local" and "下载 40%" in vc.problems(r)[0] and "准备本机识别" in vc.problems(r)[0]
+    assert "240 MB" in vc.problems(vc.resolve(s, {}))[0]
+    # 有硅基流动的 Key：准备好之前先用云端顶着
+    r = vc.resolve(s, {"SILICONFLOW_API_KEY": "sk"}, {"ready": False})
+    assert r["stt"]["id"] == "siliconflow" and r["stt"]["instead_of"] == "local" and vc.problems(r) == []
+    assert r["stt"]["model"] == "FunAudioLLM/SenseVoiceSmall"
+
+
+def _wav(seconds=0.5, rate=16000, channels=1):
+    import io
+    import wave
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"\x00\x10" * int(seconds * rate) * channels)
+    return b.getvalue()
+
+
+class _FakeRec:
+    """假的 sherpa-onnx 识别器：记下收到的采样，回一句带 SenseVoice 标记的话。"""
+    made: list = []
+
+    def __init__(self, **kw):
+        self.kw, self.got = kw, []
+        _FakeRec.made.append(self)
+
+    def create_stream(self):
+        rec = self
+
+        class S:
+            result = type("R", (), {"text": ""})()
+
+            def accept_waveform(self, rate, samples):
+                rec.got.append((rate, len(samples), float(samples.max())))
+                self.result.text = "<|zh|><|NEUTRAL|>今天天气怎么样？"
+        return S()
+
+    def decode_stream(self, s):
+        pass
+
+
+def test_local_stt_transcribe_loads_once_and_reads_wav(tmp_path):
+    from yuandai import local_stt
+    _FakeRec.made = []
+    local_stt._rec.clear()
+    assert local_stt.transcribe(tmp_path, _wav(), factory=_FakeRec) == "<|zh|><|NEUTRAL|>今天天气怎么样？"
+    local_stt.transcribe(tmp_path, _wav(rate=48000, channels=2), factory=_FakeRec)
+    assert len(_FakeRec.made) == 1                                  # 只加载一次
+    rec = _FakeRec.made[0]
+    assert rec.kw["model"].endswith("sensevoice/model.int8.onnx") and rec.kw["use_itn"] is True
+    assert rec.got[0][:2] == (16000, 8000) and 0.12 < rec.got[0][2] < 0.13
+    assert rec.got[1][:2] == (48000, 24000)                          # 双声道取平均，采样率交给 sherpa-onnx
+    assert local_stt.transcribe(tmp_path, _wav(seconds=0), factory=_FakeRec) == ""
+    local_stt._rec.clear()
+
+
+def test_local_stt_prepare_installs_downloads_and_reports(tmp_path, monkeypatch):
+    from yuandai import local_stt
+    from yuandai import net as netmod
+    got, installs = [], []
+    monkeypatch.setattr(local_stt, "available", lambda: bool(installs))
+
+    def fake_install(say, requirements, label, check, done, marker):
+        installs.append(requirements.read_text())
+        return True, done
+
+    def fake_download(sources, target, size, sha256, transport, name, progress):
+        got.append((target.name, [s.label for s in sources], size, sha256))
+        progress(f"{name} 50%")
+        target.write_bytes(b"x" * size)
+        return sources[0].label
+
+    monkeypatch.setattr(netmod, "download", fake_download)
+    st = local_stt.status(tmp_path)
+    assert not st["ready"] and not st["installed"] and st["size_mb"] == 240
+    local_stt._prepare(tmp_path, installer=fake_install)
+    assert installs == [local_stt.PACKAGE + "\n"]
+    assert [g[0] for g in got] == ["model.int8.onnx", "tokens.txt"] and got[0][3] and got[0][1][0] == "HF 国内镜像"
+    assert local_stt.status(tmp_path)["ready"] and local_stt.model_dir(tmp_path) == tmp_path / "voice" / "sensevoice"
+
+
+def test_local_stt_prepare_error_is_told(tmp_path, monkeypatch):
+    from yuandai import local_stt
+    from yuandai import net as netmod
+
+    def boom(*a, **k):
+        raise netmod.DownloadError("哪个地址都下不下来")
+    monkeypatch.setattr(local_stt, "available", lambda: True)
+    monkeypatch.setattr(netmod, "download", boom)
+    local_stt.real_prepare(tmp_path, wait=True)           # conftest 把 prepare 换成了假的：这里用真的
+    st = local_stt.status(tmp_path)
+    assert not st["running"] and "哪个地址都下不下来" in st["error"] and "本机语音识别没准备好" in st["error"]
+    local_stt._job.update(error="")
+
+
+@needs_voice
+def test_voice_call_uses_local_stt(tmp_path):
+    import asyncio
+
+    from yuandai import local_stt
+    from yuandai.voice_pipeline import LocalSTT, OpenAICompatSTT, make_stt
+    local_stt._rec.clear()
+    _FakeRec.made = []
+    d = tmp_path / "voice" / "sensevoice"
+    stt = make_stt({"id": "local", "dir": str(d)}, lambda ev: None, factory=_FakeRec)
+    assert isinstance(stt, LocalSTT)
+    text = asyncio.run(stt.transcribe(_wav()))
+    assert text == "今天天气怎么样？"                                  # 标记去掉了
+    assert len(_FakeRec.made) == 1                                  # 预热和识别用的是同一个
+    cloud = make_stt({"id": "siliconflow", "base_url": "https://x/v1", "model": "m", "api_key": "", "extra": {}},
+                     lambda ev: None)
+    assert type(cloud) is OpenAICompatSTT
+    local_stt._rec.clear()
+
+
+def test_voice_api_local_stt_status_and_prepare(env):
+    c = env["client"]
+    info = c.get("/api/voice").json()
+    assert info["local_stt"]["size_mb"] == 240 and info["local_stt"]["ready"] is False
+    assert "dir" not in info["local_stt"]
+    r = c.post("/api/voice/local-stt").json()
+    assert r["ok"] and env["prepared"] == [str(env["tmp"] / "data")]
+    # 有云端 Key 时：本机还没好也能打电话（先用云端），没有问题要解决
+    r = c.post("/api/voice/settings", json={"stt": "local", "stt_key": "", "tts": "edge"}).json()
+    assert len(env["prepared"]) == 2 or not vc.installed()["installed"]
+    c.post("/api/voice/settings", json={"stt": "siliconflow", "stt_key": "sk-1234", "tts": "edge"})
+    v = c.post("/api/voice/settings", json={"stt": "local", "tts": "edge"}).json()["voice"]
+    assert v["problems"] == [] and v["stt_now"].startswith("硅基流动")

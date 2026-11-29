@@ -730,10 +730,13 @@ class Agent:
         from .conversation import split
         from .conversation import fresh_background, gap_note, seen_context, stamped, trim_contexts
         self._turn_started = self.now()
-        earlier, recent = split(self._history)
+        # 窗口开头尽量不动（上一句从哪开始，这句还从哪开始），长够了才一次跳一大步（conversation.split）
+        from .conversation import msg_key
+        earlier, recent = split(self._history, keep=getattr(self, "_window_key", None))
         # 窗口往后跳了（更早的话多了几条）：这句本来就要整个窗口重读，顺便把附过的背景减少（以后几句重读的少）
         jumped = bool(earlier) and len(earlier) != getattr(self, "_window_start", None)
         self._window_start = len(earlier)
+        self._window_key = msg_key(recent[0]) if recent else None
         trim_contexts(earlier, recent, jumped=jumped)   # 滑出窗口的话不再带当时附的背景；窗口里的背景太多时拿掉最早的
         # 隔了一阵的话标上时间（同一段聊天隔了一夜也分得清）。以前附过的背景跟着那句话（和当时发的一模一样）
         context = plain_context(stamped(recent, self._turn_started), with_context=True)
@@ -864,7 +867,7 @@ class Agent:
         """说完一句：刚滑出窗口的话，后台并进“这次聊天前面说过的”笔记（不让回答变慢）。"""
         try:
             from .conversation import split
-            self.earlier.refresh_later(split(self._history)[0])
+            self.earlier.refresh_later(split(self._history, keep=getattr(self, "_window_key", None))[0])
         except Exception:  # noqa: BLE001 — 记不成也不能影响对话
             pass
 

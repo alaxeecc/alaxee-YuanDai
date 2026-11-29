@@ -470,6 +470,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .voice-install { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 14px; border-radius: 10px; background: var(--accent-soft); font-size: 14px; }
 .msg.user .bubble.voice::before { content: "🎤 "; }
 .voice-install-log { flex-basis: 100%; margin: 0; max-height: 180px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.voice-local { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: -6px 0 12px; }
+.voice-local .hint { flex: 1 1 260px; }
 .voice-install .neg { color: var(--danger); font-weight: 600; }
 
 .route { border-top: 1px dashed var(--line); padding-top: 10px; margin-top: 10px; }
