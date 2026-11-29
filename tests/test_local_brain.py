@@ -2055,3 +2055,73 @@ def test_where_the_model_sits_is_known_even_when_the_log_format_differs(env):
     b.gpu_mem_fn = lambda: gpu_json(13.0, [("dwm", 1.4)])
     b._read_placement()
     assert b.placement["gpu_gb"] == 12.0 and b.placement["cpu_gb"] == 3.8   # 差的部分在内存里（显存里另有约 1 GB 缓存）
+
+
+# ---------------------------------------------------------------- #97：试模型时拿同一句比；刚开模型的第一句不算；比错了能换回去
+def _row(b, path):
+    return next(r for r in lb.rank_models(b.found, b.hw_now(), (), b.why_bad, b.measured, b.wait_ok(), work=b.work())
+                if r["path"] == str(path))
+
+
+def test_a_trial_is_compared_on_the_same_sentence(env):
+    """11/29：测速的“一句”（读约 1500 个词）29 秒，和现在这个聊天时一句（读上万个词）79 秒直接比，
+    于是每秒写 9 字的 Q4_K_M 换掉了每秒 25 字的。两边都按他们聊天一句的量算：108 秒比 79 秒慢，不换。"""
+    dense, moe = two_models(env)
+    speed = lambda args: (124.0, 9.0) if "27B" in args[args.index("-m") + 1] else (157.0, 25.5)   # noqa: E731
+    b, h, popen = make(env, speed=speed)
+    b.patience_fn = lambda: 57.0
+    b._state = {"model": str(moe), "pick_v": lb.PICK_V, "work": {"read": 11583, "write": 133, "n": 5}}
+    b.tick()
+    assert b.model["path"] == str(moe)
+    b._state.setdefault("live", {})[b._live_key(str(moe))] = {"write": 25.5, "read": 157.0}
+    now = b.speed_now()["turn"]
+    assert 75 < now < 85
+    h["idle"] = True
+    assert b.try_model(_row(b, dense)) is False
+    assert b.model["path"] == str(moe)
+    away = b._state["away"][-1]["what"]
+    assert "不如原来的" in away and "一句约 108 秒" in away                # 说的也是按聊天一句算的秒数
+
+
+def test_she_goes_back_to_a_measured_faster_model(env):
+    """比错了换到了慢的，排第一的（实测过、快得多）又因为“7 天内试过”回不去：一小时后换回去。"""
+    dense, moe = two_models(env)
+    b, h, popen = make(env, speed=by_model("27B", slow_tg=9.0, fast_tg=25.0))
+    b.patience_fn = lambda: 57.0
+    b._state = {"model": str(dense), "pick_v": lb.PICK_V, "work": {"read": 6000, "write": 133, "n": 5}}
+    b.tick()
+    assert b.model["path"] == str(dense)
+    engine = str(b.engine_path())
+    b._state.setdefault("tune", {})[f"{moe}|0|{engine}|0"] = {"done": True, "results": [
+        {"profile": asdict(lb.Profile()), "read": 400.0, "write": 25.0, "turn": 9.0, "at": time.time()}]}
+    b._state.setdefault("tune", {})[f"{dense}|0|{engine}|0"] = {"done": True, "results": [
+        {"profile": asdict(lb.Profile()), "read": 89.0, "write": 9.0, "turn": 31.0, "at": time.time()}]}
+    b._state["tried"] = {str(moe): {"engine": engine, "at": time.time() - 600, "v": lb.TRIAL_V}}
+    assert b.too_slow() and b.measured(str(moe))["turn"] < 57
+    assert b.trial_target() is None                                       # 刚试过（10 分钟前）：先不来回换
+    b._state["tried"][str(moe)]["at"] = time.time() - 2 * 3600
+    target = b.trial_target()
+    assert target and target["path"] == str(moe)
+    h["idle"] = True
+    assert b.try_model(target) is True and b.model["path"] == str(moe)
+
+
+def test_the_first_sentence_after_the_model_starts_is_not_learned(env):
+    """刚开模型后的第一句要把整段读一遍（他那里 213 秒、新读 1.9 万个词）：只此一次，不算进平均、不拿来学一句的量。"""
+    b, h, popen = make(env)
+    b.tick()
+    b._state["work"] = {"read": 900, "write": 120, "n": 5}
+    b.turn_begin()
+    b.note_timings({"cache_n": 0, "prompt_n": 19307, "prompt_ms": 201000.0, "predicted_n": 59, "predicted_ms": 11000.0,
+                    "changed": "system"})
+    b.note_turn(213.0)
+    assert b.work() == (900, 120)
+    ct = b.chat_turns()
+    assert ct["n"] == 0 and ct["cold"]["secs"] == 213.0 and ct["cold"]["read_n"] == 19307
+    assert ct["reread"]["by"] == {"start": 1} and "换了模型后的第一句" in ct["reread"]["say"]
+    b.turn_begin()                                                        # 第二句：接着用读过的
+    b.note_timings({"cache_n": 19366, "prompt_n": 400, "prompt_ms": 3000.0, "predicted_n": 80, "predicted_ms": 9000.0,
+                    "changed": ""})
+    b.note_turn(14.0)
+    ct = b.chat_turns()
+    assert ct["n"] == 1 and ct["avg"] == 14.0 and b.work()[0] < 900

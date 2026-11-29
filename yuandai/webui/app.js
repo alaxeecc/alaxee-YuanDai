@@ -3761,6 +3761,8 @@ function renderBrain(b) {
       ? `。时间花在：读新内容约 ${Math.round(ct.read_s)} 秒（新读 ${Math.round(ct.read_n)} 个词，前面 ${Math.round(ct.cache_n)} 个词上次读过、直接接着用）、` +
         `写约 ${Math.round(ct.write_s)} 秒（${Math.round(ct.write_n)} 个词，含思考）` + (ct.other_s >= 3 ? `、别的约 ${Math.round(ct.other_s)} 秒（排队、等别的步骤）` : "")
       : (res.length && ct.avg > res[0].turn * 2 ? "——比测速慢很多：多出来的是读新内容和先想的时间" : ""))));
+  if (ct && ct.cold) facts.append(brainFact("开模型后第一句", `${Math.round(ct.cold.secs)} 秒：引擎刚开，里面还没有读过的，` +
+    `整段说明和对话要新读一遍（${ct.cold.read_n} 个词）。只有这一句这样，后面的接着用读过的；这一句不算进平均，也不拿来比模型快慢`));
   // 每句前面读过的能不能接着用：要重读一大段的是哪几句、为什么（系统说明变了、窗口往后跳……）
   if (ct && ct.reread) facts.append(brainFact("接着读", ct.reread.say +
     (ct.reread.big ? `（每次约新读 ${ct.reread.big_read} 个词）` : "")));

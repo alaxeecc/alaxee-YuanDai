@@ -201,6 +201,7 @@ REREAD_WHY = {
     "last": "上一次发的最后一条变了",
     "other": "中间插了别的事（检查、看图……），把聊天读过的挤掉了",
     "first": "开远黛后的第一句（没有读过的可以接着用）",
+    "start": "刚开模型 / 换了模型后的第一句（引擎里还没有读过的，要整段读一遍）",
 }
 
 
@@ -1998,6 +1999,7 @@ class LocalBrain:
                         deadline = time.time() + START_TIMEOUT
                         continue
                     self.status, self.note = READY, ""
+                    self._cold = True              # 刚开：引擎里什么都没读过，下一句聊天要整段读（不拿它学一句的量）
                     self._switches = 0
                     self._read_placement()
                     self._state.setdefault("good", {})[self.model.get("path", "")] = time.time()
@@ -2532,10 +2534,10 @@ class LocalBrain:
         if not self.model.get("path"):
             return None
         rec = (self._state.get("live") or {}).get(self._live_key(self.model["path"])) or {}
-        if not rec.get("chat_n"):
+        if not rec.get("chat_n") and not rec.get("cold"):
             return None
-        out = {"avg": rec.get("chat_avg"), "plain": rec.get("chat_plain"), "n": rec.get("chat_n"),
-               "longest": rec.get("chat_max")}
+        out = {"avg": rec.get("chat_avg"), "plain": rec.get("chat_plain"), "n": rec.get("chat_n") or 0,
+               "longest": rec.get("chat_max"), **({"cold": rec["cold"]} if rec.get("cold") else {})}
         if rec.get("chat_read_s") is not None:
             out.update({k: rec.get(f"chat_{k}") for k in ("read_s", "write_s", "other_s", "read_n", "cache_n", "write_n")})
         rr = rec.get("rereads") or []
@@ -2592,6 +2594,17 @@ class LocalBrain:
         if not self.model.get("path") or secs <= 0:
             return
         rec = self._state.setdefault("live", {}).setdefault(self._live_key(self.model["path"]), {})
+        cold, self._cold = getattr(self, "_cold", False), False
+        if cold and acc and acc["calls"] and acc["read_n"] >= REREAD_MIN and acc["cache_n"] < acc["read_n"]:
+            # 刚开模型后的第一句：引擎里没有读过的，整段对话 + 说明都要新读（11/29 换了模型后一句 213 秒、新读 1.9 万个词）。
+            # 只此一次，不算进平均、也不拿来学“一句要读多少”：以前算进去，学到的量被抬高，每个模型都显得慢 →
+            # 觉得太慢就换模型 → 换了又是冷的第一句 → 更慢……几分钟里连换了 4 个模型。
+            rec["cold"] = {"secs": round(secs, 1), "read_n": int(acc["read_n"]), "at": round(time.time(), 1)}
+            rr = rec.setdefault("rereads", [])
+            rr.append(["start", int(acc["read_n"]), int(acc["cache_n"])])
+            del rr[:-REREAD_KEEP]
+            self._save_state()
+            return
         n = int(rec.get("chat_n") or 0)
         ema = lambda old, new: round(new if old is None else old * 0.7 + new * 0.3, 1)   # noqa: E731
         rec["chat_avg"] = ema(rec.get("chat_avg"), secs)
@@ -2689,6 +2702,8 @@ class LocalBrain:
         top = next((r for r in rows if r["verdict"] == "best"), None)
         if top and str(Path(top["path"])).lower() != here and fresh(top) and not self.downgrade(top):
             return top
+        if top and str(Path(top["path"])).lower() != here and not self.downgrade(top) and self.worth_going_back(top):
+            return top
         if self.too_slow():
             # 现在这个慢得没法用：排第一的试过了也不行，就按顺序试别的能力够的（没实测过的）
             return next((r for r in rows if r["verdict"] in ("best", "ok") and str(Path(r["path"])).lower() != here
@@ -2701,6 +2716,20 @@ class LocalBrain:
                          and float(r.get("turn_est") or 1e9) <= self.wait_ok() * 1.5
                          and fresh(r) and not self.measured(r["path"])), None)
         return None
+
+    def worth_going_back(self, top: dict) -> bool:
+        """排第一的已经试过（7 天内不再“试”）、也实测过，按同样的一句（他们聊天的量）比现在这个快得多，或者现在这个等不起
+        而它等得起：换回去。11/29 比错了（见 try_model）换到了更慢的 Q4_K_M，又因为 IQ3_S“试过了”一直回不去。
+        同一个模型一小时最多回去一次，免得来回换。"""
+        best = self.measured(top["path"])
+        now = self.speed_now()
+        if not best or not best.get("turn") or not now or not now.get("turn"):
+            return False
+        tried = (self._state.get("tried") or {}).get(top["path"]) or {}
+        if time.time() - float(tried.get("at", 0)) < 3600:
+            return False
+        theirs, mine = float(best["turn"]), float(now["turn"])
+        return theirs < mine * 0.8 or (mine > self.wait_ok() >= theirs)
 
     def ability_of(self, path: str) -> float:
         try:
@@ -2763,10 +2792,16 @@ class LocalBrain:
                 self.away(f"{name} 测出来每秒才 {real['write']:.0f} 字，比这台电脑该有的慢很多，多半是设置不对：换几种设置再测")
                 self.tune()
                 tuned = self.measured(cand["path"], raw=True)
-                if tuned and tuned.get("turn") and float(tuned["turn"]) < float(real["turn"]):
+                if tuned and tuned.get("turn") and float(tuned["turn"]) < self._turn_of(real):     # measured 已按聊天的量算
                     real = {**real, **tuned}
+            # 拿同一句比：测速只读约 1500 个词，现在这个的速度按他们聊天一句实际的量算（读上万个词）——
+            # 以前直接比，测速的“一句 29 秒”当然比聊天的“一句 79 秒”快，于是每秒 9 字的换掉了每秒 25 字的（11/29）。
+            # 两边都按聊天一句的量（work）算
+            if real:
+                real = {**real, "turn": self._turn_of(real)}
+            was_t = self._turn_of(prev_real) if prev_real.get("turn") else 0.0
             # 快 20% 以上就换——只在不是换成弱得多的模型时（现在这个他等得起，就不为了快把她换笨）
-            better = bool(real and (not prev_real.get("turn") or real["turn"] < prev_real["turn"] * 0.8)
+            better = bool(real and (not was_t or real["turn"] < was_t * 0.8)
                           and not self.downgrade(cand, prev))
             if real and not better and self.found:
                 # 没更快，但按最优解（他等得起的里面最聪明的）实测以后排第一的就是它：也留下
@@ -2774,7 +2809,7 @@ class LocalBrain:
                 better = bool(top and str(Path(top["path"])).lower() == str(Path(cand["path"])).lower()
                               and real["turn"] <= self.wait_ok())
             was = prev.get("name") or Path(prev.get("path") or "?").name
-            was_turn = f"一句约 {float(prev_real['turn']):.0f} 秒" if prev_real.get("turn") else ""
+            was_turn = f"一句约 {was_t:.0f} 秒" if was_t else ""
             self.away(f"试了模型 {name}：" + (f"每秒写 {real['write']:.0f} 字，一句约 {real['turn']:.0f} 秒，"
                                             + (f"换成它了（原来的 {was}" + (f" {was_turn}" if was_turn else "") + "）" if better
                                                else f"不如原来的，换回 {was} 了") if real else f"开不起来，换回 {was} 了"))
