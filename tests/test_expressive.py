@@ -119,7 +119,8 @@ def test_she_is_only_told_what_she_can_actually_send(tmp_path):
     prompt = agent.system_prompt(dynamic=False)
     assert "【语音】" in prompt and "【表情包：" in prompt
     assert "## 你收藏的表情包" in agent.dynamic_context("嗨")
-    assert "【语音】" not in agent.system_prompt(voice=True, dynamic=False)   # 语音通话里本来就在说话
+    # 打电话用的系统提示和打字一样（缓存接得上）；电话里不发这些，由说明里的规矩和 agent 里的拦截管
+    assert agent.system_prompt(voice=True, dynamic=False) == prompt
     # 录不了就照常打字发
     agent.llm = MockLLM([{"content": "【语音】\n好呀"}])
     r = agent.chat("在吗")

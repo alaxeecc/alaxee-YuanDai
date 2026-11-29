@@ -314,7 +314,7 @@ class AppState:
             self.keeper = MemoryKeeper(
                 self.memory, settings.chat_log, settings.data_dir / "memory" / "keeper.json",
                 llm_getter=self.background_llm, enabled=lambda: self.settings.memory_auto,
-                busy=lambda: self.busy, delay=self.keeper_wait, on_batch=self._on_keeper_batch,
+                busy=self.keeper_busy, delay=self.keeper_wait, on_batch=self._on_keeper_batch,
                 followups=lambda: getattr(self.agent, "reminders", None) if self.agent is not None else None,
                 on_reminded=self._on_reminded,
                 mood=lambda: getattr(self.agent, "mood", None) if self.agent is not None else None)
@@ -649,9 +649,26 @@ class AppState:
         """对话停下来多久以后自动整理记忆：平时 keeper_delay（20 秒）；本机模型时等他停下来 LOCAL_QUIET 以后，不和聊天抢。"""
         return max(self.keeper_delay, self.LOCAL_QUIET) if self.local_shared() else self.keeper_delay
 
+    def keeper_busy(self) -> bool:
+        """整理记忆先等等：在回答；或者本机模型、正在语音通话（整理一次要用模型好几秒，他一开口就得排队）。"""
+        if self.busy:
+            return True
+        try:
+            return bool(self.in_call()) and self.local_shared()
+        except Exception:  # noqa: BLE001
+            return False
+
     def local_quiet(self) -> bool:
-        """本机模型时：他正在聊（在回答，或者停下来还不到 LOCAL_QUIET）就先别用模型做后台的事。不是本机模型时总是 False。"""
-        return self.local_shared() and (self.busy or self.idle_for() < self.LOCAL_QUIET)
+        """本机模型时：他正在聊（在回答，或者停下来还不到 LOCAL_QUIET，或者语音通话还没挂）就先别用模型做后台的事。
+        通话里两句之间常常安静很久，后台这时去用模型，他再开口就得排队、还要从头读一遍对话。不是本机模型时总是 False。"""
+        if not self.local_shared():
+            return False
+        if self.busy or self.idle_for() < self.LOCAL_QUIET:
+            return True
+        try:
+            return bool(self.in_call())
+        except Exception:  # noqa: BLE001
+            return False
 
     def side_busy(self) -> bool:
         """评估或改进在跑：先不占用模型。"""
