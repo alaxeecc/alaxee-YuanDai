@@ -64,6 +64,27 @@ def test_agent_voice_prompt():
     agent = Agent(Settings(data_dir=Path("/tmp/yd-voice-test")), MockLLM([]))
     assert "## 语音对话" not in agent.system_prompt()
     assert "## 语音对话" in agent.system_prompt(voice=True)
+    # 聊天用的系统提示：打字和打电话一模一样（不然一打电话，本机模型要把说明和前面的对话从头重读一遍）
+    assert agent.system_prompt(voice=True, dynamic=False) == agent.system_prompt(dynamic=False)
+    assert "## 语音对话" in agent.system_prompt(dynamic=False)
+
+
+def test_voice_turn_is_tagged_and_the_next_turn_sends_the_same_prefix(tmp_path):
+    from yuandai.agent import VOICE_TAG
+    from yuandai.config import Settings
+
+    llm = MockLLM([{"content": "三点啦。"}, {"content": "好呀。"}, {"content": "【语音】嗯嗯"}])
+    agent = Agent(Settings(data_dir=tmp_path / "data", working_dir=tmp_path), llm)
+    agent.chat("现在几点了", voice=True)
+    first = [dict(m) for m in llm.calls[-1]]
+    assert first[-1]["content"].startswith("现在几点了" + VOICE_TAG)
+    agent.chat("那我去吃饭了")                                      # 挂了电话打字
+    second = llm.calls[-1]
+    assert second[0] == first[0]                                   # 系统提示没变
+    assert second[1]["content"] == first[-1]["content"]            # 电话里那句原样带着（标记也在），缓存接得上
+    assert VOICE_TAG not in second[-1]["content"]
+    r = agent.chat("再见", voice=True)
+    assert r.media == {}                                           # 电话里不另发语音条
 
 
 # ---------------------------------------------------------------- 服务器接口
@@ -218,11 +239,13 @@ def test_edge_tts_decodes_mp3(monkeypatch):
 
     async def go():
         tts = EdgeTTS(voice="zh-CN-YunxiNeural")
-        return b"".join([c async for c in tts.synthesize("你好")]), tts
+        return [c async for c in tts.synthesize("你好")], tts
 
-    pcm, tts = asyncio.run(go())
+    chunks, tts = asyncio.run(go())
+    pcm = b"".join(chunks)
     assert seen["args"] == ("你好", "zh-CN-YunxiNeural")
-    assert abs(len(pcm) // 2 - 12000) < 1200          # 0.5 秒 × 24 kHz
+    assert abs(len(pcm) // 2 - 12000) < 600           # 0.5 秒 × 24 kHz（开头编解码器垫的静音已去掉）
+    assert len(chunks) > 2 and all(len(c) % 2 == 0 for c in chunks)   # 边收边放：不是整句收完才给
     assert "403" in tts.explain(Exception("WSServerHandshakeError: 403, message='Invalid response status'"))
 
 
@@ -536,6 +559,95 @@ def test_she_starts_speaking_before_the_whole_answer_is_written():
     timing = [e for e in events if e.get("type") == "voice_timing"]
     assert timing and timing[0]["think"] < 0.5 and "hear" in timing[0]
     assert heard == []
+
+
+@needs_voice
+def test_slow_brain_she_says_um_first_then_answers():
+    """本机模型读提示、想要好几秒：他说完 1 秒她还没开口，先“嗯”一声，再说回答；网页的 ⏱ 里记下“嗯”的时刻。"""
+    if _ready_wav() is None:
+        pytest.skip("找不到测试录音")
+    from yuandai.voice_pipeline import FILLERS_SAY
+
+    def slow(emit):
+        time.sleep(2.2)
+        return "好的，现在是下午三点。"
+
+    brain, asked, heard = _brain([slow])
+    events, played = _talk(["现在几点了"], brain, second_at=99, total=7.5)
+    assert asked == ["现在几点了"]
+    assert played[0] in FILLERS_SAY and "".join(played[1:]).startswith("好的，现在是下午三点。")
+    assert sum(p in FILLERS_SAY for p in played) == 1               # 一轮只应一声
+    timing = [e for e in events if e.get("type") == "voice_timing"]
+    assert timing and 0.8 < timing[0]["filler"] < 1.6 and timing[0]["think"] > 2.0
+    assert heard == []                                              # “嗯”不算回答里没听到的部分
+
+
+@needs_voice
+def test_fast_brain_no_um_and_first_clause_spoken_at_the_comma():
+    if _ready_wav() is None:
+        pytest.skip("找不到测试录音")
+    from yuandai.voice_pipeline import FILLERS_SAY
+    done_at: list[float] = []
+
+    def run(emit):
+        emit({"type": "answer_delta", "text": "我刚刚想了一下，"})
+        time.sleep(1.5)
+        emit({"type": "answer_delta", "text": "这件事其实很简单。好，"})
+        time.sleep(0.5)
+        emit({"type": "answer_delta", "text": "就这样吧。"})
+        emit({"type": "answer_stream_end", "final": True, "ok": True})
+        done_at.append(time.time())
+        return "我刚刚想了一下，这件事其实很简单。好，就这样吧。"
+
+    brain, asked, heard = _brain([run])
+    events, played = _talk(["现在几点了"], brain, second_at=99, total=7)
+    assert not any(p in FILLERS_SAY for p in played)                # 马上就开口了，不用“嗯”
+    # 只有第一句在逗号处先念（字幕上 Pipecat 会把它和后半句合成一整句显示）；“好，”不是第一句，不单独念
+    assert played[:2] == ["我刚刚想了一下，这件事其实很简单。", "好，就这样吧。"]
+    timing = [e for e in events if e.get("type") == "voice_timing"]
+    assert timing and timing[0]["think"] < 0.5 and "filler" not in timing[0]   # 没等后半句（1.5 秒后才写出来）就开口了
+    assert heard == []
+
+
+def test_fillers_cached_and_turn_end_waits_less(monkeypatch):
+    pytest.importorskip("pipecat")
+    from yuandai import voice_pipeline as vp
+
+    assert vp.heard_prefix(LONG, "嗯……我想想。 第一句话在这里说完。") == "第一句话在这里说完。"
+    assert vp.heard_prefix("嗯，我觉得可以。", "嗯，我觉得可以。") == "嗯，我觉得可以。"   # 回答本身以“嗯，”开头：不去掉
+    strat = vp.turn_strategies()
+    assert strat.stop[0]._turn_analyzer.params.stop_secs == vp.TURN_SILENCE_SECS == 2.0
+
+    calls = []
+
+    class T(vp._ChunkingTTS):
+        async def synthesize(self, text):
+            calls.append(text)
+            yield b"\x01\x00" * 2400
+
+    async def go():
+        tts = T()
+        await tts.warm(["嗯……", "嗯……", "稍等"])
+        assert calls == ["嗯……", "稍等"] and set(tts._cache) == {"嗯……", "稍等"}
+        got = [f async for f in tts.run_tts("嗯……", "c1")]
+        assert calls == ["嗯……", "稍等"]                            # 存好的直接放，不再合成
+        assert sum(len(f.audio) for f in got if hasattr(f, "audio")) == 4800
+        [f async for f in tts.run_tts("别的话", "c2")]
+        assert calls[-1] == "别的话"
+
+    asyncio.run(go())
+
+
+def test_mp3_stream_decodes_while_receiving():
+    pytest.importorskip("av")
+    from yuandai.voice_pipeline import Mp3Stream
+
+    mp3 = _mp3_bytes(seconds=2.0)
+    dec = Mp3Stream(24000)
+    first = dec.feed(mp3[: len(mp3) // 3])
+    assert len(first) // 2 > 24000 * 0.3                  # 收到三分之一就已经有声音可以放了
+    total = len(first) + len(dec.feed(mp3[len(mp3) // 3:])) + len(dec.end())
+    assert abs(total // 2 - 48000) < 800
 
 
 @needs_voice

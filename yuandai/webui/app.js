@@ -2461,7 +2461,9 @@ function onVoiceEvent(ev) {
     // 这一轮慢在哪：你说完 → 听懂（含识别接口）→ 想好第一句（模型）→ 开口（朗读接口）
     const parts = [];
     if (ev.hear != null) parts.push(`听懂 ${ev.hear} 秒（识别 ${ev.stt} 秒）`);
-    parts.push(`想 ${ev.think} 秒`, `朗读 ${ev.voice} 秒`);
+    if (ev.filler != null) parts.push(`${ev.filler} 秒时先“嗯”了一声`);
+    parts.push(`想 ${ev.think} 秒`);
+    if (ev.voice != null) parts.push(`朗读 ${ev.voice} 秒`);
     const note = el("div", "meta voice-note", "⏱ 你说完到她开口：" + parts.join(" · "));
     if (voice.turn) voice.turn.steps.append(note);
     else {

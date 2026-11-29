@@ -51,9 +51,15 @@ def test_keeper_and_life_wait_for_him_on_a_local_model(st):
     st.busy = True
     assert st.local_quiet()
     st.busy = False
+    assert not st.keeper_busy()
+    st.in_call = lambda: True                             # 语音通话中：两句之间再安静也不去用模型
+    assert st.local_quiet() and st.keeper_busy()
+    st.in_call = lambda: False
     st.agent.llm = RoutedLLM([("云", client("https://api.deepseek.com"))])
     st.idle_for = lambda: 1
     assert st.keeper_wait() == 20.0 and not st.local_quiet()   # 云端：照旧
+    st.in_call = lambda: True
+    assert not st.local_quiet() and not st.keeper_busy()      # 云端不抢本机模型：通话中后台照常
 
 
 def test_keeper_accepts_a_delay_function(tmp_path):

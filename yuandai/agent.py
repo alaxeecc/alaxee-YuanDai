@@ -371,12 +371,18 @@ CUT_NOTE = """{heard}
 CUT_NOTE_NOTHING = "（这段回答还没说出来就被用户打断了，用户没听到：{rest}）"
 
 
+# 语音通话：这段说明一直放在系统提示里（打字和打电话用的系统提示一模一样），电话里说的话后面标上 VOICE_TAG。
+# 以前打电话时才把说明加进系统提示：系统提示一变，本机模型就得把整段说明和前面的对话从头重读一遍——
+# 他一打电话，第一句要多等十几二十秒；挂了再打字，又要重读一遍。
+VOICE_TAG = "（电话里说的）"
 VOICE_HINT = """## 语音对话
-用户这一条是对着麦克风说的（语音识别转成的文字，可能有同音字、错别字或漏字，按最合理的意思理解；
-实在听不明白就像打电话时那样问一句“啊？你说什么”）。你的回答会被朗读出来，所以：
+他有时会直接跟你打电话。他的话后面标着“""" + VOICE_TAG + """”时，是对着麦克风说的（语音识别转成的文字，
+可能有同音字、错别字或漏字，按最合理的意思理解；实在听不明白就像打电话时那样问一句“啊？你说什么”）。
+回这样的话时，你说的每个字都会直接念给他听，所以：
 - 就像在打电话：口语、简短，一般一到三句话，想到什么先说什么，可以有“嗯”“诶”这样的语气词；
-- 不要用 Markdown、列表符号、表格、代码块、表情符号，也不要念网址；
-- 需要给出长内容（代码、表格、长清单）时，写进文件，然后口头告诉用户文件名和位置。"""
+- 不要用 Markdown、列表符号、表格、代码块、表情符号，也不要念网址；不发语音条、表情包、图片（不写那些【】标记）；
+- 需要给出长内容（代码、表格、长清单）时，写进文件，然后口头告诉用户文件名和位置。
+没有这个标记的话是打字发来的，照平常聊天回。"""
 
 
 # 她看的说明里不叫他“用户”（她会跟着叫）：都换成“他”（memory.as_him；引号里的“用户”不换）
@@ -599,12 +605,12 @@ class Agent:
         lazy = self.tools.lazy_prompt()
         if lazy:
             system += "\n\n" + lazy
-        if voice:
-            system += "\n\n" + VOICE_HINT
-        elif not dynamic:                    # 打字聊天：她还能发语音条、表情包、图（expressive.py）
+        if not dynamic:                      # 聊天：她还能发语音条、表情包、图（expressive.py）
             block = self._expressive_prompt()
             if block:
                 system += "\n\n" + block
+        if voice or not dynamic:             # 聊天用的系统提示打字、打电话都一样（见 VOICE_TAG）
+            system += "\n\n" + VOICE_HINT
         if not dynamic:
             rules = self._world_split()[0]
             return system + ("\n\n" + rules if rules else "") + "\n\n" + DYNAMIC_NOTE
@@ -742,7 +748,9 @@ class Agent:
         background = notes + background
         from .vision import seen_block
         from .documents import attach_block
-        spoken = user_input + ("\n\n" + seen_block(self._turn_images) if self._turn_images else "") \
+        self._turn_voice = voice
+        spoken = user_input + (VOICE_TAG if voice else "") \
+            + ("\n\n" + seen_block(self._turn_images) if self._turn_images else "") \
             + ("\n\n" + attach_block(self._turn_files) if self._turn_files else "")
         # 这句话以后在对话里会标上时间（隔了一阵才说的）：现在就标好，下一句发的时候这里不用变
         mark = stamped(recent + [{"role": "user", "content": "", "t": self._turn_started}], self._turn_started)[-1]["content"]
@@ -883,6 +891,7 @@ class Agent:
         self._turn_images = None
         self._turn_files = None
         self._turn_context, self._added_heard = "", []
+        self._turn_voice = bool(interjection) and self.speak_while_writing   # 电话里插话接着做：那句话本来就是电话里说的
         self._turn_started = next((self._history[i - 1].get("t") for i in range(len(self._history) - 1, 0, -1)
                                    if self._history[i].get("task_id") == task_id), None)
         emit = on_step or (lambda _s: None)
@@ -1316,6 +1325,8 @@ class Agent:
             # 本轮模型不再调用工具 → 候选最终回答，用过工具的先做完成检查
             # 回答开头可能有她配的动作【动作：凑近】：取出来交给屏幕小世界，用户、检查员、记忆都只看到正文
             answer, wants = split_media(content or "")
+            if self.speak_while_writing:
+                wants = {}                   # 电话里：说的话已经念出去了，不再另发语音条、表情包、图
             answer, result.gesture = split_gesture(answer)
             # 本机模型偶尔会把上一句回答原样又说一遍（llama.cpp 留着上一次请求的状态）：不交给他，整段重新读再问一次，
             # 并告诉本机大脑（它会在她说完后换稳妥的设置重开）
@@ -1383,7 +1394,8 @@ class Agent:
             self._history.append({"role": "user", "content": history_goal or goal, "t": round(said_at, 3),
                                   **({"images": self._turn_images} if self._turn_images else {}),
                                   **({"files": self._files_kept()} if self._turn_files else {}),
-                                  **({"context": self._turn_context} if getattr(self, "_turn_context", "") else {})})
+                                  **({"context": self._turn_context} if getattr(self, "_turn_context", "") else {}),
+                                  **({"voice": True} if getattr(self, "_turn_voice", False) else {})})
             for text, at in self._added_heard:     # 她做着的时候他补充的话（看到了的）：跟在这句后面
                 self._history.append({"role": "user", "content": text, "t": round(at, 3), "added": True})
             answer, result.media = self._send_media(answer, wants, emit)
@@ -1514,7 +1526,8 @@ def plain_context(history: list[dict], with_context: bool = False) -> list[dict]
     for m in history:
         if m.get("failed") or m.get("error"):      # 没做成的那一轮：只给人看
             continue
-        content = context_marks(m["content"], m.get("media")) + ("\n\n" + seen_block(m["images"]) if m.get("images") else "") \
+        content = context_marks(m["content"], m.get("media")) + (VOICE_TAG if m.get("voice") and m["role"] == "user" else "") \
+            + ("\n\n" + seen_block(m["images"]) if m.get("images") else "") \
             + ("\n\n" + attach_block(m["files"], full=False) if m.get("files") else "")
         if with_context and m.get("context") and m["role"] == "user":
             content += f"\n\n{BACKGROUND_HEAD}\n{m['context']}"

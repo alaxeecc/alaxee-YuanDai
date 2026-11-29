@@ -87,6 +87,16 @@ PRE_SPEECH_WHILE_SHE_TALKS = 0.5
 ECHO_TAIL_SECS = 1.0
 # 回答边写边说：写完一句就交给朗读（句末标点、换行；英文句号后面要有空格）
 _SENTENCE_END = re.compile(r"[。！？!?；;…\n]+[”’」』）)]*|\.(?=\s)")
+# 说完判断（Smart Turn）觉得你话没说完时，最多再等多久的安静（Pipecat 默认 3 秒）。
+# 判错了（中文说完了它以为没完）就是干等 3 秒，像对方走神了；真人一般停 1～2 秒就接话了。
+TURN_SILENCE_SECS = 2.0
+# 他说完以后她多久还没开口，就先“嗯”一声（像真人那样，边想边应一声）。本机模型读提示要几秒时最明显
+FILLER_AFTER = 1.0
+# 轮着用；多数只是“嗯”（每句都说“我想想”反而假）
+FILLERS_SAY = ("嗯……", "嗯，", "嗯……我想想。", "嗯……")
+# 边写边说的第一句：写到逗号就先说（至少这么多字），不等整句写完，早一点开口
+FIRST_CLAUSE_MIN = 6
+_CLAUSE_END = re.compile(r"[，,、：:]+")
 CUT_RESUME_WINDOW = 20.0   # 被打断后多久之内，杂音/“嗯”会让她接着说；再晚就算话题已经过去了
 # 只是语气词（不算插话）：被打断后说这些，她接着说；她在做事时说这些，不打扰她
 FILLERS = {"嗯", "嗯嗯", "啊", "呃", "额", "哦", "噢", "喔", "唔", "哈", "嘿", "诶", "欸", "嗯哼", "呣", "mm", "uh", "um"}
@@ -121,6 +131,10 @@ def heard_prefix(spoken: str, content: str) -> str:
     c = _PUNCT.sub("", content or "")
     for filler in (GREETING, WAIT_LINE, RESUME_LINE):
         c = c.replace(_PUNCT.sub("", filler), "")
+    for filler in sorted((_PUNCT.sub("", f) for f in FILLERS_SAY), key=len, reverse=True):   # 想的时候应的那一声：只在开头
+        if c.startswith(filler) and not _PUNCT.sub("", spoken).startswith(filler):
+            c = c[len(filler):]
+            break
     if not c:
         return ""
     j = 0
@@ -275,7 +289,9 @@ class OpenAICompatSTT(SegmentedSTTService):
             yield ErrorFrame(error=msg)
             return
         if text:
-            yield TranscriptionFrame(text, self._user_id, time_now_iso8601(), None)
+            # 整段识别：拿到的就是这一段的最终结果（finalized）。不标的话，说完判断要等满 ttfs_p99_latency（1.5 秒）
+            # 才敢认定你说完了——识别 0.4 秒就回来了，也白等 1 秒多。
+            yield TranscriptionFrame(text, self._user_id, time_now_iso8601(), None, finalized=True)
         elif self.on_no_words is not None:
             await self.on_no_words()
 
@@ -309,6 +325,10 @@ class _ChunkingTTS(TTSService):
                          **kwargs)
         self._voice = voice
         self._report = report or (lambda _ev: None)
+        # 固定的几句（问候、“稍等”、“我接着说”、想的时候应的那一声）：通话一开始就合成好存着，要说时马上说，
+        # 不用每次再等朗读服务（Edge 从国内连一次要零点几秒到一秒）
+        self._cache: dict[str, bytes] = {}
+        self._warm_task: asyncio.Task | None = None
 
     def can_generate_metrics(self) -> bool:
         return True
@@ -317,11 +337,31 @@ class _ChunkingTTS(TTSService):
         raise NotImplementedError
         yield b""
 
+    async def warm(self, lines) -> None:
+        for line in lines:
+            if line in self._cache:
+                continue
+            try:
+                pcm = bytearray()
+                async for p in self.synthesize(line):
+                    pcm += p
+                if pcm:
+                    self._cache[line] = bytes(pcm)
+            except Exception:  # noqa: BLE001 — 存不了就到时候现合成
+                pass
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, StartFrame) and self._warm_task is None:
+            self._warm_task = self.create_task(self.warm((WAIT_LINE, RESUME_LINE, *FILLERS_SAY)), "tts-warm")
+
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame, None]:
         try:
             await self.start_tts_usage_metrics(text)
             step = max(self.sample_rate // 10, 1) * 2      # 每块 100 毫秒
-            async for pcm in self.synthesize(text):
+            cached = self._cache.get(text.strip())
+            source = self._replay(cached) if cached else self.synthesize(text)
+            async for pcm in source:
                 await self.stop_ttfb_metrics()
                 for i in range(0, len(pcm), step):
                     yield TTSAudioRawFrame(audio=pcm[i:i + step], sample_rate=self.sample_rate, num_channels=1,
@@ -336,6 +376,57 @@ class _ChunkingTTS(TTSService):
     def explain(self, e: Exception) -> str:
         return friendly_http_error("语音合成", e)
 
+    @staticmethod
+    async def _replay(pcm: bytes) -> AsyncGenerator[bytes, None]:
+        yield pcm
+
+
+class Mp3Stream:
+    """边收 mp3 边解码成 PCM：收到第一小段就能开始播，不等整句的声音都下载完。"""
+
+    def __init__(self, rate: int):
+        import av
+        self._av = av
+        self._codec = av.CodecContext.create("mp3", "r")
+        self._resampler = av.AudioResampler(format="s16", layout="mono", rate=rate)
+        self._rate = rate
+        self._skip: int | None = None       # 开头要丢掉的字节：mp3 编解码器自带的一小段静音
+
+    # mp3 编码器 + 解码器在开头垫的静音（576 + 529 个采样）。整段解码时文件头会告诉解码器去掉，边收边解码得自己去掉
+    MP3_DELAY = 1105
+
+    def _frames(self, frames) -> bytes:
+        out = bytearray()
+        for fr in frames:
+            if self._skip is None:
+                self._skip = round(self.MP3_DELAY * (self._rate or fr.sample_rate) / (fr.sample_rate or self._rate or 1)) * 2
+            for f in self._resampler.resample(fr):
+                out += f.to_ndarray().tobytes()
+        if self._skip:
+            drop = min(self._skip, len(out))
+            self._skip -= drop
+            del out[:drop]
+        return bytes(out)
+
+    def feed(self, data: bytes) -> bytes:
+        out = bytearray()
+        for packet in self._codec.parse(data):
+            try:
+                out += self._frames(self._codec.decode(packet))
+            except self._av.error.InvalidDataError:      # 文件头之类不是声音的部分
+                continue
+        return bytes(out)
+
+    def end(self) -> bytes:
+        out = bytearray(self.feed(b""))
+        try:
+            out += self._frames(self._codec.decode(None))
+        except Exception:  # noqa: BLE001
+            pass
+        for f in self._resampler.resample(None):
+            out += f.to_ndarray().tobytes()
+        return bytes(out)
+
 
 class EdgeTTS(_ChunkingTTS):
     """微软 Edge 的“大声朗读”（edge-tts）：免费、不需要 Key、中文声音自然。"""
@@ -343,12 +434,19 @@ class EdgeTTS(_ChunkingTTS):
     async def synthesize(self, text: str) -> AsyncGenerator[bytes, None]:
         import edge_tts
 
-        mp3 = bytearray()
+        # 边收边解码：Edge 一边合成一边传 mp3，收到一小段就先放出去（以前要等整句都传完、整段解码完才开始播）
+        dec = Mp3Stream(self.sample_rate)
+        carry = b""
         async for chunk in edge_tts.Communicate(text, self._voice or "zh-CN-XiaoxiaoNeural").stream():
             if chunk.get("type") == "audio" and chunk.get("data"):
-                mp3 += chunk["data"]
-        if mp3:
-            yield await asyncio.to_thread(decode_to_pcm, bytes(mp3), self.sample_rate, "mp3")
+                pcm = carry + dec.feed(chunk["data"])
+                cut = len(pcm) - len(pcm) % 2
+                carry = pcm[cut:]
+                if cut:
+                    yield pcm[:cut]
+        tail = carry + dec.end()
+        if len(tail) >= 2:
+            yield tail[: len(tail) - len(tail) % 2]
 
     def explain(self, e: Exception) -> str:
         t = f"{type(e).__name__}: {e}"
@@ -475,6 +573,7 @@ class YuanDaiBrain(FrameProcessor):
         self._cut: dict | None = None        # 被打断的回答 {"text", "heard", "at", "run"}
         self._run: dict | None = None        # 正在进行的这一轮（边写边说的状态）
         self._timing: dict | None = None     # 这一轮的耗时：你说完 → 听懂 → 想好第一句 → 开口
+        self._filler_n = -1                  # 上次用的是 FILLERS_SAY 的第几个
         self.stt: OpenAICompatSTT | None = None
 
     # ----- 打断
@@ -629,6 +728,9 @@ class YuanDaiBrain(FrameProcessor):
         upto = len(raw)
         if not final:
             ends = [m.end() for m in _SENTENCE_END.finditer(raw)]
+            if not ends and not seg["pushed"] and not rs.get("spoke"):
+                # 这一轮还一个字都没说：写到逗号（够长）就先说这半句，不等整句写完。本机模型每秒写二十来个字，能早开口半秒到一秒
+                ends = [m.end() for m in _CLAUSE_END.finditer(raw) if len(raw[:m.start()].strip()) >= FIRST_CLAUSE_MIN][:1]
             if not ends:
                 return
             upto = ends[-1]
@@ -643,6 +745,7 @@ class YuanDaiBrain(FrameProcessor):
             self._speaking["text"] = spoken
         if piece.strip():
             self._words_started()
+            rs["spoke"] = True
             await self.push_frame(LLMTextFrame(piece))
 
     async def _stream_end(self, rs: dict, ev: dict) -> None:
@@ -659,18 +762,44 @@ class YuanDaiBrain(FrameProcessor):
         t = self._timing
         if t is not None and t.get("words") is None:
             t["words"] = time.monotonic()
+            if t.get("filler"):
+                # 已经“嗯”过一声、她一直在出声：播放端不会再报一次“开口了”，这里直接报（朗读那一步不知道，不写）
+                self._timing = None
+                self._notify(self._timing_event(t, None))
 
-    def bot_started(self) -> None:
-        """她开口了（播放端）：把这一轮的耗时告诉网页，方便看慢在哪一步。"""
-        t, self._timing = self._timing, None
-        if not t or t.get("words") is None:
-            return
-        now = time.monotonic()
-        ev = {"type": "voice_timing", "think": round(t["words"] - t["text"], 2), "voice": round(now - t["words"], 2)}
+    def _timing_event(self, t: dict, now: float | None) -> dict:
+        ev = {"type": "voice_timing", "think": round(t["words"] - t["text"], 2)}
+        if now is not None:
+            ev["voice"] = round(now - t["words"], 2)
+        if t.get("filler"):
+            ev["filler"] = round(t["filler"] - t["text"], 2)
         if t.get("said"):
             ev["hear"] = round(max(0.0, t["text"] - t["said"]), 2)
             ev["stt"] = round(t.get("stt_ms", 0) / 1000, 2)
-        self._notify(ev)
+        return ev
+
+    def bot_started(self) -> None:
+        """她开口了（播放端）：把这一轮的耗时告诉网页，方便看慢在哪一步。"""
+        t = self._timing
+        if not t or t.get("words") is None:
+            return                                  # 还没开始说回答（这次出声的是“嗯”那一声）：等回答
+        self._timing = None
+        self._notify(self._timing_event(t, time.monotonic()))
+
+    async def _filler_later(self, rs: dict) -> None:
+        """他说完 FILLER_AFTER 秒她还没开口（本机模型还在读、在想）：先应一声，像真人边想边“嗯”。一轮最多一次。"""
+        try:
+            await asyncio.sleep(FILLER_AFTER)
+        except asyncio.CancelledError:
+            return
+        t = self._timing
+        if (self._run is not rs or rs["cut"] or rs["said"] or rs.get("spoke") or rs["segs"] or self._pending
+                or t is None or t.get("words") is not None):
+            return
+        self._filler_n = (self._filler_n + 1) % len(FILLERS_SAY)
+        t["filler"] = time.monotonic()
+        rs["filler"] = True
+        await self.push_frame(TTSSpeakFrame(FILLERS_SAY[self._filler_n]))
 
     async def _worker(self):
         assert self._wake is not None
@@ -691,6 +820,7 @@ class YuanDaiBrain(FrameProcessor):
             rs = {"q": asyncio.Queue(), "segs": [], "seg": None, "said": False, "cut": False}
             self._run = rs
             consumer = self.create_task(self._consume(rs), "yuandai-speak")
+            filler = self.create_task(self._filler_later(rs), "yuandai-filler")
             self._busy = True
             try:
                 answer = await asyncio.to_thread(self._brain.run, text, lambda ev: self._emit_from_thread(ev, rs))
@@ -704,6 +834,8 @@ class YuanDaiBrain(FrameProcessor):
                 self._busy = False
                 rs["q"].put_nowait(None)          # 线程里的事件都已经排进队列了：说完它们再往下
             await consumer
+            if not filler.done():
+                await self.cancel_task(filler)
             if rs["seg"] is not None:             # 写到一半出错 / 被停下：说过的就说过了
                 await self._stream_end(rs, {"final": False})
             self._run = None
@@ -780,6 +912,17 @@ class AudioTap(FrameProcessor):
 # ---------------------------------------------------------------- 一次通话
 
 
+def turn_strategies():
+    """开口：默认（说话检测 / 识别出字）；说完：Smart Turn，觉得没说完时最多再等 TURN_SILENCE_SECS 秒安静。"""
+    from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
+    from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
+    from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import TurnAnalyzerUserTurnStopStrategy
+    from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+    return UserTurnStrategies(stop=[TurnAnalyzerUserTurnStopStrategy(
+        turn_analyzer=LocalSmartTurnAnalyzerV3(params=SmartTurnParams(stop_secs=TURN_SILENCE_SECS)))])
+
+
 def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[dict], None],
                    http_transport: httpx.AsyncBaseTransport | None = None,
                    audio_observer: Callable[[bytes, int], None] | None = None):
@@ -791,6 +934,7 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
     aggregators = LLMContextAggregatorPair(
         context, user_params=LLMUserAggregatorParams(
             vad_analyzer=SileroVADAnalyzer(params=VADParams(start_secs=VAD_START_SECS, min_volume=VAD_MIN_VOLUME)),
+            user_turn_strategies=turn_strategies(),
             empty_user_turn=None))
     tts = make_tts(resolved["tts"], notify, transport=http_transport)
     yd = YuanDaiBrain(brain, notify)
