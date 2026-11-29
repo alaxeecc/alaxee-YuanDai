@@ -50,6 +50,8 @@ MS_HOST = "https://modelscope.cn"      # 魔搭社区：unsloth 的模型在这�
 START_TIMEOUT = 900        # 大模型第一次加载可能要好几分钟（从硬盘读 20GB）
 RESTART_LIMIT = 3          # 意外退出后 10 分钟内最多自己重开几次
 MIN_GGUF = 300 * 1024 ** 2  # 小于这个的 GGUF 多半不是对话模型
+CTX_MIN = 16384            # 上下文最短开这么长（她的人设、记忆、最近的对话加起来要几千字）
+CHARS_PER_TOKEN = 1.5      # 中文大概一个 token 一个半字（估发多少字对应多少 token）
 FIT_CTX = 32768            # 上下文至少这么长（她的提示加记忆加对话一万多字，留够余地）
 TUNE_IDLE = 300            # 他离开 5 分钟以上才试速度（试的时候要重启几次模型）
 ENGINE_CHECK = 7 * 86400   # 多久看一次引擎有没有新版
@@ -164,6 +166,7 @@ class Profile:
     kv: str = "q8_0"               # 上下文缓存：q8_0 压缩（省显存）/ f16 不压缩（有的显卡、驱动上压缩的缓存没有快的算法，会落到 CPU 上算）
     fa: bool = True                # flash attention（有的显卡上反而慢，或者落到 CPU 上）
     mm_cpu: bool = False           # 看图文件放内存（省 0.6–1 GB 显存给模型；看图时慢一点，平常聊天不受影响）
+    ctx: int = 0                   # 上下文开多长（token）：0 = 默认 FIT_CTX；模型放不下显卡时按她实际会发的开短一点，省下的显存放模型
 
     def name(self) -> str:
         parts = ["MTP" if self.mtp else "普通", f"{self.parallel} 路", f"批 {self.ubatch}"]
@@ -173,6 +176,8 @@ class Profile:
             parts.append("不用 flash attention")
         if self.mm_cpu:
             parts.append("看图文件放内存")
+        if self.ctx:
+            parts.append(f"上下文 {self.ctx // 1024}K")
         if self.safe:
             parts.append("稳妥")
         if self.lean:
@@ -630,6 +635,9 @@ def load_report(text: str) -> dict:
     m = re.search(r"graph[^\n]*?splits\s*=\s*(\d+)(?:\s*/\s*(\d+))?", t)  # 新版：splits = 34 / 2（读 / 写）
     if m:
         out["splits"] = int(m.group(2) or m.group(1))
+    m = re.search(r"llama_context:\s*n_ctx\s*=\s*(\d+)", t)
+    if m:
+        out["ctx"] = int(m.group(1))
     m = re.search(r"n_threads\s*=\s*(\d+)", t)
     if m:
         out["threads"] = int(m.group(1))
@@ -1674,6 +1682,10 @@ class LocalBrain:
             lean = max(lean, int(rec["best"].get("lean") or 0))   # 试出来多留显存反而快（显存满了驱动会往内存挪）
         if prof.lean != lean:
             prof = replace(prof, lean=lean)
+        if prof.ctx:
+            need = self.ctx_need()
+            if need > prof.ctx:                  # 后来他等得起更久了（她会发更多）：上下文跟着放长，不按试的时候的
+                prof = replace(prof, ctx=0 if need >= FIT_CTX else need)
         return prof
 
     def _rec(self) -> dict:
@@ -1737,11 +1749,11 @@ class LocalBrain:
             if c.ctx:
                 cmd += ["-c", str(c.ctx)]
             elif caps.get("fit"):
-                cmd += ["--fit", "on", "--fit-ctx", str(FIT_CTX)]   # 显存怎么分交给它；上下文至少 32K
+                cmd += ["--fit", "on", "--fit-ctx", str(prof.ctx or FIT_CTX)]   # 显存怎么分交给它；上下文至少这么长
                 if prof.lean and caps.get("fit_target"):
                     cmd += ["--fit-target", str(LEAN_MARGIN[min(prof.lean, 3)])]   # 给别的程序多留点显存
             else:
-                cmd += ["-c", str(FIT_CTX), "-ngl", str(self.gpu_layers(prof))]
+                cmd += ["-c", str(prof.ctx or FIT_CTX), "-ngl", str(self.gpu_layers(prof))]
             parallel = self.want_parallel(prof)
             self._launched_np = parallel
             cmd += ["-np", str(parallel)]
@@ -2224,6 +2236,11 @@ class LocalBrain:
                 out.append(replace(one, mm_cpu=True))      # 看图文件让出显存，多放模型
             if base.lean < 3:
                 out.append(replace(one, lean=base.lean + 1))   # Windows 上显存快满时驱动会悄悄挪到内存里，慢好几倍
+        p = self.placement or self._rec().get("placement") or {}
+        need = self.ctx_need()
+        if float(p.get("cpu_gb") or 0) >= 0.5 and not base.minimal and need < (base.ctx or FIT_CTX):
+            # 模型放不下显卡：上下文按她实际会发的开（他等不了她读太长，发多了也没用），省下的显存多放几层模型
+            out.append(replace(base, mtp=False, parallel=1, ctx=need))
         seen, uniq = set(), []
         for p in out:
             if p not in seen:
@@ -2352,10 +2369,32 @@ class LocalBrain:
     def context_chars(self) -> int | None:
         """发给模型的内容最多多少字：万一要整段重读（换了话题、缓存被挤掉），也不超过他能等的两倍时间。
         None = 不知道多快，按默认。"""
+        by_speed = self._chars_by_speed()
+        ctx = int((self.placement or {}).get("ctx") or 0) if self.status == READY else 0
+        # 上下文开了多长：发的内容加上要想、要写的，不能超过它（超了引擎直接报错，这句就答不出来）
+        by_ctx = int(max(ctx - self._reserve(), 2048) * CHARS_PER_TOKEN) if ctx else None
+        if by_speed and by_ctx:
+            return min(by_speed, by_ctx)
+        return by_speed or by_ctx
+
+    def _chars_by_speed(self) -> int | None:
         real = self.speed_now()
         if not real or not real.get("read"):
             return None
-        return max(16000, min(48000, int(float(real["read"]) * self.wait_ok() * 2 * 1.5)))   # 一个 token 约 1.5 个字
+        return max(16000, min(48000, int(float(real["read"]) * self.wait_ok() * 2 * CHARS_PER_TOKEN)))
+
+    def _reserve(self) -> int:
+        """上下文里给想和写留的 token：想的上限 + 一句回答 + 工具的来回。"""
+        cap = self.think_cap() if self.model else None
+        return int(cap if cap is not None else 2048) + 1536
+
+    def ctx_need(self) -> int:
+        """她实际会用到多长的上下文（token）：按读的速度她最多发多少字（他等不了太久，发多了也没用）+ 想和写的余量，
+        按 4K 取整，最短 CTX_MIN、最长 FIT_CTX。"""
+        chars = self._chars_by_speed() or 48000
+        need = int(chars / CHARS_PER_TOKEN) + self._reserve()
+        need = -(-need // 4096) * 4096
+        return max(CTX_MIN, min(FIT_CTX, need))
 
     def think_cap(self) -> int | None:
         """聊天时最多想多少个字（token）：他能等的时间，减去不想直接答要的时间，剩下的按实测写字速度换成字数；
