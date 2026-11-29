@@ -460,6 +460,15 @@ def _tokenize(text: str) -> list[str]:
     return out
 
 
+# 发给她看的文字里，把“用户”换成“他”：她看到的记忆、说明里满是“用户……”，本机的小模型就跟着叫他“用户”了。
+# 引号里的（“不要叫‘用户’”）、路径里的（D:\\用户\\…）和“用户名”这类词不换。
+_USER = re.compile(r"(?<![“\"'‘/\\])用户(?![”\"'’/\\]|名|协议|界面|体验|量|数|群|端|画像|ID|id|账号|帐号)")
+
+
+def as_him(text: str) -> str:
+    return _USER.sub("他", str(text or ""))
+
+
 def format_memory_block(memories: list[Memory]) -> str:
     if not memories:
         return ""
@@ -733,4 +742,4 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
                 for m in prefs]
     while out and out[-1] == "":
         out.pop()
-    return "\n".join(out)
+    return as_him("\n".join(out))

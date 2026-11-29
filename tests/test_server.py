@@ -599,7 +599,7 @@ tasks:
                 keeper_prompts.append(text)
                 return {"role": "assistant", "content": '{"memories": [{"content": "用户的猫叫团子", "kind": "fact", '
                         '"said_by_user": true, "evidence": "我养了一只猫叫团子"}]}', "tool_calls": []}
-            return {"role": "assistant", "content": "团子" if "用户的猫叫团子" in text else "不知道", "tool_calls": []}
+            return {"role": "assistant", "content": "团子" if "猫叫团子" in text else "不知道", "tool_calls": []}
 
     st.eval_llm_factory = lambda s: Fake()
     ov = c.get("/api/evals").json()

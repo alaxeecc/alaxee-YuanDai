@@ -386,6 +386,6 @@ def test_agent_memory_injection(settings):
     agent.forget(m.id, "已经做完了")
     agent.chat("远黛项目进展如何")
     system = _prompt(llm.calls[1])
-    active, denied = system.split("用户否定过")
+    active, denied = system.split("他否定过")
     assert "远黛项目的 P1 阶段" not in active.split("长期记忆")[-1]
     assert "远黛项目的 P1 阶段" in denied and "已经做完了" in denied

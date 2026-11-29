@@ -245,4 +245,4 @@ def test_requests_to_her_are_marked_and_old_core_items_rejudged(tmp_path):
     tail = text.split("## 他对你的要求", 1)[1]
     assert "回答简短" in tail and "爬山" not in tail and "爬山" in text  # 别的喜好放在前面，不和要求挤在一起
     # 不知道哪些是要求（还没判断）时照旧：喜好一节放最后
-    assert "## 用户的喜好和对你的要求" in format_memory_prompt(mems, [], 3)
+    assert "## 他的喜好和对你的要求" in format_memory_prompt(mems, [], 3)

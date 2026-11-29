@@ -405,13 +405,19 @@ class ToolRegistry:
             except Exception:  # noqa: BLE001 — 记忆读不了也不能影响用工具
                 notes = {}
         from .detours import describe
+        from .memory import as_him       # 工具说明里也不叫他“用户”（她看着说明说话，会跟着叫）
+
+        def him(v):
+            if isinstance(v, dict):
+                return {k: (as_him(x) if k == "description" and isinstance(x, str) else him(x)) for k, x in v.items()}
+            return [him(x) for x in v] if isinstance(v, list) else v
         return [
             {
                 "type": "function",
                 "function": {
                     "name": t.name,
-                    "description": describe(t.description, notes.get(t.name) or []),
-                    "parameters": t.parameters,
+                    "description": as_him(describe(t.description, notes.get(t.name) or [])),
+                    "parameters": him(t.parameters),
                 },
             }
             for t in tools.values() if t.name not in hidden

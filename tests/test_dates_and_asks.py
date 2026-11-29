@@ -122,7 +122,7 @@ def test_length_asks_become_a_number_she_sees_every_time(tmp_path):
     assert idx.limits(mems) == {"a": 100} and idx.pending(mems) == []     # 不是要求的、看不懂的数都不收
     text = format_memory_prompt(mems, [], 3, asks=idx.asks(mems), limits=idx.limits(mems))
     tail = text.split("## 他对你的要求", 1)[1]
-    assert "用户希望回答简短，先说结论（照这条：这次回答 100 字以内" in tail and "不喜欢表格（照这条" not in tail
+    assert "他希望回答简短，先说结论（照这条：这次回答 100 字以内" in tail and "不喜欢表格（照这条" not in tail
 
 
 def test_turn_log_records_the_limit_and_going_over_is_noticed_by_herself(settings, tmp_path):

@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .memory import (ACTIVE, EPISODE, KINDS, LESSON, SELF, FileMemoryService, day_label, fix_relative_dates, is_denied,
+from .memory import (ACTIVE, EPISODE, KINDS, LESSON, SELF, FileMemoryService, as_him, day_label, fix_relative_dates, is_denied,
                      negation_reason, week_calendar)
 from .memory_tools import correct, remember
 from .selfhood import KEEPER_PROMPT as _SELF_PROMPT, MAX_NOTES as _MAX_SELF
@@ -43,9 +43,9 @@ PROMPT = """你是远黛的记忆整理员。下面是用户和远黛最近的�
 已有记忆里已经有的（意思相同也算有）。
 用户说已有某条记忆不对、变了、或让远黛忘掉它 → 放进 corrections（用已有记忆前面方括号里的编号）。
 远黛猜的（用户没明说、你推测出来的）要把 said_by_user 设为 false；拿不准的就不要记。
-“用户否定过的”那些，不要换个说法再提出来。
+“他否定过的”那些，不要换个说法再提出来。
 
-每条记忆用第三人称写成一句完整的话，例如“用户对花生过敏”“用户希望回答简短，先说结论”。
+每条记忆用第三人称写成一句完整的话，用“他”指他（不要写“用户”），例如“他对花生过敏”“他希望回答简短，先说结论”。
 evidence 摘用户的原话（最关键的一句）。kind 取值：preference（喜好习惯/要求）、fact（关于用户的事实）、
 event（经历）、plan（计划）、other。
 
@@ -136,6 +136,7 @@ reason 写用户的原话；旧记忆里还成立的部分（名字、别的细�
 
 ## 日历（这批对话里每一天的这周、下周）
 {calendar}"""
+PROMPT = as_him(PROMPT)       # 记下的记忆用“他”（发给她看时她就不会叫他“用户”）
 
 
 def _parse_json(text: str) -> dict:
@@ -403,7 +404,7 @@ class MemoryKeeper:
         def line(m, why=""):
             who = "，远黛猜的" if m.source == "agent_inferred" and m.kind not in (LESSON, SELF) else ""
             kind = KINDS.get(m.kind, '其他') + (f"·{self_type(m)}" if m.kind == SELF else "")
-            return f"- [{m.id}]（{kind}{who}）{m.content}" + (f"（用户说：{why}）" if why else "")
+            return f"- [{m.id}]（{kind}{who}）{m.content}" + (f"（他说：{why}）" if why else "")
 
         def clip(s: str) -> str:
             s = str(s or "")
@@ -415,9 +416,9 @@ class MemoryKeeper:
             + [(i + 1, t, ts) for i, (t, ts) in enumerate(zip(turns, stamps))]
         text = "\n\n".join(f"#{n}" + (f" [{day_label(ts, with_time=True)}]" if ts else "")
                             + ("（上次整理过的，只用来判断 feedback，不要从这一轮记记忆）" if n == 0 else "")
-                            + f"\n用户：{clip(t.get('user'))}"
-                            + (f"\n（用户发来的图片里：{clip(t.get('seen'))}——这是看图写下的，不是用户的原话）" if t.get("seen") else "")
-                            + (f"\n（用户发来了文件：{'、'.join(map(str, t['files']))}）" if t.get("files") else "")
+                            + f"\n他：{clip(t.get('user'))}"
+                            + (f"\n（他发来的图片里：{clip(t.get('seen'))}——这是看图写下的，不是他的原话）" if t.get("seen") else "")
+                            + (f"\n（他发来了文件：{'、'.join(map(str, t['files']))}）" if t.get("files") else "")
                             + f"\n远黛：{clip(t.get('assistant'))}"
                             for n, t, ts in numbered)
         prompt = PROMPT.format(

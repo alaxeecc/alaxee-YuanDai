@@ -353,7 +353,7 @@ def test_run_task_puts_lessons_into_her_memory(tmp_path):
 
     task = {"id": "x", "category": CATEGORY, "title": "t", "prompt": "推荐一道菜", "checks": [{"answer_contains": ["好"]}]}
     r = evals.run_task(task, _settings(tmp_path), lambda s: Look(), lessons=[PEANUT_LESSON])
-    assert r["passed"] and PEANUT_LESSON in seen[0]
+    assert r["passed"] and PEANUT_LESSON.replace("用户", "他") in seen[0]
 
 
 # ---------------------------------------------------------------- 学错了：她在实践里自己发现、自己改掉（不需要用户插手）

@@ -85,7 +85,7 @@ def test_changed_mind_retires_the_old_one_and_kept_promises_are_put_away(setting
     keeper2, llm2 = keeper_for(settings, mem, {})
     log(settings, "嗯", "嗯嗯")
     assert keeper2.process_pending()["ok"]
-    denied = llm2.prompts[0].split("## 用户否定过的")[1].split("##")[0]
+    denied = llm2.prompts[0].split("## 他否定过的")[1].split("##")[0]
     assert "晴天" not in denied and "小王子" not in denied
     # 已有的“她自己”带着种类给模型看（才能写 replaces / kept）
     assert "（她自己·她的事）远黛说她养的绿萝叫小绿" in llm2.prompts[0]
@@ -128,10 +128,10 @@ def test_agent_puts_her_self_first_and_not_among_facts_about_him(settings):
                    evidence="我最喜欢下雨天了"))
     agent = Agent(settings, MockLLM([]), ToolRegistry(settings), mem)
     text, related = agent.memory_prompt("你喜欢什么天气")
-    assert text.index("## 你自己") < text.index("## 你记得的关于用户的事")
-    about_him = text.split("## 你记得的关于用户的事")[1]
+    assert text.index("## 你自己") < text.index("## 你记得的关于他的事")
+    about_him = text.split("## 你记得的关于他的事")[1]
     assert "下雨天" not in about_him and "花生" in about_him
-    assert "远黛猜的" not in text.split("## 你记得的关于用户的事")[0]
+    assert "远黛猜的" not in text.split("## 你记得的关于他的事")[0]
     assert {m.id for m in related} >= {"m1", "m2"}
     # 背景（每句话附上的）里也有
     assert "## 你自己（你以前说过的）" in agent.dynamic_context("你喜欢什么天气")
