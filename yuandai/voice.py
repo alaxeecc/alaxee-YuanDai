@@ -3,15 +3,15 @@
 整体结构（真正干活的在 voice_pipeline.py，只有开始语音对话时才导入）：
 
     浏览器麦克风 ──WebRTC──▶ 说话检测（Silero VAD）+ 说完判断（Smart Turn v3，本机 CPU）
-        ──▶ 语音识别（云端，OpenAI 兼容 /audio/transcriptions）──▶ 远黛（和打字聊天是同一个对话）
+        ──▶ 语音识别（默认本机 SenseVoice，见 local_stt.py；也可换云端 OpenAI 兼容接口）──▶ 远黛（和打字聊天是同一个对话）
         ──▶ 语音合成（默认微软 Edge 朗读，免费不要 Key；也可换 OpenAI 兼容 /audio/speech）
         ──WebRTC──▶ 浏览器扬声器
 
 为什么用 WebRTC 而不是 WebSocket 传声音：浏览器只对 WebRTC 播放的声音做回声消除，
 用外放时远黛自己的声音才不会被麦克风收进去、把自己打断。
 
-语音识别和合成都走云端（项目的“云端优先”原则）；说话检测和说完判断是很小的模型，
-在本机 CPU 上跑，不依赖显卡品牌。Key 和模型服务一样存在 .env 里，
+语音识别默认在本机 CPU 上跑（免费、不联网、比传到云端再等结果快）；合成默认用免费的 Edge 朗读。
+说话检测和说完判断也是很小的模型，在本机 CPU 上跑，不依赖显卡品牌。Key 和模型服务一样存在 .env 里，
 同一家服务（比如硅基流动）的 Key 只需要填一次，聊天和语音共用。
 """
 from __future__ import annotations
@@ -23,8 +23,10 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 VOICE_REQUIREMENTS = PROJECT_ROOT / "requirements-voice.txt"
 
-# 语音识别：都是 OpenAI 兼容的 /audio/transcriptions 接口
+# 语音识别：第一个在本机跑（local_stt.py），别的都是 OpenAI 兼容的 /audio/transcriptions 接口
 STT_PROVIDERS: list[dict] = [
+    {"id": "local", "name": "本机识别 SenseVoice（免费、不联网、最快）", "base_url": "", "model": "SenseVoice-Small",
+     "key_env": "", "needs_key": False, "key_url": "", "extra": {}},
     {"id": "siliconflow", "name": "硅基流动 SenseVoice（免费，中文最好）", "base_url": "https://api.siliconflow.cn/v1",
      "model": "FunAudioLLM/SenseVoiceSmall", "key_env": "SILICONFLOW_API_KEY", "needs_key": True,
      "key_url": "https://cloud.siliconflow.cn/account/ak", "extra": {}},
@@ -97,6 +99,7 @@ SAMPLE_LINE = "嗯，我在呢。今天过得怎么样？要是累了，就跟�
 CLONE_PROVIDER = "siliconflow"
 CLONE_MAX = 8                # 最多存几个
 
+STT_V = 2                    # 语音识别设置的版本：2 = 有了本机识别（见 VoiceSettings.from_local）
 _STT_BY_ID = {p["id"]: p for p in STT_PROVIDERS}
 _TTS_BY_ID = {p["id"]: p for p in TTS_PROVIDERS}
 
@@ -106,7 +109,7 @@ _VOICE_MODULES = {"pipecat-ai": "pipecat", "aiortc": "aiortc", "edge-tts": "edge
 
 @dataclass
 class VoiceSettings:
-    stt: str = "siliconflow"
+    stt: str = "local"
     stt_base_url: str = ""      # 只有“其他”时需要；预设用预设的地址
     stt_model: str = ""         # 空 = 用预设的模型
     tts: str = "edge"
@@ -129,8 +132,11 @@ class VoiceSettings:
         if isinstance(cv, list):
             s.custom_voices = [{"id": str(v["id"]).strip(), "name": str(v.get("name") or "我的声音").strip()[:30]}
                                for v in cv if isinstance(v, dict) and str(v.get("id") or "").strip()][:CLONE_MAX]
+        # 以前默认是硅基流动（那时还没有本机识别）：没换过的老设置换成本机识别（v2 起记下来，他再选回云端就不动了）
+        if raw.get("stt_v", 1) < STT_V and s.stt == "siliconflow":
+            s.stt = "local"
         if s.stt not in _STT_BY_ID:
-            s.stt = "siliconflow"
+            s.stt = "local"
         if s.tts not in _TTS_BY_ID:
             s.tts = "edge"
         return s
@@ -138,26 +144,50 @@ class VoiceSettings:
     def to_local(self) -> dict:
         d = asdict(self)
         d.pop("extra", None)
+        d["stt_v"] = STT_V
         return d
 
 
 def stt_provider(pid: str) -> dict:
-    return _STT_BY_ID.get(pid) or _STT_BY_ID["siliconflow"]
+    return _STT_BY_ID.get(pid) or _STT_BY_ID["local"]
 
 
 def tts_provider(pid: str) -> dict:
     return _TTS_BY_ID.get(pid) or _TTS_BY_ID["edge"]
 
 
-def resolve(s: VoiceSettings, env: dict[str, str]) -> dict:
-    """把设置展开成真正要用的地址、模型、Key（Key 从 .env/环境变量里按服务取）。"""
+def _stt(sp: dict, s: VoiceSettings, env: dict[str, str]) -> dict:
+    return {"id": sp["id"], "name": sp["name"],
+            "base_url": (s.stt_base_url if sp["id"] == "custom" else sp["base_url"]).rstrip("/"),
+            "model": (s.stt_model if sp["id"] == s.stt else "") or sp["model"],
+            "api_key": env.get(sp["key_env"], "").strip() if sp["key_env"] else "",
+            "key_env": sp["key_env"], "needs_key": sp["needs_key"], "extra": dict(sp["extra"])}
+
+
+def _local_stt(sp: dict, s: VoiceSettings, env: dict[str, str], local: dict | None) -> dict:
+    """本机识别：准备好了就用；还没好（第一次要下约 240 MB 的模型）时，有硅基流动的 Key 就先用它顶着。"""
+    local = local or {}
+    out = {**_stt(sp, s, env), "dir": local.get("dir", ""), "ready": bool(local.get("ready"))}
+    if out["ready"]:
+        return out
+    why = local.get("error") or local.get("progress") or ""
+    if local.get("running"):
+        why = "正在准备（" + (local.get("progress") or "下载模型") + "）"
+    elif not why:
+        why = f"第一次用要先下载识别模型（约 {local.get('size_mb', 240)} MB）"
+    cloud = _stt(_STT_BY_ID["siliconflow"], s, env)
+    if cloud["api_key"]:
+        return {**cloud, "instead_of": "local", "why": why}
+    return {**out, "why": why}
+
+
+def resolve(s: VoiceSettings, env: dict[str, str], local: dict | None = None) -> dict:
+    """把设置展开成真正要用的地址、模型、Key（Key 从 .env/环境变量里按服务取）。
+    local：本机识别的状态（local_stt.status + dir）；不给 = 当它还没准备好。"""
     sp, tp = stt_provider(s.stt), tts_provider(s.tts)
     voices = TTS_VOICES.get(s.tts) or []
     return {
-        "stt": {"id": sp["id"], "name": sp["name"],
-                "base_url": (s.stt_base_url if sp["id"] == "custom" else sp["base_url"]).rstrip("/"),
-                "model": s.stt_model or sp["model"], "api_key": env.get(sp["key_env"], "").strip(),
-                "key_env": sp["key_env"], "needs_key": sp["needs_key"], "extra": dict(sp["extra"])},
+        "stt": _local_stt(sp, s, env, local) if sp["id"] == "local" else _stt(sp, s, env),
         "tts": {"id": tp["id"], "name": tp["name"],
                 "base_url": (s.tts_base_url if tp["id"] == "custom" else tp["base_url"]).rstrip("/"),
                 "model": s.tts_model or tp["model"],
@@ -179,7 +209,11 @@ def problems(r: dict) -> list[str]:
     """开始语音对话前要先解决的问题（给用户看的话，空列表表示可以开始）。"""
     out = []
     stt, tts = r["stt"], r["tts"]
-    if not stt["base_url"] or not stt["model"]:
+    if stt["id"] == "local":
+        if not stt.get("ready"):
+            out.append(f"本机语音识别还没准备好：{stt.get('why') or '要先下载识别模型'}。"
+                       "请在“设置 → 语音对话”里点“准备本机识别”，或者先填硅基流动的 Key 用云端识别。")
+    elif not stt["base_url"] or not stt["model"]:
         out.append("语音识别还没设置好：请在“设置 → 语音对话”里填写接口地址和模型名。")
     elif stt["needs_key"] and not stt["api_key"]:
         out.append(f"语音识别用的是「{stt['name']}」，还没有填它的 Key：请在“设置 → 语音对话”里填写。")
@@ -197,9 +231,9 @@ def installed() -> dict:
     return {"installed": not missing, "missing": missing}
 
 
-def public_info(s: VoiceSettings, env: dict[str, str], mask) -> dict:
+def public_info(s: VoiceSettings, env: dict[str, str], mask, local: dict | None = None) -> dict:
     """给网页的语音设置（Key 只给打码后的样子）。"""
-    r = resolve(s, env)
+    r = resolve(s, env, local)
     keys = {}
     for p in STT_PROVIDERS + TTS_PROVIDERS:
         if p["key_env"]:
@@ -216,4 +250,6 @@ def public_info(s: VoiceSettings, env: dict[str, str], mask) -> dict:
         "voice_now": r["tts"]["voice"],
         "keys": keys,
         "problems": problems(r),
+        "local_stt": {k: v for k, v in (local or {}).items() if k != "dir"},
+        "stt_now": r["stt"]["name"],
     }

@@ -5,3 +5,5 @@ pipecat-ai==1.16.0
 aiortc>=1.14,<2
 # 微软 Edge 朗读：7.3.1 起适配了微软 2026-10 的新校验，旧版会 403
 edge-tts>=7.3.1,<8
+# 本机语音识别：sherpa-onnx 跑 SenseVoice-Small（CPU，免费不联网；识别模型约 240 MB，第一次用时再下载）
+sherpa-onnx==2.0.3

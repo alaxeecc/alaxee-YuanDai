@@ -214,6 +214,30 @@ def test_a_long_chat_rereads_less_when_the_window_jumps(tmp_path):
             prev = s
     finally:
         m._sent[:] = old
-    assert set(whys[1:]) <= {"", "window"} and whys.count("window") <= len(whys) // 4 + 1   # 只有窗口跳的那几句接不上
+    assert set(whys[1:]) <= {"", "window"}                                 # 只有窗口跳的那几句接不上
+    at = [i for i, w in enumerate(whys) if w == "window"]
+    # #99 他说“聊两句她就会读之前的内容”：以前每 4 句整段重读一次（40 句 7 次），现在窗口开头尽量不动，十来句才跳一次
+    assert 1 <= len(at) <= 3 and all(b - a >= 10 for a, b in zip(at, at[1:])), at
     jumps = [n for w, n in zip(whys, sizes) if w == "window"]
     assert jumps and max(jumps) < 10000                                   # 以前约 1.2–1.3 万字
+
+
+def test_the_window_start_stays_put_until_it_is_long_then_jumps_short():
+    """#99：窗口开头不动（缓存接得上），长到 RECENT_HIGH 才跳；一跳跳到 RECENT_LOW，跳出去的进“更早的”。"""
+    from yuandai.conversation import RECENT_HIGH, RECENT_HIGH_MAX, RECENT_LOW, msg_key, split
+    hist, key, starts = [], None, []
+    for i in range(80):
+        hist.append({"role": "user", "content": f"第{i}句" + "话" * 150, "t": f"t{i}u"})
+        hist.append({"role": "assistant", "content": f"回答{i}" + "嗯" * 250, "t": f"t{i}a"})
+        early, recent = split(hist, keep=key)
+        assert early + recent == hist and recent[0]["role"] == "user"
+        assert sum(len(m["content"]) for m in recent) <= RECENT_HIGH + 500 and len(recent) <= RECENT_HIGH_MAX
+        key = msg_key(recent[0])
+        starts.append(len(early))
+    jumps = [i for i in range(1, len(starts)) if starts[i] != starts[i - 1]]
+    assert jumps and all(b - a >= 10 for a, b in zip(jumps, jumps[1:])), jumps   # 十来句才动一次
+    for j in jumps:                     # 跳完剩得短：之后能接着长十来句
+        n = len(hist[:2 * (j + 1)]) - starts[j]
+        assert sum(len(m["content"]) for m in hist[starts[j]:2 * (j + 1)]) <= RECENT_LOW + 500, n
+    # 没给 keep（刚打开、换了对话）：照老办法切
+    assert split(hist)[1] and split(hist, keep="不认识")[1] == split(hist)[1]
