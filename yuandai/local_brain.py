@@ -554,12 +554,24 @@ def assess(f: dict, hw: dict) -> dict:
     t = per_token * ((on_gpu / gpu_bw if gpu_bw else 0) + (1 - on_gpu) / (RAM_BW * 0.5))
     speed = round(1 / t, 1) if t > 0 else 0.0
     room = vram + ram - 6
+    fits = room <= 0 or gb <= room
+    # 显卡放不下的部分放内存；内存也放不下的，引擎只能边算边从硬盘读（LocModel 就会这样）——慢几十倍，不算“放得下”
+    disk = 0.0
+    free = float(hw.get("ram_free_gb") or 0)
+    if free and gb:
+        to_ram = max(gb - max(vram - 2.5, 0), 0)
+        disk = round(max(to_ram - (free - RAM_SPARE), 0), 1)
+        if disk > 0.3:
+            fits = False
+        else:
+            disk = 0.0
     return {"total": round(total, 1), "active": round(active, 1), "ability": round(ability, 1), "speed": speed,
-            "bpw": round(bpw, 1), "fits": room <= 0 or gb <= room, "not_chat": not_chat, "counted": counted}
+            "bpw": round(bpw, 1), "fits": fits, "disk": disk, "not_chat": not_chat, "counted": counted}
 
 
 # ---------------------------------------------------------------- 模型实际放在哪、按这台电脑该有多快
 GPU_BW = 250.0             # 显卡每秒能读多少 GB（一般的游戏卡；估的）
+RAM_SPARE = 2.0            # 内存至少给系统和别的程序留这么多 GB（再挤就要往硬盘换页，整台电脑都卡）
 RAM_BW = 45.0              # 内存每秒能读多少 GB（双通道 DDR4 / DDR5 实际能用到的）
 UNDER = 0.3                # 实测写字速度不到“按模型放的位置算出来的理论速度”的三成：多半是设置的问题，不是电脑不行
 READ_PER_WRITE = 12.0      # 没测过时：读提示大概比写快这么多倍（他的电脑实测读 128、写 7）
@@ -638,6 +650,12 @@ def ideal_speed(model: dict, rep: dict) -> float:
     return round(1 / t, 1) if t > 0 else 0.0
 
 
+def gb_fits_total(info: dict, hw: dict) -> bool:
+    """按整台电脑（显存 + 全部内存）放得下：现在放不下只是别的程序占着。"""
+    room = float(hw.get("vram_gb") or 0) + float(hw.get("ram_gb") or 0) - 6
+    return room <= 0 or float(info.get("gb") or 0) <= room
+
+
 def est_turn(write: float, read: float | None = None) -> float:
     """一句平常的话大概几秒（读约 1500 字的提示 + 写约 150 字），和 bench 的算法一样。"""
     w = max(float(write or 0), 0.1)
@@ -671,8 +689,12 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
             row.update(verdict="no", why=a["not_chat"])
         elif broken:
             row.update(verdict="broken", why=broken)
+        elif not a["fits"] and a.get("disk") and gb_fits_total(info, hw):
+            row.update(verdict="no", why=f"现在放不下：显存和空着的内存加起来还差 {a['disk']:g} GB，只能从硬盘读，慢得没法用"
+                                         "（别的程序占着内存；关掉一些她会再看）")
         elif not a["fits"]:
-            row.update(verdict="no", why=f"太大，这台电脑放不下（{info.get('gb')} GB）")
+            row.update(verdict="no", why=f"太大，这台电脑放不下（{info.get('gb')} GB）"
+                       + ("：显存加内存都不够，只能从硬盘读，慢得没法用" if a.get("disk") else ""))
         elif a["speed"] and a["speed"] < TOO_SLOW:
             row.update(verdict="slow", why=f"太慢（{'实测' if a.get('measured') else '估计'}每秒只能写 {a['speed']:.0f} 个字）")
         else:
@@ -824,6 +846,32 @@ def ram_gb() -> float:
     return 0.0
 
 
+def ram_free_gb() -> float:
+    """现在空着的内存（GB；别的程序、系统用掉的不算；Windows 的“可用”含待命缓存）。0 = 不知道。"""
+    try:
+        if sys.platform.startswith("win"):
+            import ctypes
+
+            class MS(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            m = MS()
+            m.dwLength = ctypes.sizeof(MS)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return round(m.ullAvailPhys / 1024 ** 3, 1)
+        if sys.platform == "darwin":
+            return 0.0
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return round(int(line.split()[1]) / 1024 ** 2, 1)
+    except Exception:  # noqa: BLE001
+        pass
+    return 0.0
+
+
 def parse_devices(text: str) -> list[dict]:
     """llama-server --list-devices 的输出 → [{"id", "name", "mib", "free"}]。"""
     out = []
@@ -966,6 +1014,8 @@ class LocalBrain:
         self._log_pos = 0
         self.processes = processes or model_processes
         self.hardware_fn = hardware
+        self.ram_free_fn: Callable[[], float] | None = None if hardware is not None else ram_free_gb   # 测试里换掉
+        self.ram_free_at = 0.0                   # 开模型前内存空着多少 GB
         self.roots = roots or (lambda: default_roots([self.root / "models"]))
         self.background = background             # 测试里关掉：准备、试速度都在当前线程做
         self.proc = None
@@ -1265,7 +1315,7 @@ class LocalBrain:
         last = self._state.get("model")
         if (last and Path(last).is_file() and str(Path(last)).lower() not in ex
                 and self._state.get("pick_v") == PICK_V and not self.why_bad({"path": last, **read_gguf(Path(last))})
-                and not self._slow_and_replaceable(last)):
+                and not self._slow_and_replaceable(last) and not self._no_room(last)):
             self._scan_bg()                          # 设置页要列出电脑上所有模型：后台找
             return {"path": last, "name": Path(last).name, "source": "她挑的", **read_gguf(Path(last))}
         self._scan()
@@ -1277,6 +1327,15 @@ class LocalBrain:
             self._save_state()
             return {**best, "source": "她在电脑上找到的（你等得起的里面能力最强的）"}
         return {}
+
+    def _no_room(self, path: str) -> float:
+        """上次挑的现在放不下（别的程序占着内存，开了只能从硬盘读）：还差多少 GB；放得下 = 0。"""
+        if self.proc is not None and self.proc.poll() is None:
+            return 0.0
+        try:
+            return float(assess({"path": path, **read_gguf(Path(path))}, self.hw_now()).get("disk") or 0)
+        except Exception:  # noqa: BLE001
+            return 0.0
 
     def _slow_and_replaceable(self, path: str) -> bool:
         """上次挑的实测太慢（一句要 TURN_BAD 秒以上），而且按实测重新排有别的能力够的模型排在前面。"""
@@ -1561,6 +1620,13 @@ class LocalBrain:
             if not self.model.get("path"):
                 rec = recommend(self.hardware())
                 self.status, self.note = FAILED, ""
+                tight = [r for r in (rank_models(self.found, self.hw_now(), self.conf().exclude) if self.found else [])
+                         if r.get("disk") and r["verdict"] == "no" and gb_fits_total(r, self.hardware())]
+                if tight:
+                    free = self.hw_now().get("ram_free_gb", 0)
+                    self.error = (f"现在内存只空着 {free:g} GB（别的程序占着），能力够的模型放不下，"
+                                  "放到硬盘上又慢得没法用。先用云端模型；你关掉一些程序，她会自己开起来")
+                    return False
                 self.error = ("电脑上没找到能用的模型文件。" + (f"可以点“下载推荐的模型”：{rec['label']}" if rec
                               else "这台电脑显存加内存不够放推荐的模型，建议用免费的云端模型"))
                 return False
@@ -1735,6 +1801,10 @@ class LocalBrain:
     # ---------- 运行中显存不够（别的程序后来占了显卡）：多留余地重开 ----------
     def _check_vram(self) -> None:
         """开之前看一眼显卡现在空着多少（别的程序占了多少）：设置页告诉他，慢的时候知道为什么。"""
+        try:
+            self.ram_free_at = float(self.ram_free_fn() or 0) if self.ram_free_fn else 0.0
+        except Exception:  # noqa: BLE001
+            self.ram_free_at = 0.0
         engine = self.engine_path()
         if engine is None:
             return
@@ -1754,6 +1824,12 @@ class LocalBrain:
         except OSError:
             text = ""
         self.placement = load_report(text)
+        if self.placement and self.ram_free_at:
+            # 放在内存里的比开之前空着的内存还多：多出来的系统只能放到硬盘上，每写一个字都要从硬盘读
+            need = float(self.placement.get("cpu_gb") or 0) + float(self.placement.get("kv_cpu_gb") or 0)
+            disk = round(need - (self.ram_free_at - RAM_SPARE / 2), 1)
+            if disk > 0.3:
+                self.placement["disk_gb"] = disk
         if self.placement and self.model.get("path"):
             self._rec()["placement"] = {**self.placement, "profile": asdict(self.profile) if self.profile else None}
             self._save_state()
@@ -1986,7 +2062,22 @@ class LocalBrain:
         v = self.vram or {}
         if v.get("free") and hw.get("vram_gb"):
             hw["vram_gb"] = round(min(float(hw["vram_gb"]), float(v["free"]) + 1.0), 1)   # +1：估的时候本来就给别的程序留了 1 GB
+        free = self.ram_free_now()
+        if free:
+            hw["ram_free_gb"] = free
         return hw
+
+    def ram_free_now(self) -> float:
+        """内存现在空着多少 GB；她自己的模型开着时，它占的那部分也算空的（换模型时会让出来）。0 = 不知道。"""
+        if self.ram_free_fn is None:
+            return 0.0
+        try:
+            free = float(self.ram_free_fn() or 0)
+        except Exception:  # noqa: BLE001
+            return 0.0
+        if free and self.proc is not None and self.proc.poll() is None and self.placement:
+            free += float(self.placement.get("cpu_gb") or 0) + float(self.placement.get("kv_cpu_gb") or 0)
+        return round(free, 1)
 
     def _live_key(self, path: str) -> str:
         return f"{path}|{self.engine_path() or ''}"
@@ -2060,6 +2151,8 @@ class LocalBrain:
                 "next": (cand.get("name") or Path(cand["path"]).name) if cand else "", "others_gb": used}
 
     def too_slow(self) -> bool:
+        if (self.placement or {}).get("disk_gb") and self.proc is not None and self.proc.poll() is None:
+            return True                          # 一部分只能从硬盘读：不用等测速，肯定没法用
         real = self.speed_now()
         return bool(real and float(real.get("turn") or 0) > self.wait_ok())
 
@@ -2460,7 +2553,7 @@ class LocalBrain:
                 "lean": int(rec.get("lean") or 0), "vram": self.vram or None,
                 "think_cap": self.think_cap() if self.model else None, "too_slow": self.too_slow(),
                 "slow": self.slow_info() if self.model and self.too_slow() else None,
-                "placement": self.placement or None, "lag": self.lag() if self.model else None,
+                "placement": self.placement or None, "ram_free": self.ram_free_now() if self.model else 0, "lag": self.lag() if self.model else None,
                 "under": self.underperforming() if self.model else False,
                 "wait_ok": round(self.wait_ok()), "advice": self.advice or ((self._state.get("doctor") or [None])[-1]),
                 "selftest": self.selftest or None,

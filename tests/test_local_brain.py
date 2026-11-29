@@ -1512,3 +1512,36 @@ def test_settings_found_faster_stay_and_the_doctor_can_pick_them(env):
     from yuandai import brain_doctor
     text = brain_doctor.report(b, "比该有的慢很多")
     assert "模型实际放在哪" in text and "计算图拆成 41 段" in text and "kv" in brain_doctor.ACTIONS
+
+
+# ---------------------------------------------------------------- #77 不往硬盘上放：显存 + 空着的内存放不下就不用
+def test_a_model_that_would_spill_to_disk_does_not_count_as_fitting(tmp_path):
+    m = shelf(tmp_path)
+    found = [{"path": str(m[k]), "name": m[k].name} for k in ("big", "dense", "small")]
+    roomy = {**HW, "ram_free_gb": 24.0}
+    assert lb.pick_model(found, roomy, wait=25)["path"] == str(m["big"])
+    tight = {**HW, "vram_gb": 12.3, "ram_free_gb": 10.0}             # UE 开着：显存、内存都被占了一大块
+    rows = {Path(r["path"]).name: r for r in lb.rank_models(found, tight, wait=25)}
+    big = rows[m["big"].name]
+    assert big["verdict"] == "no" and "硬盘" in big["why"] and "现在放不下" in big["why"] and big["disk"] > 0
+    assert rows[m["dense"].name]["verdict"] in ("best", "ok", "slow")   # 16.5 GB：显卡 9.8 + 内存 6.7，空着 10 GB 放得下
+    a = lb.assess({"path": str(m["big"]), **lb.read_gguf(m["big"])}, HW)
+    assert a["disk"] == 0.0 and a["fits"]                              # 不知道空着多少：照旧
+
+
+def test_she_notices_when_part_of_the_model_landed_on_disk(env):
+    b, h, popen = make(env, popen=LogPopen())
+    b.ram_free_fn = lambda: 6.0                                        # 开之前内存只空着 6 GB，模型要放 10.5 GB 进内存
+    b.tick()
+    assert b.status == lb.READY and b.placement["disk_gb"] == 5.5
+    assert b.too_slow()                                                # 不用等测速：肯定没法用
+    assert b.ram_free_now() == 6.0 + 10.5                              # 她自己占的算空的（换模型时会让出来）
+    assert "硬盘" in __import__("yuandai.brain_doctor", fromlist=["report"]).report(b, "慢")
+
+
+def test_when_nothing_fits_right_now_she_says_so_instead_of_asking_to_download(env):
+    b, h, popen = make(env, hw={**HW, "vram_gb": 6.0})
+    b.ram_free_fn = lambda: 3.0
+    sized(env["model"], 21.3, experts=256, name="Qwen3.6-35B-A3B", mtp=True)
+    b.tick()
+    assert b.status == lb.FAILED and "内存只空着" in b.error and "下载" not in b.error and not popen.calls
