@@ -755,3 +755,23 @@
   中文 / 非代码明显变弱），完整版要 37.6–54.8 GB 内存+显存；llamaperf 上 9060 XT 每秒 29 个的那台有 94 GB 内存。结论：现在不值得；
   内存加到 64 GB 才是真正的升级（Q2_0 / IQ2_XS / IQ3_XXS 满专家，9070 XT + 47 GB 实测 52–60 t/s），要接进来还得给 Strata 写一套启动。
 - 测试：`test_one_suspiciously_slow_measurement_is_retried_with_other_settings`。全部 985 passed, 1 skipped。
+
+## 2026-12-18 · 速度体检：慢在哪，她自己查（#85）
+
+他问：那怎么排查、解决（他的几个模型每秒 4–9 字，同一块 RX 9060 XT 别人跑出 3–5 倍）。
+
+可能的原因按大小：①别的程序占了约 4.6 GB 显存，模型放不下、一部分交给 CPU；②Windows 显存不够时不报错、悄悄把模型挪进共享内存（同卡有人遇到速度砍半）；
+③显卡本身没跑到该有的速度（驱动、省电模式、引擎）；④引擎把核显也用上了。以前她只能看到“空着多少”，不知道是谁占的、模型有没有被挤出去、显卡本身正不正常。
+
+- **谁占着显存**：`gpu_memory_raw()`（Windows：PowerShell 读 `Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory/GPUAdapterMemory`，
+  任务管理器用的同一份数据；类名不随系统语言变）→ `parse_gpu_memory(raw, own_pid)`：只算她模型所在那块卡，别的程序按占用排序，常见程序换成中文名（`FRIENDLY`）。
+  `tick` 里每 60 秒看一次（后台线程）。
+- **被挤出显卡**：`spill_gb()` = 引擎放进显卡的（模型 + 上下文缓存）− Windows 说它实际在显卡里的；差 ≥ 0.5 GB → `_check_spill`：多留一级显存（lean+1）、
+  等她说完这句重开（`_pending_fix`），设置页“显存”和“你不在时她做的”写清楚谁占的。十分钟内不重复处理。
+- **显卡本身**：`baseline()`：设置都试完、别的模型也试完、他不在时，开一个整个放得进显卡的稠密小模型（`baseline_model`，挑放得下的里面最大的）测一次，
+  和 `ideal_speed` 比：≥ 四成（`BASELINE_OK`）= 显卡正常、大模型慢是因为放不下；不到 = 显卡本身有问题（驱动 / 电源模式），换模型没用。每个引擎一周一次。
+- **核显 / 驱动**：`parse_vulkan(log)` 读引擎开头的 `ggml_vulkan: N = 名字 (驱动) | uma | … | matrix cores`；用到了核显（uma: 1）→ 记 `rec["device"]`，
+  之后加 `--device VulkanN` 只用独立显卡（引擎认 `--device` 才加）。RX 7xxx/9xxx 没有矩阵加速 → 提醒看驱动是不是最新的。
+- **设置页**：新增“速度体检”（发现了什么）和“你可以做的”（只有他能做的：关占显存的程序 / 浏览器硬件加速、更新驱动、电源模式）。“医生”的情况说明里也有。
+- 测试：test_local_brain 新增 4 个（解析、被挤出显卡后多留显存重开、核显被用上时只用独立显卡、用小模型测显卡本身）。
+  全部 988 passed, 1 skipped（test_voice 的 barge_in 偶尔超时，单独跑通过，和这次无关）。

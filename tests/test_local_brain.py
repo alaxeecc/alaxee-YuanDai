@@ -1707,3 +1707,104 @@ def test_one_suspiciously_slow_measurement_is_retried_with_other_settings(env):
     away = " ".join(e["what"] for e in b.info()["away"])
     assert "比这台电脑该有的慢很多" in away and "换成它了" in away
     assert b._state["tried"][str(dense)]["v"] == lb.TRIAL_V
+
+
+# ---------------------------------------------------------------- #85：速度体检——慢在哪
+VK_LOG = """\
+ggml_vulkan: Found 2 Vulkan devices:
+ggml_vulkan: 0 = AMD Radeon RX 9060 XT (AMD proprietary driver) | uma: 0 | fp16: 1 | bf16: 1 | warp size: 64 | shared memory: 32768 | int dot: 1 | matrix cores: none
+ggml_vulkan: 1 = AMD Radeon(TM) Graphics (AMD proprietary driver) | uma: 1 | fp16: 1 | bf16: 0 | warp size: 64 | shared memory: 32768 | int dot: 1 | matrix cores: none
+llama_model_load_from_file_impl: using device Vulkan1 (AMD Radeon(TM) Graphics) (0000:10:00.0) - 8000 MiB free
+"""
+
+
+def gpu_json(own_gb, others):
+    G = 1024 ** 3
+    procs = [{"pid": 4242, "luid": "0x0_0xA", "name": "llama-server", "ded": int(own_gb * G), "sh": int(9 * G)}]
+    procs += [{"pid": 100 + i, "luid": "0x0_0xA", "name": n, "ded": int(gb * G), "sh": 0} for i, (n, gb) in enumerate(others)]
+    procs.append({"pid": 900, "luid": "0x0_0xB", "name": "chrome", "ded": int(0.4 * G), "sh": 0})      # 核显上的不算
+    return json.dumps({"procs": procs, "adapters": [{"luid": "0x0_0xA", "ded": int(15 * G), "sh": int(9 * G)},
+                                                    {"luid": "0x0_0xB", "ded": int(0.5 * G), "sh": 0}]})
+
+
+def test_parsers_for_the_speed_checkup():
+    vk = lb.parse_vulkan(VK_LOG)
+    assert [(d["idx"], d["uma"], d["coopmat"], d["used"]) for d in vk] == [(0, False, False, False), (1, True, False, True)]
+    g = lb.parse_gpu_memory(gpu_json(6.0, [("chrome", 2.0), ("dwm", 0.8), ("tiny", 0.05)]), 4242)
+    assert g["own"]["gb"] == 6.0 and g["used_gb"] == 15.0
+    assert [o["name"] for o in g["others"]] == ["Chrome 浏览器", "Windows 桌面显示"]     # 小于 0.15 GB 的不列
+    assert lb.parse_gpu_memory("", 1) == {} and lb.parse_gpu_memory("[1]", 1) == {}
+
+
+def test_a_model_pushed_out_of_vram_is_noticed_and_restarted_with_more_room(env):
+    """Windows 显存不够时不报错，悄悄把模型挪到共享内存里，慢好几倍（同一块 9060 XT 上有人遇到过速度砍半）。"""
+    b, h, popen = make(env, popen=LogPopen())
+    b.tick()
+    assert b.status == lb.READY and b.placement["gpu_gb"] == 9.5
+    b.gpu_mem_fn = lambda: gpu_json(6.0, [("chrome", 2.0), ("dwm", 0.8)])
+    b.started_at = time.time() - 60
+    b.tick()                                                              # 隔一会儿看一次显存
+    assert b.spill_gb() == 3.8                                            # 放进去 9.5 + 0.33，实际在显卡里只有 6
+    assert b._rec()["lean"] == 1 and "--fit-target" in popen.calls[-1]   # 她没在回答：马上多留显存重开
+    assert "被挤出了显卡" in b.memory_note and "Chrome 浏览器 2 GB" in b.memory_note
+    assert "被挤出了显卡" in " ".join(e["what"] for e in b.info()["away"])
+    b.started_at = time.time() - 60
+    b.gpu_check()
+    found = " ".join(b.checkup()["found"])
+    assert "别的程序占着显存约 2.8 GB" in found and "被挤出了显卡" in found
+    assert b._rec()["lean"] == 1                                          # 十分钟内同一件事不重复处理
+    b.gpu_mem_fn = lambda: gpu_json(9.9, [("chrome", 2.0)])
+    b._gpu_at = 0
+    b.started_at = time.time() - 60
+    b.tick()
+    assert b.spill_gb() == 0 and "没有被挤出去" in " ".join(b.checkup()["found"])
+
+
+class VkPopen(LogPopen):
+    def __call__(self, cmd, stdout=None, **kw):
+        if stdout is not None:
+            stdout.write(VK_LOG if "--device" not in cmd else VK_LOG.replace("Vulkan1 (AMD Radeon(TM) Graphics)",
+                                                                             "Vulkan0 (AMD Radeon RX 9060 XT)"))
+        return super().__call__(cmd, stdout=stdout, **kw)
+
+
+def test_when_the_engine_also_uses_the_integrated_gpu_she_pins_the_real_card(env):
+    popen = VkPopen()
+    b, h, _ = make(env, popen=popen)
+    b._caps = {}
+    b.runner = lambda cmd: DEVICES if "--list-devices" in cmd else HELP + " --device <dev1,dev2,..>"
+    b.tick()
+    assert b._rec()["device"] == "Vulkan0" and "核显" in b._pending_fix
+    b.tick()
+    assert popen.calls[-1][popen.calls[-1].index("--device") + 1] == "Vulkan0"
+    up = b.checkup()
+    assert "已改成只用 Vulkan0" in " ".join(up["found"])
+    assert "没有提供矩阵加速" in " ".join(up["found"]) and any("AMD 驱动是不是最新的" in t for t in up["todo"])
+
+
+def test_she_tests_the_card_itself_with_a_model_that_fits_entirely(env):
+    env["model"].unlink()
+    root = env["tmp"] / "models"
+    dense = sized(root / "Qwen3.8-27B-Heretic_RVN-Q4_K_M-multilingual-mtp.gguf", 15.8, experts=0, name="Qwen3.8 27B")
+    small = sized(root / "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", 2.3, experts=0, name="Qwen3 4B")
+    speeds = {"4B": 84.0}
+    speed = lambda args: (300.0, speeds["4B"] if "4B" in args[args.index("-m") + 1] else 8.0)
+    b, h, popen = make(env, popen=LogPopen(), speed=speed)
+    b.patience_fn = lambda: 120.0
+    b.gpu_mem_fn = lambda: gpu_json(9.9, [("wallpaper64", 1.5), ("msedge", 2.1)])
+    b.tick()
+    b.gpu_check()
+    assert b.model["path"] == str(dense)
+    assert b.baseline_model()["path"] == str(small) and b.baseline_due()
+    res = b.baseline()
+    assert res["write"] == 84.0 and res["ratio"] >= lb.BASELINE_OK and not b.baseline_due()
+    assert b.model["path"] == str(dense) and b.status == lb.READY        # 测完换回来
+    up = b.checkup()
+    assert "显卡本身正常" in " ".join(up["found"]) and "Wallpaper Engine 1.5 GB" in " ".join(up["found"])
+    assert any("放不进显卡" in t for t in up["todo"])
+    speeds["4B"] = 6.0                                                    # 小模型整个在显卡里也才每秒 6 个：显卡本身有问题
+    b.baseline()
+    up = b.checkup()
+    assert "显卡本身就慢" in " ".join(up["found"]) and any("驱动" in t for t in up["todo"])
+    assert "测了显卡本身" in " ".join(e["what"] for e in b.info()["away"])
+    assert b.info()["checkup"]["found"]

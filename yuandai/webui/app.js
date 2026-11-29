@@ -3688,6 +3688,10 @@ function renderBrain(b) {
       + (b.under ? "。差得太多，多半是设置的问题，不是电脑不行：她会在你离开时一样样试（缓存不压缩、不用 flash attention、看图文件放内存、多留显存），快了就留下"
         : "，正常")));
   }
+  // 速度体检：显存被谁占了、模型有没有被挤出显卡、显卡本身正不正常（她自己查的）；他能做的单独列出来
+  const cu = b.checkup;
+  if (cu && (cu.found || []).length) facts.append(brainFact("速度体检", cu.found.join("；")));
+  if (cu && (cu.todo || []).length) facts.append(brainFact("你可以做的", cu.todo.join("；")));
   const best = (b.models || []).find(r => r.using);
   if (best && best.why) facts.append(brainFact("为什么用它", best.why));
   renderBrainModels(b);
