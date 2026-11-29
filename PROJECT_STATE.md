@@ -998,3 +998,16 @@
 - 测试：新增 tests/test_local_tts.py 11 个，tests/test_local_brain.py 2 个，tests/test_voice.py 2 个（改了 3 个默认值相关的断言）。
 - **没在他电脑上验证**：这边下不了 Hugging Face 的模型、也跑不了 llama.cpp 的发布包，真模型的声音、速度、显存都只按文档和假的服务测了衔接。
   第一次准备要下约 5 GB，做声音那一步要加载 VoxCPM2，可能要几分钟。
+
+## 2027-01-03 · 她能用你的 GitHub 账号直接办事（#101）
+
+- 他说：她能接入各种平台吗，像你一样对接 GitHub 直接操作，她现在好像干不了什么事情。他选了：先做 GitHub；问题就是缺平台；“允许执行系统命令”他自己已经打开。
+- “给她加本事”里新增 **GitHub**（平台账号类）：GitHub 官方的远程 MCP 服务，不用装 Node / uv。卡片上有“去拿 GitHub Token ↗”
+  （直接打开 GitHub 生成 Token 的页面，权限已经勾好：repo、workflow、read:org、notifications、gist、read:user），粘贴后点“加上”：
+  先拿 GitHub 核对 Token、显示是哪个账号，存进 `.env`，`mcp.json` 里只有 `${GITHUB_PERSONAL_ACCESS_TOKEN}`；已加上的可以“换一个” Token；拿掉时 Token 一起删。
+- 她能做的：仓库（看 / 建 / 读改文件 / 分支 / 提交）、issue、PR（开 / 评审 / 合并）、Actions、通知、Gist、标签。工具多，平时收着，她要用时 `open_tools(github)` 打开。
+- 远程 MCP 服务通用的改进：外网地址走远黛检测到的代理；401 / 403 / 网络不通各说各的（原来只会说“那边没有在运行”或“服务返回了错误”）。
+- 测试：tests/test_ext_catalog.py 新增 4 个，tests/test_server.py 1 个，tests/test_extensions.py 2 个（含一个真的要 Token 的本机 HTTP MCP 服务：错 Token 说 401，换对的连上并能调用）。
+- **没在他电脑上验证**：这边连不上 `api.githubcopilot.com`（只验证了用真 Token 核对账号那一步）。如果他那边远程服务不认个人 Token，退路是 GitHub 官方的本地程序
+  `github-mcp-server`（Windows 版 zip，stdio + 环境变量 `GITHUB_PERSONAL_ACCESS_TOKEN`）。
+

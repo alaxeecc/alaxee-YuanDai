@@ -8,6 +8,8 @@ Skills 和 MCP 本身很强，但要自己去 GitHub 找、复制一段 JSON、�
   连不上会显示原因，拿掉就是把这一段删掉。
 - 需要的运行环境（Node.js 的 npx、uv 的 uvx）可以一键装进远黛自己的 Python 环境（pip install nodejs-wheel / uv），
   不改系统、不需要管理员权限；电脑上本来就装了的直接用。
+- 平台账号（GitHub……）：用平台官方的远程 MCP 服务，不用装任何东西；他在卡片上粘贴一个 Token（secret），
+  先拿平台的接口核对一下（Token 对不对、是哪个账号），存进 .env，mcp.json 里只写 ${变量名}。拿掉时 Token 一起删。
 """
 from __future__ import annotations
 
@@ -17,6 +19,8 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import httpx
 
 from .mcp_client import validate_config_text
 
@@ -45,6 +49,21 @@ CATALOG: list[dict] = [
      "spec": {"command": "npx", "args": ["-y", "@upstash/context7-mcp"]},
      "gives": "写代码时先查各个库最新版本的官方用法，少用过时的写法、少编不存在的函数。",
      "try": "用最新版的 FastAPI 写一个上传文件的接口", "source": "Upstash Context7（@upstash/context7-mcp）"},
+    # ---------- 平台账号：她能直接在网站上替你办事 ----------
+    {"id": "github", "type": "mcp", "server": "github", "runtime": "", "name": "GitHub",
+     # GitHub 官方的远程 MCP 服务（github/github-mcp-server），用个人 Token 登录；X-MCP-Toolsets 选要哪些功能
+     "spec": {"url": "https://api.githubcopilot.com/mcp/",
+              "headers": {"Authorization": "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}",
+                          "X-MCP-Toolsets": "default,actions,notifications,gists,labels"}},
+     "gives": "她能直接用你的 GitHub 账号做事：看和建仓库、读改代码文件、提 issue、开和合并 PR、看 Actions 跑没跑过、看通知。",
+     "try": "看看我 GitHub 上最近哪个仓库有新的 issue，帮我回一下",
+     "warn": "她会用你的账号真的去改、去发（建仓库、提交、合并 PR）。不放心的话，Token 只勾需要的权限，或者让她做之前先问你。",
+     "source": "GitHub 官方（github/github-mcp-server，远程服务，不用装东西）",
+     "secret": {"env": "GITHUB_PERSONAL_ACCESS_TOKEN", "label": "GitHub Token",
+                "url": "https://github.com/settings/tokens/new?description=YuanDai&scopes=repo,workflow,read:org,notifications,gist,read:user",
+                "steps": "点右边的链接，用你的 GitHub 账号登录 → 权限已经勾好了，“Expiration”可以选久一点（比如 90 天或 No expiration）"
+                         " → 拉到最下面点绿色的“Generate token” → 把 ghp_ 开头的那串复制下来粘贴到这里。",
+                "check": "https://api.github.com/user", "account": "login"}},
     {"id": "windows", "type": "mcp", "server": "windows", "runtime": "uv", "name": "操作 Windows 软件",
      # 0.9 起必须写 serve 子命令（只写 windows-mcp 会打印用法就退出 → “Connection closed”）；固定版本，免得它再改命令行把她弄坏。
      # 它要 Python 3.14：写明 --python 3.14，电脑上 PATH 里先找到的是别的版本时 uv 也会用 3.14（没有就自己下一个）。
@@ -126,8 +145,10 @@ def _write_json(path: Path, data: dict) -> None:
 
 
 def mcp_spec(item: dict) -> dict:
-    """要写进 mcp.json 的那一段：命令换成找到的完整路径（装在远黛环境里的不在系统 PATH 上）。"""
+    """要写进 mcp.json 的那一段：命令换成找到的完整路径（装在远黛环境里的不在系统 PATH 上）。远程服务原样写。"""
     spec = json.loads(json.dumps(item["spec"]))
+    if not item.get("runtime"):
+        return spec
     found = find_runtime(item["runtime"])
     if not found:
         raise ValueError(f"还没有{RUNTIMES[item['runtime']]['name']}，先点“准备运行环境”")
@@ -158,8 +179,10 @@ def remove_mcp(config_path: Path, item: dict) -> bool:
 
 def _is_ours(spec: dict, item: dict) -> bool:
     """mcp.json 里同名的这段是不是这里加的（参数一样或是以前版本加的，命令是同一个程序）。"""
-    if not isinstance(spec, dict) or spec.get("url"):
+    if not isinstance(spec, dict):
         return False
+    if spec.get("url") or item["spec"].get("url"):          # 远程服务：地址一样就是这里加的
+        return str(spec.get("url") or "").rstrip("/") == str(item["spec"].get("url") or "").rstrip("/")
     cmd = str(spec.get("command") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()   # Windows 路径在哪都拆得开
     args = list(spec.get("args") or [])
     return cmd.split(".")[0] == item["spec"]["command"] and (args == item["spec"]["args"] or args in item.get("old_args", []))
@@ -174,7 +197,7 @@ def upgrade_config(config_path: Path) -> list[str]:
         return []
     changed = []
     for item in CATALOG:
-        if item["type"] != "mcp":
+        if item["type"] != "mcp" or not item.get("runtime"):
             continue
         spec = data["mcpServers"].get(item["server"])
         if not isinstance(spec, dict) or not _is_ours(spec, item) or list(spec.get("args") or []) == item["spec"]["args"]:
@@ -188,9 +211,37 @@ def upgrade_config(config_path: Path) -> list[str]:
     return changed
 
 
+# ---------- 平台账号的 Token ----------
+
+def check_secret(item: dict, token: str, transport: httpx.BaseTransport | None = None, proxy: str | None = None) -> str:
+    """拿平台自己的接口核对 Token：对的话返回账号名，不对抛 ValueError（话是给他看的）。"""
+    sec = item["secret"]
+    token = token.strip()
+    if not token:
+        raise ValueError(f"先粘贴{sec['label']}")
+    if any(c.isspace() for c in token) or len(token) < 20:
+        raise ValueError(f"这不像{sec['label']}（太短，或者中间有空格），再复制一次试试")
+    try:
+        with httpx.Client(transport=transport, proxy=None if transport else proxy, trust_env=False,
+                          timeout=httpx.Timeout(15, connect=8)) as c:
+            r = c.get(sec["check"], headers={"Authorization": f"Bearer {token}", "Accept": "application/json",
+                                             "User-Agent": "yuandai"})
+    except httpx.HTTPError as e:
+        from .net import explain
+        raise ValueError(f"没能核对{sec['label']}：{explain(e)}") from e
+    if r.status_code in (401, 403):
+        raise ValueError(f"{item['name']} 说这个 Token 不对或者已经过期（{r.status_code}）：重新生成一个再粘贴")
+    if r.status_code >= 400:
+        raise ValueError(f"没能核对{sec['label']}：{item['name']} 返回 {r.status_code}")
+    try:
+        return str(r.json().get(sec.get("account", "login")) or "")
+    except ValueError:
+        return ""
+
+
 # ---------- 给界面看的状态 ----------
 
-def overview(ext_status: dict, config_path: Path, allow_shell: bool) -> dict:
+def overview(ext_status: dict, config_path: Path, allow_shell: bool, env: dict | None = None) -> dict:
     skills = {s["name"]: s for s in ext_status.get("skills", [])}
     servers = {s["name"]: s for s in ext_status.get("mcp", {}).get("servers", [])} \
         if isinstance(ext_status.get("mcp"), dict) else {}
@@ -217,7 +268,11 @@ def overview(ext_status: dict, config_path: Path, allow_shell: bool) -> dict:
             it["error"] = srv.get("error", "") if it["added"] else ""
             it["tools"] = len(srv.get("tools") or []) if it["added"] else 0
             it["runtime"] = x["runtime"]
-            it["blocked"] = "" if runtimes[x["runtime"]] else f"需要{RUNTIMES[x['runtime']]['name']}"
+            it["blocked"] = "" if not x["runtime"] or runtimes[x["runtime"]] else f"需要{RUNTIMES[x['runtime']]['name']}"
+            if x.get("secret"):
+                sec = x["secret"]
+                it["secret"] = {k: sec[k] for k in ("label", "url", "steps")}
+                it["secret"]["saved"] = bool((env or {}).get(sec["env"]))
         items.append(it)
     return {"items": items, "runtimes": {k: {"path": v, "name": RUNTIMES[k]["name"]} for k, v in runtimes.items()},
             "allow_shell": allow_shell}

@@ -815,6 +815,12 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .cat-gives { margin: 0; font-size: 13px; line-height: 1.65; }
 .cat-try { margin: 0; font-size: 13px; color: var(--muted); }
 .cat-warn { margin: 0; font-size: 13px; color: var(--warn); }
+.cat-secret { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2, color-mix(in srgb, var(--line) 30%, transparent)); }
+.cat-secret .link { align-self: flex-start; }
+.cat-steps { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted, inherit); }
+.cat-secret-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.cat-secret-row input { flex: 1; min-width: 200px; font-family: var(--mono, monospace); }
+.cat-secret-row a { text-decoration: none; white-space: nowrap; }
 .cat-foot { display: flex; align-items: center; gap: 10px; margin-top: auto; padding-top: 6px; flex-wrap: wrap; }
 .cat-foot > small.hint { flex: 1; min-width: 0; font-size: 12px; color: var(--faint); }
 .cat-blocked { flex-basis: 100%; order: -1; color: var(--warn); font-size: 12px; }

@@ -314,6 +314,20 @@ async function run(viewport, label, full) {
       expect(cat.includes("允许执行系统命令"), "没打开执行命令时应该提示 Skill 用不了");
     });
 
+    await step("给她加本事：GitHub 账号（粘贴 Token、先核对）", async () => {
+      const gh = '#catalog-list .cat-item[data-id="github"]';
+      expect(await visible(gh), "推荐里没有 GitHub");
+      const href = await page.$eval(`${gh} .cat-secret a`, (a) => a.href);
+      expect(href.startsWith("https://github.com/settings/tokens/new") && href.includes("scopes=repo"), "去拿 Token 的链接不对：" + href);
+      expect(await page.$eval(`${gh} .cat-secret input`, (i) => i.type) === "password", "Token 框应该是密码框");
+      await page.click(`${gh} .cat-foot button`);                  // 没贴 Token：不发请求，提示先粘贴
+      await waitFor(async () => (await text("#toast")).includes("先粘贴"), 3000, "没贴 Token 时没有提示");
+      await page.type(`${gh} .cat-secret input`, "abc");
+      await page.click(`${gh} .cat-foot button`);
+      await waitFor(async () => (await text(gh)).includes("没加上") && (await text(gh)).includes("不像"), 5000,
+        "明显不对的 Token 没有说清楚：" + (await text(gh)).slice(-200));
+    });
+
     await step("扩展：技能列表、停用和启用", async () => {
       await nav("ext");
       await waitFor(async () => (await text("#skill-list")).includes("skill-writing"), 5000, "没有显示自带技能");

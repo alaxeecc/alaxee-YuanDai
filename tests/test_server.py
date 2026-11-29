@@ -834,6 +834,37 @@ def test_ext_catalog_endpoints(env):
     assert c.post("/api/ext/catalog/docx/remove").json()["ok"]          # 没加过也能“拿掉”，不报错
 
 
+def test_github_account_token_is_checked_saved_and_forgotten(env, monkeypatch):
+    """GitHub：粘贴 Token → 拿 GitHub 核对 → 存进 .env（mcp.json 只有 ${变量}）；拿掉时 Token 一起删。"""
+    from yuandai.config import read_env_file
+    c, st = env["client"], env["state"]
+    good = "ghp_" + "k" * 36
+    st.secret_check_transport = httpx.MockTransport(
+        lambda r: httpx.Response(200, json={"login": "alaxee"}) if r.headers["Authorization"] == f"Bearer {good}"
+        else httpx.Response(401))
+    reloads = []
+    monkeypatch.setattr(st.extensions.mcp, "reload", lambda wait=False: reloads.append(wait))   # 测试里不真去连 GitHub
+    it = next(x for x in c.get("/api/ext/catalog").json()["items"] if x["id"] == "github")
+    assert it["secret"]["saved"] is False and it["secret"]["url"].startswith("https://github.com/settings/tokens/new")
+    r = c.post("/api/ext/catalog/github/add")
+    assert r.status_code == 400 and "先粘贴" in r.json()["detail"]
+    r = c.post("/api/ext/catalog/github/add", json={"secret": "ghp_" + "x" * 36})
+    assert r.status_code == 400 and "过期" in r.json()["detail"]
+    assert not (env["tmp"] / ".env").exists() and not (st.extensions.mcp.config_path).exists()
+    r = c.post("/api/ext/catalog/github/add", json={"secret": good}).json()
+    assert "alaxee" in r["message"] and reloads == [True]
+    assert read_env_file(env["tmp"] / ".env")["GITHUB_PERSONAL_ACCESS_TOKEN"] == good
+    text = st.extensions.mcp.config_path.read_text(encoding="utf-8")
+    assert good not in text and "${GITHUB_PERSONAL_ACCESS_TOKEN}" in text
+    it = next(x for x in r["items"] if x["id"] == "github")
+    assert it["added"] and it["secret"]["saved"]
+    assert c.post("/api/ext/catalog/github/add").status_code == 200          # 已经存了：不用再贴
+    r = c.post("/api/ext/catalog/github/remove").json()
+    assert "Token 也" in r["message"]
+    assert "GITHUB_PERSONAL_ACCESS_TOKEN" not in read_env_file(env["tmp"] / ".env")
+    assert not next(x for x in r["items"] if x["id"] == "github")["added"]
+
+
 def test_webpage_matches_the_running_backend(env, monkeypatch):
     """更新了文件但还没重启：网页仍用启动时那一份（和后台配套），不会“新网页 + 旧后台”对不上。"""
     import yuandai.server as srv

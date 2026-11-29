@@ -392,3 +392,57 @@ def test_mcp_save_does_not_overwrite_changes_made_elsewhere(dirs):
     assert cfgp.read_text(encoding="utf-8") == newer
     r = c.post("/api/mcp/config", json={"text": '{"mcpServers": {"c": {"command": "z", "disabled": true}}}', "base": newer})
     assert r.status_code == 200 and [s["name"] for s in r.json()["mcp"]["servers"]] == ["c"]
+
+
+def test_mcp_remote_platform_errors_are_said_plainly():
+    """GitHub 这种外网的远程服务：Token 不对、权限不够、网络不通，各说各的（不说“那个程序没打开”）。"""
+    import httpx
+    from yuandai.mcp_client import McpManager as M, _describe
+    url = "https://api.githubcopilot.com/mcp/"
+    req = httpx.Request("POST", url)
+    e401 = httpx.HTTPStatusError("Client error '401 Unauthorized'", request=req, response=httpx.Response(401))
+    assert "不认这个 Token" in _describe(e401, url, "github") and "api.githubcopilot.com" in _describe(e401, url)
+    e403 = httpx.HTTPStatusError("Client error '403 Forbidden'", request=req, response=httpx.Response(403))
+    assert "权限不够" in _describe(e403, url)
+    msg = _describe(httpx.ConnectError("All connection attempts failed"), url, "github")
+    assert "网络不通" in msg and "代理" in msg and "没有在运行" not in msg
+    assert "那边没有在运行" in _describe(httpx.ConnectError("x"), "http://127.0.0.1:8000/mcp", "unreal")   # 本机的照旧
+    # 外网的走代理；头里的 Token 原样带上
+    t = M._http_transport({"url": url, "headers": {"Authorization": "Bearer t"}}, "http://127.0.0.1:7890")
+    assert t is not None
+
+
+def test_mcp_remote_with_token_from_env_file(tmp_path):
+    """平台账号那样的远程服务：Token 写在 .env，mcp.json 里写 ${变量}；对了能连上，错了说清楚是 Token 的事。"""
+    import subprocess
+    import time
+    port = _free_port()
+    proc = subprocess.Popen([sys.executable, str(Path(__file__).parent / "fixtures" / "mcp_token_server.py"),
+                             str(port), "ghp_right"])
+    try:
+        import socket
+        for _ in range(100):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", port)) == 0:
+                    break
+            time.sleep(0.1)
+        cfg = tmp_path / "mcp.json"
+        cfg.write_text(json.dumps({"mcpServers": {"github": {
+            "url": f"http://127.0.0.1:{port}/mcp",
+            "headers": {"Authorization": "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}"}}}}), encoding="utf-8")
+        env = tmp_path / ".env"
+        env.write_text("GITHUB_PERSONAL_ACCESS_TOKEN=ghp_wrong\n", encoding="utf-8")
+        m = McpManager(cfg, tmp_path / "logs", env_path=env, environ={})
+        try:
+            m.reload(wait=True)
+            s = m.status()["servers"][0]
+            assert s["status"] == "error" and "401" in s["error"], s
+            env.write_text("GITHUB_PERSONAL_ACCESS_TOKEN=ghp_right\n", encoding="utf-8")
+            m.reload(wait=True)
+            assert m.status()["servers"][0]["status"] == "connected", m.status()
+            assert "结果" not in m.call("github", "get_me", {}) and "alaxee" in m.call("github", "get_me", {})
+        finally:
+            m.close()
+    finally:
+        proc.terminate()
+        proc.wait(10)
