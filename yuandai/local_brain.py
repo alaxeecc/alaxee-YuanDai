@@ -983,6 +983,66 @@ def model_processes() -> list[dict]:
         return []
 
 
+# ---------------------------------------------------------------- 引擎跟着远黛一起结束
+_JOB = None
+
+
+def kill_with_us(proc) -> bool:
+    """Windows：把引擎放进一个“远黛一结束就全部结束”的作业对象（Job Object）里。远黛不管怎么退出——正常关、
+    更新重启、退出时超时被直接结束、崩溃、任务管理器结束——Windows 都会把引擎一起结束，模型占的显存和内存马上释放。
+    以前只在正常退出的最后一步关引擎：退出时等网页的连接断开、等别的东西收尾，超过 15 秒就被直接结束，引擎留了下来。"""
+    global _JOB
+    handle = getattr(proc, "_handle", None)
+    if not sys.platform.startswith("win") or not handle:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        if _JOB is None:
+            k32.CreateJobObjectW.restype = wintypes.HANDLE
+            job = k32.CreateJobObjectW(None, None)
+            if not job:
+                return False
+
+            class IoCounters(ctypes.Structure):
+                _fields_ = [(n, ctypes.c_ulonglong) for n in ("r", "w", "o", "rb", "wb", "ob")]
+
+            class Basic(ctypes.Structure):
+                _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                            ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                            ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                            ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                            ("SchedulingClass", wintypes.DWORD)]
+
+            class Extended(ctypes.Structure):
+                _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", IoCounters),
+                            ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                            ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+            info = Extended()
+            info.BasicLimitInformation.LimitFlags = 0x2000          # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if not k32.SetInformationJobObject(wintypes.HANDLE(job), 9, ctypes.byref(info), ctypes.sizeof(info)):
+                k32.CloseHandle(wintypes.HANDLE(job))
+                return False
+            _JOB = job                                              # 一直开着；远黛结束时 Windows 关掉它
+        return bool(k32.AssignProcessToJobObject(wintypes.HANDLE(_JOB), wintypes.HANDLE(int(handle))))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def kill_pid(pid: int) -> None:
+    """结束一个进程（上次没关掉的引擎）。"""
+    try:
+        if sys.platform.startswith("win"):
+            subprocess.run(["taskkill", "/PID", str(int(pid)), "/F", "/T"], capture_output=True, timeout=15,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            import signal
+            os.kill(int(pid), signal.SIGTERM)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 # ---------------------------------------------------------------- 本机大脑
 CURRENT = None             # server 里正在用的那个（agent 发现回答不对劲时告诉它）
 
@@ -1038,6 +1098,9 @@ class LocalBrain:
         self._foreign_at = 0.0
         self._foreign: list[dict] = []
         self._preparing = False
+        self.closing = False                     # 远黛要退出 / 重启了：不再开模型（后台还在试速度的线程也不行）
+        self.killer = kill_pid                   # 测试里换掉
+        self.leftover = ""                       # 开之前发现、结束掉的上次留下的引擎（设置页看）
         self._scan_done = False
         self._retry_at = 0.0
         self.patience_fn: Callable[[], float] | None = None   # 他聊天时能等多少秒（patience.py，从他的反应学的）
@@ -1655,6 +1718,10 @@ class LocalBrain:
         return ""
 
     def _launch(self) -> None:
+        if self.closing:
+            self.proc, self.status = None, OFF
+            return
+        self._kill_leftovers()
         self.root.mkdir(parents=True, exist_ok=True)
         cmd = self.command(self.profile)
         self._args_used = cmd
@@ -1666,6 +1733,7 @@ class LocalBrain:
             # 引擎放在自己的文件夹里运行（Windows 上它旁边的 dll 才找得到）
             self.proc = self.popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                    creationflags=flags, cwd=str(Path(cmd[0]).parent))
+            kill_with_us(self.proc)
         except OSError as e:
             self._close_log()
             self.proc = None
@@ -1943,6 +2011,31 @@ class LocalBrain:
         if not self.conf().enabled:
             return ""
         return self.start()
+
+    def _kill_leftovers(self) -> None:
+        """上次的远黛没把引擎关掉（退出时被直接结束、崩溃……）：它还占着显存、内存和端口。开新的之前先结束它。
+        只认她自己开的（命令行里有 --alias yuandai-brain、端口一样），不碰 LocModel 之类别的程序的。"""
+        mine = self.proc.pid if self.proc is not None and hasattr(self.proc, "pid") else None
+        try:
+            procs = self.processes()
+        except Exception:  # noqa: BLE001
+            procs = []
+        port = str(self.conf().port)
+        killed = []
+        for p in procs:
+            cmd = str(p.get("cmd", ""))
+            if p.get("pid") and p.get("pid") != mine and ALIAS in cmd and re.search(rf"--port\s+{port}\b", cmd):
+                self.killer(int(p["pid"]))
+                killed.append(Path(parse_cmdline(cmd).get("model") or "").name or str(p["pid"]))
+        if killed:
+            self.leftover = f"上次没关掉的模型还开着（{'、'.join(killed)}），已经结束它，显存放出来了"
+            self._foreign_at = 0.0
+            time.sleep(1.0 if self.background else 0)        # 等系统把显存收回去
+
+    def shutdown(self) -> None:
+        """远黛要退出 / 重启：关掉引擎，以后也不再开（正在试速度的后台线程想再开也开不了）。"""
+        self.closing = True
+        self.stop()
 
     def stop(self, status: str = OFF) -> None:
         with self._lock:
@@ -2394,6 +2487,8 @@ class LocalBrain:
     def tick(self) -> str:
         """开着设置就保持运行；UE 开着时让出显卡；别的程序占着模型时等它；意外退出就重开；他不在时试速度、换新引擎。"""
         c = self.conf()
+        if self.closing:
+            return self.status
         if not c.enabled:
             if self.proc is not None:
                 self.stop()
@@ -2553,7 +2648,7 @@ class LocalBrain:
                 "lean": int(rec.get("lean") or 0), "vram": self.vram or None,
                 "think_cap": self.think_cap() if self.model else None, "too_slow": self.too_slow(),
                 "slow": self.slow_info() if self.model and self.too_slow() else None,
-                "placement": self.placement or None, "ram_free": self.ram_free_now() if self.model else 0, "lag": self.lag() if self.model else None,
+                "leftover": self.leftover, "placement": self.placement or None, "ram_free": self.ram_free_now() if self.model else 0, "lag": self.lag() if self.model else None,
                 "under": self.underperforming() if self.model else False,
                 "wait_ok": round(self.wait_ok()), "advice": self.advice or ((self._state.get("doctor") or [None])[-1]),
                 "selftest": self.selftest or None,

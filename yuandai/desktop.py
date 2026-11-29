@@ -410,7 +410,8 @@ class Desktop:
         if existing:
             return existing
         self.app = srv.create_app()
-        self.server = uvicorn.Server(uvicorn.Config(self.app, host=self.host, port=chosen, log_level="warning"))
+        self.server = uvicorn.Server(uvicorn.Config(self.app, host=self.host, port=chosen, log_level="warning",
+                                                    timeout_graceful_shutdown=5))   # 网页还连着也最多等 5 秒
         self.app.state.uvicorn_server = self.server
         self.app.state.desktop_show = self.open          # 再双击一次图标：让这个远黛把窗口拿出来
         if getattr(self.app.state, "yd", None) is not None:
@@ -470,6 +471,10 @@ class Desktop:
             self.tray_look.stop()
         if getattr(self.app, "state", None) is None or getattr(self.app.state, "exit_code", 0) == 0:
             mark_quit("quit")
+        st = getattr(getattr(self.app, "state", None), "yd", None)
+        if getattr(st, "brain", None) is not None:
+            # 先关本机模型（马上就关，不等网页断开）：等收尾超过 15 秒远黛会被直接结束，模型就留在显存里了
+            threading.Thread(target=st.brain.shutdown, daemon=True, name="brain-shutdown").start()
         if self.server is not None:
             self.server.should_exit = True
         if self.native is not None:
