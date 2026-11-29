@@ -92,6 +92,8 @@ QUIZ = [
 ]
 LEAN_MARGIN = {0: 1024, 1: 2560, 2: 4096, 3: 6144}   # 每级给别的程序留多少显存（MiB；llama.cpp --fit 默认留 1024）
 MEMORY_ERROR = re.compile(r"outofdevicememory|out of memory|failed to allocate|unable to allocate|cudamalloc failed", re.I)
+TRIAL_V = 2                # 试模型的规则版本：改了以后，以前试过的（7 天内不再试）重新可以试一次（#84 试的时候慢得不对劲先调设置）
+SUSPECT = 0.5              # 只试了一种设置、测出来不到估计速度的一半：多半是那种设置不对，不当真（不拿它排名次）
 THINK_SHARE = 0.5          # 聊天时：他能等的时间里，拿多少当“这句想完答完”的目标（剩下的留给读新内容、答得长）
 TURN_BAD = 40.0            # 不知道他能等多久时（没接 patience）：一句平常的话要这么多秒以上算太慢
 DOCTOR_GAP = 12 * 3600     # 同一个问题自己想办法，隔这么久才再想一次（想过的办法和结果都记着）
@@ -2317,18 +2319,38 @@ class LocalBrain:
         real = self.speed_now()
         return bool(real and float(real.get("turn") or 0) > self.wait_ok())
 
-    def measured(self, path: str) -> dict | None:
-        """这个模型在现在的引擎上实测过的最好成绩 {"write", "read", "turn"}（没测过 = None）。"""
+    def measured(self, path: str, raw: bool = False) -> dict | None:
+        """这个模型在现在的引擎上实测过的最好成绩 {"write", "read", "turn"}（没测过 = None）。
+        raw=False：只试过一种设置、又慢得不对劲的（suspect）不当真，当作没测过（排名次按估的，你不在时会重新试）。"""
         engine = str(self.engine_path() or "")
-        best = None
+        best, done, n = None, False, 0
         for key, rec in (self._state.get("tune") or {}).items():
             parts = key.split("|")
             if parts[0] != path or (len(parts) > 2 and parts[2] != engine):
                 continue
+            done = done or bool(rec.get("done"))
             for r in rec.get("results", []):
-                if not r.get("failed") and r.get("turn") and (best is None or r["turn"] < best["turn"]):
-                    best = {"write": r.get("write"), "read": r.get("read"), "turn": r["turn"]}
+                if not r.get("failed") and r.get("turn"):
+                    n += 1
+                    if best is None or r["turn"] < best["turn"]:
+                        best = {"write": r.get("write"), "read": r.get("read"), "turn": r["turn"]}
+        if (best and not raw and not done and n < 2 and self.model.get("path") != path
+                and self.suspect(path, float(best.get("write") or 0))):
+            best = None
         return best or self.live(path)             # 没测过速：用真实聊天时记下的
+
+    def suspect(self, path: str, write: float) -> bool:
+        """只测过一次、比按电脑算出来的估计慢一半以上：多半是那次的设置不对（或者那时别的程序占着显卡）。"""
+        if write <= 0:
+            return False
+        f = next((m for m in self.found if str(Path(m["path"])).lower() == str(Path(path)).lower()), None)
+        if not f:
+            return False
+        try:
+            est = float(assess(f, self.hw_now()).get("speed") or 0)
+        except Exception:  # noqa: BLE001
+            return False
+        return bool(est and write < est * SUSPECT)
 
     def trial_target(self) -> dict | None:
         """该不该换个模型试试：按“能力够 → 够快（实测优先）→ 能力”排第一的不是现在这个，而且还没在这个引擎上试过。"""
@@ -2340,7 +2362,8 @@ class LocalBrain:
 
         def fresh(r: dict) -> bool:
             tried = (self._state.get("tried") or {}).get(r["path"]) or {}
-            return not (tried.get("engine") == engine and time.time() - float(tried.get("at", 0)) < 7 * 86400)
+            return not (tried.get("engine") == engine and int(tried.get("v") or 1) == TRIAL_V
+                        and time.time() - float(tried.get("at", 0)) < 7 * 86400)
 
         top = next((r for r in rows if r["verdict"] == "best"), None)
         if top and str(Path(top["path"])).lower() != here and fresh(top) and not self.downgrade(top):
@@ -2393,7 +2416,8 @@ class LocalBrain:
         try:
             if not urgent and not self.idle():
                 return False                      # 他回来了：这次不算试过，下次他不在再试
-            self._state.setdefault("tried", {})[cand["path"]] = {"engine": str(self.engine_path() or ""), "at": time.time()}
+            self._state.setdefault("tried", {})[cand["path"]] = {"engine": str(self.engine_path() or ""), "at": time.time(),
+                                                                 "v": TRIAL_V}
             self._save_state()
             now = self.speed_now() or {}
             self.note = (f"现在这个太慢（一句约 {now.get('turn', 0):.0f} 秒），换 {name} 试试" if urgent
@@ -2406,11 +2430,20 @@ class LocalBrain:
                 try:
                     one = self.bench()
                     rec = self._rec()
-                    rec.setdefault("results", []).append({"profile": asdict(self.profile), **one})
+                    rec.setdefault("results", []).append({"profile": asdict(self.profile), **one, "at": time.time()})
                     self._save_state()
                     real = one
                 except Exception:  # noqa: BLE001
                     real = None
+            if real and self.underperforming() and self.idle():
+                # 比按放的位置算出来的慢好几倍：多半是这一种设置不对（MTP、缓存压缩、看图文件占显存……），不是模型不行。
+                # 11/29：她的 27B IQ3_S 只试了一种设置测出每秒 4 个字，从此被当成“太慢”；同样的显卡、同样的内存，
+                # 别人用 llama.cpp 跑同一个模型每秒 20–29 个字。先把几种设置都试一遍，用最好的那个来比
+                self.away(f"{name} 测出来每秒才 {real['write']:.0f} 字，比这台电脑该有的慢很多，多半是设置不对：换几种设置再测")
+                self.tune()
+                tuned = self.measured(cand["path"], raw=True)
+                if tuned and tuned.get("turn") and float(tuned["turn"]) < float(real["turn"]):
+                    real = {**real, **tuned}
             # 快 20% 以上就换——只在不是换成弱得多的模型时（现在这个他等得起，就不为了快把她换笨）
             better = bool(real and (not prev_real.get("turn") or real["turn"] < prev_real["turn"] * 0.8)
                           and not self.downgrade(cand, prev))
