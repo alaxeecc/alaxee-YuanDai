@@ -291,6 +291,7 @@ class EarlierNotes:
 # 附过的背景以后也拿掉：滑出窗口的话不带了；窗口里留的背景超过 CONTEXT_KEEP 字时从最早的拿掉一半。
 KEEP_ALWAYS = ("## 他对你的要求（",)   # 只有后台挑出的“他对你的要求”（几条）；一般的喜好照样只附新的
 CONTEXT_KEEP = 12000     # 窗口里留着的背景一共最多这么多字；超了从最早的拿掉，拿到一半（一次多拿点，之后好几轮不用再动）
+JUMP_KEEP = 3000         # 窗口往后跳的那一句：反正整个窗口都要重读，顺便把背景减到这么多字（留最近的）
 SAME_AS_BEFORE = "（前面几句话后面附过的背景照样有效，这里只写新的和变了的；前后不一样的，以这次的为准。）"
 
 
@@ -299,8 +300,11 @@ def seen_context(recent: list[dict]) -> str:
     return "\n".join(str(m.get("context") or "") for m in recent if m.get("role") == "user" and m.get("context"))
 
 
-def trim_contexts(earlier: list[dict], recent: list[dict], keep: int = CONTEXT_KEEP) -> int:
+def trim_contexts(earlier: list[dict], recent: list[dict], keep: int = CONTEXT_KEEP, jumped: bool = False) -> int:
     """滑出窗口的话不再带背景（不发给模型了，也不用存着）；窗口里的背景太多时从最早的拿掉，拿到 keep 的一半。
+    jumped：窗口刚往后跳（前面的对话变了，引擎这一句本来就要把整个窗口重读一遍）——趁这时把背景减到 JUMP_KEEP，
+    不另找一句去减（那样又多一次重读）。以后几句重读的少一半；拿掉的记忆这句要用到的，会附在这句后面（fresh_background）。
+    #92 模拟 48 句：每 4 句有 1 句窗口往后跳，重读约 1.2 万字，其中一大半是以前几句附的背景。
     直接改对话记录里的那几条（下次发的样子要和这次一样）。返回拿掉了几段。"""
     n = 0
     for m in earlier:
@@ -308,9 +312,10 @@ def trim_contexts(earlier: list[dict], recent: list[dict], keep: int = CONTEXT_K
             n += 1
     held = [m for m in recent if m.get("context")]
     total = sum(len(str(m["context"])) for m in held)
-    if total > keep:
+    if total > keep or (jumped and total > JUMP_KEEP):
+        goal = min(keep // 2, JUMP_KEEP) if jumped else keep // 2
         for m in held:
-            if total <= keep // 2:
+            if total <= goal:
                 break
             total -= len(str(m.pop("context")))
             n += 1
