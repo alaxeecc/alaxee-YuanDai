@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from .memory import (NOT_ABOUT_HIM, in_ranges, past_ranges, strip_dates, KINDS, LESSON, EPISODE, TOOL_KINDS, ACTIVE, NEGATED, DeniedGuess, is_denied, FileMemoryService, Memory,
+from .memory import (NOT_ABOUT_HIM, as_him, in_ranges, past_ranges, strip_dates, KINDS, LESSON, EPISODE, TOOL_KINDS, ACTIVE, NEGATED, DeniedGuess, is_denied, FileMemoryService, Memory,
                      negation_reason, rank_memories, day_label, _tokenize)
 from .tools import Tool, ToolRegistry
 
@@ -121,7 +121,7 @@ def search(memory: FileMemoryService, query: str, meaning=None, limit: int = SEA
     if denied:
         lines.append("用户否定过的（不再成立，不要据此回答）：")
         lines += [f"- [{m.id}] {m.content}（用户说：{negation_reason(m) or '不对'}）" for m in denied]
-    return "\n".join(lines)
+    return as_him("\n".join(lines))          # 以前记的“用户……”：给她看时写成“他”
 
 
 CHAT_HITS = 6               # search_chats 最多返回几轮
@@ -195,7 +195,7 @@ def search_chats(path: Path, query: str, limit: int = CHAT_HITS, now: float | No
     for _, i in sorted(best, key=lambda x: x[1]):
         r = turns[i]
         when = day_label(float(r["t"]), with_time=True) if r.get("t") else "?"
-        lines.append(f"[{when}]\n  用户：{clip(r.get('user'))}\n  远黛：{clip(r.get('assistant'))}")
+        lines.append(f"[{when}]\n  他：{clip(r.get('user'))}\n  远黛：{clip(r.get('assistant'))}")
     return "\n".join(lines)
 
 
@@ -210,7 +210,7 @@ def _day_turns(turns: list[dict], days: str) -> str:
         if r is None:
             lines.append(f"……（中间还有 {len(turns) - DAY_HITS} 轮，要找具体的事带上关键词再查）")
             continue
-        lines.append(f"[{day_label(float(r['t']), with_time=True)}]\n  用户：{clip(r.get('user'))}\n  远黛：{clip(r.get('assistant'))}")
+        lines.append(f"[{day_label(float(r['t']), with_time=True)}]\n  他：{clip(r.get('user'))}\n  远黛：{clip(r.get('assistant'))}")
     return "\n".join(lines)
 
 
@@ -271,7 +271,7 @@ def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, mea
             "properties": {
                 "content": {"type": "string", "description": "要记住的事，一句完整的话"},
                 "kind": {"type": "string", "enum": kinds,
-                         "description": "preference=喜好习惯/对你的要求，fact=关于用户的事实，event=经历，plan=计划，"
+                         "description": "preference=喜好习惯/对你的要求，fact=关于他的事实，event=经历，plan=计划，"
                                         "lesson=被用户纠正后学到的做事方法，other=其他"},
                 "said_by_user": {"type": "boolean",
                                  "description": "true=用户亲口说的；false=你从对话里推测的（只当参考）"},

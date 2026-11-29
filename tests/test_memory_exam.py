@@ -316,9 +316,9 @@ def test_prompt_separates_outdated_from_denied_and_lists_episodes(tmp_path):
     chosen, denied = select_for_prompt(facts, "我以前住哪")
     text = format_memory_prompt(chosen, denied, len(chosen), episodes=select_episodes(all_m, ""),
                                 superseded=superseded_ids(all_m))
-    outdated = text.split("以前的情况", 1)[1].split("用户否定过", 1)[0]
-    assert "用户住在上海" in outdated and "香菜" not in outdated
-    assert "香菜" in text.split("用户否定过", 1)[1].split("## 你们以前聊过的事", 1)[0]
+    outdated = text.split("以前的情况", 1)[1].split("他否定过", 1)[0]
+    assert "他住在上海" in outdated and "香菜" not in outdated
+    assert "香菜" in text.split("他否定过", 1)[1].split("## 你们以前聊过的事", 1)[0]
     assert "## 你们以前聊过的事" in text and "(2026-10-18 周日) 远黛推荐了良渚" in text
 
 
@@ -378,9 +378,9 @@ def test_preferences_come_last_as_requirements(tmp_path):
     all_m = memory.list_all()
     chosen, denied = select_for_prompt([m for m in all_m if m.kind != EPISODE], "")
     text = format_memory_prompt(chosen, denied, len(chosen), episodes=select_episodes(all_m, ""))
-    tail = text.split("## 用户的喜好和对你的要求", 1)[1]
+    tail = text.split("## 他的喜好和对你的要求", 1)[1]
     assert "回答简短" in tail and "团子" not in tail and "乐高" not in tail
-    assert text.index("## 你们以前聊过的事") < text.index("## 用户的喜好和对你的要求")
+    assert text.index("## 你们以前聊过的事") < text.index("## 他的喜好和对你的要求")
 
 
 # ---------------------------------------------------------------- 大考：混进几百条别的记忆

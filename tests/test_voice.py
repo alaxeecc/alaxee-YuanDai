@@ -667,7 +667,7 @@ def test_voice_brain_interjection_continues_the_same_task(env):
     assert answer == "好的，不查了。"
     last_call = st.agent.llm.calls[-1]
     note = last_call[-1]["content"]
-    assert "【用户插话】" in note and "算了不用了" in note and "帮我查一下天气" in last_call[1]["content"]
+    assert "【他插话】" in note and "算了不用了" in note and "帮我查一下天气" in last_call[1]["content"]
     meta = st.tasks.meta(task_id)
     assert meta["status"] == "completed" and meta["runs"] == 2
     types = [e["type"] for e in st.tasks.events(task_id)]
@@ -683,12 +683,12 @@ def test_voice_brain_marks_what_was_not_heard(env):
     brain.run("说三句话", lambda _e: None)
     brain.heard(LONG, "第一句话在这里说完。")
     last = st.agent.history[-1]["content"]
-    assert last.startswith("第一句话在这里说完。") and "被用户打断了" in last
+    assert last.startswith("第一句话在这里说完。") and "被他打断了" in last
     assert "第二句话也很长很长。第三句话是最后一句。" in last.split("没听到：")[1]
     brain.heard(LONG, "第一句话在这里说完。")                           # 同一段只改一次
     assert st.agent.history[-1]["content"] == last
     saved = (st.settings.data_dir / "session.json")
-    assert not saved.exists() or "被用户打断了" in saved.read_text(encoding="utf-8")
+    assert not saved.exists() or "被他打断了" in saved.read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------- 启动器

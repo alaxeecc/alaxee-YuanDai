@@ -19,7 +19,7 @@ from .config import Settings
 from .documents import MAX_FILES
 from .context import Compactor, default_budget
 from .gestures import _LINE as GESTURE_LINE, split_gesture
-from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, day_label, format_memory_prompt, week_calendar,
+from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, as_him, day_label, format_memory_prompt, week_calendar,
                      is_denied, select_episodes, select_for_prompt, select_lessons, superseded_ids)
 from .memory_tools import register_memory_tools
 from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_local_url, thinking, to_wire_message,
@@ -49,7 +49,7 @@ SYSTEM_PROMPT = """你是远黛（Yuandai）。
 - 你现在借用「{model}」思考，它像你的大脑，可以换，你还是你。不要自称这个模型的名字或它所属公司的产品；他问用的什么模型，如实说就好。
 
 ## 怎么说话（最重要）
-像一个真实的人在跟很熟的人说话，不是助手在回复用户：
+像一个真实的人在跟很熟的人说话，不是客服在回复客户：
 - 跟着他的节奏：他随口一句，你也就一两句；他认真问，你认真答；他累了、烦了，先接住他的情绪，别急着给建议。
 - 说口语。可以用“嗯”“哈哈”“诶”“啊这”这样的语气词，可以只回半句、反问一句、接着上次的话头说，不用句句完整工整。
 - 先有自己的反应和态度（“这个好看”“我觉得不太行”“哈哈你又熬夜”），再说为什么；拿不准就说拿不准。
@@ -362,6 +362,13 @@ VOICE_HINT = """## 语音对话
 - 需要给出长内容（代码、表格、长清单）时，写进文件，然后口头告诉用户文件名和位置。"""
 
 
+# 她看的说明里不叫他“用户”（她会跟着叫）：都换成“他”（memory.as_him；引号里的“用户”不换）
+SYSTEM_PROMPT, WORKFLOW_BASIC, WORKFLOW_PLANNING, DYNAMIC_NOTE, REPAIR_PROMPT, INTERJECTION_NOTE, CUT_NOTE, \
+    CUT_NOTE_NOTHING, VOICE_HINT = (as_him(x) for x in (SYSTEM_PROMPT, WORKFLOW_BASIC, WORKFLOW_PLANNING, DYNAMIC_NOTE,
+                                                        REPAIR_PROMPT, INTERJECTION_NOTE, CUT_NOTE, CUT_NOTE_NOTHING, VOICE_HINT))
+BACKGROUND_HEAD = as_him(BACKGROUND_HEAD)
+
+
 class Agent:
     def __init__(
         self,
@@ -504,12 +511,19 @@ class Agent:
         return text, chosen + lessons + episodes + mine
 
     def system_prompt(self, voice: bool = False, query: str = "", dynamic: bool = True) -> str:
+        # 整段给她看的说明（心得、技能、小世界、记忆……）里都不叫他“用户”，写成“他”：本机模型看着满篇“用户”，
+        # 回话时就跟着叫他“用户”。工作目录是路径，原样保留。
+        wd = str(self.settings.working_dir)
+        text = as_him(self._system_prompt(voice, query, dynamic, wd="\x00WD\x00"))
+        return text.replace("\x00WD\x00", wd)
+
+    def _system_prompt(self, voice: bool = False, query: str = "", dynamic: bool = True, wd: str = "") -> str:
         """dynamic=False：不带每句话都会变的部分（她此刻在做什么、相关的记忆），这些由 chat() 附在用户这句话后面，
         这样系统提示和前面的对话每次都一样，本机模型和云端服务的缓存都能用上（回得更快、更便宜）。"""
         system = prompt_template(self.planning).format(
             model=self.settings.model or "未设置",
             today=day_label(self.now()).replace(" 周", "（星期") + "）",
-            working_dir=str(self.settings.working_dir),
+            working_dir=wd or str(self.settings.working_dir),
         )
         if not getattr(self.settings, "allow_shell", False):    # 不能运行命令：那段怎么跑命令的说明也不用带
             system = re.sub(r"\n- 要跑好几分钟以上的命令.*?再看结果。", "", system, count=1, flags=re.S)
@@ -646,7 +660,7 @@ class Agent:
         from .documents import attach_block
         spoken = user_input + ("\n\n" + seen_block(self._turn_images) if self._turn_images else "") \
             + ("\n\n" + attach_block(self._turn_files) if self._turn_files else "")
-        said = f"{spoken}\n\n{BACKGROUND_HEAD}\n{background}" if background else spoken
+        said = f"{spoken}\n\n{BACKGROUND_HEAD}\n{as_him(background)}" if background else spoken
         messages = [{"role": "system", "content": self.system_prompt(voice=voice, query=user_input, dynamic=False)}] \
             + context + [{"role": "user", "content": said}]
 
@@ -1284,7 +1298,7 @@ class Agent:
             return False
         for m in reversed(self._history):
             if m["role"] == "assistant":
-                if "被用户打断了" in m["content"] or m.get("error"):
+                if ("被用户打断了" in m["content"] or "被他打断了" in m["content"]) or m.get("error"):
                     return False
                 rest = spoken[len(heard):].strip() if spoken.startswith(heard) else spoken
                 m["content"] = (CUT_NOTE.format(heard=heard, rest=rest) if heard

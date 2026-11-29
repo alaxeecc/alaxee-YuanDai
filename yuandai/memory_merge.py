@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from typing import Callable
 
-from .memory import ACTIVE, EPISODE, KINDS, LESSON, MERGE_MARK, Memory, NEGATED, merged_into, normalize
+from .memory import ACTIVE, EPISODE, KINDS, LESSON, MERGE_MARK, Memory, NEGATED, as_him, merged_into, normalize
 from .usage import as_purpose
 
 MIN_GROUP, MAX_GROUP = 2, 6
@@ -39,6 +39,7 @@ PROMPT = """你是远黛的记忆整理员。下面是远黛记得的关于用�
 
 ## 记忆
 {items}"""
+PROMPT = as_him(PROMPT)
 
 
 def _parse(text: str) -> list[dict]:

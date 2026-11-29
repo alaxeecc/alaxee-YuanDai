@@ -127,7 +127,7 @@ class Handler(BaseHTTPRequestHandler):
                         "usage": {"prompt_tokens": 40, "completion_tokens": 10, "total_tokens": 50}})
             return
         # 只看他说的话：远黛附在后面的“此刻的背景”里有更早聊天的笔记（“读文件”“分步任务”…），别让假模型误认
-        BG = "【此刻的背景（远黛自己附上的参考，不是用户说的话）】"
+        BG = "【此刻的背景（远黛自己附上的参考，不是他说的话）】"
         own = lambda m: (m.get("content") or "").split(BG)[0].rstrip() if m.get("role") == "user" else (m.get("content") or "")  # noqa: E731
         text = last.get("content") or ""
         said = own(last)                     # 他这句话本身（不带背景）：下面按“他说了什么”分支的用这个
