@@ -1782,6 +1782,21 @@ def test_when_the_engine_also_uses_the_integrated_gpu_she_pins_the_real_card(env
     assert "没有提供矩阵加速" in " ".join(up["found"]) and any("AMD 驱动是不是最新的" in t for t in up["todo"])
 
 
+class SmallFitsPopen(LogPopen):
+    """小模型整个放得进显卡（内存里只有词表那一点）。"""
+
+    def __call__(self, cmd, stdout=None, **kw):
+        if "4B" not in cmd[cmd.index("-m") + 1]:
+            return super().__call__(cmd, stdout=stdout, **kw)
+        self.calls.append(cmd)
+        if stdout is not None:
+            stdout.write(LOAD_LOG.replace("10752.00 MiB", "200.00 MiB").replace("9728.00 MiB", "2300.00 MiB"))
+            stdout.flush()
+        p = FakeProc(None)
+        self.procs.append(p)
+        return p
+
+
 def test_she_tests_the_card_itself_with_a_model_that_fits_entirely(env):
     env["model"].unlink()
     root = env["tmp"] / "models"
@@ -1789,7 +1804,7 @@ def test_she_tests_the_card_itself_with_a_model_that_fits_entirely(env):
     small = sized(root / "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", 2.3, experts=0, name="Qwen3 4B")
     speeds = {"4B": 84.0}
     speed = lambda args: (300.0, speeds["4B"] if "4B" in args[args.index("-m") + 1] else 8.0)
-    b, h, popen = make(env, popen=LogPopen(), speed=speed)
+    b, h, popen = make(env, popen=SmallFitsPopen(), speed=speed)
     b.patience_fn = lambda: 120.0
     b.gpu_mem_fn = lambda: gpu_json(9.9, [("wallpaper64", 1.5), ("msedge", 2.1)])
     b.tick()
@@ -1934,3 +1949,27 @@ def test_the_checkup_says_when_ram_is_tight_and_who_uses_it(env):
     line = next(x for x in up["found"] if x.startswith("内存只空着"))
     assert "Edge 浏览器 3.2 GB" in line and "UE 编辑器 9 GB" in line and "她的模型（llama.cpp）" not in line
     assert any("内存很紧" in t for t in up["todo"])
+
+
+# ---------------------------------------------------------------- #88：测显卡本身挑的小模型要留足余地；没测成要说
+def test_the_card_test_never_picks_a_model_that_only_barely_fits_and_says_when_it_failed(env):
+    env["model"].unlink()
+    root = env["tmp"] / "models"
+    dense = sized(root / "Qwen3.8-27B-Heretic_RVN-Q4_K_M-multilingual-mtp.gguf", 15.8, experts=0, name="Qwen3.8 27B")
+    iq3 = sized(root / "Qwen3.8-27B-Heretic_RVN-IQ3_S.gguf", 12.4, experts=0, name="Qwen3.8 27B")
+    f16 = sized(root / "qwen3-4b-heretic-f16.gguf", 7.5, experts=0, name="Qwen3 4B")
+    b, h, popen = make(env, popen=LogPopen(), speed=lambda args: (300.0, 8.0))
+    b.patience_fn = lambda: 120.0
+    b.tick()
+    assert b.model["path"] == str(dense)
+    assert "还没测" in " ".join(b.checkup()["found"])
+    b.gpu_mem_fn = lambda: gpu_json(13.0, [("dwm", 1.02), ("msedge", 0.86), ("explorer", 0.34), ("TaskBarHero", 0.32)])
+    b.gpu_check()
+    assert b.baseline_model()["path"] == str(f16)                         # 不挑 12.4 GB 的 27B：别的程序占着 2.5 GB，它差一点就放不下
+    res = b.baseline()                                                    # 假引擎说它有 10.5 GB 在内存里：测不准，不下结论
+    assert "没整个放进显卡" in res["error"] and "ratio" not in res
+    assert b.model["path"] == str(dense) and b.status == lb.READY
+    assert "没测成" in " ".join(b.checkup()["found"]) and "没测成" in " ".join(e["what"] for e in b._state["away"])
+    assert not b.baseline_due()
+    b._state["baseline"]["at"] -= 86400 + 60
+    assert b.baseline_due()                                               # 没测成：一天后再试（测成了是一周）
