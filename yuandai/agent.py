@@ -474,6 +474,12 @@ class Agent:
         self.looker = None
         self._look_tool = image_tool(lambda: self.looker)
         self.tools.add_provider(lambda: [self._look_tool] if self.looker is not None else [])
+        # 画画（painter.py，硅基流动 Kolors，免费）：服务里设好；None 表示不能画（例如评估时）
+        from .painter import draw_tool
+        self.painter = None
+        self._draw_tool = draw_tool(lambda: self.painter)
+        self.tools.add_provider(lambda: [self._draw_tool] if self.painter is not None else [])
+        self._drawn_before = 0                           # 这句话开始时已经画了几张（画了忘了发就带上最后那张）
         self._turn_images: list[dict] | None = None
         self._turn_files: list[dict] | None = None      # 他这句话带的文件（documents.py）
         self._turn_context = ""                          # 这句话附的“此刻的背景”（只有新的；记进对话，下一句原样带着）
@@ -638,7 +644,16 @@ class Agent:
             stickers = bool(self.stickers is not None and self.stickers.block())
         except Exception:  # noqa: BLE001 — 查不了就当没有
             voice = stickers = False
-        return expressive.prompt(voice, stickers, images=self.looker is not None)
+        out = expressive.prompt(voice, stickers, images=self.looker is not None)
+        try:
+            paint = self.painter is not None and self.painter.ready()
+        except Exception:  # noqa: BLE001
+            paint = False
+        if paint:
+            line = ("- 你会画画：他想要一张图（画画、头像、壁纸、插画），或者你想画点什么给他看，用 draw_image 画，"
+                    "画好照样单独写一行【图片：文件名】发给他。别每次聊天都画，像真人那样偶尔画。")
+            out = (out + "\n" + line) if out else "## 不只打字\n" + line
+        return out
 
     def _world_split(self) -> tuple[str, str]:
         try:
@@ -752,6 +767,7 @@ class Agent:
         from .conversation import split
         from .conversation import fresh_background, gap_note, seen_context, stamped, trim_contexts
         self._turn_started = self.now()
+        self._drawn_before = self.painter.count if self.painter is not None else 0
         # 窗口开头尽量不动（上一句从哪开始，这句还从哪开始），长够了才一次跳一大步（conversation.split）
         from .conversation import msg_key
         earlier, recent = split(self._history, keep=getattr(self, "_window_key", None))
@@ -806,6 +822,10 @@ class Agent:
         """她回答里要发的语音条 / 表情包 / 图（expressive.split_media 取出来的）→ 真的发出去。发不了的照常只留文字。"""
         from . import expressive
         media: dict = {}
+        wants = dict(wants or {})
+        p = self.painter
+        if not wants.get("image") and p is not None and p.count > self._drawn_before and p.drawn:
+            wants["image"] = p.drawn[-1]             # 这句话里画了图、却忘了写【图片：…】：把最后画的那张发给他
         if not wants:
             return answer, media
         if wants.get("image"):

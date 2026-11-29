@@ -87,7 +87,7 @@ function renderMarkdown(src) {
 // 设置页两层分栏：上面一排是大类（模型与花费、声音……），下面是这一类里的几页；一次只看一页，不用长长地往下翻。
 // 记住上次看的是哪一页
 const SET_TAB_KEY = "yuandai-settings-tab";
-const TAB_LOADERS = { ext: () => { loadExtensions(true); loadCatalog(); loadPlatforms(); }, evals: () => loadEvals(), brain: () => loadBrain(), network: () => loadNetwork() };
+const TAB_LOADERS = { perm: () => loadPaint(), ext: () => { loadExtensions(true); loadCatalog(); loadPlatforms(); }, evals: () => loadEvals(), brain: () => loadBrain(), network: () => loadNetwork() };
 function showSettingsTab(tab) {
   const tabs = [...document.querySelectorAll(".set-tab")];
   if (!tabs.some((b) => b.dataset.tab === tab)) tab = "model";
@@ -531,6 +531,26 @@ $("#delete-provider").addEventListener("click", async () => {
 $("#test-btn").addEventListener("click", testConnection);
 $("#save-btn").addEventListener("click", () => saveSettings());
 $("#perm-save").addEventListener("click", () => saveSettings(true));
+
+// ---------- 画画（硅基流动 Kolors） ----------
+async function loadPaint() {
+  try {
+    const p = await api("/api/paint");
+    $("#paint-status").textContent = p.ready ? `能画：${p.provider || "硅基流动 Kolors"}${p.drawn ? `，这次已经画了 ${p.drawn} 张` : ""}`
+      : "还不能画：先在“选模型”或“语音”里填硅基流动的 Key（免费注册）。";
+    $("#paint-test").disabled = !p.ready;
+  } catch (e) { $("#paint-status").textContent = "看不了：" + e.message; }
+}
+$("#paint-test").addEventListener("click", async () => {
+  const btn = $("#paint-test"); btn.disabled = true; $("#paint-msg").textContent = "正在画，十几秒…";
+  try {
+    const r = await api("/api/paint/test", { prompt: $("#paint-prompt").value, size: $("#paint-size").value });
+    if (!r.ok) { $("#paint-msg").textContent = r.error; return; }
+    $("#paint-msg").textContent = `画好了（${r.size}，${r.seconds} 秒）`;
+    $("#paint-out").href = $("#paint-img").src = "/api/media/" + r.file; $("#paint-out").hidden = false;
+  } catch (e) { $("#paint-msg").textContent = "没画成：" + e.message; }
+  finally { btn.disabled = false; loadPaint(); }
+});
 $("#f-temperature").addEventListener("input", (e) => { $("#temp-value").textContent = e.target.value; });
 $("#toggle-key").addEventListener("click", () => {
   const i = $("#f-api-key");

@@ -126,6 +126,7 @@
 - [UE5 形象（粗版）：让 MetaHuman 跟着远黛的表情、口型和状态动](docs/UE5.md)
 - [花费与省钱：记账、每月预算、UE 开着时本机模型让出显卡、备用模型](docs/COST.md)
 - [摄像头与 Windows Hello（粗版）：你在不在、她看着你、重要操作要确认](docs/CAMERA.md)
+- [她会画画：硅基流动免费的 Kolors，画好直接发在聊天里](docs/DRAWING.md)
 
 ### 协作与状态
 - [项目协作规则](AGENTS.md)
