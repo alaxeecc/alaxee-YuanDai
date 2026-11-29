@@ -32,7 +32,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from .memory import day_label
+from .memory import as_him, day_label
 from .tools import Tool, ToolRegistry
 
 REPEATS = {"": "只这一次", "daily": "每天", "workdays": "每个工作日", "weekly": "每周"}
@@ -382,8 +382,8 @@ def compose(agent, item: dict, reminders: "Reminders", timeout: float = 60.0) ->
         context = short_context(agent.history, now)        # 标好时间：昨天说的不会当成“刚才”
         gap = gap_note(agent.history, now, proactive=True)
         msgs = ([{"role": "system", "content": agent.system_prompt(query=item["what"])}] + context
-                + [{"role": "user", "content": "（这条不是用户发的，是远黛程序给你的提示，用户看不到。）\n"
-                    + reminders.prompt_for(item) + (f"\n{gap}" if gap else "")}])
+                + [{"role": "user", "content": as_him("（这条不是他发的，是远黛程序给你的提示，他看不到。）\n"
+                                                      + reminders.prompt_for(item) + (f"\n{gap}" if gap else ""))}])
         llm = agent.llm
         how, resp = wait_for(lambda: as_purpose("到点说的话", lambda: llm.chat(msgs, None)), timeout, lambda: False)
         if how == "ok":

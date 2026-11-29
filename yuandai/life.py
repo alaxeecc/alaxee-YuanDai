@@ -18,7 +18,7 @@ import re
 import time
 
 WEEKDAYS = "一二三四五六日"
-NOTE = "（这条不是用户发的，是远黛程序给你的提示，用户看不到。）"
+NOTE = "（这条不是他发的，是远黛程序给你的提示，他看不到。）"
 
 
 def _when(t: float) -> str:
@@ -112,7 +112,8 @@ def messages(agent, ctx: dict, req: dict, chat: dict | None = None) -> list[dict
         ]
     lines += ["要求："] + [r if r.startswith("  ·") else f"- {r}" for r in RULES]
     system = agent.system_prompt(query=ctx["doing"])
-    return [{"role": "system", "content": system}, {"role": "user", "content": "\n".join(lines)}]
+    from .memory import as_him                 # 她看到的说明里不出现“用户”（#75；她会跟着叫）
+    return [{"role": "system", "content": as_him(system)}, {"role": "user", "content": as_him("\n".join(lines))}]
 
 
 def parse(content: str) -> dict | None:

@@ -14,9 +14,9 @@ python tests/e2e/fake_model.py <端口>
   - 检查员（完成检查）→ 回答里有“初稿”判为发现问题，否则通过
   - “【独立检查发现问题】” → 回复修正后的回答（任务里有“修不好”时仍是初稿 → 部分完成）
   - “【继续】用户让你把上次没做好的部分补上” → 回复补好的完整回答
-  - 她自己过日子的提示（“（这条不是用户发的…”且要求回答 JSON）→ 接下来做一件 1 分钟的事；
+  - 她自己过日子的提示（“（这条不是他发的…”且要求回答 JSON）→ 接下来做一件 1 分钟的事；
     只在她刚“凑近了说”过、之后还没主动说过时，记下一个想跟你说的念头（让界面自检能等到她主动说话）
-  - 主动找你说话的提示（“（这条不是用户发的…”）→ 带【动作：挥手】的一句
+  - 主动找你说话的提示（“（这条不是他发的…”）→ 带【动作：挥手】的一句
   - “撒个娇” → 系统提示里有配动作的说明时，回答开头带【动作：凑近】
   - “想一想” → 边写边传（stream）：先慢慢吐 1.5 秒思考过程（reasoning_content 和 <think>），再回答
   - 其他 → 回复“收到：<原话>”
@@ -220,9 +220,9 @@ class Handler(BaseHTTPRequestHandler):
         elif "几点" in said:   # 语音对话：能看出系统提示里有没有“语音对话”的要求
             voice = "## 语音对话" in msgs[0]["content"]
             msg = {"role": "assistant", "content": ("语音模式：" if voice else "") + "现在是下午三点。"}
-        elif last["role"] == "user" and text.startswith("（这条不是用户发的") and "只回答一个 JSON" in text:
+        elif last["role"] == "user" and text.startswith(("（这条不是用户发的", "（这条不是他发的")) and "只回答一个 JSON" in text:
             msg = {"role": "assistant", "content": json.dumps(self._life(text), ensure_ascii=False)}
-        elif last["role"] == "user" and text.startswith("（这条不是用户发的"):
+        elif last["role"] == "user" and text.startswith(("（这条不是用户发的", "（这条不是他发的")):
             # 她主动找你说话：带个挥手的动作
             msg = {"role": "assistant", "content": "【动作：挥手】\n跟你说一声，我刚刚在房间里忙自己的事呢。"}
         elif "撒个娇" in said and last["role"] == "user":

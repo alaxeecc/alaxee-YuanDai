@@ -151,10 +151,10 @@ def test_messages_and_parse(tmp_path):
     assert msgs[0]["content"].startswith("系统：书里那只狐狸好可爱")
     assert [m["role"] for m in msgs[1:]] == ["user", "assistant", "user"]      # 从用户的话开始
     last = msgs[-1]["content"]
-    assert "不是用户发的" in last and "用户刚回到" in last
+    assert "不是他发的" in last and "他刚回到" in last
     assert "书里那只狐狸好可爱" in last and "读到狐狸驯养的那段" in last and "3 小时前" in last
     assert "念头已经淡了不少" in last                                          # 10 小时前那个
-    assert sh.SKIP_MARK in last and "不要要求用户回复" in last
+    assert sh.SKIP_MARK in last and "不要要求他回复" in last and "用户" not in last
     assert sh.Sharer.parse("【动作：挥手】\n“书里那只狐狸好可爱。”") == ("书里那只狐狸好可爱。", "wave", False)
     assert sh.Sharer.parse("【不说】")[2] is True
     assert sh.Sharer.parse("  ")[2] is True

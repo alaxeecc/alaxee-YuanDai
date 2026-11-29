@@ -492,10 +492,10 @@ def test_every_return_counts_and_she_knows_how_long(env):
     with TestClient(env["app"], base_url="http://127.0.0.1:8765"):
         st.face.viewer((0.0, 0.0))
         st._camera_event("arrived", 25)                # 离开一会儿也算（没有最短时间）
-        assert st.back_note() == "用户刚回到电脑前（离开了不到一分钟）" and st.back_pending()
+        assert st.back_note() == "他刚回到电脑前（离开了不到一分钟）" and st.back_pending()
         assert st.face.status()["greeting"]            # UE5 里抬头笑一下
         st._camera_event("arrived", 40 * 60)
-        assert st.back_note() == "用户刚回到电脑前（离开了大约 40 分钟）"
+        assert st.back_note() == "他刚回到电脑前（离开了大约 40 分钟）"
         assert st.back_note(time.time() + 300) == ""   # 两分钟以后就不算“刚回来”了
         st._camera_event("arrived", 5 * 3600)
         assert "大约 5 小时" in st.back_note()
@@ -503,10 +503,10 @@ def test_every_return_counts_and_she_knows_how_long(env):
         assert "大约 3 天" in st.back_note()
         msgs = st.sharer.messages(st.agent, [{"id": "u1", "t": time.time() - 600, "tell": "窗外下雨了"}],
                                   time.time(), st.back_note())
-        assert "用户刚回到电脑前（离开了大约 3 天），现在没有在跟你说话" in msgs[-1]["content"]
+        assert "他刚回到电脑前（离开了大约 3 天），现在没有在跟你说话" in msgs[-1]["content"]
         assert "可以自然地先打个招呼" in msgs[-1]["content"] and "窗外下雨了" in msgs[-1]["content"]
         msgs = st.sharer.messages(st.agent, [{"id": "u1", "t": time.time() - 600, "tell": "窗外下雨了"}], time.time())
-        assert "用户刚回到远黛的页面" in msgs[-1]["content"] and "打个招呼" not in msgs[-1]["content"]
+        assert "他刚回到远黛的页面" in msgs[-1]["content"] and "打个招呼" not in msgs[-1]["content"]
 
 
 def _here(st, away):
@@ -536,11 +536,11 @@ def test_she_reacts_once_to_each_return_even_with_nothing_to_tell(env):
         r = st.share_once()
         assert r["outcome"] == "said" and r["text"] == "回来啦，去了挺久呀。" and r["gesture"] == "wave"
         prompt = st.agent.llm.calls[0][-1]["content"]
-        assert "用户刚回到电脑前（离开了大约 2 小时）" in prompt and "要不要跟用户打个招呼" in prompt
+        assert "他刚回到电脑前（离开了大约 2 小时）" in prompt and "要不要跟他打个招呼" in prompt
         assert "摄像头" in prompt and "不要提“程序”“提示”“摄像头”" in prompt
         assert st.agent.history[-1]["content"] == "回来啦，去了挺久呀。"
         rec = c.get("/api/world/shares").json()["records"][-1]
-        assert rec["back"] == "用户刚回到电脑前（离开了大约 2 小时）" and rec["about"] == []
+        assert rec["back"] == "他刚回到电脑前（离开了大约 2 小时）" and rec["about"] == []
         assert "没有特别想" in st.share_once()["reason"]          # 一次回来只反应一次
 
         w = st.world_hub.world
@@ -649,7 +649,7 @@ def test_she_reacts_when_she_first_sees_you_already_there(env):
         st.sharer.state_path.unlink(missing_ok=True)
         st._camera_event("arrived", 0)                 # 摄像头刚打开时你本来就在：也算“看到你了”
         assert st.face.status()["greeting"] and st.back_pending()
-        assert st.back_note() == "你刚看到用户在电脑前（他不是离开后回来，是本来就在；你们还没说过话）"
+        assert st.back_note() == "你刚看到他在电脑前（他不是离开后回来，是本来就在；你们还没说过话）"
         st.sharer.note_user(time.time() - 3 * 3600)
         assert "上次跟你说话是大约 3 小时以前" in st.back_note()
 
@@ -658,7 +658,7 @@ def test_she_reacts_when_she_first_sees_you_already_there(env):
         r = st.share_once()
         assert r["outcome"] == "said" and r["text"] == "嗯？你在呀。"
         prompt = st.agent.llm.calls[0][-1]["content"]
-        assert "你刚看到用户在电脑前（他不是离开后回来" in prompt and "别弄得像久别重逢" in prompt
+        assert "你刚看到他在电脑前（他不是离开后回来" in prompt and "别弄得像久别重逢" in prompt
         assert "离开一小会儿" not in prompt
         assert "没有特别想" in st.share_once()["reason"]          # 一次只反应一次
 

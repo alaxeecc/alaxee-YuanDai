@@ -163,7 +163,7 @@ def test_when_due_she_says_it_in_her_own_words(env):
         r = st.reminders_once(wait=True)
         assert r["outcome"] == "said" and r["items"][0]["own"] is True
         prompt = st.agent.llm.calls[0][-1]["content"]
-        assert "一会儿提醒我交报告" in prompt and "不是用户发的" in prompt and "晚了" not in prompt
+        assert "一会儿提醒我交报告" in prompt and "不是他发的" in prompt and "晚了" not in prompt
         assert notes == ["诶，季度报告该交啦，别忘了～"]
         h = c.get("/api/history").json()["messages"]
         assert h[-1]["content"] == "诶，季度报告该交啦，别忘了～" and h[-1]["proactive"]["reminder"] == "r1"

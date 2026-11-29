@@ -35,6 +35,23 @@ VOICE_NAME = re.compile(r"^voice-[0-9]{8}-[0-9]{6}-[0-9a-f]{6}\.(wav|mp3)$")
 VOICE_KEEP = 200
 
 
+_MEDIA_HEAD = re.compile(r"[ \t]*[【\[［]\s*(?:发)?(?:语音|表情|图片|照片)")
+
+
+def media_at_start(s: str) -> int:
+    """s 开头是【语音】【表情包：…】【图片：…】：返回它占几个字（边写边念时跳过，不念出来）；不是 = 0。"""
+    for rx in (VOICE_LINE, STICKER_LINE, IMAGE_LINE):
+        m = rx.match(s or "")
+        if m:
+            return m.end()
+    return 0
+
+
+def maybe_media(s: str) -> bool:
+    """s 开头可能是还没写完的媒体标记（等后面的字再判断）。"""
+    return bool(_MEDIA_HEAD.match(s or "")) and len(s) <= 280 and not re.search(r"[】\]］\n]", s[1:])
+
+
 def split_media(text: str) -> tuple[str, dict]:
     """从回答里取出【语音】【表情包：…】【图片：…】。返回（去掉标记后的回答，{"voice": True, "sticker": 意思, "image": 文件}）。"""
     media: dict = {}
