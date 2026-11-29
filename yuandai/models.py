@@ -101,6 +101,16 @@ RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
 MEMORY_ERROR = re.compile(r"outofdevicememory|out of memory|failed to allocate|unable to allocate|cudamalloc failed", re.I)
 # 本机大脑出了它自己能修的毛病（显存不够）时调用：local_trouble(地址, 错误内容) → True = 修好了（重开好了），可以马上再问一次
 local_trouble: "Callable[[str, str], bool] | None" = None
+# 远黛自己的本机大脑每答完一次，把 llama.cpp 报的 timings（这次新读了多少词、写了多少词、各用了多久）交给它（local_brain.note_timings）
+timings_sink: "Callable[[dict], None] | None" = None
+
+
+def _report_timings(t: Any) -> None:
+    if timings_sink is not None and isinstance(t, dict):
+        try:
+            timings_sink(t)
+        except Exception:  # noqa: BLE001
+            pass
 RETRY_WAITS = (2, 5, 12)      # 对话：每次重试前等待的秒数（服务给了 Retry-After 时按它来，最长 30 秒）
 # 评估在后台跑，可以多等：免费服务常按“每分钟几次”限流，要等过一分钟的窗口才有用
 PATIENT_RETRY_WAITS = (5, 15, 30, 60, 60)
@@ -631,6 +641,9 @@ class OpenAICompatibleClient:
                             self.pacer.ok()
                             resp = self._read_stream(r, hooks, sent)
                             self._count_usage(resp.pop("_usage", None))
+                            t = resp.pop("_timings", None)
+                            if self.settings.model == "yuandai-brain":
+                                _report_timings(t)
                             return resp
                         r.read()
                         if r.status_code in (400, 422):
@@ -674,6 +687,8 @@ class OpenAICompatibleClient:
             raise RuntimeError(f"模型接口返回 {r.status_code}: {r.text[:500]}")
         data = r.json()
         self._count_usage(data.get("usage"))
+        if self.settings.model == "yuandai-brain":
+            _report_timings(data.get("timings"))
         choices = data.get("choices") or []
         if not choices:
             raise RuntimeError(f"模型接口没有返回 choices：{str(data)[:500]}")
@@ -699,10 +714,12 @@ class OpenAICompatibleClient:
             choices = whole.get("choices") or []
             if not choices:
                 raise RuntimeError(f"模型接口没有返回 choices：{r.text[:500]}")
-            return dict(_deliver(choices[0].get("message") or {}, hooks, sent), _usage=whole.get("usage"))
+            return dict(_deliver(choices[0].get("message") or {}, hooks, sent), _usage=whole.get("usage"),
+                        _timings=whole.get("timings"))
         content: list[str] = []
         calls: dict[int, dict] = {}
         usage = None
+        timings = None
         split = ThinkSplit(hooks.reasoning, hooks.text) if hooks.reasoning else None
         for line in r.iter_lines():
             if hooks.alive:
@@ -722,6 +739,8 @@ class OpenAICompatibleClient:
                 raise RuntimeError(f"模型接口返回错误：{str(chunk['error'])[:500]}")
             if isinstance(chunk.get("usage"), dict):
                 usage = chunk["usage"]       # 要了 include_usage 的话，最后一段会带上这次的用量
+            if isinstance(chunk.get("timings"), dict):
+                timings = chunk["timings"]   # llama.cpp：最后一段带这次读了 / 写了多少、各用了多久
             prog = chunk.get("prompt_progress")
             if isinstance(prog, dict) and current_progress() is not None:
                 try:
@@ -762,7 +781,7 @@ class OpenAICompatibleClient:
         if split is not None:
             split.end()
         return dict(_unify({"content": "".join(content) or None, "tool_calls": [calls[k] for k in sorted(calls)]}),
-                    _usage=usage)
+                    _usage=usage, _timings=timings)
 
     def _wait(self, seconds: float, attempt: int, reason: str) -> None:
         if self.on_wait:

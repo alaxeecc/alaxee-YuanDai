@@ -388,6 +388,7 @@ class AppState:
             self.brain.away_for = self.idle_for                  # 他多久没说话了：设置页说还要等多久她才试
             from . import models as models_mod
             models_mod.local_trouble = self.brain.handle_trouble   # 本机大脑显存不够：让它多留显存重开，再问一次
+            models_mod.timings_sink = self.brain.note_timings      # 每次答完新读了 / 写了多少：学他们聊天一句的真实工作量
             models_mod.think_cap = self.brain.think_cap            # 本机大脑写得慢：聊天少想 / 不想
             from . import context as context_mod
             context_mod.local_budget = self.brain.context_chars    # 本机大脑读得慢：发给它的内容少一点
@@ -555,6 +556,9 @@ class AppState:
     # ----- 他能等多久（patience.py）：每一轮记下用了多久、他什么反应
     def turn_begin(self) -> None:
         self._turn = {"t0": time.time(), "tools": False, "judged": False}
+        if self.brain is not None:
+            with contextlib.suppress(Exception):
+                self.brain.turn_begin()             # 从这里开始记这一句模型新读了 / 写了多少
 
     def turn_step(self, kind: str) -> None:
         if self._turn is not None and kind == "tool_call":

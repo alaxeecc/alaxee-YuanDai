@@ -1848,3 +1848,89 @@ def test_context_is_never_overfilled_even_before_speed_is_known(env):
     b.tick()
     assert b.speed_now() is None
     assert b.context_chars() == int((lb.FIT_CTX - b._reserve()) * lb.CHARS_PER_TOKEN)   # 以前默认 4.8 万字，可能超过 32K
+
+
+# ---------------------------------------------------------------- #87：一句话按他们聊天的真实工作量算，不按“读 1500、写 150”
+def test_the_brain_hears_how_much_each_answer_read_and_wrote():
+    from yuandai import models as m
+    got = []
+
+    def handler(req):
+        lines = [{"choices": [{"delta": {"content": "好"}}]},
+                 {"choices": [], "timings": {"cache_n": 9000, "prompt_n": 12000, "prompt_ms": 63000.0,
+                                             "predicted_n": 400, "predicted_ms": 50000.0}}]
+        body = "".join(f"data: {json.dumps(x)}\n\n" for x in lines) + "data: [DONE]\n\n"
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+    old = m.timings_sink
+    m.timings_sink = got.append
+    try:
+        s = Settings(base_url="http://127.0.0.1:8091/v1", model="yuandai-brain", api_key="x")
+        c = OpenAICompatibleClient(s, transport=httpx.MockTransport(handler))
+        out = m.chat_with(c, [{"role": "user", "content": "hi"}], None, lambda t: None)
+        assert out["content"] == "好" and "_timings" not in out
+        assert got and got[0]["prompt_n"] == 12000
+        s2 = Settings(base_url="https://api.deepseek.com/v1", model="deepseek-chat", api_key="x")
+        m.chat_with(OpenAICompatibleClient(s2, transport=httpx.MockTransport(handler)), [{"role": "user", "content": "hi"}],
+                    None, lambda t: None)
+        assert len(got) == 1                                              # 云端的不算
+    finally:
+        m.timings_sink = old
+
+
+def test_a_turn_is_judged_by_what_their_chat_really_takes(env):
+    """11/29 他截图：测速说一句 27 秒（按读 1500、写 150 算），实际聊天每句 130 秒，她却说“你等得起”。"""
+    b, h, popen = make(env, speed=lambda args: (190.0, 8.0))
+    b.patience_fn = lambda: 120.0
+    b.tick()
+    h["idle"] = True
+    b.tick()
+    h["idle"] = False
+    assert b.work() == lb.WORK and not b.too_slow()
+    first = b.measured(b.model["path"])["turn"]
+    b.note_timings({"prompt_n": 99999, "predicted_n": 1})                 # 没在回答他（后台的事）：不算
+    for _ in range(3):
+        b.turn_begin()
+        b.note_timings({"cache_n": 9000, "prompt_n": 11000, "prompt_ms": 58000.0, "predicted_n": 300, "predicted_ms": 37000.0})
+        b.note_timings({"cache_n": 20000, "prompt_n": 2000, "prompt_ms": 10500.0, "predicted_n": 200, "predicted_ms": 25000.0})
+        b.note_turn(135.0)
+    assert b.work() == (13000, 500)
+    turn = b.measured(b.model["path"])["turn"]
+    assert turn > first * 3 and turn > 120 and b.too_slow()              # 按真实的量算：他等不起
+    ct = b.chat_turns()
+    assert round(ct["read_s"]) == 68 and round(ct["write_s"]) == 62 and ct["other_s"] == 4.5
+    assert ct["read_n"] == 13000 and ct["cache_n"] == 20000 and ct["write_n"] == 500
+    info = b.info()
+    assert info["work_learned"] and info["work"] == [13000, 500] and info["measured_turn"] == turn
+    row = next(r for r in b.models() if r["using"])
+    assert row["turn"] == turn
+
+
+def test_a_model_partly_in_ram_also_tries_reading_it_in_instead_of_mapping(env):
+    popen = LogPopen()
+    b, h, _ = make(env, popen=popen, speed=lambda args: (100.0, 12.0 if "--no-mmap" in args else 9.0))
+    b._caps = {}
+    b.runner = lambda cmd: DEVICES if "--list-devices" in cmd else HELP + " --no-mmap"
+    b.tick()
+    h["idle"] = True
+    for _ in range(3):
+        b.tick()
+    assert b.profile.mmap is False and "--no-mmap" in popen.calls[-1]
+    assert "模型读进内存" in b.profile.name()
+
+
+def test_the_checkup_says_when_ram_is_tight_and_who_uses_it(env):
+    b, h, _ = make(env, popen=LogPopen())
+    b.tick()
+    G = 1024 ** 3
+    raw = json.loads(gpu_json(9.9, [("chrome", 1.0)]))
+    raw["mem"] = [{"pid": 4242, "name": "llama-server", "mem": 5 * G}, {"pid": 7, "name": "msedge", "mem": int(3.2 * G)},
+                  {"pid": 8, "name": "UnrealEditor", "mem": 9 * G}, {"pid": 9, "name": "tiny", "mem": 1000}]
+    b.gpu_mem_fn = lambda: json.dumps(raw)
+    b.ram_free_fn = lambda: 0.8
+    b.placement["cpu_gb"] = 1.0                                           # 她自己的那部分算成空的：一共 1.8 GB
+    b.gpu_check()
+    assert [o["name"] for o in b.gpu_mem["ram_top"]] == ["她的模型（llama.cpp）", "Edge 浏览器", "UE 编辑器"]
+    up = b.checkup()
+    line = next(x for x in up["found"] if x.startswith("内存只空着"))
+    assert "Edge 浏览器 3.2 GB" in line and "UE 编辑器 9 GB" in line and "她的模型（llama.cpp）" not in line
+    assert any("内存很紧" in t for t in up["todo"])
