@@ -231,6 +231,7 @@ def test_system_prompt_is_identical_between_turns_so_cache_works(tmp_path):
     first, second = llm.calls
     assert first[0] == second[0]                                     # 系统提示一样
     assert "说明" in first[0]["content"] and "她在看书" not in first[0]["content"]
-    assert second[1] == {"role": "user", "content": "早"}           # 上一轮记的是原话，不带背景
+    # 上一轮发的样子原封不动（连当时附的背景）：发给模型的开头只往后加长，引擎接着上次读到的地方读（2026-11-17）
+    assert second[1] == first[1] and "团子" in second[1]["content"]
     assert second[-1]["content"].startswith("猫呢\n\n【此刻的背景") and "她在浇花" in second[-1]["content"]
-    assert "团子" in second[-1]["content"]
+    assert "团子" not in second[-1]["content"]                       # 附过的记忆不再重复（还在窗口里）

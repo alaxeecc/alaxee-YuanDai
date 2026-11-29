@@ -247,8 +247,9 @@ def wait_for_foreground(limit: float = BACKGROUND_WAIT) -> float:
     return time.monotonic() - t0
 
 
-def with_progress(fn: Callable[[int, int, float], None] | None, call: Callable[[], Any]) -> Any:
-    """call 里发给本机大脑的请求：它读提示读到哪了（读完了几个字、一共几个、用了几秒）交给 fn。
+def with_progress(fn: Callable[..., None] | None, call: Callable[[], Any]) -> Any:
+    """call 里发给本机大脑的请求：它读提示读到哪了（这次要读的读完了几个词、一共几个、用了几秒；
+    fn 收四个参数的话，第四个是前面上次读过、直接接着用的词数）交给 fn。
     本机模型读一长段提示可能要一两分钟，这期间什么都不输出——有了这个界面能显示“正在读 45%”。"""
     prev = getattr(_think, "progress", None)
     _think.progress = fn
@@ -258,7 +259,7 @@ def with_progress(fn: Callable[[int, int, float], None] | None, call: Callable[[
         _think.progress = prev
 
 
-def current_progress() -> Callable[[int, int, float], None] | None:
+def current_progress() -> Callable[..., None] | None:
     return getattr(_think, "progress", None)
 
 
@@ -725,10 +726,16 @@ class OpenAICompatibleClient:
             if isinstance(prog, dict) and current_progress() is not None:
                 try:
                     total, cache = int(prog.get("total") or 0), int(prog.get("cache") or 0)
-                    current_progress()(int(prog.get("processed") or 0) - cache, max(total - cache, 0),
-                                       float(prog.get("time_ms") or 0) / 1000)
+                    args = (int(prog.get("processed") or 0) - cache, max(total - cache, 0),
+                            float(prog.get("time_ms") or 0) / 1000)
                 except (TypeError, ValueError):
-                    pass
+                    args = None
+                if args is not None:
+                    fn = current_progress()
+                    try:
+                        fn(*args, cache)             # 第四个：前面多少个词上次读过、这次直接接着用（缓存）
+                    except TypeError:
+                        fn(*args)
             for ch in chunk.get("choices") or []:
                 delta = ch.get("delta") or {}
                 thought = delta.get("reasoning_content") or delta.get("reasoning")

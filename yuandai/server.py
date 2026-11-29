@@ -198,6 +198,7 @@ class AppState:
         self.environ = environ  # 测试时传入；None 表示用真实环境变量
         self.lock = threading.Lock()
         self.busy = False
+        self.taking_added = False            # 打字聊天的这一轮还收不收他补充的话（/api/chat/add）
         self.stop_event = threading.Event()
         self.agent: Agent | None = None
         self.memory: FileMemoryService | pc.CloudMemoryService | None = None
@@ -2131,7 +2132,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.get("/api/history")
     def history():
-        return {"messages": st.agent.history, "chat_id": st.chat_id, "share_last": st.sharer.last_id if st.sharer else 0}
+        msgs = [{k: v for k, v in m.items() if k != "context"} for m in st.agent.history]   # 当时附的背景只给她看
+        return {"messages": msgs, "chat_id": st.chat_id, "share_last": st.sharer.last_id if st.sharer else 0}
 
     @app.get("/api/feed")
     def feed(after: int = 0, visible: bool = True, tab: str = ""):
@@ -2205,6 +2207,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             if st.busy:
                 raise HTTPException(409, "远黛还在回答上一条")
             st.busy = True
+            st.taking_added = log_input is not None     # 打字聊天：她做着的时候他可以补充（/api/chat/add）
             st.stop_event.clear()
         agent = st.agent
         q: queue.Queue = queue.Queue()
@@ -2233,10 +2236,15 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 if log_input is not None:
                     agent.log_turn(log_input, result.answer, result)
                     st.keeper.poke()
-                q.put(_done_event(result, t0))
+                with st.lock:                        # 从这里起补充的话不收了（网页自己留着，答完一起发）
+                    st.taking_added = False
+                    unread = list(getattr(result, "unread", None) or []) + agent._left_unread()
+                q.put({**_done_event(result, t0), "unread": unread})
             except Exception as e:  # noqa: BLE001
                 q.put({"type": "done", "ok": False, "answer": "", "error": f"{type(e).__name__}: {e}"})
             finally:
+                with st.lock:
+                    st.taking_added = False
                 st.turn_end(None)                # 出错了：这一轮不算数
                 with contextlib.suppress(Exception):
                     st.face.chat_done(answer, gesture)
@@ -2285,6 +2293,20 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return _stream_job(lambda agent, on_step, stop: agent.chat(text, on_step=on_step, should_stop=stop,
                                                                     images=images or None,
                                                                     files=[str(f) for f in files] or None), text)
+
+    @app.post("/api/chat/add")
+    def chat_add(body: ChatIn):
+        """她还在回答 / 做事时他又说了一句：不打断她。她在做好几步的事，下一步之前就看到；
+        只是在回一句话的，答完由网页接着发给她（done 里的 unread）。她已经快答完、不收了：409，网页自己留着答完再发。"""
+        text = body.message.strip()
+        if not text:
+            raise HTTPException(422, "说点什么")
+        with st.lock:
+            if not (st.busy and getattr(st, "taking_added", False)):
+                raise HTTPException(409, "她刚好答完，等一下接着发")
+            st.agent.add_while_busy(text)
+        st.note_user()
+        return {"ok": True}
 
     @app.post("/api/files")
     def file_upload(body: FileIn):

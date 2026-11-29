@@ -277,3 +277,102 @@ class EarlierNotes:
         data = data or {}
         with self._lock:
             self.notes, self.upto, self.sig = str(data.get("notes") or ""), int(data.get("upto") or 0), str(data.get("sig") or "")
+
+
+# ---------------------------------------------------------------- 每句话附的“此刻的背景”：只附新的（2026-11-17）
+# 以前每句话都把整段背景（几点了、她在做什么、几十条相关的记忆……几千字）附在他这句话后面，下一句就把它拿掉、
+# 换上新的一整段。这样发给模型的开头每句都在他上一句那里就和上次不一样了：本机模型（尤其 Qwen3.6 这种
+# 一部分层是“循环”的混合模型，缓存只能从存过档的地方接着用）常常只能从头整段重读——他看到的就是
+# 每句话都“正在读你们的对话和她记得的事 45%（8192/18122）”，几十秒。
+# 现在：附过的背景跟着那句话留在对话里（发给模型的样子和当时一模一样），新的一句只附“新的和变了的”：
+# 前面附过、原样还在窗口里的段落和记忆不再重复。发给模型的内容只在后面加长，前面一个字都不变，
+# 引擎能接着上次读到的地方读，只读这一句和新的背景。
+# “他对你的要求（这次回答前逐条对照）”每句都附：它要紧挨着要回答的地方才管用（见 memory.format_memory_prompt）。
+# 附过的背景以后也拿掉：滑出窗口的话不带了；窗口里留的背景超过 CONTEXT_KEEP 字时从最早的拿掉一半。
+KEEP_ALWAYS = ("## 他对你的要求（",)   # 只有后台挑出的“他对你的要求”（几条）；一般的喜好照样只附新的
+CONTEXT_KEEP = 12000     # 窗口里留着的背景一共最多这么多字；超了从最早的拿掉，拿到一半（一次多拿点，之后好几轮不用再动）
+SAME_AS_BEFORE = "（前面几句话后面附过的背景照样有效，这里只写新的和变了的；前后不一样的，以这次的为准。）"
+
+
+def seen_context(recent: list[dict]) -> str:
+    """窗口里还留着的、以前附过的背景（拼在一起，用来查哪些已经给过了）。"""
+    return "\n".join(str(m.get("context") or "") for m in recent if m.get("role") == "user" and m.get("context"))
+
+
+def trim_contexts(earlier: list[dict], recent: list[dict], keep: int = CONTEXT_KEEP) -> int:
+    """滑出窗口的话不再带背景（不发给模型了，也不用存着）；窗口里的背景太多时从最早的拿掉，拿到 keep 的一半。
+    直接改对话记录里的那几条（下次发的样子要和这次一样）。返回拿掉了几段。"""
+    n = 0
+    for m in earlier:
+        if m.pop("context", None) is not None:
+            n += 1
+    held = [m for m in recent if m.get("context")]
+    total = sum(len(str(m["context"])) for m in held)
+    if total > keep:
+        for m in held:
+            if total <= keep // 2:
+                break
+            total -= len(str(m.pop("context")))
+            n += 1
+    return n
+
+
+def _sections(text: str) -> list[str]:
+    """背景按段分开：空行分段，段里再按“## ”标题分开。"""
+    out: list[str] = []
+    for block in text.split("\n\n"):
+        cur: list[str] = []
+        for line in block.split("\n"):
+            if line.startswith("## ") and cur:
+                out.append("\n".join(cur))
+                cur = []
+            cur.append(line)
+        if cur:
+            out.append("\n".join(cur))
+    return [s for s in out if s.strip()]
+
+
+def _fresh_section(sec: str, seen_lines: set[str]) -> str:
+    """一段里的条目（“- ”开头）前面给过的去掉；一组条目全给过了，连它前面的说明一起去掉。"""
+    lines = sec.split("\n")
+    groups: list[tuple[list[str], list[str]]] = []      # (说明, 条目)
+    for line in lines:
+        item = line.startswith("- ")
+        if not groups or (not item and groups[-1][1]):
+            groups.append(([], []))
+        (groups[-1][1] if item else groups[-1][0]).append(line)
+    out: list[str] = []
+    for i, (head, items) in enumerate(groups):
+        if not items:
+            out += head
+            continue
+        new = [x for x in items if x not in seen_lines]
+        if new:
+            out += head + new
+    # 只剩标题和说明、没有一条新的：整段不要
+    if not any(x.startswith("- ") for x in out) and any(x.startswith("- ") for x in lines):
+        return ""
+    return "\n".join(out)
+
+
+def fresh_background(text: str, seen: str) -> str:
+    """这句话要附的背景里，去掉前面附过、还在窗口里的（seen：seen_context 的结果）。一样都没去掉就原样返回。"""
+    if not text or not seen:
+        return text
+    seen_lines = {x for x in seen.split("\n") if x.strip()}
+    out, dropped = [], False
+    for sec in _sections(text):
+        if any(k in sec.split("\n", 1)[0] for k in KEEP_ALWAYS):
+            out.append(sec)
+            continue
+        if sec in seen:
+            dropped = True
+            continue
+        new = _fresh_section(sec, seen_lines)
+        if new != sec:
+            dropped = True
+        if new:
+            out.append(new)
+    if not dropped:
+        return text
+    return "\n\n".join([SAME_AS_BEFORE] + out) if out else ""

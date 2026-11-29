@@ -761,13 +761,16 @@ function showReading(turn, ev) {
   }
   const pct = Math.min(100, Math.round((ev.done / Math.max(ev.total, 1)) * 100));
   const left = ev.left != null && ev.done < ev.total ? `，还要约 ${ev.left} 秒` : "";
+  // 单位是模型的“词”（一个汉字大约算一个），不是字；前面上次读过的直接接着用，这里只算这次要新读的
+  const reused = ev.reused > 0 ? `前面 ${ev.reused} 个词上次读过，` : "";
   turn.readingEl.textContent = ev.done >= ev.total
-    ? `读完了（${ev.total} 个字，用了 ${Math.round(ev.seconds)} 秒），开始想`
-    : `正在读你们的对话和她记得的事：${pct}%（${ev.done}/${ev.total} 个字${left}）`;
+    ? `读完了（${reused}新读 ${ev.total} 个词，用了 ${Math.round(ev.seconds)} 秒），开始想`
+    : `正在读${ev.reused > 0 ? "新的部分" : "你们的对话和她记得的事"}：${pct}%（${reused}这次要读 ${ev.total} 个词，读了 ${ev.done}${left}）`;
 }
 
 function handleEvent(turn, ev) {
   if (ev.type === "reading") { showReading(turn, ev); return; }
+  if (ev.type === "added") { markAdded(ev.text, "她看到了"); return; }
   if (turn.readingEl) { turn.readingEl.remove(); turn.readingEl = null; }
   if (ev.type === "reasoning") {
     const m = $("#messages");
@@ -866,9 +869,36 @@ function setRunning(on) {
   applyIcon(themeNow());
   $("#switch-btn").disabled = on;
   if (on) closeSwitcher();
-  $("#send").hidden = on;
   $("#stop").hidden = !on;
-  $("#input").disabled = on;
+  // 她回答的时候也能接着打字：发出去的是“补充”，不打断她（她在做好几步的事，下一步就看到；只是回一句话的，答完接着回）
+  $("#send").title = on ? "补充（不打断她：做事时下一步就看到，回话时答完接着回你）" : "发送（Enter）";
+  $("#input").placeholder = on ? "她在回答…想补充可以直接打字，发出去不会打断她" : "和远黛说点什么…";
+}
+
+// 她回答时他补充的话：[{text, note}]；done 里的 unread（她没来得及看的）和发晚了的（她刚好答完）答完一起接着发
+let addedNotes = [];
+let addedLater = [];
+function markAdded(text, how) {
+  const a = addedNotes.find((x) => x.text === text && !x.done);
+  if (!a) return;
+  a.note.textContent = how;
+  if (how === "她看到了") a.done = true;
+}
+async function sendAdded(text) {
+  if (pendingImages.length || pendingFiles.length) return toast("图片和文件等她答完再发", true);
+  addUser(text, false);
+  const rows = document.querySelectorAll("#messages .msg.user");
+  const note = el("div", "added-note", "补充 · 不打断她，她会接着看到");
+  rows[rows.length - 1].classList.add("has-added");
+  rows[rows.length - 1].append(note);
+  addedNotes.push({ text, note, done: false });
+  $("#input").value = ""; autoGrow();
+  try {
+    await api("/api/chat/add", { message: text });
+  } catch (e) {
+    addedLater.push(text);                 // 她刚好答完、不收了：答完接着发
+    note.textContent = "补充 · 她答完这句就接着回你";
+  }
 }
 
 async function streamTurn(url, body, turn) {
@@ -897,7 +927,7 @@ async function streamTurn(url, body, turn) {
         for (const line of chunk.split("\n")) {
           if (!line.startsWith("data: ")) continue;
           const ev = JSON.parse(line.slice(6));
-          if (ev.type === "done") gotDone = true;
+          if (ev.type === "done") { gotDone = true; turn.unread = ev.unread || []; turn.endedOk = !!ev.ok; }
           setThinking(turn, ev.type !== "done");
           handleEvent(turn, ev);
         }
@@ -911,12 +941,23 @@ async function streamTurn(url, body, turn) {
     setRunning(false);
     $("#input").focus();
     loadChats(); refreshCostLine(); loadTaskBadge();
+    // 她回话时他补充的、她还没来得及看的：接着发给她（被停下 / 没答成的，连原来那句一起，不然她不知道在补充什么）
+    const more = [...(turn.unread || []), ...addedLater];
+    addedLater = [];
+    for (const a of addedNotes) if (!a.done && more.includes(a.text)) a.note.textContent = "补充 · 她接着回这句";
+    addedNotes = [];
+    if (more.length) {
+      const text = (turn.endedOk || !turn.goal ? "" : turn.goal + "\n") + more.join("\n");
+      const next = addAssistant();
+      next.goal = text;
+      streamTurn("/api/chat", { message: text, images: [], files: [] }, next);
+    }
   }
 }
 
 async function send(text) {
   text = text.trim();
-  if (running) return;
+  if (running) { if (text) sendAdded(text); return; }
   if (pendingImages.some((p) => !p.name) || pendingFiles.some((p) => !p.path)) return toast("还在传，稍等一下", true);
   const images = pendingImages.map((p) => p.name);
   const files = pendingFiles.map((p) => p.path);
