@@ -372,6 +372,8 @@ class AppState:
                                        idle=lambda: not self.busy and self.idle_for() >= lb.TUNE_IDLE,
                                        busy=lambda: bool(self.busy), **kw)
             lb.CURRENT = self.brain
+            from . import models as models_mod
+            models_mod.local_trouble = self.brain.handle_trouble   # 本机大脑显存不够：让它多留显存重开，再问一次
         if self.world_hub is not None:
             self.world_hub.world.retry_soon()   # 换了模型/设置：上次没想成的，马上再想（不等 10 分钟）
 

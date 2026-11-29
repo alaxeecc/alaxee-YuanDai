@@ -89,6 +89,8 @@ QUIZ = [
     ("只回答城市名，不要别的：中国的首都是哪座城市？", False, ("北京", "beijing")),
     ("只回答一个数字，不要别的：一个星期有几天？", False, ("7", "七")),
 ]
+LEAN_MARGIN = {0: 1024, 1: 2560, 2: 4096, 3: 6144}   # 每级给别的程序留多少显存（MiB；llama.cpp --fit 默认留 1024）
+MEMORY_ERROR = re.compile(r"outofdevicememory|out of memory|failed to allocate|unable to allocate|cudamalloc failed", re.I)
 GLITCH_LIMIT = 2           # 聊天里发现几次“把上一句又说一遍”就换稳妥的设置
 
 BENCH_TEXT = ("远黛住在上海外滩边上的一间小公寓里，窗外是黄浦江和陆家嘴的灯。她每天早上七点半醒，先看一眼手机里他发来的消息，"
@@ -145,11 +147,14 @@ class Profile:
     vision: bool = True
     minimal: bool = False          # 引擎太老：只用最基本的参数
     safe: bool = False             # 稳妥模式：一路、不共用缓存、缓存不压缩（自检发现回答不对时用）
+    lean: int = 0                  # 显存留多少余地：0 默认；1/2/3 越来越多（运行中显存不够过就加一级）
 
     def name(self) -> str:
         parts = ["MTP" if self.mtp else "普通", f"{self.parallel} 路", f"批 {self.ubatch}"]
         if self.safe:
             parts.append("稳妥")
+        if self.lean:
+            parts.append(f"多留显存 {LEAN_MARGIN[min(self.lean, 3)] // 1024} GB")
         if self.minimal:
             parts.append("基本参数")
         return "·".join(parts)
@@ -743,7 +748,7 @@ def _build_no(p: Path) -> int:
 def parse_caps(help_text: str) -> dict:
     """从 llama-server --help 看这个引擎认哪些参数。"""
     h = help_text or ""
-    return {"fit": "--fit-ctx" in h, "kv_unified": "--kv-unified" in h, "mtp": "draft-mtp" in h,
+    return {"fit": "--fit-ctx" in h, "fit_target": "--fit-target" in h, "kv_unified": "--kv-unified" in h, "mtp": "draft-mtp" in h,
             "mmproj": "--mmproj" in h, "cache_reuse": "--cache-reuse" in h, "flash": "--flash-attn" in h,
             "template_kwargs": "--chat-template-kwargs" in h, "known": bool(h.strip())}
 
@@ -823,6 +828,9 @@ class LocalBrain:
         self._pending_fix = ""                   # 等她说完这句再换的设置
         self.selftest: dict = {}                 # 最近一次自检
         self.switched = ""                       # 上一个模型为什么用不了、换成了哪个（设置页看）
+        self.memory_note = ""                    # 运行中显存不够过（设置页看）
+        self._oom_at = 0.0
+        self._log_pos = 0
         self.processes = processes or model_processes
         self.hardware_fn = hardware
         self.roots = roots or (lambda: default_roots([self.root / "models"]))
@@ -1267,6 +1275,8 @@ class LocalBrain:
             prof = replace(prof, mtp=False, parallel=2)
         if rec.get("safe") and not prof.safe:
             prof = replace(prof, safe=True)
+        if int(rec.get("lean") or 0) > prof.lean:
+            prof = replace(prof, lean=int(rec["lean"]))
         return prof
 
     def _rec(self) -> dict:
@@ -1301,6 +1311,16 @@ class LocalBrain:
             return f"模型带 MTP（{where}），实测关着更快"
         return f"模型带 MTP（{where}），这次没开起来，用的普通模式"
 
+    def gpu_layers(self, prof: Profile) -> int:
+        """引擎太老没有 --fit 时，自己算放多少层进显卡：整个放得下就全放，放不下按比例（以前一律 999，大模型必定撑爆显存）。"""
+        hw = self.hardware()
+        vram, gb = float(hw.get("vram_gb") or 0), float(self.model.get("gb") or 0)
+        blocks = int(self.model.get("blocks") or 0)
+        room = vram - LEAN_MARGIN[min(prof.lean, 3)] / 1024 - 1.5          # 1.5 GB 给上下文缓存和计算
+        if not vram or not gb or not blocks or gb <= room:
+            return 999
+        return max(0, int(blocks * room / gb))
+
     def command(self, prof: Profile) -> list[str]:
         c = self.conf()
         caps = self.caps()
@@ -1314,15 +1334,17 @@ class LocalBrain:
                 cmd += ["-c", str(c.ctx)]
             elif caps.get("fit"):
                 cmd += ["--fit", "on", "--fit-ctx", str(FIT_CTX)]   # 显存怎么分交给它；上下文至少 32K
+                if prof.lean and caps.get("fit_target"):
+                    cmd += ["--fit-target", str(LEAN_MARGIN[min(prof.lean, 3)])]   # 给别的程序多留点显存
             else:
-                cmd += ["-c", str(FIT_CTX), "-ngl", "999"]
-            parallel = 1 if prof.safe else prof.parallel
+                cmd += ["-c", str(FIT_CTX), "-ngl", str(self.gpu_layers(prof))]
+            parallel = 1 if (prof.safe or prof.lean >= 2) else prof.parallel
             cmd += ["-np", str(parallel)]
             if parallel > 1 and caps.get("kv_unified"):
                 cmd += ["--kv-unified"]
             if caps.get("flash", True):
                 cmd += ["-fa", "on"]
-            cmd += ["-b", "2048", "-ub", str(prof.ubatch)]
+            cmd += ["-b", "2048", "-ub", str(512 if prof.lean >= 3 else prof.ubatch)]
             if not prof.safe:                  # 稳妥模式：缓存不压缩、不挪用
                 cmd += ["-ctk", "q8_0", "-ctv", "q8_0"]
                 if caps.get("cache_reuse", True):
@@ -1406,6 +1428,7 @@ class LocalBrain:
         self._args_used = cmd
         self._close_log()
         log = self._log = open(self.log_path, "w", encoding="utf-8", errors="replace")  # noqa: SIM115
+        self._log_pos = 0
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
             # 引擎放在自己的文件夹里运行（Windows 上它旁边的 dll 才找得到）
@@ -1495,7 +1518,9 @@ class LocalBrain:
         """这种设置第一次开起来时自检一次。没过：MTP 开着就关掉 MTP；不然换稳妥模式；都试过了就照常用、说明情况。
         返回 False = 换了设置正在重开。"""
         rec = self._rec()
-        name = json.dumps(asdict(self.profile), sort_keys=True) if self.profile else ""
+        # 只是多留了显存（lean）不算新设置：不用再自检一遍
+        name = json.dumps({k: v for k, v in asdict(self.profile).items() if k != "lean"}, sort_keys=True) \
+            if self.profile else ""
         checked = rec.setdefault("checked", {})
         if not self.profile or name in checked:
             return True
@@ -1538,6 +1563,57 @@ class LocalBrain:
             self.stop(STARTING)
             self.profile = nxt
             self._launch()
+        return False
+
+    # ---------- 运行中显存不够（别的程序后来占了显卡）：多留余地重开 ----------
+    def _new_log(self) -> str:
+        """运行记录里上次看过之后新写的部分。"""
+        try:
+            with open(self.log_path, "rb") as f:
+                f.seek(0, 2)
+                end = f.tell()
+                if end < self._log_pos:
+                    self._log_pos = 0
+                f.seek(self._log_pos)
+                data = f.read(min(end - self._log_pos, 2 * 1024 ** 2))
+                self._log_pos = end
+            return data.decode("utf-8", "replace")
+        except OSError:
+            return ""
+
+    def out_of_memory(self, detail: str = "") -> bool:
+        """显存不够了：记下来（下次开也多留），多留一级显存马上重开（模型这时已经什么都答不了，不用等她说完）。
+        返回 False = 刚处理过（几十秒内又报一次，是同一次的）。"""
+        if time.time() - self._oom_at < 45:
+            return False
+        self._oom_at = time.time()
+        rec = self._rec()
+        lean = min(int(rec.get("lean") or 0) + 1, 3)
+        rec["lean"] = lean
+        rec["oom"] = int(rec.get("oom") or 0) + 1
+        self._save_state()
+        self.glitches = (self.glitches + [{"kind": "oom", "detail": detail[:80], "at": time.time()}])[-10:]
+        self.memory_note = (f"运行中显存不够了（{rec['oom']} 次；多半是别的程序后来占了显卡），"
+                            f"现在给别的程序多留 {LEAN_MARGIN[lean] // 1024} GB 显存"
+                            + ("；还不够的话，关掉占显卡的程序（UE、画图软件……）" if lean >= 3 else ""))
+        self.note = "显存不够了，多留点显存重新开"
+        self.stop()
+        self._restarts.clear()
+        self._start_bg()
+        return True
+
+    def handle_trouble(self, url: str, text: str) -> bool:
+        """models.py 收到本机大脑的报错时问一下：显存不够 → 多留显存重开，等它好了返回 True（她会再问一次）。"""
+        if (url or "").rstrip("/") != self.url or not MEMORY_ERROR.search(text or ""):
+            return False
+        self.out_of_memory(text)
+        deadline = time.time() + START_TIMEOUT
+        while time.time() < deadline:
+            if self.status == READY and self.proc is not None and self.proc.poll() is None:
+                return True
+            if self.status in (FAILED, OFF, YIELDED):
+                return False
+            time.sleep(0.5)
         return False
 
     def glitch(self, kind: str, detail: str = "") -> None:
@@ -1705,6 +1781,9 @@ class LocalBrain:
             self.status = OFF
         alive = self.proc is not None and self.proc.poll() is None
         if alive:
+            if self.status == READY and MEMORY_ERROR.search(self._new_log()):
+                self.out_of_memory("运行记录里有 ErrorOutOfDeviceMemory")
+                return self.status
             if self.status == READY and self._pending_fix and not self.busy():
                 self.note = f"刚才回答不对劲，{self._pending_fix}"
                 self._pending_fix = ""
@@ -1809,7 +1888,8 @@ class LocalBrain:
                 "mmproj": self.extras.get("mmproj", ""),
                 "can_mtp": self.can_mtp() if self.model else False,
                 "has_mtp": self.has_mtp() if self.model else False,
-                "mtp_reason": self.mtp_reason(), "switched": self.switched,
+                "mtp_reason": self.mtp_reason(), "switched": self.switched, "memory": self.memory_note,
+                "lean": int(rec.get("lean") or 0),
                 "selftest": self.selftest or None,
                 "safe": bool(rec.get("safe")), "broken": rec.get("broken", ""),
                 "glitches": len([g for g in self.glitches if time.time() - g["at"] < 86400]),

@@ -3537,6 +3537,7 @@ function renderBrain(b) {
     facts.append(brainFact("怎么跑", bits.join(" · ")));
   }
   if (b.switched) facts.append(brainFact("换了模型", b.switched));
+  if (b.memory) facts.append(brainFact("显存", b.memory));
   if (b.mtp_reason) facts.append(brainFact("MTP", b.mtp_reason));
   const st = b.selftest;
   if (st) facts.append(brainFact("自检", st.ok ? (st.error ? "没做完（" + st.error + "），先照常用" : "答对了几道小题，回答正常")

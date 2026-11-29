@@ -18,7 +18,7 @@ from yuandai.agent import needs_thought
 from yuandai.config import Settings
 from yuandai.models import OpenAICompatibleClient, thinking
 
-HELP = ("--fit [on|off] --fit-ctx N --kv-unified --flash-attn --mmproj FILE --cache-reuse N "
+HELP = ("--fit [on|off] --fit-ctx N --fit-target MiB0,MiB1 --kv-unified --flash-attn --mmproj FILE --cache-reuse N "
         "--chat-template-kwargs STRING --spec-type [none,draft-simple,draft-mtp,ngram-mod]")
 DEVICES = "Available devices:\n  Vulkan0: AMD Radeon RX 9060 XT (16304 MiB, 15800 MiB free)\n"
 
@@ -600,6 +600,71 @@ def test_selftest_failing_with_nothing_else_keeps_the_model(env):
     b.tick()
     assert b.status == lb.READY and b.model["path"] == str(env["model"]) and b.info()["broken"]
     assert b.why_bad({"path": str(env["model"])}) == ""
+
+
+OOM_LOG = ("ggml_vulkan: Device memory allocation of size 1802240 failed.\n"
+           "ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory\n"
+           "E srv  update_slots: decode() failed: vk::Device::allocateMemory: ErrorOutOfDeviceMemory\n")
+
+
+def test_running_out_of_vram_mid_chat_restarts_with_more_room(env):
+    b, h, popen = make(env)
+    b.tick()
+    assert b.status == lb.READY and "--fit-target" not in popen.calls[-1]
+    quizzed = b._fake["quiz"]
+    with open(b.log_path, "a", encoding="utf-8") as f:                # 别的程序后来占了显存：解码时分配失败
+        f.write(OOM_LOG)
+    b.tick()
+    cmd = popen.calls[-1]
+    assert b.status == lb.READY and cmd[cmd.index("--fit-target") + 1] == "2560"
+    assert "显存不够" in b.info()["memory"] and b.info()["lean"] == 1
+    assert b._fake["quiz"] == quizzed                                     # 只是多留显存：不用再自检
+    n = len(popen.calls)
+    b.tick()
+    b.tick()
+    assert len(popen.calls) == n                                          # 新的运行记录里没有错：不再重开
+    b.stop()
+    b.start()                                                             # 记住了：下次也多留
+    assert "--fit-target" in popen.calls[-1]
+
+
+def test_a_failed_request_waits_for_the_restart_and_asks_again(env):
+    b, h, popen = make(env)
+    b.tick()
+    assert b.handle_trouble("http://example.com/v1", OOM_LOG) is False   # 不是她的本机大脑
+    assert b.handle_trouble(b.url, "500 别的错") is False
+    assert b.handle_trouble(b.url, OOM_LOG) is True and b.status == lb.READY
+    assert "--fit-target" in popen.calls[-1]
+    assert b.out_of_memory("again") is False                              # 同一次的错，几十秒内不重复处理
+
+
+def test_models_retry_once_after_the_brain_fixed_itself(monkeypatch):
+    from yuandai import models as m
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(500, json={"error": {"message": "decode() failed: vk::Device::allocateMemory: ErrorOutOfDeviceMemory"}})
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "好"}}]})
+    fixed = []
+    monkeypatch.setattr(m, "local_trouble", lambda url, text: fixed.append(url) or True)
+    s = Settings(base_url="http://127.0.0.1:8091/v1", model="yuandai-brain", api_key="x")
+    c = OpenAICompatibleClient(s, transport=httpx.MockTransport(handler))
+    assert c.chat([{"role": "user", "content": "hi"}])["content"] == "好"
+    assert len(calls) == 2 and fixed == ["http://127.0.0.1:8091/v1"]
+    assert "显存不够" in m.explain_error("模型接口返回 500: ErrorOutOfDeviceMemory")
+
+
+def test_old_engine_without_fit_does_not_put_every_layer_on_a_too_small_card(env):
+    b, h, popen = make(env)
+    b.runner = lambda cmd: DEVICES if "--list-devices" in cmd else "--mmproj FILE --flash-attn"
+    b._caps.clear()
+    b.model = {"path": str(env["model"]), "gb": 21.3, "blocks": 40}
+    assert b.gpu_layers(lb.Profile()) == int(40 * (15.9 - 1 - 1.5) / 21.3)
+    assert b.gpu_layers(lb.Profile(lean=2)) < b.gpu_layers(lb.Profile())
+    b.model = {"path": str(env["model"]), "gb": 9.0, "blocks": 40}
+    assert b.gpu_layers(lb.Profile()) == 999                              # 整个放得下：全放
 
 
 def test_size_labels():
