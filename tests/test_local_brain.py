@@ -516,6 +516,92 @@ def test_a_name_that_does_not_match_the_file_size_is_not_trusted():
     assert 20 < a["total"] < 35 and not a["counted"]
 
 
+ARCH_LOG = ("llama_model_loader: loaded meta data with 40 key-value pairs\n"
+            "llama_model_load: error loading model: error loading model architecture: unknown model architecture: 'inkling2'\n"
+            "llama_model_load_from_file_impl: failed to load model\n")
+
+
+def test_load_errors_are_told_apart():
+    assert lb.load_error(ARCH_LOG)[0] == "arch" and "inkling2" in lb.load_error(ARCH_LOG)[1]
+    assert lb.load_error("ggml_vulkan: Device memory allocation of size 9000 failed.\nErrorOutOfDeviceMemory")[0] == "oom"
+    assert lb.load_error("llama_model_load: error loading model: missing tensor 'blk.3.ffn_up.weight'")[0] == "corrupt"
+    assert lb.load_error("clip_init: failed to load mmproj\nerror loading model")[0] == ""     # 看图文件的问题：少开一样就行
+    assert lb.load_error("error: MTP failed")[0] == ""
+
+
+def test_engine_knows_which_architectures_it_supports(tmp_path):
+    exe = tmp_path / "e" / lb.exe_name()
+    exe.parent.mkdir()
+    exe.write_bytes(b"x")
+    assert lb.engine_knows(exe, "inkling2") is None                    # 看不出来：照常试
+    (exe.parent / "libllama.so").write_bytes(b"\0junk\0llama\0qwen2\0qwen35moe\0gemma3\0")
+    assert lb.engine_knows(exe, "qwen35moe") is True and lb.engine_knows(exe, "inkling2") is False
+    assert lb.engine_knows(exe, "qwen") is False                         # 要整个名字对上（到结尾）
+
+
+def with_inkling(env):
+    return real_gguf(env["tmp"] / "models" / "Inkling-2-Mini-Uncensored-AD-Q4_K.gguf", 16.5, arch="inkling2",
+                     label="196B-A3.1B", name="Inkling 2 Mini")
+
+
+def test_a_model_the_engine_cannot_load_is_skipped_for_the_next_one(env, monkeypatch):
+    ink = with_inkling(env)
+    popen = Popen(fail=lambda cmd: ARCH_LOG if str(ink) in cmd else "")
+    b, h, _ = make(env, popen=popen)
+    got = []
+    monkeypatch.setattr(b, "download_engine", lambda wait=False: got.append(1) or {})
+    b.tick()
+    assert popen.calls[0][popen.calls[0].index("-m") + 1] == str(ink)  # 先试了能力最强的
+    assert b.status == lb.READY and b.model["path"] == str(env["model"])   # 加载不了：自己换下一个
+    assert len(popen.calls) == 2 and got == [1]                          # 引擎不认：顺便去下新引擎
+    assert "Inkling" in b.info()["switched"] and "换用" in b.info()["switched"]
+    rows = {r["name"]: r for r in b.info()["models"]}
+    assert rows[ink.name]["verdict"] == "broken" and "inkling2" in rows[ink.name]["why"]
+    b.restart()
+    assert all(c[c.index("-m") + 1] != str(ink) for c in popen.calls[2:])   # 记住了：不再试
+    # 引擎换了（更新了）：再给它一次机会
+    exe = env["engine"] / lb.exe_name()
+    exe.write_text("new")
+    import os
+    os.utime(exe, (time.time() + 100, time.time() + 100))
+    assert b.why_bad({"path": str(ink)}) == ""
+
+
+def test_engine_that_does_not_know_the_architecture_is_not_even_tried(env, monkeypatch):
+    ink = with_inkling(env)
+    (env["engine"] / "libllama.so").write_bytes(b"\0llama\0qwen2\0qwen35moe\0")
+    b, h, popen = make(env)
+    monkeypatch.setattr(b, "download_engine", lambda wait=False: {})
+    b.tick()
+    assert b.status == lb.READY and all(c[c.index("-m") + 1] != str(ink) for c in popen.calls)
+    rows = {r["name"]: r for r in b.info()["models"]}
+    assert rows[ink.name]["verdict"] == "broken" and "不认" in rows[ink.name]["why"]
+
+
+def test_a_pinned_model_that_cannot_load_says_so_plainly(env, monkeypatch):
+    ink = with_inkling(env)
+    popen = Popen(fail=lambda cmd: ARCH_LOG)
+    b, h, _ = make(env, popen=popen, gguf=str(ink))
+    monkeypatch.setattr(b, "download_engine", lambda wait=False: {})
+    b.tick()
+    assert b.status == lb.FAILED and "你指定的" in b.error and "inkling2" in b.error and len(popen.calls) == 1
+
+
+def test_selftest_failing_on_every_setting_moves_to_another_model(env):
+    ink = with_inkling(env)
+    b, h, popen = make(env, broken=lambda args: str(ink) in args)
+    b.tick()
+    assert b.status == lb.READY and b.model["path"] == str(env["model"])
+    assert "自检答不对" in b.why_bad({"path": str(ink)})
+
+
+def test_selftest_failing_with_nothing_else_keeps_the_model(env):
+    b, h, popen = make(env, broken=lambda args: True, mtp=False)
+    b.tick()
+    assert b.status == lb.READY and b.model["path"] == str(env["model"]) and b.info()["broken"]
+    assert b.why_bad({"path": str(env["model"])}) == ""
+
+
 def test_size_labels():
     assert lb._size_b("35B-A3B") == (35.0, 3.0)
     assert lb._size_b("Qwen2.5-0.5B-Instruct")[0] == 0.5

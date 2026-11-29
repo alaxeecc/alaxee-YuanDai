@@ -537,7 +537,7 @@ def assess(f: dict, hw: dict) -> dict:
             "bpw": round(bpw, 1), "fits": room <= 0 or gb <= room, "not_chat": not_chat, "counted": counted}
 
 
-def rank_models(found: list[dict], hw: dict, exclude=()) -> list[dict]:
+def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], str] | None = None) -> list[dict]:
     """找到的模型各打个分、写上为什么用 / 不用，最好的排第一（verdict == "best"）。
     规则：能对话、放得下、不太慢的里面，先要能力够（不小于 MIN_ABILITY、不低于最强的那个的六成），
     再看够不够快（够快就不再比速度），最后比能力；MTP 只在前面都差不多时加分。"""
@@ -550,10 +550,13 @@ def rank_models(found: list[dict], hw: dict, exclude=()) -> list[dict]:
             continue
         a = assess(info, hw)
         row = {**info, **a}
+        broken = bad(row) if bad else ""
         if str(Path(f["path"])).lower() in ex:
             row.update(verdict="excluded", why="你设了不让她用")
         elif a["not_chat"]:
             row.update(verdict="no", why=a["not_chat"])
+        elif broken:
+            row.update(verdict="broken", why=broken)
         elif not a["fits"]:
             row.update(verdict="no", why=f"太大，这台电脑放不下（{info.get('gb')} GB）")
         elif a["speed"] and a["speed"] < TOO_SLOW:
@@ -582,13 +585,71 @@ def rank_models(found: list[dict], hw: dict, exclude=()) -> list[dict]:
                 good[0]["why"] = f"电脑上只有小模型（约 {good[0]['total']:g}B），能力偏弱，建议下载推荐的模型"
             for r in good[1:]:
                 r["why"] = r["why"] or ("备选：比她用的那个慢" if key(r)[1] < key(good[0])[1] else "备选：能力比她用的那个弱一点")
-    order = {"best": 0, "ok": 1, "slow": 2, "weak": 3, "excluded": 4, "no": 5, "bad": 6}
+    order = {"best": 0, "ok": 1, "slow": 2, "weak": 3, "broken": 4, "excluded": 5, "no": 6, "bad": 7}
     return sorted(rows, key=lambda r: (order.get(r["verdict"], 9), -float(r.get("ability") or 0)))
 
 
-def pick_model(found: list[dict], hw: dict, exclude=()) -> dict | None:
+# ---------------------------------------------------------------- 引擎认不认这种模型、加载失败是为什么
+_engine_cache: dict[tuple, bytes | None] = {}
+
+
+def _engine_blob(server: Path) -> bytes | None:
+    """引擎的程序文件（llama.dll / libllama.so，静态编译的就是 llama-server 本身）的内容，用来查它认识哪些模型架构。"""
+    try:
+        d = Path(server).parent
+        libs = [p for p in d.iterdir() if p.is_file() and re.fullmatch(r"(lib)?llama\.(dll|so(\.\d+)*|dylib)", p.name.lower())]
+        files = libs + [Path(server)]
+        key = tuple((str(p), p.stat().st_size, int(p.stat().st_mtime)) for p in files)
+    except OSError:
+        return None
+    if key in _engine_cache:
+        return _engine_cache[key]
+    blob = b""
+    for p in files:
+        try:
+            if p.stat().st_size < 200 * 1024 ** 2:
+                blob += p.read_bytes()
+        except OSError:
+            pass
+    # 确认真的是 llama.cpp：常见架构名都在里面才算数，不然“不知道”
+    ok = all(b"\0" + a + b"\0" in blob for a in (b"llama", b"qwen2"))
+    _engine_cache[key] = blob if ok else None
+    return _engine_cache[key]
+
+
+def engine_knows(server: Path | None, arch: str) -> bool | None:
+    """这个引擎认不认识这种模型架构（llama.cpp 把认识的架构名写在程序里）。None = 看不出来（照常试）。"""
+    if not server or not arch:
+        return None
+    blob = _engine_blob(Path(server))
+    if blob is None:
+        return None
+    # 只要求“名字 + 结尾的 0”：编译器可能把短字符串合并进长字符串的末尾，前面不一定是 0——宁可当成认识，也不误判
+    return (arch.encode() + b"\0") in blob
+
+
+def load_error(tail: str) -> tuple[str, str]:
+    """引擎退出时的运行记录 → (哪一类, 大白话)。类别：arch 引擎不认这种模型 / oom 内存不够 / corrupt 文件坏了或格式对不上 /
+    load 别的加载失败 / "" 看不出是模型的问题。"""
+    low = (tail or "").lower()
+    m = re.search(r"unknown (?:model )?architecture:? *'([^']+)'", tail or "", re.I)
+    if m:
+        return "arch", f"现在的引擎不认这种模型（{m.group(1)}），要更新的引擎"
+    side = "mmproj" in low or "clip" in low or "spec" in low or "draft" in low
+    if re.search(r"outofdevicememory|out of memory|failed to allocate|unable to allocate|cudamalloc failed|"
+                 r"not enough memory|erroroutofhostmemory", low):
+        return "oom", "显存 / 内存不够放这个模型"
+    if re.search(r"missing tensor|wrong number of tensors|tensor data is not within|invalid magic|"
+                 r"failed to read|unexpectedly reached end of file|tensor '.*' has wrong shape", low) and not side:
+        return "corrupt", "模型文件不完整，或者格式和引擎对不上"
+    if re.search(r"error loading model|failed to load model|llama_model_load: error", low) and not side:
+        return "load", "引擎加载不了这个模型"
+    return "", ""
+
+
+def pick_model(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], str] | None = None) -> dict | None:
     """在找到的模型里挑一个：能力够的里面挑够快的（不是光挑最快的——小模型快但弱）。"""
-    best = next((r for r in rank_models(found, hw, exclude) if r["verdict"] == "best"), None)
+    best = next((r for r in rank_models(found, hw, exclude, bad) if r["verdict"] == "best"), None)
     return best
 
 
@@ -761,6 +822,7 @@ class LocalBrain:
         self.glitches: list[dict] = []           # 聊天里发现的“把上一句又说一遍”
         self._pending_fix = ""                   # 等她说完这句再换的设置
         self.selftest: dict = {}                 # 最近一次自检
+        self.switched = ""                       # 上一个模型为什么用不了、换成了哪个（设置页看）
         self.processes = processes or model_processes
         self.hardware_fn = hardware
         self.roots = roots or (lambda: default_roots([self.root / "models"]))
@@ -1048,7 +1110,8 @@ class LocalBrain:
         ex = {str(Path(x)).lower() for x in c.exclude}
         for f in self.foreign():
             p = Path(f["model"])
-            if p.is_file() and str(p).lower() not in ex and self._strong_enough(p):
+            if p.is_file() and str(p).lower() not in ex and self._strong_enough(p) \
+                    and not self.why_bad({"path": str(p), **read_gguf(p)}):
                 self._state["model"] = str(p)
                 self._state["pick_v"] = PICK_V
                 if f.get("exe") and find_server(Path(f["exe"])):
@@ -1057,11 +1120,12 @@ class LocalBrain:
                 return {"path": str(p), "name": p.name, "source": f"{f['app']} 正在用的", **read_gguf(p)}
         last = self._state.get("model")
         if (last and Path(last).is_file() and str(Path(last)).lower() not in ex
-                and self._state.get("pick_v") == PICK_V):
+                and self._state.get("pick_v") == PICK_V and not self.why_bad({"path": last, **read_gguf(Path(last))})):
             self._scan_bg()                          # 设置页要列出电脑上所有模型：后台找
             return {"path": last, "name": Path(last).name, "source": "她挑的", **read_gguf(Path(last))}
         self._scan()
-        best = pick_model(self.found, self.hardware(), c.exclude)
+        best = pick_model(self.found, self.hardware(), c.exclude, self.why_bad)
+        self._maybe_newer_engine()
         if best:
             self._state["model"] = best["path"]
             self._state["pick_v"] = PICK_V
@@ -1082,6 +1146,83 @@ class LocalBrain:
             return
         threading.Thread(target=self._scan, daemon=True, name="brain-scan").start()
 
+    # ---------- 用不了的模型：引擎不认、加载失败、自检答不对（记下来，换下一个；换了引擎 / 文件再试） ----------
+    def why_bad(self, row: dict) -> str:
+        """这个模型现在为什么用不了（空 = 可以试）。"""
+        path = str(row.get("path", ""))
+        engine = self.engine_path()
+        knows = engine_knows(engine, str(row.get("arch") or "")) if row.get("arch") else None
+        if knows is False:
+            return f"现在的引擎{self._engine_label()}不认这种模型（{row.get('arch')}），要更新的引擎"
+        rec = (self._state.get("bad") or {}).get(path)
+        if not rec:
+            return ""
+        same_file = rec.get("size") == _size(path)
+        same_engine = rec.get("engine") == str(engine or "") and rec.get("engine_mtime") == _mtime(engine)
+        if rec.get("kind") == "corrupt" and same_file:
+            return f"上次加载失败：{rec.get('why')}"
+        if not (same_file and same_engine):
+            return ""                                  # 换了引擎 / 文件：再试一次
+        if rec.get("kind") == "start" and time.time() - float(rec.get("at", 0)) > 6 * 3600:
+            return ""                                  # “怎么都起不来”可能是一时的（显卡被占着）：过几个小时再试
+        return f"上次自检答不对：{rec.get('why')}" if rec.get("kind") == "quiz" else f"上次加载失败：{rec.get('why')}"
+
+    def _engine_label(self) -> str:
+        e = self.engine_path()
+        b = _build_no(e) if e else 0
+        return f"（b{b}）" if b else ""
+
+    def _maybe_newer_engine(self) -> None:
+        """有模型因为引擎太老用不了：自己下新引擎（一天最多一次；他指定了引擎就不动）。"""
+        if self.conf().engine or self.job.get("running"):
+            return
+        if not any(engine_knows(self.engine_path(), str(read_gguf(Path(f["path"])).get("arch") or "")) is False
+                   for f in self.found[:50]):
+            return
+        if time.time() - float(self._state.get("arch_engine_at", 0)) < 86400:
+            return
+        self._state["arch_engine_at"] = time.time()
+        self._save_state()
+        self.download_engine()
+
+    def _model_failed(self, kind: str, why: str) -> bool:
+        """这个模型用不了：记下来，换下一个能用的开起来（返回 True = 已经换了、正在开）。"""
+        path = str(self.model.get("path", ""))
+        engine = self.engine_path()
+        if path:
+            self._state.setdefault("bad", {})[path] = {"kind": kind, "why": why, "size": _size(path), "at": time.time(),
+                                                       "engine": str(engine or ""), "engine_mtime": _mtime(engine)}
+            if self._state.get("model") == path:
+                self._state.pop("model", None)
+            self._save_state()
+        if kind == "arch" and not self.conf().engine and not self.job.get("running"):
+            self._state["arch_engine_at"] = time.time()
+            self.download_engine()                    # 引擎太老：下新的（下好了这个模型会再试）
+        name = self.model.get("name") or Path(path).name
+        if self.conf().gguf:
+            self.status = FAILED
+            self.error = f"你指定的 {name} 加载不了：{why}。可以在“自己指定”里清空模型文件，让她挑别的"
+            return False
+        self._switches = getattr(self, "_switches", 0) + 1
+        if self._switches > 3:
+            self.status = FAILED
+            self.error = f"连着换了几个模型都加载不了（最后是 {name}：{why}），可能是引擎或显卡驱动的问题，看下面的运行记录"
+            return False
+        self.model = {}
+        self._scan_done = bool(self.found)
+        if not self.prepare():
+            if kind in ("start", "quiz", "oom") and path:
+                self._state.get("bad", {}).pop(path, None)     # 没有别的可换：不拉黑它，下次还试
+                self._state["model"] = path
+                self._save_state()
+            self.status = FAILED
+            self.error = f"{name} 加载不了（{why}），电脑上也没有别的能用的模型"
+            return False
+        self.note = self.switched = f"{name} 加载不了（{why}），换用了 {self.model.get('name')}"
+        self.profile = self.initial_profile()
+        self._launch()
+        return self.proc is not None
+
     def _strong_enough(self, p: Path) -> bool:
         """别的程序正在用的模型：能力够才接手它（LocModel 里开着个小模型时，她用电脑上更强的那个）。"""
         self._scan()
@@ -1095,7 +1236,7 @@ class LocalBrain:
         if not self.found:
             return []
         hw = self.hardware()
-        rows = rank_models(self.found, hw, self.conf().exclude)
+        rows = rank_models(self.found, hw, self.conf().exclude, self.why_bad)
         using = self.model.get("path", "")
         out = []
         for r in rows:
@@ -1284,9 +1425,14 @@ class LocalBrain:
             if proc is None or proc is not self.proc:
                 return
             if proc.poll() is not None:
-                tail = self.log_tail(40)
-                if "error loading model" in tail and "mmproj" not in tail.lower() and "spec" not in tail.lower():
-                    self.status, self.error = FAILED, "模型文件读不了（可能没下完或损坏）"
+                tail = self.log_tail(60)
+                kind, why = load_error(tail)
+                if kind in ("arch", "corrupt", "load"):     # 模型本身的问题：少开几样也没用，换模型
+                    with self._lock:
+                        if self._model_failed(kind, why):
+                            proc = self.proc
+                            deadline = time.time() + START_TIMEOUT
+                            continue
                     return
                 nxt = next_fallback(self.profile) if self.profile else None
                 if nxt is not None:                       # 起不来：少开一样再试
@@ -1296,8 +1442,12 @@ class LocalBrain:
                         self._launch()
                     proc = self.proc
                     continue
-                self.status = FAILED
-                self.error = "引擎退出了：" + (tail.splitlines()[-1] if tail else f"退出码 {proc.returncode}")
+                with self._lock:                              # 什么设置都起不来：换个模型试试
+                    if self._model_failed(kind or "start", why or "怎么设置都起不来：" + (
+                            tail.strip().splitlines()[-1][:120] if tail.strip() else f"退出码 {proc.returncode}")):
+                        proc = self.proc
+                        deadline = time.time() + START_TIMEOUT
+                        continue
                 return
             try:
                 with self._http(2) as http:
@@ -1308,6 +1458,8 @@ class LocalBrain:
                         deadline = time.time() + START_TIMEOUT
                         continue
                     self.status, self.note = READY, ""
+                    self._switches = 0
+                    self._state.setdefault("good", {})[self.model.get("path", "")] = time.time()
                     self._remember_works()
                     return
             except httpx.HTTPError:
@@ -1367,8 +1519,19 @@ class LocalBrain:
             nxt = replace(self.profile, safe=True)
         self._save_state()
         if nxt is None:
-            rec["broken"] = why                     # 都试过了还答不对：照常用，设置页说清楚
+            rec["broken"] = why                     # 都试过了还答不对：换别的模型；没别的就照常用，设置页说清楚
             self._save_state()
+            if not self.conf().gguf:
+                keep = dict(self.model)
+                with self._lock:
+                    self.stop(STARTING)
+                    if self._model_failed("quiz", why):
+                        return False
+                    if self.proc is None:               # 没有别的模型：重新开回这个，照常用
+                        self.model, self.status, self.error, self.note = keep, STARTING, "", ""
+                        self.extras = sidecars(Path(keep["path"]))
+                        self._launch()
+                        return False
             return True
         self.note = f"自检没过（{why}），换“{nxt.name()}”再开"
         with self._lock:
@@ -1411,6 +1574,7 @@ class LocalBrain:
         self.stop()
         self._restarts.clear()
         self._retry_at = 0.0
+        self._switches = 0
         self.model = {}
         self._scan_done = False
         self._hw = None
@@ -1645,7 +1809,7 @@ class LocalBrain:
                 "mmproj": self.extras.get("mmproj", ""),
                 "can_mtp": self.can_mtp() if self.model else False,
                 "has_mtp": self.has_mtp() if self.model else False,
-                "mtp_reason": self.mtp_reason(),
+                "mtp_reason": self.mtp_reason(), "switched": self.switched,
                 "selftest": self.selftest or None,
                 "safe": bool(rec.get("safe")), "broken": rec.get("broken", ""),
                 "glitches": len([g for g in self.glitches if time.time() - g["at"] < 86400]),
@@ -1658,6 +1822,13 @@ class LocalBrain:
                 "hardware": {k: hw.get(k) for k in ("gpu", "vram_gb", "ram_gb")} if hw else {},
                 "recommend": recommend(hw) if hw and not self.model else None,
                 "job": dict(self.job), "found": len(self.found), "models": self.models(), "log": self.log_tail(20), "args": self._args_used}
+
+
+def _size(p) -> int:
+    try:
+        return Path(p).stat().st_size if p else 0
+    except OSError:
+        return 0
 
 
 def _mtime(p: Path | None) -> int:
