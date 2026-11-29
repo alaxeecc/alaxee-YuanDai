@@ -91,11 +91,12 @@ QUIZ = [
 ]
 LEAN_MARGIN = {0: 1024, 1: 2560, 2: 4096, 3: 6144}   # 每级给别的程序留多少显存（MiB；llama.cpp --fit 默认留 1024）
 MEMORY_ERROR = re.compile(r"outofdevicememory|out of memory|failed to allocate|unable to allocate|cudamalloc failed", re.I)
-TURN_BAD = 40.0            # 实测一句平常的话要这么多秒以上：没法用，不等他走开，马上换个模型试
+TURN_BAD = 40.0            # 不知道他能等多久时（没接 patience）：一句平常的话要这么多秒以上算太慢
+DOCTOR_GAP = 12 * 3600     # 同一个问题自己想办法，隔这么久才再想一次（想过的办法和结果都记着）
+DOCTOR_PER_DAY = 4
 # llama-server 每答完一次在运行记录里写的速度（真实聊天的，比测速更说明问题）
 LIVE_PROMPT = re.compile(r"prompt eval time\s*=\s*[\d.]+\s*ms\s*/\s*(\d+)\s*tokens.*?([\d.]+)\s*tokens per second")
 LIVE_EVAL = re.compile(r"(?<!prompt )eval time\s*=\s*[\d.]+\s*ms\s*/\s*(\d+)\s*tokens.*?([\d.]+)\s*tokens per second")
-THINK_SECONDS = 20.0       # 聊天时最多想这么多秒（按实测写字速度换算成字数）
 GLITCH_LIMIT = 2           # 聊天里发现几次“把上一句又说一遍”就换稳妥的设置
 
 BENCH_TEXT = ("远黛住在上海外滩边上的一间小公寓里，窗外是黄浦江和陆家嘴的灯。她每天早上七点半醒，先看一眼手机里他发来的消息，"
@@ -868,6 +869,9 @@ class LocalBrain:
         self._preparing = False
         self._scan_done = False
         self._retry_at = 0.0
+        self.patience_fn: Callable[[], float] | None = None   # 他聊天时能等多少秒（patience.py，从他的反应学的）
+        self.advisor: Callable[[str], str] | None = None      # 规则解决不了时，问谁想办法（brain_doctor.py）
+        self.advice: dict = {}                                # 最近一次自己想的办法（设置页看）
         self._state = self._load_state()
 
     # ---------- 记下来的东西（选了哪个模型、哪种设置最快、引擎多久查过） ----------
@@ -1156,7 +1160,7 @@ class LocalBrain:
     def _slow_and_replaceable(self, path: str) -> bool:
         """上次挑的实测太慢（一句要 TURN_BAD 秒以上），而且按实测重新排有别的能力够的模型排在前面。"""
         real = self.live(path) or self.measured(path)
-        if not real or float(real.get("turn") or 0) <= TURN_BAD:
+        if not real or float(real.get("turn") or 0) <= self.wait_ok():
             return False
         self._scan()
         best = pick_model(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured)
@@ -1273,6 +1277,7 @@ class LocalBrain:
                         "total": r.get("total"), "active": r.get("active"), "mtp": bool(r.get("mtp")),
                         "quant": r.get("quant", ""), "bpw": r.get("bpw"), "counted": bool(r.get("counted")),
                         "speed": r.get("speed"), "verdict": r["verdict"], "why": r.get("why", ""),
+                        "ability": r.get("ability"),
                         "using": bool(using) and str(Path(r["path"])).lower() == str(Path(using)).lower()})
         return out
 
@@ -1851,21 +1856,29 @@ class LocalBrain:
         path = self.model.get("path", "") if self.model else ""
         return (self.live(path) or self.measured(path)) if path else None
 
+    def wait_ok(self) -> float:
+        """他聊天时大概愿意等多少秒（从他的反应学的，patience.py）；没接上就按 TURN_BAD。"""
+        try:
+            return float(self.patience_fn()) if self.patience_fn else TURN_BAD
+        except Exception:  # noqa: BLE001
+            return TURN_BAD
+
     def context_chars(self) -> int | None:
-        """发给模型的内容最多多少字：按实测读的速度，新读一遍不超过两分钟左右（读得慢的电脑，长提示要读好几分钟）。
-        None = 不知道多快 / 够快，按默认。"""
+        """发给模型的内容最多多少字：万一要整段重读（换了话题、缓存被挤掉），也不超过他能等的两倍时间。
+        None = 不知道多快，按默认。"""
         real = self.speed_now()
         if not real or not real.get("read"):
             return None
-        return max(16000, min(48000, int(float(real["read"]) * 150)))
+        return max(16000, min(48000, int(float(real["read"]) * self.wait_ok() * 2 * 1.5)))   # 一个 token 约 1.5 个字
 
     def think_cap(self) -> int | None:
-        """聊天时最多想多少个字：按现在这个模型实测的写字速度，想 THINK_SECONDS 秒；太慢（每秒不到 6 个字）就别想了。"""
+        """聊天时最多想多少个字（token）：他能等的时间，减去不想直接答要的时间，剩下的按实测写字速度换成字数；
+        剩不下几秒就别想了。"""
         real = self.speed_now()
         if not real or not real.get("write"):
             return None
-        w = float(real["write"])
-        return 0 if w < 6 else int(w * THINK_SECONDS)
+        room = self.wait_ok() - float(real.get("turn") or 0)
+        return 0 if room < 3 else int(room * float(real["write"]))
 
     def slow_info(self) -> dict:
         """设置页“太慢”那一行：一句多少秒、还有没有能换的、别的程序占了多少显存。"""
@@ -1881,7 +1894,7 @@ class LocalBrain:
 
     def too_slow(self) -> bool:
         real = self.speed_now()
-        return bool(real and float(real.get("turn") or 0) > TURN_BAD)
+        return bool(real and float(real.get("turn") or 0) > self.wait_ok())
 
     def measured(self, path: str) -> dict | None:
         """这个模型在现在的引擎上实测过的最好成绩 {"write", "read", "turn"}（没测过 = None）。"""
@@ -1960,6 +1973,132 @@ class LocalBrain:
         finally:
             self.tuning = False
 
+    # ---------- 规则解决不了：自己想办法（brain_doctor.py） ----------
+    def problem_now(self) -> str:
+        """现在有没有规则管不了的问题（大白话；空 = 没有）。"""
+        if self.status == FAILED and self.error:
+            return f"本机大脑开不起来：{self.error}"
+        if not self.model.get("path"):
+            return ""
+        if self.status == READY and self.too_slow() and self.trial_target() is None:
+            real = self.speed_now() or {}
+            return (f"太慢：一句平常的话约 {real.get('turn', 0):.0f} 秒（读每秒 {real.get('read')}、写每秒 {real.get('write')} 个 token），"
+                    f"他大概只能等 {self.wait_ok():.0f} 秒；能换的模型都试过了 / 没有能力够的")
+        rec = self._rec()
+        if int(rec.get("lean") or 0) >= 3 and time.time() - float(rec.get("oom_at") or 0) < 3600:
+            return "显存不够：已经给别的程序留到最多（6 GB），一小时内还是报显存不够"
+        if len([g for g in self.glitches if time.time() - g["at"] < 3600]) >= 3:
+            return "回答不对劲：一小时内三次以上把上一句又说一遍（换了稳妥模式也没好）"
+        return ""
+
+    def _doctor_due(self, problem: str) -> bool:
+        if self.advisor is None or not problem:
+            return False
+        sig = problem.split("：", 1)[0]
+        past = self._state.get("doctor") or []
+        day = [p for p in past if time.time() - float(p.get("at", 0)) < 86400]
+        if len(day) >= DOCTOR_PER_DAY:
+            return False
+        return not any(p.get("sig") == sig and time.time() - float(p.get("at", 0)) < DOCTOR_GAP for p in past)
+
+    def consult(self, problem: str) -> dict:
+        """把情况写清楚交给 advisor，按它的判断一件件试（试了量、不好就撤回），结果记下来。"""
+        from . import brain_doctor
+        entry = {"at": time.time(), "sig": problem.split("：", 1)[0], "problem": problem[:200],
+                 "diagnosis": "", "results": [], "tell_him": ""}
+        self._state.setdefault("doctor", []).append(entry)
+        self._state["doctor"] = self._state["doctor"][-10:]
+        self._save_state()
+        self.tuning = True
+        try:
+            self.note = "遇到规则解决不了的问题，自己在想办法"
+            try:
+                plan = brain_doctor.parse(self.advisor(brain_doctor.ask_prompt(self, problem)))
+            except Exception as e:  # noqa: BLE001
+                plan = {"diagnosis": "", "actions": [], "tell_him": ""}
+                entry["results"].append(f"想办法时出错：{str(e)[:80]}")
+            entry["diagnosis"], entry["tell_him"] = plan["diagnosis"], plan["tell_him"]
+            for act in plan["actions"]:
+                try:
+                    entry["results"].append(self._apply(act))
+                except Exception as e:  # noqa: BLE001
+                    entry["results"].append(f"{act.get('do')} 出错：{str(e)[:80]}")
+                self._save_state()
+            self.advice = dict(entry)
+            self._save_state()
+            return entry
+        finally:
+            self.note = ""
+            self.tuning = False
+
+    def _apply(self, act: dict) -> str:
+        """做一件 advisor 挑的事；都是能撤回的：试了量速度，比原来好才留下。返回一句结果。"""
+        do = act.get("do")
+        if do == "switch_model":
+            want = str(Path(str(act.get("path") or ""))).lower()
+            rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured)
+            row = next((r for r in rows if str(Path(r["path"])).lower() == want), None)
+            if row is None or row["verdict"] in ("no", "bad", "excluded", "broken"):
+                return f"没换：{Path(want).name or '?'} 不能用（{(row or {}).get('why') or '列表里没有'}）"
+            if self.model.get("path") and str(Path(self.model["path"])).lower() == want:
+                return "没换：就是现在这个"
+            ok = self.try_model(row, urgent=True)
+            return f"换成 {row.get('name') or Path(row['path']).name}" + ("：更快，留下了" if ok else "：没更快，换回来了")
+        if do == "try_settings":
+            if self.profile is None:
+                return "没试：模型没开着"
+            ch = {}
+            if act.get("parallel") in (1, 2):
+                ch["parallel"] = int(act["parallel"])
+            if isinstance(act.get("vision"), bool):
+                ch["vision"] = act["vision"] and bool(self.extras.get("mmproj"))
+            if act.get("ubatch") in (256, 512, 1024, 2048, 4096):
+                ch["ubatch"] = int(act["ubatch"])
+            if isinstance(act.get("mtp"), bool):
+                ch["mtp"] = act["mtp"] and self.can_mtp()
+            if act.get("lean") in (0, 1, 2, 3):
+                ch["lean"] = int(act["lean"])
+            prof = replace(self.profile, **ch)
+            if prof == self.profile:
+                return "没试：和现在的设置一样"
+            return self._try_profile(prof)
+        if do == "update_engine":
+            if self.conf().engine:
+                return "没下：引擎是他指定的"
+            self.download_engine()
+            return "开始下载最新的引擎（下好了他不在时换上）"
+        return "这次先不改"
+
+    def _try_profile(self, prof: Profile) -> str:
+        base = self.profile
+        # 拿同一种测法比：现在这种设置没测过就先测一次（真实聊天的速度和测速的提示长短不一样，不能直接比）
+        before = next((r for r in reversed(self._rec().get("results") or [])
+                       if r.get("profile") == asdict(base) and not r.get("failed") and r.get("turn")), None)
+        if before is None and self.status == READY:
+            try:
+                before = self.bench()
+                self._rec().setdefault("results", []).append({"profile": asdict(base), **before})
+            except Exception:  # noqa: BLE001
+                before = None
+        before = before or {}
+        self.stop()
+        self.start(wait=True, prof=prof)
+        one = None
+        if self.status == READY and self.profile == prof:
+            try:
+                one = self.bench()
+                self._rec().setdefault("results", []).append({"profile": asdict(prof), **one})
+            except Exception:  # noqa: BLE001
+                one = None
+        if one and (not before.get("turn") or one["turn"] < float(before["turn"]) * 0.9):
+            self._rec()["best"] = asdict(prof)
+            self._save_state()
+            return f"试了“{prof.name()}”：一句约 {one['turn']:.0f} 秒（原来约 {before.get('turn', 0):.0f} 秒），留下了"
+        self.stop()
+        self.start(wait=True, prof=base)
+        self._save_state()
+        return f"试了“{prof.name()}”：" + (f"一句约 {one['turn']:.0f} 秒，没更快，改回去了" if one else "开不起来，改回去了")
+
     def tuned(self) -> bool:
         rec = (self._state.get("tune") or {}).get(self.tune_key()) or {}
         return bool(rec.get("done"))
@@ -1995,6 +2134,11 @@ class LocalBrain:
                 if cand is not None:                  # 实测没法用：不等他走开，现在就换个模型试
                     self._bg(lambda: self.try_model(cand, urgent=True))
                     return self.status
+            if self.status == READY and not self.busy() and not self.tuning and self.advisor is not None:
+                problem = self.problem_now()
+                if self._doctor_due(problem):         # 规则管不了：自己想办法
+                    self._bg(lambda: self.consult(problem))
+                    return self.status
             if (self.status == READY and not self.busy() and not self.tuning and self.profile
                     and getattr(self, "_launched_np", 1) > self.want_parallel(self.profile)):
                 self.note = "这个模型在这台电脑上慢：只开一路，聊天不和后台的事抢，读过的也不会被清掉"
@@ -2022,6 +2166,11 @@ class LocalBrain:
             return self.status
         if self.status == STARTING and self.proc is not None:
             return self.status
+        if self.status == FAILED and self.advisor is not None and not self.busy():
+            problem = self.problem_now()
+            if self._doctor_due(problem):             # 开不起来、规则都试过了：自己想办法
+                self._bg(lambda: self.consult(problem))
+                return self.status
         others = self.foreign()
         if others:                                   # LocModel 之类还开着：两个一起开显存不够，等它关
             names = "、".join(dict.fromkeys(f["app"] for f in others))
@@ -2117,6 +2266,7 @@ class LocalBrain:
                 "lean": int(rec.get("lean") or 0), "vram": self.vram or None,
                 "think_cap": self.think_cap() if self.model else None, "too_slow": self.too_slow(),
                 "slow": self.slow_info() if self.model and self.too_slow() else None,
+                "wait_ok": round(self.wait_ok()), "advice": self.advice or ((self._state.get("doctor") or [None])[-1]),
                 "selftest": self.selftest or None,
                 "safe": bool(rec.get("safe")), "broken": rec.get("broken", ""),
                 "glitches": len([g for g in self.glitches if time.time() - g["at"] < 86400]),

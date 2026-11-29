@@ -1143,7 +1143,11 @@ def test_slow_models_think_less_or_not_at_all(env):
     b.tick()
     assert b.think_cap() is None                                          # 不知道多快：不管
     b._state.setdefault("live", {})[b._live_key(b.model["path"])] = {"write": 25.0, "read": 400.0}
-    assert b.think_cap() == int(25 * lb.THINK_SECONDS)
+    turn = round(1500 / 400 + 150 / 25, 1)                                # 不想直接答要几秒
+    assert b.think_cap() == int((lb.TURN_BAD - turn) * 25)                # 他能等的减去答话的，剩下的时间用来想
+    b.patience_fn = lambda: 12.0                                          # 他是个急性子：剩不下几秒，不想
+    assert b.think_cap() == 0
+    b.patience_fn = None
     b._state["live"][b._live_key(b.model["path"])] = {"write": 4.0, "read": 89.0}
     assert b.think_cap() == 0 and b.too_slow() and b.info()["too_slow"]
 
@@ -1217,7 +1221,7 @@ def test_reading_speed_limits_how_much_is_sent(env):
     b.tick()
     assert b.context_chars() is None
     b._state.setdefault("live", {})[b._live_key(b.model["path"])] = {"write": 30.0, "read": 200.0}
-    assert b.context_chars() == 30000
+    assert b.context_chars() == int(200 * lb.TURN_BAD * 3)
 
     class L:
         local = True
@@ -1225,7 +1229,7 @@ def test_reading_speed_limits_how_much_is_sent(env):
     old = context.local_budget
     try:
         context.local_budget = b.context_chars
-        assert context.default_budget(L()) == 30000
+        assert context.default_budget(L()) == int(200 * lb.TURN_BAD * 3)
         L.settings = Settings(base_url="http://127.0.0.1:1234/v1", model="qwen", api_key="x")
         assert context.default_budget(L()) == context.DEFAULT_LOCAL      # 别的本机程序：不管
     finally:
@@ -1310,3 +1314,104 @@ def test_work_handed_to_another_thread_during_her_turn_does_not_wait_for_itself(
     how, _ = m.foreground_turn(lambda: wait_for(lambda: c.chat([{"role": "user", "content": "工具里问一下"}]), 30,
                                                 lambda: False))
     assert how == "ok" and sent and time.monotonic() - t0 < 5
+
+
+# ---------------------------------------------------------------- 他能等多久、规则管不了时自己想办法（#74）
+def test_patience_is_learned_from_how_he_reacts(tmp_path):
+    from yuandai.patience import Patience, sounds_impatient
+    p = Patience(tmp_path / "p.json")
+    assert p.seconds("chat") == 25.0 and p.seconds("task") == 150.0
+    p.observe("chat", 20, "nudged")                                       # 等了 20 秒就催了
+    assert p.seconds("chat") < 25 and p.info()["chat"]["impatient"] == 1
+    low = p.seconds("chat")
+    for _ in range(5):
+        p.observe("chat", 60, "quiet")                                    # 后来等一分钟也没说什么
+    assert p.seconds("chat") > low
+    assert Patience(tmp_path / "p.json").seconds("chat") == p.seconds("chat")   # 记住了
+    p.observe("chat", 1, "stopped")
+    assert p.seconds("chat") >= 8.0                                       # 不会低得离谱
+    assert sounds_impatient("怎么这么慢") and sounds_impatient("？？") and sounds_impatient("在吗")
+    assert not sounds_impatient("帮我查一下明天的天气") and not sounds_impatient("慢慢来，" + "不急" * 30)
+    assert not sounds_impatient("你慢慢想") and not sounds_impatient("从北京到上海要多久")
+
+
+def test_slowness_is_judged_against_his_patience(env):
+    b, h, popen = make(env)
+    b.tick()
+    b._state.setdefault("live", {})[b._live_key(b.model["path"])] = {"write": 20.0, "read": 300.0}
+    assert b.speed_now()["turn"] == 12.5 and not b.too_slow()
+    b.patience_fn = lambda: 10.0                                          # 他只能等 10 秒
+    assert b.too_slow() and b.think_cap() == 0
+
+
+def test_doctor_plan_parsing():
+    from yuandai import brain_doctor as d
+    plan = d.parse('<think>嗯</think>好的：{"diagnosis": "显存被占", "actions": [{"do": "try_settings", "vision": false}, '
+                   '{"x": 1}], "tell_him": "关掉 UE"} 以上')
+    assert plan["diagnosis"] == "显存被占" and plan["actions"] == [{"do": "try_settings", "vision": False}]
+    assert plan["tell_him"] == "关掉 UE"
+    assert d.parse("不知道")["actions"] == []
+
+
+def test_when_rules_run_out_she_works_out_a_fix_and_keeps_it_only_if_faster(env):
+    def speed(args):
+        ub = args[args.index("-ub") + 1] if "-ub" in args else "512"
+        return (900.0, 30.0) if ub == "2048" else (90.0, 7.0)
+    b, h, popen = make(env, speed=speed)
+    asked = []
+
+    def advisor(prompt):
+        asked.append(prompt)
+        return json.dumps({"diagnosis": "读长提示慢：批太小", "tell_him": "",
+                           "actions": [{"do": "try_settings", "ubatch": 2048},
+                                       {"do": "switch_model", "path": "/nope.gguf"}]}, ensure_ascii=False)
+    b.advisor = advisor
+    b.tick()
+    b._state.setdefault("live", {})[b._live_key(b.model["path"])] = {"write": 7.0, "read": 60.0}
+    assert "太慢" in b.problem_now()
+    b.tick()                                                              # 规则没别的办法了：自己想
+    assert asked and "## 电脑" in asked[0] and "## 现在用的" in asked[0] and "他能等多久" in asked[0]
+    adv = b.info()["advice"]
+    assert adv["diagnosis"] == "读长提示慢：批太小"
+    assert "留下了" in adv["results"][0] and "不能用" in adv["results"][1]
+    assert b.profile.ubatch == 2048 and b._rec()["best"]["ubatch"] == 2048
+    n = len(asked)
+    b.tick()
+    assert len(asked) == n                                                # 同一个问题半天内不重复想
+
+
+def test_a_fix_that_does_not_help_is_undone(env):
+    b, h, popen = make(env, speed=lambda args: (90.0, 7.0))
+    b.advisor = lambda prompt: json.dumps({"diagnosis": "试试关看图", "tell_him": "",
+                                           "actions": [{"do": "try_settings", "vision": False}]})
+    b.tick()
+    before = b.profile
+    b._state.setdefault("live", {})[b._live_key(b.model["path"])] = {"write": 7.0, "read": 60.0}
+    b.tick()
+    assert "改回去了" in b.info()["advice"]["results"][0]
+    assert b.profile == before and b.status == lb.READY
+    assert "--mmproj" in popen.calls[-1]                                  # 看图还开着
+    past = b._state["doctor"][-1]
+    assert past["results"] and past["diagnosis"] == "试试关看图"           # 记下来，下次想的时候看得到
+
+
+def test_the_app_learns_his_patience_from_stops_and_complaints(app_state):
+    st, c = app_state
+    assert st.patience is not None and st.brain.patience_fn() == 25.0
+    st.turn_begin()
+    st._turn["t0"] -= 20
+    st.turn_stopped()                                                     # 等了 20 秒按了停止
+    st.turn_end(None)
+    after_stop = st.patience.seconds("chat")
+    assert after_stop < 25.0
+
+    class R:
+        ok, tool_calls = True, 0
+    st.turn_begin()
+    st._turn["t0"] -= 15
+    st.turn_end(R())
+    st.heard("怎么这么慢")                                                # 刚答完就嫌慢
+    assert st.patience.seconds("chat") < after_stop
+    st.heard("好的谢谢")
+    info = c.get("/api/brain").json()
+    assert info["patience"]["chat"]["impatient"] == 2 and info["wait_ok"] == round(st.patience.seconds("chat"))
