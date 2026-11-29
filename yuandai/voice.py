@@ -146,7 +146,8 @@ class VoiceSettings:
     tts_model: str = ""
     # 他用自己找的声音做的（硅基流动）：[{"id": "speech:…", "name": "…"}]
     custom_voices: list = field(default_factory=list)
-    # 他按描述在本机做的声音（local_tts.design）：[{"id": "my-1a2b3c", "name": "…", "desc": "…", "seed": 123}]
+    # 他按描述在本机做的声音（local_tts.design）：[{"id": "my-1a2b3c", "name": "…", "desc": "…", "seed": 123,
+    #  "line": 参考录音念的话, "style": VoxCPM2 每句话带的语气}]
     local_voices: list = field(default_factory=list)
     turn_wait: str = DEFAULT_TURN_WAIT
     extra: dict = field(default_factory=dict)
@@ -166,7 +167,8 @@ class VoiceSettings:
         lv = raw.get("local_voices")
         if isinstance(lv, list):
             s.local_voices = [{"id": str(v["id"]), "name": str(v.get("name") or "我描述的声音").strip()[:30],
-                               "desc": str(v.get("desc") or "")[:200], "seed": int(v.get("seed") or 0)}
+                               "desc": str(v.get("desc") or "")[:200], "seed": int(v.get("seed") or 0),
+                               "line": str(v.get("line") or "")[:120], "style": str(v.get("style") or "")[:200]}
                               for v in lv if isinstance(v, dict) and lt.is_designed(str(v.get("id") or ""))
                               ][-LOCAL_VOICES_MAX:]
         if raw.get("turn_wait") in TURN_WAITS:
@@ -243,7 +245,7 @@ def _local_tts(tp: dict, s: VoiceSettings, env: dict[str, str], tts_state) -> di
     info = tts_state.info(voice) if tts_state is not None else {"ready": False, "why": "", "downloaded": False}
     if info.get("ready"):
         return {**out, "voice": info["voice"], "base_url": info["url"], "model": info["model"], "ref": info["ref"],
-                "ref_text": info["ref_text"], "extra": info["extra"], "ready": True}
+                "ref_text": info["ref_text"], "extra": info["extra"], "style": info.get("style", ""), "ready": True}
     why = info.get("why") or f"第一次用要先下载朗读模型（约 {lt.total_gb()} GB）"
     edge = _tts(_TTS_BY_ID["edge"], s, env)
     return {**edge, "instead_of": "local", "why": why, "local_voice": voice}
@@ -269,7 +271,8 @@ def voices_for(s: VoiceSettings) -> dict:
     # 他按描述做的：两个模型各一个（同一段参考录音），Qwen3-TTS 在前（他觉得 Qwen3-TTS 念得好听），
     # 放在预设的前面：新做的在最上面
     out["local"] = [
-        {"id": f"{m}:{v['id']}", "name": f"{v['name']}（{lt.MODELS[m]['name']}）", "designed": True, "desc": v["desc"]}
+        {"id": f"{m}:{v['id']}", "name": f"{v['name']}（{lt.MODELS[m]['name']}）", "designed": True, "desc": v["desc"],
+         "line": v.get("line", ""), "style": v.get("style", "") if lt.MODELS[m]["style"] else ""}
         for v in reversed(s.local_voices) for m in lt.ORDER] + out.get("local", [])
     return out
 
@@ -326,4 +329,6 @@ def public_info(s: VoiceSettings, env: dict[str, str], mask, local: dict | None 
         "stt_now": r["stt"]["name"],
         "turn_waits": [{"id": k, **v} for k, v in TURN_WAITS.items()],
         "design_example": lt.DESIGN_EXAMPLE,
+        "design_line_example": lt.LINE_EXAMPLE,
+        "design_count": lt.DESIGN_COUNT,
     }

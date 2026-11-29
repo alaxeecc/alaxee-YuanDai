@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 import subprocess
 import threading
@@ -43,14 +44,14 @@ MODELS: dict[str, dict] = {
         # (文件名, 字节数, sha256)：sha256 空着 = 只核对大小
         "model": ("Qwen3-TTS-12Hz-1.7B-Base-Q4_K_M.gguf", 1035965280, ""),
         "mmproj": ("mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf", 446422912, ""),
-        "vram_mib": 2300, "lang": "zh", "ref_text": True,
+        "vram_mib": 2300, "lang": "zh", "ref_text": True, "style": False,
         "frame_ms": 83,            # 每一帧多少毫秒的声音（12 Hz）（限制最多生成多少帧，免得一句话停不下来）
     },
     "voxcpm2": {
         "name": "VoxCPM2", "repo": "ggml-org/VoxCPM2-GGUF",
         "model": ("VoxCPM2-Q8_0.gguf", 1565764064, ""),
         "mmproj": ("mmproj-VoxCPM2-BF16.gguf", 2007741504, ""),
-        "vram_mib": 4300, "lang": "", "ref_text": False, "frame_ms": 160,
+        "vram_mib": 4300, "lang": "", "ref_text": False, "style": True, "frame_ms": 160,
     },
 }
 ORDER = ("qwen3tts", "voxcpm2")
@@ -69,6 +70,10 @@ DEFAULT_VOICE = "qwen3tts:whisper"
 DESIGNED = re.compile(r"^my-[0-9a-f]{6,12}$")
 DESIGN_EXAMPLE = "温柔的年轻女生，声音清甜柔和，像贴在耳边小声说话，气声多一点"
 DESIGN_MAX = 120
+# 参考录音念的那句话他可以自己写（撒娇的感觉很多在台词里：“嘛”“呀”“嗯～”、拖长的语气）。太短学不像，太长做得慢
+LINE_MIN, LINE_MAX = 8, 80
+LINE_EXAMPLE = "嗯～你回来啦……人家等你好久了嘛，过来抱抱我好不好呀，今天想你想了一整天呢。"
+DESIGN_COUNT = 3             # 点一次做几个（同样的描述、不同的随机种子，每个都不太一样）
 
 
 def is_designed(v: str) -> bool:
@@ -79,6 +84,13 @@ def clean_desc(desc: str) -> str:
     """他写的描述：去掉括号（VoxCPM2 用括号包住描述）、换行和多余的空格，最多 DESIGN_MAX 个字。"""
     d = re.sub(r"[()（）\[\]【】]", " ", str(desc or ""))
     return " ".join(d.split())[:DESIGN_MAX].strip(" ，,。")
+
+
+def clean_line(line: str) -> str:
+    """他写的参考那句话：去掉括号里的（会被 VoxCPM2 当成描述）、换行，最多 LINE_MAX 个字；太短就用默认那句。"""
+    t = re.sub(r"[（(][^）)]*[）)]|[\[\]【】]", "", str(line or ""))
+    t = " ".join(t.split())[:LINE_MAX].strip()
+    return t if len(re.sub(r"[\s\W_]+", "", t)) >= LINE_MIN else REF_TEXT
 
 
 def voice_ids() -> list[tuple[str, str]]:
@@ -292,9 +304,12 @@ class LocalTTS:
         extra: dict = {"seed": 42}
         if MODELS[model]["lang"]:
             extra["lang"] = MODELS[model]["lang"]
+        meta = self.meta(v)
         return {"ready": ready, "why": why, "url": self.url, "model": model, "voice": f"{model}:{v}",
                 "ref": str(self.ref_path(v)) if self.has_ref(v) else "",
-                "ref_text": REF_TEXT if MODELS[model]["ref_text"] else "", "extra": extra,
+                "ref_text": (meta.get("line") or REF_TEXT) if MODELS[model]["ref_text"] else "", "extra": extra,
+                # VoxCPM2 能“照着这个声音、用这种语气说”（开头括号里写语气）；Qwen3-TTS 的克隆模型不听语气
+                "style": str(meta.get("style") or "") if MODELS[model]["style"] else "",
                 "downloaded": self.downloaded(model)}
 
     def _http(self, timeout: float = 5) -> httpx.Client:
@@ -498,40 +513,77 @@ class LocalTTS:
         out += netmod.sources_for("Hugging Face", f"{HF_HOSTS[1]}/{repo}/resolve/main/{name}", self.net)
         return out
 
-    def design(self, desc: str, seed: int, vid: str) -> None:
+    def meta_path(self, v: str) -> Path:
+        return self.root / "voices" / f"{v}.json"
+
+    def meta(self, v: str) -> dict:
+        """他做的声音另外记的：参考录音念的是哪句话（Qwen3-TTS 克隆时要一起给）、VoxCPM2 每句话带的语气。"""
+        if not is_designed(v):
+            return {}
+        try:
+            d = json.loads(self.meta_path(v).read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def design(self, desc: str, seed: int, vid: str, line: str = "", style: str = "") -> None:
         """按他写的描述做一个新声音（#105）：VoxCPM2 用“(描述)参考那句话”念一遍，存成参考录音；
-        以后 Qwen3-TTS / VoxCPM2 都照着这段录音的声音说（和那几个预设的声音一样的做法）。"""
-        desc = clean_desc(desc)
+        以后 Qwen3-TTS / VoxCPM2 都照着这段录音的声音说（和那几个预设的声音一样的做法）。
+        line：参考录音念的话（空 = REF_TEXT）；style：VoxCPM2 说每句话时都带上的语气描述（空 = 不带）。"""
+        self.design_many(desc, [(seed, vid)], line=line, style=style)
+
+    def design_many(self, desc: str, todo: list[tuple[int, str]], line: str = "", style: str = "",
+                    progress: Callable[[int, int], None] | None = None) -> list[str]:
+        """同一个描述用几个随机种子各做一个（VoxCPM2 只开一次）。返回做成了的编号；一个都没做成才报错。"""
+        desc, line, style = clean_desc(desc), clean_line(line), clean_desc(style)
         if not desc:
             raise RuntimeError("先写一下想要什么样的声音")
-        if not is_designed(vid):
+        if not todo or not all(is_designed(vid) for _seed, vid in todo):
             raise RuntimeError("声音编号不对")
         if not self.downloaded("voxcpm2"):
             raise RuntimeError("做声音要用 VoxCPM2，还没下载：先点“准备本机朗读”")
         if self.job.get("running"):
             raise RuntimeError("正在准备本机朗读（" + (self.job.get("progress") or "下载模型") + "），好了再做")
-        self.borrow("voxcpm2", 120)              # 做的这一会儿 tick 不把它换掉
+        made: list[str] = []
+        err = ""
         try:
+            self.borrow("voxcpm2", 600)          # 做的这一会儿 tick 不把它换掉
             if not self.start("voxcpm2"):
                 raise RuntimeError(self.error or "VoxCPM2 没开起来")
-            pcm, rate = self.speak_pcm(f"({desc})" + REF_TEXT,
-                                       {"seed": int(seed), "n_predict": max_frames("voxcpm2", REF_TEXT)}, timeout=600)
-            if len(pcm) < rate:                  # 不到半秒：没做出来
-                raise RuntimeError("没做出声音，换个说法再试试")
             (self.root / "voices").mkdir(parents=True, exist_ok=True)
-            tmp = self.ref_path(vid).with_suffix(".tmp")
-            tmp.write_bytes(make_wav(resample(pcm, rate, OUT_RATE), OUT_RATE))
-            tmp.replace(self.ref_path(vid))
+            for i, (seed, vid) in enumerate(todo):
+                if progress is not None:
+                    progress(i + 1, len(todo))
+                self.borrow("voxcpm2", 600)
+                try:
+                    pcm, rate = self.speak_pcm(f"({desc})" + line,
+                                               {"seed": int(seed), "n_predict": max_frames("voxcpm2", line)}, timeout=600)
+                except httpx.HTTPError as e:
+                    err = f"VoxCPM2 出错了（{type(e).__name__}）"
+                    continue
+                if len(pcm) < rate:              # 不到半秒：没做出来
+                    err = "没做出声音，换个说法再试试"
+                    continue
+                tmp = self.ref_path(vid).with_suffix(".tmp")
+                tmp.write_bytes(make_wav(resample(pcm, rate, OUT_RATE), OUT_RATE))
+                tmp.replace(self.ref_path(vid))
+                self.meta_path(vid).write_text(json.dumps({"desc": desc, "seed": int(seed), "line": line,
+                                                           "style": style}, ensure_ascii=False), encoding="utf-8")
+                made.append(vid)
         finally:
             self._hold = ("", 0.0)               # tick 会把他选的那个开回来
+        if not made:
+            raise RuntimeError(err or "没做出声音，换个说法再试试")
+        return made
 
     def forget(self, vid: str) -> None:
         """删掉他做的声音的参考录音（只删 my- 开头的）。"""
         if is_designed(vid):
-            try:
-                self.ref_path(vid).unlink()
-            except OSError:
-                pass
+            for p in (self.ref_path(vid), self.meta_path(vid)):
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
 
     def make_voices(self, force: bool = False) -> list[str]:
         """用 VoxCPM2 按描述做她的几种声音（参考录音，24 kHz），已经有的不重做。"""

@@ -2882,6 +2882,8 @@ function renderVoiceForm() {
   fillSelect($("#v-turn-wait"), waits, s.turn_wait);
   updateTurnWaitHint();
   if (info.design_example) $("#vd-desc").placeholder = "例如：" + info.design_example;
+  if (info.design_line_example) $("#vd-line").placeholder = "例如：" + info.design_line_example;
+  if (info.design_count) $("#vd-count").textContent = info.design_count;
   updateVoiceForm(s.tts_voice);
   renderVoicePick();
   updateDesign();
@@ -2957,7 +2959,7 @@ function renderVoicePick() {
         row.append(use);
       }
       if (v.designed) {
-        row.title = "你的描述：" + v.desc;
+        row.title = "你的描述：" + v.desc + (v.line ? "\n念的话：" + v.line : "") + (v.style ? "\n每句话的语气：" + v.style : "");
         const del = el("button", "ghost small", "删掉"); del.type = "button";
         del.addEventListener("click", async () => {
           if (!confirm(`删掉“${v.name.replace(/（[^）]*）$/, "")}”这个声音？（Qwen3-TTS 和 VoxCPM2 的都会删掉）`)) return;
@@ -3031,7 +3033,7 @@ function updateDesign() {
   btn.disabled = !!d.running;
   if (d.running) {
     designWas = true;
-    res.textContent = "正在做（本机 VoxCPM2 念一段参考录音，半分钟到两分钟）…"; res.className = "test-result";
+    res.textContent = (d.progress || "正在做") + "（本机 VoxCPM2，每个半分钟到两分钟）…"; res.className = "test-result";
     designTimer = setTimeout(async () => {
       try { voiceInfo = await api("/api/voice"); } catch (_e) { /* 下次再看 */ }
       if (!(voiceInfo.design || {}).running) renderVoiceForm(); else updateDesign();
@@ -3040,18 +3042,22 @@ function updateDesign() {
   }
   if (!designWas) return;
   designWas = false;
-  if (d.error) { res.textContent = d.error; res.className = "test-result neg"; }
-  else if (d.done) {
-    res.textContent = "做好了：在上面列表里找“（你做的）”，点 ▶ 听听（Qwen3-TTS 和 VoxCPM2 各一个），喜欢就点“用这个”。不满意就再做一次，每次都不太一样。";
+  if (d.done) {
+    res.textContent = `做好了 ${d.made || 1} 个：在上面列表最前面（标着“你做的”），每个 Qwen3-TTS、VoxCPM2 各一个，点 ▶ 一个个听，` +
+      "喜欢就点“用这个”，不喜欢的删掉。都不满意就改改描述或念的话再做。" + (d.error ? `（${d.error}）` : "");
     res.className = "test-result ok";
-  }
+  } else if (d.error) { res.textContent = d.error; res.className = "test-result neg"; }
 }
+$("#vd-use-style").addEventListener("change", () => { $("#vd-style-field").hidden = !$("#vd-use-style").checked; });
 $("#vd-make").addEventListener("click", async () => {
   const res = $("#vd-result"), desc = $("#vd-desc").value.trim();
   if (!desc) { res.textContent = "先写一下想要什么样的声音。"; res.className = "test-result warn"; return; }
   $("#vd-make").disabled = true;
   try {
-    const r = await api("/api/voice/design", { desc, name: $("#vd-name").value.trim() });
+    const r = await api("/api/voice/design", {
+      desc, name: $("#vd-name").value.trim(), line: $("#vd-line").value.trim(),
+      use_style: $("#vd-use-style").checked, style: $("#vd-style").value.trim(),
+    });
     voiceInfo = r.voice; designWas = true; updateDesign();
   } catch (e) { res.textContent = e.message; res.className = "test-result neg"; $("#vd-make").disabled = false; }
 });

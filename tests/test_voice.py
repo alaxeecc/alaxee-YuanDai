@@ -1537,15 +1537,20 @@ def test_design_voice_from_words_then_pick_and_delete(env, monkeypatch):
     r = c.post("/api/voice/design", json={"desc": "清甜的年轻女生"})
     assert r.status_code == 409 and "准备本机朗读" in r.json()["detail"]        # 还没下 VoxCPM2
     assert c.post("/api/voice/design", json={"desc": " （） "}).status_code == 400
-    made = []
+    made, calls = [], []
 
-    def fake_design(desc, seed, vid):
-        made.append((desc, seed, vid))
+    def fake_design_many(desc, todo, line="", style="", progress=None):
+        calls.append((desc, line, style, len(todo)))
         (t.root / "voices").mkdir(parents=True, exist_ok=True)
-        t.ref_path(vid).write_bytes(lt.make_wav(b"\x00\x01" * 24000, 24000))
+        for i, (seed, vid) in enumerate(todo):
+            progress(i + 1, len(todo))
+            made.append((desc, seed, vid))
+            t.ref_path(vid).write_bytes(lt.make_wav(b"\x00\x01" * 24000, 24000))
+        return [v for _s, v in todo]
     monkeypatch.setattr(t, "downloaded", lambda m: True)
-    monkeypatch.setattr(t, "design", fake_design)
-    r = c.post("/api/voice/design", json={"desc": "二十出头、声音清甜（有点慵懒）", "name": "慵懒"})
+    monkeypatch.setattr(t, "design_many", fake_design_many)
+    r = c.post("/api/voice/design", json={"desc": "二十出头、声音清甜（有点慵懒）", "name": "慵懒", "count": 1,
+                                          "line": "嗯～人家等你好久了嘛，过来抱抱我", "style": ""})
     assert r.status_code == 200, r.text
     for _ in range(50):
         info = c.get("/api/voice").json()
@@ -1553,12 +1558,15 @@ def test_design_voice_from_words_then_pick_and_delete(env, monkeypatch):
             break
         time.sleep(0.05)
     assert info["design"]["error"] == "" and made and made[0][0] == "二十出头、声音清甜 有点慵懒"
+    # 念的话照他写的；语气没填就用描述（每句话都带）
+    assert calls[0][1:] == ("嗯～人家等你好久了嘛，过来抱抱我", "二十出头、声音清甜 有点慵懒", 1)
     vid = made[0][2]
     assert lt.is_designed(vid) and info["design"]["done"] == f"qwen3tts:{vid}"
     local = info["voices"]["local"]
     # 做好的排最前面：Qwen3-TTS、VoxCPM2 各一个，标着是他做的
     assert [v["id"] for v in local[:2]] == [f"qwen3tts:{vid}", f"voxcpm2:{vid}"]
     assert local[0]["designed"] and local[0]["name"].startswith("慵懒") and "清甜" in local[0]["desc"]
+    assert local[0]["style"] == "" and local[1]["style"] == "二十出头、声音清甜 有点慵懒"     # 只有 VoxCPM2 听语气
     assert info["settings"]["local_voices"][0]["name"] == "慵懒"
     r = c.post("/api/voice/use", json={"tts": "local", "voice": f"qwen3tts:{vid}"}).json()
     assert r["voice"]["settings"]["tts_voice"] == f"qwen3tts:{vid}" and r["voice"]["voice_now"] == f"qwen3tts:{vid}"
@@ -1572,6 +1580,18 @@ def test_design_voice_from_words_then_pick_and_delete(env, monkeypatch):
     assert r["settings"]["tts_voice"] == "" and r["voice_now"] == lt.DEFAULT_VOICE == "qwen3tts:whisper"
     assert not t.has_ref(vid)
     assert c.post("/api/voice/design/delete", json={"tts": "local", "voice": f"qwen3tts:{vid}"}).status_code == 404
+    # 默认一次做三个：名字带编号，都排在最前面；不要语气就不带
+    calls.clear()
+    r = c.post("/api/voice/design", json={"desc": "刚睡醒的女生，懒洋洋的", "name": "懒", "use_style": False})
+    assert r.status_code == 200
+    for _ in range(50):
+        info = c.get("/api/voice").json()
+        if not info["design"]["running"]:
+            break
+        time.sleep(0.05)
+    assert calls[-1][1:] == (lt.REF_TEXT, "", lt.DESIGN_COUNT) and info["design"]["made"] == 3
+    assert [v["name"] for v in info["settings"]["local_voices"]] == ["懒 1", "懒 2", "懒 3"]
+    assert [v["name"] for v in info["voices"]["local"][:2]] == ["懒 3（Qwen3-TTS）", "懒 3（VoxCPM2）"]
 
 
 def test_turn_wait_saved_from_settings(env):
