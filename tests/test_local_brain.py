@@ -697,9 +697,9 @@ def test_when_he_is_away_she_tries_a_model_that_might_be_faster(env):
     b.tick()
     assert b.model["path"] == str(dense)
     h["idle"] = True
-    b.tick()                                                              # 先把现在这个的设置试完
-    assert b.tuned() and b.measured(str(dense))["write"] == 4.0
-    b.tick()                                                              # 再换 MoE 试一下：快得多 → 换过去
+    b.tick()                                                              # 先测一下现在这个
+    assert b.measured(str(dense))["write"] == 4.0 and b.too_slow()
+    b.tick()                                                              # 慢得没法用：不细调了，换 MoE 试一下：快得多 → 换过去
     assert b.model["path"] == str(moe) and b.status == lb.READY
     assert "换用了" in b.info()["switched"] and "实测每秒写 20 字" in b.info()["switched"]
     rows = {r["name"]: r for r in b.info()["models"]}
@@ -719,9 +719,10 @@ def test_a_trial_that_is_not_faster_goes_back_and_is_not_repeated(env):
     b.tick()
     assert b.model["path"] == str(dense) and b.status == lb.READY          # 试过了，不比原来快：换回来
     assert b.trial_target() is None
-    n = len(popen.calls)
-    b.tick()
-    assert len(popen.calls) == n
+    for _ in range(4):
+        b.tick()                                                          # 接着细调现在这个（太慢：多试一个单路的）
+    assert all(c[c.index("-m") + 1] == str(dense) for c in popen.calls[-3:])   # 不再去试 MoE
+    assert b.tuned() and any(r["profile"]["parallel"] == 1 for r in b._rec()["results"])
 
 
 def test_extra_vram_room_shrinks_again_after_a_quiet_day(env):
@@ -1118,3 +1119,74 @@ def test_network_page_saves_and_tests(app_state, monkeypatch):
     finally:
         NET.configure("off")
         NET.locked = True
+
+
+LIVE_LOG = ("prompt eval time =   90000.00 ms /  8000 tokens (   11.25 ms per token,    88.90 tokens per second)\n"
+            "       eval time =   40000.00 ms /   160 tokens (  250.00 ms per token,     4.00 tokens per second)\n")
+
+
+def test_real_chat_speed_from_the_log_makes_her_switch_right_away(env):
+    dense, moe = two_models(env)
+    b, h, popen = make(env, speed=by_model("27B"))
+    b.tick()
+    assert b.model["path"] == str(dense) and not b.too_slow()            # 还没测过速，他也一直在
+    with open(b.log_path, "a", encoding="utf-8") as f:                   # 真实聊天：一句要一分多钟
+        f.write(LIVE_LOG)
+    b.tick()                                                              # 记下真实速度，马上换（不等他走开）
+    assert b.live(str(dense))["write"] == 4.0
+    assert b.model["path"] == str(moe) and b.status == lb.READY
+    assert "换用了" in b.info()["switched"] and "每秒 4.0 字" in b.info()["switched"]
+
+
+def test_slow_models_think_less_or_not_at_all(env):
+    b, h, popen = make(env)
+    b.tick()
+    assert b.think_cap() is None                                          # 不知道多快：不管
+    b._state.setdefault("live", {})[b._live_key(b.model["path"])] = {"write": 25.0, "read": 400.0}
+    assert b.think_cap() == int(25 * lb.THINK_SECONDS)
+    b._state["live"][b._live_key(b.model["path"])] = {"write": 4.0, "read": 89.0}
+    assert b.think_cap() == 0 and b.too_slow() and b.info()["too_slow"]
+
+
+def test_free_vram_is_what_counts_when_choosing(env):
+    b, h, popen = make(env)
+    b.tick()
+    b.vram = {"total": 15.9, "free": 11.3, "at": time.time()}
+    assert b.hw_now()["vram_gb"] == 12.3 and b.hardware()["vram_gb"] > 15
+
+
+def test_think_cap_is_sent_to_the_brain(monkeypatch):
+    from yuandai import models as m
+    sent = []
+
+    def handler(req):
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "好"}}]})
+    s = Settings(base_url="http://127.0.0.1:8091/v1", model="yuandai-brain", api_key="x")
+    c = OpenAICompatibleClient(s, transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(m, "think_cap", lambda: 0)
+    thinking(True, lambda: c.chat([{"role": "user", "content": "hi"}]))
+    assert sent[-1]["chat_template_kwargs"] == {"enable_thinking": False}  # 太慢：别想了
+    monkeypatch.setattr(m, "think_cap", lambda: 300)
+    thinking(True, lambda: c.chat([{"role": "user", "content": "hi"}]))
+    assert sent[-1]["chat_template_kwargs"] == {"enable_thinking": True} and sent[-1]["thinking_budget_tokens"] == 300
+
+
+def test_prompt_reading_progress_reaches_the_caller():
+    from yuandai import models as m
+    sent = []
+
+    def handler(req):
+        sent.append(json.loads(req.content))
+        lines = [{"choices": [], "prompt_progress": {"total": 1000, "cache": 200, "processed": 600, "time_ms": 4000}},
+                 {"choices": [], "prompt_progress": {"total": 1000, "cache": 200, "processed": 1000, "time_ms": 8000}},
+                 {"choices": [{"delta": {"content": "好"}}]}]
+        body = "".join(f"data: {json.dumps(x)}\n\n" for x in lines) + "data: [DONE]\n\n"
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+    s = Settings(base_url="http://127.0.0.1:8091/v1", model="yuandai-brain", api_key="x")
+    c = OpenAICompatibleClient(s, transport=httpx.MockTransport(handler))
+    got, text = [], []
+    out = m.with_progress(lambda d, t, sec: got.append((d, t, sec)),
+                          lambda: m.chat_with(c, [{"role": "user", "content": "hi"}], None, text.append))
+    assert out["content"] == "好" and sent[-1]["return_progress"] is True
+    assert got == [(400, 800, 4.0), (800, 800, 8.0)]

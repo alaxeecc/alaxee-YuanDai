@@ -374,6 +374,7 @@ class AppState:
             lb.CURRENT = self.brain
             from . import models as models_mod
             models_mod.local_trouble = self.brain.handle_trouble   # 本机大脑显存不够：让它多留显存重开，再问一次
+            models_mod.think_cap = self.brain.think_cap            # 本机大脑写得慢：聊天少想 / 不想
         if self.world_hub is not None:
             self.world_hub.world.retry_soon()   # 换了模型/设置：上次没想成的，马上再想（不等 10 分钟）
 

@@ -22,7 +22,8 @@ from .gestures import _LINE as GESTURE_LINE, split_gesture
 from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, day_label, format_memory_prompt, week_calendar,
                      is_denied, select_episodes, select_for_prompt, select_lessons, superseded_ids)
 from .memory_tools import register_memory_tools
-from .models import LLM, StreamAbandoned, chat_with, explain_error, fresh, is_local_url, thinking, to_wire_message
+from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_local_url, thinking, to_wire_message,
+                     with_progress)
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
@@ -1013,11 +1014,24 @@ class Agent:
         retry_fresh = getattr(self, "_fresh_next", False)
         self._fresh_next = False
 
+        reading = {"at": 0.0}
+
+        def on_progress(done: int, total: int, secs: float) -> None:
+            """本机大脑读提示读到哪了：每秒最多告诉界面一次（还要多久按目前的速度算）。"""
+            alive()
+            if emit is None or total <= 0 or (time.monotonic() - reading["at"] < 1.0 and done < total):
+                return
+            reading["at"] = time.monotonic()
+            left = (total - done) * secs / done if done > 0 and secs > 0 else None
+            emit(StepRecord("reading", {"done": done, "total": total, "seconds": round(secs, 1),
+                                        "left": round(left) if left is not None else None}))
+
         def ask():
             call = lambda: thinking(flag, lambda: as_purpose(purpose, lambda: chat_with(   # noqa: E731
                 llm, messages, tools, on_text if spoken is not None else None,
                 on_reasoning=on_reasoning if think is not None else None, on_alive=alive)), budget)
-            return fresh(call) if retry_fresh else call()
+            go = (lambda: fresh(call)) if retry_fresh else call
+            return with_progress(on_progress, go)
         try:
             how, resp = wait_for(ask, self.model_deadline(), stopped, last_activity=lambda: last[0])
         finally:

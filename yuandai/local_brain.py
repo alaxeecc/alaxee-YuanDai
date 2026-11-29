@@ -91,6 +91,11 @@ QUIZ = [
 ]
 LEAN_MARGIN = {0: 1024, 1: 2560, 2: 4096, 3: 6144}   # 每级给别的程序留多少显存（MiB；llama.cpp --fit 默认留 1024）
 MEMORY_ERROR = re.compile(r"outofdevicememory|out of memory|failed to allocate|unable to allocate|cudamalloc failed", re.I)
+TURN_BAD = 40.0            # 实测一句平常的话要这么多秒以上：没法用，不等他走开，马上换个模型试
+# llama-server 每答完一次在运行记录里写的速度（真实聊天的，比测速更说明问题）
+LIVE_PROMPT = re.compile(r"prompt eval time\s*=\s*[\d.]+\s*ms\s*/\s*(\d+)\s*tokens.*?([\d.]+)\s*tokens per second")
+LIVE_EVAL = re.compile(r"(?<!prompt )eval time\s*=\s*[\d.]+\s*ms\s*/\s*(\d+)\s*tokens.*?([\d.]+)\s*tokens per second")
+THINK_SECONDS = 20.0       # 聊天时最多想这么多秒（按实测写字速度换算成字数）
 GLITCH_LIMIT = 2           # 聊天里发现几次“把上一句又说一遍”就换稳妥的设置
 
 BENCH_TEXT = ("远黛住在上海外滩边上的一间小公寓里，窗外是黄浦江和陆家嘴的灯。她每天早上七点半醒，先看一眼手机里他发来的消息，"
@@ -1134,11 +1139,12 @@ class LocalBrain:
                 return {"path": str(p), "name": p.name, "source": f"{f['app']} 正在用的", **read_gguf(p)}
         last = self._state.get("model")
         if (last and Path(last).is_file() and str(Path(last)).lower() not in ex
-                and self._state.get("pick_v") == PICK_V and not self.why_bad({"path": last, **read_gguf(Path(last))})):
+                and self._state.get("pick_v") == PICK_V and not self.why_bad({"path": last, **read_gguf(Path(last))})
+                and not self._slow_and_replaceable(last)):
             self._scan_bg()                          # 设置页要列出电脑上所有模型：后台找
             return {"path": last, "name": Path(last).name, "source": "她挑的", **read_gguf(Path(last))}
         self._scan()
-        best = pick_model(self.found, self.hardware(), c.exclude, self.why_bad, self.measured)
+        best = pick_model(self.found, self.hw_now(), c.exclude, self.why_bad, self.measured)
         self._maybe_newer_engine()
         if best:
             self._state["model"] = best["path"]
@@ -1146,6 +1152,15 @@ class LocalBrain:
             self._save_state()
             return {**best, "source": "她在电脑上找到的（能力够的里面最快的）"}
         return {}
+
+    def _slow_and_replaceable(self, path: str) -> bool:
+        """上次挑的实测太慢（一句要 TURN_BAD 秒以上），而且按实测重新排有别的能力够的模型排在前面。"""
+        real = self.live(path) or self.measured(path)
+        if not real or float(real.get("turn") or 0) <= TURN_BAD:
+            return False
+        self._scan()
+        best = pick_model(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured)
+        return bool(best and str(Path(best["path"])).lower() != str(Path(path)).lower())
 
     def _scan(self) -> None:
         if not self._scan_done:
@@ -1249,8 +1264,7 @@ class LocalBrain:
         """设置页的模型列表：每个找到的模型，她用不用、为什么。"""
         if not self.found:
             return []
-        hw = self.hardware()
-        rows = rank_models(self.found, hw, self.conf().exclude, self.why_bad, self.measured)
+        rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured)
         using = self.model.get("path", "")
         out = []
         for r in rows:
@@ -1730,6 +1744,8 @@ class LocalBrain:
 
     def tune_candidates(self, base: Profile) -> list[Profile]:
         out = [replace(base, mtp=False, parallel=2)]
+        if self.too_slow():
+            out.append(replace(base, mtp=False, parallel=1))   # 太慢：少开一路，省下的显存多放几层进显卡
         if self.conf().mtp and self.can_mtp():
             out.append(replace(base, mtp=True, parallel=1))
         out += [replace(p, ubatch=2048) for p in list(out)]
@@ -1784,6 +1800,61 @@ class LocalBrain:
             self.tuning = False
 
     # ---------- 换模型试试：估的速度不准（显存被占、新架构……），他不在时把能力够的几个实际跑一下 ----------
+    def hw_now(self) -> dict:
+        """挑模型用的电脑情况：显存按上次开模型时实际空着的算（别的程序占着的那部分模型用不上）。"""
+        hw = dict(self.hardware())
+        v = self.vram or {}
+        if v.get("free") and hw.get("vram_gb"):
+            hw["vram_gb"] = round(min(float(hw["vram_gb"]), float(v["free"]) + 1.0), 1)   # +1：估的时候本来就给别的程序留了 1 GB
+        return hw
+
+    def _live_key(self, path: str) -> str:
+        return f"{path}|{self.engine_path() or ''}"
+
+    def _note_live(self, text: str) -> None:
+        """从运行记录里记下真实聊天时读、写各多快（每次答完 llama-server 都会写一行）。"""
+        if not text or not self.model.get("path") or "eval time" not in text:
+            return
+        rec = self._state.setdefault("live", {}).setdefault(self._live_key(self.model["path"]), {})
+        changed = False
+        for rx, field, least in ((LIVE_PROMPT, "read", 200), (LIVE_EVAL, "write", 16)):
+            for m in rx.finditer(text):
+                n, speed = int(m.group(1)), float(m.group(2))
+                if n < least or speed <= 0:
+                    continue                       # 太短的不准（读的大多在缓存里、只写了几个字）
+                old = rec.get(field)
+                rec[field] = round(speed if old is None else old * 0.5 + speed * 0.5, 1)
+                changed = True
+        if changed:
+            rec["at"] = time.time()
+            self._save_state()
+
+    def live(self, path: str) -> dict | None:
+        """真实聊天时的速度 {"write", "read", "turn"}（没记到写的速度 = None）。"""
+        rec = (self._state.get("live") or {}).get(self._live_key(path)) or {}
+        if not rec.get("write"):
+            return None
+        read = float(rec.get("read") or 300)
+        return {"write": rec["write"], "read": rec.get("read"),
+                "turn": round(1500 / max(read, 0.1) + 150 / max(float(rec["write"]), 0.1), 1)}
+
+    def speed_now(self) -> dict | None:
+        """现在这个模型用起来多快：有真实聊天的就按聊天的（显存可能后来被别的程序占了），没有就按测速的。"""
+        path = self.model.get("path", "") if self.model else ""
+        return (self.live(path) or self.measured(path)) if path else None
+
+    def think_cap(self) -> int | None:
+        """聊天时最多想多少个字：按现在这个模型实测的写字速度，想 THINK_SECONDS 秒；太慢（每秒不到 6 个字）就别想了。"""
+        real = self.speed_now()
+        if not real or not real.get("write"):
+            return None
+        w = float(real["write"])
+        return 0 if w < 6 else int(w * THINK_SECONDS)
+
+    def too_slow(self) -> bool:
+        real = self.speed_now()
+        return bool(real and float(real.get("turn") or 0) > TURN_BAD)
+
     def measured(self, path: str) -> dict | None:
         """这个模型在现在的引擎上实测过的最好成绩 {"write", "read", "turn"}（没测过 = None）。"""
         engine = str(self.engine_path() or "")
@@ -1795,32 +1866,42 @@ class LocalBrain:
             for r in rec.get("results", []):
                 if not r.get("failed") and r.get("turn") and (best is None or r["turn"] < best["turn"]):
                     best = {"write": r.get("write"), "read": r.get("read"), "turn": r["turn"]}
-        return best
+        return best or self.live(path)             # 没测过速：用真实聊天时记下的
 
     def trial_target(self) -> dict | None:
         """该不该换个模型试试：按“能力够 → 够快（实测优先）→ 能力”排第一的不是现在这个，而且还没在这个引擎上试过。"""
         if self.conf().gguf or not self.model.get("path") or not self.found:
             return None
-        rows = rank_models(self.found, self.hardware(), self.conf().exclude, self.why_bad, self.measured)
-        top = next((r for r in rows if r["verdict"] == "best"), None)
-        if not top or str(Path(top["path"])).lower() == str(Path(self.model["path"])).lower():
-            return None
-        tried = (self._state.get("tried") or {}).get(top["path"]) or {}
-        if tried.get("engine") == str(self.engine_path() or "") and time.time() - float(tried.get("at", 0)) < 7 * 86400:
-            return None
-        return top
+        rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured)
+        here = str(Path(self.model["path"])).lower()
+        engine = str(self.engine_path() or "")
 
-    def try_model(self, cand: dict) -> bool:
+        def fresh(r: dict) -> bool:
+            tried = (self._state.get("tried") or {}).get(r["path"]) or {}
+            return not (tried.get("engine") == engine and time.time() - float(tried.get("at", 0)) < 7 * 86400)
+
+        top = next((r for r in rows if r["verdict"] == "best"), None)
+        if top and str(Path(top["path"])).lower() != here and fresh(top):
+            return top
+        if self.too_slow():
+            # 现在这个慢得没法用：排第一的试过了也不行，就按顺序试别的能力够的（没实测过的）
+            return next((r for r in rows if r["verdict"] in ("best", "ok") and str(Path(r["path"])).lower() != here
+                         and fresh(r) and not self.measured(r["path"])), None)
+        return None
+
+    def try_model(self, cand: dict, urgent: bool = False) -> bool:
         """他不在：换成 cand 开起来、测一次速度。比现在的快就换过去（以后再细调设置），不然换回来。返回换没换。"""
-        prev, prev_real = dict(self.model), self.measured(self.model.get("path", "")) or {}
+        prev, prev_real = dict(self.model), self.speed_now() or {}
         name = cand.get("name") or Path(cand["path"]).name
-        self._state.setdefault("tried", {})[cand["path"]] = {"engine": str(self.engine_path() or ""), "at": time.time()}
-        self._save_state()
         self.tuning = True
         try:
-            if not self.idle():
-                return False
-            self.note = f"试试 {name} 在这台电脑上有多快"
+            if not urgent and not self.idle():
+                return False                      # 他回来了：这次不算试过，下次他不在再试
+            self._state.setdefault("tried", {})[cand["path"]] = {"engine": str(self.engine_path() or ""), "at": time.time()}
+            self._save_state()
+            now = self.speed_now() or {}
+            self.note = (f"现在这个太慢（一句约 {now.get('turn', 0):.0f} 秒），换 {name} 试试" if urgent
+                         else f"试试 {name} 在这台电脑上有多快")
             self.stop()
             self.model = {k: v for k, v in cand.items() if k not in ("verdict", "why")}
             self.start(wait=True)
@@ -1876,9 +1957,16 @@ class LocalBrain:
             self.status = OFF
         alive = self.proc is not None and self.proc.poll() is None
         if alive:
-            if self.status == READY and MEMORY_ERROR.search(self._new_log()):
+            fresh_log = self._new_log() if self.status == READY else ""
+            self._note_live(fresh_log)
+            if self.status == READY and MEMORY_ERROR.search(fresh_log):
                 self.out_of_memory("运行记录里有 ErrorOutOfDeviceMemory")
                 return self.status
+            if self.status == READY and not self.busy() and not self.tuning and self.too_slow():
+                cand = self.trial_target()
+                if cand is not None:                  # 实测没法用：不等他走开，现在就换个模型试
+                    self._bg(lambda: self.try_model(cand, urgent=True))
+                    return self.status
             if self.status == READY and self._pending_fix and not self.busy():
                 self.note = f"刚才回答不对劲，{self._pending_fix}"
                 self._pending_fix = ""
@@ -1946,10 +2034,13 @@ class LocalBrain:
 
     def _idle_work(self) -> None:
         """他不在：没试过速度就试；有更合适的模型没试过就试一下；引擎一周没查就查一下新版，下好了换上（换了引擎会再试一次速度）。"""
+        cand = self.trial_target()
+        if cand is not None and self.too_slow():       # 现在这个慢得没法用：先换模型，别在它身上细调（一轮要好几分钟）
+            self._bg(lambda: self.try_model(cand))
+            return
         if not self.tuned():
             self._bg(self.tune)
             return
-        cand = self.trial_target()
         if cand is not None:
             self._bg(lambda: self.try_model(cand))
             return
@@ -1989,6 +2080,7 @@ class LocalBrain:
                 "has_mtp": self.has_mtp() if self.model else False,
                 "mtp_reason": self.mtp_reason(), "switched": self.switched, "memory": self.memory_note,
                 "lean": int(rec.get("lean") or 0), "vram": self.vram or None,
+                "think_cap": self.think_cap() if self.model else None, "too_slow": self.too_slow(),
                 "selftest": self.selftest or None,
                 "safe": bool(rec.get("safe")), "broken": rec.get("broken", ""),
                 "glitches": len([g for g in self.glitches if time.time() - g["at"] < 86400]),

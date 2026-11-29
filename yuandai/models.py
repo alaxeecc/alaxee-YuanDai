@@ -193,6 +193,25 @@ def current_fresh() -> bool:
     return bool(getattr(_think, "fresh", False))
 
 
+def with_progress(fn: Callable[[int, int, float], None] | None, call: Callable[[], Any]) -> Any:
+    """call 里发给本机大脑的请求：它读提示读到哪了（读完了几个字、一共几个、用了几秒）交给 fn。
+    本机模型读一长段提示可能要一两分钟，这期间什么都不输出——有了这个界面能显示“正在读 45%”。"""
+    prev = getattr(_think, "progress", None)
+    _think.progress = fn
+    try:
+        return call()
+    finally:
+        _think.progress = prev
+
+
+def current_progress() -> Callable[[int, int, float], None] | None:
+    return getattr(_think, "progress", None)
+
+
+# 本机大脑按实测写字速度给的“最多想多少个字”：think_cap() → None 不限 / 0 别想了（太慢，想一会儿就要好几分钟）/ N
+think_cap: "Callable[[], int | None] | None" = None
+
+
 def current_thinking() -> bool | None:
     return getattr(_think, "flag", None)
 
@@ -466,11 +485,22 @@ class OpenAICompatibleClient:
         if current_fresh() and self.local:
             payload["cache_prompt"] = False
         flag = current_thinking()
+        cap = None
+        if self.settings.model == "yuandai-brain" and think_cap is not None:
+            try:
+                cap = think_cap()
+            except Exception:  # noqa: BLE001
+                cap = None
+            if flag and cap == 0:
+                flag = False                         # 这台电脑上这个模型写得太慢：想一会儿就要好几分钟，直接答
         if flag is not None and self.local and not self._no_think_switch:
             # llama.cpp（LocModel、LM Studio、远黛自己运行的本机大脑都是它）认这个：这一句想不想，不用去软件里点开关
             payload["chat_template_kwargs"] = {"enable_thinking": bool(flag)}
-            if flag and current_budget() and self.settings.model == "yuandai-brain":
-                payload["thinking_budget_tokens"] = int(current_budget())
+            budget = current_budget()
+            if flag and cap:
+                budget = min(int(budget), cap) if budget else cap
+            if flag and budget and self.settings.model == "yuandai-brain":
+                payload["thinking_budget_tokens"] = int(budget)
             try:
                 return self._chat(payload, on_text, on_reasoning, on_alive)
             except RuntimeError as e:
@@ -487,6 +517,8 @@ class OpenAICompatibleClient:
         hooks = Hooks(on_text, on_reasoning, on_alive)
         if hooks.any:
             streamed = dict(payload, stream=True)
+            if self.settings.model == "yuandai-brain" and current_progress() is not None:
+                streamed["return_progress"] = True   # llama.cpp：读提示时也报进度
             if not self.local and not self._no_stream_usage:
                 # 云端服务边写边传时，请它在最后报告用了多少 token（记账用，usage.py）
                 streamed["stream_options"] = {"include_usage": True}
@@ -616,6 +648,14 @@ class OpenAICompatibleClient:
                 raise RuntimeError(f"模型接口返回错误：{str(chunk['error'])[:500]}")
             if isinstance(chunk.get("usage"), dict):
                 usage = chunk["usage"]       # 要了 include_usage 的话，最后一段会带上这次的用量
+            prog = chunk.get("prompt_progress")
+            if isinstance(prog, dict) and current_progress() is not None:
+                try:
+                    total, cache = int(prog.get("total") or 0), int(prog.get("cache") or 0)
+                    current_progress()(int(prog.get("processed") or 0) - cache, max(total - cache, 0),
+                                       float(prog.get("time_ms") or 0) / 1000)
+                except (TypeError, ValueError):
+                    pass
             for ch in chunk.get("choices") or []:
                 delta = ch.get("delta") or {}
                 thought = delta.get("reasoning_content") or delta.get("reasoning")
