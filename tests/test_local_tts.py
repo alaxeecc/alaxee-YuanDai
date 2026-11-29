@@ -124,7 +124,7 @@ def test_voices_and_models_listed_for_the_picker():
     assert "Qwen3-TTS" in ids["qwen3tts:sweet"] and "VoxCPM2" in ids["voxcpm2:sweet"]
     assert all("温柔" in d or "甜" in d for _v, _n, d, _s in lt.VOICES)          # 他要的：温柔甜美、轻声细语、甜腻腻
     assert lt.split_voice("voxcpm2:soft") == ("voxcpm2", "soft")
-    assert lt.split_voice("nope") == ("qwen3tts", "sweet") and lt.split_voice("") == ("qwen3tts", "sweet")
+    assert lt.split_voice("nope") == ("qwen3tts", "whisper") and lt.split_voice("") == ("qwen3tts", "whisper")
     assert 4.5 < lt.total_gb() < 5.5
     # 一句话最多生成多少帧：够说完，又不会无限重复下去
     n = lt.max_frames("qwen3tts", "你好呀，今天累不累？")
@@ -363,3 +363,46 @@ def test_local_tts_streams_her_cloned_voice_at_24k(tmp_path):
     svc = make_tts(tts, lambda ev: None, transport=fake_server(seen))
     assert "本机朗读还没开好" in svc.explain(httpx.ConnectError("refused"))
     asyncio.run(svc._client.aclose())
+
+
+# ---------------------------------------------------------------- 用一句话描述做她的声音（#105）
+
+
+def test_design_makes_a_reference_from_his_words(tmp_path):
+    seen = []
+    t, popen = make(tmp_path, engine=engine_at(tmp_path), seen=seen)
+    with pytest.raises(RuntimeError, match="准备本机朗读"):
+        t.design("清甜", 7, "my-abc123")                          # 还没下 VoxCPM2
+    put_models(t, "voxcpm2")
+    with pytest.raises(RuntimeError, match="想要什么样的声音"):
+        t.design(" （） ", 7, "my-abc123")
+    with pytest.raises(RuntimeError, match="编号"):
+        t.design("清甜", 7, "../evil")
+    t.design("二十出头的女生（声音清甜）\n有点慵懒", 4242, "my-abc123")
+    body = seen[-1]
+    assert body["input"] == "(二十出头的女生 声音清甜 有点慵懒)" + lt.REF_TEXT and body["seed"] == 4242
+    assert lt.MODELS["voxcpm2"]["model"][0] in " ".join(popen.calls[-1])
+    with wave.open(str(t.ref_path("my-abc123")), "rb") as w:
+        assert w.getframerate() == 24000
+    assert t.has_ref("my-abc123") and t.target() == t.want            # 做完不再占着：tick 换回他选的
+    # 做好的声音两个模型都能用；编号不对的当成默认
+    assert lt.split_voice("qwen3tts:my-abc123") == ("qwen3tts", "my-abc123")
+    assert lt.split_voice("voxcpm2:my-zz") == ("voxcpm2", lt.VOICES[0][0])
+    t.forget("my-abc123")
+    assert not t.has_ref("my-abc123")
+    ok, why = t.voice_ready("qwen3tts:my-abc123")
+    assert not ok
+
+
+def test_designed_voices_in_settings_and_picker():
+    s = vc.VoiceSettings.from_local({"voice": {"tts": "local", "local_voices": [
+        {"id": "my-aaaaaa", "name": "第一", "desc": "温柔", "seed": 1},
+        {"id": "bad", "name": "坏的"},
+        {"id": "my-bbbbbb", "name": "第二", "desc": "慵懒", "seed": 2}]}})
+    assert [v["id"] for v in s.local_voices] == ["my-aaaaaa", "my-bbbbbb"]
+    local = vc.voices_for(s)["local"]
+    assert [v["id"] for v in local[:4]] == ["qwen3tts:my-bbbbbb", "voxcpm2:my-bbbbbb",
+                                            "qwen3tts:my-aaaaaa", "voxcpm2:my-aaaaaa"]
+    assert local[4]["id"] == lt.DEFAULT_VOICE == "qwen3tts:whisper"     # 他说只有 Qwen3-TTS 的悄悄还好：预设里排第一
+    assert vc.VoiceSettings.from_local({"voice": s.to_local()}).local_voices == s.local_voices
+    assert lt.clean_desc("x" * 500) == "x" * lt.DESIGN_MAX

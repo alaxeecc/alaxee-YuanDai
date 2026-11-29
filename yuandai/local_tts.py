@@ -57,13 +57,28 @@ ORDER = ("qwen3tts", "voxcpm2")
 
 # 她的几种声音：(编号, 名字, 设计声音用的描述, 随机种子)。描述放在括号里写在文字前面，是 VoxCPM2 的用法
 VOICES: list[tuple[str, str, str, int]] = [
+    # 他试听后说只有 Qwen3-TTS 的“悄悄”还好（#105）：放第一个、当默认；不喜欢的可以自己写描述做（LocalTTS.design）
+    ("whisper", "悄悄：贴在耳边小声说", "(温柔的年轻女生，声音清甜柔和，像贴在耳边小声说话，气声多一点)", 1017),
     ("sweet", "甜甜：温柔甜美、有点撒娇", "(一个二十岁出头的女生，声音温柔甜美，轻声细语，说话带一点撒娇)", 1314),
     ("soft", "软软：甜腻软糯、轻轻慢慢", "(年轻女孩，嗓音甜腻软糯，说话轻轻的、慢慢的，很亲昵)", 520),
-    ("whisper", "悄悄：贴在耳边小声说", "(温柔的年轻女生，声音清甜柔和，像贴在耳边小声说话，气声多一点)", 1017),
 ]
 # 参考录音说的话（10 秒左右；Qwen3-TTS 克隆时连这句文字一起给，学得更像）
 REF_TEXT = "嗯，我在呢。今天累不累呀？过来，跟我说说话吧。你不在的时候，我一直在想你呢。"
-DEFAULT_VOICE = "qwen3tts:sweet"
+DEFAULT_VOICE = "qwen3tts:whisper"
+# 他按描述做的声音（#105）：编号 my- 开头；描述像下面这样写（他说 Qwen3-TTS 的“悄悄”还好，拿它当例子）
+DESIGNED = re.compile(r"^my-[0-9a-f]{6,12}$")
+DESIGN_EXAMPLE = "温柔的年轻女生，声音清甜柔和，像贴在耳边小声说话，气声多一点"
+DESIGN_MAX = 120
+
+
+def is_designed(v: str) -> bool:
+    return bool(DESIGNED.match(v or ""))
+
+
+def clean_desc(desc: str) -> str:
+    """他写的描述：去掉括号（VoxCPM2 用括号包住描述）、换行和多余的空格，最多 DESIGN_MAX 个字。"""
+    d = re.sub(r"[()（）\[\]【】]", " ", str(desc or ""))
+    return " ".join(d.split())[:DESIGN_MAX].strip(" ，,。")
 
 
 def voice_ids() -> list[tuple[str, str]]:
@@ -75,7 +90,7 @@ def split_voice(voice: str) -> tuple[str, str]:
     m, _, v = str(voice or DEFAULT_VOICE).partition(":")
     if m not in MODELS:
         m = DEFAULT_VOICE.split(":")[0]
-    if v not in {x[0] for x in VOICES}:
+    if v not in {x[0] for x in VOICES} and not is_designed(v):
         v = VOICES[0][0]
     return m, v
 
@@ -260,6 +275,8 @@ class LocalTTS:
             err = self.job.get("error") or ""
             return False, (err + "；" if err else "") + f"第一次用要先下载朗读模型（约 {total_gb()} GB，只下一次）"
         if not self.has_ref(v):
+            if is_designed(v):
+                return False, "这个声音的参考录音找不到了，删掉重新做一个吧"
             return False, "她的声音还没做好（要先下载 VoxCPM2 做参考录音）"
         if not self.ready(model):
             if self.loading(model) or not self.error:
@@ -480,6 +497,41 @@ class LocalTTS:
         out = [netmod.Source("HF 国内镜像", f"{HF_HOSTS[0]}/{repo}/resolve/main/{name}")]
         out += netmod.sources_for("Hugging Face", f"{HF_HOSTS[1]}/{repo}/resolve/main/{name}", self.net)
         return out
+
+    def design(self, desc: str, seed: int, vid: str) -> None:
+        """按他写的描述做一个新声音（#105）：VoxCPM2 用“(描述)参考那句话”念一遍，存成参考录音；
+        以后 Qwen3-TTS / VoxCPM2 都照着这段录音的声音说（和那几个预设的声音一样的做法）。"""
+        desc = clean_desc(desc)
+        if not desc:
+            raise RuntimeError("先写一下想要什么样的声音")
+        if not is_designed(vid):
+            raise RuntimeError("声音编号不对")
+        if not self.downloaded("voxcpm2"):
+            raise RuntimeError("做声音要用 VoxCPM2，还没下载：先点“准备本机朗读”")
+        if self.job.get("running"):
+            raise RuntimeError("正在准备本机朗读（" + (self.job.get("progress") or "下载模型") + "），好了再做")
+        self.borrow("voxcpm2", 120)              # 做的这一会儿 tick 不把它换掉
+        try:
+            if not self.start("voxcpm2"):
+                raise RuntimeError(self.error or "VoxCPM2 没开起来")
+            pcm, rate = self.speak_pcm(f"({desc})" + REF_TEXT,
+                                       {"seed": int(seed), "n_predict": max_frames("voxcpm2", REF_TEXT)}, timeout=600)
+            if len(pcm) < rate:                  # 不到半秒：没做出来
+                raise RuntimeError("没做出声音，换个说法再试试")
+            (self.root / "voices").mkdir(parents=True, exist_ok=True)
+            tmp = self.ref_path(vid).with_suffix(".tmp")
+            tmp.write_bytes(make_wav(resample(pcm, rate, OUT_RATE), OUT_RATE))
+            tmp.replace(self.ref_path(vid))
+        finally:
+            self._hold = ("", 0.0)               # tick 会把他选的那个开回来
+
+    def forget(self, vid: str) -> None:
+        """删掉他做的声音的参考录音（只删 my- 开头的）。"""
+        if is_designed(vid):
+            try:
+                self.ref_path(vid).unlink()
+            except OSError:
+                pass
 
     def make_voices(self, force: bool = False) -> list[str]:
         """用 VoxCPM2 按描述做她的几种声音（参考录音，24 kHz），已经有的不重做。"""

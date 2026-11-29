@@ -61,6 +61,7 @@ from pipecat.frames.frames import (  # noqa: E402
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
     VADUserStartedSpeakingFrame,
+    VADUserStoppedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker  # noqa: E402
@@ -74,6 +75,9 @@ from pipecat.services.settings import STTSettings, TTSSettings  # noqa: E402
 from pipecat.services.stt_service import SegmentedSTTService  # noqa: E402
 from pipecat.services.tts_service import TextAggregationMode, TTSService  # noqa: E402
 from pipecat.turns.user_start.base_user_turn_start_strategy import BaseUserTurnStartStrategy  # noqa: E402
+from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import (  # noqa: E402
+    TurnAnalyzerUserTurnStopStrategy,
+)
 from pipecat.utils.time import time_now_iso8601  # noqa: E402
 from pipecat.workers.runner import WorkerRunner  # noqa: E402
 
@@ -96,6 +100,30 @@ _SENTENCE_END = re.compile(r"[。！？!?；;…\n]+[”’」』）)]*|\.(?=\s)
 # 说完判断（Smart Turn）觉得你话没说完时，最多再等多久的安静（Pipecat 默认 3 秒）。
 # 判错了（中文说完了它以为没完）就是干等 3 秒，像对方走神了；真人一般停 1～2 秒就接话了。
 TURN_SILENCE_SECS = 2.0
+# 他停下来多久才算说完（#105：以前停 0.2 秒说完判断就下结论，“稍微一停她就开始回答”，一段话被拆成几段）。
+# 设置里可选快 / 适中 / 耐心（voice.TURN_WAITS）；这里是没传设置时的默认（= 适中）。
+TURN_PAUSE_SECS = 1.0
+# 说到一半的样子（最后是逗号、“然后”“就是”“因为”这种）：哪怕说完判断觉得说完了，也再等这么久安静
+TRAIL_HOLD_SECS = 1.5
+_TRAIL_PUNCT = ("，", ",", "、", "：", ":", "…", "—", "-")
+TRAIL_WORDS = ("然后", "还有", "就是", "那个", "这个", "因为", "所以", "但是", "可是", "不过", "而且", "或者", "还是",
+               "比如", "比如说", "如果", "要是", "并且", "另外", "以及", "接着", "我想", "我觉得", "就是说", "也就是",
+               "嗯", "呃", "额", "啊那", "和", "跟", "或", "把", "让", "给", "在", "的话", "的时候")
+# 你说完了、她还没开口回答，你又接着说：这么多秒之内算同一段话（网页上接在同一个气泡里，她当成一段话来听）
+MERGE_WINDOW = 8.0
+
+
+def trails_off(text: str) -> bool:
+    """听起来话没说完：最后是逗号 / 顿号，或者“然后”“因为”这种接下去的词。"""
+    t = (text or "").strip()
+    if not t:
+        return False
+    if is_filler(t):
+        return False                  # 只是“嗯”“啊”：是应一声，不是话说到一半
+    if t.endswith(_TRAIL_PUNCT):
+        return True
+    t = _PUNCT.sub("", t)
+    return any(t.endswith(w) for w in TRAIL_WORDS)
 # 他说完以后她多久还没开口，就先“嗯”一声（像真人那样，边想边应一声）。本机模型读提示要几秒时最明显
 FILLER_AFTER = 1.0
 # 轮着用；多数只是“嗯”（每句都说“我想想”反而假）
@@ -318,7 +346,8 @@ class OpenAICompatSTT(SegmentedSTTService):
         await super()._handle_user_started_speaking(frame)
 
     async def _handle_user_stopped_speaking(self, frame):
-        self.said_at = time.monotonic()
+        # 说话检测要安静 stop_secs 秒才报“停了”：真正说完是那么久之前
+        self.said_at = time.monotonic() - float(getattr(frame, "stop_secs", 0) or 0)
         await super()._handle_user_stopped_speaking(frame)
 
     def can_generate_metrics(self) -> bool:
@@ -784,6 +813,7 @@ class YuanDaiBrain(FrameProcessor):
         self._run: dict | None = None        # 正在进行的这一轮（边写边说的状态）
         self._timing: dict | None = None     # 这一轮的耗时：你说完 → 听懂 → 想好第一句 → 开口
         self._filler_n = -1                  # 上次用的是 FILLERS_SAY 的第几个
+        self._more = False                   # 等着的这句是接着上一句说的（她还没回答就被你接上了）
         self.stt: OpenAICompatSTT | None = None
 
     # ----- 打断
@@ -874,8 +904,12 @@ class YuanDaiBrain(FrameProcessor):
                 self._settle_cut()            # 打断的是还在写的回答：等写完再记（那时对话记录里才有它）
             if self._busy and self._brain.interject is not None and not (rs and rs["segs"]):
                 # 她在想、在做事：马上停下，听你说。已经开口回答的不停：让她把这段写完（不再说出来）
+                # 刚说完没几秒、她一个字的回答都还没说：是你接着刚才那段话说下去（网页上接在同一个气泡里）
+                more = bool(rs and not rs["said"] and self._timing is not None
+                            and time.monotonic() - self._timing["text"] < MERGE_WINDOW)
+                self._more = self._more or more
                 self._brain.interject()
-                self._notify({"type": "voice_interject", "text": text})
+                self._notify({"type": "voice_interject", "text": text, "more": more})
             self._pending.append(text)
             self._wake.set()
         else:
@@ -1019,9 +1053,10 @@ class YuanDaiBrain(FrameProcessor):
             self._wake.clear()
             text = "，".join(self._pending)
             self._pending.clear()
+            more, self._more = self._more, False
             if not text:
                 continue
-            self._notify({"type": "user", "text": text})
+            self._notify({"type": "user", "text": text, **({"more": True} if more else {})})
             self._notify({"type": "voice_state", "state": "thinking"})
             stt = self.stt
             self._timing = {"text": time.monotonic(), "words": None,
@@ -1180,18 +1215,84 @@ class HearWordsStart(BaseUserTurnStartStrategy):
                 await self.trigger_reset_aggregation()
 
 
-def turn_strategies(words: bool = False, her_words: HerWords | None = None):
+class PatientTurnStop(TurnAnalyzerUserTurnStopStrategy):
+    """说完判断（Smart Turn）说“说完了”，但认出来的字听着没说完（trails_off：最后是逗号、“然后”“因为”…）：
+    先不结束，等到说话检测报“停了”之后 hold 秒；这期间他又开口就接着听（同一段话）。Smart Turn 是按语调判断的，中文常把
+    “我想问你一件事，就是……”中间那一下停顿当成说完了。"""
+
+    def __init__(self, *, hold: float = TRAIL_HOLD_SECS, **kwargs):
+        super().__init__(**kwargs)
+        self._hold = hold
+        self._heard = ""                          # 边说边认的最新一句（最后的字还没认完时也有）
+        self._hold_task: asyncio.Task | None = None
+        self._held = False                        # 已经多等过了：到点就结束
+        self._stopped_at = 0.0                    # 说话检测报“停了”的时刻
+        self._stop_secs_warned = True
+
+    async def process_frame(self, frame: Frame):
+        if isinstance(frame, InterimTranscriptionFrame):
+            self._heard = frame.text or ""
+        elif isinstance(frame, VADUserStoppedSpeakingFrame):
+            self._stopped_at = time.monotonic()
+        await super().process_frame(frame)
+        # 停多久算说完是故意调长的（他要的），Pipecat“stop_secs 和推荐的 0.2 秒不一样”的提醒不用每次打
+        self._stop_secs_warned = True
+
+    async def _discard_pending_end_of_turn(self):
+        await super()._discard_pending_end_of_turn()
+        self._held = False
+        if self._hold_task is not None:
+            await self.task_manager.cancel_task(self._hold_task)
+            self._hold_task = None
+
+    async def _reset(self):
+        await super()._reset()
+        self._heard = ""
+
+    async def report_user_turn_stopped(self, **kwargs):
+        left = self._hold - (time.monotonic() - self._stopped_at) if self._stopped_at else self._hold
+        if not self._held and left > 0.05 and trails_off(self._text or self._heard):
+            self._held = True
+            if self._hold_task is None:
+                self._hold_task = self.task_manager.create_task(self._hold_then_stop(left), f"{self}::hold")
+            return
+        if self._hold_task is not None:
+            return                                # 正在多等：到点由 _hold_then_stop 结束
+        await super().report_user_turn_stopped(**kwargs)
+
+    async def _hold_then_stop(self, secs: float):
+        try:
+            await asyncio.sleep(secs)
+        except asyncio.CancelledError:
+            return
+        self._hold_task = None                    # 先清掉：结束这一轮时会 _reset，不能取消自己
+        await super().report_user_turn_stopped()
+
+    async def cleanup(self):
+        if self._hold_task is not None:
+            await self.task_manager.cancel_task(self._hold_task)
+            self._hold_task = None
+        await super().cleanup()
+
+
+def turn_strategies(words: bool = False, her_words: HerWords | None = None, turn: dict | None = None):
     """开口：默认（说话检测 / 识别出字）；words=True（边说边认的本机识别）时她说话期间要认出字才算（HearWordsStart）。
-    说完：Smart Turn，觉得没说完时最多再等 TURN_SILENCE_SECS 秒安静。"""
+    说完：说话检测安静 turn["pause"] 秒才去判断（见 vad_params）；Smart Turn 觉得没说完时再等 turn["more"] 秒安静；
+    觉得说完了但字听着没说完（PatientTurnStop）也再等一会儿。"""
     from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
     from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
-    from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import TurnAnalyzerUserTurnStopStrategy
     from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
+    more = float((turn or {}).get("more") or TURN_SILENCE_SECS)
     return UserTurnStrategies(
         start=[HearWordsStart(her_words)] if words else None,
-        stop=[TurnAnalyzerUserTurnStopStrategy(
-            turn_analyzer=LocalSmartTurnAnalyzerV3(params=SmartTurnParams(stop_secs=TURN_SILENCE_SECS)))])
+        stop=[PatientTurnStop(turn_analyzer=LocalSmartTurnAnalyzerV3(params=SmartTurnParams(stop_secs=more)))])
+
+
+def vad_params(turn: dict | None = None) -> VADParams:
+    """说话检测：开口要快（VAD_START_SECS），停下要等 turn["pause"] 秒安静才算停（Pipecat 默认 0.2 秒，太急）。"""
+    pause = float((turn or {}).get("pause") or TURN_PAUSE_SECS)
+    return VADParams(start_secs=VAD_START_SECS, stop_secs=pause, min_volume=VAD_MIN_VOLUME)
 
 
 def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[dict], None],
@@ -1205,8 +1306,8 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
     # empty_user_turn=None：没说出字的一轮（咳嗽、杂音）不让 Pipecat 自己补一句，由 YuanDaiBrain 决定接着说
     aggregators = LLMContextAggregatorPair(
         context, user_params=LLMUserAggregatorParams(
-            vad_analyzer=SileroVADAnalyzer(params=VADParams(start_secs=VAD_START_SECS, min_volume=VAD_MIN_VOLUME)),
-            user_turn_strategies=turn_strategies(words, her),
+            vad_analyzer=SileroVADAnalyzer(params=vad_params(resolved.get("turn"))),
+            user_turn_strategies=turn_strategies(words, her, resolved.get("turn")),
             empty_user_turn=None))
     tts = make_tts(resolved["tts"], notify, transport=http_transport)
     yd = YuanDaiBrain(brain, notify)

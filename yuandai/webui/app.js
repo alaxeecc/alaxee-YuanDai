@@ -2684,7 +2684,8 @@ function onVoiceEvent(ev) {
     scrollDown();
     return;
   }
-  if (ev.type === "voice_interject") return;   // 接下来的 done（interjected）和新一句会显示
+  // 接下来的 done（interjected）和新一句会显示；more = 你是接着刚才那段话说下去（她还没回答），接在同一个气泡里
+  if (ev.type === "voice_interject") { voice.more = !!ev.more; return; }
   if (ev.type === "voice_timing") {
     // 这一轮慢在哪：你说完 → 听懂（含识别接口）→ 想好第一句（模型）→ 开口（朗读接口）
     const parts = [];
@@ -2701,6 +2702,7 @@ function onVoiceEvent(ev) {
     return;
   }
   if (ev.type === "done" && ev.interjected) {
+    if (voice.more && voice.turn) return;       // 你接着说：还是这一轮，她接着听
     if (voice.turn) {
       setThinking(voice.turn, false);
       voice.turn.steps.append(el("div", "thought model-note", "↳ 你插话了，她先停下来听你说"));
@@ -2710,6 +2712,18 @@ function onVoiceEvent(ev) {
   }
   if (ev.type === "user") {
     showHeard(null);
+    const bubbles = document.querySelectorAll("#messages .msg.user .bubble.voice");
+    const last = bubbles[bubbles.length - 1];
+    if (ev.more && voice.more && voice.turn && last) {
+      // 一段话中间停了一下：接在同一个气泡后面，“她在想”也还是那一个
+      voice.more = false;
+      last.textContent += "，" + ev.text;
+      voice.turn.goal = last.textContent;
+      setThinking(voice.turn, true);
+      scrollDown();
+      return;
+    }
+    voice.more = false;
     addUser(ev.text, true);
     voice.turn = addAssistant();
     voice.turn.goal = ev.text;
@@ -2864,8 +2878,18 @@ function renderVoiceForm() {
   $("#v-tts-model").value = s.tts_model || "";
   $("#v-tts-voice-text").value = s.tts === "custom" ? (s.tts_voice || "") : "";
   $("#v-stt-key").value = ""; $("#v-tts-key").value = "";
+  const waits = info.turn_waits || [];
+  fillSelect($("#v-turn-wait"), waits, s.turn_wait);
+  updateTurnWaitHint();
+  if (info.design_example) $("#vd-desc").placeholder = "例如：" + info.design_example;
   updateVoiceForm(s.tts_voice);
   renderVoicePick();
+  updateDesign();
+}
+
+function updateTurnWaitHint() {
+  const w = ((voiceInfo && voiceInfo.turn_waits) || []).find((x) => x.id === $("#v-turn-wait").value);
+  $("#v-turn-wait-hint").textContent = w ? w.hint : "";
 }
 
 // ---------- 挑声音：每个声音点 ▶ 试听（不改设置），喜欢就“用这个” ----------
@@ -2915,7 +2939,7 @@ function renderVoicePick() {
     for (const v of voices) {
       const using = s.tts === pid && info.voice_now === v.id;
       const row = el("div", "voice-row" + (using ? " using" : ""));
-      row.append(el("span", "voice-name", v.name + (v.custom ? "（你做的）" : "")));
+      row.append(el("span", "voice-name", v.name + (v.custom || v.designed ? "（你做的）" : "")));
       const play = el("button", "ghost small", "▶ 试听"); play.type = "button";
       play.addEventListener("click", () => playVoice(pid, v.id, play, result));
       row.append(play);
@@ -2931,6 +2955,16 @@ function renderVoicePick() {
           } catch (e) { result.textContent = e.message; result.className = "test-result neg"; }
         });
         row.append(use);
+      }
+      if (v.designed) {
+        row.title = "你的描述：" + v.desc;
+        const del = el("button", "ghost small", "删掉"); del.type = "button";
+        del.addEventListener("click", async () => {
+          if (!confirm(`删掉“${v.name.replace(/（[^）]*）$/, "")}”这个声音？（Qwen3-TTS 和 VoxCPM2 的都会删掉）`)) return;
+          try { const r = await api("/api/voice/design/delete", { tts: pid, voice: v.id }); voiceInfo = r.voice; renderVoiceForm(); }
+          catch (e) { result.textContent = e.message; result.className = "test-result neg"; }
+        });
+        row.append(del);
       }
       if (v.custom) {
         const del = el("button", "ghost small", "删掉"); del.type = "button";
@@ -2988,6 +3022,47 @@ function updateLocalTts() {
     else updateLocalTts();
   }, 2000);
 }
+
+// 用一句话描述做她的声音（本机 VoxCPM2，免费）：后台做，做好了出现在上面的列表里
+let designTimer = null, designWas = false;
+function updateDesign() {
+  const d = (voiceInfo && voiceInfo.design) || {}, res = $("#vd-result"), btn = $("#vd-make");
+  clearTimeout(designTimer);
+  btn.disabled = !!d.running;
+  if (d.running) {
+    designWas = true;
+    res.textContent = "正在做（本机 VoxCPM2 念一段参考录音，半分钟到两分钟）…"; res.className = "test-result";
+    designTimer = setTimeout(async () => {
+      try { voiceInfo = await api("/api/voice"); } catch (_e) { /* 下次再看 */ }
+      if (!(voiceInfo.design || {}).running) renderVoiceForm(); else updateDesign();
+    }, 2000);
+    return;
+  }
+  if (!designWas) return;
+  designWas = false;
+  if (d.error) { res.textContent = d.error; res.className = "test-result neg"; }
+  else if (d.done) {
+    res.textContent = "做好了：在上面列表里找“（你做的）”，点 ▶ 听听（Qwen3-TTS 和 VoxCPM2 各一个），喜欢就点“用这个”。不满意就再做一次，每次都不太一样。";
+    res.className = "test-result ok";
+  }
+}
+$("#vd-make").addEventListener("click", async () => {
+  const res = $("#vd-result"), desc = $("#vd-desc").value.trim();
+  if (!desc) { res.textContent = "先写一下想要什么样的声音。"; res.className = "test-result warn"; return; }
+  $("#vd-make").disabled = true;
+  try {
+    const r = await api("/api/voice/design", { desc, name: $("#vd-name").value.trim() });
+    voiceInfo = r.voice; designWas = true; updateDesign();
+  } catch (e) { res.textContent = e.message; res.className = "test-result neg"; $("#vd-make").disabled = false; }
+});
+$("#v-turn-wait").addEventListener("change", async () => {
+  updateTurnWaitHint();
+  try {
+    const r = await api("/api/voice/settings", voiceBody());
+    voiceInfo = r.voice;
+    setVoiceResult("好了：下次打电话起，她按“" + $("#v-turn-wait").selectedOptions[0].textContent + "”等你说完。", "ok");
+  } catch (e) { setVoiceResult(e.message, "neg"); }
+});
 
 $("#vc-make").addEventListener("click", async () => {
   const file = $("#vc-file").files[0], res = $("#vc-result"), btn = $("#vc-make");
@@ -3573,6 +3648,7 @@ function voiceBody() {
     tts, tts_voice: tts === "custom" ? $("#v-tts-voice-text").value.trim() : $("#v-voice").value,
     tts_base_url: $("#v-tts-url").value.trim(), tts_model: $("#v-tts-model").value.trim(),
     tts_key: $("#v-tts-key").value.trim(),
+    turn_wait: $("#v-turn-wait").value,
   };
 }
 

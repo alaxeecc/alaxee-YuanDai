@@ -1657,6 +1657,12 @@ class VoiceIn(BaseModel):
     tts_base_url: str = ""
     tts_model: str = ""
     tts_key: str = ""
+    turn_wait: str = ""   # 空 = 不改（快 / 适中 / 耐心：他停多久才算说完）
+
+
+class VoiceDesignIn(BaseModel):
+    desc: str             # 他写的：想要什么样的声音
+    name: str = ""
 
 
 class VoiceOfferIn(BaseModel):
@@ -2679,6 +2685,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def _voice_info() -> dict:
         info = vc.public_info(_voice_settings(), st.env_values(), _mask, _local_stt(), st.tts)
         info["active"] = bool(getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map)
+        info["design"] = dict(design_job)
         return info
 
     @app.get("/api/voice")
@@ -2689,7 +2696,10 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def voice_save(body: VoiceIn):
         s = vc.VoiceSettings(stt=body.stt, stt_base_url=body.stt_base_url.strip(), stt_model=body.stt_model.strip(),
                              tts=body.tts, tts_voice=body.tts_voice.strip(), tts_base_url=body.tts_base_url.strip(),
-                             tts_model=body.tts_model.strip(), custom_voices=_voice_settings().custom_voices)
+                             tts_model=body.tts_model.strip())
+        old = _voice_settings()
+        s.custom_voices, s.local_voices = old.custom_voices, old.local_voices
+        s.turn_wait = body.turn_wait if body.turn_wait in vc.TURN_WAITS else old.turn_wait
         if s.stt not in {p["id"] for p in vc.STT_PROVIDERS}:
             raise HTTPException(400, f"不认识的语音识别服务：{s.stt}")
         if s.tts not in {p["id"] for p in vc.TTS_PROVIDERS}:
@@ -2816,6 +2826,66 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         key = st.env_values().get(vc.tts_provider(vc.CLONE_PROVIDER)["key_env"], "").strip()
         if key:
             await vcl.delete(body.voice, key, transport=voice_transport)
+        return {"ok": True, "voice": _voice_info()}
+
+    design_job: dict = {"running": False, "error": "", "done": ""}
+
+    @app.post("/api/voice/design")
+    def voice_design(body: VoiceDesignIn):
+        """按他写的描述在本机做一个声音（#105，免费）：后台用 VoxCPM2 念一段参考录音，大概半分钟到一两分钟；
+        做好了出现在“挑一个好听的声音”里（Qwen3-TTS / VoxCPM2 各一个），点 ▶ 试听。进度在 /api/voice 的 design 里。"""
+        import secrets
+        from . import local_tts as lt
+        _need_voice_installed()
+        if st.tts is None:
+            raise HTTPException(409, "本机朗读还没初始化")
+        desc = lt.clean_desc(body.desc)
+        if len(desc) < 2:
+            raise HTTPException(400, "先写一下想要什么样的声音，比如：" + lt.DESIGN_EXAMPLE)
+        if not st.tts.downloaded("voxcpm2"):
+            raise HTTPException(409, f"做声音要用本机朗读的 VoxCPM2：先点“准备本机朗读”（下载约 {lt.total_gb()} GB，只要一次）")
+        if st.tts.job.get("running"):
+            raise HTTPException(409, "正在准备本机朗读（" + (st.tts.job.get("progress") or "下载模型") + "），好了再做")
+        if len(_voice_settings().local_voices) >= vc.LOCAL_VOICES_MAX:
+            raise HTTPException(409, f"已经做了 {vc.LOCAL_VOICES_MAX} 个声音了，先删掉几个不喜欢的")
+        with st.lock:
+            if design_job["running"]:
+                raise HTTPException(409, "上一个声音还在做，等它做好")
+            design_job.update(running=True, error="", done="")
+        vid, seed = "my-" + secrets.token_hex(3), secrets.randbelow(100000) + 1
+        name = (body.name or "").strip()[:20] or desc[:12]
+
+        def work():
+            try:
+                st.tts.design(desc, seed, vid)
+                with st.lock:
+                    s = _voice_settings()
+                    s.local_voices = (s.local_voices + [{"id": vid, "name": name, "desc": desc, "seed": seed}]
+                                      )[-vc.LOCAL_VOICES_MAX:]
+                    _save_voice_settings(s)
+                design_job["done"] = f"qwen3tts:{vid}"
+            except Exception as e:  # noqa: BLE001
+                st.tts.forget(vid)
+                design_job["error"] = f"没做成：{e}"
+            finally:
+                design_job["running"] = False
+
+        threading.Thread(target=work, daemon=True, name="voice-design").start()
+        return {"ok": True, "voice": _voice_info()}
+
+    @app.post("/api/voice/design/delete")
+    def voice_design_delete(body: VoiceUseIn):
+        from . import local_tts as lt
+        vid = lt.split_voice(body.voice)[1] if ":" in body.voice else body.voice
+        s = _voice_settings()
+        if not any(v["id"] == vid for v in s.local_voices):
+            raise HTTPException(404, "没有这个声音")
+        s.local_voices = [v for v in s.local_voices if v["id"] != vid]
+        if s.tts == "local" and lt.split_voice(s.tts_voice)[1] == vid:
+            s.tts_voice = ""                # 正在用的被删了：换回默认的声音
+        _save_voice_settings(s)
+        if st.tts is not None:
+            st.tts.forget(vid)
         return {"ok": True, "voice": _voice_info()}
 
     def _voice_brain():
