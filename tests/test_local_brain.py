@@ -1982,3 +1982,20 @@ def test_the_card_test_never_picks_a_model_that_only_barely_fits_and_says_when_i
     assert not b.baseline_due()
     b._state["baseline"]["at"] -= 86400 + 60
     assert b.baseline_due()                                               # 没测成：一天后再试（测成了是一周）
+
+
+def test_a_model_partly_in_ram_also_tries_fewer_cpu_threads(env):
+    """放内存的那部分快慢看内存带宽：引擎默认的线程数（大小核全算上）不一定最快，少一半试试，实测快就留下。"""
+    popen = LogPopen()
+    b, h, _ = make(env, popen=popen, speed=lambda args: (100.0, 11.0 if "-t" in args else 8.0))
+    b.tick()
+    assert b.placement["threads"] == 8 and b.placement["cpu_gb"] >= 0.5
+    assert any(p.threads == 4 for p in b.tune_candidates(b.profile))
+    h["idle"] = True
+    for _ in range(3):
+        b.tick()
+    assert b.profile.threads == 4 and popen.calls[-1][popen.calls[-1].index("-t") + 1] == "4"
+    assert "CPU 4 线程" in b.profile.name()
+    # 整个放进显卡时不试（CPU 不用算模型）
+    b.placement = {**b.placement, "cpu_gb": 0.0}
+    assert not any(p.threads for p in b.tune_candidates(lb.Profile()))
