@@ -881,3 +881,23 @@
   每次发的总长 16344 → 13469 字。接不上的句数不变（仍只有窗口跳的那几句），平常的句子照样只在后面加。
 - 剩下的重读主要是最近的对话本身（`RECENT_CHARS` 8000 字）。要不要再少带（她这次聊天里记得的会变少），等他的设置页“接着读”的数据。
 - 新增 2 个测试（tests/test_prompt_reuse.py）。全部 1002 passed, 1 skipped。
+
+## 2026-12-27 · 设置、记忆、聊天在项目外面再存一份：切 git 分支把 data 清空了，下次打开自动找回（#94）
+
+- 他说：在 GitHub 上切换了一下分支，之前的设置全没了，还有自定义的端口，太不合理了。他说得对。
+- **原因**：设置（data/settings.local.yaml：模型、代理、UE 端口、自定义接口……）、记忆、聊天都在项目文件夹的 data/ 里，main 上 git 忽略它。
+  但远程还留着合并前的老分支（chore/harden-local-data-ignores、docs/×3、fix/memory-update-read-layer、pi-0.1-jsonl-read-compat、
+  arena/07d7ea5f、arena/ea1d33df）：里面没有远黛的程序，.gitignore 没忽略 /data/，还提交了 data/machine/profile.json、
+  data/memory/facts.jsonl、data/models/*.jsonl。
+  - 切到老分支：git 用老分支的文件直接盖掉 data/ 里同名的（被忽略的文件 git 不保护）——data/memory/facts.jsonl 正是远黛本机记忆的文件；
+  - 在老分支上 data/ 里所有东西都算“改动”，GitHub Desktop 切走时选“留在这个分支”就整个收进那个分支的暂存（stash），回到 main 时 data/ 是空的。
+- **keepsafe.py**：
+  - 备份在项目文件夹外面（Windows `%LOCALAPPDATA%\YuanDai\backup`，可用 `YUANDAI_BACKUP_DIR` 改），git 碰不到。
+    `latest/` 只增不删；`days/日期/` 每天一份留 7 天。不备份日志、模型引擎、语音条、任务记录、桌面图标、超过 20 MB 的文件；.env（API Key）也备份。
+  - data/ 里放记号 `.yuandai-keep`。打开远黛（`create_app` 没传 state = 真的启动）时记号不见了 = data/ 被清空或换掉：
+    从备份把 data/ 里没有的文件拷回来（一个都不覆盖），网页弹一句“已经从备份里找回了设置、记忆、N 段聊天”（/api/state 的 notice，只提示一次）。
+    只删了一个文件（“删掉 settings.local.yaml 恢复默认”）时记号还在，不会给恢复回去。重新下载到别的文件夹也会用最近的那份备份。
+  - 没记号时不备份（不拿空的当最新的）。开着时每 10 分钟备份一次（只拷变了的），关的时候再备份一次。
+- 这次已经丢的：备份是从这版才开始的，找不回；要从 GitHub Desktop 的暂存里拿（回复里写了步骤）。
+  云端记忆（PI）还在：122 条（87 条有效），重新登录就回来。建议他删掉那几个老分支（我不能动别的分支）。
+- 新增 tests/test_keepsafe.py（5 个）。全部 1007 passed, 1 skipped。

@@ -1633,6 +1633,15 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                transport: httpx.BaseTransport | None = None,
                voice_transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
     """transport / voice_transport：测试时换成假的网络（模型服务 / 语音识别和合成）。"""
+    keeper = None
+    if state is None:
+        # 真的打开远黛（不是测试）：data/ 被清空、换掉了（切 git 分支……）就从项目外面的备份找回；之后定时备份（keepsafe.py）
+        from . import keepsafe
+        try:
+            s0 = cfg.load_settings()
+            keeper = keepsafe.on_start(s0.data_dir, cfg.DEFAULT_ENV_PATH)
+        except Exception:  # noqa: BLE001 — 备份出问题不能让远黛打不开
+            keeper = None
     st = state or AppState()
     st.voice_transport = voice_transport
 
@@ -1649,6 +1658,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 await asyncio.to_thread(st.brain.tick)      # 一开远黛就开始加载模型，不等第一个 5 秒
             threading.Thread(target=st.brain_loop, name="yuandai-brain", daemon=True).start()
         yield
+        if keeper is not None:
+            await asyncio.to_thread(keeper.stop)      # 关之前再备份一次
         st.mind_stop.set()
         st.brain_stop.set()
         if st.brain is not None:
@@ -1767,8 +1778,10 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         p = get_provider(provider, customs)
         needs_key = p["needs_key"] if p else False
         configured = st.local_path.exists() or bool(s.api_key) or not needs_key
+        from .keepsafe import notice as keep_notice
         return {
             "configured": configured,
+            "notice": keep_notice(s.data_dir),          # 刚从备份找回了设置 / 聊天：提示一次
             "busy": st.busy,
             "interrupted": [t for t in st.interrupted
                             if (st.tasks.meta(t) or {}).get("status") == INTERRUPTED],

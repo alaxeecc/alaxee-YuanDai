@@ -273,6 +273,11 @@ function fillSettings() {
 
 async function loadState() {
   state = await api("/api/state");
+  if (state.notice) {                    // 刚从备份找回了设置 / 聊天（切 git 分支把 data 清空了）：多显示一会儿
+    toast(state.notice);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { $("#toast").hidden = true; }, 15000);
+  }
   updateSidebar();
   fillSettings();
   $("#welcome").hidden = state.configured;
