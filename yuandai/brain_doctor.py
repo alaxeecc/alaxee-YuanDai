@@ -70,6 +70,14 @@ def report(brain, problem: str) -> str:
                  f"- 真实聊天时：{json.dumps(real_live, ensure_ascii=False) if real_live else '没记到'}"
                  "（read/write 是每秒多少个 token，turn 是一句平常的话大概几秒）\n"
                  f"- 他能等多久：聊天约 {brain.wait_ok():.0f} 秒（从他的反应学的）")
+    try:
+        ct = brain.chat_turns() if hasattr(brain, "chat_turns") else None
+    except Exception:  # noqa: BLE001
+        ct = None
+    if ct and ct.get("reread"):
+        rr = ct["reread"]
+        lines[-1] += (f"\n- 前面读过的接不接得上：{rr['say']}"
+                      + (f"（每次约新读 {rr['big_read']} 个词）" if rr.get("big") else ""))
     place = getattr(brain, "placement", None) or {}
     if place:
         lag = brain.lag() if hasattr(brain, "lag") else None

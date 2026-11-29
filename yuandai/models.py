@@ -105,8 +105,71 @@ local_trouble: "Callable[[str, str], bool] | None" = None
 timings_sink: "Callable[[dict], None] | None" = None
 
 
-def _report_timings(t: Any) -> None:
+# 她回答他时最近发给本机大脑的几次请求（每条消息 JSON 化）：下一次和哪次开头最像、从哪里开始不一样——
+# 看引擎为什么要重读一大段（系统说明变了？前面的对话变了？），设置页“实际聊天”里说给他听
+_sent: list[list[str]] = []
+_sent_lock = threading.Lock()
+SENT_KEEP = 4
+# changed 的取值：""（只在后面加了新的，前面都接着用）、"last"（上次最后一条变了）、"window"（前面的对话变了：窗口往后跳、
+# 早前的话换成笔记、背景太多拿掉一些）、"system"（系统说明变了）、"other"（另一件事：检查、看图……和聊天不是同一段）
+# "first"（开远黛以后第一次，没得比）
+CHANGED = ("", "last", "window", "system", "other", "first")
+
+
+def _msg_keys(messages: list) -> list[str]:
+    out = []
+    for m in messages or []:
+        try:
+            out.append(json.dumps(m, ensure_ascii=False, sort_keys=True))
+        except (TypeError, ValueError):
+            out.append(repr(m))
+    return out
+
+
+def _common(a: str, b: str) -> int:
+    n = min(len(a), len(b))
+    i = 0
+    while i < n and a[i] == b[i]:
+        i += 1
+    return i
+
+
+def prompt_change(prev: list[str], new: list[str]) -> tuple[str, int]:
+    """new 和 prev 比，从哪里开始不一样：（原因，开头相同的字数）。"""
+    same = 0
+    for i, old in enumerate(prev):
+        if i >= len(new):
+            return "last", same
+        if new[i] != old:
+            if i == 0:
+                c = _common(old, new[0])
+                return ("system" if c >= len(old) * 0.3 else "other"), c
+            return ("last" if i == len(prev) - 1 else "window"), same + _common(old, new[i])
+        same += len(old)
+    return "", same
+
+
+def note_sent(messages: list) -> str:
+    """发给本机大脑一次（在回答他的时候）：和最近发过的哪次最像、为什么前面有变化（CHANGED）。"""
+    new = _msg_keys(messages)
+    with _sent_lock:
+        if not _sent:
+            _sent.append(new)
+            return "first"
+        best = ("other", -1)
+        for prev in _sent:
+            why, same = prompt_change(prev, new)
+            if same >= best[1]:                  # 一样像：和最近那次比
+                best = (why, same)
+        _sent.append(new)
+        del _sent[:-SENT_KEEP]
+    return best[0] if best[1] >= 0 else "other"
+
+
+def _report_timings(t: Any, changed: str | None = None) -> None:
     if timings_sink is not None and isinstance(t, dict):
+        if changed is not None:
+            t = {**t, "changed": changed}
         try:
             timings_sink(t)
         except Exception:  # noqa: BLE001
@@ -624,6 +687,8 @@ class OpenAICompatibleClient:
     def _request(self, payload: dict, hooks: "Hooks | None") -> dict:
         r = None
         fixed = False
+        changed = (note_sent(payload.get("messages") or [])
+                   if self.settings.model == "yuandai-brain" and _is_foreground() else None)
         for attempt in range(len(self.retry_waits) + 1):
             last = attempt == len(self.retry_waits)
             pause = self.pacer.reserve()
@@ -643,7 +708,7 @@ class OpenAICompatibleClient:
                             self._count_usage(resp.pop("_usage", None))
                             t = resp.pop("_timings", None)
                             if self.settings.model == "yuandai-brain":
-                                _report_timings(t)
+                                _report_timings(t, changed)
                             return resp
                         r.read()
                         if r.status_code in (400, 422):
@@ -688,7 +753,7 @@ class OpenAICompatibleClient:
         data = r.json()
         self._count_usage(data.get("usage"))
         if self.settings.model == "yuandai-brain":
-            _report_timings(data.get("timings"))
+            _report_timings(data.get("timings"), changed)
         choices = data.get("choices") or []
         if not choices:
             raise RuntimeError(f"模型接口没有返回 choices：{str(data)[:500]}")
