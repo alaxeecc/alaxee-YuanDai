@@ -731,8 +731,12 @@ function addReasoning(turn, text) {
     const body = el("div", "r-body");
     d.append(s, body);
     turn.steps.append(d);
-    turn.reasoning = { d, label, spin, body };
+    turn.reasoning = { d, label, spin, body, t0: Date.now() };
   }
+  // 想得慢的时候也看得出在动：已经想了多少字、多少秒
+  const r = turn.reasoning;
+  const n = r.body.textContent.length + text.length;
+  r.label.textContent = `正在思考（${n} 字 · ${Math.round((Date.now() - r.t0) / 1000)} 秒）`;
   const b = turn.reasoning.body;
   const follow = b.scrollHeight - b.scrollTop - b.clientHeight < 40;
   b.append(document.createTextNode(text));
@@ -749,7 +753,22 @@ function endReasoning(turn, ev) {
   turn.reasoning = null;
 }
 
+// 本机模型读提示（还没开始写）：显示读到哪了、还要多久，不然看起来像卡住了
+function showReading(turn, ev) {
+  if (!turn.readingEl) {
+    turn.readingEl = el("div", "reading-progress");
+    turn.steps.append(turn.readingEl);
+  }
+  const pct = Math.min(100, Math.round((ev.done / Math.max(ev.total, 1)) * 100));
+  const left = ev.left != null && ev.done < ev.total ? `，还要约 ${ev.left} 秒` : "";
+  turn.readingEl.textContent = ev.done >= ev.total
+    ? `读完了（${ev.total} 个字，用了 ${Math.round(ev.seconds)} 秒），开始想`
+    : `正在读你们的对话和她记得的事：${pct}%（${ev.done}/${ev.total} 个字${left}）`;
+}
+
 function handleEvent(turn, ev) {
+  if (ev.type === "reading") { showReading(turn, ev); return; }
+  if (turn.readingEl) { turn.readingEl.remove(); turn.readingEl = null; }
   if (ev.type === "reasoning") {
     const m = $("#messages");
     const atBottom = m.scrollHeight - m.scrollTop - m.clientHeight < 80;
@@ -3562,6 +3581,9 @@ function renderBrain(b) {
     facts.append(brainFact("显卡空着", `开模型时空着 ${v.free} GB` + (used >= 1.5 ? `（别的程序占了 ${used} GB，模型放不下的部分只能用 CPU 算，会慢很多）` : "")));
   }
   if (b.engine_build) facts.append(brainFact("引擎", `llama.cpp b${b.engine_build}`));
+  if (b.too_slow) facts.append(brainFact("太慢", "现在这个模型一句话要一分钟左右，她会换个能力够、更快的模型试（不用等你走开）"));
+  if (b.think_cap === 0) facts.append(brainFact("思考", "这个模型写得太慢，聊天时她不先想，直接答"));
+  else if (b.think_cap) facts.append(brainFact("思考", `聊天时最多想 ${b.think_cap} 个字（按实测速度约 20 秒）`));
   facts.hidden = !facts.childElementCount;
   // 电脑上没有模型：推荐一个（大文件，要他点）
   const rec = b.recommend;

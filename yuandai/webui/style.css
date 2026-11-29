@@ -1298,3 +1298,5 @@ a.msg-file:hover { border-color: var(--accent); }
 .net-table td.ok { color: #5cc48a; }
 .net-table td.err { color: #e05a5a; }
 .net-table { font-size: 13px; }
+
+.reading-progress { font-size: 13px; color: var(--muted, #888); padding: 4px 0; }
