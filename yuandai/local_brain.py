@@ -168,6 +168,7 @@ class Profile:
     mm_cpu: bool = False           # 看图文件放内存（省 0.6–1 GB 显存给模型；看图时慢一点，平常聊天不受影响）
     mmap: bool = True              # 模型文件映射进来（默认）；False = 放内存的那部分读进内存（--no-mmap）
     ctx: int = 0                   # 上下文开多长（token）：0 = 默认 FIT_CTX；模型放不下显卡时按她实际会发的开短一点，省下的显存放模型
+    threads: int = 0               # CPU 算放内存那部分用几个线程（-t）：0 = 引擎自己定
 
     def name(self) -> str:
         parts = ["MTP" if self.mtp else "普通", f"{self.parallel} 路", f"批 {self.ubatch}"]
@@ -181,6 +182,8 @@ class Profile:
             parts.append(f"上下文 {self.ctx // 1024}K")
         if not self.mmap:
             parts.append("模型读进内存")
+        if self.threads:
+            parts.append(f"CPU {self.threads} 线程")
         if self.safe:
             parts.append("稳妥")
         if self.lean:
@@ -1829,6 +1832,8 @@ class LocalBrain:
                 cmd += ["--no-mmproj-offload"]
         if not prof.mmap and caps.get("no_mmap"):
             cmd += ["--no-mmap"]               # 放内存的那部分真读进内存：Windows 内存紧时不会把它挤回硬盘、用到再读
+        if prof.threads:
+            cmd += ["-t", str(prof.threads)]   # 放内存那部分 CPU 用几个线程算（见 tune_candidates）
         dev = self._rec().get("device") if self.model.get("path") else ""
         if dev and caps.get("device"):
             cmd += ["--device", dev]           # 引擎把集成显卡也用上了（模型被分到很慢的核显上）：只用独立显卡
@@ -2300,6 +2305,12 @@ class LocalBrain:
             # 模型有一部分在内存里：默认是把整个文件映射进来（Windows 上加载完也不放掉，15 GB 的文件就占着 15 GB 的“内存”），
             # 内存紧时系统会把 CPU 要算的那部分挤掉、用到时再从硬盘读，一会儿快一会儿慢。真读进内存试试
             out.append(replace(base, mmap=False))
+        threads = int(p.get("threads") or 0) or (os.cpu_count() or 0) // 2
+        if spills and not base.threads and threads >= 6:
+            # 放内存的那部分每写一个字 CPU 都要把它从内存里读一遍：快慢看内存带宽，不是线程越多越快。
+            # 引擎默认按 CPU 核数开，Windows 上大小核的 CPU 会把慢的小核也算进去（一个慢的拖着所有的等），
+            # 线程太多还和她开着的 UE、浏览器抢 CPU。少一半试试——实测哪个快用哪个
+            out.append(replace(base, threads=max(4, threads // 2)))
         seen, uniq = set(), []
         for p in out:
             if p not in seen:
