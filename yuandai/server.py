@@ -234,6 +234,7 @@ class AppState:
         self.skill_eval_status: dict = {"running": False}
         self.skill_eval_stop = threading.Event()
         self.skill_install_client: httpx.Client | None = None   # 测试时换成假的 GitHub
+        self.secret_check_transport: httpx.BaseTransport | None = None   # 测试时换成假的平台接口（核对 Token）
         self.world_hub: wd.WorldHub | None = None
         self.world_definition: Path | None = None   # 测试时可换成别的世界定义
         self.improve_status: dict = {"running": False}
@@ -1332,6 +1333,10 @@ def away_text(secs: float) -> str:
 
 
 # ---------------------------------------------------------------- 请求格式
+
+class CatalogAddIn(BaseModel):
+    secret: str = ""        # 平台账号那几项：他粘贴的 Token（核对后存进 .env，不写进 mcp.json）
+
 
 class Permissions(BaseModel):
     allow_shell: bool = False
@@ -3728,14 +3733,15 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     def _catalog() -> dict:
         from . import ext_catalog as ec
-        return ec.overview(st.extensions.status(), st.extensions.mcp.config_path, bool(st.settings.allow_shell))
+        return ec.overview(st.extensions.status(), st.extensions.mcp.config_path, bool(st.settings.allow_shell),
+                           st.env_values())
 
     @app.get("/api/ext/catalog")
     def ext_catalog_list():
         return _catalog()
 
     @app.post("/api/ext/catalog/{item_id}/add")
-    def ext_catalog_add(item_id: str):
+    def ext_catalog_add(item_id: str, body: CatalogAddIn | None = None):
         from . import ext_catalog as ec
         item = ec.get(item_id)
         if item is None:
@@ -3750,7 +3756,18 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             return _catalog() | {"ok": True, "message": f"“{item['name']}”加好了"}
         if st.busy:
             raise HTTPException(409, "远黛正在回答，等她说完再加")
-        _confirm("添加外部服务（它们可以在你电脑上运行程序）")
+        sec, token, account = item.get("secret"), (body.secret if body else "").strip(), ""
+        if sec and not token and not st.env_values().get(sec["env"]):
+            raise HTTPException(400, f"先粘贴{sec['label']}（卡片上有怎么拿的步骤）")
+        _confirm(f"让远黛用你的 {item['name']} 账号" if sec else "添加外部服务（它们可以在你电脑上运行程序）")
+        if sec and token:
+            from .net import NET
+            try:
+                account = ec.check_secret(item, token, transport=st.secret_check_transport,
+                                          proxy=None if st.secret_check_transport else NET.route(sec["check"]))
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+            cfg.write_env_value(st.env_path, sec["env"], token)
         try:
             ec.add_mcp(st.extensions.mcp.config_path, item)
         except ValueError as e:
@@ -3758,10 +3775,11 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         st.extensions.mcp.reload(wait=True)
         cat = _catalog()
         it = next(x for x in cat["items"] if x["id"] == item_id)
+        who = f"（账号 {account}）" if account else ""
         if it["state"] == "connected":
-            msg, ok = f"“{item['name']}”加好了，连上了（{it['tools']} 个功能）", True
+            msg, ok = f"“{item['name']}”加好了{who}，连上了（{it['tools']} 个功能）", True
         else:
-            msg, ok = f"已经加上，但还没连上：{it['error'] or '第一次要下载，可能要一两分钟，稍后点“重新连接”'}", False
+            msg, ok = f"已经加上{who}，但还没连上：{it['error'] or ('第一次要下载，可能要一两分钟，' if item['runtime'] else '')+'稍后点“重新连接”'}", False
         return cat | {"ok": ok, "message": msg}
 
     @app.post("/api/ext/catalog/{item_id}/remove")
@@ -3784,8 +3802,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             ec.remove_mcp(st.extensions.mcp.config_path, item)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+        forgot = bool(item.get("secret")) and cfg.remove_env_value(st.env_path, item["secret"]["env"])
         st.extensions.mcp.reload(wait=True)
-        return _catalog() | {"ok": True, "message": f"拿掉了“{item['name']}”"}
+        return _catalog() | {"ok": True, "message": f"拿掉了“{item['name']}”" + ("，Token 也从这台电脑上删掉了" if forgot else "")}
 
     @app.post("/api/ext/runtime/{kind}")
     def ext_runtime(kind: str):

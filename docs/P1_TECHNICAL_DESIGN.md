@@ -118,6 +118,11 @@ MemoryService（协议）
 - `ToolRegistry.add_provider()`：动态工具来源，每次取工具列表时调用，MCP 重连后自动更新。
 - MCP 连接在独立线程的 asyncio 循环里常驻，Agent 同步调用；切换模型、修改设置时连接保留。
 - 失败隔离：某个服务连不上只影响它自己，原因显示在“Skills / MCP”页；服务 stderr 写入 `data/logs/`。
+- 平台账号（#101，`ext_catalog.py` 里带 `secret` 的项，目前是 GitHub）：用平台官方的远程 MCP 服务（GitHub 是 `https://api.githubcopilot.com/mcp/`，
+  `X-MCP-Toolsets: default,actions,notifications,gists,labels`），不用装运行环境。他在“给她加本事”卡片上粘贴 Token → 先拿平台接口核对
+  （GitHub：`GET https://api.github.com/user`，401/403 直接说 Token 不对）→ 存进 `.env`（`GITHUB_PERSONAL_ACCESS_TOKEN`）；`mcp.json` 里只写
+  `Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}`。拿掉时 Token 从 `.env` 删掉。外网的远程服务走远黛检测到的代理（`NET.route`）；
+  连接时记下最后一次 HTTP 错误码，401/403/网络不通各说各的（MCP 库只说“服务返回了错误”）。以后加别的平台（Notion……）照这个写法加一项即可。
 - 选型理由（按“效果优先”）：Agent Skills 与 MCP 是目前跨厂商通用的开放标准，生态里现成的技能和服务最多，且都与模型无关；没有更好的替代方案。
 
 #### 5.1.1 Skills（P5，2026-11-23）

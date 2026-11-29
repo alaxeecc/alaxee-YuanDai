@@ -30,6 +30,10 @@ def test_catalog_is_well_formed():
         assert x["name"] and x["gives"] and x["try"]
         if x["type"] == "skill":
             assert x["url"].startswith("https://github.com/anthropics/skills/tree/main/skills/")
+        elif x.get("secret"):          # 平台账号：远程服务，不用运行环境；Token 只以 ${变量} 出现
+            assert x["runtime"] == "" and x["spec"]["url"].startswith("https://")
+            assert "${" + x["secret"]["env"] + "}" in json.dumps(x["spec"])
+            assert x["secret"]["url"].startswith("https://") and x["secret"]["check"].startswith("https://")
         else:
             assert x["runtime"] in ec.RUNTIMES and x["spec"]["command"] == ec.RUNTIMES[x["runtime"]]["exe"]
 
@@ -130,3 +134,71 @@ def test_windows_mcp_uses_serve_and_old_config_is_upgraded(tmp_path, scripts):
     bad = tmp_path / "bad.json"
     bad.write_text("{ 不是 json", encoding="utf-8")
     assert ec.upgrade_config(bad) == [] and bad.read_text(encoding="utf-8") == "{ 不是 json"
+
+
+def test_platform_account_is_a_remote_server_and_token_stays_out_of_mcp_json(tmp_path, scripts):
+    """GitHub：不用装运行环境；mcp.json 里只有 ${GITHUB_PERSONAL_ACCESS_TOKEN}，Token 本身不写进去。"""
+    cfg = tmp_path / "mcp.json"
+    gh = ec.get("github")
+    ec.add_mcp(cfg, gh)                                    # 没有 npx / uvx 也能加
+    spec = json.loads(cfg.read_text())["mcpServers"]["github"]
+    assert spec["url"] == "https://api.githubcopilot.com/mcp/"
+    assert spec["headers"]["Authorization"] == "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}"
+    assert spec["headers"]["X-MCP-Toolsets"].startswith("default,") and "actions" in spec["headers"]["X-MCP-Toolsets"]
+    from yuandai.mcp_client import validate_config_text
+    validate_config_text(cfg.read_text())
+    ov = ec.overview({"skills": [], "mcp": {"servers": [{"name": "github", "status": "connected", "tools": [{}] * 40}]}},
+                     cfg, False, {})
+    it = next(x for x in ov["items"] if x["id"] == "github")
+    assert it["added"] and it["state"] == "connected" and it["tools"] == 40 and not it["blocked"]
+    assert it["secret"]["saved"] is False and "check" not in it["secret"] and "env" not in it["secret"]
+    ov = ec.overview({"skills": [], "mcp": {"servers": []}}, cfg, False, {"GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_x"})
+    assert next(x for x in ov["items"] if x["id"] == "github")["secret"]["saved"] is True
+    ec.upgrade_config(cfg)                                 # 升级旧写法不会碰远程服务
+    assert json.loads(cfg.read_text())["mcpServers"]["github"] == spec
+    assert ec.remove_mcp(cfg, gh) is True
+
+
+def test_users_own_github_server_is_left_alone(tmp_path, scripts):
+    cfg = tmp_path / "mcp.json"
+    mine = {"command": "docker", "args": ["run", "-i", "ghcr.io/github/github-mcp-server"]}
+    cfg.write_text(json.dumps({"mcpServers": {"github": mine}}))
+    with pytest.raises(ValueError, match="你自己加的"):
+        ec.add_mcp(cfg, ec.get("github"))
+    with pytest.raises(ValueError, match="你自己加的"):
+        ec.remove_mcp(cfg, ec.get("github"))
+    assert json.loads(cfg.read_text())["mcpServers"]["github"] == mine
+
+
+def test_check_secret_asks_the_platform_who_it_is():
+    import httpx
+    seen = []
+
+    def fake(req):
+        seen.append(req)
+        if req.headers["Authorization"] == "Bearer ghp_" + "a" * 36:
+            return httpx.Response(200, json={"login": "alaxee", "id": 1})
+        return httpx.Response(401, json={"message": "Bad credentials"})
+    gh, t = ec.get("github"), httpx.MockTransport(fake)
+    assert ec.check_secret(gh, "  ghp_" + "a" * 36 + "\n", transport=t) == "alaxee"
+    assert str(seen[0].url) == "https://api.github.com/user"
+    with pytest.raises(ValueError, match="不对或者已经过期"):
+        ec.check_secret(gh, "ghp_" + "b" * 36, transport=t)
+    with pytest.raises(ValueError, match="先粘贴"):
+        ec.check_secret(gh, "   ", transport=t)
+    with pytest.raises(ValueError, match="不像"):
+        ec.check_secret(gh, "ghp_ abc def", transport=t)
+    with pytest.raises(ValueError, match="没能核对"):
+        ec.check_secret(gh, "ghp_" + "c" * 36, transport=httpx.MockTransport(lambda r: httpx.Response(502)))
+    assert len(seen) == 2                                 # 明显不对的不发出去
+
+
+def test_remove_env_value_keeps_other_lines(tmp_path):
+    from yuandai.config import read_env_file, remove_env_value, write_env_value
+    p = tmp_path / ".env"
+    assert remove_env_value(p, "X") is False
+    p.write_text("# 注释 GITHUB_PERSONAL_ACCESS_TOKEN=\nA=1\nexport GITHUB_PERSONAL_ACCESS_TOKEN=ghp_x\nB=2\n")
+    assert remove_env_value(p, "GITHUB_PERSONAL_ACCESS_TOKEN") is True
+    assert read_env_file(p) == {"A": "1", "B": "2"} and p.read_text().startswith("# 注释")
+    write_env_value(p, "C", "3")
+    assert read_env_file(p)["C"] == "3"

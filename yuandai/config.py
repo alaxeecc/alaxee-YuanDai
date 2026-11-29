@@ -99,6 +99,19 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def remove_env_value(path: Path, key: str) -> bool:
+    """从 .env 里删掉一项（别的行原样保留）。删了返回 True。"""
+    if not path.exists():
+        return False
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    keep = [ln for ln in lines if ln.strip().startswith("#")
+            or ln.strip().removeprefix("export ").partition("=")[0].strip() != key]
+    if len(keep) == len(lines):
+        return False
+    path.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8")
+    return True
+
+
 def write_env_value(path: Path, key: str, value: str) -> None:
     """在 .env 里设置一项：已有就替换那一行，没有就追加；其他行原样保留。"""
     lines = path.read_text(encoding="utf-8-sig").splitlines() if path.exists() else []

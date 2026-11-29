@@ -1699,6 +1699,33 @@ function renderCatalog(c) {
     card.append(el("p", "cat-try", `试试对她说：“${it.try}”`));
     if (it.warn) card.append(el("p", "cat-warn", it.warn));
     if (it.added && it.error) card.append(el("p", "hint err", it.error));
+    // 平台账号：粘贴 Token（只存在这台电脑的 .env 里）
+    let secretInput = null;
+    if (it.secret) {
+      const box = el("div", "cat-secret");
+      const fresh = !it.added || !it.secret.saved;
+      const row = el("div", "cat-secret-row");
+      secretInput = el("input");
+      secretInput.type = "password"; secretInput.autocomplete = "off"; secretInput.spellcheck = false;
+      secretInput.placeholder = it.secret.saved ? `已保存${it.secret.label}；要换就粘贴新的` : `粘贴${it.secret.label}`;
+      const link = el("a", "ghost small", `去拿 ${it.secret.label} ↗`);
+      link.href = it.secret.url; link.target = "_blank"; link.rel = "noopener";
+      row.append(secretInput, link);
+      if (fresh) box.append(el("p", "cat-steps", it.secret.steps), row);
+      else {
+        const chg = el("button", "link", `${it.secret.label} 已保存 · 换一个`);
+        chg.type = "button";
+        const save = el("button", "ghost small", "保存");
+        save.type = "button";
+        save.addEventListener("click", () => catalogCall(`/api/ext/catalog/${it.id}/add`, save, "正在核对…", { secret: secretInput.value }));
+        row.append(save);
+        const steps = el("p", "cat-steps", it.secret.steps);
+        row.hidden = steps.hidden = true;
+        chg.addEventListener("click", () => { row.hidden = steps.hidden = !row.hidden; if (!row.hidden) secretInput.focus(); });
+        box.append(chg, steps, row);
+      }
+      card.append(box);
+    }
     if (it.conflict) card.append(el("p", "hint err", "mcp.json 里已经有一个同名的服务（你自己加的），这一项没有覆盖它"));
     const foot = el("div", "cat-foot");
     foot.append(el("small", "hint", it.source));
@@ -1717,7 +1744,15 @@ function renderCatalog(c) {
     btn.disabled = !it.added && it.type === "mcp" && !!it.blocked;
     btn.addEventListener("click", () => {
       if (!it.added && it.advanced && !confirm(`${it.name}：${it.warn}\n\n确定加上吗？`)) return;
-      catalogCall(`/api/ext/catalog/${it.id}/${it.added ? "remove" : "add"}`, btn, it.added ? "正在拿掉…" : (it.type === "mcp" ? "正在连接…（第一次要下载）" : "正在下载…"));
+      if (!it.added && it.secret && !it.secret.saved && !secretInput.value.trim()) {
+        secretInput.focus();
+        toast(`先粘贴${it.secret.label}（上面有怎么拿的步骤）`, true);
+        return;
+      }
+      if (it.added && it.secret && !confirm(`拿掉 ${it.name}？她就不能再用你的账号了，保存的 ${it.secret.label} 也会从这台电脑上删掉。`)) return;
+      const busy = it.added ? "正在拿掉…" : it.secret ? "正在核对、连接…" : it.type === "mcp" ? "正在连接…（第一次要下载）" : "正在下载…";
+      catalogCall(`/api/ext/catalog/${it.id}/${it.added ? "remove" : "add"}`, btn, busy,
+        !it.added && secretInput ? { secret: secretInput.value } : {});
     });
     foot.append(btn);
     card.append(foot);
@@ -1727,13 +1762,13 @@ function renderCatalog(c) {
 async function loadCatalog() {
   try { renderCatalog(await api("/api/ext/catalog")); } catch (e) { $("#catalog-result").textContent = e.message; }
 }
-async function catalogCall(url, btn, busyText) {
+async function catalogCall(url, btn, busyText, body = {}) {
   const label = btn.textContent;
   btn.disabled = true; btn.textContent = busyText;
   const out = $("#catalog-result");
   out.className = "hint"; out.textContent = "";
   try {
-    const r = await api(url, {});
+    const r = await api(url, body);
     renderCatalog(r);
     out.textContent = r.message || "";
     out.className = "hint " + (r.ok ? "ok" : "err");

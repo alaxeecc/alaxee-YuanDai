@@ -426,9 +426,12 @@ class McpManager:
         from mcp import Client
         log = None
         log_path, log_start = None, 0
+        http_seen: dict = {}       # 远程服务最后一次报错的 HTTP 状态码（MCP 库只说“服务返回了错误”，401 要自己记）
         try:
             if spec.get("url"):
-                transport = self._http_transport(spec)
+                from .net import NET   # 外网的远程服务（GitHub……）走远黛检测到的代理；本机的直连
+                proxy = await asyncio.to_thread(NET.route, str(spec["url"]))
+                transport = self._http_transport(spec, proxy, http_seen)
             else:
                 from mcp.client.stdio import StdioServerParameters, stdio_client
                 self.log_dir.mkdir(parents=True, exist_ok=True)
@@ -460,7 +463,7 @@ class McpManager:
                 await state.stop.wait()
         except Exception as e:  # noqa: BLE001 — 包括 anyio 的 ExceptionGroup
             if not state.stop.is_set():
-                state.status, state.error = "error", _describe(e, spec.get("url"), state.name)
+                state.status, state.error = "error", _describe(e, spec.get("url"), state.name, http_seen.get("status"))
                 if log_path:
                     if log:
                         log.flush()
@@ -477,14 +480,18 @@ class McpManager:
                 log.close()
 
     @staticmethod
-    def _http_transport(spec: dict):
+    def _http_transport(spec: dict, proxy: str | None = None, seen: dict | None = None):
         headers = {str(k): str(v) for k, v in (spec.get("headers") or {}).items()}
         if str(spec.get("type", "")).lower() == "sse":
             from mcp.client.sse import sse_client
             return sse_client(spec["url"], headers=headers or None)
         import httpx2
         from mcp.client.streamable_http import streamable_http_client
-        client = httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30, read=300), follow_redirects=False)
+        async def remember(r):
+            if seen is not None and r.status_code >= 400:
+                seen["status"] = r.status_code
+        client = httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30, read=300), follow_redirects=False,
+                                    event_hooks={"response": [remember]}, **({"proxy": proxy} if proxy else {}))
         return streamable_http_client(spec["url"], http_client=client)
 
 
@@ -493,10 +500,18 @@ def _client_info():
     return Implementation(name="yuandai", version="0.1")
 
 
-def _describe(e: BaseException, url: str | None = None, name: str = "") -> str:
+def _describe(e: BaseException, url: str | None = None, name: str = "", status: int | None = None) -> str:
     """把异常（可能是层层包裹的 ExceptionGroup）变成一句话。"""
     while getattr(e, "exceptions", None):      # ExceptionGroup（Python 3.10 没有这个内置类型）
         e = e.exceptions[0]
+    remote = bool(url) and not re.match(r"^https?://(localhost|127\.|\[::1\]|0\.0\.0\.0)", str(url), re.I)
+    if url and (status == 401 or re.search(r"\b401\b|Unauthorized", str(e))):
+        return f"{_host(url)} 不认这个 Token（401）：可能复制错了或者过期了。在“给她加本事”里重新粘贴一个"
+    if url and (status == 403 or re.search(r"\b403\b|Forbidden", str(e))):
+        return f"{_host(url)} 拒绝了（403）：Token 的权限不够，重新生成时多勾几项权限"
+    if remote and (type(e).__name__ in ("ConnectError", "ConnectTimeout", "ReadTimeout", "ProxyError")
+                   or "All connection attempts failed" in str(e)):
+        return f"连不上 {_host(url)}：网络不通（国外的网站在国内常常要开代理）。网络好了远黛会自己重连"
     if url and (type(e).__name__ in ("ConnectError", "ConnectTimeout") or "All connection attempts failed" in str(e)):
         hint = ("先打开 UE 工程，并确认 编辑 → 插件 里勾上了 Unreal MCP" if re.search(r":8000\b|unreal", f"{url} {name}", re.I)
                 else "确认那个程序已经打开")
@@ -505,6 +520,11 @@ def _describe(e: BaseException, url: str | None = None, name: str = "") -> str:
         return f"找不到要启动的程序：{e.filename or e}。如果是 npx，需要先装 Node.js；如果是 uvx，需要先装 uv。"
     text = str(e) or type(e).__name__
     return f"{type(e).__name__}: {text}"[:500]
+
+
+def _host(url) -> str:
+    m = re.match(r"^\w+://([^/:?#]+)", str(url or ""))
+    return m.group(1) if m else str(url)
 
 
 def _log_tail(path: Path, start: int, lines: int = 3) -> str:
