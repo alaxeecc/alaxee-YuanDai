@@ -8,6 +8,7 @@ python tests/e2e/fake_model.py <端口>
   - 消息里有“读文件” → 调用 read_file 读 hello.txt
   - 消息里有“加法” → 调用 MCP 工具 demo__add(2, 3)
   - 消息里有“接上示例平台” → 调用 connect_platform（她自己接平台，界面弹出卡片）
+  - 消息里有“接上要登录的平台” → 调用 connect_platform，网页登录（OAuth）的假平台（地址在环境变量 OAUTH_MCP_URL）
   - 消息里有“截个图” → 调用 MCP 工具 demo__viewport-shot（像 UE 那样把图片当 base64 文字返回）
   - 消息里有“慢任务” → 等 2 秒再调用 read_file（用来测试“停止”和“继续”）
   - 回答末尾写着是哪个模型做的（用来测“按任务选模型”：多步骤任务换成复杂任务的模型）
@@ -27,6 +28,7 @@ python tests/e2e/fake_model.py <端口>
 - POST /v1/embeddings：假向量，同一组里的词（猫/小家伙/团子……）方向相同，用来测“按意思找记忆”
 """
 import json
+import os
 import re
 import math
 import struct
@@ -237,6 +239,10 @@ class Handler(BaseHTTPRequestHandler):
             msg = {"role": "assistant", "content": LONG_ANSWER}
         elif "加法" in said:
             msg = self._call("demo__add", {"a": 2, "b": 3})
+        elif "接上要登录的平台" in said:   # 网页登录（OAuth）的平台：不用 Token
+            msg = self._call("connect_platform", {
+                "name": "loginapp", "title": "登录示例", "gives": "能在登录示例上办事",
+                "config": {"url": os.environ.get("OAUTH_MCP_URL", "https://mcp.example.invalid/mcp"), "auth": "oauth"}})
         elif "接上示例平台" in said:     # 她自己接平台（platforms.py）：提申请，界面弹卡片
             msg = self._call("connect_platform", {
                 "name": "example", "title": "示例平台", "gives": "能在示例平台上办事",

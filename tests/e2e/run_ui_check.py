@@ -111,7 +111,10 @@ def main() -> int:
     env = {k: v for k, v in os.environ.items() if not k.startswith("YUANDAI_")}
     procs = []
     try:
-        procs.append(subprocess.Popen([sys.executable, str(HERE / "fake_model.py"), str(model_port)]))
+        oauth_port = free_port()      # 要网页登录的假平台（她自己接平台 → 去登录 → 跳回远黛）
+        procs.append(subprocess.Popen([sys.executable, str(ROOT / "tests" / "fixtures" / "mcp_oauth_server.py"), str(oauth_port)]))
+        procs.append(subprocess.Popen([sys.executable, str(HERE / "fake_model.py"), str(model_port)],
+                                      env={**os.environ, "OAUTH_MCP_URL": f"http://127.0.0.1:{oauth_port}/mcp"}))
         log = open(tmp / "yuandai.log", "w", encoding="utf-8")
         procs.append(subprocess.Popen([sys.executable, "launch.py", "--no-browser", "--port", str(ui_port)],
                                       cwd=app, env=env, stdout=log, stderr=subprocess.STDOUT,

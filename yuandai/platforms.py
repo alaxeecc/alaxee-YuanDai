@@ -7,6 +7,8 @@
   他在卡片里贴 Token、点“同意并接入”才会真的写进 mcp.json；Token 存进 .env，不经过聊天，她看不到。
 - 安全：她只能引用这次申请里新声明的变量（不能把已有的 Key 塞进别的网站的请求头里）；变量名不能占用已有的
   （不会覆盖他的模型 Key）；不能覆盖他自己加的、或“给她加本事”加的服务；要在本机运行程序的，要先打开“允许执行系统命令”。
+- 只支持网页登录（OAuth）的远程服务：config 写 "auth": "oauth"，不用 Token；他同意后卡片上出现“去登录 X ↗”，
+  在浏览器里授权，平台跳回远黛就连上了（mcp_client.py 的网页登录）。
 - 他同意 / 拒绝之后，下一句话时告诉她结果（dynamic_context 里的一段）。她接的平台她自己可以断开（连同 Token 一起删）。
 
 文件：data/platforms.json = {"asks": [申请], "owned": {服务名: {...}}}
@@ -138,6 +140,9 @@ class Platforms:
             return f"错误：配置格式不对：{e}"
         if config.get("url") and not _https(config["url"]):
             return "错误：url 要以 https:// 开头"
+        oauth = str(config.get("auth") or "").lower() == "oauth"
+        if oauth and (config.get("headers") or {}).get("Authorization"):
+            return "错误：网页登录（auth: oauth）和 Authorization 头只能选一种"
         if config.get("command") and not self.allow_shell():
             return ("错误：这个服务要在他电脑上运行程序，得他先在“设置 → 权限”里打开“允许执行系统命令”。"
                     "先找找这个平台有没有远程的 MCP 地址（url），有的话就不用运行程序")
@@ -214,6 +219,7 @@ class Platforms:
                 "command": " ".join([str(a["spec"].get("command", ""))] + [str(x) for x in a["spec"].get("args") or []]).strip(),
                 "secrets": [s | {"saved": s["env"] in env_now and s["env"] in owned.get("secrets", [])} for s in a["secrets"]],
                 "update": a["name"] in data["owned"],
+                "oauth": str(a["spec"].get("auth") or "").lower() == "oauth",
             })
         return out
 
@@ -225,7 +231,7 @@ class Platforms:
             s = live.get(name) or {}
             out.append({"name": name, "title": o.get("title", name), "source": o.get("source", ""),
                         "added": o.get("added", 0), "status": s.get("status", "none"), "error": s.get("error", ""),
-                        "tools": len(s.get("tools") or [])})
+                        "tools": len(s.get("tools") or []), "login_url": s.get("login_url", "")})
         return out
 
     def _find(self, data: dict, ask_id: str) -> dict:
@@ -283,8 +289,11 @@ class Platforms:
         mcp = self.mcp_getter()
         mcp.reload(wait=True)
         st = next((s for s in mcp.status()["servers"] if s["name"] == ask["name"]), {})
+        login_url = st.get("login_url", "") if st.get("status") == "login" else ""
         if st.get("status") == "connected":
             ok, result = True, f"{ask['title']} 接好了，连上了（{len(st.get('tools') or [])} 个功能）"
+        elif login_url:
+            ok, result = True, f"还差一步：点“去登录 {ask['title']}”，在网页上登录并点允许"
         else:
             ok, result = False, (f"{ask['title']} 已经加上，但还没连上：{st.get('error') or '可能要先下载，稍等一会儿'}")
         with self._lock:
@@ -293,7 +302,7 @@ class Platforms:
                 if a["id"] == ask_id:
                     a["result"], a["told"] = result, False
             self._write(data)
-        return {"ok": ok, "message": result, "name": ask["name"], "title": ask["title"]}
+        return {"ok": ok, "message": result, "name": ask["name"], "title": ask["title"], "login_url": login_url}
 
     def reject(self, ask_id: str) -> dict:
         with self._lock:
@@ -320,6 +329,9 @@ class Platforms:
                 return f"错误：改不了 mcp.json：{e}"
             for env in o.get("secrets", []):
                 cfg.remove_env_value(self.env_path, env)
+            forget = getattr(self.mcp_getter(), "oauth_forget", None)
+            if forget:
+                forget(name)                   # 网页登录的凭证也删
             del data["owned"][name]
             self._write(data)
         self.mcp_getter().reload(wait=False)
@@ -333,7 +345,7 @@ class Platforms:
                          + (f"，要贴 {'、'.join(s['label'] for s in a['secrets'])}" if a["secrets"] else ""))
         for o in self.owned():
             state = {"connected": f"已连上，{o['tools']} 个工具", "connecting": "连接中", "error": f"没连上：{o['error']}",
-                     "disabled": "停用了"}.get(o["status"], "不在 mcp.json 里了")
+                     "disabled": "停用了", "login": "等他在网页上登录"}.get(o["status"], "不在 mcp.json 里了")
             lines.append(f"- {o['title']}（{o['name']}）：{state}")
         for a in self._read()["asks"][-5:]:
             if a["status"] == "rejected":
@@ -351,10 +363,18 @@ class Platforms:
             lines = ["## 接入平台"]
             for a in waiting:
                 lines.append(f"- 你请他接入 {a['title']}，他还没在卡片上确认，现在还用不了。")
+            live = {o["name"]: o for o in self.owned()} if fresh else {}
             for a in fresh:
-                if a["status"] == "approved":
-                    lines.append(f"- 他刚同意接入 {a['title']}：{a['result']}。连上了的话工具在“外部服务的工具”里，组名 {a['name']}；"
-                                 "没连上就用 platform_status 看原因，配置不对就改好再用 connect_platform 提一次。")
+                if a["status"] == "approved" and (live.get(a["name"]) or {}).get("status") == "login":
+                    lines.append(f"- 他同意接入 {a['title']} 了，正在网页上登录授权；登录好之前还用不了。")
+                    continue                   # 登录好了再告诉她结果
+                if a["status"] == "approved" and (live.get(a["name"]) or {}).get("status") == "connected":
+                    o = live[a["name"]]
+                    lines.append(f"- {a['title']} 接好了，连上了（{o['tools']} 个功能），工具在“外部服务的工具”里，组名 {a['name']}。")
+                elif a["status"] == "approved":
+                    why = (live.get(a["name"]) or {}).get("error") or a["result"]
+                    lines.append(f"- 他同意接入 {a['title']} 了，但还没连上：{why}。用 platform_status 看情况，"
+                                 "配置不对就改好再用 connect_platform 提一次。")
                 else:
                     lines.append(f"- 他没同意接入 {a['title']}。")
                 a["told"] = True
@@ -371,8 +391,9 @@ def register_platform_tools(registry, platforms: Platforms) -> None:
             "接入一个新平台（Notion、飞书、高德地图、Slack、Supabase……），让你能直接用他的账号在上面办事。"
             "他让你接某个平台、或者做事需要某个平台而你还没有它的工具时用。步骤："
             "1) 先 web_search / web_fetch 找这个平台【官方】的 MCP 服务说明（平台自己的文档或它的 GitHub），优先顺序："
-            "远程地址 url + 用 Token 登录（不用装东西）> npx / uvx 运行的官方包 + 环境变量里放 Token。"
-            "只支持 OAuth 网页登录、没有 Token 方式的远程地址现在接不了，换它的本地包。不要用来路不明的第三方包。"
+            "官方远程地址 url（不用装东西；用 Token 或网页登录都行）> npx / uvx 运行的官方包 + 环境变量里放 Token。"
+            "远程地址要网页登录（OAuth，例如 Notion、Linear、Atlassian 官方的远程服务）就写 {\"url\": \"https://…/mcp\", \"auth\": \"oauth\"}，"
+            "不用 secrets，他同意后在网页上点“允许”就接上了。不要用来路不明的第三方包。"
             "2) 照说明写 config（只写这一个服务的那段，例如 {\"url\": \"https://…/mcp\", \"headers\": {\"Authorization\": \"Bearer ${NOTION_TOKEN}\"}}"
             " 或 {\"command\": \"npx\", \"args\": [\"-y\", \"@某官方/mcp-server\"], \"env\": {\"XX_TOKEN\": \"${XX_TOKEN}\"}}）。"
             "Token 一律写成 ${变量名}（大写、这个平台专用，例如 NOTION_TOKEN），每个变量在 secrets 里写清楚："

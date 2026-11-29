@@ -97,7 +97,7 @@ def test_propose_approve_token_goes_to_env_not_mcp_json(pf):
     spec = json.loads(text)["mcpServers"]["notion"]
     assert spec["command"] == "/opt/node/npx" and spec["env"] == {"NOTION_TOKEN": "${NOTION_TOKEN}"}
     note = p.note()
-    assert "刚同意接入 Notion" in note and "组名 notion" in note
+    assert "Notion 接好了" in note and "组名 notion" in note
     assert p.note() == ""                                          # 结果只说一次
     assert p.pending() == [] and p.owned()[0]["status"] == "connected" and p.owned()[0]["tools"] == 3
     assert "已连上，3 个工具" in p.status_text()
@@ -172,6 +172,53 @@ def test_real_remote_server_connects_after_he_pastes_the_token(tmp_path):
         assert r["ok"], r
         assert "demo__get_me" in [t.name for t in m.tools()]
         assert "alaxee" in m.call("demo", "get_me", {})
+    finally:
+        m.close()
+        proc.terminate()
+        proc.wait(10)
+
+
+def test_web_login_platform(tmp_path, monkeypatch):
+    """要网页登录的平台：她提申请（auth: oauth，不用 Token）→ 他同意 → 拿到“去登录”链接 → 授权跳回 → 连上；断开时凭证一起删。"""
+    from urllib.parse import parse_qs, urlsplit
+
+    import httpx
+    import yuandai.mcp_client as mc
+    from yuandai.mcp_client import McpManager
+    monkeypatch.setattr(mc, "OAUTH_PORT", 18766)
+    port = _free_port()
+    proc = subprocess.Popen([sys.executable, str(Path(__file__).parent / "fixtures" / "mcp_oauth_server.py"), str(port)])
+    env_path = tmp_path / ".env"
+    m = McpManager(tmp_path / "data" / "mcp.json", tmp_path / "logs", env_path=env_path, environ={})
+    try:
+        for _ in range(100):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", port)) == 0:
+                    break
+            time.sleep(0.1)
+        p = Platforms(tmp_path / "data", lambda: m, env_path, lambda: read_env_file(env_path), lambda: False)
+        bad = {"url": f"http://127.0.0.1:{port}/mcp", "auth": "oauth", "headers": {"Authorization": "Bearer ${X_TOKEN}"}}
+        assert "只能选一种" in p.propose("linear", "Linear", bad, [{"env": "X_TOKEN", "label": "x", "steps": "x"}])
+        assert "卡片" in p.propose("linear", "Linear", {"url": f"http://127.0.0.1:{port}/mcp", "auth": "oauth"})
+        [ask] = p.pending()
+        assert ask["oauth"] and ask["secrets"] == []
+        r = p.approve(ask["id"], {})
+        assert r["ok"] and r["login_url"].startswith(f"http://127.0.0.1:{port}/authorize?") and "去登录 Linear" in r["message"]
+        assert p.owned()[0]["status"] == "login" and p.owned()[0]["login_url"] == r["login_url"]
+        assert "正在网页上登录" in p.note() and "正在网页上登录" in p.note()     # 登录好之前每句都提醒
+        assert "等他在网页上登录" in p.status_text()
+        back = parse_qs(urlsplit(httpx.get(r["login_url"], follow_redirects=False).headers["location"]).query)
+        assert m.oauth_callback(back["state"][0], back["code"][0]) == "linear"
+        for _ in range(200):
+            if p.owned()[0]["status"] == "connected":
+                break
+            time.sleep(0.1)
+        note = p.note()
+        assert "Linear 接好了" in note and p.note() == ""
+        assert "logged in as alaxee" in m.call("linear", "whoami", {})
+        assert m.oauth_file("linear").exists()
+        assert "断开 Linear" in p.disconnect("linear")
+        assert not m.oauth_file("linear").exists()
     finally:
         m.close()
         proc.terminate()

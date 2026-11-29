@@ -128,7 +128,14 @@ MemoryService（协议）
   运行什么程序、贴 Token 的密码框），他点“同意并接入”才写进 `mcp.json`，Token 进 `.env`，不经过聊天。安全规则：配置里只能引用这次申请
   新声明的变量，且变量名不能是 `.env` / 环境里已有的（防止把他的模型 Key 塞进别的网站）；直接写了 Token 的配置拒收；不能覆盖他自己的或
   “给她加本事”的服务；要运行程序的需要“允许执行系统命令”；Windows Hello 开着时同意要确认。`npx` / `uvx` 不在时同意那一下自动装。
-  结果下一句话时附在“此刻的背景”里告诉她一次。记录在 `data/platforms.json`（`asks` + `owned`）。只支持 OAuth 网页登录的远程服务暂时接不了。
+  结果下一句话时附在“此刻的背景”里告诉她一次。记录在 `data/platforms.json`（`asks` + `owned`）。
+- 网页登录（#103，`mcp_client.py`）：远程服务配置写 `"auth": "oauth"` 时用 MCP 官方 SDK 的 `OAuthClientProvider`（OAuth 2.1 + PKCE，
+  自动发现授权服务、动态注册“远黛 YuanDai”这个应用）。要登录时状态变成 `login`，把授权地址放进 `login_url`（`reload` 不等他登录完就返回）；
+  回调地址 `http://127.0.0.1:<端口>/api/mcp/oauth/callback`（端口在 `server.serve` / 桌面版启动时写进 `mcp_client.OAUTH_PORT`），
+  平台跳回来时按授权地址里的 `state` 认出是哪个服务，交给等着的 SDK 换凭证。凭证存 `data/mcp_oauth/<服务名>.json`（自动续期；
+  端口变了就重新注册）。最多等 15 分钟；他取消或超时 → 报错，看门狗过一会儿再给新的登录链接。`POST /api/mcp/oauth/{name}/logout` 退出登录。
+  平台卡片对网页登录的写“不用贴 Token”，同意后显示“去登录 ↗”，登录好了自动变成“让她接着做”；她在登录好之前每句话都知道还在登录。
+  平台不开放动态注册时接不了网页登录（会说清楚），只能用 Token 方式。
 - 选型理由（按“效果优先”）：Agent Skills 与 MCP 是目前跨厂商通用的开放标准，生态里现成的技能和服务最多，且都与模型无关；没有更好的替代方案。
 
 #### 5.1.1 Skills（P5，2026-11-23）

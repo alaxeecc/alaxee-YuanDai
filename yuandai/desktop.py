@@ -409,6 +409,8 @@ class Desktop:
         chosen, existing, _old = srv.choose_port(self.host, self.port)
         if existing:
             return existing
+        from . import mcp_client
+        mcp_client.OAUTH_PORT = chosen          # 网页登录跳回这个端口
         self.app = srv.create_app()
         self.server = uvicorn.Server(uvicorn.Config(self.app, host=self.host, port=chosen, log_level="warning",
                                                     timeout_graceful_shutdown=5))   # 网页还连着也最多等 5 秒
