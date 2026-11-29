@@ -179,3 +179,41 @@ def test_reading_progress_says_how_much_was_reused():
     m.with_progress(lambda d, t, sec, reused=0: got.append((d, t, reused)),
                     lambda: m.chat_with(c, [{"role": "user", "content": "hi"}], None, lambda _t: None))
     assert got == [(100, 100, 900)]                              # 只新读了 100 个词，前面 900 个接着用
+
+
+def test_when_the_window_jumps_old_backgrounds_are_cut_back_at_the_same_time():
+    """窗口往后跳那句本来就要整个窗口重读：顺便把附过的背景减到 JUMP_KEEP（以后几句重读的少），平常的句子不动。"""
+    from yuandai.conversation import JUMP_KEEP
+    recent = [{"role": "user", "content": f"第{i}句", "context": "y" * 1500} for i in range(4)]
+    assert trim_contexts([], recent) == 0 and all("context" in m for m in recent)         # 平常：不动（不多一次重读）
+    n = trim_contexts([{"role": "user", "content": "老话"}], recent, jumped=True)
+    left = sum(len(m.get("context", "")) for m in recent)
+    assert n == 2 and left <= JUMP_KEEP and "context" in recent[-1] and "context" not in recent[0]
+
+
+def test_a_long_chat_rereads_less_when_the_window_jumps(tmp_path):
+    """#92 模拟：每 4 句有 1 句窗口往后跳，要重读约 1.2 万字（一大半是以前附的背景）。现在跳的那句顺便减背景，别的句子照样只在后面加。"""
+    import yuandai.models as m
+    topics = ["猫", "咖啡", "爬山", "电影", "工作", "面试", "搬家", "游戏", "音乐", "旅行"]
+    agent, llm = _agent(tmp_path, [{"content": f"好呀，第{i}句回答，" + "嗯" * 120} for i in range(60)])
+    for i in range(60):
+        agent.remember(f"他关于{topics[i % 10]}的事第{i}条：" + "细节" * 20)
+    old = list(m._sent)
+    m._sent.clear()
+    whys, sizes, prev = [], [], ""
+    try:
+        for i in range(40):
+            agent.chat(f"第{i}句：说说{topics[i % 10]}和{topics[(i + 3) % 10]}" + "，聊聊" * 20)
+            msgs = llm.calls[-1]
+            whys.append(m.note_sent(msgs))
+            s = "".join(json.dumps(x, ensure_ascii=False) for x in msgs)
+            k = 0
+            while k < min(len(s), len(prev)) and s[k] == prev[k]:
+                k += 1
+            sizes.append(len(s) - k)
+            prev = s
+    finally:
+        m._sent[:] = old
+    assert set(whys[1:]) <= {"", "window"} and whys.count("window") <= len(whys) // 4 + 1   # 只有窗口跳的那几句接不上
+    jumps = [n for w, n in zip(whys, sizes) if w == "window"]
+    assert jumps and max(jumps) < 10000                                   # 以前约 1.2–1.3 万字

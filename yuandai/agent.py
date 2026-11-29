@@ -725,7 +725,10 @@ class Agent:
         from .conversation import fresh_background, gap_note, seen_context, stamped, trim_contexts
         self._turn_started = self.now()
         earlier, recent = split(self._history)
-        trim_contexts(earlier, recent)          # 滑出窗口的话不再带当时附的背景；窗口里的背景太多时拿掉最早的
+        # 窗口往后跳了（更早的话多了几条）：这句本来就要整个窗口重读，顺便把附过的背景减少（以后几句重读的少）
+        jumped = bool(earlier) and len(earlier) != getattr(self, "_window_start", None)
+        self._window_start = len(earlier)
+        trim_contexts(earlier, recent, jumped=jumped)   # 滑出窗口的话不再带当时附的背景；窗口里的背景太多时拿掉最早的
         # 隔了一阵的话标上时间（同一段聊天隔了一夜也分得清）。以前附过的背景跟着那句话（和当时发的一模一样）
         context = plain_context(stamped(recent, self._turn_started), with_context=True)
         notes = self.earlier.block(earlier)
