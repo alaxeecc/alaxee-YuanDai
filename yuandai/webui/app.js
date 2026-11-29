@@ -2700,7 +2700,81 @@ async function loadRouting() {
     routingInfo = await api("/api/routing");
     renderRouting();
   } catch (e) { setRouteResult("读取设置失败：" + e.message, "neg"); }
+  loadFree();
 }
+
+// ----- 免费额度体检（api_health.py）
+let freeInfo = null;
+const FREE_WORD = { free: "免费", tier: "免费档（有限额）", paid: "要花钱", "": "" };
+function agoText(t) {
+  if (!t) return "";
+  const s = Date.now() / 1000 - t;
+  if (s < 90) return "刚才";
+  if (s < 5400) return `${Math.round(s / 60)} 分钟前`;
+  if (s < 129600) return `${Math.round(s / 3600)} 小时前`;
+  return `${Math.round(s / 86400)} 天前`;
+}
+function renderFree() {
+  const f = freeInfo;
+  if (!f) return;
+  $("#free-headline").textContent = f.headline || "";
+  const list = $("#free-list");
+  list.innerHTML = "";
+  for (const m of f.models || []) {
+    const div = document.createElement("div");
+    div.className = "free-item";
+    const cls = m.verdict === "好用" ? "good" : (["老失败", "用不了", "暂时用不了"].includes(m.verdict) ? "bad" : "");
+    const stats = m.calls ? `最近 7 天 ${m.calls} 次，成了 ${m.ok} 次（${Math.round((m.rate || 0) * 100)}%）` +
+      (m.avg_s ? `，平均 ${m.avg_s} 秒` : "") : "最近 7 天没用过";
+    const lines = [
+      `<div class="free-top"><b>${escapeHtml(m.provider)}</b> · ${escapeHtml(m.model)}` +
+        ` <span class="free-verdict ${cls}">${escapeHtml(m.verdict)}</span>` +
+        (m.free ? ` <span class="hint">${escapeHtml(FREE_WORD[m.free] || "")}</span>` : "") +
+        (m.roles && m.roles.length ? ` <span class="hint">正在当：${escapeHtml(m.roles.join("、"))}</span>` : "") + `</div>`,
+      `<small class="hint">${escapeHtml(stats)}${m.skip ? "；现在先跳过它：" + escapeHtml(m.skip) : ""}</small>`,
+    ];
+    if (m.why) lines.push(`<small>${escapeHtml(m.why)}</small>`);
+    if (m.good_for) lines.push(`<small class="hint">适合：${escapeHtml(m.good_for)}</small>`);
+    if (m.note) lines.push(`<small class="hint">${escapeHtml(m.note)}</small>`);
+    if (m.last_fail && m.last_fail.raw) lines.push(`<small class="hint">上次失败（${escapeHtml(agoText(m.last_fail.t))}）原话：${escapeHtml(m.last_fail.raw)}</small>`);
+    div.innerHTML = lines.join("");
+    list.append(div);
+  }
+  const probs = (f.check && f.check.problems) || [];
+  for (const p of probs) {
+    const div = document.createElement("div");
+    div.className = "free-item";
+    div.innerHTML = `<div class="free-top"><b>${escapeHtml(p.provider)}</b> <span class="free-verdict bad">${escapeHtml(p.kind)}</span></div>` +
+      `<small>连模型列表都拿不到：${escapeHtml(p.why)}</small><small class="hint">原话：${escapeHtml(p.raw)}</small>`;
+    list.append(div);
+  }
+  const arr = f.arrange;
+  $("#free-arrange").textContent = f.check && f.check.at ? `上次体检：${agoText(f.check.at)}，试了 ${f.check.tried} 个。` + (arr ? "建议：" + arr.why : "") : (arr && arr.background ? "建议：" + arr.why : "");
+  $("#free-apply").hidden = !(arr && arr.background);
+  $("#free-run").disabled = !!f.checking;
+}
+async function loadFree() {
+  try { freeInfo = await api("/api/free_check"); renderFree(); } catch (_) { /* 旧版本没有 */ }
+}
+$("#free-run").addEventListener("click", async () => {
+  const btn = $("#free-run"), res = $("#free-result");
+  btn.disabled = true; res.textContent = "正在挨个试，可能要一分钟…"; res.className = "test-result";
+  try {
+    freeInfo = await api("/api/free_check", {});
+    renderFree();
+    res.textContent = "试完了"; res.className = "test-result ok";
+  } catch (e) { res.textContent = e.message; res.className = "test-result neg"; }
+  btn.disabled = false;
+});
+$("#free-apply").addEventListener("click", async () => {
+  const res = $("#free-result");
+  try {
+    const r = await api("/api/free_check/apply", {});
+    routingInfo = r.routing; renderRouting();
+    freeInfo = r.health; renderFree();
+    res.textContent = "排好了：" + r.why; res.className = "test-result ok";
+  } catch (e) { res.textContent = e.message; res.className = "test-result neg"; }
+});
 function routingBody() {
   const body = { verifier: $("#r-verifier").value };
   for (const role of ROUTE_ROLES) {
@@ -3692,6 +3766,7 @@ function renderBrain(b) {
   const pl = b.placement;
   if (pl && (pl.gpu_gb || pl.cpu_gb)) {
     const bits = [`显卡里 ${pl.gpu_gb || 0} GB`, `内存里 ${pl.cpu_gb || 0} GB（这部分 CPU 算）`];
+    if (pl.guessed) bits.push("（引擎的运行记录里没认出来，按 Windows 记的显存估的）");
     if (pl.splits) bits.push(pl.splits > 20 ? `计算拆成 ${pl.splits} 段（偏多：有的计算显卡做不了，落到了 CPU 上）` : `计算拆成 ${pl.splits} 段`);
     if (pl.ctx) bits.push(`上下文开了 ${Math.round(pl.ctx / 1024)}K token` + (b.profile && b.profile.ctx ? "（放不下显卡：按她实际会发的开，省下的显存放模型）" : ""));
     if (pl.disk_gb) bits.push(`还有约 ${pl.disk_gb} GB 空着的内存放不下，要用时从硬盘读（快不快看实测：你等得起就留着，等不起她会换）`);

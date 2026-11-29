@@ -901,3 +901,31 @@
 - 这次已经丢的：备份是从这版才开始的，找不回；要从 GitHub Desktop 的暂存里拿（回复里写了步骤）。
   云端记忆（PI）还在：122 条（87 条有效），重新登录就回来。建议他删掉那几个老分支（我不能动别的分支）。
 - 新增 tests/test_keepsafe.py（5 个）。全部 1007 passed, 1 skipped。
+
+## 2026-12-28 · 免费接口为什么老失败：每次都记、说清楚原因、刚失败过的先跳过、免费额度体检、一键排好后台和备用（#95）
+
+- 他说：注册的免费 API 经常失败也不知道为什么，用着浪费时间，不用又觉得免费额度浪费了；他自己总结不过来。
+- **为什么免费的老失败**（2026-11 查的各家说明，写在 api_health.py 开头）：
+  - 免费档次数很少：Gemini 免费档 Flash 每天约 20 次（Flash-Lite 约 500），OpenRouter `:free` 每天 50 次（充过 10 美元 1000 次）。
+    她后台过日子、整理记忆一天要问几十上百次，早上就用完，之后一整天 429。
+  - 免费档每分钟字数少（Groq 很多模型约 6000 token/分钟），她一次请求带人设、记忆、最近的对话，常常更大 → 413。
+  - 很多免费模型不会用工具（OpenRouter 上不少）→ 400/404。Gemini、Groq、OpenAI 不对大陆开放（Gemini 连香港节点也不行）。
+  - 智谱 GLM-4.x-Flash 免费但同一时间只能问一个。硅基流动 9B 以下免费、国内直连，但能力偏弱。
+- **api_health.py**（新）：
+  - `OpenAICompatibleClient.chat` 每次问云端模型记一笔（成没成、种类、多久、多长、带没带工具）→ data/api_health.json，每个模型最多 60 次。本机模型不记。
+  - `classify`：key / denied / region / balance / daily / rate / too_big / no_tools / model_gone / net / timeout / server / filter / other，
+    每种有白话的“为什么”和“怎么办”（`KINDS`）。`explain_error` 对 region、balance、daily、too_big、filter 也用这套说明。
+  - 跳过（`skip_reason`）：只跳确定短时间内还会错的——今天的次数用完（到各家重置时间：OpenRouter UTC 0 点、Gemini 太平洋时间 0 点）、
+    限流（按服务给的 Retry-After，没有就 1→2→4… 分钟，最多 10 分钟）、Key 不对 / 没权限 / 没钱 / 模型没了（换了 Key 立刻再试，否则 6 小时后再试）、
+    地区不支持（30 分钟）、连不上 / 超时（1 分钟起翻倍，最多 30 分钟）、话太长（只跳过差不多长的请求）、不会用工具（只在要用工具时跳过）。
+  - `RoutedLLM`：跳过的放到最后，别的都不行再试它们；被限流且后面还有别的模型时不在原地等重试（`with_spare` → models 里 429 直接 break）。
+  - `summary`：每个接口最近 7 天的次数、成功率、平均秒数、失败主要原因、现在跳不跳过、免费 / 免费档 / 花钱、适合干什么；
+    `demand` 用记账（usage）算她后台一天大约问多少次，和免费档每天的次数比。`arrange`：免费、会工具、收得下、成功率高的排后台，
+    第二个（尽量另一家）排备用；一天只有几十次的排后面。
+- **接口**：GET /api/free_check（总结）；POST /api/free_check（体检：填过 Key 的每家挑最多 3 个免费模型 + 正在用的云端模型，
+  各问一句很短的带一个工具，不重试，最多 24 个、6 个同时）；POST /api/free_check/apply（按建议写 routing 的 background / spare，别的栏不动）。
+- **设置 → 按任务分工**：新增“免费额度体检”卡片（总结一句话、每个接口一条、建议、“体检一下”“按结果排好后台和备用”）。
+- **测显卡本身没测成**（11/29“引擎没写模型放在哪”）：`load_report` 的正则不再要求在行首，去掉颜色码（新引擎可能在前面加时间、级别）；
+  还认不出就按 Windows 记的模型程序实际占的显存估（`_placement_from_windows`，标 `guessed`，不拿它判断被挤出去），并在 state 里留
+  `placement_miss`（相关的几行原文）方便下次对着改。`BASELINE_V` 3：他那里会重新测一次。
+- 新增 tests/test_api_health.py（7 个），test_local_brain.py 1 个。全部 1015 passed, 1 skipped。

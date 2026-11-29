@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import hashlib
 import json
 import os
@@ -45,6 +46,7 @@ from . import net as netmod
 from .net import NET
 from . import memory_exam
 from . import pi_cloud as pc
+from . import api_health
 from . import routing
 from . import usage
 from . import voice as vc
@@ -243,6 +245,8 @@ class AppState:
         self.client_factory = OpenAICompatibleClient   # 模型客户端（测试里换成假的）
         self.background: object | None = None          # 后台的事用的模型（routing.py）；None = 用日常模型
         self.ledger: usage.UsageLedger | None = None    # 记账（usage.py）
+        self.health: api_health.Health | None = None   # 每个接口用得怎么样（api_health.py）
+        self.free_checking = False
         self.gate: usage.Gate | None = None
         self.heavy = usage.HeavyApps(lambda: self.cost()["heavy_apps"])   # UE 开着没有
         # 她自己运行的本机模型（local_brain.py）：跟着远黛开关，UE 开着时让出显卡
@@ -339,6 +343,9 @@ class AppState:
         if self.ledger is None or self.ledger.root != settings.data_dir / "usage":
             self.ledger = usage.UsageLedger(settings.data_dir / "usage", overrides=lambda: self.cost()["prices"])
             usage.set_ledger(self.ledger)
+        if self.health is None or self.health.path != settings.data_dir / "api_health.json":
+            self.health = api_health.Health(settings.data_dir / "api_health.json")
+        api_health.set_health(self.health)
         gate = self.gate = usage.Gate(self.cost, self.ledger, self.heavy)
         # 按任务选模型（routing.py）：日常（带后备）、复杂任务、后台的事、备用、检查员
         llms = routing.build(settings, self.client_factory(settings), self.client_factory, gate=gate)
@@ -1931,6 +1938,123 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         with st.lock:
             st.reload()
         return {"ok": True, "usage": _usage_info()}
+
+    # ----- 免费额度体检（api_health.py）：每个接口最近用得怎么样、为什么失败；挨个试一次；按结果排好后台 / 备用
+    def _health_ctx() -> tuple[dict, dict, dict]:
+        s = st.settings
+        names = {str(p["base_url"]).rstrip("/"): p["name"] for p in all_providers(st.customs()) if p.get("base_url")}
+        roles: dict[str, list[str]] = {}
+        roles.setdefault(api_health.key_of(s.base_url, s.model), []).append("日常")
+        for role, name in routing.ROLES.items():
+            r = (s.routes or {}).get(role) or {}
+            if r.get("enabled"):
+                roles.setdefault(api_health.key_of(r.get("base_url", ""), r.get("model", "")), []).append(name)
+        demand: dict = {}
+        ledger = st.ledger
+        if ledger is not None:
+            now = time.time()
+            months = {time.strftime("%Y-%m", time.localtime(now - d * 86400)) for d in (0, 7)}
+            rows = [r for m in months for r in ledger.rows(m) if now - float(r.get("t") or 0) < 7 * 86400]
+            if rows:
+                days = max(1.0, min(7.0, (now - min(float(r["t"]) for r in rows)) / 86400))
+                bg = sum(1 for r in rows if r.get("purpose") in ("过日子", "整理记忆", "主动说话"))
+                demand = {"background": round(bg / days), "all": round(len(rows) / days)}
+        return names, roles, demand
+
+    def _health_info() -> dict:
+        h = st.health
+        if h is None:
+            return {"models": [], "headline": "", "check": {}, "arrange": None, "checking": st.free_checking}
+        names, roles, demand = _health_ctx()
+        out = h.summary(names=names, roles=roles, demand=demand)
+        out["arrange"] = api_health.arrange(out["models"])
+        out["demand"] = demand
+        out["checking"] = st.free_checking
+        return out
+
+    @app.get("/api/free_check")
+    def free_check_info():
+        return _health_info()
+
+    @app.post("/api/free_check")
+    def free_check_run():
+        """体检：他填过 Key 的每家服务，挑几个免费的模型各问一句很短的（带一个工具，看它会不会用工具）。
+        每个模型只问一次，花不了多少免费次数；结果和平时的记录记在一起。"""
+        h = st.health
+        if h is None:
+            raise HTTPException(409, "还没准备好，稍等再试")
+        if st.free_checking:
+            raise HTTPException(409, "正在体检，等一下")
+        st.free_checking = True
+        try:
+            s = st.settings
+            env = st.env_values()
+            jobs: dict[str, tuple[str, str, str]] = {}       # key → (base_url, model, api_key)
+            problems = []
+            for p in all_providers(st.customs()):
+                if p.get("group") not in ("cloud", "custom") or not p.get("key_env") or not p.get("base_url"):
+                    continue
+                key = (env.get(p["key_env"], "") or "").strip()
+                if not key:
+                    continue
+                base = str(p["base_url"]).rstrip("/")
+                try:
+                    ids = [m["id"] for m in _list_models(base, key, transport)]
+                except Exception as e:  # noqa: BLE001
+                    kind = api_health.classify(str(e).replace("获取模型列表失败（", "模型接口返回 ").replace("）：", ": ", 1))
+                    word, why, fix = api_health.KINDS[kind]
+                    problems.append({"provider": p["name"], "kind": word, "why": why + fix, "raw": str(e)[:200]})
+                    continue
+                for m in api_health.candidates(base, ids):
+                    jobs[api_health.key_of(base, m)] = (base, m, key)
+            # 正在用的云端模型（日常、后台、备用……）也试一下：他想知道的就是这些为什么老失败
+            used = [(s.base_url, s.model, s.api_key)] + [
+                (r.get("base_url", ""), r.get("model", ""), r.get("api_key", ""))
+                for r in (s.routes or {}).values() if isinstance(r, dict) and r.get("enabled")]
+            for base, m, key in used:
+                if base and m and not is_local_url(base):
+                    jobs.setdefault(api_health.key_of(base, m), (base.rstrip("/"), m, key))
+            probe_msgs = [{"role": "system", "content": "这是一次连通测试。"},
+                          {"role": "user", "content": "只回一个字：好"}]
+            probe_tools = [{"type": "function", "function": {
+                "name": "remember", "description": "记下一件事",
+                "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}}]
+
+            def probe(job: tuple[str, str, str]) -> None:
+                base, m, key = job
+                ps = dataclasses.replace(s, base_url=base, model=m, api_key=key, timeout=45)
+                client = OpenAICompatibleClient(ps, transport=transport, retry_waits=())
+                with contextlib.suppress(Exception):
+                    client.chat(probe_msgs, probe_tools)        # 成没成 client 自己记（api_health）
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                list(pool.map(probe, list(jobs.values())[:24]))
+            h.check = {"at": time.time(), "tried": min(len(jobs), 24), "problems": problems}
+            h._save()
+        finally:
+            st.free_checking = False
+        return _health_info()
+
+    @app.post("/api/free_check/apply")
+    def free_check_apply():
+        """按体检和平时的记录排好“后台的事”和“备用”（日常、复杂任务、看图不动）。"""
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完再排")
+        info = _health_info()
+        arr = info.get("arrange") or {}
+        if not arr.get("background"):
+            raise HTTPException(400, arr.get("why") or "没有找到能稳定用的免费接口")
+        customs = st.customs()
+        local = cfg.read_local_settings(st.local_path)
+        entry = dict(local.get("routing") or {}) if isinstance(local.get("routing"), dict) else {}
+        for role in ("background", "spare"):
+            m = arr.get(role)
+            if m:
+                entry[role] = {"provider": guess_provider(m["base_url"], customs), "model": m["model"]}
+        local["routing"] = entry
+        cfg.write_local_settings(local, st.local_path)
+        with st.lock:
+            st.reload()
+        return {"ok": True, "why": arr.get("why", ""), "routing": _routing_info(), "health": _health_info()}
 
     @app.get("/api/routing")
     def routing_info():

@@ -2037,3 +2037,21 @@ def test_the_settings_page_says_how_often_she_had_to_reread(env):
     assert "最近 6 句里 3 句要重读一大段" in rr["say"] and "窗口往后跳" in rr["say"] and "系统说明变了" in rr["say"]
     from yuandai.brain_doctor import report
     assert "前面读过的接不接得上" in report(b, "慢")
+
+
+def test_where_the_model_sits_is_known_even_when_the_log_format_differs(env):
+    """11/29 他那里（b12843）设置页没有“放在哪”，测显卡本身也说“引擎没写模型放在哪”：运行记录里一行都没认出来。"""
+    odd = "\n".join("0.01.234.567 I \x1b[32m" + line + "\x1b[0m" for line in LOAD_LOG.splitlines())
+    r = lb.load_report(odd)                                               # 前面带时间、级别、颜色
+    assert r["gpu_gb"] == 9.5 and r["cpu_gb"] == 10.5 and r["kv_gpu_gb"] == 0.33
+    # 运行记录里真没有：按 Windows 记的、模型程序实际占的显存估
+    b, h, popen = make(env)                                               # 假引擎不写运行记录
+    b.gpu_mem_fn = lambda: gpu_json(12.9, [("dwm", 1.4)])
+    b.tick()
+    size = float(b.model.get("gb") or 0)
+    assert size and b.placement.get("guessed") and b.placement["cpu_gb"] == 0.0 and b.placement["gpu_gb"] == round(size, 2)
+    assert b.spill_gb() == 0.0                                            # 估的：不拿它判断被挤出去
+    b.model["gb"] = 15.8                                                  # 他原来那个 27B Q4_K_M
+    b.gpu_mem_fn = lambda: gpu_json(13.0, [("dwm", 1.4)])
+    b._read_placement()
+    assert b.placement["gpu_gb"] == 12.0 and b.placement["cpu_gb"] == 3.8   # 差的部分在内存里（显存里另有约 1 GB 缓存）

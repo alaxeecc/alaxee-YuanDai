@@ -16,3 +16,15 @@ from yuandai.net import NET  # noqa: E402
 
 NET.configure(mode="off")
 NET.locked = True
+
+# 接口用得怎么样的记录（api_health.py）：每个测试从空的开始，免得上一个测试里的“刚限流”让下一个测试跳过模型
+import pytest  # noqa: E402
+
+from yuandai import api_health  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _fresh_api_health():
+    api_health.set_health(None)
+    yield
+    api_health.set_health(None)

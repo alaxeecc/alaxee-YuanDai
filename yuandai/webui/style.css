@@ -1321,3 +1321,13 @@ a.msg-file:hover { border-color: var(--accent); }
 .vn-text-btn:hover { color: var(--accent); }
 .vn-text { padding: 8px 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-size: 14px; max-width: 100%; white-space: pre-wrap; }
 .vn-text.hidden { display: none; }
+
+/* 免费额度体检 */
+.free-headline { margin: 8px 0; }
+.free-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.free-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.free-item .free-top { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.free-item .free-verdict { font-size: 12px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line); }
+.free-item .free-verdict.good { color: var(--ok); border-color: var(--ok); }
+.free-item .free-verdict.bad { color: var(--danger); border-color: var(--danger); }
+.free-item small { display: block; margin-top: 3px; }

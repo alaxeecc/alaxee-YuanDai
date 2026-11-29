@@ -464,6 +464,18 @@
             <span id="r-result" class="test-result"></span>
           </div>
         </div>
+        <div class="card" id="free-card">
+          <h3>免费额度体检 <span class="hint">每个接口最近用得怎么样、为什么失败</span></h3>
+          <p class="hint">她每次问云端模型都会记一笔：成没成、为什么没成、花了多久。刚失败过、短时间内肯定还会失败的（今天的免费次数用完了、刚被限流、Key 不对、她的话太长它收不下……）她会先跳过、直接换下一个，不在那里白等。“体检一下”会把你填过 Key 的每家服务里免费的模型各问一句很短的话（每个只用一次免费次数）。</p>
+          <p id="free-headline" class="free-headline"></p>
+          <div id="free-list" class="free-list"></div>
+          <p id="free-arrange" class="hint"></p>
+          <div class="test-row">
+            <button type="button" id="free-run" class="ghost small">体检一下</button>
+            <button type="button" id="free-apply" class="primary small" hidden>按结果排好后台和备用</button>
+            <span id="free-result" class="test-result"></span>
+          </div>
+        </div>
         </div>
         <div class="set-pane" data-pane="brain">
         <div class="card" id="brain-card">
