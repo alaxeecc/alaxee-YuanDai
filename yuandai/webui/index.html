@@ -645,6 +645,22 @@
             <span id="v-result" class="test-result"></span>
           </div>
         </div>
+        <div class="card" id="voice-pick-card">
+          <h3>挑一个好听的声音 <span class="hint">点 ▶ 听她用这个声音说一句，喜欢就点“用这个”</span></h3>
+          <div id="voice-pick" class="voice-pick"></div>
+          <details class="voice-clone">
+            <summary>用你喜欢的一段声音做她的声音</summary>
+            <p class="hint">选一段 8～30 秒、一个人清楚说话、没有背景音乐的录音（mp3、wav、m4a 都行，长了只用前 25 秒）。
+              用的是硅基流动（和语音识别同一个 Key）；硅基流动要求账户先实名认证。</p>
+            <label class="field"><span>声音文件</span><input type="file" id="vc-file" accept="audio/*,.m4a,.mp3,.wav"></label>
+            <label class="field"><span>给它起个名字</span><input id="vc-name" maxlength="30" placeholder="例如：温柔一点的"></label>
+            <label class="field"><span>这段录音说的是什么 <small class="hint">可以不填，她会自己听写</small></span><input id="vc-text"></label>
+            <div class="test-row">
+              <button type="button" id="vc-make" class="primary small">做成她的声音</button>
+              <span id="vc-result" class="test-result"></span>
+            </div>
+          </details>
+        </div>
         </div>
         <div class="set-pane" data-pane="appearance">
         <div class="card">

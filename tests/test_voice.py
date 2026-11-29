@@ -922,3 +922,115 @@ def test_web_install_endpoint_streams_progress(env, monkeypatch):
     events = [json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")]
     assert events[0] == {"type": "log", "line": "正在检查需要下载哪些组件（来源：官方源 PyPI）……"}
     assert events[-1] == {"type": "done", "ok": True, "message": "语音组件装好了"}
+
+
+# ---------------------------------------------------------------- #98：挑声音、用自己找的声音、语音也照样先想
+
+def _clone_api(seen: dict):
+    def api(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.headers.get("authorization") != "Bearer sk-voice-1234":
+            return httpx.Response(401, text="bad key")
+        if path.endswith("/audio/transcriptions"):
+            assert b"RIFF" in request.content and b"SenseVoiceSmall" in request.content
+            seen["stt"] = seen.get("stt", 0) + 1
+            return httpx.Response(200, json={"text": "<|zh|><|HAPPY|>今天天气真好，我们出去走走吧。"})
+        if path.endswith("/uploads/audio/voice"):
+            body = json.loads(request.content)
+            seen["upload"] = body
+            if seen.get("deny"):
+                return httpx.Response(403, json={"message": "请先完成实名认证"})
+            assert body["model"] == "FunAudioLLM/CosyVoice2-0.5B" and body["audio"].startswith("data:audio/wav;base64,")
+            return httpx.Response(200, json={"uri": "speech:yuandai-1:abc:def"})
+        if path.endswith("/audio/voice/deletions"):
+            seen["deleted"] = json.loads(request.content)["uri"]
+            return httpx.Response(200, json={})
+        if path.endswith("/audio/speech"):
+            seen.setdefault("spoke", []).append(json.loads(request.content))
+            return httpx.Response(200, content=b"\x01\x00" * 2400)
+        return httpx.Response(404)
+    return api
+
+
+def _clone_env(tmp_path, seen):
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("SILICONFLOW_API_KEY=sk-voice-1234\n", encoding="utf-8")
+    state = AppState(config_path=cfg, env_path=tmp_path / ".env",
+                     local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    app = create_app(state, voice_transport=httpx.MockTransport(_clone_api(seen)))
+    return TestClient(app, base_url="http://127.0.0.1:8765")
+
+
+def _audio_data_url(seconds: float) -> str:
+    import base64
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"\x10\x00\xf0\xff" * int(8000 * seconds))
+    return "data:audio/wav;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def test_voice_gallery_lists_notes_and_custom_voices():
+    s = vc.VoiceSettings.from_local({"voice": {"custom_voices": [{"id": "speech:a:b", "name": "温柔的"}, {"x": 1}]}})
+    v = vc.voices_for(s)
+    assert v["siliconflow"][-1] == {"id": "speech:a:b", "name": "温柔的", "custom": True}
+    assert len(v["edge"]) >= 10 and "便宜" in vc.TTS_NOTES["siliconflow"] and vc.SAMPLE_LINE
+    assert s.to_local()["custom_voices"] == [{"id": "speech:a:b", "name": "温柔的"}]
+
+
+@needs_voice
+def test_pick_a_voice_preview_use_clone_and_delete(tmp_path):
+    seen: dict = {}
+    c = _clone_env(tmp_path, seen)
+    # 试听列表里别的声音：用那个声音说一句像她平时说的话，设置不变
+    r = c.post("/api/voice/preview", json={"tts": "siliconflow", "voice": "FunAudioLLM/CosyVoice2-0.5B:claire"})
+    assert r.status_code == 200 and r.content[:4] == b"RIFF"
+    assert seen["spoke"][-1]["voice"] == "FunAudioLLM/CosyVoice2-0.5B:claire" and seen["spoke"][-1]["input"] == vc.SAMPLE_LINE
+    assert c.get("/api/voice").json()["settings"]["tts"] == "edge"
+    assert c.post("/api/voice/preview", json={"tts": "siliconflow", "voice": "nope"}).status_code == 400
+    # 用这个
+    r = c.post("/api/voice/use", json={"tts": "siliconflow", "voice": "FunAudioLLM/CosyVoice2-0.5B:claire"}).json()
+    assert r["voice"]["settings"]["tts"] == "siliconflow" and r["voice"]["voice_now"] == "FunAudioLLM/CosyVoice2-0.5B:claire"
+    # 用自己找的声音：太短的不要
+    r = c.post("/api/voice/clone", json={"audio": _audio_data_url(1.0)})
+    assert r.status_code == 400 and "太短" in r.json()["detail"]
+    # 没写说的是什么：听写；太长：只留前 25 秒（重新听写，写的字对得上）
+    r = c.post("/api/voice/clone", json={"audio": _audio_data_url(40.0), "name": "温柔的", "text": "随便写的"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["id"] == "speech:yuandai-1:abc:def" and d["cut"] and d["secs"] == 25.0 and seen["stt"] == 1
+    assert seen["upload"]["text"] == "今天天气真好，我们出去走走吧。"
+    mine = [v for v in d["voice"]["voices"]["siliconflow"] if v.get("custom")]
+    assert mine == [{"id": "speech:yuandai-1:abc:def", "name": "温柔的", "custom": True}]
+    # 保存别的语音设置时，做好的声音不会丢
+    c.post("/api/voice/settings", json={"stt": "siliconflow", "tts": "siliconflow",
+                                        "tts_voice": "speech:yuandai-1:abc:def"})
+    info = c.get("/api/voice").json()
+    assert info["voice_now"] == "speech:yuandai-1:abc:def" and any(v.get("custom") for v in info["voices"]["siliconflow"])
+    assert c.post("/api/voice/preview", json={"tts": "siliconflow", "voice": "speech:yuandai-1:abc:def"}).status_code == 200
+    # 删掉正在用的：换回默认声音，硅基流动那边也删
+    r = c.post("/api/voice/clone/delete", json={"tts": "siliconflow", "voice": "speech:yuandai-1:abc:def"}).json()
+    assert seen["deleted"] == "speech:yuandai-1:abc:def"
+    assert r["voice"]["voice_now"] == "FunAudioLLM/CosyVoice2-0.5B:anna" and r["voice"]["settings"]["custom_voices"] == []
+    # 没实名认证：说清楚去哪里认证
+    seen["deny"] = True
+    r = c.post("/api/voice/clone", json={"audio": _audio_data_url(10.0), "text": "今天天气真好"})
+    assert r.status_code == 400 and "实名认证" in r.json()["detail"]
+    assert seen["upload"]["text"] == "今天天气真好"                     # 他写了、没截短：不用听写
+
+
+def test_voice_turns_think_like_typed_ones(tmp_path):
+    """语音只是说话的方式：要动脑的问题，打电话时也先想（以前语音一律不想）。"""
+    from yuandai.agent import Plan
+    from yuandai.config import Settings
+
+    agent = Agent(Settings(data_dir=tmp_path / "data", working_dir=tmp_path), MockLLM([]))
+    agent._plan, agent._escalated, agent.speak_while_writing = Plan(), False, True
+    hard = [{"role": "user", "content": "这两个方案哪个好，帮我分析一下优缺点（电话里说的）"}]
+    easy = [{"role": "user", "content": "你在干嘛呀（电话里说的）"}]
+    assert agent._wants_thinking(hard) == "chat" and agent._wants_thinking(easy) is False

@@ -44,7 +44,7 @@ STT_PROVIDERS: list[dict] = [
 TTS_PROVIDERS: list[dict] = [
     {"id": "edge", "name": "微软 Edge 朗读（免费，不需要 Key）", "base_url": "", "model": "",
      "key_env": "", "needs_key": False, "key_url": "", "voice": "zh-CN-XiaoxiaoNeural", "extra": {}},
-    {"id": "siliconflow", "name": "硅基流动 CosyVoice2", "base_url": "https://api.siliconflow.cn/v1",
+    {"id": "siliconflow", "name": "硅基流动 CosyVoice2（更像真人）", "base_url": "https://api.siliconflow.cn/v1",
      "model": "FunAudioLLM/CosyVoice2-0.5B", "key_env": "SILICONFLOW_API_KEY", "needs_key": True,
      "key_url": "https://cloud.siliconflow.cn/account/ak", "voice": "FunAudioLLM/CosyVoice2-0.5B:anna",
      "extra": {"sample_rate": 24000}},
@@ -60,12 +60,16 @@ TTS_VOICES: dict[str, list[tuple[str, str]]] = {
     "edge": [
         ("zh-CN-XiaoxiaoNeural", "晓晓（女声，温暖）"),
         ("zh-CN-XiaoyiNeural", "晓伊（女声，活泼）"),
+        ("zh-TW-HsiaoYuNeural", "曉雨（女声，台湾腔，软一些）"),
+        ("zh-TW-HsiaoChenNeural", "曉臻（女声，台湾腔）"),
         ("zh-CN-YunxiNeural", "云希（男声，阳光）"),
         ("zh-CN-YunjianNeural", "云健（男声，沉稳）"),
         ("zh-CN-YunyangNeural", "云扬（男声，播音腔）"),
-        ("zh-CN-liaoning-XiaobeiNeural", "晓北（东北话）"),
-        ("zh-HK-HiuMaanNeural", "曉曼（粤语）"),
-        ("zh-TW-HsiaoChenNeural", "曉臻（台湾腔）"),
+        ("zh-CN-YunxiaNeural", "云夏（男孩）"),
+        ("zh-CN-liaoning-XiaobeiNeural", "晓北（女声，东北话）"),
+        ("zh-CN-shaanxi-XiaoniNeural", "晓妮（女声，陕西话）"),
+        ("zh-HK-HiuMaanNeural", "曉曼（女声，粤语）"),
+        ("zh-HK-HiuGaaiNeural", "曉佳（女声，粤语）"),
     ],
     "siliconflow": [
         ("FunAudioLLM/CosyVoice2-0.5B:anna", "anna（女声，沉稳）"),
@@ -79,6 +83,19 @@ TTS_VOICES: dict[str, list[tuple[str, str]]] = {
     ],
     "openai": [(v, v) for v in ("alloy", "nova", "shimmer", "coral", "sage", "echo", "onyx")],
 }
+
+# 挑声音时每家的一句话说明（设置页“挑一个好听的声音”）
+TTS_NOTES: dict[str, str] = {
+    "edge": "免费，不要 Key。吐字清楚，但语气偏平、像在念稿。",
+    "siliconflow": "更像真人说话，有轻重、有语气；还能用你喜欢的一段声音做她的声音。用硅基流动的 Key（和语音识别同一个），"
+                   "按字收费，很便宜（按硅基流动公布的价格，她说一千个字大约一两毛钱）。",
+    "openai": "要 OpenAI 的 Key，国内连不上要代理；中文带一点外国口音。",
+}
+# 试听时说的话：像她平时打电话那样说，听得出语气
+SAMPLE_LINE = "嗯，我在呢。今天过得怎么样？要是累了，就跟我说说话吧，我陪着你。"
+# 用自己找的声音做她的声音（硅基流动 CosyVoice2 的“用户预置音色”）
+CLONE_PROVIDER = "siliconflow"
+CLONE_MAX = 8                # 最多存几个
 
 _STT_BY_ID = {p["id"]: p for p in STT_PROVIDERS}
 _TTS_BY_ID = {p["id"]: p for p in TTS_PROVIDERS}
@@ -96,6 +113,8 @@ class VoiceSettings:
     tts_voice: str = ""         # 空 = 这家的默认声音
     tts_base_url: str = ""
     tts_model: str = ""
+    # 他用自己找的声音做的（硅基流动）：[{"id": "speech:…", "name": "…"}]
+    custom_voices: list = field(default_factory=list)
     extra: dict = field(default_factory=dict)
 
     @classmethod
@@ -106,6 +125,10 @@ class VoiceSettings:
             v = raw.get(k)
             if isinstance(v, str):
                 setattr(s, k, v.strip())
+        cv = raw.get("custom_voices")
+        if isinstance(cv, list):
+            s.custom_voices = [{"id": str(v["id"]).strip(), "name": str(v.get("name") or "我的声音").strip()[:30]}
+                               for v in cv if isinstance(v, dict) and str(v.get("id") or "").strip()][:CLONE_MAX]
         if s.stt not in _STT_BY_ID:
             s.stt = "siliconflow"
         if s.tts not in _TTS_BY_ID:
@@ -144,6 +167,14 @@ def resolve(s: VoiceSettings, env: dict[str, str]) -> dict:
     }
 
 
+def voices_for(s: VoiceSettings) -> dict:
+    """每家可选的声音；硅基流动的后面跟着他自己做的（custom: True）。"""
+    out = {k: [{"id": a, "name": b} for a, b in v] for k, v in TTS_VOICES.items()}
+    out[CLONE_PROVIDER] = out.get(CLONE_PROVIDER, []) + [{"id": v["id"], "name": v["name"], "custom": True}
+                                                         for v in s.custom_voices]
+    return out
+
+
 def problems(r: dict) -> list[str]:
     """开始语音对话前要先解决的问题（给用户看的话，空列表表示可以开始）。"""
     out = []
@@ -179,7 +210,10 @@ def public_info(s: VoiceSettings, env: dict[str, str], mask) -> dict:
         "settings": s.to_local(),
         "stt_providers": [strip(p) for p in STT_PROVIDERS],
         "tts_providers": [strip(p) for p in TTS_PROVIDERS],
-        "voices": {k: [{"id": a, "name": b} for a, b in v] for k, v in TTS_VOICES.items()},
+        "voices": voices_for(s),
+        "notes": TTS_NOTES,
+        "sample": SAMPLE_LINE,
+        "voice_now": r["tts"]["voice"],
         "keys": keys,
         "problems": problems(r),
     }

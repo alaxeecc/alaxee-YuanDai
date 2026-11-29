@@ -1099,8 +1099,8 @@ class Agent:
             return True
         if self._used_real_tools(messages) or self._plan.open_steps() or getattr(self, "_turn_files", None):
             return True
-        if self.speak_while_writing:                              # 语音聊天：要快
-            return False
+        # 语音只是说话的方式，和打字是同一个她：要动脑的问题照样先想（以前语音一律不想，他说“语音会变笨”）。
+        # 想多久有本机大脑的上限管着（按他能等多久）；想的时候电话里她会先“嗯……”一声，不是干等
         last = next((m for m in reversed(messages) if m.get("role") == "user"), None)
         text = str((last or {}).get("content") or "") if not isinstance((last or {}).get("content"), list) else ""
         return "chat" if needs_thought(text.split(BACKGROUND_HEAD, 1)[0]) else False

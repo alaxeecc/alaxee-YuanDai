@@ -1331,3 +1331,14 @@ a.msg-file:hover { border-color: var(--accent); }
 .free-item .free-verdict.good { color: var(--ok); border-color: var(--ok); }
 .free-item .free-verdict.bad { color: var(--danger); border-color: var(--danger); }
 .free-item small { display: block; margin-top: 3px; }
+
+/* 设置 → 语音对话 → 挑声音 */
+.voice-pick { display: flex; flex-direction: column; gap: 14px; }
+.voice-group { display: flex; flex-direction: column; gap: 6px; }
+.voice-group-name { font-weight: 600; }
+.voice-row { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 8px; }
+.voice-row.using { background: rgba(255, 255, 255, 0.08); }
+.voice-name { flex: 1; min-width: 0; }
+.voice-using { font-size: 12px; opacity: 0.75; }
+.voice-clone { margin-top: 14px; }
+.voice-clone summary { cursor: pointer; font-weight: 600; }
