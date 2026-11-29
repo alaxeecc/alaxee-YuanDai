@@ -48,6 +48,7 @@ from pipecat.frames.frames import (  # noqa: E402
     EndFrame,
     ErrorFrame,
     Frame,
+    InterimTranscriptionFrame,
     LLMContextFrame,
     LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
@@ -59,6 +60,7 @@ from pipecat.frames.frames import (  # noqa: E402
     TTSSpeakFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
+    VADUserStartedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker  # noqa: E402
@@ -71,6 +73,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor  #
 from pipecat.services.settings import STTSettings, TTSSettings  # noqa: E402
 from pipecat.services.stt_service import SegmentedSTTService  # noqa: E402
 from pipecat.services.tts_service import TextAggregationMode, TTSService  # noqa: E402
+from pipecat.turns.user_start.base_user_turn_start_strategy import BaseUserTurnStartStrategy  # noqa: E402
 from pipecat.utils.time import time_now_iso8601  # noqa: E402
 from pipecat.workers.runner import WorkerRunner  # noqa: E402
 
@@ -104,6 +107,17 @@ CUT_RESUME_WINDOW = 20.0   # 被打断后多久之内，杂音/“嗯”会让�
 # 只是语气词（不算插话）：被打断后说这些，她接着说；她在做事时说这些，不打扰她
 FILLERS = {"嗯", "嗯嗯", "啊", "呃", "额", "哦", "噢", "喔", "唔", "哈", "嘿", "诶", "欸", "嗯哼", "呣", "mm", "uh", "um"}
 _PUNCT = re.compile(r"[\s，。！？、,.!?~…—\-]+")
+# 边说边认（本机识别）：你说话时每隔多久把听到的认一遍。第一次在开口后 0.25 秒（缓冲里已经有开口前的半秒到一秒）。
+# 认一次花的时间越长隔得越久（最多占一半 CPU），说很长一段话也不会把电脑占满。
+INTERIM_FIRST = 0.25
+INTERIM_EVERY = 0.4
+INTERIM_MIN_SECS = 0.3
+# 她说话时你说这些是在附和（“对”“好”），不是要打断她：她接着说
+BACKCHANNELS = {"对", "对对", "对对对", "是", "是的", "是是", "嗯对", "对的", "好", "好的", "好好", "嗯好", "行", "哦哦",
+                "没错", "可以", "明白", "知道了", "懂了", "哈哈", "哈哈哈", "真的", "这样啊", "原来如此", "ok", "okay"}
+# 一个字也要停下来的
+STOP_WORDS = {"停", "等", "别", "不"}
+HER_WORDS_SECS = 15.0     # 认出来的字和她这么多秒内说过的话对得上：是她自己的声音漏回麦克风（回声），不算你说的
 
 
 def split_sentences(text: str) -> list[str]:
@@ -126,6 +140,50 @@ def split_sentences(text: str) -> list[str]:
 def is_filler(text: str) -> bool:
     t = _PUNCT.sub("", text or "").lower()
     return not t or t in FILLERS or (len(set(t)) == 1 and t[0] in "嗯啊哦噢呃额唔")
+
+
+def _bigrams(t: str) -> set[str]:
+    return {t[i:i + 2] for i in range(len(t) - 1)} or ({t} if t else set())
+
+
+def is_echo(text: str, hers: str) -> bool:
+    """认出来的字是不是她自己刚说的话（外放时从扬声器漏回麦克风、回声没消干净）。"""
+    t, h = _PUNCT.sub("", text or "").lower(), _PUNCT.sub("", hers or "").lower()
+    if not t or not h:
+        return False
+    if t in h:
+        return True
+    grams = _bigrams(t)
+    return len(grams) >= 2 and len(grams & _bigrams(h)) / len(grams) >= 0.6
+
+
+def worth_hearing(text: str, hers: str = "", talking: bool = True) -> bool:
+    """她在说话（talking）或刚说完时认出了这些字：算不算你开口了（要停下来听你说）。
+    她在说话：咳嗽杂音（没字）、“嗯”、“对”“好”这类附和、只有一个字（“停”“等”除外）、她自己的回声都不算。
+    她刚说完（回声还没散）：只有回声不算——“嗯”“好”可能就是在回答她。"""
+    t = _PUNCT.sub("", text or "").lower()
+    if not t or is_echo(t, hers):
+        return False
+    if not talking:
+        return True
+    if is_filler(t) or t in BACKCHANNELS:
+        return False
+    return len(t) >= 2 or t in STOP_WORDS
+
+
+class HerWords:
+    """她最近要说的话（交给朗读的句子），用来认出回声。"""
+
+    def __init__(self) -> None:
+        self._said: list[tuple[float, str]] = []
+
+    def add(self, text: str) -> None:
+        now = time.monotonic()
+        self._said = [(t, s) for t, s in self._said if now - t < HER_WORDS_SECS] + [(now, text)]
+
+    def recent(self) -> str:
+        now = time.monotonic()
+        return "".join(s for t, s in self._said if now - t < HER_WORDS_SECS)
 
 
 def heard_prefix(spoken: str, content: str) -> str:
@@ -292,6 +350,7 @@ class OpenAICompatSTT(SegmentedSTTService):
             yield ErrorFrame(error=msg)
             return
         if text:
+            self._report({"type": "voice_heard", "text": text, "final": True})
             # 整段识别：拿到的就是这一段的最终结果（finalized）。不标的话，说完判断要等满 ttfs_p99_latency（1.5 秒）
             # 才敢认定你说完了——识别 0.4 秒就回来了，也白等 1 秒多。
             yield TranscriptionFrame(text, self._user_id, time_now_iso8601(), None, finalized=True)
@@ -300,13 +359,21 @@ class OpenAICompatSTT(SegmentedSTTService):
 
 
 class LocalSTT(OpenAICompatSTT):
-    """在这台电脑上识别（SenseVoice-Small，sherpa-onnx，CPU）：不联网、不要 Key，几十到一两百毫秒出结果。"""
+    """在这台电脑上识别（SenseVoice-Small，sherpa-onnx，CPU）：不联网、不要 Key，几十到一两百毫秒出结果。
+
+    边说边认：你说话时每隔 INTERIM_EVERY 秒把这段话从头认一遍，认出的字马上发出去（InterimTranscriptionFrame，
+    网页上实时显示“你：……”；她在说话时，认出真的字才打断她，见 HearWordsStart）。你停下来时整段再认一次作为最终结果，
+    和以前一样准（SenseVoice 不是流式模型，但一次算完整段很快，反复认几次也不费事）。"""
+
+    streaming = True
 
     def __init__(self, *, model_dir: str, report: Callable[[dict], None] | None = None, factory=None, **kwargs):
         kwargs.setdefault("ttfs_p99_latency", 0.5)
         super().__init__(base_url="http://127.0.0.1", model="SenseVoice-Small", report=report, **kwargs)
         self._data_dir = Path(model_dir).parent.parent      # model_dir = data/voice/sensevoice
         self._factory = factory
+        self._interim: asyncio.Task | None = None
+        self.interims = 0            # 这次通话边说边认了几次（测试、排查用）
         # 通话一开始就在后台把模型加载好（一两秒），第一句话就不用等
         threading.Thread(target=self._warm, daemon=True, name="local-stt-warm").start()
 
@@ -318,6 +385,62 @@ class LocalSTT(OpenAICompatSTT):
 
     async def transcribe(self, wav: bytes) -> str:
         return clean_transcript(await asyncio.to_thread(local_stt.transcribe, self._data_dir, wav, self._factory))
+
+    # ----- 边说边认
+
+    async def _handle_user_started_speaking(self, frame):
+        await super()._handle_user_started_speaking(frame)
+        self._stop_interim()
+        self._interim = asyncio.get_running_loop().create_task(self._interim_loop(self._segment_count))
+
+    async def _handle_user_stopped_speaking(self, frame):
+        self._stop_interim()           # 停下来了：整段认一次（最终结果），不再认半截的
+        await super()._handle_user_stopped_speaking(frame)
+
+    def _stop_interim(self) -> None:
+        if self._interim is not None:
+            self._interim.cancel()
+            self._interim = None
+
+    async def cancel(self, frame):
+        self._stop_interim()
+        await super().cancel(frame)
+
+    async def cleanup(self):
+        self._stop_interim()
+        await super().cleanup()
+
+    def _listening_to(self, seg: int) -> bool:
+        return seg == self._segment_count and bool(getattr(self._speech_buffer, "_speaking", False))
+
+    async def _interim_loop(self, seg: int) -> None:
+        wait, last_len, last_text = INTERIM_FIRST, 0, ""
+        rate = self.sample_rate or IN_RATE
+        while True:
+            await asyncio.sleep(wait)
+            wait = INTERIM_EVERY
+            buf = getattr(self._speech_buffer, "_buffer", None)
+            if not isinstance(buf, (bytes, bytearray)) or not self._listening_to(seg):
+                return
+            pcm = bytes(buf)
+            if len(pcm) < int(rate * INTERIM_MIN_SECS) * 2 or len(pcm) == last_len:
+                continue
+            last_len = len(pcm)
+            t0 = time.monotonic()
+            try:
+                text = clean_transcript(await asyncio.to_thread(
+                    local_stt.transcribe_pcm, self._data_dir, pcm, rate, self._factory))
+            except Exception:  # noqa: BLE001 — 半截的认不出来不要紧，说完整段认的时候再报错
+                return
+            took = time.monotonic() - t0
+            wait = max(INTERIM_EVERY - took, took)
+            if not self._listening_to(seg):
+                return
+            self.interims += 1
+            if text and text != last_text:
+                last_text = text
+                await self.push_frame(InterimTranscriptionFrame(text, self._user_id, time_now_iso8601()))
+                self._report({"type": "voice_heard", "text": text, "final": False})
 
 
 def make_stt(cfg: dict, notify: Callable[[dict], None], transport: httpx.AsyncBaseTransport | None = None,
@@ -978,6 +1101,21 @@ class StatusReporter(FrameProcessor):
         await self.push_frame(frame, direction)
 
 
+class HerWordsTap(FrameProcessor):
+    """记下交给朗读的每句话（放在朗读前面）：麦克风再听到这些字就是她自己的回声。
+    不用播放端报的“播完了哪句”——那要整句播完才报，回声在播的时候就来了。"""
+
+    def __init__(self, her: HerWords, **kwargs):
+        super().__init__(**kwargs)
+        self._her = her
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if direction == FrameDirection.DOWNSTREAM and isinstance(frame, (LLMTextFrame, TTSSpeakFrame)) and frame.text:
+            self._her.add(frame.text)
+        await self.push_frame(frame, direction)
+
+
 class AudioTap(FrameProcessor):
     """把刚播放出去的声音交给 UE5 的脸（face.py）对口型。放在播放之后：Pipecat 的播放端把一段声音
     真正发出去以后才往下传，所以收到时就是“刚说出这一段”，被打断后没播的也不会来。"""
@@ -999,15 +1137,61 @@ class AudioTap(FrameProcessor):
 # ---------------------------------------------------------------- 一次通话
 
 
-def turn_strategies():
-    """开口：默认（说话检测 / 识别出字）；说完：Smart Turn，觉得没说完时最多再等 TURN_SILENCE_SECS 秒安静。"""
+class HearWordsStart(BaseUserTurnStartStrategy):
+    """什么时候算你开口了（开口会打断她正在说的话）。用边说边认的本机识别时代替 Pipecat 默认的“听到人声就算”：
+
+    - 她没在说话：和以前一样，听到人声马上算（不耽误）。
+    - 她在说话：要认出真的字才算——咳嗽、键盘声、“嗯”、“对”“好”这类附和、她自己从扬声器漏回来的声音都不打断她，
+      她接着说；你说“等一下”“不是这个”才停下来听你。
+    - 她刚说完 ECHO_TAIL_SECS 秒内：回声还没散，也等认出字（不是她自己的话）才算。
+    不算数的那段字从这一轮里扔掉，不会和你后面说的话拼在一起。"""
+
+    def __init__(self, her_words: HerWords | None = None, **kwargs):
+        super().__init__(**kwargs)
+        self._her = her_words
+        self._talking = False
+        self._stopped_at = 0.0
+        self._in_turn = False
+
+    async def handle_user_turn_started(self):
+        self._in_turn = True
+
+    async def handle_user_turn_stopped(self):
+        self._in_turn = False
+
+    def _her_mouth_busy(self) -> bool:
+        return self._talking or time.monotonic() - self._stopped_at < ECHO_TAIL_SECS
+
+    async def process_frame(self, frame: Frame):
+        if isinstance(frame, BotStartedSpeakingFrame):
+            self._talking = True
+        elif isinstance(frame, BotStoppedSpeakingFrame):
+            self._talking, self._stopped_at = False, time.monotonic()
+        elif isinstance(frame, VADUserStartedSpeakingFrame):
+            if not self._her_mouth_busy():
+                await self.report_user_turn_started()
+        elif isinstance(frame, (InterimTranscriptionFrame, TranscriptionFrame)):
+            if self._in_turn:
+                return
+            if not self._her_mouth_busy() or worth_hearing(frame.text, self._her.recent() if self._her else "",
+                                                            talking=self._talking):
+                await self.report_user_turn_started()
+            elif isinstance(frame, TranscriptionFrame):
+                await self.trigger_reset_aggregation()
+
+
+def turn_strategies(words: bool = False, her_words: HerWords | None = None):
+    """开口：默认（说话检测 / 识别出字）；words=True（边说边认的本机识别）时她说话期间要认出字才算（HearWordsStart）。
+    说完：Smart Turn，觉得没说完时最多再等 TURN_SILENCE_SECS 秒安静。"""
     from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
     from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
     from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import TurnAnalyzerUserTurnStopStrategy
     from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
-    return UserTurnStrategies(stop=[TurnAnalyzerUserTurnStopStrategy(
-        turn_analyzer=LocalSmartTurnAnalyzerV3(params=SmartTurnParams(stop_secs=TURN_SILENCE_SECS)))])
+    return UserTurnStrategies(
+        start=[HearWordsStart(her_words)] if words else None,
+        stop=[TurnAnalyzerUserTurnStopStrategy(
+            turn_analyzer=LocalSmartTurnAnalyzerV3(params=SmartTurnParams(stop_secs=TURN_SILENCE_SECS)))])
 
 
 def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[dict], None],
@@ -1015,12 +1199,14 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
                    audio_observer: Callable[[bytes, int], None] | None = None):
     stt_cfg = resolved["stt"]
     stt = make_stt(stt_cfg, notify, transport=http_transport)
+    words = bool(getattr(stt, "streaming", False))     # 边说边认：她说话时认出字才打断她
+    her = HerWords()
     context = LLMContext()
     # empty_user_turn=None：没说出字的一轮（咳嗽、杂音）不让 Pipecat 自己补一句，由 YuanDaiBrain 决定接着说
     aggregators = LLMContextAggregatorPair(
         context, user_params=LLMUserAggregatorParams(
             vad_analyzer=SileroVADAnalyzer(params=VADParams(start_secs=VAD_START_SECS, min_volume=VAD_MIN_VOLUME)),
-            user_turn_strategies=turn_strategies(),
+            user_turn_strategies=turn_strategies(words, her),
             empty_user_turn=None))
     tts = make_tts(resolved["tts"], notify, transport=http_transport)
     yd = YuanDaiBrain(brain, notify)
@@ -1042,6 +1228,7 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
         stt,
         user,
         yd,
+        *([HerWordsTap(her)] if words else []),
         tts,
         transport.output(),
         *([AudioTap(audio_observer)] if audio_observer is not None else []),

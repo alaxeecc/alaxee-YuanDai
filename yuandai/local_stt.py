@@ -167,6 +167,19 @@ def wav_samples(wav: bytes):
 
 def transcribe(data_dir: Path, wav: bytes, factory=None) -> str:
     samples, rate = wav_samples(wav)
+    return _decode(data_dir, samples, rate, factory)
+
+
+def transcribe_pcm(data_dir: Path, pcm: bytes, rate: int = RATE, factory=None) -> str:
+    """边说边认用：收音缓冲里的 16 位单声道 PCM，不用先包成 WAV。"""
+    import numpy as np
+    pcm = pcm[: len(pcm) - len(pcm) % 2]
+    samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+    return _decode(data_dir, samples, rate, factory)
+
+
+def _decode(data_dir: Path, samples, rate: int, factory=None) -> str:
+    """认一段声音。SenseVoice 一次算完整段，几秒的话几十毫秒；同一个识别器可以几个线程同时用（每次一个新的 stream）。"""
     if not len(samples):
         return ""
     rec = recognizer(data_dir, factory)

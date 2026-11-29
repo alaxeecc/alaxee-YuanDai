@@ -2650,8 +2650,29 @@ function setVoiceUi(on) {
   if (on) setVoiceState("connecting");
 }
 
+// 边说边认出的字：“你：”后面先是这一轮已经认定的几段，再是正在说的这段（淡一点）。交给她以后、或者 6 秒没新字就收起
+const heard = { done: [], now: "", timer: null };
+function showHeard(ev) {
+  const box = $("#voice-heard");
+  clearTimeout(heard.timer);
+  if (!ev) { heard.done = []; heard.now = ""; box.hidden = true; box.textContent = ""; return; }
+  if (ev.final) { heard.done.push(ev.text); heard.now = ""; } else heard.now = ev.text;
+  // 只留最后 40 个字左右（说了很长一段时，看得到正在说的）
+  let done = heard.done.join(" "), now = heard.now ? (done ? " " : "") + heard.now : "";
+  const over = done.length + now.length - 40;
+  if (over > 0) {
+    if (over >= done.length) { now = now.slice(over - done.length); done = ""; } else done = done.slice(over);
+    done = "…" + done;
+  }
+  box.textContent = "你：" + done;
+  if (now) box.append(el("span", "now", now));
+  box.hidden = false;
+  heard.timer = setTimeout(() => showHeard(null), 6000);
+}
+
 function onVoiceEvent(ev) {
   if (ev.type === "voice_state") { setVoiceState(ev.state); return; }
+  if (ev.type === "voice_heard") { showHeard(ev); return; }
   if (ev.type === "voice_error") { toast(ev.text, true); return; }
   if (ev.type === "voice_cut" || ev.type === "voice_resume") {
     // 她说话被你打断 / 打断后你没说什么，她接着说：标在最近一条回答下面
@@ -2688,6 +2709,7 @@ function onVoiceEvent(ev) {
     return;
   }
   if (ev.type === "user") {
+    showHeard(null);
     addUser(ev.text, true);
     voice.turn = addAssistant();
     voice.turn.goal = ev.text;
@@ -2806,6 +2828,7 @@ function stopVoice(tellServer = true) {
   Object.assign(voice, { pc: null, dc: null, stream: null, ping: null, turn: null });
   $("#voice-audio").srcObject = null;
   setVoiceUi(false);
+  showHeard(null);
   if (tellServer) api("/api/voice/hangup", {}).catch(() => {});
 }
 
