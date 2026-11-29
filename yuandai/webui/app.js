@@ -1555,7 +1555,14 @@ $("#memory-form").addEventListener("submit", async (e) => {
 // ================================================================ Skills / MCP
 const SKILL_STATUS = { enabled: ["已启用", "ok"], disabled: ["已停用", ""], pending: ["已停用", ""] };
 const skillOpen = new Set();        // 展开了“详情”的 Skill
-const MCP_STATUS = { connected: ["已连接", "ok"], connecting: ["连接中", "warn"], error: ["连接失败", "neg"], disabled: ["已停用", ""] };
+const MCP_STATUS = { connected: ["已连接", "ok"], connecting: ["连接中", "warn"], error: ["连接失败", "neg"], disabled: ["已停用", ""],
+  login: ["要登录", "warn"] };
+// 网页登录（OAuth）的“去登录 ↗”：在浏览器里打开平台的授权页，他点“允许”后平台跳回远黛
+function loginLink(url, name) {
+  const a = el("a", "primary small login-link", `去登录${name ? " " + name : ""} ↗`);
+  a.href = url; a.target = "_blank"; a.rel = "noopener";
+  return a;
+}
 
 var mcpBase = null;          // 框里的配置是基于哪一版读到的（保存时带上，文件在别处改过就不覆盖）
 var mcpDirty = false;        // 框里有没保存的修改
@@ -1654,13 +1661,27 @@ function renderExtensions(info) {
     if (s.status === "connected") meta.append(el("span", "", `${s.tools.length} 个工具`));
     body.append(meta);
     if (s.error) body.append(el("div", "hint err", s.error));
+    if (s.login_url) {
+      body.append(el("div", "hint", "这个服务要你在网页上登录：点下面的按钮，在打开的网页里登录并点“允许”，回来就连上了。"));
+      body.append(loginLink(s.login_url, s.name));
+    }
     if (s.tools.length) body.append(el("div", "tool-names", s.tools.map((t) => t.name).join("、")));
     card.append(body);
+    if (s.oauth && s.status === "connected") {
+      const out = el("button", "ghost small", "退出登录");
+      out.type = "button";
+      out.addEventListener("click", async () => {
+        if (!confirm(`退出 ${s.name} 的登录？之后要用得重新登录。`)) return;
+        try { const r = await api(`/api/mcp/oauth/${encodeURIComponent(s.name)}/logout`, {}); renderExtensions(r); toast(r.message); }
+        catch (e) { toast(e.message, true); }
+      });
+      card.append(out);
+    }
     ml.append(card);
   }
   // 连接中的勤一点看；断开的远黛会自己重连，隔一会儿看一眼（只在这一页开着时）
   clearTimeout(extPoll);
-  const wait = info.mcp.servers.some((s) => s.status === "connecting") ? 2000
+  const wait = info.mcp.servers.some((s) => s.status === "connecting" || s.status === "login") ? 2000
     : info.mcp.servers.some((s) => s.status === "error") ? 8000 : 0;
   if (wait) extPoll = setTimeout(() => { if (ml.offsetParent) { loadExtensions(false); loadCatalog(); } }, wait);
 }
@@ -1669,6 +1690,7 @@ $("#refresh-ext").addEventListener("click", () => loadExtensions(false));
 
 // ---------- 给她加本事（精选的 Skills / MCP）----------
 const CAT_STATE = { connected: ["已连上", "ok"], connecting: ["连接中…", "warn"], error: ["没连上", "neg"], disabled: ["已停用", ""],
+  login: ["要登录", "warn"],
   on: ["已加上", "ok"], off: ["已停用", ""] };
 function renderCatalog(c) {
   const list = $("#catalog-list");
@@ -1778,6 +1800,7 @@ function renderPlatforms(p) {
     card.append(top);
     if (a.gives) card.append(el("p", "pa-gives", a.gives));
     card.append(el("p", "pa-what", a.url ? `会连到：${hostOf(a.url)}` : `会在你电脑上运行：${a.command}`));
+    if (a.oauth) card.append(el("p", "pa-gives", `不用贴 Token：同意后点“去登录”，在 ${a.title} 的网页上登录并点“允许”就行。`));
     const inputs = {};
     for (const s of a.secrets) {
       const row = el("div", "pa-secret");
@@ -1801,13 +1824,13 @@ function renderPlatforms(p) {
     const no = el("button", "ghost small", "不要");
     no.type = "button";
     no.addEventListener("click", () => platformCall(`/api/platforms/${a.id}/reject`, {}, no, "…"));
-    const yes = el("button", "primary small", "同意并接入");
+    const yes = el("button", "primary small", a.oauth ? "同意，去登录" : "同意并接入");
     yes.type = "button";
     yes.addEventListener("click", () => {
       const missing = a.secrets.find((s) => !s.saved && !inputs[s.env].value.trim());
       if (missing) { inputs[missing.env].focus(); return toast(`先粘贴 ${missing.label}`, true); }
       const secrets = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value.trim()]).filter(([, v]) => v));
-      platformCall(`/api/platforms/${a.id}/approve`, { secrets }, yes, "正在接入…", a.title);
+      platformCall(`/api/platforms/${a.id}/approve`, { secrets }, yes, a.oauth ? "正在准备登录…" : "正在接入…", a.title);
     });
     foot.append(no, yes);
     card.append(foot);
@@ -1827,6 +1850,7 @@ function renderPlatforms(p) {
     if (o.status === "connected") meta.append(el("span", "", `${o.tools} 个工具`));
     body.append(meta);
     if (o.error) body.append(el("div", "hint err", o.error));
+    if (o.login_url) body.append(loginLink(o.login_url, o.title));
     row.append(body);
     const rm = el("button", "ghost small", "拿掉");
     rm.type = "button";
@@ -1837,6 +1861,49 @@ function renderPlatforms(p) {
     row.append(rm);
     list.append(row);
   }
+}
+// 同意之后：接好了 → “让她接着做”；要网页登录 → “去登录 ↗”，等他登录好了再变成“让她接着做”
+function platformDone(title, r) {
+  const box = $("#platform-asks");
+  box.querySelector(`.platform-ask.done[data-name="${r.name}"]`)?.remove();
+  const done = el("div", "platform-ask done");
+  done.dataset.name = r.name;
+  const msg = el("p", "", r.message);
+  done.append(msg);
+  const foot = el("div", "pa-foot");
+  const close = () => { clearInterval(done.poll); done.remove(); box.hidden = !box.children.length; };
+  const x = el("button", "ghost small", "知道了");
+  x.type = "button";
+  x.addEventListener("click", close);
+  const go = el("button", "primary small", "让她接着做");
+  go.type = "button";
+  go.addEventListener("click", () => { close(); if (!running) send(`${title} 接好了，你接着做吧`); });
+  foot.append(x);
+  if (r.login_url) {
+    const link = loginLink(r.login_url, title);
+    foot.append(link);
+    done.poll = setInterval(async () => {
+      let p;
+      try { p = await api("/api/platforms"); } catch (_) { return; }
+      const o = p.owned.find((it) => it.name === r.name);
+      if (!o) return close();
+      if (o.login_url && o.login_url !== link.href) link.href = o.login_url;      // 过期重给的新链接
+      if (o.status === "connected") {
+        clearInterval(done.poll);
+        msg.textContent = `${title} 登录好了，连上了（${o.tools} 个功能）`;
+        link.replaceWith(go);
+        toast(msg.textContent);
+        loadExtensions(false);
+      } else if (o.status === "error") {
+        msg.textContent = o.error;
+        msg.className = "hint err";
+      }
+    }, 2000);
+  } else {
+    foot.append(go);
+  }
+  done.append(foot);
+  box.append(done); box.hidden = false;
 }
 async function loadPlatforms() {
   try { renderPlatforms(await api("/api/platforms")); } catch (_) { /* 下次再说 */ }
@@ -1850,21 +1917,8 @@ async function platformCall(url, body, btn, busyText, title) {
     const out = $("#platform-result");
     if (out) { out.textContent = r.message || ""; out.className = "hint " + (r.ok ? "ok" : "err"); }
     toast(r.message || "好了", r.ok === false);
-    if (title && !running) {           // 接好了：一键让她接着做（不替他说话，他点了才发）
-      const box = $("#platform-asks");
-      const done = el("div", "platform-ask done");
-      done.append(el("p", "", r.message));
-      const go = el("button", "primary small", "让她接着做");
-      go.type = "button";
-      go.addEventListener("click", () => { done.remove(); box.hidden = !box.children.length; send(`${title} 接好了，你接着做吧`); });
-      const x = el("button", "ghost small", "知道了");
-      x.type = "button";
-      x.addEventListener("click", () => { done.remove(); box.hidden = !box.children.length; });
-      const foot = el("div", "pa-foot");
-      foot.append(x, go);
-      done.append(foot);
-      box.append(done); box.hidden = false;
-    }
+    if (title) platformDone(title, r);
+
     loadExtensions(false);
   } catch (e) {
     toast(e.message, true);

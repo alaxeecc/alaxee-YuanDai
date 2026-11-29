@@ -446,3 +446,59 @@ def test_mcp_remote_with_token_from_env_file(tmp_path):
     finally:
         proc.terminate()
         proc.wait(10)
+
+
+def test_mcp_remote_web_login_oauth(tmp_path, monkeypatch):
+    """要网页登录的远程服务：先给出登录链接（状态“要登录”）→ 他在浏览器里同意 → 平台跳回 → 连上；凭证存下来，下次不用再登录。"""
+    import subprocess
+    import time
+    from urllib.parse import parse_qs, urlsplit
+
+    import httpx
+    import yuandai.mcp_client as mc
+    monkeypatch.setattr(mc, "OAUTH_PORT", 18765)
+    port = _free_port()
+    proc = subprocess.Popen([sys.executable, str(Path(__file__).parent / "fixtures" / "mcp_oauth_server.py"), str(port)])
+    try:
+        import socket
+        for _ in range(100):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", port)) == 0:
+                    break
+            time.sleep(0.1)
+        cfg = tmp_path / "mcp.json"
+        cfg.write_text(json.dumps({"mcpServers": {"notion": {"url": f"http://127.0.0.1:{port}/mcp", "auth": "oauth"}}}),
+                       encoding="utf-8")
+        m = McpManager(cfg, tmp_path / "logs", environ={})
+        try:
+            m.reload(wait=True)
+            s = m.status()["servers"][0]
+            assert s["status"] == "login" and s["oauth"], s
+            assert s["login_url"].startswith(f"http://127.0.0.1:{port}/authorize?")
+            q = parse_qs(urlsplit(s["login_url"]).query)
+            assert q["redirect_uri"] == ["http://127.0.0.1:18765/api/mcp/oauth/callback"] and q["code_challenge_method"] == ["S256"]
+            assert m.oauth_callback("wrong-state", "x") == ""                  # 对不上的不理
+            # “他在浏览器里点了允许”：授权页跳回 redirect_uri?code=…&state=…
+            r = httpx.get(s["login_url"], follow_redirects=False)
+            back = parse_qs(urlsplit(r.headers["location"]).query)
+            assert m.oauth_callback(back["state"][0], back["code"][0]) == "notion"
+            assert _wait(lambda: m.status()["servers"][0]["status"] == "connected", 20), m.status()
+            assert "logged in as alaxee" in m.call("notion", "whoami", {})
+            saved = json.loads(m.oauth_file("notion").read_text(encoding="utf-8"))
+            assert saved["tokens"]["access_token"].startswith("at-") and saved["client"]["client_id"].startswith("client-")
+            # 重新连接：用存着的凭证，不用再登录（假服务重启前凭证一直有效）
+            m.reload(wait=True)
+            assert m.status()["servers"][0]["status"] == "connected", m.status()
+            assert m.oauth_forget("notion") and not m.oauth_file("notion").exists()
+            # 他取消了：说清楚，不卡在“要登录”
+            m.reload(wait=True)
+            s = m.status()["servers"][0]
+            assert s["status"] == "login"
+            assert m.oauth_callback(parse_qs(urlsplit(s["login_url"]).query)["state"][0], error="access_denied") == "notion"
+            assert _wait(lambda: m.status()["servers"][0]["status"] == "error", 10), m.status()
+            assert "没有登录成功" in m.status()["servers"][0]["error"]
+        finally:
+            m.close()
+    finally:
+        proc.terminate()
+        proc.wait(10)

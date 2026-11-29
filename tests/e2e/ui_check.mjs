@@ -406,6 +406,32 @@ async function run(viewport, label, full) {
       await nav("chat");
     });
 
+    await step("对话：她自己接要网页登录的平台——同意 → 去登录 → 跳回远黛 → 连上", async () => {
+      await page.type("#input", "帮我接上要登录的平台");
+      await page.click("#send");
+      await waitFor(async () => (await text("#platform-asks")).includes("她想接入 登录示例"), 15000, "没有弹出接入卡片");
+      expect((await text("#platform-asks")).includes("不用贴 Token"), "网页登录的卡片应该说不用贴 Token");
+      await page.click("#platform-asks .pa-foot .primary");
+      await waitFor(async () => !!(await page.$("#platform-asks .login-link")), 30000,
+        "同意后没有“去登录”：" + (await text("#platform-asks")).slice(0, 200));
+      const href = await page.$eval("#platform-asks .login-link", (a) => a.href);
+      const login = await browser.newPage();                       // 他在浏览器里打开授权页、点“允许”，平台跳回远黛
+      await login.goto(href, { waitUntil: "domcontentloaded" });
+      expect((await login.evaluate(() => document.body.innerText)).includes("登录好了"), "跳回远黛后没有显示“登录好了”");
+      await login.close();
+      await waitFor(async () => (await text("#platform-asks")).includes("登录好了，连上了"), 20000,
+        "登录后卡片没变成连上：" + (await text("#platform-asks")).slice(0, 200));
+      expect((await text("#platform-asks")).includes("让她接着做"), "连上后应该有“让她接着做”");
+      await page.click("#platform-asks .platform-ask.done .ghost");
+      await nav("settings", "ext");
+      await waitFor(async () => (await text("#mcp-list")).includes("loginapp") && (await text("#mcp-list")).includes("退出登录"), 8000,
+        "MCP 列表里没有网页登录的服务或“退出登录”");
+      await waitFor(async () => (await text("#platform-owned")).includes("登录示例"), 5000, "设置里没有她接入的平台");
+      await page.click("#platform-owned button");
+      await waitFor(async () => !(await text("#platform-owned")).includes("登录示例"), 15000, "拿掉没有生效");
+      await nav("chat");
+    });
+
     await step("对话：MCP 工具返回的截图直接显示在工具记录里", async () => {
       await page.type("#input", "帮我截个图");
       await page.click("#send");

@@ -890,6 +890,22 @@ def test_platform_asks_card_flow(env, monkeypatch):
     assert c.post("/api/platforms/owned/nope/remove").status_code == 404
 
 
+def test_web_login_callback_page(env, monkeypatch):
+    """平台授权后跳回 /api/mcp/oauth/callback：交给 MCP 那边，给他一个能关掉的页面；对不上的说过期了。"""
+    c, st = env["client"], env["state"]
+    seen = []
+    monkeypatch.setattr(st.extensions.mcp, "oauth_callback",
+                        lambda state, code="", iss=None, error="": seen.append((state, code, error)) or ("notion" if state == "s1" else ""))
+    r = c.get("/api/mcp/oauth/callback?state=s1&code=abc")
+    assert r.status_code == 200 and "登录好了" in r.text and seen[-1] == ("s1", "abc", "")
+    r = c.get("/api/mcp/oauth/callback?state=s1&error=access_denied")
+    assert "没有登录" in r.text and seen[-1][2] == "access_denied"
+    r = c.get("/api/mcp/oauth/callback?state=old&code=abc")
+    assert r.status_code == 400 and "过期" in r.text
+    monkeypatch.setattr(st.extensions.mcp, "reload", lambda wait=False: None)
+    assert "没有登录" in c.post("/api/mcp/oauth/notion/logout").json()["message"]
+
+
 def test_webpage_matches_the_running_backend(env, monkeypatch):
     """更新了文件但还没重启：网页仍用启动时那一份（和后台配套），不会“新网页 + 旧后台”对不上。"""
     import yuandai.server as srv

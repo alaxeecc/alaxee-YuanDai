@@ -3874,6 +3874,35 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         ok, message = ec.install_runtime(kind)
         return _catalog() | {"ok": ok, "message": message}
 
+    # ---------- 网页登录（OAuth）：平台授权后跳回这里 ----------
+    @app.get("/api/mcp/oauth/callback")
+    def mcp_oauth_callback(state: str = "", code: str = "", iss: str = "", error: str = "", error_description: str = ""):
+        from fastapi.responses import HTMLResponse
+        mcp = st.extensions.mcp if st.extensions is not None else None
+        name = mcp.oauth_callback(state, code, iss or None, error=(error_description or error)[:200]) if mcp else ""
+        if name and not error:
+            title, text = "登录好了", f"远黛正在连接 {name}，可以关掉这个页面，回到远黛。"
+        elif name:
+            title, text = "没有登录", "这次没有授权。想接的话，回到远黛再点一次“去登录”。"
+        else:
+            title, text = "这个登录链接已经用过或过期了", "回到远黛，用最新的“去登录”链接再试一次。"
+        import html as _html
+        page = (f"<!doctype html><meta charset=utf-8><title>{_html.escape(title)}</title>"
+                "<body style=\"font-family:system-ui,'Microsoft YaHei',sans-serif;display:grid;place-items:center;"
+                "height:90vh;color:#4A3340;background:#fff8f7\"><div style=\"text-align:center\">"
+                f"<h2>{_html.escape(title)}</h2><p>{_html.escape(text)}</p></div>"
+                "<script>setTimeout(()=>{try{window.close()}catch(e){}},2500)</script>")
+        return HTMLResponse(page, status_code=200 if name else 400)
+
+    @app.post("/api/mcp/oauth/{name}/logout")
+    def mcp_oauth_logout(name: str):
+        """退出网页登录：删掉存着的凭证，重新连接时会再要登录。"""
+        if st.busy:
+            raise HTTPException(409, "远黛正在回答，等她说完再改")
+        forgot = st.extensions.mcp.oauth_forget(name)
+        st.extensions.mcp.reload(wait=True)
+        return st.extensions.status() | {"ok": True, "message": f"已经退出 {name} 的登录" if forgot else f"{name} 本来就没有登录"}
+
     @app.get("/api/mcp/config")
     def mcp_config():
         path = st.extensions.mcp.config_path
@@ -4254,6 +4283,8 @@ def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True,
     print("─" * 52, flush=True)
     if open_browser:
         threading.Thread(target=_open_when_ready, args=(url, chosen), daemon=True).start()
+    from . import mcp_client
+    mcp_client.OAUTH_PORT = chosen          # 网页登录跳回这个端口
     app = create_app(allow_any_host=allow_any_host)
     server = uvicorn.Server(uvicorn.Config(app, host=host, port=chosen, log_level="warning",
                                             timeout_graceful_shutdown=5))   # 网页还连着也最多等 5 秒，再关模型等收尾

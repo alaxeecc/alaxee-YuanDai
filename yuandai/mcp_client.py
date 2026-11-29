@@ -8,12 +8,16 @@
         "filesystem": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "D:/文档"]},
         "remote":     {"url": "https://example.com/mcp", "headers": {"Authorization": "Bearer ${MY_TOKEN}"}},
         "old-style":  {"url": "https://example.com/sse", "type": "sse"},
+        "notion":     {"url": "https://mcp.notion.com/mcp", "auth": "oauth"},
         "paused":     {"command": "uvx", "args": ["some-server"], "disabled": true}
       }
     }
 
 - command/args/env：在本机启动的服务（stdio）；url：远程服务（Streamable HTTP，type 为 sse 时用旧版 SSE）。
 - 值里的 ${变量名} 会替换成环境变量或 .env 里的值，Key 可以不写在 mcp.json 里。
+- "auth": "oauth"：远程服务用网页登录（OAuth 2.1 + PKCE，自动注册远黛这个应用）。第一次连接时状态变成“要登录”，
+  界面上给出登录链接；他在浏览器里授权后，平台跳回 http://127.0.0.1:<端口>/api/mcp/oauth/callback，远黛接着连上。
+  登录凭证存在 data/mcp_oauth/<服务名>.json（会自动续期），以后不用再登录。
 - 每个服务在后台保持连接；它们的工具以“服务名__工具名”的名字提供给模型。
 - 各服务自己的输出写到 data/logs/mcp-<服务名>.log，连接失败时界面上会显示原因。
 """
@@ -31,6 +35,8 @@ from pathlib import Path
 from typing import Any, Mapping
 
 CONNECT_TIMEOUT = 60      # 首次连接（含 npx/uvx 下载）最长等多久
+LOGIN_WAIT = 900          # 网页登录：等他在浏览器里授权最多等多久（秒）
+OAUTH_PORT = 8765         # 远黛网页服务的端口（server.serve 启动时改成实际端口）；网页登录跳回这里
 CALL_TIMEOUT = 120
 WATCH_EVERY = 5           # 每隔几秒看一眼有没有断开的服务要重连
 
@@ -48,7 +54,7 @@ _NAME_OK = re.compile(r"[^a-zA-Z0-9_-]")
 class ServerState:
     name: str
     spec: dict
-    status: str = "connecting"        # connecting / connected / error / disabled
+    status: str = "connecting"        # connecting / connected / error / disabled / login（等他在网页上登录）
     error: str = ""
     tools: list[Any] = field(default_factory=list)   # mcp_types.Tool
     client: Any = None
@@ -56,6 +62,9 @@ class ServerState:
     task: asyncio.Future | None = None
     fails: int = 0                   # 连续几次自动重连没成功
     next_try: float = 0.0            # 下一次自动重连的时间（time.monotonic）；0 = 还没排
+    login_url: str = ""              # 网页登录：要他打开的授权地址
+    login_state: str = ""            # 授权地址里的 state（平台跳回来时用它认出是哪个服务）
+    login_wait: asyncio.Future | None = None
 
     def to_dict(self) -> dict:
         kind = "远程" if self.spec.get("url") else "本机"
@@ -64,9 +73,73 @@ class ServerState:
             wait = max(0, round(self.next_try - time.monotonic()))
             error += f"（{wait} 秒后自动再试）" if wait else "（正在自动重连…）"
         return {"name": self.name, "status": self.status, "error": error, "kind": kind,
+                "login_url": self.login_url if self.status == "login" else "",
+                "oauth": is_oauth(self.spec),
                 "tools": [{"name": t.name, "description": (t.description or "")[:200],
                            "destructive": bool(getattr(t.annotations, "destructive_hint", False)),
                            "read_only": bool(getattr(t.annotations, "read_only_hint", False))} for t in self.tools]}
+
+
+def is_oauth(spec: dict) -> bool:
+    return bool(spec.get("url")) and str(spec.get("auth") or "").lower() == "oauth"
+
+
+def oauth_redirect_uri() -> str:
+    return f"http://127.0.0.1:{OAUTH_PORT}/api/mcp/oauth/callback"
+
+
+class OAuthFile:
+    """网页登录的凭证存在一个文件里（MCP 库的 TokenStorage）。远黛换了端口时，以前注册的应用作废、重新注册。"""
+
+    def __init__(self, path: Path, redirect: str):
+        self.path, self.redirect = path, redirect
+
+    def _read(self) -> dict:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _write(self, data: dict) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.path)
+
+    async def get_tokens(self):
+        from mcp.shared.auth import OAuthToken
+        data = self._read()
+        if not data.get("tokens") or data.get("redirect") != self.redirect:
+            return None
+        try:
+            return OAuthToken.model_validate(data["tokens"])
+        except Exception:  # noqa: BLE001 — 坏了就重新登录
+            return None
+
+    async def set_tokens(self, tokens) -> None:
+        data = self._read()
+        data["tokens"] = tokens.model_dump(mode="json", exclude_none=True)
+        data["redirect"], data["saved"] = self.redirect, time.time()
+        self._write(data)
+
+    async def get_client_info(self):
+        from mcp.shared.auth import OAuthClientInformationFull
+        data = self._read()
+        if not data.get("client") or data.get("redirect") != self.redirect:
+            return None
+        try:
+            return OAuthClientInformationFull.model_validate(data["client"])
+        except Exception:  # noqa: BLE001
+            return None
+
+    async def set_client_info(self, client_info) -> None:
+        data = self._read()
+        if data.get("redirect") != self.redirect:
+            data = {}
+        data["client"] = client_info.model_dump(mode="json", exclude_none=True)
+        data["redirect"] = self.redirect
+        self._write(data)
 
 
 def read_config(path: Path) -> dict[str, dict]:
@@ -103,6 +176,8 @@ def parse_config(text: str) -> dict[str, dict]:
         for key in ("env", "headers"):
             if spec.get(key) is not None and not isinstance(spec.get(key), dict):
                 raise ValueError(f"服务 {name} 的 {key} 应该是对象 {{ }}")
+        if spec.get("auth") is not None and (str(spec["auth"]).lower() != "oauth" or not spec.get("url")):
+            raise ValueError(f"服务 {name} 的 auth 只能是 \"oauth\"（网页登录），而且只用于 url 远程服务")
         out[str(name)] = spec
     return out
 
@@ -431,7 +506,8 @@ class McpManager:
             if spec.get("url"):
                 from .net import NET   # 外网的远程服务（GitHub……）走远黛检测到的代理；本机的直连
                 proxy = await asyncio.to_thread(NET.route, str(spec["url"]))
-                transport = self._http_transport(spec, proxy, http_seen)
+                auth = self._oauth(state, spec, ready) if is_oauth(spec) else None
+                transport = self._http_transport(spec, proxy, http_seen, auth)
             else:
                 from mcp.client.stdio import StdioServerParameters, stdio_client
                 self.log_dir.mkdir(parents=True, exist_ok=True)
@@ -463,7 +539,8 @@ class McpManager:
                 await state.stop.wait()
         except Exception as e:  # noqa: BLE001 — 包括 anyio 的 ExceptionGroup
             if not state.stop.is_set():
-                state.status, state.error = "error", _describe(e, spec.get("url"), state.name, http_seen.get("status"))
+                state.status, state.error = "error", _describe(e, spec.get("url"), state.name,
+                                                             None if is_oauth(spec) else http_seen.get("status"))
                 if log_path:
                     if log:
                         log.flush()
@@ -479,8 +556,78 @@ class McpManager:
             if log:
                 log.close()
 
+    # ---------- 网页登录（OAuth） ----------
+    @property
+    def oauth_dir(self) -> Path:
+        return self.config_path.parent / "mcp_oauth"
+
+    def oauth_file(self, name: str) -> Path:
+        return self.oauth_dir / f"{_NAME_OK.sub('_', name)}.json"
+
+    def _oauth(self, state: ServerState, spec: dict, ready: asyncio.Future):
+        """MCP 库的 OAuth：要登录时把授权地址放到状态里（界面显示“去登录”），等平台跳回 /api/mcp/oauth/callback。"""
+        from urllib.parse import parse_qs, urlsplit
+
+        from mcp.client.auth import OAuthClientProvider
+        from mcp.shared.auth import OAuthClientMetadata
+        redirect = oauth_redirect_uri()
+
+        async def on_redirect(url: str) -> None:
+            state.login_url = url
+            state.login_state = (parse_qs(urlsplit(url).query).get("state") or [""])[0]
+            state.login_wait = asyncio.get_running_loop().create_future()
+            state.status, state.error = "login", ""
+            if not ready.done():
+                ready.set_result(False)          # 不用等他登录完：reload 先返回，界面显示“去登录”
+
+        async def on_callback():
+            try:
+                return await asyncio.wait_for(state.login_wait, LOGIN_WAIT)
+            except asyncio.TimeoutError:
+                raise LoginError(f"等了 {LOGIN_WAIT // 60} 分钟还没在网页上登录") from None
+            finally:
+                state.login_url, state.login_state, state.login_wait = "", "", None
+
+        meta = OAuthClientMetadata(
+            client_name="远黛 YuanDai", redirect_uris=[redirect], grant_types=["authorization_code", "refresh_token"],
+            response_types=["code"], token_endpoint_auth_method="none", scope=spec.get("scope") or None)
+        return OAuthClientProvider(server_url=str(spec["url"]), client_metadata=meta,
+                                   storage=OAuthFile(self.oauth_file(state.name), redirect),
+                                   redirect_handler=on_redirect, callback_handler=on_callback)
+
+    def oauth_callback(self, login_state: str, code: str = "", iss: str | None = None, error: str = "") -> str:
+        """平台跳回来了（网页服务的 /api/mcp/oauth/callback 调这里）。返回是哪个服务；对不上返回空。"""
+        import secrets as _secrets
+
+        from mcp.shared.auth import AuthorizationCodeResult
+        if not login_state or not self._loop:
+            return ""
+        for s in list(self.servers.values()):
+            fut = s.login_wait
+            if not (s.login_state and fut is not None and _secrets.compare_digest(s.login_state, login_state)):
+                continue
+            if error:
+                err = LoginError(f"没有登录成功：{error}")
+                self._loop.call_soon_threadsafe(lambda f=fut, e=err: f.done() or f.set_exception(e))
+            elif code:
+                res = AuthorizationCodeResult(code=code, state=login_state, iss=iss or None)
+                self._loop.call_soon_threadsafe(lambda f=fut, r=res: f.done() or f.set_result(r))
+                s.status = "connecting"
+            else:
+                return ""
+            return s.name
+        return ""
+
+    def oauth_forget(self, name: str) -> bool:
+        """退出登录：删掉存着的凭证（拿掉这个服务时也删）。"""
+        try:
+            self.oauth_file(name).unlink()
+            return True
+        except OSError:
+            return False
+
     @staticmethod
-    def _http_transport(spec: dict, proxy: str | None = None, seen: dict | None = None):
+    def _http_transport(spec: dict, proxy: str | None = None, seen: dict | None = None, auth=None):
         headers = {str(k): str(v) for k, v in (spec.get("headers") or {}).items()}
         if str(spec.get("type", "")).lower() == "sse":
             from mcp.client.sse import sse_client
@@ -491,8 +638,13 @@ class McpManager:
             if seen is not None and r.status_code >= 400:
                 seen["status"] = r.status_code
         client = httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30, read=300), follow_redirects=False,
-                                    event_hooks={"response": [remember]}, **({"proxy": proxy} if proxy else {}))
+                                    event_hooks={"response": [remember]}, **({"proxy": proxy} if proxy else {}),
+                                    **({"auth": auth} if auth is not None else {}))
         return streamable_http_client(spec["url"], http_client=client)
+
+
+class LoginError(Exception):
+    """网页登录没成功（超时、他取消了）。"""
 
 
 def _client_info():
@@ -504,6 +656,13 @@ def _describe(e: BaseException, url: str | None = None, name: str = "", status: 
     """把异常（可能是层层包裹的 ExceptionGroup）变成一句话。"""
     while getattr(e, "exceptions", None):      # ExceptionGroup（Python 3.10 没有这个内置类型）
         e = e.exceptions[0]
+    kind = type(e).__name__
+    if isinstance(e, LoginError):
+        return f"{e}。过一会儿会再给一个登录链接"
+    if kind == "OAuthRegistrationError":
+        return f"{_host(url)} 不让远黛自动注册登录（没有开放动态注册）：这个平台的网页登录暂时接不了，换它的 Token 方式。{e}"[:500]
+    if kind in ("OAuthFlowError", "OAuthTokenError"):
+        return f"网页登录没走通：{e}"[:500]
     remote = bool(url) and not re.match(r"^https?://(localhost|127\.|\[::1\]|0\.0\.0\.0)", str(url), re.I)
     if url and (status == 401 or re.search(r"\b401\b|Unauthorized", str(e))):
         return f"{_host(url)} 不认这个 Token（401）：可能复制错了或者过期了。在“给她加本事”里重新粘贴一个"

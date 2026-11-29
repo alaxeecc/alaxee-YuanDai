@@ -1363,3 +1363,4 @@ a.msg-file:hover { border-color: var(--accent); }
 .platform-ask .pa-secret-head a { text-decoration: none; }
 .platform-ask input { font-family: var(--mono, monospace); }
 .platform-ask .pa-foot { display: flex; justify-content: flex-end; gap: 8px; }
+.login-link { display: inline-flex; align-items: center; text-decoration: none; align-self: flex-start; margin-top: 4px; }
