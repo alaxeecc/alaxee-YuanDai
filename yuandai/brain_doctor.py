@@ -15,9 +15,12 @@ from pathlib import Path
 
 ACTIONS = """可以做的事（每次最多 3 件，按顺序做；每件她都会实际试、测速度，比原来好才留下，不然撤回）：
 - {"do": "switch_model", "path": "<上面列表里某个模型的完整路径>"}   换模型试（能力一定要够：别为了快换成明显更笨的）
-- {"do": "try_settings", "parallel": 1或2, "vision": true/false, "ubatch": 512/1024/2048/4096, "mtp": true/false, "lean": 0到3}
+- {"do": "try_settings", "parallel": 1或2, "vision": true/false, "ubatch": 512/1024/2048/4096, "mtp": true/false, "lean": 0到3,
+   "kv": "q8_0"/"f16", "fa": true/false, "mm_cpu": true/false}
       换一种启动设置试（只写要改的项）。parallel=同时几路；vision=带不带看图文件（关掉省 0.6–1 GB 显存，但她就看不了图，
       除非实在没别的办法，并在 tell_him 里说清楚）；ubatch=一次读多少字（大一点读长提示快，但占显存）；mtp=多字预测；lean=给别的程序多留显存
+      （显存快满时 Windows 的驱动会悄悄把一部分挪到内存里，多留反而快）；kv=上下文缓存压不压缩（f16 不压缩：占显存多一点，
+      但有的显卡上压缩的缓存没有快的算法、会落到 CPU 上）；fa=flash attention 开不开；mm_cpu=看图文件放内存（让出显存给模型，看图时慢一点）
 - {"do": "update_engine"}   下载最新的引擎（引擎太老、不认模型、有已知的毛病时）
 - {"do": "wait"}   现在什么都不改（比如问题是别的程序占着显卡，只能等他关）"""
 
@@ -67,11 +70,24 @@ def report(brain, problem: str) -> str:
                  f"- 真实聊天时：{json.dumps(real_live, ensure_ascii=False) if real_live else '没记到'}"
                  "（read/write 是每秒多少个 token，turn 是一句平常的话大概几秒）\n"
                  f"- 他能等多久：聊天约 {brain.wait_ok():.0f} 秒（从他的反应学的）")
+    place = getattr(brain, "placement", None) or {}
+    if place:
+        lag = brain.lag() if hasattr(brain, "lag") else None
+        lines.append("## 模型实际放在哪（引擎加载时自己写的）\n"
+                     f"- 模型：显卡里 {place.get('gpu_gb', '?')} GB，内存里 {place.get('cpu_gb', '?')} GB"
+                     + (f"；{place.get('layers')}/{place.get('layers_all')} 层在显卡" if place.get("layers_all") else "")
+                     + f"\n- 上下文缓存：显卡里 {place.get('kv_gpu_gb', '?')} GB，内存里 {place.get('kv_cpu_gb', '?')} GB"
+                     + (f"\n- 计算图拆成 {place['splits']} 段（2–3 段正常；几十段以上说明有的计算显卡做不了、落到了 CPU 上）"
+                        if place.get("splits") else "")
+                     + (f"\n- CPU 线程：{place['threads']}" if place.get("threads") else "")
+                     + (f"\n- 按这样放，理论上每秒能写约 {lag['ideal']} 个 token，实际 {lag['real']}（{lag['ratio']:.0%}）"
+                        "——一般能到理论的五到七成，不到三成多半是设置的问题" if lag else ""))
     rec = brain._rec() if m.get("path") else {}
     tried = []
     for r in (rec.get("results") or [])[-12:]:
         p = r.get("profile") or {}
-        name = f"{p.get('parallel')} 路 · 批 {p.get('ubatch')} · 看图 {p.get('vision')} · MTP {p.get('mtp')} · lean {p.get('lean')}"
+        name = (f"{p.get('parallel')} 路 · 批 {p.get('ubatch')} · 看图 {p.get('vision')} · MTP {p.get('mtp')} · lean {p.get('lean')}"
+                f" · 缓存 {p.get('kv', 'q8_0')} · fa {p.get('fa', True)} · 看图放内存 {p.get('mm_cpu', False)}")
         tried.append(f"- {name}：" + ("失败 " + str(r.get("error", ""))[:80] if r.get("failed")
                                       else f"读 {r.get('read')}、写 {r.get('write')}、一句 {r.get('turn')} 秒"))
     if tried:

@@ -3572,6 +3572,21 @@ function renderBrain(b) {
   } else if (b.status === "ready") {
     facts.append(brainFact("实测", b.tuning ? "正在试哪种设置最快…" : "还没试：你离开 5 分钟以上时她会自己试"));
   }
+  // 模型实际放在哪（引擎自己写的）、按这台电脑该有多快：差太多说明是设置的问题，她会自己一样样试
+  const pl = b.placement;
+  if (pl && (pl.gpu_gb || pl.cpu_gb)) {
+    const bits = [`显卡里 ${pl.gpu_gb || 0} GB`, `内存里 ${pl.cpu_gb || 0} GB（这部分 CPU 算）`];
+    if (pl.splits) bits.push(pl.splits > 20 ? `计算拆成 ${pl.splits} 段（偏多：有的计算显卡做不了，落到了 CPU 上）` : `计算拆成 ${pl.splits} 段`);
+    facts.append(brainFact("放在哪", bits.join(" · ")));
+  }
+  const lag = b.lag;
+  if (lag && lag.ideal) {
+    facts.append(brainFact("该有多快", `按模型放的位置，这台电脑每秒应该能写约 ${Math.round(lag.ideal * 0.6)}–${Math.round(lag.ideal)} 字，实际 ${Math.round(lag.real)} 字`
+      + (b.under ? "。差得太多，多半是设置的问题，不是电脑不行：她会在你离开时一样样试（缓存不压缩、不用 flash attention、看图文件放内存、多留显存），快了就留下"
+        : "，正常")));
+  }
+  const best = (b.models || []).find(r => r.using);
+  if (best && best.why) facts.append(brainFact("为什么用它", best.why));
   renderBrainModels(b);
   const hw = b.hardware || {};
   if (hw.gpu || hw.ram_gb) facts.append(brainFact("这台电脑", `${hw.gpu || "没找到显卡"}${hw.vram_gb ? ` ${hw.vram_gb} GB` : ""} · 内存 ${hw.ram_gb} GB`));

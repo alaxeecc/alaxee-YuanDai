@@ -1415,3 +1415,100 @@ def test_the_app_learns_his_patience_from_stops_and_complaints(app_state):
     st.heard("好的谢谢")
     info = c.get("/api/brain").json()
     assert info["patience"]["chat"]["impatient"] == 2 and info["wait_ok"] == round(st.patience.seconds("chat"))
+
+
+# ---------------------------------------------------------------- #76 最优解：他等得起的里面最强的；按模型放的位置看该有多快
+LOAD_LOG = """\
+llama_model_load_from_file_impl: using device Vulkan0 (AMD Radeon RX 9060 XT) (0000:03:00.0) - 11520 MiB free
+load_tensors: offloaded 41/41 layers to GPU
+load_tensors:      Vulkan0 model buffer size =  9728.00 MiB
+load_tensors:   CPU_Mapped model buffer size = 10752.00 MiB
+llama_kv_cache:    Vulkan0 KV buffer size =   340.00 MiB
+llama_context: graph (pp bs=512, tg bs=1): nodes = 3011 / 2900, splits = 82 / 41, input objects = 3, input tensors = 4
+system_info: n_threads = 8 (n_threads_batch = 8) / 16 | Vulkan : 1 |
+main: server is listening on http://127.0.0.1:8091
+"""
+MOE = {"params": 35e9, "expert_params": 33e9, "experts": 256, "experts_used": 8}
+
+
+def test_load_report_reads_where_the_engine_put_the_model():
+    r = lb.load_report(LOAD_LOG)
+    assert r["gpu_gb"] == 9.5 and r["cpu_gb"] == 10.5 and r["layers"] == r["layers_all"] == 41
+    assert r["kv_gpu_gb"] == 0.33 and r["splits"] == 41 and r["threads"] == 8
+    assert r["device"] == "AMD Radeon RX 9060 XT" and r["free_gb"] == 11.2
+    assert lb.load_report("llama_new_context_with_model: graph splits = 3\n")["splits"] == 3    # 旧版的写法
+    assert lb.load_report("") == {}
+
+
+def test_ideal_speed_counts_only_the_experts_it_uses():
+    rep = lb.load_report(LOAD_LOG)
+    moe = lb.ideal_speed(MOE, rep)
+    dense = lb.ideal_speed({"params": 27e9}, {"gpu_gb": 13.0, "cpu_gb": 3.5, "layers": 52, "layers_all": 64})
+    assert moe > 50                       # 每个字只读 8/256 个专家：一半放内存也很快
+    assert 3 < dense < 15                 # 稠密模型有一块在内存：每个字都要 CPU 读一遍，慢
+    assert lb.ideal_speed(MOE, {}) == 0.0
+
+
+def test_the_best_is_the_strongest_he_can_wait_for(tmp_path):
+    m = shelf(tmp_path)
+    found = [{"path": str(m[k]), "name": m[k].name} for k in ("big", "dense", "small")]
+    roomy = lb.pick_model(found, HW, wait=300)
+    assert roomy["path"] == str(m["dense"]) and "能力最强" in roomy["why"]       # 等得起：27B 稠密更聪明
+    hurry = lb.pick_model(found, HW, wait=25)
+    assert hurry["path"] == str(m["big"])                                         # 等不了那么久：MoE
+    real = {str(m["big"]): {"write": 7.0, "read": 128.0, "turn": 33.1}}           # 他电脑上实测的
+    worst = lb.pick_model(found, HW, measured=real.get, wait=25)
+    assert worst["path"] == str(m["big"]) and "最快" in worst["why"]              # 都等不了：挑最快的（不挑小模型）
+    rows = {Path(r["path"]).name: r for r in lb.rank_models(found, HW, wait=25)}
+    assert "比你能等的久" in rows[m["dense"].name]["why"]
+
+
+class LogPopen(Popen):
+    """像真的 llama-server：开起来时把“模型放在哪”写进运行记录。"""
+
+    def __call__(self, cmd, stdout=None, **kw):
+        self.calls.append(cmd)
+        if stdout is not None:
+            stdout.write(LOAD_LOG)
+            stdout.flush()
+        p = FakeProc(None)
+        self.procs.append(p)
+        return p
+
+
+def test_far_below_what_the_machine_should_do_she_tries_other_settings(env):
+    popen = LogPopen()
+    # 压缩的缓存在这块卡上落到了 CPU：带 q8_0 的每秒 5 个字，不压缩的 20 个
+    b, h, _ = make(env, popen=popen, speed=lambda args: (100.0, 5.0 if "q8_0" in args else 20.0))
+    b.tick()
+    assert b.status == lb.READY and b.placement["cpu_gb"] == 10.5
+    b.model.update(MOE)
+    h["idle"] = True
+    b.tick()                                                   # 先按原来的几种设置试
+    assert b.tuned() is False and b.underperforming()          # 试完了才知道：比该有的慢太多 → 还有该试的
+    lag = b.lag()
+    assert lag["ratio"] < lb.UNDER and lag["real"] == 5.0
+    assert "缓存不压缩" in " ".join(lb.Profile(kv=k).name() for k in ("f16",))
+    b.tick()
+    assert b.profile.kv == "f16"                               # 不压缩快 4 倍：留下
+    assert "-ctk" not in popen.calls[-1]
+    assert any("off" == c[c.index("-fa") + 1] for c in popen.calls if "-fa" in c)   # flash attention 也排除过
+    info = b.info()
+    assert info["placement"]["gpu_gb"] == 9.5 and info["lag"]["real"] == 20.0
+    assert "显卡里 9.5 GB" in b._where()
+
+
+def test_settings_found_faster_stay_and_the_doctor_can_pick_them(env):
+    b, h, popen = make(env, popen=LogPopen())
+    b.tick()
+    b._rec()["best"] = asdict(lb.Profile(parallel=1, lean=1, kv="f16", fa=False))
+    b._rec()["done"] = time.time()
+    assert b.initial_profile().lean == 1                       # 试出来多留显存反而快：留着
+    cmd = b.command(lb.Profile(kv="f16", fa=False, mm_cpu=True))
+    assert "-ctk" not in cmd and cmd[cmd.index("-fa") + 1] == "off"
+    assert "--no-mmproj-offload" not in cmd                    # 引擎不认这个参数：不加
+    b._caps = {k: {**v, "mmproj_offload": True} for k, v in b._caps.items()}
+    assert "--no-mmproj-offload" in b.command(lb.Profile(kv="f16", fa=False, mm_cpu=True))
+    from yuandai import brain_doctor
+    text = brain_doctor.report(b, "比该有的慢很多")
+    assert "模型实际放在哪" in text and "计算图拆成 41 段" in text and "kv" in brain_doctor.ACTIONS
