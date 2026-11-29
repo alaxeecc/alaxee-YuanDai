@@ -659,12 +659,16 @@ async function run(viewport, label, full) {
       await page.select("#v-tts", "custom");
       await page.click("#v-save");
       await sleep(500);
-      // 挑声音：每个声音一行，有 ▶ 试听 和 用这个；硅基流动在前面（更像真人），自己做声音的折叠在下面
+      // 挑声音：每个声音一行，有 ▶ 试听 和 用这个；本机朗读在最前面（免费、像真人），然后硅基流动，自己做声音的折叠在下面
       await page.$eval("#voice-pick-card", (e) => e.scrollIntoView());
       expect(await visible("#voice-pick-card"), "没有“挑一个好听的声音”");
       const rows = await page.$$eval("#voice-pick .voice-row", (rs) => rs.length);
-      expect(rows >= 18, `挑声音的列表只有 ${rows} 行`);
-      expect((await text("#voice-pick .voice-group-name")).includes("硅基流动"), "硅基流动的声音没排在前面");
+      expect(rows >= 24, `挑声音的列表只有 ${rows} 行`);
+      const groups = await page.$$eval("#voice-pick .voice-group-name", (gs) => gs.map((g) => g.textContent));
+      expect(groups[0].includes("本机朗读") && groups[1].includes("硅基流动"), `挑声音的顺序不对：${groups.join(" / ")}`);
+      await page.waitForFunction(() => (document.querySelector("#v-tts-local-text") || {}).textContent, { timeout: 5000 });
+      expect((await text("#v-tts-local-text")).includes("下载") && await visible("#v-tts-local-btn"),
+        "本机朗读没说要先下载、也没有“准备本机朗读”按钮");
       await page.screenshot({ path: path.join(SHOTS, `${viewportName}-挑声音.png`) });
     });
 

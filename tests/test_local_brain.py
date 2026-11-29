@@ -2125,3 +2125,39 @@ def test_the_first_sentence_after_the_model_starts_is_not_learned(env):
     b.note_turn(14.0)
     ct = b.chat_turns()
     assert ct["n"] == 1 and ct["avg"] == 14.0 and b.work()[0] < 900
+
+
+# ---------------------------------------------------------------- 本机朗读（local_tts，#100）
+
+
+def test_tts_models_are_never_taken_for_chat_models():
+    for name, arch in (("Qwen3-TTS-12Hz-1.7B-Base-Q4_K_M.gguf", "qwen3tts"), ("VoxCPM2-Q8_0.gguf", "voxcpm2"),
+                       ("some-voice-model.gguf", "qwen3tts"), ("Kokoro-82M-F16.gguf", "llama")):
+        a = lb.assess({"path": "x", "name": name, "arch": arch, "gb": 1.5, "experts": 0}, HW)
+        assert "朗读" in a["not_chat"], name
+    a = lb.assess({"path": "x", "name": "Qwen3-30B-A3B-Q4_K_M.gguf", "arch": "qwen3moe", "gb": 17.3}, HW)
+    assert a["not_chat"] == ""
+
+
+def test_brain_leaves_vram_for_her_voice_and_restarts_when_that_changes(env):
+    b, h, popen = make(env)
+    want = {"mib": 0}
+    b.voice_reserve = lambda: want["mib"]
+    b.tick()
+    assert b.status == lb.READY and "--fit-target" not in popen.calls[-1]
+    want["mib"] = 2300                                    # 他选了本机朗读（Qwen3-TTS）
+    h["busy"] = True
+    b.tick()
+    n = len(popen.calls)
+    assert "让出显存" in b._pending_fix                    # 她正在回答：说完这句再重开
+    h["busy"] = False
+    b.tick()
+    cmd = popen.calls[-1]
+    assert len(popen.calls) == n + 1 and cmd[cmd.index("--fit-target") + 1] == str(1024 + 2300)
+    b.tick()
+    assert len(popen.calls) == n + 1                      # 已经留了：不再重开
+    want["mib"] = 0                                       # 不用本机朗读了：显存收回来
+    b.tick()
+    assert len(popen.calls) == n + 2 and "--fit-target" not in popen.calls[-1]
+    b.voice_reserve = lambda: 1 / 0                       # 出错当 0
+    assert b.voice_mib() == 0

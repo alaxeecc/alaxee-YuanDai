@@ -513,6 +513,8 @@ FAST_ENOUGH = 15.0         # 估计每秒能写这么多字就算够快：再快
 TOO_SLOW = 4.0             # 估计每秒写不到这么多：太慢
 NOT_CHAT_ARCHS = {"bert", "nomic-bert", "nomic-bert-moe", "jina-bert-v2", "jina-bert-v3", "neo-bert", "modern-bert",
                   "t5encoder", "clip", "wavtokenizer-dec", "gemma-embedding"}
+TTS_ARCHS = {"qwen3tts", "qwen3-tts", "voxcpm", "voxcpm2", "kokoro", "outetts", "orpheus", "dia"}   # 朗读模型（local_tts）
+TTS_NAME = re.compile(r"(^|[-_. ])tts([-_. ]|$)|voxcpm|kokoro|outetts|orpheus", re.I)
 IMAGE_ARCHS = {"flux", "sd1", "sdxl", "sd3", "aura", "ltxv", "hyvid", "wan", "hidream", "cosmos", "lumina2",
                "qwen_image", "chroma", "hunyuan_dit", "kontext", "pixart", "mochi", "cogvideox", "hunyuan_video"}
 _BPW = [("iq1", 1.8), ("iq2", 2.5), ("q2", 2.9), ("iq3", 3.3), ("q3", 3.7), ("iq4", 4.4), ("q4", 4.8), ("mxfp4", 4.3),
@@ -579,6 +581,8 @@ def assess(f: dict, hw: dict) -> dict:
     not_chat = ""
     if info.get("arch") in NOT_CHAT_ARCHS or re.search(r"embed|rerank|bge-|e5-|gte-", low):
         not_chat = "是向量 / 排序模型，不能对话"
+    elif info.get("arch") in TTS_ARCHS or TTS_NAME.search(low):
+        not_chat = "是朗读（文字转语音）模型，不能对话"
     elif info.get("arch") in IMAGE_ARCHS or ("arch" in info and info.get("tokenizer") is False and counted):
         not_chat = "是画图 / 视频之类的模型（文件里没有词表），不能对话"
     elif info.get("kind") in ("mmproj", "adapter"):
@@ -1226,6 +1230,8 @@ class LocalBrain:
         self.busy = busy or (lambda: False)      # 她正在回答（这时候不重启）
         self.glitches: list[dict] = []           # 聊天里发现的“把上一句又说一遍”
         self._pending_fix = ""                   # 等她说完这句再换的设置
+        self.voice_reserve: Callable[[], int] | None = None   # 本机朗读要占多少显存（MiB；server 接上 local_tts）
+        self._voice_mib = 0                      # 这次开模型时给朗读留了多少
         self.selftest: dict = {}                 # 最近一次自检
         self.switched = ""                       # 上一个模型为什么用不了、换成了哪个（设置页看）
         self.repick_why = ""                     # 这次开模型没接着用上次那个的原因（_repick_why）
@@ -1800,7 +1806,7 @@ class LocalBrain:
         hw = self.hardware()
         vram, gb = float(hw.get("vram_gb") or 0), float(self.model.get("gb") or 0)
         blocks = int(self.model.get("blocks") or 0)
-        room = vram - LEAN_MARGIN[min(prof.lean, 3)] / 1024 - 1.5          # 1.5 GB 给上下文缓存和计算
+        room = vram - self.margin_mib(prof) / 1024 - 1.5          # 1.5 GB 给上下文缓存和计算
         if not vram or not gb or not blocks or gb <= room:
             return 999
         return max(0, int(blocks * room / gb))
@@ -1812,7 +1818,19 @@ class LocalBrain:
             return 1
         return prof.parallel
 
+    def voice_mib(self) -> int:
+        """本机朗读要占多少显存（MiB；没用本机朗读 = 0）。"""
+        try:
+            return max(0, int(self.voice_reserve())) if self.voice_reserve is not None else 0
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def margin_mib(self, prof: Profile) -> int:
+        """开模型时给别的程序留多少显存：多留的那几级 + 本机朗读占的（开这次模型时算好的）。"""
+        return LEAN_MARGIN[min(prof.lean, 3)] + self._voice_mib
+
     def command(self, prof: Profile) -> list[str]:
+        self._voice_mib = self.voice_mib()
         c = self.conf()
         caps = self.caps()
         server = self.engine_path()
@@ -1825,8 +1843,8 @@ class LocalBrain:
                 cmd += ["-c", str(c.ctx)]
             elif caps.get("fit"):
                 cmd += ["--fit", "on", "--fit-ctx", str(prof.ctx or FIT_CTX)]   # 显存怎么分交给它；上下文至少这么长
-                if prof.lean and caps.get("fit_target"):
-                    cmd += ["--fit-target", str(LEAN_MARGIN[min(prof.lean, 3)])]   # 给别的程序多留点显存
+                if (prof.lean or self._voice_mib) and caps.get("fit_target"):
+                    cmd += ["--fit-target", str(self.margin_mib(prof))]   # 给别的程序（和她的声音）多留点显存
             else:
                 cmd += ["-c", str(prof.ctx or FIT_CTX), "-ngl", str(self.gpu_layers(prof))]
             parallel = self.want_parallel(prof)
@@ -3274,8 +3292,11 @@ class LocalBrain:
                 self._restarts.clear()
                 self._start_bg()
                 return self.status
+            if self.status == READY and not self._pending_fix and abs(self.voice_mib() - self._voice_mib) >= 512:
+                more = self.voice_mib() > self._voice_mib
+                self._pending_fix = ("给她的声音（本机朗读）让出显存" if more else "她不用本机朗读了，显存收回来") + "，重开一下"
             if self.status == READY and self._pending_fix and not self.busy():
-                self.note = f"刚才回答不对劲，{self._pending_fix}"
+                self.note = (self._pending_fix if "朗读" in self._pending_fix else f"刚才回答不对劲，{self._pending_fix}")
                 self._pending_fix = ""
                 self.stop()
                 self._restarts.clear()

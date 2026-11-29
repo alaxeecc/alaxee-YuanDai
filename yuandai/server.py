@@ -259,6 +259,7 @@ class AppState:
         self.brain_runner = self.brain_processes = self.brain_hardware = self.brain_roots = None
         self.brain_transport: httpx.BaseTransport | None = None
         self.brain_every = 5.0
+        self.tts = None                          # 本机朗读（local_tts.py）：和本机大脑用同一个 llama.cpp 引擎
         self.brain_stop = threading.Event()
         self.mind_stop = threading.Event()
         self.presence: dict[str, dict] = {}       # 开着的远黛页面：{"visible", "since", "seen"}
@@ -389,6 +390,15 @@ class AppState:
                                        idle=lambda: not self.busy and self.idle_for() >= lb.TUNE_IDLE,
                                        busy=lambda: bool(self.busy), **kw)
             lb.CURRENT = self.brain
+            from . import local_tts as lt
+            if self.tts is not None:
+                self.tts.shutdown()
+            brain = self.brain
+            self.tts = lt.LocalTTS(settings.data_dir, engine=lambda: self.tts_engine(brain),
+                                   get_engine=lambda: self.tts_get_engine(brain),
+                                   popen=self.brain_popen or subprocess.Popen, transport=self.brain_transport,
+                                   net=brain.net, processes=brain.processes, killer=lambda pid: brain.killer(pid))
+            self.brain.voice_reserve = self.tts_reserve
             from .patience import Patience
             self.patience = Patience(settings.data_dir / "patience.json")
             self.brain.patience_fn = lambda: self.patience.seconds("chat")
@@ -980,10 +990,43 @@ class AppState:
             self.start_study()           # 复盘出了新题、或发现有题退步了：照常趁空闲练（一天最多几道）
         return rec
 
+    @staticmethod
+    def tts_engine(brain) -> Path | None:
+        """本机朗读用哪个 llama-server：本机大脑用的和远黛自己下的里面最新的（借用的 LocModel 引擎多半太老）。"""
+        cands = [p for p in [brain.engine_path(), *brain.own_engines()] if p is not None]
+        return max(cands, key=lb._build_no) if cands else None
+
+    @staticmethod
+    def tts_get_engine(brain) -> None:
+        """本机朗读要新引擎：等本机大脑手上的下载做完，再下最新的 llama.cpp。"""
+        deadline = time.time() + 3600
+        while brain.job.get("running") and time.time() < deadline:
+            time.sleep(2)
+        job = brain.download_engine(wait=True)
+        if job.get("error"):
+            raise RuntimeError(job["error"])
+
+    def tts_want(self) -> str:
+        """本机朗读该开着哪个模型（他选了本机朗读的声音时；没选 = 空）。"""
+        from . import local_tts as lt
+        try:
+            s = vc.VoiceSettings.from_local(cfg.read_local_settings(self.local_path))
+        except Exception:  # noqa: BLE001
+            return ""
+        return lt.split_voice(s.tts_voice)[0] if s.tts == "local" else ""
+
+    def tts_reserve(self) -> int:
+        """本机大脑开模型时给本机朗读让出多少显存（MiB）：选了本机朗读、模型也下好了才让。"""
+        from . import local_tts as lt
+        want = self.tts_want()
+        return int(lt.MODELS[want]["vram_mib"]) if want and self.tts is not None and self.tts.downloaded(want) else 0
+
     def brain_loop(self) -> None:
-        """隔几秒看一眼本机大脑：设置开着就让它一直在运行，UE 开着就停，意外退出就重开。"""
+        """隔几秒看一眼本机大脑：设置开着就让它一直在运行，UE 开着就停，意外退出就重开。本机朗读也在这里看。"""
         while not self.brain_stop.wait(self.brain_every):
             try:
+                if self.tts is not None:
+                    self.tts.tick(self.tts_want())
                 if self.brain is not None:
                     self.brain.tick()
             except Exception:  # noqa: BLE001
@@ -1123,7 +1166,8 @@ class AppState:
         try:
             if not vc.installed()["installed"]:
                 return False
-            r = vc.resolve(vc.VoiceSettings.from_local(cfg.read_local_settings(self.local_path)), self.env_values())
+            r = vc.resolve(vc.VoiceSettings.from_local(cfg.read_local_settings(self.local_path)), self.env_values(),
+                           tts_state=self.tts)
             return not [p for p in vc.problems(r) if "语音合成" in p]
         except Exception:  # noqa: BLE001
             return False
@@ -1139,7 +1183,8 @@ class AppState:
         words = speakable(text)
         if not words:
             return None
-        r = vc.resolve(vc.VoiceSettings.from_local(cfg.read_local_settings(self.local_path)), self.env_values())
+        r = vc.resolve(vc.VoiceSettings.from_local(cfg.read_local_settings(self.local_path)), self.env_values(),
+                       tts_state=self.tts)
         try:
             wav = _asyncio.run(_asyncio.wait_for(
                 preview_tts(r["tts"], words, transport=getattr(self, "voice_transport", None)), 40))
@@ -1700,6 +1745,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             await asyncio.to_thread(keeper.stop)      # 关之前再备份一次
         st.mind_stop.set()
         st.brain_stop.set()
+        if st.tts is not None:
+            await asyncio.to_thread(st.tts.shutdown)    # 本机朗读也一起关
         if st.brain is not None:
             await asyncio.to_thread(st.brain.shutdown)  # 本机大脑跟着远黛一起关，不留着占显存（以后也不再开）
         from .jobs import JOBS
@@ -1778,6 +1825,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if st.brain is not None:
             # 先关模型：退出时要等网页的连接断开、别的东西收尾，等太久会被直接结束，模型就留在显存里了
             threading.Thread(target=st.brain.shutdown, daemon=True, name="brain-shutdown").start()
+        if st.tts is not None:
+            threading.Thread(target=st.tts.shutdown, daemon=True, name="tts-shutdown").start()
         app.state.uvicorn_server.should_exit = True
         return {"ok": True}
 
@@ -2605,8 +2654,21 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         prep = getattr(st, "local_stt_prepare", None) or local_stt.prepare     # 测试换成假的（不真下 240 MB）
         return prep(st.settings.data_dir)
 
+    def _prepare_local_tts() -> dict:
+        """下载本机朗读的两个模型（约 5 GB）+ 用 VoxCPM2 做她的声音，在后台做，进度在 /api/voice 里。"""
+        if st.tts is None:
+            raise HTTPException(409, "本机朗读还没初始化")
+        prep = getattr(st, "local_tts_prepare", None)        # 测试换成假的（不真下 5 GB）
+        return prep(st.tts) if prep is not None else st.tts.prepare()
+
+    def _local_tts_missing() -> bool:
+        from . import local_tts as lt
+        if st.tts is None or st.tts.job.get("running"):
+            return False
+        return not all(st.tts.downloaded(m) for m in lt.ORDER) or not all(st.tts.has_ref(v[0]) for v in lt.VOICES)
+
     def _voice_info() -> dict:
-        info = vc.public_info(_voice_settings(), st.env_values(), _mask, _local_stt())
+        info = vc.public_info(_voice_settings(), st.env_values(), _mask, _local_stt(), st.tts)
         info["active"] = bool(getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map)
         return info
 
@@ -2634,6 +2696,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         _save_voice_settings(s)
         if s.stt == "local" and vc.installed()["installed"]:
             _prepare_local_stt()          # 选了本机识别：模型还没下就开始在后台下（约 240 MB）
+        if s.tts == "local" and vc.installed()["installed"] and _local_tts_missing():
+            _prepare_local_tts()          # 选了本机朗读：模型还没下就开始在后台下（约 5 GB）
         return {"ok": True, "voice": _voice_info()}
 
     @app.post("/api/voice/local-stt")
@@ -2642,8 +2706,15 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         _prepare_local_stt()
         return {"ok": True, "voice": _voice_info()}
 
+    @app.post("/api/voice/local-tts")
+    def voice_local_tts():
+        """准备本机朗读：引擎太老就下新的、下载 Qwen3-TTS 和 VoxCPM2、做她的声音。在后台做，进度在 /api/voice 里。"""
+        _need_voice_installed()
+        _prepare_local_tts()
+        return {"ok": True, "voice": _voice_info()}
+
     def _voice_resolved() -> dict:
-        return vc.resolve(_voice_settings(), st.env_values(), _local_stt())
+        return vc.resolve(_voice_settings(), st.env_values(), _local_stt(), st.tts)
 
     def _need_voice_installed() -> None:
         inst = vc.installed()
@@ -2659,6 +2730,20 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def _known_voice(s: vc.VoiceSettings, tts: str, voice: str) -> bool:
         return any(v["id"] == voice for v in vc.voices_for(s).get(tts, []))
 
+    async def _ready_for_preview(voice: str) -> None:
+        """试听本机朗读的声音：那个模型没开就先开（第一次加载要半分钟左右），开着用一会儿再关。"""
+        from . import local_tts as lt
+        if st.tts is None:
+            raise HTTPException(409, "本机朗读还没初始化")
+        model, v = lt.split_voice(voice or lt.DEFAULT_VOICE)
+        if st.tts.job.get("running"):
+            raise HTTPException(409, "正在准备本机朗读（" + (st.tts.job.get("progress") or "下载模型") + "），好了再试听")
+        if not st.tts.downloaded(model) or not st.tts.has_ref(v):
+            raise HTTPException(409, f"本机朗读还没准备好：先点“准备本机朗读”（下载约 {lt.total_gb()} GB，只要一次）")
+        st.tts.borrow(model)
+        if not await asyncio.to_thread(st.tts.start, model):
+            raise HTTPException(502, "本机朗读没开起来：" + (st.tts.error or "不知道为什么"))
+
     @app.post("/api/voice/preview")
     async def voice_preview(body: VoicePreviewIn):
         _need_voice_installed()
@@ -2667,7 +2752,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             if body.tts not in {p["id"] for p in vc.TTS_PROVIDERS} or not _known_voice(s, body.tts, body.voice):
                 raise HTTPException(400, "没有这个声音")
             s = dc_replace(s, tts=body.tts, tts_voice=body.voice)
-        r = vc.resolve(s, st.env_values())
+        if s.tts == "local":
+            await _ready_for_preview(s.tts_voice)
+        r = vc.resolve(s, st.env_values(), tts_state=st.tts)
         probs = [p for p in vc.problems(r) if "语音合成" in p]
         if probs:
             raise HTTPException(400, probs[0])
@@ -2687,6 +2774,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(400, "没有这个声音")
         s.tts, s.tts_voice = body.tts, body.voice
         _save_voice_settings(s)
+        if s.tts == "local" and vc.installed()["installed"] and _local_tts_missing():
+            _prepare_local_tts()
         return {"ok": True, "voice": _voice_info()}
 
     @app.post("/api/voice/clone")
@@ -2800,6 +2889,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         r = _voice_resolved()
         if _voice_settings().stt == "local" and not r["stt"].get("ready"):
             _prepare_local_stt()          # 本机识别还没好：后台接着准备，这次先用云端顶着（有 Key 的话）
+        if _voice_settings().tts == "local" and _local_tts_missing():
+            _prepare_local_tts()          # 本机朗读还没下：后台接着准备，这次先用 Edge 朗读
         probs = vc.problems(r)
         if probs:
             raise HTTPException(400, probs[0])

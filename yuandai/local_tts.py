@@ -1,0 +1,510 @@
+"""本机朗读：在这台电脑上用 llama.cpp 跑开源的朗读模型（免费、不联网、声音像真人）。
+
+他说：Edge 的声音不好听、像念稿；想要免费、自然、像真实女友一样的声音，付费的先不考虑。
+
+两个模型（都在“挑一个好听的声音”里，点 ▶ 试听了再挑）：
+- **Qwen3-TTS 1.7B**（阿里开源，中文最自然之一）：给一段 5～30 秒的声音，它就用这个声音说话（声音克隆）。
+  Q4_K_M + 声码器约 1.5 GB，占显存约 2 GB，出声快。
+- **VoxCPM2 2B**（面壁开源，48 kHz，音质更高）：也能克隆；还能用一句话描述“设计”一个声音。约 3.6 GB，占显存约 4 GB。
+
+她的声音从哪来（他要“温柔甜美、轻声细语、甜腻腻的”）：先用 VoxCPM2 按几种描述各“设计”一段 10 秒左右的声音
+（固定随机种子，每次一样），存成参考录音；以后每句话都用同一段参考录音克隆——同一个人的声音，不会一句一个样。
+以后他想换成自己找的声音，只要换参考录音。
+
+怎么跑：远黛本来就带着 llama.cpp（local_brain 下载的 llama-server）。新一点的 llama-server 能跑朗读模型
+（POST /tts，可以边合成边传）。这里另开一个 llama-server（端口 8092，--alias yuandai-brain-tts），
+和本机大脑的分开；本机大脑开模型时给它让出显存（LocalBrain.voice_reserve → --fit-target 多留这么多）。
+"""
+from __future__ import annotations
+
+import io
+import re
+import subprocess
+import threading
+import time
+import wave
+from pathlib import Path
+from typing import Callable
+
+import httpx
+
+from . import net as netmod
+
+PORT = 8092
+ALIAS = "yuandai-brain-tts"   # 带着 local_brain.ALIAS：本机大脑不把它当成 LocModel 之类别的程序（不然它会等）
+MIN_BUILD = 12535          # llama.cpp 从这一版起 llama-server 能跑 VoxCPM2（早一点的引擎跑不了）
+START_TIMEOUT = 240
+HF_HOSTS = ("https://hf-mirror.com", "https://huggingface.co")
+OUT_RATE = 24000
+
+MODELS: dict[str, dict] = {
+    "qwen3tts": {
+        "name": "Qwen3-TTS", "repo": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+        # (文件名, 字节数, sha256)：sha256 空着 = 只核对大小
+        "model": ("Qwen3-TTS-12Hz-1.7B-Base-Q4_K_M.gguf", 1035965280, ""),
+        "mmproj": ("mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf", 446422912, ""),
+        "vram_mib": 2300, "lang": "zh", "ref_text": True,
+        "frame_ms": 83,            # 每一帧多少毫秒的声音（12 Hz）（限制最多生成多少帧，免得一句话停不下来）
+    },
+    "voxcpm2": {
+        "name": "VoxCPM2", "repo": "ggml-org/VoxCPM2-GGUF",
+        "model": ("VoxCPM2-Q8_0.gguf", 1565764064, ""),
+        "mmproj": ("mmproj-VoxCPM2-BF16.gguf", 2007741504, ""),
+        "vram_mib": 4300, "lang": "", "ref_text": False, "frame_ms": 160,
+    },
+}
+ORDER = ("qwen3tts", "voxcpm2")
+
+# 她的几种声音：(编号, 名字, 设计声音用的描述, 随机种子)。描述放在括号里写在文字前面，是 VoxCPM2 的用法
+VOICES: list[tuple[str, str, str, int]] = [
+    ("sweet", "甜甜：温柔甜美、有点撒娇", "(一个二十岁出头的女生，声音温柔甜美，轻声细语，说话带一点撒娇)", 1314),
+    ("soft", "软软：甜腻软糯、轻轻慢慢", "(年轻女孩，嗓音甜腻软糯，说话轻轻的、慢慢的，很亲昵)", 520),
+    ("whisper", "悄悄：贴在耳边小声说", "(温柔的年轻女生，声音清甜柔和，像贴在耳边小声说话，气声多一点)", 1017),
+]
+# 参考录音说的话（10 秒左右；Qwen3-TTS 克隆时连这句文字一起给，学得更像）
+REF_TEXT = "嗯，我在呢。今天累不累呀？过来，跟我说说话吧。你不在的时候，我一直在想你呢。"
+DEFAULT_VOICE = "qwen3tts:sweet"
+
+
+def voice_ids() -> list[tuple[str, str]]:
+    """“挑声音”列表里本机朗读的每个声音：(编号, 名字)。"""
+    return [(f"{m}:{v}", f"{name}（{MODELS[m]['name']}）") for m in ORDER for v, name, _d, _s in VOICES]
+
+
+def split_voice(voice: str) -> tuple[str, str]:
+    m, _, v = str(voice or DEFAULT_VOICE).partition(":")
+    if m not in MODELS:
+        m = DEFAULT_VOICE.split(":")[0]
+    if v not in {x[0] for x in VOICES}:
+        v = VOICES[0][0]
+    return m, v
+
+
+def total_gb() -> float:
+    """两个模型一共要下载多少 GB。"""
+    return round(sum(MODELS[m][p][1] for m in ORDER for p in ("model", "mmproj")) / 1e9, 1)
+
+
+def build_no(path: Path | None) -> int:
+    m = re.search(r"b(\d{3,6})", str(path or ""))
+    return int(m.group(1)) if m else 0
+
+
+def max_frames(model: str, text: str) -> int:
+    """一句话最多生成多少帧：按一个字最长 0.45 秒算，再多给 2 秒（模型偶尔停不下来、一直重复）。"""
+    secs = len(re.sub(r"\s", "", text)) * 0.45 + 2.0
+    return max(8, int(secs * 1000 / MODELS[model]["frame_ms"]))
+
+
+# ---------------------------------------------------------------- 声音格式
+
+
+def resample(pcm: bytes, src: int, dst: int) -> bytes:
+    """整段换采样率（线性插值；参考录音用，够用了）。"""
+    import numpy as np
+    if src == dst or not pcm:
+        return pcm
+    a = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+    n = max(1, int(round(len(a) * dst / src)))
+    x = np.linspace(0, len(a) - 1, n)
+    return np.interp(x, np.arange(len(a)), a).astype(np.int16).tobytes()
+
+
+def make_wav(pcm: bytes, rate: int) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return buf.getvalue()
+
+
+class RateStream:
+    """边收边换成单声道、24 kHz（VoxCPM2 是 48 kHz）。整数倍时按组取平均（顺便滤掉高频），不然线性插值。"""
+
+    def __init__(self, src: int, dst: int = OUT_RATE, channels: int = 1):
+        self.src, self.dst, self.ch = src or dst, dst, max(1, channels)
+        self._carry = b""
+
+    def feed(self, data: bytes) -> bytes:
+        import numpy as np
+        data = self._carry + data
+        k = self.src // self.dst if self.src % self.dst == 0 else 1
+        group = 2 * self.ch * k                   # 一次处理整组：不把一个采样、一帧（几个声道）、一组切开
+        cut = len(data) - len(data) % group
+        self._carry = data[cut:]
+        if not cut:
+            return b""
+        a = np.frombuffer(data[:cut], dtype=np.int16).astype(np.float32)
+        if self.ch > 1:
+            a = a.reshape(-1, self.ch).mean(axis=1)
+        if self.src % self.dst == 0:
+            if k > 1:
+                a = a.reshape(-1, k).mean(axis=1)
+            return a.astype(np.int16).tobytes()
+        return resample(a.astype(np.int16).tobytes(), self.src, self.dst)
+
+
+def rate_of(content_type: str, default: int = OUT_RATE) -> int:
+    """响应头里的采样率：audio/pcm;rate=48000;encoding=signed-int;bits=16。"""
+    m = re.search(r"rate=(\d+)", content_type or "")
+    return int(m.group(1)) if m else default
+
+
+def channels_of(content_type: str) -> int:
+    m = re.search(r"channels=(\d+)", content_type or "")
+    return int(m.group(1)) if m else 1
+
+
+# ---------------------------------------------------------------- 管理朗读用的 llama-server
+
+
+class LocalTTS:
+    def __init__(self, data_dir: Path, engine: Callable[[], Path | None], get_engine: Callable[[], None] | None = None,
+                 popen=subprocess.Popen, transport: httpx.BaseTransport | None = None, net=None,
+                 processes: Callable[[], list[dict]] | None = None, killer: Callable[[int], None] | None = None,
+                 background: bool = True):
+        self.root = Path(data_dir) / "voice" / "tts"
+        self.engine = engine                    # 本机大脑用的 llama-server 在哪
+        self.get_engine = get_engine            # 没有 / 太老：下一个新的（等它下完）
+        self.popen = popen
+        self.transport = transport
+        self.net = net
+        self.processes = processes
+        self.killer = killer
+        self.background = background
+        self.proc = None
+        self.running = ""                       # 开着的是哪个模型
+        self.loaded = False                     # 它加载好了没有（/health 返回 200）
+        self.want = ""                          # 该开着哪个（他选了本机朗读的哪个声音）
+        self.error = ""
+        self.job: dict = {"running": False, "progress": "", "error": "", "done": False}
+        self._lock = threading.RLock()
+        self._log = None
+        self._fails: list[float] = []
+        self.closing = False                    # 远黛要退出了：不再开
+        self._hold = ("", 0.0)                  # 试听别的模型：(哪个, 到什么时候)，这段时间里 tick 不把它换掉
+
+    # ---------- 文件 ----------
+    def path(self, model: str, part: str = "model") -> Path:
+        return self.root / "models" / MODELS[model][part][0]
+
+    def downloaded(self, model: str) -> bool:
+        return all(self.path(model, p).is_file() and self.path(model, p).stat().st_size == MODELS[model][p][1]
+                   for p in ("model", "mmproj"))
+
+    def ref_path(self, voice: str) -> Path:
+        return self.root / "voices" / f"{voice}.wav"
+
+    def has_ref(self, voice: str) -> bool:
+        p = self.ref_path(voice)
+        return p.is_file() and p.stat().st_size > 1000
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{PORT}"
+
+    @property
+    def log_path(self) -> Path:
+        return self.root / "tts.log"
+
+    def log_tail(self, n: int = 20) -> str:
+        try:
+            return "\n".join(self.log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-n:])
+        except OSError:
+            return ""
+
+    def alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def ready(self, model: str) -> bool:
+        """这个模型开着、加载好了（能马上合成）。"""
+        return self.running == model and self.loaded and self.alive()
+
+    def loading(self, model: str) -> bool:
+        return self.running == model and not self.loaded and self.alive()
+
+    def engine_ok(self) -> tuple[bool, str]:
+        e = self.engine()
+        if e is None or not Path(e).is_file():
+            return False, "还没有 llama.cpp 引擎"
+        b = build_no(e)
+        if not b:
+            return False, f"看不出 llama.cpp 引擎是哪一版（可能是别的程序带的），朗读要 b{MIN_BUILD} 以上"
+        if b < MIN_BUILD:
+            return False, f"llama.cpp 引擎太老（b{b}，要 b{MIN_BUILD} 以上才会朗读）"
+        return True, ""
+
+    def reserve_mib(self) -> int:
+        """本机大脑开模型时要给朗读让出多少显存。"""
+        return int(MODELS[self.want]["vram_mib"]) if self.want in MODELS else 0
+
+    def status(self) -> dict:
+        ok, why = self.engine_ok()
+        return {
+            "models": {m: {"name": MODELS[m]["name"], "downloaded": self.downloaded(m),
+                           "gb": round((MODELS[m]["model"][1] + MODELS[m]["mmproj"][1]) / 1e9, 1)} for m in ORDER},
+            "voices": [v for v, *_ in VOICES if self.has_ref(v)],
+            "engine_ok": ok, "engine_why": why, "running": self.running if self.alive() else "",
+            "want": self.want, "error": self.error, "job": dict(self.job),
+            "size_gb": total_gb(),
+        }
+
+    def voice_ready(self, voice: str) -> tuple[bool, str]:
+        """这个声音现在能不能马上说（不能的话为什么）。"""
+        model, v = split_voice(voice)
+        if self.job.get("running"):
+            return False, "正在准备本机朗读（" + (self.job.get("progress") or "下载模型") + "）"
+        if not self.downloaded(model):
+            err = self.job.get("error") or ""
+            return False, (err + "；" if err else "") + f"第一次用要先下载朗读模型（约 {total_gb()} GB，只下一次）"
+        if not self.has_ref(v):
+            return False, "她的声音还没做好（要先下载 VoxCPM2 做参考录音）"
+        if not self.ready(model):
+            if self.loading(model) or not self.error:
+                return False, f"{MODELS[model]['name']} 正在加载（第一次要半分钟左右）"
+            return False, self.error
+        return True, ""
+
+    # ---------- 请求 ----------
+    def info(self, voice: str) -> dict:
+        """voice.resolve 要的：这个声音能不能马上用、不能的话为什么，和合成时要带的东西（参考录音放在哪、语言、种子）。"""
+        model, v = split_voice(voice)
+        ready, why = self.voice_ready(voice)
+        extra: dict = {"seed": 42}
+        if MODELS[model]["lang"]:
+            extra["lang"] = MODELS[model]["lang"]
+        return {"ready": ready, "why": why, "url": self.url, "model": model, "voice": f"{model}:{v}",
+                "ref": str(self.ref_path(v)) if self.has_ref(v) else "",
+                "ref_text": REF_TEXT if MODELS[model]["ref_text"] else "", "extra": extra,
+                "downloaded": self.downloaded(model)}
+
+    def _http(self, timeout: float = 5) -> httpx.Client:
+        return httpx.Client(transport=self.transport, timeout=timeout, trust_env=False)
+
+    def speak_pcm(self, text: str, extra: dict, timeout: float = 120) -> tuple[bytes, int]:
+        """合成一整句（做参考录音用）：返回 (16 位单声道 PCM, 采样率)。"""
+        with self._http(timeout) as http:
+            r = http.post(self.url + "/tts", json={"input": text, "response_format": "pcm16", **extra})
+            r.raise_for_status()
+        ctype = r.headers.get("content-type", "")
+        rate = rate_of(ctype)
+        return RateStream(rate, rate, channels_of(ctype)).feed(r.content), rate
+
+    # ---------- 开 / 关 ----------
+    def command(self, model: str) -> list[str]:
+        cmd = [str(self.engine()), "-m", str(self.path(model)), "--mmproj", str(self.path(model, "mmproj")),
+               "--host", "127.0.0.1", "--port", str(PORT), "--alias", ALIAS, "-c", "4096", "-np", "1",
+               "-ngl", "999"]
+        if MODELS[model]["lang"]:
+            cmd += ["--tts-lang", MODELS[model]["lang"]]
+        return cmd
+
+    def _kill_leftovers(self) -> None:
+        """上次没关掉的朗读引擎（远黛被直接结束时）：只认命令行里有 --alias yuandai-brain-tts、端口一样的。"""
+        if self.processes is None or self.killer is None:
+            return
+        mine = getattr(self.proc, "pid", None)
+        try:
+            procs = self.processes()
+        except Exception:  # noqa: BLE001
+            return
+        for p in procs:
+            cmd = str(p.get("cmd", ""))
+            if p.get("pid") and p.get("pid") != mine and ALIAS in cmd and re.search(rf"--port\s+{PORT}\b", cmd):
+                self.killer(int(p["pid"]))
+
+    def start(self, model: str, wait: bool = True) -> bool:
+        """开这个模型（开着别的就先关掉）。wait：等它加载好（最多 START_TIMEOUT 秒）。"""
+        with self._lock:
+            if self.ready(model):
+                return True
+            if self.loading(model):              # 别的线程刚开了它、正在加载：一起等
+                proc = self.proc
+            else:
+                proc = self._launch(model)
+                if proc is None:
+                    return False
+        if not wait:
+            return True
+        return self.wait_ready(proc)
+
+    def _launch(self, model: str):
+        with self._lock:
+            self.stop()
+            if self.closing:
+                return None
+            ok, why = self.engine_ok()
+            if not ok:
+                self.error = why
+                return None
+            if not self.downloaded(model):
+                self.error = f"{MODELS[model]['name']} 还没下载"
+                return None
+            self._kill_leftovers()
+            self.root.mkdir(parents=True, exist_ok=True)
+            cmd = self.command(model)
+            self._log = open(self.log_path, "w", encoding="utf-8", errors="replace")  # noqa: SIM115
+            try:
+                self.proc = self.popen(cmd, stdout=self._log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                                       cwd=str(Path(cmd[0]).parent))
+            except OSError as e:
+                self.proc, self.error = None, f"朗读引擎启动不了：{e}"
+                return None
+            from .local_brain import kill_with_us
+            kill_with_us(self.proc)
+            self.running, self.error, self.loaded = model, "", False
+            return self.proc
+
+    def shutdown(self) -> None:
+        self.closing = True
+        self.stop()
+
+    def wait_ready(self, proc=None, timeout: float = START_TIMEOUT) -> bool:
+        proc = proc or self.proc
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if proc is None or proc is not self.proc:
+                return False
+            if proc.poll() is not None:
+                tail = self.log_tail(8).strip().splitlines()
+                self.error = "朗读引擎退出了：" + (tail[-1][:160] if tail else f"退出码 {proc.returncode}")
+                self._fails.append(time.time())
+                return False
+            try:
+                with self._http(2) as http:
+                    if http.get(self.url + "/health").status_code == 200:
+                        self.loaded = True
+                        return True
+            except httpx.HTTPError:
+                pass
+            time.sleep(0.5)
+        self.error = f"朗读模型 {timeout // 60:.0f} 分钟还没加载好"
+        return False
+
+    def stop(self) -> None:
+        with self._lock:
+            proc, self.proc, self.running, self.loaded = self.proc, None, "", False
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=10)
+            except Exception:  # noqa: BLE001
+                try:
+                    proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+        if self._log is not None:
+            try:
+                self._log.close()
+            except OSError:
+                pass
+            self._log = None
+
+    def borrow(self, model: str, secs: float = 180) -> None:
+        """试听：这个模型先开着用一会儿（他选的是另一个、或者根本没选本机朗读也一样）。"""
+        self._hold = (model, time.time() + secs)
+
+    def target(self) -> str:
+        return self._hold[0] if time.time() < self._hold[1] else self.want
+
+    def tick(self, want: str) -> None:
+        """隔几秒看一眼（server 的 brain_loop）：他选了本机朗读就让对应的模型开着，意外退出就重开；没选就关掉。"""
+        self.want = want if want in MODELS else ""
+        if self.job.get("running") or self.closing:
+            return
+        target = self.target()
+        if not target:
+            if self.proc is not None:
+                self.stop()
+            return
+        if self.ready(target) or self.loading(target):
+            return                              # 开着（或者正在加载）
+        if not self.downloaded(target) or not self.engine_ok()[0]:
+            return
+        now = time.time()
+        self._fails = [t for t in self._fails if now - t < 600]
+        if len(self._fails) >= 3:
+            return                              # 10 分钟里起不来 3 次：先不重开（设置页显示原因）
+        if self.background:
+            threading.Thread(target=self.start, args=(target,), daemon=True, name="tts-start").start()
+        else:
+            self.start(target)
+
+    # ---------- 准备：引擎、下载模型、做她的声音 ----------
+    def prepare(self, models=ORDER, wait: bool = False) -> dict:
+        with self._lock:
+            if self.job.get("running"):
+                return dict(self.job)
+            self.job = {"running": True, "progress": "正在准备本机朗读…", "error": "", "done": False}
+
+        def run() -> None:
+            try:
+                self._prepare(tuple(m for m in ORDER if m in models))
+            except Exception as e:  # noqa: BLE001
+                plain = isinstance(e, (netmod.DownloadError, RuntimeError))
+                self.job["error"] = ("本机朗读没准备好：" + (str(e) if plain else netmod.explain(e)))[:400]
+            finally:
+                self.job["running"] = False
+        if wait or not self.background:
+            run()
+        else:
+            threading.Thread(target=run, daemon=True, name="tts-prepare").start()
+        return dict(self.job)
+
+    def _say(self, text: str) -> None:
+        self.job["progress"] = text
+
+    def _prepare(self, models: tuple) -> None:
+        ok, why = self.engine_ok()
+        if not ok and self.get_engine is not None:
+            self._say(f"{why}，正在下载新的 llama.cpp 引擎…")
+            self.get_engine()
+            ok, why = self.engine_ok()
+        if not ok:
+            raise RuntimeError(why)
+        dest = self.root / "models"
+        dest.mkdir(parents=True, exist_ok=True)
+        for m in models:
+            for part in ("model", "mmproj"):
+                name, size, sha = MODELS[m][part]
+                netmod.download(self.sources(MODELS[m]["repo"], name), dest / name, size=size, sha256=sha,
+                                transport=self.transport, name=f"{MODELS[m]['name']} {name}", progress=self._say)
+        self.make_voices()
+        self._say("本机朗读准备好了：在“挑一个好听的声音”里点 ▶ 听听，喜欢就点“用这个”。")
+        self.job["done"] = True
+
+    def sources(self, repo: str, name: str) -> list:
+        out = [netmod.Source("HF 国内镜像", f"{HF_HOSTS[0]}/{repo}/resolve/main/{name}")]
+        out += netmod.sources_for("Hugging Face", f"{HF_HOSTS[1]}/{repo}/resolve/main/{name}", self.net)
+        return out
+
+    def make_voices(self, force: bool = False) -> list[str]:
+        """用 VoxCPM2 按描述做她的几种声音（参考录音，24 kHz），已经有的不重做。"""
+        todo = [x for x in VOICES if force or not self.has_ref(x[0])]
+        if not todo:
+            return []
+        if not self.downloaded("voxcpm2"):
+            raise RuntimeError("做她的声音要用 VoxCPM2，还没下载")
+        self._say("正在做她的声音（用 VoxCPM2 按描述做几段参考录音，第一次加载要一会儿）…")
+        if not self.start("voxcpm2"):
+            raise RuntimeError(self.error or "VoxCPM2 没开起来")
+        made = []
+        try:
+            (self.root / "voices").mkdir(parents=True, exist_ok=True)
+            for i, (vid, name, desc, seed) in enumerate(todo, 1):
+                self._say(f"正在做她的声音 {i}/{len(todo)}：{name}")
+                pcm, rate = self.speak_pcm(desc + REF_TEXT, {"seed": seed, "n_predict": max_frames("voxcpm2", REF_TEXT)},
+                                           timeout=600)
+                if len(pcm) < rate:                  # 不到半秒：没做出来
+                    raise RuntimeError(f"“{name}”没做出声音")
+                tmp = self.ref_path(vid).with_suffix(".tmp")
+                tmp.write_bytes(make_wav(resample(pcm, rate, OUT_RATE), OUT_RATE))
+                tmp.replace(self.ref_path(vid))
+                made.append(vid)
+        finally:
+            if self.want != "voxcpm2":
+                self.stop()                          # 做完关掉，tick 会把他选的那个开起来
+        return made

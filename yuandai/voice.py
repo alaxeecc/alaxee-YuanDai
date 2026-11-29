@@ -4,13 +4,15 @@
 
     浏览器麦克风 ──WebRTC──▶ 说话检测（Silero VAD）+ 说完判断（Smart Turn v3，本机 CPU）
         ──▶ 语音识别（默认本机 SenseVoice，见 local_stt.py；也可换云端 OpenAI 兼容接口）──▶ 远黛（和打字聊天是同一个对话）
-        ──▶ 语音合成（默认微软 Edge 朗读，免费不要 Key；也可换 OpenAI 兼容 /audio/speech）
+        ──▶ 语音合成（默认本机朗读 Qwen3-TTS / VoxCPM2，见 local_tts.py；没准备好时先用免费的微软 Edge 朗读；
+            也可换 OpenAI 兼容 /audio/speech）
         ──WebRTC──▶ 浏览器扬声器
 
 为什么用 WebRTC 而不是 WebSocket 传声音：浏览器只对 WebRTC 播放的声音做回声消除，
 用外放时远黛自己的声音才不会被麦克风收进去、把自己打断。
 
-语音识别默认在本机 CPU 上跑（免费、不联网、比传到云端再等结果快）；合成默认用免费的 Edge 朗读。
+语音识别默认在本机 CPU 上跑（免费、不联网、比传到云端再等结果快）；合成默认在本机显卡上跑开源朗读模型
+（免费、像真人；第一次要下载约 5 GB），没准备好时用免费的 Edge 朗读顶着。
 说话检测和说完判断也是很小的模型，在本机 CPU 上跑，不依赖显卡品牌。Key 和模型服务一样存在 .env 里，
 同一家服务（比如硅基流动）的 Key 只需要填一次，聊天和语音共用。
 """
@@ -19,6 +21,8 @@ from __future__ import annotations
 import importlib.util
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+
+from . import local_tts as lt
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 VOICE_REQUIREMENTS = PROJECT_ROOT / "requirements-voice.txt"
@@ -44,6 +48,8 @@ STT_PROVIDERS: list[dict] = [
 
 # 语音合成
 TTS_PROVIDERS: list[dict] = [
+    {"id": "local", "name": "本机朗读（免费、不联网、像真人）", "base_url": "", "model": "",
+     "key_env": "", "needs_key": False, "key_url": "", "voice": lt.DEFAULT_VOICE, "extra": {}},
     {"id": "edge", "name": "微软 Edge 朗读（免费，不需要 Key）", "base_url": "", "model": "",
      "key_env": "", "needs_key": False, "key_url": "", "voice": "zh-CN-XiaoxiaoNeural", "extra": {}},
     {"id": "siliconflow", "name": "硅基流动 CosyVoice2（更像真人）", "base_url": "https://api.siliconflow.cn/v1",
@@ -59,6 +65,7 @@ TTS_PROVIDERS: list[dict] = [
 
 # 每家可选的声音（第一个是默认）
 TTS_VOICES: dict[str, list[tuple[str, str]]] = {
+    "local": lt.voice_ids(),
     "edge": [
         ("zh-CN-XiaoxiaoNeural", "晓晓（女声，温暖）"),
         ("zh-CN-XiaoyiNeural", "晓伊（女声，活泼）"),
@@ -88,6 +95,9 @@ TTS_VOICES: dict[str, list[tuple[str, str]]] = {
 
 # 挑声音时每家的一句话说明（设置页“挑一个好听的声音”）
 TTS_NOTES: dict[str, str] = {
+    "local": "在你电脑的显卡上跑开源朗读模型：免费、不联网、有气息有语气，像真人在你耳边说话。"
+             "Qwen3-TTS 出声快（约 1.5 GB，占显存约 2 GB）；VoxCPM2 音质更细（约 3.6 GB，占显存约 4 GB）。"
+             "同一个声音两个模型都能说，听听哪个更喜欢；平时只开你选的那个。",
     "edge": "免费，不要 Key。吐字清楚，但语气偏平、像在念稿。",
     "siliconflow": "更像真人说话，有轻重、有语气；还能用你喜欢的一段声音做她的声音。用硅基流动的 Key（和语音识别同一个），"
                    "按字收费，很便宜（按硅基流动公布的价格，她说一千个字大约一两毛钱）。",
@@ -100,6 +110,7 @@ CLONE_PROVIDER = "siliconflow"
 CLONE_MAX = 8                # 最多存几个
 
 STT_V = 2                    # 语音识别设置的版本：2 = 有了本机识别（见 VoiceSettings.from_local）
+TTS_V = 2                    # 语音合成设置的版本：2 = 有了本机朗读（还在用 Edge 的老设置换成本机朗读）
 _STT_BY_ID = {p["id"]: p for p in STT_PROVIDERS}
 _TTS_BY_ID = {p["id"]: p for p in TTS_PROVIDERS}
 
@@ -112,7 +123,7 @@ class VoiceSettings:
     stt: str = "local"
     stt_base_url: str = ""      # 只有“其他”时需要；预设用预设的地址
     stt_model: str = ""         # 空 = 用预设的模型
-    tts: str = "edge"
+    tts: str = "local"
     tts_voice: str = ""         # 空 = 这家的默认声音
     tts_base_url: str = ""
     tts_model: str = ""
@@ -135,16 +146,20 @@ class VoiceSettings:
         # 以前默认是硅基流动（那时还没有本机识别）：没换过的老设置换成本机识别（v2 起记下来，他再选回云端就不动了）
         if raw.get("stt_v", 1) < STT_V and s.stt == "siliconflow":
             s.stt = "local"
+        # 他嫌 Edge 的声音不好听、要免费又像真人的：还在用 Edge 的老设置换成本机朗读（没准备好时照样先用 Edge）
+        if raw.get("tts_v", 1) < TTS_V and s.tts == "edge":
+            s.tts, s.tts_voice = "local", ""
         if s.stt not in _STT_BY_ID:
             s.stt = "local"
         if s.tts not in _TTS_BY_ID:
-            s.tts = "edge"
+            s.tts = "local"
         return s
 
     def to_local(self) -> dict:
         d = asdict(self)
         d.pop("extra", None)
         d["stt_v"] = STT_V
+        d["tts_v"] = TTS_V
         return d
 
 
@@ -153,7 +168,7 @@ def stt_provider(pid: str) -> dict:
 
 
 def tts_provider(pid: str) -> dict:
-    return _TTS_BY_ID.get(pid) or _TTS_BY_ID["edge"]
+    return _TTS_BY_ID.get(pid) or _TTS_BY_ID["local"]
 
 
 def _stt(sp: dict, s: VoiceSettings, env: dict[str, str]) -> dict:
@@ -181,19 +196,39 @@ def _local_stt(sp: dict, s: VoiceSettings, env: dict[str, str], local: dict | No
     return {**out, "why": why}
 
 
-def resolve(s: VoiceSettings, env: dict[str, str], local: dict | None = None) -> dict:
+def _tts(tp: dict, s: VoiceSettings, env: dict[str, str]) -> dict:
+    voices = TTS_VOICES.get(tp["id"]) or []
+    mine = tp["id"] == s.tts
+    return {"id": tp["id"], "name": tp["name"],
+            "base_url": (s.tts_base_url if tp["id"] == "custom" else tp["base_url"]).rstrip("/"),
+            "model": (s.tts_model if mine else "") or tp["model"],
+            "voice": (s.tts_voice if mine else "") or tp["voice"] or (voices[0][0] if voices else ""),
+            "api_key": env.get(tp["key_env"], "").strip() if tp["key_env"] else "",
+            "key_env": tp["key_env"], "needs_key": tp["needs_key"], "extra": dict(tp["extra"])}
+
+
+def _local_tts(tp: dict, s: VoiceSettings, env: dict[str, str], tts_state) -> dict:
+    """本机朗读：模型加载好了就用；还没好（要先下载、正在加载）时先用 Edge 朗读顶着，告诉他为什么。
+    tts_state：local_tts.LocalTTS（不给 = 当它还没准备好）。"""
+    out = _tts(tp, s, env)
+    voice = out["voice"] if out["voice"] in {v for v, _ in TTS_VOICES["local"]} else lt.DEFAULT_VOICE
+    info = tts_state.info(voice) if tts_state is not None else {"ready": False, "why": "", "downloaded": False}
+    if info.get("ready"):
+        return {**out, "voice": info["voice"], "base_url": info["url"], "model": info["model"], "ref": info["ref"],
+                "ref_text": info["ref_text"], "extra": info["extra"], "ready": True}
+    why = info.get("why") or f"第一次用要先下载朗读模型（约 {lt.total_gb()} GB）"
+    edge = _tts(_TTS_BY_ID["edge"], s, env)
+    return {**edge, "instead_of": "local", "why": why, "local_voice": voice}
+
+
+def resolve(s: VoiceSettings, env: dict[str, str], local: dict | None = None, tts_state=None) -> dict:
     """把设置展开成真正要用的地址、模型、Key（Key 从 .env/环境变量里按服务取）。
-    local：本机识别的状态（local_stt.status + dir）；不给 = 当它还没准备好。"""
+    local：本机识别的状态（local_stt.status + dir）；不给 = 当它还没准备好。
+    tts_state：本机朗读（local_tts.LocalTTS）；不给 = 当它还没准备好（先用 Edge）。"""
     sp, tp = stt_provider(s.stt), tts_provider(s.tts)
-    voices = TTS_VOICES.get(s.tts) or []
     return {
         "stt": _local_stt(sp, s, env, local) if sp["id"] == "local" else _stt(sp, s, env),
-        "tts": {"id": tp["id"], "name": tp["name"],
-                "base_url": (s.tts_base_url if tp["id"] == "custom" else tp["base_url"]).rstrip("/"),
-                "model": s.tts_model or tp["model"],
-                "voice": s.tts_voice or tp["voice"] or (voices[0][0] if voices else ""),
-                "api_key": env.get(tp["key_env"], "").strip() if tp["key_env"] else "",
-                "key_env": tp["key_env"], "needs_key": tp["needs_key"], "extra": dict(tp["extra"])},
+        "tts": _local_tts(tp, s, env, tts_state) if tp["id"] == "local" else _tts(tp, s, env),
     }
 
 
@@ -217,7 +252,7 @@ def problems(r: dict) -> list[str]:
         out.append("语音识别还没设置好：请在“设置 → 语音对话”里填写接口地址和模型名。")
     elif stt["needs_key"] and not stt["api_key"]:
         out.append(f"语音识别用的是「{stt['name']}」，还没有填它的 Key：请在“设置 → 语音对话”里填写。")
-    if tts["id"] != "edge":
+    if tts["id"] not in ("edge", "local"):
         if not tts["base_url"] or not tts["model"]:
             out.append("语音合成还没设置好：请在“设置 → 语音对话”里填写接口地址和模型名。")
         elif tts["needs_key"] and not tts["api_key"]:
@@ -231,9 +266,9 @@ def installed() -> dict:
     return {"installed": not missing, "missing": missing}
 
 
-def public_info(s: VoiceSettings, env: dict[str, str], mask, local: dict | None = None) -> dict:
+def public_info(s: VoiceSettings, env: dict[str, str], mask, local: dict | None = None, tts_state=None) -> dict:
     """给网页的语音设置（Key 只给打码后的样子）。"""
-    r = resolve(s, env, local)
+    r = resolve(s, env, local, tts_state)
     keys = {}
     for p in STT_PROVIDERS + TTS_PROVIDERS:
         if p["key_env"]:
@@ -247,7 +282,10 @@ def public_info(s: VoiceSettings, env: dict[str, str], mask, local: dict | None 
         "voices": voices_for(s),
         "notes": TTS_NOTES,
         "sample": SAMPLE_LINE,
-        "voice_now": r["tts"]["voice"],
+        "voice_now": r["tts"].get("local_voice") or r["tts"]["voice"],
+        "tts_now": r["tts"]["name"],
+        "tts_instead": r["tts"].get("why", "") if r["tts"].get("instead_of") else "",
+        "local_tts": tts_state.status() if tts_state is not None else {},
         "keys": keys,
         "problems": problems(r),
         "local_stt": {k: v for k, v in (local or {}).items() if k != "dir"},
