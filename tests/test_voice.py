@@ -364,16 +364,17 @@ def test_full_pipeline_with_real_speech():
 LONG = "第一句话在这里说完。第二句话也很长很长。第三句话是最后一句。"
 
 
-def _talk(stt_texts, brain, second_at, total):
+def _talk(stt_texts, brain, second_at, total, local=None, second_times=1):
     """两段真实录音：第一段在开头，第二段在 second_at 秒（从开始算）。合成的每句话播放 1 秒。
 
     返回 (网页收到的事件, 实际播放完的句子)。播放端模仿真实的 WebRTC 输出：按时长播放，被打断时丢掉没播的。
+    local：用本机识别（边说边认），local(从开始算的秒数) 返回假识别器认出的字；second_times：第二段录音连说几遍（说得长一点）。
     """
     from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, InputAudioRawFrame,
                                        InterruptionFrame, StartFrame, TTSAudioRawFrame, TTSStoppedFrame,
                                        TTSTextFrame)
     from pipecat.pipeline.worker import PipelineParams, PipelineWorker
-    from pipecat.processors.frame_processor import FrameProcessor
+    from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
     from pipecat.workers.runner import WorkerRunner
 
     from yuandai import voice_pipeline as vp
@@ -411,7 +412,7 @@ def _talk(stt_texts, brain, second_at, total):
             await self.chunks(bytes(16000 * 2) + speech)
             while time.time() < t0 + second_at:
                 await self.chunks(bytes(640))
-            await self.chunks(speech)
+            await self.chunks(speech * second_times)
             while True:
                 await self.chunks(bytes(6400))
 
@@ -423,7 +424,8 @@ def _talk(stt_texts, brain, second_at, total):
             if isinstance(frame, TTSAudioRawFrame):
                 if not self.speaking:
                     self.speaking = True
-                    await self.push_frame(BotStartedSpeakingFrame())
+                    await self.push_frame(BotStartedSpeakingFrame())     # 和真的播放端一样：上下游各发一份
+                    await self.push_frame(BotStartedSpeakingFrame(), FrameDirection.UPSTREAM)
                 await asyncio.sleep(len(frame.audio) / 2 / 24000)
             elif isinstance(frame, TTSTextFrame):
                 played.append(frame.text)
@@ -432,6 +434,7 @@ def _talk(stt_texts, brain, second_at, total):
             if isinstance(frame, (InterruptionFrame, TTSStoppedFrame)) and self.speaking:
                 self.speaking = False
                 await self.push_frame(BotStoppedSpeakingFrame())
+                await self.push_frame(BotStoppedSpeakingFrame(), FrameDirection.UPSTREAM)
 
     class FakeTransport:
         def input(self):
@@ -443,6 +446,13 @@ def _talk(stt_texts, brain, second_at, total):
     resolved = {"stt": {"base_url": "https://stt.test/v1", "model": "m", "api_key": "", "extra": {}},
                 "tts": {"id": "custom", "base_url": "https://tts.test/v1", "model": "m", "voice": "v",
                         "api_key": "", "extra": {}}}
+    if local is not None:
+        import tempfile
+
+        from yuandai import local_stt
+        d = Path(tempfile.mkdtemp()) / "voice" / "sensevoice"
+        local_stt._rec[str(d)] = _ScriptRec(lambda: local(time.time() - t0))
+        resolved["stt"] = {"id": "local", "dir": str(d)}
 
     async def go():
         pipeline = vp.build_pipeline(FakeTransport(), resolved, brain, events.append,
@@ -461,6 +471,27 @@ def _talk(stt_texts, brain, second_at, total):
 
     asyncio.run(go())
     return events, played
+
+
+class _ScriptRec:
+    """假的本机识别器：认出什么由 say() 决定（按时间），记下每次认的声音有多长。"""
+
+    def __init__(self, say):
+        self.say, self.calls = say, []
+
+    def create_stream(self):
+        rec = self
+
+        class S:
+            result = type("R", (), {"text": ""})()
+
+            def accept_waveform(self, rate, samples):
+                rec.calls.append(len(samples) / rate)
+                self.result.text = rec.say()
+        return S()
+
+    def decode_stream(self, s):
+        time.sleep(0.03)
 
 
 def _brain(answers, **kw):
@@ -1275,3 +1306,145 @@ def test_local_tts_preview_starts_the_model_and_speaks(env):
     assert seen[-1]["input"] == vc.SAMPLE_LINE and seen[-1]["speaker_ref_text"] == lt.REF_TEXT
     assert t.target() == "qwen3tts"                                         # 试听完先开着一会儿（再听别的不用重新加载）
     assert c.get("/api/voice").json()["settings"]["tts"] == "local"
+
+
+# ---------------------------------------------------------------- 边说边认（本机识别）：认出字才打断她
+
+
+def test_worth_hearing_echo_and_backchannels():
+    pytest.importorskip("pipecat")
+    from yuandai import voice_pipeline as vp
+    hers = "第一句话在这里说完。第二句话也很长很长。"
+    assert vp.worth_hearing("等一下", hers) and vp.worth_hearing("不是这个", hers) and vp.worth_hearing("停", hers)
+    for t in ("", "嗯", "嗯嗯。", "对", "对对对", "好的", "哈哈", "我"):
+        assert not vp.worth_hearing(t, hers), t                      # 杂音、附和、一个字：她接着说
+    assert not vp.worth_hearing("第二句话也很长", hers)               # 她自己的回声
+    assert not vp.worth_hearing("二句话也很常很长", hers)             # 认得不太准的回声也算
+    assert vp.worth_hearing("好", hers, talking=False) and vp.worth_hearing("嗯", "", talking=False)  # 她刚说完：“好”就是回答
+    assert not vp.worth_hearing("第二句话也很长", hers, talking=False)
+    her = vp.HerWords()
+    her.add("你好。")
+    her.add("今天怎么样？")
+    assert her.recent() == "你好。今天怎么样？"
+
+
+def test_hear_words_start_strategy():
+    pytest.importorskip("pipecat")
+    from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, InterimTranscriptionFrame,
+                                       TranscriptionFrame, VADUserStartedSpeakingFrame)
+
+    from yuandai import voice_pipeline as vp
+    her = vp.HerWords()
+    her.add("我们今天去公园吧。")
+    st = vp.HearWordsStart(her)
+    got = []
+
+    async def started(**_kw):
+        got.append("start")
+
+    async def reset():
+        got.append("reset")
+
+    st.report_user_turn_started, st.trigger_reset_aggregation = started, reset
+
+    def interim(t):
+        return InterimTranscriptionFrame(t, "", "now")
+
+    async def go():
+        await st.process_frame(VADUserStartedSpeakingFrame())
+        assert got == ["start"]                                    # 她没在说话：听到人声就算
+        got.clear()
+        await st.process_frame(BotStartedSpeakingFrame())
+        await st.process_frame(VADUserStartedSpeakingFrame())
+        await st.process_frame(interim("嗯"))
+        await st.process_frame(interim("今天去公园"))               # 回声
+        await st.process_frame(TranscriptionFrame("对对", "", "now"))
+        assert got == ["reset"]                                    # 都不打断她；附和那段字扔掉
+        await st.process_frame(interim("等一下"))
+        assert got == ["reset", "start"]
+        got.clear()
+        await st.handle_user_turn_started()
+        await st.process_frame(TranscriptionFrame("好", "", "now"))
+        assert got == []                                           # 已经在听你说了：不扔你的话
+        await st.handle_user_turn_stopped()
+        await st.process_frame(BotStoppedSpeakingFrame())
+        await st.process_frame(VADUserStartedSpeakingFrame())
+        assert got == []                                           # 刚说完，回声还没散：先不算
+        await st.process_frame(TranscriptionFrame("嗯", "", "now"))
+        assert got == ["start"]                                    # “嗯”可能是在回答她
+
+    asyncio.run(go())
+    strat = vp.turn_strategies(words=True, her_words=her)
+    assert isinstance(strat.start[0], vp.HearWordsStart)
+    assert vp.turn_strategies().start is None or not any(isinstance(x, vp.HearWordsStart)
+                                                         for x in vp.turn_strategies().start)
+
+
+def test_local_stt_shows_words_while_you_speak(tmp_path):
+    pytest.importorskip("pipecat")
+    from pipecat.frames.frames import InterimTranscriptionFrame
+
+    from yuandai import local_stt
+    from yuandai import voice_pipeline as vp
+    d = tmp_path / "voice" / "sensevoice"
+    said = iter(["", "今天", "今天天气", "今天天气", "今天天气怎么样"])
+    rec = _ScriptRec(lambda: next(said, "今天天气怎么样"))
+    local_stt._rec[str(d)] = rec
+    events, pushed = [], []
+    stt = vp.make_stt({"id": "local", "dir": str(d)}, events.append)
+    stt._sample_rate = 16000
+    stt._speech_buffer.set_sample_rate(16000)
+
+    async def push(frame, direction=None):
+        pushed.append(frame)
+
+    stt.push_frame = push
+
+    async def go():
+        await stt._handle_user_started_speaking(None)
+        for _ in range(12):                                         # 说 1.2 秒，每 0.1 秒来一块声音
+            stt._speech_buffer.append(b"\x10\x00" * 1600)
+            await asyncio.sleep(0.1)
+        stt._stop_interim()
+        n = stt.interims
+        await asyncio.sleep(0.6)
+        assert stt.interims == n                                     # 停下来就不再认半截的
+
+    asyncio.run(go())
+    local_stt._rec.pop(str(d), None)
+    texts = [f.text for f in pushed if isinstance(f, InterimTranscriptionFrame)]
+    assert texts and texts == sorted(set(texts), key=texts.index)    # 没认出字、和上次一样的不发
+    assert texts[0] == "今天" and stt.interims >= 2
+    assert [e for e in events if e["type"] == "voice_heard"][0] == {"type": "voice_heard", "text": "今天", "final": False}
+    assert rec.calls == sorted(rec.calls) and rec.calls[0] >= vp.INTERIM_MIN_SECS   # 每次从头认，越认越长
+
+
+@needs_voice
+def test_local_streaming_barge_in_stops_her_on_words():
+    if _ready_wav() is None:
+        pytest.skip("找不到测试录音")
+    brain, asked, heard = _brain([LONG, "好，你说。"])
+    events, played = _talk([], brain, second_at=2.9, total=7,
+                           local=lambda t: "现在几点了" if t < 2.8 else "等一下")
+    assert asked == ["现在几点了", "等一下"]
+    cut = [i for i, e in enumerate(events) if e.get("type") == "voice_cut"]
+    heard_words = [i for i, e in enumerate(events) if e.get("type") == "voice_heard" and e["text"] == "等一下"]
+    assert cut and heard_words
+    assert not events[heard_words[0]]["final"] and heard_words[0] < cut[0]   # 边说边认出“等一下”就停下了，不等你说完
+    assert heard and heard[0][1] == "第一句话在这里说完。"
+    assert "好，你说。" in played
+
+
+@needs_voice
+@pytest.mark.parametrize("words", ["对对", "第二句话也很长很长", ""])
+def test_local_streaming_backchannel_echo_or_cough_does_not_stop_her(words):
+    """她说话时你说“对对”（附和）、麦克风听到她自己的声音（回声）、咳嗽（认不出字）：她不停，一口气说完。"""
+    if _ready_wav() is None:
+        pytest.skip("找不到测试录音")
+    brain, asked, heard = _brain([LONG])
+    events, played = _talk([], brain, second_at=2.9, total=6.5, second_times=2,
+                           local=lambda t: "现在几点了" if t < 2.8 else words)
+    assert asked == ["现在几点了"]
+    assert played[:3] == ["第一句话在这里说完。", "第二句话也很长很长。", "第三句话是最后一句。"]   # 没有“嗯，我接着说”
+    assert not any(e.get("type") == "voice_cut" for e in events)
+    assert heard == []
