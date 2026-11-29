@@ -1011,3 +1011,14 @@
 - **没在他电脑上验证**：这边连不上 `api.githubcopilot.com`（只验证了用真 Token 核对账号那一步）。如果他那边远程服务不认个人 Token，退路是 GitHub 官方的本地程序
   `github-mcp-server`（Windows 版 zip，stdio + 环境变量 `GITHUB_PERSONAL_ACCESS_TOKEN`）。
 
+## 2027-01-03 · 她自己能接任何平台（#102）
+
+- 他选了“让她能接任何平台”：你说想接什么，她自己去找官方的 MCP、告诉你要拿什么 Token，贴上就能用。
+- `platforms.py`（详见 docs/P1_TECHNICAL_DESIGN.md 外部服务一节）：她的新工具 `connect_platform`（提申请）、`platform_status`、`disconnect_platform`。
+  对话框上面弹出“她想接入 X”卡片：会连哪个网站 / 运行什么程序、她参考的说明、每个 Token 的“去拿 ↗”和步骤、密码框；“同意并接入” / “不要”。
+  接好后有“让她接着做”。设置 → Skills / MCP 里新增“她接入的平台”，可以拿掉（Token 一起删）。
+- 安全：Token 不经过聊天、她看不到；只能用这次新声明的变量名（不能借用他已有的 Key）；写死 Token 的配置拒收；不覆盖别的服务；运行程序要“允许执行系统命令”。
+- 测试：新增 tests/test_platforms.py 6 个（含真的连一个要 Token 的本机 HTTP MCP 服务），tests/test_server.py 1 个；E2E 新增一步（假模型提申请 → 卡片 → 贴 Token → 同意 → 设置里拿掉）。
+- **限制**：只支持 OAuth 网页登录的远程服务（例如 Notion 官方的远程版）现在接不了，她会改用平台的本地包 + Token；下一步可以加“点一下登录”。
+- **没在他电脑上验证。**
+

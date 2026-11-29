@@ -123,6 +123,12 @@ MemoryService（协议）
   （GitHub：`GET https://api.github.com/user`，401/403 直接说 Token 不对）→ 存进 `.env`（`GITHUB_PERSONAL_ACCESS_TOKEN`）；`mcp.json` 里只写
   `Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}`。拿掉时 Token 从 `.env` 删掉。外网的远程服务走远黛检测到的代理（`NET.route`）；
   连接时记下最后一次 HTTP 错误码，401/403/网络不通各说各的（MCP 库只说“服务返回了错误”）。以后加别的平台（Notion……）照这个写法加一项即可。
+- 她自己接任何平台（#102，`platforms.py`）：工具 `connect_platform` / `platform_status` / `disconnect_platform`。她先找平台官方的 MCP
+  说明，写好这一个服务的配置（Token 一律 `${变量}`）和每个 Token 的 label / 去哪拿 / 步骤，提出申请；对话框上面弹出卡片（会连哪个网站 /
+  运行什么程序、贴 Token 的密码框），他点“同意并接入”才写进 `mcp.json`，Token 进 `.env`，不经过聊天。安全规则：配置里只能引用这次申请
+  新声明的变量，且变量名不能是 `.env` / 环境里已有的（防止把他的模型 Key 塞进别的网站）；直接写了 Token 的配置拒收；不能覆盖他自己的或
+  “给她加本事”的服务；要运行程序的需要“允许执行系统命令”；Windows Hello 开着时同意要确认。`npx` / `uvx` 不在时同意那一下自动装。
+  结果下一句话时附在“此刻的背景”里告诉她一次。记录在 `data/platforms.json`（`asks` + `owned`）。只支持 OAuth 网页登录的远程服务暂时接不了。
 - 选型理由（按“效果优先”）：Agent Skills 与 MCP 是目前跨厂商通用的开放标准，生态里现成的技能和服务最多，且都与模型无关；没有更好的替代方案。
 
 #### 5.1.1 Skills（P5，2026-11-23）

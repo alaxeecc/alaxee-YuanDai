@@ -7,6 +7,7 @@ python tests/e2e/fake_model.py <端口>
   - “连接测试” → 回复“你好”
   - 消息里有“读文件” → 调用 read_file 读 hello.txt
   - 消息里有“加法” → 调用 MCP 工具 demo__add(2, 3)
+  - 消息里有“接上示例平台” → 调用 connect_platform（她自己接平台，界面弹出卡片）
   - 消息里有“截个图” → 调用 MCP 工具 demo__viewport-shot（像 UE 那样把图片当 base64 文字返回）
   - 消息里有“慢任务” → 等 2 秒再调用 read_file（用来测试“停止”和“继续”）
   - 回答末尾写着是哪个模型做的（用来测“按任务选模型”：多步骤任务换成复杂任务的模型）
@@ -236,6 +237,12 @@ class Handler(BaseHTTPRequestHandler):
             msg = {"role": "assistant", "content": LONG_ANSWER}
         elif "加法" in said:
             msg = self._call("demo__add", {"a": 2, "b": 3})
+        elif "接上示例平台" in said:     # 她自己接平台（platforms.py）：提申请，界面弹卡片
+            msg = self._call("connect_platform", {
+                "name": "example", "title": "示例平台", "gives": "能在示例平台上办事",
+                "config": {"url": "https://mcp.example.invalid/mcp", "headers": {"Authorization": "Bearer ${EXAMPLE_PLATFORM_TOKEN}"}},
+                "secrets": [{"env": "EXAMPLE_PLATFORM_TOKEN", "label": "示例 Token", "url": "https://example.com/tokens",
+                             "steps": "登录后点“生成 Token”，复制下来"}]})
         elif "截个图" in said:
             msg = self._call("demo__viewport-shot", {})
         elif "〔他随这句话发来的文件" in said:   # 他发来的文件（documents.py）：看得到转好的文字

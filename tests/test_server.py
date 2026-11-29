@@ -865,6 +865,31 @@ def test_github_account_token_is_checked_saved_and_forgotten(env, monkeypatch):
     assert not next(x for x in r["items"] if x["id"] == "github")["added"]
 
 
+def test_platform_asks_card_flow(env, monkeypatch):
+    """她提申请 → /api/platforms 里有卡片 → 他贴 Token 同意（Token 进 .env）→ 设置里能拿掉。"""
+    from yuandai.config import read_env_file
+    c, st = env["client"], env["state"]
+    assert c.get("/api/platforms").json() == {"asks": [], "owned": []}
+    assert save(c, env["work"]).status_code == 200
+    monkeypatch.setattr(st.extensions.mcp, "reload", lambda wait=False: None)
+    spec = {"url": "https://mcp.example.com/mcp", "headers": {"Authorization": "Bearer ${EXAMPLE_TOKEN}"}}
+    st.agent.platforms.propose("example", "Example", spec, [{"env": "EXAMPLE_TOKEN", "label": "Example Token",
+                                                          "url": "https://example.com/t", "steps": "点生成"}], "做事")
+    [ask] = c.get("/api/platforms").json()["asks"]
+    assert ask["url"] == "https://mcp.example.com/mcp" and ask["secrets"][0]["label"] == "Example Token"
+    r = c.post(f"/api/platforms/{ask['id']}/approve", json={"secrets": {}})
+    assert r.status_code == 400 and "先在卡片里贴" in r.json()["detail"]
+    r = c.post(f"/api/platforms/{ask['id']}/approve", json={"secrets": {"EXAMPLE_TOKEN": "tok_example_123"}}).json()
+    assert r["asks"] == [] and r["owned"][0]["name"] == "example"
+    assert read_env_file(env["tmp"] / ".env")["EXAMPLE_TOKEN"] == "tok_example_123"
+    assert "tok_example_123" not in st.extensions.mcp.config_path.read_text(encoding="utf-8")
+    assert c.post(f"/api/platforms/{ask['id']}/approve", json={}).status_code == 404
+    assert c.post(f"/api/platforms/{ask['id']}/reject").status_code == 404
+    r = c.post("/api/platforms/owned/example/remove").json()
+    assert r["ok"] and r["owned"] == [] and "EXAMPLE_TOKEN" not in read_env_file(env["tmp"] / ".env")
+    assert c.post("/api/platforms/owned/nope/remove").status_code == 404
+
+
 def test_webpage_matches_the_running_backend(env, monkeypatch):
     """更新了文件但还没重启：网页仍用启动时那一份（和后台配套），不会“新网页 + 旧后台”对不上。"""
     import yuandai.server as srv

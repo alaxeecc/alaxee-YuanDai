@@ -87,7 +87,7 @@ function renderMarkdown(src) {
 // 设置页两层分栏：上面一排是大类（模型与花费、声音……），下面是这一类里的几页；一次只看一页，不用长长地往下翻。
 // 记住上次看的是哪一页
 const SET_TAB_KEY = "yuandai-settings-tab";
-const TAB_LOADERS = { ext: () => { loadExtensions(true); loadCatalog(); }, evals: () => loadEvals(), brain: () => loadBrain(), network: () => loadNetwork() };
+const TAB_LOADERS = { ext: () => { loadExtensions(true); loadCatalog(); loadPlatforms(); }, evals: () => loadEvals(), brain: () => loadBrain(), network: () => loadNetwork() };
 function showSettingsTab(tab) {
   const tabs = [...document.querySelectorAll(".set-tab")];
   if (!tabs.some((b) => b.dataset.tab === tab)) tab = "model";
@@ -1000,7 +1000,7 @@ async function streamTurn(url, body, turn) {
   } finally {
     setRunning(false);
     $("#input").focus();
-    loadChats(); refreshCostLine(); loadTaskBadge();
+    loadChats(); refreshCostLine(); loadTaskBadge(); loadPlatforms();
     // 她回话时他补充的、她还没来得及看的：接着发给她（被停下 / 没答成的，连原来那句一起，不然她不知道在补充什么）
     const more = [...(turn.unread || []), ...addedLater];
     addedLater = [];
@@ -1759,6 +1759,124 @@ function renderCatalog(c) {
     list.append(card);
   }
 }
+// ---------- 她请你接入的平台（platforms.py）：对话框下面的卡片 + 设置里的列表 ----------
+function hostOf(url) { try { return new URL(url).host; } catch (_) { return url; } }
+function renderPlatforms(p) {
+  const box = $("#platform-asks");
+  box.innerHTML = "";
+  box.hidden = !p.asks.length;
+  for (const a of p.asks) {
+    const card = el("div", "platform-ask");
+    card.dataset.id = a.id;
+    const top = el("div", "pa-top");
+    top.append(el("b", "", `她想${a.update ? "重新" : ""}接入 ${a.title}`));
+    if (a.source) {
+      const src = el("a", "pa-src", "她参考的说明 ↗");
+      src.href = a.source; src.target = "_blank"; src.rel = "noopener";
+      top.append(src);
+    }
+    card.append(top);
+    if (a.gives) card.append(el("p", "pa-gives", a.gives));
+    card.append(el("p", "pa-what", a.url ? `会连到：${hostOf(a.url)}` : `会在你电脑上运行：${a.command}`));
+    const inputs = {};
+    for (const s of a.secrets) {
+      const row = el("div", "pa-secret");
+      const head = el("div", "pa-secret-head");
+      head.append(el("span", "", s.label));
+      if (s.url) {
+        const go = el("a", "ghost small", `去拿 ${s.label} ↗`);
+        go.href = s.url; go.target = "_blank"; go.rel = "noopener";
+        head.append(go);
+      }
+      row.append(head);
+      if (s.steps) row.append(el("p", "cat-steps", s.steps));
+      const inp = el("input");
+      inp.type = "password"; inp.autocomplete = "off"; inp.spellcheck = false;
+      inp.placeholder = s.saved ? `已保存；要换就粘贴新的` : `把 ${s.label} 粘贴到这里（只存在这台电脑上，她看不到）`;
+      inputs[s.env] = inp;
+      row.append(inp);
+      card.append(row);
+    }
+    const foot = el("div", "pa-foot");
+    const no = el("button", "ghost small", "不要");
+    no.type = "button";
+    no.addEventListener("click", () => platformCall(`/api/platforms/${a.id}/reject`, {}, no, "…"));
+    const yes = el("button", "primary small", "同意并接入");
+    yes.type = "button";
+    yes.addEventListener("click", () => {
+      const missing = a.secrets.find((s) => !s.saved && !inputs[s.env].value.trim());
+      if (missing) { inputs[missing.env].focus(); return toast(`先粘贴 ${missing.label}`, true); }
+      const secrets = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value.trim()]).filter(([, v]) => v));
+      platformCall(`/api/platforms/${a.id}/approve`, { secrets }, yes, "正在接入…", a.title);
+    });
+    foot.append(no, yes);
+    card.append(foot);
+    box.append(card);
+  }
+  const list = $("#platform-owned");
+  if (!list) return;
+  list.innerHTML = "";
+  if (!p.owned.length) list.append(el("p", "hint", "还没有。"));
+  for (const o of p.owned) {
+    const row = el("div", "memory");
+    const body = el("div", "m-body");
+    body.append(el("div", "m-content", `${o.title}（${o.name}）`));
+    const [label, cls] = MCP_STATUS[o.status] || ["不在配置里", ""];
+    const meta = el("div", "m-meta");
+    meta.append(el("span", "badge " + cls, label));
+    if (o.status === "connected") meta.append(el("span", "", `${o.tools} 个工具`));
+    body.append(meta);
+    if (o.error) body.append(el("div", "hint err", o.error));
+    row.append(body);
+    const rm = el("button", "ghost small", "拿掉");
+    rm.type = "button";
+    rm.addEventListener("click", () => {
+      if (!confirm(`拿掉 ${o.title}？她就不能再用它了，保存的 Token 也会从这台电脑上删掉。`)) return;
+      platformCall(`/api/platforms/owned/${encodeURIComponent(o.name)}/remove`, {}, rm, "正在拿掉…");
+    });
+    row.append(rm);
+    list.append(row);
+  }
+}
+async function loadPlatforms() {
+  try { renderPlatforms(await api("/api/platforms")); } catch (_) { /* 下次再说 */ }
+}
+async function platformCall(url, body, btn, busyText, title) {
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = busyText;
+  try {
+    const r = await api(url, body);
+    renderPlatforms(r);
+    const out = $("#platform-result");
+    if (out) { out.textContent = r.message || ""; out.className = "hint " + (r.ok ? "ok" : "err"); }
+    toast(r.message || "好了", r.ok === false);
+    if (title && !running) {           // 接好了：一键让她接着做（不替他说话，他点了才发）
+      const box = $("#platform-asks");
+      const done = el("div", "platform-ask done");
+      done.append(el("p", "", r.message));
+      const go = el("button", "primary small", "让她接着做");
+      go.type = "button";
+      go.addEventListener("click", () => { done.remove(); box.hidden = !box.children.length; send(`${title} 接好了，你接着做吧`); });
+      const x = el("button", "ghost small", "知道了");
+      x.type = "button";
+      x.addEventListener("click", () => { done.remove(); box.hidden = !box.children.length; });
+      const foot = el("div", "pa-foot");
+      foot.append(x, go);
+      done.append(foot);
+      box.append(done); box.hidden = false;
+    }
+    loadExtensions(false);
+  } catch (e) {
+    toast(e.message, true);
+    btn.disabled = false; btn.textContent = label;
+    const card = btn.closest(".platform-ask");
+    if (card) {
+      card.querySelector(".cat-error")?.remove();
+      card.insertBefore(el("p", "hint err cat-error", e.message), card.querySelector(".pa-foot"));
+    }
+  }
+}
+
 async function loadCatalog() {
   try { renderCatalog(await api("/api/ext/catalog")); } catch (e) { $("#catalog-result").textContent = e.message; }
 }
@@ -2525,7 +2643,7 @@ function onVoiceEvent(ev) {
   if (!voice.turn) voice.turn = addAssistant();
   setThinking(voice.turn, ev.type !== "done");
   handleEvent(voice.turn, ev);
-  if (ev.type === "done") voice.turn = null;
+  if (ev.type === "done") { voice.turn = null; loadPlatforms(); }
 }
 
 function waitIceGathering(pc, ms) {
@@ -3760,7 +3878,7 @@ setInterval(() => { if (document.visibilityState === "visible" && !running) load
   };
   checkStale();
   const ok = await step("远黛的状态", loadState);
-  loadPresence(); loadTaskBadge();
+  loadPresence(); loadTaskBadge(); loadPlatforms();
   step("以前的对话列表", loadChats);
   await step("这次对话", loadHistory);
   pollFeed();
