@@ -1202,6 +1202,7 @@ class LocalBrain:
         self._pending_fix = ""                   # 等她说完这句再换的设置
         self.selftest: dict = {}                 # 最近一次自检
         self.switched = ""                       # 上一个模型为什么用不了、换成了哪个（设置页看）
+        self.repick_why = ""                     # 这次开模型没接着用上次那个的原因（_repick_why）
         self.memory_note = ""                    # 运行中显存不够过（设置页看）
         self.vram: dict = {}                     # 上次开的时候显卡总共 / 空着多少 GB
         self.placement: dict = {}                # 这次开的模型实际放在哪（引擎自己写的，load_report）
@@ -1517,9 +1518,8 @@ class LocalBrain:
                 self._save_state()
                 return {"path": str(p), "name": p.name, "source": f"{f['app']} 正在用的", **read_gguf(p)}
         last = self._state.get("model")
-        if (last and Path(last).is_file() and str(Path(last)).lower() not in ex
-                and self._state.get("pick_v") == PICK_V and not self.why_bad({"path": last, **read_gguf(Path(last))})
-                and not self._slow_and_replaceable(last) and not self._no_room(last)):
+        self.repick_why = self._repick_why(last, ex)
+        if last and not self.repick_why:            # 能接着用（_repick_why 里一条条看过了）
             self._scan_bg()                          # 设置页要列出电脑上所有模型：后台找
             return {"path": last, "name": Path(last).name, "source": "她挑的", **read_gguf(Path(last))}
         self._scan()
@@ -1531,6 +1531,38 @@ class LocalBrain:
             self._save_state()
             return {**best, "source": "她在电脑上找到的（你等得起的里面能力最强的）"}
         return {}
+
+    def _repick_why(self, last: str | None, ex: set) -> str:
+        """上次用的模型这次为什么不接着用（换了要在“你不在时她做的”里说一声，不然那里最后一条还是“换成它了”，
+        他看到的却是别的模型——11/29 设置页写着“试了模型 Qwen3-4B… 换成它了”，其实早就换回 27B 了）。空 = 接着用。"""
+        if not last:
+            return ""
+        p = Path(last)
+        if not p.is_file():
+            return "文件找不到了"
+        if str(p).lower() in ex:
+            return "你把它排除了"
+        if self._state.get("pick_v") != PICK_V:
+            return "挑模型的规则改了，重新挑了一次（比如不再为了快换成弱得多的模型）"
+        try:
+            bad = self.why_bad({"path": last, **read_gguf(p)})
+        except Exception:  # noqa: BLE001
+            bad = "读不了"
+        if bad:
+            return f"它用不了（{bad}）"
+        if self._slow_and_replaceable(last):
+            return "实测太慢，他等不起，有更合适的"
+        if self._no_room(last):
+            return "现在内存放不下它（别的程序占着），会慢得等不起"
+        return ""
+
+    def _note_repick(self, before: str | None) -> None:
+        """开模型时用的不是上次那个：记一条（说清楚换回了哪个、为什么）。"""
+        now = self.model.get("path")
+        if not before or not now or str(Path(before)).lower() == str(Path(now)).lower():
+            return
+        why = self.repick_why or self.model.get("source") or ""
+        self.away(f"没接着用 {Path(before).name}，现在用的是 {self.model.get('name') or Path(now).name}" + (f"：{why}" if why else ""))
 
     def _no_room(self, path: str) -> float:
         """上次挑的现在放不下内存（别的程序占着），一部分要从硬盘读，而且按现在的情况估一句要比他能等的久得多：
@@ -1834,7 +1866,10 @@ class LocalBrain:
                 return False
         if not self.model.get("path") or (self.conf().gguf and self.model.get("path") != self.conf().gguf):
             self.note = "正在找模型文件"
+            before = self._state.get("model")
+            self.repick_why = ""
             self.model = self.choose_model()
+            self._note_repick(before)
             if not self.model.get("path"):
                 rec = recommend(self.hardware())
                 self.status, self.note = FAILED, ""
@@ -2666,8 +2701,11 @@ class LocalBrain:
                 top = pick_model(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok(), work=self.work())
                 better = bool(top and str(Path(top["path"])).lower() == str(Path(cand["path"])).lower()
                               and real["turn"] <= self.wait_ok())
+            was = prev.get("name") or Path(prev.get("path") or "?").name
+            was_turn = f"一句约 {float(prev_real['turn']):.0f} 秒" if prev_real.get("turn") else ""
             self.away(f"试了模型 {name}：" + (f"每秒写 {real['write']:.0f} 字，一句约 {real['turn']:.0f} 秒，"
-                                            + ("换成它了" if better else "不如原来的，换回去了") if real else "开不起来，换回去了"))
+                                            + (f"换成它了（原来的 {was}" + (f" {was_turn}" if was_turn else "") + "）" if better
+                                               else f"不如原来的，换回 {was} 了") if real else f"开不起来，换回 {was} 了"))
             if better:
                 self._state["model"], self._state["pick_v"] = cand["path"], PICK_V
                 self._save_state()

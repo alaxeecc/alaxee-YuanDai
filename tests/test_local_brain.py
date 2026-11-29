@@ -1647,7 +1647,7 @@ def test_she_never_swaps_a_usable_model_for_a_much_weaker_one(env):
     assert b.downgrade(cand)                                              # 27B 他等得起：换 4B 就是换笨
     assert b.try_model(cand, urgent=True) is False                        # 就算真去试了、快很多，也换回来
     assert b.model["path"] == str(dense) and b.status == lb.READY
-    assert "不如原来的，换回去了" in " ".join(e["what"] for e in b.info()["away"])
+    assert "不如原来的，换回" in " ".join(e["what"] for e in b.info()["away"])
     # 规则管不了时请教的“医生”说换 4B：也不换
     assert b._apply({"do": "switch_model", "path": str(small)}).startswith("没换")
     # 27B 慢得他等不起（一句 3 分钟）：这时换个快的才说得过去
@@ -1664,6 +1664,15 @@ def test_an_old_weak_pick_is_dropped_on_the_next_start(env):
     b._state = {"model": str(small), "pick_v": 3}                          # 上一版规则留下的 4B
     b.tick()
     assert b.model["path"] == str(dense)
+    # 设置页“你不在时她做的”：最后一条不能还是“试了模型 Qwen3-4B… 换成它了”，要说清楚换回了哪个、为什么
+    last = b._state["away"][-1]["what"]
+    assert "没接着用 Qwen3-4B-Instruct-2507-Q4_K_M.gguf" in last and dense.name in last and "规则改了" in last
+    # 接着用上次那个时不记
+    n = len(b._state["away"])
+    b.stop()
+    b.model = {}
+    b.tick()
+    assert b.model["path"] == str(dense) and len(b._state["away"]) == n
 
 
 def test_thinking_leaves_room_and_real_chat_turns_are_recorded(env):
