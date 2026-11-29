@@ -370,6 +370,10 @@ class AppState:
         self.agent.stickers = Stickers(settings.data_dir / "stickers")
         self.agent.voice_ready = self.voice_note_ready
         self.agent.voice_note = self.voice_note
+        # 画画（painter.py）：硅基流动 Kolors，和语音识别同一个 Key
+        from .painter import Painter
+        self.agent.painter = Painter(self.env_values, settings.data_dir / "media",
+                                     transport=getattr(self, "paint_transport", None))
         if session_id:
             self.agent.session_id = session_id
         self.agent._history.extend(history)
@@ -1333,6 +1337,12 @@ def away_text(secs: float) -> str:
 
 
 # ---------------------------------------------------------------- 请求格式
+
+class PaintIn(BaseModel):
+    """设置里试画一张（painter.py）。"""
+    prompt: str = Field("", max_length=900)
+    size: str = "square"
+
 
 class PlatformApproveIn(BaseModel):
     secrets: dict[str, str] = {}      # {变量名: 他贴的 Token}
@@ -2695,6 +2705,24 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.get("/api/voice")
     def voice_info():
         return _voice_info()
+
+    # ---------- 画画（painter.py）：设置里看看能不能画、试画一张 ----------
+    @app.get("/api/paint")
+    def paint_info():
+        p = st.agent.painter
+        return p.status() if p is not None else {"ready": False}
+
+    @app.post("/api/paint/test")
+    def paint_test(body: PaintIn):
+        from .painter import PaintError
+        p = st.agent.painter
+        if p is None:
+            raise HTTPException(400, "现在不能画图")
+        try:
+            got = p.draw(body.prompt.strip() or "一只趴在窗台上晒太阳的橘猫，午后阳光，柔和的水彩画风格", body.size)
+        except PaintError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, **got}
 
     @app.post("/api/voice/settings")
     def voice_save(body: VoiceIn):
