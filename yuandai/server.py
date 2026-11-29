@@ -379,6 +379,7 @@ class AppState:
             self.patience = Patience(settings.data_dir / "patience.json")
             self.brain.patience_fn = lambda: self.patience.seconds("chat")
             self.brain.advisor = self.brain_advisor
+            self.brain.away_for = self.idle_for                  # 他多久没说话了：设置页说还要等多久她才试
             from . import models as models_mod
             models_mod.local_trouble = self.brain.handle_trouble   # 本机大脑显存不够：让它多留显存重开，再问一次
             models_mod.think_cap = self.brain.think_cap            # 本机大脑写得慢：聊天少想 / 不想

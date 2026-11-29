@@ -1572,3 +1572,48 @@ def test_after_shutdown_nothing_starts_the_model_again(env):
     b.start(wait=True)                                                    # 还在试速度的后台线程想再开：开不了
     assert len(popen.calls) == 1 and b.proc is None
     assert lb.kill_with_us(proc) is False                                 # 假进程 / 不是 Windows：什么都不做
+
+
+# ---------------------------------------------------------------- #79 他不在时她接着找最优解，做了什么 / 为什么没做都看得到
+def test_she_keeps_a_stronger_model_he_can_still_wait_for(env):
+    dense, moe = two_models(env)
+    b, h, popen = make(env, speed=by_model("27B", slow_tg=12.0, fast_tg=20.0))
+    b._state = {"model": str(moe), "pick_v": lb.PICK_V}                    # 以前挑的是 MoE
+    b.tick()
+    assert b.model["path"] == str(moe)
+    h["idle"] = True
+    for _ in range(3):
+        b.tick()
+    # 27B 慢一些（一句约 29 秒），但他等得起（40 秒）、又更聪明：留下
+    assert b.model["path"] == str(dense) and b.status == lb.READY
+    away = " ".join(e["what"] for e in b.info()["away"])
+    assert "试了模型" in away and "换成它了" in away and "试了设置" in away
+
+
+def test_a_new_round_when_the_free_vram_changes(env):
+    b, h, popen = make(env)
+    b.tick()
+    h["idle"] = True
+    b.tick()
+    assert b.tuned()
+    n = len(popen.calls)
+    b.tick()
+    assert len(popen.calls) == n and "都试过了" in b.info()["idle_why"]      # 没事做也说清楚为什么
+    b._rec()["vram_free"] = b.vram["free"] - 4.0                          # 上一轮试的时候 UE 开着
+    assert not b.tuned()
+    b.tick()
+    assert len(popen.calls) > n and b.tuned()
+    assert any("重新试一轮" in e["what"] and "空着的显存变了" in e["what"] for e in b._state["away"])
+
+
+def test_the_page_says_why_she_is_not_trying_yet(env):
+    b, h, popen = make(env)
+    b.away_for = lambda: 120.0
+    b.tick()
+    b.tick()
+    assert "2 分钟前还在说话" in b.info()["idle_why"]
+    heavy = Heavy()
+    heavy.name = "UE5"
+    b.heavy = heavy
+    b.tick()
+    assert "UE5 开着" in b.info()["idle_why"]

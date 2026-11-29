@@ -3614,6 +3614,14 @@ function renderBrain(b) {
     : "（还没学到，先按一般人估；你按停止、催她、嫌慢，她都会记下来调整）")));
   if (b.think_cap === 0) facts.append(brainFact("思考", "这个模型答一句已经快用完你能等的时间了，聊天时她不先想，直接答"));
   else if (b.think_cap) facts.append(brainFact("思考", `聊天时最多想约 ${b.think_cap} 个字（你能等的时间减去答话要的时间）`));
+  // 你不在时她做了什么；什么都没试的话，为什么
+  const away = (b.away || []).slice().reverse();
+  if (away.length) {
+    facts.append(brainFact("你不在时她做的", away.slice(0, 6).map(e =>
+      `${new Date(e.at * 1000).toLocaleString([], {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"})} ${e.what}`).join("；")));
+  }
+  if (b.tuning && b.note) facts.append(brainFact("正在试", b.note));
+  else if (b.idle_why) facts.append(brainFact(away.length ? "现在没在试" : "还没试", b.idle_why));
   const ad = b.advice;
   if (ad && (ad.diagnosis || (ad.results || []).length)) {
     const when = ad.at ? new Date(ad.at * 1000).toLocaleString() : "";
