@@ -193,6 +193,26 @@ class Profile:
         return "·".join(parts)
 
 
+REREAD_MIN = 1500          # 一句里有一次新读了这么多词以上 = 前面有一大段没接上（不是只读了新说的那句）
+REREAD_KEEP = 20           # 记最近多少句
+REREAD_WHY = {
+    "window": "前面的对话变了（对话太长，窗口往后跳 / 早前的话换成笔记 / 附的背景太多拿掉一些）",
+    "system": "她的系统说明变了（心得、技能、能发的东西、日期……有变化）",
+    "last": "上一次发的最后一条变了",
+    "other": "中间插了别的事（检查、看图……），把聊天读过的挤掉了",
+    "first": "开远黛后的第一句（没有读过的可以接着用）",
+}
+
+
+def reread_text(turns: int, by: dict) -> str:
+    """“最近 20 句里 5 句要重读一大段：窗口往后跳 3 次、…”（设置页、医生看）。"""
+    n = sum(by.values())
+    if not n:
+        return f"最近 {turns} 句前面读过的都接着用了，每句只读新说的"
+    parts = [f"{REREAD_WHY.get(k, k)} {v} 次" for k, v in sorted(by.items(), key=lambda kv: -kv[1])]
+    return f"最近 {turns} 句里 {n} 句要重读一大段：" + "；".join(parts)
+
+
 def as_profile(d: dict) -> Profile:
     """state.json 里记的设置（旧版本记的可能少几项、多几项）。"""
     names = set(Profile.__dataclass_fields__)
@@ -2496,11 +2516,20 @@ class LocalBrain:
                "longest": rec.get("chat_max")}
         if rec.get("chat_read_s") is not None:
             out.update({k: rec.get(f"chat_{k}") for k in ("read_s", "write_s", "other_s", "read_n", "cache_n", "write_n")})
+        rr = rec.get("rereads") or []
+        if rr:
+            big = [r for r in rr if r[0]]
+            by: dict = {}
+            for r in big:
+                by[r[0]] = by.get(r[0], 0) + 1
+            out["reread"] = {"turns": len(rr), "big": len(big), "by": by,
+                             "big_read": round(sum(r[1] for r in big) / len(big)) if big else 0,
+                             "say": reread_text(len(rr), by)}
         return out
 
     def turn_begin(self) -> None:
         """他发了一句：从这里开始记模型这一句新读了多少、写了多少（note_timings 一次次加上）。"""
-        self._acc = {"read_n": 0, "read_ms": 0.0, "write_n": 0, "write_ms": 0.0, "cache_n": 0, "calls": 0}
+        self._acc = {"read_n": 0, "read_ms": 0.0, "write_n": 0, "write_ms": 0.0, "cache_n": 0, "calls": 0, "big": None}
 
     def note_timings(self, t: dict) -> None:
         """本机大脑答完一次（models 交来的 llama.cpp timings）。只记聊天这一句的（后台的事在她回答时会等着，不混进来）。"""
@@ -2514,6 +2543,9 @@ class LocalBrain:
             acc["write_ms"] += float(t.get("predicted_ms") or 0)
             acc["cache_n"] = max(acc["cache_n"], int(t.get("cache_n") or 0))
             acc["calls"] += 1
+            n = int(t.get("prompt_n") or 0)
+            if "changed" in t and (acc.get("big") is None or n > acc["big"][1]):
+                acc["big"] = [str(t.get("changed") or ""), n]   # 这一句里新读得最多的那次：前面为什么接不上
         except (TypeError, ValueError):
             pass
 
@@ -2554,6 +2586,13 @@ class LocalBrain:
             rec["chat_read_n"] = ema(rec.get("chat_read_n"), acc["read_n"])
             rec["chat_cache_n"] = ema(rec.get("chat_cache_n"), acc["cache_n"])
             rec["chat_write_n"] = ema(rec.get("chat_write_n"), acc["write_n"])
+            big = acc.get("big")
+            if big is not None:
+                # 新读了一大段：记下为什么（前面哪里变了）；读得不多 = 接着用了
+                why = big[0] if big[1] >= REREAD_MIN else ""
+                rr = rec.setdefault("rereads", [])
+                rr.append([why, int(big[1]), int(acc["cache_n"])])
+                del rr[:-REREAD_KEEP]
             w = self._state.setdefault("work", {})
             w["read"] = ema(w.get("read"), acc["read_n"])
             if not thought:                     # 先想的那句写得多：思考另有上限，这里只学不想时一句写多少

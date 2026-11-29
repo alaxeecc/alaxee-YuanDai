@@ -1890,9 +1890,9 @@ def test_the_brain_hears_how_much_each_answer_read_and_wrote():
     try:
         s = Settings(base_url="http://127.0.0.1:8091/v1", model="yuandai-brain", api_key="x")
         c = OpenAICompatibleClient(s, transport=httpx.MockTransport(handler))
-        out = m.chat_with(c, [{"role": "user", "content": "hi"}], None, lambda t: None)
+        out = m.foreground_turn(lambda: m.chat_with(c, [{"role": "user", "content": "hi"}], None, lambda t: None))
         assert out["content"] == "好" and "_timings" not in out
-        assert got and got[0]["prompt_n"] == 12000
+        assert got and got[0]["prompt_n"] == 12000 and got[0]["changed"] in m.CHANGED   # 也说前面哪里变了
         s2 = Settings(base_url="https://api.deepseek.com/v1", model="deepseek-chat", api_key="x")
         m.chat_with(OpenAICompatibleClient(s2, transport=httpx.MockTransport(handler)), [{"role": "user", "content": "hi"}],
                     None, lambda t: None)
@@ -1999,3 +1999,41 @@ def test_a_model_partly_in_ram_also_tries_fewer_cpu_threads(env):
     # 整个放进显卡时不试（CPU 不用算模型）
     b.placement = {**b.placement, "cpu_gb": 0.0}
     assert not any(p.threads for p in b.tune_candidates(lb.Profile()))
+
+
+def test_she_can_tell_why_a_turn_had_to_reread_a_lot():
+    """一句要新读一大段（他那里一句 130 秒）：是系统说明变了、窗口往后跳、还是中间插了别的事——说得出来。"""
+    import yuandai.models as m
+    old = list(m._sent)
+    m._sent.clear()
+    try:
+        sys_ = {"role": "system", "content": "你是远黛。" + "规矩" * 300}
+        a = [sys_, {"role": "user", "content": "早"}]
+        assert m.note_sent(a) == "first"
+        b = a + [{"role": "assistant", "content": "早呀"}, {"role": "user", "content": "猫呢"}]
+        assert m.note_sent(b) == ""                                        # 只在后面加：前面都接着用
+        c = [sys_, {"role": "user", "content": "猫呢"}, {"role": "assistant", "content": "在睡"}]
+        assert m.note_sent(c) == "window"                                  # 前面的对话变了（窗口往后跳）
+        d = [{**sys_, "content": sys_["content"] + "\n新学的心得"}, *c[1:]]
+        assert m.note_sent(d) == "system"
+        assert m.note_sent([{"role": "user", "content": "检查一下这个回答对不对：……"}]) == "other"
+    finally:
+        m._sent[:] = old
+
+
+def test_the_settings_page_says_how_often_she_had_to_reread(env):
+    b, h, popen = make(env)
+    b.tick()
+    for why, n in [("", 300), ("window", 12000), ("", 250), ("", 400), ("window", 13000), ("system", 9000)]:
+        b.turn_begin()
+        b.note_timings({"cache_n": 8000, "prompt_n": n, "prompt_ms": n / 0.19, "predicted_n": 100, "predicted_ms": 12000.0,
+                        "changed": why})
+        b.note_timings({"cache_n": 8000 + n, "prompt_n": 30, "prompt_ms": 150.0, "predicted_n": 50, "predicted_ms": 6000.0,
+                        "changed": ""})                                    # 同一句里用工具后又问一次：只在后面加
+        b.note_turn(40.0)
+    rr = b.chat_turns()["reread"]
+    assert rr["turns"] == 6 and rr["big"] == 3 and rr["by"] == {"window": 2, "system": 1}
+    assert rr["big_read"] == round((12000 + 13000 + 9000) / 3)
+    assert "最近 6 句里 3 句要重读一大段" in rr["say"] and "窗口往后跳" in rr["say"] and "系统说明变了" in rr["say"]
+    from yuandai.brain_doctor import report
+    assert "前面读过的接不接得上" in report(b, "慢")
