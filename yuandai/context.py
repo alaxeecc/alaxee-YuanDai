@@ -22,8 +22,21 @@ DEFAULT_CLOUD = 160_000    # 字符；云端模型一般能读 128k token 以上
 DEFAULT_LOCAL = 48_000     # 本机模型常开 16k–32k token 的上下文，而且读长开头很慢
 
 
+# 远黛自己的本机大脑按实测读的速度给的上限（local_brain.context_chars；None = 按默认）
+local_budget = None
+
+
 def default_budget(llm) -> int:
-    return DEFAULT_LOCAL if getattr(llm, "local", False) else DEFAULT_CLOUD
+    if not getattr(llm, "local", False):
+        return DEFAULT_CLOUD
+    if local_budget is not None and getattr(getattr(llm, "settings", None), "model", "") == "yuandai-brain":
+        try:
+            cap = local_budget()
+        except Exception:  # noqa: BLE001
+            cap = None
+        if cap:
+            return min(DEFAULT_LOCAL, int(cap))       # 读得慢的电脑：少带点，新读一遍不用好几分钟
+    return DEFAULT_LOCAL
 
 
 def _size(m: dict) -> int:

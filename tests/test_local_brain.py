@@ -1190,3 +1190,123 @@ def test_prompt_reading_progress_reaches_the_caller():
                           lambda: m.chat_with(c, [{"role": "user", "content": "hi"}], None, text.append))
     assert out["content"] == "好" and sent[-1]["return_progress"] is True
     assert got == [(400, 800, 4.0), (800, 800, 8.0)]
+
+
+def test_a_slow_brain_runs_a_single_slot(env):
+    write_gguf(env["model"], mtp=False)                                   # 带 MTP 的本来就只开一路
+    b, h, popen = make(env)
+    b.tick()
+    cmd = popen.calls[-1]
+    assert cmd[cmd.index("-np") + 1] == "2"
+    b._state.setdefault("live", {})[b._live_key(b.model["path"])] = {"write": 7.0, "read": 64.0}
+    assert b.too_slow() and b.trial_target() is None
+    b.tick()                                                              # 太慢、也没别的可换：只开一路重开
+    cmd = popen.calls[-1]
+    assert cmd[cmd.index("-np") + 1] == "1" and "--kv-unified" not in cmd and b.status == lb.READY
+    n = len(popen.calls)
+    b.tick()
+    assert len(popen.calls) == n                                          # 不再反复重开
+    slow = b.info()["slow"]
+    assert slow["next"] == "" and slow["write"] == 7.0 and slow["turn"] > lb.TURN_BAD
+    assert b.context_chars() == 16000                                     # 读得慢：发给它的内容少一点
+
+
+def test_reading_speed_limits_how_much_is_sent(env):
+    from yuandai import context
+    b, h, popen = make(env)
+    b.tick()
+    assert b.context_chars() is None
+    b._state.setdefault("live", {})[b._live_key(b.model["path"])] = {"write": 30.0, "read": 200.0}
+    assert b.context_chars() == 30000
+
+    class L:
+        local = True
+        settings = Settings(base_url="http://127.0.0.1:8091/v1", model="yuandai-brain", api_key="x")
+    old = context.local_budget
+    try:
+        context.local_budget = b.context_chars
+        assert context.default_budget(L()) == 30000
+        L.settings = Settings(base_url="http://127.0.0.1:1234/v1", model="qwen", api_key="x")
+        assert context.default_budget(L()) == context.DEFAULT_LOCAL      # 别的本机程序：不管
+    finally:
+        context.local_budget = old
+
+
+def test_too_slow_turns_thinking_off_even_when_left_to_the_server(monkeypatch):
+    from yuandai import models as m
+    sent = []
+
+    def handler(req):
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "好"}}]})
+    s = Settings(base_url="http://127.0.0.1:8091/v1", model="yuandai-brain", api_key="x")
+    c = OpenAICompatibleClient(s, transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(m, "think_cap", lambda: 0)
+    thinking(None, lambda: c.chat([{"role": "user", "content": "hi"}]))
+    assert sent[-1]["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+def test_thinking_far_past_the_cap_is_cut_and_answered_directly(monkeypatch):
+    from yuandai import models as m
+    sent = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        sent.append(body)
+        if body["chat_template_kwargs"]["enable_thinking"]:
+            lines = [{"choices": [{"delta": {"reasoning_content": "想" * 100}}]} for _ in range(20)]
+        else:
+            lines = [{"choices": [{"delta": {"content": "直接答"}}]}]
+        text = "".join(f"data: {json.dumps(x)}\n\n" for x in lines) + "data: [DONE]\n\n"
+        return httpx.Response(200, text=text, headers={"content-type": "text/event-stream"})
+    s = Settings(base_url="http://127.0.0.1:8091/v1", model="yuandai-brain", api_key="x")
+    c = OpenAICompatibleClient(s, transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(m, "think_cap", lambda: 100)
+    thought = []
+    out = thinking(True, lambda: m.chat_with(c, [{"role": "user", "content": "hi"}], None, None,
+                                             on_reasoning=thought.append))
+    assert out["content"] == "直接答" and sent[0]["thinking_budget_tokens"] == 100
+    assert len(sent) == 2 and "thinking_budget_tokens" not in sent[1]
+    assert 500 <= sum(len(t) for t in thought) <= 700                    # 停在上限附近，没想完 2000 字
+
+
+def test_background_requests_wait_until_she_has_answered():
+    import threading
+    from yuandai import models as m
+    order = []
+
+    def handler(req):
+        order.append(json.loads(req.content)["messages"][0]["content"])
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "好"}}]})
+    s = Settings(base_url="http://127.0.0.1:8091/v1", model="yuandai-brain", api_key="x")
+    c = OpenAICompatibleClient(s, transport=httpx.MockTransport(handler))
+    started = threading.Event()
+
+    def turn():
+        started.set()
+        time.sleep(0.6)
+        c.chat([{"role": "user", "content": "聊天"}])                      # 同一轮里的请求：不用等
+        order.append("答完")
+
+    t = threading.Thread(target=lambda: m.foreground_turn(turn))
+    t.start()
+    started.wait()
+    c.chat([{"role": "user", "content": "整理记忆"}])                      # 后台：等她答完再发
+    t.join()
+    assert order == ["聊天", "答完", "整理记忆"]
+
+
+def test_work_handed_to_another_thread_during_her_turn_does_not_wait_for_itself():
+    from yuandai import models as m
+    from yuandai.agent import wait_for
+    sent = []
+
+    def handler(req):
+        sent.append(1)
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "好"}}]})
+    s = Settings(base_url="http://127.0.0.1:8091/v1", model="yuandai-brain", api_key="x")
+    c = OpenAICompatibleClient(s, transport=httpx.MockTransport(handler))
+    t0 = time.monotonic()
+    how, _ = m.foreground_turn(lambda: wait_for(lambda: c.chat([{"role": "user", "content": "工具里问一下"}]), 30,
+                                                lambda: False))
+    assert how == "ok" and sent and time.monotonic() - t0 < 5

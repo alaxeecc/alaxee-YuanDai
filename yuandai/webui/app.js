@@ -3581,7 +3581,15 @@ function renderBrain(b) {
     facts.append(brainFact("显卡空着", `开模型时空着 ${v.free} GB` + (used >= 1.5 ? `（别的程序占了 ${used} GB，模型放不下的部分只能用 CPU 算，会慢很多）` : "")));
   }
   if (b.engine_build) facts.append(brainFact("引擎", `llama.cpp b${b.engine_build}`));
-  if (b.too_slow) facts.append(brainFact("太慢", "现在这个模型一句话要一分钟左右，她会换个能力够、更快的模型试（不用等你走开）"));
+  if (b.too_slow) {
+    const sl = b.slow || {};
+    const turn = sl.turn ? `一句平常的话约 ${Math.round(sl.turn)} 秒` : "很慢";
+    const did = "她已经：聊天少想或不想、只开一路（后台的事等你们聊完再做，读过的不会被清掉）、发给模型的内容压短一些";
+    const more = sl.others_gb >= 1.5 ? `；关掉占显卡的程序（现在别的程序占了 ${sl.others_gb} GB，比如 UE）能快很多` : "";
+    facts.append(brainFact("太慢", sl.next
+      ? `现在这个模型${turn}，她会换 ${sl.next} 试试（不用等你走开）`
+      : `现在这个模型${turn}，电脑上没有能力够、又更快的模型了。${did}${more}`));
+  }
   if (b.think_cap === 0) facts.append(brainFact("思考", "这个模型写得太慢，聊天时她不先想，直接答"));
   else if (b.think_cap) facts.append(brainFact("思考", `聊天时最多想 ${b.think_cap} 个字（按实测速度约 20 秒）`));
   facts.hidden = !facts.childElementCount;
