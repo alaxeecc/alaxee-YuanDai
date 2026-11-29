@@ -3590,8 +3590,19 @@ function renderBrain(b) {
       ? `现在这个模型${turn}，她会换 ${sl.next} 试试（不用等你走开）`
       : `现在这个模型${turn}，电脑上没有能力够、又更快的模型了。${did}${more}`));
   }
-  if (b.think_cap === 0) facts.append(brainFact("思考", "这个模型写得太慢，聊天时她不先想，直接答"));
-  else if (b.think_cap) facts.append(brainFact("思考", `聊天时最多想 ${b.think_cap} 个字（按实测速度约 20 秒）`));
+  const pa = (b.patience || {}).chat;
+  if (pa) facts.append(brainFact("你能等多久", `聊天约 ${Math.round(pa.seconds)} 秒` + (pa.learned
+    ? `（从你的反应学的：嫌慢 / 按停止 ${pa.impatient} 次，等久了也没说什么 ${pa.quiet_long} 次）`
+    : "（还没学到，先按一般人估；你按停止、催她、嫌慢，她都会记下来调整）")));
+  if (b.think_cap === 0) facts.append(brainFact("思考", "这个模型答一句已经快用完你能等的时间了，聊天时她不先想，直接答"));
+  else if (b.think_cap) facts.append(brainFact("思考", `聊天时最多想约 ${b.think_cap} 个字（你能等的时间减去答话要的时间）`));
+  const ad = b.advice;
+  if (ad && (ad.diagnosis || (ad.results || []).length)) {
+    const when = ad.at ? new Date(ad.at * 1000).toLocaleString() : "";
+    facts.append(brainFact("她自己想的办法", `${when} 遇到：${ad.problem || ""}。她的判断：${ad.diagnosis || "（没想出来）"}`
+      + ((ad.results || []).length ? `。做了：${ad.results.join("；")}` : "")
+      + (ad.tell_him ? `。想跟你说：${ad.tell_him}` : "")));
+  }
   facts.hidden = !facts.childElementCount;
   // 电脑上没有模型：推荐一个（大文件，要他点）
   const rec = b.recommend;

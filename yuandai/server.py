@@ -246,6 +246,9 @@ class AppState:
         self.heavy = usage.HeavyApps(lambda: self.cost()["heavy_apps"])   # UE 开着没有
         # 她自己运行的本机模型（local_brain.py）：跟着远黛开关，UE 开着时让出显卡
         self.brain: lb.LocalBrain | None = None
+        self.patience = None                     # 他能等多久（patience.py，从他的反应学的）
+        self._turn: dict | None = None           # 正在回答的这一轮：什么时候开始、用没用工具、他催没催
+        self._last_turn: dict | None = None
         self.brain_popen = None                  # 测试时换成假的进程（还有下面几个）
         self.brain_runner = self.brain_processes = self.brain_hardware = self.brain_roots = None
         self.brain_transport: httpx.BaseTransport | None = None
@@ -372,6 +375,10 @@ class AppState:
                                        idle=lambda: not self.busy and self.idle_for() >= lb.TUNE_IDLE,
                                        busy=lambda: bool(self.busy), **kw)
             lb.CURRENT = self.brain
+            from .patience import Patience
+            self.patience = Patience(settings.data_dir / "patience.json")
+            self.brain.patience_fn = lambda: self.patience.seconds("chat")
+            self.brain.advisor = self.brain_advisor
             from . import models as models_mod
             models_mod.local_trouble = self.brain.handle_trouble   # 本机大脑显存不够：让它多留显存重开，再问一次
             models_mod.think_cap = self.brain.think_cap            # 本机大脑写得慢：聊天少想 / 不想
@@ -537,6 +544,63 @@ class AppState:
     def note_user(self) -> None:
         if self.sharer is not None:
             self.sharer.note_user()
+
+    # ----- 他能等多久（patience.py）：每一轮记下用了多久、他什么反应
+    def turn_begin(self) -> None:
+        self._turn = {"t0": time.time(), "tools": False, "judged": False}
+
+    def turn_step(self, kind: str) -> None:
+        if self._turn is not None and kind == "tool_call":
+            self._turn["tools"] = True
+
+    def turn_end(self, result=None, interjected: bool = False) -> None:
+        t, self._turn = self._turn, None
+        if t is None or self.patience is None:
+            return
+        secs = time.time() - t["t0"]
+        kind = "task" if (t["tools"] or getattr(result, "tool_calls", 0)) else "chat"
+        if not t["judged"] and not interjected and result is not None and getattr(result, "ok", False):
+            self.patience.observe(kind, secs, "quiet")
+        self._last_turn = {"end": time.time(), "secs": secs, "kind": kind}
+
+    def turn_stopped(self) -> None:
+        """他按了停止。"""
+        t = self._turn
+        if t is not None and self.patience is not None and not t["judged"]:
+            t["judged"] = True
+            self.patience.observe("task" if t["tools"] else "chat", time.time() - t["t0"], "stopped")
+
+    def heard(self, text: str) -> None:
+        """他说了一句话：等的时候催的、刚答完就嫌慢的，记下来（这么久已经太久了）。"""
+        from .patience import sounds_impatient
+        if self.patience is None or not sounds_impatient(text):
+            return
+        t, last = self._turn, self._last_turn
+        if t is not None and not t["judged"]:
+            t["judged"] = True
+            self.patience.observe("task" if t["tools"] else "chat", time.time() - t["t0"], "nudged")
+        elif last is not None and time.time() - last["end"] < 90 and not last.get("judged"):
+            last["judged"] = True
+            self.patience.observe(last["kind"], last["secs"], "nudged")
+
+    def brain_advisor(self, prompt: str) -> str:
+        """本机大脑规则管不了的问题，问谁想办法：设了云端的模型（复杂任务的、后台的、日常的）就用它，没有就问本机大脑自己。"""
+        from .models import is_local_url
+        cands = [getattr(self.agent, "strong_llm", None), self.background, getattr(self.agent, "llm", None)]
+
+        def base(llm) -> str:
+            for _ in range(5):
+                chain = getattr(llm, "chain", None)
+                if not chain:
+                    break
+                llm = chain[0][1]
+            return str(getattr(getattr(llm, "settings", None), "base_url", "") or "")
+        llm = next((c for c in cands if c is not None and base(c) and not is_local_url(base(c))), None) \
+            or getattr(self.agent, "llm", None)
+        if llm is None:
+            raise RuntimeError("没有能用的模型")
+        resp = usage.as_purpose("本机大脑想办法", lambda: llm.chat([{"role": "user", "content": prompt}], None))
+        return str((resp or {}).get("content") or "")
 
     LOCAL_QUIET = 180       # 聊天和后台的事用的是同一台电脑上的模型：他停下来这么久，后台的事才去用模型
 
@@ -1892,6 +1956,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                  == st.brain.url]
         info["used_by"] = uses
         info["thinking"] = s_.thinking
+        info["patience"] = st.patience.info() if st.patience is not None else None
         return info
 
     def _use_brain(local: dict, roles: list[str]) -> None:
@@ -2126,6 +2191,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.post("/api/stop")
     def stop():
+        st.turn_stopped()
         st.stop_event.set()
         return {"ok": True}
 
@@ -2141,8 +2207,11 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         hub = st.world_active()
         if log_input is not None:
             st.note_user()                   # 你说话了：她之前主动说的都算回过了
+            st.heard(log_input)
+        st.turn_begin()
 
         def on_step(step: StepRecord) -> None:
+            st.turn_step(step.kind)
             q.put({"type": step.kind, **step.data})
 
         def run() -> None:
@@ -2154,6 +2223,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                     hub.on_chat_start()          # 屏幕小世界：她放下手上的事，走到屏幕前
             try:
                 result = job(agent, on_step, st.stop_event.is_set)
+                st.turn_end(result)
                 answer = result.answer if result.ok else ""
                 gesture = result.gesture if result.ok else ""
                 if log_input is not None:
@@ -2163,6 +2233,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             except Exception as e:  # noqa: BLE001
                 q.put({"type": "done", "ok": False, "answer": "", "error": f"{type(e).__name__}: {e}"})
             finally:
+                st.turn_end(None)                # 出错了：这一轮不算数
                 with contextlib.suppress(Exception):
                     st.face.chat_done(answer, gesture)
                 if hub is not None:
@@ -2322,8 +2393,13 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 st.stop_event.clear()
                 talk["interjected"] = False
             st.note_user()
+            st.heard(text)
+            st.turn_begin()
             agent, t0 = st.agent, time.time()
-            on_step = lambda step: emit({"type": step.kind, **step.data})  # noqa: E731
+
+            def on_step(step) -> None:
+                st.turn_step(step.kind)
+                emit({"type": step.kind, **step.data})
             try:
                 task, talk["task"] = talk["task"], ""
                 result = None
@@ -2335,6 +2411,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                         result = None
                 if result is None:
                     result = agent.chat(text, on_step=on_step, should_stop=st.stop_event.is_set, voice=True)
+                st.turn_end(result, interjected=talk["interjected"])
                 if talk["interjected"] and result.status == STOPPED:
                     # 被你的插话停下的：不算出错，下一句接着这个任务
                     talk["task"] = result.task_id
@@ -2351,12 +2428,14 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                     return ""
                 return "抱歉，这次没做成，原因显示在屏幕上了。"
             finally:
+                st.turn_end(None)
                 st.save_session()
                 st.busy = False
                 owns["flag"] = False
 
         def stop() -> None:
             if owns["flag"]:
+                st.turn_stopped()
                 st.stop_event.set()
 
         def interject() -> None:
