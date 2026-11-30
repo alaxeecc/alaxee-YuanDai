@@ -187,6 +187,23 @@ def validate_config_text(text: str) -> None:
     parse_config(text)
 
 
+def work_dir(spec: Mapping[str, Any], name: str, files_dir: Path) -> Path | None:
+    """本机运行的 MCP 服务从哪个文件夹启动（2026-12-01：她用“自己用浏览器”逛闲鱼，Playwright 把 .playwright-mcp/ 日志、
+    页面快照和截图全写进了启动远黛的文件夹——就是代码仓库——差点被一起提交）。
+    服务自己写了 cwd 就用它；参数里用了当前文件夹下的相对路径（他自己加的 `python server.py` 这种）照旧；
+    其余都在 数据目录/mcp-files/<服务名>/ 里启动，它们随手写的文件都落在那里。"""
+    if spec.get("cwd"):
+        return Path(str(spec["cwd"]))
+    for a in [spec.get("command")] + list(spec.get("args") or []):
+        a = str(a or "")
+        if a and not a.startswith("-") and not Path(a).is_absolute() and ("/" in a or "\\" in a or "." in a) \
+                and (Path.cwd() / a).exists():
+            return None
+    d = files_dir / (_NAME_OK.sub("_", name) or "server")
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 def _expand(value: Any, env: Mapping[str, str]) -> Any:
     if isinstance(value, str):
         return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", lambda m: env.get(m.group(1), ""), value)
@@ -321,6 +338,7 @@ class McpManager:
                  environ: Mapping[str, str] | None = None):
         self.config_path = config_path
         self.log_dir = log_dir
+        self.files_dir = log_dir.parent / "mcp-files"     # 本机服务的启动文件夹（work_dir）
         self.env_path = env_path
         self.environ = environ
         self.servers: dict[str, ServerState] = {}
@@ -521,7 +539,7 @@ class McpManager:
                 params = StdioServerParameters(
                     command=str(spec["command"]), args=[str(a) for a in spec.get("args") or []],
                     env={**net_env, **own_env} or None,
-                    cwd=spec.get("cwd") or None)
+                    cwd=work_dir(spec, state.name, self.files_dir))
                 transport = stdio_client(params, errlog=log)
             async with Client(transport, read_timeout_seconds=CALL_TIMEOUT,
                               client_info=_client_info()) as client:

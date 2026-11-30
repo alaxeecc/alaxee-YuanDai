@@ -50,3 +50,8 @@ tests/e2e/node_modules/
 
 # 各处的 npm 依赖（memory/ 下的测试包等）
 node_modules/
+
+# 她的浏览器扩展（Playwright MCP）以前在仓库根目录写日志、页面快照、截图——里面是他自己的账号页面，不进仓库。
+# 现在本机扩展都在 数据目录/mcp-files/<名字>/ 里启动（mcp_client.work_dir），这里防的是老版本留下的。
+.playwright-mcp/
+/*.png
