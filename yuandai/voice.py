@@ -288,7 +288,7 @@ def voices_for(s: VoiceSettings) -> dict:
     # 放在预设的前面：新做的在最上面
     out["local"] = [
         {"id": f"{m}:{v['id']}", "name": f"{v['name']}（{lt.MODELS[m]['name']}）", "designed": True, "desc": v["desc"],
-         "line": v.get("line", ""), "style": v.get("style", "") if lt.MODELS[m]["style"] else ""}
+         "line": "" if v.get("line", "") == lt.REF_TEXT else v.get("line", ""), "style": v.get("style", "") if lt.MODELS[m]["style"] else ""}
         for v in reversed(s.local_voices) for m in lt.ORDER if m not in v.get("hidden", [])] + out.get("local", [])
     return out
 

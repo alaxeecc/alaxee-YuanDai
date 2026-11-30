@@ -1130,3 +1130,15 @@
 - 没改他的技能（在他电脑的 data/skills 里）：`stock-technical-indicator` 用的 `ak.stock_zh_a_hist` 在 akshare 1.20.46 改名成
   `stock_zh_a_hist_em`，要改脚本；`股票数据接口服务` 要小板羊（xiaobenyang.com）的 XBY_APIKEY，和前一个重复。
 - 他那边另外的：qwen/qwen3.8-27b “没有权限”6 次（Key 的权限问题，要他去那家看）。
+
+## 2026-11-30 · 他的股票技能换成自带的 a-stock；她跑的 python 用远黛自己的；做声音“念的话”看得见、听得到（#115）
+
+- 他说：技能有问题尽量别让他改，他装的不是非要不可。他还把电脑上的 `stock/`（A 股数据 / 指标 / 回测 / 选股，新浪 → 腾讯 → 东财兜底）推了上来。
+- 新的自带技能 `skills/a-stock`：脚本 `scripts/a_stock.py`（find / analyze / affordable / backtest，输出 JSON、UTF-8），用 `stock/` 包。
+  akshare 1.20.70 里 `stock_zh_a_hist_sina / _tx / _em`、`stock_zh_a_spot_sina` 都在（`stock_zh_a_hist`、`stock_zh_a_daily` 没了）。
+- `yuandai/skill_fixes.py`：启动时把他装的技能里已知坏的收进“已删除”（能恢复，界面写着为什么）：用了已删的 akshare 接口的
+  （stock-technical-indicator）、要小板羊付费 Key 又没填的（股票数据接口服务）。按内容指纹只处理一次，他恢复了不再动。
+- `tools.command_env`：run_command / 后台命令的 PATH 先放远黛自己的 Python 目录（.venv），技能脚本写 `python` 不再落到系统的 3.14（没有 pandas）。
+- 声音：见 docs/VOICE.md（▶ 试听念他写的那句、“▶ 参考录音”、太短提示）。
+- 测试：tests/test_a_stock.py（假 akshare，不连网）、tests/test_skill_fixes.py、test_voice.py 扩充。全套 1124 passed。
+- 没在他电脑上跑过真实行情（这边连不上新浪 / 腾讯 / 东财）。

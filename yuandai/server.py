@@ -330,6 +330,11 @@ class AppState:
                 self.extensions.close()
             self.extensions = Extensions(settings.data_dir, env_path=self.env_path, environ=self.environ,
                                          builtin_skills=self.builtin_skills)
+            try:                                       # 他装的技能里已知坏了 / 要付费 Key 的：收进“已删除”（能恢复），换自带的
+                from . import skill_fixes
+                skill_fixes.apply(self.extensions.skills, settings.data_dir, self.env_values())
+            except Exception as e:  # noqa: BLE001  检查不了不影响启动
+                print(f"检查技能出错：{e}", file=sys.stderr)
             self.extensions.start(wait=False)
         # 当前对话：改设置时沿用内存里的；刚启动（包括“立即重启”）时从 data/chats 里上次开着的那段恢复
         if self.chats is None or self.chats.root != settings.data_dir / "chats":
@@ -2860,6 +2865,25 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if not await asyncio.to_thread(st.tts.start, model):
             raise HTTPException(502, "本机朗读没开起来：" + (st.tts.error or "不知道为什么"))
 
+    def _own_line(s: vc.VoiceSettings) -> str:
+        """他做的声音、自己写了参考录音念的话：试听就念这句（以前一律念 SAMPLE_LINE，他听不出自己写的那句有没有用上）。"""
+        from . import local_tts as lt
+        if s.tts != "local":
+            return ""
+        _m, v = lt.split_voice(s.tts_voice)
+        if not lt.is_designed(v):
+            return ""
+        line = next((str(x.get("line") or "") for x in s.local_voices if x.get("id") == v), "")
+        return line if line and line != lt.REF_TEXT else ""
+
+    @app.get("/api/voice/design/ref/{vid}")
+    def voice_design_ref(vid: str):
+        """他做的声音的参考录音原样放出来：VoxCPM2 照他的描述、念他写的那句话录的就是这一段。"""
+        from . import local_tts as lt
+        if st.tts is None or not lt.is_designed(vid) or not st.tts.has_ref(vid):
+            raise HTTPException(404, "这个声音的参考录音找不到了")
+        return FileResponse(st.tts.ref_path(vid), media_type="audio/wav")
+
     @app.post("/api/voice/preview")
     async def voice_preview(body: VoicePreviewIn):
         _need_voice_installed()
@@ -2875,7 +2899,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if probs:
             raise HTTPException(400, probs[0])
         from .voice_pipeline import preview_tts
-        text = body.text.strip()[:200] or vc.SAMPLE_LINE
+        text = body.text.strip()[:200] or _own_line(s) or vc.SAMPLE_LINE
         try:
             wav = await preview_tts(r["tts"], text, transport=voice_transport)
         except RuntimeError as e:
@@ -2925,7 +2949,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             await vcl.delete(body.voice, key, transport=voice_transport)
         return {"ok": True, "voice": _voice_info()}
 
-    design_job: dict = {"running": False, "error": "", "done": "", "progress": "", "made": 0}
+    design_job: dict = {"running": False, "error": "", "done": "", "progress": "", "made": 0, "note": ""}
 
     @app.post("/api/voice/design")
     def voice_design(body: VoiceDesignIn):
@@ -2950,10 +2974,12 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         with st.lock:
             if design_job["running"]:
                 raise HTTPException(409, "上一批声音还在做，等它做好")
-            design_job.update(running=True, error="", done="", progress="", made=0)
+            design_job.update(running=True, error="", done="", progress="", made=0, note="")
         todo = [(secrets.randbelow(100000) + 1, "my-" + secrets.token_hex(3)) for _ in range(count)]
         name = (body.name or "").strip()[:16] or desc[:10]
         line = lt.clean_line(body.line)
+        if (body.line or "").strip() and line == lt.REF_TEXT:
+            design_job["note"] = f"你写的念的话太短（至少 {lt.LINE_MIN} 个字，括号里的不算），这次用的是默认那句"
         style = (lt.clean_desc(body.style) or desc) if body.use_style else ""
 
         def progress(i: int, n: int) -> None:

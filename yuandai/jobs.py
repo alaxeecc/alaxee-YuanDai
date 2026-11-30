@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import atexit
 import itertools
-import os
 import subprocess
 import sys
 import threading
@@ -25,7 +24,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .tools import clip_middle, decode_output, kill_tree
+from .tools import clip_middle, command_env, decode_output, kill_tree
 
 MAX_RUNNING = 4            # 同时最多跑几个（防止她一口气开一堆）
 MAX_WAIT = 600             # check_command 一次最多等几秒
@@ -74,7 +73,7 @@ class JobManager:
             jid = f"job{next(self._ids)}-{int(time.time()) % 100000}"
         log_dir.mkdir(parents=True, exist_ok=True)
         log = log_dir / f"{jid}.log"
-        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"}
+        env = command_env(PYTHONUNBUFFERED="1")
         kw: dict = {}
         if sys.platform == "win32":
             kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
