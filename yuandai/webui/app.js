@@ -542,13 +542,15 @@ async function loadPaint() {
   } catch (e) { $("#paint-status").textContent = "看不了：" + e.message; }
 }
 $("#paint-test").addEventListener("click", async () => {
-  const btn = $("#paint-test"); btn.disabled = true; $("#paint-msg").textContent = "正在画，十几秒…";
+  const btn = $("#paint-test"), msg = $("#paint-msg");
+  const say = (text, cls = "") => { msg.textContent = text; msg.className = "test-result " + cls; };
+  btn.disabled = true; say("正在画，十几秒…");
   try {
     const r = await api("/api/paint/test", { prompt: $("#paint-prompt").value, size: $("#paint-size").value });
-    if (!r.ok) { $("#paint-msg").textContent = r.error; return; }
-    $("#paint-msg").textContent = `画好了（${r.size}，${r.seconds} 秒）`;
+    if (!r.ok) { say(r.error, "err"); return; }
+    say(`画好了（${r.size}，${r.seconds} 秒）`, "ok");
     $("#paint-out").href = $("#paint-img").src = "/api/media/" + r.file; $("#paint-out").hidden = false;
-  } catch (e) { $("#paint-msg").textContent = "没画成：" + e.message; }
+  } catch (e) { say("没画成：" + e.message, "err"); }
   finally { btn.disabled = false; loadPaint(); }
 });
 $("#f-temperature").addEventListener("input", (e) => { $("#temp-value").textContent = e.target.value; });
