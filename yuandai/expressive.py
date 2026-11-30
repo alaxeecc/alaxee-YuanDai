@@ -333,17 +333,49 @@ def voice_ok(text: str) -> bool:
     return len(items) < 3 and t.count("|") < 4
 
 
+LEAD_MAX = 90              # 办事的长回答：开头录成语音条的那一两句最多这么多字
+_PATH = re.compile(r"`?(?:[A-Za-z]:[\\/])?(?:[\w.\-\u4e00-\u9fff]+[\\/])+([\w.\-\u4e00-\u9fff]+)`?")
+
+
+def _sayable_sentence(s: str) -> bool:
+    s = s.strip()
+    return bool(s) and not re.search(r"```|https?://|www\.|\||^\s*(#|[-*•]|\d+[.、)])", s) and not s.endswith(("：", ":"))
+
+
+def spoken_lead(text: str) -> str:
+    """办事交代结果的长回答（2026-12-01，他说“让她做工作好像不怎么用语音”）：真人也是先发一条语音说结论
+    （“弄好了，三个方向写在 方案.md 里，我最推荐第一个”），细节打字。取第一段开头那一两句能念出来的话
+    （路径只留文件名，去掉加粗），最多 LEAD_MAX 字；找不到合适的（开头就是清单、代码、表格）返回空，照常只打字。"""
+    t = (text or "").strip()
+    if not t:
+        return ""
+    first = t.splitlines()[0].strip()                 # 只看第一行：下面多半是清单、细节
+    if re.fullmatch(r"(\*\*|__).+(\*\*|__)[：:]?", first):
+        return ""                                      # 第一行就是加粗的小标题
+    first = _PATH.sub(lambda m: m.group(1), first)
+    first = re.sub(r"(\*\*|__|`)", "", first)
+    out = ""
+    for sent in re.findall(r"[^。！？!?\n]+[。！？!?…]*", first):
+        if not _sayable_sentence(sent):
+            break
+        if len(out) + len(sent.strip()) > LEAD_MAX:
+            break
+        out += sent.strip()
+    return out if len(re.sub(r"\W", "", out)) >= 4 else ""
+
+
 def prompt(voice: bool, stickers: bool, images: bool = True, voice_mode: str = "sometimes") -> str:
     """系统提示里的一段：她能发语音条、表情包（用得了才说）。voice_mode：他想听她声音的多少（voice.CHAT_VOICES）。"""
     out = []
     if voice and voice_mode == "always":
         out.append("- 他想一直听你的声音：你的每句回答都会用你的声音发成语音条（他也能点开看文字），不用写【语音】。"
                    "所以像说话一样写：口语、几句话、不用 Markdown 标题和加粗。要给他代码、网址、长清单、一大段资料时照常写，"
-                   "那种会只发文字。")
+                   "那种会把第一段录成语音条、其余打字——所以第一段先用一两句口语说结论（不写路径、代码）。")
     elif voice and voice_mode == "often":
         out.append("- 他喜欢听你的声音：闲聊、关心他、撒娇、开玩笑、道早安晚安时，多半发语音条——在回答最前面单独写一行【语音】，"
                    "这条就会用你的声音发出去（他能点开听，也能看文字）。语音就像真人发语音：口语、几句话就好，别念清单、网址、代码。"
-                   "办正事、给资料、写长内容时打字。")
+                   "办正事、给资料、写长内容时打字，但第一段先用一两句口语说结论（比如“弄好了，三个方向写在 方案.md 里，我最推荐第一个”），"
+                   "这一段会录成语音条，细节写在后面。")
     elif voice:
         out.append("- 想用说的时候（哄他、撒娇、道晚安、开玩笑，语气比字要紧时），可以发语音条：在回答最前面单独写一行【语音】，"
                    "这条就会用你的声音发出去（他能点开听，也能看文字）。语音就像真人发语音：口语、几句话就好，别念清单、网址、代码。"

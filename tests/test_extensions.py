@@ -180,6 +180,30 @@ def test_mcp_server_that_exits_says_what_it_printed(tmp_path):
         m.close()
 
 
+def test_mcp_servers_write_their_files_in_the_data_folder(tmp_path, monkeypatch):
+    """#118：她用“自己用浏览器”逛闲鱼，Playwright 把日志、页面快照、截图写进了启动远黛的文件夹（代码仓库）。
+    本机服务现在在 数据目录/mcp-files/<服务名>/ 里启动；自己写了 cwd、或参数用了当前文件夹下的相对路径的照旧。"""
+    from yuandai.mcp_client import work_dir
+    script = tmp_path / "where.py"
+    script.write_text("import os, sys\nprint('CWD=' + os.getcwd(), file=sys.stderr)\nsys.exit(2)\n", encoding="utf-8")
+    cfg = tmp_path / "data" / "mcp.json"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text(json.dumps({"mcpServers": {"browser": {"command": sys.executable, "args": [str(script)]}}}), encoding="utf-8")
+    m = McpManager(cfg, tmp_path / "data" / "logs", environ={})
+    try:
+        m.reload()
+        err = m.status()["servers"][0]["error"]
+        assert "CWD=" + str(tmp_path / "data" / "mcp-files" / "browser") in err, err
+    finally:
+        m.close()
+    files = tmp_path / "files"
+    pw = {"command": "npx", "args": ["-y", "@playwright/mcp@latest", "--browser", "msedge"]}
+    assert work_dir(pw, "browser", files) == files / "browser" and (files / "browser").is_dir()
+    assert work_dir({**pw, "cwd": "D:/x"}, "browser", files) == Path("D:/x")
+    monkeypatch.chdir(tmp_path)
+    assert work_dir({"command": "python", "args": ["where.py"]}, "mine", files) is None     # 他自己的脚本用相对路径：照旧
+
+
 def test_mcp_bad_config_does_not_break(tmp_path):
     (tmp_path / "mcp.json").write_text("{坏的", encoding="utf-8")
     m = McpManager(tmp_path / "mcp.json", tmp_path / "logs", environ={})

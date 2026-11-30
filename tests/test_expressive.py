@@ -275,12 +275,37 @@ def test_often_mode_voices_short_chat_even_without_the_mark(tmp_path):
     agent.voice_note = lambda t: said.append(t) or {"file": "voice-20270107-220000-abcdef.wav", "seconds": 2.0}
     agent.voice_ready, agent.chat_voice = (lambda: True), (lambda: "often")
     assert agent.chat("在吗").media["voice"] and said == ["嗯嗯，我在呢，刚刚在想你"]
-    assert "voice" not in agent.chat("讲讲").media and len(said) == 1               # 长的打字
+    r = agent.chat("讲讲")                                                         # 长的：开头一两句录成语音，全文打字
+    assert r.media["voice"]["part"] is True and said[-1] == r.media["voice"]["said"] and len(said[-1]) <= 90
+    assert len(r.answer) > 150
+
+
+# ---------- #118：他说“让她做工作好像不怎么用语音”——办事交代结果也先发一条语音说结论，细节打字 ----------
+def test_spoken_lead_takes_the_sayable_opening():
+    from yuandai.expressive import spoken_lead
+    assert spoken_lead("写完了，放在 `data/ventures/v1/files/方案.md`。先说我查到的几件事：\n\n**看着能赚**：卖图") == "写完了，放在 方案.md。"
+    assert spoken_lead("弄好了，D:\\work\\报告.docx 你打开看看。\n- 第一\n- 第二") == "弄好了，报告.docx 你打开看看。"
+    for x in ("- 第一\n- 第二", "**第一种：Workers 部署**\n就是", "```py\nprint(1)\n```", "| a | b |", "", "嗯"):
+        assert spoken_lead(x) == "", x
+
+
+def test_work_answers_get_a_voice_note_of_the_conclusion(tmp_path):
+    said = []
+    long = "看完了，文件里就一句问候，没别的。\n\n细节：\n- 第一行：远黛你好\n- 编码：UTF-8\n- 大小：12 字节"
+    agent = make_agent(tmp_path, [{"role": "assistant", "content": None,
+                                   "tool_calls": [{"id": "c1", "name": "read_file", "arguments": {"path": "a.txt"}}]},
+                                  {"role": "assistant", "content": long},
+                                  {"role": "assistant", "content": '{"verdict": "pass", "reason": "读过", "problems": []}'}])
     (tmp_path / "work" / "a.txt").write_text("远黛你好", encoding="utf-8")
-    agent.llm = MockLLM([{"role": "assistant", "content": None,
-                          "tool_calls": [{"id": "c1", "name": "read_file", "arguments": {"path": "a.txt"}}]},
-                         {"role": "assistant", "content": "文件里写的是：远黛你好"}])
-    assert "voice" not in agent.chat("a.txt 写了什么").media and len(said) == 1    # 办事交代结果：打字
+    agent.voice_note = lambda t: said.append(t) or {"file": "voice-20270107-220000-abcdef.wav", "seconds": 2.0}
+    agent.voice_ready, agent.chat_voice = (lambda: True), (lambda: "often")
+    r = agent.chat("a.txt 写了什么")
+    assert said == ["看完了，文件里就一句问候，没别的。"] and r.answer == long
+    assert r.media["voice"] == {"file": "voice-20270107-220000-abcdef.wav", "seconds": 2.0,
+                                "said": "看完了，文件里就一句问候，没别的。", "part": True}
+    agent.chat_voice = lambda: "sometimes"                                           # 偶尔：照旧只打字
+    agent.llm = MockLLM([{"content": long}])
+    assert agent.chat("再说说").media == {} and len(said) == 1
 
 
 def test_a_failed_voice_note_says_why(tmp_path, env):
