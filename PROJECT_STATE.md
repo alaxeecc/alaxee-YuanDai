@@ -1291,3 +1291,23 @@
 - 界面自检（E2E）一直 87/88，挂在“她的房间：她没有自己决定接下来做什么”：假模型在 127.0.0.1，被当成本机模型，
   #62 起他停下 3 分钟内后台不用模型，而那一步只等 60 秒。`AppState.LOCAL_QUIET` 可以用环境变量 YUANDAI_LOCAL_QUIET 改，
   自检设成 10 秒（他那边照旧 180 秒）。现在 88/88（#120–#128 的界面改动一起过了一遍）。
+
+## 2026-12-02 · 她用浏览器干活更顺：传得上图、看页面不被当成打转、后备模型不刷屏（#130）
+
+12-01 她在微店后台上架“家庭记账表”，任务记录里看到的几个问题：
+
+- **商品图传不上**：`browser_file_upload` 两次报 “can only be used when there is related modal state present”。
+  Playwright 要先点网页上的上传按钮、出现选择文件框才能传；它的工具说明只写了参数。另外 Playwright 默认只许碰它的启动文件夹
+  （data/mcp-files/browser），她画的图在 data/media，就算点开了也传不上。
+  - `McpManager` 现在告诉本机 MCP 服务 roots（MCP 协议里客户端说“哪些文件夹是工作区”）：启动文件夹排第一（它随手写的快照、截图照旧落在那里），
+    然后是她的工作目录、data/media、data/files、data/ventures。远程服务不给。
+  - `browser_file_upload` 的说明后面加一句用法：先 browser_click 点上传按钮、等出现 File chooser，再传；paths 写完整路径；能传哪些文件夹。
+  - `draw_image` 的结果带上图的完整路径。
+- **看页面被当成打转**：同一个工具、同样的参数第 3 次就提醒“结果不会变”。`browser_snapshot` 本来就没有参数，点一下再看一眼页面变了，
+  也被提醒，默认设置下还因此换成复杂任务的模型（deepseek-v4-pro）。现在参数一样、结果也一样才算重复（和“原地打转就停”一样的判断）。
+- **后备模型刷屏**：pro 超时后，api_health 本来就会冷却它、换 flash 接着做，但每走一步都记一条“暂时用不了，换成 flash”，一分钟 10 条。
+  现在同一个任务里换成同一个后备模型只说第一次。
+- 没解决的：她前面说“微店基础版卖不了电子资料，除非升级，走不通”，后面又接着在微店上架电子模板——前后说法不一致。这次没加规则；
+  任务很长时她看不到自己前面的结论，属于“她知道自己做过什么”（#126 账本）还没覆盖到任务内部，以后再看。
+- 测试：test_extensions.py（roots、上传说明，新加一个手写 JSON-RPC 的假服务 tests/fixtures/mcp_roots_server.py，像 Playwright 那样连上后反问 roots/list）、
+  test_planning.py、test_painter.py、test_routing.py。

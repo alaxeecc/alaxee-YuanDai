@@ -371,6 +371,14 @@ def tool_text(result: Any, media_dir: Path | None = None) -> str:
     return text or "（工具没有返回内容）"
 
 
+def upload_note(roots: list[Path]) -> str:
+    """Playwright 上传文件的用法（12-01：她在微店传商品图，直接调 browser_file_upload 两次都报
+    “can only be used when there is related modal state present”）：工具说明里只写了参数，没写前提。"""
+    where = "、".join(str(d) for d in roots)
+    return (f"\n用法：先用 browser_click 点网页上的上传按钮/区域，等出现选择文件框（快照里会有 File chooser），"
+            f"再调用这个工具；paths 写完整路径。能传的文件在这些文件夹里：{where}（不在里面的先复制进去）。")
+
+
 def clean_schema(schema: Any) -> dict:
     """MCP 的输入格式基本就是 JSON Schema；去掉部分模型服务不接受的字段。"""
     if not isinstance(schema, dict):
@@ -386,10 +394,11 @@ class McpManager:
     """在一个后台线程的事件循环里维护所有 MCP 连接；对外提供同步接口给 Agent 用。"""
 
     def __init__(self, config_path: Path, log_dir: Path, env_path: Path | None = None,
-                 environ: Mapping[str, str] | None = None):
+                 environ: Mapping[str, str] | None = None, work_root: Path | None = None):
         self.config_path = config_path
         self.log_dir = log_dir
         self.files_dir = log_dir.parent / "mcp-files"     # 本机服务的启动文件夹（work_dir）
+        self.work_root = Path(work_root) if work_root is not None else None   # 她的工作目录（roots 里给本机服务）
         self.env_path = env_path
         self.environ = environ
         self.servers: dict[str, ServerState] = {}
@@ -438,6 +447,31 @@ class McpManager:
         self._loop.call_soon_threadsafe(self._loop.stop)
         self._loop = None
 
+    # ---------- 本机服务能碰哪些文件夹（MCP roots） ----------
+    def roots_for(self, cwd: Path | None) -> list[Path]:
+        """告诉本机服务哪些文件夹是“工作区”（12-01：她在微店上架商品，图是 draw_image 画好存在 data/media 的，
+        浏览器（Playwright MCP）默认只许碰它的启动文件夹，传不上去）。Playwright 收到 roots 后就只认这些，
+        所以启动文件夹排第一（它随手写的快照、截图照旧落在那里）。其余：她的工作目录、她画的图和他发来的文件、
+        她自己项目的文件夹。"""
+        data = self.config_path.parent
+        out: list[Path] = []
+        for d in (cwd, self.work_root, data / "media", data / "files", data / "ventures"):
+            if d is None:
+                continue
+            d = Path(d)
+            if d.parent == data and d.name in ("media", "files", "ventures"):
+                d.mkdir(parents=True, exist_ok=True)
+            d = d.resolve()
+            if d.is_dir() and d not in out:
+                out.append(d)
+        return out
+
+    def _roots_callback(self, cwd: Path | None):
+        async def list_roots(_context):
+            from mcp import types as mt
+            return mt.ListRootsResult(roots=[mt.Root(uri=d.as_uri(), name=d.name) for d in self.roots_for(cwd)])
+        return list_roots
+
     # ---------- 对外 ----------
     def status(self) -> dict:
         return {"config_error": self.config_error, "config_path": str(self.config_path),
@@ -458,6 +492,8 @@ class McpManager:
                     name, n = base[: 64 - len(suffix)] + suffix, n + 1
                 names[name] = (server.name, t.name)
                 desc = (t.description or t.title or t.name).strip()
+                if t.name == "browser_file_upload" and not server.spec.get("url"):
+                    desc += upload_note(self.roots_for(None))
                 out.append(Tool(
                     name=name,
                     description=f"[MCP 服务 {server.name}] {desc}"[:1024],
@@ -571,6 +607,7 @@ class McpManager:
         log = None
         log_path, log_start = None, 0
         http_seen: dict = {}       # 远程服务最后一次报错的 HTTP 状态码（MCP 库只说“服务返回了错误”，401 要自己记）
+        roots = None               # 本机服务才给 roots（远程服务碰不到这台电脑上的文件夹）
         try:
             if spec.get("url"):
                 from .net import NET   # 外网的远程服务（GitHub……）走远黛检测到的代理；本机的直连
@@ -587,13 +624,15 @@ class McpManager:
                 from .net import NET
                 net_env = await asyncio.to_thread(NET.subprocess_env)
                 own_env = {str(k): str(v) for k, v in (spec.get("env") or {}).items()}
+                cwd = work_dir(spec, state.name, self.files_dir)
                 params = StdioServerParameters(
                     command=str(spec["command"]), args=[str(a) for a in spec.get("args") or []],
-                    env={**net_env, **own_env} or None,
-                    cwd=work_dir(spec, state.name, self.files_dir))
+                    env={**net_env, **own_env} or None, cwd=cwd)
                 transport = stdio_client(params, errlog=log)
+                roots = self._roots_callback(cwd if cwd is not None else Path.cwd())
             async with Client(transport, read_timeout_seconds=CALL_TIMEOUT,
-                              client_info=_client_info()) as client:
+                              client_info=_client_info(),
+                              list_roots_callback=roots) as client:
                 tools, cursor = [], None
                 for _ in range(50):
                     page = await client.list_tools(cursor=cursor)

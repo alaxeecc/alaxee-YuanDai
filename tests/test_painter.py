@@ -106,6 +106,7 @@ def test_the_tool_tells_her_how_to_send_it(tmp_path):
     assert tool.name == "draw_image" and tool.parameters["required"] == ["prompt"]
     out = tool.fn(prompt="猫")
     assert out.startswith("画好了：img-") and f"【图片：{p.drawn[-1]}】" in out
+    assert str((p.media_dir / p.drawn[-1]).resolve()) in out          # 完整路径：要上传到网页时用得上
     assert "没画成" in draw_tool(lambda: make_painter(tmp_path, [], key="")).fn(prompt="猫")
     assert "不能画图" in draw_tool(lambda: None).fn(prompt="猫")
 

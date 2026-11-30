@@ -211,6 +211,19 @@ def test_fallback_is_shown_in_chat(settings):
     assert any(e["type"] == "model.fallback" for e in agent.tasks.events(r.task_id))
 
 
+def test_same_fallback_is_said_once_per_task(settings):
+    """12-01：复杂任务的模型超时后，一分钟里每走一步都记一条“暂时用不了，换成 flash”（10 条同一件事）。只说第一次。"""
+    llm = routing.RoutedLLM([("pro", Broken()), ("flash", MockLLM([call("read_file", {"path": "a.txt"}, "r1"),
+                                                                   call("read_file", {"path": "b.txt"}, "r2"),
+                                                                   answer("读完了")]))])
+    agent = make_agent(settings, llm)
+    steps = []
+    r = agent.chat("读两个文件", on_step=steps.append)
+    assert r.ok
+    assert len([s for s in steps if s.kind == "model" and s.data["kind"] == "fallback"]) == 1
+    assert len([e for e in agent.tasks.events(r.task_id) if e["type"] == "model.fallback"]) == 1
+
+
 def test_resume_keeps_strong_model(settings):
     settings.cost = dict(settings.cost, escalate="plan")
     main = MockLLM([call("update_plan", {"steps": [{"text": "读", "status": "in_progress"}]}, "p1")])

@@ -1231,8 +1231,16 @@ class Agent:
         """模型出错自动换了下一个：告诉界面，记进任务记录。"""
         take = getattr(llm, "take_notice", None)
         note = take() if callable(take) else ""
+        # 同一个任务里，每一步都换成同一个后备模型：只说第一次（12-01 微店那次，复杂任务的模型超时后一分钟里
+        # 每走一步记一条“暂时用不了，换成 flash”，共 10 条，说的是同一件事）
+        used = getattr(llm, "used", "")
+        said = run.__dict__.setdefault("fallback_said", [])      # 只在这次运行的内存里，不写进任务记录
+        if note and used in said and not note.startswith("别的都用不了"):
+            return
+        if note and used and used not in said:
+            said.append(used)
         if note:
-            run.event("model.fallback", reason=note, model=getattr(llm, "used", ""))
+            run.event("model.fallback", reason=note, model=used)
             emit(StepRecord("model", {"text": note, "model": getattr(llm, "used", ""), "kind": "fallback"}))
 
     def _honesty_check(self, answer: str, messages: list[dict]) -> dict[str, list[str]]:
