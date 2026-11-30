@@ -2486,6 +2486,7 @@ async function loadEvals() {
     const meta = el("div", "m-meta");
     meta.append(el("span", "", fmtTime(rep.started)), el("span", "", `模型调用 ${s.model_calls} 次`), el("span", "", `${s.seconds} 秒`),
       el("span", "", `版本 ${rep.runtime}`));
+    if (rep.suite_version && rep.suite !== "own") meta.append(el("span", "", `题目第 ${rep.suite_version} 版`));   // 题目改过：分数和以前的不直接可比
     if (rep.purpose) meta.append(el("span", "badge", rep.purpose === "improve-before" ? "自我改进·改进前" : "自我改进·改进后"));
     if (rep.planning === false) meta.append(el("span", "badge warn", "关掉计划（对比用）"));
     if (rep.crowd) meta.append(el("span", "", `混进 ${rep.crowd} 条琐事 · 常记着 ${rep.core_count || 0} 条`
