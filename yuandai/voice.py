@@ -155,7 +155,8 @@ class VoiceSettings:
     # 他用自己找的声音做的（硅基流动）：[{"id": "speech:…", "name": "…"}]
     custom_voices: list = field(default_factory=list)
     # 他按描述在本机做的声音（local_tts.design）：[{"id": "my-1a2b3c", "name": "…", "desc": "…", "seed": 123,
-    #  "line": 参考录音念的话, "style": VoxCPM2 每句话带的语气}]
+    #  "line": 参考录音念的话, "style": VoxCPM2 每句话带的语气, "hidden": [他单独删掉的模型，如 "voxcpm2"]}]
+    # 同一段参考录音两个模型各显示一个；他删一个只藏那一个，两个都删了才真的删掉
     local_voices: list = field(default_factory=list)
     turn_wait: str = DEFAULT_TURN_WAIT
     chat_voice: str = DEFAULT_CHAT_VOICE   # 打字聊天时用声音回的多少（CHAT_VOICES）
@@ -178,7 +179,8 @@ class VoiceSettings:
         if isinstance(lv, list):
             s.local_voices = [{"id": str(v["id"]), "name": str(v.get("name") or "我描述的声音").strip()[:30],
                                "desc": str(v.get("desc") or "")[:200], "seed": int(v.get("seed") or 0),
-                               "line": str(v.get("line") or "")[:120], "style": str(v.get("style") or "")[:200]}
+                               "line": str(v.get("line") or "")[:120], "style": str(v.get("style") or "")[:200],
+                               "hidden": [m for m in lt.ORDER if m in (v.get("hidden") or [])]}
                               for v in lv if isinstance(v, dict) and lt.is_designed(str(v.get("id") or ""))
                               ][-LOCAL_VOICES_MAX:]
         if raw.get("turn_wait") in TURN_WAITS:
@@ -287,7 +289,7 @@ def voices_for(s: VoiceSettings) -> dict:
     out["local"] = [
         {"id": f"{m}:{v['id']}", "name": f"{v['name']}（{lt.MODELS[m]['name']}）", "designed": True, "desc": v["desc"],
          "line": v.get("line", ""), "style": v.get("style", "") if lt.MODELS[m]["style"] else ""}
-        for v in reversed(s.local_voices) for m in lt.ORDER] + out.get("local", [])
+        for v in reversed(s.local_voices) for m in lt.ORDER if m not in v.get("hidden", [])] + out.get("local", [])
     return out
 
 

@@ -1107,3 +1107,10 @@
 - 用了工具办事的回答照常打字（`_send_media(worked=...)` ← `_used_real_tools`）。E2E 的“你好远黛”现在是语音条，检查改看 textContent。
 - 测试：tests/test_expressive.py 新增 3 个。
 - 要他：更新后在设置里点“录一条语音条试试”，把结果（或灰字原因）告诉我。
+
+## 2027-01-08 · 他做的声音一个一个删，不再两个一起删（#113）
+
+- 他说删一个声音会把两个同时删掉，捆绑不合理。原因：按描述做的声音只有一段参考录音，Qwen3-TTS 和 VoxCPM2 各显示一个，删除是按整条删的。
+- 现在：`local_voices` 每条多一个 `hidden`（他单独删掉的模型）；`/api/voice/design/delete` 带模型就只藏那一个，两个都删了才删参考录音和记录；
+  正在用的那个被删才换回默认。藏掉的不能再“用这个”。
+- 测试：tests/test_voice.py `test_design_voice_from_words_then_pick_and_delete` 改成先删一个、再删另一个。
