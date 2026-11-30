@@ -315,7 +315,7 @@ class SkillLibrary:
         return self.skills.get(name)
 
     # ---------- 历史版本（只对 data/skills 里的） ----------
-    def archive(self, name: str, reason: str) -> dict | None:
+    def archive(self, name: str, reason: str, note: str = "") -> dict | None:
         """把 data/skills/<name> 现在的一份完整复制到历史里。返回这条历史记录。"""
         folder = self.user_dir / name
         if not (folder / "SKILL.md").is_file():
@@ -327,7 +327,7 @@ class SkillLibrary:
         dest = self.history_dir / name / entry_id
         shutil.copytree(folder, dest / "skill")
         info = {"id": entry_id, "reason": reason, "version": version, "fingerprint": folder_fingerprint(folder),
-                "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+                "at": time.strftime("%Y-%m-%d %H:%M:%S"), **({"note": note} if note else {})}
         (dest / "info.json").write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
         return info
 
@@ -367,14 +367,14 @@ class SkillLibrary:
         self.reload()
         return self.skills[name]
 
-    def remove(self, name: str) -> dict:
-        """删除 data/skills 里的技能：先完整存进历史（可以恢复），再从技能列表里拿掉。"""
+    def remove(self, name: str, note: str = "") -> dict:
+        """删除 data/skills 里的技能：先完整存进历史（可以恢复），再从技能列表里拿掉。note：为什么删（远黛替他删的时候写）。"""
         s = self.get(name)
         if s is None:
             raise KeyError(name)
         if s.read_only:
             raise ValueError(f"这个 Skill 来自{SOURCE_TEXT.get(s.source, s.source)}，远黛不改动它；不想用可以点“停用”")
-        info = self.archive(name, "removed")
+        info = self.archive(name, "removed", note)
         shutil.rmtree(s.path)
         state = self._read_state()
         state.pop(name, None)

@@ -1700,7 +1700,8 @@ function renderExtensions(info) {
   for (const sh of info.skill_shadowed || []) sl.append(el("div", "hint", `${sh.path} 里也有一个 ${sh.name}，被同名的盖住了，没有使用。`));
   for (const r of info.skill_removed || []) {
     const row = el("div", "skill-fact skill-removed");
-    row.append(el("span", "hint", `已删除：${r.name}（${r.at}${r.version ? "，版本 " + r.version : ""}）`));
+    row.append(el("span", "hint", `已删除：${r.name}（${r.at}${r.version ? "，版本 " + r.version : ""}）` +
+      (r.note ? `——远黛替你拿掉的：${r.note}` : "")));
     const b = el("button", "ghost small", "恢复");
     b.addEventListener("click", () => skillAction(`/api/skills/${encodeURIComponent(r.name)}/restore`, { id: r.id }, b, "已恢复"));
     row.append(b);
@@ -3012,10 +3013,27 @@ function renderVoicePick() {
     for (const v of voices) {
       const using = s.tts === pid && info.voice_now === v.id;
       const row = el("div", "voice-row" + (using ? " using" : ""));
-      row.append(el("span", "voice-name", v.name + (v.custom || v.designed ? "（你做的）" : "")));
+      const nameEl = el("span", "voice-name", v.name + (v.custom || v.designed ? "（你做的）" : ""));
+      if (v.designed && v.line) nameEl.append(el("small", "hint voice-line", `念的话：${v.line}`));
+      row.append(nameEl);
       const play = el("button", "ghost small", "▶ 试听"); play.type = "button";
+      play.title = v.designed && v.line ? "用这个声音念你写的那句话" : "";
       play.addEventListener("click", () => playVoice(pid, v.id, play, result));
       row.append(play);
+      if (v.designed) {
+        // 参考录音原样放：VoxCPM2 照你的描述、念你写的那句话录的就是这一段（Qwen3-TTS / VoxCPM2 都照着它的声音说）
+        const raw = el("button", "ghost small", "▶ 参考录音"); raw.type = "button";
+        raw.addEventListener("click", async () => {
+          stopPickAudio();
+          try {
+            const r = await fetch(`/api/voice/design/ref/${encodeURIComponent(v.id.split(":")[1])}`);
+            if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `放不了（${r.status}）`);
+            pickAudio = new Audio(URL.createObjectURL(await r.blob()));
+            await pickAudio.play().catch(() => {});
+          } catch (e) { result.textContent = e.message; result.className = "test-result neg"; }
+        });
+        row.append(raw);
+      }
       if (using) row.append(el("span", "voice-using", "正在用"));
       else {
         const use = el("button", "primary small", "用这个"); use.type = "button";
@@ -3115,7 +3133,8 @@ function updateDesign() {
   designWas = false;
   if (d.done) {
     res.textContent = `做好了 ${d.made || 1} 个：在上面列表最前面（标着“你做的”），每个 Qwen3-TTS、VoxCPM2 各一个，点 ▶ 一个个听，` +
-      "喜欢就点“用这个”，不喜欢的删掉。都不满意就改改描述或念的话再做。" + (d.error ? `（${d.error}）` : "");
+      "喜欢就点“用这个”，不喜欢的删掉。都不满意就改改描述或念的话再做。" + (d.error ? `（${d.error}）` : "") +
+      (d.note ? `注意：${d.note}。` : "");
     res.className = "test-result ok";
   } else if (d.error) { res.textContent = d.error; res.className = "test-result neg"; }
 }

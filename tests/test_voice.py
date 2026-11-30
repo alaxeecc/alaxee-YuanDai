@@ -1568,6 +1568,28 @@ def test_design_voice_from_words_then_pick_and_delete(env, monkeypatch):
     assert local[0]["designed"] and local[0]["name"].startswith("慵懒") and "清甜" in local[0]["desc"]
     assert local[0]["style"] == "" and local[1]["style"] == "二十出头、声音清甜 有点慵懒"     # 只有 VoxCPM2 听语气
     assert info["settings"]["local_voices"][0]["name"] == "慵懒"
+    # 他写的念的话：列表里看得见；▶ 试听念的就是这句（以前一律念 SAMPLE_LINE，听不出用没用上）；参考录音能原样放
+    assert local[0]["line"] == "嗯～人家等你好久了嘛，过来抱抱我"
+    from yuandai import voice_pipeline
+    said = []
+
+    async def fake_preview(tts, text, transport=None):
+        said.append(text)
+        return lt.make_wav(b"\x00\x01" * 100, 24000)
+    monkeypatch.setattr(voice_pipeline, "preview_tts", fake_preview)
+    monkeypatch.setattr(t, "start", lambda m: True)
+    monkeypatch.setattr(t, "borrow", lambda m, sec=0: None)
+    monkeypatch.setattr(t, "voice_ready", lambda v: (True, ""))
+    monkeypatch.setattr(t, "ready", lambda m: True)
+    r = c.post("/api/voice/preview", json={"tts": "local", "voice": f"voxcpm2:{vid}"})
+    assert r.status_code == 200, r.text
+    assert said == ["嗯～人家等你好久了嘛，过来抱抱我"]
+    r = c.post("/api/voice/preview", json={"tts": "local", "voice": f"voxcpm2:{vid}", "text": "随便一句"})
+    assert said[-1] == "随便一句"                                       # 指定了要念的话就念指定的
+    r = c.get(f"/api/voice/design/ref/{vid}")
+    assert r.status_code == 200 and r.content[:4] == b"RIFF"
+    assert c.get("/api/voice/design/ref/my-000000").status_code == 404
+    assert c.get("/api/voice/design/ref/..%2Fsecret").status_code == 404
     r = c.post("/api/voice/use", json={"tts": "local", "voice": f"qwen3tts:{vid}"}).json()
     assert r["voice"]["settings"]["tts_voice"] == f"qwen3tts:{vid}" and r["voice"]["voice_now"] == f"qwen3tts:{vid}"
     assert t.has_ref(vid) and t.voice_ready(f"qwen3tts:{vid}")[1] != "这个声音的参考录音找不到了，删掉重新做一个吧"
@@ -1597,8 +1619,18 @@ def test_design_voice_from_words_then_pick_and_delete(env, monkeypatch):
             break
         time.sleep(0.05)
     assert calls[-1][1:] == (lt.REF_TEXT, "", lt.DESIGN_COUNT) and info["design"]["made"] == 3
+    assert info["design"]["note"] == "" and info["voices"]["local"][0]["line"] == ""      # 没写：默认那句，不显示
     assert [v["name"] for v in info["settings"]["local_voices"]] == ["懒 1", "懒 2", "懒 3"]
     assert [v["name"] for v in info["voices"]["local"][:2]] == ["懒 3（Qwen3-TTS）", "懒 3（VoxCPM2）"]
+    # 写了但太短：用默认那句，并且告诉他
+    r = c.post("/api/voice/design", json={"desc": "刚睡醒的女生", "line": "嗯～（撒娇）", "count": 1})
+    assert r.status_code == 200
+    for _ in range(50):
+        info = c.get("/api/voice").json()
+        if not info["design"]["running"]:
+            break
+        time.sleep(0.05)
+    assert calls[-1][1] == lt.REF_TEXT and "太短" in info["design"]["note"]
 
 
 def test_turn_wait_saved_from_settings(env):

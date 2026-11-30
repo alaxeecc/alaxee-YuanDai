@@ -99,6 +99,21 @@ def clip_middle(text: str, head: int = RUN_HEAD, tail: int = RUN_TAIL) -> str:
             + text[-tail:])
 
 
+def command_env(**extra: str) -> dict[str, str]:
+    """她跑命令用的环境：中文按 UTF-8 输出；`python` / `pip` 先找远黛自己用的这个 Python（.venv）。
+    他电脑上系统自带的 Python 3.14 没装 pandas、akshare，技能脚本写 `python xxx.py` 时用的却是它，一跑就缺模块（2026-11-30）。"""
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", **extra}
+    own = str(Path(sys.executable).resolve().parent) if sys.executable else ""
+    if own:
+        key = next((k for k in env if k.upper() == "PATH"), "PATH")
+        parts = [x for x in str(env.get(key) or "").split(os.pathsep) if x]
+        if not parts or os.path.normcase(parts[0]) != os.path.normcase(own):
+            env[key] = os.pathsep.join([own] + [x for x in parts if os.path.normcase(x) != os.path.normcase(own)])
+        if os.environ.get("VIRTUAL_ENV") is None and (Path(own).parent / "pyvenv.cfg").is_file():
+            env["VIRTUAL_ENV"] = str(Path(own).parent)
+    return env
+
+
 def kill_tree(proc: subprocess.Popen) -> None:
     """连同它启动的子进程一起结束（只结束 shell 的话，它跑起来的程序还会在后台占着）。"""
     try:
@@ -760,7 +775,7 @@ class ToolRegistry:
         # 管道、重定向、&& 都是正常需求。改成 shlex 切分并不会更安全——模型照样能
         # 运行 python -c 之类的任意代码。真正的安全边界是 allow_shell 默认关闭、
         # 由用户自己决定开不开；开启后命令在 working_dir 下运行并受超时限制。
-        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}   # 她跑的 Python 脚本按 UTF-8 输出中文
+        env = command_env()                      # 她跑的 Python 脚本按 UTF-8 输出中文；python = 远黛自己的 Python
         kw: dict = {}
         if sys.platform == "win32":
             kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)    # 桌面版没有黑窗口，命令也别弹
