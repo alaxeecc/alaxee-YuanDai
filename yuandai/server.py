@@ -2985,15 +2985,23 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/voice/design/delete")
     def voice_design_delete(body: VoiceUseIn):
         from . import local_tts as lt
-        vid = lt.split_voice(body.voice)[1] if ":" in body.voice else body.voice
+        # 带模型（"voxcpm2:my-…"）= 只删这个模型的那一个；另一个模型的还留着，两个都删了才删参考录音。
+        # 不带模型 = 整个删掉
+        model, vid = lt.split_voice(body.voice) if ":" in body.voice else ("", body.voice)
         s = _voice_settings()
-        if not any(v["id"] == vid for v in s.local_voices):
+        hit = next((v for v in s.local_voices if v["id"] == vid), None)
+        if hit is None or (model and model in hit.get("hidden", [])):
             raise HTTPException(404, "没有这个声音")
-        s.local_voices = [v for v in s.local_voices if v["id"] != vid]
-        if s.tts == "local" and lt.split_voice(s.tts_voice)[1] == vid:
+        if model in lt.ORDER:
+            hit["hidden"] = [m for m in lt.ORDER if m in hit.get("hidden", []) or m == model]
+        gone = not model or all(m in hit["hidden"] for m in lt.ORDER)
+        if gone:
+            s.local_voices = [v for v in s.local_voices if v["id"] != vid]
+        used_model, used_vid = lt.split_voice(s.tts_voice) if ":" in s.tts_voice else ("", s.tts_voice)
+        if s.tts == "local" and used_vid == vid and (gone or used_model == model):
             s.tts_voice = ""                # 正在用的被删了：换回默认的声音
         _save_voice_settings(s)
-        if st.tts is not None:
+        if gone and st.tts is not None:
             st.tts.forget(vid)
         return {"ok": True, "voice": _voice_info()}
 

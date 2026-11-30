@@ -3033,7 +3033,7 @@ function renderVoicePick() {
         row.title = "你的描述：" + v.desc + (v.line ? "\n念的话：" + v.line : "") + (v.style ? "\n每句话的语气：" + v.style : "");
         const del = el("button", "ghost small", "删掉"); del.type = "button";
         del.addEventListener("click", async () => {
-          if (!confirm(`删掉“${v.name.replace(/（[^）]*）$/, "")}”这个声音？（Qwen3-TTS 和 VoxCPM2 的都会删掉）`)) return;
+          if (!confirm(`删掉“${v.name}”这个声音？（只删这一个，另一个模型的同名声音还留着）`)) return;
           try { const r = await api("/api/voice/design/delete", { tts: pid, voice: v.id }); voiceInfo = r.voice; renderVoiceForm(); }
           catch (e) { result.textContent = e.message; result.className = "test-result neg"; }
         });

@@ -1574,8 +1574,15 @@ def test_design_voice_from_words_then_pick_and_delete(env, monkeypatch):
     # 保存别的设置不会把他做的声音弄丢
     v = c.post("/api/voice/settings", json={"stt": "local", "tts": "local", "tts_voice": f"qwen3tts:{vid}"}).json()["voice"]
     assert v["settings"]["local_voices"] and v["voice_now"] == f"qwen3tts:{vid}"
-    # 删掉：两个模型的都没了，正在用的换回默认（悄悄）
+    # 一个一个删（#113）：删 VoxCPM2 的只删那一个，Qwen3-TTS 的还在、正在用的也不动
     r = c.post("/api/voice/design/delete", json={"tts": "local", "voice": f"voxcpm2:{vid}"}).json()["voice"]
+    assert [x["id"] for x in r["voices"]["local"] if x.get("designed")] == [f"qwen3tts:{vid}"]
+    assert r["settings"]["local_voices"][0]["hidden"] == ["voxcpm2"] and r["settings"]["tts_voice"] == f"qwen3tts:{vid}"
+    assert t.has_ref(vid)
+    assert c.post("/api/voice/design/delete", json={"tts": "local", "voice": f"voxcpm2:{vid}"}).status_code == 404
+    assert c.post("/api/voice/use", json={"tts": "local", "voice": f"voxcpm2:{vid}"}).status_code == 400
+    # 再删 Qwen3-TTS 的：两个都没了才真的删，正在用的换回默认（悄悄）
+    r = c.post("/api/voice/design/delete", json={"tts": "local", "voice": f"qwen3tts:{vid}"}).json()["voice"]
     assert not r["settings"]["local_voices"] and not any(x.get("designed") for x in r["voices"]["local"])
     assert r["settings"]["tts_voice"] == "" and r["voice_now"] == lt.DEFAULT_VOICE == "qwen3tts:whisper"
     assert not t.has_ref(vid)
