@@ -1344,6 +1344,12 @@ class PaintIn(BaseModel):
     size: str = "square"
 
 
+class PaintKeyIn(BaseModel):
+    """设置里填画图服务的 Key（写进 .env，和别处同一个变量名）。"""
+    service: str
+    api_key: str = Field("", max_length=400)
+
+
 class PlatformApproveIn(BaseModel):
     secrets: dict[str, str] = {}      # {变量名: 他贴的 Token}
 
@@ -2710,6 +2716,20 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.get("/api/paint")
     def paint_info():
         p = st.agent.painter
+        return p.status() if p is not None else {"ready": False}
+
+    @app.post("/api/paint/key")
+    def paint_key(body: PaintKeyIn):
+        from .painter import SERVICES
+        if body.service not in SERVICES:
+            raise HTTPException(400, f"不认识的画图服务：{body.service}")
+        key = body.api_key.strip()
+        if not key or any(c.isspace() for c in key):
+            raise HTTPException(400, "Key 是空的或者带了空格")
+        cfg.write_env_value(st.env_path, SERVICES[body.service]["key_env"], key)
+        p = st.agent.painter
+        if p is not None:
+            p.paused.pop(body.service, None)
         return p.status() if p is not None else {"ready": False}
 
     @app.post("/api/paint/test")

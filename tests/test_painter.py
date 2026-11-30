@@ -57,15 +57,15 @@ def test_no_key_or_empty_prompt_says_what_to_do(tmp_path):
     seen: list = []
     p = make_painter(tmp_path, seen, key="")
     assert not p.ready() and p.status()["ready"] is False
-    with pytest.raises(PaintError, match="硅基流动的 Key"):
+    with pytest.raises(PaintError, match="硅基流动或魔搭的 Key"):
         p.draw("猫")
     with pytest.raises(PaintError, match="没写要画什么"):
         make_painter(tmp_path, seen).draw("   ")
     assert seen == []                                                       # 没 Key 不发请求
 
 
-@pytest.mark.parametrize("status,words", [(401, "Key 不对"), (403, "实名"), (429, "太快"), (503, "太忙"),
-                                          (500, "出错（500）")])
+@pytest.mark.parametrize("status,words", [(401, "Key 不对"), (402, "余额不能是负的"), (403, "实名"), (429, "太快"),
+                                          (503, "太忙"), (418, "出错（418）")])
 def test_service_errors_are_explained(tmp_path, status, words):
     p = make_painter(tmp_path, [], status=status)
     with pytest.raises(PaintError, match=words):
@@ -175,3 +175,130 @@ def test_settings_api(tmp_path):
     assert r["ok"] and r["size"] == "720x1280"
     assert c.get("/api/media/" + r["file"]).content == PNG
     assert c.get("/api/paint").json()["drawn"] == 1
+
+
+# ---------- #109：硅基流动 402（账户欠费 / 没实名连免费模型也停）→ 魔搭 ----------
+def fake_both(seen: list, sf_status: int = 402, ms_steps=("PENDING", "RUNNING", "SUCCEED"), ms_status: int = 200):
+    steps = list(ms_steps)
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        host, path = req.url.host, req.url.path
+        if host == "api.siliconflow.cn":
+            seen.append(("sf", req.headers.get("authorization")))
+            if sf_status != 200:
+                return httpx.Response(sf_status, json={"code": 30001, "message": "Sorry, your account balance is insufficient"})
+            return httpx.Response(200, json={"images": [{"url": IMG_URL}], "seed": 1})
+        if host == "api-inference.modelscope.cn" and path == "/v1/images/generations":
+            sent = json.loads(req.content)
+            seen.append(("ms", req.headers.get("authorization"), req.headers.get("x-modelscope-async-mode"), sent))
+            if ms_status != 200:
+                return httpx.Response(ms_status, json={"errors": {"message": "quota"}})
+            return httpx.Response(200, json={"task_id": "t-1", "request_id": "r"})
+        if host == "api-inference.modelscope.cn" and path == "/v1/tasks/t-1":
+            seen.append(("poll", req.headers.get("x-modelscope-task-type")))
+            st = steps.pop(0) if steps else "SUCCEED"
+            body = {"task_status": st}
+            if st == "SUCCEED":
+                body["output_images"] = ["https://muse-ai.oss-cn-hangzhou.aliyuncs.com/img/x.png"]
+            if st == "FAILED":
+                body["errors"] = {"message": "内容不合规"}
+            return httpx.Response(200, json=body)
+        if host in ("sc-maas.oss-cn-shanghai.aliyuncs.com", "muse-ai.oss-cn-hangzhou.aliyuncs.com"):
+            return httpx.Response(200, content=PNG)
+        return httpx.Response(404)
+    return httpx.MockTransport(handle)
+
+
+def both_painter(tmp_path, seen, keys=("sk-sf", "ms-tok"), **kw):
+    env = {}
+    if keys[0]:
+        env["SILICONFLOW_API_KEY"] = keys[0]
+    if keys[1]:
+        env["MODELSCOPE_API_KEY"] = keys[1]
+    p = Painter(lambda: env, tmp_path / "media", transport=fake_both(seen, **kw))
+    p.poll_every = 0
+    return p
+
+
+def test_siliconflow_402_switches_to_modelscope_and_remembers(tmp_path):
+    seen: list = []
+    p = both_painter(tmp_path, seen)
+    got = p.draw("夜晚的海边", "phone")
+    assert got["service"] == "modelscope" and got["switched"] and got["size"] == "720x1280"
+    assert (tmp_path / "media" / got["file"]).read_bytes() == PNG
+    ms = [x for x in seen if x[0] == "ms"][0]
+    assert ms[1] == "Bearer ms-tok" and ms[2] == "true" and ms[3]["model"] == "Qwen/Qwen-Image" and ms[3]["size"] == "720x1280"
+    assert [x for x in seen if x[0] == "poll"] == [("poll", "image_generation")] * 3      # 排队、在画、画好
+    st = p.status()
+    sf = next(s for s in st["services"] if s["id"] == "siliconflow")
+    assert "余额" in sf["problem"] and st["ready"] and st["last_service"] == "modelscope"
+    seen.clear()
+    p.draw("再来一张")
+    assert seen[0][0] == "ms" and not any(x[0] == "sf" for x in seen)                    # 十分钟内不再先撞硅基流动
+
+
+def test_only_siliconflow_402_says_what_to_check(tmp_path):
+    p = both_painter(tmp_path, [], keys=("sk-sf", ""))
+    with pytest.raises(PaintError) as e:
+        p.draw("猫")
+    msg = str(e.value)
+    assert "402" in msg and "实名" in msg and "余额" in msg and "魔搭" in msg and e.value.account
+    assert p.last_error == msg
+
+
+def test_modelscope_alone_and_its_failures(tmp_path):
+    seen: list = []
+    got = both_painter(tmp_path, seen, keys=("", "ms-tok")).draw("猫")
+    assert got["service"] == "modelscope" and not got["switched"] and not any(x[0] == "sf" for x in seen)
+    with pytest.raises(PaintError, match="魔搭没画成：内容不合规"):
+        both_painter(tmp_path, [], keys=("", "ms-tok"), ms_steps=("RUNNING", "FAILED")).draw("猫")
+    with pytest.raises(PaintError, match="免费次数用完"):
+        both_painter(tmp_path, [], keys=("", "ms-tok"), ms_status=429).draw("猫")
+    with pytest.raises(PaintError, match="阿里云"):
+        both_painter(tmp_path, [], keys=("", "ms-tok"), ms_status=403).draw("猫")
+    # 两家都不行：两句都说
+    with pytest.raises(PaintError) as e:
+        both_painter(tmp_path, [], ms_status=401).draw("猫")
+    assert "硅基流动说账户余额不足" in str(e.value) and "魔搭说 Key 不对" in str(e.value)
+
+
+def test_a_blocked_prompt_does_not_try_the_other_service(tmp_path):
+    seen: list = []
+
+    def handle(req):
+        seen.append(req.url.host)
+        return httpx.Response(400, json={"code": 20012, "message": "content is sensitive"})
+    p = Painter(lambda: {"SILICONFLOW_API_KEY": "a", "MODELSCOPE_API_KEY": "b"}, tmp_path / "m",
+                transport=httpx.MockTransport(handle))
+    with pytest.raises(PaintError, match="内容审核"):
+        p.draw("猫", "square")
+    assert seen == ["api.siliconflow.cn"]
+
+
+def test_key_endpoint_saves_to_env(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from yuandai.server import AppState, create_app
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("SILICONFLOW_API_KEY=sk-old\n", encoding="utf-8")
+    state = AppState(config_path=cfg, env_path=tmp_path / ".env",
+                     local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    state.paint_transport = state.agent.painter.transport = fake_both([])
+    state.agent.painter.poll_every = 0
+    c = TestClient(create_app(state, transport=httpx.MockTransport(lambda r: httpx.Response(500))),
+                   base_url="http://127.0.0.1:8765")
+    r = c.post("/api/paint/test", json={"prompt": "猫"}).json()
+    assert r["ok"] is False and "402" in r["error"]
+    svc = {s["id"]: s for s in c.get("/api/paint").json()["services"]}
+    assert svc["siliconflow"]["has_key"] and svc["siliconflow"]["problem"] and not svc["modelscope"]["has_key"]
+    assert c.post("/api/paint/key", json={"service": "nope", "api_key": "x"}).status_code == 400
+    assert c.post("/api/paint/key", json={"service": "modelscope", "api_key": "  "}).status_code == 400
+    info = c.post("/api/paint/key", json={"service": "modelscope", "api_key": "ms-new"}).json()
+    assert {s["id"]: s for s in info["services"]}["modelscope"]["has_key"]
+    env = (tmp_path / ".env").read_text(encoding="utf-8")
+    assert "SILICONFLOW_API_KEY=sk-old" in env and "MODELSCOPE_API_KEY=ms-new" in env       # 别的行原样留着
+    r = c.post("/api/paint/test", json={"prompt": "猫"}).json()
+    assert r["ok"] and r["service"] == "modelscope"

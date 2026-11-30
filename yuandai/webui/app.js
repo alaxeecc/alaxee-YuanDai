@@ -535,11 +535,39 @@ $("#perm-save").addEventListener("click", () => saveSettings(true));
 // ---------- 画画（硅基流动 Kolors） ----------
 async function loadPaint() {
   try {
-    const p = await api("/api/paint");
-    $("#paint-status").textContent = p.ready ? `能画：${p.provider || "硅基流动 Kolors"}${p.drawn ? `，这次已经画了 ${p.drawn} 张` : ""}`
-      : "还不能画：先在“选模型”或“语音”里填硅基流动的 Key（免费注册）。";
-    $("#paint-test").disabled = !p.ready;
+    showPaint(await api("/api/paint"));
   } catch (e) { $("#paint-status").textContent = "看不了：" + e.message; }
+}
+function showPaint(p) {
+  const box = $("#paint-services"); box.innerHTML = "";
+  for (const s of p.services || []) {
+    const row = el("div", "field");
+    const head = el("span"); head.textContent = s.name + " ";
+    const state = el("small", "test-result " + (s.problem ? "err" : s.has_key ? "ok" : ""));
+    state.textContent = s.problem ? "暂时不能用" : s.has_key ? "已填 Key" : "没填 Key";
+    head.append(state);
+    const link = el("a"); link.href = s.key_url; link.target = "_blank"; link.rel = "noopener"; link.textContent = "去拿 Key";
+    head.append(link);
+    const note = el("small", "hint"); note.textContent = s.problem || s.note;
+    const line = el("div", "test-row");
+    const input = el("input"); input.type = "password"; input.autocomplete = "off"; input.style.flex = "1"; input.style.minWidth = "220px";
+    input.placeholder = s.has_key ? "已填好；要换就粘贴新的" : `粘贴${s.name.split(" ")[0]}的 Key`;
+    input.setAttribute("aria-label", s.name + " 的 Key");
+    const save = el("button", "ghost small"); save.type = "button"; save.textContent = "保存";
+    save.addEventListener("click", async () => {
+      if (!input.value.trim()) { toast("先粘贴 Key", true); return; }
+      save.disabled = true;
+      try { showPaint(await api("/api/paint/key", { service: s.id, api_key: input.value.trim() })); toast("保存好了"); }
+      catch (e) { toast(e.message, true); } finally { save.disabled = false; }
+    });
+    line.append(input, save);
+    row.append(head, note, line);
+    box.append(row);
+  }
+  const usable = (p.services || []).filter((s) => s.has_key && !s.problem);
+  $("#paint-status").textContent = usable.length ? `能画了（先用${usable[0].name}）${p.drawn ? `，这次已经画了 ${p.drawn} 张` : ""}`
+    : p.ready ? "填了 Key 的都暂时不能用（原因在上面）；可以填另一家的 Key，或者处理好以后再点“试画”。" : "还不能画：填一家的 Key（都免费注册）。";
+  $("#paint-test").disabled = !p.ready;
 }
 $("#paint-test").addEventListener("click", async () => {
   const btn = $("#paint-test"), msg = $("#paint-msg");
@@ -548,7 +576,7 @@ $("#paint-test").addEventListener("click", async () => {
   try {
     const r = await api("/api/paint/test", { prompt: $("#paint-prompt").value, size: $("#paint-size").value });
     if (!r.ok) { say(r.error, "err"); return; }
-    say(`画好了（${r.size}，${r.seconds} 秒）`, "ok");
+    say(`画好了（${r.service_name}，${r.size}，${r.seconds} 秒${r.switched ? "；硅基流动不能用，换了魔搭" : ""}）`, "ok");
     $("#paint-out").href = $("#paint-img").src = "/api/media/" + r.file; $("#paint-out").hidden = false;
   } catch (e) { say("没画成：" + e.message, "err"); }
   finally { btn.disabled = false; loadPaint(); }
