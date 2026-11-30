@@ -46,8 +46,8 @@ NO_REPEAT_DAYS = 7          # 他不要的，同一个问题几天内不再提
 FORBIDDEN = (".env", "config.yaml", "data/", "memory/", "AGENTS.md", ".git/", ".venv/")
 COMMIT_AUTHOR = "远黛 <yuandai@localhost>"
 
-QUEUED, WORKING, PROPOSED, APPLIED, DISCARDED, FAILED, UNDONE = (
-    "queued", "working", "proposed", "applied", "discarded", "failed", "undone")
+QUEUED, WORKING, PROPOSED, APPLIED, DISCARDED, FAILED, UNDONE, MERGED = (
+    "queued", "working", "proposed", "applied", "discarded", "failed", "undone", "merged")
 OPEN = (QUEUED, WORKING, PROPOSED)
 
 # 只能是代码写错了的异常（网络、文件被占用、权限这类外部原因不算）
@@ -423,6 +423,8 @@ class SelfRepair:
         patch = self.folder(rid) / "fix.patch"
         r = subprocess.run([self.git, "apply", "--check", "--index", str(patch)], cwd=str(self.project),
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if r.returncode != 0 and self.sync_one(rid):
+            raise ValueError("这处改动开发者审过、已经合进新版了（你更新程序时就带上了），不用再点同意。")
         if r.returncode != 0:
             raise ValueError("程序在她修好以后变过（更新过或你改过同样的地方），这份改动对不上了。点“不要”，让她照新版本重修。"
                              f"（git：{(r.stderr or '').strip()[:200]}）")
@@ -461,6 +463,35 @@ class SelfRepair:
         self._record(x, "selfrepair.undone", {})
         return x
 
+    # ---------- 开发者审过、合进新版的 ----------
+    def already_in(self, rid: str) -> bool:
+        """这份改动现在的程序里已经有了（开发者审过她的改动、原样合进了新版，他更新以后）：倒着套得上就是有了。"""
+        patch = self.folder(rid) / "fix.patch"
+        if not patch.exists():
+            return False
+        try:
+            r = subprocess.run([self.git, "apply", "--reverse", "--check", str(patch)], cwd=str(self.project),
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return r.returncode == 0
+
+    def sync_one(self, rid: str) -> bool:
+        x = self.get(rid)
+        if x is None or x["status"] != PROPOSED or not self.already_in(rid):
+            return False
+        x = self._edit(rid, lambda y: y.update(status=MERGED, merged=round(self.clock(), 1))) or x
+        self._record(x, "selfrepair.merged", {})
+        return True
+
+    def sync(self) -> None:
+        """还在等他同意的改动，已经在新版里了：标出来，别再让他点（点了也套不上）。"""
+        waiting = [x["id"] for x in self.items() if x["status"] == PROPOSED]
+        if not waiting or self.unavailable():
+            return
+        for rid in waiting:
+            self.sync_one(rid)
+
     # ---------- 给界面 / 给她 ----------
     def brief(self, x: dict, patch: bool = False) -> dict:
         out = {k: x.get(k) for k in ("id", "t", "updated", "problem", "source", "status", "files", "lines", "answer",
@@ -474,6 +505,7 @@ class SelfRepair:
         return out
 
     def status(self) -> dict:
+        self.sync()
         return {"unavailable": self.unavailable(), "running": self.running, "progress": self.progress,
                 "items": [self.brief(x) for x in reversed(self.items()[-30:])]}
 
@@ -505,7 +537,7 @@ class SelfRepair:
 
 
 STATUS_TEXT = {QUEUED: "等着修", WORKING: "正在修", PROPOSED: "修好了，等你同意", APPLIED: "已经改进程序",
-               DISCARDED: "你没要", FAILED: "没修成", UNDONE: "撤回了"}
+               DISCARDED: "你没要", FAILED: "没修成", UNDONE: "撤回了", MERGED: "已经在新版里了"}
 
 
 def register_tools(registry, repair: SelfRepair) -> None:

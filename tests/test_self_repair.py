@@ -100,6 +100,34 @@ def test_fix_tested_proposed_applied_and_undone(tmp_path, repo):
     assert (repo / "calc.py").read_text(encoding="utf-8") == BUGGY and rp.get("fix001")["status"] == sr.UNDONE
 
 
+def test_merged_by_the_developer_is_marked_and_not_offered_again(tmp_path, repo):
+    """开发者审过她还没被同意的改动、原样合进了新版（他 git pull 以后）：不再让他点同意；改过再合的，套不上就说对不上。"""
+    rp, make_agent, told, recorded, agents = make(tmp_path, repo, {"calc.py": FIXED, "tests/test_calc.py": NEW_TEST})
+    rp.request("calc.add 算出来的数不对，2 加 3 得 -1")
+    rp.request("另一处：calc.add 的说明写错了，应该写加法")
+    assert rp.run(rp.due(), make_agent, should_stop=lambda: False)["outcome"] == "proposed"
+    assert rp.status()["items"][-1]["status"] == sr.PROPOSED                        # 还没合：照样等他同意
+    patch = tmp_path / "data" / "self_repair" / "fix001" / "fix.patch"
+    git(repo, "apply", "--index", str(patch))                                       # 开发者原样合进 main，他更新了
+    git(repo, "commit", "-qm", "合进远黛修的 fix001")
+    info = rp.status()
+    x = next(i for i in info["items"] if i["id"] == "fix001")
+    assert x["status"] == sr.MERGED and x["status_text"] == "已经在新版里了"
+    assert recorded[-1][0] == "selfrepair.merged"                                  # 云端看得到
+    with pytest.raises(ValueError, match="不能同意"):
+        rp.apply("fix001")
+    # 第二条：开发者改过再合（和她的不一样）→ 不算在新版里；点同意时说对不上
+    rp2, make2, _, rec2, _ = make(tmp_path / "b", repo, {"calc.py": FIXED + "# 她写的说明\n",
+                                                         "tests/test_calc2.py": NEW_TEST})
+    rp2.request("calc 的注释要改")
+    assert rp2.run(rp2.due(), make2, should_stop=lambda: False)["outcome"] == "proposed"
+    (repo / "calc.py").write_text(FIXED + "# 开发者改过的说明\n", encoding="utf-8")
+    git(repo, "commit", "-qam", "开发者自己改了同一处")
+    assert rp2.status()["items"][0]["status"] == sr.PROPOSED
+    with pytest.raises(ValueError, match="对不上了"):
+        rp2.apply("fix001")
+
+
 @pytest.mark.parametrize("edits, why", [
     ({}, "没改代码"),
     ({"calc.py": FIXED}, "没有加测试"),

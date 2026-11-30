@@ -2487,7 +2487,7 @@ async function loadRepairs() {
     if (x.error && x.status !== "proposed") body.append(el("div", "hint", (x.status === "queued" ? "上次没修完：" : "") + x.error));
     const meta = el("div", "m-meta");
     meta.append(el("span", "", memDate(x.t)), el("span", "", x.source === "him" ? "你说的" : "她自己发现的"));
-    meta.append(el("span", "badge " + (x.status === "applied" ? "ok" : gone ? "neg" : ""), x.status_text));
+    meta.append(el("span", "badge " + (["applied", "merged"].includes(x.status) ? "ok" : gone ? "neg" : ""), x.status_text));
     if (x.files && x.files.length) meta.append(el("span", "", `改了 ${x.files.length} 个文件`));
     if (x.tests) meta.append(el("span", "", x.tests.split("\n")[0]));
     body.append(meta);
