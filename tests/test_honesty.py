@@ -6,7 +6,7 @@ import pytest
 from yuandai.agent import Agent
 from yuandai.config import Settings
 from yuandai.honesty import claimed_work, misnamed, own_names, unsaid_quotes
-from yuandai.memory import FileMemoryService, Memory
+from yuandai.memory import FileMemoryService
 from yuandai.models import MockLLM
 from yuandai.tools import ToolRegistry
 
@@ -56,48 +56,6 @@ def make_agent(settings, script):
     return agent, llm
 
 
-def test_claim_without_tools_gets_one_check(settings):
-    agent, llm = make_agent(settings, [
-        say("我刚查了 GitHub 上的仓库，最近一次提交是昨天。"),
-        say("我没去查，印象里最近一直有人在提交；你要准的我现在去看。"),
-    ])
-    r = agent.chat("结果呢")
-    assert r.answer.startswith("我没去查")
-    check = llm.calls[1][-1]["content"]
-    assert "【你这句回答里说自己刚做过的事】" in check and "我刚查了 GitHub 上的仓库" in check
-    assert "answer.claim_check" in [e["type"] for e in agent.tasks.events(r.task_id)]
-    # 只问一次
-    agent2, llm2 = make_agent(settings, [say("我刚查了，没问题。"), say("我刚查了，没问题。")])
-    assert agent2.chat("查了吗").answer == "我刚查了，没问题。" and len(llm2.calls) == 2
-
-
-def test_real_work_this_turn_or_just_before_is_not_checked(settings):
-    (settings.working_dir / "a.txt").write_text("hello", encoding="utf-8")
-    agent, llm = make_agent(settings, [
-        call("read_file", path="a.txt"),
-        say("我刚看了一下 a.txt 的代码，里面就一句 hello。"),
-        {"role": "assistant", "content": '{"verdict": "pass", "reason": "读过文件", "problems": []}'},
-    ])
-    r = agent.chat("a.txt 里写了啥")
-    assert r.answer.startswith("我刚看了一下") and agent.history[-1].get("worked") is True
-    assert "answer.claim_check" not in [e["type"] for e in agent.tasks.events(r.task_id)]
-    agent.llm = MockLLM([say("就是我刚查到的那句 hello。")])            # 接着问：说的是上一轮真做过的
-    assert agent.chat("再说一遍").answer == "就是我刚查到的那句 hello。" and len(agent.llm.calls) == 1
-
-
-def test_promise_and_claim_are_asked_together(settings):
-    agent, llm = make_agent(settings, [
-        say("我刚查了一圈行情，有眉目了再回来找你。"),
-        say("我还没去查，你回头问我一声，我现在就能开始查。"),
-    ])
-    agent.chat("能赚钱吗")
-    check = llm.calls[1][-1]["content"]
-    assert "【你这句回答里答应了以后的事】" in check and "【你这句回答里说自己刚做过的事】" in check
-    assert check.count("然后给最终回答") == 1
-
-
-# ---------------------------------------------------------------- 叫错人、编他的话
-
 @pytest.mark.parametrize("text", [
     "停云，你问得好，我刚刚又去查了一圈行情。",            # 11-29 真出现过的开头
     "好呀，停云。", "嗯嗯，停云，我听你的。", "亲爱的停云，早呀！", "远黛，收到～",
@@ -134,33 +92,27 @@ def test_quotes_he_never_said_are_found():
     assert unsaid_quotes("你之前说“想去海边”，我一直记着。", said) == []          # 更早的聊天：这里不管
 
 
-def test_misname_gets_one_check_with_her_names(settings):
-    FileMemoryService(settings.memory_file).add(Memory(content="远黛确认自己的名字有大名“远黛”和小名“云云”。"))
-    agent, llm = make_agent(settings, [say("云云，你问得好，这个我也想过。"), say("主人，你问得好，这个我也想过。")])
-    r = agent.chat("你觉得呢")
-    assert r.answer.startswith("主人")
+# ---------------------------------------------------------------- 回答前不再拦这些说法（12-02）
+
+def test_these_sayings_are_no_longer_intercepted_before_answering(settings):
+    """说话违和检查对比过：云端模型关掉拦截 13/14、开着 14/14，没过的那道和这几条无关。现在只在评估里打分，不拦她。"""
+    for text in ["我刚查了 GitHub 上的仓库，最近一次提交是昨天。", "停云，你问得好。", "你刚插话说“你那个 Ger”，是想问 Gemini 吗？"]:
+        agent, llm = make_agent(settings, [say(text)])
+        r = agent.chat("嗯")
+        assert r.answer == text and len(llm.calls) == 1
+        types = [e["type"] for e in agent.tasks.events(r.task_id)]
+        assert not {"answer.claim_check", "answer.name_check", "answer.quote_check"} & set(types)
+
+
+def test_unkept_promise_is_still_asked_once(settings):
+    """答应以后的事没安排好（later.py）还问一次：说完她就停了，没安排好的话兑现不了。"""
+    agent, llm = make_agent(settings, [
+        say("我先查一圈行情，有眉目了再回来找你。"),
+        say("我现在没法一直查着，你回头问我一声，我接着弄。"),
+    ])
+    from yuandai.later import Later, register_later_tools
+    register_later_tools(agent.tools, Later(settings.data_dir / "later.json"))
+    agent.chat("能赚钱吗")
     check = llm.calls[1][-1]["content"]
-    assert "【称呼叫错了】" in check and "“云云”是你自己的名字" in check and check.count("然后给最终回答") == 1
-    assert "answer.name_check" in [e["type"] for e in agent.tasks.events(r.task_id)]
+    assert "【你这句回答里答应了以后的事】" in check and check.count("然后给最终回答") == 1
 
-
-def test_unsaid_quote_gets_one_check_and_real_quote_does_not(settings):
-    agent, llm = make_agent(settings, [say("你刚插话说“你那个 Ger”，是想问 Gemini 吗？"), say("你是想问 Gemini 吗？")])
-    agent._history.extend([{"role": "user", "content": "帮我看看模型", "t": 0},
-                           {"role": "assistant", "content": "好，你想看哪个？", "t": 0}])
-    r = agent.chat("嗯")
-    assert r.answer == "你是想问 Gemini 吗？"
-    assert "【你说他说过的话，他没说过】" in llm.calls[1][-1]["content"]
-    assert "answer.quote_check" in [e["type"] for e in agent.tasks.events(r.task_id)]
-    agent2, llm2 = make_agent(settings, [say("你刚才说“帮我看看模型”，我这就看。")])
-    agent2._history.extend([{"role": "user", "content": "帮我看看模型", "t": 0},
-                            {"role": "assistant", "content": "好。", "t": 0}])
-    assert agent2.chat("快点").answer.startswith("你刚才说") and len(llm2.calls) == 1
-
-
-def test_all_checks_share_one_reminder(settings):
-    agent, llm = make_agent(settings, [say("停云，我刚查了一圈行情。"), say("主人，我没去查，凭印象说说。")])
-    agent.chat("行情怎么样")
-    check = llm.calls[1][-1]["content"]
-    assert "【称呼叫错了】" in check and "【你这句回答里说自己刚做过的事】" in check
-    assert check.count("然后给最终回答") == 1

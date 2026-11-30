@@ -2506,7 +2506,7 @@ $("#eval-run").addEventListener("click", async () => {
   $("#eval-run").disabled = true;
   try {
     if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
-    await api("/api/evals/run", { planning: !$("#eval-noplan").checked, self_check: !$("#eval-noself").checked });
+    await api("/api/evals/run", { planning: !$("#eval-noplan").checked });
     await loadEvals();
   } catch (e) { toast(e.message, true); } finally { $("#eval-run").disabled = false; }
 });
@@ -2637,7 +2637,7 @@ $("#eval-talk").addEventListener("click", async () => {
   $("#eval-talk").disabled = true;
   try {
     if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
-    await api("/api/evals/run", { suite: "talk", self_check: !$("#eval-noself").checked });
+    await api("/api/evals/run", { suite: "talk" });
     await loadEvals();
   } catch (e) { toast(e.message, true); } finally { $("#eval-talk").disabled = false; }
 });

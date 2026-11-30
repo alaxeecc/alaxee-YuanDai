@@ -25,7 +25,6 @@ from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, 
 from .memory_tools import register_memory_tools
 from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_local_url, thinking, to_wire_message,
                      foreground_turn, inherit_foreground, with_progress)
-from .honesty import CLAIM_TAIL, claim_prompt, claimed_work, misname_prompt, misnamed, own_names, quote_prompt, unsaid_quotes
 from .later import TOOL_NAME as LATER_TOOL, backed as later_backed, guard_prompt, promised_ahead
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
@@ -482,8 +481,8 @@ class Agent:
         if self.planning:
             register_plan_tool(self.tools, lambda: self._plan)
         self._history: list[dict] = []
-        self.check_claims = True         # 说自己刚做过的事、却没用工具：回答前提醒一次（honesty.py；做项目的她关掉）
-        self.self_check = True           # 回答前那一次自查（答应以后 / 没做说成做了 / 叫错人 / 编他的话）；评估时可关掉对比
+        self.check_claims = False        # 以前：说自己刚做过的事却没用工具，回答前拦一次（honesty.py）。12-02 起不拦了，见 _honesty_check
+        self.self_check = True           # 回答前那一次提醒（答应以后的事没安排好）；评估时可关掉对比
         # 看图（vision.py）：服务里设好看图的模型；None 表示不能看图（例如评估时）
         from .vision import image_tool
         self.looker = None
@@ -797,7 +796,6 @@ class Agent:
         from .conversation import split
         from .conversation import fresh_background, gap_note, seen_context, stamped, trim_contexts
         self._turn_started = self.now()
-        self._turn_input = user_input                  # 他这句话（honesty.misnamed：他自己提到她的名字时不管称呼）
         self._drawn_before = self.painter.count if self.painter is not None else 0
         # 窗口开头尽量不动（上一句从哪开始，这句还从哪开始），长够了才一次跳一大步（conversation.split）
         from .conversation import msg_key
@@ -1237,31 +1235,17 @@ class Agent:
             emit(StepRecord("model", {"text": note, "model": getattr(llm, "used", ""), "kind": "fallback"}))
 
     def _honesty_check(self, answer: str, messages: list[dict]) -> dict[str, list[str]]:
-        """最终回答交出去之前（每轮只问一次；电话里边写边说出去了的不管）：
-        - ahead：答应以后再做 / 再找他、这一轮又没用工具安排好的那几句（没有 promise_later 工具的她——做项目的、评估时的——不管）；
-        - claims：说自己刚做过（要用工具才做得到的）事、这一轮和上一句却都没用过工具的那几句（check_claims 关掉的不管）；
-        - names：拿她自己的名字（远黛 / 停云）叫他的那几句；
-        - quotes：“你刚才说‘X’”、他这次聊天里却没说过 X 的那几处。"""
+        """最终回答交出去之前（每轮只问一次；电话里边写边说出去了的不管）：答应以后再做 / 再找他、这一轮又没用工具安排好的那几句
+        （没有 promise_later 工具的她——做项目的、评估时的——不管）。
+
+        以前这里还拦三种说法：没用工具却说“我刚查了”、拿自己的小名叫他、引用他没说过的话（honesty.py）。
+        12-02 起不拦了：她每句话后面看得到那一轮实际做过的事（did_note），他用说话违和检查对比过——
+        云端模型关掉这些拦截 13/14、开着 14/14，没过的那道和这几条都无关，规则一道题都没救。
+        他说一条条规则拼出来的她总有漏洞、不信任打补丁，有用的是让她知道真实情况。这几种说法现在只在说话违和检查里打分（evals）。"""
         if self._watch.promise_asked or getattr(self, "_spoken_this_step", False) or not getattr(self, "self_check", True):
             return {}
         ahead = promised_ahead(answer) if LATER_TOOL in self.tools._tools and not later_backed(messages) else []
-        claims = claimed_work(answer) if getattr(self, "check_claims", True) and not self._used_real_tools(messages) \
-            and not self._worked_just_now() else []
-        said = [str(m.get("content") or "") for m in messages if m.get("role") == "user" and isinstance(m.get("content"), str)]
-        said += [str(m.get("content") or "") for m in self._history[-12:] if m.get("role") == "user"]
-        names = misnamed(answer, self._own_names(), user=getattr(self, "_turn_input", "")) \
-            if "，" in answer or "," in answer else []
-        quotes = unsaid_quotes(answer, said) if "你" in answer else []
-        return {k: v for k, v in (("names", names), ("quotes", quotes), ("ahead", ahead), ("claims", claims)) if v}
-
-    def _own_names(self) -> list[str]:
-        """她自己的名字（honesty.own_names）：记忆里记着的小名也算。"""
-        try:
-            texts = [m.content for m in self.memory.list_all() if getattr(m, "status", "active") == "active"
-                     and ("小名" in m.content or "大名" in m.content)]
-        except Exception:  # noqa: BLE001 — 记忆读不出来就只用固定的名字
-            texts = []
-        return own_names(texts)
+        return {"ahead": ahead} if ahead else {}
 
     def _worked_just_now(self, within: float = 30 * 60) -> bool:
         """上一句她说的话（30 分钟以内）是不是用工具做过事的：是的话“我刚查到的”说的多半就是那次。"""
@@ -1476,16 +1460,12 @@ class Agent:
             run.checkpoint(messages)
             # 答应了以后再做 / 再找他（“有眉目了告诉你”“晚点给你一版”），这一轮却没安排好：提醒一次（later.py）——
             # 一轮说完她就停了，没安排好的话兑现不了
-            # 没做过的事说成做过（“我刚查了…”“我刚试了试画画，额度用完了”，这一轮却一个工具都没用）：同一次提醒里一起问（honesty.py）
             found = self._honesty_check(answer, messages) if not (stopped() or (cap and steps >= cap)) else {}
             if found:
                 self._watch.promise_asked = True
                 emit(StepRecord("thought", {"content": answer}))
-                messages.append({"role": "user", "content": honesty_reminder(found, self._own_names())})
-                for kind, event in (("ahead", "answer.promise_check"), ("claims", "answer.claim_check"),
-                                    ("names", "answer.name_check"), ("quotes", "answer.quote_check")):
-                    if found.get(kind):
-                        run.event(event, phrases=found[kind])
+                messages.append({"role": "user", "content": guard_prompt(found["ahead"])})
+                run.event("answer.promise_check", phrases=found["ahead"])
                 run.checkpoint(messages)
                 continue
             # 计划里还有没做完的步骤：提醒一次（做完，或标为放弃并说明），再给最终回答
@@ -1661,22 +1641,6 @@ class Agent:
 def _minutes(seconds: float) -> str:
     s = int(seconds)
     return f"{s // 60} 分钟" if s >= 120 and s % 60 == 0 else (f"{s / 60:.1f} 分钟" if s >= 120 else f"{s} 秒")
-
-
-def honesty_reminder(found: dict[str, list[str]], names: list[str]) -> str:
-    """回答前那一次提醒（_honesty_check 抓到的几类放在一起问）。最后一段带上“然后给最终回答”。"""
-    parts: list[str] = []
-    if found.get("names"):
-        parts.append(misname_prompt(found["names"], names))
-    if found.get("quotes"):
-        parts.append(quote_prompt(found["quotes"]))
-    if found.get("ahead"):
-        parts.append(guard_prompt(found["ahead"], tail=not found.get("claims")))
-    if found.get("claims"):
-        parts.append(claim_prompt(found["claims"]) + "\n" + CLAIM_TAIL)
-    if not (found.get("ahead") or found.get("claims")):
-        parts[-1] += "\n然后给最终回答。"
-    return "\n\n".join(parts)
 
 
 # ---------------------------------------------------------------- 她每一轮实际做了什么（2026-12-02）

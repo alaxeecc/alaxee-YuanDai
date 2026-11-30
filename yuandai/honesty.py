@@ -1,4 +1,9 @@
-"""没做过的事不说成做过（2026-12-01）。
+"""程序看得出来的几种违和说法：没做过的事说成做过、拿自己的名字叫他、引用他没说过的话（2026-12-01 / 12-02）。
+
+现在只用来给“说话违和检查”（evals/talk_checks.yaml）打分，不再在她回答前拦她（12-02 起）：
+她每句话后面看得到那一轮实际做过的事（agent.did_note），他用说话违和检查对比过——云端模型关掉这些拦截 13/14、开着 14/14，
+没过的那道和这几条无关。他说一条条规则拼出来的她总有漏洞、不信任打补丁；让她知道真实情况比拦她的话管用。
+下面是当初的说明（当时是回答前拦一次）。
 
 他说：“到底该如何让她的发言更加智能、不要有那么多的 bug——很明显的逻辑问题、冲突、违和。”
 翻云端的任务记录（pi.task_events），最明显的一类是：这一轮一个工具都没用，回答里却说“我刚把闲鱼上同类服务的成交记录扒了一遍”
@@ -41,20 +46,6 @@ def claimed_work(text: str, limit: int = 3) -> list[str]:
             if len(out) >= limit:
                 break
     return out
-
-
-CLAIM_PROMPT = """【你这句回答里说自己刚做过的事】你说了：{phrases}
-可这一轮你一个工具都没用（没查、没搜、没跑命令、没画），上一句回答也没有。没做过的事不能说成做过：
-- 真需要就现在用工具去做，按真实结果回答；说“这就去查 / 马上弄 / 继续查”的也一样：说完这句你就停了，现在就做；
-- 是更早做的（之前的聊天、做项目的时候），先确认（项目用 list_ventures 看日志，聊天用 search_chats），照实说是什么时候做的，别凭印象编细节；
-- 只是凭你知道的说，就照实说“我印象里……”“我没去查，估计……”，别说“我刚查了”；
-- 做不到的（比如画不了、上不了那个网站），说真原因，别编一个原因。"""
-
-CLAIM_TAIL = "如果那句话说的其实是你在家里过日子的小事，或者确实是这一轮做过的，照原来的意思再回答一遍就行。然后给最终回答。"
-
-
-def claim_prompt(phrases: list[str]) -> str:
-    return CLAIM_PROMPT.format(phrases="；".join(f"“{p}”" for p in phrases))
 
 
 # ---------------------------------------------------------------- 叫错人、编他的话（2026-12-02）
@@ -102,16 +93,6 @@ def misnamed(text: str, names: list[str] | tuple[str, ...] = OWN_NAMES, user: st
     return out
 
 
-MISNAME_PROMPT = """【称呼叫错了】你这句回答里这样叫他：{phrases}
-“{names}”是你自己的名字，不是他的。他是谁、喜欢你怎么叫他，按你记得的来（记不清就别叫名字，直接说话）。
-把称呼改过来，别的照原意。如果那里其实不是在叫他（比如在说你自己的名字），照原意再回答一遍就行。"""
-
-
-def misname_prompt(phrases: list[str], names: list[str] | tuple[str, ...] = OWN_NAMES) -> str:
-    used = [n for n in names if any(n in p for p in phrases)] or list(names)
-    return MISNAME_PROMPT.format(phrases="；".join(f"“{p}”" for p in phrases), names="”“".join(used))
-
-
 # “你刚才说‘……’”：引号里那句这次聊天里他说过没有
 _QUOTE = re.compile(r"你(?:刚才|刚刚|刚|方才)(?:又|还|也)?(?:插话|插嘴|特意)?(?:说|讲|提到|问|写)(?:过|了|的)?(?:是)?[：:，,]?\s*"
                     r"[“\"「『‘']([^”\"」』’'\n]{2,80})[”\"」』’']")
@@ -144,14 +125,4 @@ def unsaid_quotes(text: str, said: list[str], limit: int = 2) -> list[str]:
     return out
 
 
-QUOTE_PROMPT = """【你说他说过的话，他没说过】你说他刚才说了：{phrases}
-可这次聊天里他没说过这样的话。别把没说过的话安到他头上：记不清他的原话就别引用，按他真正说的回应；是你自己猜的就说是你猜的。
-如果他确实这么说过（意思一样、只是换了说法），照原意再回答一遍就行。"""
-
-
-def quote_prompt(phrases: list[str]) -> str:
-    return QUOTE_PROMPT.format(phrases="；".join(f"“{p}”" for p in phrases))
-
-
-__all__ = ["claimed_work", "claim_prompt", "CLAIM_TAIL", "OWN_NAMES", "own_names", "misnamed", "misname_prompt",
-           "unsaid_quotes", "quote_prompt"]
+__all__ = ["claimed_work", "OWN_NAMES", "own_names", "misnamed", "unsaid_quotes"]
