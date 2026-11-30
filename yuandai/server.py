@@ -221,6 +221,7 @@ class AppState:
         self.eval_status: dict = {"running": False}
         self.eval_stop = threading.Event()
         self.eval_suite: Path | None = None      # 测试时可换成别的任务集
+        self.talk_suite: Path | None = None      # 说话违和检查的题（None：evals/talk_checks.yaml）
         self.memory_exam: Path | None = None     # 测试时可换成别的记忆考试题
         self.eval_llm_factory = None             # 测试时可换成假模型；None 表示用当前设置的模型
         self.venture_llm_factory = None          # 测试：做项目用的假模型
@@ -1585,6 +1586,7 @@ class EvolveUndoIn(BaseModel):
 class EvalRunIn(BaseModel):
     planning: bool = True     # False：关掉任务计划和自我提醒，和 P2 之前的做法对比
     suite: str = "daily"      # daily 能力评估 / memory 记忆考试（evals/memory_exam.yaml）/ memory_big 记忆大考 / own
+    #                           / talk 说话违和检查（evals/talk_checks.yaml）
 
 
 class ClientLogIn(BaseModel):
@@ -3402,7 +3404,12 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             exam_info = {"version": exam["version"], "count": len(exam["tasks"])}
         except Exception as e:  # noqa: BLE001
             exam_info = {"error": f"记忆考试题目读不出来：{e}"}
-        return {"suite": suite_info, "memory_exam": exam_info, "status": st.eval_status,
+        try:
+            talk = evals.load_suite(st.talk_suite or evals.TALK_SUITE)
+            talk_info = {"version": talk["version"], "count": len(talk["tasks"])}
+        except Exception as e:  # noqa: BLE001
+            talk_info = {"error": f"说话违和检查的题读不出来：{e}"}
+        return {"suite": suite_info, "memory_exam": exam_info, "talk": talk_info, "status": st.eval_status,
                 "reports": evals.list_reports(st.settings.data_dir), "evolve": _evolve_info()}
 
     def _evolve_info() -> dict:
@@ -3452,7 +3459,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/evals/run")
     def evals_run(body: EvalRunIn | None = None):
         planning = True if body is None else body.planning
-        which = body.suite if body is not None and body.suite in ("memory", "memory_big", "own") else "daily"
+        which = body.suite if body is not None and body.suite in ("memory", "memory_big", "own", "talk") else "daily"
         crowd = memory_exam.CROWD if which == "memory_big" else 0      # 大考：混进几百条别的记忆再考
         which = "memory" if crowd else which
         with st.lock:
@@ -3462,7 +3469,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 raise HTTPException(409, "自我改进正在进行（它会自己跑评估），等它结束再评估")
             try:
                 suite = (memory_exam.load_exam(st.memory_exam) if which == "memory"
-                         else st.evolver.suite() if which == "own" else evals.load_suite(st.eval_suite))
+                         else st.evolver.suite() if which == "own"
+                         else evals.load_suite(st.talk_suite or evals.TALK_SUITE) if which == "talk"
+                         else evals.load_suite(st.eval_suite))
             except Exception as e:  # noqa: BLE001 — 任务集缺失或写错：给出明确提示，不报 500
                 raise HTTPException(400, f"{'记忆考试题目' if which == 'memory' else '评估任务集'}读不出来：{e}") from e
             if not suite["tasks"]:
@@ -3494,6 +3503,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                     if which == "own":           # 她自己的题：报告单独标出来，每道题记下考过几次、过了几次
                         report["suite"] = "own"
                         st.evolver.record_run(report)
+                    elif which == "talk":        # 说话违和检查：报告单独标出来，和能力评估分开比
+                        report["suite"] = "talk"
                 report_id = ""
                 if report["results"]:  # 一个任务都没跑（连接检查没通过）就不存报告，免得历史里全是空记录
                     report_id = evals.save_report(report, settings.data_dir).stem
