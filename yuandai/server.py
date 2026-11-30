@@ -404,6 +404,7 @@ class AppState:
                                    popen=self.brain_popen or subprocess.Popen, transport=self.brain_transport,
                                    net=brain.net, processes=brain.processes, killer=lambda pid: brain.killer(pid))
             self.brain.voice_reserve = self.tts_reserve
+            self.brain.voice_engine = self.tts_engine_pid
             from .patience import Patience
             self.patience = Patience(settings.data_dir / "patience.json")
             self.brain.patience_fn = lambda: self.patience.seconds("chat")
@@ -1025,6 +1026,15 @@ class AppState:
         from . import local_tts as lt
         want = self.tts_want()
         return int(lt.MODELS[want]["vram_mib"]) if want and self.tts is not None and self.tts.downloaded(want) else 0
+
+    def tts_engine_pid(self) -> tuple[int | None, str]:
+        """本机朗读的引擎（进程号、模型名）：速度体检里认出它是她自己的，不当成“别的程序开的模型”。"""
+        from . import local_tts as lt
+        t = self.tts
+        proc = getattr(t, "proc", None) if t is not None else None
+        if proc is None or proc.poll() is not None:
+            return None, ""
+        return getattr(proc, "pid", None), lt.MODELS.get(t.running, {}).get("name", "")
 
     def brain_loop(self) -> None:
         """隔几秒看一眼本机大脑：设置开着就让它一直在运行，UE 开着就停，意外退出就重开。本机朗读也在这里看。"""
