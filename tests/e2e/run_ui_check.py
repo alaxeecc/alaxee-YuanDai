@@ -101,6 +101,18 @@ def main() -> int:
     (demo / "evals" / "evals.json").write_text(json.dumps({"skill_name": "ui-demo", "evals": [
         {"id": 1, "prompt": "评估演示：问个好", "expected_output": "用演示做法回答",
          "assertions": ["回答里用了演示做法"]}]}, ensure_ascii=False), encoding="utf-8")
+    # 她自己修好、等他同意的一处改动（self_repair.py）：界面自检看得到原因、改动，点“不要”能扔掉。
+    # 这份程序是复制出来的、不是 git 仓库，页面上还会说“现在修不了”——怎么点都动不到真的程序。
+    fix = app / "data" / "self_repair"
+    (fix / "fix001").mkdir(parents=True)
+    (fix / "fix001" / "fix.patch").write_text(
+        "diff --git a/calc.py b/calc.py\n--- a/calc.py\n+++ b/calc.py\n@@ -1,2 +1,2 @@\n def add(a, b):\n-    return a - b\n"
+        "+    return a + b\n", encoding="utf-8")
+    (fix / "items.json").write_text(json.dumps([{
+        "id": "fix001", "t": time.time() - 600, "updated": time.time() - 60, "problem": "界面自检：加法写成了减法",
+        "evidence": "", "source": "self", "key": "", "status": "proposed", "attempts": 1, "files": ["calc.py", "tests/test_calc.py"],
+        "lines": 6, "answer": "原因：加法写成了减法\n改了什么：改回加法\n怎么验证的：加了测试",
+        "tests": "全部测试：2 passed in 0.01s"}], ensure_ascii=False), encoding="utf-8")
     try:
         (app / ".venv").symlink_to(ROOT / ".venv", target_is_directory=True)
     except OSError:
