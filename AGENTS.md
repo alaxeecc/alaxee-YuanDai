@@ -87,13 +87,16 @@
 
 1. 查云端（Supabase 项目 `tctpvythljtfetyeyelc`，schema `pi`，只读）：
    `select task_id, seq, ts, type, data from pi.task_events where type like 'selfrepair.%' order by ts`
-   （`proposed` 带完整 patch、她写的原因和测试结果；`applied` = 用户同意了；`failed` / `discarded` / `undone`）。
+   （`proposed` 带完整 patch、她写的原因和测试结果；`applied` = 用户同意了；`merged` = 他更新后程序认出已经在新版里；`failed` / `discarded` / `undone`）。
+   不合的、还在等他同意的，要跟用户说一声“那条别点同意”。
 2. 对每个还没审过的（以 `docs/SELF_REPAIR_REVIEWS.md` 为准）逐个审：问题是不是真的、原因找得对不对、改法是不是最小且不引入新问题、
    测试是不是真的证明了修好（改之前会失败）、有没有碰到不该碰的（权限、安全、密钥、记忆模块、用户的设置）。
 3. 结论写进 `docs/SELF_REPAIR_REVIEWS.md`：
-   - **合进 main**：用户同意过的（applied）且审过没问题 → 在当前分支 `git apply` 她的 patch，补全测试、跑两项检查后随 PR 合进 main
-     （内容一样，用户下次 git pull 能和他本地那次提交干净合并）。
-   - **改了再合**：方向对但有问题 → 在当前分支改好后合进去，记下她错在哪。
+   - **合进 main**：审过没问题的（他同意过的 applied，或还在等他同意的 proposed）→ 在当前分支 `git apply` 她的 patch **原样**提交，
+     补全检查后随 PR 合进 main。他电脑上：同意过的，本地那次提交和 main 上的改动一模一样，git pull 不冲突；
+     还没同意的，他更新后程序自己认出“已经在新版里了”（`SelfRepair.sync`，倒着套得上就是有了），不再让他点同意。
+   - **改了再合**：方向对但有问题 → **先原样提交她的 patch，再另起一个提交改**，记下她错在哪。
+     直接合改过的版本的话：同意过的，他 pull 时那几个文件会冲突（他不是开发者，解不了）；没同意的，程序认不出来，还会让他点。
    - **不合 / 要撤回**：有问题的 → 不合；如果用户已经同意、在他电脑上生效了，告诉用户去“她自己修程序”里点撤回，并说明原因。
    - 没被同意的（proposed / failed / discarded）也看一眼，记下她修得怎么样，作为可靠程度的依据。
 4. 放开多少由用户决定：开发者只根据记录的成绩提建议（例如“连续 N 次审过都没问题，可以考虑小改动不用你点同意”），不自行放宽

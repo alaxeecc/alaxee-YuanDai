@@ -258,6 +258,8 @@ def test_partial_success_is_labelled_and_resume_only_fixes_the_rest(settings):
     assert r2.ok and r2.status == COMPLETED
     note = llm.calls[-3][-1]
     assert note["role"] == "user" and "少了第二段" in note["content"] and "已经做好的部分不要重做" in note["content"]
+    # 和同一轮的修正提示一样：检查员的话先核实；做不到就如实说，改了上次的结论要说为什么（12-01 微店那次悄悄反过来）
+    assert "先核实这些问题" in note["content"] and "如实说明原因" in note["content"] and "为什么" in note["content"]
     assert (settings.working_dir / "a.txt").read_text(encoding="utf-8") == "第一段\n第二段"
     assert agent.history[-2]["content"] == "（接着把上次没做好的部分补上）"
     assert check_sequence(agent.tasks.events(r.task_id)) == []
