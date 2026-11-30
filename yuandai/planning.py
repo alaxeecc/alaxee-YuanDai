@@ -182,6 +182,7 @@ class LoopWatch:
     fail_streak: int = 0
     budget_warned: bool = False
     unfinished_asked: bool = False
+    promise_asked: bool = False     # 答应了以后的事却没安排好（later.py）：这一轮已经提醒过了
 
     def after_tool(self, name: str, args: dict, result: str) -> str:
         """返回要附在工具结果后面的提醒（没有就是空字符串）。"""

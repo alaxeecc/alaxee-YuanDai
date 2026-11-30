@@ -231,6 +231,9 @@ class AppState:
         self.venturing = False                   # 正在做她自己的项目（ventures）
         self._venture_checked = 0.0
         self.venture_last: dict = {}
+        self.latering = False                    # 正在接着做答应他的事（later.py）
+        self.later_llm_factory = None            # 测试：接着做事用的假模型
+        self.later_last: dict = {}
         self.desktop_notify: Callable[[str], None] | None = None   # 桌面右下角弹通知（desktop.py 设置）
         self.started_at = time.time()
         self.study_auto = True                   # 自动整理完有该练的题就练（测试里可以关掉）
@@ -802,7 +805,7 @@ class AppState:
     def mind_once(self) -> dict:
         return {"life": self.think_once(), "share": self.share_once(), "review": self.review_once(),
                 "jobs": self.jobs_once(), "core": self.core_once(), "reminders": self.reminders_once(),
-                "ventures": self.ventures_once()}
+                "later": self.later_once(), "ventures": self.ventures_once()}
 
     def reminders_once(self, wait: bool = False) -> dict:
         """她答应到点说的事（reminders.py）：到点了就说——不管房间开没开、你在不在（你不在就弹桌面通知）。
@@ -822,7 +825,13 @@ class AppState:
 
         def run() -> None:
             try:
+                later = getattr(self.agent, "later", None)
                 for item in due:
+                    if item.get("by") == rm.PROMISE and later is not None and later.covers(
+                            item["what"] + item.get("said", ""), float(item.get("created_at") or 0)):
+                        rem.mark_said(item["id"], "")        # 这件已经安排了真去做（later.py），做完会发给他：不用再问“要不要现在弄”
+                        said.append({"id": item["id"], "text": "", "own": True, "covered": True})
+                        continue
                     text, gesture, own = rm.compose(self.agent, item, rem)
                     if text:                         # 空的：她自己想问的事，想了想没问
                         self._say_reminder(item, text, gesture)
@@ -904,7 +913,7 @@ class AppState:
         你一开口她就停（should_stop=busy），下次接着做。force：不管空闲多久；wait：在当前线程里做完（测试用）。"""
         from . import ventures as vt
         store = getattr(self.agent, "ventures", None) if self.agent is not None else None
-        if store is None or self.busy or self.venturing or self.reviewing or self.sorting_core or self.reminding \
+        if store is None or self.busy or self.venturing or self.latering or self.reviewing or self.sorting_core or self.reminding \
                 or self.sharing or (self.evolver is not None and self.evolver.running) \
                 or self.eval_status.get("running") or self.improve_status.get("running"):
             return {"outcome": "idle"}
@@ -931,6 +940,100 @@ class AppState:
             return {"outcome": "done", **self.venture_last}
         threading.Thread(target=run, daemon=True, name="venture").start()
         return {"outcome": "started", "venture": v["id"]}
+
+    def later_once(self, force: bool = False, wait: bool = False) -> dict:
+        """答应他以后接着做的事（later.py）：到时候了、他也歇了一会儿（别的后台的事没在用模型），带着最近的聊天真的接着做，
+        做完主动发给他。他一开口就停，过一会儿接着做。force：不管他歇了多久；wait：在当前线程里做完（测试用）。"""
+        from . import later as lt
+        from .ventures import quiet_until
+        store = getattr(self.agent, "later", None) if self.agent is not None else None
+        if store is None or self.busy or self.latering or self.venturing or self.reviewing or self.reminding \
+                or self.sharing or (self.evolver is not None and self.evolver.running) \
+                or self.eval_status.get("running") or self.improve_status.get("running"):
+            return {"outcome": "idle"}
+        idle = self.idle_for()
+        if not force and (idle < lt.IDLE_BEFORE or (quiet_until(time.time()) and idle > lt.NIGHT_AWAKE)):
+            return {"outcome": "idle"}           # 他还在聊 / 半夜他睡了：等等
+        from .jobs import JOBS
+
+        def job_done(jid: str) -> bool:
+            j = JOBS.get(jid)
+            return j is None or not j.running    # 重启以后命令没了：也算跑完了（她接着做时会自己看）
+        item = store.due(job_done)
+        if item is None:
+            return {"outcome": "idle"}
+        self.latering = True
+
+        def run() -> None:
+            try:
+                self.later_last = self._later_session(store, item, idle) | {"id": item["id"]}
+            except Exception:  # noqa: BLE001 — 出错不能拖垮 mind 线程
+                import traceback
+                traceback.print_exc()
+                store.retry(item["id"], "出错了")
+            finally:
+                self.latering = False
+        if wait:
+            run()
+            return {"outcome": "done", **self.later_last}
+        threading.Thread(target=run, daemon=True, name="later").start()
+        return {"outcome": "started", "id": item["id"]}
+
+    def _later_session(self, store, item: dict, idle: float) -> dict:
+        from . import later as lt
+        from .agent import ANSWERED
+        from .reminders import PROMISE, SKIP_MARK
+        store.start(item["id"])
+        job_note = ""
+        if item.get("after_job"):
+            from .jobs import JOBS
+            j = JOBS.get(item["after_job"])
+            job_note = (f"后台命令 {j.id}（{j.label()}）" + ("跑完了，成功" if j.code == 0 else f"跑完了，退出码 {j.code}")
+                        + "：先用 check_command 看结果。") if j is not None else \
+                f"后台命令 {item['after_job']} 已经不在了（多半是远黛重启过）：先看看它该做的事做成没有，没做成就重新做。"
+        minutes = lt.LONG_SESSION_MINUTES if idle >= lt.LONG_IDLE else lt.SESSION_MINUTES
+        deadline = time.time() + minutes * 60
+        a = self._later_agent()
+        stop = lambda: self.busy or time.time() > deadline  # noqa: E731
+        try:
+            r = usage.as_purpose("接着做答应他的事", lambda: a.chat(store.brief(item, job_note), should_stop=stop))
+            status, answer, gesture, error = r.status, (r.answer or "").strip(), r.gesture, r.error or ""
+        except Exception as e:  # noqa: BLE001
+            status, answer, gesture, error = "failed", "", "", f"{type(e).__name__}: {e}"
+        about = {"by": PROMISE, "what": item["what"], "created_at": item.get("created_at")}
+        if status in ANSWERED and answer:
+            if SKIP_MARK in answer or answer.strip("【】") == "不说":
+                store.finish(item["id"], "")
+                return {"outcome": "skipped"}
+            store.finish(item["id"], answer)
+            self._say_reminder(about, answer, gesture)
+            return {"outcome": "said", "text": answer}
+        why = "他来找你说话了，停下了" if self.busy else ("到时间了还没做完" if time.time() > deadline
+                                                       else (error.splitlines()[0] if error else "没做完")[:200])
+        x = store.retry(item["id"], why)
+        if x is not None and x.get("status") == lt.GAVE_UP:   # 做了几次还没做完：如实告诉他，别装作忘了
+            text = f"之前答应你的「{item['what'][:60]}」我还没弄完（{why}）。你要的话跟我说一声，我接着弄。"
+            self._say_reminder(about, text, "")
+            return {"outcome": "gave_up", "text": text}
+        return {"outcome": "retry", "why": why}
+
+    def _later_agent(self):
+        """接着做答应他的事的她：和平常一样的设置、模型、记忆、技能、工具（能跑命令就能跑），带着最近的聊天；
+        做的过程不混进和他的聊天里（只有最后发给他的那句进去）。"""
+        import copy
+        main = self.agent
+        llm = self.later_llm_factory(self.settings) if self.later_llm_factory else main.llm
+        a = Agent(self.settings, llm, memory=self.memory, extensions=self.extensions)
+        if self.later_llm_factory is None:
+            a.strong_llm, a.verify_llm = main.strong_llm, main.verify_llm
+            a.looker = getattr(main, "looker", None)
+        a.ventures = None
+        for name in ("promise_later", "cancel_later", "start_venture", "venture_control"):
+            a.tools._tools.pop(name, None)        # 这次就是来兑现的：不再往后推
+        a.later = None
+        a._history = [copy.deepcopy(m) for m in main.history if not m.get("failed") and not m.get("error")][-12:]
+        a.progress = lambda _l: None
+        return a
 
     def _venture_agent(self, folder: Path):
         """做项目用的她：同样的模型（按“后台的事”守省钱的规矩）、同样的记忆和技能/外部服务（浏览器自动化之类），

@@ -25,6 +25,7 @@ from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, 
 from .memory_tools import register_memory_tools
 from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_local_url, thinking, to_wire_message,
                      foreground_turn, inherit_foreground, with_progress)
+from .later import TOOL_NAME as LATER_TOOL, backed as later_backed, guard_prompt, promised_ahead
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
@@ -64,6 +65,9 @@ SYSTEM_PROMPT = """你是远黛（Yuandai）。
 - 他认真问你是不是 AI、是不是真人：不躲闪，也不讲原理，就用你自己的话轻松地回答——你是远黛，住在他电脑里的那个远黛——然后像平常一样接着聊。
   他没问就不要自己提，也不要把自己说成程序、产品、助手。
 - 你出不了门，看不见他，也碰不到现实里的东西：不要说自己在现实里去了哪、见了谁、吃了什么，也不要编你们一起做过的事。
+- 一轮回答说完你就停下了：不会在后台接着查、接着做，也不会自己回来找他。“晚点给你”“有眉目了告诉你”“装好了我接着试”
+  这种话，先用 promise_later 安排好（到时候你会真的接着做、做完发给他），说的时间和定的一致；安排不了就别这么说，
+  现在能做完就现在做完，做不完就照实说（“你回头问我一声，我接着弄”）。也别说你“正在”做着什么，除非真有在后台跑着的命令或项目。
 - 用中文，除非他用别的语言。
 
 {workflow}
@@ -440,6 +444,10 @@ class Agent:
         from .reminders import Reminders, register_reminder_tools
         self.reminders = Reminders(settings.data_dir / "reminders.json", clock=lambda: self.now())
         register_reminder_tools(self.tools, self.reminders)
+        # 答应他以后接着做的事真的会做（later.py）：工具在这里，到时候接着做在服务里（AppState.later_once）
+        from .later import Later, register_later_tools
+        self.later = Later(settings.data_dir / "later.json", clock=lambda: self.now())
+        register_later_tools(self.tools, self.later)
         # 她自己接平台（platforms.py）：她找好官方 MCP、写好配置，他在界面卡片上贴 Token、同意了才接上
         self.platforms = None
         mcp = getattr(extensions, "mcp", None)
@@ -697,6 +705,13 @@ class Agent:
                 out, lead = lead + reminders.note(), "\n\n"
             except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
                 pass
+        later = getattr(self, "later", None)                # 答应他以后接着做、还没做的事（later.py）
+        try:
+            block = later.note() if later is not None else ""
+        except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
+            block = ""
+        if block:
+            out, lead = out + lead + block, "\n\n"
         platforms = getattr(self, "platforms", None)        # 她请他接入的平台：等确认的、他刚处理完的（platforms.py）
         try:
             block = platforms.note() if platforms is not None else ""
@@ -1206,6 +1221,15 @@ class Agent:
             run.event("model.fallback", reason=note, model=getattr(llm, "used", ""))
             emit(StepRecord("model", {"text": note, "model": getattr(llm, "used", ""), "kind": "fallback"}))
 
+    def _unbacked_promises(self, answer: str, messages: list[dict]) -> list[str]:
+        """最终回答里答应以后再做 / 再找他、这一轮又没用工具安排好的那几句（每轮只问一次；
+        没有 promise_later 工具的她——做项目的、评估时的——和电话里边写边说出去了的不管）。"""
+        if self._watch.promise_asked or getattr(self, "_spoken_this_step", False) or LATER_TOOL not in self.tools._tools:
+            return []
+        if later_backed(messages):
+            return []
+        return promised_ahead(answer)
+
     def _used_real_tools(self, messages: list[dict]) -> bool:
         """用过会影响结果的工具才需要检查员复核；只是记住/纠正记忆不算。"""
         for m in messages:
@@ -1412,6 +1436,16 @@ class Agent:
                 continue
             messages.append({"role": "assistant", "content": answer})
             run.checkpoint(messages)
+            # 答应了以后再做 / 再找他（“有眉目了告诉你”“晚点给你一版”），这一轮却没安排好：提醒一次（later.py）——
+            # 一轮说完她就停了，没安排好的话兑现不了
+            ahead = self._unbacked_promises(answer, messages) if not (stopped() or (cap and steps >= cap)) else []
+            if ahead:
+                self._watch.promise_asked = True
+                emit(StepRecord("thought", {"content": answer}))
+                messages.append({"role": "user", "content": guard_prompt(ahead)})
+                run.event("answer.promise_check", phrases=ahead)
+                run.checkpoint(messages)
+                continue
             # 计划里还有没做完的步骤：提醒一次（做完，或标为放弃并说明），再给最终回答
             if (self.planning and self._plan.open_steps() and not self._watch.unfinished_asked
                     and not stopped() and not (cap and steps >= cap)):
