@@ -87,6 +87,8 @@ def test_add_needs_a_time_and_due_waits_for_the_job(tmp_path):
     assert s.add("装好依赖后扒几只票试试", after_job="job1-1").startswith("答应好了 [l2]")
     note = s.note()
     assert "[l1]" in note and "等后台命令 job1-1 跑完" in note and "cancel_later" in note
+    # 定的具体时间写出来（11-30 她把 23:55 说成“十一点半之前”）；他问起 / 在等就现在做，不再写“不用现在做”
+    assert "21:00" in note and "就现在做" in note and "不用现在做" not in note
     assert s.due(lambda _j: False) is None                               # l1 没到点，l2 命令还在跑
     assert s.due(lambda _j: True)["id"] == "l2"
     clock.t = ts("2026-12-01 21:00")
@@ -279,3 +281,8 @@ def test_selfhood_promise_already_arranged_is_not_asked_again(env):
         r = st.reminders_once(wait=True)
         assert r["items"][0].get("covered") and r["items"][0]["text"] == ""
         assert st.agent.llm.calls == []
+
+
+def test_guard_asks_to_do_it_now_first():
+    from yuandai.later import GUARD_PROMPT
+    assert GUARD_PROMPT.index("现在就做完") < GUARD_PROMPT.index("promise_later")

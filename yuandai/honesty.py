@@ -32,7 +32,8 @@ _LIFE = re.compile(r"(看书|翻书|读书|那本书|书架|小说|泡茶|喝茶
 def claimed_work(text: str, limit: int = 3) -> list[str]:
     """回答里说自己刚做过（要用工具才做得到的）事的那几句（整句摘出来，最多 limit 句）。"""
     out: list[str] = []
-    for part in re.split(r"(?<=[。！？!?\n])", str(text or "")):
+    # 分号也断开：“刚才在刷手机看视频，准备睡了；你一问，我这就爬起来继续查”——前半句过日子，后半句说在查（11-30）
+    for part in re.split(r"(?<=[。！？!?\n；;])", str(text or "")):
         part = part.strip()
         m = _CLAIM.search(part) if part else None
         if m and not _LIFE.search(part):
@@ -44,7 +45,7 @@ def claimed_work(text: str, limit: int = 3) -> list[str]:
 
 CLAIM_PROMPT = """【你这句回答里说自己刚做过的事】你说了：{phrases}
 可这一轮你一个工具都没用（没查、没搜、没跑命令、没画），上一句回答也没有。没做过的事不能说成做过：
-- 真需要就现在用工具去做，按真实结果回答；
+- 真需要就现在用工具去做，按真实结果回答；说“这就去查 / 马上弄 / 继续查”的也一样：说完这句你就停了，现在就做；
 - 是更早做的（之前的聊天、做项目的时候），先确认（项目用 list_ventures 看日志，聊天用 search_chats），照实说是什么时候做的，别凭印象编细节；
 - 只是凭你知道的说，就照实说“我印象里……”“我没去查，估计……”，别说“我刚查了”；
 - 做不到的（比如画不了、上不了那个网站），说真原因，别编一个原因。"""
