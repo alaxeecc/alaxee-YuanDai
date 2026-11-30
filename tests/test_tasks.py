@@ -132,11 +132,11 @@ def test_stopped_task_can_be_resumed(settings):
     types = [e["type"] for e in agent.tasks.events(r.task_id)]
     assert "task.stopped" in types and "task.resumed" in types and types[-1] == "task.completed"
     assert check_sequence(agent.tasks.events(r.task_id)) == []
-    assert {k: v for k, v in agent.history[-1].items() if k != "t"} == {"role": "assistant", "content": "会议在周三。", "worked": True}
+    assert {k: v for k, v in agent.history[-1].items() if k != "t"} == {"role": "assistant", "content": "会议在周三。", "worked": True, "did": ["read_file「notes.txt」"]}
     # 接着做成了：之前那次“没做成”的记录换成结果，不会一句话出现两遍
     assert agent.history[0]["t"] == said_at                  # 他这句话的时间还是当初说的时候
     assert [{k: v for k, v in m.items() if k != "t"} for m in agent.history] == [
-        {"role": "user", "content": "会议哪天？"}, {"role": "assistant", "content": "会议在周三。", "worked": True}]
+        {"role": "user", "content": "会议哪天？"}, {"role": "assistant", "content": "会议在周三。", "worked": True, "did": ["read_file「notes.txt」"]}]
 
 
 def test_paused_on_max_steps_then_resume(settings):

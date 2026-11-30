@@ -849,7 +849,7 @@ class AppState:
         threading.Thread(target=run, daemon=True, name="reminders").start()
         return {"outcome": "started", "count": len(due)}
 
-    def _say_reminder(self, item: dict, text: str, gesture: str, worked: bool = False) -> None:
+    def _say_reminder(self, item: dict, text: str, gesture: str, worked: bool = False, did: list | None = None) -> None:
         from .reminders import OWN, PROMISE
         followup = item.get("by") in OWN              # 她自己想着要问的 / 答应他的：和她平常主动说的话一样显示
         head = "想起答应他的：" if item.get("by") == PROMISE else ("想问问：" if followup else "到点说：")
@@ -859,7 +859,7 @@ class AppState:
             self.agent._history.append({"role": "assistant", "content": text, "proactive": {
                 "id": rec["id"] if rec else 0, "t": rec["t"] if rec else round(time.time(), 3),
                 "about": [a["tell"] for a in about], **({} if followup else {"reminder": item["id"]})},
-                **({"worked": True} if worked else {})})
+                **({"worked": True} if worked else {}), **({"did": did} if did is not None else {})})
         self.save_session()
         if self.desktop_notify is not None:          # 窗口关着、你在别的软件里也看得到
             try:
@@ -1008,7 +1008,8 @@ class AppState:
                 store.finish(item["id"], "")
                 return {"outcome": "skipped"}
             store.finish(item["id"], answer)
-            self._say_reminder(about, answer, gesture, worked=True)   # 他接着问“结果呢”，她说“我刚查到的”是真的
+            did = next((m.get("did") for m in reversed(a._history) if m.get("role") == "assistant" and "did" in m), None)
+            self._say_reminder(about, answer, gesture, worked=True, did=did)   # 他接着问“结果呢”，她说“我刚查到的”是真的；做了什么也跟着
             return {"outcome": "said", "text": answer}
         why = "他来找你说话了，停下了" if self.busy else ("到时间了还没做完" if time.time() > deadline
                                                        else (error.splitlines()[0] if error else "没做完")[:200])
@@ -1585,6 +1586,7 @@ class EvolveUndoIn(BaseModel):
 
 class EvalRunIn(BaseModel):
     planning: bool = True     # False：关掉任务计划和自我提醒，和 P2 之前的做法对比
+    self_check: bool = True   # False：关掉回答前的自查（答应以后 / 没做说成做了 / 叫错人 / 编他的话），看这些规则能不能删
     suite: str = "daily"      # daily 能力评估 / memory 记忆考试（evals/memory_exam.yaml）/ memory_big 记忆大考 / own
     #                           / talk 说话违和检查（evals/talk_checks.yaml）
 
@@ -3459,6 +3461,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/evals/run")
     def evals_run(body: EvalRunIn | None = None):
         planning = True if body is None else body.planning
+        self_check = True if body is None else body.self_check
         which = body.suite if body is not None and body.suite in ("memory", "memory_big", "own", "talk") else "daily"
         crowd = memory_exam.CROWD if which == "memory_big" else 0      # 大考：混进几百条别的记忆再考
         which = "memory" if crowd else which
@@ -3477,7 +3480,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             if not suite["tasks"]:
                 raise HTTPException(400, "她还没有自己出的题：你指出她哪里做错以后，她会自己把那次变成题")
             st.eval_stop.clear()
-            st.eval_status = {"running": True, "planning": planning, "suite": which, "crowd": crowd, "index": 0,
+            st.eval_status = {"running": True, "planning": planning, "self_check": self_check, "suite": which, "crowd": crowd, "index": 0,
                               "total": len(suite["tasks"]),
                               "current": "", "results": [], "report_id": "", "error": "", "aborted": ""}
         settings = st.settings
@@ -3498,6 +3501,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 else:
                     report = evals.run_suite(settings, suite, llm_factory=factory, on_progress=progress,
                                              should_stop=st.eval_stop.is_set, check_first=True, planning=planning,
+                                             self_check=self_check,
                                              lessons=[c for _i, c in st.lessons_now()] if which == "own" else None,
                                              skill_dirs=[x["path"] for x in st.skills_now()] if which == "own" else None)
                     if which == "own":           # 她自己的题：报告单独标出来，每道题记下考过几次、过了几次

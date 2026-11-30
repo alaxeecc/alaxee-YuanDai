@@ -71,6 +71,8 @@ SYSTEM_PROMPT = """你是远黛（Yuandai）。
   真得以后做的（等到某个时间、等后台命令跑完、一次做不完的大活），“明早给你补齐”“装好了我接着试”这种话先用 promise_later
   安排好（到时候你会真的接着做、做完发给他），说的时间和定的一致；安排不了就照实说（“你回头问我一声，我接着弄”）。
   也别说你“正在”做着什么、“这就去查”，除非这一轮真在做，或者真有在后台跑着的命令或项目。
+- 对话里你说过的每句话后面，有程序记下的那一轮你实际做过的事（“〔这一轮你实际做的：…〕”“〔这一轮你没用工具〕”，他看不到，你也不用写）。
+  你做过什么、查没查过、在做什么，以这些记录为准：记录里没有的就是没做过，别顺着自己说过的话往下编。
 - 用中文，除非他用别的语言。
 
 {workflow}
@@ -481,6 +483,7 @@ class Agent:
             register_plan_tool(self.tools, lambda: self._plan)
         self._history: list[dict] = []
         self.check_claims = True         # 说自己刚做过的事、却没用工具：回答前提醒一次（honesty.py；做项目的她关掉）
+        self.self_check = True           # 回答前那一次自查（答应以后 / 没做说成做了 / 叫错人 / 编他的话）；评估时可关掉对比
         # 看图（vision.py）：服务里设好看图的模型；None 表示不能看图（例如评估时）
         from .vision import image_tool
         self.looker = None
@@ -1239,7 +1242,7 @@ class Agent:
         - claims：说自己刚做过（要用工具才做得到的）事、这一轮和上一句却都没用过工具的那几句（check_claims 关掉的不管）；
         - names：拿她自己的名字（远黛 / 停云）叫他的那几句；
         - quotes：“你刚才说‘X’”、他这次聊天里却没说过 X 的那几处。"""
-        if self._watch.promise_asked or getattr(self, "_spoken_this_step", False):
+        if self._watch.promise_asked or getattr(self, "_spoken_this_step", False) or not getattr(self, "self_check", True):
             return {}
         ahead = promised_ahead(answer) if LATER_TOOL in self.tools._tools and not later_backed(messages) else []
         claims = claimed_work(answer) if getattr(self, "check_claims", True) and not self._used_real_tools(messages) \
@@ -1530,6 +1533,7 @@ class Agent:
                 emit(StepRecord("verify", {**v, "repairing": False}))
             # 修正过（或不能再修正）检查员仍认为有没做好的：如实标为“部分完成”，可以继续补
             status = PARTIAL if (result.verification or {}).get("verdict") == FAIL else COMPLETED
+            answer = strip_did(answer)           # 她学着写的“〔这一轮你实际做的…〕”不算数：那是程序记的
             result.answer = answer
             self._drop_failed(run.task_id)       # 接着做成了：之前那次“没做成”的记录换成这次的结果
             said_at, now = getattr(self, "_turn_started", None) or self.now(), self.now()
@@ -1543,6 +1547,7 @@ class Agent:
             answer, result.media = self._send_media(answer, wants, emit, worked=self._used_real_tools(messages))
             result.answer = answer
             self._history.append({"role": "assistant", "content": answer, "t": round(now, 3),
+                                  "did": did_list(messages),      # 这一轮实际做了什么（plain_context 跟着这句话给她看）
                                   **({"worked": True} if self._used_real_tools(messages) else {}),
                                   **({"media": result.media} if result.media else {})})
             emit(StepRecord("answer", {"content": answer}))
@@ -1674,6 +1679,48 @@ def honesty_reminder(found: dict[str, list[str]], names: list[str]) -> str:
     return "\n\n".join(parts)
 
 
+# ---------------------------------------------------------------- 她每一轮实际做了什么（2026-12-02）
+# 以前对话里只留她说的话：上一轮说“查完给你一版”，下一轮她自己也看不出那一轮到底查没查、定没定时间，
+# 只能顺着话头编（“你一问我这就爬起来继续查”）。现在每句她说的话后面跟着程序记的那一轮实际做过的事（他看不到），
+# 关于自己做过什么、在做什么，她看记录说，不用靠一条条“不许这么说”的规则去拦。
+
+DID_HEAD = "〔这一轮你实际做的："
+_DID_RE = re.compile(r"\s*〔这一轮你(实际做的|没用工具)[^〕]{0,400}〕")
+_DID_SKIP = {"update_plan"}
+_DID_ARG = ("query", "url", "path", "command", "what", "name", "content")
+
+
+def did_list(messages: list[dict], most: int = 6) -> list[str]:
+    """这一轮的工具调用 → 几条短记录（“web_search「闲鱼 Excel 行情」”“promise_later「…」”）；出错的标上。"""
+    results = {m.get("tool_call_id"): str(m.get("content") or "") for m in messages if m.get("role") == "tool"}
+    out: list[str] = []
+    for m in messages:
+        for tc in (m.get("tool_calls") or []) if m.get("role") == "assistant" else []:
+            name = (tc.get("function") or {}).get("name") or tc.get("name", "")
+            if not name or name in _DID_SKIP:
+                continue
+            args = tc.get("arguments")
+            if not isinstance(args, dict):
+                try:
+                    args = json.loads((tc.get("function") or {}).get("arguments") or "{}")
+                except (TypeError, ValueError):
+                    args = {}
+            key = next((str(args[k]) for k in _DID_ARG if args.get(k)), "")
+            key = re.sub(r"\s+", " ", key)[:40]
+            item = name + (f"「{key}」" if key else "") + ("（出错）" if results.get(tc.get("id"), "").startswith("错误") else "")
+            if item not in out:
+                out.append(item)
+    return out[:most] + ([f"等 {len(out) - most} 项"] if len(out) > most else [])
+
+
+def did_note(did: list[str]) -> str:
+    return (DID_HEAD + "、".join(did) + "〕") if did else "〔这一轮你没用工具〕"
+
+
+def strip_did(text: str) -> str:
+    return _DID_RE.sub("", text or "").strip() if "〔这一轮你" in (text or "") else (text or "")
+
+
 def plain_context(history: list[dict], with_context: bool = False) -> list[dict]:
     """对话记录 → 发给模型的上下文：只留 role/content（她主动说的话带着 proactive 等附加信息，不发给接口）；
     她主动说的话会让两条 assistant 挨在一起，有的接口不接受，合成一条。他发过的图：看到的跟着那句话（vision.seen_block）。
@@ -1690,6 +1737,8 @@ def plain_context(history: list[dict], with_context: bool = False) -> list[dict]
             + ("\n\n" + attach_block(m["files"], full=False) if m.get("files") else "")
         if with_context and m.get("context") and m["role"] == "user":
             content += f"\n\n{BACKGROUND_HEAD}\n{m['context']}"
+        if m["role"] == "assistant" and "did" in m:
+            content += "\n\n" + did_note(m["did"])
         if out and out[-1]["role"] == m["role"]:
             out[-1]["content"] += "\n\n" + content
         else:

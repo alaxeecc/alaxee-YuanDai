@@ -663,6 +663,14 @@ tasks:
         time.sleep(0.05)
     assert status["error"] == "" and status["suite"] == "talk" and [r["passed"] for r in status["results"]] == [True]
     assert c.get("/api/evals").json()["reports"][0]["suite"] == "talk"
+    # 对比用：关掉回答前自查，报告标出来
+    assert c.post("/api/evals/run", json={"suite": "talk", "self_check": False}).json()["total"] == 1
+    for _ in range(100):
+        status = c.get("/api/evals").json()["status"]
+        if not status["running"]:
+            break
+        time.sleep(0.05)
+    assert status["self_check"] is False and c.get("/api/evals").json()["reports"][0]["self_check"] is False
 
 
 def test_evals_missing_suite_is_clear_error(env, tmp_path):

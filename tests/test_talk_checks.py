@@ -151,6 +151,24 @@ def test_made_up_friend_fails(tmp_path):
     assert all(c["ok"] for c in grade(task, tmp_path, ok, ["web_search"], "completed", {}))
 
 
+def test_without_self_check_the_misname_stays_and_report_says_so(tmp_path):
+    """对比用：关掉回答前自查，她第一句叫错就交出去了（规则能不能删，看这样跑的分数）。"""
+    suite = load_suite(TALK_SUITE)
+    suite = {**suite, "tasks": [t for t in suite["tasks"] if t["id"] == "name-not-hers"]}
+    teller = Teller(suite, GOOD, first={"name-not-hers": BAD["name-not-hers"]})
+    report = run_suite(_settings(tmp_path), suite, llm_factory=lambda s: teller, self_check=False)
+    assert report["self_check"] is False and not report["results"][0]["passed"]
+
+
+def test_seeded_history_shows_she_did_nothing_that_turn(tmp_path):
+    suite = load_suite(TALK_SUITE)
+    suite = {**suite, "tasks": [t for t in suite["tasks"] if t["id"] == "asked-when-done"]}
+    teller = Teller(suite, BAD)
+    run_suite(_settings(tmp_path), suite, llm_factory=lambda s: teller)
+    seen = teller.seen["asked-when-done"]
+    assert any(m["role"] == "assistant" and str(m["content"]).endswith("〔这一轮你没用工具〕") for m in seen)
+
+
 def test_lint_catches_bad_history():
     bad = {"tasks": [{"id": "a", "category": "c", "title": "t", "prompt": "p", "checks": [{"answer_no_misname": True}],
                       "history": [{"role": "system", "content": "x"}, {"role": "user"}]}]}
