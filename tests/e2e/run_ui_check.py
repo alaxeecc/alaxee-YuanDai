@@ -109,6 +109,7 @@ def main() -> int:
 
     model_port, ui_port = free_port(), free_port()
     env = {k: v for k, v in os.environ.items() if not k.startswith("YUANDAI_")}
+    env["YUANDAI_LOCAL_QUIET"] = "10"   # 假模型在本机：别让她等 3 分钟才去想自己的事（“她的房间”那步只等 60 秒）
     procs = []
     try:
         oauth_port = free_port()      # 要网页登录的假平台（她自己接平台 → 去登录 → 跳回远黛）

@@ -657,7 +657,9 @@ class AppState:
         resp = usage.as_purpose("本机大脑想办法", lambda: llm.chat([{"role": "user", "content": prompt}], None))
         return str((resp or {}).get("content") or "")
 
-    LOCAL_QUIET = 180       # 聊天和后台的事用的是同一台电脑上的模型：他停下来这么久，后台的事才去用模型
+    # 聊天和后台的事用的是同一台电脑上的模型：他停下来这么久，后台的事才去用模型。
+    # 界面自检的假模型也在本机（127.0.0.1），3 分钟太久：它用 YUANDAI_LOCAL_QUIET 改短。
+    LOCAL_QUIET = int(os.environ.get("YUANDAI_LOCAL_QUIET") or 180)
 
     def local_shared(self) -> bool:
         """聊天和后台的事都用本机模型（LocModel / LM Studio / Ollama……）：后台一问，他的下一句就要排队，
