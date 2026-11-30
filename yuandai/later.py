@@ -61,7 +61,8 @@ GUARD_PROMPT = """【你这句回答里答应了以后的事】你说了：{phra
 - 只是到点提一句、不用做事的：用 set_reminder。
 - 能现在就做完的：现在就做完再回答。
 - 做不到的：改成实话（比如“你回头问我一声，我接着弄”），别说“有眉目了告诉你”这种兑现不了的话。
-背景里“你答应他、还没做的事”已经安排过的不用再定。如果那句话其实不是你答应以后要做什么（比如在说他的安排），照原来的意思再回答一遍就行。然后给最终回答。"""
+背景里“你答应他、还没做的事”已经安排过的不用再定。"""
+GUARD_TAIL = "如果那句话其实不是你答应以后要做什么（比如在说他的安排），照原来的意思再回答一遍就行。然后给最终回答。"
 
 
 def promised_ahead(text: str, limit: int = 3) -> list[str]:
@@ -85,8 +86,8 @@ def backed(messages: list[dict]) -> bool:
     return False
 
 
-def guard_prompt(phrases: list[str]) -> str:
-    return GUARD_PROMPT.format(phrases="；".join(f"“{p}”" for p in phrases))
+def guard_prompt(phrases: list[str], tail: bool = True) -> str:
+    return GUARD_PROMPT.format(phrases="；".join(f"“{p}”" for p in phrases)) + ("\n" + GUARD_TAIL if tail else "")
 
 
 def _grams(text: str) -> set[str]:
@@ -180,7 +181,8 @@ class Later:
             n = len(ids) + 1
             while f"l{n}" in ids:
                 n += 1
-            item = {"id": f"l{n}", "what": what, "due": round(due, 1), "after_job": after_job, "said": str(said or "")[:300],
+            # 时间往前取整：“现在就做”的别因为四舍五入晚一点
+            item = {"id": f"l{n}", "what": what, "due": int(due * 10) / 10, "after_job": after_job, "said": str(said or "")[:300],
                     "status": PENDING, "created_at": round(now, 1), "tries": 0, "notes": []}
             items.append(item)
             self._save(items)

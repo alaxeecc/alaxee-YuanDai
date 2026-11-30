@@ -259,12 +259,12 @@ def test_waits_for_the_background_job(env, monkeypatch):
         st.agent.later.add("装好依赖后扒几只票试试，把结果告诉他", after_job="job9-1")
         assert st.later_once(force=True, wait=True)["outcome"] == "idle"          # 还在装
         job.running = False
-        llm = MockLLM([say("依赖装好了，我拿三只票试了一下，数据都拉得下来。")])
+        llm = MockLLM([say("依赖装好了，数据都拉得下来。")])
         st.later_llm_factory = lambda s: llm
         assert st.later_once(force=True, wait=True)["outcome"] == "said"
         brief = llm.calls[0][-1]["content"]
         assert "job9-1（装依赖）跑完了，成功" in brief and "装好依赖后扒几只票试试" in brief
-        assert st.agent.history[-1]["content"] == "依赖装好了，我拿三只票试了一下，数据都拉得下来。"
+        assert st.agent.history[-1]["content"] == "依赖装好了，数据都拉得下来。"
 
 
 def test_selfhood_promise_already_arranged_is_not_asked_again(env):

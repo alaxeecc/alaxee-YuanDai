@@ -562,6 +562,7 @@ def run_session(ventures: Ventures, v: dict, make_agent: Callable[[Path], object
     agent.purpose = v["purpose"]        # 这次的花费（包括检查员）全记在这个项目下，按项目算预算
     # 做项目的她：项目情况都在开头的提示里（不再每句附一遍）；到点说的事、他才能说的“暂停/继续”不在这里（这个她的到点说不会响）
     agent.ventures = agent.later = None
+    agent.check_claims = False           # 给日志的总结，不是对他说的话
     for name in ("set_reminder", "list_reminders", "cancel_reminder", "venture_control", "promise_later", "cancel_later"):
         agent.tools._tools.pop(name, None)
     agent.tools.register(next(t for t in _chat_tools(ventures) if t.name == "list_ventures"))
