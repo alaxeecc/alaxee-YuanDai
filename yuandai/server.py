@@ -190,6 +190,13 @@ RESTART_CODE = 75   # 和 launch.py 一致：退出码为它时，启动器会�
 NOTE_TIMEOUT = 60   # 录一条语音条最多等多久（秒）：本机朗读和大脑抢显卡时会慢
 
 
+def _dropped_text(d) -> str:
+    """进化记录里换掉的经验：记进文件后是 {"id", "content"}（evolve._log_change），旧的写法是 (id, content)。"""
+    if isinstance(d, dict):
+        return str(d.get("content", ""))
+    return str(d[1]) if isinstance(d, (list, tuple)) and len(d) > 1 else str(d)
+
+
 class AppState:
     """进程内唯一的远黛实例。改设置时重建模型与工具，保留会话和记忆。"""
 
@@ -1205,7 +1212,11 @@ class AppState:
             ev.make_cases()
         # 做成了但走了弯路的（和一直没弄成的）：总结一条工具经验；学过的经验同样的错又出现就改掉（不用你插手）
         changes = ev.learn_detours(notify=self._evolve_notify)
-        self._program_problems(recorded, changes)
+        try:            # 记给“她自己修程序”只是顺带的：出错也不能挡住后面检验经验有没有用
+            self._program_problems(recorded, changes)
+        except Exception:  # noqa: BLE001
+            import traceback
+            traceback.print_exc()
         # 实践里发现学错了：某条方法常出现在你指出没做好的那几轮里，就自己改掉（不用模型，也不用你插手）
         ev.review_usage(self.lessons_now(), self._retire_lesson, notify=self._evolve_notify,
                         skills=[s["name"] for s in self.skills_now() if s["mine"]], disable_skill=self._disable_own_skill)
@@ -1228,7 +1239,7 @@ class AppState:
             if c.get("kind") == "retire" and c.get("tool"):
                 self.repair.request(
                     f"用 {c['tool']} 时同样的错反复出现，她自己摸索的经验也没帮上，可能是程序本身的问题",
-                    f"报错：{c.get('err', '')}\n没帮上的经验：{'；'.join(str(d[1]) for d in c.get('dropped') or [])}",
+                    f"报错：{c.get('err', '')}\n没帮上的经验：{'；'.join(_dropped_text(d) for d in c.get('dropped') or [])}",
                     source="self", key=f"stuck:{c['tool']}")
 
     def _repair_notify(self, what: str, detail: str) -> None:

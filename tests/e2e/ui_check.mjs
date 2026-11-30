@@ -598,6 +598,25 @@ async function run(viewport, label, full) {
       expect((await text("#evolve-card")).includes("不用你点"), "没说明这些是她自己做的");
     });
 
+    await step("设置 → 能力评估 → 她自己修程序：看得到原因和改动、点“不要”扔掉；不是 git 仓库时说修不了", async () => {
+      await nav("settings", "evals");
+      await waitFor(() => visible("#repair-card"), 5000, "没有“她自己修程序”");
+      await waitFor(async () => (await text("#repair-list")).includes("界面自检：加法写成了减法"), 5000, "没显示她修好的那一处");
+      const card = await text("#repair-card");
+      expect(card.includes("修好了，等你同意") && card.includes("原因：加法写成了减法") && card.includes("改了 2 个文件"),
+        "改动建议显示不全：" + card.slice(0, 300));
+      expect(card.includes("现在修不了") && card.includes("不是 git 仓库"), "复制出来的程序不是 git 仓库，应该说修不了");
+      const buttons = () => page.$$eval("#repair-list button", (bs) => bs.map((b) => b.textContent));
+      const press = (label) => page.evaluate((l) => [...document.querySelectorAll("#repair-list button")].find((b) => b.textContent === l).click(), label);
+      const have = await buttons();
+      expect(["看改动", "同意", "不要"].every((b) => have.includes(b)), "按钮不对：" + have.join("、"));
+      await press("看改动");
+      await waitFor(async () => (await text("#repair-list .repair-diff")).includes("+    return a + b"), 5000, "看不到改动");
+      await press("不要");
+      await waitFor(async () => (await text("#repair-list")).includes("你没要"), 5000, "点“不要”以后状态没变");
+      expect(!(await buttons()).includes("同意"), "扔掉以后还能点同意");
+    });
+
     await step("设置 → 高级：模型连不上时评估不开始，并醒目地说明原因", async () => {
       await nav("settings", "evals");
       const sw = (model) => page.evaluate(async (m) => (await fetch("/api/switch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: m }) })).ok, model);

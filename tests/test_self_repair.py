@@ -189,6 +189,13 @@ def test_server_finds_crashes_fixes_when_idle_and_he_approves_in_the_page(tmp_pa
             {"tool": "browser__click", "err": "错误：工具 browser__click 执行失败：KeyError: 1"}]}], [])
         items = st.repair.items()
         assert len(items) == 1 and items[0]["source"] == "self" and "calc_tool" in items[0]["problem"]
+        # 她摸索的经验没帮上、被换掉（进化记录真实的样子，evolve._log_change 写出来的）：也记下来
+        retired = st.evolver._log_change("retire", None, why="同样的错又出了 3 次", dropped=[("m-1", "先点上传按钮再传")],
+                                         checked=0, tool="browser__browser_file_upload", err="Error: no modal state")
+        st._program_problems([], [retired])
+        stuck = [i for i in st.repair.items() if i["key"] == "stuck:browser__browser_file_upload"]
+        assert len(stuck) == 1 and "先点上传按钮再传" in stuck[0]["evidence"], st.repair.items()
+        st.repair.discard(stuck[0]["id"])
         assert st.repair_once(wait=True)["outcome"] == "idle"           # 他刚还在：不修
         st.repair_llm_factory = lambda s: MockLLM([
             call("write_file", path="calc.py", content=FIXED),
@@ -197,7 +204,7 @@ def test_server_finds_crashes_fixes_when_idle_and_he_approves_in_the_page(tmp_pa
         r = st.repair_once(force=True, wait=True)
         assert r["outcome"] == "proposed" and r.get("files"), r
         info = c.get("/api/self_repair").json()
-        x = info["items"][0]
+        x = next(i for i in info["items"] if "calc_tool" in i["problem"])
         assert x["status"] == "proposed" and x["status_text"] == "修好了，等你同意" and info["unavailable"] == ""
         assert "+    return a + b" in c.get(f"/api/self_repair/{x['id']}").json()["patch"]
         from yuandai.reminders import SELFFIX
