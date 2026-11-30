@@ -370,3 +370,95 @@ def test_one_shot_reply_hands_over_its_reasoning_too():
     thought, text = [], []
     resp = client([httpx.Response(200, json=msg)]).chat([], on_text=text.append, on_reasoning=thought.append)
     assert thought == ["想一下"] and text == ["好的。"] and resp["content"] == "好的。"
+
+
+# ---------------------------------------------------------------- 他的电脑上真出过的两种 400（2026-11-30 的任务记录）
+
+
+def _recording(responses, settings):
+    """按顺序回 responses，记下每次发出去的请求内容。"""
+    seq, sent = list(responses), []
+
+    def handler(req):
+        sent.append(json.loads(req.content))
+        item = seq.pop(0) if len(seq) > 1 else seq[0]
+        return item
+
+    c = OpenAICompatibleClient(settings, transport=httpx.MockTransport(handler), pacer=Pacer())
+    c._sleep = lambda _s: None
+    return c, sent
+
+
+def test_deepseek_thinking_mode_gets_its_reasoning_back():
+    """deepseek-v4-pro（思考模式）：用过工具的那几步，它想的内容要原样传回去，不然 400 “reasoning_content … must be
+    passed back”。别的模型（比如 flash 先做的几步）写的没有，就给空的。"""
+    from yuandai.models import to_wire_message
+    reply = {"choices": [{"message": {"role": "assistant", "content": None, "reasoning_content": "先看看文件",
+                                      "tool_calls": [{"id": "c1", "type": "function",
+                                                      "function": {"name": "read_file", "arguments": "{}"}}]}}]}
+    c, sent = _recording([httpx.Response(200, json=reply), httpx.Response(200, json=OK)],
+                         Settings(base_url="https://api.deepseek.com/v1", model="deepseek-v4-pro"))
+    resp = c.chat([{"role": "user", "content": "看看 a.txt"}])
+    assert resp["reasoning_content"] == "先看看文件"
+    wire = to_wire_message(resp)
+    assert wire["reasoning_content"] == "先看看文件"
+    flash_step = {"role": "assistant", "content": "我读一下",
+                  "tool_calls": [{"id": "c0", "type": "function", "function": {"name": "list_files", "arguments": "{}"}}]}
+    c.chat([{"role": "user", "content": "看看 a.txt"}, flash_step, {"role": "tool", "tool_call_id": "c0", "content": "a.txt"},
+            wire, {"role": "tool", "tool_call_id": "c1", "content": "远黛你好"}])
+    sent_assist = [m for m in sent[-1]["messages"] if m["role"] == "assistant"]
+    assert [m["reasoning_content"] for m in sent_assist] == ["", "先看看文件"]
+
+
+def test_other_services_do_not_get_reasoning_content():
+    c, sent = _recording([httpx.Response(200, json=OK)], Settings(base_url="http://m/v1", model="glm-5"))
+    c.chat([{"role": "user", "content": "hi"}, {"role": "assistant", "content": "嗯", "reasoning_content": "想"},
+            {"role": "user", "content": "再说"}])
+    assert all("reasoning_content" not in m for m in sent[0]["messages"])
+
+
+def test_reasoning_content_is_fixed_by_what_the_service_says():
+    """名字里看不出来的（经别家转的 DeepSeek）：它报“要传回”就传回去，再问一次。"""
+    need = httpx.Response(400, text='{"error":{"message":"The `reasoning_content` in the thinking mode must be passed back '
+                                     'to the API.","type":"invalid_request_error"}}')
+    c, sent = _recording([need, httpx.Response(200, json=OK)], Settings(base_url="http://relay/v1", model="free/v4"))
+    msgs = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "嗯",
+                                                "tool_calls": [{"id": "c", "type": "function",
+                                                                "function": {"name": "x", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c", "content": "ok"}]
+    assert c.chat(msgs)["content"].startswith("1 公里")
+    assert "reasoning_content" not in sent[0]["messages"][1] and sent[-1]["messages"][1]["reasoning_content"] == ""
+
+
+def test_local_model_context_overflow_is_trimmed_and_remembered():
+    """本机大脑上下文 32768，她一次发了 39982 个 token（人设 + 记忆 + 很长的旧对话）：以前这一步就失败、换成云端模型；
+    现在记下上下文多长，拿掉最早的几段对话再问一次；下一次发之前就先剪好，不再报错。"""
+    from yuandai import models
+    models._CTX_SEEN.clear()
+    over = httpx.Response(400, text='{"error":{"code":400,"message":"request (39982 tokens) exceeds the available context '
+                                    'size (32768 tokens), try increasing it","type":"exceed_context_size_error",'
+                                    '"n_prompt_tokens":39982,"n_ctx":32768}}')
+    c, sent = _recording([over, over, httpx.Response(200, json=OK)],
+                         Settings(base_url="http://127.0.0.1:8090/v1", model="yuandai-brain"))
+    old = []
+    for i in range(30):
+        old += [{"role": "user", "content": f"第{i}句" + "很长的旧话" * 300}, {"role": "assistant", "content": "好" * 1500}]
+    msgs = [{"role": "system", "content": "人设" * 2000}] + old + [{"role": "user", "content": "现在这句"}]
+    assert c.chat(msgs)["content"].startswith("1 公里")
+    first, retry = sent[0]["messages"], sent[-1]["messages"]
+    assert len(retry) < len(first) and retry[0] == first[0] and retry[-1]["content"] == "现在这句"
+    assert len(json.dumps(retry, ensure_ascii=False)) * 39982 / len(json.dumps(first, ensure_ascii=False)) < 32768 - 8192
+    n = len(sent)
+    c.chat(msgs)                                          # 下一次：发之前就剪好，一次就过
+    assert len(sent) == n + 1 and len(sent[-1]["messages"]) == len(retry)
+    models._CTX_SEEN.clear()
+
+
+def test_overflow_that_cannot_be_trimmed_is_reported():
+    from yuandai import models
+    models._CTX_SEEN.clear()
+    over = httpx.Response(400, text='request (40000 tokens) exceeds the available context size (32768 tokens)')
+    c, sent = _recording([over], Settings(base_url="http://127.0.0.1:8090/v1", model="yuandai-brain"))
+    with pytest.raises(RuntimeError, match="exceeds the available context"):
+        c.chat([{"role": "system", "content": "人设" * 30000}, {"role": "user", "content": "这句"}])
+    models._CTX_SEEN.clear()

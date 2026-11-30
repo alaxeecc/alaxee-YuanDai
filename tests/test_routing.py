@@ -320,3 +320,14 @@ def test_routed_streaming_does_not_switch_model_after_speaking():
     seen.clear()
     r = RoutedLLM([("a", Down()), ("b", Backup())])
     assert r.chat([], on_text=seen.append)["content"] == "备用模型的回答。" and seen == ["备用模型的回答。"]
+
+
+def test_fallback_reason_is_specific_not_just_error():
+    """以前除了限流/超时/Key 之类，别的都只说“出错”（他看到的“deepseek-v4-pro（出错）暂时用不了”）。"""
+    from yuandai.routing import _brief
+    e = RuntimeError('模型接口返回 400: {"error":{"message":"The `reasoning_content` in the thinking mode must be passed back"}}')
+    assert _brief(e) == "要传回思考内容"
+    assert _brief(RuntimeError("模型接口返回 400: request (39982 tokens) exceeds the available context size (32768 tokens)")) \
+        == "话太长，放不下"
+    assert _brief(RuntimeError("模型接口返回 404: model not found")) == "模型名不对 / 下架了"
+    assert _brief(RuntimeError("模型接口返回 418: teapot")) == "出错 418"
