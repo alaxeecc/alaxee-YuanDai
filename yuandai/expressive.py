@@ -26,6 +26,7 @@ VOICE_LINE = re.compile(r"[ \t]*[【\[［]\s*(?:发)?语音(?:条)?\s*[】\]］]
 STICKER_LINE = re.compile(r"[ \t]*[【\[［]\s*(?:发)?表情(?:包)?\s*[:：]\s*([^】\]］\n]{1,24}?)\s*[】\]］][ \t]*\n?")
 IMAGE_LINE = re.compile(r"[ \t]*[【［]\s*(?:发)?(?:图片|照片)\s*[:：]\s*([^】］\n]{1,260}?)\s*[】］][ \t]*\n?")
 VOICE_MAX = 300           # 语音条最多这么多字（再长就是一大段话，打字发更合适）
+OFTEN_MAX = 150           # “经常用声音”时，这么短的闲聊直接录成语音条（不全靠她记得写【语音】）
 STICKER_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 STICKER_MAX_BYTES = 2 * 1024 * 1024
 STICKER_KEEP = 300        # 最多收藏这么多个（旧的、她没用过的先删）

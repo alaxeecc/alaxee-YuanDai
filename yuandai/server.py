@@ -187,6 +187,9 @@ RESTART_CODE = 75   # 和 launch.py 一致：退出码为它时，启动器会�
 
 # ---------------------------------------------------------------- 状态
 
+NOTE_TIMEOUT = 60   # 录一条语音条最多等多久（秒）：本机朗读和大脑抢显卡时会慢
+
+
 class AppState:
     """进程内唯一的远黛实例。改设置时重建模型与工具，保留会话和记忆。"""
 
@@ -371,6 +374,7 @@ class AppState:
         self.agent.voice_ready = self.voice_note_ready
         self.agent.voice_note = self.voice_note
         self.agent.chat_voice = self.chat_voice
+        self.agent.voice_error = lambda: getattr(self, "voice_note_error", "")
         # 画画（painter.py）：硅基流动 Kolors，和语音识别同一个 Key
         from .painter import Painter
         self.agent.painter = Painter(self.env_values, settings.data_dir / "media",
@@ -1179,14 +1183,20 @@ class AppState:
 
     def voice_note_ready(self) -> bool:
         """能不能录语音条：语音组件装好了、语音合成设置好了（用“设置 → 语音对话”里的声音）。"""
+        return not self.voice_note_why()
+
+    def voice_note_why(self) -> str:
+        """为什么现在录不了语音条（空 = 能录）。"""
         try:
-            if not vc.installed()["installed"]:
-                return False
+            inst = vc.installed()
+            if not inst["installed"]:
+                return "语音组件还没装好（缺少：" + "、".join(inst["missing"]) + "），在“设置 → 语音”里点“安装语音组件”"
             r = vc.resolve(vc.VoiceSettings.from_local(cfg.read_local_settings(self.local_path)), self.env_values(),
                            tts_state=self.tts)
-            return not [p for p in vc.problems(r) if "语音合成" in p]
-        except Exception:  # noqa: BLE001
-            return False
+            bad = [p for p in vc.problems(r) if "语音合成" in p]
+            return bad[0] if bad else ""
+        except Exception as e:  # noqa: BLE001
+            return f"查不了语音设置：{type(e).__name__}"
 
     def chat_voice(self) -> str:
         """打字聊天时她用声音回的多少（voice.CHAT_VOICES）。"""
@@ -1200,19 +1210,23 @@ class AppState:
         import asyncio as _asyncio
 
         from . import expressive as ex
-        if not self.voice_note_ready():
+        self.voice_note_error = self.voice_note_why()
+        if self.voice_note_error:
             return None
         from .voice_pipeline import preview_tts, speakable
         words = speakable(text)
         if not words:
+            self.voice_note_error = "这句没有能念出来的字"
             return None
         r = vc.resolve(vc.VoiceSettings.from_local(cfg.read_local_settings(self.local_path)), self.env_values(),
                        tts_state=self.tts)
         try:
             wav = _asyncio.run(_asyncio.wait_for(
-                preview_tts(r["tts"], words, transport=getattr(self, "voice_transport", None)), 40))
+                preview_tts(r["tts"], words, transport=getattr(self, "voice_transport", None)), NOTE_TIMEOUT))
         except Exception as e:  # noqa: BLE001
-            print(f"[语音条] 没录成：{type(e).__name__}: {e}"[:300], flush=True)
+            why = f"{NOTE_TIMEOUT} 秒还没录好" if isinstance(e, (TimeoutError, _asyncio.TimeoutError)) else (str(e) or type(e).__name__)
+            self.voice_note_error = f"{r['tts'].get('name') or '语音合成'}：{why}"[:200]
+            print(f"[语音条] 没录成：{self.voice_note_error}", flush=True)
             return None
         media = self.settings.data_dir / "media"
         name = ex.new_voice_name()
@@ -2731,7 +2745,15 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.get("/api/voice")
     def voice_info():
-        return _voice_info()
+        return {**_voice_info(), "note_why": st.voice_note_why()}
+
+    @app.post("/api/voice/note-test")
+    def voice_note_test():
+        """设置里“录一条语音条试试”：和聊天里发语音条走同一条路（她现在的声音），录不了说为什么。"""
+        note = st.voice_note("嗯～我在呢，今天有没有想我呀？")
+        if not note:
+            return {"ok": False, "error": getattr(st, "voice_note_error", "") or "没录成"}
+        return {"ok": True, **note}
 
     # ---------- 画画（painter.py）：设置里看看能不能画、试画一张 ----------
     @app.get("/api/paint")

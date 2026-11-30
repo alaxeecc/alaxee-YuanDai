@@ -124,7 +124,7 @@ def test_she_is_only_told_what_she_can_actually_send(tmp_path):
     # 录不了就照常打字发
     agent.llm = MockLLM([{"content": "【语音】\n好呀"}])
     r = agent.chat("在吗")
-    assert r.answer == "好呀" and r.media == {}
+    assert r.answer == "好呀" and r.media == {"voice_failed": "录音没成功"}     # 照常打字，说一声没录成
 
 
 def test_she_can_send_a_picture_from_the_working_folder(tmp_path):
@@ -240,7 +240,7 @@ def test_always_mode_records_every_sayable_answer(tmp_path):
     assert "voice" not in r.media and len(said) == 1                                  # 代码照常打字
     r = agent.chat("睡了")
     assert r.answer == "晚安呀" and r.media["voice"] and said[-1] == "晚安呀"             # 自己写了【语音】也一样
-    agent.chat_voice = lambda: "often"                                                # 不是“每句”：没写【语音】就打字
+    agent.chat_voice = lambda: "sometimes"                                            # 偶尔：没写【语音】就打字
     agent.llm = MockLLM([{"content": "嗯嗯"}])
     assert agent.chat("在吗").media == {}
 
@@ -266,3 +266,60 @@ def test_chat_voice_settings_and_autoplay(env, monkeypatch):
     assert "autoplay" not in st.voice_note("好呀")
     c.post("/api/voice/settings", json={"tts": "edge", "autoplay": True})
     assert st.voice_note("好呀")["autoplay"] is True                                 # 网页看到这个就直接放
+
+
+# ---------- #112：他说“她没回复语音”——“经常”不全靠她记得写【语音】；没录成要说为什么 ----------
+def test_often_mode_voices_short_chat_even_without_the_mark(tmp_path):
+    said = []
+    agent = make_agent(tmp_path, [{"content": "嗯嗯，我在呢，刚刚在想你"}, {"content": "好的。" + "这是一段很长的说明。" * 20}])
+    agent.voice_note = lambda t: said.append(t) or {"file": "voice-20270107-220000-abcdef.wav", "seconds": 2.0}
+    agent.voice_ready, agent.chat_voice = (lambda: True), (lambda: "often")
+    assert agent.chat("在吗").media["voice"] and said == ["嗯嗯，我在呢，刚刚在想你"]
+    assert "voice" not in agent.chat("讲讲").media and len(said) == 1               # 长的打字
+    (tmp_path / "work" / "a.txt").write_text("远黛你好", encoding="utf-8")
+    agent.llm = MockLLM([{"role": "assistant", "content": None,
+                          "tool_calls": [{"id": "c1", "name": "read_file", "arguments": {"path": "a.txt"}}]},
+                         {"role": "assistant", "content": "文件里写的是：远黛你好"}])
+    assert "voice" not in agent.chat("a.txt 写了什么").media and len(said) == 1    # 办事交代结果：打字
+
+
+def test_a_failed_voice_note_says_why(tmp_path, env):
+    agent = make_agent(tmp_path, [{"content": "【语音】\n好呀"}])
+    agent.voice_note, agent.voice_ready = (lambda t: None), (lambda: True)
+    agent.voice_error = lambda: "本机朗读：60 秒还没录好"
+    assert agent.chat("在吗").media == {"voice_failed": "本机朗读：60 秒还没录好"}
+    c, st = env["client"], env["state"]
+    import yuandai.voice as vc
+    st_why = st.voice_note_why()
+    info = c.get("/api/voice").json()
+    assert info["note_why"] == st_why
+    r = c.post("/api/voice/note-test", json={}).json()
+    if vc.installed()["installed"]:
+        assert "ok" in r
+    else:
+        assert r == {"ok": False, "error": st_why} and "语音组件还没装好" in st_why
+
+
+def test_note_test_records_with_her_voice(env, monkeypatch):
+    c, st = env["client"], env["state"]
+    import yuandai.voice as vc
+    monkeypatch.setattr(vc, "installed", lambda: {"installed": True, "missing": []})
+    pytest.importorskip("pipecat")
+    import yuandai.voice_pipeline as vp
+
+    async def boom(tts, text, transport=None):
+        raise RuntimeError("连不上朗读引擎")
+    monkeypatch.setattr(vp, "preview_tts", boom)
+    r = c.post("/api/voice/note-test", json={}).json()
+    assert r["ok"] is False and "连不上朗读引擎" in r["error"]
+    st.agent.llm = MockLLM([{"role": "assistant", "content": "【语音】\n想你了"}])
+    with c.stream("POST", "/api/chat", json={"message": "在吗"}) as resp:
+        events = [json.loads(line[6:]) for line in resp.iter_lines() if line.startswith("data: ")]
+    done = next(e for e in events if e["type"] == "done")
+    assert done["answer"] == "想你了" and "连不上朗读引擎" in done["media"]["voice_failed"]   # 网页上能看到为什么
+
+    async def ok(tts, text, transport=None):
+        return wav_bytes(1.0)
+    monkeypatch.setattr(vp, "preview_tts", ok)
+    r = c.post("/api/voice/note-test", json={}).json()
+    assert r["ok"] and r["seconds"] == 1.0 and c.get("/api/media/" + r["file"]).status_code == 200
