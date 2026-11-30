@@ -1,0 +1,90 @@
+- generic [active] [ref=e1]:
+  - img "闲鱼站点Logo" [ref=e3]
+  - generic [ref=e4]:
+    - banner [ref=e6]:
+      - generic [ref=e7] [cursor=pointer]:
+        - img "闲鱼站点Logo" [ref=e9]
+        - link [ref=e10]:
+          - /url: https://www.goofish.com/
+      - generic [ref=e13] [cursor=pointer]:
+        - link "阿拉曦orz" [ref=e14]:
+          - /url: https://www.goofish.com/personal
+        - link "订单" [ref=e18]:
+          - /url: https://www.goofish.com/bought
+    - generic [ref=e22]:
+      - generic [ref=e25]:
+        - generic [ref=e26]: 发闲置
+        - generic [ref=e27]:
+          - generic [ref=e28]: 基础信息
+          - generic [ref=e30]:
+            - generic "宝贝图片" [ref=e32]:
+              - text: 宝贝图片
+              - generic [ref=e33]: "*"
+            - generic [ref=e37]:
+              - status [ref=e38]
+              - generic [ref=e39]: 添加首图
+          - generic [ref=e47]:
+            - generic "宝贝描述" [ref=e49]:
+              - text: 宝贝描述
+              - generic [ref=e50]: "*"
+            - generic [ref=e54]:
+              - generic [ref=e55]: 描述一下宝贝的品牌型号、货品来源...
+              - generic: 0/1500
+          - generic [ref=e56]: 属性规格上传主图/填写内容后将为你智能识别属性
+        - generic [ref=e58]:
+          - generic [ref=e59]: 价格
+          - generic [ref=e60]:
+            - generic [ref=e61]:
+              - generic [ref=e63]:
+                - generic "价格" [ref=e65]:
+                  - text: 价格
+                  - generic [ref=e66]: "*"
+                - generic [ref=e70]:
+                  - generic [ref=e71]: ￥
+                  - textbox "0.00" [ref=e72]
+              - generic [ref=e74]:
+                - generic "原价" [ref=e76]
+                - generic [ref=e80]:
+                  - generic [ref=e81]: ￥
+                  - textbox "0.00" [ref=e82]
+            - generic [ref=e86]:
+              - text: 基础软件服务费
+              - generic [ref=e88]: = 成交额 (含运费) *0.6%
+        - generic [ref=e89]:
+          - generic [ref=e90]: 发货设置
+          - generic [ref=e91]:
+            - generic [ref=e94]:
+              - generic [ref=e95]:
+                - generic [ref=e96] [cursor=pointer]:
+                  - radio "包邮" [checked] [ref=e98]
+                  - generic [ref=e100]: 包邮
+                - generic [ref=e101] [cursor=pointer]:
+                  - radio "按距离计费" [ref=e103]
+                  - generic [ref=e105]: 按距离计费
+                - generic [ref=e106] [cursor=pointer]:
+                  - radio "一口价" [ref=e108]
+                  - generic [ref=e110]: 一口价
+                - generic [ref=e111] [cursor=pointer]:
+                  - radio "无需邮寄" [ref=e113]
+                  - generic [ref=e115]: 无需邮寄
+              - generic [ref=e116]: 支持自提
+              - switch [ref=e117] [cursor=pointer]
+            - generic [ref=e122]:
+              - generic "宝贝所在地" [ref=e124]
+              - generic [ref=e125]: 请选择地址
+      - button "发布" [ref=e133] [cursor=pointer]
+      - generic [ref=e137]:
+        - link "25 消息" [ref=e138] [cursor=pointer]:
+          - /url: https://www.goofish.com/im
+          - generic [ref=e139]: "25"
+          - generic [ref=e142]: 消息
+        - generic [ref=e143]: APP
+        - link "反馈" [ref=e149] [cursor=pointer]:
+          - /url: https://www.goofish.com/feedback?from=publish
+        - link "客服" [ref=e154] [cursor=pointer]:
+          - /url: javascript:void(0);
+        - link "回顶部":
+          - /url: javascript:void(0);
+          - generic [ref=e159] [cursor=pointer]
+          - generic [ref=e160] [cursor=pointer]
+    - generic [ref=e163] [cursor=pointer]

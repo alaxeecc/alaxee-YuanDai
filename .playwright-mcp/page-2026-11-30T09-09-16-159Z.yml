@@ -1,0 +1,778 @@
+- generic [ref=e1]:
+  - img "闲鱼站点Logo" [ref=e3]
+  - generic [ref=e4]:
+    - banner [ref=e6]:
+      - generic [ref=e7] [cursor=pointer]:
+        - img "闲鱼站点Logo" [ref=e9]
+        - link [ref=e10]:
+          - /url: https://www.goofish.com/
+      - generic [ref=e12]:
+        - generic [ref=e13]:
+          - textbox "热水袋" [ref=e14]
+          - button "搜索" [ref=e15] [cursor=pointer]
+          - generic [ref=e18]:
+            - link "热水袋" [ref=e19] [cursor=pointer]:
+              - /url: https://www.goofish.com/search?q=%E7%83%AD%E6%B0%B4%E8%A2%8B
+            - link "电动车" [ref=e20] [cursor=pointer]:
+              - /url: https://www.goofish.com/search?q=%E7%94%B5%E5%8A%A8%E8%BD%A6
+            - link "挡风被" [ref=e21] [cursor=pointer]:
+              - /url: https://www.goofish.com/search?q=%E6%8C%A1%E9%A3%8E%E8%A2%AB
+            - link "巧克力" [ref=e22] [cursor=pointer]:
+              - /url: https://www.goofish.com/search?q=%E5%B7%A7%E5%85%8B%E5%8A%9B
+            - link "手机壳" [ref=e23] [cursor=pointer]:
+              - /url: https://www.goofish.com/search?q=%E6%89%8B%E6%9C%BA%E5%A3%B3
+            - link "手机支架" [ref=e24] [cursor=pointer]:
+              - /url: https://www.goofish.com/search?q=%E6%89%8B%E6%9C%BA%E6%94%AF%E6%9E%B6
+            - link "苹果手机" [ref=e25] [cursor=pointer]:
+              - /url: https://www.goofish.com/search?q=%E8%8B%B9%E6%9E%9C%E6%89%8B%E6%9C%BA
+            - link "毛衣女" [ref=e26] [cursor=pointer]:
+              - /url: https://www.goofish.com/search?q=%E6%AF%9B%E8%A1%A3%E5%A5%B3
+            - link "加绒裤子" [ref=e27] [cursor=pointer]:
+              - /url: https://www.goofish.com/search?q=%E5%8A%A0%E7%BB%92%E8%A3%A4%E5%AD%90
+            - link "牛仔裤" [ref=e28] [cursor=pointer]:
+              - /url: https://www.goofish.com/search?q=%E7%89%9B%E4%BB%94%E8%A3%A4
+        - generic [ref=e29] [cursor=pointer]:
+          - generic [ref=e30]: 登录
+          - link "订单" [ref=e34]:
+            - /url: https://www.goofish.com/bought
+    - generic [ref=e38]:
+      - generic [ref=e39]:
+        - link "网页版发闲置功能又升级啦！" [ref=e41]:
+          - /url: https://www.goofish.com/changelog
+        - img [ref=e43] [cursor=pointer]
+      - main [ref=e44]:
+        - generic [ref=e45]:
+          - generic [ref=e47]:
+            - generic [ref=e48]:
+              - img "icon" [ref=e49]
+              - link "手机" [ref=e50]:
+                - /url: https://www.goofish.com/search?q=%E6%89%8B%E6%9C%BA
+              - link "/数码" [ref=e51]:
+                - /url: https://www.goofish.com/search?q=%E6%95%B0%E7%A0%81
+              - link "/电脑" [ref=e52]:
+                - /url: https://www.goofish.com/search?q=%E7%94%B5%E8%84%91
+            - generic [ref=e53]:
+              - img "icon" [ref=e54]
+              - link "服饰" [ref=e55]:
+                - /url: https://www.goofish.com/search?q=%E6%9C%8D%E9%A5%B0
+              - link "/箱包" [ref=e56]:
+                - /url: https://www.goofish.com/search?q=%E7%AE%B1%E5%8C%85
+              - link "/运动" [ref=e57]:
+                - /url: https://www.goofish.com/search?q=%E8%BF%90%E5%8A%A8
+            - generic [ref=e58]:
+              - img "icon" [ref=e59]
+              - link "技能" [ref=e60]:
+                - /url: https://www.goofish.com/search?q=%E6%8A%80%E8%83%BD
+              - link "/卡券" [ref=e61]:
+                - /url: https://www.goofish.com/search?q=%E5%8D%A1%E5%88%B8
+              - link "/潮玩" [ref=e62]:
+                - /url: https://www.goofish.com/search?q=%E6%BD%AE%E7%8E%A9
+            - generic [ref=e63]:
+              - img "icon" [ref=e64]
+              - link "母婴" [ref=e65]:
+                - /url: https://www.goofish.com/search?q=%E6%AF%8D%E5%A9%B4
+              - link "/美妆" [ref=e66]:
+                - /url: https://www.goofish.com/search?q=%E7%BE%8E%E5%A6%86
+              - link "/个护" [ref=e67]:
+                - /url: https://www.goofish.com/search?q=%E4%B8%AA%E6%8A%A4
+            - generic [ref=e68]:
+              - img "icon" [ref=e69]
+              - link "家具" [ref=e70]:
+                - /url: https://www.goofish.com/search?q=%E5%AE%B6%E5%85%B7
+              - link "/家电" [ref=e71]:
+                - /url: https://www.goofish.com/search?q=%E5%AE%B6%E7%94%B5
+              - link "/家装" [ref=e72]:
+                - /url: https://www.goofish.com/search?q=%E5%AE%B6%E8%A3%85
+            - generic [ref=e73]:
+              - img "icon" [ref=e74]
+              - link "文玩" [ref=e75]:
+                - /url: https://www.goofish.com/search?q=%E6%96%87%E7%8E%A9
+              - link "/珠宝" [ref=e76]:
+                - /url: https://www.goofish.com/search?q=%E7%8F%A0%E5%AE%9D
+              - link "/礼品" [ref=e77]:
+                - /url: https://www.goofish.com/search?q=%E7%A4%BC%E5%93%81
+            - generic [ref=e78]:
+              - img "icon" [ref=e79]
+              - link "食品" [ref=e80]:
+                - /url: https://www.goofish.com/search?q=%E9%A3%9F%E5%93%81
+              - link "/宠物" [ref=e81]:
+                - /url: https://www.goofish.com/search?q=%E5%AE%A0%E7%89%A9
+              - link "/花卉" [ref=e82]:
+                - /url: https://www.goofish.com/search?q=%E8%8A%B1%E5%8D%89
+            - generic [ref=e83]:
+              - img "icon" [ref=e84]
+              - link "图书" [ref=e85]:
+                - /url: https://www.goofish.com/search?q=%E5%9B%BE%E4%B9%A6
+              - link "/游戏" [ref=e86]:
+                - /url: https://www.goofish.com/search?q=%E6%B8%B8%E6%88%8F
+              - link "/音像" [ref=e87]:
+                - /url: https://www.goofish.com/search?q=%E9%9F%B3%E5%83%8F
+            - generic [ref=e88]:
+              - img "icon" [ref=e89]
+              - link "汽车" [ref=e90]:
+                - /url: https://www.goofish.com/search?q=%E6%B1%BD%E8%BD%A6
+              - link "/电动车" [ref=e91]:
+                - /url: https://www.goofish.com/search?q=%E7%94%B5%E5%8A%A8%E8%BD%A6
+              - link "/租房" [ref=e92]:
+                - /url: https://www.goofish.com/search?q=%E7%A7%9F%E6%88%BF
+            - generic [ref=e93]:
+              - img "icon" [ref=e94]
+              - link "五金" [ref=e95]:
+                - /url: https://www.goofish.com/search?q=%E4%BA%94%E9%87%91
+              - link "/设备" [ref=e96]:
+                - /url: https://www.goofish.com/search?q=%E8%AE%BE%E5%A4%87
+              - link "/农牧" [ref=e97]:
+                - /url: https://www.goofish.com/search?q=%E5%86%9C%E7%89%A7
+          - generic [ref=e98]:
+            - generic [ref=e99] [cursor=pointer]:
+              - link "衣橱捡漏 时尚美衣低价淘 短裙合集，M码，夏季穿很合适。 牛仔裙、蛋糕小白裙、小熊裙都有，成色还可以，衣柜清理出来的闲置。 价格20-65元一条 ¥ 10 ZARA折扣季 女装 派对系列 丝缎质感内衣式连衣裙 832 5840 800 s码一条 穿过一次 超级好看 我158 ¥ 129" [ref=e100]:
+                - /url: https://www.goofish.com/mach-feeds?machId=163873&publishTimes=1
+                - generic [ref=e103]: 衣橱捡漏
+                - generic [ref=e105]: 时尚美衣低价淘
+                - generic [ref=e110]:
+                  - link "短裙合集，M码，夏季穿很合适。 牛仔裙、蛋糕小白裙、小熊裙都有，成色还可以，衣柜清理出来的闲置。 价格20-65元一条 ¥ 10" [ref=e111]:
+                    - /url: https://www.goofish.com/item?id=790606834070&categoryId=0
+                    - img "短裙合集，M码，夏季穿很合适。 牛仔裙、蛋糕小白裙、小熊裙都有，成色还可以，衣柜清理出来的闲置。 价格20-65元一条" [ref=e112]
+                    - generic [ref=e113]:
+                      - generic [ref=e114]: ¥
+                      - generic [ref=e115]: "10"
+                  - link "ZARA折扣季 女装 派对系列 丝缎质感内衣式连衣裙 832 5840 800 s码一条 穿过一次 超级好看 我158 ¥ 129" [ref=e116]:
+                    - /url: https://www.goofish.com/item?id=769139572849&categoryId=0
+                    - img "ZARA折扣季 女装 派对系列 丝缎质感内衣式连衣裙 832 5840 800 s码一条 穿过一次 超级好看 我158" [ref=e117]
+                    - generic [ref=e118]:
+                      - generic [ref=e119]: ¥
+                      - generic [ref=e120]: "129"
+              - link "二次元 烫门新品随手入 小马宝莉趣影包第1弹一件48盒，2026年五月份出货 标注的价格是一件48盒的价格。 此单价格是2026年五月份价格，2 ¥ 5800 ☞假发造型接单☜崩坏星穹铁道cos 丹恒cos假发定制 标价手工费 工期约一周 拍前请小窗 刘海 反翘等部分可根据老 ¥ 240" [ref=e121]:
+                - /url: https://www.goofish.com/mach-feeds?machId=165202&publishTimes=1
+                - generic [ref=e124]: 二次元
+                - generic [ref=e126]: 烫门新品随手入
+                - generic [ref=e131]:
+                  - link "小马宝莉趣影包第1弹一件48盒，2026年五月份出货 标注的价格是一件48盒的价格。 此单价格是2026年五月份价格，2 ¥ 5800" [ref=e132]:
+                    - /url: https://www.goofish.com/item?id=773801457964&categoryId=0
+                    - img "小马宝莉趣影包第1弹一件48盒，2026年五月份出货 标注的价格是一件48盒的价格。 此单价格是2026年五月份价格，2" [ref=e133]
+                    - generic [ref=e134]:
+                      - generic [ref=e135]: ¥
+                      - generic [ref=e136]: "5800"
+                  - link "☞假发造型接单☜崩坏星穹铁道cos 丹恒cos假发定制 标价手工费 工期约一周 拍前请小窗 刘海 反翘等部分可根据老 ¥ 240" [ref=e137]:
+                    - /url: https://www.goofish.com/item?id=783704524543&categoryId=0
+                    - img "☞假发造型接单☜崩坏星穹铁道cos 丹恒cos假发定制 标价手工费 工期约一周 拍前请小窗 刘海 反翘等部分可根据老" [ref=e138]
+                    - generic [ref=e139]:
+                      - generic [ref=e140]: ¥
+                      - generic [ref=e141]: "240"
+            - generic [ref=e142] [cursor=pointer]:
+              - link "手机数码 热门装备省心入 拍立得相纸 国行 现货秒发 日期最新 500盒 感兴趣的话点“我想要”和我私聊吧～ ¥ 10000 1.手机壳 基本全新，35元一个，60元两个，70元三个，需要的欢迎下单，售出不退换哦 2.华为Matepad 10. ¥ 30" [ref=e143]:
+                - /url: https://www.goofish.com/mach-feeds?machId=163816&publishTimes=1
+                - generic [ref=e146]: 手机数码
+                - generic [ref=e148]: 热门装备省心入
+                - generic [ref=e153]:
+                  - link "拍立得相纸 国行 现货秒发 日期最新 500盒 感兴趣的话点“我想要”和我私聊吧～ ¥ 10000" [ref=e154]:
+                    - /url: https://www.goofish.com/item?id=726467508576&categoryId=0
+                    - img "拍立得相纸 国行 现货秒发 日期最新 500盒 感兴趣的话点“我想要”和我私聊吧～" [ref=e155]
+                    - generic [ref=e156]:
+                      - generic [ref=e157]: ¥
+                      - generic [ref=e158]: "10000"
+                  - link "1.手机壳 基本全新，35元一个，60元两个，70元三个，需要的欢迎下单，售出不退换哦 2.华为Matepad 10. ¥ 30" [ref=e159]:
+                    - /url: https://www.goofish.com/item?id=764029470722&categoryId=0
+                    - img "1.手机壳 基本全新，35元一个，60元两个，70元三个，需要的欢迎下单，售出不退换哦 2.华为Matepad 10." [ref=e160]
+                    - generic [ref=e161]:
+                      - generic [ref=e162]: ¥
+                      - generic [ref=e163]: "30"
+              - link "省钱卡券 吃喝玩乐放心购 本人丢失现金799r 如有拾取归还者 自愿赠送四个月健身游 泳卡一张 ¥ 799 山姆卡一日卡，一天体验卡，次卡，带入卡，进店卡，山姆代结账真 人带入场代买单，卓越卡代购。 广州美林山姆店会员店三溪店黄 ¥ 8.88" [ref=e164]:
+                - /url: https://www.goofish.com/mach-feeds?machId=165364&publishTimes=1
+                - generic [ref=e167]: 省钱卡券
+                - generic [ref=e169]: 吃喝玩乐放心购
+                - generic [ref=e174]:
+                  - link "本人丢失现金799r 如有拾取归还者 自愿赠送四个月健身游 泳卡一张 ¥ 799" [ref=e175]:
+                    - /url: https://www.goofish.com/item?id=797260089616&categoryId=0
+                    - img "本人丢失现金799r 如有拾取归还者 自愿赠送四个月健身游 泳卡一张" [ref=e176]
+                    - generic [ref=e177]:
+                      - generic [ref=e178]: ¥
+                      - generic [ref=e179]: "799"
+                  - link "山姆卡一日卡，一天体验卡，次卡，带入卡，进店卡，山姆代结账真 人带入场代买单，卓越卡代购。 广州美林山姆店会员店三溪店黄 ¥ 8.88" [ref=e180]:
+                    - /url: https://www.goofish.com/item?id=719046146683&categoryId=0
+                    - img "山姆卡一日卡，一天体验卡，次卡，带入卡，进店卡，山姆代结账真 人带入场代买单，卓越卡代购。 广州美林山姆店会员店三溪店黄" [ref=e181]
+                    - generic [ref=e182]:
+                      - generic [ref=e183]: ¥
+                      - generic [ref=e184]: "8.88"
+      - main [ref=e185]:
+        - generic [ref=e186]:
+          - generic [ref=e187]:
+            - generic [ref=e188] [cursor=pointer]:
+              - generic [ref=e189]: 猜你喜欢
+              - generic [ref=e192]: 猜你喜欢
+            - generic [ref=e195] [cursor=pointer]:
+              - generic [ref=e196]: 个人闲置
+              - generic [ref=e198]: 个人闲置
+            - generic [ref=e200] [cursor=pointer]:
+              - generic [ref=e201]: BJD娃娃
+              - generic [ref=e203]: BJD娃娃
+            - generic [ref=e205] [cursor=pointer]:
+              - generic [ref=e206]: 垂钓
+              - generic [ref=e208]: 垂钓
+            - generic [ref=e210] [cursor=pointer]:
+              - generic [ref=e211]: 吉他乐器
+              - generic [ref=e213]: 吉他乐器
+            - generic [ref=e215] [cursor=pointer]:
+              - generic [ref=e216]: 台球
+              - generic [ref=e218]: 台球
+            - generic [ref=e220] [cursor=pointer]:
+              - generic [ref=e221]: 摄影摄像
+              - generic [ref=e223]: 摄影摄像
+            - generic [ref=e225] [cursor=pointer]:
+              - generic [ref=e226]: 钱币收藏
+              - generic [ref=e228]: 钱币收藏
+            - generic [ref=e230] [cursor=pointer]:
+              - generic [ref=e231]: 女装穿搭
+              - generic [ref=e233]: 女装穿搭
+            - generic [ref=e235] [cursor=pointer]:
+              - generic [ref=e236]: 居家好物
+              - generic [ref=e238]: 居家好物
+            - generic [ref=e240] [cursor=pointer]:
+              - generic [ref=e241]: 大牌美妆
+              - generic [ref=e243]: 大牌美妆
+            - generic [ref=e245] [cursor=pointer]:
+              - generic [ref=e246]: 机车
+              - generic [ref=e248]: 机车
+          - generic [ref=e250]:
+            - link "原装进口SHOEI头盔镜片，适用GT-AIR/Z8/X14/ X15/Z7全盔。防雾效果好，日夜通用，采用进口PC材料， ¥ 270 购入价5.4折 阿***c" [ref=e251] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=980075485025&categoryId=126856237
+              - generic [ref=e254]:
+                - generic "原装进口SHOEI头盔镜片，适用GT-AIR/Z8/X14/ X15/Z7全盔。防雾效果好，日夜通用，采用进口PC材料，" [ref=e255]
+                - generic [ref=e259]:
+                  - generic [ref=e260]:
+                    - generic [ref=e261]: ¥
+                    - generic [ref=e262]: "270"
+                  - generic "购入价5.4折" [ref=e266]
+                - generic "阿***c" [ref=e269]:
+                  - paragraph [ref=e271]: 阿***c
+            - link "【全新】华为智选达伦智能台灯2代，全新未拆封 型号DL-27W Pro，国AA级护眼照明，360度超广角照明 无频闪无蓝 Huawei/华为 全新 可调 ¥ 100 ¥299 龙***织 卖家信用优秀" [ref=e272] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=984083077726&categoryId=126858406
+              - generic [ref=e275]:
+                - generic "【全新】华为智选达伦智能台灯2代，全新未拆封 型号DL-27W Pro，国AA级护眼照明，360度超广角照明 无频闪无蓝" [ref=e276]
+                - generic [ref=e278]:
+                  - generic [ref=e279]: Huawei/华为
+                  - generic [ref=e281]: 全新
+                  - generic [ref=e284]: 可调
+                - generic [ref=e287]:
+                  - generic [ref=e288]:
+                    - generic [ref=e289]: ¥
+                    - generic [ref=e290]: "100"
+                  - generic "¥299" [ref=e292]
+                - generic [ref=e293]:
+                  - generic "龙***织" [ref=e295]:
+                    - paragraph [ref=e297]: 龙***织
+                  - generic "卖家信用优秀" [ref=e300]
+            - link "全新Intel X550-T2双口万兆网卡，PCI-E接口， 支持2.5G/5G/10G速率，RJ45电口，原装正品，成 Intel/英特尔 轻微使用痕迹 ¥ 338 ¥530 T***商 卖家信用极好" [ref=e301] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=1054679319724&categoryId=126862930
+              - generic [ref=e304]:
+                - generic "全新Intel X550-T2双口万兆网卡，PCI-E接口， 支持2.5G/5G/10G速率，RJ45电口，原装正品，成" [ref=e305]
+                - generic [ref=e308]:
+                  - generic [ref=e309]: Intel/英特尔
+                  - generic [ref=e311]: 轻微使用痕迹
+                - generic [ref=e314]:
+                  - generic [ref=e315]:
+                    - generic [ref=e316]: ¥
+                    - generic [ref=e317]: "338"
+                  - generic "¥530" [ref=e319]
+                - generic [ref=e320]:
+                  - generic "T***商" [ref=e322]:
+                    - paragraph [ref=e324]: T***商
+                  - generic "卖家信用极好" [ref=e327]
+            - link "木柄齿轮点线器，一套3个，成色还可以，用过几次，刀头很锋利， 操作顺手，适合服装打版、皮革、布料压线等DIY手工用。无磁 ¥ 3 杜***问 卖家信用极好" [ref=e328] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=1042294971659&categoryId=126858655
+              - generic [ref=e331]:
+                - generic "木柄齿轮点线器，一套3个，成色还可以，用过几次，刀头很锋利， 操作顺手，适合服装打版、皮革、布料压线等DIY手工用。无磁" [ref=e332]
+                - generic [ref=e337]:
+                  - generic [ref=e338]: ¥
+                  - generic [ref=e339]: "3"
+                - generic [ref=e340]:
+                  - generic "杜***问" [ref=e342]:
+                    - paragraph [ref=e344]: 杜***问
+                  - generic "卖家信用极好" [ref=e347]
+            - link "100%百分百 STRATA 2代越野风镜 军绿配黄标 97 新，镜片有划痕，可换镜片 防雾防风沙效果好 视野开阔 镜片 100% 明显使用痕迹 越野风镜 ¥ 60 3人想要 彪***置 卖家信用优秀" [ref=e348] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=983854207341&categoryId=126860463
+              - generic [ref=e351]:
+                - generic "100%百分百 STRATA 2代越野风镜 军绿配黄标 97 新，镜片有划痕，可换镜片 防雾防风沙效果好 视野开阔 镜片" [ref=e352]
+                - generic [ref=e355]:
+                  - generic [ref=e356]: 100%
+                  - generic [ref=e358]: 明显使用痕迹
+                  - generic [ref=e361]: 越野风镜
+                - generic [ref=e364]:
+                  - generic [ref=e365]:
+                    - generic [ref=e366]: ¥
+                    - generic [ref=e367]: "60"
+                  - generic "3人想要" [ref=e369]
+                - generic [ref=e370]:
+                  - generic "彪***置" [ref=e372]:
+                    - paragraph [ref=e374]: 彪***置
+                  - generic "卖家信用优秀" [ref=e377]
+            - link "方管2＊2厘米，颜色灰色， 感兴趣的话点“我想要”和我私聊吧～ ¥ 4 ¥10 x***0 卖家信用优秀" [ref=e378] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=924651912110&categoryId=201460102
+              - generic [ref=e381]:
+                - generic "方管2＊2厘米，颜色灰色， 感兴趣的话点“我想要”和我私聊吧～" [ref=e382]
+                - generic [ref=e385]:
+                  - generic [ref=e386]:
+                    - generic [ref=e387]: ¥
+                    - generic [ref=e388]: "4"
+                  - generic "¥10" [ref=e390]
+                - generic [ref=e391]:
+                  - generic "x***0" [ref=e393]:
+                    - paragraph [ref=e395]: x***0
+                  - generic "卖家信用优秀" [ref=e398]
+            - link "适用川崎Ninja ZX-6R 改装防摔球 636 小牛发动 机车身保护防摔胶 品牌:2088 型号:川崎 ¥ 205 ¥24705 M***发" [ref=e399] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=934201845407&categoryId=126860453
+              - generic [ref=e402]:
+                - generic "适用川崎Ninja ZX-6R 改装防摔球 636 小牛发动 机车身保护防摔胶 品牌:2088 型号:川崎" [ref=e403]
+                - generic [ref=e407]:
+                  - generic [ref=e408]:
+                    - generic [ref=e409]: ¥
+                    - generic [ref=e410]: "205"
+                  - generic "¥24705" [ref=e412]
+                - generic "M***发" [ref=e415]:
+                  - paragraph [ref=e417]: M***发
+            - link "正品Zippo打火机配件打火石原装进口点火石，绝版老货，特价 包邮12.8一卡（6粒），售出不退不换！ ¥ 12 .80 ¥200 国***品" [ref=e420] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=897011504359&categoryId=126856071
+              - generic [ref=e423]:
+                - generic "正品Zippo打火机配件打火石原装进口点火石，绝版老货，特价 包邮12.8一卡（6粒），售出不退不换！" [ref=e424]
+                - generic [ref=e429]:
+                  - generic [ref=e430]:
+                    - generic [ref=e431]: ¥
+                    - generic [ref=e432]: "12"
+                    - generic [ref=e433]: ".80"
+                  - generic "¥200" [ref=e435]
+                - generic "国***品" [ref=e438]:
+                  - paragraph [ref=e440]: 国***品
+            - link "轮滑桩20个，彩色塑料杯，带收纳网袋！适合溜冰训练用，全新， 有粉色、黄色、蓝色等多种颜色，整齐叠放很方便。同城自取更优 ¥ 8 .60 2人想要 新***者 卖家信用极好" [ref=e443] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=934625039680&categoryId=126866269
+              - generic [ref=e446]:
+                - generic "轮滑桩20个，彩色塑料杯，带收纳网袋！适合溜冰训练用，全新， 有粉色、黄色、蓝色等多种颜色，整齐叠放很方便。同城自取更优" [ref=e447]
+                - generic [ref=e451]:
+                  - generic [ref=e452]:
+                    - generic [ref=e453]: ¥
+                    - generic [ref=e454]: "8"
+                    - generic [ref=e455]: ".60"
+                  - generic "2人想要" [ref=e457]
+                - generic [ref=e458]:
+                  - generic "新***者" [ref=e460]:
+                    - paragraph [ref=e462]: 新***者
+                  - generic "卖家信用极好" [ref=e465]
+            - link "南孚聚能环5代7号电池，全新未拆封，正品带防伪码，日期新鲜， 保质期10年。一盒30卡，每卡2粒，共60粒，卡装设计，使 ¥ 180 ¥210 吖***儿 卖家信用优秀" [ref=e466] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=1045907278766&categoryId=126854117
+              - generic [ref=e469]:
+                - generic "南孚聚能环5代7号电池，全新未拆封，正品带防伪码，日期新鲜， 保质期10年。一盒30卡，每卡2粒，共60粒，卡装设计，使" [ref=e470]
+                - generic [ref=e474]:
+                  - generic [ref=e475]:
+                    - generic [ref=e476]: ¥
+                    - generic [ref=e477]: "180"
+                  - generic "¥210" [ref=e479]
+                - generic [ref=e480]:
+                  - generic "吖***儿" [ref=e482]:
+                    - paragraph [ref=e484]: 吖***儿
+                  - generic "卖家信用优秀" [ref=e487]
+            - link "全新紫色马术汗垫，细节见图，质量杠杠的！适合大马使用，马术运 动必备，舒适透气，保护佳选。因为闲置所以出手，有需要的朋友 ¥ 158 ¥1250 切***子" [ref=e488] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=915158628077&categoryId=126918145
+              - generic [ref=e491]:
+                - generic "全新紫色马术汗垫，细节见图，质量杠杠的！适合大马使用，马术运 动必备，舒适透气，保护佳选。因为闲置所以出手，有需要的朋友" [ref=e492]
+                - generic [ref=e496]:
+                  - generic [ref=e497]:
+                    - generic [ref=e498]: ¥
+                    - generic [ref=e499]: "158"
+                  - generic "¥1250" [ref=e501]
+                - generic "切***子" [ref=e504]:
+                  - paragraph [ref=e506]: 切***子
+            - link "博士海岸益生菌美白牙膏去黄去渍洁净牙齿呵护牙龈清新口气 感兴趣的话点“我想要”和我私聊吧～ ¥ 6 .90 ¥8.22 悟***铺 卖家信用极好" [ref=e509] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=942956889383&categoryId=126860060
+              - generic [ref=e512]:
+                - generic "博士海岸益生菌美白牙膏去黄去渍洁净牙齿呵护牙龈清新口气 感兴趣的话点“我想要”和我私聊吧～" [ref=e513]
+                - generic [ref=e517]:
+                  - generic [ref=e518]:
+                    - generic [ref=e519]: ¥
+                    - generic [ref=e520]: "6"
+                    - generic [ref=e521]: ".90"
+                  - generic "¥8.22" [ref=e523]
+                - generic [ref=e524]:
+                  - generic "悟***铺" [ref=e526]:
+                    - paragraph [ref=e528]: 悟***铺
+                  - generic "卖家信用极好" [ref=e531]
+            - link "隔板支撑架，放200毫米宽的隔板，相当结实。新的。有保护膜。 5元一个，不包邮。买的多，议价，谢谢 ¥ 4 1人想要 老***鱼 卖家信用极好" [ref=e532] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=1049699732481&categoryId=126858009
+              - generic [ref=e535]:
+                - generic "隔板支撑架，放200毫米宽的隔板，相当结实。新的。有保护膜。 5元一个，不包邮。买的多，议价，谢谢" [ref=e536]
+                - generic [ref=e539]:
+                  - generic [ref=e540]:
+                    - generic [ref=e541]: ¥
+                    - generic [ref=e542]: "4"
+                  - generic "1人想要" [ref=e544]
+                - generic [ref=e545]:
+                  - generic "老***鱼" [ref=e547]:
+                    - paragraph [ref=e549]: 老***鱼
+                  - generic "卖家信用极好" [ref=e552]
+            - link "【最后10对30厘米长度】压纸镇尺书法镇纸文房四宝黑梓木大中 小号黑檀木学生书法镇纸镇尺 长30厘米，黑檀木，这款压 ¥ 11 .90 36人想要 半***夏 卖家信用极好" [ref=e553] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=876573305747&categoryId=126862350
+              - generic [ref=e556]:
+                - generic "【最后10对30厘米长度】压纸镇尺书法镇纸文房四宝黑梓木大中 小号黑檀木学生书法镇纸镇尺 长30厘米，黑檀木，这款压" [ref=e557]
+                - generic [ref=e561]:
+                  - generic [ref=e562]:
+                    - generic [ref=e563]: ¥
+                    - generic [ref=e564]: "11"
+                    - generic [ref=e565]: ".90"
+                  - generic "36人想要" [ref=e567]
+                - generic [ref=e568]:
+                  - generic "半***夏" [ref=e570]:
+                    - paragraph [ref=e572]: 半***夏
+                  - generic "卖家信用极好" [ref=e575]
+            - link "纯正拆车 19 年长安逸动中央通道扶手箱上盖，纯原车拆的成色 如图，喜欢的直接拍包邮到家！！！ ¥ 60 4人想要 轿***件" [ref=e576] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=935059038024&categoryId=126860786
+              - generic [ref=e579]:
+                - generic "纯正拆车 19 年长安逸动中央通道扶手箱上盖，纯原车拆的成色 如图，喜欢的直接拍包邮到家！！！" [ref=e580]
+                - generic [ref=e584]:
+                  - generic [ref=e585]:
+                    - generic [ref=e586]: ¥
+                    - generic [ref=e587]: "60"
+                  - generic "4人想要" [ref=e589]
+                - generic "轿***件" [ref=e592]:
+                  - paragraph [ref=e594]: 轿***件
+            - link "二手韩国i-ROBO模组 总长度1590mm宽度135mm高度73mm 行程1200mm 内置日本THK12双导轨4个滑 ¥ 1200 4人想要 C***库 卖家信用极好" [ref=e597] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=897032953090&categoryId=126864333
+              - generic [ref=e600]:
+                - generic "二手韩国i-ROBO模组 总长度1590mm宽度135mm高度73mm 行程1200mm 内置日本THK12双导轨4个滑" [ref=e601]
+                - generic [ref=e605]:
+                  - generic [ref=e606]:
+                    - generic [ref=e607]: ¥
+                    - generic [ref=e608]: "1200"
+                  - generic "4人想要" [ref=e610]
+                - generic [ref=e611]:
+                  - generic "C***库" [ref=e613]:
+                    - paragraph [ref=e615]: C***库
+                  - generic "卖家信用极好" [ref=e618]
+            - link "仿真绿植小束装 多束批发 家居装饰DIY 多束独立塑料袋包装的仿真绿植，全新未拆封，叶片为绿色，形态类似小型草本植物。适 ¥ 10 x***5" [ref=e619] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=1051449145880&categoryId=126864712
+              - generic [ref=e622]:
+                - generic "仿真绿植小束装 多束批发 家居装饰DIY 多束独立塑料袋包装的仿真绿植，全新未拆封，叶片为绿色，形态类似小型草本植物。适" [ref=e623]
+                - generic [ref=e627]:
+                  - generic [ref=e628]: ¥
+                  - generic [ref=e629]: "10"
+                - generic "x***5" [ref=e632]:
+                  - paragraph [ref=e634]: x***5
+            - link "电梯控制柜开关电源坏的维修练手CPESNT250W24V10 AUW 魏德米勒导轨电源，这是直流150-850V转24 ¥ 100 ¥900 卖***源" [ref=e635] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=1051506942426&categoryId=126864211
+              - generic [ref=e638]:
+                - generic "电梯控制柜开关电源坏的维修练手CPESNT250W24V10 AUW 魏德米勒导轨电源，这是直流150-850V转24" [ref=e639]
+                - generic [ref=e644]:
+                  - generic [ref=e645]:
+                    - generic [ref=e646]: ¥
+                    - generic [ref=e647]: "100"
+                  - generic "¥900" [ref=e649]
+                - generic "卖***源" [ref=e652]:
+                  - paragraph [ref=e654]: 卖***源
+            - link "过滤量杯带刻度蛋液塑料打蛋杯鸡蛋烘焙带过滤网厨房淘米碗计量杯 烘焙厨房里面必不可少的小工具 带有刻度和滤网 打蛋过滤 ¥ 9 .60 ¥19.9 0***0 卖家信用极好" [ref=e657] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=900774317701&categoryId=126860037
+              - generic [ref=e660]:
+                - generic "过滤量杯带刻度蛋液塑料打蛋杯鸡蛋烘焙带过滤网厨房淘米碗计量杯 烘焙厨房里面必不可少的小工具 带有刻度和滤网 打蛋过滤" [ref=e661]
+                - generic [ref=e666]:
+                  - generic [ref=e667]:
+                    - generic [ref=e668]: ¥
+                    - generic [ref=e669]: "9"
+                    - generic [ref=e670]: ".60"
+                  - generic "¥19.9" [ref=e672]
+                - generic [ref=e673]:
+                  - generic "0***0" [ref=e675]:
+                    - paragraph [ref=e677]: 0***0
+                  - generic "卖家信用极好" [ref=e680]
+            - link "常州验房服务，专业设备检测 【常州个人验房师团队】专业设备验房/精装房排雷/二手房检测/自带报告 「真实个人转专业服务 ¥ 300 4人想要 常***员" [ref=e681] [cursor=pointer]:
+              - /url: https://www.goofish.com/item?id=936898441117&categoryId=201454205
+              - generic [ref=e684]:
+                - generic "常州验房服务，专业设备检测 【常州个人验房师团队】专业设备验房/精装房排雷/二手房检测/自带报告 「真实个人转专业服务" [ref=e685]
+                - generic [ref=e688]:
+                  - generic [ref=e689]:
+                    - generic [ref=e690]: ¥
+                    - generic [ref=e691]: "300"
+                  - generic "4人想要" [ref=e693]
+                - generic "常***员" [ref=e696]:
+                  - paragraph [ref=e698]: 常***员
+            - generic [ref=e699]: 登录后浏览更多宝贝
+      - generic [ref=e703]:
+        - link "发闲置" [ref=e704] [cursor=pointer]:
+          - /url: https://www.goofish.com/publish
+        - link "消息" [ref=e708] [cursor=pointer]:
+          - /url: https://www.goofish.com/im
+        - generic [ref=e713]: APP
+        - link "反馈" [ref=e719] [cursor=pointer]:
+          - /url: https://www.goofish.com/feedback?from=home
+        - link "客服" [ref=e724] [cursor=pointer]:
+          - /url: https://www.goofish.com/login?redirectUrl=https%3A%2F%2Fwww.goofish.com%2F%3FopenCustomerService%3D1
+        - link "回顶部":
+          - /url: javascript:void(0);
+          - generic [ref=e729] [cursor=pointer]
+          - generic [ref=e730] [cursor=pointer]
+    - generic [ref=e734]:
+      - generic [ref=e735]:
+        - link "阿里巴巴集团" [ref=e737] [cursor=pointer]:
+          - /url: https://www.alibabagroup.com/
+        - link "淘宝" [ref=e740] [cursor=pointer]:
+          - /url: https://www.taobao.com/
+        - link "天猫" [ref=e743] [cursor=pointer]:
+          - /url: https://www.tmall.com/
+        - link "1688" [ref=e746] [cursor=pointer]:
+          - /url: https://www.1688.com/
+        - link "一淘" [ref=e749] [cursor=pointer]:
+          - /url: https://www.etao.com/
+        - link "阿里健康" [ref=e752] [cursor=pointer]:
+          - /url: https://www.alihealth.cn/
+        - link "全球速卖通" [ref=e755] [cursor=pointer]:
+          - /url: https://www.aliexpress.com/
+        - link "阿里巴巴国际站" [ref=e758] [cursor=pointer]:
+          - /url: https://www.alibaba.com/
+        - link "高德" [ref=e761] [cursor=pointer]:
+          - /url: https://mobile.amap.com/
+        - link "飞猪" [ref=e764] [cursor=pointer]:
+          - /url: https://www.fliggy.com/
+        - link "优酷" [ref=e767] [cursor=pointer]:
+          - /url: https://www.youku.com/
+        - link "大麦" [ref=e770] [cursor=pointer]:
+          - /url: https://www.damai.cn/
+        - link "阿里影业" [ref=e773] [cursor=pointer]:
+          - /url: https://www.alibabapictures.com/
+        - link "钉钉" [ref=e776] [cursor=pointer]:
+          - /url: https://www.dingtalk.com/
+        - link "支付宝" [ref=e779] [cursor=pointer]:
+          - /url: https://www.alipay.com/
+        - link "阿里妈妈" [ref=e782] [cursor=pointer]:
+          - /url: https://www.alimama.com/
+        - link "阿里云" [ref=e785] [cursor=pointer]:
+          - /url: https://www.aliyun.com/
+      - generic [ref=e786]:
+        - generic [ref=e787]: 统一社会信用代码：91330110MA2H1CFF2D
+        - generic [ref=e790]: 增值电信业务经营许可证：浙B2-20201551
+        - generic [ref=e793]: 增值电信业务经营许可证（跨地区）：B2-20241485
+        - generic [ref=e796]: 网络食品销售第三方平台提供者备案：浙网食A33000101
+      - generic [ref=e798]:
+        - generic [ref=e799]: 二手车经纪企业备案：91330110MA2H1CFF2D
+        - generic [ref=e802]: 出版物网络交易平台服务经营备案：新出发浙备字第2026004号
+        - generic [ref=e805]: 互联网药品信息服务备案：浙网药信备字[2026]00256号
+      - generic [ref=e807]:
+        - generic [ref=e808]: 医疗器械网络交易服务第三方平台备案：（浙）网械平台备字[2026]第00020号
+        - generic [ref=e811]: 广播电视节目制作经营许可证：（浙）字第07629号
+        - generic [ref=e814]: 营业性演出许可证：浙演经330101120064
+      - generic [ref=e816]:
+        - generic [ref=e817]: 集邮市场开办者备案：杭集邮备006
+        - generic [ref=e820]: 人力资源服务许可证：(浙) 人服证字 [2026]第0110009713号
+        - link "APP备案号：浙ICP备20016791号-2A" [ref=e824] [cursor=pointer]:
+          - /url: https://beian.miit.gov.cn/?spm=a212ne.20922897.9522938140.2#/Integrated/index
+        - link "ICP备案号：浙ICP备20016791号-1" [ref=e827] [cursor=pointer]:
+          - /url: https://beian.miit.gov.cn/#/Integrated/index
+      - generic [ref=e828]:
+        - link "闲鱼社区隐私政策" [ref=e830] [cursor=pointer]:
+          - /url: https://terms.alicdn.com/legal-agreement/terms/suit_bu1_taobao/suit_bu1_taobao202103021554_43790.html
+        - link "软件许可协议" [ref=e833] [cursor=pointer]:
+          - /url: https://terms.alicdn.com/legal-agreement/terms/common_platform_service/20230509172204596/20230509172204596.html
+        - link "闲鱼社区用户服务协议" [ref=e836] [cursor=pointer]:
+          - /url: https://terms.alicdn.com/legal-agreement/terms/suit_bu1_other/suit_bu1_other201708081618_51146.html
+        - link "闲鱼规则" [ref=e839] [cursor=pointer]:
+          - /url: https://h5.m.goofish.com/wow/moyu/moyu-project/doc/pages/v3Lv4OO6VbJS
+        - link "意见征集" [ref=e842] [cursor=pointer]:
+          - /url: https://h5.m.goofish.com/wow/moyu/moyu-project/doc/pages/CQJnCbq230i3
+        - link "算法备案" [ref=e845] [cursor=pointer]:
+          - /url: https://terms.alicdn.com/legal-agreement/terms/privacy_algorithm_theory_state/20221125171956850/20221125171956850.html?spm=a1zaa.8161610.0.0.7db827b7aQ7Ymq
+      - generic [ref=e846]:
+        - link "浙公网安备33011002014818号" [ref=e849] [cursor=pointer]:
+          - /url: https://www.beian.gov.cn/portal/registerSystemInfo?spm=2007.1000261.0.0.660534f17KIS1E&recordcode=33011002014818
+        - link "电子营业执照" [ref=e853] [cursor=pointer]:
+          - /url: https://img.alicdn.com/imgextra/i4/O1CN01mFFb3v1ThCrGsyHlV_!!6000000002413-2-tps-1645-1162.png
+        - generic [ref=e855]: © Goofish.com 版权所有
+      - generic [ref=e857]:
+        - link [ref=e858]:
+          - /url: https://www.12377.cn/?spm=a21bo.jianhua/a.1997523009.49.5af92a89T43VX8
+          - img [ref=e859] [cursor=pointer]
+        - link [ref=e860]:
+          - /url: https://www.12377.cn/node_548446.htm?spm=a21bo.jianhua/a.1997523009.50.5af92a89T43VX8
+          - img [ref=e861] [cursor=pointer]
+        - generic [ref=e862]:
+          - paragraph [ref=e863]: 推动绿色发展，促进闲置流通
+          - generic [ref=e864]:
+            - link "《促进绿色消费实施方案》" [ref=e865] [cursor=pointer]:
+              - /url: https://www.gov.cn/zhengce/zhengceku/2022-01/21/content_5669785.htm
+            - link "《关于加快废旧物资循环利用体系建设的指导意见》" [ref=e866] [cursor=pointer]:
+              - /url: https://www.gov.cn/zhengce/zhengceku/2022-01/22/content_5669857.htm
+    - generic [ref=e868]:
+      - generic [ref=e870]: 登录后可以更懂你，推荐你喜欢的商品！
+      - generic [ref=e871] [cursor=pointer]: 立即登录
+      - img [ref=e872] [cursor=pointer]
+  - generic [ref=e873]:
+    - dialog:
+      - generic [ref=e875]:
+        - generic [ref=e876] [cursor=pointer]
+        - iframe [active] [ref=e973]:
+          - generic [ref=f2e3]:
+            - generic [ref=f2e5]:
+              - generic [ref=f2e6]:
+                - link "短信登录" [ref=f2e7] [cursor=pointer]:
+                  - /url: javascript:void(0);
+                - link "密码登录" [ref=f2e8] [cursor=pointer]:
+                  - /url: javascript:void(0);
+              - generic [ref=f2e9]:
+                - generic [ref=f2e10]:
+                  - generic: 
+                  - generic [ref=f2e11]:
+                    - text: "+86"
+                    - combobox [ref=f2e12] [cursor=pointer]:
+                      - option "+82 韩国"
+                      - option "+81 日本"
+                      - option "+1 加拿大"
+                      - option "+44 英国"
+                      - option "+61 澳大利亚"
+                      - option "+65 新加坡"
+                      - option "+60 马来西亚"
+                      - option "+66 泰国"
+                      - option "+84 越南"
+                      - option "+63 菲律宾"
+                      - option "+62 印度尼西亚"
+                      - option "+49 德国"
+                      - option "+39 意大利"
+                      - option "+33 法国"
+                      - option "+7 俄罗斯"
+                      - option "+64 新西兰"
+                      - option "+31 荷兰"
+                      - option "+46 瑞典"
+                      - option "+380 乌克兰"
+                      - option "+971 阿联酋"
+                      - option "+54 阿根廷"
+                      - option "+43 奥地利"
+                      - option "+32 比利时"
+                      - option "+359 保加利亚"
+                      - option "+55 巴西"
+                      - option "+1242 巴哈马"
+                      - option "+375 白俄罗斯"
+                      - option "+501 伯利兹"
+                      - option "+41 瑞士"
+                      - option "+56 智利"
+                      - option "+57 哥伦比亚"
+                      - option "+45 丹麦"
+                      - option "+372 爱沙尼亚"
+                      - option "+20 埃及"
+                      - option "+34 西班牙"
+                      - option "+358 芬兰"
+                      - option "+36 匈牙利"
+                      - option "+30 希腊"
+                      - option "+353 爱尔兰"
+                      - option "+972 以色列"
+                      - option "+91 印度"
+                      - option "+962 约旦"
+                      - option "+996 吉尔吉斯斯坦"
+                      - option "+855 柬埔寨"
+                      - option "+94 斯里兰卡"
+                      - option "+370 立陶宛"
+                      - option "+352 卢森堡"
+                      - option "+212 摩洛哥"
+                      - option "+976 蒙古"
+                      - option "+960 马尔代夫"
+                      - option "+52 墨西哥"
+                      - option "+234 尼日利亚"
+                      - option "+47 挪威"
+                      - option "+507 巴拿马"
+                      - option "+51 秘鲁"
+                      - option "+48 波兰"
+                      - option "+351 葡萄牙"
+                      - option "+974 卡塔尔"
+                      - option "+40 罗马尼亚"
+                      - option "+966 沙特阿拉伯"
+                      - option "+248 塞舌尔"
+                      - option "+216 突尼斯"
+                      - option "+90 土耳其"
+                      - option "+58 委内瑞拉"
+                      - option "+1284 英属维尔京群岛"
+                      - option "+27 南非"
+                      - option "+355 阿尔巴尼亚"
+                      - option "+244 安哥拉"
+                      - option "+994 阿塞拜疆"
+                      - option "+226 布基纳法索"
+                      - option "+973 巴林"
+                      - option "+229 贝宁"
+                      - option "+673 文莱"
+                      - option "+591 玻利维亚"
+                      - option "+237 喀麦隆"
+                      - option "+506 哥斯达黎加"
+                      - option "+238 佛得角"
+                      - option "+357 塞浦路斯"
+                      - option "+253 吉布提"
+                      - option "+241 加蓬"
+                      - option "+1473 格林纳达"
+                      - option "+995 格鲁吉亚"
+                      - option "+220 冈比亚"
+                      - option "+224 几内亚"
+                      - option "+240 赤道几内亚"
+                      - option "+502 危地马拉"
+                      - option "+245 几内亚比绍"
+                      - option "+592 圭亚那"
+                      - option "+504 洪都拉斯"
+                      - option "+385 克罗地亚"
+                      - option "+1876 牙买加"
+                      - option "+254 肯尼亚"
+                      - option "+269 科摩罗"
+                      - option "+965 科威特"
+                      - option "+1345 开曼群岛"
+                      - option "+266 莱索托"
+                      - option "+371 拉脱维亚"
+                      - option "+373 摩尔多瓦"
+                      - option "+261 马达加斯加"
+                      - option "+223 马里"
+                      - option "+222 毛里塔尼亚"
+                      - option "+230 毛里求斯"
+                      - option "+265 马拉维"
+                      - option "+258 莫桑比克"
+                      - option "+264 纳米比亚"
+                      - option "+227 尼日尔"
+                      - option "+505 尼加拉瓜"
+                      - option "+968 阿曼"
+                      - option "+675 巴布亚新几内亚"
+                      - option "+970 巴勒斯坦"
+                      - option "+250 卢旺达"
+                      - option "+386 斯洛文尼亚"
+                      - option "+421 斯洛伐克"
+                      - option "+232 塞拉利昂"
+                      - option "+221 塞内加尔"
+                      - option "+597 苏里南"
+                      - option "+503 萨尔瓦多"
+                      - option "+268 斯威士兰"
+                      - option "+235 乍得"
+                      - option "+228 多哥"
+                      - option "+992 塔吉克斯坦"
+                      - option "+993 土库曼斯坦"
+                      - option "+1868 特立尼达和多巴哥"
+                      - option "+255 坦桑尼亚"
+                      - option "+256 乌干达"
+                      - option "+598 乌拉圭"
+                      - option "+998 乌兹别克斯坦"
+                      - option "+967 也门"
+                      - option "+260 赞比亚"
+                      - option "+263 津巴布韦"
+                      - option "+86 中国大陆" [selected]
+                      - option "+852 中国香港"
+                      - option "+853 中国澳门"
+                      - option "+886 中国台湾"
+                  - textbox "请输入手机号" [active] [ref=f2e14]
+                - generic [ref=f2e15]:
+                  - generic: 
+                  - textbox "请输入验证码" [ref=f2e17]
+                  - link "获取验证码" [ref=f2e19] [cursor=pointer]:
+                    - /url: javascript:void(0);
+                - text: 
+                - button "登录" [ref=f2e21] [cursor=pointer]
+                - generic [ref=f2e24]:
+                  - checkbox "您已阅读并同意《闲鱼社区用户服务协议》《隐私政策》《软件许可协议》" [ref=f2e25] [cursor=pointer]
+                  - generic [ref=f2e26]:
+                    - text: 您已阅读并同意
+                    - link "《闲鱼社区用户服务协议》" [ref=f2e27] [cursor=pointer]:
+                      - /url: http://terms.alicdn.com/legal-agreement/terms/suit_bu1_other/suit_bu1_other201708081618_51146.html
+                    - link "《隐私政策》" [ref=f2e28] [cursor=pointer]:
+                      - /url: https://terms.alicdn.com/legal-agreement/terms/suit_bu1_taobao/suit_bu1_taobao202103021554_43790.html
+                    - link "《软件许可协议》" [ref=f2e29] [cursor=pointer]:
+                      - /url: https://terms.alicdn.com/legal-agreement/terms/common_platform_service/20230509172204596/20230509172204596.html
+            - generic [ref=f2e31]:
+              - generic [ref=f2e32]: 手机扫码安全登录
+              - generic [ref=f2e36]:
+                - text: 
+                - paragraph [ref=f2e37]:
+                  - generic [ref=f2e38]:
+                    - generic [ref=f2e39]: 闲鱼APP扫码
+                    - generic [ref=f2e40]: 点击首页左上角"扫一扫"
