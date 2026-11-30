@@ -175,7 +175,7 @@ def test_routed_skips_what_just_failed_and_falls_back_to_it_last(tmp_path):
 
 def test_summary_explains_and_arranges(tmp_path):
     h = ah.Health(tmp_path / "h.json")
-    now = time.time()
+    now = time.time() // 86400 * 86400 + 20 * 3600                         # 固定在 UTC 20 点：离 Gemini 每天重置（太平洋时间 0 点）远一点
     for i in range(10):                                                    # Gemini：一天 20 次，早上就用完
         h.record(GEM, "gemini-3-flash", i < 3, "" if i < 3 else "模型接口返回 429: PerDay RESOURCE_EXHAUSTED",
                  ms=2000, now=now - 3000 + i)

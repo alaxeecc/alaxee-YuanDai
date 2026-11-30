@@ -848,7 +848,7 @@ class AppState:
         threading.Thread(target=run, daemon=True, name="reminders").start()
         return {"outcome": "started", "count": len(due)}
 
-    def _say_reminder(self, item: dict, text: str, gesture: str) -> None:
+    def _say_reminder(self, item: dict, text: str, gesture: str, worked: bool = False) -> None:
         from .reminders import OWN, PROMISE
         followup = item.get("by") in OWN              # 她自己想着要问的 / 答应他的：和她平常主动说的话一样显示
         head = "想起答应他的：" if item.get("by") == PROMISE else ("想问问：" if followup else "到点说：")
@@ -857,7 +857,8 @@ class AppState:
             rec = self.sharer.record("said", about, text=text, gesture=gesture) if self.sharer is not None else None
             self.agent._history.append({"role": "assistant", "content": text, "proactive": {
                 "id": rec["id"] if rec else 0, "t": rec["t"] if rec else round(time.time(), 3),
-                "about": [a["tell"] for a in about], **({} if followup else {"reminder": item["id"]})}})
+                "about": [a["tell"] for a in about], **({} if followup else {"reminder": item["id"]})},
+                **({"worked": True} if worked else {})})
         self.save_session()
         if self.desktop_notify is not None:          # 窗口关着、你在别的软件里也看得到
             try:
@@ -1006,7 +1007,7 @@ class AppState:
                 store.finish(item["id"], "")
                 return {"outcome": "skipped"}
             store.finish(item["id"], answer)
-            self._say_reminder(about, answer, gesture)
+            self._say_reminder(about, answer, gesture, worked=True)   # 他接着问“结果呢”，她说“我刚查到的”是真的
             return {"outcome": "said", "text": answer}
         why = "他来找你说话了，停下了" if self.busy else ("到时间了还没做完" if time.time() > deadline
                                                        else (error.splitlines()[0] if error else "没做完")[:200])

@@ -25,6 +25,7 @@ from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, 
 from .memory_tools import register_memory_tools
 from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_local_url, thinking, to_wire_message,
                      foreground_turn, inherit_foreground, with_progress)
+from .honesty import CLAIM_TAIL, claim_prompt, claimed_work
 from .later import TOOL_NAME as LATER_TOOL, backed as later_backed, guard_prompt, promised_ahead
 from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
@@ -477,6 +478,7 @@ class Agent:
         if self.planning:
             register_plan_tool(self.tools, lambda: self._plan)
         self._history: list[dict] = []
+        self.check_claims = True         # 说自己刚做过的事、却没用工具：回答前提醒一次（honesty.py；做项目的她关掉）
         # 看图（vision.py）：服务里设好看图的模型；None 表示不能看图（例如评估时）
         from .vision import image_tool
         self.looker = None
@@ -1221,14 +1223,21 @@ class Agent:
             run.event("model.fallback", reason=note, model=getattr(llm, "used", ""))
             emit(StepRecord("model", {"text": note, "model": getattr(llm, "used", ""), "kind": "fallback"}))
 
-    def _unbacked_promises(self, answer: str, messages: list[dict]) -> list[str]:
-        """最终回答里答应以后再做 / 再找他、这一轮又没用工具安排好的那几句（每轮只问一次；
-        没有 promise_later 工具的她——做项目的、评估时的——和电话里边写边说出去了的不管）。"""
-        if self._watch.promise_asked or getattr(self, "_spoken_this_step", False) or LATER_TOOL not in self.tools._tools:
-            return []
-        if later_backed(messages):
-            return []
-        return promised_ahead(answer)
+    def _honesty_check(self, answer: str, messages: list[dict]) -> tuple[list[str], list[str]]:
+        """最终回答交出去之前（每轮只问一次；电话里边写边说出去了的不管）：
+        - 答应以后再做 / 再找他、这一轮又没用工具安排好的那几句（没有 promise_later 工具的她——做项目的、评估时的——不管）；
+        - 说自己刚做过（要用工具才做得到的）事、这一轮和上一句却都没用过工具的那几句（check_claims 关掉的不管）。"""
+        if self._watch.promise_asked or getattr(self, "_spoken_this_step", False):
+            return [], []
+        ahead = promised_ahead(answer) if LATER_TOOL in self.tools._tools and not later_backed(messages) else []
+        claims = claimed_work(answer) if getattr(self, "check_claims", True) and not self._used_real_tools(messages) \
+            and not self._worked_just_now() else []
+        return ahead, claims
+
+    def _worked_just_now(self, within: float = 30 * 60) -> bool:
+        """上一句她说的话（30 分钟以内）是不是用工具做过事的：是的话“我刚查到的”说的多半就是那次。"""
+        last = next((m for m in reversed(self._history) if m.get("role") == "assistant"), None)
+        return bool(last and last.get("worked") and self.now() - float(last.get("t") or 0) <= within)
 
     def _used_real_tools(self, messages: list[dict]) -> bool:
         """用过会影响结果的工具才需要检查员复核；只是记住/纠正记忆不算。"""
@@ -1438,12 +1447,18 @@ class Agent:
             run.checkpoint(messages)
             # 答应了以后再做 / 再找他（“有眉目了告诉你”“晚点给你一版”），这一轮却没安排好：提醒一次（later.py）——
             # 一轮说完她就停了，没安排好的话兑现不了
-            ahead = self._unbacked_promises(answer, messages) if not (stopped() or (cap and steps >= cap)) else []
-            if ahead:
+            # 没做过的事说成做过（“我刚查了…”“我刚试了试画画，额度用完了”，这一轮却一个工具都没用）：同一次提醒里一起问（honesty.py）
+            ahead, claims = self._honesty_check(answer, messages) if not (stopped() or (cap and steps >= cap)) else ([], [])
+            if ahead or claims:
                 self._watch.promise_asked = True
                 emit(StepRecord("thought", {"content": answer}))
-                messages.append({"role": "user", "content": guard_prompt(ahead)})
-                run.event("answer.promise_check", phrases=ahead)
+                parts = ([guard_prompt(ahead, tail=not claims)] if ahead else []) + \
+                    ([claim_prompt(claims) + "\n" + CLAIM_TAIL] if claims else [])
+                messages.append({"role": "user", "content": "\n\n".join(parts)})
+                if ahead:
+                    run.event("answer.promise_check", phrases=ahead)
+                if claims:
+                    run.event("answer.claim_check", phrases=claims)
                 run.checkpoint(messages)
                 continue
             # 计划里还有没做完的步骤：提醒一次（做完，或标为放弃并说明），再给最终回答
@@ -1504,6 +1519,7 @@ class Agent:
             answer, result.media = self._send_media(answer, wants, emit, worked=self._used_real_tools(messages))
             result.answer = answer
             self._history.append({"role": "assistant", "content": answer, "t": round(now, 3),
+                                  **({"worked": True} if self._used_real_tools(messages) else {}),
                                   **({"media": result.media} if result.media else {})})
             emit(StepRecord("answer", {"content": answer}))
             break
