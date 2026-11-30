@@ -1387,3 +1387,24 @@ browser_file_upload 两次报错、后来没再试成，什么都留不下，只
   - 最近真实聊天（11-30 晚到 12-01 凌晨）：他问“你需要我做什么”、说实名认证麻烦先不弄，她的回答前后一致（不催实名，
     但说清没实名钱提不出来，所以先靠闲鱼）；18:12 答应的“今晚八点”到点真的接着做了。
 - 验证：全部测试 1237 passed、1 skipped；界面自检 89/89。
+
+## 2026-12-02 · 照云端真实出错修：浏览器存的文件打得开、上传不再被拒、网站不让读时指路、工具名猜错时提示（#134）
+
+查了云端最近 36 小时所有失败的工具调用（她自己修程序：还没有记录，没有要审的）。按“是程序的问题、不是她的问题”挑了四处：
+
+- **浏览器存下的文件，结果里给完整路径**（`mcp_client.local_paths`，`ServerState.cwd`）。浏览器在 data/mcp-files/browser 里启动，
+  截图说“save it as ./xianyu-im-….png”、快照写“.playwright-mcp\page-….yml”，都是相对它自己的文件夹；她拿去 look_at_image /
+  read_file 是相对工作目录找的：截图多绕了两步 find_files 才找到，快照根本没找到（find_files 不进点开头的文件夹）。
+  现在本机 MCP 服务结果里提到的、在它启动文件夹里真存在的文件，换成完整路径（网址、不存在的名字不动）；data/mcp-files 本来就许读。
+- **浏览器上传：程序先把文件复制到浏览器的文件夹**（`McpManager._uploadable`）。12-01 微店那次，她传 data/media 的图，
+  Playwright 报“outside allowed roots”，允许的只有它的启动文件夹——roots 没被认（那时 #130 的 roots 可能还没到他电脑上，
+  现在认不认要看 Playwright）。不管认不认：她给的文件在我们许的文件夹里（roots_for：工作目录、她画的图、他发来的、项目）而不在
+  浏览器文件夹里，就先复制到 启动文件夹/uploads/ 再交过去。.env、.git 里的、.key/.pem 不复制；别处的文件原样交（浏览器会拒，不替它放宽）。
+  没用 Playwright 的 --allow-unrestricted-file-access：那样浏览器能把任何文件（包括 .env）传到网站上。
+- **网站不让程序直接读（401/403/412/418/429/451）**（`ToolRegistry._blocked_hint`）：知乎 5 次、有道众包 2 次 403，
+  错误里只有 httpx 的英文和 MDN 链接，她 7 次里 6 次放弃这一页回去搜。现在说清“网站防爬，不是网址错了”；有浏览器就告诉她用
+  browser_navigate 打开（那组没打开时先 open_tools）；没有浏览器就说换来源或请他发内容。
+- **工具名猜错时先说最像的**（`ToolRegistry._closest`）：她叫了 browser__browser_screenshot（其实是 browser_take_screenshot），
+  以前只给一长串可用工具。
+- 测试：tests/test_web_blocked.py（新）、test_extensions.py 端到端里加了“结果里的相对路径换成完整路径、read_file 打得开”。
+- 验证：全部测试 1242 passed、1 skipped；界面自检 89/89。
