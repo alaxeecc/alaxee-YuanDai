@@ -700,14 +700,20 @@ async function run(viewport, label, full) {
     await step("设置：语音对话（识别、合成用测试接口）并试听", async () => {
       await nav("settings", "voice");
       await waitFor(async () => (await page.$$("#v-stt option")).length > 0, 8000, "语音设置没有加载");
-      await page.$eval("#voice-card", (e) => e.scrollIntoView());
       expect(!(await visible("#voice-install")), "语音组件显示为没装好：" + (await text("#voice-install-text")));
+      // 2026-12-01 页面改短：语音识别折叠在最下面，单独保存
+      expect(!(await visible("#v-stt-url")), "语音识别应该折叠着");
+      await page.click("#voice-stt-card summary");
       await page.select("#v-stt", "custom");
       expect(await visible("#v-stt-url"), "选“其他”后没有出现接口地址");
       await page.type("#v-stt-url", MODEL_BASE);
       await page.type("#v-stt-model", "fake-asr");
+      await page.click("#v-stt-save");
+      await waitFor(async () => (await text("#v-stt-result")).includes("已保存"), 5000, "语音识别没保存：" + (await text("#v-stt-result")));
+      await page.$eval("#voice-pick-card", (e) => e.scrollIntoView());
       await page.select("#v-tts", "custom");
-      expect(!(await visible("#v-voice-field")), "自定义语音合成不该显示声音列表");
+      expect((await page.$$("#voice-pick .voice-row")).length === 0, "自定义语音合成不该显示声音列表");
+      expect(!(await visible("#v-quality")), "自定义语音合成不该有“念得多细”");
       await page.type("#v-tts-url", MODEL_BASE);
       await page.type("#v-tts-model", "fake-tts");
       await page.type("#v-tts-voice-text", "v1");
@@ -717,18 +723,20 @@ async function run(viewport, label, full) {
       await page.click("#v-preview");
       await waitFor(async () => (await text("#v-result")).includes("正在播放试听"), 15000, "试听失败：" + (await text("#v-result")));
       await page.select("#v-tts", "edge");
-      expect(await visible("#v-voice-field"), "选微软 Edge 后没有声音列表");
-      expect(!(await visible("#v-tts-key-field")), "微软 Edge 不需要 Key，却显示了 Key 输入框");
-      await page.select("#v-tts", "custom");
-      await page.click("#v-save");
-      await sleep(500);
-      // 挑声音：每个声音一行，有 ▶ 试听 和 用这个；本机朗读在最前面（免费、像真人），然后硅基流动，自己做声音的折叠在下面
-      await page.$eval("#voice-pick-card", (e) => e.scrollIntoView());
-      expect(await visible("#voice-pick-card"), "没有“挑一个好听的声音”");
+      expect((await page.$$("#voice-pick .voice-row")).length >= 6, "选微软 Edge 后没有声音列表");
+      expect(!(await visible("#v-tts-key-field")) && !(await visible("#v-save")), "微软 Edge 不需要 Key，却显示了 Key 输入框 / 保存");
+      await page.select("#v-tts", "siliconflow");
+      expect(await visible("#vc-box") && !(await visible("#vd-box")), "硅基流动应该能用录音做声音（不是一句话描述）");
+      // 挑声音：只列选中的模型的声音，每个声音一行，有 ▶ 试听 和 用这个；本机 VoxCPM2 有“念得多细”和“一句话做声音”
+      await page.select("#v-tts", "local");
+      expect(await visible("#voice-pick-card"), "没有“她的声音”");
       const rows = await page.$$eval("#voice-pick .voice-row", (rs) => rs.length);
-      expect(rows >= 24, `挑声音的列表只有 ${rows} 行`);
-      const groups = await page.$$eval("#voice-pick .voice-group-name", (gs) => gs.map((g) => g.textContent));
-      expect(groups[0].includes("本机朗读") && groups[1].includes("硅基流动"), `挑声音的顺序不对：${groups.join(" / ")}`);
+      expect(rows === 3, `本机 VoxCPM2 应该有 3 个预设声音，现在 ${rows} 行`);
+      const opts = await page.$$eval("#v-tts option", (os) => os.map((o) => o.textContent));
+      expect(opts[0].includes("VoxCPM2") && !opts.join().includes("Qwen"), `朗读模型的选项不对：${opts.join(" / ")}`);
+      const q = await page.$$eval("#v-quality option", (os) => os.map((o) => o.textContent));
+      expect(await visible("#v-quality") && q.length === 3, `没有“念得多细”：${q.join(" / ")}`);
+      expect(await visible("#vd-box") && !(await visible("#vc-box")), "本机 VoxCPM2 应该能用一句话做声音");
       await page.waitForFunction(() => (document.querySelector("#v-tts-local-text") || {}).textContent, { timeout: 5000 });
       expect((await text("#v-tts-local-text")).includes("下载") && await visible("#v-tts-local-btn"),
         "本机朗读没说要先下载、也没有“准备本机朗读”按钮");
@@ -884,7 +892,8 @@ async function run(viewport, label, full) {
       await nav("chat");
       await page.type("#input", "分步任务：看看 hello.txt");
       await page.click("#send");
-      await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("gpt-4o 做的")), 15000, "多步骤任务没有换成复杂任务的模型");
+      // #118 起办完事的短回答会录成语音条，文字在“转文字”里：看整条消息
+      await waitFor(async () => (await page.$$eval(".msg.assistant", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("gpt-4o 做的")), 15000, "多步骤任务没有换成复杂任务的模型");
       const last = await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText);
       expect(last.includes("换成 gpt-4o"), "对话里没有显示换了模型：" + last.slice(0, 200));
       await page.type("#input", "你好远黛");

@@ -2955,9 +2955,16 @@ function renderVoiceForm() {
   if (info.design_example) $("#vd-desc").placeholder = "例如：" + info.design_example;
   if (info.design_line_example) $("#vd-line").placeholder = "例如：" + info.design_line_example;
   if (info.design_count) $("#vd-count").textContent = info.design_count;
-  updateVoiceForm(s.tts_voice);
-  renderVoicePick();
+  fillSelect($("#v-quality"), info.qualities || [], s.tts_quality);
+  updateQualityHint();
+  $("#v-stt-now").textContent = info.stt_now ? "现在用：" + info.stt_now : "";
+  updateVoiceForm();
   updateDesign();
+}
+
+function updateQualityHint() {
+  const q = ((voiceInfo && voiceInfo.qualities) || []).find((x) => x.id === $("#v-quality").value);
+  $("#v-quality-hint").textContent = q && $("#v-tts").value === "local" ? "念得多细：" + q.hint : "";
 }
 
 function updateChatVoiceHint() {
@@ -2998,33 +3005,62 @@ async function playVoice(tts, voiceId, btn, result) {
 }
 
 function renderVoicePick() {
+  // 只列上面选中的朗读模型的声音（2026-12-01 他说页面太长：以前三家的声音全摊开）；改名、参考录音、删掉收在“⋯”里
   const info = voiceInfo, box = $("#voice-pick");
   if (!box || !info) return;
   box.innerHTML = "";
-  const s = info.settings;
-  const result = el("div", "test-result");
-  for (const pid of PICK_TTS) {
-    const prov = info.tts_providers.find((p) => p.id === pid);
-    const voices = info.voices[pid] || [];
-    if (!prov || !voices.length) continue;
-    const group = el("div", "voice-group");
-    group.append(el("div", "voice-group-name", prov.name));
-    let note = (info.notes || {})[pid] || "";
-    if (prov.key_env && !info.keys[prov.key_env]) note += " 还没填硅基流动的 Key：在上面“语音识别的 API Key”里填了，这里就能用。";
-    if (note) group.append(el("div", "hint", note));
-    if (pid === "local") group.append(localTtsBox());
-    for (const v of voices) {
-      const using = s.tts === pid && info.voice_now === v.id;
-      const row = el("div", "voice-row" + (using ? " using" : ""));
-      const nameEl = el("span", "voice-name", v.name + (v.custom || v.designed ? "（你做的）" : ""));
-      if (v.designed && v.line) nameEl.append(el("small", "hint voice-line", `念的话：${v.line}`));
-      row.append(nameEl);
-      const play = el("button", "ghost small", "▶ 试听"); play.type = "button";
-      play.title = v.designed && v.line ? "用这个声音念你写的那句话" : "";
-      play.addEventListener("click", () => playVoice(pid, v.id, play, result));
-      row.append(play);
+  const s = info.settings, pid = $("#v-tts").value;
+  const slot = $("#voice-local-slot");
+  slot.innerHTML = "";
+  if (pid === "local") slot.append(localTtsBox());
+  const voices = info.voices[pid] || [];
+  if (!voices.length) return;
+  const list = el("div", "voice-list");
+  for (const v of voices) {
+    const using = s.tts === pid && info.voice_now === v.id;
+    const mine = !!(v.custom || v.designed);
+    const row = el("div", "voice-row" + (using ? " using" : ""));
+    const nameEl = el("span", "voice-name", v.name);
+    if (mine) nameEl.append(el("span", "voice-tag", "你做的"));
+    if (v.designed && v.line) nameEl.append(el("small", "hint voice-line", `念的话：${v.line}`));
+    row.append(nameEl);
+    const play = el("button", "ghost small", "▶"); play.type = "button";
+    play.title = v.designed && v.line ? "用这个声音念你写的那句话" : "听她用这个声音说一句";
+    play.addEventListener("click", () => playVoice(pid, v.id, play, $("#v-result")));
+    row.append(play);
+    if (using) row.append(el("span", "voice-using", "正在用"));
+    else {
+      const use = el("button", "primary small", "用这个"); use.type = "button";
+      use.addEventListener("click", async () => {
+        try {
+          const r = await api("/api/voice/use", { tts: pid, voice: v.id });
+          voiceInfo = r.voice; renderVoiceForm();
+          setVoiceResult(`换好了：${v.name}。语音条和打电话都用这个声音。` + (r.voice.problems.length ? "还差一步：" + r.voice.problems[0] : ""),
+            r.voice.problems.length ? "warn" : "ok");
+        } catch (e) { setVoiceResult(e.message, "neg"); }
+      });
+      row.append(use);
+    }
+    if (mine) {
+      const moreBtn = el("button", "ghost small", "⋯"); moreBtn.type = "button"; moreBtn.title = "改名、删掉";
+      const more = el("div", "voice-more"); more.hidden = true;
+      moreBtn.addEventListener("click", () => { more.hidden = !more.hidden; });
+      row.append(moreBtn);
+      const input = el("input", "voice-rename"); input.value = v.name; input.maxLength = 30; input.placeholder = "新名字";
+      const ren = el("button", "small", "改名"); ren.type = "button";
+      const doRename = async () => {
+        const name = input.value.trim();
+        if (!name || name === v.name) return;
+        try {
+          const r = await api("/api/voice/rename", { tts: pid, voice: v.id, name });
+          voiceInfo = r.voice; renderVoiceForm(); setVoiceResult(`改好了：“${name}”。`, "ok");
+        } catch (e) { setVoiceResult(e.message, "neg"); }
+      };
+      ren.addEventListener("click", doRename);
+      input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); doRename(); } });
+      more.append(input, ren);
       if (v.designed) {
-        // 参考录音原样放：VoxCPM2 照你的描述、念你写的那句话录的就是这一段（Qwen3-TTS / VoxCPM2 都照着它的声音说）
+        // 参考录音原样放：VoxCPM2 照你的描述、念你写的那句话录的就是这一段（她每句话都照着它的声音说）
         const raw = el("button", "ghost small", "▶ 参考录音"); raw.type = "button";
         raw.addEventListener("click", async () => {
           stopPickAudio();
@@ -3033,60 +3069,38 @@ function renderVoicePick() {
             if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `放不了（${r.status}）`);
             pickAudio = new Audio(URL.createObjectURL(await r.blob()));
             await pickAudio.play().catch(() => {});
-          } catch (e) { result.textContent = e.message; result.className = "test-result neg"; }
+          } catch (e) { setVoiceResult(e.message, "neg"); }
         });
-        row.append(raw);
+        more.append(raw);
       }
-      if (using) row.append(el("span", "voice-using", "正在用"));
-      else {
-        const use = el("button", "primary small", "用这个"); use.type = "button";
-        use.addEventListener("click", async () => {
-          try {
-            const r = await api("/api/voice/use", { tts: pid, voice: v.id });
-            voiceInfo = r.voice; renderVoiceForm();
-            setVoiceResult(`换好了：${v.name}。下次打电话就用这个声音。` + (r.voice.problems.length ? "还差一步：" + r.voice.problems[0] : ""),
-              r.voice.problems.length ? "warn" : "ok");
-          } catch (e) { result.textContent = e.message; result.className = "test-result neg"; }
-        });
-        row.append(use);
-      }
-      if (v.designed) {
-        row.title = "你的描述：" + v.desc + (v.line ? "\n念的话：" + v.line : "") + (v.style ? "\n每句话的语气：" + v.style : "");
-        const del = el("button", "ghost small", "删掉"); del.type = "button";
-        del.addEventListener("click", async () => {
-          if (!confirm(`删掉“${v.name}”这个声音？（只删这一个，另一个模型的同名声音还留着）`)) return;
-          try { const r = await api("/api/voice/design/delete", { tts: pid, voice: v.id }); voiceInfo = r.voice; renderVoiceForm(); }
-          catch (e) { result.textContent = e.message; result.className = "test-result neg"; }
-        });
-        row.append(del);
-      }
-      if (v.custom) {
-        const del = el("button", "ghost small", "删掉"); del.type = "button";
-        del.addEventListener("click", async () => {
-          if (!confirm(`删掉“${v.name}”这个声音？`)) return;
-          try { const r = await api("/api/voice/clone/delete", { tts: pid, voice: v.id }); voiceInfo = r.voice; renderVoiceForm(); }
-          catch (e) { result.textContent = e.message; result.className = "test-result neg"; }
-        });
-        row.append(del);
-      }
-      group.append(row);
+      const del = el("button", "ghost small", "删掉"); del.type = "button";
+      del.addEventListener("click", async () => {
+        if (!confirm(`删掉“${v.name}”这个声音？`)) return;
+        try {
+          const r = await api(v.designed ? "/api/voice/design/delete" : "/api/voice/clone/delete", { tts: pid, voice: v.id });
+          voiceInfo = r.voice; renderVoiceForm(); setVoiceResult(`删掉了“${v.name}”。`, "ok");
+        } catch (e) { setVoiceResult(e.message, "neg"); }
+      });
+      more.append(del);
+      if (v.designed) more.append(el("small", "hint", "你的描述：" + v.desc + (v.style ? "；每句话的语气：" + v.style : "")));
+      row.append(more);
     }
-    box.append(group);
+    list.append(row);
   }
-  box.append(result);
+  box.append(list);
 }
 
-// 本机朗读（Qwen3-TTS / VoxCPM2，在这台电脑的显卡上跑）：第一次要下载模型、做她的声音，这里显示进度
+// 本机朗读（VoxCPM2，在这台电脑的显卡上跑）：第一次要下载模型、做她的声音，这里显示进度
 let localTtsTimer = null;
 function localTtsText(info) {
   const t = info.local_tts || {}, job = t.job || {}, models = t.models || {};
   const all = Object.values(models).every((m) => m.downloaded) && (t.voices || []).length >= 3;
   if (job.running) return { msg: (job.progress || "正在准备…") + "（准备好之前，打电话先用 Edge 朗读）", busy: true };
-  if (!t.engine_ok && !all) return { msg: (job.error ? job.error + " " : "") + (t.engine_why || "") + `。点“准备本机朗读”，会先下载新的 llama.cpp 引擎，再下载两个朗读模型（约 ${t.size_gb || 5} GB，只下一次）。`, btn: true };
-  if (!all) return { msg: (job.error ? job.error + " " : "") + `第一次用要下载 Qwen3-TTS 和 VoxCPM2 两个朗读模型（一共约 ${t.size_gb || 5} GB，只下一次），再用 VoxCPM2 做出她的声音。`, btn: true };
+  if (!t.engine_ok && !all) return { msg: (job.error ? job.error + " " : "") + (t.engine_why || "") + `。点“准备本机朗读”，会先下载新的 llama.cpp 引擎，再下载 VoxCPM2 朗读模型（约 ${t.size_gb || 4} GB，只下一次）。`, btn: true };
+  if (!all) return { msg: (job.error ? job.error + " " : "") + `第一次用要下载 VoxCPM2 朗读模型（约 ${t.size_gb || 4} GB，只下一次），再用它做出她的声音。`, btn: true };
   if (t.running && info.settings.tts === "local" && info.tts_instead) return { msg: "她的声音正在加载（第一次要半分钟左右）…", busy: true };
   if (info.settings.tts === "local" && info.tts_instead) return { msg: "现在先用 Edge 朗读：" + info.tts_instead + (t.error ? "（" + t.error + "）" : "") };
-  return { msg: "✓ 已经准备好：点 ▶ 听听（第一次试听要先加载模型，等半分钟左右）。平时只开你选的那个模型。" };
+  return { msg: "✓ 已经准备好：点 ▶ 听听（第一次试听要先加载模型，等半分钟左右）。" };
 }
 function localTtsBox() {
   const box = el("div", "voice-local"), text = el("small", "hint"), btn = el("button", "small", "");
@@ -3108,7 +3122,7 @@ function updateLocalTts() {
   const t = voiceInfo.local_tts || {}, job = t.job || {}, r = localTtsText(voiceInfo);
   text.textContent = r.msg;
   btn.hidden = !r.btn;
-  btn.textContent = job.error ? "再试一次" : `准备本机朗读（约 ${t.size_gb || 5} GB）`;
+  btn.textContent = job.error ? "再试一次" : `准备本机朗读（约 ${t.size_gb || 4} GB）`;
   if (r.busy) localTtsTimer = setTimeout(async () => {
     const was = !!job.running;
     try { voiceInfo = await api("/api/voice"); } catch (_e) { /* 下次再看 */ }
@@ -3135,8 +3149,8 @@ function updateDesign() {
   if (!designWas) return;
   designWas = false;
   if (d.done) {
-    res.textContent = `做好了 ${d.made || 1} 个：在上面列表最前面（标着“你做的”），每个 Qwen3-TTS、VoxCPM2 各一个，点 ▶ 一个个听，` +
-      "喜欢就点“用这个”，不喜欢的删掉。都不满意就改改描述或念的话再做。" + (d.error ? `（${d.error}）` : "") +
+    res.textContent = `做好了 ${d.made || 1} 个：在上面列表最前面（标着“你做的”），点 ▶ 一个个听，` +
+      "喜欢就点“用这个”；名字在“⋯”里改，不喜欢的也在那里删掉。都不满意就改改描述或念的话再做。" + (d.error ? `（${d.error}）` : "") +
       (d.note ? `注意：${d.note}。` : "");
     res.className = "test-result ok";
   } else if (d.error) { res.textContent = d.error; res.className = "test-result neg"; }
@@ -3156,7 +3170,7 @@ $("#vd-make").addEventListener("click", async () => {
 });
 async function saveChatVoice(msg) {
   try {
-    const r = await api("/api/voice/settings", voiceBody());
+    const r = await api("/api/voice/settings", settingsBody());
     voiceInfo = r.voice;
     setVoiceResult(msg, "ok");
   } catch (e) { setVoiceResult(e.message, "neg"); }
@@ -3177,10 +3191,14 @@ $("#v-chat-voice").addEventListener("change", () => {
   saveChatVoice("好了：打字聊天时她“" + $("#v-chat-voice").selectedOptions[0].textContent + "”用声音回你（从下一句起）。");
 });
 $("#v-autoplay").addEventListener("change", () => saveChatVoice($("#v-autoplay").checked ? "好了：她的语音条会自动放。" : "好了：她的语音条点一下才放。"));
+$("#v-quality").addEventListener("change", () => {
+  updateQualityHint();
+  saveChatVoice("好了：她念得“" + $("#v-quality").selectedOptions[0].textContent + "”（从下一句起）。");
+});
 $("#v-turn-wait").addEventListener("change", async () => {
   updateTurnWaitHint();
   try {
-    const r = await api("/api/voice/settings", voiceBody());
+    const r = await api("/api/voice/settings", settingsBody());
     voiceInfo = r.voice;
     setVoiceResult("好了：下次打电话起，她按“" + $("#v-turn-wait").selectedOptions[0].textContent + "”等你说完。", "ok");
   } catch (e) { setVoiceResult(e.message, "neg"); }
@@ -3204,8 +3222,8 @@ $("#vc-make").addEventListener("click", async () => {
   finally { btn.disabled = false; }
 });
 
-function updateVoiceForm(voiceValue) {
-  const info = voiceInfo;
+function updateVoiceForm() {
+  const info = voiceInfo, s = info.settings;
   const sp = info.stt_providers.find((p) => p.id === $("#v-stt").value);
   const tp = info.tts_providers.find((p) => p.id === $("#v-tts").value);
   $("#v-stt-custom").hidden = sp.id !== "custom";
@@ -3213,14 +3231,23 @@ function updateVoiceForm(voiceValue) {
   renderLocalStt(sp.id === "local");
   $("#v-stt-key-hint").textContent = keyHint(sp.key_env) || (sp.needs_key ? "" : "不需要 Key 的接口可以留空。");
   const sl = $("#v-stt-key-link"); sl.hidden = !sp.key_url; if (sp.key_url) sl.href = sp.key_url;
+  // 朗读模型：本机 VoxCPM2 才有“念得多细”和“做新声音”；硅基流动才有“用录音做声音”；要 Key / 自己填接口的才要“保存”
+  const local = tp.id === "local", needsForm = tp.id === "custom" || !!(tp.key_env && !local && tp.id !== "edge");
+  let note = (info.notes || {})[tp.id] || "";
+  if (tp.key_env && tp.needs_key && !info.keys[tp.key_env]) note += " 还没填它的 Key：填在下面，点“保存”。";
+  if (tp.id !== s.tts && !needsForm) note += " 在下面挑一个声音点“用这个”，就换成这个模型。";
+  $("#v-tts-note").textContent = note.trim();
+  $("#v-quality-field").hidden = !local;
+  updateQualityHint();
   $("#v-tts-custom").hidden = tp.id !== "custom";
-  $("#v-tts-key-field").hidden = tp.id === "edge" || tp.id === "local";
+  $("#v-tts-key-field").hidden = !needsForm || !tp.key_env;
   $("#v-tts-key-hint").textContent = keyHint(tp.key_env) || (tp.needs_key ? "" : "不需要 Key 的接口可以留空。");
   const tl = $("#v-tts-key-link"); tl.hidden = !tp.key_url; if (tp.key_url) tl.href = tp.key_url;
-  const voices = info.voices[tp.id] || [];
-  $("#v-voice-field").hidden = !voices.length;
-  const current = voiceValue !== undefined ? voiceValue : $("#v-voice").value;
-  fillSelect($("#v-voice"), voices, current);
+  $("#v-tts-save-row").hidden = !needsForm;
+  $("#vd-box").hidden = !local;
+  $("#vc-box").hidden = tp.id !== "siliconflow";
+  if (tp.id === "custom") $("#v-tts-voice-text").value = s.tts === "custom" ? (s.tts_voice || "") : "";
+  renderVoicePick();
 }
 
 // 本机语音识别（SenseVoice，在这台电脑上跑）：第一次要下载模型，这里显示进度
@@ -3762,29 +3789,47 @@ async function loadVoice() {
   catch (e) { $("#v-result").textContent = "读取语音设置失败：" + e.message; $("#v-result").className = "test-result neg"; }
 }
 
-function voiceBody() {
-  const tts = $("#v-tts").value;
+// 存设置：以现在保存着的为底，只改传进来的（换声音提醒、语音条这些开关不会把没保存的半截模型设置一起存了）
+function settingsBody(over = {}) {
+  const s = voiceInfo.settings;
   return {
-    stt: $("#v-stt").value, stt_base_url: $("#v-stt-url").value.trim(), stt_model: $("#v-stt-model").value.trim(),
-    stt_key: $("#v-stt-key").value.trim(),
-    tts, tts_voice: tts === "custom" ? $("#v-tts-voice-text").value.trim() : $("#v-voice").value,
-    tts_base_url: $("#v-tts-url").value.trim(), tts_model: $("#v-tts-model").value.trim(),
-    tts_key: $("#v-tts-key").value.trim(),
-    turn_wait: $("#v-turn-wait").value,
-    chat_voice: $("#v-chat-voice").value, autoplay: $("#v-autoplay").checked,
+    stt: s.stt, stt_base_url: s.stt_base_url || "", stt_model: s.stt_model || "",
+    tts: s.tts, tts_voice: s.tts_voice || "", tts_base_url: s.tts_base_url || "", tts_model: s.tts_model || "",
+    turn_wait: $("#v-turn-wait").value, chat_voice: $("#v-chat-voice").value, autoplay: $("#v-autoplay").checked,
+    tts_quality: $("#v-quality").value || s.tts_quality || "",
+    ...over,
   };
+}
+function ttsFormBody() {
+  const tts = $("#v-tts").value, s = voiceInfo.settings;
+  return settingsBody({
+    tts, tts_voice: tts === "custom" ? $("#v-tts-voice-text").value.trim() : (tts === s.tts ? s.tts_voice || "" : ""),
+    tts_base_url: $("#v-tts-url").value.trim(), tts_model: $("#v-tts-model").value.trim(), tts_key: $("#v-tts-key").value.trim(),
+  });
 }
 
 function setVoiceResult(text, cls) { const r = $("#v-result"); r.textContent = text; r.className = "test-result " + cls; }
 
 async function saveVoice() {
-  const r = await api("/api/voice/settings", voiceBody());
+  const r = await api("/api/voice/settings", ttsFormBody());
   voiceInfo = r.voice; renderVoiceForm();
   return r.voice;
 }
 
 $("#v-stt").addEventListener("change", () => updateVoiceForm());
-$("#v-tts").addEventListener("change", () => updateVoiceForm(""));
+$("#v-tts").addEventListener("change", () => updateVoiceForm());
+$("#v-stt-save").addEventListener("click", async () => {
+  const res = $("#v-stt-result");
+  try {
+    const r = await api("/api/voice/settings", settingsBody({
+      stt: $("#v-stt").value, stt_base_url: $("#v-stt-url").value.trim(), stt_model: $("#v-stt-model").value.trim(),
+      stt_key: $("#v-stt-key").value.trim(),
+    }));
+    voiceInfo = r.voice; renderVoiceForm();
+    const p = r.voice.problems.find((x) => x.includes("识别"));
+    res.textContent = p ? "已保存。还差一步：" + p : "已保存。"; res.className = "test-result " + (p ? "warn" : "ok");
+  } catch (e) { res.textContent = e.message; res.className = "test-result neg"; }
+});
 $("#v-save").addEventListener("click", async () => {
   try {
     const info = await saveVoice();

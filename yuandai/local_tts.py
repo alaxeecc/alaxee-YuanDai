@@ -2,10 +2,8 @@
 
 他说：Edge 的声音不好听、像念稿；想要免费、自然、像真实女友一样的声音，付费的先不考虑。
 
-两个模型（都在“挑一个好听的声音”里，点 ▶ 试听了再挑）：
-- **Qwen3-TTS 1.7B**（阿里开源，中文最自然之一）：给一段 5～30 秒的声音，它就用这个声音说话（声音克隆）。
-  Q4_K_M + 声码器约 1.5 GB，占显存约 2 GB，出声快。
-- **VoxCPM2 2B**（面壁开源，48 kHz，音质更高）：也能克隆；还能用一句话描述“设计”一个声音。约 3.6 GB，占显存约 4 GB。
+模型：**VoxCPM2 2B**（面壁开源，48 kHz）：能克隆参考录音的声音，还能用一句话描述“设计”一个声音，约 3.6 GB，占显存约 4 GB。
+以前还有 Qwen3-TTS 1.7B，他试过说效果不好、不要了（2026-12-01）：去掉了，下载过的文件自动删掉（OLD_FILES）。
 
 她的声音从哪来（他要“温柔甜美、轻声细语、甜腻腻的”）：先用 VoxCPM2 按几种描述各“设计”一段 10 秒左右的声音
 （固定随机种子，每次一样），存成参考录音；以后每句话都用同一段参考录音克隆——同一个人的声音，不会一句一个样。
@@ -39,14 +37,7 @@ HF_HOSTS = ("https://hf-mirror.com", "https://huggingface.co")
 OUT_RATE = 24000
 
 MODELS: dict[str, dict] = {
-    "qwen3tts": {
-        "name": "Qwen3-TTS", "repo": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
-        # (文件名, 字节数, sha256)：sha256 空着 = 只核对大小
-        "model": ("Qwen3-TTS-12Hz-1.7B-Base-Q4_K_M.gguf", 1035965280, ""),
-        "mmproj": ("mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf", 446422912, ""),
-        "vram_mib": 2300, "lang": "zh", "ref_text": True, "style": False,
-        "frame_ms": 83,            # 每一帧多少毫秒的声音（12 Hz）（限制最多生成多少帧，免得一句话停不下来）
-    },
+    # (文件名, 字节数, sha256)：sha256 空着 = 只核对大小；frame_ms：每一帧多少毫秒的声音（限制最多生成多少帧，免得一句话停不下来）
     "voxcpm2": {
         "name": "VoxCPM2", "repo": "ggml-org/VoxCPM2-GGUF",
         "model": ("VoxCPM2-Q8_0.gguf", 1565764064, ""),
@@ -54,19 +45,31 @@ MODELS: dict[str, dict] = {
         "vram_mib": 4300, "lang": "", "ref_text": False, "style": True, "frame_ms": 160,
     },
 }
-ORDER = ("qwen3tts", "voxcpm2")
+ORDER = ("voxcpm2",)
+# 去掉的模型下载过的文件：启动时删掉，省硬盘（Qwen3-TTS 约 1.5 GB）
+OLD_FILES = ("Qwen3-TTS-12Hz-1.7B-Base-Q4_K_M.gguf", "mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf")
+
+# VoxCPM2 念得多细（llama-server /tts 的 flow_steps，2～32，官方默认 10）：步数多，气息、尾音更细、更不容易发虚，
+# 每句慢一点。语音条不着急，按他选的来；打电话最多用 CALL_STEPS（要快开口）
+QUALITIES: dict[str, dict] = {
+    "fast": {"name": "快", "steps": 10, "hint": "官方默认的做法，出声最快"},
+    "fine": {"name": "细", "steps": 16, "hint": "气息、尾音更细，每句慢一点（推荐）"},
+    "best": {"name": "最细", "steps": 24, "hint": "最细致，每句明显慢一些；语音条用这个，打电话时还是按“细”"},
+}
+DEFAULT_QUALITY = "fine"
+CALL_STEPS = 16
 
 # 她的几种声音：(编号, 名字, 设计声音用的描述, 随机种子)。描述放在括号里写在文字前面，是 VoxCPM2 的用法
 VOICES: list[tuple[str, str, str, int]] = [
-    # 他试听后说只有 Qwen3-TTS 的“悄悄”还好（#105）：放第一个、当默认；不喜欢的可以自己写描述做（LocalTTS.design）
+    # 他试听后说只有“悄悄”还好（#105）：放第一个、当默认；不喜欢的可以自己写描述做（LocalTTS.design）
     ("whisper", "悄悄：贴在耳边小声说", "(温柔的年轻女生，声音清甜柔和，像贴在耳边小声说话，气声多一点)", 1017),
     ("sweet", "甜甜：温柔甜美、有点撒娇", "(一个二十岁出头的女生，声音温柔甜美，轻声细语，说话带一点撒娇)", 1314),
     ("soft", "软软：甜腻软糯、轻轻慢慢", "(年轻女孩，嗓音甜腻软糯，说话轻轻的、慢慢的，很亲昵)", 520),
 ]
-# 参考录音说的话（10 秒左右；Qwen3-TTS 克隆时连这句文字一起给，学得更像）
+# 参考录音说的话（10 秒左右）
 REF_TEXT = "嗯，我在呢。今天累不累呀？过来，跟我说说话吧。你不在的时候，我一直在想你呢。"
-DEFAULT_VOICE = "qwen3tts:whisper"
-# 他按描述做的声音（#105）：编号 my- 开头；描述像下面这样写（他说 Qwen3-TTS 的“悄悄”还好，拿它当例子）
+DEFAULT_VOICE = "voxcpm2:whisper"
+# 他按描述做的声音（#105）：编号 my- 开头；描述像下面这样写（他说“悄悄”还好，拿它当例子）
 DESIGNED = re.compile(r"^my-[0-9a-f]{6,12}$")
 DESIGN_EXAMPLE = "温柔的年轻女生，声音清甜柔和，像贴在耳边小声说话，气声多一点"
 DESIGN_MAX = 120
@@ -95,10 +98,17 @@ def clean_line(line: str) -> str:
 
 def voice_ids() -> list[tuple[str, str]]:
     """“挑声音”列表里本机朗读的每个声音：(编号, 名字)。"""
-    return [(f"{m}:{v}", f"{name}（{MODELS[m]['name']}）") for m in ORDER for v, name, _d, _s in VOICES]
+    return [(f"{m}:{v}", name) for m in ORDER for v, name, _d, _s in VOICES]
+
+
+def steps_for(quality: str, call: bool = False) -> int:
+    """VoxCPM2 每一帧走几步（flow_steps）：语音条按他选的；打电话最多 CALL_STEPS。"""
+    n = QUALITIES.get(quality, QUALITIES[DEFAULT_QUALITY])["steps"]
+    return min(n, CALL_STEPS) if call else n
 
 
 def split_voice(voice: str) -> tuple[str, str]:
+    """"voxcpm2:悄悄" → (模型, 声音)。去掉了的模型（以前的 "qwen3tts:…"）换成 VoxCPM2，声音不变。"""
     m, _, v = str(voice or DEFAULT_VOICE).partition(":")
     if m not in MODELS:
         m = DEFAULT_VOICE.split(":")[0]
@@ -108,7 +118,7 @@ def split_voice(voice: str) -> tuple[str, str]:
 
 
 def total_gb() -> float:
-    """两个模型一共要下载多少 GB。"""
+    """朗读模型一共要下载多少 GB。"""
     return round(sum(MODELS[m][p][1] for m in ORDER for p in ("model", "mmproj")) / 1e9, 1)
 
 
@@ -212,8 +222,22 @@ class LocalTTS:
         self._fails: list[float] = []
         self.closing = False                    # 远黛要退出了：不再开
         self._hold = ("", 0.0)                  # 试听别的模型：(哪个, 到什么时候)，这段时间里 tick 不把它换掉
+        self.drop_old()
 
     # ---------- 文件 ----------
+    def drop_old(self) -> list[str]:
+        """去掉了的模型（Qwen3-TTS）下载过的文件删掉，省硬盘。返回删掉的文件名。"""
+        gone = []
+        for name in OLD_FILES:
+            for p in (self.root / "models" / name, self.root / "models" / (name + ".part"),
+                      self.root / "models" / (name + ".part.json")):
+                try:
+                    p.unlink()
+                    gone.append(p.name)
+                except OSError:
+                    pass
+        return gone
+
     def path(self, model: str, part: str = "model") -> Path:
         return self.root / "models" / MODELS[model][part][0]
 
@@ -301,14 +325,14 @@ class LocalTTS:
         """voice.resolve 要的：这个声音能不能马上用、不能的话为什么，和合成时要带的东西（参考录音放在哪、语言、种子）。"""
         model, v = split_voice(voice)
         ready, why = self.voice_ready(voice)
-        extra: dict = {"seed": 42}
+        extra: dict = {"seed": 42, "flow_steps": steps_for(DEFAULT_QUALITY)}   # 他选的念得多细在 voice._local_tts 里换
         if MODELS[model]["lang"]:
             extra["lang"] = MODELS[model]["lang"]
         meta = self.meta(v)
         return {"ready": ready, "why": why, "url": self.url, "model": model, "voice": f"{model}:{v}",
                 "ref": str(self.ref_path(v)) if self.has_ref(v) else "",
                 "ref_text": (meta.get("line") or REF_TEXT) if MODELS[model]["ref_text"] else "", "extra": extra,
-                # VoxCPM2 能“照着这个声音、用这种语气说”（开头括号里写语气）；Qwen3-TTS 的克隆模型不听语气
+                # VoxCPM2 能“照着这个声音、用这种语气说”（开头括号里写语气）
                 "style": str(meta.get("style") or "") if MODELS[model]["style"] else "",
                 "downloaded": self.downloaded(model)}
 
@@ -517,7 +541,7 @@ class LocalTTS:
         return self.root / "voices" / f"{v}.json"
 
     def meta(self, v: str) -> dict:
-        """他做的声音另外记的：参考录音念的是哪句话（Qwen3-TTS 克隆时要一起给）、VoxCPM2 每句话带的语气。"""
+        """他做的声音另外记的：参考录音念的是哪句话、VoxCPM2 每句话带的语气。"""
         if not is_designed(v):
             return {}
         try:
@@ -528,7 +552,7 @@ class LocalTTS:
 
     def design(self, desc: str, seed: int, vid: str, line: str = "", style: str = "") -> None:
         """按他写的描述做一个新声音（#105）：VoxCPM2 用“(描述)参考那句话”念一遍，存成参考录音；
-        以后 Qwen3-TTS / VoxCPM2 都照着这段录音的声音说（和那几个预设的声音一样的做法）。
+        以后 VoxCPM2 照着这段录音的声音说（和那几个预设的声音一样的做法）。
         line：参考录音念的话（空 = REF_TEXT）；style：VoxCPM2 说每句话时都带上的语气描述（空 = 不带）。"""
         self.design_many(desc, [(seed, vid)], line=line, style=style)
 

@@ -113,7 +113,7 @@ def test_voice_api_settings_and_problems(env):
     info = c.get("/api/voice").json()
     assert info["settings"]["stt"] == "local" and info["settings"]["tts"] == "local"
     assert info["tts_now"].startswith("微软 Edge") and "下载朗读模型" in info["tts_instead"]   # 本机朗读没好：先用 Edge
-    assert info["voice_now"] == "qwen3tts:whisper" and info["local_tts"]["models"]["voxcpm2"]["downloaded"] is False
+    assert info["voice_now"] == "voxcpm2:whisper" and info["local_tts"]["models"]["voxcpm2"]["downloaded"] is False
     assert info["installed"] == HAS_VOICE and info["active"] is False
     assert info["problems"] and "本机语音识别还没准备好" in info["problems"][0]
     assert {v["id"] for v in info["voices"]["edge"]} >= {"zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural"}
@@ -1308,7 +1308,7 @@ def test_local_tts_endpoints_prepare_and_reserve(env):
     from conftest import TTS_PREPARED
     c, st = env["client"], env["state"]
     assert st.tts is not None and st.brain.voice_reserve == st.tts_reserve
-    assert st.tts_want() == "qwen3tts" and st.tts_reserve() == 0          # 默认就是本机朗读；还没下：不让显存
+    assert st.tts_want() == "voxcpm2" and st.tts_reserve() == 0          # 默认就是本机朗读；还没下：不让显存
     before = len(TTS_PREPARED)
     r = c.post("/api/voice/local-tts")
     if not HAS_VOICE:
@@ -1334,10 +1334,10 @@ def test_local_tts_preview_starts_the_model_and_speaks(env):
     c, st = env["client"], env["state"]
     t = st.tts
     for part in ("model", "mmproj"):
-        p = t.path("qwen3tts", part)
+        p = t.path("voxcpm2", part)
         p.parent.mkdir(parents=True, exist_ok=True)
         with open(p, "wb") as f:
-            f.truncate(lt.MODELS["qwen3tts"][part][1])
+            f.truncate(lt.MODELS["voxcpm2"][part][1])
     (t.root / "voices").mkdir(parents=True, exist_ok=True)
     for v, *_ in lt.VOICES:
         t.ref_path(v).write_bytes(lt.make_wav(b"\x00\x01" * 24000, 24000))
@@ -1372,15 +1372,15 @@ def test_local_tts_preview_starts_the_model_and_speaks(env):
     app_transport = httpx.MockTransport(handler)
     import yuandai.voice_pipeline as vp
     real = vp.make_tts
-    vp.make_tts = lambda tts, report, transport=None: real(tts, report, transport=app_transport)
+    vp.make_tts = lambda tts, report, transport=None, call=False: real(tts, report, transport=app_transport, call=call)
     try:
-        r = c.post("/api/voice/preview", json={"tts": "local", "voice": "qwen3tts:soft"})
+        r = c.post("/api/voice/preview", json={"tts": "local", "voice": "voxcpm2:soft"})
     finally:
         vp.make_tts = real
     assert r.status_code == 200, r.text
-    assert r.content[:4] == b"RIFF" and started and t.ready("qwen3tts")
-    assert seen[-1]["input"] == vc.SAMPLE_LINE and seen[-1]["speaker_ref_text"] == lt.REF_TEXT
-    assert t.target() == "qwen3tts"                                         # 试听完先开着一会儿（再听别的不用重新加载）
+    assert r.content[:4] == b"RIFF" and started and t.ready("voxcpm2")
+    assert seen[-1]["input"] == vc.SAMPLE_LINE and seen[-1]["flow_steps"] == lt.steps_for(lt.DEFAULT_QUALITY)
+    assert t.target() == "voxcpm2"                                         # 试听完先开着一会儿（再听别的不用重新加载）
     assert c.get("/api/voice").json()["settings"]["tts"] == "local"
 
 
@@ -1561,12 +1561,12 @@ def test_design_voice_from_words_then_pick_and_delete(env, monkeypatch):
     # 念的话照他写的；语气没填就用描述（每句话都带）
     assert calls[0][1:] == ("嗯～人家等你好久了嘛，过来抱抱我", "二十出头、声音清甜 有点慵懒", 1)
     vid = made[0][2]
-    assert lt.is_designed(vid) and info["design"]["done"] == f"qwen3tts:{vid}"
+    assert lt.is_designed(vid) and info["design"]["done"] == f"voxcpm2:{vid}"
     local = info["voices"]["local"]
-    # 做好的排最前面：Qwen3-TTS、VoxCPM2 各一个，标着是他做的
-    assert [v["id"] for v in local[:2]] == [f"qwen3tts:{vid}", f"voxcpm2:{vid}"]
-    assert local[0]["designed"] and local[0]["name"].startswith("慵懒") and "清甜" in local[0]["desc"]
-    assert local[0]["style"] == "" and local[1]["style"] == "二十出头、声音清甜 有点慵懒"     # 只有 VoxCPM2 听语气
+    # 做好的排最前面（只出现一次，2026-12-01 起只有 VoxCPM2），标着是他做的
+    assert [v["id"] for v in local[:1]] == [f"voxcpm2:{vid}"] and not local[1].get("designed")
+    assert local[0]["designed"] and local[0]["name"] == "慵懒" and "清甜" in local[0]["desc"]
+    assert local[0]["style"] == "二十出头、声音清甜 有点慵懒"
     assert info["settings"]["local_voices"][0]["name"] == "慵懒"
     # 他写的念的话：列表里看得见；▶ 试听念的就是这句（以前一律念 SAMPLE_LINE，听不出用没用上）；参考录音能原样放
     assert local[0]["line"] == "嗯～人家等你好久了嘛，过来抱抱我"
@@ -1590,25 +1590,29 @@ def test_design_voice_from_words_then_pick_and_delete(env, monkeypatch):
     assert r.status_code == 200 and r.content[:4] == b"RIFF"
     assert c.get("/api/voice/design/ref/my-000000").status_code == 404
     assert c.get("/api/voice/design/ref/..%2Fsecret").status_code == 404
-    r = c.post("/api/voice/use", json={"tts": "local", "voice": f"qwen3tts:{vid}"}).json()
-    assert r["voice"]["settings"]["tts_voice"] == f"qwen3tts:{vid}" and r["voice"]["voice_now"] == f"qwen3tts:{vid}"
-    assert t.has_ref(vid) and t.voice_ready(f"qwen3tts:{vid}")[1] != "这个声音的参考录音找不到了，删掉重新做一个吧"
-    # 保存别的设置不会把他做的声音弄丢
-    v = c.post("/api/voice/settings", json={"stt": "local", "tts": "local", "tts_voice": f"qwen3tts:{vid}"}).json()["voice"]
-    assert v["settings"]["local_voices"] and v["voice_now"] == f"qwen3tts:{vid}"
-    # 一个一个删（#113）：删 VoxCPM2 的只删那一个，Qwen3-TTS 的还在、正在用的也不动
+    r = c.post("/api/voice/use", json={"tts": "local", "voice": f"voxcpm2:{vid}"}).json()
+    assert r["voice"]["settings"]["tts_voice"] == f"voxcpm2:{vid}" and r["voice"]["voice_now"] == f"voxcpm2:{vid}"
+    assert t.has_ref(vid) and t.voice_ready(f"voxcpm2:{vid}")[1] != "这个声音的参考录音找不到了，删掉重新做一个吧"
+    # 保存别的设置不会把他做的声音弄丢；念得多细存得住，乱写的不认
+    v = c.post("/api/voice/settings", json={"stt": "local", "tts": "local", "tts_voice": f"voxcpm2:{vid}",
+                                            "tts_quality": "best"}).json()["voice"]
+    assert v["settings"]["local_voices"] and v["voice_now"] == f"voxcpm2:{vid}" and v["settings"]["tts_quality"] == "best"
+    v = c.post("/api/voice/settings", json={"stt": "local", "tts": "local", "tts_voice": f"voxcpm2:{vid}",
+                                            "tts_quality": "乱写"}).json()["voice"]
+    assert v["settings"]["tts_quality"] == "best"
+    # 改名（他要的）：列表、设置里都改；空名字、别人的声音不行
+    r = c.post("/api/voice/rename", json={"tts": "local", "voice": f"voxcpm2:{vid}", "name": "  耳边  小声 "})
+    assert r.status_code == 200 and r.json()["voice"]["voices"]["local"][0]["name"] == "耳边 小声"
+    assert r.json()["voice"]["settings"]["local_voices"][0]["name"] == "耳边 小声"
+    assert c.post("/api/voice/rename", json={"tts": "local", "voice": f"voxcpm2:{vid}", "name": "  "}).status_code == 400
+    assert c.post("/api/voice/rename", json={"tts": "local", "voice": "voxcpm2:whisper", "name": "x"}).status_code == 404
+    assert c.post("/api/voice/rename", json={"tts": "edge", "voice": "zh-CN-XiaoyiNeural", "name": "x"}).status_code == 404
+    # 删掉：整个声音删掉，正在用的换回默认（悄悄）
     r = c.post("/api/voice/design/delete", json={"tts": "local", "voice": f"voxcpm2:{vid}"}).json()["voice"]
-    assert [x["id"] for x in r["voices"]["local"] if x.get("designed")] == [f"qwen3tts:{vid}"]
-    assert r["settings"]["local_voices"][0]["hidden"] == ["voxcpm2"] and r["settings"]["tts_voice"] == f"qwen3tts:{vid}"
-    assert t.has_ref(vid)
-    assert c.post("/api/voice/design/delete", json={"tts": "local", "voice": f"voxcpm2:{vid}"}).status_code == 404
-    assert c.post("/api/voice/use", json={"tts": "local", "voice": f"voxcpm2:{vid}"}).status_code == 400
-    # 再删 Qwen3-TTS 的：两个都没了才真的删，正在用的换回默认（悄悄）
-    r = c.post("/api/voice/design/delete", json={"tts": "local", "voice": f"qwen3tts:{vid}"}).json()["voice"]
     assert not r["settings"]["local_voices"] and not any(x.get("designed") for x in r["voices"]["local"])
-    assert r["settings"]["tts_voice"] == "" and r["voice_now"] == lt.DEFAULT_VOICE == "qwen3tts:whisper"
+    assert r["settings"]["tts_voice"] == "" and r["voice_now"] == lt.DEFAULT_VOICE == "voxcpm2:whisper"
     assert not t.has_ref(vid)
-    assert c.post("/api/voice/design/delete", json={"tts": "local", "voice": f"qwen3tts:{vid}"}).status_code == 404
+    assert c.post("/api/voice/design/delete", json={"tts": "local", "voice": f"voxcpm2:{vid}"}).status_code == 404
     # 默认一次做三个：名字带编号，都排在最前面；不要语气就不带
     calls.clear()
     r = c.post("/api/voice/design", json={"desc": "刚睡醒的女生，懒洋洋的", "name": "懒", "use_style": False})
@@ -1621,7 +1625,7 @@ def test_design_voice_from_words_then_pick_and_delete(env, monkeypatch):
     assert calls[-1][1:] == (lt.REF_TEXT, "", lt.DESIGN_COUNT) and info["design"]["made"] == 3
     assert info["design"]["note"] == "" and info["voices"]["local"][0]["line"] == ""      # 没写：默认那句，不显示
     assert [v["name"] for v in info["settings"]["local_voices"]] == ["懒 1", "懒 2", "懒 3"]
-    assert [v["name"] for v in info["voices"]["local"][:2]] == ["懒 3（Qwen3-TTS）", "懒 3（VoxCPM2）"]
+    assert [v["name"] for v in info["voices"]["local"][:3]] == ["懒 3", "懒 2", "懒 1"]
     # 写了但太短：用默认那句，并且告诉他
     r = c.post("/api/voice/design", json={"desc": "刚睡醒的女生", "line": "嗯～（撒娇）", "count": 1})
     assert r.status_code == 200

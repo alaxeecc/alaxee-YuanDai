@@ -16,8 +16,9 @@ from .skills import SkillLibrary, register_skill_tools, skills_prompt
 
 class Extensions:
     def __init__(self, data_dir: Path, env_path: Path | None = None, builtin_skills: Path | None = None,
-                 environ=None, external_skills: list[tuple[str, Path]] | None = None):
+                 environ=None, external_skills: list[tuple[str, Path]] | None = None, work_root: Path | None = None):
         self.data_dir = data_dir
+        self.work_root = Path(work_root) if work_root is not None else Path.cwd()   # 她读写文件的工作目录（提示里的路径相对它写）
         self.skills = SkillLibrary(
             builtin_dir=builtin_skills or (cfg.PROJECT_ROOT / "skills"),
             user_dir=data_dir / "skills",
@@ -33,10 +34,13 @@ class Extensions:
 
     @classmethod
     def from_settings(cls, settings: cfg.Settings, env_path: Path | None = None, environ=None) -> "Extensions":
-        return cls(settings.data_dir, env_path=env_path, environ=environ)
+        return cls(settings.data_dir, env_path=env_path, environ=environ, work_root=settings.working_dir)
 
     def start(self, wait: bool = False) -> None:
-        """连接 mcp.json 里的服务。wait=False 时在后台连接，不拖慢启动。"""
+        """连接 mcp.json 里的服务。wait=False 时在后台连接，不拖慢启动。
+        先把老版本留在启动文件夹里的浏览器文件（.playwright-mcp/）搬进 数据目录/mcp-files/，她以后都在那里找。"""
+        from .mcp_client import move_leftovers
+        move_leftovers(Path.cwd(), self.mcp.files_dir)
         self.mcp.reload(wait=wait)
 
     def close(self) -> None:
@@ -49,7 +53,9 @@ class Extensions:
 
     def prompt(self) -> str:
         self.skills.reload()          # 每轮重新扫描：新放进去的技能马上能用
-        return skills_prompt(self.skills.catalog())
+        from .mcp_client import files_note
+        note = files_note(self.mcp.files_dir, self.work_root) if self.mcp.servers else ""
+        return "\n\n".join(x for x in (skills_prompt(self.skills.catalog()), note) if x)
 
     # ---------- 给界面 ----------
     def status(self) -> dict:

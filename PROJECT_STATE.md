@@ -1184,3 +1184,16 @@
   落在仓库根目录是因为本机扩展从启动远黛的文件夹启动。现在本机扩展在 数据目录/mcp-files/<名字>/ 里启动（`mcp_client.work_dir`；
   自己写了 cwd、或参数用了当前文件夹下相对路径的照旧）；这些文件从仓库移掉（提交 b467992 里还在），.gitignore 加了 `.playwright-mcp/`、根目录 `*.png`。
   测试：tests/test_extensions.py 新增 1 个。
+
+## 2026-12-01 · 声音只留 VoxCPM2、念得多细、改名、语音页改短；她能回看浏览器存下的东西（#119）
+
+- 他说 Qwen 的效果不好、语音页面太长、要能改名、自己选模型；问过他：去掉本机 Qwen3-TTS，Edge 留着当备用，更好听只走免费本机（调 VoxCPM2，不接云端）。
+- 声音：`local_tts` 只剩 VoxCPM2，下载过的 Qwen3-TTS 文件启动时删掉（约 1.5 GB），以前选的 `qwen3tts:声音` 换成 VoxCPM2 念同一个声音；
+  “念得多细”快 10 / 细 16（默认）/ 最细 24 步（`flow_steps`），打电话最多 16 步；念个没完时语音条、试听换种子再念一次；
+  他做的声音能改名（`/api/voice/rename`），列表里一个声音一行。详见 docs/VOICE.md 2.10。
+- 语音页：一张“她的声音”（先选朗读模型，只列这个模型的声音，改名 / 删掉 / 参考录音收在“⋯”里）、一张“语音条和打电话”，语音识别折叠在最下面单独保存。
+- 浏览器存下的东西（他要她还能看之前逛闲鱼的记录、别乱放）：老版本留在启动文件夹里的 `.playwright-mcp/` 启动时搬进
+  `data/mcp-files/browser/.playwright-mcp/`（`mcp_client.move_leftovers`，只在 data 就在这个文件夹下时搬）；有外部工具时提示里告诉她这些文件在哪、
+  用 list_files / read_file 读（`files_note`）；`data/mcp-files/` 在工作目录外也能读（`tools._received`）。
+  #118 已经把这些文件从仓库删掉了（他拉代码时工作区里也删了），要找回：`git checkout b467992 -- .playwright-mcp`，再启动一次远黛就会搬过去。
+- 测试：test_local_tts、test_voice 改成只有 VoxCPM2，新增 Qwen 文件删除 / 老设置迁移、念个没完换种子、改名；test_extensions 新增浏览器记录 1 个；E2E 语音页步骤跟着改。

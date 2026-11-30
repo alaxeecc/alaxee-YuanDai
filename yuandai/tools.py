@@ -535,9 +535,13 @@ class ToolRegistry:
         return p == root or root in p.parents
 
     def _received(self, p: Path) -> bool:
-        """他在对话里发来的文件（存在 data/files，见 documents.py）：在工作目录外，也可以读。"""
-        box = (Path(self.settings.data_dir) / "files").resolve()
-        return p == box or box in p.parents
+        """他在对话里发来的文件（存在 data/files，见 documents.py）、外部工具（浏览器等）存下的文件（data/mcp-files，
+        见 mcp_client.work_dir）：在工作目录外，也可以读。"""
+        for name in ("files", "mcp-files"):
+            box = (Path(self.settings.data_dir) / name).resolve()
+            if p == box or box in p.parents:
+                return True
+        return False
 
     def _resolve(self, path: str, write: bool = False) -> Path:
         """把模型给的路径解析成绝对路径，并检查是否允许访问工作目录以外。"""

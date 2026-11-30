@@ -3055,7 +3055,6 @@ class LocalBrain:
                 if float(p.get("cpu_gb") or 0) >= 1 and ours:
                     big = max(ours, key=lambda o: o["gb"])
                     todo.append(f"{big['name']}占着 {big['gb']:g} GB 显存，大模型就少放这么多进显卡。"
-                                + ("换成 Qwen3-TTS 的声音（例如“悄悄”）只占约 2.3 GB，能多放约 2 GB 进显卡；" if "VoxCPM2" in big["name"] else "")
                                 + "不用本机朗读（改用 Edge 朗读，不占显存）能全部让给大脑。在“设置 → 语音”里换，她会自己重新试")
                 if float(p.get("cpu_gb") or 0) >= 1 and others:
                     todo.append(f"大模型有 {p['cpu_gb']:g} GB 放不进显卡、只能用 CPU 算，这是慢的主要原因；"

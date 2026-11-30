@@ -204,6 +204,45 @@ def test_mcp_servers_write_their_files_in_the_data_folder(tmp_path, monkeypatch)
     assert work_dir({"command": "python", "args": ["where.py"]}, "mine", files) is None     # 他自己的脚本用相对路径：照旧
 
 
+def test_old_browser_records_are_moved_and_she_knows_where_to_read_them(tmp_path, monkeypatch):
+    """2026-12-01：他要她还能看之前逛闲鱼时浏览器存下的东西，而且别乱放。老版本留在启动文件夹里的 .playwright-mcp/
+    搬进 data/mcp-files/browser/；提示里告诉她去那里读；read_file 能读（在工作目录外也行）。"""
+    from yuandai.mcp_client import files_note, move_leftovers
+    repo = tmp_path / "repo"
+    old = repo / ".playwright-mcp"
+    (old / "sub").mkdir(parents=True)
+    (old / "page-2026-11-30T10-00-00.yml").write_text("- heading \"电动车\"\n- text: ￥1200", encoding="utf-8")
+    (old / "sub" / "console.log").write_text("ok", encoding="utf-8")
+    files = repo / "data" / "mcp-files"
+    assert move_leftovers(tmp_path / "elsewhere", files) == 0
+    assert move_leftovers(repo, tmp_path / "other-data" / "mcp-files") == 0 and old.is_dir()   # data 不在这个文件夹下：不碰
+    assert move_leftovers(repo, files) == 2 and not old.exists()
+    snap = files / "browser" / ".playwright-mcp" / "page-2026-11-30T10-00-00.yml"
+    assert snap.read_text(encoding="utf-8").startswith("- heading") and (snap.parent / "sub" / "console.log").exists()
+    assert move_leftovers(repo, files) == 0                                     # 搬过了：不再动
+    note = files_note(files, repo)
+    assert "data/mcp-files/browser/" in note and "read_file" in note
+    assert files_note(tmp_path / "nothing", repo) == ""
+    (files / "empty").mkdir()
+    assert "empty" not in files_note(files, repo)                               # 空的不提
+    # 从启动文件夹启动时自动搬；有外部工具时提示里带着这句
+    (old).mkdir()
+    (old / "a.png").write_bytes(b"x")
+    monkeypatch.chdir(repo)
+    ext = Extensions(repo / "data", work_root=repo)
+    ext.mcp.reload = lambda wait=False: None
+    ext.start()
+    assert (files / "browser" / ".playwright-mcp" / "a.png").exists() and not old.exists()
+    assert "data/mcp-files/browser/" not in ext.prompt()                        # 没有外部工具：不说
+    ext.mcp.servers["browser"] = object()
+    assert "data/mcp-files/browser/" in ext.prompt()
+    # 她能读到（数据目录不在工作目录里时也行）
+    (tmp_path / "work").mkdir()
+    reg = ToolRegistry(Settings(working_dir=tmp_path / "work", data_dir=repo / "data"))
+    out = reg._read_file(str(snap))
+    assert "电动车" in out, out
+
+
 def test_mcp_bad_config_does_not_break(tmp_path):
     (tmp_path / "mcp.json").write_text("{坏的", encoding="utf-8")
     m = McpManager(tmp_path / "mcp.json", tmp_path / "logs", environ={})
