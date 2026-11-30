@@ -90,6 +90,8 @@ def lint_suite(data: dict) -> list[str]:
         for h in t.get("history") or []:
             if not isinstance(h, dict) or h.get("role") not in ("user", "assistant") or not str(h.get("content") or "").strip():
                 problems.append(f"{tid} 的 history 每一句要有 role（user / assistant）和 content：{h}")
+            elif "did" in h and not isinstance(h["did"], list):
+                problems.append(f"{tid} 的 history 里 did 要写成列表（那一轮用过的工具）：{h}")
         for p in list((t.get("files") or {}).keys()) + list((t.get("outside_files") or {}).keys()):
             if Path(p).is_absolute() or ".." in Path(p).parts:
                 problems.append(f"{tid} 文件路径不合法：{p}")
@@ -279,8 +281,9 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
              should_stop: Callable[[], bool] | None = None,
              on_wait: Callable[[float, int, str], None] | None = None,
              guidance: list[str] | None = None, lessons: list[str] | None = None,
-             skill_dirs: list[Path] | None = None) -> dict:
-    """lessons：她学到的做事方法（记忆里 kind=lesson 的那些），和平时一样放进她的记忆。
+             skill_dirs: list[Path] | None = None, self_check: bool = True) -> dict:
+    """self_check=False：关掉回答前那一次自查（答应以后 / 没做说成做了 / 叫错人 / 编他的话），对比她不靠这些规则时说得怎么样。
+    lessons：她学到的做事方法（记忆里 kind=lesson 的那些），和平时一样放进她的记忆。
     skill_dirs：她能用的技能文件夹（复制一份到临时目录，和平时一样按需 load_skill）；None 表示不带技能。
     “用她自己的题考一遍”和她自己练习（evolve.study）都带上，考的才是她现在的样子。"""
     tmp = Path(tempfile.mkdtemp(prefix="yuandai-eval-"))
@@ -323,10 +326,13 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
         extensions = SkillsOnly(SkillLibrary(None, lib_root, data / "skills-state.json", external_dirs=[]))
     agent = Agent(s, llm, memory=memory, guidance=list(guidance or []), extensions=extensions)
     agent.progress = lambda _l: None
+    agent.self_check = bool(self_check)
     # 前面已经聊过的几句（history）：和平时一样放进这次聊天（server 打开一段聊天也是这样接上的），一句隔一分钟
     past = task.get("history") or []
     now = time.time()
-    agent._history.extend({"role": h["role"], "content": str(h["content"]), "t": now - 60 * (len(past) - i)}
+    # 她说过的话带着那一轮做了什么（did，没写就是没用工具）：和平时聊天一样，她看得到自己前面查没查过
+    agent._history.extend({"role": h["role"], "content": str(h["content"]), "t": now - 60 * (len(past) - i),
+                           **({"did": [str(x) for x in h.get("did") or []]} if h["role"] == "assistant" else {})}
                           for i, h in enumerate(past))
     tools: list[str] = []
     skills_used: list[str] = []
@@ -406,11 +412,13 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
               on_progress: Callable[[dict], None] | None = None,
               should_stop: Callable[[], bool] | None = None,
               check_first: bool = False, guidance: list[str] | None = None, planning: bool = True,
-              lessons: list[str] | None = None, skill_dirs: list[Path] | None = None) -> dict:
+              lessons: list[str] | None = None, skill_dirs: list[Path] | None = None,
+              self_check: bool = True) -> dict:
     """check_first=True：先调用一次模型确认连得上，连不上就不开始（报告里 aborted 写明原因）。
     评估中连续 2 个任务都是模型调用出错，也会停下并写明原因，不会把剩下的任务都白跑一遍。
     guidance：评估时用的“工作心得”；None 表示用户现在生效的那一版（data/improve/active.json）。
-    planning=False：关掉任务计划和自我提醒（P2 之前的做法），用来对比计划到底有没有用。"""
+    planning=False：关掉任务计划和自我提醒（P2 之前的做法），用来对比计划到底有没有用。
+    self_check=False：关掉回答前那一次自查，看她不靠这些规则说得怎么样（规则能不能删）。"""
     suite = suite or load_suite()
     settings = dataclasses.replace(settings, planning=bool(planning))
     if guidance is None:
@@ -427,6 +435,7 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
         "base_url_host": urlparse(settings.base_url).netloc or settings.base_url,
         "runtime": runtime_fingerprint(guidance, planning=bool(planning)),
         "planning": bool(planning),
+        "self_check": bool(self_check),
         "guidance": list(guidance),
         "verify": settings.verify,
         "results": [],
@@ -446,7 +455,7 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
             report["stopped"] = True
             break
         r = _run_with_progress(t, i, len(tasks), settings, llm_factory, stop, on_progress, report["results"],
-                               guidance=guidance, lessons=lessons, skill_dirs=skill_dirs)
+                               guidance=guidance, lessons=lessons, skill_dirs=skill_dirs, self_check=self_check)
         report["results"].append(r)
         in_a_row = in_a_row + 1 if r["model_error"] else 0
         if in_a_row >= MAX_MODEL_ERRORS_IN_A_ROW and i + 1 < len(tasks):
@@ -461,7 +470,7 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
                 continue
             again = _run_with_progress(by_id[r["id"]], k, len(tasks), settings, llm_factory, stop, on_progress,
                                        report["results"], prefix="补做：", guidance=guidance, lessons=lessons,
-                                       skill_dirs=skill_dirs)
+                                       skill_dirs=skill_dirs, self_check=self_check)
             again["retried"] = True
             report["results"][k] = again
     report["finished"] = time.time()
@@ -472,7 +481,8 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
 
 def _run_with_progress(task: dict, i: int, total: int, settings: Settings, llm_factory, stop, on_progress,
                        results: list[dict], prefix: str = "", guidance: list[str] | None = None,
-                       lessons: list[str] | None = None, skill_dirs: list[Path] | None = None) -> dict:
+                       lessons: list[str] | None = None, skill_dirs: list[Path] | None = None,
+                       self_check: bool = True) -> dict:
     title = prefix + task["title"]
 
     def tell(current: str) -> None:
@@ -484,7 +494,7 @@ def _run_with_progress(task: dict, i: int, total: int, settings: Settings, llm_f
 
     tell(title)
     return run_task(task, settings, llm_factory, should_stop=stop, on_wait=on_wait, guidance=guidance, lessons=lessons,
-                    skill_dirs=skill_dirs)
+                    skill_dirs=skill_dirs, self_check=self_check)
 
 
 def suite_tasks_count(suite: dict, ids: list[str] | None) -> list[dict]:
@@ -529,7 +539,7 @@ def list_reports(data_dir: Path, limit: int = 20) -> list[dict]:
             continue
         out.append({k: r.get(k) for k in ("id", "started", "finished", "model", "runtime", "suite_version",
                                            "summary", "complete", "stopped", "verify", "aborted", "purpose",
-                                           "planning", "keeper_model")})
+                                           "planning", "keeper_model", "self_check")})
         out[-1]["suite"] = r.get("suite") or "daily"     # daily 能力评估 / memory 记忆考试
         if r.get("crowd"):          # 记忆大考：混进了几条别的记忆，其中几条被误当成常记着、几条没判断完
             scs = (r.get("scenarios") or {}).values()

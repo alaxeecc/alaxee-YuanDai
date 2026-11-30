@@ -2445,7 +2445,8 @@ function renderEvalStatus(st) {
   const modelErrors = (st.results || []).filter((r) => r.model_error).length;
   if (running) {
     const label = st.suite === "memory" ? (st.crowd ? "记忆大考：" : "记忆考试：") : st.suite === "own" ? "她自己的题：" : st.suite === "talk" ? "说话违和检查：" : st.planning === false ? "（关掉计划对比）" : "";
-    $("#eval-progress").textContent = label + (st.current === "检查模型连接" ? "正在检查模型连接…"
+    const noSelf = st.self_check === false ? "（关掉回答前自查）" : "";
+    $("#eval-progress").textContent = label + noSelf + (st.current === "检查模型连接" ? "正在检查模型连接…"
       : (st.current || "").startsWith("整理聊天") ? `先把聊天交给她整理：${st.current.replace(/^整理聊天/, "")}`
       : (st.current || "").startsWith("混进") ? `${st.current}…`
       : `正在进行 ${Math.min(done + 1, st.total)}/${st.total}：${st.current || ""}`);
@@ -2489,6 +2490,7 @@ async function loadEvals() {
     if (rep.suite_version && rep.suite !== "own") meta.append(el("span", "", `题目第 ${rep.suite_version} 版`));   // 题目改过：分数和以前的不直接可比
     if (rep.purpose) meta.append(el("span", "badge", rep.purpose === "improve-before" ? "自我改进·改进前" : "自我改进·改进后"));
     if (rep.planning === false) meta.append(el("span", "badge warn", "关掉计划（对比用）"));
+    if (rep.self_check === false) meta.append(el("span", "badge warn", "关掉回答前自查（对比用）"));
     if (rep.crowd) meta.append(el("span", "", `混进 ${rep.crowd} 条琐事 · 常记着 ${rep.core_count || 0} 条`
       + (rep.noise_core ? `（${rep.noise_core} 条琐事被当成了常记着）` : "")));
     if (!rep.complete) meta.append(el("span", "badge warn", rep.aborted ? "中途停止" : "没做完"));
@@ -2504,7 +2506,7 @@ $("#eval-run").addEventListener("click", async () => {
   $("#eval-run").disabled = true;
   try {
     if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
-    await api("/api/evals/run", { planning: !$("#eval-noplan").checked });
+    await api("/api/evals/run", { planning: !$("#eval-noplan").checked, self_check: !$("#eval-noself").checked });
     await loadEvals();
   } catch (e) { toast(e.message, true); } finally { $("#eval-run").disabled = false; }
 });
@@ -2635,7 +2637,7 @@ $("#eval-talk").addEventListener("click", async () => {
   $("#eval-talk").disabled = true;
   try {
     if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
-    await api("/api/evals/run", { suite: "talk" });
+    await api("/api/evals/run", { suite: "talk", self_check: !$("#eval-noself").checked });
     await loadEvals();
   } catch (e) { toast(e.message, true); } finally { $("#eval-talk").disabled = false; }
 });

@@ -100,7 +100,7 @@ def test_voice_note_and_sticker_go_out_with_the_reply(tmp_path):
     assert agent.history[-1]["media"] == r.media and agent.history[-1]["content"] == r.answer
     # 给模型看的对话里，她发过什么都还在（和她当时写的一样）
     ctx = plain_context(agent.history)[-1]["content"]
-    assert ctx.startswith("【语音】\n乖") and ctx.endswith("【表情包：晚安】")
+    assert ctx.startswith("【语音】\n乖") and ctx.endswith("【表情包：晚安】\n\n〔这一轮你没用工具〕")   # 后面跟着那一轮做了什么
     # 只发一个表情包、不说话
     r = agent.chat("抱一下")
     assert r.answer == "" and r.media == {"sticker": {"file": "抱抱.png", "desc": "抱抱", "want": "抱抱"}}
