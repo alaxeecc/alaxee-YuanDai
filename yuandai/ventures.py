@@ -52,13 +52,25 @@ RESEARCH = "research"
 RULES = """- 只做合法、守平台规则的事：不刷单、不刷好评、不发垃圾广告、不群发私信、不冒充别人；不抄袭、不侵权（别人的图片、文字、字体、商标、课程）；
   不碰赌博、色情、传销、灰产、炒币、代考代写作业、帮人规避监管这类事。拿不准算不算的就当不能做。
 - 对顾客说实话：东西是什么就写什么，不夸大、不编好评、不承诺做不到的事；交付前自己先检查一遍。
-- 花真钱（买东西、开会员、付推广费、买素材）你做不了：用 venture_ask 问他，说清楚花多少、为什么、预计多久回本。
-- 要用他的身份的（注册账号、实名认证、绑定收款、签协议）：用 venture_ask 请他做，说清楚要他做什么、大概几分钟。
+- 花真钱（买东西、开会员、付推广费、买素材）你自己付不了：用 venture_ask 问他，说清楚花多少、花在哪、凭什么觉得能赚回来
+  （查到的同类成交量和价格）、预计赚多少、多久回本、赚不回来最多亏多少。他看的是回报，不是花得少。
+- 要用他的身份的（注册账号、实名认证、绑定收款、签协议、寄东西）：用 venture_ask 请他做，说清楚要他做什么、大概几分钟。
   他已经给你的账号可以用（比如浏览器里已经登录好的），但账号、密码、验证码不要写进记忆、日志和文件。
 - 收入只记真实到账的，附上证据（订单号、平台记录、截图文件名）。
 - 看回报：先做最小、最快能卖的东西验证有没有人要，有人买了再加大投入；别一上来就花大力气做大东西。
 - 对外发出去的东西（帖子、商品页、回复）要你自己读一遍觉得没问题才发；拿不准会不会出事（违规、得罪人、侵权）就先别发，问他。
 - 项目的事记在项目日志里（venture_log），不要用 remember 记成关于他的记忆。"""
+
+
+# 他给她的条件（她的本钱）：她想路子时按这个来，而不是按“零本钱、零账号、什么都不能找他”。
+# 2026-12-02 他说的：以前调研的提示只写了“可以花钱但要看回报、用他的身份要请他”，还让她挑“最不用他插手”的方向，
+# 她就只想得出模板、众包、代做表格，还说“出不了门也没本钱”。存在 data/ventures/terms.json，他说了新条件她用 venture_terms 改。
+DEFAULT_TERMS = """- 他人在中国（网络上挂的韩国代理，不是人在韩国），面向国内的平台和买家。
+- 账号和身份：你想做什么都可以，需要什么平台的账号他来提供；注册、实名、绑定收款、偶尔寄个东西他都愿意做，用 venture_ask 说清楚要他做什么就行。
+  要他做一次的事（开个账号、绑个收款）不算缺点，别因为要找他就只挑零账号的路子。
+- 钱：看回报，不看花多少——花 500 能赚回 800 他愿意，花 300 只赚回 100 他不愿意，不能只让他花钱。
+  前期越少越好：先用最少的钱验证有人买、跑通一单，再慢慢滚雪球加投入。
+- 他的电脑：可以拿来做要卖的东西（显卡、本机模型）；他允许运行命令的话，做项目时也能在项目文件夹里运行命令（写脚本、做小工具、批量处理）。"""
 
 
 QUIET = (23, 8)            # 这段时间（本地时间，点钟）赚到钱/要他帮忙也先不说，等到 8:30
@@ -134,6 +146,35 @@ class Ventures:
         p.mkdir(parents=True, exist_ok=True)
         return p
 
+    # ---------- 他给的条件 ----------
+    @property
+    def terms_path(self) -> Path:
+        return self.root / "terms.json"
+
+    def terms(self) -> str:
+        """他给她的条件（账号、身份、钱、电脑）：他没改过就是 DEFAULT_TERMS。"""
+        try:
+            text = str(json.loads(self.terms_path.read_text(encoding="utf-8")).get("text") or "").strip()
+        except (OSError, ValueError, AttributeError):
+            text = ""
+        return text or DEFAULT_TERMS
+
+    def terms_key(self) -> str:
+        import hashlib
+        return hashlib.sha1(self.terms().encode("utf-8")).hexdigest()[:12]
+
+    def set_terms(self, text: str) -> str:
+        text = str(text or "").strip()[:2000]
+        if not text:
+            return "错误：把完整的新条件写在 text 里（没变的也照抄）"
+        with self._lock:
+            self.root.mkdir(parents=True, exist_ok=True)
+            tmp = self.terms_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"text": text, "t": round(self.clock(), 1)}, ensure_ascii=False, indent=1),
+                           encoding="utf-8")
+            tmp.replace(self.terms_path)
+        return "记下了他给你的新条件。之后做项目、想路子都按这个来。"
+
     # ---------- 开始 ----------
     def create(self, title: str, goal: str, plan: str = "", budget: float | None = None, kind: str = "",
                origin: str = "") -> tuple[str, dict | None]:
@@ -157,7 +198,7 @@ class Ventures:
             v = {"id": vid, "title": title, "goal": goal, "plan": str(plan or "")[:3000], "kind": kind or "project",
                  "status": RUNNING, "created_at": round(now, 1), "next_at": round(now, 1), "budget": budget,
                  "purpose": f"自己的项目：{title}", "origin": str(origin or "")[:200],
-                 "log": [], "ledger": [], "needs": [], "sessions": 0}
+                 "log": [], "ledger": [], "needs": [], "sessions": 0, "terms_seen": self.terms_key()}
             items.append(v)
             self._save(items)
         self.folder(vid)
@@ -172,10 +213,12 @@ class Ventures:
             return f"已经在调研了 [{existing['id']}]", existing
         goal = ("找一个适合你、真的能赚到钱的项目，然后开工。" + (f"他的想法：{_clean(about, 200)}" if about else ""))
         plan = ("1. 想清楚自己的条件：你能查资料、写东西、做 Word/Excel、整理资料，他装了浏览器自动化的话还能自己上网操作；"
-                "他电脑上的模型可能比较慢；可以花钱但要看回报；对外的事你自己做，用他的身份的事要请他。\n"
-                "2. 查一查现在大家真的在买的、适合你做的东西（数字产品、模板、资料整理、内容号、接单……），"
-                "每个方向估一下：要做什么、多久能卖出第一单、要花多少、要他做什么、风险（平台规则、版权、竞争）。\n"
-                "3. 写成 方案.md（3–5 个方向，最后写你选哪个、为什么），选最快能验证、最不用他插手、风险最小的那个。\n"
+                "他给你的条件（账号、身份、钱、电脑）在提示的“他给你的条件”里，按那个想，别当成零本钱、零账号。\n"
+                "2. 查一查现在大家真的在买的、适合你做的东西（数字产品、模板、资料整理、内容号、接单、要他开个店或账号才能做的……），"
+                "每个方向估一下：要做什么、多久能卖出第一单、要花多少、一个月大概能赚多少、要他做什么、风险（平台规则、版权、竞争）。"
+                "估的数要有根据（查到的同类商品销量、价格、接单价），写出处。\n"
+                "3. 写成 方案.md（3–5 个方向，最后写你选哪个、为什么），选投入少、最快能验证有人买、赚得回来、风险小的那个；"
+                "要他做一次的事（开账号、实名、收款）不算扣分。\n"
                 "4. 用 start_venture 开这个项目（写清楚目标和做法），然后 venture_finish(decision=done) 结束调研。"
                 "需要他做的事（比如注册账号）在新项目里用 venture_ask 提。")
         return self.create("找赚钱的路子", goal, plan, budget=1.0, kind=RESEARCH, origin="他说想让你自己赚钱")
@@ -409,6 +452,15 @@ class Ventures:
             lines += ["", "## 以前的项目（结果和原因，别重复踩坑）"]
             lines += [f"- 「{x['title']}」{STATUS_TEXT[x['status']]}：收入 {self.totals(x)['income']:g} 元；{x.get('end_why') or ''}"
                       for x in past]
+        key = self.terms_key()
+        changed = v.get("terms_seen") != key
+        if changed:     # 这个项目是按以前的条件定的：这次先想想方向还划不划算（只提醒一次）
+            self._edit(v["id"], lambda x: x.update(terms_seen=key))
+        lines += ["", "## 他给你的条件（你的本钱）", self.terms()]
+        if changed and v.get("kind") != RESEARCH:
+            lines.append("这些条件和你定这个项目时知道的不一样了（以前你可能当成零本钱、零账号、不能找他）。这次先想一想："
+                         "按现在的条件，这个方向还是不是投入少、赚得回来的那个？有更好的就换（start_venture 开新的，再 venture_finish(pivot)），"
+                         "没有就照常接着做，在日志里写一句为什么。")
         lines += ["", "## 规矩（每条都要守）", RULES, "",
                   "## 这次",
                   "从上次的“下一步”接着做一小段（几步就停，别贪多），文件都写在当前工作目录（这个项目自己的文件夹）。"
@@ -436,8 +488,9 @@ class Ventures:
 
     def summary_text(self) -> str:
         items = self.all()
+        terms = "\n\n他给你的条件（想路子按这个来）：\n" + self.terms()
         if not items:
-            return "还没有自己的项目。他想让你自己赚钱、又不知道做什么时，用 start_venture(research=true) 先调研。"
+            return "还没有自己的项目。他想让你自己赚钱、又不知道做什么时，用 start_venture(research=true) 先调研。" + terms
         out = []
         for v in items[-10:]:
             t = self.totals(v)
@@ -447,7 +500,7 @@ class Ventures:
                        + f"：收入 {t['income']:g} 元，真钱支出 {t['expense']:g} 元，本月模型 ${t['model']:.2f}/{float(v['budget']):g}"
                        + (f"；最近：{last.get('summary', '')[:120]}" if last else "")
                        + "".join(f"\n  等他回复 [{n['id']}]：{n['what']}" for n in v.get("needs", []) if not n.get("answer")))
-        return "她自己的项目：\n" + "\n".join(out)
+        return "她自己的项目：\n" + "\n".join(out) + terms
 
     # ---------- 找他 ----------
     def _tell(self, v: dict, what: str, detail: str) -> None:
@@ -494,7 +547,12 @@ def _chat_tools(ventures: Ventures) -> list:
             "venture_id": {"type": "string"}, "action": {"type": "string", "enum": ["pause", "resume", "stop", "answer", "budget"]},
             "text": {"type": "string"}, "budget": {"type": "number"}}, "required": ["venture_id", "action"]},
         fn=lambda venture_id, action, text="", budget=None: ventures.control(venture_id, action, text, budget),
-        bookkeeping=True)]
+        bookkeeping=True), Tool(
+        name="venture_terms",
+        description="他说了给你赚钱的新条件（能给哪些账号、愿不愿意实名收款寄东西、肯投多少钱、看什么回报、电脑能怎么用）时用："
+                    "先用 list_ventures 看现在的条件，再把改好的完整条件写进 text（没变的照抄，用他的意思，别添他没说的）。",
+        parameters={"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+        fn=lambda text: ventures.set_terms(text), bookkeeping=True)]
 
 
 def register_worker_tools(registry, ventures: Ventures, vid: str) -> None:
@@ -563,7 +621,8 @@ def run_session(ventures: Ventures, v: dict, make_agent: Callable[[Path], object
     # 做项目的她：项目情况都在开头的提示里（不再每句附一遍）；到点说的事、他才能说的“暂停/继续”不在这里（这个她的到点说不会响）
     agent.ventures = agent.later = None
     agent.check_claims = False           # 给日志的总结，不是对他说的话
-    for name in ("set_reminder", "list_reminders", "cancel_reminder", "venture_control", "promise_later", "cancel_later"):
+    for name in ("set_reminder", "list_reminders", "cancel_reminder", "venture_control", "venture_terms", "promise_later",
+                 "cancel_later"):
         agent.tools._tools.pop(name, None)
     agent.tools.register(next(t for t in _chat_tools(ventures) if t.name == "list_ventures"))
     register_worker_tools(agent.tools, ventures, v["id"])
