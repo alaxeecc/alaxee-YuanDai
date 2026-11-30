@@ -370,6 +370,7 @@ class AppState:
         self.agent.stickers = Stickers(settings.data_dir / "stickers")
         self.agent.voice_ready = self.voice_note_ready
         self.agent.voice_note = self.voice_note
+        self.agent.chat_voice = self.chat_voice
         # 画画（painter.py）：硅基流动 Kolors，和语音识别同一个 Key
         from .painter import Painter
         self.agent.painter = Painter(self.env_values, settings.data_dir / "media",
@@ -1187,6 +1188,13 @@ class AppState:
         except Exception:  # noqa: BLE001
             return False
 
+    def chat_voice(self) -> str:
+        """打字聊天时她用声音回的多少（voice.CHAT_VOICES）。"""
+        try:
+            return vc.VoiceSettings.from_local(cfg.read_local_settings(self.local_path)).chat_voice
+        except Exception:  # noqa: BLE001
+            return vc.DEFAULT_CHAT_VOICE
+
     def voice_note(self, text: str) -> dict | None:
         """把她这句话录成语音条：存到 data/media/voice-*.wav，返回 {"file", "seconds"}。录不了返回 None（照常打字发）。"""
         import asyncio as _asyncio
@@ -1214,7 +1222,8 @@ class AppState:
         except OSError:
             return None
         ex.prune_voices(media)
-        return {"file": name, "seconds": ex.wav_seconds(wav)}
+        autoplay = vc.VoiceSettings.from_local(cfg.read_local_settings(self.local_path)).autoplay
+        return {"file": name, "seconds": ex.wav_seconds(wav), **({"autoplay": True} if autoplay else {})}
 
     def describe_stickers(self) -> None:
         """他直接放进 data/stickers、文件名看不出意思的表情包：后台看一眼写上意思（一次只看几个，同时只跑一个）。"""
@@ -1684,6 +1693,8 @@ class VoiceIn(BaseModel):
     tts_model: str = ""
     tts_key: str = ""
     turn_wait: str = ""   # 空 = 不改（快 / 适中 / 耐心：他停多久才算说完）
+    chat_voice: str = ""  # 空 = 不改（打字聊天时她用声音回的多少：偶尔 / 经常 / 每句）
+    autoplay: bool | None = None   # 空 = 不改（她的语音条自动放）
 
 
 class VoiceDesignIn(BaseModel):
@@ -2762,6 +2773,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         old = _voice_settings()
         s.custom_voices, s.local_voices = old.custom_voices, old.local_voices
         s.turn_wait = body.turn_wait if body.turn_wait in vc.TURN_WAITS else old.turn_wait
+        s.chat_voice = body.chat_voice if body.chat_voice in vc.CHAT_VOICES else old.chat_voice
+        s.autoplay = old.autoplay if body.autoplay is None else bool(body.autoplay)
         if s.stt not in {p["id"] for p in vc.STT_PROVIDERS}:
             raise HTTPException(400, f"不认识的语音识别服务：{s.stt}")
         if s.tts not in {p["id"] for p in vc.TTS_PROVIDERS}:

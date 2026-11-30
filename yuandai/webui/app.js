@@ -789,6 +789,11 @@ function voiceNote(v, text) {
     audio.play().catch(() => { stop(); toast("语音条放不出来（文件可能已经清理掉了），点“转文字”看她说了什么", true); });
   });
   box.append(btn);
+  box.autoPlay = () => {                     // 自动放：放不出来（浏览器不让自动出声等）就算了，不弹提示，点一下照样能放
+    if (playingNote && playingNote !== audio) playingNote.pause();
+    playingNote = audio; box.classList.add("playing");
+    audio.play().catch(stop);
+  };
   if (text) {
     const more = el("button", "vn-text-btn", "转文字");
     more.type = "button";
@@ -962,6 +967,10 @@ function handleEvent(turn, ev) {
   } else if (ev.type === "done") {
     setThinking(turn, false);
     setAnswer(turn, ev.answer || ev.error, !ev.ok, ev.media);
+    if (ev.ok && ev.media && ev.media.voice && ev.media.voice.autoplay) {     // 刚发来的语音条：自动放（以前的不放）
+      const note = [...turn.row.querySelectorAll(".voice-note")].pop();
+      if (note && note.autoPlay) note.autoPlay();
+    }
     if (turn.verdict) turn.row.append(turn.verdict);
     if (ev.ok && ev.model_calls !== undefined) {
       const extra = ev.verify_calls ? ` · 检查 ${ev.verify_calls} 次` : "";
@@ -2931,6 +2940,9 @@ function renderVoiceForm() {
   const waits = info.turn_waits || [];
   fillSelect($("#v-turn-wait"), waits, s.turn_wait);
   updateTurnWaitHint();
+  fillSelect($("#v-chat-voice"), info.chat_voices || [], s.chat_voice);
+  updateChatVoiceHint();
+  $("#v-autoplay").checked = s.autoplay !== false;
   if (info.design_example) $("#vd-desc").placeholder = "例如：" + info.design_example;
   if (info.design_line_example) $("#vd-line").placeholder = "例如：" + info.design_line_example;
   if (info.design_count) $("#vd-count").textContent = info.design_count;
@@ -2939,6 +2951,10 @@ function renderVoiceForm() {
   updateDesign();
 }
 
+function updateChatVoiceHint() {
+  const w = ((voiceInfo && voiceInfo.chat_voices) || []).find((x) => x.id === $("#v-chat-voice").value);
+  $("#v-chat-voice-hint").textContent = w ? w.hint : "";
+}
 function updateTurnWaitHint() {
   const w = ((voiceInfo && voiceInfo.turn_waits) || []).find((x) => x.id === $("#v-turn-wait").value);
   $("#v-turn-wait-hint").textContent = w ? w.hint : "";
@@ -3111,6 +3127,18 @@ $("#vd-make").addEventListener("click", async () => {
     voiceInfo = r.voice; designWas = true; updateDesign();
   } catch (e) { res.textContent = e.message; res.className = "test-result neg"; $("#vd-make").disabled = false; }
 });
+async function saveChatVoice(msg) {
+  try {
+    const r = await api("/api/voice/settings", voiceBody());
+    voiceInfo = r.voice;
+    setVoiceResult(msg, "ok");
+  } catch (e) { setVoiceResult(e.message, "neg"); }
+}
+$("#v-chat-voice").addEventListener("change", () => {
+  updateChatVoiceHint();
+  saveChatVoice("好了：打字聊天时她“" + $("#v-chat-voice").selectedOptions[0].textContent + "”用声音回你（从下一句起）。");
+});
+$("#v-autoplay").addEventListener("change", () => saveChatVoice($("#v-autoplay").checked ? "好了：她的语音条会自动放。" : "好了：她的语音条点一下才放。"));
 $("#v-turn-wait").addEventListener("change", async () => {
   updateTurnWaitHint();
   try {
@@ -3705,6 +3733,7 @@ function voiceBody() {
     tts_base_url: $("#v-tts-url").value.trim(), tts_model: $("#v-tts-model").value.trim(),
     tts_key: $("#v-tts-key").value.trim(),
     turn_wait: $("#v-turn-wait").value,
+    chat_voice: $("#v-chat-voice").value, autoplay: $("#v-autoplay").checked,
   };
 }
 

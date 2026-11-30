@@ -127,6 +127,14 @@ TURN_WAITS: dict[str, dict] = {
     "patient": {"name": "耐心", "pause": 1.6, "more": 2.0, "hint": "停一秒半以上才接话，适合边想边说、慢慢讲"},
 }
 DEFAULT_TURN_WAIT = "normal"
+
+# 打字聊天时她用声音回的多少（#111：他说“我打字的时候她也可以用声音回复，不是非得打电话”）
+CHAT_VOICES: dict[str, dict] = {
+    "sometimes": {"name": "偶尔", "hint": "大多数时候打字；哄你、撒娇、道晚安这种时候她自己挑着发语音条"},
+    "often": {"name": "经常", "hint": "闲聊时多半用语音条回你；办正事、清单、代码、网址还是打字"},
+    "always": {"name": "每句都用声音", "hint": "每句回答都用她的声音发（点“转文字”能看）；太长的、有代码清单网址的才只打字"},
+}
+DEFAULT_CHAT_VOICE = "often"
 LOCAL_VOICES_MAX = 12        # 他按描述做的本机声音最多留几个
 
 
@@ -150,6 +158,8 @@ class VoiceSettings:
     #  "line": 参考录音念的话, "style": VoxCPM2 每句话带的语气}]
     local_voices: list = field(default_factory=list)
     turn_wait: str = DEFAULT_TURN_WAIT
+    chat_voice: str = DEFAULT_CHAT_VOICE   # 打字聊天时用声音回的多少（CHAT_VOICES）
+    autoplay: bool = True                  # 她发来的语音条自动放（网页开着时）
     extra: dict = field(default_factory=dict)
 
     @classmethod
@@ -173,6 +183,10 @@ class VoiceSettings:
                               ][-LOCAL_VOICES_MAX:]
         if raw.get("turn_wait") in TURN_WAITS:
             s.turn_wait = raw["turn_wait"]
+        if raw.get("chat_voice") in CHAT_VOICES:
+            s.chat_voice = raw["chat_voice"]
+        if isinstance(raw.get("autoplay"), bool):
+            s.autoplay = raw["autoplay"]
         # 以前默认是硅基流动（那时还没有本机识别）：没换过的老设置换成本机识别（v2 起记下来，他再选回云端就不动了）
         if raw.get("stt_v", 1) < STT_V and s.stt == "siliconflow":
             s.stt = "local"
@@ -328,6 +342,7 @@ def public_info(s: VoiceSettings, env: dict[str, str], mask, local: dict | None 
         "local_stt": {k: v for k, v in (local or {}).items() if k != "dir"},
         "stt_now": r["stt"]["name"],
         "turn_waits": [{"id": k, **v} for k, v in TURN_WAITS.items()],
+        "chat_voices": [{"id": k, **v} for k, v in CHAT_VOICES.items()],
         "design_example": lt.DESIGN_EXAMPLE,
         "design_line_example": lt.LINE_EXAMPLE,
         "design_count": lt.DESIGN_COUNT,
