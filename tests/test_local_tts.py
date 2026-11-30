@@ -1,4 +1,4 @@
-"""本机朗读（local_tts.py，#100）：下载 Qwen3-TTS / VoxCPM2、做她的声音、开关朗读用的 llama-server、合成时边收边转成 24 kHz。
+"""本机朗读（local_tts.py，#100；Qwen3-TTS 他说不要了，只剩 VoxCPM2）：下载 VoxCPM2、做她的声音、开关朗读用的 llama-server、合成时边收边转成 24 kHz。
 都用假的：假引擎文件、假进程、假的 llama-server（httpx.MockTransport），不真下 5 GB、不真开显卡。"""
 from __future__ import annotations
 
@@ -79,8 +79,8 @@ def fake_server(seen: list, rate: int = 48000, health: int = 200):
 
 @pytest.fixture
 def small_models(monkeypatch):
-    """把两个模型换成几 KB 的假文件（大小写在 MODELS 里，下载时按大小核对）。"""
-    for m, size in (("qwen3tts", 3000), ("voxcpm2", 5000)):
+    """把模型换成几 KB 的假文件（大小写在 MODELS 里，下载时按大小核对）。"""
+    for m, size in (("voxcpm2", 5000),):
         monkeypatch.setitem(lt.MODELS, m, {**lt.MODELS[m], "model": (f"{m}.gguf", size, ""),
                                            "mmproj": (f"mmproj-{m}.gguf", size // 2, "")})
 
@@ -121,14 +121,18 @@ def put_refs(t: lt.LocalTTS) -> None:
 def test_voices_and_models_listed_for_the_picker():
     ids = dict(lt.voice_ids())
     assert len(ids) == len(lt.ORDER) * len(lt.VOICES) and lt.DEFAULT_VOICE in ids
-    assert "Qwen3-TTS" in ids["qwen3tts:sweet"] and "VoxCPM2" in ids["voxcpm2:sweet"]
+    assert lt.ORDER == ("voxcpm2",) and ids["voxcpm2:sweet"].startswith("甜甜")    # Qwen3-TTS 他说不要了：只剩 VoxCPM2
     assert all("温柔" in d or "甜" in d for _v, _n, d, _s in lt.VOICES)          # 他要的：温柔甜美、轻声细语、甜腻腻
     assert lt.split_voice("voxcpm2:soft") == ("voxcpm2", "soft")
-    assert lt.split_voice("nope") == ("qwen3tts", "whisper") and lt.split_voice("") == ("qwen3tts", "whisper")
-    assert 4.5 < lt.total_gb() < 5.5
+    assert lt.split_voice("nope") == ("voxcpm2", "whisper") and lt.split_voice("") == ("voxcpm2", "whisper")
+    assert lt.split_voice("qwen3tts:soft") == ("voxcpm2", "soft")                 # 以前选的 Qwen3-TTS 的声音：同一个声音换 VoxCPM2 念
+    assert 3.3 < lt.total_gb() < 3.8
     # 一句话最多生成多少帧：够说完，又不会无限重复下去
-    n = lt.max_frames("qwen3tts", "你好呀，今天累不累？")
-    assert 30 < n < 120 and lt.max_frames("voxcpm2", "你好呀，今天累不累？") < n
+    n = lt.max_frames("voxcpm2", "你好呀，今天累不累？")
+    assert 15 < n < 60
+    # 念得多细：语音条按他选的，打电话最多 CALL_STEPS（要快开口）
+    assert lt.steps_for("fast") == 10 and lt.steps_for("fine") == 16 and lt.steps_for("best") == 24
+    assert lt.steps_for("best", call=True) == lt.CALL_STEPS == 16 and lt.steps_for("乱写") == lt.steps_for(lt.DEFAULT_QUALITY)
     assert lt.build_no(Path("/x/engine/b12844/llama-server.exe")) == 12844 and lt.build_no(None) == 0
     assert lt.rate_of("audio/pcm;rate=48000;encoding=signed-int;bits=16") == 48000 and lt.rate_of("") == 24000
     assert lt.channels_of("audio/pcm;rate=24000;channels=2") == 2 and lt.channels_of("audio/pcm") == 1
@@ -169,62 +173,58 @@ def test_engine_must_be_new_enough(tmp_path):
 
 def test_start_runs_a_second_llama_server_the_brain_leaves_alone(tmp_path):
     t, popen = make(tmp_path, engine=engine_at(tmp_path))
-    assert t.start("qwen3tts") is False and "下载" in t.error                    # 还没下模型
-    put_models(t, "qwen3tts", "voxcpm2")
-    assert t.start("qwen3tts") is True and t.ready("qwen3tts")
+    assert t.start("voxcpm2") is False and "下载" in t.error                     # 还没下模型
+    put_models(t, "voxcpm2")
+    assert t.start("voxcpm2") is True and t.ready("voxcpm2")
     cmd = popen.calls[-1]
     assert cmd[cmd.index("--port") + 1] == str(lt.PORT) != str(lb.PORT)
-    assert cmd[cmd.index("--mmproj") + 1].endswith(lt.MODELS["qwen3tts"]["mmproj"][0])
-    assert cmd[cmd.index("--tts-lang") + 1] == "zh"
+    assert cmd[cmd.index("--mmproj") + 1].endswith(lt.MODELS["voxcpm2"]["mmproj"][0])
+    assert "--tts-lang" not in cmd
     alias = cmd[cmd.index("--alias") + 1]
     assert lb.ALIAS in alias and alias != lb.ALIAS                                 # 本机大脑不把它当成别的程序（不会等它关）
     # 本机大脑认它是自己人：不算“LocModel 之类还开着”
     b = lb.LocalBrain(tmp_path / "data", lambda: lb.BrainConf(enabled=True), processes=lambda: [
         {"pid": 1000, "cmd": " ".join(cmd), "exe": cmd[0]}], hardware=lambda: {}, background=False)
     assert b.foreign(force=True) == []
-    # 换成 VoxCPM2：先关 Qwen3-TTS（同一时间只开一个）
-    first = popen.procs[-1]
-    assert t.start("voxcpm2") and first.terminated and t.running == "voxcpm2"
-    assert "--tts-lang" not in popen.calls[-1]
     t.stop()
     assert popen.procs[-1].terminated and t.running == "" and not t.ready("voxcpm2")
 
 
 def test_engine_that_exits_shows_why(tmp_path):
     t, popen = make(tmp_path, engine=engine_at(tmp_path))
-    put_models(t, "qwen3tts")
+    put_models(t, "voxcpm2")
 
     def dying(cmd, stdout=None, **kw):
-        stdout.write("load_model: unknown model architecture: 'qwen3tts'\n")
+        stdout.write("load_model: unknown model architecture: 'voxcpm2'\n")
         stdout.flush()
         p = FakeProc()
         p.code = 1
         return p
     t.popen = dying
-    assert t.start("qwen3tts") is False and "unknown model architecture" in t.error
-    assert not t.ready("qwen3tts")
+    assert t.start("voxcpm2") is False and "unknown model architecture" in t.error
+    assert not t.ready("voxcpm2")
 
 
 def test_tick_keeps_only_the_chosen_model_running(tmp_path):
     t, popen = make(tmp_path, engine=engine_at(tmp_path))
-    t.tick("qwen3tts")
+    t.tick("voxcpm2")
     assert popen.calls == []                                     # 还没下：不开
-    put_models(t, "qwen3tts", "voxcpm2")
-    t.tick("qwen3tts")
-    assert t.ready("qwen3tts") and len(popen.calls) == 1
-    t.tick("qwen3tts")
+    put_models(t, "voxcpm2")
+    t.tick("voxcpm2")
+    assert t.ready("voxcpm2") and len(popen.calls) == 1
+    t.tick("voxcpm2")
     assert len(popen.calls) == 1                                 # 开着就不动
     popen.procs[-1].code = 1                                     # 意外退出：重开
-    t.tick("qwen3tts")
-    assert len(popen.calls) == 2 and t.ready("qwen3tts")
-    # 试听 VoxCPM2：借用一会儿，tick 不把它换回去
+    t.tick("voxcpm2")
+    assert len(popen.calls) == 2 and t.ready("voxcpm2")
+    t.tick("qwen3tts")                                           # 去掉了的模型：不认识，当没选
+    assert t.proc is None and t.want == ""
+    # 没选本机朗读时试听：借用一会儿，tick 不把它关掉
     t.borrow("voxcpm2")
     assert t.start("voxcpm2")
-    t.tick("qwen3tts")
-    assert t.ready("voxcpm2") and len(popen.calls) == 3
-    t._hold = ("voxcpm2", 0.0)                                   # 借用时间到了：换回他选的
-    t.tick("qwen3tts")
-    assert t.ready("qwen3tts")
+    t.tick("")
+    assert t.ready("voxcpm2")
+    t._hold = ("voxcpm2", 0.0)                                   # 借用时间到了：按他选的（没选 = 关掉）
     t.tick("")                                                   # 不用本机朗读了：关掉，显存还给本机大脑
     assert t.proc is None and popen.procs[-1].terminated
     assert t.reserve_mib() == 0
@@ -241,8 +241,8 @@ def test_leftover_tts_engine_from_last_time_is_killed(tmp_path):
              {"pid": 52, "cmd": f"llama-server -m b.gguf --port {lb.PORT} --alias {lb.ALIAS}"},   # 本机大脑：不碰
              {"pid": 53, "cmd": "LocModel llama-server -m c.gguf --port 8092"}]                  # 别的程序：不碰
     t, _ = make(tmp_path, engine=engine_at(tmp_path), processes=lambda: procs, killer=killed.append)
-    put_models(t, "qwen3tts")
-    assert t.start("qwen3tts") and killed == [51]
+    put_models(t, "voxcpm2")
+    assert t.start("voxcpm2") and killed == [51]
 
 
 # ---------------------------------------------------------------- 准备：下载、做她的声音
@@ -322,15 +322,18 @@ def test_resolve_uses_local_voice_once_loaded_and_edge_until_then(tmp_path):
     r = vc.resolve(s, {}, tts_state=t)["tts"]
     assert r["id"] == "local" and r["ready"] and r["base_url"] == f"http://127.0.0.1:{lt.PORT}"
     assert r["model"] == "voxcpm2" and r["ref"].endswith("soft.wav") and r["ref_text"] == ""
-    assert r["extra"] == {"seed": 42}
+    assert r["extra"] == {"seed": 42, "flow_steps": 16}                         # 默认“细”
+    fast = vc.resolve(vc.VoiceSettings(tts="local", tts_voice="voxcpm2:soft", tts_quality="best"), {}, tts_state=t)["tts"]
+    assert fast["extra"]["flow_steps"] == 24
     assert vc.problems({"stt": {"id": "local", "ready": True}, "tts": r}) == []
     # 老设置还在用 Edge：换成本机朗读（他嫌 Edge 不好听）；设置过一次（tts_v 2）以后他再选 Edge 就不动
     old = vc.VoiceSettings.from_local({"voice": {"tts": "edge", "tts_voice": "zh-CN-XiaoyiNeural"}})
     assert old.tts == "local" and old.tts_voice == ""
     assert vc.VoiceSettings.from_local({"voice": {**old.to_local(), "tts": "edge"}}).tts == "edge"
     info = vc.public_info(s, {}, lambda k: k, None, t)
-    assert info["local_tts"]["models"]["voxcpm2"]["downloaded"] and info["tts_now"].startswith("本机朗读")
-    assert info["tts_providers"][0]["id"] == "local" and len(info["voices"]["local"]) == 6
+    assert info["local_tts"]["models"]["voxcpm2"]["downloaded"] and info["tts_now"].startswith("本机 VoxCPM2")
+    assert info["tts_providers"][0]["id"] == "local" and len(info["voices"]["local"]) == 3
+    assert [q["id"] for q in info["qualities"]] == ["fast", "fine", "best"]
 
 
 @needs_voice
@@ -340,8 +343,8 @@ def test_local_tts_streams_her_cloned_voice_at_24k(tmp_path):
     seen = []
     ref = tmp_path / "sweet.wav"
     ref.write_bytes(lt.make_wav(pcm_tone(1.0, 24000), 24000))
-    tts = {"id": "local", "name": "本机朗读", "base_url": f"http://127.0.0.1:{lt.PORT}", "model": "qwen3tts",
-           "voice": "qwen3tts:sweet", "ref": str(ref), "ref_text": lt.REF_TEXT, "extra": {"seed": 42, "lang": "zh"}}
+    tts = {"id": "local", "name": "本机朗读", "base_url": f"http://127.0.0.1:{lt.PORT}", "model": "voxcpm2",
+           "voice": "voxcpm2:sweet", "ref": str(ref), "ref_text": "", "extra": {"seed": 42, "flow_steps": 24}}
 
     async def go():
         svc = make_tts(tts, lambda ev: None, transport=fake_server(seen, 48000))
@@ -353,12 +356,16 @@ def test_local_tts_streams_her_cloned_voice_at_24k(tmp_path):
     assert sum(map(len, chunks)) == 24000 * 2                     # 48 kHz 的一秒 → 24 kHz 的一秒
     body = seen[-1]
     assert body["input"] == "你回来啦？"                           # 开头括号里的字 VoxCPM2 会当成声音描述：去掉
-    assert body["stream"] is True and body["response_format"] == "pcm16" and body["seed"] == 42 and body["lang"] == "zh"
-    assert base64.b64decode(body["speaker_ref_b64"]) == ref.read_bytes() and body["speaker_ref_text"] == lt.REF_TEXT
-    assert body["n_predict"] == lt.max_frames("qwen3tts", "你回来啦？")
+    assert body["stream"] is True and body["response_format"] == "pcm16" and body["seed"] == 42 and "lang" not in body
+    assert base64.b64decode(body["speaker_ref_b64"]) == ref.read_bytes() and "speaker_ref_text" not in body
+    assert body["n_predict"] == lt.max_frames("voxcpm2", "你回来啦？") and body["flow_steps"] == 24
     wav = asyncio.run(preview_tts(tts, "嗯，我在呢。", transport=fake_server(seen, 24000)))
     with wave.open(io.BytesIO(wav), "rb") as w:
         assert w.getframerate() == 24000 and w.getnframes() == 24000
+    assert seen[-1]["flow_steps"] == 24                           # 语音条、试听：按他选的念得多细
+    # 打电话：最多 CALL_STEPS 步（要快开口）
+    asyncio.run(make_tts(tts, lambda ev: None, transport=fake_server(seen), call=True)._client.aclose())
+    assert make_tts(tts, lambda ev: None, call=True)._extra["flow_steps"] == lt.CALL_STEPS
     # 朗读引擎没开：说清楚
     svc = make_tts(tts, lambda ev: None, transport=fake_server(seen))
     assert "本机朗读还没开好" in svc.explain(httpx.ConnectError("refused"))
@@ -385,19 +392,19 @@ def test_design_makes_a_reference_from_his_words(tmp_path):
     with wave.open(str(t.ref_path("my-abc123")), "rb") as w:
         assert w.getframerate() == 24000
     assert t.has_ref("my-abc123") and t.target() == t.want            # 做完不再占着：tick 换回他选的
-    # 做好的声音两个模型都能用；编号不对的当成默认
-    assert lt.split_voice("qwen3tts:my-abc123") == ("qwen3tts", "my-abc123")
+    # 编号不对的当成默认
+    assert lt.split_voice("voxcpm2:my-abc123") == ("voxcpm2", "my-abc123")
     assert lt.split_voice("voxcpm2:my-zz") == ("voxcpm2", lt.VOICES[0][0])
     t.forget("my-abc123")
     assert not t.has_ref("my-abc123")
-    ok, why = t.voice_ready("qwen3tts:my-abc123")
+    ok, why = t.voice_ready("voxcpm2:my-abc123")
     assert not ok
 
 
 def test_design_many_with_his_line_and_style_carried_into_every_sentence(tmp_path):
     seen, got = [], []
     t, _ = make(tmp_path, engine=engine_at(tmp_path), seen=seen)
-    put_models(t, "voxcpm2", "qwen3tts")
+    put_models(t, "voxcpm2")
     line = "嗯～你回来啦（小声）……人家等你好久了嘛，过来抱抱我好不好呀"
     made = t.design_many("慵懒的年轻女生，气声多", [(11, "my-aaaaaa"), (22, "my-bbbbbb"), (33, "my-cccccc")],
                          line=line, style="语速很慢，懒洋洋地撒娇", progress=lambda i, n: got.append((i, n)))
@@ -405,12 +412,11 @@ def test_design_many_with_his_line_and_style_carried_into_every_sentence(tmp_pat
     clean = "嗯～你回来啦……人家等你好久了嘛，过来抱抱我好不好呀"              # 括号里的去掉（会被当成描述）
     assert [b["seed"] for b in seen[-3:]] == [11, 22, 33]
     assert all(b["input"] == "(慵懒的年轻女生，气声多)" + clean for b in seen[-3:])
-    # Qwen3-TTS 克隆时给的是他写的那句话；VoxCPM2 每句话带语气
-    q = t.info("qwen3tts:my-bbbbbb")
-    assert q["ref_text"] == clean and q["style"] == "" and q["ref"].endswith("my-bbbbbb.wav")
+    # VoxCPM2 每句话带语气（参考录音的文字它不用）
     x = t.info("voxcpm2:my-bbbbbb")
-    assert x["style"] == "语速很慢，懒洋洋地撒娇" and x["ref_text"] == ""
-    assert t.info("voxcpm2:whisper")["style"] == "" and t.info("qwen3tts:whisper")["ref_text"] == lt.REF_TEXT
+    assert x["style"] == "语速很慢，懒洋洋地撒娇" and x["ref_text"] == "" and x["ref"].endswith("my-bbbbbb.wav")
+    assert t.meta("my-bbbbbb")["line"] == clean
+    assert t.info("voxcpm2:whisper")["style"] == ""
     # 念的话太短：用默认那句
     assert lt.clean_line("嗯嗯") == lt.REF_TEXT and lt.clean_line("") == lt.REF_TEXT
     t.forget("my-bbbbbb")
@@ -439,8 +445,53 @@ def test_designed_voices_in_settings_and_picker():
         {"id": "my-bbbbbb", "name": "第二", "desc": "慵懒", "seed": 2}]}})
     assert [v["id"] for v in s.local_voices] == ["my-aaaaaa", "my-bbbbbb"]
     local = vc.voices_for(s)["local"]
-    assert [v["id"] for v in local[:4]] == ["qwen3tts:my-bbbbbb", "voxcpm2:my-bbbbbb",
-                                            "qwen3tts:my-aaaaaa", "voxcpm2:my-aaaaaa"]
-    assert local[4]["id"] == lt.DEFAULT_VOICE == "qwen3tts:whisper"     # 他说只有 Qwen3-TTS 的悄悄还好：预设里排第一
+    assert [(v["id"], v["name"]) for v in local[:2]] == [("voxcpm2:my-bbbbbb", "第二"), ("voxcpm2:my-aaaaaa", "第一")]
+    assert local[2]["id"] == lt.DEFAULT_VOICE == "voxcpm2:whisper"     # 他说只有悄悄还好：预设里排第一
     assert vc.VoiceSettings.from_local({"voice": s.to_local()}).local_voices == s.local_voices
     assert lt.clean_desc("x" * 500) == "x" * lt.DESIGN_MAX
+
+
+# ---------------------------------------------------------------- 2026-12-01：Qwen3-TTS 他说效果不好、不要了；VoxCPM2 念细一点
+
+
+def test_old_qwen_files_are_deleted_and_his_old_choice_moves_to_voxcpm2(tmp_path):
+    models = tmp_path / "data" / "voice" / "tts" / "models"
+    models.mkdir(parents=True)
+    for name in lt.OLD_FILES:
+        (models / name).write_bytes(b"x" * 10)
+    (models / (lt.OLD_FILES[0] + ".part")).write_bytes(b"x")
+    keep = models / lt.MODELS["voxcpm2"]["model"][0]
+    keep.write_bytes(b"y")
+    make(tmp_path, engine=engine_at(tmp_path))                    # 一开就删
+    assert sorted(p.name for p in models.iterdir()) == [keep.name]
+    # 以前选的是 Qwen3-TTS 念的他做的声音：同一个声音换成 VoxCPM2 念；以前只删了 VoxCPM2 那份的（hidden）现在照样列出来
+    s = vc.VoiceSettings.from_local({"voice": {"tts": "local", "tts_voice": "qwen3tts:my-aaaaaa", "tts_v": 2, "local_voices": [
+        {"id": "my-aaaaaa", "name": "懒 1（我喜欢的）", "desc": "慵懒", "seed": 1, "hidden": ["voxcpm2"]}]}})
+    assert s.tts_voice == "voxcpm2:my-aaaaaa" and "hidden" not in s.local_voices[0]
+    assert [v["id"] for v in vc.voices_for(s)["local"]][0] == "voxcpm2:my-aaaaaa"
+    assert vc.VoiceSettings.from_local({"voice": {"tts": "local", "tts_voice": "qwen3tts:soft"}}).tts_voice == "voxcpm2:soft"
+    assert vc.VoiceSettings.from_local({"voice": {"tts_quality": "best"}}).tts_quality == "best"
+    assert vc.VoiceSettings.from_local({"voice": {"tts_quality": "乱写"}}).tts_quality == lt.DEFAULT_QUALITY
+
+
+@needs_voice
+def test_voice_note_that_runs_long_is_said_again_with_another_seed(tmp_path):
+    """VoxCPM2 偶尔停不下来、把几个字念好几遍（念到帧数上限）：语音条、试听换个种子再念一次。"""
+    from yuandai.voice_pipeline import preview_tts, ran_long
+    seeds = []
+    text = "嗯，我在呢。"
+    limit = lt.max_frames("voxcpm2", text) * lt.MODELS["voxcpm2"]["frame_ms"] / 1000
+
+    def handler(req):
+        body = json.loads(req.content)
+        seeds.append(body["seed"])
+        secs = limit if len(seeds) == 1 else 1.0                  # 第一次念到了上限（在重复），第二次正常
+        return httpx.Response(200, content=pcm_tone(secs, 24000), headers={"content-type": "audio/pcm;rate=24000"})
+    tts = {"id": "local", "name": "本机朗读", "base_url": "http://127.0.0.1:1", "model": "voxcpm2", "voice": "voxcpm2:soft",
+           "ref": "", "ref_text": "", "extra": {"seed": 42, "flow_steps": 16}}
+    wav = asyncio.run(preview_tts(tts, text, transport=httpx.MockTransport(handler)))
+    assert seeds == [42, 49]
+    with wave.open(io.BytesIO(wav), "rb") as w:
+        assert w.getnframes() == 24000                            # 用的是第二次的
+    assert ran_long(tts, text, int(limit * 24000) * 2) and not ran_long(tts, text, 24000 * 2)
+    assert not ran_long({**tts, "id": "edge"}, text, 10 ** 9)     # 别的朗读不管

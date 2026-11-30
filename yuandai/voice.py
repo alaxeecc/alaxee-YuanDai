@@ -4,7 +4,7 @@
 
     浏览器麦克风 ──WebRTC──▶ 说话检测（Silero VAD）+ 说完判断（Smart Turn v3，本机 CPU）
         ──▶ 语音识别（默认本机 SenseVoice，见 local_stt.py；也可换云端 OpenAI 兼容接口）──▶ 远黛（和打字聊天是同一个对话）
-        ──▶ 语音合成（默认本机朗读 Qwen3-TTS / VoxCPM2，见 local_tts.py；没准备好时先用免费的微软 Edge 朗读；
+        ──▶ 语音合成（默认本机朗读 VoxCPM2，见 local_tts.py；没准备好时先用免费的微软 Edge 朗读；
             也可换 OpenAI 兼容 /audio/speech）
         ──WebRTC──▶ 浏览器扬声器
 
@@ -48,7 +48,7 @@ STT_PROVIDERS: list[dict] = [
 
 # 语音合成
 TTS_PROVIDERS: list[dict] = [
-    {"id": "local", "name": "本机朗读（免费、不联网、像真人）", "base_url": "", "model": "",
+    {"id": "local", "name": "本机 VoxCPM2（免费、不联网、最像真人）", "base_url": "", "model": "",
      "key_env": "", "needs_key": False, "key_url": "", "voice": lt.DEFAULT_VOICE, "extra": {}},
     {"id": "edge", "name": "微软 Edge 朗读（免费，不需要 Key）", "base_url": "", "model": "",
      "key_env": "", "needs_key": False, "key_url": "", "voice": "zh-CN-XiaoxiaoNeural", "extra": {}},
@@ -95,9 +95,8 @@ TTS_VOICES: dict[str, list[tuple[str, str]]] = {
 
 # 挑声音时每家的一句话说明（设置页“挑一个好听的声音”）
 TTS_NOTES: dict[str, str] = {
-    "local": "在你电脑的显卡上跑开源朗读模型：免费、不联网、有气息有语气，像真人在你耳边说话。"
-             "Qwen3-TTS 出声快（约 1.5 GB，占显存约 2 GB）；VoxCPM2 音质更细（约 3.6 GB，占显存约 4 GB）。"
-             "同一个声音两个模型都能说，听听哪个更喜欢；平时只开你选的那个。",
+    "local": "在你电脑的显卡上跑开源的 VoxCPM2：免费、不联网、有气息有语气（约 3.6 GB，占显存约 4 GB）。"
+             "能用一句话描述做她的声音，还能让她每句话都带着你要的语气。",
     "edge": "免费，不要 Key。吐字清楚，但语气偏平、像在念稿。",
     "siliconflow": "更像真人说话，有轻重、有语气；还能用你喜欢的一段声音做她的声音。用硅基流动的 Key（和语音识别同一个），"
                    "按字收费，很便宜（按硅基流动公布的价格，她说一千个字大约一两毛钱）。",
@@ -155,9 +154,10 @@ class VoiceSettings:
     # 他用自己找的声音做的（硅基流动）：[{"id": "speech:…", "name": "…"}]
     custom_voices: list = field(default_factory=list)
     # 他按描述在本机做的声音（local_tts.design）：[{"id": "my-1a2b3c", "name": "…", "desc": "…", "seed": 123,
-    #  "line": 参考录音念的话, "style": VoxCPM2 每句话带的语气, "hidden": [他单独删掉的模型，如 "voxcpm2"]}]
-    # 同一段参考录音两个模型各显示一个；他删一个只藏那一个，两个都删了才真的删掉
+    #  "line": 参考录音念的话, "style": VoxCPM2 每句话带的语气}]
+    # （以前两个模型各显示一个、可以只删一个，记在 hidden 里；Qwen3-TTS 去掉以后一个声音就一行，hidden 不用了）
     local_voices: list = field(default_factory=list)
+    tts_quality: str = lt.DEFAULT_QUALITY  # 本机朗读念得多细（local_tts.QUALITIES）
     turn_wait: str = DEFAULT_TURN_WAIT
     chat_voice: str = DEFAULT_CHAT_VOICE   # 打字聊天时用声音回的多少（CHAT_VOICES）
     autoplay: bool = True                  # 她发来的语音条自动放（网页开着时）
@@ -179,10 +179,15 @@ class VoiceSettings:
         if isinstance(lv, list):
             s.local_voices = [{"id": str(v["id"]), "name": str(v.get("name") or "我描述的声音").strip()[:30],
                                "desc": str(v.get("desc") or "")[:200], "seed": int(v.get("seed") or 0),
-                               "line": str(v.get("line") or "")[:120], "style": str(v.get("style") or "")[:200],
-                               "hidden": [m for m in lt.ORDER if m in (v.get("hidden") or [])]}
+                               "line": str(v.get("line") or "")[:120], "style": str(v.get("style") or "")[:200]}
                               for v in lv if isinstance(v, dict) and lt.is_designed(str(v.get("id") or ""))
                               ][-LOCAL_VOICES_MAX:]
+        if raw.get("tts_quality") in lt.QUALITIES:
+            s.tts_quality = raw["tts_quality"]
+        # Qwen3-TTS 去掉了（他说效果不好）：选的是 Qwen3-TTS 的某个声音 → 同一个声音换成 VoxCPM2 念
+        if s.tts == "local" and s.tts_voice and ":" in s.tts_voice and s.tts_voice.split(":")[0] not in lt.MODELS:
+            m, v = lt.split_voice(s.tts_voice)
+            s.tts_voice = f"{m}:{v}"
         if raw.get("turn_wait") in TURN_WAITS:
             s.turn_wait = raw["turn_wait"]
         if raw.get("chat_voice") in CHAT_VOICES:
@@ -260,8 +265,9 @@ def _local_tts(tp: dict, s: VoiceSettings, env: dict[str, str], tts_state) -> di
     voice = out["voice"] if out["voice"] in {v["id"] for v in voices_for(s)["local"]} else lt.DEFAULT_VOICE
     info = tts_state.info(voice) if tts_state is not None else {"ready": False, "why": "", "downloaded": False}
     if info.get("ready"):
+        extra = {**info["extra"], "flow_steps": lt.steps_for(s.tts_quality)} if "flow_steps" in info["extra"] else info["extra"]
         return {**out, "voice": info["voice"], "base_url": info["url"], "model": info["model"], "ref": info["ref"],
-                "ref_text": info["ref_text"], "extra": info["extra"], "style": info.get("style", ""), "ready": True}
+                "ref_text": info["ref_text"], "extra": extra, "style": info.get("style", ""), "ready": True}
     why = info.get("why") or f"第一次用要先下载朗读模型（约 {lt.total_gb()} GB）"
     edge = _tts(_TTS_BY_ID["edge"], s, env)
     return {**edge, "instead_of": "local", "why": why, "local_voice": voice}
@@ -284,12 +290,11 @@ def voices_for(s: VoiceSettings) -> dict:
     out = {k: [{"id": a, "name": b} for a, b in v] for k, v in TTS_VOICES.items()}
     out[CLONE_PROVIDER] = out.get(CLONE_PROVIDER, []) + [{"id": v["id"], "name": v["name"], "custom": True}
                                                          for v in s.custom_voices]
-    # 他按描述做的：两个模型各一个（同一段参考录音），Qwen3-TTS 在前（他觉得 Qwen3-TTS 念得好听），
-    # 放在预设的前面：新做的在最上面
+    # 他按描述做的：放在预设的前面，新做的在最上面
     out["local"] = [
-        {"id": f"{m}:{v['id']}", "name": f"{v['name']}（{lt.MODELS[m]['name']}）", "designed": True, "desc": v["desc"],
+        {"id": f"{m}:{v['id']}", "name": v["name"], "designed": True, "desc": v["desc"],
          "line": "" if v.get("line", "") == lt.REF_TEXT else v.get("line", ""), "style": v.get("style", "") if lt.MODELS[m]["style"] else ""}
-        for v in reversed(s.local_voices) for m in lt.ORDER if m not in v.get("hidden", [])] + out.get("local", [])
+        for v in reversed(s.local_voices) for m in lt.ORDER] + out.get("local", [])
     return out
 
 
@@ -348,4 +353,5 @@ def public_info(s: VoiceSettings, env: dict[str, str], mask, local: dict | None 
         "design_example": lt.DESIGN_EXAMPLE,
         "design_line_example": lt.LINE_EXAMPLE,
         "design_count": lt.DESIGN_COUNT,
+        "qualities": [{"id": k, **v} for k, v in lt.QUALITIES.items()],
     }

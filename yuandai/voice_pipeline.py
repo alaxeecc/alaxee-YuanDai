@@ -730,15 +730,31 @@ class LocalLlamaTTS(_ChunkingTTS):
         return friendly_http_error("本机朗读", e)
 
 
-def make_tts(tts: dict, report: Callable[[dict], None], transport: httpx.AsyncBaseTransport | None = None):
+def make_tts(tts: dict, report: Callable[[dict], None], transport: httpx.AsyncBaseTransport | None = None,
+             call: bool = False):
+    """call：打电话用（要快开口）——本机朗读念得再细也最多 local_tts.CALL_STEPS 步；语音条、试听按他选的。"""
     if tts["id"] == "edge":
         return EdgeTTS(voice=tts["voice"], report=report)
     if tts["id"] == "local":
+        from . import local_tts as lt
+        extra = dict(tts["extra"])
+        if call and "flow_steps" in extra:
+            extra["flow_steps"] = min(int(extra["flow_steps"]), lt.CALL_STEPS)
         return LocalLlamaTTS(base_url=tts["base_url"], ref=tts.get("ref", ""), ref_text=tts.get("ref_text", ""),
-                             style=tts.get("style", ""), model=tts["model"], voice=tts["voice"], extra=tts["extra"], report=report,
+                             style=tts.get("style", ""), model=tts["model"], voice=tts["voice"], extra=extra, report=report,
                              transport=transport)
     return OpenAICompatTTS(base_url=tts["base_url"], api_key=tts["api_key"], model=tts["model"],
                            voice=tts["voice"], extra=tts["extra"], report=report, transport=transport)
+
+
+def ran_long(tts: dict, text: str, nbytes: int) -> bool:
+    """本机朗读这一句念到了帧数上限（local_tts.max_frames）——多半是停不下来、在重复。"""
+    from . import local_tts as lt
+    if tts.get("id") != "local" or tts.get("model") not in lt.MODELS:
+        return False
+    spoken = re.sub(r"^\s*[（(][^）)]*[）)]\s*", "", text).strip()
+    limit = lt.max_frames(tts["model"], spoken) * lt.MODELS[tts["model"]]["frame_ms"] / 1000
+    return nbytes / 2 / OUT_RATE >= limit * 0.9
 
 
 async def preview_tts(tts: dict, text: str, transport: httpx.AsyncBaseTransport | None = None) -> bytes:
@@ -746,17 +762,23 @@ async def preview_tts(tts: dict, text: str, transport: httpx.AsyncBaseTransport 
     import wave
 
     errors: list[str] = []
-    service = make_tts(tts, lambda ev: errors.append(ev.get("text", "")), transport=transport)
     pcm = bytearray()
-    try:
-        async for p in service.synthesize(text):
-            pcm += p
-    except Exception as e:  # noqa: BLE001
-        raise RuntimeError(service.explain(e)) from e
-    finally:
-        client = getattr(service, "_client", None)
-        if client is not None:
-            await client.aclose()
+    for attempt in range(2):
+        service = make_tts(tts, lambda ev: errors.append(ev.get("text", "")), transport=transport)
+        pcm = bytearray()
+        try:
+            async for p in service.synthesize(text):
+                pcm += p
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError(service.explain(e)) from e
+        finally:
+            client = getattr(service, "_client", None)
+            if client is not None:
+                await client.aclose()
+        if attempt or not ran_long(tts, text, len(pcm)):
+            break
+        # VoxCPM2 偶尔停不下来、把几个字念好几遍（llama.cpp 还没有官方的“坏了换个种子重来”）：念到了上限就换个种子再念一次
+        tts = {**tts, "extra": {**tts.get("extra", {}), "seed": int(tts.get("extra", {}).get("seed", 42)) + 7}}
     if not pcm:
         raise RuntimeError("语音合成没有返回声音。")
     buf = io.BytesIO()
@@ -1312,7 +1334,7 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
             vad_analyzer=SileroVADAnalyzer(params=vad_params(resolved.get("turn"))),
             user_turn_strategies=turn_strategies(words, her, resolved.get("turn")),
             empty_user_turn=None))
-    tts = make_tts(resolved["tts"], notify, transport=http_transport)
+    tts = make_tts(resolved["tts"], notify, transport=http_transport, call=True)
     yd = YuanDaiBrain(brain, notify)
     stt.on_no_words = yd.user_turn_without_words
     yd.stt = stt

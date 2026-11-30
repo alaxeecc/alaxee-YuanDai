@@ -204,6 +204,57 @@ def work_dir(spec: Mapping[str, Any], name: str, files_dir: Path) -> Path | None
     return d
 
 
+def files_note(files_dir: Path, root: Path) -> str:
+    """给她的一句话：外部工具（浏览器等）存下的文件在哪个文件夹，回看时去哪读。没有就空。"""
+    try:
+        dirs = sorted(d for d in files_dir.iterdir() if d.is_dir() and any(d.rglob("*")))
+    except OSError:
+        return ""
+    if not dirs:
+        return ""
+
+    def show(d: Path) -> str:
+        try:
+            return d.resolve().relative_to(root.resolve()).as_posix() + "/"
+        except ValueError:
+            return str(d) + "/"
+    return ("你用外部工具时它们存下的文件（浏览器的截图、页面快照、日志等）在："
+            + "、".join(show(d) for d in dirs[:6])
+            + "。以后要回看之前做过的（比如上次在网页上看到了什么），用 list_files / read_file 读这里；别去别的地方找。")
+
+
+def move_leftovers(src_root: Path, files_dir: Path, server: str = "browser") -> int:
+    """老版本把浏览器（Playwright）的 .playwright-mcp/ 写在了启动远黛的文件夹（代码仓库）里：搬到 mcp-files/<浏览器>/ 下，
+    她以后在同一个地方找得到，也不会被提交。返回搬了几个文件。"""
+    old = src_root / ".playwright-mcp"
+    if not old.is_dir():
+        return 0
+    try:                                         # 只搬到同一个文件夹下的 data/ 里（测试用临时 data 时不碰他真的文件）
+        files_dir.resolve().relative_to(src_root.resolve())
+    except ValueError:
+        return 0
+    dest = files_dir / (_NAME_OK.sub("_", server) or "browser") / ".playwright-mcp"
+    n = 0
+    for f in sorted(old.rglob("*")):
+        if not f.is_file():
+            continue
+        to = dest / f.relative_to(old)
+        try:
+            to.parent.mkdir(parents=True, exist_ok=True)
+            if not to.exists():
+                f.replace(to)
+                n += 1
+        except OSError:
+            pass
+    try:
+        for d in sorted((x for x in old.rglob("*") if x.is_dir()), reverse=True):
+            d.rmdir()
+        old.rmdir()
+    except OSError:
+        pass
+    return n
+
+
 def _expand(value: Any, env: Mapping[str, str]) -> Any:
     if isinstance(value, str):
         return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", lambda m: env.get(m.group(1), ""), value)

@@ -332,7 +332,7 @@ class AppState:
             if self.extensions:
                 self.extensions.close()
             self.extensions = Extensions(settings.data_dir, env_path=self.env_path, environ=self.environ,
-                                         builtin_skills=self.builtin_skills)
+                                         builtin_skills=self.builtin_skills, work_root=settings.working_dir)
             try:                                       # 他装的技能里已知坏了 / 要付费 Key 的：收进“已删除”（能恢复），换自带的
                 from . import skill_fixes
                 skill_fixes.apply(self.extensions.skills, settings.data_dir, self.env_values())
@@ -1818,6 +1818,7 @@ class VoiceIn(BaseModel):
     turn_wait: str = ""   # 空 = 不改（快 / 适中 / 耐心：他停多久才算说完）
     chat_voice: str = ""  # 空 = 不改（打字聊天时她用声音回的多少：偶尔 / 经常 / 每句）
     autoplay: bool | None = None   # 空 = 不改（她的语音条自动放）
+    tts_quality: str = ""  # 空 = 不改（本机朗读念得多细：快 / 细 / 最细）
 
 
 class VoiceDesignIn(BaseModel):
@@ -1862,6 +1863,12 @@ class VoiceCloneIn(BaseModel):
 class VoiceUseIn(BaseModel):
     tts: str
     voice: str
+
+
+class VoiceRenameIn(BaseModel):
+    tts: str
+    voice: str
+    name: str
 
 
 PI_CONFIRMED_PAGE = """<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>远黛 · 云端记忆</title>
@@ -2906,6 +2913,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         s.turn_wait = body.turn_wait if body.turn_wait in vc.TURN_WAITS else old.turn_wait
         s.chat_voice = body.chat_voice if body.chat_voice in vc.CHAT_VOICES else old.chat_voice
         s.autoplay = old.autoplay if body.autoplay is None else bool(body.autoplay)
+        s.tts_quality = body.tts_quality if body.tts_quality in vc.lt.QUALITIES else old.tts_quality
         if s.stt not in {p["id"] for p in vc.STT_PROVIDERS}:
             raise HTTPException(400, f"不认识的语音识别服务：{s.stt}")
         if s.tts not in {p["id"] for p in vc.TTS_PROVIDERS}:
@@ -2933,7 +2941,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.post("/api/voice/local-tts")
     def voice_local_tts():
-        """准备本机朗读：引擎太老就下新的、下载 Qwen3-TTS 和 VoxCPM2、做她的声音。在后台做，进度在 /api/voice 里。"""
+        """准备本机朗读：引擎太老就下新的、下载 VoxCPM2、做她的声音。在后台做，进度在 /api/voice 里。"""
         _need_voice_installed()
         _prepare_local_tts()
         return {"ok": True, "voice": _voice_info()}
@@ -3058,7 +3066,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/voice/design")
     def voice_design(body: VoiceDesignIn):
         """按他写的描述在本机做一个声音（#105，免费）：后台用 VoxCPM2 念一段参考录音，大概半分钟到一两分钟；
-        做好了出现在“挑一个好听的声音”里（Qwen3-TTS / VoxCPM2 各一个），点 ▶ 试听。进度在 /api/voice 的 design 里。"""
+        做好了出现在“她的声音”列表最上面，点 ▶ 试听。进度在 /api/voice 的 design 里。"""
         import secrets
         from . import local_tts as lt
         _need_voice_installed()
@@ -3099,7 +3107,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                         {"id": v, "name": f"{name} {i + 1}" if count > 1 else name, "desc": desc, "seed": seeds[v],
                          "line": line, "style": style} for i, v in enumerate(made)])[-vc.LOCAL_VOICES_MAX:]
                     _save_voice_settings(s)
-                design_job.update(done=f"qwen3tts:{made[0]}", made=len(made))
+                design_job.update(done=f"{lt.ORDER[0]}:{made[0]}", made=len(made))
                 if len(made) < count:
                     design_job["error"] = f"做了 {count} 个，成了 {len(made)} 个"
             except Exception as e:  # noqa: BLE001
@@ -3115,24 +3123,33 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/voice/design/delete")
     def voice_design_delete(body: VoiceUseIn):
         from . import local_tts as lt
-        # 带模型（"voxcpm2:my-…"）= 只删这个模型的那一个；另一个模型的还留着，两个都删了才删参考录音。
-        # 不带模型 = 整个删掉
-        model, vid = lt.split_voice(body.voice) if ":" in body.voice else ("", body.voice)
+        # "voxcpm2:my-…" 或 "my-…"：删掉这个声音和它的参考录音（Qwen3-TTS 去掉以后一个声音只有一行，不再分模型删）
+        vid = body.voice.split(":", 1)[1] if ":" in body.voice else body.voice
         s = _voice_settings()
-        hit = next((v for v in s.local_voices if v["id"] == vid), None)
-        if hit is None or (model and model in hit.get("hidden", [])):
+        if not any(v["id"] == vid for v in s.local_voices):
             raise HTTPException(404, "没有这个声音")
-        if model in lt.ORDER:
-            hit["hidden"] = [m for m in lt.ORDER if m in hit.get("hidden", []) or m == model]
-        gone = not model or all(m in hit["hidden"] for m in lt.ORDER)
-        if gone:
-            s.local_voices = [v for v in s.local_voices if v["id"] != vid]
-        used_model, used_vid = lt.split_voice(s.tts_voice) if ":" in s.tts_voice else ("", s.tts_voice)
-        if s.tts == "local" and used_vid == vid and (gone or used_model == model):
+        s.local_voices = [v for v in s.local_voices if v["id"] != vid]
+        if s.tts == "local" and lt.split_voice(s.tts_voice)[1] == vid:
             s.tts_voice = ""                # 正在用的被删了：换回默认的声音
         _save_voice_settings(s)
-        if gone and st.tts is not None:
+        if st.tts is not None:
             st.tts.forget(vid)
+        return {"ok": True, "voice": _voice_info()}
+
+    @app.post("/api/voice/rename")
+    def voice_rename(body: VoiceRenameIn):
+        """他做的声音改名字（2026-12-01 他说没有重命名不方便）：按描述做的、用录音做的都能改；自带的几个不能改。"""
+        name = " ".join(body.name.split())[:30]
+        if not name:
+            raise HTTPException(400, "名字不能是空的")
+        s = _voice_settings()
+        vid = body.voice.split(":", 1)[1] if body.tts == "local" and ":" in body.voice else body.voice
+        mine = s.local_voices if body.tts == "local" else s.custom_voices if body.tts == vc.CLONE_PROVIDER else []
+        hit = next((v for v in mine if v["id"] == vid), None)
+        if hit is None:
+            raise HTTPException(404, "只有你自己做的声音能改名字")
+        hit["name"] = name
+        _save_voice_settings(s)
         return {"ok": True, "voice": _voice_info()}
 
     def _voice_brain():

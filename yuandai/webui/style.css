@@ -1351,6 +1351,20 @@ a.msg-file:hover { border-color: var(--accent); }
 .voice-using { font-size: 12px; opacity: 0.75; }
 .voice-clone { margin-top: 14px; }
 .voice-clone summary { cursor: pointer; font-weight: 600; }
+/* 2026-12-01 他说做声音的页面太长：只列选中的模型的声音，列表自己滚动；改名、参考录音、删掉收在“⋯”里 */
+.voice-model-row { display: flex; gap: 12px; flex-wrap: wrap; }
+.voice-model-row .field { flex: 1 1 220px; margin-bottom: 6px; }
+.voice-note { display: block; margin-bottom: 4px; }
+.voice-pick .voice-list { max-height: 340px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px;
+  border: 1px solid var(--line); border-radius: 10px; padding: 4px; margin-top: 10px; }
+.voice-row { flex-wrap: wrap; }
+.voice-row .voice-tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line); margin-left: 6px; opacity: .8; }
+.voice-row .voice-more { flex-basis: 100%; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 4px 0 6px; }
+.voice-row .voice-more[hidden] { display: none; }
+.voice-row .voice-more .hint { flex-basis: 100%; }
+.voice-row input.voice-rename { flex: 1 1 160px; min-width: 120px; }
+.voice-stt-card summary { cursor: pointer; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.voice-stt-card[open] summary { margin-bottom: 12px; }
 
 /* 她请他接入的平台：对话框上面的卡片 */
 .platform-asks { display: flex; flex-direction: column; gap: 8px; margin: 0 0 8px; max-height: 46vh; overflow-y: auto; }
