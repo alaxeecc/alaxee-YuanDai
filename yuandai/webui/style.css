@@ -1383,3 +1383,5 @@ a.msg-file:hover { border-color: var(--accent); }
 .voice-heard { flex-basis: 100%; order: 2; color: var(--text); opacity: .85; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .voice-heard .now { opacity: .6; }
 body.mode-her .voice-heard { color: #fff; }
+
+.repair-diff { max-height: 360px; overflow: auto; font-size: 12px; background: rgba(0,0,0,.04); padding: 8px; white-space: pre; }

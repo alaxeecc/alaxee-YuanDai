@@ -235,6 +235,12 @@ class AppState:
         self.latering = False                    # 正在接着做答应他的事（later.py）
         self.later_llm_factory = None            # 测试：接着做事用的假模型
         self.later_last: dict = {}
+        self.repair = None                       # 她自己修程序（self_repair.py）
+        self.repairing = False
+        self.repair_root: Path | None = None     # 测试：换成临时的 git 仓库（None：程序文件夹）
+        self.repair_llm_factory = None           # 测试：修程序用的假模型
+        self.repair_last: dict = {}
+        self._repair_checked = 0.0
         self.desktop_notify: Callable[[str], None] | None = None   # 桌面右下角弹通知（desktop.py 设置）
         self.started_at = time.time()
         self.study_auto = True                   # 自动整理完有该练的题就练（测试里可以关掉）
@@ -388,6 +394,13 @@ class AppState:
         from .painter import Painter
         self.agent.painter = Painter(self.env_values, settings.data_dir / "media",
                                      transport=getattr(self, "paint_transport", None))
+        # 她自己修程序（self_repair.py）：他说程序哪里不对，或者她自己发现自带的工具一用就崩、摸索的经验也绕不过去
+        from . import self_repair as sr
+        if self.repair is None or self.repair.root != settings.data_dir / "self_repair":
+            self.repair = sr.SelfRepair(settings.data_dir, lambda: self.repair_root or cfg.PROJECT_ROOT,
+                                        notify=self._repair_notify, record=self._repair_record,
+                                        pip_env=NET.subprocess_env)
+        sr.register_tools(self.agent.tools, self.repair)
         if session_id:
             self.agent.session_id = session_id
         self.agent._history.extend(history)
@@ -808,7 +821,7 @@ class AppState:
     def mind_once(self) -> dict:
         return {"life": self.think_once(), "share": self.share_once(), "review": self.review_once(),
                 "jobs": self.jobs_once(), "core": self.core_once(), "reminders": self.reminders_once(),
-                "later": self.later_once(), "ventures": self.ventures_once()}
+                "later": self.later_once(), "ventures": self.ventures_once(), "repair": self.repair_once()}
 
     def reminders_once(self, wait: bool = False) -> dict:
         """她答应到点说的事（reminders.py）：到点了就说——不管房间开没开、你在不在（你不在就弹桌面通知）。
@@ -1187,16 +1200,117 @@ class AppState:
         ev = getattr(self, "evolver", None)
         if ev is None:
             return
-        ev.observe(turns, feedback)
+        recorded = ev.observe(turns, feedback)
         if ev.status()["pending"]:
             ev.make_cases()
-        # 做成了但走了弯路的：总结一条工具经验；学过的经验同样的错又出现就改掉（不用你插手）
-        ev.learn_detours(notify=self._evolve_notify)
+        # 做成了但走了弯路的（和一直没弄成的）：总结一条工具经验；学过的经验同样的错又出现就改掉（不用你插手）
+        changes = ev.learn_detours(notify=self._evolve_notify)
+        self._program_problems(recorded, changes)
         # 实践里发现学错了：某条方法常出现在你指出没做好的那几轮里，就自己改掉（不用模型，也不用你插手）
         ev.review_usage(self.lessons_now(), self._retire_lesson, notify=self._evolve_notify,
                         skills=[s["name"] for s in self.skills_now() if s["mine"]], disable_skill=self._disable_own_skill)
         if self.study_auto and not self.busy:
             self.start_study()           # 有该练的题就趁空闲练一练（一天最多几道，你一说话就停）
+
+    def _program_problems(self, recorded: list[dict], changes: list[dict]) -> None:
+        """程序本身的毛病（经验绕不过去的）：记进“她自己修程序”（self_repair.py），他歇着时她自己修。"""
+        from . import self_repair as sr
+        if self.repair is None:
+            return
+        for rec in recorded or []:
+            for x in rec.get("stumbles") or []:
+                kind = sr.crash_of(x.get("tool", ""), x.get("err", ""))
+                if kind:
+                    self.repair.request(f"远黛自带的工具 {x['tool']} 一调用就崩（{kind}），这是代码写错了",
+                                        f"他让她做的事：{rec.get('user', '')[:200]}\n报错：{x['err']}", source="self",
+                                        key=f"crash:{x['tool']}:{kind}")
+        for c in changes or []:
+            if c.get("kind") == "retire" and c.get("tool"):
+                self.repair.request(
+                    f"用 {c['tool']} 时同样的错反复出现，她自己摸索的经验也没帮上，可能是程序本身的问题",
+                    f"报错：{c.get('err', '')}\n没帮上的经验：{'；'.join(str(d[1]) for d in c.get('dropped') or [])}",
+                    source="self", key=f"stuck:{c['tool']}")
+
+    def _repair_notify(self, what: str, detail: str) -> None:
+        """修好了：变成一件要跟他说的事（半夜不吵他）。"""
+        from .reminders import SELFFIX
+        from .ventures import quiet_until
+        rem = getattr(self.agent, "reminders", None) if self.agent is not None else None
+        if rem is None:
+            return
+        at = quiet_until(time.time())
+        if at:
+            rem.add(what[:200], at=time.strftime("%Y-%m-%d %H:%M", time.localtime(at)), said=detail, by=SELFFIX)
+        else:
+            rem.add(what[:200], in_minutes=1, said=detail, by=SELFFIX)
+
+    def _repair_record(self, item: dict, type_: str, data: dict) -> None:
+        """每一步记进任务记录（会同步到云端）：一个问题一个任务。"""
+        if self.tasks is None:
+            return
+        tid = item.get("task_id")
+        run = self.tasks.reopen(tid) if tid and self.tasks.meta(tid) is not None else None
+        if run is None:
+            run = self.tasks.start("她自己修程序：" + item.get("problem", "")[:80])
+            self.repair._edit(item["id"], lambda x: x.update(task_id=run.task_id))
+        run.event(type_, actor="yuandai", repair=item.get("id"), problem=item.get("problem", "")[:300], **data)
+        done = {"selfrepair.proposed": "completed", "selfrepair.failed": "failed"}.get(type_, "completed")
+        run.update(status=done, answer=item.get("answer", "")[:500] or data.get("why", "")[:500])
+
+    def repair_once(self, force: bool = False, wait: bool = False) -> dict:
+        """他歇着的时候修一个记下的程序毛病（self_repair.py）。他一开口，改代码那部分就停，下次重来。"""
+        from . import self_repair as sr
+        rp = self.repair
+        if rp is None or self.agent is None or self.busy or self.repairing or self.venturing or self.latering \
+                or self.reviewing or (self.evolver is not None and self.evolver.running) \
+                or self.eval_status.get("running") or self.improve_status.get("running"):
+            return {"outcome": "idle"}
+        if not force and (self.idle_for() < sr.IDLE_BEFORE or time.time() - self._repair_checked < 120):
+            return {"outcome": "idle"}
+        self._repair_checked = time.time()
+        item = rp.due()
+        if item is None:
+            return {"outcome": "idle"}
+        self.repairing = True
+
+        def run() -> None:
+            try:
+                from .usage import as_purpose
+                self.repair_last = as_purpose("修自己的程序", lambda: rp.run(
+                    item, self._repair_agent, should_stop=lambda: self.busy,
+                    allow_shell=bool(self.settings.allow_shell)))
+            except Exception:  # noqa: BLE001 — 出错就下次再修
+                import traceback
+                traceback.print_exc()
+            finally:
+                self.repairing = False
+        if wait:
+            run()
+            return {"outcome": "done", **self.repair_last}
+        threading.Thread(target=run, daemon=True, name="self-repair").start()
+        return {"outcome": "started", "id": item["id"]}
+
+    def _repair_agent(self, code: Path):
+        """修程序用的她：工作目录是程序代码的副本，读写碰不到外面；用复杂任务的模型（没设就用后台的）。
+        运行命令跟着他的“允许执行系统命令”。聊天才用的工具（到点说、项目、修程序本身）不给。"""
+        import dataclasses
+        s = dataclasses.replace(self.settings, working_dir=code, data_dir=code.parent / "agent-data",
+                                allow_shell=bool(self.settings.allow_shell),
+                                allow_read_outside_root=False, allow_write_outside_root=False)
+        main = self.agent
+        llm = self.repair_llm_factory(s) if self.repair_llm_factory else \
+            (getattr(main, "strong_llm", None) or self.background_llm())
+        a = Agent(s, llm, memory=self.memory, extensions=None)
+        if self.repair_llm_factory is None and main is not None:
+            a.verify_llm = main.verify_llm
+        a.ventures = a.later = None
+        a.check_claims = False
+        for name in ("set_reminder", "list_reminders", "cancel_reminder", "venture_control", "venture_terms",
+                     "promise_later", "cancel_later", "start_venture", "list_ventures", "fix_myself", "my_fixes"):
+            a.tools._tools.pop(name, None)
+        a.purpose = "修自己的程序"
+        a.progress = lambda _l: None
+        return a
 
     # ----- 她自己练习（evolve.study）：平时用的模型做不对的题，强模型示范、总结成方法、验证过才留下
     def lessons_now(self) -> list[tuple[str, str]]:
@@ -3458,6 +3572,56 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         except (KeyError, AttributeError) as e:
             raise HTTPException(404, "找不到这一条") from e
         return {"ok": True, "change": brief_change(c)}
+
+    # ----- 她自己修程序（self_repair.py）：修好的改动要他点同意才改进程序
+    def _repair():
+        if st.repair is None:
+            raise HTTPException(400, "先选一个模型吧")
+        return st.repair
+
+    @app.get("/api/self_repair")
+    def self_repair_info():
+        return _repair().status()
+
+    @app.get("/api/self_repair/{rid}")
+    def self_repair_one(rid: str):
+        x = _repair().get(rid)
+        if x is None:
+            raise HTTPException(404, "找不到这一条")
+        return _repair().brief(x, patch=True)
+
+    @app.post("/api/self_repair/apply")
+    def self_repair_apply(body: EvolveUndoIn):
+        rp = _repair()
+        try:
+            x = rp.apply(body.id)
+        except KeyError as e:
+            raise HTTPException(404, "找不到这一条") from e
+        except (ValueError, RuntimeError) as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True, "item": rp.brief(x), "restart": True}
+
+    @app.post("/api/self_repair/discard")
+    def self_repair_discard(body: EvolveUndoIn):
+        rp = _repair()
+        try:
+            x = rp.discard(body.id)
+        except KeyError as e:
+            raise HTTPException(404, "找不到这一条") from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True, "item": rp.brief(x)}
+
+    @app.post("/api/self_repair/undo")
+    def self_repair_undo(body: EvolveUndoIn):
+        rp = _repair()
+        try:
+            x = rp.undo(body.id)
+        except KeyError as e:
+            raise HTTPException(404, "找不到这一条") from e
+        except (ValueError, RuntimeError) as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True, "item": rp.brief(x), "restart": True}
 
     @app.get("/api/evolve")
     def evolve_info():

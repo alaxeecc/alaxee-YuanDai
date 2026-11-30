@@ -14,6 +14,10 @@
   一天最多 PER_DAY 条。
 - 生效：记进“学到的做事方法”（via=evolve，标签 tool:工具名），并且**写进那个工具的说明里**——
   她每次要用这个工具时都看得到（不靠和话题相关才挑进提示）。每个工具最多 TOOL_NOTES_MAX 条，多了换掉最旧的。
+- 没走通的也学（12-02）：12-01 她在微店传商品图，browser_file_upload 两次报错、后来没再试成——以前只学“走通了的弯路”，
+  这种一直没弄成的反而一条经验都留不下，只能等开发者去改。现在一直没成功的工具（`unsolved`）也交给模型，
+  按报错和经过猜“下次先怎么做”（外部原因——没登录、网站坏了、要他做的事——不写）。猜的经验带标签 guess，
+  写进工具说明时注明“还没验证”；之后用这个工具成功了（同样的错没再出现）就转正，同样的错再出现 GUESS_RECUR_LIMIT 次就改掉。
 - 实践检验（不用模型、不用用户）：学到以后，同一个工具又出了**同样的错**（错误信息很像）RECUR_LIMIT 次，
   说明这条经验没帮上，改掉它（在记忆里否定，原文保留）；下次再走弯路时会重新总结一条。
   用户在记忆页否定、在能力页撤回也都可以，但不是必须的。
@@ -28,6 +32,8 @@ PER_DAY = 3                  # 一天最多从弯路里学几条
 PER_RUN = 2                  # 一次整理完最多总结几次弯路（每次一个模型调用）
 TOOL_NOTES_MAX = 5           # 每个工具最多带几条经验（写进工具说明里的）
 RECUR_LIMIT = 2              # 学到以后同样的错又出现几次，就当它没帮上
+GUESS_RECUR_LIMIT = 1        # 没走通时猜的经验：同样的错再出现一次就改掉（猜错了别留着误导她）
+GUESS_TAG = "guess"          # 没走通时猜的、还没验证的经验
 SAME_ERROR = 0.5             # 两条错误信息有多像才算“同样的错”
 NOTE_MAX_CHARS = 100
 MAX_CANDIDATES = 20
@@ -46,6 +52,29 @@ PROMPT = """你在帮远黛长经验。远黛是用户电脑上的助手，下�
 
 只输出一个 JSON 对象，不要输出其他文字：{{"tool": "经验说的是哪个工具（下面出过错的工具名）", "note": "经验"}}
 不值得记就输出 {{"tool": "", "note": ""}}。
+
+## 用户要她做的事
+{user}
+
+## 做事的经过（按顺序）
+{trace}
+
+## 这些工具已有的经验
+{existing}"""
+
+
+PROMPT_STUCK = """你在帮远黛长经验。远黛是用户电脑上的助手，下面是她一次真实做事的经过：她用某个工具时出了错，
+后来**一直没弄成**。
+
+请根据报错信息和经过想一想：**下次再用这个工具时，先怎么做，就可能不再卡在这里？**
+- 只写能从报错和经过里看出来的、关于这个工具本身的用法（例如报错说“要先打开选择文件框”，
+  那就是“传文件前先点网页上的上传按钮，等选择文件框出来再调用”）。
+- 如果卡住是外部原因——没登录、没权限、网站坏了、要付费、要用户本人去做的事、网络问题——不写，那不是用法问题。
+- 不要写这次任务的细节（文件名、数字、用户要的内容），不要复述报错，不要写泛泛的道理（“要仔细”“先检查”）。
+- 写成一句话，100 字以内，说清“什么情况下 → 怎么做”。下面“已有的经验”里已经有同样意思的，或者看不出原因，就不写。
+
+只输出一个 JSON 对象，不要输出其他文字：{{"tool": "经验说的是哪个工具（下面出过错的工具名）", "note": "经验"}}
+不值得记、看不出原因就输出 {{"tool": "", "note": ""}}。
 
 ## 用户要她做的事
 {user}
@@ -107,6 +136,29 @@ def recovered(events: list[dict]) -> list[str]:
     return out
 
 
+def unsolved(events: list[dict]) -> list[str]:
+    """出了错、之后再也没用成功的工具（卡住了，没走通）。"""
+    events = _flat(events)
+    state: dict[str, bool] = {}           # 工具 → 最后一次是不是出错
+    for e in (x for x in events if x.get("type") == "tool.finished"):
+        name = str(e.get("name") or "")
+        if _failed(e):
+            state[name] = True
+        elif name in state:
+            state[name] = False
+    return [k for k, v in state.items() if v]
+
+
+def succeeded(events: list[dict]) -> list[str]:
+    """这次用成功过的工具（检验经验时用：学到以后用这个工具成功了）。"""
+    out: list[str] = []
+    for e in _flat(events):
+        name = str(e.get("name") or "")
+        if e.get("type") == "tool.finished" and not e.get("unknown") and not _failed(e) and name not in out:
+            out.append(name)
+    return out
+
+
 def trace_text(events: list[dict], limit: int = TRACE_CHARS) -> str:
     events = _flat(events)
     calls = {e.get("call_id"): e for e in events if e.get("type") == "tool.called"}
@@ -136,7 +188,8 @@ def tool_notes(memories: list) -> dict[str, list[str]]:
     for m in sorted(memories, key=lambda m: m.created_at):
         name = tool_of(m)
         if name and m.kind == LESSON and m.status == ACTIVE:
-            out.setdefault(name, []).append(m.content)
+            guess = GUESS_TAG in (m.tags or [])
+            out.setdefault(name, []).append(m.content + ("（上次没弄成时猜的，还没验证）" if guess else ""))
     return {k: v[-TOOL_NOTES_MAX:] for k, v in out.items()}
 
 
@@ -146,4 +199,4 @@ def describe(description: str, notes: list[str]) -> str:
     return description + "\n（你自己用它时摸索出的经验：" + "；".join(notes) + "）"
 
 
-__all__ = ["stumbles", "recovered", "trace_text", "tool_notes", "tool_of", "describe", "TOOL_TAG"]
+__all__ = ["stumbles", "recovered", "unsolved", "succeeded", "trace_text", "tool_notes", "tool_of", "describe", "TOOL_TAG"]

@@ -1,0 +1,215 @@
+"""她自己修程序（self_repair.py）：在副本里改 → 程序检查、跑全部测试 → 他点同意才改进程序，能撤回。
+
+用临时的 git 仓库当“程序”（一个小包 + 测试），不碰真的程序文件夹。"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from yuandai import self_repair as sr
+from yuandai.models import MockLLM
+from yuandai.self_repair import SelfRepair
+
+pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="没有 git")
+
+BUGGY = "def add(a, b):\n    return a - b\n"
+FIXED = "def add(a, b):\n    # 2026-12-02：以前写成了减法\n    return a + b\n"
+NEW_TEST = "from calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True,
+                          capture_output=True, text=True).stdout
+
+
+@pytest.fixture
+def repo(tmp_path):
+    root = tmp_path / "prog"
+    (root / "tests").mkdir(parents=True)
+    (root / "calc.py").write_text(BUGGY, encoding="utf-8")
+    (root / "tests" / "test_other.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    (root / "conftest.py").write_text("", encoding="utf-8")       # 让 pytest 从仓库根导入 calc
+    (root / ".gitignore").write_text("/data/\n__pycache__/\n", encoding="utf-8")
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "init")
+    return root
+
+
+class FakeAgent:
+    """在副本里照着 edits 改文件，回答 answer。"""
+
+    def __init__(self, code: Path, edits: dict, answer="原因：加法写成了减法\n改了什么：改回加法\n怎么验证的：加了测试",
+                 status="completed", stop=False):
+        self.code, self.edits, self.answer, self.status, self.stop = code, edits, answer, status, stop
+        self.prompts = []
+
+    def chat(self, prompt, should_stop=None, **_):
+        self.prompts.append(prompt)
+        for rel, text in self.edits.items():
+            (self.code / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.code / rel).write_text(text, encoding="utf-8")
+        return SimpleNamespace(status=self.status, answer=self.answer, error="")
+
+
+def make(tmp_path, repo, edits, **kw):
+    told, recorded, agents = [], [], []
+    rp = SelfRepair(tmp_path / "data", repo, notify=lambda w, d: told.append((w, d)),
+                    record=lambda item, t, data: recorded.append((t, data)))
+
+    def make_agent(code):
+        a = FakeAgent(code, edits, **kw)
+        agents.append(a)
+        return a
+    return rp, make_agent, told, recorded, agents
+
+
+def test_fix_tested_proposed_applied_and_undone(tmp_path, repo):
+    rp, make_agent, told, recorded, agents = make(tmp_path, repo, {"calc.py": FIXED, "tests/test_calc.py": NEW_TEST})
+    out = rp.request("calc.add 算出来的数不对，2 加 3 得 -1", "他说：加法怎么是减的")
+    assert "记下了（fix001）" in out and "别跟他说已经修好了" in out
+    assert "已经记着了" in rp.request("calc.add 算出来的数不对，2 加 3 得 -1")     # 同一个问题不重复记
+    item = rp.due()
+    r = rp.run(item, make_agent, should_stop=lambda: False, allow_shell=True)
+    assert r["outcome"] == "proposed", rp.get("fix001")
+    x = rp.get("fix001")
+    assert x["status"] == sr.PROPOSED and sorted(x["files"]) == ["calc.py", "tests/test_calc.py"]
+    assert "2 passed" in x["tests"] and x["answer"].startswith("原因：")
+    assert "calc.add 算出来的数不对" in agents[0].prompts[0] and "他说的" in agents[0].prompts[0]
+    assert "run_command" in agents[0].prompts[0]                       # 能运行命令：让她自己跑相关测试
+    assert told and "点同意" in told[0][0]
+    assert recorded[-1][0] == "selfrepair.proposed" and "return a + b" in recorded[-1][1]["patch"]
+    assert (repo / "calc.py").read_text(encoding="utf-8") == BUGGY      # 他同意以前程序没变
+    assert not (tmp_path / "data" / "self_repair" / "fix001" / "code").exists()   # 副本收掉了
+    assert "worktree" not in git(repo, "worktree", "list").split("\n", 1)[-1]
+    x = rp.apply("fix001")
+    assert (repo / "calc.py").read_text(encoding="utf-8") == FIXED and x["status"] == sr.APPLIED
+    log = git(repo, "log", "-1", "--format=%an|%s")
+    assert log.startswith("远黛|远黛自己修：calc.add")
+    assert recorded[-1][0] == "selfrepair.applied"
+    with pytest.raises(ValueError):
+        rp.apply("fix001")                                             # 不能同意两次
+    rp.undo("fix001")
+    assert (repo / "calc.py").read_text(encoding="utf-8") == BUGGY and rp.get("fix001")["status"] == sr.UNDONE
+
+
+@pytest.mark.parametrize("edits, why", [
+    ({}, "没改代码"),
+    ({"calc.py": FIXED}, "没有加测试"),
+    ({"calc.py": FIXED, "tests/test_calc.py": NEW_TEST, ".env": "KEY=1"}, "不许改的文件"),
+    ({"calc.py": FIXED, "tests/test_calc.py": NEW_TEST, "data/x.txt": "1", "config.yaml": "a: 1"}, "不许改的文件"),
+    ({"calc.py": BUGGY.replace("a - b", "a * b"), "tests/test_calc.py": NEW_TEST}, "测试没通过"),
+])
+def test_program_checks_not_the_model(tmp_path, repo, edits, why):
+    rp, make_agent, told, recorded, _ = make(tmp_path, repo, edits)
+    rp.request("calc.add 算错了，2 加 3 不等于 5")
+    r = rp.run(rp.due(), make_agent, should_stop=lambda: False)
+    x = rp.get("fix001")
+    assert r["outcome"] == sr.FAILED and why in x["error"], x
+    assert not told and recorded[-1][0] == "selfrepair.failed"
+    assert (repo / "calc.py").read_text(encoding="utf-8") == BUGGY
+
+
+def test_breaking_an_old_test_fails_but_already_broken_tests_dont_count(tmp_path, repo):
+    # 改坏了原来能过的测试：不算修好
+    breaks = {"calc.py": FIXED, "tests/test_calc.py": NEW_TEST, "tests/test_other.py": "def test_ok():\n    assert False\n"}
+    rp, make_agent, *_ = make(tmp_path, repo, breaks)
+    rp.request("calc.add 算错了，2 加 3 不等于 5")
+    rp.run(rp.due(), make_agent, should_stop=lambda: False)
+    assert "这次改坏的" in rp.get("fix001")["error"] and "test_other.py::test_ok" in rp.get("fix001")["error"]
+    # 他电脑上原来就过不了的测试：不是这次改坏的，照样算修好
+    (repo / "tests" / "test_windows.py").write_text("def test_win():\n    assert False\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "a test that always fails here")
+    rp2, make_agent2, *_ = make(tmp_path / "b", repo, {"calc.py": FIXED, "tests/test_calc.py": NEW_TEST})
+    rp2.request("calc.add 算错了，2 加 3 不等于 5")
+    assert rp2.run(rp2.due(), make_agent2, should_stop=lambda: False)["outcome"] == "proposed"
+    assert "原来的版本上也挂" in rp2.get("fix001")["tests"]
+
+
+def test_interrupted_goes_back_to_the_queue_and_discard_is_remembered(tmp_path, repo):
+    rp, make_agent, *_ = make(tmp_path, repo, {"calc.py": FIXED}, status="stopped")
+    rp.request("calc.add 算错了，2 加 3 不等于 5", source="self")
+    r = rp.run(rp.due(), make_agent, should_stop=lambda: True)
+    x = rp.get("fix001")
+    assert r["outcome"] == "retry" and x["status"] == sr.QUEUED and "他来找你说话了" in x["error"]
+    assert rp.due() is None                                            # 过一会儿再修
+    rp.discard("fix001")
+    assert "他没要" in rp.request("calc.add 算错了，2 加 3 不等于 5！", source="self")   # 她自己别再提
+    assert "记下了" in rp.request("calc.add 算错了，2 加 3 不等于 5！", source="him")   # 他又说了：照记
+
+
+def test_unavailable_without_a_git_repo(tmp_path):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    rp = SelfRepair(tmp_path / "data", plain)
+    assert "不是 git 仓库" in rp.unavailable()
+    assert "现在修不了" in rp.request("某个工具老是报错，应该能用")
+
+
+def test_crash_detection_and_forbidden_paths():
+    assert sr.crash_of("read_file", "错误：工具 read_file 执行失败：AttributeError: 'NoneType'") == "AttributeError"
+    assert sr.crash_of("read_file", "错误：工具 read_file 执行失败：ConnectError: 连不上") == ""     # 外部原因
+    assert sr.crash_of("browser__x", "错误：工具 browser__x 执行失败：KeyError: 1") == ""          # 别人的程序
+    assert all(sr.forbidden(p) for p in (".env", "x/.env", "config.yaml", "data/a", "memory/x.js", "AGENTS.md"))
+    assert not any(sr.forbidden(p) for p in ("yuandai/agent.py", "tests/test_x.py", "docs/config.yaml"))
+
+
+def call(name, **args):
+    return {"role": "assistant", "content": None, "tool_calls": [{"id": f"c-{name}-{len(args)}", "name": name, "arguments": args}]}
+
+
+def say(text):
+    return {"role": "assistant", "content": text, "tool_calls": []}
+
+
+def test_server_finds_crashes_fixes_when_idle_and_he_approves_in_the_page(tmp_path, repo):
+    from yuandai.server import AppState, create_app
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp_path / ".env", local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    st.mind_every = None
+    st.repair_root = repo
+    app = create_app(st, transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []})))
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        assert st.repair.project == repo                               # 千万别拿真的程序文件夹来试
+        assert {"fix_myself", "my_fixes"} <= set(st.agent.tools.all_tools())
+        # 自带的工具崩了：记下来（他不用说）
+        st._program_problems([{"user": "算一下", "stumbles": [
+            {"tool": "calc_tool", "err": "错误：工具 calc_tool 执行失败：AttributeError: 'NoneType' object has no attribute 'x'"},
+            {"tool": "browser__click", "err": "错误：工具 browser__click 执行失败：KeyError: 1"}]}], [])
+        items = st.repair.items()
+        assert len(items) == 1 and items[0]["source"] == "self" and "calc_tool" in items[0]["problem"]
+        assert st.repair_once(wait=True)["outcome"] == "idle"           # 他刚还在：不修
+        st.repair_llm_factory = lambda s: MockLLM([
+            call("write_file", path="calc.py", content=FIXED),
+            call("write_file", path="tests/test_calc.py", content=NEW_TEST),
+            say("原因：加法写成了减法\n改了什么：改回加法\n怎么验证的：加了测试")])
+        r = st.repair_once(force=True, wait=True)
+        assert r["outcome"] == "proposed" and r.get("files"), r
+        info = c.get("/api/self_repair").json()
+        x = info["items"][0]
+        assert x["status"] == "proposed" and x["status_text"] == "修好了，等你同意" and info["unavailable"] == ""
+        assert "+    return a + b" in c.get(f"/api/self_repair/{x['id']}").json()["patch"]
+        from yuandai.reminders import SELFFIX
+        rem = [i for i in st.agent.reminders.pending() if i.get("by") == SELFFIX]   # 要跟他说一声（半夜就等到早上）
+        assert len(rem) == 1 and "点同意" in rem[0]["what"] and "加法写成了减法" in rem[0]["said"]
+        prompt = st.agent.reminders.prompt_for(rem[0])
+        assert "别说成已经生效了" in prompt and "她自己修程序" in prompt
+        task = st.tasks.meta(st.repair.get(x["id"])["task_id"])
+        assert task["goal"].startswith("她自己修程序：") and task["status"] == "completed"
+        assert any(e["type"] == "selfrepair.proposed" for e in st.tasks.events(task["task_id"]))
+        assert c.post("/api/self_repair/apply", json={"id": x["id"]}).json()["restart"] is True
+        assert (repo / "calc.py").read_text(encoding="utf-8") == FIXED
+        assert c.post("/api/self_repair/apply", json={"id": x["id"]}).status_code == 400
+        assert c.post("/api/self_repair/undo", json={"id": x["id"]}).status_code == 200
+        assert (repo / "calc.py").read_text(encoding="utf-8") == BUGGY

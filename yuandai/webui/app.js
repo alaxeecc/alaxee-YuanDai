@@ -2466,7 +2466,68 @@ function renderEvalStatus(st) {
   (st.results || []).forEach((r) => box.append(evalResultRow(r)));
 }
 
+async function loadRepairs() {
+  let r;
+  try { r = await api("/api/self_repair"); } catch (_) { $("#repair-card").hidden = true; return; }
+  $("#repair-card").hidden = false;
+  $("#repair-state").textContent = r.unavailable ? "现在修不了：" + r.unavailable
+    : r.running ? "正在修：" + (r.progress || "…") : "";
+  const box = $("#repair-list");
+  box.innerHTML = "";
+  if (!r.items.length) {
+    box.append(el("div", "hint", "还没有。你跟她说程序哪里不对，她会记下来自己修。"));
+    return;
+  }
+  for (const x of r.items) {
+    const gone = ["discarded", "undone", "failed"].includes(x.status);
+    const row = el("div", "memory" + (gone ? " negated" : ""));
+    const body = el("div", "m-body");
+    body.append(el("div", "m-content", x.problem));
+    if (x.answer) body.append(el("div", "hint", x.answer));
+    if (x.error && x.status !== "proposed") body.append(el("div", "hint", (x.status === "queued" ? "上次没修完：" : "") + x.error));
+    const meta = el("div", "m-meta");
+    meta.append(el("span", "", memDate(x.t)), el("span", "", x.source === "him" ? "你说的" : "她自己发现的"));
+    meta.append(el("span", "badge " + (x.status === "applied" ? "ok" : gone ? "neg" : ""), x.status_text));
+    if (x.files && x.files.length) meta.append(el("span", "", `改了 ${x.files.length} 个文件`));
+    if (x.tests) meta.append(el("span", "", x.tests.split("\n")[0]));
+    body.append(meta);
+    const diff = el("pre", "repair-diff");
+    diff.hidden = true;
+    body.append(diff);
+    row.append(body);
+    const act = (label, cls, path, ok) => {
+      const b = el("button", cls, label);
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        try {
+          const res = await api(path, { id: x.id });
+          toast(ok);
+          if (res.restart) { staleDismissed = false; checkStale(); }      // 程序文件变了：顶上会出“立即重启”
+        } catch (e) { toast(e.message, true); }
+        await loadRepairs();
+      });
+      row.append(b);
+    };
+    if (x.files && x.files.length) {
+      const see = el("button", "ghost small", "看改动");
+      see.addEventListener("click", async () => {
+        if (!diff.hidden) { diff.hidden = true; return; }
+        try { diff.textContent = (await api("/api/self_repair/" + x.id)).patch || "（没有）"; diff.hidden = false; }
+        catch (e) { toast(e.message, true); }
+      });
+      row.append(see);
+    }
+    if (x.status === "proposed") {
+      act("同意", "primary small", "/api/self_repair/apply", "改进了，重启后生效");
+      act("不要", "ghost small", "/api/self_repair/discard", "扔掉了");
+    } else if (x.status === "queued") act("不用修了", "ghost small", "/api/self_repair/discard", "不修了");
+    else if (x.status === "applied") act("撤回", "ghost small", "/api/self_repair/undo", "撤回了，重启后生效");
+    box.append(row);
+  }
+}
+
 async function loadEvals() {
+  loadRepairs();
   let r;
   try { r = await api("/api/evals"); } catch (e) { return toast(e.message, true); }
   $("#eval-count").textContent = r.suite.count ? `（${r.suite.count} 个任务）` : "";
