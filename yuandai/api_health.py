@@ -64,7 +64,7 @@ _PATTERNS: list[tuple[str, tuple[str, ...]]] = [
                "(tpd)", "daily limit", "daily quota", "每日", "今日")),
     ("too_big", ("返回 413", "request too large", "context length", "context_length", "maximum context", "too many tokens",
                  "reduce the length", "prompt is too long", "input is too long", "超过最大长度", "超出最大长度",
-                 "input length", "max_tokens")),
+                 "input length", "max_tokens", "exceed_context_size", "available context size")),
     ("no_tools", ("support tool", "support tools", "supports tool", "tool use", "tool_choice", "tools is not supported",
                   "function calling", "does not support function", "tool calling")),
     ("key", ("返回 401", "invalid api key", "invalid_api_key", "incorrect api key", "api key not valid", "api_key_invalid",

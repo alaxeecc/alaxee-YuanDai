@@ -1108,9 +1108,25 @@
 - 测试：tests/test_expressive.py 新增 3 个。
 - 要他：更新后在设置里点“录一条语音条试试”，把结果（或灰字原因）告诉我。
 
-## 2027-01-08 · 他做的声音一个一个删，不再两个一起删（#113）
+## 2026-11-30 · 他做的声音一个一个删，不再两个一起删（#113）
 
 - 他说删一个声音会把两个同时删掉，捆绑不合理。原因：按描述做的声音只有一段参考录音，Qwen3-TTS 和 VoxCPM2 各显示一个，删除是按整条删的。
 - 现在：`local_voices` 每条多一个 `hidden`（他单独删掉的模型）；`/api/voice/design/delete` 带模型就只藏那一个，两个都删了才删参考录音和记录；
   正在用的那个被删才换回默认。藏掉的不能再“用这个”。
 - 测试：tests/test_voice.py `test_design_voice_from_words_then_pick_and_delete` 改成先删一个、再删另一个。
+
+## 2026-11-30 · 模型老是“（出错）暂时用不了”：两个真原因修了（#114）
+
+- 他问为什么 deepseek-v4-pro 总是“（出错）暂时用不了”。查了云端任务记录（近 3 天 17 次换模型 + 1 个任务失败）：
+  1. **DeepSeek V4 思考模式**：用过工具的那几步，它想的内容（`reasoning_content`）要原样传回去，没传就 400
+     “reasoning_content … must be passed back”。以前 `_unify` / `_read_stream` 丢掉了它，`to_wire_message` 也不带。
+  2. **本机大脑上下文不够**：上下文 32768，她发了 39962–58616 个 token（人设 + 记忆 + 技能 + 工具说明 + 长对话），
+     “yuandai-brain（出错）→ DeepSeek-V4.1-Flash”36 次。Compactor 按字数估、不算工具说明，估少了。
+- 现在（`yuandai/models.py`）：回答里保留 `reasoning_content`；发出去时 DeepSeek（模型名 / api.deepseek.com）的助手消息都带上
+  （别的模型写的给 ""），别的服务去掉；名字看不出来的看报错自己改过来再问一次。报“超出上下文”时记下这个模型的上下文多长、
+  每字几个 token，用 `context.fit` 拿掉最早的几段对话再问一次，之后发之前就先剪好（人设和他这句话不动）。
+- `routing._brief`：换模型的提示不再只说“出错”：要传回思考内容 / 话太长，放不下 / 按 api_health 的种类 / “出错 418”。
+- 测试：tests/test_model_errors.py 新增 5 个，tests/test_routing.py 新增 1 个。
+- 没改他的技能（在他电脑的 data/skills 里）：`stock-technical-indicator` 用的 `ak.stock_zh_a_hist` 在 akshare 1.20.46 改名成
+  `stock_zh_a_hist_em`，要改脚本；`股票数据接口服务` 要小板羊（xiaobenyang.com）的 XBY_APIKEY，和前一个重复。
+- 他那边另外的：qwen/qwen3.8-27b “没有权限”6 次（Key 的权限问题，要他去那家看）。

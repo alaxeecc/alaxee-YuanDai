@@ -78,6 +78,9 @@ def to_wire_message(resp: dict) -> dict:
     参数是 JSON 字符串。原样回传模型给出的参数字符串，避免改动它的内容。
     """
     msg: dict[str, Any] = {"role": "assistant", "content": resp.get("content")}
+    if isinstance(resp.get("reasoning_content"), str) and resp["reasoning_content"]:
+        # 思考模式的 DeepSeek V4：用过工具的那几步，它想的内容要原样传回去，不然下一次直接报 400（LLM._wire 决定发不发）
+        msg["reasoning_content"] = resp["reasoning_content"]
     calls = resp.get("tool_calls") or []
     if calls:
         msg["tool_calls"] = [
@@ -504,11 +507,50 @@ def _deliver(msg: dict, hooks: Hooks, sent: dict) -> dict:
 
 
 def _unify(msg: dict) -> dict:
-    return {
+    out = {
         "role": "assistant",
         "content": strip_thinking(msg.get("content")),
         "tool_calls": [parse_tool_call(tc, i) for i, tc in enumerate(msg.get("tool_calls") or [])],
     }
+    thought = msg.get("reasoning_content") or msg.get("reasoning")
+    if isinstance(thought, str) and thought:
+        out["reasoning_content"] = thought
+    return out
+
+
+# 本机 / 别的服务报“这次发的超出了上下文”：(这次发了多少 token, 上下文一共多长)
+_OVERFLOW = (
+    re.compile(r"request \((\d+) tokens\) exceeds the available context size \((\d+) tokens\)"),   # llama.cpp
+    re.compile(r"maximum context length is (\d+) tokens.*?(?:requested|resulted in) (\d+) tokens", re.S),  # vLLM / OpenAI
+)
+
+
+def context_overflow(text: str) -> tuple[int, int] | None:
+    """错误信息 → (这次的 token 数, 上下文长度)；不是超出上下文的错返回 None。"""
+    t = text or ""
+    m = _OVERFLOW[0].search(t)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    m = _OVERFLOW[1].search(t)
+    if m:
+        return int(m.group(2)), int(m.group(1))
+    return None
+
+
+def _chars(messages: list[dict], tools: list[dict] | None) -> int:
+    try:
+        return len(json.dumps(messages, ensure_ascii=False)) + (len(json.dumps(tools, ensure_ascii=False)) if tools else 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+# 学到的：(地址, 模型) → (上下文多长, 每个字大约几个 token)。报过一次“超出上下文”以后，发之前就先剪到放得下
+_CTX_SEEN: dict[tuple[str, str], tuple[int, float]] = {}
+
+
+def ctx_reserve(ctx: int) -> int:
+    """上下文里给想和写留的 token（发的内容不能占满，不然它没地方写回答）。"""
+    return min(8192, max(3072, ctx // 4))
 
 
 def _hooks_of(client: Any) -> set[str] | None:
@@ -564,6 +606,7 @@ class OpenAICompatibleClient:
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "reported": 0}
         self._no_stream_usage = False        # 这个接口不认 stream_options（边写边传时不报告用量）
         self._no_think_switch = False        # 这个接口不认 chat_template_kwargs（想不想的开关）
+        self._echo: bool | None = None       # 发回去带不带 reasoning_content（None = 按模型名猜，_echo_reasoning）
         headers = {"Content-Type": "application/json"}
         if settings.api_key:  # 本地模型通常不需要 key，没有就不发认证头
             headers["Authorization"] = f"Bearer {settings.api_key}"
@@ -622,10 +665,81 @@ class OpenAICompatibleClient:
         health.record(s.base_url, s.model, True, "", (time.time() - t0) * 1000, chars, bool(tools), api_key=s.api_key)
         return resp
 
+    def _echo_reasoning(self) -> bool:
+        """发回去的消息要不要带上它想的内容（reasoning_content）。DeepSeek V4 的思考模式必须带（用过工具的那几步
+        没带就报 400）；别的服务不带（有的不认这个字段，本机模型带了还要多读）。报错时会自己改过来。"""
+        if self._echo is not None:
+            return self._echo
+        m, url = (self.settings.model or "").lower(), (self.settings.base_url or "").lower()
+        return ("deepseek" in m or "deepseek.com" in url) and "reasoner" not in m
+
+    def _wire(self, messages: list[dict]) -> list[dict]:
+        echo, out, changed = self._echo_reasoning(), [], False
+        for m in messages:
+            if m.get("role") == "assistant":
+                if echo and not isinstance(m.get("reasoning_content"), str):
+                    m, changed = {**m, "reasoning_content": ""}, True     # 别的模型写的那几步：没有就给空的（接口认）
+                elif not echo and "reasoning_content" in m:
+                    m, changed = {k: v for k, v in m.items() if k != "reasoning_content"}, True
+            out.append(m)
+        return out if changed else messages
+
+    def _fit(self, messages: list[dict], tools: list[dict] | None) -> list[dict]:
+        """报过“超出上下文”的模型：按学到的上下文长度把这次要发的剪到放得下（context.fit）。"""
+        seen = _CTX_SEEN.get((self.settings.base_url, self.settings.model))
+        if not seen:
+            return messages
+        ctx, per_char = seen
+        room = int((ctx - ctx_reserve(ctx)) / max(per_char, 0.05)) - _chars([], tools)
+        if _chars(messages, None) <= room:
+            return messages
+        from .context import fit
+        return fit(messages, max(room, 2000))
+
     def _ask(self, messages: list[dict], tools: list[dict] | None = None,
              on_text: Callable[[str], None] | None = None,
              on_reasoning: Callable[[str], None] | None = None,
              on_alive: Callable[[], None] | None = None) -> dict:
+        """问一次模型；两种报错自己处理了再问一次（都是在模型开始回答之前报的，不会重复说）：
+        - 超出上下文（本机模型常见：人设 + 记忆 + 技能 + 工具说明一多就超）：记下它的上下文多长，剪短较早的内容再发；
+        - DeepSeek 要求 / 不认 reasoning_content：改过来再发。"""
+        wired = self._fit(self._wire(messages), tools)
+        for _ in range(3):
+            try:
+                return self._ask_once(wired, tools, on_text, on_reasoning, on_alive)
+            except RuntimeError as e:
+                text = str(e)
+                if "返回 400" not in text:
+                    raise
+                over = context_overflow(text)
+                if over is not None:
+                    used, ctx = over
+                    chars = _chars(wired, tools)
+                    if not chars or used <= 0 or ctx <= 0:
+                        raise
+                    _CTX_SEEN[(self.settings.base_url, self.settings.model)] = (ctx, used / chars)
+                    fitted = self._fit(wired, tools)
+                    if _chars(fitted, tools) >= chars:
+                        raise                          # 剪不动了（光人设和这句话就放不下）：照常报
+                    wired = fitted
+                    continue
+                low = text.lower()
+                if "reasoning_content" not in low:
+                    raise
+                need = "passed back" in low or "must be" in low
+                if need and not self._echo_reasoning():
+                    self._echo = True
+                elif not need and self._echo_reasoning():
+                    self._echo = False                 # 这家不认这个字段：以后不带
+                else:
+                    raise
+                wired = self._fit(self._wire(messages), tools)
+        return self._ask_once(wired, tools, on_text, on_reasoning, on_alive)
+
+    def _ask_once(self, messages: list[dict], tools: list[dict] | None = None,
+                  on_text: Callable[[str], None] | None = None,
+                  on_reasoning: Callable[[str], None] | None = None,
+                  on_alive: Callable[[], None] | None = None) -> dict:
         """问一次模型。on_text：边写边把回答的文字片段交给它（语音对话用：写出第一句就能开始说）。
         on_reasoning：边想边把思考过程交给它（不进回答）；on_alive：每收到一段输出调一次。
 
@@ -815,6 +929,7 @@ class OpenAICompatibleClient:
             return dict(_deliver(choices[0].get("message") or {}, hooks, sent), _usage=whole.get("usage"),
                         _timings=whole.get("timings"))
         content: list[str] = []
+        thoughts: list[str] = []
         calls: dict[int, dict] = {}
         usage = None
         timings = None
@@ -856,8 +971,10 @@ class OpenAICompatibleClient:
             for ch in chunk.get("choices") or []:
                 delta = ch.get("delta") or {}
                 thought = delta.get("reasoning_content") or delta.get("reasoning")
-                if isinstance(thought, str) and thought and hooks.reasoning:
-                    hooks.reasoning(thought)
+                if isinstance(thought, str) and thought:
+                    thoughts.append(thought)
+                    if hooks.reasoning:
+                        hooks.reasoning(thought)
                 text = delta.get("content")
                 if isinstance(text, str) and text:
                     content.append(text)
@@ -878,7 +995,8 @@ class OpenAICompatibleClient:
                         c["function"]["arguments"] += a if isinstance(a, str) else json.dumps(a, ensure_ascii=False)
         if split is not None:
             split.end()
-        return dict(_unify({"content": "".join(content) or None, "tool_calls": [calls[k] for k in sorted(calls)]}),
+        return dict(_unify({"content": "".join(content) or None, "tool_calls": [calls[k] for k in sorted(calls)],
+                            "reasoning_content": "".join(thoughts)}),
                     _usage=usage, _timings=timings)
 
     def _wait(self, seconds: float, attempt: int, reason: str) -> None:
