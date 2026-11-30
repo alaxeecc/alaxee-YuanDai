@@ -89,6 +89,8 @@ def test_loop_watch_hints():
     assert w.after_tool("read_file", {"path": "a"}, "1") == ""
     assert "第 3 次" in w.after_tool("read_file", {"path": "a"}, "1")
     assert w.after_tool("read_file", {"path": "b"}, "1") == ""       # 参数不同不算重复
+    for page in ("首页", "订单页", "商品页"):                             # 参数一样、结果不一样（点一下再看页面）：不算重复
+        assert w.after_tool("browser__browser_snapshot", {}, page) == ""
     assert w.after_tool("update_plan", {"steps": []}, "x") == ""     # 计划工具本身不提醒
     assert w.after_tool("read_file", {"path": "x"}, "错误：没有") == ""
     assert w.after_tool("read_file", {"path": "y"}, "错误：没有") == ""

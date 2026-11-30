@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 
@@ -193,6 +194,9 @@ class LoopWatch:
             key = name + json.dumps(args or {}, ensure_ascii=False, sort_keys=True)
         except (TypeError, ValueError):
             key = name + repr(args)
+        # 结果也一样才算重复（12-01：她在微店后台点一下、看一眼页面——browser_snapshot 每次参数都是空的，
+        # 页面却变了；以前第 3 次就提醒“结果不会变”，还因此换成更贵的模型，那个模型又超时）
+        key += "\n" + hashlib.sha1(str(result).encode("utf-8", "replace")).hexdigest()
         self.counts[key] = self.counts.get(key, 0) + 1
         if self.counts[key] >= REPEAT_AT:
             hints.append(HINT_REPEAT.format(n=self.counts[key], name=name))

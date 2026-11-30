@@ -30,6 +30,7 @@ class Extensions:
             log_dir=data_dir / "logs",
             env_path=env_path or cfg.DEFAULT_ENV_PATH,
             environ=environ,
+            work_root=self.work_root,
         )
 
     @classmethod

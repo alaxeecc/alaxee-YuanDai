@@ -565,3 +565,38 @@ def test_mcp_remote_web_login_oauth(tmp_path, monkeypatch):
     finally:
         proc.terminate()
         proc.wait(10)
+
+
+def test_local_servers_are_told_which_folders_they_may_use(tmp_path):
+    """12-01：她在微店上架商品，图是 draw_image 画的（data/media），浏览器（Playwright MCP）默认只许碰它的启动文件夹，
+    传不上去。现在告诉本机服务 roots：启动文件夹（排第一）、她的工作目录、data/media、data/files、data/ventures。"""
+    data = tmp_path / "data"
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = data / "mcp.json"
+    cfg.parent.mkdir(parents=True)
+    server = ROOT / "tests" / "fixtures" / "mcp_roots_server.py"
+    cfg.write_text(json.dumps({"mcpServers": {"demo": {"command": sys.executable, "args": [str(server)]}}}), encoding="utf-8")
+    m = McpManager(cfg, data / "logs", environ={}, work_root=work)
+    try:
+        m.reload()
+        assert m.status()["servers"][0]["status"] == "connected", m.status()
+        said = m.call("demo", "where-can-i", {}).split("\n")
+        want = [data / "mcp-files" / "demo", work, data / "media", data / "files", data / "ventures"]
+        assert said == [d.resolve().as_uri() for d in want], said
+    finally:
+        m.close()
+    assert McpManager(cfg, data / "logs", environ={}).roots_for(None)[0] == (data / "media").resolve()   # 没有工作目录也行
+
+
+def test_upload_tool_says_how_to_use_it(tmp_path):
+    """Playwright 的 browser_file_upload 要先点上传按钮、出现选择文件框才能用；说明里写上，也写能传哪些文件夹。"""
+    from types import SimpleNamespace
+    from yuandai.mcp_client import ServerState
+    data = tmp_path / "data"
+    m = McpManager(data / "mcp.json", data / "logs", environ={}, work_root=tmp_path)
+    tool = SimpleNamespace(name="browser_file_upload", title=None, description="Upload one or multiple files",
+                           input_schema={"type": "object", "properties": {"paths": {"type": "array"}}}, annotations=None)
+    m.servers["browser"] = ServerState("browser", {"command": "npx"}, status="connected", tools=[tool])
+    desc = m.tools()[0].description
+    assert "browser_click" in desc and "File chooser" in desc and str((data / "media").resolve()) in desc

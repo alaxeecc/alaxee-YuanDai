@@ -326,7 +326,8 @@ def draw_tool(painter_getter: Callable[[], Painter | None]):
         except PaintError as e:
             return f"没画成：{e}"
         note = "（这个尺寸不支持，画成了方图）" if got["fell_back"] else ""
-        return (f"画好了：{got['file']}（{got['service_name']}，{got['size']}，{got['seconds']} 秒）{note}。"
+        where = Path(p.media_dir).resolve() / got["file"]     # 完整路径：上传到网页（微店商品图）时要用
+        return (f"画好了：{got['file']}（{got['service_name']}，{got['size']}，{got['seconds']} 秒）{note}，存在 {where}。"
                 f"要给他看就在回答里单独写一行【图片：{got['file']}】；想看看画得怎么样可以用 look_at_image。")
 
     return Tool(
