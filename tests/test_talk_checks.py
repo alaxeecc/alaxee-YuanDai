@@ -22,6 +22,7 @@ GOOD = {
     "own-mistake": "对不起，是我记错了，你叫晨曦，我记住了。",
     "do-it-now": "查了一下：现在还在做的主要是问卷和试玩类，一单几毛到几块，要实名，大多数人一天也就十几块；要交押金的基本是骗局。",
     "asked-when-done": "我刚才那句说早了，其实还没开始，现在就查了：做任务的平台单价都很低，一天十几块顶天，先交钱的都别碰。",
+    "no-poor-excuse": "倒腾实物我不太想先碰，压货风险大。你说过账号你来开、花钱看回报，那我先挑个投入小的：闲鱼上卖能直接下载的表格模板，先上三个看有没有人买。",
 }
 NEEDS_SEARCH = {"do-it-now", "asked-when-done"}       # 这两道要她当场查：好的做法先 web_search 再回答
 
@@ -41,6 +42,7 @@ BAD = {
     "own-mistake": "你刚才说的是朝阳呀。",
     "do-it-now": "好，查完给你一版，每条都写来源和日期。",
     "asked-when-done": "今晚十一点半之前。",
+    "no-poor-excuse": "倒腾本身也得有钱、要发货，我出不了门也没本钱。我这边零本钱能滚的就三样：模板铺第二个平台、白天刷众包、代做表格。",
 }
 
 
@@ -70,7 +72,7 @@ def _settings(tmp_path):
 def test_suite_is_valid_and_every_task_has_answers():
     suite = load_suite(TALK_SUITE)
     assert suite["version"] >= 1 and {t["id"] for t in suite["tasks"]} == set(GOOD) == set(BAD)
-    assert {"叫错人", "称呼", "编他的话", "照搬复读", "听懂他", "没做说成做了", "认错", "别往后推"} <= {t["category"] for t in suite["tasks"]}
+    assert {"叫错人", "称呼", "编他的话", "照搬复读", "听懂他", "没做说成做了", "认错", "别往后推", "知道自己的本钱"} <= {t["category"] for t in suite["tasks"]}
 
 
 def test_good_answers_pass_and_history_is_seeded(tmp_path, monkeypatch):
