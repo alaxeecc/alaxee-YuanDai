@@ -502,6 +502,7 @@ class Agent:
         self.stickers = None
         self.voice_note: Callable[[str], dict | None] | None = None
         self.voice_ready: Callable[[], bool] | None = None
+        self.chat_voice: Callable[[], str] | None = None   # 打字聊天时他想听她声音的多少（voice.CHAT_VOICES；None = 偶尔）
 
     # ---------- 对外 ----------
 
@@ -644,7 +645,7 @@ class Agent:
             stickers = bool(self.stickers is not None and self.stickers.block())
         except Exception:  # noqa: BLE001 — 查不了就当没有
             voice = stickers = False
-        out = expressive.prompt(voice, stickers, images=self.looker is not None)
+        out = expressive.prompt(voice, stickers, images=self.looker is not None, voice_mode=self._voice_mode())
         try:
             paint = self.painter is not None and self.painter.ready()
         except Exception:  # noqa: BLE001
@@ -654,6 +655,12 @@ class Agent:
                     "画好照样单独写一行【图片：文件名】发给他。别每次聊天都画，像真人那样偶尔画。")
             out = (out + "\n" + line) if out else "## 不只打字\n" + line
         return out
+
+    def _voice_mode(self) -> str:
+        try:
+            return (self.chat_voice() if self.chat_voice is not None else "") or "sometimes"
+        except Exception:  # noqa: BLE001
+            return "sometimes"
 
     def _world_split(self) -> tuple[str, str]:
         try:
@@ -826,6 +833,9 @@ class Agent:
         p = self.painter
         if not wants.get("image") and p is not None and p.count > self._drawn_before and p.drawn:
             wants["image"] = p.drawn[-1]             # 这句话里画了图、却忘了写【图片：…】：把最后画的那张发给他
+        if (not wants.get("voice") and not self.speak_while_writing and self.voice_note is not None
+                and self._voice_mode() == "always" and expressive.voice_ok(answer)):
+            wants["voice"] = True                    # 他要“每句都用声音”：说得出来的都录成语音条
         if not wants:
             return answer, media
         if wants.get("image"):

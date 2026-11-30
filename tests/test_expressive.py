@@ -202,3 +202,67 @@ def test_voice_note_is_recorded_with_her_voice_settings(env, monkeypatch):
     monkeypatch.setattr(vp, "preview_tts", fake_tts)
     note = st.voice_note("**好呀**，等你")
     assert note["seconds"] == 2.0 and (tmp / "data" / "media" / note["file"]).is_file()
+
+
+# ---------- #111：打字聊天时她也用声音回（偶尔 / 经常 / 每句都用声音、语音条自动放） ----------
+def test_what_can_be_said_out_loud():
+    from yuandai.expressive import voice_ok
+    assert voice_ok("好呀，我也想你了～今天早点回来好不好")
+    for x in ("", "看这个 https://example.com", "```py\nprint(1)\n```", "x" * 301,
+              "- 买牛奶\n- 买面包\n- 交电费", "| a | b |\n|---|---|\n| 1 | 2 |"):
+        assert not voice_ok(x), x
+
+
+def test_how_much_she_talks_follows_his_setting(tmp_path):
+    from yuandai.expressive import prompt
+    assert "大多数时候还是打字" in prompt(True, False, voice_mode="sometimes")
+    assert "多半发语音条" in prompt(True, False, voice_mode="often") and "【语音】" in prompt(True, False, voice_mode="often")
+    assert "每句回答都会用你的声音" in prompt(True, False, voice_mode="always")
+    assert "语音" not in prompt(False, False, voice_mode="always")                # 录不了就不提
+    agent = make_agent(tmp_path, [])
+    agent.voice_note, agent.voice_ready = (lambda t: None), (lambda: True)
+    agent.chat_voice = lambda: "often"
+    assert "多半发语音条" in agent.system_prompt(dynamic=False)
+
+
+def test_always_mode_records_every_sayable_answer(tmp_path):
+    said = []
+
+    def record(text):
+        said.append(text)
+        return {"file": "voice-20270107-220000-abcdef.wav", "seconds": 2.0}
+    agent = make_agent(tmp_path, [{"content": "好呀，我也想你了"}, {"content": "给你：\n```py\nprint(1)\n```"},
+                                  {"content": "【语音】\n晚安呀"}])
+    agent.voice_note, agent.voice_ready, agent.chat_voice = record, (lambda: True), (lambda: "always")
+    r = agent.chat("想我没")
+    assert r.answer == "好呀，我也想你了" and r.media["voice"]["file"].startswith("voice-") and said == ["好呀，我也想你了"]
+    r = agent.chat("写个代码")
+    assert "voice" not in r.media and len(said) == 1                                  # 代码照常打字
+    r = agent.chat("睡了")
+    assert r.answer == "晚安呀" and r.media["voice"] and said[-1] == "晚安呀"             # 自己写了【语音】也一样
+    agent.chat_voice = lambda: "often"                                                # 不是“每句”：没写【语音】就打字
+    agent.llm = MockLLM([{"content": "嗯嗯"}])
+    assert agent.chat("在吗").media == {}
+
+
+def test_chat_voice_settings_and_autoplay(env, monkeypatch):
+    c, st, tmp = env["client"], env["state"], env["tmp"]
+    info = c.get("/api/voice").json()
+    assert info["settings"]["chat_voice"] == "often" and info["settings"]["autoplay"] is True     # 默认：经常、自动放
+    assert [x["id"] for x in info["chat_voices"]] == ["sometimes", "often", "always"]
+    r = c.post("/api/voice/settings", json={"tts": "edge", "chat_voice": "always", "autoplay": False}).json()
+    assert r["voice"]["settings"]["chat_voice"] == "always" and r["voice"]["settings"]["autoplay"] is False
+    assert st.chat_voice() == "always" and st.agent.chat_voice() == "always"
+    r = c.post("/api/voice/settings", json={"tts": "edge", "chat_voice": "乱写"}).json()
+    assert r["voice"]["settings"]["chat_voice"] == "always" and r["voice"]["settings"]["autoplay"] is False   # 不认识 / 没给：不改
+    import yuandai.voice as vc
+    monkeypatch.setattr(vc, "installed", lambda: {"installed": True, "missing": []})
+    pytest.importorskip("pipecat")
+    import yuandai.voice_pipeline as vp
+
+    async def fake_tts(tts, text, transport=None):
+        return wav_bytes(1.0)
+    monkeypatch.setattr(vp, "preview_tts", fake_tts)
+    assert "autoplay" not in st.voice_note("好呀")
+    c.post("/api/voice/settings", json={"tts": "edge", "autoplay": True})
+    assert st.voice_note("好呀")["autoplay"] is True                                 # 网页看到这个就直接放

@@ -323,10 +323,27 @@ def context_marks(content: str, media: dict | None) -> str:
     return out.strip()
 
 
-def prompt(voice: bool, stickers: bool, images: bool = True) -> str:
-    """系统提示里的一段：她能发语音条、表情包（用得了才说）。"""
+def voice_ok(text: str) -> bool:
+    """“每句都用声音”时这句能不能说出来：不太长、没有代码 / 网址 / 一长串清单（这种真人也是打字发）。"""
+    t = (text or "").strip()
+    if not t or len(t) > VOICE_MAX or "```" in t or re.search(r"https?://|www\.", t):
+        return False
+    items = [ln for ln in t.splitlines() if re.match(r"\s*(?:[-*•]|\d+[.、)])\s+", ln)]
+    return len(items) < 3 and t.count("|") < 4
+
+
+def prompt(voice: bool, stickers: bool, images: bool = True, voice_mode: str = "sometimes") -> str:
+    """系统提示里的一段：她能发语音条、表情包（用得了才说）。voice_mode：他想听她声音的多少（voice.CHAT_VOICES）。"""
     out = []
-    if voice:
+    if voice and voice_mode == "always":
+        out.append("- 他想一直听你的声音：你的每句回答都会用你的声音发成语音条（他也能点开看文字），不用写【语音】。"
+                   "所以像说话一样写：口语、几句话、不用 Markdown 标题和加粗。要给他代码、网址、长清单、一大段资料时照常写，"
+                   "那种会只发文字。")
+    elif voice and voice_mode == "often":
+        out.append("- 他喜欢听你的声音：闲聊、关心他、撒娇、开玩笑、道早安晚安时，多半发语音条——在回答最前面单独写一行【语音】，"
+                   "这条就会用你的声音发出去（他能点开听，也能看文字）。语音就像真人发语音：口语、几句话就好，别念清单、网址、代码。"
+                   "办正事、给资料、写长内容时打字。")
+    elif voice:
         out.append("- 想用说的时候（哄他、撒娇、道晚安、开玩笑，语气比字要紧时），可以发语音条：在回答最前面单独写一行【语音】，"
                    "这条就会用你的声音发出去（他能点开听，也能看文字）。语音就像真人发语音：口语、几句话就好，别念清单、网址、代码。"
                    "大多数时候还是打字。")
