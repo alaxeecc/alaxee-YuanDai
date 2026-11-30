@@ -13,7 +13,8 @@
 - 算账（“可以花钱但要看回报”）：模型的花费按用途“自己的项目：名字”记在用量账本里，每个项目每月有预算（默认 DEFAULT_BUDGET 美元），
   全部项目合计不超过 TOTAL_BUDGET；花到预算就停下来问他要不要加。花真钱（买东西、开会员、付推广费）她做不了，只能用 venture_ask 问他，
   说清花多少、预计多久回本。做了 REVIEW_DAYS 天还没收入，就得认真想换方向还是停；GIVE_UP_DAYS 天还没收入自动停下并告诉他。
-- 只在两种时候找他（他选的“只在赚到钱或需要我时”）：记下真实到账的收入；需要他做事（用他的身份注册/实名/收款、花真钱、拿不准能不能发的）。
+- 只在这几种时候找他（他选的“只在赚到钱或需要我时”）：记下真实到账的收入；需要他做事（用他的身份注册/实名/收款、花真钱、拿不准能不能发的）；
+  调研项目选好了方向（2026-12-01：她开调研时会说“找到方向告诉你”，以前调研完不吭声，这句话就落空了）；项目停了或换方向。
   通过“到点说”（reminders.py，by=VENTURE）开口：窗口关着也会弹通知；半夜不打扰，等到早上。
 - 规矩写在 RULES 里，每次都给她看：合法、守平台规则、不刷单不刷好评不群发、不抄袭、不碰灰产；对顾客说实话；账号密码不记。
 """
@@ -160,7 +161,9 @@ class Ventures:
             items.append(v)
             self._save(items)
         self.folder(vid)
-        return f"开始了项目 [{vid}]「{title}」，每月模型预算 ${budget:g}。他空闲的时候你会自己接着做。", v
+        return (f"开始了项目 [{vid}]「{title}」，每月模型预算 ${budget:g}。他空闲的时候你会自己接着做。"
+                + ("调研有结果（选好方向）时会告诉他；" if kind == RESEARCH else "")
+                + "平时的进展不会主动告诉他，只有赚到钱、需要他帮忙时才找他——别跟他说“有进展就告诉你”。"), v
 
     def start_research(self, about: str = "") -> tuple[str, dict | None]:
         """他不知道做什么合适：先调研，比较几条路子，挑一个开工。"""
@@ -314,7 +317,14 @@ class Ventures:
         v, _ = self._edit(vid, lambda x: x.update(status=status, ended_at=round(now, 1), end_why=reason, decision=decision))
         if v is None:
             return f"错误：没有项目 {vid}"
-        if v.get("kind") != RESEARCH and decision != "done":
+        if v.get("kind") == RESEARCH:
+            # 调研有结果了：告诉他选了什么（开调研时她多半跟他说过“找到方向拿回来给你”——不说就成了空话）。
+            # 不用他拍板，但他可以说换一个
+            new = [x["title"] for x in self.all() if x.get("origin") == f"从项目 {vid} 来的" and x["status"] in ACTIVE]
+            picked = f"，选了「{'」「'.join(new)}」，已经开始做了" if new else ""
+            self._tell(v, f"赚钱的路子调研完了{picked}"[:200],
+                       f"{reason}（比较过的方向写在调研项目文件夹的 方案.md 里；他想换一个可以直接说）")
+        elif decision != "done":
             self._tell(v, f"项目「{v['title']}」{'换方向了' if decision == 'pivot' else '不做了'}：{reason}", "")
         return f"项目「{v['title']}」{STATUS_TEXT[status]}。"
 
@@ -551,8 +561,8 @@ def run_session(ventures: Ventures, v: dict, make_agent: Callable[[Path], object
     agent = make_agent(ventures.folder(v["id"]))
     agent.purpose = v["purpose"]        # 这次的花费（包括检查员）全记在这个项目下，按项目算预算
     # 做项目的她：项目情况都在开头的提示里（不再每句附一遍）；到点说的事、他才能说的“暂停/继续”不在这里（这个她的到点说不会响）
-    agent.ventures = None
-    for name in ("set_reminder", "list_reminders", "cancel_reminder", "venture_control"):
+    agent.ventures = agent.later = None
+    for name in ("set_reminder", "list_reminders", "cancel_reminder", "venture_control", "promise_later", "cancel_later"):
         agent.tools._tools.pop(name, None)
     agent.tools.register(next(t for t in _chat_tools(ventures) if t.name == "list_ventures"))
     register_worker_tools(agent.tools, ventures, v["id"])

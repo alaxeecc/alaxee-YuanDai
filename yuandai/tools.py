@@ -827,7 +827,8 @@ class ToolRegistry:
         if job.running:
             text, _new = JOBS.output(job, 1500)
             return (f"已在后台开始：{job.id}（{job.label()}）。现在还在跑；用 check_command(job_id=\"{job.id}\") 看进度，"
-                    f"可以带 wait 等它跑完。\n开头的输出：\n{text or '（还没有输出）'}")
+                    f"可以带 wait 等它跑完。它跑完不会自动叫你：这一轮回答完你就停了，要跑完接着做（并告诉他）"
+                    f"就用 promise_later(after_job=\"{job.id}\")，别只说“装好了我接着弄”。\n开头的输出：\n{text or '（还没有输出）'}")
         return "它很快就结束了：\n" + JOBS.report(job)
 
     def _check_command(self, job_id: str = "", wait: int = 0) -> str:

@@ -143,7 +143,8 @@ def test_finish_and_pivot(tmp_path):
     s, told = store(tmp_path)
     _m, r = s.start_research()
     assert "做完了" in s.finish(r["id"], "done", "选好了：卖 Excel 模板")
-    assert not told                                                    # 调研做完不用专门告诉他
+    assert told[-1][0] == "赚钱的路子调研完了" and "选好了：卖 Excel 模板" in told[-1][1]   # 调研有结果：告诉他（不然“找到方向告诉你”落空）
+    told.clear()
     _m, v = s.create("模板小店", "卖模板")
     assert "错误" in s.finish(v["id"], "maybe", "x") and "错误" in s.finish(v["id"], "stop", "")
     s.finish(v["id"], "pivot", "没人买，换成做简历模板")
@@ -278,7 +279,7 @@ def test_session_stops_when_he_talks(settings, tmp_path):
 
 
 def test_worker_can_open_the_chosen_project(settings, tmp_path):
-    s, _told = store(tmp_path)
+    s, told = store(tmp_path)
     _m, r = s.start_research()
     script = [call("write_file", path="方案.md", content="# 方案\n选：Excel 模板"),
               call("start_venture", title="模板小店", goal="卖 Excel 模板", plan="1. 做三个"),
@@ -289,6 +290,7 @@ def test_worker_can_open_the_chosen_project(settings, tmp_path):
     assert items["找赚钱的路子"]["status"] == vt.DONE
     assert items["模板小店"]["status"] == vt.RUNNING and "从项目 v1" in items["模板小店"]["origin"]
     assert not items["找赚钱的路子"]["log"]                            # 结束了：不用补日志
+    assert told[-1][0] == "赚钱的路子调研完了，选了「模板小店」，已经开始做了"   # 调研有结果：告诉他选了什么
 
 
 # ---------------------------------------------------------------- 服务：空闲时自己做
