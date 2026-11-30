@@ -133,3 +133,27 @@ class Compactor:
     def take_events(self) -> list[dict]:
         ev, self.events = self.events, []
         return ev
+
+
+def _json_size(messages: list[dict]) -> int:
+    return sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
+
+
+def fit(messages: list[dict], limit: int) -> list[dict]:
+    """硬上限（模型报过“超出上下文”以后用，models.LLM._fit）：剪到 JSON 字数不超过 limit。
+    1. 较早的工具结果、长参数全部剪短（最后两条除外，技能说明不剪）；
+    2. 还超：从最早的对话开始，一整段一整段（他的一句话 + 她那次的回答和工具来回）拿掉，这句话和这次做的事不动；
+    3. 还超：最后两条里的大段工具结果也剪短。系统提示（人设）和他这句话不动——再放不下就只能照常报错。"""
+    n = len(messages)
+    out = [(_shrink(m) if 0 < i < n - KEEP_MIN else m) for i, m in enumerate(messages)]
+    size = _json_size(out)
+    while size > limit:
+        users = [i for i, m in enumerate(out) if m.get("role") == "user"]
+        if len(users) < 2:
+            break
+        start, end = users[0], users[1]               # 最早的一段：[这一句, 下一句)，最后一句他的话永远留着
+        size -= _json_size(out[start:end])
+        out = out[:start] + out[end:]
+    if size > limit:
+        out = [(_shrink(m) if i > 0 and m.get("role") != "user" else m) for i, m in enumerate(out)]
+    return out

@@ -17,6 +17,8 @@
 """
 from __future__ import annotations
 
+import re
+
 import dataclasses
 import json
 from typing import Any
@@ -69,11 +71,23 @@ def label_of(llm) -> str:
 
 def _brief(e: Exception) -> str:
     text = f"{type(e).__name__}: {e}"
+    if "context size" in text or "context length" in text or "exceed_context" in text:
+        return "话太长，放不下"
+    if "reasoning_content" in text:
+        return "要传回思考内容"
     for key, word in (("429", "限流"), ("RateLimit", "限流"), ("ConnectError", "连不上"), ("Timeout", "超时"),
                       ("401", "Key 不对"), ("403", "没有权限"), ("50", "服务出错")):
         if key in text:
             return word
-    return "出错"
+    try:                                                   # 别的错：按 api_health 认得的种类说（模型名不对、不会用工具…）
+        from . import api_health
+        word = api_health.KINDS.get(api_health.classify(text), ("出错",))[0]
+    except Exception:  # noqa: BLE001
+        word = "出错"
+    if word != "出错":
+        return word
+    m = re.search(r"返回 (\d{3})", text)
+    return f"出错 {m.group(1)}" if m else "出错"
 
 
 class RoutedLLM:
