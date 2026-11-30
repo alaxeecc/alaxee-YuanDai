@@ -150,6 +150,22 @@ def test_mcp_manager_end_to_end(tmp_path):
         assert reg.call("demo__add", {"a": 2, "b": 40}) == "结果是 42"
         assert reg.call("demo__fail-always", {"reason": "x"}).startswith("错误：")
         assert (tmp_path / "logs" / "mcp-demo.log").exists()                      # 服务的报错写进日志
+        # 服务自己存下的文件（相对它的启动文件夹，像浏览器的“save it as ./x.png”“.playwright-mcp\\page.yml”）→ 换成完整路径，
+        # 她拿去 read_file / look_at_image 直接打得开（12-01 云端：相对路径对着工作目录找，找不到）
+        home = tmp_path / "mcp-files" / "demo"
+        (home / ".playwright-mcp").mkdir(parents=True, exist_ok=True)
+        (home / ".playwright-mcp" / "page-1.yml").write_text("- button 上传", encoding="utf-8")
+        assert m.servers["demo"].cwd == home
+        import yuandai.mcp_client as mc
+        real_text = mc.tool_text
+        mc.tool_text = lambda r, d=None: "- [Screenshot](./shot.png)\n- [Snapshot](.playwright-mcp\\page-1.yml)"
+        try:
+            said = reg.call("demo__add", {"a": 1, "b": 2})
+        finally:
+            mc.tool_text = real_text
+        full = str((home / ".playwright-mcp" / "page-1.yml").resolve())
+        assert full in said and "./shot.png" in said, said                       # 没存下来的照原样
+        assert "button 上传" in reg.call("read_file", {"path": full})
         shot = reg.call("demo__viewport-shot", {})                               # 像 UE：base64 夹在 JSON 里
         name = re.search(r"\[图片 (mcp-[^\]]+)\]", shot).group(1)
         assert len(shot) < 1500 and '"success": true' in shot

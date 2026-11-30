@@ -43,6 +43,7 @@ class Tool:
 # 每次问模型都要把全部工具说明发一遍，Unreal MCP 这种几十个工具的说明很长，聊天时带着它们白花钱。
 LAZY_GROUP_MIN = 8
 OPEN_TOOLS = "open_tools"
+BLOCKED_STATUS = (401, 403, 412, 418, 429, 451)   # 网站拒绝程序直接读（web_fetch）
 
 
 # 遍历目录时不进去的文件夹（依赖、缓存、构建产物：又大又不是用户写的）
@@ -504,11 +505,28 @@ class ToolRegistry:
                 pass
         return float(base) + TOOL_GRACE
 
+    def _closest(self, name: str, tools: dict[str, Tool]) -> str:
+        """猜错工具名时（12-01 云端：她叫了 browser__browser_screenshot，其实是 browser__browser_take_screenshot）：
+        先说最像的那个，不用她在一长串名字里找。"""
+        import difflib
+        names = list(tools)
+        tail = name.split("__")[-1]
+        near = difflib.get_close_matches(name, names, n=2, cutoff=0.6)
+        if not near:   # 前缀一样、后半截像（“screenshot” 在 “take_screenshot” 里）
+            same = [n for n in names if n.split("__")[0] == name.split("__")[0] and "__" in n]
+            near = [n for n in same if tail and (tail in n.split("__")[-1] or n.split("__")[-1] in tail)][:2]
+        if not near:
+            return ""
+        lazy = self.lazy_groups(tools)
+        g = tools[near[0]].group
+        first = f"（先 {OPEN_TOOLS}(name={g})）" if g and g in lazy and g not in self.opened else ""
+        return f"你要的多半是 {' 或 '.join(near)}{first}。"
+
     def call(self, name: str, arguments: dict) -> str:
         tools = self.all_tools()
         tool = tools.get(name)
         if tool is None:
-            return f"错误：未知工具 {name}。可用工具：{', '.join(tools)}"
+            return f"错误：未知工具 {name}。{self._closest(name, tools)}可用工具：{', '.join(tools)}"
         try:
             result = tool.fn(**arguments)
         except OutsideRootError as e:
@@ -910,6 +928,17 @@ class ToolRegistry:
             return f"错误：{ddg_error + '；' if ddg_error else ''}必应搜索也失败：{e}"
         return "没有找到搜索结果（可换关键词再试）"
 
+    def _blocked_hint(self) -> str:
+        """网站拒绝程序直接读（12-01 云端：知乎 5 次、有道众包 2 次 403，她 7 次里 6 次放弃了这一页回去搜）：
+        说清是网站不让程序读、不是网址错了；她有浏览器的话告诉她用浏览器打开（没打开那组就先 open_tools）。"""
+        why = "这个网站不让程序直接读取（防爬），不是网址错了"
+        nav = next((t for n, t in self.all_tools().items() if n.endswith("browser_navigate")), None)
+        if nav is None:
+            return why + "；换个来源，或者请他打开这一页把内容发给你。"
+        g = getattr(nav, "group", "") or ""
+        first = f"先 {OPEN_TOOLS}(name={g})，再" if g and g in self.lazy_groups() and g not in self.opened else ""
+        return why + f"。要看这一页就用浏览器打开：{first}用 {nav.name} 打开这个网址（浏览器里能正常看，要登录的会显示登录页）。"
+
     def _web_fetch(self, url: str) -> str:
         import re
         from .net import NET
@@ -923,6 +952,9 @@ class ToolRegistry:
             r.raise_for_status()
             html = r.text
         except Exception as e:
+            code = getattr(getattr(e, "response", None), "status_code", 0)
+            if code in BLOCKED_STATUS:
+                return f"错误：无法访问 {url}：{code}，{self._blocked_hint()}"
             return f"错误：无法访问 {url}：{e}"
         html = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", html)
         text = re.sub(r"(?s)<[^>]+>", "\n", html)

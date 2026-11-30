@@ -28,6 +28,7 @@ import concurrent.futures
 import json
 import os
 import re
+import shutil
 import threading
 import time
 from dataclasses import dataclass, field
@@ -65,6 +66,7 @@ class ServerState:
     login_url: str = ""              # 网页登录：要他打开的授权地址
     login_state: str = ""            # 授权地址里的 state（平台跳回来时用它认出是哪个服务）
     login_wait: asyncio.Future | None = None
+    cwd: Path | None = None          # 本机服务的启动文件夹：它结果里的相对路径是相对这里的（local_paths）
 
     def to_dict(self) -> dict:
         kind = "远程" if self.spec.get("url") else "本机"
@@ -371,12 +373,34 @@ def tool_text(result: Any, media_dir: Path | None = None) -> str:
     return text or "（工具没有返回内容）"
 
 
+_REL_FILE = re.compile(r"(?<![\w/\\:.~-])((?:\.{1,2}[\\/])?[\w.\-]+(?:[\\/][\w.\-]+)*\.(?:png|jpe?g|webp|gif|ya?ml|log|"
+                       r"pdf|txt|json|md|html?|csv|xlsx?|docx?|zip|mp3|wav|mp4))(?![\w\\/])", re.I)
+
+
+def local_paths(text: str, cwd: Path | None) -> str:
+    """本机服务结果里提到的、它自己存下的文件（相对它的启动文件夹）换成完整路径。
+    12-01 云端：浏览器截图说“保存为 ./xianyu-im-….png”、快照写“.playwright-mcp\\page-….yml”，
+    她拿这个相对路径去 look_at_image / read_file，相对的是工作目录，找不到；找快照时 find_files 也搜不到（点开头的文件夹）。
+    只换真有这个文件的（网址、没存下来的名字不动）。"""
+    if not text or cwd is None:
+        return text
+
+    def full(m: re.Match) -> str:
+        rel = m.group(1)
+        try:
+            f = (cwd / rel.replace("\\", "/")).resolve()
+            return str(f) if f.is_file() else rel
+        except (OSError, ValueError):
+            return rel
+    return _REL_FILE.sub(full, text)
+
+
 def upload_note(roots: list[Path]) -> str:
     """Playwright 上传文件的用法（12-01：她在微店传商品图，直接调 browser_file_upload 两次都报
     “can only be used when there is related modal state present”）：工具说明里只写了参数，没写前提。"""
     where = "、".join(str(d) for d in roots)
     return (f"\n用法：先用 browser_click 点网页上的上传按钮/区域，等出现选择文件框（快照里会有 File chooser），"
-            f"再调用这个工具；paths 写完整路径。能传的文件在这些文件夹里：{where}（不在里面的先复制进去）。")
+            f"再调用这个工具；paths 写完整路径。能传的文件在这些文件夹里：{where}（程序会替你交给浏览器；不在里面的先复制进去）。")
 
 
 def clean_schema(schema: Any) -> dict:
@@ -510,14 +534,45 @@ class McpManager:
         state = self.servers.get(server)
         if not state or state.status != "connected" or not self._loop:
             return f"错误：MCP 服务 {server} 没有连接"
+        if tool == "browser_file_upload" and state.cwd is not None and not state.spec.get("url"):
+            arguments = self._uploadable(arguments, state.cwd)
         fut = asyncio.run_coroutine_threadsafe(state.client.call_tool(tool, arguments), self._loop)
         try:
-            return tool_text(fut.result(timeout=CALL_TIMEOUT), self.config_path.parent / "media")
+            return local_paths(tool_text(fut.result(timeout=CALL_TIMEOUT), self.config_path.parent / "media"), state.cwd)
         except concurrent.futures.TimeoutError:
             fut.cancel()
             return f"错误：MCP 工具 {server}/{tool} 超过 {CALL_TIMEOUT} 秒没有返回"
         except Exception as e:  # noqa: BLE001
             return f"错误：MCP 工具 {server}/{tool} 调用失败：{type(e).__name__}: {e}"
+
+    def _uploadable(self, arguments: dict, cwd: Path) -> dict:
+        """浏览器上传：她给的文件在我们许它碰的文件夹（roots_for：工作目录、她画的图、他发来的、项目文件夹）里、
+        却不在浏览器的启动文件夹里 → 先复制到 启动文件夹/uploads/ 再交给浏览器。
+        12-01 云端：Playwright 没认 roots，只许启动文件夹，她传 data/media 的图被拒（“outside allowed roots”），
+        试了三次才想到自己复制。别的地方的文件照旧交过去（浏览器会拒，不替它放宽）。"""
+        paths = arguments.get("paths")
+        if not isinstance(paths, list):
+            return arguments
+        home = cwd.resolve()
+        allowed = [d for d in self.roots_for(cwd) if d != home]
+        out = []
+        for raw in paths:
+            try:
+                f = Path(str(raw)).resolve()
+                secret = f.name.lower().startswith(".env") or ".git" in f.parts or f.suffix.lower() in (".key", ".pem")
+                if secret:
+                    out.append(raw)          # 密钥一类：不替它复制（浏览器自己也会拒）
+                    continue
+                if f.is_file() and home not in f.parents and any(d in f.parents for d in allowed):
+                    dest = home / "uploads" / f.name
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(f, dest)
+                    out.append(str(dest))
+                    continue
+            except OSError:
+                pass
+            out.append(raw)
+        return {**arguments, "paths": out}
 
     def _make_caller(self, server: str, tool: str):
         return lambda **kwargs: self.call(server, tool, kwargs)
@@ -625,6 +680,7 @@ class McpManager:
                 net_env = await asyncio.to_thread(NET.subprocess_env)
                 own_env = {str(k): str(v) for k, v in (spec.get("env") or {}).items()}
                 cwd = work_dir(spec, state.name, self.files_dir)
+                state.cwd = cwd if cwd is not None else Path.cwd()
                 params = StdioServerParameters(
                     command=str(spec["command"]), args=[str(a) for a in spec.get("args") or []],
                     env={**net_env, **own_env} or None, cwd=cwd)
