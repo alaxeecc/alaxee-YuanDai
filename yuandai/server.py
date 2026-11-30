@@ -1031,7 +1031,7 @@ class AppState:
             a.strong_llm, a.verify_llm = main.strong_llm, main.verify_llm
             a.looker = getattr(main, "looker", None)
         a.ventures = None
-        for name in ("promise_later", "cancel_later", "start_venture", "venture_control"):
+        for name in ("promise_later", "cancel_later", "start_venture", "venture_control", "venture_terms"):
             a.tools._tools.pop(name, None)        # 这次就是来兑现的：不再往后推
         a.later = None
         a._history = [copy.deepcopy(m) for m in main.history if not m.get("failed") and not m.get("error")][-12:]
@@ -1040,9 +1040,12 @@ class AppState:
 
     def _venture_agent(self, folder: Path):
         """做项目用的她：同样的模型（按“后台的事”守省钱的规矩）、同样的记忆和技能/外部服务（浏览器自动化之类），
-        但工作目录是这个项目自己的文件夹，不能跑命令、碰不到文件夹外面；对话记录不混进和你的聊天里。"""
+        但工作目录是这个项目自己的文件夹，读写文件碰不到文件夹外面；对话记录不混进和你的聊天里。
+        运行命令跟着你的“允许执行系统命令”（2026-12-02 你说做项目也可以运行命令）：命令从项目文件夹开始跑，
+        但命令本身不是沙盒，开着的话和平时聊天时一样能动到电脑上别的东西。"""
         import dataclasses
-        s = dataclasses.replace(self.settings, working_dir=folder, data_dir=folder.parent / "data", allow_shell=False,
+        s = dataclasses.replace(self.settings, working_dir=folder, data_dir=folder.parent / "data",
+                                allow_shell=bool(self.settings.allow_shell),
                                 allow_read_outside_root=False, allow_write_outside_root=False)
         llm = self.venture_llm_factory(s) if getattr(self, "venture_llm_factory", None) else self.background_llm()
         a = Agent(s, llm, memory=self.memory, extensions=self.extensions)

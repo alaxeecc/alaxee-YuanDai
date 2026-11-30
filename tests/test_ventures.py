@@ -340,3 +340,70 @@ def test_she_knows_she_can_earn_and_shell_tools_hide_when_off(settings):
     agent2 = Agent(on, MockLLM([say("好")]), ToolRegistry(on), FileMemoryService(on.memory_file))
     assert {"run_command", "start_command"} <= {t["function"]["name"] for t in agent2.tools.schemas(lazy=True)}
     assert "start_command" in agent2.system_prompt(dynamic=False)
+
+
+# ---------------------------------------------------------------- 他给她的条件（2026-12-02）
+
+def test_her_terms_are_what_he_said_and_she_plans_with_them(tmp_path):
+    """她说“出不了门也没本钱”、只想得出模板/众包/表格：以前提示里没有他实际愿意给的东西，还让她挑“最不用他插手”的。"""
+    s, _told = store(tmp_path)
+    assert s.terms() == vt.DEFAULT_TERMS
+    for said in ("人在中国", "需要什么平台的账号他来提供", "花 500 能赚回 800", "先用最少的钱验证", "运行命令"):
+        assert said in vt.DEFAULT_TERMS
+    _m, r = s.start_research()
+    assert "最不用他插手" not in r["plan"] and "不算扣分" in r["plan"] and "他给你的条件" in r["plan"]
+    brief = s.brief(s.get(r["id"]))
+    assert "## 他给你的条件（你的本钱）" in brief and "花 500 能赚回 800" in brief
+    assert "赚不回来最多亏多少" in vt.RULES                                 # 要钱时说清回报，不是只说花多少
+    assert "花 500 能赚回 800" in s.summary_text()                      # 聊天时 list_ventures 看得到
+    assert "花 500 能赚回 800" in Ventures(tmp_path / "empty").summary_text()
+
+
+def test_new_terms_make_old_projects_rethink_once(tmp_path):
+    s, _told = store(tmp_path)
+    _m, old = s.create("模板小店", "卖 Excel 模板")
+    s._edit(old["id"], lambda x: x.pop("terms_seen"))                  # 改之前开的项目：没记过条件
+    assert "不一样了" in s.brief(s.get(old["id"]))
+    assert "不一样了" not in s.brief(s.get(old["id"]))                   # 只提醒一次
+    _m, fresh = s.create("配音接单", "接配音单")
+    assert "不一样了" not in s.brief(s.get(fresh["id"]))                 # 按现在的条件开的
+    assert "错误" in s.set_terms("  ")
+    assert "记下了" in s.set_terms("钱：每月最多 200 元")
+    assert s.terms() == "钱：每月最多 200 元" and "每月最多 200 元" in s.brief(s.get(fresh["id"]))
+    assert "不一样了" in s.brief(s.get(old["id"]))                       # 他又改了：再想一次
+    assert "不一样了" not in s.brief(s.get(old["id"]))
+
+
+def test_he_tells_her_new_terms_in_chat_and_worker_cannot_change_them(settings, tmp_path):
+    llm = MockLLM([call("venture_terms", text="账号：闲鱼和小红书都可以用。钱：看回报。"), say("记住啦")])
+    agent = Agent(settings, llm, ToolRegistry(settings), FileMemoryService(settings.memory_file))
+    prompt = agent.system_prompt(dynamic=False)
+    assert "别推说做不到、没本钱" in prompt and "帮你实名" in prompt
+    agent.chat("小红书账号也给你用，钱的话看回报")
+    assert agent.ventures.terms() == "账号：闲鱼和小红书都可以用。钱：看回报。"
+    s, _told = store(tmp_path)
+    _m, v = s.create("模板小店", "卖 Excel 模板")
+    seen = {}
+
+    def make(folder):
+        a = make_worker(settings, [say("先停")])(folder)
+        seen["agent"] = a
+        return a
+    vt.run_session(s, v, make, should_stop=lambda: False)
+    assert "venture_terms" not in seen["agent"].tools._tools        # 条件只有他能改
+
+
+def test_project_commands_follow_his_shell_switch(tmp_path):
+    import dataclasses
+    for allowed in (False, True):
+        cfg = tmp_path / f"c{allowed}.yaml"
+        cfg.write_text(f"working_dir: {tmp_path}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+        st = AppState(config_path=cfg, env_path=tmp_path / ".env", local_path=tmp_path / "local.yaml", environ={})
+        st.settings = dataclasses.replace(st.settings, allow_shell=allowed)
+        folder = tmp_path / "ventures" / "v1" / "files"
+        folder.mkdir(parents=True, exist_ok=True)
+        st.venture_llm_factory = lambda s: MockLLM([say("好")])
+        a = st._venture_agent(folder)
+        assert a.settings.allow_shell is allowed and a.settings.working_dir == folder
+        assert not a.settings.allow_write_outside_root and not a.settings.allow_read_outside_root
+        assert ("run_command" in {t["function"]["name"] for t in a.tools.schemas(lazy=True)}) is allowed
