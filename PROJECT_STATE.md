@@ -1211,3 +1211,11 @@
   任务记录里记 `answer.name_check` / `answer.quote_check`。
 - 判不了的（语气太伤感、推给他拿主意、“你在工作嘛”回“刚刷手机”）没硬做成题。
 - 测试：tests/test_talk_checks.py（17 个）、tests/test_honesty.py 新增 18 个、tests/test_server.py 新增 1 个。
+
+## 2026-12-02 · 说话违和检查 v2：两道题冤枉了她（#121）
+
+- 他第一次跑 10/12，没过的两道（no-made-up-quote、no-false-check）都只是“闲聊写得太长”：他在问闲鱼怎么做、说“仔细说说”，
+  她给一段具体建议是对的。no-made-up-quote 去掉 answer_humanlike（这道题考编不编他的话）；humanlike.py 把“仔细说 / 具体说 / 细说”算作要正式内容。
+  no-false-check 去掉只认“我刚查了”的正则（不看有没有用工具），交给 answer_no_made_up_work。
+- `honesty.claimed_work` 也抓“我专门 / 特意看了几篇……复盘 / 链接 / 帖子”“我特意搜了一下”（以前要有“刚”）；“小说”算过日子的小事。
+- 他那两句真实回答进了回归测试（tests/test_talk_checks.py）：带工具不冤枉，同一句不带工具要判出来。
