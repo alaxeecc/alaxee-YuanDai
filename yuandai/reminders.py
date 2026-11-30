@@ -44,6 +44,7 @@ MAX_FOLLOWUPS = 3            # 她自己想着要问的，同时最多几件
 FOLLOWUP_DAYS = 60           # 多远以后的事才不记（太远的到时候多半已经聊过了）
 KEEPER = "keeper"            # by：自动整理替她记下的“事后问问他”
 PROMISE = "promise"          # by：她自己答应他、有具体时间的事（selfhood.py）：到时候她主动提起、兑现
+SELFFIX = "selffix"          # by：她自己修好了程序的一个毛病，要他点同意（self_repair.py）：一定要说到
 VENTURE = "venture"          # by：她自己的项目（ventures.py）赚到钱了 / 需要他帮忙：一定要说到
 OWN = (KEEPER, PROMISE)      # 她自己想着的（不是他让她提醒的）：想了想不合适可以不说，出错也不硬说
 OWN_LABEL = {KEEPER: "（你自己想问的）", PROMISE: "（你答应他的）"}
@@ -299,6 +300,11 @@ class Reminders:
             lines.append("用你自己的话跟他说：口语、两三句，事情和数字要说准（不夸大、不编），需要他做的说清楚做什么、大概多久；"
                          "可以带点自己的情绪（赚到钱了可以开心），别像在写报告。只输出你要说的话。")
             return "\n".join(lines)
+        if item.get("by") == SELFFIX:
+            lines.append(f"你自己修好了自己程序的一个毛病，要告诉他：{item['what']}。" + (f"你修的时候写的说明：{item['said']}" if item.get("said") else ""))
+            lines.append("用你自己的话跟他说：口语、两三句，说清楚是什么毛病、你改了什么（说人话，别堆代码术语），"
+                         "要他去 设置 → 能力评估 → 她自己修程序 看一眼、点同意（同意了重启才生效）。别说成已经生效了。只输出你要说的话。")
+            return "\n".join(lines)
         if item.get("by") == PROMISE:
             made = day_label(float(item.get("created_at") or now), with_time=True)
             lines.append(f"你在 {made} 前后自己答应过他：“{item.get('said') or item['what']}”（{item['what']}）。现在到时候了。")
@@ -320,7 +326,7 @@ class Reminders:
 
     def fallback_text(self, item: dict) -> str:
         late = self.clock() - float(item["due"])
-        if item.get("by") == VENTURE:
+        if item.get("by") in (VENTURE, SELFFIX):
             return item["what"] + (f"（{item['said']}）" if item.get("said") else "")
         head = f"抱歉晚了 {ago_text(late)}——" if late > LATE_NOTE else "到点啦，"
         return f"{head}{item['what']}"

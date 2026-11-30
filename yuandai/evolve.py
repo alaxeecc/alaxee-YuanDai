@@ -315,6 +315,16 @@ class Evolver:
                        "skills": [str(x) for x in t.get("skills") or []][:10]}
                 events = self._trace(rec["task_id"]) if int(t.get("tool_calls") or 0) else []
                 slips = detours.stumbles(events)
+                worked = detours.succeeded(events)
+                if worked:
+                    rec["used_ok"] = worked[:30]          # 检验没走通时猜的经验：后来用这个工具成功了没有
+                stuck = detours.unsolved(events) if slips and sig != MODEL_ERROR and not fb else []
+                if stuck:
+                    # 一直没弄成：也总结一条（猜的，带 guess，实践里再检验）
+                    st.setdefault("detours", []).append({
+                        "t": rec["t"], "task_id": rec["task_id"], "user": str(t.get("user") or "")[:500],
+                        "tools": stuck, "trace": detours.trace_text(events), "stuck": True,
+                        "errors": [{"tool": x["tool"], "err": x["err"][:160]} for x in slips if x["tool"] in stuck][:5]})
                 if slips:
                     rec["stumbles"] = [{"tool": x["tool"], "err": x["err"][:160]} for x in slips[:10]]
                     fixed = detours.recovered(events)
@@ -392,7 +402,7 @@ class Evolver:
             queue = st.get("detours") or []
             st["detours"] = []
             self._save_state(st)
-        today = sum(1 for c in self.changes() if c.get("kind") == "detour" and _now_day(float(c.get("at") or 0)) == _now_day(now))
+        today = sum(1 for c in self.changes() if c.get("kind") == "detour" and not c.get("confirmed") and _now_day(float(c.get("at") or 0)) == _now_day(now))
         tried = 0
         for item in reversed(queue):          # 新的先
             if today >= detours.PER_DAY or tried >= detours.PER_RUN:
@@ -415,7 +425,9 @@ class Evolver:
         existing = "\n".join(f"- {detours.tool_of(m)}：{m.content}" + ("" if m.status == ACTIVE else "（以前学过、后来发现没用，改掉了）")
                              for m in lessons[-20:]) or "（没有）"
         llm = self.llm_getter()
-        prompt = detours.PROMPT.format(user=item["user"], trace=item["trace"], existing=existing)
+        guess = bool(item.get("stuck"))
+        prompt = (detours.PROMPT_STUCK if guess else detours.PROMPT).format(user=item["user"], trace=item["trace"],
+                                                                             existing=existing)
         resp = as_purpose("从弯路里学", lambda: llm.chat([{"role": "user", "content": prompt}], None))
         data = _parse_json((resp or {}).get("content") or "")
         tool, note = str(data.get("tool") or "").strip(), " ".join(str(data.get("note") or "").split())
@@ -424,8 +436,10 @@ class Evolver:
         if any(similar(note, m.content) >= 0.6 for m in lessons):
             return None
         err = next((x["err"] for x in item.get("errors") or [] if x["tool"] == tool), "")
-        m = Memory(content=note, kind=LESSON, source="agent_inferred", via="evolve", tags=[detours.TOOL_TAG + tool],
-                   evidence=f"用 {tool} 时出错：{' '.join(err.split())[:150]}", created_at=now)
+        tags = [detours.TOOL_TAG + tool] + ([detours.GUESS_TAG] if guess else [])
+        m = Memory(content=note, kind=LESSON, source="agent_inferred", via="evolve", tags=tags,
+                   evidence=("（没弄成时猜的）" if guess else "") + f"用 {tool} 时出错：{' '.join(err.split())[:150]}",
+                   created_at=now)
         saved = mem.add_checked(m)
         if saved is None:
             return None
@@ -436,10 +450,11 @@ class Evolver:
         for old in mine[:-detours.TOOL_NOTES_MAX]:
             mem.negate(old.id, "她自己换掉的：这个工具的经验多了，留下新的")
             dropped.append((old.id, old.content))
+        notice = (f"刚才 {tool} 一直没弄成，我猜下次该这样：{_short(note, 40)}，下回试试看灵不灵" if guess
+                  else f"刚才做事时在 {tool} 上走了点弯路，记下了：{_short(note, 40)}")
         return self._log_change("detour", None, memory_id=saved.id, content=note, tool=tool, err=err[:300], at=now,
                                 why=f"用 {tool} 时出错：{' '.join(err.split())[:80]}", case_title=_short(item["user"], 30),
-                                dropped=dropped, checked=0,
-                                notice=f"刚才做事时在 {tool} 上走了点弯路，记下了：{_short(note, 40)}")
+                                dropped=dropped, checked=0, guess=guess, notice=notice)
 
     def _recheck_detours(self, mem, now: float) -> list[dict]:
         """学到的工具经验，学到以后同样的错（同一个工具、错误信息很像）又出现了 RECUR_LIMIT 次：没帮上，改掉。"""
@@ -449,18 +464,38 @@ class Evolver:
         if not learned:
             return []
         outcomes = [o for o in self._read_jsonl(self.outcomes_path)[-500:] if o.get("stumbles")]
+        later = [o for o in self._read_jsonl(self.outcomes_path)[-500:] if o.get("used_ok")]
         out = []
         for c in learned:
             times = sum(1 for o in outcomes if float(o.get("t") or 0) > float(c["at"])
                         and any(x.get("tool") == c["tool"] and similar(x.get("err", ""), c["err"][:160]) >= detours.SAME_ERROR
                                 for x in o["stumbles"]))
-            if times < detours.RECUR_LIMIT:
+            if c.get("guess") and times < detours.GUESS_RECUR_LIMIT:
+                # 没弄成时猜的：后来用这个工具成功了、同样的错没再出 → 转正（换成不带 guess 的一条，原来的保留在记忆里）
+                if any(float(o.get("t") or 0) > float(c["at"]) and c["tool"] in o["used_ok"] for o in later):
+                    out.append(self._confirm_guess(mem, c, now))
+                continue
+            if times < (detours.GUESS_RECUR_LIMIT if c.get("guess") else detours.RECUR_LIMIT):
                 continue
             why = f"学到以后，用 {c['tool']} 时同样的错又出了 {times} 次"
             mem.negate(c["memory_id"], "她自己在实践中发现这条没帮上：" + why)
             out.append(self._log_change("retire", None, why=why, dropped=[(c["memory_id"], c["content"])], checked=0,
+                                        tool=c["tool"], err=c.get("err", "")[:300],
                                         notice=f"我发现以前摸索出的“{_short(c['content'])}”没帮上，改掉了，下次再好好想想"))
         return out
+
+    def _confirm_guess(self, mem, c: dict, now: float) -> dict:
+        from .memory import Memory
+        old = mem.get(c["memory_id"])
+        mem.negate(c["memory_id"], "她自己在实践中验证过了，换成转正的那一条")
+        m = Memory(content=c["content"], kind=LESSON, source="agent_inferred", via="evolve",
+                   tags=[detours.TOOL_TAG + c["tool"]], replaces=c["memory_id"], created_at=now,
+                   evidence="实践验证过：后来用这个工具成功了，同样的错没再出。" + (old.evidence if old else ""))
+        mem.add(m)
+        return self._log_change("detour", None, memory_id=m.id, content=c["content"], tool=c["tool"], err=c.get("err", ""),
+                                at=now, why=f"上次没弄成时猜的，后来用 {c['tool']} 成功了", checked=0, confirmed=True,
+                                dropped=[(c["memory_id"], c["content"])],
+                                notice=f"上次猜的“{_short(c['content'])}”管用了，记牢了")
 
     def scorecard(self, days: int = 7, now: float | None = None) -> dict:
         """最近 days 天的真实成绩。同一轮先记了“做好了”、后来又被指出做错的，以后来的为准。"""

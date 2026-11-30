@@ -179,3 +179,55 @@ def test_real_task_events_are_understood(tmp_path):
     events = agent.tasks.events(res.task_id)
     assert detours.recovered(events) == ["read_file"]
     assert detours.stumbles(events)[0]["err"].startswith("错误")
+
+
+UPLOAD_ERR = ("错误：### Error\nError: The tool \"browser_file_upload\" can only be used when there is related modal state present.")
+STUCK = trace(("browser__browser_snapshot", {}, "- button \"上传图片\" [ref=e256]", True),
+              ("browser__browser_file_upload", {"paths": ["D:/yuandai/data/media/img-1.png"]}, UPLOAD_ERR, False),
+              ("browser__browser_file_upload", {"paths": ["D:/yuandai/data/media/img-1.png"]}, UPLOAD_ERR, False))
+GUESS = "网页上传文件前，先 browser_click 点上传按钮，等选择文件框出来再调用 browser_file_upload"
+
+
+def test_learns_a_guess_when_she_never_got_it_to_work(tmp_path):
+    """12-01：微店传商品图，browser_file_upload 两次报错、后来没再试成。以前只学走通了的弯路，这次什么都留不下。
+    现在一直没弄成的也猜一条（带 guess，工具说明里注明还没验证）；之后用这个工具成功了就转正。"""
+    teacher = Teacher({"tool": "browser__browser_file_upload", "note": GUESS})
+    ok = trace(("browser__browser_click", {"ref": "e256"}, "File chooser opened", True),
+               ("browser__browser_file_upload", {"paths": ["D:/a.png"]}, "已上传", True))
+    ev, mem = make(tmp_path, teacher, {"t1": STUCK, "t2": ok})
+    ev.observe([turn("t1", user="把记账表上架到微店", status="partial")], [])
+    notices = []
+    out = ev.learn_detours(notify=notices.append)
+    assert [c["kind"] for c in out] == ["detour"] and out[0]["guess"] and "一直没弄成" in notices[0]
+    assert "一直没弄成" in teacher.prompts[0] and "外部原因" in teacher.prompts[0] and "modal state" in teacher.prompts[0]
+    m = next(x for x in mem.list_all() if x.kind == LESSON)
+    assert detours.GUESS_TAG in m.tags and m.evidence.startswith("（没弄成时猜的）")
+    assert detours.tool_notes(mem.list_all())["browser__browser_file_upload"] == [GUESS + "（上次没弄成时猜的，还没验证）"]
+    # 后来照着做成了：转正
+    ev.observe([turn("t2", user="再传一张", t=time.time() + 5)], [])
+    out = ev.learn_detours(notify=notices.append)
+    assert [c.get("confirmed") for c in out] == [True] and "管用了" in notices[-1]
+    assert mem.get(m.id).status == NEGATED
+    assert detours.tool_notes(mem.list_all())["browser__browser_file_upload"] == [GUESS]
+    assert ev.learn_detours() == []                                     # 转正的不再检验成猜测
+
+
+def test_wrong_guess_is_dropped_after_the_same_error_once(tmp_path):
+    teacher = Teacher({"tool": "browser__browser_file_upload", "note": GUESS})
+    ev, mem = make(tmp_path, teacher, {"t1": STUCK, "t2": STUCK})
+    ev.observe([turn("t1", user="上架", status="partial")], [])
+    ev.learn_detours()
+    mid = next(x.id for x in mem.list_all() if x.kind == LESSON)
+    ev.observe([turn("t2", user="再试一次", status="partial", t=time.time() + 5)], [])
+    teacher.answers = [{"tool": "", "note": ""}]
+    out = ev.learn_detours()
+    assert out and out[0]["kind"] == "retire" and mem.get(mid).status == NEGATED
+    assert "后来发现没用，改掉了" in teacher.prompts[-1]                # 再猜时看得到猜错过的
+
+
+def test_stuck_ones_are_found_and_model_errors_are_not_learned_from(tmp_path):
+    assert detours.unsolved(STUCK) == ["browser__browser_file_upload"] and detours.unsolved(WIN) == []
+    assert detours.succeeded(STUCK) == ["browser__browser_snapshot"]
+    ev, _ = make(tmp_path, Teacher(), {"t1": STUCK})
+    ev.observe([turn("t1", error="模型调用失败：超时")], [])
+    assert not ev._state().get("detours")
