@@ -740,10 +740,13 @@ function addResumeButton(turn, status, taskId, goal) {
 }
 function setAnswer(turn, text, isErr, media) {
   media = (!isErr && media) || {};
+  const part = !!(media.voice && media.voice.file && media.voice.part);
   if (media.voice && media.voice.file) {
-    // 她发的语音条：像聊天软件里那样一条能点开听的语音，下面“转文字”能看她说了什么
-    turn.row.append(voiceNote(media.voice, text));
-  } else if (isErr || text || !(media.sticker || media.image)) {
+    // 她发的语音条：像聊天软件里那样一条能点开听的语音，下面“转文字”能看她说了什么。
+    // part：办事的长回答，语音只说了开头的结论，全文照常显示在下面
+    turn.row.append(voiceNote(media.voice, part ? (media.voice.said || "") : text));
+  }
+  if (part || (!(media.voice && media.voice.file) && (isErr || text || !(media.sticker || media.image)))) {
     const a = el("div", "answer" + (isErr ? " err" : ""));
     if (isErr) renderError(a, text || "（没有回答）");
     else a.innerHTML = renderMarkdown(text || "（没有回答）");

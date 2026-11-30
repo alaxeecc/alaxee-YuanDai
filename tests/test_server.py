@@ -117,6 +117,7 @@ def test_models_and_connection_test(env):
 def test_chat_stream_with_tool_call(env):
     c, st = env["client"], env["state"]
     save(c, env["work"])
+    st.agent.chat_voice = lambda: "sometimes"          # 这里只看工具和检查的事件顺序（办事的语音开头见 test_expressive）
     st.agent.llm = MockLLM([
         {"role": "assistant", "content": "我读一下。", "tool_calls": [
             {"id": "c1", "name": "read_file", "arguments": {"path": "hello.txt"}}]},

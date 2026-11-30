@@ -858,7 +858,13 @@ class Agent:
             # 他要“每句都用声音”：说得出来的都录；“经常”：短短几句的闲聊也直接录（不全靠她记得写【语音】）；
             # 用了工具办事的（worked）是在交代结果，照常打字，除非她自己写了【语音】
             wants["voice"] = True
-        if not wants:
+        lead = ""
+        if (not wants.get("voice") and not self.speak_while_writing and self.voice_note is not None
+                and mode in ("often", "always") and self.voice_ready is not None and self.voice_ready()):
+            # 语音没设好时不试（不然每条办事的回答下面都有一行“没录成”）
+            # 办事交代结果、长内容（整段念不合适）：像真人那样先发一条语音说结论，细节照常打字（expressive.spoken_lead）
+            lead = expressive.spoken_lead(answer)
+        if not wants and not lead:
             return answer, media
         if wants.get("image"):
             media_dir = getattr(self.looker, "media_dir", None)
@@ -879,17 +885,18 @@ class Agent:
                 media["sticker"] = {"file": hit["file"], "desc": hit.get("desc", ""), "want": wants["sticker"]}
             elif not answer:                 # 只想发个表情包、又没有对得上的：把意思打出来（总比什么都没有好）
                 answer = wants["sticker"]
-        if wants.get("voice") and answer and len(answer) <= expressive.VOICE_MAX and self.voice_note is not None:
+        say = answer if wants.get("voice") and answer and len(answer) <= expressive.VOICE_MAX else lead
+        if say and self.voice_note is not None:
             emit(StepRecord("recording", {}))
             try:
-                note = self.voice_note(answer)
+                note = self.voice_note(say)
             except Exception as e:  # noqa: BLE001 — 录不了就打字发
                 note = None
                 why = f"{type(e).__name__}: {e}"
             else:
                 why = ""
             if note:
-                media["voice"] = note
+                media["voice"] = note if say == answer else {**note, "said": say, "part": True}   # part：语音只说了开头，全文照常显示
             else:                                    # 想发语音没录成：照常打字，告诉他为什么（不然他只看到“她没发语音”）
                 try:
                     why = why or (self.voice_error() if self.voice_error is not None else "")
