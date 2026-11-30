@@ -889,7 +889,8 @@ async function run(viewport, label, full) {
       expect(last.includes("换成 gpt-4o"), "对话里没有显示换了模型：" + last.slice(0, 200));
       await page.type("#input", "你好远黛");
       await page.click("#send");
-      await waitFor(async () => (await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText)).includes("收到：你好远黛"), 10000, "简单聊天没回答");
+      // 短短一句闲聊默认会录成语音条（#112），文字收在“转文字”里：看 textContent
+      await waitFor(async () => (await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].textContent)).includes("收到：你好远黛"), 10000, "简单聊天没回答");
       expect(!(await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText)).includes("换成"), "简单聊天不该换模型");
       await nav("settings", "routing");
       await page.select("#r-strong-provider", "");

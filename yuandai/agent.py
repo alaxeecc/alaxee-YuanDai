@@ -503,6 +503,7 @@ class Agent:
         self.voice_note: Callable[[str], dict | None] | None = None
         self.voice_ready: Callable[[], bool] | None = None
         self.chat_voice: Callable[[], str] | None = None   # 打字聊天时他想听她声音的多少（voice.CHAT_VOICES；None = 偶尔）
+        self.voice_error: Callable[[], str] | None = None  # 上一条语音条为什么没录成（服务里设）
 
     # ---------- 对外 ----------
 
@@ -825,7 +826,8 @@ class Agent:
         finally:
             self.note_earlier()
 
-    def _send_media(self, answer: str, wants: dict, emit: Callable[[StepRecord], None]) -> tuple[str, dict]:
+    def _send_media(self, answer: str, wants: dict, emit: Callable[[StepRecord], None],
+                    worked: bool = False) -> tuple[str, dict]:
         """她回答里要发的语音条 / 表情包 / 图（expressive.split_media 取出来的）→ 真的发出去。发不了的照常只留文字。"""
         from . import expressive
         media: dict = {}
@@ -833,9 +835,12 @@ class Agent:
         p = self.painter
         if not wants.get("image") and p is not None and p.count > self._drawn_before and p.drawn:
             wants["image"] = p.drawn[-1]             # 这句话里画了图、却忘了写【图片：…】：把最后画的那张发给他
+        mode = self._voice_mode()
         if (not wants.get("voice") and not self.speak_while_writing and self.voice_note is not None
-                and self._voice_mode() == "always" and expressive.voice_ok(answer)):
-            wants["voice"] = True                    # 他要“每句都用声音”：说得出来的都录成语音条
+                and expressive.voice_ok(answer) and (mode == "always" or (mode == "often" and not worked and len(answer) <= expressive.OFTEN_MAX))):
+            # 他要“每句都用声音”：说得出来的都录；“经常”：短短几句的闲聊也直接录（不全靠她记得写【语音】）；
+            # 用了工具办事的（worked）是在交代结果，照常打字，除非她自己写了【语音】
+            wants["voice"] = True
         if not wants:
             return answer, media
         if wants.get("image"):
@@ -861,10 +866,19 @@ class Agent:
             emit(StepRecord("recording", {}))
             try:
                 note = self.voice_note(answer)
-            except Exception:  # noqa: BLE001 — 录不了就打字发
+            except Exception as e:  # noqa: BLE001 — 录不了就打字发
                 note = None
+                why = f"{type(e).__name__}: {e}"
+            else:
+                why = ""
             if note:
                 media["voice"] = note
+            else:                                    # 想发语音没录成：照常打字，告诉他为什么（不然他只看到“她没发语音”）
+                try:
+                    why = why or (self.voice_error() if self.voice_error is not None else "")
+                except Exception:  # noqa: BLE001
+                    pass
+                media["voice_failed"] = (why or "录音没成功")[:200]
         return answer, media
 
     def _keep_sticker(self, name: str, seen: str) -> None:
@@ -1453,7 +1467,7 @@ class Agent:
                                   **({"voice": True} if getattr(self, "_turn_voice", False) else {})})
             for text, at in self._added_heard:     # 她做着的时候他补充的话（看到了的）：跟在这句后面
                 self._history.append({"role": "user", "content": text, "t": round(at, 3), "added": True})
-            answer, result.media = self._send_media(answer, wants, emit)
+            answer, result.media = self._send_media(answer, wants, emit, worked=self._used_real_tools(messages))
             result.answer = answer
             self._history.append({"role": "assistant", "content": answer, "t": round(now, 3),
                                   **({"media": result.media} if result.media else {})})

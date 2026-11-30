@@ -749,6 +749,9 @@ function setAnswer(turn, text, isErr, media) {
     else a.innerHTML = renderMarkdown(text || "（没有回答）");
     turn.row.append(a);
   }
+  if (media.voice_failed) {
+    turn.row.append(el("div", "meta", "（这句想用语音发，没录成：" + media.voice_failed + "）"));
+  }
   if (media.image && media.image.file) {
     const box = el("div", "msg-images her-images");
     const link = el("a", "msg-image"); link.href = "/api/media/" + media.image.file; link.target = "_blank"; link.rel = "noopener";
@@ -2943,6 +2946,8 @@ function renderVoiceForm() {
   fillSelect($("#v-chat-voice"), info.chat_voices || [], s.chat_voice);
   updateChatVoiceHint();
   $("#v-autoplay").checked = s.autoplay !== false;
+  const nr = $("#v-note-result");
+  if (!nr.dataset.busy) { nr.textContent = info.note_why ? "现在发不了语音条：" + info.note_why : ""; nr.className = "test-result " + (info.note_why ? "neg" : ""); }
   if (info.design_example) $("#vd-desc").placeholder = "例如：" + info.design_example;
   if (info.design_line_example) $("#vd-line").placeholder = "例如：" + info.design_line_example;
   if (info.design_count) $("#vd-count").textContent = info.design_count;
@@ -3134,6 +3139,17 @@ async function saveChatVoice(msg) {
     setVoiceResult(msg, "ok");
   } catch (e) { setVoiceResult(e.message, "neg"); }
 }
+$("#v-note-test").addEventListener("click", async () => {
+  const btn = $("#v-note-test"), res = $("#v-note-result");
+  btn.disabled = true; res.dataset.busy = "1"; res.textContent = "正在用她现在的声音录…"; res.className = "test-result";
+  try {
+    const r = await api("/api/voice/note-test", {});
+    if (!r.ok) { res.textContent = "没录成：" + r.error; res.className = "test-result neg"; return; }
+    res.textContent = `录好了（${r.seconds} 秒），正在放——聊天里的语音条就是这样录的`; res.className = "test-result ok";
+    new Audio("/api/media/" + r.file).play().catch(() => {});
+  } catch (e) { res.textContent = "没录成：" + e.message; res.className = "test-result neg"; }
+  finally { btn.disabled = false; delete res.dataset.busy; }
+});
 $("#v-chat-voice").addEventListener("change", () => {
   updateChatVoiceHint();
   saveChatVoice("好了：打字聊天时她“" + $("#v-chat-voice").selectedOptions[0].textContent + "”用声音回你（从下一句起）。");
