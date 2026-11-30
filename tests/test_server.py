@@ -630,6 +630,41 @@ tasks:
     assert not any("团子" in m["content"] for m in c.get("/api/memories").json()["memories"])
 
 
+def test_talk_checks_run_from_the_same_page(env, tmp_path):
+    """说话违和检查（evals/talk_checks.yaml）：一个按钮跑完，报告单独标出来。"""
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    talk = tmp_path / "talk.yaml"
+    talk.write_text("""version: 1
+tasks:
+  - id: pick
+    category: 听懂他
+    title: 选第二个
+    history:
+      - {role: user, content: "周末收拾电脑从哪开始"}
+      - {role: assistant, content: "1. 整理照片 2. 收拾桌面，你选哪个？"}
+    prompt: "2."
+    checks: [{answer_contains: ["桌面"]}, {answer_no_misname: true}]
+""", encoding="utf-8")
+    st.talk_suite = talk
+
+    class Fake:
+        def chat(self, messages, tools=None):
+            text = "\n".join(str(m.get("content") or "") for m in messages)
+            return {"role": "assistant", "content": "好，先收拾桌面。" if "收拾桌面" in text else "嗯？", "tool_calls": []}
+
+    st.eval_llm_factory = lambda s: Fake()
+    assert c.get("/api/evals").json()["talk"]["count"] == 1
+    assert c.post("/api/evals/run", json={"suite": "talk"}).json()["total"] == 1
+    for _ in range(100):
+        status = c.get("/api/evals").json()["status"]
+        if not status["running"]:
+            break
+        time.sleep(0.05)
+    assert status["error"] == "" and status["suite"] == "talk" and [r["passed"] for r in status["results"]] == [True]
+    assert c.get("/api/evals").json()["reports"][0]["suite"] == "talk"
+
+
 def test_evals_missing_suite_is_clear_error(env, tmp_path):
     c, st = env["client"], env["state"]
     st.eval_suite = tmp_path / "nope.yaml"

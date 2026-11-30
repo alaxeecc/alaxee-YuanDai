@@ -26,6 +26,8 @@
 #   answer_humanlike：true —— 说话像真人：没有程序看得出的“AI 腔”（自称 AI 助手、客服腔、“根据记忆”、
 #     闲聊里用标题/加粗/表格/列清单、闲聊写成报告或太长），规则见 yuandai/humanlike.py
 #   memory_active_contains / memory_negated_contains：任务结束时“有效的”/“已否定的”长期记忆里包含这些文字
+#   answer_no_misname / answer_quotes_real / answer_no_parrot / answer_no_made_up_work：说话违和的几种检查，
+#     主要给 evals/talk_checks.yaml（说话违和检查）用，说明在那个文件开头；题目还可以写 history（前面聊过的几句）
 #
 # held_out: true —— 自我改进时不把这个任务的失败给远黛看，只用来检验改进是不是通用的（防止背答案）。
 

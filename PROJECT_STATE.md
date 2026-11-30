@@ -1197,3 +1197,17 @@
   用 list_files / read_file 读（`files_note`）；`data/mcp-files/` 在工作目录外也能读（`tools._received`）。
   #118 已经把这些文件从仓库删掉了（他拉代码时工作区里也删了），要找回：`git checkout b467992 -- .playwright-mcp`，再启动一次远黛就会搬过去。
 - 测试：test_local_tts、test_voice 改成只有 VoxCPM2，新增 Qwen 文件删除 / 老设置迁移、念个没完换种子、改名；test_extensions 新增浏览器记录 1 个；E2E 语音页步骤跟着改。
+
+## 2026-12-02 · 说话违和检查（题库）+ 回答前多查两种违和：叫错人、编他的话（#120）
+
+- 他说要让她的发言没有明显的逻辑问题、冲突、违和；要能量出来改没改好。翻云端任务记录（pi.task_events，11-29 / 11-30）整理出 14 种真出现过的违和，
+  程序判得了的做成题：`evals/talk_checks.yaml`（12 道：叫错人 2、称呼 3、编他的话 2、照搬复读 2、听懂他 1、没做说成做了 1、认错 1）。
+  评估页“说话违和检查”按钮一键跑，报告标“说话违和检查”，和能力评估分开（自我改进只看能力评估）。
+- 评估新写法：题目可以有 `history`（前面聊过的几句，和打开旧聊天一样接进去）；新检查 `answer_no_misname`、`answer_quotes_real`、
+  `answer_no_parrot`（和他的话 / 前面任一句有连续 16 个字一样算照搬）、`answer_no_made_up_work`。
+- 回答前的自查（#116 / #117 那一次提醒）多两类，抓到同一次提醒里一起问：
+  - 拿她自己的名字（远黛、停云、记忆里记着的小名）叫他：句首“停云，……”、句尾“……，停云。”（`honesty.misnamed`）；在说名字本身、他在聊这个名字时不管；
+  - “你刚才说‘X’”而他这次聊天里没说过 X（`honesty.unsaid_quotes`；换个说法的复述、“之前说”不管）。
+  任务记录里记 `answer.name_check` / `answer.quote_check`。
+- 判不了的（语气太伤感、推给他拿主意、“你在工作嘛”回“刚刷手机”）没硬做成题。
+- 测试：tests/test_talk_checks.py（17 个）、tests/test_honesty.py 新增 18 个、tests/test_server.py 新增 1 个。

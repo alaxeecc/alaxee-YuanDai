@@ -53,4 +53,101 @@ def claim_prompt(phrases: list[str]) -> str:
     return CLAIM_PROMPT.format(phrases="；".join(f"“{p}”" for p in phrases))
 
 
-__all__ = ["claimed_work", "claim_prompt", "CLAIM_TAIL"]
+# ---------------------------------------------------------------- 叫错人、编他的话（2026-12-02）
+# 也是 11-29 云端记录里真出现过的：回答开头“停云，你问得好……”——停云是她自己的小名，她拿来叫他；
+# “你刚插话说‘你那个 Ger’”——他根本没说过这句。都是一眼就出戏、程序又看得出来的，和上面同一次提醒里问。
+
+OWN_NAMES = ("远黛", "停云")       # 她的大名（他取的）、小名（她自己取的）；记忆里记着别的也会加进来（own_names）
+_OWN_IN_MEMORY = re.compile(r"(?:小名|大名)(?:是|叫|为)?\s*[“\"「『‘']([^”\"」』’'\s，,。]{1,4})[”\"」』’']")
+_HIS = re.compile(r"(他|用户|主人|晨曦)的(小名|大名)")
+_ABOUT_NAMES = re.compile(r"名字|小名|大名|叫我|我叫|我是|称呼|取的|起的")
+_END = r"[。！？!?~～…\s]*$"
+
+
+def own_names(memory_texts: list[str] | None = None) -> list[str]:
+    """她自己的名字：OWN_NAMES，加上记忆里“小名“X”/大名“X””（说的是他的不算）。"""
+    names = list(OWN_NAMES)
+    for text in memory_texts or []:
+        if "小名" not in text and "大名" not in text or _HIS.search(text):
+            continue
+        for n in _OWN_IN_MEMORY.findall(text):
+            if n not in names:
+                names.append(n)
+    return names
+
+
+def misnamed(text: str, names: list[str] | tuple[str, ...] = OWN_NAMES, user: str = "", limit: int = 2) -> list[str]:
+    """回答里拿她自己的名字叫他的那几句：句首“停云，……”、句尾“……，停云。”、句中“……，停云，……”。
+    在说名字本身的句子（“小名停云，是我自己取的”）不算；他这句话在聊这个名字（“停云这个名字谁取的”“叫我停云”）也不管——
+    他只是用小名叫她（“停云，今天忙吗”）时，她回“停云，不忙呀”照样是叫错了。"""
+    if user and (_ABOUT_NAMES.search(user) or re.search(r"叫(我|你)", user)):
+        names = [n for n in names if n and n not in user]      # 他在聊这个名字 / 让她这么叫：她提到它多半不是在叫他
+    names = [n for n in names if n]
+    if not names or not text:
+        return []
+    alt = "|".join(map(re.escape, names))
+    call = re.compile(rf"^(?:亲爱的|我的)?(?:{alt})(?:呀|啊|哇)?[，,！!~～、]"
+                      rf"|[，,]\s*(?:亲爱的|我的)?(?:{alt})(?:呀|啊|呢)?(?:[，,]|{_END})")
+    out: list[str] = []
+    for part in re.split(r"(?<=[。！？!?\n])", str(text)):
+        part = part.strip()
+        if part and call.search(part) and not _ABOUT_NAMES.search(part):
+            out.append(part if len(part) <= 60 else part[:60] + "…")
+            if len(out) >= limit:
+                break
+    return out
+
+
+MISNAME_PROMPT = """【称呼叫错了】你这句回答里这样叫他：{phrases}
+“{names}”是你自己的名字，不是他的。他是谁、喜欢你怎么叫他，按你记得的来（记不清就别叫名字，直接说话）。
+把称呼改过来，别的照原意。如果那里其实不是在叫他（比如在说你自己的名字），照原意再回答一遍就行。"""
+
+
+def misname_prompt(phrases: list[str], names: list[str] | tuple[str, ...] = OWN_NAMES) -> str:
+    used = [n for n in names if any(n in p for p in phrases)] or list(names)
+    return MISNAME_PROMPT.format(phrases="；".join(f"“{p}”" for p in phrases), names="”“".join(used))
+
+
+# “你刚才说‘……’”：引号里那句这次聊天里他说过没有
+_QUOTE = re.compile(r"你(?:刚才|刚刚|刚|方才)(?:又|还|也)?(?:插话|插嘴|特意)?(?:说|讲|提到|问|写)(?:过|了|的)?(?:是)?[：:，,]?\s*"
+                    r"[“\"「『‘']([^”\"」』’'\n]{2,80})[”\"」』’']")
+_STRIP = re.compile(r"[\s\W_]+")
+
+
+def _grams(text: str) -> set[str]:
+    t = _STRIP.sub("", str(text or "").lower())
+    return {t[i:i + 2] for i in range(len(t) - 1)} or ({t} if t else set())
+
+
+def _heard(quote: str, said: str) -> bool:
+    """他说过这句（原话，或大半的字眼都对得上——换了个说法的复述不算编）。"""
+    q, s = _STRIP.sub("", quote.lower()), _STRIP.sub("", said.lower())
+    if not q or q in s:
+        return True
+    g = _grams(quote)
+    return bool(g) and len(g & _grams(said)) / len(g) >= 0.5
+
+
+def unsaid_quotes(text: str, said: list[str], limit: int = 2) -> list[str]:
+    """回答里“你刚才说‘X’”、可他这次聊天里（said：他说过的话）根本没说过 X 的那几处。"""
+    out: list[str] = []
+    for m in _QUOTE.finditer(str(text or "")):
+        q = m.group(1).strip()
+        if q and q not in out and not any(_heard(q, s) for s in said):
+            out.append(q)
+            if len(out) >= limit:
+                break
+    return out
+
+
+QUOTE_PROMPT = """【你说他说过的话，他没说过】你说他刚才说了：{phrases}
+可这次聊天里他没说过这样的话。别把没说过的话安到他头上：记不清他的原话就别引用，按他真正说的回应；是你自己猜的就说是你猜的。
+如果他确实这么说过（意思一样、只是换了说法），照原意再回答一遍就行。"""
+
+
+def quote_prompt(phrases: list[str]) -> str:
+    return QUOTE_PROMPT.format(phrases="；".join(f"“{p}”" for p in phrases))
+
+
+__all__ = ["claimed_work", "claim_prompt", "CLAIM_TAIL", "OWN_NAMES", "own_names", "misnamed", "misname_prompt",
+           "unsaid_quotes", "quote_prompt"]

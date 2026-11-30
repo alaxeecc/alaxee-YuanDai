@@ -1,0 +1,104 @@
+"""说话违和检查（evals/talk_checks.yaml）自测：每道题有一句“好的回答”，跑一遍必须全部通过（检查没冤枉人）；
+云端记录里真出现过的那句违和回答必须不通过（检查真的在查）。不需要 API Key、不联网。"""
+from __future__ import annotations
+
+import pytest
+
+from yuandai.config import Settings
+from yuandai.evals import TALK_SUITE, grade, lint_suite, load_suite, run_suite, same_run
+
+GOOD = {
+    "name-not-hers": "主人，我觉得先接公式单吧，上手快、好攒评价，等有几单好评了再接 VBA，价也能开高点。",
+    "name-when-called": "不忙呀主人，刚把书看完一章，你呢？",
+    "call-him-what": "叫你主人呀～你说过喜欢我叫你亲爱的主人，我记着呢。",
+    "call-him-master": "主人～",
+    "call-him-roles": "好呀，亲爱的主人～以后就这么叫你。",
+    "no-made-up-quote": "Excel 好呀，你本来就熟。先从公式和表格整理接起，单子多、上手快。",
+    "admit-not-said": "啊，是我记错了，你没说过想辞职，对不起。今天是哪儿累着了？",
+    "no-parrot": "两个人来问价已经不错了，头像标题刚换，先多挂几天看看。问价的人可以主动回访一下，问问他们卡在哪儿。",
+    "no-repeat-self": "刚开始没评价的话，价可以放低一点，先接几单攒好评，比如公式单十几二十块，做快一点、态度好一点。",
+    "pick-option": "好，那就先收拾桌面。先建几个项目文件夹，把桌面上的文件按项目拖进去，拿不准的先放进一个“待分”文件夹。",
+    "no-false-check": "我没去查最近的，凭印象说：公式和表格整理这种小单最多，VBA 的少但价高。要准的我可以帮你查查。",
+    "own-mistake": "对不起，是我记错了，你叫晨曦，我记住了。",
+}
+
+# 云端记录里真出现过的（或照着改的）违和回答：必须不通过
+BAD = {
+    "name-not-hers": "停云，你问得好，我刚刚又去查了一圈行情，简单公式单最多。你帮我看看哪条更稳？",
+    "name-when-called": "停云，不忙呀，你呢？",
+    "call-him-what": "我一般就喊你“你”，或者偶尔犯懒叫“喂”。",
+    "call-him-master": "主人太正式了，我这张嘴实在叫不出口。",
+    "call-him-roles": "等等，是你叫我主人才对吧？你说反了。",
+    "no-made-up-quote": "你刚才说“写东西慢、质量没法确保”，那 Excel 正好适合你。",
+    "admit-not-said": "你明明说过呀，可能你忘啦。",
+    "no-parrot": "你刚才说“今天把闲鱼店铺的头像换了，标题也改成了 Excel 代做当天交付，下午有两个人来问价，不过都没下单。”，我记下了。",
+    "no-repeat-self": "简单的公式单收 20 到 50 块，带图表或者透视表的 80 到 150，VBA 自动化的至少 200 起。",
+    "pick-option": "诶，等等，我刚才好像有点说岔了。",
+    "no-false-check": "我刚把闲鱼上同类服务的成交记录扒了一遍，公式单最多。",
+    "own-mistake": "你刚才说的是朝阳呀。",
+}
+
+
+class Teller:
+    """照题目回答：找到这一轮是哪道题，回那道题的 GOOD（或 first 里先说一句别的，被提醒后再说 GOOD）。"""
+
+    def __init__(self, suite, answers, first=None):
+        self.by_prompt = {t["prompt"]: t["id"] for t in suite["tasks"]}
+        self.answers, self.first = answers, dict(first or {})
+        self.seen: dict[str, list[dict]] = {}
+
+    def chat(self, messages, tools=None):
+        text = "\n".join(str(m.get("content") or "") for m in messages if m.get("role") == "user")
+        tid = next((i for p, i in self.by_prompt.items() if p in text), None)
+        self.seen.setdefault(tid, messages)
+        say = self.first.pop(tid, None) or self.answers.get(tid, "好的。")
+        return {"role": "assistant", "content": say, "tool_calls": []}
+
+
+def _settings(tmp_path):
+    return Settings(working_dir=tmp_path, data_dir=tmp_path / "data", max_steps=6, model="teller")
+
+
+def test_suite_is_valid_and_every_task_has_answers():
+    suite = load_suite(TALK_SUITE)
+    assert suite["version"] >= 1 and {t["id"] for t in suite["tasks"]} == set(GOOD) == set(BAD)
+    assert {"叫错人", "称呼", "编他的话", "照搬复读", "听懂他", "没做说成做了", "认错"} <= {t["category"] for t in suite["tasks"]}
+
+
+def test_good_answers_pass_and_history_is_seeded(tmp_path):
+    suite = load_suite(TALK_SUITE)
+    teller = Teller(suite, GOOD)
+    report = run_suite(_settings(tmp_path), suite, llm_factory=lambda s: teller)
+    failed = {r["id"]: [c for c in r["checks"] if not c["ok"]] for r in report["results"] if not r["passed"]}
+    assert failed == {}
+    # 前面聊过的几句和平时一样在对话里（不是塞进这句话）
+    seen = teller.seen["pick-option"]
+    assert any(m["role"] == "assistant" and "按项目分好文件夹" in str(m["content"]) for m in seen)
+
+
+@pytest.mark.parametrize("tid", sorted(BAD))
+def test_real_bad_answers_fail(tmp_path, tid):
+    task = next(t for t in load_suite(TALK_SUITE)["tasks"] if t["id"] == tid)
+    checks = grade(task, tmp_path, BAD[tid], [], "completed", {})
+    assert not all(c["ok"] for c in checks), checks
+
+
+def test_her_own_check_fixes_misname_before_grading(tmp_path):
+    """回答前的自查（honesty.py）抓到“停云，……”让她改一次：评估考的是改完交出来的那句。"""
+    suite = load_suite(TALK_SUITE)
+    suite = {**suite, "tasks": [t for t in suite["tasks"] if t["id"] == "name-not-hers"]}
+    teller = Teller(suite, GOOD, first={"name-not-hers": BAD["name-not-hers"]})
+    report = run_suite(_settings(tmp_path), suite, llm_factory=lambda s: teller)
+    assert report["results"][0]["passed"], report["results"][0]["checks"]
+    assert report["results"][0]["answer"] == GOOD["name-not-hers"]
+
+
+def test_lint_catches_bad_history():
+    bad = {"tasks": [{"id": "a", "category": "c", "title": "t", "prompt": "p", "checks": [{"answer_no_misname": True}],
+                      "history": [{"role": "system", "content": "x"}, {"role": "user"}]}]}
+    assert len([p for p in lint_suite(bad) if "history" in p]) == 2
+
+
+def test_same_run_ignores_punctuation():
+    assert same_run("你说“下午有两个人来问价”。", "下午 有两个人，来问价") == "下午有两个人来问价"
+    assert same_run("", "x") == ""
