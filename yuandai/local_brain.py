@@ -731,8 +731,9 @@ def gpu_memory_raw() -> str:
         return ""
 
 
-def parse_gpu_memory(raw: str, own_pid: int | None = None) -> dict:
+def parse_gpu_memory(raw: str, own_pid: int | None = None, known: dict[int, str] | None = None) -> dict:
     """→ {"used_gb", "shared_gb"(整块卡), "own": {"gb", "shared_gb"}（她自己的模型）, "others": [{"name", "pid", "gb"}...]（大的在前）}。
+    known：她自己开的别的程序（例如本机朗读的 llama-server）{pid: 名字}：照这个名字列、标上 ours，不当成“别的程序开的模型”。
     只算独立显卡（她的模型在哪块卡上就是哪块；没开模型时取用得最多的那块）。认不出 = {}。"""
     try:
         data = json.loads(raw or "")
@@ -763,8 +764,10 @@ def parse_gpu_memory(raw: str, own_pid: int | None = None) -> dict:
     others = sorted(per.values(), key=lambda d: -d["ded"])
     out = {"used_gb": gb(sum(float(x.get("ded") or 0) for x in ad)) if ad else gb(sum(d["ded"] for d in per.values())),
            "shared_gb": gb(sum(float(x.get("sh") or 0) for x in ad)),
-           "others": [{"pid": d["pid"], "name": FRIENDLY.get(d["name"].lower(), d["name"] or f"进程 {d['pid']}"),
-                       "gb": gb(d["ded"])} for d in others if d["ded"] >= 0.15 * 1024 ** 3]}
+           "others": [{"pid": d["pid"], "gb": gb(d["ded"]),
+                       **({"name": known[d["pid"]], "ours": True} if known and d["pid"] in known else
+                          {"name": FRIENDLY.get(d["name"].lower(), d["name"] or f"进程 {d['pid']}")})}
+                      for d in others if d["ded"] >= 0.15 * 1024 ** 3]}
     if own:
         out["own"] = {"gb": gb(own["ded"]), "shared_gb": gb(own["sh"])}
     out["ram_top"] = [{"pid": int(x.get("pid") or 0),
@@ -1231,6 +1234,7 @@ class LocalBrain:
         self.glitches: list[dict] = []           # 聊天里发现的“把上一句又说一遍”
         self._pending_fix = ""                   # 等她说完这句再换的设置
         self.voice_reserve: Callable[[], int] | None = None   # 本机朗读要占多少显存（MiB；server 接上 local_tts）
+        self.voice_engine: Callable[[], tuple[int | None, str]] | None = None   # 本机朗读的引擎（进程号, 模型名）：体检时认出来
         self._voice_mib = 0                      # 这次开模型时给朗读留了多少
         self.selftest: dict = {}                 # 最近一次自检
         self.switched = ""                       # 上一个模型为什么用不了、换成了哪个（设置页看）
@@ -2858,7 +2862,15 @@ class LocalBrain:
         except Exception:  # noqa: BLE001
             raw = ""
         alive = self.proc is not None and self.proc.poll() is None
-        g = parse_gpu_memory(raw, getattr(self.proc, "pid", None) if alive else None)
+        known: dict[int, str] = {}
+        if self.voice_engine is not None:
+            try:
+                pid, name = self.voice_engine()
+                if pid:
+                    known[int(pid)] = f"她的声音（本机朗读 {name}）" if name else "她的声音（本机朗读）"
+            except Exception:  # noqa: BLE001
+                pass
+        g = parse_gpu_memory(raw, getattr(self.proc, "pid", None) if alive else None, known)
         if not g:
             return {}
         g["at"] = time.time()
@@ -3004,7 +3016,10 @@ class LocalBrain:
         """速度体检的结论（大白话，设置页和“医生”看）：{"found": [发现了什么], "todo": [他能做的]}。"""
         found, todo = [], []
         g, v = self.gpu_mem or {}, self.vram or {}
-        others = g.get("others") or []
+        ours = [o for o in (g.get("others") or []) if o.get("ours")]
+        others = [o for o in (g.get("others") or []) if not o.get("ours")]
+        for o in ours:                        # 她自己开的朗读引擎：不是“别的程序”，关不关由他选的声音决定
+            found.append(f"{o['name']} 占着显存 {o['gb']:g} GB：这是她自己的，选了本机朗读就一直开着，说话才接得快")
         if others:
             total = round(sum(o["gb"] for o in others), 1)
             found.append(f"别的程序占着显存约 {total:g} GB：" + "、".join(f"{o['name']} {o['gb']:g} GB" for o in others[:5]))
@@ -3037,6 +3052,11 @@ class LocalBrain:
             if b["ratio"] >= BASELINE_OK:
                 found.append(f"显卡本身正常：放得进显卡的 {b['name']} 每秒 {b['write']:.0f} 字（该有约 {b['ideal']:.0f}）")
                 p = self.placement or {}
+                if float(p.get("cpu_gb") or 0) >= 1 and ours:
+                    big = max(ours, key=lambda o: o["gb"])
+                    todo.append(f"{big['name']}占着 {big['gb']:g} GB 显存，大模型就少放这么多进显卡。"
+                                + ("换成 Qwen3-TTS 的声音（例如“悄悄”）只占约 2.3 GB，能多放约 2 GB 进显卡；" if "VoxCPM2" in big["name"] else "")
+                                + "不用本机朗读（改用 Edge 朗读，不占显存）能全部让给大脑。在“设置 → 语音”里换，她会自己重新试")
                 if float(p.get("cpu_gb") or 0) >= 1 and others:
                     todo.append(f"大模型有 {p['cpu_gb']:g} GB 放不进显卡、只能用 CPU 算，这是慢的主要原因；"
                                 f"上面那些程序不用时关掉（浏览器可以关掉“硬件加速”），她会自己发现显存多了、重新试")

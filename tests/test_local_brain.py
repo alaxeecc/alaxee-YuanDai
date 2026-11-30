@@ -1769,6 +1769,28 @@ def test_a_model_pushed_out_of_vram_is_noticed_and_restarted_with_more_room(env)
     assert b.spill_gb() == 0 and "没有被挤出去" in " ".join(b.checkup()["found"])
 
 
+def test_her_own_voice_engine_is_not_called_someone_elses_model(env):
+    """#110：体检把她自己的本机朗读（VoxCPM2 的 llama-server，约 4.5 GB）列成“llama.cpp（别的程序开的模型）”、还让他关掉。"""
+    g = lb.parse_gpu_memory(gpu_json(7.9, [("llama-server", 4.53), ("dwm", 2.07)]), 4242, {100: "她的声音（本机朗读 VoxCPM2）"})
+    assert g["others"][0] == {"pid": 100, "gb": 4.53, "name": "她的声音（本机朗读 VoxCPM2）", "ours": True}
+    assert g["others"][1]["name"] == "Windows 桌面显示" and "ours" not in g["others"][1]
+    b, h, popen = make(env, popen=LogPopen())
+    b.tick()
+    b.voice_engine = lambda: (100, "VoxCPM2")
+    b.gpu_mem_fn = lambda: gpu_json(7.9, [("llama-server", 4.53), ("dwm", 2.07), ("msedge", 1.23)])
+    b.gpu_check()
+    b.placement = {**(b.placement or {}), "cpu_gb": 7.73}
+    b._state["baseline"] = {"ratio": 1.0, "name": "small.gguf", "write": 34.0, "ideal": 33.0}
+    up = b.checkup()
+    found, todo = " ".join(up["found"]), " ".join(up["todo"])
+    assert "别的程序开的模型" not in found and "她的声音（本机朗读 VoxCPM2） 占着显存 4.53 GB" in found
+    assert "别的程序占着显存约 3.3 GB：Windows 桌面显示 2.07 GB、Edge 浏览器 1.23 GB" in found      # 不算她自己的
+    assert "Qwen3-TTS" in todo and "Edge 朗读" in todo and "上面那些程序不用时关掉" in todo
+    b.voice_engine = lambda: (None, "")                                   # 没开本机朗读：照旧
+    b.gpu_check()
+    assert "llama.cpp（别的程序开的模型） 4.53 GB" in " ".join(b.checkup()["found"])
+
+
 class VkPopen(LogPopen):
     def __call__(self, cmd, stdout=None, **kw):
         if stdout is not None:
