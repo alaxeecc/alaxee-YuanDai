@@ -15,7 +15,10 @@
   先排它（最早截止的先做），一次做 LONG_SESSION_MINUTES，下次来不晚于截止前 LAST_CALL_HOURS；规矩里要她只接来得及的单。
 - 算账（“可以花钱但要看回报”）：模型的花费按用途“自己的项目：名字”记在用量账本里，每个项目每月有预算（默认 DEFAULT_BUDGET 美元），
   全部项目合计不超过 TOTAL_BUDGET；花到预算就停下来问他要不要加。花真钱（买东西、开会员、付推广费）她做不了，只能用 venture_ask 问他，
-  说清花多少、预计多久回本。做了 REVIEW_DAYS 天还没收入，就得认真想换方向还是停；GIVE_UP_DAYS 天还没收入自动停下并告诉他。
+  说清花多少、预计多久回本。止损跟着路子走（阶段 1 第 4 项）：每条路子在 money/routes.yaml 里写 stop_days（快的两周，
+  Adobe 这种审核慢的长一些），她自己开的项目按 GIVE_UP_DAYS。天数只算她真动手做的日子（work_days，写了 venture_log 的那天），
+  等他注册/回复、暂停、电脑关着都不算——卡在他那儿不该算成路子不行。做到止损天数的 REVIEW_SHARE 还没收入，就得认真想换方向还是停；
+  到止损天数还没收入自动停下并告诉他。他说“继续”，再给 EXTEND_SHARE 那么多天（至少 MIN_EXTEND_DAYS）。
 - 只在这几种时候找他（他选的“只在赚到钱或需要我时”）：记下真实到账的收入；需要他做事（用他的身份注册/实名/收款、花真钱、拿不准能不能发的）；
   调研项目选好了方向（2026-12-01：她开调研时会说“找到方向告诉你”，以前调研完不吭声，这句话就落空了）；项目停了或换方向。
   通过“到点说”（reminders.py，by=VENTURE）开口：窗口关着也会弹通知；半夜不打扰，等到早上。
@@ -47,8 +50,11 @@ DEADLINE_KEEP_HOURS = 24   # 过了交稿时间这么久她还没清：程序清
 MIN_NEXT_HOURS = 0.25      # 两次之间最短隔多久
 MAX_NEXT_HOURS = 7 * 24    # 最长隔多久
 RETRY_HOURS = 0.5          # 这次没写日志（被打断、出错）：隔多久再来
-REVIEW_DAYS = 14           # 做了这么多天还没收入：必须认真想换方向还是停
-GIVE_UP_DAYS = 30          # 这么多天还没收入：自动停下，告诉他
+GIVE_UP_DAYS = 30          # 她自己开的项目（不是开发者路子）的止损天数；开发者路子用 routes.yaml 的 stop_days
+REVIEW_SHARE = 0.6         # 做到止损天数的这么多还没收入：必须认真想换方向还是停
+EXTEND_SHARE = 0.5         # 止损停了、他说“继续”：再给原来止损天数的这么多
+MIN_EXTEND_DAYS = 7
+KEEP_WORK_DAYS = 400       # 记最近多少个动手的日子
 PAST_SHOW = 5              # 每次给她看以前几个结束了的项目（结果和原因：从做过的事里学）
 KEEP_LOG = 60              # 日志留最近几条
 SHOW_LOG = 8               # 每次给她看最近几条
@@ -110,7 +116,7 @@ DEVELOPER = "开发者找的路子"
 
 
 def load_routes(path: Path | None = None) -> list[dict]:
-    """读 money/routes.yaml：[{id, title, goal, plan, budget, priority}]；读不了、写错了的跳过。"""
+    """读 money/routes.yaml：[{id, title, goal, plan, budget, priority, stop_days}]；读不了、写错了的跳过。"""
     path = ROUTES_FILE if path is None else path
     if path is None:
         return []
@@ -185,6 +191,39 @@ def parse_when(text: str, now: float) -> float | None:
         return at
     except (OverflowError, ValueError):
         return None
+
+
+def _day(t: float) -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(t))
+
+
+def work_days(v: dict) -> int:
+    """她真动手做这个项目的日子有几天（写了 venture_log 的日子；程序自动记的不算）。
+    老项目没有 work_days：从还留着的日志里补。"""
+    days = set(v.get("work_days") or [])
+    days.update(_day(x["t"]) for x in v.get("log") or [] if not x.get("auto"))
+    return len(days)
+
+
+def stop_days(v: dict) -> int:
+    """这个项目做到第几个动手日还没收入就止损：路子自己的 stop_days（没有就 GIVE_UP_DAYS），加上他说“继续”给的天数。"""
+    try:
+        base = int(v.get("stop_days") or GIVE_UP_DAYS)
+    except (TypeError, ValueError):
+        base = GIVE_UP_DAYS
+    return max(1, base) + int(v.get("stop_extra") or 0)
+
+
+def review_days(v: dict) -> int:
+    return max(1, round(stop_days(v) * REVIEW_SHARE))
+
+
+def _route_stop_days(r: dict) -> int | None:
+    try:
+        d = int(r.get("stop_days"))
+    except (TypeError, ValueError):
+        return None
+    return d if d > 0 else None
 
 
 def _his_minutes(n: dict, now: float) -> float:
@@ -381,6 +420,7 @@ class Ventures:
         routes = load_routes() if routes is None else routes
         routes = sorted(routes, key=_route_priority)
         rank = {str(r["id"]).strip(): _route_priority(r) for r in routes}
+        stops = {str(r["id"]).strip(): _route_stop_days(r) for r in routes}
         with self._lock:
             try:
                 seen = set(json.loads(self.seeded_path.read_text(encoding="utf-8")))
@@ -388,10 +428,13 @@ class Ventures:
                 seen = set()
             new = [r for r in routes if str(r["id"]).strip() not in seen]
             started: list[str] = []
-            for v in self.all():                    # 开发者改了先后：已经开了的项目也跟着改
+            for v in self.all():                    # 开发者改了先后、止损天数：已经开了的项目也跟着改
                 p = rank.get(_route_id(v))
                 if p is not None and v.get("priority") != p:
                     self._edit(v["id"], lambda x, p=p: x.update(priority=p))
+                d = stops.get(_route_id(v))
+                if d is not None and v.get("stop_days") != d:
+                    self._edit(v["id"], lambda x, d=d: x.update(stop_days=d))
             if new:
                 why = "开发者给了新的赚钱路子，先集中做那几条；这个还没收入，先暂停（他说“继续那个项目”就接着做）"
                 for v in self.all():
@@ -411,7 +454,7 @@ class Ventures:
                                       origin=f"{DEVELOPER}（{rid}）", limit=False)
                 if v is None:
                     continue
-                self._edit(v["id"], lambda x, p=rank[rid]: x.update(priority=p))
+                self._edit(v["id"], lambda x, p=rank[rid], d=stops[rid]: x.update(priority=p, **({"stop_days": d} if d else {})))
                 if full:
                     self._edit(v["id"], lambda x: x.update(status=PAUSED, paused_why="排队：等手上的项目空出名额",
                                                            queued=True))
@@ -535,12 +578,19 @@ class Ventures:
         for v in self.all():
             if v["status"] not in ACTIVE or v.get("kind") == RESEARCH:
                 continue
-            days = (now - float(v["created_at"])) / 86400
-            if days >= GIVE_UP_DAYS and not self.totals(v)["income"]:
-                self._edit(v["id"], lambda x: x.update(status=STOPPED, ended_at=round(now, 1),
-                                                       end_why=f"做了 {int(days)} 天一直没有收入"))
-                self._tell(v, f"项目「{v['title']}」做了 {int(days)} 天一直没赚到钱，先停了",
-                           "做过的东西都还在项目文件夹里；想接着试可以跟她说“继续做那个项目”。")
+            days, limit = work_days(v), stop_days(v)
+            if days >= limit and not self.totals(v)["income"]:
+                cost = self.month_cost(v)
+                self._edit(v["id"], lambda x: x.update(status=STOPPED, ended_at=round(now, 1), stopped_for="no_income",
+                                                       end_why=f"动手做了 {days} 天（止损线 {limit} 天）一直没有收入"))
+                self._tell(v, f"项目「{v['title']}」动手做了 {days} 天一直没赚到钱，到了止损线，先停了",
+                           f"这个月这条花了模型费 ${cost:.2f}。做过的东西都还在项目文件夹里；"
+                           f"想再给它一段时间可以跟她说“继续做那个项目”（再给 {self._extend(v)} 天）。")
+
+    @staticmethod
+    def _extend(v: dict) -> int:
+        base = stop_days(v) - int(v.get("stop_extra") or 0)
+        return max(MIN_EXTEND_DAYS, round(base * EXTEND_SHARE))
 
     # ---------- 她做事时用的 ----------
     def log(self, vid: str, summary: str, next_step: str = "", next_in_hours=None, files: str = "",
@@ -574,6 +624,8 @@ class Ventures:
             v["log"] = (v.get("log") or []) + [{"t": round(now, 1), "summary": summary, "next": str(next_step or "")[:500],
                                                "files": str(files or "")[:300], **({"auto": True} if auto else {})}]
             v["log"] = v["log"][-KEEP_LOG:]
+            if not auto:
+                v["work_days"] = sorted(set(v.get("work_days") or []) | {_day(now)})[-KEEP_WORK_DAYS:]
             v["next_at"] = round(_cap_next(v, now + hours * 3600, now), 1)
             v["logged"] = True
         v, _ = self._edit(vid, do)
@@ -711,6 +763,7 @@ class Ventures:
                 "model_month": round(model, 4), "budget": float(v.get("budget") or DEFAULT_BUDGET),
                 "his_minutes_month": round(his_month, 1), "his_minutes_total": round(his_all, 1),
                 "priority": v.get("priority"),
+                "work_days": work_days(v), "stop_days": stop_days(v) if v.get("kind") != RESEARCH else None,
             })
         rows.sort(key=lambda r: (order.get(r["status"], 3), self._priority(r), r["id"]))
         model_cny = sums["model"] * USD_CNY
@@ -782,8 +835,12 @@ class Ventures:
             return f"「{v['title']}」暂停了。"
         if action == "resume":
             def do(x):
+                if work_days(x) >= stop_days(x) and not self.totals(x)["income"]:
+                    # 到了止损线他还说继续：再给一段（不然下一轮又自动停）
+                    x["stop_extra"] = work_days(x) - (stop_days(x) - int(x.get("stop_extra") or 0)) + self._extend(x)
                 x.update(status=RUNNING, next_at=round(now, 1))
                 x.pop("paused_why", None)
+                x.pop("stopped_for", None)
                 if budget not in (None, ""):
                     try:
                         x["budget"] = max(0.2, min(float(budget), TOTAL_BUDGET))
@@ -878,10 +935,13 @@ class Ventures:
         lines += ["", "## 账",
                   f"这个月模型花费 ${t['model']:.2f}（预算 ${float(v['budget']):g}，所有项目合计不超过 ${TOTAL_BUDGET:g}）；"
                   f"收入 {t['income']:g} 元，真钱支出 {t['expense']:g} 元。"]
-        if days >= REVIEW_DAYS and not t["income"] and v.get("kind") != RESEARCH:
-            lines.append(f"已经做了 {days} 天还没有收入：这次先认真想清楚，是这个方向不行（换方向用 start_venture 开新的，"
-                         f"再 venture_finish(pivot)）、该停（venture_finish(stop)），还是有明确理由再试一段（写进日志）。"
-                         f"做到第 {GIVE_UP_DAYS} 天还没收入会自动停下。")
+        if v.get("kind") != RESEARCH and not t["income"]:
+            worked, limit = work_days(v), stop_days(v)
+            lines.append(f"止损：这条动手做了 {worked} 天（只算你写了日志的日子，等他的日子不算），"
+                         f"做到第 {limit} 天还没收入会自动停下。")
+            if worked >= review_days(v):
+                lines.append("快到止损线了还没有收入：这次先认真想清楚，是这个方向不行（换方向用 start_venture 开新的，"
+                             "再 venture_finish(pivot)）、该停（venture_finish(stop)），还是离第一笔钱只差一步（写进日志，说清差哪一步）。")
         log = (v.get("log") or [])[-SHOW_LOG:]
         lines += ["", "## 最近做了什么（最新的在最后）"]
         lines += [f"- {day_label(x['t'], with_time=True)}：{x['summary']}" + (f"（产出：{x['files']}）" if x.get("files") else "")

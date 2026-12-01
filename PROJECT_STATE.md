@@ -1777,3 +1777,16 @@ PLAN 的衡量办法（真实收入、模型花费、他的时间）原来散在
 **他花的时间怎么算**（`ventures._his_minutes`）：他点“现在去做”时记 `opened_at`（`Ventures.need_opened`，点几次按第一次），点“做好了 / 回复她”时记 `his_minutes` = 两者之差，最少 0.5、最多 `HIS_MAX_MINUTES` 30 分钟（忘了点的不算成几个小时）；没点“现在去做”的按她估的分钟数，没估算 1 分钟。她在聊天里用 `venture_control answer` 记下的回复也一样算。
 
 接口：`GET /api/ventures/board`（`Ventures.board()` 加 `running` / `running_id`；`AppState.venture_now` 是正在做的项目）。测试：`test_board_shows_progress_waits_income_cost_and_his_minutes`，交接那条测试末尾也查了面板。
+
+## 2026-12-03 · 止损跟着路子走（阶段 1 第 4 项）
+
+原来所有项目统一“创建 30 天还没收入自动停”，两个毛病：快的路子要白耗一个月；卡在他那儿（等注册、等回复）的日子也算进去，等于把他没空算成路子不行。
+
+- `money/routes.yaml` 每条路子加 `stop_days`：云译客、夸克、CS2 模拟单 14 天；千图网、Fiverr 21 天；Apify 28 天（要等人搜到、按月结）；Adobe 35 天（审核慢）。她自己开的项目还是 `GIVE_UP_DAYS` 30。开发者改了天数，已经开了的项目下次启动跟着改（和 priority 一样）。
+- **天数只算她动手做的日子**：项目记 `work_days`（写了 venture_log 的日期，一天写几次算一天，程序自动记的不算）；老项目从还留着的日志补。等他、暂停、电脑关着都不算。
+- 做到止损天数的 60%（`REVIEW_SHARE`）还没收入，给她看的提示里要她认真想换方向、停，还是离第一笔钱只差一步；每次都告诉她“动手做了 N 天，第 M 天自动停”。
+- 到了止损线还没收入：自动停下，告诉他这条这个月花了多少模型费，说“继续”可以再给一半天数（至少 7 天，`stop_extra`），不会下一轮又停。
+- 钱的止损还是每条路子的月预算（routes.yaml 的 `budget`，现在都是 $1）：花到就停下问他。
+- 赚钱面板每行加“止损：做了 N / M 天”，过了 60% 标黄。
+
+测试：`test_no_income_for_too_long`（改写：日历天不算、一天多次算一天、继续再给一半）、`test_route_stop_days_follow_routes_yaml`。
