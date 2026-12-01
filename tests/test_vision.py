@@ -172,3 +172,23 @@ def test_vision_route_is_saved_and_used(env):
     info = c.get("/api/routing").json()
     assert info["roles"]["vision"]["enabled"] and info["roles"]["vision"]["model"] == "glm-vision-test"
     assert st.vision is not None and st.agent.looker is not None and st.agent.looker.has_vision_model()
+
+
+def test_big_screenshots_are_shrunk_before_looking():
+    """12-02 云端：整个桌面 3280x3040 的截图送去看，模型 135 秒没看完。按总像素缩小；窄长的小截图不动。"""
+    import io
+    from PIL import Image
+    from yuandai.vision import LOOK_MAX_PIXELS, shrink
+
+    def png(w, h):
+        out = io.BytesIO()
+        Image.new("RGB", (w, h), (200, 30, 90)).save(out, format="PNG")
+        return out.getvalue()
+
+    big = png(3280, 3040)
+    data, ext = shrink(big, "png")
+    w, h = Image.open(io.BytesIO(data)).size
+    assert ext == "png" and w * h <= LOOK_MAX_PIXELS and abs(w / h - 3280 / 3040) < 0.01
+    bar = png(2560, 140)
+    assert shrink(bar, "png") == (bar, "png")
+    assert shrink(b"not an image", "jpg") == (b"not an image", "jpg")
