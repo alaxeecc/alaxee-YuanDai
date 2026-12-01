@@ -1816,7 +1816,7 @@ function renderCatalog(c) {
       }
       card.append(box);
     }
-    if (it.conflict) card.append(el("p", "hint err", "mcp.json 里已经有一个同名的服务（你自己加的），这一项没有覆盖它"));
+    if (it.conflict) card.append(el("p", "hint err", "mcp.json 里已经有一个同名的服务（不是这里加的：你或她自己写的），这一项没有覆盖它"));
     const foot = el("div", "cat-foot");
     foot.append(el("small", "hint", it.source));
     if (it.blocked && (!it.added || it.type === "skill")) {
