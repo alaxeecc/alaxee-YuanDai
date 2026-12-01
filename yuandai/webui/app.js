@@ -2761,8 +2761,8 @@ async function checkUpdates(fetchNew = false) {
   catch (e) { if (fetchNew) toast(e.message, true); }
 }
 // 12-02：以前每次窗口拿到焦点都查一次——Windows 上 git 弹黑框抢走焦点、黑框关掉焦点回来又查，弹了几百个。
-// 现在打开时查一次，之后半小时看一次（只读后台记下的结果，后台自己隔 6 小时 fetch）
-setInterval(() => checkUpdates(), 30 * 60 * 1000);
+// 现在打开时查一次，之后 10 分钟看一次（只读后台记下的结果，后台自己隔半小时 fetch）
+setInterval(() => checkUpdates(), 10 * 60 * 1000);
 $("#update-close").addEventListener("click", async () => {
   try { const r = await api("/api/updates"); updateDismissed = r.news && r.news.length ? r.news[0].sha : ""; } catch (_) { /* */ }
   $("#update-banner").hidden = true;
@@ -2777,18 +2777,21 @@ $("#update-apply").addEventListener("click", async () => {
   btn.disabled = true; btn.textContent = "正在更新…";
   try {
     const r = await postYd("/api/updates/apply");
+    // 12-02 他说“每次都更新两次”：以前更新完还要再点一次“立即重启”。现在更新好了直接重启（她正在回答就等一下再点）
+    if (r.restart && await restartNow(btn, "更新好了，正在重启…")) return;
     toast(r.message || "更新好了");
     $("#update-banner").hidden = true;
-    staleDismissed = false; checkStale();          // 程序文件变了：顶上会出“立即重启”
+    staleDismissed = false; checkStale();          // 自己重启不了：顶上会出“立即重启”
     checkUpdates();
-  } catch (e) { toast(e.message, true); } finally { btn.disabled = false; btn.textContent = "更新"; }
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false; btn.textContent = "更新";
 });
 
 $("#stale-close").addEventListener("click", () => { staleDismissed = true; $("#stale-banner").hidden = true; });
 
-$("#stale-restart").addEventListener("click", async () => {
-  const btn = $("#stale-restart");
-  btn.disabled = true; btn.textContent = "正在重启…";
+// 重启远黛、等新版本起来再刷新页面。重启不了（不是双击启动的、她正在回答）返回 false
+async function restartNow(btn, label) {
+  btn.disabled = true; btn.textContent = label || "正在重启…";
   try {
     const r = await fetch("/api/restart", { method: "POST", headers: { "X-Yuandai": "1" } });
     if (!r.ok) {
@@ -2796,9 +2799,14 @@ $("#stale-restart").addEventListener("click", async () => {
       throw new Error(d.detail || `重启失败（${r.status}）`);
     }
   } catch (e) {
-    toast(e.message, true); btn.disabled = false; btn.textContent = "立即重启远黛"; return;
+    toast(e.message, true); return false;
   }
   await waitForRestart(btn);
+  return true;
+}
+$("#stale-restart").addEventListener("click", async () => {
+  const btn = $("#stale-restart");
+  if (!await restartNow(btn)) { btn.disabled = false; btn.textContent = "立即重启远黛"; }
 });
 
 // 等新版本起来再刷新页面（第一次需要安装新组件时可能要一两分钟）
