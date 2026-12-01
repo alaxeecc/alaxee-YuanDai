@@ -32,6 +32,7 @@ MAX_ITEMS = 20
 MAX_CHARS = 200
 
 TOOL_NAME = "update_plan"
+NOTE_TOOL = "task_note"
 
 # 第几次用完全一样的参数调用同一个工具时提醒；连续几次失败时提醒；还剩几轮时提醒
 REPEAT_AT = 3
@@ -174,6 +175,30 @@ def register_plan_tool(registry: ToolRegistry, get_plan) -> None:
         read_only=True,       # 只改内存里的计划：中断后重做没有副作用
         bookkeeping=True,     # 不改用户的文件，不需要检查员复核
     ))
+    # 任务笔记（2026-12-03，分段做，context.py）：长任务较早的步骤会收成每步一行的摘要、原始结果不再发给模型，
+    # 以后要用的东西她先记下来——收的时候笔记原文保留。笔记就在任务记录里（这次调用的参数），不另外存。
+    registry.register(Tool(
+        name=NOTE_TOOL,
+        description=(
+            "长任务的笔记：查到以后还要用的东西（网址、数字、名单、结论、试过不行的办法、做到哪了）记一句。"
+            "做得久了，较早的步骤只剩一行摘要、原始结果不再给你看，但这里记的会原样留着。一次记一条，400 字以内；"
+            "简单任务不用记。账号密码验证码不要记。"
+        ),
+        parameters={"type": "object", "properties": {
+            "text": {"type": "string", "description": "要记下的内容"}}, "required": ["text"]},
+        fn=_note,
+        read_only=True,
+        bookkeeping=True,
+    ))
+
+
+def _note(text: str = "") -> str:
+    text = " ".join(str(text or "").split())
+    if not text:
+        return "错误：text 写要记下的内容"
+    if len(text) > 400:
+        return f"错误：一条笔记 400 字以内（现在 {len(text)} 字），分几条记"
+    return "记下了。以后较早的步骤收成摘要时，这条会原样留着。"
 
 
 @dataclass
