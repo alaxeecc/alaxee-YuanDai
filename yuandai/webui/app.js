@@ -2746,10 +2746,11 @@ async function postYd(path) {
 }
 function renderUpdates(r) {
   const st = $("#update-state");
-  if (!r.ok) { st.textContent = r.why || ""; $("#update-banner").hidden = true; return; }
+  if (!r.ok) { st.textContent = r.why || ""; $("#update-banner").hidden = true; $("#update-now").hidden = true; return; }
   const when = r.checked ? `（${new Date(r.checked * 1000).toLocaleString()} 查过）` : "（这次打开还没查过）";
   st.textContent = `现在是 ${r.version}` + (r.behind ? `，有新版本：${r.behind} 个改进` : "，没有更新的版本") + when
     + (r.hers ? `；她自己改过、你同意了的 ${r.hers} 处更新时会保留` : "") + (r.error ? `。${r.error}` : "");
+  $("#update-now").hidden = !(r.behind > 0);
   const key = r.news && r.news.length ? r.news[0].sha : "";
   const show = r.behind > 0 && key !== updateDismissed;
   $("#update-banner").hidden = !show;
@@ -2774,8 +2775,9 @@ $("#update-check").addEventListener("click", async () => {
   btn.disabled = true; btn.textContent = "正在检查…";
   try { await checkUpdates(true); } finally { btn.disabled = false; btn.textContent = "检查更新"; }
 });
-$("#update-apply").addEventListener("click", async () => {
-  const btn = $("#update-apply");
+// 一键更新：顶上的提示条和设置最上面的“一键更新”是同一个
+async function applyUpdate(btn) {
+  const label = btn.textContent;
   btn.disabled = true; btn.textContent = "正在更新…";
   try {
     const r = await postYd("/api/updates/apply");
@@ -2786,8 +2788,10 @@ $("#update-apply").addEventListener("click", async () => {
     staleDismissed = false; checkStale();          // 自己重启不了：顶上会出“立即重启”
     checkUpdates();
   } catch (e) { toast(e.message, true); }
-  btn.disabled = false; btn.textContent = "更新";
-});
+  btn.disabled = false; btn.textContent = label;
+}
+$("#update-apply").addEventListener("click", () => applyUpdate($("#update-apply")));
+$("#update-now").addEventListener("click", () => applyUpdate($("#update-now")));
 
 $("#stale-close").addEventListener("click", () => { staleDismissed = true; $("#stale-banner").hidden = true; });
 
