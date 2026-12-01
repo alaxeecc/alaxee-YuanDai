@@ -333,3 +333,31 @@ def test_stall_setting_is_how_long_silence_counts_as_stuck(settings):
     assert agent.model_deadline() == 1500
     settings.stall_timeout = 10                                          # 太短：至少 3 分钟
     assert agent.model_deadline() == 180
+
+
+def test_repair_prompt_is_not_from_him_and_lists_what_she_already_scheduled(settings):
+    """12-01 云端：检查员判没做好，她改完的回答开头“你说得对，我跳过了…”（他没说过）；刚才那版里给他的二维码没了；
+    那版用 promise_later 定的“14:50 回来看登录”还挂着，新回答却换了方向。修正提示要说清这些。"""
+    llm = MockLLM([call("write_file", {"path": "qr.txt", "content": "二维码"}),
+                   call("promise_later", {"what": "回来看他扫码登录了没有", "in_minutes": 30}, "c2"),
+                   call("set_reminder", {"what": "提醒他扫码", "in_minutes": 60}, "c3"),
+                   call("cancel_reminder", {"id": "r1"}, "c4"),
+                   answer("二维码给你，扫一下，两点五十我回来看登录成没成。"), FAIL,
+                   answer("这条路缺的是流量，你手上有能发内容的号吗？"), PASS])
+    agent = make_agent(settings, llm)
+    r = agent.chat("方案能不能走通？")
+    assert r.ok and r.answer.startswith("这条路缺的是流量")
+    note = next(m["content"] for m in reversed(llm.calls[-2]) if m["role"] == "user")
+    assert note.startswith("（这条不是他发的") and "他没说过" in note and "替换掉它" in note
+    assert "二维码" in note                                                   # 刚才那版里他还需要的要照样写上
+    assert "[l1] " in note and "cancel_later" in note                          # 挂着的那件：还打算就说到，不打算就取消
+    assert "[r1]" not in note                                                  # 已经取消了的不列
+
+
+def test_repair_prompt_without_anything_scheduled_has_no_list(settings):
+    llm = MockLLM([call("write_file", {"path": "a.txt", "content": "第一段"}),
+                   answer("写好了"), FAIL, answer("两段都写了"), PASS])
+    agent = make_agent(settings, llm)
+    agent.chat("写两段")
+    note = next(m["content"] for m in reversed(llm.calls[-2]) if m["role"] == "user")
+    assert "少了第二段" in note and "这个任务里你已经定了" not in note
