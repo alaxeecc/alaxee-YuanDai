@@ -241,6 +241,10 @@ class AppState:
         # 交接：他点了“现在去做”，正在她的浏览器里注册/登录/收验证码。这段时间她的项目、自动看价都不碰浏览器，
         # 他点“做好了”（或者过了 HANDOFF_MAX 秒）才放开
         self.handoff_until = 0.0
+        self._handoff_chat_at = 0.0              # 交接是她在聊天里发起的（show_him_page）：他下一句话就算弄好了
+        # 她的浏览器平时不开窗口（--headless）；交接时临时开着窗口重开，这里记着原来那段配置，弄好、闲下来再换回去
+        self._browser_hidden_spec: dict | None = None
+        self._browser_shown_at = 0.0
         self._venture_checked = 0.0
         self.venture_last: dict = {}
         self.venture_now = ""                    # 正在做的项目编号（赚钱面板上标“正在做”）
@@ -395,6 +399,9 @@ class AppState:
         ue_py = ue_body.python_tool(lambda: self.settings,
                                     lambda: self.avatar_settings(cfg.read_local_settings(self.local_path)))
         self.agent.tools.add_provider(lambda: [ue_py] if self.face_sender is not None else [])
+        # 要他亲自登录、输验证码时把她的浏览器窗口显示给他（她的浏览器平时不开窗口）
+        show_page = self._show_page_tool()
+        self.agent.tools.add_provider(lambda: [show_page] if self._browser()[1] else [])
         self.background = llms["background"]
         self.vision = llms.get("vision")
         # 看图（vision.py）：设了“看图”就用它，没设就试日常模型
@@ -843,7 +850,7 @@ class AppState:
         return {"life": self.think_once(), "share": self.share_once(), "review": self.review_once(),
                 "jobs": self.jobs_once(), "core": self.core_once(), "reminders": self.reminders_once(),
                 "later": self.later_once(), "ventures": self.ventures_once(), "flipwatch": self.flipwatch_once(),
-                "repair": self.repair_once(),
+                "repair": self.repair_once(), "browser": self.browser_once(),
                 "updates": self.updates_once()}
 
     def updates_once(self) -> dict:
@@ -1037,8 +1044,49 @@ class AppState:
             return False
         return any(t > since and not str(p).startswith(PURPOSE_PREFIX) for t, p in list(recent.get(name) or ()))
 
+    BROWSER_HIDE_AFTER = 3 * 60   # 交接完、她的浏览器又闲了这么久：窗口收回后台
+
     def handing_off(self) -> bool:
+        heard = float(getattr(self.sharer, "last_user_at", 0) or 0)
+        if self._handoff_chat_at and heard > self._handoff_chat_at:     # 她在聊天里请他弄的：他回话了就算弄好了
+            self.handoff_until, self._handoff_chat_at = 0.0, 0.0
         return time.time() < self.handoff_until
+
+    def show_browser(self) -> str:
+        """她的浏览器平时不开窗口；要他亲自登录、输验证码时，用同一个资料夹开着窗口重开（登录都在）。
+        已经开着窗口返回 ""；没开成返回原因（并换回原来的）。"""
+        from .mcp_client import headless, with_window
+        mcp, name = self._browser()
+        state = (getattr(mcp, "servers", None) or {}).get(name) if mcp is not None else None
+        if state is None:
+            return "她的浏览器还没装好"
+        self._browser_shown_at = time.time()
+        if not headless(state.spec):
+            return ""
+        hidden = state.spec
+        if not mcp.relaunch(name, with_window(hidden)):
+            why = state.error or "重开没成功"
+            mcp.relaunch(name, hidden)
+            return f"她的浏览器窗口没打开：{why}"
+        self._browser_hidden_spec = hidden
+        return ""
+
+    def browser_once(self) -> dict:
+        """交接完了、她的浏览器又闲了 BROWSER_HIDE_AFTER：收回后台（按原来的配置重开，不开窗口）。"""
+        hidden = self._browser_hidden_spec
+        if hidden is None or self.handing_off():
+            return {"outcome": "idle"}
+        mcp, name = self._browser()
+        if mcp is None or not name:
+            self._browser_hidden_spec = None
+            return {"outcome": "idle"}
+        recent = getattr(mcp, "recent", None)
+        uses = [t for t, _ in list((recent or {}).get(name) or ())] if isinstance(recent, dict) else []
+        if time.time() - max(uses + [self._browser_shown_at]) < self.BROWSER_HIDE_AFTER:
+            return {"outcome": "idle"}
+        self._browser_hidden_spec = None
+        mcp.relaunch(name, hidden)
+        return {"outcome": "hidden"}
 
     def _browser(self):
         """他装的“自己用浏览器”（Playwright MCP）：(mcp 客户端, 服务名)。Playwright 默认用固定的浏览器资料夹，
@@ -1048,21 +1096,47 @@ class AppState:
                      if "playwright" in json.dumps(getattr(st, "spec", {}) or {}).lower()), "")
         return mcp, name
 
-    def open_for_him(self, url: str) -> dict:
-        """交接：在她用的浏览器里打开这一页给他（注册、登录、验证码他自己来），这段时间她不碰浏览器。"""
+    def open_for_him(self, url: str, from_chat: bool = False) -> dict:
+        """交接：她的浏览器开着窗口打开这一页给他（注册、登录、验证码他自己来），这段时间她的项目不碰浏览器。
+        from_chat：她在聊天里请他弄的（show_him_page），他下一句话就算弄好了。"""
         mcp, name = self._browser()
         if mcp is None or not name:
             return {"ok": False, "why": "她的浏览器还没装好：设置 → 给她加本事 → “自己用浏览器”点加上，再点一次“现在去做”。"}
         self.handoff_until = time.time() + self.HANDOFF_MAX     # 先占上：她正在做的项目看到就停，不和他抢浏览器
-        if hasattr(mcp, "keep_attached"):        # 他在她那组标签页里注册、登录时，闲着也别断开他的 Edge
-            mcp.keep_attached = self.handing_off
+        self._handoff_chat_at = time.time() if from_chat else 0.0
+        why = self.show_browser()
+        if why:
+            self.handoff_until, self._handoff_chat_at = 0.0, 0.0
+            return {"ok": False, "why": why}
         r = str(mcp.call(name, "browser_navigate", {"url": url}))
         if r.startswith("错误"):
-            self.handoff_until = 0.0
+            self.handoff_until, self._handoff_chat_at = 0.0, 0.0
             return {"ok": False, "why": r}
-        from .mcp_client import uses_his_browser
-        state = (getattr(mcp, "servers", None) or {}).get(name)
-        return {"ok": True, "mine": uses_his_browser(getattr(state, "spec", None))}
+        return {"ok": True}
+
+    def _show_page_tool(self):
+        from .tools import Tool
+
+        def run(url: str = "", what: str = "") -> str:
+            url = str(url or "").strip()
+            if not url.startswith(("http://", "https://")):
+                return "错误：url 要写完整的网址（https://……）"
+            r = self.open_for_him(url, from_chat=True)
+            if not r["ok"]:
+                return f"错误：{r['why']}"
+            return ("窗口已经显示在他屏幕上、打开了这一页。现在就在回复里告诉他要做什么"
+                    f"{'（' + what + '）' if what else ''}，做好了跟你说一声；他回话以后你接着做（登录会一直记着）。"
+                    "他回话之前别再动这个浏览器。")
+        return Tool(
+            name="show_him_page",
+            description=("要他亲自来的事（登录、注册、输验证码、扫码、付钱确认）时用：你的浏览器平时在后台、不开窗口，"
+                         "这个工具把窗口显示在他屏幕上并打开这一页。登录一次，以后你的浏览器一直是登录好的。"
+                         "只用在非他不可的那一步；自己看网页、查东西用不着它。"),
+            parameters={"type": "object", "properties": {
+                "url": {"type": "string", "description": "要他打开的网页，比如登录页"},
+                "what": {"type": "string", "description": "要他做什么，一句话（比如“用手机号登录千图网”）"}},
+                "required": ["url"]},
+            fn=run, timeout=150)
 
     def _flip_reader(self, store) -> None:
         """倒卖账本自动看价用的读取器：page 用他装的“自己用浏览器”（Playwright，带着浏览器里登录好的账号），json 直接请求。"""
@@ -4341,7 +4415,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if not r["ok"]:
             raise HTTPException(400, r["why"])
         _store().need_opened(body.venture, body.need)      # 赚钱面板：他真花了几分钟从这里算起
-        return {"ok": True, "url": n["url"], "mine": bool(r.get("mine"))}
+        return {"ok": True, "url": n["url"]}
 
     @app.post("/api/ventures/needs/done")
     def venture_need_done(body: NeedIn, request: Request):
@@ -4352,6 +4426,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if msg.startswith("错误"):
             raise HTTPException(404, msg)
         st.handoff_until = 0.0
+        st.browser_once()                   # 浏览器闲够了就收回后台（不够的话过一会儿 mind_once 再收）
         started = st.ventures_once()        # 他正在跟她说话就等说完（下一轮自己会接上）
         return {"ok": True, "message": msg, "started": started.get("outcome") == "started"}
 
@@ -4757,15 +4832,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         forgot = bool(item.get("secret")) and cfg.remove_env_value(st.env_path, item["secret"]["env"])
-        back = ec.get(item.get("back_to") or "")
-        if back is not None:              # 用你自己的 Edge 拿掉了：换回她自己的浏览器（项目、交接、看价都还要用）
-            try:
-                ec.add_mcp(st.extensions.mcp.config_path, back)
-            except ValueError:
-                back = None
         st.extensions.mcp.reload(wait=True)
-        return _catalog() | {"ok": True, "message": f"拿掉了“{item['name']}”" + ("，Token 也从这台电脑上删掉了" if forgot else "")
-                             + (f"；换回了“{back['name']}”" if back is not None else "")}
+        return _catalog() | {"ok": True, "message": f"拿掉了“{item['name']}”" + ("，Token 也从这台电脑上删掉了" if forgot else "")}
 
     # ---------- 她请他接入的平台（platforms.py）：卡片上贴 Token、同意 / 不要 ----------
 

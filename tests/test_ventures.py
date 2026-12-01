@@ -593,8 +593,17 @@ def test_chat_answer_also_resumes_right_away(tmp_path):
 
 
 class FakeBrowser:
+    """她自己的浏览器（McpManager 的样子）：平时 --headless；relaunch 换配置重开。"""
     def __init__(self):
+        from types import SimpleNamespace
         self.calls = []
+        self.servers = {"browser": SimpleNamespace(spec={"command": "npx", "args": ["--headless"]}, error="")}
+        self.recent = {}
+
+    def relaunch(self, name, spec):
+        self.calls.append((name, "relaunch", "--headless" in spec["args"]))
+        self.servers[name].spec = spec
+        return True
 
     def call(self, server, tool, args):
         self.calls.append((server, tool, args))
@@ -625,8 +634,10 @@ def test_server_handoff_opens_her_browser_and_kicks_the_project(tmp_path):
         st._browser = lambda: (b, "browser")
         assert c.post("/api/ventures/needs/open", json={"venture": v["id"], "need": "n2"}, headers=hdr).status_code == 400
         assert c.post("/api/ventures/needs/open", json=body, headers=hdr).json()["ok"]
-        assert b.calls == [("browser", "browser_navigate", {"url": "https://console.apify.com/sign-up"})]
+        assert b.calls == [("browser", "relaunch", False),           # 开着窗口重开（同一个资料夹），再打开那一页
+                           ("browser", "browser_navigate", {"url": "https://console.apify.com/sign-up"})]
         assert st.handing_off() and c.get("/api/ventures/needs").json()["handing_off"]
+        assert st.browser_once()["outcome"] == "idle"                     # 他还在弄：窗口不收
         store_._edit(v["id"], lambda x: x.update(status=vt.RUNNING, next_at=0))
         assert st.ventures_once(force=True, wait=True)["outcome"] == "idle"     # 他在用她的浏览器：她不碰
         assert st.flipwatch_once(force=True, wait=True)["outcome"] == "idle"
@@ -635,6 +646,10 @@ def test_server_handoff_opens_her_browser_and_kicks_the_project(tmp_path):
         st.busy = True
         r = c.post("/api/ventures/needs/done", json=body, headers=hdr).json()
         assert r["ok"] and not r["started"] and not st.handing_off()
+        assert b.calls[-1][1] == "browser_navigate"                       # 刚弄好：窗口先留着
+        st._browser_shown_at -= st.BROWSER_HIDE_AFTER + 1                  # 闲够了：收回后台（按原来的 --headless）
+        assert st.browser_once()["outcome"] == "hidden" and b.calls[-1] == ("browser", "relaunch", True)
+        assert st.browser_once()["outcome"] == "idle"
         assert store_.kicked == v["id"] and [n["id"] for n in store_.open_needs()] == ["n2"]
         st.local_shared = lambda: False                                    # 云端模型：他还在聊，她照样接着做
         st.venture_llm_factory = lambda s: MockLLM([

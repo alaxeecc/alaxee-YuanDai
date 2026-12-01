@@ -49,12 +49,13 @@ def test_restart_and_check_and_undo_and_nothing_found():
     assert eb.run("quiet", runner=lambda t: (1, "", "拒绝访问")).startswith("错误：没改成") 
 
 
-def test_she_has_the_tool(tmp_path):
+def test_she_no_longer_has_the_tool(tmp_path):
+    """12-04 起她不连他的 Edge 了：这个工具拿掉（程序换配置时自己跑一次 undo）。"""
+    from yuandai.agent import Agent
     from yuandai.config import Settings
-    from yuandai.tools import ToolRegistry
-    reg = ToolRegistry(Settings(working_dir=tmp_path, data_dir=tmp_path / "data"))
-    eb.register_edge_bar_tool(reg)
-    assert eb.TOOL_NAME in reg.all_tools()
+    from yuandai.models import MockLLM
+    a = Agent(Settings(working_dir=tmp_path, data_dir=tmp_path / "data"), MockLLM([]))
+    assert eb.TOOL_NAME not in a.tools.all_tools()
 
 
 def test_edge_never_really_closed_is_explained_and_restart_keeps_his_args():

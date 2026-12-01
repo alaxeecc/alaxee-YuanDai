@@ -529,9 +529,6 @@ class Agent:
             self.platforms = Platforms(settings.data_dir, lambda: extensions.mcp, mcp.env_path or cfg.DEFAULT_ENV_PATH,
                                        env_values, lambda: bool(getattr(self.settings, "allow_shell", False)))
             register_platform_tools(self.tools, self.platforms)
-        # 他嫌 Edge 顶上“已开始调试此浏览器”的提示条烦：她自己去改（edge_bar.py）
-        from .edge_bar import register_edge_bar_tool
-        register_edge_bar_tool(self.tools)
         # 她自己的赚钱项目（ventures.py）：聊天时能看、能开、按他说的暂停/继续；做项目在服务里（AppState.ventures_once）
         from .ventures import Ventures, register_chat_tools
         self.ventures = Ventures(settings.data_dir / "ventures", clock=lambda: self.now(), notify=self._venture_notify)
@@ -1216,8 +1213,8 @@ class Agent:
 
     def _step_back(self, run: TaskRun, messages: list[dict], back, goal: str, emit, stopped) -> None:
         """退一步看（stepback.py）：更强的模型读这一段的摘要，判断附在最新的工具结果后面。出错就跳过。"""
-        thinker = self.strong_llm
-        if thinker is None:             # 没设复杂任务的模型：和 thinking.py 一样什么都不多做
+        thinker = self._judge_llm()
+        if thinker is None:             # 没设复杂任务的模型 / 它就是正在做事的模型：什么都不多做
             back.take("")
             return
         if getattr(thinker, "local", False) or is_local_url(getattr(getattr(thinker, "settings", None), "base_url", "") or ""):
@@ -1246,6 +1243,28 @@ class Agent:
             messages[-1]["content"] += "\n\n" + back.note(who)
             run.checkpoint(messages)
         emit(StepRecord("thought", {"content": f"（退一步看：{verdict}）"}))
+
+    def _judge_llm(self):
+        """退一步看只请“复杂任务”那一栏本身（12-02 两次判停都是 pro 用不了、换成弱的免费模型判的）：
+        不带后备，它用不了这次就不看；它就是正在做事的模型也不看。"""
+        strong = self.strong_llm
+        if strong is None:
+            return None
+        chain = getattr(strong, "chain", None)
+        if chain:
+            from .routing import RoutedLLM
+            judge = RoutedLLM([chain[0]], gate=getattr(strong, "gate", None), kind=getattr(strong, "kind", "strong"))
+        else:
+            judge = strong
+
+        def key(llm):
+            first = (getattr(llm, "chain", None) or [(None, llm)])[0][1]
+            st = getattr(first, "settings", None)
+            return (getattr(st, "base_url", None), getattr(st, "model", None)) if st is not None else ("id", id(first))
+        worker = self._current_llm()
+        if worker is strong or key(worker) == key(judge):
+            return None
+        return judge
 
     def _context_view(self, run: TaskRun, llm, messages: list[dict]) -> list[dict]:
         """发给模型的那一份：太长时把较早的工具结果剪短（context.py）。任务记录本身不动。"""
@@ -1485,13 +1504,6 @@ class Agent:
         back = sb.StepBack(sb.every(self.settings) if self.planning else 0)   # 每做一段退一步看（stepback.py）
         self._stuck = False
         while True:
-            if back.must_stop():
-                status = PAUSED
-                result.error = ("退一步看（更强的模型看了她这一段）判断该停下来跟你说了，她还在接着试，程序先停在这里——"
-                                "再做下去多半是白花钱。它的判断：\n" + back.last +
-                                "\n\n可以点“继续”让她接着做，或者照上面说的帮她一把、换个说法告诉她。")
-                run.event("task.stepback_stop", after=back.after_stop)
-                break
             if cap and steps >= cap:
                 status = PAUSED
                 result.error = (f"达到 config.yaml 里设的最大步数 {cap}，任务还没做完。可以点“继续”接着做；"
@@ -1558,7 +1570,7 @@ class Agent:
                              real=tc["name"] != PLAN_TOOL and not self.tools.is_bookkeeping(tc["name"]))
                 # 到了一段 / 卡住了（反复、连着出错，上次看过以后又做了几步）：退一步看
                 stuck, self._stuck = self._stuck and back.every > 0 and back.since >= sb.STUCK_MIN, False
-                if (back.due() or stuck) and not stopped() and not back.must_stop():
+                if (back.due() or stuck) and not stopped():
                     self._step_back(run, messages, back, goal, emit, stopped)
                 hint = self._watch.budget_hint(steps, cap) if self.planning and cap else ""
                 if hint and messages[-1].get("role") == "tool":
