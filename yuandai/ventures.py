@@ -336,7 +336,23 @@ class Ventures:
             tmp.write_text(json.dumps(sorted(seen), ensure_ascii=False), encoding="utf-8")
             tmp.replace(self.seeded_path)
             self._start_queued()
+            started += self._rebalance()
         return started
+
+    def _rebalance(self) -> list[str]:
+        """开发者改了先后：排队的路子比正在做、还没收入的开发者路子更要紧，就换过来（只在开路子时看一次）。"""
+        swapped: list[str] = []
+        while True:
+            queued = [v for v in self.all() if v.get("queued") and v["status"] == PAUSED]
+            if not queued:
+                return swapped
+            best = min(queued, key=self._priority)
+            if not self._make_room(self._priority(best)):
+                return swapped
+            now = self.clock()
+            self._edit(best["id"], lambda x: (x.update(status=RUNNING, next_at=round(now, 1)), x.pop("paused_why", None),
+                                              x.pop("queued", None)))
+            swapped.append(best["id"])
 
     @staticmethod
     def _priority(v: dict) -> float:
