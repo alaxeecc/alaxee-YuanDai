@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -44,6 +45,8 @@ GIVE_UP_DAYS = 30          # 这么多天还没收入：自动停下，告诉他
 PAST_SHOW = 5              # 每次给她看以前几个结束了的项目（结果和原因：从做过的事里学）
 KEEP_LOG = 60              # 日志留最近几条
 SHOW_LOG = 8               # 每次给她看最近几条
+KEEP_REVIEWS = 5           # 每个项目留最近几次复盘（thinking.py）
+KEEP_LESSONS = 12          # 所有项目共用的经验最多留几条（新的挤掉旧的）
 
 RUNNING, WAITING, PAUSED, STOPPED, DONE = "running", "waiting", "paused", "stopped", "done"
 STATUS_TEXT = {RUNNING: "在做", WAITING: "等他回复", PAUSED: "暂停了", STOPPED: "停了", DONE: "做完了"}
@@ -437,6 +440,39 @@ class Ventures:
             return f"「{v['title']}」每月预算改成 ${b:g}。"
         return "错误：action 只能是 pause、resume、stop、answer、budget"
 
+    # ---------- 复盘和经验（thinking.py：更强的模型做完复盘） ----------
+    @property
+    def lessons_path(self) -> Path:
+        return self.root / "lessons.json"
+
+    def lessons(self) -> list[dict]:
+        try:
+            data = json.loads(self.lessons_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def add_review(self, vid: str, r: dict) -> None:
+        """记下一次复盘；里面的经验放进所有项目共用的经验里（一样的不重复记）。"""
+        if not r or not r.get("text"):
+            return
+        now = self.clock()
+        self._edit(vid, lambda v: v.update(reviews=(v.get("reviews") or [])[-(KEEP_REVIEWS - 1):] + [
+            {"t": round(now, 1), "text": r["text"], "direction": r.get("direction", "")}]))
+        lesson = _clean(r.get("lesson"), 200)
+        if not lesson:
+            return
+        with self._lock:
+            items = self.lessons()
+            norm = lambda x: re.sub(r"[\s，。、,.；;：:！!“”\"']", "", x)  # noqa: E731
+            if any(norm(x.get("text", "")) == norm(lesson) for x in items):
+                return
+            items = (items + [{"t": round(now, 1), "text": lesson, "from": vid}])[-KEEP_LESSONS:]
+            self.root.mkdir(parents=True, exist_ok=True)
+            tmp = self.lessons_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp.replace(self.lessons_path)
+
     # ---------- 给她看的 ----------
     def brief(self, v: dict) -> str:
         now = self.clock()
@@ -459,6 +495,13 @@ class Ventures:
         lines += ["", "## 最近做了什么（最新的在最后）"]
         lines += [f"- {day_label(x['t'], with_time=True)}：{x['summary']}" + (f"（产出：{x['files']}）" if x.get("files") else "")
                   + (f"\n  下一步：{x['next']}" if x.get("next") else "") for x in log] or ["（还没开始，这是第一次）"]
+        reviews = v.get("reviews") or []
+        if reviews:
+            last = reviews[-1]
+            lines += ["", f"## 上次复盘（{day_label(last['t'], with_time=True)}，更强的模型对照实际做的事看的）", last["text"]]
+        lessons = self.lessons()[-8:]
+        if lessons:
+            lines += ["", "## 以前做项目攒下的经验（每个项目都适用）"] + [f"- {x['text']}" for x in lessons]
         needs = v.get("needs") or []
         open_ = [n for n in needs if not n.get("answer")]
         answered = [n for n in needs if n.get("answer")][-3:]
@@ -651,16 +694,28 @@ def run_session(ventures: Ventures, v: dict, make_agent: Callable[[Path], object
     agent.tools.register(next(t for t in _chat_tools(ventures) if t.name == "list_ventures"))
     register_worker_tools(agent.tools, ventures, v["id"])
     tools_used: list[str] = []
+    from . import thinking
+    digest = thinking.Digest()
 
     def on_step(step) -> None:
+        digest.on_step(step)
         if getattr(step, "kind", "") == "tool_call":
             tools_used.append(step.data.get("name", ""))
     stop = lambda: should_stop() or time.time() > deadline  # noqa: E731
+    # 先想清楚（更强的模型，只想不做）；没设置复杂任务的模型就照旧直接做
+    strong = getattr(agent, "strong_llm", None)
+    brief = ventures.brief(v)
+    plan = "" if should_stop() else as_purpose(v["purpose"], lambda: thinking.think(strong, brief, minutes))
+    message = brief + (f"\n\n## 这一段先想好的（更强的模型想的：照着做；做的时候发现情况不一样，按实际情况改）\n{plan}" if plan else "")
     try:
-        r = as_purpose(v["purpose"], lambda: agent.chat(ventures.brief(v), on_step=on_step, should_stop=stop))
+        r = as_purpose(v["purpose"], lambda: agent.chat(message, on_step=on_step, should_stop=stop))
         status, answer, error = r.status, r.answer, r.error
     except Exception as e:  # noqa: BLE001 — 出错不能拖垮 mind 线程
         status, answer, error = "failed", "", f"{type(e).__name__}: {e}"
+    reviewed = {}
+    if plan and tools_used and not should_stop():      # 做完复盘：对照打算看实际做了什么
+        reviewed = as_purpose(v["purpose"], lambda: thinking.review(strong, plan, digest.text(), answer))
+        ventures.add_review(v["id"], reviewed)
     after = ventures.get(v["id"]) or {}
     if not after.get("logged") and after.get("status") in ACTIVE:
         why = "到时间了" if time.time() > deadline else ("他来找你说话了" if should_stop() else (error or "没写日志")[:200])
@@ -668,4 +723,4 @@ def run_session(ventures: Ventures, v: dict, make_agent: Callable[[Path], object
         ventures.log(v["id"], f"这次没做完就停了（{why}）。做过：{did}。" + (f"说到：{answer[:200]}" if answer else ""),
                      "接着上次没做完的", RETRY_HOURS, auto=True)
     return {"venture": v["id"], "status": status, "tools": tools_used, "seconds": round(ventures.clock() - started, 1),
-            "error": error[:300] if error else ""}
+            "error": error[:300] if error else "", "thought": bool(plan), "reviewed": bool(reviewed)}
