@@ -75,7 +75,11 @@ def resolve(raw: Any) -> dict:
     budget = _num(c.get("monthly_budget")) or 0.0
     apps = c.get("heavy_apps")
     apps = [str(a).strip() for a in apps if str(a).strip()][:20] if isinstance(apps, list) else list(DEFAULT_HEAVY_APPS)
-    esc = str(c.get("escalate") or "stuck")
+    # 什么时候用复杂任务的模型（12-02 他说“复杂模型太贵了”：云端记录里 pro 的钱几乎都花在“卡住了 / 检查没过就换它
+    # 把剩下的全做完”——带着几十步的上文又做了 72、96、252 步）。think = 只请它想（退一步看、检查），不让它做（新的默认；
+    # 以前默认的 stuck 也按 think 算——那是默认值，不是他挑的）；plan = 一分步骤就换它做（他明确挑过的老做法）。
+    esc = str(c.get("escalate") or "think")
+    esc = "think" if esc == "stuck" else esc
     try:            # 每做多少步工具退一步看一次（stepback.py；0 = 不做）
         every = max(0, min(200, int(c.get("stepback_every", 20))))
     except (TypeError, ValueError):
@@ -83,7 +87,7 @@ def resolve(raw: Any) -> dict:
     return {"monthly_budget": round(budget, 2), "stepback_every": every,
             "local_yield": str(c.get("local_yield", True)).lower() not in ("false", "0", "off", "no"),
             "heavy_apps": apps,
-            "escalate": esc if esc in ("stuck", "plan") else "stuck",
+            "escalate": esc if esc in ("think", "plan") else "think",
             "prices": clean_prices(c.get("prices"))}
 
 
