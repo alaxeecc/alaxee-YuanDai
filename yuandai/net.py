@@ -81,6 +81,15 @@ def is_local_host(host: str) -> bool:
         return False
 
 
+def route_note(via: str | None, tried_both: bool = False) -> str:
+    """被对方按 IP 拒绝时附上的一句：这次是怎么出去的（他好判断是 Key 的 IP 限制、还是要开代理 / 换节点）。"""
+    if tried_both:
+        return "（直连和走代理都试过了，都被拒：多半是 Key 设了 IP 限制，或者代理节点所在地区也不支持）"
+    if via:
+        return f"（这次是走代理 {via} 出去的）"
+    return "（这次是直连出去的，没找到代理：国外的服务要开着 Clash 之类的代理）"
+
+
 def is_domestic(host: str) -> bool:
     for s in DIRECT_SUFFIXES:
         s = s.lstrip(".")

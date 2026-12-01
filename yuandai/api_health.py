@@ -35,6 +35,9 @@ KINDS: dict[str, tuple[str, str, str]] = {
                "换一个这家免费开放的模型，或者去这家网站看看这个模型要什么条件。"),
     "region": ("地区不支持", "这家不对你所在的地区开放，从国内直接连会被拒。",
                "要开代理，而且节点不能选香港或中国大陆（Gemini 连香港节点都不行）。"),
+    "ip": ("IP 不让用", "这家不接受你这边出去的 IP（IP_NOT_ALLOWED）。",
+           "两种可能：① 建 Key 时填了 IP 白名单 / IP 限制，去这家网站的 API Keys 里编辑这个 Key，把 IP 限制清空（或者新建一个不设限制的）；"
+           "② 这家不接受国内的 IP：开着 Clash 之类的代理就行，远黛会自己换成走代理再试；开着代理还这样，换个节点（别选香港、中国大陆）。"),
     "balance": ("没额度了", "账户里没钱了，或者送的免费额度用完 / 过期了。", "要么充值，要么别再用它（她会自动跳过）。"),
     "daily": ("今天的次数用完了", "今天的免费次数用完了，免费档一天能问的次数很少。", "到时间自动恢复；用完的这段时间她先换别的。"),
     "rate": ("限流", "问得太快被限速了：免费档每分钟能问的次数、能用的字数，或者同时能问几个都很少。",
@@ -54,9 +57,22 @@ KINDS: dict[str, tuple[str, str, str]] = {
 # 几乎每次都会再错、等也没用的：跳过，直到 Key / 模型换了，或者隔几个小时再试一次（也许对方改了）
 STICKY = {"key", "denied", "balance", "model_gone"}
 
+# 对方按来的 IP 拒绝（12-02 他用 TokenRouter：403 IP_NOT_ALLOWED）：换一条路（直连 ↔ 代理）再试一次
+IP_WORDS = ("ip_not_allowed", "ip not allowed", "ip is not allowed", "ip address is not allowed", "ip_forbidden",
+            "ip whitelist", "ip allowlist", "not in whitelist", "not in the whitelist", "ip白名单", "ip 白名单", "ip受限",
+            "ip 受限", "不在令牌允许")
+
+
+def blocked_by_place(text: str) -> bool:
+    """对方是按你出去的 IP / 所在地区拒绝的（换条路可能就好）。"""
+    t = (text or "").lower()
+    return any(w in t for w in IP_WORDS) or any(w in t for w in _PATTERNS[0][1])
+
+
 _PATTERNS: list[tuple[str, tuple[str, ...]]] = [
     ("region", ("location is not supported", "unsupported_country", "not available in your region", "region, or territory",
                 "user location", "unsupported region", "not supported in your region")),
+    ("ip", IP_WORDS),
     ("balance", ("返回 402", "insufficient balance", "insufficient_balance", "insufficient credits", "insufficient_quota",
                  "余额不足", "欠费", "arrearage", "exceeded_current_quota", "account balance", "\"1113\"", "freetieronly",
                  "free tier of the model has been exhausted", "credit balance", "payment required")),
@@ -256,7 +272,7 @@ class Health:
                 if kind in STICKY:
                     rec["sticky"] = kind
                     until = now + 6 * 3600
-                elif kind == "region":
+                elif kind in ("region", "ip"):
                     until = now + 1800
                 elif kind == "daily":
                     # 服务说的“多少秒后再试”常常是按每分钟算的，对每天的次数不准：短于一小时的不信

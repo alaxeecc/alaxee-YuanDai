@@ -2000,12 +2000,21 @@ def _model_info(item: Any) -> dict | None:
 
 def _list_models(base_url: str, api_key: str, transport: httpx.BaseTransport | None = None,
                  timeout: float = 20) -> list[dict]:
+    from .net import route_note
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    with httpx.Client(timeout=timeout, transport=transport, trust_env=False,
-                      proxy=None if transport is not None else NET.route(base_url)) as c:
-        r = c.get(base_url + "/models", headers=headers)
+
+    def get(via):
+        with httpx.Client(timeout=timeout, transport=transport, trust_env=False, proxy=via) as c:
+            return c.get(base_url + "/models", headers=headers)
+    via = None if transport is not None else NET.route(base_url)
+    r, both = get(via), False
+    if r.status_code in (400, 403) and transport is None and api_health.blocked_by_place(r.text or ""):
+        other = NET.failed(base_url, via)       # 对方按 IP / 地区拒绝：换条路（直连 ↔ 代理）再试一次
+        if other != via:
+            r, via, both = get(other), other, True
     if r.status_code != 200:
-        raise RuntimeError(f"获取模型列表失败（{r.status_code}）：{r.text[:300]}")
+        where = route_note(via, both) if api_health.blocked_by_place(r.text or "") else ""
+        raise RuntimeError(f"获取模型列表失败（{r.status_code}）：{r.text[:300]}{where}")
     data = r.json()
     if isinstance(data, dict):
         items = data.get("data") or data.get("models") or []

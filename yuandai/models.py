@@ -829,7 +829,7 @@ class OpenAICompatibleClient:
 
     def _request(self, payload: dict, hooks: "Hooks | None") -> dict:
         r = None
-        fixed = False
+        fixed = rerouted = False
         changed = (note_sent(payload.get("messages") or [])
                    if self.settings.model == "yuandai-brain" and _is_foreground() else None)
         for attempt in range(len(self.retry_waits) + 1):
@@ -882,6 +882,14 @@ class OpenAICompatibleClient:
                 fixed = True
                 if local_trouble(self.settings.base_url, r.text or ""):
                     continue
+            if (r.status_code in (400, 403) and not self.local and self._transport is None and not rerouted
+                    and api_health.blocked_by_place(r.text or "")):
+                # 对方按来的 IP / 地区拒绝：直连被拒就走代理、代理被拒就直连，马上再试一次（记 30 分钟）
+                other = net.NET.failed(self.settings.base_url, self._via)
+                if other != self._via:
+                    rerouted = True
+                    self._reroute(other)
+                    continue
             if r.status_code in RETRY_STATUS and not last:
                 wait = _retry_after(r)
                 if r.status_code == 429 and api_health.spare_ready() and not (wait is not None and wait <= 3):
@@ -894,7 +902,10 @@ class OpenAICompatibleClient:
             self.pacer.ok()
         if r.status_code != 200:
             # 原因说明由 explain_error 按错误类型给出（429 和 401 的处理办法完全不同）
-            err = RuntimeError(f"模型接口返回 {r.status_code}: {r.text[:500]}")
+            where = ""
+            if not self.local and api_health.blocked_by_place(r.text or ""):
+                where = net.route_note(self._via, tried_both=rerouted)
+            err = RuntimeError(f"模型接口返回 {r.status_code}: {r.text[:500]}{where}")
             err.status, err.retry_after = r.status_code, _retry_after(r)   # type: ignore[attr-defined]
             raise err
         data = r.json()
