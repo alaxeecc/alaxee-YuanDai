@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import concurrent.futures
 import json
 import os
@@ -431,6 +432,8 @@ class McpManager:
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._names: dict[str, tuple[str, str]] = {}    # 给模型的工具名 → (服务名, MCP 工具名)
+        # 每个服务最近的调用：(时间, 用途 usage.current_purpose)。她做项目时他在聊天里用了浏览器，项目就让出来（server.ventures_once）
+        self.recent: dict[str, collections.deque] = {}
         self._env: dict[str, str] = {}
         self._watch: asyncio.Future | None = None
 
@@ -536,6 +539,8 @@ class McpManager:
             return f"错误：MCP 服务 {server} 没有连接"
         if tool == "browser_file_upload" and state.cwd is not None and not state.spec.get("url"):
             arguments = self._uploadable(arguments, state.cwd)
+        from .usage import current_purpose
+        self.recent.setdefault(server, collections.deque(maxlen=50)).append((time.time(), current_purpose()))
         fut = asyncio.run_coroutine_threadsafe(state.client.call_tool(tool, arguments), self._loop)
         try:
             return local_paths(tool_text(fut.result(timeout=CALL_TIMEOUT), self.config_path.parent / "media"), state.cwd)

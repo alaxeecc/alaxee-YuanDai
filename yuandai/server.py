@@ -964,8 +964,10 @@ class AppState:
         return {"outcome": "started"}
 
     def ventures_once(self, force: bool = False, wait: bool = False) -> dict:
-        """她自己的项目（ventures.py）：你一段时间没说话、别的后台的事也没在用模型时，挑一个到时间的项目做一小段。
-        你一开口她就停（should_stop=busy），下次接着做。force：不管空闲多久；wait：在当前线程里做完（测试用）。"""
+        """她自己的项目（ventures.py）：别的后台的事没在用模型时，挑一个到时间的项目做一小段。
+        用云端模型时你在聊天她也照做（阶段 1 第 2 项：交稿时间、验证码都等不了你歇 10 分钟）；本机模型时一台电脑只算得过来一件事，
+        还是等你空闲 IDLE_BEFORE、你一开口就停。你在聊天里用了她的浏览器（或者在交接），项目让出浏览器：停下、BROWSER_YIELD 内不开工。
+        force：不管空闲多久；wait：在当前线程里做完（测试用）。"""
         from . import ventures as vt
         store = getattr(self.agent, "ventures", None) if self.agent is not None else None
         if store is not None and not getattr(self, "_routes_seeded", False):    # 开发者找的新路子（money/routes.yaml）开成项目
@@ -975,26 +977,42 @@ class AppState:
             except Exception:  # noqa: BLE001 — 写错了也不能影响别的项目
                 import traceback
                 traceback.print_exc()
-        if store is None or self.busy or self.venturing or self.latering or self.reviewing or self.sorting_core or self.reminding \
-                or self.sharing or self.flipwatching or self.handing_off() or (self.evolver is not None and self.evolver.running) \
+        local = self.local_shared()     # 本机模型：和聊天抢一台电脑
+        if store is None or (self.busy and local) or self.venturing or self.latering or self.reviewing or self.sorting_core \
+                or self.reminding or self.sharing or self.flipwatching or self.handing_off() \
+                or (self.evolver is not None and self.evolver.running) \
                 or self.eval_status.get("running") or self.improve_status.get("running"):
             return {"outcome": "idle"}
         kicked = store.kicked           # 他刚回复了某个项目问的事（交接）：不等他歇 10 分钟，马上接着做那个
-        if not force and not kicked and (self.idle_for() < vt.IDLE_BEFORE or time.time() - self._venture_checked < 60):
+        if not kicked and self._others_on_browser(time.time() - vt.BROWSER_YIELD):
+            return {"outcome": "idle"}  # 刚有人用过她的浏览器（他在聊天里让她开网页）：先别抢（他说“做好了”的不算）
+        if not force and not kicked and ((local and self.idle_for() < vt.IDLE_BEFORE) or time.time() - self._venture_checked < 60):
             return {"outcome": "idle"}
         self._venture_checked = time.time()
         store.kicked = ""
         v = store.due(prefer=kicked)
         if v is None:
             return {"outcome": "idle"}
+        later = getattr(self.agent, "later", None)
+        if not kicked and not store.urgent(v) and later is not None and later.due() is not None:
+            return {"outcome": "idle"}  # 答应他“过会儿做”的事到时候了：先让它做（他歇一会儿它就开始），项目往后排
         self._flip_reader(store)                # 她做项目时加“自动看价”要先试读一次
         self.venturing = True
 
         def run() -> None:
+            began = time.time()
+
+            def why() -> str:
+                if self.handing_off():
+                    return "他要用你的浏览器做事（交接）"
+                if self._others_on_browser(began):
+                    return "他在聊天里要用你的浏览器，先让给他"
+                return "他来找你说话了" if self.busy and local else ""
             try:
-                minutes = vt.LONG_SESSION_MINUTES if self.idle_for() >= vt.LONG_IDLE else vt.SESSION_MINUTES
+                long_ = self.idle_for() >= vt.LONG_IDLE or store.urgent(v)     # 离开很久了 / 快到交稿时间：做久一点
+                minutes = vt.LONG_SESSION_MINUTES if long_ else vt.SESSION_MINUTES
                 self.venture_last = vt.run_session(store, v, self._venture_agent,
-                                                   should_stop=lambda: self.busy or self.handing_off(),
+                                                   should_stop=lambda: bool(why()), stop_why=why,
                                                    minutes=minutes) | {"minutes": minutes}
             except Exception:  # noqa: BLE001 — 出错就下次再做
                 import traceback
@@ -1008,6 +1026,15 @@ class AppState:
         return {"outcome": "started", "venture": v["id"]}
 
     HANDOFF_MAX = 30 * 60      # 他点了“现在去做”却一直没点“做好了”：最多让出浏览器这么久
+
+    def _others_on_browser(self, since: float) -> bool:
+        """since 以后有不是她做项目的调用用过她的浏览器（他在聊天里让她开网页、交接打开的页、自动看价）。"""
+        from .ventures import PURPOSE_PREFIX
+        mcp, name = self._browser()
+        recent = getattr(mcp, "recent", None) if mcp is not None else None
+        if not isinstance(recent, dict):
+            return False
+        return any(t > since and not str(p).startswith(PURPOSE_PREFIX) for t, p in list(recent.get(name) or ()))
 
     def handing_off(self) -> bool:
         return time.time() < self.handoff_until

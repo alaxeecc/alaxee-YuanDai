@@ -1169,7 +1169,11 @@ class Agent:
         else:
             # 在后台线程里做：卡住了不会一直等，用户点停止也能马上停下
             limit = self.tools.deadline(name, args)
-            how, value = wait_for(lambda: self.tools.call(name, args), limit, stopped)
+            # 设了用途（她自己的项目）：工具线程里也算这个用途——工具里问模型的花费记在项目下，
+            # 用她浏览器的调用也认得出是项目在用（server：他在聊天里用了浏览器，项目让出来）
+            purpose = getattr(self, "purpose", "")
+            go = (lambda: as_purpose(purpose, lambda: self.tools.call(name, args))) if purpose else (lambda: self.tools.call(name, args))
+            how, value = wait_for(go, limit, stopped)
             if how == "ok":
                 tool_result = value if isinstance(value, str) else str(value or "")
             else:
