@@ -11,6 +11,10 @@
   合完程序文件变了，顶上的“立即重启”就会出来（server.CodeWatch），新的依赖启动时自动装（launch.py）。
 - 跟哪条线：他的程序跟的是开发者的工作分支（12-02：截图里“程序现在在 arena/… 分支上（不是 main）”，以前就不动了）。
   现在 main 和他分支跟着的远端分支谁新跟谁（`_target`）：工作分支上有还没合进 main 的就跟它，main 都有了（换了新的工作分支）就跟 main。
+- 只算真正新的（12-02 他说“每次都更新两次”）：开发者把工作分支合进 main 时 GitHub 多出一个“合并提交”，内容他早就有了
+  （他已经跟着工作分支更新过），以前也算“1 个改进”，他点了更新又要重启一次。现在合并提交的那条分支他已经有了就不算；
+  新版和他这里比文件一点没变也不算（`_fresh`）。数他本地的提交（她的修复）时不数合并提交。
+- 能快进就快进，不能（他这里有合并提交、本地修复）就合并，作者记成远黛。
 - Windows 上桌面版没有黑窗口，git 每次都得带 CREATE_NO_WINDOW，不然一调用就弹一个黑框（12-02：弹了几百个）。
 """
 from __future__ import annotations
@@ -23,7 +27,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-CHECK_HOURS = 6
+CHECK_HOURS = 0.5      # 隔多久 git fetch 一次（只拿版本信息，不改文件；12-02 以前 6 小时，他等不及就自己去 GitHub 拉）
 MAX_NEWS = 30
 REMOTE, BRANCH = "origin", "main"
 
@@ -128,14 +132,32 @@ class Updates:
             return f"{num} {first}".strip()
         return subject
 
-    def _log(self, rng: str) -> list[dict]:
-        out = self._git("log", "--first-parent", f"-n{MAX_NEWS}", "--format=%h%x1f%ct%x1f%s%x1f%b%x1e", rng)
+    def _log(self, rng: str, skip: set | None = None) -> list[dict]:
+        out = self._git("log", "--first-parent", f"-n{MAX_NEWS + len(skip or ())}", "--format=%H%x1f%ct%x1f%s%x1f%b%x1e", rng)
         news = []
         for rec in out.split("\x1e"):
             parts = rec.strip("\n").split("\x1f")
-            if len(parts) >= 4 and parts[0].strip():
-                news.append({"sha": parts[0].strip(), "t": int(parts[1] or 0), "title": self._title(parts[2], parts[3])})
-        return news
+            if len(parts) >= 4 and parts[0].strip() and parts[0].strip() not in (skip or ()):
+                news.append({"sha": parts[0].strip()[:7], "t": int(parts[1] or 0), "title": self._title(parts[2], parts[3])})
+        return news[:MAX_NEWS]
+
+    def _fresh(self, target: str) -> tuple[int, set]:
+        """新版里真正新的有几条（第一父链上的提交），和已经有了的那些（skip）。
+        合并提交的另一条分支他这里已经有了（他先跟着工作分支更新过，开发者后来才合进 main）→ 不算；
+        新版和共同祖先比文件一点没变 → 一条都不算。"""
+        try:
+            base = self._git("merge-base", "HEAD", target, timeout=20).strip()
+            if base and not self._git("diff", "--name-only", base, target, timeout=30).strip():
+                return 0, set()
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            pass
+        rows = self._git("rev-list", "--first-parent", "--parents", f"HEAD..{target}", timeout=20).split("\n")
+        rows = [r.split() for r in rows if r.strip()]
+        skip = set()
+        for r in rows[:MAX_NEWS * 2]:
+            if len(r) >= 3 and self._ok("merge-base", "--is-ancestor", r[2], "HEAD"):
+                skip.add(r[0])
+        return len(rows) - len(skip), skip
 
     def status(self, fetch: bool = False, max_age: float = 0) -> dict:
         """现在是哪一版、新版多了什么。fetch=False 只看本机已经拿到的；max_age 秒内看过就直接用上次的（网页轮询用）。"""
@@ -164,13 +186,13 @@ class Updates:
                 self.checked = self.clock()
             target = self._target(own)
             try:
-                behind = int(self._git("rev-list", "--count", "--first-parent", f"HEAD..{target}", timeout=20).strip() or 0)
-                ahead = self._git("log", "--format=%an", f"{target}..HEAD", timeout=20).split("\n")
+                behind, skip = self._fresh(target)
+                ahead = self._git("log", "--no-merges", "--format=%an", f"{target}..HEAD", timeout=20).split("\n")
             except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as e:
                 return {"ok": False, "why": f"看不出版本：{str(e)[:200]}"}
             ahead = [a for a in ahead if a.strip()]
             out = {"ok": True, "version": self.head_label(), "running": running(), "branch": branch, "target": target,
-                   "behind": behind, "news": self._log(f"HEAD..{target}") if behind else [],
+                   "behind": behind, "news": self._log(f"HEAD..{target}", skip) if behind else [],
                    "hers": sum(1 for a in ahead if a.strip() == "远黛"), "others": sum(1 for a in ahead if a.strip() != "远黛"),
                    "checked": round(self.checked, 1), "error": error}
             self.last, self._last_at = out, self.clock()
@@ -193,7 +215,7 @@ class Updates:
             return {"ok": True, "updated": 0, "version": s["version"], "message": "已经是最新的了"}
         before = self._git("rev-parse", "HEAD", timeout=20).strip()
         with self._lock:
-            if not (s["hers"] or s["others"]):
+            if self._ok("merge-base", "--is-ancestor", "HEAD", target):
                 r = subprocess.run([self.git, "merge", "--ff-only", "--quiet", target], cwd=str(self.project),
                                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             else:      # 她 apply 过自己的修复（本地提交）：合并，作者记成远黛这台电脑

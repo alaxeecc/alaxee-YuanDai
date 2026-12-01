@@ -132,6 +132,60 @@ def test_follows_the_work_branch_he_is_on_then_main_once_it_is_merged(world):
     assert up.status(fetch=True)["behind"] == 0
 
 
+def test_merging_the_work_branch_into_main_is_not_a_second_update(world):
+    """12-02 他说“每次都更新两次”：他跟着工作分支更新完（重启一次），开发者把这条分支合进 main，
+    GitHub 多出一个合并提交——内容他早就有了，以前也提示“1 个改进”，点了又要重启一次。"""
+    hub, dev, home = world
+    work = "arena/e4b62031-x"
+    git(dev, "checkout", "-q", "-b", work)
+    git(dev, "push", "-q", "-u", "origin", work)
+    git(home, "fetch", "-q")
+    git(home, "checkout", "-q", "-b", work, f"origin/{work}")
+    (dev / "a.py").write_text("x = 'tts'\n", encoding="utf-8")
+    git(dev, "commit", "-qam", "朗读放在服务器上")
+    git(dev, "push", "-q", "origin", work)
+    up = Updates(home)
+    assert up.status(fetch=True)["behind"] == 1
+    assert up.apply()["updated"] == 1                                       # 第一次：真更新
+    git(dev, "checkout", "-q", "main")                                      # 开发者合 PR（main 上多一个合并提交）
+    git(dev, "merge", "-q", "--no-ff", work, "-m", f"Merge pull request #144 from alaxeecc/{work}\n\n朗读放在服务器上")
+    git(dev, "push", "-q", "origin", "main")
+    s = up.status(fetch=True)
+    assert s["behind"] == 0 and s["news"] == []                              # 不再提示
+    assert up.apply()["updated"] == 0
+    # main 上再来一个真的新改进（别的分支合进来的）：只算这一个，不把 #144 再算一遍
+    pr(dev, 145, "下一个改进", "b.py", "y = 145\n")
+    s = up.status(fetch=True)
+    assert s["behind"] == 1 and [n["title"] for n in s["news"]] == ["#145 下一个改进"]
+    assert up.apply()["ok"] and (home / "b.py").read_text(encoding="utf-8") == "y = 145\n"
+    assert up.status(fetch=True)["behind"] == 0
+
+
+def test_after_updating_to_main_the_work_branch_still_updates(world):
+    """他电脑上停在 main 的合并提交上（以前点过第二次更新），之后工作分支又有新改进：合得进来，不算“她改过”的地方。"""
+    hub, dev, home = world
+    work = "arena/e4b62031-y"
+    git(dev, "checkout", "-q", "-b", work)
+    (dev / "a.py").write_text("x = 'w1'\n", encoding="utf-8")
+    git(dev, "commit", "-qam", "w1")
+    git(dev, "push", "-q", "-u", "origin", work)
+    git(dev, "checkout", "-q", "main")
+    git(dev, "merge", "-q", "--no-ff", work, "-m", "Merge pull request #150 from x\n\nw1")
+    git(dev, "push", "-q", "origin", "main")
+    git(home, "fetch", "-q")
+    git(home, "checkout", "-q", "-b", work, f"origin/{work}")
+    git(home, "merge", "-q", "--ff-only", "origin/main")                    # 他点过“第二次更新”：停在 main 上
+    git(dev, "checkout", "-q", work)
+    (dev / "b.py").write_text("y = 'w2'\n", encoding="utf-8")
+    git(dev, "commit", "-qam", "w2")
+    git(dev, "push", "-q", "origin", work)
+    up = Updates(home)
+    s = up.status(fetch=True)
+    assert s["target"] == f"origin/{work}" and s["behind"] == 1 and s["hers"] == 0 and s["others"] == 0
+    assert up.apply()["ok"] and (home / "b.py").read_text(encoding="utf-8") == "y = 'w2'\n"
+    assert up.status(fetch=True)["behind"] == 0
+
+
 def test_detached_head_or_no_network_is_refused(world, tmp_path):
     hub, dev, home = world
     git(home, "checkout", "-q", "--detach")

@@ -842,7 +842,7 @@ class AppState:
                 "updates": self.updates_once()}
 
     def updates_once(self) -> dict:
-        """隔几个小时看一眼有没有新版（只 git fetch，不改文件；连不上就算了）。更新要他点。"""
+        """隔半小时看一眼有没有新版（只 git fetch，不改文件；连不上就算了）。更新要他点。"""
         up = self.updates
         if up is None or not self.update_auto or self.updating or not up.check_due():
             return {"outcome": "idle"}
