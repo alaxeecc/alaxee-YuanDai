@@ -157,6 +157,8 @@ class Ventures:
         self.cost_of = cost_of or _ledger_cost
         self.notify = notify
         self._lock = threading.RLock()
+        # 他刚回复了她问的事（点了“做好了”或者聊天里说了）：这个项目不等他歇 10 分钟，马上接着做（server 的 ventures_once 看这个）
+        self.kicked = ""
         from .flips import Flips
         self.flips = Flips(self.root, clock)    # 倒卖账本：价格、价差、模拟单（flips.py）
 
@@ -400,14 +402,16 @@ class Ventures:
         return sum(self.month_cost(v) for v in self.all() if v["status"] in ACTIVE + (PAUSED,))
 
     # ---------- 轮到谁 ----------
-    def due(self) -> dict | None:
-        """到时间、没超预算的项目（最早到点的那个）。顺便执行“看回报”：太久没收入的自动停下。"""
+    def due(self, prefer: str = "") -> dict | None:
+        """到时间、没超预算的项目（最早到点的那个）。顺便执行“看回报”：太久没收入的自动停下。
+        prefer：他刚回复了这个项目问的事，先做它（不管排在第几）。"""
         now = self.clock()
         self._give_up_stale(now)
         self._start_queued()             # 排队的开发者路子：有名额了就开始
         total = self.all_cost()
-        for v in sorted(self.all(), key=lambda x: x.get("next_at", 0)):
-            if v["status"] != RUNNING or float(v.get("next_at") or 0) > now + 1:   # 时间存到 0.1 秒，可能比现在多一点点
+        items = sorted(self.all(), key=lambda x: (x["id"] != prefer, x.get("next_at", 0)))
+        for v in items:
+            if v["status"] != RUNNING or (v["id"] != prefer and float(v.get("next_at") or 0) > now + 1):  # 时间存到 0.1 秒
                 continue
             if total >= TOTAL_BUDGET:
                 return None
@@ -483,10 +487,12 @@ class Ventures:
                        f"证据：{evidence}；这个项目到现在一共收入 {t['income']:g}、花出去 {t['expense']:g}。")
         return f"记下了{'收入' if kind == 'income' else '支出'} {amount:g}{currency or '元'}：{what}"
 
-    def ask(self, vid: str, what: str, why: str = "", minutes=None, blocking: bool = False) -> str:
-        what, why = _clean(what, 300), _clean(why, 300)
+    def ask(self, vid: str, what: str, why: str = "", minutes=None, blocking: bool = False, url: str = "") -> str:
+        what, why, url = _clean(what, 300), _clean(why, 300), str(url or "").strip()[:500]
         if not what:
             return "错误：what 要写清楚要他做什么 / 回答什么"
+        if url and not url.startswith(("http://", "https://")):
+            return "错误：url 写他要去的那一页的完整网址（https:// 开头），没有就不写"
         record = self.flips.for_him(vid)      # 倒卖项目：他看到的是模拟单的真实成绩，不只是她的估计
         if record:
             why = f"{why} {record}".strip()
@@ -500,6 +506,8 @@ class Ventures:
                 return
             n = {"id": f"n{len(v.get('needs', [])) + 1}", "t": round(now, 1), "what": what, "why": why,
                  "minutes": minutes, "blocking": bool(blocking)}
+            if url:
+                n["url"] = url
             v.setdefault("needs", []).append(n)
             if blocking:
                 v["status"] = WAITING
@@ -510,8 +518,48 @@ class Ventures:
         if holder.get("dup"):
             return "这件事已经问过他了，还在等他回复。先做别的能做的。"
         mins = f"，大概要他 {minutes} 分钟" if minutes else ""
-        self._tell(v, f"项目「{v['title']}」需要他帮忙：{what}{mins}", why)
-        return ("问了，他回复以前" + ("这个项目先停着" if blocking else "先做别的能做的") + "。他回复了你会在下次看到。")
+        how = ("（窗口右上角“要你做的事”里点“现在去做”，会在她用的浏览器里打开那一页，登录会留在她的浏览器里；"
+               "做完点“做好了”她马上接着做）") if url else "（窗口右上角“要你做的事”里可以直接回复她）"
+        self._tell(v, f"项目「{v['title']}」需要他帮忙：{what}{mins}", f"{why}{how}")
+        return ("问了，他回复以前" + ("这个项目先停着" if blocking else "先做别的能做的") + "。他回复了你会马上接着做这个项目。")
+
+    def open_needs(self) -> list[dict]:
+        """还在等他的事（窗口里“要你做的事”）：最早问的在前。停了、暂停（排队）的项目问的先不列，轮到它再说。"""
+        out = []
+        for v in self.all():
+            if v["status"] not in ACTIVE:
+                continue
+            for n in v.get("needs", []):
+                if not n.get("answer"):
+                    out.append({"venture": v["id"], "title": v["title"], "status": v["status"]}
+                               | {k: n.get(k) for k in ("id", "t", "what", "why", "minutes", "blocking", "url")})
+        return sorted(out, key=lambda x: x["t"])
+
+    def answer_need(self, vid: str, nid: str, text: str = "") -> str:
+        """他回复了其中一件（窗口里点“做好了”/写了回复）：记下，项目马上接着做。"""
+        text = str(text or "").strip()[:1000] or "做好了"
+        now = self.clock()
+        holder: dict = {}
+
+        def do(x):
+            n = next((n for n in x.get("needs", []) if n["id"] == nid), None)
+            if n is None or n.get("answer"):
+                return
+            n["answer"], n["answered_at"] = text, round(now, 1)
+            holder["need"] = n
+            if x["status"] == WAITING and not any(m.get("blocking") and not m.get("answer") for m in x.get("needs", [])):
+                x["status"] = RUNNING
+            if x["status"] == RUNNING:
+                x["next_at"] = round(now, 1)
+        v, _ = self._edit(vid, do)
+        if v is None:
+            return f"错误：没有项目 {vid}"
+        if not holder:
+            return "错误：这件事已经回复过了（或者没有这件事）"
+        if v["status"] == RUNNING:
+            self.kicked = vid
+            return f"记下了，「{v['title']}」马上接着做。"
+        return f"记下了。「{v['title']}」现在{STATUS_TEXT.get(v['status'], v['status'])}，排到了会接着做。"
 
     def finish(self, vid: str, decision: str, reason: str) -> str:
         decision = str(decision or "").strip().lower()
@@ -572,7 +620,9 @@ class Ventures:
                 if x["status"] == WAITING:
                     x["status"] = RUNNING
                 x["next_at"] = round(now, 1)
-            self._edit(vid, do)
+            v, _ = self._edit(vid, do)
+            if v is not None and v["status"] == RUNNING:
+                self.kicked = vid           # 不等他歇 10 分钟：这次聊完就接着做
             return f"记下了他的回复，「{v['title']}」会接着做。"
         if action == "budget":
             try:
@@ -652,6 +702,13 @@ class Ventures:
             lines += ["", "## 问过他的"]
             lines += [f"- [{n['id']}] {n['what']}（{day_label(n['t'], with_time=True)} 问的，还没回复）" for n in open_]
             lines += [f"- [{n['id']}] {n['what']} → 他回复：{n['answer']}" for n in answered]
+            last = float(((v.get("log") or [{}])[-1]).get("t") or 0)
+            fresh = [n for n in answered if n.get("url") and float(n.get("answered_at") or 0) > last]
+            if fresh:
+                lines.append("他刚做好网页上的事：这次先在你的浏览器里打开那一页（"
+                             + "、".join(n["url"] for n in fresh)
+                             + "）确认真的好了（比如右上角是他的账号、不再要登录），确认了再接着做；"
+                             "没好就用 venture_ask 说清楚卡在哪、要他再做什么（url 写那一页）。")
         past = [x for x in self.all() if x["status"] in (STOPPED, DONE) and x["id"] != v["id"]][-PAST_SHOW:]
         if past:
             lines += ["", "## 以前的项目（结果和原因，别重复踩坑）"]
@@ -789,12 +846,16 @@ def register_worker_tools(registry, ventures: Ventures, vid: str) -> None:
         bookkeeping=True))
     registry.register(Tool(
         name="venture_ask",
-        description="需要他的时候用（会找他说，他回复后你下次能看到）：用他的身份注册/实名/收款、花真钱、拿不准能不能发。"
-                    "说清楚要他做什么、为什么、大概几分钟；blocking=true 表示等他回复前这个项目做不下去。别为小事问。",
+        description="需要他的时候用（会找他说，窗口里“要你做的事”也会列出来）：用他的身份注册/实名/收款、花真钱、拿不准能不能发。"
+                    "说清楚要他做什么、为什么、大概几分钟；blocking=true 表示等他回复前这个项目做不下去。别为小事问。"
+                    "要他在网页上做的（注册、登录、实名、收验证码、拖滑块），url 写那一页的网址：他点“现在去做”，"
+                    "就在你用的浏览器里打开这一页，登录会留在你的浏览器里；他做完点“做好了”，你马上接着做。",
         parameters={"type": "object", "properties": {
             "what": {"type": "string"}, "why": {"type": "string"}, "minutes": {"type": "integer"},
-            "blocking": {"type": "boolean"}}, "required": ["what", "why"]},
-        fn=lambda what, why="", minutes=None, blocking=False: ventures.ask(vid, what, why, minutes, blocking),
+            "blocking": {"type": "boolean"},
+            "url": {"type": "string", "description": "要他去的那一页（注册页、登录页、实名页）；不用上网页的事不写"}},
+            "required": ["what", "why"]},
+        fn=lambda what, why="", minutes=None, blocking=False, url="": ventures.ask(vid, what, why, minutes, blocking, url),
         bookkeeping=True))
     registry.register(Tool(
         name="venture_finish",

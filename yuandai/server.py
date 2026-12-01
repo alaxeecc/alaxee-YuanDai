@@ -237,6 +237,9 @@ class AppState:
         self._core_checked = 0.0
         self.reminding = False                   # 正在说到点的事（reminders）
         self.venturing = False                   # 正在做她自己的项目（ventures）
+        # 交接：他点了“现在去做”，正在她的浏览器里注册/登录/收验证码。这段时间她的项目、自动看价都不碰浏览器，
+        # 他点“做好了”（或者过了 HANDOFF_MAX 秒）才放开
+        self.handoff_until = 0.0
         self._venture_checked = 0.0
         self.venture_last: dict = {}
         self.flipwatching = False                # 程序自己在读盯着的价（flips.py，不用模型；用浏览器）
@@ -972,13 +975,15 @@ class AppState:
                 import traceback
                 traceback.print_exc()
         if store is None or self.busy or self.venturing or self.latering or self.reviewing or self.sorting_core or self.reminding \
-                or self.sharing or self.flipwatching or (self.evolver is not None and self.evolver.running) \
+                or self.sharing or self.flipwatching or self.handing_off() or (self.evolver is not None and self.evolver.running) \
                 or self.eval_status.get("running") or self.improve_status.get("running"):
             return {"outcome": "idle"}
-        if not force and (self.idle_for() < vt.IDLE_BEFORE or time.time() - self._venture_checked < 60):
+        kicked = store.kicked           # 他刚回复了某个项目问的事（交接）：不等他歇 10 分钟，马上接着做那个
+        if not force and not kicked and (self.idle_for() < vt.IDLE_BEFORE or time.time() - self._venture_checked < 60):
             return {"outcome": "idle"}
         self._venture_checked = time.time()
-        v = store.due()
+        store.kicked = ""
+        v = store.due(prefer=kicked)
         if v is None:
             return {"outcome": "idle"}
         self._flip_reader(store)                # 她做项目时加“自动看价”要先试读一次
@@ -987,7 +992,8 @@ class AppState:
         def run() -> None:
             try:
                 minutes = vt.LONG_SESSION_MINUTES if self.idle_for() >= vt.LONG_IDLE else vt.SESSION_MINUTES
-                self.venture_last = vt.run_session(store, v, self._venture_agent, should_stop=lambda: self.busy,
+                self.venture_last = vt.run_session(store, v, self._venture_agent,
+                                                   should_stop=lambda: self.busy or self.handing_off(),
                                                    minutes=minutes) | {"minutes": minutes}
             except Exception:  # noqa: BLE001 — 出错就下次再做
                 import traceback
@@ -1000,13 +1006,37 @@ class AppState:
         threading.Thread(target=run, daemon=True, name="venture").start()
         return {"outcome": "started", "venture": v["id"]}
 
+    HANDOFF_MAX = 30 * 60      # 他点了“现在去做”却一直没点“做好了”：最多让出浏览器这么久
+
+    def handing_off(self) -> bool:
+        return time.time() < self.handoff_until
+
+    def _browser(self):
+        """他装的“自己用浏览器”（Playwright MCP）：(mcp 客户端, 服务名)。Playwright 默认用固定的浏览器资料夹，
+        他在里面登录过的网站，她以后用、重启以后也还是登录着的。没装返回 (None, "")。"""
+        mcp = getattr(self.extensions, "mcp", None) if self.extensions is not None else None
+        name = next((name for name, st in (getattr(mcp, "servers", None) or {}).items()
+                     if "playwright" in json.dumps(getattr(st, "spec", {}) or {}).lower()), "")
+        return mcp, name
+
+    def open_for_him(self, url: str) -> dict:
+        """交接：在她用的浏览器里打开这一页给他（注册、登录、验证码他自己来），这段时间她不碰浏览器。"""
+        mcp, name = self._browser()
+        if mcp is None or not name:
+            return {"ok": False, "why": "她的浏览器还没装好：设置 → 给她加本事 → “自己用浏览器”点加上，再点一次“现在去做”。"}
+        self.handoff_until = time.time() + self.HANDOFF_MAX     # 先占上：她正在做的项目看到就停，不和他抢浏览器
+        r = str(mcp.call(name, "browser_navigate", {"url": url}))
+        if r.startswith("错误"):
+            self.handoff_until = 0.0
+            return {"ok": False, "why": r}
+        return {"ok": True}
+
     def _flip_reader(self, store) -> None:
         """倒卖账本自动看价用的读取器：page 用他装的“自己用浏览器”（Playwright，带着浏览器里登录好的账号），json 直接请求。"""
         from . import flips as fl
         from .net import NET
-        mcp = getattr(self.extensions, "mcp", None) if self.extensions is not None else None
-        browser = next((name for name, st in (getattr(mcp, "servers", None) or {}).items()
-                        if "playwright" in json.dumps(getattr(st, "spec", {}) or {}).lower()), "browser")
+        mcp, browser = self._browser()
+        browser = browser or "browser"
         get = lambda url: NET.get(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},  # noqa: E731
                                   timeout=20, follow_redirects=True)
         store.flips.reader = fl.make_reader(mcp.call if mcp is not None else None, get, browser)
@@ -1015,7 +1045,8 @@ class AppState:
         """盯着的价到点了：程序自己读（不用模型、不花钱）。会用到浏览器，所以和她做项目、接着做事一样，
         等他歇着、浏览器没人用的时候才读；他一开口剩下的下次再读。"""
         store = getattr(self.agent, "ventures", None) if self.agent is not None else None
-        if store is None or self.busy or self.flipwatching or self.venturing or self.latering or self.repairing:
+        if store is None or self.busy or self.flipwatching or self.venturing or self.latering or self.repairing \
+                or self.handing_off():
             return {"outcome": "idle"}
         from . import ventures as vt
         if not force and (self.idle_for() < vt.IDLE_BEFORE or time.time() - self._flipwatch_checked < 60):
@@ -1052,7 +1083,7 @@ class AppState:
         from .ventures import quiet_until
         store = getattr(self.agent, "later", None) if self.agent is not None else None
         if store is None or self.busy or self.latering or self.venturing or self.reviewing or self.reminding \
-                or self.sharing or self.flipwatching or (self.evolver is not None and self.evolver.running) \
+                or self.sharing or self.flipwatching or self.handing_off() or (self.evolver is not None and self.evolver.running) \
                 or self.eval_status.get("running") or self.improve_status.get("running"):
             return {"outcome": "idle"}
         idle = self.idle_for()
@@ -1864,6 +1895,12 @@ class CameraSettingsIn(BaseModel):
 
 class HelloSettingsIn(BaseModel):
     enabled: bool
+
+
+class NeedIn(BaseModel):
+    venture: str
+    need: str
+    text: str = ""
 
 
 class WorldSettingsIn(BaseModel):
@@ -4186,6 +4223,45 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                                                  "paused_why", "end_why", "needs", "ledger")}
                          | {"totals": store.totals(v), "log": (v.get("log") or [])[-10:]})
         return {"items": items, "running": st.venturing, "last": st.venture_last}
+
+    def _store():
+        store = getattr(st.agent, "ventures", None) if st.agent is not None else None
+        if store is None:
+            raise HTTPException(409, "远黛还没准备好")
+        return store
+
+    @app.get("/api/ventures/needs")
+    def venture_needs():
+        """交接：她的项目还在等他做的事（注册、登录、回答一个问题……），窗口里“要你做的事”。"""
+        store = getattr(st.agent, "ventures", None) if st.agent is not None else None
+        return {"items": store.open_needs() if store is not None else [], "handing_off": st.handing_off()}
+
+    @app.post("/api/ventures/needs/open")
+    def venture_need_open(body: NeedIn, request: Request):
+        """他点了“现在去做”：在她用的浏览器里打开那一页（登录会留在她的浏览器里）。"""
+        if request.headers.get("x-yuandai") != "1":
+            raise HTTPException(403, "缺少请求头")
+        n = next((n for n in _store().open_needs() if n["venture"] == body.venture and n["id"] == body.need), None)
+        if n is None:
+            raise HTTPException(404, "这件事已经做完了")
+        if not n.get("url"):
+            raise HTTPException(400, "这件事不用上网页，直接回复她就行")
+        r = st.open_for_him(n["url"])
+        if not r["ok"]:
+            raise HTTPException(400, r["why"])
+        return {"ok": True, "url": n["url"]}
+
+    @app.post("/api/ventures/needs/done")
+    def venture_need_done(body: NeedIn, request: Request):
+        """他点了“做好了”（或者写了回复）：记下，浏览器还给她，这个项目马上接着做（不等他歇 10 分钟）。"""
+        if request.headers.get("x-yuandai") != "1":
+            raise HTTPException(403, "缺少请求头")
+        msg = _store().answer_need(body.venture, body.need, body.text)
+        if msg.startswith("错误"):
+            raise HTTPException(404, msg)
+        st.handoff_until = 0.0
+        started = st.ventures_once()        # 他正在跟她说话就等说完（下一轮自己会接上）
+        return {"ok": True, "message": msg, "started": started.get("outcome") == "started"}
 
     @app.get("/api/world/shares")
     def shares(limit: int = 50):

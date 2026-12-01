@@ -1700,3 +1700,21 @@ browser_file_upload 两次报错、后来没再试成，什么都留不下，只
   模拟单看价改用 pricempire（不用他登录）。
 - 模拟：云译客停掉以后接上的是 Adobe（4），不是 CS2。
 
+## 2026-12-02 · 交接：要你做的事（阶段 1 第 1 项）
+
+他说“我没什么渠道，你做吧”，按 PLAN 先做交接。
+- venture_ask 加了 url：要他在网页上做的事（注册、登录、实名、验证码、滑块），写上那一页的网址。
+- 窗口右上角加了“要你做的事”卡片（index.html #needs-card，app.js loadNeeds，30 秒刷新一次，只读本地接口）：
+  - 有网址的事有“现在去做”（POST /api/ventures/needs/open）：用她的 Playwright 浏览器 browser_navigate 打开那一页。
+    这段时间（最多 30 分钟，server.handoff_until）她的项目、自动看价、接着做的事都不碰浏览器，正在做的项目也会停下。
+  - “做好了”或“回复她”（POST /api/ventures/needs/done → Ventures.answer_need）：记下他的回复，浏览器还给她，
+    设 Ventures.kicked，ventures_once 不等他歇 10 分钟就先做这个项目（due(prefer=)）。他在聊天里说“做好了”
+    （venture_control answer）也会 kick。
+  - 回复以后的第一次，brief 里会让她先打开那一页确认真的好了（比如已经登录），没好就再问他、说清楚卡在哪。
+- 登录留得住：Playwright MCP 默认用固定的浏览器资料夹（ms-playwright/mcp-msedge-<工作区哈希>，工作区就是第一个 root，
+  也就是 mcp-files/browser，不会变）。所有项目和交接用的是同一个 MCP 连接，所以他登录过的网站，她之后用、重启以后都还是登录着的。
+- 没装“自己用浏览器”的时候，点“现在去做”会告诉他去哪装。
+- 测试：tests/test_ventures.py 加了 3 个（共 27 个）。完整 pytest 全部通过。另外用无头浏览器点过一遍这张卡片，
+  现在去做、做好了、回复她都能用。
+- 还没做：他正在聊天时她也接着做（阶段 1 第 2 项，要等云端模型）；现在他一发消息，她就停。
+
