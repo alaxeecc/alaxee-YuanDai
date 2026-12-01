@@ -27,7 +27,7 @@ $ErrorActionPreference = 'Continue'
 $flag = '__FLAG__'
 $action = '__ACTION__'
 $restart = $__RESTART__
-$r = [ordered]@{ changed = @(); already = @(); missing = @(); failed = @(); running = 'no'; restarted = $false; found = 0 }
+$r = [ordered]@{ changed = @(); already = @(); missing = @(); failed = @(); running = 'no'; restarted = $false; found = 0; since = ''; after = '' }
 
 function Insert-Flag([string]$cmd) {
   if ($cmd -like "*$flag*") { return $cmd }
@@ -50,7 +50,8 @@ $dirs = @(
 $exe = ''
 foreach ($d in $dirs) {
   if (-not $d -or -not (Test-Path -LiteralPath $d)) { continue }
-  foreach ($f in @(Get-ChildItem -LiteralPath $d -Filter '*.lnk' -File -ErrorAction SilentlyContinue)) {
+  $deep = $d -like '*\Start Menu\Programs'          # 开始菜单连子文件夹一起（“启动”文件夹里开机打开的也在这）
+  foreach ($f in @(Get-ChildItem -LiteralPath $d -Filter '*.lnk' -File -Recurse:$deep -ErrorAction SilentlyContinue)) {
     try { $l = $sh.CreateShortcut($f.FullName) } catch { continue }
     if ([string]$l.TargetPath -notlike '*\msedge.exe') { continue }
     $r.found += 1
@@ -102,20 +103,20 @@ try {
   }
 } catch { $r.failed += $label }
 
-# 3) 开机“启动增强”先在后台开好的 Edge
+# 3) 开机自动打开的 Edge：“启动增强”（MicrosoftEdgeAutoLaunch_*）和别的开机启动项里直接开 msedge.exe 的
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 try {
   $rk = Get-Item -LiteralPath $run -ErrorAction SilentlyContinue
   if ($rk) {
     foreach ($n in @($rk.GetValueNames())) {
-      if ($n -notlike 'MicrosoftEdgeAutoLaunch*') { continue }
       $v = [string]$rk.GetValue($n)
+      if ($v -notmatch '(?i)\\msedge\.exe') { continue }
+      $tag = if ($n -like 'MicrosoftEdgeAutoLaunch*') { 'BOOST' } else { 'RUN:' + $n }
       $has = $v -like "*$flag*"
-      if ($action -eq 'check') { if ($has) { $r.already += 'BOOST' } else { $r.missing += 'BOOST' }; continue }
+      if ($action -eq 'check') { if ($has) { $r.already += $tag } else { $r.missing += $tag }; continue }
       $nv = if ($action -eq 'quiet') { Insert-Flag $v } else { Remove-Flag $v }
-      if ($nv -eq $v) { if ($has) { $r.already += 'BOOST' }; continue }
-      Set-ItemProperty -LiteralPath $run -Name $n -Value $nv
-      $r.changed += 'BOOST'
+      if ($nv -eq $v) { if ($has) { $r.already += $tag }; continue }
+      try { Set-ItemProperty -LiteralPath $run -Name $n -Value $nv; $r.changed += $tag } catch { $r.failed += $tag }
     }
   }
 } catch { $r.failed += 'BOOST' }
@@ -126,16 +127,27 @@ $main = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction
 if ($main.Count -gt 0) {
   $quietNow = @($main | Where-Object { $_.CommandLine -like "*$flag*" }).Count -gt 0
   $r.running = if ($quietNow) { 'quiet' } else { 'noisy' }
+  $first = $main | Sort-Object CreationDate | Select-Object -First 1
+  try { $r.since = ([datetime]$first.CreationDate).ToString('yyyy-MM-dd HH:mm') } catch { }
   if (-not $exe) { $exe = [string]$main[0].ExecutablePath }
   $want = $action -eq 'quiet'
   if ($restart -and $action -ne 'check' -and ($want -ne $quietNow)) {
-    if (-not $exe) { $exe = [string]$main[0].ExecutablePath }
+    if ($first.ExecutablePath) { $exe = [string]$first.ExecutablePath }
+    # 他原来启动 Edge 带的参数照旧带上（比如修显卡毛病的 --disable-direct-composition），去掉开机后台启动那几个
+    $keep = ([string]$first.CommandLine) -replace '^\s*("[^"]+"|\S+)\s*', ''
+    foreach ($x in @('--no-startup-window', '--win-session-start', '--restore-last-session', $flag)) { $keep = $keep.Replace($x, '') }
+    $keep = ($keep -replace '/prefetch:\d+', '' -replace '\s{2,}', ' ').Trim()
     Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     for ($i = 0; $i -lt 20 -and (Get-Process msedge -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
-    $argv = @('--restore-last-session')
-    if ($want) { $argv = @($flag) + $argv }
-    Start-Process -FilePath $exe -ArgumentList $argv
+    $line = (($(if ($want) { $flag } else { '' })) + ' ' + $keep + ' --restore-last-session').Trim() -replace '\s{2,}', ' '
+    Start-Process -FilePath $exe -ArgumentList $line
     $r.restarted = $true
+    for ($i = 0; $i -lt 16; $i++) {
+      Start-Sleep -Milliseconds 500
+      $now = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue |
+               Where-Object { $_.CommandLine -and $_.CommandLine -notmatch '--type=' })
+      if ($now.Count -gt 0) { $r.after = if (@($now | Where-Object { $_.CommandLine -like "*$flag*" }).Count -gt 0) { 'quiet' } else { 'noisy' }; break }
+    }
   }
 }
 $r | ConvertTo-Json -Compress -Depth 4
@@ -162,7 +174,11 @@ def _where(item: str) -> str:
         return "从别的程序点链接打开 Edge"
     if item == "BOOST":
         return "开机时“启动增强”先开好的 Edge"
+    if item.startswith("RUN:"):
+        return f"开机自动打开的 Edge（{item[4:]}）"
     p = item.replace("/", "\\").lower()
+    if "\\startup\\" in p:
+        return f"开机自动打开的 {item.replace('/', chr(92)).rsplit(chr(92), 1)[-1]}"
     name = item.replace("/", "\\").rsplit("\\", 1)[-1]
     if "user pinned\\taskbar" in p:
         return f"任务栏上的 {name}"
@@ -193,6 +209,18 @@ def _items(r: dict, key: str) -> list:
     return v if isinstance(v, list) else [v]
 
 
+RESTART_HINT = ("要现在就好：用 restart=true 再调一次，你会把 Edge 彻底关掉再打开（他的标签页会回来，正在填没提交的表单会丢）。"
+                "他让你去掉提示条、或者说重开过了还有，就是要你弄好——直接重开，回答里告诉他你重开过 Edge 了；"
+                "只有他说过别动 Edge、或者正在 Edge 里忙要紧的事，才先问他。")
+
+
+def _still_open(r: dict) -> str:
+    since = str(r.get("since") or "")
+    who = f"他正开着的 Edge 是 {since} 打开的，一直没真正退出过" if since else "他正开着的 Edge 是改之前打开的"
+    return (who + "：Edge 关掉窗口后还在后台开着（“关闭后继续运行后台扩展和应用”“启动增强”），"
+            "所以他关掉再打开、提示条还在；重启电脑或者你帮他彻底重开才好。")
+
+
 def describe(action: str, r: dict, restart: bool = False) -> str:
     changed, already, failed, missing = (_items(r, k) for k in ("changed", "already", "failed", "missing"))
     running = str(r.get("running") or "no")
@@ -204,9 +232,10 @@ def describe(action: str, r: dict, restart: bool = False) -> str:
             lines.append(f"已经不出提示条的：{_listing(already)}。")
         if missing:
             lines.append(f"还会出提示条的：{_listing(missing)}（用 action=quiet 改掉）。")
-        lines.append({"quiet": "他正开着的 Edge 已经不会出提示条。",
-                      "noisy": "他正开着的 Edge 还会出提示条（是没带参数启动的，要完全重开才好）。",
-                      "no": "Edge 现在没开。"}[running if running in ("quiet", "noisy") else "no"])
+        if running == "noisy":
+            lines.append(_still_open(r) + RESTART_HINT.replace("再调一次", "、action=quiet 调一次"))
+        else:
+            lines.append("他正开着的 Edge 已经不会出提示条。" if running == "quiet" else "Edge 现在没开。")
         return "\n".join(lines)
     if action == "undo":
         lines.append(f"已经撤回：{_listing(changed)}。" if changed else "没有要撤回的（本来就没加）。")
@@ -225,12 +254,17 @@ def describe(action: str, r: dict, restart: bool = False) -> str:
         lines.append(f"这些要管理员权限，没改：{_listing(failed)}（平时从任务栏、点链接打开的不受影响；"
                      "他要是从这里打开 Edge，提示条还会出来）。")
     if r.get("restarted"):
-        lines.append("已经把他的 Edge 关掉重开了（带着上次的标签页），提示条不会再出来。"
-                     "浏览器工具要是说连不上，等几秒再试一次。")
+        after = str(r.get("after") or "")
+        if after == "quiet":
+            lines.append("已经把他的 Edge 彻底关掉重开了（带着上次的标签页），新开的 Edge 不会再出提示条。"
+                         "浏览器工具要是说连不上，等几秒再试一次。")
+        elif after == "noisy":
+            lines.append("已经把 Edge 关掉重开了，可新开的 Edge 还是没带这个参数（可能被别的程序抢先用原来的方式打开了），"
+                         "提示条还会出来：照实告诉他，别说已经好了。")
+        else:
+            lines.append("已经把 Edge 关掉、重新打开了，但几秒内没看到它起来：请他看一眼 Edge 开没开，没开就从任务栏点开。")
     elif running == "noisy":
-        lines.append("他正开着的这个 Edge 是改之前打开的，提示条要等 Edge 完全重开才没有（重启电脑以后自然就好了）。"
-                     "想现在就好：先问他行不行让你把 Edge 关掉重开（标签页会回来，没提交的表单会丢），"
-                     "他说行再用 restart=true 调一次。别没问就重开。")
+        lines.append(_still_open(r) + RESTART_HINT)
     elif running == "quiet":
         lines.append("他正开着的 Edge 已经不会出提示条了。")
     lines.append("跟他说一句：这样以后任何扩展调试浏览器都不再提示，Edge 里只装信得过的扩展。想恢复让你用 action=undo。")
@@ -265,11 +299,12 @@ def register_edge_bar_tool(registry) -> None:
         description=("他嫌 Edge 顶上那条“Playwright Extension 已开始调试此浏览器”的提示条烦时用：你自己把他电脑上打开 Edge 的地方"
                      "（任务栏、开始菜单、桌面快捷方式，点链接打开，开机启动增强）都改成不出提示条，别让他自己去改。"
                      "action=check 只看现在的情况；quiet 改掉；undo 恢复原样。"
-                     "改完要 Edge 完全重开才生效：restart=true 会马上关掉再打开他的 Edge（标签页会回来，没提交的表单会丢），"
-                     "只有他同意了才用。"),
+                     "改完要 Edge 彻底重开才生效（关掉窗口 Edge 还在后台开着，他自己关了再开没用）："
+                     "restart=true 会马上彻底关掉再打开他的 Edge（标签页会回来，没提交的表单会丢）。"
+                     "他让你去掉提示条就是要你弄好，可以直接重开；他说过别动 Edge 才先问。"),
         parameters={"type": "object", "properties": {
             "action": {"type": "string", "enum": list(ACTIONS), "description": "check 看看 / quiet 去掉提示条（默认）/ undo 恢复"},
-            "restart": {"type": "boolean", "description": "改完马上关掉重开他的 Edge 让它生效；他同意了才写 true"},
+            "restart": {"type": "boolean", "description": "改完马上彻底关掉再打开他的 Edge 让它生效（标签页会回来）"},
         }},
         fn=lambda action="quiet", restart=False: run(action, restart),
         timeout=120))
