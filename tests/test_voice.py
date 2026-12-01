@@ -1702,6 +1702,8 @@ def test_wake_names_are_recognised_only_when_calling_her():
     assert find_name("远黛") == {"name": "远黛", "rest": ""}
     assert find_name("阿黛，明天会下雨吗？") == {"name": "阿黛", "rest": "明天会下雨吗？"}
     assert find_name("喂，停云。") == {"name": "停云", "rest": ""}
+    assert find_name("田云，在吗？") == {"name": "停云", "rest": "在吗？"}     # 识别写成“田云”（他的真实记录）
+    assert find_name("田云的风景很好看") is None                            # 同音字后面没停顿：不是叫她
     assert find_name("在吗远黛？")["name"] == "远黛"                  # 短短一句、名字在句末
     assert find_name("<|zh|><|NEUTRAL|>云宝云宝帮我看下天气") == {"name": "云宝", "rest": "帮我看下天气"}
     assert find_name("阿呆，你在吗") == {"name": "阿黛", "rest": "你在吗"}   # 识别写成同音字：后面停了一下也认
