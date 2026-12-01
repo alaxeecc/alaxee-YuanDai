@@ -264,7 +264,16 @@
           <b>欢迎！先选一个模型就能开始。</b>
           <span>选服务 → 粘贴 Key（本机模型不需要）→ 选模型 → 保存。以后随时可以在这里换。</span>
         </div>
-        <header class="page-head"><h2>设置</h2></header>
+        <header class="page-head"><h2>设置</h2>
+          <!-- 程序版本和一键更新：以前藏在“高级 → 能力评估”最底下，他找不到（12-02）。放在设置最上面，哪一页都看得到 -->
+          <div class="update-line" id="update-card"
+               title="开发者改好的新版本，远黛隔半小时看一眼（只看，不动文件）。你点“一键更新”才换，换好了她自己重启（几秒钟）；她自己改过、你同意了的地方会一起保留。">
+            <span class="update-label">程序版本</span>
+            <span id="update-state"></span>
+            <button type="button" class="small" id="update-now" hidden>一键更新</button>
+            <button type="button" class="ghost small" id="update-check">检查更新</button>
+          </div>
+        </header>
         <nav class="set-groups" id="set-groups" role="tablist">
           <button type="button" class="set-group" role="tab" data-group="models">模型与花费</button>
           <button type="button" class="set-group" role="tab" data-group="voice">声音</button>
@@ -987,12 +996,6 @@
           <p class="hint">这些都是她自己做的，不用你点：自动整理完、每天空闲时复盘，她会自己出题、自己练、自己检查。她自己的题平时用的模型还做不对时，她会趁空闲练习：有复杂任务的模型就请它示范，把做法总结成一条方法（一句话不够的写成一个技能），带着它重做做对了、以前会的题也没变差，才留下。学错了她会在实践里自己发现并改掉（常在做错的那几次里出现的、把别的题带偏的）。你不用管；想快一点也可以直接撤回。</p>
           <div id="evolve-learned" class="memory-list"></div>
         </div>
-        <div class="card" id="update-card">
-          <h3>程序版本</h3>
-          <p class="hint">开发者改好的新版本，远黛隔半小时会看一眼（只看，不动文件）。有新的会在顶上告诉你，你点“更新”才换，换好了她自己重启（几秒钟），不用再去 GitHub 拉；她自己改过、你同意了的地方会一起保留。</p>
-          <div class="hint" id="update-state"></div>
-          <div class="ext-actions"><button class="ghost" id="update-check">检查更新</button></div>
-        </div>
         <div class="card" id="repair-card">
           <h3>她自己修程序</h3>
           <p class="hint">经验绕不过去的毛病出在程序本身：你跟她说程序哪里不对，或者她发现自带的工具一用就崩、自己摸索的经验也没用，她会趁你歇着时在程序的副本里改，改完程序自己跑全部测试。测试过了才会出现在这里，你点“同意”才改进程序（重启后生效）；不放心可以先看改动，改了以后也能撤回。</p>
@@ -1034,7 +1037,7 @@
 <div id="update-banner" class="stale-banner update-banner" hidden>
   <b id="update-title">远黛有新版本</b>
   <small id="update-news" class="stale-files"></small>
-  <button id="update-apply" class="stale-btn">更新</button>
+  <button id="update-apply" class="stale-btn">一键更新</button>
   <button id="update-close" class="stale-close" title="先不更新">×</button>
 </div>
 <div id="toast" class="toast" hidden></div>

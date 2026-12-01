@@ -1393,3 +1393,8 @@ body.mode-her .voice-heard { color: #fff; }
 .voice-remote .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
 .voice-remote textarea { width: 100%; font-family: monospace; font-size: 11px; }
 .voice-remote input { flex: 1 1 200px; }
+
+/* 设置最上面：程序版本 + 一键更新（12-02 他找不到更新在哪） */
+.update-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.update-line .update-label { color: var(--ink); font-weight: 600; }
+.update-line button { margin: 0; }
