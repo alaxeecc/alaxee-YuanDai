@@ -1,0 +1,158 @@
+"""程序版本和更新（updates.py）：用临时的“GitHub”（裸仓库）和他电脑上的程序（克隆），不碰真的程序文件夹。"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from yuandai import updates as upd
+from yuandai.updates import Updates
+
+pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="没有 git")
+
+
+def git(cwd, *args, who="t"):
+    return subprocess.run(["git", "-c", f"user.name={who}", "-c", "user.email=t@t", *args], cwd=cwd, check=True,
+                          capture_output=True, text=True).stdout
+
+
+@pytest.fixture
+def world(tmp_path):
+    """dev：开发者那边；hub：GitHub；home：他电脑上的程序。"""
+    hub, dev, home = tmp_path / "hub.git", tmp_path / "dev", tmp_path / "home"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(hub))
+    git(tmp_path, "clone", "-q", str(hub), str(dev))
+    git(dev, "checkout", "-q", "-b", "main")
+    (dev / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (dev / "b.py").write_text("y = 1\n", encoding="utf-8")
+    git(dev, "add", "-A")
+    git(dev, "commit", "-qm", "init")
+    git(dev, "push", "-q", "origin", "main")
+    git(tmp_path, "clone", "-q", str(hub), str(home))
+    return hub, dev, home
+
+
+def pr(dev, num, title, path, text):
+    """像 GitHub 合并 PR 那样：分支上一个提交 + 一个合并提交（PR 标题在说明里）。"""
+    git(dev, "checkout", "-q", "-b", f"pr{num}")
+    (dev / path).write_text(text, encoding="utf-8")
+    git(dev, "commit", "-qam", f"work for {num}")
+    git(dev, "checkout", "-q", "main")
+    git(dev, "merge", "-q", "--no-ff", f"pr{num}", "-m", f"Merge pull request #{num} from alaxeecc/arena/x\n\n{title}")
+    git(dev, "push", "-q", "origin", "main")
+
+
+def head(cwd):
+    return git(cwd, "rev-parse", "HEAD").strip()
+
+
+def test_check_lists_new_improvements_and_update_fast_forwards(world):
+    hub, dev, home = world
+    up = Updates(home)
+    s = up.status(fetch=True)
+    assert s["ok"] and s["behind"] == 0 and s["news"] == [] and s["branch"] == "main" and not s["error"]
+    pr(dev, 136, "程序叫她接着做时：那版他看不到", "a.py", "x = 2\n")
+    pr(dev, 137, "程序版本和更新", "b.py", "y = 2\n")
+    assert up.status()["behind"] == 0                    # 没 fetch：只看本机已经拿到的
+    s = up.status(fetch=True)
+    assert s["behind"] == 2 and [n["title"] for n in s["news"]] == ["#137 程序版本和更新", "#136 程序叫她接着做时：那版他看不到"]
+    r = up.apply()
+    assert r["ok"] and r["updated"] == 2 and r["restart"] and head(home) == head(dev)
+    assert (home / "b.py").read_text(encoding="utf-8") == "y = 2\n"
+    assert up.apply()["updated"] == 0                    # 已经是最新的
+
+
+def test_her_approved_fixes_are_kept_when_updating(world):
+    hub, dev, home = world
+    (home / "b.py").write_text("y = 1  # 她修的\n", encoding="utf-8")
+    git(home, "commit", "-qam", "远黛自己修：b", who="远黛")          # 他点了同意（self_repair.apply 的提交）
+    pr(dev, 138, "改 a", "a.py", "x = 3\n")
+    up = Updates(home)
+    s = up.status(fetch=True)
+    assert s["behind"] == 1 and s["hers"] == 1 and s["others"] == 0
+    assert up.apply()["ok"]
+    assert (home / "a.py").read_text(encoding="utf-8") == "x = 3\n"
+    assert (home / "b.py").read_text(encoding="utf-8") == "y = 1  # 她修的\n"
+
+
+def test_conflict_with_her_fix_changes_nothing(world):
+    hub, dev, home = world
+    (home / "a.py").write_text("x = 10\n", encoding="utf-8")
+    git(home, "commit", "-qam", "远黛自己修：a", who="远黛")
+    pr(dev, 139, "也改 a", "a.py", "x = 20\n")
+    before = head(home)
+    up = Updates(home)
+    with pytest.raises(ValueError, match="同一处"):
+        up.apply()
+    assert head(home) == before and not (home / ".git" / "MERGE_HEAD").exists()
+    assert (home / "a.py").read_text(encoding="utf-8") == "x = 10\n"
+    assert git(home, "status", "--porcelain", "--untracked-files=no").strip() == ""
+
+
+def test_his_own_edits_are_never_overwritten(world):
+    hub, dev, home = world
+    (home / "a.py").write_text("x = 'mine'\n", encoding="utf-8")       # 他自己改过、没提交
+    pr(dev, 140, "改 a", "a.py", "x = 4\n")
+    up = Updates(home)
+    assert up.status(fetch=True)["version"].endswith("+改动")
+    with pytest.raises(ValueError, match="什么都没动"):
+        up.apply()
+    assert (home / "a.py").read_text(encoding="utf-8") == "x = 'mine'\n"
+
+
+def test_other_branch_or_no_network_is_refused(world, tmp_path):
+    hub, dev, home = world
+    git(home, "checkout", "-q", "-b", "experiment")
+    with pytest.raises(ValueError, match="experiment"):
+        Updates(home).apply()
+    git(home, "checkout", "-q", "main")
+    git(home, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    s = Updates(home).status(fetch=True)
+    assert s["ok"] and s["error"].startswith("连不上")                # 连不上：照实说，不崩
+    assert not Updates(tmp_path).status()["ok"]                       # 不是 git 仓库
+
+
+def test_page_and_task_record_show_the_version(tmp_path, world, monkeypatch):
+    from yuandai.server import AppState, create_app
+    hub, dev, home = world
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp_path / ".env", local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    st.mind_every = None
+    st.update_root = home
+    monkeypatch.setattr(upd, "_RUNNING", "")
+    app = create_app(st, transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []})))
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        assert st.updates.project == home                                # 千万别拿真的程序文件夹来试
+        assert upd.running() == head(home)[:7]                           # 启动时记下这次跑的是哪一版
+        assert st.updates_once()["outcome"] == "idle"                    # 测试（不是双击打开的）：后台不连网
+        pr(dev, 141, "新功能", "b.py", "y = 5\n")
+        assert c.post("/api/updates/apply").status_code == 403          # 要网页上点
+        r = c.post("/api/updates/check", headers={"X-Yuandai": "1"}).json()
+        assert r["behind"] == 1 and r["news"][0]["title"] == "#141 新功能"
+        assert c.get("/api/updates").json()["behind"] == 1
+        r = c.post("/api/updates/apply", headers={"X-Yuandai": "1"}).json()
+        assert r["ok"] and r["restart"] and head(home) == head(dev)
+
+
+def test_task_record_carries_the_version(tmp_path, monkeypatch):
+    """每个任务开头的记录带上版本（会同步到云端，开发者看得到他电脑上跑的是哪一版）。"""
+    from yuandai.agent import Agent
+    from yuandai.config import Settings
+    from yuandai.memory import FileMemoryService
+    from yuandai.models import MockLLM
+    from yuandai.tools import ToolRegistry
+    monkeypatch.setattr(upd, "_RUNNING", "1c99e1c")
+    (tmp_path / "w").mkdir()
+    s = Settings(working_dir=tmp_path / "w", data_dir=tmp_path / "data", max_steps=4, verify=False)
+    agent = Agent(s, MockLLM([{"role": "assistant", "content": "在呢", "tool_calls": []}]), ToolRegistry(s),
+                  FileMemoryService(s.memory_file))
+    agent.progress = lambda _l: None
+    r = agent.chat("在吗")
+    started = next(e for e in agent.tasks.events(r.task_id) if e["type"] == "task.started")
+    assert started["data"]["version"] == "1c99e1c"

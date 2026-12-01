@@ -1,0 +1,177 @@
+"""程序版本和更新（2026-12-02）。
+
+以前开发者合进新版的改进（#73 以后几十个），要他自己想起来去拉代码才用得上；拉没拉、他电脑上跑的是哪一版，
+开发者也看不到——云端记录里看到她出错，分不清是旧版的老毛病还是新版改出来的，只能当新问题再补一遍。
+- 版本：启动时记下程序的 git 版本（`running()`），每个任务开头的记录里带上（task.started 的 version，会同步到云端），
+  开发者看得到他电脑上是哪一版。
+- 检查（不改任何文件）：后台每 CHECK_HOURS 小时 `git fetch` 一次，看 origin/main 比他的新多少、新的是哪些改进
+  （合并 PR 的那一条提交，标题写在说明里）。网连不上、要密码就安静地算了，不打扰他。
+- 更新（他点了才做）：`git merge` 新版。他没改过程序、她也没自己改过（apply 过的修复是本地提交）就是快进；
+  有她改过的就合并，和新版改到同一处时撤回合并、什么都不动，告诉他原因。他自己改过、和新版冲突的文件 git 会拒绝，照实说。
+  合完程序文件变了，顶上的“立即重启”就会出来（server.CodeWatch），新的依赖启动时自动装（launch.py）。
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+from typing import Callable
+
+CHECK_HOURS = 6
+MAX_NEWS = 30
+REMOTE, BRANCH = "origin", "main"
+
+_RUNNING = ""
+
+
+def running() -> str:
+    """这个进程启动时的程序版本（短提交号；有没提交的改动加“+改动”）。没记过就是空。"""
+    return _RUNNING
+
+
+def remember_running(updates: "Updates", force: bool = False) -> str:
+    """启动时记一次（一个进程只记一次：测试里每开一次网页都会走到这里）。"""
+    global _RUNNING
+    if _RUNNING and not force:
+        return _RUNNING
+    try:
+        _RUNNING = updates.head_label()
+    except Exception:  # noqa: BLE001 — 记不下来就不带版本，不影响别的
+        _RUNNING = ""
+    return _RUNNING
+
+
+class Updates:
+    def __init__(self, project_root: Path | Callable[[], Path], git: str = "git",
+                 env: Callable[[], dict] | None = None, clock: Callable[[], float] = time.time,
+                 remote: str = REMOTE, branch: str = BRANCH):
+        self._project = project_root
+        self.git = git
+        self.env = env                    # 代理（net.NET.subprocess_env）
+        self.clock = clock
+        self.remote, self.branch = remote, branch
+        self._lock = threading.Lock()
+        self.last: dict = {}              # 上次检查的结果（给界面）
+        self.checked = 0.0
+
+    @property
+    def project(self) -> Path:
+        return Path(self._project() if callable(self._project) else self._project)
+
+    @property
+    def upstream(self) -> str:
+        return f"{self.remote}/{self.branch}"
+
+    def _git(self, *args, check: bool = True, timeout: float = 60) -> str:
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", **((self.env() if self.env else {}) or {})}
+        r = subprocess.run([self.git, "-c", "core.quotepath=false", *args], cwd=str(self.project), env=env,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        if check and r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout).strip()[:500] or f"git {args[0]} 失败")
+        return r.stdout
+
+    def unavailable(self) -> str:
+        if shutil.which(self.git) is None:
+            return "这台电脑上没有 git，没法自动更新（装 Git for Windows 以后就可以）"
+        try:
+            inside = self._git("rev-parse", "--is-inside-work-tree", timeout=20).strip()
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            inside = ""
+        if inside != "true":
+            return "程序文件夹不是用 git 拿下来的，没法自动更新"
+        return ""
+
+    def head_label(self) -> str:
+        sha = self._git("rev-parse", "--short=7", "HEAD", timeout=20).strip()
+        dirty = self._git("status", "--porcelain", "--untracked-files=no", timeout=20).strip()
+        return sha + ("+改动" if dirty else "")
+
+    @staticmethod
+    def _title(subject: str, body: str) -> str:
+        """合并 PR 的提交：“Merge pull request #136 from …”，PR 标题在说明的第一行。"""
+        if subject.startswith("Merge pull request #"):
+            num = subject.split()[3]
+            first = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
+            return f"{num} {first}".strip()
+        return subject
+
+    def _log(self, rng: str) -> list[dict]:
+        out = self._git("log", "--first-parent", f"-n{MAX_NEWS}", "--format=%h%x1f%ct%x1f%s%x1f%b%x1e", rng)
+        news = []
+        for rec in out.split("\x1e"):
+            parts = rec.strip("\n").split("\x1f")
+            if len(parts) >= 4 and parts[0].strip():
+                news.append({"sha": parts[0].strip(), "t": int(parts[1] or 0), "title": self._title(parts[2], parts[3])})
+        return news
+
+    def status(self, fetch: bool = False) -> dict:
+        """现在是哪一版、新版多了什么。fetch=False 只看本机已经拿到的。"""
+        why = self.unavailable()
+        if why:
+            return {"ok": False, "why": why}
+        with self._lock:
+            error = ""
+            if fetch:
+                try:
+                    self._git("fetch", "--quiet", self.remote, self.branch, timeout=90)
+                except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+                    error = f"连不上更新的地方（{str(e)[:200]}）"
+                self.checked = self.clock()
+            try:
+                branch = self._git("rev-parse", "--abbrev-ref", "HEAD", timeout=20).strip()
+                behind = int(self._git("rev-list", "--count", "--first-parent", f"HEAD..{self.upstream}", timeout=20).strip() or 0)
+                ahead = self._git("log", "--format=%an", f"{self.upstream}..HEAD", timeout=20).split("\n")
+            except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as e:
+                return {"ok": False, "why": f"看不出版本：{str(e)[:200]}"}
+            ahead = [a for a in ahead if a.strip()]
+            out = {"ok": True, "version": self.head_label(), "running": running(), "branch": branch,
+                   "behind": behind, "news": self._log(f"HEAD..{self.upstream}") if behind else [],
+                   "hers": sum(1 for a in ahead if a.strip() == "远黛"), "others": sum(1 for a in ahead if a.strip() != "远黛"),
+                   "checked": round(self.checked, 1), "error": error}
+            self.last = out
+            return out
+
+    def check_due(self) -> bool:
+        return self.clock() - self.checked >= CHECK_HOURS * 3600
+
+    def apply(self) -> dict:
+        """他点了“更新”：拿新版、合进来。不成就什么都不动，说明原因。"""
+        s = self.status(fetch=True)
+        if not s.get("ok"):
+            raise ValueError(s.get("why") or "没法更新")
+        if s["error"]:
+            raise ValueError(s["error"])
+        if s["branch"] != self.branch:
+            raise ValueError(f"程序现在在 {s['branch']} 分支上（不是 {self.branch}），自动更新会乱，先不动")
+        if not s["behind"]:
+            return {"ok": True, "updated": 0, "version": s["version"], "message": "已经是最新的了"}
+        before = self._git("rev-parse", "HEAD", timeout=20).strip()
+        with self._lock:
+            if not (s["hers"] or s["others"]):
+                r = subprocess.run([self.git, "merge", "--ff-only", "--quiet", self.upstream], cwd=str(self.project),
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+            else:      # 她 apply 过自己的修复（本地提交）：合并，作者记成远黛这台电脑
+                r = subprocess.run([self.git, "-c", "user.name=远黛", "-c", "user.email=yuandai@localhost", "merge",
+                                    "--no-edit", "--quiet", self.upstream], cwd=str(self.project),
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+            if r.returncode != 0:
+                text = (r.stderr or r.stdout or "").strip()
+                if os.path.exists(self.project / ".git" / "MERGE_HEAD"):
+                    subprocess.run([self.git, "merge", "--abort"], cwd=str(self.project), capture_output=True)
+                    raise ValueError("她自己改过的地方和新版改到了同一处，合不上，已经撤回、什么都没动。"
+                                     "可以在“她自己修程序”里撤回她那处改动再更新。")
+                if "overwritten" in text or "would be overwritten" in text:
+                    raise ValueError("程序文件夹里有些文件被改过（不是她提交的修改），和新版改到同一个文件，git 不肯覆盖，"
+                                     f"什么都没动。{text[:300]}")
+                raise ValueError(f"更新没成，什么都没动：{text[:300]}")
+        after = self._git("rev-parse", "HEAD", timeout=20).strip()
+        out = self.status()
+        return {"ok": True, "updated": s["behind"], "from": before[:7], "to": after[:7], "news": s["news"],
+                "version": out.get("version", after[:7]), "restart": True,
+                "message": f"更新好了（{s['behind']} 个改进），重启以后生效"}
+
+
+__all__ = ["Updates", "running", "remember_running", "CHECK_HOURS"]

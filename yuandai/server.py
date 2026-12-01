@@ -248,6 +248,10 @@ class AppState:
         self.repair_llm_factory = None           # 测试：修程序用的假模型
         self.repair_last: dict = {}
         self._repair_checked = 0.0
+        self.updates = None                      # 程序版本和更新（updates.py）
+        self.update_root: Path | None = None     # 测试：换成临时的 git 仓库
+        self.update_auto = os.environ.get("YUANDAI_LAUNCHER") == "1"   # 双击打开的才在后台查新版（测试不连网）
+        self.updating = False
         self.desktop_notify: Callable[[str], None] | None = None   # 桌面右下角弹通知（desktop.py 设置）
         self.started_at = time.time()
         self.study_auto = True                   # 自动整理完有该练的题就练（测试里可以关掉）
@@ -408,6 +412,9 @@ class AppState:
                                         notify=self._repair_notify, record=self._repair_record,
                                         pip_env=NET.subprocess_env)
         sr.register_tools(self.agent.tools, self.repair)
+        if self.updates is None:
+            from .updates import Updates
+            self.updates = Updates(lambda: self.update_root or cfg.PROJECT_ROOT, env=NET.subprocess_env)
         if session_id:
             self.agent.session_id = session_id
         self.agent._history.extend(history)
@@ -828,7 +835,24 @@ class AppState:
     def mind_once(self) -> dict:
         return {"life": self.think_once(), "share": self.share_once(), "review": self.review_once(),
                 "jobs": self.jobs_once(), "core": self.core_once(), "reminders": self.reminders_once(),
-                "later": self.later_once(), "ventures": self.ventures_once(), "repair": self.repair_once()}
+                "later": self.later_once(), "ventures": self.ventures_once(), "repair": self.repair_once(),
+                "updates": self.updates_once()}
+
+    def updates_once(self) -> dict:
+        """隔几个小时看一眼有没有新版（只 git fetch，不改文件；连不上就算了）。更新要他点。"""
+        up = self.updates
+        if up is None or not self.update_auto or self.updating or not up.check_due():
+            return {"outcome": "idle"}
+        up.checked = time.time()        # 先占上：连不上的话也别每分钟试一次
+
+        def run() -> None:
+            try:
+                up.status(fetch=True)
+            except Exception:  # noqa: BLE001
+                import traceback
+                traceback.print_exc()
+        threading.Thread(target=run, daemon=True, name="update-check").start()
+        return {"outcome": "checking"}
 
     def reminders_once(self, wait: bool = False) -> dict:
         """她答应到点说的事（reminders.py）：到点了就说——不管房间开没开、你在不在（你不在就弹桌面通知）。
@@ -1272,7 +1296,7 @@ class AppState:
         """他歇着的时候修一个记下的程序毛病（self_repair.py）。他一开口，改代码那部分就停，下次重来。"""
         from . import self_repair as sr
         rp = self.repair
-        if rp is None or self.agent is None or self.busy or self.repairing or self.venturing or self.latering \
+        if rp is None or self.agent is None or self.busy or self.repairing or self.updating or self.venturing or self.latering \
                 or self.reviewing or (self.evolver is not None and self.evolver.running) \
                 or self.eval_status.get("running") or self.improve_status.get("running"):
             return {"outcome": "idle"}
@@ -2052,6 +2076,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     async def lifespan(_app):
         if st.world_hub is not None:
             st.world_hub.start()      # 生活推进的后台线程
+        if st.updates is not None:      # 这次运行的是哪一版：每个任务的记录里带上（会同步到云端）
+            from . import updates as upd
+            await asyncio.to_thread(upd.remember_running, st.updates)
         if st.mind_every:
             st.mind_stop.clear()
             threading.Thread(target=st.mind_loop, name="yuandai-mind", daemon=True).start()
@@ -3611,6 +3638,37 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         except (ValueError, RuntimeError) as e:
             raise HTTPException(400, str(e)) from e
         return {"ok": True, "item": rp.brief(x), "restart": True}
+
+    # ---------- 程序版本和更新（updates.py） ----------
+    def _updates():
+        if st.updates is None:
+            raise HTTPException(409, "还没初始化好")
+        return st.updates
+
+    @app.get("/api/updates")
+    def updates_info():
+        return _updates().status(fetch=False)
+
+    @app.post("/api/updates/check")
+    def updates_check(request: Request):
+        if request.headers.get("x-yuandai") != "1":
+            raise HTTPException(403, "缺少请求头")
+        return _updates().status(fetch=True)
+
+    @app.post("/api/updates/apply")
+    def updates_apply(request: Request):
+        """他点了“更新”：拿新版合进来，然后顶上会出“立即重启”。"""
+        if request.headers.get("x-yuandai") != "1":
+            raise HTTPException(403, "缺少请求头")
+        if st.busy or st.repairing:
+            raise HTTPException(409, "远黛正在忙（回答或修程序），等她忙完再更新")
+        st.updating = True
+        try:
+            return _updates().apply()
+        except (ValueError, RuntimeError) as e:
+            raise HTTPException(400, str(e)) from e
+        finally:
+            st.updating = False
 
     @app.post("/api/self_repair/discard")
     def self_repair_discard(body: EvolveUndoIn):

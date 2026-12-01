@@ -408,6 +408,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .stale-files { opacity: .85; font-size: 12px; margin-top: 4px; }
 .stale-close { position: absolute; top: 6px; right: 10px; color: #fff; font-size: 18px; line-height: 1; padding: 4px; }
 .stale-banner { padding-right: 40px; }
+.update-banner { background: var(--ok); top: 64px; }
+.update-banner .stale-btn { color: var(--ok); }
 .stale-btn { align-self: flex-start; margin-top: 8px; background: #fff; color: var(--danger); font-weight: 600; padding: 6px 14px; border-radius: 10px; }
 
 /* ---------- 模型列表 / 切换 ---------- */
