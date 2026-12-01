@@ -34,6 +34,42 @@ READY_WIN = 0.6           # 胜率至少这么高
 SHOW_SCAN = 5             # 提示里给她看前几个价差
 ASK, BID = "ask", "bid"   # ask：最低的卖家挂价（你能买到的价）；bid：最高的求购价（你能马上卖出的价）
 SIDE_TEXT = {ASK: "在卖最低价", BID: "求购最高价"}
+WATCH_HOURS = 6           # 自动看价默认隔几小时看一次
+WATCH_MIN_HOURS = 1
+WATCH_MAX = 20            # 每个项目最多盯几个价
+WATCH_FAILS = 3           # 连着读不到几次就算坏了（等她修）
+PAGE, JSON = "page", "json"
+
+
+def parse_price(text) -> float | None:
+    """从一段文字里取价格：“¥ 1,234.50”“12.3元”“1.2万”。取第一个数。"""
+    import re
+    m = re.search(r"(\d[\d,]*(?:\.\d+)?)\s*(万)?", str(text or ""))
+    if not m:
+        return None
+    try:
+        v = float(m.group(1).replace(",", ""))
+    except ValueError:
+        return None
+    return v * 10000 if m.group(2) else v
+
+
+def json_pick(data, path: str):
+    """按 a.b.0.c 取 JSON 里的值；取不到返回 None。"""
+    cur = data
+    for part in [p for p in str(path or "").split(".") if p != ""]:
+        if isinstance(cur, list):
+            try:
+                cur = cur[int(part)]
+            except (ValueError, IndexError):
+                return None
+        elif isinstance(cur, dict):
+            if part not in cur:
+                return None
+            cur = cur[part]
+        else:
+            return None
+    return cur
 
 
 def _num(x, default=None):
@@ -53,6 +89,9 @@ class Flips:
         self.root = Path(root)            # data/ventures
         self.clock = clock
         self._lock = threading.RLock()
+        # 自动看价用的读取器（server 接上：page 用他装的浏览器自动化，json 直接请求）：reader(盯价) → 读到的那段文字；
+        # 读不到就抛异常或返回“错误：…”。没接上时只能手动记。
+        self.reader: Callable[[dict], str] | None = None
 
     # ---------- 存取 ----------
     def path(self, vid: str) -> Path:
@@ -68,6 +107,7 @@ class Flips:
         d.setdefault("fees", {})
         d.setdefault("prices", [])
         d.setdefault("paper", [])
+        d.setdefault("watch", [])
         return d
 
     def _save(self, vid: str, d: dict) -> None:
@@ -319,6 +359,106 @@ class Flips:
                 rows.append(f"- [{x['id']}] 「{x['item']}」{x['buy_at']} {x['buy']:g} → {x['sell_at']} {x['sell']:g}：净 {x['profit']:g} 元")
         return "\n".join(rows) + "\n" + self.report(vid)
 
+    # ---------- 自动看价 ----------
+    def _read(self, w: dict) -> tuple[float | None, str]:
+        if self.reader is None:
+            return None, "自动看价现在用不了（浏览器自动化没装好或没连上）"
+        try:
+            raw = str(self.reader(w) or "")
+        except Exception as e:  # noqa: BLE001 — 网站、网络、浏览器出什么错都算这次没读到
+            return None, f"{type(e).__name__}: {e}"[:300]
+        if raw.startswith("错误"):
+            return None, raw[:300]
+        price = parse_price(raw)
+        return (price if price and price > 0 else None), raw[:200]
+
+    def watch_add(self, vid: str, item: str, platform: str, side: str, url: str, how: str = PAGE, pick: str = "",
+                  every_hours=WATCH_HOURS) -> str:
+        """盯一个价：以后不用她（也不用模型）去看，程序隔几小时自己读一次、记下来。加的时候先读一次，读不到不加。"""
+        item, platform, url, pick = _clean(item, 80), _clean(platform, 40), _clean(url, 300), str(pick or "").strip()[:300]
+        side, how = str(side or "").strip().lower(), str(how or PAGE).strip().lower()
+        every = max(WATCH_MIN_HOURS, min(7 * 24, _num(every_hours, WATCH_HOURS) or WATCH_HOURS))
+        if not item or not platform or side not in (ASK, BID) or not url.startswith(("http://", "https://")):
+            return "错误：item、platform、side（ask/bid）、url 都要写对"
+        if how not in (PAGE, JSON) or not pick:
+            return ("错误：how=page 时 pick 写价格所在元素的 CSS 选择器（在浏览器里看页面结构找）；"
+                    "how=json（网址直接返回 JSON 的接口）时 pick 写取值路径，比如 data.items.0.price")
+        with self._lock:
+            d = self._load(vid)
+            if len(d["watch"]) >= WATCH_MAX:
+                return f"错误：一个项目最多盯 {WATCH_MAX} 个价，先 remove 掉没用的"
+            if any(w["item"] == item and w["platform"] == platform and w["side"] == side for w in d["watch"]):
+                return "这个价已经在盯了（要换网址或选择器先 remove 再加）"
+        w = {"item": item, "platform": platform, "side": side, "url": url, "how": how, "pick": pick, "every": every}
+        price, raw = self._read(w)
+        if price is None:
+            return f"错误：试读了一次没读到价格（读到的是：{raw or '空'}）。换个选择器 / 取值路径再试；不加。"
+        with self._lock:
+            d = self._load(vid)
+            n = max([int(x["id"][1:]) for x in d["watch"]] + [0]) + 1
+            now = self.clock()
+            d["watch"].append({**w, "id": f"w{n}", "added": round(now, 1), "next": round(now + every * 3600, 1),
+                               "fails": 0, "last": price, "last_t": round(now, 1), "error": ""})
+            self._save(vid, d)
+        self.note_price(vid, item, platform, side, price, url, "自动看价")
+        return (f"盯上了 [w{n}]：「{item}」在「{platform}」{SIDE_TEXT[side]}，刚读到 {price:g} 元（已记下）。"
+                f"以后程序每 {every:g} 小时自己读一次记下来，不用你再去看。")
+
+    def watch_remove(self, vid: str, wid: str) -> str:
+        with self._lock:
+            d = self._load(vid)
+            keep = [w for w in d["watch"] if w["id"] != str(wid).strip()]
+            if len(keep) == len(d["watch"]):
+                return f"错误：没有 {wid}"
+            d["watch"] = keep
+            self._save(vid, d)
+        return f"不盯 {wid} 了。"
+
+    def watch_list(self, vid: str) -> str:
+        d = self._load(vid)
+        if not d["watch"]:
+            return "还没有自动看的价。"
+        return "\n".join(self._watch_line(w) for w in d["watch"])
+
+    def _watch_line(self, w: dict) -> str:
+        state = (f"坏了（连着 {w['fails']} 次没读到：{w['error']}），要修或 remove" if w["fails"] >= WATCH_FAILS
+                 else f"最近读到 {w['last']:g} 元（{day_label(w['last_t'], with_time=True)}）" if w.get("last") else "还没读到")
+        return f"- [{w['id']}] 「{w['item']}」{w['platform']} {SIDE_TEXT[w['side']]}，每 {w['every']:g} 小时：{state}"
+
+    def watch_due(self, vids: list[str]) -> list[tuple[str, str]]:
+        now = self.clock()
+        out = []
+        for vid in vids:
+            if not self.used(vid):
+                continue
+            out += [(vid, w["id"]) for w in self._load(vid)["watch"] if w["fails"] < WATCH_FAILS and now >= w["next"]]
+        return out
+
+    def watch_run(self, vid: str, wid: str) -> bool:
+        """到点读一次。读到了记价格；读不到记一次失败，连着 WATCH_FAILS 次就停下等她修（提示里会说）。"""
+        d = self._load(vid)
+        w = next((x for x in d["watch"] if x["id"] == wid), None)
+        if w is None:
+            return False
+        price, raw = self._read(w)
+        now = self.clock()
+        with self._lock:
+            d = self._load(vid)
+            w = next((x for x in d["watch"] if x["id"] == wid), None)
+            if w is None:
+                return False
+            w["next"] = round(now + w["every"] * 3600, 1)
+            if price is None:
+                w["fails"] = int(w.get("fails") or 0) + 1
+                w["error"] = raw[:200] or "没读到数字"
+                w["next"] = round(now + min(w["every"], 1) * 3600, 1)      # 读不到：一小时后再试
+            else:
+                w.update(fails=0, error="", last=price, last_t=round(now, 1))
+            self._save(vid, d)
+        if price is not None:
+            self.note_price(vid, w["item"], w["platform"], w["side"], price, w["url"], "自动看价")
+        return price is not None
+
     # ---------- 给她看的、给他看的 ----------
     def brief(self, vid: str) -> str:
         """项目提示里的一段：只在这个项目用过倒卖账本时出现。"""
@@ -328,6 +468,11 @@ class Flips:
         out = [self.report(vid)]
         if rows:
             out.append(self.scan_text(vid, SHOW_SCAN))
+        watch = self._load(vid)["watch"]
+        broken = [w for w in watch if w["fails"] >= WATCH_FAILS]
+        if watch:
+            out.append(f"自动看价：盯着 {len(watch)} 个价" + ("" if not broken else "，这几个坏了要修：\n"
+                                                         + "\n".join(self._watch_line(w) for w in broken)))
         return "\n".join(out)
 
     def for_him(self, vid: str) -> str:
@@ -340,6 +485,52 @@ class Flips:
         return (f"（模拟单成绩：平了 {s['closed']} 张，赚的 {s['wins']} 张，合计净{'赚' if s['profit'] >= 0 else '亏'} "
                 f"{abs(s['profit']):g} 元，投入 {s['invested']:g} 元，平均 {s['avg_days']:g} 天一轮；"
                 + ("已经验证过。）" if s["ready"] else "还没验证够。）"))
+
+
+_JS = """async () => {
+  const sel = %s;
+  for (let i = 0; i < 20; i++) {
+    const e = document.querySelector(sel);
+    if (e && (e.innerText || e.textContent || "").trim()) return (e.innerText || e.textContent).trim().slice(0, 200);
+    await new Promise(r => setTimeout(r, 500));
+  }
+  return null;
+}"""
+
+
+def mcp_result(text: str) -> str:
+    """Playwright MCP 的 browser_evaluate 返回“### Result\\n"…"\\n### Ran Playwright code …”：只要 Result 那段
+    （后面的代码里有选择器，里面的数字不能当价格）。"""
+    text = str(text or "")
+    if text.startswith("错误"):
+        return text
+    if "### Result" in text:
+        text = text.split("### Result", 1)[1].split("\n###", 1)[0]
+    text = text.strip()
+    try:
+        v = json.loads(text)
+        text = "" if v is None else str(v)
+    except ValueError:
+        pass
+    return text or "错误：页面上找不到这个元素（选择器不对，或者要登录 / 页面改版了）"
+
+
+def make_reader(mcp_call: Callable[[str, str, dict], str] | None, http_get: Callable[[str], object],
+                browser: str = "browser") -> Callable[[dict], str]:
+    """自动看价的读取器。page：用他装的浏览器自动化打开网页、等价格出来再读（用浏览器里已经登录的账号，网页要登录也行）；
+    json：直接请求接口。mcp_call(服务, 工具, 参数) → 文字；http_get(网址) → 有 .json() 的响应。"""
+    def read(w: dict) -> str:
+        if w.get("how") == JSON:
+            r = http_get(w["url"])
+            v = json_pick(r.json(), w["pick"])
+            return "错误：JSON 里没有 " + w["pick"] if v is None else str(v)
+        if mcp_call is None:
+            return "错误：浏览器自动化没装好，读不了网页（可以找能直接返回 JSON 的接口，用 how=json）"
+        nav = mcp_call(browser, "browser_navigate", {"url": w["url"]})
+        if str(nav).startswith("错误"):
+            return str(nav)
+        return mcp_result(mcp_call(browser, "browser_evaluate", {"function": _JS % json.dumps(w["pick"])}))
+    return read
 
 
 def register_worker_tools(registry, flips: Flips, vid: str) -> None:
@@ -367,6 +558,21 @@ def register_worker_tools(registry, flips: Flips, vid: str) -> None:
             "required": ["platform"]},
         fn=lambda platform, buy_pct=0, sell_pct=0, withdraw_pct=0, lock_days=0, note="", cash_out=True:
             flips.set_fees(vid, platform, buy_pct, sell_pct, withdraw_pct, lock_days, note, cash_out),
+        bookkeeping=True))
+    registry.register(Tool(
+        name="flip_watch",
+        description="让程序自己隔几小时去读一个价格、记下来（不用你每次去看，攒出好几天的价格才看得出价差稳不稳）。"
+                    "add：how=page 用浏览器打开 url、读 pick（价格所在元素的 CSS 选择器，先在浏览器里看页面结构找准）；"
+                    "how=json 网址直接返回 JSON（比如平台的价格接口），pick 写取值路径如 data.items.0.price。"
+                    "加的时候会先试读一次（会用到浏览器），读不到不加。remove 不盯了；list 看在盯的和坏了的。",
+        parameters={"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["add", "remove", "list"]},
+            "item": {"type": "string"}, "platform": {"type": "string"}, "side": {"type": "string", "enum": [ASK, BID]},
+            "url": {"type": "string"}, "how": {"type": "string", "enum": [PAGE, JSON]}, "pick": {"type": "string"},
+            "every_hours": {"type": "number"}, "watch_id": {"type": "string"}}, "required": ["action"]},
+        fn=lambda action, item="", platform="", side="", url="", how=PAGE, pick="", every_hours=WATCH_HOURS, watch_id="":
+            flips.watch_add(vid, item, platform, side, url, how, pick, every_hours) if action == "add"
+            else flips.watch_remove(vid, watch_id) if action == "remove" else flips.watch_list(vid),
         bookkeeping=True))
     registry.register(Tool(
         name="flip_scan",

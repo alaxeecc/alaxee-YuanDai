@@ -153,3 +153,106 @@ def test_rules_allow_flipping_but_not_usdt_and_rule_changes_trigger_one_rethink(
     assert "不一样了" in s.brief(s.get(v["id"]))                                        # 规矩变了也想一次方向
     assert "不一样了" not in s.brief(s.get(v["id"]))
     assert fl.READY_TRADES >= 3
+
+
+# ---------------------------------------------------------------- 自动看价
+
+def test_parse_price_and_json_pick():
+    assert fl.parse_price("¥ 1,234.50") == 1234.5 and fl.parse_price("1.2万") == 12000
+    assert fl.parse_price("在售 12.3 元") == 12.3 and fl.parse_price("暂无") is None
+    assert fl.json_pick({"data": {"items": [{"price": "9.9"}]}}, "data.items.0.price") == "9.9"
+    assert fl.json_pick({"data": []}, "data.0.price") is None and fl.json_pick({"a": 1}, "b") is None
+
+
+def test_watch_add_tries_once_and_runs_without_her(tmp_path):
+    clock = Clock("2026-12-03 10:00")
+    f = Flips(tmp_path, clock)
+    assert "用不了" in f.watch_add("v", "点卡", "A站", "ask", URL, "page", ".price")      # 没接上读取器
+    page = {"text": "¥ 95.5"}
+    f.reader = lambda w: page["text"]
+    assert "错误" in f.watch_add("v", "点卡", "A站", "ask", URL, "page", "")              # 没写选择器
+    assert "错误" in f.watch_add("v", "点卡", "A站", "ask", "ftp://x", "page", ".price")
+    page["text"] = "错误：页面上找不到这个元素"
+    msg = f.watch_add("v", "点卡", "A站", "ask", URL, "page", ".nope")
+    assert "没读到价格" in msg and "找不到这个元素" in msg and "不加" in msg              # 读不到不加，告诉她读到了什么
+    assert f.watch_list("v") == "还没有自动看的价。"
+    page["text"] = "¥ 95.5"
+    assert "[w1]" in f.watch_add("v", "点卡", "A站", "ask", URL, "page", ".price", every_hours=0.1)
+    assert "已经在盯" in f.watch_add("v", "点卡", "A站", "ask", URL, "page", ".price")
+    d = f._load("v")
+    assert d["watch"][0]["every"] == fl.WATCH_MIN_HOURS and d["prices"][-1]["price"] == 95.5   # 加的时候那次也记了
+    assert f.watch_due(["v"]) == []
+    clock.go("2026-12-03 11:01")
+    assert f.watch_due(["v"]) == [("v", "w1")]
+    page["text"] = "¥ 97"
+    assert f.watch_run("v", "w1") is True
+    assert f._load("v")["prices"][-1]["price"] == 97 and f._load("v")["prices"][-1]["note"] == "自动看价"
+    f.set_fees("v", "B站")
+    f.note_price("v", "点卡", "B站", "bid", 120, URL)
+    for i in range(fl.WATCH_FAILS):                                                      # 页面改版：连着读不到
+        clock.go(f"2026-12-03 1{3 + i}:00")
+        page["text"] = "错误：页面上找不到这个元素"
+        assert f.watch_run("v", "w1") is False
+    assert f.watch_due(["v"]) == []                                                      # 坏了就不再白读
+    assert "坏了" in f.brief("v") and "要修" in f.brief("v")
+    assert "不盯 w1" in f.watch_remove("v", "w1") and "错误" in f.watch_remove("v", "w1")
+
+
+def test_reader_uses_the_browser_result_only_and_json_paths():
+    calls = []
+
+    def mcp(server, tool, args):
+        calls.append((server, tool, args))
+        if tool == "browser_navigate":
+            return "### Page\n- Page URL: https://x"
+        return '### Result\n"¥ 88.8"\n\n### Ran Playwright code\n```js\nawait page.evaluate(\'() => 12345\');\n```'
+    read = fl.make_reader(mcp, lambda url: None, browser="edge")
+    assert fl.parse_price(read({"how": "page", "url": URL, "pick": "div.price"})) == 88.8   # 不会读到代码里的 12345
+    assert calls[0][:2] == ("edge", "browser_navigate") and '"div.price"' in calls[1][2]["function"]
+    assert "找不到" in fl.mcp_result("### Result\nnull\n")
+    assert fl.mcp_result("错误：MCP 服务 browser 没有连接").startswith("错误")
+    assert "浏览器自动化没装好" in fl.make_reader(None, lambda u: None)({"how": "page", "url": URL, "pick": "x"})
+
+    class R:
+        def json(self):
+            return {"success": True, "lowest_price": "¥ 12.34"}
+    read = fl.make_reader(None, lambda url: R())
+    assert read({"how": "json", "url": URL, "pick": "lowest_price"}) == "¥ 12.34"
+    assert read({"how": "json", "url": URL, "pick": "median"}).startswith("错误")
+
+
+def test_server_reads_due_prices_only_when_he_is_away(tmp_path):
+    import httpx
+    from fastapi.testclient import TestClient
+
+    from yuandai.server import AppState, create_app
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp_path / ".env", local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    st.mind_every = None
+    app = create_app(st, transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []})))
+    with TestClient(app, base_url="http://127.0.0.1:8765"):
+        store = st.agent.ventures
+        assert st.flipwatch_once(force=True, wait=True)["outcome"] == "idle"              # 没有项目
+        _m, v = store.create("点卡差价", "低买高卖")
+        prices = iter(["¥ 90", "¥ 91"])
+        st._flip_reader = lambda s: setattr(s.flips, "reader", lambda w: next(prices))
+        st._flip_reader(store)
+        assert "[w1]" in store.flips.watch_add(v["id"], "点卡", "A站", "ask", URL, "page", ".p")
+        assert st.flipwatch_once(force=True, wait=True)["outcome"] == "idle"              # 还没到点
+        d = store.flips._load(v["id"])
+        d["watch"][0]["next"] = 0
+        store.flips._save(v["id"], d)
+        assert st.flipwatch_once(wait=True)["outcome"] == "idle"                          # 他刚还在
+        st.venturing = True
+        assert st.flipwatch_once(force=True, wait=True)["outcome"] == "idle"              # 她在用浏览器做项目
+        st.venturing = False
+        assert st.flipwatch_once(force=True, wait=True) == {"outcome": "done", "read": 1, "failed": 0}
+        assert store.flips._load(v["id"])["prices"][-1]["price"] == 91
+        store.control(v["id"], "pause")
+        d = store.flips._load(v["id"])
+        d["watch"][0]["next"] = 0
+        store.flips._save(v["id"], d)
+        assert st.flipwatch_once(force=True, wait=True)["outcome"] == "idle"              # 暂停的项目不读
