@@ -7,9 +7,12 @@
 - 一个项目 = 目标 + 她自己定的做法 + 工作日志 + 账本 + 等他回复的事。存在 data/ventures/ventures.json，
   每个项目有自己的文件夹 data/ventures/<编号>/files（她做的东西都在这里，碰不到他别的文件）。
 - 他不知道做什么时，先开一个“调研”项目：她按自己的能力和他的条件比较几条路子，写成方案，挑一个开工（不用他拍板）。
-- 他没在跟她说话的时候（空闲 IDLE_BEFORE 以上），server 的 mind 线程挑一个到时间的项目，让她做一小段（SESSION_MINUTES 以内）：
-  给她看项目的目标、做法、最近的日志、账、等他回复的事和规矩，她用平常的工具（查资料、写文件、做 Word/Excel、
-  他装了的浏览器自动化之类）做事，最后用 venture_log 写下做了什么、下一步、多久以后再来。他一开口她就停下来，下次接着做。
+- server 的 mind 线程挑一个到时间的项目，让她做一小段（SESSION_MINUTES 以内）。用云端模型时他在聊天她也照做（不抢模型，
+  2026-12-02 阶段 1 第 2 项）；用本机模型时只在他空闲 IDLE_BEFORE 以上才做、他一开口就停。他在聊天里用了她的浏览器，项目让出浏览器
+  （停下，BROWSER_YIELD 内不开工）。每次给她看项目的目标、做法、最近的日志、账、等他回复的事和规矩，她用平常的工具（查资料、写文件、做 Word/Excel、
+  他装了的浏览器自动化之类）做事，最后用 venture_log 写下做了什么、下一步、多久以后再来。被停下的下次接着做。
+- 交稿时间（翻译单之类，阶段 1 第 2 项）：她接了有截止时间的单用 venture_log(deadline=) 记下。程序在截止前 URGENT_HOURS 以内
+  先排它（最早截止的先做），一次做 LONG_SESSION_MINUTES，下次来不晚于截止前 LAST_CALL_HOURS；规矩里要她只接来得及的单。
 - 算账（“可以花钱但要看回报”）：模型的花费按用途“自己的项目：名字”记在用量账本里，每个项目每月有预算（默认 DEFAULT_BUDGET 美元），
   全部项目合计不超过 TOTAL_BUDGET；花到预算就停下来问他要不要加。花真钱（买东西、开会员、付推广费）她做不了，只能用 venture_ask 问他，
   说清花多少、预计多久回本。做了 REVIEW_DAYS 天还没收入，就得认真想换方向还是停；GIVE_UP_DAYS 天还没收入自动停下并告诉他。
@@ -36,7 +39,11 @@ MAX_ACTIVE = 3             # 同时在做的项目最多几个
 SESSION_MINUTES = 20       # 一次最多做多久（本机模型慢，到点就停，下次接着做）
 LONG_SESSION_MINUTES = 60  # 他离开很久了（睡觉、出门）：一次可以做久一点（本机模型慢，20 分钟做不了几步；花钱的模型照样有预算管着）
 LONG_IDLE = 60 * 60        # 他多久没说话算“离开很久”
-IDLE_BEFORE = 10 * 60      # 他多久没说话，她才去做自己的项目（不和他抢模型）
+IDLE_BEFORE = 10 * 60      # 本机模型时：他多久没说话，她才去做自己的项目（不和他抢模型；云端模型不用等）
+URGENT_HOURS = 24          # 交稿时间在这么久以内：先做它（最早截止的先做），一次做久一点
+LAST_CALL_HOURS = 1.0      # 有交稿时间的项目：下次最晚在截止前这么久来（她写的 next_in_hours 再长也压到这儿）
+URGENT_NEXT_HOURS = 0.1    # 快到截止了：两次之间最短隔多久（比平常的 MIN_NEXT_HOURS 短）
+DEADLINE_KEEP_HOURS = 24   # 过了交稿时间这么久她还没清：程序清掉（不再按它排），记进日志
 MIN_NEXT_HOURS = 0.25      # 两次之间最短隔多久
 MAX_NEXT_HOURS = 7 * 24    # 最长隔多久
 RETRY_HOURS = 0.5          # 这次没写日志（被打断、出错）：隔多久再来
@@ -47,6 +54,9 @@ KEEP_LOG = 60              # 日志留最近几条
 SHOW_LOG = 8               # 每次给她看最近几条
 KEEP_REVIEWS = 5           # 每个项目留最近几次复盘（thinking.py）
 KEEP_LESSONS = 12          # 所有项目共用的经验最多留几条（新的挤掉旧的）
+
+PURPOSE_PREFIX = "自己的项目："   # 用量账本里项目花费的用途前缀（也用来认出是项目在用浏览器）
+BROWSER_YIELD = 10 * 60    # 他（聊天里的她）用过她的浏览器以后，这么久之内项目不碰浏览器、不开工
 
 RUNNING, WAITING, PAUSED, STOPPED, DONE = "running", "waiting", "paused", "stopped", "done"
 STATUS_TEXT = {RUNNING: "在做", WAITING: "等他回复", PAUSED: "暂停了", STOPPED: "停了", DONE: "做完了"}
@@ -68,6 +78,8 @@ RULES = """- 只做合法、守平台规则的事：不刷单、不刷好评、�
   （查到的同类成交量和价格）、预计赚多少、多久回本、赚不回来最多亏多少。他看的是回报，不是花得少。
 - 要用他的身份的（注册账号、实名认证、绑定收款、签协议、寄东西）：用 venture_ask 请他做，说清楚要他做什么、大概几分钟。
   他已经给你的账号可以用（比如浏览器里已经登录好的），但账号、密码、验证码不要写进记忆、日志和文件。
+- 有交稿时间的单（翻译、代做表格之类）：接之前先估计要做几次、每次能做多少（每次大约 20 分钟，快到截止时一次 60 分钟），
+  算上要等他的时间，来不及就不接。接了就用 venture_log 的 deadline 记下交稿时间（程序会在截止前优先排它），交完写 deadline="none"。
 - 收入只记真实到账的，附上证据（订单号、平台记录、截图文件名）。
 - 看回报：先做最小、最快能卖的东西验证有没有人要，有人买了再加大投入；别一上来就花大力气做大东西。
 - 对外发出去的东西（帖子、商品页、回复）要你自己读一遍觉得没问题才发；拿不准会不会出事（违规、得罪人、侵权）就先别发，问他。
@@ -141,6 +153,55 @@ def _ledger_cost(purpose: str) -> float:
     from .usage import get_ledger
     ledger = get_ledger()
     return ledger.purpose_cost(purpose) if ledger is not None else 0.0
+
+
+_WHEN = re.compile(r"^\s*(?:(?:(\d{4})\s*[-/.年]\s*)?(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*[日号]?)?\s*[T\s]?\s*"
+                   r"(\d{1,2})\s*[:：点时]\s*(\d{1,2})?\s*分?\s*$")
+
+
+def parse_when(text: str, now: float) -> float | None:
+    """她写的交稿时间（本机时区）→ 时间戳；看不懂返回 None。
+    认：2026-12-03 18:00、12-03 18:00、12月3日 18点、18:00（只写钟点：今天的过了就算明天）。"""
+    m = _WHEN.match(str(text or "").strip())
+    if not m:
+        return None
+    year, month, day, hour, minute = m.groups()
+    t = time.localtime(now)
+    hour, minute = int(hour), int(minute or 0)
+    if hour > 23 or minute > 59:
+        return None
+    try:
+        if month is None:
+            at = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, hour, minute, 0, 0, 0, -1))
+            return at + 86400 if at <= now else at
+        y = int(year) if year else t.tm_year
+        at = time.mktime((y, int(month), int(day), hour, minute, 0, 0, 0, -1))
+        if not year and at < now - 180 * 86400:          # 没写年份、早就过了：说的是明年
+            at = time.mktime((y + 1, int(month), int(day), hour, minute, 0, 0, 0, -1))
+        if not (1 <= int(month) <= 12 and 1 <= int(day) <= 31):
+            return None
+        return at
+    except (OverflowError, ValueError):
+        return None
+
+
+def _left(seconds: float) -> str:
+    h = seconds / 3600
+    return f"{int(seconds // 60)} 分钟" if h < 1 else (f"{h:.1f} 小时" if h < 48 else f"{h / 24:.1f} 天")
+
+
+def urgent(v: dict, now: float) -> bool:
+    """有交稿时间、快到了（URGENT_HOURS 以内；刚过一小时内也算，可能正在收尾）。"""
+    dl = float(v.get("deadline") or 0)
+    return bool(dl) and now - 3600 < dl <= now + URGENT_HOURS * 3600
+
+
+def _cap_next(v: dict, at: float, now: float) -> float:
+    """有交稿时间：下次最晚在截止前 LAST_CALL_HOURS 来（她写的再长也压到这儿）。"""
+    dl = float(v.get("deadline") or 0)
+    if dl and dl > now:
+        at = min(at, max(now + URGENT_NEXT_HOURS * 3600, dl - LAST_CALL_HOURS * 3600))
+    return at
 
 
 def _clean(s, limit: int) -> str:
@@ -255,12 +316,12 @@ class Ventures:
             vid = f"v{len(items) + 1}"
             v = {"id": vid, "title": title, "goal": goal, "plan": str(plan or "")[:3000], "kind": kind or "project",
                  "status": RUNNING, "created_at": round(now, 1), "next_at": round(now, 1), "budget": budget,
-                 "purpose": f"自己的项目：{title}", "origin": str(origin or "")[:200],
+                 "purpose": f"{PURPOSE_PREFIX}{title}", "origin": str(origin or "")[:200],
                  "log": [], "ledger": [], "needs": [], "sessions": 0, "terms_seen": self.terms_key()}
             items.append(v)
             self._save(items)
         self.folder(vid)
-        return (f"开始了项目 [{vid}]「{title}」，每月模型预算 ${budget:g}。他空闲的时候你会自己接着做。"
+        return (f"开始了项目 [{vid}]「{title}」，每月模型预算 ${budget:g}。你会在后台自己接着做。"
                 + ("调研有结果（选好方向）时会告诉他；" if kind == RESEARCH else "")
                 + "平时的进展不会主动告诉他，只有赚到钱、需要他帮忙时才找他——别跟他说“有进展就告诉你”。"), v
 
@@ -403,13 +464,16 @@ class Ventures:
 
     # ---------- 轮到谁 ----------
     def due(self, prefer: str = "") -> dict | None:
-        """到时间、没超预算的项目（最早到点的那个）。顺便执行“看回报”：太久没收入的自动停下。
+        """到时间、没超预算的项目（快到交稿时间的先，其余最早到点的那个）。顺便执行“看回报”：太久没收入的自动停下。
         prefer：他刚回复了这个项目问的事，先做它（不管排在第几）。"""
         now = self.clock()
         self._give_up_stale(now)
         self._start_queued()             # 排队的开发者路子：有名额了就开始
         total = self.all_cost()
-        items = sorted(self.all(), key=lambda x: (x["id"] != prefer, x.get("next_at", 0)))
+        self._drop_old_deadlines(now)
+        # 他刚回复的先做；然后是快到交稿时间的（最早截止的先做）；再按到点先后
+        items = sorted(self.all(), key=lambda x: (x["id"] != prefer, not urgent(x, now),
+                                                   float(x.get("deadline") or 0) if urgent(x, now) else 0, x.get("next_at", 0)))
         for v in items:
             if v["status"] != RUNNING or (v["id"] != prefer and float(v.get("next_at") or 0) > now + 1):  # 时间存到 0.1 秒
                 continue
@@ -420,6 +484,22 @@ class Ventures:
                 continue
             return v
         return None
+
+    def urgent(self, v: dict) -> bool:
+        return urgent(self.get(v["id"]) or v, self.clock())
+
+    def _drop_old_deadlines(self, now: float) -> None:
+        """过了交稿时间 DEADLINE_KEEP_HOURS 她还没清（交了忘了写，或者没交上）：清掉，不再按它排，记一笔。"""
+        for v in self.all():
+            dl = float(v.get("deadline") or 0)
+            if dl and now > dl + DEADLINE_KEEP_HOURS * 3600:
+                def do(x, dl=dl):
+                    x.pop("deadline", None)
+                    what = x.pop("deadline_what", "")
+                    x["log"] = ((x.get("log") or []) + [{"t": round(now, 1), "auto": True, "next": "",
+                                "summary": f"交稿时间 {day_label(dl, with_time=True)}（{what or '没写交什么'}）过去一天了还没清，程序清掉了。"
+                                           "交了没有、买家怎么说，下次看一眼平台记一笔。", "files": ""}])[-KEEP_LOG:]
+                self._edit(v["id"], do)
 
     def _over_budget(self, v: dict) -> None:
         self._edit(v["id"], lambda x: x.update(status=PAUSED, paused_why="这个月的预算花完了"))
@@ -440,7 +520,8 @@ class Ventures:
 
     # ---------- 她做事时用的 ----------
     def log(self, vid: str, summary: str, next_step: str = "", next_in_hours=None, files: str = "",
-            auto: bool = False) -> str:
+            auto: bool = False, deadline: str = "", deadline_what: str = "") -> str:
+        """deadline：交稿时间（parse_when 认的写法）；"none" 清掉（交完了）；空 = 不改。"""
         summary = str(summary or "").strip()[:1500]
         if not summary:
             return "错误：summary 要写这次做了什么"
@@ -450,17 +531,36 @@ class Ventures:
         except (TypeError, ValueError):
             hours = 4.0
         hours = max(MIN_NEXT_HOURS, min(hours, MAX_NEXT_HOURS))
+        dl_raw = str(deadline or "").strip()
+        clear = dl_raw.lower() in ("none", "null", "no", "无", "没有", "清掉", "交了", "交完了")
+        dl = None if clear or not dl_raw else parse_when(dl_raw, now)
+        note = ""
+        if dl_raw and not clear and dl is None:
+            note = f"（交稿时间“{dl_raw}”没看懂，没记：用 2026-12-03 18:00 这样的写法再记一次）"
+        elif dl is not None and dl <= now:
+            note, dl = f"（交稿时间 {day_label(dl, with_time=True)} 已经过了，没记：没交上就照实跟买家说）", None
 
         def do(v):
+            if clear:
+                v.pop("deadline", None)
+                v.pop("deadline_what", None)
+            elif dl is not None:
+                v["deadline"] = round(dl, 1)
+                v["deadline_what"] = _clean(deadline_what, 120) or v.get("deadline_what", "")
             v["log"] = (v.get("log") or []) + [{"t": round(now, 1), "summary": summary, "next": str(next_step or "")[:500],
                                                "files": str(files or "")[:300], **({"auto": True} if auto else {})}]
             v["log"] = v["log"][-KEEP_LOG:]
-            v["next_at"] = round(now + hours * 3600, 1)
+            v["next_at"] = round(_cap_next(v, now + hours * 3600, now), 1)
             v["logged"] = True
         v, _ = self._edit(vid, do)
         if v is None:
             return f"错误：没有项目 {vid}"
-        return f"记下了。下次 {day_label(now + hours * 3600, with_time=True)} 前后接着做：{next_step or '（没写下一步）'}"
+        out = f"记下了。下次 {day_label(v['next_at'], with_time=True)} 前后接着做：{next_step or '（没写下一步）'}"
+        if v.get("deadline"):
+            out += f"。交稿时间 {day_label(v['deadline'], with_time=True)}（还剩 {_left(v['deadline'] - now)}），截止前会优先排这个项目"
+        elif clear:
+            out += "。交稿时间清掉了"
+        return out + note
 
     def money(self, vid: str, kind: str, amount, what: str, evidence: str = "", currency: str = "元") -> str:
         kind = str(kind or "").strip().lower()
@@ -672,11 +772,22 @@ class Ventures:
         days = int((now - float(v["created_at"])) // 86400) + 1
         t = self.totals(v)
         lines = ["（这条不是他发的，是远黛程序给你的提示，他看不到。）",
-                 "这是你做自己项目的时间：他现在没在跟你说话。你在给自己（也是给他）赚钱，像个靠谱的人那样认真做。",
+                 "这是你做自己项目的时间（他要是在找你聊天，那边另有你在陪他，这里专心做项目）。"
+                 "你在给自己（也是给他）赚钱，像个靠谱的人那样认真做。",
                  f"现在是 {day_label(now, with_time=True)}。", "",
                  f"## 项目 [{v['id']}]「{v['title']}」（第 {days} 天）", f"目标：{v['goal']}"]
         if v.get("plan"):
             lines += ["你定的做法：", v["plan"]]
+        dl = float(v.get("deadline") or 0)
+        if dl:
+            what = v.get("deadline_what") or "（没写交什么）"
+            if dl > now:
+                lines += ["", f"## 交稿时间：{day_label(dl, with_time=True)} 前（还剩 {_left(dl - now)}）：{what}",
+                          "先做这个，按剩下的时间排：来不及就先交能交的部分、跟买家说实话，别拖到过了才说。"
+                          "交完了用 venture_log 写 deadline=\"none\" 清掉。"]
+            else:
+                lines += ["", f"## 交稿时间 {day_label(dl, with_time=True)} 已经过了 {_left(now - dl)}：{what}",
+                          "交了就用 venture_log 写 deadline=\"none\" 清掉；没交上就马上交能交的、照实跟买家说。"]
         lines += ["", "## 账",
                   f"这个月模型花费 ${t['model']:.2f}（预算 ${float(v['budget']):g}，所有项目合计不超过 ${TOTAL_BUDGET:g}）；"
                   f"收入 {t['income']:g} 元，真钱支出 {t['expense']:g} 元。"]
@@ -747,8 +858,9 @@ class Ventures:
             t = self.totals(v)
             asks = [n["what"] for n in v.get("needs", []) if not n.get("answer")]
             parts.append(f"[{v['id']}]「{v['title']}」{STATUS_TEXT[v['status']]}" + (f"，已收入 {t['income']:g} 元" if t["income"] else "")
+                         + (f"，{day_label(v['deadline'], with_time=True)} 前要交" if v.get("deadline") else "")
                          + (f"，在等他回复：{'；'.join(a[:80] for a in asks[:2])}" if asks else ""))
-        return ("你自己在做的赚钱项目（他空闲时你自己做，详情用 list_ventures）：" + "；".join(parts)
+        return ("你自己在做的赚钱项目（你在后台自己做，详情用 list_ventures）：" + "；".join(parts)
                 + "。他回复了你问的事，用 venture_control(answer) 记下；他说暂停/继续/不做了也用它。没聊到就别主动提。")
 
     def summary_text(self) -> str:
@@ -763,6 +875,7 @@ class Ventures:
             out.append(f"- [{v['id']}]「{v['title']}」{STATUS_TEXT.get(v['status'], v['status'])}"
                        + (f"（{v.get('paused_why') or v.get('end_why')}）" if v.get("paused_why") or v.get("end_why") else "")
                        + f"：收入 {t['income']:g} 元，真钱支出 {t['expense']:g} 元，本月模型 ${t['model']:.2f}/{float(v['budget']):g}"
+                       + (f"；{day_label(v['deadline'], with_time=True)} 前要交：{v.get('deadline_what') or ''}" if v.get("deadline") else "")
                        + (f"；最近：{last.get('summary', '')[:120]}" if last else "")
                        + "".join(f"\n  等他回复 [{n['id']}]：{n['what']}" for n in v.get("needs", []) if not n.get("answer")))
         return "她自己的项目：\n" + "\n".join(out) + terms
@@ -792,7 +905,7 @@ def _chat_tools(ventures: Ventures) -> list:
         parameters={"type": "object", "properties": {}},
         fn=lambda: ventures.summary_text(), read_only=True, bookkeeping=True), Tool(
         name="start_venture",
-        description="开始一个你自己做的赚钱项目（他空闲时你会自己接着做，赚到钱或需要他时才找他）。"
+        description="开始一个你自己做的赚钱项目（你会在后台自己接着做，赚到钱或需要他时才找他）。"
                     "他想让你自己赚钱但没说做什么，就 research=true 先调研、自己挑方向；说了具体方向就写 title、goal、plan。",
         parameters={"type": "object", "properties": {
             "research": {"type": "boolean", "description": "true：先调研找方向（不用写别的）"},
@@ -831,8 +944,11 @@ def register_worker_tools(registry, ventures: Ventures, vid: str) -> None:
             "next_step": {"type": "string", "description": "下次接着做什么"},
             "next_in_hours": {"type": "number", "description": f"多久以后再来（{MIN_NEXT_HOURS}–{MAX_NEXT_HOURS} 小时；等结果就隔久点）"},
             "files": {"type": "string", "description": "这次产出的文件（相对项目文件夹）"},
+            "deadline": {"type": "string", "description": "接了有交稿时间的单才写：本地时间，如 2026-12-03 18:00；交完了写 none；不变就不写"},
+            "deadline_what": {"type": "string", "description": "到时候要交什么（哪一单、交给谁）"},
         }, "required": ["summary", "next_step", "next_in_hours"]},
-        fn=lambda summary, next_step="", next_in_hours=None, files="": ventures.log(vid, summary, next_step, next_in_hours, files),
+        fn=lambda summary, next_step="", next_in_hours=None, files="", deadline="", deadline_what="": ventures.log(
+            vid, summary, next_step, next_in_hours, files, deadline=deadline, deadline_what=deadline_what),
         bookkeeping=True))
     registry.register(Tool(
         name="venture_money",
@@ -880,7 +996,8 @@ def register_worker_tools(registry, ventures: Ventures, vid: str) -> None:
 
 # ---------------------------------------------------------------- 做一段
 def run_session(ventures: Ventures, v: dict, make_agent: Callable[[Path], object],
-                should_stop: Callable[[], bool], minutes: float = SESSION_MINUTES) -> dict:
+                should_stop: Callable[[], bool], minutes: float = SESSION_MINUTES,
+                stop_why: Callable[[], str] | None = None) -> dict:
     """让她做一段这个项目。make_agent(项目文件夹) → 一个单独的 Agent（自己的工作目录，碰不到他别的文件）。"""
     from .usage import as_purpose
     started = ventures.clock()
@@ -922,7 +1039,8 @@ def run_session(ventures: Ventures, v: dict, make_agent: Callable[[Path], object
         ventures.add_review(v["id"], reviewed)
     after = ventures.get(v["id"]) or {}
     if not after.get("logged") and after.get("status") in ACTIVE:
-        why = "到时间了" if time.time() > deadline else ("他来找你说话了" if should_stop() else (error or "没写日志")[:200])
+        why = "到时间了" if time.time() > deadline else (((stop_why() if stop_why else "") or "他来找你说话了")
+                                                       if should_stop() else (error or "没写日志")[:200])
         did = "、".join(dict.fromkeys(t for t in tools_used if t)) or "还没用工具"
         ventures.log(v["id"], f"这次没做完就停了（{why}）。做过：{did}。" + (f"说到：{answer[:200]}" if answer else ""),
                      "接着上次没做完的", RETRY_HOURS, auto=True)

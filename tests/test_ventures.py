@@ -381,6 +381,7 @@ def test_server_opens_developer_routes_once(tmp_path, monkeypatch):
     st.mind_every = None
     app = create_app(st, transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []})))
     with TestClient(app, base_url="http://127.0.0.1:8765"):
+        st.local_shared = lambda: True                                    # 本机模型
         st.busy = True
         assert st.ventures_once(wait=True)["outcome"] == "idle"         # 他在说话：不做项目，但路子先开好
         [v] = st.agent.ventures.all()
@@ -390,7 +391,7 @@ def test_server_opens_developer_routes_once(tmp_path, monkeypatch):
         assert len(st.agent.ventures.all()) == 1                         # 一次启动只开一次
 
 
-def test_server_runs_a_session_only_when_idle(tmp_path):
+def test_server_runs_a_session_on_local_model_only_when_idle(tmp_path):
     work = tmp_path / "work"
     work.mkdir()
     cfg = tmp_path / "config.yaml"
@@ -400,6 +401,7 @@ def test_server_runs_a_session_only_when_idle(tmp_path):
     st.mind_every = None
     app = create_app(st, transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []})))
     with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        st.local_shared = lambda: True                                    # 本机模型：和聊天抢一台电脑
         assert st.ventures_once(wait=True)["outcome"] == "idle"         # 没有项目
         _m, v = st.agent.ventures.create("模板小店", "卖模板")
         assert st.ventures_once(wait=True)["outcome"] == "idle"         # 他刚还在：不做
@@ -580,14 +582,155 @@ def test_server_handoff_opens_her_browser_and_kicks_the_project(tmp_path):
         assert st.ventures_once(force=True, wait=True)["outcome"] == "idle"     # 他在用她的浏览器：她不碰
         assert st.flipwatch_once(force=True, wait=True)["outcome"] == "idle"
         store_._edit(v["id"], lambda x: x.update(status=vt.WAITING, next_at=time.time() + 3600))
-        st.busy = True                                                     # 他正在跟她说话：等说完再接着做
+        st.local_shared = lambda: True                                     # 本机模型、他正在跟她说话：等说完再接着做
+        st.busy = True
         r = c.post("/api/ventures/needs/done", json=body, headers=hdr).json()
         assert r["ok"] and not r["started"] and not st.handing_off()
         assert store_.kicked == v["id"] and [n["id"] for n in store_.open_needs()] == ["n2"]
-        st.busy = False
+        st.local_shared = lambda: False                                    # 云端模型：他还在聊，她照样接着做
         st.venture_llm_factory = lambda s: MockLLM([
             call("venture_log", summary="确认登录好了", next_step="写爬虫", next_in_hours=1), say("好了")])
         assert st.idle_for() < vt.IDLE_BEFORE
-        r = st.ventures_once(wait=True)                                    # 不等他歇 10 分钟
+        r = st.ventures_once(wait=True)                                    # 不等他歇 10 分钟，也不等他说完
         assert r["outcome"] == "done" and r["venture"] == v["id"] and store_.kicked == ""
         assert c.post("/api/ventures/needs/done", json=body, headers=hdr).status_code == 404
+
+
+# ---------------------------------------------------------------- 交稿时间、他聊天时也做（阶段 1 第 2 项）
+
+def test_parse_when_reads_common_deadline_formats():
+    now = ts("2026-12-02 20:00")
+    assert vt.parse_when("2026-12-03 18:00", now) == ts("2026-12-03 18:00")
+    assert vt.parse_when("12-03 18:00", now) == ts("2026-12-03 18:00")
+    assert vt.parse_when("12月3日 18点30分", now) == ts("2026-12-03 18:30")
+    assert vt.parse_when("21:30", now) == ts("2026-12-02 21:30")
+    assert vt.parse_when("18:00", now) == ts("2026-12-03 18:00")          # 今天的过了：明天
+    assert vt.parse_when("01-05 09:00", now) == ts("2027-01-05 09:00")    # 没写年份、早过了：明年
+    for bad in ("明天", "25:00", "13-40 10:00", "", "asap"):
+        assert vt.parse_when(bad, now) is None, bad
+
+
+def test_deadline_jumps_the_queue_and_caps_next_visit(tmp_path):
+    clock = Clock("2026-12-02 20:00")
+    s, _told = store(tmp_path, clock)
+    _m, a = s.create("模板小店", "卖模板")
+    _m, b = s.create("云译客", "接翻译单")
+    s._edit(a["id"], lambda x: x.update(next_at=ts("2026-12-02 19:00")))   # a 先到点
+    s._edit(b["id"], lambda x: x.update(next_at=ts("2026-12-02 19:30")))
+    assert s.due()["id"] == a["id"]
+    msg = s.log(b["id"], "接了一单 2000 字", "开始译", 6, deadline="2026-12-03 10:00", deadline_what="2000 字说明书，交到平台")
+    assert "还剩 14.0 小时" in msg and "优先" in msg
+    v = s.get(b["id"])
+    assert v["deadline"] == ts("2026-12-03 10:00") and v["deadline_what"].startswith("2000 字")
+    assert v["next_at"] == ts("2026-12-03 02:00")                          # 她说 6 小时后，没超过截止前 1 小时
+    s.log(b["id"], "译了一半", "接着译", 24)                                # 写 24 小时：压到截止前 1 小时
+    assert s.get(b["id"])["next_at"] == ts("2026-12-03 09:00") and s.get(b["id"])["deadline"]   # 不写 deadline 不改
+    clock.t = ts("2026-12-03 09:00")
+    s._edit(a["id"], lambda x: x.update(next_at=ts("2026-12-03 08:00")))   # a 更早到点，但 b 快截止了
+    assert s.due()["id"] == b["id"] and s.urgent(b) and not s.urgent(a)
+    brief = s.brief(s.get(b["id"]))
+    assert "## 交稿时间：2026-12-03 周四 10:00 前（还剩 1.0 小时）：2000 字说明书" in brief and 'deadline="none"' in brief
+    assert "10:00 前要交" in s.note() and "来不及就不接" in vt.RULES
+    assert "没看懂" in s.log(b["id"], "x", "y", 1, deadline="明早") and s.get(b["id"])["deadline"] == ts("2026-12-03 10:00")
+    assert "已经过了" in s.log(b["id"], "x", "y", 1, deadline="2026-12-03 08:00")
+    assert "清掉了" in s.log(b["id"], "交了", "等验收", 24, deadline="none")
+    v = s.get(b["id"])
+    assert "deadline" not in v and v["next_at"] == ts("2026-12-04 09:00")
+
+
+def test_forgotten_deadline_is_dropped_a_day_later(tmp_path):
+    clock = Clock("2026-12-02 20:00")
+    s, _told = store(tmp_path, clock)
+    _m, v = s.create("云译客", "接翻译单")
+    s.log(v["id"], "接了一单", "译", 1, deadline="2026-12-03 10:00", deadline_what="说明书")
+    clock.t = ts("2026-12-03 12:00")
+    s.due()
+    assert s.get(v["id"])["deadline"] and "已经过了 2.0 小时" in s.brief(s.get(v["id"]))
+    clock.t = ts("2026-12-04 11:00")
+    s.due()
+    v = s.get(v["id"])
+    assert "deadline" not in v and "过去一天了还没清" in v["log"][-1]["summary"]
+
+
+class _Browser:
+    """她的浏览器（Playwright MCP）：只要 recent（谁在什么时候用过）。"""
+
+    def __init__(self):
+        self.recent = {"browser": []}
+
+    def call(self, server, tool, args):
+        return ""
+
+
+def test_cloud_model_keeps_working_while_he_chats_but_yields_the_browser(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp_path / ".env",
+                  local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    st.mind_every = None
+    app = create_app(st, transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []})))
+    with TestClient(app, base_url="http://127.0.0.1:8765"):
+        store_ = st.agent.ventures
+        _m, v = store_.create("云译客", "接翻译单")
+        assert not st.local_shared() and st.idle_for() < vt.IDLE_BEFORE
+        st.busy = True                                                     # 他正在聊天
+        st.venture_llm_factory = lambda s: MockLLM([
+            call("venture_log", summary="接了一单", next_step="译", next_in_hours=1,
+                 deadline=time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() + 5 * 3600))), say("好")])
+        r = st.ventures_once(wait=True)                                    # 不等他歇 10 分钟、不等他说完
+        assert r["outcome"] == "done" and r["minutes"] == vt.SESSION_MINUTES
+        store_._edit(v["id"], lambda x: x.update(next_at=0))
+        st._venture_checked = 0
+        b = _Browser()
+        st._browser = lambda: (b, "browser")
+        b.recent["browser"].append((time.time(), vt.PURPOSE_PREFIX + "云译客"))   # 项目自己用的：不算
+        st.venture_llm_factory = lambda s: MockLLM([
+            call("venture_log", summary="译了一段", next_step="接着译", next_in_hours=1), say("好")])
+        r = st.ventures_once(wait=True)
+        assert r["outcome"] == "done" and r["minutes"] == vt.LONG_SESSION_MINUTES   # 快到交稿时间：做久一点
+
+        class Chatty(MockLLM):                                             # 做到一半，他在聊天里让她开网页
+            def chat(self, *a, **k):
+                b.recent["browser"].append((time.time() + 0.01, "聊天"))
+                return super().chat(*a, **k)
+        store_._edit(v["id"], lambda x: x.update(next_at=0))
+        st._venture_checked = 0
+        st.venture_llm_factory = lambda s: Chatty([call("list_ventures"), say("好")])
+        r = st.ventures_once(wait=True)
+        log = store_.get(v["id"])["log"][-1]
+        assert r["outcome"] == "done" and log["auto"] and "浏览器，先让给他" in log["summary"]
+        store_._edit(v["id"], lambda x: x.update(next_at=0))
+        st._venture_checked = 0
+        assert st.ventures_once(wait=True)["outcome"] == "idle"           # 他刚用过浏览器：10 分钟内不开工
+        b.recent["browser"] = [(time.time() - vt.BROWSER_YIELD - 1, "聊天")]
+        st.venture_llm_factory = lambda s: MockLLM([
+            call("venture_log", summary="接着译", next_step="校对", next_in_hours=1), say("好")])
+        assert st.ventures_once(wait=True)["outcome"] == "done"
+
+
+def test_promised_later_task_goes_before_a_normal_project(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp_path / ".env",
+                  local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    st.mind_every = None
+    app = create_app(st, transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []})))
+    with TestClient(app, base_url="http://127.0.0.1:8765"):
+        store_ = st.agent.ventures
+        _m, v = store_.create("模板小店", "卖模板")
+
+        class Due:
+            item = {"id": "l1"}
+
+            def due(self, *a):
+                return self.item
+        st.agent.later = Due()
+        assert st.ventures_once(force=True, wait=True)["outcome"] == "idle"     # 答应他的事先做
+        store_._edit(v["id"], lambda x: x.update(deadline=time.time() + 3600))
+        st.venture_llm_factory = lambda s: MockLLM([
+            call("venture_log", summary="赶稿", next_step="交", next_in_hours=0.5), say("好")])
+        assert st.ventures_once(force=True, wait=True)["outcome"] == "done"     # 快到交稿时间的照做
