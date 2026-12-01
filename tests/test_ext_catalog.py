@@ -61,9 +61,9 @@ def test_never_overwrites_users_own_server(tmp_path, scripts):
     _touch(scripts, "npx")
     cfg = tmp_path / "mcp.json"
     cfg.write_text(json.dumps({"mcpServers": {"browser": {"url": "https://example.com/mcp"}}}))
-    with pytest.raises(ValueError, match="你自己加的"):
+    with pytest.raises(ValueError, match="不是这里加的"):
         ec.add_mcp(cfg, ec.get("browser"))
-    with pytest.raises(ValueError, match="你自己加的"):
+    with pytest.raises(ValueError, match="不是这里加的"):
         ec.remove_mcp(cfg, ec.get("browser"))
     assert json.loads(cfg.read_text())["mcpServers"]["browser"] == {"url": "https://example.com/mcp"}
     ov = ec.overview({"skills": [], "mcp": {"servers": []}}, cfg, True)
@@ -166,9 +166,9 @@ def test_users_own_github_server_is_left_alone(tmp_path, scripts):
     cfg = tmp_path / "mcp.json"
     mine = {"command": "docker", "args": ["run", "-i", "ghcr.io/github/github-mcp-server"]}
     cfg.write_text(json.dumps({"mcpServers": {"github": mine}}))
-    with pytest.raises(ValueError, match="你自己加的"):
+    with pytest.raises(ValueError, match="不是这里加的"):
         ec.add_mcp(cfg, ec.get("github"))
-    with pytest.raises(ValueError, match="你自己加的"):
+    with pytest.raises(ValueError, match="不是这里加的"):
         ec.remove_mcp(cfg, ec.get("github"))
     assert json.loads(cfg.read_text())["mcpServers"]["github"] == mine
 
@@ -223,7 +223,7 @@ def test_his_edge_swaps_with_her_own_browser(tmp_path, scripts):
     ec.add_mcp(cfg, ec.get("browser"))                                        # 换回来
     assert "--extension" not in json.loads(cfg.read_text())["mcpServers"]["browser"]["args"]
     cfg.write_text(json.dumps({"mcpServers": {"browser": {"command": "npx", "args": ["mine.js"]}}}))
-    with pytest.raises(ValueError, match="你自己加的"):
+    with pytest.raises(ValueError, match="不是这里加的"):
         ec.add_mcp(cfg, ec.get("browser_mine"))
 
 
@@ -249,3 +249,24 @@ def test_finds_playwright_extension_in_edge_profiles(tmp_path):
     (ud / "Local State").write_text(json.dumps({"profile": {"last_used": "Default"}}), encoding="utf-8")
     assert ec.extension_profile(ud) == "Default"
     assert ec.extension_hint({}) == ""                                      # 不是 Windows：不说
+
+
+def test_her_own_extra_args_still_count_and_come_back_after_swap(tmp_path, scripts):
+    """12-01 她自己给 browser 加了 --user-data-dir：卡片照样认得（不是“你自己加的”），升级不冲掉；
+    换成用他的 Edge 时存起来，换回来原样恢复。"""
+    _touch(scripts, "npx")
+    cfg = tmp_path / "mcp.json"
+    hers = {"command": "C:\\Program Files\\nodejs\\npx.CMD",
+            "args": ["-y", "@playwright/mcp@latest", "--browser", "msedge", "--user-data-dir", "C:\\x\\edge-profile"]}
+    cfg.write_text(json.dumps({"mcpServers": {"browser": hers}}), encoding="utf-8")
+    view = {x["id"]: x for x in ec.overview({}, cfg, True)["items"]}
+    assert view["browser"]["added"] and not view["browser"]["conflict"]
+    assert not view["browser_mine"]["conflict"] and "换掉" in view["browser_mine"]["swap_note"]
+    assert ec.upgrade_config(cfg) == [] and json.loads(cfg.read_text())["mcpServers"]["browser"] == hers
+    ec.add_mcp(cfg, ec.get("browser"))                                        # 再点一次加上：她的参数不丢
+    assert json.loads(cfg.read_text())["mcpServers"]["browser"] == hers
+    ec.add_mcp(cfg, ec.get("browser_mine"))
+    assert "--extension" in json.loads(cfg.read_text())["mcpServers"]["browser"]["args"]
+    assert ec.remove_mcp(cfg, ec.get("browser_mine"))
+    ec.add_mcp(cfg, ec.get("browser"))                                        # 换回来（服务器拿掉时就是这么做的）
+    assert json.loads(cfg.read_text())["mcpServers"]["browser"] == hers

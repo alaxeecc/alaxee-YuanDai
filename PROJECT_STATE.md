@@ -1868,3 +1868,12 @@ PLAN 的衡量办法（真实收入、模型花费、他的时间）原来散在
 
 测试：`tests/test_ext_catalog.py`（二选一换着用、连接码、找扩展）、`tests/test_server.py`（贴码、换回）、`tests/test_page_digest.py`
 （中文说明）、`tests/test_later.py`（定时去做 3 条）。
+
+**12-03 补：卡片说“mcp.json 里已经有一个同名的服务（你自己加的）”**（主人截图）。查云端记录：12-01 22:56 她自己用 edit_file
+改了 data/mcp.json，给 browser 加了 `--user-data-dir …\data\mcp-files\browser\edge-profile`（先写的是他真正的 Edge 资料夹，
+随后改成了单独的一个）。参数和卡片里的不一样，两张卡片就都当成“你自己加的”不敢动。
+- `ext_catalog._is_ours`：这一项的参数后面多了几个（`extra_ok`）也还算这一项；自己用浏览器不能带 `--extension`（那是另一项）。
+  升级、再点“加上”都不冲掉她加的参数。
+- 二选一换成“用你自己的 Edge”时，原来那段原样存进 `data/mcp.previous.json`；拿掉换回时恢复，她那个资料夹里的登录还在。
+- 真不是这里加的，提示改成“不是这里加的：你或她自己写的”。
+测试：`test_her_own_extra_args_still_count_and_come_back_after_swap`。

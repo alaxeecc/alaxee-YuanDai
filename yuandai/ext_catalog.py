@@ -45,7 +45,9 @@ CATALOG: list[dict] = [
      "spec": {"command": "npx", "args": ["-y", "@playwright/mcp@latest", "--browser", "msedge"]},
      "gives": "她能自己打开 Edge 浏览网页、点按钮、填表、截图。网上搜不到、要点好几下才能看到的内容也能查。",
      "try": "打开仁川机场官网，看看明天上午去东京的航班", "source": "微软 Playwright 官方（@playwright/mcp）",
-     "swap": "browser_mine"},
+     # 12-01 她自己改过 mcp.json，给这一段加了 --user-data-dir（她自己的 Edge 资料夹）：后面多了参数也还是这一项，
+     # 界面别再当成“你自己加的”；换成“用你自己的 Edge”时把这一段存起来，换回来原样恢复（她那个资料夹里的登录还在）。
+     "swap": "browser_mine", "extra_ok": True, "not_with": ["--extension"]},
     # 用他自己的 Edge（2026-12-03，PLAN“登录一次能长期用”）：12-01 他说“你每次打开的浏览器都是一个无痕的页面……
     # 你可以直接打开我电脑上在用的这个浏览器，它里面有我的很多缓存，包括登录的数据”。Playwright 官方的浏览器扩展
     # （Playwright Extension）让 MCP 连上他正在用的 Edge：他平时登录着的网站她直接能用，他平常用着登录就一直续着。
@@ -60,7 +62,7 @@ CATALOG: list[dict] = [
      "try": "打开云译客的工作台，看看我现在能接哪些单",
      "warn": "她会用你登录着的账号操作（看、点、填表、提交）。她只动自己那组标签页，碰不到你开着的其他页面，也改不了浏览器的设置和 Cookie。",
      "source": "微软 Playwright 官方（@playwright/mcp + Playwright Extension 浏览器扩展）",
-     "swap": "browser", "back_to": "browser",
+     "swap": "browser", "back_to": "browser", "extra_ok": True,
      "secret": {"env": "PLAYWRIGHT_MCP_EXTENSION_TOKEN", "label": "连接码",
                 "url": "https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm",
                 "steps": "① 用 Edge 打开右边的链接（Chrome 应用商店，Edge 能装）：页面顶上要是提示“允许来自其他应用商店的扩展”，点“允许”；"
@@ -228,13 +230,41 @@ def mcp_spec(item: dict) -> dict:
     return spec
 
 
+def _previous_path(config_path: Path) -> Path:
+    return config_path.with_name("mcp.previous.json")
+
+
 def add_mcp(config_path: Path, item: dict) -> None:
     data = _read_json(config_path)
     current = data["mcpServers"].get(item["server"])
     if current is not None and not _is_ours(current, item) and not _is_sibling(current, item):
-        raise ValueError(f"mcp.json 里已经有一个叫“{item['server']}”的服务（是你自己加的），没有覆盖它")
-    data["mcpServers"][item["server"]] = mcp_spec(item)
+        raise ValueError(f"mcp.json 里已经有一个叫“{item['server']}”的服务（不是这里加的：你或她自己写的），没有覆盖它")
+    prev = _read_previous(config_path)
+    new = mcp_spec(item)
+    if current is not None and _is_sibling(current, item):
+        prev[item["server"]] = current                 # 二选一换掉的那段原样存着，换回来时恢复（自己加的参数也在）
+    elif current is None and isinstance(prev.get(item["server"]), dict) and _is_ours(prev[item["server"]], item):
+        new = prev[item["server"]]                     # 换回来：用当时存的那段
+    if current is not None and _is_ours(current, item) and item.get("extra_ok"):
+        new = current                                  # 已经是这一项（可能多了参数）：别把她加的参数冲掉
+    data["mcpServers"][item["server"]] = new
     _write_json(config_path, data)
+    _write_previous(config_path, prev)
+
+
+def _read_previous(config_path: Path) -> dict:
+    try:
+        data = json.loads(_previous_path(config_path).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_previous(config_path: Path, prev: dict) -> None:
+    path = _previous_path(config_path)
+    if not prev and not path.exists():
+        return
+    path.write_text(json.dumps(prev, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def remove_mcp(config_path: Path, item: dict) -> bool:
@@ -243,7 +273,7 @@ def remove_mcp(config_path: Path, item: dict) -> bool:
     if current is None:
         return False
     if not _is_ours(current, item):
-        raise ValueError(f"“{item['server']}”是你自己加的配置，请在下面的框里改")
+        raise ValueError(f"“{item['server']}”不是这里加的配置（你或她自己写的），请在下面的框里改")
     del data["mcpServers"][item["server"]]
     _write_json(config_path, data)
     return True
@@ -262,8 +292,19 @@ def _is_ours(spec: dict, item: dict) -> bool:
     if spec.get("url") or item["spec"].get("url"):          # 远程服务：地址一样就是这里加的
         return str(spec.get("url") or "").rstrip("/") == str(item["spec"].get("url") or "").rstrip("/")
     cmd = str(spec.get("command") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()   # Windows 路径在哪都拆得开
-    args = list(spec.get("args") or [])
-    return cmd.split(".")[0] == item["spec"]["command"] and (args == item["spec"]["args"] or args in item.get("old_args", []))
+    args = [str(a) for a in (spec.get("args") or [])]
+    if cmd.split(".")[0] != item["spec"]["command"]:
+        return False
+    if args == item["spec"]["args"] or args in item.get("old_args", []):
+        return True
+    return _with_extras(args, item)
+
+
+def _with_extras(args: list, item: dict) -> bool:
+    """这一项的参数后面又多了几个（她或他自己加的，比如 --user-data-dir）：还算这一项，但不能带着另一项的标志参数。"""
+    base = item["spec"]["args"]
+    return bool(item.get("extra_ok")) and len(args) > len(base) and args[: len(base)] == base \
+        and not set(args[len(base):]) & set(item.get("not_with") or [])
 
 
 def upgrade_config(config_path: Path) -> list[str]:
@@ -278,7 +319,8 @@ def upgrade_config(config_path: Path) -> list[str]:
         if item["type"] != "mcp" or not item.get("runtime"):
             continue
         spec = data["mcpServers"].get(item["server"])
-        if not isinstance(spec, dict) or not _is_ours(spec, item) or list(spec.get("args") or []) == item["spec"]["args"]:
+        args = [str(a) for a in (spec.get("args") or [])] if isinstance(spec, dict) else []
+        if not isinstance(spec, dict) or not _is_ours(spec, item) or args == item["spec"]["args"] or _with_extras(args, item):
             continue
         spec["args"] = list(item["spec"]["args"])
         for k, v in (item["spec"].get("env") or {}).items():
