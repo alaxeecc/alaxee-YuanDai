@@ -214,7 +214,8 @@ def extension_hint(environ=None) -> str:
         return ""
     prof = extension_profile(ud)
     if prof:
-        return f"Edge 里已经装好 Playwright Extension（{'默认资料' if prof == 'Default' else prof}）。"
+        return (f"Edge 里已经装好 Playwright Extension（{'默认资料' if prof == 'Default' else prof}）。"
+                "顶上那条“已开始调试此浏览器”的提示条嫌烦：跟她说一声“把 Edge 顶上的提示条去掉”，她自己会改。")
     return "Edge 里还没找到 Playwright Extension：先照下面第 ① 步装上。"
 
 

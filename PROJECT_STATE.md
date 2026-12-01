@@ -1890,3 +1890,15 @@ PLAN 的衡量办法（真实收入、模型花费、他的时间）原来散在
   用 git 改代码（checkout、pull、reset……）都拦下。拦不全（命令能做的事太多），边界还是“允许执行系统命令”这个开关。
 - 她的项目文件夹、修程序用的代码副本（工作目录在 data/ 里时，工作目录里面）照常能写；读不受影响。
 测试：`test_she_cannot_edit_her_own_program_config_or_memory`、`test_project_folder_and_repair_copy_stay_writable`。
+
+## 2026-12-03 · Edge 顶上“已开始调试此浏览器”的提示条：她自己去掉（quiet_edge_bar）
+
+他：“扩展会在浏览器上面有个提示条很烦人……让她自己改啊，别让我改。”这条是 Edge 的防坏扩展提示，扩展关不掉，
+只有 Edge 启动时带 `--silent-debugger-extension-api` 才不出（或者策略安装扩展，会显示“由组织管理”，没用这个）。
+- `yuandai/edge_bar.py`：工具 `quiet_edge_bar(action=check|quiet|undo, restart)`，用 PowerShell（-EncodedCommand、不弹窗）把
+  任务栏 / 开始菜单 / 桌面的 Edge 快捷方式、HKCU\Software\Classes\MSEdgeHTM（点链接打开；没有就照系统的那份建一个并记下
+  YuanDaiCreated，撤回时删掉）、HKCU Run 里的 MicrosoftEdgeAutoLaunch_*（开机启动增强）都带上这个参数。共用开始菜单 / 公用桌面
+  要管理员权限，改不了就跳过并说明。正开着的 Edge 要完全重开才生效：restart=true 强关再带 `--restore-last-session` 打开，
+  工具说明里写明只有他同意才用。代价（任何扩展调试都不再提示）她要跟他说一句。
+- 卡片“用你自己的 Edge”的提示加一句：嫌提示条烦跟她说。
+- 这里跑不了 PowerShell，脚本没在 Windows 上实际跑过；`tests/test_edge_bar.py` 用假的 runner 测了参数、结果说明。

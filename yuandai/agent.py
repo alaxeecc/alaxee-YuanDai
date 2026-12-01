@@ -529,6 +529,9 @@ class Agent:
             self.platforms = Platforms(settings.data_dir, lambda: extensions.mcp, mcp.env_path or cfg.DEFAULT_ENV_PATH,
                                        env_values, lambda: bool(getattr(self.settings, "allow_shell", False)))
             register_platform_tools(self.tools, self.platforms)
+        # 他嫌 Edge 顶上“已开始调试此浏览器”的提示条烦：她自己去改（edge_bar.py）
+        from .edge_bar import register_edge_bar_tool
+        register_edge_bar_tool(self.tools)
         # 她自己的赚钱项目（ventures.py）：聊天时能看、能开、按他说的暂停/继续；做项目在服务里（AppState.ventures_once）
         from .ventures import Ventures, register_chat_tools
         self.ventures = Ventures(settings.data_dir / "ventures", clock=lambda: self.now(), notify=self._venture_notify)

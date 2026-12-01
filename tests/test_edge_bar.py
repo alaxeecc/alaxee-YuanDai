@@ -1,0 +1,57 @@
+"""他嫌 Edge 顶上“已开始调试此浏览器”的提示条烦：她自己改（edge_bar.py）。PowerShell 在这里跑不了，用假的代替。"""
+import base64
+import json
+
+from yuandai import edge_bar as eb
+
+
+def fake(result: dict, seen: list):
+    def runner(text):
+        seen.append(text)
+        return 0, "WARNING: 无关的输出\n" + json.dumps(result, ensure_ascii=False) + "\n", ""
+    return runner
+
+
+def test_not_windows_says_so():
+    assert "不是 Windows" in eb.run("quiet", platform="linux")
+    assert eb.run("nonsense", platform="win32").startswith("错误")
+
+
+def test_script_carries_flag_action_and_restart():
+    s = eb.script("quiet", restart=True)
+    assert eb.FLAG in s and "$action = 'quiet'" in s and "$restart = $true" in s
+    assert "__" not in s.replace("__FLAG__", "")             # 占位符都换掉了
+    assert "$restart = $false" in eb.script("undo")
+    assert "MSEdgeHTM" in s and "MicrosoftEdgeAutoLaunch" in s and "User Pinned\\TaskBar" in s
+    base64.b64encode(s.encode("utf-16-le"))                  # 中文路径原样传得过去
+
+
+def test_quiet_reports_what_changed_and_asks_before_restart():
+    seen = []
+    r = {"changed": [r"C:\Users\A\AppData\Roaming\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Microsoft Edge.lnk",
+                     "LINK", "BOOST"],
+         "already": [], "missing": [], "failed": [r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Microsoft Edge.lnk"],
+         "running": "noisy", "restarted": False, "found": 2}
+    out = eb.run("quiet", runner=fake(r, seen))
+    assert "$action = 'quiet'" in seen[0] and "$restart = $false" in seen[0]
+    assert "任务栏上的 Microsoft Edge.lnk" in out and "点链接打开 Edge" in out and "启动增强" in out
+    assert "管理员权限" in out and "所有用户共用的开始菜单" in out
+    assert "先问他" in out and "restart=true" in out and "信得过" in out
+
+
+def test_restart_and_check_and_undo_and_nothing_found():
+    out = eb.run("quiet", True, runner=fake({"changed": [], "already": ["LINK"], "running": "noisy", "restarted": True}, []))
+    assert "关掉重开了" in out
+    out = eb.run("check", runner=fake({"already": ["LINK"], "missing": ["BOOST"], "running": "quiet"}, []))
+    assert "已经不出提示条的：从别的程序点链接打开 Edge" in out and "还会出提示条的：开机" in out and "已经不会出" in out
+    assert "已经撤回" in eb.run("undo", runner=fake({"changed": "LINK", "running": "no"}, []))   # 只有一项时 PowerShell 可能给字符串
+    assert "没找到" in eb.run("quiet", runner=fake({"changed": [], "already": [], "failed": [], "running": "no"}, []))
+    assert eb.run("quiet", runner=lambda t: (1, "", "拒绝访问")).startswith("错误：没改成") 
+
+
+def test_she_has_the_tool(tmp_path):
+    from yuandai.config import Settings
+    from yuandai.tools import ToolRegistry
+    reg = ToolRegistry(Settings(working_dir=tmp_path, data_dir=tmp_path / "data"))
+    eb.register_edge_bar_tool(reg)
+    assert eb.TOOL_NAME in reg.all_tools()
