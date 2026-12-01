@@ -1239,6 +1239,8 @@ class AppState:
         """本机大脑开模型时给本机朗读让出多少显存（MiB）：选了本机朗读、模型也下好了才让。"""
         from . import local_tts as lt
         want = self.tts_want()
+        if self.tts is not None and self.tts.remote_on():
+            return 0                                   # 朗读在服务器上（tts_remote.py）：不占本机显存
         return int(lt.MODELS[want]["vram_mib"]) if want and self.tts is not None and self.tts.downloaded(want) else 0
 
     def tts_engine_pid(self) -> tuple[int | None, str]:
@@ -2036,6 +2038,11 @@ class VoiceDesignIn(BaseModel):
     style: str = ""       # VoxCPM2 每句话带的语气（空 = 用描述）
     use_style: bool = True
     count: int = 0        # 做几个（0 = local_tts.DESIGN_COUNT）
+
+
+class VoiceRemoteIn(BaseModel):
+    host: str = ""        # 朗读服务器的公网 IP（tts_remote.py）
+    new: bool = False     # 重新生成密码和证书（服务器上要再运行一次脚本）
 
 
 class VoiceOfferIn(BaseModel):
@@ -3085,6 +3092,87 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             return "要用本机语音识别听名字（声音不出这台电脑），它还没准备好：在上面“语音识别”里选“本机识别”，等它下载好"
         return ""
 
+    # ---------- 朗读放在服务器上（tts_remote.py）：甲骨文永久免费服务器之类，本机不开 VoxCPM2 ----------
+    def _remote_tts():
+        if st.tts is None:
+            raise HTTPException(400, "语音组件还没装好")
+        return st.tts
+
+    @app.get("/api/voice/remote")
+    def voice_remote():
+        return _remote_tts().remote_public()
+
+    @app.post("/api/voice/remote/script")
+    def voice_remote_script(body: VoiceRemoteIn):
+        """安装脚本（带着这台服务器专用的密码和证书）。第一次点生成；new=True 换一套（服务器上要再运行一次）。"""
+        from . import tts_remote
+        t = _remote_tts()
+        d = t.remote()
+        if body.new or not d.get("key"):
+            try:
+                d = {**d, **tts_remote.new_secret()}
+            except ImportError:
+                raise HTTPException(400, "语音组件还没装好（生成证书要用它带的 cryptography）") from None
+            d.pop("rtf", None)
+            d.pop("speed", None)
+            tts_remote.save(t.root, d)
+            t.remote_ok = False
+        return {"script": tts_remote.setup_script(d), "remote": t.remote_public()}
+
+    def _remote_speed(t) -> dict:
+        from . import local_tts as lt
+        from . import tts_remote
+        s = _voice_settings()
+        _model, v = lt.split_voice(s.tts_voice if s.tts == "local" else "")
+        got = tts_remote.speed(t.remote(), ref=t.ref_path(v) if t.has_ref(v) else None, transport=t.transport)
+        d = t.remote()
+        if "rtf" in got:
+            d["rtf"], d["speed"] = got["rtf"], got
+        tts_remote.save(t.root, d)
+        return got
+
+    @app.post("/api/voice/remote/connect")
+    def voice_remote_connect(body: VoiceRemoteIn):
+        """填服务器地址：连得上就测一次速度（决定打电话能不能用它）。"""
+        from . import tts_remote
+        t = _remote_tts()
+        host = tts_remote.clean_host(body.host)
+        if not host:
+            raise HTTPException(400, "地址不对：填服务器的公网 IP，例如 140.238.1.2")
+        d = t.remote()
+        if not d.get("key"):
+            raise HTTPException(400, "先点“生成安装脚本”，在服务器上装好再填地址")
+        if d.get("host") != host:
+            d.pop("rtf", None)
+            d.pop("speed", None)
+        d["host"] = host
+        tts_remote.save(t.root, d)
+        got = {}
+        if t.check_remote():
+            got = _remote_speed(t)
+        return {**t.remote_public(), "speed_error": got.get("error", "")}
+
+    @app.post("/api/voice/remote/speed")
+    def voice_remote_speed():
+        t = _remote_tts()
+        if not t.remote_on():
+            raise HTTPException(400, "还没连朗读服务器")
+        if not t.check_remote():
+            return {**t.remote_public(), "speed_error": t.remote_error}
+        got = _remote_speed(t)
+        return {**t.remote_public(), "speed_error": got.get("error", "")}
+
+    @app.post("/api/voice/remote/off")
+    def voice_remote_off():
+        """不用服务器了：回到本机朗读（密码和证书留着，以后再填地址就行）。"""
+        from . import tts_remote
+        t = _remote_tts()
+        d = t.remote()
+        d.pop("host", None)
+        tts_remote.save(t.root, d)
+        t.remote_ok, t.remote_error = False, ""
+        return t.remote_public()
+
     wake_lock = threading.Lock()
 
     @app.post("/api/voice/wake")
@@ -3227,6 +3315,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(409, f"本机朗读还没准备好：先点“准备本机朗读”（下载约 {lt.total_gb()} GB，只要一次）")
         st.tts.borrow(model)
         if not await asyncio.to_thread(st.tts.start, model):
+            if st.tts.remote_on():
+                raise HTTPException(502, st.tts.remote_error or "连不上朗读服务器")
             raise HTTPException(502, "本机朗读没开起来：" + (st.tts.error or "不知道为什么"))
 
     def _own_line(s: vc.VoiceSettings) -> str:
@@ -3481,7 +3571,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/voice/offer")
     async def voice_offer(body: VoiceOfferIn):
         _need_voice_installed()
-        r = _voice_resolved()
+        r = vc.for_call(_voice_resolved(), _voice_settings(), st.env_values(), st.tts)   # 朗读服务器太慢：这次电话用 Edge
         if _voice_settings().stt == "local" and not r["stt"].get("ready"):
             _prepare_local_stt()          # 本机识别还没好：后台接着准备，这次先用云端顶着（有 Key 的话）
         if _voice_settings().tts == "local" and _local_tts_missing():

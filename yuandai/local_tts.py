@@ -222,7 +222,25 @@ class LocalTTS:
         self._fails: list[float] = []
         self.closing = False                    # 远黛要退出了：不再开
         self._hold = ("", 0.0)                  # 试听别的模型：(哪个, 到什么时候)，这段时间里 tick 不把它换掉
+        # 朗读放在另一台服务器上（tts_remote.py）：填了地址就不在本机开引擎
+        self.remote_ok, self.remote_error, self._remote_at = False, "", 0.0
         self.drop_old()
+
+    # ---------- 朗读服务器（tts_remote.py）----------
+    def remote(self) -> dict:
+        from . import tts_remote
+        return tts_remote.load(self.root)
+
+    def remote_on(self) -> bool:
+        d = self.remote()
+        return bool(d.get("host") and d.get("key") and d.get("cert"))
+
+    def check_remote(self) -> bool:
+        """现在看一眼服务器（连不上的原因记在 remote_error）。"""
+        from . import tts_remote
+        ok, why = tts_remote.probe(self.remote(), transport=self.transport)
+        self.remote_ok, self.remote_error, self._remote_at = ok, why, time.time()
+        return ok
 
     # ---------- 文件 ----------
     def drop_old(self) -> list[str]:
@@ -242,6 +260,8 @@ class LocalTTS:
         return self.root / "models" / MODELS[model][part][0]
 
     def downloaded(self, model: str) -> bool:
+        if self.remote_on():
+            return True                         # 模型在服务器上
         return all(self.path(model, p).is_file() and self.path(model, p).stat().st_size == MODELS[model][p][1]
                    for p in ("model", "mmproj"))
 
@@ -254,6 +274,10 @@ class LocalTTS:
 
     @property
     def url(self) -> str:
+        if self.remote_on():
+            from . import tts_remote
+            d = self.remote()
+            return tts_remote.url_of(d["host"], d.get("port"))
         return f"http://127.0.0.1:{PORT}"
 
     @property
@@ -271,12 +295,18 @@ class LocalTTS:
 
     def ready(self, model: str) -> bool:
         """这个模型开着、加载好了（能马上合成）。"""
+        if self.remote_on():
+            return self.remote_ok
         return self.running == model and self.loaded and self.alive()
 
     def loading(self, model: str) -> bool:
+        if self.remote_on():
+            return False
         return self.running == model and not self.loaded and self.alive()
 
     def engine_ok(self) -> tuple[bool, str]:
+        if self.remote_on():
+            return True, ""                     # 引擎在服务器上
         e = self.engine()
         if e is None or not Path(e).is_file():
             return False, "还没有 llama.cpp 引擎"
@@ -289,6 +319,8 @@ class LocalTTS:
 
     def reserve_mib(self) -> int:
         """本机大脑开模型时要给朗读让出多少显存。"""
+        if self.remote_on():
+            return 0
         return int(MODELS[self.want]["vram_mib"]) if self.want in MODELS else 0
 
     def status(self) -> dict:
@@ -299,8 +331,19 @@ class LocalTTS:
             "voices": [v for v, *_ in VOICES if self.has_ref(v)],
             "engine_ok": ok, "engine_why": why, "running": self.running if self.alive() else "",
             "want": self.want, "error": self.error, "job": dict(self.job),
+            "remote": self.remote_public(),
             "size_gb": total_gb(),
         }
+
+    def remote_public(self) -> dict:
+        """给网页看的服务器情况（不给密码和私钥）。"""
+        from . import tts_remote
+        d = self.remote()
+        ok, why = tts_remote.call_ok(d)
+        return {"host": d.get("host", ""), "made": bool(d.get("key")), "on": self.remote_on(),
+                "ok": self.remote_ok if self.remote_on() else False, "error": self.remote_error if self.remote_on() else "",
+                "rtf": d.get("rtf"), "speed": d.get("speed") or {}, "call_ok": ok, "call_why": why,
+                "port": tts_remote.PORT}
 
     def voice_ready(self, voice: str) -> tuple[bool, str]:
         """这个声音现在能不能马上说（不能的话为什么）。"""
@@ -315,6 +358,8 @@ class LocalTTS:
                 return False, "这个声音的参考录音找不到了，删掉重新做一个吧"
             return False, "她的声音还没做好（要先下载 VoxCPM2 做参考录音）"
         if not self.ready(model):
+            if self.remote_on():
+                return False, self.remote_error or "正在连朗读服务器"
             if self.loading(model) or not self.error:
                 return False, f"{MODELS[model]['name']} 正在加载（第一次要半分钟左右）"
             return False, self.error
@@ -329,7 +374,10 @@ class LocalTTS:
         if MODELS[model]["lang"]:
             extra["lang"] = MODELS[model]["lang"]
         meta = self.meta(v)
+        d = self.remote() if self.remote_on() else {}
+        from . import tts_remote
         return {"ready": ready, "why": why, "url": self.url, "model": model, "voice": f"{model}:{v}",
+                "remote": bool(d), "cert": d.get("cert", ""), "headers": tts_remote.headers(d.get("key", "")),
                 "ref": str(self.ref_path(v)) if self.has_ref(v) else "",
                 "ref_text": (meta.get("line") or REF_TEXT) if MODELS[model]["ref_text"] else "", "extra": extra,
                 # VoxCPM2 能“照着这个声音、用这种语气说”（开头括号里写语气）
@@ -337,6 +385,9 @@ class LocalTTS:
                 "downloaded": self.downloaded(model)}
 
     def _http(self, timeout: float = 5) -> httpx.Client:
+        if self.remote_on():
+            from . import tts_remote
+            return tts_remote.client(self.remote(), timeout, self.transport)
         return httpx.Client(transport=self.transport, timeout=timeout, trust_env=False)
 
     def speak_pcm(self, text: str, extra: dict, timeout: float = 120) -> tuple[bytes, int]:
@@ -373,6 +424,8 @@ class LocalTTS:
 
     def start(self, model: str, wait: bool = True) -> bool:
         """开这个模型（开着别的就先关掉）。wait：等它加载好（最多 START_TIMEOUT 秒）。"""
+        if self.remote_on():
+            return self.remote_ok or self.check_remote()
         with self._lock:
             if self.ready(model):
                 return True
@@ -471,6 +524,16 @@ class LocalTTS:
         self.want = want if want in MODELS else ""
         if self.job.get("running") or self.closing:
             return
+        if self.remote_on():
+            if self.proc is not None:
+                self.stop()                     # 换成服务器了：本机的关掉，显存腾出来
+            if self.want and time.time() - self._remote_at >= self._remote_every():
+                self._remote_at = time.time()
+                if self.background:
+                    threading.Thread(target=self.check_remote, daemon=True, name="tts-remote").start()
+                else:
+                    self.check_remote()
+            return
         target = self.target()
         if not target:
             if self.proc is not None:
@@ -513,7 +576,16 @@ class LocalTTS:
     def _say(self, text: str) -> None:
         self.job["progress"] = text
 
+    def _remote_every(self) -> float:
+        from . import tts_remote
+        return tts_remote.CHECK_EVERY
+
     def _prepare(self, models: tuple) -> None:
+        if self.remote_on():
+            self.make_voices()                  # 模型在服务器上：只做本机没有的参考录音（用服务器做）
+            self._say("朗读服务器准备好了：在“挑一个好听的声音”里点 ▶ 听听。")
+            self.job["done"] = True
+            return
         ok, why = self.engine_ok()
         if not ok and self.get_engine is not None:
             self._say(f"{why}，正在下载新的 llama.cpp 引擎…")
@@ -618,7 +690,7 @@ class LocalTTS:
             raise RuntimeError("做她的声音要用 VoxCPM2，还没下载")
         self._say("正在做她的声音（用 VoxCPM2 按描述做几段参考录音，第一次加载要一会儿）…")
         if not self.start("voxcpm2"):
-            raise RuntimeError(self.error or "VoxCPM2 没开起来")
+            raise RuntimeError((self.remote_error if self.remote_on() else self.error) or "VoxCPM2 没开起来")
         made = []
         try:
             (self.root / "voices").mkdir(parents=True, exist_ok=True)

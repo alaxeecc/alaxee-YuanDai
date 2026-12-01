@@ -1387,3 +1387,9 @@ a.msg-file:hover { border-color: var(--accent); }
 body.mode-her .voice-heard { color: #fff; }
 
 .repair-diff { max-height: 360px; overflow: auto; font-size: 12px; background: rgba(0,0,0,.04); padding: 8px; white-space: pre; }
+.voice-remote { flex: 1 1 100%; margin-top: 6px; }
+.voice-remote summary { cursor: pointer; color: var(--muted, #888); font-size: 13px; }
+.voice-remote ol { margin: 6px 0; padding-left: 20px; line-height: 1.6; }
+.voice-remote .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+.voice-remote textarea { width: 100%; font-family: monospace; font-size: 11px; }
+.voice-remote input { flex: 1 1 200px; }

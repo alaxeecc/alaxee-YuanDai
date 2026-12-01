@@ -1544,3 +1544,20 @@ browser_file_upload 两次报错、后来没再试成，什么都留不下，只
 - 真实验证：沙盒里用 Chromium 的假麦克风放一段“2.5 秒安静 + 1.2 秒声音 + 2.5 秒安静”，网页切出 2.1 秒一段交给 /api/voice/wake，
   认出“阿黛，在吗？”后带着“在吗？”开始通话。没在他的电脑上试过（真实识别、窗口收起来时还听不听）。
 - 测试：tests/test_did.py 改成新位置（含缓存一致）；tests/test_voice.py 加 6 个。
+
+## 2026-12-02 · 朗读放在服务器上（甲骨文永久免费服务器）：本机不开 VoxCPM2，显存腾出来（#144）
+
+他说：本机朗读占显存，想放到云端一直开着（“我还是想能实时唤醒，每次关闭冷启动都需要时间”），又要控制成本 → 试甲骨文永久免费的 ARM 服务器（4 核、24 GB，只有 CPU）。不做“闲着就关”。
+- `yuandai/tts_remote.py`：生成这台服务器专用的密码和自签证书（ECDSA，10 年），拼出安装脚本（Ubuntu 24.04，ARM/x86 都行）：
+  下载 llama.cpp b12894 的现成程序、从 huggingface / hf-mirror 下两个 GGUF（大小对不上就重下）、建 systemd 服务
+  `yuandai-tts`（`--api-key-file`、`--ssl-key-file/--ssl-cert-file`，0.0.0.0:8443，开机自动运行）、iptables 放行 8443。
+  远黛连它时只认这张证书（钉死，不看域名），每次请求带 `Authorization: Bearer`。记在 data/voice/tts/remote.json。
+- `LocalTTS`：填了地址（remote_on）就不开本机引擎（开着的关掉）、`reserve_mib` 为 0（本机大脑可以用这 4 GB）、
+  `downloaded/engine_ok` 都算好、`ready` 看服务器 /health（tick 隔 30 秒看一次）、`info` 带上证书和密码头；
+  试听、做声音、按描述做声音都走服务器（`_http`）。她的参考录音还在本机，每句话跟着请求发过去。
+- 只有 CPU 会慢：连上后合成一句话测速度（rtf）。超过 0.9（说 1 秒要合成 0.9 秒以上）打电话用 Edge（`voice.for_call`，只在 /api/voice/offer 用），
+  语音条照样用服务器；打电话用服务器时 flow_steps 最多 10。连不上时和本机朗读没开好一样先用 Edge，设置里写原因（端口没放行 / 还在安装 / 证书对不上 / 密码不对）。
+- 设置页“朗读放在服务器上”：5 步说明、生成 / 复制 / 换一套脚本、填 IP 连接、测速度、不用了。接口 `/api/voice/remote*`，不返回密码和私钥。
+- 没真试过：沙盒下不了 GitHub release 的程序，没在真的甲骨文服务器上跑过安装脚本（bash -n 过了）；甲骨文 4 核上的真实速度不知道（估计 rtf 2～6，打电话多半用 Edge）。
+- 测试：tests/test_tts_remote.py（真 HTTPS 假服务器：钉死证书、冒充的证书不认、密码错 401、LocalTTS 不开本机引擎、打电话的选择、接口）。
+
