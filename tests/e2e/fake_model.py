@@ -143,7 +143,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(out)
             return
         goal = next((own(m) for m in reversed(msgs)
-                     if m["role"] == "user" and not (m.get("content") or "").startswith("【")), "")
+                     if m["role"] == "user" and not (m.get("content") or "").startswith(("【", "（这条不是"))), "")
         if msgs[0]["role"] == "user" and text.startswith("你是远黛的记忆整理员") and "## 记忆\n" in text:
             # 整理合并：说旺财的几条合成一条
             ids = re.findall(r"^- \[([^\]]+)\] .*旺财", text, re.M)
@@ -189,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 verdict = {"verdict": "pass", "reason": "回答和工具结果一致", "problems": []}
             msg = {"role": "assistant", "content": json.dumps(verdict, ensure_ascii=False)}
-        elif last["role"] == "user" and text.startswith("【独立检查发现问题】"):
+        elif last["role"] == "user" and "【独立检查发现问题】" in text[:80]:
             # 任务里有“修不好”：修正后还是不完整 → 部分完成
             msg = {"role": "assistant", "content": "初稿：还是只写了一半" if "修不好" in goal else "修正后的完整回答"}
         elif last["role"] == "user" and text.startswith("【继续】用户让你把上次没做好的部分补上"):
