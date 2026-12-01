@@ -343,7 +343,7 @@ class AppState:
         if self.memory is None or self.memory.path != memory_path:
             self.memory = pc.CloudMemoryService(pi_root) if cloud else FileMemoryService(settings.memory_file)
             if cloud:
-                self.pi.attach(self.memory, lambda: self.tasks)
+                self.pi.attach(self.memory, self._cloud_task_stores)
             if self.keeper:
                 self.keeper.cancel()
             # 她自己进化的地基（evolve.py）：自动整理每整理完一批，顺便记下真实成绩、把被你指出做错的那次变成她自己的题
@@ -1281,6 +1281,21 @@ class AppState:
         a._history = [copy.deepcopy(m) for m in main.history if not m.get("failed") and not m.get("error")][-12:]
         a.progress = lambda _l: None
         return a
+
+    def _cloud_task_stores(self) -> list[tuple]:
+        """发到云端的任务：聊天的，加上每个赚钱项目自己的（_venture_agent 的数据目录 = 项目/data）。"""
+        out = [(self.tasks, "")]
+        store = getattr(self.agent, "ventures", None) if self.agent is not None else None
+        root = getattr(store, "root", None)
+        if root is None:
+            return out
+        try:
+            dirs = sorted(Path(root).glob("*/data/tasks"))
+        except OSError:
+            dirs = []
+        for d in dirs:
+            out.append((TaskStore(d), f"venture:{d.parent.parent.name}"))
+        return out
 
     def _venture_agent(self, folder: Path):
         """做项目用的她：同样的模型（按“后台的事”守省钱的规矩）、同样的记忆和技能/外部服务（浏览器自动化之类），

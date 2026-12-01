@@ -1984,3 +1984,15 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
 
 **未在 Windows 真机上验证**：headless Edge 用持久资料夹、开窗口/收回的速度、undo 在他电脑上的结果。
 
+
+## 2026-12-04 · 项目做事的记录也发云端（PLAN“按云端记录排顺序”的前提）
+
+挡掉的障碍（所有路子）：PLAN §七 第 1 条要“按云端记录里实际卡住的地方”排开发顺序，可云端 `pi.task_events` 从 11-29 起
+一条 `venture_log` / `venture_ask` 都没有——只发了聊天的任务（`data/tasks`），她做项目用的是单独的 Agent，
+任务记在 `data/ventures/<项目>/data/tasks`，从来没发过。项目做到哪、卡在哪，开发这边完全看不到。
+
+- `pi_cloud.TaskShipper` 的 `tasks_getter` 可以返回 `[(任务库, 来源)]`；来源写进 `meta.source`（`venture:<项目编号>`）。
+  云端 `pi_task_append` 的 meta 是 jsonb，不用改表。
+- `AppState._cloud_task_stores()`：聊天的任务库 + 每个 `ventures/*/data/tasks`。以前做过的项目任务第一次同步时补发。
+- 成功标准：他更新后云端能查到 `meta->>'source' like 'venture:%'` 的任务，看得出每条路子每一段做了什么、停在哪。
+  之后开发顺序按这些记录定（先看，不先改）。

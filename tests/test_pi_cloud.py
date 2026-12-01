@@ -422,3 +422,36 @@ def test_one_task_the_cloud_refuses_does_not_block_the_others(tmp_path):
     with pytest.raises(pc.PIError):                     # 连不上：整次停下，过会儿再来（不当成“这个任务坏了”）
         pc.TaskShipper(tmp_path, lambda: tasks).ship(Down())
     assert pc.clean_json({"a\x00": ["x\x00y", 1, {"z": "\udcff"}]}) == {"a": ["xy", 1, {"z": "?"}]}
+
+
+def test_project_tasks_are_shipped_too_with_their_source(tmp_path):
+    """12-04：她做赚钱项目的任务以前不发云端，项目卡在哪一条都看不到。现在和聊天的一起发，meta.source 标出是哪个项目。"""
+    chat = TaskStore(tmp_path / "tasks")
+    proj = TaskStore(tmp_path / "ventures" / "v1" / "data" / "tasks")
+    a = chat.start("聊天", session_id="s", model="m")
+    a.update(status="completed")
+    b = proj.start("做项目：千图网", session_id="s", model="m")
+    b.event("model.answer", text="卡在登录")
+    b.update(status="partial")
+    sent = {}
+
+    class Client:
+        def rpc(self, fn, **args):
+            sent.setdefault(args["task_id"], []).append(args["meta"])
+            return {"stored": len(args["events"])}
+    sh = pc.TaskShipper(tmp_path, lambda: [(chat, ""), (proj, "venture:v1")])
+    assert sh.unsent() == 2
+    sh.ship(Client())
+    assert "source" not in sent[a.task_id][-1] and sent[b.task_id][-1]["source"] == "venture:v1"
+    assert sh.unsent() == 0 and pc.TaskShipper(tmp_path, lambda: None).unsent() == 0
+
+
+def test_server_lists_each_projects_task_store(tmp_path):
+    from types import SimpleNamespace
+    from yuandai.server import AppState
+    (tmp_path / "v1" / "data" / "tasks").mkdir(parents=True)
+    (tmp_path / "v2" / "files").mkdir(parents=True)                     # 还没做过：没有任务库
+    st = SimpleNamespace(tasks="chat", agent=SimpleNamespace(ventures=SimpleNamespace(root=tmp_path)))
+    got = AppState._cloud_task_stores(st)
+    assert got[0] == ("chat", "") and [t for _, t in got[1:]] == ["venture:v1"]
+    assert AppState._cloud_task_stores(SimpleNamespace(tasks="chat", agent=None)) == [("chat", "")]
