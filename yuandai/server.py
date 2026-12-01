@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextlib
 import dataclasses
 import hashlib
@@ -2076,6 +2077,11 @@ class VoiceIn(BaseModel):
     tts_quality: str = ""  # 空 = 不改（本机朗读念得多细：快 / 细 / 最细）
 
 
+class WakeAliasIn(BaseModel):
+    text: str
+    remove: bool = False
+
+
 class VoiceDesignIn(BaseModel):
     desc: str             # 他写的：想要什么样的声音
     name: str = ""
@@ -3221,10 +3227,14 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return t.remote_public()
 
     wake_lock = threading.Lock()
+    # 没叫醒的短话识别成了什么（只在内存里，最近几条、重启就没了）：他说“停云”叫不醒时，在设置里看得到识别写成了什么，
+    # 点“这是在叫她”记下来（12-02 他说停云、云宝很难叫醒）
+    wake_heard: collections.deque = collections.deque(maxlen=8)
 
     @app.post("/api/voice/wake")
     async def voice_wake(request: Request):
-        """网页听到的一小段人声（16 kHz、16 位单声道 PCM，不到 5 秒）：是不是在叫她。认出的字不记、不存。"""
+        """网页听到的一小段人声（16 kHz、16 位单声道 PCM，不到 6 秒）：是不是在叫她。
+        认出的字不写盘：没叫醒的 2–6 个字的短话在内存里留最近 8 条（wake_heard），给他在设置里看“听成了什么”。"""
         from . import local_stt
         from .wake import MAX_BYTES, MIN_BYTES, find_name
         pcm = await request.body()
@@ -3246,8 +3256,35 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             text = await asyncio.to_thread(hear)
         except Exception:  # noqa: BLE001 — 认不出来就当没叫
             return {"wake": False}
-        got = find_name(text)
+        got = find_name(text, _voice_settings().wake_aliases)
+        if not got:
+            from .wake import plain_text
+            heard = plain_text(text)
+            if 2 <= len(heard) <= 6:                   # 像是在叫名字的短话（长的是在说别的事，不留）
+                wake_heard.append({"t": round(time.time(), 1), "text": heard})
         return {"wake": True, **got} if got else {"wake": False}
+
+    @app.get("/api/voice/wake/heard")
+    def voice_wake_heard():
+        """没叫醒的短话识别成了什么（最近的在前）和他记下的叫法。"""
+        known = set(_voice_settings().wake_aliases)
+        items = [x for x in reversed(wake_heard) if x["text"] not in known]
+        return {"heard": list({x["text"]: x for x in items}.values()), "aliases": _voice_settings().wake_aliases}
+
+    @app.post("/api/voice/wake/alias")
+    def voice_wake_alias(body: WakeAliasIn):
+        """他点了“这是在叫她”（或者拿掉一个记下的叫法）：以后识别写成这样也算叫她。"""
+        from .wake import ALIASES_MAX, clean_alias, find_name
+        a = clean_alias(body.text)
+        if not a:
+            raise HTTPException(400, "要 2 到 6 个字")
+        s = _voice_settings()
+        if body.remove:
+            s.wake_aliases = [x for x in s.wake_aliases if x != a]
+        elif find_name(a) is None and a not in s.wake_aliases:
+            s.wake_aliases = (s.wake_aliases + [a])[-ALIASES_MAX:]
+        _save_voice_settings(s)
+        return {"ok": True, "aliases": s.wake_aliases}
 
     @app.post("/api/voice/note-test")
     def voice_note_test():
@@ -3300,6 +3337,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         s.chat_voice = body.chat_voice if body.chat_voice in vc.CHAT_VOICES else old.chat_voice
         s.autoplay = old.autoplay if body.autoplay is None else bool(body.autoplay)
         s.wake = old.wake if body.wake is None else bool(body.wake)
+        s.wake_aliases = old.wake_aliases
         s.tts_quality = body.tts_quality if body.tts_quality in vc.lt.QUALITIES else old.tts_quality
         if s.stt not in {p["id"] for p in vc.STT_PROVIDERS}:
             raise HTTPException(400, f"不认识的语音识别服务：{s.stt}")
