@@ -30,6 +30,9 @@ def test_catalog_is_well_formed():
         assert x["name"] and x["gives"] and x["try"]
         if x["type"] == "skill":
             assert x["url"].startswith("https://github.com/anthropics/skills/tree/main/skills/")
+        elif x.get("secret") and x["runtime"]:     # 本机服务 + 连接码（用你自己的 Edge）：码只以 ${变量} 出现
+            assert x["spec"]["command"] == ec.RUNTIMES[x["runtime"]]["exe"]
+            assert "${" + x["secret"]["env"] + "}" in json.dumps(x["spec"]) and x["secret"]["url"].startswith("https://")
         elif x.get("secret"):          # 平台账号：远程服务，不用运行环境；Token 只以 ${变量} 出现
             assert x["runtime"] == "" and x["spec"]["url"].startswith("https://")
             assert "${" + x["secret"]["env"] + "}" in json.dumps(x["spec"])
@@ -202,3 +205,47 @@ def test_remove_env_value_keeps_other_lines(tmp_path):
     assert read_env_file(p) == {"A": "1", "B": "2"} and p.read_text().startswith("# 注释")
     write_env_value(p, "C", "3")
     assert read_env_file(p)["C"] == "3"
+
+
+def test_his_edge_swaps_with_her_own_browser(tmp_path, scripts):
+    """用你自己的 Edge 和自己用浏览器是同一个服务名，二选一：加上一个就换掉另一个；用户自己写的照样不碰。"""
+    _touch(scripts, "npx")
+    cfg = tmp_path / "mcp.json"
+    ec.add_mcp(cfg, ec.get("browser"))
+    ec.add_mcp(cfg, ec.get("browser_mine"))
+    spec = json.loads(cfg.read_text())["mcpServers"]["browser"]
+    assert "--extension" in spec["args"] and "--background" in spec["args"] and "msedge" in spec["args"]
+    assert spec["env"] == {"PLAYWRIGHT_MCP_EXTENSION_TOKEN": "${PLAYWRIGHT_MCP_EXTENSION_TOKEN}"}
+    view = {x["id"]: x for x in ec.overview({}, cfg, True)["items"]}
+    assert view["browser_mine"]["added"] and not view["browser"]["added"] and not view["browser"]["conflict"]
+    assert "换掉" in view["browser"]["swap_note"]
+    assert ec.upgrade_config(cfg) == [] and "--extension" in json.loads(cfg.read_text())["mcpServers"]["browser"]["args"]
+    ec.add_mcp(cfg, ec.get("browser"))                                        # 换回来
+    assert "--extension" not in json.loads(cfg.read_text())["mcpServers"]["browser"]["args"]
+    cfg.write_text(json.dumps({"mcpServers": {"browser": {"command": "npx", "args": ["mine.js"]}}}))
+    with pytest.raises(ValueError, match="你自己加的"):
+        ec.add_mcp(cfg, ec.get("browser_mine"))
+
+
+def test_connection_code_is_cleaned_and_not_checked_online():
+    item = ec.get("browser_mine")
+    assert ec.clean_secret(item, " PLAYWRIGHT_MCP_EXTENSION_TOKEN=abcDEF123456789xyz ") == "abcDEF123456789xyz"
+    assert ec.check_secret(item, "PLAYWRIGHT_MCP_EXTENSION_TOKEN=abcDEF123456789xyz") == ""
+    with pytest.raises(ValueError, match="不像"):
+        ec.check_secret(item, "ab c")
+
+
+def test_finds_playwright_extension_in_edge_profiles(tmp_path):
+    ud = tmp_path / "Microsoft" / "Edge" / "User Data"
+    (ud / "Default").mkdir(parents=True)
+    (ud / "Profile 2").mkdir()
+    env = {"LOCALAPPDATA": str(tmp_path)}
+    assert ec.edge_user_data(env) == ud
+    assert ec.extension_profile(ud) == "" and "还没找到" in ec.extension_hint(env)
+    (ud / "Profile 2" / "Secure Preferences").write_text(json.dumps(
+        {"extensions": {"settings": {ec.PLAYWRIGHT_EXTENSION_ID: {"state": 1}}}}), encoding="utf-8")
+    assert ec.extension_profile(ud) == "Profile 2" and "已经装好" in ec.extension_hint(env)
+    (ud / "Default" / "Extensions" / ec.PLAYWRIGHT_EXTENSION_ID).mkdir(parents=True)
+    (ud / "Local State").write_text(json.dumps({"profile": {"last_used": "Default"}}), encoding="utf-8")
+    assert ec.extension_profile(ud) == "Default"
+    assert ec.extension_hint({}) == ""                                      # 不是 Windows：不说

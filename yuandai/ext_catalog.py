@@ -44,7 +44,29 @@ CATALOG: list[dict] = [
     {"id": "browser", "type": "mcp", "server": "browser", "runtime": "node", "name": "自己用浏览器",
      "spec": {"command": "npx", "args": ["-y", "@playwright/mcp@latest", "--browser", "msedge"]},
      "gives": "她能自己打开 Edge 浏览网页、点按钮、填表、截图。网上搜不到、要点好几下才能看到的内容也能查。",
-     "try": "打开仁川机场官网，看看明天上午去东京的航班", "source": "微软 Playwright 官方（@playwright/mcp）"},
+     "try": "打开仁川机场官网，看看明天上午去东京的航班", "source": "微软 Playwright 官方（@playwright/mcp）",
+     "swap": "browser_mine"},
+    # 用他自己的 Edge（2026-12-03，PLAN“登录一次能长期用”）：12-01 他说“你每次打开的浏览器都是一个无痕的页面……
+    # 你可以直接打开我电脑上在用的这个浏览器，它里面有我的很多缓存，包括登录的数据”。Playwright 官方的浏览器扩展
+    # （Playwright Extension）让 MCP 连上他正在用的 Edge：他平时登录着的网站她直接能用，他平常用着登录就一直续着。
+    # 她的标签页放在“远黛”那组里、在后台打开（--background，不抢他的窗口）；连接码（扩展里显示的 token）存 .env，
+    # 有了它连上时不用他每次点同意。和上面那项是同一个服务名 browser，二选一：加上这项就换掉上面那项，拿掉就换回去。
+    {"id": "browser_mine", "type": "mcp", "server": "browser", "runtime": "node", "name": "用你自己的 Edge",
+     "spec": {"command": "npx", "args": ["-y", "@playwright/mcp@latest", "--browser", "msedge", "--extension", "--background",
+                                         "--session-name", "远黛", "--session-color", "pink"],
+              "env": {"PLAYWRIGHT_MCP_EXTENSION_TOKEN": "${PLAYWRIGHT_MCP_EXTENSION_TOKEN}"}},
+     "gives": "她直接用你电脑上的 Edge：你平时登录着的网站（淘宝、云译客、Steam……）她打开就是登录好的，不用再登一遍，"
+              "你平常用着登录就一直续着。她开的标签页都在“远黛”那一组里、在后台打开，不抢你的窗口。",
+     "try": "打开云译客的工作台，看看我现在能接哪些单",
+     "warn": "她会用你登录着的账号操作（看、点、填表、提交）。她只动自己那组标签页，碰不到你开着的其他页面，也改不了浏览器的设置和 Cookie。",
+     "source": "微软 Playwright 官方（@playwright/mcp + Playwright Extension 浏览器扩展）",
+     "swap": "browser", "back_to": "browser",
+     "secret": {"env": "PLAYWRIGHT_MCP_EXTENSION_TOKEN", "label": "连接码",
+                "url": "https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm",
+                "steps": "① 用 Edge 打开右边的链接（Chrome 应用商店，Edge 能装）：页面顶上要是提示“允许来自其他应用商店的扩展”，点“允许”；"
+                         "再点“添加至 Chrome / 获取” → “添加扩展”。② 点 Edge 右上角的拼图图标 → Playwright Extension，"
+                         "会打开一个管理页，上面有 PLAYWRIGHT_MCP_EXTENSION_TOKEN=后面那一串，复制下来粘贴到这里。"
+                         "③ 点“加上”。第一次连上时 Edge 会开一个“远黛”标签页组，以后她都在那组里干活。"}},
     {"id": "docs", "type": "mcp", "server": "context7", "runtime": "node", "name": "查最新的编程文档",
      "spec": {"command": "npx", "args": ["-y", "@upstash/context7-mcp"]},
      "gives": "写代码时先查各个库最新版本的官方用法，少用过时的写法、少编不存在的函数。",
@@ -144,6 +166,56 @@ def _write_json(path: Path, data: dict) -> None:
     tmp.replace(path)
 
 
+# ---------- 他的 Edge 里装没装 Playwright 扩展（只读文件，不运行程序） ----------
+
+PLAYWRIGHT_EXTENSION_ID = "mmlmfjhmonkocbjadbfplnigmagldckm"
+
+
+def edge_user_data(environ=None) -> Path | None:
+    env = os.environ if environ is None else environ
+    base = env.get("LOCALAPPDATA")
+    return Path(base) / "Microsoft" / "Edge" / "User Data" if base else None
+
+
+def extension_profile(user_data: Path | None) -> str:
+    """装了 Playwright 扩展的 Edge 资料（Default / Profile N，最近用的那个先看）；没找到返回 ""。
+    和 @playwright/mcp 自己找的办法一样：Extensions/<id> 文件夹，或 Preferences / Secure Preferences 里有这个扩展的记录。"""
+    if user_data is None or not user_data.is_dir():
+        return ""
+    try:
+        names = [p.name for p in user_data.iterdir() if p.name == "Default" or p.name.startswith("Profile ")]
+    except OSError:
+        return ""
+    try:
+        last = json.loads((user_data / "Local State").read_text(encoding="utf-8")).get("profile", {}).get("last_used")
+    except (OSError, ValueError, AttributeError):
+        last = None
+    names.sort(key=lambda n: (n != last, n != "Default", n))
+    for name in names:
+        prof = user_data / name
+        if (prof / "Extensions" / PLAYWRIGHT_EXTENSION_ID).is_dir():
+            return name
+        for f in ("Preferences", "Secure Preferences"):
+            try:
+                rec = json.loads((prof / f).read_text(encoding="utf-8")).get("extensions", {}).get("settings", {})
+            except (OSError, ValueError, AttributeError):
+                continue
+            if isinstance(rec, dict) and rec.get(PLAYWRIGHT_EXTENSION_ID):
+                return name
+    return ""
+
+
+def extension_hint(environ=None) -> str:
+    """给卡片看的一句：Edge 里找没找到扩展（不是 Windows / 没装 Edge 就不说）。"""
+    ud = edge_user_data(environ)
+    if ud is None or not ud.is_dir():
+        return ""
+    prof = extension_profile(ud)
+    if prof:
+        return f"Edge 里已经装好 Playwright Extension（{'默认资料' if prof == 'Default' else prof}）。"
+    return "Edge 里还没找到 Playwright Extension：先照下面第 ① 步装上。"
+
+
 def mcp_spec(item: dict) -> dict:
     """要写进 mcp.json 的那一段：命令换成找到的完整路径（装在远黛环境里的不在系统 PATH 上）。远程服务原样写。"""
     spec = json.loads(json.dumps(item["spec"]))
@@ -159,7 +231,7 @@ def mcp_spec(item: dict) -> dict:
 def add_mcp(config_path: Path, item: dict) -> None:
     data = _read_json(config_path)
     current = data["mcpServers"].get(item["server"])
-    if current is not None and not _is_ours(current, item):
+    if current is not None and not _is_ours(current, item) and not _is_sibling(current, item):
         raise ValueError(f"mcp.json 里已经有一个叫“{item['server']}”的服务（是你自己加的），没有覆盖它")
     data["mcpServers"][item["server"]] = mcp_spec(item)
     _write_json(config_path, data)
@@ -175,6 +247,12 @@ def remove_mcp(config_path: Path, item: dict) -> bool:
     del data["mcpServers"][item["server"]]
     _write_json(config_path, data)
     return True
+
+
+def _is_sibling(spec: dict, item: dict) -> bool:
+    """同一个服务名的另一项（自己用浏览器 / 用你自己的 Edge 二选一）：加这项时换掉它。"""
+    other = get(item.get("swap") or "")
+    return other is not None and other["server"] == item["server"] and _is_ours(spec, other)
 
 
 def _is_ours(spec: dict, item: dict) -> bool:
@@ -213,14 +291,25 @@ def upgrade_config(config_path: Path) -> list[str]:
 
 # ---------- 平台账号的 Token ----------
 
+def clean_secret(item: dict, token: str) -> str:
+    """粘贴来的 Token：去掉两头空白；整行复制过来的“NAME=值”只留值。"""
+    token = str(token or "").strip()
+    name = item["secret"]["env"]
+    if "=" in token and token.split("=", 1)[0].strip() == name:
+        token = token.split("=", 1)[1].strip().strip('"\'')
+    return token
+
+
 def check_secret(item: dict, token: str, transport: httpx.BaseTransport | None = None, proxy: str | None = None) -> str:
     """拿平台自己的接口核对 Token：对的话返回账号名，不对抛 ValueError（话是给他看的）。"""
     sec = item["secret"]
-    token = token.strip()
+    token = clean_secret(item, token)
     if not token:
         raise ValueError(f"先粘贴{sec['label']}")
-    if any(c.isspace() for c in token) or len(token) < 20:
+    if any(c.isspace() for c in token) or len(token) < (16 if not sec.get("check") else 20):
         raise ValueError(f"这不像{sec['label']}（太短，或者中间有空格），再复制一次试试")
+    if not sec.get("check"):           # 没有接口能核对（浏览器扩展的连接码）：连得上才算对
+        return ""
     try:
         with httpx.Client(transport=transport, proxy=None if transport else proxy, trust_env=False,
                           timeout=httpx.Timeout(15, connect=8)) as c:
@@ -262,7 +351,12 @@ def overview(ext_status: dict, config_path: Path, allow_shell: bool, env: dict |
         else:
             spec = configured.get(x["server"])
             it["added"] = spec is not None and _is_ours(spec, x)
-            it["conflict"] = spec is not None and not it["added"]
+            sibling = spec is not None and not it["added"] and _is_sibling(spec, x)
+            it["conflict"] = spec is not None and not it["added"] and not sibling
+            if sibling:
+                it["swap_note"] = f"现在用的是“{get(x['swap'])['name']}”；加上这项会换掉它（两项二选一）。"
+            if x["id"] == "browser_mine":
+                it["detect"] = extension_hint()
             srv = servers.get(x["server"]) or {}
             it["state"] = srv.get("status", "none") if it["added"] else "none"
             it["error"] = srv.get("error", "") if it["added"] else ""

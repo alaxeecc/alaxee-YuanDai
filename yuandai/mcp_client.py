@@ -415,6 +415,30 @@ BROWSER_NOTES = {
     "browser_find": "\n找页面上的字（比如“退出登录”“余额”）最省：比截图看图快得多。",
 }
 
+# 用他自己的 Edge（ext_catalog 的 browser_mine，--extension）：他登录着的网站直接能用，可那是他的账号和他的浏览器
+HIS_BROWSER_NOTE = ("\n这是他自己正在用的 Edge（你的标签页在“远黛”那组里）：他平时登录着的网站你打开就是登录好的，先看页面要点里"
+                    "是不是已经登录，别再去注册、登录。别退出登录，别改他的账号资料、密码、支付和安全设置；用完关掉你自己开的多余标签页。")
+
+
+def his_browser_trouble(text: str) -> str:
+    """连他的 Edge 连不上时（扩展没装 / 连接码不对 / 没装 Edge），用中文说清楚这是要他做的事，她别自己去装、去绕。"""
+    t = str(text or "")
+    why = ""
+    if "Playwright Extension not found" in t or "Make sure the extension is installed" in t:
+        why = "他的 Edge 里还没装 Playwright Extension，或者连接码和扩展里显示的对不上"
+    elif "executable not found" in t and "msedge" in t:
+        why = "这台电脑上没找到 Edge"
+    elif "Extension disconnected" in t or "Extension not connected" in t:
+        why = "和他的 Edge 的连接断了（Edge 关了，或者他在扩展里断开了你）"
+    if not why:
+        return ""
+    return (f"\n（远黛程序的说明：{why}。这要他来弄：设置 → 给她加本事 →“用你自己的 Edge”卡片上有步骤；"
+            "你别自己去装扩展或换别的浏览器绕过去。急的话跟他说一声，或者先做不用浏览器的部分。）")
+
+
+def uses_his_browser(spec: dict | None) -> bool:
+    return "--extension" in [str(a) for a in ((spec or {}).get("args") or [])]
+
 
 def clean_schema(schema: Any) -> dict:
     """MCP 的输入格式基本就是 JSON Schema；去掉部分模型服务不接受的字段。"""
@@ -539,6 +563,8 @@ class McpManager:
                     desc += upload_note(self.roots_for(None))
                 if self._is_browser(server):
                     desc += BROWSER_NOTES.get(t.name, "")
+                    if t.name == "browser_navigate" and uses_his_browser(server.spec):
+                        desc += HIS_BROWSER_NOTE
                 out.append(Tool(
                     name=name,
                     description=f"[MCP 服务 {server.name}] {desc}"[:1024],
@@ -591,6 +617,8 @@ class McpManager:
             text = local_paths(tool_text(fut.result(timeout=CALL_TIMEOUT), self.config_path.parent / "media"), state.cwd)
             if self._is_browser(state):
                 text = self._page(server).after(tool, text, state.cwd, arguments)
+                if uses_his_browser(state.spec):
+                    text += his_browser_trouble(text)
             return text
         except concurrent.futures.TimeoutError:
             fut.cancel()
