@@ -87,6 +87,31 @@ DEFAULT_TERMS = """- 他人在中国（网络上挂的韩国代理，不是人�
 - 他的电脑：可以拿来做要卖的东西（显卡、本机模型）；他允许运行命令的话，做项目时也能在项目文件夹里运行命令（写脚本、做小工具、批量处理）。"""
 
 
+# 开发者找的路子（2026-12-02 他说：“你找一些赚钱路子给她，让她来操作就行，不一定非得她找”）：
+# money/routes.yaml 里新的路子，启动后开成她的项目（seed_routes）；测试里 conftest 把它设成 None。
+from .config import PROJECT_ROOT  # noqa: E402
+
+ROUTES_FILE: Path | None = PROJECT_ROOT / "money" / "routes.yaml"
+DEVELOPER = "开发者找的路子"
+
+
+def load_routes(path: Path | None = None) -> list[dict]:
+    """读 money/routes.yaml：[{id, title, goal, plan, budget}]；读不了、写错了的跳过。"""
+    path = ROUTES_FILE if path is None else path
+    if path is None:
+        return []
+    try:
+        import yaml
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for r in (data.get("routes") or []) if isinstance(data, dict) else []:
+        if isinstance(r, dict) and str(r.get("id") or "").strip() and r.get("title") and r.get("goal"):
+            out.append(r)
+    return out
+
+
 QUIET = (23, 8)            # 这段时间（本地时间，点钟）赚到钱/要他帮忙也先不说，等到 8:30
 
 
@@ -194,7 +219,8 @@ class Ventures:
 
     # ---------- 开始 ----------
     def create(self, title: str, goal: str, plan: str = "", budget: float | None = None, kind: str = "",
-               origin: str = "") -> tuple[str, dict | None]:
+               origin: str = "", limit: bool = True) -> tuple[str, dict | None]:
+        """limit=False：不管“同时最多几个”（seed_routes 排队的路子自己会暂停）。"""
         title, goal = _clean(title, 40), _clean(goal, 400)
         if not title or not goal:
             return "错误：title（名字）和 goal（要做成什么）都要写", None
@@ -202,7 +228,7 @@ class Ventures:
         with self._lock:
             items = self._load()
             active = [v for v in items if v["status"] in ACTIVE + (PAUSED,)]
-            if len([v for v in active if v["status"] in ACTIVE]) >= MAX_ACTIVE:
+            if limit and len([v for v in active if v["status"] in ACTIVE]) >= MAX_ACTIVE:
                 return f"错误：已经同时在做 {MAX_ACTIVE} 个项目了，先停掉一个（venture_control / venture_finish）", None
             if any(v["title"] == title for v in active):
                 return f"错误：已经有一个叫「{title}」的项目了", None
@@ -242,6 +268,64 @@ class Ventures:
                 "需要他做的事（比如注册账号）在新项目里用 venture_ask 提。")
         return self.create("找赚钱的路子", goal, plan, budget=1.0, kind=RESEARCH, origin="他说想让你自己赚钱")
 
+    # ---------- 开发者给的路子 ----------
+    @property
+    def seeded_path(self) -> Path:
+        return self.root / "seeded.json"
+
+    def seed_routes(self, routes: list[dict] | None = None) -> list[str]:
+        """把开发者找的新路子开成项目（每条按 id 只开一次）。开之前，她手上没收入的旧项目先暂停——
+        方案是集中做这几条（PLAN_2026-12.md）；有收入的照常做。名额不够的先排队（暂停着，空出名额自动开始）。
+        返回这次开了的项目编号。"""
+        routes = load_routes() if routes is None else routes
+        with self._lock:
+            try:
+                seen = set(json.loads(self.seeded_path.read_text(encoding="utf-8")))
+            except (OSError, ValueError, TypeError):
+                seen = set()
+            new = [r for r in routes if str(r["id"]).strip() not in seen]
+            started: list[str] = []
+            if new:
+                why = "开发者给了新的赚钱路子，先集中做那几条；这个还没收入，先暂停（他说“继续那个项目”就接着做）"
+                for v in self.all():
+                    if v["status"] in ACTIVE and v.get("origin", "").split("（")[0] != DEVELOPER \
+                            and not self.totals(v)["income"]:
+                        self._edit(v["id"], lambda x: x.update(status=PAUSED, paused_why=why))
+            for r in new:
+                rid = str(r["id"]).strip()
+                title = _clean(r["title"], 40)
+                if any(v["title"] == title and v["status"] in ACTIVE + (PAUSED,) for v in self.all()):
+                    seen.add(rid)
+                    continue
+                full = len([v for v in self.all() if v["status"] in ACTIVE]) >= MAX_ACTIVE   # 占着名额的是有收入的：排队
+                _msg, v = self.create(title, str(r["goal"]), str(r.get("plan") or ""), budget=r.get("budget"),
+                                      origin=f"{DEVELOPER}（{rid}）", limit=False)
+                if v is None:
+                    continue
+                if full:
+                    self._edit(v["id"], lambda x: x.update(status=PAUSED, paused_why="排队：等手上的项目空出名额",
+                                                           queued=True))
+                else:
+                    started.append(v["id"])
+                seen.add(rid)
+            self.root.mkdir(parents=True, exist_ok=True)
+            tmp = self.seeded_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(sorted(seen), ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self.seeded_path)
+            self._start_queued()
+        return started
+
+    def _start_queued(self) -> None:
+        """排队的路子：有名额了就开始。"""
+        for v in self.all():
+            if not v.get("queued") or v["status"] != PAUSED:
+                continue
+            if len([x for x in self.all() if x["status"] in ACTIVE]) >= MAX_ACTIVE:
+                return
+            now = self.clock()
+            self._edit(v["id"], lambda x: (x.update(status=RUNNING, next_at=round(now, 1)), x.pop("paused_why", None),
+                                           x.pop("queued", None)))
+
     # ---------- 账 ----------
     def month_cost(self, v: dict) -> float:
         try:
@@ -262,6 +346,7 @@ class Ventures:
         """到时间、没超预算的项目（最早到点的那个）。顺便执行“看回报”：太久没收入的自动停下。"""
         now = self.clock()
         self._give_up_stale(now)
+        self._start_queued()             # 排队的开发者路子：有名额了就开始
         total = self.all_cost()
         for v in sorted(self.all(), key=lambda x: x.get("next_at", 0)):
             if v["status"] != RUNNING or float(v.get("next_at") or 0) > now + 1:   # 时间存到 0.1 秒，可能比现在多一点点

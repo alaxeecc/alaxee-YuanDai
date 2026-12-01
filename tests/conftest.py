@@ -60,3 +60,9 @@ def _fake_tts_prepare(self, *a, **k):
 
 
 local_tts.LocalTTS.prepare = _fake_tts_prepare
+
+
+# 开发者找的赚钱路子（money/routes.yaml）：测试里不自动开成项目（要测的地方自己传 routes）
+from yuandai import ventures as _ventures  # noqa: E402
+
+_ventures.ROUTES_FILE = None

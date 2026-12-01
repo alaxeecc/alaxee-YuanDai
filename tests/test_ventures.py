@@ -77,6 +77,43 @@ def test_create_research_limits_and_due_order(tmp_path):
     assert not told
 
 
+def test_developer_routes_become_her_projects(tmp_path):
+    """开发者找的路子（money/routes.yaml）开成她的项目：每条只开一次；她没收入的旧项目先暂停，有收入的照做；名额满了排队。"""
+    clock = Clock("2026-11-28 14:00")
+    s, told = store(tmp_path, clock)
+    _m, old = s.create("问卷站", "做问卷赚小钱")
+    _m, earning = s.create("倒卖点卡", "赚差价")
+    s.money(earning["id"], "income", 12, "卖出一张点卡", "订单 9")
+    routes = [{"id": f"r{i}", "title": f"路子{i}", "goal": f"目标{i}", "plan": f"1. 先核实{i}", "budget": 1.0}
+              for i in (1, 2, 3)]
+    started = s.seed_routes(routes)
+    assert s.get(old["id"])["status"] == vt.PAUSED and "开发者" in s.get(old["id"])["paused_why"]
+    assert s.get(earning["id"])["status"] == vt.RUNNING                  # 有收入的照常做
+    mine = [v for v in s.all() if v.get("origin", "").startswith(vt.DEVELOPER)]
+    assert [v["title"] for v in mine] == ["路子1", "路子2", "路子3"] and len(started) == 2
+    assert all(v["budget"] == 1.0 and v["plan"].startswith("1. 先核实") for v in mine)
+    queued = mine[2]
+    assert queued["status"] == vt.PAUSED and queued.get("queued")          # 名额满了（3 个）：排队
+    assert s.seed_routes(routes) == [] and len(s.all()) == 5               # 每条只开一次
+    assert not [t for t in told if "路子" in t[0]]                          # 开项目不打扰他（停了才说）
+    s.finish(mine[0]["id"], "stop", "核实发现不收 AI 作品")
+    assert s.seed_routes(routes) == []                                    # 停掉的不会再开
+    s.due()
+    assert s.get(queued["id"])["status"] == vt.RUNNING                    # 空出名额，排队的开始
+    assert "排队" not in (s.get(queued["id"]).get("paused_why") or "")
+
+
+def test_routes_file_is_valid():
+    """仓库里的 money/routes.yaml 读得出来，每条都有 id、名字、目标、做法，长度在项目能存下的范围里。"""
+    from yuandai.config import PROJECT_ROOT
+    routes = vt.load_routes(PROJECT_ROOT / "money" / "routes.yaml")
+    assert len(routes) >= 1 and len({r["id"] for r in routes}) == len(routes)
+    for r in routes:
+        assert len(r["title"]) <= 40 and len(r["goal"]) <= 400 and 0 < len(r["plan"]) <= 3000
+        assert "核实" in r["plan"] and "venture_ask" in r["plan"]           # 先核实、要他做的事说清楚
+    assert vt.load_routes(None) == []                                     # 测试里不自动开（conftest）
+
+
 def test_budget_pauses_and_asks_him(tmp_path):
     spent = {"自己的项目：模板小店": 3.5}
     s, told = store(tmp_path, cost=lambda p: spent.get(p, 0.0))
@@ -294,6 +331,29 @@ def test_worker_can_open_the_chosen_project(settings, tmp_path):
 
 
 # ---------------------------------------------------------------- 服务：空闲时自己做
+
+def test_server_opens_developer_routes_once(tmp_path, monkeypatch):
+    routes = tmp_path / "routes.yaml"
+    routes.write_text("routes:\n  - id: r1\n    title: 办公模板投稿\n    goal: 第一份审核通过\n    plan: 先核实\n    budget: 1\n",
+                      encoding="utf-8")
+    monkeypatch.setattr(vt, "ROUTES_FILE", routes)
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp_path / ".env",
+                  local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    st.mind_every = None
+    app = create_app(st, transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []})))
+    with TestClient(app, base_url="http://127.0.0.1:8765"):
+        st.busy = True
+        assert st.ventures_once(wait=True)["outcome"] == "idle"         # 他在说话：不做项目，但路子先开好
+        [v] = st.agent.ventures.all()
+        assert v["title"] == "办公模板投稿" and v["status"] == vt.RUNNING and "r1" in v["origin"]
+        st.agent.ventures.finish(v["id"], "stop", "不收")
+        st.ventures_once(wait=True)
+        assert len(st.agent.ventures.all()) == 1                         # 一次启动只开一次
+
 
 def test_server_runs_a_session_only_when_idle(tmp_path):
     work = tmp_path / "work"

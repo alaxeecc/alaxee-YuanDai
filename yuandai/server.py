@@ -964,6 +964,13 @@ class AppState:
         你一开口她就停（should_stop=busy），下次接着做。force：不管空闲多久；wait：在当前线程里做完（测试用）。"""
         from . import ventures as vt
         store = getattr(self.agent, "ventures", None) if self.agent is not None else None
+        if store is not None and not getattr(self, "_routes_seeded", False):    # 开发者找的新路子（money/routes.yaml）开成项目
+            self._routes_seeded = True
+            try:
+                store.seed_routes()
+            except Exception:  # noqa: BLE001 — 写错了也不能影响别的项目
+                import traceback
+                traceback.print_exc()
         if store is None or self.busy or self.venturing or self.latering or self.reviewing or self.sorting_core or self.reminding \
                 or self.sharing or self.flipwatching or (self.evolver is not None and self.evolver.running) \
                 or self.eval_status.get("running") or self.improve_status.get("running"):
