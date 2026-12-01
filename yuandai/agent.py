@@ -357,11 +357,39 @@ def wait_for(fn: Callable[[], Any], seconds: float, stopped: Callable[[], bool],
         raise box["error"]
     return "ok", box.get("value")
 
-REPAIR_PROMPT = """【独立检查发现问题】
-检查员对照你的工具记录和最终回答，认为任务还没有真正完成：
+# 12-01 云端：检查员说她“没回答方案能不能走通、直接推登录”，她改完的回答开头是“你说得对，我直接推登录，跳过了最重要的判断”——
+# 他什么都没说过（以前这条提示看着就像他发的）；刚才那版里给他的二维码也没了（他只看得到改完的这版），
+# 那版里用 promise_later 定的“14:50 回来看登录成没成”还挂着，改完的回答却换了方向。
+REPAIR_PROMPT = """（这条不是他发的，是远黛程序给你的提示，他看不到。）
+【独立检查发现问题】检查员对照你的工具记录和刚才那版回答，认为还没有真正做好：
 {problems}
 
-请先核实这些问题（必要时用工具检查当前状态），修正后再给出最终回答。如果确实做不到，如实说明原因。"""
+刚才那版回答他还没看到：你接下来给的回答会替换掉它，是他唯一看到的。
+- 先核实这些问题（必要时用工具查当前状态；检查员只看记录，也会看错），修正后再回答；确实做不到的，如实说明原因。
+- 直接对他说，别回应检查员（不要说“你说得对”“我刚才跳过了…”——他没说过这些）。
+- 刚才那版里他还需要的（给他的图片、二维码、要他做的事、已经做成的结果），新回答里照样写上。{scheduled}"""
+
+SCHEDULED_NOTE = """
+- 这个任务里你已经定了这些（到时候程序会让你真的去做 / 去提醒）：
+{items}
+  新回答里还这样打算的，要说到（时间一致）；不打算了的，用 cancel_later / cancel_reminder 按编号取消。"""
+
+
+def scheduled_note(messages: list[dict]) -> str:
+    """这个任务里用 promise_later / set_reminder 定下、还挂着的事（工具结果“答应好了 [l8]：…”“定好了 [r3]：…”）。"""
+    items, cancelled = [], set()
+    for m in messages:
+        if m.get("role") != "tool":
+            continue
+        text = str(m.get("content") or "")
+        hit = re.match(r"(答应好了|定好了) \[(\w+)\]：(.{0,90})", text)
+        if hit:
+            items.append((hit.group(2), hit.group(3).split("。")[0]))
+        gone = re.match(r"取消了 \[(\w+)\]", text)
+        if gone:
+            cancelled.add(gone.group(1))
+    lines = [f"  - [{rid}] {what}" for rid, what in items if rid not in cancelled]
+    return SCHEDULED_NOTE.format(items="\n".join(lines)) if lines else ""
 
 
 INTERJECTION_NOTE = """【用户插话】你正在做这个任务时，用户说：“{text}”
@@ -399,6 +427,7 @@ SYSTEM_PROMPT, WORKFLOW_BASIC, WORKFLOW_PLANNING, DYNAMIC_NOTE, REPAIR_PROMPT, I
     CUT_NOTE_NOTHING, VOICE_HINT, ADDED_NOTE = (as_him(x) for x in (SYSTEM_PROMPT, WORKFLOW_BASIC, WORKFLOW_PLANNING, DYNAMIC_NOTE,
                                                         REPAIR_PROMPT, INTERJECTION_NOTE, CUT_NOTE, CUT_NOTE_NOTHING, VOICE_HINT,
                                                         ADDED_NOTE))
+SCHEDULED_NOTE = as_him(SCHEDULED_NOTE)
 BACKGROUND_HEAD = as_him(BACKGROUND_HEAD)
 
 
@@ -1515,7 +1544,8 @@ class Agent:
                         emit(StepRecord("thought", {"content": answer}))
                     self._escalate(run, emit, "检查发现做得不对")
                     problems = "\n".join(f"- {p}" for p in v["problems"]) or f"- {v['reason']}"
-                    messages.append({"role": "user", "content": REPAIR_PROMPT.format(problems=problems)})
+                    messages.append({"role": "user", "content": REPAIR_PROMPT.format(
+                        problems=problems, scheduled=scheduled_note(messages))})
                     run.event("task.repair_requested", actor="verifier", problems=v["problems"])
                     run.checkpoint(messages)
                     continue
