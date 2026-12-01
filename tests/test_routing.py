@@ -159,17 +159,22 @@ def test_default_keeps_daily_model_for_multi_step_task(settings):
     assert not [s for s in steps if s.kind == "model"]
 
 
-def test_default_switches_when_stuck(settings):
-    """默认：连着出错（自我提醒出现）才换强模型。"""
+def test_default_stuck_asks_strong_to_think_but_daily_model_keeps_doing(settings):
+    """默认（12-02 他说复杂模型太贵）：连着出错时请强模型退一步看（只读摘要、给判断），接着还是日常模型做——
+    以前是换强模型把剩下的全做完（带着全部上文，云端记录里一换就是 72、96、252 步）。"""
     bad = [call("read_file", {"path": f"nope{i}.txt"}, f"r{i}") for i in range(3)]
-    main = MockLLM(bad)
-    strong = labeled(MockLLM([call("read_file", {"path": "a.txt"}, "r9"), answer("文件里是“一”"), PASS]), "pro")
+    main = MockLLM(bad + [call("read_file", {"path": "a.txt"}, "r9"), answer("文件里是“一”")])
+    advice = answer("进展：三次都是文件不存在。\n判断：换办法\n理由：文件名猜错了。\n下一步：先列出目录里的文件。")
+    strong = labeled(MockLLM([advice, PASS]), "pro")
     agent = make_agent(settings, main, strong, verify=strong)
     steps = []
     r = agent.chat("读一下那个文件", on_step=steps.append)
     assert r.ok and r.answer == "文件里是“一”"
-    assert len(main.calls) == 3
-    assert any(s.kind == "model" and "连着出错" in s.data["text"] for s in steps)
+    assert len(main.calls) == 5 and len(strong.calls) == 2            # 强模型：退一步看一次 + 检查一次
+    assert "nope2.txt" in strong.calls[0][0]["content"]                 # 它看的是摘要，不是整段上文
+    assert any("先列出目录" in str(m.get("content")) for m in main.calls[3])
+    assert not any(s.kind == "model" and s.data.get("kind") == "escalated" for s in steps)
+    assert not agent.tasks.meta(r.task_id).get("escalated")
 
 
 def test_simple_chat_never_uses_strong(settings):
@@ -180,15 +185,28 @@ def test_simple_chat_never_uses_strong(settings):
     assert strong.calls == []
 
 
-def test_verifier_fail_switches_and_strong_checks(settings):
+def test_verifier_fail_daily_model_repairs_and_strong_checks(settings):
+    """检查员（强模型）说不对：问题它已经想清楚写出来了，日常模型照着改，不换强模型来做。"""
+    main = MockLLM([call("read_file", {"path": "a.txt"}, "r1"), answer("写好了"),
+                    call("read_file", {"path": "a.txt"}, "r2"), answer("其实只读了文件，内容是“一”")])
+    strong = labeled(MockLLM([FAIL, PASS]), "pro")
+    agent = make_agent(settings, main, strong, verify=strong)
+    steps = []
+    r = agent.chat("读 a.txt", on_step=steps.append)
+    assert r.ok and "内容是" in r.answer
+    assert len(main.calls) == 4 and len(strong.calls) == 2           # 强模型只检查了两次
+    assert not any(s.kind == "model" and s.data.get("kind") == "escalated" for s in steps)
+
+
+def test_plan_mode_still_switches_on_verifier_fail(settings):
+    settings.cost = dict(settings.cost, escalate="plan")
     main = MockLLM([call("read_file", {"path": "a.txt"}, "r1"), answer("写好了")])
     strong = labeled(MockLLM([FAIL, call("read_file", {"path": "a.txt"}, "r2"), answer("其实只读了文件，内容是“一”"),
                               PASS]), "pro")
     agent = make_agent(settings, main, strong, verify=strong)
     steps = []
     r = agent.chat("读 a.txt", on_step=steps.append)
-    assert r.ok and "内容是" in r.answer
-    assert len(main.calls) == 2                                    # 检查员说不对之后，修正由强模型做
+    assert r.ok and "内容是" in r.answer and len(main.calls) == 2
     assert any(s.kind == "model" and "检查发现做得不对" in s.data["text"] for s in steps)
 
 

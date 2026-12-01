@@ -1751,7 +1751,7 @@ class PriceIn(BaseModel):
 class CostIn(BaseModel):
     monthly_budget: float = Field(0, ge=0, le=100000)      # 每月预算（美元，估算）；0 = 不限
     local_yield: bool = True                               # UE 开着时不用本机模型
-    escalate: str = "stuck"                                # stuck = 卡住才换复杂任务的模型；plan = 一分步骤就换
+    escalate: str = "think"                                # think = 只请复杂任务的模型想、不让它做；plan = 一分步骤就换它做
     stepback_every: int | None = Field(None, ge=0, le=200)  # 每做多少步工具退一步看一次（stepback.py）；None = 不改
     prices: dict[str, PriceIn] = {}                        # 你填的价（每百万 token）
 
@@ -2413,7 +2413,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         """保存 设置 → 花费：预算、UE 开着时本机模型让出显卡、什么时候换复杂任务的模型、你填的价。"""
         if st.busy:
             raise HTTPException(409, "远黛正在回答，等她说完或先停止再改")
-        if body.escalate not in ("stuck", "plan"):
+        if body.escalate not in ("think", "plan"):
             raise HTTPException(400, f"不认识的设置：{body.escalate}")
         local = cfg.read_local_settings(st.local_path)
         old = local.get("cost") if isinstance(local.get("cost"), dict) else {}

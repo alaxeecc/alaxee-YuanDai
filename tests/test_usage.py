@@ -64,10 +64,11 @@ def test_prices_and_offpeak():
 
 def test_resolve_defaults_and_bad_values():
     c = usage.resolve(None)
-    assert c["monthly_budget"] == 0 and c["local_yield"] is True and c["escalate"] == "stuck"
+    assert c["monthly_budget"] == 0 and c["local_yield"] is True and c["escalate"] == "think"
     assert "UnrealEditor.exe" in c["heavy_apps"]
     c = usage.resolve({"monthly_budget": "-3", "local_yield": "off", "escalate": "nope", "prices": {"x": {"in": "a"}}})
-    assert c["monthly_budget"] == 0 and c["local_yield"] is False and c["escalate"] == "stuck" and c["prices"] == {}
+    assert c["monthly_budget"] == 0 and c["local_yield"] is False and c["escalate"] == "think" and c["prices"] == {}
+    assert usage.resolve({"escalate": "stuck"})["escalate"] == "think"      # 以前的默认值按新默认算（不再换强模型做）
 
 
 def test_settings_load_cost(tmp_path):
@@ -320,7 +321,7 @@ def test_usage_api(tmp_path):
                                                   {"prompt_tokens": 200000, "completion_tokens": 100}))
     info = c.get("/api/usage").json()
     assert info["month"]["calls"] == 1 and info["by_purpose"][0]["purpose"] == "过日子"
-    assert info["budget"]["level"] == "none" and info["settings"]["escalate"] == "stuck"
+    assert info["budget"]["level"] == "none" and info["settings"]["escalate"] == "think"
     assert any(p["model"] == "deepseek-flash" and p["source"] == "默认" for p in info["prices"])
     r = c.post("/api/usage/settings", json={"monthly_budget": 0.01, "local_yield": False, "escalate": "plan",
                                             "prices": {"my-model": {"in": 1, "out": 3}}}).json()

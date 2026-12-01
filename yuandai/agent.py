@@ -1183,8 +1183,7 @@ class Agent:
             if hint:
                 tool_result += "\n\n" + hint
                 run.event("loop.hint", name=name, hint=hint)
-                if self._escalate_when() == "stuck":
-                    self._escalate(run, emit, "反复做同一件事、或者连着出错")
+                self._stuck = True      # 反复做同一件事、或者连着出错：请复杂任务的模型退一步看（不再换它来做）
         messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": tool_result})
         if name == "load_skill" and tool_result.startswith(SKILL_TAG) and self._library() is not None:
             skill = self._library().get(str(args.get("name", "")))
@@ -1272,9 +1271,9 @@ class Agent:
         return self.strong_llm if self._escalated and self.strong_llm is not None else self.llm
 
     def _escalate_when(self) -> str:
-        """什么时候换成复杂任务的模型：stuck = 先用日常模型做，卡住了（反复、连着出错、检查没过）才换（默认，省钱）；
-        plan = 一开始分步骤就换（以前的做法）。"""
-        return str((getattr(self.settings, "cost", None) or {}).get("escalate") or "stuck")
+        """复杂任务的模型怎么用：think = 只请它想（检查、退一步看），做事一直用日常模型（默认）；
+        plan = 一开始分步骤就换它做（以前的做法，贵）。12-02 以前卡住了 / 检查没过也换它做，pro 的钱几乎都花在这上面。"""
+        return str((getattr(self.settings, "cost", None) or {}).get("escalate") or "think")
 
     def _think_mode(self, wanted: bool) -> bool | None:
         """设置里的“想不想”：auto 按 wanted；on / off 一直想 / 不想；server 不管（None）。只对本机模型起作用（models.thinking）。"""
@@ -1472,6 +1471,7 @@ class Agent:
         cap = int(self.settings.max_steps or 0)          # 0 = 不限（默认）；只有 config.yaml 里明确写了才有上限
         spins: dict[str, int] = {}                       # 同样的调用 + 同样的结果出现了几次（原地打转）
         back = sb.StepBack(sb.every(self.settings) if self.planning else 0)   # 每做一段退一步看（stepback.py）
+        self._stuck = False
         while True:
             if back.must_stop():
                 status = PAUSED
@@ -1544,7 +1544,9 @@ class Agent:
                     spins[key] = spins.get(key, 0) + 1
                     back.add(tc["name"], tc.get("arguments", {}), raw,
                              real=tc["name"] != PLAN_TOOL and not self.tools.is_bookkeeping(tc["name"]))
-                if back.due() and not stopped() and not back.must_stop():
+                # 到了一段 / 卡住了（反复、连着出错，上次看过以后又做了几步）：退一步看
+                stuck, self._stuck = self._stuck and back.every > 0 and back.since >= sb.STUCK_MIN, False
+                if (back.due() or stuck) and not stopped() and not back.must_stop():
                     self._step_back(run, messages, back, goal, emit, stopped)
                 hint = self._watch.budget_hint(steps, cap) if self.planning and cap else ""
                 if hint and messages[-1].get("role") == "tool":
@@ -1620,7 +1622,8 @@ class Agent:
                     emit(StepRecord("verify", {**v, "repairing": True}))
                     if answer:
                         emit(StepRecord("thought", {"content": answer}))
-                    self._escalate(run, emit, "检查发现做得不对")
+                    if self._escalate_when() == "plan":       # think：检查员（复杂任务的模型）已经把问题想清楚了，日常模型照着改
+                        self._escalate(run, emit, "检查发现做得不对")
                     problems = "\n".join(f"- {p}" for p in v["problems"]) or f"- {v['reason']}"
                     messages.append({"role": "user", "content": REPAIR_PROMPT.format(
                         problems=problems, scheduled=scheduled_note(messages))})
