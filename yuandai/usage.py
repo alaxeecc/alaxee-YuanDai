@@ -70,13 +70,17 @@ def clean_prices(raw: Any) -> dict[str, dict]:
 
 
 def resolve(raw: Any) -> dict:
-    """settings.local.yaml 的 cost 一节 → {monthly_budget, local_yield, heavy_apps, escalate, prices}。"""
+    """settings.local.yaml 的 cost 一节 → {monthly_budget, stepback_every, local_yield, heavy_apps, escalate, prices}。"""
     c = raw if isinstance(raw, dict) else {}
     budget = _num(c.get("monthly_budget")) or 0.0
     apps = c.get("heavy_apps")
     apps = [str(a).strip() for a in apps if str(a).strip()][:20] if isinstance(apps, list) else list(DEFAULT_HEAVY_APPS)
     esc = str(c.get("escalate") or "stuck")
-    return {"monthly_budget": round(budget, 2),
+    try:            # 每做多少步工具退一步看一次（stepback.py；0 = 不做）
+        every = max(0, min(200, int(c.get("stepback_every", 20))))
+    except (TypeError, ValueError):
+        every = 20
+    return {"monthly_budget": round(budget, 2), "stepback_every": every,
             "local_yield": str(c.get("local_yield", True)).lower() not in ("false", "0", "off", "no"),
             "heavy_apps": apps,
             "escalate": esc if esc in ("stuck", "plan") else "stuck",

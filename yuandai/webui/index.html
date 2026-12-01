@@ -593,6 +593,15 @@
               <option value="plan">一开始要分几步做就换（以前的做法，更稳但贵）</option>
             </select>
           </label>
+          <label class="field">
+            <span><b>做长任务时退一步看</b> <small class="hint">每做一段，请复杂任务的模型（在“按任务选模型”里设；没设就不看）看一眼有没有真进展、该继续还是换办法、还是先停下跟你说；一次几千字，比在原地多绕几十步省得多</small></span>
+            <select id="cost-stepback">
+              <option value="10">每 10 步看一次</option>
+              <option value="20">每 20 步看一次（默认）</option>
+              <option value="40">每 40 步看一次</option>
+              <option value="0">不看</option>
+            </select>
+          </label>
           <h4>价格 <small class="hint">每百万 token，美元。“默认”是 2026-11 的公开价；不对或“未知”的可以自己填</small></h4>
           <table class="skill-table cost-table" id="cost-prices"></table>
           <div class="test-row">
