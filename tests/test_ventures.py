@@ -131,6 +131,11 @@ def test_more_urgent_route_takes_the_slot(tmp_path):
     routes[1]["priority"] = 0.5                                           # 开发者改了先后：已开的项目跟着改
     s.seed_routes(routes)
     assert s.get(by["路子2"]["id"])["priority"] == 0.5
+    assert s.get(by["路子2"]["id"])["status"] == vt.RUNNING                 # 排队的更要紧了：换上来
+    assert s.get(by["路子1"]["id"])["status"] == vt.PAUSED and s.get(by["路子1"]["id"]).get("queued")
+    assert s.get(by["路子3"]["id"])["status"] == vt.RUNNING                 # 有收入的不动
+    s.seed_routes(routes)
+    assert s.get(by["路子2"]["id"])["status"] == vt.RUNNING                 # 没变化：不来回换
 
 
 def test_routes_file_is_valid():
