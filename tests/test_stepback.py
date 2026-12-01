@@ -1,4 +1,4 @@
-"""做长任务时退一步看（stepback.py）：每做一段请更强的模型判断一次，判断附给她；该停下了还接着试就先停。"""
+"""做长任务时退一步看（stepback.py）：每做一段请真正更强的那个模型判断一次，判断附给她当建议；程序不因为它停任务。"""
 from __future__ import annotations
 
 import dataclasses
@@ -51,13 +51,8 @@ def test_unit_parsing_and_counting():
     b.add("web_fetch", {"url": "https://b"}, "请先登录")
     assert b.due() and "web_fetch(url=https://b)" in b.prompt("帮我找价格", "")
     assert b.take("<think>嗯</think>" + STOP) == "停下汇报" and not b.due() and b.since == 0
-    assert "别再调用工具" in b.note("pro")
+    assert "是建议" in b.note("pro") and "扫码登录" in b.note("pro")
     assert sb.StepBack(2).take("胡说一通") == ""
-    for i in range(sb.STOP_GRACE):
-        b.add("web_fetch", {"url": f"https://{i}"}, "x")
-    assert not b.must_stop()
-    b.add("web_fetch", {"url": "https://z"}, "x")
-    assert b.must_stop()
 
 
 def test_every_n_real_steps_the_stronger_model_steps_back(settings):
@@ -75,13 +70,41 @@ def test_every_n_real_steps_the_stronger_model_steps_back(settings):
     assert len(done) == 1 and done[0]["data"]["verdict"] == "换办法"
 
 
-def test_told_to_stop_but_keeps_going_is_paused(settings):
+def test_told_to_stop_is_only_advice(settings):
+    """12-04 减法：判断“停下汇报”只是建议，她还有路就接着做，程序不替她把任务停了。"""
     script = [call("web_fetch", i, url=f"https://p{i}.example.com") for i in range(10)] + [say("好了")]
-    strong = MockLLM([say(STOP), say(STOP)])
+    strong = MockLLM([say(STOP), say(STOP), say(STOP)])
     a = agent(settings, script, strong)
     r = a.chat("帮我登录这个网站")
-    assert r.status == PAUSED and "该停下来跟你说了" in r.error and "扫码登录" in r.error
-    assert a.llm.script and len(a.llm.calls) == 3 + sb.STOP_GRACE + 1  # 判断后又试了 STOP_GRACE+1 步就停
+    assert r.status != PAUSED and r.answer == "好了" and not a.llm.script
+    assert not [e for e in a.tasks.events(r.task_id) if e["type"] == "task.stepback_stop"]
+
+
+def test_only_the_real_strong_model_judges_never_a_weaker_backup(settings):
+    """12-02 两次判停都是 pro 用不了、换成 flash-1017-free 判的。只请“复杂任务”那一栏本身：它不行这次就不看；
+    已经换成它做事了也不看（自己看自己）。"""
+    from yuandai.routing import RoutedLLM
+
+    class Down:
+        calls = 0
+
+        def chat(self, messages, tools=None, **kw):
+            Down.calls += 1
+            raise RuntimeError("ConnectError")
+    script = [call("web_fetch", i, url=f"https://w{i}.example.com") for i in range(4)] + [say("做完了")]
+    weak = MockLLM([say(STOP)])
+    a = agent(settings, list(script), RoutedLLM([("复杂任务", Down()), ("备用", weak)], kind="strong"))
+    r = a.chat("查价格")
+    assert r.answer == "做完了" and Down.calls == 1 and weak.calls == []
+    assert [e for e in a.tasks.events(r.task_id) if e["type"] == "stepback.failed"]
+    strong = MockLLM([say(GO_ON)])
+    a = agent(settings, list(script), RoutedLLM([("复杂任务", strong)], kind="strong"))
+    a.chat("查价格")
+    assert len(strong.calls) == 1
+    same = MockLLM([say(GO_ON)])
+    a = agent(settings, list(script), same)
+    a.llm = same                                                        # 正在做事的就是它
+    assert a._judge_llm() is None
 
 
 def test_off_and_failures_do_not_get_in_the_way(settings):
@@ -118,13 +141,12 @@ def test_without_a_stronger_model_nothing_extra(settings):
     assert r.answer == "做完了" and len(a.llm.calls) == 8           # 做事的模型一次都没被拿去“退一步看”
 
 
-def test_judge_is_told_there_is_no_step_budget_and_what_tools_she_has(settings):
-    """12-02 云端：他让她看 GitHub 仓库和 Cloudflare，她去翻本机文件夹；退一步看的模型说“22 步预算已满”（根本没有这个预算）、
-    明知 Actions 还能查也判了停下，程序就把任务停了。告诉它没有步数上限、还有现成的路就是换办法，并给它看她有哪些工具组。"""
+def test_judge_sees_her_tool_groups_and_no_hardcoded_rules(settings):
+    """给它看她有哪些工具组（是事实，留着）；12-02 #172 写死的“注意”几条撤掉（违背“不加任何写死的规则”）。"""
     b = sb.StepBack(2)
     b.add("run_command", {"command": "dir C:\\AData\\Projects"}, "alaxee-Personal-Site")
     asked = b.prompt("帮我梳理一下我的 GitHub 仓库", "", "browser、github、windows")
-    assert "没有步数上限" in asked and "换办法" in asked and "browser、github、windows" in asked
+    assert "browser、github、windows" in asked and "注意：" not in asked and "步数上限" not in asked
     assert "（没有）" in sb.StepBack(2).prompt("x", "")
     script = [call("web_fetch", i, url=f"https://g{i}.example.com") for i in range(4)] + [say("好")]
     strong = MockLLM([say(GO_ON)])

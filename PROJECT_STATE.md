@@ -1949,3 +1949,38 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
   `|| echo …` 打出来的字不是真结果（那次 public/index.html 根本不存在，fc 出错，echo 了 DIFFERENT，被当成“两份内容不同”）。
 - 把她手上的外部工具组（`tools.lazy_groups`，比如 browser、github、windows）也给它看，它才知道还有哪条现成的路。
 测试：`test_judge_is_told_there_is_no_step_budget_and_what_tools_she_has`。
+
+## 2026-12-04 · 减法：她用自己的 Edge（登录一直在、不碰他的）；退一步看只请 pro、只当建议
+
+他：“我想保留她的登录缓存，不然很麻烦，主要是别影响我使用”。又同意了另两条减法和新的做法（PLAN §七 6–8）。
+挡掉的障碍：所有路子都要她登录网站干活（千图网、云译客、Apify…），以前要么每次重登，要么连他正在用的 Edge——
+后者补了四次（#168–#171）还在出提示条、标签页组、断开重连的问题，而且直接干扰他用电脑。
+
+**浏览器（拿掉“用你自己的 Edge”整条路）**
+- “给她加本事”只剩一张浏览器卡片：`npx -y @playwright/mcp@latest --browser msedge --headless --user-data-dir edge-profile`。
+  资料夹相对服务的工作文件夹，就是 `data/mcp-files/browser/edge-profile/`：登录过的网站重启以后照样是登录好的；
+  `--headless` 平时不开窗口，和他自己的 Edge 是两个进程、两个资料夹，互不影响。
+- 旧配置自动升级（`ext_catalog.upgrade_config`，每次连服务前跑）：以前没带参数的、她自己加过 `--user-data-dir` 的、
+  连他 Edge 的（`--extension`，连同 `PLAYWRIGHT_MCP_EXTENSION_TOKEN` 的 env）都换成上面这段；他自己写的不碰。
+  从 `--extension` 换过来时，在 Windows 上后台跑一次 `edge_bar.run("undo")`，撤回 12-03 给他 Edge 快捷方式和注册表加的参数
+  （只删她标了 `YuanDaiCreated` 的）。不重开他的 Edge，他下次自己开 Edge 时生效。
+- 要他亲自来（登录、验证码、扫码）：`McpManager.relaunch(name, spec)` 只重开浏览器这一个服务（别的不动）。
+  `AppState.show_browser()` 用同一个资料夹、去掉 `--headless` 重开，窗口出现在他屏幕上；`browser_once()`（在 mind_once 里）
+  等交接结束、她的浏览器又闲了 `BROWSER_HIDE_AFTER`（3 分钟）以后，按原来的配置收回后台。
+  - 赚钱面板“现在去做”（`open_for_him`）和新的聊天工具 `show_him_page(url, what)` 都走这条路；
+    聊天里发起的交接，他下一句话（`sharer.last_user_at`）就算弄好了。
+  - 两个进程不能同时用一个资料夹（Playwright 会报“Browser is already in use”），所以是“换着开”，不是另开一个。
+- 拿掉：`browser_mine` 卡片、连接码、扩展检测、二选一换回、`quiet_edge_bar` 工具（`edge_bar.py` 只留给自动 undo 用）、
+  `mcp_client` 里闲了自动断开、断开时关她那组标签页、`HIS_BROWSER_*` 说明、`keep_attached`。
+
+**退一步看**
+- 只请“复杂任务”那一栏本身（`Agent._judge_llm`：取 strong 链的第一个，不带后备）：它用不了这次就不看；
+  已经换成它做事了也不看。12-02 两次判停都是 pro 用不了、换成 flash-1017-free 判的。
+- 判断只是建议：去掉 `must_stop` / `STOP_GRACE` / `task.stepback_stop` 停任务；给她看的话写明“是建议，你自己定”。
+- 撤掉 #172 写死的“注意”几条（违背 stepback.py 自己的“不加任何写死的规则”）；她有哪些工具组这条事实留着。
+
+**成功标准（在他电脑上核对）**：重启远黛后 `data/mcp.json` 的 browser 是新的那段；“现在去做”时她的 Edge 窗口出来、
+他登录完点“做好了”，几分钟后窗口消失；第二天她打开同一个网站还是登录好的；他自己的 Edge 没有提示条、没有“远黛”标签页组。
+
+**未在 Windows 真机上验证**：headless Edge 用持久资料夹、开窗口/收回的速度、undo 在他电脑上的结果。
+

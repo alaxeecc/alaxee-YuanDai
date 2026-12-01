@@ -18,6 +18,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import httpx
@@ -41,34 +42,18 @@ CATALOG: list[dict] = [
      "gives": "按你的大纲做一份 PPT，或者修改已有的 PPT。",
      "try": "把这份总结做成 8 页左右的 PPT", "needs_shell": True},
     # ---------- MCP：让她能用别的软件 ----------
+    # 她自己的 Edge（2026-12-04）：单独的资料夹 edge-profile（相对服务的工作文件夹 data/mcp-files/browser/），登录过的网站
+    # 一直登录着、重启也在；平时 --headless 不开窗口，不占他的屏幕、不抢鼠标键盘。要他亲自登录、验证码时程序临时把窗口
+    # 显示出来（server.show_browser），弄好、闲下来再收回后台。12-01 以前没带资料夹参数的那段、12-03 连他自己 Edge 的那段
+    # （浏览器扩展，--extension）都自动换成这段——他说“保留她的登录缓存……主要是别影响我使用”。
     {"id": "browser", "type": "mcp", "server": "browser", "runtime": "node", "name": "自己用浏览器",
-     "spec": {"command": "npx", "args": ["-y", "@playwright/mcp@latest", "--browser", "msedge"]},
-     "gives": "她能自己打开 Edge 浏览网页、点按钮、填表、截图。网上搜不到、要点好几下才能看到的内容也能查。",
+     "spec": {"command": "npx", "args": ["-y", "@playwright/mcp@latest", "--browser", "msedge", "--headless",
+                                         "--user-data-dir", "edge-profile"]},
+     "old_args": [["-y", "@playwright/mcp@latest", "--browser", "msedge"]],
+     "gives": "她有自己的 Edge（单独的资料夹，和你的 Edge 互不相干）：网页浏览、点按钮、填表、截图都在后台做，不开窗口、不占你的屏幕。"
+              "要你亲自登录、输验证码时才把窗口显示给你；登录过的网站以后一直是登录好的。",
      "try": "打开仁川机场官网，看看明天上午去东京的航班", "source": "微软 Playwright 官方（@playwright/mcp）",
-     # 12-01 她自己改过 mcp.json，给这一段加了 --user-data-dir（她自己的 Edge 资料夹）：后面多了参数也还是这一项，
-     # 界面别再当成“你自己加的”；换成“用你自己的 Edge”时把这一段存起来，换回来原样恢复（她那个资料夹里的登录还在）。
-     "swap": "browser_mine", "extra_ok": True, "not_with": ["--extension"]},
-    # 用他自己的 Edge（2026-12-03，PLAN“登录一次能长期用”）：12-01 他说“你每次打开的浏览器都是一个无痕的页面……
-    # 你可以直接打开我电脑上在用的这个浏览器，它里面有我的很多缓存，包括登录的数据”。Playwright 官方的浏览器扩展
-    # （Playwright Extension）让 MCP 连上他正在用的 Edge：他平时登录着的网站她直接能用，他平常用着登录就一直续着。
-    # 她的标签页放在“远黛”那组里、在后台打开（--background，不抢他的窗口）；连接码（扩展里显示的 token）存 .env，
-    # 有了它连上时不用他每次点同意。和上面那项是同一个服务名 browser，二选一：加上这项就换掉上面那项，拿掉就换回去。
-    {"id": "browser_mine", "type": "mcp", "server": "browser", "runtime": "node", "name": "用你自己的 Edge",
-     "spec": {"command": "npx", "args": ["-y", "@playwright/mcp@latest", "--browser", "msedge", "--extension", "--background",
-                                         "--session-name", "远黛", "--session-color", "pink"],
-              "env": {"PLAYWRIGHT_MCP_EXTENSION_TOKEN": "${PLAYWRIGHT_MCP_EXTENSION_TOKEN}"}},
-     "gives": "她直接用你电脑上的 Edge：你平时登录着的网站（淘宝、云译客、Steam……）她打开就是登录好的，不用再登一遍，"
-              "你平常用着登录就一直续着。她开的标签页都在“远黛”那一组里、在后台打开，不抢你的窗口。",
-     "try": "打开云译客的工作台，看看我现在能接哪些单",
-     "warn": "她会用你登录着的账号操作（看、点、填表、提交）。她只动自己那组标签页，碰不到你开着的其他页面，也改不了浏览器的设置和 Cookie。",
-     "source": "微软 Playwright 官方（@playwright/mcp + Playwright Extension 浏览器扩展）",
-     "swap": "browser", "back_to": "browser", "extra_ok": True,
-     "secret": {"env": "PLAYWRIGHT_MCP_EXTENSION_TOKEN", "label": "连接码",
-                "url": "https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm",
-                "steps": "① 用 Edge 打开右边的链接（Chrome 应用商店，Edge 能装）：页面顶上要是提示“允许来自其他应用商店的扩展”，点“允许”；"
-                         "再点“添加至 Chrome / 获取” → “添加扩展”。② 点 Edge 右上角的拼图图标 → Playwright Extension，"
-                         "会打开一个管理页，上面有 PLAYWRIGHT_MCP_EXTENSION_TOKEN=后面那一串，复制下来粘贴到这里。"
-                         "③ 点“加上”。第一次连上时 Edge 会开一个“远黛”标签页组，以后她都在那组里干活。"}},
+     "extra_ok": True, "not_with": ["--extension"]},
     {"id": "docs", "type": "mcp", "server": "context7", "runtime": "node", "name": "查最新的编程文档",
      "spec": {"command": "npx", "args": ["-y", "@upstash/context7-mcp"]},
      "gives": "写代码时先查各个库最新版本的官方用法，少用过时的写法、少编不存在的函数。",
@@ -168,57 +153,6 @@ def _write_json(path: Path, data: dict) -> None:
     tmp.replace(path)
 
 
-# ---------- 他的 Edge 里装没装 Playwright 扩展（只读文件，不运行程序） ----------
-
-PLAYWRIGHT_EXTENSION_ID = "mmlmfjhmonkocbjadbfplnigmagldckm"
-
-
-def edge_user_data(environ=None) -> Path | None:
-    env = os.environ if environ is None else environ
-    base = env.get("LOCALAPPDATA")
-    return Path(base) / "Microsoft" / "Edge" / "User Data" if base else None
-
-
-def extension_profile(user_data: Path | None) -> str:
-    """装了 Playwright 扩展的 Edge 资料（Default / Profile N，最近用的那个先看）；没找到返回 ""。
-    和 @playwright/mcp 自己找的办法一样：Extensions/<id> 文件夹，或 Preferences / Secure Preferences 里有这个扩展的记录。"""
-    if user_data is None or not user_data.is_dir():
-        return ""
-    try:
-        names = [p.name for p in user_data.iterdir() if p.name == "Default" or p.name.startswith("Profile ")]
-    except OSError:
-        return ""
-    try:
-        last = json.loads((user_data / "Local State").read_text(encoding="utf-8")).get("profile", {}).get("last_used")
-    except (OSError, ValueError, AttributeError):
-        last = None
-    names.sort(key=lambda n: (n != last, n != "Default", n))
-    for name in names:
-        prof = user_data / name
-        if (prof / "Extensions" / PLAYWRIGHT_EXTENSION_ID).is_dir():
-            return name
-        for f in ("Preferences", "Secure Preferences"):
-            try:
-                rec = json.loads((prof / f).read_text(encoding="utf-8")).get("extensions", {}).get("settings", {})
-            except (OSError, ValueError, AttributeError):
-                continue
-            if isinstance(rec, dict) and rec.get(PLAYWRIGHT_EXTENSION_ID):
-                return name
-    return ""
-
-
-def extension_hint(environ=None) -> str:
-    """给卡片看的一句：Edge 里找没找到扩展（不是 Windows / 没装 Edge 就不说）。"""
-    ud = edge_user_data(environ)
-    if ud is None or not ud.is_dir():
-        return ""
-    prof = extension_profile(ud)
-    if prof:
-        return (f"Edge 里已经装好 Playwright Extension（{'默认资料' if prof == 'Default' else prof}）。"
-                "顶上那条“已开始调试此浏览器”的提示条嫌烦：跟她说一声“把 Edge 顶上的提示条去掉”，她自己会改。")
-    return "Edge 里还没找到 Playwright Extension：先照下面第 ① 步装上。"
-
-
 def mcp_spec(item: dict) -> dict:
     """要写进 mcp.json 的那一段：命令换成找到的完整路径（装在远黛环境里的不在系统 PATH 上）。远程服务原样写。"""
     spec = json.loads(json.dumps(item["spec"]))
@@ -231,41 +165,16 @@ def mcp_spec(item: dict) -> dict:
     return spec
 
 
-def _previous_path(config_path: Path) -> Path:
-    return config_path.with_name("mcp.previous.json")
-
-
 def add_mcp(config_path: Path, item: dict) -> None:
     data = _read_json(config_path)
     current = data["mcpServers"].get(item["server"])
-    if current is not None and not _is_ours(current, item) and not _is_sibling(current, item):
+    if current is not None and not _is_ours(current, item):
         raise ValueError(f"mcp.json 里已经有一个叫“{item['server']}”的服务（不是这里加的：你或她自己写的），没有覆盖它")
-    prev = _read_previous(config_path)
     new = mcp_spec(item)
-    if current is not None and _is_sibling(current, item):
-        prev[item["server"]] = current                 # 二选一换掉的那段原样存着，换回来时恢复（自己加的参数也在）
-    elif current is None and isinstance(prev.get(item["server"]), dict) and _is_ours(prev[item["server"]], item):
-        new = prev[item["server"]]                     # 换回来：用当时存的那段
     if current is not None and _is_ours(current, item) and item.get("extra_ok"):
         new = current                                  # 已经是这一项（可能多了参数）：别把她加的参数冲掉
     data["mcpServers"][item["server"]] = new
     _write_json(config_path, data)
-    _write_previous(config_path, prev)
-
-
-def _read_previous(config_path: Path) -> dict:
-    try:
-        data = json.loads(_previous_path(config_path).read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def _write_previous(config_path: Path, prev: dict) -> None:
-    path = _previous_path(config_path)
-    if not prev and not path.exists():
-        return
-    path.write_text(json.dumps(prev, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def remove_mcp(config_path: Path, item: dict) -> bool:
@@ -280,12 +189,6 @@ def remove_mcp(config_path: Path, item: dict) -> bool:
     return True
 
 
-def _is_sibling(spec: dict, item: dict) -> bool:
-    """同一个服务名的另一项（自己用浏览器 / 用你自己的 Edge 二选一）：加这项时换掉它。"""
-    other = get(item.get("swap") or "")
-    return other is not None and other["server"] == item["server"] and _is_ours(spec, other)
-
-
 def _is_ours(spec: dict, item: dict) -> bool:
     """mcp.json 里同名的这段是不是这里加的（参数一样或是以前版本加的，命令是同一个程序）。"""
     if not isinstance(spec, dict):
@@ -298,38 +201,80 @@ def _is_ours(spec: dict, item: dict) -> bool:
         return False
     if args == item["spec"]["args"] or args in item.get("old_args", []):
         return True
-    return _with_extras(args, item)
+    return _with_extras(args, item) or any(_with_extras(args, item, old) for old in item.get("old_args", []))
 
 
-def _with_extras(args: list, item: dict) -> bool:
+def _with_extras(args: list, item: dict, base: list | None = None) -> bool:
     """这一项的参数后面又多了几个（她或他自己加的，比如 --user-data-dir）：还算这一项，但不能带着另一项的标志参数。"""
-    base = item["spec"]["args"]
+    base = item["spec"]["args"] if base is None else base
     return bool(item.get("extra_ok")) and len(args) > len(base) and args[: len(base)] == base \
         and not set(args[len(base):]) & set(item.get("not_with") or [])
 
 
-def upgrade_config(config_path: Path) -> list[str]:
+def upgrade_config(config_path: Path, on_left_his_edge=None) -> list[str]:
     """以前版本加进 mcp.json、现在已经不能用的写法换成新的（命令路径、disabled 等保留），返回改了哪些服务。
     例如 windows-mcp 0.9 以后要写 serve 子命令，老配置一启动就退出。别的服务、用户自己写的都不动。"""
     try:
         data = _read_json(config_path)
     except (ValueError, OSError):
         return []
-    changed = []
+    changed, left_his_edge = [], False
     for item in CATALOG:
         if item["type"] != "mcp" or not item.get("runtime"):
             continue
         spec = data["mcpServers"].get(item["server"])
         args = [str(a) for a in (spec.get("args") or [])] if isinstance(spec, dict) else []
-        if not isinstance(spec, dict) or not _is_ours(spec, item) or args == item["spec"]["args"] or _with_extras(args, item):
+        if item["id"] == "browser" and isinstance(spec, dict) and _his_edge(spec):
+            # 12-03 连他自己 Edge 的那段（浏览器扩展）：换成她自己的 Edge，扩展的连接码不再要
+            spec["args"] = list(item["spec"]["args"])
+            (spec.get("env") or {}).pop("PLAYWRIGHT_MCP_EXTENSION_TOKEN", None)
+            if not spec.get("env"):
+                spec.pop("env", None)
+            changed.append(item["server"])
+            left_his_edge = True
             continue
-        spec["args"] = list(item["spec"]["args"])
+        if not isinstance(spec, dict) or not _is_ours(spec, item) or args == item["spec"]["args"] or _with_extras(args, item) \
+                or args == _keep_profile(args, item["spec"]["args"]):
+            continue
+        spec["args"] = _keep_profile(args, item["spec"]["args"])
         for k, v in (item["spec"].get("env") or {}).items():
             spec.setdefault("env", {}).setdefault(k, v)
         changed.append(item["server"])
     if changed:
         _write_json(config_path, data)
+    if left_his_edge:
+        (on_left_his_edge or undo_edge_flag)()
     return changed
+
+
+def _keep_profile(old: list, new: list) -> list:
+    """升级时她原来指定的浏览器资料夹（--user-data-dir）留着：里面是她已经登录好的网站。"""
+    new = list(new)
+    flag = "--user-data-dir"
+    if flag in old and flag in new and old.index(flag) + 1 < len(old):
+        new[new.index(flag) + 1] = old[old.index(flag) + 1]
+    return new
+
+
+def _his_edge(spec: dict) -> bool:
+    """连他自己 Edge 的 Playwright（--extension）。"""
+    args = [str(a) for a in (spec.get("args") or [])]
+    return "--extension" in args and any("@playwright/mcp" in a for a in args)
+
+
+def undo_edge_flag() -> None:
+    """不再连他的 Edge 了：把 12-03 她给他 Edge 快捷方式、注册表加的 --silent-debugger-extension-api 去掉（edge_bar 的 undo）。
+    只在 Windows 上、后台跑一次；失败了也不影响别的。"""
+    if sys.platform != "win32":
+        return
+
+    def run() -> None:
+        try:
+            from .edge_bar import run as edge_bar_run
+            edge_bar_run("undo")
+        except Exception:  # noqa: BLE001
+            pass
+    threading.Thread(target=run, daemon=True, name="edge-flag-undo").start()
 
 
 # ---------- 平台账号的 Token ----------
@@ -394,12 +339,7 @@ def overview(ext_status: dict, config_path: Path, allow_shell: bool, env: dict |
         else:
             spec = configured.get(x["server"])
             it["added"] = spec is not None and _is_ours(spec, x)
-            sibling = spec is not None and not it["added"] and _is_sibling(spec, x)
-            it["conflict"] = spec is not None and not it["added"] and not sibling
-            if sibling:
-                it["swap_note"] = f"现在用的是“{get(x['swap'])['name']}”；加上这项会换掉它（两项二选一）。"
-            if x["id"] == "browser_mine":
-                it["detect"] = extension_hint()
+            it["conflict"] = spec is not None and not it["added"]
             srv = servers.get(x["server"]) or {}
             it["state"] = srv.get("status", "none") if it["added"] else "none"
             it["error"] = srv.get("error", "") if it["added"] else ""

@@ -207,66 +207,40 @@ def test_remove_env_value_keeps_other_lines(tmp_path):
     assert read_env_file(p)["C"] == "3"
 
 
-def test_his_edge_swaps_with_her_own_browser(tmp_path, scripts):
-    """用你自己的 Edge 和自己用浏览器是同一个服务名，二选一：加上一个就换掉另一个；用户自己写的照样不碰。"""
-    _touch(scripts, "npx")
+def test_his_edge_config_becomes_her_own_edge_without_a_window(tmp_path, scripts):
+    """12-04 他：“我想保留她的登录缓存……主要是别影响我使用”。连他自己 Edge 的那段（浏览器扩展）自动换成她自己的 Edge：
+    单独的资料夹（登录一直在）、不开窗口；扩展的连接码不要了；给他 Edge 加的参数撤回一次。"""
     cfg = tmp_path / "mcp.json"
-    ec.add_mcp(cfg, ec.get("browser"))
-    ec.add_mcp(cfg, ec.get("browser_mine"))
-    spec = json.loads(cfg.read_text())["mcpServers"]["browser"]
-    assert "--extension" in spec["args"] and "--background" in spec["args"] and "msedge" in spec["args"]
-    assert spec["env"] == {"PLAYWRIGHT_MCP_EXTENSION_TOKEN": "${PLAYWRIGHT_MCP_EXTENSION_TOKEN}"}
+    his = {"command": "C:\\Program Files\\nodejs\\npx.CMD",
+           "args": ["-y", "@playwright/mcp@latest", "--browser", "msedge", "--extension", "--background",
+                    "--session-name", "远黛", "--session-color", "pink"],
+           "env": {"PLAYWRIGHT_MCP_EXTENSION_TOKEN": "${PLAYWRIGHT_MCP_EXTENSION_TOKEN}"}}
+    cfg.write_text(json.dumps({"mcpServers": {"browser": his, "other": {"command": "x"}}}), encoding="utf-8")
+    undone = []
+    assert ec.upgrade_config(cfg, on_left_his_edge=lambda: undone.append(1)) == ["browser"]
+    data = json.loads(cfg.read_text())["mcpServers"]
+    assert data["browser"] == {"command": his["command"], "args": ec.get("browser")["spec"]["args"]}
+    assert "--headless" in data["browser"]["args"] and "edge-profile" in data["browser"]["args"]
+    assert data["other"] == {"command": "x"} and undone == [1]
+    assert ec.upgrade_config(cfg, on_left_his_edge=lambda: undone.append(1)) == [] and undone == [1]
     view = {x["id"]: x for x in ec.overview({}, cfg, True)["items"]}
-    assert view["browser_mine"]["added"] and not view["browser"]["added"] and not view["browser"]["conflict"]
-    assert "换掉" in view["browser"]["swap_note"]
-    assert ec.upgrade_config(cfg) == [] and "--extension" in json.loads(cfg.read_text())["mcpServers"]["browser"]["args"]
-    ec.add_mcp(cfg, ec.get("browser"))                                        # 换回来
-    assert "--extension" not in json.loads(cfg.read_text())["mcpServers"]["browser"]["args"]
-    cfg.write_text(json.dumps({"mcpServers": {"browser": {"command": "npx", "args": ["mine.js"]}}}))
+    assert view["browser"]["added"] and not view["browser"]["conflict"] and "browser_mine" not in view
+
+
+def test_older_browser_configs_get_her_profile_and_no_window(tmp_path, scripts):
+    """以前加的（没带资料夹参数）、12-01 她自己加了 --user-data-dir 的：都还算这一项，升级成带资料夹 + 不开窗口；
+    她原来那个资料夹留着（里面是她登录好的网站）。他自己写的照样不碰。"""
+    cfg = tmp_path / "mcp.json"
+    new = ec.get("browser")["spec"]["args"]
+    for args, profile in ((["-y", "@playwright/mcp@latest", "--browser", "msedge"], "edge-profile"),
+                          (["-y", "@playwright/mcp@latest", "--browser", "msedge", "--user-data-dir", "C:\\x\\p"], "C:\\x\\p")):
+        cfg.write_text(json.dumps({"mcpServers": {"browser": {"command": "npx", "args": args}}}), encoding="utf-8")
+        assert {x["id"]: x for x in ec.overview({}, cfg, True)["items"]}["browser"]["added"]
+        assert ec.upgrade_config(cfg) == ["browser"]
+        assert json.loads(cfg.read_text())["mcpServers"]["browser"]["args"] == new[:-1] + [profile]
+        assert ec.upgrade_config(cfg) == []
+    mine = {"command": "npx", "args": ["mine.js"]}
+    cfg.write_text(json.dumps({"mcpServers": {"browser": mine}}), encoding="utf-8")
+    assert ec.upgrade_config(cfg) == [] and json.loads(cfg.read_text())["mcpServers"]["browser"] == mine
     with pytest.raises(ValueError, match="不是这里加的"):
-        ec.add_mcp(cfg, ec.get("browser_mine"))
-
-
-def test_connection_code_is_cleaned_and_not_checked_online():
-    item = ec.get("browser_mine")
-    assert ec.clean_secret(item, " PLAYWRIGHT_MCP_EXTENSION_TOKEN=abcDEF123456789xyz ") == "abcDEF123456789xyz"
-    assert ec.check_secret(item, "PLAYWRIGHT_MCP_EXTENSION_TOKEN=abcDEF123456789xyz") == ""
-    with pytest.raises(ValueError, match="不像"):
-        ec.check_secret(item, "ab c")
-
-
-def test_finds_playwright_extension_in_edge_profiles(tmp_path):
-    ud = tmp_path / "Microsoft" / "Edge" / "User Data"
-    (ud / "Default").mkdir(parents=True)
-    (ud / "Profile 2").mkdir()
-    env = {"LOCALAPPDATA": str(tmp_path)}
-    assert ec.edge_user_data(env) == ud
-    assert ec.extension_profile(ud) == "" and "还没找到" in ec.extension_hint(env)
-    (ud / "Profile 2" / "Secure Preferences").write_text(json.dumps(
-        {"extensions": {"settings": {ec.PLAYWRIGHT_EXTENSION_ID: {"state": 1}}}}), encoding="utf-8")
-    assert ec.extension_profile(ud) == "Profile 2" and "已经装好" in ec.extension_hint(env)
-    (ud / "Default" / "Extensions" / ec.PLAYWRIGHT_EXTENSION_ID).mkdir(parents=True)
-    (ud / "Local State").write_text(json.dumps({"profile": {"last_used": "Default"}}), encoding="utf-8")
-    assert ec.extension_profile(ud) == "Default"
-    assert ec.extension_hint({}) == ""                                      # 不是 Windows：不说
-
-
-def test_her_own_extra_args_still_count_and_come_back_after_swap(tmp_path, scripts):
-    """12-01 她自己给 browser 加了 --user-data-dir：卡片照样认得（不是“你自己加的”），升级不冲掉；
-    换成用他的 Edge 时存起来，换回来原样恢复。"""
-    _touch(scripts, "npx")
-    cfg = tmp_path / "mcp.json"
-    hers = {"command": "C:\\Program Files\\nodejs\\npx.CMD",
-            "args": ["-y", "@playwright/mcp@latest", "--browser", "msedge", "--user-data-dir", "C:\\x\\edge-profile"]}
-    cfg.write_text(json.dumps({"mcpServers": {"browser": hers}}), encoding="utf-8")
-    view = {x["id"]: x for x in ec.overview({}, cfg, True)["items"]}
-    assert view["browser"]["added"] and not view["browser"]["conflict"]
-    assert not view["browser_mine"]["conflict"] and "换掉" in view["browser_mine"]["swap_note"]
-    assert ec.upgrade_config(cfg) == [] and json.loads(cfg.read_text())["mcpServers"]["browser"] == hers
-    ec.add_mcp(cfg, ec.get("browser"))                                        # 再点一次加上：她的参数不丢
-    assert json.loads(cfg.read_text())["mcpServers"]["browser"] == hers
-    ec.add_mcp(cfg, ec.get("browser_mine"))
-    assert "--extension" in json.loads(cfg.read_text())["mcpServers"]["browser"]["args"]
-    assert ec.remove_mcp(cfg, ec.get("browser_mine"))
-    ec.add_mcp(cfg, ec.get("browser"))                                        # 换回来（服务器拿掉时就是这么做的）
-    assert json.loads(cfg.read_text())["mcpServers"]["browser"] == hers
+        ec.add_mcp(cfg, ec.get("browser"))

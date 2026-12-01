@@ -7,6 +7,7 @@
 所有用户共用的开始菜单 / 公用桌面要管理员权限，改不了就跳过（任务栏、他自己的开始菜单和桌面、点链接都已经带上）。
 正开着的 Edge 是改之前启动的，要完全重开才生效：重启电脑后自然就好；他同意的话她也能关掉重开（带着上次的标签页）。
 能撤回（undo）：去掉这个参数，注册表里是她新建的就删掉。
+2026-12-04 起她不再连他的 Edge（用自己的、不开窗口的 Edge）：她的工具拿掉了，程序换配置时自动跑一次 undo（ext_catalog.undo_edge_flag）。
 代价：以后任何扩展调试浏览器都不再提示——只装信得过的扩展。
 """
 from __future__ import annotations
@@ -292,24 +293,4 @@ def run(action: str = "quiet", restart: bool = False,
     return describe(action, r, bool(restart))
 
 
-def register_edge_bar_tool(registry) -> None:
-    from .tools import Tool
-    registry.register(Tool(
-        name=TOOL_NAME,
-        description=("他嫌 Edge 顶上那条“Playwright Extension 已开始调试此浏览器”的提示条烦时用：你自己把他电脑上打开 Edge 的地方"
-                     "（任务栏、开始菜单、桌面快捷方式，点链接打开，开机启动增强）都改成不出提示条，别让他自己去改。"
-                     "action=check 只看现在的情况；quiet 改掉；undo 恢复原样。"
-                     "改完要 Edge 彻底重开才生效（关掉窗口 Edge 还在后台开着，他自己关了再开没用）："
-                     "restart=true 会马上彻底关掉再打开他的 Edge（标签页会回来，没提交的表单会丢）。"
-                     "他让你去掉提示条就是要你弄好，可以直接重开；他说过别动 Edge 才先问。"
-                     "要重开 Edge 就用这个工具的 restart=true，别自己用命令关掉、再直接运行 msedge.exe——那样开的不带参数，白改了，"
-                     "他的标签页也不会回来。你用完浏览器闲几分钟，程序会替你断开，提示条也会跟着没了。"),
-        parameters={"type": "object", "properties": {
-            "action": {"type": "string", "enum": list(ACTIONS), "description": "check 看看 / quiet 去掉提示条（默认）/ undo 恢复"},
-            "restart": {"type": "boolean", "description": "改完马上彻底关掉再打开他的 Edge 让它生效（标签页会回来）"},
-        }},
-        fn=lambda action="quiet", restart=False: run(action, restart),
-        timeout=120))
-
-
-__all__ = ["FLAG", "TOOL_NAME", "script", "run", "describe", "register_edge_bar_tool"]
+__all__ = ["FLAG", "TOOL_NAME", "script", "run", "describe"]

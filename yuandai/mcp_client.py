@@ -415,41 +415,16 @@ BROWSER_NOTES = {
     "browser_find": "\n找页面上的字（比如“退出登录”“余额”）最省：比截图看图快得多。",
 }
 
-# 用他自己的 Edge（ext_catalog 的 browser_mine，--extension）：他登录着的网站直接能用，可那是他的账号和他的浏览器
-HIS_BROWSER_NOTE = ("\n这是他自己正在用的 Edge（你的标签页在“远黛”那组里）：他平时登录着的网站你打开就是登录好的，先看页面要点里"
-                    "是不是已经登录，别再去注册、登录。别退出登录，别改他的账号资料、密码、支付和安全设置；用完关掉你自己开的多余标签页。"
-"你开的标签页都在“远黛”那一组里，组是扩展建的、开在标签栏右边，你挪不了它的位置，也碰不到他的标签页；"
-                    "别用鼠标、桌面工具（windows__Move / Click 之类）去拖、关、整理他的标签页和窗口——他正在用这台电脑。"
-                    "断开时（你 browser_close，或闲了几分钟程序替你断开）你那组标签页会一起关掉，不留灰色的空组；"
-                    "要他自己看的网址写在回复里给他。")
+def headless(spec: dict | None) -> bool:
+    """她自己的浏览器平时不开窗口（--headless）。"""
+    return "--headless" in [str(a) for a in ((spec or {}).get("args") or [])]
 
 
-def his_browser_trouble(text: str) -> str:
-    """连他的 Edge 连不上时（扩展没装 / 连接码不对 / 没装 Edge），用中文说清楚这是要他做的事，她别自己去装、去绕。"""
-    t = str(text or "")
-    why = ""
-    if "Playwright Extension not found" in t or "Make sure the extension is installed" in t:
-        why = "他的 Edge 里还没装 Playwright Extension，或者连接码和扩展里显示的对不上"
-    elif "executable not found" in t and "msedge" in t:
-        why = "这台电脑上没找到 Edge"
-    elif "Extension disconnected" in t or "Extension not connected" in t:
-        why = "和他的 Edge 的连接断了（Edge 关了，或者他在扩展里断开了你）"
-    if not why:
-        return ""
-    return (f"\n（远黛程序的说明：{why}。这要他来弄：设置 → 给她加本事 →“用你自己的 Edge”卡片上有步骤；"
-            "你别自己去装扩展或换别的浏览器绕过去。急的话跟他说一声，或者先做不用浏览器的部分。）")
-
-
-# 用他的 Edge 时，扩展连着就一直挂着“Playwright Extension 已开始调试此浏览器”的提示条（Edge 带了
-# --silent-debugger-extension-api 才不出，见 edge_bar.py）。12-02 云端：她重开 Edge 时没带这个参数，一上网提示条又出来，
-# 她 browser_close 断开后过几秒就没了。所以她闲下来这么久没再用浏览器，程序替她断开：提示条只在她真在用的时候出现。
-HIS_BROWSER_IDLE = 300
-HIS_BROWSER_DETACHED = ("\n（你上次用完闲了几分钟，程序替你断开了他的 Edge，省得顶上的提示条一直挂着；"
-                        "这是重新连上的，之前开的页面要重新打开。）")
-
-
-def uses_his_browser(spec: dict | None) -> bool:
-    return "--extension" in [str(a) for a in ((spec or {}).get("args") or [])]
+def with_window(spec: dict) -> dict:
+    """同一个浏览器、同一个资料夹，只是开着窗口（要他亲自登录、输验证码时）。"""
+    out = json.loads(json.dumps(spec))
+    out["args"] = [a for a in out.get("args") or [] if str(a) != "--headless"]
+    return out
 
 
 def clean_schema(schema: Any) -> dict:
@@ -488,12 +463,6 @@ class McpManager:
         from .site_notes import SiteNotes
         self.sites = SiteNotes(log_dir.parent / "sites.json")
         self._pages: dict[str, Any] = {}
-        # 他的 Edge：最后一次用的时间、闲下来自动断开的计时器、断开过（下次结果里告诉她）
-        self._attached: dict[str, float] = {}
-        self._idle_timers: dict[str, threading.Timer] = {}
-        self._detached: set[str] = set()
-        self.idle_after = HIS_BROWSER_IDLE
-        self.keep_attached = None      # 返回 True 时不断开（交接：他正在她那组标签页里注册、登录，server 设）
 
     # ---------- 生命周期 ----------
     def start(self) -> None:
@@ -529,9 +498,6 @@ class McpManager:
             asyncio.run_coroutine_threadsafe(self._stop_watch(), self._loop).result(timeout=5)
         except Exception:  # noqa: BLE001
             pass
-        for t in list(self._idle_timers.values()):
-            t.cancel()
-        self._idle_timers.clear()
         self._loop.call_soon_threadsafe(self._loop.stop)
         self._loop = None
 
@@ -584,8 +550,6 @@ class McpManager:
                     desc += upload_note(self.roots_for(None))
                 if self._is_browser(server):
                     desc += BROWSER_NOTES.get(t.name, "")
-                    if t.name == "browser_navigate" and uses_his_browser(server.spec):
-                        desc += HIS_BROWSER_NOTE
                 out.append(Tool(
                     name=name,
                     description=f"[MCP 服务 {server.name}] {desc}"[:1024],
@@ -633,23 +597,11 @@ class McpManager:
             arguments = self._uploadable(arguments, state.cwd)
         from .usage import current_purpose
         self.recent.setdefault(server, collections.deque(maxlen=50)).append((time.time(), current_purpose()))
-        his = self._is_browser(state) and uses_his_browser(state.spec)
-        live = his and server in self._attached          # 先记下：_touch 遇到 browser_close 会把它划掉
-        if his:
-            self._touch(server, tool)
-        if live and tool == "browser_close":
-            fut = asyncio.run_coroutine_threadsafe(self._let_go(state), self._loop)
-        else:
-            fut = asyncio.run_coroutine_threadsafe(state.client.call_tool(tool, arguments), self._loop)
+        fut = asyncio.run_coroutine_threadsafe(state.client.call_tool(tool, arguments), self._loop)
         try:
             text = local_paths(tool_text(fut.result(timeout=CALL_TIMEOUT), self.config_path.parent / "media"), state.cwd)
             if self._is_browser(state):
                 text = self._page(server).after(tool, text, state.cwd, arguments)
-                if his:
-                    text += his_browser_trouble(text)
-                    if server in self._detached and tool != "browser_close":
-                        self._detached.discard(server)
-                        text += HIS_BROWSER_DETACHED
             return text
         except concurrent.futures.TimeoutError:
             fut.cancel()
@@ -657,64 +609,30 @@ class McpManager:
         except Exception as e:  # noqa: BLE001
             return f"错误：MCP 工具 {server}/{tool} 调用失败：{type(e).__name__}: {e}"
 
-    # ---------- 他的 Edge：闲下来自动断开（提示条只在她真在用时出现） ----------
-    def _touch(self, server: str, tool: str) -> None:
-        with self._lock:
-            old = self._idle_timers.pop(server, None)
-            if old is not None:
-                old.cancel()
-            if tool == "browser_close":
-                self._attached.pop(server, None)
-                self._detached.discard(server)
-                return
-            self._attached[server] = time.time()
-            if self.idle_after and self.idle_after > 0:
-                t = threading.Timer(self.idle_after, self._idle_detach, args=(server,))
-                t.daemon = True
-                self._idle_timers[server] = t
-                t.start()
-
-    def _idle_detach(self, server: str) -> bool:
-        """闲了 idle_after 秒没再用他的 Edge：替她 browser_close（不记进 recent，不算谁在用浏览器）。"""
-        with self._lock:
-            last = self._attached.get(server)
-            if last is None or time.time() - last < self.idle_after - 1:
-                return False
-        try:
-            keep = bool(self.keep_attached and self.keep_attached())
-        except Exception:  # noqa: BLE001
-            keep = False
-        if keep:                                    # 他正在那页上注册、登录：过一会儿再看
-            self._touch(server, "")
-            return False
-        with self._lock:
-            self._attached.pop(server, None)
-            self._idle_timers.pop(server, None)
-        state = self.servers.get(server)
-        if (not state or state.status != "connected" or not self._loop
-                or not any(getattr(t, "name", "") == "browser_close" for t in state.tools or [])):
+    # ---------- 重开一个服务（她的浏览器：显示 / 收起窗口） ----------
+    def relaunch(self, name: str, spec: dict) -> bool:
+        """按给的配置重开这一个服务（不写 mcp.json，别的服务不动；下次 reload 还是按 mcp.json）。连上了返回 True。"""
+        if not self._loop or name not in self.servers:
             return False
         try:
-            asyncio.run_coroutine_threadsafe(self._let_go(state), self._loop).result(timeout=30)
+            return bool(asyncio.run_coroutine_threadsafe(self._relaunch(name, spec), self._loop)
+                        .result(timeout=CONNECT_TIMEOUT + 20))
         except Exception:  # noqa: BLE001
             return False
-        self._detached.add(server)
-        return True
 
-    @staticmethod
-    async def _let_go(state: "ServerState"):
-        """断开他的 Edge（只在确实连着时调：browser_tabs list 没连着会先去连、再开一个空白页）。Playwright 的 browser_close 在扩展模式下只是断开连接，她开的标签页还开着，
-        扩展把那组变成灰色留在他的标签栏上；下次连上又建一个新组——灰的、粉的“远黛”组越攒越多（12-02 他要
-        “她打开的网页都放在一个组里”）。所以先用 browser_tabs 把她自己的标签页（扩展只给她看她那组的）从后往前关掉。"""
-        names = {getattr(t, "name", "") for t in state.tools or []}
-        if "browser_tabs" in names:
-            try:
-                listed = tool_text(await state.client.call_tool("browser_tabs", {"action": "list"}))
-                for i in sorted({int(x) for x in re.findall(r"(?m)^\s*- (\d+):", listed)}, reverse=True):
-                    await state.client.call_tool("browser_tabs", {"action": "close", "index": i})
-            except Exception:  # noqa: BLE001 — 关不掉也照样断开
-                pass
-        return await state.client.call_tool("browser_close", {})
+    async def _relaunch(self, name: str, spec: dict) -> bool:
+        state = self.servers[name]
+        if state.stop:
+            state.stop.set()
+        if state.task:
+            await asyncio.wait([state.task], timeout=10)
+        state.spec, state.status, state.error, state.tools = spec, "connecting", "", []
+        state.fails, state.next_try = 0, 0.0
+        ready = asyncio.get_running_loop().create_future()
+        state.stop = asyncio.Event()
+        state.task = asyncio.ensure_future(self._run_server(state, _expand(spec, self._env), ready))
+        await asyncio.wait([ready], timeout=CONNECT_TIMEOUT)
+        return state.status == "connected"
 
     def _uploadable(self, arguments: dict, cwd: Path) -> dict:
         """浏览器上传：她给的文件在我们许它碰的文件夹（roots_for：工作目录、她画的图、他发来的、项目文件夹）里、
@@ -750,19 +668,6 @@ class McpManager:
 
     # ---------- 后台循环里运行 ----------
     async def _stop_all(self) -> None:
-        # 还连着他的 Edge：先把她那组标签页关掉再断开，不然扩展把那组变灰留在他的标签栏上
-        for name in list(self._attached):
-            s = self.servers.get(name)
-            if s and s.client and s.status == "connected":
-                try:
-                    await asyncio.wait_for(self._let_go(s), timeout=10)
-                except Exception:  # noqa: BLE001
-                    pass
-        with self._lock:
-            for t in self._idle_timers.values():
-                t.cancel()
-            self._idle_timers.clear()
-            self._attached.clear()
         for s in self.servers.values():
             if s.stop:
                 s.stop.set()
