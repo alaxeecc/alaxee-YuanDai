@@ -16,7 +16,8 @@
 - 只在这几种时候找他（他选的“只在赚到钱或需要我时”）：记下真实到账的收入；需要他做事（用他的身份注册/实名/收款、花真钱、拿不准能不能发的）；
   调研项目选好了方向（2026-12-01：她开调研时会说“找到方向告诉你”，以前调研完不吭声，这句话就落空了）；项目停了或换方向。
   通过“到点说”（reminders.py，by=VENTURE）开口：窗口关着也会弹通知；半夜不打扰，等到早上。
-- 规矩写在 RULES 里，每次都给她看：合法、守平台规则、不刷单不刷好评不群发、不抄袭、不碰灰产；对顾客说实话；账号密码不记。
+- 规矩写在 RULES 里，每次都给她看：合法、守平台规则、不刷单不刷好评不群发、不抄袭、不碰灰产；
+  倒卖可以做但走担保平台、不碰买卖 U，先用模拟单验证（flips.py）；对顾客说实话；账号密码不记。
 """
 from __future__ import annotations
 
@@ -50,7 +51,14 @@ ACTIVE = (RUNNING, WAITING)
 RESEARCH = "research"
 
 RULES = """- 只做合法、守平台规则的事：不刷单、不刷好评、不发垃圾广告、不群发私信、不冒充别人；不抄袭、不侵权（别人的图片、文字、字体、商标、课程）；
-  不碰赌博、色情、传销、灰产、炒币、代考代写作业、帮人规避监管这类事。拿不准算不算的就当不能做。
+  不碰赌博、色情、传销、代考代写作业、帮人规避监管这类事。拿不准算不算的就当不能做。
+- 倒卖、赚差价可以做（2026-12-02 他说更偏向这种成交快、不用长期维护的）：二手、游戏金币/道具/点卡、礼品卡、会员、
+  各种虚拟物品，在一处买、到另一处卖都行，但要走有担保的交易平台，钱和货都经平台。这几种不做：
+  买卖 U（USDT）等虚拟货币、帮人换币（境外交易所给国内的人服务本身违规；收到诈骗赃款会冻卡，按帮信罪、掩饰隐瞒犯罪所得判刑，
+  这两年卖 U 被抓的人很多）；私下转账绕开平台担保、收来路不明的钱；用外挂、脚本刷金币道具；卖盗版、破解、盗来的账号和资源；
+  倒卖实名的车票、演出票。
+- 倒卖先验证再花钱：看到的价格用 flip_price 记（带网址），价差用 flip_scan 让程序算（别心算），用 flip_paper 跑不花钱的模拟单；
+  模拟单成绩够了（flip_paper list 会告诉你）再用 venture_ask 找他投真钱（成绩会自动附上），第一次按模拟单一样的量做。
 - 对顾客说实话：东西是什么就写什么，不夸大、不编好评、不承诺做不到的事；交付前自己先检查一遍。
 - 花真钱（买东西、开会员、付推广费、买素材）你自己付不了：用 venture_ask 问他，说清楚花多少、花在哪、凭什么觉得能赚回来
   （查到的同类成交量和价格）、预计赚多少、多久回本、赚不回来最多亏多少。他看的是回报，不是花得少。
@@ -70,6 +78,8 @@ DEFAULT_TERMS = """- 他人在中国（网络上挂的韩国代理，不是人�
   要他做一次的事（开个账号、绑个收款）不算缺点，别因为要找他就只挑零账号的路子。
 - 钱：看回报，不看花多少——花 500 能赚回 800 他愿意，花 300 只赚回 100 他不愿意，不能只让他花钱。
   前期越少越好：先用最少的钱验证有人买、跑通一单，再慢慢滚雪球加投入。
+- 他更偏向成交快、捞快钱、不用长期维护的路子（倒卖、游戏货币、各种虚拟资源），觉得老老实实上平台出货、做内容要长期维护，
+  问题多、来钱慢（2026-12-02）。
 - 他的电脑：可以拿来做要卖的东西（显卡、本机模型）；他允许运行命令的话，做项目时也能在项目文件夹里运行命令（写脚本、做小工具、批量处理）。"""
 
 
@@ -105,6 +115,8 @@ class Ventures:
         self.cost_of = cost_of or _ledger_cost
         self.notify = notify
         self._lock = threading.RLock()
+        from .flips import Flips
+        self.flips = Flips(self.root, clock)    # 倒卖账本：价格、价差、模拟单（flips.py）
 
     # ---------- 存取 ----------
     @property
@@ -160,8 +172,9 @@ class Ventures:
         return text or DEFAULT_TERMS
 
     def terms_key(self) -> str:
+        """他给的条件或规矩变了，key 就变：之前开的项目下次会先想想方向还对不对（只提醒一次）。"""
         import hashlib
-        return hashlib.sha1(self.terms().encode("utf-8")).hexdigest()[:12]
+        return hashlib.sha1((self.terms() + RULES).encode("utf-8")).hexdigest()[:12]
 
     def set_terms(self, text: str) -> str:
         text = str(text or "").strip()[:2000]
@@ -215,6 +228,8 @@ class Ventures:
         plan = ("1. 想清楚自己的条件：你能查资料、写东西、做 Word/Excel、整理资料，他装了浏览器自动化的话还能自己上网操作；"
                 "他给你的条件（账号、身份、钱、电脑）在提示的“他给你的条件”里，按那个想，别当成零本钱、零账号。\n"
                 "2. 查一查现在大家真的在买的、适合你做的东西（数字产品、模板、资料整理、内容号、接单、要他开个店或账号才能做的……），"
+                "他更偏向的倒卖、赚差价（游戏金币道具、点卡、礼品卡、虚拟物品、二手）也要认真查：同一样东西在哪几个平台卖、差价多少、"
+                "手续费和锁定期多少——看到的价格用 flip_price 记下，让 flip_scan 算净价差，别估。"
                 "每个方向估一下：要做什么、多久能卖出第一单、要花多少、一个月大概能赚多少、要他做什么、风险（平台规则、版权、竞争）。"
                 "估的数要有根据（查到的同类商品销量、价格、接单价），写出处。\n"
                 "3. 写成 方案.md（3–5 个方向，最后写你选哪个、为什么），选投入少、最快能验证有人买、赚得回来、风险小的那个；"
@@ -325,6 +340,9 @@ class Ventures:
         what, why = _clean(what, 300), _clean(why, 300)
         if not what:
             return "错误：what 要写清楚要他做什么 / 回答什么"
+        record = self.flips.for_him(vid)      # 倒卖项目：他看到的是模拟单的真实成绩，不只是她的估计
+        if record:
+            why = f"{why} {record}".strip()
         now = self.clock()
         holder: dict = {}
 
@@ -458,9 +476,12 @@ class Ventures:
             self._edit(v["id"], lambda x: x.update(terms_seen=key))
         lines += ["", "## 他给你的条件（你的本钱）", self.terms()]
         if changed and v.get("kind") != RESEARCH:
-            lines.append("这些条件和你定这个项目时知道的不一样了（以前你可能当成零本钱、零账号、不能找他）。这次先想一想："
+            lines.append("这些条件和规矩和你定这个项目时知道的不一样了（以前你可能当成零本钱、零账号、不能找他，或者以为某些路子不能做）。这次先想一想："
                          "按现在的条件，这个方向还是不是投入少、赚得回来的那个？有更好的就换（start_venture 开新的，再 venture_finish(pivot)），"
                          "没有就照常接着做，在日志里写一句为什么。")
+        flips = self.flips.brief(v["id"])
+        if flips:
+            lines += ["", "## 倒卖账本（程序按你记的价格算的）", flips]
         lines += ["", "## 规矩（每条都要守）", RULES, "",
                   "## 这次",
                   "从上次的“下一步”接着做一小段（几步就停，别贪多），文件都写在当前工作目录（这个项目自己的文件夹）。"
@@ -596,6 +617,8 @@ def register_worker_tools(registry, ventures: Ventures, vid: str) -> None:
             "required": ["decision", "reason"]},
         fn=lambda decision, reason: ventures.finish(vid, decision, reason),
         bookkeeping=True))
+    from .flips import register_worker_tools as flip_tools
+    flip_tools(registry, ventures.flips, vid)
     registry.register(Tool(
         name="start_venture",
         description="开一个新的赚钱项目（调研完选定方向、或换方向时用）。写清楚 title、goal、plan。",
