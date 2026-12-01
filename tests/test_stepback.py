@@ -116,3 +116,19 @@ def test_without_a_stronger_model_nothing_extra(settings):
     a = agent(settings, script, None)
     r = a.chat("查价格")
     assert r.answer == "做完了" and len(a.llm.calls) == 8           # 做事的模型一次都没被拿去“退一步看”
+
+
+def test_judge_is_told_there_is_no_step_budget_and_what_tools_she_has(settings):
+    """12-02 云端：他让她看 GitHub 仓库和 Cloudflare，她去翻本机文件夹；退一步看的模型说“22 步预算已满”（根本没有这个预算）、
+    明知 Actions 还能查也判了停下，程序就把任务停了。告诉它没有步数上限、还有现成的路就是换办法，并给它看她有哪些工具组。"""
+    b = sb.StepBack(2)
+    b.add("run_command", {"command": "dir C:\\AData\\Projects"}, "alaxee-Personal-Site")
+    asked = b.prompt("帮我梳理一下我的 GitHub 仓库", "", "browser、github、windows")
+    assert "没有步数上限" in asked and "换办法" in asked and "browser、github、windows" in asked
+    assert "（没有）" in sb.StepBack(2).prompt("x", "")
+    script = [call("web_fetch", i, url=f"https://g{i}.example.com") for i in range(4)] + [say("好")]
+    strong = MockLLM([say(GO_ON)])
+    a = agent(settings, script, strong)
+    a.tools.lazy_groups = lambda tools=None: {"github": ["github__get_me"], "browser": ["browser_navigate"]}
+    a.chat("帮我查一下这几个网站的价格")
+    assert "browser、github" in strong.calls[0][0]["content"]
