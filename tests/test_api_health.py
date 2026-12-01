@@ -235,3 +235,80 @@ def test_free_check_endpoint_probes_and_applies(tmp_path):
     assert r["routing"]["roles"]["background"]["model"] == "glm-4.7-flash" and r["routing"]["roles"]["background"]["enabled"]
     assert st.background_llm().label == "glm-4.7-flash"
     assert (tmp_path / "data" / "api_health.json").exists()
+
+
+TR = "https://api.tokenrouter.com/v1"
+IP_BODY = ('{"error":{"code":"IP_NOT_ALLOWED","message":"Forbidden. (request id: 20261201155637319982707yBFrDm0u)",'
+           '"type":"api_error"}}')
+PROXY = "http://127.0.0.1:7890"
+
+
+def test_ip_not_allowed_is_its_own_kind_with_a_plain_fix():
+    """12-02 他用 TokenRouter：获取模型列表 403 IP_NOT_ALLOWED。以前归成“没有权限”，说的是模型要实名，对不上。"""
+    assert ah.classify(f"模型接口返回 403: {IP_BODY}") == "ip"
+    word, why, fix = ah.KINDS["ip"]
+    assert "IP" in word and "IP 限制清空" in fix and "代理" in fix
+    assert ah.blocked_by_place(IP_BODY) and ah.blocked_by_place("User location is not supported")
+    assert not ah.blocked_by_place('{"error":{"message":"model_not_allowed"}}')
+
+
+def test_model_list_retries_through_the_other_route_when_the_ip_is_refused(monkeypatch):
+    from yuandai import net, server
+    monkeypatch.setattr(net.NET, "proxy", lambda: PROXY)
+    monkeypatch.setattr(net.NET, "_pref", {})
+    seen = []
+    real = httpx.Client
+
+    def client(**kw):
+        via = kw.pop("proxy", None)
+        kw.pop("transport", None)
+
+        def handler(req):
+            seen.append(via)
+            return httpx.Response(403, text=IP_BODY) if via == PROXY else httpx.Response(200, json={"data": [{"id": "m1"}]})
+        return real(transport=httpx.MockTransport(handler), **kw)
+    monkeypatch.setattr(httpx, "Client", client)
+    assert [m["id"] for m in server._list_models(TR, "sk-x")] == ["m1"]
+    assert seen == [PROXY, None] and net.NET.route(TR) is None         # 代理被拒、直连可以：记住直连
+    monkeypatch.setattr(net.NET, "_pref", {})
+    seen.clear()
+
+    def client2(**kw):
+        via = kw.pop("proxy", None)
+        kw.pop("transport", None)
+        return real(transport=httpx.MockTransport(lambda req: seen.append(via) or httpx.Response(403, text=IP_BODY)), **kw)
+    monkeypatch.setattr(httpx, "Client", client2)
+    try:
+        server._list_models(TR, "sk-x")
+        raise AssertionError("应该报错")
+    except RuntimeError as e:
+        assert seen == [PROXY, None] and "都试过了" in str(e) and "IP 限制" in str(e)
+
+
+def test_chat_switches_route_once_when_the_ip_is_refused(monkeypatch):
+    from yuandai import net
+    monkeypatch.setattr(net.NET, "proxy", lambda: "")                  # 没找到代理：只能直连
+    monkeypatch.setattr(net.NET, "_pref", {})
+    seen = []
+
+    class C(OpenAICompatibleClient):
+        def _make_http(self, via):
+            self._via = via
+
+            def handler(req):
+                seen.append(via)
+                return httpx.Response(403, text=IP_BODY) if via is None else httpx.Response(
+                    200, json={"choices": [{"message": {"role": "assistant", "content": "好"}}]})
+            return httpx.Client(base_url=self.settings.base_url, transport=httpx.MockTransport(handler))
+    c = C(_settings(TR, "deepseek/deepseek-v4.1-flash"), retry_waits=(0,))
+    try:
+        c.chat([{"role": "user", "content": "hi"}])
+        raise AssertionError("应该报错")
+    except RuntimeError as e:
+        assert "直连出去的" in str(e) and "要开着 Clash" in str(e) and seen == [None]
+        assert ah.classify(str(e)) == "ip"
+    monkeypatch.setattr(net.NET, "proxy", lambda: PROXY)              # 开了 Clash：自动走代理（这里假设第一次还是直连被拒）
+    monkeypatch.setattr(net.NET, "_pref", {"api.tokenrouter.com": ("direct", time.time() + 60)})
+    seen.clear()
+    assert c.chat([{"role": "user", "content": "hi"}])["content"] == "好"
+    assert seen == [None, PROXY] and net.NET.route(TR) == PROXY

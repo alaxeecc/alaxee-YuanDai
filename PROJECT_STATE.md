@@ -1752,3 +1752,17 @@ browser_file_upload 两次报错、后来没再试成，什么都留不下，只
 - 测试：tests/test_ventures.py 改了 3 个（原来写的是“只在空闲时做”，现在分本机和云端两种），新加 5 个。
 - 没做：页面上还看不到交稿时间。阶段 1 第 3 项“赚钱面板”里一起显示。
 
+## 2026-12-02 · 按 IP 拒绝（TokenRouter 403 IP_NOT_ALLOWED）
+
+他接 TokenRouter（https://api.tokenrouter.com/v1），获取模型列表时返回 403 IP_NOT_ALLOWED。
+以前这类错误归成“没有权限”，说的是模型要实名、要充值，和实际原因对不上。
+- api_health 加了一个错误种类 ip，说明有两种可能：
+  - Key 设了 IP 限制：去 API Keys 里清空；
+  - 这家不接受国内 IP：开着代理，不行就换节点。
+  blocked_by_place 把 IP 和地区两类拒绝都算上（对方是按“从哪儿来的”拒绝）。
+- 对方按 IP 或地区拒绝时，自动换一条路再试一次：直连被拒就走代理，代理被拒就直连，并记住 30 分钟（NET.failed）。
+  获取模型列表（server._list_models）和聊天请求（models._request）都这样处理。
+- 最后的报错后面会说这次是怎么出去的：直连、走了哪个代理，或者两条路都试过了。从报错就能分清是 Key 设了限制，还是要开代理或换节点。
+- 开发环境连不上 TokenRouter，实际是哪种原因要看他那边的报错。
+- 测试：tests/test_api_health.py 加了 3 个。
+
