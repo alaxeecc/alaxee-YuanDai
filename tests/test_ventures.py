@@ -202,13 +202,62 @@ def test_no_income_for_too_long(tmp_path):
     s, told = store(tmp_path, clock)
     _m, v = s.create("内容号", "做一个能接广告的号")
     _m, r = s.start_research()
-    clock.t += vt.REVIEW_DAYS * 86400
-    assert "认真想清楚" in s.brief(s.get(v["id"]))                      # 做了两周没收入：要想换方向还是停
-    assert "认真想清楚" not in s.brief(s.get(r["id"]))
-    clock.t += (vt.GIVE_UP_DAYS - vt.REVIEW_DAYS) * 86400
-    assert s.due()["id"] == r["id"]                                    # 调研的不算
-    assert s.get(v["id"])["status"] == vt.STOPPED and "没赚到钱" in told[0][0]
+    assert vt.stop_days(v) == vt.GIVE_UP_DAYS                            # 她自己开的：默认止损天数
+    clock.t += 40 * 86400
+    s.due()
+    assert s.get(v["id"])["status"] == vt.RUNNING                        # 日历上过了 40 天，可她一天没动手（等他、电脑关着）：不算
+    for _ in range(vt.review_days(v)):
+        s.log(v["id"], "发了两篇", next_in_hours=1)
+        s.log(v["id"], "又看了看数据", next_in_hours=1)                   # 一天写几次日志也只算一天
+        s.log(v["id"], "程序记的", auto=True)
+        clock.t += 86400
+    assert vt.work_days(s.get(v["id"])) == vt.review_days(v)
+    assert "认真想清楚" in s.brief(s.get(v["id"])) and f"做到第 {vt.GIVE_UP_DAYS} 天" in s.brief(s.get(v["id"]))
+    assert "认真想清楚" not in s.brief(s.get(r["id"])) and "止损" not in s.brief(s.get(r["id"]))
+    while vt.work_days(s.get(v["id"])) < vt.GIVE_UP_DAYS:
+        s.log(v["id"], "接着发", next_in_hours=1)
+        clock.t += 86400
+    assert s.due()["id"] == r["id"]                                      # 调研的不算
+    after = s.get(v["id"])
+    assert after["status"] == vt.STOPPED and "没赚到钱" in told[0][0] and "止损线 30 天" in after["end_why"]
+    assert "再给 15 天" in told[0][1]
     assert s.get(r["id"])["status"] == vt.RUNNING
+    s.control(v["id"], "resume")                                         # 他说继续：再给一半，不会下一轮又停
+    s.due()
+    after = s.get(v["id"])
+    assert after["status"] == vt.RUNNING and vt.stop_days(after) == vt.GIVE_UP_DAYS + 15
+    s.control(v["id"], "pause")
+    s.control(v["id"], "resume")                                         # 没到止损线的暂停/继续：不加天数
+    assert vt.stop_days(s.get(v["id"])) == vt.GIVE_UP_DAYS + 15
+
+
+def test_route_stop_days_follow_routes_yaml(tmp_path):
+    clock = Clock("2026-12-03 10:00")
+    s, told = store(tmp_path, clock)
+    routes = [{"id": "r1-fast", "title": "快的", "goal": "g", "priority": 1, "budget": 1.0, "stop_days": 3},
+              {"id": "r2-slow", "title": "慢的", "goal": "g", "priority": 2, "budget": 1.0}]
+    s.seed_routes(routes)
+    fast, slow = (next(v for v in s.all() if v["title"] == t) for t in ("快的", "慢的"))
+    assert vt.stop_days(fast) == 3 and vt.stop_days(slow) == vt.GIVE_UP_DAYS
+    s.ask(fast["id"], "注册", "要账号", blocking=True)
+    for _ in range(5):                                                    # 等他注册的日子不算
+        clock.t += 86400
+        s.due()
+    assert s.get(fast["id"])["status"] == vt.WAITING
+    s.answer_need(fast["id"], "n1", "好了")
+    for _ in range(3):
+        s.log(fast["id"], "做了", next_in_hours=1)
+        clock.t += 86400
+    s.due()
+    assert s.get(fast["id"])["status"] == vt.STOPPED and s.get(slow["id"])["status"] == vt.RUNNING
+    row = next(r for r in s.board()["rows"] if r["title"] == "慢的")
+    assert row["stop_days"] == vt.GIVE_UP_DAYS and row["work_days"] == 0
+    routes[1]["stop_days"] = 10                                           # 开发者改了止损天数：已经开了的也跟着改
+    s.seed_routes(routes)
+    assert vt.stop_days(s.get(slow["id"])) == 10
+    from yuandai.config import PROJECT_ROOT
+    real = vt.load_routes(PROJECT_ROOT / "money" / "routes.yaml")
+    assert real and all(isinstance(r.get("stop_days"), int) and 7 <= r["stop_days"] <= 60 for r in real)
 
 
 def test_finish_and_pivot(tmp_path):

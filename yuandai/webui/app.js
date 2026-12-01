@@ -2476,6 +2476,8 @@ async function loadMoney() {
       `<span>模型费 $${x.model_month.toFixed(2)} / $${x.budget}</span>`,
       x.expense_month ? `<span>其他花费 ${moneyYuan(x.expense_month)}</span>` : "",
       `<span>你花了 ${Math.round(x.his_minutes_month)} 分钟</span>`,
+      x.stop_days && !x.income_total && x.status !== "stopped" && x.status !== "done"
+        ? `<span class="${x.work_days >= x.stop_days * 0.6 ? "money-warn" : ""}" title="只算她动手做的日子，等你的日子不算；到了还没收入自动停">止损：做了 ${x.work_days} / ${x.stop_days} 天</span>` : "",
       x.doing ? `<span>上次做：${moneyAgo(x.doing.t)}</span>` : "",
       x.next_at && !now ? `<span>下次：${moneyIn(x.next_at)}</span>` : "",
     ].filter(Boolean).join("");

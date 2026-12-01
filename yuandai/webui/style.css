@@ -811,6 +811,7 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .money-row small { color: var(--muted); }
 .money-row .money-wait { color: var(--warn); }
 .money-row .money-in { color: var(--accent); }
+.money-row .money-warn { color: var(--warn); }
 .money-row .m-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
 
 
