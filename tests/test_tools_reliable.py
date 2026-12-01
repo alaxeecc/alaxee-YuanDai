@@ -147,7 +147,7 @@ def test_compactor_leaves_short_tasks_alone():
 def test_compactor_shrinks_old_results_keeps_recent_and_record():
     msgs = _task(30)
     original = json.dumps(msgs, ensure_ascii=False)
-    c = Compactor(60_000)
+    c = Compactor(60_000, fold=False)
     view = c.view(msgs)
     assert total_size(view) <= 60_000
     assert json.dumps(msgs, ensure_ascii=False) == original            # 任务记录没被改
@@ -163,7 +163,7 @@ def test_compactor_shrinks_old_results_keeps_recent_and_record():
 def test_compactor_prefix_stays_stable_between_steps():
     """剪过一次以后，接下来几步发给模型的开头不变（缓存能接着用），超了才再往后剪。"""
     msgs = _task(30)
-    c = Compactor(80_000)
+    c = Compactor(80_000, fold=False)
     v1 = c.view(msgs)
     upto = c.upto
     msgs.append({"role": "assistant", "content": "", "tool_calls": [
@@ -179,7 +179,7 @@ def test_compactor_prefix_stays_stable_between_steps():
 
 def test_compactor_keeps_recent_when_it_fits():
     msgs = _task(30, size=500)
-    view = Compactor(50_000).view(msgs)
+    view = Compactor(50_000, fold=False).view(msgs)
     assert view[-8:] == msgs[-8:]
 
 
@@ -187,8 +187,73 @@ def test_compactor_keeps_skill_instructions():
     from yuandai.skills import SKILL_TAG
     msgs = _task(20)
     msgs[3] = {**msgs[3], "content": SKILL_TAG + "技能说明" + "S" * 8000}
-    view = Compactor(40_000).view(msgs)
+    view = Compactor(40_000, fold=False).view(msgs)
     assert view[3] == msgs[3]
+    folded = Compactor(40_000).view(msgs)                               # 收成摘要时技能说明原文也留着
+    assert "技能说明" + "S" * 8000 in folded[1]["content"]
+
+
+def test_compactor_folds_old_steps_into_a_summary():
+    """分段做：超过一段的长度，较早的步骤收成每步一行的摘要，笔记、计划、技能说明原样留着；最近的原样。"""
+    msgs = _task(30)
+    note = {"role": "assistant", "content": "先记一下", "tool_calls": [
+        {"id": "n", "type": "function", "function": {"name": "task_note", "arguments": json.dumps({"text": "上传入口在 /upload，要先实名"}, ensure_ascii=False)}}]}
+    plan = {"role": "assistant", "content": "", "tool_calls": [{"id": "p", "type": "function", "function": {
+        "name": "update_plan", "arguments": json.dumps({"steps": [{"text": "整理报告", "status": "in_progress"}]}, ensure_ascii=False)}}]}
+    msgs[4:4] = [note, {"role": "tool", "tool_call_id": "n", "content": "记下了"},
+                 plan, {"role": "tool", "tool_call_id": "p", "content": "计划已更新"}]
+    msgs[9] = {**msgs[9], "content": "错误：文件不在"}
+    msgs[12:12] = [{"role": "user", "content": "（这条不是他发的，是远黛程序给你的提示）别重复\n\n【他刚补充】你做这件事的时候，他又说：“顺便发我邮箱”"}]
+    original = json.dumps(msgs, ensure_ascii=False)
+    c = Compactor(100_000)
+    view = c.view(msgs)
+    assert json.dumps(msgs, ensure_ascii=False) == original            # 任务记录没被改
+    assert c.fold > 0 and total_size(msgs[c.fold:]) <= c.segment // 2 and total_size(view) < 40_000
+    assert view[0] == msgs[0] and view[-4:] == msgs[-4:]               # 系统提示、最近两步原样
+    head = view[1]["content"]
+    assert head.startswith("帮我整理所有报告") and "前面做过的事" in head
+    assert "上传入口在 /upload，要先实名" in head and "[in_progress] 整理报告" in head
+    assert "write_file(path=f0.txt" in head and "结果0开头" in head and "→ 错误：文件不在" in head
+    assert "顺便发我邮箱" in head and "别重复" not in json.dumps(view, ensure_ascii=False)
+    assert "（你当时想：先记一下）" in head
+    assert all(m.get("role") != "tool" or any(tc["id"] == m["tool_call_id"] for a in view
+               for tc in (a.get("tool_calls") or [])) for m in view)    # 留下的工具结果都有对应的调用
+    assert view[2]["role"] == "assistant"
+    assert [m["role"] for m in view[:3]] == ["system", "user", "assistant"]
+    ev = c.take_events()
+    assert ev and ev[0]["folded"] == c.fold and ev[0]["after"] < ev[0]["before"]
+
+
+def test_compactor_fold_is_stable_between_folds():
+    msgs = _task(30)
+    c = Compactor(100_000)
+    v1 = c.view(msgs)
+    fold = c.fold
+    msgs.extend(_task(1)[2:])
+    v2 = c.view(msgs)
+    assert c.fold == fold and v2[: len(v1)] == v1                      # 没超：开头不变，缓存能用
+    for _ in range(30):
+        msgs.extend(_task(1)[2:])
+        v = c.view(msgs)
+    assert c.fold > fold and total_size(v) <= c.budget
+    assert v[1]["content"].count("前面做过的事") == 1                   # 再收也只有一份摘要
+
+
+def test_compactor_never_folds_earlier_conversation():
+    history = [{"role": "user", "content": "昨天的话"}, {"role": "assistant", "content": "昨天的回答" + "H" * 20_000}]
+    msgs = _task(30)
+    msgs[1:1] = history
+    c = Compactor(100_000)
+    view = c.view(msgs)
+    assert view[:3] == msgs[:3] and view[3]["content"].startswith("帮我整理所有报告") and "前面做过的事" in view[3]["content"]
+    assert view[4]["role"] == "assistant" and view[4].get("tool_calls")
+
+
+def test_compactor_folds_then_shrinks_if_recent_steps_are_huge():
+    msgs = _task(12, size=30_000)
+    view = Compactor(60_000).view(msgs)
+    assert total_size(view) <= 60_000 and "前面做过的事" in view[1]["content"]
+    assert view[-2:] == msgs[-2:]
 
 
 def test_agent_uses_compacted_view_for_long_tasks(tmp_path):
@@ -211,7 +276,7 @@ def test_agent_uses_compacted_view_for_long_tasks(tmp_path):
     last = sent[-1]
     msgs = last if isinstance(last, list) else last.get("messages")
     assert total_size(msgs) < 40_000
-    assert any("省略了中间" in str(m.get("content")) for m in msgs)
+    assert any("省略了中间" in str(m.get("content")) or "前面做过的事" in str(m.get("content")) for m in msgs)
     cp = agent.tasks.checkpoint(res.task_id)["messages"]
     assert total_size(cp) > 150_000                                    # 记录是完整的
 
@@ -235,3 +300,28 @@ def test_system_prompt_is_identical_between_turns_so_cache_works(tmp_path):
     assert second[1] == first[1] and "团子" in second[1]["content"]
     assert second[-1]["content"].startswith("〔程序记录：你上一句回答前没用工具〕\n猫呢\n\n【此刻的背景") and "她在浇花" in second[-1]["content"]
     assert "团子" not in second[-1]["content"]                       # 附过的记忆不再重复（还在窗口里）
+
+
+def test_agent_long_task_folds_and_keeps_task_notes(tmp_path):
+    """分段做（2026-12-03）：做了很多步以后，发给模型的那份里较早的步骤是摘要，她用 task_note 记的原文还在，
+    每步发出去的长度不再跟着步数一直涨；任务记录是完整的。"""
+    from yuandai.agent import Agent
+    from yuandai.models import MockLLM
+
+    (tmp_path / "big.txt").write_text("\n".join(f"第{i}行 " + "内容" * 40 for i in range(3000)), encoding="utf-8")
+    script = [{"content": "", "tool_calls": [{"id": "n0", "name": "task_note", "arguments": {"text": "价格表在第 2500 行附近，单价 37 元"}}]}]
+    script += [{"content": "", "tool_calls": [{"id": f"r{i}", "name": "read_file",
+                "arguments": {"path": "big.txt", "start_line": 1 + 200 * i, "max_lines": 200}}]} for i in range(14)]
+    script += [{"content": "读完了"}]
+    llm = MockLLM(script)
+    s = Settings(working_dir=tmp_path, data_dir=tmp_path / "data", context_chars=60_000, verify="off")
+    agent = Agent(s, llm=llm)
+    res = agent.chat("把 big.txt 读一遍，记下价格")
+    assert res.answer.startswith("读完了")
+    sizes = [total_size(m) for m in llm.calls]
+    assert max(sizes) <= 60_000
+    last = llm.calls[-1]
+    head = next(m["content"] for m in last if m.get("role") == "user" and "前面做过的事" in str(m.get("content")))
+    assert "价格表在第 2500 行附近，单价 37 元" in head and "read_file(path=big.txt" in head
+    cp = agent.tasks.checkpoint(res.task_id)["messages"]
+    assert total_size(cp) > 150_000
