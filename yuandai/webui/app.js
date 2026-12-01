@@ -2214,6 +2214,7 @@ const EVENT_LABELS = {
   "model.escalated": "换成复杂任务的模型", "model.fallback": "换了模型",
   "task.timed_out": "超时", "task.partial": "部分完成", "task.time_limit": "到了时间上限", "task.spinning": "原地打转，先停下", "task.resume_note": "继续前的进度说明",
   "tool.abandoned": "不再等这个工具", "model.abandoned": "不再等模型", "skill.loaded": "使用 Skill",
+  "stepback.done": "退一步看", "stepback.failed": "退一步看没成", "task.stepback_stop": "该停下汇报了，先停下",
 };
 // 时间说人话：今天 11:23、昨天 09:10、11 月 2 日 10:00（不是今年再带上年份），不写到秒
 function fmtTime(t) {
@@ -2242,6 +2243,7 @@ function eventText(e) {
   if (e.type === "plan.unfinished") return "还没做完：" + (d.steps || []).join("、");
   if (e.type === "loop.hint") return (d.hint || "").slice(0, 160);
   if (e.type === "model.escalated") return `${d.reason || ""}，换成 ${d.model || ""}`;
+  if (e.type === "stepback.done") return `${d.model || ""}：${(d.text || "").slice(0, 300)}`;
   if (e.type === "skill.loaded") return `${d.name}${d.version ? " 版本 " + d.version : ""}（指纹 ${d.fingerprint}，她自己选的）`;
   return d.error || d.reason || (d.answer || "").slice(0, 160) || "";
 }
@@ -3846,6 +3848,9 @@ function renderCost() {
   $("#cost-yield").checked = u.settings.local_yield;
   $("#cost-heavy").textContent = u.heavy_running ? `（现在 ${u.heavy_running} 开着）` : "";
   $("#cost-escalate").value = u.settings.escalate;
+  const sbv = String(u.settings.stepback_every ?? 20), sbs = $("#cost-stepback");
+  if (![...sbs.options].some((o) => o.value === sbv)) sbs.append(new Option(`每 ${sbv} 步看一次`, sbv));
+  sbs.value = sbv;
   const pt = $("#cost-prices"); pt.innerHTML = ""; pt.append(costRow(["模型", "输入", "缓存命中", "输出", "来源"], true));
   for (const p of u.prices) {
     const tr = document.createElement("tr"); tr.dataset.model = p.model;
@@ -3885,7 +3890,7 @@ $("#cost-save").addEventListener("click", async () => {
   try {
     const r = await api("/api/usage/settings", {
       monthly_budget: Number($("#cost-budget").value || 0), local_yield: $("#cost-yield").checked,
-      escalate: $("#cost-escalate").value, prices });
+      escalate: $("#cost-escalate").value, stepback_every: Number($("#cost-stepback").value), prices });
     costInfo = r.usage; renderCost(); setCostResult("已保存。", "ok");
   } catch (e) { setCostResult(e.message, "neg"); }
 });

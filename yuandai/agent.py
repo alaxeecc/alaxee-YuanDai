@@ -30,6 +30,7 @@ from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_too
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
 from .skills import SKILL_TAG, loaded_skill_names
+from . import stepback as sb
 from .tasks import (ANSWERED, COMPLETED, FAILED, PARTIAL, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TIMED_OUT, TaskRun,
                     TaskStore, new_task_id)
 from .tools import ToolRegistry
@@ -1206,6 +1207,35 @@ class Agent:
                                         "result_preview": tool_result[:500], "ms": ms, "images": images}))
         return raw
 
+    def _step_back(self, run: TaskRun, messages: list[dict], back, goal: str, emit, stopped) -> None:
+        """退一步看（stepback.py）：更强的模型读这一段的摘要，判断附在最新的工具结果后面。出错就跳过。"""
+        thinker = self.strong_llm
+        if thinker is None:             # 没设复杂任务的模型：和 thinking.py 一样什么都不多做
+            back.take("")
+            return
+        if getattr(thinker, "local", False) or is_local_url(getattr(getattr(thinker, "settings", None), "base_url", "") or ""):
+            # 本机模型只有一个位置：另问一段会把她正在做的这段上文挤掉，下一步要从头再读（慢好几分钟）。本机的不做
+            back.take("")
+            return
+        who = label_of(thinker) or "更强的模型"
+        plan = self._plan.render() if self.planning and not self._plan.empty() else ""
+        prompt = back.prompt(goal, plan)
+        emit(StepRecord("model", {"text": f"做了一段了，请 {who} 退一步看看还该不该这么做", "model": who, "kind": "stepback"}))
+        try:
+            how, text = wait_for(lambda: as_purpose(getattr(self, "purpose", "") or "退一步看",
+                                                    lambda: sb.ask(thinker, prompt)), self.model_deadline(), stopped)
+        except Exception as e:  # noqa: BLE001 — 看不了就照旧做，不能拖住任务
+            how, text = f"{type(e).__name__}: {str(e)[:200]}", ""
+        verdict = back.take(text if how == "ok" and isinstance(text, str) else "")
+        if not verdict:                 # 这次没答上来（出错 / 看不出判断）：不附旧的，下一段再看
+            run.event("stepback.failed", why=how)
+            return
+        run.event("stepback.done", verdict=verdict, text=back.last[:1000], model=who)
+        if messages and messages[-1].get("role") == "tool":
+            messages[-1]["content"] += "\n\n" + back.note(who)
+            run.checkpoint(messages)
+        emit(StepRecord("thought", {"content": f"（退一步看：{verdict}）"}))
+
     def _context_view(self, run: TaskRun, llm, messages: list[dict]) -> list[dict]:
         """发给模型的那一份：太长时把较早的工具结果剪短（context.py）。任务记录本身不动。"""
         comp = getattr(self, "_compactor", None)
@@ -1441,7 +1471,15 @@ class Agent:
         steps = 0
         cap = int(self.settings.max_steps or 0)          # 0 = 不限（默认）；只有 config.yaml 里明确写了才有上限
         spins: dict[str, int] = {}                       # 同样的调用 + 同样的结果出现了几次（原地打转）
+        back = sb.StepBack(sb.every(self.settings) if self.planning else 0)   # 每做一段退一步看（stepback.py）
         while True:
+            if back.must_stop():
+                status = PAUSED
+                result.error = ("退一步看（更强的模型看了她这一段）判断该停下来跟你说了，她还在接着试，程序先停在这里——"
+                                "再做下去多半是白花钱。它的判断：\n" + back.last +
+                                "\n\n可以点“继续”让她接着做，或者照上面说的帮她一把、换个说法告诉她。")
+                run.event("task.stepback_stop", after=back.after_stop)
+                break
             if cap and steps >= cap:
                 status = PAUSED
                 result.error = (f"达到 config.yaml 里设的最大步数 {cap}，任务还没做完。可以点“继续”接着做；"
@@ -1501,8 +1539,13 @@ class Agent:
                 if content:
                     emit(StepRecord("thought", {"content": content}))
                 for tc in tool_calls:
-                    key = _spin_key(tc, self._exec_tool(run, messages, tc, emit, result, stopped))
+                    raw = self._exec_tool(run, messages, tc, emit, result, stopped)
+                    key = _spin_key(tc, raw)
                     spins[key] = spins.get(key, 0) + 1
+                    back.add(tc["name"], tc.get("arguments", {}), raw,
+                             real=tc["name"] != PLAN_TOOL and not self.tools.is_bookkeeping(tc["name"]))
+                if back.due() and not stopped() and not back.must_stop():
+                    self._step_back(run, messages, back, goal, emit, stopped)
                 hint = self._watch.budget_hint(steps, cap) if self.planning and cap else ""
                 if hint and messages[-1].get("role") == "tool":
                     messages[-1]["content"] += "\n\n" + hint

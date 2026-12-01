@@ -1752,6 +1752,7 @@ class CostIn(BaseModel):
     monthly_budget: float = Field(0, ge=0, le=100000)      # 每月预算（美元，估算）；0 = 不限
     local_yield: bool = True                               # UE 开着时不用本机模型
     escalate: str = "stuck"                                # stuck = 卡住才换复杂任务的模型；plan = 一分步骤就换
+    stepback_every: int | None = Field(None, ge=0, le=200)  # 每做多少步工具退一步看一次（stepback.py）；None = 不改
     prices: dict[str, PriceIn] = {}                        # 你填的价（每百万 token）
 
 
@@ -2397,7 +2398,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return {**summary,
                 "budget": {"monthly": budget, "spent": round(spent, 4), "level": level, "soft": usage.BUDGET_SOFT},
                 "settings": {"monthly_budget": cost["monthly_budget"], "local_yield": cost["local_yield"],
-                             "escalate": cost["escalate"], "heavy_apps": cost["heavy_apps"]},
+                             "escalate": cost["escalate"], "heavy_apps": cost["heavy_apps"],
+                             "stepback_every": cost.get("stepback_every", 20)},
                 "heavy_running": st.heavy.running() if cost["local_yield"] else "",
                 "prices": [{"model": m} | usage.price_of(m, local, cost["prices"]).to_dict()
                            for m, local in models.items()]}
@@ -2418,7 +2420,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         prices = {m.strip()[:100]: {"in": p.inp, "out": p.out, **({} if p.cached is None else {"cached": p.cached})}
                   for m, p in body.prices.items() if m.strip()}
         local["cost"] = {**old, "monthly_budget": round(body.monthly_budget, 2), "local_yield": body.local_yield,
-                         "escalate": body.escalate, "prices": prices}
+                         "escalate": body.escalate, "prices": prices,
+                         **({} if body.stepback_every is None else {"stepback_every": body.stepback_every})}
         cfg.write_local_settings(local, st.local_path)
         with st.lock:
             st.reload()
