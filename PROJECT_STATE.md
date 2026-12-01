@@ -1657,3 +1657,16 @@ browser_file_upload 两次报错、后来没再试成，什么都留不下，只
 - 云端记录里 12-01 晚上的事实：云译客注册登录好了，但“能力测试通道暂时下线”；她说任推邦整条线在手机 App、要刷脸。
   这两条都记进了 routes.yaml 开头，她核实时会自己停掉；停了以后 Adobe 自动开始。
 
+## 2026-12-02 · 国外的路子：Fiverr 接单、Apify 爬虫
+
+他说：“最重要的是找到真正能赚钱的途径，不一定是国内的，国外的也可以。”
+查的标准：钱能合法到他国内的账户（PayPal / Payoneer），AI 能做、不作弊，网页上能做。
+- r5-fiverr-gigs（priority 1）：用他的真实身份开卖家号，挂中英互译和本地化、表格、Python 小脚本；
+  Fiverr 允许 AI 辅助，买家问起要如实说；提现走 Payoneer 或 PayPal。
+- r6-apify-actors（priority 3）：在 Apify Store 上架爬虫，按结果分 80%，PayPal 满 20 美元付款。
+  只抓公开、不用登录、没有个人信息、网站条款允许的数据。
+- r3 夸克排到 priority 5（要手机）。
+- 没选的及原因写在 routes.yaml 开头：Outlier 等不对大陆开放或要真人；Medium、Substack、PromptBase 只能走 Stripe；
+  Redbubble、Etsy 太慢太挤；USDC 悬赏有“卖U”风险；Upwork 先不做。
+- 模拟他电脑上的情况：Fiverr 马上开始，夸克让出名额去排队；云译客停掉以后，Apify 接上。
+
