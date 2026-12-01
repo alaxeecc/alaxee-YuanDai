@@ -103,10 +103,40 @@ def test_his_own_edits_are_never_overwritten(world):
     assert (home / "a.py").read_text(encoding="utf-8") == "x = 'mine'\n"
 
 
-def test_other_branch_or_no_network_is_refused(world, tmp_path):
+def test_follows_the_work_branch_he_is_on_then_main_once_it_is_merged(world):
+    """12-02：他的程序跟的是开发者的工作分支（arena/…），以前提示“不是 main，先不动”。"""
     hub, dev, home = world
-    git(home, "checkout", "-q", "-b", "experiment")
-    with pytest.raises(ValueError, match="experiment"):
+    work = "arena/e4b62031-x"
+    git(dev, "checkout", "-q", "-b", work)
+    git(dev, "push", "-q", "-u", "origin", work)
+    git(home, "fetch", "-q")
+    git(home, "checkout", "-q", "-b", work, f"origin/{work}")          # 他电脑上：跟着工作分支
+    # 1) 工作分支上有 main 还没有的改进：跟工作分支
+    (dev / "a.py").write_text("x = 'work'\n", encoding="utf-8")
+    git(dev, "commit", "-qam", "还没合进 main 的改进")
+    git(dev, "push", "-q", "origin", work)
+    up = Updates(home)
+    s = up.status(fetch=True)
+    assert s["branch"] == work and s["target"] == f"origin/{work}" and s["behind"] == 1
+    assert up.apply()["ok"] and (home / "a.py").read_text(encoding="utf-8") == "x = 'work'\n"
+    # 2) 工作分支合进了 main，之后开发者换了新的工作分支、也合进了 main：他这条不会再动了，跟 main
+    git(dev, "checkout", "-q", "main")
+    git(dev, "merge", "-q", "--no-ff", work, "-m", "Merge pull request #142 from alaxeecc/arena/e4b62031-x\n\n改进")
+    git(dev, "push", "-q", "origin", "main")
+    pr(dev, 143, "下一个会话的改进", "b.py", "y = 'next'\n")
+    s = up.status(fetch=True)
+    assert s["target"] == "origin/main" and s["behind"] >= 1 and s["news"][0]["title"] == "#143 下一个会话的改进"
+    r = up.apply()
+    assert r["ok"] and (home / "b.py").read_text(encoding="utf-8") == "y = 'next'\n"
+    assert head(home) == head(dev)                                         # 快进：他电脑上没多出合并提交
+    assert up.status(fetch=True)["behind"] == 0
+
+
+def test_detached_head_or_no_network_is_refused(world, tmp_path):
+    hub, dev, home = world
+    git(home, "checkout", "-q", "--detach")
+    pr(dev, 144, "改 a", "a.py", "x = 9\n")
+    with pytest.raises(ValueError, match="没在任何分支上"):
         Updates(home).apply()
     git(home, "checkout", "-q", "main")
     git(home, "remote", "set-url", "origin", str(tmp_path / "gone.git"))

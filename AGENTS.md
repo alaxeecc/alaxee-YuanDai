@@ -89,6 +89,8 @@
 `select ts, data->>'version' from pi.task_events where type='task.started' order by ts desc limit 5`。
 看云端记录里她的毛病之前先对一下版本：旧版本上的老毛病已经修过的，别再补一遍。新版本他要在网页顶上点“更新”才用上
 （远黛隔几个小时 `git fetch` 看一眼，只看不改）；没有 version 的是这个功能之前的旧版。
+他电脑上的程序跟的是开发者的工作分支（不是 main）：更新跟“main 和他分支跟着的远端分支谁新跟谁”。所以推到工作分支前
+照旧先合 origin/main；换新的工作分支后，旧分支合进 main 了，他那边会自动转去跟 main。
 
 ## 远黛自己修的改动：开发者把关（用户 2026-12-02 要求）
 
