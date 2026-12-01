@@ -205,13 +205,14 @@ class Sharer:
 
     @staticmethod
     def _wrap(agent, lines: list[str], query: str) -> list[dict]:
+        from .agent import did_carry
         from .conversation import gap_note, short_context
         now = getattr(agent, "now", time.time)()
         context = short_context(agent.history, now)          # 标好时间，从用户的话开始（有的接口要求）
         gap = gap_note(agent.history, now, proactive=True)
         from .memory import as_him                 # 她看到的说明里不出现“用户”（#75；她会跟着叫）
         return ([{"role": "system", "content": agent.system_prompt(query=query)}] + context
-                + [{"role": "user", "content": as_him("\n".join(lines + ([gap] if gap else [])))}])
+                + [{"role": "user", "content": did_carry(agent.history) + as_him("\n".join(lines + ([gap] if gap else [])))}])
 
     @staticmethod
     def parse(content: str) -> tuple[str, str, bool]:

@@ -383,12 +383,13 @@ def compose(agent, item: dict, reminders: "Reminders", timeout: float = 60.0) ->
     from .gestures import split_gesture
     from .usage import as_purpose
     try:
+        from .agent import did_carry
         from .conversation import gap_note, short_context
         now = getattr(agent, "now", time.time)()
         context = short_context(agent.history, now)        # 标好时间：昨天说的不会当成“刚才”
         gap = gap_note(agent.history, now, proactive=True)
         msgs = ([{"role": "system", "content": agent.system_prompt(query=item["what"])}] + context
-                + [{"role": "user", "content": as_him("（这条不是他发的，是远黛程序给你的提示，他看不到。）\n"
+                + [{"role": "user", "content": did_carry(agent.history) + as_him("（这条不是他发的，是远黛程序给你的提示，他看不到。）\n"
                                                       + reminders.prompt_for(item) + (f"\n{gap}" if gap else ""))}])
         llm = agent.llm
         how, resp = wait_for(lambda: as_purpose("到点说的话", lambda: llm.chat(msgs, None)), timeout, lambda: False)

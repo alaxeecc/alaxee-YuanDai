@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 import threading
 from pathlib import Path
@@ -93,6 +94,10 @@ class NativeWindow:
             import webview  # type: ignore
             self._webview = webview
         set_app_id()
+        # 喊名字叫醒她（wake.py）：打开窗口就能听，不用先点一下页面（Chromium 默认要有一次点击才处理声音）。
+        # 环境变量会盖掉 pywebview 自己设的参数，所以把它那一条也带上
+        os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                              "--disable-features=ElasticOverscroll --autoplay-policy=no-user-gesture-required")
         self.window = webview.create_window(
             TITLE, self.url, width=SIZE[0], height=SIZE[1], min_size=MIN_SIZE, hidden=self.hidden,
             background_color=BACKGROUND, text_select=True)

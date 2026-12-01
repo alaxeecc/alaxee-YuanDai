@@ -161,6 +161,7 @@ class VoiceSettings:
     turn_wait: str = DEFAULT_TURN_WAIT
     chat_voice: str = DEFAULT_CHAT_VOICE   # 打字聊天时用声音回的多少（CHAT_VOICES）
     autoplay: bool = True                  # 她发来的语音条自动放（网页开着时）
+    wake: bool = False                     # 喊她的名字叫醒她（wake.py）：网页一直听着麦克风，默认不开
     extra: dict = field(default_factory=dict)
 
     @classmethod
@@ -194,6 +195,8 @@ class VoiceSettings:
             s.chat_voice = raw["chat_voice"]
         if isinstance(raw.get("autoplay"), bool):
             s.autoplay = raw["autoplay"]
+        if isinstance(raw.get("wake"), bool):
+            s.wake = raw["wake"]
         # 以前默认是硅基流动（那时还没有本机识别）：没换过的老设置换成本机识别（v2 起记下来，他再选回云端就不动了）
         if raw.get("stt_v", 1) < STT_V and s.stt == "siliconflow":
             s.stt = "local"

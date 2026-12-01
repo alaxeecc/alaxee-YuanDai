@@ -1645,3 +1645,104 @@ def test_turn_wait_saved_from_settings(env):
     assert v["settings"]["turn_wait"] == "patient"
     v = c.post("/api/voice/settings", json={"stt": "local", "tts": "edge"}).json()["voice"]   # 不传 = 不改
     assert v["settings"]["turn_wait"] == "patient"
+
+
+@needs_voice
+def test_reply_repeated_after_tools_is_not_spoken_twice():
+    """12-01：她做事前说了一遍回答（开场白），做完又把同一段写一遍：说过的不再说，只说新的部分。"""
+    if _ready_wav() is None:
+        pytest.skip("找不到测试录音")
+
+    def run(emit):
+        emit({"type": "answer_delta", "text": "好呀，我记住了。"})
+        emit({"type": "answer_stream_end", "final": False, "ok": True})
+        emit({"type": "tool_call", "name": "remember", "arguments": {}})
+        emit({"type": "tool_result", "name": "remember", "content": "ok"})
+        return "好呀，我记住了。下次提醒你。"         # 用过工具的回答不边写边说：做完一次说
+
+    brain, asked, heard = _brain([run])
+    events, played = _talk(["记一下明天开会"], brain, second_at=99, total=6)
+    assert "".join(played).count("我记住了") == 1
+    assert "下次提醒你。" in played
+
+
+def test_unsaid_rest_and_speakable_drop_program_notes():
+    pytest.importorskip("pipecat")
+    from yuandai.voice_pipeline import speakable, unsaid_rest
+    assert unsaid_rest("好呀，我记住了。", "好呀，我记住了。") is None
+    assert unsaid_rest("好呀，我记住了。", "好呀，我记住了，下次提醒你。") == "下次提醒你。"
+    assert unsaid_rest("好呀，我记住了。", "好呀") is None                 # 还在重复：先别说
+    assert unsaid_rest("好的，我去查。", "好的，查到了。") == "好的，查到了。"   # 只重复了“好的”：照常说
+    assert unsaid_rest("", "你好。") == "你好。"
+    assert speakable("记住啦〔这一轮你实际做的：remember「x」〕") == "记住啦。"
+    assert speakable("好〔程序记录：你上一句回答前没用工具") == "好。"
+
+
+def test_program_note_she_imitates_is_not_spoken_or_kept(env):
+    """她学着写的“〔这一轮你实际做的…〕”：边写边说时不念，也不留在发回模型的对话里。"""
+    st = env["state"]
+    llm = MockLLM([
+        {"role": "assistant", "content": "好呀，记住了。〔这一轮你实际做的：remember「开会」〕",
+         "tool_calls": [{"id": "c1", "name": "list_dir", "arguments": {"path": "."}}]},
+        {"role": "assistant", "content": "记好啦。", "tool_calls": []},
+        {"role": "assistant", "content": '{"verdict": "pass", "reason": "ok", "problems": []}', "tool_calls": []},
+    ])
+    st.agent.llm = llm
+    brain = env["app"].state.make_voice_brain()
+    events: list[dict] = []
+    answer = brain.run("记一下明天开会", events.append)
+    deltas = "".join(e["text"] for e in events if e["type"] == "answer_delta")
+    assert deltas == "好呀，记住了。" and answer == "记好啦。"
+    assert not any("〔" in str(e.get("content") or "") for e in events if e["type"] == "thought")
+    assert not any("这一轮你" in str(m.get("content") or "") for m in llm.calls[1])
+
+
+def test_wake_names_are_recognised_only_when_calling_her():
+    from yuandai.wake import find_name
+    assert find_name("远黛") == {"name": "远黛", "rest": ""}
+    assert find_name("阿黛，明天会下雨吗？") == {"name": "阿黛", "rest": "明天会下雨吗？"}
+    assert find_name("喂，停云。") == {"name": "停云", "rest": ""}
+    assert find_name("在吗远黛？")["name"] == "远黛"                  # 短短一句、名字在句末
+    assert find_name("<|zh|><|NEUTRAL|>云宝云宝帮我看下天气") == {"name": "云宝", "rest": "帮我看下天气"}
+    assert find_name("阿呆，你在吗") == {"name": "阿黛", "rest": "你在吗"}   # 识别写成同音字：后面停了一下也认
+    assert find_name("阿黛呀") == {"name": "阿黛", "rest": ""}
+    for t in ("我家云宝很可爱", "元代的历史很长", "停运了", "云豹是一种动物", "今天跟朋友聊到远黛这个名字", "原来如此", "", "嗯"):
+        assert find_name(t) is None, t
+
+
+def _pcm(seconds):
+    return b"\x01\x00" * int(16000 * seconds)
+
+
+def test_wake_endpoint_uses_local_recognition_only(env, monkeypatch):
+    from yuandai import local_stt
+    c, st = env["client"], env["state"]
+    info = c.get("/api/voice").json()
+    assert info["settings"]["wake"] is False and info["wake_why"]          # 默认不开；本机识别没准备好
+    assert c.post("/api/voice/wake", content=_pcm(1)).json() == {"wake": False, "off": True}
+    if not HAS_VOICE:
+        return
+    r = c.post("/api/voice/settings", json={**info["settings"], "wake": True}).json()
+    assert r["voice"]["settings"]["wake"] is True
+    assert c.post("/api/voice/wake", content=_pcm(1)).json()["off"] is True   # 本机识别没好：不听（不往云端传）
+    monkeypatch.setattr(local_stt, "ready", lambda d: True)
+    heard = []
+    monkeypatch.setattr(local_stt, "transcribe_pcm", lambda d, pcm, *a, **k: heard.append(len(pcm)) or "阿黛，明天会下雨吗？")
+    assert c.get("/api/voice").json()["wake_why"] == ""
+    assert c.post("/api/voice/wake", content=_pcm(1)).json() == {"wake": True, "name": "阿黛", "rest": "明天会下雨吗？"}
+    assert c.post("/api/voice/wake", content=_pcm(0.1)).json() == {"wake": False}      # 太短
+    assert c.post("/api/voice/wake", content=_pcm(8)).json() == {"wake": False}        # 太长：在和别人说话
+    monkeypatch.setattr(local_stt, "transcribe_pcm", lambda d, pcm, *a, **k: "我家云宝很可爱")
+    assert c.post("/api/voice/wake", content=_pcm(1)).json() == {"wake": False}
+    assert len(heard) == 1
+    c.post("/api/voice/settings", json={**r["voice"]["settings"], "wake": False})
+    assert c.post("/api/voice/wake", content=_pcm(1)).json()["off"] is True
+
+
+@needs_voice
+def test_words_after_her_name_are_the_first_thing_she_answers():
+    from yuandai import voice_pipeline as vp
+    brain, asked, heard = _brain(["要下雨，记得带伞。"])
+    yd = vp.YuanDaiBrain(brain, lambda ev: None)
+    yd.hear("明天会下雨吗")                       # 通话还没开始就交来：开始后马上交给她
+    assert yd._pending == ["明天会下雨吗"]

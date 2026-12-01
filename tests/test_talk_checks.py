@@ -111,7 +111,7 @@ def test_seeded_history_shows_she_did_nothing_that_turn(tmp_path):
     teller = Teller(suite, BAD)
     run_suite(_settings(tmp_path), suite, llm_factory=lambda s: teller)
     seen = teller.seen["asked-when-done"]
-    assert any(m["role"] == "assistant" and str(m["content"]).endswith("〔这一轮你没用工具〕") for m in seen)
+    assert any(m["role"] == "user" and str(m["content"]).startswith("〔程序记录：你上一句回答前没用工具〕") for m in seen)
 
 
 def test_lint_catches_bad_history():
