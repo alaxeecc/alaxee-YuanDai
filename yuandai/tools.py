@@ -21,6 +21,32 @@ class OutsideRootError(Exception):
     """路径超出工作目录，且配置不允许。消息会原样回传给模型。"""
 
 
+# ---------- 她自己的程序、配置、记忆：平常的工具不许直接改（2026-12-03） ----------
+# 12-01 她用 edit_file 直接改了 data/mcp.json（给浏览器加 --user-data-dir，先写的还是他真正的 Edge 资料夹），
+# 设置页的“给她加本事”从此认不出这一段，两张卡片都加不上。她的工作目录就是程序所在的文件夹，以前什么都能改：
+# 程序代码、配置、记忆文件、Token。改程序本来有正路（fix_myself：在副本里改、程序跑全部测试、他同意才生效、能撤回），
+# 换设置、接服务有设置页和 connect_platform（他同意才写进去）。直接改正在运行的这一份，改坏了没人发现、也撤不回。
+# 所以：写文件的工具（write_file / edit_file / make_document）碰这些就拒绝，说清楚走哪条路；
+# 命令（run_command / start_command）尽量拦明显在改这些的（重定向、复制移动删除、PowerShell 写文件、git 改代码），
+# 但命令能做的事太多，拦不全——真正的边界还是“允许执行系统命令”这个开关。
+# 她自己的项目文件夹、修程序用的代码副本（工作目录不在程序根目录时，工作目录里面）照常能写。
+PROGRAM_PARTS = {"yuandai", "tests", "skills", "memory", "world", "money", ".git", ".github", ".venv", "config.yaml",
+                 "AGENTS.md", "launch.py", "pytest.ini", "远黛.pyw"}
+PROGRAM_GLOBS = (".env*", "requirements*.txt", "*.bat", "*.pyw", "*.command", "settings*.yaml")
+DATA_OPEN = {"ventures", "mcp-files", "files", "media", "tmp", "outputs"}   # data/ 里她可以写的（项目、浏览器存的、他发来的）
+OWN_FILES_HINT = ("这是远黛程序自己的{what}，平常的工具不许直接改（改坏了正在运行的你，没人发现也撤不回）。"
+                  "程序有毛病：用 fix_myself 记下来，在副本里改、跑过全部测试、他同意才生效。"
+                  "要换设置、接外部服务、加本事：告诉他去设置里改，或者用 connect_platform 提申请（他同意才写进去）。"
+                  "你自己的东西（笔记、写给他的文件）放到别的文件夹。")
+_REDIRECT = re.compile(r">>?\s*\"?([^\s\"&|<>]+)")
+_WRITE_VERBS = re.compile(r"(?i)(\b(copy|xcopy|robocopy|move|del|erase|ren|rename|rm|mv|cp|rmdir|rd|mklink|attrib|icacls)\b"
+                          r"|set-content|add-content|out-file|remove-item|move-item|copy-item|new-item|rename-item"
+                          r"|sed\s+-i|\.write_text\(|\.write\(|open\([^)]*['\"][wa]['\"+])")
+_GIT_WRITE = re.compile(r"(?i)\bgit\b[^&|;]*\b(checkout|switch|reset|pull|merge|commit|stash|revert|apply|am|rebase|clean|restore|push|rm|mv)\b")
+_OWN_TOKENS = re.compile(r"(?i)(mcp\.json|settings[\w.-]*\.yaml|config\.yaml|\.env\b|agents\.md|yuandai[\\/]|data[\\/][\w.-]+\.(json|yaml|jsonl)"
+                         r"|data[\\/](memory|skills|tasks|chats|pi|brain|desktop)\b|skills[\\/]|memory[\\/])")
+
+
 @dataclass
 class Tool:
     name: str
@@ -561,12 +587,54 @@ class ToolRegistry:
                 return True
         return False
 
+    def _own_part(self, p: Path) -> str:
+        """p 是不是远黛程序自己的东西（代码 / 配置 / 记忆和状态）：是的话返回是什么，不是返回 ""。"""
+        from .config import PROJECT_ROOT
+        p = p.resolve()
+        wd, root = self._root(), PROJECT_ROOT.resolve()
+        if wd != root and (p == wd or wd in p.parents):
+            return ""                                  # 她自己的项目文件夹、修程序用的代码副本
+        data = Path(self.settings.data_dir).resolve()
+        if p == data or data in p.parents:
+            rel = p.relative_to(data).parts
+            return "" if rel and rel[0] in DATA_OPEN else "数据（记忆、设置、任务记录、外部服务配置）"
+        if p == root or root in p.parents:
+            rel = p.relative_to(root).parts
+            if not rel:
+                return ""
+            first = rel[0]
+            if first in PROGRAM_PARTS or (len(rel) == 1 and any(fnmatch.fnmatch(first, g) for g in PROGRAM_GLOBS)):
+                return "代码和配置"
+        return ""
+
+    def _command_touches_own(self, command: str, where: Path) -> str:
+        """命令是不是明显在改程序自己的东西（拦得住常见写法，拦不全）。"""
+        from .config import PROJECT_ROOT
+        text = str(command or "")
+        here = Path(where).resolve()
+        root = PROJECT_ROOT.resolve()
+        at_root = here == root or root in here.parents
+        if at_root and self._root() == root and _GIT_WRITE.search(text):
+            return "代码（git 会改正在运行的这一份）"
+        for target in _REDIRECT.findall(text):
+            t = Path(target.strip("'").replace("\\", "/"))
+            if self._own_part(t if t.is_absolute() else here / t):
+                return "代码和配置"
+        if _WRITE_VERBS.search(text) and _OWN_TOKENS.search(text) and (at_root or str(root).lower() in text.lower()
+                                                                         or str(Path(self.settings.data_dir).resolve()).lower() in text.lower()):
+            return "代码和配置"
+        return ""
+
     def _resolve(self, path: str, write: bool = False) -> Path:
-        """把模型给的路径解析成绝对路径，并检查是否允许访问工作目录以外。"""
+        """把模型给的路径解析成绝对路径，并检查是否允许访问工作目录以外；写的时候程序自己的东西不许碰。"""
         p = Path(path)
         if not p.is_absolute():
             p = self.settings.working_dir / p
         p = p.resolve()
+        if write:
+            what = self._own_part(p)
+            if what:
+                raise OutsideRootError(f"不能改 {path}：" + OWN_FILES_HINT.format(what=what))
         if not self._inside_root(p) and not (not write and self._received(p)):
             allowed = self.settings.allow_write_outside_root if write else self.settings.allow_read_outside_root
             if not allowed:
@@ -793,6 +861,9 @@ class ToolRegistry:
         where = self._resolve(cwd) if cwd else self.settings.working_dir
         if not Path(where).is_dir():
             return f"错误：目录不存在 {cwd}"
+        what = self._command_touches_own(command, Path(where))
+        if what:
+            return "错误：这条命令会改远黛程序自己的东西，没有执行。" + OWN_FILES_HINT.format(what=what)
         # 这里有意交给系统 shell 执行（shell=True）：这个工具的用途就是让模型跑命令，
         # 管道、重定向、&& 都是正常需求。改成 shlex 切分并不会更安全——模型照样能
         # 运行 python -c 之类的任意代码。真正的安全边界是 allow_shell 默认关闭、
@@ -839,6 +910,9 @@ class ToolRegistry:
         where = self._resolve(cwd) if cwd else self.settings.working_dir
         if not Path(where).is_dir():
             return f"错误：目录不存在 {cwd}"
+        what = self._command_touches_own(command, Path(where))
+        if what:
+            return "错误：这条命令会改远黛程序自己的东西，没有执行。" + OWN_FILES_HINT.format(what=what)
         try:
             job = JOBS.start(command, Path(where), self.settings.data_dir / "jobs", name=name, shell=shell)
         except RuntimeError as e:

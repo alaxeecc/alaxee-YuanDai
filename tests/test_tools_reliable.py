@@ -325,3 +325,52 @@ def test_agent_long_task_folds_and_keeps_task_notes(tmp_path):
     assert "价格表在第 2500 行附近，单价 37 元" in head and "read_file(path=big.txt" in head
     cp = agent.tasks.checkpoint(res.task_id)["messages"]
     assert total_size(cp) > 150_000
+
+
+# ---------- 她自己的程序、配置、记忆：平常的工具不许直接改（2026-12-03） ----------
+
+def test_she_cannot_edit_her_own_program_config_or_memory(tmp_path, monkeypatch):
+    """12-01 她直接 edit_file 改了 data/mcp.json，设置页从此认不出浏览器那一段。工作目录是程序根目录时：
+    代码、配置、data/ 里的记忆和设置都不许直接写；项目文件夹、浏览器存的、她自己的笔记照常能写。"""
+    import yuandai.config as cfgmod
+    root = tmp_path / "app"
+    (root / "yuandai").mkdir(parents=True)
+    (root / "data").mkdir()
+    (root / "yuandai" / "agent.py").write_text("x = 1\n", encoding="utf-8")
+    (root / "data" / "mcp.json").write_text('{"mcpServers": {}}', encoding="utf-8")
+    monkeypatch.setattr(cfgmod, "PROJECT_ROOT", root)
+    r = ToolRegistry(Settings(working_dir=root, allow_shell=True, data_dir=root / "data"))
+    for args in ({"path": "data/mcp.json", "content": "{}"}, {"path": "yuandai/new.py", "content": "y"},
+                 {"path": ".env", "content": "K=1"}, {"path": "config.yaml", "content": "a: 1"},
+                 {"path": "data/memory/notes.md", "content": "m"}):
+        out = r.call("write_file", args)
+        assert out.startswith("错误：不能改") and "fix_myself" in out, out
+    out = r.call("edit_file", {"path": "data/mcp.json", "old_text": "{}", "new_text": "{\"a\": 1}"})
+    assert out.startswith("错误：不能改") and (root / "data" / "mcp.json").read_text(encoding="utf-8") == '{"mcpServers": {}}'
+    assert r.call("edit_file", {"path": "yuandai/agent.py", "old_text": "x = 1", "new_text": "x = 2"}).startswith("错误：不能改")
+    assert r.call("write_file", {"path": "笔记/赚钱.md", "content": "ok"}).startswith("已写入")
+    assert r.call("write_file", {"path": "data/ventures/v1/plan.md", "content": "ok"}).startswith("已写入")
+    assert r.call("write_file", {"path": "data/mcp-files/browser/a.txt", "content": "ok"}).startswith("已写入")
+    assert "yuandai" in r.call("read_file", {"path": "yuandai/agent.py"}) or "x = 1" in r.call("read_file", {"path": "yuandai/agent.py"})
+    # 命令：明显在改的拦下（拦不全，边界还是“允许执行系统命令”）
+    for cmd in ("echo {} > data\\mcp.json", "echo {} > data/mcp.json", "copy nul data\\mcp.json",
+                "powershell -c \"Set-Content data/mcp.json '{}'\"", "git checkout main", "git pull",
+                "python -c \"open('yuandai/agent.py','w').write('')\""):
+        out = r.call("run_command", {"command": cmd})
+        assert out.startswith("错误：这条命令会改远黛程序自己的东西"), (cmd, out)
+    assert (root / "data" / "mcp.json").read_text(encoding="utf-8") == '{"mcpServers": {}}'
+    assert r.call("run_command", {"command": "echo hi > 笔记.txt"}).startswith("[exit=0]")
+    assert r.call("run_command", {"command": "git status"}).startswith("[exit=")
+    assert r.call("run_command", {"command": "type data\\mcp.json 2>nul"}).startswith("[exit=")
+
+
+def test_project_folder_and_repair_copy_stay_writable(tmp_path, monkeypatch):
+    """做项目、修程序时工作目录在 data/ 里：工作目录里面照常能写（修程序的副本里就是要改 yuandai/）。"""
+    import yuandai.config as cfgmod
+    root = tmp_path / "app"
+    copy = root / "data" / "self_repair" / "fix001" / "code"
+    (copy / "yuandai").mkdir(parents=True)
+    monkeypatch.setattr(cfgmod, "PROJECT_ROOT", root)
+    r = ToolRegistry(Settings(working_dir=copy, allow_shell=True, data_dir=root / "data"))
+    assert r.call("write_file", {"path": "yuandai/fix.py", "content": "ok"}).startswith("已写入")
+    assert r.call("run_command", {"command": "git status"}).startswith("[exit=")
