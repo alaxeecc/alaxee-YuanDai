@@ -103,6 +103,36 @@ def test_developer_routes_become_her_projects(tmp_path):
     assert "排队" not in (s.get(queued["id"]).get("paused_why") or "")
 
 
+def test_more_urgent_route_takes_the_slot(tmp_path):
+    """后来的路子更要紧（priority 小）：最不要紧、还没收入的开发者路子回去排队让出名额；有收入的不让；空出名额按先后接着做。"""
+    clock = Clock("2026-12-02 14:00")
+    s, _told = store(tmp_path, clock)
+    routes = [{"id": f"r{i}", "title": f"路子{i}", "goal": "g", "plan": "1. 核实", "priority": p}
+              for i, p in ((1, 2), (2, 4), (3, 3))]
+    s.seed_routes(routes)
+    by = {v["title"]: v for v in s.all()}
+    assert all(v["status"] == vt.RUNNING for v in by.values())
+    routes.append({"id": "r4", "title": "翻译", "goal": "g", "plan": "1. 核实", "priority": 1})
+    assert len(s.seed_routes(routes)) == 1
+    assert s.get(by["路子2"]["id"])["status"] == vt.PAUSED and s.get(by["路子2"]["id"]).get("queued")   # 最不要紧的让位
+    assert "更要紧" in s.get(by["路子2"]["id"])["paused_why"]
+    assert next(v for v in s.all() if v["title"] == "翻译")["status"] == vt.RUNNING
+    s.money(by["路子3"]["id"], "income", 5, "第一笔", "结算单 1")
+    routes.append({"id": "r5", "title": "路子5", "goal": "g", "plan": "1. 核实", "priority": 0})
+    s.seed_routes(routes)
+    r5 = next(v for v in s.all() if v["title"] == "路子5")
+    assert s.get(by["路子1"]["id"])["status"] == vt.PAUSED                  # 没收入的路子1 让位
+    assert s.get(by["路子3"]["id"])["status"] == vt.RUNNING                 # 有收入的不让
+    assert r5["status"] == vt.RUNNING
+    s.finish(r5["id"], "stop", "核实没过")
+    s.due()
+    assert s.get(by["路子1"]["id"])["status"] == vt.RUNNING                 # 排队的按先后：路子1（2）先于路子2（4）
+    assert s.get(by["路子2"]["id"])["status"] == vt.PAUSED
+    routes[1]["priority"] = 0.5                                           # 开发者改了先后：已开的项目跟着改
+    s.seed_routes(routes)
+    assert s.get(by["路子2"]["id"])["priority"] == 0.5
+
+
 def test_routes_file_is_valid():
     """仓库里的 money/routes.yaml 读得出来，每条都有 id、名字、目标、做法，长度在项目能存下的范围里。"""
     from yuandai.config import PROJECT_ROOT
