@@ -10,6 +10,8 @@
   回执逐条记在 data/pi/receipts.jsonl；云端拒绝的（例如你否定过的猜测）也记着，原因看得到。
 - 任务：data/tasks 里每个任务的事件按顺序发到云端（pi_task_append，event_id 幂等），发到哪里记在 tasks_sent.json。
   密钥在写事件时已经打码（tasks.redact）；超大的事件只发摘要 + 指纹（sha256）+ 原始大小。
+  她做赚钱项目的任务（data/ventures/<项目>/data/tasks）也发，meta 里带 source = venture:<项目编号>（2026-12-04：
+  以前只发聊天的任务，项目做到哪、卡在哪云端一条都看不到，PLAN 说的“按云端记录排顺序”没法做）。
 - 第一次登录：本机原有的记忆（含否定、撤回的经过、学到的做事方法）按时间顺序变成改动发到云端；
   原文件复制一份只读备份到 data/pi/backup/，原文件不再写入。
 - 登录：邮箱 + 密码（Supabase Auth），只保存续期用的凭证（data/pi/session.json），不保存密码；
@@ -633,7 +635,8 @@ def _clamp_meta(meta: dict) -> dict:
 
 
 class TaskShipper:
-    """把 data/tasks 里每个任务的过程按顺序发到云端；发到哪一条记在 tasks_sent.json。"""
+    """把 data/tasks 里每个任务的过程按顺序发到云端；发到哪一条记在 tasks_sent.json。
+    tasks_getter 返回一个任务库，或者 [(任务库, 来源), ...]（来源非空时写进 meta.source，比如 venture:v1）。"""
 
     def __init__(self, root: Path, tasks_getter: Callable):
         self.path = root / "tasks_sent.json"
@@ -641,33 +644,45 @@ class TaskShipper:
         self.problems: list[dict] = []
         self._lock = threading.Lock()
 
+    def _stores(self) -> list[tuple]:
+        got = self.tasks_getter()
+        if got is None:
+            return []
+        if not isinstance(got, (list, tuple)):
+            return [(got, "")]
+        out = []
+        for x in got:
+            store, tag = x if isinstance(x, tuple) else (x, "")
+            if store is not None:
+                out.append((store, tag))
+        return out
+
+    def _all(self) -> list[tuple]:
+        """[(任务库, 来源, meta)]，按开始时间排。"""
+        rows = [(store, tag, meta) for store, tag in self._stores() for meta in store.list(limit=0)]
+        return sorted(rows, key=lambda r: r[2].get("created", 0))
+
     def unsent(self) -> int:
-        store = self.tasks_getter()
-        if store is None:
-            return 0
         cursor = _read_json(self.path, {})
         n = 0
-        for meta in store.list(limit=0):
+        for store, _tag, meta in self._all():
             cur = cursor.get(meta.get("task_id"), {})
             if cur.get("updated") != meta.get("updated") or cur.get("seq", 0) < store._last_seq(meta["task_id"]):
                 n += 1
         return n
 
     def ship(self, client: PIClient) -> int:
-        store = self.tasks_getter()
-        if store is None:
-            return 0
         stored = 0
         with self._lock:
             cursor = _read_json(self.path, {})
-            for meta in sorted(store.list(limit=0), key=lambda m: m.get("created", 0)):
+            for store, tag, meta in self._all():
                 tid = meta.get("task_id", "")
                 cur = cursor.get(tid, {})
                 events = [e for e in store.events(tid) if isinstance(e.get("seq"), int) and e["seq"] > cur.get("seq", 0)]
                 if not events and cur.get("updated") == meta.get("updated"):
                     continue
                 events.sort(key=lambda e: e["seq"])
-                clean_meta = _clamp_meta(meta)
+                clean_meta = _clamp_meta({**meta, "source": tag} if tag else meta)
                 chunks = [events[i:i + BATCH_EVENTS] for i in range(0, len(events), BATCH_EVENTS)] or [[]]
                 try:
                     for chunk in chunks:
