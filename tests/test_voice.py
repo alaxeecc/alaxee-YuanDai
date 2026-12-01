@@ -1712,6 +1712,29 @@ def test_wake_names_are_recognised_only_when_calling_her():
         assert find_name(t) is None, t
 
 
+
+def test_tingyun_and_yunbao_written_with_other_homophones_still_wake_her():
+    """12-02 他说“停云”“云宝”很难叫醒：识别写成手挑表以外的同音字（丁云、定运、雲寶、繁体）也要认。"""
+    from yuandai.wake import find_name
+    for t, name in (("丁云。", "停云"), ("定运，在吗", "停云"), ("天韵", "停云"), ("亭雲！", "停云"), ("聽雲", "停云"),
+                    ("雲寶", "云宝"), ("运报？", "云宝"), ("云爆", "云宝"), ("喂，韵泡", "云宝"), ("在吗云鲍", "云宝")):
+        got = find_name(t)
+        assert got and got["name"] == name, t
+    # 字多了，平常的话照样叫不起来（同音字后面要停一下）；yong 不算云，“拥抱”“停用”不是叫她
+    for t in ("我要拥抱。", "这个功能停用了", "停用。", "天天都在运动", "丁云飞是我同学，他人很好", "定期运宝石过去"):
+        assert find_name(t) is None, t
+
+
+def test_wake_aliases_he_marked_count_like_her_name():
+    from yuandai.wake import clean_alias, find_name
+    assert find_name("挺用") is None
+    assert find_name("挺用", ["挺用"]) == {"name": "挺用", "rest": ""}
+    assert find_name("喂，挺用，帮我看下天气", ["挺用"]) == {"name": "挺用", "rest": "帮我看下天气"}
+    assert find_name("挺用的东西不多", ["挺用"]) is None              # 后面没停：在说别的
+    assert find_name("这个刀挺用心的我觉得挺用", ["挺用"]) is None   # 长句子里带着：不是叫她
+    assert clean_alias("  挺，用！") == "挺用" and clean_alias("挺") == "" and len(clean_alias("一二三四五六七八")) == 6
+
+
 def _pcm(seconds):
     return b"\x01\x00" * int(16000 * seconds)
 
@@ -1739,6 +1762,34 @@ def test_wake_endpoint_uses_local_recognition_only(env, monkeypatch):
     assert len(heard) == 1
     c.post("/api/voice/settings", json={**r["voice"]["settings"], "wake": False})
     assert c.post("/api/voice/wake", content=_pcm(1)).json()["off"] is True
+
+
+
+@needs_voice
+def test_wake_shows_what_it_heard_and_he_can_mark_it(env, monkeypatch):
+    """没叫醒的短话留在内存里给他看（不写盘）；他点“这是在叫她”，以后识别写成这样也叫得醒。"""
+    from yuandai import local_stt
+    c = env["client"]
+    info = c.get("/api/voice").json()
+    c.post("/api/voice/settings", json={**info["settings"], "wake": True})
+    monkeypatch.setattr(local_stt, "ready", lambda d: True)
+    said = {"t": "挺用"}
+    monkeypatch.setattr(local_stt, "transcribe_pcm", lambda d, pcm, *a, **k: said["t"])
+    assert c.post("/api/voice/wake", content=_pcm(1)).json() == {"wake": False}
+    said["t"] = "今天跟朋友去公园散步了一下午"                       # 长话：在说别的，不留
+    c.post("/api/voice/wake", content=_pcm(1))
+    h = c.get("/api/voice/wake/heard").json()
+    assert [x["text"] for x in h["heard"]] == ["挺用"] and h["aliases"] == []
+    assert c.post("/api/voice/wake/alias", json={"text": "挺用"}).json()["aliases"] == ["挺用"]
+    assert c.post("/api/voice/wake/alias", json={"text": "停云"}).json()["aliases"] == ["挺用"]   # 本来就认：不用记
+    assert c.post("/api/voice/wake/alias", json={"text": "挺"}).status_code == 400
+    assert c.get("/api/voice/wake/heard").json()["heard"] == []      # 记下的不再列出来
+    said["t"] = "挺用，在吗"
+    assert c.post("/api/voice/wake", content=_pcm(1)).json() == {"wake": True, "name": "挺用", "rest": "在吗"}
+    assert c.get("/api/voice").json()["settings"]["wake_aliases"] == ["挺用"]
+    r = c.post("/api/voice/settings", json={**info["settings"], "wake": True}).json()   # 存别的设置不会把它冲掉
+    assert r["voice"]["settings"]["wake_aliases"] == ["挺用"]
+    assert c.post("/api/voice/wake/alias", json={"text": "挺用", "remove": True}).json()["aliases"] == []
 
 
 @needs_voice
