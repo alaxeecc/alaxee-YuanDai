@@ -119,7 +119,7 @@ def kill_tree(proc: subprocess.Popen) -> None:
     """连同它启动的子进程一起结束（只结束 shell 的话，它跑起来的程序还会在后台占着）。"""
     try:
         if sys.platform == "win32":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=15)
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         else:
             os.killpg(proc.pid, signal.SIGKILL)
     except (OSError, subprocess.SubprocessError):

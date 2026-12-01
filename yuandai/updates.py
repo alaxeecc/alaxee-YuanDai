@@ -9,6 +9,7 @@
 - 更新（他点了才做）：`git merge` 新版。他没改过程序、她也没自己改过（apply 过的修复是本地提交）就是快进；
   有她改过的就合并，和新版改到同一处时撤回合并、什么都不动，告诉他原因。他自己改过、和新版冲突的文件 git 会拒绝，照实说。
   合完程序文件变了，顶上的“立即重启”就会出来（server.CodeWatch），新的依赖启动时自动装（launch.py）。
+- Windows 上桌面版没有黑窗口，git 每次都得带 CREATE_NO_WINDOW，不然一调用就弹一个黑框（12-02：弹了几百个）。
 """
 from __future__ import annotations
 
@@ -56,6 +57,7 @@ class Updates:
         self._lock = threading.Lock()
         self.last: dict = {}              # 上次检查的结果（给界面）
         self.checked = 0.0
+        self._last_at = 0.0
 
     @property
     def project(self) -> Path:
@@ -68,7 +70,7 @@ class Updates:
     def _git(self, *args, check: bool = True, timeout: float = 60) -> str:
         env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", **((self.env() if self.env else {}) or {})}
         r = subprocess.run([self.git, "-c", "core.quotepath=false", *args], cwd=str(self.project), env=env,
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if check and r.returncode != 0:
             raise RuntimeError((r.stderr or r.stdout).strip()[:500] or f"git {args[0]} 失败")
         return r.stdout
@@ -107,8 +109,10 @@ class Updates:
                 news.append({"sha": parts[0].strip(), "t": int(parts[1] or 0), "title": self._title(parts[2], parts[3])})
         return news
 
-    def status(self, fetch: bool = False) -> dict:
-        """现在是哪一版、新版多了什么。fetch=False 只看本机已经拿到的。"""
+    def status(self, fetch: bool = False, max_age: float = 0) -> dict:
+        """现在是哪一版、新版多了什么。fetch=False 只看本机已经拿到的；max_age 秒内看过就直接用上次的（网页轮询用）。"""
+        if not fetch and max_age and self.last and self.clock() - self._last_at < max_age:
+            return self.last
         why = self.unavailable()
         if why:
             return {"ok": False, "why": why}
@@ -131,7 +135,7 @@ class Updates:
                    "behind": behind, "news": self._log(f"HEAD..{self.upstream}") if behind else [],
                    "hers": sum(1 for a in ahead if a.strip() == "远黛"), "others": sum(1 for a in ahead if a.strip() != "远黛"),
                    "checked": round(self.checked, 1), "error": error}
-            self.last = out
+            self.last, self._last_at = out, self.clock()
             return out
 
     def check_due(self) -> bool:
@@ -152,15 +156,15 @@ class Updates:
         with self._lock:
             if not (s["hers"] or s["others"]):
                 r = subprocess.run([self.git, "merge", "--ff-only", "--quiet", self.upstream], cwd=str(self.project),
-                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             else:      # 她 apply 过自己的修复（本地提交）：合并，作者记成远黛这台电脑
                 r = subprocess.run([self.git, "-c", "user.name=远黛", "-c", "user.email=yuandai@localhost", "merge",
                                     "--no-edit", "--quiet", self.upstream], cwd=str(self.project),
-                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if r.returncode != 0:
                 text = (r.stderr or r.stdout or "").strip()
                 if os.path.exists(self.project / ".git" / "MERGE_HEAD"):
-                    subprocess.run([self.git, "merge", "--abort"], cwd=str(self.project), capture_output=True)
+                    subprocess.run([self.git, "merge", "--abort"], cwd=str(self.project), capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                     raise ValueError("她自己改过的地方和新版改到了同一处，合不上，已经撤回、什么都没动。"
                                      "可以在“她自己修程序”里撤回她那处改动再更新。")
                 if "overwritten" in text or "would be overwritten" in text:

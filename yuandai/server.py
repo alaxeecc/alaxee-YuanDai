@@ -3647,7 +3647,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.get("/api/updates")
     def updates_info():
-        return _updates().status(fetch=False)
+        return _updates().status(fetch=False, max_age=60)
 
     @app.post("/api/updates/check")
     def updates_check(request: Request):
@@ -4313,9 +4313,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             if sys.platform == "win32":
                 os.startfile(folder)  # type: ignore[attr-defined]  # noqa: S606
             elif sys.platform == "darwin":
-                subprocess.Popen(["open", str(folder)])  # noqa: S603,S607
+                subprocess.Popen(["open", str(folder)], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # noqa: S603,S607
             else:
-                subprocess.Popen(["xdg-open", str(folder)])  # noqa: S603,S607
+                subprocess.Popen(["xdg-open", str(folder)], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # noqa: S603,S607
         except Exception:  # noqa: BLE001 — 打不开就只告诉路径
             return {"ok": False, "path": str(folder)}
         return {"ok": True, "path": str(folder)}
@@ -4760,7 +4760,7 @@ def _listening_pid(port: int) -> int | None:
     try:
         if sys.platform == "win32":
             out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True,
-                                 timeout=10, errors="replace").stdout
+                                 timeout=10, errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
             for line in out.splitlines():
                 cols = line.split()
                 # 例：TCP  127.0.0.1:8765  0.0.0.0:0  LISTENING  12345（状态词可能被翻译，所以不比较它）
@@ -4770,12 +4770,12 @@ def _listening_pid(port: int) -> int | None:
             return None
         try:   # macOS 和大多数 Linux
             out = subprocess.run(["lsof", "-t", f"-iTCP:{port}", "-sTCP:LISTEN"], capture_output=True,
-                                 text=True, timeout=10).stdout.split()
+                                 text=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.split()
             if out and out[0].isdigit():
                 return int(out[0])
         except FileNotFoundError:
             pass
-        out = subprocess.run(["ss", "-ltnpH", f"sport = :{port}"], capture_output=True, text=True, timeout=10).stdout
+        out = subprocess.run(["ss", "-ltnpH", f"sport = :{port}"], capture_output=True, text=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
         m = re.search(r"pid=(\d+)", out)
         return int(m.group(1)) if m else None
     except Exception:  # noqa: BLE001
@@ -4786,7 +4786,7 @@ def _listening_pid(port: int) -> int | None:
 def _kill(pid: int) -> None:
     try:
         if sys.platform == "win32":
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=10)
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         else:
             os.kill(pid, 15)
     except Exception:  # noqa: BLE001
