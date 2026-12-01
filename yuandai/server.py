@@ -2025,6 +2025,7 @@ class VoiceIn(BaseModel):
     turn_wait: str = ""   # 空 = 不改（快 / 适中 / 耐心：他停多久才算说完）
     chat_voice: str = ""  # 空 = 不改（打字聊天时她用声音回的多少：偶尔 / 经常 / 每句）
     autoplay: bool | None = None   # 空 = 不改（她的语音条自动放）
+    wake: bool | None = None       # 空 = 不改（喊名字叫醒她）
     tts_quality: str = ""  # 空 = 不改（本机朗读念得多细：快 / 细 / 最细）
 
 
@@ -2042,6 +2043,7 @@ class VoiceOfferIn(BaseModel):
     type: str
     pc_id: str | None = None
     restart_pc: bool | None = None
+    first: str = ""       # 喊名字叫醒她时名字后面接着说的话：通话里的第一句（她直接回答，不先说“我在，你说”）
 
 
 class IceCandidateIn(BaseModel):
@@ -3067,11 +3069,50 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         info = vc.public_info(_voice_settings(), st.env_values(), _mask, _local_stt(), st.tts)
         info["active"] = bool(getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map)
         info["design"] = dict(design_job)
+        info["wake_why"] = _wake_why()
         return info
 
     @app.get("/api/voice")
     def voice_info():
         return {**_voice_info(), "note_why": st.voice_note_why()}
+
+    def _wake_why() -> str:
+        """喊名字叫醒她现在为什么不能用（空 = 能用）。只用本机识别：一直开着的麦克风不往云端传声音。"""
+        from . import local_stt
+        if not vc.installed()["installed"]:
+            return "语音组件还没装好"
+        if not local_stt.ready(st.settings.data_dir):
+            return "要用本机语音识别听名字（声音不出这台电脑），它还没准备好：在上面“语音识别”里选“本机识别”，等它下载好"
+        return ""
+
+    wake_lock = threading.Lock()
+
+    @app.post("/api/voice/wake")
+    async def voice_wake(request: Request):
+        """网页听到的一小段人声（16 kHz、16 位单声道 PCM，不到 5 秒）：是不是在叫她。认出的字不记、不存。"""
+        from . import local_stt
+        from .wake import MAX_BYTES, MIN_BYTES, find_name
+        pcm = await request.body()
+        if not _voice_settings().wake or _wake_why():
+            return {"wake": False, "off": True}
+        if getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map:
+            return {"wake": False}                     # 已经在通话了
+        if not (MIN_BYTES <= len(pcm) <= MAX_BYTES):
+            return {"wake": False}
+        if not wake_lock.acquire(blocking=False):
+            return {"wake": False, "busy": True}       # 上一段还没认完：这段不认了（只是叫名字，丢一段没关系）
+
+        def hear() -> str:
+            try:
+                return local_stt.transcribe_pcm(st.settings.data_dir, pcm)
+            finally:
+                wake_lock.release()
+        try:
+            text = await asyncio.to_thread(hear)
+        except Exception:  # noqa: BLE001 — 认不出来就当没叫
+            return {"wake": False}
+        got = find_name(text)
+        return {"wake": True, **got} if got else {"wake": False}
 
     @app.post("/api/voice/note-test")
     def voice_note_test():
@@ -3123,6 +3164,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         s.turn_wait = body.turn_wait if body.turn_wait in vc.TURN_WAITS else old.turn_wait
         s.chat_voice = body.chat_voice if body.chat_voice in vc.CHAT_VOICES else old.chat_voice
         s.autoplay = old.autoplay if body.autoplay is None else bool(body.autoplay)
+        s.wake = old.wake if body.wake is None else bool(body.wake)
         s.tts_quality = body.tts_quality if body.tts_quality in vc.lt.QUALITIES else old.tts_quality
         if s.stt not in {p["id"] for p in vc.STT_PROVIDERS}:
             raise HTTPException(400, f"不认识的语音识别服务：{s.stt}")
@@ -3467,7 +3509,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                     hub.on_voice_event(ev)
 
             task = asyncio.create_task(run_call(connection, r, brain, http_transport=voice_transport,
-                                                observer=observer, audio_observer=st.face.audio))
+                                                observer=observer, audio_observer=st.face.audio,
+                                                first=body.first.strip()[:200]))
             app.state.voice_tasks = getattr(app.state, "voice_tasks", set())
             app.state.voice_tasks.add(task)
             task.add_done_callback(app.state.voice_tasks.discard)

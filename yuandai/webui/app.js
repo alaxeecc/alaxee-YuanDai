@@ -2960,8 +2960,9 @@ function voiceSupportProblem() {
     "**如果 InPrivate 里也不能用**，在地址栏输入 `edge://policy` 按回车，把页面上列出的内容截图发给开发者。\n\n" + detail;
 }
 
-async function startVoice() {
+async function startVoice(first = "") {
   if (voice.on) return;
+  stopWake();                                       // 通话时麦克风给通话用
   if (!state || !state.configured) { toast("先选一个模型吧", true); showView("settings"); return; }
   let info;
   try { info = voiceInfo = await api("/api/voice"); } catch (e) { toast(e.message, true); return; }
@@ -3014,7 +3015,7 @@ async function startVoice() {
     };
     await pc.setLocalDescription(await pc.createOffer());
     await waitIceGathering(pc, 2000);
-    const answer = await api("/api/voice/offer", { sdp: pc.localDescription.sdp, type: pc.localDescription.type });
+    const answer = await api("/api/voice/offer", { sdp: pc.localDescription.sdp, type: pc.localDescription.type, first });
     if (voice.pc !== pc) return;            // 等待期间用户已经挂断
     await pc.setRemoteDescription({ sdp: answer.sdp, type: answer.type });
   } catch (e) {
@@ -3033,9 +3034,121 @@ function stopVoice(tellServer = true) {
   setVoiceUi(false);
   showHeard(null);
   if (tellServer) api("/api/voice/hangup", {}).catch(() => {});
+  setTimeout(syncWake, 1500);                       // 挂了电话：接着听名字（开着的话）
 }
 
 $("#voice-btn").addEventListener("click", () => (voice.on ? stopVoice() : startVoice()));
+
+// ---------- 喊名字叫醒她（wake.py）----------
+// 开着时网页一直听麦克风：音量明显高过环境声的一小段（0.3～5 秒）交给本机识别，认出是在叫她就开始通话。
+// 只认本机识别（声音不出这台电脑）。通话时不听（麦克风给通话用），挂了接着听。
+const WAKE = { frame: 1024, preroll: 5, endQuiet: 9, maxFrames: 78, minFrames: 5 };   // 16 kHz：一帧 64 毫秒
+const wake = { on: false, stream: null, ctx: null, node: null, floor: 0.01, frames: [], pre: [], talking: false,
+  quiet: 0, sending: false, unlocked: false };
+
+function wakeWanted() {
+  return !!(voiceInfo && voiceInfo.settings && voiceInfo.settings.wake && !voiceInfo.wake_why) && !voice.on;
+}
+
+function updateWakeHint() {
+  const h = $("#v-wake-hint");
+  if (!h || !voiceInfo) return;
+  const why = voiceInfo.wake_why;
+  h.textContent = !$("#v-wake").checked ? "" : why ? "现在还听不了：" + why + "。" :
+    wake.on ? (wake.ctx && wake.ctx.state === "running" ? "正在听，叫她的名字试试。" : "点一下页面任意地方后开始听（浏览器要求先有一次点击）。") : "";
+}
+
+async function wakeUnlock() {
+  wake.unlocked = true;
+  if (wake.ctx && wake.ctx.state === "suspended") { try { await wake.ctx.resume(); } catch (_) { /* ignore */ } }
+  updateWakeHint();
+}
+["pointerdown", "keydown"].forEach((t) => window.addEventListener(t, () => {
+  if (!wake.unlocked || (wake.ctx && wake.ctx.state === "suspended")) wakeUnlock();      // 有过一次点击：以后开的也能直接出声
+}, true));
+
+async function startWake() {
+  if (wake.on || !wakeWanted() || voiceSupportProblem()) return;
+  wake.on = true;
+  try {
+    wake.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch (e) {
+    wake.on = false;
+    const h = $("#v-wake-hint");
+    if (h) h.textContent = "没有拿到麦克风，听不了名字（" + e.name + "）。";
+    return;
+  }
+  if (!wake.on) { wake.stream.getTracks().forEach((t) => t.stop()); wake.stream = null; return; }   // 等麦克风时被关掉了
+  const ctx = wake.ctx = new AudioContext({ sampleRate: 16000 });
+  const src = ctx.createMediaStreamSource(wake.stream);
+  const node = wake.node = ctx.createScriptProcessor(WAKE.frame, 1, 1);
+  node.onaudioprocess = (e) => wakeFrame(new Float32Array(e.inputBuffer.getChannelData(0)));
+  src.connect(node);
+  node.connect(ctx.destination);                    // 不接到输出上 Chromium 不会调 onaudioprocess（输出是静音）
+  Object.assign(wake, { frames: [], pre: [], talking: false, quiet: 0 });
+  if (ctx.state === "suspended" && wake.unlocked) { try { await ctx.resume(); } catch (_) { /* ignore */ } }
+  updateWakeHint();
+}
+
+function stopWake() {
+  if (!wake.on) return;
+  wake.on = false;
+  if (wake.node) { try { wake.node.disconnect(); } catch (_) { /* ignore */ } }
+  if (wake.ctx) wake.ctx.close().catch(() => {});
+  if (wake.stream) wake.stream.getTracks().forEach((t) => t.stop());
+  Object.assign(wake, { stream: null, ctx: null, node: null, frames: [], pre: [], talking: false });
+  updateWakeHint();
+}
+
+function syncWake() { if (wakeWanted()) startWake(); else stopWake(); }
+
+function wakeFrame(f) {
+  if (!wake.on || voice.on) return;
+  let sum = 0;
+  for (let i = 0; i < f.length; i++) sum += f[i] * f[i];
+  const rms = Math.sqrt(sum / f.length);
+  if (!wake.talking) {
+    wake.floor = Math.max(0.002, wake.floor * 0.95 + Math.min(rms, wake.floor * 3) * 0.05);   // 环境声慢慢跟上
+    wake.pre.push(f);
+    if (wake.pre.length > WAKE.preroll) wake.pre.shift();
+    if (rms > Math.max(wake.floor * 3, 0.012)) {
+      Object.assign(wake, { talking: true, quiet: 0, frames: wake.pre.slice() });
+      wake.pre = [];
+    }
+    return;
+  }
+  wake.frames.push(f);
+  wake.quiet = rms < Math.max(wake.floor * 2, 0.008) ? wake.quiet + 1 : 0;
+  if (wake.frames.length > WAKE.maxFrames) {        // 说了很久：在跟别人说话、电视，等安静了再听
+    wake.frames = [];
+    if (wake.quiet >= WAKE.endQuiet) wake.talking = false;
+    return;
+  }
+  if (wake.quiet < WAKE.endQuiet) return;
+  const frames = wake.frames;
+  Object.assign(wake, { talking: false, frames: [], quiet: 0 });
+  if (frames.length - WAKE.endQuiet - WAKE.preroll >= WAKE.minFrames && !wake.sending) wakeSend(frames);
+}
+
+async function wakeSend(frames) {
+  const n = frames.reduce((a, f) => a + f.length, 0);
+  const pcm = new Int16Array(n);
+  let k = 0;
+  for (const f of frames) for (let i = 0; i < f.length; i++) pcm[k++] = Math.max(-32768, Math.min(32767, Math.round(f[i] * 32767)));
+  wake.sending = true;
+  try {
+    const r = await fetch("/api/voice/wake", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: pcm.buffer });
+    const got = r.ok ? await r.json() : null;
+    if (got && got.off) { voiceInfo = await api("/api/voice"); syncWake(); return; }
+    if (got && got.wake && wake.on && !voice.on) startVoice(got.rest || "");
+  } catch (_) { /* 网络抖一下：这段不认了 */ }
+  finally { wake.sending = false; }
+}
+
+setTimeout(async () => {                            // 打开页面一会儿后：开着“喊名字叫醒她”就开始听
+  if (!voiceInfo) { try { voiceInfo = await api("/api/voice"); } catch (_) { return; } }
+  syncWake();
+}, 3000);
 window.addEventListener("pagehide", () => { if (voice.on) navigator.sendBeacon("/api/voice/hangup"); });
 
 // ---------- 设置 → 语音对话 ----------
@@ -3073,6 +3186,8 @@ function renderVoiceForm() {
   fillSelect($("#v-chat-voice"), info.chat_voices || [], s.chat_voice);
   updateChatVoiceHint();
   $("#v-autoplay").checked = s.autoplay !== false;
+  $("#v-wake").checked = !!s.wake;
+  updateWakeHint();
   const nr = $("#v-note-result");
   if (!nr.dataset.busy) { nr.textContent = info.note_why ? "现在发不了语音条：" + info.note_why : ""; nr.className = "test-result " + (info.note_why ? "neg" : ""); }
   if (info.design_example) $("#vd-desc").placeholder = "例如：" + info.design_example;
@@ -3314,6 +3429,12 @@ $("#v-chat-voice").addEventListener("change", () => {
   saveChatVoice("好了：打字聊天时她“" + $("#v-chat-voice").selectedOptions[0].textContent + "”用声音回你（从下一句起）。");
 });
 $("#v-autoplay").addEventListener("change", () => saveChatVoice($("#v-autoplay").checked ? "好了：她的语音条会自动放。" : "好了：她的语音条点一下才放。"));
+$("#v-wake").addEventListener("change", async () => {
+  const on = $("#v-wake").checked;
+  if (on) await wakeUnlock();                       // 这次点击就是用户手势：声音处理可以马上开始
+  await saveChatVoice(on ? "好了：叫她的名字就能叫醒她。" : "好了：不再听名字了。");
+  syncWake();
+});
 $("#v-quality").addEventListener("change", () => {
   updateQualityHint();
   saveChatVoice("好了：她念得“" + $("#v-quality").selectedOptions[0].textContent + "”（从下一句起）。");
@@ -3919,6 +4040,7 @@ function settingsBody(over = {}) {
     stt: s.stt, stt_base_url: s.stt_base_url || "", stt_model: s.stt_model || "",
     tts: s.tts, tts_voice: s.tts_voice || "", tts_base_url: s.tts_base_url || "", tts_model: s.tts_model || "",
     turn_wait: $("#v-turn-wait").value, chat_voice: $("#v-chat-voice").value, autoplay: $("#v-autoplay").checked,
+    wake: $("#v-wake").checked,
     tts_quality: $("#v-quality").value || s.tts_quality || "",
     ...over,
   };

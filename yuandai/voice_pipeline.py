@@ -241,6 +241,32 @@ def heard_prefix(spoken: str, content: str) -> str:
     return content.strip()
 
 
+ECHO_MIN = 4   # 和开场白重复的开头至少这么多字才跳过（太短的“好的”“嗯”重复一下也自然）
+
+
+def unsaid_rest(said: str, text: str) -> str | None:
+    """她做事前已经说过 said（开场白），现在要说 text：text 开头和 said 一样的部分不再说一遍。
+    返回还要说的部分；text 整个都说过了返回 None（还没写完时：可能还在重复，先别说）。"""
+    a, b = _PUNCT.sub("", said or ""), _PUNCT.sub("", text or "")
+    if not a or not b:
+        return text
+    k = 0
+    while k < len(a) and k < len(b) and a[k] == b[k]:
+        k += 1
+    if k == len(b):
+        return None
+    if k < ECHO_MIN:
+        return text
+    j = 0
+    for i, ch in enumerate(text):                      # text 里第 k 个非标点字的位置
+        if _PUNCT.fullmatch(ch):
+            continue
+        if j == k:
+            return text[i:]
+        j += 1
+    return None
+
+
 class BrainBusy(Exception):
     """远黛正在回答打字聊天里的问题（同一时间只能做一件事）。"""
 
@@ -268,12 +294,14 @@ def friendly_http_error(what: str, e: Exception) -> str:
 
 # ---------------------------------------------------------------- 朗读前整理文字
 
+_DID = re.compile(r"〔(这一轮你|程序记录)[^〕]*(〕|$)")
 _EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200d]")
 
 
 def speakable(text: str) -> str:
     """把回答整理成适合朗读的文字：去掉 Markdown 符号、代码块、网址和表情。"""
     t = text or ""
+    t = _DID.sub("", t)                                          # 程序记的“〔程序记录：…〕”，她学着写了也不念
     t = re.sub(r"```.*?```", "（代码已经显示在屏幕上）", t, flags=re.S)
     t = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", t)                 # 图片
     t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)             # [文字](链接) → 文字
@@ -908,6 +936,8 @@ class YuanDaiBrain(FrameProcessor):
         if isinstance(frame, StartFrame):
             self._loop = asyncio.get_running_loop()
             self._wake = asyncio.Event()
+            if self._pending:
+                self._wake.set()                  # 开始前就交来的话（hear）
             self._worker_task = self.create_task(self._worker(), "yuandai-brain")
             await self.push_frame(frame, direction)
         elif isinstance(frame, (EndFrame, CancelFrame)):
@@ -939,6 +969,14 @@ class YuanDaiBrain(FrameProcessor):
             self._wake.set()
         else:
             await self.push_frame(frame, direction)
+
+    def hear(self, text: str) -> None:
+        """不是从麦克风听到、但算你说的一句话（喊名字叫醒她时名字后面那句）：和听到的一样交给她。"""
+        text = (text or "").strip()
+        if text:
+            self._pending.append(text)
+            if self._wake is not None:
+                self._wake.set()
 
     async def _shutdown(self):
         if self._worker_task is not None:
@@ -1006,9 +1044,17 @@ class YuanDaiBrain(FrameProcessor):
             if raw[:upto].count("```") % 2:
                 return                                   # 代码块还没写完
         spoken = speakable(raw[:upto])
-        piece = spoken[len(seg["pushed"]):]
         if len(spoken) <= len(seg["pushed"]):
             return
+        piece = spoken[len(seg["pushed"]):]
+        if seg.get("echo", True) and rs.get("said_text"):
+            # 做完事写的回答，开头把做事前说过的那段又写了一遍：说过的不再说（12-01：一句话念了两遍）
+            rest = unsaid_rest(rs["said_text"], spoken)
+            if rest is None:
+                seg["pushed"] = spoken
+                return
+            seg["echo"] = False
+            piece = rest                                  # 前面重复的都没说：从不一样的地方说起
         seg["pushed"] = spoken
         if self._speaking is not None and self._speaking.get("seg") is seg:
             self._speaking["text"] = spoken
@@ -1023,6 +1069,8 @@ class YuanDaiBrain(FrameProcessor):
             return
         seg["final"] = bool(ev.get("final"))
         await self._push_sentences(rs, seg, final=True)
+        if not seg["final"]:
+            rs["said_text"] = rs.get("said_text", "") + seg["pushed"]     # 开场白：后面的回答再写一遍时不重复说
         if not (rs["cut"] or seg["cut"]):
             await self.push_frame(LLMFullResponseEndFrame())
             rs["said"] = True              # 开场白已经说了，做事时不用再说“稍等”
@@ -1127,6 +1175,8 @@ class YuanDaiBrain(FrameProcessor):
                 continue
             if final is not None:
                 continue
+            if spoken and rs.get("said_text"):
+                spoken = unsaid_rest(rs["said_text"], spoken) or ""      # 开场白里说过的不再说一遍
             if spoken and self._pending:
                 # 她刚做完你就又说话了（没来得及停下）：这段先不说，记成“还没说出来”，接着听你的
                 self._cut = {"text": spoken, "heard": "", "at": loop.time(), "run": None}
@@ -1366,9 +1416,10 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
 async def run_call(connection, resolved: dict, brain: Brain,
                    http_transport: httpx.AsyncBaseTransport | None = None,
                    observer: Callable[[dict], None] | None = None,
-                   audio_observer: Callable[[bytes, int], None] | None = None) -> None:
+                   audio_observer: Callable[[bytes, int], None] | None = None, first: str = "") -> None:
     """一次语音通话：从浏览器连上到挂断。observer：每个事件也告诉它（屏幕小世界据此让她走近、动嘴）；
-    audio_observer：播放出去的每一段声音（UE5 的脸据此对口型）。"""
+    audio_observer：播放出去的每一段声音（UE5 的脸据此对口型）；
+    first：喊名字叫醒她时名字后面接着说的话（wake.py）——当成你说的第一句，她直接回答。"""
     from pipecat.transports.base_transport import TransportParams
     from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
@@ -1389,6 +1440,7 @@ async def run_call(connection, resolved: dict, brain: Brain,
                                audio_in_sample_rate=IN_RATE, audio_out_sample_rate=OUT_RATE))
     pipeline = build_pipeline(transport, resolved, brain, notify, http_transport=http_transport,
                               audio_observer=audio_observer)
+    yd = next(p for p in pipeline.processors if isinstance(p, YuanDaiBrain)) if first else None
     worker = PipelineWorker(
         pipeline,
         params=PipelineParams(audio_in_sample_rate=IN_RATE, audio_out_sample_rate=OUT_RATE),
@@ -1399,7 +1451,10 @@ async def run_call(connection, resolved: dict, brain: Brain,
     @transport.event_handler("on_client_connected")
     async def _connected(_transport, _client):
         notify({"type": "voice_state", "state": "listening"})
-        await worker.queue_frames([TTSSpeakFrame(GREETING)])
+        if yd is not None:
+            yd.hear(first)                    # 叫她时已经说了要干什么：不先说“我在，你说”，直接回答
+        else:
+            await worker.queue_frames([TTSSpeakFrame(GREETING)])
 
     @transport.event_handler("on_client_disconnected")
     async def _disconnected(_transport, _client):

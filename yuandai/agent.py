@@ -71,7 +71,8 @@ SYSTEM_PROMPT = """你是远黛（Yuandai）。
   真得以后做的（等到某个时间、等后台命令跑完、一次做不完的大活），“明早给你补齐”“装好了我接着试”这种话先用 promise_later
   安排好（到时候你会真的接着做、做完发给他），说的时间和定的一致；安排不了就照实说（“你回头问我一声，我接着弄”）。
   也别说你“正在”做着什么、“这就去查”，除非这一轮真在做，或者真有在后台跑着的命令或项目。
-- 对话里你说过的每句话后面，有程序记下的那一轮你实际做过的事（“〔这一轮你实际做的：…〕”“〔这一轮你没用工具〕”，他看不到，你也不用写）。
+- 他每句话开头可能有一条程序附的记录，写着你上一句回答那一轮实际做过的事（“〔程序记录：你上一句回答前实际做的：…〕”“〔程序记录：你上一句回答前没用工具〕”，
+  他看不到，这是程序写的，你说话时不要写也不要念）。
   你做过什么、查没查过、在做什么，以这些记录为准：记录里没有的就是没做过，别顺着自己说过的话往下编。
 - 用中文，除非他用别的语言。
 
@@ -267,6 +268,23 @@ class SpokenStream:
                     continue
                 if "<think>".startswith(low) and not final:
                     return                          # 可能是还没传完的 <think>
+            d = self.buf.find("〔")
+            if d >= 0:
+                # 她学着写的“〔程序记录：…〕”（那是程序记的）：不念、不显示。写了一半的先等着
+                head = self.buf[d:d + 5]
+                if any(h.startswith(head) or head.startswith(h) for h in _DID_HEADS):
+                    if len(head) < 5 and not final:
+                        self._out(self.buf[:d])
+                        self.buf = self.buf[d:]
+                        return
+                    if any(head.startswith(h) for h in _DID_HEADS):
+                        self._out(self.buf[:d].rstrip())
+                        e = self.buf.find("〕", d)
+                        if e < 0:
+                            self.buf = "" if final else self.buf[d:]
+                            return
+                        self.buf = self.buf[e + 1:]
+                        continue
             k = min((i for i in (self.buf.find(o) for o in STAGE_OPENERS) if i >= 0), default=-1)
             if k < 0:
                 self._out(self.buf)
@@ -871,6 +889,7 @@ class Agent:
         background = fresh_background(as_him(background), seen_context(recent)) if background else ""
         self._turn_context = background
         said = f"{spoken}\n\n{BACKGROUND_HEAD}\n{background}" if background else spoken
+        said = did_carry(recent) + said               # 她上一句那一轮实际做了什么（下一句时 plain_context 放在同一个位置）
         messages = [{"role": "system", "content": self.system_prompt(voice=voice, query=user_input, dynamic=False)}] \
             + context + [{"role": "user", "content": said}]
 
@@ -1473,6 +1492,9 @@ class Agent:
             if tool_calls:
                 # 有工具调用：先记录模型本轮的话（思考/计划），再逐个执行工具。
                 # 发回模型时必须是接口要求的标准格式（type=function、参数为 JSON 字符串）。
+                if content and strip_did(content) != content:
+                    # 她学着写的“〔程序记录…〕”：那是程序记的，不留在对话里（不然下一步她接着学）
+                    content = resp["content"] = strip_did(content)
                 messages.append(to_wire_message(resp))
                 run.checkpoint(messages)
                 content = split_gesture(split_media(content or "")[0])[0]
@@ -1700,8 +1722,11 @@ def _minutes(seconds: float) -> str:
 # 只能顺着话头编（“你一问我这就爬起来继续查”）。现在每句她说的话后面跟着程序记的那一轮实际做过的事（他看不到），
 # 关于自己做过什么、在做什么，她看记录说，不用靠一条条“不许这么说”的规则去拦。
 
-DID_HEAD = "〔这一轮你实际做的："
-_DID_RE = re.compile(r"\s*〔这一轮你(实际做的|没用工具)[^〕]{0,400}〕")
+DID_HEAD = "〔程序记录：你上一句回答前实际做的："
+DID_NONE = "〔程序记录：你上一句回答前没用工具〕"
+_DID_HEADS = ("〔这一轮你", "〔程序记录")
+# 旧写法（12-02 起放在她自己那句话后面，她跟着学、在语音里念出来）和新写法都认；她学着写出来的都去掉
+_DID_RE = re.compile(r"\s*〔(这一轮你(实际做的|没用工具)|程序记录：你上一句回答前)[^〕]{0,400}〕\s*")
 _DID_SKIP = {"update_plan"}
 _DID_ARG = ("query", "url", "path", "command", "what", "name", "content")
 
@@ -1730,31 +1755,60 @@ def did_list(messages: list[dict], most: int = 6) -> list[str]:
 
 
 def did_note(did: list[str]) -> str:
-    return (DID_HEAD + "、".join(did) + "〕") if did else "〔这一轮你没用工具〕"
+    return (DID_HEAD + "、".join(did) + "〕") if did else DID_NONE
 
 
 def strip_did(text: str) -> str:
-    return _DID_RE.sub("", text or "").strip() if "〔这一轮你" in (text or "") else (text or "")
+    t = text or ""
+    if "〔这一轮你" not in t and "〔程序记录" not in t:
+        return t
+    return _DID_RE.sub("\n", t).strip()
+
+
+def _did_carry(history: list[dict]):
+    """对话记录 → (每条要发的话, 前面带的记录)。
+    她那句话那一轮实际做了什么，放在他下一句话的开头（程序附的，和“此刻的背景”一样是给她看的说明）。
+    以前放在她自己那句话后面：她把那当成自己说话的样子，学着写，语音里就念出来了（12-01）。"""
+    carry = ""
+    for m in history:
+        if m.get("failed") or m.get("error"):      # 没做成的那一轮：只给人看
+            continue
+        note = ""
+        if m["role"] == "user" and carry:
+            note, carry = carry, ""
+        yield m, note
+        if m["role"] == "assistant" and "did" in m:
+            carry = did_note(m["did"])
+
+
+def did_carry(history: list[dict]) -> str:
+    """最后一句是她说的、后面还没有他的话：这一轮要发的那句话开头带上的记录（plain_context 放不进去的那条）。"""
+    carry = ""
+    for m, _note in _did_carry(history):
+        if m["role"] == "user":
+            carry = ""
+        elif "did" in m:
+            carry = did_note(m["did"])
+    return carry + "\n" if carry else ""
 
 
 def plain_context(history: list[dict], with_context: bool = False) -> list[dict]:
     """对话记录 → 发给模型的上下文：只留 role/content（她主动说的话带着 proactive 等附加信息，不发给接口）；
     她主动说的话会让两条 assistant 挨在一起，有的接口不接受，合成一条。他发过的图：看到的跟着那句话（vision.seen_block）。
-    with_context：他的话当时附的“此刻的背景”也跟着（聊天时用：发给模型的样子和当时一模一样，缓存接得上）。"""
+    with_context：他的话当时附的“此刻的背景”也跟着（聊天时用：发给模型的样子和当时一模一样，缓存接得上）。
+    她每一轮实际做了什么：放在他下一句话的开头（_did_carry）；最后一条的放进这一轮要发的话里（did_carry）。"""
     from .documents import attach_block
     from .expressive import context_marks
     from .vision import seen_block
     out: list[dict] = []
-    for m in history:
-        if m.get("failed") or m.get("error"):      # 没做成的那一轮：只给人看
-            continue
+    for m, note in _did_carry(history):
         content = context_marks(m["content"], m.get("media")) + (VOICE_TAG if m.get("voice") and m["role"] == "user" else "") \
             + ("\n\n" + seen_block(m["images"]) if m.get("images") else "") \
             + ("\n\n" + attach_block(m["files"], full=False) if m.get("files") else "")
         if with_context and m.get("context") and m["role"] == "user":
             content += f"\n\n{BACKGROUND_HEAD}\n{m['context']}"
-        if m["role"] == "assistant" and "did" in m:
-            content += "\n\n" + did_note(m["did"])
+        if note:
+            content = note + "\n" + content
         if out and out[-1]["role"] == m["role"]:
             out[-1]["content"] += "\n\n" + content
         else:
