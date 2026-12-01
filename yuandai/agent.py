@@ -880,7 +880,8 @@ class Agent:
         self.tools.opened = set()                     # 工具多的外部服务：每个任务要用时再打开
         self._escalated = False
         self.speak_while_writing = voice
-        run.event("task.started", actor="user", goal=user_input, model=self.settings.model,
+        from .updates import running as _version
+        run.event("task.started", actor="user", goal=user_input, model=self.settings.model, version=_version(),
                   memories=[m.id for m in related], context_turns=len(context) // 2)
         run.checkpoint(messages)
         emit(StepRecord("task", {"task_id": run.task_id, "resumed": False}))

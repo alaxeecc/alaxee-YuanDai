@@ -2734,6 +2734,54 @@ async function checkStale() {
 }
 window.addEventListener("focus", checkStale);
 
+// 开发者改好的新版本（updates.py）：后台隔几个小时 git fetch 一次；有新的在顶上说一声，他点了才更新
+let updateDismissed = "";
+async function postYd(path) {
+  const r = await fetch(path, { method: "POST", headers: { "X-Yuandai": "1" } });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : `请求失败（${r.status}）`);
+  return d;
+}
+function renderUpdates(r) {
+  const st = $("#update-state");
+  if (!r.ok) { st.textContent = r.why || ""; $("#update-banner").hidden = true; return; }
+  const when = r.checked ? `（${new Date(r.checked * 1000).toLocaleString()} 查过）` : "（这次打开还没查过）";
+  st.textContent = `现在是 ${r.version}` + (r.behind ? `，有新版本：${r.behind} 个改进` : "，没有更新的版本") + when
+    + (r.hers ? `；她自己改过、你同意了的 ${r.hers} 处更新时会保留` : "") + (r.error ? `。${r.error}` : "");
+  const key = r.news && r.news.length ? r.news[0].sha : "";
+  const show = r.behind > 0 && key !== updateDismissed;
+  $("#update-banner").hidden = !show;
+  if (show) {
+    $("#update-title").textContent = `远黛有新版本：${r.behind} 个改进`;
+    $("#update-news").textContent = r.news.slice(0, 5).map((n) => n.title).join("；") + (r.news.length > 5 ? "……" : "");
+  }
+}
+async function checkUpdates(fetchNew = false) {
+  try { renderUpdates(fetchNew ? await postYd("/api/updates/check") : await api("/api/updates")); }
+  catch (e) { if (fetchNew) toast(e.message, true); }
+}
+window.addEventListener("focus", () => checkUpdates());
+$("#update-close").addEventListener("click", async () => {
+  try { const r = await api("/api/updates"); updateDismissed = r.news && r.news.length ? r.news[0].sha : ""; } catch (_) { /* */ }
+  $("#update-banner").hidden = true;
+});
+$("#update-check").addEventListener("click", async () => {
+  const btn = $("#update-check");
+  btn.disabled = true; btn.textContent = "正在检查…";
+  try { await checkUpdates(true); } finally { btn.disabled = false; btn.textContent = "检查更新"; }
+});
+$("#update-apply").addEventListener("click", async () => {
+  const btn = $("#update-apply");
+  btn.disabled = true; btn.textContent = "正在更新…";
+  try {
+    const r = await postYd("/api/updates/apply");
+    toast(r.message || "更新好了");
+    $("#update-banner").hidden = true;
+    staleDismissed = false; checkStale();          // 程序文件变了：顶上会出“立即重启”
+    checkUpdates();
+  } catch (e) { toast(e.message, true); } finally { btn.disabled = false; btn.textContent = "更新"; }
+});
+
 $("#stale-close").addEventListener("click", () => { staleDismissed = true; $("#stale-banner").hidden = true; });
 
 $("#stale-restart").addEventListener("click", async () => {
@@ -4271,6 +4319,7 @@ setInterval(() => { if (document.visibilityState === "visible" && !running) load
     try { await fn(); return true; } catch (e) { console.error(what, e); toast(`${what}没加载出来：${e.message}`, true); return false; }
   };
   checkStale();
+  checkUpdates();
   const ok = await step("远黛的状态", loadState);
   loadPresence(); loadTaskBadge(); loadPlatforms();
   step("以前的对话列表", loadChats);

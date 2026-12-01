@@ -87,6 +87,7 @@ async function run(viewport, label, full) {
     await page.goto(BASE, { waitUntil: "networkidle0" });
     await sleep(500);
     expect(!(await visible("#stale-banner")), "不应显示“版本过期”提示");
+    expect(!(await visible("#update-banner")), "不应显示“有新版本”");
     for (const v of ["chat", "tasks", "memory", "settings"]) {
       expect(await visible(`.nav[data-view="${v}"]`), `左侧导航缺少 ${v}`);
       const t = await text(`.nav[data-view="${v}"]`);
@@ -606,6 +607,9 @@ async function run(viewport, label, full) {
       expect(card.includes("修好了，等你同意") && card.includes("原因：加法写成了减法") && card.includes("改了 2 个文件"),
         "改动建议显示不全：" + card.slice(0, 300));
       expect(card.includes("现在修不了") && card.includes("不是 git 仓库"), "复制出来的程序不是 git 仓库，应该说修不了");
+      // 程序版本（updates.py）：复制出来的程序不是 git 仓库，照实说没法自动更新；顶上不出“有新版本”
+      await waitFor(async () => (await text("#update-state")).includes("没法自动更新"), 5000, "程序版本没说清楚：" + (await text("#update-card")).slice(0, 200));
+      expect(!(await visible("#update-banner")), "不是 git 仓库却提示有新版本");
       const buttons = () => page.$$eval("#repair-list button", (bs) => bs.map((b) => b.textContent));
       const press = (label) => page.evaluate((l) => [...document.querySelectorAll("#repair-list button")].find((b) => b.textContent === l).click(), label);
       const have = await buttons();
