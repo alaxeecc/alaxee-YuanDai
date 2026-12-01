@@ -157,6 +157,7 @@ def test_unfinished_steps_get_one_reminder(settings):
     reminder = llm.calls[2][-1]
     assert reminder["role"] == "user" and "【计划里还有没做完的步骤】" in reminder["content"]
     assert "[待做] 写 plan.md" in reminder["content"] and "读 todo" not in reminder["content"]
+    assert reminder["content"].startswith("（这条不是他发的") and "替换掉它" in reminder["content"]
     assert llm.calls[2][-2] == {"role": "assistant", "content": "做完了"}
     assert [s.data["content"] for s in steps if s.kind == "thought"] == ["做完了"]
     assert "plan.unfinished" in [e["type"] for e in agent.tasks.events(r.task_id)]

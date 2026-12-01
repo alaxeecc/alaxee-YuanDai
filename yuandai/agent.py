@@ -375,6 +375,18 @@ SCHEDULED_NOTE = """
   新回答里还这样打算的，要说到（时间一致）；不打算了的，用 cancel_later / cancel_reminder 按编号取消。"""
 
 
+# 回答说完、程序又让她接着做（答应了以后的事没安排、计划没做完）：那版回答只进了“思考”，他看不到。
+# 12-01 14:13：她先答了“方案能不能走通”的判断，答应的事被拦下后去开登录页，最后的回答只剩二维码，判断没了——
+# 检查员这才判她“没回答能不能走通”。
+ASIDE_HEAD = "（这条不是他发的，是远黛程序给你的提示，他看不到。）"
+ASIDE_TAIL = ("刚才那版回答他还没看到：你最后给的回答会替换掉它，是他唯一看到的。那版里他要的（给他的判断和理由、图片、二维码、"
+              "要他做的事）照样写进最后的回答；直接对他说，别回应这条提示。")
+
+
+def aside(prompt: str) -> str:
+    return f"{ASIDE_HEAD}\n{prompt}\n{ASIDE_TAIL}"
+
+
 def scheduled_note(messages: list[dict]) -> str:
     """这个任务里用 promise_later / set_reminder 定下、还挂着的事（工具结果“答应好了 [l8]：…”“定好了 [r3]：…”）。"""
     items, cancelled = [], set()
@@ -427,7 +439,7 @@ SYSTEM_PROMPT, WORKFLOW_BASIC, WORKFLOW_PLANNING, DYNAMIC_NOTE, REPAIR_PROMPT, I
     CUT_NOTE_NOTHING, VOICE_HINT, ADDED_NOTE = (as_him(x) for x in (SYSTEM_PROMPT, WORKFLOW_BASIC, WORKFLOW_PLANNING, DYNAMIC_NOTE,
                                                         REPAIR_PROMPT, INTERJECTION_NOTE, CUT_NOTE, CUT_NOTE_NOTHING, VOICE_HINT,
                                                         ADDED_NOTE))
-SCHEDULED_NOTE = as_him(SCHEDULED_NOTE)
+SCHEDULED_NOTE, ASIDE_TAIL = as_him(SCHEDULED_NOTE), as_him(ASIDE_TAIL)
 BACKGROUND_HEAD = as_him(BACKGROUND_HEAD)
 
 
@@ -1502,7 +1514,7 @@ class Agent:
             if found:
                 self._watch.promise_asked = True
                 emit(StepRecord("thought", {"content": answer}))
-                messages.append({"role": "user", "content": guard_prompt(found["ahead"])})
+                messages.append({"role": "user", "content": aside(guard_prompt(found["ahead"]))})
                 run.event("answer.promise_check", phrases=found["ahead"])
                 run.checkpoint(messages)
                 continue
@@ -1512,7 +1524,7 @@ class Agent:
                 self._watch.unfinished_asked = True
                 if answer:
                     emit(StepRecord("thought", {"content": answer}))
-                messages.append({"role": "user", "content": unfinished_prompt(self._plan)})
+                messages.append({"role": "user", "content": aside(unfinished_prompt(self._plan))})
                 run.event("plan.unfinished", steps=[s["text"] for s in self._plan.open_steps()])
                 run.checkpoint(messages)
                 continue

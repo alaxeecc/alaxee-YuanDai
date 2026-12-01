@@ -149,6 +149,8 @@ def test_unbacked_promise_gets_one_check_then_she_arranges_it(settings):
     check = llm.calls[1][-1]
     assert check["role"] == "user" and "【你这句回答里答应了以后的事】" in check["content"]
     assert "有眉目了再回来找你" in check["content"] and "promise_later" in check["content"]
+    # 12-01：那版回答他看不到（只进了思考），最后的回答会替换它——判断、二维码要照样写进去；也不是他说的
+    assert check["content"].startswith("（这条不是他发的") and "替换掉它" in check["content"] and "二维码" in check["content"]
     assert [s.data["content"] for s in steps if s.kind == "thought"] == ["好呀，你先忙你的，我这边有眉目了再回来找你。"]
     assert agent.later.pending()[0]["what"].startswith("把能做的赚钱方向")
     assert "answer.promise_check" in [e["type"] for e in agent.tasks.events(r.task_id)]
