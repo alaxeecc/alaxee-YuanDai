@@ -239,6 +239,8 @@ class AppState:
         self.venturing = False                   # 正在做她自己的项目（ventures）
         self._venture_checked = 0.0
         self.venture_last: dict = {}
+        self.flipwatching = False                # 程序自己在读盯着的价（flips.py，不用模型；用浏览器）
+        self._flipwatch_checked = 0.0
         self.latering = False                    # 正在接着做答应他的事（later.py）
         self.later_llm_factory = None            # 测试：接着做事用的假模型
         self.later_last: dict = {}
@@ -835,7 +837,8 @@ class AppState:
     def mind_once(self) -> dict:
         return {"life": self.think_once(), "share": self.share_once(), "review": self.review_once(),
                 "jobs": self.jobs_once(), "core": self.core_once(), "reminders": self.reminders_once(),
-                "later": self.later_once(), "ventures": self.ventures_once(), "repair": self.repair_once(),
+                "later": self.later_once(), "ventures": self.ventures_once(), "flipwatch": self.flipwatch_once(),
+                "repair": self.repair_once(),
                 "updates": self.updates_once()}
 
     def updates_once(self) -> dict:
@@ -962,7 +965,7 @@ class AppState:
         from . import ventures as vt
         store = getattr(self.agent, "ventures", None) if self.agent is not None else None
         if store is None or self.busy or self.venturing or self.latering or self.reviewing or self.sorting_core or self.reminding \
-                or self.sharing or (self.evolver is not None and self.evolver.running) \
+                or self.sharing or self.flipwatching or (self.evolver is not None and self.evolver.running) \
                 or self.eval_status.get("running") or self.improve_status.get("running"):
             return {"outcome": "idle"}
         if not force and (self.idle_for() < vt.IDLE_BEFORE or time.time() - self._venture_checked < 60):
@@ -971,6 +974,7 @@ class AppState:
         v = store.due()
         if v is None:
             return {"outcome": "idle"}
+        self._flip_reader(store)                # 她做项目时加“自动看价”要先试读一次
         self.venturing = True
 
         def run() -> None:
@@ -989,6 +993,51 @@ class AppState:
         threading.Thread(target=run, daemon=True, name="venture").start()
         return {"outcome": "started", "venture": v["id"]}
 
+    def _flip_reader(self, store) -> None:
+        """倒卖账本自动看价用的读取器：page 用他装的“自己用浏览器”（Playwright，带着浏览器里登录好的账号），json 直接请求。"""
+        from . import flips as fl
+        from .net import NET
+        mcp = getattr(self.extensions, "mcp", None) if self.extensions is not None else None
+        browser = next((name for name, st in (getattr(mcp, "servers", None) or {}).items()
+                        if "playwright" in json.dumps(getattr(st, "spec", {}) or {}).lower()), "browser")
+        get = lambda url: NET.get(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},  # noqa: E731
+                                  timeout=20, follow_redirects=True)
+        store.flips.reader = fl.make_reader(mcp.call if mcp is not None else None, get, browser)
+
+    def flipwatch_once(self, force: bool = False, wait: bool = False) -> dict:
+        """盯着的价到点了：程序自己读（不用模型、不花钱）。会用到浏览器，所以和她做项目、接着做事一样，
+        等他歇着、浏览器没人用的时候才读；他一开口剩下的下次再读。"""
+        store = getattr(self.agent, "ventures", None) if self.agent is not None else None
+        if store is None or self.busy or self.flipwatching or self.venturing or self.latering or self.repairing:
+            return {"outcome": "idle"}
+        from . import ventures as vt
+        if not force and (self.idle_for() < vt.IDLE_BEFORE or time.time() - self._flipwatch_checked < 60):
+            return {"outcome": "idle"}
+        self._flipwatch_checked = time.time()
+        due = store.flips.watch_due([v["id"] for v in store.all() if v.get("status") in vt.ACTIVE])
+        if not due:
+            return {"outcome": "idle"}
+        self._flip_reader(store)
+        self.flipwatching = True
+        result = {"read": 0, "failed": 0}
+
+        def run() -> None:
+            try:
+                for vid, wid in due:
+                    if self.busy:
+                        break
+                    result["read" if store.flips.watch_run(vid, wid) else "failed"] += 1
+            except Exception:  # noqa: BLE001 — 读不到下次再读
+                import traceback
+                traceback.print_exc()
+            finally:
+                self.flipwatching = False
+        if wait:
+            run()
+            return {"outcome": "done", **result}
+        threading.Thread(target=run, daemon=True, name="flipwatch").start()
+        return {"outcome": "started", "due": len(due)}
+
     def later_once(self, force: bool = False, wait: bool = False) -> dict:
         """答应他以后接着做的事（later.py）：到时候了、他也歇了一会儿（别的后台的事没在用模型），带着最近的聊天真的接着做，
         做完主动发给他。他一开口就停，过一会儿接着做。force：不管他歇了多久；wait：在当前线程里做完（测试用）。"""
@@ -996,7 +1045,7 @@ class AppState:
         from .ventures import quiet_until
         store = getattr(self.agent, "later", None) if self.agent is not None else None
         if store is None or self.busy or self.latering or self.venturing or self.reviewing or self.reminding \
-                or self.sharing or (self.evolver is not None and self.evolver.running) \
+                or self.sharing or self.flipwatching or (self.evolver is not None and self.evolver.running) \
                 or self.eval_status.get("running") or self.improve_status.get("running"):
             return {"outcome": "idle"}
         idle = self.idle_for()
