@@ -1937,3 +1937,15 @@ PLAN 的衡量办法（真实收入、模型花费、他的时间）原来散在
 - 看图：她截了整个桌面（3280x3040）送 look_at_image，135 秒超时。`vision.shrink`：超过 240 万像素的先按比例缩小（Pillow，没有就原样）；
   窄长的小截图（2560x140 标签栏）不动——那张也用了 107 秒，慢在看图模型本身，缩不了。
 测试：`test_letting_go_of_his_edge_closes_her_tab_group`、`test_big_screenshots_are_shrunk_before_looking`。
+
+## 2026-12-04 · 退一步看：别编“步数预算”，还有路就换办法
+
+他（任务 t20261202-024941-3eb34b）：“我的仓库，还有那个 Cloudflare，你帮我梳理一下有没有问题，先别改。”她去翻了本机
+C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，不要看本地，本地是我电脑上运行项目用的”）。做到第 20 步退一步看，
+判断模型写“22 步预算已满”——根本没有这个预算（max_steps 默认不限）——明知“剩下的 Actions 还能查”也判了停下汇报，程序就把任务停了。
+那次判断用的是 deepseek-v4.1-flash-1017-free（复杂任务模型连不上时按顺序换的；12-01 以来 15 次退一步看有 10 次是它）。
+- `stepback.PROMPT`：写明步数只是记录、没有上限；停下汇报只用在做完了 / 只剩他能做的（登录、验证码、付钱、他给的权限或密钥）/ 真没路；
+  他点名的还没查、手上有现成工具能查 → 换办法，写清用哪个工具；她查的对象和他说的不一样（他说 GitHub、她翻本机）也是换办法；
+  `|| echo …` 打出来的字不是真结果（那次 public/index.html 根本不存在，fc 出错，echo 了 DIFFERENT，被当成“两份内容不同”）。
+- 把她手上的外部工具组（`tools.lazy_groups`，比如 browser、github、windows）也给它看，它才知道还有哪条现成的路。
+测试：`test_judge_is_told_there_is_no_step_budget_and_what_tools_she_has`。

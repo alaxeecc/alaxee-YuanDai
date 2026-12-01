@@ -1226,7 +1226,11 @@ class Agent:
             return
         who = label_of(thinker) or "更强的模型"
         plan = self._plan.render() if self.planning and not self._plan.empty() else ""
-        prompt = back.prompt(goal, plan)
+        try:                            # 外部服务的工具组：让它知道还有哪些现成的路（12-02 它不知道有 github，叫她停下）
+            tools = "、".join(sorted(self.tools.lazy_groups()))
+        except Exception:  # noqa: BLE001
+            tools = ""
+        prompt = back.prompt(goal, plan, tools)
         emit(StepRecord("model", {"text": f"做了一段了，请 {who} 退一步看看还该不该这么做", "model": who, "kind": "stepback"}))
         try:
             how, text = wait_for(lambda: as_purpose(getattr(self, "purpose", "") or "退一步看",
