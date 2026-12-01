@@ -404,6 +404,18 @@ def upload_note(roots: list[Path]) -> str:
             f"再调用这个工具；paths 写完整路径。能传的文件在这些文件夹里：{where}（程序会替你交给浏览器；不在里面的先复制进去）。")
 
 
+# 浏览器几个工具的说明后面加的用法（page_digest.py：先读页面结构，截图最后才用）
+BROWSER_NOTES = {
+    "browser_navigate": "\n结果后面附“页面要点”（弹窗、标题、输入框、按钮、链接，都带 ref）：直接拿 ref 去点、去填，不用再快照或截图。"
+                        "去过的网站会附“站点经验”。",
+    "browser_snapshot": "\n一般不用调：每次动作后的结果里已经附了页面要点。要看某一块的全部内容时用 target 写那块的 ref；"
+                        "整页太长时程序只给要点、全文存文件。",
+    "browser_take_screenshot": "\n截图 + look_at_image 又慢（10 秒以上）又另花看图的钱。看页面上有什么字、有没有登录、按钮在哪，"
+                               "先看结果里的页面要点或用 browser_find；只在要看图片本身、验证码、版面排得对不对时才截图。",
+    "browser_find": "\n找页面上的字（比如“退出登录”“余额”）最省：比截图看图快得多。",
+}
+
+
 def clean_schema(schema: Any) -> dict:
     """MCP 的输入格式基本就是 JSON Schema；去掉部分模型服务不接受的字段。"""
     if not isinstance(schema, dict):
@@ -436,6 +448,10 @@ class McpManager:
         self.recent: dict[str, collections.deque] = {}
         self._env: dict[str, str] = {}
         self._watch: asyncio.Future | None = None
+        # 她操作网页的本事（page_digest.py）：浏览器结果附页面要点、收短大快照；站点经验记在 数据目录/sites.json
+        from .site_notes import SiteNotes
+        self.sites = SiteNotes(log_dir.parent / "sites.json")
+        self._pages: dict[str, Any] = {}
 
     # ---------- 生命周期 ----------
     def start(self) -> None:
@@ -521,6 +537,8 @@ class McpManager:
                 desc = (t.description or t.title or t.name).strip()
                 if t.name == "browser_file_upload" and not server.spec.get("url"):
                     desc += upload_note(self.roots_for(None))
+                if self._is_browser(server):
+                    desc += BROWSER_NOTES.get(t.name, "")
                 out.append(Tool(
                     name=name,
                     description=f"[MCP 服务 {server.name}] {desc}"[:1024],
@@ -530,8 +548,35 @@ class McpManager:
                     read_only=bool(getattr(t.annotations, "read_only_hint", False)),
                     group=server.name,
                 ))
+        for server in self.servers.values():       # 浏览器服务多一个“记站点经验”（她自己的记录，不碰网页）
+            if server.status == "connected" and self._is_browser(server):
+                name = _NAME_OK.sub("_", f"{server.name}__site_note")[:64]
+                if name not in names:
+                    out.append(Tool(
+                        name=name,
+                        description=("记一句这个网站的经验：怎么登录、按钮/入口在哪、哪个网址直接到后台、要什么条件、哪一步会卡。"
+                                     "下次打开这个网站，浏览器结果里会先给你看，少绕路。一句话 150 字以内；"
+                                     "账号密码验证码不要记。记错了用 replace 写旧经验里的几个字换掉（note 留空 = 删掉）。"),
+                        parameters={"type": "object", "properties": {
+                            "site": {"type": "string", "description": "网站网址或域名，比如 58pic.com"},
+                            "note": {"type": "string", "description": "经验，一句话"},
+                            "replace": {"type": "string", "description": "要换掉/删掉的旧经验里的几个字（可不填）"}},
+                            "required": ["site"]},
+                        fn=lambda site="", note="", replace="": self.sites.note(site, note, replace),
+                        read_only=True, bookkeeping=True, group=server.name))
         self._names = names
         return out
+
+    @staticmethod
+    def _is_browser(state: "ServerState") -> bool:
+        """Playwright 浏览器服务（有 browser_snapshot 这个工具的本机服务）。"""
+        return any(getattr(t, "name", "") == "browser_snapshot" for t in state.tools or [])
+
+    def _page(self, server: str):
+        from .page_digest import PageHelper
+        if server not in self._pages:
+            self._pages[server] = PageHelper(self.sites)
+        return self._pages[server]
 
     def call(self, server: str, tool: str, arguments: dict) -> str:
         state = self.servers.get(server)
@@ -543,7 +588,10 @@ class McpManager:
         self.recent.setdefault(server, collections.deque(maxlen=50)).append((time.time(), current_purpose()))
         fut = asyncio.run_coroutine_threadsafe(state.client.call_tool(tool, arguments), self._loop)
         try:
-            return local_paths(tool_text(fut.result(timeout=CALL_TIMEOUT), self.config_path.parent / "media"), state.cwd)
+            text = local_paths(tool_text(fut.result(timeout=CALL_TIMEOUT), self.config_path.parent / "media"), state.cwd)
+            if self._is_browser(state):
+                text = self._page(server).after(tool, text, state.cwd, arguments)
+            return text
         except concurrent.futures.TimeoutError:
             fut.cancel()
             return f"错误：MCP 工具 {server}/{tool} 超过 {CALL_TIMEOUT} 秒没有返回"
