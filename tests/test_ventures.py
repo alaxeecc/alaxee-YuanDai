@@ -594,6 +594,54 @@ def test_server_handoff_opens_her_browser_and_kicks_the_project(tmp_path):
         r = st.ventures_once(wait=True)                                    # 不等他歇 10 分钟，也不等他说完
         assert r["outcome"] == "done" and r["venture"] == v["id"] and store_.kicked == ""
         assert c.post("/api/ventures/needs/done", json=body, headers=hdr).status_code == 404
+        board = c.get("/api/ventures/board").json()                        # 赚钱面板：他点了“现在去做”，时间记上了
+        row = board["rows"][0]
+        assert row["id"] == v["id"] and [w["id"] for w in row["waiting"]] == ["n2"]
+        assert 0.5 <= row["his_minutes_total"] <= vt.HIS_MAX_MINUTES and row["doing"]["summary"] == "确认登录好了"
+        assert board["running"] is False and board["running_id"] is None
+
+
+# ---------------------------------------------------------------- 赚钱面板（阶段 1 第 3 项）
+
+def test_board_shows_progress_waits_income_cost_and_his_minutes(tmp_path):
+    clock = Clock("2026-12-03 10:00")
+    s, _told = store(tmp_path, clock, cost=lambda _p: 0.42)
+    _m, a = s.create("千图网 投稿", "第一笔收入")
+    _m, b = s.create("Apify 爬虫", "上架拿第一笔")
+    _m, old = s.create("旧项目", "x")
+    s.control(old["id"], "stop", "没收入")
+    s._edit(old["id"], lambda x: x.update(ended_at=ts("2026-11-20 10:00")))  # 上个月就停了：不列
+    s.log(a["id"], "传了 5 张图", next_step="等审核", next_in_hours=6, deadline="2026-12-04 18:00", deadline_what="活动稿")
+    s.money(a["id"], "income", 12, "卖出一张", evidence="订单 58-1234")
+    s.money(a["id"], "income", 2, "美元收入", evidence="PayPal 9XY", currency="USD")
+    s.money(a["id"], "expense", 3, "会员", evidence="")
+    s.ask(b["id"], "注册 Apify", "要账号", blocking=True, url="https://console.apify.com/sign-up")
+    s.ask(a["id"], "选哪个分类？", "投稿要填", minutes=2)
+    s.need_opened(b["id"], "n1")
+    s.need_opened(b["id"], "n1")                                         # 点两次按第一次算
+    clock.t += 7 * 60
+    s.answer_need(b["id"], "n1", "注册好了")
+    s.answer_need(a["id"], "n1", "插画")                                  # 没点“现在去做”：按她估的 2 分钟
+    s.ask(b["id"], "填 PayPal 邮箱", "收款")
+    clock.t += 50 * 60
+    s._edit(b["id"], lambda x: x["needs"][-1].update(opened_at=clock.t - 5 * 3600))
+    r = s.board()
+    assert r["month"] == "2026-12" and [x["title"] for x in r["rows"]] == ["千图网 投稿", "Apify 爬虫"]
+    qt, ap = r["rows"]
+    assert qt["income_month"] == round(12 + 2 * vt.USD_CNY, 2) and qt["expense_month"] == 3
+    assert [i["evidence"] for i in qt["incomes"]] == ["订单 58-1234", "PayPal 9XY"]
+    assert qt["deadline"] == ts("2026-12-04 18:00") and qt["deadline_what"] == "活动稿"
+    assert qt["doing"]["summary"] == "传了 5 张图" and qt["doing"]["next"] == "等审核" and qt["next_at"]
+    assert qt["his_minutes_month"] == 2 and qt["model_month"] == 0.42 and qt["day"] == 1
+    assert ap["status"] == "running" and ap["his_minutes_month"] == 7
+    assert [w["what"] for w in ap["waiting"]] == ["填 PayPal 邮箱"]          # 还没答的才算“在等他”
+    t = r["totals"]
+    assert t["income"] == qt["income_month"] and t["his_minutes"] == 9 and t["model_usd"] == round(0.42 * 2, 4)
+    assert t["net"] == round(t["income"] - 3 - 0.84 * vt.USD_CNY, 2)
+    assert vt._his_minutes({"opened_at": clock.t - 5 * 3600}, clock.t) == vt.HIS_MAX_MINUTES   # 忘了点“做好了”：最多 30 分钟
+    clock.t = ts("2027-01-02 10:00")                                       # 下个月：这个月的数从 0 算，累计还在
+    qt2 = s.board()["rows"][0]
+    assert qt2["income_month"] == 0 and qt2["income_total"] == qt["income_month"] and qt2["his_minutes_month"] == 0
 
 
 # ---------------------------------------------------------------- 交稿时间、他聊天时也做（阶段 1 第 2 项）

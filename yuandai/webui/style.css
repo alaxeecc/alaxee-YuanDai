@@ -796,6 +796,23 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .task-group.done .m-content { color: var(--ink); }
 .more-row { display: flex; justify-content: center; }
 
+/* 赚钱面板 */
+.money-board { display: flex; flex-direction: column; gap: 12px; padding: 18px 22px; margin-top: 16px; }
+.money-head { display: flex; align-items: baseline; gap: 10px; }
+.money-head b { font-size: 16px; }
+.money-head small { color: var(--muted); flex: 1; }
+.money-sums { display: flex; flex-wrap: wrap; gap: 24px; }
+.money-sum { display: flex; flex-direction: column; gap: 2px; color: var(--muted); }
+.money-sum b { font-family: var(--font-latin); font-size: 22px; font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
+.money-sum.ok b { color: var(--accent); }
+.money-sum.neg b { color: var(--danger); }
+.money-rows { display: flex; flex-direction: column; gap: 8px; }
+.money-row .m-body { display: flex; flex-direction: column; gap: 3px; }
+.money-row small { color: var(--muted); }
+.money-row .money-wait { color: var(--warn); }
+.money-row .money-in { color: var(--accent); }
+.money-row .m-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
+
 
 /* 给她加本事 */
 .catalog-card .explain { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }

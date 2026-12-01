@@ -123,7 +123,7 @@ function showView(name, tab) {
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
   document.body.dataset.view = name;
   if (name === "memory") { loadMemories(); loadMeaning(); }
-  if (name === "tasks") loadTasks();
+  if (name === "tasks") { loadTasks(); loadMoney(); }
   if (name === "settings") {
     let saved = null;
     try { saved = localStorage.getItem(SET_TAB_KEY); } catch (_) { /* 存不了 */ }
@@ -2411,7 +2411,79 @@ async function loadTasks(append = false) {
   view.scrollTop = append ? view.scrollHeight - fromBottom : view.scrollHeight;
 }
 $("#tasks-more").addEventListener("click", () => loadTasks(true));
-$("#tasks-refresh").addEventListener("click", () => loadTasks());
+$("#tasks-refresh").addEventListener("click", () => { loadTasks(); loadMoney(); });
+
+// ---------- 赚钱面板（阶段 1 第 3 项）----------
+// 每条路子一行：做到哪了、在等你什么、收入（附证据）、这个月模型费、你花的时间、截止
+function moneyYuan(x) { return `¥${(Math.round(x * 100) / 100).toLocaleString("zh-CN")}`; }
+function moneyLeft(t) {
+  const s = t - Date.now() / 1000;
+  if (s <= 0) return "已经过了";
+  if (s < 3600) return `还剩 ${Math.max(1, Math.round(s / 60))} 分钟`;
+  if (s < 172800) return `还剩 ${Math.round(s / 3600)} 小时`;
+  return `还剩 ${Math.round(s / 86400)} 天`;
+}
+function moneyWhen(t) {        // 截止时间（多半在以后）：今天 / 明天 / 几月几日
+  const d = new Date(t * 1000), now = new Date();
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const day = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+  return (["昨天 ", "今天 ", "明天 ", "后天 "][day + 1] || `${d.getMonth() + 1} 月 ${d.getDate()} 日 `) + hm;
+}
+function moneyAgo(t) {
+  const s = Date.now() / 1000 - t;
+  if (s < 90) return "刚才";
+  if (s < 5400) return `${Math.round(s / 60)} 分钟前`;
+  if (s < 129600) return `${Math.round(s / 3600)} 小时前`;
+  return `${Math.round(s / 86400)} 天前`;
+}
+function moneyIn(t) {
+  const s = t - Date.now() / 1000;
+  if (s <= 60) return "马上";
+  if (s < 5400) return `${Math.round(s / 60)} 分钟后`;
+  return `${Math.round(s / 3600)} 小时后`;
+}
+async function loadMoney() {
+  let r;
+  try { r = await api("/api/ventures/board"); } catch (_) { return; }
+  const rows = r.rows || [];
+  $("#money-board").hidden = !rows.length;
+  if (!rows.length) return;
+  const T = r.totals;
+  $("#money-month").textContent = `${r.month} 这个月`;
+  $("#money-sums").innerHTML = [
+    ["收入", moneyYuan(T.income), T.income > 0 ? "ok" : ""],
+    ["模型费", `$${T.model_usd.toFixed(2)}`, ""],
+    ["其他花费", moneyYuan(T.expense), ""],
+    ["净赚", moneyYuan(T.net), T.net > 0 ? "ok" : T.net < 0 ? "neg" : ""],
+    ["你花的时间", `${Math.round(T.his_minutes)} 分钟`, ""],
+  ].map(([k, v, c]) => `<div class="money-sum ${c}"><small>${k}</small><b>${escapeHtml(v)}</b></div>`).join("");
+  $("#money-rows").innerHTML = rows.map((x) => {
+    const now = r.running_id === x.id;
+    const st = now ? "正在做" : x.status_text;
+    const cls = now || x.status === "running" ? "ok" : x.status === "waiting" ? "warn" : x.status === "stopped" ? "neg" : "";
+    const lines = [];
+    if (x.doing) lines.push(`<div class="m-content">${escapeHtml(x.doing.summary)}</div>`
+      + (x.doing.next ? `<small>下一步：${escapeHtml(x.doing.next)}</small>` : ""));
+    if (x.why && x.status !== "running") lines.push(`<small>${escapeHtml(x.why)}</small>`);
+    if (x.waiting.length) lines.push(`<small class="money-wait">在等你：${x.waiting.map((n) => escapeHtml(n.what)).join("；")}</small>`);
+    if (x.deadline) lines.push(`<small class="${x.deadline - Date.now() / 1000 < 86400 ? "money-wait" : ""}">截止：${escapeHtml(x.deadline_what || "")} ${moneyWhen(x.deadline)}（${moneyLeft(x.deadline)}）</small>`);
+    x.incomes.forEach((i) => lines.push(`<small class="money-in">+${escapeHtml(String(i.amount))} ${escapeHtml(i.currency || "")} ${escapeHtml(i.what || "")}${i.evidence ? ` · 证据：${escapeHtml(i.evidence)}` : ""}</small>`));
+    const meta = [
+      `<span class="badge ${cls}">${escapeHtml(st)}</span>`,
+      x.route ? `<span>${escapeHtml(x.route)}</span>` : "",
+      `<span>第 ${x.day} 天</span>`,
+      `<span>收入 ${moneyYuan(x.income_month)}${x.income_total > x.income_month ? `（累计 ${moneyYuan(x.income_total)}）` : ""}</span>`,
+      `<span>模型费 $${x.model_month.toFixed(2)} / $${x.budget}</span>`,
+      x.expense_month ? `<span>其他花费 ${moneyYuan(x.expense_month)}</span>` : "",
+      `<span>你花了 ${Math.round(x.his_minutes_month)} 分钟</span>`,
+      x.doing ? `<span>上次做：${moneyAgo(x.doing.t)}</span>` : "",
+      x.next_at && !now ? `<span>下次：${moneyIn(x.next_at)}</span>` : "",
+    ].filter(Boolean).join("");
+    return `<div class="memory money-row" data-id="${escapeHtml(x.id)}"><div class="m-body">
+      <div class="money-title"><b>${escapeHtml(x.title)}</b></div>${lines.join("")}<div class="m-meta">${meta}</div></div></div>`;
+  }).join("");
+}
+$("#money-refresh").addEventListener("click", loadMoney);
 
 // ---------- 能力评估 ----------
 let evalTimer = null;

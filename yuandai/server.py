@@ -243,6 +243,7 @@ class AppState:
         self.handoff_until = 0.0
         self._venture_checked = 0.0
         self.venture_last: dict = {}
+        self.venture_now = ""                    # 正在做的项目编号（赚钱面板上标“正在做”）
         self.flipwatching = False                # 程序自己在读盯着的价（flips.py，不用模型；用浏览器）
         self._flipwatch_checked = 0.0
         self.latering = False                    # 正在接着做答应他的事（later.py）
@@ -997,7 +998,7 @@ class AppState:
         if not kicked and not store.urgent(v) and later is not None and later.due() is not None:
             return {"outcome": "idle"}  # 答应他“过会儿做”的事到时候了：先让它做（他歇一会儿它就开始），项目往后排
         self._flip_reader(store)                # 她做项目时加“自动看价”要先试读一次
-        self.venturing = True
+        self.venturing, self.venture_now = True, v["id"]
 
         def run() -> None:
             began = time.time()
@@ -1018,7 +1019,7 @@ class AppState:
                 import traceback
                 traceback.print_exc()
             finally:
-                self.venturing = False
+                self.venturing, self.venture_now = False, ""
         if wait:
             run()
             return {"outcome": "done", **self.venture_last}
@@ -4304,6 +4305,14 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(409, "远黛还没准备好")
         return store
 
+    @app.get("/api/ventures/board")
+    def ventures_board():
+        """赚钱面板（阶段 1 第 3 项）：每条路子做到哪了、在等他什么、收入和证据、这个月的模型费、他花了几分钟。"""
+        store = getattr(st.agent, "ventures", None) if st.agent is not None else None
+        if store is None:
+            return {"rows": [], "totals": None, "running": False}
+        return store.board() | {"running": st.venturing, "running_id": st.venture_now or None}
+
     @app.get("/api/ventures/needs")
     def venture_needs():
         """交接：她的项目还在等他做的事（注册、登录、回答一个问题……），窗口里“要你做的事”。"""
@@ -4323,6 +4332,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         r = st.open_for_him(n["url"])
         if not r["ok"]:
             raise HTTPException(400, r["why"])
+        _store().need_opened(body.venture, body.need)      # 赚钱面板：他真花了几分钟从这里算起
         return {"ok": True, "url": n["url"]}
 
     @app.post("/api/ventures/needs/done")

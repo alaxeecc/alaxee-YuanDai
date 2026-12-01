@@ -55,6 +55,8 @@ SHOW_LOG = 8               # 每次给她看最近几条
 KEEP_REVIEWS = 5           # 每个项目留最近几次复盘（thinking.py）
 KEEP_LESSONS = 12          # 所有项目共用的经验最多留几条（新的挤掉旧的）
 
+HIS_MAX_MINUTES = 30       # 他做一件事最多算几分钟（点了“现在去做”忘了点“做好了”的，不算成几个小时）
+USD_CNY = 7.2              # 赚钱面板算净赚时美元按这个折成人民币（约数，面板上写明了）
 PURPOSE_PREFIX = "自己的项目："   # 用量账本里项目花费的用途前缀（也用来认出是项目在用浏览器）
 BROWSER_YIELD = 10 * 60    # 他（聊天里的她）用过她的浏览器以后，这么久之内项目不碰浏览器、不开工
 
@@ -183,6 +185,28 @@ def parse_when(text: str, now: float) -> float | None:
         return at
     except (OverflowError, ValueError):
         return None
+
+
+def _his_minutes(n: dict, now: float) -> float:
+    """他做这件事花了几分钟（赚钱面板“他花了几分钟”）：点过“现在去做”的按真实用时（最多 HIS_MAX_MINUTES）；
+    没点的（自己去做了、或者只是回一句话）按她估的分钟数，没估就算 1 分钟。"""
+    opened = float(n.get("opened_at") or 0)
+    if opened and now >= opened:
+        return round(max(0.5, min((now - opened) / 60, HIS_MAX_MINUTES)), 1)
+    try:
+        return float(max(1, min(int(n.get("minutes") or 1), HIS_MAX_MINUTES)))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _to_cny(amount: float, currency: str) -> float:
+    c = str(currency or "").strip().lower()
+    return float(amount) * (USD_CNY if c in ("$", "usd", "美元", "us$", "dollar", "dollars") else 1.0)
+
+
+def _month_start(now: float) -> float:
+    t = time.localtime(now)
+    return time.mktime((t.tm_year, t.tm_mon, 1, 0, 0, 0, 0, 0, -1))
 
 
 def _left(seconds: float) -> str:
@@ -635,6 +659,67 @@ class Ventures:
                                | {k: n.get(k) for k in ("id", "t", "what", "why", "minutes", "blocking", "url")})
         return sorted(out, key=lambda x: x["t"])
 
+    def need_opened(self, vid: str, nid: str) -> None:
+        """他点了“现在去做”：记下开始的时间（做好了的时候算他真花了几分钟）。点了好几次按第一次算。"""
+        now = self.clock()
+
+        def do(x):
+            n = next((n for n in x.get("needs", []) if n["id"] == nid), None)
+            if n is not None and not n.get("answer") and not n.get("opened_at"):
+                n["opened_at"] = round(now, 1)
+        self._edit(vid, do)
+
+    # ---------- 赚钱面板（阶段 1 第 3 项：钱的账一眼能看到）----------
+    def board(self) -> dict:
+        """每条路子一行：做到哪了、在等他什么、收入（附证据）、这个月的模型费、他花了几分钟；外加这个月的合计。
+        这就是 PLAN 里衡量的办法（真实收入、模型花费、他的时间），不另外出题。"""
+        now = self.clock()
+        month = _month_start(now)
+        rows, sums = [], {"income": 0.0, "expense": 0.0, "model": 0.0, "his": 0.0}
+        order = {RUNNING: 0, WAITING: 0, PAUSED: 1, DONE: 2, STOPPED: 2}
+        for v in self.all():
+            ended = float(v.get("ended_at") or 0)
+            if v["status"] in (STOPPED, DONE) and ended < month:
+                continue                                    # 上个月以前就结束的不列（账也不算这个月的）
+            ledger = v.get("ledger") or []
+            incomes = [x for x in ledger if x["kind"] == "income"]
+            m_income = sum(_to_cny(x["amount"], x.get("currency")) for x in incomes if x["t"] >= month)
+            m_expense = sum(_to_cny(x["amount"], x.get("currency")) for x in ledger if x["kind"] == "expense" and x["t"] >= month)
+            model = self.month_cost(v)
+            needs = v.get("needs") or []
+            his_all = sum(float(n.get("his_minutes") or 0) for n in needs)
+            his_month = sum(float(n.get("his_minutes") or 0) for n in needs if float(n.get("answered_at") or 0) >= month)
+            logs = v.get("log") or []
+            real = [x for x in logs if not x.get("auto")]
+            last = (real or logs or [None])[-1]
+            sums["income"] += m_income
+            sums["expense"] += m_expense
+            sums["model"] += model
+            sums["his"] += his_month
+            rows.append({
+                "id": v["id"], "title": v["title"], "route": _route_id(v), "kind": v.get("kind") or "project",
+                "status": v["status"], "status_text": STATUS_TEXT.get(v["status"], v["status"]),
+                "why": v.get("paused_why") or v.get("end_why") or "",
+                "day": int((now - float(v["created_at"])) // 86400) + 1,
+                "doing": {"t": last["t"], "summary": last["summary"][:200], "next": last.get("next", "")[:160]} if last else None,
+                "next_at": v.get("next_at") if v["status"] == RUNNING else None,
+                "waiting": [{"id": n["id"], "what": n["what"], "url": bool(n.get("url"))} for n in needs if not n.get("answer")],
+                "deadline": v.get("deadline"), "deadline_what": v.get("deadline_what", ""),
+                "income_total": round(sum(_to_cny(x["amount"], x.get("currency")) for x in incomes), 2),
+                "income_month": round(m_income, 2), "expense_month": round(m_expense, 2),
+                "incomes": [{k: x.get(k) for k in ("t", "amount", "currency", "what", "evidence")} for x in incomes[-3:]],
+                "model_month": round(model, 4), "budget": float(v.get("budget") or DEFAULT_BUDGET),
+                "his_minutes_month": round(his_month, 1), "his_minutes_total": round(his_all, 1),
+                "priority": v.get("priority"),
+            })
+        rows.sort(key=lambda r: (order.get(r["status"], 3), self._priority(r), r["id"]))
+        model_cny = sums["model"] * USD_CNY
+        return {"month": time.strftime("%Y-%m", time.localtime(now)), "rows": rows, "usd_cny": USD_CNY,
+                "totals": {"income": round(sums["income"], 2), "expense": round(sums["expense"], 2),
+                           "model_usd": round(sums["model"], 4), "model_cny": round(model_cny, 2),
+                           "net": round(sums["income"] - sums["expense"] - model_cny, 2),
+                           "his_minutes": round(sums["his"], 1), "budget_usd": TOTAL_BUDGET}}
+
     def answer_need(self, vid: str, nid: str, text: str = "") -> str:
         """他回复了其中一件（窗口里点“做好了”/写了回复）：记下，项目马上接着做。"""
         text = str(text or "").strip()[:1000] or "做好了"
@@ -646,6 +731,7 @@ class Ventures:
             if n is None or n.get("answer"):
                 return
             n["answer"], n["answered_at"] = text, round(now, 1)
+            n["his_minutes"] = _his_minutes(n, now)
             holder["need"] = n
             if x["status"] == WAITING and not any(m.get("blocking") and not m.get("answer") for m in x.get("needs", [])):
                 x["status"] = RUNNING
@@ -717,6 +803,7 @@ class Ventures:
                 for n in x.get("needs", []):
                     if not n.get("answer"):
                         n["answer"], n["answered_at"] = text, round(now, 1)
+                        n["his_minutes"] = _his_minutes(n, now)
                 if x["status"] == WAITING:
                     x["status"] = RUNNING
                 x["next_at"] = round(now, 1)
