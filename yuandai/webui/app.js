@@ -3333,6 +3333,12 @@ let localTtsTimer = null;
 function localTtsText(info) {
   const t = info.local_tts || {}, job = t.job || {}, models = t.models || {};
   const all = Object.values(models).every((m) => m.downloaded) && (t.voices || []).length >= 3;
+  const rm = t.remote || {};
+  if (rm.on && !job.running) {
+    if (!rm.ok) return { msg: "朗读放在服务器上，但现在" + (rm.error || "连不上") + "。先用 Edge 朗读顶着。" };
+    if (!all) return { msg: "✓ 已经连上朗读服务器。还要用服务器做出她的几个声音（每个一两分钟）。", btn: true };
+    return { msg: "✓ 朗读在服务器 " + rm.host + " 上（本机不占显存）。" + (rm.call_ok ? "" : rm.call_why + "。") };
+  }
   if (job.running) return { msg: (job.progress || "正在准备…") + "（准备好之前，打电话先用 Edge 朗读）", busy: true };
   if (!t.engine_ok && !all) return { msg: (job.error ? job.error + " " : "") + (t.engine_why || "") + `。点“准备本机朗读”，会先下载新的 llama.cpp 引擎，再下载 VoxCPM2 朗读模型（约 ${t.size_gb || 4} GB，只下一次）。`, btn: true };
   if (!all) return { msg: (job.error ? job.error + " " : "") + `第一次用要下载 VoxCPM2 朗读模型（约 ${t.size_gb || 4} GB，只下一次），再用它做出她的声音。`, btn: true };
@@ -3343,7 +3349,7 @@ function localTtsText(info) {
 function localTtsBox() {
   const box = el("div", "voice-local"), text = el("small", "hint"), btn = el("button", "small", "");
   box.id = "v-tts-local"; text.id = "v-tts-local-text"; btn.type = "button"; btn.id = "v-tts-local-btn";
-  box.append(text, btn);
+  box.append(text, btn, remoteTtsBox());
   btn.addEventListener("click", async () => {
     btn.disabled = true;
     try { const r = await api("/api/voice/local-tts", {}); voiceInfo = r.voice; updateLocalTts(); }
@@ -3360,13 +3366,84 @@ function updateLocalTts() {
   const t = voiceInfo.local_tts || {}, job = t.job || {}, r = localTtsText(voiceInfo);
   text.textContent = r.msg;
   btn.hidden = !r.btn;
-  btn.textContent = job.error ? "再试一次" : `准备本机朗读（约 ${t.size_gb || 4} GB）`;
+  btn.textContent = job.error ? "再试一次" : (t.remote || {}).on ? "用服务器做她的声音" : `准备本机朗读（约 ${t.size_gb || 4} GB）`;
+  updateRemoteTts(t.remote || {});
   if (r.busy) localTtsTimer = setTimeout(async () => {
     const was = !!job.running;
     try { voiceInfo = await api("/api/voice"); } catch (_e) { /* 下次再看 */ }
     if (was && !((voiceInfo.local_tts || {}).job || {}).running) renderVoiceForm();   // 准备完了：整个列表刷新
     else updateLocalTts();
   }, 2000);
+}
+
+// 朗读放在服务器上（甲骨文永久免费的服务器之类）：本机不开 VoxCPM2，显存腾出来，一直待命不用冷启动
+function remoteTtsBox() {
+  const box = el("details", "voice-remote"), sum = el("summary", "", "朗读放在服务器上（甲骨文永久免费服务器，本机不占显存）");
+  box.id = "v-tts-remote";
+  const steps = el("ol", "hint");
+  for (const s of [
+    "注册甲骨文云（cloud.oracle.com，要一张 Visa/万事达卡验证，不扣钱），区域选离你近的（例如日本东京、韩国春川）。",
+    "创建计算实例：映像选 Ubuntu 24.04，形状选 Ampere（VM.Standard.A1.Flex）4 核 24 GB——这是永久免费的；提示“容量不足”就换个时间或可用性域再试。",
+    "点下面“生成安装脚本”并复制，创建时贴进“显示高级选项 → 管理 → 粘贴 cloud-init 脚本”（或者 SSH 登录后 sudo bash 运行）。它会自己下载朗读引擎和模型（约 3.6 GB），一般 10～20 分钟装好。",
+    "在实例的“子网 → 安全列表”里加一条入站规则：源 0.0.0.0/0，TCP，目标端口 8443。",
+    "把实例的公网 IP 填到下面，点“连接”。连上后会测一次速度：够快的话打电话也用它，太慢就只用于语音条，打电话用 Edge。",
+  ]) steps.append(el("li", "", s));
+  const status = el("small", "hint"); status.id = "v-remote-status";
+  const mk = el("button", "small", "生成安装脚本"), cp = el("button", "small", "复制脚本"), renew = el("button", "small", "换一套密码");
+  const script = document.createElement("textarea"); script.id = "v-remote-script"; script.readOnly = true; script.rows = 6; script.hidden = true;
+  cp.hidden = true; renew.hidden = true;
+  const host = document.createElement("input"); host.id = "v-remote-host"; host.placeholder = "服务器公网 IP，例如 140.238.1.2";
+  const go = el("button", "small", "连接"), speed = el("button", "small", "测速度"), off = el("button", "small", "不用服务器了");
+  go.id = "v-remote-go"; speed.id = "v-remote-speed"; off.id = "v-remote-off"; mk.id = "v-remote-make";
+  const row1 = el("div", "row"), row2 = el("div", "row");
+  row1.append(mk, cp, renew); row2.append(host, go, speed, off);
+  box.append(sum, steps, row1, script, row2, status);
+  const run = async (b, fn) => {
+    b.disabled = true; status.textContent = "…";
+    try { await fn(); } catch (e) { status.textContent = e.message; }
+    finally { b.disabled = false; }
+  };
+  const getScript = async (fresh) => {
+    if (fresh && !confirm("换一套密码后，服务器上要重新运行一次新脚本才能用。确定吗？")) return;
+    const r = await api("/api/voice/remote/script", { new: !!fresh });
+    script.value = r.script; script.hidden = false; cp.hidden = false; renew.hidden = false;
+    status.textContent = "脚本里带着这台服务器专用的密码，只给自己用，别发给别人。";
+  };
+  const refresh = async (r) => {
+    try { voiceInfo = await api("/api/voice"); } catch (_e) { /* 下次再看 */ }
+    renderVoiceForm();
+    const s = $("#v-remote-status"); if (s && r && r.speed_error) s.textContent = r.speed_error;
+    const d = $("#v-tts-remote"); if (d) d.open = true;
+  };
+  mk.addEventListener("click", () => run(mk, () => getScript(false)));
+  renew.addEventListener("click", () => run(renew, () => getScript(true)));
+  cp.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(script.value); status.textContent = "复制好了。"; }
+    catch (_e) { script.select(); document.execCommand("copy"); status.textContent = "复制好了。"; }
+  });
+  go.addEventListener("click", () => run(go, async () => {
+    status.textContent = "正在连接、测速度（CPU 合成一句话要几秒到一分钟）…";
+    await refresh(await api("/api/voice/remote/connect", { host: host.value }));
+  }));
+  speed.addEventListener("click", () => run(speed, async () => {
+    status.textContent = "正在测速度…";
+    await refresh(await api("/api/voice/remote/speed", {}));
+  }));
+  off.addEventListener("click", () => run(off, async () => { await api("/api/voice/remote/off", {}); await refresh(); }));
+  return box;
+}
+function updateRemoteTts(rm) {
+  const status = $("#v-remote-status"), host = $("#v-remote-host");
+  if (!status) return;
+  if (host && !host.value && rm.host) host.value = rm.host;
+  $("#v-remote-speed").hidden = !rm.on; $("#v-remote-off").hidden = !rm.on;
+  $("#v-remote-make").textContent = rm.made ? "显示安装脚本" : "生成安装脚本";
+  if (rm.on && !$("#v-tts-remote").open) $("#v-tts-remote").open = true;
+  if (status.textContent && status.textContent !== "…") return;
+  if (!rm.on) status.textContent = rm.made ? "脚本生成过了：服务器装好后把 IP 填上。" : "";
+  else if (!rm.ok) status.textContent = rm.error || "连不上";
+  else status.textContent = "✓ 已连上 " + rm.host + "。" +
+    (rm.call_ok ? `说 1 秒话要合成 ${rm.rtf} 秒，打电话也用它。` : rm.call_why + "。");
 }
 
 // 用一句话描述做她的声音（本机 VoxCPM2，免费）：后台做，做好了出现在上面的列表里

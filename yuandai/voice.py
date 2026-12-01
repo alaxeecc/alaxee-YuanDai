@@ -270,10 +270,24 @@ def _local_tts(tp: dict, s: VoiceSettings, env: dict[str, str], tts_state) -> di
     if info.get("ready"):
         extra = {**info["extra"], "flow_steps": lt.steps_for(s.tts_quality)} if "flow_steps" in info["extra"] else info["extra"]
         return {**out, "voice": info["voice"], "base_url": info["url"], "model": info["model"], "ref": info["ref"],
-                "ref_text": info["ref_text"], "extra": extra, "style": info.get("style", ""), "ready": True}
+                "ref_text": info["ref_text"], "extra": extra, "style": info.get("style", ""), "ready": True,
+                **({"remote": True, "cert": info["cert"], "headers": info["headers"]} if info.get("remote") else {})}
     why = info.get("why") or f"第一次用要先下载朗读模型（约 {lt.total_gb()} GB）"
     edge = _tts(_TTS_BY_ID["edge"], s, env)
     return {**edge, "instead_of": "local", "why": why, "local_voice": voice}
+
+
+def for_call(r: dict, s: VoiceSettings, env: dict[str, str], tts_state=None) -> dict:
+    """打电话用的设置：朗读放在服务器上、但服务器太慢（或还没测过速度）时，这次电话用 Edge 的声音（语音条照样用服务器）。"""
+    tts = r.get("tts") or {}
+    if not tts.get("remote") or tts_state is None:
+        return r
+    from . import tts_remote
+    ok, why = tts_remote.call_ok(tts_state.remote())
+    if ok:
+        return r
+    edge = _tts(_TTS_BY_ID["edge"], s, env)
+    return {**r, "tts": {**edge, "instead_of": "local", "why": why, "local_voice": tts.get("voice", "")}}
 
 
 def resolve(s: VoiceSettings, env: dict[str, str], local: dict | None = None, tts_state=None) -> dict:

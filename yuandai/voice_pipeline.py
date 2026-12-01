@@ -710,9 +710,11 @@ class LocalLlamaTTS(_ChunkingTTS):
     在响应头里，这里换成 24 kHz 再播。"""
 
     def __init__(self, *, base_url: str, ref: str = "", ref_text: str = "", extra: dict | None = None,
-                 style: str = "", transport: httpx.AsyncBaseTransport | None = None, **kwargs):
+                 style: str = "", transport: httpx.AsyncBaseTransport | None = None, cert: str = "",
+                 headers: dict | None = None, **kwargs):
         super().__init__(**kwargs)
         self._url = base_url.rstrip("/") + "/tts"
+        self._remote = bool(cert)
         # 他做的声音（VoxCPM2）：每句话开头带上语气描述“(慢一点，懒洋洋地撒娇)”，照着参考录音的声音、用这种语气说（不念出来）
         self._style = re.sub(r"[()（）]", " ", style or "").strip()
         self._extra = dict(extra or {})
@@ -725,7 +727,12 @@ class LocalLlamaTTS(_ChunkingTTS):
                     self._extra["speaker_ref_text"] = ref_text
             except OSError:
                 pass                                   # 参考录音没了：用模型自己的声音
-        self._client = httpx.AsyncClient(timeout=httpx.Timeout(120, connect=5), transport=transport, trust_env=False)
+        kw: dict = {}
+        if cert and transport is None:
+            from .tts_remote import ssl_context
+            kw["verify"] = ssl_context(cert)            # 朗读服务器（tts_remote.py）：只认它那张证书
+        self._client = httpx.AsyncClient(timeout=httpx.Timeout(120, connect=8 if cert else 5), transport=transport,
+                                         trust_env=False, headers=headers or {}, **kw)
 
     async def cleanup(self):
         await super().cleanup()
@@ -754,8 +761,10 @@ class LocalLlamaTTS(_ChunkingTTS):
 
     def explain(self, e: Exception) -> str:
         if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
+            if self._remote:
+                return "连不上朗读服务器（看“设置 → 语音对话 → 朗读放在服务器上”）"
             return "本机朗读还没开好（朗读模型正在加载，或者没开起来，看“设置 → 语音对话”）"
-        return friendly_http_error("本机朗读", e)
+        return friendly_http_error("朗读服务器" if self._remote else "本机朗读", e)
 
 
 def make_tts(tts: dict, report: Callable[[dict], None], transport: httpx.AsyncBaseTransport | None = None,
@@ -767,10 +776,12 @@ def make_tts(tts: dict, report: Callable[[dict], None], transport: httpx.AsyncBa
         from . import local_tts as lt
         extra = dict(tts["extra"])
         if call and "flow_steps" in extra:
-            extra["flow_steps"] = min(int(extra["flow_steps"]), lt.CALL_STEPS)
+            from . import tts_remote
+            most = tts_remote.CALL_STEPS if tts.get("remote") else lt.CALL_STEPS   # 服务器只有 CPU：打电话少走几步
+            extra["flow_steps"] = min(int(extra["flow_steps"]), most)
         return LocalLlamaTTS(base_url=tts["base_url"], ref=tts.get("ref", ""), ref_text=tts.get("ref_text", ""),
                              style=tts.get("style", ""), model=tts["model"], voice=tts["voice"], extra=extra, report=report,
-                             transport=transport)
+                             transport=transport, cert=tts.get("cert", ""), headers=tts.get("headers"))
     return OpenAICompatTTS(base_url=tts["base_url"], api_key=tts["api_key"], model=tts["model"],
                            voice=tts["voice"], extra=tts["extra"], report=report, transport=transport)
 
