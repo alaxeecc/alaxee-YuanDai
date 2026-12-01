@@ -1877,3 +1877,16 @@ PLAN 的衡量办法（真实收入、模型花费、他的时间）原来散在
 - 二选一换成“用你自己的 Edge”时，原来那段原样存进 `data/mcp.previous.json`；拿掉换回时恢复，她那个资料夹里的登录还在。
 - 真不是这里加的，提示改成“不是这里加的：你或她自己写的”。
 测试：`test_her_own_extra_args_still_count_and_come_back_after_swap`。
+
+## 2026-12-03 · 她不能再直接改自己的程序、配置和记忆（先禁止）
+
+主人：“她改出了问题才是根本，也可以先暂时禁止她修改。”她的工作目录就是程序所在的文件夹，以前 write_file / edit_file / 命令
+什么都能改：代码、data/mcp.json、设置、记忆、.env。改程序本来有正路（fix_myself：副本里改、跑全部测试、他同意才生效、能撤回），
+直接改正在运行的这一份，改坏了没人发现也撤不回（12-01 改 mcp.json 就是这样）。
+- `tools.ToolRegistry._own_part`：写文件的工具碰程序根目录下的 yuandai/ tests/ skills/ memory/ world/ money/ .git .venv
+  config.yaml AGENTS.md launch.py .env* requirements*.txt *.bat *.pyw，或 data/ 里除 ventures、mcp-files、files、media、tmp、outputs
+  以外的，一律拒绝，并告诉她走 fix_myself / 设置页 / connect_platform。
+- run_command / start_command：重定向写进这些、复制移动删除 / PowerShell 写文件 / Python open(...,'w') 碰到这些、在程序根目录下
+  用 git 改代码（checkout、pull、reset……）都拦下。拦不全（命令能做的事太多），边界还是“允许执行系统命令”这个开关。
+- 她的项目文件夹、修程序用的代码副本（工作目录在 data/ 里时，工作目录里面）照常能写；读不受影响。
+测试：`test_she_cannot_edit_her_own_program_config_or_memory`、`test_project_folder_and_repair_copy_stay_writable`。
