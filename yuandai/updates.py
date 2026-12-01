@@ -9,6 +9,8 @@
 - 更新（他点了才做）：`git merge` 新版。他没改过程序、她也没自己改过（apply 过的修复是本地提交）就是快进；
   有她改过的就合并，和新版改到同一处时撤回合并、什么都不动，告诉他原因。他自己改过、和新版冲突的文件 git 会拒绝，照实说。
   合完程序文件变了，顶上的“立即重启”就会出来（server.CodeWatch），新的依赖启动时自动装（launch.py）。
+- 跟哪条线：他的程序跟的是开发者的工作分支（12-02：截图里“程序现在在 arena/… 分支上（不是 main）”，以前就不动了）。
+  现在 main 和他分支跟着的远端分支谁新跟谁（`_target`）：工作分支上有还没合进 main 的就跟它，main 都有了（换了新的工作分支）就跟 main。
 - Windows 上桌面版没有黑窗口，git 每次都得带 CREATE_NO_WINDOW，不然一调用就弹一个黑框（12-02：弹了几百个）。
 """
 from __future__ import annotations
@@ -67,6 +69,32 @@ class Updates:
     def upstream(self) -> str:
         return f"{self.remote}/{self.branch}"
 
+    def _ok(self, *args) -> bool:
+        try:
+            self._git(*args, timeout=20)
+            return True
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            return False
+
+    def _own(self, branch: str) -> str:
+        """他这个分支跟着的远端分支（12-02：他的程序跟的是开发者的工作分支，不是 main）。没有就空。"""
+        try:
+            up = self._git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}", timeout=20).strip()
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            up = ""
+        if not up and branch != "HEAD" and self._ok("rev-parse", "-q", "--verify", f"refs/remotes/{self.remote}/{branch}"):
+            up = f"{self.remote}/{branch}"
+        return up
+
+    def _target(self, own: str) -> str:
+        """跟哪条线更新：main 和他分支跟着的那条，谁新跟谁。他分支的东西 main 里都有了（开发者合进去了、
+        以后换了新的工作分支）就跟 main；他分支上有 main 还没有的（还没合的改进）就跟他的分支。"""
+        if not own or own == self.upstream:
+            return self.upstream
+        if not self._ok("rev-parse", "-q", "--verify", self.upstream):
+            return own
+        return self.upstream if self._ok("merge-base", "--is-ancestor", own, self.upstream) else own
+
     def _git(self, *args, check: bool = True, timeout: float = 60) -> str:
         env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", **((self.env() if self.env else {}) or {})}
         r = subprocess.run([self.git, "-c", "core.quotepath=false", *args], cwd=str(self.project), env=env,
@@ -118,21 +146,31 @@ class Updates:
             return {"ok": False, "why": why}
         with self._lock:
             error = ""
+            try:
+                branch = self._git("rev-parse", "--abbrev-ref", "HEAD", timeout=20).strip()
+            except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+                return {"ok": False, "why": f"看不出版本：{str(e)[:200]}"}
+            own = self._own(branch)
             if fetch:
                 try:
                     self._git("fetch", "--quiet", self.remote, self.branch, timeout=90)
                 except (RuntimeError, OSError, subprocess.SubprocessError) as e:
                     error = f"连不上更新的地方（{str(e)[:200]}）"
+                if not error and own.startswith(f"{self.remote}/") and own != self.upstream:
+                    try:        # 他跟着的工作分支：开发者那边删了也没关系，跟 main 就是
+                        self._git("fetch", "--quiet", self.remote, own[len(self.remote) + 1:], timeout=90)
+                    except (RuntimeError, OSError, subprocess.SubprocessError):
+                        pass
                 self.checked = self.clock()
+            target = self._target(own)
             try:
-                branch = self._git("rev-parse", "--abbrev-ref", "HEAD", timeout=20).strip()
-                behind = int(self._git("rev-list", "--count", "--first-parent", f"HEAD..{self.upstream}", timeout=20).strip() or 0)
-                ahead = self._git("log", "--format=%an", f"{self.upstream}..HEAD", timeout=20).split("\n")
+                behind = int(self._git("rev-list", "--count", "--first-parent", f"HEAD..{target}", timeout=20).strip() or 0)
+                ahead = self._git("log", "--format=%an", f"{target}..HEAD", timeout=20).split("\n")
             except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as e:
                 return {"ok": False, "why": f"看不出版本：{str(e)[:200]}"}
             ahead = [a for a in ahead if a.strip()]
-            out = {"ok": True, "version": self.head_label(), "running": running(), "branch": branch,
-                   "behind": behind, "news": self._log(f"HEAD..{self.upstream}") if behind else [],
+            out = {"ok": True, "version": self.head_label(), "running": running(), "branch": branch, "target": target,
+                   "behind": behind, "news": self._log(f"HEAD..{target}") if behind else [],
                    "hers": sum(1 for a in ahead if a.strip() == "远黛"), "others": sum(1 for a in ahead if a.strip() != "远黛"),
                    "checked": round(self.checked, 1), "error": error}
             self.last, self._last_at = out, self.clock()
@@ -148,22 +186,23 @@ class Updates:
             raise ValueError(s.get("why") or "没法更新")
         if s["error"]:
             raise ValueError(s["error"])
-        if s["branch"] != self.branch:
-            raise ValueError(f"程序现在在 {s['branch']} 分支上（不是 {self.branch}），自动更新会乱，先不动")
+        if s["branch"] == "HEAD":
+            raise ValueError("程序现在没在任何分支上（git 的“分离 HEAD”），自动更新会乱，先不动")
+        target = s["target"]
         if not s["behind"]:
             return {"ok": True, "updated": 0, "version": s["version"], "message": "已经是最新的了"}
         before = self._git("rev-parse", "HEAD", timeout=20).strip()
         with self._lock:
             if not (s["hers"] or s["others"]):
-                r = subprocess.run([self.git, "merge", "--ff-only", "--quiet", self.upstream], cwd=str(self.project),
+                r = subprocess.run([self.git, "merge", "--ff-only", "--quiet", target], cwd=str(self.project),
                                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             else:      # 她 apply 过自己的修复（本地提交）：合并，作者记成远黛这台电脑
                 r = subprocess.run([self.git, "-c", "user.name=远黛", "-c", "user.email=yuandai@localhost", "merge",
-                                    "--no-edit", "--quiet", self.upstream], cwd=str(self.project),
+                                    "--no-edit", "--quiet", target], cwd=str(self.project),
                                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if r.returncode != 0:
                 text = (r.stderr or r.stdout or "").strip()
-                if os.path.exists(self.project / ".git" / "MERGE_HEAD"):
+                if self._ok("rev-parse", "-q", "--verify", "MERGE_HEAD"):
                     subprocess.run([self.git, "merge", "--abort"], cwd=str(self.project), capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                     raise ValueError("她自己改过的地方和新版改到了同一处，合不上，已经撤回、什么都没动。"
                                      "可以在“她自己修程序”里撤回她那处改动再更新。")
