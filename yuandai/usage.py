@@ -330,7 +330,7 @@ def _process_list() -> str:
         return subprocess.run(["tasklist", "/NH", "/FO", "CSV"], capture_output=True, text=True, timeout=10,
                               creationflags=flags, errors="replace").stdout
     return subprocess.run(["ps", "-A", "-o", "comm="], capture_output=True, text=True, timeout=10,
-                          errors="replace").stdout
+                          errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
 
 
 # ---------------------------------------------------------------- 守门：这次能不能用这个模型

@@ -1003,7 +1003,7 @@ def ram_gb() -> float:
             ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
             return round(m.ullTotalPhys / 1024 ** 3, 1)
         if sys.platform == "darwin":
-            out = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=5).stdout
+            out = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
             return round(int(out.strip()) / 1024 ** 3, 1)
         for line in Path("/proc/meminfo").read_text().splitlines():
             if line.startswith("MemTotal:"):
@@ -1139,7 +1139,7 @@ def model_processes() -> list[dict]:
             data = data if isinstance(data, list) else [data]
             return [{"pid": int(d.get("ProcessId") or 0), "exe": d.get("ExecutablePath") or "",
                      "cmd": d.get("CommandLine") or ""} for d in data]
-        text = subprocess.run(["ps", "-eo", "pid=,args="], capture_output=True, text=True, timeout=10).stdout
+        text = subprocess.run(["ps", "-eo", "pid=,args="], capture_output=True, text=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
         out = []
         for line in text.splitlines():
             line = line.strip()

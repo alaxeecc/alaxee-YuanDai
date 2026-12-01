@@ -172,7 +172,7 @@ class SelfRepair:
     # ---------- 能不能修 ----------
     def _run_git(self, *args, cwd: Path | None = None, check: bool = True, timeout: float = 120) -> str:
         r = subprocess.run([self.git, "-c", "core.quotepath=false", *args], cwd=str(cwd or self.project),
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if check and r.returncode != 0:
             raise RuntimeError(f"git {' '.join(args[:2])} 失败：{(r.stderr or r.stdout).strip()[:400]}")
         return r.stdout
@@ -333,7 +333,7 @@ class SelfRepair:
         cmd = [self.python, "-m", "pytest", "-q", "-rf", "-p", "no:cacheprovider", *(ids or [])]
         try:
             r = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", errors="replace",
-                               timeout=TEST_TIMEOUT, env=env)
+                               timeout=TEST_TIMEOUT, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired:
             return 124, f"测试超过 {TEST_TIMEOUT // 60} 分钟没跑完"
         return r.returncode, (r.stdout or "") + (r.stderr or "")[-2000:]
@@ -341,7 +341,7 @@ class SelfRepair:
     def ensure_pytest(self) -> str:
         """他电脑上的程序环境只装了 requirements.txt，没有 pytest（requirements-dev.txt 里才有）：第一次修时装上。
         返回问题（空 = 有了）。"""
-        ok = subprocess.run([self.python, "-m", "pytest", "--version"], capture_output=True, text=True)
+        ok = subprocess.run([self.python, "-m", "pytest", "--version"], capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if ok.returncode == 0:
             return ""
         env = dict(os.environ)
@@ -350,7 +350,7 @@ class SelfRepair:
         except Exception:  # noqa: BLE001
             pass
         r = subprocess.run([self.python, "-m", "pip", "install", "pytest>=8.0"], capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=600, env=env)
+                           encoding="utf-8", errors="replace", timeout=600, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return "" if r.returncode == 0 else "装不上跑测试用的 pytest：" + (r.stderr or r.stdout).strip()[-300:]
 
     @staticmethod
@@ -422,7 +422,7 @@ class SelfRepair:
             raise ValueError(f"这一条现在是“{STATUS_TEXT[x['status']]}”，不能同意")
         patch = self.folder(rid) / "fix.patch"
         r = subprocess.run([self.git, "apply", "--check", "--index", str(patch)], cwd=str(self.project),
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if r.returncode != 0 and self.sync_one(rid):
             raise ValueError("这处改动开发者审过、已经合进新版了（你更新程序时就带上了），不用再点同意。")
         if r.returncode != 0:
@@ -455,9 +455,9 @@ class SelfRepair:
             raise ValueError("只有已经改进程序的才能撤回")
         r = subprocess.run([self.git, "-c", "user.name=远黛", "-c", "user.email=yuandai@localhost", "revert", "--no-edit",
                             x["commit"]], cwd=str(self.project), capture_output=True, text=True, encoding="utf-8",
-                           errors="replace")
+                           errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if r.returncode != 0:
-            subprocess.run([self.git, "revert", "--abort"], cwd=str(self.project), capture_output=True)
+            subprocess.run([self.git, "revert", "--abort"], cwd=str(self.project), capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             raise ValueError("撤回不了：后来的改动动过同样的地方。" + (r.stderr or "").strip()[:200])
         x = self._edit(rid, lambda y: y.update(status=UNDONE)) or x
         self._record(x, "selfrepair.undone", {})
@@ -471,7 +471,7 @@ class SelfRepair:
             return False
         try:
             r = subprocess.run([self.git, "apply", "--reverse", "--check", str(patch)], cwd=str(self.project),
-                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (OSError, subprocess.SubprocessError):
             return False
         return r.returncode == 0

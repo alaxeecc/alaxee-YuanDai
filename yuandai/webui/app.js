@@ -2760,7 +2760,9 @@ async function checkUpdates(fetchNew = false) {
   try { renderUpdates(fetchNew ? await postYd("/api/updates/check") : await api("/api/updates")); }
   catch (e) { if (fetchNew) toast(e.message, true); }
 }
-window.addEventListener("focus", () => checkUpdates());
+// 12-02：以前每次窗口拿到焦点都查一次——Windows 上 git 弹黑框抢走焦点、黑框关掉焦点回来又查，弹了几百个。
+// 现在打开时查一次，之后半小时看一次（只读后台记下的结果，后台自己隔 6 小时 fetch）
+setInterval(() => checkUpdates(), 30 * 60 * 1000);
 $("#update-close").addEventListener("click", async () => {
   try { const r = await api("/api/updates"); updateDismissed = r.news && r.news.length ? r.news[0].sha : ""; } catch (_) { /* */ }
   $("#update-banner").hidden = true;

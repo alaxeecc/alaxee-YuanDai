@@ -1453,3 +1453,16 @@ browser_file_upload 两次报错、后来没再试成，什么都留不下，只
 - 测试：tests/test_updates.py 7 个（临时“GitHub”裸仓库 + 他电脑上的克隆：快进、保留她的修复、和她的修复冲突什么都不动、
   不覆盖他没提交的改动、别的分支 / 连不上 / 不是 git 仓库、网页接口、任务记录带版本）；E2E 加了两处检查。
 - 验证：全部测试 1251 passed、1 skipped；界面自检 89/89（含新加的两处检查）。
+
+## 2026-12-02 · 修 #137：Windows 上一直弹黑框（#138）
+
+他更新后“一直弹终端的黑框，弹了几百个”。桌面版（远黛.pyw）没有控制台，子进程不带 CREATE_NO_WINDOW 就各弹一个黑框。
+#137 的 updates.py 调 git 没带；网页每次窗口拿到焦点都 GET /api/updates（一次 6 条 git）——黑框抢走焦点、关掉后焦点回来又查，
+就成了循环。
+- 全部子进程调用补上 `creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)`（updates、self_repair 的 git，taskkill、netstat、
+  评估里的 python 检查等 23 处；POSIX 上是 0，不影响）。
+- 网页不再在焦点事件里查更新：打开时一次，之后半小时一次；后台 GET /api/updates 一分钟内直接用上次的结果。
+- tests/test_no_console_window.py：扫 yuandai/ 里所有 subprocess 调用必须带 creationflags（或 **kw），焦点触发不许回来；
+  旧代码上 2 个都挂。
+- 教训：加任何子进程都要想到 Windows 桌面版；网页里由焦点 / 可见性触发的请求，后台不能做弹窗口、抢焦点的事。
+- 验证：全部测试 1253 passed、1 skipped。

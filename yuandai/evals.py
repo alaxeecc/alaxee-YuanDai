@@ -260,7 +260,7 @@ def _python_check(work: Path, code: str) -> tuple[bool, str]:
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}
     try:
         r = subprocess.run([sys.executable, "-c", code], cwd=str(work), capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=PY_CHECK_TIMEOUT, env=env)
+                           encoding="utf-8", errors="replace", timeout=PY_CHECK_TIMEOUT, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
         return False, f"超过 {PY_CHECK_TIMEOUT} 秒没有结束"
     if r.returncode == 0:
