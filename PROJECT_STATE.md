@@ -1625,3 +1625,14 @@ browser_file_upload 两次报错、后来没再试成，什么都留不下，只
 - 测试：tests/test_ventures.py 加 3 个（开项目、暂停旧的、排队、只开一次；routes.yaml 本身合法；服务启动时开一次）。
 - 没在他电脑上跑过：平台规则是 12-02 查的公开资料，可能已经变了，所以每条第一步是她自己核实。
 
+## 2026-12-02 · 她找的翻译路子（云译客）放第一；路子有了先后（priority）
+
+他说“她自己找的是翻译”：她 12-01 在语翼“成为语翼专家”跳转到云译客（transpace.iol8.com），注册卡在短信验证码和拼图（要他配合）。
+按硬条件查过：网页上做、平台派单、不用回客服、中英互译是她最拿手的、平台主打“人机共译”（Twinslator）、起付 20 元
+（ieearn.com/iol8-transpace/、zhihu p/30101571525）。没查到的（AI 规定、单价、罚则、结算到哪）写进她的第一步核实。
+- money/routes.yaml 加 r4-translation-transpace（priority 1）；其余 r1 模板 2、r3 夸克 3、r2 Adobe 4。
+- ventures：路子的 priority 存在项目上（`priority`，routes.yaml 改了先后，已开的项目跟着改）；名额满了、新路子更要紧时，
+  最不要紧、还没收入的开发者路子回去排队（`_make_room`），有收入的不让；排队的按 priority 先后开始。
+- 他电脑上（如果已经开了 r1–r3）：更新后 Adobe 回去排队，翻译开始；她自己开的翻译项目（如果有）会被暂停，因为跟 r4 重复。
+- 测试：test_more_urgent_route_takes_the_slot。
+

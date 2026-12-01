@@ -96,7 +96,7 @@ DEVELOPER = "开发者找的路子"
 
 
 def load_routes(path: Path | None = None) -> list[dict]:
-    """读 money/routes.yaml：[{id, title, goal, plan, budget}]；读不了、写错了的跳过。"""
+    """读 money/routes.yaml：[{id, title, goal, plan, budget, priority}]；读不了、写错了的跳过。"""
     path = ROUTES_FILE if path is None else path
     if path is None:
         return []
@@ -110,6 +110,19 @@ def load_routes(path: Path | None = None) -> list[dict]:
         if isinstance(r, dict) and str(r.get("id") or "").strip() and r.get("title") and r.get("goal"):
             out.append(r)
     return out
+
+
+def _route_priority(r: dict) -> float:
+    try:
+        return float(r.get("priority"))
+    except (TypeError, ValueError):
+        return 50.0
+
+
+def _route_id(v: dict) -> str:
+    """开发者路子开成的项目 → 路子 id（origin 是“开发者找的路子（r1-…）”）；别的项目 → ""。"""
+    origin = str(v.get("origin") or "")
+    return origin[len(DEVELOPER) + 1:-1] if origin.startswith(DEVELOPER + "（") and origin.endswith("）") else ""
 
 
 QUIET = (23, 8)            # 这段时间（本地时间，点钟）赚到钱/要他帮忙也先不说，等到 8:30
@@ -276,8 +289,11 @@ class Ventures:
     def seed_routes(self, routes: list[dict] | None = None) -> list[str]:
         """把开发者找的新路子开成项目（每条按 id 只开一次）。开之前，她手上没收入的旧项目先暂停——
         方案是集中做这几条（PLAN_2026-12.md）；有收入的照常做。名额不够的先排队（暂停着，空出名额自动开始）。
+        priority 小的先做：新来的路子更要紧时，正在做、还没收入、更不要紧的开发者路子让出名额去排队。
         返回这次开了的项目编号。"""
         routes = load_routes() if routes is None else routes
+        routes = sorted(routes, key=_route_priority)
+        rank = {str(r["id"]).strip(): _route_priority(r) for r in routes}
         with self._lock:
             try:
                 seen = set(json.loads(self.seeded_path.read_text(encoding="utf-8")))
@@ -285,6 +301,10 @@ class Ventures:
                 seen = set()
             new = [r for r in routes if str(r["id"]).strip() not in seen]
             started: list[str] = []
+            for v in self.all():                    # 开发者改了先后：已经开了的项目也跟着改
+                p = rank.get(_route_id(v))
+                if p is not None and v.get("priority") != p:
+                    self._edit(v["id"], lambda x, p=p: x.update(priority=p))
             if new:
                 why = "开发者给了新的赚钱路子，先集中做那几条；这个还没收入，先暂停（他说“继续那个项目”就接着做）"
                 for v in self.all():
@@ -297,11 +317,14 @@ class Ventures:
                 if any(v["title"] == title and v["status"] in ACTIVE + (PAUSED,) for v in self.all()):
                     seen.add(rid)
                     continue
-                full = len([v for v in self.all() if v["status"] in ACTIVE]) >= MAX_ACTIVE   # 占着名额的是有收入的：排队
+                full = len([v for v in self.all() if v["status"] in ACTIVE]) >= MAX_ACTIVE
+                if full:
+                    full = not self._make_room(_route_priority(r))      # 占着名额的都更要紧或有收入：排队
                 _msg, v = self.create(title, str(r["goal"]), str(r.get("plan") or ""), budget=r.get("budget"),
                                       origin=f"{DEVELOPER}（{rid}）", limit=False)
                 if v is None:
                     continue
+                self._edit(v["id"], lambda x, p=rank[rid]: x.update(priority=p))
                 if full:
                     self._edit(v["id"], lambda x: x.update(status=PAUSED, paused_why="排队：等手上的项目空出名额",
                                                            queued=True))
@@ -315,9 +338,28 @@ class Ventures:
             self._start_queued()
         return started
 
+    @staticmethod
+    def _priority(v: dict) -> float:
+        """开发者路子的先后（money/routes.yaml 的 priority，小的先做）；别的项目排最后。"""
+        try:
+            return float(v.get("priority"))
+        except (TypeError, ValueError):
+            return 99.0
+
+    def _make_room(self, priority: float) -> bool:
+        """名额满了、新路子更要紧：最不要紧的、还没收入的开发者路子回去排队，让出名额。让出了返回 True。"""
+        mine = [v for v in self.all() if v["status"] in ACTIVE and v.get("origin", "").startswith(DEVELOPER)
+                and not self.totals(v)["income"] and self._priority(v) > priority]
+        if not mine:
+            return False
+        v = max(mine, key=self._priority)
+        self._edit(v["id"], lambda x: x.update(status=PAUSED, queued=True,
+                                               paused_why="排队：开发者把更要紧的路子排到前面了，空出名额会自己接着做"))
+        return True
+
     def _start_queued(self) -> None:
-        """排队的路子：有名额了就开始。"""
-        for v in self.all():
+        """排队的路子：有名额了就开始（priority 小的先）。"""
+        for v in sorted(self.all(), key=self._priority):
             if not v.get("queued") or v["status"] != PAUSED:
                 continue
             if len([x for x in self.all() if x["status"] in ACTIVE]) >= MAX_ACTIVE:
