@@ -101,6 +101,29 @@ def _unsupported(err: str) -> bool:
     return bool(re.search(r"image|vision|multimodal|多模态|图片|不支持|unsupported|invalid.*content|400", err, re.I))
 
 
+LOOK_MAX_PIXELS = 2_400_000     # 送去看图的最多这么多像素（约 1900x1260）
+
+
+def shrink(data: bytes, ext: str) -> tuple[bytes, str]:
+    """太大的图先缩小再送去看（12-02 云端：她截了他整个桌面 3280x3040，看图的模型 135 秒没看完，工具超时）。
+    只按总像素缩：窄长的小截图（比如 2560x140 的标签栏）不动，字不会糊。没装 Pillow、读不了就原样送。"""
+    try:
+        from PIL import Image
+        import io
+        img = Image.open(io.BytesIO(data))
+        w, h = img.size
+        if w * h <= LOOK_MAX_PIXELS or getattr(img, "is_animated", False):
+            return data, ext
+        k = (LOOK_MAX_PIXELS / (w * h)) ** 0.5
+        img = img.convert("RGBA" if img.mode in ("RGBA", "LA", "P") else "RGB")
+        img = img.resize((max(1, int(w * k)), max(1, int(h * k))), Image.LANCZOS)
+        out = io.BytesIO()
+        img.save(out, format="PNG", optimize=True)
+        return out.getvalue(), "png"
+    except Exception:  # noqa: BLE001
+        return data, ext
+
+
 class Looker:
     """看图。llm_getter() 返回看图用的模型（会看图的）；media_dir 是 data/media；working_dir 里的图片文件也能看。"""
 
@@ -144,6 +167,7 @@ class Looker:
         from .usage import as_purpose
         data = path.read_bytes()
         ext = sniff(data) or _FILE_EXT.get(path.suffix.lower(), "png")
+        data, ext = shrink(data, ext)
         url = f"data:{MIME.get(ext, 'image/png')};base64,{base64.b64encode(data).decode('ascii')}"
         msg = {"role": "user", "content": [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": url}}]}
         llm = self.llm_getter()

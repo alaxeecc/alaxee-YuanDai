@@ -1906,7 +1906,8 @@ PLAN 的衡量办法（真实收入、模型花费、他的时间）原来散在
 ### 12-03 补：他说“重启过了还是有提示条”
 云端记录（任务 t20261202-020213-23fce6）：quiet_edge_bar 已经把任务栏、快速启动、点链接打开都改好了，可他正开着的 Edge 主进程
 是 **2026-11-30 17:56 开机时**打开的（带 `--disable-direct-composition`），到 12-02 02:03 一直没退出过——Edge 关掉窗口后还在后台
-开着，他“重启”的只是窗口，没生效。工具当时让她先问他再 restart，她没重开。
+开着，他“重启”的只是窗口，没生效。工具当时让她先问他再 restart。（更正：她后来自己用 Stop-Process / Start-Process
+重开过，但没带参数，见 12-03 再补。）
 - 结果里写明 Edge 从什么时候开着、为什么关了再开没用；他让她去掉提示条 / 说重开了还有，就直接 restart=true（说明里写清楚）。
 - 重开时照旧带上他原来的参数（去掉开机后台启动的那几个），重开后再看新 Edge 带没带上参数，没带上照实说。
 - 开始菜单连子文件夹（“启动”文件夹）一起改；HKCU Run 里所有直接开 msedge.exe 的项都改（不只启动增强）。
@@ -1920,3 +1921,19 @@ PLAN 的衡量办法（真实收入、模型花费、他的时间）原来散在
   `keep_attached = AppState.handing_off`）不断开。这样就算 Edge 没带参数，提示条也只在她真在用的时候出现。
 - quiet_edge_bar 说明：要重开 Edge 用 restart=true，别自己用命令关掉再直接运行 msedge.exe。
 测试：`test_his_edge_is_let_go_when_she_is_idle`。
+
+## 2026-12-04 · 她那组标签页：断开时一起关掉；太大的截图先缩小再看
+
+他（任务 t20261202-022126-f24425）：“她打开的网页都放在一个标签组里、放在最左边，别影响我正常用。”
+- 查了 Playwright 扩展源码（`packages/extension/src/tabGroupManager.ts`、`design.md`）：`--session-name 远黛 --session-color pink`
+  已经让她的标签页都进粉色“远黛”组；组是扩展用 `chrome.tabs.group` 建的，跟着第一个标签页出现在标签栏右边，扩展不给客户端
+  挪组的命令，她用 CDP 也被拒（`Target.attachToBrowserTarget Not allowed`）。**放到最左边做不到**，他自己拖过去可以，但下次新组还在右边。
+- 真毛病：MCP 的 `browser_close` 在扩展模式下只断开连接，她的标签页还开着，扩展把那组变灰留着；下次连上再建一个新组。
+  #170 闲 5 分钟自动断开让这事更常发生——灰的、粉的“远黛”组越攒越多，挤在他的标签之间。
+  `McpManager._let_go`：断开他的 Edge 前先 `browser_tabs list`，从后往前 `close` 她自己的标签页（扩展只给她看她那组的），再 browser_close。
+  闲了自动断开、她自己 browser_close、程序退出 / 重载都走这里；没连着时不 list（list 会先连上再开空白页）。交接时照旧不断开。
+- 提示里写明：组的位置她挪不了；别用 windows__Move / Click 拖他的标签页、窗口（那次她拖标签被他的鼠标打断，USER_CONTROL）；
+  断开时她那组会关掉，要他看的网址写在回复里。
+- 看图：她截了整个桌面（3280x3040）送 look_at_image，135 秒超时。`vision.shrink`：超过 240 万像素的先按比例缩小（Pillow，没有就原样）；
+  窄长的小截图（2560x140 标签栏）不动——那张也用了 107 秒，慢在看图模型本身，缩不了。
+测试：`test_letting_go_of_his_edge_closes_her_tab_group`、`test_big_screenshots_are_shrunk_before_looking`。

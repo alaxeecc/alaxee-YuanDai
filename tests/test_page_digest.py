@@ -228,3 +228,58 @@ def test_his_edge_is_let_go_when_she_is_idle(tmp_path):
             t.cancel()
         loop.call_soon_threadsafe(loop.stop)
         th.join(timeout=5)
+
+
+def test_letting_go_of_his_edge_closes_her_tab_group(tmp_path):
+    """12-02 云端：他要“她打开的网页都放在一个组里”。扩展模式下 browser_close 只断开连接，她那组标签页还开着、
+    变成灰色留在他的标签栏上，下次连上又建一个新组。断开前先把她自己的标签页从后往前关掉；没连着时不去连。"""
+    data = tmp_path / "data"
+    m = McpManager(data / "mcp.json", data / "logs", environ={}, work_root=tmp_path)
+    cwd = data / "mcp-files" / "browser"
+    cwd.mkdir(parents=True)
+    calls = []
+    tabs = ["https://a.com/", "https://b.com/", "https://c.com/"]
+
+    class Client:
+        async def call_tool(self, tool, args):
+            calls.append((tool, dict(args)))
+            if tool == "browser_tabs" and args.get("action") == "close":
+                tabs.pop(args["index"])
+            if tool == "browser_tabs":
+                text = "### Result\n" + "\n".join(f"- {i}: [t]({u})" for i, u in enumerate(tabs))
+            else:
+                text = "### Page\n- Page URL: https://a.com/"
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text=text)], is_error=False)
+
+    def tool(name):
+        return SimpleNamespace(name=name, title=None, description=name, input_schema={"type": "object", "properties": {}},
+                               annotations=None)
+    tools = [tool(n) for n in ("browser_navigate", "browser_snapshot", "browser_tabs", "browser_close")]
+    mine = {"command": "npx", "args": ["-y", "@playwright/mcp@latest", "--browser", "msedge", "--extension"]}
+    m.servers["browser"] = ServerState("browser", mine, status="connected", client=Client(), tools=tools, cwd=cwd)
+    loop = asyncio.new_event_loop()
+    th = threading.Thread(target=loop.run_forever, daemon=True)
+    th.start()
+    m._loop = loop
+    m.idle_after = 0.3
+    try:
+        m.call("browser", "browser_navigate", {"url": "https://a.com/"})
+        time.sleep(0.8)                                                # 闲下来：程序替她断开
+        closes = [a["index"] for t, a in calls if t == "browser_tabs" and a.get("action") == "close"]
+        assert closes == [2, 1, 0] and tabs == []
+        assert calls[-1][0] == "browser_close"
+        # 她自己 browser_close：也先关她的标签页
+        tabs[:] = ["https://d.com/"]
+        m.call("browser", "browser_navigate", {"url": "https://d.com/"})
+        calls.clear()
+        m.call("browser", "browser_close", {})
+        assert [t for t, _ in calls] == ["browser_tabs", "browser_tabs", "browser_close"] and tabs == []
+        # 已经断开了再 browser_close：不去 list（list 会重新连上、开一个空白页）
+        calls.clear()
+        m.call("browser", "browser_close", {})
+        assert [t for t, _ in calls] == ["browser_close"]
+    finally:
+        for t in m._idle_timers.values():
+            t.cancel()
+        loop.call_soon_threadsafe(loop.stop)
+        th.join(timeout=5)
