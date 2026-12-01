@@ -4531,6 +4531,67 @@ async function loadTaskBadge() {
 }
 setInterval(() => { if (document.visibilityState === "visible" && !running) loadTaskBadge(); }, 60000);
 
+// 交接（ventures.py）：她做项目卡在要他本人做的事（注册、登录、验证码、回答一个问题）时列在右上角。
+// “现在去做”：在她用的浏览器里打开那一页（登录会留在她的浏览器里）；“做好了”：她马上接着做，不等他歇 10 分钟
+const needsSeen = new Set(JSON.parse(localStorage.getItem("needsSeen") || "[]"));
+let needsOpen = false;
+function needKey(n) { return `${n.venture}/${n.id}`; }
+async function loadNeeds() {
+  let r;
+  try { r = await api("/api/ventures/needs"); } catch (_) { return; }
+  const items = r.items || [];
+  $("#needs-card").hidden = !items.length;
+  if (!items.length) return;
+  if (items.some((n) => !needsSeen.has(needKey(n)))) needsOpen = true;     // 有新的：自己展开
+  $("#needs-count").textContent = String(items.length);
+  const list = $("#needs-list");
+  list.hidden = !needsOpen;
+  if (list.contains(document.activeElement)) return;                       // 他正在写回复：先不刷新
+  list.innerHTML = items.map((n) => `
+    <div class="need" data-v="${escapeHtml(n.venture)}" data-n="${escapeHtml(n.id)}">
+      <small>${escapeHtml(n.title)}${n.minutes ? ` · 大概 ${n.minutes} 分钟` : ""}</small>
+      <b>${escapeHtml(n.what)}</b>
+      ${n.why ? `<small>${escapeHtml(n.why)}</small>` : ""}
+      <input type="text" placeholder="${n.url ? "想跟她说的（可以不写）" : "回复她"}">
+      <div class="need-actions">
+        ${n.url ? `<button class="primary need-go">现在去做</button>` : ""}
+        <button class="${n.url ? "" : "primary "}need-done">${n.url ? "做好了" : "回复她"}</button>
+      </div>
+    </div>`).join("");
+  items.forEach((n) => needsSeen.add(needKey(n)));
+  localStorage.setItem("needsSeen", JSON.stringify([...needsSeen].slice(-200)));
+}
+$("#needs-head").addEventListener("click", () => { needsOpen = !needsOpen; $("#needs-list").hidden = !needsOpen; });
+$("#needs-list").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button");
+  const box = e.target.closest(".need");
+  if (!btn || !box) return;
+  const body = { venture: box.dataset.v, need: box.dataset.n, text: box.querySelector("input").value.trim() };
+  const label = btn.textContent;
+  btn.disabled = true;
+  try {
+    if (btn.classList.contains("need-go")) {
+      btn.textContent = "正在打开…";
+      await postJson("/api/ventures/needs/open", body);
+      toast("在她的浏览器里打开了：注册、登录、验证码你来，做完回来点“做好了”");
+    } else {
+      if (!box.querySelector(".need-go") && !body.text) { toast("先写一句回复", true); return; }
+      const r = await postJson("/api/ventures/needs/done", body);
+      toast(r.message || "记下了");
+      box.remove();
+      loadNeeds();
+    }
+  } catch (err) { toast(err.message, true); }
+  finally { btn.disabled = false; btn.textContent = label; }
+});
+async function postJson(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Yuandai": "1" }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : `请求失败（${r.status}）`);
+  return d;
+}
+setInterval(() => { if (document.visibilityState === "visible") loadNeeds(); }, 30000);
+
 (async () => {
   // 每一块各自加载：哪一块出错只影响它自己（以前一处出错，后面的房间、对话列表都不加载了）
   const step = async (what, fn) => {
@@ -4539,7 +4600,7 @@ setInterval(() => { if (document.visibilityState === "visible" && !running) load
   checkStale();
   checkUpdates();
   const ok = await step("远黛的状态", loadState);
-  loadPresence(); loadTaskBadge(); loadPlatforms();
+  loadPresence(); loadTaskBadge(); loadPlatforms(); loadNeeds();
   step("以前的对话列表", loadChats);
   await step("这次对话", loadHistory);
   pollFeed();

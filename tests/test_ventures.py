@@ -502,3 +502,92 @@ def test_project_commands_follow_his_shell_switch(tmp_path):
         assert a.settings.allow_shell is allowed and a.settings.working_dir == folder
         assert not a.settings.allow_write_outside_root and not a.settings.allow_read_outside_root
         assert ("run_command" in {t["function"]["name"] for t in a.tools.schemas(lazy=True)}) is allowed
+
+
+# ---------------------------------------------------------------- 交接：要他做的事
+def test_handoff_page_need_then_she_resumes_right_away(tmp_path):
+    clock = Clock("2026-12-02 14:00")
+    s, told = store(tmp_path, clock)
+    _m, a = s.create("Apify 爬虫", "上架")
+    _m, b = s.create("千图网", "投稿")
+    assert "错误" in s.ask(a["id"], "注册 Apify", "要账号", url="apify.com/sign-up")
+    s.ask(a["id"], "在打开的页面注册 Apify 并登录", "上架要账号", minutes=5, blocking=True, url="https://console.apify.com/sign-up")
+    s.ask(b["id"], "主擅长方向选哪个？", "注册要填")
+    assert "现在去做" in told[0][1] and "回复她" in told[1][1]
+    needs = s.open_needs()
+    assert [(n["venture"], n["url"]) for n in needs] == [(a["id"], "https://console.apify.com/sign-up"), (b["id"], None)]
+    assert s.get(a["id"])["status"] == vt.WAITING and s.kicked == ""
+    s._edit(b["id"], lambda x: x.update(next_at=0))
+    clock.t += 600
+    assert "马上接着做" in s.answer_need(a["id"], "n1")
+    assert "已经回复过" in s.answer_need(a["id"], "n1")
+    v = s.get(a["id"])
+    assert v["status"] == vt.RUNNING and v["needs"][0]["answer"] == "做好了" and s.kicked == a["id"]
+    assert s.due(prefer=a["id"])["id"] == a["id"]                      # 他刚做好的先做，不管谁先到点
+    brief = s.brief(v)
+    assert "先在你的浏览器里打开那一页（https://console.apify.com/sign-up）确认真的好了" in brief
+    s.log(a["id"], "确认登录好了", "写爬虫", 1)
+    assert "确认真的好了" not in s.brief(s.get(a["id"]))                # 确认过就不再提
+    assert [n["venture"] for n in s.open_needs()] == [b["id"]]
+    s.control(b["id"], "pause", "他说先停")
+    assert s.open_needs() == []                                        # 暂停的项目问的先不列
+
+
+def test_chat_answer_also_resumes_right_away(tmp_path):
+    s, _told = store(tmp_path)
+    _m, v = s.create("模板小店", "卖模板")
+    s.ask(v["id"], "登录千图网", "要账号", blocking=True, url="https://www.58pic.com/")
+    s.control(v["id"], "answer", "登好了")
+    assert s.kicked == v["id"]
+
+
+class FakeBrowser:
+    def __init__(self):
+        self.calls = []
+
+    def call(self, server, tool, args):
+        self.calls.append((server, tool, args))
+        return "### Page\n- Page URL: " + args.get("url", "")
+
+
+def test_server_handoff_opens_her_browser_and_kicks_the_project(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp_path / ".env",
+                  local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    st.mind_every = None
+    app = create_app(st, transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []})))
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        store_ = st.agent.ventures
+        _m, v = store_.create("Apify 爬虫", "上架")
+        store_.ask(v["id"], "注册 Apify", "要账号", blocking=True, url="https://console.apify.com/sign-up")
+        store_.ask(v["id"], "用哪个邮箱？", "注册要填")
+        assert [n["id"] for n in c.get("/api/ventures/needs").json()["items"]] == ["n1", "n2"]
+        body = {"venture": v["id"], "need": "n1"}
+        hdr = {"X-Yuandai": "1"}
+        assert c.post("/api/ventures/needs/open", json=body).status_code == 403
+        r = c.post("/api/ventures/needs/open", json=body, headers=hdr)
+        assert r.status_code == 400 and "自己用浏览器" in r.json()["detail"]   # 没装浏览器：告诉他怎么装
+        b = FakeBrowser()
+        st._browser = lambda: (b, "browser")
+        assert c.post("/api/ventures/needs/open", json={"venture": v["id"], "need": "n2"}, headers=hdr).status_code == 400
+        assert c.post("/api/ventures/needs/open", json=body, headers=hdr).json()["ok"]
+        assert b.calls == [("browser", "browser_navigate", {"url": "https://console.apify.com/sign-up"})]
+        assert st.handing_off() and c.get("/api/ventures/needs").json()["handing_off"]
+        store_._edit(v["id"], lambda x: x.update(status=vt.RUNNING, next_at=0))
+        assert st.ventures_once(force=True, wait=True)["outcome"] == "idle"     # 他在用她的浏览器：她不碰
+        assert st.flipwatch_once(force=True, wait=True)["outcome"] == "idle"
+        store_._edit(v["id"], lambda x: x.update(status=vt.WAITING, next_at=time.time() + 3600))
+        st.busy = True                                                     # 他正在跟她说话：等说完再接着做
+        r = c.post("/api/ventures/needs/done", json=body, headers=hdr).json()
+        assert r["ok"] and not r["started"] and not st.handing_off()
+        assert store_.kicked == v["id"] and [n["id"] for n in store_.open_needs()] == ["n2"]
+        st.busy = False
+        st.venture_llm_factory = lambda s: MockLLM([
+            call("venture_log", summary="确认登录好了", next_step="写爬虫", next_in_hours=1), say("好了")])
+        assert st.idle_for() < vt.IDLE_BEFORE
+        r = st.ventures_once(wait=True)                                    # 不等他歇 10 分钟
+        assert r["outcome"] == "done" and r["venture"] == v["id"] and store_.kicked == ""
+        assert c.post("/api/ventures/needs/done", json=body, headers=hdr).status_code == 404
