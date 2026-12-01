@@ -1054,6 +1054,8 @@ class AppState:
         if mcp is None or not name:
             return {"ok": False, "why": "她的浏览器还没装好：设置 → 给她加本事 → “自己用浏览器”点加上，再点一次“现在去做”。"}
         self.handoff_until = time.time() + self.HANDOFF_MAX     # 先占上：她正在做的项目看到就停，不和他抢浏览器
+        if hasattr(mcp, "keep_attached"):        # 他在她那组标签页里注册、登录时，闲着也别断开他的 Edge
+            mcp.keep_attached = self.handing_off
         r = str(mcp.call(name, "browser_navigate", {"url": url}))
         if r.startswith("错误"):
             self.handoff_until = 0.0

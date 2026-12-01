@@ -301,7 +301,9 @@ def register_edge_bar_tool(registry) -> None:
                      "action=check 只看现在的情况；quiet 改掉；undo 恢复原样。"
                      "改完要 Edge 彻底重开才生效（关掉窗口 Edge 还在后台开着，他自己关了再开没用）："
                      "restart=true 会马上彻底关掉再打开他的 Edge（标签页会回来，没提交的表单会丢）。"
-                     "他让你去掉提示条就是要你弄好，可以直接重开；他说过别动 Edge 才先问。"),
+                     "他让你去掉提示条就是要你弄好，可以直接重开；他说过别动 Edge 才先问。"
+                     "要重开 Edge 就用这个工具的 restart=true，别自己用命令关掉、再直接运行 msedge.exe——那样开的不带参数，白改了，"
+                     "他的标签页也不会回来。你用完浏览器闲几分钟，程序会替你断开，提示条也会跟着没了。"),
         parameters={"type": "object", "properties": {
             "action": {"type": "string", "enum": list(ACTIONS), "description": "check 看看 / quiet 去掉提示条（默认）/ undo 恢复"},
             "restart": {"type": "boolean", "description": "改完马上彻底关掉再打开他的 Edge 让它生效（标签页会回来）"},

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from types import SimpleNamespace
 
 from yuandai import page_digest as pd
@@ -167,3 +168,63 @@ def test_his_edge_notes_and_trouble_in_chinese():
     note = his_browser_trouble(err)
     assert "还没装 Playwright Extension" in note and "别自己去装" in note
     assert his_browser_trouble("### Page\n- Page URL: https://a.com") == ""
+
+
+def test_his_edge_is_let_go_when_she_is_idle(tmp_path):
+    """12-02 云端：连着他的 Edge 时顶上一直挂着“已开始调试此浏览器”，她 browser_close 断开几秒就没了。
+    她闲下来 idle_after 秒没再用，程序替她断开；下次用时结果里告诉她是重新连上的。她自己的浏览器不管。"""
+    data = tmp_path / "data"
+    m = McpManager(data / "mcp.json", data / "logs", environ={}, work_root=tmp_path)
+    cwd = data / "mcp-files" / "browser"
+    cwd.mkdir(parents=True)
+    calls = []
+
+    class Client:
+        async def call_tool(self, tool, args):
+            calls.append(tool)
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text="### Page\n- Page URL: https://a.com/")],
+                                   is_error=False)
+
+    def tool(name):
+        return SimpleNamespace(name=name, title=None, description=name, input_schema={"type": "object", "properties": {}},
+                               annotations=None)
+    tools = [tool("browser_navigate"), tool("browser_snapshot"), tool("browser_close")]
+    mine = {"command": "npx", "args": ["-y", "@playwright/mcp@latest", "--browser", "msedge", "--extension"]}
+    m.servers["browser"] = ServerState("browser", mine, status="connected", client=Client(), tools=tools, cwd=cwd)
+    m.servers["own"] = ServerState("own", {"command": "npx", "args": ["@playwright/mcp"]}, status="connected",
+                                   client=Client(), tools=tools, cwd=cwd)
+    loop = asyncio.new_event_loop()
+    th = threading.Thread(target=loop.run_forever, daemon=True)
+    th.start()
+    m._loop = loop
+    m.idle_after = 0.3
+    try:
+        m.call("browser", "browser_navigate", {"url": "https://a.com/"})
+        m.call("own", "browser_navigate", {"url": "https://a.com/"})
+        assert "browser" in m._idle_timers and "own" not in m._idle_timers
+        time.sleep(0.8)
+        assert calls.count("browser_close") == 1 and "browser" in m._detached      # 只断开他的 Edge
+        out = m.call("browser", "browser_navigate", {"url": "https://a.com/"})
+        assert "程序替你断开了他的 Edge" in out
+        assert "程序替你断开" not in m.call("browser", "browser_snapshot", {})       # 只说一次
+        m.call("browser", "browser_close", {})                                      # 她自己断开：不再替她断
+        assert "browser" not in m._idle_timers and "browser" not in m._attached
+        time.sleep(0.6)
+        assert calls.count("browser_close") == 2
+        # 交接时（他在那页上注册、登录）闲着也不断开，过一会儿再看
+        m.keep_attached = lambda: True
+        m.call("browser", "browser_navigate", {"url": "https://a.com/"})
+        time.sleep(0.8)
+        assert calls.count("browser_close") == 2 and "browser" in m._attached
+        m.keep_attached = None
+        time.sleep(0.6)
+        assert calls.count("browser_close") == 3
+        # 刚用过（没闲够）不断开
+        m.idle_after = 30
+        m.call("browser", "browser_navigate", {"url": "https://a.com/"})
+        assert m._idle_detach("browser") is False and calls.count("browser_close") == 3
+    finally:
+        for t in m._idle_timers.values():
+            t.cancel()
+        loop.call_soon_threadsafe(loop.stop)
+        th.join(timeout=5)

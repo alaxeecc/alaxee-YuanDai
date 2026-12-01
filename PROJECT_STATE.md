@@ -1910,3 +1910,13 @@ PLAN 的衡量办法（真实收入、模型花费、他的时间）原来散在
 - 结果里写明 Edge 从什么时候开着、为什么关了再开没用；他让她去掉提示条 / 说重开了还有，就直接 restart=true（说明里写清楚）。
 - 重开时照旧带上他原来的参数（去掉开机后台启动的那几个），重开后再看新 Edge 带没带上参数，没带上照实说。
 - 开始菜单连子文件夹（“启动”文件夹）一起改；HKCU Run 里所有直接开 msedge.exe 的项都改（不只启动增强）。
+
+### 12-03 再补：提示条“好了”其实是她断开了浏览器
+云端（同一个任务 18:09–18:20）：她没用 quiet_edge_bar 的 restart，自己 `Stop-Process msedge` 再直接 `Start-Process msedge.exe`
+（不带参数、也不恢复标签页）——提示条没了是因为还没连上；她一打开网页又出来了，她 browser_close 以后才消失。
+所以只要 Edge 没带 `--silent-debugger-extension-api`，她一用浏览器就会出。
+- `mcp_client.McpManager`：连着他的 Edge 时，她闲了 `HIS_BROWSER_IDLE`（300 秒）没再用浏览器，程序替她 browser_close
+  （不记进 recent）；下次用时结果后面告诉她是重新连上的、之前的页面要重开。交接时（他在她那组标签页里注册、登录，
+  `keep_attached = AppState.handing_off`）不断开。这样就算 Edge 没带参数，提示条也只在她真在用的时候出现。
+- quiet_edge_bar 说明：要重开 Edge 用 restart=true，别自己用命令关掉再直接运行 msedge.exe。
+测试：`test_his_edge_is_let_go_when_she_is_idle`。
