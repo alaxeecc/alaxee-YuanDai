@@ -1787,6 +1787,8 @@ function renderCatalog(c) {
     card.append(el("p", "cat-try", `试试对她说：“${it.try}”`));
     if (it.warn) card.append(el("p", "cat-warn", it.warn));
     if (it.added && it.error) card.append(el("p", "hint err", it.error));
+    if (it.detect) card.append(el("p", "hint", it.detect));
+    if (it.swap_note) card.append(el("p", "hint", it.swap_note));
     // 平台账号：粘贴 Token（只存在这台电脑的 .env 里）
     let secretInput = null;
     if (it.secret) {
@@ -4693,8 +4695,9 @@ $("#needs-list").addEventListener("click", async (e) => {
   try {
     if (btn.classList.contains("need-go")) {
       btn.textContent = "正在打开…";
-      await postJson("/api/ventures/needs/open", body);
-      toast("在她的浏览器里打开了：注册、登录、验证码你来，做完回来点“做好了”");
+      const r = await postJson("/api/ventures/needs/open", body);
+      toast(r.mine ? "在你的 Edge 里打开了（“远黛”那组标签页里）：注册、登录、验证码你来，做完回来点“做好了”"
+        : "在她的浏览器里打开了：注册、登录、验证码你来，做完回来点“做好了”");
     } else {
       if (!box.querySelector(".need-go") && !body.text) { toast("先写一句回复", true); return; }
       const r = await postJson("/api/ventures/needs/done", body);

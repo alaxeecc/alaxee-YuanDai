@@ -1019,3 +1019,26 @@ def test_page_errors_are_written_to_the_log(env, capsys):
     assert c.post("/api/client-log", json={"kind": "ready", "text": "页面加载完成"}).status_code == 200
     out = capsys.readouterr().out
     assert "error: TypeError: x is null @ app.js:12" in out and "ready: 页面加载完成" in out
+
+
+def test_his_edge_connection_code_saved_and_swapped_back(env, monkeypatch):
+    """用你自己的 Edge：贴连接码（不联网核对，存 .env）→ browser 服务换成连他的 Edge；拿掉 → 码删掉、换回她自己的浏览器。"""
+    from yuandai import ext_catalog as ec
+    from yuandai.config import read_env_file
+    c, st = env["client"], env["state"]
+    monkeypatch.setattr(ec, "find_runtime", lambda kind: "npx")
+    monkeypatch.setattr(st.extensions.mcp, "reload", lambda wait=False: None)
+    assert c.post("/api/ext/catalog/browser/add").status_code == 200
+    r = c.post("/api/ext/catalog/browser_mine/add")
+    assert r.status_code == 400 and "先粘贴连接码" in r.json()["detail"]
+    r = c.post("/api/ext/catalog/browser_mine/add", json={"secret": "PLAYWRIGHT_MCP_EXTENSION_TOKEN=Tok3n_abcdefghijkl"})
+    assert r.status_code == 200, r.text
+    assert read_env_file(env["tmp"] / ".env")["PLAYWRIGHT_MCP_EXTENSION_TOKEN"] == "Tok3n_abcdefghijkl"
+    spec = json.loads(st.extensions.mcp.config_path.read_text(encoding="utf-8"))["mcpServers"]["browser"]
+    assert "--extension" in spec["args"] and "Tok3n" not in json.dumps(spec)
+    items = {x["id"]: x for x in r.json()["items"]}
+    assert items["browser_mine"]["added"] and not items["browser"]["conflict"]
+    r = c.post("/api/ext/catalog/browser_mine/remove").json()
+    assert "换回了" in r["message"] and "PLAYWRIGHT_MCP_EXTENSION_TOKEN" not in read_env_file(env["tmp"] / ".env")
+    spec = json.loads(st.extensions.mcp.config_path.read_text(encoding="utf-8"))["mcpServers"]["browser"]
+    assert "--extension" not in spec["args"]

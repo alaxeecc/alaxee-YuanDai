@@ -288,3 +288,78 @@ def test_selfhood_promise_already_arranged_is_not_asked_again(env):
 def test_guard_asks_to_do_it_now_first():
     from yuandai.later import GUARD_PROMPT
     assert GUARD_PROMPT.index("现在就做完") < GUARD_PROMPT.index("promise_later")
+
+
+# ---------- 定时去做（2026-12-03，PLAN“每天该做的事到点自己去做”） ----------
+
+def test_routine_repeats_at_the_same_hour_and_keeps_last_result(tmp_path):
+    clock = Clock("2026-12-03 20:00")
+    later = Later(tmp_path / "later.json", clock=clock)
+    assert "错误" in later.add("看新单", in_minutes=10, repeat="daily")          # 定时去做的要写钟点
+    assert "错误" in later.add("看新单", at="2026-12-04 09:00", repeat="monthly")
+    r = later.add("打开云译客工作台看有没有能接的新单，有就告诉他单价和交稿时间", at="2026-12-04 09:00", repeat="daily")
+    assert r.startswith("定好了 [l1]") and "每天 09:00" in r
+    assert later.add("一次性的事", at="2026-12-05 21:00").startswith("答应好了")   # 和答应的事分开算
+    clock.t = ts("2026-12-04 09:40")                                        # 晚做了 40 分钟
+    item = later.due()
+    assert item["id"] == "l1"
+    brief = later.brief(item)
+    assert "每天 09:00" in brief and "第 1 次" in brief and "【不说】" in brief and lt.CANCEL_MARK in brief
+    later.start("l1")
+    later.finish("l1", "")                                                  # 没新情况：没说
+    x = later.get("l1")
+    assert x["status"] == lt.PENDING and x["due"] == ts("2026-12-05 09:00") and x["runs"] == 1   # 钟点不漂
+    assert "没新情况" in x["last"]
+    clock.t = ts("2026-12-05 09:05")
+    later.start("l1")
+    later.finish("l1", "有两单：英译中 3000 字 60 元，明晚交")
+    clock.t = ts("2026-12-05 12:00")
+    note = later.note()
+    assert "你定时去做的事" in note and "每天 09:00" in note and "有两单" in note and "一次性的事" in note
+    assert "上次" in later.brief(later.get("l1")) and "第 3 次" in later.brief(later.get("l1"))
+    assert later.cancel("l1").startswith("取消了") and all(x["id"] != "l1" for x in later.pending())
+
+
+def test_routine_gives_up_one_round_but_keeps_the_next(tmp_path):
+    clock = Clock("2026-12-03 08:00")
+    later = Later(tmp_path / "later.json", clock=clock)
+    later.add("每天签到", at="2026-12-03 09:00", repeat="workdays")
+    clock.t = ts("2026-12-03 09:00")
+    for i in range(lt.MAX_TRIES):
+        later.start("l1")
+        x = later.retry("l1", "页面打不开")
+        clock.t += 31 * 60
+    assert x["status"] == lt.GAVE_UP                                        # 这一次没做成：告诉他
+    kept = later.get("l1")
+    assert kept["status"] == lt.PENDING and kept["due"] == ts("2026-12-04 09:00") and kept["tries"] == 0
+    clock.t = ts("2026-12-04 10:00")                                        # 周五做完 → 下次是周一
+    later.start("l1")
+    later.finish("l1", "")
+    assert later.get("l1")["due"] == ts("2026-12-07 09:00")
+
+
+def test_server_routine_skips_quietly_and_cancels_when_told(env):
+    st, app = env
+    with TestClient(app, base_url="http://127.0.0.1:8765"):
+        later = st.agent.later
+        at = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() + 120))
+        assert later.add("看看云译客有没有新单", at=at, repeat="daily").startswith("定好了")
+
+        def due_now():
+            items = later._load()
+            items[0]["due"] = time.time() - 1
+            later._save(items)
+        notes: list[str] = []
+        st.desktop_notify = notes.append
+        due_now()
+        st.later_llm_factory = lambda s: MockLLM([say("【不说】")])
+        assert st.later_once(force=True, wait=True)["outcome"] == "skipped"
+        assert notes == [] and later.get("l1")["status"] == lt.PENDING and later.get("l1")["runs"] == 1
+        due_now()
+        st.later_llm_factory = lambda s: MockLLM([say("有一单新的：中译英 2000 字，80 元，后天交。要接吗？")])
+        assert st.later_once(force=True, wait=True)["outcome"] == "said" and len(notes) == 1
+        assert later.get("l1")["status"] == lt.PENDING                       # 说了也还在，明天照做
+        due_now()
+        st.later_llm_factory = lambda s: MockLLM([say(lt.CANCEL_MARK)])
+        assert st.later_once(force=True, wait=True)["outcome"] == "cancelled"
+        assert later.pending() == []

@@ -1058,7 +1058,9 @@ class AppState:
         if r.startswith("错误"):
             self.handoff_until = 0.0
             return {"ok": False, "why": r}
-        return {"ok": True}
+        from .mcp_client import uses_his_browser
+        state = (getattr(mcp, "servers", None) or {}).get(name)
+        return {"ok": True, "mine": uses_his_browser(getattr(state, "spec", None))}
 
     def _flip_reader(self, store) -> None:
         """倒卖账本自动看价用的读取器：page 用他装的“自己用浏览器”（Playwright，带着浏览器里登录好的账号），json 直接请求。"""
@@ -1166,6 +1168,9 @@ class AppState:
             status, answer, gesture, error = "failed", "", "", f"{type(e).__name__}: {e}"
         about = {"by": PROMISE, "what": item["what"], "created_at": item.get("created_at")}
         if status in ANSWERED and answer:
+            if item.get("repeat") and lt.CANCEL_MARK in answer:     # 定时去做的：他说过不用再做了
+                store.cancel(item["id"])
+                return {"outcome": "cancelled"}
             if SKIP_MARK in answer or answer.strip("【】") == "不说":
                 store.finish(item["id"], "")
                 return {"outcome": "skipped"}
@@ -1177,7 +1182,8 @@ class AppState:
                                                        else (error.splitlines()[0] if error else "没做完")[:200])
         x = store.retry(item["id"], why)
         if x is not None and x.get("status") == lt.GAVE_UP:   # 做了几次还没做完：如实告诉他，别装作忘了
-            text = f"之前答应你的「{item['what'][:60]}」我还没弄完（{why}）。你要的话跟我说一声，我接着弄。"
+            text = (f"今天该做的「{item['what'][:60]}」没做成（{why}），下次到点我再去。" if item.get("repeat") else
+                    f"之前答应你的「{item['what'][:60]}」我还没弄完（{why}）。你要的话跟我说一声，我接着弄。")
             self._say_reminder(about, text, "")
             return {"outcome": "gave_up", "text": text}
         return {"outcome": "retry", "why": why}
@@ -4333,7 +4339,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if not r["ok"]:
             raise HTTPException(400, r["why"])
         _store().need_opened(body.venture, body.need)      # 赚钱面板：他真花了几分钟从这里算起
-        return {"ok": True, "url": n["url"]}
+        return {"ok": True, "url": n["url"], "mine": bool(r.get("mine"))}
 
     @app.post("/api/ventures/needs/done")
     def venture_need_done(body: NeedIn, request: Request):
@@ -4700,6 +4706,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if st.busy:
             raise HTTPException(409, "远黛正在回答，等她说完再加")
         sec, token, account = item.get("secret"), (body.secret if body else "").strip(), ""
+        if sec and token:
+            token = ec.clean_secret(item, token)
         if sec and not token and not st.env_values().get(sec["env"]):
             raise HTTPException(400, f"先粘贴{sec['label']}（卡片上有怎么拿的步骤）")
         _confirm(f"让远黛用你的 {item['name']} 账号" if sec else "添加外部服务（它们可以在你电脑上运行程序）")
@@ -4707,7 +4715,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             from .net import NET
             try:
                 account = ec.check_secret(item, token, transport=st.secret_check_transport,
-                                          proxy=None if st.secret_check_transport else NET.route(sec["check"]))
+                                          proxy=None if st.secret_check_transport or not sec.get("check")
+                                          else NET.route(sec["check"]))
             except ValueError as e:
                 raise HTTPException(400, str(e)) from e
             cfg.write_env_value(st.env_path, sec["env"], token)
@@ -4746,8 +4755,15 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         forgot = bool(item.get("secret")) and cfg.remove_env_value(st.env_path, item["secret"]["env"])
+        back = ec.get(item.get("back_to") or "")
+        if back is not None:              # 用你自己的 Edge 拿掉了：换回她自己的浏览器（项目、交接、看价都还要用）
+            try:
+                ec.add_mcp(st.extensions.mcp.config_path, back)
+            except ValueError:
+                back = None
         st.extensions.mcp.reload(wait=True)
-        return _catalog() | {"ok": True, "message": f"拿掉了“{item['name']}”" + ("，Token 也从这台电脑上删掉了" if forgot else "")}
+        return _catalog() | {"ok": True, "message": f"拿掉了“{item['name']}”" + ("，Token 也从这台电脑上删掉了" if forgot else "")
+                             + (f"；换回了“{back['name']}”" if back is not None else "")}
 
     # ---------- 她请他接入的平台（platforms.py）：卡片上贴 Token、同意 / 不要 ----------
 

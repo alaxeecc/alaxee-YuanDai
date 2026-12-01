@@ -156,3 +156,14 @@ def test_mcp_manager_wires_browser_helpers(tmp_path):
     finally:
         loop.call_soon_threadsafe(loop.stop)
         th.join(timeout=5)
+
+
+def test_his_edge_notes_and_trouble_in_chinese():
+    from yuandai.mcp_client import his_browser_trouble, uses_his_browser
+    from yuandai import ext_catalog as ec
+    assert uses_his_browser(ec.get("browser_mine")["spec"]) and not uses_his_browser(ec.get("browser")["spec"])
+    err = ('### Error\nError: Playwright Extension not found in "C:/Users/x/AppData/Local/Microsoft/Edge/User Data". '
+           "Install it from https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm")
+    note = his_browser_trouble(err)
+    assert "还没装 Playwright Extension" in note and "别自己去装" in note
+    assert his_browser_trouble("### Page\n- Page URL: https://a.com") == ""
