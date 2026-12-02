@@ -690,6 +690,46 @@ def test_models_ask_the_brain_to_grow_its_context_before_cutting_anything(monkey
     assert sent == [4, 4] and len(grew) == 1                              # 原样再问，以前的对话一句没丢
 
 
+def test_a_context_that_fills_up_while_she_writes_also_grows(env):
+    # 12-02 18:25：发的放得下，想着想着满了（500 Context size has been exceeded）
+    b, h, popen = make(env)
+    b.tick()
+    full = "模型接口返回错误：{'code': 500, 'message': 'Context size has been exceeded.', 'type': 'server_error'}"
+    assert b.handle_trouble(b.url, full) is True and b.status == lb.READY
+    assert int(popen.calls[-1][popen.calls[-1].index("--fit-ctx") + 1]) > lb.FIT_CTX
+
+
+def _sse(*chunks):
+    body = "".join(f"data: {json.dumps(c, ensure_ascii=False)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+    return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=body)
+
+
+@pytest.mark.parametrize("spoke", [False, True])
+def test_models_retry_a_full_context_only_if_nothing_was_said_yet(monkeypatch, spoke):
+    from yuandai import models as m
+    calls = []
+    err = {"error": {"code": 500, "message": "Context size has been exceeded.", "type": "server_error"}}
+
+    def handler(req):
+        calls.append(1)
+        if len(calls) == 1:
+            first = [{"choices": [{"delta": {"content": "我先"}}]}] if spoke else [{"choices": [{"delta": {"reasoning_content": "想"}}]}]
+            return _sse(*first, err)
+        return _sse({"choices": [{"delta": {"content": "好"}}]})
+    grew = []
+    monkeypatch.setattr(m, "local_trouble", lambda url, text: grew.append(text) or True)
+    s = Settings(base_url="http://127.0.0.1:8091/v1", model="yuandai-brain", api_key="x")
+    c = OpenAICompatibleClient(s, transport=httpx.MockTransport(handler))
+    heard = []
+    if spoke:
+        with pytest.raises(RuntimeError):
+            c.chat([{"role": "user", "content": "hi"}], on_text=heard.append)
+        assert grew == [] and len(calls) == 1                             # 说出去了：不整句重来（会重复）
+    else:
+        assert c.chat([{"role": "user", "content": "hi"}], on_text=heard.append)["content"] == "好"
+        assert len(grew) == 1 and len(calls) == 2
+
+
 def test_models_retry_once_after_the_brain_fixed_itself(monkeypatch):
     from yuandai import models as m
     calls = []
@@ -2300,3 +2340,20 @@ def test_ability_first_picks_the_27b_he_can_actually_use_over_the_fast_35b_a3b(t
     assert b.wait_ok() == 59.0
     assert lb.BrainConf.load({}).prefer == "ability" and lb.BrainConf.load({"prefer": "SPEED"}).prefer == "speed"
     assert lb.BrainConf.load({"prefer": "whatever"}).prefer == "ability"
+
+
+def test_the_longest_request_is_kept_with_what_it_was_made_of(env):
+    from yuandai import models as m
+    payload = {"messages": [{"role": "system", "content": "人设" * 50}, {"role": "user", "content": "看价格"}],
+               "tools": [{"type": "function", "function": {"name": "browser__click", "description": "点" * 30}},
+                         {"type": "function", "function": {"name": "remember", "description": "记"}}]}
+    shape = m.prompt_shape(payload)
+    assert shape["system"] == 100 and shape["n"] == 2 and shape["tools"] == 2
+    assert shape["top_tools"][0][0] == "browser__click" and shape["tools_chars"] > shape["top_tools"][0][1]
+    b, h, _ = make(env)
+    b.tick()
+    b.note_timings({"prompt_n": 500, "cache_n": 30000, "shape": shape})
+    snap = b.snapshot()[0]
+    assert snap["prompt_max"] == 30500 and snap["prompt_shape"]["tools"] == 2
+    b.note_timings({"prompt_n": 500, "cache_n": 1000, "shape": {"system": 1}})
+    assert b.snapshot()[0]["prompt_shape"]["tools"] == 2                  # 短的不覆盖最长那次

@@ -56,6 +56,7 @@ FIT_CTX = 32768            # 上下文至少这么长（她的提示加记忆加
 CTX_MAX = 65536            # 她实际发得比 FIT_CTX 还长时最多开到这么长（12-02：开了浏览器的工具一次 3.4 万个词，32K 放不下，项目一开浏览器就失败）
 PROMPT_KEEP = 7 * 86400    # 她发过的最长一次记多久（后来发的变短了，上下文也跟着回来）
 OVERFLOW = re.compile(r"request \((\d+) tokens\) exceeds the available context size \((\d+) tokens\)")   # llama.cpp
+CONTEXT_FULL = re.compile(r"context size has been exceeded", re.I)   # llama.cpp：发的放得下，写着写着（想得长）满了
 TUNE_IDLE = 300            # 他离开 5 分钟以上才试速度（试的时候要重启几次模型）
 ENGINE_CHECK = 7 * 86400   # 多久看一次引擎有没有新版
 FOREIGN_EVERY = 30         # 多久看一次别的程序是不是占着模型
@@ -2255,6 +2256,10 @@ class LocalBrain:
         if over:
             if not self.grow_ctx(int(over.group(1)), int(over.group(2))):
                 return False
+        elif CONTEXT_FULL.search(text or ""):
+            now = int((self.placement or {}).get("ctx") or 0) or max(FIT_CTX, self.ctx_floor())
+            if not self.grow_ctx(now, now):              # 读的加写的占满了整个上下文：按占满算，再开长一档
+                return False
         elif MEMORY_ERROR.search(text or ""):
             self.out_of_memory(text)
         else:
@@ -2578,11 +2583,11 @@ class LocalBrain:
             return 0
         return int(rec.get("n") or 0)
 
-    def note_prompt(self, n: int) -> bool:
-        """她这次发了 n 个词：比记着的最长一次还长就记下（过了一周的不算）。返回记没记。"""
+    def note_prompt(self, n: int, shape: dict | None = None) -> bool:
+        """她这次发了 n 个词：比记着的最长一次还长就记下（过了一周的不算），连同由什么组成（models.prompt_shape）。返回记没记。"""
         if n <= self.prompt_max():
             return False
-        self._state["prompt_max"] = {"n": int(n), "at": round(time.time(), 1)}
+        self._state["prompt_max"] = {"n": int(n), "at": round(time.time(), 1), **({"shape": shape} if shape else {})}
         self._save_state()
         return True
 
@@ -2658,7 +2663,8 @@ class LocalBrain:
         """本机大脑答完一次（models 交来的 llama.cpp timings）。只记聊天这一句的（后台的事在她回答时会等着，不混进来）。"""
         if isinstance(t, dict):
             try:                                 # 每次都记（后台的事也算）：上下文要放得下她发过的最长一次
-                self.note_prompt(int(t.get("prompt_n") or 0) + int(t.get("cache_n") or 0))
+                shape = t.get("shape") if isinstance(t.get("shape"), dict) else None
+                self.note_prompt(int(t.get("prompt_n") or 0) + int(t.get("cache_n") or 0), shape)
             except (TypeError, ValueError):
                 pass
         acc = getattr(self, "_acc", None)
@@ -3574,7 +3580,7 @@ class LocalBrain:
                 "engine_build": i.get("engine_build"), "model": model, "vision": i.get("vision"),
                 "has_mtp": i.get("has_mtp"), "profile": i.get("profile_name"), "lean": i.get("lean"),
                 "placement": i.get("placement"), "gpu": gpu, "speed": self.speed_now() if self.model else None,
-                "chat_turns": i.get("chat_turns"), "prompt_max": i.get("prompt_max"), "ctx_floor": i.get("ctx_floor"), "wait_ok": i.get("wait_ok"), "patience_s": i.get("patience_s"), "prefer": i.get("prefer"), "too_slow": i.get("too_slow"),
+                "chat_turns": i.get("chat_turns"), "prompt_max": i.get("prompt_max"), "prompt_shape": i.get("prompt_shape"), "ctx_floor": i.get("ctx_floor"), "wait_ok": i.get("wait_ok"), "patience_s": i.get("patience_s"), "prefer": i.get("prefer"), "too_slow": i.get("too_slow"),
                 "lag": i.get("lag"), "under": i.get("under"), "tuned": i.get("tuned"), "tuning": i.get("tuning"),
                 "results": [{k: r.get(k) for k in ("name", "read", "write", "turn", "gpu_gb", "cpu_gb")}
                             for r in (i.get("results") or [])][:12],
@@ -3616,7 +3622,7 @@ class LocalBrain:
                 "away": list((self._state.get("away") or [])[-8:]), "placement": self.placement or None, "ram_free": self.ram_free_now() if self.model else 0, "lag": self.lag() if self.model else None,
                 "under": self.underperforming() if self.model else False,
                 "checkup": self.checkup() if self.model else None, "gpu_mem": self.gpu_mem or None,
-                "prompt_max": self.prompt_max(), "ctx_floor": self.ctx_floor() if self.model else 0,
+                "prompt_max": self.prompt_max(), "prompt_shape": (self._state.get("prompt_max") or {}).get("shape"), "ctx_floor": self.ctx_floor() if self.model else 0,
                 "wait_ok": round(self.wait_ok()), "patience_s": round(self.patience()), "prefer": c.prefer, "advice": self.advice or ((self._state.get("doctor") or [None])[-1]),
                 "selftest": self.selftest or None,
                 "safe": bool(rec.get("safe")), "broken": rec.get("broken", ""),

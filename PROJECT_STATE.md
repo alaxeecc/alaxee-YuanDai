@@ -2317,3 +2317,13 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
   他自己指定了上下文长度（`BrainConf.ctx`）就不动。`machine.brain` 里加了 `prompt_max`、`ctx_floor`。
 - 成功标准：云端不再有 `exceed_context_size` 的 task.failed；项目里 `open_tools` 之后能接着调浏览器。
 - 另：2.7 万个词的开头是每句慢的大头（冷启动 27B 一次要读 100 秒以上），下一步看能不能减。
+
+## 2026-12-02 · 项目写到一半上下文满了也失败；每次做项目带的说明太长
+
+云端 18:25 UTC（v9 CS2）：`500 Context size has been exceeded.`——发过去的放得下，但她想（思考很长）+ 写到一半把上下文占满。
+这是另一种报错（流里的错误块，不是 400），#199 没管到。同一根：本机大脑的上下文对项目来说太短、项目每次带的东西太多。
+- `local_brain.CONTEXT_FULL`：`handle_trouble` 认这句，按现在的长度再开长一档、重开；`models._ask` 只在还没对他说出一个字时才原样再问一次（说了一半再问会重复）。
+- 项目说明（`ventures.brief`）一万多字，其中“最近做了什么”是大头：每条程序自动记的“没做完就停了”把整段报错（含“原始信息：……”）抄两遍，一条八百多字。
+  现在只记报错第一句（`error_gist`），失败时不再抄“说到”；给她看时连着几条“没做完”只留最后一条、注明连着几次、每条最多 240 字（`squeeze_auto`），旧的长记录也会被剪。
+- `machine.brain.prompt_shape`：最长那次请求里人设 / 对话 / 工具说明各占多少字、最大的 5 个工具说明，下一步按这个减开头那 2.7 万个词。
+- 成功标准：发版后云端没有 `Context size has been exceeded` / `exceeds the available context size` 的项目失败；项目 task.started 的说明从一万多字降到几千。
