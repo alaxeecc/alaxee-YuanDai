@@ -1084,8 +1084,8 @@ class WorldHub:
                 self.world.tick()
                 self.push_if_changed()
             except Exception:  # noqa: BLE001 — 世界出错不能拖垮聊天
-                import traceback
-                traceback.print_exc()
+                from .diagnostics import report_exc
+                report_exc("房间")
 
     def push_if_changed(self) -> None:
         if self.world.seq != self._sent:

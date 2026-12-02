@@ -1,0 +1,41 @@
+-- 开发者每次动手前先跑这几条（Supabase 项目 tctpvythljtfetyeyelc，只读）。
+-- 2026-12-04 他说：“有很多 bug 不能光靠我反馈，工作量太大了，我还得一项一项去验证。”
+-- 所以：毛病先从云端记录里自己找，修完再从云端记录里确认没再出现；不让他一条一条报、一项一项验。
+-- 结果太长会被截断：用 left()、count、distinct on。
+
+-- 1. 他跑的是哪一版、最近一次有记录是什么时候（太久没记录 = 没在用，或者同步坏了）
+select data->>'version' version, min(ts) first, max(ts) last, count(*) tasks
+from pi.task_events where type = 'task.started' and ts > now() - interval '14 days'
+group by 1 order by last desc limit 5;
+
+-- 2. 程序自己出的错（diagnostics.py；meta.source = 'program'，一天一条）：每种错出了几次、哪一版
+select t.task_id, e.data->>'where' "where", left(e.data->>'message', 160) message,
+       e.data->>'version' version, (t.meta->'counts'->>(e.data->>'sig'))::int times, e.ts
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where t.meta->>'source' = 'program' and e.type = 'program.error'
+order by e.ts desc limit 50;
+
+-- 3. 工具出错排行（最近 3 天）：按工具和错误开头归类；网站本身的（403、点不到）不算程序毛病
+select data->>'name' tool, left(regexp_replace(data->>'result_preview', '\s+', ' ', 'g'), 140) err,
+       count(*) n, max(ts)::date last
+from pi.task_events
+where type = 'tool.finished' and (data->>'ok') = 'false' and ts > now() - interval '3 days'
+group by 1, 2 order by n desc limit 40;
+
+-- 4. 一调用就崩的（参数不对、未知工具、TypeError/KeyError…）：多半是代码写错了
+select data->>'name' tool, left(data->>'result_preview', 200) err, count(*) n, max(ts) last
+from pi.task_events
+where type = 'tool.finished' and (data->>'ok') = 'false'
+  and (data->>'result_preview' ~ '参数不对|执行失败|未知工具|Error:|Traceback')
+  and ts > now() - interval '7 days'
+group by 1, 2 order by n desc limit 30;
+
+-- 5. 模型和任务失败
+select type, left(coalesce(data->>'error', data->>'reason', data::text), 160) why, count(*) n, max(ts) last
+from pi.task_events
+where type in ('model.failed', 'task.failed', 'task.timed_out', 'stepback.failed') and ts > now() - interval '7 days'
+group by 1, 2 order by n desc limit 20;
+
+-- 6. 赚钱项目：每个项目做了几次、多少步、最后一次是什么时候
+select meta->>'source' project, count(*) sessions, sum((meta->>'tool_calls')::int) tool_calls, max(updated_at) last
+from pi.tasks where meta->>'source' like 'venture:%' group by 1 order by last desc;

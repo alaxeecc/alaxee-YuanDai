@@ -374,3 +374,40 @@ def test_project_folder_and_repair_copy_stay_writable(tmp_path, monkeypatch):
     r = ToolRegistry(Settings(working_dir=copy, allow_shell=True, data_dir=root / "data"))
     assert r.call("write_file", {"path": "yuandai/fix.py", "content": "ok"}).startswith("已写入")
     assert r.call("run_command", {"command": "git status"}).startswith("[exit=")
+
+
+def test_missing_file_says_where_a_same_named_one_is(tmp_path):
+    """云端 11-30：她按 .playwright-mcp/page-….yml 在工作目录里找，其实浏览器存在 data/mcp-files/browser/ 下。"""
+    from yuandai.config import load_settings
+    from yuandai.tools import ToolRegistry
+    (tmp_path / "work").mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {tmp_path / 'work'}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    s = load_settings(cfg, env_path=tmp_path / ".env", environ={}, local_path=tmp_path / "local.yaml")
+    saved = tmp_path / "data" / "mcp-files" / "browser" / ".playwright-mcp" / "page-1.yml"
+    saved.parent.mkdir(parents=True)
+    saved.write_text("- heading: 创作中心", encoding="utf-8")
+    reg = ToolRegistry(s)
+    out = reg.call("read_file", {"path": ".playwright-mcp/page-1.yml"})
+    assert out.startswith("错误：文件不存在") and str(saved) in out
+    assert "创作中心" in reg.call("read_file", {"path": str(saved)})
+    assert "同名" not in reg.call("read_file", {"path": "nope.yml"})
+
+
+def test_project_sessions_can_read_what_the_shared_browser_saved(tmp_path):
+    """做项目时数据目录是项目自己的，但浏览器是共用的、文件存在远黛的 data/mcp-files：也能读（云端 12-02 被拒）。"""
+    from yuandai.config import load_settings
+    from yuandai.tools import ToolRegistry
+    project = tmp_path / "data" / "ventures" / "v4"
+    (project / "files").mkdir(parents=True)
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {project / 'files'}\ndata_dir: {project / 'data'}\n", encoding="utf-8")
+    s = load_settings(cfg, env_path=tmp_path / ".env", environ={}, local_path=tmp_path / "local.yaml")
+    saved = tmp_path / "data" / "mcp-files" / "browser" / "creator_center.yml"
+    saved.parent.mkdir(parents=True)
+    saved.write_text("- 作品管理", encoding="utf-8")
+    reg = ToolRegistry(s)
+    assert "工作目录以外" in reg.call("read_file", {"path": str(saved)})
+    reg.read_also = [tmp_path / "data" / "mcp-files"]
+    assert "作品管理" in reg.call("read_file", {"path": str(saved)})
+    assert "工作目录以外" in reg.call("read_file", {"path": str(tmp_path / "data" / "memory.jsonl")})

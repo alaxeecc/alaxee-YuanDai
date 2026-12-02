@@ -48,6 +48,7 @@ from . import net as netmod
 from .net import NET
 from . import memory_exam
 from . import pi_cloud as pc
+from . import diagnostics as diag
 from . import api_health
 from . import routing
 from . import usage
@@ -198,6 +199,9 @@ def _dropped_text(d) -> str:
     return str(d[1]) if isinstance(d, (list, tuple)) and len(d) > 1 else str(d)
 
 
+_DIGITS_RE = re.compile(r"\d+")   # 出错记录里同一个接口算一种（路径里的编号换掉）
+
+
 class AppState:
     """进程内唯一的远黛实例。改设置时重建模型与工具，保留会话和记忆。"""
 
@@ -223,6 +227,7 @@ class AppState:
         self.extensions: Extensions | None = None
         self.builtin_skills = builtin_skills
         self.tasks: TaskStore | None = None
+        self.problems: diag.Problems | None = None     # 程序自己出的错（diagnostics.py），跟任务记录一起发云端
         self.chats: ChatStore | None = None      # 以前的对话（chats.py）
         self.chat_id = ""                        # 现在开着的是哪一段对话
         self.interrupted: list[str] = []
@@ -378,6 +383,9 @@ class AppState:
             # 任务记录：启动时把上次没结束的任务标记为“被中断”，之后可以在“任务”页继续
             self.tasks = TaskStore(settings.data_dir / "tasks")
             self.interrupted = self.tasks.recover()
+        if self.problems is None or self.problems.store.root != settings.data_dir / "diagnostics":
+            self.problems = diag.Problems(settings.data_dir / "diagnostics")
+            diag.install(self.problems)
         self._reload_world(local, settings)
         self._reload_avatar(local)
         self._reload_camera(local)
@@ -407,7 +415,8 @@ class AppState:
         # 看图（vision.py）：设了“看图”就用它，没设就试日常模型
         from .vision import Looker
         self.agent.looker = Looker(lambda: self.vision or self.agent.llm, settings.data_dir / "media",
-                                   settings.working_dir, has_vision_model=lambda: self.vision is not None)
+                                   settings.working_dir, has_vision_model=lambda: self.vision is not None,
+                                   extra_dirs=[settings.data_dir / "mcp-files"])
         # 不只打字（expressive.py）：她收藏的表情包、录语音条
         from .expressive import Stickers
         self.agent.stickers = Stickers(settings.data_dir / "stickers")
@@ -864,8 +873,7 @@ class AppState:
             try:
                 up.status(fetch=True)
             except Exception:  # noqa: BLE001
-                import traceback
-                traceback.print_exc()
+                diag.report_exc('检查更新')
         threading.Thread(target=run, daemon=True, name="update-check").start()
         return {"outcome": "checking"}
 
@@ -900,8 +908,7 @@ class AppState:
                     rem.mark_said(item["id"], text)
                     said.append({"id": item["id"], "text": text, "own": own})
             except Exception:  # noqa: BLE001
-                import traceback
-                traceback.print_exc()
+                diag.report_exc('说提醒')
             finally:
                 self.reminding = False
         if wait:
@@ -961,8 +968,7 @@ class AppState:
             try:
                 core.classify(facts, self.background_llm, should_stop=lambda: self.busy)
             except Exception:  # noqa: BLE001 — 模型出错就下次再判断
-                import traceback
-                traceback.print_exc()
+                diag.report_exc('记忆分类')
             finally:
                 self.sorting_core = False
         if force:
@@ -983,8 +989,7 @@ class AppState:
             try:
                 store.seed_routes()
             except Exception:  # noqa: BLE001 — 写错了也不能影响别的项目
-                import traceback
-                traceback.print_exc()
+                diag.report_exc('开赚钱路子')
         local = self.local_shared()     # 本机模型：和聊天抢一台电脑
         if store is None or (self.busy and local) or self.venturing or self.latering or self.reviewing or self.sorting_core \
                 or self.reminding or self.sharing or self.flipwatching or self.handing_off() \
@@ -1023,8 +1028,7 @@ class AppState:
                                                    should_stop=lambda: bool(why()), stop_why=why,
                                                    minutes=minutes) | {"minutes": minutes}
             except Exception:  # noqa: BLE001 — 出错就下次再做
-                import traceback
-                traceback.print_exc()
+                diag.report_exc('做项目')
             finally:
                 self.venturing, self.venture_now = False, ""
         if wait:
@@ -1173,8 +1177,7 @@ class AppState:
                         break
                     result["read" if store.flips.watch_run(vid, wid) else "failed"] += 1
             except Exception:  # noqa: BLE001 — 读不到下次再读
-                import traceback
-                traceback.print_exc()
+                diag.report_exc('自动看价')
             finally:
                 self.flipwatching = False
         if wait:
@@ -1210,8 +1213,7 @@ class AppState:
             try:
                 self.later_last = self._later_session(store, item, idle) | {"id": item["id"]}
             except Exception:  # noqa: BLE001 — 出错不能拖垮 mind 线程
-                import traceback
-                traceback.print_exc()
+                diag.report_exc('答应的事')
                 store.retry(item["id"], "出错了")
             finally:
                 self.latering = False
@@ -1285,6 +1287,9 @@ class AppState:
     def _cloud_task_stores(self) -> list[tuple]:
         """发到云端的任务：聊天的，加上每个赚钱项目自己的（_venture_agent 的数据目录 = 项目/data）。"""
         out = [(self.tasks, "")]
+        problems = getattr(self, "problems", None)
+        if problems is not None:               # 程序自己出的错：开发者在云端查，不用他一条一条报
+            out.append((problems.store, diag.SOURCE))
         store = getattr(self.agent, "ventures", None) if self.agent is not None else None
         root = getattr(store, "root", None)
         if root is None:
@@ -1308,10 +1313,14 @@ class AppState:
                                 allow_read_outside_root=False, allow_write_outside_root=False)
         llm = self.venture_llm_factory(s) if getattr(self, "venture_llm_factory", None) else self.background_llm()
         a = Agent(s, llm, memory=self.memory, extensions=self.extensions)
+        # 浏览器是和平时共用的那一个，它存的文件在远黛的 data/mcp-files（不在项目的 data 里）：项目里也能读
+        # （云端 12-02：项目里读浏览器存的页面、截图，被当成“工作目录以外”拒绝）
+        a.tools.read_also = [self.settings.data_dir / "mcp-files"]
         main = self.agent
         if main is not None and getattr(self, "venture_llm_factory", None) is None:
             a.strong_llm, a.verify_llm = main.strong_llm, main.verify_llm
-            a.looker = getattr(main, "looker", None)
+            looker = getattr(main, "looker", None)
+            a.looker = looker.for_folder(folder) if looker is not None else None
         a.progress = lambda _l: None
         return a
 
@@ -1425,16 +1434,14 @@ class AppState:
                 if self.brain is not None:
                     self.brain.tick()
             except Exception:  # noqa: BLE001
-                import traceback
-                traceback.print_exc()
+                diag.report_exc('本机模型/朗读')
 
     def mind_loop(self) -> None:
         while self.mind_every and not self.mind_stop.wait(self.mind_every):
             try:
                 self.mind_once()
             except Exception:  # noqa: BLE001 — 出错不能拖垮别的
-                import traceback
-                traceback.print_exc()
+                diag.report_exc('后台 mind')
 
     def _on_reminded(self, ids: list[str]) -> None:
         """他不得不提醒她已经知道的事：那几条改成常记着（以后不管聊什么都在她心里）。"""
@@ -1454,8 +1461,7 @@ class AppState:
         try:            # 记给“她自己修程序”只是顺带的：出错也不能挡住后面检验经验有没有用
             self._program_problems(recorded, changes)
         except Exception:  # noqa: BLE001
-            import traceback
-            traceback.print_exc()
+            diag.report_exc('记程序毛病')
         # 实践里发现学错了：某条方法常出现在你指出没做好的那几轮里，就自己改掉（不用模型，也不用你插手）
         ev.review_usage(self.lessons_now(), self._retire_lesson, notify=self._evolve_notify,
                         skills=[s["name"] for s in self.skills_now() if s["mine"]], disable_skill=self._disable_own_skill)
@@ -1530,8 +1536,7 @@ class AppState:
                     item, self._repair_agent, should_stop=lambda: self.busy,
                     allow_shell=bool(self.settings.allow_shell)))
             except Exception:  # noqa: BLE001 — 出错就下次再修
-                import traceback
-                traceback.print_exc()
+                diag.report_exc('她自己修程序')
             finally:
                 self.repairing = False
         if wait:
@@ -2361,7 +2366,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.exception_handler(Exception)
     async def unexpected_error(request: Request, exc: Exception):
         """没想到的出错：把原因告诉网页（不然只显示“请求失败（500）”，你和我都不知道哪里坏了）。
-        完整的出错经过照样打在远黛的窗口里。"""
+        完整的出错经过照样打在远黛的窗口里，也记进程序出错记录（发云端，开发者自己查）。"""
+        diag.report_exc(f"{request.method} {_DIGITS_RE.sub('#', request.url.path)}", exc)
         return JSONResponse({"detail": f"远黛这边出错了：{type(exc).__name__}: {exc}"}, status_code=500)
 
     @app.middleware("http")
@@ -2391,6 +2397,18 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def world_page():
         """远黛的房间（网页临时窗口；可以全屏，也可以用动态壁纸软件当壁纸）。"""
         return _web_file("world.html")
+
+    @app.post("/api/problem")
+    async def page_problem(request: Request):
+        """网页自己的脚本出错（app.js 报错、请求发不出去）：记进程序出错记录，开发者在云端看得到。"""
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            body = {}
+        body = body if isinstance(body, dict) else {}
+        where = "网页 " + str(body.get("where") or body.get("source") or "")[:120]
+        diag.report(where, str(body.get("message") or "")[:1000], str(body.get("stack") or "")[:4000], kind="page")
+        return {"ok": True}
 
     @app.get("/api/ping")
     def ping():
