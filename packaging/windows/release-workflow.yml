@@ -4,7 +4,7 @@
 name: build
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "7,37 * * * *"     # 不用整点/半点：GitHub 整点最挤，定时常被丢掉（12-02 */30 五小时一次没跑）
   workflow_dispatch:
 concurrency: build
 env:
