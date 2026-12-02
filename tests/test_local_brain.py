@@ -140,6 +140,7 @@ def env(tmp_path):
 
 
 def make(env, popen=None, heavy=None, procs=None, idle=False, speed=None, hw=None, broken=None, busy=None, **conf):
+    conf.setdefault("prefer", "speed")        # 老测试都按“他能等多久”挑；能力优先单独测
     c = lb.BrainConf(enabled=True, **conf)
     holder = {"c": c, "idle": idle, "busy": busy or False}
     state, transport = server_transport(speed, broken)
@@ -1414,7 +1415,8 @@ def test_the_app_learns_his_patience_from_stops_and_complaints(app_state):
     assert st.patience.seconds("chat") < after_stop
     st.heard("好的谢谢")
     info = c.get("/api/brain").json()
-    assert info["patience"]["chat"]["impatient"] == 2 and info["wait_ok"] == round(st.patience.seconds("chat"))
+    assert info["patience"]["chat"]["impatient"] == 2 and info["patience_s"] == round(st.patience.seconds("chat"))
+    assert info["wait_ok"] == lb.ABILITY_WAIT and info["prefer"] == "ability"     # 他 12-02：能力优先，挑模型按 150 秒
 
 
 # ---------------------------------------------------------------- #76 最优解：他等得起的里面最强的；按模型放的位置看该有多快
@@ -2224,3 +2226,26 @@ def test_snapshot_for_the_cloud_has_placement_memory_and_models_but_no_paths(env
     assert key2 == key                                                    # 没变：摘要一样（云端不重复记）
     b.ram_free_fn = lambda: 12.0
     assert b.snapshot()[1] != key                                         # 内存空出来了：算变了
+
+
+# ---------------------------------------------------------------- 2026-12-02：能力优先（他说“就算慢也得有意义……更想要能力强些”）
+def test_ability_first_picks_the_27b_he_can_actually_use_over_the_fast_35b_a3b(tmp_path, env):
+    moe = sized(tmp_path / "Qwen3.6-35B-A3B-Q4_K_M.gguf", 19.7, experts=128, name="Qwen3.6 35B A3B")
+    dense = sized(tmp_path / "Qwen3.8-27B-IQ4_XS.gguf", 14.5, experts=0, name="Qwen3.8 27B")
+    found = [{"path": str(moe), "name": moe.name}, {"path": str(dense), "name": dense.name}]
+    hw = {"vram_gb": 15.9, "ram_gb": 31.9, "vram_free_gb": 13.0, "ram_free_gb": 12.0}
+    measured = {str(dense): {"write": 12.7, "read": 200.0, "turn": 84.0}}
+    pick = lambda wait: lb.pick_model(found, hw, measured=lambda p: measured.get(p), wait=wait)["name"]  # noqa: E731
+    assert pick(59.0) == moe.name                                         # 按他平常能等的 59 秒：只能挑快的
+    assert pick(lb.ABILITY_WAIT) == dense.name                            # 能力优先：一句 84 秒的 27B 也算
+    row = next(r for r in lb.rank_models(found, hw, measured=lambda p: measured.get(p), wait=lb.ABILITY_WAIT)
+               if r["verdict"] == "best")
+    assert row["why"].startswith("能力优先")
+
+    b, h, _ = make(env, prefer="ability")
+    b.patience_fn = lambda: 59.0
+    assert b.wait_ok() == lb.ABILITY_WAIT and b.patience() == 59.0       # 挑模型按 150 秒；读多少背景、想多久仍按 59 秒
+    h["c"] = lb.BrainConf(enabled=True, prefer="speed")
+    assert b.wait_ok() == 59.0
+    assert lb.BrainConf.load({}).prefer == "ability" and lb.BrainConf.load({"prefer": "SPEED"}).prefer == "speed"
+    assert lb.BrainConf.load({"prefer": "whatever"}).prefer == "ability"

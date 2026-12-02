@@ -97,6 +97,10 @@ MEMORY_ERROR = re.compile(r"outofdevicememory|out of memory|failed to allocate|u
 TRIAL_V = 2                # 试模型的规则版本：改了以后，以前试过的（7 天内不再试）重新可以试一次（#84 试的时候慢得不对劲先调设置）
 SUSPECT = 0.5              # 只试了一种设置、测出来不到估计速度的一半：多半是那种设置不对，不当真（不拿它排名次）
 THINK_SHARE = 0.5          # 聊天时：他能等的时间里，拿多少当“这句想完答完”的目标（剩下的留给读新内容、答得长）
+# 2026-12-02 他说：“就算慢我们也得有意义啊，我还是更想要尽量能力强些，我也能让她帮我做些事，不然毫无作用”。
+# 能力优先时挑模型、判断“太慢要换”都按这个：一句 150 秒以内的里面挑能力最强的（27B 在他电脑上实测 63–84 秒）。
+# 读多少背景、想多久仍按他平常能等的（patience），不然每句更慢。
+ABILITY_WAIT = 150.0
 TURN_BAD = 40.0            # 不知道他能等多久时（没接 patience）：一句平常的话要这么多秒以上算太慢
 DOCTOR_GAP = 12 * 3600     # 同一个问题自己想办法，隔这么久才再想一次（想过的办法和结果都记着）
 DOCTOR_PER_DAY = 4
@@ -126,6 +130,7 @@ class BrainConf:
     port: int = PORT
     extra: str = ""                # 额外参数（高手用），原样加在后面
     exclude: list = field(default_factory=list)   # 不让她用的模型文件（完整路径）
+    prefer: str = "ability"        # 挑模型：ability 能力优先（一句 ABILITY_WAIT 秒以内都算等得起）/ speed 按他能等多久挑
 
     @classmethod
     def load(cls, raw) -> "BrainConf":
@@ -146,6 +151,7 @@ class BrainConf:
                 continue
             setattr(c, k, v)
         c.ctx = 0 if c.ctx <= 0 else max(4096, min(c.ctx, 262144))
+        c.prefer = "speed" if str(c.prefer).strip().lower() == "speed" else "ability"
         c.port = max(1024, min(c.port, 65535))
         return c
 
@@ -904,7 +910,10 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
         if good:
             good[0]["verdict"] = "best"
             g = good[0]
-            if wait and g["turn_est"] <= wait:
+            if wait and wait >= ABILITY_WAIT and g["turn_est"] <= wait:
+                g["why"] = (f"能力优先：一句 {wait:.0f} 秒以内的里面能力最强的（{'实测' if g.get('measured') else '估计'}"
+                            f"一句约 {g['turn_est']:.0f} 秒）")
+            elif wait and g["turn_est"] <= wait:
                 g["why"] = (f"你等得起的里面能力最强的（{'实测' if g.get('measured') else '估计'}一句约 {g['turn_est']:.0f} 秒，"
                             f"你大概能等 {wait:.0f} 秒）")
             elif wait:
@@ -2509,12 +2518,17 @@ class LocalBrain:
         path = self.model.get("path", "") if self.model else ""
         return (self.live(path) or self.measured(path)) if path else None
 
-    def wait_ok(self) -> float:
+    def patience(self) -> float:
         """他聊天时大概愿意等多少秒（从他的反应学的，patience.py）；没接上就按 TURN_BAD。"""
         try:
             return float(self.patience_fn()) if self.patience_fn else TURN_BAD
         except Exception:  # noqa: BLE001
             return TURN_BAD
+
+    def wait_ok(self) -> float:
+        """挑模型、判断“慢得要换”时一句最多算多少秒：能力优先（默认，他 12-02 说的）时至少 ABILITY_WAIT。"""
+        w = self.patience()
+        return max(w, ABILITY_WAIT) if self.conf().prefer == "ability" else w
 
     def context_chars(self) -> int | None:
         """发给模型的内容最多多少字：万一要整段重读（换了话题、缓存被挤掉），也不超过他能等的两倍时间。
@@ -2531,7 +2545,7 @@ class LocalBrain:
         real = self.speed_now()
         if not real or not real.get("read"):
             return None
-        return max(16000, min(48000, int(float(real["read"]) * self.wait_ok() * 2 * CHARS_PER_TOKEN)))
+        return max(16000, min(48000, int(float(real["read"]) * self.patience() * 2 * CHARS_PER_TOKEN)))
 
     def _reserve(self) -> int:
         """上下文里给想和写留的 token：想的上限 + 一句回答 + 工具的来回。"""
@@ -2554,7 +2568,7 @@ class LocalBrain:
             return None
         # 他能等的是“最多等这么久”，不是“每句都用这么久”：以前把剩下的时间全给了思考，一句就拖到快两分钟（11/29 他说常见）。
         # 现在只拿一半当目标：另一半留给读新内容（换话题、记忆、背景）、答得长一点。
-        room = self.wait_ok() * THINK_SHARE - self.turn_typical()
+        room = self.patience() * THINK_SHARE - self.turn_typical()
         return 0 if room < 3 else int(room * float(real["write"]))
 
     def turn_typical(self) -> float:
@@ -3507,7 +3521,7 @@ class LocalBrain:
                 "engine_build": i.get("engine_build"), "model": model, "vision": i.get("vision"),
                 "has_mtp": i.get("has_mtp"), "profile": i.get("profile_name"), "lean": i.get("lean"),
                 "placement": i.get("placement"), "gpu": gpu, "speed": self.speed_now() if self.model else None,
-                "chat_turns": i.get("chat_turns"), "wait_ok": i.get("wait_ok"), "too_slow": i.get("too_slow"),
+                "chat_turns": i.get("chat_turns"), "wait_ok": i.get("wait_ok"), "patience_s": i.get("patience_s"), "prefer": i.get("prefer"), "too_slow": i.get("too_slow"),
                 "lag": i.get("lag"), "under": i.get("under"), "tuned": i.get("tuned"), "tuning": i.get("tuning"),
                 "results": [{k: r.get(k) for k in ("name", "read", "write", "turn", "gpu_gb", "cpu_gb")}
                             for r in (i.get("results") or [])][:12],
@@ -3549,7 +3563,7 @@ class LocalBrain:
                 "away": list((self._state.get("away") or [])[-8:]), "placement": self.placement or None, "ram_free": self.ram_free_now() if self.model else 0, "lag": self.lag() if self.model else None,
                 "under": self.underperforming() if self.model else False,
                 "checkup": self.checkup() if self.model else None, "gpu_mem": self.gpu_mem or None,
-                "wait_ok": round(self.wait_ok()), "advice": self.advice or ((self._state.get("doctor") or [None])[-1]),
+                "wait_ok": round(self.wait_ok()), "patience_s": round(self.patience()), "prefer": c.prefer, "advice": self.advice or ((self._state.get("doctor") or [None])[-1]),
                 "selftest": self.selftest or None,
                 "safe": bool(rec.get("safe")), "broken": rec.get("broken", ""),
                 "glitches": len([g for g in self.glitches if time.time() - g["at"] < 86400]),
