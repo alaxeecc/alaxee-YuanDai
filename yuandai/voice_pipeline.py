@@ -39,6 +39,23 @@ _HARMLESS = ("video transceiver is available", "Media stream error while reading
 logger.remove()
 logger.add(sys.stderr, level="WARNING", filter=lambda r: not any(h in r["message"] for h in _HARMLESS))
 
+
+def _to_problems(message) -> None:
+    """Pipecat 里面的错（模型加载不了、识别 / 朗读出错）只打日志、不往外抛：也记进程序出错记录，开发者在云端看得到。"""
+    try:
+        from . import diagnostics as diag
+        from . import voice as vc
+        r = message.record
+        text = str(r["message"] or "").strip()
+        first = re.sub(r"#\d+|0x[0-9a-f]+", "#", text.splitlines()[0] if text else "?")[:300]
+        diag.report("语音通话（pipecat）", first,
+                    f"{r['name']}:{r['line']}\n{text}\n{r['exception'] or ''}\n{vc.runtime_versions()}")
+    except Exception:  # noqa: BLE001 — 记录出错不能影响通话
+        pass
+
+
+logger.add(_to_problems, level="ERROR", filter=lambda r: not any(h in r["message"] for h in _HARMLESS))
+
 from pipecat.audio.vad.silero import SileroVADAnalyzer  # noqa: E402
 from pipecat.audio.vad.vad_analyzer import VADParams  # noqa: E402
 from pipecat.frames.frames import (  # noqa: E402
@@ -449,8 +466,13 @@ class LocalSTT(OpenAICompatSTT):
     def _warm(self) -> None:
         try:
             local_stt.recognizer(self._data_dir, self._factory)
-        except Exception:  # noqa: BLE001  真识别时再报错
-            pass
+        except Exception as e:  # noqa: BLE001  真识别时再报错；先记下来（开发者在云端看得到是哪一步加载不了）
+            import traceback
+
+            from . import diagnostics as diag
+            from . import voice as vc
+            diag.report("本机语音识别", f"模型加载不了：{type(e).__name__}: {e}",
+                        "".join(traceback.format_exception(type(e), e, e.__traceback__)) + "\n" + vc.runtime_versions())
 
     async def transcribe(self, wav: bytes) -> str:
         return clean_transcript(await asyncio.to_thread(local_stt.transcribe, self._data_dir, wav, self._factory))
@@ -1434,6 +1456,43 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
         StatusReporter(notify, on_bot_started=yd.bot_started),
         assistant,
     ])
+
+
+def ice_pairs(pc) -> list[str]:
+    """aiortc 这边试连了哪些地址对、各是什么结果（“声音通道没连上”时记下来，判断是不是被防火墙挡了）。
+    用的是 aiortc / aioice 里面的字段：版本变了拿不到就返回空，不影响通话。"""
+    out: list[str] = []
+    try:
+        for t in pc.getTransceivers():
+            ice = t.receiver.transport.transport
+            conn = getattr(ice, "_connection", None)
+            for pair in getattr(conn, "_check_list", None) or []:
+                lc, rc = pair.local_candidate, pair.remote_candidate
+                state = getattr(pair.state, "name", str(pair.state))
+                out.append(f"{lc.host}:{lc.port} → {rc.host}:{rc.port} {state}")
+            if out:
+                break
+    except Exception:  # noqa: BLE001
+        pass
+    return out[:20]
+
+
+def watch_connection(connection, report: Callable[[str, str], None]) -> None:
+    """连接失败时（浏览器和远黛之间的声音通道没连上）把两边的地址和试连结果交给 report(消息, 详细)。"""
+    from . import voice as vc
+
+    pc = connection.pc
+    told = {"done": False}
+
+    @pc.on("connectionstatechange")
+    async def _state():
+        if pc.connectionState != "failed" or told["done"]:
+            return
+        told["done"] = True
+        local = getattr(pc.localDescription, "sdp", "") or ""
+        remote = getattr(pc.remoteDescription, "sdp", "") or ""
+        report("声音通道没连上（远黛这边看到的）",
+               vc.ice_summary(local, remote, ice_pairs(pc)) + "\n" + vc.runtime_versions())
 
 
 async def run_call(connection, resolved: dict, brain: Brain,

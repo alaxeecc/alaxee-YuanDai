@@ -541,7 +541,11 @@ class LocalTTS:
             return
         if self.ready(target) or self.loading(target):
             return                              # 开着（或者正在加载）
-        if not self.downloaded(target) or not self.engine_ok()[0]:
+        if not self.downloaded(target):
+            return
+        ok, why = self.engine_ok()
+        if not ok:
+            self.error = why                    # 开不起来的真正原因（以前不写，设置页就一直说“正在加载”）
             return
         now = time.time()
         self._fails = [t for t in self._fails if now - t < 600]

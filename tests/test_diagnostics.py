@@ -98,3 +98,27 @@ def test_server_records_500s_and_page_script_errors(tmp_path):
     assert got[1]["count"] == 2 and "KeyError" in got[1]["message"]
     stores = state._cloud_task_stores()
     assert (state.problems.store, "program") in stores
+
+
+def test_local_voice_and_brain_engine_failures_reach_the_cloud_record(tmp_path, monkeypatch):
+    """本机朗读 / 本机大脑开不起来：原因和引擎最后写的几行记下来（以前只在设置页上，他说“声音模型加载不了”时云端什么都没有）。"""
+    from types import SimpleNamespace
+
+    from yuandai import local_brain as lb
+    from yuandai.server import AppState
+
+    p = diag.Problems(tmp_path / "diagnostics")
+    monkeypatch.setattr(diag, "PROBLEMS", p)
+    tts = SimpleNamespace(error="朗读引擎退出了：ggml_vulkan: device lost", want="voxcpm2", remote_on=lambda: False,
+                          log_tail=lambda n: "load_model: loading...\nggml_vulkan: device lost", engine=lambda: "E:/b12844/llama-server.exe")
+    brain = SimpleNamespace(status=lb.READY, error="", log_tail=lambda n: "", engine_path=lambda: None, model={})
+    st = SimpleNamespace(tts=tts, brain=brain)
+    AppState.report_engines(st)
+    AppState.report_engines(st)                                  # 同一个原因：每隔几秒看一次也只记一次
+    rec = p.recent()
+    assert len(rec) == 1 and rec[0]["where"] == "本机朗读" and "device lost" in rec[0]["message"]
+    assert "ggml_vulkan" in rec[0]["detail"] and "b12844" in rec[0]["detail"] and "Python " in rec[0]["detail"]
+    brain.status, brain.error = lb.FAILED, "引擎启动不了：[WinError 5] 拒绝访问"
+    tts.error = ""
+    AppState.report_engines(st)
+    assert [r["where"] for r in p.recent()] == ["本机大脑", "本机朗读"]
