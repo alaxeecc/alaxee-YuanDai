@@ -163,17 +163,6 @@ def test_web_upload_then_chat_with_image(env):
     assert c.post("/api/chat", json={"message": "  "}).status_code == 422
 
 
-def test_vision_route_is_saved_and_used(env):
-    c, st = env["client"], env["state"]
-    body = {"strong": {"provider": ""}, "background": {"provider": ""}, "spare": {"provider": ""},
-            "vision": {"provider": "zhipu", "model": "glm-vision-test", "api_key": "zk-1234567890"}, "verifier": "strong"}
-    r = c.post("/api/routing", json=body)
-    assert r.status_code == 200, r.text
-    info = c.get("/api/routing").json()
-    assert info["roles"]["vision"]["enabled"] and info["roles"]["vision"]["model"] == "glm-vision-test"
-    assert st.vision is not None and st.agent.looker is not None and st.agent.looker.has_vision_model()
-
-
 def test_big_screenshots_are_shrunk_before_looking():
     """12-02 云端：整个桌面 3280x3040 的截图送去看，模型 135 秒没看完。按总像素缩小；窄长的小截图不动。"""
     import io

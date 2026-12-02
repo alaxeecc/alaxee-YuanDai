@@ -218,13 +218,9 @@ def test_settings_change_while_she_answers_applies_after_the_turn(env):
     assert r.status_code == 200 and r.json()["applied"] is False
     assert r.json()["state"]["settings"]["model"] == "deepseek-reasoner"     # 页面上马上是新的
     assert st.agent is agent and st.agent.llm is agent.llm                    # 这一轮还用原来的
-    r = c.post("/api/routing", json={"verifier": "main", "background": {"provider": "deepseek", "model": "deepseek-chat"}})
-    assert r.status_code == 200 and r.json()["applied"] is False
-    assert c.post("/api/usage/settings", json={"monthly_budget": 5}).json()["applied"] is False
     st.busy = False
     st.turn_over()                                                            # 这一轮说完
     assert st.agent is not agent and st.settings.model == "deepseek-reasoner" and not st.reload_pending
-    assert st.settings.routes["verifier"] == "main"
     # 没在回答：照旧马上生效
     assert c.post("/api/switch", json={"model": "deepseek-chat"}).json()["applied"] is True
     assert st.settings.model == "deepseek-chat"

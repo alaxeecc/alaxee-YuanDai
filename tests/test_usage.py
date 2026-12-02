@@ -71,11 +71,12 @@ def test_resolve_defaults_and_bad_values():
     assert usage.resolve({"escalate": "stuck"})["escalate"] == "think"      # 以前的默认值按新默认算（不再换强模型做）
 
 
-def test_settings_load_cost(tmp_path):
+def test_hidden_cost_settings_are_ignored(tmp_path):
+    """“花费”页拿掉了（预算、价格、什么时候换复杂任务的模型）：以前存的值不再生效，一律按默认。"""
     local = tmp_path / "local.yaml"
     local.write_text("cost:\n  monthly_budget: 20\n  escalate: plan\n", encoding="utf-8")
     s = load_settings(tmp_path / "none.yaml", tmp_path / ".env", {}, local)
-    assert s.cost["monthly_budget"] == 20 and s.cost["escalate"] == "plan"
+    assert s.cost["monthly_budget"] == 0 and s.cost["escalate"] == "think"
 
 
 # ---------------------------------------------------------------- 账本
@@ -323,17 +324,4 @@ def test_usage_api(tmp_path):
     assert info["month"]["calls"] == 1 and info["by_purpose"][0]["purpose"] == "过日子"
     assert info["budget"]["level"] == "none" and info["settings"]["escalate"] == "think"
     assert any(p["model"] == "deepseek-flash" and p["source"] == "默认" for p in info["prices"])
-    r = c.post("/api/usage/settings", json={"monthly_budget": 0.01, "local_yield": False, "escalate": "plan",
-                                            "prices": {"my-model": {"in": 1, "out": 3}}}).json()
-    assert r["ok"] and r["usage"]["budget"]["level"] == "over"
-    assert st.settings.cost["escalate"] == "plan" and st.settings.cost["prices"]["my-model"]["out"] == 3
-    assert st.settings.cost["local_yield"] is False
-    # 预算用完：后台的事用的日常模型（付费）被挡下
-    blocked = st.gate.check("background", st.agent.llm.chain[0][1])
-    assert "用完了" in blocked
-    assert c.post("/api/usage/settings", json={"escalate": "x"}).status_code == 400
-    # 备用模型可以保存
-    r = c.post("/api/routing", json={"spare": {"provider": "zhipu", "model": "glm-4.7-flash", "api_key": "k"}}).json()
-    assert r["routing"]["roles"]["spare"]["enabled"] is True
-    assert [lab for lab, _ in st.background_llm().chain] == ["glm-4.7-flash", "deepseek-flash"]
     st.ledger = None

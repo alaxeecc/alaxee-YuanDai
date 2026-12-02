@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from tests._sparse import resize_sparse, write_sparse_bytes
 
+from yuandai import config as cfg
 from yuandai import local_brain as lb
 from yuandai.agent import needs_thought
 from yuandai.config import Settings
@@ -1134,7 +1135,8 @@ def test_one_switch_turns_it_on_and_switches_the_models(app_state, env):
     r = c.post("/api/brain", json={"enabled": True})
     assert r.status_code == 200, r.text
     assert st.settings.base_url == "http://127.0.0.1:8091/v1" and st.settings.model == lb.ALIAS
-    assert r.json()["used_by"] == ["日常", "复杂任务", "后台的事"]
+    assert r.json()["used_by"] == ["日常"]                       # 不再另设复杂任务 / 后台的模型（那些没有界面）
+    assert "routing" not in cfg.read_local_settings(st.local_path)
     deadline = time.time() + 5
     while st.brain.status != lb.READY and time.time() < deadline:
         time.sleep(0.05)

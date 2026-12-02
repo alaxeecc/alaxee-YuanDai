@@ -211,6 +211,17 @@ def clamp_stall(v: Any) -> int:
     return max(STALL_MIN, min(STALL_MAX, n))
 
 
+# 界面上已经没有、他看不到也改不了的设置（12-04 拿掉了“按任务分工”“花费”两页；12-02 他：“选项都没了，怎么可能还要保存我的设置，
+# 难道要偷偷扣我的钱”）：一律不再生效，AppState.reload 还会把它们从 settings.local.yaml 里删掉（删前另存一份 hidden_settings_removed.yaml）
+
+
+def drop_hidden(local: dict) -> dict:
+    """从网页保存的设置里拿掉没有界面的那些：按任务选模型（复杂任务 / 后台 / 备用 / 看图 / 检查员）、花费页的一整节
+（预算 / 价格 / 换模型时机 / 退一步间隔 / UE 让显卡）。拿掉以后都按代码默认值。
+    改的是传进来的 local，返回拿掉了什么（没有就是空的）。"""
+    return {k: local.pop(k) for k in ("routing", "cost") if k in local}
+
+
 def load_settings(
     path: Path | None = None,
     env_path: Path | None = None,
@@ -222,6 +233,7 @@ def load_settings(
     API Key：真实环境变量 > .env 文件。
     """
     local = read_local_settings(local_path)
+    drop_hidden(local)
     if isinstance(local.get("budget"), dict):
         # 以前网页里能设“一次任务最多几步”，现在取消了（只看有没有卡住）：网页存过的旧值不再生效
         local["budget"] = {k: v for k, v in local["budget"].items() if k not in ("max_steps", "task_time_limit")}

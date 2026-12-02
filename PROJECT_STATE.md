@@ -2357,3 +2357,25 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
 - 免费模型池也从 magpie 拉（它给本机请求带价格，0 = 免费）；magpie 背后是很多家，“一家最多 3 个”按模型名前面的服务名算（`free_pool.spread_key`）。
 - `usage.price_of`：名字里带 free 的按免费算（以前 magpie 被当本机，花费是 0；现在按云端算，别把 `…-flash-free` 按收费的 flash 记账、再被预算拦住）。
 - 成功标准：云端用 magpie 模型的项目不再出现“连不上 / 本机模型”类的误报；model.fallback 里能看到 magpie 的模型互相接上。
+
+## 2026-12-02 · 页面拿掉了的设置一律不再生效（复杂任务模型、预算……）
+
+他发现“复杂任务用哪个模型”的设置页早就没了（#185 拿掉了“按任务分工”“花费”两页），可以前存的 `routing.strong = deepseek-v4-pro`
+（DeepSeek 直连，付费）还在用：云端 `model.escalated` 共 14 次，最近一次 12-01 08:34 UTC，原因“检查发现做得不对”。
+他：“清掉，本地设置选项都没了，怎么可能还要保存我的设置呢，难道要偷偷扣我的钱”。
+
+- 成功标准：看不到的设置不起作用；云端不再出现 `model.escalated`、不再出现 deepseek-v4-pro（除非他自己在模型页选它）。
+- `config.drop_hidden`：读设置时整节拿掉 `routing`（复杂任务 / 后台 / 备用 / 看图 / 检查员）和 `cost`（预算、价格、什么时候换模型、
+  退一步间隔、UE 让显卡），都按代码默认；`AppState.reload` 还把它们从 `settings.local.yaml` 删掉，删前另存 `data/hidden_settings_removed.yaml`。
+- 删掉没有界面的写入口：`/api/routing`、`/api/usage/settings`、`/api/free_check/apply`、`/api/brain/use`。
+  本机大脑开关只改日常模型（她让显卡给 UE 时由免费模型池接上）；删接口时不再查“按任务选模型”。
+- 看图：没有单设的看图模型时本来就用日常模型，不受影响。后台的事：用日常模型 + 免费模型池（#201）。
+- 逐个核对了网页能写的其他设置（verify、thinking、hello、world、memory、meaning、network、voice…）：都有界面。
+- `routing.py` 里换模型、检查员的代码还在，但没有 routing 设置就不会走到；以后重构时可以整块删掉。
+
+## 2026-12-02 · 合并后自动出安装包（不用他点 Run workflow）
+
+`yuandai-releases` 的定时（每小时 7、37 分）从加上起一次都没触发（运行记录全是手动），GitHub 社区有同样的报告。
+改成本仓库推过去：`.github/workflows/trigger-release.yml` 在 push 到 main、改了程序文件时调用 `gh workflow run build.yml -R alaxeecc/yuandai-releases`，
+令牌是他建的 secret `RELEASES_TOKEN`（只授权 yuandai-releases、Actions 读写）。公开仓库的 `build.yml` 不用改；手动点和定时照旧可用。
+成功标准：合并后几分钟内 yuandai-releases 出现新 Release，他那边闲着时自动装上。
