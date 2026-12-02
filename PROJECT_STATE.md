@@ -2379,3 +2379,18 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
 改成本仓库推过去：`.github/workflows/trigger-release.yml` 在 push 到 main、改了程序文件时调用 `gh workflow run build.yml -R alaxeecc/yuandai-releases`，
 令牌是他建的 secret `RELEASES_TOKEN`（只授权 yuandai-releases、Actions 读写）。公开仓库的 `build.yml` 不用改；手动点和定时照旧可用。
 成功标准：合并后几分钟内 yuandai-releases 出现新 Release，他那边闲着时自动装上。
+
+## 2026-12-03 · Antigravity 那一轮（他在自己电脑上让它做的），开发者审过合并
+
+提交 `285e6ef`（推到 arena 分支，没开 PR）。修的正是 12-02 审计里记着的 Windows 毛病，开发者逐个看过 diff：
+- `self_repair`：fix.patch 按字节写（Windows 换行让 git apply 对不上）。
+- `skills_install._find_skill_dirs`：按层级从浅到深排序（Windows 路径不分大小写，嵌套的 Skill 会被多装）。
+- `desktop.find_app_browser`：传进来的环境（测试）不查真注册表。
+- `launch.run_pending_update`：安装包真跑起来才删 pending.json，跑不起来留着、最多试 3 次。
+- `agent`：第一步之前补充的话不并进第一问（答完由网页接着发）。
+- `voice_pipeline`：她说话时已经被打断过，不再用 heard="" 盖掉真实听到的部分。
+- `tools._display_path` 统一用 /。
+- 测试：假模型文件用稀疏文件（以前 Windows 上一跑写出 40 GB）；测试和界面自检都把数据、备份关在临时目录（以前会把他真正的设置、聊天、.env 拷进测试目录）；界面自检在 Windows 上用本机 Edge、目录 junction；没 bash 的跳过发布脚本测试。
+- 审查结果：Linux 全套 1408 passed；界面自检 85/85 全过（两个语音通话步骤以前一直不过，这次也过了）。
+- 它留的待办：`tools._command_touches_own` 只要命令里有 `git commit` 就拦，不看 `-C` 指向哪个仓库（在无关项目里提交被误拦）。
+- 同时带进来的 `938abc6`（提交说明 “1”）：远黛做事时写在仓库里的 4 份文档（体检报告、赚钱路子清单、闲鱼上架文案、网站改版方案），去留等他定。
