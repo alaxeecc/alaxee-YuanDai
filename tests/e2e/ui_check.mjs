@@ -60,7 +60,7 @@ async function invariants(name) {
 }
 
 // 以前的“Skills / MCP”页现在在 设置 → 能力；能力评估在 设置 → 高级（自我改进不再是一个页面，她自己做）
-const MOVED = { ext: ["settings", "ext"], evals: ["settings", "evals"] };
+const MOVED = { ext: ["settings", "skills"], evals: ["settings", "evals"] };   // 能力 → “加本事”是推荐，“Skills / MCP”是已装的
 async function nav(view, tab) {
   if (MOVED[view]) [view, tab] = MOVED[view];
   await page.click(`.nav[data-view="${view}"]`);
@@ -303,8 +303,9 @@ async function run(viewport, label, full) {
         "重新打开后设置没保留");
     });
 
-    await step("设置页有“Skills / MCP”", async () => {
-      expect((await text('.set-tab[data-tab="ext"]')).includes("Skills / MCP"), "设置里没有“Skills / MCP”");
+    await step("设置页有“加本事”和“Skills / MCP”", async () => {
+      expect((await text('.set-tab[data-tab="skills"]')).includes("Skills / MCP") && (await text('.set-tab[data-tab="ext"]')).includes("加本事"),
+        "设置里没有“加本事”“Skills / MCP”");
       await nav("settings", "ext");
       await waitFor(async () => (await page.$$("#catalog-list .cat-item")).length >= 6, 5000, "“给她加本事”没有列出推荐");
       const cat = await text("#catalog-list");
@@ -420,9 +421,10 @@ async function run(viewport, label, full) {
         "登录后卡片没变成连上：" + (await text("#platform-asks")).slice(0, 200));
       expect((await text("#platform-asks")).includes("让她接着做"), "连上后应该有“让她接着做”");
       await page.click("#platform-asks .platform-ask.done .ghost");
-      await nav("settings", "ext");
+      await nav("settings", "skills");
       await waitFor(async () => (await text("#mcp-list")).includes("loginapp") && (await text("#mcp-list")).includes("退出登录"), 8000,
         "MCP 列表里没有网页登录的服务或“退出登录”");
+      await nav("settings", "ext");
       await waitFor(async () => (await text("#platform-owned")).includes("登录示例"), 5000, "设置里没有她接入的平台");
       await page.click("#platform-owned button");
       await waitFor(async () => !(await text("#platform-owned")).includes("登录示例"), 15000, "拿掉没有生效");
@@ -1048,7 +1050,7 @@ async function run(viewport, label, full) {
     for (const v of ["chat", "tasks", "memory", "settings"]) {
       await step(`查看页面 ${v}`, async () => { await nav(v); expect(await visible(`#view-${v}`), `页面 ${v} 没显示`); });
     }
-    for (const t of ["routing", "cost", "voice", "appearance", "avatar", "eyes", "perm", "ext", "cloud", "network", "evals"]) {
+    for (const t of ["routing", "cost", "voice", "appearance", "avatar", "eyes", "perm", "ext", "skills", "cloud", "network", "evals"]) {
       await step(`查看设置 ${t}`, async () => { await nav("settings", t); });
     }
     await step("她的房间：关掉面板回到房间、输入框还在，再打开对话", async () => {

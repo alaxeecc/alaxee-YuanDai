@@ -112,7 +112,7 @@ function renderMarkdown(src) {
 // 设置页两层分栏：上面一排是大类（模型与花费、声音……），下面是这一类里的几页；一次只看一页，不用长长地往下翻。
 // 记住上次看的是哪一页
 const SET_TAB_KEY = "yuandai-settings-tab";
-const TAB_LOADERS = { perm: () => loadPaint(), ext: () => { loadExtensions(true); loadCatalog(); loadPlatforms(); }, evals: () => loadEvals(), brain: () => loadBrain(), network: () => loadNetwork() };
+const TAB_LOADERS = { perm: () => loadPaint(), ext: () => { loadCatalog(); loadPlatforms(); }, skills: () => loadExtensions(true), evals: () => loadEvals(), brain: () => loadBrain(), network: () => loadNetwork() };
 function showSettingsTab(tab) {
   const tabs = [...document.querySelectorAll(".set-tab")];
   if (!tabs.some((b) => b.dataset.tab === tab)) tab = "model";
@@ -142,7 +142,7 @@ document.querySelectorAll(".set-group").forEach((g) => g.addEventListener("click
 document.querySelectorAll(".set-tab").forEach((b) => b.addEventListener("click", () => { lastTabOf[b.dataset.group] = b.dataset.tab; }));
 
 function showView(name, tab) {
-  if (name === "ext") { name = "settings"; tab = "ext"; }              // 以前的“Skills / MCP”页现在在 设置 → 能力
+  if (name === "ext") { name = "settings"; tab = "skills"; }           // 以前的“Skills / MCP”页现在在 设置 → 能力
   if (name === "evals" || name === "improve") { tab = "evals"; name = "settings"; }   // 以前的“自我改进”页：现在她自己做，看结果在能力评估
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
@@ -157,6 +157,25 @@ function showView(name, tab) {
   }
   if (name === "chat") { $("#input").focus(); scrollDown(); }
 }
+// 设置页（和“她在做的事”“她记得的”）卡片里的大段说明（不是状态，是“这是干什么的”）默认收起成一行“说明”，点开再看：
+// 他说页面太长、看着乱，大半是这些说明撑的。连着的几段并成一个；短的（≤60 字）、有 id 的（程序会改的状态）照常显示。
+function foldLongHints(root) {
+  root.querySelectorAll("#view-settings .card:not(details), #view-tasks .card:not(details), #view-memory .card:not(details)").forEach((card) => {
+    let fold = null;
+    for (const p of [...card.children]) {
+      const long = p.matches("p.hint:not([id]), small.hint:not([id])") && p.textContent.trim().length > 60;
+      if (!long) { fold = null; continue; }
+      if (!fold) {
+        fold = el("details", "fold explain-fold");
+        fold.append(el("summary", "", "说明"));
+        p.before(fold);
+      }
+      fold.append(p);
+    }
+  });
+}
+foldLongHints(document);
+
 // 右边的圆按钮：点“对话”打开对话面板（聊天），其他的打开各自的面板；面板右上角的 × 或 Esc 回到她的房间
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => {
   cancelClosing();
@@ -1230,8 +1249,18 @@ for (const target of ["#messages", "#composer"]) {
   });
 }
 
+// 她在回答时点“新对话”“打开以前的对话”“继续任务”：不再让他先去点“停止”，直接让她停下再做
+async function stopFirst() {
+  if (!running) return true;
+  try { await api("/api/stop", {}); } catch (_) { /* 停不了就等她自己答完 */ }
+  const end = Date.now() + 15000;
+  while (running && Date.now() < end) await new Promise((r) => setTimeout(r, 150));
+  if (running) { toast("她还没停下来，稍等再点一次", true); return false; }
+  return true;
+}
+
 async function resumeTask(taskId, goal) {
-  if (running) return toast("远黛还在回答，先点“停止”", true);
+  if (!await stopFirst()) return;
   showView("chat");
   addUser("继续任务" + (goal ? "：" + goal : ""));
   const turn = addAssistant();
@@ -1249,7 +1278,7 @@ $("#stop").addEventListener("click", () => api("/api/stop", {}).catch(() => {}))
 document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => send(c.dataset.prompt)));
 
 $("#new-chat").addEventListener("click", async () => {
-  if (running) return toast("远黛还在回答，先点“停止”", true);
+  if (!await stopFirst()) return;
   try {
     await api("/api/reset", {});
     clearMessages();
@@ -1683,11 +1712,13 @@ function renderExtensions(info) {
   $("#skill-count").textContent = info.skills.length ? `（${info.skills.length} 个）` : "";
   if (!info.skills.length) sl.append(el("div", "empty-list", "还没有 Skill。点“打开 Skills 文件夹”，把 Skill 文件夹放进去，再点“刷新”。"));
   for (const s of info.skills) {
-    const wrap = el("div", "skill-wrap");
+    const wrap = el("div", "skill-wrap" + (skillOpen.has(s.name) ? " open" : ""));
     const card = el("div", "memory");
     const body = el("div", "m-body");
     body.append(el("div", "m-content", s.name));
-    body.append(el("div", "tool-names", s.description));
+    const desc = el("div", "tool-names", s.description);
+    desc.title = s.description;
+    body.append(desc);
     const meta = el("div", "m-meta");
     const [label, cls] = SKILL_STATUS[s.status] || [s.status, ""];
     meta.append(el("span", "badge " + cls, label));
@@ -1781,7 +1812,8 @@ function renderExtensions(info) {
   clearTimeout(extPoll);
   const wait = info.mcp.servers.some((s) => s.status === "connecting" || s.status === "login") ? 2000
     : info.mcp.servers.some((s) => s.status === "error") ? 8000 : 0;
-  if (wait) extPoll = setTimeout(() => { if (ml.offsetParent) { loadExtensions(false); loadCatalog(); } }, wait);
+  // “加本事”和“Skills / MCP”分成两页了：哪一页开着都要接着看（刚在“加本事”里加的服务正在连）
+  if (wait) extPoll = setTimeout(() => { if (ml.offsetParent || $("#catalog-list").offsetParent) { loadExtensions(false); loadCatalog(); } }, wait);
 }
 
 $("#refresh-ext").addEventListener("click", () => loadExtensions(false));
@@ -1807,6 +1839,7 @@ function renderCatalog(c) {
     }
   }
   for (const it of c.items) {
+    // 一行一项：类型、名字、一句话说明、加上 / 拿掉；点这一行展开细节（试试怎么说、注意、Token、来源）
     const card = el("div", "cat-item" + (it.added ? " added" : "") + (it.advanced ? " advanced" : ""));
     card.dataset.id = it.id;
     const top = el("div", "cat-top");
@@ -1814,11 +1847,14 @@ function renderCatalog(c) {
     if (it.advanced) top.append(el("span", "badge warn", "进阶"));
     const st = it.added ? CAT_STATE[it.state] : null;
     if (st) top.append(el("span", "badge " + st[1], st[0] + (it.state === "connected" && it.tools ? ` · ${it.tools} 个功能` : "")));
-    card.append(top);
-    card.append(el("p", "cat-gives", it.gives));
-    card.append(el("p", "cat-try", `试试对她说：“${it.try}”`));
-    if (it.warn) card.append(el("p", "cat-warn", it.warn));
-    if (it.added && it.error) card.append(el("p", "hint err", it.error));
+    const blockedNow = it.blocked && (!it.added || it.type === "skill");
+    if (blockedNow) { const b = el("span", "badge warn", "还差一步"); b.title = it.blocked; top.append(b); }
+    top.append(el("span", "cat-gives", it.gives));
+    top.title = "点开看细节";
+    const more = el("div", "cat-more");
+    more.append(el("p", "cat-try", `试试对她说：“${it.try}”`));
+    if (it.warn) more.append(el("p", "cat-warn", it.warn));
+    if (it.added && it.error) more.append(el("p", "hint err", it.error));
     // 平台账号：粘贴 Token（只存在这台电脑的 .env 里）
     let secretInput = null;
     if (it.secret) {
@@ -1844,29 +1880,33 @@ function renderCatalog(c) {
         chg.addEventListener("click", () => { row.hidden = steps.hidden = !row.hidden; if (!row.hidden) secretInput.focus(); });
         box.append(chg, steps, row);
       }
-      card.append(box);
+      more.append(box);
     }
-    if (it.conflict) card.append(el("p", "hint err", "mcp.json 里已经有一个同名的服务（不是这里加的：你或她自己写的），这一项没有覆盖它"));
-    const foot = el("div", "cat-foot");
-    foot.append(el("small", "hint", it.source));
-    if (it.blocked && (!it.added || it.type === "skill")) {
-      const note = el("small", "cat-blocked", it.blocked);
+    if (it.conflict) more.append(el("p", "hint err", "mcp.json 里已经有一个同名的服务（不是这里加的：你或她自己写的），这一项没有覆盖它"));
+    if (blockedNow) {
+      const note = el("p", "cat-blocked", it.blocked);
       if (it.type === "skill") {
         const go = el("button", "link", "去打开");
         go.type = "button";
         go.addEventListener("click", () => showView("settings", "perm"));
         note.append(go);
       }
-      foot.append(note);
+      more.append(note);
     }
+    more.append(el("small", "hint cat-source", it.source));
+    const setOpen = (on) => { card.classList.toggle("open", on); if (on) catOpen.add(it.id); else catOpen.delete(it.id); };
+    if (catOpen.has(it.id) || (it.added && it.error) || it.conflict) card.classList.add("open");
+    top.addEventListener("click", () => setOpen(!card.classList.contains("open")));
+    const foot = el("div", "cat-foot");
     const btn = el("button", it.added ? "ghost small" : "primary small", it.added ? "拿掉" : "加上");
     btn.type = "button";
     btn.disabled = !it.added && it.type === "mcp" && !!it.blocked;
     btn.addEventListener("click", () => {
       if (!it.added && it.advanced && !confirm(`${it.name}：${it.warn}\n\n确定加上吗？`)) return;
       if (!it.added && it.secret && !it.secret.saved && !secretInput.value.trim()) {
+        setOpen(true);
         secretInput.focus();
-        toast(`先粘贴${it.secret.label}（上面有怎么拿的步骤）`, true);
+        toast(`先粘贴${it.secret.label}（展开的地方有怎么拿的步骤）`, true);
         return;
       }
       if (it.added && it.secret && !confirm(`拿掉 ${it.name}？她就不能再用你的账号了，保存的 ${it.secret.label} 也会从这台电脑上删掉。`)) return;
@@ -1875,10 +1915,11 @@ function renderCatalog(c) {
         !it.added && secretInput ? { secret: secretInput.value } : {});
     });
     foot.append(btn);
-    card.append(foot);
+    card.append(top, foot, more);
     list.append(card);
   }
 }
+const catOpen = new Set();   // 展开着的推荐项（重新列出来时保持展开）
 // ---------- 她请你接入的平台（platforms.py）：对话框下面的卡片 + 设置里的列表 ----------
 function hostOf(url) { try { return new URL(url).host; } catch (_) { return url; } }
 function renderPlatforms(p) {
@@ -2906,6 +2947,12 @@ async function applyUpdate(btn) {
   btn.disabled = true; btn.textContent = "正在更新…";
   try {
     const r = await postYd("/api/updates/apply");
+    if (r.later) {             // 她在回答：说完这句服务端自己更新、重启，这里等着新的远黛起来就刷新
+      toast(r.message);
+      btn.textContent = "她说完这句就更新";
+      if (r.restart) { await waitForNewProcess(r.pid, btn); return; }
+      btn.disabled = false; btn.textContent = label; return;
+    }
     // 12-02 他说“每次都更新两次”：以前更新完还要再点一次“立即重启”。现在更新好了直接重启（她正在回答就等一下再点）
     if (r.restart && await restartNow(btn, "更新好了，正在重启…")) return;
     toast(r.message || "更新好了");
@@ -2929,11 +2976,28 @@ async function restartNow(btn, label) {
       const d = await r.json().catch(() => ({}));
       throw new Error(d.detail || `重启失败（${r.status}）`);
     }
+    const d = await r.json().catch(() => ({}));
+    if (d.later) {             // 她在回答：说完这句再重启
+      btn.textContent = "她说完这句就重启";
+      await waitForNewProcess(d.pid, btn);
+      return true;
+    }
   } catch (e) {
     toast(e.message, true); return false;
   }
   await waitForRestart(btn);
   return true;
+}
+// 等“说完这句再重启”：旧的远黛还开着、版本也对，只能看进程号换没换
+async function waitForNewProcess(oldPid, btn) {
+  for (let i = 0; i < 1800; i++) {
+    await new Promise((res) => setTimeout(res, 2000));
+    try {
+      const p = await (await fetch("/api/ping", { cache: "no-store" })).json();
+      if (p.pid && p.pid !== oldPid) { location.reload(); return; }
+    } catch (_) { /* 正在重启 */ }
+  }
+  btn.disabled = false; btn.textContent = "重启时间太长了，请看一下远黛的黑色窗口";
 }
 $("#stale-restart").addEventListener("click", async () => {
   const btn = $("#stale-restart");
@@ -4682,7 +4746,8 @@ async function loadChats() {
   }
 }
 async function openChat(id) {
-  if (running) return toast("远黛还在回答，先点“停止”", true);
+  if (running && id === currentChat) { showView("chat"); return; }
+  if (!await stopFirst()) return;
   if (id === currentChat) { showView("chat"); return; }
   try {
     await api(`/api/chats/${encodeURIComponent(id)}/open`, {});
@@ -4694,6 +4759,7 @@ async function openChat(id) {
 }
 async function deleteChat(c) {
   if (!confirm(`删掉“${c.title}”这段对话？删了就找不回来了（她记住的事不受影响）。`)) return;
+  if (c.id === currentChat && !await stopFirst()) return;
   try {
     const r = await api(`/api/chats/${encodeURIComponent(c.id)}/delete`, {});
     if (c.id === currentChat) { clearMessages(); currentChat = r.current; }

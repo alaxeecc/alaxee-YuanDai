@@ -346,6 +346,12 @@ input:focus, .card textarea:focus, .card select:focus { border-color: var(--velv
 .local-fold, .free-fold, .route-help { margin-top: 10px; }
 .card .fold > summary { font-size: 14px; font-weight: 500; }
 .card .fold[open] > summary { margin-bottom: 10px; }
+/* 收起来的“说明”：一行小字，不抢眼 */
+.card .explain-fold { margin: 2px 0 12px; }
+.card .explain-fold > summary { font-size: 13px; font-weight: 400; color: var(--muted); display: inline-flex; }
+.card .explain-fold > summary::after { margin-left: 6px; font-size: 15px; }
+.card .explain-fold[open] > summary { margin-bottom: 6px; }
+.card .explain-fold > p.hint { margin: 0 0 6px; }
 .provider:hover { border-color: var(--velvet); }
 .provider.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent) inset; }
 .provider b { font-size: 14px; font-weight: 500; }
@@ -507,7 +513,13 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 
 /* Skills 详情 */
 .skill-wrap { display: flex; flex-direction: column; gap: 0; }
-.skill-btns { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.skill-btns { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+/* Skill 列表：说明只露一行（点“详情”看全），按钮横排 —— 一个 Skill 一行多高，不再一个占半屏 */
+#skill-list .memory { padding: 8px 14px; align-items: center; }
+#skill-list .tool-names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#skill-list .skill-wrap.open .tool-names { white-space: normal; }
+#skill-list .m-meta { margin-top: 2px; }
+#skill-list, #mcp-list { gap: 6px; }
 .skill-detail { border: 1px solid var(--line); border-top: none; border-radius: 0 0 12px 12px; padding: 10px 16px; font-size: 13px; margin-top: -8px; }
 .skill-fact { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0; word-break: break-all; }
 .skill-sub { font-weight: 600; margin: 12px 0 4px; }
@@ -830,15 +842,21 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 
 
 /* 给她加本事 */
-.catalog-card .explain { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
-.catalog-card .explain > div { background: var(--sunken); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
-.catalog-card .explain b { font-weight: 600; font-size: 14px; }
-.catalog-card .explain span { color: var(--muted); font-size: 13px; line-height: 1.65; }
 .catalog-runtime { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-radius: 12px; margin-bottom: 14px;
   background: rgba(183, 116, 28, .08); color: var(--ink); font-size: 13px; }
 .catalog-runtime span { flex: 1 1 320px; }
-.catalog-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
-.cat-item { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; background: var(--panel); transition: border-color var(--ui), box-shadow var(--ui); }
+/* 推荐的本事：一行一项（类型 · 名字 · 一句话 · 按钮），点这一行展开细节；以前是两列大卡片，要往下翻四屏 */
+.catalog-list { display: flex; flex-direction: column; gap: 6px; }
+.cat-item { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; background: var(--panel); transition: border-color var(--ui), box-shadow var(--ui); }
+.cat-item .cat-top { cursor: pointer; flex-wrap: nowrap; min-width: 0; }
+.cat-item .cat-top > * { flex: none; }
+.cat-item .cat-gives { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
+.cat-item.open .cat-top { flex-wrap: wrap; }
+.cat-item.open .cat-gives { white-space: normal; flex-basis: 100%; color: var(--ink); line-height: 1.6; }
+.cat-more { grid-column: 1 / -1; display: none; flex-direction: column; gap: 6px; padding-top: 8px; }
+.cat-item.open .cat-more { display: flex; }
+.cat-source { font-size: 12px; color: var(--faint); }
+.cat-item.advanced { margin-top: 0; padding-top: 8px; border-top-style: solid; }   /* 别吃到通用的 .advanced（折叠区）的上边距和虚线 */
 .cat-item:hover { border-color: var(--line-strong); box-shadow: var(--shadow-sm); }
 .cat-item.added { border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); }
 .cat-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -855,9 +873,8 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .cat-secret-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .cat-secret-row input { flex: 1; min-width: 200px; font-family: var(--mono, monospace); }
 .cat-secret-row a { text-decoration: none; white-space: nowrap; }
-.cat-foot { display: flex; align-items: center; gap: 10px; margin-top: auto; padding-top: 6px; flex-wrap: wrap; }
-.cat-foot > small.hint { flex: 1; min-width: 0; font-size: 12px; color: var(--faint); }
-.cat-blocked { flex-basis: 100%; order: -1; color: var(--warn); font-size: 12px; }
+.cat-foot { display: flex; align-items: center; gap: 10px; }
+.cat-blocked { margin: 0; color: var(--warn); font-size: 12px; }
 .cat-blocked .link { font-size: 12px; }
 .hint.ok { color: var(--ok); }
 .pane-sub { margin: 26px 0 4px; font-size: 15px; font-weight: 600; }
@@ -869,8 +886,6 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
   .presence-text b { display: none; }
 }
 @media (max-width: 760px) {
-  .catalog-card .explain { grid-template-columns: 1fr; }
-  .catalog-list { grid-template-columns: 1fr; }
   .mem-overview { grid-template-columns: 1fr; }
   .mem-search { grid-column: 1; grid-row: auto; }
   .mem-kinds { grid-row: auto; }

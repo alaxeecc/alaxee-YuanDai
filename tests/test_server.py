@@ -276,6 +276,34 @@ def test_restart_requires_launcher(env, monkeypatch):
     assert c.app.state.exit_code == srv.RESTART_CODE and c.app.state.uvicorn_server.should_exit
 
 
+def test_restart_while_she_answers_waits_for_the_turn(env, monkeypatch):
+    """以前她在回答时点“立即重启”报“等她说完再重启”；现在记下来，这一句说完自己重启（网页看进程号换了再刷新）。"""
+    import os
+    c, st = env["client"], env["state"]
+
+    class FakeServer:
+        should_exit = False
+    c.app.state.uvicorn_server = FakeServer()
+    monkeypatch.setenv("YUANDAI_LAUNCHER", "1")
+    st.busy = True
+    r = c.post("/api/restart", headers={"X-Yuandai": "1"}).json()
+    assert r["ok"] and r["later"] and r["pid"] == os.getpid()
+    assert not c.app.state.uvicorn_server.should_exit                 # 这一句还没说完：不动
+    st.busy = False
+    st.turn_over()
+    assert c.app.state.uvicorn_server.should_exit and not st.after_turn
+
+
+def test_new_chat_right_after_stop_waits_for_her_to_finish(env):
+    """网页上“新对话”会先让她停下；服务端放下 busy 晚一点点也不该报“先停止”。"""
+    import threading
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    st.busy = True
+    threading.Timer(0.3, lambda: setattr(st, "busy", False)).start()
+    assert c.post("/api/reset", json={}).json()["ok"] is True
+
+
 def test_find_old_instance_pid_on_windows(monkeypatch):
     import subprocess as sp
     import yuandai.server as srv

@@ -220,6 +220,14 @@ def test_page_and_task_record_show_the_version(tmp_path, world, monkeypatch):
         r = c.post("/api/updates/check", headers={"X-Yuandai": "1"}).json()
         assert r["behind"] == 1 and r["news"][0]["title"] == "#141 新功能"
         assert c.get("/api/updates").json()["behind"] == 1
+        st.busy = True                                                   # 她在回答：说完这句再更新（不报“等她忙完”）
+        r = c.post("/api/updates/apply", headers={"X-Yuandai": "1"}).json()
+        assert r["ok"] and r["later"] and head(home) != head(dev)
+        st.busy = False
+        st.turn_over()
+        assert head(home) == head(dev) and not st.after_turn
+        pr(dev, 142, "再一个", "b.py", "y = 6\n")
+        c.post("/api/updates/check", headers={"X-Yuandai": "1"})
         r = c.post("/api/updates/apply", headers={"X-Yuandai": "1"}).json()
         assert r["ok"] and r["restart"] and head(home) == head(dev)
 

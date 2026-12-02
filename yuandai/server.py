@@ -217,6 +217,7 @@ class AppState:
         self.lock = threading.Lock()
         self.busy = False
         self.reload_pending = False      # 她回答时改的设置：已经存好，这一轮说完再换上（apply_settings）
+        self.after_turn: list = []       # 她回答时点的“更新”“重启”：这一轮说完再做（turn_over）
         self.taking_added = False            # 打字聊天的这一轮还收不收他补充的话（/api/chat/add）
         self.stop_event = threading.Event()
         self.agent: Agent | None = None
@@ -346,16 +347,29 @@ class AppState:
             return False
 
     def turn_over(self) -> None:
-        """一轮说完（busy 已经放下）：她回答时改的设置现在换上。"""
-        if not self.reload_pending:
-            return
-        with self.lock:
-            if self.reload_pending and not self.busy:
-                self.reload_pending = False
+        """一轮说完（busy 已经放下）：她回答时改的设置现在换上；她回答时点的更新、重启现在做。"""
+        if self.reload_pending:
+            with self.lock:
+                if self.reload_pending and not self.busy:
+                    self.reload_pending = False
+                    try:
+                        self.reload()
+                    except Exception:  # noqa: BLE001
+                        diag.report_exc("说完后换上设置")
+        if self.after_turn and not self.busy:
+            jobs, self.after_turn = self.after_turn, []
+            for job in jobs:
                 try:
-                    self.reload()
+                    job()
                 except Exception:  # noqa: BLE001
-                    diag.report_exc("说完后换上设置")
+                    diag.report_exc("说完后更新或重启")
+
+    def wait_idle(self, seconds: float = 3.0) -> bool:
+        """等她这一轮收尾（网页刚点了“停止”、马上又点“新对话”时，服务端还差一点点才放下 busy）。"""
+        end = time.monotonic() + seconds
+        while self.busy and time.monotonic() < end:
+            time.sleep(0.05)
+        return not self.busy
 
     def reload(self) -> None:
         local = cfg.read_local_settings(self.local_path)
@@ -2453,10 +2467,15 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         """网页上点“立即重启”：退出并让启动器（launch.py）用更新后的程序重新启动，地址不变。"""
         if request.headers.get("x-yuandai") != "1":
             raise HTTPException(403, "缺少请求头")
-        if st.busy:
-            raise HTTPException(409, "远黛正在回答，等她说完再重启")
         if not _can_restart():
             raise HTTPException(409, "这个远黛不是双击启动的，请关掉窗口后重新打开")
+        if st.busy:                     # 她在回答：这一句说完再重启（网页等着 pid 变了再刷新）
+            st.after_turn.append(_do_restart)
+            return {"ok": True, "later": True, "pid": os.getpid()}
+        _do_restart()
+        return {"ok": True}
+
+    def _do_restart() -> None:
         app.state.exit_code = RESTART_CODE
         if st.brain is not None:
             # 先关模型：退出时要等网页的连接断开、别的东西收尾，等太久会被直接结束，模型就留在显存里了
@@ -2464,7 +2483,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if st.tts is not None:
             threading.Thread(target=st.tts.shutdown, daemon=True, name="tts-shutdown").start()
         app.state.uvicorn_server.should_exit = True
-        return {"ok": True}
 
     @app.post("/api/desktop/show")
     def desktop_show(request: Request):
@@ -3073,7 +3091,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.post("/api/reset")
     def reset():
-        if st.busy:
+        if st.busy and not st.wait_idle():
             raise HTTPException(409, "远黛正在回答，先停止再开新对话")
         st.new_chat()
         return {"ok": True, "chat_id": st.chat_id}
@@ -3086,7 +3104,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.post("/api/chats/{chat_id}/open")
     def chats_open(chat_id: str):
-        if st.busy:
+        if st.busy and not st.wait_idle():
             raise HTTPException(409, "远黛正在回答，先停止再换对话")
         if not st.open_chat(chat_id):
             raise HTTPException(404, "找不到这段对话")
@@ -3097,7 +3115,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if not st.chats or not st.chats.valid(chat_id):
             raise HTTPException(404, "找不到这段对话")
         if chat_id == st.chat_id:
-            if st.busy:
+            if st.busy and not st.wait_idle():
                 raise HTTPException(409, "远黛正在回答，先停止再删")
             st.chats.delete(chat_id)
             st.agent.reset()
@@ -4091,8 +4109,21 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         """他点了“更新”：拿新版合进来，然后顶上会出“立即重启”。"""
         if request.headers.get("x-yuandai") != "1":
             raise HTTPException(403, "缺少请求头")
-        if st.busy or st.repairing:
-            raise HTTPException(409, "远黛正在忙（回答或修程序），等她忙完再更新")
+        if st.repairing:
+            raise HTTPException(409, "远黛正在修程序，等她修完再更新")
+        if st.busy:
+            # 她在回答：这一句说完再更新、重启（中途换程序文件，她这一轮后面用到的部分可能是新旧混着的）
+            def later():
+                st.updating = True
+                try:
+                    r = _updates().apply()
+                finally:
+                    st.updating = False
+                if r.get("restart") and _can_restart():
+                    _do_restart()
+            st.after_turn.append(later)
+            return {"ok": True, "later": True, "pid": os.getpid(), "restart": _can_restart(),
+                    "message": "她正在回答，说完这句就更新" + ("并重启" if _can_restart() else "")}
         st.updating = True
         try:
             return _updates().apply()
