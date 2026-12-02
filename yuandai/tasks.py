@@ -252,16 +252,25 @@ class TaskStore:
 STALE_DAYS = 14   # 没做完的放了这么多天没继续，就不再算“等你决定”，归到做完的那边（随时还能继续）
 
 
+def is_work(meta: dict) -> bool:
+    """是不是一件“事”：动手做过（用过工具），或者他点过“继续”接着做。
+    一个工具都没用、也没人接着做的，是聊天里的一轮回答，对话里本来就看得到。"""
+    return int(meta.get("tool_calls") or 0) > 0 or int(meta.get("runs") or 1) > 1
+
+
 def group_tasks(metas: list[dict], now: float | None = None) -> dict[str, list[dict]]:
     """把任务分成：running（正在做）/ unfinished（没做完、可以继续，最近的）/ done（做完的和放了很久的）。
-    每组都是新的在前。"""
+    每组都是新的在前。
+    没做完、但一个工具都没用过的（他打断了她的一句回答、模型一时连不上）不算“没做完的事”：
+    那只是聊天里的一轮，对话最后一条上本来就有“继续”（12-05：任务页 17 件没做完，大半是这种，一排排“继续 / 不做了”）。"""
     now = now or time.time()
     out: dict[str, list[dict]] = {"running": [], "unfinished": [], "done": []}
     for m in sorted(metas, key=lambda m: m.get("created", 0), reverse=True):
         status = m.get("status")
         if status == RUNNING:
             out["running"].append(m)
-        elif status in RESUMABLE and now - float(m.get("updated") or m.get("created") or 0) < STALE_DAYS * 86400:
+        elif (status in RESUMABLE and is_work(m)
+              and now - float(m.get("updated") or m.get("created") or 0) < STALE_DAYS * 86400):
             out["unfinished"].append(m)
         else:
             out["done"].append(m)

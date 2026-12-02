@@ -166,26 +166,31 @@
     </section>
 
     <!-- 记忆 -->
+    <!-- 她记得的（12-06 重排）：一次只看一类（关于你 / 她学到的 / 她自己 / 聊过的事），按时间从上往下、最新的在最下面；
+         一行只有内容和一两个要紧的标记，否定 / 依据点开那一行再看；整理和按意思找收在最下面 -->
     <section id="view-memory" class="view">
       <div class="page">
-        <header class="page-head">
-          <h2>她记得的</h2>
-          <p>远黛每次对话都会参考这些。记忆按类别放好；说的是同一件事的几条，她会合成一条更完整的。不对的点“否定”——原文和原因都留着，随时能撤回。</p>
-        </header>
+        <header class="page-head"><h2>她记得的</h2></header>
 
         <div class="card mem-overview">
-          <div class="mem-summary">
-            <div><b id="mem-total">0</b><span>件事</span></div>
-            <p id="mem-sub" class="hint"></p>
-          </div>
           <div class="mem-kinds" id="mem-kinds" role="tablist" aria-label="按类别看"></div>
           <div class="mem-search">
             <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
-            <input id="mem-search" type="search" placeholder="找一条记忆，例如：咖啡、生日、团子" autocomplete="off">
+            <input id="mem-search" type="search" placeholder="找一条记忆" autocomplete="off">
           </div>
+          <p id="mem-sub" class="hint mem-note"></p>
         </div>
 
         <div id="memory-list" class="mem-groups"></div>
+
+        <form id="memory-form" class="card memory-form mem-add">
+          <input id="memory-content" placeholder="让她记住一件事，例如：我喜欢简洁的回答" autocomplete="off">
+          <select id="memory-kind" aria-label="类别">
+            <option value="fact">关于你</option><option value="preference">喜好习惯</option>
+            <option value="plan">计划</option><option value="event">经历</option><option value="self">她自己</option><option value="other">其他</option>
+          </select>
+          <button type="submit" class="primary small">记住</button>
+        </form>
 
         <details class="card mem-history" id="mem-history">
           <summary><span>改过的和你否定的</span><small class="hint" id="mem-history-count"></small></summary>
@@ -193,32 +198,18 @@
           <div id="memory-old" class="memory-list"></div>
         </details>
 
-        <form id="memory-form" class="card memory-form">
-          <h3>让她记住一件事</h3>
-          <textarea id="memory-content" rows="2" placeholder="例如：我喜欢简洁的回答"></textarea>
-          <div class="row">
-            <select id="memory-kind" aria-label="类别">
-              <option value="fact">关于你</option><option value="preference">喜好习惯</option>
-              <option value="plan">计划</option><option value="event">经历</option><option value="self">她自己</option><option value="other">其他</option>
-            </select>
-            <input id="memory-tags" placeholder="标签（可选，空格分隔）">
-            <button type="submit" class="primary">记住</button>
-          </div>
-        </form>
-
-        <div class="card memory-auto">
+        <details class="card fold memory-auto" id="mem-tools">
+          <summary><b>整理</b><span id="memory-auto-status" class="hint"></span></summary>
           <label class="switch-line"><input type="checkbox" id="memory-auto">
-            <span><b>从聊天里自动记住</b><small>对话停下 20 秒后，她把刚才的聊天看一遍，记下以后用得上的关于你的事；记多了会顺便把重复的合成一条。只把你亲口说的算“你说的”，她猜的会标出来。你纠正过她（“不是这样的……”），她会总结一条“学到的”做事方法。</small></span></label>
+            <span><b>从聊天里自动记住</b><small>对话停下 20 秒后，她把刚才的聊天看一遍，记下以后用得上的关于你的事；记多了会顺便把重复的合成一条。只把你亲口说的算“你说的”，她猜的会标出来。你纠正过她，她会总结一条“学到的”做事方法。</small></span></label>
           <div class="row">
-            <span id="memory-auto-status" class="hint"></span>
-            <span class="grow"></span>
             <button type="button" class="ghost small" id="memory-organize">现在整理</button>
             <button type="button" class="ghost small" id="memory-merge" title="把说的是同一件事的几条合成一条（旧的保留，可以拆开）">合并重复的</button>
             <button type="button" class="ghost small" id="memory-organize-old" title="把开启这个功能以前的聊天记录也看一遍（已经记着的不会重复记）">整理以前的聊天</button>
           </div>
-        </div>
+        </details>
         <details class="card fold" id="meaning-card">
-          <summary><b>按意思找记忆</b><span class="hint">可选 · 换个说法也能想起来（问“我家那只小家伙”能找到“养了一只英短猫”）</span></summary>
+          <summary><b>按意思找记忆</b><span class="hint" title="问“我家那只小家伙”能找到“养了一只英短猫”">可选 · 换个说法也能想起来</span></summary>
           <label class="field">
             <span>向量服务 <a id="mn-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
             <select id="mn-provider"></select>
@@ -241,29 +232,27 @@
       </div>
     </section>
 
-    <!-- 她在做的事 -->
+    <!-- 她在做的事（12-06 重排）：先看她正在做什么、哪些等你决定、赚钱；做过的收起来，只是聊天回一句的不算“事”（对话里看） -->
     <section id="view-tasks" class="view">
       <div class="page">
-        <header class="page-head">
+        <header class="page-head page-head-row">
           <h2>她在做的事</h2>
-          <p>交给她的每件事都一步步记着，和对话一样从上往下按时间排：最下面是正在做的和没做完的（点“继续”接着做），往上是做完的，按日子收好。</p>
-        </header>
-        <div class="card task-overview">
-          <div class="task-counts" id="task-counts"></div>
           <button class="ghost small" id="tasks-refresh">刷新</button>
-        </div>
-        <div class="more-row"><button class="ghost" id="tasks-more" hidden>再看更早的</button></div>
-        <div id="task-list" class="task-groups"></div>
-        <!-- 赚钱面板（阶段 1 第 3 项）：打开这一页停在最下面，所以放在这里，一进来就看到 -->
+        </header>
+        <div id="task-now"></div>
+        <!-- 赚钱面板（阶段 1 第 3 项） -->
         <div class="card money-board" id="money-board" hidden>
           <div class="money-head">
-            <b>赚钱</b><small id="money-month"></small>
-            <button class="ghost small" id="money-refresh">刷新</button>
+            <b>赚钱</b><small id="money-month" title="收入只算有证据的（订单号、到账截图、平台页面）；“你花的时间”是你点“现在去做”到“做好了”的时间（最多算 30 分钟一件）"></small>
           </div>
           <div class="money-sums" id="money-sums"></div>
           <div class="money-rows" id="money-rows"></div>
-          <small class="hint">收入只算有证据的（订单号、到账截图、平台页面）；模型费是她做这个项目用掉的；“你花的时间”是你点“现在去做”到“做好了”的时间（最多算 30 分钟一件），没点的按她估的。美元按 1:7.2 折算，约数。“止损”只算她动手做的日子，等你的日子不算，到了还没收入自动停（你说“继续”再给一段）。</small>
         </div>
+        <details class="card fold task-history" id="task-history">
+          <summary><b>做过的事</b><span class="hint" id="task-history-count"></span></summary>
+          <div class="more-row"><button class="ghost small" id="tasks-more" hidden>再看更早的</button></div>
+          <div id="task-list" class="task-days"></div>
+        </details>
       </div>
     </section>
 
@@ -833,29 +822,40 @@
         </div>
         </div>
         <div class="set-pane" data-pane="evals">
+        <!-- 她的进步（12-06 重排）：先一句话“这周做得怎么样”，再是要你点头的（她改的程序），
+             再是她学到的（最近几条，其余收起来）；她自己的题、修过的程序记录都收起来 -->
+        <div class="card evolve-week" id="evolve-card">
+          <h3>这周做得怎么样</h3>
+          <div class="evolve-score" id="evolve-score"></div>
+          <div class="hint" id="evolve-progress" hidden></div>
+        </div>
         <div class="card" id="repair-card">
-          <h3>她自己修程序</h3>
-          <p class="hint">经验绕不过去的毛病出在程序本身：你跟她说程序哪里不对，或者她发现自带的工具一用就崩、自己摸索的经验也没用，她会趁你歇着时在程序的副本里改，改完程序自己跑全部测试。测试过了才会出现在这里，你点“同意”才改进程序（重启后生效）；不放心可以先看改动，改了以后也能撤回。</p>
+          <h3>她改的程序 <span class="count" id="repair-count" hidden></span></h3>
+          <p class="hint" id="repair-hint">她发现程序本身的毛病，会在副本里改好、跑完全部测试；你点“同意”才换上（重启后生效），换了也能撤回。</p>
           <div class="hint" id="repair-state"></div>
           <div id="repair-list" class="memory-list"></div>
+          <details class="fold-lite" id="repair-old-box" hidden>
+            <summary>以前的 <span id="repair-old-count"></span></summary>
+            <div id="repair-old" class="memory-list"></div>
+          </details>
         </div>
-        <div class="card" id="evolve-card">
-          <h3>她平时做得怎么样</h3>
-          <p class="hint">这里不是考卷分数，是她平时真的帮你做事的结果。你指出她哪里做错了，或者她每天复盘时自己发现哪里说得不好，她会把那一次变成自己的一道题，以后拿来反复考自己；以后她改做法，也要先在这些题上不变差才算数。</p>
-          <div class="evolve-score" id="evolve-score"></div>
-          <div class="ext-actions" id="evolve-actions">
-            <button class="ghost" id="eval-own">用她自己的题考一遍</button>
-            <span class="hint" id="evolve-count"></span>
-          </div>
-          <div class="hint" id="evolve-progress" hidden></div>
-          <div id="evolve-cases" class="memory-list"></div>
-          <!-- 还没有学到 / 改掉的：整段不显示（12-04 只摆有内容的东西） -->
-          <div id="evolve-learned-box" hidden>
-          <h4 class="evolve-sub">她自己学到和改掉的</h4>
-          <p class="hint">这些都是她自己做的，不用你点：自动整理完、每天空闲时复盘，她会自己出题、自己练、自己检查。她自己的题平时用的模型还做不对时，她会趁空闲练习：有复杂任务的模型就请它示范，把做法总结成一条方法（一句话不够的写成一个技能），带着它重做做对了、以前会的题也没变差，才留下。学错了她会在实践里自己发现并改掉（常在做错的那几次里出现的、把别的题带偏的）。你不用管；想快一点也可以直接撤回。</p>
+        <div class="card" id="evolve-learned-box" hidden>
+          <h3>她学到的</h3>
+          <p class="hint">都是她自己学、自己验证的，不用你管；学错了她会自己改掉，想快一点可以点“撤回”。</p>
           <div id="evolve-learned" class="memory-list"></div>
-          </div>
+          <details class="fold-lite" id="evolve-learned-more" hidden>
+            <summary>更早的 <span id="evolve-learned-more-count"></span></summary>
+            <div id="evolve-learned-old" class="memory-list"></div>
+          </details>
         </div>
+        <details class="card fold" id="evolve-cases-box">
+          <summary><b>她自己的题</b><span class="hint" id="evolve-count"></span></summary>
+          <p class="hint">你指出她哪里做错了，或者她复盘时发现说得不好，她会把那一次变成一道题，以后改做法要先在这些题上不变差才算数。</p>
+          <div class="ext-actions" id="evolve-actions">
+            <button class="ghost small" id="eval-own">用她自己的题考一遍</button>
+          </div>
+          <div id="evolve-cases" class="memory-list"></div>
+        </details>
         <!-- 固定题、记忆考试：开发者看模型 / 改动好不好用的，他平时用不到（12-04 他说这页不知道显示这些干嘛），收起来 -->
         <details class="card dev-fold" id="dev-evals">
           <summary>开发者用的测试 <span class="hint">你不用管</span> <span class="hint" id="eval-count"></span></summary>

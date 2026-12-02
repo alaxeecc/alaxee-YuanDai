@@ -904,17 +904,20 @@ def test_tasks_overview_groups(env):
     old = time.time() - (STALE_DAYS + 1) * 86400
     for i in range(25):
         st.tasks.start(f"做完的 {i}").update(status="completed")
-    st.tasks.start("停下的").update(status="stopped")
+    st.tasks.start("停下的").update(status="stopped", tool_calls=3)
+    st.tasks.start("被打断的一句回答").update(status="stopped")          # 没动手：对话里看，不算没做完的事
     stale = st.tasks.start("很久以前停下的")
-    stale.update(status="stopped")
+    stale.update(status="stopped", tool_calls=1)
     stale.meta.update(created=old, updated=old)
     from yuandai.tasks import _write_atomic
     _write_atomic(stale.dir / "meta.json", stale.meta)
     r = c.get("/api/tasks/overview?limit=20").json()
     assert [t["goal"] for t in r["unfinished"]] == ["停下的"] and r["running"] == []
-    assert r["done_total"] == 26 and len(r["done"]) == 20
+    assert r["done_total"] == 27 and len(r["done"]) == 20
     r2 = c.get("/api/tasks/overview?offset=20&limit=20").json()
-    assert len(r2["done"]) == 6 and r2["done"][-1]["goal"] == "很久以前停下的" and r2["done"][-1]["resumable"]
+    assert len(r2["done"]) == 7 and r2["done"][-1]["goal"] == "很久以前停下的" and r2["done"][-1]["resumable"]
+    r3 = c.get("/api/tasks/overview?work=1").json()                   # 做过的事：只要动过手的
+    assert [t["goal"] for t in r3["done"]] == ["很久以前停下的"] and r3["done_total"] == 1
 
 
 def test_ext_catalog_endpoints(env):
@@ -1016,11 +1019,11 @@ def test_unfinished_tasks_can_be_dropped_and_stuck_ones_do_not_hang_forever(env)
     """没做完的可以“不做了”（一件或全部，记录留着）；没有任务在跑却还显示“进行中”的，改成“被中断”。"""
     from yuandai.tasks import _write_atomic
     c, st = env["client"], env["state"]
-    a = st.tasks.start("停下的 A"); a.update(status="stopped")
-    b = st.tasks.start("出错的 B"); b.update(status="failed")
+    a = st.tasks.start("停下的 A"); a.update(status="stopped", tool_calls=2)
+    b = st.tasks.start("出错的 B"); b.update(status="failed", tool_calls=1)
     st.tasks.start("做完的").update(status="completed")
     stuck = st.tasks.start("卡在进行中的")              # 线程意外退出：状态还是 running
-    stuck.meta.update(updated=time.time() - 600)
+    stuck.meta.update(updated=time.time() - 600, tool_calls=4)
     _write_atomic(stuck.dir / "meta.json", stuck.meta)
     fresh = st.tasks.start("刚开始的")                  # 刚开始不久的不动
 
