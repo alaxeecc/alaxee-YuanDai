@@ -1,7 +1,9 @@
 # PROJECT_STATE
 
 - **项目：** 远黛（Yuandai Agent），长期记忆模块 ALAXEE Personal Intelligence 位于 `memory/`（其状态见 [memory/PROJECT_STATE.md](memory/PROJECT_STATE.md)）。
-- **最新检查点（2026-11-22）：仓库合并。** 按用户决定，远黛与 PI 合为一个仓库：外层是远黛，PI 整体移入 `memory/`，两边提交历史全部保留。
+- **最新检查点（2026-12-02）：** 主线是先赚到第一笔钱（`docs/PLAN_2026-12.md`）；安装包已发（`v2026.1202.1337`），语音加载失败的诊断等下一版安装包；本机大脑的情况开始发云端（`machine.brain`，见文末）。
+- **关于下面各节标题上的日期：** 从 #69 那节起，很多节标题的日期（2026-12-03 … 12-30、以及之后的 12-04 … 12-08）是当时按“一节一天”往后写的顺序号，不是真实日期；真实时间以 PR 编号和 git 提交时间为准。2026-12-02 起的几节（安装包、语音诊断、本机大脑情况）是真实日期。
+- **检查点（2026-11-22）：仓库合并。** 按用户决定，远黛与 PI 合为一个仓库：外层是远黛，PI 整体移入 `memory/`，两边提交历史全部保留。
   - 远黛来源：用户本地 bundle（sha256 `99e5369a…2b4ddc`）。本地 `main` = GitHub `main` `c902c043889292e241a44d82948be07e68a01eda`；原 Draft PR #1 `research/core-cognitive-architecture` `ce5c579a5ca5a65e2ad1129668b9905cfd8c20f6` 与 Draft PR #2 `docs/yuandai-pi-integration-contract` `faac6b42bae6b7ae6e617b49c7960448293132ca` 的提交均已并入。唯一未推送内容是本地未提交的 `docs/PI_INVESTIGATION_REPORT.md`，已原样提交并加过时说明。
   - PI 来源：`main` 合并 PR #7 后的 `64c861424f7a024fcfb7d6105cbb0fb0005617b8`。
   - 远黛 × PI 契约只保留一份：`docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md`（两边原副本逐字节一致）。
@@ -2250,3 +2252,17 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
   - 本机朗读引擎没有 / 太老时，`tick` 以前不开也不写原因，设置页和通话一直显示“VoxCPM2 正在加载”——现在写出真正的原因。
 - 成功标准：他装上新版本、用一次语音以后，云端 `problems-YYYYMMDD` 里有“语音通话 / 本机朗读 / 本机大脑 / 语音通道”之类的记录，能直接看出是哪一步坏的；然后按根因修，不再猜。
 - **还没找到根因**，候选（都没验证）：装好的版本用的是新 Python 进程路径（Windows 防火墙对新程序的 UDP 提示）、CI 新装的组件版本和他 git 版里的不一样。
+
+## 2026-12-02 · 本机大脑的情况发云端；赚钱路线删掉两条死的（这次 PR）
+
+他说先把语音模型的显存腾出来，再试本机模型到底能不能日常用。以前每调一次都要他截设置页，这次先让数据自己回来：
+
+- **`machine.brain` 事件**（`diagnostics.snapshot` + `LocalBrain.snapshot` + `AppState.report_machine`）：电脑配置、空着的内存、谁占着显存 / 内存、
+  模型文件名和放在显卡 / 内存各多少、启动参数（路径只留文件名）、实测读写速度、真实聊天一句多久、试过的设置、找到的模型、
+  朗读用的是什么、占多少显存。记在每天那条程序记录任务里；变了才记（至少隔 30 分钟），没变也每 6 小时记一份。查法见 `docs/cloud_checks.sql` 最后一条。
+- **`money/routes.yaml`** 删掉 r3（夸克，要手机）和 r4（云译客，测试通道下线）：他电脑上的已经停了，删掉是为了重装后不再开出来。
+- `AGENTS.md`：他 12-02 说“合并不用我来点，你操作就行”——开发者自己的 PR 测完自己合并；别人开的 Draft 不合。
+- `docs/SELF_REPAIR_REVIEWS.md`：记上 12-02 那次 selfrepair.failed（429，没出补丁，不用审）。
+- 没做：自动试 `--n-cpu-moe`。启动参数里已经有 `--fit on`（显存怎么分、专家放哪由引擎自己算）、KV q8_0、`--cache-reuse 256`；
+  35B-A3B 只有 7 tok/s 的头号怀疑是**内存只空着 2.8–3.4 GB**（放内存的专家被 Windows 挤回硬盘），沙箱里跑不了真模型，
+  先看他腾出显存后的 `machine.brain` 再决定改什么，不靠猜加参数。

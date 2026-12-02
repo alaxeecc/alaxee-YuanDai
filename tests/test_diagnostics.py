@@ -122,3 +122,40 @@ def test_local_voice_and_brain_engine_failures_reach_the_cloud_record(tmp_path, 
     tts.error = ""
     AppState.report_engines(st)
     assert [r["where"] for r in p.recent()] == ["本机大脑", "本机朗读"]
+
+
+def test_machine_snapshot_is_recorded_when_it_changes_and_refreshed_twice_a_day(tmp_path):
+    t = [1_800_000_000.0]
+    p = diag.Problems(tmp_path / "diagnostics", clock=lambda: t[0])
+    assert p.snapshot("brain", {"status": "ready", "write": 31.2}, key="ready") is True
+    t[0] += 60
+    assert p.snapshot("brain", {"status": "ready", "write": 30.9}, key="ready") is False      # 没变
+    assert p.snapshot("brain", {"status": "failed"}, key="failed") is False                   # 变了但刚记过
+    t[0] += diag.SNAP_EVERY
+    assert p.snapshot("brain", {"status": "failed"}, key="failed") is True
+    t[0] += diag.SNAP_REFRESH
+    assert p.snapshot("brain", {"status": "failed"}, key="failed") is True                    # 没变也隔几小时记一份
+    events = p.store.events(p.store.list()[0]["task_id"])
+    assert [e["type"] for e in events] == ["machine.brain"] * 3
+    assert events[0]["data"]["write"] == 31.2 and "version" in events[0]["data"]
+    assert p.recent() == []                                                                   # 不算程序出错
+
+
+def test_brain_report_carries_whether_her_voice_holds_the_card(tmp_path, monkeypatch):
+    """他要把语音腾出来试本机大脑（2026-12-02）：发的情况里带着朗读用的是 Edge / 本机 / 服务器、占多少显存。"""
+    from types import SimpleNamespace
+
+    from yuandai.server import AppState
+
+    p = diag.Problems(tmp_path / "diagnostics")
+    monkeypatch.setattr(diag, "PROBLEMS", p)
+    brain = SimpleNamespace(snapshot=lambda: ({"status": "ready", "model": {"path": "a.gguf"}}, "k"))
+    tts = SimpleNamespace(remote_on=lambda: False, alive=lambda: True, running="voxcpm2")
+    st = SimpleNamespace(brain=brain, tts=tts, local_path=tmp_path / "settings.local.yaml", MACHINE_EVERY=600.0,
+                         tts_want=lambda: "voxcpm2", tts_reserve=lambda: 4400)
+    assert AppState.report_machine(st) is True
+    assert AppState.report_machine(st) is False                         # 十分钟内不再整理
+    ev = p.store.events(p.store.list()[0]["task_id"])[-1]
+    assert ev["type"] == "machine.brain"
+    assert ev["data"]["voice"] == {"tts": "local", "local_want": "voxcpm2", "reserve_mib": 4400, "remote": False,
+                                   "local_running": True}

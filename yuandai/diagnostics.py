@@ -29,6 +29,9 @@ SOURCE = "program"
 EVENT = "program.error"
 MAX_PER_DAY = 200           # 一天最多记多少种不同的错（再多就只数次数）
 SAVE_EVERY = 30.0           # 次数多久写一次（同一个错在循环里一直出，不每次都写盘）
+SNAP_EVENT = "machine"      # “现在的情况”（本机大脑放在哪、多快、谁占着显存内存……）：machine.<名字>
+SNAP_EVERY = 1800.0         # 情况变了也至少隔这么久才再记一份
+SNAP_REFRESH = 6 * 3600.0   # 没变的隔这么久再记一份（一天至少一份）
 _DIGITS = re.compile(r"\d+")
 _HEX = re.compile(r"0x[0-9a-fA-F]+")
 
@@ -59,6 +62,7 @@ class Problems:
         self._day = ""
         self._saved_at = 0.0
         self._dirty = False
+        self._snaps: dict[str, tuple[str, float, str]] = {}   # snapshot 名字 → (摘要, 记的时间, 哪天)
 
     def _today(self) -> str:
         return time.strftime("%Y%m%d", time.localtime(self.clock()))
@@ -110,6 +114,32 @@ class Problems:
                 self._dirty = True
             return first
 
+    def snapshot(self, name: str, data: dict, key: str = "", every: float = SNAP_EVERY,
+                 refresh: float = SNAP_REFRESH) -> bool:
+        """记一份“现在的情况”（不是错）：事件 machine.<name>，和出错记录在同一天的任务里，开发者在云端看。
+        key 是判断“有没有变”的摘要（空 = 用整份数据）：变了、且离上次至少 every 秒才记；没变的 refresh 秒后再记一次。
+        返回这次记没记。记录本身出错不往外抛。"""
+        try:
+            import json
+            digest = hashlib.sha1((key or json.dumps(data, sort_keys=True, ensure_ascii=False, default=str))
+                                  .encode("utf-8", "replace")).hexdigest()[:16]
+            with self._lock:
+                last = self._snaps.get(name)
+                now = self.clock()
+                day = self._today()
+                if last is not None and last[2] == day:
+                    if last[0] == digest and now - last[1] < refresh:
+                        return False
+                    if last[0] != digest and now - last[1] < every:
+                        return False
+                run = self._open()
+                run.event(f"{SNAP_EVENT}.{name}", actor="program", version=_version(), **data)
+                run.update()
+                self._snaps[name] = (digest, now, day)
+                return True
+        except Exception:  # noqa: BLE001
+            return False
+
     def flush(self) -> None:
         with self._lock:
             if self._run is not None and self._dirty:
@@ -135,6 +165,11 @@ PROBLEMS: Problems | None = None
 def report(where: str, message: str, detail: str = "", kind: str = "error") -> bool:
     p = PROBLEMS
     return p.report(where, message, detail, kind) if p is not None else False
+
+
+def snapshot(name: str, data: dict, key: str = "") -> bool:
+    p = PROBLEMS
+    return p.snapshot(name, data, key) if p is not None else False
 
 
 def report_exc(where: str, exc: BaseException | None = None, echo: bool = True) -> None:
@@ -170,4 +205,4 @@ def install(problems: Problems) -> None:
     threading.excepthook = thread_hook
 
 
-__all__ = ["Problems", "PROBLEMS", "install", "report", "report_exc", "signature", "SOURCE", "EVENT"]
+__all__ = ["Problems", "PROBLEMS", "install", "report", "report_exc", "signature", "snapshot", "SOURCE", "EVENT", "SNAP_EVENT"]

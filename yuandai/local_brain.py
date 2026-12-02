@@ -3434,6 +3434,44 @@ class LocalBrain:
             self.tuning = True
             threading.Thread(target=fn, daemon=True, name="brain-tune").start()
 
+    def snapshot(self) -> tuple[dict, str]:
+        """发到云端的“本机大脑现在怎么样”（diagnostics.snapshot，开发者自己看，不用他截设置页）：
+        电脑、谁占着显存和内存、模型放在哪、试过的设置和速度、真实聊天一句多久、找到的模型。
+        不带文件路径（只要文件名）、不带运行记录。返回 (数据, 判断“变了没有”的摘要)。"""
+        i = self.info()
+        from pathlib import PureWindowsPath
+        name = lambda p: PureWindowsPath(str(p)).name if p else ""       # noqa: E731 — Windows 路径的反斜杠也认
+        model = dict(i.get("model") or {})
+        model["path"] = name(model.get("path"))
+        g = i.get("gpu_mem") or {}
+        gpu = {"others": [{"name": o.get("name"), "gb": o.get("gb"), "ours": bool(o.get("ours"))}
+                          for o in (g.get("others") or [])][:8],
+               "own_gb": (g.get("own") or {}).get("gb"),
+               "ram_top": [{"name": o.get("name"), "gb": o.get("gb")} for o in (g.get("ram_top") or [])][:8]}
+        models = [{k: m.get(k) for k in ("name", "gb", "quant", "total", "active", "mtp", "measured", "turn", "speed",
+                                         "verdict", "why", "ability", "using")} for m in (i.get("models") or [])][:15]
+        engine = i.get("engine") or ""
+        data = {"enabled": bool(i["conf"].get("enabled")), "status": i.get("status"), "error": i.get("error") or "",
+                "note": i.get("note") or "", "hardware": i.get("hardware") or {}, "ram_free": i.get("ram_free"),
+                "vram": i.get("vram"), "vulkan": [{k: d.get(k) for k in ("name", "driver", "uma", "coopmat", "used")}
+                                                 for d in self.vulkan][:4],
+                "engine": name(engine), "engine_dir": PureWindowsPath(engine).parent.name if engine else "",
+                "engine_build": i.get("engine_build"), "model": model, "vision": i.get("vision"),
+                "has_mtp": i.get("has_mtp"), "profile": i.get("profile_name"), "lean": i.get("lean"),
+                "placement": i.get("placement"), "gpu": gpu, "speed": self.speed_now() if self.model else None,
+                "chat_turns": i.get("chat_turns"), "wait_ok": i.get("wait_ok"), "too_slow": i.get("too_slow"),
+                "lag": i.get("lag"), "under": i.get("under"), "tuned": i.get("tuned"), "tuning": i.get("tuning"),
+                "results": [{k: r.get(k) for k in ("name", "read", "write", "turn", "gpu_gb", "cpu_gb")}
+                            for r in (i.get("results") or [])][:12],
+                "checkup": i.get("checkup"), "baseline": self._state.get("baseline") or None,
+                "glitches": i.get("glitches"), "idle_why": i.get("idle_why") or "", "models": models,
+                "args": [a if not re.search(r"[\\/]", str(a)) else name(a) for a in (i.get("args") or [])]}
+        p = data["placement"] or {}
+        key = json.dumps([data["enabled"], data["status"], data["error"], model.get("path"), data["profile"],
+                          round(float(p.get("gpu_gb") or 0)), round(float(p.get("cpu_gb") or 0)), data["tuned"],
+                          len(data["results"]), len(models), round(float(data["ram_free"] or 0) / 2)], ensure_ascii=False)
+        return data, key
+
     def info(self) -> dict:
         c = self.conf()
         engine = self.engine_path()
