@@ -324,8 +324,20 @@ def speakable(text: str) -> str:
 _TAGS = re.compile(r"<\|[^|>]*\|>")   # SenseVoice 偶尔带的 <|zh|><|NEUTRAL|> 之类的标记
 
 
+# 识别把杂音认成的“话”：只有标点（“.”“。”），或者只是英文的哼声（“Mm.”“Hm.”“Uh”）。
+# 云端记录（11-23～12-02）：这样的“话”有 10 次被当成他说了一句（“.” 8 次、“Hm.”“Mm.” 各一次），她每次回一句“嗯，我在”。
+# 中文的“嗯”“好”“对”不算杂音：她问“要我接着做吗”，他回一个“嗯”就是同意。
+_NOISE = re.compile(r"(?:m+|h+m+|u+h+|u+m+|e+r+|a+h+)", re.I)
+_NOT_WORDS = re.compile(r"[\s\W_]+", re.U)
+
+
 def clean_transcript(text: str) -> str:
-    return _TAGS.sub("", text or "").strip()
+    """识别结果去掉标记；只是杂音（见 _NOISE）的返回空——跟没听到话一样处理，不算他说了一句。"""
+    t = _TAGS.sub("", text or "").strip()
+    words = _NOT_WORDS.sub("", t)
+    if not words or _NOISE.fullmatch(words):
+        return ""
+    return t
 
 
 # ---------------------------------------------------------------- 语音识别

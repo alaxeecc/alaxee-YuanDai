@@ -1428,8 +1428,6 @@ body.mode-her .voice-heard { color: #fff; }
 .need-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* 喊名字叫醒她：没叫醒时听成了什么、他记下的叫法 */
-.wake-heard { display: grid; gap: 6px; margin: 6px 0 10px; }
-.wake-row { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* 本机大脑没开：只留标题、开关和状态 */
 #brain-card.off > :not(h3):not(.brain-main-switch):not(.brain-status) { display: none !important; }

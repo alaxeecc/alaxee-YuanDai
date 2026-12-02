@@ -3261,56 +3261,20 @@ function wakeWanted() {
   return !!(voiceInfo && voiceInfo.settings && voiceInfo.settings.wake && !voiceInfo.wake_why) && !voice.on;
 }
 
+let wakePrepTimer = 0;
 function updateWakeHint() {
   const h = $("#v-wake-hint");
   if (!h || !voiceInfo) return;
   const why = voiceInfo.wake_why;
   h.textContent = !$("#v-wake").checked ? "" : why ? "现在还听不了：" + why + "。" :
     wake.on ? (wake.ctx && wake.ctx.state === "running" ? "正在听，叫她的名字试试。" : "点一下页面任意地方后开始听（浏览器要求先有一次点击）。") : "";
-}
-
-// 叫不醒时识别听成了什么（服务器内存里最近几条，不存盘）：他点“这是在叫她”，以后写成这样也算叫她
-let wakeHeardTimer = 0;
-function wakeHeardSoon() { clearTimeout(wakeHeardTimer); wakeHeardTimer = setTimeout(loadWakeHeard, 400); }
-async function loadWakeHeard() {
-  const box = $("#v-wake-heard");
-  if (!box) return;
-  if (!$("#v-wake").checked) { box.hidden = true; return; }
-  let r;
-  try { r = await api("/api/voice/wake/heard"); } catch (_) { return; }
-  box.replaceChildren();
-  const heard = r.heard || [], aliases = r.aliases || [];
-  if (heard.length) {
-    box.append(el("div", "hint", "叫了她没反应？她刚才把这些短话听成了（只在这次开着时记着）——是在叫她就点一下，以后听成这样也会醒："));
-    const row = el("div", "wake-row");
-    for (const h of heard) {
-      const b = el("button", "ghost small", `“${h.text}” 这是在叫她`);
-      b.type = "button";
-      b.addEventListener("click", () => wakeAlias(h.text, false, b));
-      row.append(b);
-    }
-    box.append(row);
-  }
-  if (aliases.length) {
-    box.append(el("div", "hint", "你记下的叫法（点 × 拿掉）："));
-    const row = el("div", "wake-row");
-    for (const a of aliases) {
-      const b = el("button", "ghost small", `${a} ×`);
-      b.type = "button";
-      b.addEventListener("click", () => wakeAlias(a, true, b));
-      row.append(b);
-    }
-    box.append(row);
-  }
-  box.hidden = !heard.length && !aliases.length;
-}
-async function wakeAlias(text, remove, btn) {
-  btn.disabled = true;
-  try {
-    await api("/api/voice/wake/alias", { text, remove });
-    toast(remove ? `好了：“${text}”不再算叫她。` : `好了：以后听成“${text}”也会叫醒她。`);
-  } catch (e) { toast(e.message, true); }
-  loadWakeHeard();
+  // 听名字的小模型在下载：隔一会儿再看，下好了就开始听
+  clearTimeout(wakePrepTimer);
+  if ($("#v-wake").checked && why && voiceInfo.wake_preparing) wakePrepTimer = setTimeout(async () => {
+    try { voiceInfo = await api("/api/voice"); } catch (_) { /* 下次再看 */ }
+    updateWakeHint();
+    syncWake();
+  }, 1500);
 }
 
 async function wakeUnlock() {
@@ -3396,7 +3360,6 @@ async function wakeSend(frames) {
     const got = r.ok ? await r.json() : null;
     if (got && got.off) { voiceInfo = await api("/api/voice"); syncWake(); return; }
     if (got && got.wake && wake.on && !voice.on) startVoice(got.rest || "");
-    else if (got && !got.busy) wakeHeardSoon();       // 没叫醒：设置里更新“听成了什么”
   } catch (_) { /* 网络抖一下：这段不认了 */ }
   finally { wake.sending = false; }
 }
@@ -3444,7 +3407,6 @@ function renderVoiceForm() {
   $("#v-autoplay").checked = s.autoplay !== false;
   $("#v-wake").checked = !!s.wake;
   updateWakeHint();
-  loadWakeHeard();
   const nr = $("#v-note-result");
   if (!nr.dataset.busy) { nr.textContent = info.note_why ? "现在发不了语音条：" + info.note_why : ""; nr.className = "test-result " + (info.note_why ? "neg" : ""); }
   if (info.design_example) $("#vd-desc").placeholder = "例如：" + info.design_example;
@@ -3768,7 +3730,6 @@ $("#v-wake").addEventListener("change", async () => {
   if (on) await wakeUnlock();                       // 这次点击就是用户手势：声音处理可以马上开始
   await saveChatVoice(on ? "好了：叫她的名字就能叫醒她。" : "好了：不再听名字了。");
   syncWake();
-  loadWakeHeard();
 });
 $("#v-quality").addEventListener("change", () => {
   updateQualityHint();

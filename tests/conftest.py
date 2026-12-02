@@ -45,6 +45,21 @@ def _fake_prepare(data_dir, *a, **k):
 
 local_stt.prepare = _fake_prepare
 
+# 喊名字叫醒她：听名字的小模型（约 5 MB）测试里也不真下（要测的地方用 wake.real_prepare）
+from yuandai import wake as _wake  # noqa: E402
+
+WAKE_PREPARED: list = []
+if not hasattr(_wake, "real_prepare"):
+    _wake.real_prepare = _wake.prepare
+
+
+def _fake_wake_prepare(data_dir, *a, **k):
+    WAKE_PREPARED.append(str(data_dir))
+    return _wake.job()
+
+
+_wake.prepare = _fake_wake_prepare
+
 
 # 本机朗读：测试里不真下 5 GB 的模型、不开朗读引擎（要测的地方自己调 LocalTTS.real_prepare 并给假的）
 from yuandai import local_tts  # noqa: E402

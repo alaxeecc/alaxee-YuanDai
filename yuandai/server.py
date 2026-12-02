@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import asyncio
-import collections
 import contextlib
 import dataclasses
 import hashlib
@@ -2258,11 +2257,6 @@ class VoiceIn(BaseModel):
     tts_quality: str = ""  # 空 = 不改（本机朗读念得多细：快 / 细 / 最细）
 
 
-class WakeAliasIn(BaseModel):
-    text: str
-    remove: bool = False
-
-
 class VoiceDesignIn(BaseModel):
     desc: str             # 他写的：想要什么样的声音
     name: str = ""
@@ -3310,7 +3304,12 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         info = vc.public_info(_voice_settings(), st.env_values(), _mask, _local_stt(), st.tts)
         info["active"] = bool(getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map)
         info["design"] = dict(design_job)
+        from . import wake
+        if (info["settings"].get("wake") and vc.installed()["installed"] and wake.available()
+                and not wake.ready(st.settings.data_dir) and not wake.job().get("running") and not wake.job().get("error")):
+            _prepare_wake()               # 以前就开着喊名字（老版本用识别认名字）：更新后自动把听名字的小模型下好
         info["wake_why"] = _wake_why()
+        info["wake_preparing"] = bool(wake.job().get("running"))
         return info
 
     @app.get("/api/voice")
@@ -3318,13 +3317,23 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return {**_voice_info(), "note_why": st.voice_note_why()}
 
     def _wake_why() -> str:
-        """喊名字叫醒她现在为什么不能用（空 = 能用）。只用本机识别：一直开着的麦克风不往云端传声音。"""
-        from . import local_stt
+        """喊名字叫醒她现在为什么不能用（空 = 能用）。认名字只在这台电脑上（wake.py），一直开着的麦克风不往外传声音。"""
+        from . import wake
         if not vc.installed()["installed"]:
             return "语音组件还没装好"
-        if not local_stt.ready(st.settings.data_dir):
-            return "要用本机语音识别听名字（声音不出这台电脑），它还没准备好：在上面“语音识别”里选“本机识别”，等它下载好"
+        if not wake.available():
+            return "本机语音组件（sherpa-onnx）还没装好：在上面“语音识别”里点“准备本机识别”"
+        if not wake.ready(st.settings.data_dir):
+            j = wake.job()
+            if j.get("running"):
+                return j.get("progress") or "正在下载听名字用的小模型…"
+            return (j.get("error") + "。" if j.get("error") else "") + f"听名字要先下一个小模型（约 {wake.SIZE_MB} MB），打开开关就开始下"
         return ""
+
+    def _prepare_wake() -> dict:
+        from . import wake
+        prep = getattr(st, "wake_prepare", None) or wake.prepare        # 测试换成假的（不真下载）
+        return prep(st.settings.data_dir)
 
     # ---------- 朗读放在服务器上（tts_remote.py）：甲骨文永久免费服务器之类，本机不开 VoxCPM2 ----------
     def _remote_tts():
@@ -3408,64 +3417,49 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return t.remote_public()
 
     wake_lock = threading.Lock()
-    # 没叫醒的短话识别成了什么（只在内存里，最近几条、重启就没了）：他说“停云”叫不醒时，在设置里看得到识别写成了什么，
-    # 点“这是在叫她”记下来（12-02 他说停云、云宝很难叫醒）
-    wake_heard: collections.deque = collections.deque(maxlen=8)
 
     @app.post("/api/voice/wake")
     async def voice_wake(request: Request):
-        """网页听到的一小段人声（16 kHz、16 位单声道 PCM，不到 6 秒）：是不是在叫她。
-        认出的字不写盘：没叫醒的 2–6 个字的短话在内存里留最近 8 条（wake_heard），给他在设置里看“听成了什么”。"""
-        from . import local_stt
-        from .wake import MAX_BYTES, MIN_BYTES, find_name
+        """网页听到的一小段人声（16 kHz、16 位单声道 PCM，0.3～6 秒）：是不是在叫她（wake.spot，直接从声音认名字）。
+        叫醒了：名字后面还有话、本机识别也准备好了，就把后面那段转成字（rest），当成通话里的第一句。声音和字都不写盘。"""
+        from . import local_stt, wake
         pcm = await request.body()
         if not _voice_settings().wake or _wake_why():
             return {"wake": False, "off": True}
         if getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map:
             return {"wake": False}                     # 已经在通话了
-        if not (MIN_BYTES <= len(pcm) <= MAX_BYTES):
+        if not (wake.MIN_BYTES <= len(pcm) <= wake.MAX_BYTES):
             return {"wake": False}
         if not wake_lock.acquire(blocking=False):
             return {"wake": False, "busy": True}       # 上一段还没认完：这段不认了（只是叫名字，丢一段没关系）
+        data_dir = st.settings.data_dir
+        factory = getattr(st, "wake_factory", None)    # 测试换成假的关键词模型
 
-        def hear() -> str:
+        def hear() -> dict | None:
             try:
-                return local_stt.transcribe_pcm(st.settings.data_dir, pcm)
+                got = wake.spot(data_dir, pcm, factory=factory)
+                if got is None:
+                    return None
+                rest = ""
+                tail = wake.rest_pcm(pcm, got["end"])
+                if tail and local_stt.available() and local_stt.ready(data_dir):
+                    try:
+                        from .voice_pipeline import clean_transcript
+                        rest = clean_transcript(local_stt.transcribe_pcm(data_dir, tail))
+                    except Exception:  # noqa: BLE001 — 后面的话没认出来：只叫醒她，他再说一遍
+                        rest = ""
+                return {"name": got["name"], "rest": rest}
             finally:
                 wake_lock.release()
         try:
-            text = await asyncio.to_thread(hear)
+            got = await asyncio.to_thread(hear)
         except Exception:  # noqa: BLE001 — 认不出来就当没叫
+            diag.report_exc("喊名字叫醒", echo=False)
             return {"wake": False}
-        got = find_name(text, _voice_settings().wake_aliases)
         if not got:
-            from .wake import plain_text
-            heard = plain_text(text)
-            if 2 <= len(heard) <= 6:                   # 像是在叫名字的短话（长的是在说别的事，不留）
-                wake_heard.append({"t": round(time.time(), 1), "text": heard})
-        return {"wake": True, **got} if got else {"wake": False}
-
-    @app.get("/api/voice/wake/heard")
-    def voice_wake_heard():
-        """没叫醒的短话识别成了什么（最近的在前）和他记下的叫法。"""
-        known = set(_voice_settings().wake_aliases)
-        items = [x for x in reversed(wake_heard) if x["text"] not in known]
-        return {"heard": list({x["text"]: x for x in items}.values()), "aliases": _voice_settings().wake_aliases}
-
-    @app.post("/api/voice/wake/alias")
-    def voice_wake_alias(body: WakeAliasIn):
-        """他点了“这是在叫她”（或者拿掉一个记下的叫法）：以后识别写成这样也算叫她。"""
-        from .wake import ALIASES_MAX, clean_alias, find_name
-        a = clean_alias(body.text)
-        if not a:
-            raise HTTPException(400, "要 2 到 6 个字")
-        s = _voice_settings()
-        if body.remove:
-            s.wake_aliases = [x for x in s.wake_aliases if x != a]
-        elif find_name(a) is None and a not in s.wake_aliases:
-            s.wake_aliases = (s.wake_aliases + [a])[-ALIASES_MAX:]
-        _save_voice_settings(s)
-        return {"ok": True, "aliases": s.wake_aliases}
+            return {"wake": False}
+        diag.report("喊名字叫醒", f"叫醒了：{got['name']}", kind="wake")   # 开发者从云端看叫醒次数（误叫多了调门槛）
+        return {"wake": True, **got}
 
     @app.post("/api/voice/note-test")
     def voice_note_test():
@@ -3518,7 +3512,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         s.chat_voice = body.chat_voice if body.chat_voice in vc.CHAT_VOICES else old.chat_voice
         s.autoplay = old.autoplay if body.autoplay is None else bool(body.autoplay)
         s.wake = old.wake if body.wake is None else bool(body.wake)
-        s.wake_aliases = old.wake_aliases
         s.tts_quality = body.tts_quality if body.tts_quality in vc.lt.QUALITIES else old.tts_quality
         if s.stt not in {p["id"] for p in vc.STT_PROVIDERS}:
             raise HTTPException(400, f"不认识的语音识别服务：{s.stt}")
@@ -3535,6 +3528,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         _save_voice_settings(s)
         if s.stt == "local" and vc.installed()["installed"]:
             _prepare_local_stt()          # 选了本机识别：模型还没下就开始在后台下（约 240 MB）
+        if s.wake and vc.installed()["installed"]:
+            _prepare_wake()               # 打开了喊名字：听名字的小模型还没下就开始下（约 5 MB）
         if s.tts == "local" and vc.installed()["installed"] and _local_tts_missing():
             _prepare_local_tts()          # 选了本机朗读：模型还没下就开始在后台下（约 5 GB）
         return {"ok": True, "voice": _voice_info()}
