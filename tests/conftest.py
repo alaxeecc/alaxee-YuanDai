@@ -7,6 +7,9 @@ from pathlib import Path
 
 # 测试绝不碰他真的数据（Windows 上默认在 %LOCALAPPDATA%\YuanDai\data，见 paths.py）：放到临时文件夹，也不搬家
 os.environ["YUANDAI_HOME"] = tempfile.mkdtemp(prefix="yuandai-test-home-")
+# 备份（keepsafe.py）也一样：不然空的临时 data 会把 %LOCALAPPDATA%\YuanDai\backup 里他真正的设置、
+# 聊天记录和 .env 拷进测试目录（2026-12-03 实测发生过）
+os.environ["YUANDAI_BACKUP_DIR"] = tempfile.mkdtemp(prefix="yuandai-test-backup-")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

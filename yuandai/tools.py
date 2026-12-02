@@ -1107,11 +1107,13 @@ def _not_found_hint(body: str, old: str, path: str) -> str:
 
 
 def _display_path(f: Path, root: Path) -> str:
-    """搜索结果里显示的路径：工作目录内显示相对路径，否则显示绝对路径。"""
+    """搜索结果里显示的路径：工作目录内显示相对路径，否则显示绝对路径。
+
+    统一用 /：她在 Windows 上看到的路径和 Linux 上一样，复制去 read_file 也不会因为反斜杠被当成转义。"""
     try:
-        return str(f.resolve().relative_to(root))
+        return f.resolve().relative_to(root).as_posix()
     except ValueError:
-        return str(f)
+        return f.as_posix()
 
 
 def _clean(fragment: str) -> str:

@@ -23,6 +23,25 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def find_browser() -> str | None:
+    """自检用的浏览器：优先 CHROME_PATH；否则找本机 Edge/Chrome。
+    @sparticuz/chromium 解出来的是 Linux ELF，Windows 上不能用（2026-12-03 实测）。
+    """
+    if os.environ.get("CHROME_PATH"):
+        return os.environ["CHROME_PATH"]
+    if os.name == "nt":
+        bases = [os.environ.get("ProgramFiles(x86)"), os.environ.get("PROGRAMFILES"), os.environ.get("LOCALAPPDATA")]
+        rels = [("Microsoft", "Edge", "Application", "msedge.exe"), ("Google", "Chrome", "Application", "chrome.exe")]
+        for rel in rels:
+            for base in bases:
+                if base:
+                    p = os.path.join(base, *rel)
+                    if os.path.isfile(p):
+                        return p
+    return None
 
 
 def free_port() -> int:
@@ -71,7 +90,7 @@ def start_pi_shim():
         print("（没装 memory/supabase 的依赖，云端记忆只检查界面；装法：cd memory/supabase && npm ci --ignore-scripts）")
         return None
     p = subprocess.Popen(["node", "shim.mjs"], cwd=shim_dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                         env={k: v for k, v in os.environ.items() if not k.startswith("PG")})
+                         env={k: v for k, v in os.environ.items() if not k.startswith("PG")}, creationflags=NO_WINDOW)
     line = p.stdout.readline().strip()
     return (p, line) if line.startswith("{") else None
 
@@ -113,28 +132,45 @@ def main() -> int:
         "evidence": "", "source": "self", "key": "", "status": "proposed", "attempts": 1, "files": ["calc.py", "tests/test_calc.py"],
         "lines": 6, "answer": "原因：加法写成了减法\n改了什么：改回加法\n怎么验证的：加了测试",
         "tests": "全部测试：2 passed in 0.01s"}], ensure_ascii=False), encoding="utf-8")
-    try:
-        (app / ".venv").symlink_to(ROOT / ".venv", target_is_directory=True)
-    except OSError:
-        print("无法创建 .venv 链接（Windows 上需要开发者模式）")
-        return 2
+    if os.name == "nt":
+        try:
+            # Windows 上目录符号链接要开发者模式/管理员权限；junction 不需要，临时测试目录够用
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(app / ".venv"), str(ROOT / ".venv")],
+                           check=True, capture_output=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.CalledProcessError):
+            print("无法创建 .venv 链接（Windows 的目录 junction 也没成功）")
+            return 2
+    else:
+        try:
+            (app / ".venv").symlink_to(ROOT / ".venv", target_is_directory=True)
+        except OSError:
+            print("无法创建 .venv 链接")
+            return 2
 
     model_port, ui_port = free_port(), free_port()
     env = {k: v for k, v in os.environ.items() if not k.startswith("YUANDAI_")}
     # 备份放临时目录：不然 keepsafe 会把这台电脑上别的远黛的备份（设置、代理……）“找回”到这份全新的程序里，
     # 后面一串检查跟着失败（2026-12-04 发现：保存设置后模型没换上、对话没有回答，都是这个原因）
+    # Windows 的远黛默认把数据放在 %LOCALAPPDATA%\YuanDai\data，界面自检必须把自己关在临时 app 目录里，
+    # 不然读到的是开发者真数据（507 条记忆、真 MCP），几十步都跟着错（2026-12-03 实测）
+    env["YUANDAI_HOME"] = str(app)
     env["YUANDAI_BACKUP_DIR"] = str(tmp / "backup")
     env["YUANDAI_LOCAL_QUIET"] = "10"   # 假模型在本机：别让她等 3 分钟才去想自己的事（“她的房间”那步只等 60 秒）
     procs = []
     try:
         oauth_port = free_port()      # 要网页登录的假平台（她自己接平台 → 去登录 → 跳回远黛）
-        procs.append(subprocess.Popen([sys.executable, str(ROOT / "tests" / "fixtures" / "mcp_oauth_server.py"), str(oauth_port)]))
-        procs.append(subprocess.Popen([sys.executable, str(HERE / "fake_model.py"), str(model_port)],
-                                      env={**os.environ, "OAUTH_MCP_URL": f"http://127.0.0.1:{oauth_port}/mcp"}))
+        # 测试用的 MCP / 假模型也是远黛的依赖：用同一个 .venv，别依赖开发者全局 Python
+        py = str(venv_py)
+        procs.append(subprocess.Popen([py, str(ROOT / "tests" / "fixtures" / "mcp_oauth_server.py"), str(oauth_port)],
+                                      creationflags=NO_WINDOW))
+        procs.append(subprocess.Popen([py, str(HERE / "fake_model.py"), str(model_port)],
+                                      env={**os.environ, "OAUTH_MCP_URL": f"http://127.0.0.1:{oauth_port}/mcp"},
+                                      creationflags=NO_WINDOW))
         log = open(tmp / "yuandai.log", "w", encoding="utf-8")
-        procs.append(subprocess.Popen([sys.executable, "launch.py", "--no-browser", "--port", str(ui_port)],
+        procs.append(subprocess.Popen([py, "launch.py", "--no-browser", "--port", str(ui_port)],
                                       cwd=app, env=env, stdout=log, stderr=subprocess.STDOUT,
-                                      start_new_session=os.name != "nt"))
+                                      start_new_session=os.name != "nt", creationflags=NO_WINDOW))
         if not wait_http(f"http://127.0.0.1:{ui_port}/api/ping") or not wait_http(
                 f"http://127.0.0.1:{model_port}/v1/models"):
             print("远黛或假模型服务没有启动，日志：", tmp / "yuandai.log")
@@ -144,6 +180,7 @@ def main() -> int:
         if shim:
             procs.append(shim[0])
         node_env = {**os.environ,
+                    "CHROME_PATH": find_browser() or "",
                     "VOICE_WAV": str(voice_wav or ""),
                     "BASE": f"http://127.0.0.1:{ui_port}",
                     "MODEL_BASE": f"http://127.0.0.1:{model_port}/v1",
@@ -152,7 +189,7 @@ def main() -> int:
                     "DEMO_MCP": str(ROOT / "tests" / "fixtures" / "mcp_demo_server.py"),
                     "SHOTS": str(tmp / "shots"),
                     "PI_SHIM": shim[1] if shim else ""}
-        code = subprocess.call(["node", str(HERE / "ui_check.mjs")], env=node_env, cwd=HERE)
+        code = subprocess.call(["node", str(HERE / "ui_check.mjs")], env=node_env, cwd=HERE, creationflags=NO_WINDOW)
         print(f"截图：{tmp / 'shots'}    远黛日志：{tmp / 'yuandai.log'}")
         return code
     finally:
@@ -166,7 +203,8 @@ def main() -> int:
                 except (ProcessLookupError, PermissionError):
                     p.terminate()
             else:
-                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True,
+                               creationflags=NO_WINDOW)
         for p in procs:
             try:
                 p.wait(timeout=10)

@@ -114,7 +114,9 @@ def _find_skill_dirs(root: Path, limit: int = 200) -> list[Path]:
     if (root / "SKILL.md").is_file():
         return [root]
     out = []
-    for md in sorted(root.rglob("SKILL.md")):
+    # 按层级从浅到深：Windows 上路径比较不分大小写，直接排序会让 nested/SKILL.md 排在
+    # SKILL.md 前面，下面的“嵌套在别的 Skill 里”就查不出来，会多装一个 nested。
+    for md in sorted(root.rglob("SKILL.md"), key=lambda p: (len(p.relative_to(root).parts), str(p).casefold())):
         rel = md.relative_to(root)
         if len(rel.parts) > 6 or any(p.startswith(".") for p in rel.parts[:-1]):
             continue

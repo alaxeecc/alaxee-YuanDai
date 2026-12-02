@@ -9,6 +9,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 WIN = ROOT / "packaging" / "windows"
 
@@ -43,6 +45,10 @@ def test_release_check_rebuilds_when_packed_files_change():
 
 def run_check(tmp_path, last_body: str, changed: str, force: str = "") -> dict:
     """用假的 gh 跑 should_build.sh：main 最新是 bbbb，上一个 Release 的说明是 last_body，中间改了 changed。"""
+    import shutil
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("这台电脑上没有 bash（Windows 默认没有）：发布仓库的脚本只能在 Linux/CI 上验")
     import os
     fake = tmp_path / "bin"
     fake.mkdir(exist_ok=True)
@@ -56,9 +62,9 @@ def run_check(tmp_path, last_body: str, changed: str, force: str = "") -> dict:
     (fake / "gh").chmod(0o755)
     out = tmp_path / "out.txt"
     out.write_text("", encoding="utf-8")
-    env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(out), "SOURCE_TOKEN": "x",
-           "GH_TOKEN": "y", "RELEASE_REPO": "a/b", "FORCE": force}
-    subprocess.run(["bash", str(SHOULD)], env=env, check=True, capture_output=True)
+    env = {**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "GITHUB_OUTPUT": str(out),
+           "SOURCE_TOKEN": "x", "GH_TOKEN": "y", "RELEASE_REPO": "a/b", "FORCE": force}
+    subprocess.run([bash, str(SHOULD)], env=env, check=True, capture_output=True)
     return dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").split())
 
 

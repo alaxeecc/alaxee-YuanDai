@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import shutil
 import ssl
 import subprocess
 import threading
@@ -71,7 +72,8 @@ def test_secret_script_and_host_cleaning():
     assert m["repo"] == tts_remote.REPO
     assert "--api-key-file" in script and "--ssl-cert-file" in script and "llama-b12894" not in script.split("TAG=")[0]
     assert re.search(r"releases/download/\$TAG/llama-\$TAG-bin-ubuntu-\$ARCH\.tar\.gz", script)
-    assert subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True).returncode == 0   # 语法对
+    if shutil.which("bash"):                                    # Windows 上一般没有 bash：只在有的时候查语法
+        assert subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True).returncode == 0
     assert tts_remote.clean_host(" https://140.238.1.2:8443/ ") == "140.238.1.2"
     assert tts_remote.clean_host("ubuntu@140.238.1.2") == "140.238.1.2"
     assert tts_remote.clean_host("我的服务器") == ""
