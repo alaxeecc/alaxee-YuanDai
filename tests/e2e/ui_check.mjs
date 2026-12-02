@@ -932,29 +932,24 @@ async function run(viewport, label, full) {
       }
     });
 
-    await step("设置：按任务分工、花费两页拿掉了；以前设好的复杂任务模型照样会用", async () => {
-      // 12-04 他说这两页没用（花费按公开价估的不准，账单去服务商后台看）：页面拿掉，设置和自动换模型照旧
+    await step("设置：按任务分工、花费两页拿掉了；看不到的设置不生效，多步骤任务也不换成别的模型", async () => {
+      // 12-04 两页拿掉；12-02 他：“选项都没了，怎么可能还要保存我的设置，难道要偷偷扣我的钱”——没有界面的写入口一起拿掉
       await nav("settings");
       expect(!(await page.$('.set-tab[data-tab="routing"]')) && !(await page.$('.set-tab[data-tab="cost"]')), "按任务分工 / 花费页还在");
       expect(!(await text("#model-status")).includes("$") && !(await text("#today-mini")).includes("花了"), "还在显示估算的花费");
-      const post = (u, b) => page.evaluate(async (u, b) => (await fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) })).ok, u, b);
-      const st = await page.evaluate(async () => (await fetch("/api/state")).json());
-      const cid = st.providers.map((p) => p.id).find((v) => v.startsWith("c-"));
-      expect(cid, "没有已添加的自定义接口");
-      expect(await post("/api/routing", { strong: { provider: cid, model: "gpt-4o" } }), "复杂任务模型没存上");
-      expect(await post("/api/usage/settings", { escalate: "plan" }), "“一开始要分几步就换”没存上");
+      const post = (u, b) => page.evaluate(async (u, b) => (await fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) })).status, u, b);
+      for (const u of ["/api/routing", "/api/usage/settings", "/api/free_check/apply", "/api/brain/use"]) {
+        expect([404, 405].includes(await post(u, {})), `没有界面的 ${u} 还能改设置`);
+      }
       await nav("chat");
+      const done = async () => (await page.$$eval(".msg.assistant", (xs) => xs.filter((e) => e.textContent.includes("分步任务完成")).length));
+      const before = await done();
       await page.type("#input", "分步任务：看看 hello.txt");
       await page.click("#send");
       // #118 起办完事的短回答会录成语音条，文字在“转文字”里：看整条消息
-      await waitFor(async () => (await page.$$eval(".msg.assistant", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("gpt-4o 做的")), 15000, "多步骤任务没有换成复杂任务的模型");
+      await waitFor(async () => (await done()) > before, 15000, "多步骤任务没有做完");
       const last = await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText);
-      expect(last.includes("换成 gpt-4o"), "对话里没有显示换了模型：" + last.slice(0, 200));
-      await page.type("#input", "你好远黛");
-      await page.click("#send");
-      await waitFor(async () => (await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].textContent)).includes("收到：你好远黛"), 10000, "简单聊天没回答");
-      expect(!(await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText)).includes("换成"), "简单聊天不该换模型");
-      expect(await post("/api/routing", {}), "取消复杂任务模型没存上");
+      expect(!last.includes("换成"), "多步骤任务又换了模型：" + last.slice(0, 200));
     });
   } else {
     // 其他窗口大小：已配置好，逐页查看

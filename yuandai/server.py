@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import httpx
+import yaml
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -380,6 +381,13 @@ class AppState:
     def reload(self) -> None:
         local = cfg.read_local_settings(self.local_path)
         if migrate_legacy_custom(local):   # 旧版的单个“自定义接口”转成列表里的一项，Key 不变
+            cfg.write_local_settings(local, self.local_path)
+        removed = cfg.drop_hidden(local)   # 页面已经拿掉的设置（复杂任务模型、预算……）：从文件里删掉，删前另存一份
+        if removed:
+            with contextlib.suppress(OSError):
+                Path(self.local_path).with_name("hidden_settings_removed.yaml").write_text(
+                    "# 这些设置界面上早就没有了，却还在起作用；2026-12-02 按他的要求删掉。\n"
+                    + yaml.safe_dump(removed, allow_unicode=True, sort_keys=False), encoding="utf-8")
             cfg.write_local_settings(local, self.local_path)
         settings = self.load()
         NET.configure(settings.network.get("mode", "auto"), settings.network.get("proxy", ""))   # 上网（net.py）
@@ -2124,35 +2132,6 @@ class SettingsIn(BaseModel):
     stall_minutes: int | None = Field(None, ge=cfg.STALL_MIN // 60, le=cfg.STALL_MAX // 60)
 
 
-class RouteIn(BaseModel):
-    provider: str = ""          # 空或 "off" = 不单独设置，用日常对话的模型
-    model: str = ""
-    api_key: str = ""           # 留空表示沿用已保存的 Key
-
-
-class RoutingIn(BaseModel):
-    strong: RouteIn = RouteIn()
-    background: RouteIn = RouteIn()
-    spare: RouteIn = RouteIn()
-    vision: RouteIn = RouteIn()
-    verifier: str = "strong"
-
-
-class PriceIn(BaseModel):
-    model_config = {"populate_by_name": True}
-    inp: float = Field(0, ge=0, alias="in")
-    cached: float | None = Field(None, ge=0)
-    out: float = Field(0, ge=0)
-
-
-class CostIn(BaseModel):
-    monthly_budget: float = Field(0, ge=0, le=100000)      # 每月预算（美元，估算）；0 = 不限
-    local_yield: bool = True                               # UE 开着时不用本机模型
-    escalate: str = "think"                                # think = 只请复杂任务的模型想、不让它做；plan = 一分步骤就换它做
-    stepback_every: int | None = Field(None, ge=0, le=200)  # 每做多少步工具退一步看一次（stepback.py）；None = 不改
-    prices: dict[str, PriceIn] = {}                        # 你填的价（每百万 token）
-
-
 class ProbeIn(BaseModel):
     provider: str = "custom"
     base_url: str
@@ -2405,10 +2384,6 @@ class BrainIn(BaseModel):
 class NetworkIn(BaseModel):
     mode: str = Field("auto", max_length=10)
     proxy: str = Field("", max_length=300)
-
-
-class BrainUseIn(BaseModel):
-    roles: list[str] = Field(default_factory=lambda: ["main", "strong", "background"])
 
 
 def _remember_recent(local: dict, provider: str, base_url: str, model: str) -> None:
@@ -2841,19 +2816,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         applied = st.apply_settings()
         return {"ok": True, "warnings": warnings, "state": get_state(), "applied": applied}
 
-    def _routing_info() -> dict:
-        s = st.settings
-        routes = s.routes or routing.resolve({}, {}, [])
-        roles = {}
-        for role, name in routing.ROLES.items():
-            r = routes.get(role) or {}
-            roles[role] = {"name": name, "provider": r.get("provider", ""), "model": r.get("model", ""),
-                           "enabled": bool(r.get("enabled")), "problem": r.get("problem", ""),
-                           "provider_name": r.get("name", "")}
-        return {"main": {"model": s.model, "provider": s.provider or guess_provider(s.base_url, st.customs())},
-                "roles": roles, "verifier": routes.get("verifier", "strong")}
-
-    # ----- 花费（usage.py）
     def _usage_info() -> dict:
         s = st.settings
         ledger = st.ledger
@@ -2880,22 +2842,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.get("/api/usage")
     def usage_info():
         return _usage_info()
-
-    @app.post("/api/usage/settings")
-    def usage_save(body: CostIn):
-        """保存 设置 → 花费：预算、UE 开着时本机模型让出显卡、什么时候换复杂任务的模型、你填的价。"""
-        if body.escalate not in ("think", "plan"):
-            raise HTTPException(400, f"不认识的设置：{body.escalate}")
-        local = cfg.read_local_settings(st.local_path)
-        old = local.get("cost") if isinstance(local.get("cost"), dict) else {}
-        prices = {m.strip()[:100]: {"in": p.inp, "out": p.out, **({} if p.cached is None else {"cached": p.cached})}
-                  for m, p in body.prices.items() if m.strip()}
-        local["cost"] = {**old, "monthly_budget": round(body.monthly_budget, 2), "local_yield": body.local_yield,
-                         "escalate": body.escalate, "prices": prices,
-                         **({} if body.stepback_every is None else {"stepback_every": body.stepback_every})}
-        cfg.write_local_settings(local, st.local_path)
-        applied = st.apply_settings()
-        return {"ok": True, "usage": _usage_info(), "applied": applied}
 
     # ----- 免费额度体检（api_health.py）：每个接口最近用得怎么样、为什么失败；挨个试一次；按结果排好后台 / 备用
     def _health_ctx() -> tuple[dict, dict, dict]:
@@ -2992,26 +2938,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             st.free_checking = False
         return _health_info()
 
-    @app.post("/api/free_check/apply")
-    def free_check_apply():
-        """按体检和平时的记录排好“后台的事”和“备用”（日常、复杂任务、看图不动）。"""
-        info = _health_info()
-        arr = info.get("arrange") or {}
-        if not arr.get("background"):
-            raise HTTPException(400, arr.get("why") or "没有找到能稳定用的免费接口")
-        customs = st.customs()
-        local = cfg.read_local_settings(st.local_path)
-        entry = dict(local.get("routing") or {}) if isinstance(local.get("routing"), dict) else {}
-        for role in ("background", "spare"):
-            m = arr.get(role)
-            if m:
-                entry[role] = {"provider": guess_provider(m["base_url"], customs), "model": m["model"]}
-        local["routing"] = entry
-        cfg.write_local_settings(local, st.local_path)
-        applied = st.apply_settings()
-        return {"ok": True, "why": arr.get("why", ""), "routing": _routing_info(), "health": _health_info(),
-                "applied": applied}
-
     @app.get("/api/free_pool")
     def free_pool_info():
         return st.pool_info()
@@ -3028,37 +2954,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if body.refresh:
             st.pool_once(force=True)
         return st.pool_info()
-
-    @app.get("/api/routing")
-    def routing_info():
-        return _routing_info()
-
-    @app.post("/api/routing")
-    def routing_save(body: RoutingIn):
-        """保存“按任务选模型”。Key 存进 .env 里这家服务的变量（和“模型服务”里同一个，填一次就行）。"""
-        if body.verifier not in routing.VERIFIERS:
-            raise HTTPException(400, f"不认识的检查员设置：{body.verifier}")
-        customs = st.customs()
-        entry: dict = {"verifier": body.verifier}
-        for role, name in routing.ROLES.items():
-            r: RouteIn = getattr(body, role)
-            pid = r.provider.strip()
-            if not pid or pid == "off":
-                entry[role] = {"provider": "", "model": ""}
-                continue
-            p = get_provider(pid, customs)
-            if p is None:
-                raise HTTPException(400, f"{name}：不认识的服务 {pid}")
-            if not r.model.strip():
-                raise HTTPException(400, f"{name}：请选择或填写模型名")
-            if r.api_key.strip() and p.get("key_env"):
-                cfg.write_env_value(st.env_path, p["key_env"], r.api_key.strip())
-            entry[role] = {"provider": pid, "model": r.model.strip()}
-        local = cfg.read_local_settings(st.local_path)
-        local["routing"] = entry
-        cfg.write_local_settings(local, st.local_path)
-        applied = st.apply_settings()
-        return {"ok": True, "routing": _routing_info(), "applied": applied}
 
     def _probe_key(body: ProbeIn) -> str:
         if body.api_key.strip():
@@ -3294,9 +3189,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(404, "没有这个自定义接口")
         if st.settings.provider == provider_id:
             raise HTTPException(409, "远黛正在用这个接口，先换到别的服务或模型再删除")
-        for role, name in routing.ROLES.items():
-            if (st.settings.routes.get(role) or {}).get("provider") == provider_id:
-                raise HTTPException(409, f"“按任务选模型”的「{name}」正在用这个接口，先在那里换掉再删除")
         local["custom_providers"] = [{k: c[k] for k in ("id", "name", "base_url", "key_env")}
                                      for c in customs if c["id"] != provider_id]
         local["recent"] = [r for r in (local.get("recent") or []) if isinstance(r, dict) and r.get("provider") != provider_id]
@@ -3319,20 +3211,13 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         info["patience"] = st.patience.info() if st.patience is not None else None
         return info
 
-    def _use_brain(local: dict, roles: list[str]) -> None:
-        """日常 / 复杂任务 / 后台改成本机大脑（备用不动：本机大脑让给 UE 时有它顶上）。"""
+    def _use_brain(local: dict) -> None:
+        """改用本机大脑（她用不了时由“用完了自动换免费模型”接上）。不再另设复杂任务 / 后台的模型：那些没有界面。"""
         p = get_provider("yuandai")
-        if "main" in roles:
-            local["provider"] = "yuandai"
-            local["model"] = {**(local.get("model") or {}), "base_url": st.brain.url, "model": lb.ALIAS,
-                              "api_key_env": p["key_env"]}
-            _remember_recent(local, "yuandai", st.brain.url, lb.ALIAS)
-        routing_ = local.get("routing") if isinstance(local.get("routing"), dict) else {}
-        for role in ("strong", "background"):
-            if role in roles:
-                routing_[role] = {"provider": "yuandai", "model": lb.ALIAS}
-        if routing_:
-            local["routing"] = routing_
+        local["provider"] = "yuandai"
+        local["model"] = {**(local.get("model") or {}), "base_url": st.brain.url, "model": lb.ALIAS,
+                          "api_key_env": p["key_env"]}
+        _remember_recent(local, "yuandai", st.brain.url, lb.ALIAS)
 
     @app.get("/api/brain")
     def brain_get():
@@ -3355,7 +3240,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 raise HTTPException(400, f"不认识的思考设置：{body.thinking}")
             local["thinking"] = body.thinking
         if conf.enabled and not old.enabled:
-            _use_brain(local, ["main", "strong", "background"])
+            _use_brain(local)
         cfg.write_local_settings(local, st.local_path)
         st.apply_settings()
         changed = {k for k, v in conf.dump().items() if old.dump().get(k) != v and k != "enabled"}
@@ -3432,14 +3317,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         """找电脑上已经下好的 GGUF 模型文件（高级里自己指定时用）。"""
         found = lb.scan_ggufs(lb.default_roots([st.brain.root / "models"]))
         return {"found": found}
-
-    @app.post("/api/brain/use")
-    def brain_use(body: BrainUseIn):
-        local = cfg.read_local_settings(st.local_path)
-        _use_brain(local, body.roles)
-        cfg.write_local_settings(local, st.local_path)
-        st.apply_settings()
-        return _brain_info()
 
     @app.post("/api/local/scan")
     def scan_local():
