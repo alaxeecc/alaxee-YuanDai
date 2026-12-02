@@ -157,6 +157,14 @@ def free_note(base_url: str, model: str) -> dict:
             return {"free": "free", "per_day": 0,
                     "note": "硅基流动 9B 以下的小模型免费（限流约每分钟 1000 次、5 万 token），国内直连；能力偏弱，适合后台的小事，陪你聊天不够。"}
         return {"free": "paid", "per_day": 0, "note": "硅基流动的大模型要花钱（新账户送的额度用完就要充值）。"}
+    if "kilo" in host:
+        if m.endswith(":free") or FREE_NAME.search(m):
+            return {"free": "tier", "per_day": 0,
+                    "note": "Kilo Gateway 的免费模型：不用注册、不用 Key，按 IP 限次数（大约每小时 200 次）；国外的服务，可能要开代理。"}
+        return {"free": "paid", "per_day": 0, "note": "Kilo 上不是免费的模型要注册、充值才能用。"}
+    if "nvidia.com" in host:
+        return {"free": "tier", "per_day": 0,
+                "note": "NVIDIA NIM：注册就送免费开发者额度（每分钟约 40 次，以 build.nvidia.com 为准），国内可能要开代理。"}
     if "modelscope" in host:
         return {"free": "tier", "per_day": 0,
                 "note": "魔搭 ModelScope：实名绑定阿里云以后每天有一批免费次数（以魔搭页面为准），国内直连；热门模型常常排队、限流。"}
@@ -173,6 +181,16 @@ def free_note(base_url: str, model: str) -> dict:
     if FREE_NAME.search(m):
         return {"free": "free", "per_day": 0, "note": "名字里带 free：这家标成免费的模型（每天能用多少以那家为准，常常限流、下架得勤）。"}
     return {"free": "", "per_day": 0, "note": ""}
+
+
+def free_of(base_url: str, model: dict) -> str:
+    """模型列表里的一项（server._model_info）免不免费：列表里给了价格的按价格，没给的按 free_note。
+    价格是 0 但那家有每天的次数限制的（OpenRouter 的 :free）算“免费档”。"""
+    note = free_note(base_url, str(model.get("id") or ""))
+    free = {"free": "free", "paid": "paid"}.get(model.get("price", ""), "") or note["free"]
+    if model.get("price") == "free" and note["free"] == "tier":
+        free = "tier"
+    return free
 
 
 FREE_NAME = re.compile(r"(^|[/:_\-.])free([/:_\-.]|$)")

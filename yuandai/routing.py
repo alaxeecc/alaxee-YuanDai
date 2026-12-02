@@ -90,23 +90,33 @@ def _brief(e: Exception) -> str:
     return f"出错 {m.group(1)}" if m else "出错"
 
 
+def _key(label: str, client) -> tuple:
+    st = getattr(client, "settings", None)
+    return (str(getattr(st, "base_url", id(client)) or "").rstrip("/"), getattr(st, "model", label))
+
+
+def _uniq(chain: list[tuple[str, Any]]) -> list[tuple[str, Any]]:
+    seen, uniq = set(), []
+    for label, client in chain:
+        k = _key(label, client)
+        if client is not None and k not in seen:
+            seen.add(k)
+            uniq.append((label, client))
+    return uniq
+
+
 class RoutedLLM:
     """按顺序试几个模型：第一个用不了就换下一个。notice 里记着这次换了什么（界面显示一次后清掉）。
 
     gate（usage.Gate）：每试一个之前问一次能不能用（预算、显卡让给 UE）；kind = main / strong / background。"""
 
-    def __init__(self, chain: list[tuple[str, Any]], gate=None, kind: str = "main"):
+    def __init__(self, chain: list[tuple[str, Any]], gate=None, kind: str = "main", extra=None):
         self.gate, self.kind = gate, kind
-        seen, uniq = set(), []
-        for label, client in chain:
-            key = (getattr(getattr(client, "settings", None), "base_url", id(client)),
-                   getattr(getattr(client, "settings", None), "model", label))
-            if client is not None and key not in seen:
-                seen.add(key)
-                uniq.append((label, client))
-        self.chain = uniq
+        # extra() → 免费模型池里现在能用的（free_pool.py），每次问的时候接在自己选的几个后面
+        self.extra = extra
+        self.chain = _uniq(chain)
         self.notice = ""
-        self.used = uniq[0][0] if uniq else ""
+        self.used = self.chain[0][0] if self.chain else ""
 
     @property
     def label(self) -> str:
@@ -155,8 +165,14 @@ class RoutedLLM:
                 client, messages, tools, relay if on_text is not None else None,
                 on_reasoning=on_reasoning, on_alive=on_alive))
 
-        n = len(self.chain)
-        for i, (label, client) in enumerate(self.chain):
+        chain = self.chain
+        if self.extra is not None:
+            try:
+                chain = _uniq(list(self.chain) + list(self.extra() or []))
+            except Exception:  # noqa: BLE001 — 池子出错不影响自己选的那几个
+                chain = self.chain
+        n = len(chain)
+        for i, (label, client) in enumerate(chain):
             why = self.gate.check(self.kind, client) if self.gate is not None else ""
             if why:
                 blocked.append(f"{label}：{why}")
@@ -201,11 +217,12 @@ class RoutedLLM:
         raise first
 
 
-def build(settings, main_client, client_factory, gate=None) -> dict:
+def build(settings, main_client, client_factory, gate=None, pool=None) -> dict:
     """按设置组装：{"main": 日常（带后备）, "strong": 复杂任务或 None, "background": 后台, "verify": 检查员或 None,
     "vision": 看图或 None}。
 
-    client_factory(settings) → 一个模型客户端（测试里换成假的）。gate：省钱的规矩（usage.Gate），没有就不管。"""
+    client_factory(settings) → 一个模型客户端（测试里换成假的）。gate：省钱的规矩（usage.Gate），没有就不管。
+    pool() → 免费模型池里现在能用的 [(名字, 客户端)]（free_pool.py），接在日常、复杂任务、后台后面；None = 不接。"""
     routes = getattr(settings, "routes", None) or {}
     main_label = settings.model or "日常模型"
     clients = {"main": (main_label, main_client)}
@@ -216,10 +233,11 @@ def build(settings, main_client, client_factory, gate=None) -> dict:
     has = clients.keys()
 
     def chain(order, kind):
-        return RoutedLLM([clients[k] for k in order if k in has], gate=gate, kind=kind)
-    main = chain(("main", "strong", "background", "spare"), "main") if len(has) > 1 or gate is not None else main_client
+        return RoutedLLM([clients[k] for k in order if k in has], gate=gate, kind=kind, extra=pool)
+    main = chain(("main", "strong", "background", "spare"), "main") \
+        if len(has) > 1 or gate is not None or pool is not None else main_client
     strong = chain(("strong", "main", "background", "spare"), "strong") if "strong" in has else None
-    # 没设后台、也没设备用：None（用的地方自己拿日常模型，见 server.background_llm）
+    # 没设后台、也没设备用：None（用的地方自己拿日常模型并接上免费池，见 server.background_llm）
     background = chain(("background", "spare", "main"), "background") if has & {"background", "spare"} else None
     verify = strong if strong is not None and routes.get("verifier", "strong") == "strong" else None
     # 看图：他发的图是要马上回答的事，按日常对话守省钱的规矩
