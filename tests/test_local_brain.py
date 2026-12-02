@@ -639,6 +639,57 @@ def test_a_failed_request_waits_for_the_restart_and_asks_again(env):
     assert b.out_of_memory("again") is False                              # 同一次的错，几十秒内不重复处理
 
 
+OVERFLOW_400 = ('{"error":{"code":400,"message":"request (34234 tokens) exceeds the available context size (32768 tokens), '
+                'try increasing it","type":"exceed_context_size_error"}}')
+
+
+def test_a_project_that_opens_the_browser_gets_a_longer_context_instead_of_failing(env):
+    # 12-02：开了浏览器的 26 个工具，她一次要发 3.4 万个词，上下文只开 32K，一小时 7 件项目失败 6 件
+    b, h, popen = make(env)
+    b.tick()
+    assert b.ctx_floor() == 0 and lb.FIT_CTX == int(popen.calls[-1][popen.calls[-1].index("--fit-ctx") + 1])
+    b.note_timings({"prompt_n": 900, "cache_n": 27000})                  # 平时一句：放得下，不用开长
+    assert b.prompt_max() == 27900 and b.ctx_need() >= b.ctx_floor() and b.ctx_floor() <= lb.FIT_CTX
+    assert b.handle_trouble(b.url, "模型接口返回 400: " + OVERFLOW_400) is True and b.status == lb.READY
+    fit = int(popen.calls[-1][popen.calls[-1].index("--fit-ctx") + 1])
+    assert fit > 34234 and fit % 4096 == 0 and fit <= lb.CTX_MAX
+    assert b.prompt_max() == 34234
+    assert b.handle_trouble(b.url, OVERFLOW_400) is False                 # 同一次的错，几十秒内不再重开
+    b.stop()
+    b.start()                                                             # 记住了：下次开也这么长
+    assert int(popen.calls[-1][popen.calls[-1].index("--fit-ctx") + 1]) == fit
+    assert b.snapshot()[0]["prompt_max"] == 34234
+    b._state["prompt_max"]["at"] -= lb.PROMPT_KEEP + 1                     # 一周没再发这么长：回到默认
+    assert b.ctx_floor() == 0
+
+
+def test_a_context_he_set_himself_is_left_alone(env):
+    b, h, popen = make(env)
+    b.tick()
+    b.conf = lambda: lb.BrainConf(ctx=16384)
+    assert b.handle_trouble(b.url, OVERFLOW_400) is False and b.prompt_max() == 34234
+
+
+def test_models_ask_the_brain_to_grow_its_context_before_cutting_anything(monkeypatch):
+    from yuandai import models as m
+    sent = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        sent.append(len(body["messages"]))
+        if len(sent) == 1:
+            return httpx.Response(400, text=OVERFLOW_400)
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "好"}}]})
+    grew = []
+    monkeypatch.setattr(m, "local_trouble", lambda url, text: grew.append(text) or True)
+    s = Settings(base_url="http://127.0.0.1:8091/v1", model="yuandai-brain", api_key="x")
+    c = OpenAICompatibleClient(s, transport=httpx.MockTransport(handler))
+    msgs = [{"role": "system", "content": "人设"}, {"role": "user", "content": "早"}, {"role": "assistant", "content": "早呀"},
+            {"role": "user", "content": "去看看价格"}]
+    assert c.chat(msgs)["content"] == "好"
+    assert sent == [4, 4] and len(grew) == 1                              # 原样再问，以前的对话一句没丢
+
+
 def test_models_retry_once_after_the_brain_fixed_itself(monkeypatch):
     from yuandai import models as m
     calls = []
