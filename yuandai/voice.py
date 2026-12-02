@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -430,6 +431,110 @@ def sdp_candidates(sdp: str) -> list[str]:
     return out
 
 
+# 远黛这边找网络地址的经过（aioice 开通话时找本机地址、一个个绑上去）：
+# 2026-12-02 装好的版本里浏览器那边“一对也没试”、远黛这边一直没报错——远黛这边一个地址也没拿到，通话就一直干等。
+ICE_NOTES: dict = {"found": [], "fallback": [], "bind": [], "error": ""}
+
+
+def _mask(addr: str) -> str:
+    kind = _addr_kind(addr)
+    return f"{addr if kind != '公网' else '公网地址'}（{kind}）"
+
+
+def route_addresses(use_ipv4: bool = True, use_ipv6: bool = True) -> list[str]:
+    """不靠列网卡、换个办法找本机地址：问系统“去外网走哪个地址”（UDP 的 connect 不发任何包），再加上本机名对应的地址。"""
+    import socket
+
+    out: list[str] = []
+
+    def add(a: str) -> None:
+        a = (a or "").split("%")[0]
+        kind = _addr_kind(a)            # 和 aioice 一样：IPv4 只去掉回环，IPv6 再去掉链路本地
+        if a and a not in out and kind not in ("本机回环", "?") and \
+                ((":" in a and use_ipv6 and kind != "链路本地") or (":" not in a and use_ipv4)):
+            out.append(a)
+
+    for fam, target in ((socket.AF_INET, ("8.8.8.8", 80)), (socket.AF_INET6, ("2001:4860:4860::8888", 80))):
+        try:
+            with socket.socket(fam, socket.SOCK_DGRAM) as s:
+                s.connect(target)
+                add(s.getsockname()[0])
+        except OSError:
+            pass
+    try:
+        for a in socket.gethostbyname_ex(socket.gethostname())[2]:
+            add(a)
+    except OSError:
+        pass
+    return out
+
+
+def patch_ice(ice_module=None) -> None:
+    """让 aioice 找本机地址更稳、出了问题有记录：
+    列网卡（ifaddr）出错或一个都没找到时换 route_addresses() 再找；绑不上的地址和原因记进 ICE_NOTES。装一次就行。"""
+    import logging
+
+    if ice_module is None:
+        import aioice.ice as ice_module
+    if getattr(ice_module.get_host_addresses, "_yuandai", False):
+        return
+    orig = ice_module.get_host_addresses
+
+    def get_host_addresses(use_ipv4: bool, use_ipv6: bool) -> list[str]:
+        ICE_NOTES.update(found=[], fallback=[], bind=[], error="")
+        try:
+            found = list(orig(use_ipv4=use_ipv4, use_ipv6=use_ipv6))
+        except Exception as e:  # noqa: BLE001
+            found, ICE_NOTES["error"] = [], f"{type(e).__name__}: {e}"[:300]
+        ICE_NOTES["found"] = found
+        if not found:
+            found = ICE_NOTES["fallback"] = route_addresses(use_ipv4, use_ipv6)
+        return found
+
+    get_host_addresses._yuandai = True  # type: ignore[attr-defined]
+    ice_module.get_host_addresses = get_host_addresses
+
+    class _BindNotes(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            try:
+                msg = record.getMessage()
+            except Exception:  # noqa: BLE001
+                return
+            if "Could not bind to" in msg:
+                ICE_NOTES["bind"] = (ICE_NOTES["bind"] + [msg.split("Could not bind to", 1)[1].strip()[:200]])[-8:]
+
+    lg = logging.getLogger(ice_module.__name__)
+    lg.addHandler(_BindNotes(level=logging.INFO))
+    if lg.getEffectiveLevel() > logging.INFO:
+        lg.setLevel(logging.INFO)
+        lg.propagate = False           # 只是为了记“绑不上”：别的 INFO 不往窗口里打
+
+
+def ice_notes_text() -> str:
+    """ICE_NOTES 写成一段话（公网地址只写“公网”）。"""
+    n = ICE_NOTES
+    lines = ["列网卡找到的地址：" + ("；".join(_mask(a) for a in n["found"]) or "一个也没有")
+             + (f"（列网卡出错：{n['error']}）" if n["error"] else "")]
+    if n["fallback"] or not n["found"]:
+        lines.append("换办法找到的地址：" + ("；".join(_mask(a) for a in n["fallback"]) or "一个也没有"))
+    if n["bind"]:
+        bind = [re.sub(r"[0-9a-fA-F:.]{7,}", lambda m: _mask(m.group(0)).split("（")[0], b) for b in n["bind"]]
+        lines.append("绑不上的：" + "；".join(bind))
+    return "\n".join(lines)
+
+
+def no_address_reason() -> str:
+    """远黛这边一个地址都没拿到时，给他看的原因和办法。"""
+    n = ICE_NOTES
+    bind = " ".join(n["bind"])
+    if n["bind"] and ("10013" in bind or "ermission" in bind or "拒绝" in bind or "权限" in bind):
+        return ("远黛这边的网络被拦住了（系统不让它开通话用的网络端口）。常见原因是安全软件（火绒、360、电脑管家等）"
+                "拦了远黛联网：在安全软件里把远黛（或它带的 python）放行，再点一次“语音”。")
+    if n["bind"]:
+        return "远黛这边开不了通话用的网络端口（" + n["bind"][0][:120] + "）。"
+    return "远黛这边一个网络地址也没找到（电脑没联网，或网卡信息读不出来）。"
+
+
 def ice_summary(local_sdp: str, remote_sdp: str, pairs: list[str] | None = None) -> str:
     """一次语音连接两边各给了哪些地址、试连的结果：判断是防火墙、虚拟网卡还是别的原因。"""
     mine, theirs = sdp_candidates(local_sdp), sdp_candidates(remote_sdp)
@@ -437,4 +542,5 @@ def ice_summary(local_sdp: str, remote_sdp: str, pairs: list[str] | None = None)
              f"浏览器那边的地址（{len(theirs)} 个）：" + ("；".join(theirs) or "一个也没有")]
     if pairs is not None:
         lines.append(f"试连（{len(pairs)} 对）：" + ("；".join(pairs) or "一对也没试"))
+    lines.append(ice_notes_text())
     return "\n".join(lines)

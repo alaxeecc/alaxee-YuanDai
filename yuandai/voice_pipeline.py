@@ -1458,6 +1458,13 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
     ])
 
 
+try:                                   # 找本机地址更稳、绑不上的有记录（见 voice.patch_ice）
+    from . import voice as _vc
+    _vc.patch_ice()
+except Exception:  # noqa: BLE001 — aioice 版本变了：照原样用
+    pass
+
+
 def ice_pairs(pc) -> list[str]:
     """aiortc 这边试连了哪些地址对、各是什么结果（“声音通道没连上”时记下来，判断是不是被防火墙挡了）。
     用的是 aiortc / aioice 里面的字段：版本变了拿不到就返回空，不影响通话。"""
@@ -1477,22 +1484,38 @@ def ice_pairs(pc) -> list[str]:
     return out[:20]
 
 
-def watch_connection(connection, report: Callable[[str, str], None]) -> None:
-    """连接失败时（浏览器和远黛之间的声音通道没连上）把两边的地址和试连结果交给 report(消息, 详细)。"""
+CONNECT_WAIT = 20.0      # 这么久还没连上也记一次：没有可试的地址时 aiortc 不会报“失败”，只会一直等
+
+
+def watch_connection(connection, report: Callable[[str, str], None], wait: float = CONNECT_WAIT) -> None:
+    """连接失败、或 wait 秒还没连上时（浏览器和远黛之间的声音通道没连上）把两边的地址、找地址的经过和试连结果
+    交给 report(消息, 详细)。"""
     from . import voice as vc
 
     pc = connection.pc
     told = {"done": False}
 
-    @pc.on("connectionstatechange")
-    async def _state():
-        if pc.connectionState != "failed" or told["done"]:
+    def tell(msg: str) -> None:
+        if told["done"]:
             return
         told["done"] = True
         local = getattr(pc.localDescription, "sdp", "") or ""
         remote = getattr(pc.remoteDescription, "sdp", "") or ""
-        report("声音通道没连上（远黛这边看到的）",
-               vc.ice_summary(local, remote, ice_pairs(pc)) + "\n" + vc.runtime_versions())
+        report(msg, vc.ice_summary(local, remote, ice_pairs(pc)) + "\n" + vc.runtime_versions())
+
+    @pc.on("connectionstatechange")
+    async def _state():
+        if pc.connectionState == "failed":
+            tell("声音通道没连上（远黛这边看到的）")
+
+    def _late() -> None:
+        if pc.connectionState not in ("connected", "closed", "failed"):
+            tell(f"声音通道 {int(wait)} 秒还没连上（远黛这边看到的，状态 {pc.connectionState}）")
+
+    try:
+        asyncio.get_running_loop().call_later(wait, _late)
+    except RuntimeError:
+        pass
 
 
 async def run_call(connection, resolved: dict, brain: Brain,
