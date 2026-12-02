@@ -155,7 +155,12 @@ def open_window(url: str, data_dir: Path, popen=subprocess.Popen, finder=find_ap
 # ---------------------------------------------------------------- 开机自动启动
 
 def autostart_command(pythonw: str | None = None, entry: Path = ENTRY) -> str:
-    """开机时运行的命令：用运行环境里的 pythonw（没有窗口）打开 远黛.pyw，--quiet = 只在托盘里，不弹窗口。"""
+    """开机时运行的命令：装好的远黛用 远黛.exe；git 拿下来的用运行环境里的 pythonw（没有窗口）打开 远黛.pyw。
+    --quiet = 只在托盘里，不弹窗口。"""
+    from . import paths
+    exe = paths.launcher_exe() if pythonw is None else None
+    if exe is not None:
+        return f'"{exe}" --quiet'
     if pythonw is None:
         exe = Path(sys.executable)
         cand = exe.with_name("pythonw.exe")
@@ -788,7 +793,17 @@ def main(host: str = "127.0.0.1", port: int = 8765, quiet: bool = False) -> int:
         return 1
 
 
+def close_splash() -> None:
+    """远黛.exe 的启动画面收起来（窗口出来了，或者要弹对话框了）。"""
+    try:
+        from . import paths
+        paths.close_splash()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _popup(text: str) -> None:
+    close_splash()
     if sys.platform == "win32":
         try:
             import ctypes
@@ -799,6 +814,9 @@ def _popup(text: str) -> None:
 
 def refresh_shortcuts(data_dir: Path, install=None) -> bool:
     """以前建过快捷方式、但图标换过了：重建一次，桌面上的图标跟着换（图标文件名带版本号，Windows 不会用旧缓存）。"""
+    from . import paths
+    if paths.installed():
+        return False                    # 装好的远黛：快捷方式归安装包管（指向 远黛.exe），这里不动
     folder = data_dir / "desktop"
     if not any(folder.glob("yuandai*.ico")) or (folder / f"yuandai-{ICON_VERSION}.ico").exists():
         return False
@@ -823,6 +841,7 @@ def _run(d: Desktop, quiet: bool) -> int:
         print(f"远黛已经在运行：{existing}，只打开窗口", flush=True)
         if not quiet and not ask_to_show(existing):
             open_window(existing, d.data_dir())
+        close_splash()
         return 0
     print(f"远黛已在后台启动：{d.url}", flush=True)
     try:
@@ -837,6 +856,7 @@ def _run(d: Desktop, quiet: bool) -> int:
         return d.exit_code
     if not quiet and os.environ.get("YUANDAI_NO_BROWSER") != "1":
         d.open()
+    close_splash()
     if not d.run_tray():
         print("没有托盘图标：远黛照常在后台运行，窗口关了用浏览器打开上面的地址。", flush=True)
         try:
@@ -882,6 +902,7 @@ def _run_native(d: Desktop, quiet: bool) -> bool:
         d.native = None
         if not quiet:
             d.open()
+        close_splash()
         d.wait()                                    # 托盘在后台：等托盘里点退出（服务停下）
         return True
 

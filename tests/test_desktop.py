@@ -372,3 +372,18 @@ def test_tray_look_breathes_when_thinking_and_dozes_when_asleep():
         raise RuntimeError("x")
     look.look = boom
     look.step()                                   # 出错只是按时间选，不抛
+
+
+def test_installed_build_uses_launcher_exe(tmp_path, monkeypatch):
+    """装好的远黛：开机自动启动指向安装文件夹最上面的 远黛.exe；快捷方式归安装包管，这里不再用 PowerShell 重建。"""
+    from yuandai import paths
+    exe = tmp_path / "远黛.exe"
+    exe.write_bytes(b"MZ")
+    monkeypatch.setattr(paths, "launcher_exe", lambda: exe)
+    monkeypatch.setattr(paths, "installed", lambda: {"version": "2026.1202.1337"})
+    assert desktop.autostart_command() == f'"{exe}" --quiet'
+    folder = tmp_path / "desktop"
+    folder.mkdir()
+    (folder / "yuandai.ico").write_bytes(b"old")
+    calls = []
+    assert desktop.refresh_shortcuts(tmp_path, install=lambda data_dir: calls.append(data_dir)) is False and not calls
