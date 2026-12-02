@@ -22,6 +22,7 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <stdlib.h>
 #include <wchar.h>
 
 #define SPLASH_CLASS L"YuanDaiSplash"
@@ -302,12 +303,20 @@ static DWORD WINAPI splash_thread(LPVOID unused) {
 
 /* ---------------------------------------------------------------- 运行 Python */
 
+/* 环境变量要两边都设：SetEnvironmentVariableW 只改 Windows 的那份（给以后开的子进程）；Python 的 os.environ 读的是
+   C 运行库（UCRT，和 python3xx.dll 用的是同一个 ucrtbase）启动时拷下来的那份，只改前者 Python 里看不到
+   （2026-12-02 CI：远黛.exe 里 YUANDAI_EXE 读不到，退回了 pythonw）。_wputenv_s 两份都改。 */
+static void set_env(const WCHAR *name, const WCHAR *value) {
+    SetEnvironmentVariableW(name, value);
+    _wputenv_s(name, value);
+}
+
 static void python_env(void) {
     WCHAR v[4 * MAX_PATH + 8], a[MAX_PATH], b[MAX_PATH];
-    SetEnvironmentVariableW(L"YUANDAI_EXE", g_exe);
+    set_env(L"YUANDAI_EXE", g_exe);
     /* 自带的 Python 平时靠 python3xx._pth 找到自己的标准库和组件；万一没认出来，这两个兜底
        （远黛启动后会把它们从环境里去掉，免得她跑你电脑上别的 Python 时被带偏：yuandai/paths.adopt_host） */
-    SetEnvironmentVariableW(L"PYTHONHOME", g_py);
+    set_env(L"PYTHONHOME", g_py);
     WCHAR pat[MAX_PATH];
     WIN32_FIND_DATAW fd;
     join(pat, g_py, L"python3*.zip");
@@ -316,7 +325,7 @@ static void python_env(void) {
     if (h != INVALID_HANDLE_VALUE) { join(a, g_py, fd.cFileName); FindClose(h); }
     join(b, g_py, L"Lib\\site-packages");
     wsprintfW(v, L"%s;%s;%s;%s", a, g_py, b, g_app);
-    SetEnvironmentVariableW(L"PYTHONPATH", v);
+    set_env(L"PYTHONPATH", v);
     SetDllDirectoryW(g_py);
     typedef PVOID (WINAPI *Add)(PCWSTR);
     Add add = (Add)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "AddDllDirectory");
@@ -393,7 +402,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
         if (g_splash) {
             WCHAR v[32];
             wsprintfW(v, L"%u", (unsigned)(ULONG_PTR)g_splash);
-            SetEnvironmentVariableW(L"YUANDAI_SPLASH", v);   /* 窗口一出来远黛就请启动画面收起（yuandai/paths.close_splash） */
+            set_env(L"YUANDAI_SPLASH", v);   /* 窗口一出来远黛就请启动画面收起（yuandai/paths.close_splash） */
         }
     }
 

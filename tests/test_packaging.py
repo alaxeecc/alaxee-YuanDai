@@ -153,3 +153,19 @@ def test_art_for_splash_and_wizard(tmp_path):
     icon = re.search(r'1 ICON "([^"]+)"', rc).group(1)
     assert Path(icon).exists()
     assert (tmp_path / "launcher.manifest").exists()
+
+
+def test_launcher_env_is_visible_to_python_and_inno_comes_from_github():
+    """2026-12-02 CI 两处失败：远黛.exe 设的环境变量 Python 里读不到（只改了 Windows 那份，os.environ 读 C 运行库那份）；
+    choco 上没有 Inno Setup 6.7.4。"""
+    import re
+
+    c = (WIN / "launcher" / "launcher.c").read_text(encoding="utf-8")
+    assert "_wputenv_s(name, value)" in c
+    assert len(re.findall(r"SetEnvironmentVariableW\(", c)) == 1          # 只在 set_env 里：每个变量两份都改
+    for name in ("YUANDAI_EXE", "YUANDAI_SPLASH", "PYTHONHOME", "PYTHONPATH"):
+        assert f'set_env(L"{name}"' in c
+    ps = (WIN / "build.ps1").read_text(encoding="utf-8-sig")
+    assert "choco install" not in ps
+    assert "github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe" in ps
+    assert "Get-AuthenticodeSignature" in ps
