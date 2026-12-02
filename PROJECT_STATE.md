@@ -2203,3 +2203,10 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
   `test_data_home_outside_program_stays_protected_under_a_big_working_dir`、`test_installed_build_reports_problems_for_the_next_release`。
   在 Linux 上按装好的样子（`installed.json` + `python/`）起了一次：更新走 release 模式、数据进了指定的数据文件夹。
   **未在 Windows 上验证**：嵌入版 Python + pywebview/pythonnet、Inno Setup 编译、悄悄安装后自动打开——要等工作流第一次跑。
+- **12-02 结果**：公开仓库的 Actions 能跑（私有仓库那边的付款限制管不到）；第一次失败看不到日志（这边连不上 GitHub 存日志的地方），
+  #186 把出错原因写进错误提示后第二次就过了：`v2026.1202.1337`，`YuanDai-Setup-2026.1202.1337.exe` 104 MB，
+  自带的 Python 里加载远黛和全部组件（pywebview、pipecat、sherpa-onnx…）都成功。`ReleaseUpdates` 对着真实的 Release 试过：
+  旧版本看得到新版和 10 条改动，同版本不提示。
+  他电脑上搬家已经成了（云端看到 12:37 起浏览器存的文件在 `C:\Users\Alaxee\AppData\Local\YuanDai\data\mcp-files`，记忆照常取到）。
+  定时运行 GitHub 一直没开始（新加的定时常拖很久），前两次都是他手动点的；定时跑起来以后不用再点。
+  还没验证：他装上以后能不能打开、点“更新”悄悄装完能不能自己打开（要等下一版）。
