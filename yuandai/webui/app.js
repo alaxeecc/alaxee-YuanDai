@@ -224,6 +224,16 @@ function updateSidebar() {
 }
 
 let runningLocal = {};   // 查找本机程序的结果：id → 模型数
+let quietScanned = false;
+// 打开设置时悄悄找一次：本机程序和 magpie 开着的话，直接标出来（连不上的本机端口马上就返回，不慢）
+async function quietScan() {
+  quietScanned = true;
+  try {
+    const r = await api("/api/local/scan", {});
+    runningLocal = Object.fromEntries(r.found.map((f) => [f.id, f.models]));
+    renderProviders();
+  } catch (_) { /* 找不到就算了 */ }
+}
 
 function hostOf(url) { try { return new URL(url).host; } catch (_) { return url; } }
 
@@ -231,7 +241,8 @@ function renderProviders() {
   const boxes = { cloud: $("#providers-cloud"), local: $("#providers-local"), custom: $("#providers-custom") };
   Object.values(boxes).forEach((b) => { b.innerHTML = ""; });
   // 填过 Key 的排前面（常用的一眼就看到）；其余保持原来的顺序
-  const ready = (p) => (p.group === "local" ? p.id in runningLocal : !!p.key_saved);
+  const ready = (p) => (p.group === "local" || p.gateway ? p.id in runningLocal : !!p.key_saved);
+  if (!quietScanned) quietScan();
   const list = state.providers.map((p, i) => [p, i]).sort((a, b) => (ready(b[0]) - ready(a[0])) || (a[1] - b[1])).map((x) => x[0]);
   for (const p of list) {
     const b = el("button", "provider" + (p.id === selectedProvider ? " active" : "") + (p.id === "custom" ? " add" : ""));
@@ -240,6 +251,7 @@ function renderProviders() {
     let sub;
     if (p.id === "custom") sub = "任何 OpenAI 兼容地址";
     else if (p.group === "local") sub = p.id in runningLocal ? `正在运行 · ${runningLocal[p.id]} 个模型` : "不需要 Key";
+    else if (p.gateway) sub = p.id in runningLocal ? `正在运行 · ${runningLocal[p.id]} 个模型（各家的 API 都在里面）` : "没打开（或没装）";
     else if (p.user) sub = hostOf(p.base_url) + (p.key_saved ? " · 已保存 Key" : "");
     else sub = p.key_saved ? `已保存 Key ${p.key_masked}` : "需要 Key";
     if (ready(p)) b.append(el("span", "dot"));
@@ -306,6 +318,10 @@ function selectProvider(id, userClicked) {
   } else if (p.needs_key) {
     $("#f-api-key").placeholder = "把 Key 粘贴到这里";
     keyHint.textContent = "Key 只保存在你电脑上的 .env 文件里，不会上传或提交。";
+  } else if (p.gateway) {
+    $("#f-api-key").placeholder = "不用填（只有在 magpie 里设了网关 Key 才填）";
+    keyHint.textContent = p.id in runningLocal ? "各家的 Key、额度用完换下一个、免费模型，都在 magpie 里管；这里选它列出来的模型就行。"
+      : "请先打开 magpie（它管着你加的那些 API）。各家的 Key 都在 magpie 里填，这里不用。";
   } else {
     $("#f-api-key").placeholder = p.group === "local" ? "本机模型一般不需要，留空即可" : "如果服务需要 Key 就填，不需要就留空";
     keyHint.textContent = p.group === "local" ? `请先在电脑上打开 ${p.name.replace("（本机）", "")} 并加载一个模型。` : "";

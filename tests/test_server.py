@@ -837,7 +837,7 @@ def test_local_presets_and_scan(env):
     r = c.post("/api/local/scan").json()
     assert r["found"] == [{"id": "lmstudio", "name": "LM Studio（本机）", "base_url": "http://127.0.0.1:1234/v1",
                            "running": True, "models": 1}]
-    assert r["checked"] == len(local)
+    assert r["checked"] == len(local) + 1                                       # 加上 magpie（本机网关）
 
 
 def test_same_address_added_twice_keeps_both_in_recent(env):
