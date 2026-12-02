@@ -53,6 +53,9 @@ MIN_GGUF = 300 * 1024 ** 2  # 小于这个的 GGUF 多半不是对话模型
 CTX_MIN = 16384            # 上下文最短开这么长（她的人设、记忆、最近的对话加起来要几千字）
 CHARS_PER_TOKEN = 1.5      # 中文大概一个 token 一个半字（估发多少字对应多少 token）
 FIT_CTX = 32768            # 上下文至少这么长（她的提示加记忆加对话一万多字，留够余地）
+CTX_MAX = 65536            # 她实际发得比 FIT_CTX 还长时最多开到这么长（12-02：开了浏览器的工具一次 3.4 万个词，32K 放不下，项目一开浏览器就失败）
+PROMPT_KEEP = 7 * 86400    # 她发过的最长一次记多久（后来发的变短了，上下文也跟着回来）
+OVERFLOW = re.compile(r"request \((\d+) tokens\) exceeds the available context size \((\d+) tokens\)")   # llama.cpp
 TUNE_IDLE = 300            # 他离开 5 分钟以上才试速度（试的时候要重启几次模型）
 ENGINE_CHECK = 7 * 86400   # 多久看一次引擎有没有新版
 FOREIGN_EVERY = 30         # 多久看一次别的程序是不是占着模型
@@ -1794,7 +1797,7 @@ class LocalBrain:
         if prof.ctx:
             need = self.ctx_need()
             if need > prof.ctx:                  # 后来他等得起更久了（她会发更多）：上下文跟着放长，不按试的时候的
-                prof = replace(prof, ctx=0 if need >= FIT_CTX else need)
+                prof = replace(prof, ctx=0 if need == FIT_CTX else need)
         return prof
 
     def _rec(self) -> dict:
@@ -1870,11 +1873,11 @@ class LocalBrain:
             if c.ctx:
                 cmd += ["-c", str(c.ctx)]
             elif caps.get("fit"):
-                cmd += ["--fit", "on", "--fit-ctx", str(prof.ctx or FIT_CTX)]   # 显存怎么分交给它；上下文至少这么长
+                cmd += ["--fit", "on", "--fit-ctx", str(max(prof.ctx or FIT_CTX, self.ctx_floor()))]   # 显存怎么分交给它；上下文至少这么长
                 if (prof.lean or self._voice_mib) and caps.get("fit_target"):
                     cmd += ["--fit-target", str(self.margin_mib(prof))]   # 给别的程序（和她的声音）多留点显存
             else:
-                cmd += ["-c", str(prof.ctx or FIT_CTX), "-ngl", str(self.gpu_layers(prof))]
+                cmd += ["-c", str(max(prof.ctx or FIT_CTX, self.ctx_floor())), "-ngl", str(self.gpu_layers(prof))]
             parallel = self.want_parallel(prof)
             self._launched_np = parallel
             cmd += ["-np", str(parallel)]
@@ -2244,10 +2247,18 @@ class LocalBrain:
         return True
 
     def handle_trouble(self, url: str, text: str) -> bool:
-        """models.py 收到本机大脑的报错时问一下：显存不够 → 多留显存重开，等它好了返回 True（她会再问一次）。"""
-        if (url or "").rstrip("/") != self.url or not MEMORY_ERROR.search(text or ""):
+        """models.py 收到本机大脑的报错时问一下：显存不够 → 多留显存重开；这次发的超过了上下文 → 上下文开长一点重开。
+        等它好了返回 True（她会再问一次）。"""
+        if (url or "").rstrip("/") != self.url:
             return False
-        self.out_of_memory(text)
+        over = OVERFLOW.search(text or "")
+        if over:
+            if not self.grow_ctx(int(over.group(1)), int(over.group(2))):
+                return False
+        elif MEMORY_ERROR.search(text or ""):
+            self.out_of_memory(text)
+        else:
+            return False
         deadline = time.time() + START_TIMEOUT
         while time.time() < deadline:
             if self.status == READY and self.proc is not None and self.proc.poll() is None:
@@ -2554,11 +2565,48 @@ class LocalBrain:
 
     def ctx_need(self) -> int:
         """她实际会用到多长的上下文（token）：按读的速度她最多发多少字（他等不了太久，发多了也没用）+ 想和写的余量，
-        按 4K 取整，最短 CTX_MIN、最长 FIT_CTX。"""
+        按 4K 取整，最短 CTX_MIN、最长 FIT_CTX；但不比她实际发过的最长一次短（ctx_floor：短了那次就发不出去）。"""
         chars = self._chars_by_speed() or 48000
         need = int(chars / CHARS_PER_TOKEN) + self._reserve()
         need = -(-need // 4096) * 4096
-        return max(CTX_MIN, min(FIT_CTX, need))
+        return max(CTX_MIN, min(FIT_CTX, need), self.ctx_floor())
+
+    def prompt_max(self) -> int:
+        """最近一周她一次发给本机大脑最多多少个词（人设 + 记忆 + 对话 + 工具说明，引擎数的）。没记过 = 0。"""
+        rec = self._state.get("prompt_max") or {}
+        if time.time() - float(rec.get("at") or 0) > PROMPT_KEEP:
+            return 0
+        return int(rec.get("n") or 0)
+
+    def note_prompt(self, n: int) -> bool:
+        """她这次发了 n 个词：比记着的最长一次还长就记下（过了一周的不算）。返回记没记。"""
+        if n <= self.prompt_max():
+            return False
+        self._state["prompt_max"] = {"n": int(n), "at": round(time.time(), 1)}
+        self._save_state()
+        return True
+
+    def ctx_floor(self) -> int:
+        """上下文最短开多长才放得下她实际发过的最长一次（+ 想和写的余量，按 4K 取整，最长 CTX_MAX）。没记过 = 0。
+        以前上下文最长只开 FIT_CTX：她开了浏览器的工具（26 个）一次要发 3.4 万个词，引擎直接拒绝，
+        项目一开浏览器就失败（12-02 一小时 7 件失败 6 件）。"""
+        n = self.prompt_max()
+        if n <= 0:
+            return 0
+        return min(CTX_MAX, -(-(n + self._reserve()) // 4096) * 4096)
+
+    def grow_ctx(self, used: int, ctx: int) -> bool:
+        """引擎说这次发的（used 个词）超过了上下文（ctx）：记下来，开长一点马上重开。返回 False = 开不长了
+        （已经最长 / 他自己指定了上下文长度 / 刚为同一件事重开过）。"""
+        self.note_prompt(used)
+        if self.conf().ctx or self.ctx_floor() <= ctx or time.time() - getattr(self, "_grow_at", 0.0) < 45:
+            return False
+        self._grow_at = time.time()
+        self.note = f"她这次要带的内容有 {used} 个词，放不下：上下文开到 {self.ctx_floor() // 1024}K 重新开"
+        self.stop()
+        self._restarts.clear()
+        self._start_bg()
+        return True
 
     def think_cap(self) -> int | None:
         """聊天时最多想多少个字（token）：他能等的时间，减去不想直接答要的时间，剩下的按实测写字速度换成字数；
@@ -2608,6 +2656,11 @@ class LocalBrain:
 
     def note_timings(self, t: dict) -> None:
         """本机大脑答完一次（models 交来的 llama.cpp timings）。只记聊天这一句的（后台的事在她回答时会等着，不混进来）。"""
+        if isinstance(t, dict):
+            try:                                 # 每次都记（后台的事也算）：上下文要放得下她发过的最长一次
+                self.note_prompt(int(t.get("prompt_n") or 0) + int(t.get("cache_n") or 0))
+            except (TypeError, ValueError):
+                pass
         acc = getattr(self, "_acc", None)
         if acc is None or not isinstance(t, dict):
             return
@@ -3521,7 +3574,7 @@ class LocalBrain:
                 "engine_build": i.get("engine_build"), "model": model, "vision": i.get("vision"),
                 "has_mtp": i.get("has_mtp"), "profile": i.get("profile_name"), "lean": i.get("lean"),
                 "placement": i.get("placement"), "gpu": gpu, "speed": self.speed_now() if self.model else None,
-                "chat_turns": i.get("chat_turns"), "wait_ok": i.get("wait_ok"), "patience_s": i.get("patience_s"), "prefer": i.get("prefer"), "too_slow": i.get("too_slow"),
+                "chat_turns": i.get("chat_turns"), "prompt_max": i.get("prompt_max"), "ctx_floor": i.get("ctx_floor"), "wait_ok": i.get("wait_ok"), "patience_s": i.get("patience_s"), "prefer": i.get("prefer"), "too_slow": i.get("too_slow"),
                 "lag": i.get("lag"), "under": i.get("under"), "tuned": i.get("tuned"), "tuning": i.get("tuning"),
                 "results": [{k: r.get(k) for k in ("name", "read", "write", "turn", "gpu_gb", "cpu_gb")}
                             for r in (i.get("results") or [])][:12],
@@ -3563,6 +3616,7 @@ class LocalBrain:
                 "away": list((self._state.get("away") or [])[-8:]), "placement": self.placement or None, "ram_free": self.ram_free_now() if self.model else 0, "lag": self.lag() if self.model else None,
                 "under": self.underperforming() if self.model else False,
                 "checkup": self.checkup() if self.model else None, "gpu_mem": self.gpu_mem or None,
+                "prompt_max": self.prompt_max(), "ctx_floor": self.ctx_floor() if self.model else 0,
                 "wait_ok": round(self.wait_ok()), "patience_s": round(self.patience()), "prefer": c.prefer, "advice": self.advice or ((self._state.get("doctor") or [None])[-1]),
                 "selftest": self.selftest or None,
                 "safe": bool(rec.get("safe")), "broken": rec.get("broken", ""),

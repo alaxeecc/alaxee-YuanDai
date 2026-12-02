@@ -2305,3 +2305,15 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
 - **触发不了出安装包（12-02）：** `gh workflow run` 和写那个仓库都是 403。他截图看了：Arena 应用已经是“所有仓库、Actions 读写”，所以不是他的设置，
   是开发者会话的令牌只给了本仓库。改成靠公开仓库自己定时：`*/30` 五小时一次没跑（整点/半点 GitHub 最挤，新仓库的定时也可能没登记上），
   模板改成 `7,37 * * * *`，请他在网页上把那边的 build.yml 改成一样（改一次也会重新登记定时）。之后看 actions/runs 里有没有 event=schedule 的。
+
+## 2026-12-02 · 项目一开浏览器就失败：本机大脑的上下文放不下
+
+云端记录（17:00–18:00 UTC）：7 件项目失败 6 件，都是 `request (34234 tokens) exceeds the available context size (32768 tokens)`。
+她用本机大脑（35B-A3B，`--fit-ctx 32768`）时，人设 + 记忆 + 工具说明一开始就 2.7 万个词，调 `open_tools(browser)` 再加 26 个工具说明就 3.4 万，
+引擎直接拒绝；`models._fit` 只会剪对话和工具结果，人设和工具说明剪不动，于是照常报错，任务失败（点卡 v12、CS2 都卡在这）。
+- `LocalBrain.note_prompt / prompt_max`：每次答完记下她一次发了多少词（新读 + 接着用的），一周内最长的那次。
+- `ctx_floor()`：上下文最短 = 最长那次 + 想和写的余量（4K 取整，最长 `CTX_MAX` 64K）；`--fit-ctx` / `-c` 和 `ctx_need()` 都不低于它。
+- 超出上下文时 `handle_trouble` → `grow_ctx`：记下、开长、重开、等好了；`models._ask` 对本机大脑先让它开长再原样问一次（不丢对话），开不长才剪。
+  他自己指定了上下文长度（`BrainConf.ctx`）就不动。`machine.brain` 里加了 `prompt_max`、`ctx_floor`。
+- 成功标准：云端不再有 `exceed_context_size` 的 task.failed；项目里 `open_tools` 之后能接着调浏览器。
+- 另：2.7 万个词的开头是每句慢的大头（冷启动 27B 一次要读 100 秒以上），下一步看能不能减。

@@ -836,6 +836,7 @@ class OpenAICompatibleClient:
         - 超出上下文（本机模型常见：人设 + 记忆 + 技能 + 工具说明一多就超）：记下它的上下文多长，剪短较早的内容再发；
         - DeepSeek 要求 / 不认 reasoning_content：改过来再发。"""
         wired = self._fit(self._wire(messages), tools)
+        grown = False
         for _ in range(3):
             try:
                 return self._ask_once(wired, tools, on_text, on_reasoning, on_alive)
@@ -844,6 +845,13 @@ class OpenAICompatibleClient:
                 if "返回 400" not in text:
                     raise
                 over = context_overflow(text)
+                if over is not None and self.local and local_trouble is not None and not grown:
+                    # 远黛自己的本机大脑：先把上下文开长（人设 + 工具说明这些剪不动，剪对话也常常不够），再原样问一次
+                    grown = True
+                    if local_trouble(self.settings.base_url, text):
+                        _CTX_SEEN.pop((self.settings.base_url, self.settings.model), None)
+                        wired = self._wire(messages)
+                        continue
                 if over is not None:
                     used, ctx = over
                     chars = _chars(wired, tools)
