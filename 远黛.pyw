@@ -5,7 +5,7 @@
 - 关掉窗口远黛不会退出；双击托盘图标再打开（Windows 11 新图标可能藏在任务栏右下角的“^”里）。退出：右键托盘图标 →“退出远黛”。
 - 托盘菜单里可以勾“开机自动启动”。
 - 第一次运行（还没有运行环境）或更新后有新组件时，会弹一个窗口装组件，装好就自己关。
-- 每一步都记在 data\\logs\\launcher.log；出错会弹对话框。想看文字输出（排查问题）就用原来的“启动远黛.bat”。
+- 每一步都记在 数据目录\\logs\\launcher.log（Windows：%LOCALAPPDATA%\\YuanDai\\data\\logs）；出错会弹对话框。想看文字输出（排查问题）就用原来的“启动远黛.bat”。
 """
 import os
 import sys
@@ -14,7 +14,13 @@ import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-LOG = ROOT / "data" / "logs" / "launcher.log"
+try:
+    sys.path.insert(0, str(ROOT))
+    from yuandai import paths   # 她的东西放在哪（Windows：%LOCALAPPDATA%\YuanDai\data）
+
+    LOG = paths.logs_dir() / "launcher.log"
+except Exception:  # noqa: BLE001
+    LOG = ROOT / "data" / "logs" / "launcher.log"
 
 
 def note(text):

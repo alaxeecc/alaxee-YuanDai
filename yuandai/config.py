@@ -8,6 +8,7 @@ from typing import Any, Mapping
 
 import yaml
 
+from . import paths as _paths
 from .local_brain import BrainConf
 from .net import resolve as net_resolve
 from .meaning import resolve as meaning_resolve
@@ -20,9 +21,13 @@ STALL_MIN, STALL_MAX = 180, 3600   # “连续多久没动静算卡住”（秒�
 STALL_DEFAULT = 600
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.yaml"
-DEFAULT_ENV_PATH = PROJECT_ROOT / ".env"
-# 网页界面里保存的设置写在这里（data/ 已被 git 忽略），覆盖 config.yaml 中的同名项
-DEFAULT_LOCAL_PATH = PROJECT_ROOT / "data" / "settings.local.yaml"
+# 她自己的东西放在哪（paths.py）：Windows 上在 %LOCALAPPDATA%\YuanDai\data，开发用的仓库还在程序文件夹的 data/。
+# 第一次用新位置时把程序文件夹里的老 data/、.env 搬过去
+_WHERE = _paths.locate()
+DATA_DIR: Path = Path(_WHERE["data_dir"])
+DEFAULT_ENV_PATH = Path(_WHERE["env_path"])
+# 网页界面里保存的设置写在这里，覆盖 config.yaml 中的同名项
+DEFAULT_LOCAL_PATH = DATA_DIR / "settings.local.yaml"
 
 
 @dataclass
@@ -45,7 +50,7 @@ class Settings:
     allow_write_outside_root: bool = False
     search_provider: str = "duckduckgo"
     tavily_api_key: str = ""
-    data_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "data")
+    data_dir: Path = field(default_factory=lambda: DATA_DIR)
     # 完成检查：auto = 用过工具的任务做完后，由“检查员”再核对一遍（多一次模型调用）；
     # off = 只做不花钱的客观核对（文件是否真的写好等）。
     verify: str = "auto"
@@ -147,6 +152,36 @@ def _deep_merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def default_workspace() -> Path:
+    """装好的程序：她干活的默认文件夹（程序文件夹每次更新都会被覆盖，不能在里面干活）。"""
+    p = DATA_DIR.parent / "workspace"
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return p
+
+
+def work_base() -> Path:
+    """工作目录写的是相对路径时，相对于哪里：git 拿下来的是程序文件夹，装好的是她自己的工作文件夹。"""
+    return default_workspace() if _paths.installed() else PROJECT_ROOT
+
+
+def _pin_working_dir() -> None:
+    """刚从程序文件夹把设置搬出来：设置里的工作目录要是相对的（默认 "."，指程序文件夹），改成写死的路径，
+    以后换成安装包（程序在别处）她也还在原来那个文件夹里干活。"""
+    path = DEFAULT_LOCAL_PATH
+    try:
+        local = _read_yaml(path) if path.exists() else {}
+        raw = local.get("working_dir", ".")
+        if raw and Path(str(raw)).expanduser().is_absolute():
+            return
+        local["working_dir"] = str((PROJECT_ROOT / str(raw or ".")).resolve())
+        write_local_settings(local, path)
+    except Exception:  # noqa: BLE001 — 改不了就算了，git 版本照样用程序文件夹
+        pass
+
+
 def read_local_settings(path: Path | None = None) -> dict[str, Any]:
     return _read_yaml(path or DEFAULT_LOCAL_PATH)
 
@@ -205,11 +240,16 @@ def load_settings(
     working_dir = raw.get("working_dir", ".")
     wd = Path(working_dir).expanduser()
     if not wd.is_absolute():
-        wd = PROJECT_ROOT / wd
+        wd = work_base() / wd
+    if _paths.installed() and not wd.is_dir():
+        wd = default_workspace()                 # 以前的文件夹删掉了：用她自己的工作文件夹
 
-    data_dir = Path(str(raw.get("data_dir", "data"))).expanduser()
-    if not data_dir.is_absolute():
-        data_dir = PROJECT_ROOT / data_dir
+    if raw.get("data_dir"):
+        data_dir = Path(str(raw["data_dir"])).expanduser()
+        if not data_dir.is_absolute():
+            data_dir = PROJECT_ROOT / data_dir
+    else:
+        data_dir = DATA_DIR
 
     return Settings(
         data_dir=data_dir,
@@ -242,3 +282,7 @@ def load_settings(
         routes=routing_resolve(raw, env, clean_customs(raw.get("custom_providers"))),
         cost=cost_resolve(raw.get("cost")),
     )
+
+
+if _WHERE.get("moved") and not _paths.installed():
+    _pin_working_dir()

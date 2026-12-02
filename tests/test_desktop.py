@@ -123,7 +123,7 @@ def _launcher(monkeypatch, tmp_path, codes):
     """跑启动器（桌面版），远黛依次以 codes 里的代码退出；返回 (启动器结果, 弹框文字, 启动次数)。"""
     import launch
     mark = tmp_path / "quit-requested"
-    monkeypatch.setattr(launch, "QUIT_MARK", mark)
+    monkeypatch.setattr(launch, "quit_mark", lambda: mark)
     monkeypatch.setattr(launch, "venv_python", lambda: Path(sys.executable))
     monkeypatch.setattr(launch, "venv_pythonw", lambda: Path("pythonw.exe"))
     monkeypatch.setattr(launch, "install_voice", lambda py: None)
@@ -161,7 +161,7 @@ def test_stale_quit_mark_does_not_hide_a_real_crash(monkeypatch, tmp_path):
 
     import launch
     mark = tmp_path / "quit-requested"
-    monkeypatch.setattr(launch, "QUIT_MARK", mark)
+    monkeypatch.setattr(launch, "quit_mark", lambda: mark)
     mark.write_text("quit", encoding="utf-8")
     old = time.time() - 600
     os.utime(mark, (old, old))

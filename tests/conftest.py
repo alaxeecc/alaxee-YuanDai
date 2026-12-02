@@ -1,7 +1,12 @@
 """所有测试共用：后台的 mind 线程（她自己想下一件事、要不要主动说）不自动跑，免得抢走测试给假模型准备的回答。
 要测它的地方手动调 think_once / share_once / mind_once。"""
+import os
 import sys
+import tempfile
 from pathlib import Path
+
+# 测试绝不碰他真的数据（Windows 上默认在 %LOCALAPPDATA%\YuanDai\data，见 paths.py）：放到临时文件夹，也不搬家
+os.environ["YUANDAI_HOME"] = tempfile.mkdtemp(prefix="yuandai-test-home-")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

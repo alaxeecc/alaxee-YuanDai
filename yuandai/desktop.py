@@ -266,17 +266,23 @@ def make_icon(size: int = 64, busy: bool = False, night: bool = False, period: s
 def quit_mark() -> Path:
     """退出 / 重启是你要的：先在这里记一笔。万一退出的最后一刻出错（Windows 上关掉时偶尔会），
     启动器看到这一笔就知道不是意外，不再弹“远黛意外退出了”。路径和 launch.py 一致。"""
-    from .config import PROJECT_ROOT
-    return PROJECT_ROOT / "data" / "logs" / "quit-requested"
+    from . import paths
+    return paths.logs_dir() / "quit-requested"
 
 
 def mark_quit(intent: str) -> None:
-    try:
-        p = quit_mark()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(intent, encoding="utf-8")
-    except OSError:
-        pass
+    from . import paths
+    # 搬家那一次：还在跑的是老启动器（它看程序文件夹里的 data\logs），两个地方都记一笔
+    marks = [quit_mark()]
+    if paths.data_dir() != paths.LEGACY_DATA and (paths.LEGACY_DATA / "logs").is_dir():
+        marks.append(paths.LEGACY_DATA / "logs" / "quit-requested")
+    for p in marks:
+        try:
+            if True:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(intent, encoding="utf-8")
+        except OSError:
+            pass
 
 
 def pid_alive(pid: int, started: float = 0.0) -> bool:
@@ -450,8 +456,8 @@ class Desktop:
             from .config import load_settings
             return Path(load_settings().data_dir)
         except Exception:  # noqa: BLE001
-            from .config import PROJECT_ROOT
-            return PROJECT_ROOT / "data"
+            from . import paths
+            return paths.data_dir()
 
     # -- 托盘动作
     def notify(self, text: str) -> None:
@@ -778,7 +784,7 @@ def main(host: str = "127.0.0.1", port: int = 8765, quiet: bool = False) -> int:
         import traceback
         err = traceback.format_exc()
         print(err, flush=True)
-        _popup("远黛桌面版出错了：\n\n" + err[-1500:] + "\n\n完整内容在 data\\logs\\desktop.log")
+        _popup("远黛桌面版出错了：\n\n" + err[-1500:] + f"\n\n完整内容在 {Path(d.data_dir()) / 'logs' / 'desktop.log'}")
         return 1
 
 
@@ -944,7 +950,8 @@ def install_shortcuts(pythonw: str | None = None, entry: Path = ENTRY, data_dir:
         exe = Path(sys.executable)
         cand = exe.with_name("pythonw.exe")
         pythonw = str(cand if cand.exists() else exe)
-    icon = save_ico((data_dir or ROOT / "data") / "desktop" / f"yuandai-{ICON_VERSION}.ico")
+    from . import paths
+    icon = save_ico((data_dir or paths.data_dir()) / "desktop" / f"yuandai-{ICON_VERSION}.ico")
     script = shortcut_script(pythonw, f'"{entry}"', str(entry.parent), str(icon))
     encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")   # 中文路径原样传过去，不受代码页影响
     r = run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],

@@ -55,3 +55,7 @@ node_modules/
 # 现在本机扩展都在 数据目录/mcp-files/<名字>/ 里启动（mcp_client.work_dir），这里防的是老版本留下的。
 .playwright-mcp/
 /*.png
+
+# 安装包（packaging/windows/build.ps1 做出来的）
+/build/
+/dist/
