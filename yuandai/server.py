@@ -933,7 +933,7 @@ class AppState:
             if not base or p_["id"] == NEW_CUSTOM or p_.get("group") == "local" or is_local_url(base):
                 continue
             key = (env.get(p_.get("key_env") or "", "") or "").strip()
-            if key or p_.get("user") or p_.get("free_no_key"):
+            if key or p_.get("user") or p_.get("gateway"):
                 out.append((p_, base, key))
         return out
 
@@ -3156,7 +3156,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             if not base or p_["id"] == NEW_CUSTOM or p_.get("group") == "local":
                 continue
             key = (env.get(p_.get("key_env") or "", "") or "").strip()
-            if key or p_.get("user") or p_.get("free_no_key"):
+            if key or p_.get("user") or p_.get("gateway"):
                 out.append((p_, base, key))
         return out
 
@@ -3181,7 +3181,10 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         with ThreadPoolExecutor(max_workers=6) as pool:
             got = list(pool.map(fetch, sources))
         providers, models = [], []
+        current = st.settings.provider or guess_provider(st.settings.base_url, st.customs())
         for p_, base, key, ms, err in got:
+            if err and not ms and p_.get("gateway") and p_["id"] != current:
+                continue                    # magpie 没开（或没装）：不摆一个“列表拿不到”出来
             chat = [m for m in ms if m.get("kind") == "chat"]
             providers.append({"id": p_["id"], "name": p_["name"].replace("（本机）", ""), "base_url": base,
                               "count": len(chat), "error": err})
@@ -3441,7 +3444,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/local/scan")
     def scan_local():
         """看看本机正在运行哪些模型程序（Ollama、LM Studio、Lemonade……），以及各有几个模型。"""
-        locals_ = [p for p in PROVIDERS if p["group"] == "local"]
+        locals_ = [p for p in PROVIDERS if p["group"] == "local" or p.get("gateway")]
 
         def probe(p: dict) -> dict:
             try:

@@ -108,12 +108,18 @@ class Price:
                 "source": self.source, "free": self.free}
 
 
+_FREE_NAME = re.compile(r"(^|[/:_\-.])free([/:_\-.]|$)")
+
+
 def price_of(model: str, local: bool, overrides: dict[str, dict] | None = None) -> Price:
     if local:
         return Price(0, 0, 0, source="本机")
     o = (overrides or {}).get(model)
     if o:
         return Price(o["in"], o["cached"], o["out"], source="你填的")
+    if _FREE_NAME.search((model or "").lower()):
+        # 名字里写着 free 的（OpenRouter 的 :free、magpie 里 opencode-zen-free/…-free）：不花钱，别按同名收费模型的价钱算
+        return Price(0, 0, 0, source="免费")
     name = (model or "").lower().rsplit("/", 1)[-1] if ":free" not in (model or "") else (model or "").lower()
     for pattern, p in DEFAULT_PRICES:
         if re.search(pattern, name):
