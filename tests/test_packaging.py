@@ -23,7 +23,7 @@ def test_everything_the_program_reads_from_its_folder_is_packed():
     inc = included()
     refs = subprocess.run(["git", "grep", "-hoE", r'(PROJECT_ROOT|ROOT) / "[^"]+"', "--", "yuandai/*.py", "launch.py"],
                           cwd=ROOT, capture_output=True, text=True, encoding="utf-8").stdout
-    names = {m for m in re.findall(r'/ "([^"]+)"', refs)} - {".venv", "python", "data"}
+    names = {m for m in re.findall(r'/ "([^"]+)"', refs)} - {".venv", "python", "data", ".env", "installed.json"}   # 老位置的 .env；installed.json 打包时写
     assert names and names <= inc, names - inc
     for name in inc:
         assert (ROOT / name).exists(), name
@@ -31,12 +31,44 @@ def test_everything_the_program_reads_from_its_folder_is_packed():
         assert private not in inc
 
 
-def test_release_workflow_rebuilds_when_packed_files_change():
-    wf = (WIN / "release-workflow.yml").read_text(encoding="utf-8")
-    pattern = re.search(r"grep -qE '([^']+)'", wf).group(1)
+SHOULD = ROOT / "packaging" / "should_build.sh"
+
+
+def test_release_check_rebuilds_when_packed_files_change():
+    pattern = re.search(r"RELEVANT='([^']+)'", SHOULD.read_text(encoding="utf-8")).group(1)
     for name in included() - {".env.example", "README.md"}:
         probe = name + ("/x.py" if (ROOT / name).is_dir() else "")
         assert re.match(pattern, probe), name
+
+
+def run_check(tmp_path, last_body: str, changed: str, force: str = "") -> dict:
+    """用假的 gh 跑 should_build.sh：main 最新是 bbbb，上一个 Release 的说明是 last_body，中间改了 changed。"""
+    import os
+    fake = tmp_path / "bin"
+    fake.mkdir(exist_ok=True)
+    (fake / "gh").write_text(
+        "#!/usr/bin/env bash\n"
+        'case "$*" in\n'
+        '  *commits/main*) echo bbbb ;;\n'
+        f'  *"release view"*) printf %s {last_body!r} ;;\n'
+        f'  *compare*) printf "%s\\n" {changed!r} ;;\n'
+        "esac\n", encoding="utf-8")
+    (fake / "gh").chmod(0o755)
+    out = tmp_path / "out.txt"
+    out.write_text("", encoding="utf-8")
+    env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(out), "SOURCE_TOKEN": "x",
+           "GH_TOKEN": "y", "RELEASE_REPO": "a/b", "FORCE": force}
+    subprocess.run(["bash", str(SHOULD)], env=env, check=True, capture_output=True)
+    return dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").split())
+
+
+def test_release_check_builds_only_for_program_changes(tmp_path):
+    body = "- 模型库（#183）\n\n<!-- sha:aaaa -->"
+    assert run_check(tmp_path, body, "yuandai/server.py\ndocs/x.md") == {"sha": "bbbb", "go": "true"}
+    assert run_check(tmp_path, body, "docs/x.md\ntests/test_x.py\nPROJECT_STATE.md")["go"] == "false"
+    assert run_check(tmp_path, body, "docs/x.md", force="true")["go"] == "true"        # 手动点的
+    assert run_check(tmp_path, "", "docs/x.md")["go"] == "true"                          # 还没发过
+    assert run_check(tmp_path, "- x\n\n<!-- sha:bbbb -->", "yuandai/a.py")["go"] == "false"   # 已经是最新的
 
 
 def test_installer_relaunches_after_silent_update_and_keeps_her_things():

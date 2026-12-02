@@ -2192,6 +2192,8 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
 - **为什么做安装包的工作流不在这个仓库**：这个私有仓库的 Actions 被 GitHub 停了（12 天前那次：“recent account payments have failed
   or your spending limit needs to be increased”）。公开仓库用 GitHub 的机器不花钱，所以 `packaging/windows/release-workflow.yml`
   放到公开的 `alaxeecc/yuandai-releases` 里跑：每半小时看一眼这里的 main，和程序有关的有变化就做安装包、发 Release。
+  那个文件只有几十行、以后不用改：要不要做在 `packaging/should_build.sh`，做和发布在 `packaging/windows/ci.ps1`，都在这个仓库。
+  （Arena 的 GitHub 应用虽然装在“所有仓库”，这里拿到的 token 只能写这一个仓库，所以那个文件要他在网页上贴一次。）
 - **卡在他那边的一次性设置**（我这边的 GitHub 权限建不了仓库、设不了机密）：建公开仓库 `yuandai-releases`；
   让 Arena 的 GitHub 连接能访问它（我把工作流放进去）；在那个仓库加机密 `SOURCE_TOKEN`（只读这个仓库代码的 token）。
   安装包里有程序代码（解开能看到，包括注释），没有 Key 和她的东西。

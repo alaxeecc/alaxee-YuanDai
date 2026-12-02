@@ -1,103 +1,51 @@
-# 放在公开的安装包仓库里（alaxeecc/yuandai-releases 的 .github/workflows/build.yml），不是放在这个仓库。
-#
-# 为什么在那边跑：这个（私有）仓库的 GitHub Actions 被 GitHub 停了（“recent account payments have failed or your
-# spending limit needs to be increased”），而公开仓库用 GitHub 的机器不花钱、不受这个限制。
-#
-# 做什么：每半小时看一眼这个仓库的 main 有没有新的、和程序有关的提交（只改文档、测试的不算）；
-# 有就在 Windows 机器上做安装包（packaging/windows/build.ps1），发成公开仓库的一个 Release：
-# tag = v版本号（提交时间，例如 v2026.1209.0930），附件 = YuanDai-Setup-版本号.exe，说明 = 每个 PR 一行“- 标题（#编号）”。
-# 远黛（装好的）每半小时看一次 releases/latest，有新的就在顶上提示，他点“更新”就下载、装好、重新打开。
-#
-# 那边要的：一个仓库机密 SOURCE_TOKEN = 只能读这个私有仓库代码的 token（fine-grained，Contents: Read-only）。
-# 发布用那边自己的 GITHUB_TOKEN。安装包里有远黛的程序代码（解开就能看到），没有任何 Key、没有她的东西。
-name: 做远黛安装包
-
+# YuanDai installer: lives in the public repo alaxeecc/yuandai-releases as .github/workflows/build.yml.
+# All logic is in the private source repo (packaging/should_build.sh, packaging/windows/ci.ps1),
+# so this file never needs to change. Needs repo secret SOURCE_TOKEN (read-only access to the source repo).
+name: build
 on:
   schedule:
     - cron: "*/30 * * * *"
   workflow_dispatch:
-    inputs:
-      force:
-        description: "没有新提交也做一个"
-        type: boolean
-        default: false
-
-concurrency:
-  group: build
-  cancel-in-progress: false
-
+concurrency: build
 env:
-  SOURCE_REPO: alaxeecc/alaxee-YuanDai
-
+  RELEASE_REPO: ${{ github.repository }}
 jobs:
   check:
     runs-on: ubuntu-latest
     outputs:
+      go: ${{ steps.c.outputs.go }}
       sha: ${{ steps.c.outputs.sha }}
-      changed: ${{ steps.c.outputs.changed }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: alaxeecc/alaxee-YuanDai
+          token: ${{ secrets.SOURCE_TOKEN }}
+          sparse-checkout: packaging
+          path: src
       - id: c
+        run: bash src/packaging/should_build.sh
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_TOKEN: ${{ secrets.SOURCE_TOKEN }}
-          FORCE: ${{ inputs.force }}
-        run: |
-          set -euo pipefail
-          src=$(GH_TOKEN="$SOURCE_TOKEN" gh api "repos/$SOURCE_REPO/commits/main" -q .sha)
-          body=$(gh release view --repo "$GITHUB_REPOSITORY" --json body -q .body 2>/dev/null || true)
-          last=$(printf '%s' "$body" | grep -oE '<!-- sha:[0-9a-f]+' | head -1 | sed 's/<!-- sha://' || true)
-          echo "sha=$src" >> "$GITHUB_OUTPUT"
-          changed=false
-          if [ "$FORCE" = "true" ] || [ -z "$last" ]; then
-            changed=true
-          elif [ "$src" != "$last" ]; then
-            files=$(GH_TOKEN="$SOURCE_TOKEN" gh api "repos/$SOURCE_REPO/compare/$last...$src" -q '.files[].filename' || echo "packaging/")
-            if printf '%s\n' "$files" | grep -qE '^(yuandai/|skills/|evals/|money/|world/|stock/|config\.yaml|launch\.py|requirements|packaging/|远黛\.pyw)'; then
-              changed=true
-            fi
-          fi
-          echo "main=$src 上一版=$last 要做=$changed"
-          echo "changed=$changed" >> "$GITHUB_OUTPUT"
-
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
   build:
     needs: check
-    if: needs.check.outputs.changed == 'true'
+    if: needs.check.outputs.go == 'true'
     runs-on: windows-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: ${{ env.SOURCE_REPO }}
-          ref: ${{ needs.check.outputs.sha }}
+          repository: alaxeecc/alaxee-YuanDai
           token: ${{ secrets.SOURCE_TOKEN }}
+          ref: ${{ needs.check.outputs.sha }}
           fetch-depth: 0
           path: src
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12.10"     # 和安装包自带的 Python 同一个版本（组件按它装）
-      - name: 版本号
+          python-version: "3.12.10"
+      - run: src/packaging/windows/ci.ps1
         shell: pwsh
-        working-directory: src
-        run: |
-          $t = git log -1 --format=%ct
-          $v = [DateTimeOffset]::FromUnixTimeSeconds([long]$t).UtcDateTime.ToString("yyyy.MMdd.HHmm")
-          "VERSION=$v" >> $env:GITHUB_ENV
-          "版本 $v"
-      - name: 做安装包
-        shell: pwsh
-        run: src/packaging/windows/build.ps1 -Version $env:VERSION -Repo $env:GITHUB_REPOSITORY -PyVersion 3.12.10
-      - name: 发布
-        shell: pwsh
-        working-directory: src
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          $body = (gh release view --repo $env:GITHUB_REPOSITORY --json body -q .body 2>$null) -join "`n"
-          $prev = ($body | python packaging/release_notes.py since -).Trim()
-          python packaging/release_notes.py notes "$prev" HEAD | Out-File -Encoding utf8NoBOM ../notes.md
-          Get-Content ../notes.md
-          $exe = (Get-ChildItem dist -Filter "*.exe" | Select-Object -First 1).FullName
-          gh release create "v$env:VERSION" $exe --repo $env:GITHUB_REPOSITORY --title "远黛 $env:VERSION" --notes-file ../notes.md
-          if ($LASTEXITCODE -ne 0) { throw "发布失败" }
-          $global:LASTEXITCODE = 0
