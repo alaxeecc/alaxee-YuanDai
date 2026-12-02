@@ -14,6 +14,9 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+from yuandai import paths  # noqa: E402 — 只用标准库：她的东西放在哪（Windows：%LOCALAPPDATA%\YuanDai\data），第一次在这里搬家
+
 VENV = ROOT / ".venv"
 REQUIREMENTS = ROOT / "requirements.txt"
 STAMP = VENV / ".yuandai-requirements.sha256"
@@ -24,20 +27,60 @@ WINDOW_STAMP = VENV / ".yuandai-window.sha256"
 RESTART_CODE = 75   # 远黛请求重启（网页上点了“立即重启”）时的退出码，和 yuandai/server.py 一致
 
 
+BUNDLED = ROOT / "python"      # 安装包自带的 Python（组件打包时都装好了），有它就不建 .venv、不装依赖
+
+
+def bundled() -> bool:
+    return (BUNDLED / ("python.exe" if os.name == "nt" else "bin/python3")).exists()
+
+
 def venv_python() -> Path:
+    if bundled():
+        return BUNDLED / ("python.exe" if os.name == "nt" else "bin/python3")
     return VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
 def venv_pythonw() -> Path:
     """没有黑窗口的 Python（只有 Windows 有；别的系统就是普通的 python）。"""
-    w = VENV / "Scripts" / "pythonw.exe"
+    w = (BUNDLED if bundled() else VENV / "Scripts") / "pythonw.exe"
     return w if os.name == "nt" and w.exists() else venv_python()
 
 
-def note(text: str) -> None:
-    """桌面版没有黑窗口：每一步记一行到 data/logs/launcher.log，出问题时能看出卡在哪。"""
+def run_pending_update() -> bool:
+    """装好的程序点了“更新”：新版安装包已经下好（updates.ReleaseUpdates 记在 数据目录/updates/pending.json）。
+    远黛已经退出了：悄悄运行安装包（覆盖程序文件夹，她的东西不在里面），装完它自己再打开远黛。运行了返回 True。"""
+    import json
+    pending = paths.data_dir() / "updates" / "pending.json"
     try:
-        logs = ROOT / "data" / "logs"
+        info = json.loads(pending.read_text(encoding="utf-8"))
+        pending.unlink()                 # 先删：万一装不上，下次打开不会一直重复
+    except (OSError, ValueError):
+        return False
+    exe = Path(str(info.get("installer") or ""))
+    if sys.platform != "win32" or not exe.is_file():
+        note(f"启动器：新版安装包不见了（{exe}），照常启动")
+        return False
+    note(f"启动器：运行新版安装包 {exe}（{info.get('version', '')}）")
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    try:
+        subprocess.Popen([str(exe), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
+                          f"/LOG={paths.logs_dir() / 'update-install.log'}"],
+                         creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, close_fds=True)
+    except OSError as e:
+        note(f"启动器：安装包运行不了（{e}），照常启动")
+        return False
+    return True
+
+
+def logs_dir() -> Path:
+    return paths.logs_dir()
+
+
+def note(text: str) -> None:
+    """桌面版没有黑窗口：每一步记一行到 数据目录/logs/launcher.log，出问题时能看出卡在哪。"""
+    try:
+        logs = logs_dir()
         logs.mkdir(parents=True, exist_ok=True)
         with open(logs / "launcher.log", "a", encoding="utf-8") as f:
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
@@ -45,24 +88,27 @@ def note(text: str) -> None:
         pass
 
 
-QUIT_MARK = ROOT / "data" / "logs" / "quit-requested"   # 远黛退出 / 重启前记的一笔（yuandai/desktop.py 写）
+def quit_mark() -> Path:
+    """远黛退出 / 重启前记的一笔（yuandai/desktop.py 写）。"""
+    return logs_dir() / "quit-requested"
 
 
 def requested_exit(max_age: float = 120) -> str | None:
-    """远黛刚才是不是按你的意思退出 / 重启的："quit" / "restart" / None。读完就删。"""
+    """远黛刚才是不是按你的意思退出 / 重启 / 装新版的："quit" / "restart" / "update" / None。读完就删。"""
+    mark = quit_mark()
     try:
-        fresh = time.time() - QUIT_MARK.stat().st_mtime <= max_age
-        intent = QUIT_MARK.read_text(encoding="utf-8").strip()
-        QUIT_MARK.unlink()
+        fresh = time.time() - mark.stat().st_mtime <= max_age
+        intent = mark.read_text(encoding="utf-8").strip()
+        mark.unlink()
     except OSError:
         return None
-    return intent if fresh and intent in ("quit", "restart") else None
+    return intent if fresh and intent in ("quit", "restart", "update") else None
 
 
 def show_error(text: str) -> None:
     """桌面版没有黑窗口：出错时弹一个对话框，同时写进 data/logs/launcher.log。"""
     try:
-        logs = ROOT / "data" / "logs"
+        logs = logs_dir()
         logs.mkdir(parents=True, exist_ok=True)
         with open(logs / "launcher.log", "a", encoding="utf-8") as f:
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
@@ -172,7 +218,9 @@ def launcher_changed() -> bool:
 
 
 def ensure_requirements(py: Path, desktop: bool = False) -> bool:
-    """依赖有变（或还没装）就装上。"""
+    """依赖有变（或还没装）就装上。安装包自带的 Python 打包时就装好了。"""
+    if bundled():
+        return True
     digest = hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()
     if STAMP.exists() and STAMP.read_text(encoding="utf-8").strip() == digest:
         return True
@@ -230,7 +278,9 @@ def main(argv: list[str] | None = None) -> int:
     py = venv_python()
     if desktop:
         note(f"启动器：运行环境 {py}（{'有' if py.exists() else '还没有，先建'}）")
-    if not py.exists():
+    if paths.locate().get("moved"):
+        note(f"启动器：她的东西从程序文件夹搬到了 {paths.data_dir()}")
+    if not py.exists() and not bundled():
         print("第一次启动：正在准备远黛的运行环境（只需要这一次，大约一分钟）…", flush=True)
         try:
             import venv
@@ -249,9 +299,10 @@ def main(argv: list[str] | None = None) -> int:
         # 每次（包括网页上点“立即重启”之后）都检查依赖：更新后需要的新组件会自动装上
         if not ensure_requirements(py, desktop):
             return 1
-        install_voice(py)
-        if desktop:
-            install_window(py)
+        if not bundled():
+            install_voice(py)
+            if desktop:
+                install_window(py)
         requested_exit()                  # 清掉上次留下的
         try:
             if desktop:
@@ -274,8 +325,10 @@ def main(argv: list[str] | None = None) -> int:
                     code = RESTART_CODE if intent == "restart" else 0
         if code != RESTART_CODE:
             if desktop and code not in (0, None):
-                show_error(f"远黛意外退出了（代码 {code}）。详细情况在 data\\logs\\desktop.log，可以发给开发者。")
+                show_error(f"远黛意外退出了（代码 {code}）。详细情况在 {logs_dir() / 'desktop.log'}，可以发给开发者。")
             return code
+        if bundled() and run_pending_update():
+            return 0                      # 安装包装完自己再打开远黛
         print()
         print("正在重启远黛（加载更新后的版本）……", flush=True)
         env["YUANDAI_NO_BROWSER"] = "1"   # 网页会自己刷新，不用再开一个浏览器标签

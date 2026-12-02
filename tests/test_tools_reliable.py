@@ -376,6 +376,23 @@ def test_project_folder_and_repair_copy_stay_writable(tmp_path, monkeypatch):
     assert r.call("run_command", {"command": "git status"}).startswith("[exit=")
 
 
+def test_data_home_outside_program_stays_protected_under_a_big_working_dir(tmp_path, monkeypatch):
+    """12-08 起她的东西搬到 %LOCALAPPDATA%\\YuanDai\\data（不在程序文件夹里）。工作目录设得很大
+    （比如整个用户文件夹，把数据文件夹也包在里面）：数据和 .env 照样不许直接改，别的地方照常能写。"""
+    import yuandai.config as cfgmod
+    home = tmp_path / "user"
+    data = home / "AppData" / "Local" / "YuanDai" / "data"
+    (data / "memory").mkdir(parents=True)
+    (data / ".env").write_text("K=1\n", encoding="utf-8")
+    monkeypatch.setattr(cfgmod, "PROJECT_ROOT", tmp_path / "app")
+    r = ToolRegistry(Settings(working_dir=home, allow_shell=True, data_dir=data))
+    for rel in ("AppData/Local/YuanDai/data/.env", "AppData/Local/YuanDai/data/memory/notes.md"):
+        out = r.call("write_file", {"path": rel, "content": "x"})
+        assert out.startswith("错误：不能改"), out
+    assert (data / ".env").read_text(encoding="utf-8") == "K=1\n"
+    assert r.call("write_file", {"path": "Documents/a.txt", "content": "ok"}).startswith("已写入")
+
+
 def test_missing_file_says_where_a_same_named_one_is(tmp_path):
     """云端 11-30：她按 .playwright-mcp/page-….yml 在工作目录里找，其实浏览器存在 data/mcp-files/browser/ 下。"""
     from yuandai.config import load_settings

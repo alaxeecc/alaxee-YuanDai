@@ -2166,3 +2166,38 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
   - 她学到的：最近还在用的 5 条，其余（含撤回、改掉的）收进“更早的”；“那次错在”放鼠标提示。
   - 她自己的题：收起来，标题上写“N 道 · 最近一次过了 M 道”，没过的排前面。
 - 测试：`test_tasks_overview_groups`（work=1 只剩动手做过的）、`test_unfinished_tasks_…`；界面自检里记忆、任务、修程序三步跟着改。
+
+## 2026-12-08 · 安装包：不再靠同步 GitHub 仓库运行（他同意的打包方案，第一、三步做完，第二步等他建仓库）
+- 他说（12-06）用同步仓库的方式运行“很奇怪”、像半成品，要长久的办法。方案（他回“可以”）：安装包 + 自带 Python；
+  她的东西搬出程序文件夹；程序里点“更新”不用 git；没有签名（会提示“未知发布者”）；安装包放一个只放安装包的公开仓库。
+- **她的东西搬家**（`yuandai/paths.py`，只用标准库）：Windows 上设置、记忆、聊天、`.env`（API Key）都在
+  `%LOCALAPPDATA%\YuanDai\data`（英文名：有的组件不认中文路径；和 keepsafe 的 `YuanDai\backup` 在一起）。
+  - git 拿下来的和安装包装的用同一个地方，以后从 git 换成安装包不用再搬。
+  - 第一次打开自动搬：同一个盘直接改名（他的仓库在 C:，和 %LOCALAPPDATA% 同盘，一瞬间）；跨盘先拷到 `data.搬家中` 再换名，
+    旧的改成 `data.已搬走` 并留一张说明。文件被占用（比如 Edge 窗口开着）就这次照旧用原来的，下次再搬，不会搬一半。
+  - `YUANDAI_HOME` 指定位置（测试用 `tests/conftest.py` 设成临时文件夹，测试永远碰不到真数据）；记在 `logs/move.log`。
+  - 相对路径的工作目录第一次搬家时写成绝对路径（还是原来那个文件夹）；装好的程序默认工作目录 `%LOCALAPPDATA%\YuanDai\workspace`。
+  - 搬家时旧启动器（内存里还是旧代码）认的退出记号也写一份（`desktop.mark_quit`），更新那一次重启不会被当成意外退出。
+  - keepsafe 的记号 `.yuandai-keep` 跟着数据一起搬，不会误以为数据丢了去“找回”。
+  - 她改程序的保护：数据不在程序文件夹里了，工作目录设得很大（包住了数据文件夹）时数据和 `.env` 照样不许直接改（`tools._own_part`）。
+- **装好的程序怎么更新**（`updates.ReleaseUpdates`）：读安装包仓库 `releases/latest`，tag 比 `installed.json` 新就在顶上提示
+  （改动列表来自说明里“- ”开头的行）；他点“更新”→ 下载 `.exe`（GitHub 官方 / 代理 / 国内加速比速度，核对 sha256）→
+  记在 `data/updates/pending.json` → 重启 → 启动器（`launch.run_pending_update`）悄悄运行安装包 → 装完自己打开远黛。
+  git 拿下来的照旧用 git 更新（`Updates`）。
+- **装好的程序她不能自己改程序**（没有 git，改了没法撤回）：她记下的问题进任务记录（`selfrepair.reported`，同步云端），我在新版里修。
+- **安装包**（`packaging/`）：`windows/build.ps1` 只打运行要用的文件（不带 tests、docs、memory、design），自带官方嵌入版 Python 3.12.10，
+  组件（含语音、窗口）打包时装好、打包前在自带的 Python 里试加载；`windows/yuandai.iss`（Inno Setup）装到
+  `%LOCALAPPDATA%\Programs\YuanDai`，不要管理员；更新时只整个换 `yuandai\` 和 `python\`；卸载顺手关掉开机启动，不删她的东西。
+  `release_notes.py`：每个 PR 一行“- 标题（#编号）”，上一版的提交记在说明最后的注释里。
+- **为什么做安装包的工作流不在这个仓库**：这个私有仓库的 Actions 被 GitHub 停了（12 天前那次：“recent account payments have failed
+  or your spending limit needs to be increased”）。公开仓库用 GitHub 的机器不花钱，所以 `packaging/windows/release-workflow.yml`
+  放到公开的 `alaxeecc/yuandai-releases` 里跑：每半小时看一眼这里的 main，和程序有关的有变化就做安装包、发 Release。
+- **卡在他那边的一次性设置**（我这边的 GitHub 权限建不了仓库、设不了机密）：建公开仓库 `yuandai-releases`；
+  让 Arena 的 GitHub 连接能访问它（我把工作流放进去）；在那个仓库加机密 `SOURCE_TOKEN`（只读这个仓库代码的 token）。
+  安装包里有程序代码（解开能看到，包括注释），没有 Key 和她的东西。
+- 成功标准（看数据，不用他验）：公开仓库出现第一个 Release，附件是 `.exe`；之后他电脑上的任务记录里程序版本变成 `2026.xxxx.xxxx`
+  这种安装包的版本号；`move.log` 里有一次搬家成功。
+- 测试：`test_paths`（7）、`test_release_updates`（6）、`test_release_notes`（3）、`test_packaging`（3）、
+  `test_data_home_outside_program_stays_protected_under_a_big_working_dir`、`test_installed_build_reports_problems_for_the_next_release`。
+  在 Linux 上按装好的样子（`installed.json` + `python/`）起了一次：更新走 release 模式、数据进了指定的数据文件夹。
+  **未在 Windows 上验证**：嵌入版 Python + pywebview/pythonnet、Inno Setup 编译、悄悄安装后自动打开——要等工作流第一次跑。

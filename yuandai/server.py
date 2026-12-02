@@ -477,8 +477,12 @@ class AppState:
                                         pip_env=NET.subprocess_env)
         sr.register_tools(self.agent.tools, self.repair)
         if self.updates is None:
-            from .updates import Updates
-            self.updates = Updates(lambda: self.update_root or cfg.PROJECT_ROOT, env=NET.subprocess_env)
+            from . import paths
+            from .updates import ReleaseUpdates, Updates
+            if paths.installed() and self.update_root is None:     # 装好的程序：没有 git，从发布仓库更新
+                self.updates = ReleaseUpdates(paths.installed(), lambda: self.settings.data_dir)
+            else:
+                self.updates = Updates(lambda: self.update_root or cfg.PROJECT_ROOT, env=NET.subprocess_env)
         if session_id:
             self.agent.session_id = session_id
         self.agent._history.extend(history)
@@ -2575,7 +2579,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(400, "请选择或填写模型名")
         working_dir = body.working_dir.strip() or "."
         wd = Path(working_dir).expanduser()
-        wd_abs = wd if wd.is_absolute() else cfg.PROJECT_ROOT / wd
+        wd_abs = wd if wd.is_absolute() else cfg.work_base() / wd
         if not wd_abs.is_dir():
             raise HTTPException(400, f"工作目录不存在：{working_dir}")
 

@@ -3119,14 +3119,17 @@ function renderUpdates(r) {
   const st = $("#update-state");
   if (!r.ok) { st.textContent = r.why || ""; $("#update-banner").hidden = true; $("#update-now").hidden = true; return; }
   const when = r.checked ? `（${new Date(r.checked * 1000).toLocaleString()} 查过）` : "（这次打开还没查过）";
-  st.textContent = `现在是 ${r.version}` + (r.behind ? `，有新版本：${r.behind} 个改进` : "，没有更新的版本") + when
+  // 装好的程序（mode=release）：新版是一个安装包，改进有几条看 news
+  const count = r.mode === "release" ? (r.news || []).length : r.behind;
+  const newer = r.mode === "release" ? `，有新版本 ${r.target}` + (count ? `：${count} 个改进` : "") : `，有新版本：${r.behind} 个改进`;
+  st.textContent = `现在是 ${r.version}` + (r.behind ? newer : "，没有更新的版本") + when
     + (r.hers ? `；她自己改过、你同意了的 ${r.hers} 处更新时会保留` : "") + (r.error ? `。${r.error}` : "");
   $("#update-now").hidden = !(r.behind > 0);
-  const key = r.news && r.news.length ? r.news[0].sha : "";
+  const key = r.mode === "release" ? (r.target || "") : (r.news && r.news.length ? r.news[0].sha : "");
   const show = r.behind > 0 && key !== updateDismissed;
   $("#update-banner").hidden = !show;
   if (show) {
-    $("#update-title").textContent = `远黛有新版本：${r.behind} 个改进`;
+    $("#update-title").textContent = r.mode === "release" ? `远黛有新版本 ${r.target}` + (count ? `：${count} 个改进` : "") : `远黛有新版本：${r.behind} 个改进`;
     $("#update-news").textContent = r.news.slice(0, 5).map((n) => n.title).join("；") + (r.news.length > 5 ? "……" : "");
   }
 }
@@ -3138,7 +3141,10 @@ async function checkUpdates(fetchNew = false) {
 // 现在打开时查一次，之后 10 分钟看一次（只读后台记下的结果，后台自己隔半小时 fetch）
 setInterval(() => checkUpdates(), 10 * 60 * 1000);
 $("#update-close").addEventListener("click", async () => {
-  try { const r = await api("/api/updates"); updateDismissed = r.news && r.news.length ? r.news[0].sha : ""; } catch (_) { /* */ }
+  try {
+    const r = await api("/api/updates");
+    updateDismissed = r.mode === "release" ? (r.target || "") : (r.news && r.news.length ? r.news[0].sha : "");
+  } catch (_) { /* */ }
   $("#update-banner").hidden = true;
 });
 $("#update-check").addEventListener("click", async () => {

@@ -179,6 +179,9 @@ class SelfRepair:
 
     def unavailable(self) -> str:
         """修不了的原因（空 = 能修）：程序不是从 git 拿下来的、电脑上没有 git。"""
+        from . import paths
+        if paths.installed() and not (Path(self.project) / ".git").exists():
+            return "这是安装包装的远黛，程序文件夹里没有能安全改和撤回的代码副本"
         if shutil.which(self.git) is None:
             return "这台电脑上没有 git，她改不了自己的程序（装 Git for Windows 以后就可以）"
         try:
@@ -216,7 +219,10 @@ class SelfRepair:
         self._save(items)
         why = self.unavailable()
         if why:
-            return f"记下了（{rid}），但现在修不了：{why}。"
+            # 装好的程序（没有 git）她改不了自己：记进任务记录（开了云端同步，开发者那边看得到），在新版里修、点“更新”就有
+            self._record(items[-1], "selfrepair.reported", {"why": why})
+            return (f"记下了（{rid}）。这台电脑上你改不了自己的程序（{why}）；这条记进了任务记录，"
+                    "开发者看到会在新版里修，他点“更新”以后就好了。别跟他说已经修好了——还没有。")
         return (f"记下了（{rid}）。等他歇着的时候，你会在程序的副本里改、跑完全部测试，修好了交给他点同意才生效。"
                 "别跟他说已经修好了——还没有。")
 

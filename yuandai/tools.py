@@ -617,9 +617,11 @@ class ToolRegistry:
         from .config import PROJECT_ROOT
         p = p.resolve()
         wd, root = self._root(), PROJECT_ROOT.resolve()
-        if wd != root and (p == wd or wd in p.parents):
-            return ""                                  # 她自己的项目文件夹、修程序用的代码副本
         data = Path(self.settings.data_dir).resolve()
+        # 她自己的项目文件夹、修程序用的代码副本（在程序文件夹 / 数据文件夹里面）。
+        # 工作目录要是比它们大（比如设成了整个用户文件夹），数据和代码照样护着——数据现在不在程序文件夹里了
+        if wd != root and (p == wd or wd in p.parents) and (root in wd.parents or data in wd.parents):
+            return ""
         if p == data or data in p.parents:
             rel = p.relative_to(data).parts
             return "" if rel and rel[0] in DATA_OPEN else "数据（记忆、设置、任务记录、外部服务配置）"

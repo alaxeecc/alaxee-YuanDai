@@ -239,4 +239,138 @@ class Updates:
                 "message": f"更新好了（{s['behind']} 个改进），重启以后生效"}
 
 
-__all__ = ["Updates", "running", "remember_running", "CHECK_HOURS"]
+# ---------------------------------------------------------------- 装好的程序：从发布仓库更新（2026-12-08）
+# 他说用同步 GitHub 仓库的方式跑程序“很奇怪”。装成正式的程序（安装包，见 packaging/）以后没有 git：
+# 新版是公开的发布仓库里的一个 Release（只放安装包），这里看有没有比自己新的、下载下来（官方 + 国内加速镜像，核对 sha256），
+# 交给启动器：远黛退出后启动器悄悄运行安装包（覆盖程序文件夹，她的东西在 %LOCALAPPDATA%\YuanDai\data 不受影响），装完自己再打开。
+PENDING = "pending.json"           # 数据目录/updates/pending.json：下载好、等启动器装的安装包
+
+
+def version_key(v: str) -> tuple:
+    """"v2026.1208.1030" / "2026.1208.1030" → (2026, 1208, 1030)；认不出的当最旧。"""
+    import re
+    nums = re.findall(r"\d+", str(v or ""))
+    return tuple(int(n) for n in nums) if nums else (0,)
+
+
+class ReleaseUpdates:
+    """和 Updates 一样的用法（status / check_due / apply / unavailable / head_label），给装好的程序用。"""
+
+    API = "https://api.github.com/repos/{repo}/releases/latest"
+
+    def __init__(self, info: dict, data_dir: Path | Callable[[], Path], clock: Callable[[], float] = time.time,
+                 transport=None):
+        self.info = dict(info or {})
+        self.repo = str(self.info.get("repo") or "")
+        self._data = data_dir
+        self.clock = clock
+        self.transport = transport        # 测试用的假网络
+        self.checked = 0.0
+        self.last: dict | None = None
+        self._last_at = 0.0
+        self._latest: dict = {}
+        self._lock = threading.Lock()
+
+    def data_dir(self) -> Path:
+        return Path(self._data() if callable(self._data) else self._data)
+
+    def unavailable(self) -> str:
+        return "" if self.repo else "这个安装包没写从哪里更新"
+
+    def head_label(self) -> str:
+        return str(self.info.get("version") or self.info.get("tag") or "")
+
+    def _fetch(self) -> dict:
+        import httpx
+        from .net import NET
+        url = self.API.format(repo=self.repo)
+        if self.transport is not None:
+            with httpx.Client(transport=self.transport, timeout=20) as c:
+                r = c.get(url, headers={"Accept": "application/vnd.github+json"})
+        else:
+            r = NET.get(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "yuandai"}, timeout=20)
+        if r.status_code == 404:
+            return {}
+        r.raise_for_status()
+        return r.json()
+
+    @staticmethod
+    def _news(body: str) -> list[dict]:
+        out = []
+        for ln in str(body or "").splitlines():
+            ln = ln.strip()
+            if ln.startswith(("- ", "* ")):
+                out.append({"sha": "", "t": 0, "title": ln[2:].strip()})
+        return out[:MAX_NEWS]
+
+    def _asset(self, rel: dict) -> dict | None:
+        for a in rel.get("assets") or []:
+            if str(a.get("name", "")).lower().endswith(".exe"):
+                return a
+        return None
+
+    def status(self, fetch: bool = False, max_age: float = 0) -> dict:
+        if not fetch and max_age and self.last and self.clock() - self._last_at < max_age:
+            return self.last
+        why = self.unavailable()
+        if why:
+            return {"ok": False, "why": why}
+        error = ""
+        if fetch:
+            try:
+                self._latest = self._fetch()
+            except Exception as e:  # noqa: BLE001 — 连不上就安静地算了
+                from .net import explain
+                error = f"连不上更新的地方（{explain(e)}）"
+            self.checked = self.clock()
+        rel = self._latest
+        mine = self.head_label()
+        newer = bool(rel) and version_key(rel.get("tag_name", "")) > version_key(mine) and self._asset(rel) is not None
+        out = {"ok": True, "mode": "release", "version": mine, "running": running() or mine, "branch": "",
+               "target": rel.get("tag_name", "") if rel else "", "behind": 1 if newer else 0,
+               "news": self._news(rel.get("body", "")) if newer else [], "hers": 0, "others": 0,
+               "checked": round(self.checked, 1), "error": error}
+        self.last, self._last_at = out, self.clock()
+        return out
+
+    def check_due(self) -> bool:
+        return self.clock() - self.checked >= CHECK_HOURS * 3600
+
+    def apply(self) -> dict:
+        """他点了“更新”：下载新版的安装包，记下来，重启时启动器装上。"""
+        import json
+        from .net import DownloadError, download, github_sources
+        s = self.status(fetch=True)
+        if not s.get("ok"):
+            raise ValueError(s.get("why") or "没法更新")
+        if s["error"]:
+            raise ValueError(s["error"])
+        if not s["behind"]:
+            return {"ok": True, "updated": 0, "version": s["version"], "message": "已经是最新的了"}
+        rel = self._latest
+        asset = self._asset(rel) or {}
+        name = str(asset.get("name") or "YuanDai-Setup.exe")
+        digest = str(asset.get("digest") or "")
+        sha = digest.split(":", 1)[1] if digest.startswith("sha256:") else ""
+        folder = self.data_dir() / "updates"
+        target = folder / name
+        with self._lock:
+            try:
+                download(github_sources(asset["browser_download_url"]), target, size=int(asset.get("size") or 0),
+                         sha256=sha, transport=self.transport, name="新版安装包")
+            except (DownloadError, KeyError, OSError) as e:
+                raise ValueError(f"新版下载没成，什么都没动：{e}") from e
+            (folder / PENDING).write_text(json.dumps({"installer": str(target), "version": rel.get("tag_name", ""),
+                                                      "at": self.clock()}, ensure_ascii=False), encoding="utf-8")
+            for old in folder.glob("*.exe"):          # 以前下的旧安装包
+                if old != target:
+                    try:
+                        old.unlink()
+                    except OSError:
+                        pass
+        return {"ok": True, "updated": 1, "from": s["version"], "to": rel.get("tag_name", ""), "news": s["news"],
+                "version": s["version"], "restart": True,
+                "message": "新版下载好了。重启时装上：远黛会自己关掉，大约半分钟后自己再打开"}
+
+
+__all__ = ["Updates", "ReleaseUpdates", "running", "remember_running", "CHECK_HOURS", "PENDING", "version_key"]

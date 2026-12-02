@@ -179,7 +179,21 @@ def test_unavailable_without_a_git_repo(tmp_path):
     plain.mkdir()
     rp = SelfRepair(tmp_path / "data", plain)
     assert "不是 git 仓库" in rp.unavailable()
-    assert "现在修不了" in rp.request("某个工具老是报错，应该能用")
+    assert "改不了自己的程序" in rp.request("某个工具老是报错，应该能用")
+
+
+def test_installed_build_reports_problems_for_the_next_release(tmp_path, monkeypatch):
+    """安装包装的远黛没有 git：她改不了自己，记下的问题进任务记录（同步到云端），开发者在新版里修。"""
+    from yuandai import paths
+    plain = tmp_path / "app"
+    plain.mkdir()
+    monkeypatch.setattr(paths, "installed", lambda: {"version": "2026.1209.0930", "repo": "a/b"})
+    seen = []
+    rp = SelfRepair(tmp_path / "data", plain, record=lambda item, t, d: seen.append((item["id"], t, d)))
+    assert "安装包" in rp.unavailable()
+    out = rp.request("某个工具老是报错，应该能用")
+    assert "新版里修" in out and "已经修好" in out
+    assert seen == [("fix001", "selfrepair.reported", {"why": rp.unavailable()})]
 
 
 def test_crash_detection_and_forbidden_paths():
