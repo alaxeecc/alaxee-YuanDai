@@ -936,11 +936,10 @@
 
         <div class="card">
           <h3>MCP</h3>
-          <p class="hint">配置要从<b>那个 MCP 服务自己的网页</b>（通常是它的 GitHub 页面）复制，是一段以 {"mcpServers": 开头的文字。粘贴到下面的空白框里，点“保存并连接”。需要 Key 的地方可以写成 ${变量名}，远黛会从 .env 读取。</p>
+          <p class="hint">配置要从<b>那个 MCP 服务自己的网页</b>（通常是它的 GitHub 页面）复制，是一段以 {"mcpServers": 开头的文字。粘贴到下面的空白框里，点一下框外面就自动保存、连上（她正在回答也可以）。需要 Key 的地方可以写成 ${变量名}，远黛会从 .env 读取。</p>
           <div id="mcp-list" class="memory-list"></div>
           <textarea id="mcp-config" class="mono" rows="10" spellcheck="false" placeholder="（空白）把从 MCP 服务网页复制的配置粘贴到这里"></textarea>
           <div class="ext-actions">
-            <button class="primary" id="mcp-save">保存并连接</button>
             <button class="ghost small" id="mcp-reload">重新连接</button>
             <span class="hint" id="mcp-path"></span>
           </div>

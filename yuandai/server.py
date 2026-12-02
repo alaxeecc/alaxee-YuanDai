@@ -4795,8 +4795,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 raise HTTPException(400, str(e)) from e
             st.extensions.skills.set_status(item["skill"], "enabled")
             return _catalog() | {"ok": True, "message": f"“{item['name']}”加好了"}
-        if st.busy:
-            raise HTTPException(409, "远黛正在回答，等她说完再加")
         sec, token, account = item.get("secret"), (body.secret if body else "").strip(), ""
         if sec and token:
             token = ec.clean_secret(item, token)
@@ -4840,8 +4838,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                     raise HTTPException(409, str(e)) from e
                 si.forget_source(st.extensions.skills, item["skill"])
             return _catalog() | {"ok": True, "message": f"拿掉了“{item['name']}”（Skills 列表的历史里能恢复）"}
-        if st.busy:
-            raise HTTPException(409, "远黛正在回答，等她说完再改")
         try:
             ec.remove_mcp(st.extensions.mcp.config_path, item)
         except ValueError as e:
@@ -4851,6 +4847,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return _catalog() | {"ok": True, "message": f"拿掉了“{item['name']}”" + ("，Token 也从这台电脑上删掉了" if forgot else "")}
 
     # ---------- 她请他接入的平台（platforms.py）：卡片上贴 Token、同意 / 不要 ----------
+    # 加 / 拿掉 / 改外部服务都不用等她说完：mcp.reload 只重开变了的服务，她正在用的不会断（12-04）
 
     def _platforms():
         return getattr(st.agent, "platforms", None) if st.agent is not None else None
@@ -4868,8 +4865,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         p = _platforms()
         if p is None:
             raise HTTPException(404, "没有这张卡片")
-        if st.busy:
-            raise HTTPException(409, "远黛正在回答，等她说完再点")
         ask = next((a for a in p.pending() if a["id"] == ask_id), None)
         if ask is None:
             raise HTTPException(404, "这张卡片已经处理过了")
@@ -4898,8 +4893,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         p = _platforms()
         if p is None:
             raise HTTPException(404, "没有这个平台")
-        if st.busy:
-            raise HTTPException(409, "远黛正在回答，等她说完再改")
         msg = p.disconnect(name)
         if msg.startswith("错误："):
             raise HTTPException(404, msg.removeprefix("错误："))
@@ -4937,10 +4930,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/mcp/oauth/{name}/logout")
     def mcp_oauth_logout(name: str):
         """退出网页登录：删掉存着的凭证，重新连接时会再要登录。"""
-        if st.busy:
-            raise HTTPException(409, "远黛正在回答，等她说完再改")
         forgot = st.extensions.mcp.oauth_forget(name)
-        st.extensions.mcp.reload(wait=True)
+        st.extensions.mcp.reload(wait=True, restart=(name,))
         return st.extensions.status() | {"ok": True, "message": f"已经退出 {name} 的登录" if forgot else f"{name} 本来就没有登录"}
 
     @app.get("/api/mcp/config")
@@ -4951,8 +4942,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.post("/api/mcp/config")
     def save_mcp_config(body: McpConfigIn):
-        if st.busy:
-            raise HTTPException(409, "远黛正在回答，等她说完再改外部服务")
         try:
             validate_config_text(body.text)
         except ValueError as e:
@@ -4975,9 +4964,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.post("/api/mcp/reload")
     def reload_mcp():
-        if st.busy:
-            raise HTTPException(409, "远黛正在回答，等她说完再重新连接")
-        st.extensions.mcp.reload(wait=True)
+        # 没连上的再试；她没在回答时全部重开（卡住的也能救回来），她在回答时只动没连上的，不打断她正在用的
+        st.extensions.mcp.reload(wait=True, force=not st.busy)
         return st.extensions.status()
 
     # ---------- 记忆 ----------

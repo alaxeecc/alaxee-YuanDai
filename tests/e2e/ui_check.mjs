@@ -360,15 +360,14 @@ async function run(viewport, label, full) {
     });
 
     await step("扩展：错误的 MCP 配置给出中文提示且不保存", async () => {
-      await page.$eval("#mcp-config", (e) => { e.value = '{"mcpServers": {"a": {"command": "x"},}}'; });
-      await page.click("#mcp-save");
-      await waitFor(async () => (await visible("#toast")) && (await text("#toast")).includes("JSON"), 5000, "没有错误提示");
+      await page.$eval("#mcp-config", (e) => { e.value = '{"mcpServers": {"a": {"command": "x"},}}';
+        e.dispatchEvent(new Event("input")); e.dispatchEvent(new Event("change")); });      // 点到框外面 = 自动保存
+      await waitFor(async () => (await text("#mcp-path")).includes("格式还不对"), 5000, "没有错误提示");
     });
 
     await step("扩展：粘贴 MCP 配置 → 已连接并列出工具", async () => {
       const cfg = JSON.stringify({ mcpServers: { demo: { command: PY, args: [DEMO_MCP] }, broken: { command: "no-such-program-yuandai" } } }, null, 2);
-      await page.$eval("#mcp-config", (e, v) => { e.value = v; }, cfg);
-      await page.click("#mcp-save");
+      await page.$eval("#mcp-config", (e, v) => { e.value = v; e.dispatchEvent(new Event("input")); e.dispatchEvent(new Event("change")); }, cfg);
       await waitFor(async () => (await text("#mcp-list")).includes("已连接"), 30000, "MCP 服务没有连上：" + (await text("#mcp-list")));
       const t = await text("#mcp-list");
       expect(t.includes("add") && t.includes("连接失败") && t.includes("找不到要启动的程序"), "MCP 列表内容不对：" + t.slice(0, 200));
