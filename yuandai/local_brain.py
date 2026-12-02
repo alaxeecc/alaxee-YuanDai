@@ -153,6 +153,21 @@ class BrainConf:
         return asdict(self)
 
 
+_ABS_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\|/(?:home|Users|tmp|mnt|var|opt|root)/)")
+
+
+def _strip_paths(v):
+    """发云端前：字符串里像他电脑上完整路径的，只留文件名（列表、字典里的也一样）。"""
+    if isinstance(v, dict):
+        return {k: _strip_paths(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_strip_paths(x) for x in v]
+    if isinstance(v, str) and _ABS_PATH.match(v):
+        from pathlib import PureWindowsPath
+        return PureWindowsPath(v).name
+    return v
+
+
 @dataclass(frozen=True)
 class Profile:
     """一种启动方式。她自己试、自己降级，不用他填。"""
@@ -3466,6 +3481,7 @@ class LocalBrain:
                 "checkup": i.get("checkup"), "baseline": self._state.get("baseline") or None,
                 "glitches": i.get("glitches"), "idle_why": i.get("idle_why") or "", "models": models,
                 "args": [a if not re.search(r"[\\/]", str(a)) else name(a) for a in (i.get("args") or [])]}
+        data = _strip_paths(data)          # 别处带出来的完整路径（比如 baseline 里的引擎位置）也只留文件名
         p = data["placement"] or {}
         key = json.dumps([data["enabled"], data["status"], data["error"], model.get("path"), data["profile"],
                           round(float(p.get("gpu_gb") or 0)), round(float(p.get("cpu_gb") or 0)), data["tuned"],
