@@ -196,6 +196,20 @@ async function run(viewport, label, full) {
       expect(!(await visible("#switch-panel")), "按 Esc 后面板没关");
     });
 
+    await step("对话页：收藏、体检（换模型的面板）", async () => {
+      await page.click("#switch-btn");
+      await waitFor(async () => (await page.$$("#switch-body .mi-star")).length > 3, 8000, "模型前面没有收藏的星");
+      await page.evaluate(() => [...document.querySelectorAll("#switch-body .model-item")].find((b) => b.textContent.includes("gpt-4o")).querySelector(".mi-star").click());
+      expect(await visible("#switch-panel"), "点了收藏面板就关了");
+      await page.evaluate(() => document.querySelector("#switch-chips [data-chip=fav]").click());
+      expect(await visible("#switch-panel"), "点了筛选面板就关了");
+      await waitFor(async () => (await text("#switch-body")).includes("收藏"), 5000, "“常用”里没有收藏的模型");
+      await page.click("#switch-check");
+      await waitFor(async () => (await page.$$("#switch-body .mi-state.ok")).length > 0, 30000,
+        "体检完没有标出能用的：" + (await text("#switch-check-state")));
+      await page.keyboard.press("Escape");
+    });
+
     await step("记忆：添加、否定、撤回", async () => {
       await nav("memory");
       await page.type("#memory-content", "我喜欢简洁的回答");

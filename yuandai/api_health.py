@@ -169,7 +169,13 @@ def free_note(base_url: str, model: str) -> dict:
         return {"free": "paid", "per_day": 0, "note": "DeepSeek 不免费，但很便宜（非高峰时段还半价）。"}
     if "openai.com" in host:
         return {"free": "paid", "per_day": 0, "note": "OpenAI 要花钱，而且国内要开代理、节点不能选香港或大陆。"}
+    # 中转 / 聚合接口（他云端 12-02 用的：free/qwen-3.8-max、deepseek/…-1017-free）：名字里带 free 的是那家标成免费的
+    if FREE_NAME.search(m):
+        return {"free": "free", "per_day": 0, "note": "名字里带 free：这家标成免费的模型（每天能用多少以那家为准，常常限流、下架得勤）。"}
     return {"free": "", "per_day": 0, "note": ""}
+
+
+FREE_NAME = re.compile(r"(^|[/:_\-.])free([/:_\-.]|$)")
 
 
 def _next_reset(reset: str, now: float) -> float:

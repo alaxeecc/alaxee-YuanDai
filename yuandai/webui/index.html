@@ -81,8 +81,13 @@
           <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
         </button>
         <div id="switch-panel" class="switch-panel" hidden>
-          <input id="switch-search" placeholder="搜索模型…" spellcheck="false" autocomplete="off">
+          <input id="switch-search" placeholder="搜索所有服务的模型…" spellcheck="false" autocomplete="off">
+          <div id="switch-chips" class="mchips"></div>
           <div id="switch-body" class="switch-body"></div>
+          <div class="switch-check">
+            <button type="button" id="switch-check" class="ghost small">体检</button>
+            <span id="switch-check-state" class="muted-note"></span>
+          </div>
           <div class="switch-foot">
             <button type="button" id="switch-refresh" class="link">刷新列表</button>
             <button type="button" id="switch-manage" class="link">换服务 / 管理 Key…</button>
@@ -343,11 +348,13 @@
             <small id="models-hint" class="hint"></small>
             <div id="settings-models" class="model-picker" hidden>
               <input id="settings-model-search" placeholder="搜索模型…" spellcheck="false" autocomplete="off">
+              <div id="settings-model-chips" class="mchips"></div>
               <div id="settings-model-list" class="model-list"></div>
             </div>
           </label>
           <div class="test-row">
             <button type="button" id="save-btn" class="primary">保存并开始使用</button>
+            <button type="button" id="save-only-btn" class="ghost" title="Key 和地址先存起来，远黛现在用的模型不变；以后在对话页的“换模型”里就能选到这家的模型">只保存，先不换</button>
             <button type="button" id="test-btn" class="ghost">测试连接</button>
             <span id="test-result" class="test-result"></span>
             <button type="button" id="delete-provider" class="ghost small danger" hidden>删除这个接口</button>

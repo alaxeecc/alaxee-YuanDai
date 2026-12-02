@@ -1927,7 +1927,9 @@ class SettingsIn(BaseModel):
     provider: str = "custom"    # “custom” 表示新添加一个自定义接口；c-xxxx 是已添加的自定义接口
     name: str = ""              # 自定义接口的名字（留空按地址自动起名）
     base_url: str
-    model: str
+    model: str = ""
+    # False = 只保存（接口、Key 记下，选的模型记成这家的“上次选的”），她现在用的模型不变（12-06 他：只想保存不想使用）
+    use: bool = True
     temperature: float = Field(0.7, ge=0, le=2)
     api_key: str = ""          # 留空表示沿用已保存的 Key
     working_dir: str = ""
@@ -1971,6 +1973,20 @@ class ProbeIn(BaseModel):
     base_url: str
     model: str = ""
     api_key: str = ""          # 留空表示用已保存的 Key
+
+
+class ModelRef(BaseModel):
+    provider: str = Field(min_length=1, max_length=40)
+    model: str = Field(min_length=1, max_length=300)
+
+
+class ModelCheckIn(BaseModel):
+    items: list[ModelRef] = Field(default_factory=list, max_length=200)
+    wait: bool = False          # 测试用：等试完再返回
+
+
+class FavoriteIn(ModelRef):
+    on: bool = True
 
 
 class SwitchIn(BaseModel):
@@ -2139,6 +2155,14 @@ def _model_info(item: Any) -> dict | None:
         name = item.get("name") or item.get("display_name") or item.get("displayName")
         if isinstance(name, str) and name and name != mid:
             info["name"] = name
+        # OpenRouter 等在列表里直接给价格：输入、输出都是 0 就是免费的（比按名字猜准）
+        price = item.get("pricing")
+        if isinstance(price, dict) and ("prompt" in price or "completion" in price):
+            try:
+                zero = float(price.get("prompt") or 0) == 0 and float(price.get("completion") or 0) == 0
+                info["price"] = "free" if zero else "paid"
+            except (TypeError, ValueError):
+                pass
     return info
 
 
@@ -2547,7 +2571,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def save_settings(body: SettingsIn):
         base_url = _check_base_url(body.base_url)
         model = body.model.strip()
-        if not model:
+        if not model and body.use:
             raise HTTPException(400, "请选择或填写模型名")
         working_dir = body.working_dir.strip() or "."
         wd = Path(working_dir).expanduser()
@@ -2581,6 +2605,16 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             real_env = os.environ if st.environ is None else st.environ
             if real_env.get(key_env) and real_env.get(key_env) != body.api_key.strip():
                 warnings.append(f"系统环境变量里已经有 {key_env}，远黛会优先用环境变量里的那个 Key。")
+        if not body.use:
+            # 只保存：接口和 Key 记下；选了模型就记成这家“上次选的”（放在最近列表的后面，不顶掉正在用的）
+            if model:
+                rest = [r for r in (local.get("recent") or []) if isinstance(r, dict)
+                        and not (r.get("provider") == provider and r.get("model") == model)]
+                local["recent"] = (rest[:7] + [{"provider": provider, "base_url": base_url, "model": model}])
+            cfg.write_local_settings(local, st.local_path)
+            applied = st.apply_settings() if body.api_key.strip() else True    # 换了 Key：别处（后台、备用）用这家的也换上
+            return {"ok": True, "warnings": warnings, "state": get_state(), "applied": applied, "provider": provider,
+                    "saved_only": True}
 
         local["provider"] = provider
         local["working_dir"] = working_dir
@@ -2822,7 +2856,10 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def list_models(body: ProbeIn):
         base_url = _check_base_url(body.base_url)
         try:
-            return {"ok": True, "models": _list_models(base_url, _probe_key(body), transport)}
+            key = _probe_key(body)
+            favs = {(f["provider"], f["model"]) for f in _favorites()}
+            return {"ok": True, "models": _annotate(body.provider, base_url, key, _list_models(base_url, key, transport),
+                                                    favs, time.time())}
         except Exception as e:  # noqa: BLE001 — 错误原样告诉用户
             return {"ok": False, "error": _friendly_error(e), "models": []}
 
@@ -2843,6 +2880,171 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         model_cache[cache_key] = (time.time(), models)
         return {"ok": True, "models": models}
 
+    # ----- 模型库（12-06 他：每个接口几十上百个模型，哪些免费、哪些能用完全找不到，总不能每次都翻）
+    # 所有填过 Key 的服务的模型放在一起，每个标上：免费 / 免费档 / 收费（各家规则 + 列表里给的价格 + 名字里的 free），
+    # 能不能用（平时用的记录 + 体检：每个问一句很短的、带一个工具），收藏的排最前。
+    lib_cache: dict[tuple, tuple[float, list]] = {}
+    st.model_check = {"running": False, "done": 0, "total": 0, "at": 0.0}
+
+    def _favorites(local: dict | None = None) -> list[dict]:
+        local = cfg.read_local_settings(st.local_path) if local is None else local
+        return [f for f in (local.get("model_favorites") or []) if isinstance(f, dict) and f.get("provider") and f.get("model")]
+
+    def _model_status(base: str, model: str, key: str, now: float) -> dict:
+        """这个模型现在能不能用：ok 能用 / warn 能聊但不会用工具 / bad 用不了 / wait 暂时用不了 / "" 没试过。"""
+        h = st.health
+        rec = h.data.get(api_health.key_of(base, model)) if h is not None else None
+        if not rec or not rec.get("log"):
+            return {"status": "", "status_text": "没试过"}
+        fp = api_health.fingerprint(key)
+        if fp and rec.get("fp") and fp != rec["fp"]:
+            return {"status": "", "status_text": "换了 Key，还没试过"}
+        last = rec["log"][-1]
+        ago = now - float(last.get("t") or 0)
+        oks = [r for r in rec["log"][-10:] if r.get("ok") and r.get("ms")]
+        avg = round(sum(r["ms"] for r in oks) / len(oks) / 1000, 1) if oks else None
+        skip = h.skip_reason(base, model, api_key=key, now=now)
+        if rec.get("sticky"):
+            word = api_health.KINDS.get(rec["sticky"], api_health.KINDS["other"])[0]
+            return {"status": "bad", "status_text": f"用不了：{word}", "why": api_health.KINDS.get(rec["sticky"], api_health.KINDS["other"])[2]}
+        if last.get("ok"):
+            return {"status": "ok", "status_text": "能用" + (f" · {avg} 秒" if avg else ""), "avg_s": avg, "ago": int(ago),
+                    "tools": rec.get("tools")}
+        kind = last.get("kind", "other")
+        if kind == "no_tools":
+            return {"status": "warn", "status_text": "能聊天，不会用工具", "why": api_health.KINDS["no_tools"][2]}
+        word, why, fix = api_health.KINDS.get(kind, api_health.KINDS["other"])
+        if skip:
+            return {"status": "wait", "status_text": skip, "why": why + fix}
+        return {"status": "bad", "status_text": f"上次失败：{word}", "why": why + fix, "ago": int(ago)}
+
+    def _annotate(pid: str, base: str, key: str, models: list[dict], favs: set, now: float) -> list[dict]:
+        out = []
+        for m in models:
+            note = api_health.free_note(base, m["id"])
+            free = {"free": "free", "paid": "paid"}.get(m.get("price", ""), "") or note["free"]
+            if m.get("price") == "free" and note["free"] == "tier":
+                free = "tier"                                   # OpenRouter 的 :free 价格是 0，但每天只有 50 次
+            out.append({**m, "provider": pid, "free": free, "free_note": note["note"] if note["free"] == free else "",
+                        "fav": (pid, m["id"]) in favs, **_model_status(base, m["id"], key, now)})
+        return out
+
+    def _library_sources() -> list[tuple[dict, str, str]]:
+        """要列模型的服务：填过 Key 的云端服务、自己加的接口，加上正在用的那个（本机的也算）。→ (服务, 地址, Key)"""
+        s = st.settings
+        env = st.env_values()
+        current = s.provider or guess_provider(s.base_url, st.customs())
+        out = []
+        for p_ in all_providers(st.customs()):
+            base = str(p_.get("base_url") or "").rstrip("/")
+            if p_["id"] == current:
+                out.append((p_, s.base_url.rstrip("/"), s.api_key))
+                continue
+            if not base or p_["id"] == NEW_CUSTOM or p_.get("group") == "local":
+                continue
+            key = (env.get(p_.get("key_env") or "", "") or "").strip()
+            if key or p_.get("user"):
+                out.append((p_, base, key))
+        return out
+
+    def _library(refresh: bool = False) -> dict:
+        now = time.time()
+        favs_list = _favorites()
+        favs = {(f["provider"], f["model"]) for f in favs_list}
+        sources = _library_sources()
+
+        def fetch(src):
+            p_, base, key = src
+            ck = (base, api_health.fingerprint(key))
+            hit = lib_cache.get(ck)
+            if hit and not refresh and now - hit[0] < 600:
+                return p_, base, key, hit[1], ""
+            try:
+                models = _list_models(base, key, transport, timeout=15)
+            except Exception as e:  # noqa: BLE001
+                return p_, base, key, (hit[1] if hit else []), _friendly_error(e)
+            lib_cache[ck] = (now, models)
+            return p_, base, key, models, ""
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            got = list(pool.map(fetch, sources))
+        providers, models = [], []
+        for p_, base, key, ms, err in got:
+            chat = [m for m in ms if m.get("kind") == "chat"]
+            providers.append({"id": p_["id"], "name": p_["name"].replace("（本机）", ""), "base_url": base,
+                              "count": len(chat), "error": err})
+            models += _annotate(p_["id"], base, key, chat, favs, now)
+        # 收藏了、但这家这次没列出来的（下架了 / 连不上）：也摆着，标出来
+        listed = {(m["provider"], m["id"]) for m in models}
+        names = {pp["id"]: pp for pp in providers}
+        for f in favs_list:
+            if (f["provider"], f["model"]) not in listed and f["provider"] in names:
+                models.append({"id": f["model"], "kind": "chat", "tools": None, "provider": f["provider"], "free": "",
+                               "fav": True, "status": "bad", "status_text": "这家的列表里没有它了（下架了或连不上）"})
+        s = st.settings
+        return {"providers": providers, "models": models,
+                "current": {"provider": s.provider or guess_provider(s.base_url, st.customs()), "model": s.model},
+                "check": dict(st.model_check)}
+
+    @app.get("/api/models/all")
+    def models_library(refresh: bool = False):
+        return _library(refresh)
+
+    @app.post("/api/models/favorite")
+    def models_favorite(body: FavoriteIn):
+        local = cfg.read_local_settings(st.local_path)
+        favs = [f for f in _favorites(local) if not (f["provider"] == body.provider and f["model"] == body.model)]
+        if body.on:
+            favs.append({"provider": body.provider, "model": body.model})
+        local["model_favorites"] = favs[-200:]
+        cfg.write_local_settings(local, st.local_path)
+        return {"ok": True, "favorites": favs}
+
+    @app.post("/api/models/check")
+    def models_check(body: ModelCheckIn):
+        """体检：给的这些模型各问一句很短的话（带一个工具，看会不会用工具），结果记进平时的记录。
+        一次最多 40 个、同时 6 个；每个只用一次次数。在后台做，网页隔一会儿来看进度。"""
+        if st.model_check.get("running"):
+            raise HTTPException(409, "正在体检，等这一轮试完")
+        srcs = {p_["id"]: (base, key) for p_, base, key in _library_sources()}
+        jobs = []
+        for it in body.items:
+            if it.provider in srcs and (it.provider, it.model) not in {(j[0], j[2]) for j in jobs}:
+                base, key = srcs[it.provider]
+                jobs.append((it.provider, base, it.model, key))
+        jobs = jobs[:40]
+        if not jobs:
+            raise HTTPException(400, "没有可以试的模型（这家的 Key 没填，或者不在列表里）")
+        st.model_check = {"running": True, "done": 0, "total": len(jobs), "at": time.time()}
+        msgs = [{"role": "system", "content": "这是一次连通测试。"}, {"role": "user", "content": "只回一个字：好"}]
+        tools = [{"type": "function", "function": {
+            "name": "remember", "description": "记下一件事",
+            "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}}]
+
+        def probe(job) -> None:
+            _pid, base, m, key = job
+            ps = dataclasses.replace(st.settings, base_url=base, model=m, api_key=key, timeout=40)
+            client = OpenAICompatibleClient(ps, transport=transport, retry_waits=())
+            t0, err = time.time(), ""
+            try:
+                client.chat(msgs, tools)                    # 云端的成没成 client 自己记（api_health）
+            except Exception as e:  # noqa: BLE001
+                err = str(e) or type(e).__name__
+            if client.local and st.health is not None:      # 本机的平时不记，体检的结果要记下来才看得到
+                st.health.record(base, m, not err, err, (time.time() - t0) * 1000, 0, True, api_key=key, probe=True)
+            st.model_check["done"] += 1
+
+        def run() -> None:
+            try:
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    list(pool.map(probe, jobs))
+            finally:
+                st.model_check = {**st.model_check, "running": False, "at": time.time()}
+        if body.wait:
+            run()
+        else:
+            threading.Thread(target=run, daemon=True, name="model-check").start()
+        return {"ok": True, "total": len(jobs), "check": dict(st.model_check)}
+
     @app.post("/api/switch")
     def switch_model(body: SwitchIn):
         """对话页里快速换模型：只改模型（以及从“最近使用”里选时的服务和地址），其他设置不变。"""
@@ -2851,6 +3053,12 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         customs = st.customs()
         provider = body.provider or current.provider or guess_provider(current.base_url, customs)
         base_url = _check_base_url(body.base_url) if body.base_url else current.base_url
+        if body.provider and not body.base_url and body.provider != current.provider:
+            # 从模型库里换到另一家：地址用那家的
+            p_ = get_provider(body.provider, customs)
+            if p_ is None or not p_.get("base_url"):
+                raise HTTPException(400, "不认识这个服务，去设置页选一下")
+            base_url = str(p_["base_url"]).rstrip("/")
         key_env = _key_env_for(provider, customs) if body.provider else current.api_key_env
         local["provider"] = provider
         local["model"] = {**(local.get("model") or {}), "base_url": base_url, "model": body.model.strip(),

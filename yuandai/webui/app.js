@@ -360,9 +360,10 @@ async function fetchModels(quiet) {
     if (!r.ok) { hint.textContent = quiet ? "没能自动获取模型列表，可以直接输入模型名。" : r.error; hint.className = quiet ? "hint" : "hint err"; return; }
     settingsModels = normalizeModels(r.models);
     r.models = settingsModels;
-    const chatCount = r.models.filter((m) => m.kind === "chat").length;
+    const chat = r.models.filter((m) => m.kind === "chat");
+    const nFree = chat.filter((m) => m.free === "free" || m.free === "tier").length;
     hint.textContent = r.models.length
-      ? `找到 ${r.models.length} 个模型（${chatCount} 个可以聊天${r.models.length > chatCount ? "，其余放在列表最下面" : ""}），点一个即可选中。`
+      ? `找到 ${chat.length} 个能聊天的模型${nFree ? `，其中 ${nFree} 个免费` : ""}${r.models.length > chat.length ? `（另有 ${r.models.length - chat.length} 个画图、向量等放在最下面）` : ""}，点一个即可选中。`
       : "这个服务没有返回模型列表，请直接输入模型名。";
     if (!$("#f-model").value) { const first = r.models.find((m) => m.kind === "chat"); if (first) $("#f-model").value = first.id; }
     renderSettingsModels();
@@ -374,38 +375,90 @@ async function fetchModels(quiet) {
 }
 
 // ---------- 模型列表（设置页和对话页共用） ----------
+// 12-06 他：每个接口几十上百个模型，哪些免费、哪些能用完全找不到。每个模型标上：
+// 免费 / 免费档（有限额）/ 收费，能用（几秒）/ 用不了（为什么）/ 没试过；收藏的、能用的、免费的排前面。
 let settingsModels = [];
 
-// 统一成 {id, kind, tools, name}：旧版后台返回的是纯字符串列表，也能正常显示
+// 统一成 {id, kind, tools, name, free, status…}：旧版后台返回的是纯字符串列表，也能正常显示
 function normalizeModels(list) {
   return (list || []).map((m) => (typeof m === "string" ? { id: m, kind: "chat", tools: null } : m))
     .filter((m) => m && typeof m.id === "string" && m.id)
     .map((m) => ({ ...m, kind: m.kind || "chat" }));
 }
+const FREE_TEXT = { free: ["免费", "free"], tier: ["免费档", "tier"], paid: ["收费", "paid"] };
+// 排序：收藏 → 能用 → 免费 → 没试过 → 用不了；同一档按名字
+function modelRank(m) {
+  const st = { ok: 0, warn: 1, "": 2, wait: 3, bad: 4 }[m.status || ""] ?? 2;
+  const fr = { free: 0, tier: 1, "": 2, paid: 3 }[m.free || ""] ?? 2;
+  return [m.fav ? 0 : 1, st, fr, m.id.toLowerCase()];
+}
+function byRank(a, b) {
+  const x = modelRank(a), y = modelRank(b);
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+  return 0;
+}
 
-function modelItem(m, current, onPick, sub) {
-  const b = el("button", "model-item" + (m.id === current ? " current" : ""));
-  b.type = "button";
+function modelItem(m, current, onPick, sub, onStar) {
+  const b = el("div", "model-item" + (m.id === current ? " current" : "") + (m.status === "bad" ? " dim" : ""));
+  b.tabIndex = 0;
+  b.setAttribute("role", "button");
+  if (onStar) {
+    const star = el("button", "mi-star" + (m.fav ? " on" : ""), m.fav ? "★" : "☆");
+    star.type = "button"; star.title = m.fav ? "取消收藏" : "收藏：以后在“常用”里一眼看到";
+    star.addEventListener("click", (e) => { e.stopPropagation(); onStar(m, star); });
+    b.append(star);
+  }
   const main = el("span", "mi-main", m.id);
   if (sub || m.name) main.append(el("span", "mi-sub", sub || m.name));
   b.append(main);
-  if (m.tools === false) b.append(el("span", "mi-badge", "不支持工具"));
+  const tags = el("span", "mi-tags");
+  const fr = FREE_TEXT[m.free];
+  if (fr) { const t = el("span", "mi-free " + fr[1], fr[0]); if (m.free_note) t.title = m.free_note; tags.append(t); }
+  if (m.status && m.status_text) {                 // 没试过的不标（几百个“没试过”只会添乱）
+    const t = el("span", "mi-state " + (m.status || "none"), m.status_text);
+    if (m.why) t.title = m.why;
+    tags.append(t);
+  } else if (m.tools === false) tags.append(el("span", "mi-state warn", "不支持工具"));
+  b.append(tags);
   if (m.id === current) b.append(el("span", "mi-check", "✓"));
   b.addEventListener("click", () => onPick(m));
+  b.addEventListener("keydown", (e) => { if (e.key === "Enter") onPick(m); });
   return b;
 }
 
-function renderModelList(container, models, { current, filter, onPick, emptyText }) {
+const MODEL_CHIPS = [["all", "全部"], ["free", "免费"], ["ok", "能用"]];
+function modelFilter(chip) {
+  return chip === "free" ? (m) => m.free === "free" || m.free === "tier"
+    : chip === "ok" ? (m) => m.status === "ok" || m.status === "warn"
+    : chip === "fav" ? (m) => m.fav : () => true;
+}
+function renderChips(box, chips, current, models, onPick) {
+  box.innerHTML = "";
+  for (const [id, label] of chips) {
+    const n = models.filter(modelFilter(id)).length;
+    if (!n && id !== current) continue;                // 一个都没有的筛选不摆出来
+    const c = el("button", "mchip" + (id === current ? " active" : ""));
+    c.type = "button"; c.dataset.chip = id;
+    c.append(el("span", "", label), el("b", "", String(n)));
+    c.addEventListener("click", () => onPick(id));
+    box.append(c);
+  }
+  if (box.children.length < 2) box.innerHTML = "";
+}
+
+function renderModelList(container, models, { current, filter, onPick, emptyText, chip = "all", onStar }) {
   container.innerHTML = "";
   const q = (filter || "").trim().toLowerCase();
   const match = (m) => !q || m.id.toLowerCase().includes(q) || (m.name || "").toLowerCase().includes(q);
-  const chat = models.filter((m) => m.kind === "chat" && match(m));
-  const other = models.filter((m) => m.kind !== "chat" && match(m));
+  const keep = modelFilter(chip);
+  const chat = models.filter((m) => m.kind === "chat" && match(m) && keep(m)).sort(byRank);
+  const other = models.filter((m) => m.kind !== "chat" && match(m) && chip === "all");
   if (!chat.length && !other.length) {
-    container.append(el("div", "list-note", q ? `没有名字里包含“${filter.trim()}”的模型` : (emptyText || "没有模型")));
+    container.append(el("div", "list-note", q ? `没有名字里包含“${filter.trim()}”的模型` : chip === "ok" ? "还没有试过能用的。点下面的“体检”试一遍。"
+      : chip === "free" ? "这家没有标成免费的模型。" : (emptyText || "没有模型")));
     return;
   }
-  chat.forEach((m) => container.append(modelItem(m, current, onPick)));
+  chat.forEach((m) => container.append(modelItem(m, current, onPick, "", onStar)));
   if (other.length) {
     const d = el("details", "other-models");
     if (!chat.length || q) d.open = true;
@@ -415,24 +468,35 @@ function renderModelList(container, models, { current, filter, onPick, emptyText
   }
 }
 
+let settingsChip = "all";
 function renderSettingsModels() {
   const box = $("#settings-models");
   box.hidden = !settingsModels.length;
   if (!settingsModels.length) return;
+  renderChips($("#settings-model-chips"), MODEL_CHIPS, settingsChip, settingsModels.filter((m) => m.kind === "chat"),
+    (c) => { settingsChip = c; renderSettingsModels(); });
   renderModelList($("#settings-model-list"), settingsModels, {
     current: $("#f-model").value.trim(),
     filter: $("#settings-model-search").value,
+    chip: settingsChip,
     onPick: (m) => { $("#f-model").value = m.id; setTest("", ""); renderSettingsModels(); },
   });
 }
 $("#settings-model-search").addEventListener("input", renderSettingsModels);
 $("#f-model").addEventListener("input", () => { if (settingsModels.length) renderSettingsModels(); });
 
-// ---------- 对话页：快速切换模型 ----------
-let switchModels = null;     // 当前服务的模型列表（打开面板时获取）
-let switchError = "";
+// ---------- 对话页：换模型（所有填过 Key 的服务放在一起）----------
+let lib = null;              // /api/models/all：{providers, models, current, check}
+let libAt = 0, libError = "", libPoll = null;
+let switchChip = localStorage.getItem("yd-switch-chip") || "";
+const SWITCH_CHIPS = [["fav", "常用"], ["free", "免费"], ["ok", "能用"], ["all", "全部"]];
 
-function providerName(id) { const p = state && providerById(id); return p ? p.name : (id || "自定义"); }
+function providerName(id) {
+  const p = state && providerById(id);
+  if (p) return p.name.replace("（本机）", "");
+  const q = lib && lib.providers.find((x) => x.id === id);
+  return q ? q.name : (id || "自定义");
+}
 
 function updateSwitcher() {
   const s = state.settings;
@@ -440,50 +504,146 @@ function updateSwitcher() {
   $("#switch-dot").classList.toggle("ok", state.configured);
 }
 
-function renderSwitchPanel() {
-  const body = $("#switch-body");
-  const q = $("#switch-search").value;
+// “常用”：收藏的 + 最近用过的（最近用过的标在模型库里找到的那条上，免费 / 能不能用跟着显示）
+function libFind(provider, id) { return (lib && lib.models.find((m) => m.provider === provider && m.id === id)) || null; }
+function recentModels() {
   const s = state.settings;
-  body.innerHTML = "";
-  const recent = state.recent || [];
-  const qq = q.trim().toLowerCase();
-  const recentShown = recent.filter((r) => !qq || r.model.toLowerCase().includes(qq));
-  if (recentShown.length > 1 || (recentShown.length === 1 && recentShown[0].model !== s.model)) {
-    body.append(el("div", "group-title", "最近使用"));
-    for (const r of recentShown) {
-      const isCurrent = r.base_url === s.base_url && r.model === s.model;
-      body.append(modelItem({ id: r.model }, isCurrent ? r.model : "", () => switchTo(r), providerName(r.provider)));
-    }
-  }
-  body.append(el("div", "group-title", `${providerName(s.provider)} 的全部模型` + (switchModels ? `（${switchModels.length}）` : "")));
-  const list = el("div");
-  body.append(list);
-  if (switchModels === null) {
-    list.append(el("div", "list-note", switchError || "正在获取模型列表…"));
-  } else {
-    renderModelList(list, switchModels, {
-      current: s.model, filter: q, onPick: (m) => switchTo({ model: m.id }),
-      emptyText: "这个服务没有返回模型列表。可以到设置页直接输入模型名。",
-    });
-  }
+  return (state.recent || []).map((r) => libFind(r.provider, r.model) || { id: r.model, provider: r.provider, kind: "chat", base_url: r.base_url })
+    .filter((m, i, xs) => xs.findIndex((x) => x.provider === m.provider && x.id === m.id) === i)
+    .filter((m) => !(m.provider === s.provider && m.id === s.model) || (state.recent || []).length > 1);
+}
+async function toggleStar(m, btn) {
+  m.fav = !m.fav;
+  btn.textContent = m.fav ? "★" : "☆"; btn.classList.toggle("on", m.fav);
+  try { await api("/api/models/favorite", { provider: m.provider, model: m.id, on: m.fav }); }
+  catch (e) { toast(e.message, true); m.fav = !m.fav; }
+  const hit = libFind(m.provider, m.id); if (hit && hit !== m) hit.fav = m.fav;
+  if (lib) renderSwitchPanel();
 }
 
-async function loadSwitchModels(refresh) {
-  switchModels = null; switchError = "";
-  renderSwitchPanel();
-  try {
-    const r = await api("/api/models/current" + (refresh ? "?refresh=1" : ""));
-    if (r.ok) switchModels = normalizeModels(r.models); else switchError = "获取模型列表失败：" + r.error;
-  } catch (e) { switchError = "获取模型列表失败：" + e.message; }
-  if (!$("#switch-panel").hidden) renderSwitchPanel();
+function switchVisible() {
+  // 现在列着的那些（体检就试这些）
+  if (!lib) return [];
+  const q = $("#switch-search").value.trim().toLowerCase();
+  const match = (m) => !q || m.id.toLowerCase().includes(q) || (m.name || "").toLowerCase().includes(q);
+  if (q) return lib.models.filter(match);
+  if (switchChip === "fav") {
+    const favs = lib.models.filter((m) => m.fav);
+    return favs.concat(recentModels().filter((r) => !favs.some((f) => f.provider === r.provider && f.id === r.id)));
+  }
+  return lib.models.filter(modelFilter(switchChip));
 }
+
+function renderSwitchPanel() {
+  const body = $("#switch-body");
+  const s = state.settings;
+  body.innerHTML = "";
+  if (!lib) {
+    body.append(el("div", "list-note", libError || "正在获取各家的模型列表…"));
+    $("#switch-chips").innerHTML = "";
+    return;
+  }
+  const q = $("#switch-search").value.trim();
+  const favs = lib.models.filter((m) => m.fav);
+  if (!switchChip) switchChip = favs.length ? "fav" : "all";
+  const counts = { fav: favs.length + recentModels().filter((r) => !r.fav).length };
+  $("#switch-chips").innerHTML = "";
+  for (const [id, label] of SWITCH_CHIPS) {
+    const n = id === "fav" ? counts.fav : lib.models.filter(modelFilter(id)).length;
+    if (!n && id !== switchChip && id !== "all") continue;
+    const c = el("button", "mchip" + (!q && id === switchChip ? " active" : ""));
+    c.type = "button"; c.dataset.chip = id;
+    c.append(el("span", "", label), el("b", "", String(n)));
+    c.addEventListener("click", () => {
+      switchChip = id; localStorage.setItem("yd-switch-chip", id);
+      $("#switch-search").value = ""; renderSwitchPanel();
+    });
+    $("#switch-chips").append(c);
+  }
+  const isCur = (m) => m.provider === s.provider && m.id === s.model;
+  const pick = (m) => switchTo({ model: m.id, provider: m.provider, base_url: (lib.providers.find((p) => p.id === m.provider) || {}).base_url || m.base_url });
+  const row = (m, sub) => modelItem(m, isCur(m) ? m.id : "", pick, sub, toggleStar);
+  const flat = (title, items) => {
+    if (!items.length) return;
+    body.append(el("div", "group-title", title));
+    items.forEach((m) => body.append(row(m, providerName(m.provider))));
+  };
+  if (!q && switchChip === "fav") {
+    flat("收藏", favs.sort(byRank));
+    flat("最近使用", recentModels().filter((r) => !r.fav));
+    if (!body.children.length) body.append(el("div", "list-note", "还没有收藏的。点模型前面的 ☆ 收藏，以后就在这里。"));
+  } else {
+    if (!q && switchChip === "all") flat("最近使用", recentModels().slice(0, 4));
+    // 按服务分组；一组最多先列 60 个
+    const keep = q ? (m) => m.id.toLowerCase().includes(q.toLowerCase()) || (m.name || "").toLowerCase().includes(q.toLowerCase()) : modelFilter(switchChip);
+    for (const p of lib.providers) {
+      const items = lib.models.filter((m) => m.provider === p.id && keep(m)).sort(byRank);
+      if (!items.length && !p.error) continue;
+      const head = el("div", "group-title", `${p.name}（${items.length}）`);
+      if (p.error) { head.append(el("span", "mi-state bad", "列表拿不到")); head.title = p.error; }
+      body.append(head);
+      const LIMIT = 60;
+      items.slice(0, LIMIT).forEach((m) => body.append(row(m)));
+      if (items.length > LIMIT) {
+        const more = el("button", "mem-more", `再列 ${items.length - LIMIT} 个`);
+        more.type = "button";
+        more.addEventListener("click", () => { items.slice(LIMIT).forEach((m) => more.before(row(m))); more.remove(); });
+        body.append(more);
+      }
+    }
+    if (!body.children.length) body.append(el("div", "list-note", q ? `没有名字里包含“${q}”的模型`
+      : switchChip === "ok" ? "还没有试过能用的。点下面的“体检”试一遍。" : switchChip === "free" ? "填过 Key 的服务里没有标成免费的模型。" : "没有模型。"));
+  }
+  renderCheckBar();
+}
+function renderCheckBar() {
+  const ck = (lib && lib.check) || {};
+  const btn = $("#switch-check"), note = $("#switch-check-state");
+  if (ck.running) {
+    btn.disabled = true; btn.textContent = "正在体检…";
+    note.textContent = `${ck.done} / ${ck.total}`;
+    return;
+  }
+  const vis = switchVisible().filter((m) => m.kind !== "other");
+  const n = Math.min(40, vis.length);
+  btn.disabled = !n;
+  btn.textContent = n ? `体检这 ${n} 个` : "体检";
+  btn.title = "每个模型问一句很短的话（带一个工具，看会不会用工具），每个只用一次次数。没试过的先试。";
+  note.textContent = ck.at ? `上次体检 ${agoText(ck.at)}` : "";
+}
+
+async function loadLibrary(refresh) {
+  if (refresh) { lib = null; renderSwitchPanel(); }
+  libError = "";
+  try {
+    lib = await api("/api/models/all" + (refresh ? "?refresh=1" : ""));
+    libAt = Date.now();
+  } catch (e) { libError = "获取模型列表失败：" + e.message; }
+  if (!$("#switch-panel").hidden) renderSwitchPanel();
+  clearTimeout(libPoll);
+  if (lib && lib.check && lib.check.running) libPoll = setTimeout(() => loadLibrary(false), 2000);
+}
+
+$("#switch-check").addEventListener("click", async () => {
+  // 没试过的、上次失败的先试；能用的放最后
+  const vis = switchVisible().filter((m) => m.kind !== "other");
+  const order = { "": 0, bad: 1, wait: 2, warn: 3, ok: 4 };
+  const items = [...vis].sort((a, b) => (order[a.status || ""] ?? 0) - (order[b.status || ""] ?? 0)).slice(0, 40)
+    .map((m) => ({ provider: m.provider, model: m.id }));
+  try {
+    const r = await api("/api/models/check", { items });
+    lib.check = r.check;
+    renderCheckBar();
+    libPoll = setTimeout(() => loadLibrary(false), 1500);
+  } catch (e) { toast(e.message, true); }
+});
 
 function openSwitcher() {
   if (!state.configured) { showView("settings"); return; }
   $("#switch-panel").hidden = false;
   $("#switch-search").value = "";
   renderSwitchPanel();
-  if (switchModels === null || switchError) loadSwitchModels(false);
+  if (!lib || libError || Date.now() - libAt > 60000) loadLibrary(false);
   $("#switch-search").focus();
 }
 function closeSwitcher() { $("#switch-panel").hidden = true; }
@@ -491,11 +651,11 @@ function closeSwitcher() { $("#switch-panel").hidden = true; }
 async function switchTo(target) {
   closeSwitcher();
   const s = state.settings;
-  const changingService = target.base_url && target.base_url !== s.base_url;
+  const changingService = target.provider && (target.provider !== s.provider || (target.base_url && target.base_url !== s.base_url));
   try {
-    const r = await api("/api/switch", { model: target.model, provider: changingService ? target.provider : "", base_url: changingService ? target.base_url : "" });
+    const r = await api("/api/switch", { model: target.model, provider: changingService ? target.provider : "", base_url: changingService ? (target.base_url || "") : "" });
     state = r.state;
-    if (changingService) switchModels = null;
+    if (lib) lib.current = { provider: state.settings.provider, model: state.settings.model };
     updateSidebar(); updateSwitcher(); fillSettings();
     toast(r.applied === false ? `换成 ${target.model}：${AFTER_TURN}` : `已切换到 ${target.model}`);
   } catch (e) { toast(e.message, true); }
@@ -503,9 +663,10 @@ async function switchTo(target) {
 
 $("#switch-btn").addEventListener("click", (e) => { e.stopPropagation(); $("#switch-panel").hidden ? openSwitcher() : closeSwitcher(); });
 $("#switch-search").addEventListener("input", renderSwitchPanel);
-$("#switch-refresh").addEventListener("click", () => loadSwitchModels(true));
+$("#switch-refresh").addEventListener("click", () => loadLibrary(true));
 $("#switch-manage").addEventListener("click", () => { closeSwitcher(); showView("settings", "model"); });
-document.addEventListener("click", (e) => { if (!$("#switch-panel").hidden && !e.target.closest(".switcher")) closeSwitcher(); });
+// 用 composedPath：点了筛选按钮后面板会重画，被点的那个按钮已经不在页面上了，closest 找不到 .switcher
+document.addEventListener("click", (e) => { if (!$("#switch-panel").hidden && !e.composedPath().some((n) => n.classList && n.classList.contains("switcher"))) closeSwitcher(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSwitcher(); });
 
 function setTest(text, cls) { const t = $("#test-result"); t.textContent = text; t.className = "test-result " + cls; }
@@ -532,7 +693,7 @@ async function testConnection() {
 // 鼠标停在数字框上滚动页面时，别顺手把数字改了
 $("#p-stall").addEventListener("wheel", (e) => { if (document.activeElement === e.target) e.target.blur(); }, { passive: true });
 
-async function saveSettings(stay = false) {
+async function saveSettings(stay = false, use = true) {
   const p = providerById(selectedProvider);
   const body = {
     ...probeBody(),
@@ -547,13 +708,23 @@ async function saveSettings(stay = false) {
     },
   };
   if (!body.base_url) return toast("请先填写接口地址", true);
-  if (!body.model) return toast("请先选择或填写模型名", true);
+  if (use && !body.model) return toast("请先选择或填写模型名", true);
   if (p.needs_key && !body.api_key && !p.key_saved) return toast(`${p.name} 需要 API Key，请先粘贴 Key`, true);
-  $("#save-btn").disabled = $("#perm-save").disabled = true;
+  body.use = use;
+  $("#save-btn").disabled = $("#perm-save").disabled = $("#save-only-btn").disabled = true;
   try {
     const r = await api("/api/settings", body);
     state = r.state;
-    switchModels = null;
+    lib = null;
+    if (r.saved_only) {
+      // 只保存：现在用的不变，留在设置页（新加的接口这时才有正式的 id）
+      updateSidebar();
+      fillSettings();
+      if (r.provider && providerById(r.provider)) selectProvider(r.provider, true);
+      (r.warnings || []).forEach((w) => toast(w, true));
+      toast(`已保存“${providerName(r.provider)}”。远黛现在还用 ${state.settings.model}；要换的时候在对话页上面的模型名那里选。`);
+      return;
+    }
     updateSidebar();
     fillSettings();
     $("#welcome").hidden = true;
@@ -563,7 +734,7 @@ async function saveSettings(stay = false) {
   } catch (e) {
     toast(e.message, true);
   } finally {
-    $("#save-btn").disabled = $("#perm-save").disabled = false;
+    $("#save-btn").disabled = $("#perm-save").disabled = $("#save-only-btn").disabled = false;
   }
 }
 
@@ -574,7 +745,7 @@ $("#delete-provider").addEventListener("click", async () => {
   try {
     const r = await api(`/api/providers/${encodeURIComponent(p.id)}`, null, "DELETE");
     state = r.state;
-    switchModels = null;
+    lib = null;
     updateSidebar();
     fillSettings();
     toast(`已删除“${p.name}”`);
@@ -584,6 +755,7 @@ $("#delete-provider").addEventListener("click", async () => {
 });
 $("#test-btn").addEventListener("click", testConnection);
 $("#save-btn").addEventListener("click", () => saveSettings());
+$("#save-only-btn").addEventListener("click", () => saveSettings(true, false));
 $("#perm-save").addEventListener("click", () => saveSettings(true));
 
 // ---------- 画画（硅基流动 Kolors） ----------
