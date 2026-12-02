@@ -2342,3 +2342,18 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
 - 界面：换模型的面板里一行“用完了自动换免费模型”（默认开）+“已备好 N 个 ›”（点开是“备用”一栏，按接上的顺序列出；没找到时说为什么）。
   `GET/POST /api/free_pool`（`enabled`、`refresh`），设置存在 `settings.local.yaml` 的 `free_pool.enabled`。
 - 成功标准：云端不再有“所有模型都用不了”导致的项目停下；`model.fallback` 里能看到换到池子里的模型。
+
+## 2026-12-02 · 他用 magpie 管 API：远黛把它当“本机网关”，不当本机模型
+
+他：“我下载了 magpie，在里面方便的添加了很多 api，然后直接在远黛调用，这似乎更方便……很难做到这么全面这么好用”。
+云端 20:25 UTC 的项目已经在用 `opencode-zen-free/deepseek-v4.1-flash-free`（magpie 的命名；OpenCode Zen 的免费模型只给 OpenCode
+客户端，magpie 能用，远黛自己接不了）。结论：各家 API 交给 magpie 管，远黛不再自己做一套（减法），只把“连 magpie”做对。
+- 发现的问题：magpie 在 `127.0.0.1:3425`，`is_local_url` 把它当本机模型——成没成不记（体检、免费池、失败原因都看不到）、
+  发 llama.cpp 的 `chat_template_kwargs`、聊天和后台按“同一块显卡”排队（后台等 3 分钟）、不请更强的模型帮忙、连不上时让他去开 Ollama。
+- `models.GATEWAY_PORTS / gateway_name`：本机的 3425（magpie）、4000（LiteLLM）、8317（CLIProxyAPI）是网关，`is_local_url` 返回 False，按云端处理；
+  连不上时说“连不上 magpie：请先把它打开”，不去试代理。
+- 预设：去掉一小时前加的 Kilo / 魔搭 / NVIDIA（他在 magpie 里加），换成一个 `magpie`（`gateway`，不用 Key）。打开设置时悄悄查一次本机程序，
+  magpie 开着就标“正在运行 · N 个模型”；换模型面板里直接列 magpie 的模型，没开 / 没装时不摆“列表拿不到”。
+- 免费模型池也从 magpie 拉（它给本机请求带价格，0 = 免费）；magpie 背后是很多家，“一家最多 3 个”按模型名前面的服务名算（`free_pool.spread_key`）。
+- `usage.price_of`：名字里带 free 的按免费算（以前 magpie 被当本机，花费是 0；现在按云端算，别把 `…-flash-free` 按收费的 flash 记账、再被预算拦住）。
+- 成功标准：云端用 magpie 模型的项目不再出现“连不上 / 本机模型”类的误报；model.fallback 里能看到 magpie 的模型互相接上。

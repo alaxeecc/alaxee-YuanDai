@@ -20,6 +20,11 @@ def _local(pid: str, name: str, base_url: str) -> dict:
 
 
 PROVIDERS: list[dict] = [
+    # magpie（github.com/yetone/magpie）：他在里面加了很多家的 API 和免费额度，远黛只连它一个（gateway：本机网关，不用 Key、
+    # 不是本机模型；查找本机程序时也找它）。各家的 Key、额度用完换下一个、免费模型都由 magpie 管
+    {"id": "magpie", "name": "magpie（管着你加的所有 API）", "base_url": "http://127.0.0.1:3425/v1",
+     "key_env": "MAGPIE_API_KEY", "needs_key": False, "default_model": "", "key_url": "https://usemagpie.ai/zh/",
+     "group": "cloud", "gateway": True},
     {"id": "deepseek", "name": "DeepSeek", "base_url": "https://api.deepseek.com/v1",
      "key_env": "DEEPSEEK_API_KEY", "needs_key": True, "default_model": "deepseek-flash",
      "key_url": "https://platform.deepseek.com/api_keys", "group": "cloud",
@@ -52,19 +57,6 @@ PROVIDERS: list[dict] = [
      "key_env": "GROQ_API_KEY", "needs_key": True, "default_model": "",
      "key_url": "https://console.groq.com/keys", "group": "cloud",
      "usage_url": "https://console.groq.com/dashboard/usage"},
-    # 免费额度多的几家（2026-12 按 magpie 的预设和各家文档核对）：魔搭国内直连；NVIDIA 注册就有免费额度；
-    # Kilo 的免费模型不用注册、不用 Key（free_no_key：免费模型池和模型列表直接用它）
-    {"id": "modelscope", "name": "魔搭 ModelScope", "base_url": "https://api-inference.modelscope.cn/v1",
-     "key_env": "MODELSCOPE_API_KEY", "needs_key": True, "default_model": "",
-     "key_url": "https://modelscope.cn/my/myaccesstoken", "group": "cloud",
-     "usage_url": "https://modelscope.cn/docs/model-service/API-Inference/intro"},
-    {"id": "nvidia", "name": "NVIDIA NIM", "base_url": "https://integrate.api.nvidia.com/v1",
-     "key_env": "NVIDIA_API_KEY", "needs_key": True, "default_model": "",
-     "key_url": "https://build.nvidia.com/settings/api-keys", "group": "cloud",
-     "usage_url": "https://build.nvidia.com"},
-    {"id": "kilo", "name": "Kilo（免费模型不用 Key）", "base_url": "https://api.kilo.ai/api/openrouter",
-     "key_env": "KILO_API_KEY", "needs_key": False, "free_no_key": True, "default_model": "",
-     "key_url": "https://app.kilo.ai", "group": "cloud", "usage_url": "https://kilo.ai/docs/gateway"},
     {"id": "openai", "name": "OpenAI", "base_url": "https://api.openai.com/v1",
      "key_env": "OPENAI_API_KEY", "needs_key": True, "default_model": "",
      "key_url": "https://platform.openai.com/api-keys", "group": "cloud",

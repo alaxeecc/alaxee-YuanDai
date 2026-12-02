@@ -497,8 +497,27 @@ def vendor_headers(base_url: str) -> dict:
     return {}
 
 
+# 本机的“网关”：开在自己电脑上，但背后是各家云端模型（magpie 把很多家的 API、订阅汇在一起，额度用完自己换下一个）。
+# 它不是本机模型：不占显卡、能同时问好几句、出错要按云端的规矩处理（记成没成、限流、额度用完），不按本机模型算。
+GATEWAY_PORTS = {3425: "magpie", 4000: "LiteLLM", 8317: "CLIProxyAPI"}
+
+
+def gateway_name(url: str) -> str:
+    """本机网关的名字（不是网关返回空）。"""
+    u = urlparse(url or "")
+    host = (u.hostname or "").lower()
+    if not net.is_local_host(host):
+        return ""
+    try:
+        return GATEWAY_PORTS.get(u.port or 0, "")
+    except ValueError:
+        return ""
+
+
 def is_local_url(url: str) -> bool:
-    """模型接口是不是在本机 / 局域网（本机模型：重发请求只会让它再从头算一遍）。"""
+    """模型接口是不是本机 / 局域网里的模型程序（本机模型：重发请求只会让它再从头算一遍）。本机网关（magpie）不算。"""
+    if gateway_name(url):
+        return False
     host = (urlparse(url or "").hostname or "").lower()
     if host in ("localhost", "::1", "0.0.0.0", "host.docker.internal") or host.endswith(".local"):
         return True
@@ -585,6 +604,10 @@ def explain_error(text: str) -> str:
     """把模型接口的常见错误翻译成用户能看懂、知道怎么处理的话（原始信息附在后面）。"""
     t = text or ""
     raw = t[:300]
+    m = re.search(r"连不上 (\S+)（本机网关 ([^）]+)）", t)
+    if m:
+        return (f"连不上 {m.group(1)}（{m.group(2)}）：请先把 {m.group(1)} 打开（它管着你加的那些 API），开着的话看看端口是不是改过。"
+                "原始信息：" + raw)
     if "ConnectError" in t or ("连不上模型服务" in t and "Timeout" not in t):
         return "连不上模型服务。如果是本机模型，请确认 Ollama / LM Studio 已经启动；如果是云端服务，请检查网络（例如代理是否开着）和地址。原始信息：" + raw
     if "写到一半连接断了" in t:
@@ -1045,9 +1068,13 @@ class OpenAICompatibleClient:
                     # 本机模型收到了请求但很久没出字：多半还在加载 / 算。再发一遍只会让它多排一份活
                     raise RuntimeError(f"本机模型 {read_timeout(self.settings):.0f} 秒没有任何输出："
                                        f"{type(e).__name__}: {e}") from e
+                gw = gateway_name(self.settings.base_url)
+                if gw and isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
+                    raise RuntimeError(f"连不上 {gw}（本机网关 {urlparse(self.settings.base_url).netloc}）：多半是它没开。"
+                                       f"{type(e).__name__}: {e}") from e
                 if last:
                     raise RuntimeError(f"连不上模型服务（重试 {attempt} 次后仍失败）：{type(e).__name__}: {e}") from e
-                if (not self.local and self._transport is None
+                if (not self.local and self._transport is None and not gateway_name(self.settings.base_url)
                         and isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout, httpx.ProxyError))):
                     other = net.NET.failed(self.settings.base_url, self._via)
                     if other != self._via:          # 直连不通就走代理、代理不通就直连，马上再试

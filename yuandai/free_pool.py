@@ -51,6 +51,17 @@ def wanted(model: dict) -> bool:
     return True
 
 
+def spread_key(m: dict) -> str:
+    """一家最多放几个时的“一家”：平常是一个地址；magpie 这样的本机网关背后是很多家，按模型名前面的服务名分
+    （magpie 的模型名是“服务/模型”，比如 opencode-zen-free/deepseek-v4.1-flash-free）。"""
+    from .models import gateway_name
+    base = m.get("base_url", "")
+    model = str(m.get("model") or "")
+    if gateway_name(base) and "/" in model:
+        return f"{base}|{model.split('/', 1)[0]}"
+    return base
+
+
 class FreePool:
     """data/free_pool.json：{"at": 上次拉列表, "models": [{provider, base_url, model}], "probed": {key: 时间}}。"""
 
@@ -99,7 +110,8 @@ class FreePool:
                 try:
                     items = list_models(base, key)
                 except Exception as e:  # noqa: BLE001 — 一家拿不到不影响别家
-                    errors.append({"provider": p.get("name", ""), "error": str(e)[:200]})
+                    if not p.get("gateway"):        # magpie 没开不算错（开了下次就拉到了）
+                        errors.append({"provider": p.get("name", ""), "error": str(e)[:200]})
                     continue
                 for m in items:
                     m = dict(m, free=annotate(base, m))
@@ -149,9 +161,10 @@ class FreePool:
         rows.sort(key=lambda r: r[:5])
         out, per = [], {}
         for *_, m, rate in rows:
-            if per.get(m["base_url"], 0) >= PER_HOST:
+            k = spread_key(m)
+            if per.get(k, 0) >= PER_HOST:
                 continue
-            per[m["base_url"]] = per.get(m["base_url"], 0) + 1
+            per[k] = per.get(k, 0) + 1
             out.append(dict(m, rate=None if rate is None else round(rate, 2)))
             if len(out) >= limit:
                 break
