@@ -372,3 +372,69 @@ def public_info(s: VoiceSettings, env: dict[str, str], mask, local: dict | None 
         "design_count": lt.DESIGN_COUNT,
         "qualities": [{"id": k, **v} for k, v in lt.QUALITIES.items()],
     }
+
+
+# ---------------------------------------------------------------- 出问题时给开发者看的（diagnostics，跟任务一起发云端）
+# 2026-12-02：装成安装包以后他说“声音模型加载不了”，云端只有网页上一句“声音通道没连上”，看不出是哪一步坏的。
+# 以后语音哪一步出错，都把这些一起记下来：开发者在云端直接看到原因，不用他描述、也不用他去翻日志。
+
+RUNTIME_PACKAGES = ("pipecat-ai", "aiortc", "aioice", "av", "onnxruntime", "sherpa-onnx", "sherpa-onnx-core", "numpy")
+
+
+def runtime_versions() -> str:
+    """这个远黛用的是哪个 Python、哪些语音组件的哪一版（安装包和 git 版不一样时，一眼看出差在哪）。"""
+    import platform
+    import sys
+    from importlib import metadata
+
+    parts = [f"Python {platform.python_version()} ({sys.executable})"]
+    for name in RUNTIME_PACKAGES:
+        try:
+            parts.append(f"{name} {metadata.version(name)}")
+        except Exception:  # noqa: BLE001 — 没装
+            parts.append(f"{name} 没装")
+    return "；".join(parts)
+
+
+def _addr_kind(addr: str) -> str:
+    import ipaddress
+
+    if addr.endswith(".local"):
+        return "mdns"
+    try:
+        ip = ipaddress.ip_address(addr.split("%")[0])
+    except ValueError:
+        return "?"
+    if ip.is_loopback:
+        return "本机回环"
+    if ip.is_link_local:
+        return "链路本地"
+    if ip.is_private or (ip.version == 4 and ip in ipaddress.ip_network("198.18.0.0/15")):
+        return "局域网"
+    return "公网"
+
+
+def sdp_candidates(sdp: str) -> list[str]:
+    """SDP 里的 ICE 候选地址，写成“udp 192.168.1.5 host（局域网）”。公网地址不写出来（只写“公网”）。"""
+    out = []
+    for line in (sdp or "").splitlines():
+        line = line.strip()
+        if not line.startswith("a=candidate:"):
+            continue
+        f = line[len("a=candidate:"):].split()
+        if len(f) < 8:
+            continue
+        proto, addr, typ = f[2].lower(), f[4], f[7]
+        kind = _addr_kind(addr)
+        out.append(f"{proto} {addr if kind != '公网' else '公网地址'} {typ}（{kind}）")
+    return out
+
+
+def ice_summary(local_sdp: str, remote_sdp: str, pairs: list[str] | None = None) -> str:
+    """一次语音连接两边各给了哪些地址、试连的结果：判断是防火墙、虚拟网卡还是别的原因。"""
+    mine, theirs = sdp_candidates(local_sdp), sdp_candidates(remote_sdp)
+    lines = [f"远黛这边的地址（{len(mine)} 个）：" + ("；".join(mine) or "一个也没有"),
+             f"浏览器那边的地址（{len(theirs)} 个）：" + ("；".join(theirs) or "一个也没有")]
+    if pairs is not None:
+        lines.append(f"试连（{len(pairs)} 对）：" + ("；".join(pairs) or "一对也没试"))
+    return "\n".join(lines)

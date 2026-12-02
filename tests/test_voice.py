@@ -1894,3 +1894,18 @@ def test_words_after_her_name_are_the_first_thing_she_answers():
     yd = vp.YuanDaiBrain(brain, lambda ev: None)
     yd.hear("明天会下雨吗")                       # 通话还没开始就交来：开始后马上交给她
     assert yd._pending == ["明天会下雨吗"]
+
+
+def test_ice_summary_lists_both_sides_without_public_addresses():
+    """声音通道没连上时记下来的：两边给了哪些地址（局域网照写、公网只写“公网”），开发者据此看是不是防火墙 / 虚拟网卡。"""
+    offer = ("v=0\r\na=candidate:1 1 udp 2122260223 192.168.1.5 50000 typ host generation 0\r\n"
+             "a=candidate:2 1 udp 2122194687 3f2a.local 50001 typ host\r\n"
+             "a=candidate:3 1 udp 1686052607 8.8.4.4 50002 typ srflx raddr 0.0.0.0 rport 0\r\n")
+    answer = "a=candidate:9 1 udp 2130706431 198.18.0.1 41000 typ host\r\n"
+    text = vc.ice_summary(answer, offer, ["198.18.0.1:41000 → 192.168.1.5:50000 FAILED"])
+    assert "192.168.1.5" in text and "（局域网）" in text and "（mdns）" in text
+    assert "8.8.4.4" not in text and "公网地址 srflx（公网）" in text
+    assert "远黛这边的地址（1 个）" in text and "浏览器那边的地址（3 个）" in text and "FAILED" in text
+    assert "一个也没有" in vc.ice_summary("", offer)
+    v = vc.runtime_versions()
+    assert v.startswith("Python ") and "aiortc" in v and "sherpa-onnx" in v

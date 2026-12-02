@@ -3339,6 +3339,30 @@ function onVoiceEvent(ev) {
   if (ev.type === "done") { voice.turn = null; loadPlatforms(); }
 }
 
+// 声音通道没连上：浏览器这边试了哪些地址对、各是什么结果（局域网地址照写，公网地址只写“公网”）
+async function reportIce(pc) {
+  try {
+    const stats = await pc.getStats();
+    const cand = {}, pairs = [];
+    const where = (c) => {
+      if (!c) return "?";
+      const a = c.address || c.ip || "";
+      const pub = a && !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|169\.254\.|198\.1[89]\.|f[cde]|::1|.*\.local$)/i.test(a);
+      return `${c.protocol || ""} ${pub ? "公网" : a}:${c.port || ""} ${c.candidateType || ""}`;
+    };
+    stats.forEach((r) => { if (r.type === "local-candidate" || r.type === "remote-candidate") cand[r.id] = r; });
+    stats.forEach((r) => {
+      if (r.type === "candidate-pair") {
+        pairs.push(`${where(cand[r.localCandidateId])} → ${where(cand[r.remoteCandidateId])} ${r.state}` +
+          `（发 ${r.requestsSent || 0} 收 ${r.responsesReceived || 0}）`);
+      }
+    });
+    const locals = Object.values(cand).filter((c) => c.type === "local-candidate").map(where);
+    reportProblem("语音通道（浏览器这边看到的）", "声音通道没连上",
+      `浏览器的地址：${locals.join("；") || "一个也没有"}\n试连（${pairs.length} 对）：${pairs.join("；") || "一对也没试"}\n${navigator.userAgent}`);
+  } catch (_) { /* 记录用的，拿不到就算了 */ }
+}
+
 function waitIceGathering(pc, ms) {
   if (pc.iceGatheringState === "complete") return Promise.resolve();
   return new Promise((resolve) => {
@@ -3423,8 +3447,12 @@ async function startVoice(first = "") {
     pc.onconnectionstatechange = () => {
       if (voice.pc !== pc) return;
       if (pc.connectionState === "failed") {
-        stopVoice();
-        toast("语音连接断了：浏览器和远黛之间的声音通道没连上。请再点一次“语音”；如果一直这样，请把这句话告诉开发者。", true);
+        // 先记下浏览器这边试连的结果（关掉连接以后就拿不到了；开发者在云端看，不用他描述）
+        reportIce(pc).finally(() => {
+          if (voice.pc !== pc) return;
+          stopVoice();
+          toast("语音连接断了：浏览器和远黛之间的声音通道没连上。请再点一次“语音”；如果一直这样，请把这句话告诉开发者。", true);
+        });
       }
     };
     await pc.setLocalDescription(await pc.createOffer());

@@ -495,3 +495,22 @@ def test_voice_note_that_runs_long_is_said_again_with_another_seed(tmp_path):
         assert w.getnframes() == 24000                            # 用的是第二次的
     assert ran_long(tts, text, int(limit * 24000) * 2) and not ran_long(tts, text, 24000 * 2)
     assert not ran_long({**tts, "id": "edge"}, text, 10 ** 9)     # 别的朗读不管
+
+
+def test_engine_problem_is_shown_instead_of_loading_forever(tmp_path, small_models):
+    """引擎没有 / 太老时 tick 不开：以前不写原因，设置页和通话一直说“正在加载”（他说“声音模型加载不了”）。"""
+    t, popen = make(tmp_path, engine=None)
+    put_models(t, "voxcpm2")
+    put_refs(t)
+    t.tick("voxcpm2")
+    assert popen.calls == []
+    ok, why = t.voice_ready("voxcpm2:sweet")
+    assert not ok and "正在加载" not in why and "引擎" in why
+    old = engine_at(tmp_path, "b9000")
+    t.engine = lambda: old
+    t.tick("voxcpm2")
+    ok, why = t.voice_ready("voxcpm2:sweet")
+    assert not ok and "太老" in why and "b9000" in why
+    t.engine = lambda: engine_at(tmp_path)                       # 有了新引擎：开起来，原因清掉
+    t.tick("voxcpm2")
+    assert t.ready("voxcpm2") and t.error == "" and t.voice_ready("voxcpm2:sweet") == (True, "")

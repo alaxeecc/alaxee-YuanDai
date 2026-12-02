@@ -1478,8 +1478,32 @@ class AppState:
                     self.tts.tick(self.tts_want())
                 if self.brain is not None:
                     self.brain.tick()
+                self.report_engines()
             except Exception:  # noqa: BLE001
                 diag.report_exc('本机模型/朗读')
+
+    def report_engines(self) -> None:
+        """本机朗读 / 本机大脑开不起来：原因（连同引擎自己写的最后几行）记进程序出错记录，开发者在云端看得到。
+        以前只显示在设置页上，他说“声音模型加载不了”时云端什么都看不到（2026-12-02）。"""
+        told = self.__dict__.setdefault("_engine_told", {})
+        items = []
+        t = self.tts
+        if t is not None and not t.remote_on():
+            items.append(("本机朗读", t.error, t.log_tail(15), lambda: f"引擎：{t.engine()}；要开：{t.want}"))
+        b = self.brain
+        if b is not None:
+            err = b.error if b.status == lb.FAILED else ""
+            items.append(("本机大脑", err, b.log_tail(25), lambda: f"引擎：{b.engine_path()}；模型：{b.model.get('path', '')}"))
+        for where, err, tail, extra in items:
+            if not err or told.get(where) == err:
+                told[where] = err
+                continue
+            told[where] = err
+            try:
+                more = extra()
+            except Exception:  # noqa: BLE001
+                more = ""
+            diag.report(where, err[:300], f"{more}\n{vc.runtime_versions()}\n---- 引擎最后写的 ----\n{tail}")
 
     def mind_loop(self) -> None:
         while self.mind_every and not self.mind_stop.wait(self.mind_every):
@@ -4042,6 +4066,16 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     app.state.make_voice_brain = _voice_brain   # 测试用：不经过 WebRTC 直接检查语音和远黛之间的衔接
 
+    def _call_ended(task: asyncio.Task) -> None:
+        """通话出错结束（模型加载不了、组件坏了……）：以前这个错只留在本机，开发者看不到。记下来，连同组件版本。"""
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            import traceback
+            tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+            diag.report("语音通话", f"{type(exc).__name__}: {exc}", tb + "\n" + vc.runtime_versions())
+
     @app.post("/api/voice/offer")
     async def voice_offer(body: VoiceOfferIn):
         _need_voice_installed()
@@ -4053,7 +4087,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         probs = vc.problems(r)
         if probs:
             raise HTTPException(400, probs[0])
-        from .voice_pipeline import run_call  # 先导入它：它会先把 pipecat 的日志调成只显示警告
+        from .voice_pipeline import run_call, watch_connection  # 先导入它：它会先把 pipecat 的日志调成只显示警告
 
         from pipecat.transports.smallwebrtc.request_handler import SmallWebRTCRequest, SmallWebRTCRequestHandler  # noqa: I001
 
@@ -4072,12 +4106,17 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 if hub is not None:
                     hub.on_voice_event(ev)
 
+            try:
+                watch_connection(connection, lambda msg, detail: diag.report("语音通话", msg, detail))
+            except Exception:  # noqa: BLE001 — 记录用的，出错不影响通话
+                pass
             task = asyncio.create_task(run_call(connection, r, brain, http_transport=voice_transport,
                                                 observer=observer, audio_observer=st.face.audio,
                                                 first=body.first.strip()[:200]))
             app.state.voice_tasks = getattr(app.state, "voice_tasks", set())
             app.state.voice_tasks.add(task)
             task.add_done_callback(app.state.voice_tasks.discard)
+            task.add_done_callback(_call_ended)
 
         return await handler.handle_web_request(
             SmallWebRTCRequest(sdp=body.sdp, type=body.type, pc_id=body.pc_id, restart_pc=body.restart_pc),
