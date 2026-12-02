@@ -129,8 +129,16 @@ function Iscc-Version([string]$Path) {
 }
 $iscc = Find-Iscc
 if (-not $iscc -or (Iscc-Version $iscc) -lt [version]"6.5") {
-  Native "安装 Inno Setup 6.7.4" { choco install innosetup --version=6.7.4 --allow-downgrade --no-progress -y }
-  $iscc = Find-Iscc
+  # 直接从 Inno Setup 自己在 GitHub 上的发布页拿（choco 上没有 6.7.4，2026-12-02 这一步失败过），装到打包文件夹里
+  $isExe = Join-Path $out "innosetup-6.7.4.exe"
+  $isDir = Join-Path $out "inno"
+  Invoke-WebRequest "https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe" -OutFile $isExe
+  $sig = Get-AuthenticodeSignature $isExe
+  if ($sig.Status -ne "Valid") { throw "下载的 Inno Setup 签名不对（$($sig.Status)）" }
+  $p = Start-Process -FilePath $isExe -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=`"$isDir`"") -Wait -PassThru
+  if ($p.ExitCode -ne 0) { throw "安装 Inno Setup 6.7.4 失败（退出码 $($p.ExitCode)）" }
+  $iscc = Join-Path $isDir "ISCC.exe"
+  if (-not (Test-Path $iscc)) { throw "装完了 Inno Setup 却没有 ISCC.exe：$isDir" }
 }
 "Inno Setup $(Iscc-Version $iscc)：$iscc" | Out-Host
 $defs = @("/DMyVersion=$Version", "/DSourceDir=$stage", "/DArtDir=$art", "/DOutDir=$(Join-Path $root 'dist')")
