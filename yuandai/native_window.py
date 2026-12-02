@@ -247,6 +247,11 @@ class NativeWindow:
                 if place and not set_placement(self.hwnd, place):
                     print("窗口没能放回上次的位置", flush=True)
                 self.placed = True
+                try:
+                    from . import paths
+                    paths.close_splash()            # 远黛.exe 的启动画面淡出，窗口接上
+                except Exception:  # noqa: BLE001
+                    pass
                 threading.Thread(target=self._watch_load, daemon=True, name="window-load").start()
             except Exception:  # noqa: BLE001
                 pass

@@ -77,6 +77,79 @@ def test_installer_relaunches_after_silent_update_and_keeps_her_things():
     assert "postinstall" in run and "skipifsilent" not in run       # 远黛里点“更新”（悄悄装）：装完自己打开
     assert r"DefaultDirName={localappdata}\Programs\YuanDai" in iss and "PrivilegesRequired=lowest" in iss
     deleted = re.findall(r'Name: "\{app\}\\([^"]+)"', iss.split("\n[InstallDelete]\n")[1].split("\n[Files]")[0])
-    assert deleted == ["yuandai", "python"]                            # 她的东西不在程序文件夹里，也不删
+    assert "app\\yuandai" in deleted and "app\\python" in deleted          # 程序和自带的 Python 每次整个换新
+    for name in deleted:                                               # 她的东西不在程序文件夹里，也不删
+        assert not re.search(r"(^|\\)(data|workspace|\.env)$", name), name
     launch = (ROOT / "launch.py").read_text(encoding="utf-8")
     assert "/VERYSILENT" in launch and "OutputBaseFilename=YuanDai-Setup-" in iss   # 下载的是 .exe（updates.py）
+
+
+def section(iss: str, name: str) -> str:
+    return iss.split(f"\n[{name}]\n")[1].split("\n[")[0]
+
+
+def test_installed_folder_is_launcher_plus_app():
+    """装好的文件夹：最上面是带她图标的 远黛.exe，其余（程序、Python、卸载程序）都收在 app\\ 里；
+    桌面、开始菜单、装完打开、开机自动启动都指向 远黛.exe。"""
+    iss = (WIN / "yuandai.iss").read_text(encoding="utf-8-sig")
+    assert r"UninstallFilesDir={app}\app" in iss and r"UninstallDisplayIcon={app}\远黛.exe" in iss
+    for block in (section(iss, "Icons"), section(iss, "Run")):
+        targets = re.findall(r'Filename: "([^"]+)"', block)
+        assert targets and set(targets) == {r"{app}\远黛.exe"}, targets
+    from yuandai import native_window
+    assert section(iss, "Icons").count(f'AppUserModelID: "{native_window.APP_ID}"') == 2   # 固定到任务栏的就是她的窗口
+    assert """'"' + ExpandConstant('{app}\\远黛.exe') + '" --quiet'""" in iss           # 开机自动启动也改成 远黛.exe
+    # 老的排法（文件都摊在安装文件夹里）更新上来：摊着的都清掉
+    deleted = set(re.findall(r'Name: "\{app\}\\([^"]+)"', section(iss, "InstallDelete")))
+    for name in included():
+        assert name in deleted or (name.startswith("requirements") and "requirements*.txt" in deleted), name
+    assert {"unins000.exe", "unins000.dat", "installed.json"} <= deleted
+
+
+def test_installer_is_chinese_and_branded():
+    iss = (WIN / "yuandai.iss").read_text(encoding="utf-8-sig")
+    assert 'MessagesFile: "ChineseSimplified.isl"' in iss and "ZhIsl" not in iss     # 不再打包时现下载（地址没了就成了英文）
+    isl = (WIN / "ChineseSimplified.isl").read_bytes()
+    assert isl.startswith(b"\xef\xbb\xbf") and "LanguageName=简体中文" in isl.decode("utf-8-sig")
+    assert "DisableWelcomePage=no" in iss and "WizardImageFile=" in iss and "WizardSmallImageFile=" in iss
+    build = (WIN / "build.ps1").read_text(encoding="utf-8-sig")
+    assert "raw.githubusercontent.com" not in build and "/DArtDir=" in build and "art.py" in build
+
+
+def test_launcher_and_python_agree_on_names():
+    """远黛.exe（C）和 Python 这边约好的名字：对不上的话启动画面收不起来 / 任务栏分成两组 / 找不到入口。"""
+    c = (WIN / "launcher" / "launcher.c").read_text(encoding="utf-8")
+    from yuandai import native_window, paths
+
+    def wide(macro: str) -> str:
+        raw = re.search(rf'#define {macro} L"([^"]+)"', c).group(1)
+        return raw.encode("ascii").decode("unicode_escape")
+    assert wide("SPLASH_CLASS") == paths.SPLASH_CLASS
+    assert wide("APP_ID") == native_window.APP_ID
+    assert wide("APP_TITLE") == native_window.TITLE
+    assert wide("ENTRY_NAME") == "远黛.pyw" and (ROOT / "远黛.pyw").exists()
+    assert paths.LAUNCHER_NAME == "远黛.exe"
+    for env in ("YUANDAI_EXE", "YUANDAI_SPLASH", "spawn-python"):
+        assert env in c
+    assert '"--quiet"' in (ROOT / "yuandai" / "desktop.py").read_text(encoding="utf-8") or "--quiet" in c
+
+
+def test_art_for_splash_and_wizard(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("art", WIN / "art.py")
+    art = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(art)
+    art.main(tmp_path, "2026.1202.1337")
+    from PIL import Image
+    assert Image.open(tmp_path / "splash.bmp").size == art.SPLASH
+    for pct, size in art.WIZ_LARGE.items():
+        assert Image.open(tmp_path / f"wizard-large-{pct}.bmp").size == size
+    for pct, size in art.WIZ_SMALL.items():
+        raw = (tmp_path / f"wizard-small-{pct}.bmp").read_bytes()
+        assert raw[:2] == b"BM" and int.from_bytes(raw[28:30], "little") == 32      # 32 位带透明
+        assert int.from_bytes(raw[18:22], "little") == size[0]
+    rc = (tmp_path / "launcher.rc").read_text(encoding="utf-8")
+    assert "FILEVERSION 2026,1202,1337,0" in rc and '"FileDescription", "远黛"' in rc
+    icon = re.search(r'1 ICON "([^"]+)"', rc).group(1)
+    assert Path(icon).exists()
+    assert (tmp_path / "launcher.manifest").exists()

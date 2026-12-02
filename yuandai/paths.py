@@ -192,4 +192,81 @@ def logs_dir() -> Path:
     return data_dir() / "logs"
 
 
-__all__ = ["PROJECT_ROOT", "installed", "locate", "data_dir", "env_path", "logs_dir", "default_home"]
+# ---------------------------------------------------------------- 安装文件夹最上面的 远黛.exe（packaging/windows/launcher）
+# 装好的样子：%LOCALAPPDATA%\\Programs\\YuanDai\\远黛.exe，程序文件都在旁边的 app\\ 里（PROJECT_ROOT 就是 app）。
+# 远黛.exe 在自己的进程里跑自带的 Python（任务管理器、麦克风提示里是“远黛”，不是“Python”），并告诉 Python：
+#   YUANDAI_EXE     它自己在哪（远黛启动后台服务时也用它，见 launch.py）
+#   YUANDAI_SPLASH  启动画面的窗口（远黛的窗口出来时请它收起）
+#   PYTHONHOME / PYTHONPATH  万一自带的 Python 没认出自己的 ._pth 时兜底
+LAUNCHER_NAME = "远黛.exe"
+SPLASH_CLASS = "YuanDaiSplash"
+
+
+def launcher_exe() -> Path | None:
+    """装好的远黛的 远黛.exe（快捷方式、开机自动启动都指向它）；开发用的仓库 / 老的排法：None。"""
+    if not installed():
+        return None
+    exe = PROJECT_ROOT.parent / LAUNCHER_NAME
+    return exe if exe.is_file() else None
+
+
+def hosted(environ=None) -> bool:
+    """这个进程是不是 远黛.exe 本身（在它里面跑的 Python）。"""
+    env = os.environ if environ is None else environ
+    exe = env.get("YUANDAI_EXE") or ""
+    try:
+        return bool(exe) and os.path.normcase(os.path.abspath(sys.executable or "")) == os.path.normcase(os.path.abspath(exe))
+    except (TypeError, ValueError):
+        return False
+
+
+def adopt_host(environ=None) -> bool:
+    """在 远黛.exe 里跑的时候：sys.executable 换回自带的 pythonw——装组件（python -m pip）、她跑命令时 PATH 里的 python、
+    Node / uv 这些都还和以前一模一样；兜底用的 PYTHONHOME / PYTHONPATH 从环境里拿掉，免得她跑你电脑上别的 Python 时被带偏。
+    换了返回 True。"""
+    env = os.environ if environ is None else environ
+    for key in ("PYTHONHOME", "PYTHONPATH"):
+        if env.get("YUANDAI_EXE"):
+            env.pop(key, None)
+    if not hosted(env):
+        return False
+    pyw = PROJECT_ROOT / "python" / ("pythonw.exe" if sys.platform == "win32" else "bin/python3")
+    if not pyw.exists():
+        return False
+    sys.executable = str(pyw)
+    if hasattr(sys, "_base_executable"):
+        sys._base_executable = str(pyw)
+    return True
+
+
+def close_splash(environ=None, user32=None) -> bool:
+    """请 远黛.exe 的启动画面收起来（远黛的窗口出来了 / 已经开着的远黛把窗口拿出来了 / 要弹出错的对话框了）。
+    只碰类名对得上的窗口：启动画面早就关了的话，这个句柄可能已经是别的程序的窗口了。"""
+    env = os.environ if environ is None else environ
+    try:
+        hwnd = int(env.get("YUANDAI_SPLASH") or 0)
+    except ValueError:
+        return False
+    if not hwnd:
+        return False
+    if user32 is None:
+        if sys.platform != "win32":
+            return False
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+        except Exception:  # noqa: BLE001
+            return False
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, buf, 64)
+        if buf.value != SPLASH_CLASS:
+            return False
+        return bool(user32.PostMessageW(hwnd, 0x0010, 0, 0))     # WM_CLOSE：启动画面淡出
+    except Exception:  # noqa: BLE001
+        return False
+
+
+__all__ = ["PROJECT_ROOT", "installed", "locate", "data_dir", "env_path", "logs_dir", "default_home",
+           "launcher_exe", "hosted", "adopt_host", "close_splash"]

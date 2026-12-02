@@ -3,8 +3,12 @@
 # 1. 程序文件：只拿运行要用的（git archive，不带测试、文档、设计稿、memory/ 这些）
 # 2. 自带一份 Python（官方的“嵌入版”，不装进系统、不改他电脑上的 Python），远黛要的组件打包时就装好
 #    ——他电脑上不用装 Python、不用 git、第一次打开也不用等装组件
-# 3. installed.json：版本号、从哪个仓库更新（远黛看到它就走“下载新版安装包”的更新，不用 git）
-# 4. Inno Setup 做成一个 .exe（装到 %LOCALAPPDATA%\Programs\YuanDai，不要管理员权限）
+#    installed.json：版本号、从哪个仓库更新（远黛看到它就走“下载新版安装包”的更新，不用 git）
+# 3. 远黛.exe（带她图标的程序，有启动画面：launcher\launcher.c，用 zig 编译）、安装界面的图（art.py）
+# 4. 在自带的 Python 和 远黛.exe 里各试一次能不能加载远黛
+# 5. Inno Setup 做成一个 .exe（装到 %LOCALAPPDATA%\Programs\YuanDai，不要管理员权限）
+#
+# 装好的样子：远黛.exe + app\（程序文件、自带的 Python、卸载程序）。这里先在 build\win\stage 摆成一样的。
 #
 # 她的东西（设置、记忆、聊天、API Key）不在程序文件夹里，在 %LOCALAPPDATA%\YuanDai\data（yuandai/paths.py），
 # 安装、更新、卸载都碰不到。
@@ -30,7 +34,9 @@ function global:Step([string]$Text) {
 }
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $out = Join-Path $root "build\win"
-$app = Join-Path $out "app"
+$stage = Join-Path $out "stage"                  # 安装文件夹的样子：远黛.exe + app\
+$app = Join-Path $stage "app"
+$art = Join-Path $out "art"
 $py = Join-Path $app "python"
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force $app | Out-Null
@@ -39,7 +45,7 @@ New-Item -ItemType Directory -Force $app | Out-Null
 $include = @("yuandai", "skills", "evals", "money", "world", "stock", "config.yaml", "launch.py", "远黛.pyw",
              "requirements.txt", "requirements-voice.txt", "requirements-desktop.txt", "requirements-camera.txt",
              ".env.example", "README.md")
-Step "1/4 拿程序文件"
+Step "1/5 拿程序文件"
 Push-Location $root
 Native "git archive" { git -c core.quotepath=false archive --format=tar -o (Join-Path $out "src.tar") HEAD -- @include }
 $sha = (git rev-parse HEAD).Trim()
@@ -49,7 +55,7 @@ Native "解包程序文件" { python -c "import sys, tarfile; tarfile.open(sys.a
 if (-not (Test-Path (Join-Path $app "远黛.pyw"))) { throw "程序文件不全：没有 远黛.pyw" }
 
 # ---------- 2. 自带的 Python ----------
-Step "2/4 自带的 Python $PyVersion 和组件"
+Step "2/5 自带的 Python $PyVersion 和组件"
 $zip = Join-Path $out "python-embed.zip"
 Invoke-WebRequest "https://www.python.org/ftp/python/$PyVersion/python-$PyVersion-embed-amd64.zip" -OutFile $zip
 Expand-Archive $zip -DestinationPath $py
@@ -71,28 +77,62 @@ Get-ChildItem $app -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recu
 $info = [ordered]@{ version = $Version; tag = "v$Version"; sha = $sha; repo = $Repo; python = $PyVersion }
 [IO.File]::WriteAllText((Join-Path $app "installed.json"), ($info | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
 
+# ---------- 3. 远黛.exe 和安装界面的图 ----------
+Step "3/5 远黛.exe（启动画面、图标、版本信息）和安装界面的图"
+Native "装做图和编译用的工具" { python -m pip install --disable-pip-version-check --no-warn-script-location pillow ziglang==0.17.1 }
+Native "生成启动画面和安装界面的图" { python (Join-Path $PSScriptRoot "art.py") $art $Version }
+Push-Location $art                                 # launcher.rc 里的 splash.bmp、launcher.manifest 按这个文件夹找
+Native "编译 远黛.exe" {
+  python -m ziglang cc -target x86_64-windows-gnu -O2 -municode "-Wl,--subsystem,windows" `
+    (Join-Path $PSScriptRoot "launcher\launcher.c") "launcher.rc" -o "yuandai.exe" -lshell32 -luser32 -lgdi32
+}
+Pop-Location
+$exe = Join-Path $stage "远黛.exe"
+Copy-Item (Join-Path $art "yuandai.exe") $exe       # 中文文件名交给 PowerShell 处理，编译器那边只用英文名
+
+# ---------- 4. 试加载 ----------
 # 打包前在自带的 Python 里试一下：程序和组件都能加载（装到他电脑上就是这个样子）
-Step "3/4 在自带的 Python 里试加载远黛"
+Step "4/5 在自带的 Python 和 远黛.exe 里试加载远黛"
 Push-Location $app
 $env:YUANDAI_HOME = Join-Path $out "try-home"     # 试的时候别碰 %LOCALAPPDATA%（打包机器上也一样）
 Native "自带的 Python 加载远黛" { & (Join-Path $py "python.exe") -c "import sys, yuandai.server, yuandai.desktop, yuandai.paths as p, launch; assert launch.bundled(); assert p.installed()['version']; import webview, pystray, pypdf, mcp, pipecat, aiortc, edge_tts, sherpa_onnx; print('ok', sys.version.split()[0])" }
+# 远黛.exe 在自己的进程里跑 Python（任务管理器里显示“远黛”）。在这台机器上试一次同样的加载（窗口内核 clr 也试）；
+# 不行就留个记号 app\spawn-python：远黛.exe 改成启动 pythonw（老办法，启动画面照样有），安装包照样做出来，只在提示里报一句
+$check = Join-Path $out "host-check.py"
+$marker = Join-Path $out "host-check.txt"
+$errlog = Join-Path $out "host-check.err"
+[IO.File]::WriteAllText($check, "import sys`nexe = sys.executable`nimport launch, yuandai.server, yuandai.desktop, webview, pystray, sherpa_onnx, clr`nassert launch.host_exe(), 'YUANDAI_EXE'`nopen(sys.argv[1], 'w', encoding='utf-8').write('ok ' + exe + ' -> ' + sys.executable + ' prefix=' + sys.prefix)`n", (New-Object Text.UTF8Encoding $false))
+$proc = Start-Process -FilePath $exe -ArgumentList @("`"$check`"", "`"$marker`"") -WorkingDirectory $app -PassThru -RedirectStandardError $errlog
+if (-not $proc.WaitForExit(180000)) { $proc.Kill(); "远黛.exe 试加载 3 分钟没结束，结束掉" | Out-Host }   # 卡住也不能把打包拖住
+if (Test-Path $marker) {                          # 全部加载成功才会写这个文件（退出码在 Start-Process 里有时拿不到）
+  "远黛.exe 里加载远黛：$(Get-Content $marker -Raw)" | Tee-Object -FilePath $global:BuildLog -Append | Out-Host
+} else {
+  $why = ((Get-Content $errlog -Tail 12 -ErrorAction SilentlyContinue) -join " | ")
+  New-Item -ItemType File -Force (Join-Path $app "spawn-python") | Out-Null
+  $msg = "远黛.exe 没法在自己的进程里跑 Python（退出码 $($proc.ExitCode)）：改用 pythonw 启动。$why"
+  $msg | Tee-Object -FilePath $global:BuildLog -Append | Out-Host
+  if ($env:GITHUB_ACTIONS) { Write-Host ("::warning title=远黛.exe::" + $msg.Replace("%", "%25").Replace("`r", "").Replace("`n", "%0A")) }
+}
 Remove-Item Env:YUANDAI_HOME
 Pop-Location
 
-# ---------- 4. 安装包 ----------
-Step "4/4 Inno Setup 做安装包"
-$iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
-  Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $iscc) {
-  Native "安装 Inno Setup" { choco install innosetup --no-progress -y }
-  $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+# ---------- 5. 安装包 ----------
+Step "5/5 Inno Setup 做安装包"
+# 中文界面文件（ChineseSimplified.isl）放在仓库里，是 Inno Setup 6.5 以上用的：以前打包时去它的仓库现拿，
+# 那个地址后来没了（Inno Setup 7 把它挪了位置），第一个安装包就成了英文界面
+function Find-Iscc {
+  @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
 }
-$defs = @("/DMyVersion=$Version", "/DSourceDir=$app", "/DOutDir=$(Join-Path $root 'dist')")
-# 中文的安装界面（Inno Setup 自带的语言里没有简体中文，从它的仓库拿；拿不到就用英文界面）
-$zh = Join-Path $out "ChineseSimplified.isl"
-try {
-  Invoke-WebRequest "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/ChineseSimplified.isl" -OutFile $zh
-  $defs += "/DZhIsl=$zh"
-} catch { Write-Host "没拿到中文界面文件，安装界面用英文" }
+function Iscc-Version([string]$Path) {
+  try { return [version](((Get-Item $Path).VersionInfo.ProductVersion -split "[^0-9.]")[0]) } catch { return [version]"0.0" }
+}
+$iscc = Find-Iscc
+if (-not $iscc -or (Iscc-Version $iscc) -lt [version]"6.5") {
+  Native "安装 Inno Setup 6.7.4" { choco install innosetup --version=6.7.4 --allow-downgrade --no-progress -y }
+  $iscc = Find-Iscc
+}
+"Inno Setup $(Iscc-Version $iscc)：$iscc" | Out-Host
+$defs = @("/DMyVersion=$Version", "/DSourceDir=$stage", "/DArtDir=$art", "/DOutDir=$(Join-Path $root 'dist')")
 Native "Inno Setup 做安装包" { & $iscc @defs (Join-Path $PSScriptRoot "yuandai.iss") }
 Get-ChildItem (Join-Path $root "dist") -Filter "*.exe" | ForEach-Object { "{0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }

@@ -6,6 +6,8 @@ import argparse
 
 
 def main() -> None:
+    from . import paths
+    paths.adopt_host()      # 在 远黛.exe 里跑：sys.executable 换回自带的 pythonw（装组件、她跑命令照旧）
     ap = argparse.ArgumentParser(prog="yuandai", description="远黛 Yuandai Agent")
     ap.add_argument("--cli", action="store_true", help="使用命令行界面，而不是网页界面")
     ap.add_argument("--desktop", action="store_true", help="桌面版：后台运行，托盘图标，独立窗口")

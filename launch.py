@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from yuandai import paths  # noqa: E402 — 只用标准库：她的东西放在哪（Windows：%LOCALAPPDATA%\YuanDai\data），第一次在这里搬家
 
+paths.adopt_host()      # 在 远黛.exe 里跑：sys.executable 换回自带的 pythonw（装组件这些照旧）
+
 VENV = ROOT / ".venv"
 REQUIREMENTS = ROOT / "requirements.txt"
 STAMP = VENV / ".yuandai-requirements.sha256"
@@ -44,6 +46,13 @@ def venv_pythonw() -> Path:
     """没有黑窗口的 Python（只有 Windows 有；别的系统就是普通的 python）。"""
     w = (BUNDLED if bundled() else VENV / "Scripts") / "pythonw.exe"
     return w if os.name == "nt" and w.exists() else venv_python()
+
+
+def host_exe() -> Path | None:
+    """装好的远黛：安装文件夹最上面的 远黛.exe（它告诉我们它在哪）。后台的远黛也用它跑——任务管理器里是“远黛”和她的图标，
+    不是两个“Python”。没有就用 pythonw。"""
+    exe = os.environ.get("YUANDAI_EXE") or ""
+    return Path(exe) if bundled() and exe and Path(exe).is_file() else None
 
 
 def run_pending_update() -> bool:
@@ -107,6 +116,7 @@ def requested_exit(max_age: float = 120) -> str | None:
 
 def show_error(text: str) -> None:
     """桌面版没有黑窗口：出错时弹一个对话框，同时写进 data/logs/launcher.log。"""
+    paths.close_splash()                 # 启动画面别挡着对话框
     try:
         logs = logs_dir()
         logs.mkdir(parents=True, exist_ok=True)
@@ -308,8 +318,9 @@ def main(argv: list[str] | None = None) -> int:
             if desktop:
                 # 桌面版：用没有黑窗口的 pythonw 跑远黛；她跑命令时也不弹窗口（tools.py）
                 flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-                note(f"启动器：启动远黛 {venv_pythonw()} -m yuandai {' '.join(argv)}")
-                code = subprocess.call([str(venv_pythonw()), "-m", "yuandai", *argv], env=env, cwd=str(ROOT),
+                runner = host_exe() or venv_pythonw()
+                note(f"启动器：启动远黛 {runner} -m yuandai {' '.join(argv)}")
+                code = subprocess.call([str(runner), "-m", "yuandai", *argv], env=env, cwd=str(ROOT),
                                        creationflags=flags)
             else:
                 code = subprocess.call([str(py), "-m", "yuandai", *argv], env=env)
