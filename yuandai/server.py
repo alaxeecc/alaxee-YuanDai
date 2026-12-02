@@ -269,6 +269,10 @@ class AppState:
         self.update_root: Path | None = None     # 测试：换成临时的 git 仓库
         self.update_auto = os.environ.get("YUANDAI_LAUNCHER") == "1"   # 双击打开的才在后台查新版（测试不连网）
         self.updating = False
+        self.restart_fn: Callable[[], None] | None = None   # 退出让启动器重开（create_app 设）
+        self.can_restart: Callable[[], bool] = lambda: False  # 是双击打开的（启动器会重开她）
+        self.voice_active: Callable[[], bool] = lambda: False   # 正在语音通话（create_app 设）
+        self._update_tried_at = 0.0
         self.desktop_notify: Callable[[str], None] | None = None   # 桌面右下角弹通知（desktop.py 设置）
         self.started_at = time.time()
         self.study_auto = True                   # 自动整理完有该练的题就练（测试里可以关掉）
@@ -907,10 +911,52 @@ class AppState:
                 "repair": self.repair_once(), "browser": self.browser_once(),
                 "updates": self.updates_once()}
 
-    def updates_once(self) -> dict:
-        """隔半小时看一眼有没有新版（只 git fetch，不改文件；连不上就算了）。更新要他点。"""
+    AUTO_UPDATE_IDLE = 600.0     # 他这么久没跟她说话、她也没在忙，才自己装新版（几秒钟就重新打开）
+
+    def auto_update_ready(self) -> bool:
+        """装好的远黛（安装包版）有新版、她闲着：自己下载装上、重启，不用他点（2026-12-02 他问“为什么正常软件更新一次就行”）。
+        git 版（开发用）还是他点。正在回答、通话、修程序、他刚说过话时都不动；装失败了一小时内不再试。"""
         up = self.updates
-        if up is None or not self.update_auto or self.updating or not up.check_due():
+        last = getattr(up, "last", None) or {}
+        if last.get("mode") != "release" or not last.get("behind") or self.restart_fn is None or not self.can_restart():
+            return False
+        if self.busy or self.repairing or self.updating or self.idle_for() < self.AUTO_UPDATE_IDLE:
+            return False
+        if time.time() - self._update_tried_at < 3600:      # 试过一次（成没成都算）：一小时内不再下
+            return False
+        try:
+            return not self.voice_active()
+        except Exception:  # noqa: BLE001
+            return False
+
+    def auto_update(self, wait: bool = False) -> None:
+        up, restart = self.updates, self.restart_fn
+        self.updating = True
+        self._update_tried_at = time.time()
+
+        def run() -> None:
+            try:
+                r = up.apply()
+                if r.get("restart") and restart is not None and not self.busy:
+                    restart()
+            except Exception:  # noqa: BLE001
+                diag.report_exc('自己更新')
+            finally:
+                self.updating = False
+        if wait:
+            run()
+        else:
+            threading.Thread(target=run, daemon=True, name="auto-update").start()
+
+    def updates_once(self) -> dict:
+        """隔半小时看一眼有没有新版（连不上就算了）。安装包版有新版、她闲着时自己装上（auto_update_ready）。"""
+        up = self.updates
+        if up is None or not self.update_auto or self.updating:
+            return {"outcome": "idle"}
+        if self.auto_update_ready():
+            self.auto_update()
+            return {"outcome": "updating"}
+        if not up.check_due():
             return {"outcome": "idle"}
         up.checked = time.time()        # 先占上：连不上的话也别每分钟试一次
 
@@ -2545,6 +2591,10 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             return {"ok": True, "later": True, "pid": os.getpid()}
         _do_restart()
         return {"ok": True}
+
+    st.restart_fn = lambda: _do_restart()
+    st.can_restart = lambda: _can_restart()
+    st.voice_active = lambda: bool(getattr(app.state, "voice_tasks", None))
 
     def _do_restart() -> None:
         app.state.exit_code = RESTART_CODE

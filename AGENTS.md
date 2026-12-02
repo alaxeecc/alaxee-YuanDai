@@ -19,7 +19,7 @@
 ## 全仓共同规则
 
 - **分支与 PR：** 不直接向 `main` 提交或推送；使用功能分支和 Draft PR。Arena 会话若绑定固定分支，只在该分支工作，不创建、切换或重命名分支。合并：用户 2026-12-02 明确授权——“合并不用我来点，你操作就行”：开发者自己的 PR 跑完测试后由开发者合并（`gh pr merge <号> --merge`）；别人开的 PR（例如审查文档的 Draft）不擅自合并，未经用户明确授权不部署。
-- **GitHub Actions：** 不触发 Actions，不新增工作流。根目录 `.github/workflows/memory-postgrest-once.yml` 是 PI 的历史一次性工作流，已手动停用，且只对一个旧分支生效；不得重新启用或修改其触发条件。
+- **GitHub Actions：** 不触发 Actions，不新增工作流。例外（用户 2026-12-02 授权：“可以这样改”）：开发者合并自己的 PR 后，可以手动触发公开仓库 `alaxeecc/yuandai-releases` 的 `build.yml`（`gh workflow run build.yml -R alaxeecc/yuandai-releases`）出新安装包，每次合并最多一次；不给任何仓库加定时或自动触发。根目录 `.github/workflows/memory-postgrest-once.yml` 是 PI 的历史一次性工作流，已手动停用，且只对一个旧分支生效；不得重新启用或修改其触发条件。
 - **提交范围：** 用明确路径暂存；保护他人未提交和未跟踪的内容；禁止未经授权的破坏性 reset、清理、覆盖、强制推送或删除分支。
 - **秘密与大文件：** 不提交密码、API Key、Token、私钥、Cookie、认证头、`.env`，也不提交模型权重或 GGUF 等大文件。
 - **生产资源：** 未经用户对具体操作的明确授权，不创建或修改 Supabase 等生产项目、Schema、Auth、RLS、密钥、生产数据、DNS 或部署配置；任何费用都要先获批准。
@@ -85,7 +85,7 @@
 - 使用功能分支和 Draft PR；不直接向 `main` 推送功能改动，不绕过分支保护。
 - 提交前仅纳入本工作单元明确修改的文件，保护其他未提交和未跟踪内容。
 - 开发者自己的 PR 测试通过后自己合并（见上，2026-12-02 用户授权）；不合并别人开的 Draft PR。
-- 不触发 GitHub Actions；当前项目不应为文档立项工作新增 Actions 工作流。
+- 不触发 GitHub Actions（例外：合并后手动触发 `yuandai-releases` 的 `build.yml` 出安装包，见上）；当前项目不应为文档立项工作新增 Actions 工作流。
 - 每个开发工作单元完成后，按用户授权和仓库规则提交并同步对应分支。
 - `PROJECT_STATE.md` 只记录重要检查点、关键决策、验证结果和阻塞变化，不记录流水账。
 
