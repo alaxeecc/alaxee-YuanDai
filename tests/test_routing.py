@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from yuandai import routing
 from yuandai.agent import Agent
-from yuandai.config import Settings, read_env_file
+from yuandai.config import Settings
 from yuandai.memory import FileMemoryService
 from yuandai.models import MockLLM
 from yuandai.server import AppState, create_app
@@ -284,46 +284,34 @@ def _first(llm):
     return llm.chain[0][1] if hasattr(llm, "chain") else llm      # 接了免费模型池时日常模型也是一串
 
 
-def test_routing_api_and_wiring(client):
-    c, st, tmp = client
-    info = c.get("/api/routing").json()
-    assert not info["roles"]["strong"]["enabled"] and info["verifier"] == "strong"
-    assert st.agent.strong_llm is None and st.background_llm().chain[0][1] is _first(st.agent.llm)
-
-    r = c.post("/api/routing", json={
-        "strong": {"provider": "deepseek", "model": "deepseek-v4-pro", "api_key": "sk-deep-123456"},
-        "background": {"provider": "zhipu", "model": "glm-4.7-flash"}, "verifier": "strong"}).json()
-    roles = r["routing"]["roles"]
-    assert roles["strong"]["enabled"] and not roles["background"]["enabled"]
-    assert "Key" in roles["background"]["problem"]
-    assert read_env_file(tmp / ".env")["DEEPSEEK_API_KEY"] == "sk-deep-123456"
-    assert st.agent.strong_llm.label == "deepseek-v4-pro" and st.agent.verify_llm is st.agent.strong_llm
-
-    c.post("/api/routing", json={
-        "strong": {"provider": "deepseek", "model": "deepseek-v4-pro"},
-        "background": {"provider": "zhipu", "model": "glm-4.7-flash", "api_key": "zp-key-999"}, "verifier": "main"})
-    bg = st.background_llm()
-    assert bg.label == "glm-4.7-flash" and bg.chain[0][1].settings.api_key == "zp-key-999"
-    assert st.keeper.llm_getter() is bg                                          # 整理记忆用后台模型
-    assert st.agent.verify_llm is None                                           # 检查员：和干活的同一个
-
-    assert c.post("/api/routing", json={"strong": {"provider": "deepseek"}}).status_code == 400   # 没选模型
-    assert c.post("/api/routing", json={"strong": {"provider": "nope", "model": "x"}}).status_code == 400
-    assert c.post("/api/routing", json={"verifier": "x"}).status_code == 400
-    c.post("/api/routing", json={})                                              # 全部取消
-    assert st.agent.strong_llm is None and st.background_llm().chain[0][1] is _first(st.agent.llm)
-
-
-def test_custom_provider_in_use_cannot_be_deleted(client):
-    c, st, tmp = client
-    r = c.post("/api/settings", json={"provider": "custom", "name": "我的云端", "base_url": "http://h:1/v1",
-                                      "model": "m", "working_dir": str(tmp)}).json()
-    cid = next(p["id"] for p in r["state"]["providers"] if p.get("user"))
-    c.post("/api/settings", json={"provider": "deepseek", "base_url": "https://api.deepseek.com/v1",
-                                  "model": "deepseek-flash", "working_dir": str(tmp)})
-    c.post("/api/routing", json={"background": {"provider": cid, "model": "small"}})
-    resp = c.delete(f"/api/providers/{cid}")
-    assert resp.status_code == 409 and "后台的事" in resp.json()["detail"]
+def test_hidden_routing_and_cost_settings_are_removed(tmp_path):
+    """“按任务分工”“花费”两页早就没了，可存过的“复杂任务用 deepseek-v4-pro”还在悄悄换模型、花钱（云端 model.escalated ×14）。
+    12-02 他：“选项都没了，怎么可能还要保存我的设置”——看不到的设置一律不生效，并从文件里删掉（另存一份备查）。"""
+    import yaml
+    from yuandai.config import read_local_settings, write_local_settings
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {tmp_path}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    local = tmp_path / "data" / "settings.local.yaml"
+    write_local_settings({"thinking": True,
+                          "routing": {"strong": {"provider": "deepseek", "model": "deepseek-v4-pro"},
+                                      "background": {"provider": "deepseek", "model": "deepseek-v4-pro"},
+                                      "verifier": "strong"},
+                          "cost": {"monthly_budget": 5, "escalate": "plan", "prices": {"x": {"in": 1, "out": 2}}}}, local)
+    (tmp_path / ".env").write_text("DEEPSEEK_API_KEY=sk-deep-123456\n", encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp_path / ".env", local_path=local, environ={})
+    st.client_factory = lambda s: MockLLM([])
+    st.reload()
+    assert not any(r.get("enabled") for r in st.settings.routes.values() if isinstance(r, dict))
+    assert st.agent.strong_llm is None and st.agent.verify_llm is None          # 不会再换成 pro
+    assert st.background_llm().chain[0][1] is _first(st.agent.llm)
+    assert st.settings.cost["monthly_budget"] == 0 and st.settings.cost["escalate"] == "think" and not st.settings.cost["prices"]
+    saved = read_local_settings(local)
+    assert "routing" not in saved and "cost" not in saved and saved["thinking"] is True   # 别的设置不动
+    backup = yaml.safe_load((local.parent / "hidden_settings_removed.yaml").read_text(encoding="utf-8"))
+    assert backup["routing"]["strong"]["model"] == "deepseek-v4-pro"
+    c = TestClient(create_app(st), base_url="http://127.0.0.1:8765")
+    for path in ("/api/routing", "/api/usage/settings", "/api/free_check/apply", "/api/brain/use"):
+        assert c.post(path, json={}).status_code in (404, 405)                   # 没有界面的写入口也拿掉了
 
 
 def test_routed_streaming_does_not_switch_model_after_speaking():

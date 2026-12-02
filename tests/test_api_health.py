@@ -199,7 +199,7 @@ def test_summary_explains_and_arranges(tmp_path):
     assert "后台用" in arr["why"]
 
 
-def test_free_check_endpoint_probes_and_applies(tmp_path):
+def test_free_check_endpoint_probes(tmp_path):
     cfg = tmp_path / "config.yaml"
     cfg.write_text(f"working_dir: {tmp_path}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
     (tmp_path / ".env").write_text("ZHIPU_API_KEY=zp\nOPENROUTER_API_KEY=or\nGEMINI_API_KEY=gm\n", encoding="utf-8")
@@ -231,9 +231,6 @@ def test_free_check_endpoint_probes_and_applies(tmp_path):
     prob = info["check"]["problems"][0]
     assert prob["provider"] == "Google Gemini" and prob["kind"] == "地区不支持"
     assert info["arrange"]["background"]["model"] == "glm-4.7-flash"
-    r = c.post("/api/free_check/apply", json={}).json()
-    assert r["routing"]["roles"]["background"]["model"] == "glm-4.7-flash" and r["routing"]["roles"]["background"]["enabled"]
-    assert st.background_llm().label == "glm-4.7-flash"
     assert (tmp_path / "data" / "api_health.json").exists()
 
 

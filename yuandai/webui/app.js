@@ -2370,7 +2370,6 @@ async function loadSkillDetail(name, panel) {
   if (d.compatibility) facts.push(["运行环境", d.compatibility]);
   if (d.license) facts.push(["许可", d.license]);
   facts.push(["指纹", d.fingerprint + "（内容改过一个字就会变）"]);
-  if (d.model === "strong") facts.push(["模型", "用这个 Skill 时换成“复杂任务”的模型"]);
   if (d.allowed_tools.length) facts.push(["要用的工具", d.allowed_tools.join(" ") + (d.maps_to.length ? `（对应远黛的 ${d.maps_to.join("、")}）` : "")]);
   if (d.needs_shell) facts.push(["注意", "这个 Skill 要运行脚本：需要在“设置”里开启“执行系统命令”"]);
   for (const [k, v] of facts) {
@@ -5113,7 +5112,7 @@ function renderBrain(b) {
   $("#brain-get-model").disabled = !!job.running;
   $("#brain-download").disabled = !!job.running;
   $("#brain-used").textContent = !c.enabled ? "" : (b.used_by || []).length ? "现在在用它的：" + b.used_by.join("、")
-    : "还没有哪个任务在用它：在“选模型 / 按任务分工”里选“远黛自己运行（本机大脑）”。";
+    : "现在没在用它：在“选模型”里选“远黛自己运行（本机大脑）”。";
   $("#brain-log").textContent = b.log || "（还没有）";
   const busy = job.running || b.tuning || ["preparing", "starting", "waiting"].includes(b.status);
   clearTimeout(brainTimer);
