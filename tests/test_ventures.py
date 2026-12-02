@@ -846,3 +846,21 @@ def test_promised_later_task_goes_before_a_normal_project(tmp_path):
         st.venture_llm_factory = lambda s: MockLLM([
             call("venture_log", summary="赶稿", next_step="交", next_in_hours=0.5), say("好")])
         assert st.ventures_once(force=True, wait=True)["outcome"] == "done"     # 快到交稿时间的照做
+
+
+LONG_ERR = ("模型调用失败：请求太频繁或额度用完了（429）：这个服务限制了调用次数，已自动等待重试仍然不行。可以过几分钟再试，或换一个额度更多的模型。"
+            "原始信息：RuntimeError: 模型接口返回 429: {\"error\":{\"message\":\"cache-only admission rejected a cold request\"}}" + "x" * 300)
+
+
+def test_failed_runs_take_little_room_in_her_next_brief(tmp_path):
+    # 12-02：每条“没做完”把整段报错抄两遍，一条八百多字；项目说明一万多字，本机模型一开浏览器就放不下
+    s, _told = store(tmp_path)
+    _m, v = s.create("CS2 价差", "找价差")
+    assert vt.error_gist(LONG_ERR) == "模型调用失败：请求太频繁或额度用完了（429）：这个服务限制了调用次数，已自动等待重试仍然不行"
+    s.log(v["id"], "核实了三家的手续费", "抓价格", 1)
+    for _ in range(3):
+        s.log(v["id"], f"这次没做完就停了（{LONG_ERR}）。做过：open_tools。说到：{LONG_ERR}", "接着上次没做完的", 1, auto=True)
+    brief = s.brief(s.get(v["id"]))
+    assert "核实了三家的手续费" in brief and "连着 3 次没做完" in brief
+    assert brief.count("没做完就停了") == 1 and "原始信息" not in brief.split("## 最近做了什么")[1][:vt.AUTO_SHOW + 80]
+    assert len(brief.split("## 最近做了什么")[1].split("\n\n")[0]) < 500

@@ -169,10 +169,27 @@ def note_sent(messages: list) -> str:
     return best[0] if best[1] >= 0 else "other"
 
 
-def _report_timings(t: Any, changed: str | None = None) -> None:
+def prompt_shape(payload: dict) -> dict:
+    """这次发给本机大脑的由什么组成（字数）：人设和背景（system）、对话和工具来回、工具说明。
+    开发者照着看每句开头那两三万个词是哪部分占的、该减哪里（12-02：开了浏览器一次 3.4 万个词）。"""
+    msgs = payload.get("messages") or []
+    size = lambda x: len(json.dumps(x, ensure_ascii=False))   # noqa: E731
+    try:
+        system = sum(len(str(m.get("content") or "")) for m in msgs if m.get("role") == "system")
+        tools = payload.get("tools") or []
+        top = sorted(((size(t), (t.get("function") or {}).get("name", "")) for t in tools), reverse=True)[:5]
+        return {"system": system, "talk": sum(size(m) for m in msgs if m.get("role") != "system"), "n": len(msgs),
+                "tools": len(tools), "tools_chars": size(tools) if tools else 0, "top_tools": [[n, c] for c, n in top]}
+    except (TypeError, ValueError):
+        return {}
+
+
+def _report_timings(t: Any, changed: str | None = None, payload: dict | None = None) -> None:
     if timings_sink is not None and isinstance(t, dict):
         if changed is not None:
             t = {**t, "changed": changed}
+        if payload is not None:
+            t = {**t, "shape": prompt_shape(payload)}
         try:
             timings_sink(t)
         except Exception:  # noqa: BLE001
@@ -837,11 +854,25 @@ class OpenAICompatibleClient:
         - DeepSeek 要求 / 不认 reasoning_content：改过来再发。"""
         wired = self._fit(self._wire(messages), tools)
         grown = False
+        said: list[bool] = []
+        if on_text is not None:
+            user_text = on_text
+
+            def on_text(piece: str) -> None:             # noqa: F811 — 记下有没有说出去过（说过了就不能整句重来）
+                said.append(True)
+                user_text(piece)
         for _ in range(3):
             try:
                 return self._ask_once(wired, tools, on_text, on_reasoning, on_alive)
             except RuntimeError as e:
                 text = str(e)
+                if (self.local and local_trouble is not None and not grown and not said
+                        and "context size has been exceeded" in text.lower()):
+                    # 本机大脑写着写着上下文满了（想得长）：开长一点重开，再问一次（还没说出去任何字，不会重复）
+                    grown = True
+                    if local_trouble(self.settings.base_url, text):
+                        continue
+                    raise
                 if "返回 400" not in text:
                     raise
                 over = context_overflow(text)
@@ -991,7 +1022,7 @@ class OpenAICompatibleClient:
                             self._count_usage(resp.pop("_usage", None))
                             t = resp.pop("_timings", None)
                             if self.settings.model == "yuandai-brain":
-                                _report_timings(t, changed)
+                                _report_timings(t, changed, payload)
                             return resp
                         r.read()
                         if r.status_code in (400, 422):
@@ -1051,7 +1082,7 @@ class OpenAICompatibleClient:
         data = r.json()
         self._count_usage(data.get("usage"))
         if self.settings.model == "yuandai-brain":
-            _report_timings(data.get("timings"), changed)
+            _report_timings(data.get("timings"), changed, payload)
         choices = data.get("choices") or []
         if not choices:
             raise RuntimeError(f"模型接口没有返回 choices：{str(data)[:500]}")

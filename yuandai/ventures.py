@@ -58,6 +58,34 @@ KEEP_WORK_DAYS = 400       # 记最近多少个动手的日子
 PAST_SHOW = 5              # 每次给她看以前几个结束了的项目（结果和原因：从做过的事里学）
 KEEP_LOG = 60              # 日志留最近几条
 SHOW_LOG = 8               # 每次给她看最近几条
+AUTO_SHOW = 240            # 程序自动记的“没做完就停了”每条最多给她看多少字（以前整段报错抄两遍，一条八百多字）
+
+
+def error_gist(error: str, n: int = 100) -> str:
+    """一段报错的要点：去掉“原始信息：……”，只留第一句（每次做项目都要带着最近的日志，长报错白占上下文）。"""
+    t = str(error or "").split("原始信息")[0].strip().rstrip("：:（(，, ")
+    first = t.split("。")[0].strip()
+    return (first or t)[:n] or "出错了"
+
+
+def squeeze_auto(log: list[dict]) -> list[dict]:
+    """给她看的日志：程序自动记的“没做完”连着好几条的只留最后一条（注明连着几次），每条截短。她自己写的原样。"""
+    out: list[dict] = []
+    run = 0
+    for x in log:
+        if x.get("auto"):
+            run = run + 1 if out and out[-1].get("auto") else 1
+            text = re.sub(r"[。，]?\s*原始信息：.*?(?=）。做过|$)", "", str(x.get("summary") or ""), flags=re.S)   # 以前记的整段报错
+            text = re.sub(r"说到：模型调用失败.*$", "", text, flags=re.S)
+            y = dict(x, summary=text[:AUTO_SHOW] + ("…" if len(text) > AUTO_SHOW else ""))
+            if run > 1:
+                out[-1] = dict(y, summary=f"（连着 {run} 次没做完）" + y["summary"])
+                continue
+            out.append(y)
+        else:
+            run = 0
+            out.append(x)
+    return out
 KEEP_REVIEWS = 5           # 每个项目留最近几次复盘（thinking.py）
 KEEP_LESSONS = 12          # 所有项目共用的经验最多留几条（新的挤掉旧的）
 
@@ -942,7 +970,7 @@ class Ventures:
             if worked >= review_days(v):
                 lines.append("快到止损线了还没有收入：这次先认真想清楚，是这个方向不行（换方向用 start_venture 开新的，"
                              "再 venture_finish(pivot)）、该停（venture_finish(stop)），还是离第一笔钱只差一步（写进日志，说清差哪一步）。")
-        log = (v.get("log") or [])[-SHOW_LOG:]
+        log = squeeze_auto((v.get("log") or [])[-SHOW_LOG:])
         lines += ["", "## 最近做了什么（最新的在最后）"]
         lines += [f"- {day_label(x['t'], with_time=True)}：{x['summary']}" + (f"（产出：{x['files']}）" if x.get("files") else "")
                   + (f"\n  下一步：{x['next']}" if x.get("next") else "") for x in log] or ["（还没开始，这是第一次）"]
@@ -1189,7 +1217,10 @@ def run_session(ventures: Ventures, v: dict, make_agent: Callable[[Path], object
         why = "到时间了" if time.time() > deadline else (((stop_why() if stop_why else "") or "他来找你说话了")
                                                        if should_stop() else (error or "没写日志")[:200])
         did = "、".join(dict.fromkeys(t for t in tools_used if t)) or "还没用工具"
-        ventures.log(v["id"], f"这次没做完就停了（{why}）。做过：{did}。" + (f"说到：{answer[:200]}" if answer else ""),
+        if error and not should_stop() and time.time() <= deadline:
+            why = error_gist(error)
+        said = f"说到：{answer[:200]}" if answer and status != "failed" else ""   # 失败时回答就是那段错误，不再抄一遍
+        ventures.log(v["id"], f"这次没做完就停了（{why}）。做过：{did}。" + said,
                      "接着上次没做完的", RETRY_HOURS, auto=True)
     return {"venture": v["id"], "status": status, "tools": tools_used, "seconds": round(ventures.clock() - started, 1),
             "error": error[:300] if error else "", "thought": bool(plan), "reviewed": bool(reviewed)}
