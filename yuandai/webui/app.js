@@ -489,7 +489,44 @@ $("#f-model").addEventListener("input", () => { if (settingsModels.length) rende
 let lib = null;              // /api/models/all：{providers, models, current, check}
 let libAt = 0, libError = "", libPoll = null;
 let switchChip = localStorage.getItem("yd-switch-chip") || "";
-const SWITCH_CHIPS = [["fav", "常用"], ["free", "免费"], ["ok", "能用"], ["all", "全部"]];
+const SWITCH_CHIPS = [["fav", "常用"], ["free", "免费"], ["ok", "能用"], ["pool", "备用"], ["all", "全部"]];
+
+// 免费模型池（free_pool.py）：她自己从各家列表里挑出来、试过的免费模型，你选的用不了时按这个顺序接上
+function poolModels() {
+  const pool = (lib && lib.pool) || {};
+  return (pool.models || []).map((p) => libFind(p.provider, p.model) || { id: p.model, provider: p.provider, kind: "chat", free: "free" });
+}
+function renderPoolBar() {
+  const pool = (lib && lib.pool) || null;
+  const bar = $("#switch-pool");
+  bar.hidden = !pool;
+  if (!pool) return;
+  $("#pool-on").checked = !!pool.enabled;
+  const n = (pool.models || []).length;
+  const btn = $("#pool-show");
+  const errs = (pool.errors || []).map((e) => `${e.provider}：${e.error}`).join("\n");
+  btn.textContent = pool.refreshing ? "正在找免费模型…" : n ? `已备好 ${n} 个 ›` : pool.at ? "没找到，再找一次" : "找一找";
+  btn.title = (pool.at ? `上次找：${agoText(pool.at)}（每 6 小时自己找一次）` : "还没找过")
+    + (errs ? "\n连不上的：\n" + errs : "") + (n ? "" : "\n填过 Key 的云端服务、Kilo 等不用 Key 的服务里，标着免费的模型会放进来。");
+}
+$("#pool-on").addEventListener("change", async (e) => {
+  try {
+    const r = await api("/api/free_pool", { enabled: e.target.checked });
+    if (lib) { lib.pool = r; renderPoolBar(); }
+    toast(r.enabled ? "你选的模型用不了时，会自动换免费模型" : "不再自动换免费模型");
+  } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+});
+$("#pool-show").addEventListener("click", async () => {
+  const pool = (lib && lib.pool) || {};
+  if ((pool.models || []).length && !pool.refreshing) {
+    switchChip = "pool"; $("#switch-search").value = ""; renderSwitchPanel(); return;
+  }
+  try {
+    const r = await api("/api/free_pool", { refresh: true });
+    if (lib) { lib.pool = r; renderPoolBar(); }
+    clearTimeout(libPoll); libPoll = setTimeout(() => loadLibrary(false), 4000);
+  } catch (err) { toast(err.message, true); }
+});
 
 function providerName(id) {
   const p = state && providerById(id);
@@ -527,6 +564,7 @@ function switchVisible() {
   const q = $("#switch-search").value.trim().toLowerCase();
   const match = (m) => !q || m.id.toLowerCase().includes(q) || (m.name || "").toLowerCase().includes(q);
   if (q) return lib.models.filter(match);
+  if (switchChip === "pool") return poolModels();
   if (switchChip === "fav") {
     const favs = lib.models.filter((m) => m.fav);
     return favs.concat(recentModels().filter((r) => !favs.some((f) => f.provider === r.provider && f.id === r.id)));
@@ -549,7 +587,7 @@ function renderSwitchPanel() {
   const counts = { fav: favs.length + recentModels().filter((r) => !r.fav).length };
   $("#switch-chips").innerHTML = "";
   for (const [id, label] of SWITCH_CHIPS) {
-    const n = id === "fav" ? counts.fav : lib.models.filter(modelFilter(id)).length;
+    const n = id === "fav" ? counts.fav : id === "pool" ? poolModels().length : lib.models.filter(modelFilter(id)).length;
     if (!n && id !== switchChip && id !== "all") continue;
     const c = el("button", "mchip" + (!q && id === switchChip ? " active" : ""));
     c.type = "button"; c.dataset.chip = id;
@@ -568,7 +606,13 @@ function renderSwitchPanel() {
     body.append(el("div", "group-title", title));
     items.forEach((m) => body.append(row(m, providerName(m.provider))));
   };
-  if (!q && switchChip === "fav") {
+  if (!q && switchChip === "pool") {
+    const pool = lib.pool || {};
+    body.append(el("div", "list-note", pool.enabled
+      ? "你选的模型用不了时（今天次数用完、限流、连不上），按这个顺序自动接上。都是各家标着免费的，她自己找、自己试过；每 6 小时更新一次。"
+      : "现在没开。打开下面的“用完了自动换免费模型”，这些就会在你选的模型用不了时接上。"));
+    flat("免费备用（按顺序）", poolModels());
+  } else if (!q && switchChip === "fav") {
     flat("收藏", favs.sort(byRank));
     flat("最近使用", recentModels().filter((r) => !r.fav));
     if (!body.children.length) body.append(el("div", "list-note", "还没有收藏的。点模型前面的 ☆ 收藏，以后就在这里。"));
@@ -595,6 +639,7 @@ function renderSwitchPanel() {
       : switchChip === "ok" ? "还没有试过能用的。点下面的“体检”试一遍。" : switchChip === "free" ? "填过 Key 的服务里没有标成免费的模型。" : "没有模型。"));
   }
   renderCheckBar();
+  renderPoolBar();
 }
 function renderCheckBar() {
   const ck = (lib && lib.check) || {};
@@ -621,7 +666,7 @@ async function loadLibrary(refresh) {
   } catch (e) { libError = "获取模型列表失败：" + e.message; }
   if (!$("#switch-panel").hidden) renderSwitchPanel();
   clearTimeout(libPoll);
-  if (lib && lib.check && lib.check.running) libPoll = setTimeout(() => loadLibrary(false), 2000);
+  if (lib && ((lib.check && lib.check.running) || (lib.pool && lib.pool.refreshing))) libPoll = setTimeout(() => loadLibrary(false), 2000);
 }
 
 $("#switch-check").addEventListener("click", async () => {

@@ -280,11 +280,15 @@ def client(tmp_path):
     return TestClient(create_app(state), base_url="http://127.0.0.1:8765"), state, tmp_path
 
 
+def _first(llm):
+    return llm.chain[0][1] if hasattr(llm, "chain") else llm      # 接了免费模型池时日常模型也是一串
+
+
 def test_routing_api_and_wiring(client):
     c, st, tmp = client
     info = c.get("/api/routing").json()
     assert not info["roles"]["strong"]["enabled"] and info["verifier"] == "strong"
-    assert st.agent.strong_llm is None and st.background_llm().chain[0][1] is st.agent.llm
+    assert st.agent.strong_llm is None and st.background_llm().chain[0][1] is _first(st.agent.llm)
 
     r = c.post("/api/routing", json={
         "strong": {"provider": "deepseek", "model": "deepseek-v4-pro", "api_key": "sk-deep-123456"},
@@ -307,7 +311,7 @@ def test_routing_api_and_wiring(client):
     assert c.post("/api/routing", json={"strong": {"provider": "nope", "model": "x"}}).status_code == 400
     assert c.post("/api/routing", json={"verifier": "x"}).status_code == 400
     c.post("/api/routing", json={})                                              # 全部取消
-    assert st.agent.strong_llm is None and st.background_llm().chain[0][1] is st.agent.llm
+    assert st.agent.strong_llm is None and st.background_llm().chain[0][1] is _first(st.agent.llm)
 
 
 def test_custom_provider_in_use_cannot_be_deleted(client):

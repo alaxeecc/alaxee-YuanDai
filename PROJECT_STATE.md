@@ -2327,3 +2327,18 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
   现在只记报错第一句（`error_gist`），失败时不再抄“说到”；给她看时连着几条“没做完”只留最后一条、注明连着几次、每条最多 240 字（`squeeze_auto`），旧的长记录也会被剪。
 - `machine.brain.prompt_shape`：最长那次请求里人设 / 对话 / 工具说明各占多少字、最大的 5 个工具说明，下一步按这个减开头那 2.7 万个词。
 - 成功标准：发版后云端没有 `Context size has been exceeded` / `exceeds the available context size` 的项目失败；项目 task.started 的说明从一万多字降到几千。
+
+## 2026-12-02 · 免费模型池：自己选的用不了时自动换免费的（像 magpie 的 free only）
+
+他：“网上很多免费额度……我们的项目现在在这方面非常差，如果也能有这么方便的功能就好了”。云端记录（12-02 最近 6 小时）：
+本机大脑 → `deepseek-v4.1-flash-1017`（当天额度用完）→ `-free` 这条链一断，项目就停（10054、503 Loading、额度用完）。
+- `yuandai/free_pool.py`（`FreePool`，存 `data/free_pool.json`）：每 6 小时拉一遍各家的模型列表，挑标着免费的聊天模型
+  （`api_health.free_of`：价格是 0、`isFree`、名字带 free、各家的免费档）；新的每个问一句很短的（带一个工具）试一下，一周内不再试，一次最多 12 个。
+  排序：试过能用的 → 没试过的（名字看得出来靠谱、大的在前）→ 暂时用不了的；Key 不对 / 下架 / 不会用工具 / 一次请求收不下的不要；一家最多 3 个、总共 10 个。
+  通义千问（`BILLS_AFTER_FREE`）送的额度用完直接扣费，不放进来。
+- 来源（`AppState.pool_sources`）：填过 Key 的云端服务、自己加的接口、不用 Key 就给免费模型的（新增预设 Kilo，`free_no_key`）；本机的不算。
+  新增预设：魔搭 ModelScope、NVIDIA NIM、Kilo（不用 Key，按 IP 每小时约 200 次；请求头照 magpie 的 kilo.go，见 `models.vendor_headers`）。
+- `routing.RoutedLLM(extra=)`：每次问的时候把池子里现在能用的接在自己选的几个后面；后台的事（`background_llm`）也接上。池子里的不受省钱规矩拦（`client.pool_free`）。
+- 界面：换模型的面板里一行“用完了自动换免费模型”（默认开）+“已备好 N 个 ›”（点开是“备用”一栏，按接上的顺序列出；没找到时说为什么）。
+  `GET/POST /api/free_pool`（`enabled`、`refresh`），设置存在 `settings.local.yaml` 的 `free_pool.enabled`。
+- 成功标准：云端不再有“所有模型都用不了”导致的项目停下；`model.fallback` 里能看到换到池子里的模型。

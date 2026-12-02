@@ -14,6 +14,7 @@ from yuandai import skills  # noqa: E402
 from yuandai.server import AppState  # noqa: E402
 
 AppState.MIND_EVERY = None
+AppState.POOL_AUTO = False      # 免费模型池不自己连网拉列表（test_free_pool 直接调 pool_refresh）
 # 测试不读本机给其他 AI 工具装的技能（~/.agents/skills、~/.claude/skills），结果不随电脑变化
 skills.default_external_dirs = lambda: []
 # 测试不找本机代理（不扫 Clash 端口、不读系统代理），网络走测试自己给的假 transport

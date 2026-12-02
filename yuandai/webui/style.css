@@ -463,6 +463,10 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .mchip.active { background: var(--accent-soft); color: var(--ink); border-color: var(--accent); }
 .switch-check { display: flex; align-items: center; gap: 10px; }
 .switch-check .muted-note { color: var(--muted); font-size: 12px; }
+.switch-pool { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
+.switch-pool .pool-toggle { display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text); }
+.switch-pool .pool-toggle input { margin: 0; accent-color: var(--accent); }
+.switch-pool .link { font-size: 12px; }
 .model-picker .mchips { margin-top: 6px; }
 .model-item .mi-check { color: var(--accent); flex-shrink: 0; }
 .other-models summary { cursor: pointer; font-size: 12px; color: var(--muted); padding: 8px; }

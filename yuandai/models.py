@@ -488,6 +488,15 @@ def current_budget() -> int | None:
     return getattr(_think, "budget", None)
 
 
+def vendor_headers(base_url: str) -> dict:
+    """个别服务要的额外请求头。Kilo 不填 Key 也给免费模型，但要像它自己的编辑器插件那样报上名字（同 magpie 的 kilo.go）。"""
+    host = (urlparse(base_url or "").hostname or "").lower()
+    if host == "kilo.ai" or host.endswith(".kilo.ai"):
+        return {"HTTP-Referer": "https://kilocode.ai", "X-Title": "Kilo Code", "User-Agent": "Kilo-Code/7.8.3",
+                "X-KILOCODE-EDITORNAME": "Kilo CLI 7.8.3"}
+    return {}
+
+
 def is_local_url(url: str) -> bool:
     """模型接口是不是在本机 / 局域网（本机模型：重发请求只会让它再从头算一遍）。"""
     host = (urlparse(url or "").hostname or "").lower()
@@ -757,6 +766,7 @@ class OpenAICompatibleClient:
         headers = {"Content-Type": "application/json"}
         if settings.api_key:  # 本地模型通常不需要 key，没有就不发认证头
             headers["Authorization"] = f"Bearer {settings.api_key}"
+        headers.update(vendor_headers(settings.base_url))
         self._headers = headers
         self._transport = transport
         self._via: str | None = None
