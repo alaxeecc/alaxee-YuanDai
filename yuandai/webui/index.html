@@ -301,7 +301,8 @@
           <button type="button" class="set-tab" role="tab" data-group="look" data-tab="avatar">UE5 形象</button>
           <button type="button" class="set-tab" role="tab" data-group="look" data-tab="eyes">摄像头与刷脸</button>
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="perm">权限</button>
-          <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="ext">Skills / MCP</button>
+          <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="ext">加本事</button>
+          <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="skills">Skills / MCP</button>
           <button type="button" class="set-tab" role="tab" data-group="account" data-tab="cloud">云端记忆</button>
           <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="network">网络</button>
           <!-- 本机大脑收在“高级”里（2026-12-02 他定：本机模型现在不用，设置里收起来，代码留着） -->
@@ -905,22 +906,25 @@
         </div>
         <div class="set-pane" data-pane="ext">
         <div class="card catalog-card" id="catalog-card">
-          <h3>给她加本事 <span class="hint">挑需要的点“加上”，不需要了点“拿掉”。都是来源可靠、在 Windows 上能用的。</span></h3>
-          <div class="explain">
-            <div><b>Skill = 一份做事说明书</b><span>教她把某一类事做好（比如做 Word、做 Excel）。她遇到这类事时自己翻出来照着做。</span></div>
-            <div><b>MCP = 一个新工具</b><span>让她能用别的软件和网站（比如自己开浏览器、操作 Windows 窗口、用你的 GitHub 账号办事）。加上后她自己决定什么时候用。</span></div>
-          </div>
+          <h3>给她加本事 <span class="hint">需要的点“加上”，不需要了点“拿掉”；点一行看细节</span></h3>
           <div id="catalog-runtime" class="catalog-runtime" hidden></div>
           <div id="catalog-list" class="catalog-list"></div>
           <p class="hint" id="catalog-result"></p>
+          <details class="fold explain-fold">
+            <summary>Skill 和 MCP 有什么不一样</summary>
+            <p class="hint"><b>Skill = 一份做事说明书</b>：教她把某一类事做好（比如做 Word、做 Excel），她遇到这类事时自己翻出来照着做。
+              <b>MCP = 一个新工具</b>：让她能用别的软件和网站（比如自己开浏览器、操作 Windows 窗口、用你的 GitHub 账号办事），加上后她自己决定什么时候用。
+              这里列的都是来源可靠、在 Windows 上能用的。</p>
+          </details>
         </div>
         <div class="card" id="platforms-card">
           <h3>她接入的平台 <span class="hint">你跟她说“帮我接上 Notion / 飞书 / 高德……”，她会自己去找官方的接法，对话框下面弹出卡片，你贴上 Token、点同意就接上了。</span></h3>
           <div id="platform-owned" class="memory-list"></div>
           <p class="hint" id="platform-result"></p>
         </div>
-        <h4 class="pane-sub">自己装</h4>
-        <p class="pane-intro">在 GitHub 上看到别的 Skill 或 MCP 服务，也可以自己装。两者和用哪个模型无关，换模型不用重新设置。</p>
+        </div>
+        <div class="set-pane" data-pane="skills">
+        <p class="pane-intro">她现在有的 Skill 和 MCP 服务；在 GitHub 上看到别的，也可以在这里自己装。两者和用哪个模型无关，换模型不用重新设置。</p>
         <div class="card">
           <h3>Skills <span class="hint" id="skill-count"></span></h3>
           <p class="hint">安装方法：在 GitHub 上找到 Skill，复制网页地址（整个仓库或其中某个 Skill 文件夹都行），粘贴到下面的框里，点“安装”。也可以把 Skill 文件夹（里面有 SKILL.md）放进 Skills 文件夹，再点“刷新”。</p>
@@ -940,7 +944,7 @@
           <h3>MCP</h3>
           <p class="hint">配置要从<b>那个 MCP 服务自己的网页</b>（通常是它的 GitHub 页面）复制，是一段以 {"mcpServers": 开头的文字。粘贴到下面的空白框里，点一下框外面就自动保存、连上（她正在回答也可以）。需要 Key 的地方可以写成 ${变量名}，远黛会从 .env 读取。</p>
           <div id="mcp-list" class="memory-list"></div>
-          <textarea id="mcp-config" class="mono" rows="10" spellcheck="false" placeholder="（空白）把从 MCP 服务网页复制的配置粘贴到这里"></textarea>
+          <textarea id="mcp-config" class="mono" rows="6" spellcheck="false" placeholder="（空白）把从 MCP 服务网页复制的配置粘贴到这里"></textarea>
           <div class="ext-actions">
             <button class="ghost small" id="mcp-reload">重新连接</button>
             <span class="hint" id="mcp-path"></span>
