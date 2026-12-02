@@ -133,6 +133,11 @@ class Handler(BaseHTTPRequestHandler):
         BG = "【此刻的背景（远黛自己附上的参考，不是他说的话）】"
         own = lambda m: (m.get("content") or "").split(BG)[0].rstrip() if m.get("role") == "user" else (m.get("content") or "")  # noqa: E731
         text = last.get("content") or ""
+        if last.get("role") == "user":
+            # 远黛在他的话前面附的记录（#126“〔这一轮你实际做的…〕”、隔了一阵才说的时间“〔12-04 05:03〕”）：
+            # 去掉再按他说了什么分支（以前没去掉，“模拟出错”“帮我做个长回答”“记住：”都认不出来了）
+            text = re.sub(r"^(?:〔[^〕]*〕\s*)+", "", text)
+        last = {**last, "content": text}
         said = own(last)                     # 他这句话本身（不带背景）：下面按“他说了什么”分支的用这个
         if last["role"] == "user" and text.startswith("模拟出错"):   # 只认用户直接说的（记忆整理的提示里也会带着这句聊天）     # 界面体检：回答出错时界面怎么显示
             out = b'{"error": {"message": "Incorrect API key provided"}}'

@@ -192,3 +192,28 @@ def test_big_screenshots_are_shrunk_before_looking():
     bar = png(2560, 140)
     assert shrink(bar, "png") == (bar, "png")
     assert shrink(b"not an image", "jpg") == (b"not an image", "jpg")
+
+
+def test_she_finds_pictures_saved_by_the_browser_or_in_her_project(tmp_path):
+    """云端 12-01/12-02：浏览器截的图实际在 mcp-files/browser/.playwright-mcp/ 下，项目里做的预览图在子文件夹里，
+    她按文件名去看，程序连着几次说“找不到”。现在按文件名找一找；工作目录（和浏览器存文件的地方）以外的照样不看。"""
+    eyes = Eyes(text="闲鱼商品页，价格 5.9")
+    media, work, mcp = tmp_path / "media", tmp_path / "work", tmp_path / "data" / "mcp-files"
+    (mcp / "browser" / ".playwright-mcp").mkdir(parents=True)
+    (mcp / "browser" / ".playwright-mcp" / "xianyu-item.png").write_bytes(PNG)
+    work.mkdir()
+    looker = Looker(lambda: eyes, media, work, extra_dirs=[mcp])
+    p, why = looker.resolve(str(mcp / "browser" / "xianyu-item.png"))          # 她以为在 browser/ 下
+    assert why == "" and p.name == "xianyu-item.png" and ".playwright-mcp" in p.parts
+    assert looker.resolve("xianyu-item.png")[1] == ""
+    assert "不在工作目录里" in looker.resolve("/etc/hostname.png")[1]
+    assert "找不到" in looker.resolve("nothing-here.png")[1]
+
+    project = tmp_path / "ventures" / "v4" / "files"
+    (project / "previews").mkdir(parents=True)
+    (project / "previews" / "员工考勤表_预览图.png").write_bytes(PNG)
+    in_project = looker.for_folder(project)
+    p, why = in_project.resolve("员工考勤表_预览图.png")
+    assert why == "" and p.parent.name == "previews"
+    assert "找不到" in looker.resolve("员工考勤表_预览图.png")[1]              # 平时的工作目录里没有
+    assert in_project.resolve("xianyu-item.png")[1] == ""                    # 项目里也看得到浏览器截的

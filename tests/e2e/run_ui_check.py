@@ -121,6 +121,9 @@ def main() -> int:
 
     model_port, ui_port = free_port(), free_port()
     env = {k: v for k, v in os.environ.items() if not k.startswith("YUANDAI_")}
+    # 备份放临时目录：不然 keepsafe 会把这台电脑上别的远黛的备份（设置、代理……）“找回”到这份全新的程序里，
+    # 后面一串检查跟着失败（2026-12-04 发现：保存设置后模型没换上、对话没有回答，都是这个原因）
+    env["YUANDAI_BACKUP_DIR"] = str(tmp / "backup")
     env["YUANDAI_LOCAL_QUIET"] = "10"   # 假模型在本机：别让她等 3 分钟才去想自己的事（“她的房间”那步只等 60 秒）
     procs = []
     try:

@@ -20,8 +20,29 @@ async function api(path, body, method) {
   return data;
 }
 
+// ---------- 网页出错自动记下（发到远黛的程序出错记录，开发者在云端看得到，不用他截图报） ----------
+let problemsSent = 0;
+function reportProblem(where, message, stack) {
+  if (problemsSent >= 30) return;          // 一页最多报 30 条，坏在循环里也不刷屏
+  problemsSent += 1;
+  try {
+    fetch("/api/problem", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ where: String(where || ""), message: String(message || ""), stack: String(stack || "") }),
+    }).catch(() => {});
+  } catch (_) { /* 报错本身失败就算了 */ }
+}
+window.addEventListener("error", (e) => {
+  reportProblem(`脚本 ${(e.filename || "").split("/").pop()}:${e.lineno || 0}`, e.message, e.error && e.error.stack);
+});
+window.addEventListener("unhandledrejection", (e) => {
+  const r = e.reason || {};
+  reportProblem("脚本（没接住的出错）", r.message || String(r), r.stack);
+});
+
 let toastTimer;
 function toast(text, isErr = false) {
+  if (isErr) reportProblem("提示框", text, new Error().stack);
   const t = $("#toast");
   t.textContent = text;
   t.className = "toast" + (isErr ? " err" : "");

@@ -38,6 +38,7 @@ def main() -> int:
     (app / ".venv").symlink_to(ROOT / ".venv", target_is_directory=True)
     model_port, ui_port = free_port(), free_port()
     env = {k: v for k, v in os.environ.items() if not k.startswith("YUANDAI_")}
+    env["YUANDAI_BACKUP_DIR"] = str(tmp / "backup")    # 不从这台电脑别的远黛的备份里“找回”设置（见 run_ui_check.py）
     procs = []
     try:
         procs.append(subprocess.Popen([sys.executable, str(HERE / "fake_model.py"), str(model_port)]))

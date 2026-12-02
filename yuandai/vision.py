@@ -128,13 +128,40 @@ class Looker:
     """看图。llm_getter() 返回看图用的模型（会看图的）；media_dir 是 data/media；working_dir 里的图片文件也能看。"""
 
     def __init__(self, llm_getter: Callable[[], Any], media_dir: Path, working_dir: Path | None = None,
-                 has_vision_model: Callable[[], bool] = lambda: False):
+                 has_vision_model: Callable[[], bool] = lambda: False, extra_dirs: list[Path] | None = None):
         self.llm_getter = llm_getter
         self.media_dir = Path(media_dir)
         self.working_dir = Path(working_dir) if working_dir else None
+        # 工作目录外也能看的：浏览器等外部服务存下的（data/mcp-files）。云端 12-01：她截了图却看不了
+        self.extra_dirs = [Path(d) for d in (extra_dirs or [])]
         self.has_vision_model = has_vision_model
         self._lock = threading.Lock()
         self._seen: dict | None = None
+
+    def for_folder(self, folder: Path) -> "Looker":
+        """做项目时的她用：同一个看图模型，但相对路径按项目文件夹找（云端 12-02：项目里做的预览图，
+        她用文件名去看，程序却到远黛的程序文件夹里找，连着三次“找不到”）。"""
+        other = Looker(self.llm_getter, self.media_dir, folder, self.has_vision_model,
+                       extra_dirs=self.extra_dirs)
+        other._lock, other._seen = self._lock, self._seen
+        return other
+
+    def _allowed(self, p: Path) -> bool:
+        for d in [self.working_dir, *self.extra_dirs]:
+            if d is None:
+                continue
+            try:
+                p.resolve().relative_to(Path(d).resolve())
+                return True
+            except (ValueError, OSError):
+                continue
+        return False
+
+    def _find_by_name(self, name: str) -> Path | None:
+        """给的路径不对、文件名对：在工作目录和浏览器存文件的地方按文件名找，找到多个用最新的。"""
+        from .tools import find_named
+        hits = find_named([self.working_dir, *self.extra_dirs], name)
+        return hits[0] if hits else None
 
     # ---------- 找图 ----------
     def resolve(self, ref: str) -> tuple[Path | None, str]:
@@ -150,14 +177,17 @@ class Looker:
         p = Path(ref).expanduser()
         if not p.is_absolute():
             p = self.working_dir / p
-        try:                                            # 和读文件一样：只看工作目录里的
-            p.resolve().relative_to(self.working_dir.resolve())
-        except (ValueError, OSError):
-            return None, f"{ref} 不在工作目录里，看不了"
         if p.suffix.lower() not in _FILE_EXT:
             return None, f"{ref} 不是图片（能看 png、jpg、webp、gif）"
-        if not p.is_file():
-            return None, f"找不到 {ref}"
+        if not (self._allowed(p) and p.is_file()):
+            # 路径写错了（浏览器存的图实际在 .playwright-mcp/ 下、项目里的图在子文件夹里）：按文件名找一找
+            hit = self._find_by_name(ref)
+            if hit is not None:
+                p = hit
+            elif not self._allowed(p):                  # 和读文件一样：只看工作目录（和浏览器存文件的地方）里的
+                return None, f"{ref} 不在工作目录里，看不了"
+            else:
+                return None, f"找不到 {ref}"
         if p.stat().st_size > UPLOAD_MAX_BYTES:
             return None, f"{ref} 太大了（超过 {UPLOAD_MAX_BYTES // 1024 // 1024} MB）"
         return p, ""

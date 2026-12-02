@@ -786,6 +786,8 @@ class PISync:
                 return False
             except Exception as e:  # noqa: BLE001  后台线程不能因为意外崩掉
                 self.status.update(last_error=f"同步出错：{type(e).__name__}: {e}", last_error_at=time.time())
+                from .diagnostics import report_exc
+                report_exc("云端同步", e, echo=False)
                 return False
             finally:
                 self.status["running"] = False

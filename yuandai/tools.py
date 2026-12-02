@@ -165,6 +165,29 @@ TOOL_GRACE = 15
 
 
 SHELL_TOOLS = ("run_command", "start_command", "check_command", "stop_command")
+_SKIP_DIRS = {"node_modules", ".git", ".venv", "__pycache__", "edge-profile"}
+
+
+def find_named(roots, name: str, max_dirs: int = 3000) -> list[Path]:
+    """在几个文件夹里按文件名找（路径写错、文件名对的时候用）。跳过 node_modules 这类大文件夹，最多看 max_dirs 个文件夹。
+    新的在前。"""
+    name = Path(str(name or "").replace("\\", "/")).name
+    if not name:
+        return []
+    found: list[Path] = []
+    for root in roots:
+        if root is None or not Path(root).is_dir():
+            continue
+        n = 0
+        for here, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+            if name in files:
+                found.append(Path(here) / name)
+            n += 1
+            if n >= max_dirs:
+                break
+    uniq = {q.resolve(): q for q in found}
+    return sorted(uniq.values(), key=lambda q: q.stat().st_mtime, reverse=True)
 
 
 class ToolRegistry:
@@ -174,6 +197,7 @@ class ToolRegistry:
         # 动态工具来源（如 MCP 服务）：每次取工具列表时调用，连接变化后自动更新
         self._providers: list[Callable[[], list[Tool]]] = []
         self.opened: set[str] = set()      # 这个任务里已经打开的工具组（Agent 每个任务开始时清空）
+        self.read_also: list[Path] = []    # 工作目录外也能读的（做项目时：共用浏览器存文件的 data/mcp-files）
         # 她自己用工具时摸索出的经验（detours.py）：{工具名: [经验]}，写进那个工具的说明里
         self.notes: Callable[[], dict[str, list[str]]] | None = None
         self._register_defaults()
@@ -581,8 +605,9 @@ class ToolRegistry:
     def _received(self, p: Path) -> bool:
         """他在对话里发来的文件（存在 data/files，见 documents.py）、外部工具（浏览器等）存下的文件（data/mcp-files，
         见 mcp_client.work_dir）：在工作目录外，也可以读。"""
-        for name in ("files", "mcp-files"):
-            box = (Path(self.settings.data_dir) / name).resolve()
+        boxes = [Path(self.settings.data_dir) / name for name in ("files", "mcp-files")] + list(self.read_also)
+        for box in boxes:
+            box = Path(box).resolve()
             if p == box or box in p.parents:
                 return True
         return False
@@ -643,6 +668,16 @@ class ToolRegistry:
                 raise OutsideRootError(f"不允许{kind}工作目录以外的路径：{path}（如确需开放，由用户在配置中设置 {return_hint}）")
         return p
 
+    def _same_name_hint(self, path: str) -> str:
+        """文件不存在时：同名的文件在别处（浏览器存的页面在 data/mcp-files/…/.playwright-mcp/ 下）就告诉她。
+        云端 11-30：她按 .playwright-mcp/page-….yml 去工作目录里找，连着几次“文件不存在”。"""
+        try:
+            roots = [self._root()] + [Path(self.settings.data_dir) / n for n in ("files", "mcp-files")] + list(self.read_also)
+            hits = [q for q in find_named(roots, path) if self._inside_root(q) or self._received(q.resolve())][:3]
+        except OSError:
+            return ""
+        return f"。同名的文件在：{'、'.join(str(q) for q in hits)}" if hits else ""
+
     def _may_follow(self, p: Path) -> bool:
         """遍历目录时，是否可以进入/读取这一项（防止通过符号链接跑到工作目录外）。"""
         return self.settings.allow_read_outside_root or self._inside_root(p) or self._received(p.resolve())
@@ -650,7 +685,7 @@ class ToolRegistry:
     def _read_file(self, path: str, start_line: int = 1, max_lines: int = 400) -> str:
         p = self._resolve(path)
         if not p.exists():
-            return f"错误：文件不存在 {path}"
+            return f"错误：文件不存在 {path}" + self._same_name_hint(path)
         if p.is_dir():
             return f"错误：{path} 是文件夹，用 list_files 看里面有什么"
         head = ""
