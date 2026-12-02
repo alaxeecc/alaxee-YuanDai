@@ -49,6 +49,7 @@ from . import memory_exam
 from . import pi_cloud as pc
 from . import diagnostics as diag
 from . import api_health
+from . import free_pool
 from . import routing
 from . import usage
 from . import voice as vc
@@ -63,7 +64,7 @@ from .mcp_client import validate_config_text
 from .memory import FileMemoryService, Memory
 from .evolve import Evolver, brief_case, brief_change
 from .memory_keeper import MemoryKeeper
-from .models import OpenAICompatibleClient, explain_error, is_local_url
+from .models import OpenAICompatibleClient, explain_error, is_local_url, vendor_headers
 from .providers import (
     NEW_CUSTOM,
     PROVIDERS,
@@ -294,6 +295,8 @@ class AppState:
         self.ledger: usage.UsageLedger | None = None    # 记账（usage.py）
         self.health: api_health.Health | None = None   # 每个接口用得怎么样（api_health.py）
         self.free_checking = False
+        self.pool: free_pool.FreePool | None = None    # 免费模型池（free_pool.py）
+        self.model_transport: httpx.BaseTransport | None = None   # 测试时换成假的模型服务（拉列表、试模型）
         self.gate: usage.Gate | None = None
         self.heavy = usage.HeavyApps(lambda: self.cost()["heavy_apps"])   # UE 开着没有
         # 她自己运行的本机模型（local_brain.py）：跟着远黛开关，UE 开着时让出显卡
@@ -443,8 +446,11 @@ class AppState:
             self.health = api_health.Health(settings.data_dir / "api_health.json")
         api_health.set_health(self.health)
         gate = self.gate = usage.Gate(self.cost, self.ledger, self.heavy)
-        # 按任务选模型（routing.py）：日常（带后备）、复杂任务、后台的事、备用、检查员
-        llms = routing.build(settings, self.client_factory(settings), self.client_factory, gate=gate)
+        if self.pool is None or self.pool.path != settings.data_dir / "free_pool.json":
+            self.pool = free_pool.FreePool(settings.data_dir / "free_pool.json")
+        # 按任务选模型（routing.py）：日常（带后备）、复杂任务、后台的事、备用、检查员；后面接上免费模型池
+        llms = routing.build(settings, self.client_factory(settings), self.client_factory, gate=gate,
+                             pool=self.pool_clients if self.pool_on(local) else None)
         self.agent = Agent(settings, llms["main"], memory=self.memory,
                            extensions=self.extensions, tasks=self.tasks)
         self.agent.strong_llm, self.agent.verify_llm = llms["strong"], llms["verify"]
@@ -909,7 +915,85 @@ class AppState:
                 "jobs": self.jobs_once(), "core": self.core_once(), "reminders": self.reminders_once(),
                 "later": self.later_once(), "ventures": self.ventures_once(), "flipwatch": self.flipwatch_once(),
                 "repair": self.repair_once(), "browser": self.browser_once(),
-                "updates": self.updates_once()}
+                "updates": self.updates_once(), "pool": self.pool_once()}
+
+    # ---------- 免费模型池（free_pool.py） ----------
+
+    def pool_on(self, local: dict | None = None) -> bool:
+        local = cfg.read_local_settings(self.local_path) if local is None else local
+        raw = local.get("free_pool") if isinstance(local.get("free_pool"), dict) else {}
+        return raw.get("enabled", True) is not False
+
+    def pool_sources(self) -> list[tuple[dict, str, str]]:
+        """拉免费模型的服务：填过 Key 的云端服务、自己加的接口、不用 Key 就有免费模型的几家。→ (服务, 地址, Key)"""
+        env = self.env_values()
+        out = []
+        for p_ in all_providers(self.customs()):
+            base = str(p_.get("base_url") or "").rstrip("/")
+            if not base or p_["id"] == NEW_CUSTOM or p_.get("group") == "local" or is_local_url(base):
+                continue
+            key = (env.get(p_.get("key_env") or "", "") or "").strip()
+            if key or p_.get("user") or p_.get("free_no_key"):
+                out.append((p_, base, key))
+        return out
+
+    def pool_clients(self) -> list[tuple[str, object]]:
+        """现在接在后面用的免费模型（客户端）。"""
+        pool, s = self.pool, self.settings
+        if pool is None or s is None:
+            return []
+        keys = {base: key for _p, base, key in self.pool_sources()}
+
+        def make(base: str, model: str, key: str):
+            c = self.client_factory(dc_replace(s, base_url=base, model=model, api_key=key))
+            with contextlib.suppress(Exception):
+                c.pool_free = True                      # 省钱的规矩不拦它（usage.Gate）
+            return c
+        return pool.clients(make, keys, self.health)
+
+    def pool_refresh(self) -> dict:
+        """拉一遍各家的列表，挑出免费的；没试过的问一句很短的试一下（成没成记进 api_health）。"""
+        pool, s, transport = self.pool, self.settings, self.model_transport
+        if pool is None or s is None:
+            return {"found": 0}
+        probe_msgs = [{"role": "system", "content": "这是一次连通测试。"}, {"role": "user", "content": "只回一个字：好"}]
+        probe_tools = [{"type": "function", "function": {
+            "name": "remember", "description": "记下一件事",
+            "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}}]
+
+        def probe(base: str, model: str, key: str) -> None:
+            ps = dc_replace(s, base_url=base, model=model, api_key=key, timeout=40)
+            with contextlib.suppress(Exception):
+                OpenAICompatibleClient(ps, transport=transport, retry_waits=()).chat(probe_msgs, probe_tools)
+        return pool.refresh(self.pool_sources(), lambda base, key: _list_models(base, key, transport, timeout=15),
+                            api_health.free_of, probe)
+
+    POOL_AUTO = True        # 测试里关掉（不连网），要测的地方直接调 pool_refresh
+
+    def pool_once(self, force: bool = False) -> dict:
+        """隔 6 小时更新一次免费模型池（她在回答时不做，别抢网络）。force：他点了“刷新”。"""
+        pool = self.pool
+        if pool is None or pool.refreshing or not (force or (self.POOL_AUTO and not self.busy and pool.due()
+                                                             and self.pool_on())):
+            return {"outcome": "idle"}
+        pool.refreshing = True
+
+        def run() -> None:
+            try:
+                self.pool_refresh()
+            except Exception:  # noqa: BLE001
+                diag.report_exc('更新免费模型池')
+            finally:
+                pool.refreshing = False
+        threading.Thread(target=run, daemon=True, name="free-pool").start()
+        return {"outcome": "refreshing"}
+
+    def pool_info(self) -> dict:
+        pool = self.pool
+        if pool is None:
+            return {"enabled": self.pool_on(), "models": [], "total": 0, "at": 0, "refreshing": False}
+        return {"enabled": self.pool_on(), "models": pool.ranked(self.health), "total": len(pool.models),
+                "at": pool.at, "refreshing": pool.refreshing, "errors": pool.errors}
 
     AUTO_UPDATE_IDLE = 600.0     # 他这么久没跟她说话、她也没在忙，才自己装新版（几秒钟就重新打开）
 
@@ -1801,7 +1885,9 @@ class AppState:
         if self.background is not None:
             return self.background
         llm = self.agent.llm
-        # 没单独设置：用日常模型，但按“后台的事”守规矩（预算快用完时不用付费模型）
+        # 没单独设置：用日常模型（连同它后面接的免费模型池），但按“后台的事”守规矩（预算快用完时不用付费模型）
+        if isinstance(llm, routing.RoutedLLM):
+            return routing.RoutedLLM(list(llm.chain), gate=self.gate or llm.gate, kind="background", extra=llm.extra)
         return routing.RoutedLLM([(routing.label_of(llm), llm)], gate=self.gate, kind="background") if self.gate else llm
 
     # ---------- 语音条、表情包（expressive.py） ----------
@@ -2255,8 +2341,10 @@ def _model_info(item: Any) -> dict | None:
         if isinstance(name, str) and name and name != mid:
             info["name"] = name
         # OpenRouter 等在列表里直接给价格：输入、输出都是 0 就是免费的（比按名字猜准）
+        if item.get("isFree") is True or item.get("is_free") is True or item.get("free") is True:
+            info["price"] = "free"                  # Kilo 等直接标着免费
         price = item.get("pricing")
-        if isinstance(price, dict) and ("prompt" in price or "completion" in price):
+        if "price" not in info and isinstance(price, dict) and ("prompt" in price or "completion" in price):
             try:
                 zero = float(price.get("prompt") or 0) == 0 and float(price.get("completion") or 0) == 0
                 info["price"] = "free" if zero else "paid"
@@ -2269,6 +2357,7 @@ def _list_models(base_url: str, api_key: str, transport: httpx.BaseTransport | N
                  timeout: float = 20) -> list[dict]:
     from .net import route_note
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    headers.update(vendor_headers(base_url))
 
     def get(via):
         with httpx.Client(timeout=timeout, transport=transport, trust_env=False, proxy=via) as c:
@@ -2293,6 +2382,11 @@ def _list_models(base_url: str, api_key: str, transport: httpx.BaseTransport | N
         if info and info["id"] not in seen:
             seen[info["id"]] = info
     return sorted(seen.values(), key=lambda m: (m["kind"] != "chat", m["id"].lower()))
+
+
+class FreePoolIn(BaseModel):
+    enabled: bool | None = None
+    refresh: bool = False
 
 
 class BrainIn(BaseModel):
@@ -2478,6 +2572,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             keeper = None
     st = state or AppState()
     st.voice_transport = voice_transport
+    st.model_transport = transport
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
@@ -2917,6 +3012,23 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return {"ok": True, "why": arr.get("why", ""), "routing": _routing_info(), "health": _health_info(),
                 "applied": applied}
 
+    @app.get("/api/free_pool")
+    def free_pool_info():
+        return st.pool_info()
+
+    @app.post("/api/free_pool")
+    def free_pool_set(body: FreePoolIn):
+        """免费模型池：开 / 关；refresh=True 马上重新拉一遍列表、试新的（在后台做，网页隔一会儿来看）。"""
+        if body.enabled is not None:
+            local = cfg.read_local_settings(st.local_path)
+            local["free_pool"] = {**(local.get("free_pool") if isinstance(local.get("free_pool"), dict) else {}),
+                                  "enabled": bool(body.enabled)}
+            cfg.write_local_settings(local, st.local_path)
+            st.apply_settings()
+        if body.refresh:
+            st.pool_once(force=True)
+        return st.pool_info()
+
     @app.get("/api/routing")
     def routing_info():
         return _routing_info()
@@ -3025,9 +3137,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         out = []
         for m in models:
             note = api_health.free_note(base, m["id"])
-            free = {"free": "free", "paid": "paid"}.get(m.get("price", ""), "") or note["free"]
-            if m.get("price") == "free" and note["free"] == "tier":
-                free = "tier"                                   # OpenRouter 的 :free 价格是 0，但每天只有 50 次
+            free = api_health.free_of(base, m)
             out.append({**m, "provider": pid, "free": free, "free_note": note["note"] if note["free"] == free else "",
                         "fav": (pid, m["id"]) in favs, **_model_status(base, m["id"], key, now)})
         return out
@@ -3046,7 +3156,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             if not base or p_["id"] == NEW_CUSTOM or p_.get("group") == "local":
                 continue
             key = (env.get(p_.get("key_env") or "", "") or "").strip()
-            if key or p_.get("user"):
+            if key or p_.get("user") or p_.get("free_no_key"):
                 out.append((p_, base, key))
         return out
 
@@ -3086,7 +3196,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         s = st.settings
         return {"providers": providers, "models": models,
                 "current": {"provider": s.provider or guess_provider(s.base_url, st.customs()), "model": s.model},
-                "check": dict(st.model_check)}
+                "check": dict(st.model_check), "pool": st.pool_info()}
 
     @app.get("/api/models/all")
     def models_library(refresh: bool = False):

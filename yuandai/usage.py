@@ -370,7 +370,7 @@ class Gate:
             app = self.heavy.running() if self.heavy is not None and c.get("local_yield", True) else ""
             return f"{app} 开着，本机模型把显卡让给它" if app else ""
         price = price_of(getattr(s, "model", ""), False, c.get("prices"))
-        if price.free:
+        if price.free or getattr(client, "pool_free", False):      # 免费模型池里的（free_pool.py）不花钱
             return ""
         spent, budget = self.level()
         if budget <= 0:

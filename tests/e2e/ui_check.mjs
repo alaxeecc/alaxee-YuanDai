@@ -210,6 +210,21 @@ async function run(viewport, label, full) {
       await page.keyboard.press("Escape");
     });
 
+    await step("对话页：免费模型备用（用完了自动换）", async () => {
+      // 测试用的假模型在本机（本机的不算免费备用），Kilo 在沙箱里连不上：这里只看开关和“找”的反馈，挑选和接上在 tests/test_free_pool.py
+      await page.click("#switch-btn");
+      await waitFor(() => visible("#switch-pool"), 8000, "换模型的面板里没有“用完了自动换免费模型”");
+      expect(await page.$eval("#pool-on", (e) => e.checked), "免费备用默认应该开着");
+      await page.click("#pool-show");
+      await waitFor(async () => /已备好|没找到/.test(await text("#pool-show")), 60000, "点了找免费模型没有结果：" + (await text("#pool-show")));
+      await page.click("#pool-on");
+      await waitFor(async () => (await page.evaluate(() => fetch("/api/free_pool").then((r) => r.json()))).enabled === false, 5000, "关掉没生效");
+      await page.click("#pool-on");
+      await waitFor(async () => (await page.evaluate(() => fetch("/api/free_pool").then((r) => r.json()))).enabled === true, 5000, "打开没生效");
+      await shot("free-pool");
+      await page.keyboard.press("Escape");
+    });
+
     await step("记忆：添加、否定、撤回", async () => {
       await nav("memory");
       await page.type("#memory-content", "我喜欢简洁的回答");
