@@ -2198,6 +2198,20 @@ def test_snapshot_for_the_cloud_has_placement_memory_and_models_but_no_paths(env
     b._state["baseline"] = {"name": "qwen3-4b-heretic-f16.gguf", "write": 34.4,
                             "engine": "C:\\AData\\Projects\\alaxee-YuanDai\\data\\brain\\engine\\b12843\\llama-server.exe"}
     data, key = b.snapshot()
+    eng = "C:\\YD\\brain\\engine\\b12927\\llama-server.exe"
+    b._state["live"] = {f"D:\\models\\Qwen3.8-27B-IQ3_S.gguf|{eng}": {
+        "chat_n": 12, "chat_avg": 63.4, "chat_read_s": 41.0, "chat_write_s": 19.5, "chat_other_s": 2.9,
+        "chat_read_n": 7800, "chat_cache_n": 9000, "write": 22.0, "rereads": [["window", 9100, 3000]] * 12}}
+    b._state["tune"] = {f"D:\\models\\Qwen3.8-27B-IQ3_S.gguf|12.0|{eng}|1": {"results": [
+        {"profile": {"mtp": True, "ubatch": 1024}, "read": 210.0, "write": 22.0, "gpu_gb": 12.4},
+        {"profile": {"mtp": False}, "read": 190.0, "write": 15.0}, {"profile": {}, "error": "x"}]}}
+    b._state["work"] = {"read": 7800, "write": 420, "n": 12}
+    data, key = b.snapshot()
+    live = data["live"]["Qwen3.8-27B-IQ3_S.gguf @ b12927"]
+    assert live["chat_read_s"] == 41.0 and len(live["rereads"]) == 10 and data["work"]["read"] == 7800
+    best = data["tune"]["Qwen3.8-27B-IQ3_S.gguf @ b12927"]
+    assert best["tried"] == 3 and [r["write"] for r in best["best"]] == [22.0, 15.0] and "MTP" in best["best"][0]["profile"]
+    assert "models" not in json.dumps(data["live"]) and "YD" not in json.dumps(data)
     assert data["baseline"]["engine"] == "llama-server.exe" and "AData" not in json.dumps(data)   # 12-02 第一份记录漏了这个
     assert data["enabled"] is True and data["status"] == lb.READY
     assert data["model"]["path"] == "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"

@@ -3449,6 +3449,39 @@ class LocalBrain:
             self.tuning = True
             threading.Thread(target=fn, daemon=True, name="brain-tune").start()
 
+    def _snapshot_history(self, name) -> tuple[dict, dict]:
+        """每个模型真实聊天一句花在哪（读新内容 / 写字 / 别的、新读多少、接着用了多少、为什么重读），
+        和你不在时试过的设置里各自最好的几种。键只用“文件名 @ 引擎版本”（不带路径）。"""
+        from pathlib import PureWindowsPath
+
+        def label(key: str) -> str:
+            parts = key.split("|")
+            eng = parts[-1] if len(parts) == 2 else (parts[2] if len(parts) > 2 else "")
+            return f"{name(parts[0])} @ {PureWindowsPath(eng).parent.name if eng else '?'}"
+
+        keep = ("chat_n", "chat_avg", "chat_plain", "chat_max", "chat_read_s", "chat_write_s", "chat_other_s",
+                "chat_read_n", "chat_cache_n", "chat_write_n", "write", "read", "cold")
+        live = {}
+        for k, rec in list((self._state.get("live") or {}).items())[-8:]:
+            if isinstance(rec, dict):
+                live[label(k)] = {**{x: rec.get(x) for x in keep if rec.get(x) is not None},
+                                  "rereads": (rec.get("rereads") or [])[-10:]}
+        tune = {}
+        for k, rec in list((self._state.get("tune") or {}).items())[-8:]:
+            res = [r for r in (rec.get("results") or []) if isinstance(r, dict) and r.get("write")] if isinstance(rec, dict) else []
+            res.sort(key=lambda r: -float(r.get("write") or 0))
+            rows = []
+            for r in res[:3]:
+                try:
+                    prof = as_profile(r.get("profile") or {}).name()
+                except Exception:  # noqa: BLE001
+                    prof = ""
+                rows.append({"profile": prof, **{x: r.get(x) for x in ("read", "write", "turn", "gpu_gb", "cpu_gb")
+                                                 if r.get(x) is not None}})
+            if rows:
+                tune[label(k)] = {"tried": len(rec.get("results") or []), "best": rows}
+        return live, tune
+
     def snapshot(self) -> tuple[dict, str]:
         """发到云端的“本机大脑现在怎么样”（diagnostics.snapshot，开发者自己看，不用他截设置页）：
         电脑、谁占着显存和内存、模型放在哪、试过的设置和速度、真实聊天一句多久、找到的模型。
@@ -3481,11 +3514,14 @@ class LocalBrain:
                 "checkup": i.get("checkup"), "baseline": self._state.get("baseline") or None,
                 "glitches": i.get("glitches"), "idle_why": i.get("idle_why") or "", "models": models,
                 "args": [a if not re.search(r"[\\/]", str(a)) else name(a) for a in (i.get("args") or [])]}
+        data["work"] = self._state.get("work") or None
+        data["live"], data["tune"] = self._snapshot_history(name)
         data = _strip_paths(data)          # 别处带出来的完整路径（比如 baseline 里的引擎位置）也只留文件名
         p = data["placement"] or {}
         key = json.dumps([data["enabled"], data["status"], data["error"], model.get("path"), data["profile"],
                           round(float(p.get("gpu_gb") or 0)), round(float(p.get("cpu_gb") or 0)), data["tuned"],
-                          len(data["results"]), len(models), round(float(data["ram_free"] or 0) / 2)], ensure_ascii=False)
+                          len(data["results"]), len(models), round(float(data["ram_free"] or 0) / 2),
+                          sum(int(v.get("chat_n") or 0) for v in data["live"].values()) // 5], ensure_ascii=False)
         return data, key
 
     def info(self) -> dict:
