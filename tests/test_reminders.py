@@ -289,3 +289,37 @@ def test_followup_is_dropped_when_the_model_is_down(env):
         st.agent.llm = Down()
         assert st.reminders_once(wait=True)["items"][0]["text"] == ""     # 不是答应过的事：不硬问
         assert st.agent.history == [] and rem.pending() == []
+
+
+def test_a_promise_that_comes_out_as_tool_markup_is_never_sent_as_is(tmp_path):
+    """2026-12-04：她答应到点说的话发出来是一串 <｜DSML｜function_calls>…（模型想直接开浏览器，可这会儿没给工具）。
+    那串字剪掉、不发；她只能开口：再问一次，说的是人话。"""
+    from yuandai.config import Settings
+    from yuandai.models import OpenAICompatibleClient, Pacer
+    from yuandai.reminders import PROMISE, compose
+    clock = Clock("2026-12-04 19:00")
+    r = Reminders(tmp_path / "reminders.json", clock=clock)
+    r.add("帮他看看那家店的评价", in_minutes=30, said="八点我帮你看看那家店", by=PROMISE)
+    clock.t += 31 * 60
+    item = r.due()[0]
+    markup = ("<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"open_tools\">\n<｜DSML｜parameter name=\"name\" "
+              "string=\"true\">browser</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>")
+    answers = [markup, "八点啦～那家店的评价我现在帮你看？"]
+    sent = []
+
+    def handler(req):
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": answers.pop(0)}}]})
+
+    class Agentish:
+        history: list = []
+        llm = OpenAICompatibleClient(Settings(base_url="http://m/v1"), transport=httpx.MockTransport(handler), pacer=Pacer())
+
+        def system_prompt(self, query=""):
+            return "你是远黛"
+    text, _, own = compose(Agentish(), item, r)
+    assert text == "八点啦～那家店的评价我现在帮你看？" and own and len(sent) == 2
+    assert "用不了工具" in sent[1]["messages"][-1]["content"] and "tools" not in sent[1]
+    # 再问还是只想去做：不发那串字（她自己答应的事，模型说不出话就不硬说）
+    answers[:] = [markup, markup]
+    assert compose(Agentish(), item, r)[:2] == ("", "")

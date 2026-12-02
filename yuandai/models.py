@@ -236,6 +236,126 @@ def strip_thinking(text: str | None) -> str | None:
     return out.strip()
 
 
+# ---------------------------------------------------------------- 写成文字的工具调用（2026-12-04）
+# 有的模型 / 服务没把工具调用放进 tool_calls，而是当成正文写出来（DeepSeek 的 <｜DSML｜function_calls>、
+# <｜tool▁calls▁begin｜>，Qwen 的 <tool_call>）——尤其是这次没给工具时（到点说的话、主动说话），它照样想开浏览器。
+# 这些字绝不能发给他：从正文里剪掉；看得懂的转成真正的 tool_calls（聊天里她照样能去做）。
+_BAR = r"\s*[｜|]\s*"
+TOOL_MARKUP = re.compile(
+    rf"<{_BAR}DSML{_BAR}|<{_BAR}tool▁calls?▁begin{_BAR}>|<tool_call>|<function_calls>\s*<invoke\b", re.I)
+_MARK_HEADS = ("<｜", "<|", "<tool_call>", "<function_calls>")
+_DSML_INVOKE = re.compile(rf"<{_BAR}DSML{_BAR}\s*invoke\s+name\s*=\s*\"([^\"]+)\"\s*>(.*?)(?:</{_BAR}DSML{_BAR}\s*invoke\s*>|$)",
+                          re.S | re.I)
+_DSML_PARAM = re.compile(rf"<{_BAR}DSML{_BAR}\s*parameter\s+name\s*=\s*\"([^\"]+)\"(?:\s+string\s*=\s*\"(\w+)\")?\s*>"
+                         rf"(.*?)</{_BAR}DSML{_BAR}\s*parameter\s*>", re.S | re.I)
+_DS_CALL = re.compile(rf"<{_BAR}tool▁call▁begin{_BAR}>(.*?)(?:<{_BAR}tool▁call▁end{_BAR}>|$)", re.S)
+_DS_SEP = re.compile(rf"<{_BAR}tool▁sep{_BAR}>")
+_QWEN_CALL = re.compile(r"<tool_call>(.*?)(?:</tool_call>|$)", re.S)
+_XML_INVOKE = re.compile(r"<invoke\s+name\s*=\s*\"([^\"]+)\"\s*>(.*?)(?:</invoke>|$)", re.S)
+_XML_PARAM = re.compile(r"<parameter\s+name\s*=\s*\"([^\"]+)\"\s*>(.*?)</parameter>", re.S)
+
+
+def _value(raw: str, as_string: bool | None) -> Any:
+    raw = raw.strip()
+    if as_string:
+        return raw
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return raw
+
+
+def _json_obj(text: str) -> dict | None:
+    t = re.sub(r"^```\w*\s*|\s*```$", "", text.strip())
+    a, b = t.find("{"), t.rfind("}")
+    if a < 0 or b < a:
+        return None
+    try:
+        v = json.loads(t[a:b + 1])
+    except ValueError:
+        return None
+    return v if isinstance(v, dict) else None
+
+
+def _parse_text_calls(markup: str) -> list[tuple[str, dict]]:
+    calls: list[tuple[str, dict]] = []
+    for name, body in _DSML_INVOKE.findall(markup):
+        calls.append((name.strip(), {k.strip(): _value(v, None if s == "" else s.lower() == "true")
+                                     for k, s, v in _DSML_PARAM.findall(body)}))
+    for body in _DS_CALL.findall(markup):
+        parts = _DS_SEP.split(body, maxsplit=2)
+        if parts and parts[0].strip() == "function" and len(parts) > 1:
+            parts = parts[1:]
+        head, rest = parts[0], (parts[1] if len(parts) > 1 else "")
+        name, _, tail = head.strip().partition("\n")
+        args = _json_obj(rest or tail)
+        if name.strip():
+            calls.append((name.strip(), args or {}))
+    for body in _QWEN_CALL.findall(markup):
+        obj = _json_obj(body)
+        if obj and isinstance(obj.get("name"), str):
+            args = obj.get("arguments", obj.get("parameters")) or {}
+            if isinstance(args, str):
+                args = _json_obj(args) or {}
+            calls.append((obj["name"], args if isinstance(args, dict) else {}))
+    if "<function_calls>" in markup:
+        for name, body in _XML_INVOKE.findall(markup):
+            calls.append((name.strip(), {k.strip(): _value(v, None) for k, v in _XML_PARAM.findall(body)}))
+    return calls
+
+
+def split_text_tool_calls(text: str | None) -> tuple[str | None, list[dict]]:
+    """正文里写成文字的工具调用 → (剪掉以后的正文, 接口格式的 tool_calls)。没有就原样返回。
+    标记后面的字一律不要（多半是工具调用剩下的部分），只留标记前面那段话。"""
+    if not text:
+        return text, []
+    m = TOOL_MARKUP.search(text)
+    if m is None:
+        return text, []
+    calls = [{"id": f"call_text_{i}", "type": "function",
+              "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}
+             for i, (name, args) in enumerate(_parse_text_calls(text[m.start():]))]
+    return text[:m.start()].rstrip() or None, calls
+
+
+class MarkupGuard:
+    """边写边传的正文：一出现写成文字的工具调用，后面的字就不再往外传（聊天里、通知里都看不到那串标记）。
+    末尾可能是还没传完的标记开头（"<｜"）时先压着，等下一段来了再判断。"""
+
+    HOLD = 24
+
+    def __init__(self, emit: Callable[[str], None] | None):
+        self._emit, self.buf, self.stopped = emit, "", False
+
+    def feed(self, s: str) -> None:
+        if self.stopped or not s:
+            return
+        self.buf += s
+        m = TOOL_MARKUP.search(self.buf)
+        if m is not None:
+            self.stopped = True
+            out, self.buf = self.buf[:m.start()].rstrip(), ""
+            self._out(out)
+            return
+        cut = len(self.buf)
+        j = self.buf.rfind("<", max(0, len(self.buf) - self.HOLD))
+        if j >= 0 and ">" not in self.buf[j:]:
+            tail = self.buf[j:]
+            if any(h.startswith(tail[:len(h)]) for h in _MARK_HEADS) or tail.startswith(("<｜", "<|")):
+                cut = j                                   # 可能是标记的开头：先不传
+        out, self.buf = self.buf[:cut], self.buf[cut:]
+        self._out(out)
+
+    def end(self) -> None:
+        if not self.stopped and self.buf:
+            out, self.buf = self.buf, ""
+            self._out(out)
+
+    def _out(self, s: str) -> None:
+        if s and self._emit:
+            self._emit(s)
+
+
 class StreamAbandoned(Exception):
     """这一步已经被停下 / 超时了：不再要模型后面写的字（由边写边传的回调抛出，中止读取）。"""
 
@@ -507,10 +627,20 @@ def _deliver(msg: dict, hooks: Hooks, sent: dict) -> dict:
 
 
 def _unify(msg: dict) -> dict:
+    content, written = split_text_tool_calls(strip_thinking(msg.get("content")))
+    calls = msg.get("tool_calls") or written            # 接口给了真正的调用就用它的；正文里那串只剪掉
+    if content != strip_thinking(msg.get("content")):
+        try:                                            # 记一条（云端看得到多常见、哪个模型），不用他截图报
+            from . import diagnostics
+            diagnostics.report("模型把工具调用写成了文字", "已剪掉，没发给他：" + ", ".join(
+                (c.get("function") or {}).get("name") or "?" for c in written), detail=str(msg.get("content"))[:600],
+                kind="warning")
+        except Exception:  # noqa: BLE001
+            pass
     out = {
         "role": "assistant",
-        "content": strip_thinking(msg.get("content")),
-        "tool_calls": [parse_tool_call(tc, i) for i, tc in enumerate(msg.get("tool_calls") or [])],
+        "content": content,
+        "tool_calls": [parse_tool_call(tc, i) for i, tc in enumerate(calls)],
     }
     thought = msg.get("reasoning_content") or msg.get("reasoning")
     if isinstance(thought, str) and thought:
@@ -677,6 +807,8 @@ class OpenAICompatibleClient:
         echo, out, changed = self._echo_reasoning(), [], False
         for m in messages:
             if m.get("role") == "assistant":
+                if isinstance(m.get("content"), str) and TOOL_MARKUP.search(m["content"]):
+                    m, changed = {**m, "content": split_text_tool_calls(m["content"])[0] or ""}, True   # 以前说漏的那串：别让她照着学
                 if echo and not isinstance(m.get("reasoning_content"), str):
                     m, changed = {**m, "reasoning_content": ""}, True     # 别的模型写的那几步：没有就给空的（接口认）
                 elif not echo and "reasoning_content" in m:
@@ -944,7 +1076,9 @@ class OpenAICompatibleClient:
         calls: dict[int, dict] = {}
         usage = None
         timings = None
-        split = ThinkSplit(hooks.reasoning, hooks.text) if hooks.reasoning else None
+        guard = MarkupGuard(hooks.text) if hooks.text else None      # 写成文字的工具调用：不往外传
+        emit = guard.feed if guard is not None else None
+        split = ThinkSplit(hooks.reasoning, emit) if hooks.reasoning else None
         for line in r.iter_lines():
             if hooks.alive:
                 hooks.alive()                # 任何一行（包括服务发的保活注释）都说明它还在干活
@@ -991,8 +1125,8 @@ class OpenAICompatibleClient:
                     content.append(text)
                     if split is not None:
                         split.feed(text)
-                    elif hooks.text:
-                        hooks.text(text)
+                    elif emit:
+                        emit(text)
                 for tc in delta.get("tool_calls") or []:
                     i = tc.get("index", len(calls))
                     c = calls.setdefault(i, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
@@ -1006,6 +1140,8 @@ class OpenAICompatibleClient:
                         c["function"]["arguments"] += a if isinstance(a, str) else json.dumps(a, ensure_ascii=False)
         if split is not None:
             split.end()
+        if guard is not None:
+            guard.end()
         return dict(_unify({"content": "".join(content) or None, "tool_calls": [calls[k] for k in sorted(calls)],
                             "reasoning_content": "".join(thoughts)}),
                     _usage=usage, _timings=timings)

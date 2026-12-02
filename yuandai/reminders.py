@@ -393,6 +393,11 @@ def compose(agent, item: dict, reminders: "Reminders", timeout: float = 60.0) ->
                                                       + reminders.prompt_for(item) + (f"\n{gap}" if gap else ""))}])
         llm = agent.llm
         how, resp = wait_for(lambda: as_purpose("到点说的话", lambda: llm.chat(msgs, None)), timeout, lambda: False)
+        if how == "ok" and not ((resp or {}).get("content") or "").strip() and (resp or {}).get("tool_calls"):
+            # 没说话、想直接去做（模型把工具调用写成了文字，models.split_text_tool_calls 已经剪掉）：这会儿只能开口，再问一次
+            msgs = msgs[:-1] + [{"role": "user", "content": msgs[-1]["content"] + "\n" + as_him(
+                "（这会儿你用不了工具，只能先开口跟他说一两句——比如问他现在要不要弄。只输出你要说的话。）")}]
+            how, resp = wait_for(lambda: as_purpose("到点说的话", lambda: llm.chat(msgs, None)), timeout, lambda: False)
         if how == "ok":
             text, gesture = split_gesture((resp or {}).get("content") or "")
             text = text.strip().strip("“”\"").strip()

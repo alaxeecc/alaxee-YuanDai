@@ -462,3 +462,64 @@ def test_overflow_that_cannot_be_trimmed_is_reported():
     with pytest.raises(RuntimeError, match="exceeds the available context"):
         c.chat([{"role": "system", "content": "人设" * 30000}, {"role": "user", "content": "这句"}])
     models._CTX_SEEN.clear()
+
+
+# ---------------------------------------------------------------- 写成文字的工具调用（2026-12-04：到点说的话发出来一串 <｜DSML｜…>）
+
+DSML = ("<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"open_tools\">\n"
+        "<｜DSML｜parameter name=\"name\" string=\"true\">browser</｜DSML｜parameter>\n"
+        "<｜DSML｜parameter name=\"limit\" string=\"false\">3</｜DSML｜parameter>\n"
+        "</｜DSML｜invoke>\n</｜DSML｜function_calls>")
+
+
+def test_tool_calls_written_as_text_never_reach_him_and_become_real_calls():
+    from yuandai.models import split_text_tool_calls
+    # 一次性返回：DeepSeek 的 DSML（他看到的就是这种，空格也照样认）
+    resp = client([httpx.Response(200, json={"choices": [{"message": {
+        "role": "assistant", "content": "好呀，我这就去看看。\n" + DSML}}]})]).chat([], None)
+    assert resp["content"] == "好呀，我这就去看看。" and "DSML" not in json.dumps(resp, ensure_ascii=False).replace("call_text", "")
+    assert [(c["name"], c["arguments"]) for c in resp["tool_calls"]] == [("open_tools", {"name": "browser", "limit": 3})]
+    spaced = DSML.replace("｜function_calls", "｜ calls").replace("｜invoke", "｜ invoke").replace("｜parameter", "｜ parameter")
+    assert split_text_tool_calls(spaced) == (None, [{"id": "call_text_0", "type": "function", "function": {
+        "name": "open_tools", "arguments": json.dumps({"name": "browser", "limit": 3})}}])
+    # 别的写法：DeepSeek V3 的 tool▁calls、Qwen 的 <tool_call>
+    v3 = ("<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>web_search\n```json\n{\"q\": \"天气\"}\n```"
+          "<｜tool▁call▁end｜><｜tool▁calls▁end｜>")
+    v31 = "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>web_search<｜tool▁sep｜>{\"q\": \"天气\"}<｜tool▁call▁end｜><｜tool▁calls▁end｜>"
+    qwen = "嗯\n<tool_call>\n{\"name\": \"web_search\", \"arguments\": {\"q\": \"天气\"}}\n</tool_call>"
+    for text, before in [(v3, None), (v31, None), (qwen, "嗯")]:
+        content, calls = split_text_tool_calls(text)
+        assert content == before and [(c["function"]["name"], json.loads(c["function"]["arguments"])) for c in calls] \
+            == [("web_search", {"q": "天气"})], text
+    # 接口已经给了真正的调用：只剪掉正文里那串，不重复
+    both = client([httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": DSML, "tool_calls": [
+        {"id": "c1", "type": "function", "function": {"name": "web_search", "arguments": "{}"}}]}}]})]).chat([], None)
+    assert both["content"] is None and [c["id"] for c in both["tool_calls"]] == ["c1"]
+    # 平常的话里有 < 不受影响
+    assert split_text_tool_calls("3 < 5，<b>好</b>") == ("3 < 5，<b>好</b>", [])
+
+
+def test_streamed_tool_markup_is_held_back_from_the_chat():
+    seen = []
+    pieces = ["好呀，", "我去看看。<", "｜DS", "ML｜function_calls>\n<｜DSML｜invoke name=\"open_tools\">",
+              "<｜DSML｜parameter name=\"name\" string=\"true\">browser</｜DSML｜parameter></｜DSML｜invoke>"]
+    c = client([_sse(*[_delta(content=p) for p in pieces])])
+    resp = c.chat([], None, on_text=seen.append)
+    assert "".join(seen) == "好呀，我去看看。" and "<" not in "".join(seen)
+    assert resp["content"] == "好呀，我去看看。" and resp["tool_calls"][0]["name"] == "open_tools"
+    # 只是个 "<"：等下一段来了照样传出去
+    seen.clear()
+    client([_sse(_delta(content="3 <"), _delta(content=" 5"))]).chat([], None, on_text=seen.append)
+    assert "".join(seen) == "3 < 5"
+
+
+def test_old_leaked_markup_in_history_is_not_sent_back_to_the_model():
+    sent = []
+
+    def handler(req):
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json=OK)
+    c = OpenAICompatibleClient(Settings(base_url="http://m/v1"), transport=httpx.MockTransport(handler), pacer=Pacer())
+    c.chat([{"role": "user", "content": "到点了吗"}, {"role": "assistant", "content": "到点啦\n" + DSML},
+            {"role": "user", "content": "嗯"}], None)
+    assert [m["content"] for m in sent[0]["messages"]] == ["到点了吗", "到点啦", "嗯"]
