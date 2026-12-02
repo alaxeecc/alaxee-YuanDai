@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import struct
+import subprocess
 import time
 import zipfile
 from dataclasses import asdict
@@ -12,6 +14,8 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+
+from tests._sparse import resize_sparse, write_sparse_bytes
 
 from yuandai import local_brain as lb
 from yuandai.agent import needs_thought
@@ -45,10 +49,9 @@ def write_gguf(path: Path, arch="qwen35moe", blocks=4, experts=8, mtp=False, big
     for t in tensors:
         out += _s(t) + struct.pack("<I", 2) + struct.pack("<QQ", 16, 16) + struct.pack("<IQ", 0, 0)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "wb") as f:
-        f.write(out)
-        if big:
-            f.truncate(lb.MIN_GGUF + 1024)        # 稀疏文件：不真占硬盘
+    if big:
+        return write_sparse_bytes(path, out, lb.MIN_GGUF + 1024)
+    path.write_bytes(out)
     return path
 
 
@@ -187,17 +190,15 @@ def test_scan_skips_sidecars_and_later_split_parts(tmp_path):
     write_gguf(root / "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf")
     write_gguf(root / "Qwen3.6-27B-Q4_K_M-mtp.gguf")             # 带 MTP 的完整模型：要列出来
     for n in ("mmproj-F16.gguf", "mtp-Qwen3.6-Q8_0.gguf", "Big-00002-of-00002.gguf", "tiny.gguf"):
-        with open(root / n, "wb") as f:
-            f.truncate(lb.MIN_GGUF + 1 if n != "tiny.gguf" else 1000)
+        size = lb.MIN_GGUF + 1 if n != "tiny.gguf" else 1000
+        write_sparse_bytes(root / n, b"", size)
     names = [f["name"] for f in lb.scan_ggufs([tmp_path])]
     assert names == ["Qwen3.6-27B-Q4_K_M-mtp.gguf", "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"]
 
 
 def sized(path: Path, gb: float, **kw) -> Path:
     write_gguf(path, big=False, **kw)
-    with open(path, "r+b") as f:
-        f.truncate(int(gb * 1024 ** 3))          # 稀疏文件：看起来这么大，不真占硬盘
-    return path
+    return resize_sparse(path, int(gb * 1024 ** 3))
 
 
 def test_pick_model_prefers_what_fits_and_runs_fast(tmp_path):
@@ -481,10 +482,7 @@ def real_gguf(path: Path, gb: float, arch="qwen3moe", label="", layers=48, hidde
     for t, dims in tensors:
         out += _s(t) + struct.pack("<I", len(dims)) + b"".join(struct.pack("<Q", d) for d in dims) + struct.pack("<IQ", qtype, 0)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "wb") as f:
-        f.write(out)
-        f.truncate(int(gb * 1024 ** 3))
-    return path
+    return write_sparse_bytes(path, out, int(gb * 1024 ** 3))
 
 
 def test_parameters_are_counted_from_the_tensors_not_the_name(tmp_path):

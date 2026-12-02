@@ -57,17 +57,21 @@ def host_exe() -> Path | None:
 
 def run_pending_update() -> bool:
     """装好的程序点了“更新”：新版安装包已经下好（updates.ReleaseUpdates 记在 数据目录/updates/pending.json）。
-    远黛已经退出了：悄悄运行安装包（覆盖程序文件夹，她的东西不在里面），装完它自己再打开远黛。运行了返回 True。"""
+    远黛已经退出了：悄悄运行安装包（覆盖程序文件夹，她的东西不在里面），装完它自己再打开远黛。运行了返回 True。
+
+    安装包没跑起来时留着 pending.json，下次打开再试（最多 3 次），不会把更新悄悄丢掉。"""
     import json
     pending = paths.data_dir() / "updates" / "pending.json"
     try:
         info = json.loads(pending.read_text(encoding="utf-8"))
-        pending.unlink()                 # 先删：万一装不上，下次打开不会一直重复
     except (OSError, ValueError):
         return False
+    if not isinstance(info, dict):
+        info = {}
     exe = Path(str(info.get("installer") or ""))
     if sys.platform != "win32" or not exe.is_file():
         note(f"启动器：新版安装包不见了（{exe}），照常启动")
+        _drop_pending(pending)           # 没有安装包可装：删掉，别每次打开都试一遍
         return False
     note(f"启动器：运行新版安装包 {exe}（{info.get('version', '')}）")
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
@@ -77,9 +81,26 @@ def run_pending_update() -> bool:
                          creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, close_fds=True)
     except OSError as e:
-        note(f"启动器：安装包运行不了（{e}），照常启动")
+        tries = int(info.get("tries") or 0) + 1
+        note(f"启动器：安装包运行不了（{e}），照常启动（第 {tries} 次）")
+        if tries >= 3:
+            _drop_pending(pending)       # 试了 3 次都不行：别一直卡在更新上
+        else:
+            info["tries"] = tries
+            try:
+                pending.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8", newline="\n")
+            except OSError:
+                pass
         return False
+    _drop_pending(pending)               # 装起来了才删：只装一次
     return True
+
+
+def _drop_pending(pending: Path) -> None:
+    try:
+        pending.unlink()
+    except OSError:
+        pass
 
 
 def logs_dir() -> Path:

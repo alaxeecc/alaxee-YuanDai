@@ -9,8 +9,10 @@ nid = 1000
 
 
 def send(obj) -> None:
-    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    # MCP 协议是 UTF-8：Windows 上 stdout 默认跟着系统编码（GBK），远黛按 UTF-8 读会直接解码失败
     sys.stdout.flush()
+    sys.stdout.buffer.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+    sys.stdout.buffer.flush()
 
 
 for line in sys.stdin:

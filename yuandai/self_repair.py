@@ -282,7 +282,8 @@ class SelfRepair:
             if problem:
                 return self._end(rid, code, FAILED, problem, answer=answer, files=files)
             patch = self._run_git("diff", "--cached", "--binary", base, cwd=code)
-            (self.folder(rid) / "fix.patch").write_text(patch, encoding="utf-8")
+            # 按字节写：Windows 上 write_text 会把 \n 换成 \r\n，git apply 就对不上了
+            (self.folder(rid) / "fix.patch").write_bytes(patch.encode("utf-8"))
             self._set("跑全部测试（几分钟到十几分钟）")
             ok, report = self.check_tests(code, base)
             (self.folder(rid) / "tests.txt").write_text(report, encoding="utf-8")

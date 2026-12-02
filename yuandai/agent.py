@@ -1530,7 +1530,10 @@ class Agent:
                 status = STOPPED
                 result.error = "已按你的要求停止。需要的话可以点“继续”接着做。"
                 break
-            self._take_added(messages, run, emit)        # 他刚补充的话：这一步就看到
+            if steps:
+                # 他刚补充的话：这一步就看到。第一步之前补充的（她还没问模型）不并进这一问——
+                # 这句本来就是回他刚才那句的，补充的话答完由网页接着发（unread），不然两句混成一个问题。
+                self._take_added(messages, run, emit)
             t0 = time.time()
             llm = self._current_llm()
             try:

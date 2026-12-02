@@ -33,6 +33,7 @@ PINK = (233, 163, 180)          # 和房间里的丝绒粉一样（#e9a3b4）
 
 def find_app_browser(env: dict | None = None, exists=os.path.isfile) -> str | None:
     """能开“应用窗口”的浏览器（Edge 优先，Windows 11 都自带；其次 Chrome）。找不到是 None。"""
+    real = env is None
     env = env if env is not None else dict(os.environ)
     if sys.platform == "win32" or env.get("YD_FAKE_WINDOWS") == "1":
         bases = [env.get("PROGRAMFILES(X86)") or env.get("ProgramFiles(x86)"), env.get("PROGRAMFILES")
@@ -44,6 +45,8 @@ def find_app_browser(env: dict | None = None, exists=os.path.isfile) -> str | No
                     p = os.path.join(b, *parts)
                     if exists(p):
                         return p
+        if not real:
+            return None                  # 传进来的环境（测试/模拟）不查真注册表
         for exe in ("msedge.exe", "chrome.exe"):
             p = _app_path(exe)
             if p and exists(p):

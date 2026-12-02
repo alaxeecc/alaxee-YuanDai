@@ -13,6 +13,8 @@ import httpx
 import numpy as np
 import pytest
 
+from tests._sparse import write_sparse_bytes
+
 from yuandai import local_brain as lb
 from yuandai import local_tts as lt
 from yuandai import voice as vc
@@ -104,9 +106,7 @@ def put_models(t: lt.LocalTTS, *models) -> None:
     for m in models:
         for part in ("model", "mmproj"):
             p = t.path(m, part)
-            p.parent.mkdir(parents=True, exist_ok=True)
-            with open(p, "wb") as f:
-                f.truncate(lt.MODELS[m][part][1])
+            write_sparse_bytes(p, b"", lt.MODELS[m][part][1])
 
 
 def put_refs(t: lt.LocalTTS) -> None:

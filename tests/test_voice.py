@@ -18,6 +18,8 @@ from fastapi.testclient import TestClient
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from tests._sparse import write_sparse_bytes  # noqa: E402
+
 from yuandai import voice as vc  # noqa: E402
 from yuandai.agent import Agent  # noqa: E402
 from yuandai.config import read_env_file  # noqa: E402
@@ -62,10 +64,10 @@ def test_voice_settings_defaults_and_shared_keys():
     assert all("config.yaml" not in p for p in probs)
 
 
-def test_agent_voice_prompt():
+def test_agent_voice_prompt(tmp_path):
     from yuandai.config import Settings
 
-    agent = Agent(Settings(data_dir=Path("/tmp/yd-voice-test")), MockLLM([]))
+    agent = Agent(Settings(data_dir=tmp_path / "yd-voice-test"), MockLLM([]))
     assert "## 语音对话" not in agent.system_prompt()
     assert "## 语音对话" in agent.system_prompt(voice=True)
     # 聊天用的系统提示：打字和打电话一模一样（不然一打电话，本机模型要把说明和前面的对话从头重读一遍）
@@ -398,9 +400,14 @@ LONG = "第一句话在这里说完。第二句话也很长很长。第三句话
 QUICK_TURN = {"pause": 0.2, "more": 2.0}
 
 
-def _talk(stt_texts, brain, second_at, total, local=None, second_times=1, turn=QUICK_TURN, gap=None):
-    """两段真实录音：第一段在开头，第二段在 second_at 秒（从开始算）。合成的每句话播放 1 秒。
+def _talk(stt_texts, brain, second_at=None, total=8, local=None, second_times=1, turn=QUICK_TURN, gap=None,
+          after_played=None, sentence_secs=1.0):
+    """两段真实录音：第一段在开头，第二段在 second_at 秒（从开始算）。合成的每句话播放 sentence_secs 秒。
 
+    after_played：不看钟，等她真的播完第 N 句、再往下一句里推 0.35 秒才说第二段（打断测试用这个：
+    Windows 上机器慢一点、快一点都不会让“插话”落到她已经说完之后）。
+    sentence_secs：每句话播多久。打断要落在“她正说某一句”中间，可说话检测从听到声音到判定“他在说”
+    要 1 秒多：句子只有 1 秒的话，插话必然晚一整句（2026-12-03 实测），所以打断测试用 3 秒的句子。
     返回 (网页收到的事件, 实际播放完的句子)。播放端模仿真实的 WebRTC 输出：按时长播放，被打断时丢掉没播的。
     local：用本机识别（边说边认），local(从开始算的秒数) 返回假识别器认出的字；second_times：第二段录音连说几遍（说得长一点）。
     turn：等你说完的设置（voice.turn_params；None = 默认）；gap：第一段说完停多少秒接着说第二段（给了就不看 second_at）。
@@ -421,6 +428,7 @@ def _talk(stt_texts, brain, second_at, total, local=None, second_times=1, turn=Q
     played: list[str] = []
     log: list[tuple[float, str]] = []        # (播放完的时刻, 句子)
     _talk.log = log
+    _talk.second = False        # 上一轮测试留下的 True 会让本机识别的判断一开始就走“第二段”
     t0 = time.time()
     _talk.t0 = t0
 
@@ -428,7 +436,7 @@ def _talk(stt_texts, brain, second_at, total, local=None, second_times=1, turn=Q
         if request.url.path.endswith("/audio/transcriptions"):
             return httpx.Response(200, json={"text": stt.pop(0) if stt else "后来的话"})
         if request.url.path.endswith("/audio/speech"):
-            return httpx.Response(200, content=b"\x01\x00" * 24000)        # 每句 1 秒
+            return httpx.Response(200, content=b"\x01\x00" * int(24000 * sentence_secs))   # 每句 sentence_secs 秒
         return httpx.Response(404)
 
     class Source(FrameProcessor):
@@ -444,10 +452,23 @@ def _talk(stt_texts, brain, second_at, total, local=None, second_times=1, turn=Q
                 await asyncio.sleep(0.02)
 
         async def feed(self):
+            nonlocal t0
+            # 从现在算：前面加载说话检测模型、启动管道花的时间不算进 second_at。
+            # 按进程开始算的话，Windows 上启动慢一点，第二段录音就会在她还没开口时到，测出来的“听到”是空的。
+            t0 = time.time()
+            _talk.t0 = t0
             await self.chunks(bytes(16000 * 2) + speech)
-            until = t0 + second_at if gap is None else time.time() + gap
-            while time.time() < until:
-                await self.chunks(bytes(640))
+            if after_played is not None:
+                deadline = t0 + total        # 她要是没开口，别把测试卡死：到点就当第二段来了
+                while len(log) < after_played and time.time() < deadline:
+                    await self.chunks(bytes(640))
+                for _ in range(18):                 # 往下一句里推 0.35 秒（640 字节 = 20 毫秒）
+                    await self.chunks(bytes(640))
+            else:
+                until = t0 + (second_at if second_at is not None else 99) if gap is None else time.time() + gap
+                while time.time() < until:
+                    await self.chunks(bytes(640))
+            _talk.second = True
             await self.chunks(speech * second_times)
             while True:
                 await self.chunks(bytes(6400))
@@ -618,7 +639,8 @@ def test_barge_in_stops_her_and_records_what_you_heard():
     if _ready_wav() is None:
         pytest.skip("找不到测试录音")
     brain, asked, heard = _brain([LONG, "好，你说。"])
-    events, played = _talk(["现在几点了", "等一下"], brain, second_at=2.9, total=6)
+    # 不等固定秒数：等她真的播完第一句、再往第二句里推 0.35 秒才说第二段（机器快慢都不影响）
+    events, played = _talk(["现在几点了", "等一下"], brain, after_played=1, total=13, sentence_secs=3)
     assert asked == ["现在几点了", "等一下"]
     # 第二句播到一半你开口：她停下，只有第一句算你听到了
     assert heard == [(LONG, "第一句话在这里说完。")]
@@ -634,7 +656,7 @@ def test_cough_or_um_after_barge_in_she_goes_on(noise):
     if _ready_wav() is None:
         pytest.skip("找不到测试录音")
     brain, asked, heard = _brain([LONG])
-    events, played = _talk(["现在几点了", noise], brain, second_at=2.9, total=7.5)
+    events, played = _talk(["现在几点了", noise], brain, after_played=1, total=18, sentence_secs=3)
     assert asked == ["现在几点了"]                       # 杂音、“嗯”都不当成一句话交给她
     assert played[:4] == ["第一句话在这里说完。", "嗯，我接着说。", "第二句话也很长很长。", "第三句话是最后一句。"]
     assert heard == []                                    # 最后整段都说完了：记录不用改
@@ -654,7 +676,7 @@ def test_speaking_while_she_works_stops_the_work_and_hands_over_your_words():
         return ""
 
     brain, asked, heard = _brain([long_job, "好的，那就不查了。"], interject=gate.set)
-    events, played = _talk(["帮我查一下天气", "算了不用了"], brain, second_at=3.2, total=6.5)
+    events, played = _talk(["帮我查一下天气", "算了不用了"], brain, after_played=1, total=6.5)
     assert gate.is_set()                                  # 插话让她马上停下
     assert asked == ["帮我查一下天气", "算了不用了"]
     assert any(e.get("type") == "voice_interject" and e["text"] == "算了不用了" for e in events)
@@ -801,7 +823,7 @@ def test_barge_in_while_she_is_still_writing():
         pytest.skip("找不到测试录音")
     interjected = []
     brain, asked, heard = _brain([_writes(SENTS, 1.2), "好，你说。"], interject=lambda: interjected.append(1))
-    events, played = _talk(["现在几点了", "等一下"], brain, second_at=2.9, total=8)
+    events, played = _talk(["现在几点了", "等一下"], brain, after_played=1, total=8)
     assert asked == ["现在几点了", "等一下"]
     assert "第三句话是最后一句。" not in played                # 打断后才写出来的不再说
     assert heard == [("".join(SENTS), "第一句话在这里说完。")]  # 整段都记下，标明只听到第一句
@@ -814,7 +836,7 @@ def test_cough_while_she_is_still_writing_she_goes_on_after():
     if _ready_wav() is None:
         pytest.skip("找不到测试录音")
     brain, asked, heard = _brain([_writes(SENTS, 1.2)])
-    events, played = _talk(["现在几点了", ""], brain, second_at=2.9, total=9.5)
+    events, played = _talk(["现在几点了", ""], brain, after_played=1, total=9.5)
     assert asked == ["现在几点了"]
     i = played.index("嗯，我接着说。")
     assert played[0] == SENTS[0] and played[i + 1:i + 3] == SENTS[1:]
@@ -1280,7 +1302,7 @@ def test_local_stt_transcribe_loads_once_and_reads_wav(tmp_path):
     local_stt.transcribe(tmp_path, _wav(rate=48000, channels=2), factory=_FakeRec)
     assert len(_FakeRec.made) == 1                                  # 只加载一次
     rec = _FakeRec.made[0]
-    assert rec.kw["model"].endswith("sensevoice/model.int8.onnx") and rec.kw["use_itn"] is True
+    assert Path(rec.kw["model"]).as_posix().endswith("sensevoice/model.int8.onnx") and rec.kw["use_itn"] is True
     assert rec.got[0][:2] == (16000, 8000) and 0.12 < rec.got[0][2] < 0.13
     assert rec.got[1][:2] == (48000, 24000)                          # 双声道取平均，采样率交给 sherpa-onnx
     assert local_stt.transcribe(tmp_path, _wav(seconds=0), factory=_FakeRec) == ""
@@ -1395,9 +1417,7 @@ def test_local_tts_preview_starts_the_model_and_speaks(env):
     t = st.tts
     for part in ("model", "mmproj"):
         p = t.path("voxcpm2", part)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        with open(p, "wb") as f:
-            f.truncate(lt.MODELS["voxcpm2"][part][1])
+        write_sparse_bytes(p, b"", lt.MODELS["voxcpm2"][part][1])
     (t.root / "voices").mkdir(parents=True, exist_ok=True)
     for v, *_ in lt.VOICES:
         t.ref_path(v).write_bytes(lt.make_wav(b"\x00\x01" * 24000, 24000))
@@ -1560,8 +1580,10 @@ def test_local_streaming_barge_in_stops_her_on_words():
     if _ready_wav() is None:
         pytest.skip("找不到测试录音")
     brain, asked, heard = _brain([LONG, "好，你说。"])
-    events, played = _talk([], brain, second_at=2.9, total=7,
-                           local=lambda t: "现在几点了" if t < 2.8 else "等一下")
+    # 这里要的是“她正说第二句时你插话”：等她播完第一句再往第二句里推 0.35 秒。
+    # 说话检测要 1 秒多才判定“他在说”，句子放长到 3 秒，插话才落在第二句中间（1 秒的句子必然晚一整句）。
+    events, played = _talk([], brain, after_played=1, total=16, sentence_secs=3,
+                           local=lambda t: "等一下" if _talk.second else "现在几点了")
     assert asked == ["现在几点了", "等一下"]
     cut = [i for i, e in enumerate(events) if e.get("type") == "voice_cut"]
     heard_words = [i for i, e in enumerate(events) if e.get("type") == "voice_heard" and e["text"] == "等一下"]
@@ -1578,8 +1600,8 @@ def test_local_streaming_backchannel_echo_or_cough_does_not_stop_her(words):
     if _ready_wav() is None:
         pytest.skip("找不到测试录音")
     brain, asked, heard = _brain([LONG])
-    events, played = _talk([], brain, second_at=2.9, total=6.5, second_times=2,
-                           local=lambda t: "现在几点了" if t < 2.8 else words)
+    events, played = _talk([], brain, second_at=4.0, total=20, second_times=2, sentence_secs=3,
+                           local=lambda t: words if _talk.second else "现在几点了")
     assert asked == ["现在几点了"]
     assert played[:3] == ["第一句话在这里说完。", "第二句话也很长很长。", "第三句话是最后一句。"]   # 没有“嗯，我接着说”
     assert not any(e.get("type") == "voice_cut" for e in events)

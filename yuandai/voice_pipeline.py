@@ -1223,8 +1223,11 @@ class YuanDaiBrain(FrameProcessor):
             if spoken and rs.get("said_text"):
                 spoken = unsaid_rest(rs["said_text"], spoken) or ""      # 开场白里说过的不再说一遍
             if spoken and self._pending:
-                # 她刚做完你就又说话了（没来得及停下）：这段先不说，记成“还没说出来”，接着听你的
-                self._cut = {"text": spoken, "heard": "", "at": loop.time(), "run": None}
+                # 她刚做完你就又说话了（没来得及停下）：这段先不说，记成“还没说出来”，接着听你的。
+                # 但要是她说话时已经被打断过（_cut 里记着用户实际听到哪句），别用 heard="" 盖掉：
+                # 播放是按时长走的，_say 返回时插话早就发生了，这里再盖一次就把真实听到的抹了（2026-12-03 实测）。
+                if self._cut is None:
+                    self._cut = {"text": spoken, "heard": "", "at": loop.time(), "run": None}
                 self._settle_cut()
                 continue
             if spoken:
