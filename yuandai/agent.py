@@ -430,6 +430,14 @@ INTERJECTION_NOTE = """【用户插话】你正在做这个任务时，用户说
 - 让你别做了、算了：停下，简短回应一句；
 - 只是问了别的事或随口一说：简短回应，然后把原来的任务做完。"""
 
+# 上面那段话她还一个字没回，他就接着说了（打电话时一口气说的话，中间停顿被切成了两段）。
+# 12-02 的记录：他先说了一长段（别每句都叫“亲爱的主人”、思考时也叫主人、别只挑一种工具……），
+# 0.3 秒后接着说“网上应该有这类 skill”。旧的说法是“你正在做这个任务时用户说”，她就只回了后面这句，
+# 前面那段要求一条都没照做、也没记住。现在明说：两段都是他刚说的，前面那段一样要回应、要照做。
+CONTINUED_NOTE = """【用户接着说】上面那段话你还没回，用户紧接着又说：“{text}”
+两段都是用户刚说的，合起来是一次说的话：前面那段里的每一条要求、纠正和问题都要回应、照做（该记住的记住），
+后面这句也要回应；后面这句改了前面的要求就按后面的来，让你别做了就停下简短回一句。"""
+
 # 打字聊天里，她在做事（用工具、好几步）时他补充的话：下一步之前交给她，不打断、不扔掉已经做了的
 ADDED_NOTE = """【他刚补充】你做这件事的时候，他又说：“{text}”
 按补充的意思接着做（改了要求就按新的来；让你别做了就停下简短回一句；只是随口一说就简短回应，把原来的做完）。"""
@@ -456,9 +464,9 @@ VOICE_HINT = """## 语音对话
 
 # 她看的说明里不叫他“用户”（她会跟着叫）：都换成“他”（memory.as_him；引号里的“用户”不换）
 SYSTEM_PROMPT, WORKFLOW_BASIC, WORKFLOW_PLANNING, DYNAMIC_NOTE, REPAIR_PROMPT, INTERJECTION_NOTE, CUT_NOTE, \
-    CUT_NOTE_NOTHING, VOICE_HINT, ADDED_NOTE = (as_him(x) for x in (SYSTEM_PROMPT, WORKFLOW_BASIC, WORKFLOW_PLANNING, DYNAMIC_NOTE,
-                                                        REPAIR_PROMPT, INTERJECTION_NOTE, CUT_NOTE, CUT_NOTE_NOTHING, VOICE_HINT,
-                                                        ADDED_NOTE))
+    CUT_NOTE_NOTHING, VOICE_HINT, ADDED_NOTE, CONTINUED_NOTE = (
+        as_him(x) for x in (SYSTEM_PROMPT, WORKFLOW_BASIC, WORKFLOW_PLANNING, DYNAMIC_NOTE, REPAIR_PROMPT, INTERJECTION_NOTE,
+                            CUT_NOTE, CUT_NOTE_NOTHING, VOICE_HINT, ADDED_NOTE, CONTINUED_NOTE))
 SCHEDULED_NOTE, ASIDE_TAIL = as_him(SCHEDULED_NOTE), as_him(ASIDE_TAIL)
 BACKGROUND_HEAD = as_him(BACKGROUND_HEAD)
 
@@ -1110,7 +1118,8 @@ class Agent:
         # 告诉模型做到哪一步了，只做剩下的（部分完成：只补检查员指出的问题；插话：交给她判断）
         history_goal = None
         if interjection:
-            note = INTERJECTION_NOTE.format(text=interjection.strip())
+            fresh = messages[-1].get("role") == "user"     # 前面那段她还没回（中间一个字、一步都没做）
+            note = (CONTINUED_NOTE if fresh else INTERJECTION_NOTE).format(text=interjection.strip())
             history_goal = f"{meta.get('goal', '')}\n（中途插话：{interjection.strip()}）"
             run.event("task.interjected", actor="user", text=interjection.strip()[:2000])
         elif previous == PARTIAL:

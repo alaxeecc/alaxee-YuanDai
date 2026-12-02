@@ -39,3 +39,17 @@ group by 1, 2 order by n desc limit 20;
 -- 6. 赚钱项目：每个项目做了几次、多少步、最后一次是什么时候
 select meta->>'source' project, count(*) sessions, sum((meta->>'tool_calls')::int) tool_calls, max(updated_at) last
 from pi.tasks where meta->>'source' like 'venture:%' group by 1 order by last desc;
+
+-- 7. 语音杂音被当成一句话（“.”“Mm.”“Hm.”）：2026-12-05 起应该一条都没有
+select goal, count(*) n, max(started_at) last
+from pi.tasks
+where task_id like 't2%' and started_at > now() - interval '7 days'
+  and (goal ~ '^[[:punct:][:space:]…。，、！？]*$' or goal ~* '^(m+|h+m+|u+h+|u+m+|e+r+|a+h+)[.。!?]*$')
+group by 1 order by n desc;
+
+-- 8. 喊名字叫醒：每天叫醒了几次、叫的哪个名字（diagnostics 里 kind = wake 的记录，次数在 meta.counts）
+--    叫醒以后半分钟内没有任何语音任务的，多半是误叫（误叫多了调 wake.py 的门槛）
+select t.task_id day, e.data->>'message' what, (t.meta->'counts'->>(e.data->>'sig'))::int times, e.ts first_at
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where t.meta->>'source' = 'program' and e.type = 'program.error' and e.data->>'kind' = 'wake'
+order by e.ts desc limit 30;

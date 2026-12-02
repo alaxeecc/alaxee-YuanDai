@@ -7,6 +7,7 @@ import io
 import json
 import sys
 import time
+import types
 import wave
 from pathlib import Path
 
@@ -181,6 +182,35 @@ def test_speakable_cleans_markdown_for_reading():
                  "a，b。\n1，2。\n好的 用 ls 看 文档。")
     assert speakable("") == ""
     assert clean_transcript("<|zh|><|NEUTRAL|><|Speech|>你好") == "你好"
+
+
+@needs_voice
+def test_noise_heard_as_a_dot_is_not_a_sentence():
+    """云端记录里 “.” “Mm.” “Hm.” 被当成他说了一句（她回“嗯，我在”）：只是杂音的识别结果当没听到；
+    中文的“嗯”“好”是真回答（她问“要接着做吗”，他“嗯”一声），照样算。"""
+    import asyncio
+
+    from yuandai.voice_pipeline import OpenAICompatSTT, clean_transcript
+    for t in (".", "。", "…", "Mm.", "Hm.", "hmm", "Uh,", "Um", "<|zh|><|EMO_UNKNOWN|>."):
+        assert clean_transcript(t) == "", t
+    for t in ("嗯.", "嗯", "好", "2.", "Right.", "ok", "你好"):
+        assert clean_transcript(t) == t, t
+
+    stt = OpenAICompatSTT(base_url="https://x/v1", model="m")
+    no_words = []
+
+    async def nothing():
+        no_words.append(1)
+
+    async def heard_dot(_audio):
+        return clean_transcript("Mm.")
+
+    stt.on_no_words = nothing
+    stt.transcribe = heard_dot
+
+    async def run():
+        return [f async for f in stt.run_stt(b"")]
+    assert asyncio.run(run()) == [] and no_words == [1]             # 走“没听到话”那条路，不交给她
 
 
 @needs_voice
@@ -894,13 +924,43 @@ def test_voice_brain_interjection_continues_the_same_task(env):
     assert answer == "好的，不查了。"
     last_call = st.agent.llm.calls[-1]
     note = last_call[-1]["content"]
-    assert "【他插话】" in note and "算了不用了" in note and "帮我查一下天气" in last_call[1]["content"]
+    # 她还没回第一句就被接着说的话打断：两段都是他说的，前面那段也要照做（12-02 他的纠正被这样吞掉过）
+    assert "【他接着说】" in note and "算了不用了" in note and "前面那段" in note
+    assert "帮我查一下天气" in last_call[1]["content"]
     meta = st.tasks.meta(task_id)
     assert meta["status"] == "completed" and meta["runs"] == 2
     types = [e["type"] for e in st.tasks.events(task_id)]
     assert "task.stopped" in types and "task.interjected" in types
     hist = [m["content"] for m in st.agent.history]
     assert hist[-2] == "帮我查一下天气\n（中途插话：算了不用了）" and hist[-1] == "好的，不查了。"
+
+
+def test_interjection_after_she_started_working_is_framed_as_an_aside(env):
+    """她已经动手（查过一次）后他插话：还是“做这个任务时他插话”，按新意思接着做。"""
+    import threading
+    st = env["state"]
+    second = threading.Event()
+
+    class SlowSecond(MockLLM):
+        def chat(self, messages, tools=None):
+            if len(self.calls) == 1:
+                second.set()
+                time.sleep(3)
+            return super().chat(messages, tools)
+
+    st.agent.llm = SlowSecond([{"role": "assistant", "content": "", "tool_calls": [
+                                   {"id": "c1", "name": "list_files", "arguments": {"path": "."}}]},
+                               {"role": "assistant", "content": "看完了。", "tool_calls": []},
+                               {"role": "assistant", "content": "好，换成看桌面。", "tool_calls": []}])
+    brain = env["app"].state.make_voice_brain()
+    th = threading.Thread(target=lambda: brain.run("看看这个文件夹里有什么", lambda _e: None))
+    th.start()
+    assert second.wait(5)
+    brain.interject()
+    th.join(5)
+    assert brain.run("改成看桌面吧", lambda _e: None) == "好，换成看桌面。"
+    note = next(str(c[-1].get("content")) for c in st.agent.llm.calls if "【他" in str(c[-1].get("content")))
+    assert "【他插话】" in note and "改成看桌面吧" in note and "【他接着说】" not in note
 
 
 def test_voice_brain_marks_what_was_not_heard(env):
@@ -1697,99 +1757,134 @@ def test_program_note_she_imitates_is_not_spoken_or_kept(env):
     assert not any("这一轮你" in str(m.get("content") or "") for m in llm.calls[1])
 
 
-def test_wake_names_are_recognised_only_when_calling_her():
-    from yuandai.wake import find_name
-    assert find_name("远黛") == {"name": "远黛", "rest": ""}
-    assert find_name("阿黛，明天会下雨吗？") == {"name": "阿黛", "rest": "明天会下雨吗？"}
-    assert find_name("喂，停云。") == {"name": "停云", "rest": ""}
-    assert find_name("田云，在吗？") == {"name": "停云", "rest": "在吗？"}     # 识别写成“田云”（他的真实记录）
-    assert find_name("田云的风景很好看") is None                            # 同音字后面没停顿：不是叫她
-    assert find_name("在吗远黛？")["name"] == "远黛"                  # 短短一句、名字在句末
-    assert find_name("<|zh|><|NEUTRAL|>云宝云宝帮我看下天气") == {"name": "云宝", "rest": "帮我看下天气"}
-    assert find_name("阿呆，你在吗") == {"name": "阿黛", "rest": "你在吗"}   # 识别写成同音字：后面停了一下也认
-    assert find_name("阿黛呀") == {"name": "阿黛", "rest": ""}
-    for t in ("我家云宝很可爱", "元代的历史很长", "停运了", "云豹是一种动物", "今天跟朋友聊到远黛这个名字", "原来如此", "", "嗯"):
-        assert find_name(t) is None, t
+class _FakeKWS:
+    """假的关键词模型：认出 said = (名字, 第一个音的秒数, 最后一个音的秒数)；None = 没认出。"""
+    said = None
+    made: list = []
 
+    def __init__(self, **kw):
+        _FakeKWS.made.append(kw)
 
+    def create_stream(self):
+        return types.SimpleNamespace(accept_waveform=lambda rate, a: None, input_finished=lambda: None, left=[1])
 
-def test_tingyun_and_yunbao_written_with_other_homophones_still_wake_her():
-    """12-02 他说“停云”“云宝”很难叫醒：识别写成手挑表以外的同音字（丁云、定运、雲寶、繁体）也要认。"""
-    from yuandai.wake import find_name
-    for t, name in (("丁云。", "停云"), ("定运，在吗", "停云"), ("天韵", "停云"), ("亭雲！", "停云"), ("聽雲", "停云"),
-                    ("雲寶", "云宝"), ("运报？", "云宝"), ("云爆", "云宝"), ("喂，韵泡", "云宝"), ("在吗云鲍", "云宝")):
-        got = find_name(t)
-        assert got and got["name"] == name, t
-    # 字多了，平常的话照样叫不起来（同音字后面要停一下）；yong 不算云，“拥抱”“停用”不是叫她
-    for t in ("我要拥抱。", "这个功能停用了", "停用。", "天天都在运动", "丁云飞是我同学，他人很好", "定期运宝石过去"):
-        assert find_name(t) is None, t
+    def is_ready(self, s):
+        return bool(s.left)
 
+    def decode_stream(self, s):
+        s.left.pop()
 
-def test_wake_aliases_he_marked_count_like_her_name():
-    from yuandai.wake import clean_alias, find_name
-    assert find_name("挺用") is None
-    assert find_name("挺用", ["挺用"]) == {"name": "挺用", "rest": ""}
-    assert find_name("喂，挺用，帮我看下天气", ["挺用"]) == {"name": "挺用", "rest": "帮我看下天气"}
-    assert find_name("挺用的东西不多", ["挺用"]) is None              # 后面没停：在说别的
-    assert find_name("这个刀挺用心的我觉得挺用", ["挺用"]) is None   # 长句子里带着：不是叫她
-    assert clean_alias("  挺，用！") == "挺用" and clean_alias("挺") == "" and len(clean_alias("一二三四五六七八")) == 6
+    def get_result(self, s):
+        return types.SimpleNamespace(keyword=self.said[0], timestamps=[self.said[1], self.said[2]]) if self.said \
+            else types.SimpleNamespace(keyword="", timestamps=[])
 
 
 def _pcm(seconds):
     return b"\x01\x00" * int(16000 * seconds)
 
 
-def test_wake_endpoint_uses_local_recognition_only(env, monkeypatch):
-    from yuandai import local_stt
+def test_wake_counts_only_when_calling_her(tmp_path):
+    """名字从声音里直接认（wake.py）；只有名字在开头、或者整段话很短，才算在叫她。"""
+    from yuandai import wake
+    wake._kws.clear()
+    _FakeKWS.made = []
+    spot = lambda secs: wake.spot(tmp_path, _pcm(secs), factory=_FakeKWS)  # noqa: E731
+    _FakeKWS.said = ("阿黛", 0.2, 0.5)
+    assert spot(3) == {"name": "阿黛", "start": 0.2, "end": 0.75}       # 开头叫的，后面接着说
+    _FakeKWS.said = ("远黛", 1.6, 1.9)
+    assert spot(1.9)["name"] == "远黛"                                   # “在吗远黛”：整段很短，名字在后面也算
+    assert spot(4) is None                                               # 长话中间说到她：不是叫她
+    _FakeKWS.said = None
+    assert spot(2) is None
+    assert len(_FakeKWS.made) == 1                                       # 模型只加载一次
+    kw = (wake.model_dir(tmp_path) / "keywords.txt").read_text(encoding="utf-8")
+    assert all(f"@{n}" in kw for n in wake.NAMES) and "t íng y ún" in kw   # 按拼音认，不是同音字表
+    assert wake.rest_pcm(_pcm(3), 0.75) and wake.rest_pcm(_pcm(1), 0.75) == b""   # 名字后面没多少声音：不认后面的话
+    wake._kws.clear()
+
+
+def test_wake_model_download_checks_and_splits(tmp_path, monkeypatch):
+    """听名字的模型：几个地址比速度下一个包，核对后切成 4 个文件；这几个地址都不通时下整个 npm 包。"""
+    import hashlib
+    import io
+    import tarfile
+
+    from yuandai import net as netmod
+    from yuandai import wake
+    parts = {"decoder.onnx": b"D" * 7, "encoder.int8.onnx": b"E" * 11, "joiner.int8.onnx": b"J" * 3, "tokens.txt": b"a 0\n"}
+    blob, table, at = b"", {}, 0
+    for n, b in parts.items():
+        table[n] = (at, at + len(b), hashlib.sha256(b).hexdigest())
+        blob += b
+        at += len(b)
+    monkeypatch.setattr(wake, "PARTS", table)
+    tgz = io.BytesIO()
+    with tarfile.open(fileobj=tgz, mode="w:gz") as tf:
+        info = tarfile.TarInfo(f"package/{wake.DATA}")
+        info.size = len(blob)
+        tf.addfile(info, io.BytesIO(blob))
+    got = []
+
+    def fake_download(sources, target, size, sha256, transport, name, progress):
+        got.append((target.name, sources[0].label))
+        if target.name == wake.DATA:
+            raise netmod.DownloadError("都不通")
+        target.write_bytes(tgz.getvalue())
+        return sources[0].label
+
+    monkeypatch.setattr(netmod, "download", fake_download)
+    wake.real_prepare(tmp_path, wait=True)
+    assert got == [(wake.DATA, "npm 国内镜像"), ("ptmaker-kws-zh-en.tgz", "npm 国内镜像（整包）")]
+    assert wake.ready(tmp_path) and wake.job()["error"] == ""
+    d = wake.model_dir(tmp_path)
+    assert (d / "encoder.int8.onnx").read_bytes() == parts["encoder.int8.onnx"]
+    assert sorted(p.name for p in d.iterdir()) == sorted(parts)          # 下载的包切完就删
+    # 内容核对不上：报错，不留半截文件当成好的
+    for p in d.iterdir():
+        p.unlink()
+    monkeypatch.setattr(wake, "PARTS", {**table, "tokens.txt": (table["tokens.txt"][0], table["tokens.txt"][1], "0" * 64)})
+    wake.real_prepare(tmp_path, wait=True)
+    assert not wake.ready(tmp_path) and "核对不上" in wake.job()["error"]
+    wake._job.update(error="", done=False)
+
+
+def test_wake_endpoint_hears_her_name_locally(env, monkeypatch):
+    from yuandai import local_stt, wake
     c, st = env["client"], env["state"]
     info = c.get("/api/voice").json()
-    assert info["settings"]["wake"] is False and info["wake_why"]          # 默认不开；本机识别没准备好
+    assert info["settings"]["wake"] is False and info["wake_why"]          # 默认不开
     assert c.post("/api/voice/wake", content=_pcm(1)).json() == {"wake": False, "off": True}
     if not HAS_VOICE:
         return
+    from tests.conftest import WAKE_PREPARED
+    WAKE_PREPARED.clear()
+    monkeypatch.setattr(wake, "available", lambda: True)
     r = c.post("/api/voice/settings", json={**info["settings"], "wake": True}).json()
-    assert r["voice"]["settings"]["wake"] is True
-    assert c.post("/api/voice/wake", content=_pcm(1)).json()["off"] is True   # 本机识别没好：不听（不往云端传）
-    monkeypatch.setattr(local_stt, "ready", lambda d: True)
+    assert r["voice"]["settings"]["wake"] is True and WAKE_PREPARED        # 打开就开始下听名字的小模型
+    assert "小模型" in r["voice"]["wake_why"]
+    assert c.post("/api/voice/wake", content=_pcm(1)).json()["off"] is True   # 模型没好：不听
+    monkeypatch.setattr(wake, "ready", lambda d: True)
+    wake._kws.clear()
+    st.wake_factory = _FakeKWS
+    assert c.get("/api/voice").json()["wake_why"] == ""                    # 不再要求先准备好本机语音识别
+    _FakeKWS.said = ("阿黛", 0.2, 0.5)
     heard = []
-    monkeypatch.setattr(local_stt, "transcribe_pcm", lambda d, pcm, *a, **k: heard.append(len(pcm)) or "阿黛，明天会下雨吗？")
-    assert c.get("/api/voice").json()["wake_why"] == ""
-    assert c.post("/api/voice/wake", content=_pcm(1)).json() == {"wake": True, "name": "阿黛", "rest": "明天会下雨吗？"}
+    monkeypatch.setattr(local_stt, "ready", lambda d: True)
+    monkeypatch.setattr(local_stt, "transcribe_pcm", lambda d, pcm, *a, **k: heard.append(len(pcm)) or "明天会下雨吗？")
+    assert c.post("/api/voice/wake", content=_pcm(2)).json() == {"wake": True, "name": "阿黛", "rest": "明天会下雨吗？"}
+    assert heard == [len(_pcm(2)) - int(0.75 * 16000) * 2]                 # 只认名字后面那段
+    assert any(p.get("message") == "叫醒了：阿黛" for p in st.problems.recent())   # 叫醒次数进程序记录（发云端）
+    monkeypatch.setattr(local_stt, "ready", lambda d: False)
+    assert c.post("/api/voice/wake", content=_pcm(2)).json() == {"wake": True, "name": "阿黛", "rest": ""}   # 本机识别没好：只叫醒
     assert c.post("/api/voice/wake", content=_pcm(0.1)).json() == {"wake": False}      # 太短
     assert c.post("/api/voice/wake", content=_pcm(8)).json() == {"wake": False}        # 太长：在和别人说话
-    monkeypatch.setattr(local_stt, "transcribe_pcm", lambda d, pcm, *a, **k: "我家云宝很可爱")
+    _FakeKWS.said = None
     assert c.post("/api/voice/wake", content=_pcm(1)).json() == {"wake": False}
-    assert len(heard) == 1
+    assert c.get("/api/voice/wake/heard").status_code in (404, 405)        # “听成了什么 / 这是在叫她”拿掉了
     c.post("/api/voice/settings", json={**r["voice"]["settings"], "wake": False})
     assert c.post("/api/voice/wake", content=_pcm(1)).json()["off"] is True
-
-
-
-@needs_voice
-def test_wake_shows_what_it_heard_and_he_can_mark_it(env, monkeypatch):
-    """没叫醒的短话留在内存里给他看（不写盘）；他点“这是在叫她”，以后识别写成这样也叫得醒。"""
-    from yuandai import local_stt
-    c = env["client"]
-    info = c.get("/api/voice").json()
-    c.post("/api/voice/settings", json={**info["settings"], "wake": True})
-    monkeypatch.setattr(local_stt, "ready", lambda d: True)
-    said = {"t": "挺用"}
-    monkeypatch.setattr(local_stt, "transcribe_pcm", lambda d, pcm, *a, **k: said["t"])
-    assert c.post("/api/voice/wake", content=_pcm(1)).json() == {"wake": False}
-    said["t"] = "今天跟朋友去公园散步了一下午"                       # 长话：在说别的，不留
-    c.post("/api/voice/wake", content=_pcm(1))
-    h = c.get("/api/voice/wake/heard").json()
-    assert [x["text"] for x in h["heard"]] == ["挺用"] and h["aliases"] == []
-    assert c.post("/api/voice/wake/alias", json={"text": "挺用"}).json()["aliases"] == ["挺用"]
-    assert c.post("/api/voice/wake/alias", json={"text": "停云"}).json()["aliases"] == ["挺用"]   # 本来就认：不用记
-    assert c.post("/api/voice/wake/alias", json={"text": "挺"}).status_code == 400
-    assert c.get("/api/voice/wake/heard").json()["heard"] == []      # 记下的不再列出来
-    said["t"] = "挺用，在吗"
-    assert c.post("/api/voice/wake", content=_pcm(1)).json() == {"wake": True, "name": "挺用", "rest": "在吗"}
-    assert c.get("/api/voice").json()["settings"]["wake_aliases"] == ["挺用"]
-    r = c.post("/api/voice/settings", json={**info["settings"], "wake": True}).json()   # 存别的设置不会把它冲掉
-    assert r["voice"]["settings"]["wake_aliases"] == ["挺用"]
-    assert c.post("/api/voice/wake/alias", json={"text": "挺用", "remove": True}).json()["aliases"] == []
+    wake._kws.clear()
+    st.wake_factory = None
 
 
 @needs_voice
