@@ -887,7 +887,7 @@ def test_github_account_token_is_checked_saved_and_forgotten(env, monkeypatch):
         lambda r: httpx.Response(200, json={"login": "alaxee"}) if r.headers["Authorization"] == f"Bearer {good}"
         else httpx.Response(401))
     reloads = []
-    monkeypatch.setattr(st.extensions.mcp, "reload", lambda wait=False: reloads.append(wait))   # 测试里不真去连 GitHub
+    monkeypatch.setattr(st.extensions.mcp, "reload", lambda wait=False, **kw: reloads.append(wait))   # 测试里不真去连 GitHub
     it = next(x for x in c.get("/api/ext/catalog").json()["items"] if x["id"] == "github")
     assert it["secret"]["saved"] is False and it["secret"]["url"].startswith("https://github.com/settings/tokens/new")
     r = c.post("/api/ext/catalog/github/add")
@@ -915,7 +915,7 @@ def test_platform_asks_card_flow(env, monkeypatch):
     c, st = env["client"], env["state"]
     assert c.get("/api/platforms").json() == {"asks": [], "owned": []}
     assert save(c, env["work"]).status_code == 200
-    monkeypatch.setattr(st.extensions.mcp, "reload", lambda wait=False: None)
+    monkeypatch.setattr(st.extensions.mcp, "reload", lambda wait=False, **kw: None)
     spec = {"url": "https://mcp.example.com/mcp", "headers": {"Authorization": "Bearer ${EXAMPLE_TOKEN}"}}
     st.agent.platforms.propose("example", "Example", spec, [{"env": "EXAMPLE_TOKEN", "label": "Example Token",
                                                           "url": "https://example.com/t", "steps": "点生成"}], "做事")
@@ -946,7 +946,7 @@ def test_web_login_callback_page(env, monkeypatch):
     assert "没有登录" in r.text and seen[-1][2] == "access_denied"
     r = c.get("/api/mcp/oauth/callback?state=old&code=abc")
     assert r.status_code == 400 and "过期" in r.text
-    monkeypatch.setattr(st.extensions.mcp, "reload", lambda wait=False: None)
+    monkeypatch.setattr(st.extensions.mcp, "reload", lambda wait=False, **kw: None)
     assert "没有登录" in c.post("/api/mcp/oauth/notion/logout").json()["message"]
 
 

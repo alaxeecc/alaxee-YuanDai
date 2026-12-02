@@ -68,6 +68,7 @@ class ServerState:
     login_state: str = ""            # 授权地址里的 state（平台跳回来时用它认出是哪个服务）
     login_wait: asyncio.Future | None = None
     cwd: Path | None = None          # 本机服务的启动文件夹：它结果里的相对路径是相对这里的（local_paths）
+    source: dict | None = None       # 按 mcp.json + .env 展开后的配置（reload 时比对：没变的服务不重开）
 
     def to_dict(self) -> dict:
         kind = "远程" if self.spec.get("url") else "本机"
@@ -480,10 +481,13 @@ class McpManager:
         self._thread.start()
         ready.wait()
 
-    def reload(self, wait: bool = True) -> None:
-        """按 mcp.json 重新连接全部服务。wait=True 时等到都连上或失败（每个最多 CONNECT_TIMEOUT 秒）。"""
+    def reload(self, wait: bool = True, force: bool = False, restart: tuple = ()) -> None:
+        """按 mcp.json 连接服务：新加的连上、拿掉的断开、配置（或它用的 .env 变量）改了的重开、没连上的再试一次；
+        没变、连着的服务原样不动——她正在用的工具不会被打断，所以她回答时也能改（2026-12-04 他：“她回答的时候
+        又点不了保存，这个应该自动保存应用吧”）。force=True 全部重开；restart 里的服务也重开（比如刚退出了它的网页登录）。
+        wait=True 时等到都连上或失败（每个最多 CONNECT_TIMEOUT 秒）。"""
         self.start()
-        fut = asyncio.run_coroutine_threadsafe(self._reload(), self._loop)
+        fut = asyncio.run_coroutine_threadsafe(self._reload(force, tuple(restart)), self._loop)
         if wait:
             fut.result(timeout=CONNECT_TIMEOUT + 15)
 
@@ -535,7 +539,7 @@ class McpManager:
         """转换成远黛的 Tool（名字形如 服务名__工具名）。"""
         from .tools import Tool
         out, names = [], {}
-        for server in self.servers.values():
+        for server in list(self.servers.values()):
             if server.status != "connected":
                 continue
             for t in server.tools:
@@ -559,7 +563,7 @@ class McpManager:
                     read_only=bool(getattr(t.annotations, "read_only_hint", False)),
                     group=server.name,
                 ))
-        for server in self.servers.values():       # 浏览器服务多一个“记站点经验”（她自己的记录，不碰网页）
+        for server in list(self.servers.values()):       # 浏览器服务多一个“记站点经验”（她自己的记录，不碰网页）
             if server.status == "connected" and self._is_browser(server):
                 name = _NAME_OK.sub("_", f"{server.name}__site_note")[:64]
                 if name not in names:
@@ -676,8 +680,7 @@ class McpManager:
             await asyncio.wait(tasks, timeout=10)
         self.servers = {}
 
-    async def _reload(self) -> None:
-        await self._stop_all()
+    async def _reload(self, force: bool = False, restart: tuple = ()) -> None:
         self.config_error = ""
         try:
             from .ext_catalog import upgrade_config
@@ -687,29 +690,52 @@ class McpManager:
         try:
             specs = read_config(self.config_path)
         except ValueError as e:
-            self.config_error = str(e)
+            self.config_error = str(e)             # 配置写坏了：连着的先照旧用，改好再说
             return
         env = dict(_dotenv(self.env_path)) if self.env_path else {}
         env.update(os.environ if self.environ is None else self.environ)
         self._env = env
         if self._watch is None or self._watch.done():
             self._watch = asyncio.ensure_future(self._watchdog())
-        waits = []
+        servers = dict(self.servers)               # 换整个字典（别的线程正在遍历旧的也不出错）
+        stopping = [s for n, s in servers.items() if n not in specs]
+        for name in [n for n in servers if n not in specs]:
+            del servers[name]
+        waits, starts = [], []
         for name, spec in specs.items():
-            state = ServerState(name=name, spec=spec)
-            self.servers[name] = state
+            source = _expand(spec, env)
+            old = servers.get(name)
+            if old is not None and not force and name not in restart and old.source == source and old.status != "error":
+                continue                           # 没变、连着（或正在连 / 等登录 / 停用）：不动
+            if old is not None:
+                stopping.append(old)
+            state = ServerState(name=name, spec=spec, source=source)
+            servers[name] = state
             if spec.get("disabled"):
                 state.status = "disabled"
                 continue
+            starts.append((state, source))
+        await self._stop(stopping)
+        self.servers = servers
+        for state, source in starts:
             ready = asyncio.get_running_loop().create_future()
             state.stop = asyncio.Event()
-            state.task = asyncio.ensure_future(self._run_server(state, _expand(spec, env), ready))
+            state.task = asyncio.ensure_future(self._run_server(state, source, ready))
             waits.append(ready)
         if waits:
             await asyncio.wait(waits, timeout=CONNECT_TIMEOUT)
-        for s in self.servers.values():
-            if s.status == "connecting":
-                s.status, s.error = "error", f"{CONNECT_TIMEOUT} 秒内没有连上（可能还在下载，稍后点“重新连接”）"
+        for state, _ in starts:
+            if state.status == "connecting":
+                state.status, state.error = "error", f"{CONNECT_TIMEOUT} 秒内没有连上（可能还在下载，稍后点“重新连接”）"
+
+    @staticmethod
+    async def _stop(states: list) -> None:
+        for s in states:
+            if s.stop:
+                s.stop.set()
+        tasks = [s.task for s in states if s.task]
+        if tasks:
+            await asyncio.wait(tasks, timeout=10)
 
     async def _stop_watch(self) -> None:
         watch, self._watch = self._watch, None

@@ -2197,7 +2197,27 @@ async function mcpAction(path, body, btn, doneText) {
     if (path === "/api/mcp/config" && /别处改过/.test(e.message)) await loadMcpConfig(true).catch(() => {});
   } finally { btn.disabled = false; btn.textContent = old; }
 }
-$("#mcp-save").addEventListener("click", (e) => mcpAction("/api/mcp/config", { text: $("#mcp-config").value, base: mcpBase }, e.currentTarget, "已保存"));
+// 配置框：改完点到别处就自动保存、连上（不用点“保存”；她在回答也行，没改的服务不会被打断）。格式不对先不存，框下面说哪里不对
+async function mcpAutoSave() {
+  const box = $("#mcp-config"), note = $("#mcp-path");
+  const text = box.value;
+  if (!mcpDirty || text.trim() === (mcpBase || "").trim()) return;
+  if (text.trim()) {
+    try { JSON.parse(text); } catch (e) { note.textContent = "格式还不对，先没保存：" + e.message; return; }
+  }
+  note.textContent = "已保存，正在连接…（第一次可能要下载，最多约 1 分钟）";
+  try {
+    renderExtensions(await api("/api/mcp/config", { text, base: mcpBase }));
+    if (box.value === text) await loadMcpConfig(true); else mcpBase = text;   // 连接时他又改了：别冲掉
+    toast("已保存并连接");
+    loadCatalog();
+  } catch (e) {
+    toast(e.message, true);
+    if (/别处改过/.test(e.message)) await loadMcpConfig(true).catch(() => {});
+    else note.textContent = "没保存：" + e.message;
+  }
+}
+$("#mcp-config").addEventListener("change", mcpAutoSave);
 $("#mcp-reload").addEventListener("click", (e) => mcpAction("/api/mcp/reload", {}, e.currentTarget, "已重新连接"));
 
 // ================================================================ 任务

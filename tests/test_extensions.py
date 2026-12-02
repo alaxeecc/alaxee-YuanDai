@@ -177,6 +177,66 @@ def test_mcp_manager_end_to_end(tmp_path):
         m.close()
 
 
+def test_reload_only_restarts_what_changed(tmp_path):
+    """12-04 他：“她回答的时候又点不了保存，这个应该自动保存应用吧”。改 mcp.json 后只重开变了的服务：
+    没变的原样连着（她正在用的不断），新加的连上、拿掉的断开、.env 里它用的变量变了也重开；force 全部重开。"""
+    cfg = demo_config(tmp_path / "mcp.json", {"keep": {"command": sys.executable, "args": [str(DEMO)]}})
+    env = {"DEMO_TOKEN": "t"}
+    m = McpManager(cfg, tmp_path / "logs", environ=env)
+    try:
+        m.reload()
+        keep, demo = m.servers["keep"], m.servers["demo"]
+        assert keep.status == demo.status == "connected"
+        demo_config(cfg, {"keep": {"command": sys.executable, "args": [str(DEMO)]},
+                          "new": {"command": sys.executable, "args": [str(DEMO)]}})
+        m.reload()
+        assert m.servers["keep"] is keep and m.servers["demo"] is demo and keep.task and not keep.task.done()
+        assert m.servers["new"].status == "connected"
+        env["DEMO_TOKEN"] = "换了"                                         # 它用的 Token 换了：重开
+        m.reload()
+        assert m.servers["demo"] is not demo and m.servers["keep"] is keep
+        demo_config(cfg)                                                  # 拿掉 keep、new
+        m.reload()
+        assert set(m.servers) == {"demo"} and keep.task.done()
+        demo = m.servers["demo"]
+        m.reload(restart=("demo",))
+        assert m.servers["demo"] is not demo and m.servers["demo"].status == "connected"
+        demo = m.servers["demo"]
+        m.reload(force=True)
+        assert m.servers["demo"] is not demo
+        (tmp_path / "mcp.json").write_text("{坏的", encoding="utf-8")       # 写坏了：连着的照旧能用
+        m.reload()
+        assert "JSON" in m.status()["config_error"] and m.servers["demo"].status == "connected"
+    finally:
+        m.close()
+
+
+def test_changing_services_while_she_answers_is_not_refused(dirs):
+    """以前她在回答时，“保存并连接”“加上”“同意并接入”都报“远黛正在回答，等她说完再……”。现在照常保存、应用。"""
+    tmp = dirs["tmp"]
+    work = tmp / "work"
+    work.mkdir()
+    cfg = tmp / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {dirs['data']}\n", encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp / ".env", local_path=dirs["data"] / "settings.local.yaml",
+                  environ={}, builtin_skills=dirs["builtin"])
+    c = TestClient(create_app(st, transport=httpx.MockTransport(lambda r: httpx.Response(500))),
+                   base_url="http://127.0.0.1:8765")
+    try:
+        st.busy = True
+        text = json.dumps({"mcpServers": {"demo": {"command": sys.executable, "args": [str(DEMO)]}}})
+        r = c.post("/api/mcp/config", json={"text": text})
+        assert r.status_code == 200 and r.json()["mcp"]["servers"][0]["status"] == "connected"
+        demo = st.extensions.mcp.servers["demo"]
+        assert c.post("/api/mcp/reload").status_code == 200
+        assert st.extensions.mcp.servers["demo"] is demo                  # 她在回答：连着的不重开
+        st.busy = False
+        assert c.post("/api/mcp/reload").status_code == 200
+        assert st.extensions.mcp.servers["demo"] is not demo              # 她没在回答：全部重开
+    finally:
+        st.extensions.close()
+
+
 def test_mcp_server_that_exits_says_what_it_printed(tmp_path):
     """程序一启动就退出（比如 windows-mcp 少了 serve 子命令只打印用法）：错误里要带上它最后说的话，不能只有 Connection closed。"""
     script = tmp_path / "quits.py"
@@ -246,7 +306,7 @@ def test_old_browser_records_are_moved_and_she_knows_where_to_read_them(tmp_path
     (old / "a.png").write_bytes(b"x")
     monkeypatch.chdir(repo)
     ext = Extensions(repo / "data", work_root=repo)
-    ext.mcp.reload = lambda wait=False: None
+    ext.mcp.reload = lambda wait=False, **kw: None
     ext.start()
     assert (files / "browser" / ".playwright-mcp" / "a.png").exists() and not old.exists()
     assert "data/mcp-files/browser/" not in ext.prompt()                        # 没有外部工具：不说
@@ -566,11 +626,11 @@ def test_mcp_remote_web_login_oauth(tmp_path, monkeypatch):
             saved = json.loads(m.oauth_file("notion").read_text(encoding="utf-8"))
             assert saved["tokens"]["access_token"].startswith("at-") and saved["client"]["client_id"].startswith("client-")
             # 重新连接：用存着的凭证，不用再登录（假服务重启前凭证一直有效）
-            m.reload(wait=True)
+            m.reload(wait=True, force=True)
             assert m.status()["servers"][0]["status"] == "connected", m.status()
             assert m.oauth_forget("notion") and not m.oauth_file("notion").exists()
-            # 他取消了：说清楚，不卡在“要登录”
-            m.reload(wait=True)
+            # 他取消了：说清楚，不卡在“要登录”（退出登录后重开这一个，和 /api/mcp/oauth/<名字>/logout 一样）
+            m.reload(wait=True, restart=("notion",))
             s = m.status()["servers"][0]
             assert s["status"] == "login"
             assert m.oauth_callback(parse_qs(urlsplit(s["login_url"]).query)["state"][0], error="access_denied") == "notion"
