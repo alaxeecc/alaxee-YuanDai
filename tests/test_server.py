@@ -205,9 +205,30 @@ def test_quick_switch_and_recent(env):
     assert env["state"].settings.temperature == 0.3          # 其他设置保持不变
     assert [r["model"] for r in st["recent"]][:3] == ["deepseek-chat", "llama3.1:8b", "qwen3:14b"]
 
-    env["state"].busy = True
-    assert c.post("/api/switch", json={"model": "x"}).status_code == 409
-    env["state"].busy = False
+
+
+def test_settings_change_while_she_answers_applies_after_the_turn(env):
+    """12-04 他：体检完了点“排好”，报“远黛正在回答，等她说完再排”，卡在那。
+    现在她回答时也能改：马上存好、页面上马上看到；正在说的这一轮不换 Agent（换了这一轮的话会丢），说完自动换上。"""
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    agent = st.agent
+    st.busy = True
+    r = c.post("/api/switch", json={"model": "deepseek-reasoner"})
+    assert r.status_code == 200 and r.json()["applied"] is False
+    assert r.json()["state"]["settings"]["model"] == "deepseek-reasoner"     # 页面上马上是新的
+    assert st.agent is agent and st.agent.llm is agent.llm                    # 这一轮还用原来的
+    r = c.post("/api/routing", json={"verifier": "main", "background": {"provider": "deepseek", "model": "deepseek-chat"}})
+    assert r.status_code == 200 and r.json()["applied"] is False
+    assert c.post("/api/usage/settings", json={"monthly_budget": 5}).json()["applied"] is False
+    st.busy = False
+    st.turn_over()                                                            # 这一轮说完
+    assert st.agent is not agent and st.settings.model == "deepseek-reasoner" and not st.reload_pending
+    assert st.settings.routes["verifier"] == "main"
+    # 没在回答：照旧马上生效
+    assert c.post("/api/switch", json={"model": "deepseek-chat"}).json()["applied"] is True
+    assert st.settings.model == "deepseek-chat"
+    st.turn_over()                                                            # 没有待换的：什么都不做
 
 
 def test_current_models_uses_saved_key(env):

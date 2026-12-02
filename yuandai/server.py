@@ -216,6 +216,7 @@ class AppState:
         self.environ = environ  # 测试时传入；None 表示用真实环境变量
         self.lock = threading.Lock()
         self.busy = False
+        self.reload_pending = False      # 她回答时改的设置：已经存好，这一轮说完再换上（apply_settings）
         self.taking_added = False            # 打字聊天的这一轮还收不收他补充的话（/api/chat/add）
         self.stop_event = threading.Event()
         self.agent: Agent | None = None
@@ -328,6 +329,33 @@ class AppState:
     def customs(self) -> list[dict]:
         """用户添加的自定义接口（可以有多个）。"""
         return clean_customs(cfg.read_local_settings(self.local_path).get("custom_providers"))
+
+    def apply_settings(self) -> bool:
+        """改好的设置生效（12-04 他：“体检完了回答问题时用不上，卡在这”）。
+        她没在回答：马上换上。在回答：页面上马上看到新的设置（self.settings 先读进来），
+        换模型等这一轮说完（turn_over）——中途换掉 Agent，这一轮的话会记到旧的那个上、丢掉，补充的话也会送错地方。
+        返回 True = 已经生效；False = 存好了，她说完这句就换上。"""
+        with self.lock:
+            if not self.busy:
+                self.reload_pending = False
+                self.reload()
+                return True
+            self.reload_pending = True
+            with contextlib.suppress(Exception):
+                self.settings = self.load()
+            return False
+
+    def turn_over(self) -> None:
+        """一轮说完（busy 已经放下）：她回答时改的设置现在换上。"""
+        if not self.reload_pending:
+            return
+        with self.lock:
+            if self.reload_pending and not self.busy:
+                self.reload_pending = False
+                try:
+                    self.reload()
+                except Exception:  # noqa: BLE001
+                    diag.report_exc("说完后换上设置")
 
     def reload(self) -> None:
         local = cfg.read_local_settings(self.local_path)
@@ -2566,9 +2594,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             local.pop("budget", None)
         _remember_recent(local, provider, base_url, model)
         cfg.write_local_settings(local, st.local_path)
-        with st.lock:
-            st.reload()
-        return {"ok": True, "warnings": warnings, "state": get_state()}
+        applied = st.apply_settings()
+        return {"ok": True, "warnings": warnings, "state": get_state(), "applied": applied}
 
     def _routing_info() -> dict:
         s = st.settings
@@ -2613,8 +2640,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/usage/settings")
     def usage_save(body: CostIn):
         """保存 设置 → 花费：预算、UE 开着时本机模型让出显卡、什么时候换复杂任务的模型、你填的价。"""
-        if st.busy:
-            raise HTTPException(409, "远黛正在回答，等她说完或先停止再改")
         if body.escalate not in ("think", "plan"):
             raise HTTPException(400, f"不认识的设置：{body.escalate}")
         local = cfg.read_local_settings(st.local_path)
@@ -2625,9 +2650,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                          "escalate": body.escalate, "prices": prices,
                          **({} if body.stepback_every is None else {"stepback_every": body.stepback_every})}
         cfg.write_local_settings(local, st.local_path)
-        with st.lock:
-            st.reload()
-        return {"ok": True, "usage": _usage_info()}
+        applied = st.apply_settings()
+        return {"ok": True, "usage": _usage_info(), "applied": applied}
 
     # ----- 免费额度体检（api_health.py）：每个接口最近用得怎么样、为什么失败；挨个试一次；按结果排好后台 / 备用
     def _health_ctx() -> tuple[dict, dict, dict]:
@@ -2727,8 +2751,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/free_check/apply")
     def free_check_apply():
         """按体检和平时的记录排好“后台的事”和“备用”（日常、复杂任务、看图不动）。"""
-        if st.busy:
-            raise HTTPException(409, "远黛正在回答，等她说完再排")
         info = _health_info()
         arr = info.get("arrange") or {}
         if not arr.get("background"):
@@ -2742,9 +2764,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 entry[role] = {"provider": guess_provider(m["base_url"], customs), "model": m["model"]}
         local["routing"] = entry
         cfg.write_local_settings(local, st.local_path)
-        with st.lock:
-            st.reload()
-        return {"ok": True, "why": arr.get("why", ""), "routing": _routing_info(), "health": _health_info()}
+        applied = st.apply_settings()
+        return {"ok": True, "why": arr.get("why", ""), "routing": _routing_info(), "health": _health_info(),
+                "applied": applied}
 
     @app.get("/api/routing")
     def routing_info():
@@ -2753,8 +2775,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/routing")
     def routing_save(body: RoutingIn):
         """保存“按任务选模型”。Key 存进 .env 里这家服务的变量（和“模型服务”里同一个，填一次就行）。"""
-        if st.busy:
-            raise HTTPException(409, "远黛正在回答，等她说完或先停止再改")
         if body.verifier not in routing.VERIFIERS:
             raise HTTPException(400, f"不认识的检查员设置：{body.verifier}")
         customs = st.customs()
@@ -2776,9 +2796,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         local = cfg.read_local_settings(st.local_path)
         local["routing"] = entry
         cfg.write_local_settings(local, st.local_path)
-        with st.lock:
-            st.reload()
-        return {"ok": True, "routing": _routing_info()}
+        applied = st.apply_settings()
+        return {"ok": True, "routing": _routing_info(), "applied": applied}
 
     def _probe_key(body: ProbeIn) -> str:
         if body.api_key.strip():
@@ -2815,8 +2834,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/switch")
     def switch_model(body: SwitchIn):
         """对话页里快速换模型：只改模型（以及从“最近使用”里选时的服务和地址），其他设置不变。"""
-        if st.busy:
-            raise HTTPException(409, "远黛正在回答，等她说完或先停止再换模型")
         local = cfg.read_local_settings(st.local_path)
         current = st.settings
         customs = st.customs()
@@ -2828,9 +2845,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                           "api_key_env": key_env, "temperature": current.temperature}
         _remember_recent(local, provider, base_url, body.model.strip())
         cfg.write_local_settings(local, st.local_path)
-        with st.lock:
-            st.reload()
-        return {"ok": True, "state": get_state()}
+        applied = st.apply_settings()
+        return {"ok": True, "state": get_state(), "applied": applied}
 
     @app.delete("/api/providers/{provider_id}")
     def delete_provider(provider_id: str):
@@ -2889,8 +2905,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/brain")
     def brain_save(body: BrainIn):
         """打开 / 关掉本机大脑（打开时日常、复杂任务、后台自动改用它）；高级里自己指定的模型、引擎等。"""
-        if body.enabled and st.busy:
-            raise HTTPException(409, "远黛正在回答，等她说完或先停止再改")
         local = cfg.read_local_settings(st.local_path)
         old = lb.BrainConf.load(local.get("brain"))
         raw = {**old.dump(), **{k: v for k, v in body.model_dump().items() if v is not None and k != "thinking"}}
@@ -2907,8 +2921,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if conf.enabled and not old.enabled:
             _use_brain(local, ["main", "strong", "background"])
         cfg.write_local_settings(local, st.local_path)
-        with st.lock:
-            st.reload()
+        st.apply_settings()
         changed = {k for k, v in conf.dump().items() if old.dump().get(k) != v and k != "enabled"}
         if changed == {"exclude"}:
             # 只是改了排除哪些：她正在用的被排除了才重开（换一个），不然不打断
@@ -2940,8 +2953,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         local = cfg.read_local_settings(st.local_path)
         local["network"] = {"mode": mode, "proxy": proxy}
         cfg.write_local_settings(local, st.local_path)
-        with st.lock:
-            st.reload()
+        NET.configure(mode, proxy)          # 上网的设置马上生效；别的跟着设置一起换（她在回答就等她说完）
+        st.apply_settings()
         NET.detect(force=True)
         return NET.status()
 
@@ -2986,13 +2999,10 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.post("/api/brain/use")
     def brain_use(body: BrainUseIn):
-        if st.busy:
-            raise HTTPException(409, "远黛正在回答，等她说完或先停止再改")
         local = cfg.read_local_settings(st.local_path)
         _use_brain(local, body.roles)
         cfg.write_local_settings(local, st.local_path)
-        with st.lock:
-            st.reload()
+        st.apply_settings()
         return _brain_info()
 
     @app.post("/api/local/scan")
@@ -3159,6 +3169,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 st.save_session()
                 st.busy = False
                 q.put(None)
+                st.turn_over()                   # 她回答时改的设置：现在换上
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -3786,6 +3797,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 st.save_session()
                 st.busy = False
                 owns["flag"] = False
+                st.turn_over()               # 她回答时改的设置：现在换上
 
         def stop() -> None:
             if owns["flag"]:

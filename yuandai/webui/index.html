@@ -314,14 +314,16 @@
           <h3><span class="step">1</span>选择模型服务</h3>
           <div class="provider-group-title">云端服务</div>
           <div id="providers-cloud" class="providers"></div>
-          <div class="provider-group-title">本机模型程序</div>
-          <div class="test-row scan-row">
-            <button type="button" id="scan-local" class="ghost small">查找本机正在运行的模型程序</button>
-            <span id="scan-result" class="hint"></span>
-          </div>
-          <div id="providers-local" class="providers"></div>
           <div class="provider-group-title">自定义接口（可以添加多个，互不影响）</div>
           <div id="providers-custom" class="providers"></div>
+          <details class="fold local-fold" id="local-fold">
+            <summary>本机模型程序 <span id="local-count" class="hint"></span></summary>
+            <div class="test-row scan-row">
+              <button type="button" id="scan-local" class="ghost small">查找本机正在运行的模型程序</button>
+              <span id="scan-result" class="hint"></span>
+            </div>
+            <div id="providers-local" class="providers"></div>
+          </details>
         </div>
 
         <div class="card">
@@ -355,6 +357,7 @@
             </div>
           </label>
           <div class="test-row">
+            <button type="button" id="save-btn" class="primary">保存并开始使用</button>
             <button type="button" id="test-btn" class="ghost">测试连接</button>
             <span id="test-result" class="test-result"></span>
             <button type="button" id="delete-provider" class="ghost small danger" hidden>删除这个接口</button>
@@ -372,22 +375,28 @@
           </details>
         </div>
 
-        <div class="save-bar">
-          <button type="button" id="save-btn" class="primary big">保存并开始使用</button>
-        </div>
-
-        <div class="card goto-ext">
-          <span>想让远黛使用 <b>Skills</b> 或 <b>MCP</b>？在“能力 → Skills / MCP”里添加。</span>
-          <button type="button" class="ghost small" id="goto-ext">去添加 →</button>
-        </div>
         </div>
         <div class="set-pane" data-pane="routing">
+        <div class="card" id="free-card">
+          <h3>体检 <span class="hint">看看现在哪些模型能用，再一键排好后台和备用；结果会记住，换页面不用重做</span></h3>
+          <p id="free-headline" class="free-headline"></p>
+          <p id="free-arrange" class="hint"></p>
+          <div class="test-row">
+            <button type="button" id="free-run" class="ghost small">体检一下</button>
+            <button type="button" id="free-apply" class="primary small" hidden>按结果排好后台和备用</button>
+            <span id="free-result" class="test-result"></span>
+          </div>
+          <details class="fold free-fold" id="free-fold">
+            <summary>每个模型的情况 <span id="free-count" class="hint"></span></summary>
+            <p class="hint">她每次问云端模型都会记一笔：成没成、为什么没成、花了多久。刚失败过、短时间内肯定还会失败的（今天的免费次数用完了、刚被限流、Key 不对、她的话太长它收不下……）她会先跳过、直接换下一个，不在那里白等。“体检一下”会把你填过 Key 的每家服务里免费的模型各问一句很短的话（每个只用一次免费次数）。</p>
+            <div id="free-list" class="free-list"></div>
+          </details>
+        </div>
         <div class="card" id="routing-card">
-          <h3>按任务选模型 <span class="hint">不设置就全部用“模型”页选的模型</span></h3>
-          <p class="hint">和你聊天、简单的事用“模型”页选的<b>日常模型</b>（现在是 <b id="r-main-model"></b>）。她做事卡住了（反复做同一件事、连着出错）或者检查发现做得不对时，这件事剩下的部分自动换成<b>复杂任务</b>的模型（想一分步骤就换，在“花费”页改）。她自己过日子、整理记忆用<b>后台</b>的模型（适合免费的）。<b>备用</b>的最好是免费的云端模型：本机模型把显卡让给 UE、或者这个月的预算用完时就用它。哪个模型连不上或限流，也会自动换下一个能用的。</p>
+          <h3>按任务选模型 <span class="hint">不单独设置的，都用日常模型 <b id="r-main-model"></b></span></h3>
           <div class="route" id="r-strong">
-            <label class="field">
-              <span><b>复杂任务</b> <small class="hint">强一些的模型，例如 DeepSeek 的 deepseek-v4-pro</small></span>
+            <label class="route-head">
+              <b>复杂任务</b>
               <select id="r-strong-provider"></select>
             </label>
             <div id="r-strong-detail" hidden>
@@ -408,8 +417,8 @@
             <small id="r-strong-status" class="hint"></small>
           </div>
           <div class="route" id="r-background">
-            <label class="field">
-              <span><b>后台的事</b> <small class="hint">免费的就够，例如智谱的 GLM Flash</small></span>
+            <label class="route-head">
+              <b>后台的事</b>
               <select id="r-background-provider"></select>
             </label>
             <div id="r-background-detail" hidden>
@@ -430,8 +439,8 @@
             <small id="r-background-status" class="hint"></small>
           </div>
           <div class="route" id="r-spare">
-            <label class="field">
-              <span><b>备用</b> <small class="hint">免费的云端模型，例如智谱的 glm-4.7-flash；本机模型让出显卡、预算用完时用它</small></span>
+            <label class="route-head">
+              <b>备用</b>
               <select id="r-spare-provider"></select>
             </label>
             <div id="r-spare-detail" hidden>
@@ -452,8 +461,8 @@
             <small id="r-spare-status" class="hint"></small>
           </div>
           <div class="route" id="r-vision">
-            <label class="field">
-              <span><b>看图</b> <small class="hint">你发来图片、她要看截图时用。日常模型不会看图（例如 DeepSeek）就选一个会看图的，例如智谱 GLM 或通义千问里带 v / vl 的模型；不设就试日常模型</small></span>
+            <label class="route-head">
+              <b>看图</b>
               <select id="r-vision-provider"></select>
             </label>
             <div id="r-vision-detail" hidden>
@@ -473,8 +482,8 @@
             </div>
             <small id="r-vision-status" class="hint"></small>
           </div>
-          <label class="field">
-            <span><b>检查员</b> <small class="hint">用过工具的任务做完后，谁来核对</small></span>
+          <label class="route-head route-verifier">
+            <b>检查员</b>
             <select id="r-verifier">
               <option value="strong">用复杂任务的模型（更可靠，每次多花一点）</option>
               <option value="main">和干活的同一个模型</option>
@@ -485,20 +494,13 @@
             <button type="button" id="r-test" class="ghost small">测试这几个模型</button>
             <span id="r-result" class="test-result"></span>
           </div>
-        </div>
-        <div class="card" id="free-card">
-          <h3>免费额度体检 <span class="hint">每个接口最近用得怎么样、为什么失败</span></h3>
-          <p class="hint">她每次问云端模型都会记一笔：成没成、为什么没成、花了多久。刚失败过、短时间内肯定还会失败的（今天的免费次数用完了、刚被限流、Key 不对、她的话太长它收不下……）她会先跳过、直接换下一个，不在那里白等。“体检一下”会把你填过 Key 的每家服务里免费的模型各问一句很短的话（每个只用一次免费次数）。</p>
-          <p id="free-headline" class="free-headline"></p>
-          <div id="free-list" class="free-list"></div>
-          <p id="free-arrange" class="hint"></p>
-          <div class="test-row">
-            <button type="button" id="free-run" class="ghost small">体检一下</button>
-            <button type="button" id="free-apply" class="primary small" hidden>按结果排好后台和备用</button>
-            <span id="free-result" class="test-result"></span>
-          </div>
+          <details class="fold route-help">
+            <summary>这几个分别什么时候用</summary>
+            <p class="hint">和你聊天、简单的事用“选模型”页选的<b>日常模型</b>。她做事卡住了（反复做同一件事、连着出错）或者检查发现做得不对时，这件事剩下的部分自动换成<b>复杂任务</b>的模型（强一些的，例如 DeepSeek 的 deepseek-v4-pro；想一分步骤就换，在“花费”页改）。她自己过日子、整理记忆用<b>后台</b>的模型（免费的就够，例如智谱的 GLM Flash）。<b>备用</b>的最好是免费的云端模型：本机模型把显卡让给 UE、或者这个月的预算用完时就用它。<b>看图</b>：你发来图片、她要看截图时用，日常模型不会看图（例如 DeepSeek）就选一个会看图的，例如智谱 GLM 或通义千问里带 v / vl 的模型。<b>检查员</b>：用过工具的任务做完后，谁来核对。哪个模型连不上或限流，也会自动换下一个能用的。</p>
+          </details>
         </div>
         </div>
+
         <div class="set-pane" data-pane="brain">
         <div class="card" id="brain-card">
           <h3>本机大脑 <span class="hint">远黛自己运行本机模型，不用另开 LocModel / LM Studio，什么参数都不用调</span></h3>

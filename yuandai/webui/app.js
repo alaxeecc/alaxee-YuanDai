@@ -40,6 +40,10 @@ window.addEventListener("unhandledrejection", (e) => {
   reportProblem("脚本（没接住的出错）", r.message || String(r), r.stack);
 });
 
+// 她回答时改的设置：已经存好，这一轮说完就换上（服务端 apply_settings 返回 applied=false）
+const AFTER_TURN = "她正在回答，说完这句就换上";
+const laterNote = (r) => (r && r.applied === false ? `（${AFTER_TURN}）` : "");
+
 let toastTimer;
 function toast(text, isErr = false) {
   if (isErr) reportProblem("提示框", text, new Error().stack);
@@ -207,22 +211,30 @@ function hostOf(url) { try { return new URL(url).host; } catch (_) { return url;
 function renderProviders() {
   const boxes = { cloud: $("#providers-cloud"), local: $("#providers-local"), custom: $("#providers-custom") };
   Object.values(boxes).forEach((b) => { b.innerHTML = ""; });
-  for (const p of state.providers) {
+  // 填过 Key 的排前面（常用的一眼就看到）；其余保持原来的顺序
+  const ready = (p) => (p.group === "local" ? p.id in runningLocal : !!p.key_saved);
+  const list = state.providers.map((p, i) => [p, i]).sort((a, b) => (ready(b[0]) - ready(a[0])) || (a[1] - b[1])).map((x) => x[0]);
+  for (const p of list) {
     const b = el("button", "provider" + (p.id === selectedProvider ? " active" : "") + (p.id === "custom" ? " add" : ""));
     b.type = "button";
     b.dataset.id = p.id;
-    b.append(el("b", "", p.id === "custom" ? "＋ 添加自定义接口" : p.name));
-    let sub, cls = "";
+    let sub;
     if (p.id === "custom") sub = "任何 OpenAI 兼容地址";
-    else if (p.group === "local") {
-      sub = p.id in runningLocal ? `正在运行 · ${runningLocal[p.id]} 个模型` : "不需要 Key";
-      if (p.id in runningLocal) cls = "saved";
-    } else if (p.user) sub = hostOf(p.base_url) + (p.key_saved ? " · 已保存 Key" : "");
-    else { sub = p.key_saved ? `已保存 Key ${p.key_masked}` : "需要 Key"; if (p.key_saved) cls = "saved"; }
-    b.append(el("small", cls, sub));
+    else if (p.group === "local") sub = p.id in runningLocal ? `正在运行 · ${runningLocal[p.id]} 个模型` : "不需要 Key";
+    else if (p.user) sub = hostOf(p.base_url) + (p.key_saved ? " · 已保存 Key" : "");
+    else sub = p.key_saved ? `已保存 Key ${p.key_masked}` : "需要 Key";
+    if (ready(p)) b.append(el("span", "dot"));
+    b.append(el("b", "", p.id === "custom" ? "＋ 添加自定义接口" : p.name.replace("（本机）", "")));
+    if (p.id in runningLocal) b.append(el("small", "saved", `${runningLocal[p.id]} 个模型`));
+    b.title = sub;
     b.addEventListener("click", () => selectProvider(p.id, true));
     boxes[p.group].append(b);
   }
+  const locals = state.providers.filter((p) => p.group === "local");
+  const running = locals.filter((p) => p.id in runningLocal).length;
+  $("#local-count").textContent = running ? `${running} 个正在运行` : `${locals.length} 个，用得上时再打开`;
+  const sel = providerById(selectedProvider);
+  if ((sel && sel.group === "local") || running) $("#local-fold").open = true;
 }
 
 $("#scan-local").addEventListener("click", async () => {
@@ -446,7 +458,6 @@ async function loadSwitchModels(refresh) {
 
 function openSwitcher() {
   if (!state.configured) { showView("settings"); return; }
-  if (running) { toast("远黛正在回答，等她说完再换模型", true); return; }
   $("#switch-panel").hidden = false;
   $("#switch-search").value = "";
   renderSwitchPanel();
@@ -464,7 +475,7 @@ async function switchTo(target) {
     state = r.state;
     if (changingService) switchModels = null;
     updateSidebar(); updateSwitcher(); fillSettings();
-    toast(`已切换到 ${target.model}`);
+    toast(r.applied === false ? `换成 ${target.model}：${AFTER_TURN}` : `已切换到 ${target.model}`);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -525,7 +536,7 @@ async function saveSettings(stay = false) {
     fillSettings();
     $("#welcome").hidden = true;
     (r.warnings || []).forEach((w) => toast(w, true));
-    if (!(r.warnings || []).length) toast(stay ? "已保存" : "已保存，可以开始对话了");
+    if (!(r.warnings || []).length) toast((stay ? "已保存" : "已保存，可以开始对话了") + laterNote(r));
     if (!stay) showView("chat");
   } catch (e) {
     toast(e.message, true);
@@ -2197,7 +2208,6 @@ async function showSkillReport(name, id, out) {
     out.append(det);
   }
 }
-$("#goto-ext").addEventListener("click", () => showView("settings", "ext"));
 $("#open-skills").addEventListener("click", async () => {
   try {
     const r = await api("/api/skills-folder", {});
@@ -3793,7 +3803,7 @@ function updateRouteForm(role, clearModel) {
   if (clearModel) $(`#r-${role}-model`).value = "";
   if (!p) return;
   const needKey = p.needs_key || (p.user && !p.key_saved);
-  $(`#r-${role}-key-field`).hidden = p.group === "local";
+  $(`#r-${role}-key-field`).hidden = p.group === "local" || !!p.key_saved;   // Key 已经填过就不再摆一个框出来
   $(`#r-${role}-key`).value = "";
   $(`#r-${role}-key`).placeholder = p.key_saved ? "已保存，不改就留空" : (needKey ? "粘贴 Key" : "没有就留空");
   $(`#r-${role}-key-hint`).textContent = p.key_saved ? `已保存 ${p.key_masked}（和“选择模型服务”里的是同一个 Key）` : "";
@@ -3808,8 +3818,15 @@ function renderRouting() {
     const sel = $(`#r-${role}-provider`);
     sel.innerHTML = "";
     const off = document.createElement("option"); off.value = ""; off.textContent = "不单独设置（用日常模型）"; sel.append(off);
-    for (const p of state.providers.filter((x) => x.id !== "custom")) {
-      const o = document.createElement("option"); o.value = p.id; o.textContent = p.name; sel.append(o);
+    // 分组：填过 Key 的（选了就能用）放最前面，其次还要填 Key 的，本机程序放最后
+    const groups = [["能直接用（Key 已填）", (x) => x.group !== "local" && (x.key_saved || !x.needs_key)],
+      ["还要填 Key", (x) => x.group !== "local" && !(x.key_saved || !x.needs_key)], ["本机模型程序", (x) => x.group === "local"]];
+    for (const [label, test] of groups) {
+      const ps = state.providers.filter((x) => x.id !== "custom" && test(x));
+      if (!ps.length) continue;
+      const og = document.createElement("optgroup"); og.label = label;
+      for (const p of ps) { const o = document.createElement("option"); o.value = p.id; o.textContent = p.name; og.append(o); }
+      sel.append(og);
     }
     sel.value = r.provider || "";
     if (sel.value !== (r.provider || "")) sel.value = "";
@@ -3845,6 +3862,8 @@ function renderFree() {
   const f = freeInfo;
   if (!f) return;
   $("#free-headline").textContent = f.headline || "";
+  const n = (f.models || []).length, bad = (f.models || []).filter((m) => ["老失败", "用不了", "暂时用不了"].includes(m.verdict)).length;
+  $("#free-count").textContent = n ? `${n} 个${bad ? `，${bad} 个现在用不了` : ""}` : "还没有记录";
   const list = $("#free-list");
   list.innerHTML = "";
   for (const m of f.models || []) {
@@ -3899,7 +3918,7 @@ $("#free-apply").addEventListener("click", async () => {
     const r = await api("/api/free_check/apply", {});
     routingInfo = r.routing; renderRouting();
     freeInfo = r.health; renderFree();
-    res.textContent = "排好了：" + r.why; res.className = "test-result ok";
+    res.textContent = "排好了：" + r.why + laterNote(r); res.className = "test-result ok";
   } catch (e) { res.textContent = e.message; res.className = "test-result neg"; }
 });
 function routingBody() {
@@ -3913,8 +3932,10 @@ async function saveRouting() {
   const r = await api("/api/routing", routingBody());
   await loadState();
   routingInfo = r.routing; renderRouting();
+  routingLater = laterNote(r);
   return r.routing;
 }
+let routingLater = "";
 for (const role of ROUTE_ROLES) {
   $(`#r-${role}-provider`).addEventListener("change", () => updateRouteForm(role, true));
   $(`#r-${role}-fetch`).addEventListener("click", async () => {
@@ -3945,7 +3966,7 @@ $("#r-save").addEventListener("click", async () => {
     const info = await saveRouting();
     const bad = ROUTE_ROLES.map((k) => info.roles[k]).filter((r) => r.provider && !r.enabled);
     if (bad.length) setRouteResult("已保存。还差一步：" + bad.map((r) => `${r.name}${r.problem}`).join("；"), "warn");
-    else setRouteResult("已保存。", "ok");
+    else setRouteResult("已保存。" + routingLater, "ok");
   } catch (e) { setRouteResult(e.message, "neg"); }
 });
 $("#r-test").addEventListener("click", async () => {
@@ -4057,7 +4078,7 @@ $("#cost-save").addEventListener("click", async () => {
     const r = await api("/api/usage/settings", {
       monthly_budget: Number($("#cost-budget").value || 0), local_yield: $("#cost-yield").checked,
       escalate: $("#cost-escalate").value, stepback_every: Number($("#cost-stepback").value), prices });
-    costInfo = r.usage; renderCost(); setCostResult("已保存。", "ok");
+    costInfo = r.usage; renderCost(); setCostResult("已保存。" + laterNote(r), "ok");
   } catch (e) { setCostResult(e.message, "neg"); }
 });
 
