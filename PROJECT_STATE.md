@@ -2372,3 +2372,10 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
 - 看图：没有单设的看图模型时本来就用日常模型，不受影响。后台的事：用日常模型 + 免费模型池（#201）。
 - 逐个核对了网页能写的其他设置（verify、thinking、hello、world、memory、meaning、network、voice…）：都有界面。
 - `routing.py` 里换模型、检查员的代码还在，但没有 routing 设置就不会走到；以后重构时可以整块删掉。
+
+## 2026-12-02 · 合并后自动出安装包（不用他点 Run workflow）
+
+`yuandai-releases` 的定时（每小时 7、37 分）从加上起一次都没触发（运行记录全是手动），GitHub 社区有同样的报告。
+改成本仓库推过去：`.github/workflows/trigger-release.yml` 在 push 到 main、改了程序文件时调用 `gh workflow run build.yml -R alaxeecc/yuandai-releases`，
+令牌是他建的 secret `RELEASES_TOKEN`（只授权 yuandai-releases、Actions 读写）。公开仓库的 `build.yml` 不用改；手动点和定时照旧可用。
+成功标准：合并后几分钟内 yuandai-releases 出现新 Release，他那边闲着时自动装上。
