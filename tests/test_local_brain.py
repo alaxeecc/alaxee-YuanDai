@@ -2195,7 +2195,10 @@ def test_snapshot_for_the_cloud_has_placement_memory_and_models_but_no_paths(env
     b.gpu_mem_fn = lambda: json.dumps(raw)
     b.ram_free_fn = lambda: 2.8
     b.gpu_check()
+    b._state["baseline"] = {"name": "qwen3-4b-heretic-f16.gguf", "write": 34.4,
+                            "engine": "C:\\AData\\Projects\\alaxee-YuanDai\\data\\brain\\engine\\b12843\\llama-server.exe"}
     data, key = b.snapshot()
+    assert data["baseline"]["engine"] == "llama-server.exe" and "AData" not in json.dumps(data)   # 12-02 第一份记录漏了这个
     assert data["enabled"] is True and data["status"] == lb.READY
     assert data["model"]["path"] == "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"
     assert data["hardware"]["gpu"] == "RX 9060 XT" and data["placement"]
