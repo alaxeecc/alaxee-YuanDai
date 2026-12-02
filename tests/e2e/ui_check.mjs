@@ -303,12 +303,9 @@ async function run(viewport, label, full) {
         "重新打开后设置没保留");
     });
 
-    await step("设置页有去“Skills / MCP”的入口", async () => {
-      await nav("settings", "model");
+    await step("设置页有“Skills / MCP”", async () => {
       expect((await text('.set-tab[data-tab="ext"]')).includes("Skills / MCP"), "设置里没有“Skills / MCP”");
-      await page.click("#goto-ext");
-      await sleep(300);
-      expect(await visible('.set-pane[data-pane="ext"]'), "点“去添加”没有打开 Skills / MCP 页");
+      await nav("settings", "ext");
       await waitFor(async () => (await page.$$("#catalog-list .cat-item")).length >= 6, 5000, "“给她加本事”没有列出推荐");
       const cat = await text("#catalog-list");
       expect(cat.includes("Word 文档") && cat.includes("自己用浏览器") && cat.includes("试试对她说"), "推荐列表内容不对：" + cat.slice(0, 200));
@@ -681,6 +678,9 @@ async function run(viewport, label, full) {
     });
 
     await step("设置：查找本机正在运行的模型程序", async () => {
+      // 本机程序收在折叠里（设置页别太长）。新版 Chrome 收起的内容还有尺寸，不能靠“看得见”判断，直接看 open
+      if (!(await page.$eval("#local-fold", (e) => e.open))) await page.click("#local-fold > summary");
+      await sleep(200);
       await page.click("#scan-local");
       await waitFor(async () => /找到|没有找到/.test(await text("#scan-result")), 10000, "查找没有结果：" + (await text("#scan-result")));
       expect((await page.$$("#providers-local .provider")).length >= 10, "本机程序列表太少");

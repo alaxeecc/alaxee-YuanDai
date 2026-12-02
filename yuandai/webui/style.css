@@ -336,14 +336,19 @@ input:focus, .card textarea:focus, .card select:focus { border-color: var(--velv
 .welcome span { color: var(--muted); font-size: 14px; }
 
 .provider-group-title { font-size: 13px; color: var(--muted); margin: 4px 0 8px; }
-.providers { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; margin-bottom: 12px; }
+/* 服务做成一行一个的小签：一眼看完，不用往下翻一大片卡片；绿点 = 填过 Key / 正在运行，细节放在鼠标悬停的说明里 */
+.providers { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .provider {
-  border: 1px solid var(--line); background: var(--field); border-radius: 14px; padding: 10px 12px; text-align: left;
-  display: flex; flex-direction: column; gap: 2px; min-height: 58px; white-space: normal;
+  border: 1px solid var(--line); background: var(--field); border-radius: 999px; padding: 6px 12px; text-align: left;
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
 }
+.provider .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+.local-fold, .free-fold, .route-help { margin-top: 10px; }
+.card .fold > summary { font-size: 14px; font-weight: 500; }
+.card .fold[open] > summary { margin-bottom: 10px; }
 .provider:hover { border-color: var(--velvet); }
 .provider.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent) inset; }
-.provider b { font-size: 14px; font-weight: 600; }
+.provider b { font-size: 14px; font-weight: 500; }
 .provider small { color: var(--muted); font-size: 12px; }
 .provider small.saved { color: var(--ok); }
 
@@ -366,7 +371,6 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .field-line > span { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .field-line small { color: var(--muted); font-size: 13px; }
 .field-line input[type=number]:not([type=checkbox]):not([type=range]) { width: 96px; flex: none; text-align: center; }  /* 要比通用 input 规则更具体，否则被撑成 100% 宽 */
-.save-bar { display: flex; justify-content: flex-end; margin-bottom: 16px; }
 
 /* ---------- 记忆 ---------- */
 .memory-form .row { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
@@ -391,7 +395,6 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .badge.neg { border-color: var(--danger); color: var(--danger); }
 .badge.ok { border-color: var(--accent); color: var(--accent); }
 .badge.warn { border-color: var(--warn); color: var(--warn); }
-.goto-ext { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
 .ext-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
 .card textarea.mono { width: 100%; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 13px; resize: vertical; margin-top: 10px; }
 .tool-names { color: var(--muted); font-size: 12px; margin-top: 4px; word-break: break-word; }
@@ -476,7 +479,18 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .voice-local .hint { flex: 1 1 260px; }
 .voice-install .neg { color: var(--danger); font-weight: 600; }
 
-.route { border-top: 1px dashed var(--line); padding-top: 10px; margin-top: 10px; }
+.route { border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 8px; }
+/* 每个分工一行：左边名字，右边选服务；选了服务才多出模型框 */
+.route-head { display: grid; grid-template-columns: 6.5em 1fr; align-items: center; gap: 10px; }
+.route-head > b { font-size: 14px; font-weight: 600; }
+.route [id$="-detail"] { margin: 8px 0 0 calc(6.5em + 10px); }
+.route [id$="-detail"] .field { margin-bottom: 8px; }
+.route small[id$="-status"]:not(:empty) { display: block; margin: 4px 0 0 calc(6.5em + 10px); }
+.route-verifier { border-top: 1px dashed var(--line); padding-top: 8px; margin: 8px 0 14px; }
+@media (max-width: 560px) {
+  .route-head { grid-template-columns: 1fr; gap: 4px; }
+  .route [id$="-detail"], .route small[id$="-status"]:not(:empty) { margin-left: 0; }
+}
 .route select[id$="-list"] { margin-top: 6px; }
 .hint.neg { color: var(--danger); }
 .model-note { color: var(--muted, #7a7a7a); }
@@ -1239,7 +1253,6 @@ body:not(.mode-her) .messages, body:not([data-view=chat]) .messages {
 /* 选项卡片一排高度不一时，字整体居中，不要标题贴顶、说明掉到底 */
 .theme-opt { align-content: center; row-gap: 2px; }
 /* 手机上模型服务两列排，不然要往下划很久 */
-@media (max-width: 560px) { .providers { grid-template-columns: 1fr 1fr; } }
 /* 没做成的卡片：底部一排按钮 */
 .answer.err .err-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .answer.err .err-acts .err-go, .answer.err .err-acts .resume-btn { margin: 0; }
