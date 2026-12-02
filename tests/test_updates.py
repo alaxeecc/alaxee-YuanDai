@@ -248,3 +248,44 @@ def test_task_record_carries_the_version(tmp_path, monkeypatch):
     r = agent.chat("在吗")
     started = next(e for e in agent.tasks.events(r.task_id) if e["type"] == "task.started")
     assert started["data"]["version"] == "1c99e1c"
+
+
+def test_installed_app_updates_itself_when_she_is_quiet():
+    """2026-12-02 他问“为什么正常软件更新一次就行”：装好的远黛有新版时，他十分钟没说话、她也没在忙，就自己装上重开。"""
+    import time as _time
+    from types import SimpleNamespace
+
+    from yuandai.server import AppState
+
+    applied, restarted = [], []
+
+    class FakeUp:
+        last = {"mode": "release", "behind": 1, "target": "v2026.1202.1800"}
+
+        def apply(self):
+            applied.append(1)
+            return {"restart": True}
+
+    def state(**kw):
+        st = SimpleNamespace(updates=FakeUp(), restart_fn=lambda: restarted.append(1), can_restart=lambda: True,
+                             busy=False, repairing=False, updating=False, idle_for=lambda: 900.0,
+                             voice_active=lambda: False, _update_tried_at=0.0, AUTO_UPDATE_IDLE=600.0)
+        st.__dict__.update(kw)
+        return st
+
+    assert AppState.auto_update_ready(state()) is True
+    assert AppState.auto_update_ready(state(idle_for=lambda: 120.0)) is False        # 他刚说过话
+    assert AppState.auto_update_ready(state(busy=True)) is False                     # 她在回答
+    assert AppState.auto_update_ready(state(voice_active=lambda: True)) is False     # 在通话
+    assert AppState.auto_update_ready(state(can_restart=lambda: False)) is False     # 不是双击打开的：重开不了
+    git = state()
+    git.updates.last = {"mode": "git", "behind": 3}
+    assert AppState.auto_update_ready(git) is False                                  # 开发用的 git 版还是他点
+    FakeUp.last = {"mode": "release", "behind": 1}
+
+    st = state()
+    AppState.auto_update(st, wait=True)
+    assert applied == [1] and restarted == [1] and st.updating is False
+    assert AppState.auto_update_ready(st) is False                                   # 一小时内不再试
+    st._update_tried_at = _time.time() - 3700
+    assert AppState.auto_update_ready(st) is True
