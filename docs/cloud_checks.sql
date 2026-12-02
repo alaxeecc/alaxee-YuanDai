@@ -53,3 +53,12 @@ select t.task_id day, e.data->>'message' what, (t.meta->'counts'->>(e.data->>'si
 from pi.task_events e join pi.tasks t using (owner, task_id)
 where t.meta->>'source' = 'program' and e.type = 'program.error' and e.data->>'kind' = 'wake'
 order by e.ts desc limit 30;
+
+-- 本机大脑现在怎么样（2026-12-02 起，machine.brain：放在哪、多快、谁占着显存内存、找到的模型、朗读占不占显卡）。
+-- 他要把语音腾出来试本机模型能不能日常用：挑模型、调设置照这个看，不用他截设置页。
+select e.ts, e.data->>'version' v, e.data->>'status' status, e.data->'model'->>'path' model, e.data->>'profile' profile,
+       e.data->'placement' placement, e.data->'speed' speed, e.data->'chat_turns' chat, e.data->'gpu' gpu,
+       e.data->>'ram_free' ram_free, e.data->'voice' voice, e.data->'checkup' checkup
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where t.meta->>'source' = 'program' and e.type = 'machine.brain'
+order by e.ts desc limit 10;

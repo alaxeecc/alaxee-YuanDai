@@ -2183,3 +2183,27 @@ def test_brain_leaves_vram_for_her_voice_and_restarts_when_that_changes(env):
     assert len(popen.calls) == n + 2 and "--fit-target" not in popen.calls[-1]
     b.voice_reserve = lambda: 1 / 0                       # 出错当 0
     assert b.voice_mib() == 0
+
+
+# ---------------------------------------------------------------- 2026-12-02：本机大脑的情况发云端（开发者自己看，不用他截设置页）
+def test_snapshot_for_the_cloud_has_placement_memory_and_models_but_no_paths(env):
+    b, h, _ = make(env, popen=LogPopen())
+    b.tick()
+    G = 1024 ** 3
+    raw = json.loads(gpu_json(9.9, [("chrome", 1.0)]))
+    raw["mem"] = [{"pid": 7, "name": "msedge", "mem": int(3.2 * G)}, {"pid": 8, "name": "UnrealEditor", "mem": 9 * G}]
+    b.gpu_mem_fn = lambda: json.dumps(raw)
+    b.ram_free_fn = lambda: 2.8
+    b.gpu_check()
+    data, key = b.snapshot()
+    assert data["enabled"] is True and data["status"] == lb.READY
+    assert data["model"]["path"] == "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"
+    assert data["hardware"]["gpu"] == "RX 9060 XT" and data["placement"]
+    assert {"name": "UE 编辑器", "gb": 9.0} in data["gpu"]["ram_top"]
+    assert data["models"] and data["models"][0]["name"]
+    blob = json.dumps(data, ensure_ascii=False)
+    assert str(env["tmp"]) not in blob                                    # 只有文件名，没有他电脑上的路径
+    again, key2 = b.snapshot()
+    assert key2 == key                                                    # 没变：摘要一样（云端不重复记）
+    b.ram_free_fn = lambda: 12.0
+    assert b.snapshot()[1] != key                                         # 内存空出来了：算变了

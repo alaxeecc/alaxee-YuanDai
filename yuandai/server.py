@@ -1479,8 +1479,33 @@ class AppState:
                 if self.brain is not None:
                     self.brain.tick()
                 self.report_engines()
+                self.report_machine()
             except Exception:  # noqa: BLE001
                 diag.report_exc('本机模型/朗读')
+
+    MACHINE_EVERY = 600.0      # 多久整理一次“本机大脑现在怎么样”（变了才真的发，见 diagnostics.snapshot）
+
+    def report_machine(self, force: bool = False) -> bool:
+        """本机大脑 + 朗读占不占显存的情况发到云端（machine.brain）：开发者照着数据挑模型、调设置，
+        不用他截设置页（2026-12-02 他要把语音腾出来、试试本机模型能不能日常用）。返回这次发没发。"""
+        now = time.time()
+        if not force and now - self.__dict__.get("_machine_at", 0.0) < self.MACHINE_EVERY:
+            return False
+        self._machine_at = now
+        b = self.brain
+        if b is None:
+            return False
+        data, key = b.snapshot()
+        t = self.tts
+        try:
+            s = vc.VoiceSettings.from_local(cfg.read_local_settings(self.local_path))
+            tts_choice = s.tts
+        except Exception:  # noqa: BLE001
+            tts_choice = ""
+        data["voice"] = {"tts": tts_choice, "local_want": self.tts_want(), "reserve_mib": self.tts_reserve(),
+                         "remote": bool(t is not None and t.remote_on()),
+                         "local_running": bool(t is not None and t.alive() and t.running)}
+        return diag.snapshot("brain", data, key + json.dumps(data["voice"], sort_keys=True))
 
     def report_engines(self) -> None:
         """本机朗读 / 本机大脑开不起来：原因（连同引擎自己写的最后几行）记进程序出错记录，开发者在云端看得到。
