@@ -768,6 +768,20 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .m-more summary:hover { color: var(--accent); }
 .m-more-body { margin-top: 8px; padding: 8px 12px; border-left: 2px solid var(--accent-soft); display: flex; flex-direction: column; gap: 4px; }
 .m-parts { margin: 0; padding-left: 18px; }
+/* 记忆页 12-06：一行只有内容 + 要紧标记；点开这一行看依据、来历、否定 */
+.mem-rows > .memory .m-body { cursor: pointer; min-width: 0; }
+.mem-rows > .memory .m-content { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.mem-rows > .memory.open .m-content { display: block; }
+.m-more-body .m-acts { opacity: 1; margin-top: 6px; }
+.m-origin { color: var(--faint); font-size: 12px; }
+.mem-overview { display: grid; grid-template-columns: 1fr minmax(200px, 280px); gap: 10px 16px; align-items: center; }
+.mem-overview .mem-kinds { grid-column: 1; grid-row: 1; border: 0; padding: 0; }
+.mem-overview .mem-search { grid-column: 2; grid-row: 1; }
+.mem-overview .mem-note { grid-column: 1 / -1; grid-row: 2; margin: 0; }
+.mem-add { display: flex; gap: 8px; align-items: center; padding: 12px 14px; }
+.mem-add input { flex: 1; }
+.mem-add select { width: auto; flex: none; }
+.memory-auto .switch-line { margin: 4px 0 10px; }
 .mem-more { display: block; width: calc(100% - 16px); margin: 4px 8px 6px; height: 34px; border-radius: 10px; color: var(--accent); font-size: 13px; }
 .mem-more:hover { background: var(--accent-soft); }
 .memory.negated { opacity: 1; }
@@ -785,25 +799,36 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .memory-form .row select { width: auto; flex: none; }
 .memory-auto .row { margin-top: 6px; }
 
-/* 任务页 */
-.task-overview { display: flex; align-items: center; gap: 12px; padding: 18px 22px; }
-.task-counts { display: flex; gap: 28px; flex: 1; }
-.task-count { display: flex; align-items: baseline; gap: 8px; color: var(--muted); }
-.task-count b { font-family: var(--font-latin); font-size: 28px; font-weight: 500; color: var(--ink); line-height: 1; font-variant-numeric: tabular-nums; }
-.task-count.warn b { color: var(--warn); }
-.task-count.neg b { color: var(--accent); }
-.task-groups { display: flex; flex-direction: column; }
+/* 任务页（12-06 重排）：正在做 / 等你决定 / 赚钱 / 做过的事（收起来） */
+.page-head-row { display: flex; align-items: center; gap: 12px; }
+.page-head-row h2 { margin: 0; flex: 1; }
+#task-now { display: flex; flex-direction: column; }
+.task-idle { padding: 18px 22px; text-align: left; }
 .task-group.attention { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
-.task-group .memory .ghost.small { align-self: center; }
+.task-group.running { border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); }
 .task-acts { display: flex; gap: 6px; align-self: center; flex-shrink: 0; }
 .mem-group-head > button { margin-left: 8px; align-self: center; }
+.memory.task { align-items: center; }
+.task-goal { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.memory.task .m-meta .task-events { margin: 0; font-size: inherit; }
+.memory.task .m-meta .task-events summary { list-style: none; color: var(--faint); cursor: pointer; }
+.memory.task .m-meta .task-events summary::-webkit-details-marker { display: none; }
+.memory.task .m-meta .task-events summary::after { content: " ›"; display: inline-block; transition: transform var(--ui); }
+.memory.task .m-meta .task-events[open] summary::after { transform: rotate(90deg); }
+.memory.task .m-meta .task-events summary:hover { color: var(--accent); }
+.task-event-box:empty { display: none; }
+.task-event-box { font-size: 12px; margin-top: 6px; }
+.task-history .task-days { display: flex; flex-direction: column; }
+.task-history .memory { border: 0; background: transparent; box-shadow: none; padding: 9px 4px; }
+.task-history .memory + .memory { border-top: 1px solid var(--line); border-radius: 0; }
+.task-day { font-size: 12px; color: var(--muted); padding: 14px 4px 4px; font-weight: 600; letter-spacing: .5px; }
+.task-day:first-child { padding-top: 0; }
 .ghost.go { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); font-weight: 600; }
 .ghost.go:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
-.task-group.done .m-content { color: var(--ink); }
 .more-row { display: flex; justify-content: center; }
 
 /* 赚钱面板 */
-.money-board { display: flex; flex-direction: column; gap: 12px; padding: 18px 22px; margin-top: 16px; }
+.money-board { display: flex; flex-direction: column; gap: 12px; padding: 18px 22px; }
 .money-head { display: flex; align-items: baseline; gap: 10px; }
 .money-head b { font-size: 16px; }
 .money-head small { color: var(--muted); flex: 1; }
@@ -812,13 +837,20 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .money-sum b { font-family: var(--font-latin); font-size: 22px; font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
 .money-sum.ok b { color: var(--accent); }
 .money-sum.neg b { color: var(--danger); }
-.money-rows { display: flex; flex-direction: column; gap: 8px; }
-.money-row .m-body { display: flex; flex-direction: column; gap: 3px; }
+.money-rows { display: flex; flex-direction: column; }
+.money-row { padding: 10px 2px; display: flex; flex-direction: column; gap: 3px; }
+.money-row + .money-row { border-top: 1px solid var(--line); }
+.money-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.money-title b { font-size: 14px; font-weight: 600; }
+.money-meta { margin-left: auto; display: flex; gap: 10px; color: var(--faint); font-size: 12px; }
+.money-doing { color: var(--muted); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .money-row small { color: var(--muted); }
-.money-row .money-wait { color: var(--warn); }
+.money-row .money-wait { color: var(--warn); font-size: 13px; }
 .money-row .money-in { color: var(--accent); }
-.money-row .money-warn { color: var(--warn); }
-.money-row .m-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
+.money-warn { color: var(--warn); }
+.money-ended { margin-top: 6px; font-size: 13px; }
+.money-ended summary { cursor: pointer; color: var(--muted); padding: 6px 2px; }
+.money-ended .money-row { opacity: .7; }
 
 
 /* 给她加本事 */
@@ -872,7 +904,7 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
   .mem-kinds { justify-content: flex-start; }
   .mem-group-head .hint { display: none; }
   .mem-group-head > button { margin-left: auto; }
-  .task-counts { gap: 16px; }
+  .mem-overview .mem-search, .mem-overview .mem-kinds, .mem-overview .mem-note { grid-column: 1; grid-row: auto; }
   .app { flex-direction: column; }
   .sidebar { width: 100%; flex-direction: row; align-items: center; padding: 8px 10px; gap: 8px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; flex-shrink: 0; }
   .brand { padding: 0; }
@@ -1273,6 +1305,15 @@ img { -webkit-user-drag: none; }
 
 /* 她自己学会的（evolve.study） */
 .evolve-sub { margin: 18px 0 4px; font-size: 14px; font-weight: 600; }
+/* 她的进步 12-06 */
+.evolve-big { display: flex; align-items: baseline; gap: 12px; margin: 4px 0 6px; }
+.evolve-big b { font-family: var(--font-latin); font-size: 34px; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; }
+.evolve-big span { color: var(--ink); }
+#repair-card h3 .count, .set-pane h3 .count { font-family: var(--font-latin); font-size: 12px; font-weight: 500; color: var(--warn); background: rgba(183, 116, 28, .1); border-radius: 999px; padding: 1px 8px; margin-left: 6px; vertical-align: middle; }
+#repair-card .memory, #evolve-learned-box .memory, #evolve-cases .memory { align-items: center; }
+.fold-lite { margin-top: 10px; font-size: 13px; }
+.fold-lite > summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+.fold-lite[open] > summary { margin-bottom: 6px; }
 #evolve-progress { margin: 4px 0 8px; }
 
 /* 发图片（vision.py）：图片按钮、要发的图、消息里的图、拖进来时的提示 */

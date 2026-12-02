@@ -37,6 +37,9 @@ async function shot(name) {
 }
 const visible = (sel) => page.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden"; }).catch(() => false);
 const text = (sel) => page.$eval(sel, (e) => e.textContent.trim()).catch(() => "");
+// 记忆页一次只看一类（关于你 / 她学到的 / 她自己 / 聊过的事）：切到那一类；某条的全部文字（含点开才看到的依据、来历）
+const memTab = (id) => page.$eval(`#mem-kinds .mem-kind[data-tab="${id}"]`, (b) => { b.click(); return true; }).catch(() => false);
+const memCard = (part) => page.$$eval("#memory-list .memory", (xs, p) => (xs.map((e) => e.textContent).find((t) => t.includes(p)) || ""), part);
 function expect(cond, msg) { if (!cond) throw new Error(msg); }
 async function waitFor(fn, ms = 10000, msg = "等待超时") {
   const end = Date.now() + ms;
@@ -198,13 +201,16 @@ async function run(viewport, label, full) {
       await page.type("#memory-content", "我喜欢简洁的回答");
       await page.click('#memory-form button[type="submit"]');
       await waitFor(async () => (await text("#memory-list")).includes("我喜欢简洁的回答"), 5000, "记忆没有出现");
-      expect((await text('#memory-list .mem-group[data-kind="fact"]')).includes("我喜欢简洁的回答"), "手动加的没有放进“关于你”");
-      expect(Number(await text("#mem-total")) >= 1, "概况里的条数不对：" + (await text("#mem-total")));
+      expect((await text('#memory-list .mem-group[data-kind="about"]')).includes("我喜欢简洁的回答"), "手动加的没有放进“关于你”");
+      expect((await text('#mem-kinds .mem-kind.active')).includes("关于你"), "类别不对：" + (await text("#mem-kinds")));
+      expect(!(await visible("#memory-list .memory .m-acts button")), "“否定”应该点开那一条才出现");
+      await page.click("#memory-list .memory .m-content");
       await page.click("#memory-list .memory .m-acts button");
       await waitFor(async () => !(await text("#memory-list")).includes("我喜欢简洁的回答"), 5000, "否定后仍在有效列表");
       expect(await visible("#mem-history"), "否定后没有出现“改过的和你否定的”");
       await page.click("#mem-history summary");
       await waitFor(async () => (await page.$$("#memory-old .memory.denied")).length === 1, 5000, "看不到已否定的记忆");
+      await page.click("#memory-old .memory.denied .m-content");
       await page.click("#memory-old .memory.denied .m-acts button");
       await waitFor(async () => ((await page.$$("#memory-old .memory")).length === 0 || !(await visible("#mem-history")))
         && (await page.$$("#memory-list .memory")).length === 1, 5000, "撤回没有生效");
@@ -223,9 +229,9 @@ async function run(viewport, label, full) {
       expect((await text("#messages")).includes("记住"), "工具步骤没有显示“记住”");
       await nav("memory");
       await waitFor(async () => (await text("#memory-list")).includes("用户对花生过敏"), 5000, "记忆页没有这条");
-      const card = await page.$$eval("#memory-list .memory", (xs) => xs.map((e) => e.innerText).find((t) => t.includes("花生")));
+      const card = await memCard("花生");
       expect(card.includes("聊天时记下") && card.includes("依据"), "记忆没有显示来源/依据：" + card);
-      expect((await text('#memory-list .mem-group[data-kind="fact"]')).includes("花生"), "没有放进“关于你”这一类");
+      expect((await text('#memory-list .mem-group[data-kind="about"]')).includes("花生"), "没有放进“关于你”这一类");
     });
 
     await step("记忆：自动整理聊天（现在整理）", async () => {
@@ -234,15 +240,16 @@ async function run(viewport, label, full) {
       await page.keyboard.press("Enter");
       await waitFor(async () => (await text("#messages")).includes("收到：我家的狗叫旺财"), 15000, "没有回答");
       await nav("memory");
+      await page.$eval("#mem-tools", (e) => { e.open = true; });
       expect(await visible("#memory-auto"), "看不到“从聊天里自动记住”开关");
       expect(await page.$eval("#memory-auto", (e) => e.checked), "自动记住默认应该是开着的");
       await page.click("#memory-organize");
       await waitFor(async () => (await text("#memory-list")).includes("用户家的狗叫旺财"), 15000, "整理后没有记下旺财");
-      const card = await page.$$eval("#memory-list .memory", (xs) => xs.map((e) => e.innerText).find((t) => t.includes("旺财")));
+      const card = await memCard("旺财");
       expect(card.includes("自动整理") && card.includes("你说的"), "自动整理的记忆标注不对：" + card);
       // 她自己说过的（selfhood.py）：单独一类“她自己”，标“她自己说的”，不算“远黛猜的”
-      await waitFor(async () => (await text('#memory-list .mem-group[data-kind="self"]')).includes("远黛说她也很喜欢狗"), 5000, "没有放进“她自己”这一类");
-      const mine = await page.$$eval("#memory-list .memory", (xs) => xs.map((e) => e.innerText).find((t) => t.includes("也很喜欢狗")));
+      await waitFor(async () => (await memTab("self")) && (await text('#memory-list .mem-group[data-kind="self"]')).includes("远黛说她也很喜欢狗"), 5000, "没有放进“她自己”这一类");
+      const mine = await memCard("也很喜欢狗");
       expect(mine.includes("她自己说的") && !mine.includes("远黛猜的"), "她自己说过的标注不对：" + mine);
       const status = await text("#memory-auto-status");
       expect(!status.includes("没成功"), "整理状态显示出错：" + status);
@@ -255,8 +262,8 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await text("#messages")).includes("收到：不是这样的"), 15000, "没有回答");
       await nav("memory");
       await page.click("#memory-organize");
-      await waitFor(async () => (await text("#memory-list")).includes("晚上九点以后"), 15000, "整理后没有学到");
-      const card = await page.$$eval("#memory-list .memory", (xs) => xs.map((e) => e.innerText).find((t) => t.includes("九点以后")));
+      await waitFor(async () => (await memTab("lesson")) && (await text("#memory-list")).includes("晚上九点以后"), 15000, "整理后没有学到");
+      const card = await memCard("九点以后");
       expect(card.includes("她从你的纠正里学的") && card.includes("你纠正她时说的"), "学到的做事方法标注不对：" + card);
       expect((await text('#memory-list .mem-group[data-kind="lesson"]')).includes("九点以后"), "没有放进“学到的”这一类");
       expect(!card.includes("远黛猜的"), "学到的不该标“远黛猜的”：" + card);
@@ -267,9 +274,10 @@ async function run(viewport, label, full) {
       await page.type("#memory-content", "旺财是一只柴犬");
       await page.click('#memory-form button[type="submit"]');
       await waitFor(async () => (await text("#memory-list")).includes("旺财是一只柴犬"), 5000, "没有记下柴犬");
+      await page.$eval("#mem-tools", (e) => { e.open = true; });
       await page.click("#memory-merge");
       await waitFor(async () => (await text("#memory-list")).includes("用户家的狗叫旺财，是一只柴犬"), 15000, "没有合并");
-      const card = await page.$$eval("#memory-list .memory", (xs) => xs.map((e) => e.innerText).find((t) => t.includes("是一只柴犬")));
+      const card = await memCard("是一只柴犬");
       expect(card.includes("合并了 2 条") && card.includes("拆开"), "合并后的那条标注不对：" + card);
       const contents = await page.$$eval("#memory-list .m-content", (xs) => xs.map((e) => e.textContent));
       expect(!contents.includes("旺财是一只柴犬") && !contents.includes("用户家的狗叫旺财"), "合并前的还在有效列表里：" + contents.join(" | "));
@@ -554,17 +562,21 @@ async function run(viewport, label, full) {
 
     await step("任务页：列表、过程记录", async () => {
       await nav("tasks");
-      await waitFor(async () => (await page.$$("#task-list .memory")).length >= 5, 5000, "任务列表没有内容");
-      expect((await text("#task-counts")).includes("做完"), "任务概况不对：" + (await text("#task-counts")));
+      await waitFor(async () => (await page.$$("#task-list .memory")).length >= 2, 5000, "任务列表没有内容");
+      // “做过的事”收起来，只列她真动手做过的（用过工具 / 做过不止一次）；纯聊天的一句话在对话里看
+      expect(!(await page.$eval("#task-history", (e) => e.open)), "“做过的事”默认应该收起来");
+      await page.$eval("#task-history", (e) => { e.open = true; });
+      expect((await text("#task-history-count")).includes("件"), "“做过的事”没有件数：" + (await text("#task-history-count")));
       expect((await text("#task-list")).includes("今天"), "做完的任务没有按日子分组");
+      expect(!(await text("#task-list")).includes("我家的狗叫旺财"), "纯聊天的一句话不该算“做过的事”");
       const cardText = (goal) => page.$$eval("#task-list .memory", (xs, g) => (xs.find((e) => e.innerText.includes(g)) || {}).innerText || "", goal);
       const openEvents = (goal) => page.evaluate((g) => [...document.querySelectorAll("#task-list .memory")].find((e) => e.innerText.includes(g))
         .querySelector(".task-events summary").click(), goal);
       const eventsOf = (goal) => page.$$eval("#task-list .memory", (xs, g) => { const c = xs.find((e) => e.innerText.includes(g)); const l = c && c.querySelector(".event-list"); return l ? l.innerText : ""; }, goal);
       const first = await cardText("修不好");
-      expect(first.includes("已完成") && first.includes("做了 2 次"), "“修不好”任务的状态不对：" + first.slice(0, 200));
+      expect(!first.includes("已完成") && first.includes("做了 2 次"), "“修不好”任务的状态不对（做完的不用再标“已完成”）：" + first.slice(0, 200));
       const second = await cardText("慢任务");
-      expect(second.includes("已完成") && second.includes("做了 2 次"), "慢任务的状态不对：" + second.slice(0, 200));
+      expect(second.includes("做了 2 次"), "慢任务的状态不对：" + second.slice(0, 200));
       await openEvents("修不好");
       await waitFor(async () => (await eventsOf("修不好")).includes("继续"), 5000, "过程记录里没有“继续”");
       const ev = await eventsOf("修不好");
@@ -596,7 +608,7 @@ async function run(viewport, label, full) {
       expect(!(await page.$("#improve-run")) && !(await page.$("#evolve-study")), "还有要点了才改进 / 练习的按钮");
       await page.evaluate(() => showView("improve"));        // 以前的链接：落到能力评估
       await waitFor(() => visible("#evolve-card"), 5000, "以前的“自我改进”链接没落到能力评估");
-      expect((await text("#evolve-card")).includes("不用你点"), "没说明这些是她自己做的");
+      expect((await text("#evolve-score")).length > 0, "“这周做得怎么样”是空的");
     });
 
     await step("设置 → 能力评估 → 她自己修程序：看得到原因和改动、点“不要”扔掉；不是 git 仓库时说修不了", async () => {
@@ -604,7 +616,7 @@ async function run(viewport, label, full) {
       await waitFor(() => visible("#repair-card"), 5000, "没有“她自己修程序”");
       await waitFor(async () => (await text("#repair-list")).includes("界面自检：加法写成了减法"), 5000, "没显示她修好的那一处");
       const card = await text("#repair-card");
-      expect(card.includes("修好了，等你同意") && card.includes("原因：加法写成了减法") && card.includes("改了 2 个文件"),
+      expect(card.includes("1 个等你同意") && card.includes("原因：加法写成了减法") && card.includes("改了 2 个文件"),
         "改动建议显示不全：" + card.slice(0, 300));
       expect(card.includes("现在修不了") && card.includes("不是 git 仓库"), "复制出来的程序不是 git 仓库，应该说修不了");
       // 程序版本（updates.py）：复制出来的程序不是 git 仓库，照实说没法自动更新；顶上不出“有新版本”
@@ -617,7 +629,7 @@ async function run(viewport, label, full) {
       await press("看改动");
       await waitFor(async () => (await text("#repair-list .repair-diff")).includes("+    return a + b"), 5000, "看不到改动");
       await press("不要");
-      await waitFor(async () => (await text("#repair-list")).includes("你没要"), 5000, "点“不要”以后状态没变");
+      await waitFor(async () => (await text("#repair-old")).includes("你没要") && !(await text("#repair-list")).includes("加法写成了减法"), 5000, "点“不要”以后没挪进“以前的”");
       expect(!(await buttons()).includes("同意"), "扔掉以后还能点同意");
     });
 

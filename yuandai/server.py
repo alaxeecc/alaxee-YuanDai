@@ -3931,12 +3931,15 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 "interrupted": [m["task_id"] for m in metas if m.get("status") == INTERRUPTED]}
 
     @app.get("/api/tasks/overview")
-    def tasks_overview(offset: int = 0, limit: int = 20):
+    def tasks_overview(offset: int = 0, limit: int = 20, work: bool = False):
         """任务页：正在做的、没做完可以继续的（最近 STALE_DAYS 天）全列出；做完的（以及放了很久没继续的）分页，
-        新的在前。任务记录一条都不删，只是不再堆在一个列表里。"""
-        from .tasks import group_tasks
+        新的在前。任务记录一条都不删，只是不再堆在一个列表里。
+        work=1：做完的只要真动手做过事的（用过工具）；只是聊天回了一句的在对话里看（12-05 任务页 300 多件，大半是聊天）。"""
+        from .tasks import group_tasks, is_work
         _unstick()
         g = group_tasks(st.tasks.list(limit=0))
+        if work:
+            g["done"] = [m for m in g["done"] if is_work(m)]
         offset, limit = max(0, offset), max(1, min(limit, 100))
         return {"running": [summarize(m) for m in g["running"]],
                 "unfinished": [summarize(m) for m in g["unfinished"]],

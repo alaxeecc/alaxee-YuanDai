@@ -1341,7 +1341,7 @@ document.addEventListener("visibilitychange", pollFeed);
 // ================================================================ 记忆
 let memoryReq = 0;
 let memAll = [];                 // 全部记忆（新的在前），每条带 info：来龙去脉
-const memState = { kind: "", open: {}, query: "" };
+const memState = { tab: "about", shown: 0, query: "" };
 async function loadMemories() {
   const my = ++memoryReq;            // 连续刷新时只显示最后一次的结果，避免重复
   try {
@@ -1356,11 +1356,17 @@ async function loadMemories() {
 // 一条记忆现在是什么情况：active 在用 / merged 被合并 / corrected 被更正 / denied 你否定的
 function memState_(m) { return (m.info && m.info.state) || (m.status === "active" ? "active" : "denied"); }
 const KIND_ORDER = ["fact", "preference", "plan", "event", "episode", "self", "lesson", "other"];
-const KIND_NOTE = { fact: "你是谁、身边的人和事", preference: "你喜欢什么、希望她怎么做", plan: "你打算做的事", event: "发生过的事",
-  episode: "哪天聊了什么、她给过什么建议、你最后怎么定的", self: "她说过的喜好、看法、她自己的小事，和答应你的事",
-  lesson: "她被你纠正后总结的做事方法", other: "" };
-const GROUP_PREVIEW = 5, GROUP_PAGE = 30;
+// 一次只看一类（12-06：八类摞在一页、每类五条、每条一个“否定”，他说乱）。
+// “关于你”是她对他的认识，最该他看一眼、不对就改；“聊过的事”是她自己回想用的流水账，放最后。
+const MEM_TABS = [   // [id, 名字, 包含的类别, 一句话说明]
+  ["about", "关于你", ["fact", "preference", "plan", "event", "other"], "你是谁、喜欢什么、打算做什么。她做事、说话都照这些来，不对的点开那一条否定"],
+  ["lesson", "她学到的", ["lesson"], "你纠正她以后，她总结的做事方法"],
+  ["self", "她自己", ["self"], "她说过的喜好、看法，和答应你的事"],
+  ["episode", "聊过的事", ["episode"], "哪天聊了什么、怎么定的。她自己回想用，不用你管"],
+];
+const MEM_PAGE = 30;
 function kindOf(m) { return KIND_ORDER.includes(m.kind) ? m.kind : "other"; }
+function tabOf(m) { return (MEM_TABS.find((t) => t[2].includes(kindOf(m))) || MEM_TABS[0])[0]; }
 function memMatches(m, q) {
   if (!q) return true;
   const hay = (m.content + " " + (m.evidence || "") + " " + (m.tags || []).join(" ")).toLowerCase();
@@ -1371,33 +1377,38 @@ function renderMemoryPage() {
   const active = memAll.filter((m) => memState_(m) === "active");
   const old = memAll.filter((m) => memState_(m) !== "active");
   const byId = Object.fromEntries(memAll.map((m) => [m.id, m]));
-  // 概况
-  $("#mem-total").textContent = active.length;
-  const week = active.filter((m) => m.created_at && Date.now() / 1000 - m.created_at < 7 * 86400).length;
-  const guessed = active.filter((m) => m.source === "agent_inferred" && !NOT_ABOUT_YOU.includes(m.kind)).length;
-  $("#mem-sub").textContent = [week ? `最近 7 天新记了 ${week} 件` : "最近 7 天没有新记的",
-    guessed ? `${guessed} 件是她猜的` : "", old.length ? `${old.length} 条改过或否定过` : ""].filter(Boolean).join(" · ");
+  const q = memState.query.trim();
+  // 顺序和别处统一（ced15dc）：按时间从上往下，最新的在最下面；“更早的”按钮在列表上头
+  const oldest = (xs) => [...xs].sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
   // 类别
   const counts = {};
-  for (const m of active) counts[kindOf(m)] = (counts[kindOf(m)] || 0) + 1;
+  for (const m of active) counts[tabOf(m)] = (counts[tabOf(m)] || 0) + 1;
+  if (!counts[memState.tab] && active.length) memState.tab = (MEM_TABS.find((t) => counts[t[0]]) || MEM_TABS[0])[0];
   const kinds = $("#mem-kinds");
   kinds.innerHTML = "";
-  const tab = (id, label, n) => {
-    const b = el("button", "mem-kind" + (memState.kind === id ? " active" : ""));
-    b.type = "button"; b.setAttribute("role", "tab");
-    b.append(el("span", "", label), el("b", "", String(n)));
-    b.addEventListener("click", () => { memState.kind = memState.kind === id ? "" : id; renderMemoryPage(); });
+  for (const [id, label] of MEM_TABS) {
+    if (!counts[id]) continue;
+    const b = el("button", "mem-kind" + (!q && memState.tab === id ? " active" : ""));
+    b.type = "button"; b.setAttribute("role", "tab"); b.dataset.tab = id;
+    b.append(el("span", "", label), el("b", "", String(counts[id])));
+    b.addEventListener("click", () => {
+      memState.tab = id; memState.shown = 0;
+      if (memState.query) { memState.query = ""; $("#mem-search").value = ""; }
+      renderMemoryPage();
+    });
     kinds.append(b);
-  };
-  tab("", "全部", active.length);
-  for (const k of KIND_ORDER) if (counts[k]) tab(k, MEMORY_KINDS[k], counts[k]);
-  // 分组列表
+  }
+  // 这一类一句话说明 + 要紧的数字（她猜的有几条：最该他看一眼的）
+  const tab = MEM_TABS.find((t) => t[0] === memState.tab) || MEM_TABS[0];
+  const inTab = active.filter((m) => tabOf(m) === tab[0]);
+  const guessed = inTab.filter((m) => m.source === "agent_inferred" && !NOT_ABOUT_YOU.includes(m.kind)).length;
+  $("#mem-sub").textContent = q ? "" : tab[3] + (guessed ? `。其中 ${guessed} 条是她猜的` : "");
+  $("#mem-sub").hidden = !!q || !active.length;
+  document.querySelector(".mem-overview").hidden = !memAll.length;
+  // 列表
   const list = $("#memory-list");
   list.innerHTML = "";
-  const q = memState.query.trim();
-  const shown = active.filter((m) => (!memState.kind || kindOf(m) === memState.kind) && memMatches(m, q));
-  // 一条都没有时：不摆“0 件事 / 全部 0 / 搜索框”这些空架子，只说清楚怎么开始
-  document.querySelector(".mem-overview").hidden = !memAll.length;
+  const items = oldest(q ? active.filter((m) => memMatches(m, q)) : inTab);
   if (!active.length && !old.length) {
     const e = el("div", "card empty-list mem-empty");
     e.append(el("b", "", "她还不记得你的事"),
@@ -1405,42 +1416,26 @@ function renderMemoryPage() {
     list.append(e);
   } else if (!active.length) {
     list.append(el("div", "card empty-list", "现在没有生效的记忆。改过的和你否定的在下面。"));
-  } else if (!shown.length) {
-    list.append(el("div", "card empty-list", q ? `没有找到和“${q}”有关的记忆` : "这一类还没有记忆"));
-  }
-  // 和对话、任务一样从上往下按时间排：每一类里早记的在上、最近记的在下；收起时只留最近几条，“展开更早的”在上面
-  const byTime = (xs) => [...xs].sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
-  for (const k of KIND_ORDER) {
-    const items = byTime(shown.filter((m) => kindOf(m) === k));
-    if (!items.length) continue;
+  } else if (!items.length) {
+    list.append(el("div", "card empty-list", `没有找到和“${q}”有关的记忆`));
+  } else {
     const sec = el("section", "card mem-group");
-    sec.dataset.kind = k;
-    const head = el("header", "mem-group-head");
-    head.append(el("h3", "", MEMORY_KINDS[k]), el("span", "count", String(items.length)));
-    if (KIND_NOTE[k]) head.append(el("span", "hint", KIND_NOTE[k]));
-    sec.append(head);
-    const box = el("div", "mem-rows");
-    // 搜索或只看这一类时全部展开；否则每类先看最近几条
-    const limit = q || memState.kind ? Math.max(GROUP_PAGE, memState.open[k] || 0) : (memState.open[k] || GROUP_PREVIEW);
-    for (const m of items.slice(Math.max(0, items.length - limit))) box.append(renderMemory(m, byId));
+    sec.dataset.kind = q ? "search" : tab[0];
+    if (q) {
+      const head = el("header", "mem-group-head");
+      head.append(el("h3", "", `找到 ${items.length} 条`));
+      sec.append(head);
+    }
+    const limit = Math.max(MEM_PAGE, memState.shown);
     if (items.length > limit) {
-      const n = limit <= GROUP_PREVIEW ? items.length - limit : Math.min(GROUP_PAGE, items.length - limit);
-      const more = el("button", "mem-more", limit <= GROUP_PREVIEW ? `展开更早的 ${n} 条` : `再显示更早的 ${n} 条`);
+      const more = el("button", "mem-more", `再看更早的 ${Math.min(MEM_PAGE, items.length - limit)} 条（还有 ${items.length - limit} 条）`);
       more.type = "button";
-      more.addEventListener("click", () => {
-        const view = $("#view-memory"), fromBottom = view.scrollHeight - view.scrollTop;
-        memState.open[k] = limit <= GROUP_PREVIEW ? GROUP_PAGE : limit + GROUP_PAGE; renderMemoryPage();
-        view.scrollTop = view.scrollHeight - fromBottom;     // 展开后眼前的内容不跳
-      });
+      more.addEventListener("click", () => { memState.shown = limit + MEM_PAGE; renderMemoryPage(); });
       sec.append(more);
     }
+    const box = el("div", "mem-rows");
+    for (const m of items.slice(-limit)) box.append(renderMemory(m, byId, !!q));
     sec.append(box);
-    if (items.length <= limit && !q && !memState.kind && (memState.open[k] || 0) > GROUP_PREVIEW) {
-      const less = el("button", "mem-more", "收起");
-      less.type = "button";
-      less.addEventListener("click", () => { memState.open[k] = 0; renderMemoryPage(); });
-      sec.append(less);
-    }
     list.append(sec);
   }
   // 改过的和否定的
@@ -1448,12 +1443,12 @@ function renderMemoryPage() {
   $("#mem-history-count").textContent = old.length ? `${old.length} 条` : "";
   const oldBox = $("#memory-old");
   oldBox.innerHTML = "";
-  for (const m of byTime(old.filter((m) => memMatches(m, q))).slice(-200)) oldBox.append(renderMemory(m, byId));
+  for (const m of oldest(old.filter((m) => memMatches(m, q))).slice(-200)) oldBox.append(renderMemory(m, byId, true));
 }
 let memSearchTimer = null;
 $("#mem-search").addEventListener("input", (e) => {
   clearTimeout(memSearchTimer);
-  memSearchTimer = setTimeout(() => { memState.query = e.target.value; renderMemoryPage(); }, 120);
+  memSearchTimer = setTimeout(() => { memState.query = e.target.value; memState.shown = 0; renderMemoryPage(); }, 120);
 });
 
 const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "学到的", episode: "聊过的事", self: "她自己" };
@@ -1593,7 +1588,7 @@ function memDate(t) {
   return (d.getFullYear() === now.getFullYear() ? "" : `${d.getFullYear()} 年 `) + `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
 }
 
-function renderMemory(m, byId = {}) {
+function renderMemory(m, byId = {}, showKind = false) {
   const state = memState_(m);
   const info = m.info || {};
   const card = el("div", "memory" + (state !== "active" ? " negated " + state : ""));
@@ -1601,16 +1596,16 @@ function renderMemory(m, byId = {}) {
   const body = el("div", "m-body");
   body.append(el("div", "m-content", m.content));
   const meta = el("div", "m-meta");
-  // “你说的 · 手动添加”说的是一回事：你自己写进来的就叫“你写的”
-  const typed = m.via === "manual" && memWho(m) === "你说的";
-  meta.append(el("span", "who " + (m.source === "agent_inferred" && !NOT_ABOUT_YOU.includes(m.kind) ? "guess" : ""), typed ? "你写的" : memWho(m)));
+  // 一行里只摆要紧的：是不是她猜的（不对就该否定）、什么时候记的、合并 / 更正过；“你说的 · 自动整理”这类来历点开再看
+  const guess = m.source === "agent_inferred" && !NOT_ABOUT_YOU.includes(m.kind);
+  if (guess) meta.append(el("span", "who guess", "她猜的"));
+  else if (m.via === "manual" && memWho(m) === "你说的") meta.append(el("span", "who", "你写的"));
   if (m.created_at) meta.append(el("span", "", memDate(m.created_at)));
-  if (MEMORY_VIA[m.via] && !typed && m.kind !== "episode") meta.append(el("span", "", MEMORY_VIA[m.via]));
-  if (state !== "active" && MEMORY_KINDS[m.kind]) meta.append(el("span", "tag", MEMORY_KINDS[m.kind]));
+  if ((showKind || state !== "active") && MEMORY_KINDS[m.kind]) meta.append(el("span", "tag", MEMORY_KINDS[m.kind]));
   if ((info.parts || []).length) meta.append(el("span", "tag", `合并了 ${info.parts.length} 条`));
   if (m.replaces && state === "active") meta.append(el("span", "", "更正过"));
   if (m.core && state === "active") meta.append(el("span", "tag", "常记着"));   // 不管聊什么她都记着（memory_core）
-  (m.tags || []).forEach((t) => meta.append(el("span", "tag", t.startsWith("tool:") ? `用 ${t.slice(5)} 的经验` : "#" + t)));
+  (m.tags || []).filter((t) => t.startsWith("tool:")).forEach((t) => meta.append(el("span", "tag", `用 ${t.slice(5)} 的经验`)));
   if (state === "merged") meta.append(el("span", "badge", "已合并进新的一条"));
   else if (state === "corrected") meta.append(el("span", "badge warn", "已更正"));
   else if (state === "denied") {
@@ -1622,11 +1617,9 @@ function renderMemory(m, byId = {}) {
   }
   // 展开看：依据、合并来历、被谁替代
   const toolNote = (m.tags || []).some((t) => t.startsWith("tool:"));     // 她做事时自己摸索的工具经验（detours.py）
-  const toggle = el("button", "m-toggle", m.kind === "lesson" && !toolNote ? "你纠正她时说的" : "依据和来历");
-  toggle.type = "button";
-  toggle.addEventListener("click", () => card.classList.toggle("open"));
-  meta.append(toggle);
   body.append(meta);
+  // 点这一行展开：依据、来历、否定（以前每行都摆着“否定”和“依据和来历”）
+  body.addEventListener("click", (e) => { if (!e.target.closest("a, button") && !getSelection().toString()) card.classList.toggle("open"); });
   const more = body;
   const inner = el("div", "m-more-body m-more");
   if (m.evidence) inner.append(el("div", "m-evidence", toolNote ? `那次：${m.evidence}` : m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”`
@@ -1640,7 +1633,9 @@ function renderMemory(m, byId = {}) {
   }
   if (info.into && byId[info.into]) inner.append(el("div", "m-sub", (state === "merged" ? "合并进了：" : "现在的说法：") + byId[info.into].content));
   if (m.replaces && byId[m.replaces]) inner.append(el("div", "m-sub", "以前记的是：" + byId[m.replaces].content));
-  if (!inner.children.length) inner.append(el("div", "m-sub", "没有记下原话（" + (MEMORY_VIA[m.via] || "手动添加") + "）"));
+  if (!inner.children.length) inner.append(el("div", "m-sub", "没有记下原话"));
+  inner.append(el("div", "m-sub m-origin", [memWho(m), MEMORY_VIA[m.via] && m.kind !== "episode" ? MEMORY_VIA[m.via] : "",
+    m.created_at ? fmtTime(m.created_at) : ""].filter(Boolean).join(" · ")));
   more.append(inner);
   card.append(body);
 
@@ -1664,7 +1659,7 @@ function renderMemory(m, byId = {}) {
   } else if (state === "denied" || state === "corrected") {
     act("撤回否定", "让这条记忆重新生效", () => api(`/api/memories/${encodeURIComponent(m.id)}/restore`, {}));
   }
-  if (acts.children.length) card.append(acts);
+  if (acts.children.length) inner.append(acts);              // 否定 / 拆开 / 撤回：点开这一行才出现
   return card;
 }
 
@@ -1672,10 +1667,10 @@ $("#memory-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const content = $("#memory-content").value.trim();
   if (!content) return;
-  const tags = $("#memory-tags").value.split(/[\s,，]+/).filter(Boolean);
   try {
-    await api("/api/memories", { content, tags, kind: $("#memory-kind").value });
-    $("#memory-content").value = ""; $("#memory-tags").value = "";
+    await api("/api/memories", { content, tags: [], kind: $("#memory-kind").value });
+    $("#memory-content").value = "";
+    memState.tab = tabOf({ kind: $("#memory-kind").value }); memState.shown = 0;   // 记下的那一类直接给他看
     toast("记住了");
     loadMemories();
   } catch (err) { toast(err.message, true); }
@@ -2348,16 +2343,23 @@ function eventText(e) {
   return d.error || d.reason || (d.answer || "").slice(0, 160) || "";
 }
 
+// 一件事一行：说了什么（最多两行）、状态（做完的不写）、时间、动手几步；过程点“过程”再看
 function renderTask(t) {
   const card = el("div", "memory task");
   const body = el("div", "m-body");
-  body.append(el("div", "m-content", t.goal || "（空）"));
+  const goal = el("div", "m-content task-goal", t.goal || "（空）");
+  goal.title = t.goal || "";
+  body.append(goal);
   const meta = el("div", "m-meta");
-  meta.append(el("span", "badge " + (TASK_STATUS[t.status] || ""), t.status_text));
-  if (t.verification) meta.append(el("span", "badge " + (VERDICT[t.verification.verdict] || VERDICT.unsure)[1], (VERDICT[t.verification.verdict] || VERDICT.unsure)[0]));
+  if (t.status !== "completed") meta.append(el("span", "badge " + (TASK_STATUS[t.status] || ""), t.status_text));
+  if (t.verification && t.verification.verdict !== "pass") meta.append(el("span", "badge " + (VERDICT[t.verification.verdict] || VERDICT.unsure)[1], (VERDICT[t.verification.verdict] || VERDICT.unsure)[0]));
   meta.append(el("span", "", taskTime(t.created)));
-  const counts = [t.model_calls ? `模型 ${t.model_calls} 次` : "", t.tool_calls ? `工具 ${t.tool_calls} 次` : "", t.runs > 1 ? `做了 ${t.runs} 次` : ""].filter(Boolean);
+  const counts = [t.tool_calls ? `动手 ${t.tool_calls} 步` : "", t.runs > 1 ? `做了 ${t.runs} 次` : ""].filter(Boolean);
   if (counts.length) meta.append(el("span", "", counts.join(" · ")));
+  const detail = el("details", "task-events");
+  const sum = el("summary", "", "过程");
+  detail.append(sum);
+  meta.append(detail);
   body.append(meta);
   if (t.error && !["completed", "partial", "dismissed"].includes(t.status)) {
     // 和对话里一样：一句人话的原因，做到哪一步，接口原话收起来
@@ -2367,9 +2369,10 @@ function renderTask(t) {
     err.querySelector(".err-go")?.remove();
     body.append(err);
   }
-  const detail = el("details", "task-events");
-  detail.append(el("summary", "", "查看过程"));
+  const events = el("div", "task-event-box");
+  body.append(events);
   detail.addEventListener("toggle", async () => {
+    events.hidden = !detail.open;
     if (!detail.open || detail.dataset.loaded) return;
     detail.dataset.loaded = "1";
     try {
@@ -2381,17 +2384,16 @@ function renderTask(t) {
         ol.append(li);
       }
       if (d.sequence_problems.length) ol.append(el("li", "err", "记录不完整：" + d.sequence_problems.join("；")));
-      detail.append(ol);
-    } catch (e) { detail.append(el("div", "hint err", e.message)); }
+      events.append(ol);
+    } catch (e) { events.append(el("div", "hint err", e.message)); }
   });
-  body.append(detail);
   card.append(body);
   const acts = el("div", "task-acts");
-  if (t.resumable) {
+  if (t.resumable && t.status !== "dismissed") {
     const b = el("button", "ghost small go", "继续");
     b.addEventListener("click", () => resumeTask(t.task_id, t.goal));
     const drop = el("button", "ghost small", "不做了");
-    drop.title = "放下这件事：记录都留着，挪到“做完 / 放下的”里";
+    drop.title = "放下这件事：记录都留着，挪到“做过的事”里";
     drop.addEventListener("click", () => dismissTask(`/api/tasks/${encodeURIComponent(t.task_id)}/dismiss`, drop));
     acts.append(b, drop);
   } else if (t.status === "running") {
@@ -2410,7 +2412,7 @@ async function dismissTask(url, btn) {
   btn.disabled = true;
   try {
     const r = await api(url, {});
-    if (r.dismissed !== undefined) toast(`放下了 ${r.dismissed} 件（记录都在“做完 / 放下的”里）`);
+    if (r.dismissed !== undefined) toast(`放下了 ${r.dismissed} 件（记录都在“做过的事”里）`);
     await loadTasks(); loadTaskBadge();
   } catch (e) { toast(e.message, true); btn.disabled = false; }
 }
@@ -2434,65 +2436,67 @@ function dayLabel(t) {
   if (t >= start - 6 * 86400) return "这周";
   return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
 }
-let taskReq = 0, taskDone = [], taskDoneTotal = 0;
-const taskOpen = {};
-function taskSection(title, items, opts = {}) {
-  const sec = el("section", "card task-group" + (opts.cls ? " " + opts.cls : ""));
-  const head = el("header", "mem-group-head");
-  head.append(el("h3", "", title), el("span", "count", String(opts.count ?? items.length)));
-  if (opts.note) head.append(el("span", "hint", opts.note));
-  if (opts.action) head.append(opts.action);
-  sec.append(head);
-  // items 已经按时间从早到晚排好；收起时只留最近的几件（在下面），“展开更早的”放在上面
-  const limit = opts.preview && !taskOpen[title] ? opts.preview : items.length;
-  if (items.length > limit) {
-    const more = el("button", "mem-more", `展开更早的 ${items.length - limit} 件`);
-    more.type = "button";
-    more.addEventListener("click", () => {
-      const view = $("#view-tasks"), fromBottom = view.scrollHeight - view.scrollTop;
-      taskOpen[title] = true; renderTaskGroups();
-      view.scrollTop = view.scrollHeight - fromBottom;     // 展开后眼前的内容不跳
-    });
-    sec.append(more);
-  }
-  const box = el("div", "mem-rows");
-  for (const t of items.slice(items.length - limit)) box.append(renderTask(t));
-  sec.append(box);
-  return sec;
-}
+let taskReq = 0, taskDone = [], taskDoneTotal = 0, unfinishedOpen = false;
+const UNFINISHED_PREVIEW = 3;
 let taskData = null;
+// 她在做的事：① 正在做 ② 等你决定（没做完、可以继续的）③ 赚钱（另一张卡）④ 做过的事（收起来，按日子分）
+// 顺序和别处统一（ced15dc）：按时间从上往下，最新的在最下面；“更早的”按钮放在列表上头
 function renderTaskGroups() {
   const r = taskData;
+  const now = $("#task-now");
+  now.innerHTML = "";
+  const oldest = (xs) => [...xs].sort((a, b) => (a.created || 0) - (b.created || 0));
+  if (r.running.length) {
+    const sec = el("section", "card task-group running");
+    const head = el("header", "mem-group-head");
+    head.append(el("h3", "", "正在做"));
+    sec.append(head);
+    const box = el("div", "mem-rows");
+    oldest(r.running).forEach((t) => box.append(renderTask(t)));
+    sec.append(box);
+    now.append(sec);
+  }
+  if (r.unfinished.length) {
+    const sec = el("section", "card task-group attention");
+    const head = el("header", "mem-group-head");
+    head.append(el("h3", "", "等你决定"), el("span", "count", String(r.unfinished.length)), el("span", "hint", "没做完：要她接着做点“继续”，不要了点“不做了”"));
+    if (r.unfinished.length > 1) {
+      const all = el("button", "ghost small", "全部不做了");
+      all.type = "button";
+      all.addEventListener("click", () => {
+        if (confirm(`把这 ${r.unfinished.length} 件没做完的都放下？记录都留着，挪到“做过的事”里。`)) dismissTask("/api/tasks/dismiss-unfinished", all);
+      });
+      head.append(all);
+    }
+    sec.append(head);
+    const items = oldest(r.unfinished);
+    const shown = unfinishedOpen ? items : items.slice(-UNFINISHED_PREVIEW);
+    if (items.length > shown.length) {
+      const more = el("button", "mem-more", `还有 ${items.length - shown.length} 件更早的`);
+      more.type = "button";
+      more.addEventListener("click", () => { unfinishedOpen = true; renderTaskGroups(); });
+      sec.append(more);
+    }
+    const box = el("div", "mem-rows");
+    shown.forEach((t) => box.append(renderTask(t)));
+    sec.append(box);
+    now.append(sec);
+  }
+  if (!r.running.length && !r.unfinished.length) {
+    now.append(el("div", "card empty-list task-idle", taskDoneTotal
+      ? "她现在没在做事，也没有等你决定的。" : "还没有交给她做过事。在“对话”里交给她一件，就会出现在这里。"));
+  }
+  // 做过的事：按日子分，早的在上
   const list = $("#task-list");
   list.innerHTML = "";
-  const counts = $("#task-counts");
-  counts.innerHTML = "";
-  const stat = (n, label, cls) => { const d = el("div", "task-count " + (cls || "")); d.append(el("b", "", String(n)), el("span", "", label)); counts.append(d); };
-  stat(r.running.length, "正在做", r.running.length ? "warn" : "");
-  stat(r.unfinished.length, "没做完", r.unfinished.length ? "neg" : "");
-  stat(taskDoneTotal, "做完 / 放下的");
-  if (!r.running.length && !r.unfinished.length && !taskDoneTotal) {
-    list.append(el("div", "card empty-list", "还没有任务。在“对话”里交给远黛一件事，就会出现在这里。"));
-  }
-  // 和对话一样从上往下按时间排：最早做完的在最上面，往下是没做完的，最下面是正在做的（离输入框最近、打开就看到）
-  const byTime = (xs) => [...xs].sort((a, b) => (a.created || 0) - (b.created || 0));
-  const byDay = new Map();
-  for (const t of byTime(taskDone)) {
+  $("#task-history").hidden = !taskDoneTotal;
+  $("#task-history-count").textContent = taskDoneTotal ? `${taskDoneTotal} 件` : "";
+  let day = "";
+  for (const t of oldest(taskDone)) {
     const k = dayLabel(t.created || 0);
-    if (!byDay.has(k)) byDay.set(k, []);
-    byDay.get(k).push(t);
+    if (k !== day) { list.append(el("div", "task-day", k)); day = k; }
+    list.append(renderTask(t));
   }
-  const days = [...byDay];
-  days.forEach(([k, items], i) => list.append(taskSection(k, items, { preview: i === days.length - 1 ? 8 : 3, cls: "done" })));
-  if (r.unfinished.length) {
-    const all = el("button", "ghost small", "全部不做了");
-    all.type = "button";
-    all.addEventListener("click", () => {
-      if (confirm(`把这 ${r.unfinished.length} 件没做完的都放下？记录都留着，挪到“做完 / 放下的”里。`)) dismissTask("/api/tasks/dismiss-unfinished", all);
-    });
-    list.append(taskSection("没做完，可以继续", byTime(r.unfinished), { cls: "attention", note: "点“继续”接着做；不想做了点“不做了”", preview: 5, action: all }));
-  }
-  if (r.running.length) list.append(taskSection("正在做", byTime(r.running)));
   const more = $("#tasks-more");
   more.hidden = taskDone.length >= taskDoneTotal;
   more.textContent = `再看更早的 ${Math.min(20, taskDoneTotal - taskDone.length)} 件（还有 ${taskDoneTotal - taskDone.length} 件）`;
@@ -2500,15 +2504,12 @@ function renderTaskGroups() {
 async function loadTasks(append = false) {
   const my = ++taskReq;
   let r;
-  try { r = await api(`/api/tasks/overview?offset=${append ? taskDone.length : 0}&limit=20`); } catch (e) { return toast(e.message, true); }
+  try { r = await api(`/api/tasks/overview?offset=${append ? taskDone.length : 0}&limit=20&work=1`); } catch (e) { return toast(e.message, true); }
   if (my !== taskReq) return;
   taskData = r;
   taskDone = append ? taskDone.concat(r.done) : r.done;
   taskDoneTotal = r.done_total;
-  const view = $("#view-tasks"), fromBottom = view.scrollHeight - view.scrollTop;
   renderTaskGroups();
-  // 刚打开：停在最下面（最近的事）；往上加载更早的：眼前的内容不跳
-  view.scrollTop = append ? view.scrollHeight - fromBottom : view.scrollHeight;
 }
 $("#tasks-more").addEventListener("click", () => loadTasks(true));
 $("#tasks-refresh").addEventListener("click", () => { loadTasks(); loadMoney(); });
@@ -2542,6 +2543,9 @@ function moneyIn(t) {
   if (s < 5400) return `${Math.round(s / 60)} 分钟后`;
   return `${Math.round(s / 3600)} 小时后`;
 }
+// 赚钱：每个项目一行，只摆他要知道的——在做什么、在等他什么（要他动手的标出来）、快到的截止、进账。
+// 12-06 减法：模型费、净赚不再摆（按价目表估的，不准；他说不准的花费没有价值，要看去服务商后台）；
+// 路子编号、预算、每个项目他花的分钟、“下次”这些他用不上的收进鼠标提示。停了 / 做完的收起来。
 async function loadMoney() {
   let r;
   try { r = await api("/api/ventures/board"); } catch (_) { return; }
@@ -2552,40 +2556,33 @@ async function loadMoney() {
   $("#money-month").textContent = `${r.month} 这个月`;
   $("#money-sums").innerHTML = [
     ["收入", moneyYuan(T.income), T.income > 0 ? "ok" : ""],
-    ["模型费", `$${T.model_usd.toFixed(2)}`, ""],
-    ["其他花费", moneyYuan(T.expense), ""],
-    ["净赚", moneyYuan(T.net), T.net > 0 ? "ok" : T.net < 0 ? "neg" : ""],
+    T.expense ? ["其他花费", moneyYuan(T.expense), ""] : null,
     ["你花的时间", `${Math.round(T.his_minutes)} 分钟`, ""],
-  ].map(([k, v, c]) => `<div class="money-sum ${c}"><small>${k}</small><b>${escapeHtml(v)}</b></div>`).join("");
-  $("#money-rows").innerHTML = rows.map((x) => {
+  ].filter(Boolean).map(([k, v, c]) => `<div class="money-sum ${c}"><small>${k}</small><b>${escapeHtml(v)}</b></div>`).join("");
+  const row = (x) => {
     const now = r.running_id === x.id;
     const st = now ? "正在做" : x.status_text;
     const cls = now || x.status === "running" ? "ok" : x.status === "waiting" ? "warn" : x.status === "stopped" ? "neg" : "";
     const lines = [];
-    if (x.doing) lines.push(`<div class="m-content">${escapeHtml(x.doing.summary)}</div>`
-      + (x.doing.next ? `<small>下一步：${escapeHtml(x.doing.next)}</small>` : ""));
-    if (x.why && x.status !== "running") lines.push(`<small>${escapeHtml(x.why)}</small>`);
-    if (x.waiting.length) lines.push(`<small class="money-wait">在等你：${x.waiting.map((n) => escapeHtml(n.what)).join("；")}</small>`);
-    if (x.deadline) lines.push(`<small class="${x.deadline - Date.now() / 1000 < 86400 ? "money-wait" : ""}">截止：${escapeHtml(x.deadline_what || "")} ${moneyWhen(x.deadline)}（${moneyLeft(x.deadline)}）</small>`);
+    if (x.waiting.length) lines.push(`<div class="money-wait">在等你：${x.waiting.map((n) => escapeHtml(n.what)).join("；")}</div>`);
+    if (x.doing) lines.push(`<div class="money-doing">${escapeHtml(x.doing.summary)}</div>`);
+    else if (x.why) lines.push(`<div class="money-doing">${escapeHtml(x.why)}</div>`);
+    if (x.deadline && x.deadline - Date.now() / 1000 < 3 * 86400) lines.push(`<small class="money-wait">截止：${escapeHtml(x.deadline_what || "")} ${moneyWhen(x.deadline)}（${moneyLeft(x.deadline)}）</small>`);
     x.incomes.forEach((i) => lines.push(`<small class="money-in">+${escapeHtml(String(i.amount))} ${escapeHtml(i.currency || "")} ${escapeHtml(i.what || "")}${i.evidence ? ` · 证据：${escapeHtml(i.evidence)}` : ""}</small>`));
-    const meta = [
-      `<span class="badge ${cls}">${escapeHtml(st)}</span>`,
-      x.route ? `<span>${escapeHtml(x.route)}</span>` : "",
-      `<span>第 ${x.day} 天</span>`,
-      `<span>收入 ${moneyYuan(x.income_month)}${x.income_total > x.income_month ? `（累计 ${moneyYuan(x.income_total)}）` : ""}</span>`,
-      `<span>模型费 $${x.model_month.toFixed(2)} / $${x.budget}</span>`,
-      x.expense_month ? `<span>其他花费 ${moneyYuan(x.expense_month)}</span>` : "",
-      `<span>你花了 ${Math.round(x.his_minutes_month)} 分钟</span>`,
-      x.stop_days && !x.income_total && x.status !== "stopped" && x.status !== "done"
-        ? `<span class="${x.work_days >= x.stop_days * 0.6 ? "money-warn" : ""}" title="只算她动手做的日子，等你的日子不算；到了还没收入自动停">止损：做了 ${x.work_days} / ${x.stop_days} 天</span>` : "",
-      x.doing ? `<span>上次做：${moneyAgo(x.doing.t)}</span>` : "",
-      x.next_at && !now ? `<span>下次：${moneyIn(x.next_at)}</span>` : "",
-    ].filter(Boolean).join("");
-    return `<div class="memory money-row" data-id="${escapeHtml(x.id)}"><div class="m-body">
-      <div class="money-title"><b>${escapeHtml(x.title)}</b></div>${lines.join("")}<div class="m-meta">${meta}</div></div></div>`;
-  }).join("");
+    const stop = x.stop_days && !x.income_total && !["stopped", "done"].includes(x.status) && x.work_days >= x.stop_days * 0.6
+      ? `<span class="money-warn" title="只算她动手做的日子，等你的日子不算；到了还没收入自动停">快到止损：${x.work_days} / ${x.stop_days} 天</span>` : "";
+    const meta = [`<span>第 ${x.day} 天</span>`, x.income_total ? `<span>收入 ${moneyYuan(x.income_total)}</span>` : "", stop,
+      x.doing ? `<span>${moneyAgo(x.doing.t)}</span>` : ""].filter(Boolean).join("");
+    const tip = [x.route, x.doing && x.doing.next ? "下一步：" + x.doing.next : "", x.next_at && !now ? "下次：" + moneyIn(x.next_at) : "",
+      `你在这个项目上花了 ${Math.round(x.his_minutes_month)} 分钟`].filter(Boolean).join("\n");
+    return `<div class="money-row${x.waiting.length ? " waiting" : ""}" data-id="${escapeHtml(x.id)}" title="${escapeHtml(tip)}">
+      <div class="money-title"><b>${escapeHtml(x.title)}</b><span class="badge ${cls}">${escapeHtml(st)}</span><span class="money-meta">${meta}</span></div>${lines.join("")}</div>`;
+  };
+  const live = rows.filter((x) => !["stopped", "done"].includes(x.status));
+  const ended = rows.filter((x) => ["stopped", "done"].includes(x.status));
+  $("#money-rows").innerHTML = live.map(row).join("")
+    + (ended.length ? `<details class="money-ended"><summary>停了 / 做完的 ${ended.length} 个</summary>${ended.map(row).join("")}</details>` : "");
 }
-$("#money-refresh").addEventListener("click", loadMoney);
 
 // ---------- 能力评估 ----------
 let evalTimer = null;
@@ -2642,35 +2639,46 @@ function renderEvalStatus(st) {
   (st.results || []).forEach((r) => box.append(evalResultRow(r)));
 }
 
+// 她改的程序（self_repair.py）：要他点头的（测试过了、等“同意”）摆在上面；正在修 / 排队的一行说明；
+// 以前的（换上了 / 不要了 / 撤回了）收进“以前的”。测试结果说人话（“全部测试都过了”），原文放鼠标提示
+function repairTests(t) {
+  if (!t) return "";
+  const line = t.split("\n")[0];
+  return /\bpassed\b/.test(line) && !/\b(failed|error)/.test(line) ? "全部测试都过了" : line;
+}
 async function loadRepairs() {
   let r;
   try { r = await api("/api/self_repair"); } catch (_) { $("#repair-card").hidden = true; return; }
-  $("#repair-card").hidden = false;
+  const items = r.items || [];
+  const waiting = items.filter((x) => x.status === "proposed");
+  const queued = items.filter((x) => ["queued", "working"].includes(x.status));
+  const old = items.filter((x) => !["proposed", "queued", "working"].includes(x.status));
+  // 什么都没有、也没在修：整张卡不摆（12-04 只摆有内容的东西）
+  $("#repair-card").hidden = !items.length && !r.running && !r.unavailable;
+  $("#repair-count").hidden = !waiting.length;
+  $("#repair-count").textContent = waiting.length ? `${waiting.length} 个等你同意` : "";
+  $("#repair-hint").hidden = !waiting.length;
   $("#repair-state").textContent = r.unavailable ? "现在修不了：" + r.unavailable
-    : r.running ? "正在修：" + (r.progress || "…") : "";
-  const box = $("#repair-list");
-  box.innerHTML = "";
-  if (!r.items.length) {
-    box.append(el("div", "hint", "还没有。你跟她说程序哪里不对，她会记下来自己修。"));
-    return;
-  }
-  for (const x of r.items) {
+    : r.running ? "正在修：" + (r.progress || "…")
+    : queued.length ? `还有 ${queued.length} 个毛病记着，她空闲时修` : (!waiting.length ? "没有等你同意的改动。" : "");
+  const row = (x) => {
     const gone = ["discarded", "undone", "failed"].includes(x.status);
-    const row = el("div", "memory" + (gone ? " negated" : ""));
+    const card = el("div", "memory" + (gone ? " negated" : ""));
     const body = el("div", "m-body");
     body.append(el("div", "m-content", x.problem));
     if (x.answer) body.append(el("div", "hint", x.answer));
     if (x.error && x.status !== "proposed") body.append(el("div", "hint", (x.status === "queued" ? "上次没修完：" : "") + x.error));
     const meta = el("div", "m-meta");
     meta.append(el("span", "", memDate(x.t)), el("span", "", x.source === "him" ? "你说的" : "她自己发现的"));
-    meta.append(el("span", "badge " + (["applied", "merged"].includes(x.status) ? "ok" : gone ? "neg" : ""), x.status_text));
+    if (x.status !== "proposed") meta.append(el("span", "badge " + (["applied", "merged"].includes(x.status) ? "ok" : gone ? "neg" : ""), x.status_text));
     if (x.files && x.files.length) meta.append(el("span", "", `改了 ${x.files.length} 个文件`));
-    if (x.tests) meta.append(el("span", "", x.tests.split("\n")[0]));
+    if (x.tests) { const t = el("span", "", repairTests(x.tests)); t.title = x.tests.split("\n")[0]; meta.append(t); }
     body.append(meta);
     const diff = el("pre", "repair-diff");
     diff.hidden = true;
     body.append(diff);
-    row.append(body);
+    card.append(body);
+    const acts = el("div", "task-acts");
     const act = (label, cls, path, ok) => {
       const b = el("button", cls, label);
       b.addEventListener("click", async () => {
@@ -2682,7 +2690,7 @@ async function loadRepairs() {
         } catch (e) { toast(e.message, true); }
         await loadRepairs();
       });
-      row.append(b);
+      acts.append(b);
     };
     if (x.files && x.files.length) {
       const see = el("button", "ghost small", "看改动");
@@ -2691,15 +2699,24 @@ async function loadRepairs() {
         try { diff.textContent = (await api("/api/self_repair/" + x.id)).patch || "（没有）"; diff.hidden = false; }
         catch (e) { toast(e.message, true); }
       });
-      row.append(see);
+      acts.append(see);
     }
     if (x.status === "proposed") {
       act("同意", "primary small", "/api/self_repair/apply", "改进了，重启后生效");
       act("不要", "ghost small", "/api/self_repair/discard", "扔掉了");
     } else if (x.status === "queued") act("不用修了", "ghost small", "/api/self_repair/discard", "不修了");
     else if (x.status === "applied") act("撤回", "ghost small", "/api/self_repair/undo", "撤回了，重启后生效");
-    box.append(row);
-  }
+    if (acts.children.length) card.append(acts);
+    return card;
+  };
+  const box = $("#repair-list");
+  box.innerHTML = "";
+  waiting.concat(queued).forEach((x) => box.append(row(x)));
+  const ob = $("#repair-old");
+  ob.innerHTML = "";
+  $("#repair-old-box").hidden = !old.length;
+  $("#repair-old-count").textContent = old.length ? `${old.length} 个` : "";
+  old.forEach((x) => ob.append(row(x)));
 }
 
 async function loadEvals() {
@@ -2753,34 +2770,35 @@ function renderEvolve(ev) {
   if (!ev) return;
   const w = ev.week, score = $("#evolve-score");
   score.innerHTML = "";
+  // 一句话结果；细的（没做完几件、出错几件、复盘）收成一行小字
   if (!w || !w.valid) {
-    score.append(el("div", "hint", "最近 7 天还没有可以算的记录：和她聊天、让她做事，自动整理后这里就有了。"));
+    score.append(el("div", "hint", "最近 7 天还没有可以算的记录：和她聊天、让她做事以后这里就有了。"));
   } else {
     const c = w.counts;
-    score.append(el("div", "m-content", `最近 7 天：帮你做了 ${w.valid} 件事，做好 ${c.ok} 件（${Math.round((w.rate || 0) * 100)}%）`));
+    const big = el("div", "evolve-big");
+    big.append(el("b", "", `${Math.round((w.rate || 0) * 100)}%`),
+      el("span", "", `最近 7 天帮你做了 ${w.valid} 件事，做好 ${c.ok} 件`));
+    score.append(big);
+    const m = ev.month;
     const bits = [c.corrected ? `你指出没做好 ${c.corrected} 件` : "", c.unfinished ? `没做完 ${c.unfinished} 件` : "",
       c.failed ? `出错 ${c.failed} 件` : "", c.stopped ? `被你停下 ${c.stopped} 件` : "",
-      c.model_error ? `模型连不上 ${c.model_error} 次（不算她的）` : ""].filter(Boolean);
+      w.ai_tells ? `${w.ai_tells} 次说得像客服，她会自己改` : "",
+      m && m.valid > w.valid ? `30 天：做好 ${Math.round((m.rate || 0) * 100)}%` : ""].filter(Boolean);
     if (bits.length) score.append(el("div", "hint", bits.join(" · ")));
-    if (w.humanlike != null) score.append(el("div", "hint", w.ai_tells
-      ? `说话像她自己：${Math.round(w.humanlike * 100)}%（有 ${w.ai_tells} 次说得像客服、像机器，她会自己回看着改）`
-      : "说话像她自己：这几天没有说得像客服、像机器的时候"));
-    const m = ev.month;
-    if (m && m.valid > w.valid) score.append(el("div", "hint", `最近 30 天：${m.valid} 件，做好 ${Math.round((m.rate || 0) * 100)}%`));
+    if (c.model_error) { const t = el("div", "hint", `另外模型连不上 ${c.model_error} 次，不算她的`); score.append(t); }
   }
-  $("#eval-own").disabled = !ev.count;
-  $("#evolve-actions").hidden = !ev.count && !(ev.status || {}).running;   // 还没有她自己的题：按钮点不了，不摆
   const stt = ev.status || {};
-  // 练习是她自己做的（自动整理完、空闲时），这里只说她在做什么
-  $("#evolve-count").textContent = (ev.count ? `${ev.count} 道` : "")
-    + (stt.running ? " · 她正在练" : stt.to_study ? ` · 还有 ${stt.to_study} 道要练，她空闲时自己练` : "")
-    + (stt.studied_today ? ` · 今天练了 ${stt.studied_today} 道` : "");
+  $("#eval-own").disabled = !ev.count;
+  $("#evolve-actions").hidden = !ev.count;
+  $("#evolve-cases-box").hidden = !ev.count && !stt.pending;
+  const passed = (ev.cases || []).filter((c) => c.runs && c.last_passed).length;
+  $("#evolve-count").textContent = (ev.count ? `${ev.count} 道 · 最近一次过了 ${passed} 道` : "")
+    + (stt.running ? " · 她正在练" : stt.to_study ? ` · ${stt.to_study} 道她空闲时练` : "");
   const rv = stt.review;
-  if (rv) {
-    const bits = [rv.self_made ? `自己发现 ${rv.self_made} 处说得不好，出成了题` : "",
-      rv.retested ? `用自己的题考了 ${rv.retested} 道，过了 ${rv.passed} 道` : "",
+  if (rv && (rv.self_made || (rv.regressed && rv.regressed.length))) {
+    const bits = [rv.self_made ? `自己发现 ${rv.self_made} 处说得不好` : "",
       rv.regressed && rv.regressed.length ? `${rv.regressed.length} 道退步了，会重新练` : ""].filter(Boolean);
-    score.append(el("div", "hint", `她${memDate(rv.at)}自己复盘了一次` + (bits.length ? "：" + bits.join("，") : "，没发现要改的")));
+    score.append(el("div", "hint", `${memDate(rv.at)}复盘：` + bits.join("，")));
   }
   const prog = $("#evolve-progress");
   const progText = stt.progress || (stt.study_error ? "上次练习停下了：" + stt.study_error : "");
@@ -2791,23 +2809,23 @@ function renderEvolve(ev) {
   const box = $("#evolve-cases");
   box.innerHTML = "";
   if (!ev.count) {
-    box.append(el("div", "hint", "她还没有自己出的题。你说她哪里做错了，自动整理时她会把那一次变成题。"
-      + (ev.status && ev.status.pending ? `（有 ${ev.status.pending} 次正在出题）` : "")));
+    box.append(el("div", "hint", "她还没有自己出的题。" + (stt.pending ? `（有 ${stt.pending} 次正在出题）` : "")));
     return;
   }
-  for (const c of ev.cases) {
+  // 没过的在上（要练的），过了的在下
+  const cases = [...ev.cases].sort((a, b) => (a.runs && a.last_passed ? 1 : 0) - (b.runs && b.last_passed ? 1 : 0));
+  for (const c of cases) {
     const row = el("div", "memory");
     const body = el("div", "m-body");
-    body.append(el("div", "m-content", c.title), el("div", "hint",
-      (c.source === "self" ? "她自己回看时发现的：" : "那次的问题：") + c.problem));
+    const title = el("div", "m-content", c.title);
+    title.title = (c.source === "self" ? "她自己回看时发现的：" : "那次的问题：") + c.problem;
+    body.append(title);
     const meta = el("div", "m-meta");
-    meta.append(el("span", "", memDate(c.created)));
     if (!c.runs) meta.append(el("span", "", "还没考过"));
-    else {
-      meta.append(el("span", "", `考过 ${c.runs} 次，过了 ${c.passes} 次`));
-      meta.append(el("span", "badge " + (c.last_passed ? "ok" : "neg"), c.last_passed ? "最近一次过了" : "最近一次没过"));
-    }
+    else meta.append(el("span", "badge " + (c.last_passed ? "ok" : "neg"), c.last_passed ? "过了" : "没过"),
+      el("span", "", `考过 ${c.runs} 次`));
     if (c.study && STUDY_TEXT[c.study.result]) meta.append(el("span", "", STUDY_TEXT[c.study.result]));
+    meta.append(el("span", "", memDate(c.created)));
     body.append(meta);
     if (c.study && c.study.result === "not_learned" && c.study.note) body.append(el("div", "hint", "没练会：" + c.study.note));
     row.append(body);
@@ -2816,12 +2834,21 @@ function renderEvolve(ev) {
 }
 const STUDY_TEXT = { learned: "练过，学会了", already: "练过，已经会了", not_learned: "练过，还没学会", error: "练习时出错了" };
 let evolveTimer = null;
+const LEARNED_SHOWN = 5;
 function renderLearned(changes) {
-  const box = $("#evolve-learned");
-  box.innerHTML = "";
+  const box = $("#evolve-learned"), oldBox = $("#evolve-learned-old");
+  box.innerHTML = ""; oldBox.innerHTML = "";
   $("#evolve-learned-box").hidden = !changes.length;
   if (!changes.length) return;
-  for (const c of changes) {
+  // 还在用的、最近的几条摆出来；更早的和已经撤回 / 改掉的收进“更早的”
+  const byTime = [...changes].sort((a, b) => (b.at || 0) - (a.at || 0));
+  const live = byTime.filter((c) => !c.undone && !c.retired);
+  const top = live.slice(0, LEARNED_SHOWN);
+  const rest = byTime.filter((c) => !top.includes(c));
+  $("#evolve-learned-more").hidden = !rest.length;
+  $("#evolve-learned-more-count").textContent = rest.length ? `${rest.length} 条` : "";
+  for (const c of top.concat(rest)) {
+    const target = top.includes(c) ? box : oldBox;
     const gone = c.undone || c.retired;
     const row = el("div", "memory" + (gone ? " negated" : ""));
     const body = el("div", "m-body");
@@ -2829,12 +2856,10 @@ function renderLearned(changes) {
     else if (c.kind === "skill") body.append(el("div", "m-content", `写了一个技能 ${c.skill}：${c.content}`));
     else body.append(el("div", "m-content", c.content));
     if (c.kind === "revise" && c.dropped.length) body.append(el("div", "hint", "换掉了以前学的：" + c.dropped.join("；")));
-    if (c.why) body.append(el("div", "hint", (c.kind === "retire" ? "为什么：" : "那次错在：") + c.why));
+    if (c.why) body.title = (c.kind === "retire" ? "为什么：" : "那次错在：") + c.why;
     const meta = el("div", "m-meta");
     meta.append(el("span", "", memDate(c.at)));
     if (c.case_title) meta.append(el("span", "", `从“${c.case_title}”${c.kind === "retire" ? "发现的" : "学的"}`));
-    if (c.teacher) meta.append(el("span", "", "示范：" + c.teacher));
-    if (c.checked) meta.append(el("span", "", `验证了 ${c.checked} 道以前会的题`));
     if (c.uses) meta.append(el("span", "", `平时用上 ${c.uses} 次` + (c.corrected ? `，其中你指出没做好 ${c.corrected} 次` : "")));
     if (c.undone) meta.append(el("span", "badge neg", "你撤回了"));
     else if (c.retired) meta.append(el("span", "badge neg", c.kind === "skill" ? "已停用" : "后来她自己改掉了"));
@@ -2851,7 +2876,7 @@ function renderLearned(changes) {
       });
       row.append(undo);
     }
-    box.append(row);
+    target.append(row);
   }
 }
 $("#eval-own").addEventListener("click", async () => {
