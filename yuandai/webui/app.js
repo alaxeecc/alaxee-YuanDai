@@ -3358,8 +3358,15 @@ async function reportIce(pc) {
       }
     });
     const locals = Object.values(cand).filter((c) => c.type === "local-candidate").map(where);
+    // 远黛回过来的地址（直接从它的回答里读：浏览器没用上的地址不会出现在上面的统计里）
+    const theirs = ((pc.remoteDescription && pc.remoteDescription.sdp) || "").split(/\r?\n/)
+      .filter((l) => l.startsWith("a=candidate:")).map((l) => {
+        const f = l.slice(12).split(" ");
+        return where({ protocol: (f[2] || "").toLowerCase(), address: f[4], port: f[5], candidateType: f[7] });
+      });
     reportProblem("语音通道（浏览器这边看到的）", "声音通道没连上",
-      `浏览器的地址：${locals.join("；") || "一个也没有"}\n试连（${pairs.length} 对）：${pairs.join("；") || "一对也没试"}\n${navigator.userAgent}`);
+      `浏览器的地址：${locals.join("；") || "一个也没有"}\n远黛给的地址：${theirs.join("；") || "一个也没有"}\n` +
+      `试连（${pairs.length} 对）：${pairs.join("；") || "一对也没试"}\n${navigator.userAgent}`);
   } catch (_) { /* 记录用的，拿不到就算了 */ }
 }
 

@@ -1909,3 +1909,96 @@ def test_ice_summary_lists_both_sides_without_public_addresses():
     assert "一个也没有" in vc.ice_summary("", offer)
     v = vc.runtime_versions()
     assert v.startswith("Python ") and "aiortc" in v and "sherpa-onnx" in v
+
+
+def test_her_side_finds_an_address_even_when_listing_network_cards_fails(monkeypatch):
+    """2026-12-02 装好的版本：浏览器“一对也没试”、远黛这边没报错——远黛一个地址也没拿到，通话干等。
+    列网卡出错 / 一个没找到时换办法找；绑不上的记下原因；被拦（10013）时告诉他是安全软件拦的。"""
+    import logging
+    import types
+
+    calls = {"n": 0}
+
+    def broken(use_ipv4, use_ipv6):
+        calls["n"] += 1
+        raise OSError("GetAdaptersAddresses failed")
+
+    fake = types.ModuleType("fake_aioice_ice")
+    fake.get_host_addresses = broken
+    monkeypatch.setattr(vc, "route_addresses", lambda use_ipv4=True, use_ipv6=True: ["192.168.71.98"])
+    vc.patch_ice(fake)
+    vc.patch_ice(fake)                                                    # 装两次也只包一层
+    assert fake.get_host_addresses(use_ipv4=True, use_ipv6=True) == ["192.168.71.98"] and calls["n"] == 1
+    assert vc.ICE_NOTES["error"].startswith("OSError") and vc.ICE_NOTES["fallback"] == ["192.168.71.98"]
+    logging.getLogger("fake_aioice_ice").info("%s Could not bind to %s - %s", "Connection(0)", "192.168.71.98",
+                                              "[WinError 10013] 以一种访问权限不允许的方式做了一个访问套接字的尝试。")
+    text = vc.ice_notes_text()
+    assert "列网卡出错" in text and "换办法找到的地址：192.168.71.98（局域网）" in text and "10013" in text
+    assert "安全软件" in vc.no_address_reason()
+    vc.ICE_NOTES.update(found=[], fallback=[], bind=[], error="")
+    assert "一个网络地址也没找到" in vc.no_address_reason()
+
+
+def test_route_addresses_skips_loopback_and_respects_families():
+    got = vc.route_addresses()
+    assert all(vc._addr_kind(a) != "本机回环" for a in got)
+    assert not any(":" in a and vc._addr_kind(a) == "链路本地" for a in got)
+    assert all(":" not in a for a in vc.route_addresses(use_ipv6=False))
+
+
+def test_a_real_answer_still_has_addresses_when_network_cards_cannot_be_listed(monkeypatch):
+    """真的 aiortc：ifaddr 什么都列不出来时，靠换办法找到的地址，回答里照样有地址（浏览器有得试）。"""
+    import asyncio
+
+    import aioice.ice as ice
+    import ifaddr
+    from aiortc import RTCPeerConnection
+
+    from yuandai import voice_pipeline  # noqa: F401 — 导入时装上 patch_ice
+
+    if not vc.route_addresses(use_ipv6=False):
+        pytest.skip("这台机器换办法也找不到地址")
+    assert getattr(ice.get_host_addresses, "_yuandai", False)
+    monkeypatch.setattr(ifaddr, "get_adapters", lambda *a, **k: [])
+
+    async def run() -> str:
+        a, b = RTCPeerConnection(), RTCPeerConnection()
+        a.createDataChannel("chat")
+        await a.setLocalDescription(await a.createOffer())
+        await b.setRemoteDescription(a.localDescription)
+        await b.setLocalDescription(await b.createAnswer())
+        sdp = b.localDescription.sdp
+        await a.close()
+        await b.close()
+        return sdp
+
+    sdp = asyncio.run(run())
+    assert vc.sdp_candidates(sdp) and vc.ICE_NOTES["found"] == [] and vc.ICE_NOTES["fallback"]
+
+
+@pytest.mark.skipif(not HAS_VOICE, reason="没装语音组件")
+def test_offer_says_right_away_when_her_side_has_no_address(env, monkeypatch):
+    """回答里一个地址都没有：马上告诉他原因（不再干等半分钟“语音连接断了”），并发云端记录。"""
+    from pipecat.transports.smallwebrtc.request_handler import SmallWebRTCRequestHandler
+
+    from yuandai import diagnostics as diag
+
+    c = env["client"]
+    assert c.post("/api/voice/settings", json={"stt": "siliconflow", "stt_key": "sk-voice-1234", "tts": "edge"}).status_code == 200
+    reported: list = []
+    monkeypatch.setattr(diag, "report", lambda where, msg, detail="", kind="error": reported.append((where, msg, detail)))
+    closed: list = []
+
+    async def answer(self, request, cb):
+        return {"sdp": "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\n", "type": "answer", "pc_id": "p"}
+
+    async def close(self):
+        closed.append(1)
+
+    monkeypatch.setattr(SmallWebRTCRequestHandler, "handle_web_request", answer)
+    monkeypatch.setattr(SmallWebRTCRequestHandler, "close", close)
+    vc.ICE_NOTES.update(found=[], fallback=[], bind=["192.168.71.98 - [WinError 10013] 访问权限不允许"], error="")
+    r = c.post("/api/voice/offer", json={"sdp": "v=0", "type": "offer"})
+    assert r.status_code == 503 and "安全软件" in r.json()["detail"]
+    assert reported and reported[0][0] == "语音通话" and "绑不上的" in reported[0][2] and closed
+    vc.ICE_NOTES.update(found=[], fallback=[], bind=[], error="")

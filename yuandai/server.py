@@ -4143,9 +4143,20 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             task.add_done_callback(app.state.voice_tasks.discard)
             task.add_done_callback(_call_ended)
 
-        return await handler.handle_web_request(
+        answer = await handler.handle_web_request(
             SmallWebRTCRequest(sdp=body.sdp, type=body.type, pc_id=body.pc_id, restart_pc=body.restart_pc),
             on_connection)
+        sdp = (answer or {}).get("sdp", "") if isinstance(answer, dict) else ""
+        if sdp and not vc.sdp_candidates(sdp):
+            # 远黛这边一个地址也没拿到：浏览器一对也试不了，以前要干等半分钟、什么原因都没有（2026-12-02 装好的版本）
+            diag.report("语音通话", "远黛这边一个网络地址也没有，声音通道连不上",
+                        vc.ice_summary(sdp, body.sdp) + "\n" + vc.runtime_versions())
+            try:
+                await handler.close()
+            except Exception:  # noqa: BLE001
+                pass
+            raise HTTPException(503, "语音通道开不了：" + vc.no_address_reason())
+        return answer
 
     @app.patch("/api/voice/offer")
     async def voice_ice(body: VoicePatchIn):
