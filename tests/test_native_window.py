@@ -113,6 +113,47 @@ def test_hidden_when_started_quietly(tmp_path):
     assert fake.window.kw["hidden"] is True                 # 开机自启：只在托盘里
 
 
+def test_window_comes_back_where_he_left_it(tmp_path, monkeypatch):
+    """12-04：他说每次重启都跑到屏幕左上角。收起来 / 退出 / 拖动停下时记下位置，下次显示时放回去。"""
+    screen = {"place": {"rect": [100, 100, 1380, 920], "max": False}}
+    put = []
+    monkeypatch.setattr(nw, "get_placement", lambda hwnd: dict(screen["place"]))
+    monkeypatch.setattr(nw, "set_placement", lambda hwnd, place: put.append(place) or True)
+    monkeypatch.setattr(nw, "dark_caption", lambda hwnd: True)
+
+    class Handle:
+        def ToInt64(self):
+            return 42
+
+    def opened(fake):
+        fake.window.native = type("N", (), {"Handle": Handle()})()
+        fake.window.events.moved = Event()
+        return fake.window
+
+    fake = FakeWebview()
+    win = nw.NativeWindow("http://x", tmp_path, webview_module=fake)
+
+    def during(w):
+        opened(fake)
+        w.events.shown.fire()
+        assert put == []                                    # 第一次开：没记过，就用默认位置
+        screen["place"] = {"rect": [1900, 200, 3000, 1000], "max": True}   # 他拖到副屏、最大化
+        w.events.closing.fire()                             # 点 ×：收起来时记下
+        win.quit()
+    _run(win, during)
+    assert win.load_placement() == {"rect": [1900, 200, 3000, 1000], "max": True}
+
+    fake2 = FakeWebview()
+    win2 = nw.NativeWindow("http://x", tmp_path, webview_module=fake2)
+
+    def during2(w):
+        opened(fake2)
+        w.events.shown.fire()
+        win2.quit()
+    _run(win2, during2)
+    assert put == [{"rect": [1900, 200, 3000, 1000], "max": True}]     # 重启后放回原处
+
+
 def test_caption_colors_are_windows_colorrefs():
     assert nw.colorref((0x1A, 0x15, 0x17)) == 0x17151A
     assert nw.colorref((0xF3, 0xED, 0xE7)) == 0xE7EDF3

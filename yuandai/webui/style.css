@@ -343,10 +343,13 @@ input:focus, .card textarea:focus, .card select:focus { border-color: var(--velv
   display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
 }
 .provider .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
-.local-fold, .free-fold, .route-help { margin-top: 10px; }
+.local-fold { margin-top: 10px; }
 .card .fold > summary { font-size: 14px; font-weight: 500; }
 .card .fold[open] > summary { margin-bottom: 10px; }
 /* 收起来的“说明”：一行小字，不抢眼 */
+.card .own-fold { margin-top: 14px; }
+.card .own-fold > summary { font-size: 13px; font-weight: 400; color: var(--muted); }
+.memory.off { opacity: .55; }
 .card .explain-fold { margin: 2px 0 12px; }
 .card .explain-fold > summary { font-size: 13px; font-weight: 400; color: var(--muted); display: inline-flex; }
 .card .explain-fold > summary::after { margin-left: 6px; font-size: 15px; }
@@ -485,19 +488,6 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .voice-local .hint { flex: 1 1 260px; }
 .voice-install .neg { color: var(--danger); font-weight: 600; }
 
-.route { border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 8px; }
-/* 每个分工一行：左边名字，右边选服务；选了服务才多出模型框 */
-.route-head { display: grid; grid-template-columns: 6.5em 1fr; align-items: center; gap: 10px; }
-.route-head > b { font-size: 14px; font-weight: 600; }
-.route [id$="-detail"] { margin: 8px 0 0 calc(6.5em + 10px); }
-.route [id$="-detail"] .field { margin-bottom: 8px; }
-.route small[id$="-status"]:not(:empty) { display: block; margin: 4px 0 0 calc(6.5em + 10px); }
-.route-verifier { border-top: 1px dashed var(--line); padding-top: 8px; margin: 8px 0 14px; }
-@media (max-width: 560px) {
-  .route-head { grid-template-columns: 1fr; gap: 4px; }
-  .route [id$="-detail"], .route small[id$="-status"]:not(:empty) { margin-left: 0; }
-}
-.route select[id$="-list"] { margin-top: 6px; }
 .hint.neg { color: var(--danger); }
 .model-note { color: var(--muted, #7a7a7a); }
 
@@ -540,16 +530,6 @@ hr.soft { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 .tool-shot img { max-width: 100%; max-height: 420px; border-radius: 10px; border: 1px solid var(--line); display: block; }
 
 /* 花费（设置 → 花费） */
-.cost-summary { display: grid; gap: 4px; margin: 6px 0 10px; }
-.cost-summary .warn { color: #b7791f; }
-.cost-summary .neg { color: #c53030; }
-.cost-tables { display: flex; flex-wrap: wrap; gap: 16px; }
-.cost-tables h4, #cost-card h4 { margin: 10px 0 4px; }
-.cost-table td, .cost-table th { font-size: 13px; }
-.cost-days { display: grid; gap: 3px; max-width: 520px; }
-.cost-day { display: grid; grid-template-columns: 3.5em 1fr 9em; gap: 8px; align-items: center; font-size: 13px; }
-.cost-bar { background: var(--line); border-radius: 3px; height: 8px; overflow: hidden; }
-.cost-bar i { display: block; height: 100%; background: #e9a3b4; }
 
 
 /* ---------- 顶栏右边的模型胶囊 + 切换面板 ---------- */
@@ -1378,15 +1358,6 @@ a.msg-file:hover { border-color: var(--accent); }
 .vn-text { padding: 8px 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-size: 14px; max-width: 100%; white-space: pre-wrap; }
 .vn-text.hidden { display: none; }
 
-/* 免费额度体检 */
-.free-headline { margin: 8px 0; }
-.free-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
-.free-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
-.free-item .free-top { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-.free-item .free-verdict { font-size: 12px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line); }
-.free-item .free-verdict.good { color: var(--ok); border-color: var(--ok); }
-.free-item .free-verdict.bad { color: var(--danger); border-color: var(--danger); }
-.free-item small { display: block; margin-top: 3px; }
 
 /* 设置 → 语音对话 → 挑声音 */
 .voice-pick { display: flex; flex-direction: column; gap: 14px; }
@@ -1459,3 +1430,14 @@ body.mode-her .voice-heard { color: #fff; }
 /* 喊名字叫醒她：没叫醒时听成了什么、他记下的叫法 */
 .wake-heard { display: grid; gap: 6px; margin: 6px 0 10px; }
 .wake-row { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* 本机大脑没开：只留标题、开关和状态 */
+#brain-card.off > :not(h3):not(.brain-main-switch):not(.brain-status) { display: none !important; }
+#brain-card.off .brain-main-switch small { display: none; }
+/* 开发者用的测试：整张卡片收成一行 */
+.card.dev-fold { padding-top: 14px; padding-bottom: 14px; }
+.card.dev-fold > summary { cursor: pointer; list-style: none; font-size: 14px; color: var(--muted); display: flex; gap: 10px; align-items: baseline; }
+.card.dev-fold > summary::-webkit-details-marker { display: none; }
+.card.dev-fold > summary::after { content: "›"; margin-left: 2px; }
+.card.dev-fold[open] > summary { margin-bottom: 12px; }
+.card.dev-fold[open] > summary::after { content: "⌄"; }

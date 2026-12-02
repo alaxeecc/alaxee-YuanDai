@@ -628,6 +628,16 @@ def test_mcp_remote_web_login_oauth(tmp_path, monkeypatch):
             # 重新连接：用存着的凭证，不用再登录（假服务重启前凭证一直有效）
             m.reload(wait=True, force=True)
             assert m.status()["servers"][0]["status"] == "connected", m.status()
+            # 12-02 Cloudflare：凭证一小时就过期，重启后不该要他重新登录——先用续期凭证换新的
+            f = m.oauth_file("notion")
+            old = json.loads(f.read_text(encoding="utf-8"))
+            old["tokens"]["access_token"], old["saved"] = "at-expired", time.time() - 7200
+            f.write_text(json.dumps(old), encoding="utf-8")
+            m.reload(wait=True, force=True)
+            assert _wait(lambda: m.status()["servers"][0]["status"] == "connected", 20), m.status()
+            renewed = json.loads(f.read_text(encoding="utf-8"))
+            assert renewed["tokens"]["access_token"] not in ("at-expired", old["tokens"]["access_token"]) and renewed["saved"] > old["saved"]
+            assert "logged in as alaxee" in m.call("notion", "whoami", {})
             assert m.oauth_forget("notion") and not m.oauth_file("notion").exists()
             # 他取消了：说清楚，不卡在“要登录”（退出登录后重开这一个，和 /api/mcp/oauth/<名字>/logout 一样）
             m.reload(wait=True, restart=("notion",))

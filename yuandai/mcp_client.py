@@ -127,6 +127,18 @@ class OAuthFile:
         data["redirect"], data["saved"] = self.redirect, time.time()
         self._write(data)
 
+    def expires_at(self) -> float | None:
+        """存着的凭证什么时候过期（存的时间 + 有效期）；不知道返回 None。"""
+        data = self._read()
+        tokens = data.get("tokens") or {}
+        try:
+            return float(data["saved"]) + float(tokens["expires_in"])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def can_refresh(self) -> bool:
+        return bool((self._read().get("tokens") or {}).get("refresh_token"))
+
     async def get_client_info(self):
         from mcp.shared.auth import OAuthClientInformationFull
         data = self._read()
@@ -870,9 +882,22 @@ class McpManager:
         meta = OAuthClientMetadata(
             client_name="远黛 YuanDai", redirect_uris=[redirect], grant_types=["authorization_code", "refresh_token"],
             response_types=["code"], token_endpoint_auth_method="none", scope=spec.get("scope") or None)
-        return OAuthClientProvider(server_url=str(spec["url"]), client_metadata=meta,
-                                   storage=OAuthFile(self.oauth_file(state.name), redirect),
-                                   redirect_handler=on_redirect, callback_handler=on_callback)
+        storage = OAuthFile(self.oauth_file(state.name), redirect)
+
+        class Provider(OAuthClientProvider):
+            """MCP 库读回存着的凭证时不知道它什么时候过期，当它一直有效：重启后拿过期的去连 → 401 → 直接要他重新登录
+            （12-02 Cloudflare：凭证一小时就过期，续期其实一下就成功）。这里告诉它过期时间，过期了先用续期凭证换新的。"""
+
+            async def _initialize(self) -> None:
+                await super()._initialize()
+                if self.context.current_tokens is not None:
+                    exp = storage.expires_at()
+                    if exp is not None:
+                        self.context.token_expiry_time = exp - 60          # 留一分钟：快过期的也先续
+                    elif storage.can_refresh():
+                        self.context.token_expiry_time = 1.0               # 不知道什么时候存的：先续一次
+        return Provider(server_url=str(spec["url"]), client_metadata=meta, storage=storage,
+                        redirect_handler=on_redirect, callback_handler=on_callback)
 
     def oauth_callback(self, login_state: str, code: str = "", iss: str | None = None, error: str = "") -> str:
         """平台跳回来了（网页服务的 /api/mcp/oauth/callback 调这里）。返回是哪个服务；对不上返回空。"""

@@ -153,7 +153,7 @@ function showView(name, tab) {
     let saved = null;
     try { saved = localStorage.getItem(SET_TAB_KEY); } catch (_) { /* 存不了 */ }
     showSettingsTab(tab || (state && !state.configured ? "model" : saved) || "model");
-    loadVoice(); loadRouting(); loadCost(); loadPI(); loadAvatar(); loadEyes();
+    loadVoice(); loadPI(); loadAvatar(); loadEyes();
   }
   if (name === "chat") { $("#input").focus(); scrollDown(); }
 }
@@ -296,6 +296,9 @@ function selectProvider(id, userClicked) {
   const link = $("#key-link");
   link.hidden = !p.key_url;
   if (p.key_url) link.href = p.key_url;
+  const usage = $("#usage-link");
+  usage.hidden = !(p.usage_url && p.key_saved);       // 填了 Key 才有账单可看
+  if (p.usage_url) usage.href = p.usage_url;
   const keyHint = $("#key-hint");
   if (p.key_saved) {
     $("#f-api-key").placeholder = `已保存 ${p.key_masked}，留空表示不修改`;
@@ -1709,8 +1712,8 @@ $("#mcp-config").addEventListener("input", () => { mcpDirty = true; });
 function renderExtensions(info) {
   const sl = $("#skill-list");
   sl.innerHTML = "";
-  $("#skill-count").textContent = info.skills.length ? `（${info.skills.length} 个）` : "";
-  if (!info.skills.length) sl.append(el("div", "empty-list", "还没有 Skill。点“打开 Skills 文件夹”，把 Skill 文件夹放进去，再点“刷新”。"));
+  $("#skill-count").textContent = info.skills.length ? `${info.skills.length} 个` : "";
+  if (!info.skills.length) sl.append(el("div", "empty-list", "还没有。点下面的“自己装一个”。"));
   for (const s of info.skills) {
     const wrap = el("div", "skill-wrap" + (skillOpen.has(s.name) ? " open" : ""));
     const card = el("div", "memory");
@@ -1719,15 +1722,20 @@ function renderExtensions(info) {
     const desc = el("div", "tool-names", s.description);
     desc.title = s.description;
     body.append(desc);
-    const meta = el("div", "m-meta");
-    const [label, cls] = SKILL_STATUS[s.status] || [s.status, ""];
-    meta.append(el("span", "badge " + cls, label));
-    meta.append(el("span", "", s.created_by === "yuandai" ? "远黛写的" : s.source_text));
-    if (s.version) meta.append(el("span", "", "版本 " + s.version));
-    if (s.has_evals) meta.append(el("span", "badge", "有评估用例"));
-    (s.warnings || []).forEach((w) => meta.append(el("span", "badge warn", w)));
-    body.append(meta);
+    // 一行只说要紧的：关着的写“已停用”，她自己写的写出来，有毛病的标出来；来源、版本、评估用例放进“详情”
     const on = s.status === "enabled";
+    const open = skillOpen.has(s.name);
+    const meta = el("div", "m-meta");
+    if (!on) meta.append(el("span", "badge", (SKILL_STATUS[s.status] || [s.status])[0]));
+    if (s.created_by === "yuandai") meta.append(el("span", "", "远黛写的"));
+    (s.warnings || []).forEach((w) => meta.append(el("span", "badge warn", w)));
+    if (open) {
+      if (s.created_by !== "yuandai" && s.source_text) meta.append(el("span", "", s.source_text));
+      if (s.version) meta.append(el("span", "", "版本 " + s.version));
+      if (s.has_evals) meta.append(el("span", "badge", "有评估用例"));
+    }
+    if (meta.childNodes.length) body.append(meta);
+    if (!on) card.classList.add("off");
     const btns = el("div", "skill-btns");
     const btn = el("button", on ? "ghost small" : "primary small", on ? "停用" : "启用");
     btn.addEventListener("click", async () => {
@@ -1740,13 +1748,13 @@ function renderExtensions(info) {
       loadExtensions(false);
     });
     btns.append(btn, more);
-    if (s.installed_from) {
+    if (open && s.installed_from) {
       const up = el("button", "ghost small", "更新");
       up.title = "从 " + s.installed_from + " 下载最新版（旧版本保留在历史里）";
       up.addEventListener("click", () => skillAction(`/api/skills/${encodeURIComponent(s.name)}/update`, {}, up, "检查更新"));
       btns.append(up);
     }
-    if (!s.read_only) {
+    if (open && !s.read_only) {
       const del = el("button", "ghost small danger", "删除");
       del.addEventListener("click", () => {
         if (!confirm(`删除 Skill“${s.name}”？删除前会完整保存一份，之后可以在它的历史里恢复。`)) return;
@@ -1778,23 +1786,23 @@ function renderExtensions(info) {
   const ml = $("#mcp-list");
   ml.innerHTML = "";
   if (info.mcp.config_error) ml.append(el("div", "hint err", "配置有问题：" + info.mcp.config_error));
-  if (!info.mcp.servers.length && !info.mcp.config_error) ml.append(el("div", "empty-list", "还没有 MCP 服务。"));
+  if (!info.mcp.servers.length && !info.mcp.config_error) ml.append(el("div", "empty-list", "还没有。在“加本事”里点“加上”，或者跟她说“帮我接上 ××”。"));
+  if (info.mcp.config_error) $("#mcp-own").open = true;      // 配置写坏了：把框打开给他看
   for (const s of info.mcp.servers) {
     const card = el("div", "memory");
     const body = el("div", "m-body");
     body.append(el("div", "m-content", s.name));
     const meta = el("div", "m-meta");
     const [label, cls] = MCP_STATUS[s.status] || [s.status, ""];
-    meta.append(el("span", "badge " + cls, label));
-    meta.append(el("span", "", s.kind));
-    if (s.status === "connected") meta.append(el("span", "", `${s.tools.length} 个工具`));
+    const tip = el("span", "badge " + cls, label + (s.status === "connected" ? ` · ${s.tools.length} 个功能` : ""));
+    if (s.tools.length) tip.title = s.tools.map((t) => t.name).join("、");      // 具体有哪些功能：指上去看，平时不占地方
+    meta.append(tip);
     body.append(meta);
     if (s.error) body.append(el("div", "hint err", s.error));
     if (s.login_url) {
       body.append(el("div", "hint", "这个服务要你在网页上登录：点下面的按钮，在打开的网页里登录并点“允许”，回来就连上了。"));
       body.append(loginLink(s.login_url, s.name));
     }
-    if (s.tools.length) body.append(el("div", "tool-names", s.tools.map((t) => t.name).join("、")));
     card.append(body);
     if (s.oauth && s.status === "connected") {
       const out = el("button", "ghost small", "退出登录");
@@ -2699,6 +2707,7 @@ async function loadEvals() {
   let r;
   try { r = await api("/api/evals"); } catch (e) { return toast(e.message, true); }
   $("#eval-count").textContent = r.suite.count ? `（${r.suite.count} 个任务）` : "";
+  if (r.status && r.status.running) $("#dev-evals").open = true;      // 正在跑：打开给他看进度
   renderEvolve(r.evolve);
   if (r.suite.error) $("#eval-progress").textContent = r.suite.error;
   else renderEvalStatus(r.status);
@@ -2760,6 +2769,7 @@ function renderEvolve(ev) {
     if (m && m.valid > w.valid) score.append(el("div", "hint", `最近 30 天：${m.valid} 件，做好 ${Math.round((m.rate || 0) * 100)}%`));
   }
   $("#eval-own").disabled = !ev.count;
+  $("#evolve-actions").hidden = !ev.count && !(ev.status || {}).running;   // 还没有她自己的题：按钮点不了，不摆
   const stt = ev.status || {};
   // 练习是她自己做的（自动整理完、空闲时），这里只说她在做什么
   $("#evolve-count").textContent = (ev.count ? `${ev.count} 道` : "")
@@ -2809,10 +2819,8 @@ let evolveTimer = null;
 function renderLearned(changes) {
   const box = $("#evolve-learned");
   box.innerHTML = "";
-  if (!changes.length) {
-    box.append(el("div", "hint", "还没有。她自己的题练会了，学到的方法会出现在这里；发现学错了改掉的也会写在这里。"));
-    return;
-  }
+  $("#evolve-learned-box").hidden = !changes.length;
+  if (!changes.length) return;
   for (const c of changes) {
     const gone = c.undone || c.retired;
     const row = el("div", "memory" + (gone ? " negated" : ""));
@@ -3854,298 +3862,6 @@ $("#v-stt-local-btn").addEventListener("click", async () => {
   finally { btn.disabled = false; }
 });
 
-// ================================================================ 按任务选模型
-const ROUTE_ROLES = ["strong", "background", "spare", "vision"];
-const LOOKS_VISION = /vl\b|vl-|vision|4v|\dv\b|\dv-|omni|4o|gemini|claude|pixtral|llava|minicpm-v|qvq|glm-.*v/i;
-let routingInfo = null;
-function setRouteResult(text, cls) { const r = $("#r-result"); r.textContent = text; r.className = "test-result " + (cls || ""); }
-function routeProvider(role) { return state && state.providers.find((p) => p.id === $(`#r-${role}-provider`).value); }
-function updateRouteForm(role, clearModel) {
-  const p = routeProvider(role);
-  $(`#r-${role}-detail`).hidden = !p;
-  $(`#r-${role}-list`).hidden = true;
-  if (clearModel) $(`#r-${role}-model`).value = "";
-  if (!p) return;
-  const needKey = p.needs_key || (p.user && !p.key_saved);
-  $(`#r-${role}-key-field`).hidden = p.group === "local" || !!p.key_saved;   // Key 已经填过就不再摆一个框出来
-  $(`#r-${role}-key`).value = "";
-  $(`#r-${role}-key`).placeholder = p.key_saved ? "已保存，不改就留空" : (needKey ? "粘贴 Key" : "没有就留空");
-  $(`#r-${role}-key-hint`).textContent = p.key_saved ? `已保存 ${p.key_masked}（和“选择模型服务”里的是同一个 Key）` : "";
-  const link = $(`#r-${role}-key-link`);
-  link.hidden = !p.key_url; if (p.key_url) link.href = p.key_url;
-}
-function renderRouting() {
-  if (!routingInfo || !state) return;
-  $("#r-main-model").textContent = routingInfo.main.model || "未设置";
-  for (const role of ROUTE_ROLES) {
-    const r = routingInfo.roles[role];
-    const sel = $(`#r-${role}-provider`);
-    sel.innerHTML = "";
-    const off = document.createElement("option"); off.value = ""; off.textContent = "不单独设置（用日常模型）"; sel.append(off);
-    // 分组：填过 Key 的（选了就能用）放最前面，其次还要填 Key 的，本机程序放最后
-    const groups = [["能直接用（Key 已填）", (x) => x.group !== "local" && (x.key_saved || !x.needs_key)],
-      ["还要填 Key", (x) => x.group !== "local" && !(x.key_saved || !x.needs_key)], ["本机模型程序", (x) => x.group === "local"]];
-    for (const [label, test] of groups) {
-      const ps = state.providers.filter((x) => x.id !== "custom" && test(x));
-      if (!ps.length) continue;
-      const og = document.createElement("optgroup"); og.label = label;
-      for (const p of ps) { const o = document.createElement("option"); o.value = p.id; o.textContent = p.name; og.append(o); }
-      sel.append(og);
-    }
-    sel.value = r.provider || "";
-    if (sel.value !== (r.provider || "")) sel.value = "";
-    updateRouteForm(role, false);
-    $(`#r-${role}-model`).value = r.model || "";
-    const st = $(`#r-${role}-status`);
-    st.textContent = r.enabled ? `正在用：${r.provider_name} · ${r.model}` : (r.provider ? "还不能用：" + r.problem : "");
-    st.className = "hint" + (r.provider && !r.enabled ? " neg" : "");
-  }
-  $("#r-verifier").value = routingInfo.verifier;
-}
-async function loadRouting() {
-  try {
-    if (!state) await loadState();
-    routingInfo = await api("/api/routing");
-    renderRouting();
-  } catch (e) { setRouteResult("读取设置失败：" + e.message, "neg"); }
-  loadFree();
-}
-
-// ----- 免费额度体检（api_health.py）
-let freeInfo = null;
-const FREE_WORD = { free: "免费", tier: "免费档（有限额）", paid: "要花钱", "": "" };
-function agoText(t) {
-  if (!t) return "";
-  const s = Date.now() / 1000 - t;
-  if (s < 90) return "刚才";
-  if (s < 5400) return `${Math.round(s / 60)} 分钟前`;
-  if (s < 129600) return `${Math.round(s / 3600)} 小时前`;
-  return `${Math.round(s / 86400)} 天前`;
-}
-function renderFree() {
-  const f = freeInfo;
-  if (!f) return;
-  $("#free-headline").textContent = f.headline || "";
-  const n = (f.models || []).length, bad = (f.models || []).filter((m) => ["老失败", "用不了", "暂时用不了"].includes(m.verdict)).length;
-  $("#free-count").textContent = n ? `${n} 个${bad ? `，${bad} 个现在用不了` : ""}` : "还没有记录";
-  const list = $("#free-list");
-  list.innerHTML = "";
-  for (const m of f.models || []) {
-    const div = document.createElement("div");
-    div.className = "free-item";
-    const cls = m.verdict === "好用" ? "good" : (["老失败", "用不了", "暂时用不了"].includes(m.verdict) ? "bad" : "");
-    const stats = m.calls ? `最近 7 天 ${m.calls} 次，成了 ${m.ok} 次（${Math.round((m.rate || 0) * 100)}%）` +
-      (m.avg_s ? `，平均 ${m.avg_s} 秒` : "") : "最近 7 天没用过";
-    const lines = [
-      `<div class="free-top"><b>${escapeHtml(m.provider)}</b> · ${escapeHtml(m.model)}` +
-        ` <span class="free-verdict ${cls}">${escapeHtml(m.verdict)}</span>` +
-        (m.free ? ` <span class="hint">${escapeHtml(FREE_WORD[m.free] || "")}</span>` : "") +
-        (m.roles && m.roles.length ? ` <span class="hint">正在当：${escapeHtml(m.roles.join("、"))}</span>` : "") + `</div>`,
-      `<small class="hint">${escapeHtml(stats)}${m.skip ? "；现在先跳过它：" + escapeHtml(m.skip) : ""}</small>`,
-    ];
-    if (m.why) lines.push(`<small>${escapeHtml(m.why)}</small>`);
-    if (m.good_for) lines.push(`<small class="hint">适合：${escapeHtml(m.good_for)}</small>`);
-    if (m.note) lines.push(`<small class="hint">${escapeHtml(m.note)}</small>`);
-    if (m.last_fail && m.last_fail.raw) lines.push(`<small class="hint">上次失败（${escapeHtml(agoText(m.last_fail.t))}）原话：${escapeHtml(m.last_fail.raw)}</small>`);
-    div.innerHTML = lines.join("");
-    list.append(div);
-  }
-  const probs = (f.check && f.check.problems) || [];
-  for (const p of probs) {
-    const div = document.createElement("div");
-    div.className = "free-item";
-    div.innerHTML = `<div class="free-top"><b>${escapeHtml(p.provider)}</b> <span class="free-verdict bad">${escapeHtml(p.kind)}</span></div>` +
-      `<small>连模型列表都拿不到：${escapeHtml(p.why)}</small><small class="hint">原话：${escapeHtml(p.raw)}</small>`;
-    list.append(div);
-  }
-  const arr = f.arrange;
-  $("#free-arrange").textContent = f.check && f.check.at ? `上次体检：${agoText(f.check.at)}，试了 ${f.check.tried} 个。` + (arr ? "建议：" + arr.why : "") : (arr && arr.background ? "建议：" + arr.why : "");
-  $("#free-apply").hidden = !(arr && arr.background);
-  $("#free-run").disabled = !!f.checking;
-}
-async function loadFree() {
-  try { freeInfo = await api("/api/free_check"); renderFree(); } catch (_) { /* 旧版本没有 */ }
-}
-$("#free-run").addEventListener("click", async () => {
-  const btn = $("#free-run"), res = $("#free-result");
-  btn.disabled = true; res.textContent = "正在挨个试，可能要一分钟…"; res.className = "test-result";
-  try {
-    freeInfo = await api("/api/free_check", {});
-    renderFree();
-    res.textContent = "试完了"; res.className = "test-result ok";
-  } catch (e) { res.textContent = e.message; res.className = "test-result neg"; }
-  btn.disabled = false;
-});
-$("#free-apply").addEventListener("click", async () => {
-  const res = $("#free-result");
-  try {
-    const r = await api("/api/free_check/apply", {});
-    routingInfo = r.routing; renderRouting();
-    freeInfo = r.health; renderFree();
-    res.textContent = "排好了：" + r.why + laterNote(r); res.className = "test-result ok";
-  } catch (e) { res.textContent = e.message; res.className = "test-result neg"; }
-});
-function routingBody() {
-  const body = { verifier: $("#r-verifier").value };
-  for (const role of ROUTE_ROLES) {
-    body[role] = { provider: $(`#r-${role}-provider`).value, model: $(`#r-${role}-model`).value.trim(), api_key: $(`#r-${role}-key`).value.trim() };
-  }
-  return body;
-}
-async function saveRouting() {
-  const r = await api("/api/routing", routingBody());
-  await loadState();
-  routingInfo = r.routing; renderRouting();
-  routingLater = laterNote(r);
-  return r.routing;
-}
-let routingLater = "";
-for (const role of ROUTE_ROLES) {
-  $(`#r-${role}-provider`).addEventListener("change", () => updateRouteForm(role, true));
-  $(`#r-${role}-fetch`).addEventListener("click", async () => {
-    const p = routeProvider(role);
-    if (!p) return;
-    const btn = $(`#r-${role}-fetch`), list = $(`#r-${role}-list`);
-    btn.disabled = true; btn.textContent = "获取中…";
-    try {
-      const r = await api("/api/models", { provider: p.id, base_url: p.base_url, api_key: $(`#r-${role}-key`).value.trim() });
-      if (!r.ok) throw new Error(r.error);
-      let chats = r.models.filter((m) => m.kind === "chat");
-      if (role === "vision") chats = chats.filter((m) => LOOKS_VISION.test(m.id)).concat(chats.filter((m) => !LOOKS_VISION.test(m.id)));
-      list.innerHTML = "";
-      const first = document.createElement("option"); first.value = ""; first.textContent = `从 ${chats.length} 个模型里选…`; list.append(first);
-      for (const m of chats) {
-        const o = document.createElement("option"); o.value = m.id;
-        o.textContent = m.id + (role === "vision" && LOOKS_VISION.test(m.id) ? "（可能会看图）" : "");
-        list.append(o);
-      }
-      list.hidden = false;
-    } catch (e) { setRouteResult(`${p.name} 的模型列表拿不到：${e.message}。可以直接在框里输入模型名。`, "warn"); }
-    finally { btn.disabled = false; btn.textContent = "获取列表"; }
-  });
-  $(`#r-${role}-list`).addEventListener("change", (e) => { if (e.target.value) $(`#r-${role}-model`).value = e.target.value; });
-}
-$("#r-save").addEventListener("click", async () => {
-  try {
-    const info = await saveRouting();
-    const bad = ROUTE_ROLES.map((k) => info.roles[k]).filter((r) => r.provider && !r.enabled);
-    if (bad.length) setRouteResult("已保存。还差一步：" + bad.map((r) => `${r.name}${r.problem}`).join("；"), "warn");
-    else setRouteResult("已保存。" + routingLater, "ok");
-  } catch (e) { setRouteResult(e.message, "neg"); }
-});
-$("#r-test").addEventListener("click", async () => {
-  const btn = $("#r-test");
-  btn.disabled = true; setRouteResult("正在测试…", "");
-  try {
-    const info = await saveRouting();
-    const parts = [];
-    let allOk = true;
-    for (const role of ROUTE_ROLES) {
-      const r = info.roles[role];
-      if (!r.provider) continue;
-      if (!r.enabled) { parts.push(`${r.name}：${r.problem}`); allOk = false; continue; }
-      const p = state.providers.find((x) => x.id === r.provider);
-      const t = await api("/api/test", { provider: r.provider, base_url: p ? p.base_url : "", model: r.model });
-      if (!t.ok) allOk = false;
-      parts.push(t.ok ? `${r.name}（${r.model}）能用，${t.ms} 毫秒` : `${r.name}（${r.model}）不能用：${t.error}`);
-    }
-    setRouteResult(parts.length ? parts.join("；") : "都没有单独设置，全部用日常模型。", parts.length ? (allOk ? "ok" : "neg") : "");
-  } catch (e) { setRouteResult(e.message, "neg"); }
-  finally { btn.disabled = false; }
-});
-
-// ================================================================ 花费（usage.py）
-let costInfo = null;
-function setCostResult(text, cls) { const r = $("#cost-result"); r.textContent = text; r.className = "test-result " + (cls || ""); }
-function money(v, cur) { return (cur || "$") + (v >= 1 ? v.toFixed(2) : v >= 0.01 ? v.toFixed(3) : v.toFixed(4)); }
-function tokens(n) { return n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : String(n); }
-function hitRate(a) { return a.in ? Math.round((a.cached / a.in) * 100) + "%" : "—"; }
-function costRow(cells, head) {
-  const tr = document.createElement("tr");
-  for (const c of cells) { const td = document.createElement(head ? "th" : "td"); td.textContent = c; tr.append(td); }
-  return tr;
-}
-function renderCost() {
-  const u = costInfo; if (!u) return;
-  const cur = u.currency, b = u.budget, m = u.month;
-  const sum = $("#cost-summary"); sum.innerHTML = "";
-  const parts = [
-    `这个月估算 <b>${money(m.cost, cur)}</b>` + (b.monthly > 0 ? `（预算 ${money(b.monthly, cur)}，用了 ${Math.round((b.spent / b.monthly) * 100)}%）` : "（没设预算）"),
-    `今天 <b>${money(u.today.cost, cur)}</b>，${u.today.calls} 次`,
-    `这个月 ${m.calls} 次，输入 ${tokens(m.in)}（缓存命中 ${hitRate(m)}），输出 ${tokens(m.out)}`,
-  ];
-  if (m.unpriced) parts.push(`<span class="warn">${m.unpriced} 次用的模型价格未知，没算进去：在下面填上价格</span>`);
-  if (m.unreported) parts.push(`${m.unreported} 次没报告用量（只记了次数）`);
-  if (b.level === "soft") parts.push('<span class="warn">预算快用完了：她自己过日子、整理记忆只用免费模型</span>');
-  if (b.level === "over") parts.push('<span class="neg">这个月的预算用完了：所有事都只用免费模型</span>');
-  for (const p of parts) { const d = document.createElement("div"); d.innerHTML = p; sum.append(d); }
-  const tp = $("#cost-purpose"); tp.innerHTML = ""; tp.append(costRow(["用途", "花费", "次数", "缓存命中"], true));
-  for (const r of u.by_purpose) tp.append(costRow([r.purpose, money(r.cost, cur), r.calls, hitRate(r)]));
-  if (!u.by_purpose.length) tp.append(costRow(["还没有记录", "", "", ""]));
-  const tm = $("#cost-model"); tm.innerHTML = ""; tm.append(costRow(["模型", "花费", "次数", "缓存命中"], true));
-  for (const r of u.by_model) tm.append(costRow([r.model + (r.local ? "（本机）" : ""), r.unpriced && !r.cost ? "价格未知" : money(r.cost, cur), r.calls, hitRate(r)]));
-  if (!u.by_model.length) tm.append(costRow(["还没有记录", "", "", ""]));
-  const days = $("#cost-days"); days.innerHTML = "";
-  const max = Math.max(0.0001, ...u.days.map((d) => d.cost));
-  for (const d of u.days) {
-    const row = document.createElement("div"); row.className = "cost-day";
-    row.innerHTML = `<span class="cost-date"></span><span class="cost-bar"><i style="width:${Math.max(1, (d.cost / max) * 100)}%"></i></span><span class="cost-val"></span>`;
-    row.querySelector(".cost-date").textContent = d.date.slice(5);
-    row.querySelector(".cost-val").textContent = `${money(d.cost, cur)} · ${d.calls} 次`;
-    days.append(row);
-  }
-  if (!u.days.length) days.textContent = "还没有记录。";
-  $("#cost-budget").value = u.settings.monthly_budget || 0;
-  $("#cost-yield").checked = u.settings.local_yield;
-  $("#cost-heavy").textContent = u.heavy_running ? `（现在 ${u.heavy_running} 开着）` : "";
-  $("#cost-escalate").value = u.settings.escalate;
-  const sbv = String(u.settings.stepback_every ?? 20), sbs = $("#cost-stepback");
-  if (![...sbs.options].some((o) => o.value === sbv)) sbs.append(new Option(`每 ${sbv} 步看一次`, sbv));
-  sbs.value = sbv;
-  const pt = $("#cost-prices"); pt.innerHTML = ""; pt.append(costRow(["模型", "输入", "缓存命中", "输出", "来源"], true));
-  for (const p of u.prices) {
-    const tr = document.createElement("tr"); tr.dataset.model = p.model;
-    const name = document.createElement("td"); name.textContent = p.model; tr.append(name);
-    for (const k of ["in", "cached", "out"]) {
-      const td = document.createElement("td");
-      if (p.source === "本机") { td.textContent = "0"; }
-      else {
-        const inp = document.createElement("input"); inp.type = "number"; inp.min = "0"; inp.step = "0.01"; inp.dataset.k = k;
-        inp.style.width = "6em"; inp.value = p.source === "未知" ? "" : p[k]; inp.placeholder = "?";
-        inp.dataset.orig = inp.value; td.append(inp);
-      }
-      tr.append(td);
-    }
-    const src = document.createElement("td");
-    src.textContent = p.source + (p.offpeak && p.offpeak !== 1 ? `（非高峰 ${p.offpeak * 10} 折）` : "");
-    tr.append(src); pt.append(tr);
-  }
-}
-async function loadCost() {
-  try { costInfo = await api("/api/usage"); renderCost(); }
-  catch (e) { setCostResult("读取失败：" + e.message, "neg"); }
-}
-$("#cost-refresh").addEventListener("click", loadCost);
-$("#cost-save").addEventListener("click", async () => {
-  const prices = {};
-  for (const tr of document.querySelectorAll("#cost-prices tr[data-model]")) {
-    const ins = [...tr.querySelectorAll("input")];
-    if (!ins.length) continue;
-    const src = (costInfo.prices.find((p) => p.model === tr.dataset.model) || {}).source;
-    const changed = ins.some((i) => i.value !== i.dataset.orig);
-    if (!(changed || src === "你填的")) continue;          // 没改过的默认价不存（以后默认价更新了还能跟着变）
-    const v = Object.fromEntries(ins.map((i) => [i.dataset.k, i.value === "" ? null : Number(i.value)]));
-    if (v.in === null || v.out === null) continue;
-    prices[tr.dataset.model] = v;
-  }
-  try {
-    const r = await api("/api/usage/settings", {
-      monthly_budget: Number($("#cost-budget").value || 0), local_yield: $("#cost-yield").checked,
-      escalate: $("#cost-escalate").value, stepback_every: Number($("#cost-stepback").value), prices });
-    costInfo = r.usage; renderCost(); setCostResult("已保存。" + laterNote(r), "ok");
-  } catch (e) { setCostResult(e.message, "neg"); }
-});
-
 // ---------------------------------------------------------------- UE5 形象（face.py）
 
 const FACE_STATE = { idle: "看着你", away: "在做自己的事", sleep: "睡着了", listening: "等你说话", hearing: "在听你说",
@@ -4693,7 +4409,8 @@ async function loadPresence() {
 setInterval(() => { if (document.visibilityState === "visible") loadPresence(); }, 15000);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadPresence(); applyTheme(); } });
 
-// ================================================================ 花费一行（左下角）+ “今天”小窗
+// ================================================================ “今天”小窗：今天和你聊、帮你做事几次
+// 以前这里和左下角写着“今天 $0.12 · 本月 $3.4”：是按公开价估的，不准（12-04 他说没有参考价值，账单去服务商后台看），拿掉了。
 let costBusy = false;
 async function refreshCostLine() {
   if (costBusy) return;
@@ -4701,17 +4418,13 @@ async function refreshCostLine() {
   try {
     const u = await api("/api/usage");
     const sm = u.summary || u;
-    const cur = (sm.currency || "USD") === "USD" ? "$" : (sm.currency || "") + " ";
-    const fmt = (v) => v <= 0 ? cur + "0" : v < 0.01 ? "不到 " + cur + "0.01" : cur + v.toFixed(2);  // 小钱不写一串 0
-    if (sm.today && sm.month) {
-      $("#model-cost").textContent = `今天 ${fmt(sm.today.cost || 0)} · 本月 ${fmt(sm.month.cost || 0)}`;
+    if (sm.today) {
       const mini = $("#today-mini");
       mini.innerHTML = "";
       const p1 = el("p"); p1.append(el("span", "", "和你聊、帮你做事"), el("b", "", `${sm.today.calls || 0} 次`));
-      const p2 = el("p"); p2.append(el("span", "", "今天花了"), el("b", "", fmt(sm.today.cost || 0)));
-      mini.append(p1, p2);
+      mini.append(p1);
     }
-  } catch (_) { /* 没有花费记录也没关系 */ } finally { costBusy = false; }
+  } catch (_) { /* 没有记录也没关系 */ } finally { costBusy = false; }
 }
 
 // ================================================================ 以前的对话（左边栏）
@@ -5007,6 +4720,8 @@ function brainFact(label, value) {
 function renderBrain(b) {
   const c = b.conf || {};
   $("#brain-enabled").checked = !!c.enabled;
+  // 没开的时候只摆开关：“你能等多久”、想不想、自己指定、运行记录都是开了以后才有用的（12-04 他说这页东西多、不知道干嘛的）
+  $("#brain-card").classList.toggle("off", !c.enabled);
   if (!brainFilled) {             // 只在第一次填表：之后刷新状态不覆盖他正在改的
     $("#brain-gguf").value = c.gguf || "";
     $("#brain-engine").value = c.engine || "";
