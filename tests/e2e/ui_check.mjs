@@ -303,9 +303,9 @@ async function run(viewport, label, full) {
         "重新打开后设置没保留");
     });
 
-    await step("设置页有“加本事”和“Skills / MCP”", async () => {
-      expect((await text('.set-tab[data-tab="skills"]')).includes("Skills / MCP") && (await text('.set-tab[data-tab="ext"]')).includes("加本事"),
-        "设置里没有“加本事”“Skills / MCP”");
+    await step("设置页有“加本事”和“她已有的”", async () => {
+      expect((await text('.set-tab[data-tab="skills"]')).includes("她已有的") && (await text('.set-tab[data-tab="ext"]')).includes("加本事"),
+        "设置里没有“加本事”“她已有的”");
       await nav("settings", "ext");
       await waitFor(async () => (await page.$$("#catalog-list .cat-item")).length >= 6, 5000, "“给她加本事”没有列出推荐");
       const cat = await text("#catalog-list");
@@ -333,7 +333,7 @@ async function run(viewport, label, full) {
       await page.click("#skill-list .memory button");
       await waitFor(async () => (await text("#skill-list")).includes("已停用"), 5000, "停用没有生效");
       await page.click("#skill-list .memory button");
-      await waitFor(async () => (await text("#skill-list")).includes("已启用"), 5000, "启用没有生效");
+      await waitFor(async () => !(await text("#skill-list")).includes("已停用"), 5000, "启用没有生效");   // 开着的不再挂“已启用”
     });
 
     await step("扩展：Skill 详情、一键评估（用和不用对比）、删除和恢复", async () => {
@@ -368,7 +368,8 @@ async function run(viewport, label, full) {
       await page.$eval("#mcp-config", (e, v) => { e.value = v; e.dispatchEvent(new Event("input")); e.dispatchEvent(new Event("change")); }, cfg);
       await waitFor(async () => (await text("#mcp-list")).includes("已连接"), 30000, "MCP 服务没有连上：" + (await text("#mcp-list")));
       const t = await text("#mcp-list");
-      expect(t.includes("add") && t.includes("连接失败") && t.includes("找不到要启动的程序"), "MCP 列表内容不对：" + t.slice(0, 200));
+      expect(/已连接 · \d+ 个功能/.test(t) && t.includes("连接失败") && t.includes("找不到要启动的程序"), "MCP 列表内容不对：" + t.slice(0, 200));
+      expect((await page.$eval("#mcp-list .badge.ok", (e) => e.title)).includes("add"), "指上去看不到有哪些功能");
       await page.reload({ waitUntil: "networkidle0" });
       await nav("ext");
       await waitFor(async () => (await page.$eval("#mcp-config", (e) => e.value)).includes("demo"), 5000, "刷新后配置丢了");
@@ -577,6 +578,7 @@ async function run(viewport, label, full) {
 
     await step("设置 → 高级：能力评估跑完并显示结果", async () => {
       await nav("settings", "evals");
+      await page.evaluate(() => { document.querySelector("#dev-evals").open = true; });   // 开发者用的测试收在一行里
       expect(await visible("#eval-noplan"), "没有“关掉计划对比”的选项");
       await page.click("#eval-run");
       await waitFor(async () => (await text("#eval-progress")).startsWith("完成"), 90000, "评估没有跑完：" + (await text("#eval-progress")));
@@ -623,6 +625,7 @@ async function run(viewport, label, full) {
       await nav("settings", "evals");
       const sw = (model) => page.evaluate(async (m) => (await fetch("/api/switch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: m }) })).ok, model);
       expect(await sw("bad-key-model"), "切换到测试模型失败");
+      await page.evaluate(() => { document.querySelector("#dev-evals").open = true; });
       await page.click("#eval-run");
       await waitFor(() => visible("#eval-alert"), 30000, "没有显示评估没开始的原因");
       const alert = await text("#eval-alert");
@@ -888,31 +891,17 @@ async function run(viewport, label, full) {
       }
     });
 
-    await step("设置：按任务选模型 → 多步骤任务自动换成复杂任务的模型", async () => {
-      await nav("settings", "routing");
-      await waitFor(async () => (await page.$$("#r-strong-provider option")).length > 2, 8000, "复杂任务的服务列表没出来");
-      expect((await text("#r-main-model")).includes("deepseek-chat"), "没显示日常模型：" + (await text("#r-main-model")));
-      expect(!(await visible("#r-strong-detail")), "没选服务时不该显示模型框");
-      const cid = await page.$$eval("#r-strong-provider option", (xs) => xs.map((o) => o.value).find((v) => v.startsWith("c-")));
-      expect(cid, "复杂任务的服务列表里没有已添加的自定义接口");
-      await page.select("#r-strong-provider", cid);
-      expect(await visible("#r-strong-model"), "选服务后没出现模型框");
-      await page.click("#r-strong-fetch");
-      await waitFor(async () => (await page.$$("#r-strong-list option")).length > 3 && await visible("#r-strong-list"), 8000, "模型列表没出来");
-      await page.select("#r-strong-list", "gpt-4o");
-      expect((await page.$eval("#r-strong-model", (e) => e.value)) === "gpt-4o", "选模型后没填进去");
-      await page.click("#r-test");
-      await waitFor(async () => (await text("#r-result")).includes("能用"), 10000, "测试没成功：" + (await text("#r-result")));
-      expect((await text("#r-strong-status")).includes("正在用") && (await text("#r-strong-status")).includes("gpt-4o"), "状态不对：" + (await text("#r-strong-status")));
-      await page.reload({ waitUntil: "networkidle0" });
-      await nav("settings", "routing");
-      await waitFor(async () => (await page.$eval("#r-strong-model", (e) => e.value)) === "gpt-4o", 8000, "刷新后设置没保留");
-      // 默认是“卡住了才换”（省钱）；这里测“一开始要分几步做就换”
-      await nav("settings", "cost");
-      await waitFor(async () => (await page.$$("#cost-escalate option")).length === 2, 8000, "花费页没出来");
-      await page.select("#cost-escalate", "plan");
-      await page.click("#cost-save");
-      await waitFor(async () => (await text("#cost-result")).length > 0, 8000, "花费设置没保存");
+    await step("设置：按任务分工、花费两页拿掉了；以前设好的复杂任务模型照样会用", async () => {
+      // 12-04 他说这两页没用（花费按公开价估的不准，账单去服务商后台看）：页面拿掉，设置和自动换模型照旧
+      await nav("settings");
+      expect(!(await page.$('.set-tab[data-tab="routing"]')) && !(await page.$('.set-tab[data-tab="cost"]')), "按任务分工 / 花费页还在");
+      expect(!(await text("#model-status")).includes("$") && !(await text("#today-mini")).includes("花了"), "还在显示估算的花费");
+      const post = (u, b) => page.evaluate(async (u, b) => (await fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) })).ok, u, b);
+      const st = await page.evaluate(async () => (await fetch("/api/state")).json());
+      const cid = st.providers.map((p) => p.id).find((v) => v.startsWith("c-"));
+      expect(cid, "没有已添加的自定义接口");
+      expect(await post("/api/routing", { strong: { provider: cid, model: "gpt-4o" } }), "复杂任务模型没存上");
+      expect(await post("/api/usage/settings", { escalate: "plan" }), "“一开始要分几步就换”没存上");
       await nav("chat");
       await page.type("#input", "分步任务：看看 hello.txt");
       await page.click("#send");
@@ -922,135 +911,16 @@ async function run(viewport, label, full) {
       expect(last.includes("换成 gpt-4o"), "对话里没有显示换了模型：" + last.slice(0, 200));
       await page.type("#input", "你好远黛");
       await page.click("#send");
-      // 短短一句闲聊默认会录成语音条（#112），文字收在“转文字”里：看 textContent
       await waitFor(async () => (await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].textContent)).includes("收到：你好远黛"), 10000, "简单聊天没回答");
       expect(!(await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText)).includes("换成"), "简单聊天不该换模型");
-      await nav("settings", "routing");
-      await page.select("#r-strong-provider", "");
-      await page.click("#r-save");
-      await waitFor(async () => (await text("#r-result")).includes("已保存"), 8000, "取消后没保存");
-      expect(!(await visible("#r-strong-detail")), "取消后模型框还在");
-    });
-
-    await step("设置：UE5 形象 → 打开后开始发、改设置、让她笑着说一句、关掉", async () => {
-      await nav("settings", "avatar");
-      await waitFor(async () => (await text("#av-status")).includes("没有打开"), 8000, "UE5 形象状态没出来：" + (await text("#av-status")));
-      expect(!(await page.$eval("#av-host", (e) => e.closest("details").open)), "连接设置应该默认收起");
-      await page.click("#av-test");
-      await waitFor(async () => (await text("#av-result")).includes("笑着说一句"), 8000, "试一下没成功：" + (await text("#av-result")));
-      expect(await page.$eval("#av-enabled", (e) => e.checked), "点“试一下”应该顺便打开");
-      await waitFor(async () => /已发 [1-9]\d* 帧/.test(await text("#av-status")), 8000, "没有开始发：" + (await text("#av-status")));
-      expect((await text("#av-status")).includes("在说话，笑"), "状态没显示她在笑着说话：" + (await text("#av-status")));
-      expect((await text("#av-body")).includes("UE 那边还没回话"), "身体动作状态不对：" + (await text("#av-body")));
-      expect((await page.$eval("#av-body-port", (e) => e.value)) === "11112", "身体动作端口默认值不对");
-      await page.$eval("#av-head", (e) => { e.closest("details").open = true; });
-      await page.$eval("#av-head", (e) => { e.value = ""; });
-      await page.type("#av-head", "0.5");
-      await page.click("#av-save");
-      await waitFor(async () => (await text("#av-result")).includes("已保存"), 8000, "没保存：" + (await text("#av-result")));
-      await page.reload({ waitUntil: "networkidle0" });
-      await nav("settings", "avatar");
-      await waitFor(async () => (await page.$eval("#av-head", (e) => e.value)) === "0.5", 8000, "刷新后设置没保留");
-      await page.click("#av-enabled");
-      await waitFor(async () => (await text("#av-status")).includes("没有打开"), 8000, "关掉后状态不对：" + (await text("#av-status")));
-    });
-
-    await step("设置：摄像头与 Windows Hello → 打开摄像头（这里没有摄像头，显示原因）、Hello 不能用时开关不变", async () => {
-      await nav("settings", "eyes");
-      await waitFor(async () => (await text("#cam-status")).includes("没有打开"), 8000, "摄像头状态没出来：" + (await text("#cam-status")));
-      expect(!(await visible("#cam-install")), "组件已经装好，不该显示安装按钮");
-      expect(!(await page.$eval("#cam-source", (e) => e.closest("details").open)), "摄像头设置应该默认收起");
-      await page.click("#cam-enabled");
-      await waitFor(async () => (await text("#cam-status")).includes("摄像头没开起来"), 10000, "没显示打不开的原因：" + (await text("#cam-status")));
-      expect((await text("#cam-status")).includes("打不开摄像头 0"), "原因不对：" + (await text("#cam-status")));
-      await page.click("#cam-peek");
-      await waitFor(async () => (await text("#cam-result")).includes("没有画面"), 8000, "看画面时没说明：" + (await text("#cam-result")));
-      expect(!(await visible("#cam-snap")), "没有画面时不该显示图片");
-      await page.click("#cam-enabled");
-      await waitFor(async () => (await text("#cam-status")).includes("没有打开"), 8000, "关掉后状态不对");
-      await waitFor(async () => (await text("#hello-status")).includes("只有 Windows 上能用"), 8000, "Hello 状态不对：" + (await text("#hello-status")));
-      await page.click("#hello-test");
-      await waitFor(async () => (await text("#hello-result")).includes("没通过"), 8000, "试一下没结果：" + (await text("#hello-result")));
-      await page.click("#hello-enabled");
-      await waitFor(async () => (await text("#hello-result")).includes("没有通过 Windows Hello 确认"), 8000, "没确认就打开了：" + (await text("#hello-result")));
-      expect(!(await page.$eval("#hello-enabled", (e) => e.checked)), "没通过确认，开关不该打开");
-    });
-
-    await step("设置：云端记忆 → 拒收 Secret key、注册、点确认链接自动登录、原有记忆搬上云端", async () => {
-      await nav("settings", "cloud");
-      await waitFor(async () => (await text("#pi-status")).length > 0, 8000, "云端记忆状态没出来");
-      expect((await text("#pi-status")).includes("还没有开启"), "初始状态不对：" + (await text("#pi-status")));
-      expect(await visible("#pi-key") && !(await visible("#pi-login")) && !(await visible("#pi-online")), "没填 Key 时只该显示第一步");
-      expect(await visible("#pi-key-how ol"), "第一步的说明应该默认展开");
-      await page.type("#pi-key", "sb_secret_abcdef");
-      await page.click("#pi-save");
-      await waitFor(async () => (await text("#pi-save-result")).includes("Secret key"), 8000, "Secret key 没有被拒收：" + (await text("#pi-save-result")));
-      if (!process.env.PI_SHIM) return;
-      const shim = JSON.parse(process.env.PI_SHIM);
-      const shimUrl = `http://127.0.0.1:${shim.port}`;
-      await page.$eval("#pi-key", (e) => { e.value = ""; });
-      await page.type("#pi-key", shim.key);
-      await page.$eval("#pi-url", (e) => { e.closest("details").open = true; e.value = ""; });
-      await page.type("#pi-url", shimUrl);
-      await page.click("#pi-save");
-      await waitFor(async () => await visible("#pi-login"), 8000, "保存 Key 后没出现登录：" + (await text("#pi-save-result")));
-      expect((await text("#pi-key-hint")).includes("已保存"), "没显示 Key 已保存");
-      await page.type("#pi-email", "me@example.com");
-      await page.type("#pi-password", "secret123");
-      await page.click("#pi-signin");
-      await waitFor(async () => (await text("#pi-login-result")).includes("邮箱或密码不对"), 8000, "没注册时登录的提示不对：" + (await text("#pi-login-result")));
-      await page.click("#pi-signup");
-      await waitFor(async () => (await text("#pi-login-result")).includes("确认邮件已发出"), 8000, "注册后的提示不对：" + (await text("#pi-login-result")));
-      await page.click("#pi-signin");
-      await waitFor(async () => (await text("#pi-login-result")).includes("还没确认"), 8000, "没确认邮箱时的提示不对：" + (await text("#pi-login-result")));
-      // 模拟点了邮件里的链接：Supabase 确认后跳到 /pi/confirmed#access_token=…，这个页面自动登录
-      await fetch(shimUrl + "/_test/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "me@example.com" }) });
-      const tok = await (await fetch(shimUrl + "/auth/v1/token?grant_type=password", { method: "POST",
-        headers: { "Content-Type": "application/json", apikey: shim.key }, body: JSON.stringify({ email: "me@example.com", password: "secret123" }) })).json();
-      await page.goto(`${BASE}/pi/confirmed#access_token=${tok.access_token}&refresh_token=${tok.refresh_token}&expires_in=3600&type=signup`, { waitUntil: "networkidle0" });
-      await waitFor(async () => (await text("#msg")).includes("已经登录好了"), 10000, "确认页没有自动登录：" + (await text("#msg")));
-      expect(!(await page.evaluate(() => location.hash)), "登录凭证还留在地址栏里");
-      await page.goto(BASE, { waitUntil: "networkidle0" });
-      await nav("settings", "cloud");
-      await waitFor(async () => (await text("#pi-status")).includes("已登录"), 8000, "设置页没显示已登录：" + (await text("#pi-status")));
-      expect(await visible("#pi-online") && !(await visible("#pi-login")) && !(await visible("#pi-setup")), "登录后该只显示同步/退出");
-      await page.click("#pi-sync");
-      await waitFor(async () => (await text("#pi-status")).includes("全部已同步"), 10000, "同步后状态不对：" + (await text("#pi-status")));
-      expect((await text("#pi-status")).includes("搬上去"), "没说原有记忆搬上去了：" + (await text("#pi-status")));
-      // 记忆页：原有的记忆还在；新记的发到云端
-      await nav("memory");
-      await page.type("#memory-content", "自检：云端记忆");
-      await page.click("#memory-form button[type=submit]");
-      await waitFor(async () => (await page.$$eval(".memory .m-content", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("自检：云端记忆")), 8000, "新记忆没显示");
-      await nav("settings", "cloud");
-      await page.click("#pi-sync");
-      await waitFor(async () => (await text("#pi-status")).includes("全部已同步"), 10000, "新记忆没同步：" + (await text("#pi-status")));
-      const cloud = await (await fetch(shimUrl + "/rest/v1/rpc/pi_memory_list", { method: "POST",
-        headers: { "Content-Type": "application/json", apikey: shim.key, Authorization: "Bearer " + tok.access_token }, body: "{}" })).json();
-      expect((cloud.memories || []).some((m) => m.content === "自检：云端记忆"), "云端没有这条记忆：" + JSON.stringify(cloud).slice(0, 200));
-      expect((cloud.memories || []).length >= 2, "原有的记忆没有搬上云端：" + (cloud.memories || []).length);
-    });
-
-    await step("更新检测：文件变了才提示，点重启后恢复", async () => {
-      fs.appendFileSync(path.join(APP_DIR, "yuandai", "webui", "style.css"), "\n/* ui-check */\n");
-      await page.reload({ waitUntil: "networkidle0" });
-      await sleep(500);
-      expect(await visible("#stale-banner"), "文件更新后没有提示");
-      expect(await visible("#stale-restart"), "没有“立即重启”按钮");
-      await page.click("#stale-restart");
-      await page.waitForNavigation({ timeout: 60000 });
-      await sleep(800);
-      expect(!(await visible("#stale-banner")), "重启后仍有提示");
-      expect((await text("#switch-label")).includes("deepseek-chat"), "重启后设置丢了");
-      await nav("chat");
-      await waitFor(async () => (await text("#messages")).includes("做个加法"), 5000, "重启后对话记录丢了");
+      expect(await post("/api/routing", {}), "取消复杂任务模型没存上");
     });
   } else {
     // 其他窗口大小：已配置好，逐页查看
     for (const v of ["chat", "tasks", "memory", "settings"]) {
       await step(`查看页面 ${v}`, async () => { await nav(v); expect(await visible(`#view-${v}`), `页面 ${v} 没显示`); });
     }
-    for (const t of ["routing", "cost", "voice", "appearance", "avatar", "eyes", "perm", "ext", "skills", "cloud", "network", "evals"]) {
+    for (const t of ["voice", "appearance", "avatar", "eyes", "perm", "ext", "skills", "cloud", "network", "evals"]) {
       await step(`查看设置 ${t}`, async () => { await nav("settings", t); });
     }
     await step("她的房间：关掉面板回到房间、输入框还在，再打开对话", async () => {

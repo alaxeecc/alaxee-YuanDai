@@ -285,7 +285,7 @@
           </div>
         </header>
         <nav class="set-groups" id="set-groups" role="tablist">
-          <button type="button" class="set-group" role="tab" data-group="models">模型与花费</button>
+          <button type="button" class="set-group" role="tab" data-group="models">模型</button>
           <button type="button" class="set-group" role="tab" data-group="voice">声音</button>
           <button type="button" class="set-group" role="tab" data-group="look">形象与房间</button>
           <button type="button" class="set-group" role="tab" data-group="abilities">能力</button>
@@ -294,20 +294,18 @@
         </nav>
         <nav class="set-tabs" id="set-tabs" role="tablist">
           <button type="button" class="set-tab" role="tab" data-group="models" data-tab="model">选模型</button>
-          <button type="button" class="set-tab" role="tab" data-group="models" data-tab="routing">按任务分工</button>
-          <button type="button" class="set-tab" role="tab" data-group="models" data-tab="cost">花费</button>
           <button type="button" class="set-tab" role="tab" data-group="voice" data-tab="voice">语音</button>
           <button type="button" class="set-tab" role="tab" data-group="look" data-tab="appearance">界面外观</button>
           <button type="button" class="set-tab" role="tab" data-group="look" data-tab="avatar">UE5 形象</button>
           <button type="button" class="set-tab" role="tab" data-group="look" data-tab="eyes">摄像头与刷脸</button>
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="perm">权限</button>
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="ext">加本事</button>
-          <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="skills">Skills / MCP</button>
+          <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="skills">她已有的</button>
           <button type="button" class="set-tab" role="tab" data-group="account" data-tab="cloud">云端记忆</button>
           <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="network">网络</button>
           <!-- 本机大脑收在“高级”里（2026-12-02 他定：本机模型现在不用，设置里收起来，代码留着） -->
           <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="brain">本机大脑</button>
-          <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="evals">能力评估</button>
+          <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="evals">她的进步</button>
         </nav>
 
         <div class="set-pane" data-pane="model">
@@ -338,7 +336,9 @@
             <input id="f-base-url" placeholder="https://…/v1" spellcheck="false">
           </label>
           <label class="field" id="key-field">
-            <span>API Key <a id="key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
+            <span>API Key <a id="key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a>
+              <!-- 花了多少钱：远黛按公开价估的不准（12-04 他说没参考价值），直接去服务商后台看真的账单 -->
+              <a id="usage-link" target="_blank" rel="noopener noreferrer" hidden>看用量和账单 ↗</a></span>
             <div class="input-with-btn">
               <input id="f-api-key" type="password" autocomplete="off" spellcheck="false">
               <button type="button" id="toggle-key" class="ghost small">显示</button>
@@ -377,134 +377,9 @@
         </div>
 
         </div>
-        <div class="set-pane" data-pane="routing">
-        <div class="card" id="free-card">
-          <h3>体检 <span class="hint">看看现在哪些模型能用，再一键排好后台和备用；结果会记住，换页面不用重做</span></h3>
-          <p id="free-headline" class="free-headline"></p>
-          <p id="free-arrange" class="hint"></p>
-          <div class="test-row">
-            <button type="button" id="free-run" class="ghost small">体检一下</button>
-            <button type="button" id="free-apply" class="primary small" hidden>按结果排好后台和备用</button>
-            <span id="free-result" class="test-result"></span>
-          </div>
-          <details class="fold free-fold" id="free-fold">
-            <summary>每个模型的情况 <span id="free-count" class="hint"></span></summary>
-            <p class="hint">她每次问云端模型都会记一笔：成没成、为什么没成、花了多久。刚失败过、短时间内肯定还会失败的（今天的免费次数用完了、刚被限流、Key 不对、她的话太长它收不下……）她会先跳过、直接换下一个，不在那里白等。“体检一下”会把你填过 Key 的每家服务里免费的模型各问一句很短的话（每个只用一次免费次数）。</p>
-            <div id="free-list" class="free-list"></div>
-          </details>
-        </div>
-        <div class="card" id="routing-card">
-          <h3>按任务选模型 <span class="hint">不单独设置的，都用日常模型 <b id="r-main-model"></b></span></h3>
-          <div class="route" id="r-strong">
-            <label class="route-head">
-              <b>复杂任务</b>
-              <select id="r-strong-provider"></select>
-            </label>
-            <div id="r-strong-detail" hidden>
-              <label class="field">
-                <span>模型</span>
-                <div class="input-with-btn">
-                  <input id="r-strong-model" placeholder="例如 deepseek-v4-pro" spellcheck="false" autocomplete="off">
-                  <button type="button" id="r-strong-fetch" class="ghost small">获取列表</button>
-                </div>
-                <select id="r-strong-list" hidden></select>
-              </label>
-              <label class="field" id="r-strong-key-field">
-                <span>API Key <a id="r-strong-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
-                <input id="r-strong-key" type="password" autocomplete="off" spellcheck="false">
-                <small id="r-strong-key-hint" class="hint"></small>
-              </label>
-            </div>
-            <small id="r-strong-status" class="hint"></small>
-          </div>
-          <div class="route" id="r-background">
-            <label class="route-head">
-              <b>后台的事</b>
-              <select id="r-background-provider"></select>
-            </label>
-            <div id="r-background-detail" hidden>
-              <label class="field">
-                <span>模型</span>
-                <div class="input-with-btn">
-                  <input id="r-background-model" placeholder="例如 glm-4.7-flash" spellcheck="false" autocomplete="off">
-                  <button type="button" id="r-background-fetch" class="ghost small">获取列表</button>
-                </div>
-                <select id="r-background-list" hidden></select>
-              </label>
-              <label class="field" id="r-background-key-field">
-                <span>API Key <a id="r-background-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
-                <input id="r-background-key" type="password" autocomplete="off" spellcheck="false">
-                <small id="r-background-key-hint" class="hint"></small>
-              </label>
-            </div>
-            <small id="r-background-status" class="hint"></small>
-          </div>
-          <div class="route" id="r-spare">
-            <label class="route-head">
-              <b>备用</b>
-              <select id="r-spare-provider"></select>
-            </label>
-            <div id="r-spare-detail" hidden>
-              <label class="field">
-                <span>模型</span>
-                <div class="input-with-btn">
-                  <input id="r-spare-model" placeholder="例如 glm-4.7-flash" spellcheck="false" autocomplete="off">
-                  <button type="button" id="r-spare-fetch" class="ghost small">获取列表</button>
-                </div>
-                <select id="r-spare-list" hidden></select>
-              </label>
-              <label class="field" id="r-spare-key-field">
-                <span>API Key <a id="r-spare-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
-                <input id="r-spare-key" type="password" autocomplete="off" spellcheck="false">
-                <small id="r-spare-key-hint" class="hint"></small>
-              </label>
-            </div>
-            <small id="r-spare-status" class="hint"></small>
-          </div>
-          <div class="route" id="r-vision">
-            <label class="route-head">
-              <b>看图</b>
-              <select id="r-vision-provider"></select>
-            </label>
-            <div id="r-vision-detail" hidden>
-              <label class="field">
-                <span>模型</span>
-                <div class="input-with-btn">
-                  <input id="r-vision-model" placeholder="会看图的模型名，以服务的模型列表为准" spellcheck="false" autocomplete="off">
-                  <button type="button" id="r-vision-fetch" class="ghost small">获取列表</button>
-                </div>
-                <select id="r-vision-list" hidden></select>
-              </label>
-              <label class="field" id="r-vision-key-field">
-                <span>API Key <a id="r-vision-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
-                <input id="r-vision-key" type="password" autocomplete="off" spellcheck="false">
-                <small id="r-vision-key-hint" class="hint"></small>
-              </label>
-            </div>
-            <small id="r-vision-status" class="hint"></small>
-          </div>
-          <label class="route-head route-verifier">
-            <b>检查员</b>
-            <select id="r-verifier">
-              <option value="strong">用复杂任务的模型（更可靠，每次多花一点）</option>
-              <option value="main">和干活的同一个模型</option>
-            </select>
-          </label>
-          <div class="test-row">
-            <button type="button" id="r-save" class="primary small">保存</button>
-            <button type="button" id="r-test" class="ghost small">测试这几个模型</button>
-            <span id="r-result" class="test-result"></span>
-          </div>
-          <details class="fold route-help">
-            <summary>这几个分别什么时候用</summary>
-            <p class="hint">和你聊天、简单的事用“选模型”页选的<b>日常模型</b>。她做事卡住了（反复做同一件事、连着出错）或者检查发现做得不对时，这件事剩下的部分自动换成<b>复杂任务</b>的模型（强一些的，例如 DeepSeek 的 deepseek-v4-pro；想一分步骤就换，在“花费”页改）。她自己过日子、整理记忆用<b>后台</b>的模型（免费的就够，例如智谱的 GLM Flash）。<b>备用</b>的最好是免费的云端模型：本机模型把显卡让给 UE、或者这个月的预算用完时就用它。<b>看图</b>：你发来图片、她要看截图时用，日常模型不会看图（例如 DeepSeek）就选一个会看图的，例如智谱 GLM 或通义千问里带 v / vl 的模型。<b>检查员</b>：用过工具的任务做完后，谁来核对。哪个模型连不上或限流，也会自动换下一个能用的。</p>
-          </details>
-        </div>
-        </div>
-
         <div class="set-pane" data-pane="brain">
         <div class="card" id="brain-card">
-          <h3>本机大脑 <span class="hint">远黛自己运行本机模型，不用另开 LocModel / LM Studio，什么参数都不用调</span></h3>
+          <h3>本机大脑 <span class="hint">用你电脑的显卡跑模型，不花钱；现在没用，一般不用开</span></h3>
           <label class="switch-line brain-main-switch">
             <input type="checkbox" id="brain-enabled">
             <span><b>让远黛自己运行本机模型</b><small>打开就行：引擎她自己下，模型她自己找（LocModel / LM Studio 下好的直接用），参数、MTP、看图她自己配好，还会趁你不在时试出最快的设置。日常、复杂任务和后台的事都改用它，备用模型不变（她把显卡让给 UE 时用备用的）。</small></span>
@@ -588,50 +463,6 @@
             <span id="net-result" class="test-result"></span>
           </div>
           <table class="skill-table net-table" id="net-sites" hidden></table>
-        </div>
-        </div>
-        <div class="set-pane" data-pane="cost">
-        <div class="card" id="cost-card">
-          <h3>花了多少钱 <span class="hint">按公开价估算，以服务商后台的账单为准</span></h3>
-          <div id="cost-summary" class="cost-summary"></div>
-          <div class="cost-tables">
-            <div><h4>按用途（这个月）</h4><table class="skill-table cost-table" id="cost-purpose"></table></div>
-            <div><h4>按模型（这个月）</h4><table class="skill-table cost-table" id="cost-model"></table></div>
-          </div>
-          <h4>最近每天</h4>
-          <div id="cost-days" class="cost-days"></div>
-          <p class="hint">“缓存命中”：和上一次开头一样的部分，云端服务按便宜很多的价算。“没报告用量”的调用只记了次数（有的接口边写边传时不说用了多少）。</p>
-        </div>
-        <div class="card">
-          <h3>省钱的规矩</h3>
-          <label class="field">
-            <span><b>每月预算</b> <small class="hint">美元，按估算算；0 = 不限。到 80% 时她自己过日子、整理记忆只用免费模型；到 100% 时所有事都只用免费模型（本机的，或“按任务选模型”里的备用）</small></span>
-            <input id="cost-budget" type="number" min="0" step="1" style="max-width:10em">
-          </label>
-          <label class="switch-line"><input type="checkbox" id="cost-yield"> UE 开着时不用本机模型（把显卡让给 UE，换成别的模型）<small id="cost-heavy" class="hint"></small></label>
-          <label class="field">
-            <span><b>复杂任务的模型怎么用</b></span>
-            <select id="cost-escalate">
-              <option value="think">只请它想、不让它做：检查、退一步看用它，做事一直用日常模型（省钱，默认）</option>
-              <option value="plan">一开始要分几步做就换它做（贵：带着长长的上文每一步都按它的价算）</option>
-            </select>
-          </label>
-          <label class="field">
-            <span><b>做长任务时退一步看</b> <small class="hint">每做一段，请复杂任务的模型（在“按任务选模型”里设；没设就不看）看一眼有没有真进展、该继续还是换办法、还是先停下跟你说；一次几千字，比在原地多绕几十步省得多</small></span>
-            <select id="cost-stepback">
-              <option value="10">每 10 步看一次</option>
-              <option value="20">每 20 步看一次（默认）</option>
-              <option value="40">每 40 步看一次</option>
-              <option value="0">不看</option>
-            </select>
-          </label>
-          <h4>价格 <small class="hint">每百万 token，美元。“默认”是 2026-11 的公开价；不对或“未知”的可以自己填</small></h4>
-          <table class="skill-table cost-table" id="cost-prices"></table>
-          <div class="test-row">
-            <button type="button" id="cost-save" class="primary small">保存</button>
-            <button type="button" id="cost-refresh" class="ghost small">刷新</button>
-            <span id="cost-result" class="test-result"></span>
-          </div>
         </div>
         </div>
         <div class="set-pane" data-pane="voice">
@@ -918,37 +749,42 @@
           </details>
         </div>
         <div class="card" id="platforms-card">
-          <h3>她接入的平台 <span class="hint">你跟她说“帮我接上 Notion / 飞书 / 高德……”，她会自己去找官方的接法，对话框下面弹出卡片，你贴上 Token、点同意就接上了。</span></h3>
+          <h3>她接入的平台 <span class="hint">跟她说“帮我接上 ××”，她自己去找接法</span></h3>
           <div id="platform-owned" class="memory-list"></div>
           <p class="hint" id="platform-result"></p>
         </div>
         </div>
         <div class="set-pane" data-pane="skills">
-        <p class="pane-intro">她现在有的 Skill 和 MCP 服务；在 GitHub 上看到别的，也可以在这里自己装。两者和用哪个模型无关，换模型不用重新设置。</p>
+        <!-- 12-04 他说这一页乱。只摆两样：她现在有什么（开着还是关着、有没有毛病要你处理），和你要自己装时的入口（收起来）。
+             来源、版本、有没有评估用例、配置文件在哪——平时用不到，放进“详情”和“自己装”里 -->
         <div class="card">
-          <h3>Skills <span class="hint" id="skill-count"></span></h3>
-          <p class="hint">安装方法：在 GitHub 上找到 Skill，复制网页地址（整个仓库或其中某个 Skill 文件夹都行），粘贴到下面的框里，点“安装”。也可以把 Skill 文件夹（里面有 SKILL.md）放进 Skills 文件夹，再点“刷新”。</p>
-          <p class="hint">你给 Claude、Codex 等装过的 Skills（~/.claude/skills、~/.agents/skills）也会出现在这里，可以直接用，也可以单独停用。远黛自己写的 Skill 写好就生效，觉得不对可以停用或删除（删除后能在“详情”里恢复）。</p>
-          <div class="ext-actions">
-            <input id="skill-url" type="text" placeholder="粘贴 GitHub 地址，例如 https://github.com/anthropics/skills" style="flex:1;min-width:260px">
-            <button class="primary small" id="skill-install">安装</button>
-          </div>
-          <div class="ext-actions">
-            <button class="ghost small" id="open-skills">打开 Skills 文件夹</button>
-            <button class="ghost small" id="refresh-ext">刷新</button>
-          </div>
-          <div id="skill-list" class="memory-list"></div>
-        </div>
-
-        <div class="card">
-          <h3>MCP</h3>
-          <p class="hint">配置要从<b>那个 MCP 服务自己的网页</b>（通常是它的 GitHub 页面）复制，是一段以 {"mcpServers": 开头的文字。粘贴到下面的空白框里，点一下框外面就自动保存、连上（她正在回答也可以）。需要 Key 的地方可以写成 ${变量名}，远黛会从 .env 读取。</p>
+          <h3>工具 <span class="hint">MCP：让她能用别的软件和网站</span></h3>
           <div id="mcp-list" class="memory-list"></div>
-          <textarea id="mcp-config" class="mono" rows="6" spellcheck="false" placeholder="（空白）把从 MCP 服务网页复制的配置粘贴到这里"></textarea>
-          <div class="ext-actions">
-            <button class="ghost small" id="mcp-reload">重新连接</button>
-            <span class="hint" id="mcp-path"></span>
-          </div>
+          <details class="fold own-fold" id="mcp-own">
+            <summary>自己加一个（粘贴配置）</summary>
+            <p class="hint">配置从那个 MCP 服务自己的网页（通常是 GitHub 页面）复制，是一段以 {"mcpServers": 开头的文字。粘贴到下面，点一下框外面就自动保存、连上。要 Key 的地方写成 ${变量名}，远黛从 .env 读。</p>
+            <textarea id="mcp-config" class="mono" rows="6" spellcheck="false" placeholder="（空白）把从 MCP 服务网页复制的配置粘贴到这里"></textarea>
+            <div class="ext-actions">
+              <button class="ghost small" id="mcp-reload">重新连接</button>
+              <span class="hint" id="mcp-path"></span>
+            </div>
+          </details>
+        </div>
+        <div class="card">
+          <h3>做事说明 <span class="hint">Skill：教她把某一类事做好</span> <span class="hint" id="skill-count"></span></h3>
+          <div id="skill-list" class="memory-list"></div>
+          <details class="fold own-fold" id="skill-own">
+            <summary>自己装一个（从 GitHub）</summary>
+            <p class="hint">在 GitHub 上找到 Skill，复制网页地址（整个仓库或某个 Skill 文件夹都行）粘贴到下面，点“安装”。也可以把 Skill 文件夹（里面有 SKILL.md）放进 Skills 文件夹，再点“刷新”。你给 Claude、Codex 装过的 Skills 也会自动出现在上面。</p>
+            <div class="ext-actions">
+              <input id="skill-url" type="text" placeholder="粘贴 GitHub 地址，例如 https://github.com/anthropics/skills" style="flex:1;min-width:260px">
+              <button class="primary small" id="skill-install">安装</button>
+            </div>
+            <div class="ext-actions">
+              <button class="ghost small" id="open-skills">打开 Skills 文件夹</button>
+              <button class="ghost small" id="refresh-ext">刷新</button>
+            </div>
+          </details>
         </div>
         </div>
         <div class="set-pane" data-pane="cloud">
@@ -998,28 +834,32 @@
         </div>
         </div>
         <div class="set-pane" data-pane="evals">
-        <div class="card" id="evolve-card">
-          <h3>她平时做得怎么样</h3>
-          <p class="hint">这里不是考卷分数，是她平时真的帮你做事的结果。你指出她哪里做错了，或者她每天复盘时自己发现哪里说得不好，她会把那一次变成自己的一道题，以后拿来反复考自己；以后她改做法，也要先在这些题上不变差才算数。</p>
-          <div class="evolve-score" id="evolve-score"></div>
-          <div class="ext-actions">
-            <button class="ghost" id="eval-own">用她自己的题考一遍</button>
-            <span class="hint" id="evolve-count"></span>
-          </div>
-          <div class="hint" id="evolve-progress" hidden></div>
-          <div id="evolve-cases" class="memory-list"></div>
-          <h4 class="evolve-sub">她自己学到和改掉的</h4>
-          <p class="hint">这些都是她自己做的，不用你点：自动整理完、每天空闲时复盘，她会自己出题、自己练、自己检查。她自己的题平时用的模型还做不对时，她会趁空闲练习：有复杂任务的模型就请它示范，把做法总结成一条方法（一句话不够的写成一个技能），带着它重做做对了、以前会的题也没变差，才留下。学错了她会在实践里自己发现并改掉（常在做错的那几次里出现的、把别的题带偏的）。你不用管；想快一点也可以直接撤回。</p>
-          <div id="evolve-learned" class="memory-list"></div>
-        </div>
         <div class="card" id="repair-card">
           <h3>她自己修程序</h3>
           <p class="hint">经验绕不过去的毛病出在程序本身：你跟她说程序哪里不对，或者她发现自带的工具一用就崩、自己摸索的经验也没用，她会趁你歇着时在程序的副本里改，改完程序自己跑全部测试。测试过了才会出现在这里，你点“同意”才改进程序（重启后生效）；不放心可以先看改动，改了以后也能撤回。</p>
           <div class="hint" id="repair-state"></div>
           <div id="repair-list" class="memory-list"></div>
         </div>
-        <div class="card">
-          <h3>能力评估 <span class="hint" id="eval-count"></span></h3>
+        <div class="card" id="evolve-card">
+          <h3>她平时做得怎么样</h3>
+          <p class="hint">这里不是考卷分数，是她平时真的帮你做事的结果。你指出她哪里做错了，或者她每天复盘时自己发现哪里说得不好，她会把那一次变成自己的一道题，以后拿来反复考自己；以后她改做法，也要先在这些题上不变差才算数。</p>
+          <div class="evolve-score" id="evolve-score"></div>
+          <div class="ext-actions" id="evolve-actions">
+            <button class="ghost" id="eval-own">用她自己的题考一遍</button>
+            <span class="hint" id="evolve-count"></span>
+          </div>
+          <div class="hint" id="evolve-progress" hidden></div>
+          <div id="evolve-cases" class="memory-list"></div>
+          <!-- 还没有学到 / 改掉的：整段不显示（12-04 只摆有内容的东西） -->
+          <div id="evolve-learned-box" hidden>
+          <h4 class="evolve-sub">她自己学到和改掉的</h4>
+          <p class="hint">这些都是她自己做的，不用你点：自动整理完、每天空闲时复盘，她会自己出题、自己练、自己检查。她自己的题平时用的模型还做不对时，她会趁空闲练习：有复杂任务的模型就请它示范，把做法总结成一条方法（一句话不够的写成一个技能），带着它重做做对了、以前会的题也没变差，才留下。学错了她会在实践里自己发现并改掉（常在做错的那几次里出现的、把别的题带偏的）。你不用管；想快一点也可以直接撤回。</p>
+          <div id="evolve-learned" class="memory-list"></div>
+          </div>
+        </div>
+        <!-- 固定题、记忆考试：开发者看模型 / 改动好不好用的，他平时用不到（12-04 他说这页不知道显示这些干嘛），收起来 -->
+        <details class="card dev-fold" id="dev-evals">
+          <summary>开发者用的测试 <span class="hint">你不用管</span> <span class="hint" id="eval-count"></span></summary>
           <p class="hint">用一套固定的日常任务测试远黛，看看现在的模型和设置能做好多少。每个任务都在临时文件夹里进行，不会动你的文件。会调用模型几十次，大约需要几分钟。</p>
           <div class="ext-actions">
             <button class="primary" id="eval-run">开始评估</button>
@@ -1036,7 +876,7 @@
             <summary>以前的评估</summary>
             <div id="eval-history" class="memory-list"></div>
           </details>
-        </div>
+        </details>
         </div>
       </div>
     </section>

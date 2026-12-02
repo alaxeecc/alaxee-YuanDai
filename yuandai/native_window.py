@@ -70,6 +70,54 @@ def dark_caption(hwnd: int) -> bool:
         return False
 
 
+# ---------------------------------------------------------------- 窗口放在哪、多大（12-04：他说每次重启都跑到屏幕左上角）
+SW_NORMAL, SW_MINIMIZED, SW_MAXIMIZED = 1, 2, 3
+WPF_RESTORETOMAXIMIZED = 2
+
+
+def _placement_struct():
+    import ctypes
+    from ctypes import wintypes
+
+    class WINDOWPLACEMENT(ctypes.Structure):
+        _fields_ = [("length", wintypes.UINT), ("flags", wintypes.UINT), ("showCmd", wintypes.UINT),
+                    ("ptMinPosition", wintypes.POINT), ("ptMaxPosition", wintypes.POINT),
+                    ("rcNormalPosition", wintypes.RECT)]
+    wp = WINDOWPLACEMENT()
+    wp.length = ctypes.sizeof(WINDOWPLACEMENT)
+    return wp
+
+
+def get_placement(hwnd: int) -> dict | None:
+    """窗口现在的位置：{"rect": [左, 上, 右, 下]（还原时的大小，最大化着也记得原来多大）, "max": 是否最大化}。"""
+    try:
+        import ctypes
+        wp = _placement_struct()
+        if not ctypes.windll.user32.GetWindowPlacement(hwnd, ctypes.byref(wp)):
+            return None
+        r = wp.rcNormalPosition
+        maxed = wp.showCmd == SW_MAXIMIZED or (wp.showCmd == SW_MINIMIZED and wp.flags & WPF_RESTORETOMAXIMIZED)
+        return {"rect": [r.left, r.top, r.right, r.bottom], "max": bool(maxed)}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def set_placement(hwnd: int, place: dict) -> bool:
+    """放回上次的位置。屏幕换了 / 拔了副屏，Windows 会自己挪回看得见的地方。"""
+    try:
+        import ctypes
+        left, top, right, bottom = (int(v) for v in place["rect"])
+        if right - left < MIN_SIZE[0] // 2 or bottom - top < MIN_SIZE[1] // 2:
+            return False
+        wp = _placement_struct()
+        wp.showCmd = SW_MAXIMIZED if place.get("max") else SW_NORMAL
+        wp.rcNormalPosition.left, wp.rcNormalPosition.top = left, top
+        wp.rcNormalPosition.right, wp.rcNormalPosition.bottom = right, bottom
+        return bool(ctypes.windll.user32.SetWindowPlacement(hwnd, ctypes.byref(wp)))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 class NativeWindow:
     """一个远黛窗口：关掉 = 收起来；quit() 才真的关。"""
 
@@ -86,6 +134,39 @@ class NativeWindow:
         self._mic_hooked = False
         self._loaded = False
         self.hwnd: int | None = None           # 窗口句柄：卡顿记录（desktop.HangWatch）用来问窗口还响不响应
+        self.placed = False                    # 放回上次的位置了没有（只在第一次显示时放）
+        self._save_timer: threading.Timer | None = None
+
+    @property
+    def placement_file(self) -> Path:
+        return self.data_dir / "desktop" / "window.json"
+
+    def load_placement(self) -> dict | None:
+        try:
+            place = json.loads(self.placement_file.read_text(encoding="utf-8"))
+            return place if isinstance(place, dict) and len(place.get("rect") or []) == 4 else None
+        except (OSError, ValueError):
+            return None
+
+    def save_placement(self) -> None:
+        """记下窗口在哪、多大（收起来、退出、拖动 / 改大小停下来时）。还没放回上次的位置之前不记，免得把默认位置记成上次的。"""
+        if self.hwnd is None or not self.placed:
+            return
+        place = get_placement(self.hwnd)
+        if not place:
+            return
+        try:
+            self.placement_file.parent.mkdir(parents=True, exist_ok=True)
+            self.placement_file.write_text(json.dumps(place), encoding="utf-8")
+        except OSError:
+            pass
+
+    def _save_soon(self, *_a) -> None:
+        if self._save_timer is not None:
+            self._save_timer.cancel()
+        self._save_timer = threading.Timer(1.0, self.save_placement)
+        self._save_timer.daemon = True
+        self._save_timer.start()
 
     # -- 主线程：显示窗口，直到 quit()
     def run(self, on_start: Callable[[], None] | None = None) -> None:
@@ -104,6 +185,10 @@ class NativeWindow:
         self.window.events.closing += self._on_closing
         self.window.events.shown += self._on_shown
         self.window.events.loaded += self._on_loaded
+        for name in ("moved", "resized", "maximized", "restored"):     # 拖动、改大小停下一秒后记下位置
+            ev = getattr(self.window.events, name, None)
+            if ev is not None:
+                ev += self._save_soon
         storage = self.data_dir / "desktop" / "webview"
         storage.mkdir(parents=True, exist_ok=True)
         kw: dict[str, Any] = {"gui": "edgechromium", "private_mode": False, "storage_path": str(storage)}
@@ -137,6 +222,7 @@ class NativeWindow:
 
     def quit(self) -> None:
         self._quitting = True
+        self.save_placement()
         if self.window is not None:
             try:
                 self.window.destroy()
@@ -148,6 +234,7 @@ class NativeWindow:
         if self._quitting:
             return None
         # 点 × 只是收起来：远黛照常在家里过日子，托盘里再打开（和以前一样）
+        self.save_placement()
         threading.Thread(target=self.window.hide, daemon=True).start()
         return False
 
@@ -156,6 +243,10 @@ class NativeWindow:
             try:
                 self.hwnd = int(self.window.native.Handle.ToInt64())
                 print("远黛的窗口显示出来了", flush=True)
+                place = self.load_placement()
+                if place and not set_placement(self.hwnd, place):
+                    print("窗口没能放回上次的位置", flush=True)
+                self.placed = True
                 threading.Thread(target=self._watch_load, daemon=True, name="window-load").start()
             except Exception:  # noqa: BLE001
                 pass
