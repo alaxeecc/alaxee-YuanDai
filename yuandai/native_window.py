@@ -4,7 +4,8 @@
 托盘里点“退出远黛”时它也不会跟着关（它是另一个程序）。
 
 现在用 pywebview：窗口是远黛自己的（WinForms + 系统自带的 WebView2 内核），
-- 标题栏是深色的，颜色和面板接上，没有浏览器的菜单、右键、快捷键、状态栏；
+- 没有标题栏（12-03 他说要隐藏，换成相近的颜色也不行；window_frame.py）：页面铺到最上沿，最小化 / 最大化 / 关闭在页面右上角，
+  贴边分屏、拖边改大小照旧；没有浏览器的菜单、右键、快捷键、状态栏；
 - 点窗口的 × 只是收起来（远黛照常在家里过日子），托盘里点“打开远黛”再拿出来；
 - 托盘里点“退出远黛”，窗口和远黛一起关掉；
 - 外部链接（例如“去哪里拿 Key ↗”）用你平时的浏览器打开。
@@ -135,6 +136,7 @@ class NativeWindow:
         self._loaded = False
         self.hwnd: int | None = None           # 窗口句柄：卡顿记录（desktop.HangWatch）用来问窗口还响不响应
         self.placed = False                    # 放回上次的位置了没有（只在第一次显示时放）
+        self.frame = None                      # window_frame.Frame：标题栏藏起来了（拖动、三个按钮在页面里）
         self._save_timer: threading.Timer | None = None
 
     @property
@@ -179,9 +181,13 @@ class NativeWindow:
         # 环境变量会盖掉 pywebview 自己设的参数，所以把它那一条也带上
         os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
                               "--disable-features=ElasticOverscroll --autoplay-policy=no-user-gesture-required")
+        from .window_frame import WindowApi
         self.window = webview.create_window(
             TITLE, self.url, width=SIZE[0], height=SIZE[1], min_size=MIN_SIZE, hidden=self.hidden,
-            background_color=BACKGROUND, text_select=True)
+            background_color=BACKGROUND, text_select=True, js_api=WindowApi(self))
+        before = getattr(self.window.events, "before_show", None)
+        if before is not None and os.environ.get("YUANDAI_WINDOW_CAPTION") != "1":
+            before += self._hide_caption           # 窗口第一次显示之前（窗口自己的线程里）就把标题栏藏掉，不闪一下
         self.window.events.closing += self._on_closing
         self.window.events.shown += self._on_shown
         self.window.events.loaded += self._on_loaded
@@ -229,13 +235,36 @@ class NativeWindow:
             except Exception:  # noqa: BLE001
                 pass
 
+    # -- 没有标题栏（12-03 他说标题栏要隐藏，换成相近的颜色也不行）
+    def _hide_caption(self) -> None:
+        try:
+            from .window_frame import Frame
+            frame = Frame(int(self.window.native.Handle.ToInt64()))
+            if frame.install():
+                self.frame = frame
+                print("远黛的窗口：标题栏藏起来了（拖动、最小化 / 最大化 / 关闭在页面右上角）", flush=True)
+        except Exception as e:  # noqa: BLE001 — 藏不掉就留着原来的标题栏
+            print(f"标题栏没能藏起来（照常能用）：{type(e).__name__}: {e}", flush=True)
+
+    def on_ui(self, fn: Callable[[], Any]) -> Any:
+        """在窗口自己的线程里做一件事（页面右上角的按钮、顶上拖动从别的线程调过来）。"""
+        from .window_frame import run_on
+        try:
+            return run_on(self.window.native)(fn)
+        except Exception as e:  # noqa: BLE001
+            print(f"窗口操作没成功：{type(e).__name__}: {e}", flush=True)
+            return None
+
+    def hide_to_tray(self) -> None:
+        """点 × 只是收起来：远黛照常在家里过日子，托盘里再打开（和以前一样）。"""
+        self.save_placement()
+        threading.Thread(target=self.window.hide, daemon=True).start()
+
     # -- 窗口事件
     def _on_closing(self) -> bool | None:
         if self._quitting:
             return None
-        # 点 × 只是收起来：远黛照常在家里过日子，托盘里再打开（和以前一样）
-        self.save_placement()
-        threading.Thread(target=self.window.hide, daemon=True).start()
+        self.hide_to_tray()
         return False
 
     def _on_shown(self) -> None:
@@ -258,7 +287,7 @@ class NativeWindow:
         if self._styled:
             return
         try:
-            self._styled = dark_caption(int(self.window.native.Handle.ToInt64()))
+            self._styled = dark_caption(int(self.window.native.Handle.ToInt64()))   # 边框颜色（标题栏藏不掉时也是深色的）
         except Exception as e:  # noqa: BLE001
             print(f"标题栏换深色没成功：{e}", flush=True)
 

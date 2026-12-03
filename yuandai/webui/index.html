@@ -44,6 +44,14 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body data-view="chat">
+<!-- 远黛自己的窗口没有标题栏（12-03）：顶上空白处按住拖动、双击最大化；最上沿几个像素拖着改大小；右上角三个按钮 -->
+<div class="win-drag" id="win-drag" hidden></div>
+<div class="win-edges" id="win-edges" hidden><i data-edge="top"></i><i data-edge="topleft"></i><i data-edge="topright"></i></div>
+<div class="winctl" id="winctl" role="group" aria-label="窗口" hidden>
+  <button type="button" data-win="min" title="最小化" aria-label="最小化"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 12.5h11"/></svg></button>
+  <button type="button" data-win="max" title="最大化" aria-label="最大化"><svg viewBox="0 0 24 24" aria-hidden="true"><rect class="w-one" x="6.5" y="6.5" width="11" height="11" rx="2.5"/><path class="w-two" d="M9 6.5h6a2.5 2.5 0 0 1 2.5 2.5v6M6.5 11a2.5 2.5 0 0 1 2.5-2.5h4.5A2.5 2.5 0 0 1 16 11v4.5a2.5 2.5 0 0 1-2.5 2.5H9a2.5 2.5 0 0 1-2.5-2.5z"/></svg></button>
+  <button type="button" data-win="close" title="收起来（远黛还在，托盘里再打开）" aria-label="收起来"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></svg></button>
+</div>
 <div class="bg-glow" aria-hidden="true"><i></i><i></i></div>
 <div class="app">
   <div class="stage" id="stage" aria-hidden="true">
@@ -69,7 +77,7 @@
   <main>
     <header class="topbar">
       <button type="button" class="presence" id="presence" title="她现在在家里做什么（点一下回到她的房间）">
-        <img class="presence-icon" id="brand-icon" src="/static/icons/icon-day.svg" alt="">
+        <img class="presence-icon" id="brand-icon" src="/static/icons/icon-day-bare.svg" alt="">
         <span class="orb" id="presence-orb"><i class="rip"></i></span>
         <span class="presence-text"><b>远黛<small id="presence-period"></small></b><em><i class="xstar" aria-hidden="true"></i><span id="presence-where">在家</span></em></span>
       </button>
@@ -130,6 +138,13 @@
           </button>
         </aside>
         <div class="chat-col">
+          <!-- 曦光 C：聊天是房间一边的一张信笺（房间不变暗、不模糊）；以前的对话收在按钮后面；放左边还是右边自己选 -->
+          <div class="letter-head" id="letter-head">
+            <div class="letter-day">今天<small id="letter-date"></small></div>
+            <button type="button" class="lh-btn" id="history-toggle" title="以前的对话" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4M12 8v4.5l3 2"/></svg><span>以前的</span></button>
+            <button type="button" class="lh-btn" id="letter-new" title="开一段新对话（现在这段会存进“以前的”）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>新对话</span></button>
+            <button type="button" class="lh-btn icon-only" id="letter-side" title="放到左边"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="3"/><path class="ls-r" d="M14 5v14"/><path class="ls-l" d="M10 5v14"/></svg></button>
+          </div>
           <div id="messages" class="messages">
             <div id="empty" class="empty">
               <span class="orb big"><i class="rip"></i></span>

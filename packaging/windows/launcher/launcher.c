@@ -1,7 +1,7 @@
 /* 远黛.exe —— 安装文件夹最上面那个带她图标的程序（packaging/windows/build.ps1 用 zig 编译）。
  *
  * 双击它（桌面 / 开始菜单 / 任务栏上的“远黛”都指向它）：
- *   1. 马上出一个启动画面（她的 logo，底下一道粉色的光来回走）：以前点了图标要等十来秒什么都没有；
+ *   1. 马上出一个启动画面（她的图标自己的动画，没有外框，浮在桌面上）：以前点了图标要等十来秒什么都没有；
  *   2. 在自己这个进程里运行自带的 Python（app\python）和 app\远黛.pyw——任务管理器、麦克风提示、
  *      安装时“这些程序正在使用文件”里显示的都是“远黛”和她的图标，不再是“Python”；
  *   3. 远黛的窗口出来（或者她已经开着、只是把窗口拿出来）时，启动画面淡出。
@@ -20,17 +20,20 @@
 #ifndef _UNICODE
 #define _UNICODE
 #endif
+#define COBJMACROS
 #include <windows.h>
 #include <shellapi.h>
+#include <objbase.h>
+#include <wincodec.h>
+#include <math.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 
 #define SPLASH_CLASS L"YuanDaiSplash"
 #define APP_TITLE L"\u8fdc\u9edb"                       /* 远黛 */
 #define ENTRY_NAME L"\u8fdc\u9edb.pyw"                  /* 远黛.pyw */
 #define APP_ID L"Alaxee.YuanDai"
-#define SPLASH_W 440                                     /* 启动画面多大（100% 缩放时）；图按 2 倍画的 */
-#define SPLASH_H 270
 #define GIVE_UP_MS 120000                                /* 两分钟还没见到窗口：启动画面自己收起来 */
 #define SLOW_MS 12000                                    /* 过了这么久还没好：底下加一行字 */
 #define TIMER_ANIM 1
@@ -42,8 +45,6 @@ typedef int (*PyMainFn)(int, wchar_t **);
 static WCHAR g_exe[MAX_PATH], g_home[MAX_PATH], g_app[MAX_PATH], g_py[MAX_PATH];
 static HWND g_splash;
 static HANDLE g_ready;
-static HBITMAP g_art;
-static int g_art_w, g_art_h;
 static DWORD g_start;
 static int g_alpha, g_closing;
 
@@ -140,68 +141,157 @@ static int dpi_of(HWND h) {
     return d ? d : 96;
 }
 
-static void paint(HWND h, HDC target) {
-    RECT rc;
-    GetClientRect(h, &rc);
-    int w = rc.right, ht = rc.bottom;
-    HDC dc = CreateCompatibleDC(target);
-    HBITMAP buf = CreateCompatibleBitmap(target, w, ht);
-    HGDIOBJ oldbuf = SelectObject(dc, buf);
+/* 启动画面就是图标自己的动画（12-03 他说：启动动画用图标本身的动画，不要外框）：
+ * 没有底板、没有圆角方框和阴影，只有那幅画浮在桌面上，四周柔柔地淡进桌面（每个像素自己的透明度，UpdateLayeredWindow）。
+ * 帧是 packaging/windows/splash/make.py 预先画好的 JPEG（资源 200 起是开场、300 起是循环的一次呼吸），
+ * 用 Windows 自带的 WIC 解码、按屏幕缩放；透明那一圈在这里算（和软件里无框图标的圆形羽化同一条曲线）。 */
+#define SPLASH_FPS 15
+#define SPLASH_INTRO 63                                  /* 开场几帧（frames.json 的 intro） */
+#define SPLASH_LOOP 54                                   /* 循环几帧（loop） */
+#define SPLASH_LOOP_FROM 9                               /* 开场放完从循环的第几帧接上（loop_from） */
+#define RES_INTRO 200
+#define RES_LOOP 300
+#define RES_SLOW 400
 
-    if (g_art) {
-        HDC src = CreateCompatibleDC(target);
-        HGDIOBJ old = SelectObject(src, g_art);
-        SetStretchBltMode(dc, HALFTONE);
-        SetBrushOrgEx(dc, 0, 0, NULL);
-        StretchBlt(dc, 0, 0, w, ht, src, 0, 0, g_art_w, g_art_h, SRCCOPY);
-        SelectObject(src, old);
-        DeleteDC(src);
-    } else {
-        HBRUSH bg = CreateSolidBrush(RGB(0x1A, 0x12, 0x18));
-        FillRect(dc, &rc, bg);
-        DeleteObject(bg);
+static const GUID MY_CLSID_WICImagingFactory = {0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}};
+static const GUID MY_IID_IWICImagingFactory = {0xec5ec8a9, 0xc395, 0x4314, {0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70}};
+static const GUID MY_WICPixelFormat32bppBGRA = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x0f}};
+static const GUID MY_WICPixelFormat32bppPBGRA = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x10}};
+
+static IWICImagingFactory *g_wic;
+static HDC g_mem;                                        /* 画好的一帧（32 位预乘透明） */
+static HBITMAP g_dib, g_olddib;
+static BYTE *g_bits, *g_mask, *g_slow;
+static int g_w, g_h, g_icon, g_slow_w, g_slow_h, g_frame = -1, g_slow_on;
+
+/* 资源里的一张图解码成 w×h、32 位（fmt：BGRA 或预乘的 PBGRA），按屏幕缩放（Fant 插值，缩小放大都清楚） */
+static int decode(int id, const GUID *fmt, int w, int h, BYTE *out) {
+    HRSRC r = FindResourceW(NULL, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10));     /* RT_RCDATA */
+    if (!r || !g_wic) return 0;
+    HGLOBAL g = LoadResource(NULL, r);
+    BYTE *data = g ? (BYTE *)LockResource(g) : NULL;
+    DWORD n = SizeofResource(NULL, r);
+    if (!data || !n) return 0;
+    IWICStream *st = NULL;
+    IWICBitmapDecoder *dec = NULL;
+    IWICBitmapFrameDecode *fr = NULL;
+    IWICBitmapScaler *sc = NULL;
+    IWICFormatConverter *cv = NULL;
+    int ok = 0;
+    if (SUCCEEDED(IWICImagingFactory_CreateStream(g_wic, &st)) &&
+        SUCCEEDED(IWICStream_InitializeFromMemory(st, data, n)) &&
+        SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(g_wic, (IStream *)st, NULL, WICDecodeMetadataCacheOnDemand, &dec)) &&
+        SUCCEEDED(IWICBitmapDecoder_GetFrame(dec, 0, &fr)) &&
+        SUCCEEDED(IWICImagingFactory_CreateBitmapScaler(g_wic, &sc)) &&
+        SUCCEEDED(IWICBitmapScaler_Initialize(sc, (IWICBitmapSource *)fr, (UINT)w, (UINT)h, WICBitmapInterpolationModeFant)) &&
+        SUCCEEDED(IWICImagingFactory_CreateFormatConverter(g_wic, &cv)) &&
+        SUCCEEDED(IWICFormatConverter_Initialize(cv, (IWICBitmapSource *)sc, fmt, WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom)) &&
+        SUCCEEDED(IWICFormatConverter_CopyPixels(cv, NULL, (UINT)w * 4, (UINT)(w * h * 4), out)))
+        ok = 1;
+    if (cv) IWICFormatConverter_Release(cv);
+    if (sc) IWICBitmapScaler_Release(sc);
+    if (fr) IWICBitmapFrameDecode_Release(fr);
+    if (dec) IWICBitmapDecoder_Release(dec);
+    if (st) IWICStream_Release(st);
+    return ok;
+}
+
+/* 圆形羽化：半径 68% 以内不透明，到 88% 处剩一半，到边上没了（build_icons.BARE_MASK） */
+static BYTE feather(double t) {
+    double a = t <= 0.68 ? 1.0 : t <= 0.88 ? 1.0 - (t - 0.68) / 0.2 * 0.5 : t < 1.0 ? 0.5 * (1.0 - (t - 0.88) / 0.12) : 0.0;
+    return (BYTE)(a * 255.0 + 0.5);
+}
+
+static void free_canvas(void) {
+    if (g_mem) { SelectObject(g_mem, g_olddib); DeleteDC(g_mem); g_mem = NULL; }
+    if (g_dib) { DeleteObject(g_dib); g_dib = NULL; }
+    free(g_mask); g_mask = NULL;
+    free(g_slow); g_slow = NULL;
+    g_bits = NULL;
+}
+
+/* 按这块屏幕的缩放准备画布：图标 200 像素（100% 时），下面留一行字的地方 */
+static int canvas(HWND h) {
+    int d = dpi_of(h);
+    int icon = MulDiv(200, d, 96), sw = MulDiv(300, d, 96), sh = MulDiv(32, d, 96);
+    int w = icon > sw ? icon : sw, ht = icon + MulDiv(8, d, 96) + sh;
+    if (g_mem && w == g_w && ht == g_h) return 1;
+    free_canvas();
+    BITMAPINFO bi = {0};
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -ht;                         /* 自上而下 */
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    HDC screen = GetDC(NULL);
+    void *bits = NULL;
+    g_dib = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    g_mem = CreateCompatibleDC(screen);
+    ReleaseDC(NULL, screen);
+    if (!g_dib || !g_mem || !bits) { free_canvas(); return 0; }
+    g_olddib = SelectObject(g_mem, g_dib);
+    g_bits = (BYTE *)bits;
+    g_w = w; g_h = ht; g_icon = icon; g_frame = -1;
+    g_mask = (BYTE *)malloc((size_t)icon * icon);
+    if (g_mask) {
+        double c = icon / 2.0;
+        for (int y = 0; y < icon; y++)
+            for (int x = 0; x < icon; x++) {
+                double dx = x + 0.5 - c, dy = y + 0.5 - c;
+                g_mask[y * icon + x] = feather(sqrt(dx * dx + dy * dy) / c);
+            }
     }
+    g_slow_w = sw; g_slow_h = sh;
+    g_slow = (BYTE *)malloc((size_t)sw * sh * 4);
+    if (g_slow && !decode(RES_SLOW, &MY_WICPixelFormat32bppPBGRA, sw, sh, g_slow)) { free(g_slow); g_slow = NULL; }
+    SetWindowPos(h, NULL, 0, 0, w, ht, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    return 1;
+}
 
-    /* 底下一道细细的光来回走：告诉他“在动，没卡住” */
-    int scale = dpi_of(h);
-    int line = MulDiv(2, scale, 96), margin = MulDiv(56, scale, 96), y = ht - MulDiv(40, scale, 96);
-    RECT track = { margin, y, w - margin, y + line };
-    HBRUSH tb = CreateSolidBrush(RGB(0x3A, 0x26, 0x34));
-    FillRect(dc, &track, tb);
-    DeleteObject(tb);
-    int span = track.right - track.left, seg = span / 4;
-    DWORD t = (GetTickCount() - g_start) % 1800;
-    double p = t / 1800.0;
-    p = p < 0.5 ? 2 * p * p : 1 - 2 * (1 - p) * (1 - p);          /* 缓入缓出 */
-    int x = track.left - seg + (int)((span + seg) * p);
-    for (int i = 0; i < seg; i++) {                                 /* 中间亮、两头淡 */
-        int xx = x + i;
-        if (xx < track.left || xx >= track.right) continue;
-        double k = 1.0 - (2.0 * i / seg - 1.0) * (2.0 * i / seg - 1.0);
-        COLORREF c = RGB(0x3A + (int)((0xF2 - 0x3A) * k), 0x26 + (int)((0x8D - 0x26) * k), 0x34 + (int)((0xB8 - 0x34) * k));
-        RECT r = { xx, y, xx + 1, y + line };
-        HBRUSH b = CreateSolidBrush(c);
-        FillRect(dc, &r, b);
-        DeleteObject(b);
+static int frame_now(void) {
+    DWORD k = (GetTickCount() - g_start) * SPLASH_FPS / 1000;
+    if (k < SPLASH_INTRO) return RES_INTRO + (int)k;
+    return RES_LOOP + (int)((SPLASH_LOOP_FROM + (k - SPLASH_INTRO)) % SPLASH_LOOP);
+}
+
+/* 画这一刻的那一帧（帧没变、字没变就不重画） */
+static void compose(HWND h) {
+    if (!canvas(h)) return;
+    int id = frame_now(), slow = GetTickCount() - g_start > SLOW_MS;
+    if (id == g_frame && slow == g_slow_on) return;
+    BYTE *px = (BYTE *)malloc((size_t)g_icon * g_icon * 4);
+    if (!px) return;
+    if (!decode(id, &MY_WICPixelFormat32bppBGRA, g_icon, g_icon, px)) { free(px); return; }
+    g_frame = id; g_slow_on = slow;
+    memset(g_bits, 0, (size_t)g_w * g_h * 4);
+    int ox = (g_w - g_icon) / 2;
+    for (int y = 0; y < g_icon; y++) {
+        BYTE *dst = g_bits + ((size_t)y * g_w + ox) * 4, *src = px + (size_t)y * g_icon * 4;
+        for (int x = 0; x < g_icon; x++, dst += 4, src += 4) {
+            unsigned a = g_mask ? g_mask[y * g_icon + x] : 255;
+            dst[0] = (BYTE)(src[0] * a / 255); dst[1] = (BYTE)(src[1] * a / 255); dst[2] = (BYTE)(src[2] * a / 255); dst[3] = (BYTE)a;
+        }
     }
-
-    if (GetTickCount() - g_start > SLOW_MS) {
-        HFONT f = CreateFontW(-MulDiv(12, scale, 96), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
-                              CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
-        HGDIOBJ of = SelectObject(dc, f);
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(0xB8, 0xA5, 0xAE));
-        RECT tr = { 0, y + MulDiv(10, scale, 96), w, ht };
-        DrawTextW(dc, L"\u8fd8\u5728\u51c6\u5907\uff0c\u7b2c\u4e00\u6b21\u6253\u5f00\u4f1a\u6162\u4e00\u70b9\u2026\u2026", -1, &tr,
-                  DT_CENTER | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);      /* 还在准备，第一次打开会慢一点…… */
-        SelectObject(dc, of);
-        DeleteObject(f);
+    free(px);
+    if (slow && g_slow) {                                /* 还在准备，第一次打开会慢一点…… */
+        int sx = (g_w - g_slow_w) / 2, sy = g_h - g_slow_h;
+        for (int y = 0; y < g_slow_h; y++)
+            memcpy(g_bits + ((size_t)(sy + y) * g_w + sx) * 4, g_slow + (size_t)y * g_slow_w * 4, (size_t)g_slow_w * 4);
     }
+}
 
-    BitBlt(target, 0, 0, w, ht, dc, 0, 0, SRCCOPY);
-    SelectObject(dc, oldbuf);
-    DeleteObject(buf);
-    DeleteDC(dc);
+/* 交给 Windows 显示（淡入淡出只改整体透明度，不用重画） */
+static void present(HWND h) {
+    if (!g_mem) return;
+    RECT r;
+    GetWindowRect(h, &r);
+    POINT pos = { r.left, r.top }, zero = { 0, 0 };
+    SIZE size = { g_w, g_h };
+    BLENDFUNCTION bf = { AC_SRC_OVER, 0, (BYTE)(g_alpha < 0 ? 0 : g_alpha > 255 ? 255 : g_alpha), AC_SRC_ALPHA };
+    HDC screen = GetDC(NULL);
+    UpdateLayeredWindow(h, screen, &pos, &size, g_mem, &zero, 0, &bf, ULW_ALPHA);
+    ReleaseDC(NULL, screen);
 }
 
 static void place_splash(HWND h) {
@@ -210,10 +300,9 @@ static void place_splash(HWND h) {
     MONITORINFO mi = {0};
     mi.cbSize = sizeof mi;
     GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), &mi);
-    int d = dpi_of(h);
-    int w = MulDiv(SPLASH_W, d, 96), ht = MulDiv(SPLASH_H, d, 96);
+    canvas(h);
     RECT a = mi.rcWork;
-    SetWindowPos(h, NULL, a.left + (a.right - a.left - w) / 2, a.top + (a.bottom - a.top - ht) / 2 - ht / 8, w, ht,
+    SetWindowPos(h, NULL, a.left + (a.right - a.left - g_w) / 2, a.top + (a.bottom - a.top - g_h) / 2 - g_h / 8, g_w, g_h,
                  SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
@@ -221,16 +310,15 @@ static LRESULT CALLBACK splash_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_TIMER:
         if (wp == TIMER_ANIM) {
-            RECT rc;
-            GetClientRect(h, &rc);
-            InvalidateRect(h, &rc, FALSE);
+            compose(h);
+            present(h);
         } else if (wp == TIMER_CHECK) {
             if (her_window(1) || GetTickCount() - g_start > GIVE_UP_MS) PostMessageW(h, WM_CLOSE, 0, 0);
         } else if (wp == TIMER_FADE) {
             g_alpha += g_closing ? -40 : 32;
             if (g_alpha >= 255) { g_alpha = 255; KillTimer(h, TIMER_FADE); }
             if (g_alpha <= 0) { DestroyWindow(h); return 0; }
-            SetLayeredWindowAttributes(h, 0, (BYTE)g_alpha, LWA_ALPHA);
+            present(h);
         }
         return 0;
     case WM_CLOSE:                                   /* 远黛（desktop.py）或者上面的检查说“窗口出来了”：淡出 */
@@ -239,19 +327,12 @@ static LRESULT CALLBACK splash_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DPICHANGED: {
         RECT *r = (RECT *)lp;
         SetWindowPos(h, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
-        return 0;
-    }
-    case WM_ERASEBKGND:
-        return 1;
-    case WM_PAINT: {
-        PAINTSTRUCT ps;
-        HDC dc = BeginPaint(h, &ps);
-        paint(h, dc);
-        EndPaint(h, &ps);
+        compose(h);
+        present(h);
         return 0;
     }
     case WM_NCHITTEST:
-        return HTCAPTION;                            /* 挡住了别的东西可以拖开 */
+        return HTCAPTION;                            /* 挡住了别的东西可以拖开（透明的地方点得穿） */
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
@@ -266,13 +347,17 @@ static DWORD WINAPI splash_thread(LPVOID unused) {
     Ctx ctx = (Ctx)(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext");
     if (ctx) ctx((HANDLE)-4);                        /* DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 */
 
+    HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (FAILED(CoCreateInstance(&MY_CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &MY_IID_IWICImagingFactory, (void **)&g_wic)))
+        g_wic = NULL;
     HINSTANCE inst = GetModuleHandleW(NULL);
-    g_art = (HBITMAP)LoadImageW(inst, MAKEINTRESOURCEW(101), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
-    if (g_art) { BITMAP bm; GetObjectW(g_art, sizeof bm, &bm); g_art_w = bm.bmWidth; g_art_h = bm.bmHeight; }
-
+    if (!g_wic || !FindResourceW(inst, MAKEINTRESOURCEW(RES_INTRO), MAKEINTRESOURCEW(10))) {
+        SetEvent(g_ready);                           /* 画不出来就不出启动画面（窗口照常会出来） */
+        if (SUCCEEDED(co)) CoUninitialize();
+        return 0;
+    }
     WNDCLASSEXW wc = {0};
     wc.cbSize = sizeof wc;
-    wc.style = CS_DROPSHADOW;
     wc.lpfnWndProc = splash_proc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_APPSTARTING);
@@ -281,23 +366,24 @@ static DWORD WINAPI splash_thread(LPVOID unused) {
     RegisterClassExW(&wc);
     /* 任务栏上也有她（和之后的窗口一组），不在最前面挡着别的程序 */
     g_splash = CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW, SPLASH_CLASS, APP_TITLE, WS_POPUP,
-                               0, 0, SPLASH_W, SPLASH_H, NULL, NULL, inst, NULL);
-    if (!g_splash) { SetEvent(g_ready); return 0; }
-    place_splash(g_splash);
-    typedef HRESULT (WINAPI *Dwm)(HWND, DWORD, LPCVOID, DWORD);
-    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
-    Dwm set = dwm ? (Dwm)(void *)GetProcAddress(dwm, "DwmSetWindowAttribute") : NULL;
-    if (set) { int round = 2; set(g_splash, 33, &round, sizeof round); }   /* Windows 11：圆角 */
-    SetLayeredWindowAttributes(g_splash, 0, 0, LWA_ALPHA);
+                               0, 0, 200, 200, NULL, NULL, inst, NULL);
+    if (!g_splash) { SetEvent(g_ready); if (SUCCEEDED(co)) CoUninitialize(); return 0; }
     g_start = GetTickCount();
+    place_splash(g_splash);
+    g_alpha = 0;
+    compose(g_splash);
+    present(g_splash);                               /* 先把第一帧交给它（完全透明），再显示：不会闪一块黑 */
     ShowWindow(g_splash, SW_SHOWNORMAL);
-    SetTimer(g_splash, TIMER_ANIM, 20, NULL);
+    SetTimer(g_splash, TIMER_ANIM, 1000 / SPLASH_FPS, NULL);
     SetTimer(g_splash, TIMER_CHECK, 250, NULL);
     SetTimer(g_splash, TIMER_FADE, 15, NULL);
     SetEvent(g_ready);
     MSG m;
     while (GetMessageW(&m, NULL, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
     g_splash = NULL;
+    free_canvas();
+    if (g_wic) { IWICImagingFactory_Release(g_wic); g_wic = NULL; }
+    if (SUCCEEDED(co)) CoUninitialize();
     return 0;
 }
 
