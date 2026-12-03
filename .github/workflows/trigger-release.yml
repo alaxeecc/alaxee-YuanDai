@@ -18,6 +18,7 @@ on:
       - "packaging/**"
       - "远黛.pyw"
       - ".github/workflows/trigger-release.yml"
+  workflow_dispatch:   # 公开仓库打包失败（比如 SOURCE_TOKEN 过期）修好以后，开发者手动再叫一次
 permissions: {}
 concurrency:
   group: trigger-release
