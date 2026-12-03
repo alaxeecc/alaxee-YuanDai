@@ -372,6 +372,32 @@ def test_local_tts_streams_her_cloned_voice_at_24k(tmp_path):
     asyncio.run(svc._client.aclose())
 
 
+@needs_voice
+def test_silent_sentence_is_reported_and_does_not_mute_the_call(monkeypatch):
+    """12-03：电话里几句没出声，Pipecat 默认连着 3 句就把朗读判死（这通电话剩下的只剩文字）。
+    现在不判死；朗读引擎回了 200 却没声音，记一条“本机朗读没出声”（哪句、引擎回了什么）发到云端。"""
+    from yuandai import diagnostics
+    from yuandai.voice_pipeline import make_tts
+
+    told = []
+    monkeypatch.setattr(diagnostics, "report", lambda *a, **k: told.append((a, k)) or True)
+    tts = {"id": "local", "name": "本机朗读", "base_url": f"http://127.0.0.1:{lt.PORT}", "model": "voxcpm2",
+           "voice": "voxcpm2:sweet", "ref": "", "ref_text": "", "extra": {"seed": 42}}
+    empty = httpx.MockTransport(lambda req: httpx.Response(200, headers={"content-type": "audio/pcm;rate=48000"},
+                                                           content=b""))
+
+    async def go():
+        svc = make_tts(tts, lambda ev: None, transport=empty, call=True)
+        assert svc._max_consecutive_zero_audio_contexts == 0          # 不会因为几句没声音整通电话哑掉
+        chunks = [c async for c in svc.synthesize("嗯……")]
+        await svc._client.aclose()
+        return chunks
+    assert asyncio.run(go()) == []
+    (where, message, detail), kw = told[0]
+    assert where == "本机朗读没出声" and "HTTP 200" in message and "收到 0 字节" in message
+    assert "嗯……" in detail and kw["kind"] == "voice"
+
+
 # ---------------------------------------------------------------- 用一句话描述做她的声音（#105）
 
 
