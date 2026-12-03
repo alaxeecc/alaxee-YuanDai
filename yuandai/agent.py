@@ -1042,6 +1042,15 @@ class Agent:
                 media["voice_failed"] = (why or "录音没成功")[:200]
         return answer, media
 
+    def attach_media(self, answer: str, media: dict) -> bool:
+        """给聊天记录里已经说完的那句回答补上语音条（电话里说的：说完才存好，见 server.call_voice_note）。
+        只找最近几句、文字一样的那句；找到了返回 True。"""
+        for m in reversed(self._history[-8:]):
+            if m.get("role") == "assistant" and m.get("content") == answer and not m.get("error"):
+                m["media"] = {**(m.get("media") or {}), **media}
+                return True
+        return False
+
     def _keep_sticker(self, name: str, seen: str) -> None:
         """他发来的是表情包：她自己存一个（以后她也能发）。"""
         from .expressive import looks_like_sticker
@@ -1774,8 +1783,12 @@ class Agent:
                                   "task_id": run.task_id, "status": status, "resumable": status in RESUMABLE})
             emit(StepRecord("error", {"error": result.error, "task_id": run.task_id,
                                       "resumable": status in RESUMABLE, "progress": result.progress}))
+        # call：电话里说的（回答边写边念）；media：这句发出去的语音条 / 表情包 / 图（没录成的原因也在）。
+        # 以前云端只有文字，他说“消息不发语音条了”时查不出是电话里说的、还是语音条没录成（2026-12-03）
+        media = {k: (v if k == "voice_failed" else True) for k, v in (result.media or {}).items()}
         run.event(f"task.{status}", answer=result.answer[:2000], error=result.error[:2000],
-                  model_calls=result.model_calls, tool_calls=result.tool_calls, progress=result.progress)
+                  model_calls=result.model_calls, tool_calls=result.tool_calls, progress=result.progress,
+                  **({"call": True} if self.speak_while_writing else {}), **({"media": media} if media else {}))
         v = result.verification
         run.update(
             status=status,

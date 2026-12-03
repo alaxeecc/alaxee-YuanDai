@@ -3317,7 +3317,7 @@ async function waitForRestart(btn) {
 // 浏览器 ⇄ 远黛 之间用 WebRTC 传声音（浏览器会对它做回声消除，外放时远黛不会被自己的声音打断），
 // 对话记录通过同一连接里的数据通道推过来，格式和打字聊天一样。
 let voiceInfo = null;
-const voice = { pc: null, dc: null, stream: null, ping: null, turn: null, on: false };
+const voice = { pc: null, dc: null, stream: null, ping: null, turn: null, on: false, rows: {} };   // rows：电话里说完的回答（等着换成语音条）
 const VOICE_STATES = {
   connecting: "正在连接…", listening: "正在听，请说话", hearing: "正在听你说…",
   thinking: "远黛在想…", speaking: "远黛在说话（你开口可以打断她）",
@@ -3417,10 +3417,26 @@ function onVoiceEvent(ev) {
     setThinking(voice.turn, true);
     return;
   }
+  if (ev.type === "voice_note") {
+    // 电话里她这一轮说完了，说出去的声音存成了语音条（voice_pipeline.CallRecorder）：这句回答换成一条语音（“转文字”看字），
+    // 和打字时她发的语音条一样。他已经在电话里听过了，不自动放
+    const t = voice.rows[ev.task_id];
+    if (t && ev.voice && ev.voice.file) {
+      const a = [...t.row.querySelectorAll(":scope > .answer:not(.err)")].pop();
+      const note = voiceNote(ev.voice, t.text);
+      if (a) a.replaceWith(note); else t.row.append(note);
+      delete voice.rows[ev.task_id];
+      scrollDown();
+    }
+    return;
+  }
   if (!voice.turn) voice.turn = addAssistant();
   setThinking(voice.turn, ev.type !== "done");
   handleEvent(voice.turn, ev);
-  if (ev.type === "done") { voice.turn = null; loadPlatforms(); }
+  if (ev.type === "done") {
+    if (ev.ok && ev.task_id && ev.answer) voice.rows[ev.task_id] = { row: voice.turn.row, text: ev.answer };
+    voice.turn = null; loadPlatforms();
+  }
 }
 
 // 声音通道没连上：浏览器这边试了哪些地址对、各是什么结果（局域网地址照写，公网地址只写“公网”）
@@ -3568,6 +3584,24 @@ function stopVoice(tellServer = true) {
   showHeard(null);
   if (tellServer) api("/api/voice/hangup", {}).catch(() => {});
   setTimeout(syncWake, 1500);                       // 挂了电话：接着听名字（开着的话）
+  setTimeout(lateVoiceNotes, 4000);
+}
+
+// 挂断时最后一句还在存成语音条（存好时电话已经断了，网页收不到 voice_note）：过一会儿从聊天记录里找到换上
+async function lateVoiceNotes() {
+  const left = Object.values(voice.rows);
+  if (!left.length || voice.on) return;
+  try {
+    const r = await api("/api/history");
+    for (const t of left) {
+      const m = [...r.messages].reverse().find((x) => x.role === "assistant" && x.content === t.text);
+      if (!m || !m.media || !m.media.voice || !m.media.voice.file) continue;
+      const a = [...t.row.querySelectorAll(":scope > .answer:not(.err)")].pop();
+      const note = voiceNote(m.media.voice, t.text);
+      if (a) a.replaceWith(note); else t.row.append(note);
+    }
+  } catch (_) { /* 下次打开聊天时也会是语音条 */ }
+  voice.rows = {};
 }
 
 $("#voice-btn").addEventListener("click", () => (voice.on ? stopVoice() : startVoice()));

@@ -29,8 +29,10 @@ def test_everything_the_program_reads_from_its_folder_is_packed():
     assert names and names <= inc, names - inc
     for name in inc:
         assert (ROOT / name).exists(), name
-    for private in ("tests", "docs", "memory", "design", "AGENTS.md", "PROJECT_STATE.md", ".env"):
+    # 安装包是公开下载的：有他邮箱、路径、云端项目的文档不带。测试从 12-03 起带上（她在装好的程序里自己修程序要跑，self_repair.py）
+    for private in ("docs", "memory", "design", "AGENTS.md", "PROJECT_STATE.md", ".env"):
         assert private not in inc
+    assert {"tests", "pytest.ini", "requirements-dev.txt"} <= inc
 
 
 SHOULD = ROOT / "packaging" / "should_build.sh"
@@ -38,7 +40,8 @@ SHOULD = ROOT / "packaging" / "should_build.sh"
 
 def test_release_check_rebuilds_when_packed_files_change():
     pattern = re.search(r"RELEVANT='([^']+)'", SHOULD.read_text(encoding="utf-8")).group(1)
-    for name in included() - {".env.example", "README.md"}:
+    # 只改了测试不用重新出安装包（装好的程序里的测试是给她自己修程序跑的，下一次改程序时一起带上）
+    for name in included() - {".env.example", "README.md", "tests", "pytest.ini"}:
         probe = name + ("/x.py" if (ROOT / name).is_dir() else "")
         assert re.match(pattern, probe), name
 

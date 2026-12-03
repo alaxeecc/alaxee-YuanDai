@@ -240,9 +240,14 @@ def test_always_mode_records_every_sayable_answer(tmp_path):
     assert "voice" not in r.media and len(said) == 1                                  # 代码照常打字
     r = agent.chat("睡了")
     assert r.answer == "晚安呀" and r.media["voice"] and said[-1] == "晚安呀"             # 自己写了【语音】也一样
+    # 云端记下这句发了什么（2026-12-03：他说“不发语音条了”，云端只有文字，查不出是没录、录坏了还是电话里说的）
+    done = [e for e in agent.tasks.events(r.task_id) if e["type"] == "task.completed"][-1]["data"]
+    assert done["media"] == {"voice": True} and "call" not in done
     agent.chat_voice = lambda: "sometimes"                                            # 偶尔：没写【语音】就打字
     agent.llm = MockLLM([{"content": "嗯嗯"}])
-    assert agent.chat("在吗").media == {}
+    r = agent.chat("在吗")
+    assert r.media == {}
+    assert "media" not in [e for e in agent.tasks.events(r.task_id) if e["type"] == "task.completed"][-1]["data"]
 
 
 def test_chat_voice_settings_and_autoplay(env, monkeypatch):
@@ -348,3 +353,63 @@ def test_note_test_records_with_her_voice(env, monkeypatch):
     monkeypatch.setattr(vp, "preview_tts", ok)
     r = c.post("/api/voice/note-test", json={}).json()
     assert r["ok"] and r["seconds"] == 1.0 and c.get("/api/media/" + r["file"]).status_code == 200
+
+
+# ---------- 2026-12-03：电话里说的也是语音条（他用“云宝”叫她，叫醒的是电话：以前聊天里只留文字） ----------
+def test_call_turn_recorder_keeps_what_she_actually_said():
+    pytest.importorskip("pipecat")
+    from yuandai.voice_pipeline import TurnRecorder
+    rec = TurnRecorder()
+    pcm = b"\x01\x00" * 24000                                  # 1 秒
+    rec.audio(pcm, 24000, 0.0)                                 # 问候“我在，你说”：他还没说话，不算
+    assert rec.event({"type": "user", "text": "说句话我听听"}, 1.0) is None
+    rec.speaking(True)
+    rec.audio(pcm, 24000, 2.0)
+    assert rec.event({"type": "user", "text": "再说", "more": True}, 2.5) is None    # 接着说：还是这一轮
+    rec.audio(pcm, 24000, 3.0)
+    rec.event({"type": "done", "ok": True, "answer": "嗯，我在呢。", "task_id": "t1"}, 3.5)
+    assert rec.take(3.6) is None                               # 还在说
+    rec.audio(pcm, 24000, 4.0)
+    rec.speaking(False)
+    assert rec.take(4.5) is None                               # 刚说完：等一下，句子之间也会停
+    got = rec.take(6.0)
+    assert got is not None and len(got[0]) == len(pcm) * 3 and got[1] == 24000 and got[2]["task_id"] == "t1"
+    assert rec.take(9.0) is None                               # 存过了
+    # 被打断后插话（interjected）的不存；没做成的不存；太短的（只“嗯”一声）不存
+    rec.event({"type": "user", "text": "a"}, 10.0)
+    rec.audio(pcm, 24000, 10.5)
+    rec.event({"type": "done", "ok": True, "answer": "", "interjected": True}, 11.0)
+    assert rec.take(20.0) is None
+    rec.event({"type": "done", "ok": False, "answer": "", "error": "x"}, 21.0)
+    assert rec.take(30.0) is None
+    rec.event({"type": "user", "text": "b"}, 31.0)
+    rec.audio(b"\x01\x00" * 100, 24000, 31.2)
+    rec.event({"type": "done", "ok": True, "answer": "嗯", "task_id": "t2"}, 31.3)
+    assert rec.take(40.0) is None
+    # 回答交了、声音还没放完他又开口了：上一轮说了多少存多少；挂断时也一样
+    rec.event({"type": "user", "text": "c"}, 41.0)
+    rec.audio(pcm, 24000, 41.5)
+    rec.speaking(True)
+    rec.event({"type": "done", "ok": True, "answer": "好", "task_id": "t3"}, 42.0)
+    got = rec.event({"type": "user", "text": "d"}, 42.5)
+    assert got is not None and got[2]["task_id"] == "t3"
+    rec.audio(pcm, 24000, 43.0)
+    rec.event({"type": "done", "ok": True, "answer": "好的", "task_id": "t4"}, 43.5)
+    assert rec.end()[2]["task_id"] == "t4" and rec.end() is None
+
+
+def test_call_voice_note_turns_the_answer_into_a_voice_bar(env):
+    c, st, tmp = env["client"], env["state"], env["tmp"]
+    pytest.importorskip("pipecat")                                      # 没装语音组件时跳过
+    st.agent._history += [{"role": "user", "content": "说句话我听听"}, {"role": "assistant", "content": "嗯，我在呢。"}]
+    pcm = b"\x01\x00" * 48000
+    c.post("/api/voice/settings", json={"tts": "edge", "chat_voice": "always"})
+    note = st.call_voice_note(pcm, 24000, {"type": "done", "ok": True, "answer": "嗯，我在呢。", "task_id": "t1"})
+    assert note and note["seconds"] == 2.0 and note["call"] and (tmp / "data" / "media" / note["file"]).is_file()
+    assert st.agent._history[-1]["media"]["voice"]["file"] == note["file"]          # 重新打开聊天也是语音条
+    events = [e for e in st.problems.store.events(st.problems.store.list(limit=1)[0]["task_id"])
+              if e.get("type") == "call.voice_note"]
+    assert events and events[-1]["data"]["task_id"] == "t1"                          # 云端看得到电话里的语音条
+    assert st.call_voice_note(pcm, 24000, {"answer": "对不上的话"}) is not None        # 找不到那句也存（网页那边照样换）
+    c.post("/api/voice/settings", json={"tts": "edge", "chat_voice": "sometimes"})
+    assert st.call_voice_note(pcm, 24000, {"answer": "嗯，我在呢。"}) is None           # “偶尔”：照旧看字

@@ -122,3 +122,26 @@ select to_char(t.started_at, 'MM-DD HH24:MI') s, t.status,
 from pi.tasks t
 where t.goal like '%定下的、%去做的事（这是第%' and t.started_at > now() - interval '7 days'
 order by t.started_at desc;
+
+-- 12. 远黛本身第二项第二步：装好的远黛自己修程序（不再只记下来等开发者）、电话里的回答也是语音条、自己进化留底。
+--     a) 装好的程序第一次修时把程序文件夹变成仓库（selfrepair.adopted），以后修好、他点同意（selfrepair.applied），
+--        更新以后她改过的再改上（selfrepair.reapplied）/ 开发者已经合进新版（selfrepair.merged）/ 改不上重新排队（selfrepair.requeued）。
+--        基线：12-03 以前安装版只有 selfrepair.reported（“下个新版里修”），一件都没自己修成。
+--        怎么算成：新版装上后出现 adopted，之后至少一件走到 proposed / applied（fix001 会重新排上）。
+select to_char(e.ts, 'MM-DD HH24:MI') t, e.type, left(e.data::text, 300) data
+from pi.task_events e
+where e.type like 'selfrepair.%' and e.ts > now() - interval '14 days'
+order by e.ts desc limit 50;
+--     b) 每句都用声音时，回答发没发语音条（task.completed 的 media / call）、电话里存了几条（call.voice_note）。
+--        基线：12-03 21:35～22:02 他用“云宝”叫她打了电话，聊天里全是文字，他说“消息还是不会发语音条”。
+--        怎么算成：电话里的回答几乎每句都有 call.voice_note；打字的短回答（≤300 字、没有网址代码）media 里有 voice。
+select to_char(e.ts, 'MM-DD') d, coalesce(e.data->>'call', 'false') call,
+       count(*) answers, sum((e.data->'media' ? 'voice')::int) voice_bars
+from pi.task_events e
+where e.type = 'task.completed' and e.ts > now() - interval '7 days'
+group by 1, 2 order by 1, 2;
+select to_char(ts, 'MM-DD') d, count(*) call_voice_notes from pi.task_events
+where type = 'call.voice_note' and ts > now() - interval '7 days' group by 1 order by 1;
+--     c) 她自己练习、复盘做了什么（evolve.studied / evolve.reviewed）：以前只在她电脑上，云端查不到。
+select to_char(ts, 'MM-DD HH24:MI') t, type, left(data::text, 300) data from pi.task_events
+where type in ('evolve.studied', 'evolve.reviewed') and ts > now() - interval '14 days' order by ts desc;

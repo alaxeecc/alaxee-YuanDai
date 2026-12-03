@@ -2545,3 +2545,22 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
   - `later.py`：定时去做的事第一次做要告诉他一次；没新情况回【不说】时后面一句记下看到的，`finish(seen=…)` 存成 `last`，下次提示里带着。
 - 怎么算成：`docs/cloud_checks.sql` 第 11 条（a 拦错、b 误标中断、c 自查留底，附基线）。
 
+## 2026-12-03 · 第二项第二步：装好的远黛自己修程序；预设声音删掉；电话里的回答也是语音条
+
+- 他说“预设的声音还在”“她还是不能自己进化吗，光依赖你不是个好主意”“现在消息还是不会发语音条，之前是会的”。
+- 自己修程序（`self_repair.py`）：
+  - 以前安装版没有 git 仓库、也不带测试，`fix_myself` 只能记一条 `selfrepair.reported` 等开发者。
+  - 现在安装包带上 `tests/`、`pytest.ini`、`requirements-dev.txt` 和 pytest（AGENTS.md、PROJECT_STATE.md 照旧不带：安装包公开下载）。
+  - 第一次修时 `prepare()`：电脑上没有 git 就下免安装的 MinGit（`MINGIT_URL`，固定版本、校验 sha256，放 `data/tools/mingit`），
+    程序文件夹 `{app}\app` 变成仓库（`.gitignore` 排除自带的 Python、installed.json；提交写版本号），以后和开发版一样：副本里改、跑测试、
+    他点同意才改进程序。以前因为“安装包装的”没修成的重新排队。
+  - 更新会把程序文件盖掉：`installed.json` 的版本变了就把新版提交进仓库，她改过（已改进程序）的再改上；
+    开发者已经合进新版的标“已经在新版里了”；改不上的重新排队让她按新代码再修。
+  - `pytest.ini` 加 `pythonpath = .`：嵌入版 Python 的 ._pth 把安装文件夹固定在 sys.path 里，不加的话副本里跑测试测的是装好的那份。
+  - 修程序的提示：没有 AGENTS.md 时让她看代码里的中文注释和对应测试。
+- 预设声音：`local_tts.VOICES` 只剩“酥酥”（他一个自己的声音都没有时用，不列出来）；选着预设的换成他最新做的。见 `docs/VOICE.md` 2.12。
+- 语音条：他最近用“云宝”叫醒她，叫醒的是电话，电话里的回答以前只在聊天里留文字。现在 `voice_pipeline.CallRecorder` 把每一轮真正播出去的
+  声音存成语音条（`server.call_voice_note`），网页换成语音条。云端 `task.completed` 带 `media` / `call`，另有 `call.voice_note`。
+- 自己进化留底：练习、复盘结果记 `evolve.studied` / `evolve.reviewed` 到云端（`diagnostics.event`）。
+- 安装包带的测试里去掉了他电脑上的路径和邮箱。
+- 怎么算成：`docs/cloud_checks.sql` 第 12 条（a 自己修、b 语音条、c 进化留底，附基线）。

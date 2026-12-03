@@ -1315,6 +1315,155 @@ class AudioTap(FrameProcessor):
         await self.push_frame(frame, direction)
 
 
+class TurnRecorder:
+    """电话里她这一轮真正说出去的声音（2026-12-03）。他用“云宝”叫她，叫醒的是电话：她在电话里念了回答，聊天里却只留下
+    一段文字——他说“之前会发语音条，现在都是文字”（以前他打字，回的是语音条）。现在每一轮说完，把播出去的声音存成语音条，
+    聊天里这句回答和打字时一样显示成一条能再点开听的语音（下面“转文字”）。
+
+    纯逻辑（不碰 Pipecat，测试直接喂）：event(网页事件) / audio(刚播出去的一段) / speaking(在不在说)；
+    take(now) 这一轮说完了（回答交了、声音播完、安静了 QUIET 秒）就返回 (pcm, 采样率, done 事件)。"""
+
+    QUIET = 1.5          # 播完后安静这么久才算这一轮说完（句子之间朗读慢一点也会停一下）
+    MAX_WAIT = 180.0     # 回答交了以后最多等多久（一直有声音：多半是下一轮了，先存）
+    MIN_SECS = 0.6       # 太短（只“嗯”了一声）不存
+
+    def __init__(self) -> None:
+        self.pcm = bytearray()
+        self.rate = OUT_RATE
+        self.active = False          # 这一轮开始了（他说了话）：问候“我在，你说”不算
+        self.done: dict | None = None
+        self.done_at = 0.0
+        self.last_audio = 0.0
+        self.talking = False
+
+    def event(self, ev: dict, now: float) -> tuple[bytes, int, dict] | None:
+        """返回因为新的一轮开始而提前结束的上一轮（有的话）。"""
+        kind = ev.get("type")
+        if kind == "user":
+            if ev.get("more") and self.done is None:
+                return None              # 他接着刚才那段话说：还是这一轮
+            prev = self._finish() if self.done is not None else None
+            self.pcm, self.active, self.done = bytearray(), True, None
+            return prev
+        if kind == "done" and self.active and not ev.get("interjected"):
+            if ev.get("ok") and (ev.get("answer") or "").strip():
+                self.done, self.done_at = ev, now
+            else:
+                self.pcm, self.active = bytearray(), False      # 没做成：不存（显示的是出错卡片）
+        return None
+
+    def audio(self, pcm: bytes, rate: int, now: float) -> None:
+        if not self.active or not pcm:
+            return
+        if rate and rate != self.rate:
+            if self.pcm:
+                return                   # 一轮里采样率变了（不会发生）：后面的不要，免得存出怪声
+            self.rate = rate
+        self.pcm += pcm
+        self.last_audio = now
+
+    def speaking(self, on: bool) -> None:
+        self.talking = on
+
+    def take(self, now: float) -> tuple[bytes, int, dict] | None:
+        if self.done is None:
+            return None
+        quiet = not self.talking and now - max(self.last_audio, self.done_at) >= self.QUIET
+        if quiet or now - self.done_at >= self.MAX_WAIT:
+            return self._finish()
+        return None
+
+    def end(self) -> tuple[bytes, int, dict] | None:
+        """挂断了：回答交了的那一轮，说了多少存多少。"""
+        return self._finish() if self.done is not None else None
+
+    def _finish(self) -> tuple[bytes, int, dict] | None:
+        pcm, rate, done = bytes(self.pcm), self.rate, self.done
+        self.pcm, self.active, self.done = bytearray(), False, None
+        if done is None or len(pcm) < int(rate * self.MIN_SECS) * 2:
+            return None
+        return pcm, rate, done
+
+
+class CallRecorder(FrameProcessor):
+    """放在播放之后（和 AudioTap 一样：收到的就是真正播出去的，被打断没播的不算）：每一轮说完存成语音条。
+    on_note(pcm, 采样率, done 事件) → {"file", "seconds"}（存好、记进聊天记录；在线程里跑）；存好后告诉网页 voice_note。"""
+
+    def __init__(self, on_note: Callable[[bytes, int, dict], dict | None], notify: Callable[[dict], None], **kwargs):
+        super().__init__(**kwargs)
+        self.rec = TurnRecorder()
+        self._on_note = on_note
+        self._notify = notify
+        self._task: asyncio.Task | None = None
+
+    def event(self, ev: dict) -> None:
+        """网页事件（run_call 的 notify 每个都交过来）：在 Pipecat 的事件循环里调用。"""
+        if ev.get("type") == "voice_note":
+            return
+        self._save(self.rec.event(ev, time.monotonic()))
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, StartFrame) and self._task is None:
+            self._task = self.create_task(self._watch(), "call-recorder")
+        elif isinstance(frame, (EndFrame, CancelFrame)):
+            self._save(self.rec.end())
+            if self._task is not None:
+                await self.cancel_task(self._task)
+                self._task = None
+        elif direction == FrameDirection.DOWNSTREAM:
+            if isinstance(frame, OutputAudioRawFrame) and frame.audio:
+                self.rec.audio(frame.audio, frame.sample_rate, time.monotonic())
+            elif isinstance(frame, BotStartedSpeakingFrame):
+                self.rec.speaking(True)
+            elif isinstance(frame, BotStoppedSpeakingFrame):
+                self.rec.speaking(False)
+        await self.push_frame(frame, direction)
+
+    async def _watch(self) -> None:
+        while True:
+            await asyncio.sleep(0.5)
+            self._save(self.rec.take(time.monotonic()))
+
+    def _save(self, got: tuple[bytes, int, dict] | None) -> None:
+        if got is None:
+            return
+        pcm, rate, done = got
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+
+        def run() -> None:
+            try:
+                note = self._on_note(pcm, rate, done)
+            except Exception:  # noqa: BLE001 — 存不了：聊天里照样是文字
+                note = None
+            if not note:
+                return
+            ev = {"type": "voice_note", "task_id": done.get("task_id", ""), "voice": note}
+            # 告诉网页要回到通话的事件循环里（WebRTC 的数据通道不能从别的线程发）；电话已经挂了就不用告诉了：
+            # 聊天记录里已经是语音条，网页挂断后会重新读聊天
+            if loop is not None and not loop.is_closed():
+                try:
+                    loop.call_soon_threadsafe(self._notify, ev)
+                except RuntimeError:
+                    pass
+
+        threading.Thread(target=run, daemon=True, name="call-voice-note").start()
+
+
+def pcm_to_wav(pcm: bytes, rate: int) -> bytes:
+    import wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return buf.getvalue()
+
+
 # ---------------------------------------------------------------- 一次通话
 
 
@@ -1443,7 +1592,8 @@ def vad_params(turn: dict | None = None) -> VADParams:
 
 def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[dict], None],
                    http_transport: httpx.AsyncBaseTransport | None = None,
-                   audio_observer: Callable[[bytes, int], None] | None = None):
+                   audio_observer: Callable[[bytes, int], None] | None = None,
+                   recorder: CallRecorder | None = None):
     stt_cfg = resolved["stt"]
     stt = make_stt(stt_cfg, notify, transport=http_transport)
     words = bool(getattr(stt, "streaming", False))     # 边说边认：她说话时认出字才打断她
@@ -1479,6 +1629,7 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
         tts,
         transport.output(),
         *([AudioTap(audio_observer)] if audio_observer is not None else []),
+        *([recorder] if recorder is not None else []),
         StatusReporter(notify, on_bot_started=yd.bot_started),
         assistant,
     ])
@@ -1547,14 +1698,23 @@ def watch_connection(connection, report: Callable[[str, str], None], wait: float
 async def run_call(connection, resolved: dict, brain: Brain,
                    http_transport: httpx.AsyncBaseTransport | None = None,
                    observer: Callable[[dict], None] | None = None,
-                   audio_observer: Callable[[bytes, int], None] | None = None, first: str = "") -> None:
+                   audio_observer: Callable[[bytes, int], None] | None = None, first: str = "",
+                   on_note: Callable[[bytes, int, dict], dict | None] | None = None) -> None:
     """一次语音通话：从浏览器连上到挂断。observer：每个事件也告诉它（屏幕小世界据此让她走近、动嘴）；
     audio_observer：播放出去的每一段声音（UE5 的脸据此对口型）；
-    first：喊名字叫醒她时名字后面接着说的话（wake.py）——当成你说的第一句，她直接回答。"""
+    first：喊名字叫醒她时名字后面接着说的话（wake.py）——当成你说的第一句，她直接回答；
+    on_note：每一轮说完，把播出去的声音存成语音条（CallRecorder），不给就不存。"""
     from pipecat.transports.base_transport import TransportParams
     from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
+    recorder: CallRecorder | None = None
+
     def notify(ev: dict) -> None:
+        if recorder is not None:
+            try:
+                recorder.event(ev)
+            except Exception:  # noqa: BLE001  存语音条出错不影响通话
+                pass
         if observer is not None:
             try:
                 observer(ev)
@@ -1569,8 +1729,10 @@ async def run_call(connection, resolved: dict, brain: Brain,
         webrtc_connection=connection,
         params=TransportParams(audio_in_enabled=True, audio_out_enabled=True,
                                audio_in_sample_rate=IN_RATE, audio_out_sample_rate=OUT_RATE))
+    if on_note is not None:
+        recorder = CallRecorder(on_note, notify)
     pipeline = build_pipeline(transport, resolved, brain, notify, http_transport=http_transport,
-                              audio_observer=audio_observer)
+                              audio_observer=audio_observer, recorder=recorder)
     yd = next(p for p in pipeline.processors if isinstance(p, YuanDaiBrain)) if first else None
     worker = PipelineWorker(
         pipeline,

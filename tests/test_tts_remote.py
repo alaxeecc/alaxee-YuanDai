@@ -111,8 +111,8 @@ def test_local_tts_uses_the_server_and_frees_the_gpu(tmp_path):
         t.tick("voxcpm2")
         assert started == [] and t.ready("voxcpm2")              # 不在本机开引擎；服务器在就能说
         (t.root / "voices").mkdir(parents=True, exist_ok=True)
-        t.ref_path("whisper").write_bytes(b"RIFF" + b"\x00" * 2000)
-        info = t.info("voxcpm2:whisper")
+        t.ref_path("su").write_bytes(b"RIFF" + b"\x00" * 2000)
+        info = t.info("voxcpm2:su")
         assert info["ready"] and info["remote"] and info["url"].startswith("https://127.0.0.1:")
         assert info["headers"] == {"Authorization": f"Bearer {sec['key']}"}
         pcm, rate = t.speak_pcm("你好", {"seed": 1})

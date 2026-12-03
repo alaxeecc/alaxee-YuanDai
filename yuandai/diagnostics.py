@@ -140,6 +140,19 @@ class Problems:
         except Exception:  # noqa: BLE001
             return False
 
+    def event(self, type_: str, **data) -> bool:
+        """记一件事（不是错、也不是“现在的情况”）：她自己进化做了什么（evolve.studied / evolve.reviewed）、语音条录了没有……
+        和出错记录在同一天的任务里，开发者在云端看得到。以前这些只在本机（data/evolve/changes.jsonl），
+        他问“她还是不能自己进化吗”时云端一条都查不到（2026-12-03）。记录本身出错不往外抛。"""
+        try:
+            with self._lock:
+                run = self._open()
+                run.event(str(type_)[:80], actor="program", version=_version(), **data)
+                run.update()
+                return True
+        except Exception:  # noqa: BLE001
+            return False
+
     def flush(self) -> None:
         with self._lock:
             if self._run is not None and self._dirty:
@@ -170,6 +183,11 @@ def report(where: str, message: str, detail: str = "", kind: str = "error") -> b
 def snapshot(name: str, data: dict, key: str = "") -> bool:
     p = PROBLEMS
     return p.snapshot(name, data, key) if p is not None else False
+
+
+def event(type_: str, **data) -> bool:
+    p = PROBLEMS
+    return p.event(type_, **data) if p is not None else False
 
 
 def report_exc(where: str, exc: BaseException | None = None, echo: bool = True) -> None:
