@@ -92,3 +92,33 @@ with a as (
     and t.goal not like '（这条不是他发的%' and e.ts > now() - interval '7 days')
 select d, count(*) answers, sum((n = 0)::int) none, sum((n = 1)::int) once, sum((n >= 2)::int) twice_plus, max(n) most
 from a group by d order by d;
+
+-- 11. 远黛本身第二项“主动、自己变强”第一步：她 fix_myself 记下的程序毛病（安装版她自己改不了，开发者照这个修）。
+--     每次开发前先看一遍：有新的就当成她提的需求，修好在 PR 里写“修了 fixNNN”。
+select to_char(e.ts, 'MM-DD HH24:MI') t, e.data->'arguments'->>'problem' problem, left(e.data->'arguments'->>'evidence', 200) evidence,
+       e.data->'arguments'->>'from_him' from_him
+from pi.task_events e
+where e.type = 'tool.called' and e.data->>'name' = 'fix_myself' and e.ts > now() - interval '14 days'
+order by e.ts desc;
+
+--     怎么算成（看新版装上以后）：
+--     a) 改别的项目、从项目文件夹拷文件不再被当成“改远黛程序自己的东西”拦下。基线：12-01～12-02 9 次全是拦错（fix002）。
+select to_char(c.ts, 'MM-DD HH24:MI') t, left(c.data->'arguments'->>'command', 200) cmd
+from pi.task_events f join pi.task_events c
+  on c.owner = f.owner and c.task_id = f.task_id and c.type = 'tool.called' and c.data->>'call_id' = f.data->>'call_id'
+where f.type = 'tool.finished' and f.ts > now() - interval '7 days' and f.data->>'result_preview' like '%会改远黛程序自己的东西%'
+order by c.ts desc;
+--     b) 她在后台接着做答应他的事时，不再做到一半被标成“被中断”（其实还在做）。基线：12-03 三件全被标过（开始后 2～3 分钟）。
+select t.task_id, to_char(t.started_at, 'MM-DD HH24:MI') s, t.status,
+       (select count(*) from pi.task_events e where e.task_id = t.task_id and e.type = 'task.interrupted') interrupted
+from pi.tasks t
+where t.goal like '（这条不是他发的%' and t.started_at > now() - interval '7 days'
+order by t.started_at desc limit 20;
+--     c) 每天的自查：第一次把情况告诉他一次；以后没新情况回【不说】时，后面跟着一句看到了什么（留给第二天对比）。
+--        基线：12-03 01:31 第一次自查做了 23 步，只回了“【不说】”。
+select to_char(t.started_at, 'MM-DD HH24:MI') s, t.status,
+       (select left(e.data->>'answer', 200) from pi.task_events e
+        where e.task_id = t.task_id and e.type in ('task.completed', 'task.partial') order by e.ts desc limit 1) answer
+from pi.tasks t
+where t.goal like '%定下的、%去做的事（这是第%' and t.started_at > now() - interval '7 days'
+order by t.started_at desc;

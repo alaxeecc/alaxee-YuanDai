@@ -829,6 +829,15 @@ class AppState:
         """评估或改进在跑：先不占用模型。"""
         return bool(self.eval_status.get("running")) or bool(self.improve_status.get("running"))
 
+    def background_busy(self) -> bool:
+        """后台有她自己在做的事（接着做答应他的、到点的、复盘、修程序、过日子……）：这些也写任务记录。
+        云端 12-03：三件“接着做答应他的事”开始 2～3 分钟就被标成“被中断”（他打开任务页，_unstick 只看他在不在聊），
+        其实还在做，十几分钟后才做完发给他。"""
+        ev = getattr(self, "evolver", None)
+        return any((self.latering, self.reminding, self.reviewing, self.venturing, self.sorting_core, self.repairing,
+                    self.thinking_life, self.updating, bool(self.skill_eval_status.get("running")),
+                    ev is not None and bool(getattr(ev, "running", False))))
+
     def share_ctx(self) -> dict:
         return {"world_enabled": self.world_active() is not None,
                 "busy": self.busy or self.sharing or self.side_busy(),
@@ -1456,7 +1465,7 @@ class AppState:
                 store.cancel(item["id"])
                 return {"outcome": "cancelled"}
             if SKIP_MARK in answer or answer.strip("【】") == "不说":
-                store.finish(item["id"], "")
+                store.finish(item["id"], "", seen=answer.replace(SKIP_MARK, "").strip())
                 return {"outcome": "skipped"}
             store.finish(item["id"], answer)
             did = next((m.get("did") for m in reversed(a._history) if m.get("role") == "assistant" and "did" in m), None)
@@ -4332,7 +4341,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     def _unstick() -> None:
         """确认眼下没有任务在跑时，把还挂着“进行中”的任务改成“被中断”（可以继续，也可以不做了）。"""
-        if not (st.busy or st.sharing or st.side_busy()):
+        if not (st.busy or st.sharing or st.side_busy() or st.background_busy()):
             st.tasks.recover_stuck()
 
     @app.post("/api/tasks/{task_id}/dismiss")

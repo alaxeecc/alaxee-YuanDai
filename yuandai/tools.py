@@ -43,8 +43,23 @@ _WRITE_VERBS = re.compile(r"(?i)(\b(copy|xcopy|robocopy|move|del|erase|ren|renam
                           r"|set-content|add-content|out-file|remove-item|move-item|copy-item|new-item|rename-item"
                           r"|sed\s+-i|\.write_text\(|\.write\(|open\([^)]*['\"][wa]['\"+])")
 _GIT_WRITE = re.compile(r"(?i)\bgit\b[^&|;]*\b(checkout|switch|reset|pull|merge|commit|stash|revert|apply|am|rebase|clean|restore|push|rm|mv)\b")
-_OWN_TOKENS = re.compile(r"(?i)(mcp\.json|settings[\w.-]*\.yaml|config\.yaml|\.env\b|agents\.md|yuandai[\\/]|data[\\/][\w.-]+\.(json|yaml|jsonl)"
-                         r"|data[\\/](memory|skills|tasks|chats|pi|brain|desktop)\b|skills[\\/]|memory[\\/])")
+# 命令里像路径的东西（引号里的、带 / 或 \ 的）；程序自己的几个文件名单独认（“copy nul .env”）
+_PATHLIKE = re.compile(r"""r?"([^"]+)"|r?'([^']+)'|([^\s"'|&;<>(),=]+)""")
+_OWN_NAMES = re.compile(r"(?i)^(mcp\.json|settings[\w.-]*\.yaml|config\.yaml|\.env[\w.-]*|agents\.md)$")
+# git 实际在哪个文件夹干活：前面 cd / Set-Location / pushd 去了哪，git -C 指了哪
+_CD = re.compile(r"""(?i)(?:^|[;&|]\s*)(?:cd|chdir|set-location|pushd)\s+(?:/d\s+)?("[^"]+"|'[^']+'|[^\s;&|]+)""")
+_GIT_DIR = re.compile(r"""(?i)\s-C\s+("[^"]+"|'[^']+'|[^\s;&|]+)""")
+
+
+
+def _paths_in(text: str, depth: int = 0):
+    """命令里每个像路径的片段；引号里的整段算一个，也再往里拆（python -c "open('yuandai/a.py','w')"）。"""
+    for m in _PATHLIKE.finditer(text):
+        quoted = m.group(1) if m.group(1) is not None else m.group(2)
+        raw = quoted if quoted is not None else m.group(3)
+        yield raw
+        if quoted is not None and depth < 3:
+            yield from _paths_in(quoted, depth + 1)
 
 
 @dataclass
@@ -639,21 +654,49 @@ class ToolRegistry:
         return ""
 
     def _command_touches_own(self, command: str, where: Path) -> str:
-        """命令是不是明显在改程序自己的东西（拦得住常见写法，拦不全）。"""
+        """命令是不是明显在改程序自己的东西（拦得住常见写法，拦不全）。
+
+        12-01～12-02 云端 9 次拦错（她 fix002 自己记下的）：
+        - `cd /d C:\\…\\alaxee-Personal-Site && git push`、`git -C 别的项目 commit`——git 改的是别的项目，
+          以前只看命令在哪个文件夹里启动，不看 cd / -C 去了哪；
+        - 从 data\\ventures 里拷文件去别处——以前见到路径里有 “YuanDai\\” 就当成程序代码（程序文件夹、数据文件夹的名字里都有）。
+        现在按命令里真写到的路径判断：git 看它实际在哪个文件夹干活；拷贝、删除、写入看命令里出现的每个路径是不是程序自己的东西
+        （项目文件夹、浏览器存的、他发来的照常能动）。"""
         from .config import PROJECT_ROOT
         text = str(command or "")
         here = Path(where).resolve()
         root = PROJECT_ROOT.resolve()
-        at_root = here == root or root in here.parents
-        if at_root and self._root() == root and _GIT_WRITE.search(text):
-            return "代码（git 会改正在运行的这一份）"
+
+        def place(raw: str, base: Path) -> Path:
+            t = Path(raw.strip().strip("\"'").replace("\\", "/"))
+            try:
+                return (t if t.is_absolute() else base / t).resolve()
+            except (OSError, ValueError):
+                return base / "?"
+
+        if self._root() == root:
+            for m in _GIT_WRITE.finditer(text):
+                at = here
+                for c in _CD.finditer(text[:m.start()]):
+                    at = place(c.group(1), at)
+                dash_c = _GIT_DIR.search(m.group(0))
+                if dash_c:
+                    at = place(dash_c.group(1), at)
+                if at == root or root in at.parents:
+                    return "代码（git 会改正在运行的这一份）"
         for target in _REDIRECT.findall(text):
-            t = Path(target.strip("'").replace("\\", "/"))
-            if self._own_part(t if t.is_absolute() else here / t):
+            if self._own_part(place(target, here)):
                 return "代码和配置"
-        if _WRITE_VERBS.search(text) and _OWN_TOKENS.search(text) and (at_root or str(root).lower() in text.lower()
-                                                                         or str(Path(self.settings.data_dir).resolve()).lower() in text.lower()):
-            return "代码和配置"
+        if _WRITE_VERBS.search(text):
+            for raw in _paths_in(text):
+                if not (("/" in raw or "\\" in raw) or _OWN_NAMES.search(raw)) or "$" in raw or "%" in raw:
+                    continue
+                try:
+                    what = self._own_part(place(raw, here))
+                except (OSError, ValueError):
+                    what = ""
+                if what:
+                    return "代码和配置" if what == "代码和配置" else "数据（记忆、设置、任务记录、外部服务配置）"
         return ""
 
     def _resolve(self, path: str, write: bool = False) -> Path:
