@@ -141,9 +141,10 @@ static int dpi_of(HWND h) {
 }
 
 /* 启动画面就是图标自己的动画（12-03 他说：启动动画用图标本身的动画，不要外框）：
- * 没有底板、没有圆角方框和阴影，只有那幅画浮在桌面上，四周柔柔地淡进桌面（每个像素自己的透明度，UpdateLayeredWindow）。
+ * 没有底板、没有方框，也没有画的底色：只有画里的东西（晨星、月亮、云……）浮在桌面上，和软件左上角的图标一样
+ * （每个像素自己的透明度，UpdateLayeredWindow）。
  * 帧是 packaging/windows/splash/make.py 预先画好的 JPEG（资源 200 起是开场、300 起是循环的一次呼吸），
- * 用 Windows 自带的 WIC 解码、按屏幕缩放；四边淡进桌面的透明用 mask.png（资源 401，就是软件里无框图标的那个遮罩）。 */
+ * 每张上下两半：上半是预乘过透明的颜色，下半是透明度（灰度）。用 Windows 自带的 WIC 解码、按屏幕缩放。 */
 #define SPLASH_FPS 15
 #define SPLASH_INTRO 63                                  /* 开场几帧（frames.json 的 intro） */
 #define SPLASH_LOOP 54                                   /* 循环几帧（loop） */
@@ -151,7 +152,6 @@ static int dpi_of(HWND h) {
 #define RES_INTRO 200
 #define RES_LOOP 300
 #define RES_SLOW 400
-#define RES_MASK 401
 
 static const GUID MY_CLSID_WICImagingFactory = {0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}};
 static const GUID MY_IID_IWICImagingFactory = {0xec5ec8a9, 0xc395, 0x4314, {0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70}};
@@ -161,7 +161,7 @@ static const GUID MY_WICPixelFormat32bppPBGRA = {0x6fddc324, 0x4e03, 0x4bfe, {0x
 static IWICImagingFactory *g_wic;
 static HDC g_mem;                                        /* 画好的一帧（32 位预乘透明） */
 static HBITMAP g_dib, g_olddib;
-static BYTE *g_bits, *g_mask, *g_slow;
+static BYTE *g_bits, *g_slow;
 static int g_w, g_h, g_icon, g_slow_w, g_slow_h, g_frame = -1, g_slow_on;
 
 /* 资源里的一张图解码成 w×h、32 位（fmt：BGRA 或预乘的 PBGRA），按屏幕缩放（Fant 插值，缩小放大都清楚） */
@@ -199,7 +199,6 @@ static int decode(int id, const GUID *fmt, int w, int h, BYTE *out) {
 static void free_canvas(void) {
     if (g_mem) { SelectObject(g_mem, g_olddib); DeleteDC(g_mem); g_mem = NULL; }
     if (g_dib) { DeleteObject(g_dib); g_dib = NULL; }
-    free(g_mask); g_mask = NULL;
     free(g_slow); g_slow = NULL;
     g_bits = NULL;
 }
@@ -227,14 +226,6 @@ static int canvas(HWND h) {
     g_olddib = SelectObject(g_mem, g_dib);
     g_bits = (BYTE *)bits;
     g_w = w; g_h = ht; g_icon = icon; g_frame = -1;
-    g_mask = (BYTE *)malloc((size_t)icon * icon);
-    BYTE *m = (BYTE *)malloc((size_t)icon * icon * 4);
-    if (g_mask && m && decode(RES_MASK, &MY_WICPixelFormat32bppBGRA, icon, icon, m)) {
-        for (int i = 0; i < icon * icon; i++) g_mask[i] = m[i * 4];       /* 灰度图：白 = 不透明 */
-    } else if (g_mask) {
-        free(g_mask); g_mask = NULL;                                       /* 没有遮罩：整幅方图（不会出错） */
-    }
-    free(m);
     g_slow_w = sw; g_slow_h = sh;
     g_slow = (BYTE *)malloc((size_t)sw * sh * 4);
     if (g_slow && !decode(RES_SLOW, &MY_WICPixelFormat32bppPBGRA, sw, sh, g_slow)) { free(g_slow); g_slow = NULL; }
@@ -253,17 +244,19 @@ static void compose(HWND h) {
     if (!canvas(h)) return;
     int id = frame_now(), slow = GetTickCount() - g_start > SLOW_MS;
     if (id == g_frame && slow == g_slow_on) return;
-    BYTE *px = (BYTE *)malloc((size_t)g_icon * g_icon * 4);
+    size_t half = (size_t)g_icon * g_icon * 4;
+    BYTE *px = (BYTE *)malloc(half * 2);                 /* 上半颜色、下半透明度 */
     if (!px) return;
-    if (!decode(id, &MY_WICPixelFormat32bppBGRA, g_icon, g_icon, px)) { free(px); return; }
+    if (!decode(id, &MY_WICPixelFormat32bppBGRA, g_icon, g_icon * 2, px)) { free(px); return; }
     g_frame = id; g_slow_on = slow;
     memset(g_bits, 0, (size_t)g_w * g_h * 4);
     int ox = (g_w - g_icon) / 2;
     for (int y = 0; y < g_icon; y++) {
-        BYTE *dst = g_bits + ((size_t)y * g_w + ox) * 4, *src = px + (size_t)y * g_icon * 4;
-        for (int x = 0; x < g_icon; x++, dst += 4, src += 4) {
-            unsigned a = g_mask ? g_mask[y * g_icon + x] : 255;
-            dst[0] = (BYTE)(src[0] * a / 255); dst[1] = (BYTE)(src[1] * a / 255); dst[2] = (BYTE)(src[2] * a / 255); dst[3] = (BYTE)a;
+        BYTE *dst = g_bits + ((size_t)y * g_w + ox) * 4, *src = px + (size_t)y * g_icon * 4, *al = src + half;
+        for (int x = 0; x < g_icon; x++, dst += 4, src += 4, al += 4) {
+            BYTE a = al[1];                              /* 灰度：白 = 不透明 */
+            for (int c = 0; c < 3; c++) dst[c] = src[c] < a ? src[c] : a;   /* 已经预乘过；JPEG 的误差不能让颜色比透明度还亮 */
+            dst[3] = a;
         }
     }
     free(px);

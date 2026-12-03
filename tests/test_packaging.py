@@ -166,7 +166,7 @@ def test_art_for_splash_and_wizard(tmp_path):
     assert frames and all(Path(f).exists() for _, f in frames)
     ids = {int(i) for i, _ in frames}
     meta = json.loads((WIN / "splash" / "frames.json").read_text(encoding="utf-8"))
-    assert ids == set(range(200, 200 + meta["intro"])) | set(range(300, 300 + meta["loop"])) | {400, 401}
+    assert ids == set(range(200, 200 + meta["intro"])) | set(range(300, 300 + meta["loop"])) | {400}
     assert (tmp_path / "launcher.manifest").exists()
 
 
@@ -180,16 +180,17 @@ def test_splash_is_the_icon_animation_without_a_frame():
     assert "CS_DROPSHADOW" not in c and "LWA_ALPHA" not in c                  # 没有卡片的阴影、圆角底板
     assert len(list((WIN / "splash").glob("intro-*.jpg"))) == meta["intro"]
     assert len(list((WIN / "splash").glob("loop-*.jpg"))) == meta["loop"]
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("build_icons", ROOT / "design" / "ui" / "build_icons.py")
-    bi = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(bi)
-    assert 'id="bare"' in bi.BARE_MASK and "RES_MASK 401" in c                 # 透明那圈 = 无框图标的遮罩画出来的 mask.png
+    assert meta["layout"] == "color-over-alpha" and "g_icon * 2" in c         # 每帧上半颜色、下半透明度：只有画里的东西，没有底色
+    assert not (WIN / "splash" / "mask.png").exists() and "RES_MASK" not in c
     from PIL import Image
-    m = Image.open(WIN / "splash" / "mask.png")
-    assert m.mode == "L" and m.size == (meta["size"], meta["size"])
-    assert m.getpixel((meta["size"] // 2, meta["size"] // 2)) == 255 and m.getpixel((0, 0)) == 0
-    assert m.getpixel((meta["size"] // 2, 16)) > 100                           # 方形羽化：上边中间还看得见（不是圆形，四边的画都在）
+    S = meta["size"]
+    for name in ("intro-000.jpg", "intro-030.jpg", "loop-000.jpg"):
+        f = Image.open(WIN / "splash" / name).convert("L")
+        assert f.size == (S, S * 2)
+        assert f.getpixel((2, S + 2)) < 8 and f.getpixel((S - 3, S * 2 - 3)) < 8   # 四个角全透明（没有方底）
+    f = Image.open(WIN / "splash" / "loop-000.jpg").convert("L")
+    assert f.getpixel((S * 88 // 140, S + S * 53 // 140)) > 200                      # 晨星那里不透明
+    assert f.getpixel((S // 2, S + 20)) < 60                                            # 上边中间（原来天空的地方）现在透明
 
 
 def test_launcher_env_is_visible_to_python_and_inno_comes_from_github():

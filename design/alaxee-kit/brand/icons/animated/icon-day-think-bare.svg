@@ -1,13 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" width="140" height="140">
 <defs>
-<filter id="bareF" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter>
-<mask id="bare" maskUnits="userSpaceOnUse" x="0" y="0" width="140" height="140"><rect x="7" y="7" width="126" height="126" rx="30" fill="#fff" filter="url(#bareF)"/></mask>
+<filter id="bareF" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="9"/></filter>
+<mask id="bare" maskUnits="userSpaceOnUse" x="-10" y="-10" width="160" height="160"><rect x="16" y="14" width="108" height="112" rx="34" fill="#fff" filter="url(#bareF)"/></mask>
 <path id="sp" d="M0 -1 C.05 -.18 .18 -.05 1 0 C.18 .05 .05 .18 0 1 C-.05 .18 -.18 .05 -1 0 C-.18 -.05 -.05 -.18 0 -1Z"/>
-<linearGradient id="skyDawn" x1=".1" y1="0" x2=".7" y2=".85"><stop offset="0" stop-color="#D9709F"/><stop offset=".22" stop-color="#E583AA"/><stop offset=".44" stop-color="#EF96B3"/><stop offset=".62" stop-color="#F6A7B8"/><stop offset=".74" stop-color="#FBB3B3"/><stop offset=".86" stop-color="#FFC0A6"/><stop offset=".94" stop-color="#FFD8B0"/><stop offset="1" stop-color="#FFF2D2"/></linearGradient>
-<linearGradient id="seaDawn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE2C2"/><stop offset=".18" stop-color="#F7A8C2"/><stop offset=".5" stop-color="#D98CAF"/><stop offset="1" stop-color="#A9658E"/></linearGradient>
 <linearGradient id="ray" x1=".5" y1="1" x2=".5" y2="0"><stop offset="0" stop-color="#FFF4D0" stop-opacity=".72"/><stop offset=".55" stop-color="#FFB8DC" stop-opacity=".16"/><stop offset="1" stop-color="#FFB8DC" stop-opacity="0"/></linearGradient>
-<linearGradient id="atm" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#FFE8B8" stop-opacity=".7"/><stop offset="1" stop-color="#FFB0C0" stop-opacity="0"/></linearGradient>
-<linearGradient id="horizon" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFF" stop-opacity="0"/><stop offset=".25" stop-color="#FFE4C4" stop-opacity=".7"/><stop offset=".55" stop-color="#FFF"/><stop offset=".85" stop-color="#FFE4C4" stop-opacity=".7"/><stop offset="1" stop-color="#FFF" stop-opacity="0"/></linearGradient>
 <radialGradient id="moonG" cx=".78" cy=".32" r=".82"><stop offset="0" stop-color="#FFFEFA"/><stop offset=".28" stop-color="#FFF1F5"/><stop offset=".6" stop-color="#F9D2E2"/><stop offset=".85" stop-color="#E6A6C3"/><stop offset="1" stop-color="#EEADC9"/></radialGradient>
 <linearGradient id="moonRim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFF"/><stop offset=".5" stop-color="#FFE4AE"/><stop offset="1" stop-color="#FFA898"/></linearGradient>
 <linearGradient id="fHot" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFF"/><stop offset="1" stop-color="#FFF0C6"/></linearGradient>
@@ -19,7 +15,6 @@
 <linearGradient id="cloudNear" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF" stop-opacity=".94"/><stop offset="1" stop-color="#FFD8E4" stop-opacity=".5"/></linearGradient>
 <linearGradient id="orbitF" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFC8DC" stop-opacity=".4"/><stop offset=".5" stop-color="#FFF4D6"/><stop offset="1" stop-color="#FFB2A8" stop-opacity=".45"/></linearGradient>
 <radialGradient id="pearl" cx=".35" cy=".3" r=".72"><stop offset="0" stop-color="#FFF"/><stop offset=".55" stop-color="#FFE6BC"/><stop offset="1" stop-color="#D080C4"/></radialGradient>
-<linearGradient id="refl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF8E0" stop-opacity=".8"/><stop offset="1" stop-color="#FFD8A8" stop-opacity="0"/></linearGradient>
 <linearGradient id="meteor" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFF" stop-opacity="0"/><stop offset="1" stop-color="#FFF" stop-opacity=".95"/></linearGradient>
 <filter id="soft" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="2.4"/></filter>
 <filter id="blurFar" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation=".5"/></filter>
@@ -36,7 +31,7 @@
     <line x1="0" y1="-39" x2="0" y2="39" stroke="#FFF" stroke-width=".9" opacity=".88"/><line x1="-25" y1="0" x2="25" y2="0" stroke="#FFF" stroke-width=".75" opacity=".8"/>
     <polygon points="0,-6.2 4.6,0 0,6.2 -4.6,0" fill="#FFF"/></g></g>
 <g id="sDawn">
-    <rect width="140" height="140" fill="url(#skyDawn)"/>
+    
     <g fill="#FFD6E4" opacity=".4" filter="url(#blurFar)"><circle cx="14" cy="18" r=".9"/><circle cx="30" cy="9" r=".7"/><circle cx="62" cy="8" r=".8"/><circle cx="132" cy="14" r=".7"/></g>
     <g transform="translate(20 26)"><g><use href="#sp" transform="rotate(45) scale(3.4 5)" fill="#FFF0F6"/><animateTransform attributeName="transform" type="scale" values=".4;1.35;.4" dur="2.3s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"/></g></g>
     <g transform="translate(126 44)"><g><use href="#sp" transform="rotate(45) scale(2.8 4)" fill="#FFF4D8"/><animateTransform attributeName="transform" type="scale" values="1.3;.45;1.3" dur="2s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"/></g></g>
@@ -46,13 +41,13 @@
       <polygon points="0,0 22,-102 52,-90" fill="url(#ray)"/><polygon points="0,0 56,-72 72,-46" fill="url(#ray)" opacity=".65"/>
       <animateTransform attributeName="transform" type="rotate" values="-4;4;-4" dur="5.6s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"/><animate attributeName="opacity" values=".6;1;.6" dur="1.62s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"/>
     </g></g>
-    <rect y="92" width="140" height="14" fill="url(#atm)"/>
-    <rect y="104" width="140" height="36" fill="url(#seaDawn)"/>
+    
+    
     <ellipse cx="86" cy="105" rx="62" ry="12" fill="url(#aura)" opacity=".85"/>
-    <rect y="103.3" width="140" height="1.6" fill="url(#horizon)"/>
-    <rect x="80" y="106" width="14" height="26" fill="url(#refl)" opacity=".7"/>
-    <line x1="76" y1="110" x2="98" y2="110" stroke="#FFF4D2" stroke-width="2.2" stroke-linecap="round"><animate attributeName="x1" values="70;60;70" dur="2.8s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"/><animate attributeName="x2" values="104;114;104" dur="2.8s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"/></line>
-    <line x1="80" y1="117" x2="94" y2="117" stroke="#FFC4DC" stroke-width="1.4" stroke-linecap="round" opacity=".6"/>
+    
+    
+    
+    
     <g transform="translate(72 64) rotate(-21)">
       <path d="M-58 0 A58 17 0 0 1 58 0" fill="none" stroke="#DCD6FF" stroke-width="1.2" opacity=".5"/>
       <g><g transform="scale(.72)"><circle r="6" fill="#FFE6C0" opacity=".3"/><circle r="3.2" fill="url(#pearl)"/></g>
