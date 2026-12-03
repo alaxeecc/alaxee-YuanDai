@@ -171,3 +171,29 @@ from v;
 --     c) 她记的验收结果（看证据写的是不是看到的原文）。
 select to_char(ts, 'MM-DD HH24:MI') t, task_id, data->>'index' i, data->>'result' result, left(data->>'evidence', 160) evidence
 from pi.task_events where type = 'check.recorded' and ts > now() - interval '7 days' order by ts desc limit 40;
+
+-- 14. 远黛本身三·第三步：改了代码、页面以后真跑一遍（tryout.py，12-03 他选的第 4 项）。
+--     基线（11-20～12-03）：改了代码 / 页面的 36 件，改完件件都跑过命令；最后一次跑退出码不是 0 的 3 件照样交差。
+--     怎么算成：九成以上带“真跑一遍”（task.completed 的 checks.tried）；跑挂了还交差、验收单不是 ✗ 的降到 0；
+--     程序让她补跑的（tried - tried_by_herself），一半以上最后过了。
+--     a) 每天：改了代码的任务里，有“真跑一遍”的几件、过了几条、她自己跑过的几条。
+with w as (select distinct task_id from pi.task_events
+           where type = 'tool.called' and data->>'name' in ('write_file', 'edit_file')
+             and (data->'arguments'->>'path') ~* '\.(py|js|mjs|ts|tsx|jsx|vue|css|html|htm|ps1|bat|sh|go|rs)$'
+             and ts > now() - interval '7 days' and task_id like 't2%')
+select to_char(e.ts, 'MM-DD') d, count(*) code_tasks, count(*) filter (where e.data->'checks' ? 'tried') with_tryout,
+       sum((e.data->'checks'->>'tried')::int) tried, sum((e.data->'checks'->>'tried_passed')::int) tried_passed,
+       sum((e.data->'checks'->>'tried_by_herself')::int) by_herself
+from pi.task_events e join w using (task_id)
+where e.type = 'task.completed' group by 1 order by 1;
+--     b) 改完以后最后一次跑的退出码不是 0、还交差了的（看验收单是不是 ✗）。
+with w as (select task_id, max(ts) last_write from pi.task_events
+           where type = 'tool.called' and data->>'name' in ('write_file', 'edit_file')
+             and (data->'arguments'->>'path') ~* '\.(py|js|mjs|ts|tsx|jsx|vue|css|html|htm|ps1|bat|sh|go|rs)$'
+             and ts > now() - interval '7 days' and task_id like 't2%' group by task_id),
+     l as (select distinct on (w.task_id) w.task_id, substring(e.data->>'result_preview' from '\[exit=(-?\d+)\]') ex
+           from w join pi.task_events e on e.task_id = w.task_id and e.type = 'tool.finished'
+             and e.data->>'name' = 'run_command' and e.ts > w.last_write order by w.task_id, e.ts desc)
+select l.task_id, l.ex last_exit, c.data->'checks' checks
+from l left join pi.task_events c on c.task_id = l.task_id and c.type = 'task.completed'
+where l.ex is not null and l.ex <> '0' order by l.task_id desc;

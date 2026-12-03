@@ -938,8 +938,11 @@ function checksCard(checks) {
   const ul = el("ul");
   for (const c of checks) {
     const li = el("li", "check " + c.status);
-    li.append(el("span", "c-mark", CHECK_MARK[c.status] || "○"), el("span", "c-text", c.text),
-      el("span", "c-state", CHECK_TEXT[c.status] || ""));
+    li.append(el("span", "c-mark", CHECK_MARK[c.status] || "○"));
+    if (c.auto) li.append(el("span", "c-auto", "真跑一遍"));   // 程序按项目加的：跑测试 / 浏览器点一遍（tryout.py）
+    li.append(el("span", "c-text", c.text), el("span", "c-state", CHECK_TEXT[c.status] || ""));
+    if (c.ran) li.append(el("div", "c-ran", `跑了 ${c.ran.command}` + (c.ran.exit === null || c.ran.exit === undefined
+      ? "（在后台跑着）" : ` → 退出码 ${c.ran.exit}`)));
     if (c.evidence) li.append(el("div", "c-evidence", c.evidence));
     if (c.image) {
       const a = el("a", "tool-shot"); a.href = "/api/media/" + c.image; a.target = "_blank"; a.rel = "noopener";
