@@ -318,7 +318,7 @@ def test_thinking_from_think_tags_and_reasoning_field_is_shown_not_answered(sett
     r = agent.chat("1 公里多少米", on_step=steps.append)
     assert r.answer == "1 公里是 1000 米。"
     shown = "".join(s.data["text"] for s in steps if s.kind == "reasoning")
-    assert shown == "用户问单位换算。先算一下：1 公里 = 1000 米"
+    assert shown == "主人问单位换算。先算一下：1 公里 = 1000 米"          # 显示给他看的思考里不叫他“用户”（address.py）
 
 
 def test_stall_setting_is_how_long_silence_counts_as_stuck(settings):
