@@ -50,7 +50,7 @@ class FakeCli:
 
 def ready_singer(tmp_path, cli=None, free=16.0, ref=True) -> sg.Singer:
     data = tmp_path / "data"
-    r = data / "voice" / "tts" / "voices" / "tease.wav"
+    r = data / "voice" / "tts" / "voices" / "su.wav"
     if ref:
         r.parent.mkdir(parents=True, exist_ok=True)
         r.write_bytes(song_wav(1.0, 24000))
@@ -85,7 +85,7 @@ def test_sings_on_the_gpu_in_her_voice(tmp_path):
     text = opt(cmd, "--text")[0]
     assert text.startswith(sg.VOICE_CAPTION) and "慢一点的钢琴情歌" in text   # 她的声音（他要的甜、害羞、撩）+ 她写的曲风
     reqs = opt(cmd, "--request-option")
-    assert "use_cot_caption=false" in reqs and any(r.startswith("reference_audio=") and r.endswith("tease.wav") for r in reqs)
+    assert "use_cot_caption=false" in reqs and any(r.startswith("reference_audio=") and r.endswith("su.wav") for r in reqs)
     assert "ace_step.mem_saver=true" in opt(cmd, "--session-option")
     assert cli.kw[0]["timeout"] == sg.GPU_TIMEOUT
 
