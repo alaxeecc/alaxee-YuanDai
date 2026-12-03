@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -150,7 +151,7 @@ def test_art_for_splash_and_wizard(tmp_path):
     spec.loader.exec_module(art)
     art.main(tmp_path, "2026.1202.1337")
     from PIL import Image
-    assert Image.open(tmp_path / "splash.bmp").size == art.SPLASH
+    assert not (tmp_path / "splash.bmp").exists()          # 启动画面不再是一张卡片图（12-03：图标自己的动画，没有外框）
     for pct, size in art.WIZ_LARGE.items():
         assert Image.open(tmp_path / f"wizard-large-{pct}.bmp").size == size
     for pct, size in art.WIZ_SMALL.items():
@@ -161,7 +162,30 @@ def test_art_for_splash_and_wizard(tmp_path):
     assert "FILEVERSION 2026,1202,1337,0" in rc and '"FileDescription", "远黛"' in rc
     icon = re.search(r'1 ICON "([^"]+)"', rc).group(1)
     assert Path(icon).exists()
+    frames = re.findall(r'^(\d+) RCDATA "([^"]+)"', rc, re.M)
+    assert frames and all(Path(f).exists() for _, f in frames)
+    ids = {int(i) for i, _ in frames}
+    meta = json.loads((WIN / "splash" / "frames.json").read_text(encoding="utf-8"))
+    assert ids == set(range(200, 200 + meta["intro"])) | set(range(300, 300 + meta["loop"])) | {400}
     assert (tmp_path / "launcher.manifest").exists()
+
+
+def test_splash_is_the_icon_animation_without_a_frame():
+    """12-03：启动动画就用图标本身的动画，不要外框。launcher.c 的帧数要和生成的帧一致，透明那圈和无框图标同一条曲线。"""
+    c = (WIN / "launcher" / "launcher.c").read_text(encoding="utf-8")
+    meta = json.loads((WIN / "splash" / "frames.json").read_text(encoding="utf-8"))
+    for name, key in (("SPLASH_FPS", "fps"), ("SPLASH_INTRO", "intro"), ("SPLASH_LOOP", "loop"), ("SPLASH_LOOP_FROM", "loop_from")):
+        assert re.search(rf"#define {name} {meta[key]}\b", c), name
+    assert "UpdateLayeredWindow" in c and "ULW_ALPHA" in c                     # 每个像素自己的透明度
+    assert "CS_DROPSHADOW" not in c and "LWA_ALPHA" not in c                  # 没有卡片的阴影、圆角底板
+    assert len(list((WIN / "splash").glob("intro-*.jpg"))) == meta["intro"]
+    assert len(list((WIN / "splash").glob("loop-*.jpg"))) == meta["loop"]
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("build_icons", ROOT / "design" / "ui" / "build_icons.py")
+    bi = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bi)
+    assert 'offset=".68"' in bi.BARE_MASK and 'offset=".88" stop-color="#fff" stop-opacity=".5"' in bi.BARE_MASK
+    assert "t <= 0.68 ? 1.0 : t <= 0.88 ? 1.0 - (t - 0.68) / 0.2 * 0.5" in c
 
 
 def test_launcher_env_is_visible_to_python_and_inno_comes_from_github():

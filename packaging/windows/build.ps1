@@ -85,10 +85,10 @@ $info = [ordered]@{ version = $Version; tag = "v$Version"; sha = $sha; repo = $R
 Step "3/5 远黛.exe（启动画面、图标、版本信息）和安装界面的图"
 Native "装做图和编译用的工具" { python -m pip install --disable-pip-version-check --no-warn-script-location pillow ziglang==0.17.1 }
 Native "生成启动画面和安装界面的图" { python (Join-Path $PSScriptRoot "art.py") $art $Version }
-Push-Location $art                                 # launcher.rc 里的 splash.bmp、launcher.manifest 按这个文件夹找
+Push-Location $art                                 # launcher.rc 里的 launcher.manifest 按这个文件夹找（启动画面的帧用的是仓库里的绝对路径）
 Native "编译 远黛.exe" {
   python -m ziglang cc -target x86_64-windows-gnu -O2 -municode "-Wl,--subsystem,windows" `
-    (Join-Path $PSScriptRoot "launcher\launcher.c") "launcher.rc" -o "yuandai.exe" -lshell32 -luser32 -lgdi32
+    (Join-Path $PSScriptRoot "launcher\launcher.c") "launcher.rc" -o "yuandai.exe" -lshell32 -luser32 -lgdi32 -lole32
 }
 Pop-Location
 $exe = Join-Path $stage "远黛.exe"

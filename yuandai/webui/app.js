@@ -155,7 +155,8 @@ function showView(name, tab) {
     showSettingsTab(tab || (state && !state.configured ? "model" : saved) || "model");
     loadVoice(); loadPI(); loadAvatar(); loadEyes();
   }
-  if (name === "chat") { $("#input").focus(); scrollDown(); }
+  if (name === "chat") { $("#input").focus(); scrollDown(); letterDate(); }
+  if (name !== "chat") showHistory(false);
 }
 // 设置页（和“她在做的事”“她记得的”）卡片里的大段说明（不是状态，是“这是干什么的”）默认收起成一行“说明”，点开再看：
 // 他说页面太长、看着乱，大半是这些说明撑的。连着的几段并成一个；短的（≤60 字）、有 id 的（程序会改的状态）照常显示。
@@ -205,6 +206,7 @@ document.addEventListener("keydown", (e) => {
   const t = e.target;
   if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT")) return;
   if (document.body.dataset.view === "chat" && document.body.classList.contains("mode-her")) return;
+  if (document.body.classList.contains("history-open")) { showHistory(false); return; }   // 先收起“以前的对话”
   closePanel();
 }, true);
 $("#model-status").addEventListener("click", () => showView("settings", "model"));
@@ -4683,7 +4685,7 @@ function applyIcon(t) {
   if ((was === "night" && look !== "night") || (was === null && look === "day")) riseUntil = Date.now() + 3600;  // 天亮了 / 她醒了 / 清早打开
   const rising = Date.now() < riseUntil;
   const name = rising ? "day-rise" : state === "sleep" ? "night-sleep" : `${look}${state === "think" ? "-think" : ""}`;
-  const icon = `/static/icons/icon-${name}.svg`;
+  const icon = `/static/icons/icon-${name}-bare.svg`;     // 软件里用无框版（12-03：不要外框，融在界面里）
   if (!$("#brand-icon").src.endsWith(icon)) $("#brand-icon").src = icon;
   if (rising) setTimeout(() => applyIcon(themeNow()), riseUntil - Date.now() + 50);
   const fav = `/static/icons/icon-${state === "sleep" ? "night-sleep" : look}-small.svg`;   // 标签页只有 16 像素：用小图标版（小图标自己也在动）
@@ -5450,3 +5452,89 @@ $("#net-check").addEventListener("click", async () => {
     out.textContent = bad ? `${bad} 个网站两条路都连不上` : "都能连上"; out.className = "test-result " + (bad ? "err" : "ok");
   } catch (e) { out.textContent = e.message; out.className = "test-result err"; }
 });
+
+// ================================================================ 远黛自己的窗口：没有标题栏（12-03 他说标题栏要隐藏，换成相近的颜色也不行）
+// 窗口那边（window_frame.py）把标题栏算进页面里；拖动、改大小、三个按钮由页面告诉它。浏览器里打开时什么都不显示。
+const WIN = { api: null, max: false, last: 0, lx: 0, ly: 0 };
+function winState(s) {
+  if (!s) return;
+  WIN.max = !!s.max;
+  document.body.classList.toggle("win-max", WIN.max);
+  const b = $("#winctl [data-win=max]");
+  b.title = WIN.max ? "还原" : "最大化";
+  b.setAttribute("aria-label", b.title);
+}
+function winSetup() {
+  const api = window.pywebview && window.pywebview.api;
+  if (WIN.api || !api || typeof api.state !== "function") return;
+  api.state().then((s) => {
+    if (!s || !s.frameless) return;              // 标题栏没藏掉（老系统 / 出错）：用系统自己的
+    WIN.api = api;
+    document.body.classList.add("frameless");
+    ["#winctl", "#win-drag", "#win-edges"].forEach((sel) => { $(sel).hidden = false; });
+    winState(s);
+  }).catch(() => {});
+}
+window.addEventListener("pywebviewready", winSetup);
+winSetup();
+$("#win-drag").addEventListener("mousedown", (e) => {
+  if (e.button !== 0 || !WIN.api) return;
+  e.preventDefault();
+  const now = Date.now(), near = Math.abs(e.screenX - WIN.lx) < 6 && Math.abs(e.screenY - WIN.ly) < 6;
+  WIN.lx = e.screenX; WIN.ly = e.screenY;
+  if (near && now - WIN.last < 450) { WIN.last = 0; WIN.api.toggle_max().then(winState); return; }   // 双击：最大化 / 还原
+  WIN.last = now;
+  WIN.api.drag("caption");                       // 按住拖：Windows 自己拖（贴边分屏、拖到顶上最大化都照旧）
+});
+$("#win-edges").addEventListener("mousedown", (e) => {
+  const edge = e.target.dataset && e.target.dataset.edge;
+  if (e.button !== 0 || !WIN.api || !edge) return;
+  e.preventDefault();
+  WIN.api.drag(edge);
+});
+$("#winctl").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-win]");
+  if (!b || !WIN.api) return;
+  if (b.dataset.win === "min") WIN.api.minimize();
+  else if (b.dataset.win === "max") WIN.api.toggle_max().then(winState);
+  else WIN.api.close();
+});
+{
+  let t = 0;      // Win+↑、拖到屏幕顶上最大化等：窗口大小变了以后问一下现在是不是最大化
+  window.addEventListener("resize", () => {
+    if (!WIN.api) return;
+    clearTimeout(t);
+    t = setTimeout(() => WIN.api.state().then(winState).catch(() => {}), 120);
+  });
+}
+
+// ================================================================ 曦光 C：聊天是房间一边的信笺
+// 房间留在另一边看得见（不变暗、不模糊）；以前的对话收在“以前的”后面；放左边还是右边他自己选（12-03），记在这台电脑上。
+const LETTER_SIDE_KEY = "yuandai-letter-side";
+const WEEK = "日一二三四五六";
+function letterDate() {
+  const d = new Date();
+  $("#letter-date").textContent = `${d.getMonth() + 1}月${d.getDate()}日 周${WEEK[d.getDay()]}`;
+}
+function applyLetterSide(side) {
+  const left = side === "left";
+  document.body.classList.toggle("letter-left", left);
+  const b = $("#letter-side");
+  b.title = left ? "放到右边" : "放到左边";
+  b.setAttribute("aria-label", b.title);
+}
+function showHistory(on) {
+  document.body.classList.toggle("history-open", !!on);
+  $("#history-toggle").setAttribute("aria-expanded", on ? "true" : "false");
+  if (on) loadChats();
+}
+applyLetterSide(lsGet(LETTER_SIDE_KEY, "right"));
+letterDate();
+$("#letter-side").addEventListener("click", () => {
+  const side = document.body.classList.contains("letter-left") ? "right" : "left";
+  lsSet(LETTER_SIDE_KEY, side);
+  applyLetterSide(side);
+});
+$("#history-toggle").addEventListener("click", () => showHistory(!document.body.classList.contains("history-open")));
+$("#letter-new").addEventListener("click", () => $("#new-chat").click());
+$("#history-list").addEventListener("click", (e) => { if (e.target.closest(".h-open")) showHistory(false); });

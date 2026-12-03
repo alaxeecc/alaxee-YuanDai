@@ -235,6 +235,24 @@ def add_rise(svg: str) -> str:
     return svg[:last] + veil + svg[last:]
 
 
+# ---------------------------------------------------------------- 软件里用的无框版（12-03 他说：软件内的图标不要外框，像融在界面里，不像嵌进去的）
+# 同一幅画、同样的动画，只是去掉圆角方框、玻璃高光和描边，四周柔柔地淡进背景里（圆形羽化）。
+# 应用图标、任务栏、托盘、网页标签还是带框的那一套（系统里要有一个“形状”）。
+BARE_MASK = ('<radialGradient id="bareG" cx=".5" cy=".5" r=".5"><stop offset=".68" stop-color="#fff"/>'
+             '<stop offset=".88" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>'
+             '<mask id="bare" maskUnits="userSpaceOnUse" x="0" y="0" width="140" height="140"><rect width="140" height="140" fill="url(#bareG)"/></mask>')
+
+
+def bare(svg: str) -> str:
+    """带框的大图标 → 无框版。"""
+    svg = svg.replace('<use href="#glass"/>', "")
+    svg = re.sub(r'<rect[^>]*rx="3\d(?:\.\d)?"[^>]*fill="none"[^>]*/>', "", svg)       # 外框描边、顶上那道亮边
+    assert 'fill="none" stroke="url(#rimTop)"' not in svg.split("</defs>", 1)[-1]
+    svg = svg.replace('clip-path="url(#ic)"', 'mask="url(#bare)"')
+    assert 'id="bare"' not in svg
+    return svg.replace("<defs>", "<defs>" + BARE_MASK, 1)
+
+
 THINK = .45      # 她在想事情：主星呼吸快到原来的 0.45 倍（3.6 秒 → 1.6 秒）
 
 
@@ -582,6 +600,8 @@ def main() -> None:
         if period == "day":
             files["icon-day-rise.svg"] = add_rise(full)
         files[f"icon-{period}-small.svg"] = build_mini(period, full)
+    for name in [n for n in files if not n.endswith("-small.svg")]:
+        files[name.replace(".svg", "-bare.svg")] = bare(files[name])
     text = SRC.read_text(encoding="utf-8")
     for name, gid, grads in (("xi-day.svg", "xiDawn", DAY), ("xi-night.svg", "xiNight", NIGHT)):
         if f'id="{gid}"' in text:

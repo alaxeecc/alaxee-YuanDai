@@ -1,9 +1,9 @@
 """安装包和启动画面用的图（packaging/windows/build.ps1 打包时生成，不进仓库）。
 
 都从品牌素材拼（design/alaxee-kit/brand：竖版 / 横版 logo、图标），不用另外装字体：
-- splash.bmp       点“远黛”以后、窗口出来之前的启动画面（launcher.c；按 2 倍画，屏幕缩放 100%–200% 都清楚）
+- 启动画面不在这里画：是图标自己的动画（packaging/windows/splash/ 里预先画好的帧，make.py 生成），这里只写进 launcher.rc
 - wizard-*.bmp     安装向导左边的大图（欢迎页、完成页）和右上角的小图标，各一份 100% / 200%
-- launcher.rc      远黛.exe 的图标、启动画面、版本信息、清单
+- launcher.rc      远黛.exe 的图标、启动画面的帧、版本信息、清单
 
     python packaging/windows/art.py <输出文件夹> <版本号，例如 2026.1202.1337>
 """
@@ -23,7 +23,8 @@ BG_TOP = (0x1A, 0x12, 0x18)        # 和窗口、标题栏一个底色（native_
 BG_BOTTOM = (0x2B, 0x17, 0x26)
 GLOW = (0xD9, 0x65, 0x9C)          # 品牌粉
 
-SPLASH = (880, 540)                # 启动画面（2 倍）；launcher.c 按屏幕缩放画成 440×270
+SPLASH_DIR = Path(__file__).with_name("splash")   # 启动画面的帧（make.py 生成，进仓库）
+RES_INTRO, RES_LOOP, RES_SLOW = 200, 300, 400      # 和 launcher.c 里的资源编号一致
 WIZ_LARGE = {100: (164, 314), 200: (328, 628)}
 WIZ_SMALL = {100: (55, 55), 200: (110, 110)}
 
@@ -82,10 +83,14 @@ def write_bmp(im: Image.Image, path: Path, alpha: bool = False) -> None:
     path.write_bytes(b"BM" + struct.pack("<IHHI", 14 + 40 + len(data), 0, 0, 54) + header + data)
 
 
-def splash() -> Image.Image:
-    im = backdrop(SPLASH, (0.5, 0.45), 0.5)
-    im = place(im, Image.open(BRAND / "logo" / "logo-h-dark.png"), 600, (0.5, 0.47))
-    return im.convert("RGB")
+def splash_resources() -> str:
+    """启动画面的帧写进 launcher.rc：开场 200 起、循环 300 起、“还在准备”那行字 400。"""
+    def path(p: Path) -> str:
+        return str(p.resolve()).replace("\\", "/")
+    lines = [f'{RES_INTRO + i} RCDATA "{path(f)}"' for i, f in enumerate(sorted(SPLASH_DIR.glob("intro-*.jpg")))]
+    lines += [f'{RES_LOOP + i} RCDATA "{path(f)}"' for i, f in enumerate(sorted(SPLASH_DIR.glob("loop-*.jpg")))]
+    lines.append(f'{RES_SLOW} RCDATA "{path(SPLASH_DIR / "slow.png")}"')
+    return "\n".join(lines)
 
 
 def wizard_large(size: tuple[int, int]) -> Image.Image:
@@ -102,7 +107,7 @@ RC = r'''#pragma code_page(65001)
 #include <windows.h>
 
 1 ICON "{icon}"
-101 BITMAP "splash.bmp"
+{splash}
 1 24 "launcher.manifest"
 
 VS_VERSION_INFO VERSIONINFO
@@ -135,13 +140,12 @@ END
 
 def main(out: Path, version: str) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    write_bmp(splash(), out / "splash.bmp")
     for pct, size in WIZ_LARGE.items():
         write_bmp(wizard_large(size), out / f"wizard-large-{pct}.bmp")
     for pct, size in WIZ_SMALL.items():
         write_bmp(wizard_small(size), out / f"wizard-small-{pct}.bmp", alpha=True)
     parts = [int(p) for p in version.split(".")[:3]] + [0, 0, 0]
-    rc = RC.format(icon=str(ICON).replace("\\", "/"), version=version, v1=parts[0], v2=parts[1], v3=parts[2])
+    rc = RC.format(icon=str(ICON).replace("\\", "/"), splash=splash_resources(), version=version, v1=parts[0], v2=parts[1], v3=parts[2])
     (out / "launcher.rc").write_text(rc, encoding="utf-8")
     manifest = Path(__file__).with_name("launcher") / "launcher.manifest"
     (out / "launcher.manifest").write_bytes(manifest.read_bytes())
