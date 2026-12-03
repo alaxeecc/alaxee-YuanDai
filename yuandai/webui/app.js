@@ -3194,8 +3194,8 @@ function renderUpdates(r) {
   }
 }
 async function checkUpdates(fetchNew = false) {
-  try { renderUpdates(fetchNew ? await postYd("/api/updates/check") : await api("/api/updates")); }
-  catch (e) { if (fetchNew) toast(e.message, true); }
+  try { const r = fetchNew ? await postYd("/api/updates/check") : await api("/api/updates"); renderUpdates(r); return r; }
+  catch (e) { if (fetchNew) toast(e.message, true); return null; }
 }
 // 12-02：以前每次窗口拿到焦点都查一次——Windows 上 git 弹黑框抢走焦点、黑框关掉焦点回来又查，弹了几百个。
 // 现在打开时查一次，之后 10 分钟看一次（只读后台记下的结果，后台自己隔半小时 fetch）
@@ -3210,7 +3210,12 @@ $("#update-close").addEventListener("click", async () => {
 $("#update-check").addEventListener("click", async () => {
   const btn = $("#update-check");
   btn.disabled = true; btn.textContent = "正在检查…";
-  try { await checkUpdates(true); } finally { btn.disabled = false; btn.textContent = "检查更新"; }
+  // 12-03 他：“我检查更新了没反应”——其实已经是最新的，只是旁边那行小字变了。点了就明明白白说一句
+  try {
+    const r = await checkUpdates(true);
+    if (r && r.ok && !r.error) toast(r.behind > 0 ? `有新版本 ${r.target || ""}：点“一键更新”，或者等她闲下来自己装` : `已经是最新版本（${r.version}）`);
+    else if (r && r.error) toast(r.error, true);
+  } finally { btn.disabled = false; btn.textContent = "检查更新"; }
 });
 // 一键更新：顶上的提示条和设置最上面的“一键更新”是同一个
 async function applyUpdate(btn) {
