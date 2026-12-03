@@ -114,6 +114,32 @@ routes:
       5. 钱提到他的账户后用 venture_money 记（金额记成到账的人民币，说明里写美元数和订单号）。两周没有订单，就改服务题目、价格、介绍再试。
       注意：不刷单、不买评价、不把买家引到站外交易（违反 Fiverr 规则会封号）；买家的文件只用来做这一单。
 
+  - id: r6b-apify-public-repo
+    title: Apify 爬虫工具：换公开仓库上传，接着 v7 做完上架
+    priority: 0.4
+    budget: 1.0
+    stop_days: 28
+    goal: >-
+      接着 v7「Apify 爬虫工具」做：代码已经写好（GitHub 仓库 apify-appstore-rank-tracker、项目文件夹里的 main_single.py），
+      Actor afvgEfQXdHljDBVvV 已经在他的 Apify 账号里建好了。v7 停下只是因为上传代码的路断了，不是题目不行。
+      第一个目标：Actor 在 Apify 上构建成功（Build 状态 SUCCEEDED）、跑一次拿到正常结果、发布到 Store。
+    plan: |
+      v7 为什么停（12-02 的记录）：网页编辑器保存时把 Python 代码写进了 Dockerfile、按钮点不动、刷新后又回到模板；
+      从 GitHub 导入卡在仓库是私有的（Apify 读不到私有仓库，要配部署密钥）。这两条路都别再走。
+      题目、收款条款 v7 已经查过，写在 v7 项目文件夹（data/ventures/v7/files/）的 核实.md：先读它，接着用，不用重查；里面没写清的（比如 PayPal 怎么绑）再补进去。
+      Apify 官方文档（docs.apify.com/actors/development/deployment/source-types）：源码可以放在 Git 仓库，
+      Git URL 用 https 地址时能直接读公开仓库，不用登录、不用 token；也可以用 GitHub Gist。
+      1. 用 GitHub 工具新建一个**公开**仓库（比如 apify-appstore-rank-tracker-public），把 Actor 需要的文件推上去：
+         .actor/actor.json、Dockerfile（用 Apify 官方 Python 模板的写法，别自己乱改）、requirements.txt、src/main.py（或模板要的入口）、
+         README.md（Store 上的说明就从它来，写清楚做什么、输入、示例输出）。推之前在本机跑通一次、检查里面没有任何 token、密码、个人信息。
+         GitHub 工具用不了（报 401 / 没连上）：用 venture_ask 请他在“给她加本事”里重新保存 GitHub Token，别的先不做。
+      2. 在 Apify Console 打开这个 Actor 的 Source：Source type 选 Git repository，Git URL 填 https://github.com/他的用户名/仓库名，
+         保存后点 Build。看构建日志：失败就按日志改仓库里的文件、推上去再 Build，不要在网页编辑器里改代码。
+      3. 构建成功后点 Start 跑一次，看输出对不对；对了再填 Store 信息、定按结果计费的价格、发布（isPublic）。
+         收款：Apify 每月 11 号出账单，PayPal 满 20 美元付；要他绑 PayPal 的时候用 venture_ask 问他，一次说清。
+      4. 每次做完用 venture_log 记：Build 状态、跑出来几条、发布没有。上架后每周看一次用户数和报错，收到钱用 venture_money 记。
+      硬规矩不变：只抓公开、不用登录、条款和 robots.txt 不禁止的数据；不绕验证码、不抓个人信息；token 不写进记忆、日志和文件。
+
   - id: r6-apify-actors
     title: Apify 爬虫工具（按用量分成）
     priority: 0.5
