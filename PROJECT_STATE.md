@@ -2598,3 +2598,11 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
 - `check_summary()` 有程序加的条件时多 `tried` / `tried_passed` / `tried_by_herself`（task.completed 的 checks）。
 - 网页：验收单里程序加的那条标“真跑一遍”，过了的下面一行“跑了 … → 退出码 N”。
 - 基线和怎么算成：`docs/PLAN_YUANDAI_SELF.md` 三·第三步、`docs/cloud_checks.sql` 第 14 条。
+
+## 2026-12-03 · 第四项：记住你的资料、填表直接用（memory_core.is_profile）
+
+- 先查云端：他的填表资料 12-03 已经记进 `pi.memories`（m1796292515772-5ca107），不另建表；毛病是之后 48 件事只有 3 件放进了提示。
+- `memory_core.is_profile(m)`：kind fact/preference、source user_stated，内容里真有邮箱 / 手机号 / 门牌地址 / 写明姓名邮编证件号的。
+  `CoreIndex.pick()` 先放这些（PROFILE_BUDGET 600 字，新的在前），算在 CORE_BUDGET 里，不等后台模型判断。
+- `WORKFLOW_PLANNING` 加一句：填表先用记忆里他给过的、不再问；没有的问了就 remember 成 fact；自己查到的写明、填之前说。
+- 测试：`tests/test_memory_core.py::test_his_form_details_are_always_in_mind_without_waiting_for_the_model`。查法：`docs/cloud_checks.sql` 第 15 条。
