@@ -350,6 +350,8 @@ def overview(ext_status: dict, config_path: Path, allow_shell: bool, env: dict |
                 sec = x["secret"]
                 it["secret"] = {k: sec[k] for k in ("label", "url", "steps")}
                 it["secret"]["saved"] = bool((env or {}).get(sec["env"]))
+                if it["added"] and not it["secret"]["saved"]:      # 配置在、Token 没了（比如 .env 丢了）：明说，别只显示 401 一直重连
+                    it["error"] = f"这台电脑上没有保存{sec['label']}，连不上：在下面粘贴新的，点“保存”"
         items.append(it)
     return {"items": items, "runtimes": {k: {"path": v, "name": RUNTIMES[k]["name"]} for k, v in runtimes.items()},
             "allow_shell": allow_shell}

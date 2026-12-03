@@ -704,8 +704,10 @@ class McpManager:
         except ValueError as e:
             self.config_error = str(e)             # 配置写坏了：连着的先照旧用，改好再说
             return
-        env = dict(_dotenv(self.env_path)) if self.env_path else {}
-        env.update(os.environ if self.environ is None else self.environ)
+        # 他在界面上保存的（.env）优先于系统环境变量：Windows 里留着一个旧的同名变量时，
+        # 贴了新 Token 也一直拿旧的去连 → 401 → 一直重连（12-03 GitHub）
+        env = dict(os.environ if self.environ is None else self.environ)
+        env.update(_dotenv(self.env_path) if self.env_path else {})
         self._env = env
         if self._watch is None or self._watch.done():
             self._watch = asyncio.ensure_future(self._watchdog())
