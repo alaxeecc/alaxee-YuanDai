@@ -4174,9 +4174,17 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 st.stop_event.clear()
                 talk["interjected"] = False
             st.note_user()
+            agent, t0 = st.agent, time.time()
+            # 识别出来的字先按上下文听懂一遍（hearing.py）：改了就告诉网页（气泡换成听懂的，小字留原文）
+            from . import hearing
+            raw = text
+            listen = getattr(st, "voice_listen", None) or hearing.listen     # 测试换成假的（不多吃一条脚本回复）
+            got = listen(agent, raw, stopped=st.stop_event.is_set)
+            if got["changed"]:
+                text = got["text"]
+                emit({"type": "user_understood", "text": text, "raw": raw, "secs": got["secs"]})
             st.heard(text)
             st.turn_begin()
-            agent, t0 = st.agent, time.time()
 
             def on_step(step) -> None:
                 st.turn_step(step.kind)
@@ -4191,7 +4199,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                     except (KeyError, ValueError):   # 任务没了 / 不能继续：当成新的一句话
                         result = None
                 if result is None:
-                    result = agent.chat(text, on_step=on_step, should_stop=st.stop_event.is_set, voice=True)
+                    result = agent.chat(text, on_step=on_step, should_stop=st.stop_event.is_set, voice=True,
+                                        heard=raw if got["changed"] else "")
                 st.turn_end(result, interjected=talk["interjected"])
                 if talk["interjected"] and result.status == STOPPED:
                     # 被你的插话停下的：不算出错，下一句接着这个任务

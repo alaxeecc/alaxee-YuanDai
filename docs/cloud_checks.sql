@@ -213,3 +213,24 @@ from pi.task_events
 where type = 'task.completed' and ts > now() - interval '7 days'
   and (data->>'answer') ~ '(你的|告诉我|发我|给我)[^。？?]{0,12}(邮箱|手机号|电话|地址|姓名|真名|邮编)'
 order by ts desc;
+
+-- 16. 远黛本身第六项“亲亲 → 1000 个亲”：话是语音转的字，她要先听懂（hearing.py + VOICE_HINT + 记忆整理）。
+--     基线（12-03）：02:13 他在聊天框用输入法语音说“奖励给你一个千亲”（其实是“亲亲”），她照字面答应“一千个亲亲”，
+--     一直要账，09:55 他专门解释“翻译错了，你别一直找我要账”。电话里“云宝”被认成“明宝 / 元宝 / 眼袋啊 / 윤宝”。
+--     task.started 以前不带 voice（只有 task.completed 的 call），从这一版起带 voice、听懂改过的带 heard（识别原文）。
+--     怎么算成：他不再需要解释“听错了 / 翻译错了 / 识别成……”；电话里改过的句子（heard）他没有说“不是这个意思”；
+--     她不再把听错的数量、名字记进记忆或拿来要账。
+--     a) 每天：电话里说的几句、程序按上下文改过几句（heard），他解释听错 / 翻译错的几句。
+select to_char(ts, 'MM-DD') d, count(*) tasks,
+       count(*) filter (where data ? 'voice') voice, count(*) filter (where data ? 'heard') understood,
+       count(*) filter (where (data->>'goal') ~ '(听错|听岔|听成|识别错|识别成|翻译错|翻译成|认错了|不是这个字)') said_misheard
+from pi.task_events
+where type = 'task.started' and task_id like 't2%' and ts > now() - interval '7 days'
+group by 1 order by 1;
+--     b) 改过的句子：原文 → 听懂的，下一句他说了什么（看改得对不对）。
+select to_char(s.ts, 'MM-DD HH24:MI') t, s.data->>'heard' raw, s.data->>'goal' understood,
+       (select left(n.data->>'goal', 80) from pi.task_events n where n.type = 'task.started' and n.ts > s.ts
+        order by n.ts limit 1) next_said
+from pi.task_events s
+where s.type = 'task.started' and s.data ? 'heard' and s.ts > now() - interval '7 days'
+order by s.ts desc;
