@@ -1,11 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" width="140" height="140">
 <defs>
-<filter id="bareF" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter>
-<mask id="bare" maskUnits="userSpaceOnUse" x="0" y="0" width="140" height="140"><rect x="7" y="7" width="126" height="126" rx="30" fill="#fff" filter="url(#bareF)"/></mask>
+<filter id="bareF" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="9"/></filter>
+<mask id="bare" maskUnits="userSpaceOnUse" x="-10" y="-10" width="160" height="160"><rect x="16" y="14" width="108" height="112" rx="34" fill="#fff" filter="url(#bareF)"/></mask>
 <path id="sp" d="M0 -1 C.05 -.18 .18 -.05 1 0 C.18 .05 .05 .18 0 1 C-.05 .18 -.18 .05 -1 0 C-.18 -.05 -.05 -.18 0 -1Z"/>
-<linearGradient id="skyDay" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E97DAE"/><stop offset=".4" stop-color="#F4A3C3"/><stop offset=".72" stop-color="#FFD0DE"/><stop offset="1" stop-color="#FFF4E6"/></linearGradient>
-<linearGradient id="seaDay" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF2E4"/><stop offset=".25" stop-color="#FBC4D4"/><stop offset=".7" stop-color="#E592B4"/><stop offset="1" stop-color="#B8638C"/></linearGradient>
-<linearGradient id="horizon" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFF" stop-opacity="0"/><stop offset=".25" stop-color="#FFE4C4" stop-opacity=".7"/><stop offset=".55" stop-color="#FFF"/><stop offset=".85" stop-color="#FFE4C4" stop-opacity=".7"/><stop offset="1" stop-color="#FFF" stop-opacity="0"/></linearGradient>
 <linearGradient id="fHot" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFF"/><stop offset="1" stop-color="#FFF0C6"/></linearGradient>
 <linearGradient id="fWarm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFE4A8"/><stop offset="1" stop-color="#FF9680"/></linearGradient>
 <linearGradient id="fRose" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFD2AE"/><stop offset="1" stop-color="#DC70B4"/></linearGradient>
@@ -24,7 +21,7 @@
     <line x1="0" y1="-39" x2="0" y2="39" stroke="#FFF" stroke-width=".9" opacity=".88"/><line x1="-25" y1="0" x2="25" y2="0" stroke="#FFF" stroke-width=".75" opacity=".8"/>
     <polygon points="0,-6.2 4.6,0 0,6.2 -4.6,0" fill="#FFF"/></g></g>
 <g id="sDay">
-    <rect width="140" height="140" fill="url(#skyDay)"/>
+    
     <use href="#cres" fill="#FFF" opacity=".3"/>
     <circle cx="56" cy="66" r="49" fill="none" stroke="#FFF" stroke-width=".9" stroke-dasharray="3 4" opacity=".5"/>
     <path d="M56 17 A49 49 0 0 0 10 83" fill="none" stroke="#FFF" stroke-width="1.2" opacity=".55"/>
@@ -56,9 +53,9 @@
       <g><path d="M0 0 q2.6 -2.6 5.2 0 q2.6 -2.6 5.2 0"/><path d="M12 5 q2 -2 4 0 q2 -2 4 0"/>
         <animateTransform attributeName="transform" type="translate" values="-26,66;152,52" dur="15s" repeatCount="indefinite"/></g>
     </g>
-    <rect y="104" width="140" height="36" fill="url(#seaDay)"/>
-    <rect y="103.3" width="140" height="1.6" fill="url(#horizon)"/>
-    <rect x="78" y="106" width="20" height="30" fill="#FFF" opacity=".35"><animate attributeName="opacity" values=".2;.5;.2" dur="1.80s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"/></rect>
+    
+    
+    
     <g fill="#FFF">
       <use href="#sp" transform="translate(40 116) scale(2.4)"><animate attributeName="opacity" values="0;1;0" dur="1.5s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"/></use>
       <use href="#sp" transform="translate(88 114) scale(3)"><animate attributeName="opacity" values="1;0;1" dur="1.3s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"/></use>

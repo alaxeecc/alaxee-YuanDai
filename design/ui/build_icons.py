@@ -238,18 +238,34 @@ def add_rise(svg: str) -> str:
 # ---------------------------------------------------------------- 软件里用的无框版（12-03 他说：软件内的图标不要外框，像融在界面里，不像嵌进去的）
 # 同一幅画（大图标，不是删减过的小图标）、同样的动画，只是去掉圆角方框、玻璃高光和描边，四边柔柔地淡进背景里。
 # 12-03 第一版用圆形羽化，四个角上的东西（云、鸟、城市剪影、极光）被淡掉了，看着像小图标；
-# 现在是羽化的圆角方形：整幅画都在，只是边缘没有硬边。
+# 第二版是羽化的圆角方形：整幅都在了，但还是一块方的底，和周围割裂；
+# 现在（第三版）去掉画的底——天空、海面、地平线那几块铺满的底色，只留画里的东西（晨星、月亮、云、星点、
+# 鸟、城市剪影、极光、光晕），直接浮在界面上，和启动画面一样。伸到边上的东西（极光、云带、光晕）在边上柔柔淡掉。
 # 应用图标、任务栏、托盘、网页标签还是带框的那一套（系统里要有一个“形状”）。
-BARE_MASK = ('<filter id="bareF" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter>'
-             '<mask id="bare" maskUnits="userSpaceOnUse" x="0" y="0" width="140" height="140">'
-             '<rect x="7" y="7" width="126" height="126" rx="30" fill="#fff" filter="url(#bareF)"/></mask>')
+BARE_MASK = ('<filter id="bareF" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="9"/></filter>'
+             '<mask id="bare" maskUnits="userSpaceOnUse" x="-10" y="-10" width="160" height="160">'
+             '<rect x="16" y="14" width="108" height="112" rx="34" fill="#fff" filter="url(#bareF)"/></mask>'
+             '<clipPath id="bareSea"><rect x="-20" y="-20" width="180" height="124.4"/></clipPath>')
+_TAIL = r'[^>]*?(?:/>|>.*?</%s>)'
+
+
+def _drop(svg: str, head: str, tag: str) -> str:
+    return re.sub(head + _TAIL % tag, "", svg, flags=re.S)
 
 
 def bare(svg: str) -> str:
-    """带框的大图标 → 无框版。"""
+    """带框的大图标 → 无框版：去掉框和玻璃，再去掉画的底色，只留画里的东西。"""
     svg = svg.replace('<use href="#glass"/>', "")
     svg = re.sub(r'<rect[^>]*rx="3\d(?:\.\d)?"[^>]*fill="none"[^>]*/>', "", svg)       # 外框描边、顶上那道亮边
     assert 'fill="none" stroke="url(#rimTop)"' not in svg.split("</defs>", 1)[-1]
+    n = len(svg)
+    svg = _drop(svg, r'<rect (?:y="[\d.]+" )?width="140" height="[\d.]+" fill="(?!none)', "rect")   # 天空、海面、大气带、地平线、破晓的夜色
+    assert len(svg) < n, "没找到画的底色"
+    svg = _drop(svg, r'<ellipse cx="[\d.]+" cy="[\d.]+" rx="1[01]\d"', "ellipse")               # 贴着地平线铺开的大光晕
+    svg = _drop(svg, r'<line x1="[\d.]+" y1="(1(?:0[6-9]|[1-3]\d))(?:\.0)?" x2="[\d.]+" y2="\1(?:\.0)?"', "line")  # 海面上的碎光
+    svg = _drop(svg, r'<rect x="[\d.]+" y="10[6-9]"', "rect")                                        # 海里的倒影
+    svg = _drop(svg, r'<ellipse cx="[\d.]+" cy="1[1-3]\d"', "ellipse")
+    svg = re.sub(r'(<circle cx="[\d.]+" cy="10[4-9]" r="\d+" fill="url\(#sunG\)")', r'\1 clip-path="url(#bareSea)"', svg)  # 半露出海面的太阳
     svg = svg.replace('clip-path="url(#ic)"', 'mask="url(#bare)"')
     assert 'id="bare"' not in svg
     return svg.replace("<defs>", "<defs>" + BARE_MASK, 1)
@@ -604,6 +620,11 @@ def main() -> None:
         files[f"icon-{period}-small.svg"] = build_mini(period, full)
     for name in [n for n in files if not n.endswith("-small.svg")]:
         files[name.replace(".svg", "-bare.svg")] = bare(files[name])
+    # 破晓开场的无框版没有天可以亮起来：整幅画先从背景里慢慢浮出来，晨星再从云后升起
+    rise, grp = files["icon-day-rise-bare.svg"], '<g id="eDawn"><g mask="url(#bare)">'
+    assert rise.count(grp) == 1
+    files["icon-day-rise-bare.svg"] = rise.replace(
+        grp, grp + f'<animate attributeName="opacity" values="0;1" dur="1.4s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="{EASE}"/>')
     text = SRC.read_text(encoding="utf-8")
     for name, gid, grads in (("xi-day.svg", "xiDawn", DAY), ("xi-night.svg", "xiNight", NIGHT)):
         if f'id="{gid}"' in text:

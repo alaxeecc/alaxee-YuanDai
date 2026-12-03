@@ -4,5 +4,6 @@
   "loop": 54,
   "loop_from": 9,
   "size": 320,
-  "icon": "icon-day-rise-bare.svg"
+  "icon": "icon-day-rise-bare.svg",
+  "layout": "color-over-alpha"
 }
