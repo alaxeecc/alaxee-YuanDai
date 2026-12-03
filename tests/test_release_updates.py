@@ -73,6 +73,65 @@ def test_offline_is_quiet(tmp_path):
     assert s["ok"] and s["behind"] == 0 and "连不上" in s["error"]
 
 
+def web_only_github(tag="v2026.1209.0930", sha=True, assets_page=True, exe=EXE):
+    """接口回 403（一小时 60 次用完了）：只有网页能用。"""
+    seen = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(str(req.url))
+        if req.url.host == "api.github.com":
+            return httpx.Response(403, json={"message": "API rate limit exceeded"})
+        path = req.url.path
+        if path.endswith("/releases/latest"):
+            return httpx.Response(302, headers={"location": f"https://github.com/alaxeecc/yuandai-releases/releases/tag/{tag}"})
+        if "/expanded_assets/" in path:
+            if not assets_page:
+                return httpx.Response(500)
+            name = f"YuanDai-Setup-{tag[1:]}.exe"
+            digest = f'<span class="Truncate-text">sha256:{hashlib.sha256(exe).hexdigest()}</span>' if sha else ""
+            return httpx.Response(200, text=(
+                f'<a href="/alaxeecc/yuandai-releases/releases/download/{tag}/{name}" rel="nofollow">'
+                f'<span class="text-bold">{name}</span></a>{digest}<span>99.5 MB</span>'
+                f'<a href="/alaxeecc/yuandai-releases/archive/refs/tags/{tag}.zip">Source code</a>'))
+        if "/releases/download/" in path:
+            return httpx.Response(200, content=exe)
+        return httpx.Response(404)
+    return httpx.MockTransport(handler), seen
+
+
+def test_rate_limited_api_falls_back_to_the_web_page(tmp_path):
+    t, seen = web_only_github()
+    u = upd.ReleaseUpdates({"version": "2026.1208.1030", "repo": "alaxeecc/yuandai-releases"}, tmp_path / "d", transport=t)
+    s = u.status(fetch=True)
+    assert s["error"] == "" and s["behind"] == 1 and s["target"] == "v2026.1209.0930"
+    asset = u._asset(u._latest)
+    assert asset["name"] == "YuanDai-Setup-2026.1209.0930.exe" and asset["digest"] == "sha256:" + hashlib.sha256(EXE).hexdigest()
+    r = u.apply()
+    assert r["restart"] and r["to"] == "v2026.1209.0930"
+    pending = json.loads((tmp_path / "d" / "updates" / upd.PENDING).read_text(encoding="utf-8"))
+    assert Path(pending["installer"]).read_bytes() == EXE
+    assert any(x.endswith("/releases/download/v2026.1209.0930/YuanDai-Setup-2026.1209.0930.exe") for x in seen)
+
+
+def test_web_fallback_without_sha_uses_github_only_and_checks_it_is_an_installer(tmp_path):
+    t, seen = web_only_github(assets_page=False)
+    u = upd.ReleaseUpdates({"version": "2026.1208.1030", "repo": "alaxeecc/yuandai-releases"}, tmp_path / "d", transport=t)
+    assert u.status(fetch=True)["behind"] == 1
+    u.apply()
+    assert not any("gh-proxy" in x or "ghfast" in x or "ghproxy" in x for x in seen)   # 没法核对：不用第三方镜像
+    t, _ = web_only_github(sha=False, exe=b"<html>blocked</html>" * 300)
+    u = upd.ReleaseUpdates({"version": "2026.1208.1030", "repo": "alaxeecc/yuandai-releases"}, tmp_path / "e", transport=t)
+    try:
+        u.apply()
+        raise AssertionError("应该失败")
+    except ValueError as e:
+        assert "不是安装程序" in str(e)
+    assert not (tmp_path / "e" / "updates" / upd.PENDING).exists()
+    t, _ = web_only_github(tag="v2026.1208.1030")
+    u = upd.ReleaseUpdates({"version": "2026.1208.1030", "repo": "alaxeecc/yuandai-releases"}, tmp_path / "f", transport=t)
+    assert u.status(fetch=True)["behind"] == 0
+
+
 def test_version_key():
     assert upd.version_key("v2026.1209.0930") > upd.version_key("2026.1208.2359")
     assert upd.version_key("") == (0,)

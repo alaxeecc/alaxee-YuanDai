@@ -399,6 +399,9 @@ def test_local_tts_streams_her_cloned_voice_at_24k(tmp_path):
         svc = make_tts(tts, lambda ev: None, transport=fake_server(seen, 48000))
         assert isinstance(svc, LocalLlamaTTS)
         chunks = [c async for c in svc.synthesize("（轻声）你回来啦？")]
+        n = len(seen)
+        quiet = [c async for c in svc.synthesize("（轻笑）……")]      # 没什么可念的：一小段静音，不问引擎
+        assert len(seen) == n and quiet and not any(b for c in quiet for b in c)
         await svc._client.aclose()
         return chunks
     chunks = asyncio.run(go())
