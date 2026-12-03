@@ -45,13 +45,45 @@ _SECRET_KEY = re.compile(r"(api[_-]?key|token|secret|password|passwd|authorizati
 _SECRET_VALUE = re.compile(r"\b(sk-[A-Za-z0-9_\-]{12,}|Bearer\s+[A-Za-z0-9._\-]{12,})")
 
 
-def redact(value: Any) -> Any:
-    """事件里不保存密钥：名字像密钥的字段整个替换，正文里像密钥的片段打码。"""
-    if isinstance(value, dict):
-        return {k: ("***" if _SECRET_KEY.search(str(k)) else redact(v)) for k, v in value.items()}
-    if isinstance(value, list):
-        return [redact(v) for v in value]
+# 他在聊天里直接说的密码（12-03：“https://…/admin,密码是xxxx.” 原样进了任务记录和云端）。只认英文数字符号的值，
+# 免得“密码是不是对的”这类话被打码
+_SAID_SECRET = re.compile(r"(密码|口令|password|passwd|pwd)\s*(?:是|为|:|：|=|\s+is\s+)\s*[\"'“‘]?([!-~]{4,64})", re.I)
+_SECRET_TRAIL = ".,;:!?)]}>\"'"
+
+
+def find_secrets(text: str) -> list[str]:
+    """一段话里他说出来的密码（值本身）。"""
+    out = []
+    for m in _SAID_SECRET.finditer(text or ""):
+        v = m.group(2).rstrip(_SECRET_TRAIL)
+        if len(v) >= 4:
+            out.append(v)
+    return out
+
+
+def _strings(value: Any):
     if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _strings(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _strings(v)
+
+
+def redact(value: Any, secrets: Any = ()) -> Any:
+    """事件里不保存密钥：名字像密钥的字段整个替换，正文里像密钥的片段打码，他说出来的密码打码。
+    secrets：这个任务里他说过的密码——她拿去填表时（browser_type 的 text）也要打码。"""
+    if isinstance(value, dict):
+        return {k: ("***" if _SECRET_KEY.search(str(k)) else redact(v, secrets)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact(v, secrets) for v in value]
+    if isinstance(value, str):
+        for s in secrets:
+            if len(s) >= 6:
+                value = value.replace(s, "***")
+        value = _SAID_SECRET.sub(lambda m: m.group(0)[:m.start(2) - m.start(0)] + "***", value)
         return _SECRET_VALUE.sub("***", value)
     return value
 
@@ -92,6 +124,7 @@ class TaskRun:
         self.seq = seq
         self.dir = store.root / task_id
         self.dir.mkdir(parents=True, exist_ok=True)
+        self.secrets = set(find_secrets(str(meta.get("goal") or "")))
 
     def event(self, type_: str, actor: str = "yuandai", **data) -> dict:
         self.seq += 1
@@ -104,7 +137,7 @@ class TaskRun:
             "ts": time.time(),
             "type": type_,
             "actor": actor,
-            "data": redact(data),
+            "data": self._redact(data),
         }
         try:
             # errors="replace"：内容里有落单的代理字符（读坏的文件名等）时换成 ?，不能让任务因为记录失败而出错
@@ -115,6 +148,11 @@ class TaskRun:
         except OSError:
             pass  # 记录失败不能让任务本身失败
         return ev
+
+    def _redact(self, data: dict) -> Any:
+        for text in _strings(data):           # 插话里说的密码，之后她填表用到也打码
+            self.secrets.update(find_secrets(text))
+        return redact(data, sorted(self.secrets, key=len, reverse=True))
 
     def checkpoint(self, messages: list[dict], **extra) -> None:
         try:

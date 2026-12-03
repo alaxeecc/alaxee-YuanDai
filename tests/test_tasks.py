@@ -80,6 +80,18 @@ def test_events_redact_secrets(settings, tmp_path):
     assert "sk-0123456789abcdefXYZ" not in raw
 
 
+def test_password_he_says_in_chat_is_masked_in_the_record(settings):
+    """12-03：他发“https://node.example/admin,密码是xxxx.”，原文进了任务记录和云端；她填表时 browser_type 的 text 也是原文。"""
+    assert redact("后台 https://n.example/admin,密码是Dawn2867549.") == "后台 https://n.example/admin,密码是***"
+    assert redact("password: hunter22x") == "password: ***"
+    assert redact("密码是不是对的？") == "密码是不是对的？"        # 不是密码的话不动
+    agent, _ = make_agent(settings, [call("write_file", {"path": "p.txt", "content": "填了 Dawn2867549"}),
+                                     answer("好了"), PASS])
+    r = agent.chat("登录 https://n.example/admin,密码是Dawn2867549.")
+    raw = (settings.data_dir / "tasks" / r.task_id / "events.jsonl").read_text(encoding="utf-8")
+    assert "Dawn2867549" not in raw and "***" in raw
+
+
 def test_sequence_check_finds_gaps():
     evs = [{"seq": 1}, {"seq": 2}, {"seq": 4}, {"seq": 4}]
     problems = check_sequence(evs)
