@@ -2466,6 +2466,15 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
   TaskRun 记下这个任务里他说过的密码，之后任何事件里出现（她填表、复述）都打码。本机 meta.json / checkpoint 不动（继续任务要用）。
 - **成功标准：** 以后云端 task_events / tasks 里搜不到他口头说的密码。
 
+## 2026-12-03 · Clash 关着时，环境变量里的代理不再拖垮她上网；Apify 下一步改名
+- **云端看到：** 她按他说的把 `HTTP(S)_PROXY=127.0.0.1:7890` 写进了用户环境变量（任务 192054）。NET 找代理时环境变量排第一、不试就用：
+  哪天 Clash 没开，她上外网先撞死端口，她开的 npx / uvx / git / pip 和 run_command 也都继承这个死代理。
+- **改：** `net.py` 环境变量里的代理是本机端口时先试一下，死的跳过接着找（系统代理 → 端口扫描 → 直连），记进 `NET.dead_env`；
+  `subprocess_env` 把这些键清成空，`tools.command_env` 去掉它们。Clash 开着时和以前一样。他自己的终端不受影响。
+- **Apify（r6b）：** 云端核实收款、PayPal 已填，按结果计费 $1/1000 条 12-17 生效，身份审核在审（最多 5 个工作日）；12-03 18:40 已收到“listed in Apify Store”邮件。
+  路线计划去掉已做完的 2、3 步，下一步是把网址 my-actor 改成 app-store-rank-tracker（0 用户，改名没代价），并每天查 Store 搜索收录。
+- **成功标准：** Clash 关着时 task_events 里不再出现连 127.0.0.1:7890 被拒的错误；Apify 公开网址变成 /alaxee/app-store-rank-tracker。
+
 ## 2026-12-03 · 她的账号密码本放在他的云端数据库
 - **他说：** “我不喜欢本地的方式，就放在数据库里吧，反正是我自己的无所谓”（问的是：记录打码后她以后还能不能自己用密码）。
 - **改：** 云端迁移 `20261203113706_pi_logins`（已应用）：`pi.logins` 只追加，`pi_login_save` / `pi_login_list` 只给主人。

@@ -130,6 +130,10 @@ def command_env(**extra: str) -> dict[str, str]:
     """她跑命令用的环境：中文按 UTF-8 输出；`python` / `pip` 先找远黛自己用的这个 Python（.venv）。
     他电脑上系统自带的 Python 3.14 没装 pandas、akshare，技能脚本写 `python xxx.py` 时用的却是它，一跑就缺模块（2026-11-30）。"""
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", **extra}
+    from .net import NET
+    for k in NET.dead_env:                  # 环境变量里的代理端口没开（Clash 关着）：别让她的命令都连不上
+        if k not in extra:
+            env.pop(k, None)
     own = str(Path(sys.executable).resolve().parent) if sys.executable else ""
     if own:
         key = next((k for k in env if k.upper() == "PATH"), "PATH")

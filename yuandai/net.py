@@ -98,6 +98,9 @@ def is_domestic(host: str) -> bool:
     return False
 
 
+ENV_PROXY_KEYS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
+
+
 def _norm_proxy(value: str) -> str:
     v = (value or "").strip()
     if not v:
@@ -168,6 +171,7 @@ class Net:
         self._pref: dict[str, tuple[str, float]] = {}    # 网站 → ("direct" / "proxy", 记到什么时候)
         self._lock = threading.Lock()
         self._reach: dict[str, tuple[bool, float]] = {}
+        self.dead_env: list[str] = []     # 环境变量里写着、但端口没开的代理（给子程序时清掉）
 
     # ---------- 设置 ----------
     def configure(self, mode: str = "auto", manual: str = "") -> None:
@@ -207,10 +211,20 @@ class Net:
 
     def _scan(self) -> Found:
         env = os.environ if self.environ is None else self.environ
-        for key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        dead: list[str] = []
+        for key in ENV_PROXY_KEYS:
             v = _norm_proxy(env.get(key, ""))
-            if v:
-                return Found(v, f"环境变量 {key}")
+            if not v:
+                continue
+            # 环境变量写的是本机端口（他让终端走 Clash，写成了用户环境变量）：Clash 没开时那个端口是死的，
+            # 照用的话她上外网、开子程序全连不上（12-03）。先试一下，死的就当没写，接着往下找。
+            u = urlparse(v)
+            if is_local_host(u.hostname or "") and u.port and not self.probe(u.port):
+                dead.append(key)
+                continue
+            self.dead_env = dead
+            return Found(v, f"环境变量 {key}")
+        self.dead_env = dead
         v = self.registry()
         if v:
             return Found(v, "Windows 系统代理")
@@ -295,6 +309,8 @@ class Net:
         env: dict[str, str] = {}
         real = os.environ if self.environ is None else self.environ
         p = self.proxy()
+        for k in self.dead_env:             # 继承来的死代理清掉（空 = 不用代理；curl、git、npm、pip 都这么认）
+            env[k] = ""
         if p:
             for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
                 env[k] = p
