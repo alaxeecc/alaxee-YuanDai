@@ -1575,7 +1575,27 @@ $("#input").addEventListener("input", autoGrow);
 $("#input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send($("#input").value); }
 });
-$("#composer").addEventListener("submit", (e) => { e.preventDefault(); send($("#input").value); });
+$("#composer").addEventListener("submit", (e) => { e.preventDefault(); if ($("#input").value.trim()) starBurst($("#send")); send($("#input").value); });
+// 点发送：从按钮上迸出几颗小四角星（系统“减少动态效果”或设置里“安静一点”时不放）
+function starBurst(btn) {
+  if (document.documentElement.classList.contains("calm") || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const r = btn.getBoundingClientRect();
+  for (let i = 0; i < 6; i++) {
+    const b = el("i", "burst"), a = (Math.PI * 2 * i) / 6 + Math.random() * .5, d = 22 + Math.random() * 16;
+    b.style.left = r.left + r.width / 2 - 5 + "px"; b.style.top = r.top + r.height / 2 - 5 + "px";
+    b.style.setProperty("--dx", Math.cos(a) * d + "px"); b.style.setProperty("--dy", Math.sin(a) * d + "px");
+    document.body.append(b);
+    setTimeout(() => b.remove(), 800);
+  }
+}
+// 守夜时窗外的几颗星（位置固定，不随机：每次打开都一样）
+$("#stage-stars").append(...Array.from({ length: 9 }, (_, i) => {
+  const st = el("i");
+  st.style.cssText = `left:${(i * 37 + 11) % 96}%;top:${(i * 23 + 7) % 90}%;animation-delay:${((i * .37) % 4).toFixed(2)}s;--s:${.5 + (i % 3) * .3}`;
+  return st;
+}));
+// 右上角的圆按钮只有图标：鼠标放上去显示名字
+document.querySelectorAll(".nav").forEach((b) => { if (!b.title) b.title = b.querySelector("span")?.textContent || ""; });
 $("#stop").addEventListener("click", () => api("/api/stop", {}).catch(() => {}));
 document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => send(c.dataset.prompt)));
 
@@ -4627,9 +4647,14 @@ function applyIcon(t) {
   const fav = `/static/icons/icon-${state === "sleep" ? "night-sleep" : look}-small.svg`;   // 标签页只有 16 像素：用小图标版（小图标自己也在动）
   if (!$("#favicon").href.endsWith(fav)) $("#favicon").href = fav;
 }
+// 曦光 v5（design/ui/mockups/v5）：界面颜色跟着图标的一天四时走，写在 <html data-p>；左上角时段名很淡（12-03 他说不需要显眼）
+const PERIOD_NAMES = { night: "守夜", day: "破晓", morning: "晨曦", noon: "白昼" };
 function applyTheme() {
   const t = themeNow(), root = document.documentElement;
   if (root.dataset.theme !== t) root.dataset.theme = t;
+  const p = iconPeriod(t);
+  if (root.dataset.p !== p) root.dataset.p = p;
+  $("#presence-period").textContent = PERIOD_NAMES[p] || "";
   applyIcon(t);
   document.querySelectorAll("img.xi").forEach((i) => { if (!i.src.endsWith(xiIcon())) i.src = xiIcon(); });
   root.classList.toggle("calm", lsGet(CALM_KEY, "0") === "1");
@@ -4753,6 +4778,8 @@ function renderPresence(info) {
   $("#presence-where").textContent = where;
   $("#presence").title = where + "（点一下看着她）";
   $("#presence-orb").classList.toggle("busy", running);
+  $("#presence").classList.toggle("busy", !!(running || (s && s.thinking)));   // 她在想：左上角那颗小星呼吸变快
+  $("#stage").dataset.room = room;                   // 守夜时窗外的星只在这间房的窗户那块闪
   applyIcon(themeNow());                             // 图标跟着她：想事情 / 睡着
   $("#now-room").textContent = roomName;
   $("#now-doing").textContent = s ? (doing || "在家") : (info.error ? "她的房间没有打开：" + info.error : "…");
