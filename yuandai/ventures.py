@@ -1048,8 +1048,30 @@ class Ventures:
             parts.append(f"[{v['id']}]「{v['title']}」{STATUS_TEXT[v['status']]}" + (f"，已收入 {t['income']:g} 元" if t["income"] else "")
                          + (f"，{day_label(v['deadline'], with_time=True)} 前要交" if v.get("deadline") else "")
                          + (f"，在等他回复：{'；'.join(a[:80] for a in asks[:2])}" if asks else ""))
-        return ("你自己在做的赚钱项目（你在后台自己做，详情用 list_ventures）：" + "；".join(parts)
+        return ("你自己在做的赚钱项目（你在后台自己做；他问到哪个的具体事，用 list_ventures(id) 看做法和最近进展）：" + "；".join(parts)
                 + "。他回复了你问的事，用 venture_control(answer) 记下；他说暂停/继续/不做了也用它。没聊到就别主动提。")
+
+    def detail_text(self, vid: str) -> str:
+        """一个项目的目标、做法、最近几次做了什么、在等他什么——聊天里他问到这个项目的具体事时看。
+        12-03 云端：他在聊天里问 Apify 收款在哪，聊天里的她只看得到项目名字和状态，看不到做法里写好的收款路径，
+        一直去 Billing 页找、还编了字段默认值。"""
+        v = self.get(str(vid or "").strip())
+        if v is None:
+            return f"错误：没有项目 {vid}，用 list_ventures 看编号"
+        t = self.totals(v)
+        lines = [f"[{v['id']}]「{v['title']}」{STATUS_TEXT.get(v['status'], v['status'])}"
+                 + (f"（{v.get('paused_why') or v.get('end_why')}）" if v.get("paused_why") or v.get("end_why") else "")
+                 + f"：收入 {t['income']:g} 元，真钱支出 {t['expense']:g} 元",
+                 f"目标：{v['goal']}"]
+        if v.get("plan"):
+            lines += ["做法：", v["plan"]]
+        log = (v.get("log") or [])[-5:]
+        if log:
+            lines.append("最近做了什么（旧→新）：")
+            lines += [f"- {day_label(float(e.get('t') or 0), with_time=True)}：{str(e.get('summary', ''))[:300]}"
+                      + (f"（下一步：{str(e.get('next'))[:160]}）" if e.get("next") else "") for e in log]
+        lines += [f"等他回复 [{n['id']}]：{n['what']}" for n in v.get("needs", []) if not n.get("answer")]
+        return "\n".join(lines)
 
     def summary_text(self) -> str:
         items = self.all()
@@ -1089,9 +1111,13 @@ def _chat_tools(ventures: Ventures) -> list:
     from .tools import Tool
     return [Tool(
         name="list_ventures",
-        description="看你自己在做的赚钱项目：在做什么、收入支出、模型花费、还在等他回复的事。他问“项目怎么样了”“赚了多少”时用。",
-        parameters={"type": "object", "properties": {}},
-        fn=lambda: ventures.summary_text(), read_only=True, bookkeeping=True), Tool(
+        description="看你自己在做的赚钱项目：在做什么、收入支出、模型花费、还在等他回复的事。他问“项目怎么样了”“赚了多少”时用。"
+                    "他问到某个项目的具体事（下一步做什么、卡在哪、页面在哪、要他填什么）：写 id，看这个项目的目标、做法和最近做了什么，"
+                    "照做法里写的说，别凭印象猜。",
+        parameters={"type": "object", "properties": {
+            "id": {"type": "string", "description": "项目编号（比如 v13）：看这一个的详情；不写就是全部的概况"}}},
+        fn=lambda id="": ventures.detail_text(id) if str(id or "").strip() else ventures.summary_text(),
+        read_only=True, bookkeeping=True), Tool(
         name="start_venture",
         description="开始一个你自己做的赚钱项目（你会在后台自己接着做，赚到钱或需要他时才找他）。"
                     "他想让你自己赚钱但没说做什么，就 research=true 先调研、自己挑方向；说了具体方向就写 title、goal、plan。",

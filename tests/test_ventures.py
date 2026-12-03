@@ -140,6 +140,18 @@ def test_route_plan_edits_reach_running_projects(tmp_path):
     assert "Payouts" in s.brief(s.get(r1["id"]))                          # 她下次做的时候看得到
 
 
+def test_chat_can_read_one_projects_plan_and_recent_log(tmp_path):
+    """12-03：他在聊天里问 Apify 收款在哪，聊天里的她只看得到项目名字——现在 list_ventures(id) 能看到做法和最近日志。"""
+    from yuandai.ventures import _chat_tools
+    s, _told = store(tmp_path)
+    _m, v = s.create("Apify 爬虫", "设好收款", "收款在 Development → Insights → Payouts")
+    s.log(v["id"], "发布到 Store，跑出 93 条", "设收款", 1)
+    tool = next(t for t in _chat_tools(s) if t.name == "list_ventures")
+    out = tool.fn(id=v["id"])
+    assert "Payouts" in out and "93 条" in out and "设收款" in out
+    assert "错误" in tool.fn(id="v99") and v["id"] in tool.fn()
+
+
 def test_rules_leave_direction_to_her():
     """12-03 他说“别问我啊我不知道，能赚钱就行”：方向她自己定；要他做的只走 venture_ask（日志他看不到）。"""
     assert "方向你自己定" in vt.RULES and "venture_ask" in vt.RULES and "看不到" in vt.RULES

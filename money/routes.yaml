@@ -81,8 +81,11 @@ routes:
       2. 收款（要他本人做，用 venture_ask 一次说清，url 填下面这页）：收款信息不在 Billing 页（Billing 是 Apify 向他收钱的账单，别去那里找）。
          官方文档（docs.apify.com/actors/publishing/monetize/monthly-payouts）写的路径：
          Apify Console 左边栏 Development → Insights → Payouts 标签：Billing details 填写、Payment method 选 PayPal、点 Verify identity 上传身份证；
-         或者在这个 Actor 的 Publication 标签 → Monetization 一节里填 billing details 和 payment method。
+         或者在这个 Actor 的 Publication 标签（https://console.apify.com/actors/afvgEfQXdHljDBVvV/publication）→ Monetization 一节里填 billing details 和 payment method。
+         Insights 在左边栏 Development 下面（不在 Settings、不在 Billing），网址别猜，从左边栏点进去。
          你先在浏览器里打开那一页，确认按钮在哪，再把“点哪里、填什么”告诉他，别让他自己找。
+         Publication 页上设价格的按钮灰着、点不了：多半是 Payouts 那三样（billing details、payment method、身份验证）还没齐；以页面上写的原因为准，照原话告诉他。
+         他的姓名、地址这些只在填表那一刻用，不写进 venture_log、task_note 和文件；页面上没看到的字段和默认值别说。
       3. 收款信息填好后，在 Publication → Monetization 设按结果计费（Pay per event，主事件 = 每条结果）。
          定价参考同类：搜 https://api.apify.com/v2/store?search=app%20store%20rank 看同类的 pricingInfos；
          免费套餐用户不产生分成，价格按付费档定；涨价要 14 天后才生效，先定合理价别反复改。
