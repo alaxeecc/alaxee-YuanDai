@@ -151,6 +151,17 @@ def recognizer(data_dir: Path, factory=None):
         return _rec[key]
 
 
+def loaded(data_dir: Path) -> bool:
+    """模型已经在内存里了没有（voice_ready：随时待命 / 释放内存）。"""
+    return str(model_dir(data_dir)) in _rec
+
+
+def release(data_dir: Path) -> bool:
+    """把模型从内存里卸掉（释放内存模式下很久没用语音）。下次识别时 recognizer() 会重新加载。"""
+    with _rec_lock:
+        return _rec.pop(str(model_dir(data_dir)), None) is not None
+
+
 def wav_samples(wav: bytes):
     """WAV（16 位 PCM）→ [-1, 1] 的 float32 采样和采样率（多声道取平均）。"""
     import numpy as np

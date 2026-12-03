@@ -310,6 +310,8 @@ class AppState:
         self.brain_runner = self.brain_processes = self.brain_hardware = self.brain_roots = None
         self.brain_transport: httpx.BaseTransport | None = None
         self.brain_every = 5.0
+        from .voice_ready import VoiceReady
+        self.voice_ready = VoiceReady()          # 随时待命 / 释放内存：识别模型留不留在内存里（voice_ready.py）
         self.tts = None                          # 本机朗读（local_tts.py）：和本机大脑用同一个 llama.cpp 引擎
         self.brain_stop = threading.Event()
         self.mind_stop = threading.Event()
@@ -1630,19 +1632,44 @@ class AppState:
         if job.get("error"):
             raise RuntimeError(job["error"])
 
-    def tts_want(self) -> str:
+    def tts_want(self, now: bool = True) -> str:
         """本机朗读该开着哪个模型（他选了本机朗读的声音时；没选 = 空）。"""
         from . import local_tts as lt
         try:
             s = vc.VoiceSettings.from_local(cfg.read_local_settings(self.local_path))
         except Exception:  # noqa: BLE001
             return ""
-        return lt.split_voice(s.tts_voice)[0] if s.tts == "local" else ""
+        if s.tts != "local":
+            return ""
+        if now and not self.voice_ready.keep(s.ready):
+            return ""                                  # 释放内存：很久没用语音了，本机朗读的引擎先关掉（显存让出来）
+        return lt.split_voice(s.tts_voice)[0]
+
+    def voice_ready_tick(self) -> None:
+        """随时待命：本机识别一直加载着；释放内存：很久没用就卸掉（brain_loop 隔几秒调一次）。"""
+        try:
+            s = vc.VoiceSettings.from_local(cfg.read_local_settings(self.local_path))
+        except Exception:  # noqa: BLE001
+            return
+        if not vc.installed()["installed"]:
+            return
+        self.voice_ready.tick(s.ready, s.stt == "local", self.settings.data_dir)
+
+    def voice_used(self) -> None:
+        """要用语音了（喊名字认出来、接电话、录语音条）：记下来；释放内存时马上在后台把模型加载回来。"""
+        vr = self.voice_ready
+        was = vr.idle()
+        vr.use()
+        if was < 30:
+            return
+        threading.Thread(target=self.voice_ready_tick, daemon=True, name="voice-ready-now").start()
+        if self.tts is not None:
+            threading.Thread(target=lambda: self.tts.tick(self.tts_want()), daemon=True, name="tts-now").start()
 
     def tts_reserve(self) -> int:
         """本机大脑开模型时给本机朗读让出多少显存（MiB）：选了本机朗读、模型也下好了才让。"""
         from . import local_tts as lt
-        want = self.tts_want()
+        want = self.tts_want(now=False)                # 释放内存时引擎暂时关着，位置照样留着（再叫她时开得起来）
         if self.tts is not None and self.tts.remote_on():
             return 0                                   # 朗读在服务器上（tts_remote.py）：不占本机显存
         return int(lt.MODELS[want]["vram_mib"]) if want and self.tts is not None and self.tts.downloaded(want) else 0
@@ -1662,6 +1689,7 @@ class AppState:
             try:
                 if self.tts is not None:
                     self.tts.tick(self.tts_want())
+                self.voice_ready_tick()
                 if self.brain is not None:
                     self.brain.tick()
                 self.report_engines()
@@ -2018,6 +2046,7 @@ class AppState:
             diagnostics.report("语音条没录成", self.voice_note_error, kind="voice")
             return None
         from .voice_pipeline import preview_tts, speakable
+        self.voice_used()
         words = speakable(text)
         if not words:
             self.voice_note_error = "这句没有能念出来的字"
@@ -2558,8 +2587,19 @@ class VoiceIn(BaseModel):
     turn_wait: str = ""   # 空 = 不改（快 / 适中 / 耐心：他停多久才算说完）
     chat_voice: str = ""  # 空 = 不改（打字聊天时她用声音回的多少：偶尔 / 经常 / 每句）
     autoplay: bool | None = None   # 空 = 不改（她的语音条自动放）
-    wake: bool | None = None       # 空 = 不改（喊名字叫醒她）
+    wake: bool | None = None       # 空 = 不改（喊名字叫醒她；老网页用，新的用 start）
+    start: str = ""                # 空 = 不改（怎么叫她接电话：喊名字 / 一直在线 / 只用快捷键）
+    ready: str = ""                # 空 = 不改（随时待命 / 释放内存）
     tts_quality: str = ""  # 空 = 不改（本机朗读念得多细：快 / 细 / 最细）
+
+
+CALL_HOWS = ("wake", "always", "hotkey", "space", "button")
+
+
+class CallTimingIn(BaseModel):
+    how: str = "button"   # 怎么接起来的：喊名字 / 一直在线自动接 / 快捷键 / 空格 / 点按钮
+    first: bool = False   # 名字后面接着说了事（直接回答那句）
+    ms: dict = {}         # 从叫她起每一步到了第几毫秒：info / mic / answer / connected / speaking（喊名字的还有 spotted、quiet）
 
 
 class VoiceDesignIn(BaseModel):
@@ -2676,6 +2716,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             st.brain_stop.clear()
             if st.brain is not None and st.settings.brain.enabled:
                 await asyncio.to_thread(st.brain.tick)      # 一开远黛就开始加载模型，不等第一个 5 秒
+            st.voice_ready_tick()                           # 随时待命：一开远黛就在后台把识别模型加载好（第一次叫她不用等）
             threading.Thread(target=st.brain_loop, name="yuandai-brain", daemon=True).start()
         yield
         if keeper is not None:
@@ -3848,6 +3889,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if not wake_lock.acquire(blocking=False):
             return {"wake": False, "busy": True}       # 上一段还没认完：这段不认了（只是叫名字，丢一段没关系）
         data_dir = st.settings.data_dir
+        cold = not local_stt.loaded(data_dir)          # 识别模型还没在内存里（随时待命时不会）：名字后面的话要现加载
         factory = getattr(st, "wake_factory", None)    # 测试换成假的关键词模型
 
         def hear() -> dict | None:
@@ -3873,7 +3915,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             return {"wake": False}
         if not got:
             return {"wake": False}
-        diag.report("喊名字叫醒", f"叫醒了：{got['name']}", kind="wake")   # 开发者从云端看叫醒次数（误叫多了调门槛）
+        diag.report("喊名字叫醒", f"叫醒了：{got['name']}", f"识别模型{'现加载的' if cold else '已经在内存里'}；"
+                    f"名字后面{'有' if got['rest'] else '没有'}话", kind="wake")   # 开发者从云端看叫醒次数（误叫多了调门槛）
+        st.voice_used()
         return {"wake": True, **got}
 
     @app.post("/api/voice/note-test")
@@ -3926,7 +3970,13 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         s.turn_wait = body.turn_wait if body.turn_wait in vc.TURN_WAITS else old.turn_wait
         s.chat_voice = body.chat_voice if body.chat_voice in vc.CHAT_VOICES else old.chat_voice
         s.autoplay = old.autoplay if body.autoplay is None else bool(body.autoplay)
-        s.wake = old.wake if body.wake is None else bool(body.wake)
+        # 改的是哪个听哪个：start 换了就按 start；start 没换、只有“喊名字”开关变了（老网页）就按开关
+        s.start = body.start if body.start in vc.START_MODES else old.start
+        if s.start == old.start and body.wake is not None and bool(body.wake) != old.wake:
+            s.start = "wake" if body.wake else ("hotkey" if old.start == "wake" else old.start)
+        s.wake = s.start == "wake"
+        from .voice_ready import READY_IDS
+        s.ready = body.ready if body.ready in READY_IDS else old.ready
         s.tts_quality = body.tts_quality if body.tts_quality in vc.lt.QUALITIES else old.tts_quality
         if s.stt not in {p["id"] for p in vc.STT_PROVIDERS}:
             raise HTTPException(400, f"不认识的语音识别服务：{s.stt}")
@@ -4267,6 +4317,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/voice/offer")
     async def voice_offer(body: VoiceOfferIn):
         _need_voice_installed()
+        st.voice_used()
         r = vc.for_call(_voice_resolved(), _voice_settings(), st.env_values(), st.tts)   # 朗读服务器太慢：这次电话用 Edge
         if _voice_settings().stt == "local" and not r["stt"].get("ready"):
             _prepare_local_stt()          # 本机识别还没好：后台接着准备，这次先用云端顶着（有 Key 的话）
@@ -4364,6 +4415,21 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 yield "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
+
+    @app.post("/api/voice/timing")
+    def voice_timing(body: CallTimingIn):
+        """这次是怎么叫她接电话的、从叫到她出声每一段花了多久（网页量的）：记到云端（call.started）。
+        开发者照着看：喊名字以后要等多久、等在哪一步（拿麦克风 / 连上 / 她开口），随时待命值不值。"""
+        s = _voice_settings()
+        ms = {str(k)[:20]: int(v) for k, v in list(body.ms.items())[:12]
+              if isinstance(v, (int, float)) and 0 <= v < 600000}
+        diag.event("call.started", start=body.how if body.how in CALL_HOWS else "other", setting=s.start,
+                   ready=s.ready, first=bool(body.first), stt_loaded=_stt_loaded(), **{f"ms_{k}": v for k, v in ms.items()})
+        return {"ok": True}
+
+    def _stt_loaded() -> bool:
+        from . import local_stt
+        return local_stt.loaded(st.settings.data_dir)
 
     @app.post("/api/voice/hangup")
     async def voice_hangup():

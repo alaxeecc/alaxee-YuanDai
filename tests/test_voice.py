@@ -2064,3 +2064,159 @@ def test_voice_brain_hands_over_unchanged_words_as_before(env):
     brain.run("我今天洗头了", events.append)
     assert not [e for e in events if e["type"] == "user_understood"]
     assert "识别原文" not in st.agent.llm.calls[1][-1]["content"] and "heard" not in st.agent.history[0]
+
+
+# ---------------------------------------------------------------- 12-03：怎么叫她接电话、随时待命 / 释放内存、接通用了多久
+def test_start_mode_settings_and_old_wake_switch(env):
+    c = env["client"]
+    info = c.get("/api/voice").json()
+    s = info["settings"]
+    assert s["start"] == "hotkey" and s["wake"] is False and s["ready"] == "warm"      # 默认：不听麦克风、模型留着
+    assert [m["id"] for m in info["start_modes"]] == ["wake", "always", "hotkey"]
+    assert [m["id"] for m in info["ready_modes"]] == ["warm", "free"] and info["hotkey"] == "Ctrl+Alt+空格"
+    r = c.post("/api/voice/settings", json={**s, "start": "always", "ready": "free"}).json()["voice"]["settings"]
+    assert r["start"] == "always" and r["wake"] is False and r["ready"] == "free"
+    r = c.post("/api/voice/settings", json={**r, "start": "wake"}).json()["voice"]["settings"]
+    assert r["start"] == "wake" and r["wake"] is True                                  # wake 跟着 start
+    # 老网页只发“喊名字”开关（start 还是原来的）：开关说了算
+    r = c.post("/api/voice/settings", json={**r, "wake": False}).json()["voice"]["settings"]
+    assert r["start"] == "hotkey" and r["wake"] is False
+    r = c.post("/api/voice/settings", json={**r, "wake": True}).json()["voice"]["settings"]
+    assert r["start"] == "wake"
+    bad = c.post("/api/voice/settings", json={**r, "start": "telepathy", "ready": "?"}).json()["voice"]["settings"]
+    assert bad["start"] == "wake" and bad["ready"] == "free"                          # 不认识的不改
+
+
+def test_old_settings_migrate_start_from_wake():
+    assert vc.VoiceSettings.from_local({"voice": {"wake": True}}).start == "wake"
+    assert vc.VoiceSettings.from_local({"voice": {"wake": False}}).start == "hotkey"
+    s = vc.VoiceSettings.from_local({"voice": {"wake": True, "start": "always", "ready": "free"}})
+    assert (s.start, s.wake, s.ready) == ("always", False, "free")
+    assert vc.VoiceSettings.from_local({"voice": {"ready": "nope"}}).ready == "warm"
+
+
+def test_call_timing_goes_to_cloud(env, monkeypatch):
+    from yuandai import diagnostics as diag
+    got = []
+    monkeypatch.setattr(diag, "event", lambda t, **d: got.append((t, d)) or True)
+    c = env["client"]
+    r = c.post("/api/voice/timing", json={"how": "wake", "first": True,
+                                          "ms": {"spotted": 310, "mic": 420, "connected": 900, "speaking": 2100, "bad": -5, "x": "y"}})
+    assert r.json() == {"ok": True}
+    t, d = got[-1]
+    assert t == "call.started" and d["start"] == "wake" and d["first"] is True and d["setting"] == "hotkey"
+    assert d["ms_spotted"] == 310 and d["ms_speaking"] == 2100 and "ms_bad" not in d and "ms_x" not in d
+    assert d["ready"] == "warm" and d["stt_loaded"] in (True, False)
+    c.post("/api/voice/timing", json={"how": "teleport"})
+    assert got[-1][1]["start"] == "other"
+
+
+def test_voice_ready_keeps_or_releases_local_stt(tmp_path, monkeypatch):
+    from yuandai import local_stt
+    from yuandai import voice_ready as vr
+    loads = []
+    monkeypatch.setattr(local_stt, "available", lambda: True)
+    monkeypatch.setattr(local_stt, "ready", lambda d: True)
+    local_stt._rec.clear()
+    now = [1000.0]
+    r = vr.VoiceReady(clock=lambda: now[0], background=False)
+    fac = lambda **k: loads.append(1) or object()        # noqa: E731
+    assert r.tick("warm", True, tmp_path, fac) == "load" and local_stt.loaded(tmp_path) and loads == [1]
+    assert r.tick("warm", True, tmp_path, fac) == ""                       # 已经在了：不再加载
+    now[0] += vr.FREE_AFTER + 1
+    assert r.tick("warm", True, tmp_path, fac) == ""                       # 随时待命：多久不用都留着
+    assert r.tick("free", True, tmp_path, fac) == "release" and not local_stt.loaded(tmp_path)
+    assert not r.keep("free") and r.keep("warm")
+    r.use()                                                                 # 喊名字 / 接电话：马上加载回来
+    assert r.keep("free") and r.tick("free", True, tmp_path, fac) == "load" and loads == [1, 1]
+    assert r.tick("free", False, tmp_path, fac) == ""                      # 用的是云端识别：不管
+    local_stt._rec.clear()
+
+
+def test_free_mode_turns_local_tts_off_when_idle(env):
+    from yuandai import voice_ready as vr
+    st, c = env["state"], env["client"]
+    s = c.get("/api/voice").json()["settings"]
+    c.post("/api/voice/settings", json={**s, "tts": "local", "ready": "free"})
+    want = st.tts_want()
+    st.voice_ready.last_use -= vr.FREE_AFTER + 1
+    assert st.tts_want() == "" and st.tts_want(now=False) == want          # 引擎关掉，但显存位置照样留着
+    st.voice_ready.use()
+    assert st.tts_want() == want
+
+
+def test_global_hotkey_with_fake_windows():
+    from yuandai import hotkey as hk
+    pressed = []
+
+    class FakeUser32:
+        def __init__(self, free=True):
+            self.free, self.msgs, self.unreg = free, [(hk.WM_HOTKEY, hk.HOTKEY_ID), (hk.WM_HOTKEY, 99)], 0
+
+        def RegisterHotKey(self, hwnd, id_, mods, vk):
+            assert (id_, vk) == (hk.HOTKEY_ID, hk.VK_SPACE) and mods & hk.MOD_CONTROL and mods & hk.MOD_ALT
+            return self.free
+
+        def GetMessageW(self, ref, *a):
+            if not self.msgs:
+                time.sleep(0.01)
+                return 0 if getattr(self, "quit", False) else self.GetMessageW(ref)
+            m, w = self.msgs.pop(0)
+            obj = getattr(ref, "_obj", ref)
+            if hasattr(obj, "wParam"):
+                obj.message, obj.wParam = m, w
+            else:
+                obj._message, obj._wparam = m, w
+            return 1
+
+        def UnregisterHotKey(self, *a):
+            self.unreg += 1
+
+        def PostThreadMessageW(self, tid, msg, *a):
+            self.quit = True
+
+    class FakeKernel32:
+        def GetCurrentThreadId(self):
+            return 7
+
+    u = FakeUser32()
+    h = hk.GlobalHotkey(lambda: pressed.append(1), user32=u, kernel32=FakeKernel32())
+    assert h.start() == (True, "")
+    for _ in range(100):
+        if pressed:
+            break
+        time.sleep(0.01)
+    assert pressed == [1]                                                   # 别的快捷键 id 不算
+    h.stop()
+    assert u.unreg == 1 and not h.on
+    taken = hk.GlobalHotkey(lambda: None, user32=FakeUser32(free=False), kernel32=FakeKernel32())
+    ok, why = taken.start()
+    assert not ok and "占用" in why
+
+
+def test_window_api_hotkey_passes_through():
+    from yuandai.window_frame import WindowApi
+
+    class Owner:
+        def set_hotkey(self, on):
+            return (on, "" if on else "")
+    assert WindowApi(Owner()).hotkey(True) == {"on": True, "why": ""}
+    assert WindowApi(object()).hotkey(True)["on"] is False
+
+
+def test_webui_has_voice_line_and_start_settings():
+    web = Path(__file__).resolve().parents[1] / "yuandai" / "webui"
+    html = (web / "index.html").read_text(encoding="utf-8")
+    js = (web / "app.js").read_text(encoding="utf-8")
+    css = (web / "style.css").read_text(encoding="utf-8")
+    for i in ("voice-line", "vl-canvas", "vl-hang", "vl-sub", "v-start", "v-ready", "update-pill"):
+        assert f'id="{i}"' in html
+    assert 'id="update-banner"' not in html and 'id="v-wake"' not in html            # 弹出来的更新条、老的开关拿掉了
+    assert "createAnalyser" in js and "getByteFrequencyData" in js                   # 线跟着真实的声音
+    assert "window.yuandaiCall" in js and "api.hotkey(true)" in js and "/api/voice/timing" in js
+    assert "LINE_IDLE_MS = 120000" in js                                             # 两分钟没人说话收起
+    assert "body.in-call .composer" in css and "data-callsub=faint" in css
+    # 沉浸：输入框平时收起、回复小字淡出 / 只留星、打电话的字幕、不动就藏按钮——都是外观里能换的设置
+    for name in ("ui-composer", "ui-reply", "ui-callsub"):
+        assert f'name="{name}"' in html
+    assert 'id="ui-idle"' in html and "subtitleRest" in js and "composer-peek" in css and "ui-idle" in css

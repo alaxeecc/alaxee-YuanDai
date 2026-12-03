@@ -112,6 +112,12 @@
           </div>
         </div>
       </div>
+      <!-- 有新版本：顶上中间一个和右上角一样的圆按钮（12-03 他说底下弹出的“一键更新”太违和）。点一下就更新；不点，她闲下来自己装 -->
+      <button type="button" class="update-pill" id="update-pill" hidden aria-label="远黛有新版本，点一下更新" aria-describedby="update-tip">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18.5V7M7.5 11.5 12 7l4.5 4.5"/><path d="M6.5 20.5h11"/></svg>
+        <i class="up-spark" aria-hidden="true"></i>
+        <span class="up-tip" id="update-tip" role="tooltip"><b id="update-tip-title">远黛有新版本</b><small id="update-tip-news"></small><em id="update-tip-how">点一下就更新，几秒后重新打开；不点也行，等你一阵子没跟她说话、她也不忙时，她自己装上。</em></span>
+      </button>
     </header>
 
     <div class="views">
@@ -157,6 +163,14 @@
                 <button class="chip" data-prompt="帮我搜一下今天的科技新闻，挑三条最重要的。">搜一下今天的科技新闻</button>
               </div>
             </div>
+          </div>
+          <!-- 打电话时整个屏幕只留一条线（12-03 他说的）：在输入框的位置，跟着真实的声音起伏——她说话时跟着她，你说话时跟着你。
+               等你说：细细地呼吸；她在想：一个光点沿着线来回走。鼠标靠近出挂断，Esc 也挂断 -->
+          <div class="voice-line" id="voice-line" hidden aria-live="polite">
+            <canvas id="vl-canvas" aria-hidden="true"></canvas>
+            <span class="vl-state" id="vl-state"></span>
+            <div class="vl-sub" id="vl-sub"></div>
+            <button type="button" class="vl-hang" id="vl-hang" title="挂断（Esc）" aria-label="挂断"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 14.5c4.3-4 10.7-4 15 0l-1.8 2.2-3.2-1.2v-2.2a9 9 0 0 0-5 0v2.2l-3.2 1.2z"/></svg></button>
           </div>
           <div id="voice-bar" class="voice-bar" hidden>
             <span class="voice-dot" id="voice-dot"></span>
@@ -572,10 +586,15 @@
             <input type="checkbox" id="v-autoplay">
             <span><b>她的语音条自动放</b><small>网页开着时，她发来语音条就直接放出来；关掉就和聊天软件一样点一下才放</small></span>
           </label>
-          <label class="switch-line">
-            <input type="checkbox" id="v-wake">
-            <span><b>喊名字叫醒她</b><small>不用点“语音”：直接叫“远黛”“阿黛”“停云”或“云宝”，她就接电话；名字后面接着说事（“阿黛，明天下雨吗”）她直接回答。
-              远黛的窗口开着时一直听着麦克风（系统会显示麦克风在用），只在这台电脑上认，声音不往外传</small></span>
+          <label class="field">
+            <span>怎么叫她接电话 <small class="hint">“语音”按钮、页面里按空格、Ctrl+Alt+空格（窗口收起来也行）哪种都能用；这里选不用动手的那种</small></span>
+            <select id="v-start"></select>
+            <small id="v-start-hint" class="hint"></small>
+          </label>
+          <label class="field">
+            <span>叫她的时候 <small class="hint">模型一直留着就不用等加载；不留着能省内存和显存</small></span>
+            <select id="v-ready"></select>
+            <small id="v-ready-hint" class="hint"></small>
           </label>
           <small id="v-wake-hint" class="hint"></small>
           <div class="test-row">
@@ -629,6 +648,29 @@
             <label class="theme-opt"><input type="radio" name="ui-home" value="chat"><b>对话</b><small>一打开就是对话面板</small></label>
             <label class="theme-opt"><input type="radio" name="ui-home" value="her"><b>她的房间</b><small>她说的话变成字幕，点右边“对话”看完整记录</small></label>
           </div>
+        </div>
+        <div class="card">
+          <h3>沉浸 <span class="hint">在她的房间（陪伴）时，屏幕上留多少东西</span></h3>
+          <div class="imm-row"><b>输入框</b>
+            <div class="theme-pick" role="radiogroup" aria-label="输入框">
+              <label class="theme-opt"><input type="radio" name="ui-composer" value="hover"><b>平时收起</b><small>鼠标移到下面、直接打字、粘贴或拖进文件时出来</small></label>
+              <label class="theme-opt"><input type="radio" name="ui-composer" value="always"><b>一直在</b><small>和以前一样</small></label>
+            </div></div>
+          <div class="imm-row"><b>她打字回你时</b>
+            <div class="theme-pick" role="radiogroup" aria-label="她打字回你时">
+              <label class="theme-opt"><input type="radio" name="ui-reply" value="auto"><b>念过的不出字</b><small>整句念出来的不出字；只念了开头的，剩下的小字显示一会儿再淡出</small></label>
+              <label class="theme-opt"><input type="radio" name="ui-reply" value="fade"><b>小字，一会儿淡出</b><small>每句都出小字，停一会儿就淡掉</small></label>
+              <label class="theme-opt"><input type="radio" name="ui-reply" value="star"><b>只闪一颗小星</b><small>不出字，鼠标移到小星上再看</small></label>
+            </div></div>
+          <div class="imm-row"><b>打电话时</b>
+            <div class="theme-pick" role="radiogroup" aria-label="打电话时">
+              <label class="theme-opt"><input type="radio" name="ui-callsub" value="none"><b>只有一条线</b><small>不出字，对话照常记在聊天里</small></label>
+              <label class="theme-opt"><input type="radio" name="ui-callsub" value="faint"><b>线下面淡淡一行</b><small>你说的、她说的，说完就淡掉</small></label>
+            </div></div>
+          <label class="switch-line">
+            <input type="checkbox" id="ui-idle">
+            <span><b>鼠标不动时收起按钮</b><small>几秒不动，顶上的按钮和鼠标指针都藏起来，只剩她的房间；一动就回来。</small></span>
+          </label>
         </div>
         <div class="card">
           <h3>动效</h3>
@@ -920,12 +962,6 @@
   <button id="stale-restart" class="stale-btn" hidden>立即重启远黛</button>
   <small id="stale-files" class="stale-files"></small>
   <button id="stale-close" class="stale-close" title="先不管它">×</button>
-</div>
-<div id="update-banner" class="stale-banner update-banner" hidden>
-  <b id="update-title">远黛有新版本</b>
-  <small id="update-news" class="stale-files"></small>
-  <button id="update-apply" class="stale-btn">一键更新</button>
-  <button id="update-close" class="stale-close" title="先不更新">×</button>
 </div>
 <!-- 交接（ventures.py）：她的项目要他做的事。“现在去做”在她用的浏览器里打开那一页，“做好了”她马上接着做 -->
 <div id="needs-card" class="needs-card" hidden>
