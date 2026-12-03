@@ -124,6 +124,22 @@ def test_her_paused_projects_come_back_when_there_is_room(tmp_path):
     assert vt.RUNNING in (s.get(review["id"])["status"], s.get(old["id"])["status"])
 
 
+def test_route_plan_edits_reach_running_projects(tmp_path):
+    """开发者改了路子的目标和做法（云端看到她卡在哪一步）：还在做的项目跟着改；停了的不动。"""
+    s, _told = store(tmp_path, Clock("2026-12-03 18:00"))
+    routes = [{"id": "r1", "title": "路子1", "goal": "上架", "plan": "1. 核实，venture_ask", "priority": 1},
+              {"id": "r2", "title": "路子2", "goal": "g", "plan": "旧做法", "priority": 2}]
+    s.seed_routes(routes)
+    r1, r2 = (next(v for v in s.all() if v["title"] == t) for t in ("路子1", "路子2"))
+    s.finish(r2["id"], "stop", "核实没过")
+    routes[0].update(goal="设好收款", plan="收款在 Development → Insights → Payouts")
+    routes[1]["plan"] = "新做法"
+    s.seed_routes(routes)
+    assert s.get(r1["id"])["goal"] == "设好收款" and "Payouts" in s.get(r1["id"])["plan"]
+    assert s.get(r2["id"])["plan"] == "旧做法"                            # 停了的不改
+    assert "Payouts" in s.brief(s.get(r1["id"]))                          # 她下次做的时候看得到
+
+
 def test_rules_leave_direction_to_her():
     """12-03 他说“别问我啊我不知道，能赚钱就行”：方向她自己定；要他做的只走 venture_ask（日志他看不到）。"""
     assert "方向你自己定" in vt.RULES and "venture_ask" in vt.RULES and "看不到" in vt.RULES
@@ -674,7 +690,10 @@ def test_server_handoff_opens_her_browser_and_kicks_the_project(tmp_path):
         r = c.post("/api/ventures/needs/done", json=body, headers=hdr).json()
         assert r["ok"] and not r["started"] and not st.handing_off()
         assert b.calls[-1][1] == "browser_navigate"                       # 刚弄好：窗口先留着
+        assert st.browser_once()["outcome"] == "idle"                     # 她还在回答：窗口不收
+        st.busy = False
         st._browser_shown_at -= st.BROWSER_HIDE_AFTER + 1                  # 闲够了：收回后台（按原来的 --headless）
+        st.sharer.last_user_at = min(st.sharer.last_user_at, time.time() - st.BROWSER_HIDE_AFTER - 1)
         assert st.browser_once()["outcome"] == "hidden" and b.calls[-1] == ("browser", "relaunch", True)
         assert st.browser_once()["outcome"] == "idle"
         assert store_.kicked == v["id"] and [n["id"] for n in store_.open_needs()] == ["n2"]

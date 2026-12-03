@@ -451,6 +451,7 @@ class Ventures:
         routes = sorted(routes, key=_route_priority)
         rank = {str(r["id"]).strip(): _route_priority(r) for r in routes}
         stops = {str(r["id"]).strip(): _route_stop_days(r) for r in routes}
+        plans = {str(r["id"]).strip(): (_clean(r["goal"], 400), str(r.get("plan") or "")[:3000]) for r in routes}
         with self._lock:
             try:
                 seen = set(json.loads(self.seeded_path.read_text(encoding="utf-8")))
@@ -465,6 +466,10 @@ class Ventures:
                 d = stops.get(_route_id(v))
                 if d is not None and v.get("stop_days") != d:
                     self._edit(v["id"], lambda x, d=d: x.update(stop_days=d))
+                # 开发者改了做法（比如云端看到她卡在哪一步，把正确的路径写进去）：还在做的也跟着改（12-03 Apify 收款找错页面）
+                gp = plans.get(_route_id(v))
+                if gp and v["status"] not in (STOPPED, DONE) and (v.get("goal"), v.get("plan")) != gp:
+                    self._edit(v["id"], lambda x, gp=gp: x.update(goal=gp[0], plan=gp[1]))
             # 以前（12-03 之前）开新路子时，她没收入的项目一律暂停、要他开口才接着做：在等审核的（千图网）也就此停了。
             # 现在改成排队，有名额就自己接着做；以前那样停下的也改成排队。
             old_why = "开发者给了新的赚钱路子，先集中做那几条；这个还没收入，先暂停（他说“继续那个项目”就接着做）"

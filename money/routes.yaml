@@ -70,25 +70,24 @@ routes:
     budget: 1.0
     stop_days: 28
     goal: >-
-      接着 v7「Apify 爬虫工具」做：代码已经写好（GitHub 仓库 apify-appstore-rank-tracker、项目文件夹里的 main_single.py），
-      Actor afvgEfQXdHljDBVvV 已经在他的 Apify 账号里建好了。v7 停下只是因为上传代码的路断了，不是题目不行。
-      第一个目标：Actor 在 Apify 上构建成功（Build 状态 SUCCEEDED）、跑一次拿到正常结果、发布到 Store。
+      App Store 排名工具已经上架 Apify Store（12-03：Build 0.0.4 成功、跑出 93 条真实数据、已发布，现在叫 apify.com/alaxee/my-actor）。
+      现在的目标：设好收款和按结果计费，让付费用户用了能分到钱；第一个目标是有第一个付费用户。
     plan: |
-      v7 为什么停（12-02 的记录）：网页编辑器保存时把 Python 代码写进了 Dockerfile、按钮点不动、刷新后又回到模板；
-      从 GitHub 导入卡在仓库是私有的（Apify 读不到私有仓库，要配部署密钥）。这两条路都别再走。
-      题目、收款条款 v7 已经查过，写在 v7 项目文件夹（data/ventures/v7/files/）的 核实.md：先读它，接着用，不用重查；里面没写清的（比如 PayPal 怎么绑）再补进去。
-      Apify 官方文档（docs.apify.com/actors/development/deployment/source-types）：源码可以放在 Git 仓库，
-      Git URL 用 https 地址时能直接读公开仓库，不用登录、不用 token；也可以用 GitHub Gist。
-      1. 用 GitHub 工具新建一个**公开**仓库（比如 apify-appstore-rank-tracker-public），把 Actor 需要的文件推上去：
-         .actor/actor.json、Dockerfile（用 Apify 官方 Python 模板的写法，别自己乱改）、requirements.txt、src/main.py（或模板要的入口）、
-         README.md（Store 上的说明就从它来，写清楚做什么、输入、示例输出）。推之前在本机跑通一次、检查里面没有任何 token、密码、个人信息。
-         GitHub 工具用不了（报 401 / 没连上）：用 venture_ask 请他在“给她加本事”里重新保存 GitHub Token，别的先不做。
-      2. 在 Apify Console 打开这个 Actor 的 Source：Source type 选 Git repository，Git URL 填 https://github.com/他的用户名/仓库名，
-         保存后点 Build。看构建日志：失败就按日志改仓库里的文件、推上去再 Build，不要在网页编辑器里改代码。
-      3. 构建成功后点 Start 跑一次，看输出对不对；对了再填 Store 信息、定按结果计费的价格、发布（isPublic）。
-         收款：Apify 每月 11 号出账单，PayPal 满 20 美元付；要他绑 PayPal 的时候用 venture_ask 问他，一次说清。
-      4. 每次做完用 venture_log 记：Build 状态、跑出来几条、发布没有。上架后每周看一次用户数和报错，收到钱用 venture_money 记。
-      硬规矩不变：只抓公开、不用登录、条款和 robots.txt 不禁止的数据；不绕验证码、不抓个人信息；token 不写进记忆、日志和文件。
+      已经做完的（别重做）：代码在公开 GitHub 仓库，Apify 的 Source 用 https Git URL 构建；Build 成功、Start 跑出 93 条、发布到 Store。
+      条款已经核实过（12-03 看过 Apify 官方文档）：Apify 拿 20%，你拿 80% 再扣运行成本；每月 11 号出账单，
+      PayPal 满 20 美元付；收款前必须做身份验证（KYC：和身份证一致的真名 + 身份证清晰照片，截图和复印件会被拒）。
+      1. 名字：现在网址是 my-actor，别人搜不到也看不懂。在 Actor 的 Settings 里把 Name 改成 app-store-rank-tracker 这类说清楚用途的，
+         标题、简介、README 第一段写清楚“输入关键词和国家，输出 App Store 搜索排名”，附示例输出。
+      2. 收款（要他本人做，用 venture_ask 一次说清，url 填下面这页）：收款信息不在 Billing 页（Billing 是 Apify 向他收钱的账单，别去那里找）。
+         官方文档（docs.apify.com/actors/publishing/monetize/monthly-payouts）写的路径：
+         Apify Console 左边栏 Development → Insights → Payouts 标签：Billing details 填写、Payment method 选 PayPal、点 Verify identity 上传身份证；
+         或者在这个 Actor 的 Publication 标签 → Monetization 一节里填 billing details 和 payment method。
+         你先在浏览器里打开那一页，确认按钮在哪，再把“点哪里、填什么”告诉他，别让他自己找。
+      3. 收款信息填好后，在 Publication → Monetization 设按结果计费（Pay per event，主事件 = 每条结果）。
+         定价参考同类：搜 https://api.apify.com/v2/store?search=app%20store%20rank 看同类的 pricingInfos；
+         免费套餐用户不产生分成，价格按付费档定；涨价要 14 天后才生效，先定合理价别反复改。
+      4. 每周看一次 Insights：多少人用、有没有报错、收入多少；报错就改仓库、推上去、重新 Build。收到钱用 venture_money 记。
+      硬规矩不变：只抓公开、不用登录、条款和 robots.txt 不禁止的数据；不绕验证码、不抓个人信息；token、身份证信息不写进记忆、日志和文件。
 
   - id: r6-apify-actors
     title: Apify 爬虫工具（按用量分成）
