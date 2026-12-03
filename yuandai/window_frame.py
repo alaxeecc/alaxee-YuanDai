@@ -152,6 +152,14 @@ class WindowApi:
         """和原来标题栏上的 × 一样：只是收起来（托盘里再打开）。"""
         self._owner.hide_to_tray()
 
+    def hotkey(self, on: bool = True) -> dict:
+        """全局快捷键（Ctrl+Alt+空格 叫她接电话）开 / 关：页面按语音设置调。"""
+        fn = getattr(self._owner, "set_hotkey", None)
+        if fn is None:
+            return {"on": False, "why": "这个窗口不支持全局快捷键"}
+        ok, why = fn(bool(on))
+        return {"on": ok, "why": why}
+
 
 def run_on(form: Any) -> Callable[[Callable[[], Any]], Any]:
     """把一个函数放到 WinForms 窗口自己的线程里跑，等它跑完拿结果。"""

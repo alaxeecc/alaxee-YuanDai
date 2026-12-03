@@ -138,6 +138,7 @@ class NativeWindow:
         self.placed = False                    # 放回上次的位置了没有（只在第一次显示时放）
         self.frame = None                      # window_frame.Frame：标题栏藏起来了（拖动、三个按钮在页面里）
         self._save_timer: threading.Timer | None = None
+        self.hotkey = None                     # hotkey.GlobalHotkey：按 Ctrl+Alt+空格 叫她接电话（窗口收起来也行）
 
     @property
     def placement_file(self) -> Path:
@@ -226,8 +227,31 @@ class NativeWindow:
             print(f"切到“{mode}”没成功：{type(e).__name__}: {e}", flush=True)
 
 
+    # -- 全局快捷键（页面按语音设置开关）
+    def set_hotkey(self, on: bool) -> tuple[bool, str]:
+        if not on:
+            if self.hotkey is not None:
+                self.hotkey.stop()
+            return False, ""
+        if self.hotkey is None:
+            from .hotkey import GlobalHotkey
+            self.hotkey = GlobalHotkey(self._hotkey_pressed)
+        return self.hotkey.start()
+
+    def _hotkey_pressed(self) -> None:
+        """按了快捷键：窗口拿出来（收着的话），页面里接 / 挂电话。在快捷键自己的线程里，不能卡住。"""
+        def go() -> None:
+            try:
+                self.show()
+                self.window.evaluate_js("window.yuandaiCall && window.yuandaiCall('hotkey')")
+            except Exception as e:  # noqa: BLE001
+                print(f"快捷键没接上：{type(e).__name__}: {e}", flush=True)
+        threading.Thread(target=go, daemon=True, name="hotkey-call").start()
+
     def quit(self) -> None:
         self._quitting = True
+        if self.hotkey is not None:
+            self.hotkey.stop()
         self.save_placement()
         if self.window is not None:
             try:

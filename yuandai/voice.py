@@ -136,6 +136,14 @@ CHAT_VOICES: dict[str, dict] = {
     "always": {"name": "每句都用声音", "hint": "每句回答都用她的声音发（点“转文字”能看）；太长的、有代码清单网址的才只打字"},
 }
 DEFAULT_CHAT_VOICE = "often"
+# 怎么叫她接电话（12-03 他说启动方式要能选、能换）。“语音”按钮和快捷键哪种都能用；这里选的是“不动手”的那种
+START_MODES: dict[str, dict] = {
+    "wake": {"name": "喊她的名字", "hint": "叫“远黛”“阿黛”“停云”或“云宝”她就接；名字后面接着说事，她直接回答。只在这台电脑上听名字，声音不往外传"},
+    "always": {"name": "一直在线", "hint": "窗口开着时电话一直通着，想说就说，不用叫。适合一个人安静的时候——电视声、别人说话她也会当成在跟她说，每句都要花模型的钱"},
+    "hotkey": {"name": "只用快捷键", "hint": "不听麦克风：按 Ctrl+Alt+空格（窗口收起来也行）或点“语音”才接，再按一次挂断"},
+}
+DEFAULT_START = "wake"
+HOTKEY_TEXT = "Ctrl+Alt+空格"
 LOCAL_VOICES_MAX = 12        # 他按描述做的本机声音最多留几个
 
 
@@ -164,6 +172,8 @@ class VoiceSettings:
     chat_voice: str = DEFAULT_CHAT_VOICE   # 打字聊天时用声音回的多少（CHAT_VOICES）
     autoplay: bool = True                  # 她发来的语音条自动放（网页开着时）
     wake: bool = False                     # 喊她的名字叫醒她（wake.py）：网页一直听着麦克风，默认不开
+    start: str = "hotkey"                  # 怎么叫她接电话（START_MODES）；wake 跟着它（start == "wake"），老版本只认 wake
+    ready: str = "warm"                    # 随时待命 / 释放内存（voice_ready.py）
     extra: dict = field(default_factory=dict)
 
     @classmethod
@@ -199,6 +209,14 @@ class VoiceSettings:
             s.autoplay = raw["autoplay"]
         if isinstance(raw.get("wake"), bool):
             s.wake = raw["wake"]
+        if raw.get("start") in START_MODES:
+            s.start = raw["start"]
+        else:                              # 老设置只有“喊名字”开关：开着 = 喊名字，关着 = 只用快捷键 / 按钮
+            s.start = "wake" if s.wake else "hotkey"
+        s.wake = s.start == "wake"
+        from .voice_ready import READY_IDS
+        if raw.get("ready") in READY_IDS:
+            s.ready = raw["ready"]
         # 以前默认是硅基流动（那时还没有本机识别）：没换过的老设置换成本机识别（v2 起记下来，他再选回云端就不动了）
         if raw.get("stt_v", 1) < STT_V and s.stt == "siliconflow":
             s.stt = "local"
@@ -228,6 +246,11 @@ class VoiceSettings:
         d["tts_v"] = TTS_V
         d["voice_v"] = VOICE_V
         return d
+
+
+def _ready_modes():
+    from .voice_ready import READY_MODES
+    return READY_MODES
 
 
 def stt_provider(pid: str) -> dict:
@@ -382,6 +405,9 @@ def public_info(s: VoiceSettings, env: dict[str, str], mask, local: dict | None 
         "stt_now": r["stt"]["name"],
         "turn_waits": [{"id": k, **v} for k, v in TURN_WAITS.items()],
         "chat_voices": [{"id": k, **v} for k, v in CHAT_VOICES.items()],
+        "start_modes": [{"id": k, **v} for k, v in START_MODES.items()],
+        "ready_modes": list(_ready_modes()),
+        "hotkey": HOTKEY_TEXT,
         "design_example": lt.DESIGN_EXAMPLE,
         "design_line_example": lt.LINE_EXAMPLE,
         "design_count": lt.DESIGN_COUNT,

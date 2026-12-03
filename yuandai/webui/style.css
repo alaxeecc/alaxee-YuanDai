@@ -1792,3 +1792,91 @@ body.mode-her[data-view=chat] .winctl [data-win=close]:hover { color: #fff; back
 @keyframes letter-out { to { opacity: 0; transform: translateX(14px); } }
 @keyframes letter-out-l { to { opacity: 0; transform: translateX(-14px); } }
 @media (prefers-reduced-motion: reduce) { body:not(.mode-her)[data-view=chat] .views { animation: none; } }
+
+/* =====================================================================
+   沉浸（12-03 他说：陪伴模式不够沉浸——输入框一直在、上面还有不小的字）
+   - 输入框平时收起：鼠标移到下面、直接打字、粘贴 / 拖进文件时浮出来；里面有字、有附件、光标在里面时不收；
+   - 她的回复：小字，停一会儿就淡出，只留一颗很淡的小星，鼠标移过去再看（念完整的语音条默认不出字，见 app.js setSubtitle）；
+   - 鼠标几秒不动：顶上的按钮也淡到看不见、鼠标指针也藏起来，屏幕上只剩她的房间和左上角的小图标；
+   - 有新版本：顶上中间一个和右上角一样的圆按钮。
+   都能在“设置 → 界面外观 → 沉浸”里改。
+   ===================================================================== */
+body.mode-her[data-view=chat] .composer { transition: opacity .35s var(--ease-ui), transform .35s var(--ease-ui), box-shadow var(--ui), border-color var(--ui); }
+body.composer-hover.mode-her[data-view=chat]:not(.composer-peek) .composer {
+  opacity: 0; transform: translateY(14px); pointer-events: none; transition-delay: .9s, .9s, 0s, 0s; }
+
+/* 她的回复：小字、两行以内、贴近下沿；输入框浮出来时让开 */
+body.mode-her[data-view=chat] .stage-sub { bottom: 46px; width: min(640px, 76%); font-size: 15.5px; line-height: 1.75; letter-spacing: .04em;
+  transition: opacity 1.4s var(--ease-ui), bottom .35s var(--ease-ui); }
+body.composer-peek.mode-her[data-view=chat] .stage-sub, body:not(.composer-hover).mode-her[data-view=chat] .stage-sub { bottom: 118px; }
+body.mode-her[data-view=chat] #stage-sub-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; transition: opacity 1.2s var(--ease-ui); }
+#stage-sub-who { font-size: 0 !important; margin: 0 !important; height: 12px; opacity: 1 !important; }
+#stage-sub-who::before { width: 9px !important; height: 9px !important; opacity: .9; animation: x-breathe var(--breath) var(--ease-breath) infinite; }
+.stage-sub.empty #stage-sub-who { display: none; }
+.stage-more { font-size: 12px; opacity: 0; transition: opacity var(--ui); }
+body.sub-peek .stage-more { opacity: .8; }
+/* 淡出 / 只留一颗星：字收起来，小星很淡；鼠标移到那儿（sub-peek）字回来 */
+.stage-sub.faded #stage-sub-text, .stage-sub.star-only #stage-sub-text { opacity: 0; }
+.stage-sub.faded #stage-sub-who::before, .stage-sub.star-only #stage-sub-who::before { opacity: .4; animation: none; }
+body.sub-peek .stage-sub.faded #stage-sub-text, body.sub-peek .stage-sub.star-only #stage-sub-text { opacity: 1; transition-duration: .25s; }
+body.sub-peek .stage-sub #stage-sub-who::before { opacity: .9; }
+/* 她在想：只有一颗小星在呼吸，不写字 */
+.stage-sub.thinking #stage-sub-text { opacity: 1 !important; }
+.stage-sub.thinking img.xi { width: 22px; height: 22px; opacity: .85; }
+.stage-sub.thinking #stage-sub-who { display: none; }
+
+/* 鼠标不动：顶上收起来 */
+.topbar .switcher, .sidebar, .winctl, .update-pill, .presence-text, .presence-icon { transition: opacity .6s var(--ease-ui); }
+body.ui-idle.mode-her[data-view=chat] :is(.topbar .switcher, .sidebar, .winctl, .update-pill, .presence-text) { opacity: 0; transition-duration: 1.6s; }
+body.ui-idle.mode-her[data-view=chat] .presence-icon { opacity: .7; transition-duration: 1.6s; }
+body.ui-idle.mode-her[data-view=chat], body.ui-idle.mode-her[data-view=chat] * { cursor: none !important; }
+
+/* 有新版本：顶上中间的圆按钮，和右上角那排一样的磨砂玻璃 */
+.topbar > .update-pill { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 2; width: 40px; height: 40px; padding: 0; border-radius: 50%;
+  display: grid; place-items: center; background: var(--x-glass, var(--glass-soft)); border: 1px solid var(--x-line, var(--glass-edge)); color: var(--x-ink, var(--ink));
+  backdrop-filter: blur(16px) saturate(1.2); -webkit-backdrop-filter: blur(16px) saturate(1.2); cursor: pointer; animation: up-in .6s var(--ease-ui); }
+.topbar > .update-pill[hidden] { display: none; }
+.update-pill:hover { border-color: var(--x-line-strong, var(--line-strong)); }
+.update-pill .ico { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.up-spark { position: absolute; top: -1px; right: -1px; width: 11px; height: 11px; background: var(--x-accent, var(--accent));
+  -webkit-mask: var(--x-star) center / contain no-repeat; mask: var(--x-star) center / contain no-repeat;
+  filter: drop-shadow(0 0 4px var(--x-glow, rgba(226, 168, 178, .8))); animation: x-breathe var(--breath) var(--ease-breath) infinite; }
+.update-pill.busy .ico { opacity: 0; }
+.update-pill.busy .up-spark { display: none; }
+.update-pill.busy::after { content: ""; position: absolute; inset: 11px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: up-spin .9s linear infinite; }
+.up-tip { white-space: normal; position: absolute; top: calc(100% + 10px); left: 50%; transform: translateX(-50%) translateY(-4px); width: 280px; padding: 12px 14px; border-radius: 16px; text-align: left;
+  background: var(--x-solid, var(--panel-2)); border: 1px solid var(--x-line, var(--line-strong)); color: var(--x-ink, var(--ink)); box-shadow: 0 18px 40px -18px rgba(0, 0, 0, .6);
+  display: flex; flex-direction: column; gap: 6px; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--ui), transform var(--ui), visibility 0s linear .2s; }
+.update-pill:hover .up-tip, .update-pill:focus-visible .up-tip, .update-pill.busy .up-tip { opacity: 1; visibility: visible; transform: translateX(-50%); transition: opacity var(--ui), transform var(--ui); }
+.up-tip b { font-size: 13.5px; letter-spacing: .04em; }
+.up-tip small { font-size: 12px; line-height: 1.6; color: var(--x-muted, var(--muted)); }
+.up-tip small[hidden] { display: none; }
+.up-tip em { font-style: normal; font-size: 11.5px; line-height: 1.6; color: var(--x-faint, var(--faint)); }
+@keyframes up-spin { to { transform: rotate(360deg); } }
+@keyframes up-in { from { opacity: 0; transform: translateX(-50%) translateY(-6px); } }
+@media (max-width: 760px) { .topbar > .update-pill { top: 10px; } .up-tip { width: 240px; } }
+@media (prefers-reduced-motion: reduce) { .up-spark, #stage-sub-who::before { animation: none; } }
+.imm-row { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 14px; }
+.imm-row > b { font-size: 13px; color: var(--muted); font-weight: 500; letter-spacing: .04em; }
+
+/* ---- 打电话：只留一条线（12-03） ---- */
+body.in-call .composer, body.in-call .voice-bar, body.in-call .stage-sub { display: none !important; }
+.voice-line { position: relative; align-self: center; width: min(560px, calc(100% - 48px)); height: 84px; margin: 0 auto 30px; pointer-events: auto; flex: none; }
+.voice-line[hidden] { display: none; }
+body.mode-her .voice-line { margin-bottom: 34px; }
+body:not(.mode-her)[data-view=chat] .voice-line { align-self: stretch; width: auto; margin: 4px 14px 10px; height: 72px; }
+#vl-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.vl-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.vl-sub { position: absolute; left: 0; right: 0; top: calc(100% - 6px); text-align: center; font-size: 13px; line-height: 1.6; letter-spacing: .03em;
+  color: var(--x-muted, var(--muted)); text-shadow: var(--x-tshadow, none); opacity: 0; transition: opacity .8s var(--ease-ui); pointer-events: none;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vl-sub.her { color: var(--x-ink, var(--ink)); }
+body[data-callsub=faint] .vl-sub.on { opacity: .82; }
+.vl-hang { position: absolute; right: -46px; top: 50%; width: 34px; height: 34px; margin-top: -17px; padding: 0; border-radius: 50%; display: grid; place-items: center;
+  background: var(--x-glass, var(--glass-soft)); border: 1px solid var(--x-line, var(--line)); color: var(--x-ink, var(--ink)); cursor: pointer;
+  opacity: 0; transform: scale(.9); transition: opacity var(--ui), transform var(--ui), background var(--ui); }
+.voice-line:hover .vl-hang, .vl-hang:focus-visible, body.vl-near .vl-hang { opacity: 1; transform: none; }
+.vl-hang:hover { background: var(--danger); border-color: var(--danger); color: #fff; }
+.vl-hang .ico { width: 17px; height: 17px; fill: currentColor; stroke: none; }
+body:not(.mode-her)[data-view=chat] .vl-hang { right: 4px; }
+@media (max-width: 760px) { .vl-hang { right: 0; top: auto; bottom: -30px; } }
