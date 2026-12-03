@@ -113,7 +113,6 @@ def put_refs(t: lt.LocalTTS) -> None:
     (t.root / "voices").mkdir(parents=True, exist_ok=True)
     for v, *_ in lt.VOICES:
         t.ref_path(v).write_bytes(lt.make_wav(pcm_tone(2.0, 24000), 24000))
-        t.ref_path(v).with_suffix(".made").write_text(lt.preset_key(v), encoding="utf-8")
 
 
 # ---------------------------------------------------------------- 小工具
@@ -213,20 +212,17 @@ def test_new_preset_voices_are_made_by_themselves_after_an_update(tmp_path):
     assert asked == [1]                                          # 只自动试一次（没做成不会一直重试）
 
 
-def test_changed_preset_description_gets_its_reference_remade(tmp_path, monkeypatch):
-    """预设的描述改了（12-03 默认换成他们一起写的那段）：按旧描述做的参考录音要重做；“悄悄”没记录也算对。"""
+def test_changed_preset_description_does_not_remake_an_existing_reference(tmp_path, monkeypatch):
+    """12-03 他说预设描述改了就自动重做“没必要”：有参考录音的预设不再重做，只做缺的。"""
     seen: list = []
     t, _ = make(tmp_path, engine=engine_at(tmp_path), seen=seen)
     put_models(t, "voxcpm2")
     put_refs(t)
-    for v, *_ in lt.VOICES:
-        t.ref_path(v).with_suffix(".made").unlink()              # 都有参考录音，但没有 .made（升级上来的）
-    assert not t.preset_stale("whisper") and t.preset_stale("su") and t.preset_stale("shy")
-    t.start("voxcpm2")
-    assert sorted(t.make_voices()) == ["shy", "su"] and len(seen) == 2
-    assert not any(t.preset_stale(v) for v, *_ in lt.VOICES) and t.make_voices() == []
     monkeypatch.setattr(lt, "VOICES", [(v, n, d + "，再甜一点" if v == "su" else d, sd) for v, n, d, sd in lt.VOICES])
-    assert t.preset_stale("su") and not t.preset_stale("shy") and t.has_ref("su")   # 重做之前照样能用旧的
+    t.start("voxcpm2")
+    assert t.make_voices() == [] and seen == []
+    t.ref_path("shy").unlink()
+    assert t.make_voices() == ["shy"] and len(seen) == 1
 
 
 def test_new_settings_move_from_old_presets_to_the_new_default():

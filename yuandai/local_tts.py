@@ -90,8 +90,6 @@ OLD_PRESETS = ("whisper", "sweet", "soft", "tease")   # 12-03 以前的预设：
 DESIGNED = re.compile(r"^my-[0-9a-f]{6,12}$")
 DESIGN_EXAMPLE = "温柔的年轻女生，声音清甜柔和，像贴在耳边小声说话，气声多一点"
 DESIGN_MAX = 240             # 以前 120：他们一起写的那段 153 个字，贴进去后面“挑逗”“不要娃娃音”被悄悄截掉
-# 预设的描述 / 种子 / 那句话改了：参考录音要重做（记在 voices/<编号>.made）。“悄悄”是有这个记录之前做的，没记录也算对
-LEGACY_REFS = ("whisper",)
 # 参考录音念的那句话他可以自己写（撒娇的感觉很多在台词里：“嘛”“呀”“嗯～”、拖长的语气）。太短学不像，太长做得慢
 LINE_MIN, LINE_MAX = 8, 80
 LINE_EXAMPLE = "嗯～你回来啦……人家等你好久了嘛，过来抱抱我好不好呀，今天想你想了一整天呢。"
@@ -101,13 +99,6 @@ DESIGN_COUNT = 3             # 点一次做几个（同样的描述、不同的�
 def ref_line(v: str) -> str:
     """预设声音的参考录音念哪句话。"""
     return PRESET_LINES.get(v, REF_TEXT)
-
-
-def preset_key(v: str) -> str:
-    """预设声音现在该是什么样（描述、种子、那句话）的指纹。"""
-    import hashlib
-    x = next((x for x in VOICES if x[0] == v), None)
-    return hashlib.sha1(f"{x[2]}|{x[3]}|{ref_line(v)}".encode()).hexdigest()[:12] if x else ""
 
 
 def is_designed(v: str) -> bool:
@@ -300,15 +291,9 @@ class LocalTTS:
     def ref_path(self, voice: str) -> Path:
         return self.root / "voices" / f"{voice}.wav"
 
-    def preset_stale(self, v: str) -> bool:
-        """预设声音的参考录音没有、或者是按旧的描述做的（要重做）。"""
-        if not self.has_ref(v):
-            return True
-        try:
-            made = self.ref_path(v).with_suffix(".made").read_text(encoding="utf-8").strip()
-        except OSError:
-            return v not in LEGACY_REFS
-        return made != preset_key(v)
+    def preset_missing(self, v: str) -> bool:
+        """预设声音还没有参考录音。做过的不再重做：12-03 他说预设描述改了就自动重做“没必要”，声音他自己做。"""
+        return not self.has_ref(v)
 
     def has_ref(self, voice: str) -> bool:
         p = self.ref_path(voice)
@@ -590,8 +575,8 @@ class LocalTTS:
             self.error = why                    # 开不起来的真正原因（以前不写，设置页就一直说“正在加载”）
             return
         refs = [self.has_ref(v) for v, *_ in VOICES]
-        if not self._voices_tried and any(refs) and any(self.preset_stale(v) for v, *_ in VOICES):
-            self._voices_tried = True           # 升级后新加 / 改了预设声音（12-03 酥酥、羞羞）：自动做一次，不用他去设置里点
+        if not self._voices_tried and any(refs) and not all(refs):
+            self._voices_tried = True           # 升级后新加的预设（12-03 酥酥是默认）还没有：做一次，不然默认的声音用不了
             self.prepare()
             return
         now = time.time()
@@ -734,7 +719,7 @@ class LocalTTS:
 
     def make_voices(self, force: bool = False) -> list[str]:
         """用 VoxCPM2 按描述做她的几种声音（参考录音，24 kHz），已经有的不重做。"""
-        todo = [x for x in VOICES if force or self.preset_stale(x[0])]
+        todo = [x for x in VOICES if force or self.preset_missing(x[0])]
         if not todo:
             return []
         if not self.downloaded("voxcpm2"):
@@ -755,7 +740,6 @@ class LocalTTS:
                 tmp = self.ref_path(vid).with_suffix(".tmp")
                 tmp.write_bytes(make_wav(resample(pcm, rate, OUT_RATE), OUT_RATE))
                 tmp.replace(self.ref_path(vid))
-                self.ref_path(vid).with_suffix(".made").write_text(preset_key(vid), encoding="utf-8")
                 made.append(vid)
         finally:
             if self.want != "voxcpm2":
