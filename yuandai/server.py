@@ -1828,6 +1828,7 @@ class AppState:
             a.verify_llm = main.verify_llm
         a.ventures = a.later = None
         a.check_claims = False
+        a.acceptance = False      # 修程序有自己的验收：改完程序跑全部测试（self_repair.py），不再另外让她写验收条件
         for name in ("set_reminder", "list_reminders", "cancel_reminder", "venture_control", "venture_terms",
                      "promise_later", "cancel_later", "start_venture", "list_ventures", "fix_myself", "my_fixes"):
             a.tools._tools.pop(name, None)

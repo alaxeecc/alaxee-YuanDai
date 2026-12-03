@@ -26,7 +26,8 @@ from .memory_tools import register_memory_tools
 from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_local_url, thinking, to_wire_message,
                      foreground_turn, inherit_foreground, with_progress)
 from .later import TOOL_NAME as LATER_TOOL, backed as later_backed, guard_prompt, promised_ahead
-from .planning import TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, register_plan_tool, unfinished_prompt
+from .planning import CHANGES_FOR_CHECKS, CHECK_TOOL, VERIFY_ASKS, TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, \
+    register_plan_tool, unfinished_prompt, verify_prompt
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
 from .skills import SKILL_TAG, loaded_skill_names
@@ -129,10 +130,10 @@ WORKFLOW_PLANNING = """## 工作方式（先判断任务的大小，再决定怎
 - 只需要写出一段文字的任务（整理、总结、翻译、改写、按格式写），即使格式要求很多，也直接按要求写好，不列计划；用了技能时，技能里的步骤就是做法，不用再抄成计划。
 - 需要信息的问题：先用工具查证（搜索、读文件），基于证据回答，并给出来源。
 - 多步骤任务（要读写好几个文件、要求有好几项或带限制条件、要先查清楚才能动手）：
-  1. 先调用 update_plan：requirements 逐条摘出用户的要求和限制（包括“只改某处”“不要动别的”、格式、字数、顺序这类条件，不要漏，也不要自己加）；steps 写打算怎么做。
+  1. 先调用 update_plan：requirements 逐条摘出用户的要求和限制（包括“只改某处”“不要动别的”、格式、字数、顺序这类条件，不要漏，也不要自己加）；steps 写打算怎么做；要动手改东西的（写文件、改代码、在网页上操作），checks 写 1～5 条验收条件：做完以后看到什么才算做好、用什么去看。
   2. 按步骤做，每步之后看结果。完成一步，或者发现情况和预想不一样（文件不在、资料互相矛盾、用户说的前提和实际不符、方法行不通），就调用 update_plan 更新，reason 写明看到了什么；然后按新计划做，不要硬按原计划走到底。
   3. 资料互相矛盾时，找出以哪份为准的依据（日期、更正说明、来源）；用户的说法和文件里的实际情况不一致时，按实际情况做。这两种情况都要在回答里告诉用户。
-  4. 给最终回答前，对照 requirements 逐条确认做到了；步骤都应是 done 或 dropped（放弃的写明原因），做不到的如实说明。
+  4. 给最终回答前先验收：每条验收条件都用工具真去看现在的样子（读文件、看页面 / 截图、跑测试），用 record_check 记下结果和看到的原文；没过的接着改、改完再验，改过东西以后之前过了的也再看一眼。步骤都应是 done 或 dropped（放弃的写明原因），做不到、验不了的如实说明。
 - 产出文件时：写完后用 read_file 或运行验证确认真的可用，再告诉用户完成了什么。
 - 改已有文件用 edit_file 只改需要改的那一段，不要整个重写；改代码、脚本、配置后，能运行的就运行一下（测试、脚本、检查命令）看结果，不要只凭“应该没问题”。
 - 不知道文件在哪就先 find_files / search_files 找，不要猜路径。
@@ -177,6 +178,7 @@ class RunResult:
     gesture: str = ""                # 她给这句回答配的动作（屏幕小世界用，见 gestures.py）
     media: dict = field(default_factory=dict)   # 她这句发的语音条 / 表情包 / 图（expressive.py）
     skills: list[str] = field(default_factory=list)   # 这个任务用到的技能（按加载顺序）
+    checks: list[dict] = field(default_factory=list)   # 验收单：她定的验收条件和验的结果（planning.Plan.checks）
     unread: list[str] = field(default_factory=list)   # 她做着的时候他补充的、她还没来得及看的话（答完接着回他）
 
 
@@ -562,10 +564,11 @@ class Agent:
         self._plan = Plan()
         self._watch = LoopWatch()
         if self.planning:
-            register_plan_tool(self.tools, lambda: self._plan)
+            register_plan_tool(self.tools, lambda: self._plan, lambda: getattr(self.looker, "media_dir", None))
         self._history: list[dict] = []
         self.check_claims = False        # 以前：说自己刚做过的事却没用工具，回答前拦一次（honesty.py）。12-02 起不拦了，见 _honesty_check
         self.self_check = True           # 回答前那一次提醒（答应以后的事没安排好）；评估时可关掉对比
+        self.acceptance = True           # 交差前先验收（planning.verify_prompt）；修程序的她有自己的验收（跑全部测试），关掉
         # 看图（vision.py）：服务里设好看图的模型；None 表示不能看图（例如评估时）
         from .vision import image_tool
         self.looker = None
@@ -1262,6 +1265,11 @@ class Agent:
                           after_s=round(time.time() - t0, 1))
         ms = int((time.time() - t0) * 1000)
         raw = tool_result
+        if self.planning and name != PLAN_TOOL and not self.tools.is_bookkeeping(name):
+            # 验收（planning.Plan.saw）：数着她看了还是改了。改完没再看过就不让记“过了”；改了以后过了的要重新验
+            self._plan.saw(name, self.tools.is_read_only(name),
+                           ok=not tool_result.startswith("错误") and not tool_result.startswith(UNKNOWN_OUTCOME),
+                           shows_after="### 页面要点" in tool_result or "- Page URL:" in tool_result)
         if self.planning:
             hint = self._watch.after_tool(name, args, tool_result)
             if hint:
@@ -1280,6 +1288,13 @@ class Agent:
             emit(StepRecord("plan", self._in_mind(plan)))
             if self._escalate_when() == "plan":
                 self._escalate(run, emit, "这件事要分几步做")
+        if name == CHECK_TOOL and self.planning and not tool_result.startswith("错误"):
+            plan = self._plan.to_dict()
+            run.event("check.recorded", index=args.get("index"), result=str(args.get("result") or ""),
+                      evidence=str(args.get("evidence") or "")[:400], image=str(args.get("image") or ""),
+                      summary=self._plan.check_summary())
+            run.update(plan=plan)
+            emit(StepRecord("plan", self._in_mind(plan)))
         unknown = tool_result.startswith(UNKNOWN_OUTCOME)
         run.event("tool.finished", name=name, call_id=tc.get("id", ""),
                   ok=not tool_result.startswith("错误") and not unknown, unknown=unknown,
@@ -1702,6 +1717,19 @@ class Agent:
                 run.event("plan.unfinished", steps=[s["text"] for s in self._plan.open_steps()])
                 run.checkpoint(messages)
                 continue
+            # 交差前先验收（planning.py，2026-12-03 他要“像 Antigravity 那样自动测试、反复验证”）：
+            # 有验收条件没验完 / 没过 / 改过以后要重新验的，让她真去验、没过的接着改；动手改了几次却没写验收条件的，先让她写。
+            # 最多问 VERIFY_ASKS 次，之后按现在的样子交差（验收单上照实是 ✗ / 没验）
+            if self._needs_verifying() and not stopped() and not (cap and steps >= cap):
+                self._watch.verify_asks += 1
+                if answer:
+                    emit(StepRecord("thought", {"content": answer}))
+                messages.append({"role": "user", "content": aside(verify_prompt(self._plan, self._watch.verify_asks))})
+                run.event("checks.asked", n=self._watch.verify_asks, summary=self._plan.check_summary(),
+                          open=[c["text"] for c in self._plan.open_checks()])
+                emit(StepRecord("checking", {"n": self._watch.verify_asks, **self._plan.check_summary()}))
+                run.checkpoint(messages)
+                continue
             criteria = self._skill_criteria(messages)
             if self._used_real_tools(messages) or criteria:
                 emit(StepRecord("verifying", {}))
@@ -1755,10 +1783,14 @@ class Agent:
                 self._history.append({"role": "user", "content": text, "t": round(at, 3), "added": True})
             answer, result.media = self._send_media(answer, wants, emit, worked=self._used_real_tools(messages))
             result.answer = answer
+            result.checks = self._acceptance()
+            if result.checks:
+                emit(StepRecord("checks", {"checks": result.checks}))
             self._history.append({"role": "assistant", "content": answer, "t": round(now, 3),
                                   "did": did_list(messages),      # 这一轮实际做了什么（plain_context 跟着这句话给她看）
                                   **({"worked": True} if self._used_real_tools(messages) else {}),
-                                  **({"media": result.media} if result.media else {})})
+                                  **({"media": result.media} if result.media else {}),
+                                  **({"checks": result.checks} if result.checks else {})})
             emit(StepRecord("answer", {"content": answer}))
             break
 
@@ -1788,7 +1820,8 @@ class Agent:
         media = {k: (v if k == "voice_failed" else True) for k, v in (result.media or {}).items()}
         run.event(f"task.{status}", answer=result.answer[:2000], error=result.error[:2000],
                   model_calls=result.model_calls, tool_calls=result.tool_calls, progress=result.progress,
-                  **({"call": True} if self.speak_while_writing else {}), **({"media": media} if media else {}))
+                  **({"call": True} if self.speak_while_writing else {}), **({"media": media} if media else {}),
+                  **({"checks": self._plan.check_summary()} if self.planning and self._plan.checks else {}))
         v = result.verification
         run.update(
             status=status,
@@ -1801,6 +1834,25 @@ class Agent:
                            "problems": v["problems"]} if v else run.meta.get("verification")),
         )
         return result
+
+    def _needs_verifying(self) -> bool:
+        if not self.planning or not getattr(self, "acceptance", True) or self._watch.verify_asks >= VERIFY_ASKS:
+            return False
+        if self._plan.checks:
+            return bool(self._plan.open_checks())
+        # 没写验收条件：动手改了几次（写文件、点页面）的才让她补上再验；只是查一查、回句话的不用
+        return self._plan.changes >= CHANGES_FOR_CHECKS and self._watch.verify_asks == 0
+
+    def _acceptance(self) -> list[dict]:
+        """验收单（给他看的，跟在回答下面）：每条验收条件、结果、看到的原文、截图。"""
+        if not self.planning:
+            return []
+        out = []
+        for c in self._plan.checks:
+            status = "unverified" if c["status"] == "pass" and c.get("stale") else c["status"]
+            out.append({"text": self._in_mind(c["text"]), "status": status, "evidence": c.get("evidence", ""),
+                        **({"image": c["image"]} if c.get("image") else {})})
+        return out
 
     def _drop_failed(self, task_id: str) -> None:
         """去掉对话记录里这个任务之前“没做成”的那一轮（出错说明和它前面那句你说的话）。"""

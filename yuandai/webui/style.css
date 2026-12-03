@@ -199,6 +199,20 @@ body:not([data-view=chat]) .seg { display: none; }
 .plan li.done { color: var(--muted); text-decoration: line-through; }
 .plan li.dropped { color: var(--muted); }
 .plan li.in_progress { font-weight: 600; color: var(--accent); }
+.plan li.check.pass { color: var(--muted); }
+.plan li.check.fail { color: #c0392b; }
+/* 验收单：跟在回答下面，每条 ✓/✗ + 她看到的原文 */
+.checks-card { font-size: 13px; border: 1px solid var(--line); border-radius: 14px; padding: 8px 14px; margin-top: 8px; background: var(--panel); }
+.checks-card summary { cursor: pointer; font-weight: 600; }
+.checks-card ul { list-style: none; margin: 6px 0 2px; padding: 0; }
+.checks-card li { margin: 6px 0; overflow-wrap: anywhere; }
+.checks-card .c-mark { display: inline-block; width: 1.4em; font-weight: 700; }
+.checks-card li.pass .c-mark { color: #2e8b57; }
+.checks-card li.fail .c-mark { color: #c0392b; }
+.checks-card li.cant .c-mark, .checks-card li.pending .c-mark, .checks-card li.unverified .c-mark { color: #c58b00; }
+.checks-card .c-state { color: var(--muted); margin-left: 6px; font-size: 12px; }
+.checks-card .c-evidence { color: var(--muted); margin: 2px 0 0 1.4em; white-space: pre-wrap; }
+.checks-card .tool-shot { margin-left: 1.4em; }
 .tool { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; font-size: 13px; overflow: hidden; backdrop-filter: blur(12px); }
 .tool summary { list-style: none; padding: 7px 12px; cursor: pointer; display: flex; gap: 8px; align-items: center; }
 .tool summary::-webkit-details-marker { display: none; }

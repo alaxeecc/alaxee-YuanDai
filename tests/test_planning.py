@@ -239,3 +239,138 @@ def test_planning_off_is_the_old_behaviour(settings):
     assert tools[3]["content"].startswith("错误：未知工具 update_plan")
     assert runtime_fingerprint([], planning=False).endswith("-noplan")
     assert runtime_fingerprint([]) != runtime_fingerprint([], planning=False).removesuffix("-noplan")
+
+
+# ---------------------------------------------------------------- 验收（2026-12-03：他要“像 Antigravity 那样自动测试、反复验证”）
+
+def test_checks_must_be_seen_before_they_pass_and_go_stale_after_changes(tmp_path):
+    from yuandai.planning import CHECK_CANT, CHECK_FAIL, CHECK_PASS
+    p = Plan()
+    assert p.record(1, "pass", "看到了 OK").startswith("错误：还没有验收条件")
+    assert "验收条件：" in p.update(steps=[{"text": "写", "status": PENDING}],
+                                checks=[{"what": "out.txt 里有 OK", "how": "read_file"}, "页面出现 3 个商品"])
+    assert [c["status"] for c in p.checks] == ["pending", "pending"] and p.check_summary()["unverified"] == 2
+    assert p.record(1, "pass", "看到了 OK").startswith("错误：写下这条验收条件以后还没用工具看过")   # 写下就记过了：不行
+    p.saw("write_file", read_only=False)
+    assert p.record(1, "pass", "看到了 OK").startswith("错误：上一次改动以后还没用工具看过")     # 改完没看：不行
+    p.saw("read_file", read_only=False, ok=False)                                       # 出错的不算看过
+    assert p.record(1, "pass", "看到了 OK").startswith("错误")
+    p.saw("read_file", read_only=True)
+    assert p.record(1, "pass", "OK").startswith("错误：evidence")                      # 证据太短
+    assert p.record(3, "pass", "看到了 OK 两个字").startswith("错误：只有 2 条")
+    assert p.record(1, "maybe", "看到了 OK 两个字").startswith("错误：result")
+    assert p.record(1, "过了", "文件第一行是 OK").startswith("记下了：第 1 条过了") and p.checks[0]["status"] == CHECK_PASS
+    assert p.record(2, "fail", "页面上只有 2 个商品").endswith("还有 1 条要验。")
+    assert [c["text"] for c in p.open_checks()] == ["页面出现 3 个商品"]
+    p.saw("run_command", read_only=False)                  # 跑命令算“看”，不让过了的变成要重验
+    assert not p.checks[0].get("stale")
+    p.saw("browser_click", read_only=False)                # 又改了：过了的要重新验
+    assert p.checks[0]["stale"] and len(p.open_checks()) == 2 and p.check_summary() == {
+        "total": 2, "passed": 0, "failed": 1, "cant": 0, "unverified": 1}
+    assert "过了，但之后又改过，要重新验" in p.render()
+    p.saw("browser_take_screenshot", read_only=True)
+    # 浏览器的动作：结果里附着点完以后的页面要点，这一下也算看过（不用再另截图）；服务没声明只读的看页面工具也算看
+    q = Plan()
+    q.update(checks=["页面上出现“已保存”"])
+    q.saw("pw__browser_click", read_only=False, shows_after=True)
+    assert q.record(1, "pass", "页面要点里有“已保存”").startswith("记下了")
+    q.saw("pw__browser_type", read_only=False)
+    assert q.checks[0]["stale"]
+    q.saw("pw__browser_snapshot", read_only=False)
+    assert q.record(1, "pass", "快照里还是“已保存”").startswith("记下了") and q.changes == 2
+    media = tmp_path / "media"
+    media.mkdir()
+    (media / "mcp-20261203-220000-abcdef.png").write_bytes(b"png")
+    out = p.record(2, "pass", "页面上 3 个商品：A、B、C", image="mcp-20261203-220000-abcdef.png", media_dir=media)
+    assert out.startswith("记下了") and p.checks[1]["image"] == "mcp-20261203-220000-abcdef.png"
+    assert "找不到，没附上" in p.record(1, "pass", "文件第一行还是 OK", image="nope.png", media_dir=media)
+    assert p.checks[0]["image"] == "" and p.open_checks() == []
+    # 改写验收条件：原样留着的结果也留着，新写的从“还没验”开始，写下以后要再看过才能记过了
+    p.update(checks=[{"what": "out.txt 里有 OK"}, {"what": "价格和表格一致"}])
+    assert [c["status"] for c in p.checks] == [CHECK_PASS, "pending"]
+    assert p.record(2, "pass", "价格都对得上").startswith("错误：写下这条验收条件以后")
+    assert p.record(2, "cant", "表格在他电脑上，我打不开").startswith("记下了") and p.checks[1]["status"] == CHECK_CANT
+    assert p.open_checks() == []                          # 验不了的不再追着问（她说了为什么）
+    back = Plan.from_dict(p.to_dict())
+    assert [(c["text"], c["status"]) for c in back.checks] == [(c["text"], c["status"]) for c in p.checks]
+    assert CHECK_FAIL == "fail"
+
+
+def test_she_verifies_before_handing_in_and_he_gets_an_acceptance_list(settings):
+    """动手前写验收条件 → 改 → 交差前程序让她真去验（没看就记“过了”被拦下）→ 记下 → 交差附验收单。"""
+    agent, llm = make_agent(settings, [
+        plan_call([("写 out.txt", "in_progress")], checks=[{"what": "out.txt 里是 OK", "how": "read_file"}]),
+        call("write_file", {"path": "out.txt", "content": "OK"}, "c2"),
+        plan_call([("写 out.txt", "done")], "p2"),
+        answer("写好了"),                                                     # → 交差前先验收
+        call("record_check", {"index": 1, "result": "pass", "evidence": "写进去的是 OK"}, "k1"),   # 没看：拦下
+        call("read_file", {"path": "out.txt"}, "c3"),
+        call("record_check", {"index": 1, "result": "pass", "evidence": "out.txt 内容是 OK"}, "k2"),
+        answer("out.txt 写好了，内容是 OK"),
+        PASS,
+    ])
+    steps = []
+    r = agent.chat("在 out.txt 里写 OK", on_step=steps.append)
+    assert r.ok and r.status == COMPLETED and r.answer == "out.txt 写好了，内容是 OK"
+    ask = llm.calls[4][-1]["content"]
+    assert "【交差前先验收】你定的验收条件：" in ask and "1. [还没验] out.txt 里是 OK（怎么看：read_file）" in ask
+    assert llm.calls[5][-1]["content"].startswith("错误：上一次改动以后还没用工具看过")
+    assert r.checks == [{"text": "out.txt 里是 OK", "status": "pass", "evidence": "out.txt 内容是 OK"}]
+    assert agent.history[-1]["checks"] == r.checks                          # 重新打开聊天也看得到
+    assert [s.data for s in steps if s.kind == "checks"] == [{"checks": r.checks}]
+    assert [s.data["n"] for s in steps if s.kind == "checking"] == [1]
+    events = agent.tasks.events(r.task_id)
+    types = [e["type"] for e in events]
+    assert types.count("checks.asked") == 1 and types.count("check.recorded") == 1
+    done = [e for e in events if e["type"] == "task.completed"][-1]["data"]
+    assert done["checks"] == {"total": 1, "passed": 1, "failed": 0, "cant": 0, "unverified": 0}
+    review = llm.calls[-1][1]["content"]
+    assert "record_check" in review and "out.txt 内容是 OK" in review          # 检查员拿她记的对照工具记录
+    assert agent.tasks.meta(r.task_id)["plan"]["checks"][0]["status"] == "pass"
+
+
+def test_failed_check_means_fix_and_verify_again_but_not_forever(settings):
+    agent, llm = make_agent(settings, [
+        plan_call([("写", "done")], checks=["out.txt 里是 OK"]),
+        call("write_file", {"path": "out.txt", "content": "0K"}, "c2"),
+        answer("好了"),                                                       # 第 1 次让她验
+        call("read_file", {"path": "out.txt"}, "c3"),
+        call("record_check", {"index": 1, "result": "fail", "evidence": "写成了 0K（数字零）"}, "k1"),
+        call("edit_file", {"path": "out.txt", "old_text": "0K", "new_text": "OK"}, "c4"),
+        answer("改好了"),                                                     # 第 2 次：没过的要再验
+        answer("应该好了"),                                                   # 第 3 次（最后一次）
+        answer("我没再看，先这样"),                                            # 问满 3 次：按现在的样子交差
+        PASS,
+    ])
+    steps = []
+    r = agent.chat("在 out.txt 里写 OK", on_step=steps.append)
+    assert r.ok and r.answer == "我没再看，先这样"
+    asks = [m[-1]["content"] for m in llm.calls if m[-1]["role"] == "user" and "【交差前先验收】" in m[-1]["content"]]
+    assert len(asks) == 3 and "第 2 次提醒，最多 3 次" in asks[1] and "1. [没过] out.txt 里是 OK" in asks[1]
+    assert r.checks == [{"text": "out.txt 里是 OK", "status": "fail", "evidence": "写成了 0K（数字零）"}]
+    assert [s.data["n"] for s in steps if s.kind == "checking"] == [1, 2, 3]
+    assert (settings.working_dir / "out.txt").read_text(encoding="utf-8") == "OK"
+
+
+def test_changing_things_without_checks_gets_asked_once_and_quick_answers_do_not(settings):
+    agent, llm = make_agent(settings, [
+        call("write_file", {"path": "a.txt", "content": "1"}, "c1"),
+        call("write_file", {"path": "b.txt", "content": "2"}, "c2"),
+        answer("两个都写好了"),                                               # 改了 2 次、没写验收条件 → 让她补上
+        answer("两个都写好了"),                                               # 没补：不再追着问
+        PASS,
+    ])
+    r = agent.chat("写 a.txt 和 b.txt")
+    assert r.ok and r.checks == []
+    asks = [m[-1]["content"] for m in llm.calls if m[-1]["role"] == "user" and "【交差前先验收】" in m[-1]["content"]]
+    assert len(asks) == 1 and "还没写验收条件" in asks[0] and "update_plan 的 checks" in asks[0]
+    # 只读了一下就回答：不用验收
+    (settings.working_dir / "c.txt").write_text("x", encoding="utf-8")
+    agent2, llm2 = make_agent(settings, [call("read_file", {"path": "c.txt"}), answer("是 x"), PASS])
+    assert agent2.chat("c.txt 里是什么").answer == "是 x" and len(llm2.calls) == 3
+    # 修程序的她（acceptance 关掉）：有自己的验收（跑全部测试），不另外问
+    agent3, llm3 = make_agent(settings, [
+        plan_call([("写", "done")], checks=["a.txt 里是 1"]),
+        call("write_file", {"path": "a.txt", "content": "1"}, "c1"), answer("好了"), PASS])
+    agent3.acceptance = False
+    assert agent3.chat("写 a.txt").answer == "好了" and len(llm3.calls) == 4

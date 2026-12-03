@@ -885,8 +885,11 @@ const TOOL_LABELS = {
   load_skill: "使用 Skill", read_skill_file: "读取 Skill 资料", save_skill: "保存新 Skill",
   look_at_image: "看图",
   list_ventures: "看自己的项目", start_venture: "开始自己的项目", venture_control: "处理项目",
-  remember: "记住", correct_memory: "更正记忆", update_plan: "更新计划",
+  remember: "记住", correct_memory: "更正记忆", update_plan: "更新计划", record_check: "记下验收结果",
 };
+// 验收（planning.py）：她定的验收条件和验的结果
+const CHECK_MARK = { pending: "○", pass: "✓", fail: "✗", cant: "？", unverified: "○" };
+const CHECK_TEXT = { pending: "还没验", pass: "过了", fail: "没过", cant: "验不了", unverified: "改过之后没再验" };
 const PLAN_MARK = { pending: "○", in_progress: "▶", done: "✓", dropped: "✗" };
 const PLAN_TEXT = { pending: "待做", in_progress: "进行中", done: "完成", dropped: "放弃" };
 
@@ -911,7 +914,42 @@ function planBox(p) {
     });
     box.append(ul);
   }
+  if ((p.checks || []).length) {
+    box.append(el("div", "", "验收条件（做完以后看到什么算做好）："));
+    const ul = el("ul");
+    p.checks.forEach((c) => {
+      const st = c.status === "pass" && c.stale ? "unverified" : c.status;
+      const li = el("li", "check " + st, `${CHECK_MARK[st] || "○"} ${c.text}`);
+      li.title = (CHECK_TEXT[st] || "") + (c.how ? " · 怎么看：" + c.how : "") + (c.evidence ? " · 看到的：" + c.evidence : "");
+      ul.append(li);
+    });
+    box.append(ul);
+  }
   return box;
+}
+
+// 验收单：跟在回答下面，每条 ✓/✗ + 她看到的原文（和截图），点开看。2026-12-03 他要“像 Antigravity 那样能反复验证的一整套”
+function checksCard(checks) {
+  const d = el("details", "checks-card");
+  const n = checks.length, ok = checks.filter((c) => c.status === "pass").length;
+  const bad = checks.filter((c) => c.status === "fail").length;
+  d.append(el("summary", "", `验收 ${ok}/${n} 过了` + (bad ? ` · ${bad} 条没过` : "") + (ok < n && !bad ? " · 有的没验成" : "")));
+  if (ok < n) d.open = true;                       // 有没过 / 没验成的：直接摊开给他看
+  const ul = el("ul");
+  for (const c of checks) {
+    const li = el("li", "check " + c.status);
+    li.append(el("span", "c-mark", CHECK_MARK[c.status] || "○"), el("span", "c-text", c.text),
+      el("span", "c-state", CHECK_TEXT[c.status] || ""));
+    if (c.evidence) li.append(el("div", "c-evidence", c.evidence));
+    if (c.image) {
+      const a = el("a", "tool-shot"); a.href = "/api/media/" + c.image; a.target = "_blank"; a.rel = "noopener";
+      const img = el("img"); img.src = a.href; img.alt = "验收截图"; img.loading = "lazy";
+      a.append(img); li.append(a);
+    }
+    ul.append(li);
+  }
+  d.append(ul);
+  return d;
 }
 let running = false;
 
@@ -1253,6 +1291,11 @@ function handleEvent(turn, ev) {
   } else if (ev.type === "recording") {
     const say = turn.thinking && turn.thinking.querySelector("span");
     if (say) say.textContent = "远黛在录语音…";
+  } else if (ev.type === "checking") {
+    turn.steps.append(el("div", "thought", ev.n > 1 ? `还有没验完 / 没过的，接着改、再验（第 ${ev.n} 次）…`
+      : "交差前先验收：一条一条真去看…"));
+  } else if (ev.type === "checks") {
+    turn.checks = ev.checks || [];
   } else if (ev.type === "verifying") {
     turn.verifying = el("div", "thought", "正在检查结果…");
     turn.steps.append(turn.verifying);
@@ -1273,6 +1316,7 @@ function handleEvent(turn, ev) {
       const note = [...turn.row.querySelectorAll(".voice-note")].pop();
       if (note && note.autoPlay) note.autoPlay();
     }
+    if (ev.ok && turn.checks && turn.checks.length) turn.row.append(checksCard(turn.checks));
     if (turn.verdict) turn.row.append(turn.verdict);
     if (ev.ok && ev.model_calls !== undefined) {
       const extra = ev.verify_calls ? ` · 检查 ${ev.verify_calls} 次` : "";
@@ -1550,7 +1594,10 @@ async function loadHistory() {
       if (m.resumable && m.task_id && i === r.messages.length - 1) {
         addResumeButton(turn, m.status, m.task_id, r.messages[i - 1] ? r.messages[i - 1].content : "");
       }
-    } else if (m.role === "assistant") addAssistant(m.content, false, m.media);
+    } else if (m.role === "assistant") {
+      const turn = addAssistant(m.content, false, m.media);
+      if (m.checks && m.checks.length) turn.row.append(checksCard(m.checks));
+    }
   });
   feedAfter = Math.max(feedAfter, r.share_last || 0);
 }

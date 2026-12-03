@@ -9,11 +9,19 @@
 - 同样的参数反复调用同一个工具、连续失败、步数快用完时，在工具结果后面附一句提醒；
 - 要给最终回答时计划里还有没做完的步骤：提醒一次（做完、或标为放弃并说明）；
 - 检查员拿到她自己列的要求清单，逐条核对（清单可能漏项，以用户原话为准）。
+
+验收（2026-12-03，他说“像 Antigravity 那样能自动测试、反复验证的一整套流程，远黛没有给我这样的感觉”）：
+- 动手前在计划里写验收条件（checks：做完以后看到什么算做好、用什么去看），他在计划里看得到；
+- 交差前程序让她逐条真去验（用工具看当前的样子，不是回忆），用 record_check 记“过了 / 没过 / 验不了”和看到的原文；
+  记“过了”之前，上一次改动以后必须真用工具看过（程序数着：读、看页面、截图、跑命令算“看”，写文件、点页面算“改”）；
+  验完以后又改了东西，之前过了的要重新验（改了可能把别的弄坏）；
+- 没过的接着改、再验，最多问三次；交差时附验收单（每条 ✓/✗ 和证据、截图），检查员也拿它对照工具记录。
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 
 from .tools import Tool, ToolRegistry
@@ -33,6 +41,25 @@ MAX_CHARS = 200
 
 TOOL_NAME = "update_plan"
 NOTE_TOOL = "task_note"
+CHECK_TOOL = "record_check"
+
+# 验收条件的结果
+CHECK_PENDING, CHECK_PASS, CHECK_FAIL, CHECK_CANT = "pending", "pass", "fail", "cant"
+CHECK_TEXT = {CHECK_PENDING: "还没验", CHECK_PASS: "过了", CHECK_FAIL: "没过", CHECK_CANT: "验不了"}
+_CHECK_ALIASES = {"passed": CHECK_PASS, "ok": CHECK_PASS, "yes": CHECK_PASS, "过了": CHECK_PASS, "通过": CHECK_PASS,
+                  "failed": CHECK_FAIL, "no": CHECK_FAIL, "没过": CHECK_FAIL, "不通过": CHECK_FAIL,
+                  "cannot": CHECK_CANT, "can't": CHECK_CANT, "unknown": CHECK_CANT, "skip": CHECK_CANT,
+                  "验不了": CHECK_CANT, "无法验证": CHECK_CANT}
+MAX_CHECKS = 10
+VERIFY_ASKS = 3            # 交差前最多让她验几次（第一次 + 改完再验两次）
+CHANGES_FOR_CHECKS = 2     # 没写验收条件、却已经动手改了这么多次：交差前让她补上再验
+# 跑命令多半是在验（跑测试、看输出），算“看”不算“改”；真用命令改了东西，检查员看记录照样看得到
+LOOK_COMMANDS = {"run_command", "start_command", "check_command"}
+# 浏览器里看页面的（服务没声明只读时也算看）
+LOOK_SUFFIXES = ("browser_snapshot", "browser_take_screenshot", "browser_find", "browser_console_messages",
+                 "browser_network_requests", "browser_tabs")
+EVIDENCE_MIN = 6
+_IMAGE = re.compile(r"^mcp-\d{8}-\d{6}-[0-9a-f]{6}\.(?:png|jpg|webp|gif)$")
 
 # 第几次用完全一样的参数调用同一个工具时提醒；连续几次失败时提醒；还剩几轮时提醒
 REPEAT_AT = 3
@@ -46,6 +73,21 @@ HINT_FAILS = ("【提醒】已经连续 {n} 次工具调用失败。先想清楚
               "用 update_plan 换条路；实在做不到就如实告诉用户做到了哪一步、卡在哪里。")
 HINT_BUDGET = ("【提醒】这个任务最多还能再走 {n} 轮。先把最关键的部分做完；做不完就在回答里说清楚"
                "做到了哪一步、还差什么（用户可以点“继续”接着做）。")
+VERIFY_PROMPT = """【交差前先验收】{intro}
+{checks}
+
+- 一条一条真去验：用工具看现在的样子（读文件、打开页面看 / 截图、跑测试或命令看输出），不要凭记忆、不要凭“应该没问题”。
+- 每验完一条用 record_check 记下：过了 / 没过 / 验不了，evidence 写你看到的原文（页面上的字、命令输出、文件里的那一行）；
+  有截图的（[图片 mcp-…png]）把文件名填进 image，他在验收单里看得到。
+- 没过的：接着改，改完再验这一条。改了东西以后，之前过了的也要再看一眼（改了可能把别的弄坏）。
+- 确实验不了的（要他本人登录、要等审核、没有权限）记“验不了”，evidence 写为什么。
+- 全部记完再给最终回答。回答里说做成了什么、哪条没做成为什么；不用把验收单抄一遍（他在下面看得到）。"""
+VERIFY_INTRO_FIRST = "你定的验收条件："
+VERIFY_INTRO_AGAIN = "还有这些没验完 / 没过 / 改过之后要重新验（这是第 {n} 次提醒，最多 {most} 次，之后按现在的样子交差）："
+NEED_CHECKS_PROMPT = """【交差前先验收】这件事你动手改了东西，但还没写验收条件。先用 update_plan 的 checks 写 1～5 条：
+做完以后看到什么才算做好（具体、看得见：页面上出现了什么、文件里有什么、命令输出什么），以及用什么去看；
+然后一条一条真去验（用工具看现在的样子），每条用 record_check 记下结果和看到的原文，再给最终回答。"""
+
 UNFINISHED_PROMPT = """【计划里还有没做完的步骤】
 {steps}
 
@@ -54,6 +96,32 @@ UNFINISHED_PROMPT = """【计划里还有没做完的步骤】
 
 def _clean(text) -> str:
     return " ".join(str(text or "").split())[:MAX_CHARS]
+
+
+def normalize_check(value) -> str | None:
+    s = str(value or "").strip().lower()
+    if s in CHECK_TEXT and s != CHECK_PENDING:
+        return s
+    return _CHECK_ALIASES.get(s) or _CHECK_ALIASES.get(str(value or "").strip())
+
+
+def _parse_checks(items) -> list[dict] | str:
+    """[{"what", "how"}] 或文字列表 → [{"text", "how"}]；出错返回错误说明。"""
+    if isinstance(items, str):
+        items = [x for x in items.splitlines()]
+    if not isinstance(items, list):
+        return "错误：checks 要是列表，每项是 {\"what\": 看到什么算做好, \"how\": 用什么去看}"
+    out = []
+    for i, c in enumerate(items[:MAX_CHECKS], 1):
+        if isinstance(c, str):
+            c = {"what": c}
+        if not isinstance(c, dict):
+            return f"错误：第 {i} 条验收条件要写成 {{\"what\": …, \"how\": …}}"
+        text = _clean(c.get("what") or c.get("text") or c.get("check"))
+        if not text:
+            continue
+        out.append({"text": text, "how": _clean(c.get("how"))})
+    return out
 
 
 def normalize_status(value) -> str | None:
@@ -69,17 +137,40 @@ class Plan:
     steps: list[dict] = field(default_factory=list)      # [{"text", "status"}]
     version: int = 0
     reason: str = ""                                     # 最近一次改计划的依据
+    # 验收条件：[{"text", "how", "status", "evidence", "image", "stale"}]（stale：过了以后又改了东西，要重新验）
+    checks: list[dict] = field(default_factory=list)
+    # 程序数的（不存）：第几个真正的工具调用、上一次“改”和“看”是第几个、一共改了几次
+    seq: int = 0
+    last_change: int = 0
+    last_look: int = 0
+    changes: int = 0
 
     # ----- 状态
     def empty(self) -> bool:
-        return not self.requirements and not self.steps
+        return not self.requirements and not self.steps and not self.checks
 
     def open_steps(self) -> list[dict]:
         return [s for s in self.steps if s["status"] in (PENDING, IN_PROGRESS)]
 
+    def open_checks(self) -> list[dict]:
+        """还要她去验的：没验的、没过的、过了以后又改过东西的。验不了的不再问（她说了为什么）。"""
+        return [c for c in self.checks if c["status"] in (CHECK_PENDING, CHECK_FAIL)
+                or (c["status"] == CHECK_PASS and c.get("stale"))]
+
+    def check_summary(self) -> dict:
+        n = {k: 0 for k in CHECK_TEXT}
+        for c in self.checks:
+            n[c["status"]] += 1
+        stale = sum(1 for c in self.checks if c["status"] == CHECK_PASS and c.get("stale"))
+        return {"total": len(self.checks), "passed": n[CHECK_PASS] - stale, "failed": n[CHECK_FAIL],
+                "cant": n[CHECK_CANT], "unverified": n[CHECK_PENDING] + stale}
+
     def to_dict(self) -> dict:
-        return {"requirements": list(self.requirements), "steps": [dict(s) for s in self.steps],
-                "version": self.version, "reason": self.reason}
+        d = {"requirements": list(self.requirements), "steps": [dict(s) for s in self.steps],
+             "version": self.version, "reason": self.reason}
+        if self.checks:
+            d["checks"] = [dict(c) for c in self.checks]
+        return d
 
     @classmethod
     def from_dict(cls, data) -> "Plan":
@@ -89,12 +180,83 @@ class Plan:
         for s in data.get("steps") or []:
             if isinstance(s, dict) and _clean(s.get("text")):
                 steps.append({"text": _clean(s.get("text")), "status": normalize_status(s.get("status")) or PENDING})
+        checks = []
+        for c in data.get("checks") or []:
+            if isinstance(c, dict) and _clean(c.get("text")):
+                checks.append({"text": _clean(c["text"]), "how": _clean(c.get("how")),
+                               "status": c.get("status") if c.get("status") in CHECK_TEXT else CHECK_PENDING,
+                               "evidence": str(c.get("evidence") or "")[:400], "image": str(c.get("image") or ""),
+                               "stale": bool(c.get("stale"))})
         return cls(requirements=[_clean(r) for r in data.get("requirements") or [] if _clean(r)],
-                   steps=steps, version=int(data.get("version") or 0), reason=_clean(data.get("reason")))
+                   steps=steps, version=int(data.get("version") or 0), reason=_clean(data.get("reason")),
+                   checks=checks)
+
+    # ----- 程序数着她做了什么（agent._exec_tool 每个真正的工具调用之后）
+    def saw(self, name: str, read_only: bool, ok: bool = True, shows_after: bool = False) -> None:
+        """看 = 只读的工具、跑命令、看页面；改 = 别的（写文件、点页面）。出错的不算（没看到、多半也没改成）。
+        shows_after：结果里附着改完以后的样子（浏览器每个动作后附的页面要点），这一下也算看过了。
+        改了以后，之前过了的验收条件要重新验。"""
+        if not ok:
+            return
+        self.seq += 1
+        if read_only or name in LOOK_COMMANDS or name.endswith(LOOK_SUFFIXES):
+            self.last_look = self.seq
+            return
+        self.last_change = self.seq
+        self.changes += 1
+        if shows_after:
+            self.last_look = self.seq
+        for c in self.checks:
+            if c["status"] == CHECK_PASS:
+                c["stale"] = True
+
+    def record(self, index, result, evidence: str = "", image: str = "", media_dir=None) -> str:
+        """record_check：记一条验收的结果。返回给她看的话；“错误：”开头表示没记上。"""
+        if not self.checks:
+            return "错误：还没有验收条件。先用 update_plan 的 checks 写下做完以后看到什么算做好，再去验"
+        try:
+            i = int(index)
+        except (TypeError, ValueError):
+            return f"错误：index 写第几条验收条件（1～{len(self.checks)}）"
+        if not 1 <= i <= len(self.checks):
+            return f"错误：只有 {len(self.checks)} 条验收条件，没有第 {i} 条"
+        status = normalize_check(result)
+        if status is None:
+            return f"错误：result “{result}” 不认识，只能是 pass（过了）/ fail（没过）/ cant（验不了）"
+        evidence = " ".join(str(evidence or "").split())[:400]
+        if len(evidence) < EVIDENCE_MIN:
+            return ("错误：evidence 写你看到的原文（页面上的字、命令输出、文件里的那一行），验不了的写为什么。"
+                    "没看就别记")
+        c = self.checks[i - 1]
+        if status == CHECK_PASS and (self.last_look < self.last_change or c.get("since", 0) >= self.last_look):
+            what = "上一次改动以后" if self.last_look < self.last_change else "写下这条验收条件以后"
+            return (f"错误：{what}还没用工具看过现在的样子，不能记“过了”。先真去看一眼（读文件、看页面 / 截图、"
+                    "跑测试或命令），看到了再记")
+        image = str(image or "").strip()
+        note = ""
+        if image:
+            if not _IMAGE.match(image) or (media_dir is not None and not (media_dir / image).is_file()):
+                note, image = f"（截图 {image} 找不到，没附上：填工具结果里 [图片 mcp-…] 的那个文件名）", ""
+        c.update(status=status, evidence=evidence, image=image, stale=False, at=self.seq)
+        left = len(self.open_checks())
+        return (f"记下了：第 {i} 条{CHECK_TEXT[status]}。{note}"
+                + (f"还有 {left} 条要验。" if left else "验收条件都记完了。"))
 
     # ----- 更新（工具）
-    def update(self, requirements=None, steps=None, reason: str = "") -> str:
+    def update(self, requirements=None, steps=None, reason: str = "", checks=None) -> str:
         """返回给模型看的结果；以“错误：”开头表示没更新。没给的部分保持原样。"""
+        new_checks = self.checks
+        if checks is not None:
+            parsed = _parse_checks(checks)
+            if isinstance(parsed, str):
+                return parsed
+            old = {c["text"]: c for c in self.checks}
+            new_checks = []
+            for c in parsed:      # 原样留着的条件：结果也留着；新写的从“还没验”开始，要写下以后再看过才能记过了
+                prev = old.get(c["text"])
+                new_checks.append({**prev, "how": c["how"] or prev.get("how", "")} if prev else
+                                  {**c, "status": CHECK_PENDING, "evidence": "", "image": "", "stale": False,
+                                   "since": self.seq})
         new_req = self.requirements
         if requirements is not None:
             if isinstance(requirements, str):
@@ -118,9 +280,9 @@ class Plan:
                             "只能是 pending / in_progress / done / dropped")
                 out.append({"text": _clean(s["text"]), "status": status})
             new_steps = out
-        if not new_req and not new_steps:
+        if not new_req and not new_steps and not new_checks:
             return "错误：计划是空的。至少写出 requirements（用户的要求）或 steps（打算怎么做）"
-        self.requirements, self.steps = new_req, new_steps
+        self.requirements, self.steps, self.checks = new_req, new_steps, new_checks
         self.version += 1
         self.reason = _clean(reason)
         return f"计划已更新（第 {self.version} 版）。\n" + self.render()
@@ -133,11 +295,20 @@ class Plan:
         if self.steps:
             lines.append("步骤：")
             lines += [f"[{STATUS_TEXT[s['status']]}] {s['text']}" for s in self.steps]
+        if self.checks:
+            lines.append("验收条件：")
+            lines += [check_line(i, c) for i, c in enumerate(self.checks, 1)]
         return "\n".join(lines)
 
 
-def register_plan_tool(registry: ToolRegistry, get_plan) -> None:
-    """get_plan() 返回当前任务的 Plan（每个任务一份）。"""
+def check_line(i: int, c: dict) -> str:
+    state = "过了，但之后又改过，要重新验" if c["status"] == CHECK_PASS and c.get("stale") else CHECK_TEXT[c["status"]]
+    how = f"（怎么看：{c['how']}）" if c.get("how") else ""
+    return f"{i}. [{state}] {c['text']}{how}"
+
+
+def register_plan_tool(registry: ToolRegistry, get_plan, media_dir=lambda: None) -> None:
+    """get_plan() 返回当前任务的 Plan（每个任务一份）；media_dir() 是截图存的地方（验收单里附截图用）。"""
     registry.register(Tool(
         name=TOOL_NAME,
         description=(
@@ -168,12 +339,45 @@ def register_plan_tool(registry: ToolRegistry, get_plan) -> None:
                     "description": "完整的步骤列表和每步的状态：pending=待做，in_progress=正在做，done=完成，dropped=放弃（要在 reason 里写原因）",
                 },
                 "reason": {"type": "string", "description": "为什么这样定/这样改：看到了什么证据"},
+                "checks": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "what": {"type": "string", "description": "做完以后看到什么算做好（具体、看得见）"},
+                            "how": {"type": "string", "description": "用什么去看（读哪个文件 / 打开哪个页面截图 / 跑什么命令）"},
+                        },
+                        "required": ["what"],
+                    },
+                    "description": "验收条件（1～5 条，动手改东西的任务第一次就写）：做完以后看到什么才算做好、用什么去看。"
+                                   "例：“下载页上出现 3 个商品、价格和表格一致｜打开页面截图”“运行 python main.py 没有报错、"
+                                   "输出 OK｜run_command”。交差前要一条一条真去验，用 record_check 记结果",
+                },
             },
             "required": ["steps"],
         },
-        fn=lambda requirements=None, steps=None, reason="": get_plan().update(requirements, steps, reason),
+        fn=lambda requirements=None, steps=None, reason="", checks=None: get_plan().update(
+            requirements, steps, reason, checks),
         read_only=True,       # 只改内存里的计划：中断后重做没有副作用
         bookkeeping=True,     # 不改用户的文件，不需要检查员复核
+    ))
+    registry.register(Tool(
+        name=CHECK_TOOL,
+        description=(
+            "记一条验收的结果（验收条件写在 update_plan 的 checks 里）。先用工具真去看现在的样子"
+            "（读文件、看页面 / 截图、跑测试或命令），再记：pass 过了 / fail 没过 / cant 验不了。"
+            "evidence 写你看到的原文；改完东西以后没再看过，程序不让记“过了”。"
+        ),
+        parameters={"type": "object", "properties": {
+            "index": {"type": "integer", "description": "第几条验收条件（从 1 开始）"},
+            "result": {"type": "string", "enum": [CHECK_PASS, CHECK_FAIL, CHECK_CANT]},
+            "evidence": {"type": "string", "description": "看到的原文（页面上的字、命令输出、文件里的那一行）；验不了的写为什么"},
+            "image": {"type": "string", "description": "可选：能证明的截图，填工具结果里 [图片 mcp-…png] 的文件名"},
+        }, "required": ["index", "result", "evidence"]},
+        fn=lambda index=0, result="", evidence="", image="": get_plan().record(
+            index, result, evidence, image, media_dir()),
+        read_only=True,
+        bookkeeping=True,
     ))
     # 任务笔记（2026-12-03，分段做，context.py）：长任务较早的步骤会收成每步一行的摘要、原始结果不再发给模型，
     # 以后要用的东西她先记下来——收的时候笔记原文保留。笔记就在任务记录里（这次调用的参数），不另外存。
@@ -209,6 +413,7 @@ class LoopWatch:
     budget_warned: bool = False
     unfinished_asked: bool = False
     promise_asked: bool = False     # 答应了以后的事却没安排好（later.py）：这一轮已经提醒过了
+    verify_asks: int = 0            # 交差前让她验了几次（最多 VERIFY_ASKS）
 
     def after_tool(self, name: str, args: dict, result: str) -> str:
         """返回要附在工具结果后面的提醒（没有就是空字符串）。"""
@@ -238,6 +443,17 @@ class LoopWatch:
             return ""
         self.budget_warned = True
         return HINT_BUDGET.format(n=BUDGET_LEFT)
+
+
+def verify_prompt(plan: Plan, asked: int) -> str:
+    """asked：这是第几次让她验（从 1 开始）。"""
+    if not plan.checks:
+        return NEED_CHECKS_PROMPT
+    first = asked <= 1 and all(c["status"] == CHECK_PENDING for c in plan.checks)
+    todo = plan.checks if first else plan.open_checks()
+    lines = [check_line(plan.checks.index(c) + 1, c) for c in todo]
+    intro = VERIFY_INTRO_FIRST if first else VERIFY_INTRO_AGAIN.format(n=asked, most=VERIFY_ASKS)
+    return VERIFY_PROMPT.format(intro=intro, checks="\n".join(lines))
 
 
 def unfinished_prompt(plan: Plan) -> str:

@@ -2564,3 +2564,23 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
 - 自己进化留底：练习、复盘结果记 `evolve.studied` / `evolve.reviewed` 到云端（`diagnostics.event`）。
 - 安装包带的测试里去掉了他电脑上的路径和邮箱。
 - 怎么算成：`docs/cloud_checks.sql` 第 12 条（a 自己修、b 语音条、c 进化留底，附基线）。
+
+## 2026-12-03 · 三·第二步：先定验收条件、做完真去验、交差附验收单
+
+- 他说：“我看 agent 例如 antigravity 都能自动测试……一整套的流程，可以反复验证……远黛没有给我这样的感觉。”他选了“1+2+3 一起做”。
+- 云端 7 天基线：用了工具并检查过的 134 件，最后一次检查 fail 14%、unsure 15%；66 次 fail 里 41 次是“回答里有记录支撑不了的说法”。
+- `planning.py`：
+  - `update_plan` 加 `checks`（what 看到什么算做好、how 用什么去看）。
+  - 新工具 `record_check`（index、result pass/fail/cant、evidence 看到的原文、image 截图文件名）。
+  - `Plan.saw()`：agent 每个真正的工具调用后数着“看 / 改”。只读工具、跑命令、看页面的浏览器工具算看，其余算改，出错的不算；
+    浏览器动作的结果里附着动作后的页面要点（`### 页面要点` / `- Page URL:`），这一下既算改也算看（不用另截图）。
+    上一次改动以后没看过就记不了“过了”；改了以后过了的变成要重验（stale）。
+  - `verify_prompt()`：列出要验的条件；没写条件的用 `NEED_CHECKS_PROMPT` 让她补。最多 `VERIFY_ASKS = 3` 次。
+- `agent.py`：
+  - 候选回答在“答应以后的事”“计划没做完”两道之后、检查员之前，`_needs_verifying()` 时发验收提示。
+  - 事件 `checks.asked` / `check.recorded`，`task.completed` 带 `checks` 汇总。
+  - `RunResult.checks` 和对话记录里的 `checks` 是验收单；`StepRecord("checking"/"checks")` 发给网页。
+  - `acceptance = False` 关掉验收（修程序的她：`server._repair_agent`，跑全部测试就是她的验收）。
+- `verify.py`：检查员对照她 `record_check` 记的结果和前面的工具结果，记了“过了”却对不上的写进 problems。
+- 网页：计划卡片里列出验收条件（✓/✗/○），回答下面是验收单 `checksCard`（有没过的直接摊开，带截图），重新打开聊天也看得到。
+- 怎么算成：`docs/cloud_checks.sql` 第 13 条。
