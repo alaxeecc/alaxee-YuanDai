@@ -62,3 +62,21 @@ select e.ts, e.data->>'version' v, e.data->>'status' status, e.data->'model'->>'
 from pi.task_events e join pi.tasks t using (owner, task_id)
 where t.meta->>'source' = 'program' and e.type = 'machine.brain'
 order by e.ts desc limit 10;
+
+-- 9. 远黛本身第三项“听懂再做、做完直说”（docs/PLAN_YUANDAI_SELF.md）怎么算成：
+--    新版装上以后，他不再问“为什么明天…”、不再说“别往本地写 / 我不看本地”；
+--    她用 promise_later 往后推的，每件都带着说得通的 why_later（tool.called 里的 arguments；工具不收的看 tool.finished 的 ok）
+--    基线（改之前）：12-01 13:20、12-01 14:45 两次“为什么是明天…”，12-03 11:16 一次“不要老往本地写”
+select to_char(started_at, 'MM-DD HH24:MI') t, left(goal, 120) what_he_said
+from pi.tasks
+where task_id like 't2%' and started_at > now() - interval '7 days'
+  and goal not like '（这条不是他发的%'
+  and goal ~ '(为什么(又|要|是)?(明天|晚点|回头|过两天)|拖一拖|别往本地|不要.{0,6}本地.{0,6}写|本地的东西.{0,10}看的比较少|找.{0,4}路径)'
+order by started_at desc;
+
+select to_char(e.ts, 'MM-DD HH24:MI') t, e.data->'arguments'->>'what' what, e.data->'arguments'->>'why_later' why_later,
+       coalesce(e.data->'arguments'->>'at', e.data->'arguments'->>'in_minutes', e.data->'arguments'->>'after_job') due
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where e.type = 'tool.called' and e.data->>'name' = 'promise_later' and e.ts > now() - interval '7 days'
+  and coalesce(t.meta->>'source', '') not like 'venture:%'
+order by e.ts desc limit 30;

@@ -18,6 +18,13 @@
 2. 兑现不了的话不说：每轮最终回答交出去之前，程序看一眼有没有“答应以后再做 / 再找他”的说法（promised_ahead）；
    有、而这一轮又没用 promise_later / set_reminder / start_venture 安排好，就提醒她一次（GUARD_PROMPT）：
    要么现在安排好（说的时间要和定的一致），要么现在就做完，要么改成实话（“你回头问我一声”）。
+4. 不拿“明天”当借口（2026-12-03，远黛本身的开发方案第三项“听懂再做、做完直说”）：云端 12-01 下午三句
+   “我明天把这块也翻一遍”“明天上午我把能开工的挑出来”“明天我就照这个标准去筛”——查一查、筛一筛，当时就能做；
+   他问“为什么是明天去做？”，她自己承认没有非等到明天的理由。前两句没说“给你 / 告诉你”，上面那道检查认不出；
+   另外两句用 promise_later 定了，检查也就不管了。现在：
+   - “明天我去筛”这种（以后的时间 + 我 + 要做的活）也算答应以后的事（_LATER_WORK）；
+   - promise_later 要写 why_later：为什么现在不能做（等到某个时间才有的结果、等他、等平台审核、等后台命令，
+     或者这一轮确实做不完）。说不出来就是现在能做——工具不收，让她现在做。定时去做的、等后台命令的不用写。
 """
 from __future__ import annotations
 
@@ -61,13 +68,23 @@ _AHEAD = re.compile(
     rf"两三天|三五天|几天内|改天|下午|晚上|周末){_CLAUSE}{{0,12}}{_TELL}"
     rf"|等我{_CLAUSE}{{1,20}}(再|就){_CLAUSE}{{0,4}}({_TELL}|来)"
     rf"|你先忙你的|我(这边)?会(主动|第一时间)?(回来)?(告诉你|通知你|找你)")
+# 以后的时间 + 我 + 要做的活（“我明天把这块也翻一遍”“明天上午我把能开工的挑出来”）：没说“给你”，也是往后推
+_LATER_WHEN = r"(明天|明早|明晚|今晚|今天晚上|晚点|晚些|晚一点|稍后|回头|改天|后天|明后天|过两天|这两天|待会儿?|等会儿?)"
+_ME = r"(?<![诉跟给和让叫帮问])我"
+_WORK = (r"(查|找|搜|筛|挑|翻|弄|做|写|整理|理清|理一理|补|改|试|跑|研究|调研|列|算|汇总|核对|对一遍|过一遍|梳理|"
+         r"准备|看一遍|看一下)")
+_LATER_WORK = re.compile(
+    rf"{_LATER_WHEN}[^。！？!?\n你我]{{0,6}}{_ME}{_CLAUSE}{{0,12}}{_WORK}"   # “你回头问我一声，我接着弄”是让他来问：不算
+    rf"|{_ME}{_CLAUSE}{{0,3}}{_LATER_WHEN}{_CLAUSE}{{0,12}}{_WORK}")
 
 GUARD_PROMPT = """【你这句回答里答应了以后的事】你说了：{phrases}
 可这一轮说完你就停下了：不会在后台接着做，也不会自己回来找他——除非现在就安排好。
 - 先看能不能现在就做完：查一查、搜一搜、写一段、算一下、改个文件，这一轮用工具几分钟能做完的，就现在做完再回答。
   别为了显得像人就往后推——他说“好”就是在等你现在做，推到一小时后他只会一直等、一直问。
+  他问过“为什么是明天去做？”：没有非等到明天的理由，就别推到明天。
 - 真得以后做的（要等到某个时间、等后台命令跑完、等他那边的东西，或者一次做不完的大活）：用 promise_later 写清楚要做什么、
-  什么时候做（具体时间；要等后台命令跑完就写 after_job）。到时候程序会让你真的接着做，做完主动发给他。
+  什么时候做（具体时间；要等后台命令跑完就写 after_job）、为什么现在不能做（why_later）。
+  一次做不完的大活不用等到明天：in_minutes 写几分钟，他一歇下来你就接着做。到时候程序会让你真的接着做，做完主动发给他。
   回答里说的时间要和你定的一致；要分几次交的就定几件。
 - 只是到点提一句、不用做事的：用 set_reminder。
 - 做不到的：改成实话（比如“你回头问我一声，我接着弄”），别说“有眉目了告诉你”这种兑现不了的话。
@@ -80,7 +97,7 @@ def promised_ahead(text: str, limit: int = 3) -> list[str]:
     out: list[str] = []
     for part in re.split(r"(?<=[。！？!?\n])", str(text or "")):
         part = part.strip()
-        if part and _AHEAD.search(part):
+        if part and (_AHEAD.search(part) or _LATER_WORK.search(part)):
             out.append(part if len(part) <= 80 else part[:80] + "…")
             if len(out) >= limit:
                 break
@@ -156,9 +173,11 @@ class Later:
         return sorted((x for x in self._load() if x.get("status") in (PENDING, RUNNING)), key=lambda x: x["due"])
 
     # ---------- 工具 ----------
-    def add(self, what: str, at: str = "", in_minutes=None, after_job: str = "", said: str = "", repeat: str = "") -> str:
+    def add(self, what: str, at: str = "", in_minutes=None, after_job: str = "", said: str = "", repeat: str = "",
+            why: str = "", need_why: bool = False) -> str:
         from .reminders import parse_when, when_text
         what = " ".join(str(what or "").split())
+        why = " ".join(str(why or "").split())[:200]
         repeat = str(repeat or "").strip().lower()
         repeat = {"每天": "daily", "工作日": "workdays", "每个工作日": "workdays", "每周": "weekly", "none": ""}.get(repeat, repeat)
         if repeat not in REPEATS:
@@ -170,6 +189,9 @@ class Later:
         if len(what) > 400:
             return "错误：what 写短一点（400 字以内）"
         after_job = str(after_job or "").strip()
+        if need_why and not (repeat or after_job) and len(why) < 4:
+            return ("错误：要写 why_later——为什么这件事现在不能做：要等到某个时间才有的结果（审核、开盘、他起床）、等他做什么、"
+                    "等平台或别人回复、等后台命令，或者这一轮确实做不完（写清有多大）。说不出来，就是现在能做：别定了，现在就用工具做完再回答。")
         now = self.clock()
         if not at and in_minutes in (None, "", 0, "0"):
             if not after_job:
@@ -202,7 +224,7 @@ class Later:
                 n += 1
             # 时间往前取整：“现在就做”的别因为四舍五入晚一点
             item = {"id": f"l{n}", "what": what, "due": int(due * 10) / 10, "after_job": after_job, "said": str(said or "")[:300],
-                    "status": PENDING, "created_at": round(now, 1), "tries": 0, "notes": []}
+                    "why": why, "status": PENDING, "created_at": round(now, 1), "tries": 0, "notes": []}
             if repeat:
                 item.update(repeat=repeat, slot=item["due"], runs=0)
             items.append(item)
@@ -338,6 +360,8 @@ class Later:
                  f"你在 {made} 答应过他，到这会儿接着做：{item['what']}"]
         if item.get("said"):
             lines.append(f"（你当时的原话：{item['said']}）")
+        if item.get("why"):
+            lines.append(f"（当时没马上做，是因为：{item['why']}——现在看看等的东西到了没有）")
         if job_note:
             lines.append(job_note)
         if item.get("notes"):
@@ -376,12 +400,13 @@ def register_later_tools(registry, later: Later) -> None:
     registry.register(Tool(
         name=TOOL_NAME,
         description=(
-            "能这一轮做完的（查一查、写一段、算一下）就现在做，别用它往后推。"
+            "能这一轮做完的（查一查、筛一筛、写一段、算一下）就现在做，别用它往后推；没有非等到明天的理由就别推到明天。"
             "真得以后做的——等到某个时间、等后台命令跑完、一次做不完的大活——答应他以后接着做、做完告诉他的"
             "（“明早给你补齐”“装好了我接着试”）用它安排好："
             "到时候他没在跟你说话时，你会真的带着这次的聊天接着做，做完主动发给他。"
             "一轮回答说完你就停下了，不会自己在后台接着做——没安排好就别这么答应。"
             "时间用 at 写具体的本地时间（按“此刻”换算），或 in_minutes；要等后台命令（start_command）跑完再接着做就写 after_job。"
+            "why_later 写为什么现在不能做（等什么）；一次做不完的大活用 in_minutes 写几分钟，他一歇下来你就接着做，不用等到明天。"
             "分几次交的（今晚先给初步的、明后天补齐）就定几件。只是到点提一句、不用做事的用 set_reminder。"
             "每天 / 每个工作日 / 每周都要到点去做的事（每天早上去平台看有没有新单、每天签到、每周汇总收入）写 repeat 和 at"
             "（第一次的时间，以后同一个钟点）：到点你会自己去做，有新情况才告诉他。"
@@ -392,11 +417,13 @@ def register_later_tools(registry, later: Later) -> None:
             "in_minutes": {"type": "number", "description": "多少分钟后"},
             "after_job": {"type": "string", "description": "等这个后台命令（编号，例如 job1-20054）跑完再做"},
             "said": {"type": "string", "description": "你回答里答应他的那句话"},
+            "why_later": {"type": "string", "description": "为什么现在不能做：等到某个时间才有的结果、等他、等平台审核或别人回复、"
+                                                            "这一轮做不完（多大）。定时去做的、写了 after_job 的不用写"},
             "repeat": {"type": "string", "enum": ["", "daily", "workdays", "weekly"],
                        "description": "定时去做：daily 每天、workdays 每个工作日、weekly 每周；只做一次就不写"},
         }, "required": ["what"]},
-        fn=lambda what="", at="", in_minutes=None, after_job="", said="", repeat="":
-            later.add(what, at, in_minutes, after_job, said, repeat),
+        fn=lambda what="", at="", in_minutes=None, after_job="", said="", repeat="", why_later="":
+            later.add(what, at, in_minutes, after_job, said, repeat, why=why_later, need_why=True),
         bookkeeping=True))
     registry.register(Tool(
         name="cancel_later",

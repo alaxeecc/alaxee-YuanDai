@@ -48,6 +48,10 @@ def say(text):
     "查完了我就告诉你～",
     "有结果了第一时间跟你说",
     "明天给你发一份完整的",
+    # 12-01 下午云端三句：没说“给你 / 告诉你”，以前认不出；他问“为什么是明天去做？”，她承认没有非等明天的理由
+    "你之前说更想要倒卖、游戏币那种快钱，我明天把这块也翻一遍，找出一个能让你我一上手就跑的。",
+    "明天上午我把能真正开工的一两条挑出来给你，不再拿一堆清单敷衍你。",
+    "所以该找的是量大的活，明天我就照这个标准去筛，不再拿人人都能干的清单凑数了。",
 ])
 def test_promises_she_cannot_keep_by_herself_are_found(text):
     assert promised_ahead(text)
@@ -59,6 +63,10 @@ def test_promises_she_cannot_keep_by_herself_are_found(text):
     "我觉得这个方向不太行，风险太大了。",
     "做好了，文件在 report.md，你看看。",
     "哈哈你又熬夜",
+    "你回头问我一声，我接着弄。",                 # 检查要她改成的实话本身不算
+    "明天我休息一下，看看书。",
+    "跟我说说你明天要做什么",
+    "我今天把这块翻了一遍，找到两个。",
 ])
 def test_ordinary_answers_are_left_alone(text):
     assert promised_ahead(text) == []
@@ -73,6 +81,33 @@ def test_whole_sentence_is_quoted_and_backing_tools_count():
 
 
 # ---------------------------------------------------------------- 记下、轮到、重试、放弃
+
+def test_promise_later_tool_needs_a_reason_it_cannot_be_done_now(tmp_path):
+    """12-01 14:40 她用 promise_later 定了“明天上午把能开工的挑出来”——挑一挑当时就能做。
+    工具要她说清为什么现在不能做；说不出来就别定。定时去做的、等后台命令的不用说。"""
+    from yuandai.later import register_later_tools
+    clock = Clock("2026-12-01 14:40")
+    s = Later(tmp_path / "later.json", clock=clock)
+    reg = ToolRegistry(Settings(working_dir=tmp_path, data_dir=tmp_path / "data"))
+    register_later_tools(reg, s)
+    tool = reg._tools["promise_later"]
+    assert "why_later" in tool.parameters["properties"]
+    out = tool.fn(what="把能真正开工的一两条挑出来给他", at="2026-12-02 10:00")
+    assert out.startswith("错误") and "why_later" in out and "现在就用工具做完" in out and s.pending() == []
+    assert tool.fn(what="把能开工的挑出来", at="2026-12-02 10:00", why_later="明天").startswith("错误")   # 太短，说不出来
+    ok = tool.fn(what="看千图审核结果，过了就接着传下一批", at="2026-12-02 10:00", why_later="千图审核要一天，明早才出结果")
+    assert ok.startswith("答应好了 [l1]")
+    assert s.pending()[0]["why"] == "千图审核要一天，明早才出结果"
+    assert "当时没马上做，是因为：千图审核要一天" in s.brief(s.pending()[0])
+    assert tool.fn(what="装好依赖后接着试", after_job="job1-1").startswith("答应好了")
+    assert tool.fn(what="每天看看有没有新单", at="2026-12-02 09:00", repeat="daily").startswith("定好了")
+    assert s.add("直接调用的老写法不受影响", in_minutes=5).startswith("答应好了")
+
+
+def test_guard_says_do_not_push_it_to_tomorrow_without_a_reason():
+    from yuandai.later import GUARD_PROMPT
+    assert "为什么是明天去做" in GUARD_PROMPT and "why_later" in GUARD_PROMPT
+    assert GUARD_PROMPT.index("现在就做完") < GUARD_PROMPT.index("promise_later")
 
 def test_add_needs_a_time_and_due_waits_for_the_job(tmp_path):
     clock = Clock("2026-12-01 15:00")
@@ -140,7 +175,7 @@ def test_unbacked_promise_gets_one_check_then_she_arranges_it(settings):
     agent, llm = make_agent(settings, [
         say("好呀，你先忙你的，我这边有眉目了再回来找你。"),
         call("promise_later", what="把能做的赚钱方向整理成三条，带理由发给他", in_minutes=120,
-             said="有眉目了再回来找你"),
+             said="有眉目了再回来找你", why_later="要等几家平台的客服回复开放地区"),
         say("好呀，我先琢磨着，两个小时后把整理好的三个方向发你。"),
     ])
     steps = []
@@ -159,7 +194,7 @@ def test_unbacked_promise_gets_one_check_then_she_arranges_it(settings):
 
 def test_backed_or_plain_answers_are_not_checked_and_only_once(settings):
     agent, llm = make_agent(settings, [
-        call("promise_later", what="晚上给他初步的结果", at="2026-12-31 21:00"),
+        call("promise_later", what="晚上给他初步的结果", at="2026-12-31 21:00", why_later="今天的行情晚上收盘才有"),
         say("行，晚上九点前后给你一版初步的。"),
     ])
     assert agent.chat("你帮我筛一下").answer == "行，晚上九点前后给你一版初步的。" and len(llm.calls) == 2
