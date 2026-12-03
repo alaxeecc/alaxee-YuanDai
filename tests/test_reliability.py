@@ -333,7 +333,8 @@ def test_repair_prompt_is_not_from_him_and_lists_what_she_already_scheduled(sett
     """12-01 云端：检查员判没做好，她改完的回答开头“你说得对，我跳过了…”（他没说过）；刚才那版里给他的二维码没了；
     那版用 promise_later 定的“14:50 回来看登录”还挂着，新回答却换了方向。修正提示要说清这些。"""
     llm = MockLLM([call("write_file", {"path": "qr.txt", "content": "二维码"}),
-                   call("promise_later", {"what": "回来看他扫码登录了没有", "in_minutes": 30}, "c2"),
+                   call("promise_later", {"what": "回来看他扫码登录了没有", "in_minutes": 30,
+                                                  "why_later": "要等他用手机扫码"}, "c2"),
                    call("set_reminder", {"what": "提醒他扫码", "in_minutes": 60}, "c3"),
                    call("cancel_reminder", {"id": "r1"}, "c4"),
                    answer("二维码给你，扫一下，两点五十我回来看登录成没成。"), FAIL,
