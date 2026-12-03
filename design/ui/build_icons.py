@@ -236,11 +236,13 @@ def add_rise(svg: str) -> str:
 
 
 # ---------------------------------------------------------------- 软件里用的无框版（12-03 他说：软件内的图标不要外框，像融在界面里，不像嵌进去的）
-# 同一幅画、同样的动画，只是去掉圆角方框、玻璃高光和描边，四周柔柔地淡进背景里（圆形羽化）。
+# 同一幅画（大图标，不是删减过的小图标）、同样的动画，只是去掉圆角方框、玻璃高光和描边，四边柔柔地淡进背景里。
+# 12-03 第一版用圆形羽化，四个角上的东西（云、鸟、城市剪影、极光）被淡掉了，看着像小图标；
+# 现在是羽化的圆角方形：整幅画都在，只是边缘没有硬边。
 # 应用图标、任务栏、托盘、网页标签还是带框的那一套（系统里要有一个“形状”）。
-BARE_MASK = ('<radialGradient id="bareG" cx=".5" cy=".5" r=".5"><stop offset=".68" stop-color="#fff"/>'
-             '<stop offset=".88" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>'
-             '<mask id="bare" maskUnits="userSpaceOnUse" x="0" y="0" width="140" height="140"><rect width="140" height="140" fill="url(#bareG)"/></mask>')
+BARE_MASK = ('<filter id="bareF" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter>'
+             '<mask id="bare" maskUnits="userSpaceOnUse" x="0" y="0" width="140" height="140">'
+             '<rect x="7" y="7" width="126" height="126" rx="30" fill="#fff" filter="url(#bareF)"/></mask>')
 
 
 def bare(svg: str) -> str:

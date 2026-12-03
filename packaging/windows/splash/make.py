@@ -1,8 +1,8 @@
 """远黛.exe 的启动画面：就是图标自己的动画，没有外框（12-03 他说启动动画用图标本身的动画、不要外框）。
 
 画的是“破晓开场”（icon-day-rise）：天从梅子夜色亮起、晨星从云海后升起闪一下，之后进入平时的呼吸。
-- 帧画成不带透明的方图（JPEG，小）；四周柔柔淡进桌面的那圈透明由 launcher.c 自己算（和无框图标的圆形羽化同一条曲线），
-  所以每一帧都不用存透明通道；
+- 帧画成不带透明的方图（JPEG，小）；四边柔柔淡进桌面的那圈透明是单独一张 mask.png
+  （就是无框图标的那个遮罩 build_icons.BARE_MASK 画出来的），launcher.c 用它给每一帧加透明，所以每一帧都不用存透明通道；
 - intro-*.jpg：开场（0 秒起，到进入呼吸后再多几帧）；loop-*.jpg：之后一直循环的一次呼吸。
   循环接缝处慢慢叠到下一圈（云、星点的周期和呼吸不一样长，直接接会跳一下）；
 - slow.png：等太久（第一次打开）时下面加的一行字。
@@ -52,6 +52,17 @@ def square_svg() -> str:
     return re.sub(r' mask="url\(#bare\)"', "", svg)
 
 
+def mask_svg() -> str:
+    """无框图标的遮罩单独画成一张：白色 = 不透明。"""
+    svg = ICON.read_text(encoding="utf-8")
+    start = svg.index('<mask id="bare"')
+    mask = svg[start:svg.index("</mask>", start) + len("</mask>")]
+    filt = svg[svg.index('<filter id="bareF"'):]
+    filt = filt[:filt.index("</filter>") + len("</filter>")]
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" width="140" height="140">'
+            f'<defs>{filt}{mask}</defs><rect width="140" height="140" fill="#fff" mask="url(#bare)"/></svg>')
+
+
 def main() -> None:
     node = shutil.which("node")
     if not node:
@@ -64,6 +75,11 @@ def main() -> None:
         (tmp / "f").mkdir()
         subprocess.run([node, str(HERE / "render.js"), "svg", str(tmp / "icon.svg"), str(tmp / "f"), str(SIZE), str(tmp / "t.json")], check=True)
         frames = [Image.open(tmp / "f" / f"{i:03d}.png").convert("RGB") for i in range(len(ts))]
+        (tmp / "mask.svg").write_text(mask_svg(), encoding="utf-8")
+        (tmp / "t0.json").write_text("[0]", encoding="utf-8")
+        (tmp / "m").mkdir()
+        subprocess.run([node, str(HERE / "render.js"), "svg", str(tmp / "mask.svg"), str(tmp / "m"), str(SIZE), str(tmp / "t0.json")], check=True)
+        Image.open(tmp / "m" / "000.png").convert("RGBA").getchannel("A").save(HERE / "mask.png", optimize=True)   # 灰度：白 = 不透明
         html = tmp / "slow.html"
         html.write_text(
             '<html><body style="margin:0;background:transparent;display:flex;align-items:center;justify-content:center;'
@@ -83,7 +99,7 @@ def main() -> None:
         Image.open(tmp / "slow.png").convert("RGBA").save(HERE / "slow.png", optimize=True)
     meta = {"fps": FPS, "intro": n_intro, "loop": n_loop, "loop_from": BLEND, "size": SIZE, "icon": ICON.name}
     (HERE / "frames.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-    print(f"写好：开场 {n_intro} 帧、循环 {n_loop} 帧（{FPS} 帧/秒）、slow.png")
+    print(f"写好：开场 {n_intro} 帧、循环 {n_loop} 帧（{FPS} 帧/秒）、mask.png、slow.png")
 
 
 if __name__ == "__main__":

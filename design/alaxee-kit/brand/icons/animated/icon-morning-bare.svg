@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" width="140" height="140">
 <defs>
-<radialGradient id="bareG" cx=".5" cy=".5" r=".5"><stop offset=".68" stop-color="#fff"/><stop offset=".88" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
-<mask id="bare" maskUnits="userSpaceOnUse" x="0" y="0" width="140" height="140"><rect width="140" height="140" fill="url(#bareG)"/></mask>
+<filter id="bareF" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter>
+<mask id="bare" maskUnits="userSpaceOnUse" x="0" y="0" width="140" height="140"><rect x="7" y="7" width="126" height="126" rx="30" fill="#fff" filter="url(#bareF)"/></mask>
 <path id="sp" d="M0 -1 C.05 -.18 .18 -.05 1 0 C.18 .05 .05 .18 0 1 C-.05 .18 -.18 .05 -1 0 C-.18 -.05 -.05 -.18 0 -1Z"/>
 <linearGradient id="skyMorn" x1=".1" y1="0" x2=".6" y2=".9"><stop offset="0" stop-color="#C25F96"/><stop offset=".3" stop-color="#E384AE"/><stop offset=".55" stop-color="#F6A6BA"/><stop offset=".78" stop-color="#FFBFA0"/><stop offset="1" stop-color="#FFF0CE"/></linearGradient>
 <linearGradient id="seaMorn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE2BE"/><stop offset=".25" stop-color="#F6A2BE"/><stop offset=".6" stop-color="#C97BA6"/><stop offset="1" stop-color="#8C4C7A"/></linearGradient>

@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" width="140" height="140">
 <defs>
-<radialGradient id="bareG" cx=".5" cy=".5" r=".5"><stop offset=".68" stop-color="#fff"/><stop offset=".88" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
-<mask id="bare" maskUnits="userSpaceOnUse" x="0" y="0" width="140" height="140"><rect width="140" height="140" fill="url(#bareG)"/></mask>
+<filter id="bareF" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter>
+<mask id="bare" maskUnits="userSpaceOnUse" x="0" y="0" width="140" height="140"><rect x="7" y="7" width="126" height="126" rx="30" fill="#fff" filter="url(#bareF)"/></mask>
 <path id="sp" d="M0 -1 C.05 -.18 .18 -.05 1 0 C.18 .05 .05 .18 0 1 C-.05 .18 -.18 .05 -1 0 C-.18 -.05 -.05 -.18 0 -1Z"/>
 <linearGradient id="skyDay" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E97DAE"/><stop offset=".4" stop-color="#F4A3C3"/><stop offset=".72" stop-color="#FFD0DE"/><stop offset="1" stop-color="#FFF4E6"/></linearGradient>
 <linearGradient id="seaDay" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF2E4"/><stop offset=".25" stop-color="#FBC4D4"/><stop offset=".7" stop-color="#E592B4"/><stop offset="1" stop-color="#B8638C"/></linearGradient>

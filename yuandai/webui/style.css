@@ -1680,7 +1680,8 @@ body.mode-her .voice-btn.on { background: var(--danger); border-color: var(--dan
 }
 
 /* ---- 远黛自己的窗口：没有标题栏（12-03） ---- */
-.win-drag { position: fixed; top: 0; left: 0; right: 0; height: 64px; z-index: 14; }      /* 在顶栏下面：顶栏里的按钮照常点，空白的地方按住拖窗口 */
+.win-drag { position: absolute; inset: 0; z-index: 0; }          /* 顶栏里最底下一层：顶栏的按钮、右上角那排（.sidebar 在顶栏上面）照常点，空白处按住拖窗口 */
+.topbar > :not(.win-drag) { position: relative; z-index: 1; }
 .win-edges i { position: fixed; top: 0; z-index: 60; }
 .win-edges [data-edge=top] { left: 10px; right: 10px; height: 4px; cursor: n-resize; }
 .win-edges [data-edge=topleft] { left: 0; width: 10px; height: 10px; cursor: nw-resize; }

@@ -25,7 +25,6 @@
 #include <shellapi.h>
 #include <objbase.h>
 #include <wincodec.h>
-#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -144,7 +143,7 @@ static int dpi_of(HWND h) {
 /* 启动画面就是图标自己的动画（12-03 他说：启动动画用图标本身的动画，不要外框）：
  * 没有底板、没有圆角方框和阴影，只有那幅画浮在桌面上，四周柔柔地淡进桌面（每个像素自己的透明度，UpdateLayeredWindow）。
  * 帧是 packaging/windows/splash/make.py 预先画好的 JPEG（资源 200 起是开场、300 起是循环的一次呼吸），
- * 用 Windows 自带的 WIC 解码、按屏幕缩放；透明那一圈在这里算（和软件里无框图标的圆形羽化同一条曲线）。 */
+ * 用 Windows 自带的 WIC 解码、按屏幕缩放；四边淡进桌面的透明用 mask.png（资源 401，就是软件里无框图标的那个遮罩）。 */
 #define SPLASH_FPS 15
 #define SPLASH_INTRO 63                                  /* 开场几帧（frames.json 的 intro） */
 #define SPLASH_LOOP 54                                   /* 循环几帧（loop） */
@@ -152,6 +151,7 @@ static int dpi_of(HWND h) {
 #define RES_INTRO 200
 #define RES_LOOP 300
 #define RES_SLOW 400
+#define RES_MASK 401
 
 static const GUID MY_CLSID_WICImagingFactory = {0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}};
 static const GUID MY_IID_IWICImagingFactory = {0xec5ec8a9, 0xc395, 0x4314, {0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70}};
@@ -196,12 +196,6 @@ static int decode(int id, const GUID *fmt, int w, int h, BYTE *out) {
     return ok;
 }
 
-/* 圆形羽化：半径 68% 以内不透明，到 88% 处剩一半，到边上没了（build_icons.BARE_MASK） */
-static BYTE feather(double t) {
-    double a = t <= 0.68 ? 1.0 : t <= 0.88 ? 1.0 - (t - 0.68) / 0.2 * 0.5 : t < 1.0 ? 0.5 * (1.0 - (t - 0.88) / 0.12) : 0.0;
-    return (BYTE)(a * 255.0 + 0.5);
-}
-
 static void free_canvas(void) {
     if (g_mem) { SelectObject(g_mem, g_olddib); DeleteDC(g_mem); g_mem = NULL; }
     if (g_dib) { DeleteObject(g_dib); g_dib = NULL; }
@@ -234,14 +228,13 @@ static int canvas(HWND h) {
     g_bits = (BYTE *)bits;
     g_w = w; g_h = ht; g_icon = icon; g_frame = -1;
     g_mask = (BYTE *)malloc((size_t)icon * icon);
-    if (g_mask) {
-        double c = icon / 2.0;
-        for (int y = 0; y < icon; y++)
-            for (int x = 0; x < icon; x++) {
-                double dx = x + 0.5 - c, dy = y + 0.5 - c;
-                g_mask[y * icon + x] = feather(sqrt(dx * dx + dy * dy) / c);
-            }
+    BYTE *m = (BYTE *)malloc((size_t)icon * icon * 4);
+    if (g_mask && m && decode(RES_MASK, &MY_WICPixelFormat32bppBGRA, icon, icon, m)) {
+        for (int i = 0; i < icon * icon; i++) g_mask[i] = m[i * 4];       /* 灰度图：白 = 不透明 */
+    } else if (g_mask) {
+        free(g_mask); g_mask = NULL;                                       /* 没有遮罩：整幅方图（不会出错） */
     }
+    free(m);
     g_slow_w = sw; g_slow_h = sh;
     g_slow = (BYTE *)malloc((size_t)sw * sh * 4);
     if (g_slow && !decode(RES_SLOW, &MY_WICPixelFormat32bppPBGRA, sw, sh, g_slow)) { free(g_slow); g_slow = NULL; }
