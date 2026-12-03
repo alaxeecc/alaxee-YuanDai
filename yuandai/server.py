@@ -489,7 +489,14 @@ class AppState:
         from .painter import Painter
         self.agent.painter = Painter(self.env_values, settings.data_dir / "media",
                                      transport=getattr(self, "paint_transport", None))
-        # 她自己修程序（self_repair.py）：他说程序哪里不对，或者她自己发现自带的工具一用就崩、摸索的经验也绕不过去
+        # 唱歌（singer.py）：本机 ACE-Step 1.5，照着她现在的声音唱；第一次让她唱时才开始下载
+        from .singer import Singer
+        if getattr(self, "singer", None) is None or self.singer.root != settings.data_dir / "singer":
+            self.singer = Singer(settings.data_dir, ref=self._sing_ref, gpu=self._free_gpu,
+                                 transport=getattr(self, "sing_transport", None),
+                                 runner=getattr(self, "sing_runner", None) or subprocess.run)
+        self.agent.singer = self.singer
+                # 她自己修程序（self_repair.py）：他说程序哪里不对，或者她自己发现自带的工具一用就崩、摸索的经验也绕不过去
         from . import self_repair as sr
         if self.repair is None or self.repair.root != settings.data_dir / "self_repair":
             self.repair = sr.SelfRepair(settings.data_dir, lambda: self.repair_root or cfg.PROJECT_ROOT,
@@ -1916,6 +1923,35 @@ class AppState:
         return routing.RoutedLLM([(routing.label_of(llm), llm)], gate=self.gate, kind="background") if self.gate else llm
 
     # ---------- 语音条、表情包（expressive.py） ----------
+
+    def _sing_ref(self) -> Path | None:
+        """她唱歌照着哪个声音：她现在说话用的那个声音的参考录音（本机朗读才有）。"""
+        from . import local_tts as lt
+        try:
+            r = vc.resolve(vc.VoiceSettings.from_local(cfg.read_local_settings(self.local_path)), self.env_values(),
+                           tts_state=self.tts)
+            ref = str((r.get("tts") or {}).get("ref") or "")
+        except Exception:  # noqa: BLE001
+            return None
+        if not ref and self.tts is not None:
+            try:
+                ref = str(self.tts.ref_path(lt.split_voice(lt.DEFAULT_VOICE)[1]))
+            except Exception:  # noqa: BLE001
+                ref = ""
+        return Path(ref) if ref and Path(ref).is_file() else None
+
+    def _free_gpu(self) -> tuple[float, str]:
+        """最大那块显卡现在空着多少 GB、叫什么（用本机大脑的引擎看；看不了 = (0, "")，唱歌就用 CPU）。"""
+        b = self.brain
+        engine = b.engine_path() if b is not None else None
+        if engine is None:
+            return 0.0, ""
+        try:
+            devs = lb.parse_devices(b.runner([str(engine), "--list-devices"]))
+        except Exception:  # noqa: BLE001
+            return 0.0, ""
+        gpu = max(devs, key=lambda d: d["mib"], default=None)
+        return (round(gpu["free"] / 1024, 1), gpu["name"]) if gpu else (0.0, "")
 
     def voice_note_ready(self) -> bool:
         """能不能录语音条：语音组件装好了、语音合成设置好了（用“设置 → 语音对话”里的声音）。"""

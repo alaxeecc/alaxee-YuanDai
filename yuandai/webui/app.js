@@ -1033,7 +1033,7 @@ function setAnswer(turn, text, isErr, media) {
     // part：办事的长回答，语音只说了开头的结论，全文照常显示在下面
     turn.row.append(voiceNote(media.voice, part ? (media.voice.said || "") : text));
   }
-  if (part || (!(media.voice && media.voice.file) && (isErr || text || !(media.sticker || media.image)))) {
+  if (part || (!(media.voice && media.voice.file) && (isErr || text || !(media.sticker || media.image || media.song)))) {
     const a = el("div", "answer" + (isErr ? " err" : ""));
     if (isErr) renderError(a, text || "（没有回答）");
     else a.innerHTML = renderMarkdown(text || "（没有回答）");
@@ -1041,6 +1041,14 @@ function setAnswer(turn, text, isErr, media) {
   }
   if (media.voice_failed) {
     turn.row.append(el("div", "meta", "（这句想用语音发，没录成：" + media.voice_failed + "）"));
+  }
+  if (media.song && media.song.file) {
+    // 她唱的歌（singer.py）：带伴奏、几十秒，用能拖进度的播放器（语音条那种点一下从头放的不合适）
+    const box = el("div", "song-card");
+    box.append(el("div", "song-title", "♪ 远黛唱的歌" + (media.song.seconds ? " · " + Math.round(media.song.seconds) + " 秒" : "")));
+    const audio = el("audio"); audio.controls = true; audio.preload = "metadata"; audio.src = "/api/media/" + media.song.file;
+    audio.addEventListener("play", () => { if (playingNote && playingNote !== audio) playingNote.pause(); playingNote = audio; });
+    box.append(audio); turn.row.append(box);
   }
   if (media.image && media.image.file) {
     const box = el("div", "msg-images her-images");

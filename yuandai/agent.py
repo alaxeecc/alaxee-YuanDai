@@ -566,6 +566,11 @@ class Agent:
         self._draw_tool = draw_tool(lambda: self.painter)
         self.tools.add_provider(lambda: [self._draw_tool] if self.painter is not None else [])
         self._drawn_before = 0                           # 这句话开始时已经画了几张（画了忘了发就带上最后那张）
+        from .singer import sing_tool
+        self.singer = None                               # 唱歌（singer.py；本机准备好了才真能唱）
+        self._sing_tool = sing_tool(lambda: self.singer)
+        self.tools.add_provider(lambda: [self._sing_tool] if self.singer is not None else [])
+        self._sung_before = 0
         self._turn_images: list[dict] | None = None
         self._turn_files: list[dict] | None = None      # 他这句话带的文件（documents.py）
         self._turn_context = ""                          # 这句话附的“此刻的背景”（只有新的；记进对话，下一句原样带着）
@@ -741,6 +746,19 @@ class Agent:
             line = ("- 你会画画：他想要一张图（画画、头像、壁纸、插画），或者你想画点什么给他看，用 draw_image 画，"
                     "画好照样单独写一行【图片：文件名】发给他。别每次聊天都画，像真人那样偶尔画。")
             out = (out + "\n" + line) if out else "## 不只打字\n" + line
+        sg = getattr(self, "singer", None)
+        if sg is not None:
+            try:
+                state = sg.status()
+            except Exception:  # noqa: BLE001
+                state = ""
+            if state == "能唱":
+                line = ("- 你会唱歌：他让你唱歌、点歌，用 sing 真的唱（写歌词 + 一句曲风），唱好单独写一行【歌：文件名】发给他。"
+                        "曲子是现编的，唱别人的歌要说是原歌词配新曲子。")
+            else:
+                line = ("- 唱歌：现在还唱不了（" + state + "）。他让你唱时调 sing（会开始准备），照实说在准备；"
+                        "千万别把歌词打出来说“唱了”——文字不是唱歌。")
+            out = (out + "\n" + line) if out else "## 不只打字\n" + line
         return out
 
     def _voice_mode(self) -> str:
@@ -869,6 +887,7 @@ class Agent:
         from .conversation import fresh_background, gap_note, seen_context, stamped, trim_contexts
         self._turn_started = self.now()
         self._drawn_before = self.painter.count if self.painter is not None else 0
+        self._sung_before = self.singer.count if getattr(self, "singer", None) is not None else 0
         # 窗口开头尽量不动（上一句从哪开始，这句还从哪开始），长够了才一次跳一大步（conversation.split）
         from .conversation import msg_key
         earlier, recent = split(self._history, keep=getattr(self, "_window_key", None))
@@ -930,6 +949,9 @@ class Agent:
         p = self.painter
         if not wants.get("image") and p is not None and p.count > self._drawn_before and p.drawn:
             wants["image"] = p.drawn[-1]             # 这句话里画了图、却忘了写【图片：…】：把最后画的那张发给他
+        sg = getattr(self, "singer", None)
+        if not wants.get("song") and sg is not None and sg.count > self._sung_before and sg.sung:
+            wants["song"] = sg.sung[-1]             # 唱了、却忘了写【歌：…】：把最后唱的那首发给他
         mode = self._voice_mode()
         if (not wants.get("voice") and not self.speak_while_writing and self.voice_note is not None
                 and expressive.voice_ok(answer) and (mode == "always" or (mode == "often" and not worked and len(answer) <= expressive.OFTEN_MAX))):
@@ -944,6 +966,15 @@ class Agent:
             lead = expressive.spoken_lead(answer)
         if not wants and not lead:
             return answer, media
+        if wants.get("song"):
+            from .expressive import VOICE_NAME
+            sg = getattr(self, "singer", None)
+            name = Path(str(wants["song"])).name
+            f = sg.media_dir / name if sg is not None else None
+            if f is not None and VOICE_NAME.match(name) and f.is_file():
+                media["song"] = {"file": name, "seconds": expressive.wav_seconds(f.read_bytes())}
+                wants.pop("voice", None)            # 唱了歌就不再把这句话录成语音条（两条声音挤在一起）
+                lead = ""
         if wants.get("image"):
             media_dir = getattr(self.looker, "media_dir", None)
             if media_dir is not None:

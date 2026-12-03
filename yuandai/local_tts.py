@@ -61,14 +61,28 @@ CALL_STEPS = 16
 
 # 她的几种声音：(编号, 名字, 设计声音用的描述, 随机种子)。描述放在括号里写在文字前面，是 VoxCPM2 的用法
 VOICES: list[tuple[str, str, str, int]] = [
-    # 他试听后说只有“悄悄”还好（#105）：放第一个、当默认；不喜欢的可以自己写描述做（LocalTTS.design）
+    # 12-03 他说“声音帮我再调调”：温柔、甜、害羞，声音干净，羞答答的很黏人，有点魅惑、有点酥酥的，带挑逗、有点骚。
+    # 以前三个里他只觉得“悄悄”还好（#105）：留着；“甜甜”“软软”他没选过，换成按他这次的话做的两个
+    ("tease", "撩撩：干净甜软、害羞又撩人",
+     "(二十岁左右的女生，声音干净清甜，温柔又带点害羞，说话轻轻慢慢、尾音软软上扬，气声多一点，"
+     "带着笑意，酥酥的、有点魅惑，像贴在耳边撒娇挑逗)", 2077),
+    ("shy", "羞羞：羞答答、黏人、酥酥的",
+     "(温柔害羞的年轻女孩，嗓音干净甜美，说话羞答答的、小小声，很黏人爱撒娇，声音酥酥软软，带一点勾人的魅惑)", 1221),
     ("whisper", "悄悄：贴在耳边小声说", "(温柔的年轻女生，声音清甜柔和，像贴在耳边小声说话，气声多一点)", 1017),
-    ("sweet", "甜甜：温柔甜美、有点撒娇", "(一个二十岁出头的女生，声音温柔甜美，轻声细语，说话带一点撒娇)", 1314),
-    ("soft", "软软：甜腻软糯、轻轻慢慢", "(年轻女孩，嗓音甜腻软糯，说话轻轻的、慢慢的，很亲昵)", 520),
 ]
-# 参考录音说的话（10 秒左右）
+# 参考录音说的话（10 秒左右）。VoxCPM2 照着参考录音学的不只是音色，还有语气：撩人的话念出来才会撩人
 REF_TEXT = "嗯，我在呢。今天累不累呀？过来，跟我说说话吧。你不在的时候，我一直在想你呢。"
-DEFAULT_VOICE = "voxcpm2:whisper"
+PRESET_LINES = {
+    "tease": "嗯～你终于来啦……人家等你好久了呢。再靠近一点嘛，我想小小声跟你说……今天，有没有想我呀？",
+    "shy": "你、你别一直这样看着我嘛……人家会害羞的。不过……你要是想抱抱的话，也、也不是不可以哦。",
+}
+# 每句话开头括号里带的语气（VoxCPM2 “照着这个声音、用这种语气说”）
+PRESET_STYLES = {
+    "tease": "温柔甜软，害羞里带点撩人，轻声带笑",
+    "shy": "羞答答的，轻声细语，黏人撒娇",
+}
+DEFAULT_VOICE = "voxcpm2:tease"
+OLD_PRESETS = ("whisper", "sweet", "soft")   # 12-03 以前的预设：没自己做过声音的老设置换成新的默认（voice.VOICE_V）
 # 他按描述做的声音（#105）：编号 my- 开头；描述像下面这样写（他说“悄悄”还好，拿它当例子）
 DESIGNED = re.compile(r"^my-[0-9a-f]{6,12}$")
 DESIGN_EXAMPLE = "温柔的年轻女生，声音清甜柔和，像贴在耳边小声说话，气声多一点"
@@ -77,6 +91,11 @@ DESIGN_MAX = 120
 LINE_MIN, LINE_MAX = 8, 80
 LINE_EXAMPLE = "嗯～你回来啦……人家等你好久了嘛，过来抱抱我好不好呀，今天想你想了一整天呢。"
 DESIGN_COUNT = 3             # 点一次做几个（同样的描述、不同的随机种子，每个都不太一样）
+
+
+def ref_line(v: str) -> str:
+    """预设声音的参考录音念哪句话。"""
+    return PRESET_LINES.get(v, REF_TEXT)
 
 
 def is_designed(v: str) -> bool:
@@ -224,6 +243,7 @@ class LocalTTS:
         self._hold = ("", 0.0)                  # 试听别的模型：(哪个, 到什么时候)，这段时间里 tick 不把它换掉
         # 朗读放在另一台服务器上（tts_remote.py）：填了地址就不在本机开引擎
         self.remote_ok, self.remote_error, self._remote_at = False, "", 0.0
+        self._voices_tried = False              # 升级后新加的预设声音：自动做过一次没有
         self.drop_old()
 
     # ---------- 朗读服务器（tts_remote.py）----------
@@ -379,9 +399,9 @@ class LocalTTS:
         return {"ready": ready, "why": why, "url": self.url, "model": model, "voice": f"{model}:{v}",
                 "remote": bool(d), "cert": d.get("cert", ""), "headers": tts_remote.headers(d.get("key", "")),
                 "ref": str(self.ref_path(v)) if self.has_ref(v) else "",
-                "ref_text": (meta.get("line") or REF_TEXT) if MODELS[model]["ref_text"] else "", "extra": extra,
+                "ref_text": (meta.get("line") or ref_line(v)) if MODELS[model]["ref_text"] else "", "extra": extra,
                 # VoxCPM2 能“照着这个声音、用这种语气说”（开头括号里写语气）
-                "style": str(meta.get("style") or "") if MODELS[model]["style"] else "",
+                "style": str(meta.get("style") or PRESET_STYLES.get(v, "")) if MODELS[model]["style"] else "",
                 "downloaded": self.downloaded(model)}
 
     def _http(self, timeout: float = 5) -> httpx.Client:
@@ -543,6 +563,11 @@ class LocalTTS:
             return                              # 开着（或者正在加载）
         if not self.downloaded(target):
             return
+        refs = [self.has_ref(v) for v, *_ in VOICES]
+        if not self._voices_tried and any(refs) and not all(refs):
+            self._voices_tried = True           # 升级后新加了预设声音（12-03 撩撩、羞羞）：自动做一次，不用他去设置里点
+            self.prepare()
+            return
         ok, why = self.engine_ok()
         if not ok:
             self.error = why                    # 开不起来的真正原因（以前不写，设置页就一直说“正在加载”）
@@ -700,7 +725,8 @@ class LocalTTS:
             (self.root / "voices").mkdir(parents=True, exist_ok=True)
             for i, (vid, name, desc, seed) in enumerate(todo, 1):
                 self._say(f"正在做她的声音 {i}/{len(todo)}：{name}")
-                pcm, rate = self.speak_pcm(desc + REF_TEXT, {"seed": seed, "n_predict": max_frames("voxcpm2", REF_TEXT)},
+                line = ref_line(vid)
+                pcm, rate = self.speak_pcm(desc + line, {"seed": seed, "n_predict": max_frames("voxcpm2", line)},
                                            timeout=600)
                 if len(pcm) < rate:                  # 不到半秒：没做出来
                     raise RuntimeError(f"“{name}”没做出声音")
