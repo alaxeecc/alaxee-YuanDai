@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>远黛 · 界面方向 v4（三套可点的原型）</title>
+<!-- 打开方式：仓库根目录 python -m http.server，访问 design/ui/mockups/v4/index.html?style=warm|clean|game
+     三套用同一份结构和交互，只换“皮”和布局，方便并排比。全是假数据，不连远黛。 -->
+<style>
+@font-face { font-family: "YD Serif"; font-weight: 400; src: local("Noto Serif SC"), local("Source Han Serif SC"), url(../../../../yuandai/webui/fonts/serif-sc-400.woff2) format("woff2"); }
+@font-face { font-family: "YD Serif"; font-weight: 600; src: local("Noto Serif SC SemiBold"), url(../../../../yuandai/webui/fonts/serif-sc-600.woff2) format("woff2"); }
+:root {
+  --sans: "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  --serif: "YD Serif", "Noto Serif SC", "Songti SC", serif;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --breath: 3.6s cubic-bezier(.4, 0, .6, 1) infinite;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font-family: var(--sans); font-size: 14px; line-height: 1.7; overflow: hidden; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+.app { position: relative; height: 100vh; display: grid; }
+
+/* ---------- 共用零件 ---------- */
+.orb { width: 10px; height: 10px; border-radius: 50%; background: var(--her); box-shadow: 0 0 0 0 var(--her-glow); animation: breathe var(--breath); flex: none; }
+@keyframes breathe { 0%,100% { transform: scale(.84); box-shadow: 0 0 0 0 var(--her-glow); } 50% { transform: scale(1.26); box-shadow: 0 0 14px 4px var(--her-glow); } }
+.msgs { overflow-y: auto; scroll-behavior: smooth; padding: 28px 0 12px; }
+.msgs::-webkit-scrollbar { width: 8px; } .msgs::-webkit-scrollbar-thumb { background: var(--line); border-radius: 8px; }
+.m { max-width: 720px; margin: 0 auto 20px; padding: 0 28px; display: flex; flex-direction: column; animation: rise .42s var(--ease) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+.m.me { align-items: flex-end; }
+.m .who { font-size: 12px; color: var(--muted); margin-bottom: 4px; display: flex; gap: 6px; align-items: center; }
+.m .txt { white-space: pre-wrap; }
+.m.her .txt { font-family: var(--serif); font-size: 15.5px; line-height: 1.9; }
+.m.me .txt { padding: 9px 14px; border-radius: 16px 16px 4px 16px; background: var(--me-bg); color: var(--me-ink); max-width: 80%; }
+.m .raw { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.m { position: relative; }
+.m .acts { position: absolute; bottom: -24px; display: flex; gap: 2px; opacity: 0; transform: translateY(-2px); transition: .2s var(--ease); }
+.m:hover .acts { opacity: 1; transform: none; }
+.acts button { font-size: 12px; color: var(--muted); padding: 2px 8px; border-radius: 8px; }
+.acts button:hover { background: var(--hover); color: var(--ink); }
+.caret::after { content: ""; display: inline-block; width: 7px; height: 1.05em; margin-left: 2px; vertical-align: -2px; background: var(--her); border-radius: 2px; animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+/* 她在做事：步骤一条条亮起来 */
+.work { margin-top: 8px; border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; background: var(--card); max-width: 520px; font-size: 13px; }
+.work .step { display: flex; gap: 8px; align-items: center; color: var(--muted); padding: 2px 0; }
+.work .step.done { color: var(--ink); } .work .step.done i { background: var(--ok); border-color: var(--ok); }
+.work .step i { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--line-strong); flex: none; position: relative; }
+.work .step.now i { border-color: var(--her); border-top-color: transparent; animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.work .bar { height: 2px; margin-top: 8px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--her), transparent); background-size: 200% 100%; animation: flow 3.4s linear infinite; }
+@keyframes flow { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+/* 语音条 */
+.vnote { display: inline-flex; align-items: center; gap: 10px; padding: 8px 14px 8px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); margin-top: 8px; width: fit-content; }
+.vnote .play { width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-size: 11px; }
+.vnote .wave { display: flex; gap: 2px; align-items: center; height: 20px; }
+.vnote .wave b { width: 3px; border-radius: 2px; background: var(--muted); }
+.vnote.playing .wave b { background: var(--her); animation: wv .8s ease-in-out infinite alternate; }
+@keyframes wv { to { transform: scaleY(.35); } }
+/* 快捷回复 */
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.chip { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line-strong); font-size: 13px; transition: .2s var(--ease); }
+.chip:hover { background: var(--hover); transform: translateY(-1px); }
+/* 输入框 */
+.composer { max-width: 720px; width: calc(100% - 56px); margin: 0 auto 22px; display: flex; align-items: flex-end; gap: 6px; padding: 7px; border-radius: 22px; background: var(--input); border: 1px solid var(--line); box-shadow: var(--input-shadow); transition: .25s var(--ease); }
+.composer:focus-within { border-color: var(--focus); box-shadow: var(--input-shadow), 0 0 0 4px var(--focus-ring); }
+.composer textarea { flex: 1; resize: none; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; padding: 8px 6px; max-height: 140px; height: 38px; }
+.composer textarea::placeholder { color: var(--muted); }
+.ibtn { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); transition: .2s var(--ease); flex: none; }
+.ibtn:hover { background: var(--hover); color: var(--ink); }
+.ibtn.send { background: var(--accent); color: var(--accent-ink); }
+.ibtn.send:active { transform: scale(.92); }
+.ibtn.talk { width: auto; padding: 0 14px; border-radius: 999px; gap: 6px; display: flex; align-items: center; border: 1px solid var(--line); }
+svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.hint { text-align: center; font-size: 12px; color: var(--muted); margin: -14px 0 30px; }
+kbd { font-family: var(--sans); font-size: 11px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line-strong); }
+
+/* 通话：一颗跟着声音呼吸的球，状态用颜色和字说 */
+.call { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 26px; z-index: 30; opacity: 0; pointer-events: none; transition: opacity .5s var(--ease); background: var(--call-bg); backdrop-filter: blur(24px) saturate(1.2); }
+.call.on { opacity: 1; pointer-events: auto; }
+.call .ball { width: 180px; height: 180px; border-radius: 50%; background: var(--call-ball); box-shadow: 0 0 80px 10px var(--her-glow); transition: transform .12s linear, filter .4s; }
+.call[data-s=thinking] .ball { animation: think 1.6s ease-in-out infinite; filter: hue-rotate(-18deg) saturate(.8); }
+@keyframes think { 50% { transform: scale(.9) rotate(8deg); border-radius: 46% 54% 50% 50%; } }
+.call .state { font-size: 15px; color: var(--call-ink); letter-spacing: 2px; }
+.call .line { min-height: 54px; max-width: 560px; text-align: center; font-family: var(--serif); font-size: 18px; color: var(--call-ink); padding: 0 24px; }
+.call .line small { display: block; font-family: var(--sans); font-size: 12px; opacity: .6; letter-spacing: 1px; }
+.call .ctl { display: flex; gap: 18px; }
+.call .ctl button { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--call-btn); color: var(--call-ink); }
+.call .ctl button.end { background: #e5484d; color: #fff; }
+
+/* 抽屉：她在做的事 / 她记得的 */
+.drawer { position: absolute; top: 0; right: 0; bottom: 0; width: min(380px, 92vw); z-index: 20; transform: translateX(105%); transition: transform .45s var(--ease); background: var(--panel-solid); border-left: 1px solid var(--line); padding: 22px; overflow-y: auto; }
+.drawer.on { transform: none; box-shadow: -30px 0 60px -30px rgba(0,0,0,.35); }
+.drawer h3 { margin: 0 0 14px; font-family: var(--serif); font-weight: 600; font-size: 20px; }
+.task { padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); margin-bottom: 10px; background: var(--card); }
+.task b { display: block; } .task small { color: var(--muted); }
+.task .pbar { height: 4px; border-radius: 4px; background: var(--hover); margin-top: 8px; overflow: hidden; }
+.task .pbar i { display: block; height: 100%; background: var(--her); border-radius: 4px; }
+/* Ctrl+K 命令面板 */
+.palette { position: absolute; inset: 0; z-index: 40; display: none; place-items: start center; padding-top: 14vh; background: rgba(0,0,0,.25); }
+.palette.on { display: grid; animation: rise .25s var(--ease); }
+.palette .box { width: min(560px, 92vw); border-radius: 18px; background: var(--panel-solid); border: 1px solid var(--line); box-shadow: 0 30px 80px -20px rgba(0,0,0,.45); overflow: hidden; }
+.palette input { width: 100%; padding: 16px 18px; border: 0; outline: 0; font: inherit; font-size: 16px; background: none; color: var(--ink); border-bottom: 1px solid var(--line); }
+.palette .row { padding: 10px 18px; display: flex; justify-content: space-between; color: var(--ink); cursor: pointer; }
+.palette .row:hover, .palette .row.sel { background: var(--hover); }
+.palette .row small { color: var(--muted); }
+.toast { position: absolute; left: 50%; bottom: 96px; transform: translate(-50%, 20px); opacity: 0; z-index: 50; padding: 8px 16px; border-radius: 999px; background: var(--ink); color: var(--bg); font-size: 13px; transition: .3s var(--ease); pointer-events: none; }
+.toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+/* 切换三套的小条（只在原型里有） */
+.proto { position: fixed; right: 6px; top: 50%; transform: translateY(-50%); z-index: 100; display: flex; flex-direction: column; gap: 2px; padding: 3px; border-radius: 16px; white-space: nowrap; background: rgba(20,20,20,.72); backdrop-filter: blur(10px); color: #fff; font-size: 12px; }
+.proto button { padding: 6px 10px; border-radius: 13px; opacity: .7; }
+@media (max-width: 720px) { .proto { top: auto; bottom: 120px; } }
+.proto button.on { background: #fff; color: #111; opacity: 1; }
+
+/* =====================================================================
+   A · 温柔陪伴：暖白纸感 + 傍晚客厅做成左边一扇“窗”，她在窗里；聊天像在她身边说话
+   ===================================================================== */
+body.warm {
+  --bg: #f7f1ec; --ink: #3f2e36; --muted: #9a8790; --line: #eadfd8; --line-strong: #dccbc2; --hover: #f0e6df; --card: #fffaf6;
+  --her: #e48aa8; --her-glow: rgba(228,138,168,.45); --ok: #8fb59a; --accent: #3f2e36; --accent-ink: #fff8f2;
+  --me-bg: #efe2da; --me-ink: #3f2e36; --input: #fffdfb; --input-shadow: 0 10px 30px -18px rgba(90,50,60,.35);
+  --focus: #e9b7c6; --focus-ring: rgba(233,183,198,.25); --panel-solid: #fffaf6;
+  --call-bg: rgba(247,241,236,.8); --call-ball: radial-gradient(circle at 35% 30%, #fff3ea, #f2b7c4 45%, #d97f9e); --call-ink: #3f2e36; --call-btn: #efe2da;
+  background: var(--bg); color: var(--ink);
+}
+body.warm .app { grid-template-columns: minmax(300px, 34vw) 1fr; grid-template-rows: 100%; }
+body.warm .side .nav, body.game .side .nav { display: none; }
+body.warm .side { position: relative; margin: 14px 0 14px 14px; border-radius: 26px; overflow: hidden; background: #2a1f24 url(../../../../yuandai/webui/rooms/living_dusk.jpg) center/cover; box-shadow: 0 30px 60px -30px rgba(80,40,50,.6); }
+body.warm .side::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(30,20,25,.05) 40%, rgba(30,20,25,.72)); }
+body.warm .side .here { position: absolute; left: 22px; right: 22px; bottom: 22px; z-index: 1; color: #fff8f2; }
+body.warm .side .name small { font-size: 15px; font-weight: 400; letter-spacing: 1px; opacity: .8; }
+body.warm .side .name { font-family: var(--serif); font-size: 30px; font-weight: 600; letter-spacing: 4px; display: flex; align-items: center; gap: 12px; }
+body.warm .side .doing { opacity: .85; font-size: 13px; margin-top: 2px; }
+body.warm .side .mood { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+body.warm .side .mood span { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: rgba(255,248,242,.16); backdrop-filter: blur(8px); }
+body.warm .side .rail { position: absolute; top: 18px; left: 18px; z-index: 1; display: flex; gap: 8px; }
+body.warm .side .rail button { width: 38px; height: 38px; border-radius: 50%; background: rgba(255,248,242,.16); backdrop-filter: blur(10px); color: #fff8f2; display: grid; place-items: center; }
+body.warm .main { display: grid; grid-template-rows: auto 1fr auto auto; min-height: 0; }
+body.warm .top { display: flex; justify-content: space-between; align-items: center; padding: 18px 28px 0; }
+body.warm .top .day { font-family: var(--serif); font-size: 18px; }
+body.warm .top .day small { font-family: var(--sans); color: var(--muted); font-size: 12px; margin-left: 8px; }
+body.warm .pill { font-size: 12px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line-strong); display: flex; gap: 6px; align-items: center; }
+
+/* =====================================================================
+   B · 高级极简：像一本排得很好的书。没有场景，字、留白、发丝线；她只是一颗会呼吸的光点
+   ===================================================================== */
+body.clean {
+  --bg: #fbfbfa; --ink: #18181b; --muted: #8b8b92; --line: #ececec; --line-strong: #dedede; --hover: #f2f2f1; --card: #fff;
+  --her: #c2668a; --her-glow: rgba(194,102,138,.35); --ok: #3f9f6b; --accent: #18181b; --accent-ink: #fff;
+  --me-bg: #f1f1f0; --me-ink: #18181b; --input: #fff; --input-shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px -12px rgba(0,0,0,.12);
+  --focus: #c9c9cc; --focus-ring: rgba(0,0,0,.05); --panel-solid: #fff;
+  --call-bg: rgba(251,251,250,.86); --call-ball: radial-gradient(circle at 40% 35%, #fff, #e9e3e6 50%, #c9b8c0); --call-ink: #18181b; --call-btn: #f1f1f0;
+  background: var(--bg); color: var(--ink);
+}
+body.clean .app { grid-template-columns: 248px 1fr; grid-template-rows: 100%; }
+body.clean .side { border-right: 1px solid var(--line); padding: 20px 14px; display: flex; flex-direction: column; gap: 4px; }
+body.clean .side .name { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; padding: 4px 10px 16px; }
+body.clean .side .name small { font-weight: 400; color: var(--muted); font-size: 12px; }
+body.clean .side .doing, body.clean .side .mood, body.clean .side .rail { display: none; }
+body.clean .side .nav { display: flex; flex-direction: column; gap: 2px; }
+body.clean .side .nav button { text-align: left; padding: 7px 10px; border-radius: 8px; color: #52525b; display: flex; justify-content: space-between; }
+body.clean .side .nav button:hover, body.clean .side .nav button.on { background: var(--hover); color: var(--ink); }
+body.clean .side .nav kbd { opacity: .6; }
+body.clean .side .sec { font-size: 11px; letter-spacing: 1px; color: var(--muted); padding: 18px 10px 6px; }
+body.clean .main { display: grid; grid-template-rows: auto 1fr auto auto; min-height: 0; }
+body.clean .top { display: flex; justify-content: space-between; align-items: center; padding: 14px 24px; border-bottom: 1px solid var(--line); }
+body.clean .top .day { font-weight: 600; } body.clean .top .day small { color: var(--muted); font-weight: 400; margin-left: 8px; font-size: 12px; }
+body.clean .pill { font-size: 12px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line); display: flex; gap: 6px; align-items: center; color: #52525b; }
+body.clean .m.her .txt { font-size: 15px; }
+body.clean .composer { border-radius: 16px; }
+
+/* =====================================================================
+   C · 游戏感：她的房间铺满，对话框像视觉小说（名牌 + 打字机），历史在右边的“回想”里；
+   状态像 HUD（时间、心情、在做的事），通话时整个画面边缘发光
+   ===================================================================== */
+body.game {
+  --bg: #120d10; --ink: #fff6f0; --muted: rgba(255,246,240,.6); --line: rgba(255,246,240,.14); --line-strong: rgba(255,246,240,.26); --hover: rgba(255,246,240,.08); --card: rgba(255,246,240,.06);
+  --her: #ff9ec0; --her-glow: rgba(255,158,192,.55); --ok: #9be2b5; --accent: #fff6f0; --accent-ink: #1c1418;
+  --me-bg: rgba(255,246,240,.14); --me-ink: #fff6f0; --input: rgba(20,14,18,.55); --input-shadow: 0 20px 50px -20px rgba(0,0,0,.6);
+  --focus: rgba(255,158,192,.6); --focus-ring: rgba(255,158,192,.15); --panel-solid: rgba(24,17,21,.92);
+  --call-bg: rgba(18,13,16,.35); --call-ball: radial-gradient(circle at 38% 32%, #fff, #ffc2d6 40%, #e2588f 80%); --call-ink: #fff6f0; --call-btn: rgba(255,246,240,.14);
+  background: #120d10 url(../../../../yuandai/webui/rooms/living_night.jpg) center/cover; color: var(--ink);
+}
+body.game .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr auto auto; }
+body.game .app::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(10,6,8,.35), transparent 22%, transparent 45%, rgba(10,6,8,.82)); pointer-events: none; }
+body.game .side { position: relative; z-index: 2; display: flex; flex-direction: row-reverse; justify-content: space-between; align-items: flex-start; padding: 16px 22px; }
+body.game .side .here { display: flex; gap: 12px; align-items: center; padding: 8px 16px 8px 12px; border-radius: 16px; background: rgba(20,14,18,.45); backdrop-filter: blur(14px); border: 1px solid var(--line); }
+body.game .side .name small { font-size: 12px; font-weight: 400; letter-spacing: 1px; opacity: .7; }
+body.game .side .name { font-family: var(--serif); font-size: 18px; font-weight: 600; letter-spacing: 3px; display: flex; gap: 10px; align-items: center; }
+body.game .side .doing { font-size: 12px; color: var(--muted); }
+body.game .side .mood { display: flex; gap: 6px; }
+body.game .side .mood span { font-size: 11px; padding: 2px 8px; border-radius: 6px; background: var(--hover); border: 1px solid var(--line); }
+body.game .side .rail { display: flex; gap: 8px; }
+body.game .side .rail button { width: 42px; height: 42px; border-radius: 14px; background: rgba(20,14,18,.45); backdrop-filter: blur(14px); border: 1px solid var(--line); display: grid; place-items: center; transition: .2s var(--ease); }
+body.game .side .rail button:hover { transform: translateY(-2px); border-color: var(--her); }
+body.game .main { display: contents; }
+body.game .top { display: none; }
+body.game .msgs { position: relative; z-index: 2; mask-image: linear-gradient(180deg, transparent, #000 40%); padding-top: 30vh; }
+body.game .m { max-width: 860px; }
+body.game .m { transition: opacity .35s var(--ease); }
+body.game .m:not(:nth-last-child(-n+2)) { opacity: 0; }
+body.game .msgs:hover .m { opacity: 1; }   /* 鼠标移上去：前面说过的浮出来（像游戏里的“回想”） */
+body.game .m.me .txt { background: rgba(20,14,18,.5); backdrop-filter: blur(12px); border: 1px solid var(--line); }
+body.game .m.her:not(:last-child) .txt { background: rgba(20,14,18,.45); backdrop-filter: blur(12px); border-radius: 14px; padding: 8px 14px; font-size: 15px; }
+body.game .m.her:last-child .txt { background: rgba(20,14,18,.62); backdrop-filter: blur(16px); border: 1px solid var(--line); border-radius: 4px 18px 18px 18px; padding: 18px 22px 20px; font-size: 18px; position: relative; }
+body.game .m.her:last-child .who { position: relative; z-index: 1; margin-bottom: -10px; margin-left: 14px; width: fit-content; padding: 2px 14px; border-radius: 8px; background: var(--her); color: #2a141d; font-family: var(--serif); font-weight: 600; font-size: 13px; letter-spacing: 2px; }
+body.game .composer { position: relative; z-index: 2; max-width: 860px; }
+body.game .hint { position: relative; z-index: 2; }
+body.game .call.on ~ .glow, body.game .glow.on { opacity: 1; }
+body.game .glow { position: absolute; inset: 0; pointer-events: none; z-index: 29; opacity: 0; transition: .6s; box-shadow: inset 0 0 120px 20px var(--her-glow); animation: breathe-edge 3.6s ease-in-out infinite; }
+@keyframes breathe-edge { 50% { box-shadow: inset 0 0 60px 6px var(--her-glow); } }
+body.game .call { background: transparent; backdrop-filter: none; align-content: end; padding-bottom: 120px; }
+body.game .call .ball { width: 120px; height: 120px; }
+body.game .app .msgs, body.game .app .composer, body.game .app .hint { transition: opacity .4s var(--ease), transform .4s var(--ease); }
+body.game .app.calling .msgs, body.game .app.calling .composer, body.game .app.calling .hint { opacity: 0; transform: translateY(16px); pointer-events: none; }
+body.game .call .line { background: rgba(20,14,18,.55); backdrop-filter: blur(14px); border: 1px solid var(--line); border-radius: 18px; padding: 12px 24px; }
+
+@media (max-width: 760px) {
+  body.warm .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  body.clean .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: 100%; }
+  body.warm .side { height: 150px; margin: 10px 10px 0; }
+  body.warm .side .rail, body.warm .side .mood, body.warm .top { display: none; }
+  body.clean .side { display: none; }
+  body.game .side .doing, body.game .side .mood { display: none; }
+  body.game .side { padding: 12px 14px; }
+  .top .day small, .top .pill:first-child { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body class="warm">
+<div class="proto" id="proto">
+  <button data-s="warm">A 温柔陪伴</button><button data-s="clean">B 高级极简</button><button data-s="game">C 游戏感</button>
+</div>
+
+<div class="app" id="app">
+  <aside class="side">
+    <div class="rail">
+      <button title="她记得的" data-open="mem"><svg class="i" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"/></svg></button>
+      <button title="她在做的事" data-open="tasks"><svg class="i" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></button>
+      <button title="命令（Ctrl+K）" data-open="palette"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4-4"/></svg></button>
+    </div>
+    <div class="here">
+      <div class="name"><span class="orb"></span>远黛 <small>在客厅</small></div>
+      <div class="doing">窝在沙发上，帮你盯着 Apify 的数据</div>
+      <div class="mood"><span>心情 · 开心</span><span>今天聊了 12 句</span><span>在做 1 件事</span></div>
+    </div>
+    <nav class="nav">
+      <div class="sec">现在</div>
+      <button class="on">对话 <kbd>Ctrl N</kbd></button>
+      <button data-open="tasks">她在做的事 <span>1</span></button>
+      <button data-open="mem">她记得的</button>
+      <div class="sec">以前的对话</div>
+      <button>Apify 定价怎么定</button>
+      <button>千图网投稿</button>
+      <button>代理配置体检</button>
+      <div class="sec">　</div>
+      <button>设置</button>
+    </nav>
+  </aside>
+
+  <main class="main">
+    <header class="top">
+      <div class="day">今天 <small>12月3日 周四 · 傍晚</small></div>
+      <div style="display:flex;gap:8px"><span class="pill"><span class="orb" style="width:7px;height:7px"></span>deepseek · 在线</span><button class="pill" data-open="palette">⌘ 搜索 <kbd>Ctrl K</kbd></button></div>
+    </header>
+    <section class="msgs" id="msgs"></section>
+    <form class="composer" id="composer">
+      <button type="button" class="ibtn" title="发图片或文件"><svg class="i" viewBox="0 0 24 24"><path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7"/></svg></button>
+      <textarea id="input" rows="1" placeholder="和远黛说点什么…"></textarea>
+      <button type="button" class="ibtn talk" id="callBtn" title="打电话（空格）"><svg class="i" viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg>通话</button>
+      <button class="ibtn send" title="发送（Enter）"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+    </form>
+    <div class="hint">输入框空着时按 <kbd>空格</kbd> 打电话 · <kbd>Ctrl K</kbd> 找以前的对话和设置</div>
+  </main>
+
+  <div class="call" id="call" data-s="listening">
+    <div class="ball" id="ball"></div>
+    <div class="state" id="cstate">在听你说</div>
+    <div class="line" id="cline"><small>你</small>云宝，今天的数据怎么样</div>
+    <div class="ctl">
+      <button title="静音"><svg class="i" viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button class="end" id="endCall" title="挂断"><svg class="i" viewBox="0 0 24 24"><path d="M4 15c4.5-4 11.5-4 16 0l-2 3-3-1v-2.5a9 9 0 0 0-6 0V17l-3 1z"/></svg></button>
+    </div>
+  </div>
+  <div class="glow" id="glow"></div>
+
+  <aside class="drawer" id="tasks">
+    <h3>她在做的事</h3>
+    <div class="task"><b>Apify 爬虫：写介绍页</b><small>第 2 步 / 共 4 步 · 写示例截图说明</small><div class="pbar"><i style="width:55%"></i></div></div>
+    <div class="task"><b>千图网投稿</b><small>等审核 · 明天 10 点再看</small><div class="pbar"><i style="width:80%"></i></div></div>
+    <div class="task"><b>每周数据小结</b><small>周日晚上 · 还没开始</small><div class="pbar"><i style="width:0"></i></div></div>
+  </aside>
+  <aside class="drawer" id="mem">
+    <h3>她记得的</h3>
+    <div class="task"><b>你喜欢她叫你“亲爱的主人”</b><small>你 12-01 说的</small></div>
+    <div class="task"><b>“千图网”你说起来常被识别成“前途网”</b><small>她听错后自己记下的</small></div>
+    <div class="task"><b>填表用的名字、邮箱、地址</b><small>你 12-03 说的 · 每次都记着</small></div>
+  </aside>
+
+  <div class="palette" id="palette"><div class="box">
+    <input id="pin" placeholder="找对话、记忆、设置…  比如“声音”">
+    <div class="row sel">新对话 <small>Ctrl N</small></div>
+    <div class="row">打电话给她 <small>空格</small></div>
+    <div class="row">换她的声音 <small>设置 · 声音</small></div>
+    <div class="row">Apify 定价怎么定 <small>以前的对话 · 12-03</small></div>
+    <div class="row">她记得的：填表资料 <small>记忆</small></div>
+  </div></div>
+  <div class="toast" id="toast"></div>
+</div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const msgs = $("#msgs");
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function toast(t) { const x = $("#toast"); x.textContent = t; x.classList.add("on"); clearTimeout(x._t); x._t = setTimeout(() => x.classList.remove("on"), 1600); }
+function acts(row) {
+  const a = el("div", "acts");
+  for (const [t, f] of [["复制", () => toast("复制好了")], ["读给我听", () => toast("她在念…")], ["重说一遍", () => toast("她换个说法重说")]]) { const b = el("button", "", t); b.onclick = f; a.append(b); }
+  row.append(a);
+}
+function me(text, raw) {
+  const r = el("div", "m me"); r.append(el("div", "txt", text));
+  if (raw) r.append(el("div", "raw", "识别原文：" + raw));
+  msgs.append(r); msgs.scrollTop = 1e9; return r;
+}
+function her(text, extra) {
+  const r = el("div", "m her"); const w = el("div", "who"); w.textContent = "远黛"; r.append(w);
+  const t = el("div", "txt", text); r.append(t); if (extra) extra(r); acts(r); msgs.append(r); msgs.scrollTop = 1e9; return r;
+}
+function wave(r, secs) {
+  const v = el("div", "vnote"); const p = el("button", "play", "▶"); const w = el("div", "wave");
+  for (let i = 0; i < 26; i++) { const b = el("b"); b.style.height = (5 + Math.abs(Math.sin(i * 1.7)) * 15) + "px"; b.style.animationDelay = (i * 40) + "ms"; w.append(b); }
+  v.append(p, w, el("small", "", secs + "″"));
+  p.onclick = () => { v.classList.toggle("playing"); p.textContent = v.classList.contains("playing") ? "❚❚" : "▶"; };
+  r.append(v);
+}
+// 打字机：一个字一个字出来，带光标
+function stream(text, extra, done) {
+  const r = el("div", "m her"); const w = el("div", "who"); w.innerHTML = '<span class="orb" style="width:7px;height:7px"></span>远黛'; r.append(w);
+  const t = el("div", "txt caret"); r.append(t); msgs.append(r);
+  let i = 0; const tick = () => { t.textContent = text.slice(0, ++i); msgs.scrollTop = 1e9; if (i < text.length) setTimeout(tick, 28 + Math.random() * 40); else { t.classList.remove("caret"); if (extra) extra(r); acts(r); done && done(); } };
+  tick();
+}
+function working(steps, then) {
+  const r = el("div", "m her"); const w = el("div", "who"); w.innerHTML = '<span class="orb" style="width:7px;height:7px"></span>远黛 · 在做'; r.append(w);
+  const box = el("div", "work"); const rows = steps.map(s => { const x = el("div", "step"); x.append(el("i"), el("span", "", s)); box.append(x); return x; });
+  box.append(el("div", "bar")); r.append(box); msgs.append(r); msgs.scrollTop = 1e9;
+  let k = 0; const go = () => { rows.forEach((x, j) => { x.className = "step" + (j < k ? " done" : j === k ? " now" : ""); }); if (k++ < rows.length) setTimeout(go, 900); else { box.querySelector(".bar").remove(); then(); } };
+  go();
+}
+
+// 开场：一段真实感的对话（12-03 云端记录改写，假数据）
+me("我今天洗头了，但是下午睡了一觉，可能又乱了。");
+her("哈哈，那就是睡出来的“自然卷”啦，主人～晚上要不要我提醒你吹一下？", r => wave(r, 4));
+me("那奖励给你一个亲亲吧嗯。", "那奖励给你一个千亲吧嗯。");
+her("嘿嘿，收到啦，就一个哦，我记着不许赖。", r => {
+  const c = el("div", "chips"); for (const t of ["帮我看看 Apify 数据", "提醒我晚上吹头发", "今天有什么要做的？"]) { const b = el("button", "chip", t); b.onclick = () => send(t); c.append(b); } r.append(c);
+});
+
+function send(text) {
+  if (!text.trim()) return;
+  me(text); $("#input").value = ""; grow();
+  if (/apify|数据/i.test(text)) {
+    working(["打开 Apify 后台", "读这周的运行记录", "对比上周"], () => stream("看过啦，主人。这周一共 3 次运行，都是你自己测的，还没有外部用户。12-17 开始按结果收费，现在最该做的是把介绍页写清楚、加两张示例截图。要我先写个草稿给你看吗？"));
+  } else {
+    setTimeout(() => stream("嗯嗯，我在呢～你说的我都记着。"), 500);
+  }
+}
+const input = $("#input");
+function grow() { input.style.height = "38px"; input.style.height = Math.min(140, input.scrollHeight) + "px"; }
+input.addEventListener("input", grow);
+input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input.value); } });
+$("#composer").addEventListener("submit", e => { e.preventDefault(); send(input.value); });
+
+// 通话：球跟着“音量”变大变小；在听 → 在想 → 在说 → 在听
+let callTimer = null, amp = null;
+function callOn(on) {
+  $("#call").classList.toggle("on", on); $("#glow").classList.toggle("on", on); $("#app").classList.toggle("calling", on);
+  clearTimeout(callTimer); cancelAnimationFrame(amp);
+  if (!on) return;
+  const seq = [["listening", "在听你说", "<small>你</small>云宝，今天的数据怎么样"], ["thinking", "在想", "<small>你</small>云宝，今天的数据怎么样"],
+               ["speaking", "她在说", "<small>远黛</small>今天又多了两次运行，有一次是陌生人用的哦！"], ["listening", "在听你说", "<small>你</small>…"]];
+  let k = 0; const step = () => { const [s, t, l] = seq[k % seq.length]; $("#call").dataset.s = s; $("#cstate").textContent = t; $("#cline").innerHTML = l; k++; callTimer = setTimeout(step, s === "thinking" ? 1400 : 2600); };
+  step();
+  const t0 = performance.now(); const loop = (t) => { const s = $("#call").dataset.s; const a = s === "thinking" ? 0 : (Math.sin((t - t0) / 120) * .5 + .5) * (s === "speaking" ? .18 : .1) * (0.6 + Math.random() * .4);
+    if (s !== "thinking") $("#ball").style.transform = `scale(${1 + a})`; else $("#ball").style.transform = ""; amp = requestAnimationFrame(loop); };
+  amp = requestAnimationFrame(loop);
+}
+$("#callBtn").onclick = () => callOn(true);
+$("#endCall").onclick = () => callOn(false);
+
+// 抽屉、命令面板、快捷键
+document.querySelectorAll("[data-open]").forEach(b => b.onclick = () => {
+  const id = b.dataset.open; if (id === "palette") { $("#palette").classList.add("on"); $("#pin").focus(); return; }
+  document.querySelectorAll(".drawer").forEach(d => d.classList.toggle("on", d.id === id && !d.classList.contains("on")));
+});
+$("#palette").onclick = e => { if (e.target.id === "palette" || e.target.classList.contains("row")) { $("#palette").classList.remove("on"); if (e.target.classList.contains("row")) toast(e.target.firstChild.textContent.trim()); } };
+document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#palette").classList.add("on"); $("#pin").focus(); }
+  if (e.key === "Escape") { $("#palette").classList.remove("on"); document.querySelectorAll(".drawer").forEach(d => d.classList.remove("on")); callOn(false); }
+  if (e.key === " " && document.activeElement !== input && document.activeElement.tagName !== "INPUT") { e.preventDefault(); callOn(!$("#call").classList.contains("on")); }
+});
+
+// 切换三套
+function setStyle(s) { document.body.className = s; document.querySelectorAll("#proto button").forEach(b => b.classList.toggle("on", b.dataset.s === s)); history.replaceState(null, "", "?style=" + s); msgs.scrollTop = 1e9; }
+document.querySelectorAll("#proto button").forEach(b => b.onclick = () => setStyle(b.dataset.s));
+const q = new URLSearchParams(location.search);
+setStyle(q.get("style") || "warm");
+if (q.get("call")) callOn(true);
+if (q.get("open")) document.getElementById(q.get("open")).classList.add("on");
+</script>
+</body>
+</html>

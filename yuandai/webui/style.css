@@ -1527,3 +1527,7 @@ body.mode-her .voice-heard { color: #fff; }
 .card.dev-fold > summary::after { content: "›"; margin-left: 2px; }
 .card.dev-fold[open] > summary { margin-bottom: 12px; }
 .card.dev-fold[open] > summary::after { content: "⌄"; }
+
+/* 电话里那句按上下文听懂过：气泡下面小字留着识别原文 */
+.msg.user:has(.heard-raw) { flex-wrap: wrap; }
+.msg.user .heard-raw { flex-basis: 100%; text-align: right; font-size: 12px; color: var(--muted); margin-top: 4px; }

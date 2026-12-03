@@ -999,6 +999,16 @@ function addUser(text, isVoice, images, files) {
   row.append(el("div", "bubble" + (isVoice ? " voice" : ""), text));
   $("#messages").append(row);
   scrollDown();
+  return row;
+}
+
+// 电话里那句按上下文听懂过（hearing.py）：气泡里是听懂的，下面小字留着识别原样转出来的
+function markHeard(row, raw) {
+  if (!row || !raw) return;
+  let note = row.querySelector(".heard-raw");
+  if (!note) { note = el("div", "meta heard-raw"); row.append(note); }
+  note.textContent = "识别原文：" + raw;
+  note.title = "语音识别原样转出来的字；远黛按前后文听成了上面这句";
 }
 
 function addAssistant(answerText, isErr, media) {
@@ -1589,7 +1599,7 @@ async function loadHistory() {
   const r = await api("/api/history");
   currentChat = r.chat_id || "";
   r.messages.forEach((m, i) => {
-    if (m.role === "user") addUser(m.content, false, m.images, m.files);
+    if (m.role === "user") { const row = addUser(m.content, false, m.images, m.files); if (m.heard) markHeard(row, m.heard); }
     else if (m.role === "assistant" && m.proactive) addProactive(m.content, m.proactive.id, !!m.proactive.reminder);
     else if (m.role === "assistant" && m.error) {
       // 没做成的那一轮：照样显示你说的话和原因；是这段对话的最后一条时，还能接着做
@@ -3445,6 +3455,16 @@ function onVoiceEvent(ev) {
       voice.turn.steps.append(el("div", "thought model-note", "↳ 你插话了，她先停下来听你说"));
     }
     voice.turn = null;
+    return;
+  }
+  if (ev.type === "user_understood") {
+    const bubbles = document.querySelectorAll("#messages .msg.user .bubble.voice");
+    const last = bubbles[bubbles.length - 1];
+    if (!last) return;
+    const now = last.textContent;
+    last.textContent = ev.raw && now.endsWith(ev.raw) ? now.slice(0, now.length - ev.raw.length) + ev.text : ev.text;
+    if (voice.turn) voice.turn.goal = last.textContent;
+    markHeard(last.closest(".msg"), ev.raw);
     return;
   }
   if (ev.type === "user") {

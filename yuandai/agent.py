@@ -19,6 +19,7 @@ from .config import Settings
 from .documents import MAX_FILES
 from .context import Compactor, default_budget
 from .expressive import maybe_media, media_at_start, split_media
+from .hearing import note as heard_note
 from .gestures import _LINE as GESTURE_LINE, CLOSERS as STAGE_CLOSERS, OPENERS as STAGE_OPENERS, split_gesture, stage_at_start
 from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, as_him, day_label, format_memory_prompt, week_calendar,
                      is_denied, select_episodes, select_for_prompt, select_lessons, superseded_ids)
@@ -465,14 +466,26 @@ CUT_NOTE_NOTHING = "（这段回答还没说出来就被用户打断了，用户
 # 以前打电话时才把说明加进系统提示：系统提示一变，本机模型就得把整段说明和前面的对话从头重读一遍——
 # 他一打电话，第一句要多等十几二十秒；挂了再打字，又要重读一遍。
 VOICE_TAG = "（电话里说的）"
-VOICE_HINT = """## 语音对话
-他有时会直接跟你打电话。他的话后面标着“""" + VOICE_TAG + """”时，是对着麦克风说的（语音识别转成的文字，
-可能有同音字、错别字或漏字，按最合理的意思理解；实在听不明白就像打电话时那样问一句“啊？你说什么”）。
-回这样的话时，你说的每个字都会直接念给他听，所以：
+VOICE_HINT = """## 语音对话、语音输入：他的话很多是说出来再转成字的
+他有时会直接跟你打电话：他的话后面标着“""" + VOICE_TAG + """”时，是对着麦克风说的，经过语音识别才变成字。
+打字框里发来的也常常不是一个个字敲的：他经常用输入法的语音输入，说一段、输入法转成字就发了，你分不出来。
+带“呃”“嗯”“那个”、字重复（“他他”）、断句奇怪、有说不通的同音字，多半就是这样来的。
+识别（不管是电话里的还是输入法的）听不懂上下文、不认识他常说的词，只按声音出字：同音近音的词常认错（人名、网站名、项目名、
+数字最容易错，比如“奖励你一个亲亲”认成“一个千亲”、“千图网”认成“前途网”），也会多出“嗯”“呃”或者丢字。
+所以他的话都要像人听人说话那样听，不要逐字较真：
+- 先按前后文和你对他的了解想他本来想说什么，按那个意思回，别照字面较真；
+- 有说不通、和前文对不上的地方，就是可能听错了：有把握就按你听懂的接着说，拿不准就顺口问一句（“你是说千图网吧？”）；
+- 从他话里来的数字、名字、约定、要做的事，听着不合常理（“一千个亲亲”）或者跟前文对不上，就先别当真：
+  别记下来、别一直惦记、别拿它要账，确认了再说；
+- 他说你听错了、是识别错了：照他说的改过来，之前因此记下的、答应的也跟着改；以后同样的词再出现你要能认出来
+  （值得的话记一条“他说的 X 语音里常被识别成 Y”）；
+- 后面还跟着“（识别原文：……）”的，是程序按上下文先帮你听了一遍：前面是听懂的那句，括号里是识别原样转出来的字。
+  觉得程序听歪了，就按原文自己判断。
+回标着“""" + VOICE_TAG + """”的话时，你说的每个字都会直接念给他听，所以：
 - 就像在打电话：口语、简短，一般一到三句话，想到什么先说什么，可以有“嗯”“诶”这样的语气词；
 - 不要用 Markdown、列表符号、表格、代码块、表情符号，也不要念网址；不发语音条、表情包、图片（不写那些【】标记）；
 - 需要给出长内容（代码、表格、长清单）时，写进文件，然后口头告诉用户文件名和位置。
-没有这个标记的话是打字发来的，照平常聊天回。"""
+没有这个标记的话是在聊天框里发的（打的字或者输入法语音转的），照平常聊天回。"""
 
 
 # 她看的说明里不叫他“用户”（她会跟着叫）：都换成“他”（memory.as_him；引号里的“用户”不换）
@@ -885,9 +898,10 @@ class Agent:
 
     def chat(self, user_input: str, on_step: Callable[[StepRecord], None] | None = None,
              should_stop: Callable[[], bool] | None = None, voice: bool = False,
-             images: list[str] | None = None, files: list[str] | None = None) -> RunResult:
-        """她在回答他：这一轮里远黛自己的本机大脑先紧着她用，后台的事等她答完（models.foreground_turn）。"""
-        return foreground_turn(lambda: self._chat_turn(user_input, on_step, should_stop, voice, images, files))
+             images: list[str] | None = None, files: list[str] | None = None, heard: str = "") -> RunResult:
+        """她在回答他：这一轮里远黛自己的本机大脑先紧着她用，后台的事等她答完（models.foreground_turn）。
+        heard：电话里这句识别原样转出来的字（hearing.py 按上下文听懂后和 user_input 不一样时才给）。"""
+        return foreground_turn(lambda: self._chat_turn(user_input, on_step, should_stop, voice, images, files, heard))
 
     def _chat_turn(
         self,
@@ -897,6 +911,7 @@ class Agent:
         voice: bool = False,
         images: list[str] | None = None,
         files: list[str] | None = None,
+        heard: str = "",
     ) -> RunResult:
         """处理一条用户输入，内部循环直到模型给出最终回答、触顶预算或被用户停止。
         images：他这句话带的图片（data/media 里的文件名）；回答前先看一遍（vision.Looker.describe）。
@@ -943,7 +958,8 @@ class Agent:
         from .vision import seen_block
         from .documents import attach_block
         self._turn_voice = voice
-        spoken = user_input + (VOICE_TAG if voice else "") \
+        self._turn_heard = heard if voice and heard and heard.strip() != user_input.strip() else ""
+        spoken = user_input + (VOICE_TAG if voice else "") + (heard_note(self._turn_heard) if self._turn_heard else "") \
             + ("\n\n" + seen_block(self._turn_images) if self._turn_images else "") \
             + ("\n\n" + attach_block(self._turn_files) if self._turn_files else "")
         # 这句话以后在对话里会标上时间（隔了一阵才说的）：现在就标好，下一句发的时候这里不用变
@@ -965,7 +981,8 @@ class Agent:
         self.speak_while_writing = voice
         from .updates import running as _version
         run.event("task.started", actor="user", goal=user_input, model=self.settings.model, version=_version(),
-                  memories=[m.id for m in related], context_turns=len(context) // 2)
+                  memories=[m.id for m in related], context_turns=len(context) // 2,
+                  **({"voice": True} if voice else {}), **({"heard": self._turn_heard} if self._turn_heard else {}))
         run.checkpoint(messages)
         emit(StepRecord("task", {"task_id": run.task_id, "resumed": False}))
         try:
@@ -1136,6 +1153,7 @@ class Agent:
         self._turn_files = None
         self._turn_context, self._added_heard = "", []
         self._turn_voice = bool(interjection) and self.speak_while_writing   # 电话里插话接着做：那句话本来就是电话里说的
+        self._turn_heard = ""
         self._turn_started = next((self._history[i - 1].get("t") for i in range(len(self._history) - 1, 0, -1)
                                    if self._history[i].get("task_id") == task_id), None)
         emit = on_step or (lambda _s: None)
@@ -1782,7 +1800,8 @@ class Agent:
                                   **({"images": self._turn_images} if self._turn_images else {}),
                                   **({"files": self._files_kept()} if self._turn_files else {}),
                                   **({"context": self._turn_context} if getattr(self, "_turn_context", "") else {}),
-                                  **({"voice": True} if getattr(self, "_turn_voice", False) else {})})
+                                  **({"voice": True} if getattr(self, "_turn_voice", False) else {}),
+                                  **({"heard": self._turn_heard} if getattr(self, "_turn_heard", "") else {})})
             for text, at in self._added_heard:     # 她做着的时候他补充的话（看到了的）：跟在这句后面
                 self._history.append({"role": "user", "content": text, "t": round(at, 3), "added": True})
             answer, result.media = self._send_media(answer, wants, emit, worked=self._used_real_tools(messages))
@@ -2026,6 +2045,7 @@ def plain_context(history: list[dict], with_context: bool = False) -> list[dict]
     out: list[dict] = []
     for m, note in _did_carry(history):
         content = context_marks(m["content"], m.get("media")) + (VOICE_TAG if m.get("voice") and m["role"] == "user" else "") \
+            + (heard_note(m["heard"]) if m.get("heard") and m.get("voice") and m["role"] == "user" else "") \
             + ("\n\n" + seen_block(m["images"]) if m.get("images") else "") \
             + ("\n\n" + attach_block(m["files"], full=False) if m.get("files") else "")
         if with_context and m.get("context") and m["role"] == "user":

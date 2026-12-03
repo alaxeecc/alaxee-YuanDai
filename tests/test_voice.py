@@ -108,6 +108,8 @@ def env(tmp_path):
     client = TestClient(app, base_url="http://127.0.0.1:8765")
     prepared: list = []
     state.local_stt_prepare = lambda data_dir: prepared.append(str(data_dir)) or {}
+    # 电话里的话先“听懂”一遍（hearing.py）要多问一次模型：这里的测试只管别的，原样交给她
+    state.voice_listen = lambda agent, text, stopped=None: {"text": text, "raw": text, "changed": False, "secs": 0.0}
     return {"client": client, "state": state, "tmp": tmp_path, "app": app, "prepared": prepared}
 
 
@@ -2026,3 +2028,39 @@ def test_offer_says_right_away_when_her_side_has_no_address(env, monkeypatch):
     assert r.status_code == 503 and "安全软件" in r.json()["detail"]
     assert reported and reported[0][0] == "语音通话" and "绑不上的" in reported[0][2] and closed
     vc.ICE_NOTES.update(found=[], fallback=[], bind=[], error="")
+
+
+def test_voice_brain_hears_with_context_before_she_answers(env):
+    """12-03 云端：他说“那奖励给你一个亲亲吧”，识别成“一个千亲”，她当成一千个亲亲记了一下午账。
+    现在交给她之前先按上下文听一遍：她看到听懂的那句 + 识别原文；网页上气泡换成听懂的。"""
+    st = env["state"]
+    st.voice_listen = None                       # 用真的 hearing.listen
+    st.agent.llm = MockLLM([
+        {"role": "assistant", "content": '{"text": "那奖励给你一个亲亲吧嗯。", "changed": true}', "tool_calls": []},
+        {"role": "assistant", "content": "嘿嘿，那我收下啦。", "tool_calls": []}])
+    brain = env["app"].state.make_voice_brain()
+    events = []
+    assert brain.run("那奖励给你一个千亲吧嗯。", events.append) == "嘿嘿，那我收下啦。"
+    hear = [e for e in events if e["type"] == "user_understood"]
+    assert hear == [{"type": "user_understood", "text": "那奖励给你一个亲亲吧嗯。", "raw": "那奖励给你一个千亲吧嗯。",
+                     "secs": hear[0]["secs"]}]
+    said = st.agent.llm.calls[1][-1]["content"]
+    assert "那奖励给你一个亲亲吧嗯。（电话里说的）（识别原文：那奖励给你一个千亲吧嗯。）" in said
+    assert "识别原文" in st.agent.llm.calls[1][0]["content"]      # 系统提示里告诉她这是什么
+    user = st.agent.history[0]
+    assert user["content"] == "那奖励给你一个亲亲吧嗯。" and user["heard"] == "那奖励给你一个千亲吧嗯。" and user["voice"]
+    from yuandai.agent import plain_context
+    assert "（识别原文：那奖励给你一个千亲吧嗯。）" in plain_context(st.agent.history)[0]["content"]
+
+
+def test_voice_brain_hands_over_unchanged_words_as_before(env):
+    st = env["state"]
+    st.voice_listen = None
+    st.agent.llm = MockLLM([
+        {"role": "assistant", "content": '{"text": "我今天洗头了", "changed": false}', "tool_calls": []},
+        {"role": "assistant", "content": "香香的～", "tool_calls": []}])
+    brain = env["app"].state.make_voice_brain()
+    events = []
+    brain.run("我今天洗头了", events.append)
+    assert not [e for e in events if e["type"] == "user_understood"]
+    assert "识别原文" not in st.agent.llm.calls[1][-1]["content"] and "heard" not in st.agent.history[0]
