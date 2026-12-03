@@ -977,6 +977,7 @@ class Agent:
         self._plan, self._watch = Plan(), LoopWatch()
         self._compactor = None
         self.tools.opened = set()                     # 工具多的外部服务：每个任务要用时再打开
+        self.tools.task_id = run.task_id              # 工作台（workbench.py）：这个任务的副本、留底按任务记
         self._escalated = False
         self.speak_while_writing = voice
         from .updates import running as _version
@@ -1173,6 +1174,7 @@ class Agent:
         self.tools.reopen_from(messages)
         self._escalated = bool(meta.get("escalated"))       # 上次已经换成复杂任务的模型：接着用
         run = self.tasks.reopen(task_id)
+        self.tools.task_id = task_id                  # 接着做：还用这个任务原来的副本
         run.event("task.resumed", actor="user", previous_status=previous)
         emit(StepRecord("task", {"task_id": task_id, "resumed": True, "goal": meta.get("goal", "")}))
         if not self._plan.empty():
@@ -1321,6 +1323,9 @@ class Agent:
         run.event("tool.finished", name=name, call_id=tc.get("id", ""),
                   ok=not tool_result.startswith("错误") and not unknown, unknown=unknown,
                   result_preview=tool_result[:1000], result_chars=len(tool_result), ms=ms)
+        bench = getattr(self.tools, "workbench", None)
+        for type_, data in (bench.drain(run.task_id) if bench is not None else []):
+            run.event("workbench." + type_, **data)       # 拿了副本 / 合并 / 检查没过：同步到云端，好算“怎么算成”
         run.checkpoint(messages)
         images = re.findall(r"\[图片 (mcp-\d{8}-\d{6}-[0-9a-f]{6}\.(?:png|jpg|webp|gif))\]", tool_result)[:8]
         emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
@@ -1737,6 +1742,17 @@ class Agent:
                     emit(StepRecord("thought", {"content": answer}))
                 messages.append({"role": "user", "content": aside(unfinished_prompt(self._plan))})
                 run.event("plan.unfinished", steps=[s["text"] for s in self._plan.open_steps()])
+                run.checkpoint(messages)
+                continue
+            # 副本里改了还没合并回他的项目（workbench.py）：提醒一次——不然他的项目还是原样，她却说改好了
+            bench = getattr(self.tools, "workbench", None)
+            note = bench.unmerged_note(run.task_id) if bench is not None and not self._watch.bench_asked else ""
+            if note and not stopped() and not (cap and steps >= cap):
+                self._watch.bench_asked = True
+                if answer:
+                    emit(StepRecord("thought", {"content": answer}))
+                messages.append({"role": "user", "content": aside(note)})
+                run.event("workbench.unmerged", note=note[:400])
                 run.checkpoint(messages)
                 continue
             # 交差前先验收（planning.py，2026-12-03 他要“像 Antigravity 那样自动测试、反复验证”）：

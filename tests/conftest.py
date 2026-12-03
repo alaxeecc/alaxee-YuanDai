@@ -10,6 +10,8 @@ os.environ["YUANDAI_HOME"] = tempfile.mkdtemp(prefix="yuandai-test-home-")
 # 备份（keepsafe.py）也一样：不然空的临时 data 会把 %LOCALAPPDATA%\YuanDai\backup 里他真正的设置、
 # 聊天记录和 .env 拷进测试目录（2026-12-03 实测发生过）
 os.environ["YUANDAI_BACKUP_DIR"] = tempfile.mkdtemp(prefix="yuandai-test-backup-")
+# 工作台（workbench.py）不往跑测试的这个 Python 里放 .pth（那是给远黛自己的 Python 用的）
+os.environ["YUANDAI_NO_PY_HOOK"] = "1"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

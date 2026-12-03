@@ -234,3 +234,45 @@ select to_char(s.ts, 'MM-DD HH24:MI') t, s.data->>'heard' raw, s.data->>'goal' u
 from pi.task_events s
 where s.type = 'task.started' and s.data ? 'heard' and s.ts > now() - interval '7 days'
 order by s.ts desc;
+
+-- 17. 远黛本身 J“工作副本”（workbench.py，12-03 他说“这个做吧”）：改他的 git 项目先拿副本，在副本里跑命令和检查，
+--     过了才合并回去；不是 git 项目的文件改之前留底，他能一键撤回；她用远黛的 Python 装的包进 data/workbench/pylib。
+--     基线（11-27～12-03 云端）：7 件事改了他项目里的文件 58 次（55 次是 alaxee-Personal-Site），0 次在副本里；alaxee-Personal-Site 上直接 git add -A / commit / push 5 次以上，
+--     还删过远程分支；pip install 装进远黛自己的 Python 十几次（openpyxl ×6、formulas ×5、pyarrow、apify、psd-tools……）。
+--     怎么算成（从这一版起）：
+--       ① 动了他 git 项目的任务 ≥ 90% 有 workbench.copy（剩下的是拿不了副本：没有 git / 还没提交过）；
+--       ② 合并（workbench.merged）里检查没过就合并的 = 0（程序拦着），没有自动检查的（checked=false）单独看；
+--       ③ 交差时副本还没合并、她却说“改好了”的 = 0（workbench.unmerged 提醒之后看她怎么答）；
+--       ④ pip 装进远黛自己 site-packages 的 = 0（pip 输出里出现程序文件夹的 site-packages）。
+--     a) 每天：拿副本、跑检查（过 / 没过）、合并（有检查 / 没检查）、合并没成、提醒没合并、他撤回。
+select to_char(ts, 'MM-DD') d,
+       count(distinct task_id) filter (where type = 'workbench.copy') copied,
+       count(*) filter (where type = 'workbench.check' and (data->>'ok')::boolean) check_ok,
+       count(*) filter (where type = 'workbench.check' and not (data->>'ok')::boolean) check_fail,
+       count(*) filter (where type = 'workbench.merged' and (data->>'checked')::boolean) merged_checked,
+       count(*) filter (where type = 'workbench.merged' and not (data->>'checked')::boolean) merged_unchecked,
+       count(*) filter (where type = 'workbench.merge_failed') merge_failed,
+       count(*) filter (where type = 'workbench.unmerged') unmerged_nudge,
+       count(*) filter (where type = 'workbench.undone') undone
+from pi.task_events
+where type like 'workbench.%' and ts > now() - interval '7 days'
+group by 1 order by 1;
+--     b) ① 的分母：写过 git 项目文件的任务（写文件的结果里有“副本”的算进了副本；没有的看路径是不是他的 git 项目）。
+select to_char(c.ts, 'MM-DD') d, c.task_id, c.data->'arguments'->>'path' path,
+       exists (select 1 from pi.task_events w where w.task_id = c.task_id and w.type = 'workbench.copy') in_copy
+from pi.task_events c
+where c.type = 'tool.called' and c.data->>'name' in ('write_file', 'edit_file') and c.ts > now() - interval '7 days'
+  and (c.data->'arguments'->>'path') ~* '(AData\\Projects|AData/Projects)'
+order by c.ts desc;
+--     c) ③：提醒过没合并以后，她最后怎么答的。
+select to_char(u.ts, 'MM-DD HH24:MI') t, u.task_id,
+       left(regexp_replace(f.data->>'answer', '\s+', ' ', 'g'), 200) answer
+from pi.task_events u join pi.task_events f on f.task_id = u.task_id and f.type in ('task.completed', 'task.partial')
+where u.type = 'workbench.unmerged' and u.ts > now() - interval '7 days'
+order by u.ts desc;
+--     d) ④：pip 装到哪了（程序看她的命令记 workbench.pip：workbench = data\workbench\pylib，program = 远黛自己的 Python
+--        ——钩子没装上时才会有，other = 她写了路径的别的 Python，比如 ComfyUI 的）。以前的 pip 多带 -q，输出里看不出装到哪。
+select to_char(ts, 'MM-DD') d, data->>'into' into_, count(*) n, max(left(data->>'command', 100)) example
+from pi.task_events
+where type = 'workbench.pip' and ts > now() - interval '7 days'
+group by 1, 2 order by 1, 2;

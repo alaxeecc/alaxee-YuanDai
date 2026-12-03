@@ -886,6 +886,7 @@ const TOOL_LABELS = {
   look_at_image: "看图",
   list_ventures: "看自己的项目", start_venture: "开始自己的项目", venture_control: "处理项目",
   remember: "记住", correct_memory: "更正记忆", update_plan: "更新计划", record_check: "记下验收结果",
+  workbench_finish: "检查并合并副本", workbench_discard: "扔掉副本",
 };
 // 验收（planning.py）：她定的验收条件和验的结果
 const CHECK_MARK = { pending: "○", pass: "✓", fail: "✗", cant: "？", unverified: "○" };
@@ -2641,6 +2642,9 @@ const EVENT_LABELS = {
   "task.timed_out": "超时", "task.partial": "部分完成", "task.time_limit": "到了时间上限", "task.spinning": "原地打转，先停下", "task.resume_note": "继续前的进度说明",
   "tool.abandoned": "不再等这个工具", "model.abandoned": "不再等模型", "skill.loaded": "使用 Skill",
   "stepback.done": "退一步看", "stepback.failed": "退一步看没成", "task.stepback_stop": "该停下汇报了，先停下",
+  "workbench.copy": "拿了副本", "workbench.check": "跑检查", "workbench.merged": "合并回项目",
+  "workbench.merge_failed": "合并没成", "workbench.discarded": "扔掉副本", "workbench.unmerged": "提醒：副本没合并",
+  "workbench.undone": "你撤回了改动",
 };
 // 时间说人话：今天 11:23、昨天 09:10、11 月 2 日 10:00（不是今年再带上年份），不写到秒
 function fmtTime(t) {
@@ -2670,6 +2674,10 @@ function eventText(e) {
   if (e.type === "loop.hint") return (d.hint || "").slice(0, 160);
   if (e.type === "model.escalated") return `${d.reason || ""}，换成 ${d.model || ""}`;
   if (e.type === "stepback.done") return `${d.model || ""}：${(d.text || "").slice(0, 300)}`;
+  if (e.type === "workbench.copy") return `${d.repo}：这次在副本里改`;
+  if (e.type === "workbench.check") return `${d.ok ? "✓" : "✗"} ${d.command || ""}`;
+  if (e.type === "workbench.merged") return `${d.repo}：${d.files} 个文件` + (d.checked ? "（检查过了）" : "（没有自动检查）");
+  if (e.type === "workbench.undone") return (d.done || []).concat(d.problems || []).join("；");
   if (e.type === "skill.loaded") return `${d.name}${d.version ? " 版本 " + d.version : ""}（指纹 ${d.fingerprint}，她自己选的）`;
   return d.error || d.reason || (d.answer || "").slice(0, 160) || "";
 }
@@ -2700,6 +2708,7 @@ function renderTask(t) {
     err.querySelector(".err-go")?.remove();
     body.append(err);
   }
+  if (t.workbench) body.append(benchLine(t));
   const events = el("div", "task-event-box");
   body.append(events);
   detail.addEventListener("toggle", async () => {
@@ -2739,6 +2748,39 @@ function renderTask(t) {
   if (acts.children.length) card.append(acts);
   return card;
 }
+// 她这次改了他的项目（workbench.py）：git 项目在副本里改、过了检查才合并；别的文件改之前留了底。一键撤回
+function benchLine(t) {
+  const w = t.workbench, box = el("div", "task-bench");
+  const parts = [];
+  for (const c of w.copies || []) {
+    const n = (c.files || []).length;
+    if (c.status === "merged") parts.push(`${c.repo}：合并了 ${n} 个文件` + (c.check ? (c.check_ok ? `（${c.check} 过了）` : "") : "（没有能自动跑的检查）"));
+    else if (c.status === "open") parts.push(`${c.repo}：在副本里改着，还没合并` + (c.check_ok === false ? `（${c.check} 没过）` : "") + (c.merge_error ? "（合并没成）" : ""));
+    else if (c.status === "undone") parts.push(`${c.repo}：已撤回`);
+    else if (c.status === "discarded") parts.push(`${c.repo}：副本扔掉了，项目没动`);
+  }
+  const saved = (w.saved || []).filter(x => !x.restored);
+  if (saved.length) parts.push(`改了 ${saved.length} 个文件（改之前留了底）：` + saved.slice(0, 4).map(x => x.name + (x.new ? "（新建）" : "")).join("、") + (saved.length > 4 ? "…" : ""));
+  else if ((w.saved || []).length) parts.push("改过的文件已经放回原样");
+  box.append(el("span", "", parts.join("；") || "动过你的项目"));
+  if (w.undoable && t.status !== "running") {
+    const b = el("button", "ghost small", "撤回改动");
+    b.title = "合并进你项目的那次退掉（新加一次撤回的提交），改过的文件放回原样，新建的删掉";
+    b.addEventListener("click", async () => {
+      if (!confirm("撤回她这次对你项目的改动？")) return;
+      b.disabled = true; b.textContent = "正在撤回…";
+      try {
+        const r = await api(`/api/tasks/${encodeURIComponent(t.task_id)}/workbench/undo`, {});
+        toast(r.ok ? "撤回了" : "有的没撤回：" + r.problems.join("；"), !r.ok);
+        t.workbench = r.workbench;
+        box.replaceWith(benchLine(t));
+      } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = "撤回改动"; }
+    });
+    box.append(b);
+  }
+  return box;
+}
+
 async function dismissTask(url, btn) {
   btn.disabled = true;
   try {

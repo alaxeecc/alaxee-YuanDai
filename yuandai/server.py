@@ -264,6 +264,7 @@ class AppState:
         self.repair = None                       # 她自己修程序（self_repair.py）
         self.repairing = False
         self.repair_root: Path | None = None     # 测试：换成临时的 git 仓库（None：程序文件夹）
+        self.workbench = None                     # 她的工作台（workbench.py）
         self.repair_llm_factory = None           # 测试：修程序用的假模型
         self.repair_last: dict = {}
         self._repair_checked = 0.0
@@ -503,6 +504,14 @@ class AppState:
                                         notify=self._repair_notify, record=self._repair_record,
                                         pip_env=NET.subprocess_env)
         sr.register_tools(self.agent.tools, self.repair)
+        # 她的工作台（workbench.py）：改他的 git 项目先拿副本、过了检查才合并；改别的文件先留底；装的 Python 包不进远黛自己的
+        from . import workbench as wbm
+        if self.workbench is None or self.workbench.data_dir != Path(settings.data_dir).resolve():
+            self.workbench = wbm.Workbench(settings.data_dir, protected=lambda: [cfg.PROJECT_ROOT, self.repair_root])
+            bench = self.workbench
+            hook = (lambda: None) if os.environ.get("YUANDAI_NO_PY_HOOK") else bench.install_hook
+            threading.Thread(target=lambda: (hook(), bench.prune()), daemon=True, name="workbench-start").start()
+        wbm.register_tools(self.agent.tools, self.workbench)
         if self.updates is None:
             from . import paths
             from .updates import ReleaseUpdates, Updates
@@ -1495,6 +1504,9 @@ class AppState:
         for name in ("promise_later", "cancel_later", "start_venture", "venture_control", "venture_terms"):
             a.tools._tools.pop(name, None)        # 这次就是来兑现的：不再往后推
         a.later = None
+        if self.workbench is not None:            # 兑现答应他的事时改他的项目：一样先拿副本
+            from . import workbench as wbm
+            wbm.register_tools(a.tools, self.workbench)
         a._history = [copy.deepcopy(m) for m in main.history if not m.get("failed") and not m.get("error")][-12:]
         a.progress = lambda _l: None
         return a
@@ -4379,10 +4391,17 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if work:
             g["done"] = [m for m in g["done"] if is_work(m)]
         offset, limit = max(0, offset), max(1, min(limit, 100))
-        return {"running": [summarize(m) for m in g["running"]],
-                "unfinished": [summarize(m) for m in g["unfinished"]],
-                "done": [summarize(m) for m in g["done"][offset:offset + limit]],
+        return {"running": [_benched(m) for m in g["running"]],
+                "unfinished": [_benched(m) for m in g["unfinished"]],
+                "done": [_benched(m) for m in g["done"][offset:offset + limit]],
                 "done_total": len(g["done"]), "offset": offset}
+
+    def _benched(meta: dict) -> dict:
+        """任务卡：动过他的项目的（workbench.py）带上改了什么、能不能撤回。"""
+        out = summarize(meta)
+        if st.workbench is not None and st.workbench.folder(meta["task_id"]).is_dir():
+            out["workbench"] = st.workbench.brief(meta["task_id"])
+        return out
 
     def _unstick() -> None:
         """确认眼下没有任务在跑时，把还挂着“进行中”的任务改成“被中断”（可以继续，也可以不做了）。"""
@@ -4420,7 +4439,24 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if meta is None:
             raise HTTPException(404, "找不到这个任务")
         events = st.tasks.events(task_id)
-        return {"task": summarize(meta), "events": events, "sequence_problems": check_sequence(events)}
+        bench = st.workbench.brief(task_id) if st.workbench is not None else None
+        return {"task": summarize(meta), "events": events, "sequence_problems": check_sequence(events),
+                "workbench": bench}
+
+    @app.post("/api/tasks/{task_id}/workbench/undo")
+    def task_workbench_undo(task_id: str):
+        """撤回她这个任务对他的项目做的改动（workbench.py）：合并过的退掉，留过底的文件放回原样。"""
+        if st.workbench is None or not st.workbench.state(task_id):
+            raise HTTPException(404, "这个任务没有动过你的项目")
+        if st.busy and getattr(st.agent.tools, "task_id", "") == task_id:
+            raise HTTPException(409, "她还在做这件事，等她做完再撤回")
+        out = st.workbench.undo(task_id)
+        meta = st.tasks.meta(task_id)
+        if meta is not None:                     # 记一笔（不改任务状态）
+            from .tasks import TaskRun
+            TaskRun(st.tasks, task_id, meta, seq=st.tasks._last_seq(task_id)).event("workbench.undone", actor="user", ok=out["ok"],
+                                           done=out["done"][:20], problems=out["problems"][:10])
+        return {**out, "workbench": st.workbench.brief(task_id)}
 
     @app.post("/api/tasks/{task_id}/resume")
     def task_resume(task_id: str):

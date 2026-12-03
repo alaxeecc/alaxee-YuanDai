@@ -64,7 +64,8 @@ class JobManager:
         self._ids = itertools.count(1)
 
     # ---------- 开、看、停 ----------
-    def start(self, command: str, cwd: Path, log_dir: Path, name: str = "", shell: str = "cmd") -> Job:
+    def start(self, command: str, cwd: Path, log_dir: Path, name: str = "", shell: str = "cmd",
+              env: dict | None = None) -> Job:
         with self._lock:
             running = [j for j in self._jobs.values() if j.running]
             if len(running) >= MAX_RUNNING:
@@ -73,7 +74,7 @@ class JobManager:
             jid = f"job{next(self._ids)}-{int(time.time()) % 100000}"
         log_dir.mkdir(parents=True, exist_ok=True)
         log = log_dir / f"{jid}.log"
-        env = command_env(PYTHONUNBUFFERED="1")
+        env = command_env(PYTHONUNBUFFERED="1", **(env or {}))
         kw: dict = {}
         if sys.platform == "win32":
             kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
