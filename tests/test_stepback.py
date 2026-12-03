@@ -144,7 +144,7 @@ def test_without_a_stronger_model_nothing_extra(settings):
 def test_judge_sees_her_tool_groups_and_no_hardcoded_rules(settings):
     """给它看她有哪些工具组（是事实，留着）；12-02 #172 写死的“注意”几条撤掉（违背“不加任何写死的规则”）。"""
     b = sb.StepBack(2)
-    b.add("run_command", {"command": "dir C:\\AData\\Projects"}, "alaxee-Personal-Site")
+    b.add("run_command", {"command": "dir C:\\Users\\someone\\Projects"}, "alaxee-Personal-Site")
     asked = b.prompt("帮我梳理一下我的 GitHub 仓库", "", "browser、github、windows")
     assert "browser、github、windows" in asked and "注意：" not in asked and "步数上限" not in asked
     assert "（没有）" in sb.StepBack(2).prompt("x", "")

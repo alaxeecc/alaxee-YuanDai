@@ -2289,7 +2289,7 @@ def test_snapshot_for_the_cloud_has_placement_memory_and_models_but_no_paths(env
     b.ram_free_fn = lambda: 2.8
     b.gpu_check()
     b._state["baseline"] = {"name": "qwen3-4b-heretic-f16.gguf", "write": 34.4,
-                            "engine": "C:\\AData\\Projects\\alaxee-YuanDai\\data\\brain\\engine\\b12843\\llama-server.exe"}
+                            "engine": "C:\\Users\\someone\\Projects\\yuandai\\data\\brain\\engine\\b12843\\llama-server.exe"}
     data, key = b.snapshot()
     eng = "C:\\YD\\brain\\engine\\b12927\\llama-server.exe"
     b._state["live"] = {f"D:\\models\\Qwen3.8-27B-IQ3_S.gguf|{eng}": {
@@ -2305,7 +2305,7 @@ def test_snapshot_for_the_cloud_has_placement_memory_and_models_but_no_paths(env
     best = data["tune"]["Qwen3.8-27B-IQ3_S.gguf @ b12927"]
     assert best["tried"] == 3 and [r["write"] for r in best["best"]] == [22.0, 15.0] and "MTP" in best["best"][0]["profile"]
     assert "models" not in json.dumps(data["live"]) and "YD" not in json.dumps(data)
-    assert data["baseline"]["engine"] == "llama-server.exe" and "AData" not in json.dumps(data)   # 12-02 第一份记录漏了这个
+    assert data["baseline"]["engine"] == "llama-server.exe" and "someone" not in json.dumps(data)   # 12-02 第一份记录漏了这个
     assert data["enabled"] is True and data["status"] == lb.READY
     assert data["model"]["path"] == "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"
     assert data["hardware"]["gpu"] == "RX 9060 XT" and data["placement"]

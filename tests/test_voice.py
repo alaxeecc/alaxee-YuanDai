@@ -1397,10 +1397,12 @@ def test_local_tts_endpoints_prepare_and_reserve(env):
         assert r.status_code == 409 and "语音组件" in r.json()["detail"]      # 要先装语音组件
         return
     assert len(TTS_PREPARED) == before + 1 and "local_tts" in r.json()["voice"]
-    r = c.post("/api/voice/preview", json={"tts": "local", "voice": "voxcpm2:shy"})
+    r = c.post("/api/voice/preview", json={"tts": "local", "voice": "voxcpm2:su"})
     assert r.status_code == 409 and "准备本机朗读" in r.json()["detail"]
-    r = c.post("/api/voice/use", json={"tts": "local", "voice": "voxcpm2:whisper"}).json()
-    assert r["voice"]["settings"]["tts_voice"] == "voxcpm2:whisper" and r["voice"]["voice_now"] == "voxcpm2:whisper"
+    # 预设不再列出来（12-03）：羞羞、悄悄选不了，只有默认的那个（他还没做过自己的声音时）
+    assert c.post("/api/voice/use", json={"tts": "local", "voice": "voxcpm2:whisper"}).status_code == 400
+    r = c.post("/api/voice/use", json={"tts": "local", "voice": "voxcpm2:su"}).json()
+    assert r["voice"]["settings"]["tts_voice"] == "voxcpm2:su" and r["voice"]["voice_now"] == "voxcpm2:su"
     assert len(TTS_PREPARED) == before + 2                                 # 选了本机朗读、还没下：开始准备
     assert st.tts_want() == "voxcpm2"
     c.post("/api/voice/use", json={"tts": "edge", "voice": "zh-CN-XiaoyiNeural"})
@@ -1454,12 +1456,12 @@ def test_local_tts_preview_starts_the_model_and_speaks(env):
     real = vp.make_tts
     vp.make_tts = lambda tts, report, transport=None, call=False: real(tts, report, transport=app_transport, call=call)
     try:
-        r = c.post("/api/voice/preview", json={"tts": "local", "voice": "voxcpm2:shy"})
+        r = c.post("/api/voice/preview", json={"tts": "local", "voice": "voxcpm2:su"})
     finally:
         vp.make_tts = real
     assert r.status_code == 200, r.text
     assert r.content[:4] == b"RIFF" and started and t.ready("voxcpm2")
-    assert seen[-1]["input"] == f"({lt.PRESET_STYLES['shy']})" + vc.SAMPLE_LINE and seen[-1]["flow_steps"] == lt.steps_for(lt.DEFAULT_QUALITY)
+    assert seen[-1]["input"] == f"({lt.PRESET_STYLES['su']})" + vc.SAMPLE_LINE and seen[-1]["flow_steps"] == lt.steps_for(lt.DEFAULT_QUALITY)
     assert t.target() == "voxcpm2"                                         # 试听完先开着一会儿（再听别的不用重新加载）
     assert c.get("/api/voice").json()["settings"]["tts"] == "local"
 
@@ -1646,7 +1648,7 @@ def test_design_voice_from_words_then_pick_and_delete(env, monkeypatch):
     assert lt.is_designed(vid) and info["design"]["done"] == f"voxcpm2:{vid}"
     local = info["voices"]["local"]
     # 做好的排最前面（只出现一次，2026-12-01 起只有 VoxCPM2），标着是他做的
-    assert [v["id"] for v in local[:1]] == [f"voxcpm2:{vid}"] and not local[1].get("designed")
+    assert [v["id"] for v in local] == [f"voxcpm2:{vid}"]          # 预设不再列出来（12-03），只有他做的
     assert local[0]["designed"] and local[0]["name"] == "慵懒" and "清甜" in local[0]["desc"]
     assert local[0]["style"] == "二十出头、声音清甜 有点慵懒"
     assert info["settings"]["local_voices"][0]["name"] == "慵懒"

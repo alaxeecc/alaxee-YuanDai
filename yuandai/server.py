@@ -1595,6 +1595,9 @@ class AppState:
                 disable_skill=self._disable_own_skill, notify=self._evolve_notify)
         finally:
             self.reviewing = False
+        if isinstance(rec, dict):
+            diag.event("evolve.reviewed", **{k: (v if isinstance(v, (int, float, bool)) else str(v)[:300])
+                                             for k, v in list(rec.items())[:20]})
         if self.study_auto and not self.busy:
             self.start_study()           # 复盘出了新题、或发现有题退步了：照常趁空闲练（一天最多几道）
         return rec
@@ -1888,12 +1891,17 @@ class AppState:
             _msg, m = remember(self.memory, lesson, LESSON, False, evidence, via="evolve")
             return m.id if m else ""
 
-        return ev.study(runner(weak), teacher, self.lessons_now, adopt,
-                        strong_runner=runner(strong) if strong is not None else None,
-                        teacher_label=route.get("model", "") if strong is not None else "",
-                        should_stop=lambda: self.busy, notify=self._evolve_notify, retire=self._retire_lesson,
-                        skills_getter=self.skills_now, save_skill=self._save_own_skill,
-                        disable_skill=self._disable_own_skill)
+        changes = ev.study(runner(weak), teacher, self.lessons_now, adopt,
+                           strong_runner=runner(strong) if strong is not None else None,
+                           teacher_label=route.get("model", "") if strong is not None else "",
+                           should_stop=lambda: self.busy, notify=self._evolve_notify, retire=self._retire_lesson,
+                           skills_getter=self.skills_now, save_skill=self._save_own_skill,
+                           disable_skill=self._disable_own_skill)
+        # 她自己练了什么、改了什么：记到云端（以前只在本机 changes.jsonl，开发者看不出她到底有没有在自己进化）
+        diag.event("evolve.studied", count=len(changes or []),
+                   changes=[{"kind": c.get("kind", ""), "content": str(c.get("content") or "")[:300],
+                             "case": str(c.get("case_title") or "")[:100]} for c in (changes or [])[:10]])
+        return changes
 
     # 技能（skills.py）：练习时带上她现在能用的；她可以把一类事的做法写成技能，写错了的也会自己停用
     def skills_now(self) -> list[dict]:
@@ -2023,6 +2031,32 @@ class AppState:
         ex.prune_voices(media)
         autoplay = vc.VoiceSettings.from_local(cfg.read_local_settings(self.local_path)).autoplay
         return {"file": name, "seconds": ex.wav_seconds(wav), **({"autoplay": True} if autoplay else {})}
+
+    def call_voice_note(self, pcm: bytes, rate: int, done: dict) -> dict | None:
+        """电话里她这一轮说出去的声音（voice_pipeline.CallRecorder）→ 存成语音条、记到聊天记录里这句回答上。
+        聊天里这句就和打字时一样是一条语音（“转文字”看文字），不再只是一段字（2026-12-03 他：之前会发语音条，现在都是文字）。
+        “偶尔”用声音的不换（他要的是大多数时候看字）。返回 {"file", "seconds"}；不存返回 None。"""
+        from . import expressive as ex
+        from .voice_pipeline import pcm_to_wav
+        if self.chat_voice() not in ("often", "always") or self.agent is None:
+            return None
+        answer = str(done.get("answer") or "")
+        if not answer.strip():
+            return None
+        wav = pcm_to_wav(pcm, rate)
+        media = self.settings.data_dir / "media"
+        name = ex.new_voice_name()
+        try:
+            media.mkdir(parents=True, exist_ok=True)
+            (media / name).write_bytes(wav)
+        except OSError:
+            return None
+        ex.prune_voices(media)
+        note = {"file": name, "seconds": ex.wav_seconds(wav), "call": True}
+        if self.agent.attach_media(answer, {"voice": note}):
+            self.save_session()
+        diag.event("call.voice_note", task_id=str(done.get("task_id") or ""), seconds=note["seconds"])
+        return note
 
     def describe_stickers(self) -> None:
         """他直接放进 data/stickers、文件名看不出意思的表情包：后台看一眼写上意思（一次只看几个，同时只跑一个）。"""
@@ -3665,7 +3699,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         from . import local_tts as lt
         if st.tts is None or st.tts.job.get("running"):
             return False
-        return not all(st.tts.downloaded(m) for m in lt.ORDER) or not all(st.tts.has_ref(v[0]) for v in lt.VOICES)
+        # 声音：有他做的声音或者“酥酥”就够了（12-03 预设不要了，不再补做“羞羞”“悄悄”）
+        return not all(st.tts.downloaded(m) for m in lt.ORDER) or not st.tts.has_ref_any()
 
     def _voice_info() -> dict:
         info = vc.public_info(_voice_settings(), st.env_values(), _mask, _local_stt(), st.tts)
@@ -4100,7 +4135,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(404, "没有这个声音")
         s.local_voices = [v for v in s.local_voices if v["id"] != vid]
         if s.tts == "local" and lt.split_voice(s.tts_voice)[1] == vid:
-            s.tts_voice = ""                # 正在用的被删了：换回默认的声音
+            s.tts_voice = ""                # 正在用的被删了：换成他最新做的那个（VoiceSettings.from_local；一个都没了才用默认的）
         _save_voice_settings(s)
         if st.tts is not None:
             st.tts.forget(vid)
@@ -4243,7 +4278,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 pass
             task = asyncio.create_task(run_call(connection, r, brain, http_transport=voice_transport,
                                                 observer=observer, audio_observer=st.face.audio,
-                                                first=body.first.strip()[:200]))
+                                                first=body.first.strip()[:200], on_note=st.call_voice_note))
             app.state.voice_tasks = getattr(app.state, "voice_tasks", set())
             app.state.voice_tasks.add(task)
             task.add_done_callback(app.state.voice_tasks.discard)

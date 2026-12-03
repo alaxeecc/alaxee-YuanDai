@@ -182,19 +182,106 @@ def test_unavailable_without_a_git_repo(tmp_path):
     assert "改不了自己的程序" in rp.request("某个工具老是报错，应该能用")
 
 
-def test_installed_build_reports_problems_for_the_next_release(tmp_path, monkeypatch):
-    """安装包装的远黛没有 git：她改不了自己，记下的问题进任务记录（同步到云端），开发者在新版里修。"""
-    from yuandai import paths
-    plain = tmp_path / "app"
-    plain.mkdir()
-    monkeypatch.setattr(paths, "installed", lambda: {"version": "2026.1209.0930", "repo": "a/b"})
-    seen = []
-    rp = SelfRepair(tmp_path / "data", plain, record=lambda item, t, d: seen.append((item["id"], t, d)))
-    assert "安装包" in rp.unavailable()
-    out = rp.request("某个工具老是报错，应该能用")
-    assert "新版里修" in out and "已经修好" in out
-    assert seen == [("fix001", "selfrepair.reported", {"why": rp.unavailable()})]
+def installed_app(tmp_path) -> Path:
+    """装好的程序文件夹的样子：程序 + 测试 + 自带的 Python（不进仓库），没有 .git。"""
+    app = tmp_path / "app"
+    (app / "tests").mkdir(parents=True)
+    (app / "calc.py").write_text(BUGGY, encoding="utf-8")
+    (app / "tests" / "test_other.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    (app / "conftest.py").write_text("", encoding="utf-8")
+    (app / "python").mkdir()
+    (app / "python" / "python.exe").write_bytes(b"x" * 10)
+    (app / "installed.json").write_text("{}", encoding="utf-8")
+    return app
 
+
+def test_installed_build_fixes_itself_without_the_developer(tmp_path):
+    """2026-12-03 他：“她还是不能自己进化吗，光依赖你不是个好主意”。装好的程序（没有 git 仓库）以前只能把毛病记进云端等开发者，
+    现在第一次修时把程序文件夹变成仓库（自带的 Python 不进去），和从 git 拿下来的一样：在副本里改、跑测试、他同意就改进程序。"""
+    app = installed_app(tmp_path)
+    info = {"version": "2026.1203.2000", "sha": "abcdef1234", "repo": "a/b"}
+    recorded = []
+    rp = SelfRepair(tmp_path / "data", app, installed=lambda: info,
+                    record=lambda item, t, d: recorded.append((item.get("id"), t, d)))
+    # 以前“安装包装的”修不了、记成没修成的那条：能修以后重新排上
+    rp._save([{"id": "fix001", "t": 1, "updated": 1, "problem": "回复变成纯文字、不发语音条了", "evidence": "",
+               "source": "him", "key": "", "status": sr.FAILED, "attempts": 0,
+               "error": "这是安装包装的远黛，程序文件夹里没有能安全改和撤回的代码副本"}])
+    assert rp.unavailable() == ""
+    out = rp.request("calc.add 算出来的数不对，2 加 3 得 -1", "他说：加法怎么是减的")
+    assert "副本里改" in out and "新版里修" not in out and not any(t == "selfrepair.reported" for _i, t, _d in recorded)
+    agents = []
+
+    def make_agent(code):
+        a = FakeAgent(code, {"calc.py": FIXED, "tests/test_calc.py": NEW_TEST})
+        agents.append(a)
+        return a
+    r = rp.run(rp.get("fix002"), make_agent, should_stop=lambda: False)
+    assert r["outcome"] == "proposed", rp.get("fix002")
+    assert (app / ".git").exists() and (app / ".gitignore").exists()
+    tracked = git(app, "ls-files").split()
+    assert "calc.py" in tracked and "tests/test_other.py" in tracked
+    assert not any(f.startswith("python/") or f == "installed.json" for f in tracked)      # 自带的 Python 不进仓库
+    assert git(app, "log", "--format=%s").strip().splitlines()[-1].startswith("安装版 v2026.1203.2000（abcdef1）")
+    assert rp.get("fix001")["status"] == sr.QUEUED and rp.get("fix001")["error"] == ""      # 重新排上了
+    assert any(t == "selfrepair.adopted" and d["revived"] == ["fix001"] for _i, t, d in recorded)
+    assert "中文注释" in agents[0].prompts[0] and "PROJECT_STATE.md" not in agents[0].prompts[0]   # 安装包里没有这两份文档
+    rp.apply("fix002")
+    assert (app / "calc.py").read_text(encoding="utf-8") == FIXED and rp.get("fix002")["status"] == sr.APPLIED
+
+    # 他更新了：新版安装包把程序文件盖掉（她改的没了），别的文件也变了 → 新版记下来，她改过的再改上
+    (app / "calc.py").write_text(BUGGY, encoding="utf-8")
+    (app / "tests" / "test_calc.py").unlink()
+    (app / "new.py").write_text("X = 1\n", encoding="utf-8")
+    info["version"], info["sha"] = "2026.1204.0900", "1234567890"
+    assert rp.prepare() == ""
+    assert (app / "calc.py").read_text(encoding="utf-8") == FIXED and (app / "tests" / "test_calc.py").exists()
+    log = git(app, "log", "--format=%s").splitlines()
+    assert log[0].startswith("远黛自己修（更新后再改上）") and log[1].startswith("更新到 v2026.1204.0900")
+    assert "new.py" in git(app, "ls-files").split()
+    assert recorded[-1][1] == "selfrepair.reapplied" and rp.get("fix002")["status"] == sr.APPLIED
+
+    # 再更新：开发者把她的改动原样合进了新版 → 标成“已经在新版里了”，不再改一遍
+    info["version"] = "2026.1205.0900"
+    assert rp.prepare() == ""
+    assert rp.get("fix002")["status"] == sr.MERGED and recorded[-1][1] == "selfrepair.merged"
+
+
+def test_installed_build_gets_git_itself_and_needs_shipped_tests(tmp_path, monkeypatch):
+    """电脑上没有 git：自己下一个免安装的 MinGit（这里换成假的：把真的 git 链过去）。安装包没带测试的老版本：说清楚要更新。"""
+    import os
+    app = installed_app(tmp_path)
+    info = {"version": "2026.1203.2000", "sha": "abc"}
+    real = shutil.which("git")
+    fetched = []
+
+    def fake_fetch(target: Path):
+        fetched.append(target)
+        (target / "cmd").mkdir(parents=True)
+        exe = target / "cmd" / ("git.exe" if os.name == "nt" else "git")
+        exe.symlink_to(real)
+
+    rp = SelfRepair(tmp_path / "data", app, installed=lambda: info, git="no-such-git-here", fetch_git=fake_fetch)
+    assert rp.unavailable() == ""
+    assert rp.prepare() == "" and fetched == [tmp_path / "data" / "tools" / "mingit"]
+    assert rp.git.endswith(("git", "git.exe")) and (app / ".git").exists()
+    assert rp.prepare() == "" and len(fetched) == 1                     # 下过一次就用下好的
+    rp2 = SelfRepair(tmp_path / "data", app, installed=lambda: info, git="no-such-git-here", fetch_git=fake_fetch)
+    assert rp2._find_git() and len(fetched) == 1
+
+    def broken(target):
+        raise RuntimeError("下载地址都用不了")
+    old = installed_app(tmp_path / "old")
+    rp3 = SelfRepair(tmp_path / "data3", old, installed=lambda: info, git="no-such-git-here", fetch_git=broken)
+    assert "下载地址都用不了" in rp3.prepare() and "下载地址都用不了" in rp3.unavailable()
+    shutil.rmtree(old / "tests")
+    assert "没带测试" in SelfRepair(tmp_path / "data4", old, installed=lambda: info).unavailable()
+    rp4 = SelfRepair(tmp_path / "data5", app, installed=lambda: {}, python=str(tmp_path / "py" / "pythonw.exe"))
+    assert rp4.python.endswith("pythonw.exe")                                 # 旁边没有 python.exe：照用
+    (tmp_path / "py").mkdir()
+    (tmp_path / "py" / "python.exe").write_bytes(b"")
+    rp5 = SelfRepair(tmp_path / "data5", app, python=str(tmp_path / "py" / "pythonw.exe"))
+    assert rp5.python.endswith("python.exe") and not rp5.python.endswith("pythonw.exe")
 
 def test_crash_detection_and_forbidden_paths():
     assert sr.crash_of("read_file", "错误：工具 read_file 执行失败：AttributeError: 'NoneType'") == "AttributeError"

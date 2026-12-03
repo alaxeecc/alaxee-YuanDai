@@ -591,6 +591,10 @@ def test_she_reviews_herself_once_a_day_when_idle(env):
     r = c.get("/api/evals").json()
     assert r["reports"][0]["suite"] == "own"
     assert st.review_once() == {"outcome": "idle"}           # 今天复盘过了
+    # 云端看得到她自己进化做了什么（2026-12-03 以前只在本机，查不到）
+    st.problems.flush()
+    events = [e for t in st.problems.store.list(limit=5) for e in st.problems.store.events(t["task_id"])]
+    assert any(e["type"] == "evolve.reviewed" and e["data"]["retested"] == 1 for e in events)
 
 
 def test_she_practices_learns_a_lesson_and_it_can_be_undone(env):
@@ -608,6 +612,8 @@ def test_she_practices_learns_a_lesson_and_it_can_be_undone(env):
     assert [x["content"] for x in ev["changes"]] == [lesson] and ev["changes"][0]["undone"] is False
     assert ev["cases"][0]["study"]["result"] == "learned"
     assert lesson in [c for _i, c in st.lessons_now()]
+    events = [e for t in st.problems.store.list(limit=5) for e in st.problems.store.events(t["task_id"])]
+    assert any(e["type"] == "evolve.studied" and e["data"]["count"] >= 1 for e in events)
     # 她自己的题考一遍时带着学到的方法：过
     assert c.post("/api/evals/run", json={"suite": "own"}).status_code == 200
     for _ in range(100):

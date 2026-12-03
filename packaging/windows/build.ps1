@@ -42,9 +42,12 @@ if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force $app | Out-Null
 
 # ---------- 1. 程序文件 ----------
+# tests、pytest.ini、requirements-dev.txt：她在装好的程序里自己修程序要用（self_repair.py：改了要加测试、跑全部测试）。
+# 以前不带，装好的远黛一个毛病都修不了，只能等开发者（2026-12-03）。AGENTS.md、PROJECT_STATE.md 里有他的邮箱、
+# 电脑上的路径、云端项目，安装包是公开下载的：照旧不带（她修时看代码里的中文注释和测试）
 $include = @("yuandai", "skills", "evals", "money", "world", "stock", "config.yaml", "launch.py", "远黛.pyw",
              "requirements.txt", "requirements-voice.txt", "requirements-desktop.txt", "requirements-camera.txt",
-             ".env.example", "README.md")
+             ".env.example", "README.md", "tests", "pytest.ini", "requirements-dev.txt")
 Step "1/5 拿程序文件"
 Push-Location $root
 Native "git archive" { git -c core.quotepath=false archive --format=tar -o (Join-Path $out "src.tar") HEAD -- @include }
@@ -65,11 +68,12 @@ $stdlib = (Get-ChildItem $py -Filter "python3*.zip" | Select-Object -First 1).Na
 Set-Content -Path $pth.FullName -Encoding ascii -Value @($stdlib, ".", "Lib\site-packages", "..", "import site")
 $site = Join-Path $py "Lib\site-packages"
 New-Item -ItemType Directory -Force $site | Out-Null
-# 用同一个版本的 Python（setup-python 装的）把组件装进去；pip 也装一份：语音、摄像头这些以后还能在设置里装
+# 用同一个版本的 Python（setup-python 装的）把组件装进去；pip 也装一份：语音、摄像头这些以后还能在设置里装；
+# pytest：她自己修程序时跑测试用（self_repair.py，不用第一次修时再联网装）
 Native "组件安装" {
   python -m pip install --disable-pip-version-check --no-warn-script-location --prefer-binary --target $site `
     -r (Join-Path $app "requirements.txt") -r (Join-Path $app "requirements-voice.txt") `
-    -r (Join-Path $app "requirements-desktop.txt") pip
+    -r (Join-Path $app "requirements-desktop.txt") pip "pytest>=8.0"
 }
 Get-ChildItem $app -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 

@@ -210,6 +210,11 @@ class VoiceSettings:
         if (raw.get("voice_v", 1) < VOICE_V and s.tts == "local"
                 and (not s.tts_voice or s.tts_voice.partition(":")[2] in lt.OLD_PRESETS)):
             s.tts_voice = ""
+        # 预设不再列出来（voices_for）：选着预设（或者选的那个他已经删了）、他自己又做过声音的，换成他最新做的那个
+        if s.tts == "local" and s.local_voices:
+            ids = {v["id"] for v in s.local_voices}
+            if s.tts_voice.partition(":")[2] not in ids:
+                s.tts_voice = f"{lt.ORDER[0]}:{s.local_voices[-1]['id']}"
         if s.stt not in _STT_BY_ID:
             s.stt = "local"
         if s.tts not in _TTS_BY_ID:
@@ -315,11 +320,13 @@ def voices_for(s: VoiceSettings) -> dict:
     out = {k: [{"id": a, "name": b} for a, b in v] for k, v in TTS_VOICES.items()}
     out[CLONE_PROVIDER] = out.get(CLONE_PROVIDER, []) + [{"id": v["id"], "name": v["name"], "custom": True}
                                                          for v in s.custom_voices]
-    # 他按描述做的：放在预设的前面，新做的在最上面
-    out["local"] = [
+    # 他按描述做的，新做的在最上面。预设（酥酥 / 羞羞 / 悄悄）不再列出来（2026-12-03 他：“预设的声音还在，你不是说取消了吗”）：
+    # 只有他自己做的；一个都还没做时只留默认那一个（总得有个声音能念），做了第一个以后默认的也不显示
+    mine = [
         {"id": f"{m}:{v['id']}", "name": v["name"], "designed": True, "desc": v["desc"],
          "line": "" if v.get("line", "") == lt.REF_TEXT else v.get("line", ""), "style": v.get("style", "") if lt.MODELS[m]["style"] else ""}
-        for v in reversed(s.local_voices) for m in lt.ORDER] + out.get("local", [])
+        for v in reversed(s.local_voices) for m in lt.ORDER]
+    out["local"] = mine or [x for x in out.get("local", []) if x["id"] == lt.DEFAULT_VOICE]
     return out
 
 

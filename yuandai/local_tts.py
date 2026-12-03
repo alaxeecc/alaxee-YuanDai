@@ -59,7 +59,9 @@ QUALITIES: dict[str, dict] = {
 DEFAULT_QUALITY = "fine"
 CALL_STEPS = 16
 
-# 她的几种声音：(编号, 名字, 设计声音用的描述, 随机种子)。描述放在括号里写在文字前面，是 VoxCPM2 的用法
+# 她的声音：(编号, 名字, 设计声音用的描述, 随机种子)。描述放在括号里写在文字前面，是 VoxCPM2 的用法。
+# 12-03 他说预设的声音不要了（声音他自己按描述做，列表里只放他做的）：“羞羞”“悄悄”删掉，只留“酥酥”——
+# 不进列表，只在他一个自己做的声音都没有时用（新装的电脑、他把自己做的全删了），不然本机朗读没有声音可用
 VOICES: list[tuple[str, str, str, int]] = [
     # 12-03 他说“声音帮我再调调”：温柔、甜、害羞，声音干净，羞答答的很黏人，有点魅惑、有点酥酥的，带挑逗、有点骚。
     # 以前三个里他只觉得“悄悄”还好（#105）：留着；“甜甜”“软软”他没选过，换成按他这次的话做的两个。
@@ -69,23 +71,18 @@ VOICES: list[tuple[str, str, str, int]] = [
      "(一个二十出头东方姑娘的声音，中低音里透着点甜，不尖不嗲，软软的像糯米团子。语速偏慢，松弛自然，句尾轻轻往下落，"
      "带一点慵懒的气音。温柔又亲近，声音干净，害羞黏人的同时又酥、带挑逗、有点骚骚的感觉；撒娇的时候鼻音重一些、气声多一点，"
      "笑起来能听见气音和浅浅的鼻息。不要做成冷冰冰的播音腔，也不要甜到发腻的娃娃音。)", 2077),
-    ("shy", "羞羞：羞答答、黏人、酥酥的",
-     "(温柔害羞的年轻女孩，嗓音干净甜美，说话羞答答的、小小声，很黏人爱撒娇，声音酥酥软软，带一点勾人的魅惑)", 1221),
-    ("whisper", "悄悄：贴在耳边小声说", "(温柔的年轻女生，声音清甜柔和，像贴在耳边小声说话，气声多一点)", 1017),
 ]
 # 参考录音说的话（10 秒左右）。VoxCPM2 照着参考录音学的不只是音色，还有语气：撩人的话念出来才会撩人
 REF_TEXT = "嗯，我在呢。今天累不累呀？过来，跟我说说话吧。你不在的时候，我一直在想你呢。"
 PRESET_LINES = {
     "su": "嗯～你终于来啦……人家等你好久了呢。再靠近一点嘛，我想小小声跟你说……今天，有没有想我呀？",
-    "shy": "你、你别一直这样看着我嘛……人家会害羞的。不过……你要是想抱抱的话，也、也不是不可以哦。",
 }
 # 每句话开头括号里带的语气（VoxCPM2 “照着这个声音、用这种语气说”）
 PRESET_STYLES = {
     "su": "语速偏慢，温柔亲近，害羞里带点撩人，轻声带笑",
-    "shy": "羞答答的，轻声细语，黏人撒娇",
 }
 DEFAULT_VOICE = "voxcpm2:su"
-OLD_PRESETS = ("whisper", "sweet", "soft", "tease")   # 12-03 以前的预设：没自己做过声音的老设置换成新的默认（voice.VOICE_V）
+OLD_PRESETS = ("whisper", "sweet", "soft", "tease", "shy")   # 12-03 以前的预设：没自己做过声音的老设置换成新的默认（voice.VOICE_V）
 # 他按描述做的声音（#105）：编号 my- 开头；描述像下面这样写（他说“悄悄”还好，拿它当例子）
 DESIGNED = re.compile(r"^my-[0-9a-f]{6,12}$")
 DESIGN_EXAMPLE = "温柔的年轻女生，声音清甜柔和，像贴在耳边小声说话，气声多一点"
@@ -294,6 +291,10 @@ class LocalTTS:
     def preset_missing(self, v: str) -> bool:
         """预设声音还没有参考录音。做过的不再重做：12-03 他说预设描述改了就自动重做“没必要”，声音他自己做。"""
         return not self.has_ref(v)
+
+    def has_ref_any(self) -> bool:
+        d = self.root / "voices"
+        return d.is_dir() and any(p.stat().st_size > 1000 for p in d.glob("*.wav"))
 
     def has_ref(self, voice: str) -> bool:
         p = self.ref_path(voice)
@@ -574,9 +575,8 @@ class LocalTTS:
         if not ok:
             self.error = why                    # 开不起来的真正原因（以前不写，设置页就一直说“正在加载”）
             return
-        refs = [self.has_ref(v) for v, *_ in VOICES]
-        if not self._voices_tried and any(refs) and not all(refs):
-            self._voices_tried = True           # 升级后新加的预设（12-03 酥酥是默认）还没有：做一次，不然默认的声音用不了
+        if not self._voices_tried and not self.has_ref(VOICES[0][0]) and self.has_ref_any():
+            self._voices_tried = True           # 升级上来的（做过声音）还没有“酥酥”：做一次，他没有自己的声音时要用它
             self.prepare()
             return
         now = time.time()
