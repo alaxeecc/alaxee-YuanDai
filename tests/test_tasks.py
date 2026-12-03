@@ -330,3 +330,16 @@ def test_failed_turn_is_shown_but_not_sent_to_the_model(settings):
                            {"role": "assistant", "content": "模型调用失败：Key 不对", "error": True, "task_id": "t1"}])
     assert plain_context(agent.history) == [{"role": "user", "content": "你好"}, {"role": "assistant", "content": "你好呀"}]
     assert agent.mark_cut("模型调用失败：Key 不对", "模型") is False      # 语音打断不会去改出错说明
+
+
+def test_checker_sees_the_lines_her_answer_quotes_from_long_results():
+    """12-03 云端：她读了 Apify 收款页（几千字），回答“邮箱写成了 alaxeecc@gmal.com、状态 Identity verification pending”，
+    页面上确实这样写着，可检查员每条结果只看到开头几百字，判她编造。现在截掉的部分里回答引用的原文也给检查员。"""
+    from yuandai.verify import _evidence
+    page = "- banner\n" * 400 + "- text: Identity verification pending\n" + "- row\n" * 200 + "- text: PayPal alaxeecc@gmal.com\n"
+    trace = [{"id": str(i), "name": "read_file", "args": {"path": f"p{i}.yml"}, "result": page} for i in range(30)]
+    ev = _evidence("收款信息对不对", trace, "邮箱写成了 alaxeecc@gmal.com，状态是 Identity verification pending", [])
+    assert "alaxeecc@gmal.com" in ev and "Identity verification pending" in ev
+    assert ev.count("alaxeecc@gmal.com") == 2 and len(ev) < 40_000             # 同一句只给一次（另一次在回答里）
+    ev2 = _evidence("收款信息对不对", trace, "都对", [])
+    assert "gmal" not in ev2                                                    # 回答没提到的不加

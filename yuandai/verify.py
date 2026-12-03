@@ -156,6 +156,40 @@ def objective_checks(trace: list[dict], working_dir: Path, read_only: Any = None
     return checks
 
 
+# 回答里具体的、能在工具结果里找到原文的东西：邮箱、网址、3 位以上的数字、英文词组（页面上的按钮名、状态）
+_CLAIM = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|https?://\S+|\d[\d.,:/-]{2,}\d|[A-Za-z][A-Za-z0-9'’-]{3,}(?: [A-Za-z][A-Za-z0-9'’-]+)*")
+
+
+def _claims(answer: str) -> list[str]:
+    out: list[str] = []
+    for m in _CLAIM.findall(answer or ""):
+        m = m.strip(".,;:!?)（）。，")
+        if len(m) >= 4 and m.lower() not in (x.lower() for x in out):
+            out.append(m)
+    return out[:30]
+
+
+def _supporting(res: str, claims: list[str], head: int, room: int = 1200) -> str:
+    """claims 里在这里找到的会被拿掉（同一句原文整份记录只给一次，别把检查员的上下文撑满）。"""
+    """长结果被截掉的部分里，回答提到的原文（邮箱、数字、页面上的英文）前后各一小段：
+    12-03 云端：她读了 Apify 收款页，回答“邮箱写成了 alaxeecc@gmal.com”，页面上确实是这样，
+    可检查员只看到每条结果的开头几百字，判她编造，回答下面挂着“✗ 检查发现问题”和“把没做好的补上”。"""
+    low, rest = res.lower(), []
+    for c in list(claims):
+        if low.find(c.lower(), 0, head) >= 0:     # 开头那段里已经有了
+            claims.remove(c)
+            continue
+        i = low.find(c.lower(), head)
+        if i < 0:
+            continue
+        claims.remove(c)
+        a, b = max(head, i - 120), min(len(res), i + len(c) + 120)
+        rest.append(f"…{res[a:b]}…")
+        if sum(len(x) for x in rest) > room:
+            break
+    return ("\n（截掉的部分里和回答有关的原文：）\n" + "\n".join(rest)) if rest else ""
+
+
 def _evidence(goal: str, trace: list[dict], answer: str, checks: list[dict], budget: int = 12000,
               requirements: list[str] | None = None, criteria: list[str] | None = None) -> str:
     parts = [f"## 用户要求\n{goal}\n"]
@@ -171,6 +205,7 @@ def _evidence(goal: str, trace: list[dict], answer: str, checks: list[dict], bud
     if not trace:
         parts.append("（没有调用工具）")
     per = max(600, budget // max(1, len(trace)))
+    claims = _claims(answer)
     for n, c in enumerate(trace, 1):
         if c["name"] == "load_skill" and (c["result"] or "").startswith('<skill_content name="'):
             # 技能全文对核对没用（要核对的验收标准已经单独列出），只占检查员的上下文和 token
@@ -182,7 +217,7 @@ def _evidence(goal: str, trace: list[dict], answer: str, checks: list[dict], bud
             args = args[:800] + "…"
         res = c["result"] if c["result"] is not None else "（没有结果）"
         if len(res) > per:
-            res = res[:per] + f"…（共 {len(res)} 字符，已截断）"
+            res = res[:per] + f"…（共 {len(res)} 字符，已截断）" + _supporting(res, claims, per)
         parts.append(f"### {n}. {c['name']} {args}\n{res}")
     if checks:
         parts.append("## 程序客观核对的结果")
