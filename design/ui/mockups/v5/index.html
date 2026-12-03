@@ -30,6 +30,7 @@ body[data-p="night"] {
   --horizon: linear-gradient(90deg, transparent, #8E7BEA 18%, #F092C2 50%, #FFD09E 82%, transparent);
   --shade: linear-gradient(180deg, rgba(14, 8, 22, .55) 0%, rgba(14, 8, 22, 0) 22%, rgba(14, 8, 22, 0) 58%, rgba(14, 8, 22, .6) 100%);
   --scene-filter: saturate(1.05) brightness(.92);
+  --tshadow: 0 1px 8px rgba(10, 4, 14, .7);
 }
 /* 破晓 5–7 · 17–19：玫瑰到蜜桃的天色（主版） */
 body[data-p="day"] {
@@ -42,6 +43,7 @@ body[data-p="day"] {
   --horizon: linear-gradient(90deg, transparent, #D9659C 18%, #EE8FB0 50%, #FFC9A4 82%, transparent);
   --shade: linear-gradient(180deg, rgba(40, 18, 28, .45) 0%, rgba(40, 18, 28, 0) 22%, rgba(40, 18, 28, 0) 58%, rgba(40, 18, 28, .55) 100%);
   --scene-filter: none;
+  --tshadow: 0 1px 8px rgba(40, 14, 24, .6);
 }
 /* 晨曦 7–10：太阳从云海升起，浅色玻璃 */
 body[data-p="morning"] {
@@ -54,6 +56,7 @@ body[data-p="morning"] {
   --horizon: linear-gradient(90deg, transparent, #E880BE 18%, #FFA894 50%, #FFD9A8 82%, transparent);
   --shade: linear-gradient(180deg, rgba(255, 240, 236, .35) 0%, rgba(255, 240, 236, 0) 20%, rgba(255, 240, 236, 0) 62%, rgba(255, 240, 236, .35) 100%);
   --scene-filter: saturate(1.02) sepia(.06);
+  --tshadow: 0 0 10px rgba(255, 248, 244, .9);
 }
 /* 白昼 10–17：太阳就是那颗星，最亮最干净 */
 body[data-p="noon"] {
@@ -66,6 +69,7 @@ body[data-p="noon"] {
   --horizon: linear-gradient(90deg, transparent, #FFD9A8 18%, #FFA894 50%, #E880BE 82%, transparent);
   --shade: linear-gradient(180deg, rgba(255, 250, 244, .3) 0%, rgba(255, 250, 244, 0) 20%, rgba(255, 250, 244, 0) 62%, rgba(255, 250, 244, .3) 100%);
   --scene-filter: none;
+  --tshadow: 0 0 10px rgba(255, 252, 248, .95);
 }
 
 * { box-sizing: border-box; }
@@ -92,13 +96,15 @@ body[data-room="bedroom"] .twinkles { left: 12%; right: 32%; top: 10%; height: 2
 @keyframes tw { 0%, 100% { opacity: .15; transform: scale(.6) rotate(0); } 50% { opacity: 1; transform: scale(1.1) rotate(45deg); } }
 
 /* ============ 左上：logo 就是她在场的样子（真图标，跟着时段和状态换） ============ */
-.here { position: fixed; left: 22px; top: 18px; z-index: 5; display: flex; align-items: center; gap: 12px; padding: 7px 16px 7px 7px; border-radius: 22px; transition: var(--ui) var(--ui-ease); }
-.here .icon { width: 42px; height: 42px; border-radius: var(--r-icon); box-shadow: 0 6px 18px -6px var(--glow), 0 0 0 1px var(--line); overflow: hidden; flex: none; }
+/* 不抢眼：没有底板、小图标、字淡；鼠标移上去才浮出一层玻璃 */
+.here { position: fixed; left: 18px; top: 16px; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 6px; border-radius: 16px; border: 1px solid transparent; opacity: .82; text-shadow: var(--tshadow); transition: var(--ui) var(--ui-ease); }
+.here:hover { opacity: 1; background: var(--glass); backdrop-filter: blur(22px) saturate(1.3); -webkit-backdrop-filter: blur(22px) saturate(1.3); border-color: var(--line); text-shadow: none; }
+.here .icon { width: 28px; height: 28px; border-radius: var(--r-icon); overflow: hidden; flex: none; box-shadow: 0 0 0 1px var(--line); }
 .here .icon img { width: 100%; height: 100%; display: block; }
-.here .name { font-family: var(--serif); font-weight: 600; font-size: 19px; letter-spacing: 4px; line-height: 1.1; display: flex; align-items: baseline; gap: 10px; }
-.here .name small { font: 400 11px/1 var(--serif); letter-spacing: 3px; color: var(--muted); }
-.here .doing { font-size: 12px; color: var(--muted); margin-top: 3px; display: flex; align-items: center; gap: 6px; }
-.here .doing .star { width: 8px; height: 8px; color: var(--accent); animation: breathe var(--breath) var(--breath-ease) infinite; }
+.here .name { font-family: var(--serif); font-weight: 600; font-size: 15px; letter-spacing: 3px; line-height: 1.15; display: flex; align-items: baseline; gap: 8px; }
+.here .name small { font: 400 10.5px/1 var(--serif); letter-spacing: 2px; color: var(--faint); }
+.here .doing { font-size: 11.5px; color: var(--muted); margin-top: 1px; display: flex; align-items: center; gap: 5px; }
+.here .doing .star { width: 7px; height: 7px; color: var(--accent); animation: breathe var(--breath) var(--breath-ease) infinite; }
 body.thinking .here .doing .star { animation-duration: calc(var(--breath) * .45); }
 @keyframes breathe { 0%, 100% { transform: scale(.84); opacity: .7; } 50% { transform: scale(1.26); opacity: 1; } }
 
@@ -172,7 +178,8 @@ body.mode-together .letter, body.calling .letter { opacity: 0; transform: transl
 /* ============ 输入框：一条“海平线” ============ */
 .composer { position: relative; margin: 6px 12px 12px; display: flex; align-items: flex-end; gap: 4px; padding: 6px; border-radius: 20px; background: var(--glass-2); border: 1px solid var(--line); transition: var(--ui) var(--ui-ease); }
 .composer::after { content: ""; position: absolute; left: 16px; right: 16px; bottom: -1px; height: 1px; background: var(--horizon); opacity: 0; transition: opacity var(--ui); }
-.composer:focus-within { border-color: var(--line-strong); box-shadow: 0 0 0 4px var(--glass-2), 0 10px 30px -14px var(--glow); }
+.composer:focus-within { border-color: var(--line-strong); animation: focusbreath var(--breath) var(--breath-ease) infinite; }
+@keyframes focusbreath { 0%, 100% { box-shadow: 0 0 0 3px var(--glass-2), 0 8px 24px -16px var(--glow); } 50% { box-shadow: 0 0 0 5px var(--glass-2), 0 12px 34px -10px var(--glow); } }
 .composer:focus-within::after { opacity: 1; }
 .composer textarea { flex: 1; resize: none; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; padding: 8px 6px; height: 38px; max-height: 120px; }
 .composer textarea::placeholder { color: var(--faint); }
@@ -263,17 +270,12 @@ body.calling .call { opacity: 1; pointer-events: auto; }
 .intro img { width: 300px; }
 .intro.out { opacity: 0; pointer-events: none; }
 
-/* 原型用：切时段（真实程序里按钟点自动换） */
-.proto { position: fixed; left: 22px; bottom: 8px; z-index: 60; display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(20, 14, 18, .7); backdrop-filter: blur(10px); font-size: 11.5px; color: #fff; }
-.proto button { padding: 3px 10px; border-radius: 999px; opacity: .7; }
-.proto button.on { background: #fff; color: #222; opacity: 1; }
 
 @media (max-width: 760px) {
   .letter, .sheet { right: 10px; left: 10px; width: auto; top: 76px; bottom: 10px; }
   .here { left: 10px; top: 12px; } .dock { right: 10px; top: 14px; }
   .here .doing { display: none; }
   .dock .seg, .dock .rb.hide-s { display: none; }
-  .proto { display: none !important; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
@@ -288,7 +290,7 @@ body.calling .call { opacity: 1; pointer-events: auto; }
 
 <div class="intro" id="intro"><img alt="远黛" src="../../../alaxee-kit/brand/logo/logo-v-dark-animated.svg"></div>
 
-<div class="here glass">
+<div class="here">
   <div class="icon"><img id="icon" alt=""></div>
   <div>
     <div class="name">远黛 <small id="period"></small></div>
@@ -373,7 +375,6 @@ body.calling .call { opacity: 1; pointer-events: auto; }
 </div></div>
 <div class="toast" id="toast"><span class="star"></span><span id="toastT"></span></div>
 
-<div class="proto" id="proto"></div>
 
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -398,11 +399,9 @@ function paint() {
     $("#" + back).style.backgroundImage = url; $("#" + back).classList.remove("out"); $("#" + front).classList.add("out"); front = back;
   }
   $("#doing").textContent = `在${ROOMS[room]} · ` + (room === "living" ? "窝在沙发上，帮你盯着 Apify 的数据" : "趴在床上翻你的投稿记录");
-  $$("#proto button").forEach(b => b.classList.toggle("on", b.dataset.p === period));
   $$("#periods button").forEach(b => b.classList.toggle("on", b.dataset.p === period));
   $$("#rooms button").forEach(b => { b.classList.toggle("on", b.dataset.r === room); b.style.backgroundImage = `url(${R}rooms/${b.dataset.r}_${P[period].room}.jpg)`; });
 }
-$("#proto").innerHTML = Object.entries(P).map(([k, v]) => `<button data-p="${k}">${v.name}</button>`).join("");
 $("#periods").innerHTML = Object.entries(P).map(([k, v]) => `<button data-p="${k}"><img src="${R}icons/icon-${k}-small.svg" alt="">${v.name}<small>${v.time}</small></button>`).join("");
 $("#rooms").innerHTML = Object.entries(ROOMS).map(([k, v]) => `<button data-r="${k}"><span>${v}</span></button>`).join("");
 document.addEventListener("click", e => {
