@@ -1931,6 +1931,8 @@ class AppState:
         from . import expressive as ex
         self.voice_note_error = self.voice_note_why()
         if self.voice_note_error:
+            from . import diagnostics
+            diagnostics.report("语音条没录成", self.voice_note_error, kind="voice")
             return None
         from .voice_pipeline import preview_tts, speakable
         words = speakable(text)
@@ -1946,6 +1948,8 @@ class AppState:
             why = f"{NOTE_TIMEOUT} 秒还没录好" if isinstance(e, (TimeoutError, _asyncio.TimeoutError)) else (str(e) or type(e).__name__)
             self.voice_note_error = f"{r['tts'].get('name') or '语音合成'}：{why}"[:200]
             print(f"[语音条] 没录成：{self.voice_note_error}", flush=True)
+            from . import diagnostics       # 以前只打在窗口里，开发者看不到语音条为什么没录成
+            diagnostics.report("语音条没录成", self.voice_note_error, f"这句：{words[:80]}（{len(words)} 字）", kind="voice")
             return None
         media = self.settings.data_dir / "media"
         name = ex.new_voice_name()

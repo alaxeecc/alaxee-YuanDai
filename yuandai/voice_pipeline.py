@@ -47,7 +47,10 @@ def _to_problems(message) -> None:
         from . import voice as vc
         r = message.record
         text = str(r["message"] or "").strip()
-        first = re.sub(r"#\d+|0x[0-9a-f]+", "#", text.splitlines()[0] if text else "?")[:300]
+        first = re.sub(r"#\d+|0x[0-9a-f]+", "#", text.splitlines()[0] if text else "?")
+        # 每句不同的部分（第几句的编号、没念的那句话）换掉：同一种错一天只记一条，次数另算
+        first = re.sub(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "…", first)
+        first = re.sub(r"not speaking \[.*", "not speaking […]", first)[:300]
         diag.report("语音通话（pipecat）", first,
                     f"{r['name']}:{r['line']}\n{text}\n{r['exception'] or ''}\n{vc.runtime_versions()}")
     except Exception:  # noqa: BLE001 — 记录出错不能影响通话
@@ -55,6 +58,10 @@ def _to_problems(message) -> None:
 
 
 logger.add(_to_problems, level="ERROR", filter=lambda r: not any(h in r["message"] for h in _HARMLESS))
+# 朗读被判“不能用了”、之后的话不念：Pipecat 只打警告。也记下来（12-03 电话里只剩文字，云端看不出后来为什么一直没声音）
+_MUTED = ("is no longer usable", "completed with no audio")
+logger.add(_to_problems, level="WARNING",
+           filter=lambda r: r["level"].no < 40 and any(h in r["message"] for h in _MUTED))
 
 from pipecat.audio.vad.silero import SileroVADAnalyzer  # noqa: E402
 from pipecat.audio.vad.vad_analyzer import VADParams  # noqa: E402
@@ -566,6 +573,10 @@ class _ChunkingTTS(TTSService):
         # 交过来的文字已经是整句（YuanDaiBrain 按句切好）：拿到就合成。
         # Pipecat 默认自己按句子切，要等到下一句的第一个字才确认上一句写完了，边写边说时每句都晚一拍。
         kwargs.setdefault("text_aggregation_mode", TextAggregationMode.TOKEN)
+        # Pipecat 默认：连着 3 句没出声就认定朗读坏了，这通电话剩下的话一句都不念（只剩文字）。
+        # 12-03 他在电话里发现她“发的都变成文字了”，云端只有一条“TTS context … completed with no audio”：
+        # 几句短的（“嗯……”这种想的时候应的一声）没念出声，整通电话就哑了。没出声的那句照样记下来（下面 LocalLlamaTTS），但不判死刑。
+        kwargs.setdefault("max_consecutive_zero_audio_contexts", 0)
         super().__init__(push_start_frame=True, push_stop_frames=True, sample_rate=OUT_RATE,
                          settings=TTSSettings(model=model or None, voice=voice or None, language="zh"),
                          **kwargs)
@@ -782,6 +793,7 @@ class LocalLlamaTTS(_ChunkingTTS):
                 "response_format": "pcm16", "stream": True, **self._extra}
         if self._model in lt.MODELS:
             body["n_predict"] = lt.max_frames(self._model, text)
+        got = sent = 0
         async with self._client.stream("POST", self._url, json=body) as r:
             if r.status_code >= 400:
                 await r.aread()
@@ -789,9 +801,17 @@ class LocalLlamaTTS(_ChunkingTTS):
             ctype = r.headers.get("content-type", "")
             conv = lt.RateStream(lt.rate_of(ctype, OUT_RATE), self.sample_rate or OUT_RATE, lt.channels_of(ctype))
             async for chunk in r.aiter_bytes():
+                got += len(chunk)
                 out = conv.feed(chunk)
                 if out:
+                    sent += len(out)
                     yield out
+            status = r.status_code
+        if not sent:
+            # 朗读引擎回了 200 却没有声音：记下是哪句、引擎回了什么，开发者从云端看得到（以前只知道“没出声”，不知道为什么）
+            from . import diagnostics
+            diagnostics.report("本机朗读没出声", f"HTTP {status}，{ctype or '没有类型'}，收到 {got} 字节",
+                               f"这句：{text[:80]}（{len(text)} 字）；模型 {self._model or '?'}", kind="voice")
 
     def explain(self, e: Exception) -> str:
         if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
