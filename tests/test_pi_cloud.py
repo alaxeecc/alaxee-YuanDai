@@ -455,3 +455,16 @@ def test_server_lists_each_projects_task_store(tmp_path):
     got = AppState._cloud_task_stores(st)
     assert got[0] == ("chat", "") and [t for _, t in got[1:]] == ["venture:v1"]
     assert AppState._cloud_task_stores(SimpleNamespace(tasks="chat", agent=None)) == [("chat", "")]
+
+
+def test_login_book_round_trip_through_the_real_migration(shim, tmp_path):
+    """账号密码本（logins.py → pi_login_save / pi_login_list）对着真实迁移 SQL 跑一遍。"""
+    from yuandai import logins
+    mgr = _signed_up(shim, tmp_path, "owner@example.com")
+    shim["test"]("/_test/confirm", {"email": "owner@example.com"})
+    mgr.sign_in("owner@example.com", "secret123")
+    t = {x.name: x for x in logins.tools(logins.LoginBook(lambda: mgr.client))}
+    assert "存好了" in t["save_login"].fn(site="node.example/admin", password="dawn2867.", note="代理后台")
+    t["save_login"].fn(site="node.example/admin", password="dawn2867.new")
+    out = t["find_login"].fn(site="https://node.example/admin")
+    assert "dawn2867.new" in out and out.count("\n") == 0     # 新密码为准，只剩一条

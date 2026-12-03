@@ -39,7 +39,7 @@ def remember(memory: FileMemoryService, content: str, kind: str = "other", said_
     if len(content) > 300:
         return "错误：一条记忆写成一句话（300 字以内），多件事请分开记", None
     if looks_secret(content) or looks_secret(evidence):
-        return "没有记：里面像是密码或密钥，这类内容不进长期记忆。", None
+        return "没有记：里面像是密码或密钥，这类内容不进长期记忆。网站账号密码用 save_login 存进他的云端密码本。", None
     kind = kind if kind in KINDS else "other"
     if kind == LESSON:
         said_by_user = False      # 学到的方法是她自己总结的；用户的原话放在 evidence
