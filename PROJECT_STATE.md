@@ -2440,3 +2440,10 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
 - **路子：** `seed_routes` 现在把 routes.yaml 里改过的目标和做法同步给还在做的项目（停了、做完的不动）——以前只同步 stop_days，开发者在云端看到她卡在哪、写进做法，她看不到。
 - **r6b：** 已经上架（apify.com/alaxee/my-actor），目标改成设收款 + 按结果计费 + 改个搜得到的名字；收款路径按官方文档写清：Development → Insights → Payouts（Billing details、Verify identity），或 Actor 的 Publication → Monetization。
 - **成功标准：** 云端 v13 下一轮按 Payouts 路径走、不再去 /billing；他填表时窗口不再消失。
+
+## 2026-12-03 · 聊天里问到项目，能看到做法（list_ventures(id)）
+- **云端（09:48–10:14Z）：** 他在聊天里一直问 Apify 收款在哪、能不能用。聊天里的她只看得到项目名字和状态，看不到 v13 做法，
+  连着去 Billing、Settings、Account 找，还编了“你先前说身份证中国不支持”“邮编我查到 200122”（核查 4 次判不通过，回复照样给了他）。
+- **改：** `list_ventures` 加 `id`：给这个项目的目标、做法、最近 5 次日志和在等他的事；每句附的项目提示里告诉她问到具体事先看它。
+- **r6b 做法：** 加上 Publication 页的真实网址（云端见过）、Insights 在左边栏 Development 下面、设价按钮灰着照页面原因说；他的个人信息只在填表时用、不写进日志。
+- **看到但没动：** 本机识别把杂音认成英文单字（“Thank.”“The.”“Yeah.”，两周 10 多次）和“윤宝”，每次都当他说了一句；语音冻结，先记着。
