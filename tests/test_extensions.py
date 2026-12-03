@@ -177,6 +177,19 @@ def test_mcp_manager_end_to_end(tmp_path):
         m.close()
 
 
+def test_saved_token_beats_stale_system_env(tmp_path):
+    """12-03 他：GitHub 贴了新 Token 没用、一直重连。Windows 里留着旧的同名环境变量时，
+    界面保存进 .env 的新 Token 要优先，不能一直拿旧的去连。"""
+    cfg = demo_config(tmp_path / "mcp.json")
+    (tmp_path / ".env").write_text("DEMO_TOKEN=新的\n", encoding="utf-8")
+    m = McpManager(cfg, tmp_path / "logs", env_path=tmp_path / ".env", environ={"DEMO_TOKEN": "旧的", "OTHER": "x"})
+    try:
+        m.reload()
+        assert m._env["DEMO_TOKEN"] == "新的" and m._env["OTHER"] == "x"
+    finally:
+        m.close()
+
+
 def test_reload_only_restarts_what_changed(tmp_path):
     """12-04 他：“她回答的时候又点不了保存，这个应该自动保存应用吧”。改 mcp.json 后只重开变了的服务：
     没变的原样连着（她正在用的不断），新加的连上、拿掉的断开、.env 里它用的变量变了也重开；force 全部重开。"""

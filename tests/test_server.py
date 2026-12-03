@@ -951,6 +951,15 @@ def test_github_account_token_is_checked_saved_and_forgotten(env, monkeypatch):
     it = next(x for x in r["items"] if x["id"] == "github")
     assert it["added"] and it["secret"]["saved"]
     assert c.post("/api/ext/catalog/github/add").status_code == 200          # 已经存了：不用再贴
+    # 12-03：配置还在、.env 里的 Token 丢了 → 卡片明说缺 Token（不是只显示 401 一直重连），贴新的保存就好
+    from yuandai.config import remove_env_value
+    remove_env_value(env["tmp"] / ".env", "GITHUB_PERSONAL_ACCESS_TOKEN")
+    it = next(x for x in c.get("/api/ext/catalog").json()["items"] if x["id"] == "github")
+    assert it["added"] and not it["secret"]["saved"] and "没有保存GitHub Token" in it["error"]
+    r = c.post("/api/ext/catalog/github/add", json={"secret": good}).json()
+    assert read_env_file(env["tmp"] / ".env")["GITHUB_PERSONAL_ACCESS_TOKEN"] == good
+    it = next(x for x in r["items"] if x["id"] == "github")
+    assert it["secret"]["saved"] and not it["error"]
     r = c.post("/api/ext/catalog/github/remove").json()
     assert "Token 也" in r["message"]
     assert "GITHUB_PERSONAL_ACCESS_TOKEN" not in read_env_file(env["tmp"] / ".env")

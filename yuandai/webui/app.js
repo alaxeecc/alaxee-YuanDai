@@ -2093,6 +2093,7 @@ function renderCatalog(c) {
     if (it.added && it.error) more.append(el("p", "hint err", it.error));
     // 平台账号：粘贴 Token（只存在这台电脑的 .env 里）
     let secretInput = null;
+    const btnRef = { el: null };   // 下面的“加上”按钮：没加过时在 Token 框里按回车 = 点它
     if (it.secret) {
       const box = el("div", "cat-secret");
       const fresh = !it.added || !it.secret.saved;
@@ -2103,14 +2104,22 @@ function renderCatalog(c) {
       const link = el("a", "ghost small", `去拿 ${it.secret.label} ↗`);
       link.href = it.secret.url; link.target = "_blank"; link.rel = "noopener";
       row.append(secretInput, link);
+      // 已经加上的：不管 Token 在不在都要有“保存”（12-03 他：Token 丢了时框在、没有保存按钮，贴了新的没用，一直重连）
+      let save = null;
+      if (it.added) {
+        save = el("button", "primary small", "保存");
+        save.type = "button";
+        save.addEventListener("click", () => {
+          if (!secretInput.value.trim()) { secretInput.focus(); toast(`先粘贴${it.secret.label}`, true); return; }
+          catalogCall(`/api/ext/catalog/${it.id}/add`, save, "正在核对…", { secret: secretInput.value });
+        });
+        row.append(save);
+      }
+      secretInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); (save || btnRef.el)?.click(); } });
       if (fresh) box.append(el("p", "cat-steps", it.secret.steps), row);
       else {
         const chg = el("button", "link", `${it.secret.label} 已保存 · 换一个`);
         chg.type = "button";
-        const save = el("button", "ghost small", "保存");
-        save.type = "button";
-        save.addEventListener("click", () => catalogCall(`/api/ext/catalog/${it.id}/add`, save, "正在核对…", { secret: secretInput.value }));
-        row.append(save);
         const steps = el("p", "cat-steps", it.secret.steps);
         row.hidden = steps.hidden = true;
         chg.addEventListener("click", () => { row.hidden = steps.hidden = !row.hidden; if (!row.hidden) secretInput.focus(); });
@@ -2136,6 +2145,7 @@ function renderCatalog(c) {
     const foot = el("div", "cat-foot");
     const btn = el("button", it.added ? "ghost small" : "primary small", it.added ? "拿掉" : "加上");
     btn.type = "button";
+    if (!it.added) btnRef.el = btn;
     btn.disabled = !it.added && it.type === "mcp" && !!it.blocked;
     btn.addEventListener("click", () => {
       if (!it.added && it.advanced && !confirm(`${it.name}：${it.warn}\n\n确定加上吗？`)) return;
