@@ -2458,3 +2458,10 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
   - 修正后还没过：照样算做完，结论只记任务记录 / 云端（verification.finished），回答下面和任务卡上都不挂 ✗，不出继续按钮。以前留下的“部分完成”任务照样能继续。
 - **成功标准：** 云端 task.partial 不再出现；verification.finished fail 的比例下降（今天 repair 12 次）。
 - **没跑：** e2e（这台沙盒没有 Chrome）；ui_check.mjs 已按新行为改了对应一步。
+
+## 2026-12-03 · 他在聊天里说的密码不进任务记录 / 云端
+- **云端：** 11:01 他发“https://node.alaxee.cc/admin,密码是……”，原文进了 17 条云端记录（pi.tasks 1 条、task_events 16 条，包括她填表时 browser_type 的 text）。
+  tasks.redact 只认名字像密钥的字段和 sk-/Bearer，口头说的密码不认。云端表是只追加的（pi_keep 触发器），已经写进去的改不了 → 请他换这个后台密码。
+- **改：** tasks.redact 认“密码/口令/password/pwd 是/为/:/=”后面的英文数字符号值并打码（中文的“密码是不是对的”不动）；
+  TaskRun 记下这个任务里他说过的密码，之后任何事件里出现（她填表、复述）都打码。本机 meta.json / checkpoint 不动（继续任务要用）。
+- **成功标准：** 以后云端 task_events / tasks 里搜不到他口头说的密码。
