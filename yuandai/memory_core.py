@@ -17,6 +17,9 @@
      就说明它该常记着（不用模型、不用用户）。
 - 放进提示时，常记着的先放（最多 CORE_BUDGET 字，按“被找过几次 → 新的”排），剩下的字数再按和这句话的相关程度挑。
 - 被否定、被新说法替代的自然就不在了（只看有效的记忆）。
+- 他的资料（2026-12-03，远黛本身第四项）：他亲口给的填表资料——名字、邮箱、电话、地址、邮编这类——不等模型判断，
+  一直放着（is_profile）。云端：他 12-03 18:08 念给她名字、邮箱、地址，她记下了（pi.memories），
+  可之后 48 件事里只有 3 件放进了提示——下回填表她多半又得问一遍，或者翻记忆；记着的事不在心里，等于没记。
 """
 from __future__ import annotations
 
@@ -26,12 +29,28 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+import re
 from typing import Any, Callable
 
 CORE_BUDGET = 1500          # 常记着的事最多占多少字（总的记忆字数上限见 memory.PROMPT_BUDGET）
 NEEDED_TO_PROMOTE = 2       # 不在提示里、却被 search_memory 找出来用了几次，就改成常记着
 CLASSIFY_BATCH = 40         # 一次让模型判断几条
 CLASSIFY_MAX = 120          # 一次空闲最多判断几条（记忆很多时分几次判断完，不一下子花很多钱）
+PROFILE_BUDGET = 600        # 他的资料（填表用）最多占多少字：一般就一两条
+PROFILE_KINDS = ("fact", "preference")
+# 认得出是填表资料的：真有邮箱、手机号、门牌地址，或者写明了姓名 / 邮编 / 证件号（只说“手机号填不上”这种不算）
+_PROFILE = [re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),
+            re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)"),
+            re.compile(r"(?:省|市|区|县|州).{0,24}(?:路|街|道|村|弄|巷|大厦|小区).{0,12}\d+\s*(?:号|室|栋|楼|弄)"),
+            re.compile(r"(?:姓名|真名|全名|邮编|邮政编码)\s*[：:是为]?\s*[\w\u4e00-\u9fff]{2,}")]
+
+
+def is_profile(m) -> bool:
+    """他亲口给的填表资料（名字、邮箱、电话、地址、邮编…）：一直放进提示，不等模型判断。她猜的、查的不算。"""
+    if getattr(m, "kind", "") not in PROFILE_KINDS or getattr(m, "source", "") != "user_stated":
+        return False
+    text = str(getattr(m, "content", "") or "")
+    return any(p.search(text) for p in _PROFILE)
 
 PROMPT = """你在帮远黛整理她对用户的记忆。远黛是用户很熟的人（像一个真实的朋友那样陪他聊天、帮他做事）。
 下面是她记得的关于用户的一些事，每条前面方括号里是编号。请挑出“不管聊什么话题，一个很熟的朋友心里都一直记着”的那些：
@@ -86,15 +105,23 @@ class CoreIndex:
 
     # ---------- 放进提示时用 ----------
     def pick(self, memories: list, budget: int = CORE_BUDGET) -> list:
-        """有效记忆里常记着的，按“被找过几次多 → 新”排，放到 budget 字为止。"""
+        """有效记忆里常记着的，按“被找过几次多 → 新”排，放到 budget 字为止。
+        他的资料（is_profile）另外先放，最多 PROFILE_BUDGET 字（新的在前：他改过地址，新的那条先放）。"""
+        profile, used_p = [], 0
+        for m in sorted((m for m in memories if is_profile(m)), key=lambda m: m.created_at, reverse=True):
+            cost = len(m.content) + 30
+            if used_p + cost <= PROFILE_BUDGET:
+                profile.append(m)
+                used_p += cost
+        taken = {m.id for m in profile}
         with self._lock:
             items = self._load()["items"]
-            core = [m for m in memories if (items.get(m.id) or {}).get("core")]
+            core = [m for m in memories if (items.get(m.id) or {}).get("core") and m.id not in taken]
             # 他对她的要求排最前：常记着的多了放不下时，最不能丢的是“怎么跟他说话”；再是他提醒过她的（忘过一次的）
             core.sort(key=lambda m: (bool((items.get(m.id) or {}).get("ask")),
                                      int((items.get(m.id) or {}).get("reminded") or 0),
                                      int((items.get(m.id) or {}).get("needed") or 0), m.created_at), reverse=True)
-        out, used = [], 0
+        out, used = list(profile), used_p          # 算在常记着的字数里
         for m in core:
             cost = len(m.content) + 30
             if used + cost <= budget:

@@ -246,3 +246,31 @@ def test_requests_to_her_are_marked_and_old_core_items_rejudged(tmp_path):
     assert "回答简短" in tail and "爬山" not in tail and "爬山" in text  # 别的喜好放在前面，不和要求挤在一起
     # 不知道哪些是要求（还没判断）时照旧：喜好一节放最后
     assert "## 他的喜好和对你的要求" in format_memory_prompt(mems, [], 3)
+
+
+def test_his_form_details_are_always_in_mind_without_waiting_for_the_model(tmp_path):
+    """远黛本身第四项：12-03 他念给她名字、邮箱、地址，她记下了，之后 48 件事里只有 3 件放进了提示。
+    他亲口给的填表资料不等模型判断，一直放着；只是提到“手机号”、她猜的、他否定的都不算。"""
+    from yuandai.memory_core import is_profile
+    card = Memory(id="p1", kind="fact", source="user_stated", status=ACTIVE, created_at=10,
+                  content="他的常用填写信息：姓名 xiaoming；常用邮箱 xiaoming@example.com；地址是上海市浦东新区某某路幸福小区7号304")
+    assert is_profile(card)
+    assert is_profile(Memory(content="他的手机号是 13912345678", kind="fact", source="user_stated"))
+    assert is_profile(Memory(content="他家邮编 200122", kind="preference", source="user_stated"))
+    for m in [Memory(content="用户在 Apify 收款信息里发现手机号项填不上中国号码", kind="fact", source="user_stated"),
+              Memory(content="他的百度账号绑定的是 199 开头的手机号", kind="fact", source="user_stated"),
+              Memory(content="他的邮箱可能是 a@b.com", kind="fact", source="agent_inferred"),
+              Memory(content="远黛帮他把收款邮箱改成了 xiaoming@example.com", kind="event", source="user_stated"),
+              Memory(content="用户住在上海浦东，离公司通勤一小时", kind="fact", source="user_stated")]:
+        assert not is_profile(m), m.content
+    mems, _ = crowd(700)
+    mems.append(card)
+    core = CoreIndex(tmp_path / "core.json")                     # 模型还没判断过任何一条
+    for q in ["帮我在这个网站注册个账号", "晚上吃什么", "Apify 的收款页面要填 billing details"]:
+        chosen, _ = select_for_prompt(mems, q, core=core.pick(mems))
+        assert "p1" in {m.id for m in chosen}, q
+    # 字数照样算在常记着里；改过地址的，新的那条先放
+    newer = Memory(id="p2", kind="fact", source="user_stated", status=ACTIVE, created_at=20,
+                   content="他搬家了，新地址是上海市徐汇区漕溪北路88号1201，邮编 200030")
+    picked = core.pick(mems + [newer])
+    assert [m.id for m in picked][:2] == ["p2", "p1"] and sum(len(m.content) + 30 for m in picked) <= 1500

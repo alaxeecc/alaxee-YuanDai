@@ -197,3 +197,19 @@ with w as (select task_id, max(ts) last_write from pi.task_events
 select l.task_id, l.ex last_exit, c.data->'checks' checks
 from l left join pi.task_events c on c.task_id = l.task_id and c.type = 'task.completed'
 where l.ex is not null and l.ex <> '0' order by l.task_id desc;
+
+-- 15. 远黛本身第四项：记住你的资料、填表直接用（memory_core.is_profile）。
+--     基线：12-03 18:08 他给的“名字、邮箱、地址”记成了 m1796292515772-5ca107，之后 48 件事只有 3 件放进了提示。
+--     怎么算成：那条（和以后他给的资料）件件都在 task.started 的 memories 里；他给过的资料她不再开口要。
+--     a) 他的资料在不在提示里（按天）。
+select to_char(e.ts, 'MM-DD') d, count(*) tasks,
+       count(*) filter (where e.data->'memories' ? 'm1796292515772-5ca107') profile_in_prompt
+from pi.task_events e
+where e.type = 'task.started' and e.task_id like 't2%' and e.ts > now() - interval '7 days'
+group by 1 order by 1;
+--     b) 她又开口要资料的回答（看是不是他给过的）。
+select to_char(ts, 'MM-DD HH24:MI') t, task_id, left(regexp_replace(data->>'answer', '\s+', ' ', 'g'), 200) answer
+from pi.task_events
+where type = 'task.completed' and ts > now() - interval '7 days'
+  and (data->>'answer') ~ '(你的|告诉我|发我|给我)[^。？?]{0,12}(邮箱|手机号|电话|地址|姓名|真名|邮编)'
+order by ts desc;
