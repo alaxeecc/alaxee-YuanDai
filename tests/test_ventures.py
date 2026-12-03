@@ -103,6 +103,33 @@ def test_developer_routes_become_her_projects(tmp_path):
     assert "排队" not in (s.get(queued["id"]).get("paused_why") or "")
 
 
+def test_her_paused_projects_come_back_when_there_is_room(tmp_path):
+    """开新路子时她没收入的项目去排队，有名额就自己接着做（12-03：千图网在等审核，以前一暂停就要他开口才动）；
+    以前那样“要他开口”暂停的，也改成排队接着做。"""
+    clock = Clock("2026-12-03 10:00")
+    s, _told = store(tmp_path, clock)
+    _m, review = s.create("千图网模板", "等审核")
+    s.seed_routes([{"id": "r1", "title": "路子1", "goal": "g", "plan": "1. 核实", "priority": 1}])
+    assert s.get(review["id"])["status"] == vt.RUNNING                  # 名额够（1 条路子 + 它）：不停
+    _m, old = s.create("点卡", "赚差价")
+    s._edit(old["id"], lambda x: x.update(status=vt.PAUSED, paused_why=(
+        "开发者给了新的赚钱路子，先集中做那几条；这个还没收入，先暂停（他说“继续那个项目”就接着做）")))
+    s.seed_routes([{"id": "r1", "title": "路子1", "goal": "g", "plan": "1. 核实", "priority": 1}])
+    assert s.get(old["id"])["status"] == vt.RUNNING                      # 旧版本那样停的：有名额就接着做
+    routes = [{"id": f"r{i}", "title": f"路子{i}", "goal": "g", "plan": "1. 核实", "priority": i} for i in (1, 2, 3)]
+    s.seed_routes(routes)                                                # 名额满了：她的项目排队，不是停死
+    assert all(s.get(x["id"])["status"] == vt.PAUSED and s.get(x["id"]).get("queued") for x in (review, old))
+    s.finish(next(v for v in s.all() if v["title"] == "路子3")["id"], "stop", "核实没过")
+    s.due()
+    assert vt.RUNNING in (s.get(review["id"])["status"], s.get(old["id"])["status"])
+
+
+def test_rules_leave_direction_to_her():
+    """12-03 他说“别问我啊我不知道，能赚钱就行”：方向她自己定；要他做的只走 venture_ask（日志他看不到）。"""
+    assert "方向你自己定" in vt.RULES and "venture_ask" in vt.RULES and "看不到" in vt.RULES
+    assert "能赚钱就行" in vt.DEFAULT_TERMS
+
+
 def test_more_urgent_route_takes_the_slot(tmp_path):
     """后来的路子更要紧（priority 小）：最不要紧、还没收入的开发者路子回去排队让出名额；有收入的不让；空出名额按先后接着做。"""
     clock = Clock("2026-12-02 14:00")
