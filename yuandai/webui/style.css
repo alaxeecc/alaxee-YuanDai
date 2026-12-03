@@ -850,6 +850,10 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .task-group.attention { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
 .task-group.running { border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); }
 .task-acts { display: flex; gap: 6px; align-self: center; flex-shrink: 0; }
+/* 她改了他的项目（workbench.py）：一行说改了什么，旁边“撤回改动” */
+.task-bench { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; font-size: 12px; opacity: .85; }
+.task-bench span::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; vertical-align: 0;
+  background: var(--x-rose, #D9659C); clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); }
 .mem-group-head > button { margin-left: 8px; align-self: center; }
 .memory.task { align-items: center; }
 .task-goal { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

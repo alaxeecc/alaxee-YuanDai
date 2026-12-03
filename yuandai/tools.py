@@ -33,7 +33,7 @@ class OutsideRootError(Exception):
 PROGRAM_PARTS = {"yuandai", "tests", "skills", "memory", "world", "money", ".git", ".github", ".venv", "config.yaml",
                  "AGENTS.md", "launch.py", "pytest.ini", "远黛.pyw"}
 PROGRAM_GLOBS = (".env*", "requirements*.txt", "*.bat", "*.pyw", "*.command", "settings*.yaml")
-DATA_OPEN = {"ventures", "mcp-files", "files", "media", "tmp", "outputs"}   # data/ 里她可以写的（项目、浏览器存的、他发来的）
+DATA_OPEN = {"ventures", "mcp-files", "files", "media", "tmp", "outputs", "workbench"}   # data/ 里她可以写的（项目、浏览器存的、他发来的）
 OWN_FILES_HINT = ("这是远黛程序自己的{what}，平常的工具不许直接改（改坏了正在运行的你，没人发现也撤不回）。"
                   "程序有毛病：用 fix_myself 记下来，在副本里改、跑过全部测试、他同意才生效。"
                   "要换设置、接外部服务、加本事：告诉他去设置里改，或者用 connect_platform 提申请（他同意才写进去）。"
@@ -219,6 +219,10 @@ class ToolRegistry:
         self.read_also: list[Path] = []    # 工作目录外也能读的（做项目时：共用浏览器存文件的 data/mcp-files）
         # 她自己用工具时摸索出的经验（detours.py）：{工具名: [经验]}，写进那个工具的说明里
         self.notes: Callable[[], dict[str, list[str]]] | None = None
+        # 工作台（workbench.py）：改他的 git 项目先拿副本、改别的文件先留底。Agent 每个任务开始时设 task_id
+        self.workbench = None
+        self.task_id = ""
+        self._bench_notes: list[str] = []
         self._register_defaults()
         self._add(Tool(
             name=OPEN_TOOLS,
@@ -596,6 +600,7 @@ class ToolRegistry:
         tool = tools.get(name)
         if tool is None:
             return f"错误：未知工具 {name}。{self._closest(name, tools)}可用工具：{', '.join(tools)}"
+        self._bench_notes = []
         try:
             result = tool.fn(**arguments)
         except OutsideRootError as e:
@@ -605,6 +610,9 @@ class ToolRegistry:
         except Exception as e:  # 工具失败要回传给模型让它恢复，不能崩
             return f"错误：工具 {name} 执行失败：{type(e).__name__}: {e}"
         result = result or ""
+        if self._bench_notes:
+            result = result + "\n" + "\n".join(dict.fromkeys(self._bench_notes))   # 放后面：“错误：”开头的照样认得出
+            self._bench_notes = []
         limit = self.settings.tool_output_limit
         if len(result) > limit:
             result = result[:limit] + f"\n…（输出过长已截断，共 {len(result)} 字符）"
@@ -715,7 +723,37 @@ class ToolRegistry:
                 kind = "写" if write else "读取"
                 return_hint = "permissions.allow_write_outside_root" if write else "permissions.allow_read_outside_root"
                 raise OutsideRootError(f"不允许{kind}工作目录以外的路径：{path}（如确需开放，由用户在配置中设置 {return_hint}）")
-        return p
+        return self._bench(p, write)
+
+    def _bench(self, p: Path, write: bool) -> Path:
+        """工作台（workbench.py）：git 项目里的路径换成这个任务的副本（要写、还没有副本就拿一份）；
+        不是 git 项目的文件，改之前留底。权限已经按原来的路径查过了。"""
+        wb, task = self.workbench, self.task_id
+        if wb is None or not task:
+            return p
+        try:
+            mapped, copy = wb.map_path(task, p)
+            if copy:
+                if write:
+                    self._bench_notes.append(f"（在副本里改：{copy}。做完用 workbench_finish 合并回他的项目）")
+                return mapped
+            if not write:
+                return p
+            repo = wb.repo_of(p)
+            if repo is None:
+                wb.before_write(task, p)
+                return p
+            rec, _new = wb.copy_for(task, repo)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+            if write:
+                self._bench_notes.append(f"（没能给这个项目拿副本：{str(e)[:200]}；这次直接改在原处，改之前想清楚）")
+            return p
+        mapped, copy = wb.map_path(task, p)
+        self._bench_notes.append(
+            f"（{repo.name} 是 git 项目：程序给这次任务拿了一份副本 {copy}，你改的都在副本里，他的项目先不动。"
+            "之后读写这个项目、在里面跑命令（build、测试）都自动换到副本里。做完、验过用 workbench_finish 合并回去"
+            "（程序会先跑项目的检查）。副本里不用 push：合并以后再在他的项目里 push）")
+        return mapped
 
     def _same_name_hint(self, path: str) -> str:
         """文件不存在时：同名的文件在别处（浏览器存的页面在 data/mcp-files/…/.playwright-mcp/ 下）就告诉她。
@@ -948,11 +986,12 @@ class ToolRegistry:
         what = self._command_touches_own(command, Path(where))
         if what:
             return "错误：这条命令会改远黛程序自己的东西，没有执行。" + OWN_FILES_HINT.format(what=what)
+        command, where = self._bench_command(command, Path(where))
         # 这里有意交给系统 shell 执行（shell=True）：这个工具的用途就是让模型跑命令，
         # 管道、重定向、&& 都是正常需求。改成 shlex 切分并不会更安全——模型照样能
         # 运行 python -c 之类的任意代码。真正的安全边界是 allow_shell 默认关闭、
         # 由用户自己决定开不开；开启后命令在 working_dir 下运行并受超时限制。
-        env = command_env()                      # 她跑的 Python 脚本按 UTF-8 输出中文；python = 远黛自己的 Python
+        env = command_env(**self._bench_env(command))   # 她跑的 Python 脚本按 UTF-8 输出中文；python = 远黛自己的（装包进工作台）
         kw: dict = {}
         if sys.platform == "win32":
             kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)    # 桌面版没有黑窗口，命令也别弹
@@ -984,6 +1023,32 @@ class ToolRegistry:
         text = out + (("\n[stderr]\n" + err) if err.strip() else "")
         return f"[exit={proc.returncode}]\n{clip_middle(text.strip()) or '（无输出）'}"
 
+    def _bench_command(self, command: str, where: Path) -> tuple[str, Path]:
+        """有副本的项目：命令在里面跑就换到副本里跑，命令里写的项目路径也换成副本的（工作台，workbench.py）。"""
+        wb, task = self.workbench, self.task_id
+        if wb is None or not task:
+            return command, where
+        try:
+            new_where, copy = wb.map_path(task, where)
+            new_cmd, hit = wb.rewrite_command(task, command)
+        except (RuntimeError, OSError) as e:
+            self._bench_notes.append(f"（工作台出错，命令照原样跑：{e}）")
+            return command, where
+        if copy or hit:
+            self._bench_notes.append(
+                f"（这个项目这次任务有副本，命令在副本里跑：{copy or '、'.join(hit)}。"
+                "提交留在副本的分支里，用 workbench_finish 合并回他的项目后再 push）")
+        return new_cmd, new_where
+
+    def _bench_env(self, command: str = "") -> dict:
+        """她用远黛的 Python 装的包进 data/workbench/pylib，不再装进远黛自己的 Python（工作台，workbench.py）。"""
+        wb = self.workbench
+        if wb is None:
+            return {}
+        if command and self.task_id:
+            wb.saw_pip(self.task_id, command)
+        return wb.py_env()
+
     # ---------- 后台命令（jobs.py） ----------
     def _start_command(self, command: str, name: str = "", cwd: str = "", shell: str = "cmd") -> str:
         from .jobs import JOBS, START_PEEK
@@ -997,8 +1062,10 @@ class ToolRegistry:
         what = self._command_touches_own(command, Path(where))
         if what:
             return "错误：这条命令会改远黛程序自己的东西，没有执行。" + OWN_FILES_HINT.format(what=what)
+        command, where = self._bench_command(command, Path(where))
         try:
-            job = JOBS.start(command, Path(where), self.settings.data_dir / "jobs", name=name, shell=shell)
+            job = JOBS.start(command, Path(where), self.settings.data_dir / "jobs", name=name, shell=shell,
+                             env=self._bench_env(command))
         except RuntimeError as e:
             return f"错误：{e}"
         except OSError as e:
