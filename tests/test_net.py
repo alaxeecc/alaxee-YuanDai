@@ -26,8 +26,34 @@ def test_finds_clash_on_its_port_without_system_proxy():
 
 
 def test_env_then_windows_system_proxy_win_over_port_scan():
-    assert make({"HTTPS_PROXY": "127.0.0.1:1234"}, ports=(7890,)).detect().url == "http://127.0.0.1:1234"
+    assert make({"HTTPS_PROXY": "127.0.0.1:1234"}, ports=(1234, 7890)).detect().url == "http://127.0.0.1:1234"
     assert make(reg="http://127.0.0.1:7897", ports=(7890,)).detect().source == "Windows 系统代理"
+
+
+def test_env_proxy_on_a_dead_local_port_is_ignored_and_not_passed_down():
+    """他把终端代理写成了用户环境变量（127.0.0.1:7890）。哪天 Clash 没开：她不该照着死端口连，
+    她开的子程序、跑的命令也不该继承它（12-03）。"""
+    env = {k: "http://127.0.0.1:7890" for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")}
+    n = make(env)                                                   # 7890 没开
+    assert n.proxy() == "" and n.route("https://huggingface.co") is None
+    n.mode = "off"                                                  # 别去试国外源（这里没网）
+    sub = n.subprocess_env()
+    assert all(sub[k] == "" for k in env)
+    n2 = make(env, ports=(7897,))                                   # 换了个端口开着的：用开着的
+    assert n2.proxy() == "http://127.0.0.1:7897"
+    assert n2.subprocess_env()["HTTPS_PROXY"] == "http://127.0.0.1:7897"
+    n3 = make(env, ports=(7890,))                                   # Clash 开着：照旧用环境变量
+    assert n3.detect().source == "环境变量 HTTPS_PROXY" and n3.dead_env == []
+    assert make({"HTTPS_PROXY": "http://proxy.corp.example:8080"}).proxy() == "http://proxy.corp.example:8080"
+
+
+def test_commands_she_runs_drop_the_dead_env_proxy(monkeypatch):
+    from yuandai import tools
+    monkeypatch.setattr(net.NET, "dead_env", ["HTTPS_PROXY"])
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
+    assert "HTTPS_PROXY" not in tools.command_env()
+    monkeypatch.setattr(net.NET, "dead_env", [])
+    assert tools.command_env()["HTTPS_PROXY"] == "http://127.0.0.1:7890"
 
 
 def test_nothing_found_means_direct_and_off_means_off():
