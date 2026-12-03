@@ -245,7 +245,18 @@ def add_rise(svg: str) -> str:
 BARE_MASK = ('<filter id="bareF" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="9"/></filter>'
              '<mask id="bare" maskUnits="userSpaceOnUse" x="-10" y="-10" width="160" height="160">'
              '<rect x="16" y="14" width="108" height="112" rx="34" fill="#fff" filter="url(#bareF)"/></mask>'
-             '<clipPath id="bareSea"><rect x="-20" y="-20" width="180" height="124.4"/></clipPath>')
+             '<linearGradient id="bareSeaG" gradientUnits="userSpaceOnUse" x1="0" y1="96" x2="0" y2="108">'
+             '<stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>'
+             '<mask id="bareSea" maskUnits="userSpaceOnUse" x="-20" y="-20" width="180" height="180">'
+             '<rect x="-20" y="-20" width="180" height="180" fill="url(#bareSeaG)"/></mask>'
+             # 12-03 他说左上角的小图标“似乎有一些小问题”：底色去掉以后，云带、城市剪影、海雾的底边是一条平的直线，
+             # 浮在界面上很硬——底边这一截柔柔淡掉（只看自己的上下：上面的波浪轮廓都留着）
+             '<linearGradient id="bareFeatherG" x1="0" y1="0" x2="0" y2="1">'
+             '<stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>'
+             '<mask id="bareFeather" maskContentUnits="objectBoundingBox"><rect width="1" height="1" fill="url(#bareFeatherG)"/></mask>'
+             # 白天的淡月（白色 30%）是叠在粉色天空上才好看的：浮在深色房间上变成一块灰盘子。换成月亮自己的颜色
+             '<radialGradient id="bareMoon" cx=".78" cy=".32" r=".82"><stop offset="0" stop-color="#FFFEFA"/>'
+             '<stop offset=".5" stop-color="#FCE4EE"/><stop offset="1" stop-color="#EBB0CB"/></radialGradient>')
 _TAIL = r'[^>]*?(?:/>|>.*?</%s>)'
 
 
@@ -265,7 +276,17 @@ def bare(svg: str) -> str:
     svg = _drop(svg, r'<line x1="[\d.]+" y1="(1(?:0[6-9]|[1-3]\d))(?:\.0)?" x2="[\d.]+" y2="\1(?:\.0)?"', "line")  # 海面上的碎光
     svg = _drop(svg, r'<rect x="[\d.]+" y="10[6-9]"', "rect")                                        # 海里的倒影
     svg = _drop(svg, r'<ellipse cx="[\d.]+" cy="1[1-3]\d"', "ellipse")
-    svg = re.sub(r'(<circle cx="[\d.]+" cy="10[4-9]" r="\d+" fill="url\(#sunG\)")', r'\1 clip-path="url(#bareSea)"', svg)  # 半露出海面的太阳
+    svg = re.sub(r'(<circle cx="[\d.]+" cy="10[4-9]" r="\d+" fill="url\(#sunG\)")', r'\1 mask="url(#bareSea)"', svg)  # 半露出海面的太阳：下沿淡进去，不是一刀切
+    svg = re.sub(r'(<path d="M-?\d+ \d+[^"]*Z" fill="(?:url\(#(?:cloud\w*|n13Mist)\)|#2C1430)")', r'\1 mask="url(#bareFeather)"', svg)   # 云带、海雾、城市剪影的平底
+    svg = re.sub(r'(<path d="M56 104 [^"]*" fill="none" stroke="#FFB0D0")', r'\1 mask="url(#bareFeather)"', svg)   # 城市剪影的描边
+    svg = re.sub(r'(<rect x="[\d.]+" y="[\d.]+" width="[\d.]+" height="26" fill="url\(#n13Curtain\)")', r'\1 filter="url(#soft)"', svg)  # 极光的光帘：方边柔开
+    # 守夜醒着时月亮压暗一半（让晨星最亮）：在夜空上是暗下去，浮在界面上是半透明、透出后面的极光，像个影子
+    svg = re.sub(r'<g opacity="\.5"><use href="#cres" fill="url\(#moonNight\)"', '<g opacity=".86"><use href="#cres" fill="url(#moonNight)"', svg)
+    svg = svg.replace('<use href="#cres" fill="#FFF" opacity=".3"/>', '<use href="#cres" fill="url(#bareMoon)" opacity=".72"/>')   # 白天的淡月
+    # 白昼月亮外那圈虚线轨道：带框版铺在粉天上是一圈淡淡的白点；无框版浮在深色界面上，3/4 的短划贴着月亮边像锯齿（12-03 他说的“虚线描边”）。
+    # 换成很细的圆点、再淡一点：轨道还在，不再像给月亮描了一圈边
+    svg = svg.replace('stroke="#FFF" stroke-width=".9" stroke-dasharray="3 4" opacity=".5"', 'stroke="#FFF" stroke-width=".8" stroke-dasharray=".3 3.6" stroke-linecap="round" opacity=".42"')
+    svg = re.sub(r'(<use href="#cres" fill="url\(#moonG\)"><animate attributeName="opacity" values=")\.3;\.6;\.3', r'\1.62;.9;.62', svg)   # 晨曦的淡月
     svg = svg.replace('clip-path="url(#ic)"', 'mask="url(#bare)"')
     assert 'id="bare"' not in svg
     return svg.replace("<defs>", "<defs>" + BARE_MASK, 1)

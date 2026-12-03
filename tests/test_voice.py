@@ -2220,3 +2220,22 @@ def test_webui_has_voice_line_and_start_settings():
     for name in ("ui-composer", "ui-reply", "ui-callsub"):
         assert f'name="{name}"' in html
     assert 'id="ui-idle"' in html and "subtitleRest" in js and "composer-peek" in css and "ui-idle" in css
+
+
+def test_webui_quiet_composer_and_themed_line_after_238():
+    """12-03（#238 之后）：输入框不弹不滑、只在原地显 / 隐；回复字贴着输入框、点字打开对话（没有“看完整的”按钮）；
+    线和发送按钮跟着时段的颜色。"""
+    web = Path(__file__).resolve().parents[1] / "yuandai" / "webui"
+    html = (web / "index.html").read_text(encoding="utf-8")
+    js = (web / "app.js").read_text(encoding="utf-8")
+    css = (web / "style.css").read_text(encoding="utf-8")
+    assert 'id="stage-more"' not in html and "看完整的 ›" not in html
+    assert '$("#stage-sub-text").addEventListener("click"' in js
+    imm = css[css.index("沉浸（12-03 他说"):]
+    assert "translateY(14px)" not in imm                                    # 不再滑上来
+    assert "bottom .35s" not in imm                                         # 字不跟着跳
+    for p in ("", "[data-p=day]", "[data-p=morning]", "[data-p=noon]"):
+        block = css[css.index(f":root[data-theme]{p} {{\n  --x-veil"):][:200]
+        assert "--x-wave-a" in block and "--x-wave-c" in block
+    assert 'lineColor("--x-wave-a"' in js and '"#E2A8B2"), ink' not in js
+    assert ":root .composer .send-btn { color: var(--x-faint); }" in css

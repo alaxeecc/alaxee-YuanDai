@@ -3862,9 +3862,12 @@ function drawLine(ts) {
   else if (st === "listening") amp += lvl * h * 0.22;            // 你还没正式开口：也跟着你的声音动一点，知道她在听
   if (line.cut) { const d = (performance.now() - line.cut) / 1000; amp *= d < 1.2 ? 1 - 0.75 * Math.exp(-d * 4) : 1; }
   line.amp += (amp - line.amp) * 0.25;
-  const accent = lineColor("--x-accent", "#E2A8B2"), ink = lineColor("--x-ink", "#F3EDE7");
-  const tint = herTalk || st === "thinking" ? accent : ink;
-  const alpha = st === "connecting" ? 0.35 + 0.25 * breath : 1;
+  // 颜色跟着时段走（12-03 他说线的样子要跟主界面一致）：用输入框下那条地平线的三段颜色（--x-wave-a/b/c，每个时段一套），
+  // 她说话 / 在想：左→右正着排；你说话 / 在听：反过来排、稍淡一点，看得出是谁的声音
+  const accent = lineColor("--x-accent", "#E2A8B2"), glow = lineColor("--x-glow", accent);
+  const wa = lineColor("--x-wave-a", accent), wb = lineColor("--x-wave-b", accent), wc = lineColor("--x-wave-c", accent);
+  const hers = herTalk || st === "thinking", stops = hers ? [wa, wb, wc] : [wc, wb, wa];
+  const alpha = (st === "connecting" ? 0.35 + 0.25 * breath : 1) * (hers ? 1 : 0.85);
   const env = (x) => Math.pow(Math.sin(Math.PI * x), 2.2);
   const waves = [[1.5, 1.2, 1, 1.9, 0.95], [2.6, -1.7, 0.7, 1.3, 0.55], [4.2, 2.4, 0.5, 1, 0.4]];   // 频率、速度、幅度、线宽、透明度
   g.lineCap = "round";
@@ -3872,9 +3875,10 @@ function drawLine(ts) {
     const band = herTalk || st === "hearing" ? 0.45 + line.b[k] * 0.9 : 1;
     const A = line.amp * a * band;
     const grad = g.createLinearGradient(0, 0, w, 0);
-    grad.addColorStop(0, "transparent"); grad.addColorStop(0.5, tint); grad.addColorStop(1, "transparent");
+    const clear = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c + "00" : "rgba(0,0,0,0)");      // 两头淡出到同一个颜色的透明，不发灰
+    grad.addColorStop(0, clear(stops[0])); grad.addColorStop(0.2, stops[0]); grad.addColorStop(0.5, stops[1]); grad.addColorStop(0.8, stops[2]); grad.addColorStop(1, clear(stops[2]));
     g.strokeStyle = grad; g.globalAlpha = op * alpha; g.lineWidth = lw;
-    g.shadowColor = tint; g.shadowBlur = k === 0 ? 10 : 0;
+    g.shadowColor = glow; g.shadowBlur = k === 0 ? 12 : 0;
     g.beginPath();
     for (let i = 0; i <= 120; i++) {
       const x = i / 120, ph = calm ? 0 : sp * t + k * 1.7;
@@ -5027,14 +5031,18 @@ function setSubtitle(text, media) {
   if (pref === "auto" && voiced) { if (part) shown = subtitleRest(text, media.voice.said) || text; else quiet = true; }
   const { text: t, more } = subtitleOf(shown);
   $("#stage-sub-text").textContent = t;
-  $("#stage-more").hidden = !more;
+  sub.classList.toggle("more", !!more);
   sub.classList.toggle("empty", !t);
   sub.classList.toggle("star-only", !!t && quiet);
   sub.classList.remove("faded");
   clearTimeout(subFade);
   if (t && !quiet) subFade = setTimeout(() => sub.classList.add("faded"), Math.min(14000, Math.max(3500, 1800 + t.length * 220)));
 }
-$("#stage-more").addEventListener("click", () => { showView("chat"); setMode("chat"); });
+// 12-03（#238 之后）他说：字和输入框中间不要再夹一个“看完整的”按钮——直接点那行字就打开对话
+$("#stage-sub-text").addEventListener("click", () => {
+  if (!atHome() || $("#stage-sub").classList.contains("thinking") || !$("#stage-sub-text").textContent.trim()) return;
+  showView("chat"); setMode("chat");
+});
 function stageThinking(on) {
   const sub = $("#stage-sub");
   if (on && voice.on) return;                     // 打电话时“在想”是线上走的那个光点
@@ -5043,7 +5051,7 @@ function stageThinking(on) {
     clearTimeout(subFade);
     sub.classList.remove("faded", "star-only");
     $("#stage-sub-text").textContent = "";
-    $("#stage-more").hidden = true;
+    sub.classList.remove("more");
     const xi = el("img", "xi"); xi.src = xiIcon(); xi.alt = "她在想";
     $("#stage-sub-text").append(xi);
     sub.classList.remove("empty");
@@ -5794,21 +5802,35 @@ function winSetup() {
 }
 window.addEventListener("pywebviewready", winSetup);
 winSetup();
+// 12-03（#238 之后）他说：窗口最大化时光标在页面上“卡住”，鼠标在动页面却不跟。
+// 原因：按下就让 Windows 进“拖标题栏”，那条消息是绕一圈（页面 → Python → 窗口线程）才到的，单击 / 双击时按键早就松开了——
+// Windows 还在等松开，把鼠标整个抓走（最大化的窗口拖不动，看起来就是光标卡在那儿、悬停都不变，再点一下才放开）。
+// 现在：按住、真的拖动了几个像素才交给 Windows（这时按键一定还按着）；只是单击 / 双击就不进去。窗口那边也会再看一眼按键是不是还按着。
+const winPress = { edge: "", x: 0, y: 0 };
+function winArm(e, edge) { winPress.edge = edge; winPress.x = e.screenX; winPress.y = e.screenY; }
 $("#win-drag").addEventListener("mousedown", (e) => {
   if (e.button !== 0 || !WIN.api) return;
   e.preventDefault();
   const now = Date.now(), near = Math.abs(e.screenX - WIN.lx) < 6 && Math.abs(e.screenY - WIN.ly) < 6;
   WIN.lx = e.screenX; WIN.ly = e.screenY;
-  if (near && now - WIN.last < 450) { WIN.last = 0; WIN.api.toggle_max().then(winState); return; }   // 双击：最大化 / 还原
+  if (near && now - WIN.last < 450) { WIN.last = 0; winPress.edge = ""; WIN.api.toggle_max().then(winState); return; }   // 双击：最大化 / 还原
   WIN.last = now;
-  WIN.api.drag("caption");                       // 按住拖：Windows 自己拖（贴边分屏、拖到顶上最大化都照旧）
+  winArm(e, "caption");                         // 按住拖：动起来以后 Windows 自己拖（贴边分屏、拖到顶上最大化 / 拖下来还原都照旧）
 });
 $("#win-edges").addEventListener("mousedown", (e) => {
   const edge = e.target.dataset && e.target.dataset.edge;
   if (e.button !== 0 || !WIN.api || !edge) return;
   e.preventDefault();
-  WIN.api.drag(edge);
+  winArm(e, edge);
 });
+document.addEventListener("mousemove", (e) => {
+  if (!winPress.edge) return;
+  if (!(e.buttons & 1)) { winPress.edge = ""; return; }
+  if (Math.abs(e.screenX - winPress.x) + Math.abs(e.screenY - winPress.y) < 4) return;
+  const edge = winPress.edge; winPress.edge = "";
+  WIN.api.drag(edge);
+}, { passive: true });
+["mouseup", "blur"].forEach((t) => window.addEventListener(t, () => { winPress.edge = ""; }));
 $("#winctl").addEventListener("click", (e) => {
   const b = e.target.closest("[data-win]");
   if (!b || !WIN.api) return;
