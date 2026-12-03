@@ -428,3 +428,33 @@ def test_project_sessions_can_read_what_the_shared_browser_saved(tmp_path):
     reg.read_also = [tmp_path / "data" / "mcp-files"]
     assert "作品管理" in reg.call("read_file", {"path": str(saved)})
     assert "工作目录以外" in reg.call("read_file", {"path": str(tmp_path / "data" / "memory.jsonl")})
+
+
+def test_other_projects_and_venture_files_are_not_mistaken_for_her_own(tmp_path, monkeypatch):
+    """云端 12-01～12-02 拦错 9 次（她 fix002 自己记下的）：cd 到别的项目再 git commit/push、git -C 别的项目、
+    从 data/ventures 拷文件去网站项目——都被当成“改远黛程序自己的东西”。git 看实际在哪干活，拷贝看真写到的路径。"""
+    import yuandai.config as cfgmod
+    root = tmp_path / "alaxee-YuanDai"
+    (root / "yuandai").mkdir(parents=True)
+    (root / "data" / "ventures" / "v4" / "files").mkdir(parents=True)
+    (root / "data" / "ventures" / "v4" / "files" / "账本.xlsx").write_text("x", encoding="utf-8")
+    (root / "data" / "mcp.json").write_text("{}", encoding="utf-8")
+    site = tmp_path / "alaxee-Personal-Site"
+    (site / "public").mkdir(parents=True)
+    monkeypatch.setattr(cfgmod, "PROJECT_ROOT", root)
+    r = ToolRegistry(Settings(working_dir=root, allow_shell=True, data_dir=root / "data",
+                              allow_write_outside_root=True, allow_read_outside_root=True))
+    v4 = root / "data" / "ventures" / "v4" / "files"
+    fine = (f'cd "{site}" && git commit -m "x"',
+            f'cd {site} ; git push origin --delete arena/a',
+            f'git -C "{site}" commit -m "feat: 首页"',
+            f'copy "{v4 / "账本.xlsx"}" "{site / "public" / "a.xlsx"}"',
+            f"python -c \"import shutil; shutil.copy(r'{v4 / '账本.xlsx'}', r'{site / 'public' / 'b.xlsx'}')\"",
+            f"powershell -c \"$src='{v4}'; Remove-Item (Join-Path $src 'old.zip') -Force\"")
+    for cmd in fine:
+        assert not r._command_touches_own(cmd, root), cmd
+    blocked = ("git commit -m x", f'cd "{site}" && cd "{root}" && git reset --hard',
+               f'git -C "{root}" pull', f'copy "{v4 / "账本.xlsx"}" "{root / "yuandai" / "a.py"}"',
+               f'del "{root / "data" / "mcp.json"}"', "copy nul .env", f"cd {site} && copy nul {root / 'config.yaml'}")
+    for cmd in blocked:
+        assert r._command_touches_own(cmd, root), cmd

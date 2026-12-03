@@ -1036,6 +1036,10 @@ def test_unfinished_tasks_can_be_dropped_and_stuck_ones_do_not_hang_forever(env)
     r = c.get("/api/tasks/overview").json()
     assert {t["goal"] for t in r["running"]} == {"卡在进行中的", "刚开始的"}
     st.busy = False
+    st.latering = True                                   # 她在后台接着做答应他的事（云端 12-03 被误标“被中断”）：也不动
+    r = c.get("/api/tasks/overview").json()
+    assert {t["goal"] for t in r["running"]} == {"卡在进行中的", "刚开始的"}
+    st.latering = False
     r = c.get("/api/tasks/overview").json()
     assert [t["goal"] for t in r["running"]] == ["刚开始的"]
     assert {t["goal"] for t in r["unfinished"]} == {"停下的 A", "出错的 B", "卡在进行中的"}

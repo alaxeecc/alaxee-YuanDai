@@ -264,13 +264,16 @@ class Later:
         return self._edit(lid, lambda x: x.update(status=RUNNING, started_at=round(self.clock(), 1),
                                                   tries=int(x.get("tries") or 0) + 1))
 
-    def finish(self, lid: str, text: str) -> dict | None:
-        """做完了。定时去做的：记下这次的结果（没说就记“没新情况”），排到下一次。"""
+    def finish(self, lid: str, text: str, seen: str = "") -> dict | None:
+        """做完了。定时去做的：记下这次的结果（没说就记她这次看到的、或者“没新情况”），排到下一次。
+        seen：没发给他时她留给下次自己对比的一句（云端 12-03 第一次自查做了 23 步只回了【不说】，什么也没留下，
+        第二天“跟上次比有没有新的”无从比起）。"""
         now = self.clock()
+        quiet = f"（没发给他）这次看到的：{str(seen).strip()[:400]}" if str(seen).strip() else "（做了，没新情况，没发给他）"
 
         def do(x):
             if x.get("repeat"):
-                self._next_round(x, now, str(text)[:600] or "（做了，没新情况，没发给他）")
+                self._next_round(x, now, str(text)[:600] or quiet)
             else:
                 x.update(status=DONE, done_at=round(now, 1), said_text=str(text)[:600])
         return self._edit(lid, do)
@@ -384,12 +387,15 @@ class Later:
             lines.append(f"（当时说的：{item['said']}）")
         if item.get("last_at"):
             lines.append(f"上次（{day_label(float(item['last_at']), with_time=True)}）的结果：{item.get('last')}")
+        else:
+            lines.append("这是第一次做，没有上次可比：看完把情况简短告诉他一次（都正常也说一句是什么样），以后才有个底。")
         if item.get("notes"):
             lines.append("这一次之前做过，没做完：" + "；".join(item["notes"]))
         lines += ["",
                   "现在就去做：用平常的工具（浏览器、查资料、读写文件……），做对、做实。",
                   "做完以后：有新情况、有结果、或者要他做什么，你最后的回答就是主动发给他的消息（像发消息，先说要点）；",
-                  "跟上次一样、没什么新的，就只回答【不说】——天天发“没什么新的”会烦他。",
+                  "跟上次一样、没什么新的，就回答【不说】——天天发“没什么新的”会烦他；【不说】后面另起一行，"
+                  "用一两句记下这次看到的情况（数字、状态），他看不到，留给下次的你对比。",
                   "这次做不成：如实说卡在哪、需要他做什么。",
                   f"上面聊天里他已经说过不用再做这件事了，就只回答{CANCEL_MARK}。"]
         return "\n".join(lines)

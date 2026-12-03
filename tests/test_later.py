@@ -340,6 +340,7 @@ def test_routine_repeats_at_the_same_hour_and_keeps_last_result(tmp_path):
     assert item["id"] == "l1"
     brief = later.brief(item)
     assert "每天 09:00" in brief and "第 1 次" in brief and "【不说】" in brief and lt.CANCEL_MARK in brief
+    assert "第一次做" in brief                                               # 第一次：没有上次可比，告诉他一次
     later.start("l1")
     later.finish("l1", "")                                                  # 没新情况：没说
     x = later.get("l1")
@@ -387,9 +388,11 @@ def test_server_routine_skips_quietly_and_cancels_when_told(env):
         notes: list[str] = []
         st.desktop_notify = notes.append
         due_now()
-        st.later_llm_factory = lambda s: MockLLM([say("【不说】")])
+        st.later_llm_factory = lambda s: MockLLM([say("【不说】\n云译客工作台 0 单，和昨天一样")])
         assert st.later_once(force=True, wait=True)["outcome"] == "skipped"
         assert notes == [] and later.get("l1")["status"] == lt.PENDING and later.get("l1")["runs"] == 1
+        assert "0 单" in later.get("l1")["last"] and "没发给他" in later.get("l1")["last"]   # 留给下次对比，他看不到
+        assert "0 单" in later.brief(later.get("l1"))
         due_now()
         st.later_llm_factory = lambda s: MockLLM([say("有一单新的：中译英 2000 字，80 元，后天交。要接吗？")])
         assert st.later_once(force=True, wait=True)["outcome"] == "said" and len(notes) == 1
