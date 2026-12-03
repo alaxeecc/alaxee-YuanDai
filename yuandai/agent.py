@@ -27,11 +27,12 @@ from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_l
                      foreground_turn, inherit_foreground, with_progress)
 from .later import TOOL_NAME as LATER_TOOL, backed as later_backed, guard_prompt, promised_ahead
 from .planning import CHANGES_FOR_CHECKS, CHECK_TOOL, VERIFY_ASKS, TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, \
-    register_plan_tool, unfinished_prompt, verify_prompt
+    needs_own_checks, register_plan_tool, unfinished_prompt, verify_prompt
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
 from .skills import SKILL_TAG, loaded_skill_names
 from . import stepback as sb
+from . import tryout
 from .tasks import (ANSWERED, COMPLETED, FAILED, PARTIAL, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TIMED_OUT, TaskRun,
                     TaskStore, new_task_id)
 from .tools import ToolRegistry
@@ -1267,9 +1268,11 @@ class Agent:
         raw = tool_result
         if self.planning and name != PLAN_TOOL and not self.tools.is_bookkeeping(name):
             # 验收（planning.Plan.saw）：数着她看了还是改了。改完没再看过就不让记“过了”；改了以后过了的要重新验
-            self._plan.saw(name, self.tools.is_read_only(name),
-                           ok=not tool_result.startswith("错误") and not tool_result.startswith(UNKNOWN_OUTCOME),
+            ok = not tool_result.startswith("错误") and not tool_result.startswith(UNKNOWN_OUTCOME)
+            self._plan.saw(name, self.tools.is_read_only(name), ok=ok,
                            shows_after="### 页面要点" in tool_result or "- Page URL:" in tool_result)
+            # 真跑一遍（tryout.py）：改了哪个代码文件、跑成了什么命令、用没用浏览器
+            self._plan.track(name, args, tool_result, ok, self.settings.working_dir)
         if self.planning:
             hint = self._watch.after_tool(name, args, tool_result)
             if hint:
@@ -1838,9 +1841,15 @@ class Agent:
     def _needs_verifying(self) -> bool:
         if not self.planning or not getattr(self, "acceptance", True) or self._watch.verify_asks >= VERIFY_ASKS:
             return False
-        if self._plan.checks:
+        if self._plan.code_files:
+            # 改了代码 / 页面：按项目自己的办法加上“真跑一遍”的验收条件（跑项目自带的测试、浏览器打开点一遍…）
+            names = self.tools.all_tools()
+            can_run = bool(getattr(self.settings, "allow_shell", False)) and "run_command" in names
+            self._plan.add_ways(tryout.ways(self._plan.code_files, self.settings.working_dir, can_run=can_run,
+                                            has_browser=any(tryout.is_browser(n) for n in names)))
+        if self._plan.checks and not needs_own_checks(self._plan, self._watch.verify_asks + 1):
             return bool(self._plan.open_checks())
-        # 没写验收条件：动手改了几次（写文件、点页面）的才让她补上再验；只是查一查、回句话的不用
+        # 没写验收条件（程序加的“真跑一遍”不算）：动手改了几次（写文件、点页面）的才让她补上再验；只是查一查、回句话的不用
         return self._plan.changes >= CHANGES_FOR_CHECKS and self._watch.verify_asks == 0
 
     def _acceptance(self) -> list[dict]:
@@ -1851,7 +1860,9 @@ class Agent:
         for c in self._plan.checks:
             status = "unverified" if c["status"] == "pass" and c.get("stale") else c["status"]
             out.append({"text": self._in_mind(c["text"]), "status": status, "evidence": c.get("evidence", ""),
-                        **({"image": c["image"]} if c.get("image") else {})})
+                        **({"image": c["image"]} if c.get("image") else {}),
+                        **({"auto": True} if c.get("auto") else {}),
+                        **({"ran": c["ran"]} if c.get("ran") and status == "pass" else {})})
         return out
 
     def _drop_failed(self, task_id: str) -> None:

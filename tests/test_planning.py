@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import sys
 from pathlib import Path
 
@@ -374,3 +375,140 @@ def test_changing_things_without_checks_gets_asked_once_and_quick_answers_do_not
         call("write_file", {"path": "a.txt", "content": "1"}, "c1"), answer("好了"), PASS])
     agent3.acceptance = False
     assert agent3.chat("写 a.txt").answer == "好了" and len(llm3.calls) == 4
+
+
+# ---------------------------------------------------------------- 真跑一遍（tryout.py，他选的第 4 项）
+
+def test_tryout_finds_how_each_project_is_tried(tmp_path):
+    from yuandai import tryout
+    top = tmp_path
+    # Python 项目，有 pytest
+    (top / "calc").mkdir()
+    (top / "calc" / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (top / "calc" / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    w = tryout.ways([top / "calc" / "calc.py"], top)
+    assert w == [{"text": "项目自带的测试 / 检查跑一遍，全过（在 calc 里）", "how": "`python -m pytest -q`（在 calc 里）",
+                  "need": "run", "keys": ["pytest"]}]
+    # 项目里的临时脚本（tmp 文件夹里、tmp_ 开头）不为它跑整个项目的测试：只跑它自己；做完删掉了的不用跑
+    (top / "calc" / "tmp").mkdir()
+    (top / "calc" / "tmp" / "push.py").write_text("print(1)\n", encoding="utf-8")
+    (top / "calc" / "tmp_fix.py").write_text("print(1)\n", encoding="utf-8")
+    w = tryout.ways([top / "calc" / "tmp" / "push.py", top / "calc" / "tmp_fix.py", top / "calc" / "gone.py"], top)
+    assert [x["text"] for x in w] == ["改的代码真跑过一次，输出对（在 calc/tmp 里）", "改的代码真跑过一次，输出对（在 calc 里）"]
+    assert w[0]["keys"] == ["push.py"] and "pytest" not in w[1]["how"]
+    # 被项目 .gitignore 掉的（远黛代码仓库里的 data\\ventures\\…）也不算项目代码
+    import shutil
+    import subprocess
+    if shutil.which("git"):
+        subprocess.run(["git", "init", "-q"], cwd=top / "calc", check=True)
+        (top / "calc" / ".gitignore").write_text("data/\n", encoding="utf-8")
+        (top / "calc" / "data" / "v4").mkdir(parents=True)
+        (top / "calc" / "data" / "v4" / "cache.py").write_text("print(1)\n", encoding="utf-8")
+        assert tryout.ways([top / "calc" / "data" / "v4" / "cache.py"], top)[0]["keys"] == ["cache.py"]
+        assert tryout.ways([top / "calc" / "calc.py"], top)[0]["keys"] == ["pytest"]
+    # 前端项目：npm test 是默认的“没有测试”不算；有 build、有 dev → 跑构建 + 起来在浏览器里点一遍
+    (top / "web" / "src").mkdir(parents=True)
+    (top / "web" / "package.json").write_text(json.dumps({"scripts": {
+        "test": "echo \"Error: no test specified\" && exit 1", "build": "vite build", "dev": "vite"}}), encoding="utf-8")
+    for name in ("App.jsx", "app.css"):
+        (top / "web" / "src" / name).write_text("x", encoding="utf-8")
+    w = tryout.ways([top / "web" / "src" / "App.jsx", top / "web" / "src" / "app.css"], top)
+    assert [x["need"] for x in w] == ["run", "browser"]
+    assert w[0]["how"].startswith("`npm run build`") and "start_command `npm run dev`（在 web 里）" in w[1]["how"]
+    # 单个网页、单个脚本，没有项目、没有测试
+    (top / "page.html").write_text("<button>点我</button>", encoding="utf-8")
+    (top / "tool.py").write_text("if __name__ == '__main__':\n    print(1)\n", encoding="utf-8")
+    w = tryout.ways([top / "page.html", top / "tool.py"], top, can_run=False, has_browser=False)
+    assert w[0]["text"] == "改的代码真跑过一次，输出对" and "python tool.py" in w[0]["how"] and "没开“允许运行命令”" in w[0]["how"]
+    assert w[1]["need"] == "" and (top / "page.html").resolve().as_uri() in w[1]["how"] and "没有浏览器工具" in w[1]["how"]
+    # 文档不用跑；改的哪个文件、命令跑没跑成
+    assert tryout.ways([top / "notes.md", top / "a.docx"], top) == []
+    assert tryout.changed_file("write_file", {"path": "x.md"}, top) is None
+    assert tryout.changed_file("edit_file", {"path": "calc/calc.py"}, top) == (top / "calc" / "calc.py").resolve()
+    assert tryout.ran("run_command", {"command": "npm test"}, "[exit=1]\nFAIL") == {"command": "npm test", "exit": 1}
+    assert tryout.ran("run_command", {"command": "npm test"}, "错误：配置中已关闭 shell 命令执行") is None
+    assert tryout.ran("check_command", {"job_id": "j1"}, "还在跑\n最新输出…") is None
+    assert tryout.is_browser("pw__browser_navigate") and not tryout.is_browser("read_file")
+
+
+def test_tryout_checks_need_a_real_run_or_a_real_browser_after_the_last_code_change(tmp_path):
+    p = Plan()
+    p.saw("write_file", read_only=False)
+    p.track("write_file", {"path": "a.py"}, "已写入", True, tmp_path)
+    p.saw("run_command", read_only=False)                                  # 改完以后跑过一次（程序加条件之前）
+    p.track("run_command", {"command": "python -m pytest -q"}, "[exit=0]\n3 passed", True, tmp_path)
+    assert p.add_ways([{"text": "测试全过", "how": "`python -m pytest -q`", "need": "run"},
+                       {"text": "浏览器点一遍", "how": "打开 index.html", "need": "browser"}]) == 2
+    assert p.add_ways([{"text": "测试全过", "how": "`python -m pytest -q`", "need": "run"}]) == 0     # 不重复加
+    assert "1. [还没验] 【真跑一遍】测试全过" in p.render()
+    # 改完以后已经跑过的：不用为了程序刚加的条件再跑；验收单上附着跑了什么、退出码几
+    assert p.record(1, "pass", "3 passed").startswith("记下了")
+    assert p.checks[0]["ran"] == {"command": "python -m pytest -q", "exit": 0}
+    assert p.record(2, "pass", "页面上按钮都在").startswith("错误：这条要在浏览器里真打开")
+    # 又改了代码：只读一下文件不算跑过
+    p.saw("edit_file", read_only=False)
+    p.track("edit_file", {"path": "a.py"}, "已修改", True, tmp_path)
+    p.saw("read_file", read_only=True)
+    p.track("read_file", {"path": "a.py"}, "…", True, tmp_path)
+    assert p.record(1, "pass", "代码看着没问题").startswith("错误：这条要真跑一遍")
+    p.saw("pw__browser_navigate", read_only=False, shows_after=True)
+    p.track("pw__browser_navigate", {"url": "file:///index.html"}, "### 页面要点", True, tmp_path)
+    assert p.record(2, "pass", "按钮“提交”在，控制台没报错").startswith("记下了")
+    # 她自己写了同一个命令的验收条件：程序不再重复加
+    q = Plan()
+    q.update(checks=[{"what": "pytest 全过", "how": "跑 pytest"}])
+    assert q.add_ways([{"text": "项目自带的测试跑一遍", "how": "`python -m pytest -q`", "need": "run"}]) == 0
+    # 改完以后她自己已经跑过了（命令里有 keys）：程序直接记过了；跑了但报错的，留着让她改
+    s = Plan()
+    for name, args, res in [("write_file", {"path": "a.py"}, "已写入"), ("write_file", {"path": "b.py"}, "已写入"),
+                            ("run_command", {"command": "python a.py"}, "[exit=0]\nok"),
+                            ("run_command", {"command": "python b.py"}, "[exit=1]\nTraceback")]:
+        s.saw(name, read_only=False)
+        s.track(name, args, res, True, tmp_path)
+    s.add_ways([{"text": "a 跑过", "how": "python a.py", "need": "run", "keys": ["a.py"]},
+                {"text": "b 跑过", "how": "python b.py", "need": "run", "keys": ["b.py"]}])
+    assert s.checks[0]["status"] == "pass" and s.checks[0]["ran"] == {"command": "python a.py", "exit": 0}
+    assert s.checks[0]["evidence"] == "程序看到：改完以后跑了 python a.py，退出码 0"
+    assert s.checks[1]["status"] == "pending" and [c["text"] for c in s.open_checks()] == ["b 跑过"]
+    # 存下来、读回来还在
+    r = Plan.from_dict(p.to_dict())
+    assert r.checks[0]["auto"] and r.checks[1]["need"] == "browser" and r.checks[0].get("ran") == p.checks[0].get("ran")
+
+
+def test_changing_code_gets_a_real_run_before_handing_in(settings):
+    """改了项目里的代码 → 交差前程序加上“项目自带的测试跑一遍” → 读代码记“过了”被拦下 → 真跑 → 验收单附命令和退出码。"""
+    settings = dataclasses.replace(settings, allow_shell=True)
+    work = settings.working_dir
+    (work / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    cmd = f'"{sys.executable}" -c "print(\'2 passed\')"'
+    agent, llm = make_agent(settings, [
+        call("write_file", {"path": "calc.py", "content": "def add(a, b):\n    return a + b\n"}, "c1"),
+        answer("写好了"),                                                     # → 程序加上“真跑一遍”，让她验
+        call("read_file", {"path": "calc.py"}, "c2"),
+        call("record_check", {"index": 1, "result": "pass", "evidence": "代码里 return a + b"}, "k1"),   # 没跑：拦下
+        call("run_command", {"command": cmd}, "c3"),
+        call("record_check", {"index": 1, "result": "pass", "evidence": "输出 2 passed"}, "k2"),
+        answer("calc.py 写好了，测试跑过了"),
+        PASS,
+    ])
+    r = agent.chat("写个 add 函数")
+    assert r.ok and r.answer == "calc.py 写好了，测试跑过了"
+    ask = llm.calls[2][-1]["content"]
+    assert "【交差前先验收】" in ask and "【真跑一遍】项目自带的测试 / 检查跑一遍，全过" in ask and "`python -m pytest -q`" in ask
+    assert llm.calls[4][-1]["content"].startswith("错误：这条要真跑一遍")
+    assert r.checks == [{"text": "项目自带的测试 / 检查跑一遍，全过", "status": "pass", "evidence": "输出 2 passed",
+                         "auto": True, "ran": {"command": " ".join(cmd.split()), "exit": 0}}]
+    # 写了个脚本、改完自己就跑了（她多半这样干活）：程序直接记过了，不多问一轮，验收单上照样有
+    (work / "pytest.ini").unlink()
+    agent3, llm3 = make_agent(settings, [
+        call("write_file", {"path": "hello.py", "content": "print('hi')\n"}, "c1"),
+        call("run_command", {"command": f'"{sys.executable}" hello.py'}, "c2"),
+        answer("跑出来是 hi"), PASS])
+    r3 = agent3.chat("写个打招呼的脚本跑一下")
+    assert r3.answer == "跑出来是 hi" and len(llm3.calls) == 4
+    assert r3.checks[0]["status"] == "pass" and r3.checks[0]["ran"]["exit"] == 0 and r3.checks[0]["auto"]
+    done = [e for e in agent3.tasks.events(r3.task_id) if e["type"] == "task.completed"][-1]["data"]
+    assert done["checks"]["tried"] == 1 and done["checks"]["tried_passed"] == 1 and done["checks"]["tried_by_herself"] == 1
+    # 只改了文档：不加“真跑一遍”
+    agent2, llm2 = make_agent(settings, [call("write_file", {"path": "notes.md", "content": "x"}), answer("好了"), PASS])
+    assert agent2.chat("记一下").answer == "好了" and len(llm2.calls) == 3

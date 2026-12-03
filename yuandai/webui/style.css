@@ -213,6 +213,8 @@ body:not([data-view=chat]) .seg { display: none; }
 .checks-card .c-state { color: var(--muted); margin-left: 6px; font-size: 12px; }
 .checks-card .c-evidence { color: var(--muted); margin: 2px 0 0 1.4em; white-space: pre-wrap; }
 .checks-card .tool-shot { margin-left: 1.4em; }
+.checks-card .c-auto { font-size: 11px; color: var(--accent); border: 1px solid currentColor; border-radius: 8px; padding: 0 5px; margin-right: 5px; }
+.checks-card .c-ran { margin: 2px 0 0 1.4em; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .tool { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; font-size: 13px; overflow: hidden; backdrop-filter: blur(12px); }
 .tool summary { list-style: none; padding: 7px 12px; cursor: pointer; display: flex; gap: 8px; align-items: center; }
 .tool summary::-webkit-details-marker { display: none; }

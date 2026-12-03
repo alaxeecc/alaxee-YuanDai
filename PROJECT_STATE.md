@@ -2584,3 +2584,17 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
 - `verify.py`：检查员对照她 `record_check` 记的结果和前面的工具结果，记了“过了”却对不上的写进 problems。
 - 网页：计划卡片里列出验收条件（✓/✗/○），回答下面是验收单 `checksCard`（有没过的直接摊开，带截图），重新打开聊天也看得到。
 - 怎么算成：`docs/cloud_checks.sql` 第 13 条。
+
+## 2026-12-03 · 三·第三步：改了代码、页面以后真跑一遍（tryout.py）
+
+- 他问“第四项我没看见啊，你让我选了吗”——上一轮我把第 4 项写成“你没选”，其实没放进选项里。补问后他选“现在做”。
+- 新模块 `yuandai/tryout.py`：`changed_file`（write_file/edit_file 改的代码 / 页面文件）、`ran`（run_command 的 `[exit=N]`、
+  start_command、check_command 跑完的退出码）、`is_browser`、`project_root`（往上找 package.json / pyproject.toml / Cargo.toml…）、
+  `scratch`（tmp 文件夹、tmp_ 开头、`git check-ignore` 掉的：不算项目代码）、`test_commands`、`ways`（每条 text/how/need/keys）。
+- `Plan.track()` 在 `saw()` 之后记 code_files / last_code / last_run / last_browse / runs；`Plan.add_ways()` 加“真跑一遍”的验收条件
+  （auto、need=run/browser），改完她已经跑过、退出码 0 的直接记过了（evidence “程序看到：…”、ran）；`record()` 对 need=run 要求
+  上一次改代码以后跑成过命令，need=browser 要求改完以后用过浏览器；过了的附 `ran`。
+- `agent._needs_verifying()`：改过代码就先 `add_ways`；程序加的不算她自己写的验收条件（`needs_own_checks`：改了两次以上还没写的照样让她补）。
+- `check_summary()` 有程序加的条件时多 `tried` / `tried_passed` / `tried_by_herself`（task.completed 的 checks）。
+- 网页：验收单里程序加的那条标“真跑一遍”，过了的下面一行“跑了 … → 退出码 N”。
+- 基线和怎么算成：`docs/PLAN_YUANDAI_SELF.md` 三·第三步、`docs/cloud_checks.sql` 第 14 条。

@@ -16,6 +16,8 @@
   记“过了”之前，上一次改动以后必须真用工具看过（程序数着：读、看页面、截图、跑命令算“看”，写文件、点页面算“改”）；
   验完以后又改了东西，之前过了的要重新验（改了可能把别的弄坏）；
 - 没过的接着改、再验，最多问三次；交差时附验收单（每条 ✓/✗ 和证据、截图），检查员也拿它对照工具记录。
+- 改了代码、页面的（tryout.py，他选的第 4 项）：交差前程序按项目自己的办法加上“真跑一遍”的验收条件（跑项目自带的测试、
+  浏览器打开点一遍、没测试就真调用一下），读代码不算——上一次改代码以后真跑过命令 / 真在浏览器里打开过才能记“过了”。
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from . import tryout
 from .tools import Tool, ToolRegistry
 
 PENDING, IN_PROGRESS, DONE, DROPPED = "pending", "in_progress", "done", "dropped"
@@ -80,6 +83,7 @@ VERIFY_PROMPT = """【交差前先验收】{intro}
 - 每验完一条用 record_check 记下：过了 / 没过 / 验不了，evidence 写你看到的原文（页面上的字、命令输出、文件里的那一行）；
   有截图的（[图片 mcp-…png]）把文件名填进 image，他在验收单里看得到。
 - 没过的：接着改，改完再验这一条。改了东西以后，之前过了的也要再看一眼（改了可能把别的弄坏）。
+- 标着“真跑一遍”的（程序按项目加的）：要真把命令跑起来 / 在浏览器里真打开点一遍，读一遍代码不算；没过的看报错改到过为止。
 - 确实验不了的（要他本人登录、要等审核、没有权限）记“验不了”，evidence 写为什么。
 - 全部记完再给最终回答。回答里说做成了什么、哪条没做成为什么；不用把验收单抄一遍（他在下面看得到）。"""
 VERIFY_INTRO_FIRST = "你定的验收条件："
@@ -144,6 +148,12 @@ class Plan:
     last_change: int = 0
     last_look: int = 0
     changes: int = 0
+    # 真跑一遍（tryout.py）：改过的代码 / 页面文件、上一次改代码、上一次命令跑成、上一次用浏览器是第几个调用、跑过的命令
+    code_files: list[str] = field(default_factory=list)
+    last_code: int = 0
+    last_run: int = 0
+    last_browse: int = 0
+    runs: list[dict] = field(default_factory=list)
 
     # ----- 状态
     def empty(self) -> bool:
@@ -162,8 +172,13 @@ class Plan:
         for c in self.checks:
             n[c["status"]] += 1
         stale = sum(1 for c in self.checks if c["status"] == CHECK_PASS and c.get("stale"))
-        return {"total": len(self.checks), "passed": n[CHECK_PASS] - stale, "failed": n[CHECK_FAIL],
-                "cant": n[CHECK_CANT], "unverified": n[CHECK_PENDING] + stale}
+        out = {"total": len(self.checks), "passed": n[CHECK_PASS] - stale, "failed": n[CHECK_FAIL],
+               "cant": n[CHECK_CANT], "unverified": n[CHECK_PENDING] + stale}
+        auto = [c for c in self.checks if c.get("auto")]
+        if auto:      # 真跑一遍（tryout.py）：程序加了几条、过了几条、其中改完她自己就跑过（程序直接记过了）的几条
+            out.update(tried=len(auto), tried_passed=sum(1 for c in auto if c["status"] == CHECK_PASS and not c.get("stale")),
+                       tried_by_herself=sum(1 for c in auto if str(c.get("evidence", "")).startswith("程序看到：")))
+        return out
 
     def to_dict(self) -> dict:
         d = {"requirements": list(self.requirements), "steps": [dict(s) for s in self.steps],
@@ -186,7 +201,9 @@ class Plan:
                 checks.append({"text": _clean(c["text"]), "how": _clean(c.get("how")),
                                "status": c.get("status") if c.get("status") in CHECK_TEXT else CHECK_PENDING,
                                "evidence": str(c.get("evidence") or "")[:400], "image": str(c.get("image") or ""),
-                               "stale": bool(c.get("stale"))})
+                               "stale": bool(c.get("stale")),
+                               **({"auto": True, "need": str(c.get("need") or "")} if c.get("auto") else {}),
+                               **({"ran": c["ran"]} if isinstance(c.get("ran"), dict) else {})})
         return cls(requirements=[_clean(r) for r in data.get("requirements") or [] if _clean(r)],
                    steps=steps, version=int(data.get("version") or 0), reason=_clean(data.get("reason")),
                    checks=checks)
@@ -210,6 +227,47 @@ class Plan:
             if c["status"] == CHECK_PASS:
                 c["stale"] = True
 
+    def track(self, name: str, args, result: str, ok: bool, top) -> None:
+        """真跑一遍（tryout.py）：在 saw() 之后调用，记下改了哪个代码文件、跑成了什么命令、用没用浏览器。"""
+        if not ok:
+            return
+        f = tryout.changed_file(name, args, top)
+        if f is not None:
+            if str(f) not in self.code_files:
+                self.code_files.append(str(f))
+            self.last_code = self.seq
+        r = tryout.ran(name, args, result)
+        if r is not None:
+            self.runs = (self.runs + [{**r, "at": self.seq}])[-20:]
+            if r["exit"] in (0, None):
+                self.last_run = self.seq
+        if tryout.is_browser(name):
+            self.last_browse = self.seq
+
+    def add_ways(self, ways: list[dict]) -> int:
+        """把“真跑一遍”的试法加成验收条件（已经有的不重复加；她自己写的条件里已经写了同一个命令的也不加）。
+        改完以后她已经跑过的（命令里有 keys 里的字、退出码 0）：直接记“过了”，附上跑了什么——程序亲眼看到的，不用再问一轮。"""
+        have = " ".join(c["text"] + " " + c.get("how", "") for c in self.checks)
+        added = 0
+        for w in ways:
+            if len(self.checks) >= MAX_CHECKS or any(c["text"] == _clean(w["text"]) for c in self.checks):
+                continue
+            cmds = re.findall(r"`([^`]+)`", w.get("how", ""))
+            if cmds and any(("pytest" if "pytest" in cmd else cmd) in have for cmd in cmds):
+                continue
+            # since = 上一次改代码：改完以后已经跑过 / 看过的，不用为了“程序刚加的条件”再跑一遍
+            c = {"text": _clean(w["text"]), "how": _clean(w.get("how")), "status": CHECK_PENDING,
+                 "evidence": "", "image": "", "stale": False, "since": self.last_code, "auto": True, "need": w.get("need", "")}
+            keys = [k for k in w.get("keys") or [] if k]
+            done = [r for r in self.runs if r["at"] > self.last_code and any(k in r["command"] for k in keys)]
+            if done and done[-1]["exit"] == 0:
+                r = done[-1]
+                c.update(status=CHECK_PASS, at=self.seq, ran={"command": r["command"], "exit": 0},
+                         evidence=f"程序看到：改完以后跑了 {r['command'][:120]}，退出码 0")
+            self.checks.append(c)
+            added += 1
+        return added
+
     def record(self, index, result, evidence: str = "", image: str = "", media_dir=None) -> str:
         """record_check：记一条验收的结果。返回给她看的话；“错误：”开头表示没记上。"""
         if not self.checks:
@@ -232,12 +290,25 @@ class Plan:
             what = "上一次改动以后" if self.last_look < self.last_change else "写下这条验收条件以后"
             return (f"错误：{what}还没用工具看过现在的样子，不能记“过了”。先真去看一眼（读文件、看页面 / 截图、"
                     "跑测试或命令），看到了再记")
+        after = max(c.get("since", 0), self.last_code)
+        ran = None
+        if status == CHECK_PASS and c.get("need") == tryout.NEED_RUN:
+            if self.last_run <= after:
+                return ("错误：这条要真跑一遍：上一次改代码以后还没真把命令跑起来过（读代码不算）。"
+                        "用 run_command / start_command 跑它说的测试或命令，看了输出再记")
+            done = [r for r in self.runs if r["at"] > after]
+            ran = next((r for r in reversed(done) if r["exit"] == 0), None) or done[-1]
+        if status == CHECK_PASS and c.get("need") == tryout.NEED_BROWSER and self.last_browse <= after:
+            return ("错误：这条要在浏览器里真打开点一遍：上一次改了以后还没用浏览器打开过。打开、点一遍、截图，看到了再记")
         image = str(image or "").strip()
         note = ""
         if image:
             if not _IMAGE.match(image) or (media_dir is not None and not (media_dir / image).is_file()):
                 note, image = f"（截图 {image} 找不到，没附上：填工具结果里 [图片 mcp-…] 的那个文件名）", ""
         c.update(status=status, evidence=evidence, image=image, stale=False, at=self.seq)
+        c.pop("ran", None)
+        if ran is not None:
+            c["ran"] = {"command": ran["command"], "exit": ran["exit"]}
         left = len(self.open_checks())
         return (f"记下了：第 {i} 条{CHECK_TEXT[status]}。{note}"
                 + (f"还有 {left} 条要验。" if left else "验收条件都记完了。"))
@@ -304,7 +375,8 @@ class Plan:
 def check_line(i: int, c: dict) -> str:
     state = "过了，但之后又改过，要重新验" if c["status"] == CHECK_PASS and c.get("stale") else CHECK_TEXT[c["status"]]
     how = f"（怎么看：{c['how']}）" if c.get("how") else ""
-    return f"{i}. [{state}] {c['text']}{how}"
+    auto = "【真跑一遍】" if c.get("auto") else ""
+    return f"{i}. [{state}] {auto}{c['text']}{how}"
 
 
 def register_plan_tool(registry: ToolRegistry, get_plan, media_dir=lambda: None) -> None:
@@ -445,10 +517,21 @@ class LoopWatch:
         return HINT_BUDGET.format(n=BUDGET_LEFT)
 
 
+def needs_own_checks(plan: Plan, asked: int) -> bool:
+    """动手改了好几次、自己却一条验收条件都没写（程序加的“真跑一遍”不算）：第一次让她补上。"""
+    return asked <= 1 and plan.changes >= CHANGES_FOR_CHECKS and not any(not c.get("auto") for c in plan.checks)
+
+
 def verify_prompt(plan: Plan, asked: int) -> str:
     """asked：这是第几次让她验（从 1 开始）。"""
     if not plan.checks:
         return NEED_CHECKS_PROMPT
+    if needs_own_checks(plan, asked):
+        todo = plan.open_checks()
+        if not todo:
+            return NEED_CHECKS_PROMPT
+        return NEED_CHECKS_PROMPT + "\n\n程序按项目加的、也要验的：\n" + "\n".join(
+            check_line(plan.checks.index(c) + 1, c) for c in todo)
     first = asked <= 1 and all(c["status"] == CHECK_PENDING for c in plan.checks)
     todo = plan.checks if first else plan.open_checks()
     lines = [check_line(plan.checks.index(c) + 1, c) for c in todo]
