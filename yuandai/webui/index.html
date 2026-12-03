@@ -37,6 +37,7 @@
       document.documentElement.dataset.theme = t;
       if (calm) document.documentElement.classList.add("calm");
       var p = pref === "b" ? "night" : (h >= 19 || h < 5) ? (pref === "a" ? "day" : "night") : (h < 7 || h >= 17) ? "day" : h < 10 ? "morning" : "noon";
+      document.documentElement.dataset.p = p;          // 曦光 v5：一天四时，房间和界面颜色一起换
       document.getElementById("favicon").href = "/static/icons/icon-" + p + "-small.svg";
     })();
   </script>
@@ -47,13 +48,14 @@
 <div class="app">
   <div class="stage" id="stage" aria-hidden="true">
     <div class="stage-img" id="stage-img"></div>
+    <div class="stage-sky"></div>
     <div class="stage-shade"></div>
+    <div class="stage-stars" id="stage-stars"></div>
     <div class="stage-room" id="stage-room"></div>
     <div class="stage-sub empty" id="stage-sub"><small id="stage-sub-who">远黛</small><span id="stage-sub-text"></span><button type="button" class="stage-more" id="stage-more" hidden>看完整的 ›</button></div>
   </div>
   <aside class="sidebar">
     <div class="brand">
-      <img class="appicon" id="brand-icon" src="/static/icons/icon-day.svg" alt="">
       <div class="brand-text"><b class="wordmark">远黛</b><small>Yuandai</small></div>
     </div>
     <nav class="nav-list">
@@ -67,8 +69,9 @@
   <main>
     <header class="topbar">
       <button type="button" class="presence" id="presence" title="她现在在家里做什么（点一下回到她的房间）">
+        <img class="presence-icon" id="brand-icon" src="/static/icons/icon-day.svg" alt="">
         <span class="orb" id="presence-orb"><i class="rip"></i></span>
-        <span class="presence-text"><b>远黛</b><em id="presence-where">在家</em></span>
+        <span class="presence-text"><b>远黛<small id="presence-period"></small></b><em><i class="xstar" aria-hidden="true"></i><span id="presence-where">在家</span></em></span>
       </button>
       <div class="seg" id="mode-seg" role="tablist" aria-label="主画面">
         <button type="button" class="seg-btn active" data-mode="chat" role="tab">聊天</button>
@@ -156,7 +159,7 @@
             <button type="button" id="voice-btn" class="voice-btn" title="用麦克风和远黛说话（陪伴模式下按空格也行）">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span id="voice-label">语音</span>
             </button>
-            <button type="submit" id="send" class="send-btn" title="发送（Enter）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg><span>发送</span></button>
+            <button type="submit" id="send" class="send-btn" title="发送（Enter）"><svg class="ico star-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.5c.8 6.4 3.7 9.3 10.5 10.5-6.8 1.2-9.7 4.1-10.5 10.5-.8-6.4-3.7-9.3-10.5-10.5C8.3 10.8 11.2 7.9 12 1.5z"/></svg><span>发送</span></button>
             <button type="button" id="stop" class="stop-btn" hidden title="停下来"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg><span>停止</span></button>
           </form>
         </div>
