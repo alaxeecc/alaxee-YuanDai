@@ -181,7 +181,7 @@ class VoiceSettings:
         lv = raw.get("local_voices")
         if isinstance(lv, list):
             s.local_voices = [{"id": str(v["id"]), "name": str(v.get("name") or "我描述的声音").strip()[:30],
-                               "desc": str(v.get("desc") or "")[:200], "seed": int(v.get("seed") or 0),
+                               "desc": str(v.get("desc") or "")[:lt.DESIGN_MAX], "seed": int(v.get("seed") or 0),
                                "line": str(v.get("line") or "")[:120], "style": str(v.get("style") or "")[:200]}
                               for v in lv if isinstance(v, dict) and lt.is_designed(str(v.get("id") or ""))
                               ][-LOCAL_VOICES_MAX:]
@@ -205,7 +205,7 @@ class VoiceSettings:
         # 他嫌 Edge 的声音不好听、要免费又像真人的：还在用 Edge 的老设置换成本机朗读（没准备好时照样先用 Edge）
         if raw.get("tts_v", 1) < TTS_V and s.tts == "edge":
             s.tts, s.tts_voice = "local", ""
-        # 12-03 他说“声音帮我再调调”：还在用以前预设（悄悄 / 甜甜 / 软软）的换成新的默认（撩撩）；
+        # 12-03 他说“声音帮我再调调”：还在用以前预设（悄悄 / 甜甜 / 软软）的换成新的默认（酥酥）；
         # 记下 voice_v，他之后再选回“悄悄”就不动了
         if (raw.get("voice_v", 1) < VOICE_V and s.tts == "local"
                 and (not s.tts_voice or s.tts_voice.partition(":")[2] in lt.OLD_PRESETS)):

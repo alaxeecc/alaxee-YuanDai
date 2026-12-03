@@ -113,6 +113,7 @@ def put_refs(t: lt.LocalTTS) -> None:
     (t.root / "voices").mkdir(parents=True, exist_ok=True)
     for v, *_ in lt.VOICES:
         t.ref_path(v).write_bytes(lt.make_wav(pcm_tone(2.0, 24000), 24000))
+        t.ref_path(v).with_suffix(".made").write_text(lt.preset_key(v), encoding="utf-8")
 
 
 # ---------------------------------------------------------------- 小工具
@@ -124,14 +125,15 @@ def test_voices_and_models_listed_for_the_picker():
     assert lt.ORDER == ("voxcpm2",) and ids["voxcpm2:whisper"].startswith("悄悄")  # Qwen3-TTS 他说不要了：只剩 VoxCPM2
     assert all("温柔" in d and "甜" in d for _v, _n, d, _s in lt.VOICES)         # 他要的：温柔甜美、轻声细语
     # 12-03 他要的：干净、害羞、黏人、酥、魅惑、挑逗 —— 默认的那个都写进描述；念的那句话也是撩人的
-    tease = lt.VOICES[0][2]
-    assert lt.DEFAULT_VOICE == "voxcpm2:" + lt.VOICES[0][0] == "voxcpm2:tease"
-    assert all(w in tease for w in ("干净", "害羞", "酥", "魅惑", "挑逗", "撒娇"))
-    assert lt.ref_line("tease") != lt.REF_TEXT and lt.ref_line("whisper") == lt.REF_TEXT
+    su = lt.VOICES[0][2]
+    assert lt.DEFAULT_VOICE == "voxcpm2:" + lt.VOICES[0][0] == "voxcpm2:su"
+    assert all(w in su for w in ("干净", "害羞", "黏人", "酥", "挑逗", "骚骚", "不要"))   # 他们一起写定的那段，一字不改
+    assert len(lt.clean_desc(su)) > 150 and lt.clean_desc(su).endswith("娃娃音")   # 贴进“描述”也不会被截掉
+    assert lt.ref_line("su") != lt.REF_TEXT and lt.ref_line("whisper") == lt.REF_TEXT
     assert all(lt.LINE_MIN <= len(x) <= lt.LINE_MAX for x in lt.PRESET_LINES.values())
     assert lt.split_voice("voxcpm2:shy") == ("voxcpm2", "shy")
-    assert lt.split_voice("nope") == ("voxcpm2", "tease") and lt.split_voice("") == ("voxcpm2", "tease")
-    assert lt.split_voice("voxcpm2:soft") == ("voxcpm2", "tease")                 # 去掉了的老预设：换成默认
+    assert lt.split_voice("nope") == ("voxcpm2", "su") and lt.split_voice("") == ("voxcpm2", "su")
+    assert lt.split_voice("voxcpm2:soft") == ("voxcpm2", "su")                 # 去掉了的老预设：换成默认
     assert lt.split_voice("qwen3tts:whisper") == ("voxcpm2", "whisper")           # 以前选的 Qwen3-TTS 的声音：同一个声音换 VoxCPM2 念
     assert 3.3 < lt.total_gb() < 3.8
     # 一句话最多生成多少帧：够说完，又不会无限重复下去
@@ -198,7 +200,7 @@ def test_start_runs_a_second_llama_server_the_brain_leaves_alone(tmp_path):
 
 
 def test_new_preset_voices_are_made_by_themselves_after_an_update(tmp_path):
-    """12-03 新加了“撩撩”“羞羞”：以前做过声音的（升级上来的）自动补做一次，不用他去设置里点。"""
+    """12-03 新加了“酥酥”“羞羞”：以前做过声音的（升级上来的）自动补做一次，不用他去设置里点。"""
     t, popen = make(tmp_path, engine=engine_at(tmp_path))
     put_models(t, "voxcpm2")
     (t.root / "voices").mkdir(parents=True, exist_ok=True)
@@ -211,9 +213,25 @@ def test_new_preset_voices_are_made_by_themselves_after_an_update(tmp_path):
     assert asked == [1]                                          # 只自动试一次（没做成不会一直重试）
 
 
+def test_changed_preset_description_gets_its_reference_remade(tmp_path, monkeypatch):
+    """预设的描述改了（12-03 默认换成他们一起写的那段）：按旧描述做的参考录音要重做；“悄悄”没记录也算对。"""
+    seen: list = []
+    t, _ = make(tmp_path, engine=engine_at(tmp_path), seen=seen)
+    put_models(t, "voxcpm2")
+    put_refs(t)
+    for v, *_ in lt.VOICES:
+        t.ref_path(v).with_suffix(".made").unlink()              # 都有参考录音，但没有 .made（升级上来的）
+    assert not t.preset_stale("whisper") and t.preset_stale("su") and t.preset_stale("shy")
+    t.start("voxcpm2")
+    assert sorted(t.make_voices()) == ["shy", "su"] and len(seen) == 2
+    assert not any(t.preset_stale(v) for v, *_ in lt.VOICES) and t.make_voices() == []
+    monkeypatch.setattr(lt, "VOICES", [(v, n, d + "，再甜一点" if v == "su" else d, sd) for v, n, d, sd in lt.VOICES])
+    assert t.preset_stale("su") and not t.preset_stale("shy") and t.has_ref("su")   # 重做之前照样能用旧的
+
+
 def test_new_settings_move_from_old_presets_to_the_new_default():
     old = vc.VoiceSettings.from_local({"voice": {"tts": "local", "tts_voice": "voxcpm2:whisper"}})
-    assert old.tts_voice == ""                                   # 还在用以前的预设：换成新的默认（撩撩）
+    assert old.tts_voice == ""                                   # 还在用以前的预设：换成新的默认（酥酥）
     assert vc.VoiceSettings.from_local({"voice": {"tts": "local", "tts_voice": "voxcpm2:sweet"}}).tts_voice == ""
     mine = vc.VoiceSettings.from_local({"voice": {"tts": "local", "tts_voice": "voxcpm2:my-abcdef"}})
     assert mine.tts_voice == "voxcpm2:my-abcdef"                 # 他自己做的声音不动
@@ -474,7 +492,7 @@ def test_design_many_with_his_line_and_style_carried_into_every_sentence(tmp_pat
     assert x["style"] == "语速很慢，懒洋洋地撒娇" and x["ref_text"] == "" and x["ref"].endswith("my-bbbbbb.wav")
     assert t.meta("my-bbbbbb")["line"] == clean
     assert t.info("voxcpm2:whisper")["style"] == ""
-    assert t.info("voxcpm2:tease")["style"] == lt.PRESET_STYLES["tease"]          # 12-03 新预设每句都带撩人的语气
+    assert t.info("voxcpm2:su")["style"] == lt.PRESET_STYLES["su"]          # 12-03 新预设每句都带撩人的语气
     # 念的话太短：用默认那句
     assert lt.clean_line("嗯嗯") == lt.REF_TEXT and lt.clean_line("") == lt.REF_TEXT
     t.forget("my-bbbbbb")
@@ -504,7 +522,7 @@ def test_designed_voices_in_settings_and_picker():
     assert [v["id"] for v in s.local_voices] == ["my-aaaaaa", "my-bbbbbb"]
     local = vc.voices_for(s)["local"]
     assert [(v["id"], v["name"]) for v in local[:2]] == [("voxcpm2:my-bbbbbb", "第二"), ("voxcpm2:my-aaaaaa", "第一")]
-    assert local[2]["id"] == lt.DEFAULT_VOICE == "voxcpm2:tease"       # 12-03 按他的话重做的：预设里排第一
+    assert local[2]["id"] == lt.DEFAULT_VOICE == "voxcpm2:su"       # 12-03 按他的话重做的：预设里排第一
     assert vc.VoiceSettings.from_local({"voice": s.to_local()}).local_voices == s.local_voices
     assert lt.clean_desc("x" * 500) == "x" * lt.DESIGN_MAX
 

@@ -116,7 +116,7 @@ def test_voice_api_settings_and_problems(env):
     info = c.get("/api/voice").json()
     assert info["settings"]["stt"] == "local" and info["settings"]["tts"] == "local"
     assert info["tts_now"].startswith("微软 Edge") and "下载朗读模型" in info["tts_instead"]   # 本机朗读没好：先用 Edge
-    assert info["voice_now"] == "voxcpm2:tease" and info["local_tts"]["models"]["voxcpm2"]["downloaded"] is False
+    assert info["voice_now"] == "voxcpm2:su" and info["local_tts"]["models"]["voxcpm2"]["downloaded"] is False
     assert info["installed"] == HAS_VOICE and info["active"] is False
     assert info["problems"] and "本机语音识别还没准备好" in info["problems"][0]
     assert {v["id"] for v in info["voices"]["edge"]} >= {"zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural"}
@@ -1692,7 +1692,7 @@ def test_design_voice_from_words_then_pick_and_delete(env, monkeypatch):
     # 删掉：整个声音删掉，正在用的换回默认（悄悄）
     r = c.post("/api/voice/design/delete", json={"tts": "local", "voice": f"voxcpm2:{vid}"}).json()["voice"]
     assert not r["settings"]["local_voices"] and not any(x.get("designed") for x in r["voices"]["local"])
-    assert r["settings"]["tts_voice"] == "" and r["voice_now"] == lt.DEFAULT_VOICE == "voxcpm2:tease"
+    assert r["settings"]["tts_voice"] == "" and r["voice_now"] == lt.DEFAULT_VOICE == "voxcpm2:su"
     assert not t.has_ref(vid)
     assert c.post("/api/voice/design/delete", json={"tts": "local", "voice": f"voxcpm2:{vid}"}).status_code == 404
     # 默认一次做三个：名字带编号，都排在最前面；不要语气就不带
