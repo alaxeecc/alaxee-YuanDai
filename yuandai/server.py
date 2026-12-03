@@ -1261,7 +1261,7 @@ class AppState:
     def browser_once(self) -> dict:
         """交接完了、她的浏览器又闲了 BROWSER_HIDE_AFTER：收回后台（按原来的配置重开，不开窗口）。"""
         hidden = self._browser_hidden_spec
-        if hidden is None or self.handing_off():
+        if hidden is None or self.handing_off() or self.busy:
             return {"outcome": "idle"}
         mcp, name = self._browser()
         if mcp is None or not name:
@@ -1269,7 +1269,10 @@ class AppState:
             return {"outcome": "idle"}
         recent = getattr(mcp, "recent", None)
         uses = [t for t, _ in list((recent or {}).get(name) or ())] if isinstance(recent, dict) else []
-        if time.time() - max(uses + [self._browser_shown_at]) < self.BROWSER_HIDE_AFTER:
+        # 他刚说过话也不收：12-03 云端，他在窗口里填好 Apify 的表、问她“填成这样行不行”，
+        # 窗口离打开刚满 3 分钟就被收回后台重开——他没存的表没了，她再看只剩空白页。
+        heard = float(getattr(self.sharer, "last_user_at", 0) or 0)
+        if time.time() - max(uses + [self._browser_shown_at, heard]) < self.BROWSER_HIDE_AFTER:
             return {"outcome": "idle"}
         self._browser_hidden_spec = None
         mcp.relaunch(name, hidden)
@@ -1313,7 +1316,8 @@ class AppState:
                 return f"错误：{r['why']}"
             return ("窗口已经显示在他屏幕上、打开了这一页。现在就在回复里告诉他要做什么"
                     f"{'（' + what + '）' if what else ''}，做好了跟你说一声；他回话以后你接着做（登录会一直记着）。"
-                    "他回话之前别再动这个浏览器。")
+                    "他回话之前别再动这个浏览器。窗口重开过，你之前在后台点开的弹窗、填的东西都不在了，要他点哪个按钮就说清楚。"
+                    "他问你他填得对不对：他看到的就是你的浏览器，先 browser_snapshot 看当前这一页，别 navigate（会把他没存的冲掉）。")
         return Tool(
             name="show_him_page",
             description=("要他亲自来的事（登录、注册、输验证码、扫码、付钱确认）时用：你的浏览器平时在后台、不开窗口，"

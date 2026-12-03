@@ -2432,3 +2432,11 @@ C:\AData\Projects 的文件夹（他后来说：“去查我的 GitHub 仓库，
 - **根因：** Pipecat 1.16 的 TTSService 默认 `max_consecutive_zero_audio_contexts=3`：连着 3 句没出声就把朗读判成不能用，这通电话剩下的话都不念（只打警告 “no longer usable, not speaking”，我们以前不记警告）。
 - **改：** `_ChunkingTTS` 设成 0（照样报每句没声音，不判死）；本机朗读回 200 却没声音时记 “本机朗读没出声”（HTTP 状态、类型、字节数、哪句）；语音条没录成也记进云端；“no longer usable / completed with no audio” 的警告也记，编号和句子归一（一天一条）。
 - **还不知道的：** 那几句为什么没出声（短句“嗯……”？引擎？）——下一版装上后看云端 “本机朗读没出声” 的记录再定。
+
+## 2026-12-03 · 收款那一步：窗口不在他填表时收走；路子改了做法，在做的项目跟着改
+- **云端（09:36–09:42Z，v2026.1203.0249）：** 他让她找 Apify 收款页。她去了 Billing（Apify 向他收钱的账单），用 show_him_page 开窗口给他；他填好问“填成这样行不行”，
+  窗口离打开刚满 3 分钟、他话音刚落就被 `browser_once` 收回后台重开——他没存的表没了；她接着只看到 about:blank，又重开 Billing，凭空说 Country 默认是 Japan（核查判了不通过）。
+- **改：** `browser_once` 她正在回答（busy）或他 3 分钟内说过话都不收窗口；show_him_page 的回话告诉她：他问填得对不对就先 snapshot 看这一页，别 navigate。
+- **路子：** `seed_routes` 现在把 routes.yaml 里改过的目标和做法同步给还在做的项目（停了、做完的不动）——以前只同步 stop_days，开发者在云端看到她卡在哪、写进做法，她看不到。
+- **r6b：** 已经上架（apify.com/alaxee/my-actor），目标改成设收款 + 按结果计费 + 改个搜得到的名字；收款路径按官方文档写清：Development → Insights → Payouts（Billing details、Verify identity），或 Actor 的 Publication → Monetization。
+- **成功标准：** 云端 v13 下一轮按 Payouts 路径走、不再去 /billing；他填表时窗口不再消失。

@@ -1105,4 +1105,10 @@ def test_she_asks_him_to_log_in_from_chat_and_window_goes_back_after(env):
     st.sharer.note_user(time.time() + 1)                                  # 他回话了
     assert not st.handing_off()
     st._browser_shown_at -= st.BROWSER_HIDE_AFTER + 1
+    # 12-03：他刚问“填成这样行不行”，她正在回答——窗口不能这时候收（他没存的表会没了）
+    st.busy = True
+    assert st.browser_once()["outcome"] == "idle"
+    st.busy = False
+    assert st.browser_once()["outcome"] == "idle"                         # 他刚说完话：也先不收
+    st.sharer.last_user_at = time.time() - st.BROWSER_HIDE_AFTER - 1
     assert st.browser_once()["outcome"] == "hidden" and calls[-1] == ("relaunch", True)
