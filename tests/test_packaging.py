@@ -166,7 +166,7 @@ def test_art_for_splash_and_wizard(tmp_path):
     assert frames and all(Path(f).exists() for _, f in frames)
     ids = {int(i) for i, _ in frames}
     meta = json.loads((WIN / "splash" / "frames.json").read_text(encoding="utf-8"))
-    assert ids == set(range(200, 200 + meta["intro"])) | set(range(300, 300 + meta["loop"])) | {400}
+    assert ids == set(range(200, 200 + meta["intro"])) | set(range(300, 300 + meta["loop"])) | {400, 401}
     assert (tmp_path / "launcher.manifest").exists()
 
 
@@ -184,8 +184,12 @@ def test_splash_is_the_icon_animation_without_a_frame():
     spec = importlib.util.spec_from_file_location("build_icons", ROOT / "design" / "ui" / "build_icons.py")
     bi = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bi)
-    assert 'offset=".68"' in bi.BARE_MASK and 'offset=".88" stop-color="#fff" stop-opacity=".5"' in bi.BARE_MASK
-    assert "t <= 0.68 ? 1.0 : t <= 0.88 ? 1.0 - (t - 0.68) / 0.2 * 0.5" in c
+    assert 'id="bare"' in bi.BARE_MASK and "RES_MASK 401" in c                 # 透明那圈 = 无框图标的遮罩画出来的 mask.png
+    from PIL import Image
+    m = Image.open(WIN / "splash" / "mask.png")
+    assert m.mode == "L" and m.size == (meta["size"], meta["size"])
+    assert m.getpixel((meta["size"] // 2, meta["size"] // 2)) == 255 and m.getpixel((0, 0)) == 0
+    assert m.getpixel((meta["size"] // 2, 16)) > 100                           # 方形羽化：上边中间还看得见（不是圆形，四边的画都在）
 
 
 def test_launcher_env_is_visible_to_python_and_inno_comes_from_github():

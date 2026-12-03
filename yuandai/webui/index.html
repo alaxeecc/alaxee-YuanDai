@@ -45,7 +45,6 @@
 </head>
 <body data-view="chat">
 <!-- 远黛自己的窗口没有标题栏（12-03）：顶上空白处按住拖动、双击最大化；最上沿几个像素拖着改大小；右上角三个按钮 -->
-<div class="win-drag" id="win-drag" hidden></div>
 <div class="win-edges" id="win-edges" hidden><i data-edge="top"></i><i data-edge="topleft"></i><i data-edge="topright"></i></div>
 <div class="winctl" id="winctl" role="group" aria-label="窗口" hidden>
   <button type="button" data-win="min" title="最小化" aria-label="最小化"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 12.5h11"/></svg></button>
@@ -76,6 +75,8 @@
 
   <main>
     <header class="topbar">
+      <!-- 顶栏空白处按住拖窗口（放在顶栏里面、按钮下面：放在外面会盖住右上角那排按钮，12-03 他说按了没反应） -->
+      <div class="win-drag" id="win-drag" hidden></div>
       <button type="button" class="presence" id="presence" title="她现在在家里做什么（点一下回到她的房间）">
         <img class="presence-icon" id="brand-icon" src="/static/icons/icon-day-bare.svg" alt="">
         <span class="orb" id="presence-orb"><i class="rip"></i></span>

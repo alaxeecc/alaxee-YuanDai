@@ -24,7 +24,7 @@ BG_BOTTOM = (0x2B, 0x17, 0x26)
 GLOW = (0xD9, 0x65, 0x9C)          # 品牌粉
 
 SPLASH_DIR = Path(__file__).with_name("splash")   # 启动画面的帧（make.py 生成，进仓库）
-RES_INTRO, RES_LOOP, RES_SLOW = 200, 300, 400      # 和 launcher.c 里的资源编号一致
+RES_INTRO, RES_LOOP, RES_SLOW, RES_MASK = 200, 300, 400, 401      # 和 launcher.c 里的资源编号一致
 WIZ_LARGE = {100: (164, 314), 200: (328, 628)}
 WIZ_SMALL = {100: (55, 55), 200: (110, 110)}
 
@@ -84,12 +84,13 @@ def write_bmp(im: Image.Image, path: Path, alpha: bool = False) -> None:
 
 
 def splash_resources() -> str:
-    """启动画面的帧写进 launcher.rc：开场 200 起、循环 300 起、“还在准备”那行字 400。"""
+    """启动画面的帧写进 launcher.rc：开场 200 起、循环 300 起、“还在准备”那行字 400、透明遮罩 401。"""
     def path(p: Path) -> str:
         return str(p.resolve()).replace("\\", "/")
     lines = [f'{RES_INTRO + i} RCDATA "{path(f)}"' for i, f in enumerate(sorted(SPLASH_DIR.glob("intro-*.jpg")))]
     lines += [f'{RES_LOOP + i} RCDATA "{path(f)}"' for i, f in enumerate(sorted(SPLASH_DIR.glob("loop-*.jpg")))]
     lines.append(f'{RES_SLOW} RCDATA "{path(SPLASH_DIR / "slow.png")}"')
+    lines.append(f'{RES_MASK} RCDATA "{path(SPLASH_DIR / "mask.png")}"')       # 四边淡进桌面的那圈透明
     return "\n".join(lines)
 
 
