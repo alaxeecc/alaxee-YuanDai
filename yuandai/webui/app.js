@@ -1254,9 +1254,10 @@ function handleEvent(turn, ev) {
     if (ev.repairing) {
       line.textContent += "，正在让远黛修正";
       turn.steps.append(line);
-    } else {
+    } else if (ev.verdict === "pass") {
       turn.verdict = line;  // 放在最终回答下面
     }
+    // 修正过还没过的：不挂在回答下面（12-03 他问“这是要干嘛”）。没核实的她自己在回答里说；检查结论在任务记录里
   } else if (ev.type === "done") {
     setThinking(turn, false);
     setAnswer(turn, ev.answer || ev.error, !ev.ok, ev.media);
@@ -2594,7 +2595,7 @@ function renderTask(t) {
   body.append(goal);
   const meta = el("div", "m-meta");
   if (t.status !== "completed") meta.append(el("span", "badge " + (TASK_STATUS[t.status] || ""), t.status_text));
-  if (t.verification && t.verification.verdict !== "pass") meta.append(el("span", "badge " + (VERDICT[t.verification.verdict] || VERDICT.unsure)[1], (VERDICT[t.verification.verdict] || VERDICT.unsure)[0]));
+  // 检查员的结论不挂在任务卡上（12-03）：过程记录里有“完成检查”那一条
   meta.append(el("span", "", taskTime(t.created)));
   const counts = [t.tool_calls ? `动手 ${t.tool_calls} 步` : "", t.runs > 1 ? `做了 ${t.runs} 次` : ""].filter(Boolean);
   if (counts.length) meta.append(el("span", "", counts.join(" · ")));

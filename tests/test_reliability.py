@@ -16,7 +16,7 @@ from yuandai.config import Settings
 from yuandai.memory import FileMemoryService
 from yuandai.models import MockLLM
 from yuandai.progress import collect, report
-from yuandai.tasks import (COMPLETED, FAILED, PARTIAL, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TIMED_OUT,
+from yuandai.tasks import (COMPLETED, FAILED, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TIMED_OUT,
                            check_sequence, summarize)
 from yuandai.tools import Tool, ToolRegistry
 from yuandai.verify import UNKNOWN_OUTCOME
@@ -241,27 +241,21 @@ def test_progress_keeps_the_latest_result_of_the_same_change():
 
 # ---------------------------------------------------------------- 部分成功
 
-def test_partial_success_is_labelled_and_resume_only_fixes_the_rest(settings):
+def test_still_failing_after_repair_is_not_left_to_him(settings):
+    """12-03 他问：检查发现问题、标“部分完成”、让我点“把没做好的补上”——没确定的事不该是她去确定吗？
+    现在修正那一轮就要她核实、核实不了的自己说清；修正后检查员还说不行，结论只记进任务记录，不再要他点继续。"""
     llm = MockLLM([call("write_file", {"path": "a.txt", "content": "第一段"}),
                    answer("写好了"), FAIL,             # 检查发现问题 → 修正一次
-                   answer("还是只写了第一段"), FAIL])   # 修正后仍有问题 → 部分完成
+                   answer("只写了第一段，第二段我没写成"), FAIL])
     agent = make_agent(settings, llm)
     r = agent.chat("写两段")
-    assert r.status == PARTIAL and r.ok and r.answer == "还是只写了第一段"     # 回答照样给出
-    assert r.verification["problems"] == ["少了第二段"] and r.progress is None
+    assert r.status == COMPLETED and r.ok and r.answer == "只写了第一段，第二段我没写成"
+    assert r.verification["verdict"] == "fail" and r.verification["problems"] == ["少了第二段"]   # 记录里还在
     meta = summarize(agent.tasks.meta(r.task_id))
-    assert meta["status_text"] == "部分完成" and meta["resumable"] is True
-    assert agent.tasks.events(r.task_id)[-1]["type"] == "task.partial"
-
-    llm.script = [call("write_file", {"path": "a.txt", "content": "第一段\n第二段"}, "c9"), answer("两段都写好了"), PASS]
-    r2 = agent.resume(r.task_id)
-    assert r2.ok and r2.status == COMPLETED
-    note = llm.calls[-3][-1]
-    assert note["role"] == "user" and "少了第二段" in note["content"] and "已经做好的部分不要重做" in note["content"]
-    # 和同一轮的修正提示一样：检查员的话先核实；做不到就如实说，改了上次的结论要说为什么（12-01 微店那次悄悄反过来）
-    assert "先核实这些问题" in note["content"] and "如实说明原因" in note["content"] and "为什么" in note["content"]
-    assert (settings.working_dir / "a.txt").read_text(encoding="utf-8") == "第一段\n第二段"
-    assert agent.history[-2]["content"] == "（接着把上次没做好的部分补上）"
+    assert meta["resumable"] is False
+    repair = next(m["content"] for c in llm.calls for m in c
+                  if m.get("role") == "user" and "独立检查发现问题" in str(m.get("content")))
+    assert "没核实的要你自己说清楚" in repair and "先核实这些问题" in repair
     assert check_sequence(agent.tasks.events(r.task_id)) == []
 
 
