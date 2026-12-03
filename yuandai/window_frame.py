@@ -30,6 +30,15 @@ def point_lparam(x: int, y: int) -> int:
     return ((y & 0xFFFF) << 16) | (x & 0xFFFF)
 
 
+VK_LBUTTON, VK_RBUTTON, SM_SWAPBUTTON = 0x01, 0x02, 23
+
+
+def button_down(user32: Any) -> bool:
+    """主键（左键；左右手互换时是右键）现在是不是按着。"""
+    vk = VK_RBUTTON if user32.GetSystemMetrics(SM_SWAPBUTTON) else VK_LBUTTON
+    return bool(user32.GetAsyncKeyState(vk) & 0x8000)
+
+
 class Frame:
     """一个窗口的“没有标题栏”。install() 要在窗口自己的线程里调（pywebview 的 before_show 事件就在那个线程）。"""
 
@@ -101,6 +110,9 @@ class Frame:
         import ctypes
         from ctypes import wintypes
         user32 = ctypes.windll.user32
+        # 左键已经松开了就不进去：不然 Windows 一直等松开、把鼠标抓走，页面上看就是光标卡住（最大化时最明显）
+        if not button_down(user32):
+            return False
         pt = wintypes.POINT()
         user32.GetCursorPos(ctypes.byref(pt))
         user32.ReleaseCapture()

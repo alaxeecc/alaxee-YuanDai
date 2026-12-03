@@ -28,7 +28,10 @@ BACKGROUND = "#141012"            # 页面加载出来之前窗口的底色：�
 CAPTION = (0x1A, 0x15, 0x17)      # 标题栏底色（和面板 rgba(20,16,18,.76) 叠在房间上的颜色接近）
 CAPTION_TEXT = (0xF3, 0xED, 0xE7)  # 标题文字：象牙白，和界面的字一个颜色
 APP_ID = "Alaxee.YuanDai"         # 任务栏上单独一组、用远黛的图标（不和别的 Python 程序挤在一起）
-SIZE = (1280, 820)
+# 12-03（#238 之后）他说窗口比例不舒服：原来 1280×820 偏方，房间图是 16:9（1365×768），两边被裁掉一截。
+# 改成 16:9：去掉看不见的左右下边框（各 ~8px）后页面正好是 16:9，整间房都看得到
+SIZE = (1280, 720)
+OLD_SIZE = (1280, 820)
 MIN_SIZE = (420, 560)
 
 
@@ -119,6 +122,19 @@ def set_placement(hwnd: int, place: dict) -> bool:
         return False
 
 
+def refit(place: dict) -> dict:
+    """记下的还是老默认大小（1280×820 那个比例，任何缩放下）、他没自己改过：换成新比例，左上角不动、宽不变、高跟着 16:9。
+    他自己拖过大小的不碰。"""
+    try:
+        left, top, right, bottom = (int(v) for v in place["rect"])
+    except (KeyError, TypeError, ValueError):
+        return place
+    w, h = right - left, bottom - top
+    if w > 0 and abs(h / w - OLD_SIZE[1] / OLD_SIZE[0]) < 0.004:
+        return {**place, "rect": [left, top, right, top + round(w * SIZE[1] / SIZE[0])]}
+    return place
+
+
 class NativeWindow:
     """一个远黛窗口：关掉 = 收起来；quit() 才真的关。"""
 
@@ -147,7 +163,7 @@ class NativeWindow:
     def load_placement(self) -> dict | None:
         try:
             place = json.loads(self.placement_file.read_text(encoding="utf-8"))
-            return place if isinstance(place, dict) and len(place.get("rect") or []) == 4 else None
+            return refit(place) if isinstance(place, dict) and len(place.get("rect") or []) == 4 else None
         except (OSError, ValueError):
             return None
 

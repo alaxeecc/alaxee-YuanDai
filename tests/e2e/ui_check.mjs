@@ -169,7 +169,7 @@ async function run(viewport, label, full) {
       expect(!(await text(".msg.assistant:last-child .answer")).includes("|---"), "回答里还有表格的原始符号");
       const sub = await text("#stage-sub-text");
       expect(sub.startsWith("好的，我把周末去釜山的安排整理好了") && !sub.includes("|") && !sub.includes("行程"), "字幕不是第一段：" + sub);
-      expect(!(await page.$eval("#stage-more", (e) => e.hidden)), "长回答的字幕没有“看完整的”");
+      expect(await page.$eval("#stage-sub", (e) => e.classList.contains("more")), "长回答的字幕没有标成“还有更多”（点字打开对话）");
     });
 
     await step("对话：出错的那一轮刷新后还在，可以接着做", async () => {

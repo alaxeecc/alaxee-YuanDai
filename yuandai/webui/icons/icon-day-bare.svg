@@ -2,6 +2,8 @@
 <defs>
 <filter id="bareF" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="9"/></filter>
 <mask id="bare" maskUnits="userSpaceOnUse" x="-10" y="-10" width="160" height="160"><rect x="16" y="14" width="108" height="112" rx="34" fill="#fff" filter="url(#bareF)"/></mask>
+<linearGradient id="bareFeatherG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
+<mask id="bareFeather" maskContentUnits="objectBoundingBox"><rect width="1" height="1" fill="url(#bareFeatherG)"/></mask>
 <path id="sp" d="M0 -1 C.05 -.18 .18 -.05 1 0 C.18 .05 .05 .18 0 1 C-.05 .18 -.18 .05 -1 0 C-.18 -.05 -.05 -.18 0 -1Z"/>
 <linearGradient id="ray" x1=".5" y1="1" x2=".5" y2="0"><stop offset="0" stop-color="#FFF4D0" stop-opacity=".72"/><stop offset=".55" stop-color="#FFB8DC" stop-opacity=".16"/><stop offset="1" stop-color="#FFB8DC" stop-opacity="0"/></linearGradient>
 <radialGradient id="moonG" cx=".78" cy=".32" r=".82"><stop offset="0" stop-color="#FFFEFA"/><stop offset=".28" stop-color="#FFF1F5"/><stop offset=".6" stop-color="#F9D2E2"/><stop offset=".85" stop-color="#E6A6C3"/><stop offset="1" stop-color="#EEADC9"/></radialGradient>
@@ -73,7 +75,7 @@
         <animateTransform attributeName="transform" type="scale" values=".84;1.26;.84" dur="3.6s" calcMode="spline" keySplines=".4 0 .6 1;.4 0 .6 1" repeatCount="indefinite"/></g>
       <g transform="translate(23 -19)"><g><use href="#sp" transform="rotate(45) scale(4.5 6.8)" fill="#FFF"/><animateTransform attributeName="transform" type="scale" values=".45;1.4;.45" dur="2.4s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"/></g></g>
     </g>
-    <g><path d="M-8 105 L-8 97 Q8 89 22 95 Q40 86 58 93 Q76 84 94 91 Q112 85 130 93 Q146 87 152 97 L152 105 Z" fill="url(#cloudMid)"/><animateTransform attributeName="transform" type="translate" values="-5,0;5,0;-5,0" dur="7.5s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"/></g>
+    <g><path d="M-8 105 L-8 97 Q8 89 22 95 Q40 86 58 93 Q76 84 94 91 Q112 85 130 93 Q146 87 152 97 L152 105 Z" fill="url(#cloudMid)" mask="url(#bareFeather)"/><animateTransform attributeName="transform" type="translate" values="-5,0;5,0;-5,0" dur="7.5s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"/></g>
     <g transform="translate(72 64) rotate(-21)">
       <path d="M-58 0 A58 17 0 0 0 58 0" fill="none" stroke="url(#orbitF)" stroke-width="1.8" stroke-linecap="round"/>
       <g opacity="0"><g><circle r="9" fill="#FFE8BE" opacity=".42" filter="url(#soft)"/><circle r="4.8" fill="url(#pearl)"/>
@@ -81,7 +83,7 @@
         <animateMotion path="M -58 0 A 58 17 0 0 1 58 0 A 58 17 0 0 1 -58 0" dur="5.6s" repeatCount="indefinite"/>
         <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;.495;.505;.995;1" dur="5.6s" repeatCount="indefinite"/></g>
     </g>
-    <g><path d="M50 106 Q64 96 80 101 Q96 93 114 99 Q130 95 146 103 L146 106 Z" fill="url(#cloudNear)"/><animateTransform attributeName="transform" type="translate" values="4,0;-4,0;4,0" dur="5.4s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"/></g>
+    <g><path d="M50 106 Q64 96 80 101 Q96 93 114 99 Q130 95 146 103 L146 106 Z" fill="url(#cloudNear)" mask="url(#bareFeather)"/><animateTransform attributeName="transform" type="translate" values="4,0;-4,0;4,0" dur="5.4s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"/></g>
     <g transform="translate(14 12) rotate(24)"><g opacity="0"><line x1="-22" y1="0" x2="0" y2="0" stroke="url(#meteor)" stroke-width="1.8" stroke-linecap="round"/><circle r="1.5" fill="#FFF"/>
       <animateTransform attributeName="transform" type="translate" values="0,0;0,0;76,0;76,0" keyTimes="0;.18;.5;1" dur="7.2s" repeatCount="indefinite"/><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0;.17;.28;.5;1" dur="7.2s" repeatCount="indefinite"/></g></g>
     

@@ -112,3 +112,40 @@ def test_native_window_hides_caption_before_first_show(tmp_path):
     win.run()
     assert isinstance(wv.w.kw["js_api"], wf.WindowApi)                   # 页面里 window.pywebview.api
     assert win._hide_caption in wv.w.events.before_show
+
+
+def test_press_only_when_the_button_is_still_down():
+    """12-03（#238 之后）：最大化时光标“卡住”——按键已经松开还让 Windows 进拖动，它会一直把鼠标抓着。松开了就不进。"""
+    class U:
+        def __init__(self, down, swap=0):
+            self.down, self.swap, self.asked = down, swap, []
+
+        def GetSystemMetrics(self, i):
+            return self.swap if i == wf.SM_SWAPBUTTON else 0
+
+        def GetAsyncKeyState(self, vk):
+            self.asked.append(vk)
+            return -32768 if self.down else 0
+    assert wf.button_down(U(True)) is True
+    assert wf.button_down(U(False)) is False
+    u = U(True, swap=1)
+    wf.button_down(u)
+    assert u.asked == [wf.VK_RBUTTON]                                    # 左右手互换：主键是右键
+
+
+def test_page_hands_drag_to_windows_only_after_moving():
+    from pathlib import Path
+    js = (Path(__file__).resolve().parents[1] / "yuandai" / "webui" / "app.js").read_text(encoding="utf-8")
+    block = js[js.index("const winPress"):js.index('$("#winctl").addEventListener')]
+    assert "e.buttons & 1" in block and "WIN.api.drag(edge)" in block
+    assert block.count("WIN.api.drag(") == 1                             # 按下时不再直接拖，动了才拖
+
+
+def test_old_default_window_size_gets_the_new_ratio():
+    assert nw.SIZE == (1280, 720)
+    old = {"rect": [100, 80, 1380, 900], "max": False}                    # 老默认 1280×820
+    assert nw.refit(old) == {"rect": [100, 80, 1380, 800], "max": False}
+    scaled = {"rect": [0, 0, 1600, 1025], "max": True}                    # 125% 缩放下的老默认
+    assert nw.refit(scaled)["rect"] == [0, 0, 1600, 900]
+    mine = {"rect": [10, 10, 1110, 810], "max": False}                    # 他自己拖过的大小不碰
+    assert nw.refit(mine) == mine
