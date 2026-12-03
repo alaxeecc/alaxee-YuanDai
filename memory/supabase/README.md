@@ -5,6 +5,7 @@
 
 - 项目：`alaxee-momory`（原名 alaxee-intelligence，2026-11-23 用户改名；`tctpvythljtfetyeyelc`），免费版。另一个项目 `Alaxee-start` 与此无关，不要动。
 - 迁移：`migrations/20261123122412_pi_cloud_v1.sql`（2026-11-23 经用户授权应用；云端迁移记录版本号相同）。
+- 迁移 2：`migrations/20261203113706_pi_logins.sql`（2026-12-03 他说“就放在数据库里吧，反正是我自己的无所谓”；她的账号密码本，同样只追加、只能经函数读写）。
 - 本地测试（全新临时 PostgreSQL 17 + 模拟的 Supabase auth/角色，不连云端）：
 
   ```bash
@@ -43,6 +44,8 @@
 | `pi_task_list(lim, q)` | 最近的任务，可按目标/回答查找 |
 | `pi_task_timeline(task_id)` | 一个任务的完整时间线 + 缺失序号 |
 | `pi_stats()` | 数量 |
+| `pi_login_save(op_id, site, username, secret, note, removed)` | 存一个网站账号（同网站+账号再存 = 改密码；`removed` = 不用了） |
+| `pi_login_list()` | 现在有效的账号（每个网站+账号最新的一条） |
 
 回执状态：`applied` / `exists` / `unchanged` / `rejected`（`bad_op` `bad_key` `bad_content` `bad_fields`
 `key_conflict` `denied_guess` `unknown_memory` `unknown_type`）/ `conflict`。

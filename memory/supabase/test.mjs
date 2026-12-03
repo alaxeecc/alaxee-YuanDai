@@ -145,6 +145,23 @@ try {
   await test('数量统计', async () => {
     assert.deepEqual(await call(A, 'pi_stats'), {memories: 4, active: 3, tasks: 2, events: 4});
   });
+  await test('账号密码本：存、改密码（最新的为准）、不用了；重发不重复；别人读不了；不能删改', async () => {
+    const save = (op, site, user, secret, removed = false) => call(A, 'pi_login_save', op, site, user, secret, '', removed);
+    assert.equal((await save('l1', 'node.example/admin', '', 'pw-old')).status, 'applied');
+    assert.equal((await save('l1', 'node.example/admin', '', 'pw-old')).status, 'exists');
+    await save('l2', 'Node.Example/admin', '', 'pw-new');
+    await save('l3', 'apify.com', 'a@example.com', 'x1');
+    await save('l4', 'apify.com', 'a@example.com', '', true);
+    const list = (await call(A, 'pi_login_list')).logins;
+    assert.deepEqual(list.map((l) => [l.site, l.secret]), [['Node.Example/admin', 'pw-new']]);
+    assert.equal((await save('bad op', 'x', '', 'y')).error, 'bad_op');
+    assert.equal((await save('l5', '  ', '', 'y')).error, 'bad_fields');
+    await assert.rejects(call(B, 'pi_login_list'), /pi_not_owner/);
+    await assert.rejects(as('authenticated', A, 'SELECT count(*) FROM pi.logins'), /permission denied/);
+    await assert.rejects(as('anon', null, 'SELECT public.pi_login_list()'), /permission denied/);
+    await assert.rejects(db.query(`DELETE FROM pi.logins`), /pi_keep/);
+    await assert.rejects(db.query(`UPDATE pi.logins SET secret='x'`), /pi_keep/);
+  });
 } finally {
   await pgdb.stop();
 }

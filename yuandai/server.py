@@ -469,6 +469,8 @@ class AppState:
         # 要他亲自登录、输验证码时把她的浏览器窗口显示给他（她的浏览器平时不开窗口）
         show_page = self._show_page_tool()
         self.agent.tools.add_provider(lambda: [show_page] if self._browser()[1] else [])
+        # 账号密码本（logins.py）：他告诉她的密码存在他的云端数据库，登录时她自己取；云端登录了才有这两个工具
+        self.agent.tools.add_provider(self._login_tools)
         self.background = llms["background"]
         self.vision = llms.get("vision")
         # 看图（vision.py）：设了“看图”就用它，没设就试日常模型
@@ -1304,6 +1306,16 @@ class AppState:
             return {"ok": False, "why": r}
         return {"ok": True}
 
+    def _login_tools(self) -> list:
+        from . import logins
+        c = self.pi.client if self.pi is not None else None
+        if c is None or not c.signed_in:
+            return []
+        if getattr(self, "_login_book", None) is None:
+            self._login_book = logins.LoginBook(lambda: self.pi.client if self.pi is not None else None)
+            self._login_tool_list = logins.tools(self._login_book)
+        return self._login_tool_list
+
     def _show_page_tool(self):
         from .tools import Tool
 
@@ -1503,6 +1515,7 @@ class AppState:
         # 浏览器是和平时共用的那一个，它存的文件在远黛的 data/mcp-files（不在项目的 data 里）：项目里也能读
         # （云端 12-02：项目里读浏览器存的页面、截图，被当成“工作目录以外”拒绝）
         a.tools.read_also = [self.settings.data_dir / "mcp-files"]
+        a.tools.add_provider(self._login_tools)       # 做项目时登录网站也从密码本取
         main = self.agent
         if main is not None and getattr(self, "venture_llm_factory", None) is None:
             a.strong_llm, a.verify_llm = main.strong_llm, main.verify_llm
