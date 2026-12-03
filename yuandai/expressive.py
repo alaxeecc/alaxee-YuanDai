@@ -25,6 +25,8 @@ from typing import Callable
 VOICE_LINE = re.compile(r"[ \t]*[【\[［]\s*(?:发)?语音(?:条)?\s*[】\]］][ \t]*\n?")
 STICKER_LINE = re.compile(r"[ \t]*[【\[［]\s*(?:发)?表情(?:包)?\s*[:：]\s*([^】\]］\n]{1,24}?)\s*[】\]］][ \t]*\n?")
 IMAGE_LINE = re.compile(r"[ \t]*[【［]\s*(?:发)?(?:图片|照片)\s*[:：]\s*([^】］\n]{1,260}?)\s*[】］][ \t]*\n?")
+# 她唱好的歌（singer.py）：【歌：voice-….wav】，聊天里是一条能播放的语音
+SONG_LINE = re.compile(r"[ \t]*[【［]\s*(?:发)?歌(?:曲)?\s*[:：]\s*([^】］\n]{1,80}?)\s*[】］][ \t]*\n?")
 VOICE_MAX = 300           # 语音条最多这么多字（再长就是一大段话，打字发更合适）
 OFTEN_MAX = 150           # “经常用声音”时，这么短的闲聊直接录成语音条（不全靠她记得写【语音】）
 STICKER_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
@@ -36,12 +38,12 @@ VOICE_NAME = re.compile(r"^voice-[0-9]{8}-[0-9]{6}-[0-9a-f]{6}\.(wav|mp3)$")
 VOICE_KEEP = 200
 
 
-_MEDIA_HEAD = re.compile(r"[ \t]*[【\[［]\s*(?:发)?(?:语音|表情|图片|照片)")
+_MEDIA_HEAD = re.compile(r"[ \t]*[【\[［]\s*(?:发)?(?:语音|表情|图片|照片|歌)")
 
 
 def media_at_start(s: str) -> int:
     """s 开头是【语音】【表情包：…】【图片：…】：返回它占几个字（边写边念时跳过，不念出来）；不是 = 0。"""
-    for rx in (VOICE_LINE, STICKER_LINE, IMAGE_LINE):
+    for rx in (VOICE_LINE, STICKER_LINE, IMAGE_LINE, SONG_LINE):
         m = rx.match(s or "")
         if m:
             return m.end()
@@ -56,8 +58,12 @@ def maybe_media(s: str) -> bool:
 def split_media(text: str) -> tuple[str, dict]:
     """从回答里取出【语音】【表情包：…】【图片：…】。返回（去掉标记后的回答，{"voice": True, "sticker": 意思, "image": 文件}）。"""
     media: dict = {}
-    if not text or not any(w in text for w in ("语音", "表情", "图片", "照片")):
+    if not text or not any(w in text for w in ("语音", "表情", "图片", "照片", "歌")):
         return text, media
+    m = SONG_LINE.search(text)
+    if m:
+        media["song"] = m.group(1).strip().strip("`\"'")
+        text = SONG_LINE.sub("", text)
     if VOICE_LINE.search(text):
         media["voice"] = True
         text = VOICE_LINE.sub("", text)
@@ -318,6 +324,8 @@ def context_marks(content: str, media: dict | None) -> str:
         out = "【语音】\n" + out
     if media.get("image"):
         out += "\n【图片：" + str(media["image"].get("file") if isinstance(media["image"], dict) else media["image"]) + "】"
+    if media.get("song"):
+        out += "\n【歌：" + str(media["song"].get("file") if isinstance(media["song"], dict) else media["song"]) + "】"
     if media.get("sticker"):
         s = media["sticker"]
         out += "\n【表情包：" + str(s.get("want") or s.get("desc") if isinstance(s, dict) else s) + "】"

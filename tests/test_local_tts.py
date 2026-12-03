@@ -121,11 +121,18 @@ def put_refs(t: lt.LocalTTS) -> None:
 def test_voices_and_models_listed_for_the_picker():
     ids = dict(lt.voice_ids())
     assert len(ids) == len(lt.ORDER) * len(lt.VOICES) and lt.DEFAULT_VOICE in ids
-    assert lt.ORDER == ("voxcpm2",) and ids["voxcpm2:sweet"].startswith("甜甜")    # Qwen3-TTS 他说不要了：只剩 VoxCPM2
-    assert all("温柔" in d or "甜" in d for _v, _n, d, _s in lt.VOICES)          # 他要的：温柔甜美、轻声细语、甜腻腻
-    assert lt.split_voice("voxcpm2:soft") == ("voxcpm2", "soft")
-    assert lt.split_voice("nope") == ("voxcpm2", "whisper") and lt.split_voice("") == ("voxcpm2", "whisper")
-    assert lt.split_voice("qwen3tts:soft") == ("voxcpm2", "soft")                 # 以前选的 Qwen3-TTS 的声音：同一个声音换 VoxCPM2 念
+    assert lt.ORDER == ("voxcpm2",) and ids["voxcpm2:whisper"].startswith("悄悄")  # Qwen3-TTS 他说不要了：只剩 VoxCPM2
+    assert all("温柔" in d and "甜" in d for _v, _n, d, _s in lt.VOICES)         # 他要的：温柔甜美、轻声细语
+    # 12-03 他要的：干净、害羞、黏人、酥、魅惑、挑逗 —— 默认的那个都写进描述；念的那句话也是撩人的
+    tease = lt.VOICES[0][2]
+    assert lt.DEFAULT_VOICE == "voxcpm2:" + lt.VOICES[0][0] == "voxcpm2:tease"
+    assert all(w in tease for w in ("干净", "害羞", "酥", "魅惑", "挑逗", "撒娇"))
+    assert lt.ref_line("tease") != lt.REF_TEXT and lt.ref_line("whisper") == lt.REF_TEXT
+    assert all(lt.LINE_MIN <= len(x) <= lt.LINE_MAX for x in lt.PRESET_LINES.values())
+    assert lt.split_voice("voxcpm2:shy") == ("voxcpm2", "shy")
+    assert lt.split_voice("nope") == ("voxcpm2", "tease") and lt.split_voice("") == ("voxcpm2", "tease")
+    assert lt.split_voice("voxcpm2:soft") == ("voxcpm2", "tease")                 # 去掉了的老预设：换成默认
+    assert lt.split_voice("qwen3tts:whisper") == ("voxcpm2", "whisper")           # 以前选的 Qwen3-TTS 的声音：同一个声音换 VoxCPM2 念
     assert 3.3 < lt.total_gb() < 3.8
     # 一句话最多生成多少帧：够说完，又不会无限重复下去
     n = lt.max_frames("voxcpm2", "你好呀，今天累不累？")
@@ -188,6 +195,30 @@ def test_start_runs_a_second_llama_server_the_brain_leaves_alone(tmp_path):
     assert b.foreign(force=True) == []
     t.stop()
     assert popen.procs[-1].terminated and t.running == "" and not t.ready("voxcpm2")
+
+
+def test_new_preset_voices_are_made_by_themselves_after_an_update(tmp_path):
+    """12-03 新加了“撩撩”“羞羞”：以前做过声音的（升级上来的）自动补做一次，不用他去设置里点。"""
+    t, popen = make(tmp_path, engine=engine_at(tmp_path))
+    put_models(t, "voxcpm2")
+    (t.root / "voices").mkdir(parents=True, exist_ok=True)
+    t.ref_path("whisper").write_bytes(lt.make_wav(pcm_tone(2.0, 24000), 24000))     # 只有以前的“悄悄”
+    asked = []
+    t.prepare = lambda *a, **k: asked.append(1)
+    t.tick("voxcpm2")
+    assert asked == [1] and popen.calls == []
+    t.tick("voxcpm2")
+    assert asked == [1]                                          # 只自动试一次（没做成不会一直重试）
+
+
+def test_new_settings_move_from_old_presets_to_the_new_default():
+    old = vc.VoiceSettings.from_local({"voice": {"tts": "local", "tts_voice": "voxcpm2:whisper"}})
+    assert old.tts_voice == ""                                   # 还在用以前的预设：换成新的默认（撩撩）
+    assert vc.VoiceSettings.from_local({"voice": {"tts": "local", "tts_voice": "voxcpm2:sweet"}}).tts_voice == ""
+    mine = vc.VoiceSettings.from_local({"voice": {"tts": "local", "tts_voice": "voxcpm2:my-abcdef"}})
+    assert mine.tts_voice == "voxcpm2:my-abcdef"                 # 他自己做的声音不动
+    again = vc.VoiceSettings.from_local({"voice": {**old.to_local(), "tts_voice": "voxcpm2:whisper"}})
+    assert again.tts_voice == "voxcpm2:whisper"                  # 换过以后他再选回“悄悄”：不再改
 
 
 def test_engine_that_exits_shows_why(tmp_path):
@@ -287,7 +318,7 @@ def test_prepare_downloads_both_models_and_designs_her_voices(tmp_path, small_mo
     assert popen.calls and lt.MODELS["voxcpm2"]["model"][0] in " ".join(popen.calls[0])
     assert len(seen) == len(lt.VOICES)
     for (vid, _name, desc, seed), body in zip(lt.VOICES, seen):
-        assert body["input"] == desc + lt.REF_TEXT and body["seed"] == seed and body["response_format"] == "pcm16"
+        assert body["input"] == desc + lt.ref_line(vid) and body["seed"] == seed and body["response_format"] == "pcm16"
         with wave.open(str(t.ref_path(vid)), "rb") as w:
             assert w.getframerate() == 24000 and abs(w.getnframes() - 24000) < 10
     assert t.proc is None                                         # 做完关掉（tick 再开他选的那个）
@@ -311,9 +342,9 @@ def test_prepare_reports_a_plain_reason(tmp_path):
 
 def test_resolve_uses_local_voice_once_loaded_and_edge_until_then(tmp_path):
     t, _ = make(tmp_path, engine=engine_at(tmp_path))
-    s = vc.VoiceSettings(tts="local", tts_voice="voxcpm2:soft")
+    s = vc.VoiceSettings(tts="local", tts_voice="voxcpm2:shy")
     r = vc.resolve(s, {}, tts_state=t)["tts"]
-    assert r["id"] == "edge" and r["instead_of"] == "local" and "下载" in r["why"] and r["local_voice"] == "voxcpm2:soft"
+    assert r["id"] == "edge" and r["instead_of"] == "local" and "下载" in r["why"] and r["local_voice"] == "voxcpm2:shy"
     put_models(t, "voxcpm2")
     put_refs(t)
     r = vc.resolve(s, {}, tts_state=t)["tts"]
@@ -321,9 +352,9 @@ def test_resolve_uses_local_voice_once_loaded_and_edge_until_then(tmp_path):
     assert t.start("voxcpm2")
     r = vc.resolve(s, {}, tts_state=t)["tts"]
     assert r["id"] == "local" and r["ready"] and r["base_url"] == f"http://127.0.0.1:{lt.PORT}"
-    assert r["model"] == "voxcpm2" and r["ref"].endswith("soft.wav") and r["ref_text"] == ""
+    assert r["model"] == "voxcpm2" and r["ref"].endswith("shy.wav") and r["ref_text"] == ""
     assert r["extra"] == {"seed": 42, "flow_steps": 16}                         # 默认“细”
-    fast = vc.resolve(vc.VoiceSettings(tts="local", tts_voice="voxcpm2:soft", tts_quality="best"), {}, tts_state=t)["tts"]
+    fast = vc.resolve(vc.VoiceSettings(tts="local", tts_voice="voxcpm2:shy", tts_quality="best"), {}, tts_state=t)["tts"]
     assert fast["extra"]["flow_steps"] == 24
     assert vc.problems({"stt": {"id": "local", "ready": True}, "tts": r}) == []
     # 老设置还在用 Edge：换成本机朗读（他嫌 Edge 不好听）；设置过一次（tts_v 2）以后他再选 Edge 就不动
@@ -443,6 +474,7 @@ def test_design_many_with_his_line_and_style_carried_into_every_sentence(tmp_pat
     assert x["style"] == "语速很慢，懒洋洋地撒娇" and x["ref_text"] == "" and x["ref"].endswith("my-bbbbbb.wav")
     assert t.meta("my-bbbbbb")["line"] == clean
     assert t.info("voxcpm2:whisper")["style"] == ""
+    assert t.info("voxcpm2:tease")["style"] == lt.PRESET_STYLES["tease"]          # 12-03 新预设每句都带撩人的语气
     # 念的话太短：用默认那句
     assert lt.clean_line("嗯嗯") == lt.REF_TEXT and lt.clean_line("") == lt.REF_TEXT
     t.forget("my-bbbbbb")
@@ -472,7 +504,7 @@ def test_designed_voices_in_settings_and_picker():
     assert [v["id"] for v in s.local_voices] == ["my-aaaaaa", "my-bbbbbb"]
     local = vc.voices_for(s)["local"]
     assert [(v["id"], v["name"]) for v in local[:2]] == [("voxcpm2:my-bbbbbb", "第二"), ("voxcpm2:my-aaaaaa", "第一")]
-    assert local[2]["id"] == lt.DEFAULT_VOICE == "voxcpm2:whisper"     # 他说只有悄悄还好：预设里排第一
+    assert local[2]["id"] == lt.DEFAULT_VOICE == "voxcpm2:tease"       # 12-03 按他的话重做的：预设里排第一
     assert vc.VoiceSettings.from_local({"voice": s.to_local()}).local_voices == s.local_voices
     assert lt.clean_desc("x" * 500) == "x" * lt.DESIGN_MAX
 
@@ -495,7 +527,8 @@ def test_old_qwen_files_are_deleted_and_his_old_choice_moves_to_voxcpm2(tmp_path
         {"id": "my-aaaaaa", "name": "懒 1（我喜欢的）", "desc": "慵懒", "seed": 1, "hidden": ["voxcpm2"]}]}})
     assert s.tts_voice == "voxcpm2:my-aaaaaa" and "hidden" not in s.local_voices[0]
     assert [v["id"] for v in vc.voices_for(s)["local"]][0] == "voxcpm2:my-aaaaaa"
-    assert vc.VoiceSettings.from_local({"voice": {"tts": "local", "tts_voice": "qwen3tts:soft"}}).tts_voice == "voxcpm2:soft"
+    assert vc.VoiceSettings.from_local({"voice": {"tts": "local", "tts_voice": "qwen3tts:whisper", "voice_v": 2}}
+                                       ).tts_voice == "voxcpm2:whisper"
     assert vc.VoiceSettings.from_local({"voice": {"tts_quality": "best"}}).tts_quality == "best"
     assert vc.VoiceSettings.from_local({"voice": {"tts_quality": "乱写"}}).tts_quality == lt.DEFAULT_QUALITY
 

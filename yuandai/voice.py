@@ -111,6 +111,7 @@ CLONE_MAX = 8                # 最多存几个
 
 STT_V = 2                    # 语音识别设置的版本：2 = 有了本机识别（见 VoiceSettings.from_local）
 TTS_V = 2                    # 语音合成设置的版本：2 = 有了本机朗读（还在用 Edge 的老设置换成本机朗读）
+VOICE_V = 2                  # 本机朗读声音的版本：2 = 12-03 按他的话重做的预设（还在用老预设的换成新默认）
 _STT_BY_ID = {p["id"]: p for p in STT_PROVIDERS}
 _TTS_BY_ID = {p["id"]: p for p in TTS_PROVIDERS}
 
@@ -204,6 +205,11 @@ class VoiceSettings:
         # 他嫌 Edge 的声音不好听、要免费又像真人的：还在用 Edge 的老设置换成本机朗读（没准备好时照样先用 Edge）
         if raw.get("tts_v", 1) < TTS_V and s.tts == "edge":
             s.tts, s.tts_voice = "local", ""
+        # 12-03 他说“声音帮我再调调”：还在用以前预设（悄悄 / 甜甜 / 软软）的换成新的默认（撩撩）；
+        # 记下 voice_v，他之后再选回“悄悄”就不动了
+        if (raw.get("voice_v", 1) < VOICE_V and s.tts == "local"
+                and (not s.tts_voice or s.tts_voice.partition(":")[2] in lt.OLD_PRESETS)):
+            s.tts_voice = ""
         if s.stt not in _STT_BY_ID:
             s.stt = "local"
         if s.tts not in _TTS_BY_ID:
@@ -215,6 +221,7 @@ class VoiceSettings:
         d.pop("extra", None)
         d["stt_v"] = STT_V
         d["tts_v"] = TTS_V
+        d["voice_v"] = VOICE_V
         return d
 
 

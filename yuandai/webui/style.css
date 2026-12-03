@@ -1426,6 +1426,9 @@ a.msg-file:hover { border-color: var(--accent); }
 .vn-text-btn:hover { color: var(--accent); }
 .vn-text { padding: 8px 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-size: 14px; max-width: 100%; white-space: pre-wrap; }
 .vn-text.hidden { display: none; }
+.song-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); max-width: 360px; }
+.song-title { color: var(--accent); font-size: 13px; font-weight: 600; }
+.song-card audio { width: 100%; height: 36px; }
 
 
 /* 设置 → 语音对话 → 挑声音 */
