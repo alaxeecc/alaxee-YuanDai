@@ -787,7 +787,10 @@ class LocalLlamaTTS(_ChunkingTTS):
         from . import local_tts as lt
         # 开头括号里的字 VoxCPM2 会当成“声音描述”（不念出来、还会改掉声音）：去掉
         text = re.sub(r"^\s*[（(][^）)]*[）)]\s*", "", text).strip()
-        if not text:
+        if not re.search(r"[\w\u4e00-\u9fff]", text):
+            # 整句只有“（轻笑）”、标点、表情：没什么可念的。以前直接返回，pipecat 记一条“TTS context completed with no audio”
+            # 的错误（云端 12-03 01:58、09:38 各一次）——给一小段静音，算这句说完了
+            yield b"\0\0" * int((self.sample_rate or OUT_RATE) * 0.04)
             return
         body = {"input": f"({self._style}){text}" if self._style else text,
                 "response_format": "pcm16", "stream": True, **self._extra}

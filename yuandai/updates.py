@@ -280,19 +280,61 @@ class ReleaseUpdates:
     def head_label(self) -> str:
         return str(self.info.get("version") or self.info.get("tag") or "")
 
-    def _fetch(self) -> dict:
+    def _get(self, url: str, headers: dict, follow: bool = True):
         import httpx
-        from .net import NET
-        url = self.API.format(repo=self.repo)
+        from .net import NET, UA
+        headers = {"User-Agent": UA, **headers}
         if self.transport is not None:
-            with httpx.Client(transport=self.transport, timeout=20) as c:
-                r = c.get(url, headers={"Accept": "application/vnd.github+json"})
-        else:
-            r = NET.get(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "yuandai"}, timeout=20)
+            with httpx.Client(transport=self.transport, timeout=20, follow_redirects=follow) as c:
+                return c.get(url, headers=headers)
+        return NET.get(url, headers=headers, timeout=20, follow_redirects=follow)
+
+    def _fetch(self) -> dict:
+        r = self._get(self.API.format(repo=self.repo), {"Accept": "application/vnd.github+json"})
         if r.status_code == 404:
             return {}
+        if r.status_code in (403, 429):
+            # GitHub 的接口不登录一小时只许查 60 次，按出口 IP 算——走 Clash 的话一个节点上很多人共用，
+            # 早就被别人用完了，回 403（12-03 他那边“连不上更新的地方（网站返回 403）”）。网页那边没这个限制：改从网页看
+            return self._fetch_web()
         r.raise_for_status()
         return r.json()
+
+    WEB = "https://github.com/{repo}/releases/latest"
+    ASSETS = "https://github.com/{repo}/releases/expanded_assets/{tag}"
+
+    def _fetch_web(self) -> dict:
+        """不走接口：releases/latest 会跳到 releases/tag/<版本>；那个版本的文件列表（expanded_assets）里有安装包和它的
+        sha256。拿不到 sha256 时 digest 留空（apply 就只从 GitHub 官方下载，不用加速镜像）。"""
+        import re
+        from urllib.parse import unquote
+        r = self._get(self.WEB.format(repo=self.repo), {}, follow=False)
+        where = r.headers.get("location", "") if r.is_redirect else ""
+        m = re.search(r"/releases/tag/([^/?#]+)$", where)
+        if not m:
+            if r.is_redirect or r.status_code == 404:
+                return {}                                   # 还没发过版本（跳到 releases 列表）
+            r.raise_for_status()
+            raise ValueError("GitHub 网页没说最新版本是哪个")
+        tag = unquote(m.group(1))
+        asset = {"name": f"YuanDai-Setup-{tag.lstrip('vV')}.exe", "size": 0, "digest": "",
+                 "browser_download_url": ""}
+        try:
+            page = self._get(self.ASSETS.format(repo=self.repo, tag=tag), {})
+            html = page.text if page.status_code == 200 else ""
+        except Exception:  # noqa: BLE001 — 文件列表拿不到：按命名规则猜安装包，只是不能核对
+            html = ""
+        links = list(re.finditer(r'href="(/[^"]+/releases/download/[^"]+/([^"/]+\.exe))"', html))
+        if links:
+            hit = links[0]
+            end = links[1].start() if len(links) > 1 else len(html)
+            sha = re.search(r"sha256:([0-9a-f]{64})", html[hit.end():end])
+            asset.update(name=unquote(hit.group(2)), browser_download_url="https://github.com" + hit.group(1),
+                         digest=f"sha256:{sha.group(1)}" if sha else "")
+        else:
+            asset["browser_download_url"] = (f"https://github.com/{self.repo}/releases/download/{tag}/"
+                                             f"{asset['name']}")
+        return {"tag_name": tag, "body": "", "assets": [asset], "via": "web"}
 
     @staticmethod
     def _news(body: str) -> list[dict]:
@@ -339,7 +381,7 @@ class ReleaseUpdates:
     def apply(self) -> dict:
         """他点了“更新”：下载新版的安装包，记下来，重启时启动器装上。"""
         import json
-        from .net import DownloadError, download, github_sources
+        from .net import DownloadError, download, github_sources, sources_for
         s = self.status(fetch=True)
         if not s.get("ok"):
             raise ValueError(s.get("why") or "没法更新")
@@ -356,8 +398,16 @@ class ReleaseUpdates:
         target = folder / name
         with self._lock:
             try:
-                download(github_sources(asset["browser_download_url"]), target, size=int(asset.get("size") or 0),
-                         sha256=sha, transport=self.transport, name="新版安装包")
+                url = asset["browser_download_url"]
+                # 没有 sha256 可核对（接口用完了、网页也没给）：只从 GitHub 官方下，第三方加速镜像给的东西没法验
+                where = github_sources(url) if sha else sources_for("GitHub", url)
+                download(where, target, size=int(asset.get("size") or 0), sha256=sha, transport=self.transport,
+                         name="新版安装包")
+                if not sha:
+                    with open(target, "rb") as f:
+                        if f.read(2) != b"MZ":
+                            target.unlink()
+                            raise DownloadError("下下来的不是安装程序")
             except (DownloadError, KeyError, OSError) as e:
                 raise ValueError(f"新版下载没成，什么都没动：{e}") from e
             (folder / PENDING).write_text(json.dumps({"installer": str(target), "version": rel.get("tag_name", ""),
