@@ -145,3 +145,29 @@ where type = 'call.voice_note' and ts > now() - interval '7 days' group by 1 ord
 --     c) 她自己练习、复盘做了什么（evolve.studied / evolve.reviewed）：以前只在她电脑上，云端查不到。
 select to_char(ts, 'MM-DD HH24:MI') t, type, left(data::text, 300) data from pi.task_events
 where type in ('evolve.studied', 'evolve.reviewed') and ts > now() - interval '14 days' order by ts desc;
+
+-- 13. 远黛本身三·第二步：先定验收条件、做完真去验、交差附验收单（12-03 他说“像 antigravity 那样能自动测试、反复验证”）。
+--     基线（11-27～12-03）：用了工具并检查过的 134 件，最后一次检查 fail 19 件（14%）、unsure 20 件（15%）；
+--     66 次 fail 里 41 次是“回答里有工具记录支撑不了的说法”。那时还没有 checks.asked / check.recorded。
+--     怎么算成：动手改了两次以上的任务七成以上有 check.recorded；最后一次检查 fail 降到 7% 以下；“支撑不了的说法”减半。
+--     a) 每天：有多少件让她验了、验了几次、验收单上过了 / 没过 / 验不了 / 没验多少（task.completed 的 checks）。
+select to_char(e.ts, 'MM-DD') d, count(*) answers_with_checks,
+       sum((e.data->'checks'->>'total')::int) checks, sum((e.data->'checks'->>'passed')::int) passed,
+       sum((e.data->'checks'->>'failed')::int) failed, sum((e.data->'checks'->>'cant')::int) cant,
+       sum((e.data->'checks'->>'unverified')::int) unverified
+from pi.task_events e
+where e.type = 'task.completed' and e.data ? 'checks' and e.ts > now() - interval '14 days'
+group by 1 order by 1;
+--     b) 最后一次检查员结论（和基线比）、其中“支撑不了的说法”有几次。
+with v as (select e.task_id, e.ts, e.data->>'verdict' verdict, e.data->>'reason' r,
+                  row_number() over (partition by e.task_id order by e.ts desc) rn
+           from pi.task_events e where e.type = 'verification.finished' and e.ts > now() - interval '7 days')
+select count(*) filter (where rn = 1) tasks,
+       count(*) filter (where rn = 1 and verdict = 'fail') final_fail,
+       count(*) filter (where rn = 1 and verdict = 'unsure') final_unsure,
+       count(*) filter (where verdict = 'fail') all_fails,
+       count(*) filter (where verdict = 'fail' and r ~ '(支撑|证据|编造|依据|对不上|矛盾)') unsupported
+from v;
+--     c) 她记的验收结果（看证据写的是不是看到的原文）。
+select to_char(ts, 'MM-DD HH24:MI') t, task_id, data->>'index' i, data->>'result' result, left(data->>'evidence', 160) evidence
+from pi.task_events where type = 'check.recorded' and ts > now() - interval '7 days' order by ts desc limit 40;
