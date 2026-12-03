@@ -80,3 +80,15 @@ from pi.task_events e join pi.tasks t using (owner, task_id)
 where e.type = 'tool.called' and e.data->>'name' = 'promise_later' and e.ts > now() - interval '7 days'
   and coalesce(t.meta->>'source', '') not like 'venture:%'
 order by e.ts desc limit 30;
+
+-- 10. 远黛本身第一项“像真人”里的称呼（address.py）：每条回答叫他几次。
+--     基线：12-01 64 条回答里 34 条叫了两次以上（最多 5 次），27 条一次没叫；12-03 56 条里 22 条一次没叫（他 02:11 问“怎么不叫我了”）。
+--     怎么算成：大多数回答叫一次；两次以上的很少；一次没叫的明显变少；他不再为称呼提意见（再看 goal 里有没有“称呼 / 叫我”）。
+with a as (
+  select to_char(e.ts, 'MM-DD') d,
+         (length(e.data->>'answer') - length(replace(e.data->>'answer', '主人', ''))) / 2 n
+  from pi.task_events e join pi.tasks t using (owner, task_id)
+  where e.type = 'task.completed' and t.task_id like 't2%' and coalesce(t.meta->>'source', '') not like 'venture:%'
+    and t.goal not like '（这条不是他发的%' and e.ts > now() - interval '7 days')
+select d, count(*) answers, sum((n = 0)::int) none, sum((n = 1)::int) once, sum((n >= 2)::int) twice_plus, max(n) most
+from a group by d order by d;

@@ -195,8 +195,9 @@ class ThinkingRelay:
 
     MIN_CHARS, MAX_WAIT = 40, 0.25
 
-    def __init__(self, emit: Callable[[Any], None]):
+    def __init__(self, emit: Callable[[Any], None], transform: Callable[[str], str] | None = None):
         self._emit = emit
+        self._transform = transform or (lambda t: t)    # 显示前把思考里指他的“用户”换成她心里叫他的称呼（address.py）
         self._lock = threading.Lock()
         self.buf = ""
         self.chars = 0
@@ -219,7 +220,7 @@ class ThinkingRelay:
             self.chars += len(self.buf)
             out, self.buf = self.buf, ""
             self._last = time.monotonic()
-            self._emit(StepRecord("reasoning", {"text": out}))
+            self._emit(StepRecord("reasoning", {"text": self._transform(out)}))
 
     def end(self) -> None:
         with self._lock:
@@ -530,6 +531,10 @@ class Agent:
         from .later import Later, register_later_tools
         self.later = Later(settings.data_dir / "later.json", clock=lambda: self.now())
         register_later_tools(self.tools, self.later)
+        # 怎么叫他（address.py）：跟他说话、自己想事情都用同一个叫法；他让换就用 call_him 改
+        from .address import AddressBook, register_address_tools
+        self.address = AddressBook(settings.data_dir / "address.json", clock=lambda: self.now())
+        register_address_tools(self.tools, self.address)
         # 她自己接平台（platforms.py）：她找好官方 MCP、写好配置，他在界面卡片上贴 Token、同意了才接上
         self.platforms = None
         mcp = getattr(extensions, "mcp", None)
@@ -694,6 +699,19 @@ class Agent:
             text = own + ("\n\n" + text if text else "")
         return text, chosen + lessons + episodes + mine
 
+    def _in_mind(self, thing):
+        """思考过程、计划显示给他看之前：指他的“用户”换成她心里叫他的称呼（字典、列表里的字也换）。"""
+        from .address import in_her_mind
+        book = getattr(self, "address", None)
+        mind = book.get()["mind"] if book is not None else ""
+        if isinstance(thing, str):
+            return in_her_mind(thing, mind)
+        if isinstance(thing, dict):
+            return {k: self._in_mind(v) for k, v in thing.items()}
+        if isinstance(thing, list):
+            return [self._in_mind(v) for v in thing]
+        return thing
+
     def system_prompt(self, voice: bool = False, query: str = "", dynamic: bool = True) -> str:
         # 整段给她看的说明（心得、技能、小世界、记忆……）里都不叫他“用户”，写成“他”：本机模型看着满篇“用户”，
         # 回话时就跟着叫他“用户”。工作目录是路径，原样保留。
@@ -709,6 +727,10 @@ class Agent:
             today=day_label(self.now()).replace(" 周", "（星期") + "）",
             working_dir=wd or str(self.settings.working_dir),
         )
+        # 怎么叫他（address.py）：放在“怎么说话”后面。改叫法很少发生，系统提示照样每次一样、缓存用得上
+        from .address import address_prompt
+        system = system.replace("\n\n## 做事的原则", "\n\n" + address_prompt(getattr(self, "address", None))
+                                + "\n\n## 做事的原则", 1)
         if not getattr(self.settings, "allow_shell", False):    # 不能运行命令：那段怎么跑命令的说明也不用带
             system = re.sub(r"\n- 要跑好几分钟以上的命令.*?再看结果。", "", system, count=1, flags=re.S)
         # 日历：这周、下周每天几号。他说“下周六”“这周三”时看一眼就知道是哪天（记忆大考里两次把“下周六”算成了这周六）
@@ -1122,7 +1144,7 @@ class Agent:
         run.event("task.resumed", actor="user", previous_status=previous)
         emit(StepRecord("task", {"task_id": task_id, "resumed": True, "goal": meta.get("goal", "")}))
         if not self._plan.empty():
-            emit(StepRecord("plan", self._plan.to_dict()))
+            emit(StepRecord("plan", self._in_mind(self._plan.to_dict())))
 
         # 补齐中断时缺少结果的工具调用（只可能是最后一条带 tool_calls 的 assistant 消息）
         done_ids = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}
@@ -1246,7 +1268,7 @@ class Agent:
             plan = self._plan.to_dict()
             run.event("plan.updated", **plan)
             run.update(plan=plan)
-            emit(StepRecord("plan", plan))
+            emit(StepRecord("plan", self._in_mind(plan)))
             if self._escalate_when() == "plan":
                 self._escalate(run, emit, "这件事要分几步做")
         unknown = tool_result.startswith(UNKNOWN_OUTCOME)
@@ -1454,7 +1476,7 @@ class Agent:
                 raise StreamAbandoned()             # 已经停下 / 超时：别再读了（断开连接，本机模型也就不再算了）
             last[0] = time.monotonic()
 
-        think = ThinkingRelay(emit) if emit is not None else None
+        think = ThinkingRelay(emit, self._in_mind) if emit is not None else None
         # 语音对话里普通的聊天（还没用过会影响结果的工具、没有计划没做完）：边写边说，写出第一句就开始说。
         # 用过工具的回答要先给检查员看，不能边写边说。
         spoken = None
