@@ -1,7 +1,7 @@
 """远黛在对话里用的记忆工具：记住一件事、纠正/否定一条记忆。
 
 和 PI 的规则一致（docs/MEMORY.md）：不删除，纠正 = 否定旧的 + 记下新的（replaces 指向旧的）；
-用户否定过的猜测不能原样再猜；“用户说的”和“远黛猜的”分开记。
+以新的为准；他说明过正确答案的，她猜的不能推翻（只否定、没说正确的可以再猜）；“用户说的”和“远黛猜的”分开记。
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from .memory import (NOT_ABOUT_HIM, as_him, in_ranges, past_ranges, strip_dates, KINDS, LESSON, EPISODE, TOOL_KINDS, ACTIVE, NEGATED, DeniedGuess, is_denied, FileMemoryService, Memory,
+from .memory import (NOT_ABOUT_HIM, as_him, in_ranges, past_ranges, strip_dates, KINDS, LESSON, EPISODE, TOOL_KINDS, ACTIVE, NEGATED, DeniedGuess, is_denied, stated_near, FileMemoryService, Memory,
                      negation_reason, rank_memories, day_label, _tokenize)
 from .tools import Tool, ToolRegistry
 
@@ -56,6 +56,22 @@ def remember(memory: FileMemoryService, content: str, kind: str = "other", said_
     if saved is None:
         return "这条已经记着了，不用重复记。", None
     return f"已记住 [{saved.id}]：{saved.content}", saved
+
+
+def remember_tool(memory: FileMemoryService, content: str, kind: str = "other", said_by_user: bool = True,
+                  evidence: str = "", checked: bool = False, meaning=None) -> str:
+    """对话里她调用 remember。她猜的先和他亲口说过的对一下（12-05 他：“如果我已经说明了，她肯定不能自己猜一个把我推翻”）：
+    云端只认得一字不差的，换个说法的冲突要靠意思判断——找出他说过的、可能是同一件事的给她看，让她自己判断，不多花一次模型调用。"""
+    if not said_by_user and kind not in NOT_ABOUT_HIM and not checked:
+        try:
+            near = stated_near(memory.list_all(), " ".join(str(content or "").split()), meaning)
+        except Exception:  # noqa: BLE001 — 对不了就照常记（云端还会查一字不差的）
+            near = []
+        if near:
+            lines = "\n".join(f"- [{m.id}] {m.content}" for m in near)
+            return as_him("先没记：他亲口说过这些，可能和你这条说的是同一件事：\n" + lines
+                          + "\n你这条和他说的对不上的话，以他说的为准，不要记。说的是另一件事、不冲突，再调用一次 remember，带上 checked=true。")
+    return remember(memory, content, kind, said_by_user, evidence)[0]
 
 
 def correct(memory: FileMemoryService, memory_id: str, reason: str, new_content: str = "",
@@ -262,6 +278,7 @@ def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, mea
             "不要记：一次性的任务细节、你自己的推理过程、密码和各种 Key。"
             "用第三人称写成一句完整的话，例如“用户对花生过敏”“用户希望回答简短，先说结论”。"
             "系统提示里已经有的记忆不用重复记；要改一条已有的记忆用 correct_memory。"
+            "你猜的（said_by_user=false）不能推翻他亲口说过的；他只否定过、没说正确的是什么，有了新依据可以再猜。"
             "用户纠正了你下的结论、判断或做法（“不是这样的，我的情况是……”）时，除了记下事实，"
             "也可以用 kind=lesson 记一条你学到的做事方法：写清楚“什么情况下 → 以后怎么做”，"
             "要能用到类似的情况上，不要只复述这次的事实，例如“用户说‘晚点’一般指晚上 9 点以后，约时间按这个理解”。"
@@ -276,11 +293,13 @@ def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, mea
                 "said_by_user": {"type": "boolean",
                                  "description": "true=用户亲口说的；false=你从对话里推测的（只当参考）"},
                 "evidence": {"type": "string", "description": "依据：用户的原话（摘最关键的一句）"},
+                "checked": {"type": "boolean",
+                            "description": "只在上次 remember 回复“先没记”、你对照过他说的、确认不冲突时填 true"},
             },
             "required": ["content", "kind", "said_by_user", "evidence"],
         },
-        fn=lambda content, kind="other", said_by_user=True, evidence="": remember(
-            memory, content, kind, bool(said_by_user), evidence)[0],
+        fn=lambda content, kind="other", said_by_user=True, evidence="", checked=False: remember_tool(
+            memory, content, kind, bool(said_by_user), evidence, bool(checked), meaning() if callable(meaning) else meaning),
         bookkeeping=True,
     ))
     registry.register(Tool(

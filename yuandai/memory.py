@@ -12,7 +12,8 @@ P1 保持简单可靠（JSONL 文件），为 P3 接入 ALAXEE Personal Intellig
 - 与 PI（memory/）的规则对齐，见 docs/MEMORY.md：
   · source 区分“你亲口说的”（user_stated）和“远黛猜的”（agent_inferred），猜的只当参考；
   · 纠正 = 否定旧的 + 新增一条 replaces=旧 id，旧的照样保留；
-  · 你否定过的猜测，远黛不能原样再猜一遍（除非你自己说出来）；
+  · 以新的为准（12-05 他定）：按改动发生的时间，不按哪边（本机 / 云端）先收到；同一条旧记忆被改成几个说法，只留最新的；
+  · 你已经说明了正确答案的，远黛不能猜一个把你推翻；你只否定、没说正确的，她有新依据可以再猜；
   · evidence 保留你的原话，记忆可以追溯到来源。
 """
 from __future__ import annotations
@@ -285,9 +286,73 @@ def merged_into(m: "Memory") -> str:
     return hit.group(1) if hit else ""
 
 
+NEWER_MARK = "被更新的改动替代："
+_NEWER_RE = re.compile(r"^被更新的改动替代[：:](\S+?)(?:[，,（(]|$)")
+
+
+def newer_version(m: "Memory") -> str:
+    """同一条旧记忆被改成了几个说法、这条不是最新的：最新的那条的编号（不是返回空）。"""
+    if m.status == ACTIVE:
+        return ""
+    last = next((e for e in reversed(m.events) if e.get("action") == "negated"), None)
+    hit = _NEWER_RE.match(str((last or {}).get("reason") or ""))
+    return hit.group(1) if hit else ""
+
+
+def stated_answer(memories: list["Memory"], m: "Memory") -> "Memory | None":
+    """这条被否定以后，他有没有说过正确的是什么：顺着“谁替代了它”（更正、合并、更新的说法）往下找，
+    找到一条在用的、他亲口说的，就是他的答案。只否定、没说正确的返回 None——她有新依据可以再猜。"""
+    by_id = {x.id: x for x in memories}
+    children: dict[str, list[str]] = {}
+    for x in memories:
+        if x.replaces:
+            children.setdefault(x.replaces, []).append(x.id)
+    seen, todo = {m.id}, [m.id]
+    while todo and len(seen) < 500:
+        cur = by_id.get(todo.pop(0))
+        if cur is None:
+            continue
+        nxt = list(children.get(cur.id, []))
+        nxt += [k for k in (merged_into(cur), newer_version(cur)) if k]
+        for k in nxt:
+            if k in seen:
+                continue
+            seen.add(k)
+            x = by_id.get(k)
+            if x is not None and x.status == ACTIVE and x.source == "user_stated":
+                return x
+            todo.append(k)
+    return None
+
+
+def settle_versions(memories: list["Memory"], new: "Memory") -> list["Memory"]:
+    """同一条旧记忆（replaces 一样）有了好几个在用的说法：只留最新的（按说的时间，12-05 他：“以新的为准”）。
+    旧的照样保留，只是标成“被更新的改动替代”。new 自己比别的旧就把 new 标上。返回这次被标上的。"""
+    if not new.replaces or new.status != ACTIVE:
+        return []
+    rivals = [x for x in memories if x is not new and x.id != new.id and x.status == ACTIVE and x.replaces == new.replaces]
+    if not rivals:
+        return []
+    newest = max(rivals, key=version_time)
+    if version_time(newest) > version_time(new):
+        targets, by = [new], newest
+    else:
+        targets, by = rivals, new
+    for x in targets:
+        x.status = NEGATED
+        x.events.append({"at": version_time(by) or time.time(), "action": "negated", "reason": NEWER_MARK + by.id})
+    return targets
+
+
+def version_time(m: "Memory") -> float:
+    """一个说法“新”到什么时候：说的时间，或他后来把它找回来的时间（取晚的）。和云端 pi.version_time 一样。"""
+    restored = [float(e.get("at") or 0) for e in m.events if e.get("action") == "restored"]
+    return max([float(m.created_at or 0)] + restored)
+
+
 def is_denied(m: "Memory") -> bool:
-    """你否定过的（包括被你更正的）：远黛不能再据此回答，也不能换个说法再猜。被合并的不算。"""
-    return m.status == NEGATED and not merged_into(m)
+    """你否定过的（包括被你更正的）：远黛不能再据此回答。被合并的、被更新的说法替代的不算。"""
+    return m.status == NEGATED and not merged_into(m) and not newer_version(m)
 
 
 def describe(memories: list["Memory"]) -> dict[str, dict]:
@@ -303,6 +368,8 @@ def describe(memories: list["Memory"]) -> dict[str, dict]:
             out[m.id].update(state="merged", into=into)
             if into in out:
                 out[into]["parts"].append(m.id)
+        elif newer_version(m):
+            out[m.id].update(state="corrected", into=newer_version(m), newer=True)   # 同一条的几个说法里不是最新的
         elif m.id in by_replaces:
             out[m.id].update(state="corrected", into=by_replaces[m.id])
     return out
@@ -314,7 +381,7 @@ def normalize(text: str) -> str:
 
 
 class DeniedGuess(ValueError):
-    """远黛想记下一条你否定过的猜测。"""
+    """远黛想猜一条推翻你说过的话的记忆。"""
 
 
 class FileMemoryService:
@@ -382,25 +449,39 @@ class FileMemoryService:
                 memory.id = _new_id({m.id for m in memories})
             memory.created_at = memory.created_at or time.time()
             memories.append(memory)
+            settle_versions(memories, memory)
             self._save(memories)
 
     def add_checked(self, memory: Memory) -> Memory | None:
         """远黛自己记下的（对话里记、自动整理）走这里：
         - 和一条有效记忆一字不差 → 不重复记，返回 None；
-        - 是你否定过的猜测、这次又是远黛猜的 → 拒绝（DeniedGuess）；你自己说出来的可以记。"""
+        - 远黛猜的，和你否定过的一样、而你已经说过正确的是什么 → 拒绝（DeniedGuess）；
+          你只否定、没说正确的 → 可以再猜，记下就以这次猜的为准（12-05 他：“如果我没有给出正确的，只是否定，那她完全可以再猜”）；
+        - 远黛猜的想替代你亲口说的那条 → 拒绝（“但如果我已经说明了，她肯定不能自己猜一个把我推翻”）。"""
         key = normalize(memory.content)
         if not key:
             return None
         with self._lock:
-            for m in self._load():
+            memories = self._load()
+            guess = memory.source != "user_stated"
+            if guess and memory.replaces:
+                old = next((m for m in memories if m.id == memory.replaces), None)
+                if old is not None and old.source == "user_stated" and old.kind not in NOT_ABOUT_HIM \
+                        and memory.kind not in NOT_ABOUT_HIM:
+                    raise DeniedGuess(f"那条（{old.id}）是他亲口说的，远黛不能猜着推翻")
+            for m in memories:
                 if normalize(m.content) != key:
                     continue
                 if m.status == ACTIVE or merged_into(m):
                     return None          # 已经记着（被合并的内容在合并后的那条里）
                 if memory.kind == SELF and negation_reason(m).startswith(SELF_RETIRED):
                     continue             # 她自己收起来的（答应的事做完了、改过主意）：又说了一样的，可以再记
-                if memory.source != "user_stated":
-                    raise DeniedGuess(f"你否定过这条（{m.id}），远黛不会再这样猜")
+                if guess and memory.kind in NOT_ABOUT_HIM:     # 学到的做事方法、她自己的事：否定过的不原样再记
+                    raise DeniedGuess(f"你否定过这条（{m.id}），远黛不会再这样记")
+                if guess:
+                    said = stated_answer(memories, m)
+                    if said is not None:
+                        raise DeniedGuess(f"他说过正确的是“{said.content}”（{said.id}），远黛不能猜着推翻")
             self.add(memory)
             return memory
 
@@ -422,6 +503,11 @@ class FileMemoryService:
                 if reason:
                     event["reason"] = reason
                 m.events.append(event)
+                if status == ACTIVE and m.replaces:   # 他把旧的一个说法找回来了：这是最新的改动，别的说法让给它
+                    for x in memories:
+                        if x is not m and x.status == ACTIVE and x.replaces == m.replaces:
+                            x.status = NEGATED
+                            x.events.append({"at": event["at"], "action": "negated", "reason": NEWER_MARK + m.id})
                 self._save(memories)
                 return True
         return False
@@ -705,8 +791,38 @@ def select_episodes(memories: list[Memory], query: str, budget: int = EPISODE_BU
 
 
 def superseded_ids(memories: list[Memory]) -> set[str]:
-    """被一条在用的新说法替代了的旧记忆（情况变了 / 用户更正过）。"""
-    return {m.replaces for m in memories if m.replaces and m.status == ACTIVE}
+    """被一条在用的新说法替代了的旧记忆（情况变了 / 用户更正过 / 同一件事有了更新的说法）。"""
+    return {m.replaces for m in memories if m.replaces and m.status == ACTIVE} | {m.id for m in memories if newer_version(m)}
+
+
+def stated_near(memories: list[Memory], content: str, meaning=None, limit: int = 3) -> list[Memory]:
+    """他亲口说过的、和这句话说的可能是同一件事的（在用的）。远黛记一条猜测前拿来对照：和他说的冲突就不记。
+    有向量服务按意思（相近度 STATED_NEAR 以上），没有就按字面重合（这句话一半以上的词在那条里）。"""
+    pool = [m for m in memories if m.status == ACTIVE and m.source == "user_stated" and m.kind not in NOT_ABOUT_HIM]
+    if not pool or not (content or "").strip():
+        return []
+    sims = None
+    if meaning is not None:
+        try:
+            sims = meaning.similarities(content, [(m.id, m.content) for m in pool])
+        except Exception:  # noqa: BLE001 — 向量服务出错就按字面
+            sims = None
+    if sims:
+        hits = sorted((m for m in pool if sims.get(m.id, 0) >= STATED_NEAR), key=lambda m: -sims[m.id])
+        return hits[:limit]
+    words = set(_tokenize(content))
+    if not words:
+        return []
+    scored = []
+    for m in pool:
+        mine = set(_tokenize(m.content))
+        overlap = len(words & mine) / len(words)
+        if overlap >= 0.5:
+            scored.append((overlap, m))
+    return [m for _o, m in sorted(scored, key=lambda x: -x[0])[:limit]]
+
+
+STATED_NEAR = 0.62          # bge-m3：意思相近 0.66、不相干 0.42（docs/MEMORY.md 实测）
 
 
 def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_active: int,
@@ -716,8 +832,8 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
                          now: float | None = None) -> str:
     """系统提示里的“长期记忆”一节（以及“从用户的纠正里学到的”“以前聊过的事”）。
 
-    denied 里被新说法替代的（superseded）单独列成“以前的情况”：问到以前可以照这个说，回答现在以新的为准；
-    其余是用户否定的：不再成立，也不能换个说法再猜。
+    denied 里被新说法替代的（superseded）单独列成“以前的情况”：问到以前可以照这个说，回答现在以新的为准，也不能猜着推翻新的；
+    其余是用户只否定、没说正确的：不再成立；有新依据可以再猜（记成“远黛猜的”）。
     now：给了就在写了日子的记忆后面标上离今天多远（when_note）。"""
     lessons, episodes, superseded = lessons or [], episodes or [], superseded or set()
     if not chosen and not denied and not lessons and not episodes:
@@ -751,10 +867,11 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
     old = [m for m in denied if m.id in superseded]
     wrong = [m for m in denied if m.id not in superseded]
     if old:
-        out.append("以前的情况（后来变了或更正过，上面有新的说法）：回答现在的事以新的为准；用户问起以前，可以照这些说。")
+        out.append("以前的情况（后来变了或更正过，上面有新的说法）：回答现在的事以新的为准，他说过的新说法不要猜着推翻；用户问起以前，可以照这些说。")
         out += [_memory_line(m) for m in old]
     if wrong:
-        out.append("用户否定过下面这些（原文保留，但不再成立）：不要再据此回答，也不要换个说法再猜一遍。")
+        out.append("用户否定过下面这些（原文保留，但不再成立）：不要再据此回答。他没说正确的是什么——"
+                   "以后有了新的依据可以再猜（记成“远黛猜的”），没有新依据就别原样再提。")
         out += [_memory_line(m, negation_reason(m)) for m in wrong]
     if episodes:
         if out:

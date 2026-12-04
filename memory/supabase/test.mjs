@@ -85,13 +85,106 @@ try {
     assert.equal(m.status, 'active'); assert.equal(m.version, 3);
     assert.deepEqual(m.events.map((e) => [e.action, e.reason]), [['negated', '记错了'], ['restored', '']]);
   });
-  await test('你否定过的猜测，她不能原样再猜；你自己说出来的可以记', async () => {
+  await test('他只否定、没说正确的：她可以再猜；学到的做事方法否定过不原样再记；你自己说出来的可以记（12-05 以新的为准）', async () => {
     await call(A, 'pi_apply', [add('op8', 'g1', '用户不爱早起', {source: 'agent_inferred', via: 'auto'}),
       {op_id: 'op9', type: 'memory.negate', key: 'g1', at: 1763340300}]);
     const [again, mine] = (await call(A, 'pi_apply', [add('op10', 'g2', '用户不爱早起。', {source: 'agent_inferred'}),
       add('op11', 'g3', '用户不爱早起', {source: 'user_stated'})])).receipts;
-    assert.equal(again.status, 'rejected'); assert.equal(again.error, 'denied_guess');
-    assert.equal(mine.status, 'applied');
+    assert.equal(again.status, 'applied');               // 只否定过：可以再猜
+    assert.equal(mine.status, 'exists');                 // 和刚猜的那条一字不差
+    await call(A, 'pi_apply', [add('op8b', 'l1', '问天气只说温度', {source: 'agent_inferred', kind: 'lesson'}),
+      {op_id: 'op9b', type: 'memory.negate', key: 'l1', at: 1763340300}]);
+    const [lesson] = (await call(A, 'pi_apply', [add('op10b', 'l2', '问天气只说温度', {source: 'agent_inferred', kind: 'lesson'})])).receipts;
+    assert.equal(lesson.error, 'denied_guess');
+  });
+  await test('他说明了正确的：她猜不回旧的、也不能猜一条去替代他说的；顺着更正链找', async () => {
+    const T = 1763350000;
+    await call(A, 'pi_apply', [add('c1', 'w1', '用户周末爱睡懒觉', {source: 'agent_inferred', said_at: T}),
+      {op_id: 'c2', type: 'memory.negate', key: 'w1', reason: '不对', at: T + 10},
+      add('c3', 'w2', '用户周末六点起来跑步', {replaces: 'w1', said_at: T + 10})]);
+    const [g, over, ok] = (await call(A, 'pi_apply', [add('c4', 'w3', '用户周末爱睡懒觉！', {source: 'agent_inferred', said_at: T + 20}),
+      add('c5', 'w4', '用户周末其实七点起', {source: 'agent_inferred', replaces: 'w2', said_at: T + 30}),
+      add('c6', 'w5', '用户周末爱睡懒觉', {source: 'user_stated', said_at: T + 40})])).receipts;
+    assert.equal(g.error, 'overrides_user'); assert.equal(g.key, 'w2');
+    assert.equal(over.error, 'overrides_user');
+    assert.equal(ok.status, 'applied');                  // 他自己又这么说：可以记
+    // 他再更正一次（w2 → w6）：猜回 w1 照样拦（顺着链找到 w6）
+    await call(A, 'pi_apply', [{op_id: 'c7', type: 'memory.negate', key: 'w5', at: T + 50},
+      {op_id: 'c8', type: 'memory.negate', key: 'w2', at: T + 60}, add('c9', 'w6', '用户周末八点起来跑步', {replaces: 'w2', said_at: T + 60})]);
+    const [g2] = (await call(A, 'pi_apply', [add('c10', 'w7', '用户周末爱睡懒觉', {source: 'agent_inferred', said_at: T + 70})])).receipts;
+    assert.equal(g2.error, 'overrides_user'); assert.equal(g2.key, 'w6');
+  });
+  await test('按发生的时间：没联网时更早的否定后到，不盖住更新的撤回；经过按时间排', async () => {
+    const T = 1763360000;
+    await call(A, 'pi_apply', [add('t1', 'n1', '用户在学日语', {said_at: T})]);
+    // B 设备 11 点否定又撤回（先到）；A 设备 10 点的否定（没联网，后到）
+    await call(A, 'pi_apply', [{op_id: 't2', type: 'memory.negate', key: 'n1', at: T + 3600 * 2},
+      {op_id: 't3', type: 'memory.restore', key: 'n1', at: T + 3600 * 3}]);
+    const [late] = (await call(A, 'pi_apply', [{op_id: 't4', type: 'memory.negate', key: 'n1', reason: '在 A 上点的', at: T + 3600}])).receipts;
+    assert.equal(late.status, 'stale');
+    const m = (await call(A, 'pi_memory_list')).memories.find((x) => x.key === 'n1');
+    assert.equal(m.status, 'active');
+    assert.deepEqual(m.events.map((e) => [e.action, e.at - T]), [['negated', 3600], ['negated', 7200], ['restored', 10800]]);
+    // 同样旧、但那时候已经是这个状态：不重复记
+    const [same] = (await call(A, 'pi_apply', [{op_id: 't5', type: 'memory.negate', key: 'n1', at: T + 3600 * 2.5}])).receipts;
+    assert.equal(same.status, 'unchanged');
+    // 差几分钟（时钟不准）按到达先后
+    const [near] = (await call(A, 'pi_apply', [{op_id: 't6', type: 'memory.negate', key: 'n1', at: T + 3600 * 3 - 60}])).receipts;
+    assert.equal(near.status, 'applied');
+    // 时间比云端快很多的：按云端收到的时间
+    const [future] = (await call(A, 'pi_apply', [{op_id: 't7', type: 'memory.restore', key: 'n1', at: 4102444800}])).receipts;
+    assert.equal(future.status, 'applied');
+    const m2 = (await call(A, 'pi_memory_list')).memories.find((x) => x.key === 'n1');
+    assert.ok(m2.events.at(-1).at < Date.now() / 1000 + 60);
+  });
+  await test('同一条旧记忆改成两个说法：只留最新的（不管谁先到），旧的标出来不删；找回旧说法就让给它', async () => {
+    const T = 1763370000;
+    await call(A, 'pi_apply', [add('v1', 'x1', '用户每周三开会', {said_at: T})]);
+    // B 11 点改成周四（先到），A 10 点改成周五（后到）
+    await call(A, 'pi_apply', [{op_id: 'v2', type: 'memory.negate', key: 'x1', at: T + 7200},
+      add('v3', 'x2', '用户每周四开会', {replaces: 'x1', said_at: T + 7200})]);
+    const r = (await call(A, 'pi_apply', [{op_id: 'v4', type: 'memory.negate', key: 'x1', at: T + 3600},
+      add('v5', 'x3', '用户每周五开会', {replaces: 'x1', said_at: T + 3600})])).receipts;
+    assert.equal(r[1].status, 'applied'); assert.equal(r[1].superseded_by, 'x2');
+    let list = (await call(A, 'pi_memory_list')).memories;
+    const st = (k) => list.find((x) => x.key === k);
+    assert.equal(st('x2').status, 'active'); assert.equal(st('x3').status, 'negated');
+    assert.equal(st('x3').events.at(-1).reason, '被更新的改动替代：x2');
+    // 再来一个 12 点的说法：它最新，x2 让给它
+    await call(A, 'pi_apply', [add('v6', 'x4', '用户每周一开会', {replaces: 'x1', said_at: T + 10800})]);
+    list = (await call(A, 'pi_memory_list')).memories;
+    assert.equal(st('x2').status, 'negated'); assert.equal(st('x2').events.at(-1).reason, '被更新的改动替代：x4');
+    assert.equal(st('x4').status, 'active');
+    // 他把“周五”找回来（13 点）：它最新
+    await call(A, 'pi_apply', [{op_id: 'v7', type: 'memory.restore', key: 'x3', at: T + 14400}]);
+    list = (await call(A, 'pi_memory_list')).memories;
+    assert.deepEqual(['x2', 'x3', 'x4'].map((k) => st(k).status), ['negated', 'active', 'negated']);
+    // 再到一个说得比找回早的说法（另一台没联网时 12:30 改的）：找回那次更新，它让
+    const [late] = (await call(A, 'pi_apply', [add('v8', 'x5', '用户每周日开会', {replaces: 'x1', said_at: T + 12600})])).receipts;
+    assert.equal(late.superseded_by, 'x3');
+    list = (await call(A, 'pi_memory_list')).memories;
+    assert.deepEqual(['x3', 'x5'].map((k) => st(k).status), ['active', 'negated']);
+    assert.equal(list.filter((x) => x.key.startsWith('x')).length, 5);   // 什么都没删
+  });
+  await test('合并进别的记忆的：一样的内容算已经记着；她自己收起来的事可以再记，他否定的她自己的事不行', async () => {
+    const T = 1763380000;
+    await call(A, 'pi_apply', [add('j1', 'y1', '用户养了一只猫', {said_at: T}), add('j2', 'y2', '用户的猫叫橘子', {said_at: T}),
+      add('j3', 'y3', '用户养了一只叫橘子的猫', {said_at: T + 5}),
+      {op_id: 'j4', type: 'memory.negate', key: 'y1', reason: '合并成了 y3', at: T + 5},
+      {op_id: 'j5', type: 'memory.negate', key: 'y2', reason: '合并成了 y3', at: T + 5}]);
+    const [dup] = (await call(A, 'pi_apply', [add('j6', 'y4', '用户养了一只猫', {source: 'agent_inferred', said_at: T + 9})])).receipts;
+    assert.equal(dup.status, 'exists'); assert.equal(dup.key, 'y3');
+    const self = {source: 'agent_inferred', kind: 'event', tags: ['kind:self']};
+    await call(A, 'pi_apply', [add('s1', 'z1', '我答应明天提醒你喝水', {...self, said_at: T}),
+      {op_id: 's2', type: 'memory.negate', key: 'z1', reason: '做到了或不用了：提醒过了', at: T + 9},
+      add('s3', 'z2', '我喜欢下雨天', {...self, said_at: T}),
+      {op_id: 's4', type: 'memory.negate', key: 'z2', reason: '她没说过', at: T + 9}]);
+    const [again, denied, tagged] = (await call(A, 'pi_apply', [add('s5', 'z3', '我答应明天提醒你喝水', {...self, said_at: T + 20}),
+      add('s6', 'z4', '我喜欢下雨天', {...self, said_at: T + 20}),
+      add('s7', 'z5', '我喜欢下雨天', {source: 'agent_inferred', tags: ['kind:随便写的'], said_at: T + 20})])).receipts;
+    assert.equal(again.status, 'applied');
+    assert.equal(denied.error, 'denied_guess');
+    assert.equal(tagged.status, 'applied');             // 不是那几类的标签不算：关于他的猜测，他只否定过，可以再猜
   });
   await test('格式不对的操作单独被拒，不影响同一批的其他操作', async () => {
     const r = (await call(A, 'pi_apply', [{op_id: 'op12', type: 'memory.add', key: 'm9'}, {op_id: 'bad id!', type: 'memory.add'},
@@ -143,7 +236,10 @@ try {
     await assert.rejects(db.query(`DELETE FROM pi.tasks`), /pi_keep/);
   });
   await test('数量统计', async () => {
-    assert.deepEqual(await call(A, 'pi_stats'), {memories: 4, active: 3, tasks: 2, events: 4});
+    // 上面几项留下的：在用的是 m1、m11、g2（只否定过、又猜的）、w6（他最新的说法）、n1（撤回最新）、x3（找回的说法）
+    const active = (await call(A, 'pi_memory_list')).memories.filter((m) => m.status === 'active').map((m) => m.key).sort();
+    assert.deepEqual(active, ['g2', 'm1', 'm11', 'n1', 'w6', 'x3', 'y3', 'z3', 'z5']);
+    assert.deepEqual(await call(A, 'pi_stats'), {memories: 22, active: 9, tasks: 2, events: 4});
   });
   await test('账号密码本：存、改密码（最新的为准）、不用了；重发不重复；别人读不了；不能删改', async () => {
     const save = (op, site, user, secret, removed = false) => call(A, 'pi_login_save', op, site, user, secret, '', removed);

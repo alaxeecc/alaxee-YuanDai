@@ -35,7 +35,7 @@ from typing import Callable
 import httpx
 
 from .net import NET
-from .memory import ACTIVE, KINDS, NEGATED, FileMemoryService, Memory, normalize
+from .memory import ACTIVE, KINDS, NEGATED, NEWER_MARK, FileMemoryService, Memory, normalize, settle_versions
 from .tasks import redact
 
 DEFAULT_URL = "https://tctpvythljtfetyeyelc.supabase.co"
@@ -61,7 +61,8 @@ ERRORS = {
     "no_key": "还没有填 Publishable key",
 }
 REJECT_TEXT = {
-    "denied_guess": "你否定过这条，她不会再这样猜",
+    "denied_guess": "你否定过这条，她不会再这样记",
+    "overrides_user": "你说过正确的是什么，她不能猜着推翻",
     "key_conflict": "编号和云端已有的另一条记忆重复",
     "unknown_memory": "云端没有这条记忆",
     "bad_content": "内容是空的或太长",
@@ -461,8 +462,16 @@ def memory_from_op(op: dict) -> Memory:
                   evidence=op.get("evidence", ""), via=op.get("via", "manual"), replaces=op.get("replaces", ""))
 
 
+def _last_change(m: Memory) -> float:
+    return max([float(m.created_at or 0)] + [float(e.get("at") or 0) for e in m.events])
+
+
+STALE_SLACK = 300           # 差不到 5 分钟的按先后（几台电脑的时钟差几分钟很常见），和云端一致
+
+
 def overlay(memories: list[Memory], ops: list[dict]) -> list[Memory]:
-    """云端的记忆 + 还没发出去的改动 = 现在应该看到的样子。"""
+    """云端的记忆 + 还没发出去的改动 = 现在应该看到的样子。以新的为准（12-05 他定）：还没发出去的否定 / 撤回
+    比云端那条后来的改动旧，就不盖住它（发上去云端也只记进经过）；同一条旧记忆的几个说法只留最新的。"""
     out = list(memories)
     by_key = {m.id: m for m in out}
     for op in ops:
@@ -476,15 +485,23 @@ def overlay(memories: list[Memory], ops: list[dict]) -> list[Memory]:
             m = memory_from_op(op)
             out.append(m)
             by_key[key] = m
+            settle_versions(out, m)
         elif t in ("memory.negate", "memory.restore") and key in by_key:
             m = by_key[key]
             status = NEGATED if t == "memory.negate" else ACTIVE
+            if float(op.get("at") or 0) < _last_change(m) - STALE_SLACK:
+                continue
             if m.status != status:
                 m.status = status
                 ev = {"at": op.get("at"), "action": "negated" if status == NEGATED else "restored"}
                 if op.get("reason"):
                     ev["reason"] = op["reason"]
                 m.events.append(ev)
+                if status == ACTIVE and m.replaces:       # 找回了旧的一个说法：它最新，别的说法让给它
+                    for x in out:
+                        if x is not m and x.status == ACTIVE and x.replaces == m.replaces:
+                            x.status = NEGATED
+                            x.events.append({"at": op.get("at"), "action": "negated", "reason": NEWER_MARK + m.id})
     return out
 
 

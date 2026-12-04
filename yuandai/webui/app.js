@@ -1890,7 +1890,7 @@ async function loadMemories() {
   } catch (e) { toast(e.message, true); }
 }
 
-// 一条记忆现在是什么情况：active 在用 / merged 被合并 / corrected 被更正 / denied 你否定的
+// 一条记忆现在是什么情况：active 在用 / merged 被合并 / corrected 被更正（newer：有更新的说法）/ denied 你否定的
 function memState_(m) { return (m.info && m.info.state) || (m.status === "active" ? "active" : "denied"); }
 const KIND_ORDER = ["fact", "preference", "plan", "event", "episode", "self", "lesson", "knowledge", "other"];
 // 一次只看一类（12-06：八类摞在一页、每类五条、每条一个“否定”，他说乱）。
@@ -2197,7 +2197,7 @@ function renderMemory(m, byId = {}, showKind = false) {
   if (m.core && state === "active") meta.append(el("span", "tag", "常记着"));   // 不管聊什么她都记着（memory_core）
   (m.tags || []).filter((t) => t.startsWith("tool:")).forEach((t) => meta.append(el("span", "tag", `用 ${t.slice(5)} 的经验`)));
   if (state === "merged") meta.append(el("span", "badge", "已合并进新的一条"));
-  else if (state === "corrected") meta.append(el("span", "badge warn", "已更正"));
+  else if (state === "corrected") meta.append(el("span", "badge warn", info.newer ? "有更新的说法" : "已更正"));
   else if (state === "denied") {
     const last = (m.events || []).filter((e) => e.action === "negated").pop();
     const why = (last && last.reason) || "";
@@ -2246,6 +2246,8 @@ function renderMemory(m, byId = {}, showKind = false) {
       const r = await api(`/api/memories/${encodeURIComponent(m.id)}/split`, {});
       toast(`已拆开，恢复了 ${r.restored.length} 条`);
     });
+  } else if (state === "corrected" && info.newer) {   // 12-05 以新的为准：同一条只留最新的说法，用回这条它就是最新的
+    act("用回这个说法", "以这条为准，现在的说法留着、标成被替代", () => api(`/api/memories/${encodeURIComponent(m.id)}/restore`, {}));
   } else if (state === "denied" || state === "corrected") {
     act("撤回否定", "让这条记忆重新生效", () => api(`/api/memories/${encodeURIComponent(m.id)}/restore`, {}));
   }
