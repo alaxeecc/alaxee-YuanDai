@@ -1377,11 +1377,42 @@ function pinPlan(turn, box) {
   head.addEventListener("click", flip);
   head.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
   if (turn.planFolded) box.classList.add("folded");
-  // 步骤多的时候计划卡自己能滚：正在做的那步滚到看得见的地方
+  // 标题和进度条不动，中间的要求、步骤、验收条件放进一个自己能滚的区域（12-04 第一版整张卡一起滚，标题滚没了）
+  const body = el("div", "p-body");
+  [...box.children].forEach((c) => { if (c !== head && !c.classList.contains("x-bar")) body.append(c); });
+  head.after(body);
+  // 步骤多的时候：正在做的那步滚到看得见的地方
   requestAnimationFrame(() => {
-    const cur = box.querySelector(".p-step.in_progress");
-    if (cur && box.scrollHeight > box.clientHeight) box.scrollTop = Math.max(0, cur.offsetTop - box.clientHeight / 3);
+    const cur = body.querySelector(".p-step.in_progress");
+    if (cur && body.scrollHeight > body.clientHeight) body.scrollTop = Math.max(0, cur.offsetTop - body.offsetTop - body.clientHeight / 3);
   });
+}
+// 计划放在对话上面单独的一格（不在滚动区里）：后面的思考、工具在它下面滚，不会从它上边漏出来。
+// 12-04 第一版用 sticky 贴在滚动区里，卡片上边总露出一截后面滚过的字（滚动区顶上那段渐隐盖不住）
+let dockedTurn = null;
+function dockPlan(turn, ev) {
+  if (dockedTurn && dockedTurn !== turn) unpinPlan(dockedTurn);
+  const box = planBox(ev, true);
+  pinPlan(turn, box);
+  const dock = $("#plan-dock");
+  dock.replaceChildren(box);
+  dock.hidden = false;
+  turn.plan = box; turn.planData = ev; turn.planDocked = true;
+  dockedTurn = turn;
+}
+// 做完 / 停下：计划回到这一轮的开头（静下来的那种），上面那一格收起
+function unpinPlan(turn) {
+  if (!turn || !turn.planDocked) return;
+  turn.planDocked = false;
+  if (dockedTurn === turn) { dockedTurn = null; clearDock(); }
+  const box = planBox(turn.planData, false);
+  turn.steps.prepend(box);
+  turn.plan = box;
+}
+function clearDock() {
+  const dock = $("#plan-dock");
+  dock.replaceChildren();
+  dock.hidden = true;
 }
 
 function handleEvent(turn, ev) {
@@ -1399,12 +1430,9 @@ function handleEvent(turn, ev) {
   if ((ev.type === "tool_call" || ev.type === "tool_result") && ev.name === "update_plan") {
     // 计划工具不单独显示一行，计划本身见下面的 plan
   } else if (ev.type === "plan") {
-    // 12-04 他要计划一直看得到：放在这一轮步骤的最前面、贴着顶（CSS sticky），后面的思考、工具一条条在它下面滚。
-    // 每次更新原地换掉；收起 / 展开跟着这一轮记着
-    const box = planBox(ev, true);
-    pinPlan(turn, box);
-    if (turn.plan) turn.plan.replaceWith(box); else turn.steps.prepend(box);
-    turn.plan = box;
+    // 12-04 他要计划一直看得到：她做着的时候放在对话上面那一格（dockPlan），每次更新原地换掉；
+    // 收起 / 展开跟着这一轮记着；做完回到这一轮的开头
+    dockPlan(turn, ev);
   } else if (ev.type === "thought" && ev.content) {
     turn.steps.append(el("div", "thought", ev.content));
   } else if (ev.type === "tool_call") {
@@ -1484,7 +1512,7 @@ function handleEvent(turn, ev) {
     // 修正过还没过的：不挂在回答下面（12-03 他问“这是要干嘛”）。没核实的她自己在回答里说；检查结论在任务记录里
   } else if (ev.type === "done") {
     Object.values(turn.tools).forEach(endTool);
-    if (turn.plan) turn.plan.classList.remove("pinned", "folded");
+    unpinPlan(turn);
     setThinking(turn, false);
     setAnswer(turn, ev.answer || ev.error, !ev.ok, ev.media);
     if (ev.ok && ev.media && ev.media.voice && ev.media.voice.autoplay) {     // 刚发来的语音条：自动放（以前的不放）
@@ -1596,7 +1624,8 @@ async function streamTurn(url, body, turn) {
     setAnswer(turn, e.message, true);
   } finally {
     setRunning(false);
-    if (turn.plan) turn.plan.classList.remove("live", "pinned", "folded");
+    unpinPlan(turn);
+    if (turn.plan) turn.plan.classList.remove("live");
     Object.values(turn.tools).forEach(endTool);
     turn.row.querySelectorAll(".x-bar.live").forEach((b) => b.classList.remove("live"));
     $("#input").focus();
@@ -1794,6 +1823,7 @@ $("#new-chat").addEventListener("click", async () => {
 function clearMessages() {
   document.querySelectorAll("#messages .msg").forEach((m) => m.remove());
   followLatest = true;
+  dockedTurn = null; clearDock();
   $("#empty").hidden = false;
   setSubtitle("");
 }
@@ -3783,6 +3813,7 @@ function onVoiceEvent(ev) {
     if (voice.more && voice.turn) return;       // 你接着说：还是这一轮，她接着听
     if (voice.turn) {
       setThinking(voice.turn, false);
+      unpinPlan(voice.turn);
       voice.turn.steps.append(el("div", "thought model-note", "↳ 你插话了，她先停下来听你说"));
     }
     voice.turn = null;

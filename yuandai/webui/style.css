@@ -2346,15 +2346,25 @@ body dialog.pal .pal-it.on .xstar { background: var(--x-accent); opacity: 1; }
   -webkit-mask-image: linear-gradient(#000 calc(100% - 14px), transparent); mask-image: linear-gradient(#000 calc(100% - 14px), transparent); }
 .set-sticky > .set-groups, body[data-view=settings] .set-sticky > .set-groups { position: static; margin-bottom: 0; }
 
-/* 12-04 计划一直看得到：她做着的时候计划卡贴在对话顶上，思考、工具一条条在它下面滚；点标题收成一行 */
-.plan.x-plan.pinned { position: sticky; top: 14px; z-index: 4; overflow-y: auto; max-height: min(46vh, 380px); scrollbar-width: thin;
-  background: linear-gradient(var(--chip, rgba(255, 255, 255, .04)), var(--chip, rgba(255, 255, 255, .04))), var(--x-solid, var(--panel-2));
-  box-shadow: 0 14px 26px -18px rgba(0, 0, 0, .45); }
-.x-plan.pinned .p-title { cursor: pointer; user-select: none; }
+/* 12-04 计划一直看得到：她做着的时候计划放在对话上面单独一格，不在滚动区里，思考、工具在它下面滚；
+   标题和进度条不动，中间自己滚；点标题收成一行 */
+.plan-dock { flex: none; padding: 2px 6px 8px; position: relative; z-index: 2; }
+.plan-dock[hidden] { display: none; }
+body.mode-her .plan-dock { display: none; }
+.plan-dock > .plan { max-width: 760px; margin: 0 auto; }
+@media (min-width: 761px) { body:not(.mode-her)[data-view=chat] .plan-dock { padding: 0 22px 8px; } body:not(.mode-her)[data-view=chat] .plan-dock > .plan { max-width: none; } }
+.plan.x-plan.pinned { display: flex; flex-direction: column; max-height: min(42vh, 360px); box-shadow: 0 16px 28px -22px rgba(0, 0, 0, .5); }
+.x-plan.pinned .p-title { flex: none; cursor: pointer; user-select: none; }
+.x-plan.pinned .p-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; margin-right: -6px; padding-right: 6px; }
+/* 中间那段滚着的时候，上下边缘淡出，不是一刀切开半行字 */
+.x-plan.pinned .p-body { padding-top: 4px; padding-bottom: 4px;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent);
+  mask-image: linear-gradient(180deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent); }
+.x-plan.pinned .x-bar { flex: none; margin-top: 8px; }
 .x-plan .p-now { display: none; }
-.x-plan.pinned.folded { padding-bottom: 12px; }
-.x-plan.pinned.folded > :not(.p-title):not(.x-bar) { display: none; }
+.x-plan.pinned.folded .p-body { display: none; }
 .x-plan.pinned.folded .p-title { margin-bottom: 8px; }
+.x-plan.pinned.folded .x-bar { margin-top: 0; }
 .x-plan.pinned.folded .p-now { display: block; flex: 1; min-width: 0; order: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: var(--font); font-weight: 400; font-size: 12.5px; letter-spacing: 0; color: var(--muted); }
 .x-plan.pinned.folded .p-count { order: 3; }
