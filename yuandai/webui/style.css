@@ -1977,35 +1977,35 @@ body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash) :is(.t
 .x-plan li.check.pass { color: var(--ink); }
 
 @media (min-width: 761px) {
-  body[data-view=tasks] .views {
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views {
     --ink: var(--x-ink); --muted: var(--x-muted); --faint: var(--x-faint); --line: var(--x-line); --line-strong: var(--x-line-strong);
     --accent: var(--x-accent); --chip: rgba(255, 255, 255, .06); --panel: rgba(255, 255, 255, .05);
     top: 74px; bottom: 22px; left: auto; right: 22px; width: clamp(380px, 38vw, 540px); padding: 0;
     background: var(--x-glass); border: 1px solid var(--x-line); border-radius: 26px; color: var(--ink);
     backdrop-filter: blur(26px) saturate(1.25); -webkit-backdrop-filter: blur(26px) saturate(1.25);
     box-shadow: 0 30px 70px -30px rgba(0, 0, 0, .45); animation: letter-in 320ms var(--ease-ui); }
-  :root[data-p=morning] body[data-view=tasks] .views, :root[data-p=noon] body[data-view=tasks] .views {
+  :root[data-p=morning] body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views, :root[data-p=noon] body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views {
     --chip: rgba(84, 44, 64, .05); --panel: rgba(255, 255, 255, .45); box-shadow: 0 30px 70px -34px rgba(84, 44, 64, .4); }
-  body.letter-left[data-view=tasks] .views { right: auto; left: 22px; animation-name: letter-in-l; }
-  body.panel-closing[data-view=tasks] .views { animation: letter-out 170ms cubic-bezier(.4, 0, 1, 1) forwards; }
-  body.panel-closing.letter-left[data-view=tasks] .views { animation-name: letter-out-l; }
-  body[data-view=tasks] .views::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--x-horizon); opacity: .7; z-index: 9; pointer-events: none; }
+  body.letter-left:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views { right: auto; left: 22px; animation-name: letter-in-l; }
+  body.panel-closing:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views { animation: letter-out 170ms cubic-bezier(.4, 0, 1, 1) forwards; }
+  body.panel-closing.letter-left:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views { animation-name: letter-out-l; }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--x-horizon); opacity: .7; z-index: 9; pointer-events: none; }
   /* 房间照旧看得见 */
-  body[data-view=tasks] .stage-img { filter: var(--x-scene); animation-play-state: running; }
-  body[data-view=tasks] .stage-sky { opacity: .32; }
-  :root[data-p=night] body[data-view=tasks] .stage[data-room=living] .stage-stars,
-  :root[data-p=night] body[data-view=tasks] .stage[data-room=bedroom] .stage-stars { opacity: 1; }
-  body[data-view=tasks] .presence { color: var(--x-ink); text-shadow: var(--x-tshadow); }
-  body[data-view=tasks] .presence-text b small { color: var(--x-faint); }
-  body[data-view=tasks] .presence-text em { color: var(--x-muted); }
-  body[data-view=tasks] .xstar { background: var(--x-accent); }
-  body[data-view=tasks] .nav .ico { background: var(--x-glass); border-color: var(--x-line); color: var(--x-ink); box-shadow: none; }
-  body[data-view=tasks] .nav.active .ico { background: var(--x-glass); border-color: var(--x-line-strong); color: var(--x-ink); box-shadow: 0 0 0 3px var(--x-ring); }
-  body[data-view=tasks] .switch-btn { background: var(--x-glass); border-color: var(--x-line); color: var(--x-ink); }
-  body[data-view=tasks] .winctl button { color: var(--x-muted); filter: drop-shadow(var(--x-tshadow)); }
-  body[data-view=tasks] .winctl button:hover { color: var(--x-ink); background: var(--x-glass); filter: none; }
-  body[data-view=tasks] .panel-close { top: 16px; right: 16px; width: 30px; height: 30px; border-color: var(--line); background: none; color: var(--muted); }
-  body[data-view=tasks] .panel-close .ico { width: 13px; height: 13px; }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .stage-img { filter: var(--x-scene); animation-play-state: running; }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .stage-sky { opacity: .32; }
+  :root[data-p=night] body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .stage[data-room=living] .stage-stars,
+  :root[data-p=night] body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .stage[data-room=bedroom] .stage-stars { opacity: 1; }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .presence { color: var(--x-ink); text-shadow: var(--x-tshadow); }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .presence-text b small { color: var(--x-faint); }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .presence-text em { color: var(--x-muted); }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .xstar { background: var(--x-accent); }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .nav .ico { background: var(--x-glass); border-color: var(--x-line); color: var(--x-ink); box-shadow: none; }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .nav.active .ico { background: var(--x-glass); border-color: var(--x-line-strong); color: var(--x-ink); box-shadow: 0 0 0 3px var(--x-ring); }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .switch-btn { background: var(--x-glass); border-color: var(--x-line); color: var(--x-ink); }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .winctl button { color: var(--x-muted); filter: drop-shadow(var(--x-tshadow)); }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .winctl button:hover { color: var(--x-ink); background: var(--x-glass); filter: none; }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .panel-close { top: 16px; right: 16px; width: 30px; height: 30px; border-color: var(--line); background: none; color: var(--muted); }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .panel-close .ico { width: 13px; height: 13px; }
 
   /* 里面 */
   #view-tasks.active { scrollbar-width: thin; }
@@ -2064,6 +2064,114 @@ body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash) :is(.t
   #view-tasks .task-day { padding: 8px 2px 0; font-size: 11.5px; color: var(--faint); font-weight: 500; letter-spacing: 1px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  body[data-view=tasks] .views { animation: none; }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views { animation: none; }
   .x-bar.live b, .x-bar.live b::after, .x-plan.live li.p-step.in_progress .p-mark { animation: none; }
 }
+
+/* =====================================================================
+   曦光 G：她记得的、设置（同一套玻璃，白天浅色）
+   - 和信笺、她在做的事一样是房间一边的一张（设置内容多，宽一些）；房间不变暗、不模糊，点房间空白处收回；
+   - 守夜 / 破晓是深色梅子玻璃、晨曦 / 白昼是浅色玻璃、梅子棕的字——输入框、下拉、开关、分段按钮、主按钮都跟着换，
+     不再有“白天房间 + 一块黑面板”；
+   - 主按钮是字色实心（夜里象牙白、白天梅子棕），次按钮细线；粉色只给选中、聚焦、她的光点和提醒。
+   ===================================================================== */
+@media (min-width: 761px) {
+  body[data-view=settings] .views { width: clamp(560px, 56vw, 860px); }
+  /* 面板里所有零件用的颜色：跟着时段 */
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views {
+    --panel-2: var(--x-solid); --field: rgba(255, 255, 255, .06); --sunken: rgba(255, 255, 255, .045);
+    --ivory: var(--x-ink); --on-ivory: var(--x-solid); --accent-soft: color-mix(in srgb, var(--x-accent) 16%, transparent);
+    --user: rgba(255, 255, 255, .1); --user-ink: var(--x-ink); }
+  :root[data-p=morning] body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views,
+  :root[data-p=noon] body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views {
+    --field: rgba(255, 255, 255, .62); --sunken: rgba(84, 44, 64, .045); --code: rgba(84, 44, 64, .07);
+    --danger: #C2456B; --neg: #C2456B; --ok: #2E8B6E; --warn: #A86A14; --user: rgba(217, 101, 156, .12); color-scheme: light; }
+  /* 共用零件 */
+  body:is([data-view=memory], [data-view=settings]) .page { max-width: none; padding: 18px 22px 28px; }
+  body:is([data-view=memory], [data-view=settings]) .page-head { margin: 0 0 12px; padding-right: 44px; }
+  body:is([data-view=memory], [data-view=settings]) .page-head h2 { font-family: var(--serif); font-weight: 600; font-size: 20px; letter-spacing: 3px; margin: 0; color: var(--ink); }
+  body:is([data-view=memory], [data-view=settings]) .card { background: var(--chip); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; margin: 0 0 12px; box-shadow: none; backdrop-filter: none; }
+  body:is([data-view=memory], [data-view=settings]) .card h3 { font-size: 14px; letter-spacing: .04em; margin-bottom: 12px; color: var(--ink); }
+  body:is([data-view=memory], [data-view=settings]) .card details.card, body:is([data-view=memory], [data-view=settings]) .card .card { background: var(--sunken); }
+  body:is([data-view=memory], [data-view=settings]) .hint, body:is([data-view=memory], [data-view=settings]) small { color: var(--muted); }
+  body:is([data-view=memory], [data-view=settings]) details.card > summary b { font-size: 14px; }
+  body:is([data-view=memory], [data-view=settings]) input:not([type=checkbox]):not([type=range]):not([type=radio]),
+  body:is([data-view=memory], [data-view=settings]) textarea, body:is([data-view=memory], [data-view=settings]) select {
+    background: var(--field); border: 1px solid var(--line-strong); border-radius: 10px; color: var(--ink); box-shadow: none; }
+  body:is([data-view=memory], [data-view=settings]) input::placeholder, body:is([data-view=memory], [data-view=settings]) textarea::placeholder { color: var(--faint); }
+  body:is([data-view=memory], [data-view=settings]) input:not([type=checkbox]):not([type=range]):not([type=radio]):focus,
+  body:is([data-view=memory], [data-view=settings]) textarea:focus, body:is([data-view=memory], [data-view=settings]) select:focus {
+    border-color: color-mix(in srgb, var(--x-accent) 70%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--x-accent) 16%, transparent); outline: none; }
+  body:is([data-view=memory], [data-view=settings]) select option { background: var(--x-solid); color: var(--x-ink); }
+  body:is([data-view=memory], [data-view=settings]) :is(.primary, .primary.small, .primary.big, #update-now) {
+    background: var(--x-ink); color: var(--x-solid); border: 0; border-radius: 999px; box-shadow: none; }
+  body:is([data-view=memory], [data-view=settings]) :is(.primary, #update-now):hover:not(:disabled) { background: var(--x-ink); filter: brightness(1.08); box-shadow: 0 0 0 3px var(--x-ring); }
+  /* 只写了 class="small" 的按钮（准备本机朗读、准备本机识别、改名…）以前是光秃秃的字：和次按钮一样细线圆角 */
+  body:is([data-view=memory], [data-view=settings]) button.small:not(.primary):not(.ghost):not(.link):not(.lh-btn):not(#update-now) {
+    height: 30px; padding: 0 13px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--ink); font-size: 12.5px; }
+  body:is([data-view=memory], [data-view=settings]) button.small:not(.primary):not(.ghost):not(.link):not(.lh-btn):not(#update-now):hover:not(:disabled) {
+    border-color: var(--x-accent); color: var(--x-accent); }
+  body:is([data-view=memory], [data-view=settings]) .ghost { background: transparent; border: 1px solid var(--line-strong); color: var(--ink); border-radius: 999px; box-shadow: none; }
+  body:is([data-view=memory], [data-view=settings]) .ghost:hover:not(:disabled) { background: var(--chip); border-color: var(--x-accent); color: var(--x-accent); }
+  body:is([data-view=memory], [data-view=settings]) .ghost.go, body:is([data-view=memory], [data-view=settings]) .ghost.go:hover:not(:disabled) {
+    background: var(--x-ink); color: var(--x-solid); border-color: transparent; }
+  body:is([data-view=memory], [data-view=settings]) .switch-line input[type=checkbox]:checked,
+  body:is([data-view=memory], [data-view=settings]) .toggle:checked { background: var(--x-accent); }
+  body:is([data-view=memory], [data-view=settings]) .badge { border-color: var(--line-strong); }
+  body:is([data-view=memory], [data-view=settings]) a, body:is([data-view=memory], [data-view=settings]) .link { color: var(--x-accent); }
+
+  /* 她记得的 */
+  body[data-view=memory] .mem-overview { background: none; border: 0; padding: 0; margin: 0 0 12px; grid-template-columns: 1fr; gap: 10px; }
+  body[data-view=memory] .mem-overview .mem-kinds { grid-column: 1; grid-row: 1; }
+  body[data-view=memory] .mem-overview .mem-search { grid-column: 1; grid-row: 2; }
+  body[data-view=memory] .mem-overview .mem-note { grid-row: 3; font-size: 12px; color: var(--muted); }
+  body[data-view=memory] .mem-kind { height: 30px; padding: 0 12px; border: 1px solid var(--line-strong); background: none; color: var(--muted); font-size: 12.5px; }
+  body[data-view=memory] .mem-kind b { color: var(--faint); font-weight: 500; font-size: 12px; }
+  body[data-view=memory] .mem-kind:hover { border-color: var(--x-accent); color: var(--x-accent); }
+  body[data-view=memory] .mem-kind.active { background: var(--chip); border-color: var(--x-accent); color: var(--x-accent); }
+  body[data-view=memory] .mem-kind.active b { color: var(--x-accent); }
+  body[data-view=memory] .mem-search input:not([type=checkbox]):not([type=range]):not([type=radio]) { height: 38px; background: var(--sunken); border-color: transparent; }
+  body[data-view=memory] .mem-group { padding: 4px; }
+  body[data-view=memory] .mem-rows > .memory { padding: 10px 12px; }
+  body[data-view=memory] .mem-rows > .memory .m-content { font-size: 13.5px; line-height: 1.7; color: var(--ink); }
+  body[data-view=memory] .mem-rows > .memory + .memory::before { left: 12px; right: 12px; border-color: var(--line); }
+  body[data-view=memory] .mem-rows > .memory:hover { background: var(--sunken); }
+  body[data-view=memory] .memory .m-meta { color: var(--faint); }
+  body[data-view=memory] .mem-more { color: var(--muted); font-size: 12px; background: none; border: 0; padding: 8px 12px 4px; }
+  body[data-view=memory] .mem-empty { text-align: center; padding: 26px 18px; }
+  body[data-view=memory] .mem-empty b { font-size: 16px; }
+  body[data-view=memory] .mem-empty span { font-size: 12.5px; color: var(--muted); }
+  body[data-view=memory] .mem-add { padding: 10px; gap: 6px; }
+  body[data-view=memory] .mem-add input { height: 36px; }
+  body[data-view=memory] .mem-add select { height: 36px; }
+
+  /* 设置 */
+  body[data-view=settings] .update-line { font-size: 12px; color: var(--muted); gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+  body[data-view=settings] .update-label { color: var(--faint); font-weight: 500; }
+  /* 滚动时贴在顶上：用时段的实色（不透明，下面的字不透出来），不要原来那块黑影子 */
+  body[data-view=settings] .set-groups { background: color-mix(in srgb, var(--x-solid) 94%, transparent); border: 1px solid var(--line); border-radius: 999px; padding: 3px; gap: 2px;
+    flex-wrap: wrap; margin-bottom: 10px; box-shadow: 0 6px 16px -10px rgba(0, 0, 0, .25); }
+  body[data-view=settings] .set-group { height: 30px; padding: 0 13px; border-radius: 999px; color: var(--muted); font-size: 13px; background: none; }
+  body[data-view=settings] .set-group:hover { color: var(--ink); }
+  body[data-view=settings] .set-group.active { background: var(--x-glass); color: var(--ink); box-shadow: 0 0 0 1px var(--line-strong); }
+  body[data-view=settings] .set-tabs { border-bottom: 1px solid var(--line); margin-bottom: 12px; gap: 4px; }
+  body[data-view=settings] .set-tab { color: var(--muted); font-size: 13px; border-bottom: 2px solid transparent; }
+  body[data-view=settings] .set-tab:hover { color: var(--ink); }
+  body[data-view=settings] .set-tab.active { color: var(--ink); border-bottom-color: var(--x-accent); }
+  body[data-view=settings] .welcome { background: var(--chip); border: 1px solid var(--line); border-left: 2px solid var(--x-accent); }
+  /* 三选一的方块（她的房间 / 打开时先看哪个 / 沉浸…） */
+  body[data-view=settings] .theme-opt { background: var(--sunken); border: 1px solid var(--line); border-radius: 14px; box-shadow: none; }
+  body[data-view=settings] .theme-opt:hover { border-color: var(--line-strong); }
+  body[data-view=settings] .theme-opt:has(input:checked) { background: var(--chip); border-color: var(--x-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--x-accent) 12%, transparent); }
+  body[data-view=settings] .theme-opt small { color: var(--muted); }
+  body[data-view=settings] input[type=radio] { accent-color: var(--x-accent); }
+  /* 选模型那一排服务 */
+  body[data-view=settings] :is(.provider, .chip) { background: var(--sunken); border: 1px solid var(--line); color: var(--ink); box-shadow: none; }
+  body[data-view=settings] :is(.provider, .chip):hover { border-color: var(--line-strong); }
+  body[data-view=settings] .provider.active { border-color: var(--x-accent); background: var(--accent-soft); box-shadow: none; }
+  body[data-view=settings] .provider.active b { color: var(--x-accent); }
+  body[data-view=settings] .provider-group-title { font-size: 12px; color: var(--faint); letter-spacing: .06em; }
+  body[data-view=settings] .step { background: var(--accent-soft); color: var(--x-accent); }
+}
+/* 键盘走到的那一个：一圈时段主色（原来是写死的象牙白，白天浅色玻璃上看不见） */
+body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views :where(button, a, summary, [role=tab], select, .provider, .history-item):focus-visible { outline-color: var(--x-accent); }

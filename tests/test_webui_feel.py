@@ -102,8 +102,23 @@ def test_tasks_sheet_and_plan_card_follow_v5():
     plan = JS[i:JS.index("\n}\n", i)]
     assert '"plan x-plan" + (live ? " live" : "")' in plan and '"步骤："' not in plan
     assert "planBox(ev, true)" in JS and 'turn.plan.classList.remove("live")' in JS
-    assert 'const sheet = document.body.dataset.view === "tasks";' in JS            # 点房间空白处收回
-    assert "body[data-view=tasks] .views {" in CSS and "body.letter-left[data-view=tasks] .views" in CSS
-    assert "body[data-view=tasks] .stage-img { filter: var(--x-scene);" in CSS      # 房间不变暗、不模糊
+    assert "const sheet = SHEETS.includes(document.body.dataset.view);" in JS       # 点房间空白处收回
+    sheet = "body:is([data-view=tasks], [data-view=memory], [data-view=settings])"
+    assert sheet + " .views {" in CSS and "body.letter-left:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views" in CSS
+    assert sheet + " .stage-img { filter: var(--x-scene);" in CSS                  # 房间不变暗、不模糊
     assert ".x-bar.live b { opacity: 1; animation: x-sheen" in CSS
     assert "x-spin" not in CSS                                                     # 转到一半像 ×，不转
+
+
+def test_memory_and_settings_are_the_same_glass_light_by_day():
+    """界面 G：她记得的、设置也是房间一边的一张（设置宽一些），点房间收回；晨曦 / 白昼浅色玻璃，输入框、下拉、
+    主按钮跟着换（主按钮是字色实心：夜里象牙白、白天梅子棕），键盘焦点一圈时段主色。"""
+    assert 'const SHEETS = ["tasks", "memory", "settings"];' in JS
+    assert "body[data-view=settings] .views { width: clamp(" in CSS
+    light = CSS.rsplit(":root[data-p=noon] body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views {", 1)[1].split("}", 1)[0]
+    assert "--field: rgba(255, 255, 255, .62)" in light and "color-scheme: light" in light
+    assert "--ivory: var(--x-ink); --on-ivory: var(--x-solid);" in CSS
+    assert ":is(.primary, .primary.small, .primary.big, #update-now) {\n    background: var(--x-ink); color: var(--x-solid);" in CSS
+    assert "select option { background: var(--x-solid); color: var(--x-ink); }" in CSS
+    assert ":focus-visible { outline-color: var(--x-accent); }" in CSS
+    assert "面板一直是深色磨砂玻璃" not in HTML                                         # 说明跟着改
