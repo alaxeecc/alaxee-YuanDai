@@ -276,3 +276,35 @@ select to_char(ts, 'MM-DD') d, data->>'into' into_, count(*) n, max(left(data->>
 from pi.task_events
 where type = 'workbench.pip' and ts > now() - interval '7 days'
 group by 1, 2 order by 1, 2;
+
+-- 18. 原文不丢、检查员不冤枉人（recall.py / context.py / verify.py，12-04 他说“原文明明存着她却读不到，千万要杜绝”）。
+--     基线：12-04 t20261204-201226-4df4ad，读 5 个 README，压缩发生在最终回答之前；检查员两次 fail，第二次 6 处里 5 处原文其实有。
+--     怎么算成：
+--       ① 读资料的任务里，最后一轮工具结果在回答前被收掉的 = 0（程序保证；看 context.compacted 之后有没有她又去重新上网读同一个地址）；
+--       ② 检查员 fail 的问题里“看不到依据”而原文其实有的 = 0：rechecked 出现时看重判结果，抽查 rechecked.first = fail 且最后 pass 的是不是真有原文；
+--       ③ 修正后的回答提“上一版”的 = 0（answer.meta_check 之后的最终回答）；
+--       ④ model.responded 都带 model。
+--     a) 每天：压缩次数、她翻原文（task_recall）次数、检查员重判次数（重判后通过 / 仍不过）、提“上一版”被拦次数。
+select to_char(ts, 'MM-DD') d,
+       count(*) filter (where type = 'context.compacted') compacted,
+       count(*) filter (where type = 'tool.called' and data->>'name' = 'task_recall') recalled,
+       count(*) filter (where type = 'verification.finished' and data ? 'rechecked') rechecked,
+       count(*) filter (where type = 'verification.finished' and data ? 'rechecked' and data->>'verdict' = 'pass') rechecked_pass,
+       count(*) filter (where type = 'answer.meta_check') meta_check,
+       count(*) filter (where type = 'model.responded' and coalesce(data->>'model', '') = '') no_model
+from pi.task_events
+where ts > now() - interval '7 days'
+group by 1 order by 1;
+--     b) 检查员还在说“看不到依据”的（重判之后仍然 fail 的）：人工看是不是真没有。
+select to_char(ts, 'MM-DD HH24:MI') t, task_id, left(data->>'problems', 300) problems
+from pi.task_events
+where type = 'verification.finished' and data->>'verdict' = 'fail'
+  and data->>'problems' ~ '(看不到|找不到|无法核实|没有.{0,6}(支撑|依据))' and ts > now() - interval '7 days'
+order by ts desc;
+--     c) 压缩之后她又去重新读同一个地址 / 文件（说明摘要里的步号没被用上）：
+select c.task_id, to_char(c.ts, 'MM-DD HH24:MI') t, r.data->>'name' name, left(r.data->>'arguments', 120) args
+from pi.task_events c join pi.task_events r on r.task_id = c.task_id and r.seq > c.seq and r.type = 'tool.called'
+where c.type = 'context.compacted' and c.ts > now() - interval '7 days'
+  and exists (select 1 from pi.task_events o where o.task_id = c.task_id and o.seq < c.seq and o.type = 'tool.called'
+              and o.data->'arguments' = r.data->'arguments' and o.data->>'name' = r.data->>'name')
+order by c.ts desc;

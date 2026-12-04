@@ -16,11 +16,18 @@
   （网址、数字、结论、做到哪了）先用 task_note 记下来（planning.py 里的工具）。
 - 收到哪里也只往后挪；收完没收的只剩半段，要再长出半段才再收，两次收之间开头不变，缓存照样能用。
   收完还超预算（最近几步特别大），再按上面的办法剪。
+
+原文一个字不丢（2026-12-04，recall.py）：12-04 云端，她读完 5 个 README 正要改回答，这一份刚好超了“一段”，
+5 份原文被收成 5 行，她是看着 5 行摘要重写的回答——原文明明在任务记录里，她却读不到。现在：
+- 每个工具结果有步号；剪短、收摘要的地方写着步号和原文多长，task_recall(step=…) 一字不差取回（不用重新上网读）。
+- 最近一轮工具调用和它的结果永远不收（她正要用它们回答）；云端模型到预算的 SEGMENT_SHARE_CLOUD（75%）才收，
+  本机模型读得慢，还是 40%。
 """
 from __future__ import annotations
 
 import json
 
+from .recall import RECALL_TOOL, steps as _steps
 from .skills import SKILL_TAG
 
 KEEP_RECENT = 8            # 最近这么多条消息尽量不剪（剪了别的还超才剪）
@@ -30,7 +37,8 @@ TOOL_HEAD, TOOL_TAIL = 500, 300
 ARG_KEEP = 300
 DEFAULT_CLOUD = 160_000    # 字符；云端模型一般能读 128k token 以上，留出系统提示和回答的余量
 DEFAULT_LOCAL = 48_000     # 本机模型常开 16k–32k token 的上下文，而且读长开头很慢
-SEGMENT_SHARE = 0.4        # 发出去的超过预算的这么多：把较早的步骤收成摘要（分段做）
+SEGMENT_SHARE = 0.4        # 发出去的超过预算的这么多：把较早的步骤收成摘要（分段做）——本机模型
+SEGMENT_SHARE_CLOUD = 0.75 # 云端模型（读得快、有缓存）：到 75% 才收（dsh-world 也是 75%），读资料时少收几次
 FOLD_KEEP = 0.5            # 收的时候最近的步骤原样留着，留到一段长度的这么多（至少最近一步）
 STEP_LINES = 80            # 摘要里最多列多少步（更早的只数一下各用了几次）
 STEP_CHARS = 110           # 每步结果留多少字
@@ -56,6 +64,15 @@ def default_budget(llm) -> int:
     return DEFAULT_LOCAL
 
 
+def default_share(llm) -> float:
+    return SEGMENT_SHARE if getattr(llm, "local", False) else SEGMENT_SHARE_CLOUD
+
+
+def ids_of(messages: list[dict]) -> dict[str, int]:
+    """tool_call_id → 步号（recall.steps 的号，task_recall 用同一个号取回原文）。"""
+    return {s["id"]: s["n"] for s in _steps(messages) if s["id"]}
+
+
 def _size(m: dict) -> int:
     n = len(str(m.get("content") or ""))
     for tc in m.get("tool_calls") or []:
@@ -67,12 +84,15 @@ def total_size(messages: list[dict]) -> int:
     return sum(_size(m) for m in messages)
 
 
-def _shrink_tool(m: dict) -> dict:
+def _shrink_tool(m: dict, ids: dict[str, int] | None = None) -> dict:
     c = str(m.get("content") or "")
     if c.startswith(SKILL_TAG) or len(c) <= TOOL_HEAD + TOOL_TAIL + 200:
         return m
     cut = len(c) - TOOL_HEAD - TOOL_TAIL
-    note = f"\n…（这是较早一步的结果，为了不超出能读的长度省略了中间 {cut} 字；需要细节就重新读取或重新运行）…\n"
+    n = (ids or {}).get(str(m.get("tool_call_id") or ""))
+    how = (f"原文一个字没丢：要用这中间的内容，{RECALL_TOOL}(step={n}) 取回（共 {len(c)} 字）"
+           if n else f"原文一个字没丢：用 {RECALL_TOOL}(query=要找的话) 在原文里找回")
+    note = f"\n…（较早一步的结果，眼前省略了中间 {cut} 字；{how}，别凭印象说）…\n"
     return {**m, "content": c[:TOOL_HEAD] + note + c[-TOOL_TAIL:]}
 
 
@@ -106,9 +126,9 @@ def _shrink_calls(m: dict) -> dict:
     return {**m, "tool_calls": out} if changed else m
 
 
-def _shrink(m: dict) -> dict:
+def _shrink(m: dict, ids: dict[str, int] | None = None) -> dict:
     if m.get("role") == "tool":
-        return _shrink_tool(m)
+        return _shrink_tool(m, ids)
     if m.get("role") == "assistant":
         return _shrink_calls(m)
     return m
@@ -163,8 +183,9 @@ def _brief(args: dict) -> str:
     return ", ".join(bits)
 
 
-def fold_summary(folded: list[dict]) -> str:
-    """较早的那些步骤（assistant / tool 消息）→ 一份摘要（不调用模型）。"""
+def fold_summary(folded: list[dict], ids: dict[str, int] | None = None) -> str:
+    """较早的那些步骤（assistant / tool 消息）→ 一份摘要（不调用模型）。每步带步号和原文长度，task_recall 取回。"""
+    ids = ids or {}
     results = {m.get("tool_call_id"): m.get("content") for m in folded if m.get("role") == "tool"}
     notes: list[str] = []
     skills = [str(c) for c in results.values() if str(c or "").startswith(SKILL_TAG)]   # 技能说明她要照着做：原文留着
@@ -189,18 +210,22 @@ def fold_summary(folded: list[dict]) -> str:
                     plan = "\n".join(f"- [{(x or {}).get('status', '')}] {_one_line((x or {}).get('text'), 100)}"
                                      for x in items[:20] if isinstance(x, dict))
                 continue
-            steps.append(f"{name}({_brief(args)}) → {_result_gist(results.get(tc.get('id'), ''))}")
+            res = str(results.get(tc.get("id"), "") or "")
+            n = ids.get(str(tc.get("id") or ""))
+            tag = f"【第 {n} 步，原文 {len(res)} 字】" if n else ""
+            steps.append(f"{tag}{name}({_brief(args)}) → {_result_gist(res)}")
     early = ""
     if len(steps) > STEP_LINES:
         old, steps = steps[:-STEP_LINES], steps[-STEP_LINES:]
         count: dict[str, int] = {}
         for line in old:
             if not line.startswith("（"):
-                k = line.split("(")[0]
+                k = line.split("】")[-1].split("(")[0]
                 count[k] = count.get(k, 0) + 1
         early = f"更早的 {len(old)} 条只数一下：" + "、".join(f"{k}×{v}" for k, v in count.items()) + "\n"
-    lines = ["", "【程序附的：前面做过的事】为了不越做越贵，较早的步骤收成了下面的摘要，原始结果不在这里了；"
-             "要细节就重新读、重新打开（别凭印象编）。"]
+    lines = ["", "【程序附的：前面做过的事】为了不越做越贵，较早的步骤在你眼前收成了下面的摘要；"
+             f"原文一个字没丢：要用哪一步的具体内容，{RECALL_TOOL}(step=步号) 一字不差取回，"
+             f"要找某句话、某个数字就 {RECALL_TOOL}(query=…)——别凭印象说，也不用重新上网读。"]
     if skills:
         lines += ["你加载过的技能说明（照原文，接着照着做）："] + skills
     if notes:
@@ -218,9 +243,9 @@ def fold_summary(folded: list[dict]) -> str:
 class Compactor:
     """一个任务一个。view(messages) 给出发给模型的那一份。"""
 
-    def __init__(self, budget: int, fold: bool = True):
+    def __init__(self, budget: int, fold: bool = True, share: float | None = None):
         self.budget = max(8000, int(budget))
-        self.segment = max(6000, int(self.budget * SEGMENT_SHARE)) if fold else 0
+        self.segment = max(6000, int(self.budget * (share or SEGMENT_SHARE))) if fold else 0
         self.upto = 0              # 下标小于它的（可剪的）消息已经剪短
         self.fold = 0              # 下标小于它的助手/工具消息已经收成摘要（分段做）
         self._folded: tuple[int, list[dict]] | None = None   # (fold, 收好的那一份)：两次收之间原样复用
@@ -241,6 +266,11 @@ class Compactor:
         """能收到哪：落在一条助手消息开头（这样它的工具结果都跟着它）；后面留下的不超过半段，至少留最近一步。
         收完没收的只剩半段，要再长出半段才会再收——两次收之间发出去的开头不变，模型那边的缓存能用。"""
         low = max(self.fold, self._start(messages))
+        # 最近一轮工具调用和它的结果不收：她正要用它们回答（12-04 就是刚读完 5 个 README、改回答时被收掉的）
+        last_round = max((i for i, m in enumerate(messages) if m.get("role") == "assistant" and m.get("tool_calls")),
+                         default=-1)
+        if last_round <= low:
+            return self.fold
         goal, size, cand = int(self.segment * FOLD_KEEP), 0, None
         for i in range(len(messages) - 1, low, -1):
             size += _size(messages[i])
@@ -250,9 +280,11 @@ class Compactor:
                 cand = i
             if size > goal:
                 break
+        if cand is not None and cand > last_round:
+            cand = last_round
         return cand if cand is not None and low > 0 else self.fold
 
-    def _folded_view(self, messages: list[dict]) -> list[dict]:
+    def _folded_view(self, messages: list[dict], ids: dict[str, int] | None = None) -> list[dict]:
         """这件事 [start, fold) 那些步骤换成一份摘要，接在他这次的话后面；后面的原样。
         中间他补充的话原文留着；程序给她的提示（“这条不是他发的”）是当时的，过去了就不留。"""
         if self.fold <= 0:
@@ -268,44 +300,45 @@ class Compactor:
                 elif m.get("role") != "system":
                     gone.append(m)
             if k is not None:
-                extra = "\n".join(["", fold_summary(gone)] + added)
+                extra = "\n".join(["", fold_summary(gone, ids if ids is not None else ids_of(messages))] + added)
                 head[k] = {**head[k], "content": str(head[k].get("content") or "") + "\n" + extra}
             self._folded = (self.fold, head)
         return self._folded[1] + messages[self.fold:]
 
-    def _apply(self, messages: list[dict], upto: int) -> list[dict]:
+    def _apply(self, messages: list[dict], upto: int, ids: dict[str, int] | None = None) -> list[dict]:
         if upto <= 0:
             return messages
-        return [(_shrink(m) if 0 < i < upto else m) for i, m in enumerate(messages)]
+        return [(_shrink(m, ids) if 0 < i < upto else m) for i, m in enumerate(messages)]
 
-    def view(self, messages: list[dict]) -> list[dict]:
+    def view(self, messages: list[dict], ids: dict[str, int] | None = None) -> list[dict]:
+        ids = ids if ids is not None else ids_of(messages)   # 步号按完整的消息算（收过以后的那份里号不变）
         if self.segment and (self.fold or total_size(messages) > self.segment):
             if total_size(messages[self.fold:]) > self.segment:            # 没收的又长满一段
                 hi = self._fold_point(messages)
                 if hi > self.fold:
-                    before = total_size(self._folded_view(messages))
+                    before = total_size(self._folded_view(messages, ids))
                     self.fold = hi
                     self._sub = None                                # 收过的那份变了：后面的剪刀从头来
-                    after = total_size(self._folded_view(messages))
+                    after = total_size(self._folded_view(messages, ids))
                     self.events.append({"folded": hi, "before": before, "after": after})
             if self.fold:
-                return self._shrink_rest(messages)
-        return self._shrink_view(messages)
+                return self._shrink_rest(messages, ids)
+        return self._shrink_view(messages, ids)
 
-    def _shrink_rest(self, messages: list[dict]) -> list[dict]:
+    def _shrink_rest(self, messages: list[dict], ids: dict[str, int] | None = None) -> list[dict]:
         """收过以后：摘要那份 + 后面的；还超预算再按老办法剪（只剪不收，两次收之间同样只往后挪）。"""
-        view = self._folded_view(messages)
+        view = self._folded_view(messages, ids)
         if getattr(self, "_sub", None) is None:
             if total_size(view) <= self.budget:
                 return view
             self._sub = Compactor(self.budget, fold=False)
-        out = self._sub.view(view)
+        out = self._sub.view(view, ids)
         self.events += self._sub.take_events()
         return out
 
-    def _shrink_view(self, messages: list[dict]) -> list[dict]:
+    def _shrink_view(self, messages: list[dict], ids: dict[str, int] | None = None) -> list[dict]:
         floor = max(0, len(messages) - KEEP_MIN)          # 最后两条（最新的调用和结果）怎么都不剪
-        out = self._apply(messages, min(self.upto, floor))
+        out = self._apply(messages, min(self.upto, floor), ids)
         size = total_size(out)
         if size <= self.budget:
             return out
@@ -315,7 +348,7 @@ class Compactor:
         i = min(self.upto, floor)
         for limit, goal in ((max(0, len(messages) - KEEP_RECENT), int(self.budget * TARGET)), (floor, self.budget)):
             while i < limit and size > goal:
-                new = _shrink(messages[i]) if i > 0 else messages[i]
+                new = _shrink(messages[i], ids) if i > 0 else messages[i]
                 size -= _size(current[i]) - _size(new)
                 current[i] = new
                 i += 1
@@ -338,7 +371,8 @@ def fit(messages: list[dict], limit: int) -> list[dict]:
     2. 还超：从最早的对话开始，一整段一整段（他的一句话 + 她那次的回答和工具来回）拿掉，这句话和这次做的事不动；
     3. 还超：最后两条里的大段工具结果也剪短。系统提示（人设）和他这句话不动——再放不下就只能照常报错。"""
     n = len(messages)
-    out = [(_shrink(m) if 0 < i < n - KEEP_MIN else m) for i, m in enumerate(messages)]
+    ids = ids_of(messages)
+    out = [(_shrink(m, ids) if 0 < i < n - KEEP_MIN else m) for i, m in enumerate(messages)]
     size = _json_size(out)
     while size > limit:
         users = [i for i, m in enumerate(out) if m.get("role") == "user"]
@@ -348,5 +382,5 @@ def fit(messages: list[dict], limit: int) -> list[dict]:
         size -= _json_size(out[start:end])
         out = out[:start] + out[end:]
     if size > limit:
-        out = [(_shrink(m) if i > 0 and m.get("role") != "user" else m) for i, m in enumerate(out)]
+        out = [(_shrink(m, ids) if i > 0 and m.get("role") != "user" else m) for i, m in enumerate(out)]
     return out

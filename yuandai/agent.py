@@ -17,7 +17,8 @@ from typing import Any, Callable
 
 from .config import Settings
 from .documents import MAX_FILES
-from .context import Compactor, default_budget
+from .context import Compactor, default_budget, default_share
+from .recall import RECALL_TOOL, register as register_recall
 from .expressive import maybe_media, media_at_start, split_media
 from .hearing import note as heard_note
 from .gestures import _LINE as GESTURE_LINE, CLOSERS as STAGE_CLOSERS, OPENERS as STAGE_OPENERS, split_gesture, stage_at_start
@@ -108,6 +109,11 @@ SYSTEM_PROMPT = """你是远黛（Yuandai）。
 - 用户问起以前聊过的内容（你说过什么、推荐过什么、他最后怎么决定的、哪天聊的），先看“你们以前聊过的事”；
   没有或不够具体，用 search_chats 查聊天原文；关于他本人的事系统提示里没有，用 search_memory 找。
 - 分清他自己说的、决定的，和你建议过的：你提过的建议他没说采用，就不要说成是他的打算或选择。
+- 说你自己的事——配置里有什么、用的什么模型、记忆现在怎么存、有没有某个本事——之前，先看一眼真实情况
+  （读 config.yaml、search_memory、看你有哪些工具）；没看过就说“这点我没核实”，不要凭感觉说成事实。
+  要说“没有”“从没”“第一次”“不认识”之前，也先查一次（search_chats / search_memory）。
+- 一件事里前面读过的资料、网页、文件，眼前只剩摘要或省略号的：要说出里面的具体内容（某句话、数字、规则）之前，
+  先用 task_recall 取回原文（一个字都没丢，不用重新上网读）。
 - 关于用户本人的事（生日、住址、经历、开什么车……）记忆和聊天记录里都没有，就直接说你不知道、他还没告诉过你，
   可以顺便问他；不要猜，也不要把别人的事（比如家人的生日）当成他的。
 - 记忆和聊天记录都带日期。说到时间（“还有几天”“那是哪天”“明年”）按今天的日期仔细算，给出具体日期或天数。
@@ -393,15 +399,25 @@ def wait_for(fn: Callable[[], Any], seconds: float, stopped: Callable[[], bool],
 # 12-01 云端：检查员说她“没回答方案能不能走通、直接推登录”，她改完的回答开头是“你说得对，我直接推登录，跳过了最重要的判断”——
 # 他什么都没说过（以前这条提示看着就像他发的）；刚才那版里给他的二维码也没了（他只看得到改完的这版），
 # 那版里用 promise_later 定的“14:50 回来看登录成没成”还挂着，改完的回答却换了方向。
+META_PROMPT = """（这条不是他发的，是远黛程序给你的提示，他看不到。）
+你这版回答在提“上一版 / 刚才那版 / 纠正”——可他一版都没看过，这是他第一次看到你的回答，读着会莫名其妙。
+把这些去掉，直接给他一份对的、完整的回答（内容照旧，该说没核实到的照样说清）。"""
+
+# 修正后的回答在提他根本没看过的那一版（12-04 云端：“上一版有几处我说错了，先纠正”，可上一版被换掉了，他没看到）
+META_LEAK = re.compile(r"上一版|上一稿|上一个版本|刚才那版|刚才那一版|前一版|之前那版|前面那版|先纠正|纠正一下|更正一下|"
+                       r"我(?:刚才|之前|上一版|上次)?(?:有几处|几处|有些地方)?说错了")
+
 REPAIR_PROMPT = """（这条不是他发的，是远黛程序给你的提示，他看不到。）
 【独立检查发现问题】检查员对照你的工具记录和刚才那版回答，认为还没有真正做好：
 {problems}
 
 刚才那版回答他还没看到：你接下来给的回答会替换掉它，是他唯一看到的。
-- 先核实这些问题（必要时用工具查当前状态；检查员只看记录，也会看错），修正后再回答；确实做不到的，如实说明原因。
-- 说某个说法“记录里看不到依据”的：用工具再看一眼，看到了就照原文说；看不到就别说，或者直接告诉他哪一处你没核实到。
+- 先核实这些问题（必要时用工具查当前状态；检查员只看到每条原文的一部分，也会看错），修正后再回答；确实做不到的，如实说明原因。
+- 说某个说法“记录里看不到依据”的：先用 task_recall(query=那句话的关键词) 在你读过的原文里找（原文一个字没丢，不用重新上网读）——
+  找到了就照原文说，不用删；确实找不到，再查一次当前状态，还是没有就别说，或者直接告诉他哪一处你没核实到。
   这是你给他的最后一版，之后不会再有人替你检查、也不会再问他，所以没核实的要你自己说清楚，别留给他去猜。
 - 直接对他说，别回应检查员（不要说“你说得对”“我刚才跳过了…”——他没说过这些）。
+- 他没看过刚才那版：不要写“上一版我说错了”“先纠正一下”“之前那几处”——直接给一份对的、完整的回答。
 - 刚才那版里他还需要的（给他的图片、二维码、要他做的事、已经做成的结果），新回答里照样写上。{scheduled}"""
 
 SCHEDULED_NOTE = """
@@ -496,6 +512,7 @@ SYSTEM_PROMPT, WORKFLOW_BASIC, WORKFLOW_PLANNING, DYNAMIC_NOTE, REPAIR_PROMPT, I
                             CUT_NOTE, CUT_NOTE_NOTHING, VOICE_HINT, ADDED_NOTE, CONTINUED_NOTE))
 SCHEDULED_NOTE, ASIDE_TAIL = as_him(SCHEDULED_NOTE), as_him(ASIDE_TAIL)
 BACKGROUND_HEAD = as_him(BACKGROUND_HEAD)
+META_PROMPT = as_him(META_PROMPT)
 
 
 class Agent:
@@ -581,6 +598,10 @@ class Agent:
         self._watch = LoopWatch()
         if self.planning:
             register_plan_tool(self.tools, lambda: self._plan, lambda: getattr(self.looker, "media_dir", None))
+        # 翻原文（recall.py）：眼前剪短、收成摘要的，原文都在任务记录里，她用 task_recall 一字不差取回 / 在里面找
+        self._task_messages: list[dict] = []
+        register_recall(self.tools, lambda: self._task_messages, self.tasks,
+                        lambda: getattr(self.tools, "task_id", "") or "")
         self._history: list[dict] = []
         self.check_claims = False        # 以前：说自己刚做过的事却没用工具，回答前拦一次（honesty.py）。12-02 起不拦了，见 _honesty_check
         self.self_check = True           # 回答前那一次提醒（答应以后的事没安排好）；评估时可关掉对比
@@ -1396,7 +1417,7 @@ class Agent:
         comp = getattr(self, "_compactor", None)
         if comp is None:
             comp = self._compactor = Compactor(int(getattr(self.settings, "context_chars", 0) or 0)
-                                               or default_budget(llm))
+                                               or default_budget(llm), share=default_share(llm))
         view = comp.view(messages)
         for ev in comp.take_events():
             run.event("context.compacted", **ev)
@@ -1619,6 +1640,7 @@ class Agent:
     def _run(self, run: TaskRun, messages: list[dict], goal: str, emit, stopped,
              result: RunResult | None = None, history_goal: str | None = None) -> RunResult:
         result = result or RunResult(answer="", task_id=run.task_id)
+        self._task_messages = messages                   # task_recall 读的是这一份（完整的），不是发给模型的那份
         self._echo_retried = False
         self._fresh_next = False
         repairs_left = self.settings.repair_rounds
@@ -1676,8 +1698,10 @@ class Agent:
             result.model_calls += 1
             tool_calls = resp.get("tool_calls") or []
             content = resp.get("content")
+            # 记下这一步实际是哪个模型答的（12-04：她用的是一组模型，记录里分不清是模型不行还是程序的问题）
             run.event("model.responded", content=(content or "")[:1000],
-                      tool_calls=[tc.get("name", "") for tc in tool_calls], ms=int((time.time() - t0) * 1000))
+                      tool_calls=[tc.get("name", "") for tc in tool_calls], ms=int((time.time() - t0) * 1000),
+                      model=str(getattr(llm, "used", "") or label_of(llm) or ""))
 
             if tool_calls:
                 # 有工具调用：先记录模型本轮的话（思考/计划），再逐个执行工具。
@@ -1738,6 +1762,15 @@ class Agent:
                 run.event("answer.promise_check", phrases=found["ahead"])
                 run.checkpoint(messages)
                 continue
+            # 修正过的回答在提“上一版”（他没看过）：让她去掉重写一次
+            if (self._watch.repaired and not self._watch.meta_asked and META_LEAK.search(answer or "")
+                    and not stopped() and not getattr(self, "_spoken_this_step", False)):
+                self._watch.meta_asked = True
+                emit(StepRecord("thought", {"content": answer}))
+                messages.append({"role": "user", "content": META_PROMPT})
+                run.event("answer.meta_check", found=META_LEAK.search(answer).group(0))
+                run.checkpoint(messages)
+                continue
             # 计划里还有没做完的步骤：提醒一次（做完，或标为放弃并说明），再给最终回答
             if (self.planning and self._plan.open_steps() and not self._watch.unfinished_asked
                     and not stopped() and not (cap and steps >= cap)):
@@ -1792,7 +1825,8 @@ class Agent:
                 self._model_notice(checker, run, emit)
                 result.verification = v
                 run.event("verification.finished", verdict=v["verdict"], reason=v["reason"],
-                          problems=v["problems"], checks=v["checks"], by_model=v["by_model"])
+                          problems=v["problems"], checks=v["checks"], by_model=v["by_model"],
+                          **({"rechecked": v["rechecked"]} if v.get("rechecked") else {}))
                 if v["verdict"] == FAIL and repairs_left > 0 and not stopped():
                     repairs_left -= 1
                     emit(StepRecord("verify", {**v, "repairing": True}))
@@ -1804,6 +1838,7 @@ class Agent:
                     messages.append({"role": "user", "content": REPAIR_PROMPT.format(
                         problems=problems, scheduled=scheduled_note(messages))})
                     run.event("task.repair_requested", actor="verifier", problems=v["problems"])
+                    self._watch.repaired = True
                     run.checkpoint(messages)
                     continue
                 emit(StepRecord("verify", {**v, "repairing": False}))
