@@ -275,7 +275,7 @@ def test_web_api_login_migrates_and_switches_to_cloud(shim, tmp_path):
     c.post(f"/api/memories/{mid}/forget", json={"reason": "现在想要详细点"})
 
     s = c.get("/api/pi").json()
-    assert s["key_saved"] is False and s["active"] is False and s["url"] == pc.DEFAULT_URL
+    assert s["key_saved"] and s["key_builtin"] and s["active"] is False and s["url"] == pc.DEFAULT_URL   # 12-04 起 Key 写在程序里
     r = c.post("/api/pi/config", json={"url": shim["url"], "key": "sb_secret_nope"})
     assert r.status_code == 400 and "Secret key" in r.json()["detail"]
     r = c.post("/api/pi/config", json={"url": shim["url"], "key": shim["key"]})

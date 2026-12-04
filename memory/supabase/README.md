@@ -6,6 +6,9 @@
 - 项目：`alaxee-momory`（原名 alaxee-intelligence，2026-11-23 用户改名；`tctpvythljtfetyeyelc`），免费版。另一个项目 `Alaxee-start` 与此无关，不要动。
 - 迁移：`migrations/20261123122412_pi_cloud_v1.sql`（2026-11-23 经用户授权应用；云端迁移记录版本号相同）。
 - 迁移 2：`migrations/20261203113706_pi_logins.sql`（2026-12-03 他说“就放在数据库里吧，反正是我自己的无所谓”；她的账号密码本，同样只追加、只能经函数读写）。
+- 迁移 3：`migrations/20261204170000_pi_settings.sql`（2026-12-04 他要“账本、API 配置、我设置过的所有设置都同步到我账号，登录就能恢复”；
+  已在云端应用，表、三个函数、RLS、anon 不能调用都查过，主人身份事务回滚调 `pi_settings_list` 通过）。**和别的表不同：允许经函数覆盖**
+  （存的是“现在的样子”，账本一天改很多次，只追加会撑满免费版空间），每样留上一份；删除照样拒绝。远黛这边见 `yuandai/cloud_settings.py`。
 - 本地测试（全新临时 PostgreSQL 17 + 模拟的 Supabase auth/角色，不连云端）：
 
   ```bash

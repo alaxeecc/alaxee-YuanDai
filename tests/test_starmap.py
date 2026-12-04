@@ -71,8 +71,10 @@ console.log(JSON.stringify({ stars: S.stars.length, groups: S.groups.map((g) => 
 def test_v2_no_flicker_smooth_camera_follow():
     """12-04 主人：会闪；要像图标动画那样丝滑；点一颗星能飞进去，视角能跟随也能自由转。"""
     draw = SKY[SKY.index("    draw(t) {"):SKY.index("    curve(a, b")]
-    assert "s.phase" not in SKY and "s.speed" not in SKY             # 不再每颗星各自按相位忽明忽暗
-    assert "Math.sin" not in draw.split("// 星\n")[1].split("if (s === this.picked)")[0]   # 画星时亮度不随时间抖
+    # 12-04 晚些他又要“星星要会呼吸、要有动态”（和上面“会闪”不矛盾：闪是忽明忽暗地跳，呼吸是慢慢胀缩）。守住的是“不闪”：
+    assert "Math.random" not in draw and "Math.random" not in SKY[SKY.index("    tick(t) {"):SKY.index("    theme()")]  # 每帧不掷骰子
+    assert "per: 3.4 + 3.2 * rnd(" in SKY                              # 呼吸三秒半到六秒半一次，不是一秒几次
+    assert "0.9 + 0.06 * Math.sin" in SKY                              # 白芯的闪烁只在 ±10% 里慢慢变
     assert "ease(c[key], g[key], a)" in SKY                           # 镜头缓向目标
     assert "s.a = ease(s.a, target, b)" in SKY                        # 悬停 / 搜索的明暗也是缓过去的
     assert "this.draw(performance.now());" in SKY[SKY.index("    resize()"):SKY.index("    fitView()")]   # 改画布后马上补帧
@@ -115,3 +117,23 @@ console.log(JSON.stringify({ same, arms: about.arms.map((a) => a.name), flew, ok
     assert r["arms"] == ["你的事", "喜好", "计划", "经历"]               # 一条旋臂一种
     assert r["flew"] and r["okStep"] and r["follow"] is False
     assert r["marks"] >= 1 and r["epNewestRight"]                        # 银河按日子流、标月份
+
+
+def test_stars_breathe_and_are_not_dot_plus_diamond():
+    """12-04 他：“星星是一个亮点加一个菱形框，太简陋太丑”，要会呼吸、有动态（参考“记忆星海”）。
+    现在每颗星三层光（光晕随呼吸胀缩、带色的光、白芯）+ 细长渐隐的光芒慢慢转 + 原地微微漂；点开的那颗一圈圈荡开、三粒小光绕着转。
+    实际效果用无头浏览器看过并放大检查；75 颗星一帧约 2.4 ms（无头浏览器、没有显卡）。"""
+    assert "glint(" not in SKY                                          # 实心的四角菱形拿掉了
+    for part in ('glowSprite("halo"', 'glowSprite("core"', 'glowSprite("ray"', "ripple(s, r, T, still)", "s.br =", "s.fp"):
+        assert part in SKY, part
+    star = SKY[SKY.index("    star(s, r, T, still) {"):SKY.index("    ripple(")]
+    assert "0.55 * br" in star and "T * s.spin" in star                # 光晕跟着呼吸、光芒慢慢转
+    assert "still ? 0.5" in SKY and "still ? 0 :" in star               # 系统设了“减少动态效果”时全部停住
+
+
+def test_hidden_sky_does_not_produce_nan():
+    """网页自检抓到的（12-04）：星图藏着时宽高只有 1，fitView 算出负的缩放，开方得 NaN，星云的渐变报
+    “createRadialGradient … non-finite”，记忆页之后的步骤全带着脚本错误。"""
+    assert "Math.max(0.2, Math.min(1.4, (this.w - 40)" in SKY
+    assert "if (!(den >= 0.14)) return null;" in SKY
+    assert "this.w < 8 || this.h < 8) return;" in SKY

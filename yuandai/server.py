@@ -385,6 +385,22 @@ class AppState:
             time.sleep(0.05)
         return not self.busy
 
+    def _settings_restored(self, names: list[str]) -> None:
+        """云端的设置拉下来了（换了电脑、或者在另一台电脑上改过）：等她这一轮说完，重新读设置、重连外部服务，马上生效。"""
+        def apply() -> None:
+            for _ in range(1800):                       # 她在回答：最多等半小时，不在半句话中间换掉她
+                if not self.busy:
+                    break
+                time.sleep(1)
+            try:
+                with self.lock:
+                    self.reload()
+                if self.extensions and ({"mcp", "platforms", "env"} & set(names)):
+                    self.extensions.mcp.reload(wait=False, force=not self.busy)
+            except Exception as e:  # noqa: BLE001  拉下来的设置有问题也不能把远黛弄挂
+                diag.report_exc("套用云端设置", e, echo=False)
+        threading.Thread(target=apply, name="settings-restored", daemon=True).start()
+
     def reload(self) -> None:
         local = cfg.read_local_settings(self.local_path)
         if migrate_legacy_custom(local):   # 旧版的单个“自定义接口”转成列表里的一项，Key 不变
@@ -406,6 +422,9 @@ class AppState:
             pi_local = local.get("pi") if isinstance(local.get("pi"), dict) else {}
             self.pi = pc.PIManager(settings.data_dir, str(pi_local.get("url") or ""),
                                    self.env_values().get(pc.KEY_ENV, ""))
+            # 他的设置跟着账号走（cloud_settings.py，12-04）：登录后和云端对一遍，换电脑登录就是上次的样子
+            from .cloud_settings import SettingsSync
+            self.pi.settings = SettingsSync(settings.data_dir, self.env_path, on_applied=self._settings_restored)
         cloud = self.pi.migrated
         memory_path = pi_root / "cache.jsonl" if cloud else settings.memory_file
         if self.memory is None or self.memory.path != memory_path:
@@ -2541,6 +2560,10 @@ class OrganizeIn(BaseModel):
 class PIConfigIn(BaseModel):
     url: str = ""
     key: str = ""
+
+
+class UiPrefsIn(BaseModel):
+    prefs: dict
 
 
 class PILoginIn(BaseModel):
@@ -5939,8 +5962,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return {**_pi_status(), "confirm": True}
 
     def _pi_signed_in() -> dict:
-        """登录成功以后：第一次就把本机原有的记忆搬上云端，之后记忆一律走云端。"""
+        """登录成功以后：第一次就把本机原有的记忆搬上云端，之后记忆一律走云端；他的设置也对一遍（新电脑 = 恢复）。"""
         migration = None
+        started = time.time() - 30
         if not st.pi.migrated:
             if st.busy:
                 st.pi.sign_out()
@@ -5951,7 +5975,38 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 st.reload()     # 换成云端记忆（Agent、自动整理记忆都跟着换）
         elif st.pi.sync:
             st.memory.wake.set()
-        return {**_pi_status(), "migrated_now": migration}
+        st.pi.sync_settings_now()                   # 换电脑登录：马上把他上次的设置、账本拉回来（后台同步可能已经抢先拉了）
+        ss = st.pi.settings.status if st.pi.settings else {}
+        restored = ss.get("restored", []) if ss.get("restored_at", 0) >= started else []
+        return {**_pi_status(), "migrated_now": migration, "settings_restored": restored}
+
+    # ---------- 界面偏好（浏览器里存的那些：天色、首页、沉浸模式……）：也存一份在数据目录，跟着账号走 ----------
+    def _ui_prefs_path() -> Path:
+        return st.settings.data_dir / "ui_prefs.json"
+
+    @app.get("/api/ui-prefs")
+    def ui_prefs_get():
+        try:
+            d = json.loads(_ui_prefs_path().read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) and isinstance(d.get("prefs"), dict) else {"prefs": {}, "at": 0}
+        except (OSError, ValueError):
+            return {"prefs": {}, "at": 0}
+
+    @app.post("/api/ui-prefs")
+    def ui_prefs_set(body: UiPrefsIn):
+        raw = body.prefs
+        prefs = {str(k)[:80]: str(v)[:4000] for k, v in list(raw.items())[:200]
+                 if isinstance(k, str) and k.startswith(("yuandai-", "yd-")) and isinstance(v, (str, int, float, bool))}
+        out = {"prefs": prefs, "at": time.time()}
+        old = ui_prefs_get()
+        if old.get("prefs") == prefs:
+            return old                               # 没变就不写（不然云端每次都当成新改动）
+        path = _ui_prefs_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, path)
+        return out
 
     @app.post("/api/pi/login")
     def pi_login(body: PILoginIn):
