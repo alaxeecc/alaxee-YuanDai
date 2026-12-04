@@ -101,7 +101,7 @@ def test_tasks_sheet_and_plan_card_follow_v5():
     i = JS.index("function planBox(")
     plan = JS[i:JS.index("\n}\n", i)]
     assert '"plan x-plan" + (live ? " live" : "")' in plan and '"步骤："' not in plan
-    assert "planBox(ev, true)" in JS and 'turn.plan.classList.remove("live", "pinned", "folded")' in JS
+    assert "planBox(ev, true)" in JS and 'turn.plan.classList.remove("live")' in JS
     assert "const sheet = SHEETS.includes(document.body.dataset.view);" in JS       # 点房间空白处收回
     sheet = "body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room])"
     assert sheet + " .views {" in CSS and "body.letter-left:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views" in CSS
@@ -170,11 +170,16 @@ def test_new_output_never_drags_him_down_when_he_scrolled_up():
 
 
 def test_plan_card_stays_pinned_while_steps_scroll_under_it():
+    # 第一版用 sticky 贴在滚动区里，上边总漏出后面滚过的字；现在放在滚动区外面单独一格，做完回到这一轮开头
     plan = JS.split('} else if (ev.type === "plan") {', 1)[1].split("} else if", 1)[0]
-    assert "pinPlan(turn, box);" in plan and "turn.steps.prepend(box)" in plan and "replaceWith(box)" in plan
-    css = CSS.rsplit(".plan.x-plan.pinned {", 1)[1].split("}", 1)[0]
-    assert "position: sticky" in css and "max-height" in css and "--x-solid" in css   # 半实心：下面滚过去的字不透上来
-    assert ".x-plan.pinned.folded" in CSS
+    assert "dockPlan(turn, ev);" in plan
+    assert HTML.index('id="plan-dock"') < HTML.index('id="messages"')
+    assert "position: sticky" not in CSS.rsplit(".plan.x-plan.pinned {", 1)[1].split("}", 1)[0]
+    pin = JS.split("function pinPlan(turn, box) {", 1)[1].split("\n}", 1)[0]
+    assert 'el("div", "p-body")' in pin                  # 标题和进度条不跟着滚
+    assert ".x-plan.pinned .p-body { flex: 1 1 auto; min-height: 0; overflow-y: auto;" in CSS
+    done = JS.split('} else if (ev.type === "done") {', 1)[1].split("setThinking", 1)[0]
+    assert "unpinPlan(turn);" in done
 
 
 def test_tool_cards_show_time_latest_output_and_can_stop_one_step():
