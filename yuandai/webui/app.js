@@ -200,6 +200,17 @@ function closePanel() {
   closingTimer = setTimeout(done, 170);
 }
 $("#panel-close").addEventListener("click", closePanel);
+// 12-04 他说：点屏幕空白的地方，对话（信笺）应该自己收回去。空白 = 后面的房间（#stage）；
+// 在信笺里按下、拖到外面松开（选字）不算——那种 click 不会落在 #stage 上，pointerdown 也要在房间里
+let stageDown = false;
+$("#stage").addEventListener("pointerdown", (e) => { stageDown = e.button === 0; });
+$("#stage").addEventListener("click", (e) => {
+  const was = stageDown; stageDown = false;
+  if (!was || e.button !== 0 || mode !== "chat" || document.body.dataset.view !== "chat") return;
+  if (!$("#switch-panel").hidden || document.querySelector("dialog[open]")) return;
+  if (document.body.classList.contains("history-open")) showHistory(false);
+  closePanel();
+});
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented) return;
   if (!$("#switch-panel").hidden || document.querySelector("dialog[open]")) return;   // 先关掉弹出来的那个
@@ -3854,14 +3865,16 @@ function drawLine(ts) {
   const t = ts / 1000, st = line.st, calm = document.documentElement.classList.contains("calm");
   const herTalk = st === "speaking", meTalk = st === "hearing" || st === "listening";
   const raw = lineBands(herTalk ? line.her : meTalk ? line.me : null);
-  for (let i = 0; i < 3; i++) line.b[i] += (raw[i] - line.b[i]) * (raw[i] > line.b[i] ? 0.45 : 0.1);
-  const lvl = Math.max(line.b[0], line.b[1] * 1.1, line.b[2] * 1.3);
+  // 12-04 他说线跳得太大、要克制：原来她说话时上下摆到 ±42 像素（线高 84，几乎顶满），小声也有 ±31。
+  // 现在大声也只到 ±10 像素上下；起来得慢一点（不一下窜上去），音量再压一压（大声和小声差得没那么多）
+  for (let i = 0; i < 3; i++) line.b[i] += (raw[i] - line.b[i]) * (raw[i] > line.b[i] ? 0.22 : 0.08);
+  const lvl = Math.sqrt(Math.min(1, Math.max(line.b[0], line.b[1] * 1.1, line.b[2] * 1.3)));
   const breath = 0.5 + 0.5 * Math.sin((2 * Math.PI * t) / 3.6);
-  let amp = st === "connecting" ? 0.6 : st === "thinking" ? 1.2 : 1.4 + breath * 1.6;
-  if (herTalk || st === "hearing") amp += lvl * h * (herTalk ? 0.4 : 0.3);
-  else if (st === "listening") amp += lvl * h * 0.22;            // 你还没正式开口：也跟着你的声音动一点，知道她在听
+  let amp = st === "connecting" ? 0.5 : st === "thinking" ? 1 : 1.1 + breath * 0.9;
+  if (herTalk || st === "hearing") amp += lvl * h * (herTalk ? 0.1 : 0.08);
+  else if (st === "listening") amp += lvl * h * 0.04;            // 你还没正式开口：也跟着你的声音动一点点，知道她在听
   if (line.cut) { const d = (performance.now() - line.cut) / 1000; amp *= d < 1.2 ? 1 - 0.75 * Math.exp(-d * 4) : 1; }
-  line.amp += (amp - line.amp) * 0.25;
+  line.amp += (amp - line.amp) * 0.14;
   // 颜色跟着时段走（12-03 他说线的样子要跟主界面一致）：用输入框下那条地平线的三段颜色（--x-wave-a/b/c，每个时段一套），
   // 她说话 / 在想：左→右正着排；你说话 / 在听：反过来排、稍淡一点，看得出是谁的声音
   const accent = lineColor("--x-accent", "#E2A8B2"), glow = lineColor("--x-glow", accent);
@@ -3872,7 +3885,7 @@ function drawLine(ts) {
   const waves = [[1.5, 1.2, 1, 1.9, 0.95], [2.6, -1.7, 0.7, 1.3, 0.55], [4.2, 2.4, 0.5, 1, 0.4]];   // 频率、速度、幅度、线宽、透明度
   g.lineCap = "round";
   waves.forEach(([fq, sp, a, lw, op], k) => {
-    const band = herTalk || st === "hearing" ? 0.45 + line.b[k] * 0.9 : 1;
+    const band = herTalk || st === "hearing" ? 0.75 + line.b[k] * 0.35 : 1;
     const A = line.amp * a * band;
     const grad = g.createLinearGradient(0, 0, w, 0);
     const clear = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c + "00" : "rgba(0,0,0,0)");      // 两头淡出到同一个颜色的透明，不发灰
