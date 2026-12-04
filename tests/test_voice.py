@@ -2288,7 +2288,7 @@ def test_webui_has_voice_line_and_start_settings():
     # 沉浸：输入框平时收起、回复小字淡出 / 只留星、打电话的字幕、不动就藏按钮——都是外观里能换的设置
     for name in ("ui-composer", "ui-reply", "ui-callsub"):
         assert f'name="{name}"' in html
-    assert 'id="ui-idle"' in html and "subtitleRest" in js and "composer-peek" in css and "ui-idle" in css
+    assert 'name="ui-chrome"' in html and "subtitleRest" in js and "composer-peek" in css and "ui-idle" in css
 
 
 def test_webui_quiet_composer_and_themed_line_after_238():

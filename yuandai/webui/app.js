@@ -3344,6 +3344,7 @@ function renderUpdates(r) {
   $("#update-now").hidden = !(r.behind > 0);
   // 顶上中间的圆按钮（12-03：以前是底下弹出一条“一键更新”，他说太违和）：有新版就一直在，不打扰、不用关
   const show = r.behind > 0;
+  if (show && $("#update-pill").hidden && atHome()) revealTop(6000);   // 新版本刚出来：顶上亮一会儿让他看到，然后照常收起
   if (!$("#update-pill").classList.contains("busy")) $("#update-pill").hidden = !show;
   if (show) {
     $("#update-tip-title").textContent = r.mode === "release" ? `远黛有新版本 ${r.target}` + (count ? `：${count} 个改进` : "") : `远黛有新版本：${r.behind} 个改进`;
@@ -3913,53 +3914,61 @@ function drawLine(ts) {
   // 12-04 他又说：听他说话、在想的时候线要是也微微动，就和她小声说话分不清了——那两种时候“微微发光”，有点反应就好。
   // 所以只有她说话时线才起伏；等你说 / 你在说 / 她在想 / 接通中都是平的，靠光：你说话时光跟着你的音量亮一点，
   // 她在想时光慢慢地一明一暗（比呼吸慢一点），等你说时只是淡淡地亮着
-  let amp = herTalk ? 1.1 + breath * 0.9 + lvl * h * 0.1 : 0;
+  // 12-04 他说幅度可以再大一些（±8 像素太收了）：大声到 ±17 像素左右，还是克制、不顶满
+  let amp = herTalk ? 1.4 + breath * 1.2 + lvl * h * 0.2 : 0;
   if (line.cut) { const d = (performance.now() - line.cut) / 1000; amp *= d < 1.2 ? 1 - 0.75 * Math.exp(-d * 4) : 1; }
   line.amp += (amp - line.amp) * 0.14;
+  // 光有多亮（0～1）：等你说淡淡亮着、跟着呼吸；你说话时跟着你的音量亮起来；她在想慢慢一明一暗；她说话时一层底光
   const slow = 0.5 + 0.5 * Math.sin((2 * Math.PI * t) / 2.6);
-  const glowTo = st === "hearing" || st === "listening" ? 0.18 + 0.1 * breath + lvl * 0.75
-    : st === "thinking" ? 0.22 + 0.5 * slow : st === "connecting" ? 0.12 : 0.3;
-  line.glow = (line.glow || 0) + (glowTo - (line.glow || 0)) * (glowTo > (line.glow || 0) ? 0.2 : 0.07);
+  const glowTo = st === "hearing" || st === "listening" ? 0.22 + 0.12 * breath + lvl * 0.7
+    : st === "thinking" ? 0.2 + 0.6 * slow : st === "connecting" ? 0.1 : 0.32;
+  line.glow = (line.glow || 0) + (glowTo - (line.glow || 0)) * (glowTo > (line.glow || 0) ? 0.18 : 0.06);
+  const gl = Math.min(1, line.glow);
   // 颜色跟着时段走（12-03 他说线的样子要跟主界面一致）：用输入框下那条地平线的三段颜色（--x-wave-a/b/c，每个时段一套），
   // 她说话 / 在想：左→右正着排；你说话 / 在听：反过来排、稍淡一点，看得出是谁的声音
-  const accent = lineColor("--x-accent", "#E2A8B2"), glow = lineColor("--x-glow", accent);
+  const accent = lineColor("--x-accent", "#E2A8B2");
   const wa = lineColor("--x-wave-a", accent), wb = lineColor("--x-wave-b", accent), wc = lineColor("--x-wave-c", accent);
   const hers = herTalk || st === "thinking", stops = hers ? [wa, wb, wc] : [wc, wb, wa];
-  const alpha = (st === "connecting" ? 0.35 + 0.25 * breath : herTalk ? 1 : 0.62 + 0.38 * Math.min(1, line.glow)) * (hers ? 1 : 0.85);
+  const alpha = (st === "connecting" ? 0.35 + 0.25 * breath : 1) * (hers ? 1 : 0.88);
   const env = (x) => Math.pow(Math.sin(Math.PI * x), 2.2);
   const waves = [[1.5, 1.2, 1, 1.9, 0.95], [2.6, -1.7, 0.7, 1.3, 0.55], [4.2, 2.4, 0.5, 1, 0.4]];   // 频率、速度、幅度、线宽、透明度
-  g.lineCap = "round";
-  waves.forEach(([fq, sp, a, lw, op], k) => {
-    const band = herTalk || st === "hearing" ? 0.75 + line.b[k] * 0.35 : 1;
+  const clear = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c + "00" : "rgba(0,0,0,0)");      // 两头淡出到同一个颜色的透明，不发灰
+  const grad = g.createLinearGradient(0, 0, w, 0);
+  grad.addColorStop(0, clear(stops[0])); grad.addColorStop(0.2, stops[0]); grad.addColorStop(0.5, stops[1]); grad.addColorStop(0.8, stops[2]); grad.addColorStop(1, clear(stops[2]));
+  const path = (k) => {
+    const [fq, sp, a] = waves[k];
+    const band = herTalk ? 0.75 + line.b[k] * 0.35 : 1;
     const A = line.amp * a * band;
-    const grad = g.createLinearGradient(0, 0, w, 0);
-    const clear = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c + "00" : "rgba(0,0,0,0)");      // 两头淡出到同一个颜色的透明，不发灰
-    grad.addColorStop(0, clear(stops[0])); grad.addColorStop(0.2, stops[0]); grad.addColorStop(0.5, stops[1]); grad.addColorStop(0.8, stops[2]); grad.addColorStop(1, clear(stops[2]));
-    g.strokeStyle = grad; g.globalAlpha = op * alpha; g.lineWidth = herTalk ? lw : lw * (1 + 0.5 * Math.min(1, line.glow));
-    g.shadowColor = glow; g.shadowBlur = k === 0 ? (herTalk ? 12 : 4 + 26 * Math.min(1, line.glow)) : 0;
     g.beginPath();
     for (let i = 0; i <= 120; i++) {
       const x = i / 120, ph = calm ? 0 : sp * t + k * 1.7;
       const y = h / 2 + env(x) * A * Math.sin(2 * Math.PI * fq * x + ph);
       if (i) g.lineTo(x * w, y); else g.moveTo(x * w, y);
     }
-    g.stroke();
+  };
+  g.lineCap = "round"; g.shadowBlur = 0; g.strokeStyle = grad;
+  // 12-04 他说上一版“不是发光，是加宽”：线本身一点都不变粗；光是线后面晕开的一层——同一条线用它自己的颜色
+  // 模糊开、叠加（lighter）上去：近处一层紧的、远处一层散的，像灯管的光晕。亮暗只改这层光，不改线
+  if (gl > 0.02 && st !== "connecting") {
+    g.save();
+    g.globalCompositeOperation = "lighter";
+    for (const [blur, lw, op] of [[18, 12, 0.7], [8, 6, 0.85], [3, 3, 0.9]]) {   // 散的、中间的、贴着线的三层（线高 84，散的不会被切边）
+      g.filter = `blur(${blur}px)`;
+      g.lineWidth = lw; g.globalAlpha = op * gl * alpha;
+      path(0); g.stroke();
+    }
+    g.restore();
+  }
+  waves.forEach(([, , , lw, op], k) => {
+    g.lineWidth = lw; g.globalAlpha = op * alpha;
+    path(k); g.stroke();
   });
   if (st === "thinking") {                         // 她在想：除了慢慢明暗，还有一个光点沿着线来回走（他说留着也好）
     const x = w * (0.5 + 0.38 * Math.sin(t * 1.5)), r = 14;
     const rg = g.createRadialGradient(x, h / 2, 0, x, h / 2, r);
     rg.addColorStop(0, "#FFFFFF"); rg.addColorStop(0.25, accent); rg.addColorStop(1, "transparent");
-    g.globalAlpha = 0.85; g.shadowBlur = 0; g.fillStyle = rg;
+    g.globalAlpha = 0.85; g.fillStyle = rg;
     g.beginPath(); g.arc(x, h / 2, r, 0, Math.PI * 2); g.fill();
-  }
-  if (!herTalk && st !== "connecting" && line.glow > 0.02) {   // 平着的时候：线中间一层柔光（不动，只是明暗）
-    const gl = Math.min(1, line.glow), gh = 8 + 20 * gl;
-    const halo = g.createLinearGradient(0, 0, w, 0);
-    const soft = (c, a) => (/^#[0-9a-f]{6}$/i.test(c) ? c + Math.round(a * 255).toString(16).padStart(2, "0") : c);
-    halo.addColorStop(0, soft(stops[0], 0)); halo.addColorStop(0.3, soft(stops[0], 0.5)); halo.addColorStop(0.5, soft(stops[1], 0.6));
-    halo.addColorStop(0.7, soft(stops[2], 0.5)); halo.addColorStop(1, soft(stops[2], 0));
-    g.globalAlpha = 0.18 + 0.5 * gl; g.shadowBlur = 0; g.fillStyle = halo;
-    g.beginPath(); g.ellipse(w / 2, h / 2, w * 0.42, gh / 2, 0, 0, Math.PI * 2); g.fill();
   }
   g.globalAlpha = 1; g.shadowBlur = 0;
 }
@@ -5009,15 +5018,14 @@ function fillAppearance() {
   pick("ui-composer", immPref("composer"));
   pick("ui-reply", immPref("reply"));
   pick("ui-callsub", immPref("callsub"));
-  $("#ui-idle").checked = immPref("idle") === "1";
+  pick("ui-chrome", immPref("chrome"));
   fillIconTry();
 }
 document.querySelectorAll('input[name="ui-theme"]').forEach((i) => i.addEventListener("change", () => { lsSet(THEME_KEY, i.value); applyTheme(); }));
 document.querySelectorAll('input[name="ui-home"]').forEach((i) => i.addEventListener("change", () => lsSet(HOME_KEY, i.value)));
 $("#ui-calm").addEventListener("change", (e) => { lsSet(CALM_KEY, e.target.checked ? "1" : "0"); applyTheme(); });
-["composer", "reply", "callsub"].forEach((k) => document.querySelectorAll(`input[name="ui-${k}"]`).forEach((i) =>
+["composer", "reply", "callsub", "chrome"].forEach((k) => document.querySelectorAll(`input[name="ui-${k}"]`).forEach((i) =>
   i.addEventListener("change", () => { lsSet(IMM[k][0], i.value); applyImm(); })));
-$("#ui-idle").addEventListener("change", (e) => { lsSet(IMM.idle[0], e.target.checked ? "1" : "0"); applyImm(); });
 // 桌面图标试用（icon_style.py）：选了托盘和任务栏马上换；这里的小图是现在这个时段的
 async function fillIconTry() {
   const p = iconPeriod(themeNow());
@@ -5097,7 +5105,10 @@ function subtitleOf(text) {
 }
 // 沉浸（12-03 他说陪伴模式不够沉浸）：字幕小、停一会儿就淡出，只留一颗很淡的小星，鼠标移过去再看。
 // “念过的不出字”（默认）：整句念出来的语音条不出字（小星还在，想看移过去）；办事的长回答只念了开头，剩下的小字显示
-const IMM = { composer: ["yuandai-composer", "hover"], reply: ["yuandai-reply", "auto"], callsub: ["yuandai-callsub", "none"], idle: ["yuandai-idle", "1"] };
+// chrome：顶上的按钮（左上角小图标、模型、右上角那排、窗口按钮、新版本）——12-04 他说主页面的按钮也要做成显隐的，
+// 一直显示本来就没必要，以后还可能做成壁纸。默认平时收起，鼠标移到屏幕上边才出来（和输入框一样）
+const IMM = { composer: ["yuandai-composer", "hover"], reply: ["yuandai-reply", "auto"], callsub: ["yuandai-callsub", "none"],
+  chrome: ["yuandai-chrome", "hover"] };
 function immPref(k) { return lsGet(IMM[k][0], IMM[k][1]); }
 let subFade = 0;
 function subtitleRest(text, said) {
@@ -5150,7 +5161,19 @@ function stageThinking(on) {
 
 // 输入框平时收起：鼠标到下面、直接打字、粘贴 / 拖文件时浮出来；有字、有附件、光标在里面时不收
 // 光标在里面只在“他自己点进去 / 打字落进去”时才算（切到聊天、发完消息时程序也会把光标放进去，那种不算，不然一直收不起来）
-const peek = { zone: false, drag: false, sub: false, mine: false };
+const peek = { zone: false, drag: false, sub: false, mine: false, top: false, flash: 0 };
+const TOP_ZONE = 84;                             // 鼠标在屏幕最上面这一条里：顶上的按钮出来
+function topBusy() {                             // 菜单开着、正在更新、用键盘走到了顶上的按钮：不收
+  const a = document.activeElement;
+  return !$("#switch-panel").hidden || $("#update-pill").classList.contains("busy")
+    || !!(a && a !== document.body && a.closest && a.closest(".topbar, .sidebar, .winctl, .presence") && a.matches(":focus-visible"));
+}
+// 顶上的按钮亮一会儿（新版本刚出来、触屏点了上边）
+function revealTop(ms) {
+  clearTimeout(peek.flash);
+  document.body.classList.add("top-flash");
+  peek.flash = setTimeout(() => { document.body.classList.remove("top-flash"); }, ms);
+}
 function atHome() { return mode === "her" && document.body.dataset.view === "chat"; }
 function composerBusy() {
   const t = $("#input");
@@ -5159,9 +5182,11 @@ function composerBusy() {
 function updatePeek() {
   document.body.classList.toggle("composer-peek", peek.zone || peek.drag || composerBusy());
   document.body.classList.toggle("sub-peek", peek.sub);
+  document.body.classList.toggle("top-peek", peek.top || topBusy());
 }
 function applyImm() {
   document.body.classList.toggle("composer-hover", immPref("composer") === "hover");
+  document.body.classList.toggle("chrome-hover", immPref("chrome") === "hover");
   document.body.dataset.callsub = immPref("callsub");
   poke();
   updatePeek();
@@ -5170,7 +5195,7 @@ let idleTimer = 0;
 function poke() {
   document.body.classList.remove("ui-idle");
   clearTimeout(idleTimer);
-  if (immPref("idle") !== "1") return;
+  if (immPref("chrome") !== "idle") return;
   idleTimer = setTimeout(() => {
     const menu = !$("#switch-panel").hidden || $("#update-pill").classList.contains("busy");
     if (atHome() && !menu && !composerBusy() && !peek.zone) document.body.classList.add("ui-idle"); else poke();
@@ -5178,14 +5203,19 @@ function poke() {
 }
 document.addEventListener("mousemove", (e) => {
   poke();
-  if (!atHome()) { if (peek.zone || peek.sub) { peek.zone = peek.sub = false; updatePeek(); } return; }
+  if (!atHome()) { if (peek.zone || peek.sub || peek.top) { peek.zone = peek.sub = peek.top = false; updatePeek(); } return; }
+  const top = e.clientY < TOP_ZONE;
+  if (top !== peek.top) { peek.top = top; updatePeek(); }
   const zone = e.clientY > innerHeight - 170 && Math.abs(e.clientX - innerWidth / 2) < Math.min(440, innerWidth / 2);
   const r = $("#stage-sub").getBoundingClientRect();
   const sub = r.width > 0 && e.clientX > r.left - 24 && e.clientX < r.right + 24 && e.clientY > r.top - 24 && e.clientY < r.bottom + 16;
   if (zone !== peek.zone || sub !== peek.sub) { peek.zone = zone; peek.sub = sub; updatePeek(); }
 }, { passive: true });
 ["mousedown", "wheel", "touchstart"].forEach((t) => document.addEventListener(t, poke, { passive: true }));
-document.documentElement.addEventListener("mouseleave", () => { if (peek.zone) { peek.zone = false; updatePeek(); } });
+document.documentElement.addEventListener("mouseleave", () => { if (peek.zone || peek.top) { peek.zone = peek.top = false; updatePeek(); } });
+document.addEventListener("touchstart", (e) => { const p = e.touches && e.touches[0]; if (p && p.clientY < TOP_ZONE) revealTop(4000); }, { passive: true });
+document.addEventListener("focusin", () => setTimeout(updatePeek, 0));
+document.addEventListener("focusout", () => setTimeout(updatePeek, 0));
 ["focus", "blur", "input"].forEach((t) => $("#input").addEventListener(t, () => setTimeout(updatePeek, 0)));
 $("#composer").addEventListener("pointerdown", () => { peek.mine = true; });
 $("#input").addEventListener("input", () => { peek.mine = true; });

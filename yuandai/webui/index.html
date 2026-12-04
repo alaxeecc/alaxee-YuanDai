@@ -671,10 +671,12 @@
               <label class="theme-opt"><input type="radio" name="ui-callsub" value="none"><b>只有一条线</b><small>不出字，对话照常记在聊天里</small></label>
               <label class="theme-opt"><input type="radio" name="ui-callsub" value="faint"><b>线下面淡淡一行</b><small>你说的、她说的，说完就淡掉</small></label>
             </div></div>
-          <label class="switch-line">
-            <input type="checkbox" id="ui-idle">
-            <span><b>鼠标不动时收起按钮</b><small>几秒不动，顶上的按钮淡下去，只剩她的房间；一动就回来。</small></span>
-          </label>
+          <div class="imm-row"><b>顶上的按钮</b>
+            <div class="theme-pick" role="radiogroup" aria-label="顶上的按钮">
+              <label class="theme-opt"><input type="radio" name="ui-chrome" value="hover"><b>平时收起</b><small>左上角的小图标、右上角那排按钮都不显示；鼠标移到屏幕上边时出来</small></label>
+              <label class="theme-opt"><input type="radio" name="ui-chrome" value="idle"><b>鼠标不动才收</b><small>平时在，几秒不动淡下去，一动就回来</small></label>
+              <label class="theme-opt"><input type="radio" name="ui-chrome" value="always"><b>一直在</b><small>和以前一样</small></label>
+            </div></div>
         </div>
         <div class="card" id="icon-try-card">
           <h3>桌面图标（试用） <span class="hint">几个新方向大概做出来了：选一个，右下角托盘和任务栏马上换成它，跟着一天四时换颜色。在自己的桌面上看看哪个好，挑定了再做精、换安装包和桌面快捷方式的图标</span></h3>

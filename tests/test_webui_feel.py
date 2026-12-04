@@ -8,6 +8,8 @@ import re
 from pathlib import Path
 
 JS = (Path(__file__).resolve().parents[1] / "yuandai" / "webui" / "app.js").read_text(encoding="utf-8")
+HTML = (Path(__file__).resolve().parents[1] / "yuandai" / "webui" / "index.html").read_text(encoding="utf-8")
+CSS = (Path(__file__).resolve().parents[1] / "yuandai" / "webui" / "style.css").read_text(encoding="utf-8")
 
 
 def _num(pattern: str) -> float:
@@ -17,10 +19,11 @@ def _num(pattern: str) -> float:
 
 
 def test_voice_line_amplitude_is_restrained():
-    # 她说话时随音量加的幅度：之前是线高的 0.4 倍（±42px 左右），现在不超过 0.12
-    assert _num(r"herTalk \? [\d.]+ \+ breath \* [\d.]+ \+ lvl \* h \* ([\d.]+) : 0;") <= 0.12
-    # 底子的呼吸摆动也收小了
-    assert _num(r"herTalk \? [\d.]+ \+ breath \* ([\d.]+)") <= 1.0
+    # 她说话时随音量加的幅度：最早是线高的 0.4 倍（±42px 左右）太顶；12-04 他又说可以再大一些——放到 0.2，还是不顶满
+    k = _num(r"herTalk \? [\d.]+ \+ breath \* [\d.]+ \+ lvl \* h \* ([\d.]+) : 0;")
+    assert 0.15 <= k <= 0.25
+    # 底子的呼吸摆动也跟着大一点，但不乱晃
+    assert _num(r"herTalk \? [\d.]+ \+ breath \* ([\d.]+)") <= 1.5
     # 音量先开方压一压，大声和小声差得没那么大
     assert "const lvl = Math.sqrt(" in JS
 
@@ -30,9 +33,35 @@ def test_only_her_speaking_moves_the_line_listening_and_thinking_glow():
     assert "let amp = herTalk ?" in JS and ": 0;" in JS.split("let amp = herTalk ?", 1)[1].split("\n", 1)[0]
     i = JS.index("const glowTo =")
     glow = JS[i:i + 300]
-    assert "lvl * 0.75" in glow                       # 他说话：光跟着音量亮一点
-    assert '"thinking" ? 0.22 + 0.5 * slow' in glow   # 她在想：慢慢一明一暗
+    assert "lvl * 0.7" in glow                        # 他说话：光跟着音量亮一点
+    assert '"thinking" ? 0.2 + 0.6 * slow' in glow    # 她在想：慢慢一明一暗
     assert "光点沿着线来回走" in JS                    # 走来走去的光点留着（12-04 他说留着也好）
+
+
+def test_glow_is_a_bloom_not_a_wider_line_and_amplitude_is_bigger():
+    """12-04（v.0220 之后）：上一版的“发光”是把线加粗 + 底下一块椭圆，他说分明是加宽、草率。
+    现在线宽从头到尾不变，光是同一条线模糊开、叠加（lighter）在后面的几层；幅度比上一版大。"""
+    i = JS.index("function drawLine(")
+    body = JS[i:JS.index("\n}\n", i)]
+    assert "globalCompositeOperation = \"lighter\"" in body and "g.filter = `blur(" in body
+    assert "lineWidth * (1 +" not in body and "ellipse(" not in body     # 不加粗、不画椭圆
+    amp = body.split("let amp = herTalk ?", 1)[1].split("\n", 1)[0]
+    assert "1.4 + breath * 1.2 + lvl * h * 0.2" in amp
+
+
+def test_home_buttons_hide_until_the_pointer_reaches_the_top():
+    """12-04：主页面的按钮也要显隐——一直显示没必要，以后可能做成壁纸。默认平时收起，鼠标到屏幕上边才出来；
+    也能选“鼠标不动才收”或“一直在”。"""
+    for v in ("hover", "idle", "always"):
+        assert f'name="ui-chrome" value="{v}"' in HTML
+    assert 'chrome: ["yuandai-chrome", "hover"]' in JS
+    assert "const TOP_ZONE =" in JS and "peek.top = top" in JS and 'classList.toggle("top-peek"' in JS
+    assert 'classList.toggle("chrome-hover", immPref("chrome") === "hover")' in JS
+    assert "revealTop(6000)" in JS                                   # 新版本刚出来亮一会儿
+    rule = CSS.split("body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash)", 1)[1].split("}", 1)[0]
+    for sel in (".winctl", ".update-pill", ".presence", ".sidebar", ".switcher"):
+        assert sel in rule
+    assert "opacity: 0" in rule and "pointer-events: none" in rule
 
 
 def test_hangup_keeps_her_working_and_word_hangs_up():

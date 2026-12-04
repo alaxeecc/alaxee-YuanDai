@@ -1925,3 +1925,12 @@ body[data-view=chat] .winctl [data-win=close]:hover, body.mode-her[data-view=cha
 .icon-try-opt:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: var(--accent-soft); }
 .icon-try-opt:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 760px) { .icon-try { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+
+/* 12-04 他说：主页面（她的房间）的按钮也要做成显隐的——一直显示本来就没必要，以后还可能做成壁纸。
+   平时收起（设置 → 界面外观 → 沉浸 → 顶上的按钮）：左上角的小图标、模型、右上角那排、窗口按钮、新版本都不显示；
+   鼠标移到屏幕上边（top-peek）淡淡地出来，离开一会儿再淡下去。不弹、不滑，只是显隐，和输入框一样 */
+.topbar .switcher, .sidebar, .winctl, .update-pill, .presence { transition: opacity .28s var(--ease-ui); }
+body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash) :is(.topbar .switcher, .sidebar, .winctl, .update-pill, .presence) {
+  opacity: 0; pointer-events: none; transition: opacity .6s var(--ease-ui) .9s;
+}
