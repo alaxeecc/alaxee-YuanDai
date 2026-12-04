@@ -25,8 +25,9 @@ on:
       - "requirements*"
       - "pytest.ini"
       - ".github/workflows/pre-merge-fast-gate.yml"
-  # GitHub 的规矩：pull_request 触发的工作流，文件必须已经存在 main 上才会跑。
-  # 所以这个关卡在它自己被合进 main 之前不会跑；合进去以后用下面的手动触发先试一次（第一次在 Linux 上跑可能要补 skipif）。
+  # GitHub 的规矩：pull_request 触发的工作流，文件必须已经存在 base 分支上才会跑。
+  # 所以这个关卡在它自己被合进 main 之前不会跑；合进去以后用下面的手动触发先试一次
+  # （第一次在 runner 上跑如果某个用例水土不服，按上面说的补 skipif）。
   workflow_dispatch:
 
 permissions:
