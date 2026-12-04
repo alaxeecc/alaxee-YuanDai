@@ -246,11 +246,23 @@ class Updates:
 PENDING = "pending.json"           # 数据目录/updates/pending.json：下载好、等启动器装的安装包
 
 
+LEGACY_FROM = 1000       # 第一个数 ≥ 1000 的是老的日期版本号（v2026.1204.2309）
+
+
 def version_key(v: str) -> tuple:
-    """"v2026.1208.1030" / "2026.1208.1030" → (2026, 1208, 1030)；认不出的当最旧。"""
+    """比较版本新旧用。认不出的当最旧。
+
+    12-05 他说日期做版本号“不够高级”，改成 主版本.次版本.修订号（0.9.0、0.9.1、0.10.0、1.0.0，规则见 packaging/version.py）。
+    老的日期版本号一律排在新版本号前面：(0, 2026, 1204, 2309) < (1, 0, 9, 0)。
+    注意装着老版本的电脑用的是老的比法（所有数字直接比，0.9.0 比 2026… 小），看不到新版本号——
+    所以先用日期号发一版带这个比法的（过渡版），他装上以后才开始发 0.9.0（packaging/VERSION 出现时开始）。"""
     import re
-    nums = re.findall(r"\d+", str(v or ""))
-    return tuple(int(n) for n in nums) if nums else (0,)
+    nums = [int(n) for n in re.findall(r"\d+", str(v or ""))]
+    if not nums:
+        return (0,)
+    if nums[0] >= LEGACY_FROM:
+        return (0, *nums)
+    return (1, *nums[:3], *([0] * (3 - len(nums[:3]))))
 
 
 class ReleaseUpdates:
@@ -368,7 +380,9 @@ class ReleaseUpdates:
         rel = self._latest
         mine = self.head_label()
         newer = bool(rel) and version_key(rel.get("tag_name", "")) > version_key(mine) and self._asset(rel) is not None
+        build = str(self.info.get("build") or "")
         out = {"ok": True, "mode": "release", "version": mine, "running": running() or mine, "branch": "",
+               "build": build if build and build != mine else "",
                "target": rel.get("tag_name", "") if rel else "", "behind": 1 if newer else 0,
                "news": self._news(rel.get("body", "")) if newer else [], "hers": 0, "others": 0,
                "checked": round(self.checked, 1), "error": error}
@@ -424,4 +438,4 @@ class ReleaseUpdates:
                 "message": "新版下载好了。重启时装上：远黛会自己关掉，大约半分钟后自己再打开"}
 
 
-__all__ = ["Updates", "ReleaseUpdates", "running", "remember_running", "CHECK_HOURS", "PENDING", "version_key"]
+__all__ = ["Updates", "ReleaseUpdates", "running", "remember_running", "CHECK_HOURS", "PENDING", "version_key", "LEGACY_FROM"]

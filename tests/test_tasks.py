@@ -55,7 +55,7 @@ def test_task_has_id_ordered_events_and_meta(settings):
 
     events = agent.tasks.events(r.task_id)
     types = [e["type"] for e in events]
-    assert types == ["task.started", "model.responded", "tool.called", "tool.finished",
+    assert types == ["task.started", "cap.memory", "model.responded", "tool.called", "tool.finished",   # cap.memory：运行账本（checkup.py）
                      "model.responded", "verification.finished", "task.completed"]
     assert check_sequence(events) == []
     e0 = events[0]

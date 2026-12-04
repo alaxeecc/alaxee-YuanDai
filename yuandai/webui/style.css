@@ -2398,3 +2398,20 @@ body.mode-her .to-latest-wrap { display: none; }
   background: var(--x-solid, var(--panel-2)); box-shadow: 0 10px 24px -14px rgba(0, 0, 0, .5); animation: fade-up 200ms var(--ease-ui); }
 .to-latest .ico { width: 14px; height: 14px; }
 .to-latest[hidden] { display: none; }
+
+/* 每日体检（checkup.py，12-05）：有问题的排前面，一行一项，点开看说明 */
+.health-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.health-head .ghost { margin-left: auto; }
+.health-ok { color: var(--ok); } .health-warn { color: var(--warn); } .health-bad { color: var(--danger); } .health-idle { color: var(--muted); }
+.health-list { display: flex; flex-direction: column; gap: 2px; }
+.health-row { color: var(--ink); border-radius: 8px; padding: 4px 6px; }
+.health-row summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
+.health-row summary::-webkit-details-marker { display: none; }
+.health-row .hint { margin: 4px 0 2px 16px; }
+.health-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.health-row.health-ok .health-dot { background: var(--ok); }
+.health-row.health-warn .health-dot { background: var(--warn); }
+.health-row.health-bad .health-dot { background: var(--danger); }
+.health-title { min-width: 7em; }
+.health-value { color: var(--muted); font-variant-numeric: tabular-nums; flex: 1; }
+.badge.err { border-color: var(--danger); color: var(--danger); }

@@ -3379,8 +3379,39 @@ async function loadRepairs() {
   old.forEach((x) => ob.append(row(x)));
 }
 
+// 每日体检（checkup.py）：有问题的排前面；每项一句话说明查的是什么（点开看）
+function renderHealth(r) {
+  const list = $("#health-list");
+  if (!list || !r || !r.items) return;
+  $("#health-overall").textContent = r.label + (r.counts && (r.counts.bad || r.counts.warn)
+    ? `：${r.counts.bad ? r.counts.bad + " 项出问题" : ""}${r.counts.bad && r.counts.warn ? "，" : ""}${r.counts.warn ? r.counts.warn + " 项要注意" : ""}` : "");
+  $("#health-overall").className = "health-" + r.overall;
+  $("#health-when").textContent = `${fmtTime(r.at)} 查的，最近一天 ${r.tasks} 件事`;
+  list.innerHTML = "";
+  const order = { bad: 0, warn: 1, ok: 2, idle: 3 };
+  for (const it of [...r.items].sort((x, y) => order[x.status] - order[y.status])) {
+    const row = el("details", "health-row health-" + it.status);
+    const sum = el("summary");
+    sum.append(el("span", "health-dot"), el("span", "health-title", it.title), el("span", "health-value", it.value),
+      el("span", "badge" + (it.status === "bad" ? " err" : it.status === "warn" ? " warn" : ""), it.label));
+    row.append(sum);
+    if (it.detail) row.append(el("div", "hint", it.detail));
+    row.append(el("div", "hint", "查什么：" + it.why));
+    list.append(row);
+  }
+}
+async function loadHealth() {
+  try { renderHealth(await api("/api/checkup")); } catch (e) { /* 体检拿不到不影响这页别的 */ }
+}
+$("#health-run").addEventListener("click", async () => {
+  $("#health-run").disabled = true;
+  try { renderHealth(await api("/api/checkup/run", {})); toast("查完了"); }
+  catch (e) { toast(e.message, true); } finally { $("#health-run").disabled = false; }
+});
+
 async function loadEvals() {
   loadRepairs();
+  loadHealth();
   let r;
   try { r = await api("/api/evals"); } catch (e) { return toast(e.message, true); }
   $("#eval-count").textContent = r.suite.count ? `（${r.suite.count} 个任务）` : "";
@@ -3609,7 +3640,7 @@ function renderUpdates(r) {
   // 装好的程序（mode=release）：新版是一个安装包，改进有几条看 news
   const count = r.mode === "release" ? (r.news || []).length : r.behind;
   const newer = r.mode === "release" ? `，有新版本 ${r.target}` + (count ? `：${count} 个改进` : "") : `，有新版本：${r.behind} 个改进`;
-  st.textContent = `现在是 ${r.version}` + (r.behind ? newer : "，没有更新的版本") + when
+  st.textContent = `现在是 ${r.version}` + (r.build ? `（构建 ${r.build}）` : "") + (r.behind ? newer : "，没有更新的版本") + when
     + (r.hers ? `；她自己改过、你同意了的 ${r.hers} 处更新时会保留` : "") + (r.error ? `。${r.error}` : "");
   $("#update-now").hidden = !(r.behind > 0);
   // 顶上中间的圆按钮（12-03：以前是底下弹出一条“一键更新”，他说太违和）：有新版就一直在，不打扰、不用关

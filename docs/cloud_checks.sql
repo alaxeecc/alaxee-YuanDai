@@ -3,6 +3,39 @@
 -- 所以：毛病先从云端记录里自己找，修完再从云端记录里确认没再出现；不让他一条一条报、一项一项验。
 -- 结果太长会被截断：用 left()、count、distinct on。
 
+-- 0. 每日体检（12-05，yuandai/checkup.py；三家开工第一件事）。
+-- 0a. 她自己算的那份（新版每天发一条 checkup.daily）：overall 不是 ok 的先看 items。
+--     最近一条超过 26 小时 = 她没开、没登录，或者同步坏了（再看第 1 条）。
+select ts, data->>'version' version, data->>'overall' overall, left(data->>'summary', 300) summary
+from pi.task_events where type = 'checkup.daily' order by ts desc limit 5;
+-- 0b. 云端自己算（不依赖她装没装新版）：按天看那几项比率，门槛和 checkup.py 一样。
+--     failed ≥5% 注意、≥15% 出问题；abandoned ≥15%/25%；fallback ≥20%/40%；verified <70%/50%；mem_used <95%/80%。
+with t as (
+  select task_id, min(ts)::date d,
+    bool_or(type = 'task.started') st,
+    bool_or(type = 'task.started' and jsonb_array_length(coalesce(data->'memories', '[]'::jsonb)) > 0) mem,
+    bool_or(type = 'task.completed') done, bool_or(type = 'task.failed') failed,
+    bool_or(type = 'model.abandoned') aband, bool_or(type = 'model.fallback') fb,
+    bool_or(type = 'tool.called') tools, bool_or(type = 'verification.finished') ver,
+    count(*) filter (where type = 'tool.called' and data->>'name' = 'remember') rem,
+    bool_or(type like 'cap.%' and data->>'outcome' = 'failed') cap_failed
+  from pi.task_events where ts > now() - interval '7 days' group by task_id)
+select d, count(*) filter (where st) tasks,
+  round(100.0 * count(*) filter (where st and mem) / nullif(count(*) filter (where st), 0)) mem_used_pct,
+  round(100.0 * count(*) filter (where st and failed) / nullif(count(*) filter (where st), 0)) failed_pct,
+  round(100.0 * count(*) filter (where st and aband) / nullif(count(*) filter (where st), 0)) abandoned_pct,
+  round(100.0 * count(*) filter (where st and fb) / nullif(count(*) filter (where st), 0)) fallback_pct,
+  round(100.0 * count(*) filter (where tools and done and ver) / nullif(count(*) filter (where tools and done), 0)) verified_pct,
+  sum(rem) remembered, count(*) filter (where cap_failed) cap_failed
+from t group by d order by d desc;
+-- 0c. 运行账本里的失败（cap.*，12-05 起）：哪个本事、什么原因。原来这些都是悄悄退回、谁也看不到的。
+select type, left(data->>'why', 160) why, data->>'version' version, count(*) n, max(ts) last
+from pi.task_events where type like 'cap.%' and data->>'outcome' = 'failed' and ts > now() - interval '7 days'
+group by 1, 2, 3 order by n desc limit 20;
+-- 0d. 过渡版装上没有（版本号改成 0.9.0 之前要先确认，packaging/version.py）：他正在用的版本里有没有 2026.1205 以后的。
+select data->>'version' version, max(ts) last from pi.task_events
+where type = 'task.started' and ts > now() - interval '3 days' group by 1 order by last desc limit 3;
+
 -- 1. 他跑的是哪一版、最近一次有记录是什么时候（太久没记录 = 没在用，或者同步坏了）
 select data->>'version' version, min(ts) first, max(ts) last, count(*) tasks
 from pi.task_events where type = 'task.started' and ts > now() - interval '14 days'

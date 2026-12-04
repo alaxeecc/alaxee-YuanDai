@@ -1,0 +1,393 @@
+"""运行账本 + 每日体检（docs/PLAN_AGENT_CORE.md 第 1、2 步，12-05 他说“做”）。
+
+他说：“之前虽然有记忆系统，远黛根本没有真的用上；这样的漏洞我不知道还有没有，你们也未必查得出来。”
+1500 多条测试只查“代码在不在”，查不出“在他电脑上到底跑没跑”。这里补的是后一半：
+
+1. 运行账本：每个本事每次都记一笔 `cap.<名字>`——用了（used）/ 跳过（skipped，原因）/ 失败（failed，原因）。
+   在任务里记进任务（跟任务记录一起到云端），任务外的记进程序记录（diagnostics）。原来“出错就悄悄退回”的地方
+   （比如记忆读不出来就当没有记忆）从此都留得下痕迹。
+2. 每日体检：按账本和已有的任务记录算“该用的时候用了没有”、失败多不多，每项给 正常 / 注意 / 出问题 / 数据太少。
+   一天算一次，存在 数据目录/checkup/，也发到云端（checkup.daily）。三家开工先看它（AGENTS.md）。
+   网页“她的进步”里能看到，也能当场重算。
+
+规则里的门槛按 11-28 ~ 12-04 云端真实数据定的（见每项旁边的注释），不是拍脑袋；以后数据多了再调。
+IoT-items-of-thoughts 借来的两条：只有记录算证据；数据不够时说“数据太少”，不报“正常”。
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+DAY = 86400.0
+OK, WARN, BAD, IDLE = "ok", "warn", "bad", "idle"
+LABEL = {OK: "正常", WARN: "注意", BAD: "出问题", IDLE: "数据太少"}
+OUTCOMES = ("used", "skipped", "failed")
+EVENT = "checkup.daily"
+EVERY = 20 * 3600.0          # 多久体检一次（一天一次，留点余量：每天开远黛的时间不一样）
+WARMUP = 120.0               # 远黛开了这么久才体检（刚开时云端同步、记忆都还没就位）
+
+
+# ---------------------------------------------------------------- 1. 运行账本
+
+def mark(run: Any, cap: str, outcome: str, why: str = "", **data) -> None:
+    """记一笔：run 是任务（tasks.TaskRun）就记进任务，None 就记进程序记录。记账本身出错不往外抛。"""
+    if outcome not in OUTCOMES:
+        outcome = "failed"
+    payload = {"outcome": outcome, **({"why": str(why)[:300]} if why else {}), **data}
+    payload = {("_" + k if k in ("self", "type_", "actor") else k): v for k, v in payload.items()}   # 和 event() 的参数撞名
+    try:
+        if run is not None:
+            run.event(f"cap.{cap}", **payload)
+        else:
+            from . import diagnostics
+            diagnostics.event(f"cap.{cap}", **payload)
+    except Exception as e:  # noqa: BLE001 — 账本坏了也不能影响她做事，但不能悄悄坏（写这个文件时就踩过一次）
+        try:
+            from . import diagnostics
+            diagnostics.report_exc(f"运行账本 cap.{cap}", e, echo=False)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+_TOLD: dict[tuple[str, str], float] = {}
+TELL_EVERY = 3600.0
+
+
+def fell_back(cap: str, exc: BaseException | str, clock: Callable[[], float] = time.time) -> None:
+    """原来“出错就悄悄当没有”的地方调这个：照样退回，但记一笔失败（同一个本事同一种错一小时只记一次，不刷屏）。"""
+    why = exc if isinstance(exc, str) else f"{type(exc).__name__}: {str(exc)[:200]}"
+    key, now = (cap, why[:80]), clock()
+    if now - _TOLD.get(key, -TELL_EVERY) < TELL_EVERY:
+        return
+    _TOLD[key] = now
+    mark(None, cap, "failed", why)
+
+
+# ---------------------------------------------------------------- 2. 读记录
+
+class Window:
+    """一段时间里的任务：每个任务一组事件。stores = [(任务库, 来源)]，来源 "program" 是程序记录。"""
+
+    def __init__(self, stores: Iterable[tuple[Any, str]], since: float, until: float):
+        self.since, self.until = since, until
+        self.tasks: list[dict] = []          # {"source", "meta", "events"}
+        for store, source in stores:
+            if store is None:
+                continue
+            try:
+                metas = store.list(limit=0)
+            except Exception:  # noqa: BLE001
+                continue
+            for meta in metas:
+                if float(meta.get("updated") or meta.get("created") or 0) < since:
+                    continue
+                try:
+                    evs = [e for e in store.events(meta["task_id"]) if since <= _ts(e) < until]
+                except Exception:  # noqa: BLE001
+                    continue
+                if evs:
+                    self.tasks.append({"source": source, "meta": meta, "events": evs})
+
+    def chats(self) -> list[dict]:
+        """他交给她的事（不含程序记录）：这一段里开始的。"""
+        return [t for t in self.tasks if t["source"] != "program" and any(e["type"] == "task.started" for e in t["events"])]
+
+    def events(self, type_: str | None = None, prefix: str = "") -> list[dict]:
+        out = []
+        for t in self.tasks:
+            for e in t["events"]:
+                if (type_ is None or e["type"] == type_) and e["type"].startswith(prefix):
+                    out.append(e)
+        return out
+
+
+def _ts(e: dict) -> float:
+    t = e.get("ts")
+    if isinstance(t, (int, float)):
+        return float(t)
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(str(t).replace("Z", "+00:00")).timestamp()
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def _has(task: dict, type_: str, name: str = "") -> bool:
+    return any(e["type"] == type_ and (not name or (e.get("data") or {}).get("name") == name) for e in task["events"])
+
+
+def _data(e: dict) -> dict:
+    return e.get("data") or {}
+
+
+def _pct(a: int, b: int) -> str:
+    return f"{round(100 * a / b)}%" if b else "—"
+
+
+# ---------------------------------------------------------------- 3. 体检项目
+
+def item(key: str, title: str, status: str, value: str, detail: str = "", why: str = "") -> dict:
+    """why：这一项查的是什么（给不常看的人一句话说明）。"""
+    return {"key": key, "title": title, "status": status, "label": LABEL[status], "value": value,
+            "detail": detail, "why": why}
+
+
+def rate_item(key, title, bad_n, total, warn_at, bad_at, min_n, why, detail_fn=None, higher_is_bad=True) -> dict:
+    if total < min_n:
+        return item(key, title, IDLE, f"{bad_n}/{total}", f"不到 {min_n} 件，先不下结论", why)
+    r = bad_n / total
+    if higher_is_bad:
+        status = BAD if r >= bad_at else WARN if r >= warn_at else OK
+    else:
+        status = BAD if r < bad_at else WARN if r < warn_at else OK
+    return item(key, title, status, f"{_pct(bad_n, total)}（{bad_n}/{total}）", detail_fn() if detail_fn else "", why)
+
+
+def check_memory_used(day: Window, active_memories: int) -> dict:
+    why = "每句话开始时，有关的记忆放没放进她看的内容里。12-05 之前没人查，记忆没用上也没人知道"
+    chats = day.chats()
+    caps = [_data(e) for e in day.events("cap.memory")]
+    failed = [c for c in caps if c.get("outcome") == "failed"]
+    if failed:
+        reasons = Counter(str(c.get("why") or "没写原因") for c in failed).most_common(2)
+        return item("memory_used", "记忆放进对话", BAD, f"{len(failed)} 次读不出来",
+                    "；".join(f"{r}（{n} 次）" for r, n in reasons), why)
+    if active_memories <= 0:
+        return item("memory_used", "记忆放进对话", IDLE, "还没有记忆", "", why)
+    starts = [_data(e) for t in chats for e in t["events"] if e["type"] == "task.started"]
+    if len(starts) < 5:
+        return item("memory_used", "记忆放进对话", IDLE, f"{len(starts)} 件", "不到 5 件，先不下结论", why)
+    used = sum(1 for d in starts if d.get("memories"))
+    avg = sum(len(d.get("memories") or []) for d in starts) / len(starts)
+    # 11-29 ~ 12-04：每件都有，平均 45~56 条
+    return rate_item("memory_used", "记忆放进对话", used, len(starts), 0.95, 0.8, 5, why,
+                     lambda: f"平均每件放进 {avg:.0f} 条（一共 {active_memories} 条）", higher_is_bad=False)
+
+
+def check_memory_learned(span: Window) -> dict:
+    why = "他说过的新东西，她有没有记下来（remember）。几天一条都没有，多半是“记”这一步坏了"
+    chats = span.chats()
+    n = sum(1 for e in span.events("tool.called") if _data(e).get("name") == "remember")
+    days = round((span.until - span.since) / DAY)
+    if len(chats) < 20:
+        return item("memory_learned", "新记住的", IDLE, f"{n} 条", f"{days} 天只有 {len(chats)} 件事", why)
+    # 11-30 ~ 12-04：每天 4~16 条
+    return item("memory_learned", "新记住的", OK if n else WARN, f"{days} 天 {n} 条", f"这几天 {len(chats)} 件事", why)
+
+
+def check_recall(day: Window) -> dict:
+    why = "她自己主动翻记忆、翻以前的聊天（search_memory / task_recall / search_chats）。只记录，不判对错"
+    chats = day.chats()
+    names = ("search_memory", "task_recall", "search_chats")
+    n = sum(1 for t in chats if any(_has(t, "tool.called", x) for x in names))
+    return item("recall", "主动翻记忆", OK if chats else IDLE, f"{n}/{len(chats)} 件", "", why)
+
+
+def check_failed(day: Window) -> dict:
+    why = "他交给她的事里，因为出错没做成的。12-02 有 28% 没做成（38/134），当时没人发现"
+    chats = day.chats()
+    bad = sum(1 for t in chats if _has(t, "task.failed"))
+    return rate_item("tasks_failed", "没做成的", bad, len(chats), 0.05, 0.15, 10, why)
+
+
+def check_abandoned(day: Window) -> dict:
+    why = "等模型回答等到超时、只好放弃的。平时 10%~15%，12-02 到了 22%"
+    chats = day.chats()
+    bad = sum(1 for t in chats if _has(t, "model.abandoned"))
+    return rate_item("model_abandoned", "模型等不到回答", bad, len(chats), 0.15, 0.25, 10, why)
+
+
+def check_fallback(day: Window) -> dict:
+    why = "选的模型用不了、换成备用模型的。换了能接着做，但多半说明 Key、额度或网络有问题"
+    chats = day.chats()
+    bad = sum(1 for t in chats if _has(t, "model.fallback"))
+    return rate_item("model_fallback", "换了备用模型", bad, len(chats), 0.2, 0.4, 10, why)
+
+
+def check_verified(day: Window) -> dict:
+    why = "动手做了事（用了工具）的，说“做好了”之前自己检查过没有。平时 75%~86%"
+    done = [t for t in day.chats() if _has(t, "tool.called") and _has(t, "task.completed")]
+    ok = sum(1 for t in done if _has(t, "verification.finished"))
+    return rate_item("verified", "做完自己检查", ok, len(done), 0.7, 0.5, 8, why, higher_is_bad=False)
+
+
+def check_promises(day: Window) -> dict:
+    why = "回答里说“我这就去做”却没动手，被拦下来的次数（answer.promise_check）。多了说明她爱嘴上答应"
+    chats = day.chats()
+    bad = sum(1 for t in chats if _has(t, "answer.promise_check"))
+    return rate_item("promises", "嘴上答应没做", bad, len(chats), 0.08, 0.2, 10, why)
+
+
+def check_errors(day: Window, before: set[str]) -> dict:
+    why = "程序自己出的错（diagnostics）。新出现的错要先看"
+    errs = [_data(e) for e in day.events("program.error")]
+    sigs = {str(d.get("sig") or "") for d in errs}
+    new = [d for d in errs if str(d.get("sig") or "") not in before]
+    first = Counter(str(d.get("where") or "") for d in new).most_common(3)
+    status = WARN if new else OK
+    return item("program_errors", "程序出错", status, f"{len(sigs)} 种（新的 {len({d.get('sig') for d in new})} 种）",
+                "；".join(f"{w}（{n}）" for w, n in first), why)
+
+
+def check_caps(day: Window) -> dict:
+    why = "运行账本里所有“失败”的记录（cap.*）。原来这些失败会悄悄退回、谁都看不到"
+    caps = day.events(prefix="cap.")
+    failed = [e for e in caps if _data(e).get("outcome") == "failed"]
+    if not caps:
+        return item("caps_failed", "本事失败", IDLE, "还没有记录", "这一版以前没有运行账本", why)
+    by = Counter(e["type"][4:] for e in failed).most_common(4)
+    status = BAD if len(failed) > max(3, 0.2 * len(caps)) else WARN if failed else OK
+    return item("caps_failed", "本事失败", status, f"{len(failed)}/{len(caps)} 次",
+                "；".join(f"{k}（{n}）" for k, n in by), why)
+
+
+def check_evolve(span: Window) -> dict:
+    why = "她自己复盘、学东西（evolve.studied）。几天一次都没有，说明“自己进化”没在跑"
+    n = len(span.events("evolve.studied"))
+    days = round((span.until - span.since) / DAY)
+    if not span.chats():
+        return item("evolve", "自己进化", IDLE, f"{n} 次", f"{days} 天没有做事", why)
+    return item("evolve", "自己进化", OK if n else WARN, f"{days} 天 {n} 次", "", why)
+
+
+def check_sync(sync: dict | None, now: float) -> dict:
+    why = "记忆、任务记录、设置有没有存进他的云端账号。断了的话换电脑就找不回来，开发者也看不到问题"
+    if not sync or not sync.get("signed_in"):
+        return item("cloud_sync", "云端同步", IDLE, "没登录", "", why)
+    last = float(sync.get("last_sync") or 0)
+    unsent = int(sync.get("tasks_unsent") or 0)
+    pending = int(sync.get("pending") or 0)
+    age = now - last if last else None
+    err = str(sync.get("last_error") or "")
+    if age is None or age > DAY:
+        status = BAD
+    elif age > 3600 or unsent > 50 or pending > 20:
+        status = WARN
+    else:
+        status = OK
+    value = "从没成功过" if age is None else f"{int(age // 60)} 分钟前" if age < 3600 else f"{age / 3600:.0f} 小时前"
+    bits = [f"没发出去的任务 {unsent} 件" if unsent else "", f"没发出去的记忆改动 {pending} 条" if pending else "",
+            f"上次出错：{err[:120]}" if err else ""]
+    return item("cloud_sync", "云端同步", status, value, "；".join(b for b in bits if b), why)
+
+
+# ---------------------------------------------------------------- 4. 体检
+
+def run_checks(stores: list[tuple[Any, str]], now: float, active_memories: int = 0,
+               sync: dict | None = None) -> dict:
+    day = Window(stores, now - DAY, now + 60)
+    span = Window(stores, now - 3 * DAY, now + 60)
+    before = {str(_data(e).get("sig") or "") for e in Window(stores, now - 8 * DAY, now - DAY).events("program.error")}
+    items = [
+        check_memory_used(day, active_memories),
+        check_memory_learned(span),
+        check_recall(day),
+        check_failed(day),
+        check_abandoned(day),
+        check_fallback(day),
+        check_verified(day),
+        check_promises(day),
+        check_caps(day),
+        check_errors(day, before),
+        check_evolve(span),
+        check_sync(sync, now),
+    ]
+    counts = Counter(i["status"] for i in items)
+    overall = BAD if counts[BAD] else WARN if counts[WARN] else OK if counts[OK] else IDLE
+    return {"at": now, "overall": overall, "label": LABEL[overall], "counts": dict(counts),
+            "tasks": len(day.chats()), "items": items}
+
+
+def summary(report: dict) -> str:
+    """一句话：发云端、给开发者看。"""
+    bad = [i for i in report["items"] if i["status"] in (BAD, WARN)]
+    if not bad:
+        return f"{report['label']}：最近一天 {report['tasks']} 件事"
+    return "；".join(f"{i['title']}{i['label']}（{i['value']}）" for i in bad)
+
+
+class HealthWatch:
+    """一天体检一次：存 数据目录/checkup/YYYY-MM-DD.json（留 30 天）+ 发云端。"""
+
+    KEEP = 30
+
+    def __init__(self, root: Path, stores: Callable[[], list[tuple[Any, str]]],
+                 memories: Callable[[], int], sync: Callable[[], dict | None], clock: Callable[[], float] = time.time):
+        self.root = Path(root)
+        self.stores, self.memories, self.sync, self.clock = stores, memories, sync, clock
+        self.started = clock()
+        self._lock = threading.Lock()
+
+    def _last_file(self) -> Path:
+        return self.root / "last.json"
+
+    def latest(self) -> dict | None:
+        try:
+            return json.loads(self._last_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def due(self) -> bool:
+        now = self.clock()
+        if now - self.started < WARMUP:
+            return False
+        last = self.latest()
+        return not last or now - float(last.get("at") or 0) >= EVERY
+
+    def run(self, ship: bool = True) -> dict:
+        with self._lock:
+            now = self.clock()
+            try:
+                mems = int(self.memories() or 0)
+            except Exception:  # noqa: BLE001
+                mems = 0
+            try:
+                sync = self.sync()
+            except Exception:  # noqa: BLE001
+                sync = None
+            report = run_checks(self.stores(), now, mems, sync)
+            self.root.mkdir(parents=True, exist_ok=True)
+            text = json.dumps(report, ensure_ascii=False, indent=1)
+            day = time.strftime("%Y-%m-%d", time.localtime(now))
+            (self.root / f"{day}.json").write_text(text, encoding="utf-8")
+            self._last_file().write_text(text, encoding="utf-8")
+            for old in sorted(self.root.glob("20*.json"))[:-self.KEEP]:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+            if ship:
+                from . import diagnostics
+                diagnostics.event(EVENT, overall=report["overall"], summary=summary(report)[:500],
+                                  tasks=report["tasks"],
+                                  items=[{k: i[k] for k in ("key", "status", "value", "detail")} for i in report["items"]])
+            return report
+
+    def tick(self) -> dict | None:
+        """后台每隔几秒调一次：到时间了才真的体检。"""
+        if not self.due():
+            return None
+        return self.run()
+
+
+def for_state(st, root: Path) -> "HealthWatch":
+    """server.AppState 用的：看他交给她的事 + 程序记录（出错、她自己进化、任务外的运行账本）。"""
+    def stores():
+        return [(st.tasks, ""), (st.problems.store if st.problems is not None else None, "program")]
+
+    def memories():
+        from .memory import NOT_ABOUT_HIM
+        if st.memory is None:
+            return 0
+        return sum(1 for m in st.memory.list_all() if m.status == "active" and m.kind not in NOT_ABOUT_HIM)
+
+    def sync():
+        return st.pi.status(lambda x: "") if st.pi is not None else None
+    return HealthWatch(root, stores, memories, sync)
+
+
+__all__ = ["mark", "fell_back", "run_checks", "summary", "HealthWatch", "for_state", "Window", "OK", "WARN", "BAD", "IDLE", "EVENT"]
