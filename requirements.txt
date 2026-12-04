@@ -9,5 +9,8 @@ websockets>=12
 mcp>=2.3,<3
 # 桌面版的托盘图标（只在 Windows 上装；会顺带装上 Pillow 画图标）
 pystray>=0.19.5; sys_platform == "win32"
+# 看图：太大了先缩小再送去看（vision.shrink）。以前只靠 Windows 的 pystray 顺带装进来，
+# 别的系统（开发机、Linux/Mac、CI）没有，缩图静默失效 → 整个桌面的大截图会超时看不完。
+Pillow>=10
 # 读 PDF（纯 Python，documents.py）；Word / Excel / PPT 用 Python 自带的 zip / XML 读，不用另外装
 pypdf>=5

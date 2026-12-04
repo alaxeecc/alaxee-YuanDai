@@ -234,3 +234,23 @@ def test_lock_file_pins_every_requirement_the_installer_installs():
         assert r.specifier.contains(lock[name], prereleases=True), f"{name}=={lock[name]} 不满足 {r.specifier}：跑 bash packaging/lock_deps.sh"
     text = (WIN / "build.ps1").read_text(encoding="utf-8-sig")
     assert "-c $lock" in text and "requirements-lock-windows.txt" in text
+
+
+def test_release_runs_the_tests_before_building():
+    """做安装包之前必须先跑测试（2026-12-05）。
+
+    以前 ci.ps1 只调 build.ps1，build.ps1 里只有一个“能不能 import”的试加载：一个改坏的提交合进 main，
+    半小时后就成了安装包、装到他电脑上（updates.py 还会自动更新），中间没有任何拦截。
+    现在 ci.ps1 先按锁文件装组件、跑 `python -m pytest -q tests`，挂了就 throw，不出安装包。
+
+    这条测试防的是“以后有人嫌慢又把这段删掉/挪到打包后面”：跑测试那一步必须在调 build.ps1 之前，
+    而且必须用锁文件装组件（不然拉的是最新上游，测试挂不挂和安装包里装的不是同一套）。
+    """
+    ps = (WIN / "ci.ps1").read_text(encoding="utf-8-sig")
+    testing = ps.index("python -m pytest -q tests")
+    building = ps.index('windows\\build.ps1"')
+    assert testing < building, "跑测试必须排在打安装包之前"
+    install = ps.index("requirements-lock-windows.txt")
+    assert install < testing, "装测试组件时就要按锁文件钉版本，不能等到打包时"
+    assert "Run-Checked" in ps and "throw" in ps              # 挂了就停：不是只打印一行
+    assert "YUANDAI_SKIP_TESTS" in ps                          # 紧急跳过必须留痕，不能悄悄不做
