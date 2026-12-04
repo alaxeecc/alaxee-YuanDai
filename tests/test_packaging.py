@@ -240,7 +240,7 @@ def test_release_runs_the_tests_before_building():
     """做安装包之前先跑测试（2026-12-05；守门的写法来自豆包的 #264）。
 
     防的是以后有人嫌慢把这段删掉、挪到打包后面、或者不按锁文件装（那样测的和安装包里装的不是同一套版本）。
-    $TestsBlock 现在是“只报告”：Windows 上第一次全过以后改成 $true，这条测试不管它是哪个值。
+    v2026.1204.1919 在 Windows 上第一次全过，拦截打开了（$TestsBlock = $true）：不许悄悄改回“只报告”。
     """
     ps = (WIN / "ci.ps1").read_text(encoding="utf-8-sig")
     assert (WIN / "ci.ps1").read_bytes().startswith(b"\xef\xbb\xbf")     # Windows PowerShell 5.1 没 BOM 会把中文读坏
@@ -249,6 +249,6 @@ def test_release_runs_the_tests_before_building():
     assert testing < building, "跑测试必须排在打安装包之前"
     install = ps.index("-c requirements-lock-windows.txt")
     assert install < testing, "装测试组件时就按锁文件钉版本"
-    assert "$TestsBlock" in ps and 'throw "发布前测试没全过' in ps          # 打开拦截以后，没过就不出安装包
+    assert "$TestsBlock = $true" in ps and 'throw "发布前测试没全过' in ps   # 没过就不出安装包
     assert "$pipCode -ne 0" in ps                                          # 组件没装上也算没过，不能当成“测试全过”
     assert "YUANDAI_SKIP_TESTS" in ps and "::warning title=这次没跑发布前测试" in ps   # 紧急跳过必须留痕
