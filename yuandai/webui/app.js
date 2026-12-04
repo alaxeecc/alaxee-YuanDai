@@ -1930,7 +1930,10 @@ function renderSky() {
   if (!window.MemSky) return;
   if (!skyMounted) {
     skyMounted = true;
-    MemSky.mount(skyRoot, { onOpen: (m) => { if (skyRoot.dataset.open === "1") skyShow(m); else skyOpen(true); } });
+    MemSky.mount(skyRoot, {
+      onOpen: (m) => { if (skyRoot.dataset.open === "1") skyShow(m); else skyOpen(true); },
+      onMode: ({ picked, follow }) => { const b = $("#sky-follow"); b.hidden = !picked; b.setAttribute("aria-pressed", follow ? "true" : "false"); },
+    });
     try { if (localStorage.getItem("yuandai-sky-open") === "1") skyOpen(true); } catch (_) { /* 无痕模式 */ }
   }
   const active = memAll.filter((m) => memState_(m) === "active");
@@ -1944,8 +1947,14 @@ $("#sky-open").addEventListener("click", () => skyOpen(true));
 $("#sky-close").addEventListener("click", () => skyOpen(false));
 $("#sky-card-x").addEventListener("click", () => { $("#sky-card").hidden = true; MemSky.unpick(); });
 $("#sky-search").addEventListener("input", () => renderSky());
+$("#sky-follow").addEventListener("click", () => MemSky.setFollow(!MemSky.follow));
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || skyRoot.dataset.open !== "1" || !skyRoot.offsetParent) return;
+  if (skyRoot.dataset.open !== "1" || !skyRoot.offsetParent) return;
+  if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !$("#sky-card").hidden && !e.target.closest("input, textarea, [contenteditable]")) {
+    if (MemSky.step(e.key === "ArrowLeft" ? -1 : 1)) e.preventDefault();   // 同一片里按时间走到上一颗 / 下一颗
+    return;
+  }
+  if (e.key !== "Escape") return;
   if (!$("#sky-card").hidden) { $("#sky-card").hidden = true; MemSky.unpick(); } else skyOpen(false);
 });
 

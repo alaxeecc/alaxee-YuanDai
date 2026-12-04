@@ -1,26 +1,34 @@
-// 记忆星图（12-04）：她记得的事不再一打开就是一张列表——一个人的记忆不会像列表一样摆出来给你看。
-// 借 DSH 社区“星汐”的点子，做成远黛自己的：
-//   · 一条记忆一颗柔光珍珠星，越新越亮、越旧越暗（不会消失）；
-//   · 按类别聚成几片星系，每片形状不一样：关于你 = 旋臂星系，她自己 = 一圈星环，她学到的 = 晶体，
-//     聊过的事 = 斜贯过去的一道银河（按日子排）；颜色取自守夜图标里的极光（粉、紫、薄荷）和晨光（蜜桃）；
-//   · 连接不是直线：同一片里连成星座（弯的光丝）；说到同一件事的两颗星之间，有像神经突触一样的细丝，
-//     悬停时亮起，光点顺着它流过去；
-//   · 点一颗星：看这条记忆、它背后的原话；能否定、能改（app.js 里同一张卡片）。
-// 只用 canvas，不依赖别的库；“减少动态效果”时不闪、不流动。
+// 记忆星图（12-04 第二版）：她记得的事不是一张列表，是一片星空。
+// 主人对第一版说的：会闪；要像图标的动画那样丝滑；排列要有意义；点一颗星要能飞进去，视角能跟着、也能自己转。
+// 这一版的做法：
+//   · 不闪：星不再各自忽明忽暗（第一版每颗星的亮度按各自的相位抖，几百颗叠起来就是闪）；
+//     亮暗只表示新旧，变化（悬停、搜索、点开）都是缓过去的，不跳。展开 / 收起时画布不再重排、不留空帧。
+//   · 丝滑：镜头有“目标”，每帧向目标缓过去（和图标的晨星一样慢慢到位）；整片星空极慢地轻轻摆动，带一点景深，
+//     近的星走得快、远的走得慢，所以是“空间”而不是一张贴图。
+//   · 有意义的排列：
+//       关于你 = 旋臂星系，一条旋臂一种（你的事、喜好、计划、经历），越靠近核心越新；
+//       她自己 = 一圈星环，从顶上顺时针由旧到新；
+//       她学到的 / 她在网上学会的 = 晶体，说的是同一件事的挨在一起；
+//       聊过的事 = 斜贯过去的一道银河，按日子从左下流到右上，标出月份。
+//     连接不是直线：同一片里连成星座（弯的光丝）；说到同一件事的两颗星之间有神经突触一样的细丝。
+//   · 点一颗星：镜头飞过去、拉近，相关的星亮起并标出一句话；默认“跟随”：视角绕着这颗星慢慢转；
+//     拖动就变成自由看，按“跟随”回来；← → 在同一片里按时间走到上一颗 / 下一颗。
+// 只用 canvas，不依赖别的库；“减少动态效果”时不摆动、不流动，镜头直接到位。
 (function () {
   "use strict";
   const TAU = Math.PI * 2;
-  const GOLD = Math.PI * (3 - Math.sqrt(5));
-  const GALAXIES = [   // id, 名字, 包含的类别, 形状, 颜色
-    { id: "about", name: "关于你", kinds: ["fact", "preference", "plan", "event", "other"], form: "spiral", color: [242, 141, 184] },
-    { id: "self", name: "她自己", kinds: ["self"], form: "ring", color: [201, 167, 245] },
-    { id: "lesson", name: "她学到的", kinds: ["lesson"], form: "crystal", color: [150, 228, 212] },
-    { id: "knowledge", name: "她在网上学会的", kinds: ["knowledge"], form: "crystal", color: [170, 206, 255] },
-    { id: "episode", name: "聊过的事", kinds: ["episode"], form: "stream", color: [255, 206, 168] },
+  const GALAXIES = [   // id, 名字, 包含的类别, 形状, 颜色, 景深
+    { id: "about", name: "关于你", kinds: ["fact", "preference", "plan", "event", "other"], form: "spiral", color: [242, 141, 184], z: 0 },
+    { id: "self", name: "她自己", kinds: ["self"], form: "ring", color: [201, 167, 245], z: -0.18 },
+    { id: "lesson", name: "她学到的", kinds: ["lesson"], form: "crystal", color: [150, 228, 212], z: 0.14 },
+    { id: "knowledge", name: "她在网上学会的", kinds: ["knowledge"], form: "crystal", color: [170, 206, 255], z: 0.24 },
+    { id: "episode", name: "聊过的事", kinds: ["episode"], form: "stream", color: [255, 206, 168], z: 0 },
   ];
-  // 每片星系的中心（以画布短边为单位，0,0 在中间）
+  const ARMS = { fact: "你的事", preference: "喜好", plan: "计划", event: "经历", other: "其他" };
+  // 每片星系的中心（世界坐标，和画布大小无关：缩放窗口只动镜头，不重排星）
   const CENTERS = { about: [-0.32, 0.02], self: [0.42, -0.30], lesson: [0.46, 0.30], knowledge: [0.02, -0.42], episode: [0, 0] };
-  const reduce = () => window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const HOME = { x: 0, y: 0, z: 0, k: 1, yaw: 0, pitch: -0.2, ox: 0 };
+  const reduce = () => !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
 
   function hash(s) {            // 稳定的伪随机：同一条记忆每次都在同一个位置
     let h = 2166136261;
@@ -36,70 +44,172 @@
   }
   function rgba(c, a) { return `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
   function mix(c, d, k) { return [0, 1, 2].map((i) => Math.round(c[i] + (d[i] - c[i]) * k)); }
+  function ease(cur, goal, a) { return cur + (goal - cur) * a; }
+  function short(s, n) { s = String(s || "").replace(/\s+/g, " "); return s.length > n ? s.slice(0, n) + "…" : s; }
+
+  // 说到同一件事的几条排在一起（晶体里就挨着）：按少见的双字词重合度连成几簇，大簇在前，簇里新的在前
+  function clusterOrder(ms) {
+    const byTime = (a, b) => (b.created_at || 0) - (a.created_at || 0);
+    if (ms.length < 3 || ms.length > 600) return [...ms].sort(byTime);
+    const words = ms.map((m) => bigrams(m.content)), df = new Map();
+    for (const w of words) for (const x of w) df.set(x, (df.get(x) || 0) + 1);
+    const common = Math.max(3, ms.length * 0.15);
+    const rare = words.map((w) => new Set([...w].filter((x) => df.get(x) <= common)));
+    const up = ms.map((_, i) => i), find = (i) => (up[i] === i ? i : (up[i] = find(up[i])));
+    for (let i = 0; i < ms.length; i++) for (let j = i + 1; j < ms.length; j++) {
+      let sc = 0;
+      for (const x of rare[i]) if (rare[j].has(x)) sc += 1 / Math.log(2 + df.get(x));
+      if (sc / Math.sqrt(Math.max(1, rare[i].size) * Math.max(1, rare[j].size)) >= 0.22) up[find(i)] = find(j);
+    }
+    const groups = new Map();
+    ms.forEach((m, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(m); });
+    return [...groups.values()].map((g) => g.sort(byTime))
+      .sort((a, b) => b.length - a.length || (b[0].created_at || 0) - (a[0].created_at || 0)).flat();
+  }
 
   const Sky = {
-    root: null, canvas: null, ctx: null, tip: null, onOpen: null,
-    stars: [], links: [], threads: [], groups: [], byId: {}, query: "", hits: null,
-    view: { x: 0, y: 0, k: 1 }, w: 0, h: 0, dpr: 1, unit: 1,
-    hover: null, picked: null, drag: null, raf: 0, t0: performance.now(), sprites: {}, dust: [],
+    root: null, canvas: null, ctx: null, tip: null, onOpen: null, onMode: null,
+    stars: [], links: [], threads: [], groups: [], marks: [], byId: {}, query: "", hits: null,
+    cam: { ...HOME }, goal: { ...HOME }, follow: true, open: false,
+    w: 0, h: 0, dpr: 1, S: 300, unit: 1,
+    hover: null, picked: null, drag: null, raf: 0, last: 0, t0: (typeof performance !== "undefined" ? performance.now() : 0),
+    sprites: {}, dust: [], labelA: 0,
 
     mount(root, opts) {
-      this.root = root; this.onOpen = (opts && opts.onOpen) || null;
+      this.root = root; this.onOpen = (opts && opts.onOpen) || null; this.onMode = (opts && opts.onMode) || null;
       this.canvas = root.querySelector("canvas");
       this.ctx = this.canvas.getContext("2d");
       this.tip = root.querySelector(".sky-tip");
       new ResizeObserver(() => this.resize()).observe(root);
       const c = this.canvas;
+      c.addEventListener("contextmenu", (e) => e.preventDefault());
       c.addEventListener("pointermove", (e) => this.move(e));
-      c.addEventListener("pointerleave", () => { this.hover = null; this.tipOff(); this.kick(); });
-      c.addEventListener("pointerdown", (e) => { this.drag = { x: e.clientX, y: e.clientY, vx: this.view.x, vy: this.view.y, moved: false }; c.setPointerCapture(e.pointerId); });
+      c.addEventListener("pointerleave", () => { if (!this.drag) { this.hover = null; this.tipOff(); } });
+      c.addEventListener("pointerdown", (e) => {
+        const turn = e.button === 2 || e.shiftKey;
+        this.drag = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, lt: performance.now(), vx: 0, vy: 0, turn, moved: false };
+        c.setPointerCapture(e.pointerId);
+      });
       c.addEventListener("pointerup", (e) => {
         const d = this.drag; this.drag = null;
-        if (d && !d.moved) { const s = this.pick(e); this.picked = s; if (s && this.onOpen) this.onOpen(s.m, s); this.kick(); }
+        if (!d) return;
+        if (!d.moved) { const s = this.pick(e); if (s) this.select(s, true); return; }
+        if (!d.turn && !reduce()) {                       // 松手后再滑一小段，慢慢停
+          const [wx, wy, wz] = this.screenToWorld(-d.vx * 140, -d.vy * 140, this.goal);
+          this.goal.x += wx; this.goal.y += wy; this.goal.z += wz;
+        }
       });
       c.addEventListener("wheel", (e) => {
         e.preventDefault();
-        const r = c.getBoundingClientRect(), px = e.clientX - r.left - this.w / 2, py = e.clientY - r.top - this.h / 2;
-        const k = Math.min(4, Math.max(0.5, this.view.k * Math.exp(-e.deltaY * 0.0015)));
-        this.view.x = px - (px - this.view.x) * (k / this.view.k);
-        this.view.y = py - (py - this.view.y) * (k / this.view.k);
-        this.view.k = k; this.kick();
+        const g = this.goal, k = Math.min(6, Math.max(0.5, g.k * Math.exp(-e.deltaY * 0.0015)));
+        if (!(this.picked && this.follow)) {             // 跟随时绕着那颗星拉近；否则拉近鼠标下面那一点
+          const r = c.getBoundingClientRect();
+          const px = e.clientX - r.left - this.w / 2 - g.ox, py = e.clientY - r.top - this.h / 2;
+          const f = 1 / g.k - 1 / k;
+          const [wx, wy, wz] = this.screenToWorld(px * f, py * f, { ...g, k: 1 });
+          g.x += wx; g.y += wy; g.z += wz;
+        }
+        g.k = k; this.kick();
       }, { passive: false });
-      c.addEventListener("dblclick", () => { this.view = { x: 0, y: 0, k: 1 }; this.kick(); });
+      c.addEventListener("dblclick", () => { this.setFollow(false); Object.assign(this.goal, HOME, { ox: this.goal.ox }); this.kick(); });
       document.addEventListener("visibilitychange", () => this.kick());
       new MutationObserver(() => { this.sprites = {}; this.kick(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-p"] });
       this.resize();
+      this.cam = { ...this.goal };
     },
 
     resize() {
       if (!this.root) return;
       const r = this.root.getBoundingClientRect();
       this.dpr = Math.min(2, window.devicePixelRatio || 1);
-      this.w = Math.max(1, r.width); this.h = Math.max(1, r.height);
-      this.canvas.width = Math.round(this.w * this.dpr); this.canvas.height = Math.round(this.h * this.dpr);
-      this.canvas.style.width = this.w + "px"; this.canvas.style.height = this.h + "px";
+      const w = Math.max(1, r.width), h = Math.max(1, r.height);
       const open = this.root.dataset.open === "1";
-      this.unit = open ? Math.min(this.w, this.h * 1.5) * 0.5 : 300;
-      this.layout();
-      if (open !== this.open) { this.open = open; this.view = { x: 0, y: 0, k: 1 }; this.picked = null; this.hover = null; this.tipOff(); }
-      if (!open) this.fit();
+      const S = open ? Math.min(w, h * 1.5) * 0.5 : 300;
+      if (w !== this.w || h !== this.h) {
+        this.w = w; this.h = h;
+        this.canvas.width = Math.round(w * this.dpr); this.canvas.height = Math.round(h * this.dpr);
+        this.canvas.style.width = w + "px"; this.canvas.style.height = h + "px";
+        this.makeDust();
+      }
+      this.cam.k *= this.S / S; this.S = S;                 // 换了比例尺，镜头里的大小不跳
+      if (open !== this.open) {
+        this.open = open; this.hover = null; this.tipOff();
+        if (!open) { this.picked = null; this.emitMode(); }
+        Object.assign(this.goal, open ? HOME : this.fitView());
+      } else if (!open) Object.assign(this.goal, this.fitView());
+      this.draw(performance.now());                          // 改了画布大小会清空它：马上补一帧，不留空帧
       this.kick();
     },
 
-    fit() {                                 // 收着：整片星空缩小，放进那一线里
-      if (!this.stars.length) { this.view = { x: 0, y: 0, k: 1 }; return; }
+    fitView() {                                   // 收着：整片星空斜躺着，放进那一线里
+      const v = { ...HOME, pitch: -0.95, ox: 0 };
+      if (!this.stars.length) return v;
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const s of this.stars) { x0 = Math.min(x0, s.x); x1 = Math.max(x1, s.x); y0 = Math.min(y0, s.y); y1 = Math.max(y1, s.y); }
-      const k = Math.min(1.4, (this.w - 40) / Math.max(1, x1 - x0), (this.h - 24) / Math.max(1, y1 - y0));
-      this.view = { x: -(x0 + x1) / 2 * k, y: -(y0 + y1) / 2 * k, k };
+      for (const s of this.stars) {
+        const p = this.project(s.x, s.y, s.z, { ...v, k: 1 });
+        if (!p) continue;
+        x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]);
+      }
+      if (!isFinite(x0)) return v;
+      const mid = this.screenToWorld((x0 + x1) / 2 - this.w / 2, (y0 + y1) / 2 - this.h / 2, { ...v, k: 1 });
+      v.k = Math.min(1.4, (this.w - 40) / Math.max(1, x1 - x0), (this.h - 24) / Math.max(1, y1 - y0));
+      v.x = mid[0]; v.y = mid[1]; v.z = mid[2];
+      return v;
     },
+
+    // ---------------------------------------------------------------- 镜头
+    project(x, y, z, c, S) {                      // 世界 → 屏幕：先转（偏航、俯仰），再按景深放大
+      let X = x - c.x, Y = y - c.y, Z = z - c.z;
+      const cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), cp = Math.cos(c.pitch), sp = Math.sin(c.pitch);
+      const X1 = X * cy + Z * sy, Z1 = -X * sy + Z * cy;
+      const Y2 = Y * cp - Z1 * sp, Z2 = Y * sp + Z1 * cp;
+      const den = 1 - Z2 * 0.32 * Math.sqrt(c.k);            // 拉得越近，景深越明显：像飞进去
+      if (den < 0.14) return null;                            // 已经飞过去了
+      const f = 1 / den, s = (S || this.S) * c.k * f;
+      return [this.w / 2 + c.ox + X1 * s, this.h / 2 + Y2 * s, f];
+    },
+    screenToWorld(dx, dy, c) {                    // 屏幕上的一段位移 → 世界里的（在镜头面上）
+      const s = this.S * c.k, X = dx / s, Y = dy / s;
+      const cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), cp = Math.cos(c.pitch), sp = Math.sin(c.pitch);
+      return [X * cy + Y * sp * sy, Y * cp, X * sy - Y * sp * cy];
+    },
+    cardRoom() { return this.open && this.w > 640 ? -Math.min(200, this.w * 0.2) : 0; },
+
+    select(s, open) {                             // 飞到这颗星：拉近，默认跟随
+      this.picked = s; this.hover = null; this.tipOff();
+      Object.assign(this.goal, { x: s.x, y: s.y, z: s.z, k: Math.max(this.goal.k, 2.6), ox: this.cardRoom() });
+      this.follow = true; this.emitMode();
+      if (open && this.onOpen) this.onOpen(s.m, s);
+      this.kick();
+    },
+    step(dir) {                                   // ← →：同一片里按时间走到上一颗 / 下一颗
+      const s = this.picked;
+      if (!s) return false;
+      const gr = this.groups.find((g) => g.g === s.g);
+      const list = [...gr.stars].sort((a, b) => (a.m.created_at || 0) - (b.m.created_at || 0));
+      const o = list[list.indexOf(s) + dir];
+      if (o) this.select(o, true);
+      return !!o;
+    },
+    setFollow(on) {
+      this.follow = !!on;
+      if (on && this.picked) Object.assign(this.goal, { x: this.picked.x, y: this.picked.y, z: this.picked.z, k: Math.max(this.goal.k, 2.6) });
+      this.emitMode(); this.kick();
+    },
+    emitMode() { if (this.onMode) this.onMode({ picked: !!this.picked, follow: this.follow }); },
+    unpick() { this.picked = null; this.goal.ox = 0; this.emitMode(); this.kick(); },
 
     // ---------------------------------------------------------------- 数据 → 星
     set(memories, query) {
       const list = (memories || []).filter((m) => m && m.id && m.content);
       const key = list.map((m) => m.id + (m.updated_at || "")).join("|");
       this.query = (query || "").trim();
-      if (key !== this.key) { this.key = key; this.mems = list; this.layout(); }
+      if (key !== this.key) {
+        const first = !this.key;
+        this.key = key; this.mems = list; this.layout();
+        if (this.root && !this.open) Object.assign(this.goal, this.fitView());
+        if (first) this.cam = { ...this.goal };              // 第一次：镜头直接到位，星慢慢亮起来
+      }
       this.filter(); this.kick();
     },
 
@@ -116,60 +226,90 @@
     layout() {
       const mems = this.mems || [];
       const now = Date.now() / 1000;
-      this.stars = []; this.links = []; this.threads = []; this.groups = []; this.byId = {};
-      if (!this.w) return;
-      const present = GALAXIES.filter((g) => mems.some((m) => g.kinds.includes(m.kind) || (g.id === "about" && !GALAXIES.some((x) => x.kinds.includes(m.kind)))));
+      const old = this.byId;                                  // 已有的星从原来的位置缓过去，新的星慢慢亮起来
+      this.stars = []; this.links = []; this.threads = []; this.groups = []; this.marks = []; this.byId = {};
+      const home = (m) => GALAXIES.find((g) => g.kinds.includes(m.kind)) || GALAXIES[0];
+      const present = GALAXIES.filter((g) => mems.some((m) => home(m) === g));
+      const solo = present.length === 1 || (present.length === 2 && present.some((x) => x.id === "episode"));
       for (const g of present) {
-        const ms = mems.filter((m) => g.kinds.includes(m.kind) || (g.id === "about" && !GALAXIES.some((x) => x.kinds.includes(m.kind))));
-        ms.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));            // 新的在前：旋臂里离核心近
+        let ms = mems.filter((m) => home(m) === g);
+        ms = g.form === "crystal" ? clusterOrder(ms) : ms.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
         const [cx0, cy0] = CENTERS[g.id] || [0, 0];
-        const solo = present.length === 1 || (present.length === 2 && present.some((x) => x.id === "episode"));
-        const cx = (solo && g.id !== "episode" ? 0 : cx0) * this.unit, cy = (solo && g.id !== "episode" ? 0 : cy0) * this.unit;
+        const cx = solo && g.id !== "episode" ? 0 : cx0, cy = solo && g.id !== "episode" ? 0 : cy0;
         const n = ms.length;
-        const R = (g.form === "stream" ? 1 : Math.min(0.42, 0.07 + 0.034 * Math.sqrt(n))) * this.unit * (solo ? 1.5 : 1);
-        const group = { g, cx, cy, R, stars: [] };
+        const R = (g.form === "stream" ? 1 : Math.min(0.42, 0.07 + 0.034 * Math.sqrt(n))) * (solo ? 1.5 : 1);
+        const group = { g, cx, cy, cz: g.z, R, stars: [], arms: [] };
+        const pos = this.place(g, ms, cx, cy, R, group);
         ms.forEach((m, i) => {
-          const p = this.place(g.form, m, i, n, cx, cy, R);
+          const p = pos[i];
           const age = Math.max(0, now - (m.created_at || now)) / 86400;
-          const s = { m, g, x: p[0], y: p[1], lat: p[2], i,
+          const was = old && old[m.id];
+          const s = { m, g, x: p[0], y: p[1], z: g.z + p[2], lat: p[3], i,
             bright: 0.32 + 0.68 * Math.exp(-age / 40), size: (m.core ? 1.35 : 1) * (g.form === "stream" ? 0.75 : 1),
-            phase: rnd(m.id, "ph") * TAU, speed: 0.6 + rnd(m.id, "sp") * 1.2, words: bigrams(m.content) };
+            words: bigrams(m.content), sx: NaN, sy: NaN, sf: 0,
+            dx: was ? was.dx : p[0], dy: was ? was.dy : p[1], dz: was ? was.dz : g.z + p[2], a: was ? was.a : 0, grow: was ? was.grow : 1 };
           this.stars.push(s); group.stars.push(s); this.byId[m.id] = s;
         });
         this.groups.push(group);
         this.threads.push(...this.constellation(group));
       }
+      if (this.picked) this.picked = this.byId[this.picked.m.id] || null;
+      if (this.hover) this.hover = this.byId[this.hover.m.id] || null;
       this.synapses();
-      this.makeDust();
+      if (!this.dust.length) this.makeDust();
     },
 
-    place(form, m, i, n, cx, cy, R) {
-      const j = (k) => rnd(m.id, k) - 0.5;
-      if (form === "spiral") {              // 两条旋臂，新的离核心近
-        const f = Math.sqrt((i + 0.6) / (n + 0.6));
-        const arm = i % 2 ? Math.PI : 0;
-        const th = arm + f * 3.4 + j("a") * 0.5;
-        const r = R * f * (0.92 + j("r") * 0.25);
-        return [cx + Math.cos(th) * r * 1.15, cy + Math.sin(th) * r * 0.78];
+    place(g, ms, cx, cy, R, group) {
+      const j = (m, k) => rnd(m.id, k) - 0.5;
+      const n = ms.length;
+      if (g.form === "spiral") {             // 一条旋臂一种；越靠近核心越新
+        const kinds = Object.keys(ARMS).filter((k) => ms.some((m) => (ARMS[m.kind] ? m.kind : "other") === k));
+        const arms = kinds.map((k, a) => ({ kind: k, name: ARMS[k], th0: (a / kinds.length) * TAU - Math.PI / 2, list: [] }));
+        const at = new Map(arms.map((a) => [a.kind, a]));
+        const out = new Array(n);
+        ms.forEach((m, i) => at.get(ARMS[m.kind] ? m.kind : "other").list.push(i));
+        for (const arm of arms) {
+          const L = arm.list.length;
+          arm.list.forEach((idx, r) => {
+            const m = ms[idx], f = Math.sqrt((r + 0.8) / (L + 0.8));
+            const th = arm.th0 + f * 2.7 + j(m, "a") * 0.32;
+            const rr = R * (0.12 + 0.88 * f) * (0.94 + j(m, "r") * 0.18);
+            out[idx] = [cx + Math.cos(th) * rr * 1.15, cy + Math.sin(th) * rr * 0.78, j(m, "z") * 0.08 * (1.2 - f)];
+          });
+          const th = arm.th0 + 2.7 + 0.35, rr = R * 1.12;
+          group.arms.push({ name: arm.name, x: cx + Math.cos(th) * rr * 1.15, y: cy + Math.sin(th) * rr * 0.78 });
+        }
+        return out;
       }
-      if (form === "ring") {                // 一圈星环，略带倾斜
-        const th = (i / Math.max(1, n)) * TAU + j("a") * 0.25 - Math.PI / 2;
-        const r = R * (0.9 + j("r") * 0.22);
-        return [cx + Math.cos(th) * r, cy + Math.sin(th) * r * 0.62];
+      if (g.form === "ring") {               // 一圈星环：从顶上顺时针，由旧到新
+        return ms.map((m, i) => {
+          const th = ((n - 1 - i) / Math.max(1, n)) * TAU + j(m, "a") * 0.2 - Math.PI / 2;
+          const r = R * (0.92 + j(m, "r") * 0.16);
+          return [cx + Math.cos(th) * r, cy + Math.sin(th) * r * 0.62, Math.sin(th) * 0.06];
+        });
       }
-      if (form === "crystal") {             // 六角晶格，一圈一圈往外长
-        const ax = hexSpiral(i);
+      if (g.form === "crystal") {            // 六角晶格，一圈一圈往外长；说同一件事的排在一起，就挨着
         const s = R / Math.max(1.4, Math.sqrt(n) * 0.95);
-        const x = s * (ax[0] + ax[1] / 2) * 1.06, y = s * ax[1] * 0.92;
-        return [cx + x + j("x") * s * 0.12, cy + y + j("y") * s * 0.12, ax];
+        return ms.map((m, i) => {
+          const ax = hexSpiral(i);
+          const x = s * (ax[0] + ax[1] / 2) * 1.06, y = s * ax[1] * 0.92;
+          return [cx + x + j(m, "x") * s * 0.12, cy + y + j(m, "y") * s * 0.12, j(m, "z") * 0.05, ax];
+        });
       }
-      // stream：一道斜贯画面的银河，按日子从左下流到右上（新的在右上）
-      const t = n <= 1 ? 0.5 : 1 - i / (n - 1);
-      const u = this.unit;
-      const bx = -0.95 * u + t * 1.9 * u, by = 0.5 * u - t * 1.0 * u;
-      const wob = Math.sin(t * 5.2) * 0.06 * u;
-      const spread = (j("s") + j("s2")) * 0.13 * u;
-      return [bx + spread * 0.6 + wob * 0.4, by + spread + wob];
+      // stream：一道斜贯画面的银河，按日子从左下流到右上（新的在右上），越新越近
+      let month = "";
+      const out = ms.map((m, i) => {
+        const t = n <= 1 ? 0.5 : 1 - i / (n - 1);
+        const bx = -0.95 + t * 1.9, by = 0.5 - t * 1.0;
+        const wob = Math.sin(t * 5.2) * 0.06;
+        const spread = (j(m, "s") + j(m, "s2")) * 0.13;
+        return [bx + spread * 0.6 + wob * 0.4, by + spread + wob, (t - 0.5) * 0.5];
+      });
+      for (let i = n - 1; i >= 0; i--) {     // 每个月第一颗星旁边标月份
+        const d = new Date((ms[i].created_at || 0) * 1000), mo = `${d.getMonth() + 1}月`;
+        if (ms[i].created_at && mo !== month) { month = mo; this.marks.push({ text: mo, x: out[i][0], y: out[i][1] + 0.09, z: out[i][2] }); }
+      }
+      return out;
     },
 
     constellation(group) {
@@ -194,20 +334,15 @@
         if (st.length === 2) out.pop();
         return out;
       }
-      // 旋臂：最小生成树（星座的骨架），再给每颗星补一条最近的
-      const n = st.length, inT = new Array(n).fill(false), best = new Array(n).fill(Infinity), from = new Array(n).fill(-1);
-      best[0] = 0;
-      for (let k = 0; k < n; k++) {
-        let u = -1;
-        for (let i = 0; i < n; i++) if (!inT[i] && (u < 0 || best[i] < best[u])) u = i;
-        inT[u] = true;
-        if (from[u] >= 0) out.push([st[from[u]], st[u], 1]);
-        for (let v = 0; v < n; v++) {
-          if (inT[v]) continue;
-          const d = (st[u].x - st[v].x) ** 2 + (st[u].y - st[v].y) ** 2;
-          if (d < best[v]) { best[v] = d; from[v] = u; }
-        }
+      // 旋臂：同一条臂上由新到旧连成一串（星座的骨架），臂和核心之间由最近的一颗接上
+      const arms = new Map();
+      for (const s of st) { const k = ARMS[s.m.kind] ? s.m.kind : "other"; if (!arms.has(k)) arms.set(k, []); arms.get(k).push(s); }
+      const heads = [];
+      for (const list of arms.values()) {
+        for (let i = 1; i < list.length; i++) out.push([list[i - 1], list[i], 1]);
+        heads.push(list[0]);
       }
+      for (let i = 1; i < heads.length; i++) out.push([heads[i - 1], heads[i], 0.6]);
       return out;
     },
 
@@ -240,9 +375,47 @@
       }
     },
 
-    makeDust() {
-      const n = Math.round((this.w * this.h) / 2600);
-      this.dust = Array.from({ length: n }, (_, i) => [hash("d" + i) - 0.5, hash("e" + i) - 0.5, hash("f" + i)]);
+    makeDust() {                           // 远处的星尘：在星系后面，镜头摆动时走得慢（景深）
+      this.dust = Array.from({ length: 240 }, (_, i) => [(hash("d" + i) - 0.5) * 4.2, (hash("e" + i) - 0.5) * 2.8, -0.6 - hash("g" + i) * 1.4, hash("f" + i)]);
+    },
+
+    // ---------------------------------------------------------------- 每帧：镜头和星都向目标缓过去
+    tick(t) {
+      const still = reduce();
+      const dt = Math.min(0.05, Math.max(0, (t - (this.last || t)) / 1000)); this.last = t;
+      const a = still ? 1 : 1 - Math.exp(-dt / 0.32), b = still ? 1 : 1 - Math.exp(-dt / 0.22);
+      const g = this.goal, c = this.cam;
+      if (this.picked && this.follow && !this.drag) {
+        g.x = this.picked.x; g.y = this.picked.y; g.z = this.picked.z;
+        if (!still) g.yaw += dt * 0.07;                       // 跟随：绕着这颗星慢慢转
+      }
+      for (const key of ["x", "y", "z", "k", "yaw", "pitch", "ox"]) c[key] = ease(c[key], g[key], a);
+      const focus = this.hover || this.picked;
+      const around = (f) => {                                   // 这颗星和连着它的星
+        const out = new Set();
+        if (!f) return out;
+        out.add(f);
+        for (const l of this.links) { if (l.a === f) out.add(l.b); if (l.b === f) out.add(l.a); }
+        for (const [p, q] of this.threads) { if (p === f) out.add(q); if (q === f) out.add(p); }
+        return out;
+      };
+      this.near = around(this.picked);                          // 点开的那颗一直亮着；悬停别的星时两边都亮
+      const lit = new Set([...this.near, ...around(this.hover)]);
+      this.lit = lit;
+      for (const s of this.stars) {
+        s.dx = ease(s.dx, s.x, a); s.dy = ease(s.dy, s.y, a); s.dz = ease(s.dz, s.z, a);
+        const target = s.bright * ((this.hits && !this.hits.has(s.m.id)) ? 0.15 : 1) * (focus && !lit.has(s) ? 0.22 : 1);
+        s.a = ease(s.a, target, b);
+        s.grow = ease(s.grow, s === this.picked ? 1.6 : s === this.hover ? 1.3 : 1, b);
+      }
+      this.labelA = ease(this.labelA, this.open ? (this.picked && this.follow ? 0.12 : focus ? 0.3 : 0.55) : 0, b);
+      // 轻轻摆动（不是闪）：整片一起，几十秒一个来回
+      const sway = still ? 0 : 1, T = (t - this.t0) / 1000;
+      this.view = { ...c, yaw: c.yaw + sway * 0.09 * Math.sin(T * TAU / 38), pitch: c.pitch + sway * 0.045 * Math.sin(T * TAU / 53) };
+      for (const s of this.stars) {
+        const p = this.project(s.dx, s.dy, s.dz, this.view);
+        s.sx = p ? p[0] : NaN; s.sy = p ? p[1] : NaN; s.sf = p ? p[2] : 0;
+      }
     },
 
     // ---------------------------------------------------------------- 画
@@ -264,101 +437,138 @@
       g.fillStyle = grd; g.fillRect(0, 0, S, S);
       return (this.sprites[key] = cv);
     },
-    toScreen(x, y) { return [this.w / 2 + this.view.x + x * this.view.k, this.h / 2 + this.view.y + y * this.view.k]; },
+    on(s) { return s.sx === s.sx; },       // 投影得到（没飞过去）
 
     draw(t) {
-      const ctx = this.ctx, k = this.view.k, th = this.theme(), still = reduce();
+      if (!this.ctx || !this.w) return;
+      this.tick(t);
+      const ctx = this.ctx, v = this.view, th = this.theme(), still = reduce();
+      const k = v.k, focus = this.hover || this.picked, lit = this.lit;
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       const bg = ctx.createLinearGradient(0, 0, 0, this.h);
       bg.addColorStop(0, rgba(th.top, 1)); bg.addColorStop(1, rgba(th.bottom, 1));
       ctx.fillStyle = bg; ctx.fillRect(0, 0, this.w, this.h);
-      // 星尘（视差：跟着拖动走得慢一点）
-      for (const [dx, dy, z] of this.dust) {
-        const x = this.w / 2 + dx * this.w * 1.3 + this.view.x * 0.25, y = this.h / 2 + dy * this.h * 1.3 + this.view.y * 0.25;
-        ctx.fillStyle = rgba(th.dust, 0.08 + z * 0.22 * (still ? 1 : 0.75 + 0.25 * Math.sin(t * 0.0006 + z * 40)));
-        ctx.fillRect(x, y, z > 0.85 ? 1.4 : 0.9, z > 0.85 ? 1.4 : 0.9);
+      // 星尘：亮度固定，只随景深慢慢移动
+      for (const [x, y, z, q] of this.dust) {
+        const p = this.project(x, y, z, { ...v, x: v.x * 0.5, y: v.y * 0.5, z: 0, k: Math.max(0.6, Math.sqrt(k)) });
+        if (!p) continue;
+        const sz = q > 0.85 ? 1.4 : 0.9;
+        ctx.fillStyle = rgba(th.dust, 0.07 + q * 0.2);
+        ctx.fillRect(p[0], p[1], sz, sz);
       }
       // 星云：每片星系底下一团柔光
       ctx.globalCompositeOperation = "lighter";
       for (const gr of this.groups) {
-        if (gr.g.form === "stream") { this.milkyWay(gr, t); continue; }
-        const [x, y] = this.toScreen(gr.cx, gr.cy), r = gr.R * k * 1.6;
-        const grd = ctx.createRadialGradient(x, y, 0, x, y, r);
-        grd.addColorStop(0, rgba(gr.g.color, 0.16)); grd.addColorStop(0.5, rgba(gr.g.color, 0.05)); grd.addColorStop(1, rgba(gr.g.color, 0));
-        ctx.fillStyle = grd; ctx.beginPath(); ctx.ellipse(x, y, r * 1.15, r * 0.82, 0, 0, TAU); ctx.fill();
+        if (gr.g.form === "stream") { this.milkyWay(gr); continue; }
+        const p = this.project(gr.cx, gr.cy, gr.cz, v);
+        if (!p) continue;
+        const r = gr.R * this.S * k * p[2] * 1.6;
+        const grd = ctx.createRadialGradient(p[0], p[1], 0, p[0], p[1], r);
+        grd.addColorStop(0, rgba(gr.g.color, 0.15)); grd.addColorStop(0.5, rgba(gr.g.color, 0.05)); grd.addColorStop(1, rgba(gr.g.color, 0));
+        ctx.fillStyle = grd; ctx.beginPath(); ctx.ellipse(p[0], p[1], r * 1.15, r * 0.82, 0, 0, TAU); ctx.fill();
       }
-      const focus = this.hover || this.picked;
-      const lit = new Set();
-      if (focus) { lit.add(focus); for (const l of this.links) { if (l.a === focus) lit.add(l.b); if (l.b === focus) lit.add(l.a); } for (const [a, b] of this.threads) { if (a === focus) lit.add(b); if (b === focus) lit.add(a); } }
-      const dim = (s) => (this.hits && !this.hits.has(s.m.id)) || (focus && !lit.has(s)) ? 0.18 : 1;
       // 星座：同一片里的弯光丝
       ctx.lineCap = "round";
       for (const [a, b, wgt] of this.threads) {
-        const al = Math.min(dim(a), dim(b)) * (a.g.form === "stream" ? 0.16 : 0.26) * wgt * ((focus && (a === focus || b === focus)) ? 2.6 : 1);
-        this.curve(a, b, a.g.form === "crystal" ? 0.08 : 0.2, rgba(a.g.color, al), a.g.form === "crystal" ? 1.1 : 0.9);
+        if (!this.on(a) || !this.on(b)) continue;
+        const near = focus && (a === focus || b === focus);
+        const al = Math.min(a.a, b.a) * (a.g.form === "stream" ? 0.2 : 0.32) * wgt * (near ? 2.4 : 1);
+        this.curve(a, b, a.g.form === "crystal" ? 0.08 : 0.2, rgba(a.g.color, Math.min(0.8, al)), a.g.form === "crystal" ? 1.1 : 0.9);
       }
       // 突触：说到同一件事的两颗星
       for (const l of this.links) {
-        const on = focus && (l.a === focus || l.b === focus);
-        const al = Math.min(dim(l.a), dim(l.b)) * (on ? 0.55 : 0.11) * (0.6 + l.v);
+        if (!this.on(l.a) || !this.on(l.b)) continue;
+        const near = focus && (l.a === focus || l.b === focus);
+        const al = Math.min(l.a.a, l.b.a) * (near ? 0.6 : 0.13) * (0.6 + l.v);
         const c = mix(l.a.g.color, l.b.g.color, 0.5);
-        this.neuron(l, rgba(mix(c, [255, 255, 255], 0.25), al), on ? 1.3 : 0.7);
-        if (on && !still) this.pulse(l, t, c);
+        this.neuron(l, rgba(mix(c, [255, 255, 255], 0.25), Math.min(0.85, al)), near ? 1.3 : 0.7);
+        if (near && !still) this.pulse(l, t, c);
       }
       // 星
       for (const s of this.stars) {
-        const [x, y] = this.toScreen(s.x, s.y);
-        if (x < -30 || y < -30 || x > this.w + 30 || y > this.h + 30) continue;
-        const tw = still ? 1 : 0.82 + 0.18 * Math.sin(t * 0.001 * s.speed + s.phase);
-        const a = s.bright * tw * dim(s);
-        const r = (7 + 9 * s.bright) * s.size * (this.open ? Math.sqrt(k) : 0.62) * (s === focus ? 1.5 : 1);
-        ctx.globalAlpha = Math.min(1, a);
-        ctx.drawImage(this.sprite(s.g.color), x - r, y - r, r * 2, r * 2);
+        if (!this.on(s) || s.sx < -40 || s.sy < -40 || s.sx > this.w + 40 || s.sy > this.h + 40) continue;
+        const r = Math.min(40, (7 + 9 * s.bright) * s.size * (this.open ? Math.sqrt(k) : 0.62) * s.sf * s.grow);
+        ctx.globalAlpha = Math.min(1, s.a);
+        ctx.drawImage(this.sprite(s.g.color), s.sx - r, s.sy - r, r * 2, r * 2);
         if (this.hits && this.hits.has(s.m.id)) {
           ctx.globalAlpha = 0.6; ctx.strokeStyle = rgba(mix(s.g.color, [255, 255, 255], 0.4), 0.8); ctx.lineWidth = 1;
-          ctx.beginPath(); ctx.arc(x, y, r * 0.55, 0, TAU); ctx.stroke();
+          ctx.beginPath(); ctx.arc(s.sx, s.sy, r * 0.55, 0, TAU); ctx.stroke();
         }
-        if (s.m.core && s.bright > 0.5 && !still) {            // 常记着的：四角光芒（✦）
-          ctx.globalAlpha = 0.35 * a;
-          this.glint(x, y, r * 0.9, s.g.color);
+        if (s.m.core && s.bright > 0.5) {                   // 常记着的：四角光芒（✦），不闪
+          ctx.globalAlpha = 0.35 * s.a;
+          this.glint(s.sx, s.sy, r * 0.9, s.g.color);
+        }
+        if (s === this.picked) {                             // 点开的这颗：一圈慢慢呼吸的光环（四秒一次，和输入框的呼吸一样慢）
+          const br = still ? 0.5 : 0.5 + 0.5 * Math.sin((t - this.t0) / 1000 * TAU / 4.2);
+          ctx.globalAlpha = 0.22 + 0.16 * br; ctx.strokeStyle = rgba(mix(s.g.color, [255, 255, 255], 0.5), 1); ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.arc(s.sx, s.sy, r * (0.75 + 0.06 * br), 0, TAU); ctx.stroke();
         }
       }
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = "source-over";
+      if (this.hover && this.tip && !this.tip.hidden) this.placeTip(this.hover);   // 镜头在动：提示跟着星走
       if (!this.open) return;
-      // 星系的名字
-      ctx.font = `500 12px ${getComputedStyle(document.body).getPropertyValue("--serif") || "serif"}`;
+      const serif = getComputedStyle(document.body).getPropertyValue("--serif") || "serif";
       ctx.textAlign = "center";
+      // 星系、旋臂、月份的名字
+      ctx.font = `500 12px ${serif}`;
       for (const gr of this.groups) {
-        if (gr.g.form === "stream") continue;
-        const [x, y] = this.toScreen(gr.cx, gr.cy + gr.R * 1.08 + 16 / k);
-        ctx.fillStyle = rgba(mix(gr.g.color, [255, 255, 255], 0.4), focus ? 0.3 : 0.55);
-        ctx.fillText(`${gr.g.name} · ${gr.stars.length}`, x, y);
+        const col = mix(gr.g.color, [255, 255, 255], 0.4);
+        if (gr.g.form !== "stream") {
+          const p = this.project(gr.cx, gr.cy + gr.R * 1.08 + 0.05, gr.cz, v);
+          if (p) { ctx.fillStyle = rgba(col, this.labelA); ctx.fillText(`${gr.g.name} · ${gr.stars.length}`, p[0], p[1]); }
+        }
+        const armA = this.labelA * Math.min(1, Math.max(0, (k - 1.3) / 0.6)) * 0.8;
+        if (armA > 0.02) {
+          ctx.font = `11px ${serif}`;
+          for (const arm of gr.arms) {
+            const p = this.project(arm.x, arm.y, gr.cz, v);
+            if (p) { ctx.fillStyle = rgba(col, armA); ctx.fillText(arm.name, p[0], p[1]); }
+          }
+          ctx.font = `500 12px ${serif}`;
+        }
       }
       const ep = this.groups.find((g) => g.g.form === "stream");
       if (ep && ep.stars.length) {
-        const s = ep.stars[0], [x, y] = this.toScreen(s.x, s.y - 18 / k);
-        ctx.fillStyle = rgba(mix(ep.g.color, [255, 255, 255], 0.4), focus ? 0.25 : 0.45);
-        ctx.fillText(`${ep.g.name} · ${ep.stars.length}`, x, y);
+        const col = mix(ep.g.color, [255, 255, 255], 0.4), s = ep.stars[0];
+        if (this.on(s)) { ctx.fillStyle = rgba(col, this.labelA * 0.85); ctx.fillText(`${ep.g.name} · ${ep.stars.length}`, s.sx, s.sy - 18); }
+        const mA = this.labelA * Math.min(1, Math.max(0, (k - 1.1) / 0.5)) * 0.7;
+        if (mA > 0.02) {
+          ctx.font = `11px ${serif}`; ctx.fillStyle = rgba(col, mA);
+          for (const mk of this.marks) { const p = this.project(mk.x, mk.y, mk.z, v); if (p) ctx.fillText(mk.text, p[0], p[1]); }
+        }
       }
-      if (!this.stars.length && this.open) {
-        ctx.fillStyle = rgba(th.dust, 0.6); ctx.font = `500 15px ${getComputedStyle(document.body).getPropertyValue("--serif") || "serif"}`;
+      // 点开一颗星：相关的星旁边标一句
+      if (this.picked && this.near && k > 1.6) {
+        ctx.font = "12px sans-serif"; ctx.textAlign = "left";
+        let n = 0;
+        for (const s of this.near) {
+          if (s === this.picked || !this.on(s) || n >= 6) continue;
+          n++;
+          const al = Math.min(0.75, s.a * 1.2) * Math.min(1, (k - 1.6) / 0.6);
+          ctx.fillStyle = rgba(th.dust, al);
+          ctx.fillText(short(s.m.content, 16), s.sx + 12, s.sy + 4);
+        }
+        ctx.textAlign = "center";
+      }
+      if (!this.stars.length) {
+        ctx.fillStyle = rgba(th.dust, 0.6); ctx.font = `500 15px ${serif}`;
         ctx.fillText("她还不记得你的事", this.w / 2, this.h / 2 - 6);
         ctx.font = "12px sans-serif"; ctx.fillStyle = rgba(th.dust, 0.4);
-        ctx.fillText("聊天时说“记住……”，或者在下面写一件——这里就会亮起第一颗星", this.w / 2, this.h / 2 + 18);
+        ctx.fillText("聊天时说“记住……”，或者在下面写一件，这里就会亮起第一颗星", this.w / 2, this.h / 2 + 18);
       }
     },
 
     curve(a, b, bend, color, width) {      // 弯的光丝：控制点在中点外侧（每根弯的方向固定）
       const ctx = this.ctx;
-      const [x1, y1] = this.toScreen(a.x, a.y), [x2, y2] = this.toScreen(b.x, b.y);
+      const x1 = a.sx, y1 = a.sy, x2 = b.sx, y2 = b.sy;
       const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, dx = x2 - x1, dy = y2 - y1;
       const sgn = hash(a.m.id + b.m.id) > 0.5 ? 1 : -1;
       ctx.strokeStyle = color; ctx.lineWidth = width;
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(mx - dy * bend * sgn, my + dx * bend * sgn, x2, y2); ctx.stroke();
     },
     neuronPts(l) {
-      const [x1, y1] = this.toScreen(l.a.x, l.a.y), [x2, y2] = this.toScreen(l.b.x, l.b.y);
+      const x1 = l.a.sx, y1 = l.a.sy, x2 = l.b.sx, y2 = l.b.sy;
       const dx = x2 - x1, dy = y2 - y1, s = (l.seed - 0.5) * 0.9;
       return [x1, y1, x1 + dx * 0.3 - dy * s, y1 + dy * 0.3 + dx * s, x1 + dx * 0.7 + dy * s, y1 + dy * 0.7 - dx * s, x2, y2];
     },
@@ -378,10 +588,11 @@
       }
     },
     pulse(l, t, c) {                        // 光点顺着突触流过去
-      const p = this.neuronPts(l), u = ((t * 0.0005 + l.seed) % 1), v = 1 - u;
+      const p = this.neuronPts(l), u = ((t * 0.0004 + l.seed) % 1), v = 1 - u;
       const x = v * v * v * p[0] + 3 * v * v * u * p[2] + 3 * v * u * u * p[4] + u * u * u * p[6];
       const y = v * v * v * p[1] + 3 * v * v * u * p[3] + 3 * v * u * u * p[5] + u * u * u * p[7];
-      this.ctx.globalAlpha = 0.9; this.ctx.drawImage(this.sprite(c), x - 6, y - 6, 12, 12); this.ctx.globalAlpha = 1;
+      const fade = Math.sin(u * Math.PI);  // 两头淡、中间亮：不是一闪一闪地跳回起点
+      this.ctx.globalAlpha = 0.85 * fade; this.ctx.drawImage(this.sprite(c), x - 6, y - 6, 12, 12); this.ctx.globalAlpha = 1;
     },
     glint(x, y, r, c) {                      // ✦：弧边的四角光（和远黛的晨星一个样子）
       const ctx = this.ctx, w = r * 0.16;
@@ -390,16 +601,16 @@
       ctx.quadraticCurveTo(x + w, y - w, x + r, y); ctx.quadraticCurveTo(x + w, y + w, x, y + r);
       ctx.quadraticCurveTo(x - w, y + w, x - r, y); ctx.quadraticCurveTo(x - w, y - w, x, y - r); ctx.fill();
     },
-    milkyWay(gr, t) {                       // 聊过的事：一道柔软的银河带
-      const ctx = this.ctx, u = this.unit, k = this.view.k;
-      const [x1, y1] = this.toScreen(-1.1 * u, 0.58 * u), [x2, y2] = this.toScreen(1.1 * u, -0.58 * u);
-      const steps = 18;
+    milkyWay(gr) {                          // 聊过的事：一道柔软的银河带（和星一样有景深）
+      const ctx = this.ctx, v = this.view, steps = 18;
       for (let i = 0; i <= steps; i++) {
-        const f = i / steps, x = x1 + (x2 - x1) * f, y = y1 + (y2 - y1) * f + Math.sin(f * 5.2) * 0.06 * u * k;
-        const r = u * k * (0.16 + 0.05 * Math.sin(f * 9 + 1));
-        const grd = ctx.createRadialGradient(x, y, 0, x, y, r);
+        const f = i / steps, x = -1.1 + 2.2 * f, y = 0.58 - 1.16 * f + Math.sin(f * 5.2) * 0.06;
+        const p = this.project(x, y, ((x + 0.95) / 1.9 - 0.5) * 0.5, v);
+        if (!p) continue;
+        const r = this.S * v.k * p[2] * (0.16 + 0.05 * Math.sin(f * 9 + 1));
+        const grd = ctx.createRadialGradient(p[0], p[1], 0, p[0], p[1], r);
         grd.addColorStop(0, rgba(gr.g.color, 0.07)); grd.addColorStop(1, rgba(gr.g.color, 0));
-        ctx.fillStyle = grd; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+        ctx.fillStyle = grd; ctx.fillRect(p[0] - r, p[1] - r, r * 2, r * 2);
       }
     },
 
@@ -408,33 +619,47 @@
       const r = this.canvas.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
       let best = null, bd = 14 * 14;
       for (const s of this.stars) {
-        if (this.hits && !this.hits.has(s.m.id)) continue;
-        const [x, y] = this.toScreen(s.x, s.y), d = (x - px) ** 2 + (y - py) ** 2;
+        if ((this.hits && !this.hits.has(s.m.id)) || !this.on(s)) continue;
+        const d = (s.sx - px) ** 2 + (s.sy - py) ** 2;
         if (d < bd) { bd = d; best = s; }
       }
       return best;
     },
     move(e) {
-      if (this.drag) {
-        const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
-        if (Math.abs(dx) + Math.abs(dy) > 3) this.drag.moved = true;
-        if (this.drag.moved) { this.view.x = this.drag.vx + dx; this.view.y = this.drag.vy + dy; this.tipOff(); this.kick(); }
+      const d = this.drag;
+      if (d) {
+        const dx = e.clientX - d.lx, dy = e.clientY - d.ly, now = performance.now();
+        if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 3) d.moved = true;
+        if (!d.moved) return;
+        if (d.turn) {                                       // 右键 / Shift 拖动：转视角
+          this.goal.yaw += dx * 0.005; this.goal.pitch = Math.max(-1.25, Math.min(0.6, this.goal.pitch + dy * 0.004));
+          this.cam.yaw = this.goal.yaw; this.cam.pitch = this.goal.pitch;
+        } else {                                            // 拖动：平移（跟随就松开，变成自由看）
+          if (this.picked && this.follow) this.setFollow(false);
+          const [wx, wy, wz] = this.screenToWorld(-dx, -dy, this.goal);
+          for (const c of [this.goal, this.cam]) { c.x += wx; c.y += wy; c.z += wz; }
+          const el = Math.max(1, now - d.lt);
+          d.vx = d.vx * 0.6 + (dx / el) * 0.4; d.vy = d.vy * 0.6 + (dy / el) * 0.4;
+        }
+        d.lx = e.clientX; d.ly = e.clientY; d.lt = now;
+        this.tipOff(); this.kick();
         return;
       }
       const s = this.pick(e);
       if (s !== this.hover) { this.hover = s; this.kick(); }
       this.canvas.style.cursor = s ? "pointer" : "grab";
-      if (!s) { this.tipOff(); return; }
-      const [x, y] = this.toScreen(s.x, s.y);
-      const tip = this.tip;
-      tip.textContent = s.m.content.length > 64 ? s.m.content.slice(0, 64) + "…" : s.m.content;
-      tip.hidden = false;
-      const tw = tip.offsetWidth, thh = tip.offsetHeight;
-      tip.style.left = Math.min(this.w - tw - 8, Math.max(8, x - tw / 2)) + "px";
-      tip.style.top = (y - thh - 16 < 8 ? y + 18 : y - thh - 16) + "px";
+      if (!s || s === this.picked) { this.tipOff(); return; }
+      this.tip.textContent = short(s.m.content, 64);
+      this.tip.hidden = false;
+      this.placeTip(s);
+    },
+    placeTip(s) {
+      if (!this.on(s)) { this.tipOff(); return; }
+      const tip = this.tip, tw = tip.offsetWidth, thh = tip.offsetHeight;
+      tip.style.left = Math.min(this.w - tw - 8, Math.max(8, s.sx - tw / 2)) + "px";
+      tip.style.top = (s.sy - thh - 16 < 8 ? s.sy + 18 : s.sy - thh - 16) + "px";
     },
     tipOff() { if (this.tip) this.tip.hidden = true; },
-    unpick() { this.picked = null; this.kick(); },
 
     visible() { return this.root && this.root.offsetParent !== null && !document.hidden; },
     kick() {                                // 看不见就不画；减少动态效果时只在变化时画一帧
