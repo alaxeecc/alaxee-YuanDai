@@ -66,7 +66,11 @@ PROMPT = """你在帮远黛整理她对用户的记忆。远黛是用户很熟�
 asks 里管回答长短的（“简短点”“一两句话就行”“别写那么长”），按他的意思换成一个回答字数的上限（中文字数，整数），
 放进 limits——“简短”“短一点”一般 80 到 120 字，“一两句话”50 字左右；他说了具体字数的照他说的。不管长短的不放。
 
-只输出一个 JSON 对象，不要输出其他文字：{{"core": ["编号", ...], "asks": ["编号", ...], "limits": {{"编号": 字数}}}}
+另外，明显不是真记忆的垃圾，编号列进 junk，并写一个原因：asr（语音识别转错：读不通、同音字乱接、半截话）、
+typo（误输入：乱敲的字母、测试用的字、明显打错又没意思的）、not_memory（根本不是关于他的事：只是一句寒暄、一个指令、一段报错）。
+只要能读出一个关于他的意思（哪怕很小、哪怕说得不清楚），就不是垃圾，不要列。拿不准的不列。
+
+只输出一个 JSON 对象，不要输出其他文字：{{"core": ["编号", ...], "asks": ["编号", ...], "limits": {{"编号": 字数}}, "junk": {{"编号": "asr"}}}}
 
 {items}"""
 
@@ -186,13 +190,16 @@ class CoreIndex:
             items = self._load()["items"]
             # 还没判断过的；以及以前判断成常记着、但那时还不分“是不是对她的要求”的（2026-11-28 加的 asks），再判断一次
             # 2026-11-28 又加了 limits（管长短的要求换成字数）：以前判断成“要求”的，补判一次
-            return [m for m in memories if "by" not in (items.get(m.id) or {})
+            # 2026-12-05 加了 junk（不是记忆的垃圾）：以前判断过的也补判一次（jv）
+            return [m for m in memories if "by" not in (items.get(m.id) or {}) or "jv" not in (items.get(m.id) or {})
                     or ((items.get(m.id) or {}).get("core") and "ask" not in (items.get(m.id) or {}))
                     or ((items.get(m.id) or {}).get("ask") and "limit" not in (items.get(m.id) or {}))]
 
     def classify(self, memories: list, llm_getter: Callable[[], Any], limit: int = CLASSIFY_MAX,
-                 should_stop: Callable[[], bool] | None = None) -> int:
-        """还没判断过的有效记忆，让模型分一分。返回这次判断了几条。模型出错就留着下次再判断。"""
+                 should_stop: Callable[[], bool] | None = None,
+                 on_junk: Callable[[list[tuple[str, str]]], None] | None = None) -> int:
+        """还没判断过的有效记忆，让模型分一分。返回这次判断了几条。模型出错就留着下次再判断。
+        on_junk：模型认为不是记忆的垃圾 [(编号, "junk:asr" / "junk:typo" / "junk:not_memory")]，由调用方决定清不清。"""
         from .memory_keeper import _parse_json
         from .usage import as_purpose
         todo = self.pending(memories)[:limit]
@@ -220,6 +227,12 @@ class CoreIndex:
                     continue
                 if 20 <= n <= 2000:                  # 太离谱的数不收
                     limits[str(k).strip("[] ")] = n
+            ids = {m.id for m in batch}
+            junk = []
+            for k, why in (data.get("junk") or {}).items() if isinstance(data.get("junk"), dict) else []:
+                k, why = str(k).strip("[] "), str(why).strip().lower()
+                if k in ids and k not in chosen and why in ("asr", "typo", "not_memory"):   # 挑成常记着的不可能是垃圾
+                    junk.append((k, "junk:" + why))
             now = time.time()
             with self._lock:
                 items = self._load()["items"]
@@ -230,7 +243,11 @@ class CoreIndex:
                     else:
                         it.update(core=m.id in chosen, ask=m.id in chosen and m.id in asks, by="model", at=now)
                     it["limit"] = limits.get(m.id, 0) if it.get("ask") else 0
+                    it["jv"] = 1
+                junk = [(k, why) for k, why in junk if (items.get(k) or {}).get("by") not in ("use", "reminded")]   # 用过 / 被提醒过的是真的
                 self._save()
+            if junk and on_junk:
+                on_junk(junk)
             done += len(batch)
         return done
 

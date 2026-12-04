@@ -104,8 +104,8 @@ def test_length_asks_become_a_number_she_sees_every_time(tmp_path):
             Memory(id="c", content="用户不喜欢表格", kind="preference")]
     idx = CoreIndex(tmp_path / "core.json")
     # 以前判断成“要求”、那时还没有字数的：补判一次
-    idx._load()["items"].update(a={"core": True, "ask": True, "by": "model"}, b={"core": True, "ask": False, "by": "model"},
-                                c={"core": True, "ask": True, "by": "model", "limit": 0})
+    idx._load()["items"].update(a={"core": True, "ask": True, "by": "model", "jv": 1}, b={"core": True, "ask": False, "by": "model", "jv": 1},
+                                c={"core": True, "ask": True, "by": "model", "limit": 0, "jv": 1})   # jv：查过是不是垃圾（12-05）
     assert [m.id for m in idx.pending(mems)] == ["a"]
 
     class Judge:

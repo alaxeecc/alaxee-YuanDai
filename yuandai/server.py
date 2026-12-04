@@ -1308,6 +1308,21 @@ class AppState:
 
     CORE_IDLE = 5 * 60      # 你多久没说话，她才去想哪些记忆该常记着（不和你抢模型）
 
+    def _purge_junk(self, found: list[tuple[str, str]]) -> int:
+        """整理时模型认出的垃圾（语音转错、误输入、不是记忆）：清掉。12-05 他说“记忆中如果有些无用的垃圾数据也可以清除……不要死板”。
+        只自动清她自己记下的（对话里记的、自动整理的）；他在记忆页亲手写的不自动清——要删他自己点“删除”。原文在本机 purged.jsonl 留着。"""
+        n = 0
+        for memory_id, reason in found:
+            try:
+                m = self.memory.get(memory_id)
+                if m is None or m.via == "manual" or m.source == "user_stated" and m.via != "auto":
+                    continue
+                if self.memory.purge(memory_id, reason):
+                    n += 1
+            except Exception:  # noqa: BLE001
+                diag.report_exc("清垃圾记忆")
+        return n
+
     def core_once(self, force: bool = False) -> dict:
         """空闲时把还没判断过的记忆分一分：哪些不管聊什么都该记着（memory_core）。一次最多几十条，在后台线程里做。"""
         core = getattr(self.agent, "core", None) if self.agent is not None else None
@@ -1327,7 +1342,7 @@ class AppState:
 
         def run() -> None:
             try:
-                core.classify(facts, self.background_llm, should_stop=lambda: self.busy)
+                core.classify(facts, self.background_llm, should_stop=lambda: self.busy, on_junk=self._purge_junk)
             except Exception:  # noqa: BLE001 — 模型出错就下次再判断
                 diag.report_exc('记忆分类')
             finally:
@@ -5917,6 +5932,13 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/memories/{memory_id}/forget")
     def forget_memory(memory_id: str, body: ForgetIn):
         if not st.agent.forget(memory_id, body.reason.strip()):
+            raise HTTPException(404, "找不到这条记忆")
+        return {"ok": True}
+
+    @app.post("/api/memories/{memory_id}/purge")
+    def purge_memory(memory_id: str):
+        """他点“删除”：这条不是真的记忆（语音转错、误输入），清掉，找不回来（本机另留了原文）。"""
+        if not st.memory.purge(memory_id, "junk:user"):
             raise HTTPException(404, "找不到这条记忆")
         return {"ok": True}
 

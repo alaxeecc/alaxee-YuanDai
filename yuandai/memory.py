@@ -31,6 +31,11 @@ from typing import Protocol
 ACTIVE = "active"
 NEGATED = "negated"
 
+# 清掉不是记忆的垃圾（2026-12-05 他说：“不删除的只是记忆……记忆中如果有些无用的垃圾数据也可以清除，比如语音输入转错的，
+# 一些误输入的，并非是真的记忆，不要死板”）。真的记忆照旧只能否定 / 纠正；只有这几种理由能清（云端函数也只认 junk 开头的）。
+JUNK_REASONS = {"junk:asr": "语音识别转错", "junk:typo": "误输入", "junk:not_memory": "不是记忆", "junk:user": "你删的"}
+PURGED_KEEP = 200            # 清掉的原文在本机留最近多少条（只在本机、不上云端）：她判断错了还能找回来
+
 
 @dataclass
 class Memory:
@@ -69,6 +74,7 @@ class MemoryService(Protocol):
     def list_all(self) -> list[Memory]: ...
     def get(self, memory_id: str) -> Memory | None: ...
     def add_checked(self, memory: Memory) -> Memory | None: ...
+    def purge(self, memory_id: str, reason: str) -> bool: ...
 
 
 KINDS = {"preference": "喜好习惯", "fact": "关于你", "event": "经历", "plan": "计划", "other": "其他",
@@ -430,6 +436,31 @@ class FileMemoryService:
 
     def list_all(self) -> list[Memory]:
         return self._load()
+
+    def purge(self, memory_id: str, reason: str) -> bool:
+        """清掉一条不是记忆的垃圾（语音转错、误输入）：从记忆里拿掉。reason 必须是 JUNK_REASONS 里的。
+        原文另记到本机 purged.jsonl（最近 PURGED_KEEP 条），不再作为记忆。找不到返回 False。"""
+        if reason not in JUNK_REASONS:
+            raise ValueError(f"只有不是记忆的垃圾能清：{reason}")
+        with self._lock:
+            memories = self._load()
+            gone = next((m for m in memories if m.id == memory_id), None)
+            if gone is None:
+                return False
+            self._save([m for m in memories if m.id != memory_id])
+            note_purged(self.path.parent, gone, reason)
+            return True
+
+
+def note_purged(folder: Path, m: Memory, reason: str) -> None:
+    """清掉的原文留在本机（只留最近 PURGED_KEEP 条）：万一她把真的记忆当成垃圾，还能找回来。"""
+    path = Path(folder) / "purged.jsonl"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        lines.append(json.dumps({"at": time.time(), "reason": reason, "memory": asdict(m)}, ensure_ascii=False))
+        path.write_text("\n".join(lines[-PURGED_KEEP:]) + "\n", encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _new_id(existing: set[str]) -> str:

@@ -186,6 +186,27 @@ try {
     await assert.rejects(as('anon', null, 'SELECT public.pi_settings_list()'), /permission denied/);
     await assert.rejects(db.query(`DELETE FROM pi.settings`), /pi_keep/);
   });
+  await test('清掉垃圾记忆（12-05）：只认 junk 理由；原文和经过一起删，留不含原文的记录；重发不报错；别的删除照样拒绝', async () => {
+    await call(A, 'pi_apply', [add('pj1', 'j1', '用户说而而而起来吧那个', {source: 'agent_inferred', via: 'auto'}),
+      {op_id: 'pj2', type: 'memory.negate', key: 'j1', at: 1763340400}]);
+    const bad = (await call(A, 'pi_apply', [{op_id: 'pj3', type: 'memory.purge', key: 'm1', reason: '不想要了', at: 1763340500}])).receipts[0];
+    assert.equal(bad.error, 'bad_reason');                               // 真的记忆不能随便清
+    const r = (await call(A, 'pi_apply', [{op_id: 'pj4', type: 'memory.purge', key: 'j1', reason: 'junk:asr', at: 1763340500},
+      {op_id: 'pj5', type: 'memory.purge', key: 'j1', reason: 'junk:asr', at: 1763340501},
+      {op_id: 'pj6', type: 'memory.purge', key: 'nope', reason: 'junk:typo', at: 1763340501}])).receipts;
+    assert.deepEqual(r.map((x) => x.error || x.status), ['applied', 'unchanged', 'unknown_memory']);
+    const keys = (await call(A, 'pi_memory_list')).memories.map((m) => m.key);
+    assert.ok(!keys.includes('j1') && keys.includes('m1'));
+    assert.equal(Number((await db.query(`SELECT count(*) FROM pi.memory_events WHERE key='j1'`)).rows[0].count), 0);
+    const p = (await db.query(`SELECT key, reason FROM pi.memory_purges`)).rows;
+    assert.deepEqual(p.map((x) => [x.key, x.reason]), [['j1', 'junk:asr']]);
+    // 函数外面照样删不了（普通身份连表都碰不到）
+    await assert.rejects(db.query(`DELETE FROM pi.memories WHERE key='m1'`), /pi_keep/);
+    await assert.rejects(db.query(`DELETE FROM pi.memory_events`), /pi_keep/);
+    await assert.rejects(db.query(`UPDATE pi.memory_events SET reason='x'`), /pi_keep/);
+    await assert.rejects(db.query(`DELETE FROM pi.memory_purges`), /pi_keep/);
+    await assert.rejects(as('authenticated', A, 'SELECT count(*) FROM pi.memory_purges'), /permission denied/);
+  });
 } finally {
   await pgdb.stop();
 }
