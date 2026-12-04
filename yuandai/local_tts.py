@@ -351,12 +351,19 @@ class LocalTTS:
             return 0
         return int(MODELS[self.want]["vram_mib"]) if self.want in MODELS else 0
 
+    def prepared(self) -> bool:
+        """装好了、不用再点“准备本机朗读”：引擎够新、模型下完、至少有一个能用的声音（预设的酥酥或他自己做的）。
+        以前网页按“预设声音有 3 个”判断，12-03 预设只剩酥酥一个，装好了也一直显示“准备本机朗读”。"""
+        return self.engine_ok()[0] and all(self.downloaded(m) for m in ORDER) and self.has_ref_any()
+
     def status(self) -> dict:
         ok, why = self.engine_ok()
+        models_ok = all(self.downloaded(m) for m in ORDER)
         return {
             "models": {m: {"name": MODELS[m]["name"], "downloaded": self.downloaded(m),
                            "gb": round((MODELS[m]["model"][1] + MODELS[m]["mmproj"][1]) / 1e9, 1)} for m in ORDER},
             "voices": [v for v, *_ in VOICES if self.has_ref(v)],
+            "ready": ok and models_ok and self.has_ref_any(), "models_ok": models_ok,
             "engine_ok": ok, "engine_why": why, "running": self.running if self.alive() else "",
             "want": self.want, "error": self.error, "job": dict(self.job),
             "remote": self.remote_public(),
