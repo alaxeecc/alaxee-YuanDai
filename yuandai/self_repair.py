@@ -201,6 +201,15 @@ class SelfRepair:
             raise RuntimeError(f"git {' '.join(args[:2])} 失败：{(r.stderr or r.stdout).strip()[:400]}")
         return r.stdout
 
+    def _git_bytes(self, *args, cwd: Path | None = None, timeout: float = 120) -> bytes:
+        """原样拿 git 的输出（改动补丁用）。按文字读会把 \r\n 变成 \n：装好的程序文件是 \r\n 结尾时，
+        补丁里的原文就和文件对不上，“改进程序”一直报“这份改动对不上了”（2026-12-05 在 Windows 上测出来）。"""
+        r = subprocess.run([self.git, "-c", "core.quotepath=false", *args], cwd=str(cwd or self.project),
+                           capture_output=True, timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if r.returncode != 0:
+            raise RuntimeError(f"git {' '.join(args[:2])} 失败：{(r.stderr or r.stdout).decode('utf-8', 'replace').strip()[:400]}")
+        return r.stdout
+
     def installed(self) -> dict:
         if self._installed is not None:
             return self._installed() or {}
@@ -455,9 +464,10 @@ class SelfRepair:
                 else "" if any(f.replace("\\", "/").startswith("tests/") for f in files) else "没有加测试，证明不了修好了"
             if problem:
                 return self._end(rid, code, FAILED, problem, answer=answer, files=files)
-            patch = self._run_git("diff", "--cached", "--binary", base, cwd=code)
-            # 按字节写：Windows 上 write_text 会把 \n 换成 \r\n，git apply 就对不上了
-            (self.folder(rid) / "fix.patch").write_bytes(patch.encode("utf-8"))
+            raw = self._git_bytes("diff", "--cached", "--binary", base, cwd=code)
+            # 按字节拿、按字节写：中间转成文字会丢掉 \r（或者 write_text 多加 \r），git apply 就对不上了
+            (self.folder(rid) / "fix.patch").write_bytes(raw)
+            patch = raw.decode("utf-8", "replace")
             self._set("跑全部测试（几分钟到十几分钟）")
             ok, report = self.check_tests(code, base)
             (self.folder(rid) / "tests.txt").write_text(report, encoding="utf-8")

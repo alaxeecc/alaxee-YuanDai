@@ -349,3 +349,30 @@ def test_server_finds_crashes_fixes_when_idle_and_he_approves_in_the_page(tmp_pa
         assert c.post("/api/self_repair/apply", json={"id": x["id"]}).status_code == 400
         assert c.post("/api/self_repair/undo", json={"id": x["id"]}).status_code == 200
         assert (repo / "calc.py").read_text(encoding="utf-8") == BUGGY
+
+
+class CrlfAgent(FakeAgent):
+    """像 Windows 上那样写文件：每行 \\r\\n 结尾。"""
+
+    def chat(self, prompt, should_stop=None, **_):
+        self.prompts.append(prompt)
+        for rel, text in self.edits.items():
+            (self.code / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.code / rel).write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+        return SimpleNamespace(status=self.status, answer=self.answer, error="")
+
+
+def test_installed_build_with_crlf_files_can_apply_its_fix(tmp_path):
+    """2026-12-05 发布前在 Windows 上跑测试测出来：装好的程序文件是 \\r\\n 结尾（安装包在 Windows 上打的），
+    补丁按文字读丢了 \\r，和文件对不上，“改进程序”一直说“这份改动对不上了”——装好的远黛自己修的东西永远改不上。"""
+    app = installed_app(tmp_path)
+    (app / "calc.py").write_bytes(BUGGY.replace("\n", "\r\n").encode("utf-8"))
+    rp = SelfRepair(tmp_path / "data", app, installed=lambda: {"version": "2026.1205.1000", "sha": "abc1234", "repo": "a/b"})
+    rp.request("calc.add 算出来的数不对，2 加 3 得 -1", "他说：加法怎么是减的")
+    r = rp.run(rp.get("fix001"), lambda code: CrlfAgent(code, {"calc.py": FIXED, "tests/test_calc.py": NEW_TEST}),
+               should_stop=lambda: False)
+    assert r["outcome"] == "proposed", rp.get("fix001")
+    assert b"\r\n" in (tmp_path / "data" / "self_repair" / "fix001" / "fix.patch").read_bytes()
+    rp.apply("fix001")
+    assert (app / "calc.py").read_bytes() == FIXED.replace("\n", "\r\n").encode("utf-8")
+    assert rp.get("fix001")["status"] == sr.APPLIED
