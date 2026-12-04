@@ -2382,6 +2382,10 @@ def away_text(secs: float) -> str:
 
 # ---------------------------------------------------------------- 请求格式
 
+class RejectBody(BaseModel):
+    reason: str = ""
+
+
 class PaintIn(BaseModel):
     """设置里试画一张（painter.py）。"""
     prompt: str = Field("", max_length=900)
@@ -5362,9 +5366,6 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(404, str(e.args[0])) from e
         except ValueError as e:
             raise HTTPException(409, str(e)) from e
-
-    class RejectBody(BaseModel):
-        reason: str = ""
 
     @app.post("/api/improve/proposals/{pid}/reject")
     def improve_reject(pid: str, body: RejectBody | None = None):
