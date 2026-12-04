@@ -205,13 +205,14 @@ $("#panel-close").addEventListener("click", closePanel);
 // 12-04 他说点线上面那行字打开对话时，对话闪一下就没了：那行字（#stage-sub）也在 #stage 里，
 // 点它先打开对话、同一下点击冒泡到这里又收回去。现在按下时对话本来就开着、点的也不是那行字，才算“点空白”
 let stageDown = false;
+const SHEETS = ["tasks", "memory", "settings"];
 $("#stage").addEventListener("pointerdown", (e) => {
-  const sheet = document.body.dataset.view === "tasks";          // 界面 F：她在做的事也是房间一边的一张，点房间同样收回
+  const sheet = SHEETS.includes(document.body.dataset.view);      // 界面 F / G：她在做的事、她记得的、设置也是房间一边的一张，点房间同样收回
   stageDown = e.button === 0 && (mode === "chat" || sheet) && !(e.target.closest && e.target.closest("#stage-sub"));
 });
 $("#stage").addEventListener("click", (e) => {
   const was = stageDown; stageDown = false;
-  const sheet = document.body.dataset.view === "tasks";
+  const sheet = SHEETS.includes(document.body.dataset.view);
   if (!was || e.button !== 0 || !(sheet || (mode === "chat" && document.body.dataset.view === "chat"))) return;
   if (!$("#switch-panel").hidden || document.querySelector("dialog[open]")) return;
   if (document.body.classList.contains("history-open")) showHistory(false);
