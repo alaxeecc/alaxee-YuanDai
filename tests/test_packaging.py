@@ -208,3 +208,29 @@ def test_launcher_env_is_visible_to_python_and_inno_comes_from_github():
     assert "choco install" not in ps
     assert "github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe" in ps
     assert "Get-AuthenticodeSignature" in ps
+
+
+def test_lock_file_pins_every_requirement_the_installer_installs():
+    """requirements-lock-windows.txt 钉死安装包组件的版本（12-04）：requirements*.txt 加了组件或改了范围却没重新生成，
+    pip -c 会装不上（版本不在范围里）或者新组件没钉住。这里先挡住，提示跑 packaging/lock_deps.sh。"""
+    req = pytest.importorskip("packaging.requirements")
+    lock = {}
+    for line in (ROOT / "requirements-lock-windows.txt").read_text(encoding="utf-8").splitlines():
+        if "==" in line and not line.startswith("#"):
+            name, ver = line.split("==")
+            lock[re.sub(r"[-_.]+", "-", name.strip().lower())] = ver.strip()
+    win = {"sys_platform": "win32", "platform_system": "Windows", "os_name": "nt", "python_version": "3.12",
+           "python_full_version": "3.12.10", "platform_machine": "AMD64", "implementation_name": "cpython"}
+    wanted = ["pip", "pytest>=8.0"]
+    for f in ("requirements.txt", "requirements-voice.txt", "requirements-desktop.txt"):
+        wanted += [x.split(" #")[0].strip() for x in (ROOT / f).read_text(encoding="utf-8").splitlines()
+                   if x.strip() and not x.lstrip().startswith(("#", "-"))]
+    for line in wanted:
+        r = req.Requirement(line)
+        if r.marker and not r.marker.evaluate(win):
+            continue
+        name = re.sub(r"[-_.]+", "-", r.name.lower())
+        assert name in lock, f"{name} 没钉版本：跑 bash packaging/lock_deps.sh"
+        assert r.specifier.contains(lock[name], prereleases=True), f"{name}=={lock[name]} 不满足 {r.specifier}：跑 bash packaging/lock_deps.sh"
+    text = (WIN / "build.ps1").read_text(encoding="utf-8-sig")
+    assert "-c $lock" in text and "requirements-lock-windows.txt" in text

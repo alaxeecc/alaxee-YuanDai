@@ -70,8 +70,10 @@ $site = Join-Path $py "Lib\site-packages"
 New-Item -ItemType Directory -Force $site | Out-Null
 # 用同一个版本的 Python（setup-python 装的）把组件装进去；pip 也装一份：语音、摄像头这些以后还能在设置里装；
 # pytest：她自己修程序时跑测试用（self_repair.py，不用第一次修时再联网装）
+# -c requirements-lock-windows.txt：版本钉死，每次打出来的都是同一套（12-04，说明见那个文件开头）
+$lock = Join-Path $root "requirements-lock-windows.txt"
 Native "组件安装" {
-  python -m pip install --disable-pip-version-check --no-warn-script-location --prefer-binary --target $site `
+  python -m pip install --disable-pip-version-check --no-warn-script-location --prefer-binary --target $site -c $lock `
     -r (Join-Path $app "requirements.txt") -r (Join-Path $app "requirements-voice.txt") `
     -r (Join-Path $app "requirements-desktop.txt") pip "pytest>=8.0"
 }
