@@ -2337,3 +2337,11 @@ body dialog.pal .pal-it.on .xstar { background: var(--x-accent); opacity: 1; }
 .outing-src { color: var(--accent); text-decoration: none; font-size: 12px; overflow-wrap: anywhere; }
 .outing-src:hover { text-decoration: underline; }
 .outing-go { margin-top: 10px; }
+
+/* 12-04 设置里大类那一排：以前只有那颗胶囊贴在顶上，后面的卡片从它两边和上面露出半截，看着很乱。
+   现在是一整条贴在顶上：后面滚上去的东西先糊开、再淡掉（像系统设置那样），胶囊本身不变 */
+.set-sticky { position: sticky; top: 0; z-index: 5; margin: 0 -8px; padding: 6px 8px 14px;
+  background: linear-gradient(color-mix(in srgb, var(--x-solid, #FFFCF9) 72%, transparent) 60%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.1); backdrop-filter: blur(18px) saturate(1.1);
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 14px), transparent); mask-image: linear-gradient(#000 calc(100% - 14px), transparent); }
+.set-sticky > .set-groups, body[data-view=settings] .set-sticky > .set-groups { position: static; margin-bottom: 0; }

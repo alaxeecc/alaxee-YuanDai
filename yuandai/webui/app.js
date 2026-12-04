@@ -3481,6 +3481,29 @@ async function applyUpdate(btn) {
   btn.disabled = false; lab.set(label);
 }
 $("#update-pill").addEventListener("click", () => applyUpdate($("#update-pill")));
+
+// 顶上中间的“有新版本”和右边的模型按钮别叠在一起（12-04 他说：正常大小的窗口，模型名长一点就压到更新按钮上）。
+// 先让模型名收短（省略号）；收到 150 像素还放不下，更新按钮挪到模型按钮左边
+function fitTop() {
+  const pill = $("#update-pill"), btn = $("#switch-btn");
+  if (!pill || !btn) return;
+  btn.style.maxWidth = ""; pill.style.left = "";
+  if (pill.hidden) return;
+  const p = pill.getBoundingClientRect(), b = btn.getBoundingClientRect();
+  if (!p.width || !b.width) return;
+  const gap = 14, room = b.right - (p.right + gap);
+  if (room >= b.width) return;
+  if (room >= 150) { btn.style.maxWidth = Math.floor(room) + "px"; return; }
+  btn.style.maxWidth = "150px";
+  const nb = btn.getBoundingClientRect(), box = (pill.offsetParent || document.body).getBoundingClientRect();
+  pill.style.left = Math.round(nb.left - gap - p.width / 2 - box.left) + "px";
+}
+{
+  const again = () => requestAnimationFrame(fitTop);
+  window.addEventListener("resize", again);
+  new MutationObserver(again).observe($("#update-pill"), { attributes: true, attributeFilter: ["hidden"] });
+  new MutationObserver(again).observe($("#switch-label"), { childList: true, characterData: true, subtree: true });
+}
 $("#update-now").addEventListener("click", () => applyUpdate($("#update-now")));
 
 $("#stale-close").addEventListener("click", () => { staleDismissed = true; $("#stale-banner").hidden = true; });

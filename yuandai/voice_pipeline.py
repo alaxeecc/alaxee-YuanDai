@@ -1293,10 +1293,20 @@ class YuanDaiBrain(FrameProcessor):
 class StatusReporter(FrameProcessor):
     """把“正在听 / 正在说”告诉网页（放在播放之后，能看到所有说话状态的帧）。"""
 
-    def __init__(self, notify: Callable[[dict], None], on_bot_started: Callable[[], None] | None = None, **kwargs):
+    def __init__(self, notify: Callable[[dict], None], on_bot_started: Callable[[], None] | None = None,
+                 busy: Callable[[], bool] | None = None, **kwargs):
         super().__init__(**kwargs)
         self._notify = notify
         self._on_bot_started = on_bot_started
+        self._busy = busy                    # 她还在想 / 做事吗（YuanDaiBrain._busy）
+
+    def _after_talk(self) -> str:
+        # 12-04 他说：线上那个光点只在开始想的时候走一下就不动了。原因：她先说一句“嗯我想想”/开场白，说完这里就报“正在听”，
+        # 可她其实还在后台做事——之后几分钟线一直是平的。还在做事时说完话回到“在想”，光点一直来回走，做完开口才换成波浪
+        try:
+            return "thinking" if self._busy is not None and self._busy() else "listening"
+        except Exception:  # noqa: BLE001
+            return "listening"
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -1304,14 +1314,14 @@ class StatusReporter(FrameProcessor):
             if isinstance(frame, UserStartedSpeakingFrame):
                 self._notify({"type": "voice_state", "state": "hearing"})
             elif isinstance(frame, UserStoppedSpeakingFrame):
-                # 是不是要“想”由 YuanDaiBrain 决定（这一轮可能没说出字，或者只是“嗯”）
-                self._notify({"type": "voice_state", "state": "listening"})
+                # 是不是要“想”由 YuanDaiBrain 决定（这一轮可能没说出字，或者只是“嗯”）；她本来就在做事，就还是在想
+                self._notify({"type": "voice_state", "state": self._after_talk()})
             elif isinstance(frame, BotStartedSpeakingFrame):
                 self._notify({"type": "voice_state", "state": "speaking"})
                 if self._on_bot_started is not None:
                     self._on_bot_started()
             elif isinstance(frame, BotStoppedSpeakingFrame):
-                self._notify({"type": "voice_state", "state": "listening"})
+                self._notify({"type": "voice_state", "state": self._after_talk()})
         await self.push_frame(frame, direction)
 
 
@@ -1663,7 +1673,7 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
         transport.output(),
         *([AudioTap(audio_observer)] if audio_observer is not None else []),
         *([recorder] if recorder is not None else []),
-        StatusReporter(notify, on_bot_started=yd.bot_started),
+        StatusReporter(notify, on_bot_started=yd.bot_started, busy=lambda: yd._busy),
         assistant,
     ])
 

@@ -365,6 +365,8 @@
             <button type="button" class="ghost small" id="update-check">检查更新</button>
           </div>
         </header>
+        <!-- 滚动时这一条贴在顶上：后面滚上去的卡片糊开、淡掉，不再从大类按钮两边和上面露出半截（12-04 他截图里那样） -->
+        <div class="set-sticky">
         <nav class="set-groups" id="set-groups" role="tablist">
           <button type="button" class="set-group" role="tab" data-group="models">模型</button>
           <button type="button" class="set-group" role="tab" data-group="voice">声音</button>
@@ -373,6 +375,7 @@
           <button type="button" class="set-group" role="tab" data-group="account">账号与同步</button>
           <button type="button" class="set-group" role="tab" data-group="advanced">高级</button>
         </nav>
+        </div>
         <nav class="set-tabs" id="set-tabs" role="tablist">
           <button type="button" class="set-tab" role="tab" data-group="models" data-tab="model">选模型</button>
           <button type="button" class="set-tab" role="tab" data-group="voice" data-tab="voice">语音</button>

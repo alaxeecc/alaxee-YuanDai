@@ -2369,3 +2369,17 @@ def test_hangup_word_hangs_up_without_interrupting_her(env):
         FrameProcessor.process_frame = orig
     assert seen == [{"type": "voice_hangup_word", "text": "先挂了吧"}]
     assert calls == {"run": 0, "interject": 0} and yd._pending == []
+
+
+def test_status_after_talk_stays_thinking_while_busy():
+    """12-04：她先说一句开场白 / “嗯我想想”，说完线就变成“正在听”，可她还在后台做事——光点只走一下就不动了。
+    还在做事时，她说完、你说完都回到“在想”；做完了才是“正在听”。"""
+    pytest.importorskip("pipecat")
+    from yuandai.voice_pipeline import StatusReporter
+    busy = {"on": True}
+    r = StatusReporter(lambda ev: None, busy=lambda: busy["on"])
+    assert r._after_talk() == "thinking"
+    busy["on"] = False
+    assert r._after_talk() == "listening"
+    assert StatusReporter(lambda ev: None)._after_talk() == "listening"          # 没给 busy：照旧
+    assert StatusReporter(lambda ev: None, busy=lambda: 1 / 0)._after_talk() == "listening"
