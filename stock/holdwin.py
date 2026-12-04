@@ -20,6 +20,11 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / "data" / "stock" / "etf"
+if not CACHE.exists():
+    # 缓存不进 git：在别处的副本里跑时，回落到主目录的数据
+    alt = Path(r"C:\AData\Projects\alaxee-YuanDai\data\stock\etf")
+    if alt.exists():
+        CACHE = alt
 CACHE.mkdir(parents=True, exist_ok=True)
 OUT = ROOT / "data" / "stock" / "reports"
 OUT.mkdir(parents=True, exist_ok=True)
