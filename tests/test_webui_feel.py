@@ -103,8 +103,8 @@ def test_tasks_sheet_and_plan_card_follow_v5():
     assert '"plan x-plan" + (live ? " live" : "")' in plan and '"步骤："' not in plan
     assert "planBox(ev, true)" in JS and 'turn.plan.classList.remove("live")' in JS
     assert "const sheet = SHEETS.includes(document.body.dataset.view);" in JS       # 点房间空白处收回
-    sheet = "body:is([data-view=tasks], [data-view=memory], [data-view=settings])"
-    assert sheet + " .views {" in CSS and "body.letter-left:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views" in CSS
+    sheet = "body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room])"
+    assert sheet + " .views {" in CSS and "body.letter-left:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views" in CSS
     assert sheet + " .stage-img { filter: var(--x-scene);" in CSS                  # 房间不变暗、不模糊
     assert ".x-bar.live b { opacity: 1; animation: x-sheen" in CSS
     assert "x-spin" not in CSS                                                     # 转到一半像 ×，不转
@@ -113,12 +113,39 @@ def test_tasks_sheet_and_plan_card_follow_v5():
 def test_memory_and_settings_are_the_same_glass_light_by_day():
     """界面 G：她记得的、设置也是房间一边的一张（设置宽一些），点房间收回；晨曦 / 白昼浅色玻璃，输入框、下拉、
     主按钮跟着换（主按钮是字色实心：夜里象牙白、白天梅子棕），键盘焦点一圈时段主色。"""
-    assert 'const SHEETS = ["tasks", "memory", "settings"];' in JS
+    assert 'const SHEETS = ["tasks", "memory", "settings", "room"];' in JS
     assert "body[data-view=settings] .views { width: clamp(" in CSS
-    light = CSS.rsplit(":root[data-p=noon] body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views {", 1)[1].split("}", 1)[0]
+    light = CSS.rsplit(":root[data-p=noon] body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views {", 1)[1].split("}", 1)[0]
     assert "--field: rgba(255, 255, 255, .62)" in light and "color-scheme: light" in light
     assert "--ivory: var(--x-ink); --on-ivory: var(--x-solid);" in CSS
     assert ":is(.primary, .primary.small, .primary.big, #update-now) {\n    background: var(--x-ink); color: var(--x-solid);" in CSS
     assert "select option { background: var(--x-solid); color: var(--x-ink); }" in CSS
     assert ":focus-visible { outline-color: var(--x-accent); }" in CSS
     assert "面板一直是深色磨砂玻璃" not in HTML                                         # 说明跟着改
+
+
+def test_room_and_time_sheet_and_ctrl_k():
+    """曦光 H：房间和时间是同一张玻璃，只看她在哪（不指挥她走动），天色可固定成一天四时；Ctrl K 找东西。"""
+    # 房间和时间：一个侧边面板，和别的面板同一套玻璃
+    assert 'id="view-room"' in HTML and 'data-view="room"' in HTML
+    assert '"room"]' in JS.split("const SHEETS")[1].split("\n")[0]
+    sheet = CSS.rsplit("body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views {", 1)
+    assert len(sheet) == 2
+    # 她去哪个房间是她自己的生活定的：页面里不调用任何“让她走”的接口
+    body = JS.split("function renderRoomSheet()")[1].split("\n}\n")[0]
+    assert "api(" not in body and "presenceInfo" in body
+    # 天色：跟着时间或固定成四时之一；老的 a / b 自动换掉；图标和房间图一起跟着
+    assert 'FIXED_PERIODS = ["night", "day", "morning", "noon"]' in JS
+    assert 'if (old === "a") lsSet(THEME_KEY, "noon"); else if (old === "b") lsSet(THEME_KEY, "night");' in JS
+    assert "fixedPeriod() || autoPeriod(h)" in JS
+    assert "const fixed = fixedPeriod()" in JS.split("function roomImage(")[1].split("\n}\n")[0]
+    for v in ("auto", "night", "day", "morning", "noon"):
+        assert f'name="ui-theme" value="{v}"' in HTML
+    assert 'value="a"' not in HTML.split('name="ui-theme"')[1][:40]
+    # Ctrl K：一个对话框，在脚本前面（脚本一加载就要找到它）；↑↓ 回车 Esc
+    assert HTML.index('id="pal"') < HTML.index('<script src="/static/app.js')
+    assert '(e.ctrlKey || e.metaKey)' in JS and 'e.key.toLowerCase() === "k"' in JS
+    pal = JS.split("function palFilter(")[1]
+    assert '"ArrowDown"' in JS and 'e.key === "Enter"' in JS and "/api/chats" in JS.split("async function openPal()")[1]
+    assert "memState_(m) === \"active\"" in JS.split("async function openPal()")[1]
+    assert "words.every" in pal
