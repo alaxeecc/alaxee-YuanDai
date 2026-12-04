@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .memory import (ACTIVE, EPISODE, KINDS, LESSON, SELF, FileMemoryService, as_him, day_label, fix_relative_dates, is_denied,
+from .memory import (ACTIVE, EPISODE, KINDS, LESSON, SELF, FileMemoryService, as_him, stated_answer, day_label, fix_relative_dates, is_denied,
                      negation_reason, week_calendar)
 from .memory_tools import correct, remember
 from .selfhood import KEEPER_PROMPT as _SELF_PROMPT, MAX_NOTES as _MAX_SELF
@@ -43,7 +43,8 @@ PROMPT = """你是远黛的记忆整理员。下面是用户和远黛最近的�
 已有记忆里已经有的（意思相同也算有）。
 用户说已有某条记忆不对、变了、或让远黛忘掉它 → 放进 corrections（用已有记忆前面方括号里的编号）。
 远黛猜的（用户没明说、你推测出来的）要把 said_by_user 设为 false；拿不准的就不要记。
-“他否定过的”那些，不要换个说法再提出来。
+“用户否定过的”那些：标了“他说过正确的”不要换个说法再提；只否定、没说正确的，这几轮对话里有新的依据才可以再猜（said_by_user=false）。
+你猜的不能和他亲口说过的（已有记忆里没标“远黛猜的”）对不上——对不上就以他说的为准，不要记。
 他的话很多是说出来再转成字的（标着“（电话里说的）”的是电话里语音识别的；聊天框里他也常用输入法语音输入），
 同音近音的数字、名字、网站名常被认错（“奖励你一个亲亲”成了“一个千亲”，“千图网”成了“前途网”）。
 听着不合常理、和前后文对不上的数量、名字、约定，他后来没再确认过的，不要记（也不要写进 self_notes 当成答应的事）；
@@ -132,7 +133,7 @@ reason 写用户的原话；旧记忆里还成立的部分（名字、别的细�
 ## 已有的长期记忆
 {active}
 
-## 用户否定过的（不要再提出）
+## 用户否定过的
 {denied}
 
 ## 这几天已经记下的聊过的事
@@ -144,6 +145,14 @@ reason 写用户的原话；旧记忆里还成立的部分（名字、别的细�
 ## 日历（这批对话里每一天的这周、下周）
 {calendar}"""
 PROMPT = as_him(PROMPT)       # 记下的记忆用“他”（发给她看时她就不会叫他“用户”）
+
+
+def denied_note(memories, m) -> str:
+    """整理员看“用户否定过的”：他说过正确的是什么就写上（不能猜着推翻），没说的写明可以有新依据再猜。"""
+    said = stated_answer(memories, m)
+    if said is not None:
+        return f"（他说过正确的：[{said.id}] {said.content}）"
+    return "（他只否定、没说正确的）"
 
 
 def _parse_json(text: str) -> dict:
@@ -430,7 +439,7 @@ class MemoryKeeper:
                             for n, t, ts in numbered)
         prompt = PROMPT.format(
             active="\n".join(line(m) for m in active[-150:]) or "（还没有）",
-            denied="\n".join(line(m, negation_reason(m)) for m in denied) or "（没有）",
+            denied="\n".join(line(m, negation_reason(m)) + denied_note(memories, m) for m in denied) or "（没有）",
             episodes="\n".join(f"- {day_label(m.created_at)}：{m.content}" for m in episodes) or "（没有）",
             turns=text, max_lessons=MAX_LESSONS, self_rules=SELF_RULES, rhythm=self._rhythm_hint(),
             mood_now=self._mood_now(),

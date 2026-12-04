@@ -54,11 +54,19 @@ def test_duplicates_and_denied_guesses(mem):
 
     guess = mem.add_checked(Memory(content="用户好像不爱早起", source="agent_inferred"))
     mem.negate(guess.id, "不是，我只是昨天没睡好")
-    with pytest.raises(DeniedGuess):            # 否定过的猜测，远黛不能原样再猜
-        mem.add_checked(Memory(content="用户好像不爱早起！", source="agent_inferred"))
-    # 用户自己说出来就可以记（PI：只有用户之后自己确认才放开）
+    # 12-05 他定：只否定、没说正确的，她可以再猜，之后按新猜的
+    again = mem.add_checked(Memory(content="用户好像不爱早起！", source="agent_inferred"))
+    assert again is not None and again.status == ACTIVE
+    mem.negate(again.id, "还是不对")
+    # 他说明了正确的：她猜不回旧的，也不能猜一条去替代他说的
+    said = mem.add_checked(Memory(content="用户每天六点起床跑步", source="user_stated", replaces=again.id))
+    with pytest.raises(DeniedGuess):
+        mem.add_checked(Memory(content="用户好像不爱早起", source="agent_inferred"))
+    with pytest.raises(DeniedGuess):
+        mem.add_checked(Memory(content="用户其实七点起", source="agent_inferred", replaces=said.id))
+    # 用户自己说出来就可以记
     assert mem.add_checked(Memory(content="用户好像不爱早起", source="user_stated")) is not None
-    assert [m.status for m in mem.list_all()] == [ACTIVE, NEGATED, ACTIVE]   # 什么都不删
+    assert [m.status for m in mem.list_all()] == [ACTIVE, NEGATED, NEGATED, ACTIVE, ACTIVE]   # 什么都不删
 
 
 def test_secrets_never_stored(mem):

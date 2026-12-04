@@ -83,10 +83,13 @@ def test_writes_go_to_outbox_and_show_up_locally(tmp_path):
     assert m.id.startswith("m") and svc.get(m.id).content == "用户喜欢喝美式"
     assert svc.add_checked(Memory(content="用户喜欢喝美式！")) is None        # 一字不差，不重复
     assert svc.negate(m.id, "换口味了") and svc.get(m.id).status == NEGATED
-    with pytest.raises(DeniedGuess):
+    now = Memory(content="用户现在喜欢喝拿铁", replaces=m.id)                 # 他说了现在喜欢什么
+    svc.add(now)
+    with pytest.raises(DeniedGuess):                                            # 她猜不回去
         svc.add_checked(Memory(content="用户喜欢喝美式", source="agent_inferred"))
     assert not svc.negate("nope")
-    assert [o["type"] for o in svc.pending()] == ["memory.add", "memory.negate"]
+    assert [o["type"] for o in svc.pending()] == ["memory.add", "memory.negate", "memory.add"]
+    assert now.status == ACTIVE
 
 
 # ---------------------------------------------------------------- 对着假 Supabase（真实 SQL）
@@ -210,23 +213,32 @@ def test_login_claim_sync_and_second_device(shim, tmp_path):
     assert tl["task"]["status"] == "completed" and tl["missing"] == []
     assert [e["seq"] for e in tl["events"]] == sorted({e["seq"] for e in tl["events"]})
 
-    # 第二台设备：同一个账号登录，看到同一份记忆；否定过的猜测在那边也不能再猜
+    # 第二台设备：同一个账号登录，看到同一份记忆
     mgr2 = pc.PIManager(tmp_path / "dev2", shim["url"], shim["key"])
     mgr2.sign_in("owner@example.com", "secret123")
     svc2 = pc.CloudMemoryService(tmp_path / "dev2" / "pi")
     svc2.refresh(mgr2.client)
     assert {m.content for m in svc2.list_all()} == {m.content for m in svc.list_all()}
+    # 12-05 以新的为准：m2 他只否定、没说正确的 → 那边可以再猜，云端也收
+    again = svc2.add_checked(Memory(content="用户不爱早起", source="agent_inferred", created_at=2000))
+    assert again is not None
+    svc2.flush(mgr2.client)
+    assert svc2.pending() == [] and not svc2.rejected
+    # 他又否定、这次说了正确的
+    svc2.negate(again.id, "不对")
+    svc2.add(Memory(content="用户每天六点起", replaces=again.id, created_at=2100))
+    svc2.flush(mgr2.client)
     with pytest.raises(DeniedGuess):
         svc2.add_checked(Memory(content="用户不爱早起", source="agent_inferred"))
-    # 两边同时猜同一件被否定的事：本机没拦住（镜像旧），云端也会拒绝，原因记下来
+    # 另一台没刷新（镜像旧）没拦住、照样发上去：云端顺着更正找到他说的，拒绝，原因记下来
     guess = Memory(content="用户不爱早起。", source="agent_inferred", id="dup", created_at=3000)
-    svc2.cache.add(guess)                       # 模拟本机镜像过时、没拦住
-    svc2.enqueue([pc.add_op(guess)])
-    svc2.flush(mgr2.client)
-    assert svc2.rejected[-1]["error"] == "denied_guess" and svc2.rejected[-1]["text"] == "你否定过这条，她不会再这样猜"
-    assert "dup" in {m.id for m in svc2.list_all()}
-    svc2.refresh(mgr2.client)
-    assert "dup" not in {m.id for m in svc2.list_all()}
+    svc.cache.add(guess)
+    svc.enqueue([pc.add_op(guess)])
+    svc.flush(mgr.client)
+    assert svc.rejected[-1]["error"] == "overrides_user" and svc.rejected[-1]["text"] == "你说过正确的是什么，她不能猜着推翻"
+    svc.refresh(mgr.client)
+    assert "dup" not in {m.id for m in svc.list_all()}
+    assert "用户每天六点起" in {m.content for m in svc.list_all() if m.status == ACTIVE}
 
     # 别的账号：登录后不是主人 → 拒绝并自动退出
     other = _signed_up(shim, tmp_path, "other@example.com", "dev3")
