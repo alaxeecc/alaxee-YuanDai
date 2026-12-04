@@ -1648,7 +1648,8 @@ body.mode-her[data-view=chat] .nav { color: var(--x-ink); text-shadow: var(--x-t
   .nav > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .nav .ico { width: 40px; height: 40px; padding: 11px; }
   .nav-badge { top: -2px; right: -4px; }
-  .topbar { padding-right: 218px; }                 /* 给右上角那 4 个按钮留位置，模型按钮在它们左边 */
+  /* 给右上角那排按钮留位置，模型按钮在它们左边：按钮的实际宽度由页面量出来（--dock-w），多一个按钮也不会压上去（12-04 加了“房间和时间”后压住了） */
+  .topbar { padding-right: calc(var(--dock-w, 232px) + 22px + 14px); }
   body:not(.mode-her) .views, body:not([data-view=chat]) .views { right: max(24px, calc((100vw - 1140px) / 2)); }
 }
 
@@ -1700,7 +1701,7 @@ body.mode-her[data-view=chat] .winctl button:hover { color: var(--x-ink); backgr
 body.mode-her[data-view=chat] .winctl [data-win=close]:hover { color: #fff; background: var(--x-accent); }
 @media (min-width: 761px) {
   body.frameless .sidebar { right: 136px; }
-  body.frameless .topbar { padding-right: 330px; }
+  body.frameless .topbar { padding-right: calc(var(--dock-w, 232px) + 136px + 14px); }
 }
 @media (max-width: 760px) {
   body.frameless .topbar { padding-right: 120px; }
