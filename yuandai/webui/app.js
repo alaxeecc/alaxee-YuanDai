@@ -156,7 +156,7 @@ function showView(name, tab) {
     showSettingsTab(tab || (state && !state.configured ? "model" : saved) || "model");
     loadVoice(); loadPI(); loadAvatar(); loadEyes();
   }
-  if (name === "chat") { $("#input").focus(); scrollDown(); letterDate(); }
+  if (name === "chat") { $("#input").focus(); scrollDown(true); letterDate(); }
   if (name !== "chat") showHistory(false);
 }
 // 设置页（和“她在做的事”“她记得的”）卡片里的大段说明（不是状态，是“这是干什么的”）默认收起成一行“说明”，点开再看：
@@ -1000,7 +1000,26 @@ function checksCard(checks) {
 let running = false;
 
 function hideEmpty() { $("#empty").hidden = true; }
-function scrollDown() { const m = $("#messages"); m.scrollTop = m.scrollHeight; }
+// 跟着最新的走（12-04 他说：往上翻着看的时候，新的输出 / 步骤一来就被拽回底部）。
+// 只有他本来就在底部附近才跟着往下；往上翻了就不动，底下出一颗“回到最新”。force：他自己发了话、切回聊天这类，直接到底
+let followLatest = true;
+function nearBottom(m) { return m.scrollHeight - m.scrollTop - m.clientHeight < 80; }
+function scrollDown(force) {
+  const m = $("#messages");
+  if (force !== true && !followLatest) { showToLatest(true); return; }
+  m.scrollTop = m.scrollHeight;
+  followLatest = true;
+  showToLatest(false);
+}
+function showToLatest(on) {
+  const b = $("#to-latest");
+  if (b) b.hidden = !on;
+}
+$("#messages").addEventListener("scroll", () => {
+  followLatest = nearBottom($("#messages"));
+  if (followLatest) showToLatest(false);
+}, { passive: true });
+$("#to-latest").addEventListener("click", () => scrollDown(true));
 
 function fileRel(f) {
   // 存好的文件路径 → /api/files/ 后面那段（日期/文件名）
@@ -1041,7 +1060,7 @@ function addUser(text, isVoice, images, files) {
   }
   row.append(el("div", "bubble" + (isVoice ? " voice" : ""), text));
   $("#messages").append(row);
-  scrollDown();
+  scrollDown(true);                       // 他刚说的话：回到最新
   return row;
 }
 
@@ -1068,6 +1087,8 @@ function addAssistant(answerText, isErr, media) {
 
 // 她在想的时候：小曦（图标里的小精灵）在打字的位置晃，旁边一句“远黛正在想…”
 function setThinking(turn, on) {
+  // 已经在最后显示着：不重建（每来一个事件都重建，小曦的动画每次从头来，等得久时一抽一抽的）
+  if (on && turn.thinking && turn.row.lastElementChild === turn.thinking) { stageThinking(true); return; }
   if (turn.thinking) { turn.thinking.remove(); turn.thinking = null; }
   if (on) {
     turn.thinking = el("div", "thinking");
@@ -1148,13 +1169,13 @@ function setAnswer(turn, text, isErr, media) {
     const box = el("div", "msg-images her-images");
     const link = el("a", "msg-image"); link.href = "/api/media/" + media.image.file; link.target = "_blank"; link.rel = "noopener";
     const img = el("img"); img.src = link.href; img.alt = "远黛发的图片"; img.loading = "lazy";
-    img.addEventListener("load", scrollDown, { once: true });
+    img.addEventListener("load", () => scrollDown(), { once: true });
     link.append(img); box.append(link); turn.row.append(box);
   }
   if (media.sticker && media.sticker.file) {
     const img = el("img", "sticker"); img.src = "/api/stickers/" + encodeURIComponent(media.sticker.file);
     img.alt = media.sticker.desc || "表情包"; img.title = media.sticker.desc || "";
-    img.addEventListener("load", scrollDown, { once: true });
+    img.addEventListener("load", () => scrollDown(), { once: true });
     turn.row.append(img);
   }
   if (!isErr && text) setSubtitle(text, media);
@@ -1193,7 +1214,7 @@ function voiceNote(v, text) {
     const more = el("button", "vn-text-btn", "转文字");
     more.type = "button";
     const said = el("div", "vn-text hidden", text);
-    more.addEventListener("click", () => { said.classList.toggle("hidden"); more.textContent = said.classList.contains("hidden") ? "转文字" : "收起"; scrollDown(); });
+    more.addEventListener("click", () => { said.classList.toggle("hidden"); more.textContent = said.classList.contains("hidden") ? "转文字" : "收起"; });
     box.append(more, said);
   }
   return box;
@@ -1275,15 +1296,101 @@ function showReading(turn, ev) {
     : `正在读${ev.reused > 0 ? "新的部分" : "你们的对话和她记得的事"}：${pct}%（${reused}这次要读 ${ev.total} 个词，读了 ${ev.done}${left}）`;
 }
 
+// ---------- 在跑还是卡住了（12-04 他说：总停在一个命令上，看不出是卡住了还是还在跑） ----------
+function fmtSecs(n) {
+  n = Math.max(0, Math.round(n));
+  return n < 60 ? `${n} 秒` : `${Math.floor(n / 60)} 分 ${String(n % 60).padStart(2, "0")} 秒`;
+}
+function tickTool(t) {
+  const n = (Date.now() - t.t0) / 1000;
+  if (n >= 3) t.secs.textContent = fmtSecs(n);
+}
+function endTool(t) {
+  if (!t || !t.timer) return;
+  clearInterval(t.timer); t.timer = null;
+  if (t.live) { t.live.remove(); t.live = null; }
+  t.d.classList.remove("slow", "stuck");
+}
+// 后台报来的脉搏：命令的最新一行输出、几秒前出的、CPU 动没动；很久没动静就说可能卡住了，给一个“停止这一步”
+function showPulse(turn, ev) {
+  if (ev.model) { showModelPulse(turn, ev); return; }
+  const t = turn.tools[ev.id || ev.name];
+  if (!t || !t.timer) return;
+  t.t0 = Date.now() - ev.secs * 1000;           // 以后台为准（网页晚开、切走过都不会差）
+  tickTool(t);
+  if (!t.live) {
+    t.live = el("div", "t-live");
+    t.liveText = el("span", "t-live-text");
+    const stop = el("button", "t-stop", "停止这一步");
+    stop.type = "button";
+    stop.title = "只停这一步，她会换个办法接着做";
+    stop.addEventListener("click", async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      stop.disabled = true; stop.textContent = "正在停…";
+      try { await api("/api/stop-step", {}); } catch (_) { stop.disabled = false; stop.textContent = "停止这一步"; }
+    });
+    t.live.append(t.liveText, stop);
+    t.d.querySelector("summary").append(t.live);   // 收着也看得见（放在 details 里面的话，不点开看不到）
+  }
+  let text;
+  if (!ev.watched) {
+    text = `已等 ${fmtSecs(ev.secs)}，最多等 ${fmtSecs(ev.limit)}`;
+  } else if (ev.stuck) {
+    text = `${fmtSecs(ev.quiet)}没有新输出，也没在占用 CPU，可能卡住了`;
+  } else if (ev.line) {
+    text = (ev.quiet >= 5 ? `${fmtSecs(ev.quiet)}前：` : "") + ev.line;
+  } else {
+    text = ev.cpu ? "还没有输出，CPU 在忙，像是在计算" : "还没有输出";
+  }
+  if (ev.watched && !ev.stuck && ev.line && ev.quiet >= 20 && ev.cpu) text += "（CPU 在忙）";
+  t.liveText.textContent = text;
+  t.liveText.title = ev.line || "";
+  t.d.classList.toggle("stuck", !!ev.stuck);
+  t.d.classList.toggle("slow", !ev.stuck && ev.secs >= 20);
+}
+// 模型半天没回话：在“远黛正在想…”后面写上等了多久；很久没动静时说清楚多久没动静、多久会停下
+function showModelPulse(turn, ev) {
+  const say = turn.thinking && turn.thinking.querySelector("span");
+  if (!say) return;
+  const base = say.dataset.base || (say.dataset.base = say.textContent.replace(/….*$/, "…"));
+  if (ev.secs < 5) { say.textContent = base; turn.thinking.classList.remove("quiet"); return; }
+  if (ev.quiet >= 30) {
+    say.textContent = `模型 ${fmtSecs(ev.quiet)}没有回应，${fmtSecs(ev.limit)}没动静会停下`;
+    turn.thinking.classList.add("quiet");
+  } else {
+    say.textContent = `${base} ${fmtSecs(ev.secs)}`;
+    turn.thinking.classList.remove("quiet");
+  }
+}
+// 贴顶的计划：能收起成一行（标题、进度、正在做的那步），收起 / 展开这一轮记着
+function pinPlan(turn, box) {
+  box.classList.add("pinned");
+  const head = box.querySelector(".p-title");
+  if (!head) return;
+  const now = box.querySelector(".p-step.in_progress .p-text");
+  if (now) head.append(el("span", "p-now", now.textContent));
+  head.setAttribute("role", "button");
+  head.tabIndex = 0;
+  head.title = "收起 / 展开计划";
+  const flip = () => { turn.planFolded = !turn.planFolded; box.classList.toggle("folded", turn.planFolded); };
+  head.addEventListener("click", flip);
+  head.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
+  if (turn.planFolded) box.classList.add("folded");
+  // 步骤多的时候计划卡自己能滚：正在做的那步滚到看得见的地方
+  requestAnimationFrame(() => {
+    const cur = box.querySelector(".p-step.in_progress");
+    if (cur && box.scrollHeight > box.clientHeight) box.scrollTop = Math.max(0, cur.offsetTop - box.clientHeight / 3);
+  });
+}
+
 function handleEvent(turn, ev) {
   if (ev.type === "reading") { showReading(turn, ev); return; }
   if (ev.type === "added") { markAdded(ev.text, "她看到了"); return; }
   if (turn.readingEl) { turn.readingEl.remove(); turn.readingEl = null; }
+  if (ev.type === "pulse") { showPulse(turn, ev); return; }
   if (ev.type === "reasoning") {
-    const m = $("#messages");
-    const atBottom = m.scrollHeight - m.scrollTop - m.clientHeight < 80;
     addReasoning(turn, ev.text || "");
-    if (atBottom) scrollDown();             // 你往上翻着看别的时，不把你拉回底部
+    scrollDown();                           // 你往上翻着看别的时，不把你拉回底部（scrollDown 自己看）
     return;
   }
   if (ev.type === "reasoning_end") { endReasoning(turn, ev); return; }
@@ -1291,9 +1398,12 @@ function handleEvent(turn, ev) {
   if ((ev.type === "tool_call" || ev.type === "tool_result") && ev.name === "update_plan") {
     // 计划工具不单独显示一行，计划本身见下面的 plan
   } else if (ev.type === "plan") {
-    if (turn.plan) turn.plan.remove();
-    turn.plan = planBox(ev, true);
-    turn.steps.append(turn.plan);
+    // 12-04 他要计划一直看得到：放在这一轮步骤的最前面、贴着顶（CSS sticky），后面的思考、工具一条条在它下面滚。
+    // 每次更新原地换掉；收起 / 展开跟着这一轮记着
+    const box = planBox(ev, true);
+    pinPlan(turn, box);
+    if (turn.plan) turn.plan.replaceWith(box); else turn.steps.prepend(box);
+    turn.plan = box;
   } else if (ev.type === "thought" && ev.content) {
     turn.steps.append(el("div", "thought", ev.content));
   } else if (ev.type === "tool_call") {
@@ -1301,13 +1411,19 @@ function handleEvent(turn, ev) {
     const s = el("summary");
     const status = el("span", "t-state");
     status.append(el("span", "spinner"));
+    const secs = el("span", "t-secs");
+    status.append(secs);
     s.append(toolIcon(), el("span", "t-name", TOOL_LABELS[ev.name] || ev.name), el("span", "t-arg", briefArgs(ev.arguments)), status);
     d.append(s);
     turn.steps.append(d);
-    turn.tools[ev.id || ev.name] = { d, state: status };
+    // 做着的时候秒数一直走（网页自己数，不靠后台），后台每两秒报一次最新输出、CPU 动没动（pulse）
+    const t = { d, state: status, secs, t0: Date.now() };
+    t.timer = setInterval(() => tickTool(t), 1000);
+    turn.tools[ev.id || ev.name] = t;
   } else if (ev.type === "tool_result") {
     const t = turn.tools[ev.id || ev.name];
     if (t) {
+      endTool(t);
       const failed = /^错误/.test(ev.result_preview || "");
       const unknown = /^【结果不明】/.test(ev.result_preview || "");
       t.state.className = "t-state " + (failed ? "err" : unknown ? "warn" : "ok");
@@ -1366,6 +1482,8 @@ function handleEvent(turn, ev) {
     }
     // 修正过还没过的：不挂在回答下面（12-03 他问“这是要干嘛”）。没核实的她自己在回答里说；检查结论在任务记录里
   } else if (ev.type === "done") {
+    Object.values(turn.tools).forEach(endTool);
+    if (turn.plan) turn.plan.classList.remove("pinned", "folded");
     setThinking(turn, false);
     setAnswer(turn, ev.answer || ev.error, !ev.ok, ev.media);
     if (ev.ok && ev.media && ev.media.voice && ev.media.voice.autoplay) {     // 刚发来的语音条：自动放（以前的不放）
@@ -1460,7 +1578,8 @@ async function streamTurn(url, body, turn) {
     setAnswer(turn, e.message, true);
   } finally {
     setRunning(false);
-    if (turn.plan) turn.plan.classList.remove("live");
+    if (turn.plan) turn.plan.classList.remove("live", "pinned", "folded");
+    Object.values(turn.tools).forEach(endTool);
     turn.row.querySelectorAll(".x-bar.live").forEach((b) => b.classList.remove("live"));
     $("#input").focus();
     loadChats(); refreshCostLine(); loadTaskBadge(); loadPlatforms();
@@ -1656,6 +1775,7 @@ $("#new-chat").addEventListener("click", async () => {
 
 function clearMessages() {
   document.querySelectorAll("#messages .msg").forEach((m) => m.remove());
+  followLatest = true;
   $("#empty").hidden = false;
   setSubtitle("");
 }
@@ -5163,7 +5283,7 @@ function setMode(m) {
     b.classList.toggle("active", b.dataset.mode === mode); b.setAttribute("aria-selected", b.dataset.mode === mode);
   });
   lsSet(MODE_KEY, mode);
-  if (mode === "chat") scrollDown();
+  if (mode === "chat") scrollDown(true);
   if (presenceInfo) renderPresence(presenceInfo);
   else if (!$("#stage-img").dataset.src) {
     $("#stage-img").dataset.src = roomImage("bedroom");
@@ -5572,7 +5692,7 @@ setInterval(() => { if (document.visibilityState === "visible") loadNeeds(); }, 
     toast(`有 ${state.interrupted.length} 个任务上次没做完，可以在左边“她在做的事”页点“继续”`);
   }
   if (!state.configured) showView("settings");
-  else { $("#input").focus(); scrollDown(); }
+  else { $("#input").focus(); scrollDown(true); }
 })();
 
 // ================================================================ 云端记忆（PI）

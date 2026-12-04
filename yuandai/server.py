@@ -3713,6 +3713,14 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             st.chats.delete(chat_id)
         return {"ok": True, "current": st.chat_id}
 
+    @app.post("/api/stop-step")
+    def stop_step():
+        """只停正在等的这一步（工具），不停整件事：她拿到“他把这一步停掉了”，自己换个办法接着做。"""
+        if not st.busy:
+            return {"ok": False}
+        st.agent.skip_step()
+        return {"ok": True}
+
     @app.post("/api/stop")
     def stop():
         st.turn_stopped()
