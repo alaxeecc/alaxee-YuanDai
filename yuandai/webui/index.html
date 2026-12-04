@@ -233,7 +233,8 @@
               <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
               <input id="sky-search" type="search" placeholder="找一颗星" autocomplete="off">
             </div>
-            <span class="sky-legend hint">越新越亮 · 拖动看看 · 滚轮放大 · 双击回到原处</span>
+            <button type="button" class="sky-follow" id="sky-follow" aria-pressed="true" hidden title="视角跟着这颗星慢慢转；拖动后变成自由看">跟随</button>
+            <span class="sky-legend hint">越新越亮。拖动平移，右键拖动转视角，滚轮缩放，双击复位</span>
             <button type="button" class="sky-close" id="sky-close" aria-label="收起星图" title="收起">
               <svg viewBox="0 0 24 24"><path d="M6 14c3-3.2 9-3.2 12 0"/></svg>
             </button>

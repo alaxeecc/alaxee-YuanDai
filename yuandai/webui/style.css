@@ -2272,6 +2272,14 @@ body dialog.pal .pal-it.on .xstar { background: var(--x-accent); opacity: 1; }
 .mem-sky .sky-close:hover { color: #fff; border-color: rgba(255, 222, 240, .32); }
 .mem-sky .sky-close svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
 
+/* 跟随：点开一颗星后出现；按下 = 视角跟着这颗星慢慢转 */
+.mem-sky .sky-follow { height: 34px; flex: none; padding: 0 14px; border-radius: 999px; font-size: 12.5px; letter-spacing: .08em;
+  background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 222, 240, .16); color: rgba(246, 238, 243, .7);
+  transition: color 200ms, border-color 200ms, background 200ms; }
+.mem-sky .sky-follow[hidden] { display: none; }
+.mem-sky .sky-follow:hover { color: #fff; border-color: rgba(255, 222, 240, .32); }
+.mem-sky .sky-follow[aria-pressed="true"] { color: #fff; border-color: rgba(242, 141, 184, .55); background: rgba(242, 141, 184, .16); }
+
 /* 点开的星：一张卡（就是列表里那张，原话、来历、否定都在） */
 .mem-sky[data-open="1"] .sky-card:not([hidden]) { display: block; position: absolute; right: 16px; bottom: 16px; z-index: 4; width: min(380px, calc(100% - 32px)); max-height: calc(100% - 90px); overflow: auto;
   padding: 14px 16px 10px; border-radius: 16px; background: rgba(24, 13, 32, .8); border: 1px solid rgba(255, 222, 240, .16);
