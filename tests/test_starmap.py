@@ -137,3 +137,53 @@ def test_hidden_sky_does_not_produce_nan():
     assert "Math.max(0.2, Math.min(1.4, (this.w - 40)" in SKY
     assert "if (!(den >= 0.14)) return null;" in SKY
     assert "this.w < 8 || this.h < 8) return;" in SKY
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="没有 node")
+def test_camera_does_not_push_then_jump_back():
+    """12-05 他：镜头“往前推又往后跳一下”（豆包交接：视觉定了，只剩镜头手感）。
+    根因：位置和远近各缓各的，屏幕上两者相乘——滚轮时鼠标下那一点先偏开三十来像素再回来，点星时星先往外跑再飞回。
+    这里逐帧量：连着滚几格时鼠标下那一点不动；点星（不在镜头面上、跟随在转）时离中心的距离只减不增；飞到一半换一颗也不回跳。"""
+    script = """
+global.window = {}; global.performance = { now: () => 0 };
+global.document = { documentElement: { dataset: {} } };
+require(%s);
+const S = window.MemSky, now = Date.now() / 1000, mems = [];
+const kinds = ["fact", "preference", "plan", "event", "self", "lesson", "knowledge", "episode"];
+for (let i = 0; i < 80; i++) mems.push({ id: "m" + i, kind: kinds[i %% 8], content: "主人喜欢" + (i %% 5) + "号雨天" + i, created_at: now - i * 86400 * 3 });
+Object.assign(S, { w: 1200, h: 760, S: 380, root: { dataset: { open: "1" }, offsetParent: null }, open: true, kick() {} });
+S.canvas = { getBoundingClientRect: () => ({ left: 0, top: 0 }) };
+S.set(mems, "");
+Object.assign(S.goal, { x: 0, y: 0, z: 0, k: 1, yaw: 0, pitch: -0.2, ox: 0 }); S.cam = { ...S.goal };
+let t = 0; const frame = () => { t += 16.7; S.tick(t); };
+const scr = (x, y, z) => S.project(x, y, z, S.cam);
+// 1) 连着滚 5 格（每格隔 3 帧），鼠标在右下
+const mx = 900, my = 560, c0 = S.cam;
+const [ax, ay, az] = S.screenToWorld(mx - 600, my - 380, c0); const A = [c0.x + ax, c0.y + ay, c0.z + az];
+let wheelDrift = 0;
+for (let n = 0; n < 5; n++) {
+  S.wheel({ preventDefault() {}, deltaY: -120, clientX: mx, clientY: my });
+  for (let i = 0; i < (n === 4 ? 90 : 3); i++) { frame(); const p = scr(...A); wheelDrift = Math.max(wheelDrift, Math.hypot(p[0] - mx, p[1] - my)); }
+}
+// 2) 回到原处，点一颗不在镜头面上的星（她在网上学会的，z 不是 0），跟随开着（在转）
+Object.assign(S.goal, { x: 0, y: 0, z: 0, k: 1, yaw: 0, pitch: -0.2, ox: 0 }); S.cam = { ...S.goal };
+const far = S.stars.filter((s) => s.g.id === "knowledge").sort((a, b) => Math.hypot(b.x, b.y) - Math.hypot(a.x, a.y))[0];
+S.cardRoom = () => 0;                                     // 窄窗口 / 没开卡片：星要飞到正中间（旧写法在这里会先往外跑）
+const dist = (s) => { const p = scr(s.x, s.y, s.z); return p ? Math.hypot(p[0] - 600 - S.goal.ox, p[1] - 380) : 1e9; };
+S.select(far, false);
+let d = dist(far), back = 0;
+for (let i = 0; i < 15; i++) { frame(); const e = dist(far); back = Math.max(back, e - d); d = e; }
+// 3) 飞到一半（上面只飞了 15 帧）换一颗
+const other = S.stars.find((s) => s.g.id === "self");
+S.select(other, false);
+let d2 = dist(other), back2 = 0;
+for (let i = 0; i < 120; i++) { frame(); const e = dist(other); back2 = Math.max(back2, e - d2); d2 = e; }
+console.log(JSON.stringify({ wheelDrift, zoomed: S.cam.k, back, back2, end: d2, z: far.z }));
+""" % json.dumps(str(WEB / "starmap.js"))
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30, encoding="utf-8")
+    assert out.returncode == 0, out.stderr
+    r = json.loads(out.stdout)
+    assert r["zoomed"] > 1.5 and r["z"] != 0
+    assert r["wheelDrift"] < 1.5, r          # 旧的写法这里是二三十像素
+    assert r["back"] < 0.5 and r["back2"] < 0.5, r   # 旧的写法一帧往回跳好几像素
+    assert r["end"] < 3, r

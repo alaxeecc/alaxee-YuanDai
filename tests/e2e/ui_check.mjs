@@ -238,7 +238,7 @@ async function run(viewport, label, full) {
       await page.click("#memory-list .memory .m-content");
       await page.click("#memory-list .memory .m-acts button");
       await waitFor(async () => !(await text("#memory-list")).includes("我喜欢简洁的回答"), 5000, "否定后仍在有效列表");
-      expect(await visible("#mem-history"), "否定后没有出现“改过的和你否定的”");
+      expect(await visible("#mem-history"), "否定后没有出现“已更正与已否定”");
       await page.click("#mem-history summary");
       await waitFor(async () => (await page.$$("#memory-old .memory.denied")).length === 1, 5000, "看不到已否定的记忆");
       await page.click("#memory-old .memory.denied .m-content");
