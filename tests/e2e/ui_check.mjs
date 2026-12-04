@@ -332,7 +332,7 @@ async function run(viewport, label, full) {
       await page.type("#mn-url", MODEL_BASE);
       await page.type("#mn-model", "fake-embed");
       await page.click("#mn-test");
-      await waitFor(async () => (await text("#mn-result")).includes("能用"), 10000, "测试没成功：" + (await text("#mn-result")));
+      await waitFor(async () => /^可用（\d+ 毫秒）/.test(await text("#mn-result")), 10000, "测试没成功：" + (await text("#mn-result")));
       expect((await page.$eval("#mn-result", (e) => e.className)).includes("ok"), "测试结果应该是绿色：" + (await text("#mn-result")));
       await page.$eval("#meaning-card", (e) => e.scrollIntoView());
       await page.screenshot({ path: path.join(SHOTS, `${viewportName}-按意思找.png`) });
@@ -784,7 +784,7 @@ async function run(viewport, label, full) {
       await page.type("#v-tts-voice-text", "v1");
       await page.click("#v-save");
       await waitFor(async () => (await text("#v-result")).includes("已保存"), 5000, "语音设置没保存：" + (await text("#v-result")));
-      expect((await text("#v-result")).includes("点“语音”"), "保存后的提示不对：" + (await text("#v-result")));
+      expect((await text("#v-result")).trim() === "已保存", "保存后的提示不对：" + (await text("#v-result")));   // 文字第二批：只说结果
       await page.click("#v-preview");
       await waitFor(async () => (await text("#v-result")).includes("正在播放试听"), 15000, "试听失败：" + (await text("#v-result")));
       await page.select("#v-tts", "edge");

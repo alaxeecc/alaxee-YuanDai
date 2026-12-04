@@ -232,7 +232,8 @@ def test_requests_to_her_are_marked_and_old_core_items_rejudged(tmp_path):
             Memory(id="c", content="用户周末常去爬山", kind="preference")]
     idx = CoreIndex(tmp_path / "core.json")
     # 以前判断过（那时还不分要求）：常记着的要再判断一次，不是常记着的不用
-    idx._load()["items"].update(a={"core": True, "by": "model"}, b={"core": True, "by": "model"}, c={"core": False, "by": "model"})
+    idx._load()["items"].update(a={"core": True, "by": "model", "jv": 1}, b={"core": True, "by": "model", "jv": 1},
+                                    c={"core": False, "by": "model", "jv": 1})   # jv：查过是不是垃圾（12-05），见 test_memory_purge
     assert [m.id for m in idx.pending(mems)] == ["a", "b"]
 
     class Judge:

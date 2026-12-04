@@ -70,6 +70,7 @@ REJECT_TEXT = {
     "bad_op": "改动格式不对",
     "unknown_type": "不认识的改动",
     "op_id_reused": "同一个改动编号发过不同的内容",
+    "bad_reason": "只有不是记忆的垃圾能清",
 }
 
 
@@ -417,6 +418,12 @@ def status_op(key: str, action: str, reason: str = "", at: float | None = None, 
     return op
 
 
+def purge_op(key: str, reason: str, op_id: str = "") -> dict:
+    """清掉一条不是记忆的垃圾（云端迁移 pi_memory_purge：只认 junk 开头的理由，原文和经过一起删，留一条不含原文的清理记录）。"""
+    return {"op_id": op_id or uuid.uuid4().hex, "type": "memory.purge", "key": clean_key(key),
+            "reason": reason[:1000], "at": time.time()}
+
+
 def migration_ops(memories: list[Memory]) -> list[dict]:
     """本机原有的记忆 → 按时间顺序的改动（新增、否定、撤回），op_id 固定：中途断了重来也不会多出记录。"""
     timeline: list[tuple[float, int, dict]] = []
@@ -460,6 +467,11 @@ def overlay(memories: list[Memory], ops: list[dict]) -> list[Memory]:
     by_key = {m.id: m for m in out}
     for op in ops:
         t, key = op.get("type"), op.get("key")
+        if t == "memory.purge":                  # 清掉了，只是还没发到云端：先别从云端那份里拿回来
+            if key in by_key:
+                out = [m for m in out if m.id != key]
+                del by_key[key]
+            continue
         if t == "memory.add" and key not in by_key:
             m = memory_from_op(op)
             out.append(m)
@@ -536,6 +548,13 @@ class CloudMemoryService:
 
     def restore(self, memory_id: str) -> bool:
         return self._set(memory_id, "restored")
+
+    def purge(self, memory_id: str, reason: str) -> bool:
+        with self._lock:
+            if not self.cache.purge(memory_id, reason):      # 本机先拿掉（原文留在本机 purged.jsonl）
+                return False
+            self.enqueue([purge_op(memory_id, reason)])
+            return True
 
     # ----- 待发送
     def enqueue(self, ops: list[dict]) -> None:

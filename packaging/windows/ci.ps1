@@ -11,6 +11,37 @@ $version = [DateTimeOffset]::FromUnixTimeSeconds([long]$t).UtcDateTime.ToString(
 Pop-Location
 "版本 $version"
 
+# 发布前先跑测试（2026-12-05 审查指出：打包前不跑任何测试，合进 main 半小时后就装到他电脑上）。
+# 这套测试以前只在 Linux 上跑过：第一次在 Windows 上先只报告、不拦（结果写进构建的提示里，开发者用 GitHub 接口看得到），
+# Windows 上全过以后把 $TestsBlock 改成 $true——没全过就不出安装包。只装核心组件，语音、摄像头这类可选组件没装的测试自己跳过。
+$TestsBlock = $false
+Push-Location $src
+$ErrorActionPreference = "Continue"
+python -m pip install -q -r requirements.txt "pytest>=8" -c requirements-lock-windows.txt 2>&1 | Out-Null
+# 最多 25 分钟：某个测试在 Windows 上卡住时，不能把出新版一起卡住
+$outFile = Join-Path $env:RUNNER_TEMP "pytest.txt"
+$p = Start-Process python -ArgumentList "-m pytest -q -p no:cacheprovider -W ignore tests" -NoNewWindow -PassThru -WorkingDirectory $src `
+  -RedirectStandardOutput $outFile -RedirectStandardError (Join-Path $env:RUNNER_TEMP "pytest-err.txt")
+$null = $p.Handle
+if ($p.WaitForExit(25 * 60 * 1000)) { $testCode = $p.ExitCode } else { $p.Kill($true); $testCode = -1 }
+$testOut = (Get-Content $outFile -ErrorAction SilentlyContinue | Out-String)
+if ($testCode -eq -1) { $testOut += "`n超过 25 分钟没跑完（有测试卡住了）" }
+$ErrorActionPreference = "Stop"
+Pop-Location
+$testLines = $testOut -split "`r?`n"
+$summary = ($testLines | Where-Object { $_ -match "\d+ (passed|failed|error)" } | Select-Object -Last 1)
+if (-not $summary) { $summary = ($testLines | Select-Object -Last 3) -join " / " }
+"测试：$summary"
+if ($testCode -ne 0) {
+  $failed = ($testLines | Where-Object { $_ -match "^(FAILED|ERROR) " } | Select-Object -First 40) -join "%0A"
+  $msg = "$summary%0A$failed"
+  if ($msg.Length -gt 3500) { $msg = $msg.Substring(0, 3500) }
+  Write-Host ("::warning title=发布前测试没全过::" + $msg.Replace("`r", ""))
+  if ($TestsBlock) { throw "发布前测试没全过，不出安装包：$summary" }
+} else {
+  Write-Host "::notice title=发布前测试全过::$summary"
+}
+
 & (Join-Path $src "packaging\windows\build.ps1") -Version $version -Repo $env:RELEASE_REPO -PyVersion "3.12.10"
 
 Push-Location $src
