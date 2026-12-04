@@ -9,7 +9,6 @@
 |---|---|---|---|
 | #278 | ARENA | 每日体检 + 运行账本（`checkup.py`）；版本号规则（过渡版，`packaging/version.py`）。出包流程的改动有他“版本号用这套规则”的授权 | 体检门槛对不对（`cloud_checks.sql` 0b 对照）；`ci.ps1` 定版本号那段在 Windows 上真跑通（看这次发布的标题）；`version_key` 新旧号比较 |
 | #277 | ARENA | 星海复位 / 再打开时不再飞速旋转（转角只走近路）；方案 `docs/PLAN_AGENT_CORE.md` | `starmap.js` tick 里两行转角处理；`test_reset_after_long_follow_does_not_spin` |
-| #279 | 豆包 | 记忆星海（真三维）接进仓库：新 `starmap-webgl.js` + `vendor/three.min.js`，和 2D 星图开关并存，默认关（#277 号被 ARENA 的星海复位占用了，这份是 279） | `tests/test_starmap_webgl.py`；记忆页“星海/星图”按钮切一次，看画面和 2D 版是不是同一份记忆、点星是否停在正中 |
 | #276 | ARENA | 界面文字两批复查补漏；Key 提示改成实话；记忆星图镜头不再“往前推又往后跳” | `starmap.js` 的 `glide`：滚轮、点星、飞到一半换一颗；`tests/test_starmap.py::test_camera_does_not_push_then_jump_back` |
 | #274 | ARENA | 本机朗读装好了就认出来 | 他电脑上装好 VoxCPM2 后设置页是否显示“已经准备好” |
 | #271 #273 | ARENA | 记忆以新的为准（云端迁移 `pi_memory_newest` 已上线） | 两台电脑先后改同一条，留下的是不是后改的；他说过的，猜的推不翻 |
