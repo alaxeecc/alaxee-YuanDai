@@ -187,3 +187,30 @@ console.log(JSON.stringify({ wheelDrift, zoomed: S.cam.k, back, back2, end: d2, 
     assert r["wheelDrift"] < 1.5, r          # 旧的写法这里是二三十像素
     assert r["back"] < 0.5 and r["back2"] < 0.5, r   # 旧的写法一帧往回跳好几像素
     assert r["end"] < 3, r
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="没有 node")
+def test_reset_after_long_follow_does_not_spin():
+    """12-05 他：“打开之后星辰飞速旋转”（豆包交接里的“33 分钟一圈”就是这个）。跟随时 yaw 一直加不回绕，
+    看 20 分钟攒了 13 圈，双击复位 / 收起再打开时镜头把 13 圈全转回去，最快一帧 245°。现在只走近路，不到半圈。"""
+    script = """
+global.window = {}; global.performance = { now: () => 0 };
+global.document = { documentElement: { dataset: {} } };
+require(%s);
+const S = window.MemSky, now = Date.now() / 1000, mems = [];
+for (let i = 0; i < 40; i++) mems.push({ id: "m" + i, kind: ["fact", "self", "lesson"][i %% 3], content: "事" + i, created_at: now - i * 86400 });
+Object.assign(S, { w: 1200, h: 760, S: 380, root: { dataset: { open: "1" }, offsetParent: null }, open: true, kick() {}, emitMode() {} });
+S.set(mems, "");
+let t = 0; const frame = () => { t += 16.7; S.tick(t); };
+S.select(S.stars[3], false);
+for (let i = 0; i < 20 * 60 * 60; i++) frame();
+S.setFollow(false); Object.assign(S.goal, { x: 0, y: 0, z: 0, k: 1, yaw: 0, pitch: -0.2 });
+let turned = 0, fastest = 0, prev = S.cam.yaw;
+for (let i = 0; i < 300; i++) { frame(); const d = Math.abs(S.cam.yaw - prev); turned += d; fastest = Math.max(fastest, d); prev = S.cam.yaw; }
+console.log(JSON.stringify({ turns: turned / (2 * Math.PI), fastestDeg: fastest * 180 / Math.PI, yaw: Math.abs(S.cam.yaw) }));
+""" % json.dumps(str(WEB / "starmap.js"))
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60, encoding="utf-8")
+    assert out.returncode == 0, out.stderr
+    r = json.loads(out.stdout)
+    assert r["turns"] <= 0.5 and r["fastestDeg"] < 10, r      # 旧写法：13.4 圈、245°
+    assert r["yaw"] < 7, r                                    # 转角不会越攒越大

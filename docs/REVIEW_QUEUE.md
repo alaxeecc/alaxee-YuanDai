@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| （本 PR） | ARENA | 星海复位 / 再打开时不再飞速旋转（转角只走近路）；方案 `docs/PLAN_AGENT_CORE.md` | `starmap.js` tick 里两行转角处理；`test_reset_after_long_follow_does_not_spin` |
 | #276 | ARENA | 界面文字两批复查补漏；Key 提示改成实话；记忆星图镜头不再“往前推又往后跳” | `starmap.js` 的 `glide`：滚轮、点星、飞到一半换一颗；`tests/test_starmap.py::test_camera_does_not_push_then_jump_back` |
 | #274 | ARENA | 本机朗读装好了就认出来 | 他电脑上装好 VoxCPM2 后设置页是否显示“已经准备好” |
 | #271 #273 | ARENA | 记忆以新的为准（云端迁移 `pi_memory_newest` 已上线） | 两台电脑先后改同一条，留下的是不是后改的；他说过的，猜的推不翻 |
