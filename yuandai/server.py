@@ -2329,6 +2329,10 @@ class EvalRunIn(BaseModel):
     #                           / talk 说话违和检查（evals/talk_checks.yaml）
 
 
+class IconStyleIn(BaseModel):
+    style: str = Field(default="", max_length=4)
+
+
 class ClientLogIn(BaseModel):
     kind: str = Field(default="error", max_length=20)
     text: str = Field(default="", max_length=4000)
@@ -3539,6 +3543,22 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             if body.kind == "window":                 # 窗口的问题（最大化后鼠标看不见）：也发到云端，开发者不用他翻日志
                 diag.event("ui.window", text=body.text[:1000])
         return {"ok": True}
+
+    @app.get("/api/icon-style")
+    def icon_style_get():
+        """桌面图标试用：现在选的方向（空 = 现在的图标）；desktop = 远黛自己的窗口开着（任务栏图标也会换）。"""
+        from . import icon_style
+        return {"style": icon_style.current(), "styles": icon_style.STYLES, "desktop": icon_style.has_window()}
+
+    @app.post("/api/icon-style")
+    def icon_style_set(body: IconStyleIn):
+        from . import icon_style
+        try:
+            style = icon_style.set_style(body.style)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        diag.event("ui.icon_try", style=style)        # 他试了哪个方向：开发者看得到
+        return {"style": style, "desktop": icon_style.has_window()}
 
     @app.post("/api/reset")
     def reset():

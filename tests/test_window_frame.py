@@ -141,16 +141,34 @@ def test_page_hands_drag_to_windows_only_after_moving():
     assert block.count("WIN.api.drag(") == 1                             # 按下时不再直接拖，动了才拖
 
 
-def test_old_saved_place_keeps_position_but_takes_the_new_default_size():
-    """12-03：他说“窗口大小是记住的，看不出新的初始大小”。老版本记下的只用位置，大小用新默认；新版本记的原样用。"""
-    assert nw.SIZE == (1280, 720)
-    default = {"rect": [0, 0, 1600, 900], "max": False}                  # 新开窗口的默认大小（125% 缩放）
-    old = {"rect": [300, 120, 1900, 1145], "max": False}
-    assert nw.refit(old, default) == {"rect": [300, 120, 1900, 1020], "max": False, "v": nw.PLACE_V}
-    assert nw.refit({"rect": [5, 6, 900, 700], "max": True}, default)["max"] is True
-    mine = {"rect": [10, 10, 1110, 810], "max": False, "v": nw.PLACE_V}   # 用新默认以后他自己拖的
+def test_default_window_is_16_10_sized_to_the_screen_and_centered():
+    """12-03：16:9 不一定舒服、也不是大多数程序的默认；改成 16:10，按屏幕大小、放正中。"""
+    assert nw.SIZE == (1280, 800)
+    r = nw.default_rect((0, 0, 2560, 1392), 1.25)                       # 2560×1440、125%、任务栏 48
+    w, h = r[2] - r[0], r[3] - r[1]
+    assert abs(w / h - 1.6) < 0.01 and 1100 * 1.25 <= w <= 1600 * 1.25
+    assert r[0] == (2560 - w) // 2 and r[1] == (1392 - h) // 2
+    small = nw.default_rect((0, 0, 1366, 728), 1.0)                      # 小屏：高不超过工作区 86%
+    assert small[3] - small[1] <= 728 * 0.86 + 1 and small[2] - small[0] <= 1366
+
+
+def test_old_saved_place_gets_the_new_default():
+    """他说“窗口大小是记住的，看不出新的初始大小”：老版本记下的不用，换成新默认；用新默认以后他自己拖的原样用。"""
+    default = [480, 196, 2080, 1196]
+    assert nw.refit({"rect": [300, 120, 1900, 1145], "max": False}, default) == {"rect": default, "max": False, "v": nw.PLACE_V}
+    assert nw.refit({"rect": [5, 6, 900, 700], "max": True, "v": 2}, default)["max"] is True
+    assert nw.refit(None, default) == {"rect": default, "max": False, "v": nw.PLACE_V}       # 第一次开
+    mine = {"rect": [10, 10, 1110, 810], "max": False, "v": nw.PLACE_V}
     assert nw.refit(mine, default) == mine
-    assert nw.refit(old, None) == old
+    assert nw.refit(None, None) is None
+
+
+def test_maximized_page_leaves_one_pixel_so_it_is_not_fullscreen():
+    """最大化后鼠标看不见：云端记录里光标“显示着”、页面也收到移动——是页面铺满整块屏幕被当成全屏。下沿让 1 像素。"""
+    assert wf.MAX_GAP == 1
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "yuandai" / "window_frame.py").read_text(encoding="utf-8")
+    assert "p.rgrc[0].bottom -= MAX_GAP" in src and "SHQueryUserNotificationState" in src
 
 
 def test_cursor_is_no_longer_hidden_by_the_page():

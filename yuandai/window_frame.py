@@ -17,6 +17,7 @@ from typing import Any, Callable
 
 WM_NCCALCSIZE = 0x0083
 WM_SETCURSOR = 0x0020
+MAX_GAP = 1          # 最大化时下沿让出的像素（见 WM_NCCALCSIZE 里的说明）
 HTCLIENT = 1
 IDC_ARROW = 32512
 WM_NCLBUTTONDOWN = 0x00A1
@@ -65,7 +66,16 @@ def cursor_probe(hwnd: int) -> dict:
             user32.GetClassNameW(under, name, 80)
         rc = wintypes.RECT()
         user32.GetClientRect(wintypes.HWND(hwnd), ctypes.byref(rc))
+        state = ctypes.c_int(0)
+        try:                       # Windows 觉得现在是不是有全屏程序：2 = 忙（全屏）、3 = D3D 全屏、5 = 正常……
+            ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
+        except Exception:  # noqa: BLE001
+            pass
+        user32.LoadCursorW.restype = ctypes.c_void_p
+        user32.LoadCursorW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        arrow = user32.LoadCursorW(None, ctypes.c_void_p(IDC_ARROW))
         return {"showing": bool(ci.flags & 1), "suppressed": bool(ci.flags & 2), "null": not ci.hCursor,
+                "arrow": bool(ci.hCursor) and int(ci.hCursor) == int(arrow or 0), "notify": state.value, "gap": MAX_GAP,
                 "pt": [ci.pt.x, ci.pt.y], "under": name.value, "ours": bool(under) and (int(under) == hwnd or bool(user32.IsChild(wintypes.HWND(hwnd), under))),
                 "front": int(user32.GetForegroundWindow() or 0) == hwnd, "max": bool(user32.IsZoomed(wintypes.HWND(hwnd))),
                 "client": [rc.right - rc.left, rc.bottom - rc.top]}
@@ -114,7 +124,13 @@ class Frame:
                         top = p.rgrc[0].top
                         r = comctl32.DefSubclassProc(hwnd, msg, wp, lp)   # 左、右、下的边框照系统算（拖边改大小）
                         # 最大化的窗口会比屏幕大一圈边框：顶上留出这一圈，不然页面最上面一条被切掉
-                        p.rgrc[0].top = top + (inset() if user32.IsZoomed(hwnd) else 0)
+                        zoomed = user32.IsZoomed(hwnd)
+                        p.rgrc[0].top = top + (inset() if zoomed else 0)
+                        # 最大化时页面正好铺满整块屏幕：Windows / 显卡驱动会当它是全屏游戏，走“直接翻转 / 叠加层”，
+                        # 有的驱动（AMD 常见）这时候不画鼠标——12-03 他说最大化后鼠标在界面上完全看不见，云端记录里光标却是“显示着”、
+                        # 页面也一直收到鼠标移动。下沿让出 1 像素，就不算全屏了（有标题栏时页面本来就不铺满，所以以前没这个问题）
+                        if zoomed:
+                            p.rgrc[0].bottom -= MAX_GAP
                         return r
                     except Exception:  # noqa: BLE001 — 回调里不能抛错
                         pass
