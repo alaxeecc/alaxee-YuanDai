@@ -137,6 +137,25 @@ CHAT_VOICES: dict[str, dict] = {
 }
 DEFAULT_CHAT_VOICE = "often"
 # 怎么叫她接电话（12-03 他说启动方式要能选、能换）。“语音”按钮和快捷键哪种都能用；这里选的是“不动手”的那种
+# 挂电话的口令（12-04 他说：按挂断才能停麦克风，不挂又怕她一直听着误收；想要一句话就能挂）。
+# 他自己能改（设置里，逗号隔开）；空 = 不用口令。口令只挂电话、不停她手上的事，她也不出声应（回应要克制）
+DEFAULT_HANGUP_WORDS = ["先挂了", "挂了吧"]
+HANGUP_WORDS_MAX = 6
+HANGUP_WORD_LEN = 12
+
+
+def clean_hangup_words(raw) -> list[str]:
+    """设置里填的口令：去空白、去标点、去重，最多 6 个，每个最多 12 个字。"""
+    if isinstance(raw, str):
+        raw = raw.replace("，", ",").replace("、", ",").replace(";", ",").replace("；", ",").split(",")
+    out: list[str] = []
+    for w in raw if isinstance(raw, list) else []:
+        w = "".join(ch for ch in str(w) if ch.isalnum())[:HANGUP_WORD_LEN]
+        if len(w) >= 2 and w not in out:
+            out.append(w)
+    return out[:HANGUP_WORDS_MAX]
+
+
 START_MODES: dict[str, dict] = {
     "wake": {"name": "喊她的名字", "hint": "叫“远黛”“阿黛”“停云”或“云宝”她就接；名字后面接着说事，她直接回答。只在这台电脑上听名字，声音不往外传"},
     "always": {"name": "一直在线", "hint": "窗口开着时电话一直通着，想说就说，不用叫。适合一个人安静的时候——电视声、别人说话她也会当成在跟她说，每句都要花模型的钱"},
@@ -174,6 +193,7 @@ class VoiceSettings:
     wake: bool = False                     # 喊她的名字叫醒她（wake.py）：网页一直听着麦克风，默认不开
     start: str = "hotkey"                  # 怎么叫她接电话（START_MODES）；wake 跟着它（start == "wake"），老版本只认 wake
     ready: str = "warm"                    # 随时待命 / 释放内存（voice_ready.py）
+    hangup_words: list = field(default_factory=lambda: list(DEFAULT_HANGUP_WORDS))   # 挂电话的口令（空 = 不用）
     extra: dict = field(default_factory=dict)
 
     @classmethod
@@ -217,6 +237,8 @@ class VoiceSettings:
         from .voice_ready import READY_IDS
         if raw.get("ready") in READY_IDS:
             s.ready = raw["ready"]
+        if isinstance(raw.get("hangup_words"), list):
+            s.hangup_words = clean_hangup_words(raw["hangup_words"])
         # 以前默认是硅基流动（那时还没有本机识别）：没换过的老设置换成本机识别（v2 起记下来，他再选回云端就不动了）
         if raw.get("stt_v", 1) < STT_V and s.stt == "siliconflow":
             s.stt = "local"
@@ -335,6 +357,7 @@ def resolve(s: VoiceSettings, env: dict[str, str], local: dict | None = None, tt
         "stt": _local_stt(sp, s, env, local) if sp["id"] == "local" else _stt(sp, s, env),
         "tts": _local_tts(tp, s, env, tts_state) if tp["id"] == "local" else _tts(tp, s, env),
         "turn": turn_params(s.turn_wait),
+        "hangup": list(s.hangup_words),
     }
 
 

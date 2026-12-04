@@ -18,13 +18,30 @@ def _num(pattern: str) -> float:
 
 def test_voice_line_amplitude_is_restrained():
     # 她说话时随音量加的幅度：之前是线高的 0.4 倍（±42px 左右），现在不超过 0.12
-    assert _num(r"\(herTalk \? ([\d.]+) : [\d.]+\);") <= 0.12
-    # 你在说、她在听：也只动一点点
-    assert _num(r'st === "listening"\) amp \+= lvl \* h \* ([\d.]+);') <= 0.06
+    assert _num(r"herTalk \? [\d.]+ \+ breath \* [\d.]+ \+ lvl \* h \* ([\d.]+) : 0;") <= 0.12
     # 底子的呼吸摆动也收小了
-    assert _num(r"breath \* ([\d.]+);") <= 1.0
+    assert _num(r"herTalk \? [\d.]+ \+ breath \* ([\d.]+)") <= 1.0
     # 音量先开方压一压，大声和小声差得没那么大
     assert "const lvl = Math.sqrt(" in JS
+
+
+def test_only_her_speaking_moves_the_line_listening_and_thinking_glow():
+    """12-04：听他说话、她在想的时候线要是也微微动，就和她小声说话分不清——那两种时候只发光（有点反应），不起伏。"""
+    assert "let amp = herTalk ?" in JS and ": 0;" in JS.split("let amp = herTalk ?", 1)[1].split("\n", 1)[0]
+    i = JS.index("const glowTo =")
+    glow = JS[i:i + 300]
+    assert "lvl * 0.75" in glow                       # 他说话：光跟着音量亮一点
+    assert '"thinking" ? 0.22 + 0.5 * slow' in glow   # 她在想：慢慢一明一暗
+    assert "她在想：一个光点沿着线来回走" not in JS     # 原来走来走去的光点去掉了
+
+
+def test_hangup_keeps_her_working_and_word_hangs_up():
+    i = JS.index("function stopVoice(")
+    body = JS[i:i + 900]
+    assert "awayWatch(kept)" in body and "setThinking(voice.turn, false)" not in body
+    assert '"/api/voice/hangup", { by:' in body
+    assert 'ev.type === "voice_hangup_word"' in JS and 'hangUpByUser("word")' in JS
+    assert "async function awayPoll" in JS
 
 
 def test_click_blank_room_collapses_chat():

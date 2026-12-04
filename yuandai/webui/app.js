@@ -3503,6 +3503,8 @@ function onVoiceEvent(ev) {
   if (ev.type === "voice_state") { setVoiceState(ev.state); return; }
   if (ev.type === "voice_heard") { showHeard(ev); return; }
   if (ev.type === "voice_error") { toast(ev.text, true); return; }
+  // 他说了挂电话的口令（设置里能改）：挂断。她不出声应，手上的事也不停（回应要克制）；线自己收起来就是回应
+  if (ev.type === "voice_hangup_word") { hangUpByUser("word"); return; }
   if (ev.type === "voice_cut") line.cut = performance.now();
   if (ev.type === "voice_cut" || ev.type === "voice_resume") {
     // 她说话被你打断 / 打断后你没说什么，她接着说：标在最近一条回答下面
@@ -3732,19 +3734,53 @@ async function startVoice(first = "", how = "button", t0 = performance.now()) {
   }
 }
 
-function stopVoice(tellServer = true) {
+function stopVoice(tellServer = true, by = "") {
   sendCallTiming();
   if (voice.ping) clearInterval(voice.ping);
   if (voice.pc) { try { voice.pc.close(); } catch (_) { /* ignore */ } }
   if (voice.stream) voice.stream.getTracks().forEach((t) => t.stop());
-  if (voice.turn) setThinking(voice.turn, false);
+  const kept = voice.turn;                          // 挂的时候她正在想 / 做事：挂电话不停她（12-04 他说的），做完接在这一条里
   Object.assign(voice, { pc: null, dc: null, stream: null, ping: null, turn: null });
   $("#voice-audio").srcObject = null;
   setVoiceUi(false);
   showHeard(null);
-  if (tellServer) api("/api/voice/hangup", {}).catch(() => {});
+  if (kept) awayWatch(kept);
+  if (tellServer) api("/api/voice/hangup", { by: by || "page" }).catch(() => {});
   setTimeout(syncWake, 1500);                       // 挂了电话：接着听名字（开着的话）
   setTimeout(lateVoiceNotes, 4000);
+}
+
+// 挂了电话她还在做（挂电话只是不用嘴说了，不是让她停）：这一条显示“她接着在做”，隔几秒问一次她做完没有，
+// 做完从聊天记录里把回答接上（不念出来：电话已经挂了）。又打过来了：电话里接着说，这里就不等了
+const away = { turn: null, timer: 0, base: -1 };
+async function awayWatch(turn) {
+  clearTimeout(away.timer);
+  away.turn = turn; away.base = -1;
+  setThinking(turn, true);
+  const lab = turn.thinking && turn.thinking.querySelector("span");
+  if (lab) lab.textContent = "挂了电话，她接着在做…做完写在这里";
+  try { away.base = (await api("/api/history")).messages.length; } catch (_) { /* 拿不到就只看最后一条 */ }
+  away.timer = setTimeout(awayPoll, 3000);
+}
+async function awayPoll() {
+  const turn = away.turn;
+  if (!turn) return;
+  if (voice.on) {                                    // 又接通了：她在电话里接着说
+    setThinking(turn, false);
+    turn.steps.append(el("div", "thought model-note", "↳ 又接通了，接着在电话里说"));
+    away.turn = null; return;
+  }
+  try {
+    const s = await api("/api/state");
+    if (s.busy) { away.timer = setTimeout(awayPoll, 4000); return; }
+    const r = await api("/api/history");
+    const m = r.messages[r.messages.length - 1];
+    away.turn = null;
+    if (m && m.role === "assistant" && (away.base < 0 || r.messages.length > away.base || m.content !== turn.goal)) {
+      handleEvent(turn, { type: "done", ok: !m.error, answer: m.error ? "" : m.content, error: m.error ? m.content : "",
+        media: m.media, resumable: !!m.resumable, task_id: m.task_id, status: m.status });
+    } else setThinking(turn, false);
+  } catch (_) { away.timer = setTimeout(awayPoll, 6000); }
 }
 
 // 挂断时最后一句还在存成语音条（存好时电话已经断了，网页收不到 voice_note）：过一会儿从聊天记录里找到换上
@@ -3764,8 +3800,8 @@ async function lateVoiceNotes() {
   voice.rows = {};
 }
 
-$("#voice-btn").addEventListener("click", () => (voice.on ? hangUpByUser() : (voice.userHung = false, startVoice())));
-$("#vl-hang").addEventListener("click", () => hangUpByUser());
+$("#voice-btn").addEventListener("click", () => (voice.on ? hangUpByUser("button") : (voice.userHung = false, startVoice())));
+$("#vl-hang").addEventListener("click", () => hangUpByUser("button"));
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || !voice.on) return;
   const t = e.target;
@@ -3788,9 +3824,9 @@ function sendCallTiming() {
 
 // ---------- 打电话时的那条线（12-03 他说：语音时整个屏幕只留一条线，像放音乐的软件那样跟着声音律动） ----------
 // 起伏是真实的音量：她说话时取她的声音（远端那路），你说话时取麦克风；三条平滑的波叠在一起，
-// 低、中、高三段频率各推一条，两头淡出。等你说：细细地呼吸；她在想：一个光点沿着线来回走；被打断：轻轻一顿。
+// 低、中、高三段频率各推一条，两头淡出。只有她说话时起伏；等你说、你在说、她在想时线是平的，靠微光分辨（12-04）；被打断：轻轻一顿。
 const line = { st: "connecting", ctx: null, me: null, her: null, meSrc: null, herSrc: null, meStream: null, herStream: null,
-  raf: 0, b: [0, 0, 0], amp: 0, since: 0, cut: 0, subTimer: 0, buf: null, idleTimer: 0 };
+  raf: 0, b: [0, 0, 0], amp: 0, glow: 0, since: 0, cut: 0, subTimer: 0, buf: null, idleTimer: 0 };
 const LINE_IDLE_MS = 120000;                     // 两分钟没人开口：慢慢收起，回到等你叫她
 function lineAudio() {
   try {
@@ -3830,7 +3866,7 @@ function lineState(st) {
   if (st === "speaking") { callMark("speaking"); sendCallTiming(); }
   clearTimeout(line.idleTimer);
   if (st === "listening" && startMode() !== "always") line.idleTimer = setTimeout(() => {
-    if (voice.on && line.st === "listening") { stopVoice(); toast("两分钟没说话，先挂了；想她了叫她名字，或者按空格"); }
+    if (voice.on && line.st === "listening") { stopVoice(true, "idle"); toast("两分钟没说话，先挂了；想她了叫她名字，或者按空格"); }
   }, LINE_IDLE_MS);
 }
 function lineSub(text, her) {
@@ -3870,17 +3906,22 @@ function drawLine(ts) {
   for (let i = 0; i < 3; i++) line.b[i] += (raw[i] - line.b[i]) * (raw[i] > line.b[i] ? 0.22 : 0.08);
   const lvl = Math.sqrt(Math.min(1, Math.max(line.b[0], line.b[1] * 1.1, line.b[2] * 1.3)));
   const breath = 0.5 + 0.5 * Math.sin((2 * Math.PI * t) / 3.6);
-  let amp = st === "connecting" ? 0.5 : st === "thinking" ? 1 : 1.1 + breath * 0.9;
-  if (herTalk || st === "hearing") amp += lvl * h * (herTalk ? 0.1 : 0.08);
-  else if (st === "listening") amp += lvl * h * 0.04;            // 你还没正式开口：也跟着你的声音动一点点，知道她在听
+  // 12-04 他又说：听他说话、在想的时候线要是也微微动，就和她小声说话分不清了——那两种时候“微微发光”，有点反应就好。
+  // 所以只有她说话时线才起伏；等你说 / 你在说 / 她在想 / 接通中都是平的，靠光：你说话时光跟着你的音量亮一点，
+  // 她在想时光慢慢地一明一暗（比呼吸慢一点），等你说时只是淡淡地亮着
+  let amp = herTalk ? 1.1 + breath * 0.9 + lvl * h * 0.1 : 0;
   if (line.cut) { const d = (performance.now() - line.cut) / 1000; amp *= d < 1.2 ? 1 - 0.75 * Math.exp(-d * 4) : 1; }
   line.amp += (amp - line.amp) * 0.14;
+  const slow = 0.5 + 0.5 * Math.sin((2 * Math.PI * t) / 2.6);
+  const glowTo = st === "hearing" || st === "listening" ? 0.18 + 0.1 * breath + lvl * 0.75
+    : st === "thinking" ? 0.22 + 0.5 * slow : st === "connecting" ? 0.12 : 0.3;
+  line.glow = (line.glow || 0) + (glowTo - (line.glow || 0)) * (glowTo > (line.glow || 0) ? 0.2 : 0.07);
   // 颜色跟着时段走（12-03 他说线的样子要跟主界面一致）：用输入框下那条地平线的三段颜色（--x-wave-a/b/c，每个时段一套），
   // 她说话 / 在想：左→右正着排；你说话 / 在听：反过来排、稍淡一点，看得出是谁的声音
   const accent = lineColor("--x-accent", "#E2A8B2"), glow = lineColor("--x-glow", accent);
   const wa = lineColor("--x-wave-a", accent), wb = lineColor("--x-wave-b", accent), wc = lineColor("--x-wave-c", accent);
   const hers = herTalk || st === "thinking", stops = hers ? [wa, wb, wc] : [wc, wb, wa];
-  const alpha = (st === "connecting" ? 0.35 + 0.25 * breath : 1) * (hers ? 1 : 0.85);
+  const alpha = (st === "connecting" ? 0.35 + 0.25 * breath : herTalk ? 1 : 0.62 + 0.38 * Math.min(1, line.glow)) * (hers ? 1 : 0.85);
   const env = (x) => Math.pow(Math.sin(Math.PI * x), 2.2);
   const waves = [[1.5, 1.2, 1, 1.9, 0.95], [2.6, -1.7, 0.7, 1.3, 0.55], [4.2, 2.4, 0.5, 1, 0.4]];   // 频率、速度、幅度、线宽、透明度
   g.lineCap = "round";
@@ -3890,8 +3931,8 @@ function drawLine(ts) {
     const grad = g.createLinearGradient(0, 0, w, 0);
     const clear = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c + "00" : "rgba(0,0,0,0)");      // 两头淡出到同一个颜色的透明，不发灰
     grad.addColorStop(0, clear(stops[0])); grad.addColorStop(0.2, stops[0]); grad.addColorStop(0.5, stops[1]); grad.addColorStop(0.8, stops[2]); grad.addColorStop(1, clear(stops[2]));
-    g.strokeStyle = grad; g.globalAlpha = op * alpha; g.lineWidth = lw;
-    g.shadowColor = glow; g.shadowBlur = k === 0 ? 12 : 0;
+    g.strokeStyle = grad; g.globalAlpha = op * alpha; g.lineWidth = herTalk ? lw : lw * (1 + 0.5 * Math.min(1, line.glow));
+    g.shadowColor = glow; g.shadowBlur = k === 0 ? (herTalk ? 12 : 4 + 26 * Math.min(1, line.glow)) : 0;
     g.beginPath();
     for (let i = 0; i <= 120; i++) {
       const x = i / 120, ph = calm ? 0 : sp * t + k * 1.7;
@@ -3900,12 +3941,14 @@ function drawLine(ts) {
     }
     g.stroke();
   });
-  if (st === "thinking") {                         // 她在想：一个光点沿着线来回走
-    const x = w * (0.5 + 0.38 * Math.sin(t * 1.5)), r = 16;
-    const rg = g.createRadialGradient(x, h / 2, 0, x, h / 2, r);
-    rg.addColorStop(0, "#FFFFFF"); rg.addColorStop(0.25, accent); rg.addColorStop(1, "transparent");
-    g.globalAlpha = 0.95; g.shadowBlur = 0; g.fillStyle = rg;
-    g.beginPath(); g.arc(x, h / 2, r, 0, Math.PI * 2); g.fill();
+  if (!herTalk && st !== "connecting" && line.glow > 0.02) {   // 平着的时候：线中间一层柔光（不动，只是明暗）
+    const gl = Math.min(1, line.glow), gh = 8 + 20 * gl;
+    const halo = g.createLinearGradient(0, 0, w, 0);
+    const soft = (c, a) => (/^#[0-9a-f]{6}$/i.test(c) ? c + Math.round(a * 255).toString(16).padStart(2, "0") : c);
+    halo.addColorStop(0, soft(stops[0], 0)); halo.addColorStop(0.3, soft(stops[0], 0.5)); halo.addColorStop(0.5, soft(stops[1], 0.6));
+    halo.addColorStop(0.7, soft(stops[2], 0.5)); halo.addColorStop(1, soft(stops[2], 0));
+    g.globalAlpha = 0.18 + 0.5 * gl; g.shadowBlur = 0; g.fillStyle = halo;
+    g.beginPath(); g.ellipse(w / 2, h / 2, w * 0.42, gh / 2, 0, 0, Math.PI * 2); g.fill();
   }
   g.globalAlpha = 1; g.shadowBlur = 0;
 }
@@ -4012,7 +4055,7 @@ function syncAlways() {
 }
 setInterval(syncAlways, 10000);
 // 你自己挂断（按钮、Esc、空格、快捷键）
-function hangUpByUser() { voice.userHung = true; stopVoice(); }
+function hangUpByUser(by = "key") { voice.userHung = true; stopVoice(true, by); }
 // 全局快捷键（hotkey.py）：窗口那边按下 Ctrl+Alt+空格 时调这里
 window.yuandaiCall = (how) => {
   if (voice.on) { hangUpByUser(); return "hung"; }
@@ -4122,6 +4165,7 @@ function renderVoiceForm() {
   $("#v-autoplay").checked = s.autoplay !== false;
   fillSelect($("#v-start"), info.start_modes || [], s.start || (s.wake ? "wake" : "hotkey"));
   fillSelect($("#v-ready"), info.ready_modes || [], s.ready || "warm");
+  if (document.activeElement !== $("#v-hangup")) $("#v-hangup").value = (s.hangup_words || []).join("，");
   updateStartHints();
   updateWakeHint();
   const nr = $("#v-note-result");
@@ -4419,9 +4463,9 @@ $("#vd-make").addEventListener("click", async () => {
     voiceInfo = r.voice; designWas = true; updateDesign();
   } catch (e) { res.textContent = e.message; res.className = "test-result neg"; $("#vd-make").disabled = false; }
 });
-async function saveChatVoice(msg) {
+async function saveChatVoice(msg, over = {}) {
   try {
-    const r = await api("/api/voice/settings", settingsBody());
+    const r = await api("/api/voice/settings", settingsBody(over));
     voiceInfo = r.voice;
     setVoiceResult(msg, "ok");
   } catch (e) { setVoiceResult(e.message, "neg"); }
@@ -4455,6 +4499,10 @@ $("#v-start").addEventListener("change", async () => {
 $("#v-ready").addEventListener("change", () => {
   updateStartHints();
   saveChatVoice($("#v-ready").value === "free" ? "好了：十分钟没用语音就把模型卸掉，省内存。" : "好了：模型一直留着，叫她马上就接。");
+});
+$("#v-hangup").addEventListener("change", () => {
+  const words = $("#v-hangup").value.split(/[,，、;；\s]+/).map((w) => w.trim()).filter(Boolean);
+  saveChatVoice(words.length ? "好了：电话里说“" + words.join("”或“") + "”就挂断，她手上的事照常做。" : "好了：不用口令，挂电话点线右边的按钮。", { hangup_words: words });
 });
 $("#v-quality").addEventListener("change", () => {
   updateQualityHint();

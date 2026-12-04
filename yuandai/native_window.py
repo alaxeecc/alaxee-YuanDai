@@ -171,6 +171,15 @@ def refit(place: dict | None, default: list[int] | None) -> dict | None:
     return {"rect": list(default), "max": bool(place and place.get("max")), "v": PLACE_V}
 
 
+def _icon_note(where: str, key: str, error: str) -> None:
+    """图标换没换成记到云端（ui.icon_applied）：12-04 他说托盘没变、页面卡黑，本机的日志开发者看不到。"""
+    try:
+        from . import diagnostics as diag
+        diag.event("ui.icon_applied", where=where, key=key, error=error[:200])
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def set_window_icon(hwnd: int, ico: Path) -> None:
     """窗口左上角 / 任务栏 / Alt+Tab 的图标换成这个 .ico（大小两种）。"""
     import ctypes
@@ -178,12 +187,15 @@ def set_window_icon(hwnd: int, ico: Path) -> None:
     user32 = ctypes.windll.user32
     user32.LoadImageW.restype = ctypes.c_void_p
     user32.LoadImageW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT]
-    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_void_p]
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_void_p]
+    user32.PostMessageW.restype = wintypes.BOOL
     for which, metric in ((1, 11), (0, 49)):                 # ICON_BIG / SM_CXICON，ICON_SMALL / SM_CXSMICON
         size = user32.GetSystemMetrics(metric)
         h = user32.LoadImageW(None, str(ico), 1, size, size, 0x10)   # IMAGE_ICON, LR_LOADFROMFILE
         if h:
-            user32.SendMessageW(wintypes.HWND(hwnd), 0x0080, which, ctypes.c_void_p(h))   # WM_SETICON
+            # PostMessage，不用 SendMessage：从别的线程 SendMessage 要等窗口线程处理完才回来，
+            # 12-04 他在设置里点新图标时请求一直没回来、页面卡黑。投递过去让窗口线程自己换，谁也不等谁
+            user32.PostMessageW(wintypes.HWND(hwnd), 0x0080, which, ctypes.c_void_p(h))   # WM_SETICON
 
 
 class NativeWindow:
@@ -416,9 +428,11 @@ class NativeWindow:
                 return False
             set_window_icon(self.hwnd, ico)
             self._icon_key = key
+            _icon_note("taskbar", key, "")
             return True
         except Exception as e:  # noqa: BLE001
             print(f"任务栏图标没换成：{type(e).__name__}: {e}", flush=True)
+            _icon_note("taskbar", "", f"{type(e).__name__}: {e}")
             return False
 
     def hide_to_tray(self) -> None:

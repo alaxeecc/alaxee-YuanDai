@@ -291,6 +291,34 @@ def unsaid_rest(said: str, text: str) -> str | None:
     return None
 
 
+def _plain(text: str) -> str:
+    return "".join(ch for ch in (text or "") if ch.isalnum())
+
+
+HANGUP_TAIL = "吧啊呀哦嘛呢啦哈"          # “了”不去：“挂了”里的了是有意思的
+HANGUP_NAMES = ("远黛", "远代", "远戴")
+
+
+def hangup_said(text: str, words: list[str] | tuple[str, ...]) -> bool:
+    """这一句是不是挂电话的口令（他自己设的，设置里）：整句就是口令，前面可以带她的名字、“好”“那”“嗯”，
+    后面可以带语气词。一长句话里提到口令不算（“你说先挂了是什么意思”不挂）。"""
+    s = _plain(text)
+    if not s or not words:
+        return False
+    for name in HANGUP_NAMES:
+        if s.startswith(name):
+            s = s[len(name):]
+            break
+    s = s.rstrip(HANGUP_TAIL)
+    for w in words:
+        w = _plain(w).rstrip(HANGUP_TAIL) or _plain(w)
+        if len(w) < 2:
+            continue
+        if s == w or (s.endswith(w) and len(s) - len(w) <= 2 and all(ch in "好那嗯行啊哦" for ch in s[:-len(w)])):
+            return True
+    return False
+
+
 class BrainBusy(Exception):
     """远黛正在回答打字聊天里的问题（同一时间只能做一件事）。"""
 
@@ -919,10 +947,11 @@ def _message_role(m) -> str:
 class YuanDaiBrain(FrameProcessor):
     """用户说完一轮 → 交给远黛（后台线程）→ 把回答交给语音合成。"""
 
-    def __init__(self, brain: Brain, notify: Callable[[dict], None], **kwargs):
+    def __init__(self, brain: Brain, notify: Callable[[dict], None], hangup: list[str] | None = None, **kwargs):
         super().__init__(**kwargs)
         self._brain = brain
         self._notify = notify
+        self._hangup = list(hangup or [])    # 挂电话的口令（他设的）：听到就挂，不交给她、不打断她手上的事
         self._seen = 0
         self._pending: list[str] = []
         self._wake: asyncio.Event | None = None
@@ -1017,6 +1046,10 @@ class YuanDaiBrain(FrameProcessor):
             self._seen = len(messages)
             text = "".join(_message_text(m) for m in new if _message_role(m) == "user").strip()
             if not text or self._wake is None:
+                return
+            if hangup_said(text, self._hangup):
+                # 他说了挂电话的口令：网页挂断（只是不用嘴说了）；不算插话，她在做的事不停，也不出声应
+                self._notify({"type": "voice_hangup_word", "text": text})
                 return
             if is_filler(text):
                 # 只是“嗯”“啊”：刚被打断就接着说；她在做事就不打扰她；都不是才当成一句话
@@ -1606,7 +1639,7 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
             user_turn_strategies=turn_strategies(words, her, resolved.get("turn")),
             empty_user_turn=None))
     tts = make_tts(resolved["tts"], notify, transport=http_transport, call=True)
-    yd = YuanDaiBrain(brain, notify)
+    yd = YuanDaiBrain(brain, notify, hangup=resolved.get("hangup"))
     stt.on_no_words = yd.user_turn_without_words
     yd.stt = stt
     user, assistant = aggregators.user(), aggregators.assistant()

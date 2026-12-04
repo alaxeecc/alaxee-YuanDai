@@ -56,11 +56,17 @@ def set_style(style: str) -> str:
             pass
         _cache["v"] = style
         hooks = list(_hooks)
-    for fn in hooks:
-        try:
-            fn(style)
-        except Exception as e:  # noqa: BLE001 — 换不了图标不影响别的
-            print(f"图标没换成：{type(e).__name__}: {e}", flush=True)
+
+    # 换图标放到后台线程里做，不在点选的那个请求里：12-04 他在设置里点 A～D 以后页面卡住、变黑，云端只记到点“现在的”
+    # ——点新方向的请求一直没回来（换任务栏图标时等窗口线程等住了）。现在请求马上回，换不换得成另外记
+    def run() -> None:
+        for fn in hooks:
+            try:
+                fn(style)
+            except Exception as e:  # noqa: BLE001 — 换不了图标不影响别的
+                print(f"图标没换成：{type(e).__name__}: {e}", flush=True)
+    if hooks:
+        threading.Thread(target=run, daemon=True, name="icon-style").start()
     return style
 
 
