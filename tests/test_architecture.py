@@ -167,6 +167,19 @@ def test_mounted_routers_all_point_at_real_modules():
         assert "def build(st)" in mod.read_text(encoding="utf-8"), f"{mod.name} 里没有 build(st)"
 
 
+def test_openapi_schema_can_be_built(app):
+    """`/openapi.json`（也就是 WebUI 里的 `/docs`）必须能生成，而且要包含搬进 api/ 的路由。
+
+    2026-12-05 修的老问题：`RejectBody` 这个入参模型原来写在 `create_app()` 里面，
+    `from __future__ import annotations` 让注解变成字符串，运行时校验没问题，
+    可生成 OpenAPI 时 `ForwardRef` 解不开 → `/openapi.json` 直接 500，`/docs` 打不开。
+    现在它被提到模块级；这条测试保证以后再有"函数里定义入参模型"的写法会当场红。
+    """
+    paths = app.openapi().get("paths", {})
+    assert "/api/memories" in paths, "搬进 api/memory.py 的路由没出现在 OpenAPI 里（是不是没挂上？）"
+    assert "/api/memories/{memory_id}/purge" in paths
+
+
 def test_common_helpers_are_importable():
     """LOCAL_HOSTS / host_name / mask / check_base_url 是 api 层共用的，别再各写一份。"""
     assert api_common.LOCAL_HOSTS == {"localhost", "127.0.0.1", "[::1]", "::1"}
