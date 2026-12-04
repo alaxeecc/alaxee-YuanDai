@@ -6,7 +6,7 @@
 
 ## 现在（2026-12-04）
 
-- **怎么发版：** 合并到 main → `alaxeecc/yuandai-releases` 自动打 Windows 安装包 → 装好的远黛闲置十分钟后自己更新。最新 v2026.1204.1618。
+- **怎么发版：** 合并到 main → `alaxeecc/yuandai-releases` 自动打 Windows 安装包 → 装好的远黛闲置十分钟后自己更新。最新 v2026.1204.2057（这行会过时，以 `alaxeecc/yuandai-releases` 的 releases 列表为准）。
 - **两条线**（见 `AGENTS.md`“当前阶段”）：赚钱（`docs/PLAN_2026-12.md`）和远黛本身（`docs/PLAN_YUANDAI_SELF.md`）。在做和排队的事见 `docs/PLAN_BORROW.md` 第五节。
 - **怎么验收：** 不自己出题，看云端记录（Supabase `tctpvythljtfetyeyelc`，schema `pi`；查询在 `docs/cloud_checks.sql`），他只管用和更新。
 - **还没在他电脑上确认的：** #245–#259 的界面改动（计划卡单独一格、挂电话后的停止键、星图第二版、界面文字第一批）；挂电话口令、关页面时的告别。

@@ -1,0 +1,76 @@
+# 合进 main 之前先过一道快速测试（2026-12-05 三方审查：出包前已经有拦截，但代码合进 main 之前一道关都没有）。
+# 只跑一小撮"改坏了会立刻红"的用例（本机实测 26 秒），不是全量；全量还在打包那一步（packaging/windows/ci.ps1）。
+# 私有仓库的 Actions 分钟数有限：只改文档的 PR 不触发；同一分支连推几次只留最新一次。
+#
+# 第一次在 GitHub 上跑，如果某个用例在 runner 上水土不服（路径、换行、符号链接），按"这条在这里不适用"给它加 skipif
+# 并写明原因，不要让它长期红着——长期红的关卡等于没有关卡。
+name: pre-merge-fast-gate
+
+on:
+  pull_request:
+    branches: [main]
+    paths:   # 和 trigger-release.yml 的 RELEVANT 对齐：只改文档、设计稿的 PR 不用跑
+      - "yuandai/**"
+      - "skills/**"
+      - "evals/**"
+      - "money/**"
+      - "world/**"
+      - "stock/**"
+      - "memory/**"
+      - "mcp/**"
+      - "tests/**"
+      - "config.yaml"
+      - "launch.py"
+      - "远黛.pyw"
+      - "requirements*"
+      - "pytest.ini"
+      - ".github/workflows/pre-merge-fast-gate.yml"
+  # GitHub 的规矩：pull_request 触发的工作流，文件必须已经存在 main 上才会跑。
+  # 所以这个关卡在它自己被合进 main 之前不会跑；合进去以后用下面的手动触发先试一次（第一次在 Linux 上跑可能要补 skipif）。
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pre-merge-fast-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  fast:
+    # 跑在 Windows 上，和产品本身、和打包那一步同一个系统：这套测试是本机 Windows 上写的，
+    # 换 Linux 跑会冒出一堆"路径/换行/符号链接"的假红灯，久了就没人信这个关卡。
+    # 代价是私有仓库的 Windows 分钟按 2 倍计，一次两分钟上下，比出事强。
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"        # 和安装包自带的 Python 同一个大版本（packaging/windows/build.ps1 的 PyVersion）
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: 装测试要用的组件
+        run: python -m pip install -q --disable-pip-version-check -r requirements.txt "pytest>=8"
+
+      - name: 快速关卡（约 26 秒）
+        shell: bash   # 下面用了反斜杠续行，Windows 上默认的 PowerShell 不认；runner 自带 bash
+        # 挑的是"改坏了会立刻红、又不依赖语音/摄像头/本机模型"的那批：
+        # 架构守门、路径、计划、工具可靠性、记忆、文档读写、股票、赚钱项目、诚实边界、说话方式。
+        # 本机（Windows，Python 3.14）实测 172 过、1 跳过、25.9 秒。
+        # 要加用例往这里加之前先本机计时；这条命令必须能在一两分钟内跑完，否则没人愿意等它。
+        run: |
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_architecture.py \
+            tests/test_paths.py \
+            tests/test_planning.py \
+            tests/test_tools_reliable.py \
+            tests/test_memory.py \
+            tests/test_documents.py \
+            tests/test_doc_writer.py \
+            tests/test_a_stock.py \
+            tests/test_ventures.py \
+            tests/test_honesty.py \
+            tests/test_human_reply.py
