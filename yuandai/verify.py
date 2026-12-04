@@ -16,6 +16,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .recall import RECALL_TOOL, grams, pieces
+
 UNKNOWN_OUTCOME = "【结果不明】"
 
 PASS, FAIL, UNSURE = "pass", "fail", "unsure"
@@ -192,7 +194,66 @@ def _supporting(res: str, claims: list[str], head: int, room: int = 1200) -> str
     return ("\n（截掉的部分里和回答有关的原文：）\n" + "\n".join(rest)) if rest else ""
 
 
-def _evidence(goal: str, trace: list[dict], answer: str, checks: list[dict], budget: int = 12000,
+# 回答里的中文转述（“最近 7 天新增的不删”）：按句切开，到被截掉的原文里按两字片段的重合度找最贴的那段。
+# 12-04 云端：她第三版回答里的“90 条上限”“6 个只读工具”“最近 40 件事带起因”原文里都有，可检查员每份 README
+# 只看到开头一千来字，_supporting 又只认邮箱、数字、英文，6 处全判成“记录里看不到依据”。
+_CLAUSE = re.compile(r"[。！？；!?;\n]+|，(?=.{12,})")
+CLAUSE_COVER = 0.55
+
+
+def _clauses(answer: str) -> list[str]:
+    out: list[str] = []
+    for c in _CLAUSE.split(answer or ""):
+        c = c.strip(" -*·•>　\t")
+        if len(re.findall(r"[\u3400-\u9fff]", c)) >= 6 and c not in out:
+            out.append(c[:120])
+    return out[:60]
+
+
+def _paraphrase_support(res: str, clauses: list[str], head: int, room: int) -> list[str]:
+    """res 被截掉的部分里，和回答某句意思最贴的段落（每句最多一段，同一段只给一次）。"""
+    if not clauses or len(res) <= head:
+        return []
+    cand = [(start, piece, grams(piece)) for start, piece in pieces(res) if start + len(piece) > head]
+    picked: dict[int, tuple[float, str]] = {}
+    for c in clauses:
+        qg = grams(c)
+        if len(qg) < 5:
+            continue
+        best = max(((len(qg & g) / len(qg), start, piece) for start, piece, g in cand), default=None)
+        if best and best[0] >= CLAUSE_COVER and best[1] not in picked:
+            picked[best[1]] = (best[0], best[2])
+    out, used = [], 0
+    for start, (cover, piece) in sorted(picked.items(), key=lambda kv: -kv[1][0]):
+        if used + len(piece) > room:
+            break
+        out.append(f"…（第 {start} 字起）{piece.strip()}…")
+        used += len(piece)
+    return out
+
+
+def _dedupe(trace: list[dict]) -> list[dict]:
+    """同样的读取做了几次（修正时重读一遍）只给最后一次；task_recall 取回本任务某一步的原文，原文那条已经在了，只留一行。
+    不然证据预算被重复的原文对半切，每条能看到的更少（12-04：重读以后检查员每份 README 只看到 1000 字）。"""
+    last: dict[str, int] = {}
+    for i, c in enumerate(trace):
+        if c.get("result") is not None and not str(c["result"]).startswith("错误"):
+            last[c["name"] + json.dumps(c["args"], ensure_ascii=False, sort_keys=True)] = i
+    out, seen = [], {}
+    for i, c in enumerate(trace):
+        key = c["name"] + json.dumps(c["args"], ensure_ascii=False, sort_keys=True)
+        if key in last and last[key] != i:
+            seen[key] = seen.get(key, 0) + 1
+            continue
+        if c["name"] == RECALL_TOOL and str(c.get("result") or "").startswith("【这次任务第"):
+            c = {**c, "result": str(c["result"]).split("\n", 1)[0] + "（取回的是上面那一步的原文，这里不重复）"}
+        if seen.get(key):
+            c = {**c, "repeat": seen[key] + 1}
+        out.append(c)
+    return out
+
+
+def _evidence(goal: str, trace: list[dict], answer: str, checks: list[dict], budget: int = 20000,
               requirements: list[str] | None = None, criteria: list[str] | None = None) -> str:
     parts = [f"## 用户要求\n{goal}\n"]
     if criteria:
@@ -206,8 +267,11 @@ def _evidence(goal: str, trace: list[dict], answer: str, checks: list[dict], bud
     parts.append("## 远黛的工具调用记录（按顺序）")
     if not trace:
         parts.append("（没有调用工具）")
+    trace = _dedupe(trace)
     per = max(600, budget // max(1, len(trace)))
     claims = _claims(answer)
+    clauses = _clauses(answer)
+    extra_room = budget // 2                      # 截掉的部分里和回答对得上的原文，总共最多给这么多
     for n, c in enumerate(trace, 1):
         if c["name"] == "load_skill" and (c["result"] or "").startswith('<skill_content name="'):
             # 技能全文对核对没用（要核对的验收标准已经单独列出），只占检查员的上下文和 token
@@ -219,8 +283,14 @@ def _evidence(goal: str, trace: list[dict], answer: str, checks: list[dict], bud
             args = args[:800] + "…"
         res = c["result"] if c["result"] is not None else "（没有结果）"
         if len(res) > per:
-            res = res[:per] + f"…（共 {len(res)} 字符，已截断）" + _supporting(res, claims, per)
-        parts.append(f"### {n}. {c['name']} {args}\n{res}")
+            full = res
+            res = res[:per] + f"…（共 {len(res)} 字符，已截断）" + _supporting(full, claims, per)
+            more = _paraphrase_support(full, clauses, per, min(max(1500, per), extra_room))
+            if more:
+                extra_room -= sum(len(x) for x in more)
+                res += "\n（截掉的部分里，和回答里的说法意思对得上的原文段落：）\n" + "\n".join(more)
+        again = f"（同样的读取做了 {c['repeat']} 次，这里只给最后一次）" if c.get("repeat") else ""
+        parts.append(f"### {n}. {c['name']} {args}{again}\n{res}")
     if checks:
         parts.append("## 程序客观核对的结果")
         for ch in checks:
@@ -228,6 +298,65 @@ def _evidence(goal: str, trace: list[dict], answer: str, checks: list[dict], bud
             parts.append(f"- [{mark}] {ch['name']}：{ch['detail']}")
     parts.append(f"## 远黛的最终回答\n{answer or '（空）'}")
     return "\n".join(parts)
+
+
+# 检查员说“看不到依据 / 编造”的问题：程序先去完整的原文里找，找到了让它对着原文重判一次。
+_NO_EVIDENCE = re.compile(r"看不到|找不到|无法核实|无法核对|无法确认|没有.{0,6}(?:支撑|依据|证据|记录)|不支持|无法由|无法支撑|"
+                          r"未.{0,24}(?:支撑|提及|出现|找到|看到)|编造|凭空|没有出现|未见|得不到|无从")
+_QUOTED = re.compile(r"[“「\"]([^”」\"]{4,160})[”」\"]")
+
+RECHECK_COVER = 0.45   # 只是把原文段落找给检查员看，由它对着原文判、不替它下结论：门槛低一点，宁可多给一段
+RECHECK_NOTE = """## 程序补充：你说“看不到依据”的说法，在远黛读到的完整原文里找到了这些段落（原文，一字未改）
+上面的工具记录为了篇幅只给了每条结果的一部分，所以你没看到。请对照这些原文重新判断：原文里确实有的，不算编造，
+不要再写进 problems；原文里也找不到的，照旧写。只输出 JSON。"""
+
+
+def _subclaims(text: str) -> list[str]:
+    """检查员一句里常把好几件事并在一起（“90 条上限、按权重淘汰、最近 7 天新增不删”），原文里它们隔着好几行：一件一件找。"""
+    out = []
+    for part in re.split(r"[、，,；;。]|以及|并且|而且", text):
+        part = part.strip(" “”「」\"'（）()")
+        if len(grams(part)) >= 3 and part not in out:
+            out.append(part)
+    return out[:8]
+
+
+def _recheck_passages(trace: list[dict], problems: list[str], limit: int = 9000) -> list[str]:
+    """检查员说没依据的每一条：取引号里的话（没有引号就用整句），拆成一件件事，到完整的工具结果里按意思找最贴的段落。"""
+    from .recall import best_passages
+    out: list[str] = []
+    seen: set[tuple[int, int]] = set()
+    used = 0
+    for prob in problems:
+        if not _NO_EVIDENCE.search(prob):
+            continue
+        for q in (_QUOTED.findall(prob) or [prob])[:4]:
+            found_here: list[str] = []
+            for sub in _subclaims(q) or [q]:
+                best = None
+                for k, c in enumerate(trace):
+                    res = str(c.get("result") or "")
+                    if not res or c["name"] == RECALL_TOOL:
+                        continue
+                    for cover, start, piece in best_passages(res, sub, limit=1, min_cover=RECHECK_COVER):
+                        if best is None or cover > best[0]:
+                            best = (cover, k, c, start, piece)
+                if best is None:
+                    continue
+                cover, k, c, start, piece = best
+                if (k, start) in seen:
+                    found_here.append(f"  · “{sub[:60]}”：见上一段")
+                    continue
+                seen.add((k, start))
+                found_here.append(f"  · “{sub[:60]}”→ {c['name']} {json.dumps(c['args'], ensure_ascii=False)[:140]}"
+                                  f" 第 {start} 字起：{piece.strip()[:520]}")
+            if found_here:
+                block = f"- 说法“{q[:100]}”：\n" + "\n".join(found_here)
+                out.append(block)
+                used += len(block)
+            if used > limit:
+                return out
+    return out
 
 
 def parse_verdict(text: str | None) -> dict:
@@ -271,6 +400,18 @@ def verify(llm, goal: str, messages: list[dict], answer: str, working_dir: Path,
             result["model_calls"] = 1
             result.update(parse_verdict(resp.get("content")))
             result["by_model"] = True
+            found = _recheck_passages(trace, result["problems"]) if result["verdict"] == FAIL else []
+            if found:
+                first = dict(result)
+                evidence = _evidence(goal, trace, answer, checks, requirements=requirements, criteria=criteria)
+                resp = llm.chat([
+                    {"role": "system", "content": REVIEW_PROMPT},
+                    {"role": "user", "content": evidence + "\n\n" + RECHECK_NOTE + "\n" + "\n".join(found)},
+                ])
+                result["model_calls"] = 2
+                result.update(parse_verdict(resp.get("content")))
+                result["rechecked"] = {"first": first["verdict"], "first_problems": first["problems"],
+                                       "found": len(found)}
         except Exception as e:  # noqa: BLE001 — 检查失败不影响已经完成的回答
             result.update({"verdict": UNSURE, "reason": f"检查员调用失败：{type(e).__name__}: {e}"[:300]})
     else:

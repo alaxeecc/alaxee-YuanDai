@@ -1,0 +1,240 @@
+"""原文一个字不丢、她一定找得到（recall.py / context.py / verify.py，2026-12-04）。
+
+12-04 云端 t20261204-201226-4df4ad：她读完 5 个 README（38,716 字）正要改回答，发出去的那份刚好超了“一段”，
+5 份原文被收成 5 行摘要；检查员每份只看到开头一两千字，把原文里有的说法判成“看不到依据”；
+修正后的回答开头是“上一版有几处我说错了”——他根本没看过上一版。这里把那一次原样搭出来，每个环节都验一遍。
+"""
+from __future__ import annotations
+
+import json
+
+from yuandai.config import Settings
+from yuandai.context import Compactor, SEGMENT_SHARE_CLOUD, default_share, total_size
+from yuandai.recall import RECALL_TOOL, best_passages, recall, steps
+from yuandai.tasks import TaskStore
+from yuandai.verify import _clauses, _dedupe, _evidence, _recheck_passages, verify
+
+DEEP = "学来的那一段最多留 90 条，超了按权重淘汰，最近 7 天新增的不删"
+
+
+def _readme(i: int) -> str:
+    filler = "\n".join(f"安装说明第{k}行：把仓库放进 profile 目录，然后重启宿主程序。" for k in range(160))
+    return f"# 插件{i}\n\n一句话介绍插件{i}。\n\n{filler}\n\n## 规则\n\n{DEEP if i == 0 else f'插件{i}的规则写在这里'}\n"
+
+
+def _the_1204_task(system_chars: int = 37_000) -> list[dict]:
+    """系统提示 + 记忆约 3.7 万字，一次读 5 个 README，写出第一版，程序提醒她重写。"""
+    calls = [{"id": f"r{i}", "type": "function",
+              "function": {"name": "github__get_file_contents",
+                           "arguments": json.dumps({"owner": "x", "repo": f"plugin{i}", "path": "README.md"})}}
+             for i in range(5)]
+    msgs = [{"role": "system", "content": "人设和记忆" + "设" * system_chars},
+            {"role": "user", "content": "你看看这五个插件对我们有没有用"},
+            {"role": "assistant", "content": "", "tool_calls": calls}]
+    msgs += [{"role": "tool", "tool_call_id": f"r{i}", "content": _readme(i)} for i in range(5)]
+    msgs += [{"role": "assistant", "content": "第一版回答：以后我会让便宜模型先看。"},
+             {"role": "user", "content": "（这条不是他发的，是远黛程序给你的提示）答应以后的事要安排好"}]
+    return msgs
+
+
+def _all_text(view: list[dict]) -> str:
+    return json.dumps(view, ensure_ascii=False)
+
+
+def test_latest_tool_round_is_never_folded_even_at_the_old_threshold():
+    msgs = _the_1204_task()
+    assert total_size(msgs) > 160_000 * 0.4                      # 老的 40% 线：12-04 就是在这里收掉的
+    view = Compactor(160_000, share=0.4).view(msgs)
+    assert DEEP in _all_text(view)                               # 5 个 README 还在她眼前
+    assert all(m in view for m in msgs[3:8])
+
+
+def test_cloud_models_fold_later():
+    class Cloud:
+        local = False
+
+    class Local:
+        local = True
+
+    assert default_share(Cloud()) == SEGMENT_SHARE_CLOUD == 0.75 and default_share(Local()) == 0.4
+    c = Compactor(160_000, share=default_share(Cloud()))
+    view = c.view(_the_1204_task())
+    assert view == _the_1204_task() and not c.take_events()     # 7.6 万字，根本不用收
+
+
+def _long_task(n: int = 30, size: int = 6000) -> list[dict]:
+    msgs = [{"role": "system", "content": "人设"}, {"role": "user", "content": "把这些网页都读一遍"}]
+    for i in range(n):
+        msgs.append({"role": "assistant", "content": "", "tool_calls": [{"id": f"c{i}", "type": "function", "function": {
+            "name": "web_fetch", "arguments": json.dumps({"url": f"https://e.com/{i}"})}}]})
+        body = f"网页{i}开头\n" + "\n".join(f"第{i}页第{k}行内容" for k in range(size // 12)) + f"\n网页{i}的结论：价格是{i * 7}元\n"
+        msgs.append({"role": "tool", "tool_call_id": f"c{i}", "content": body})
+    return msgs
+
+
+def test_folded_and_shrunk_results_carry_step_numbers_that_recall_exactly():
+    msgs = _long_task()
+    c = Compactor(100_000)
+    view = c.view(msgs)
+    assert c.fold > 0
+    head = view[1]["content"]
+    assert "原文一个字没丢" in head and f"{RECALL_TOOL}(step=步号)" in head
+    assert "【第 1 步，原文" in head and "web_fetch(url=https://e.com/0)" in head
+    # 摘要里写的步号，用 task_recall 取回的就是那一步的原文，一个字不差
+    s = steps(msgs)
+    assert [x["n"] for x in s] == list(range(1, 31))
+    got = recall(msgs, {"step": 3})
+    assert "一字未改" in got and s[2]["content"] in got and "网页2的结论：价格是14元" in got
+    # 收过以后还剪短的那些，省略处也写着步号
+    view2 = Compactor(40_000).view(_long_task(12, 9000))
+    shrunk = [m for m in view2 if m.get("role") == "tool" and "眼前省略了中间" in m["content"]]
+    for m in shrunk:
+        n = int(m["content"].split(f"{RECALL_TOOL}(step=")[1].split(")")[0])
+        assert steps(_long_task(12, 9000))[n - 1]["id"] == m["tool_call_id"]
+
+
+def test_recall_reads_long_originals_in_chunks():
+    msgs = _long_task(2, 20_000)
+    first = recall(msgs, {"step": 1})
+    assert "还有" in first and "offset=6000" in first
+    rest = recall(msgs, {"step": 1, "offset": 18_000})
+    assert "网页0的结论：价格是0元" in rest and "到头了" in rest
+    assert "这次任务只有 2 步" in recall(msgs, {"step": 9})
+    listing = recall(msgs, {})
+    assert "1. web_fetch(url=https://e.com/0)" in listing and "2. web_fetch" in listing
+
+
+def test_recall_finds_by_words_and_by_meaning():
+    msgs = _the_1204_task(100)
+    got = recall(msgs, {"query": "90 条 淘汰"})
+    assert "第 1 步" in got and "step=1" in got and "90 条" in got
+    # 她用自己的话转述（原文是“最近 7 天新增的不删”），也能对上
+    for said in ("最近七天新增的不删", "最近7天新增不删", "超了就按权重来淘汰"):
+        fuzzy = recall(msgs, {"query": said})
+        assert "step=1" in fuzzy and "意思相近" in fuzzy, said
+    assert "都没有找到" in recall(msgs, {"query": "量子纠缠发动机"})
+
+
+def test_recall_searches_earlier_tasks_when_this_one_has_nothing(tmp_path):
+    store = TaskStore(tmp_path / "tasks")
+    old = store.start("看看那五个插件")
+    old.checkpoint(_the_1204_task(100))
+    old.update(tool_calls=5)
+    now = store.start("上次那个插件学来的上限是多少")
+    msgs = [{"role": "system", "content": "人设"}, {"role": "user", "content": "上次那个插件学来的上限是多少"}]
+    got = recall(msgs, {"query": "90 条"}, store, now.task_id)
+    assert old.task_id in got and "step=1" in got
+    read = recall(msgs, {"task": old.task_id, "step": 1}, store, now.task_id)
+    assert DEEP in read and "以前的任务" in read
+
+
+def test_best_passages_prefers_the_matching_section():
+    text = _readme(0)
+    hits = best_passages(text, "最近七天新增的不删，超了按权重淘汰")
+    assert hits and DEEP[:10] in hits[0][2]
+
+
+# ---------- 检查员 ----------
+
+def _trace(reread: bool = False) -> list[dict]:
+    t = [{"name": "github__get_file_contents", "args": {"repo": f"plugin{i}", "path": "README.md"},
+          "result": _readme(i)} for i in range(5)]
+    return t + [dict(x) for x in t] if reread else t
+
+
+ANSWER = "亲爱的主人，五个我都读了。插件0最值得借鉴：学来的那一段最多留 90 条，超了按权重淘汰，最近七天新增的不删。"
+
+
+def test_rereads_do_not_halve_what_the_checker_sees():
+    assert len(_dedupe(_trace(reread=True))) == 5
+    ev = _evidence("看看这五个插件", _trace(reread=True), ANSWER, [])
+    assert ev.count("### ") == 5 and "同样的读取做了 2 次" in ev
+
+
+def test_checker_gets_the_deep_paragraph_that_matches_a_chinese_paraphrase():
+    assert any("90" in c for c in _clauses(ANSWER))
+    ev = _evidence("看看这五个插件", _trace(), ANSWER, [], budget=6000)
+    assert "已截断" in ev and DEEP in ev and "意思对得上的原文段落" in ev
+
+
+class _Checker:
+    """第一次判 fail（说 90 条看不到依据），看了程序补的原文后判 pass。"""
+
+    def __init__(self):
+        self.calls: list[list[dict]] = []
+
+    def chat(self, messages, **_):
+        self.calls.append(messages)
+        if len(self.calls) == 1:
+            return {"content": json.dumps({"verdict": "fail", "reason": "有说法没依据", "problems": [
+                "“学来的最多留90条、按权重淘汰、最近7天新增不删”在已给 README 记录中看不到。"]}, ensure_ascii=False)}
+        return {"content": '{"verdict": "pass", "reason": "原文里有", "problems": []}'}
+
+
+def test_no_evidence_complaints_are_rechecked_against_the_full_original(tmp_path):
+    found = _recheck_passages(_trace(), ["“学来的最多留90条、按权重淘汰、最近7天新增不删”在已给 README 记录中看不到。"])
+    assert found and DEEP in found[0]
+    checker = _Checker()
+    msgs = _the_1204_task(100)[:-2] + [{"role": "assistant", "content": ANSWER}]
+    v = verify(checker, "看看这五个插件", msgs, ANSWER, tmp_path)
+    assert len(checker.calls) == 2 and "程序补充" in checker.calls[1][1]["content"]
+    assert v["verdict"] == "pass" and v["model_calls"] == 2 and v["rechecked"]["first"] == "fail"
+
+
+def test_real_problems_are_not_rechecked_away(tmp_path):
+    class Strict:
+        n = 0
+
+        def chat(self, messages, **_):
+            self.n += 1
+            return {"content": json.dumps({"verdict": "fail", "reason": "说错了", "problems": [
+                "说配置里有“智谱 GLM Flash 专门跑后台杂活”，没有工具记录支撑。"]}, ensure_ascii=False)}
+
+    s = Strict()
+    msgs = _the_1204_task(100)[:-2] + [{"role": "assistant", "content": "我配置里有智谱 GLM Flash 专门跑后台杂活"}]
+    v = verify(s, "看看", msgs, "我配置里有智谱 GLM Flash 专门跑后台杂活", tmp_path)
+    assert v["verdict"] == "fail" and s.n == 1                    # 原文里确实没有：不重判，照旧算问题
+
+
+# ---------- 整个流程 ----------
+
+def test_agent_registers_recall_and_reads_back_from_the_full_record(tmp_path):
+    from yuandai.agent import Agent
+    from yuandai.models import MockLLM
+
+    (tmp_path / "a.txt").write_text("第一行\n" + "填充\n" * 50 + "藏在后面的数字是 4721\n", encoding="utf-8")
+    llm = MockLLM([{"tool_calls": [{"id": "c1", "name": "read_file", "arguments": {"path": "a.txt"}}]},
+                   {"tool_calls": [{"id": "c2", "name": RECALL_TOOL, "arguments": {"step": 1}}]},
+                   {"tool_calls": [{"id": "c3", "name": RECALL_TOOL, "arguments": {"query": "藏在后面"}}]},
+                   {"content": "是 4721"}])
+    agent = Agent(Settings(working_dir=tmp_path, data_dir=tmp_path / "data", verify="off"), llm=llm)
+    assert RECALL_TOOL in agent.tools.all_tools()
+    res = agent.chat("a.txt 里藏的数字是多少")
+    assert res.answer.startswith("是 4721")
+    tools = [m for m in agent.tasks.checkpoint(res.task_id)["messages"] if m.get("role") == "tool"]
+    assert "一字未改" in tools[1]["content"] and "4721" in tools[1]["content"]
+    assert "step=1" in tools[2]["content"] and "4721" in tools[2]["content"]
+    ev = [e for e in agent.tasks.events(res.task_id) if e["type"] == "model.responded"]
+    assert ev and all("model" in e["data"] for e in ev)             # F5：每一步记下是哪个模型答的
+
+
+def test_repaired_answer_does_not_talk_about_a_version_he_never_saw(tmp_path):
+    from yuandai.agent import Agent
+    from yuandai.models import MockLLM
+
+    (tmp_path / "a.txt").write_text("插件0是独立程序，开在 8188 端口\n", encoding="utf-8")
+    fail = json.dumps({"verdict": "fail", "reason": "说错了", "problems": ["把独立程序说成了插件"]}, ensure_ascii=False)
+    llm = MockLLM([{"tool_calls": [{"id": "c1", "name": "read_file", "arguments": {"path": "a.txt"}}]},
+                   {"content": "插件0是个插件。"},
+                   {"content": fail},
+                   {"content": "上一版有几处我说错了，先纠正：插件0是独立程序，开在 8188 端口。"},
+                   {"content": "插件0是独立程序，开在 8188 端口。"},
+                   {"content": '{"verdict": "pass", "reason": "对", "problems": []}'}])
+    agent = Agent(Settings(working_dir=tmp_path, data_dir=tmp_path / "data"), llm=llm)
+    res = agent.chat("插件0是什么")
+    assert res.answer.startswith("插件0是独立程序") and "上一版" not in res.answer
+    types = [e["type"] for e in agent.tasks.events(res.task_id)]
+    assert "task.repair_requested" in types and "answer.meta_check" in types
+    repair = next(m for m in agent.tasks.checkpoint(res.task_id)["messages"]
+                  if m.get("role") == "user" and "独立检查发现问题" in str(m.get("content")))
+    assert "task_recall" in repair["content"] and "不要写“上一版我说错了”" in repair["content"]

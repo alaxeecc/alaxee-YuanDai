@@ -487,6 +487,8 @@ class LoopWatch:
     promise_asked: bool = False     # 答应了以后的事却没安排好（later.py）：这一轮已经提醒过了
     verify_asks: int = 0            # 交差前让她验了几次（最多 VERIFY_ASKS）
     bench_asked: bool = False       # 副本里的改动没合并回去（workbench.py）：这一轮已经提醒过了
+    repaired: bool = False          # 检查员要她修正过（之后的回答他才第一次看到）
+    meta_asked: bool = False        # 修正后的回答在提“上一版”（他根本没看过）：已经让她重写过一次
 
     def after_tool(self, name: str, args: dict, result: str) -> str:
         """返回要附在工具结果后面的提醒（没有就是空字符串）。"""
