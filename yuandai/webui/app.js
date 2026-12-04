@@ -149,6 +149,7 @@ function showView(name, tab) {
   document.body.dataset.view = name;
   if (name === "memory") { loadMemories(); loadMeaning(); }
   if (name === "tasks") { loadTasks(); loadMoney(); }
+  if (name === "room") renderRoomSheet();
   if (name === "settings") {
     let saved = null;
     try { saved = localStorage.getItem(SET_TAB_KEY); } catch (_) { /* 存不了 */ }
@@ -205,7 +206,7 @@ $("#panel-close").addEventListener("click", closePanel);
 // 12-04 他说点线上面那行字打开对话时，对话闪一下就没了：那行字（#stage-sub）也在 #stage 里，
 // 点它先打开对话、同一下点击冒泡到这里又收回去。现在按下时对话本来就开着、点的也不是那行字，才算“点空白”
 let stageDown = false;
-const SHEETS = ["tasks", "memory", "settings"];
+const SHEETS = ["tasks", "memory", "settings", "room"];
 $("#stage").addEventListener("pointerdown", (e) => {
   const sheet = SHEETS.includes(document.body.dataset.view);      // 界面 F / G：她在做的事、她记得的、设置也是房间一边的一张，点房间同样收回
   stageDown = e.button === 0 && (mode === "chat" || sheet) && !(e.target.closest && e.target.closest("#stage-sub"));
@@ -4994,9 +4995,14 @@ let presenceInfo = null, presenceBusy = false;   // 她此刻（下面“她此�
 const THEME_KEY = "yuandai-theme", CALM_KEY = "yuandai-calm", HOME_KEY = "yuandai-home", MODE_KEY = "yuandai-mode";
 function lsGet(k, d) { try { return localStorage.getItem(k) ?? d; } catch (_) { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) { /* 存不了就算了 */ } }
+// 天色（曦光 H）：跟着时间（auto），或固定成一天四时里的一个（night / day / morning / noon）。
+// 以前的“一直白天 / 一直夜里”（a / b）第一次打开时换成“一直白昼 / 一直守夜”
+const FIXED_PERIODS = ["night", "day", "morning", "noon"];
+{ const old = lsGet(THEME_KEY, "auto"); if (old === "a") lsSet(THEME_KEY, "noon"); else if (old === "b") lsSet(THEME_KEY, "night"); }
+function fixedPeriod() { const p = lsGet(THEME_KEY, "auto"); return FIXED_PERIODS.includes(p) ? p : ""; }
 function themeNow() {
-  const pref = lsGet(THEME_KEY, "auto");
-  if (pref === "a" || pref === "b") return pref;
+  const fixed = fixedPeriod();
+  if (fixed) return fixed === "night" || fixed === "day" ? "b" : "a";
   const h = new Date().getHours();
   return h >= 6 && h < 18 ? "a" : "b";
 }
@@ -5005,9 +5011,10 @@ function xiIcon() { return `/static/icons/xi-${document.documentElement.dataset.
 // 也跟着她：在想事情，晨星呼吸变快；睡着了，换成守夜里打盹的那颗星（冒着 z）；平常的夜里星最亮。
 // 夜里过到早上、或者她睡醒，播一遍“破晓”：晨星从云海升起、涟漪推开，再接上平常的图标。
 function iconPeriod(t, h = new Date().getHours()) {
-  if (t === "b" && lsGet(THEME_KEY, "auto") === "b") return "night";      // 固定暮粉：一直是守夜
-  const p = h >= 19 || h < 5 ? "night" : (h < 7 || h >= 17) ? "day" : h < 10 ? "morning" : "noon";
-  return t === "a" && p === "night" ? "day" : p;                         // 固定晨粉：夜里也不用守夜
+  return fixedPeriod() || autoPeriod(h);                                 // 固定了一天四时里的一个，就一直是它
+}
+function autoPeriod(h = new Date().getHours()) {
+  return h >= 19 || h < 5 ? "night" : (h < 7 || h >= 17) ? "day" : h < 10 ? "morning" : "noon";
 }
 function herState() {
   const s = presenceInfo && presenceInfo.state;
@@ -5057,7 +5064,13 @@ function fillAppearance() {
   pick("ui-chrome", immPref("chrome"));
   fillIconTry();
 }
-document.querySelectorAll('input[name="ui-theme"]').forEach((i) => i.addEventListener("change", () => { lsSet(THEME_KEY, i.value); applyTheme(); }));
+document.querySelectorAll('input[name="ui-theme"]').forEach((i) => i.addEventListener("change", () => setPeriodPref(i.value)));
+function setPeriodPref(v) {
+  lsSet(THEME_KEY, v);
+  applyTheme();
+  document.querySelectorAll('input[name="ui-theme"]').forEach((x) => { x.checked = x.value === v; });
+  if (document.body.dataset.view === "room") renderRoomSheet();
+}
 document.querySelectorAll('input[name="ui-home"]').forEach((i) => i.addEventListener("change", () => lsSet(HOME_KEY, i.value)));
 $("#ui-calm").addEventListener("change", (e) => { lsSet(CALM_KEY, e.target.checked ? "1" : "0"); applyTheme(); });
 ["composer", "reply", "callsub", "chrome"].forEach((k) => document.querySelectorAll(`input[name="ui-${k}"]`).forEach((i) =>
@@ -5088,8 +5101,8 @@ const ROOM_SHOTS = { bedroom: true, living: true, kitchen: false, hall: false, c
 function roomImage(room) {
   if (!(room in ROOM_SHOTS)) room = "bedroom";
   if (!ROOM_SHOTS[room]) return `/static/rooms/${room}.jpg`;
-  const pref = lsGet(THEME_KEY, "auto"), h = new Date().getHours();   // 设置里可以固定白天 / 夜里
-  const when = pref === "a" ? "day" : pref === "b" ? "night"
+  const fixed = fixedPeriod(), h = new Date().getHours();            // 天色可以固定成一天四时里的一个
+  const when = fixed ? { night: "night", day: "dusk", morning: "day", noon: "day" }[fixed]
     : h >= 7 && h < 17 ? "day" : (h >= 17 && h < 19) || (h >= 5 && h < 7) ? "dusk" : "night";
   return `/static/rooms/${room}_${when}.jpg`;
 }
@@ -5313,6 +5326,7 @@ function renderPresence(info) {
   if ($("#now-pic").style.backgroundImage !== bg) $("#now-pic").style.backgroundImage = bg;
   if ($("#stage-img").dataset.src !== img) { $("#stage-img").dataset.src = img; $("#stage-img").style.backgroundImage = bg; }
   $("#stage-room").textContent = s ? `${roomName}${doing ? " · " + doing : ""}` : "";
+  if (document.body.dataset.view === "room") renderRoomSheet();     // 开着“房间和时间”时她走动了：跟着换
   // 心情、精神这些（有就显示，最多 3 个）
   const mood = $("#now-mood");
   mood.innerHTML = "";
@@ -6053,3 +6067,130 @@ $("#letter-side").addEventListener("click", () => {
 $("#history-toggle").addEventListener("click", () => showHistory(!document.body.classList.contains("history-open")));
 $("#letter-new").addEventListener("click", () => $("#new-chat").click());
 $("#history-list").addEventListener("click", (e) => { if (e.target.closest(".h-open")) showHistory(false); });
+
+
+// ================================================================ 曦光 H：房间和时间、Ctrl+K
+// 房间和时间：她在哪个房间（她自己走动，这里只看不指挥——没有“叫她去卧室”这种假按钮）；
+// 天色跟着钟点，也可以固定成一天四时里的一个（和设置 → 界面外观 → 天色是同一个）
+const PERIOD_INFO = { night: ["守夜", "19–5 点"], day: ["破晓", "5–7·17–19 点"], morning: ["晨曦", "7–10 点"], noon: ["白昼", "10–17 点"] };
+function renderRoomSheet() {
+  const s = presenceInfo && presenceInfo.state;
+  const here = (s && s.room) || "";
+  const name = (r) => (presenceInfo && presenceInfo.rooms && presenceInfo.rooms[r]) || ROOM_NAMES[r] || r;
+  const doing = $("#presence-where").textContent || "";
+  $("#room-now").textContent = s ? doing.replace(/^在/, "她现在在") : "她的房间还没打开";
+  const cards = $("#room-cards");
+  cards.innerHTML = "";
+  for (const r of Object.keys(ROOM_SHOTS).filter((k) => ROOM_SHOTS[k])) {
+    const mine = r === here;
+    const c = el(mine ? "button" : "div", "room-card" + (mine ? " here" : ""));
+    c.style.backgroundImage = `url("${roomImage(r)}")`;
+    const cap = el("span", "room-cap");
+    cap.append(el("b", "", name(r)));
+    if (mine) { cap.prepend(el("i", "xstar")); cap.append(el("small", "", "她在这儿")); }
+    c.append(cap);
+    if (mine) {
+      c.type = "button";
+      c.title = "回到她的房间";
+      c.addEventListener("click", () => { showView("chat"); setMode("her"); });
+    } else c.title = `${name(r)}：她现在不在这儿`;
+    cards.append(c);
+  }
+  const pref = lsGet(THEME_KEY, "auto"), nowP = autoPeriod();
+  const pick = $("#period-pick");
+  pick.innerHTML = "";
+  const opt = (v, label, sub, icon) => {
+    const b = el("button", "period-opt" + (pref === v ? " on" : ""));
+    b.type = "button"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(pref === v));
+    if (icon) { const im = el("img"); im.src = `/static/icons/icon-${icon}-bare.svg`; im.alt = ""; b.append(im); }
+    b.append(el("b", "", label), el("small", "", sub));
+    b.addEventListener("click", () => setPeriodPref(v));
+    pick.append(b);
+  };
+  opt("auto", "跟着时间", `现在是${PERIOD_INFO[nowP][0]}`, nowP);
+  for (const [k, [n, t]] of Object.entries(PERIOD_INFO)) opt(k, n, t, k);
+}
+
+// Ctrl+K：一个框找所有东西——常用的事、设置的每一页、以前的对话、她记得的。↑↓ 选，回车去，Esc 关
+const pal = { items: [], shown: [], i: 0, chats: null, mems: null };
+function palBase() {
+  const go = (v, tab) => () => showView(v, tab);
+  const items = [
+    ["开个新对话", "常用", () => { showView("chat"); setMode("chat"); $("#new-chat").click(); }],
+    ["打电话给她", "常用", () => { showView("chat"); setMode("her"); if (!voice.on) { voice.userHung = false; startVoice("", "palette"); } }],
+    ["回到她的房间", "常用", () => { showView("chat"); setMode("her"); }],
+    ["对话", "打开", () => { showView("chat"); setMode("chat"); }],
+    ["她记得的", "打开", go("memory")], ["她在做的事", "打开", go("tasks")], ["房间和时间", "打开", go("room")], ["设置", "打开", go("settings")],
+    ["天色跟着时间", "天色", () => setPeriodPref("auto")],
+    ...Object.entries(PERIOD_INFO).map(([k, [n]]) => [`天色一直${n}`, "天色", () => setPeriodPref(k)]),
+  ];
+  const groups = Object.fromEntries([...document.querySelectorAll(".set-group")].map((b) => [b.dataset.group, b.textContent.trim()]));
+  for (const t of document.querySelectorAll(".set-tab")) {
+    items.push([`${t.textContent.trim()}`, `设置 · ${groups[t.dataset.group] || ""}`, go("settings", t.dataset.tab)]);
+  }
+  return items;
+}
+function palFilter(q) {
+  q = q.trim().toLowerCase();
+  const words = q.split(/\s+/).filter(Boolean);
+  const all = pal.items.concat(pal.chats || [], pal.mems || []);
+  const hit = (it) => words.every((w) => (it[0] + " " + it[1]).toLowerCase().includes(w));
+  pal.shown = (q ? all.filter(hit) : pal.items.concat((pal.chats || []).slice(0, 5))).slice(0, 40);
+  pal.i = Math.min(pal.i, Math.max(0, pal.shown.length - 1));
+  const list = $("#pal-list");
+  list.innerHTML = "";
+  if (!pal.shown.length) { list.append(el("div", "pal-empty", "没找到")); return; }
+  pal.shown.forEach((it, k) => {
+    const row = el("div", "pal-it" + (k === pal.i ? " on" : ""));
+    row.setAttribute("role", "option"); row.setAttribute("aria-selected", String(k === pal.i)); row.id = "pal-o" + k;
+    const t = el("span", "pal-t"); t.append(el("i", "xstar"), el("span", "", it[0]));
+    row.append(t, el("small", "", it[1]));
+    row.addEventListener("mousemove", () => { if (pal.i !== k) { pal.i = k; palMark(); } });
+    row.addEventListener("click", () => palRun(k));
+    list.append(row);
+  });
+  $("#pal-input").setAttribute("aria-activedescendant", "pal-o" + pal.i);
+}
+function palMark() {
+  document.querySelectorAll("#pal-list .pal-it").forEach((r, k) => { r.classList.toggle("on", k === pal.i); r.setAttribute("aria-selected", String(k === pal.i)); });
+  const on = document.querySelector("#pal-list .pal-it.on"); if (on) on.scrollIntoView({ block: "nearest" });
+  $("#pal-input").setAttribute("aria-activedescendant", "pal-o" + pal.i);
+}
+function palRun(k) {
+  const it = pal.shown[k];
+  if (!it) return;
+  $("#pal").close();
+  it[2]();
+}
+async function openPal() {
+  const d = $("#pal");
+  if (d.open) { d.close(); return; }
+  pal.items = palBase(); pal.i = 0;
+  $("#pal-input").value = "";
+  d.showModal();
+  $("#pal-input").focus();
+  palFilter("");
+  // 以前的对话、她记得的：打开时取一次（没取到就只找常用的和设置）
+  api("/api/chats").then((r) => {
+    pal.chats = (r.chats || []).map((c) => [c.title, "以前的对话 · " + agoText(c.updated), () => { setMode("chat"); openChat(c.id); }]);
+    if (d.open) palFilter($("#pal-input").value);
+  }).catch(() => {});
+  api("/api/memories").then((r) => {
+    pal.mems = (r.memories || []).filter((m) => memState_(m) === "active").map((m) => [m.content.length > 60 ? m.content.slice(0, 60) + "…" : m.content,
+      "她记得的 · " + (MEMORY_KINDS[m.kind] || "其他"), () => { showView("memory"); memState.query = m.content.slice(0, 20); $("#mem-search").value = memState.query; renderMemoryPage(); }]);
+    if (d.open) palFilter($("#pal-input").value);
+  }).catch(() => {});
+}
+$("#pal-input").addEventListener("input", (e) => { pal.i = 0; palFilter(e.target.value); });
+$("#pal-input").addEventListener("keydown", (e) => {
+  if (e.isComposing) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    pal.i = (pal.i + (e.key === "ArrowDown" ? 1 : -1) + pal.shown.length) % Math.max(1, pal.shown.length);
+    palMark();
+  } else if (e.key === "Enter") { e.preventDefault(); palRun(pal.i); }
+});
+$("#pal").addEventListener("click", (e) => { if (e.target === $("#pal")) $("#pal").close(); });   // 点框外面关
+window.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); e.stopPropagation(); openPal(); }
+}, true);

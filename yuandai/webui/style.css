@@ -1977,35 +1977,35 @@ body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash) :is(.t
 .x-plan li.check.pass { color: var(--ink); }
 
 @media (min-width: 761px) {
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views {
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views {
     --ink: var(--x-ink); --muted: var(--x-muted); --faint: var(--x-faint); --line: var(--x-line); --line-strong: var(--x-line-strong);
     --accent: var(--x-accent); --chip: rgba(255, 255, 255, .06); --panel: rgba(255, 255, 255, .05);
     top: 74px; bottom: 22px; left: auto; right: 22px; width: clamp(380px, 38vw, 540px); padding: 0;
     background: var(--x-glass); border: 1px solid var(--x-line); border-radius: 26px; color: var(--ink);
     backdrop-filter: blur(26px) saturate(1.25); -webkit-backdrop-filter: blur(26px) saturate(1.25);
     box-shadow: 0 30px 70px -30px rgba(0, 0, 0, .45); animation: letter-in 320ms var(--ease-ui); }
-  :root[data-p=morning] body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views, :root[data-p=noon] body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views {
+  :root[data-p=morning] body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views, :root[data-p=noon] body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views {
     --chip: rgba(84, 44, 64, .05); --panel: rgba(255, 255, 255, .45); box-shadow: 0 30px 70px -34px rgba(84, 44, 64, .4); }
-  body.letter-left:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views { right: auto; left: 22px; animation-name: letter-in-l; }
-  body.panel-closing:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views { animation: letter-out 170ms cubic-bezier(.4, 0, 1, 1) forwards; }
-  body.panel-closing.letter-left:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views { animation-name: letter-out-l; }
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--x-horizon); opacity: .7; z-index: 9; pointer-events: none; }
+  body.letter-left:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views { right: auto; left: 22px; animation-name: letter-in-l; }
+  body.panel-closing:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views { animation: letter-out 170ms cubic-bezier(.4, 0, 1, 1) forwards; }
+  body.panel-closing.letter-left:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views { animation-name: letter-out-l; }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--x-horizon); opacity: .7; z-index: 9; pointer-events: none; }
   /* 房间照旧看得见 */
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .stage-img { filter: var(--x-scene); animation-play-state: running; }
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .stage-sky { opacity: .32; }
-  :root[data-p=night] body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .stage[data-room=living] .stage-stars,
-  :root[data-p=night] body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .stage[data-room=bedroom] .stage-stars { opacity: 1; }
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .presence { color: var(--x-ink); text-shadow: var(--x-tshadow); }
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .presence-text b small { color: var(--x-faint); }
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .presence-text em { color: var(--x-muted); }
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .xstar { background: var(--x-accent); }
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .nav .ico { background: var(--x-glass); border-color: var(--x-line); color: var(--x-ink); box-shadow: none; }
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .nav.active .ico { background: var(--x-glass); border-color: var(--x-line-strong); color: var(--x-ink); box-shadow: 0 0 0 3px var(--x-ring); }
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .switch-btn { background: var(--x-glass); border-color: var(--x-line); color: var(--x-ink); }
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .winctl button { color: var(--x-muted); filter: drop-shadow(var(--x-tshadow)); }
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .winctl button:hover { color: var(--x-ink); background: var(--x-glass); filter: none; }
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .panel-close { top: 16px; right: 16px; width: 30px; height: 30px; border-color: var(--line); background: none; color: var(--muted); }
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .panel-close .ico { width: 13px; height: 13px; }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .stage-img { filter: var(--x-scene); animation-play-state: running; }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .stage-sky { opacity: .32; }
+  :root[data-p=night] body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .stage[data-room=living] .stage-stars,
+  :root[data-p=night] body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .stage[data-room=bedroom] .stage-stars { opacity: 1; }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .presence { color: var(--x-ink); text-shadow: var(--x-tshadow); }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .presence-text b small { color: var(--x-faint); }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .presence-text em { color: var(--x-muted); }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .xstar { background: var(--x-accent); }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .nav .ico { background: var(--x-glass); border-color: var(--x-line); color: var(--x-ink); box-shadow: none; }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .nav.active .ico { background: var(--x-glass); border-color: var(--x-line-strong); color: var(--x-ink); box-shadow: 0 0 0 3px var(--x-ring); }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .switch-btn { background: var(--x-glass); border-color: var(--x-line); color: var(--x-ink); }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .winctl button { color: var(--x-muted); filter: drop-shadow(var(--x-tshadow)); }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .winctl button:hover { color: var(--x-ink); background: var(--x-glass); filter: none; }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .panel-close { top: 16px; right: 16px; width: 30px; height: 30px; border-color: var(--line); background: none; color: var(--muted); }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .panel-close .ico { width: 13px; height: 13px; }
 
   /* 里面 */
   #view-tasks.active { scrollbar-width: thin; }
@@ -2064,7 +2064,7 @@ body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash) :is(.t
   #view-tasks .task-day { padding: 8px 2px 0; font-size: 11.5px; color: var(--faint); font-weight: 500; letter-spacing: 1px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views { animation: none; }
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views { animation: none; }
   .x-bar.live b, .x-bar.live b::after, .x-plan.live li.p-step.in_progress .p-mark { animation: none; }
 }
 
@@ -2078,47 +2078,47 @@ body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash) :is(.t
 @media (min-width: 761px) {
   body[data-view=settings] .views { width: clamp(560px, 56vw, 860px); }
   /* 面板里所有零件用的颜色：跟着时段 */
-  body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views {
+  body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views {
     --panel-2: var(--x-solid); --field: rgba(255, 255, 255, .06); --sunken: rgba(255, 255, 255, .045);
     --ivory: var(--x-ink); --on-ivory: var(--x-solid); --accent-soft: color-mix(in srgb, var(--x-accent) 16%, transparent);
     --user: rgba(255, 255, 255, .1); --user-ink: var(--x-ink); }
-  :root[data-p=morning] body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views,
-  :root[data-p=noon] body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views {
+  :root[data-p=morning] body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views,
+  :root[data-p=noon] body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views {
     --field: rgba(255, 255, 255, .62); --sunken: rgba(84, 44, 64, .045); --code: rgba(84, 44, 64, .07);
     --danger: #C2456B; --neg: #C2456B; --ok: #2E8B6E; --warn: #A86A14; --user: rgba(217, 101, 156, .12); color-scheme: light; }
   /* 共用零件 */
-  body:is([data-view=memory], [data-view=settings]) .page { max-width: none; padding: 18px 22px 28px; }
-  body:is([data-view=memory], [data-view=settings]) .page-head { margin: 0 0 12px; padding-right: 44px; }
-  body:is([data-view=memory], [data-view=settings]) .page-head h2 { font-family: var(--serif); font-weight: 600; font-size: 20px; letter-spacing: 3px; margin: 0; color: var(--ink); }
-  body:is([data-view=memory], [data-view=settings]) .card { background: var(--chip); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; margin: 0 0 12px; box-shadow: none; backdrop-filter: none; }
-  body:is([data-view=memory], [data-view=settings]) .card h3 { font-size: 14px; letter-spacing: .04em; margin-bottom: 12px; color: var(--ink); }
-  body:is([data-view=memory], [data-view=settings]) .card details.card, body:is([data-view=memory], [data-view=settings]) .card .card { background: var(--sunken); }
-  body:is([data-view=memory], [data-view=settings]) .hint, body:is([data-view=memory], [data-view=settings]) small { color: var(--muted); }
-  body:is([data-view=memory], [data-view=settings]) details.card > summary b { font-size: 14px; }
-  body:is([data-view=memory], [data-view=settings]) input:not([type=checkbox]):not([type=range]):not([type=radio]),
-  body:is([data-view=memory], [data-view=settings]) textarea, body:is([data-view=memory], [data-view=settings]) select {
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) .page { max-width: none; padding: 18px 22px 28px; }
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) .page-head { margin: 0 0 12px; padding-right: 44px; }
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) .page-head h2 { font-family: var(--serif); font-weight: 600; font-size: 20px; letter-spacing: 3px; margin: 0; color: var(--ink); }
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) .card { background: var(--chip); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; margin: 0 0 12px; box-shadow: none; backdrop-filter: none; }
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) .card h3 { font-size: 14px; letter-spacing: .04em; margin-bottom: 12px; color: var(--ink); }
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) .card details.card, body:is([data-view=memory], [data-view=settings], [data-view=room]) .card .card { background: var(--sunken); }
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) .hint, body:is([data-view=memory], [data-view=settings], [data-view=room]) small { color: var(--muted); }
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) details.card > summary b { font-size: 14px; }
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) input:not([type=checkbox]):not([type=range]):not([type=radio]),
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) textarea, body:is([data-view=memory], [data-view=settings], [data-view=room]) select {
     background: var(--field); border: 1px solid var(--line-strong); border-radius: 10px; color: var(--ink); box-shadow: none; }
-  body:is([data-view=memory], [data-view=settings]) input::placeholder, body:is([data-view=memory], [data-view=settings]) textarea::placeholder { color: var(--faint); }
-  body:is([data-view=memory], [data-view=settings]) input:not([type=checkbox]):not([type=range]):not([type=radio]):focus,
-  body:is([data-view=memory], [data-view=settings]) textarea:focus, body:is([data-view=memory], [data-view=settings]) select:focus {
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) input::placeholder, body:is([data-view=memory], [data-view=settings], [data-view=room]) textarea::placeholder { color: var(--faint); }
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) input:not([type=checkbox]):not([type=range]):not([type=radio]):focus,
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) textarea:focus, body:is([data-view=memory], [data-view=settings], [data-view=room]) select:focus {
     border-color: color-mix(in srgb, var(--x-accent) 70%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--x-accent) 16%, transparent); outline: none; }
-  body:is([data-view=memory], [data-view=settings]) select option { background: var(--x-solid); color: var(--x-ink); }
-  body:is([data-view=memory], [data-view=settings]) :is(.primary, .primary.small, .primary.big, #update-now) {
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) select option { background: var(--x-solid); color: var(--x-ink); }
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) :is(.primary, .primary.small, .primary.big, #update-now) {
     background: var(--x-ink); color: var(--x-solid); border: 0; border-radius: 999px; box-shadow: none; }
-  body:is([data-view=memory], [data-view=settings]) :is(.primary, #update-now):hover:not(:disabled) { background: var(--x-ink); filter: brightness(1.08); box-shadow: 0 0 0 3px var(--x-ring); }
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) :is(.primary, #update-now):hover:not(:disabled) { background: var(--x-ink); filter: brightness(1.08); box-shadow: 0 0 0 3px var(--x-ring); }
   /* 只写了 class="small" 的按钮（准备本机朗读、准备本机识别、改名…）以前是光秃秃的字：和次按钮一样细线圆角 */
-  body:is([data-view=memory], [data-view=settings]) button.small:not(.primary):not(.ghost):not(.link):not(.lh-btn):not(#update-now) {
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) button.small:not(.primary):not(.ghost):not(.link):not(.lh-btn):not(#update-now) {
     height: 30px; padding: 0 13px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--ink); font-size: 12.5px; }
-  body:is([data-view=memory], [data-view=settings]) button.small:not(.primary):not(.ghost):not(.link):not(.lh-btn):not(#update-now):hover:not(:disabled) {
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) button.small:not(.primary):not(.ghost):not(.link):not(.lh-btn):not(#update-now):hover:not(:disabled) {
     border-color: var(--x-accent); color: var(--x-accent); }
-  body:is([data-view=memory], [data-view=settings]) .ghost { background: transparent; border: 1px solid var(--line-strong); color: var(--ink); border-radius: 999px; box-shadow: none; }
-  body:is([data-view=memory], [data-view=settings]) .ghost:hover:not(:disabled) { background: var(--chip); border-color: var(--x-accent); color: var(--x-accent); }
-  body:is([data-view=memory], [data-view=settings]) .ghost.go, body:is([data-view=memory], [data-view=settings]) .ghost.go:hover:not(:disabled) {
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) .ghost { background: transparent; border: 1px solid var(--line-strong); color: var(--ink); border-radius: 999px; box-shadow: none; }
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) .ghost:hover:not(:disabled) { background: var(--chip); border-color: var(--x-accent); color: var(--x-accent); }
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) .ghost.go, body:is([data-view=memory], [data-view=settings], [data-view=room]) .ghost.go:hover:not(:disabled) {
     background: var(--x-ink); color: var(--x-solid); border-color: transparent; }
-  body:is([data-view=memory], [data-view=settings]) .switch-line input[type=checkbox]:checked,
-  body:is([data-view=memory], [data-view=settings]) .toggle:checked { background: var(--x-accent); }
-  body:is([data-view=memory], [data-view=settings]) .badge { border-color: var(--line-strong); }
-  body:is([data-view=memory], [data-view=settings]) a, body:is([data-view=memory], [data-view=settings]) .link { color: var(--x-accent); }
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) .switch-line input[type=checkbox]:checked,
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) .toggle:checked { background: var(--x-accent); }
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) .badge { border-color: var(--line-strong); }
+  body:is([data-view=memory], [data-view=settings], [data-view=room]) a, body:is([data-view=memory], [data-view=settings], [data-view=room]) .link { color: var(--x-accent); }
 
   /* 她记得的 */
   body[data-view=memory] .mem-overview { background: none; border: 0; padding: 0; margin: 0 0 12px; grid-template-columns: 1fr; gap: 10px; }
@@ -2174,4 +2174,66 @@ body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash) :is(.t
   body[data-view=settings] .step { background: var(--accent-soft); color: var(--x-accent); }
 }
 /* 键盘走到的那一个：一圈时段主色（原来是写死的象牙白，白天浅色玻璃上看不见） */
-body:is([data-view=tasks], [data-view=memory], [data-view=settings]) .views :where(button, a, summary, [role=tab], select, .provider, .history-item):focus-visible { outline-color: var(--x-accent); }
+body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views :where(button, a, summary, [role=tab], select, .provider, .history-item):focus-visible { outline-color: var(--x-accent); }
+
+/* =====================================================================
+   曦光 H：房间和时间、Ctrl+K
+   - 房间卡：她在的那间粉色细框 + 光点“她在这儿”（她自己走动，这里只看）；别的房间淡一点；
+   - 一天四时：图标 + 名字 + 钟点，选中的粉色细框；和设置 → 界面外观 → 天色同一个；
+   - Ctrl+K：房间上面一块同样的玻璃，找对话、记忆、设置、常用的事。
+   ===================================================================== */
+#view-room .room-sub { margin: -4px 0 10px; font-size: 12.5px; color: var(--muted); line-height: 1.7; }
+#view-room .room-now { margin: 0 0 12px; font-family: var(--serif); font-size: 15px; letter-spacing: .06em; color: var(--ink); min-height: 1.4em; }
+#view-room .room-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+#view-room .room-card { position: relative; aspect-ratio: 16 / 10; border-radius: 16px; overflow: hidden; border: 1px solid var(--line);
+  background: center / cover no-repeat var(--sunken, rgba(0, 0, 0, .2)); padding: 0; text-align: left; color: #FBF2EC; opacity: .62;
+  transition: opacity var(--ui), box-shadow var(--ui), border-color var(--ui); }
+#view-room .room-card::after { content: ""; position: absolute; inset: 45% 0 0; background: linear-gradient(transparent, rgba(30, 14, 26, .62)); pointer-events: none; }
+#view-room .room-card.here { opacity: 1; border-color: var(--x-accent); box-shadow: 0 0 0 1px var(--x-accent), 0 0 22px -6px var(--x-glow); cursor: pointer; }
+#view-room .room-card.here:hover { box-shadow: 0 0 0 2px var(--x-accent), 0 0 26px -6px var(--x-glow); }
+#view-room .room-card:focus-visible { outline: 2px solid var(--x-accent); outline-offset: 2px; }
+#view-room .room-cap { position: absolute; left: 12px; right: 12px; bottom: 10px; z-index: 1; display: flex; align-items: center; gap: 7px; text-shadow: 0 1px 6px rgba(0, 0, 0, .5); }
+#view-room .room-cap b { font-family: var(--serif); font-weight: 600; font-size: 15px; letter-spacing: .12em; }
+#view-room .room-cap small { margin-left: auto; font-size: 11.5px; color: rgba(251, 242, 236, .86); letter-spacing: .06em; }
+#view-room .room-cap .xstar { background: var(--x-accent); }
+#view-room .room-label { margin: 20px 0 10px; font-size: 12px; letter-spacing: .14em; color: var(--faint); }
+#view-room .period-pick { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+#view-room .period-opt { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 6px 10px; border-radius: 14px;
+  border: 1px solid var(--line); background: var(--chip); color: var(--ink); cursor: pointer; transition: border-color var(--ui), background var(--ui); }
+#view-room .period-opt:hover { border-color: var(--line-strong); }
+#view-room .period-opt.on { border-color: var(--x-accent); box-shadow: 0 0 0 1px var(--x-accent); }
+#view-room .period-opt img { width: 34px; height: 34px; }
+#view-room .period-opt b { font-family: var(--serif); font-weight: 600; font-size: 14px; letter-spacing: .14em; }
+#view-room .period-opt small { font-size: 11px; color: var(--faint); white-space: nowrap; }
+#view-room .period-opt:focus-visible { outline: 2px solid var(--x-accent); outline-offset: 2px; }
+@media (max-width: 760px) { #view-room .period-pick { grid-template-columns: repeat(3, minmax(0, 1fr)); } #view-room .page { padding: 18px 16px 28px; } }
+/* 设置 → 天色：图标放在字上面 */
+.period-opts .po-ico { width: 26px; height: 26px; margin-bottom: 2px; }
+
+/* Ctrl+K */
+dialog.pal { position: fixed; inset: 0; margin: 0; padding: 0; width: 100%; max-width: none; height: 100%; max-height: none; border: 0; background: transparent; color: var(--x-ink); }
+dialog.pal::backdrop { background: rgba(20, 8, 18, .18); }
+:root:is([data-p=morning], [data-p=noon]) dialog.pal::backdrop { background: rgba(84, 44, 64, .1); }
+dialog.pal[open] .pal-box { animation: pal-in 200ms var(--ease-ui); }
+@keyframes pal-in { from { opacity: 0; transform: translate(-50%, -6px) scale(.985); } }
+.pal-box { position: absolute; left: 50%; top: 14vh; transform: translateX(-50%); width: min(560px, calc(100vw - 32px));
+  background: var(--x-glass); border: 1px solid var(--x-line); border-radius: 22px; overflow: hidden;
+  backdrop-filter: blur(28px) saturate(1.25); -webkit-backdrop-filter: blur(28px) saturate(1.25); box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .5); }
+.pal-box::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--x-horizon); opacity: .7; }
+.pal-in { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--x-line); }
+.pal-in .ico { width: 17px; height: 17px; color: var(--x-muted); flex: none; }
+#pal-input, #pal-input:focus { flex: 1; min-width: 0; border: 0; outline: 0; box-shadow: none; padding: 4px 0; background: none; color: var(--x-ink); font: inherit; font-size: 15.5px; letter-spacing: .02em; height: auto; border-radius: 0; }
+#pal-input::placeholder { color: var(--x-faint); }
+.pal-list { max-height: min(52vh, 420px); overflow-y: auto; padding: 6px; scrollbar-width: thin; }
+.pal-it { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 12px; border-radius: 12px; cursor: pointer; color: var(--x-ink); }
+.pal-it .pal-t { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 14px; }
+.pal-it .pal-t span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body dialog.pal .pal-it .xstar { background: var(--x-faint); opacity: .7; flex: none; transition: background var(--ui); }
+.pal-it small { flex: none; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--x-faint); }
+.pal-it.on { background: color-mix(in srgb, var(--x-accent) 13%, transparent); }
+body dialog.pal .pal-it.on .xstar { background: var(--x-accent); opacity: 1; }
+.pal-it.on small { color: var(--x-muted); }
+.pal-empty { padding: 18px; text-align: center; color: var(--x-faint); font-size: 13px; }
+.pal-foot { display: flex; gap: 16px; padding: 9px 18px; border-top: 1px solid var(--x-line); font-size: 11.5px; color: var(--x-faint); letter-spacing: .04em; }
+.pal-foot .pal-k { margin-left: auto; }
+@media (prefers-reduced-motion: reduce) { dialog.pal[open] .pal-box { animation: none; } }
