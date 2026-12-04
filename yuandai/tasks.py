@@ -347,4 +347,16 @@ def summarize(meta: dict) -> dict:
         "answer": _clip(meta.get("answer", ""), 300),
         "progress": meta.get("progress") or None,      # 没做完时做到了哪一步（progress.collect）
         "error": meta.get("error", ""),
+        "steps": plan_steps(meta.get("plan")),
     }
+
+
+def plan_steps(plan: dict | None) -> dict | None:
+    """任务卡上的进度条（界面 F）：计划里第几步 / 共几步、眼下在做哪一步。放弃的步不算；没列计划的没有进度条。"""
+    steps = [x for x in ((plan or {}).get("steps") or []) if isinstance(x, dict) and x.get("status") != "dropped"]
+    if not steps:
+        return None
+    done = sum(1 for x in steps if x.get("status") == "done")
+    now = next((x for x in steps if x.get("status") == "in_progress"), None) \
+        or next((x for x in steps if x.get("status") == "pending"), None)
+    return {"done": done, "total": len(steps), "now": _clip(str((now or {}).get("text") or ""), 60)}

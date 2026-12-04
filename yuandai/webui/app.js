@@ -206,11 +206,13 @@ $("#panel-close").addEventListener("click", closePanel);
 // 点它先打开对话、同一下点击冒泡到这里又收回去。现在按下时对话本来就开着、点的也不是那行字，才算“点空白”
 let stageDown = false;
 $("#stage").addEventListener("pointerdown", (e) => {
-  stageDown = e.button === 0 && mode === "chat" && !(e.target.closest && e.target.closest("#stage-sub"));
+  const sheet = document.body.dataset.view === "tasks";          // 界面 F：她在做的事也是房间一边的一张，点房间同样收回
+  stageDown = e.button === 0 && (mode === "chat" || sheet) && !(e.target.closest && e.target.closest("#stage-sub"));
 });
 $("#stage").addEventListener("click", (e) => {
   const was = stageDown; stageDown = false;
-  if (!was || e.button !== 0 || mode !== "chat" || document.body.dataset.view !== "chat") return;
+  const sheet = document.body.dataset.view === "tasks";
+  if (!was || e.button !== 0 || !(sheet || (mode === "chat" && document.body.dataset.view === "chat"))) return;
   if (!$("#switch-panel").hidden || document.querySelector("dialog[open]")) return;
   if (document.body.classList.contains("history-open")) showHistory(false);
   closePanel();
@@ -912,28 +914,36 @@ const PLAN_MARK = { pending: "○", in_progress: "▶", done: "✓", dropped: "�
 const PLAN_TEXT = { pending: "待做", in_progress: "进行中", done: "完成", dropped: "放弃" };
 
 // 她的计划（多步骤任务时才有）：每次更新都换成最新的一份，放在当前进度的位置
-function planBox(p) {
-  const box = el("div", "plan");
-  box.append(el("div", "p-title", `计划（第 ${p.version || 1} 版）`));
+// 界面 F（曦光 v5）：每一步前面一颗星——做完的是主色、在做的慢慢转、没做的很淡；底下一条进度条，末端一颗星，
+// 她还在做的时候进度条呼吸、流光（live），做完就静下来
+function planBox(p, live) {
+  const box = el("div", "plan x-plan" + (live ? " live" : ""));
+  const kept = (p.steps || []).filter((s) => s.status !== "dropped");
+  const done = kept.filter((s) => s.status === "done").length;
+  const head = el("div", "p-title", "她的计划");
+  if ((p.version || 1) > 1) head.append(el("small", "p-ver", `第 ${p.version} 版`));
+  if (kept.length) head.append(el("span", "p-count", `${done} / ${kept.length}`));
+  box.append(head);
   if (p.reason) box.append(el("div", "p-reason", "为什么这样改：" + p.reason));
   if ((p.requirements || []).length) {
-    box.append(el("div", "", "要求："));
+    box.append(el("div", "p-label", "要求"));
     const ul = el("ul");
     p.requirements.forEach((r) => ul.append(el("li", "", r)));
     box.append(ul);
   }
-  if ((p.steps || []).length) {
-    box.append(el("div", "", "步骤："));
+  if ((p.steps || []).length) {                    // 一颗颗星就是步骤，不再写“步骤：”
     const ul = el("ul");
     p.steps.forEach((s) => {
-      const li = el("li", s.status, `${PLAN_MARK[s.status] || "○"} ${s.text}`);
+      const li = el("li", "p-step " + s.status);
+      li.append(el("span", "p-mark"), el("span", "p-text", s.text));
       li.title = PLAN_TEXT[s.status] || "";
+      li.dataset.mark = PLAN_MARK[s.status] || "○";          // 读屏 / 复制时还看得出状态
       ul.append(li);
     });
     box.append(ul);
   }
   if ((p.checks || []).length) {
-    box.append(el("div", "", "验收条件（做完以后看到什么算做好）："));
+    box.append(el("div", "p-label", "验收条件（做完以后看到什么算做好）"));
     const ul = el("ul");
     p.checks.forEach((c) => {
       const st = c.status === "pass" && c.stale ? "unverified" : c.status;
@@ -943,7 +953,20 @@ function planBox(p) {
     });
     box.append(ul);
   }
+  if (kept.length) box.append(taskBar({ done, total: kept.length, now: kept.some((s) => s.status === "in_progress") }, live));
   return box;
+}
+// 进度条（界面 F）：一条地平线颜色的细线，末端一颗星；live = 她正在做（呼吸 + 流光），否则静止、淡一点
+function taskBar(st, live) {
+  const bar = el("div", "x-bar" + (live ? " live" : ""));
+  const part = st.total ? (st.done + (live && st.now ? 0.5 : 0)) / st.total : 0;
+  const fill = el("b");
+  fill.style.width = `${Math.max(3, Math.min(100, Math.round(part * 100)))}%`;
+  bar.append(fill);
+  bar.setAttribute("role", "progressbar");
+  bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", String(st.total)); bar.setAttribute("aria-valuenow", String(st.done));
+  bar.setAttribute("aria-label", `做完 ${st.done} 步，共 ${st.total} 步`);
+  return bar;
 }
 
 // 验收单：跟在回答下面，每条 ✓/✗ + 她看到的原文（和截图），点开看。2026-12-03 他要“像 Antigravity 那样能反复验证的一整套”
@@ -1267,7 +1290,7 @@ function handleEvent(turn, ev) {
     // 计划工具不单独显示一行，计划本身见下面的 plan
   } else if (ev.type === "plan") {
     if (turn.plan) turn.plan.remove();
-    turn.plan = planBox(ev);
+    turn.plan = planBox(ev, true);
     turn.steps.append(turn.plan);
   } else if (ev.type === "thought" && ev.content) {
     turn.steps.append(el("div", "thought", ev.content));
@@ -1435,6 +1458,8 @@ async function streamTurn(url, body, turn) {
     setAnswer(turn, e.message, true);
   } finally {
     setRunning(false);
+    if (turn.plan) turn.plan.classList.remove("live");
+    turn.row.querySelectorAll(".x-bar.live").forEach((b) => b.classList.remove("live"));
     $("#input").focus();
     loadChats(); refreshCostLine(); loadTaskBadge(); loadPlatforms();
     // 她回话时他补充的、她还没来得及看的：接着发给她（被停下 / 没答成的，连原来那句一起，不然她不知道在补充什么）
@@ -2700,12 +2725,21 @@ function eventText(e) {
 }
 
 // 一件事一行：说了什么（最多两行）、状态（做完的不写）、时间、动手几步；过程点“过程”再看
+// 界面 F（曦光 v5）：每件事一颗星（在做的呼吸、等你的主色、做完的淡）+ 说了什么；列过计划的多一行
+// “第几步 / 共几步 · 眼下这一步”和一条进度条（在做的呼吸、流光；停着的静止）
 function renderTask(t) {
-  const card = el("div", "memory task");
+  const live = t.status === "running";
+  const card = el("div", "memory task x-task" + (live ? " live" : t.resumable && t.status !== "dismissed" ? " waiting" : ""));
   const body = el("div", "m-body");
-  const goal = el("div", "m-content task-goal", t.goal || "（空）");
+  const goal = el("div", "m-content task-goal");
+  goal.append(el("span", "xstar"), el("span", "task-goal-text", t.goal || "（空）"));
   goal.title = t.goal || "";
   body.append(goal);
+  const steps = t.steps && t.steps.total && !["completed", "dismissed"].includes(t.status) ? t.steps : null;
+  if (steps) {
+    const at = Math.min(steps.total, steps.done + 1);
+    body.append(el("div", "task-step", `第 ${at} 步 / 共 ${steps.total} 步` + (steps.now ? ` · ${steps.now}` : "")));
+  }
   const meta = el("div", "m-meta");
   if (t.status !== "completed") meta.append(el("span", "badge " + (TASK_STATUS[t.status] || ""), t.status_text));
   // 检查员的结论不挂在任务卡上（12-03）：过程记录里有“完成检查”那一条
@@ -2763,6 +2797,7 @@ function renderTask(t) {
     acts.append(b);
   }
   if (acts.children.length) card.append(acts);
+  if (steps) card.append(taskBar({ done: steps.done, total: steps.total, now: !!steps.now }, live));   // 单独一行、整张卡那么宽
   return card;
 }
 // 她这次改了他的项目（workbench.py）：git 项目在副本里改、过了检查才合并；别的文件改之前留了底。一键撤回
