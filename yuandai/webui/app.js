@@ -335,10 +335,10 @@ function selectProvider(id, userClicked) {
   const keyHint = $("#key-hint");
   if (p.key_saved) {
     $("#f-api-key").placeholder = `已保存 ${p.key_masked}，留空表示不修改`;
-    keyHint.textContent = "Key 只保存在本机，不会上传。";
+    keyHint.textContent = "Key 存在本机；登录云端账号后同步到你的账号。";
   } else if (p.needs_key) {
     $("#f-api-key").placeholder = "把 Key 粘贴到这里";
-    keyHint.textContent = "Key 只保存在本机，不会上传。";
+    keyHint.textContent = "Key 存在本机；登录云端账号后同步到你的账号。";
   } else if (p.gateway) {
     $("#f-api-key").placeholder = "不用填（只有在 magpie 里设了网关 Key 才填）";
     keyHint.textContent = p.id in runningLocal ? "Key 和额度由 magpie 管理，这里只选模型。"
@@ -2003,7 +2003,7 @@ function renderMemoryPage() {
       el("span", "", "聊天时说“记住……”，或在下方直接添加。"));
     list.append(e);
   } else if (!active.length) {
-    list.append(el("div", "card empty-list", "现在没有生效的记忆。改过的和你否定的在下面。"));
+    list.append(el("div", "card empty-list", "现在没有生效的记忆。已更正与已否定的在下面。"));
   } else if (!items.length) {
     list.append(el("div", "card empty-list", `没有找到和“${q}”有关的记忆`));
   } else {
@@ -2016,7 +2016,7 @@ function renderMemoryPage() {
     }
     const limit = Math.max(MEM_PAGE, memState.shown);
     if (items.length > limit) {
-      const more = el("button", "mem-more", `再看更早的 ${Math.min(MEM_PAGE, items.length - limit)} 条（还有 ${items.length - limit} 条）`);
+      const more = el("button", "mem-more", `更早（还有 ${items.length - limit} 条）`);
       more.type = "button";
       more.addEventListener("click", () => { memState.shown = limit + MEM_PAGE; renderMemoryPage(); });
       sec.append(more);
@@ -2607,7 +2607,7 @@ function renderPlatforms(p) {
     const rm = el("button", "ghost small", "拿掉");
     rm.type = "button";
     rm.addEventListener("click", () => {
-      if (!confirm(`拿掉 ${o.title}？她就不能再用它了，保存的 Token 也会从这台电脑上删掉。`)) return;
+      if (!confirm(`移除 ${o.title} 及其 Token？`)) return;
       platformCall(`/api/platforms/owned/${encodeURIComponent(o.name)}/remove`, {}, rm, "正在拿掉…");
     });
     row.append(rm);
@@ -3159,7 +3159,7 @@ function renderTaskGroups() {
   }
   const more = $("#tasks-more");
   more.hidden = taskDone.length >= taskDoneTotal;
-  more.textContent = `再看更早的 ${Math.min(20, taskDoneTotal - taskDone.length)} 件（还有 ${taskDoneTotal - taskDone.length} 件）`;
+  more.textContent = `更早（还有 ${taskDoneTotal - taskDone.length} 件）`;
 }
 async function loadTasks(append = false) {
   const my = ++taskReq;
