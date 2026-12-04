@@ -77,7 +77,7 @@ def test_click_blank_room_collapses_chat():
     i = JS.index('$("#stage").addEventListener("click"')
     block = JS[i:i + 600]
     assert "closePanel()" in block
-    assert 'mode !== "chat"' in block            # 只在信笺展开时
+    assert '(mode === "chat" && document.body.dataset.view === "chat")' in block   # 只在信笺展开时（或她在做的事那张开着）
     assert "!was" in block                         # 按下也得在房间里（拖出去选字不算）
     assert 'showHistory(false)' in block           # 历史开着就一起关
     assert '$("#stage").addEventListener("pointerdown"' in JS
@@ -86,5 +86,24 @@ def test_click_blank_room_collapses_chat():
 def test_clicking_the_caption_opens_chat_and_it_stays_open():
     """12-04：点线上面那行字打开对话，对话闪一下就没了（同一下点击冒泡到“点空白收回”）。"""
     i = JS.index('$("#stage").addEventListener("pointerdown"')
-    down = JS[i:i + 200]
+    down = JS[i:i + 400]
     assert 'mode === "chat"' in down and 'closest("#stage-sub")' in down
+
+
+def test_tasks_sheet_and_plan_card_follow_v5():
+    """界面 F：她在做的事是房间一边的一张玻璃（跟着信笺左右、点房间收回）；每件事一颗星，列过计划的有
+    “第几步 / 共几步”和进度条（她在做时呼吸、流光）；对话里的计划卡同一套，做完就静下来。"""
+    assert "function taskBar(st, live)" in JS and '"x-bar" + (live ? " live" : "")' in JS
+    i = JS.index("function renderTask(")
+    body = JS[i:JS.index("\n}\n", i)]
+    assert "`第 ${at} 步 / 共 ${steps.total} 步`" in body and "card.append(taskBar(" in body
+    assert 'el("span", "xstar")' in body
+    i = JS.index("function planBox(")
+    plan = JS[i:JS.index("\n}\n", i)]
+    assert '"plan x-plan" + (live ? " live" : "")' in plan and '"步骤："' not in plan
+    assert "planBox(ev, true)" in JS and 'turn.plan.classList.remove("live")' in JS
+    assert 'const sheet = document.body.dataset.view === "tasks";' in JS            # 点房间空白处收回
+    assert "body[data-view=tasks] .views {" in CSS and "body.letter-left[data-view=tasks] .views" in CSS
+    assert "body[data-view=tasks] .stage-img { filter: var(--x-scene);" in CSS      # 房间不变暗、不模糊
+    assert ".x-bar.live b { opacity: 1; animation: x-sheen" in CSS
+    assert "x-spin" not in CSS                                                     # 转到一半像 ×，不转

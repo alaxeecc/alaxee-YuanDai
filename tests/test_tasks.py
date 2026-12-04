@@ -355,3 +355,16 @@ def test_checker_sees_the_lines_her_answer_quotes_from_long_results():
     assert ev.count("owner@gmal.com") == 2 and len(ev) < 40_000             # 同一句只给一次（另一次在回答里）
     ev2 = _evidence("收款信息对不对", trace, "都对", [])
     assert "gmal" not in ev2                                                    # 回答没提到的不加
+
+
+def test_plan_steps_for_the_task_card_progress_bar():
+    """界面 F：任务卡上的进度条——第几步 / 共几步、眼下在做哪一步；放弃的步不算，没列计划的没有进度条。"""
+    from yuandai.tasks import plan_steps, summarize
+    plan = {"steps": [{"text": "看现在的介绍页", "status": "done"}, {"text": "列要补的地方", "status": "done"},
+                      {"text": "不要的", "status": "dropped"}, {"text": "写示例截图说明", "status": "in_progress"},
+                      {"text": "检查排版", "status": "pending"}]}
+    assert plan_steps(plan) == {"done": 2, "total": 4, "now": "写示例截图说明"}
+    assert plan_steps({"steps": [{"text": "a", "status": "pending"}]})["now"] == "a"      # 还没开始：眼下是第一步
+    assert plan_steps(None) is None and plan_steps({"steps": []}) is None
+    assert summarize({"task_id": "t", "goal": "g", "status": "running", "plan": plan})["steps"]["total"] == 4
+    assert summarize({"task_id": "t", "goal": "g", "status": "running"})["steps"] is None

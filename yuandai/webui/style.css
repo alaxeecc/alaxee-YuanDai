@@ -1934,3 +1934,136 @@ body[data-view=chat] .winctl [data-win=close]:hover, body.mode-her[data-view=cha
 body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash) :is(.topbar .switcher, .sidebar, .winctl, .update-pill, .presence) {
   opacity: 0; pointer-events: none; transition: opacity .6s var(--ease-ui) .9s;
 }
+
+/* =====================================================================
+   曦光 F：她在做的事（v5 的“抽屉”）
+   - 和信笺一样是房间一边的一张玻璃（跟着信笺放左边 / 右边），房间不变暗、不模糊，点房间空白处收回；
+   - 玻璃和字跟着一天四时（晨曦 / 白昼是浅色玻璃、梅子棕的字）；
+   - 每件事一颗星：在做的呼吸、等你决定的是主色、做完的很淡；列过计划的多一行“第几步 / 共几步 · 眼下这一步”
+     和一条进度条（地平线颜色，末端一颗星；她在做时呼吸、流光，停着时静止）；
+   - 对话里的计划卡同一套：每一步一颗星（做完主色、在做慢慢转、没做很淡），底下同一条进度条。
+   手机上（窄窗口）还是铺满的那一版。
+   ===================================================================== */
+.x-bar { position: relative; height: 3px; border-radius: 3px; background: var(--line); margin-top: 10px; }
+.x-bar b { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--x-horizon); background-size: 200% 100%;
+  background-position: 0 0; opacity: .7; transition: width .6s var(--ease-ui); }
+.x-bar b::after { content: ""; position: absolute; right: -6px; top: 50%; width: 12px; height: 12px; margin-top: -6px; background: var(--x-accent);
+  -webkit-mask: var(--x-star) center / contain no-repeat; mask: var(--x-star) center / contain no-repeat; opacity: .75; }
+.x-bar.live b { opacity: 1; animation: x-sheen 3.4s linear infinite, x-bar-breathe var(--breath) var(--ease-breath) infinite; }
+.x-bar.live b::after { opacity: 1; filter: drop-shadow(0 0 4px var(--x-glow)); animation: x-breathe var(--breath) var(--ease-breath) infinite; }
+@keyframes x-sheen { to { background-position: -200% 0; } }
+@keyframes x-bar-breathe { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 10px 0 var(--x-glow); } }
+
+/* 对话里的计划卡 */
+.plan.x-plan { font-family: var(--font); background: var(--chip, rgba(255, 255, 255, .04)); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px 14px; box-shadow: none; }
+.plan.x-plan::after { display: none; }
+.x-plan .p-title { display: flex; align-items: baseline; gap: 8px; font-family: var(--serif); font-weight: 600; font-size: 14px; letter-spacing: .14em; color: var(--ink); margin-bottom: 6px; }
+.x-plan .p-ver { font-family: var(--font); font-weight: 400; font-size: 11.5px; letter-spacing: 0; color: var(--faint); }
+.x-plan .p-count { margin-left: auto; font-family: var(--font-latin, var(--font)); font-weight: 400; font-size: 12px; letter-spacing: .04em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.x-plan ul { margin: 2px 0 4px; padding: 0; }
+.x-plan li.p-step { display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 3px 0; color: var(--muted); text-decoration: none; font-weight: 400; transition: color .3s; }
+.x-plan .p-mark { flex: none; width: 11px; height: 11px; background: var(--faint); opacity: .7;
+  -webkit-mask: var(--x-star) center / contain no-repeat; mask: var(--x-star) center / contain no-repeat; transition: background .3s, opacity .3s; }
+.x-plan li.p-step.done { color: var(--ink); }
+.x-plan li.p-step.done .p-mark { background: var(--x-accent); opacity: 1; }
+.x-plan li.p-step.in_progress { color: var(--ink); }
+.x-plan li.p-step.in_progress .p-mark { background: var(--x-accent); opacity: 1; }
+/* 在做的那一步：星呼吸（转起来转到一半像个 ×，送信的星吃过这个亏） */
+.x-plan.live li.p-step.in_progress .p-mark { animation: x-breathe calc(var(--breath) * .45) var(--ease-breath) infinite; filter: drop-shadow(0 0 3px var(--x-glow)); }
+.x-plan .p-label { font-size: 11.5px; letter-spacing: .1em; color: var(--faint); margin: 8px 0 2px; }
+.x-plan li.p-step.dropped { color: var(--faint); text-decoration: line-through; }
+.x-plan li.p-step.dropped .p-mark { opacity: .35; }
+.x-plan li.check { font-size: 12.5px; color: var(--muted); }
+.x-plan li.check.pass { color: var(--ink); }
+
+@media (min-width: 761px) {
+  body[data-view=tasks] .views {
+    --ink: var(--x-ink); --muted: var(--x-muted); --faint: var(--x-faint); --line: var(--x-line); --line-strong: var(--x-line-strong);
+    --accent: var(--x-accent); --chip: rgba(255, 255, 255, .06); --panel: rgba(255, 255, 255, .05);
+    top: 74px; bottom: 22px; left: auto; right: 22px; width: clamp(380px, 38vw, 540px); padding: 0;
+    background: var(--x-glass); border: 1px solid var(--x-line); border-radius: 26px; color: var(--ink);
+    backdrop-filter: blur(26px) saturate(1.25); -webkit-backdrop-filter: blur(26px) saturate(1.25);
+    box-shadow: 0 30px 70px -30px rgba(0, 0, 0, .45); animation: letter-in 320ms var(--ease-ui); }
+  :root[data-p=morning] body[data-view=tasks] .views, :root[data-p=noon] body[data-view=tasks] .views {
+    --chip: rgba(84, 44, 64, .05); --panel: rgba(255, 255, 255, .45); box-shadow: 0 30px 70px -34px rgba(84, 44, 64, .4); }
+  body.letter-left[data-view=tasks] .views { right: auto; left: 22px; animation-name: letter-in-l; }
+  body.panel-closing[data-view=tasks] .views { animation: letter-out 170ms cubic-bezier(.4, 0, 1, 1) forwards; }
+  body.panel-closing.letter-left[data-view=tasks] .views { animation-name: letter-out-l; }
+  body[data-view=tasks] .views::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--x-horizon); opacity: .7; z-index: 9; pointer-events: none; }
+  /* 房间照旧看得见 */
+  body[data-view=tasks] .stage-img { filter: var(--x-scene); animation-play-state: running; }
+  body[data-view=tasks] .stage-sky { opacity: .32; }
+  :root[data-p=night] body[data-view=tasks] .stage[data-room=living] .stage-stars,
+  :root[data-p=night] body[data-view=tasks] .stage[data-room=bedroom] .stage-stars { opacity: 1; }
+  body[data-view=tasks] .presence { color: var(--x-ink); text-shadow: var(--x-tshadow); }
+  body[data-view=tasks] .presence-text b small { color: var(--x-faint); }
+  body[data-view=tasks] .presence-text em { color: var(--x-muted); }
+  body[data-view=tasks] .xstar { background: var(--x-accent); }
+  body[data-view=tasks] .nav .ico { background: var(--x-glass); border-color: var(--x-line); color: var(--x-ink); box-shadow: none; }
+  body[data-view=tasks] .nav.active .ico { background: var(--x-glass); border-color: var(--x-line-strong); color: var(--x-ink); box-shadow: 0 0 0 3px var(--x-ring); }
+  body[data-view=tasks] .switch-btn { background: var(--x-glass); border-color: var(--x-line); color: var(--x-ink); }
+  body[data-view=tasks] .winctl button { color: var(--x-muted); filter: drop-shadow(var(--x-tshadow)); }
+  body[data-view=tasks] .winctl button:hover { color: var(--x-ink); background: var(--x-glass); filter: none; }
+  body[data-view=tasks] .panel-close { top: 16px; right: 16px; width: 30px; height: 30px; border-color: var(--line); background: none; color: var(--muted); }
+  body[data-view=tasks] .panel-close .ico { width: 13px; height: 13px; }
+
+  /* 里面 */
+  #view-tasks.active { scrollbar-width: thin; }
+  #view-tasks .page { max-width: none; padding: 18px 20px 28px; }
+  #view-tasks .page-head { margin: 0 0 4px; padding-right: 44px; align-items: center; }
+  #view-tasks .page-head h2 { font-family: var(--serif); font-weight: 600; font-size: 20px; letter-spacing: 3px; margin: 0; color: var(--ink); }
+  #view-tasks .page-head .ghost { margin-left: auto; }
+  #view-tasks .card { background: none; border: 0; box-shadow: none; padding: 0; margin: 14px 0 0; backdrop-filter: none; border-radius: 0; }
+  #view-tasks .task-group .mem-group-head, #view-tasks .money-head { display: flex; align-items: baseline; gap: 8px; padding: 0 2px 8px; }
+  #view-tasks .task-group .mem-group-head h3, #view-tasks .money-head b { font-family: var(--font); font-size: 11.5px; font-weight: 500; letter-spacing: 3px; color: var(--faint); margin: 0; }
+  #view-tasks .mem-group-head .count { font-size: 11.5px; color: var(--faint); }
+  #view-tasks .mem-group-head .hint { display: none; }
+  #view-tasks .mem-group-head .ghost { margin-left: auto; }
+  #view-tasks .mem-rows { display: flex; flex-direction: column; gap: 10px; }
+  #view-tasks .memory.task { background: var(--chip); border: 1px solid var(--line); border-radius: 16px; padding: 13px 15px 14px; align-items: flex-start; gap: 10px;
+    transition: border-color var(--ui), transform var(--ui) var(--ease-ui); }
+  #view-tasks .memory.task:hover { border-color: var(--line-strong); box-shadow: none; transform: translateY(-1px); }
+  #view-tasks .task-goal { display: flex; align-items: baseline; gap: 9px; font-size: 14px; font-weight: 600; color: var(--ink); line-height: 1.5; }
+  #view-tasks .task-goal .xstar { width: 9px; height: 9px; transform: translateY(-1px); background: var(--faint); opacity: .8; animation: none; }
+  #view-tasks .x-task.waiting .task-goal .xstar { background: var(--x-accent); opacity: 1; }
+  #view-tasks .x-task.live .task-goal .xstar { background: var(--x-accent); opacity: 1; animation: x-breathe var(--breath) var(--ease-breath) infinite; }
+  #view-tasks .task-goal-text { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  #view-tasks .task-step { font-size: 12.5px; color: var(--muted); margin: 3px 0 0 18px; }
+  #view-tasks .memory.task .m-meta { margin: 4px 0 0 18px; font-size: 12px; color: var(--faint); gap: 6px 10px; align-items: center; }
+  #view-tasks .memory.task { flex-wrap: wrap; }
+  #view-tasks .memory.task .x-bar { flex: 0 0 calc(100% - 26px); margin: 2px 8px 2px 18px; }
+  #view-tasks .memory.task .badge { border: 0; padding: 0; background: none; font-size: 12px; color: var(--muted); }
+  #view-tasks .memory.task .badge.neg, #view-tasks .memory.task .badge.warn { color: var(--x-accent); }
+  #view-tasks .memory.task .badge.ok { color: var(--muted); }
+  #view-tasks .task-error, #view-tasks .task-bench { margin-left: 18px; }
+  #view-tasks .task-acts { flex: none; display: flex; gap: 6px; align-self: center; }
+  #view-tasks .ghost.small { height: 28px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line-strong); background: none; color: var(--ink); font-size: 12.5px; box-shadow: none;
+    transition: color var(--ui), border-color var(--ui), background var(--ui); }
+  #view-tasks .ghost.small:hover { border-color: var(--x-accent); color: var(--x-accent); }
+  #view-tasks .ghost.small.go { border-color: color-mix(in srgb, var(--x-accent) 60%, transparent); color: var(--x-accent); }
+  #view-tasks .ghost.small.go:hover { background: color-mix(in srgb, var(--x-accent) 12%, transparent); }
+  #view-tasks .mem-more { color: var(--muted); font-size: 12px; background: none; border: 0; padding: 0 2px 8px; }
+  #view-tasks .task-idle { background: var(--chip) !important; border: 1px solid var(--line) !important; border-radius: 16px !important; padding: 14px 16px !important; color: var(--muted); font-size: 13px; }
+  /* 赚钱、做过的事：同一套 */
+  #view-tasks .money-head small { font-size: 11.5px; color: var(--faint); }
+  #view-tasks .money-sums { display: flex; gap: 22px; padding: 2px 2px 10px; }
+  #view-tasks .money-sum small { font-size: 11px; color: var(--faint); }
+  #view-tasks .money-sum b { font-family: var(--serif); font-size: 19px; font-weight: 600; color: var(--ink); }
+  #view-tasks .money-row { background: var(--chip); border: 1px solid var(--line); border-radius: 16px; padding: 11px 14px; margin: 0 0 8px; }
+  #view-tasks .money-title b { font-size: 13.5px; }
+  #view-tasks .money-row .badge { border: 0; background: none; padding: 0; font-size: 12px; color: var(--muted); }
+  #view-tasks .money-row .badge.ok { color: var(--x-accent); }
+  #view-tasks .money-doing, #view-tasks .money-meta { color: var(--muted); font-size: 12px; }
+  #view-tasks .task-history > summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 8px; padding: 4px 2px 8px; }
+  #view-tasks .task-history > summary::-webkit-details-marker { display: none; }
+  #view-tasks .task-history > summary b { font-size: 11.5px; font-weight: 500; letter-spacing: 3px; color: var(--faint); }
+  #view-tasks .task-history > summary .hint { font-size: 11.5px; color: var(--faint); }
+  #view-tasks .task-history > summary::after { content: "›"; color: var(--faint); transition: transform var(--ui); }
+  #view-tasks .task-history[open] > summary::after { transform: rotate(90deg); }
+  #view-tasks .task-days { display: flex; flex-direction: column; gap: 8px; }
+  #view-tasks .task-day { padding: 8px 2px 0; font-size: 11.5px; color: var(--faint); font-weight: 500; letter-spacing: 1px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body[data-view=tasks] .views { animation: none; }
+  .x-bar.live b, .x-bar.live b::after, .x-plan.live li.p-step.in_progress .p-mark { animation: none; }
+}
