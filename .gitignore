@@ -59,3 +59,6 @@ node_modules/
 # 安装包（packaging/windows/build.ps1 做出来的）
 /build/
 /dist/
+
+# 本机临时文件（调试导出、截图对比）：不进仓库
+/tmp_*
