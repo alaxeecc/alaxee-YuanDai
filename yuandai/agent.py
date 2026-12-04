@@ -719,14 +719,18 @@ class Agent:
         from .improve import GuidanceStore
         try:
             return GuidanceStore(self.settings.data_dir).active()["rules"]
-        except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
+        except Exception as e:  # noqa: BLE001 — 文件坏了也不能影响对话（但记一笔，checkup.py）
+            from .checkup import fell_back
+            fell_back("guidance", e)
             return []
 
     def memory_prompt(self, query: str) -> tuple[str, list[Memory]]:
-        """系统提示里的长期记忆一节，以及放进去的记忆。"""
+        """系统提示里的长期记忆一节，以及放进去的记忆。
+        这一次怎么样记在 last_memory_cap（运行账本 checkup.py：用了 / 跳过 / 读不出来），_chat_turn 记进任务。"""
         try:
             memories = self.memory.list_all()
-        except Exception:  # noqa: BLE001 — 记忆文件坏了也不能影响对话
+        except Exception as e:  # noqa: BLE001 — 记忆文件坏了也不能影响对话，但要留下痕迹（以前悄悄当成没有记忆）
+            self.last_memory_cap = {"outcome": "failed", "why": f"读不出记忆：{type(e).__name__}: {str(e)[:200]}"}
             return "", []
         from .memory import NOT_ABOUT_HIM
         facts = [m for m in memories if m.kind not in NOT_ABOUT_HIM]
@@ -763,7 +767,12 @@ class Agent:
         known = select_knowledge(memories, query)          # 她自己上网学会的（outing.py）：和这句话有关的才带
         if known:
             text += ("\n\n" if text else "") + format_knowledge(known)
-        return text, chosen + lessons + episodes + mine + known
+        picked = chosen + lessons + episodes + mine + known
+        self.last_memory_cap = {"outcome": "used" if picked else "skipped",
+                                **({} if picked else {"why": "还没有记忆" if not memories else "没有和这句话有关的"}),
+                                "total": total, "chosen": len(chosen), "lessons": len(lessons), "episodes": len(episodes),
+                                "own": len(mine), "knowledge": len(known), "chars": len(text)}
+        return text, picked
 
     def _in_mind(self, thing):
         """思考过程、计划显示给他看之前：指他的“用户”换成她心里叫他的称呼（字典、列表里的字也换）。"""
@@ -868,8 +877,9 @@ class Agent:
                 return rules or "", state or ""
             if self.world_prompt is not None:
                 return "", self.world_prompt() or ""
-        except Exception:  # noqa: BLE001 — 世界出错不能影响对话
-            pass
+        except Exception as e:  # noqa: BLE001 — 世界出错不能影响对话（但记一笔，checkup.py）
+            from .checkup import fell_back
+            fell_back("world", e)
         return "", ""
 
     def _venture_notify(self, v: dict, what: str, detail: str) -> None:
@@ -893,19 +903,24 @@ class Agent:
         if reminders is not None:
             try:
                 out, lead = lead + reminders.note(), "\n\n"
-            except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
-                pass
+            except Exception as e:  # noqa: BLE001 — 文件坏了也不能影响对话（但记一笔，checkup.py）
+                from .checkup import fell_back
+                fell_back("reminders", e)
         later = getattr(self, "later", None)                # 答应他以后接着做、还没做的事（later.py）
         try:
             block = later.note() if later is not None else ""
-        except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
+        except Exception as e:  # noqa: BLE001 — 文件坏了也不能影响对话（但记一笔，checkup.py）
+            from .checkup import fell_back
+            fell_back("later", e)
             block = ""
         if block:
             out, lead = out + lead + block, "\n\n"
         platforms = getattr(self, "platforms", None)        # 她请他接入的平台：等确认的、他刚处理完的（platforms.py）
         try:
             block = platforms.note() if platforms is not None else ""
-        except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
+        except Exception as e:  # noqa: BLE001 — 文件坏了也不能影响对话（但记一笔，checkup.py）
+            from .checkup import fell_back
+            fell_back("platforms", e)
             block = ""
         if block:
             out, lead = out + lead + block, "\n\n"
@@ -974,7 +989,9 @@ class Agent:
         self._turn_files = self.read_files(files or [], emit) or None
 
         # 长期记忆放在系统提示里（记忆不多时全部放进去，多了按和这句话的相关程度挑）
+        self.last_memory_cap = {}
         _, related = self.memory_prompt(user_input)
+        memory_cap = dict(self.last_memory_cap or {"outcome": "failed", "why": "没走到挑记忆那一步"})
         # 这一轮放进提示的“学到的做事方法”：记进对话日志，以后哪条常在出错的那几轮里，她自己能发现它学错了（evolve.py）
         self.last_lessons = [m.id for m in related if m.kind == LESSON]
 
@@ -1032,6 +1049,8 @@ class Agent:
         run.event("task.started", actor="user", goal=user_input, model=self.settings.model, version=_version(),
                   memories=[m.id for m in related], context_turns=len(context) // 2,
                   **({"voice": True} if voice else {}), **({"heard": self._turn_heard} if self._turn_heard else {}))
+        from .checkup import mark
+        mark(run, "memory", memory_cap.pop("outcome"), memory_cap.pop("why", ""), **memory_cap)   # 运行账本
         run.checkpoint(messages)
         emit(StepRecord("task", {"task_id": run.task_id, "resumed": False}))
         try:

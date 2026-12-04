@@ -5,6 +5,7 @@ GET /api/brain
 GET /api/camera
 GET /api/camera/snapshot
 GET /api/chats
+GET /api/checkup
 GET /api/evals
 GET /api/evals/{report_id}
 GET /api/evolve
@@ -72,6 +73,7 @@ POST /api/chat
 POST /api/chat/add
 POST /api/chats/{chat_id}/delete
 POST /api/chats/{chat_id}/open
+POST /api/checkup/run
 POST /api/client-log
 POST /api/desktop/show
 POST /api/evals/run

@@ -160,9 +160,7 @@ def test_mounted_routers_all_point_at_real_modules():
     mounted = re.findall(r"include_router\((\w+)\.build\(st\)\)", text)
     assert mounted, "一条 router 都没挂上？"
     for name in mounted:
-        mod = ROOT / "yuandai" / "api" / f"{name}.py"
-        if name == "memory_api":
-            mod = ROOT / "yuandai" / "api" / "memory.py"
+        mod = ROOT / "yuandai" / "api" / f"{name.removesuffix('_api')}.py"   # from .api import memory as memory_api
         assert mod.exists(), f"include_router 指向的模块不存在: {mod}"
         assert "def build(st)" in mod.read_text(encoding="utf-8"), f"{mod.name} 里没有 build(st)"
 

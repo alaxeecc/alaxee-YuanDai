@@ -13,7 +13,8 @@
 # 她的东西（设置、记忆、聊天、API Key）不在程序文件夹里，在 %LOCALAPPDATA%\YuanDai\data（yuandai/paths.py），
 # 安装、更新、卸载都碰不到。
 param(
-  [Parameter(Mandatory = $true)][string]$Version,      # 例如 2026.1209.0930
+  [Parameter(Mandatory = $true)][string]$Version,      # 例如 0.9.0（过渡期以前是 2026.1209.0930）
+  [string]$Build = "",                                 # 构建号（提交时间 2026.1209.0930），“关于”里显示
   [string]$Repo = "alaxeecc/yuandai-releases",         # 新版安装包发布在哪个仓库
   [string]$PyVersion = "3.12.10"
 )
@@ -80,12 +81,12 @@ Native "组件安装" {
 Get-ChildItem $app -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 
 # ---------- 3. installed.json ----------
-$info = [ordered]@{ version = $Version; tag = "v$Version"; sha = $sha; repo = $Repo; python = $PyVersion }
+$info = [ordered]@{ version = $Version; tag = "v$Version"; build = $Build; sha = $sha; repo = $Repo; python = $PyVersion }
 [IO.File]::WriteAllText((Join-Path $app "installed.json"), ($info | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
 
 # ---------- 3. 远黛.exe 和安装界面的图 ----------
 Step "3/5 远黛.exe（启动画面、图标、版本信息）和安装界面的图"
-Native "装做图和编译用的工具" { python -m pip install --disable-pip-version-check --no-warn-script-location pillow ziglang==0.17.1 }
+Native "装做图和编译用的工具" { python -m pip install --disable-pip-version-check --no-warn-script-location pillow ziglang==0.17.1 -c $lock }
 Native "生成启动画面和安装界面的图" { python (Join-Path $PSScriptRoot "art.py") $art $Version }
 Push-Location $art                                 # launcher.rc 里的 launcher.manifest 按这个文件夹找（启动画面的帧用的是仓库里的绝对路径）
 Native "编译 远黛.exe" {

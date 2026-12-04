@@ -48,6 +48,7 @@ from . import net as netmod
 from .net import NET
 from . import memory_exam
 from . import pi_cloud as pc
+from . import checkup
 from . import diagnostics as diag
 from . import api_health
 from . import free_pool
@@ -79,6 +80,7 @@ from .providers import (
     new_custom_id,
 )
 from .tasks import INTERRUPTED, RESUMABLE, STOPPED, STATUS_TEXT, TaskStore, check_sequence, summarize
+from .api import checkup as checkup_api
 from .api import memory as memory_api
 from .api.common import LOCAL_HOSTS, check_base_url as _check_base_url, host_name as _host_name, mask as _mask
 
@@ -232,6 +234,7 @@ class AppState:
         self.builtin_skills = builtin_skills
         self.tasks: TaskStore | None = None
         self.problems: diag.Problems | None = None     # 程序自己出的错（diagnostics.py），跟任务记录一起发云端
+        self.checkup: checkup.HealthWatch | None = None   # 每日体检（checkup.py）
         self.chats: ChatStore | None = None      # 以前的对话（chats.py）
         self.chat_id = ""                        # 现在开着的是哪一段对话
         self.interrupted: list[str] = []
@@ -469,6 +472,8 @@ class AppState:
         if self.problems is None or self.problems.store.root != settings.data_dir / "diagnostics":
             self.problems = diag.Problems(settings.data_dir / "diagnostics")
             diag.install(self.problems)
+        if self.checkup is None or self.checkup.root != settings.data_dir / "checkup":   # 每日体检（checkup.py，12-05）
+            self.checkup = checkup.for_state(self, settings.data_dir / "checkup")
         self._reload_world(local, settings)
         self._reload_avatar(local)
         self._reload_camera(local)
@@ -1859,6 +1864,8 @@ class AppState:
                     self.brain.tick()
                 self.report_engines()
                 self.report_machine()
+                if self.checkup is not None:
+                    self.checkup.tick()                  # 每日体检：到时间了才真的做
             except Exception:  # noqa: BLE001
                 diag.report_exc('本机模型/朗读')
 
@@ -5729,6 +5736,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return st.extensions.status()
 
     app.include_router(memory_api.build(st))
+    app.include_router(checkup_api.build(st))
 
     return app
 
