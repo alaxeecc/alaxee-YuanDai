@@ -2595,6 +2595,11 @@ class VoiceIn(BaseModel):
     start: str = ""                # 空 = 不改（怎么叫她接电话：喊名字 / 一直在线 / 只用快捷键）
     ready: str = ""                # 空 = 不改（随时待命 / 释放内存）
     tts_quality: str = ""  # 空 = 不改（本机朗读念得多细：快 / 细 / 最细）
+    hangup_words: list[str] | str | None = None   # 空 = 不改（挂电话的口令；[] / "" = 不用口令）
+
+
+class HangupIn(BaseModel):
+    by: str = ""          # 怎么挂的：button / word（说了口令）/ key（Esc、空格、快捷键）/ idle / page / error
 
 
 CALL_HOWS = ("wake", "always", "hotkey", "space", "button")
@@ -3999,6 +4004,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         s.wake = s.start == "wake"
         from .voice_ready import READY_IDS
         s.ready = body.ready if body.ready in READY_IDS else old.ready
+        s.hangup_words = vc.clean_hangup_words(body.hangup_words) if body.hangup_words is not None else old.hangup_words
         s.tts_quality = body.tts_quality if body.tts_quality in vc.lt.QUALITIES else old.tts_quality
         if s.stt not in {p["id"] for p in vc.STT_PROVIDERS}:
             raise HTTPException(400, f"不认识的语音识别服务：{s.stt}")
@@ -4242,19 +4248,55 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         _save_voice_settings(s)
         return {"ok": True, "voice": _voice_info()}
 
+    # 电话里交给她的那件事：所有电话共用（挂了以后她接着做；再打过来说话，就像电话里插话一样接着同一个任务）
+    # owned = 正在做的这件是电话里交的；interjected = 被你说话打断，下一句接着这个任务（task）；away = 已经挂了电话
+    voice_talk = {"owned": False, "interjected": False, "task": "", "away": False}
+    app.state.voice_talk = voice_talk
+
+    def _voice_carry_on(task_id: str) -> None:
+        """挂电话时刚好被你一句话打断、那句话还没交给她：电话没了，她自己接着把那件事做完（不当成你让她停）。"""
+        def work() -> None:
+            with st.lock:
+                if st.busy:
+                    return
+                st.busy = True
+                st.stop_event.clear()
+                voice_talk["owned"], voice_talk["away"] = True, True
+            try:
+                agent = st.agent
+                result = agent.resume(task_id, on_step=lambda step: st.turn_step(step.kind), should_stop=st.stop_event.is_set)
+                if result.answer:
+                    agent.log_turn("（挂了电话，她接着做完电话里交代的事）", result.answer, result)
+            except Exception as e:  # noqa: BLE001
+                print(f"挂了电话后接着做没成：{type(e).__name__}: {e}", flush=True)
+            finally:
+                st.save_session()
+                st.busy = False
+                voice_talk["owned"] = False
+                st.turn_over()
+        threading.Thread(target=work, daemon=True, name="voice-carry-on").start()
+
     def _voice_brain():
         from .voice_pipeline import Brain, BrainBusy
 
-        owns = {"flag": False}
-        # 插话：她做事时你说了话 → 停下（interject），下一句交给同一个任务（task）
-        talk = {"interjected": False, "task": ""}
+        talk = voice_talk
 
         def run(text: str, emit) -> str:
+            with st.lock:
+                waiting_on_away = st.busy and talk["owned"] and talk["away"]
+                if waiting_on_away:
+                    # 挂了电话她还在做上一件事，你又打过来说话：和电话里插话一样——她先停下来听，接着同一个任务
+                    talk["interjected"] = True
+                    st.stop_event.set()
+            if waiting_on_away:
+                t_end = time.time() + 20
+                while st.busy and time.time() < t_end:
+                    time.sleep(0.1)
             with st.lock:
                 if st.busy:
                     raise BrainBusy("我还在忙上一件事，等我做完再说吧。")
                 st.busy = True
-                owns["flag"] = True
+                talk["owned"], talk["away"] = True, False
                 st.stop_event.clear()
                 talk["interjected"] = False
             st.note_user()
@@ -4305,16 +4347,22 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 st.turn_end(None)
                 st.save_session()
                 st.busy = False
-                owns["flag"] = False
+                talk["owned"] = False
                 st.turn_over()               # 她回答时改的设置：现在换上
 
         def stop() -> None:
-            if owns["flag"]:
-                st.turn_stopped()
-                st.stop_event.set()
+            """电话挂了（按挂断、说口令、页面关了）：不停她手上的事——挂电话只是不想再用嘴说了（12-04 他说的）。
+            她接着做，做完把回答写进聊天（log_turn），网页从聊天记录里接上。真要停，任务页 / 聊天里按“停止”。"""
+            with st.lock:
+                if talk["owned"]:
+                    talk["away"] = True
+                    return
+                task, talk["task"] = talk["task"], ""
+            if task:
+                _voice_carry_on(task)
 
         def interject() -> None:
-            if owns["flag"]:
+            if talk["owned"]:
                 talk["interjected"] = True
                 st.stop_event.set()
 
@@ -4454,11 +4502,16 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return local_stt.loaded(st.settings.data_dir)
 
     @app.post("/api/voice/hangup")
-    async def voice_hangup():
+    async def voice_hangup(body: HangupIn | None = None):
+        """挂电话 = 不想再用嘴说了，不是让她停手（12-04 他说挂了电话任务就变成“已停止”，不合理）。
+        她手上的事接着做（_voice_brain 的 stop 不再停任务），做完回答写进聊天里。"""
         handler = getattr(app.state, "voice_handler", None)
+        working = bool(st.busy and voice_talk.get("owned"))
         if handler is not None:
             await handler.close()
-        return {"ok": True}
+        by = (body.by if body is not None else "") or "page"
+        diag.event("call.hung", by=by[:10], working=working)    # 开发者看：怎么挂的、挂的时候她在不在做事（接着做了）
+        return {"ok": True, "working": working}
 
     # ---------- 任务：记录、继续 ----------
 

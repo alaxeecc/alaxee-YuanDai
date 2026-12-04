@@ -139,7 +139,8 @@ def test_voice_api_settings_and_problems(env):
     assert c.post("/api/voice/settings", json={"stt": "whatever"}).status_code == 400
     r = c.post("/api/voice/settings", json={"stt": "custom", "stt_base_url": "not a url"})
     assert r.status_code == 400
-    assert c.post("/api/voice/hangup").json() == {"ok": True}
+    assert c.post("/api/voice/hangup").json() == {"ok": True, "working": False}
+    assert c.post("/api/voice/hangup", json={"by": "word"}).json()["ok"]
 
 
 @needs_voice
@@ -896,7 +897,8 @@ def test_answers_after_tools_are_not_spoken_while_written(env):
     assert [e["final"] for e in events if e["type"] == "answer_stream_end"] == [False]
 
 
-def test_stopping_mid_answer_drops_the_rest(env):
+def test_pressing_stop_mid_answer_drops_the_rest(env):
+    """真按了“停止”（/api/stop）：她停下，后面不再写。"""
     import threading
     st = env["state"]
     llm = MockLLM([{"role": "assistant", "content": "一二三四五六七八九十" * 6, "tool_calls": []}])
@@ -907,11 +909,78 @@ def test_stopping_mid_answer_drops_the_rest(env):
     th = threading.Thread(target=brain.run, args=("数数", events.append))
     th.start()
     time.sleep(0.4)
-    brain.stop()
+    env["client"].post("/api/stop")
     th.join(5)
     n = len([e for e in events if e["type"] == "answer_delta"])
     time.sleep(0.5)
     assert 0 < n < 15 and len([e for e in events if e["type"] == "answer_delta"]) == n   # 停下后不再有字
+
+
+def test_hanging_up_does_not_stop_her_work(env):
+    """12-04 他说：挂电话只是不想再用嘴说了，不是让她停下。以前挂了任务就变成“已停止”，要点“继续”。
+    现在挂了她接着做完，回答写进聊天（网页从聊天记录里接上），任务是“完成”不是“停止”。"""
+    import threading
+    st = env["state"]
+    started = threading.Event()
+
+    class Slow(MockLLM):
+        def chat(self, messages, tools=None):
+            if not self.calls:
+                started.set()
+                time.sleep(1.0)
+            return super().chat(messages, tools)
+
+    st.agent.llm = Slow([{"role": "assistant", "content": "", "tool_calls": [
+                             {"id": "c1", "name": "list_dir", "arguments": {"path": "."}}]},
+                         {"role": "assistant", "content": "看好了，三个文件。", "tool_calls": []},
+                         {"role": "assistant", "content": '{"verdict": "pass", "reason": "ok", "problems": []}', "tool_calls": []}])
+    brain = env["app"].state.make_voice_brain()
+    out = {}
+    th = threading.Thread(target=lambda: out.setdefault("a", brain.run("看看目录里有什么", lambda _e: None)))
+    th.start()
+    assert started.wait(5)
+    r = env["client"].post("/api/voice/hangup", json={"by": "button"}).json()
+    assert r["working"] is True
+    brain.stop()                                      # 电话那头断开时管道会调它
+    th.join(10)
+    assert "三个文件" in out["a"]
+    assert st.agent.history[-1]["content"].startswith("看好了")
+    tid = st.agent.history[-1].get("task_id") or ""
+    metas = st.tasks.list(limit=5)
+    assert metas[0]["status"] == "completed"
+    assert not any(e["type"] == "task.stopped" for e in st.tasks.events(metas[0]["task_id"]))
+    assert st.busy is False and tid is not None
+
+
+def test_calling_back_while_she_works_continues_the_same_task(env):
+    """挂了电话她还在做，他又打过来说话：和电话里插话一样——她先停下听，接着同一个任务（不说“我还在忙”）。"""
+    import threading
+    st = env["state"]
+    started = threading.Event()
+
+    class Slow(MockLLM):
+        def chat(self, messages, tools=None):
+            if not started.is_set():          # 只有第一次慢（被放下的那次还在后台睡着，不能让第二次也睡）
+                started.set()
+                time.sleep(3)
+            return super().chat(messages, tools)
+
+    st.agent.llm = Slow([{"role": "assistant", "content": "", "tool_calls": [
+                             {"id": "c1", "name": "web_search", "arguments": {"query": "天气"}}]},
+                         {"role": "assistant", "content": "好，改查明天的。", "tool_calls": []}])
+    first = env["app"].state.make_voice_brain()
+    th = threading.Thread(target=lambda: first.run("查一下天气", lambda _e: None))
+    th.start()
+    assert started.wait(5)
+    first.stop()                                      # 挂了
+    second = env["app"].state.make_voice_brain()      # 又打过来
+    t = time.time()
+    answer = second.run("查明天的", lambda _e: None)
+    th.join(5)
+    assert answer == "好，改查明天的。" and time.time() - t < 3
+    note = str(st.agent.llm.calls[-1][-1]["content"])
+    assert "查明天的" in note
+    assert st.tasks.list(limit=5)[0]["runs"] == 2
 
 
 def test_voice_brain_interjection_continues_the_same_task(env):
@@ -2239,3 +2308,64 @@ def test_webui_quiet_composer_and_themed_line_after_238():
         assert "--x-wave-a" in block and "--x-wave-c" in block
     assert 'lineColor("--x-wave-a"' in js and '"#E2A8B2"), ink' not in js
     assert ":root .composer .send-btn { color: var(--x-faint); }" in css
+
+
+def test_hangup_words_setting_round_trip(env):
+    c = env["client"]
+    s = c.get("/api/voice").json()["settings"]
+    assert s["hangup_words"] == ["先挂了", "挂了吧"]                       # 默认两句
+    r = c.post("/api/voice/settings", json={"hangup_words": ["拜拜 远黛", "挂了吧", "挂了吧", "a"]})
+    assert r.json()["voice"]["settings"]["hangup_words"] == ["拜拜远黛", "挂了吧"]   # 去空白、去重、太短的不要
+    r = c.post("/api/voice/settings", json={"turn_wait": "normal"})       # 不传 = 不改
+    assert r.json()["voice"]["settings"]["hangup_words"] == ["拜拜远黛", "挂了吧"]
+    r = c.post("/api/voice/settings", json={"hangup_words": []})           # 空 = 不用口令
+    assert r.json()["voice"]["settings"]["hangup_words"] == []
+    from yuandai import voice as vc
+    assert vc.resolve(vc.VoiceSettings(), {})["hangup"] == ["先挂了", "挂了吧"]
+
+
+@needs_voice
+def test_hangup_word_matching():
+    from yuandai.voice_pipeline import hangup_said
+    words = ["先挂了", "挂了吧"]
+    for yes in ("先挂了", "先挂了。", "远黛，先挂了吧", "好，先挂了", "挂了吧", "挂了", "嗯先挂了哈"):
+        assert hangup_said(yes, words), yes
+    for no in ("你说先挂了是什么意思", "我先挂了一个号再说", "", "挂", "电话先别挂了，我还要问"):
+        assert not hangup_said(no, words), no
+    assert not hangup_said("先挂了", [])
+
+
+@needs_voice
+def test_hangup_word_hangs_up_without_interrupting_her(env):
+    """电话里说了口令：告诉网页挂断，不交给她、不算插话（她手上的事不停）。"""
+    import asyncio
+    from pipecat.frames.frames import LLMContextFrame, StartFrame
+    from pipecat.processors.aggregators.llm_context import LLMContext
+    from pipecat.processors.frame_processor import FrameDirection
+    from yuandai.voice_pipeline import Brain, YuanDaiBrain
+
+    calls = {"run": 0, "interject": 0}
+    brain = Brain(run=lambda t, e: calls.__setitem__("run", calls["run"] + 1) or "", stop=lambda: None,
+                  interject=lambda: calls.__setitem__("interject", calls["interject"] + 1))
+    seen: list[dict] = []
+    yd = YuanDaiBrain(brain, seen.append, hangup=["先挂了"])
+
+    async def go():
+        yd._wake = asyncio.Event()
+        yd._busy = True
+        ctx = LLMContext()
+        ctx.add_message({"role": "user", "content": "先挂了吧"})
+        await yd.process_frame(LLMContextFrame(context=ctx), FrameDirection.DOWNSTREAM)
+
+    async def noop(*_a, **_k):
+        return None
+    yd.push_frame = noop
+    from pipecat.processors.frame_processor import FrameProcessor
+    orig = FrameProcessor.process_frame
+    FrameProcessor.process_frame = noop
+    try:
+        asyncio.run(go())
+    finally:
+        FrameProcessor.process_frame = orig
+    assert seen == [{"type": "voice_hangup_word", "text": "先挂了吧"}]
+    assert calls == {"run": 0, "interject": 0} and yd._pending == []

@@ -608,6 +608,8 @@ class TrayLook:
         self.sleep = sleep or self.stop_event.wait
         self._cache: dict[str, object] = {}
         self.shown = None
+        self.shown_try = False
+        self._noted: set = set()
         self.frame = 0
 
     def image(self, name: str):
@@ -654,9 +656,23 @@ class TrayLook:
                 self.icon.icon = self.image(name)
                 self.icon.title = title
                 self.shown = name
-            except Exception:  # noqa: BLE001
-                pass
+                if name.startswith("try:") or (self.shown_try and not name.startswith("try:")):
+                    self.shown_try = name.startswith("try:")
+                    self._note(name, "")
+            except Exception as e:  # noqa: BLE001
+                self._note(name, f"{type(e).__name__}: {e}")
         return wait
+
+    def _note(self, name: str, error: str) -> None:
+        """试用图标时托盘换没换成：记到云端（12-04 他说切换以后托盘没变）。同一个名字只记一次。"""
+        if (name, bool(error)) in self._noted:
+            return
+        self._noted.add((name, bool(error)))
+        try:
+            from . import diagnostics as diag
+            diag.event("ui.icon_applied", where="tray", key=name, error=error[:200])
+        except Exception:  # noqa: BLE001
+            pass
 
     def run(self) -> None:
         while not self.stop_event.is_set():
