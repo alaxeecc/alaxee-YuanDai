@@ -133,3 +133,32 @@ def test_mood_in_her_background_and_life(settings):
     assert agent.mood.current()["feeling"] == "有点舍不得" and agent.mood.current()["source"] == LIFE
     AppState._life_feeling(SimpleNamespace(agent=agent), {"happened": "", "feeling": ""})     # 平常：不变
     assert agent.mood.current()["feeling"] == "有点舍不得"
+
+
+def test_mood_has_a_mouth_layer_when_she_is_stubborn(tmp_path, settings):
+    """两层（12-04，借情绪引擎）：心里委屈、嘴上“我才没生气”——背景里两层都写，嘴硬的规矩跟着；心口一致就没有这层。"""
+    clock = {"now": 2_000_000.0}
+    m = Mood(tmp_path / "mood.json", clock=lambda: clock["now"])
+    m.feel("有点委屈", "他说她笨", 2, shows="哼，我才没生气")
+    text = m.describe()
+    assert "心里：有点委屈" in text and "嘴上：哼，我才没生气" in text and "嘴硬" in text and "不冷战" in text
+    assert "嘴上：哼，我才没生气" in m.short()
+    m.feel("挺开心的", "他夸她", 1, shows="挺开心的")               # 和心里一样：不记这一层
+    assert "shows" not in m.current() and "嘴上" not in m.describe() and "嘴硬" not in m.describe()
+    m.feel("有点闷", "书里的结局", 1, source=LIFE, shows="没事")     # 自己过日子没人看着：不嘴硬
+    assert "shows" not in (m.current() or {}) or m.current()["source"] != LIFE
+    # 自动整理：shows 跟着原话一起记
+    now = time.time()
+    mood = Mood(settings.data_dir / "mood2.json")
+    keeper, prompts = _keeper(settings, mood, {"mood": {"feeling": "有点委屈", "why": "他说她笨", "strength": 2,
+                                                        "evidence": "你怎么这么笨", "shows": "随便你"}})
+    _say(settings, now - 120, "你怎么这么笨", "随便你，反正我笨")
+    assert keeper.process_pending()["ok"]
+    assert mood.current()["shows"] == "随便你" and "shows" in prompts[-1]
+
+
+def test_sharing_follows_her_mood():
+    """主动开口跟着心情走：不是频率规则，是她决定要不要说时想到自己的心情。"""
+    from yuandai import life, share
+    assert "心情" in share.MOOD_SHARE and "不冷战" in share.MOOD_SHARE
+    assert any("跟着你的心情" in r for r in life.RULES)

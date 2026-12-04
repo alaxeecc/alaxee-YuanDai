@@ -514,6 +514,9 @@ class World:
                     self._log(now, "moment", happened or tell, "live", tell=bool(tell))
                 if tell:
                     self.add_urge(tell, happened, now)
+                online = " ".join(str(res.get("online") or "").split())[:80]
+                if online and not self.state.get("online"):        # 想真的上网（outing.py 会去）
+                    self.state["online"] = {"what": online, "t": round(now, 3)}
             self.asking = ""
             if keep:
                 self._save(force=True)
@@ -586,11 +589,38 @@ class World:
                 self._log(t, "moment", happened, "offline_inferred")
         self._decay(end, "offline_inferred")
 
-    def add_urge(self, tell: str, happened: str = "", t: float | None = None) -> None:
+    def add_urge(self, tell: str, happened: str = "", t: float | None = None, real: bool = False,
+                 links: list[str] | None = None) -> None:
+        """real：她真的在网上看到的（outing.py），不是虚构房间里的；links：出处网址。"""
         urges = self.state.setdefault("urges", [])
-        urges.append({"id": (urges[-1]["id"] + 1) if urges else int((t or self.clock()) * 1000) % 10**9,
-                      "t": round(t or self.clock(), 3), "tell": tell, "happened": happened})
+        u = {"id": (urges[-1]["id"] + 1) if urges else int((t or self.clock()) * 1000) % 10**9,
+             "t": round(t or self.clock(), 3), "tell": tell, "happened": happened}
+        if real:
+            u["real"] = True
+            u["links"] = [x for x in (links or []) if isinstance(x, str)][:3]
+        urges.append(u)
         del urges[:-MAX_URGES]
+
+    # ----------------------------------------------------- 真的上网（outing.py）
+    def online_wish(self) -> str:
+        with self.lock:
+            return str((self.state.get("online") or {}).get("what") or "")
+
+    def take_online(self) -> str:
+        with self.lock:
+            w = self.state.pop("online", None) or {}
+            self._save(force=True)
+            return str(w.get("what") or "")
+
+    def outing_done(self, text: str, tell: str = "", links: list[str] | None = None, t: float | None = None) -> None:
+        """上完网：屋里的“今天”记一笔（真实的），想说的变成念头（标着真的）。"""
+        with self.lock:
+            now = t or self.clock()
+            self._log(now, "online", text[:120], "real", tell=bool(tell))
+            if tell:
+                self.add_urge(tell, text[:120], now, real=True, links=links)
+            self._save(force=True)
+            self._changed()
 
     def urges(self) -> list[dict]:
         with self.lock:
@@ -641,8 +671,8 @@ class World:
                              + (f"，读完过 {done} 次" if done else ""))
             evs = []
             for e in list(self.events)[-14:]:
-                if e["kind"] in ("activity", "goal", "moment", "interaction", "offline"):
-                    mark = "（离线推演）" if e["mode"] == "offline_inferred" else ""
+                if e["kind"] in ("activity", "goal", "moment", "interaction", "offline", "online"):
+                    mark = "（离线推演）" if e["mode"] == "offline_inferred" else ("（真的上网）" if e["kind"] == "online" else "")
                     evs.append(f"- {time.strftime('%m-%d %H:%M', time.localtime(e['t']))} {e['text']}{mark}")
             n = self.state["needs"]
             return {
@@ -652,7 +682,8 @@ class World:
                 "needs": f"{self.defn['scene'].get('plant') or '花'}：花的水分 {n['plant_water']:.0f}%（0 是干透），花的长势 {n['plant_growth']:.0f}/100，书桌整洁度 {n['desk_tidy']:.0f}%",
                 "recent": "\n".join(evs),
                 "awake": self._awake_since(),
-                "urges": [u["tell"] for u in self.state.get("urges", [])],
+                "urges": [u["tell"] + ("（真的在网上看到的）" if u.get("real") else "") for u in self.state.get("urges", [])],
+                "online": str((self.state.get("online") or {}).get("what") or ""),
             }
 
     # ----------------------------------------------------- 交流
@@ -1016,6 +1047,7 @@ class World:
             "这些是虚构世界里的事，不要说成现实中发生的，也不要说成和用户一起做的；"
             "你看不见用户，也不知道用户在哪里、在做什么。"
             "标着“离线推演”的，是你没在运行的时段、重新打开后你回想的。"
+            "标着“真的上网”的例外：那是你真的坐到电脑前上网看到的（真实的网站和内容），聊起来照实说是在网上看到的。"
             "聊起这些就像说自己的日常一样自然（“刚在看书呢”），不要说“虚构”“屏幕”“小世界”“推演”这些词。\n"
             + gestures.prompt(allow_lean=self.opts.closeup)
         )
@@ -1026,12 +1058,12 @@ class World:
             n = self.state["needs"]
             lines = []
             for e in self.today_events(60):
-                if e["kind"] not in ("activity", "goal", "moment"):
+                if e["kind"] not in ("activity", "goal", "moment", "online"):
                     continue
-                mark = "（离线推演）" if e["mode"] == "offline_inferred" else ""
+                mark = "（离线推演）" if e["mode"] == "offline_inferred" else ("（真的上网）" if e["kind"] == "online" else "")
                 lines.append(f"- {time.strftime('%H:%M', time.localtime(e['t']))} {e['text']}{mark}")
             lines = lines[-12:]
-            urges = [u["tell"] for u in self.state.get("urges", [])]
+            urges = [u["tell"] + ("（真的在网上看到的）" if u.get("real") else "") for u in self.state.get("urges", [])]
             return (
                 "## 你的屏幕小世界此刻（虚构）\n"
                 f"现在：{self.activity_text()}（用户来找你时你会暂停，说完再回去继续）；"

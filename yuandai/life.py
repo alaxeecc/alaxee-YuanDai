@@ -10,6 +10,8 @@
 
 接不上模型（没设置、429、断网……）时不编任何事：她接着做手上的事，过一会儿再想。
 世界里的事是虚构的：不进长期记忆（见 memory_keeper），对话里也会告诉她这一点。
+例外（12-04）：她想真的上网（online），就写在 online 里——server 的上网那一轮（outing.py）会真的去，看到的是真实的，
+在“最近的事”里标着“真的上网”。
 """
 from __future__ import annotations
 
@@ -50,9 +52,12 @@ RULES = [
     "happened 是你在这个虚构房间里遇到的一件小事（读到的一段情节、花叶上的光、窗外的天色、突然想到的什么），"
     "要和你刚才做的事、房间现在的样子对得上；花长大、开花、读完书这类变化会由房间自己记下来，不要另外编。没有就留空。",
     "tell 只写在你真的想跟用户说的时候（写想说的大意，不是原话，之后你会自己决定怎么说）；大多数时候没什么特别想说的，就留空。"
-    "不要因为想让用户回应、陪你，而编出想说的话。",
+    "不要因为想让用户回应、陪你，而编出想说的话。想不想说也跟着你的心情：开心时更容易想分享，闷闷的时候可能什么都不想说。",
     "这些都是你虚构世界里的事：不要写现实里的事，不要写成和用户一起做的；你看不见用户，也不知道用户在做什么。"
     "手机里看到的也是虚构的（一个视频、一段文字、一张图），不要说成真实的新闻、真实的网站、真实的人或真实发生的事。",
+    "online 只在你真的想上网的时候写（写想做什么，比如“看看芙莉莲第二季的消息”“学学怎么养多肉”“刷刷今天的新闻”）："
+    "这会让你真的坐到电脑前去网上看（真实的网站），不是手机里虚构的那种；next 就写成去书桌/电脑前上网。大多数时候不写。"
+    "标着“真的上网”的事是真实的，可以照实想。",
     "feeling 是你此刻的小心情（几个字，比如“有点难过”“美滋滋的”“有点闷”），要和刚才的事对得上；平平常常就留空，大多数时候都是空的。",
     "只回答一个 JSON 对象，不要别的字，不要加动作标记。",
 ]
@@ -82,6 +87,8 @@ def messages(agent, ctx: dict, req: dict, chat: dict | None = None) -> list[dict
         lines.append(f"你上次睡醒是 {_ago(now - ctx['awake'])}前。")
     if ctx.get("urges"):
         lines.append("你还记着想跟用户说、还没说的：" + "；".join(ctx["urges"]))
+    if ctx.get("online"):
+        lines.append(f"你之前说想上网：{ctx['online']}（等会儿就会去，不用再写 online）。")
     if chat and chat.get("last_user_at"):
         lines.append(f"用户上次跟你说话是 {_ago(now - chat['last_user_at'])}前。")
     rhythm = getattr(agent, "rhythm", None)          # 他的作息（rhythm.py）：他常来的时候你多半醒着
@@ -101,6 +108,7 @@ def messages(agent, ctx: dict, req: dict, chat: dict | None = None) -> list[dict
         lines += [
             "你对这件事有什么感觉？想停下来做点别的，还是接着做手上的事？只回答一个 JSON：",
             '{"happened": "你注意到/想到的，没有就留空", "tell": "想跟用户说的大意，不想说就留空", "feeling": "此刻的小心情，平常就留空", '
+            '"online": "想真的上网做什么，不想就留空", '
             + SCHEMA_NEXT + "}",
             "想接着做手上的事，就把 next 写成 null。",
         ]
@@ -108,6 +116,7 @@ def messages(agent, ctx: dict, req: dict, chat: dict | None = None) -> list[dict
         lines += [
             "想一想刚才遇到了什么、接下来想做什么。只回答一个 JSON：",
             '{"happened": "刚才遇到/注意到/想到的一件小事，没有就留空", "tell": "想跟用户说的大意，不想说就留空", "feeling": "此刻的小心情，平常就留空", '
+            '"online": "想真的上网做什么，不想就留空", '
             + SCHEMA_NEXT + "}",
         ]
     lines += ["要求："] + [r if r.startswith("  ·") else f"- {r}" for r in RULES]

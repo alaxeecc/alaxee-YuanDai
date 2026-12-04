@@ -2235,3 +2235,105 @@ body dialog.pal .pal-it.on .xstar { background: var(--x-accent); opacity: 1; }
 .desk-icons figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .desk-icons img { width: 60px; height: 60px; display: block; }
 .desk-icons figcaption { font-size: 12px; color: var(--muted); letter-spacing: .12em; }
+
+/* =====================================================================
+   记忆星图（12-04）：默认收着，只露一线星空（点一下展开）；展开时铺满整张面板，面板也变宽，房间从两边透出来。
+   星、星座、突触都画在 canvas 里（starmap.js）；这里只管外框、搜索、点开的那张卡。
+   ===================================================================== */
+.mem-sky { position: relative; height: 132px; margin: 0 0 14px; border-radius: 18px; overflow: hidden; isolation: isolate;
+  border: 1px solid var(--line); background: #140b1c; transition: height 380ms var(--ease-ui, ease); }
+.mem-sky canvas { position: absolute; inset: 0; display: block; touch-action: none; }
+.mem-sky .sky-veil { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  border: 0; border-radius: 0; background: radial-gradient(ellipse at 50% 120%, rgba(20, 10, 28, .55), transparent 70%); color: #F6EEF3; cursor: pointer; }
+.mem-sky .sky-count { font-family: var(--serif); font-size: 17px; letter-spacing: .18em; text-shadow: 0 1px 10px rgba(10, 4, 14, .8); }
+.mem-sky .sky-hint { font-size: 12px; letter-spacing: .12em; opacity: .58; transition: opacity 200ms; }
+.mem-sky .sky-veil:hover .sky-hint, .mem-sky .sky-veil:focus-visible .sky-hint { opacity: .95; }
+.mem-sky .sky-veil:focus-visible { outline: 2px solid var(--x-accent, #F28DB8); outline-offset: -3px; }
+.mem-sky .sky-bar, .mem-sky .sky-card { display: none; }
+.mem-sky .sky-tip { position: absolute; z-index: 3; max-width: 260px; padding: 6px 10px; border-radius: 10px; pointer-events: none;
+  background: rgba(22, 12, 30, .82); border: 1px solid rgba(255, 222, 240, .16); color: #F6EEF3; font-size: 12.5px; line-height: 1.55;
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.mem-sky[data-open="0"] .sky-tip { display: none; }
+
+/* 展开 */
+.mem-sky[data-open="1"] { position: absolute; inset: 0; z-index: 12; height: auto; margin: 0; border: 0; border-radius: inherit; }
+.mem-sky[data-open="1"] .sky-veil { display: none; }
+.mem-sky[data-open="1"] .sky-bar { display: flex; position: absolute; left: 18px; right: 18px; top: 16px; z-index: 3; align-items: center; gap: 14px; pointer-events: none; }
+.mem-sky .sky-bar > * { pointer-events: auto; }
+.mem-sky .sky-search { display: flex; align-items: center; gap: 8px; width: min(260px, 50%); height: 34px; padding: 0 12px; border-radius: 999px;
+  background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 222, 240, .16); color: rgba(246, 238, 243, .7); }
+.mem-sky .sky-search:focus-within { border-color: rgba(242, 141, 184, .6); box-shadow: 0 0 0 3px rgba(242, 141, 184, .14); }
+.mem-sky .sky-search .ico { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; flex: none; }
+#mem-sky .sky-search input, #mem-sky .sky-search input:focus { flex: 1; height: 100%; border-radius: 0; outline: none; min-width: 0; border: 0; background: none; outline: none; color: #F6EEF3; font: inherit; font-size: 13px; padding: 0; box-shadow: none; }
+.mem-sky .sky-search input::placeholder { color: rgba(246, 238, 243, .42); }
+.mem-sky .sky-legend { flex: 1; color: rgba(246, 238, 243, .4); font-size: 11.5px; letter-spacing: .06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mem-sky .sky-close { width: 34px; height: 34px; flex: none; border-radius: 50%; display: grid; place-items: center; padding: 0;
+  background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 222, 240, .16); color: rgba(246, 238, 243, .78); }
+.mem-sky .sky-close:hover { color: #fff; border-color: rgba(255, 222, 240, .32); }
+.mem-sky .sky-close svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+
+/* 点开的星：一张卡（就是列表里那张，原话、来历、否定都在） */
+.mem-sky[data-open="1"] .sky-card:not([hidden]) { display: block; position: absolute; right: 16px; bottom: 16px; z-index: 4; width: min(380px, calc(100% - 32px)); max-height: calc(100% - 90px); overflow: auto;
+  padding: 14px 16px 10px; border-radius: 16px; background: rgba(24, 13, 32, .8); border: 1px solid rgba(255, 222, 240, .16);
+  backdrop-filter: blur(18px) saturate(1.2); -webkit-backdrop-filter: blur(18px) saturate(1.2); box-shadow: 0 24px 60px -24px rgba(0, 0, 0, .6);
+  --ink: #F6EEF3; --muted: rgba(246, 238, 243, .66); --faint: rgba(246, 238, 243, .42); --line: rgba(255, 222, 240, .14); --line-strong: rgba(255, 222, 240, .24);
+  --panel: rgba(255, 255, 255, .05); --chip: rgba(255, 255, 255, .06); --sunken: rgba(255, 255, 255, .045); --field: rgba(255, 255, 255, .06);
+  color: var(--ink); color-scheme: dark; animation: sky-card-in 260ms var(--ease-ui, ease); }
+.mem-sky .sky-card .memory { border: 0; padding: 0; background: none; box-shadow: none; }
+.mem-sky .sky-card .m-content { font-size: 14.5px; line-height: 1.7; padding-right: 22px; }
+.mem-sky .sky-card-x { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 0; background: none;
+  color: rgba(246, 238, 243, .6); font-size: 17px; line-height: 1; }
+.mem-sky .sky-card-x:hover { color: #fff; background: rgba(255, 255, 255, .08); }
+@keyframes sky-card-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* 列表收在“以列表看”里 */
+.mem-listview { margin: 0 0 14px; }
+.mem-listview > summary { display: flex; align-items: baseline; gap: 10px; padding: 8px 2px; cursor: pointer; list-style: none; color: var(--muted); font-size: 13px; }
+.mem-listview > summary::-webkit-details-marker { display: none; }
+.mem-listview > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 200ms; align-self: center; }
+.mem-listview[open] > summary::before { transform: rotate(45deg); }
+.mem-listview > summary:hover { color: var(--ink); }
+.mem-listview > summary small { font-size: 12px; }
+
+@media (min-width: 761px) {
+  /* 展开星图：面板铺开（房间从两边透出来），星空占满面板 */
+  body[data-view=memory]:has(.mem-sky[data-open="1"]) .views { left: max(22px, 6vw); right: max(22px, 6vw); width: auto; }
+  body[data-view=memory]:has(.mem-sky[data-open="1"]) #view-memory.active { overflow: hidden; }
+  body[data-view=memory]:has(.mem-sky[data-open="1"]) #view-memory .page { position: static; }
+  body[data-view=memory]:has(.mem-sky[data-open="1"]) .panel-close { z-index: 13; top: 16px; right: 62px; border-color: rgba(255, 222, 240, .16); color: rgba(246, 238, 243, .78); }
+}
+@media (max-width: 760px) {
+  .mem-sky[data-open="1"] { position: fixed; inset: 0; border-radius: 0; z-index: 40; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mem-sky, .mem-sky .sky-card { transition: none; animation: none; }
+}
+
+/* 她自己上网（12-04）：房间页最下面。看了 / 学会的（出处）/ 没学的为什么 / 跳过的 */
+#view-room .outing-label { display: flex; align-items: center; justify-content: space-between; margin-top: 26px; }
+#view-room .outing-note { margin: 0 0 10px; font-size: 12.5px; color: var(--muted); line-height: 1.7; }
+.outing-switch { position: relative; width: 34px; height: 20px; flex: none; cursor: pointer; }
+.outing-switch input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.outing-switch i { position: absolute; inset: 0; border-radius: 999px; background: var(--chip); border: 1px solid var(--line-strong); transition: background 200ms; }
+.outing-switch i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform 200ms var(--ease-ui, ease), background 200ms; }
+.outing-switch input:checked + i { background: color-mix(in srgb, var(--accent) 30%, transparent); border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+.outing-switch input:checked + i::after { transform: translateX(14px); background: var(--accent); }
+.outing-switch input:focus-visible + i { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.outing-list { display: flex; flex-direction: column; gap: 8px; }
+.outing { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 0; }
+.outing > summary { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px; cursor: pointer; list-style: none; font-size: 13.5px; color: var(--ink); }
+.outing > summary::-webkit-details-marker { display: none; }
+.outing > summary .outing-did { flex: 1; min-width: 0; line-height: 1.6; }
+.outing > summary small { color: var(--faint); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.outing-badge { font-weight: 500; font-size: 11.5px; color: var(--accent); white-space: nowrap; }
+.outing.missed > summary { color: var(--muted); }
+.outing-sec { padding: 0 14px 10px; }
+.outing-sec h4 { margin: 4px 0 4px; font-size: 11.5px; font-weight: 500; letter-spacing: .08em; color: var(--faint); }
+.outing-sec ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 5px; }
+.outing-sec li { font-size: 13px; line-height: 1.65; color: var(--ink); }
+.outing-kind { font-style: normal; font-size: 11px; color: var(--accent); margin-right: 6px; }
+.outing-what, .outing-why { color: var(--muted); }
+.outing-srcs { display: inline-flex; flex-wrap: wrap; gap: 4px 8px; margin-left: 8px; }
+.outing-src { color: var(--accent); text-decoration: none; font-size: 12px; overflow-wrap: anywhere; }
+.outing-src:hover { text-decoration: underline; }
+.outing-go { margin-top: 10px; }

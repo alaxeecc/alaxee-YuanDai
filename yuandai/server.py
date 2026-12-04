@@ -291,6 +291,10 @@ class AppState:
         self.sharer: sh.Sharer | None = None
         self.sharing = False
         self.thinking_life = False
+        self.outing = False                      # 她正在自己上网（outing.py）
+        self.outing_llm_factory = None           # 测试：上网用的假模型（None：后台的事的模型）
+        self.outing_tool = None                  # 测试：假的搜索 / 读网页（None：她的工具）
+        self.outing_last: dict = {}
         self.mind_every: float | None = self.MIND_EVERY
         self.client_factory = OpenAICompatibleClient   # 模型客户端（测试里换成假的）
         self.background: object | None = None          # 后台的事用的模型（routing.py）；None = 用日常模型
@@ -671,7 +675,7 @@ class AppState:
     def world_settings(local: dict) -> dict:
         w = local.get("world") if isinstance(local.get("world"), dict) else {}
         return {"enabled": bool(w.get("enabled", True)), "closeup": bool(w.get("closeup", True)),
-                "life_running": bool(w.get("life_running", True))}
+                "life_running": bool(w.get("life_running", True)), "outing": bool(w.get("outing", True))}
 
     def _reload_world(self, local: dict, settings: cfg.Settings) -> None:
         ws = self.world_settings(local)
@@ -846,7 +850,8 @@ class AppState:
         其实还在做，十几分钟后才做完发给他。"""
         ev = getattr(self, "evolver", None)
         return any((self.latering, self.reminding, self.reviewing, self.venturing, self.sorting_core, self.repairing,
-                    self.thinking_life, self.updating, bool(self.skill_eval_status.get("running")),
+                    self.thinking_life, self.updating, getattr(self, "outing", False),
+                    bool(self.skill_eval_status.get("running")),
                     ev is not None and bool(getattr(ev, "running", False))))
 
     def share_ctx(self) -> dict:
@@ -951,8 +956,133 @@ class AppState:
         return {"life": self.think_once(), "share": self.share_once(), "review": self.review_once(),
                 "jobs": self.jobs_once(), "core": self.core_once(), "reminders": self.reminders_once(),
                 "later": self.later_once(), "ventures": self.ventures_once(), "flipwatch": self.flipwatch_once(),
-                "repair": self.repair_once(), "browser": self.browser_once(),
+                "repair": self.repair_once(), "browser": self.browser_once(), "outing": self.browse_once(),
                 "updates": self.updates_once(), "pool": self.pool_once()}
+
+    # ---------- 她自己上网（outing.py） ----------
+
+    def outing_store(self):
+        from . import outing as og
+        hub = getattr(self, "world_hub", None)
+        if hub is None:
+            return None
+        store = getattr(self, "_outing_store", None)
+        if store is None or store.path != hub.world.dir / "outings.jsonl":
+            store = self._outing_store = og.OutingStore(hub.world.dir / "outings.jsonl")
+        return store
+
+    def outing_blocked(self, now: float, force: bool = False) -> str:
+        """现在能不能去上网：空字符串 = 能去，否则是原因（房间页上照实显示）。"""
+        from .ventures import quiet_until
+        from . import outing as og
+        hub = self.world_active()
+        if hub is None:
+            return "屏幕小世界关着"
+        local = cfg.read_local_settings(self.local_path) if getattr(self, "local_path", None) else {}
+        if not self.world_settings(local).get("outing", True):
+            return "上网关着"
+        if self.agent is None:
+            return "还没设置模型"
+        if self.outing:
+            return "正在上网"
+        if self.busy or self.sharing or self.side_busy() or self.background_busy() or self.local_quiet():
+            return "手上有别的事"
+        if force:
+            return ""
+        if self.idle_for() < og.IDLE_BEFORE:
+            return "他在聊天"
+        if quiet_until(now):
+            return "夜里了"
+        if hub.world.sleeping():
+            return "她在睡觉"
+        store = self.outing_store()
+        return store.blocked(now, bool(hub.world.online_wish())) if store is not None else "没有记录的地方"
+
+    def browse_once(self, force: bool = False, wait: bool = False) -> dict:
+        """她自己上网（outing.py）：她想上网了（过日子时写了 online），或者好一阵没上网了，主人又不在聊——
+        坐到电脑前真的去看一会儿。看和说分开：这一轮只读；学会的要过三关；想说的变成念头，她自己找时机说。"""
+        now = time.time()
+        why = self.outing_blocked(now, force)
+        if why:
+            return {"outcome": "idle", "reason": why}
+        hub, store = self.world_active(), self.outing_store()
+        wish = hub.world.take_online()
+        self.outing = True
+
+        def run() -> None:
+            try:
+                self.outing_last = self._outing_session(hub, store, wish)
+            except Exception as e:  # noqa: BLE001 — 出错不能拖垮 mind 线程；没去成不算次数
+                diag.report_exc("她自己上网")
+                store.add({"t": time.time(), "status": "failed", "wish": wish, "error": f"{type(e).__name__}: {e}"[:300]})
+            finally:
+                self.outing = False
+                hub.push_if_changed()
+        if wait:
+            run()
+            return {"outcome": "done", **self.outing_last}
+        threading.Thread(target=run, daemon=True, name="outing").start()
+        return {"outcome": "started", "wish": wish}
+
+    def _outing_session(self, hub, store, wish: str) -> dict:
+        from . import outing as og
+        from .memory import DeniedGuess, KNOWLEDGE, NOT_ABOUT_HIM, SELF
+        t0 = time.time()
+        llm = self.outing_llm_factory() if self.outing_llm_factory else self.background_llm()
+        tools = self.agent.tools
+        call = self.outing_tool or (lambda name, args: tools.call(name, args))
+        schemas = [s for s in tools.schemas() if (s.get("function") or {}).get("name") in og.TOOLS]
+        try:
+            mems = [m for m in self.memory.list_all() if m.status == "active"]
+        except Exception:  # noqa: BLE001
+            mems = []
+        mems.sort(key=lambda m: -m.created_at)
+        likes = [m.content[:40] for m in mems if m.kind == SELF][:6]
+        his = [m.content[:40] for m in mems if m.kind not in NOT_ABOUT_HIM][:6]
+        book = getattr(self.agent, "address", None)
+        who = "远黛" + (f"（你叫他“{book.get().get('call')}”）" if book is not None and book.get().get("call") else "")
+        msgs = og.brief(wish, who, likes, his, store.recent(), t0)
+        r = usage.as_purpose("自己上网", lambda: og.run(llm, call, msgs, schemas, should_stop=lambda: self.busy))
+        base = {"t": t0, "end": time.time(), "wish": wish, "steps": r.get("steps", 0), "fetched": list(r.get("pages", {}))[:20],
+                "searches": r.get("searches", [])[:10]}
+        if r["status"] != "done":
+            rec = store.add({**base, "status": r["status"], "error": r.get("error", ""), "skipped": r.get("skipped", [])})
+            diag.event("outing.failed", status=r["status"], error=str(r.get("error", ""))[:200], steps=base["steps"])
+            if wish and r["status"] == "stopped":
+                with hub.world.lock:                      # 被他打断：想上网的念头还在，下次接着去
+                    hub.world.state.setdefault("online", {"what": wish, "t": round(t0, 3)})
+            return {"status": r["status"], "error": r.get("error", "")}
+        rep, pages = r["report"], r["pages"]
+        passed, dropped = og.gate(rep["learned"], pages)
+        kept, dropped2 = og.verify(llm, passed, pages) if passed else ([], [])
+        dropped += dropped2
+        learned = []
+        for it in kept:
+            m = og.memory_of(it, time.time())
+            try:
+                added = self.memory.add_checked(m)
+            except DeniedGuess:
+                dropped.append({"claim": it["claim"], "why": "他以前否定过这条"})
+                continue
+            except Exception as e:  # noqa: BLE001
+                dropped.append({"claim": it["claim"], "why": f"记不下来：{type(e).__name__}"})
+                continue
+            learned.append({"claim": it["claim"], "sources": it["sources"], "quote": it.get("quote", ""),
+                            "memory_id": added.id if added is not None else ""})
+        rec = store.add({**base, "status": "done", "did": rep["did"], "seen": rep["seen"], "learned": learned,
+                         "dropped": dropped, "doubtful": rep["doubtful"], "skipped": rep["skipped"] + r.get("skipped", []),
+                         "tell": rep["tell"], "feeling": rep["feeling"]})
+        links = [s["url"] for s in rep["seen"] if s.get("url")][:3]
+        hub.world.outing_done(og.summary(rec), rep["tell"], links)
+        if rep["feeling"]:
+            self._life_feeling({"feeling": rep["feeling"], "happened": rep["did"]})
+        diag.event("outing.done", wish=wish[:80], steps=base["steps"], fetched=len(base["fetched"]),
+                   seen=len(rep["seen"]), learned=len(learned), dropped=len(dropped), doubtful=len(rep["doubtful"]),
+                   skipped=len(rec["skipped"]), told=bool(rep["tell"]),
+                   sources_ok=all(len({og.site_of(u) for u in x["sources"]}) >= og.MIN_SOURCES for x in learned))
+        for d in dropped:
+            diag.event("outing.dropped", claim=d["claim"][:200], why=d["why"][:200])
+        return {"status": "done", "learned": len(learned), "dropped": len(dropped), "did": rep["did"]}
 
     # ---------- 免费模型池（free_pool.py） ----------
 
@@ -2401,6 +2531,7 @@ class WorldSettingsIn(BaseModel):
     enabled: bool | None = None
     closeup: bool | None = None
     life_running: bool | None = None
+    outing: bool | None = None
 
 
 class OrganizeIn(BaseModel):
@@ -5031,6 +5162,27 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             out["status"] = st.sharer.status(st.share_ctx())
         return out
 
+    @app.get("/api/outings")
+    def outings(limit: int = 20):
+        """她自己上网的记录：看了什么、学会了什么（带出处）、没学的为什么、跳过了什么；现在能不能去。"""
+        store = st.outing_store()
+        recs = store.recent(max(1, min(limit, 100))) if store is not None else []
+        from . import outing as og
+        return {"records": list(reversed(recs)), "running": st.outing,
+                "today": len(store.today()) if store is not None else 0, "per_day": og.MAX_PER_DAY,
+                "waiting": st.outing_blocked(time.time()) if not st.outing else "",
+                "wish": st.world_hub.world.online_wish() if st.world_hub is not None else ""}
+
+    @app.post("/api/outings/go")
+    def outings_go(request: Request):
+        """房间页上点“让她去上会儿网”：不等他歇着（次数照算；手上有事、夜里也照样能去，因为是他让去的）。"""
+        if request.headers.get("x-yuandai") != "1":
+            raise HTTPException(403, "缺少请求头")
+        r = st.browse_once(force=True)
+        if r["outcome"] != "started":
+            raise HTTPException(409, r.get("reason") or "现在去不了")
+        return r
+
     @app.get("/api/mood")
     def mood_info():
         """她现在的心情（淡没了就是 null）和最近的变化（mood.py）。"""
@@ -5112,7 +5264,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def world_settings(body: WorldSettingsIn):
         local = cfg.read_local_settings(st.local_path)
         w = AppState.world_settings(local)
-        for k in ("enabled", "closeup", "life_running"):
+        for k in ("enabled", "closeup", "life_running", "outing"):
             v = getattr(body, k)
             if v is not None:
                 w[k] = v

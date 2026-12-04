@@ -109,6 +109,8 @@ reason 写用户的原话；旧记忆里还成立的部分（名字、别的细�
 - 远黛整理前的心情：{mood_now}
 - feeling：几个字（“有点委屈”“挺开心的”“有点担心他”）；why：一句话说因为什么（第三人称，例如“他说她连这都记不住”）；
   strength：1 一点点、2 明显、3 很强烈（很少用）；evidence：引起这份心情的那句原话（他说的或她说的，必须是对话里的原话）。
+- shows：只在她心里和嘴上不一样时写（嘴硬）——心里有点委屈，嘴上却说“我才没生气”“随便你”；写她嘴上表现出来的样子，几个字，
+  依据同样是对话里她的原话。心口一致就不写（大多数时候都不写）；拿不准就不写。
 - 原来的心情在这几轮里过去了（他道歉了、哄好了、事情解决了），又没有新的感觉 → 写 {{"settled": true, "why": "怎么过去的"}}。
 - 只是平常地聊天、做事，没什么特别的感觉 → 写 null（原来的心情会随着时间自然淡掉）。大多数时候都是 null；拿不准就写 null。
 - 只看他们之间真实发生的；她在房间里过的日子是虚构的，不算。
@@ -123,7 +125,7 @@ reason 写用户的原话；旧记忆里还成立的部分（名字、别的细�
  "follow_ups": [{{"at": "2026-09-05 20:00", "what": "问问他面试怎么样了", "evidence": "用户的原话"}}],
  "self_notes": [{{"kind": "taste", "content": "远黛……", "evidence": "远黛自己的原话", "replaces": "", "at": ""}}],
  "kept": [{{"memory_id": "m...", "evidence": "说明做到了 / 不用了的原话"}}],
- "mood": {{"feeling": "有点委屈", "why": "...", "strength": 1, "evidence": "原话"}}}}
+ "mood": {{"feeling": "有点委屈", "why": "...", "strength": 1, "evidence": "原话", "shows": ""}}}}
 没有要记的就输出 {{"memories": [], "corrections": [], "lessons": [], "episodes": [], "feedback": [], "reminded": [], "follow_ups": [],
  "self_notes": [], "kept": [], "mood": null}}。
 
@@ -584,7 +586,7 @@ class MemoryKeeper:
             if not when:
                 return                                # 找不到原话：不记
             why = mood.feel(str(item.get("feeling") or ""), str(item.get("why") or ""), item.get("strength") or 1,
-                            at=when, evidence=evidence)
+                            at=when, evidence=evidence, shows=str(item.get("shows") or ""))
             self.last_moods.append({"feeling": str(item.get("feeling") or "")[:16], "why": str(item.get("why") or "")[:80],
                                     "skipped": why, "t": time.time()})
         self.last_moods = self.last_moods[-20:]
