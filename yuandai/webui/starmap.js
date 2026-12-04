@@ -415,6 +415,10 @@
         g.x = this.picked.x; g.y = this.picked.y; g.z = this.picked.z;
         if (!still) g.yaw += dt * 0.07;                       // 跟随：绕着这颗星慢慢转
       }
+      // 转角只走近路（12-05 他说的“打开之后星辰飞速旋转”）：跟随时 yaw 一直加，看 20 分钟攒了十几圈，
+      // 一复位 / 收起再打开（目标回到 0）镜头就把十几圈全转回去，一帧两百多度。目标挪到离镜头最近的那一圈，整圈的数一起扣掉。
+      g.yaw += Math.round((c.yaw - g.yaw) / TAU) * TAU;
+      if (Math.abs(c.yaw) > TAU) { const n = Math.trunc(c.yaw / TAU) * TAU; c.yaw -= n; g.yaw -= n; }
       this.glide(c, g, a);
       for (const key of ["yaw", "pitch", "ox"]) c[key] = ease(c[key], g[key], a);
       const focus = this.hover || this.picked;
