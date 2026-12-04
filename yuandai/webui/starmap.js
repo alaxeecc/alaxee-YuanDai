@@ -99,23 +99,25 @@
           this.goal.x += wx; this.goal.y += wy; this.goal.z += wz;
         }
       });
-      c.addEventListener("wheel", (e) => {
-        e.preventDefault();
-        const g = this.goal, k = Math.min(6, Math.max(0.5, g.k * Math.exp(-e.deltaY * 0.0015)));
-        if (!(this.picked && this.follow)) {             // 跟随时绕着那颗星拉近；否则拉近鼠标下面那一点
-          const r = c.getBoundingClientRect();
-          const px = e.clientX - r.left - this.w / 2 - g.ox, py = e.clientY - r.top - this.h / 2;
-          const f = 1 / g.k - 1 / k;
-          const [wx, wy, wz] = this.screenToWorld(px * f, py * f, { ...g, k: 1 });
-          g.x += wx; g.y += wy; g.z += wz;
-        }
-        g.k = k; this.kick();
-      }, { passive: false });
+      c.addEventListener("wheel", (e) => this.wheel(e), { passive: false });
       c.addEventListener("dblclick", () => { this.setFollow(false); Object.assign(this.goal, HOME, { ox: this.goal.ox }); this.kick(); });
       document.addEventListener("visibilitychange", () => this.kick());
       new MutationObserver(() => { this.sprites = {}; this.kick(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-p"] });
       this.resize();
       this.cam = { ...this.goal };
+    },
+
+    wheel(e) {                                    // 滚轮远近：跟随时绕着那颗星拉近；否则拉近鼠标下面那一点（那一点不动，见 glide）
+      e.preventDefault();
+      const g = this.goal, k = Math.min(6, Math.max(0.5, g.k * Math.exp(-e.deltaY * 0.0015)));
+      if (!(this.picked && this.follow)) {
+        const r = this.canvas.getBoundingClientRect();
+        const px = e.clientX - r.left - this.w / 2 - g.ox, py = e.clientY - r.top - this.h / 2;
+        const f = 1 / g.k - 1 / k;
+        const [wx, wy, wz] = this.screenToWorld(px * f, py * f, { ...g, k: 1 });
+        g.x += wx; g.y += wy; g.z += wz;
+      }
+      g.k = k; this.kick();
     },
 
     resize() {
@@ -384,6 +386,25 @@
       this.dust = Array.from({ length: 240 }, (_, i) => [(hash("d" + i) - 0.5) * 4.2, (hash("e" + i) - 0.5) * 2.8, -0.6 - hash("g" + i) * 1.4, hash("f" + i)]);
     },
 
+    // 镜头的位置和远近一起往目标走（12-05 他说“往前推又往后跳一下”）。
+    // 以前位置、远近各缓各的：屏幕上的位置是两者相乘，于是滚轮拉近时鼠标下那一点先往外偏三十来像素再回来，
+    // 点星时那颗星先往外跑一截再飞回中间。现在绕“不动点”缩放：找出从现在到目标屏幕上不动的那一点，
+    // 远近按倍数缓（对数空间，1-exp(-dt/0.32) 逼近），位置跟着倍数算出来——鼠标下那一点钉住不动，
+    // 点的那颗星沿直线进到中间，镜头在两点之间走直线。远近不变时（只是平移）照常缓过去。
+    glide(c, g, a) {
+      const r = Math.log(g.k / c.k);
+      if (!(Math.abs(r) > 1e-4)) {
+        for (const key of ["x", "y", "z", "k"]) c[key] = ease(c[key], g[key], a);
+        return;
+      }
+      const k = c.k * Math.exp(r * a), s = c.k / k;
+      for (const key of ["x", "y", "z"]) {
+        const p = (g.k * g[key] - c.k * c[key]) / (g.k - c.k);    // 不动点：(p-c)·k = (p-g)·k目标
+        c[key] = p + (c[key] - p) * s;
+      }
+      c.k = k;
+    },
+
     // ---------------------------------------------------------------- 每帧：镜头和星都向目标缓过去
     tick(t) {
       const still = reduce();
@@ -394,7 +415,8 @@
         g.x = this.picked.x; g.y = this.picked.y; g.z = this.picked.z;
         if (!still) g.yaw += dt * 0.07;                       // 跟随：绕着这颗星慢慢转
       }
-      for (const key of ["x", "y", "z", "k", "yaw", "pitch", "ox"]) c[key] = ease(c[key], g[key], a);
+      this.glide(c, g, a);
+      for (const key of ["yaw", "pitch", "ox"]) c[key] = ease(c[key], g[key], a);
       const focus = this.hover || this.picked;
       const around = (f) => {                                   // 这颗星和连着它的星
         const out = new Set();
