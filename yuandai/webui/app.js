@@ -1722,13 +1722,14 @@ async function loadMemories() {
 
 // 一条记忆现在是什么情况：active 在用 / merged 被合并 / corrected 被更正 / denied 你否定的
 function memState_(m) { return (m.info && m.info.state) || (m.status === "active" ? "active" : "denied"); }
-const KIND_ORDER = ["fact", "preference", "plan", "event", "episode", "self", "lesson", "other"];
+const KIND_ORDER = ["fact", "preference", "plan", "event", "episode", "self", "lesson", "knowledge", "other"];
 // 一次只看一类（12-06：八类摞在一页、每类五条、每条一个“否定”，他说乱）。
 // “关于你”是她对他的认识，最该他看一眼、不对就改；“聊过的事”是她自己回想用的流水账，放最后。
 const MEM_TABS = [   // [id, 名字, 包含的类别, 一句话说明]
   ["about", "关于你", ["fact", "preference", "plan", "event", "other"], "你是谁、喜欢什么、打算做什么。她做事、说话都照这些来，不对的点开那一条否定"],
   ["lesson", "她学到的", ["lesson"], "你纠正她以后，她总结的做事方法"],
   ["self", "她自己", ["self"], "她说过的喜好、看法，和答应你的事"],
+  ["knowledge", "网上学会的", ["knowledge"], "她自己上网学会的：每条至少两个不同网站、原文对得上、又核对过一遍。点开看出处，不对就否定"],
   ["episode", "聊过的事", ["episode"], "哪天聊了什么、怎么定的。她自己回想用，不用你管"],
 ];
 const MEM_PAGE = 30;
@@ -1740,7 +1741,48 @@ function memMatches(m, q) {
   return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
 }
 
+// ----- 记忆星图（starmap.js）：默认收着，只露一线星空；展开看全部。点星 → 下面这张卡（和列表里同一张：原话、来历、否定）
+const skyRoot = $("#mem-sky");
+let skyMounted = false;
+function skyOpen(open) {
+  skyRoot.dataset.open = open ? "1" : "0";
+  if (!open) { $("#sky-card").hidden = true; window.MemSky && MemSky.unpick(); }
+  try { localStorage.setItem("yuandai-sky-open", open ? "1" : "0"); } catch (_) { /* 无痕模式 */ }
+}
+function skyShow(m) {
+  const box = $("#sky-card-body");
+  box.innerHTML = "";
+  const byId = Object.fromEntries(memAll.map((x) => [x.id, x]));
+  const card = renderMemory(m, byId, true);
+  card.classList.add("open");
+  box.append(card);
+  $("#sky-card").hidden = false;
+}
+function renderSky() {
+  if (!window.MemSky) return;
+  if (!skyMounted) {
+    skyMounted = true;
+    MemSky.mount(skyRoot, { onOpen: (m) => { if (skyRoot.dataset.open === "1") skyShow(m); else skyOpen(true); } });
+    try { if (localStorage.getItem("yuandai-sky-open") === "1") skyOpen(true); } catch (_) { /* 无痕模式 */ }
+  }
+  const active = memAll.filter((m) => memState_(m) === "active");
+  MemSky.set(active, $("#sky-search").value);
+  $("#sky-count").textContent = active.length ? `${active.length} 颗星` : "还没有星星";
+  const shown = $("#sky-card-body .memory");
+  if (shown && !active.some((m) => m.id === shown.dataset.id)) { $("#sky-card").hidden = true; MemSky.unpick(); }
+  else if (shown) { const m = active.find((x) => x.id === shown.dataset.id); if (m) skyShow(m); }
+}
+$("#sky-open").addEventListener("click", () => skyOpen(true));
+$("#sky-close").addEventListener("click", () => skyOpen(false));
+$("#sky-card-x").addEventListener("click", () => { $("#sky-card").hidden = true; MemSky.unpick(); });
+$("#sky-search").addEventListener("input", () => renderSky());
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || skyRoot.dataset.open !== "1" || !skyRoot.offsetParent) return;
+  if (!$("#sky-card").hidden) { $("#sky-card").hidden = true; MemSky.unpick(); } else skyOpen(false);
+});
+
 function renderMemoryPage() {
+  renderSky();
   const active = memAll.filter((m) => memState_(m) === "active");
   const old = memAll.filter((m) => memState_(m) !== "active");
   const byId = Object.fromEntries(memAll.map((m) => [m.id, m]));
@@ -1818,10 +1860,10 @@ $("#mem-search").addEventListener("input", (e) => {
   memSearchTimer = setTimeout(() => { memState.query = e.target.value; memState.shown = 0; renderMemoryPage(); }, 120);
 });
 
-const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "学到的", episode: "聊过的事", self: "她自己" };
-const NOT_ABOUT_YOU = ["lesson", "episode", "self"];            // 不是“关于你”的：不算“远黛猜的”
+const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "学到的", episode: "聊过的事", self: "她自己", knowledge: "网上学会的" };
+const NOT_ABOUT_YOU = ["lesson", "episode", "self", "knowledge"];            // 不是“关于你”的：不算“远黛猜的”
 const SELF_RETIRED = ["做到了或不用了：", "她后来说："];        // 她自己收起来的“她自己”（selfhood.py）
-const MEMORY_VIA = { agent: "聊天时记下", auto: "自动整理", manual: "手动添加", evolve: "自己练习学到" };
+const MEMORY_VIA = { agent: "聊天时记下", auto: "自动整理", manual: "手动添加", evolve: "自己练习学到", outing: "自己上网学到" };
 
 function renderKeeper(k) {
   if (!k) return;
@@ -1941,6 +1983,7 @@ $("#memory-auto").addEventListener("change", async (e) => {
 function memWho(m) {
   if (m.kind === "lesson" && (m.tags || []).some((t) => t.startsWith("tool:"))) return "她做事时自己摸索的";
   if (m.kind === "self" && m.source === "agent_inferred") return "她自己说的";
+  if (m.kind === "knowledge") return "她自己上网学的";
   return m.kind === "lesson" ? "她从你的纠正里学的" : m.kind === "episode" ? "聊天后整理" : m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的";
 }
 // 记忆的日子：最近的说“今天 / 昨天 / 3 天前”，更早的说几月几日（不是今年再带上年份）
@@ -6091,7 +6134,72 @@ function renderRoomSheet() {
   };
   opt("auto", "跟着时间", `现在是${PERIOD_INFO[nowP][0]}`, nowP);
   for (const [k, [n, t]] of Object.entries(PERIOD_INFO)) opt(k, n, t, k);
+  loadOutings();
 }
+
+// ----- 她自己上网（outing.py）：看了什么、学会了什么（出处）、没学的为什么、跳过了什么
+const OUTING_KIND = { news: "新闻", video: "视频", anime: "动漫", social: "社交网站", learn: "学东西", fun: "好玩的", other: "" };
+function siteOf(u) { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (_) { return ""; } }
+function outingLink(u, label) {
+  const a = el("a", "outing-src", label || siteOf(u) || u);
+  a.href = u; a.target = "_blank"; a.rel = "noopener noreferrer";
+  return a;
+}
+function renderOuting(r) {
+  const card = el("details", "outing" + (r.status !== "done" ? " missed" : ""));
+  const sum = el("summary");
+  const when = el("small", "", memDate(r.t) + " " + new Date(r.t * 1000).toTimeString().slice(0, 5));
+  const learned = (r.learned || []).length;
+  const head = r.status === "done" ? (r.did || r.wish || "上网逛了逛") : (r.status === "stopped" ? "你来了，她就没接着看" : "没去成：" + (r.error || "").slice(0, 60));
+  sum.append(el("span", "outing-did", head), when);
+  if (learned) sum.append(el("b", "outing-badge", `学会 ${learned} 条`));
+  card.append(sum);
+  const sec = (title, items, fill) => {
+    if (!items || !items.length) return;
+    const box = el("div", "outing-sec");
+    box.append(el("h4", "", title));
+    const ul = el("ul");
+    for (const it of items) { const li = el("li"); fill(li, it); ul.append(li); }
+    box.append(ul); card.append(box);
+  };
+  sec("看了", r.seen, (li, it) => {
+    if (OUTING_KIND[it.kind]) li.append(el("i", "outing-kind", OUTING_KIND[it.kind]));
+    li.append(it.url ? outingLink(it.url, it.title || it.url) : el("span", "", it.title || ""));
+    if (it.what) li.append(el("span", "outing-what", " — " + it.what));
+  });
+  sec("学会的（至少两个不同网站、原文对得上、又核对过一遍）", r.learned, (li, it) => {
+    li.append(el("span", "", it.claim));
+    const src = el("span", "outing-srcs");
+    (it.sources || []).forEach((u) => src.append(outingLink(u)));
+    li.append(src);
+  });
+  sec("没学的", r.dropped, (li, it) => { li.append(el("span", "", it.claim), el("span", "outing-why", "　" + it.why)); });
+  sec("拿不准的", r.doubtful, (li, it) => { li.append(el("span", "", it.claim), el("span", "outing-why", "　" + it.why)); });
+  sec("跳过的", r.skipped, (li, it) => { li.append(el("span", "", it.what), el("span", "outing-why", "　" + it.why)); });
+  return card;
+}
+async function loadOutings() {
+  let r;
+  try { r = await api("/api/outings?limit=12"); } catch (_) { return; }
+  try { const w = await api("/api/world"); $("#outing-on").checked = !w.settings || w.settings.outing !== false; } catch (_) { /* 读不到就不动 */ }
+  const note = r.running ? "她正在上网……" : (r.wish ? `她想上网：${r.wish}` : "") + (r.waiting && !r.running ? `${r.wish ? "（" : ""}${r.waiting === "她没想上网" ? "现在没想上网" : r.waiting}${r.wish ? "）" : ""}` : "");
+  $("#outing-note").textContent = `今天上了 ${r.today}/${r.per_day} 次` + (note ? " · " + note : "") + "。学会的东西在“她记得的”里，不对可以否定。";
+  const list = $("#outing-list");
+  list.innerHTML = "";
+  for (const x of r.records.slice(0, 8)) list.append(renderOuting(x));
+  if (!r.records.length) list.append(el("p", "hint", "她还没自己上过网。她想上网的时候（或者好一阵没上了、你又不在聊）会自己去。"));
+  $("#outing-go").disabled = !!r.running;
+}
+$("#outing-on").addEventListener("change", async (e) => {
+  try { await api("/api/world/settings", { outing: e.target.checked }); loadOutings(); }
+  catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+});
+$("#outing-go").addEventListener("click", async (e) => {
+  e.currentTarget.disabled = true;
+  try { await postJson("/api/outings/go", {}); toast("她去上网了，看完会回来"); }
+  catch (err) { toast(err.message, true); }
+  setTimeout(loadOutings, 800);
+});
 
 // Ctrl+K：一个框找所有东西——常用的事、设置的每一页、以前的对话、她记得的。↑↓ 选，回车去，Esc 关
 const pal = { items: [], shown: [], i: 0, chats: null, mems: null };

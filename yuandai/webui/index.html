@@ -217,6 +217,33 @@
       <div class="page">
         <header class="page-head"><h2>她记得的</h2></header>
 
+        <!-- 记忆星图（12-04）：一个人的记忆不会像列表一样摆出来——默认收着，只露一线星空；想看时展开。
+             一条记忆一颗星，越新越亮；同一类聚成星系，弯的光丝连成星座，说到同一件事的星之间有突触一样的细丝；点星看原话 -->
+        <section class="mem-sky" id="mem-sky" data-open="0" aria-label="记忆星图">
+          <canvas aria-hidden="true"></canvas>
+          <div class="sky-tip" hidden></div>
+          <button type="button" class="sky-veil" id="sky-open" aria-label="展开星图">
+            <span class="sky-count" id="sky-count"></span>
+            <span class="sky-hint">展开星图</span>
+          </button>
+          <div class="sky-bar">
+            <div class="sky-search">
+              <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+              <input id="sky-search" type="search" placeholder="找一颗星" autocomplete="off">
+            </div>
+            <span class="sky-legend hint">越新越亮 · 拖动看看 · 滚轮放大 · 双击回到原处</span>
+            <button type="button" class="sky-close" id="sky-close" aria-label="收起星图" title="收起">
+              <svg viewBox="0 0 24 24"><path d="M6 14c3-3.2 9-3.2 12 0"/></svg>
+            </button>
+          </div>
+          <aside class="sky-card" id="sky-card" hidden>
+            <button type="button" class="sky-card-x" id="sky-card-x" aria-label="关上">×</button>
+            <div id="sky-card-body"></div>
+          </aside>
+        </section>
+
+        <details class="mem-listview" id="mem-listview">
+        <summary><span>以列表看</span><small class="hint">要改、要否定的时候</small></summary>
         <div class="card mem-overview">
           <div class="mem-kinds" id="mem-kinds" role="tablist" aria-label="按类别看"></div>
           <div class="mem-search">
@@ -236,6 +263,7 @@
           </select>
           <button type="submit" class="primary small">记住</button>
         </form>
+        </details>
 
         <details class="card mem-history" id="mem-history">
           <summary><span>改过的和你否定的</span><small class="hint" id="mem-history-count"></small></summary>
@@ -286,6 +314,13 @@
         <div class="room-cards" id="room-cards"></div>
         <div class="room-label">一天四时（和图标一样）</div>
         <div class="period-pick" id="period-pick" role="radiogroup" aria-label="天色"></div>
+        <!-- 她自己上网（12-04）：她真的坐到电脑前上网——看了什么、学会了什么（带出处）、没学的为什么、跳过了什么 -->
+        <div class="room-label outing-label"><span>她自己上网</span>
+          <label class="outing-switch" title="关掉以后她不再自己上网（学会的照样留着）"><input type="checkbox" id="outing-on"><i></i></label>
+        </div>
+        <p class="outing-note" id="outing-note"></p>
+        <div class="outing-list" id="outing-list"></div>
+        <button type="button" class="ghost small outing-go" id="outing-go">让她现在去上会儿网</button>
       </div>
     </section>
 
@@ -1009,6 +1044,7 @@
     <div class="pal-foot"><span>↑↓ 选</span><span>回车 去</span><span>Esc 关</span><span class="pal-k">Ctrl K</span></div>
   </div>
 </dialog>
+<script src="/static/starmap.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

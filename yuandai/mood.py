@@ -12,6 +12,11 @@
 - 怎么用：每句话的背景里放一小段“你现在的心情”（她自己过日子、主动找他说话时也看得到）：自然地带进语气里，
   但不演、不夸张，不拿心情要挟他、不冷战，不因为心情不好就不好好做事。
 - 记在 data/mood.json：现在的心情 + 最近的变化（看得到她的心情是怎么来、怎么过去的）。
+
+两层（2026-12-04，借 DSH 情绪引擎的“嘴上说的 / 心里想的”）：feeling 是她心里真实的感觉；shows 是她嘴上表现出来的样子，
+只有两者不一样时才有（心里有点委屈，嘴上“哼，我才没生气”）。大多数时候没有这一层。依据照旧是原话，不按关键词判断。
+主动开口跟着心情走：不加频率规则，她决定要不要主动说时看得到自己的心情（share.py 的 MOOD_SHARE），开心时更愿意说，
+闷闷的、在赌气时可能不想说或者只说一句。
 """
 from __future__ import annotations
 
@@ -29,9 +34,12 @@ LIFE = "life"             # 她自己过日子时的小心情
 CHAT = "chat"             # 和他聊出来的
 MAX_FEELING = 16
 MAX_WHY = 80
+MAX_SHOWS = 24
 
 RULES = ("- 这是你自己的心情，会自然地带进说话里（语气、话多话少、有没有心思开玩笑），就像真人那样；不用特意提起，不演、不夸张。\n"
          "- 不拿心情要挟他、不冷战、不翻旧账，也不因为心情就不好好做事；他哄你、道歉了，或者聊开心了，心情自然就变了。")
+SHOWS_RULES = ("- 你心里和嘴上不一样（嘴硬）：说话按“嘴上”的样子来，心里的感觉会从语气里漏一点出来（真人就是这样），不用说破；"
+               "他问起、哄你，或者你自己憋不住了，可以松口说出心里话。嘴硬也不冷战、不拿来要挟他，事情照样好好做。")
 
 
 def level(m: dict | None, now: float) -> float:
@@ -81,9 +89,13 @@ class Mood:
 
     # ---------- 变 ----------
     def feel(self, feeling: str, why: str = "", strength: int = 1, at: float | None = None,
-             source: str = CHAT, evidence: str = "") -> str:
-        """有了新的心情。返回空字符串表示记下了，否则是没记的原因。"""
+             source: str = CHAT, evidence: str = "", shows: str = "") -> str:
+        """有了新的心情。返回空字符串表示记下了，否则是没记的原因。
+        shows：嘴上表现出来的样子（和心里不一样时才有；和 feeling 一样就不记）。"""
         feeling, why = _clean(feeling, MAX_FEELING), _clean(why, MAX_WHY)
+        shows = _clean(shows, MAX_SHOWS)
+        if shows == feeling:
+            shows = ""
         if not feeling:
             return "没写心情"
         try:
@@ -104,6 +116,8 @@ class Mood:
             m = {"feeling": feeling, "why": why, "strength": strength, "at": at, "source": source}
             if evidence:
                 m["evidence"] = _clean(evidence, 120)
+            if shows and source != LIFE:             # 自己过日子时没人看着，不用嘴硬
+                m["shows"] = shows
             data["now"] = m
             data.setdefault("history", []).append(dict(m, t=now))
             self._save(data)
@@ -137,7 +151,8 @@ class Mood:
         cur = self.current()
         if cur is None:
             return "平平常常（没什么特别的）"
-        return f"{cur['feeling']}（{ago(self.clock() - cur['at'])}，{cur['why'] or '说不上为什么'}）"
+        out = f"{cur['feeling']}（{ago(self.clock() - cur['at'])}，{cur['why'] or '说不上为什么'}）"
+        return out + (f"；嘴上：{cur['shows']}" if cur.get("shows") else "")
 
     def describe(self) -> str:
         """每句话背景里的“## 你现在的心情”；没什么特别的心情就是空字符串。"""
@@ -151,6 +166,9 @@ class Mood:
         line = cur["feeling"] + "——" + ago(now - cur["at"]) + ("，" + cur["why"] if cur["why"] else "")
         if cur["level"] < float(cur.get("strength") or 1) * STILL:
             line += "（过了一阵，现在淡了一些）"
+        if cur.get("shows"):
+            line = "心里：" + line + "\n嘴上：" + cur["shows"]
+            return "## 你现在的心情\n" + line + "\n" + RULES + "\n" + SHOWS_RULES
         return "## 你现在的心情\n" + line + "\n" + RULES
 
     def history(self, limit: int = 20) -> list[dict]:

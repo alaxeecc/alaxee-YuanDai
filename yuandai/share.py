@@ -28,6 +28,9 @@ FORGET_BELOW = 0.2         # 淡到这个程度就忘了（大约 18 小时）
 MAX_UNANSWERED = 2         # 连着说了两次你都没回：等你先开口
 RETRY_AFTER = 5 * 60       # 模型没回答成功：过一会儿再试（这是出错后的等待，不是说话的频率）
 SKIP_MARK = "【不说】"
+# 主动开口跟着心情走（12-04，借情绪引擎）：不是频率规则，是让她决定时想到自己的心情（心情本身在系统提示里）
+MOOD_SHARE = ("- 想不想说也跟着你现在的心情：开心的时候更愿意分享、话也多一点；闷闷的、在赌气（嘴上说没事）的时候，"
+              "可能不太想主动开口，或者只说一句——跟着心情来就好，但不冷战、不拿心情要挟他。")
 
 
 def hm(t: float) -> str:
@@ -160,7 +163,9 @@ class Sharer:
             when = f"{ago} 分钟前" if ago < 60 else f"{ago // 60} 小时前"
             faded = "，这个念头已经淡了不少" if strength(u, now) < 0.5 else ""
             seen = f"（当时：{u['happened']}）" if u.get("happened") and u["happened"] != u["tell"] else ""
-            about.append(f"- {hm(u['t'])}（{when}{faded}）想到：{u['tell']}{seen}")
+            real = ("（这是你真的上网看到的，真实的" + (f"，出处：{'、'.join(u['links'][:2])}" if u.get("links") else "") + "）"
+                    if u.get("real") else "")
+            about.append(f"- {hm(u['t'])}（{when}{faded}）想到：{u['tell']}{seen}{real}")
         past = []
         for r in self.said()[-3:]:
             replied = "用户后来说话了" if r["t"] <= self.last_user_at else "用户还没回"
@@ -196,9 +201,11 @@ class Sharer:
             *([("- 你刚注意到他在，可以自然地先打个招呼。" if first else
                  "- 他刚回来，可以自然地先打个招呼（离开了多久你心里有数，不用每次都提）。")] if back_note else []),
             "- 像随口分享，一两句，口语、自然，用你平时的语气；只说上面这些你真的想过的事，不要编房间里没发生的事；"
-            "这是你虚构世界里的事，不要说成现实中发生的，也不要说成和用户一起做的。",
+            "这是你虚构世界里的事，不要说成现实中发生的，也不要说成和用户一起做的"
+            + ("；标着“真的上网看到的”那些例外，是真实的，可以说是在网上看到的（他想看可以给网址）。" if any(u.get("real") for u in urges) else "。"),
             "- 不要要求用户回复，不要说想用户、在等用户、怪用户不理你，不要用情绪让用户觉得必须回应。",
             "- 不要提“程序”“提示”“念头”“分享”“虚构”“屏幕”“小世界”这些词；可以按前面的说明在开头配一个动作。",
+            MOOD_SHARE,
             f"- 如果念头已经淡了、刚才聊天时已经说过、和最近的对话不搭，或者现在不想说，就只回答 {SKIP_MARK}。",
         ]
         return self._wrap(agent, lines, "；".join(u["tell"] for u in urges))

@@ -22,7 +22,8 @@ from .expressive import maybe_media, media_at_start, split_media
 from .hearing import note as heard_note
 from .gestures import _LINE as GESTURE_LINE, CLOSERS as STAGE_CLOSERS, OPENERS as STAGE_OPENERS, split_gesture, stage_at_start
 from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, as_him, day_label, format_memory_prompt, week_calendar,
-                     is_denied, select_episodes, select_for_prompt, select_lessons, superseded_ids)
+                     format_knowledge, is_denied, select_episodes, select_for_prompt, select_knowledge, select_lessons,
+                     superseded_ids)
 from .memory_tools import register_memory_tools
 from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_local_url, thinking, to_wire_message,
                      foreground_turn, inherit_foreground, with_progress)
@@ -715,7 +716,10 @@ class Agent:
         own = format_self(mine, now=self.now())
         if own:
             text = own + ("\n\n" + text if text else "")
-        return text, chosen + lessons + episodes + mine
+        known = select_knowledge(memories, query)          # 她自己上网学会的（outing.py）：和这句话有关的才带
+        if known:
+            text += ("\n\n" if text else "") + format_knowledge(known)
+        return text, chosen + lessons + episodes + mine + known
 
     def _in_mind(self, thing):
         """思考过程、计划显示给他看之前：指他的“用户”换成她心里叫他的称呼（字典、列表里的字也换）。"""

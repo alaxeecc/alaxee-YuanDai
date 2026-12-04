@@ -730,7 +730,7 @@ def test_world_api_settings_and_page(env):
     with TestClient(env["app"], base_url="http://127.0.0.1:8765") as c:
         assert "远黛的房间" in c.get("/world").text
         r = c.get("/api/world").json()
-        assert r["error"] == "" and r["settings"] == {"enabled": True, "closeup": True, "life_running": True}
+        assert r["error"] == "" and r["settings"] == {"enabled": True, "closeup": True, "life_running": True, "outing": True}
         assert r["state"]["type"] == "state" and r["hello"]["type"] == "hello"
         r = c.post("/api/world/settings", json={"closeup": False, "life_running": False}).json()
         assert r["settings"]["closeup"] is False and r["state"]["closeup"] is False

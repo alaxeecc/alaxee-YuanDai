@@ -72,7 +72,7 @@ class MemoryService(Protocol):
 
 
 KINDS = {"preference": "喜好习惯", "fact": "关于你", "event": "经历", "plan": "计划", "other": "其他",
-         "lesson": "学到的", "episode": "聊过的事", "self": "她自己"}
+         "lesson": "学到的", "episode": "聊过的事", "self": "她自己", "knowledge": "她在网上学会的"}
 # lesson：她的结论被用户纠正后，自己总结的“以后遇到类似情况怎么做”（不是关于用户的事实，是她做事的方法）。
 # 总是记为她自己总结的（agent_inferred），依据是用户纠正时的原话；学歪了用户否定即可，和其他记忆一样不删除。
 LESSON = "lesson"
@@ -83,12 +83,15 @@ EPISODE = "episode"
 # self：她自己说过的喜好、看法、关于自己的小事、答应他的事（selfhood.py）。依据是她自己的原话，由自动整理写，
 # 他也可以在记忆页添。不是关于用户的事：不进“关于用户的事”，也不算“远黛猜的”。
 SELF = "self"
+# knowledge：她自己上网时学会的真实知识（outing.py）。只由上网那一轮写，每条都过了三关（至少两个不同网站、原文对得上、
+# 另一次核对），依据是原文摘录和出处网址。不是关于用户的事；学错了他在记忆页否定，和别的记忆一样。
+KNOWLEDGE = "knowledge"
 # 不是“关于他”的几类：选记忆、记忆考试、“远黛猜的”统计都不算它们
-NOT_ABOUT_HIM = (LESSON, EPISODE, SELF)
+NOT_ABOUT_HIM = (LESSON, EPISODE, SELF, KNOWLEDGE)
 # 她自己收起来的“她自己”（不是他否定的）：否定原因以这些开头
 SELF_RETIRED = ("做到了或不用了：", "她后来说：")
 # 远黛在对话里用 remember 能记的类别（聊过的事、她自己只由自动整理写）
-TOOL_KINDS = [k for k in KINDS if k not in (EPISODE, SELF)]
+TOOL_KINDS = [k for k in KINDS if k not in (EPISODE, SELF, KNOWLEDGE)]
 
 WEEKDAYS = "一二三四五六日"
 
@@ -743,3 +746,27 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
     while out and out[-1] == "":
         out.pop()
     return as_him("\n".join(out))
+
+
+KNOWLEDGE_LIMIT = 5
+
+
+def select_knowledge(memories: list[Memory], query: str, limit: int = KNOWLEDGE_LIMIT) -> list[Memory]:
+    """她在网上学会的（knowledge）：和这句话有关的几条（按关键词），没关系的不带。"""
+    known = [m for m in memories if m.kind == KNOWLEDGE and m.status == ACTIVE]
+    if not known or not query:
+        return []
+    scores = keyword_scores(known, query)
+    picked = sorted((m for m in known if scores.get(m.id, 0) >= 2), key=lambda m: (-scores[m.id], -m.created_at))
+    return picked[:limit]
+
+
+def format_knowledge(known: list[Memory]) -> str:
+    lines = ["## 你自己上网学会的（真实的知识，带出处）",
+             "你上网时看到、至少两个不同网站都这样说、核对过的。用得上就自然地用，可以说是在网上看到的；"
+             "说不准是不是过时了的，提一句是什么时候看到的；和他现在说的矛盾时以他说的为准，必要时再查。"]
+    for m in known:
+        ts = time.strftime("%Y-%m-%d", time.localtime(m.created_at)) if m.created_at else "?"
+        src = "、".join(t.split(":", 1)[1] for t in m.tags if t.startswith("出处:"))
+        lines.append(f"- [{m.id}] ({ts}{'，出处 ' + src if src else ''}) {m.content}")
+    return "\n".join(lines)
