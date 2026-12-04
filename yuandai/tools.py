@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import json
 import os
@@ -12,6 +13,8 @@ import re
 import signal
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -1008,20 +1011,108 @@ class ToolRegistry:
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
         except OSError as e:
             return f"错误：启动不了命令：{e}"
-        try:
-            out_b, err_b = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            kill_tree(proc)
+        # 12-04：以前一直 communicate() 闷头等到结束，界面上只看到转圈，分不清是在跑还是卡住了。
+        # 现在边跑边读：输出喂给这一步的脉搏（pulse.py，界面每两秒看到最新一行、几秒前出的、CPU 动没动）；
+        # 跑了很久又一直没新输出的，不再闷头等——转到后台接着跑，先回到她手上，由她判断再等还是换办法。
+        from . import pulse as pulse_mod
+        pulse = pulse_mod.current()
+        if pulse is not None:
+            pulse.watch_process(proc)
+        bufs = {"out": bytearray(), "err": bytearray()}
+        sink: dict = {"log": None}
+        lock = threading.Lock()
+
+        def read(stream, key: str) -> None:
             try:
-                out_b, err_b = proc.communicate(timeout=5)
-            except (subprocess.TimeoutExpired, ValueError):
-                out_b, err_b = b"", b""
-            got = clip_middle((decode_output(out_b) + "\n" + decode_output(err_b)).strip(), 1000, 3000)
-            return (f"错误：命令超时（{timeout}s），已经连同它启动的程序一起结束：{command}"
-                    + (f"\n超时前的输出：\n{got}" if got else ""))
+                while True:
+                    chunk = stream.read1(65536) if hasattr(stream, "read1") else stream.read(4096)
+                    if not chunk:
+                        break
+                    with lock:
+                        bufs[key] += chunk
+                        if sink["log"] is not None:
+                            with contextlib.suppress(OSError):
+                                sink["log"].write(chunk)
+                                sink["log"].flush()
+                    if pulse is not None:
+                        pulse.feed(chunk)
+            except (OSError, ValueError):
+                pass
+            finally:
+                with contextlib.suppress(OSError):
+                    stream.close()
+                with lock:
+                    sink["open"] = sink.get("open", 2) - 1
+                    if sink["open"] <= 0 and sink["log"] is not None:
+                        with contextlib.suppress(OSError):
+                            sink["log"].close()     # 转到后台的：两路输出都读完了，日志关上
+
+        readers = [threading.Thread(target=read, args=(proc.stdout, "out"), daemon=True),
+                   threading.Thread(target=read, args=(proc.stderr, "err"), daemon=True)]
+        for t in readers:
+            t.start()
+
+        def drain() -> tuple[bytes, bytes]:
+            for t in readers:
+                t.join(5)
+            with lock:
+                return bytes(bufs["out"]), bytes(bufs["err"])
+
+        t0 = time.monotonic()
+        while True:
+            try:
+                proc.wait(timeout=0.25)
+            except subprocess.TimeoutExpired:
+                pass
+            if pulse is not None and pulse.cancelled.is_set():
+                kill_tree(proc)
+                out_b, err_b = drain()
+                got = clip_middle((decode_output(out_b) + "\n" + decode_output(err_b)).strip(), 1000, 3000)
+                return (f"错误：他把这一步停掉了，命令已经连同它启动的程序一起结束：{command}"
+                        + (f"\n停下前的输出：\n{got}" if got else ""))
+            if proc.returncode is not None:
+                break
+            ran = time.monotonic() - t0
+            if ran >= timeout:
+                kill_tree(proc)
+                out_b, err_b = drain()
+                got = clip_middle((decode_output(out_b) + "\n" + decode_output(err_b)).strip(), 1000, 3000)
+                return (f"错误：命令超时（{timeout}s），已经连同它启动的程序一起结束：{command}"
+                        + (f"\n超时前的输出：\n{got}" if got else ""))
+            if (pulse is not None and ran >= pulse_mod.HANDOFF_AT and pulse.quiet() >= pulse_mod.QUIET_AT
+                    and pulse.looks_idle() and timeout - ran > 30):
+                # 没输出但 CPU 一直在转（在算、在编译）：界面上看得到“在算”，接着等；CPU 也不动才交回她手上
+                handed = self._hand_off(command, Path(where), proc, bufs, sink, lock, pulse, ran)
+                if handed:
+                    return handed
+        out_b, err_b = drain()
         out, err = decode_output(out_b), decode_output(err_b)
         text = out + (("\n[stderr]\n" + err) if err.strip() else "")
         return f"[exit={proc.returncode}]\n{clip_middle(text.strip()) or '（无输出）'}"
+
+    def _hand_off(self, command: str, where: Path, proc, bufs: dict, sink: dict, lock, pulse, ran: float) -> str:
+        """run_command 跑了很久、又好一会儿没新输出：转成后台命令（jobs.py）接着跑，结果先交回她手上。
+        转不了（后台已经满了）就返回空字符串，接着等。"""
+        from .jobs import JOBS
+        log_dir = self.settings.data_dir / "jobs"
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+            with lock:
+                job = JOBS.adopt(command, where, log_dir, proc)
+                f = open(job.log, "ab")
+                f.write(bytes(bufs["out"]) + (b"\n[stderr]\n" + bytes(bufs["err"]) if bufs["err"] else b""))
+                f.flush()
+                sink["log"] = f
+        except (RuntimeError, OSError):
+            return ""
+        pulse.release()
+        text, _new = JOBS.output(job, 1500)
+        return (f"命令跑了 {int(ran)} 秒还没结束，{pulse.describe()}。没有再闷头等它：它转到后台接着跑，"
+                f"编号 {job.id}，输出接着写进 {job.log}。\n"
+                f"接下来你看情况判断：像是还在正常干活（比如在下载、编译），就用 check_command(job_id=\"{job.id}\", wait=…) 再等等；"
+                f"像是卡住了（比如在等你按键确认、等登录、网络不通），就用 stop_command(job_id=\"{job.id}\") 结束它，"
+                f"换个办法（加上不用确认的参数、换个源、先查清原因）。告诉他你看到了什么、打算怎么办。\n"
+                f"到现在的输出：\n{text or '（一直没有输出）'}")
 
     def _bench_command(self, command: str, where: Path) -> tuple[str, Path]:
         """有副本的项目：命令在里面跑就换到副本里跑，命令里写的项目路径也换成副本的（工作台，workbench.py）。"""
@@ -1093,8 +1184,26 @@ class ToolRegistry:
             secs = int(wait or 0)
         except (TypeError, ValueError):
             secs = 0
-        JOBS.wait(job, secs)
-        return JOBS.report(job)
+        from . import pulse as pulse_mod
+        pulse = pulse_mod.current()
+        if pulse is None or secs <= 0:
+            JOBS.wait(job, secs)
+            return JOBS.report(job)
+        # 等它的时候界面上看得到它的最新输出、CPU 动没动（pulse.py）；一直没新输出、CPU 也不动：别等满，先回来告诉她
+        pulse.watch_file(job.log, job.proc)
+        t0 = time.monotonic()
+
+        def enough() -> bool:
+            if pulse.cancelled.is_set():
+                return True
+            return (time.monotonic() - t0 >= pulse_mod.QUIET_AT and pulse.quiet() >= pulse_mod.QUIET_AT
+                    and pulse.looks_idle())
+        JOBS.wait(job, secs, enough)
+        report = JOBS.report(job)
+        if job.running and not pulse.cancelled.is_set() and time.monotonic() - t0 < secs - 1:
+            report = (f"没等满 {secs} 秒就回来了：{pulse.describe()}。它还在跑，要不要接着等、还是结束它换个办法，你来判断。\n"
+                      + report)
+        return report
 
     def _stop_command(self, job_id: str = "") -> str:
         from .jobs import JOBS

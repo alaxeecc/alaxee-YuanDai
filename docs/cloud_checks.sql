@@ -308,3 +308,23 @@ where c.type = 'context.compacted' and c.ts > now() - interval '7 days'
   and exists (select 1 from pi.task_events o where o.task_id = c.task_id and o.seq < c.seq and o.type = 'tool.called'
               and o.data->'arguments' = r.data->'arguments' and o.data->>'name' = r.data->>'name')
 order by c.ts desc;
+
+-- 19. 在跑还是卡住了（12-04 晚，PR 本次）：命令不再闷头等。成功标准（先写好）：
+--     ① 一分钟以上的工具调用里，run_command 的“转到后台”和 check_command 的“没等满就回来”有出现，且之后她有 check / stop / 换办法；
+--     ② 单次 run_command 超过 3 分钟的，只剩在一直出输出或 CPU 在忙的（真在干活）；
+--     ③ 他点“停止这一步”后（tool.abandoned why=skipped），这件事接着做完了，不是整件事停下。
+--     a) 每天：超过 60 秒的工具调用、转后台、没等满就回来、他停掉的一步。
+select to_char(ts, 'MM-DD') d,
+       count(*) filter (where type = 'tool.finished' and (data->>'ms')::int > 60000) over_60s,
+       count(*) filter (where type = 'tool.finished' and data->>'name' = 'run_command' and data->>'result_preview' like '命令跑了%转到后台接着跑%') handed_off,
+       count(*) filter (where type = 'tool.finished' and data->>'name' = 'check_command' and data->>'result_preview' like '没等满%') came_back_early,
+       count(*) filter (where type = 'tool.abandoned' and data->>'why' = 'skipped') he_skipped
+from pi.task_events
+where ts > now() - interval '7 days'
+group by 1 order by 1;
+--     b) 他停掉一步之后，那件事最后怎么样了：
+select a.task_id, to_char(a.ts, 'MM-DD HH24:MI') t, a.data->>'name' tool,
+       (select status from pi.tasks k where k.task_id = a.task_id and k.owner = a.owner) final_status
+from pi.task_events a
+where a.type = 'tool.abandoned' and a.data->>'why' = 'skipped' and a.ts > now() - interval '7 days'
+order by a.ts desc;

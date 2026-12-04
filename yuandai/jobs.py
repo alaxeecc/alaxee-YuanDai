@@ -98,6 +98,19 @@ class JobManager:
         threading.Thread(target=self._watch, args=(job,), daemon=True, name=f"job-{jid}").start()
         return job
 
+    def adopt(self, command: str, cwd: Path, log_dir: Path, proc: subprocess.Popen, name: str = "") -> Job:
+        """已经在跑的命令（run_command 等太久转过来的）：记成后台命令。输出由原来读它的线程接着写进日志。"""
+        with self._lock:
+            running = [j for j in self._jobs.values() if j.running]
+            if len(running) >= MAX_RUNNING:
+                raise RuntimeError(f"已经有 {len(running)} 个后台命令在跑了（最多 {MAX_RUNNING} 个）")
+            jid = f"job{next(self._ids)}-{int(time.time()) % 100000}"
+            job = Job(jid, command, str(cwd), Path(log_dir) / f"{jid}.log", proc, name=(name or "").strip()[:40])
+            job.log.touch()
+            self._jobs[jid] = job
+        threading.Thread(target=self._watch, args=(job,), daemon=True, name=f"job-{jid}").start()
+        return job
+
     def _watch(self, job: Job) -> None:
         code = job.proc.wait()
         job.code, job.ended = code, time.time()

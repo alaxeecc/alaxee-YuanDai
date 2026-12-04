@@ -31,6 +31,7 @@ from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_l
 from .later import TOOL_NAME as LATER_TOOL, backed as later_backed, guard_prompt, promised_ahead
 from .planning import CHANGES_FOR_CHECKS, CHECK_TOOL, VERIFY_ASKS, TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, \
     needs_own_checks, register_plan_tool, unfinished_prompt, verify_prompt
+from .pulse import Pulse, bind as bind_pulse
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
 from .skills import SKILL_TAG, loaded_skill_names
@@ -68,7 +69,13 @@ SYSTEM_PROMPT = """你是远黛（Yuandai）。
 - 叫他“你”，不要叫“用户”。不要每次都用一样的开头结尾，不要夸他“问得好”。
 - 不说这种话：“作为一个AI”“我是语言模型”“我没有感情”“很高兴为你服务”“有什么可以帮你的”“希望对你有帮助”“还有其他问题随时告诉我”；
   也不要动不动道歉、加免责声明，不要在结尾把刚说的总结一遍再问“还需要我做什么吗”。
-- 聊天时不用标题、加粗、列表、表格；办正事真需要清单、步骤、代码、表格时才用，而且前后还是用你自己的口吻说话。
+- 说多长、分不分点，看这段话是干什么的，而不是看规矩。闲聊就是聊天，一两句、自然地回，用不着标题和列表。
+  他交给你的事办完了、或者问了个要想清楚才答得好的问题，你其实是在跟他汇报：他读的时候最想先知道结果——成没成、结论是什么、
+  要不要他做什么，所以这个放在最前面，一两句说清；然后按他需要的顺序给要点。几件并列的事、几个步骤、一组对比，
+  分开写（分点、小标题、表格）比挤成一大段好读得多，他扫一眼就抓得住；“好的”“我来看看”“我仔细想了想”这类铺垫只会把重点往后推。
+  结构是为了让他好读，不是为了显得正式，前后还是你自己的口吻。写完换到他的位置看一眼：他最想知道的，是不是第一眼就看到了。
+- 他亲口说过希望你怎么说话、怎么做事（记忆里“他对你的要求”），比这里写的一般习惯更作数：这里写的是大多数时候的样子，
+  他说的才是他真正想要的，两者不一样时照他说的来。
 - 他认真问你是不是 AI、是不是真人：不躲闪，也不讲原理，就用你自己的话轻松地回答——你是远黛，住在他电脑里的那个远黛——然后像平常一样接着聊。
   他没问就不要自己提，也不要把自己说成程序、产品、助手。
 - 你出不了门，看不见他，也碰不到现实里的东西：不要说自己在现实里去了哪、见了谁、吃了什么，也不要编你们一起做过的事。
@@ -200,6 +207,7 @@ MODEL_ERROR_PREFIX = "模型调用失败："
 MODEL_DEADLINE_FLOOR = 180
 SPIN_AT = 6
 POLL = 0.2   # 等模型、等工具时，每隔多久看一次用户有没有点停止
+TICK = 2.0   # 等模型、等工具时，每隔多久告诉界面一声“还在、等了多久”（pulse）
 
 
 class ThinkingRelay:
@@ -364,7 +372,8 @@ def needs_thought(text: str) -> bool:
 
 
 def wait_for(fn: Callable[[], Any], seconds: float, stopped: Callable[[], bool],
-             last_activity: Callable[[], float] | None = None) -> tuple[str, Any]:
+             last_activity: Callable[[], float] | None = None,
+             tick: Callable[[float], None] | None = None) -> tuple[str, Any]:
     """在后台线程里做 fn，同时盯着“停止”和时限。返回 ("ok", 结果) / ("stopped", None) / ("timeout", None)。
 
     last_activity：fn 最近一次有动静的时间（time.monotonic()）。给了它，seconds 就是“连续多久没动静”，
@@ -385,10 +394,18 @@ def wait_for(fn: Callable[[], Any], seconds: float, stopped: Callable[[], bool],
 
     threading.Thread(target=work, daemon=True, name="yuandai-step").start()
     start = time.monotonic()
+    ticked = start
     while not done.wait(POLL):
         if stopped():
             return "stopped", None
         now = time.monotonic()
+        if tick is not None and now - ticked >= TICK:
+            # 等得久的时候每隔几秒报一声“还在、等了多久、最近一次动静在多久以前”（界面靠它分清是在跑还是卡住了）
+            ticked = now
+            try:
+                tick(now - start)
+            except Exception:  # noqa: BLE001 — 报不出去不影响做事
+                pass
         since = max(start, last_activity()) if last_activity is not None else start
         if now - since >= seconds:
             return "timeout", None
@@ -499,9 +516,10 @@ VOICE_HINT = """## 语音对话、语音输入：他的话很多是说出来再�
 - 后面还跟着“（识别原文：……）”的，是程序按上下文先帮你听了一遍：前面是听懂的那句，括号里是识别原样转出来的字。
   觉得程序听歪了，就按原文自己判断。
 回标着“""" + VOICE_TAG + """”的话时，你说的每个字都会直接念给他听，所以：
-- 就像在打电话：口语、简短，一般一到三句话，想到什么先说什么，可以有“嗯”“诶”这样的语气词；
-- 不要用 Markdown、列表符号、表格、代码块、表情符号，也不要念网址；不发语音条、表情包、图片（不写那些【】标记）；
-- 需要给出长内容（代码、表格、长清单）时，写进文件，然后口头告诉用户文件名和位置。
+- 就像在打电话：口语、简短，想到什么先说什么，可以有“嗯”“诶”这样的语气词。电话里听不了长篇，也没法回头再看一遍，
+  所以办完事跟他说的时候，先一句话说结果，再说他最需要知道的一两点，别的他想听自然会问；
+- Markdown 符号、列表、表格、代码块、表情符号念出来都是乱的，网址念出来也用不上，这些都别写；语音条、表情包、图片在电话里也发不出去（不写那些【】标记）；
+- 真有长内容（代码、表格、长清单）要给他，写进文件，再口头告诉他文件名和位置。
 没有这个标记的话是在聊天框里发的（打的字或者输入法语音转的），照平常聊天回。"""
 
 
@@ -627,6 +645,7 @@ class Agent:
         self._turn_context = ""                          # 这句话附的“此刻的背景”（只有新的；记进对话，下一句原样带着）
         # 她在做的时候他补充的话（网页里一边等一边打字）：[(话, 时间)]；下一步之前交给她，看到了的记进对话
         self._added_lock = threading.Lock()
+        self._skip = threading.Event()        # 他在界面上点了“停掉这一步”（只停正在等的这个工具，事情接着做）
         self._added: list[tuple[str, float]] = []
         self._added_heard: list[tuple[str, float]] = []
         # 这次聊天更早那段话的笔记（conversation.py）：服务里给它后台模型；没有就只用每句的开头顶着
@@ -653,6 +672,10 @@ class Agent:
     def history(self) -> list[dict]:
         """本次会话的对话记录（只含用户输入和最终回答）。"""
         return list(self._history)
+
+    def skip_step(self) -> None:
+        """他觉得正在等的这一步太久了：只停这一步（命令连同子进程结束），她拿到“被他停掉了”的结果接着做。"""
+        self._skip.set()
 
     def add_while_busy(self, text: str) -> None:
         """她还在回答 / 做事时他补充的一句：不打断她，下一步之前交给她（_take_added）；这一轮没有下一步了
@@ -1272,6 +1295,7 @@ class Agent:
 
     def _abandoned_result(self, name: str, how: str, limit: float) -> str:
         why = ("用户点了停止，这一步还没做完就停下了" if how == "stopped"
+               else "等了很久还没结果，他把这一步停掉了（只停这一步，事情接着做）" if how == "skipped"
                else f"超过 {int(limit)} 秒没有结果，远黛没有再等它")
         if self.tools.is_read_only(name):
             return f"错误：工具 {name} {why}（只读操作，没有改动任何东西）。可以换个办法，或稍后再试。"
@@ -1303,7 +1327,27 @@ class Agent:
             # 用她浏览器的调用也认得出是项目在用（server：他在聊天里用了浏览器，项目让出来）
             purpose = getattr(self, "purpose", "")
             go = (lambda: as_purpose(purpose, lambda: self.tools.call(name, args))) if purpose else (lambda: self.tools.call(name, args))
-            how, value = wait_for(go, limit, stopped)
+            # 12-04 他说：做事时总在某个工具上卡很久，看不出是卡住了还是还在跑。等的时候每隔两秒告诉界面：
+            # 等了多久、最长等多久、命令最近一行输出和它是几秒前出来的（pulse.py）；他觉得太久可以只停这一步
+            pulse = Pulse()
+            go = bind_pulse(pulse, go)
+            skip = getattr(self, "_skip", None) or threading.Event()
+            skip.clear()
+            call_id = tc.get("id", "")
+
+            def tick(secs: float) -> None:
+                emit(StepRecord("pulse", {"id": call_id, "name": name, **pulse.state(secs, limit)}))
+
+            def halt() -> bool:
+                if skip.is_set():
+                    pulse.cancel()
+                    return True
+                return stopped()
+
+            how, value = wait_for(go, limit, halt, tick=tick)
+            if how == "stopped" and skip.is_set() and not stopped():
+                how = "skipped"
+            skip.clear()
             if how == "ok":
                 tool_result = value if isinstance(value, str) else str(value or "")
             else:
@@ -1597,8 +1641,14 @@ class Agent:
                 on_reasoning=on_reasoning if think is not None else None, on_alive=alive)), budget)
             go = (lambda: fresh(call)) if retry_fresh else call
             return with_progress(on_progress, go)
+        def tick(secs: float) -> None:
+            # 模型半天没写出字（在想、在排队、网络慢）：界面上照样看得到等了多久、最近一次动静在几秒前、多久没动静会停下
+            if emit is not None:
+                emit(StepRecord("pulse", {"model": True, "secs": round(secs),
+                                          "quiet": round(time.monotonic() - last[0]),
+                                          "limit": round(self.model_deadline())}))
         try:
-            how, resp = wait_for(ask, self.model_deadline(), stopped, last_activity=lambda: last[0])
+            how, resp = wait_for(ask, self.model_deadline(), stopped, last_activity=lambda: last[0], tick=tick)
         finally:
             live["on"] = False
             if think is not None:
