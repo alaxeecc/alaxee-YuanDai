@@ -224,7 +224,7 @@ def refresh_autostart(reg=None, command: str | None = None) -> None:
 # ---------------------------------------------------------------- 托盘图标
 
 ICON_DIR = ROOT / "yuandai" / "webui" / "icons"
-ICON_VERSION = "v13-pink"      # 换了图标就改这个：快捷方式会自动重建，桌面上的图标跟着换
+ICON_VERSION = "v14-yuanshan"      # 换了图标就改这个：快捷方式会自动重建，桌面上的图标跟着换
 
 
 def icon_period(hour: int) -> str:
@@ -242,9 +242,12 @@ def make_icon(size: int = 64, busy: bool = False, night: bool = False, period: s
     period 给了就用那个时段（night / day / morning / noon），不给按 night 选守夜或破晓。"""
     from PIL import Image, ImageDraw
 
-    # 托盘里只有 16–24 像素：用只留月牙和晨星的小图标，不然会糊成一团
+    # 桌面图标是远山（desk_icon）：托盘只有 16–24 像素，用一道山、一颗大星的小尺寸版
+    from . import desk_icon
     kind = period or ('night' if night else 'day')
-    src = ICON_DIR / (f"icon-{kind}-small-64.png" if size <= 64 else f"icon-{kind}-256.png")
+    src = desk_icon.tray(kind) if size <= 64 else desk_icon.DESK / f"yuanshan-{kind}-256.png"
+    if not src.exists():
+        src = ICON_DIR / (f"icon-{kind}-small-64.png" if size <= 64 else f"icon-{kind}-256.png")
     pad = max(1, size // 16)
     try:
         img = Image.open(src).convert("RGBA").resize((size, size), Image.LANCZOS)
@@ -608,26 +611,22 @@ class TrayLook:
         self.sleep = sleep or self.stop_event.wait
         self._cache: dict[str, object] = {}
         self.shown = None
-        self.shown_try = False
         self._noted: set = set()
         self.frame = 0
 
     def image(self, name: str):
-        if name not in self._cache and name.startswith("try:"):
-            from PIL import Image
-            from . import icon_style
-            _, style, period = name.split(":")
-            src = icon_style.png(period, small=True, style=style)
-            try:
-                self._cache[name] = Image.open(src).convert("RGBA") if src else make_icon(64, period=period)
-            except OSError:
-                self._cache[name] = make_icon(64, period=period)
+        """远山（desk_icon）的托盘图；图不在退回 V13 的小图标，再不在就现画。"""
         if name not in self._cache:
             from PIL import Image
-            path = ICON_DIR / (f"tray/{name}.png" if "-" in name and name[-1].isdigit() else f"icon-{name}-small-64.png")
-            try:
-                self._cache[name] = Image.open(path).convert("RGBA")
-            except OSError:
+            from . import desk_icon
+            old = ICON_DIR / (f"tray/{name}.png" if "-" in name and name[-1].isdigit() else f"icon-{name}-small-64.png")
+            for path in (desk_icon.tray(name), old):
+                try:
+                    self._cache[name] = Image.open(path).convert("RGBA")
+                    break
+                except OSError:
+                    continue
+            else:
                 self._cache[name] = make_icon(64, period=name.split("-")[0])
         return self._cache[name]
 
@@ -644,27 +643,19 @@ class TrayLook:
             name, wait, title = f"{period}-{self.frame:02d}", self.CYCLE / self.FRAMES, f"{APP_NAME} · 在想事情"
         else:
             name, wait, title = period, 2.0, f"{APP_NAME} · 在家"
-        try:                                       # 设置里在试用别的图标方向（icon_style）：托盘换成那个方向这个时段的图（不呼吸）
-            from . import icon_style
-            style = icon_style.current()
-        except Exception:  # noqa: BLE001
-            style = ""
-        if style:
-            name, wait = f"try:{style}:{'night' if state == 'sleep' else period}", 2.0
         if name != self.shown:
             try:
                 self.icon.icon = self.image(name)
                 self.icon.title = title
                 self.shown = name
-                if name.startswith("try:") or (self.shown_try and not name.startswith("try:")):
-                    self.shown_try = name.startswith("try:")
+                if "-" not in name or name == "night-sleep":     # 换时段 / 睡着：记一次（呼吸的每一帧不记）
                     self._note(name, "")
             except Exception as e:  # noqa: BLE001
                 self._note(name, f"{type(e).__name__}: {e}")
         return wait
 
     def _note(self, name: str, error: str) -> None:
-        """试用图标时托盘换没换成：记到云端（12-04 他说切换以后托盘没变）。同一个名字只记一次。"""
+        """托盘换没换成：记到云端（12-04 他说换了以后托盘没变，本机日志开发者看不到）。同一个名字只记一次。"""
         if (name, bool(error)) in self._noted:
             return
         self._noted.add((name, bool(error)))
@@ -961,7 +952,8 @@ SHORTCUT_NAME = f"{APP_NAME}.lnk"
 
 def save_ico(path: Path) -> Path:
     """快捷方式、任务栏用的 .ico：用图标目录里画好的那份（多尺寸），没有就用托盘图标现画。"""
-    src = ICON_DIR / "icon-day.ico"
+    from . import desk_icon
+    src = desk_icon.APP_ICO if desk_icon.APP_ICO.exists() else ICON_DIR / "icon-day.ico"     # 远山 · 破晓
     if src.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(src.read_bytes())

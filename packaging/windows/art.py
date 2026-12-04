@@ -17,7 +17,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[2]
 BRAND = ROOT / "design" / "alaxee-kit" / "brand"
-ICON = ROOT / "yuandai" / "webui" / "icons" / "icon-day.ico"
+ICON = ROOT / "yuandai" / "webui" / "icons" / "app.ico"      # 桌面图标：远山 · 破晓（design/ui/icon-yuanshan/make.py）
 
 BG_TOP = (0x1A, 0x12, 0x18)        # 和窗口、标题栏一个底色（native_window.BACKGROUND / CAPTION）
 BG_BOTTOM = (0x2B, 0x17, 0x26)
@@ -99,7 +99,8 @@ def wizard_large(size: tuple[int, int]) -> Image.Image:
 
 
 def wizard_small(size: tuple[int, int]) -> Image.Image:
-    icon = Image.open(BRAND / "icons" / "png" / "icon-day-256.png").convert("RGBA")
+    desk = ROOT / "yuandai" / "webui" / "icons" / "desk" / "yuanshan-day-256.png"      # 和桌面图标一样：远山 · 破晓
+    icon = Image.open(desk if desk.exists() else BRAND / "icons" / "png" / "icon-day-256.png").convert("RGBA")
     return icon.resize(size, Image.LANCZOS)
 
 

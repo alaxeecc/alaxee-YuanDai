@@ -388,13 +388,8 @@ class NativeWindow:
         except Exception:  # noqa: BLE001
             pass
 
-    # -- 桌面图标试用（icon_style）：任务栏 / 窗口左上角的图标换成选的方向这个时段的图，一小时看一次时段
+    # -- 桌面图标（远山，desk_icon）：任务栏 / Alt+Tab / 窗口图标跟着一天四时换天色，十分钟看一次时段
     def _icon_setup(self) -> None:
-        try:
-            from . import icon_style
-            icon_style.on_change(lambda _s: self.apply_icon())
-        except Exception:  # noqa: BLE001
-            return
         self.apply_icon()
 
         def tick() -> None:
@@ -409,26 +404,17 @@ class NativeWindow:
             return False
         try:
             import time
-            from . import icon_style
+            from . import desk_icon
             from .desktop import icon_period
             period = icon_period(time.localtime().tm_hour)
-            style = icon_style.current()
-            src = icon_style.png(period)
-            if src is None:
-                ico = Path(self.icon) if self.icon else None          # 不试用：换回原来的图标
-                key = "orig"
-            else:
-                key = f"{style}-{period}"
-                ico = self.data_dir / "desktop" / f"icon-try-{key}.ico"
-                if not ico.exists():
-                    from PIL import Image
-                    ico.parent.mkdir(parents=True, exist_ok=True)
-                    Image.open(src).convert("RGBA").save(ico, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (256, 256)])
-            if ico is None or not ico.exists() or key == self._icon_key:
+            ico = desk_icon.ico(period)
+            if not ico.exists():
+                ico, period = (Path(self.icon) if self.icon else None), "app"
+            if ico is None or not ico.exists() or period == self._icon_key:
                 return False
             set_window_icon(self.hwnd, ico)
-            self._icon_key = key
-            _icon_note("taskbar", key, "")
+            self._icon_key = period
+            _icon_note("taskbar", f"yuanshan-{period}", "")
             return True
         except Exception as e:  # noqa: BLE001
             print(f"任务栏图标没换成：{type(e).__name__}: {e}", flush=True)

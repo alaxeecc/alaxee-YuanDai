@@ -1075,7 +1075,9 @@ body.mode-her[data-view=chat] .nav.active .ico { background: var(--glass-soft); 
 body:not(.mode-her) .views, body:not([data-view=chat]) .views {
   top: 72px; bottom: 26px; left: max(24px, calc((100vw - 1140px) / 2)); right: max(108px, calc((100vw - 1140px) / 2));
   /* 不用 backdrop-filter：背后的房间本身已经模糊、变暗（只算一次），面板只是半透明，打字、滚动时不用每帧重算模糊 */
-  background: var(--glass); border: 1px solid rgba(255, 255, 255, .09); border-radius: 20px; box-shadow: var(--shadow-lg); overflow: hidden; pointer-events: auto;
+  background: var(--glass); border: 1px solid rgba(255, 255, 255, .09); border-radius: 20px; box-shadow: var(--shadow-lg); pointer-events: auto;
+  /* clip 不是 hidden：hidden 的盒子还能被程序滚动——点到藏起来的单选框时浏览器把它“滚进视野”，整张面板往上跑、滚不回来（12-04 他换桌面图标时） */
+  overflow: clip;
   animation: panel-in 320ms var(--ease-ui); }
 @keyframes panel-in { from { opacity: 0; transform: translateY(8px) scale(.995); } to { opacity: 1; transform: none; } }
 @keyframes panel-out { to { opacity: 0; transform: translateY(6px) scale(.995); } }
@@ -1914,17 +1916,6 @@ body[data-view=chat] .winctl button:hover, body.mode-her[data-view=chat] .winctl
 body[data-view=chat] .winctl [data-win=close]:hover, body.mode-her[data-view=chat] .winctl [data-win=close]:hover { color: var(--x-accent-ink); background: var(--x-accent); }
 
 /* 桌面图标试用：五个方向一排，大图标 + 名字 */
-.icon-try { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 6px; }
-.icon-try-opt { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 6px 10px; border: 1px solid var(--line); border-radius: 14px; cursor: pointer; text-align: center;
-  transition: border-color var(--ui), background var(--ui); }
-.icon-try-opt input { position: absolute; opacity: 0; pointer-events: none; }
-.icon-try-opt img { width: 56px; height: 56px; display: block; margin-bottom: 4px; }
-.icon-try-opt b { font-size: 13px; font-weight: 600; }
-.icon-try-opt small { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
-.icon-try-opt:hover { border-color: var(--velvet); }
-.icon-try-opt:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: var(--accent-soft); }
-.icon-try-opt:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-@media (max-width: 760px) { .icon-try { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 
 
 /* 12-04 他说：主页面（她的房间）的按钮也要做成显隐的——一直显示本来就没必要，以后还可能做成壁纸。
@@ -2237,3 +2228,9 @@ body dialog.pal .pal-it.on .xstar { background: var(--x-accent); opacity: 1; }
 .pal-foot { display: flex; gap: 16px; padding: 9px 18px; border-top: 1px solid var(--x-line); font-size: 11.5px; color: var(--x-faint); letter-spacing: .04em; }
 .pal-foot .pal-k { margin-left: auto; }
 @media (prefers-reduced-motion: reduce) { dialog.pal[open] .pal-box { animation: none; } }
+
+/* 设置 → 界面外观：桌面图标（远山）四时预览，只看 */
+.desk-icons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 4px; }
+.desk-icons figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.desk-icons img { width: 60px; height: 60px; display: block; }
+.desk-icons figcaption { font-size: 12px; color: var(--muted); letter-spacing: .12em; }

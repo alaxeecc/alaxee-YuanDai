@@ -50,7 +50,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutDir}
 OutputBaseFilename=YuanDai-Setup-{#MyVersion}
-SetupIconFile={#SourceDir}\app\yuandai\webui\icons\icon-day.ico
+SetupIconFile={#SourceDir}\app\yuandai\webui\icons\app.ico
 UninstallDisplayIcon={app}\远黛.exe
 UninstallDisplayName=远黛
 UninstallFilesDir={app}\app
@@ -128,6 +128,8 @@ Name: "{autodesktop}\远黛"; Filename: "{app}\远黛.exe"; WorkingDir: "{app}";
 Type: filesandordirs; Name: "{app}\app"
 
 [Run]
+; 桌面图标换过（远山）：让 Windows 重读图标缓存，桌面快捷方式、任务栏固定的图标马上换，不用等重启
+Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden skipifdoesntexist
 ; 手动安装：最后一页勾着“现在打开远黛”；远黛里点“更新”（悄悄安装）：装完自动打开
 Filename: "{app}\远黛.exe"; WorkingDir: "{app}"; Description: "现在打开远黛"; Flags: postinstall nowait
 

@@ -105,6 +105,7 @@ def test_installed_folder_is_launcher_plus_app():
     assert r"UninstallFilesDir={app}\app" in iss and r"UninstallDisplayIcon={app}\远黛.exe" in iss
     for block in (section(iss, "Icons"), section(iss, "Run")):
         targets = re.findall(r'Filename: "([^"]+)"', block)
+        targets = [t for t in targets if t != r"{sys}\ie4uinit.exe"]     # 装完让 Windows 重读图标缓存（桌面图标换过）
         assert targets and set(targets) == {r"{app}\远黛.exe"}, targets
     from yuandai import native_window
     assert section(iss, "Icons").count(f'AppUserModelID: "{native_window.APP_ID}"') == 2   # 固定到任务栏的就是她的窗口
