@@ -141,11 +141,23 @@ def test_page_hands_drag_to_windows_only_after_moving():
     assert block.count("WIN.api.drag(") == 1                             # 按下时不再直接拖，动了才拖
 
 
-def test_old_default_window_size_gets_the_new_ratio():
+def test_old_saved_place_keeps_position_but_takes_the_new_default_size():
+    """12-03：他说“窗口大小是记住的，看不出新的初始大小”。老版本记下的只用位置，大小用新默认；新版本记的原样用。"""
     assert nw.SIZE == (1280, 720)
-    old = {"rect": [100, 80, 1380, 900], "max": False}                    # 老默认 1280×820
-    assert nw.refit(old) == {"rect": [100, 80, 1380, 800], "max": False}
-    scaled = {"rect": [0, 0, 1600, 1025], "max": True}                    # 125% 缩放下的老默认
-    assert nw.refit(scaled)["rect"] == [0, 0, 1600, 900]
-    mine = {"rect": [10, 10, 1110, 810], "max": False}                    # 他自己拖过的大小不碰
-    assert nw.refit(mine) == mine
+    default = {"rect": [0, 0, 1600, 900], "max": False}                  # 新开窗口的默认大小（125% 缩放）
+    old = {"rect": [300, 120, 1900, 1145], "max": False}
+    assert nw.refit(old, default) == {"rect": [300, 120, 1900, 1020], "max": False, "v": nw.PLACE_V}
+    assert nw.refit({"rect": [5, 6, 900, 700], "max": True}, default)["max"] is True
+    mine = {"rect": [10, 10, 1110, 810], "max": False, "v": nw.PLACE_V}   # 用新默认以后他自己拖的
+    assert nw.refit(mine, default) == mine
+    assert nw.refit(old, None) == old
+
+
+def test_cursor_is_no_longer_hidden_by_the_page():
+    from pathlib import Path
+    web = Path(__file__).resolve().parents[1] / "yuandai" / "webui"
+    css = (web / "style.css").read_text(encoding="utf-8")
+    js = (web / "app.js").read_text(encoding="utf-8")
+    assert "cursor: none" not in css                                     # 最大化后鼠标看不见：页面不再藏鼠标
+    assert "function winProbe()" in js and 'yuandaiReport("window"' in js
+    assert wf.cursor_probe(1) == {} or "error" in wf.cursor_probe(1) or "showing" in wf.cursor_probe(1)

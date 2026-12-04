@@ -5783,11 +5783,29 @@ $("#net-check").addEventListener("click", async () => {
 const WIN = { api: null, max: false, last: 0, lx: 0, ly: 0 };
 function winState(s) {
   if (!s) return;
+  if (s.max && !WIN.max) winProbe();
   WIN.max = !!s.max;
   document.body.classList.toggle("win-max", WIN.max);
   const b = $("#winctl [data-win=max]");
   b.title = WIN.max ? "还原" : "最大化";
   b.setAttribute("aria-label", b.title);
+}
+// 12-03 他说最大化以后鼠标在界面上看不见。这边测不到他的电脑：最大化后 6 秒里页面收到了几次鼠标移动、
+// 那时页面是不是在“鼠标不动”的状态、鼠标下面是什么，记进日志和云端（窗口那边也同时看系统里的光标），开发者照着查。一次打开最多 3 回
+let winProbes = 0;
+function winProbe() {
+  if (winProbes >= 3 || !window.yuandaiReport) return;
+  winProbes++;
+  const n = { move: 0, over: 0, down: 0 }, last = { x: -1, y: -1 };
+  const mv = (e) => { n.move++; last.x = e.clientX; last.y = e.clientY; }, ov = () => n.over++, dn = () => n.down++;
+  document.addEventListener("pointermove", mv, true); document.addEventListener("pointerover", ov, true); document.addEventListener("pointerdown", dn, true);
+  setTimeout(() => {
+    document.removeEventListener("pointermove", mv, true); document.removeEventListener("pointerover", ov, true); document.removeEventListener("pointerdown", dn, true);
+    const at = last.x >= 0 ? document.elementFromPoint(last.x, last.y) : null;
+    window.yuandaiReport("window", JSON.stringify({ max: true, ...n, size: [innerWidth, innerHeight], dpr: devicePixelRatio, idle: document.body.classList.contains("ui-idle"),
+      focus: document.hasFocus(), view: document.body.dataset.view, mode, at: at ? (at.id || at.className || at.tagName).toString().slice(0, 40) : "",
+      cursor: at ? getComputedStyle(at).cursor : "" }));
+  }, 6000);
 }
 function winSetup() {
   const api = window.pywebview && window.pywebview.api;

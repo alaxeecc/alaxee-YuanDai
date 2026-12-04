@@ -16,6 +16,9 @@ import sys
 from typing import Any, Callable
 
 WM_NCCALCSIZE = 0x0083
+WM_SETCURSOR = 0x0020
+HTCLIENT = 1
+IDC_ARROW = 32512
 WM_NCLBUTTONDOWN = 0x00A1
 HT = {"caption": 2, "left": 10, "right": 11, "top": 12, "topleft": 13, "topright": 14,
       "bottom": 15, "bottomleft": 16, "bottomright": 17}
@@ -37,6 +40,37 @@ def button_down(user32: Any) -> bool:
     """主键（左键；左右手互换时是右键）现在是不是按着。"""
     vk = VK_RBUTTON if user32.GetSystemMetrics(SM_SWAPBUTTON) else VK_LBUTTON
     return bool(user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+def cursor_probe(hwnd: int) -> dict:
+    """系统里的光标现在什么样：显示着没有（CURSOR_SHOWING）、是不是空光标、指着哪个窗口（是不是远黛的窗口 / 里面的页面）、远黛是不是在前台、最大化没有。
+    只用来记日志查问题（12-03：最大化后鼠标看不见），出错就返回 error。"""
+    if sys.platform != "win32":
+        return {}
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+
+        class CURSORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hCursor", ctypes.c_void_p), ("pt", wintypes.POINT)]
+        ci = CURSORINFO()
+        ci.cbSize = ctypes.sizeof(CURSORINFO)
+        user32.GetCursorInfo(ctypes.byref(ci))
+        user32.WindowFromPoint.argtypes = [wintypes.POINT]
+        user32.WindowFromPoint.restype = wintypes.HWND
+        under = user32.WindowFromPoint(ci.pt)
+        name = ctypes.create_unicode_buffer(80)
+        if under:
+            user32.GetClassNameW(under, name, 80)
+        rc = wintypes.RECT()
+        user32.GetClientRect(wintypes.HWND(hwnd), ctypes.byref(rc))
+        return {"showing": bool(ci.flags & 1), "suppressed": bool(ci.flags & 2), "null": not ci.hCursor,
+                "pt": [ci.pt.x, ci.pt.y], "under": name.value, "ours": bool(under) and (int(under) == hwnd or bool(user32.IsChild(wintypes.HWND(hwnd), under))),
+                "front": int(user32.GetForegroundWindow() or 0) == hwnd, "max": bool(user32.IsZoomed(wintypes.HWND(hwnd))),
+                "client": [rc.right - rc.left, rc.bottom - rc.top]}
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"{type(e).__name__}: {e}"}
 
 
 class Frame:
@@ -68,6 +102,10 @@ class Frame:
                 _fields_ = [("rgrc", wintypes.RECT * 3), ("lppos", ctypes.c_void_p)]
 
             inset = self._max_inset
+            user32.LoadCursorW.restype = ctypes.c_void_p
+            user32.LoadCursorW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            user32.SetCursor.argtypes = [ctypes.c_void_p]
+            arrow = user32.LoadCursorW(None, ctypes.c_void_p(IDC_ARROW))
 
             def proc(hwnd, msg, wp, lp, _uid, _ref):
                 if msg == WM_NCCALCSIZE and wp:
@@ -79,6 +117,14 @@ class Frame:
                         p.rgrc[0].top = top + (inset() if user32.IsZoomed(hwnd) else 0)
                         return r
                     except Exception:  # noqa: BLE001 — 回调里不能抛错
+                        pass
+                # 光标停在窗口自己身上（不是页面那个子窗口；最大化 / 改大小的一瞬间页面还没铺满时会这样）：给个普通箭头，
+                # 不让它落成“没有光标”（12-03 他说最大化以后鼠标在界面上看不见）
+                if msg == WM_SETCURSOR and wp == hwnd and (lp & 0xFFFF) == HTCLIENT:
+                    try:
+                        user32.SetCursor(arrow)
+                        return 1
+                    except Exception:  # noqa: BLE001
                         pass
                 return comctl32.DefSubclassProc(hwnd, msg, wp, lp)
 

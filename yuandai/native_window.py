@@ -31,7 +31,6 @@ APP_ID = "Alaxee.YuanDai"         # 任务栏上单独一组、用远黛的图�
 # 12-03（#238 之后）他说窗口比例不舒服：原来 1280×820 偏方，房间图是 16:9（1365×768），两边被裁掉一截。
 # 改成 16:9：去掉看不见的左右下边框（各 ~8px）后页面正好是 16:9，整间房都看得到
 SIZE = (1280, 720)
-OLD_SIZE = (1280, 820)
 MIN_SIZE = (420, 560)
 
 
@@ -122,17 +121,20 @@ def set_placement(hwnd: int, place: dict) -> bool:
         return False
 
 
-def refit(place: dict) -> dict:
-    """记下的还是老默认大小（1280×820 那个比例，任何缩放下）、他没自己改过：换成新比例，左上角不动、宽不变、高跟着 16:9。
-    他自己拖过大小的不碰。"""
+PLACE_V = 2       # 记下的位置是哪一版默认大小之后的。12-03 改成 16:9 后他说“窗口大小是记住的，看不出新的初始大小”：老版本记下的只用位置，大小换成新默认
+
+
+def refit(place: dict, default: dict | None) -> dict:
+    """老版本（没有 v 或 v < PLACE_V）记下的位置：左上角放回去，大小用这次新开窗口的默认大小（default，已经按屏幕缩放算好）；
+    最大化着的照样最大化。新版本记下的（他用新默认以后自己拖的）原样用。"""
+    if int(place.get("v") or 0) >= PLACE_V or not default:
+        return place
     try:
-        left, top, right, bottom = (int(v) for v in place["rect"])
+        left, top = (int(v) for v in place["rect"][:2])
+        dl, dt, dr, db = (int(v) for v in default["rect"])
     except (KeyError, TypeError, ValueError):
         return place
-    w, h = right - left, bottom - top
-    if w > 0 and abs(h / w - OLD_SIZE[1] / OLD_SIZE[0]) < 0.004:
-        return {**place, "rect": [left, top, right, top + round(w * SIZE[1] / SIZE[0])]}
-    return place
+    return {"rect": [left, top, left + dr - dl, top + db - dt], "max": bool(place.get("max")), "v": PLACE_V}
 
 
 class NativeWindow:
@@ -154,6 +156,7 @@ class NativeWindow:
         self.placed = False                    # 放回上次的位置了没有（只在第一次显示时放）
         self.frame = None                      # window_frame.Frame：标题栏藏起来了（拖动、三个按钮在页面里）
         self._save_timer: threading.Timer | None = None
+        self._probes = 0
         self.hotkey = None                     # hotkey.GlobalHotkey：按 Ctrl+Alt+空格 叫她接电话（窗口收起来也行）
 
     @property
@@ -163,7 +166,7 @@ class NativeWindow:
     def load_placement(self) -> dict | None:
         try:
             place = json.loads(self.placement_file.read_text(encoding="utf-8"))
-            return refit(place) if isinstance(place, dict) and len(place.get("rect") or []) == 4 else None
+            return place if isinstance(place, dict) and len(place.get("rect") or []) == 4 else None
         except (OSError, ValueError):
             return None
 
@@ -174,6 +177,7 @@ class NativeWindow:
         place = get_placement(self.hwnd)
         if not place:
             return
+        place["v"] = PLACE_V
         try:
             self.placement_file.parent.mkdir(parents=True, exist_ok=True)
             self.placement_file.write_text(json.dumps(place), encoding="utf-8")
@@ -212,6 +216,9 @@ class NativeWindow:
             ev = getattr(self.window.events, name, None)
             if ev is not None:
                 ev += self._save_soon
+        ev = getattr(self.window.events, "maximized", None)
+        if ev is not None:
+            ev += self._probe_cursor
         storage = self.data_dir / "desktop" / "webview"
         storage.mkdir(parents=True, exist_ok=True)
         kw: dict[str, Any] = {"gui": "edgechromium", "private_mode": False, "storage_path": str(storage)}
@@ -295,6 +302,30 @@ class NativeWindow:
             print(f"窗口操作没成功：{type(e).__name__}: {e}", flush=True)
             return None
 
+    # -- 12-03 他说：最大化以后鼠标在界面上完全看不见。这边测不到他的电脑：最大化后看几次系统里的光标
+    #    （显不显示、是不是空的、指着的是不是页面那个窗口），记进日志和云端（ui.cursor），开发者照着查。一次运行最多看 3 回
+    def _probe_cursor(self, *_a) -> None:
+        if self._probes >= 3 or self.hwnd is None or sys.platform != "win32":
+            return
+        self._probes += 1
+        threading.Thread(target=self._probe_run, daemon=True, name="cursor-probe").start()
+
+    def _probe_run(self) -> None:
+        import time
+        from .window_frame import cursor_probe
+        samples = []
+        for wait in (0.4, 1.2, 3.0, 6.0):
+            time.sleep(wait - (samples[-1]["t"] if samples else 0))
+            row = cursor_probe(self.hwnd)
+            row["t"] = wait
+            samples.append(row)
+        print(f"最大化后的光标：{json.dumps(samples, ensure_ascii=False)}", flush=True)
+        try:
+            from . import diagnostics as diag
+            diag.event("ui.cursor", samples=samples, n=self._probes)
+        except Exception:  # noqa: BLE001
+            pass
+
     def hide_to_tray(self) -> None:
         """点 × 只是收起来：远黛照常在家里过日子，托盘里再打开（和以前一样）。"""
         self.save_placement()
@@ -313,6 +344,8 @@ class NativeWindow:
                 self.hwnd = int(self.window.native.Handle.ToInt64())
                 print("远黛的窗口显示出来了", flush=True)
                 place = self.load_placement()
+                if place:
+                    place = refit(place, get_placement(self.hwnd))     # 老版本记的：只放回位置，大小用新默认（16:9）
                 if place and not set_placement(self.hwnd, place):
                     print("窗口没能放回上次的位置", flush=True)
                 self.placed = True
