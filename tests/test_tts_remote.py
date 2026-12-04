@@ -72,8 +72,12 @@ def test_secret_script_and_host_cleaning():
     assert m["repo"] == tts_remote.REPO
     assert "--api-key-file" in script and "--ssl-cert-file" in script and "llama-b12894" not in script.split("TAG=")[0]
     assert re.search(r"releases/download/\$TAG/llama-\$TAG-bin-ubuntu-\$ARCH\.tar\.gz", script)
-    if shutil.which("bash"):                                    # Windows 上一般没有 bash：只在有的时候查语法
-        assert subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True, encoding="utf-8").returncode == 0
+    bash = shutil.which("bash")
+    if bash and "system32" in bash.lower():                      # Windows 的 bash.exe 是 WSL 的入口，没装 Linux 时跑不了
+        git = shutil.which("git")
+        bash = next((str(b) for b in ([Path(git).resolve().parent.parent / "bin" / "bash.exe"] if git else []) if b.exists()), None)
+    if bash:                                                     # 有能用的 bash（Linux / Git 自带的）才查语法
+        assert subprocess.run([bash, "-n"], input=script, text=True, capture_output=True, encoding="utf-8").returncode == 0
     assert tts_remote.clean_host(" https://140.238.1.2:8443/ ") == "140.238.1.2"
     assert tts_remote.clean_host("ubuntu@140.238.1.2") == "140.238.1.2"
     assert tts_remote.clean_host("我的服务器") == ""
