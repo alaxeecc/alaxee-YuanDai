@@ -24,7 +24,7 @@ pytestmark = [pytest.mark.skipif(shutil.which("git") is None, reason="要 git"),
 
 
 def git(cwd, *args):
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True, encoding="utf-8").stdout.strip()
 
 
 @pytest.fixture
@@ -57,9 +57,9 @@ def test_first_write_in_a_git_project_goes_to_a_copy(reg, site):
     r, bench = reg
     out = r.call("write_file", {"path": str(site / "index.html"), "content": "<h1>new</h1>\n"})
     assert "副本" in out and "workbench_finish" in out
-    assert (site / "index.html").read_text() == "<h1>old</h1>\n"          # 他的项目没动
+    assert (site / "index.html").read_text(encoding="utf-8") == "<h1>old</h1>\n"          # 他的项目没动
     copy = Path(bench.open_copies("t1")[0]["copy"])
-    assert (copy / "index.html").read_text() == "<h1>new</h1>\n"
+    assert (copy / "index.html").read_text(encoding="utf-8") == "<h1>new</h1>\n"
     assert bench.root in copy.parents
     # 之后读这个项目、在里面跑命令，都是副本里的
     assert "new" in r.call("read_file", {"path": str(site / "index.html")})
@@ -73,12 +73,12 @@ def test_finish_runs_the_check_and_only_merges_when_it_passes(reg, site):
     r.call("write_file", {"path": str(site / "index.html"), "content": "<h1>oops</h1>\n"})
     out = r.call("workbench_finish", {"summary": "改标题", "check": "sh check.sh"})
     assert "检查没过" in out and "没有合并" in out
-    assert (site / "index.html").read_text() == "<h1>old</h1>\n"
+    assert (site / "index.html").read_text(encoding="utf-8") == "<h1>old</h1>\n"
     assert bench.open_copies("t1")                                       # 副本留着接着改
     r.call("edit_file", {"path": str(site / "index.html"), "old_text": "oops", "new_text": "new"})
     out = r.call("workbench_finish", {"summary": "改标题", "check": "sh check.sh"})
     assert "已经合并回 site" in out, out
-    assert (site / "index.html").read_text() == "<h1>new</h1>\n"
+    assert (site / "index.html").read_text(encoding="utf-8") == "<h1>new</h1>\n"
     assert "远黛：改标题" in git(site, "log", "-1", "--format=%s")
     assert git(site, "status", "--porcelain") == ""
     assert not bench.open_copies("t1") and git(site, "worktree", "list").count("\n") == 0
@@ -89,7 +89,7 @@ def test_finish_runs_the_check_and_only_merges_when_it_passes(reg, site):
     # 撤回：退掉那次合并（新加一次提交）
     res = bench.undo("t1")
     assert res["ok"], res
-    assert (site / "index.html").read_text() == "<h1>old</h1>\n"
+    assert (site / "index.html").read_text(encoding="utf-8") == "<h1>old</h1>\n"
     assert bench.state("t1")["copies"][0]["status"] == UNDONE
     assert bench.brief("t1")["undoable"] is False
 
@@ -97,18 +97,18 @@ def test_finish_runs_the_check_and_only_merges_when_it_passes(reg, site):
 def test_merge_refuses_when_his_project_has_uncommitted_changes_to_the_same_file(reg, site):
     r, bench = reg
     r.call("write_file", {"path": str(site / "index.html"), "content": "<h1>new</h1>\n"})
-    (site / "index.html").write_text("<h1>his own edit</h1>\n")
+    (site / "index.html").write_text("<h1>his own edit</h1>\n", encoding="utf-8")
     out = r.call("workbench_finish", {"summary": "改标题", "skip_check": True})
     assert "合并回 site 没成" in out
-    assert (site / "index.html").read_text() == "<h1>his own edit</h1>\n"
+    assert (site / "index.html").read_text(encoding="utf-8") == "<h1>his own edit</h1>\n"
     assert bench.open_copies("t1")[0]["status"] == OPEN
 
 
 def test_node_modules_and_env_are_available_but_never_committed(reg, site):
     r, bench = reg
     (site / "node_modules" / "pkg").mkdir(parents=True)
-    (site / "node_modules" / "pkg" / "index.js").write_text("x")
-    (site / ".env").write_text("TOKEN=1")
+    (site / "node_modules" / "pkg" / "index.js").write_text("x", encoding="utf-8")
+    (site / ".env").write_text("TOKEN=1", encoding="utf-8")
     r.call("write_file", {"path": str(site / "index.html"), "content": "<h1>new</h1>\n"})
     copy = Path(bench.open_copies("t1")[0]["copy"])
     assert (copy / "node_modules" / "pkg" / "index.js").exists() and (copy / ".env").exists()
@@ -129,7 +129,7 @@ def test_finish_without_changes_just_closes_the_copy(reg, site):
 def test_detect_check(tmp_path):
     b = Workbench(tmp_path / "data")
     (tmp_path / "a").mkdir()
-    (tmp_path / "a" / "package.json").write_text('{"scripts": {"build": "vite build", "test": "vitest"}}')
+    (tmp_path / "a" / "package.json").write_text('{"scripts": {"build": "vite build", "test": "vitest"}}', encoding="utf-8")
     assert b.detect_check(tmp_path / "a") == "npm run build"
     (tmp_path / "b" / "tests").mkdir(parents=True)
     assert b.detect_check(tmp_path / "b") == "python -m pytest -q -x"
@@ -140,15 +140,15 @@ def test_plain_files_are_saved_before_changing_and_undo_puts_them_back(reg, tmp_
     r, bench = reg
     f = tmp_path / "work" / "notes" / "clash.yaml"
     f.parent.mkdir(parents=True)
-    f.write_text("port: 7890\n")
+    f.write_text("port: 7890\n", encoding="utf-8")
     r.call("edit_file", {"path": str(f), "old_text": "7890", "new_text": "7897"})
     r.call("write_file", {"path": str(f), "content": "broken"})
     r.call("write_file", {"path": str(f.parent / "new.txt"), "content": "hi"})
-    assert f.read_text() == "broken"
+    assert f.read_text(encoding="utf-8") == "broken"
     assert bench.brief("t1")["undoable"]
     res = bench.undo("t1")
     assert res["ok"], res
-    assert f.read_text() == "port: 7890\n"                 # 回到这个任务第一次改之前
+    assert f.read_text(encoding="utf-8") == "port: 7890\n"                 # 回到这个任务第一次改之前
     assert not (f.parent / "new.txt").exists()
 
 
@@ -156,7 +156,7 @@ def test_no_task_or_no_workbench_means_old_behaviour(tmp_path, site):
     s = Settings(working_dir=tmp_path / "work", data_dir=tmp_path / "data", model="fake", allow_shell=True)
     r = ToolRegistry(s)
     r.call("write_file", {"path": str(site / "index.html"), "content": "direct"})
-    assert (site / "index.html").read_text() == "direct"
+    assert (site / "index.html").read_text(encoding="utf-8") == "direct"
 
 
 def test_own_program_and_data_are_not_his_projects(tmp_path, site):
@@ -179,10 +179,10 @@ def test_python_hook_only_affects_her_commands(tmp_path):
              "i = [n for n, x in enumerate(sys.path) if 'site-packages' in x or x == os.environ.get('YUANDAI_WORK_PY')]; "
              "print(sys.path[i[0]]); print(os.environ.get('PIP_TARGET', '-')); import json; print(json.__name__)")
     env = {k: v for k, v in os.environ.items() if k not in ("YUANDAI_WORK_PY", "PIP_TARGET")}
-    plain = subprocess.run([sys.executable, "-c", probe, str(lib)], env=env, capture_output=True, text=True).stdout
+    plain = subprocess.run([sys.executable, "-c", probe, str(lib)], env=env, capture_output=True, text=True, encoding="utf-8").stdout
     assert str(b.py_lib) not in plain and plain.split("\n")[1] == "-"     # 远黛自己运行时：什么都不变
     env.update(b.py_env())
-    hers = subprocess.run([sys.executable, "-c", probe, str(lib)], env=env, capture_output=True, text=True).stdout
+    hers = subprocess.run([sys.executable, "-c", probe, str(lib)], env=env, capture_output=True, text=True, encoding="utf-8").stdout
     assert hers.split("\n")[0] == str(b.py_lib) and hers.split("\n")[1] == str(b.py_lib)
 
 
@@ -206,7 +206,7 @@ def test_agent_reminds_once_about_unmerged_copy_and_records_events(tmp_path, sit
     agent.progress = lambda _l: None
     agent.acceptance = False
     res = agent.chat("把网站标题改成 new")
-    assert (site / "index.html").read_text() == "<h1>new</h1>\n"
+    assert (site / "index.html").read_text(encoding="utf-8") == "<h1>new</h1>\n"
     reminded = [m for msgs in llm.calls for m in msgs if "还没合并回他的项目" in str(m.get("content"))]
     assert reminded
     types = [e["type"] for e in agent.tasks.events(res.task_id)]
@@ -239,7 +239,7 @@ def test_server_wires_the_workbench_and_he_can_undo_from_the_task_page(tmp_path,
         assert c.get(f"/api/tasks/{run.task_id}").json()["workbench"]["copies"][0]["files"] == ["index.html"]
         r = c.post(f"/api/tasks/{run.task_id}/workbench/undo").json()
         assert r["ok"] and not r["workbench"]["undoable"]
-        assert (site / "index.html").read_text() == "<h1>old</h1>\n"
+        assert (site / "index.html").read_text(encoding="utf-8") == "<h1>old</h1>\n"
         assert st.agent.tasks.meta(run.task_id)["status"] == "completed"          # 撤回不改任务状态
         assert "workbench.undone" in [e["type"] for e in st.agent.tasks.events(run.task_id)]
         assert c.post("/api/tasks/nope/workbench/undo").status_code == 404

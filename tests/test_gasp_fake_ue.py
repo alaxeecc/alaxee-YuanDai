@@ -82,7 +82,7 @@ def make_fake(tmp: Path, project: Path, assets: dict, actor_mesh=None):
                 f = Path(dest, *p[len("/Game/"):].split("/"))
                 f = f.with_name(f.name + ".uasset")
                 f.parent.mkdir(parents=True, exist_ok=True)
-                f.write_text("")
+                f.write_text("", encoding="utf-8")
 
         def create_asset(self, name, path, cls, factory):
             a = cls(f"{path}/{name}.{name}")

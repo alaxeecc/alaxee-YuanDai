@@ -89,7 +89,7 @@ def test_classify_reports_junk_but_never_core_or_used(tmp_path):
     core = CoreIndex(tmp_path / "core.json")
     ms = [Memory(content="用户叫小林", id="a", kind="fact"), Memory(content="而而而起来吧", id="b", kind="fact"),
           Memory(content="asdfgh", id="c", kind="fact"), Memory(content="用户对花生过敏", id="d", kind="fact")]
-    (tmp_path / "core.json").write_text(json.dumps({"items": {"d": {"core": True, "by": "use", "ask": False, "limit": 0}}}))
+    (tmp_path / "core.json").write_text(json.dumps({"items": {"d": {"core": True, "by": "use", "ask": False, "limit": 0}}}), encoding="utf-8")
     found = []
     reply = {"core": ["a"], "asks": [], "limits": {}, "junk": {"a": "asr", "b": "asr", "c": "typo", "zz": "asr", "d": "asr"}}
     core.classify(ms, lambda: FakeLLM(reply), on_junk=found.extend)
@@ -99,7 +99,7 @@ def test_classify_reports_junk_but_never_core_or_used(tmp_path):
 
 def test_old_classified_memories_get_one_junk_check(tmp_path):
     core = CoreIndex(tmp_path / "core.json")
-    (tmp_path / "core.json").write_text(json.dumps({"items": {"a": {"core": False, "by": "model", "at": 1}}}))
+    (tmp_path / "core.json").write_text(json.dumps({"items": {"a": {"core": False, "by": "model", "at": 1}}}), encoding="utf-8")
     assert [m.id for m in core.pending([Memory(content="x", id="a")])] == ["a"]
 
 

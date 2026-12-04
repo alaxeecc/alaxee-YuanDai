@@ -14,7 +14,7 @@ def test_find_app_browser_prefers_edge(tmp_path):
     chrome = tmp_path / "pf" / "Google" / "Chrome" / "Application" / "chrome.exe"
     for f in (edge, chrome):
         f.parent.mkdir(parents=True)
-        f.write_text("")
+        f.write_text("", encoding="utf-8")
     env = {"YD_FAKE_WINDOWS": "1", "PROGRAMFILES(X86)": str(tmp_path / "x86"), "PROGRAMFILES": str(tmp_path / "pf")}
     assert desktop.find_app_browser(env) == str(edge)
     edge.unlink()
@@ -127,6 +127,7 @@ def _launcher(monkeypatch, tmp_path, codes):
     monkeypatch.setattr(launch, "venv_python", lambda: Path(sys.executable))
     monkeypatch.setattr(launch, "venv_pythonw", lambda: Path("pythonw.exe"))
     monkeypatch.setattr(launch, "install_voice", lambda py: None)
+    monkeypatch.setattr(launch, "install_window", lambda py: None)   # 不然在 Windows 上真的去装 pywebview
     monkeypatch.setattr(launch, "ensure_requirements", lambda py, desktop: True)
     monkeypatch.setattr(launch, "launcher_changed", lambda: False)
     monkeypatch.setattr(launch, "note", lambda text: None)
@@ -174,6 +175,7 @@ def test_launcher_desktop_uses_pythonw_without_window(monkeypatch, tmp_path):
     monkeypatch.setattr(launch, "venv_python", lambda: Path(sys.executable))
     monkeypatch.setattr(launch, "venv_pythonw", lambda: Path("pythonw.exe"))
     monkeypatch.setattr(launch, "install_voice", lambda py: None)
+    monkeypatch.setattr(launch, "install_window", lambda py: None)   # 不然在 Windows 上真的去装 pywebview
     digest = __import__("hashlib").sha256(launch.REQUIREMENTS.read_bytes()).hexdigest()
     stamp = tmp_path / "stamp"
     stamp.write_text(digest, encoding="utf-8")
@@ -222,6 +224,7 @@ def test_launcher_setup_desktop_installs_then_starts(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(launch, "ensure_requirements", lambda py, desktop=False: True)
     monkeypatch.setattr(launch, "install_voice", lambda py: None)
+    monkeypatch.setattr(launch, "install_window", lambda py: None)   # 不然在 Windows 上真的去装 pywebview
     monkeypatch.setattr(launch.subprocess, "run", lambda cmd, **k: calls.append(("run", cmd)) or type("R", (), {"returncode": 0})())
     monkeypatch.setattr(launch.subprocess, "Popen", lambda cmd, **k: calls.append(("popen", cmd)))
     assert launch.setup_desktop(tmp_path / "py") == 0

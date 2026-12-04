@@ -26,7 +26,7 @@ NEW_TEST = "from calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5
 
 def git(cwd, *args):
     return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True,
-                          capture_output=True, text=True).stdout
+                          capture_output=True, text=True, encoding="utf-8").stdout
 
 
 @pytest.fixture

@@ -108,7 +108,7 @@ def test_find_editor_from_launcher_list(tmp_path, monkeypatch):
     eng = tmp_path / "Epic Games" / "UE_5.8"
     exe = eng / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
     exe.parent.mkdir(parents=True)
-    exe.write_text("")
+    exe.write_text("", encoding="utf-8")
     dat = tmp_path / "LauncherInstalled.dat"
     dat.write_text(json.dumps({"InstallationList": [
         {"AppName": "UE_5.4", "InstallLocation": str(tmp_path / "nope")},
@@ -130,7 +130,7 @@ def test_install_copies_gasp_script(tmp_path):
 def test_gasp_runs_editor_then_retargets_in_open_project(tmp_path, monkeypatch):
     g, t = _project(tmp_path, "GASP"), _project(tmp_path, "KpopGirlRyu")
     exe = tmp_path / "UnrealEditor.exe"
-    exe.write_text("")
+    exe.write_text("", encoding="utf-8")
     calls = {}
 
     def runner(cmd, env, timeout):
@@ -160,7 +160,7 @@ def test_gasp_runs_editor_then_retargets_in_open_project(tmp_path, monkeypatch):
 def test_gasp_stops_when_export_left_no_manifest(tmp_path, monkeypatch):
     g, t = _project(tmp_path, "GASP"), _project(tmp_path, "KpopGirlRyu")
     exe = tmp_path / "UnrealEditor.exe"
-    exe.write_text("")
+    exe.write_text("", encoding="utf-8")
     monkeypatch.setattr(ue_body, "run_python", lambda *a, **k: (_ for _ in ()).throw(AssertionError("不该跑")))
     out = ue_body.gasp(g, t, tmp_path / "data", editor=exe, runner=lambda *a, **k: None)
     text = "\n".join(out)

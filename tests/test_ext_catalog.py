@@ -19,7 +19,7 @@ def scripts(tmp_path, monkeypatch):
 def _touch(d: Path, name: str) -> Path:
     import os
     p = d / (name + (".exe" if os.name == "nt" else ""))
-    p.write_text("")
+    p.write_text("", encoding="utf-8")
     return p
 
 
@@ -43,29 +43,29 @@ def test_catalog_is_well_formed():
 
 def test_add_keeps_other_servers_and_uses_found_runtime(tmp_path, scripts):
     cfg = tmp_path / "mcp.json"
-    cfg.write_text(json.dumps({"mcpServers": {"mine": {"command": "python", "args": ["x.py"]}}, "other": 1}))
+    cfg.write_text(json.dumps({"mcpServers": {"mine": {"command": "python", "args": ["x.py"]}}, "other": 1}), encoding="utf-8")
     with pytest.raises(ValueError, match="准备运行环境"):
         ec.add_mcp(cfg, ec.get("browser"))                 # 还没有 npx
     npx = _touch(scripts, "npx")
     ec.add_mcp(cfg, ec.get("browser"))
-    data = json.loads(cfg.read_text())
+    data = json.loads(cfg.read_text(encoding="utf-8"))
     assert data["other"] == 1 and data["mcpServers"]["mine"] == {"command": "python", "args": ["x.py"]}
     assert data["mcpServers"]["browser"]["command"] == str(npx)
     ec.add_mcp(cfg, ec.get("browser"))                     # 再加一次：原地更新，不报错
     assert ec.remove_mcp(cfg, ec.get("browser")) is True
-    assert "browser" not in json.loads(cfg.read_text())["mcpServers"]
+    assert "browser" not in json.loads(cfg.read_text(encoding="utf-8"))["mcpServers"]
     assert ec.remove_mcp(cfg, ec.get("browser")) is False
 
 
 def test_never_overwrites_users_own_server(tmp_path, scripts):
     _touch(scripts, "npx")
     cfg = tmp_path / "mcp.json"
-    cfg.write_text(json.dumps({"mcpServers": {"browser": {"url": "https://example.com/mcp"}}}))
+    cfg.write_text(json.dumps({"mcpServers": {"browser": {"url": "https://example.com/mcp"}}}), encoding="utf-8")
     with pytest.raises(ValueError, match="不是这里加的"):
         ec.add_mcp(cfg, ec.get("browser"))
     with pytest.raises(ValueError, match="不是这里加的"):
         ec.remove_mcp(cfg, ec.get("browser"))
-    assert json.loads(cfg.read_text())["mcpServers"]["browser"] == {"url": "https://example.com/mcp"}
+    assert json.loads(cfg.read_text(encoding="utf-8"))["mcpServers"]["browser"] == {"url": "https://example.com/mcp"}
     ov = ec.overview({"skills": [], "mcp": {"servers": []}}, cfg, True)
     item = next(x for x in ov["items"] if x["id"] == "browser")
     assert item["conflict"] and not item["added"]
@@ -74,10 +74,10 @@ def test_never_overwrites_users_own_server(tmp_path, scripts):
 def test_bad_config_is_not_touched(tmp_path, scripts):
     _touch(scripts, "npx")
     cfg = tmp_path / "mcp.json"
-    cfg.write_text("{ 不是 json")
+    cfg.write_text("{ 不是 json", encoding="utf-8")
     with pytest.raises(ValueError):
         ec.add_mcp(cfg, ec.get("docs"))
-    assert cfg.read_text() == "{ 不是 json"
+    assert cfg.read_text(encoding="utf-8") == "{ 不是 json"
 
 
 def test_overview_states(tmp_path, scripts):
@@ -144,12 +144,12 @@ def test_platform_account_is_a_remote_server_and_token_stays_out_of_mcp_json(tmp
     cfg = tmp_path / "mcp.json"
     gh = ec.get("github")
     ec.add_mcp(cfg, gh)                                    # 没有 npx / uvx 也能加
-    spec = json.loads(cfg.read_text())["mcpServers"]["github"]
+    spec = json.loads(cfg.read_text(encoding="utf-8"))["mcpServers"]["github"]
     assert spec["url"] == "https://api.githubcopilot.com/mcp/"
     assert spec["headers"]["Authorization"] == "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}"
     assert spec["headers"]["X-MCP-Toolsets"].startswith("default,") and "actions" in spec["headers"]["X-MCP-Toolsets"]
     from yuandai.mcp_client import validate_config_text
-    validate_config_text(cfg.read_text())
+    validate_config_text(cfg.read_text(encoding="utf-8"))
     ov = ec.overview({"skills": [], "mcp": {"servers": [{"name": "github", "status": "connected", "tools": [{}] * 40}]}},
                      cfg, False, {})
     it = next(x for x in ov["items"] if x["id"] == "github")
@@ -158,19 +158,19 @@ def test_platform_account_is_a_remote_server_and_token_stays_out_of_mcp_json(tmp
     ov = ec.overview({"skills": [], "mcp": {"servers": []}}, cfg, False, {"GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_x"})
     assert next(x for x in ov["items"] if x["id"] == "github")["secret"]["saved"] is True
     ec.upgrade_config(cfg)                                 # 升级旧写法不会碰远程服务
-    assert json.loads(cfg.read_text())["mcpServers"]["github"] == spec
+    assert json.loads(cfg.read_text(encoding="utf-8"))["mcpServers"]["github"] == spec
     assert ec.remove_mcp(cfg, gh) is True
 
 
 def test_users_own_github_server_is_left_alone(tmp_path, scripts):
     cfg = tmp_path / "mcp.json"
     mine = {"command": "docker", "args": ["run", "-i", "ghcr.io/github/github-mcp-server"]}
-    cfg.write_text(json.dumps({"mcpServers": {"github": mine}}))
+    cfg.write_text(json.dumps({"mcpServers": {"github": mine}}), encoding="utf-8")
     with pytest.raises(ValueError, match="不是这里加的"):
         ec.add_mcp(cfg, ec.get("github"))
     with pytest.raises(ValueError, match="不是这里加的"):
         ec.remove_mcp(cfg, ec.get("github"))
-    assert json.loads(cfg.read_text())["mcpServers"]["github"] == mine
+    assert json.loads(cfg.read_text(encoding="utf-8"))["mcpServers"]["github"] == mine
 
 
 def test_check_secret_asks_the_platform_who_it_is():
@@ -200,9 +200,9 @@ def test_remove_env_value_keeps_other_lines(tmp_path):
     from yuandai.config import read_env_file, remove_env_value, write_env_value
     p = tmp_path / ".env"
     assert remove_env_value(p, "X") is False
-    p.write_text("# 注释 GITHUB_PERSONAL_ACCESS_TOKEN=\nA=1\nexport GITHUB_PERSONAL_ACCESS_TOKEN=ghp_x\nB=2\n")
+    p.write_text("# 注释 GITHUB_PERSONAL_ACCESS_TOKEN=\nA=1\nexport GITHUB_PERSONAL_ACCESS_TOKEN=ghp_x\nB=2\n", encoding="utf-8")
     assert remove_env_value(p, "GITHUB_PERSONAL_ACCESS_TOKEN") is True
-    assert read_env_file(p) == {"A": "1", "B": "2"} and p.read_text().startswith("# 注释")
+    assert read_env_file(p) == {"A": "1", "B": "2"} and p.read_text(encoding="utf-8").startswith("# 注释")
     write_env_value(p, "C", "3")
     assert read_env_file(p)["C"] == "3"
 
@@ -218,7 +218,7 @@ def test_his_edge_config_becomes_her_own_edge_without_a_window(tmp_path, scripts
     cfg.write_text(json.dumps({"mcpServers": {"browser": his, "other": {"command": "x"}}}), encoding="utf-8")
     undone = []
     assert ec.upgrade_config(cfg, on_left_his_edge=lambda: undone.append(1)) == ["browser"]
-    data = json.loads(cfg.read_text())["mcpServers"]
+    data = json.loads(cfg.read_text(encoding="utf-8"))["mcpServers"]
     assert data["browser"] == {"command": his["command"], "args": ec.get("browser")["spec"]["args"]}
     assert "--headless" in data["browser"]["args"] and "edge-profile" in data["browser"]["args"]
     assert data["other"] == {"command": "x"} and undone == [1]
@@ -237,10 +237,10 @@ def test_older_browser_configs_get_her_profile_and_no_window(tmp_path, scripts):
         cfg.write_text(json.dumps({"mcpServers": {"browser": {"command": "npx", "args": args}}}), encoding="utf-8")
         assert {x["id"]: x for x in ec.overview({}, cfg, True)["items"]}["browser"]["added"]
         assert ec.upgrade_config(cfg) == ["browser"]
-        assert json.loads(cfg.read_text())["mcpServers"]["browser"]["args"] == new[:-1] + [profile]
+        assert json.loads(cfg.read_text(encoding="utf-8"))["mcpServers"]["browser"]["args"] == new[:-1] + [profile]
         assert ec.upgrade_config(cfg) == []
     mine = {"command": "npx", "args": ["mine.js"]}
     cfg.write_text(json.dumps({"mcpServers": {"browser": mine}}), encoding="utf-8")
-    assert ec.upgrade_config(cfg) == [] and json.loads(cfg.read_text())["mcpServers"]["browser"] == mine
+    assert ec.upgrade_config(cfg) == [] and json.loads(cfg.read_text(encoding="utf-8"))["mcpServers"]["browser"] == mine
     with pytest.raises(ValueError, match="不是这里加的"):
         ec.add_mcp(cfg, ec.get("browser"))

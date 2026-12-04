@@ -90,7 +90,7 @@ def start_pi_shim():
         print("（没装 memory/supabase 的依赖，云端记忆只检查界面；装法：cd memory/supabase && npm ci --ignore-scripts）")
         return None
     p = subprocess.Popen(["node", "shim.mjs"], cwd=shim_dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                         env={k: v for k, v in os.environ.items() if not k.startswith("PG")}, creationflags=NO_WINDOW)
+                         env={k: v for k, v in os.environ.items() if not k.startswith("PG")}, creationflags=NO_WINDOW, encoding="utf-8")
     line = p.stdout.readline().strip()
     return (p, line) if line.startswith("{") else None
 

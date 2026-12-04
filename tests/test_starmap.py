@@ -58,7 +58,7 @@ S.set(mems, "雨天7");
 console.log(JSON.stringify({ stars: S.stars.length, groups: S.groups.map((g) => g.g.id), threads: S.threads.length,
   links: S.links.length, bright, dim, hits: S.hits.size, finite: S.stars.every((s) => isFinite(s.x) && isFinite(s.y)) }));
 """ % json.dumps(str(WEB / "starmap.js"))
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30, encoding="utf-8")
     assert out.returncode == 0, out.stderr
     r = json.loads(out.stdout)
     assert r["stars"] == 120 and r["finite"]
@@ -110,7 +110,7 @@ console.log(JSON.stringify({ same, arms: about.arms.map((a) => a.name), flew, ok
   marks: S.marks.length, ring: self.stars.length, finite: S.stars.every((x) => isFinite(x.z)),
   epNewestRight: ep.stars[0].x > ep.stars[ep.stars.length - 1].x }));
 """ % json.dumps(str(WEB / "starmap.js"))
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30, encoding="utf-8")
     assert out.returncode == 0, out.stderr
     r = json.loads(out.stdout)
     assert r["same"] and r["finite"]

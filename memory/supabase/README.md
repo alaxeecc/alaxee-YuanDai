@@ -1,6 +1,6 @@
 # PI 云端 v1（Supabase）
 
-长期记忆与任务经历的权威保存方。远黛只通过 `public.pi_*` 函数（Data API：`POST /rest/v1/rpc/pi_*`）访问，
+长期记忆与任务经历的权威保存方（**记忆以云端为准**，用户 2026-12-05 定；远黛本机的 `data/pi/cache.jsonl` 只是缓存，同步时被这里的整份内容覆盖）。远黛只通过 `public.pi_*` 函数（Data API：`POST /rest/v1/rpc/pi_*`）访问，
 用 **publishable key + 用户登录后的 JWT**；secret / service_role key 永远不进远黛。
 
 - 项目：`alaxee-momory`（原名 alaxee-intelligence，2026-11-23 用户改名；`tctpvythljtfetyeyelc`），免费版。另一个项目 `Alaxee-start` 与此无关，不要动。

@@ -66,7 +66,7 @@ def test_new_computer_gets_everything_back(shim, tmp_path):
     assert "deepseek-flash" in got and "晚晴" in got and "E:/B" in got and "D:/A" not in got   # 数据放哪保留这台的
     assert (tmp_path / "B" / ".env").read_text(encoding="utf-8") == "YUANDAI_API_KEY=sk-real\nTAVILY_API_KEY=tv-1\n"
     assert oct((tmp_path / "B" / ".env").stat().st_mode & 0o777) == "0o600"
-    assert json.loads((tmp_path / "B" / "ventures" / "ventures.json").read_text())["v1"]["ledger"][0]["amount"] == 12
+    assert json.loads((tmp_path / "B" / "ventures" / "ventures.json").read_text(encoding="utf-8"))["v1"]["ledger"][0]["amount"] == 12
     backups = list((tmp_path / "B" / "pi" / "settings_backup").glob("settings-*.bak"))
     assert len(backups) == 1 and "default" in backups[0].read_text(encoding="utf-8")       # 被盖掉的先留了一份
     # 再同步一次：什么都不动（保留本机 data_dir 不会被当成本机改了、来回推）
@@ -84,15 +84,15 @@ def test_changes_flow_both_ways_and_newer_wins(shim, tmp_path):
     write(tmp_path / "B" / ".env", "YUANDAI_API_KEY=sk-2\n")                 # 在 B 上换了 Key
     assert sb.sync(b.client)["pushed"] == ["env"]
     assert sa.sync(a.client)["pulled"] == ["env"]
-    assert (tmp_path / "A" / ".env").read_text() == "YUANDAI_API_KEY=sk-2\n"
+    assert (tmp_path / "A" / ".env").read_text(encoding="utf-8") == "YUANDAI_API_KEY=sk-2\n"
 
     # 两边都改了：B 后改 → 用 B 的；A 再同步时拿到 B 的
     write(tmp_path / "A" / ".env", "YUANDAI_API_KEY=sk-A\n", mtime=time.time() - 50)
     write(tmp_path / "B" / ".env", "YUANDAI_API_KEY=sk-B\n")
     assert sb.sync(b.client)["pushed"] == ["env"]
     r = sa.sync(a.client)
-    assert r["pulled"] == ["env"] and (tmp_path / "A" / ".env").read_text() == "YUANDAI_API_KEY=sk-B\n"
-    assert any(p.read_text() == "YUANDAI_API_KEY=sk-A\n" for p in (tmp_path / "A" / "pi" / "settings_backup").glob("env-*.bak"))
+    assert r["pulled"] == ["env"] and (tmp_path / "A" / ".env").read_text(encoding="utf-8") == "YUANDAI_API_KEY=sk-B\n"
+    assert any(p.read_text(encoding="utf-8") == "YUANDAI_API_KEY=sk-A\n" for p in (tmp_path / "A" / "pi" / "settings_backup").glob("env-*.bak"))
 
     # 云端也留着上一份（覆盖错了能找回）
     prev = a.client.rpc("pi_settings_get", names=["env"], prev=True)["settings"]
@@ -150,7 +150,7 @@ def test_ui_prefs_endpoint_keeps_only_interface_prefs(tmp_path):
     assert r["prefs"] == {"yuandai-theme": "night", "yd-switch-chip": "x"} and r["at"] > 0
     again = c.post("/api/ui-prefs", json={"prefs": {"yuandai-theme": "night", "yd-switch-chip": "x"}}).json()
     assert again["at"] == r["at"]                                               # 没变不重写（云端不会当成新改动）
-    assert json.loads((tmp_path / "data" / "ui_prefs.json").read_text())["prefs"]["yuandai-theme"] == "night"
+    assert json.loads((tmp_path / "data" / "ui_prefs.json").read_text(encoding="utf-8"))["prefs"]["yuandai-theme"] == "night"
     assert state.pi.settings is not None and state.pi.settings.path("ui") == tmp_path / "data" / "ui_prefs.json"
     state.pi.stop()
 
