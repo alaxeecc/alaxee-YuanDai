@@ -405,9 +405,10 @@ class ReleaseUpdates:
                          name="新版安装包")
                 if not sha:
                     with open(target, "rb") as f:
-                        if f.read(2) != b"MZ":
-                            target.unlink()
-                            raise DownloadError("下下来的不是安装程序")
+                        head = f.read(2)
+                    if head != b"MZ":             # 先关上再删：Windows 上开着的文件删不掉（WinError 32）
+                        target.unlink()
+                        raise DownloadError("下下来的不是安装程序")
             except (DownloadError, KeyError, OSError) as e:
                 raise ValueError(f"新版下载没成，什么都没动：{e}") from e
             (folder / PENDING).write_text(json.dumps({"installer": str(target), "version": rel.get("tag_name", ""),

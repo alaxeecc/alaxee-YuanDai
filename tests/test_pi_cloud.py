@@ -97,7 +97,7 @@ def _start_shim(**extra_env):
     p = subprocess.Popen(["node", str(SHIM_DIR / "shim.mjs")], cwd=SHIM_DIR, stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                          env={"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "/tmp"),
-                              "SHIM_TOKEN_TTL": "3600", **extra_env})
+                              "SHIM_TOKEN_TTL": "3600", **extra_env}, encoding="utf-8")
     line = p.stdout.readline()
     if not line:
         p.kill()
@@ -155,7 +155,7 @@ def test_login_claim_sync_and_second_device(shim, tmp_path):
     mgr.sign_in("owner@example.com", "secret123")
     assert mgr.client.signed_in and mgr.client.email == "owner@example.com"
     assert oct(stat.S_IMODE((tmp_path / "pi" / "pi" / "session.json").stat().st_mode)) == "0o600"
-    assert "secret123" not in (tmp_path / "pi" / "pi" / "session.json").read_text()
+    assert "secret123" not in (tmp_path / "pi" / "pi" / "session.json").read_text(encoding="utf-8")
 
     # 本机原有的记忆：一条有效、一条被否定后又撤回、一条学到的做事方法
     old = FileMemoryService(tmp_path / "facts.jsonl")
@@ -163,13 +163,13 @@ def test_login_claim_sync_and_second_device(shim, tmp_path):
     old.add(Memory(content="用户不爱早起", source="agent_inferred", created_at=1001, id="m2"))
     old.negate("m2", "猜错了")
     old.add(Memory(content="说到天气先问城市", source="agent_inferred", kind="lesson", created_at=1002, id="m3"))
-    before = (tmp_path / "facts.jsonl").read_text()
+    before = (tmp_path / "facts.jsonl").read_text(encoding="utf-8")
 
     svc = pc.CloudMemoryService(tmp_path / "pi" / "pi")
     info = svc.migrate_from(tmp_path / "facts.jsonl")
     assert info["memories"] == 3 and info["ops"] == 4
     backup = Path(info["backup"])
-    assert backup.read_text() == before and not os.access(backup, os.W_OK) or os.geteuid() == 0
+    assert backup.read_text(encoding="utf-8") == before and not os.access(backup, os.W_OK) or os.geteuid() == 0
     assert svc.migrate_from(tmp_path / "facts.jsonl")["at"] == info["at"]   # 只搬一次
     assert len(svc.list_all()) == 3                                        # 还没发出去也看得到
 
@@ -198,7 +198,7 @@ def test_login_claim_sync_and_second_device(shim, tmp_path):
     first = mgr.client.rpc("pi_apply", ops=[op])["receipts"][0]
     assert first["status"] == "applied"
     svc.flush(mgr.client)
-    assert json.loads(svc.receipts_path.read_text().splitlines()[-1])["receipt"]["replayed"] is True
+    assert json.loads(svc.receipts_path.read_text(encoding="utf-8").splitlines()[-1])["receipt"]["replayed"] is True
     assert mgr.client.rpc("pi_stats")["memories"] == 4
 
     # 任务继续进行：只发新的事件；不会重复
@@ -280,7 +280,7 @@ def test_web_api_login_migrates_and_switches_to_cloud(shim, tmp_path):
     assert r.status_code == 400 and "Secret key" in r.json()["detail"]
     r = c.post("/api/pi/config", json={"url": shim["url"], "key": shim["key"]})
     assert r.status_code == 200 and r.json()["key_saved"] and shim["key"] not in r.text
-    assert f"{pc.KEY_ENV}={shim['key']}" in (tmp_path / ".env").read_text()
+    assert f"{pc.KEY_ENV}={shim['key']}" in (tmp_path / ".env").read_text(encoding="utf-8")
 
     r = c.post("/api/pi/login", json={"email": "me@example.com", "password": "secret123"})
     assert r.status_code == 400 and "邮箱或密码不对" in r.json()["detail"]

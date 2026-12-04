@@ -137,7 +137,7 @@ def server_transport(speed=None, broken=None):
 def env(tmp_path):
     engine = tmp_path / "data" / "brain" / "engine" / "b12833"
     engine.mkdir(parents=True)
-    (engine / lb.exe_name()).write_text("x")
+    (engine / lb.exe_name()).write_text("x", encoding="utf-8")
     model = write_gguf(tmp_path / "models" / "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf", mtp=True)
     (tmp_path / "models" / "mmproj-F16.gguf").write_bytes(b"GGUF")
     return {"tmp": tmp_path, "engine": engine, "model": model}
@@ -561,7 +561,7 @@ def test_a_model_the_engine_cannot_load_is_skipped_for_the_next_one(env, monkeyp
     assert all(c[c.index("-m") + 1] != str(ink) for c in popen.calls[2:])   # 记住了：不再试
     # 引擎换了（更新了）：再给它一次机会
     exe = env["engine"] / lb.exe_name()
-    exe.write_text("new")
+    exe.write_text("new", encoding="utf-8")
     import os
     os.utime(exe, (time.time() + 100, time.time() + 100))
     assert b.why_bad({"path": str(ink)}) == ""

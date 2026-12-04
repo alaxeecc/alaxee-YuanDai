@@ -1387,7 +1387,7 @@ def test_local_stt_prepare_installs_downloads_and_reports(tmp_path, monkeypatch)
     monkeypatch.setattr(local_stt, "available", lambda: bool(installs))
 
     def fake_install(say, requirements, label, check, done, marker):
-        installs.append(requirements.read_text())
+        installs.append(requirements.read_text(encoding="utf-8"))
         return True, done
 
     def fake_download(sources, target, size, sha256, transport, name, progress):
@@ -1497,7 +1497,7 @@ def test_local_tts_preview_starts_the_model_and_speaks(env):
     eng = env["tmp"] / "data" / "brain" / "engine" / "b12844"
     eng.mkdir(parents=True, exist_ok=True)
     from yuandai import local_brain as lb
-    (eng / lb.exe_name()).write_text("x")
+    (eng / lb.exe_name()).write_text("x", encoding="utf-8")
     t.engine = lambda: eng / lb.exe_name()
     started, seen = [], []
 

@@ -526,7 +526,7 @@ class SelfRepair:
     def ensure_pytest(self) -> str:
         """他电脑上的程序环境只装了 requirements.txt，没有 pytest（requirements-dev.txt 里才有）：第一次修时装上。
         返回问题（空 = 有了）。"""
-        ok = subprocess.run([self.python, "-m", "pytest", "--version"], capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        ok = subprocess.run([self.python, "-m", "pytest", "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if ok.returncode == 0:
             return ""
         env = dict(os.environ)

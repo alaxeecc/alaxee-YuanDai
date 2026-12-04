@@ -50,8 +50,8 @@ def _server(secret: dict, tmp: Path, slow: float = 0.0, loading: bool = False):
                 time.sleep(slow)
             self._send(200, b"\x01\x00" * 24000, "audio/pcm;rate=24000")
 
-    (tmp / "cert.pem").write_text(secret["cert"])
-    (tmp / "key.pem").write_text(secret["privkey"])
+    (tmp / "cert.pem").write_text(secret["cert"], encoding="utf-8")
+    (tmp / "key.pem").write_text(secret["privkey"], encoding="utf-8")
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(tmp / "cert.pem", tmp / "key.pem")
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -73,7 +73,7 @@ def test_secret_script_and_host_cleaning():
     assert "--api-key-file" in script and "--ssl-cert-file" in script and "llama-b12894" not in script.split("TAG=")[0]
     assert re.search(r"releases/download/\$TAG/llama-\$TAG-bin-ubuntu-\$ARCH\.tar\.gz", script)
     if shutil.which("bash"):                                    # Windows 上一般没有 bash：只在有的时候查语法
-        assert subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True).returncode == 0
+        assert subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True, encoding="utf-8").returncode == 0
     assert tts_remote.clean_host(" https://140.238.1.2:8443/ ") == "140.238.1.2"
     assert tts_remote.clean_host("ubuntu@140.238.1.2") == "140.238.1.2"
     assert tts_remote.clean_host("我的服务器") == ""

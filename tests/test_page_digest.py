@@ -174,7 +174,7 @@ def test_her_browser_shows_a_window_only_when_asked(tmp_path):
     data.mkdir()
     hidden = {"command": sys.executable, "args": [demo, "--headless"]}
     (data / "mcp.json").write_text(json.dumps({"mcpServers": {"browser": hidden,
-                                                               "other": {"command": sys.executable, "args": [demo]}}}))
+                                                               "other": {"command": sys.executable, "args": [demo]}}}), encoding="utf-8")
     m = McpManager(data / "mcp.json", data / "logs", environ={}, work_root=tmp_path)
     m.start()
     try:

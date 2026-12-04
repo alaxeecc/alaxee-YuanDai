@@ -92,7 +92,7 @@ def engine_at(tmp_path: Path, tag: str = "b12844") -> Path:
     d = tmp_path / "data" / "brain" / "engine" / tag
     d.mkdir(parents=True, exist_ok=True)
     exe = d / lb.exe_name()
-    exe.write_text("x")
+    exe.write_text("x", encoding="utf-8")
     return exe
 
 
@@ -173,7 +173,7 @@ def test_engine_must_be_new_enough(tmp_path):
     assert not ok and "b12530" in why and str(lt.MIN_BUILD) in why
     other = tmp_path / "LocModel" / lb.exe_name()
     other.parent.mkdir()
-    other.write_text("x")
+    other.write_text("x", encoding="utf-8")
     t, _ = make(tmp_path, engine=other)
     assert not t.engine_ok()[0] and "看不出" in t.engine_ok()[1]                # 借用的别的程序的引擎：看不出版本
     t, _ = make(tmp_path, engine=engine_at(tmp_path))

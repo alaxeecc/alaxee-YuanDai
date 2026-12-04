@@ -15,11 +15,21 @@ Pop-Location
 # 这套测试以前只在 Linux 上跑过：第一次在 Windows 上先只报告、不拦（结果写进构建的提示里，开发者用 GitHub 接口看得到），
 # Windows 上全过以后把 $TestsBlock 改成 $true——没全过就不出安装包。只装核心组件，语音、摄像头这类可选组件没装的测试自己跳过。
 $TestsBlock = $false
+# 紧急情况（要修的就是打包脚本本身、测试连着挂）：在公开仓库的 build.yml 里设 YUANDAI_SKIP_TESTS=1，提交说明里写清为什么。
+# 跳过会留一条 warning，不会悄悄过去。（这一段和下面“装组件失败也算”是豆包 #264 的做法，12-05 合进来）
+if ($env:YUANDAI_SKIP_TESTS -eq "1") {
+  Write-Host "::warning title=这次没跑发布前测试::YUANDAI_SKIP_TESTS=1，直接做安装包"
+} else {
 Push-Location $src
 $ErrorActionPreference = "Continue"
-python -m pip install -q -r requirements.txt "pytest>=8" -c requirements-lock-windows.txt 2>&1 | Out-Null
+$pipOut = (python -m pip install -q --disable-pip-version-check -r requirements.txt "pytest>=8" -c requirements-lock-windows.txt 2>&1 | Out-String)
+$pipCode = $LASTEXITCODE
 # 最多 25 分钟：某个测试在 Windows 上卡住时，不能把出新版一起卡住
 $outFile = Join-Path $env:RUNNER_TEMP "pytest.txt"
+if ($pipCode -ne 0) {
+  $testCode = -2; $testOut = "测试要用的组件没装上（pip 退出码 $pipCode）：`n" + ($pipOut -split "`r?`n" | Select-Object -Last 15 | Out-String)
+  $ErrorActionPreference = "Stop"; Pop-Location
+} else {
 $p = Start-Process python -ArgumentList "-m pytest -q -p no:cacheprovider -W ignore tests" -NoNewWindow -PassThru -WorkingDirectory $src `
   -RedirectStandardOutput $outFile -RedirectStandardError (Join-Path $env:RUNNER_TEMP "pytest-err.txt")
 $null = $p.Handle
@@ -28,6 +38,7 @@ $testOut = (Get-Content $outFile -ErrorAction SilentlyContinue | Out-String)
 if ($testCode -eq -1) { $testOut += "`n超过 25 分钟没跑完（有测试卡住了）" }
 $ErrorActionPreference = "Stop"
 Pop-Location
+}
 $testLines = $testOut -split "`r?`n"
 $summary = ($testLines | Where-Object { $_ -match "\d+ (passed|failed|error)" } | Select-Object -Last 1)
 if (-not $summary) { $summary = ($testLines | Select-Object -Last 3) -join " / " }
@@ -40,6 +51,7 @@ if ($testCode -ne 0) {
   if ($TestsBlock) { throw "发布前测试没全过，不出安装包：$summary" }
 } else {
   Write-Host "::notice title=发布前测试全过::$summary"
+}
 }
 
 & (Join-Path $src "packaging\windows\build.ps1") -Version $version -Repo $env:RELEASE_REPO -PyVersion "3.12.10"
