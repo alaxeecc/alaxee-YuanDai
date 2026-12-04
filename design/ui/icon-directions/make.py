@@ -1,4 +1,4 @@
-"""桌面 / 任务栏 / 托盘图标的四个方向，每个方向一天四时都做出来（12-03 他说：现在的图标元素很多，和主流图标不一样，
+"""（历史）桌面 / 任务栏 / 托盘图标的四个方向，每个方向一天四时都做出来（12-03 他说：现在的图标元素很多，和主流图标不一样，
 放在桌面上并不好看；先“大概做出来看看效果”）。
 
   A 晨星    一块底 + 一颗四角晨星（主流做法：一个符号，16px 也认得出）
@@ -19,7 +19,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-OUT_PNG = ROOT / "yuandai" / "webui" / "icons" / "try"
+OUT_PNG = HERE / "png"      # 12-04 挑定了 C（做精的在 design/ui/icon-yuanshan/），试用撤掉，这些图不再进程序
 OUT_SVG = HERE / "svg"
 PERIODS = ("night", "day", "morning", "noon")
 NAMES = {"A": "晨星", "B": "月抱星", "C": "远山", "D": "无底"}

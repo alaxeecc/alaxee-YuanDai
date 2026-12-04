@@ -5062,7 +5062,6 @@ function fillAppearance() {
   pick("ui-reply", immPref("reply"));
   pick("ui-callsub", immPref("callsub"));
   pick("ui-chrome", immPref("chrome"));
-  fillIconTry();
 }
 document.querySelectorAll('input[name="ui-theme"]').forEach((i) => i.addEventListener("change", () => setPeriodPref(i.value)));
 function setPeriodPref(v) {
@@ -5075,23 +5074,6 @@ document.querySelectorAll('input[name="ui-home"]').forEach((i) => i.addEventList
 $("#ui-calm").addEventListener("change", (e) => { lsSet(CALM_KEY, e.target.checked ? "1" : "0"); applyTheme(); });
 ["composer", "reply", "callsub", "chrome"].forEach((k) => document.querySelectorAll(`input[name="ui-${k}"]`).forEach((i) =>
   i.addEventListener("change", () => { lsSet(IMM[k][0], i.value); applyImm(); })));
-// 桌面图标试用（icon_style.py）：选了托盘和任务栏马上换；这里的小图是现在这个时段的
-async function fillIconTry() {
-  const p = iconPeriod(themeNow());
-  document.querySelectorAll(".icon-try-opt img").forEach((im) => {
-    const s = im.dataset.style;
-    im.src = s ? `/static/icons/try/${s}-${p}.png` : `/static/icons/icon-${p}-256.png`;
-  });
-  try {
-    const r = await api("/api/icon-style");
-    document.querySelectorAll('input[name="icon-try"]').forEach((i) => { i.checked = i.value === (r.style || ""); });
-    $("#icon-try-note").textContent = r.desktop ? "" : "在浏览器里打开时只换托盘图标（任务栏图标是远黛自己的窗口才换）。";
-  } catch (_) { /* 老服务：不显示选中 */ }
-}
-document.querySelectorAll('input[name="icon-try"]').forEach((i) => i.addEventListener("change", async () => {
-  try { await api("/api/icon-style", { method: "POST", body: JSON.stringify({ style: i.value }) }); }
-  catch (e) { $("#icon-try-note").textContent = "没换成：" + e.message; }
-}));
 
 // ================================================================ 主画面：聊天为主 / 陪伴（她为主）
 // 陪伴：她的房间铺满窗口，她说的话变成字幕，输入框浮在下面；对话记录还在，切回“聊天”就看得到。
@@ -6194,3 +6176,6 @@ $("#pal").addEventListener("click", (e) => { if (e.target === $("#pal")) $("#pal
 window.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); e.stopPropagation(); openPal(); }
 }, true);
+
+// 面板外框（.views）自己不滚，只有里面的页面滚：万一被“滚进视野”带着滚了（老内核不认 overflow: clip），马上放回去
+$(".views").addEventListener("scroll", (e) => { if (e.target === $(".views") && $(".views").scrollTop) $(".views").scrollTop = 0; });
