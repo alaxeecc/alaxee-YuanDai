@@ -92,3 +92,23 @@ local_tts.LocalTTS.prepare = _fake_tts_prepare
 from yuandai import ventures as _ventures  # noqa: E402
 
 _ventures.ROUTES_FILE = None
+
+
+# 语音、摄像头这些是可选组件（requirements-voice.txt / requirements-camera.txt），只装核心依赖时用不了。
+# 以前每个测试各自 importorskip，漏了一个（loguru、aioice）就报失败、混在真失败里分不清。
+# 这里统一：测试因为“可选组件没装”而导入失败 → 算跳过，并写明缺的是哪个；别的导入错误照样算失败。
+OPTIONAL_MODULES = {"loguru", "aioice", "aiortc", "pipecat", "av", "numpy", "sherpa_onnx", "onnxruntime",
+                    "edge_tts", "cv2", "winrt", "soundfile"}
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    rep = outcome.get_result()
+    if rep.when != "call" or not rep.failed or call.excinfo is None:
+        return
+    err = call.excinfo.value
+    name = (getattr(err, "name", "") or "").split(".")[0] if isinstance(err, ModuleNotFoundError) else ""
+    if name in OPTIONAL_MODULES:
+        rep.outcome = "skipped"
+        rep.longrepr = (str(item.path), item.location[1] or 0, f"Skipped: 没装可选组件 {name}")

@@ -10,8 +10,9 @@ import wave
 from pathlib import Path
 
 import httpx
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")   # 语音组件里才有；只装核心依赖时整份跳过
 
 from tests._sparse import write_sparse_bytes
 

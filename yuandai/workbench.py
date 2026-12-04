@@ -344,7 +344,7 @@ class Workbench:
             self._note(task, "merged", repo=repo.name, files=len(files), checked=bool(cmd and not skip_check))
             return (f"{ran}已经合并回 {repo.name}（{len(files)} 个文件：{'、'.join(files[:8])}"
                     f"{'…' if len(files) > 8 else ''}）。他的项目现在就是改好的样子；要推送就在他的项目里 push。"
-                    "他觉得不好可以在“她在做的事”里一键撤回。")
+                    "他觉得不好可以在“任务”里一键撤回。")
 
     def discard(self, task: str, which: str = "") -> str:
         with self._lock:

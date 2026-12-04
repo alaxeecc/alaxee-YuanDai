@@ -648,7 +648,7 @@ function renderSwitchPanel() {
     const pool = lib.pool || {};
     body.append(el("div", "list-note", pool.enabled
       ? "你选的模型用不了时（今天次数用完、限流、连不上），按这个顺序自动接上。都是各家标着免费的，她自己找、自己试过；每 6 小时更新一次。"
-      : "现在没开。打开下面的“用完了自动换免费模型”，这些就会在你选的模型用不了时接上。"));
+      : "现在没开。打开下面的“额度用完时换用免费模型”，这些就会在你选的模型用不了时接上。"));
     flat("免费备用（按顺序）", poolModels());
   } else if (!q && switchChip === "fav") {
     flat("收藏", favs.sort(byRank));
@@ -946,7 +946,7 @@ function planBox(p, live) {
     box.append(ul);
   }
   if ((p.checks || []).length) {
-    box.append(el("div", "p-label", "验收条件（做完以后看到什么算做好）"));
+    box.append(el("div", "p-label", "验收条件"));
     const ul = el("ul");
     p.checks.forEach((c) => {
       const st = c.status === "pass" && c.stale ? "unverified" : c.status;
@@ -1556,8 +1556,8 @@ function setRunning(on) {
   if (on) closeSwitcher();
   showStop();
   // 她回答的时候也能接着打字：发出去的是“补充”，不打断她（她在做好几步的事，下一步就看到；只是回一句话的，答完接着回）
-  $("#send").title = on ? "补充（不打断她：做事时下一步就看到，回话时答完接着回你）" : "发送（Enter）";
-  $("#input").placeholder = on ? "她在回答…想补充可以直接打字，发出去不会打断她" : "和远黛说点什么…";
+  $("#send").title = on ? "补充（不会打断她）" : "发送（Enter）";
+  $("#input").placeholder = on ? "可以继续补充，不会打断她" : "和远黛说点什么…";
 }
 
 // 她回答时他补充的话：[{text, note}]；done 里的 unread（她没来得及看的）和发晚了的（她刚好答完）答完一起接着发
@@ -1618,7 +1618,7 @@ async function streamTurn(url, body, turn) {
         }
       }
     }
-    if (!gotDone) { setThinking(turn, false); setAnswer(turn, "连接中断了，可以到“她在做的事”页点“继续”。", true); }
+    if (!gotDone) { setThinking(turn, false); setAnswer(turn, "连接中断了，可以到“任务”页点“继续”。", true); }
   } catch (e) {
     setThinking(turn, false);
     setAnswer(turn, e.message, true);
@@ -2368,7 +2368,7 @@ function renderExtensions(info) {
   const ml = $("#mcp-list");
   ml.innerHTML = "";
   if (info.mcp.config_error) ml.append(el("div", "hint err", "配置有问题：" + info.mcp.config_error));
-  if (!info.mcp.servers.length && !info.mcp.config_error) ml.append(el("div", "empty-list", "还没有。在“加本事”里点“加上”，或者跟她说“帮我接上 ××”。"));
+  if (!info.mcp.servers.length && !info.mcp.config_error) ml.append(el("div", "empty-list", "还没有。在“扩展”里点“加上”，或者跟她说“帮我接上 ××”。"));
   if (info.mcp.config_error) $("#mcp-own").open = true;      // 配置写坏了：把框打开给他看
   for (const s of info.mcp.servers) {
     const card = el("div", "memory");
@@ -3006,7 +3006,7 @@ function renderTask(t) {
     const b = el("button", "ghost small go", "继续");
     b.addEventListener("click", () => resumeTask(t.task_id, t.goal));
     const drop = el("button", "ghost small", "不做了");
-    drop.title = "放下这件事：记录都留着，挪到“做过的事”里";
+    drop.title = "放下这件事：记录都留着，挪到“已完成”里";
     drop.addEventListener("click", () => dismissTask(`/api/tasks/${encodeURIComponent(t.task_id)}/dismiss`, drop));
     acts.append(b, drop);
   } else if (t.status === "running") {
@@ -3059,7 +3059,7 @@ async function dismissTask(url, btn) {
   btn.disabled = true;
   try {
     const r = await api(url, {});
-    if (r.dismissed !== undefined) toast(`放下了 ${r.dismissed} 件（记录都在“做过的事”里）`);
+    if (r.dismissed !== undefined) toast(`放下了 ${r.dismissed} 件（记录都在“已完成”里）`);
     await loadTasks(); loadTaskBadge();
   } catch (e) { toast(e.message, true); btn.disabled = false; }
 }
@@ -3111,7 +3111,7 @@ function renderTaskGroups() {
       const all = el("button", "ghost small", "全部不做了");
       all.type = "button";
       all.addEventListener("click", () => {
-        if (confirm(`把这 ${r.unfinished.length} 件没做完的都放下？记录都留着，挪到“做过的事”里。`)) dismissTask("/api/tasks/dismiss-unfinished", all);
+        if (confirm(`把这 ${r.unfinished.length} 件没做完的都放下？记录都留着，挪到“已完成”里。`)) dismissTask("/api/tasks/dismiss-unfinished", all);
       });
       head.append(all);
     }
@@ -3576,8 +3576,8 @@ async function checkStale() {
       : "后台没有版本信息（是更新前的旧程序）";
     $("#stale-restart").hidden = !r.can_restart;
     $("#stale-how").textContent = r.can_restart
-      ? "点下面的按钮重启一下就好（大约几秒，对话记录不会丢）。"
-      : "请关掉所有远黛的黑色窗口，再双击“启动远黛.bat”重新打开（新版本会自动关掉旧的）。";
+      ? "点下面的按钮重启，几秒即可，对话记录不会丢失。"
+      : "请关闭远黛后重新打开。";
   } catch (_) { /* 后台关了：不提示 */ }
 }
 window.addEventListener("focus", checkStale);
@@ -3604,7 +3604,7 @@ function renderUpdates(r) {
   if (show && $("#update-pill").hidden && atHome()) revealTop(6000);   // 新版本刚出来：顶上亮一会儿让他看到，然后照常收起
   if (!$("#update-pill").classList.contains("busy")) $("#update-pill").hidden = !show;
   if (show) {
-    $("#update-tip-title").textContent = r.mode === "release" ? `远黛有新版本 ${r.target}` + (count ? `：${count} 个改进` : "") : `远黛有新版本：${r.behind} 个改进`;
+    $("#update-tip-title").textContent = r.mode === "release" ? `有新版本 ${r.target}` + (count ? `：${count} 个改进` : "") : `有新版本：${r.behind} 个改进`;
     const news = (r.news || []).slice(0, 4).map((n) => n.title);
     $("#update-tip-news").textContent = news.join("；") + ((r.news || []).length > 4 ? "……" : "");
     $("#update-tip-news").hidden = !news.length;
@@ -3756,7 +3756,7 @@ function setVoiceUi(on) {
   voice.on = on;
   $("#voice-btn").classList.toggle("on", on);
   $("#voice-label").textContent = on ? "挂断" : "语音";
-  $("#voice-btn").title = on ? "结束语音对话" : "用麦克风和远黛说话";
+  $("#voice-btn").title = on ? "结束语音对话" : "语音通话（在房间里按空格也可以）";
   $("#voice-bar").hidden = true;                   // 以前的“正在听，请说话”+一大段说明：换成一条线（12-03）
   document.body.classList.toggle("in-call", on);
   $("#voice-line").hidden = !on;
@@ -4045,7 +4045,7 @@ async function awayWatch(turn) {
   setBusyAway(true);
   setThinking(turn, true);
   const lab = turn.thinking && turn.thinking.querySelector("span");
-  if (lab) lab.textContent = "挂了电话，她接着在做…做完写在这里；不用她做了，点右下角的停止";
+  if (lab) lab.textContent = "电话已挂断，她还在继续，结果会显示在这里。";
   try { away.base = (await api("/api/history")).messages.length; } catch (_) { /* 拿不到就只看最后一条 */ }
   away.timer = setTimeout(awayPoll, 3000);
 }
@@ -5749,7 +5749,7 @@ setInterval(() => { if (document.visibilityState === "visible") loadNeeds(); }, 
   pollFeed();
   if (!ok) return;
   if (state.interrupted && state.interrupted.length) {
-    toast(`有 ${state.interrupted.length} 个任务上次没做完，可以在左边“她在做的事”页点“继续”`);
+    toast(`有 ${state.interrupted.length} 个任务上次没做完，可以在“任务”页点“继续”`);
   }
   if (!state.configured) showView("settings");
   else { $("#input").focus(); scrollDown(true); }
@@ -6034,7 +6034,7 @@ function renderBrain(b) {
   $("#brain-get-model").disabled = !!job.running;
   $("#brain-download").disabled = !!job.running;
   $("#brain-used").textContent = !c.enabled ? "" : (b.used_by || []).length ? "现在在用它的：" + b.used_by.join("、")
-    : "现在没在用它：在“选模型”里选“远黛自己运行（本机大脑）”。";
+    : "现在没在用它：在“选模型”里选“远黛自己运行（本地模型）”。";
   $("#brain-log").textContent = b.log || "（还没有）";
   const busy = job.running || b.tuning || ["preparing", "starting", "waiting"].includes(b.status);
   clearTimeout(brainTimer);
@@ -6386,7 +6386,7 @@ async function loadOutings() {
   try { r = await api("/api/outings?limit=12"); } catch (_) { return; }
   try { const w = await api("/api/world"); $("#outing-on").checked = !w.settings || w.settings.outing !== false; } catch (_) { /* 读不到就不动 */ }
   const note = r.running ? "她正在上网……" : (r.wish ? `她想上网：${r.wish}` : "") + (r.waiting && !r.running ? `${r.wish ? "（" : ""}${r.waiting === "她没想上网" ? "现在没想上网" : r.waiting}${r.wish ? "）" : ""}` : "");
-  $("#outing-note").textContent = `今天上了 ${r.today}/${r.per_day} 次` + (note ? " · " + note : "") + "。学会的东西在“她记得的”里，不对可以否定。";
+  $("#outing-note").textContent = `今天上了 ${r.today}/${r.per_day} 次` + (note ? " · " + note : "") + "。学会的东西在“记忆”里，不对可以否定。";
   const list = $("#outing-list");
   list.innerHTML = "";
   for (const x of r.records.slice(0, 8)) list.append(renderOuting(x));
@@ -6413,7 +6413,7 @@ function palBase() {
     ["打电话给她", "常用", () => { showView("chat"); setMode("her"); if (!voice.on) { voice.userHung = false; startVoice("", "palette"); } }],
     ["回到她的房间", "常用", () => { showView("chat"); setMode("her"); }],
     ["对话", "打开", () => { showView("chat"); setMode("chat"); }],
-    ["她记得的", "打开", go("memory")], ["她在做的事", "打开", go("tasks")], ["房间和时间", "打开", go("room")], ["设置", "打开", go("settings")],
+    ["记忆", "打开", go("memory")], ["任务", "打开", go("tasks")], ["房间", "打开", go("room")], ["设置", "打开", go("settings")],
     ["天色跟着时间", "天色", () => setPeriodPref("auto")],
     ...Object.entries(PERIOD_INFO).map(([k, [n]]) => [`天色一直${n}`, "天色", () => setPeriodPref(k)]),
   ];
@@ -6470,7 +6470,7 @@ async function openPal() {
   }).catch(() => {});
   api("/api/memories").then((r) => {
     pal.mems = (r.memories || []).filter((m) => memState_(m) === "active").map((m) => [m.content.length > 60 ? m.content.slice(0, 60) + "…" : m.content,
-      "她记得的 · " + (MEMORY_KINDS[m.kind] || "其他"), () => { showView("memory"); memState.query = m.content.slice(0, 20); $("#mem-search").value = memState.query; renderMemoryPage(); }]);
+      "记忆 · " + (MEMORY_KINDS[m.kind] || "其他"), () => { showView("memory"); memState.query = m.content.slice(0, 20); $("#mem-search").value = memState.query; renderMemoryPage(); }]);
     if (d.open) palFilter($("#pal-input").value);
   }).catch(() => {});
 }

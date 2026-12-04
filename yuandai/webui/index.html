@@ -49,7 +49,7 @@
 <div class="winctl" id="winctl" role="group" aria-label="窗口" hidden>
   <button type="button" data-win="min" title="最小化" aria-label="最小化"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 12.5h11"/></svg></button>
   <button type="button" data-win="max" title="最大化" aria-label="最大化"><svg viewBox="0 0 24 24" aria-hidden="true"><rect class="w-one" x="6.5" y="6.5" width="11" height="11" rx="2.5"/><path class="w-two" d="M9 6.5h6a2.5 2.5 0 0 1 2.5 2.5v6M6.5 11a2.5 2.5 0 0 1 2.5-2.5h4.5A2.5 2.5 0 0 1 16 11v4.5a2.5 2.5 0 0 1-2.5 2.5H9a2.5 2.5 0 0 1-2.5-2.5z"/></svg></button>
-  <button type="button" data-win="close" title="收起来（远黛还在，托盘里再打开）" aria-label="收起来"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></svg></button>
+  <button type="button" data-win="close" title="收到托盘" aria-label="收到托盘"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></svg></button>
 </div>
 <div class="bg-glow" aria-hidden="true"><i></i><i></i></div>
 <div class="app">
@@ -59,7 +59,7 @@
     <div class="stage-shade"></div>
     <div class="stage-stars" id="stage-stars"></div>
     <div class="stage-room" id="stage-room"></div>
-    <div class="stage-sub empty" id="stage-sub"><small id="stage-sub-who">远黛</small><span id="stage-sub-text" title="点一下打开对话，看完整的" tabindex="-1"></span></div>
+    <div class="stage-sub empty" id="stage-sub"><small id="stage-sub-who">远黛</small><span id="stage-sub-text" title="打开对话" tabindex="-1"></span></div>
   </div>
   <aside class="sidebar">
     <div class="brand">
@@ -67,9 +67,9 @@
     </div>
     <nav class="nav-list">
       <button class="nav active" data-view="chat"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z"/></svg><span>对话</span></button>
-      <button class="nav" data-view="memory"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6c0 2.2 1.2 3.6 2.2 4.6.6.6.8 1.1.8 1.9V18h6v-2.5c0-.8.2-1.3.8-1.9 1-1 2.2-2.4 2.2-4.6a6 6 0 0 0-6-6zM9.5 21h5"/></svg><span>她记得的</span></button>
-      <button class="nav" data-view="tasks"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg><span>她在做的事</span><b class="nav-badge" id="tasks-badge" hidden></b></button>
-      <button class="nav" data-view="room"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5M6.5 10v9h11v-9M10 19v-5h4v5"/></svg><span>房间和时间</span></button>
+      <button class="nav" data-view="memory"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6c0 2.2 1.2 3.6 2.2 4.6.6.6.8 1.1.8 1.9V18h6v-2.5c0-.8.2-1.3.8-1.9 1-1 2.2-2.4 2.2-4.6a6 6 0 0 0-6-6zM9.5 21h5"/></svg><span>记忆</span></button>
+      <button class="nav" data-view="tasks"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg><span>任务</span><b class="nav-badge" id="tasks-badge" hidden></b></button>
+      <button class="nav" data-view="room"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5M6.5 10v9h11v-9M10 19v-5h4v5"/></svg><span>房间</span></button>
       <button class="nav" data-view="settings"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4z"/></svg><span>设置</span></button>
     </nav>
   </aside>
@@ -78,7 +78,7 @@
     <header class="topbar">
       <!-- 顶栏空白处按住拖窗口（放在顶栏里面、按钮下面：放在外面会盖住右上角那排按钮，12-03 他说按了没反应） -->
       <div class="win-drag" id="win-drag" hidden></div>
-      <button type="button" class="presence" id="presence" title="她现在在家里做什么（点一下回到她的房间）">
+      <button type="button" class="presence" id="presence" title="回到她的房间">
         <img class="presence-icon" id="brand-icon" src="/static/icons/icon-day-bare.svg" alt="">
         <span class="orb" id="presence-orb"><i class="rip"></i></span>
         <span class="presence-text"><b>远黛<small id="presence-period"></small></b><em><i class="xstar" aria-hidden="true"></i><span id="presence-where">在家</span></em></span>
@@ -98,26 +98,26 @@
           <div id="switch-chips" class="mchips"></div>
           <div id="switch-body" class="switch-body"></div>
           <div class="switch-check">
-            <button type="button" id="switch-check" class="ghost small">体检</button>
+            <button type="button" id="switch-check" class="ghost small">检测可用性</button>
             <span id="switch-check-state" class="muted-note"></span>
           </div>
           <div class="switch-pool" id="switch-pool">
-            <label class="pool-toggle" title="你选的模型今天次数用完、限流、连不上时，自动换下面这些免费模型接着做，不停下。只放标着免费的，不花钱。">
-              <input type="checkbox" id="pool-on"> <span>用完了自动换免费模型</span>
+            <label class="pool-toggle" title="所选模型额度用完、被限流或连不上时，换用下面的免费模型继续，不产生费用。">
+              <input type="checkbox" id="pool-on"> <span>额度用完时换用免费模型</span>
             </label>
             <button type="button" id="pool-show" class="link"></button>
           </div>
           <div class="switch-foot">
             <button type="button" id="switch-refresh" class="link">刷新列表</button>
-            <button type="button" id="switch-manage" class="link">换服务 / 管理 Key…</button>
+            <button type="button" id="switch-manage" class="link">管理服务与 Key…</button>
           </div>
         </div>
       </div>
       <!-- 有新版本：顶上中间一个和右上角一样的圆按钮（12-03 他说底下弹出的“一键更新”太违和）。点一下就更新；不点，她闲下来自己装 -->
-      <button type="button" class="update-pill" id="update-pill" hidden aria-label="远黛有新版本，点一下更新" aria-describedby="update-tip">
+      <button type="button" class="update-pill" id="update-pill" hidden aria-label="有新版本，点击更新" aria-describedby="update-tip">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18.5V7M7.5 11.5 12 7l4.5 4.5"/><path d="M6.5 20.5h11"/></svg>
         <i class="up-spark" aria-hidden="true"></i>
-        <span class="up-tip" id="update-tip" role="tooltip"><b id="update-tip-title">远黛有新版本</b><small id="update-tip-news"></small><em id="update-tip-how">点一下就更新，几秒后重新打开；不点也行，等你一阵子没跟她说话、她也不忙时，她自己装上。</em></span>
+        <span class="up-tip" id="update-tip" role="tooltip"><b id="update-tip-title">有新版本</b><small id="update-tip-news"></small><em id="update-tip-how">点击更新，几秒后重新打开。不点也会在空闲时自动更新。</em></span>
       </button>
     </header>
 
@@ -128,7 +128,7 @@
       <div class="chat-body">
         <aside class="chat-side" id="chat-side">
           <h2 class="panel-title">对话</h2>
-          <button id="new-chat" class="new-chat" title="开一段新对话（现在这段会存进下面的列表）"><span>＋</span> 新对话</button>
+          <button id="new-chat" class="new-chat" title="新对话（当前对话会保存到历史）"><span>＋</span> 新对话</button>
           <div class="history" id="history">
             <div class="history-head">以前的对话</div>
             <div id="history-list" class="history-list"></div>
@@ -149,8 +149,8 @@
           <!-- 曦光 C：聊天是房间一边的一张信笺（房间不变暗、不模糊）；以前的对话收在按钮后面；放左边还是右边自己选 -->
           <div class="letter-head" id="letter-head">
             <div class="letter-day">今天<small id="letter-date"></small></div>
-            <button type="button" class="lh-btn" id="history-toggle" title="以前的对话" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4M12 8v4.5l3 2"/></svg><span>以前的</span></button>
-            <button type="button" class="lh-btn" id="letter-new" title="开一段新对话（现在这段会存进“以前的”）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>新对话</span></button>
+            <button type="button" class="lh-btn" id="history-toggle" title="以前的对话" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4M12 8v4.5l3 2"/></svg><span>历史</span></button>
+            <button type="button" class="lh-btn" id="letter-new" title="新对话（当前对话会保存到历史）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>新对话</span></button>
             <button type="button" class="lh-btn icon-only" id="letter-side" title="放到左边"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="3"/><path class="ls-r" d="M14 5v14"/><path class="ls-l" d="M10 5v14"/></svg></button>
           </div>
           <div id="plan-dock" class="plan-dock" hidden aria-live="polite"></div>
@@ -158,7 +158,7 @@
             <div id="empty" class="empty">
               <span class="orb big"><i class="rip"></i></span>
               <h1>你好，我是远黛</h1>
-              <p>可以直接聊天，也可以把事情交给我：查资料、读写文件、在 UE 里干活……做的每一步你都看得到。</p>
+              <p>可以聊天，也可以把事情交给我：查资料、整理文件、写代码。每一步都会显示在这里。</p>
               <div class="chips">
                 <button class="chip" data-prompt="你能帮我做些什么？">你能帮我做些什么？</button>
                 <button class="chip" data-prompt="看看工作目录里有哪些文件，简单介绍一下这个项目。">看看工作目录里有什么</button>
@@ -179,21 +179,21 @@
             <span class="voice-dot" id="voice-dot"></span>
             <span id="voice-state">正在连接…</span>
             <span id="voice-heard" class="voice-heard" hidden></span>
-            <small class="hint">直接说话就行；远黛说话时你开口，她会停下来听你说（用本机识别时要说出字才停：咳嗽、“嗯”“对”这类附和不会打断她）。用扬声器外放时，打断她的那句话可能混进她的声音听不清，戴耳机最灵敏、最准。</small>
+            <small class="hint">直接说话即可。她说话时你开口，她会停下来听。外放时建议戴耳机，打断更灵敏。</small>
           </div>
           <div id="platform-asks" class="platform-asks" hidden></div>
           <div id="pending-images" class="pending-images" hidden></div>
           <form id="composer" class="composer">
             <input type="file" id="image-file" multiple hidden>
-            <button type="button" id="image-btn" class="image-btn" title="发图片或文件：PDF、Word、Excel、PPT、文本都行（也可以直接粘贴或拖进来）">
+            <button type="button" id="image-btn" class="image-btn" title="图片或文件：PDF、Word、Excel、PPT、文本，也可以粘贴或拖进来">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg><span>附件</span>
             </button>
             <textarea id="input" rows="1" placeholder="和远黛说点什么…" title="Enter 发送，Shift+Enter 换行；图片和文件可以直接粘贴或拖进来"></textarea>
-            <button type="button" id="voice-btn" class="voice-btn" title="用麦克风和远黛说话（陪伴模式下按空格也行）">
+            <button type="button" id="voice-btn" class="voice-btn" title="语音通话（在房间里按空格也可以）">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span id="voice-label">语音</span>
             </button>
             <button type="submit" id="send" class="send-btn" title="发送（Enter）"><svg class="ico star-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.5c.8 6.4 3.7 9.3 10.5 10.5-6.8 1.2-9.7 4.1-10.5 10.5-.8-6.4-3.7-9.3-10.5-10.5C8.3 10.8 11.2 7.9 12 1.5z"/></svg><span>发送</span></button>
-            <button type="button" id="stop" class="stop-btn" hidden title="停下来"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg><span>停止</span></button>
+            <button type="button" id="stop" class="stop-btn" hidden title="停止"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg><span>停止</span></button>
           </form>
         </div>
         <aside class="chat-aside" id="chat-aside">
@@ -217,7 +217,7 @@
          一行只有内容和一两个要紧的标记，否定 / 依据点开那一行再看；整理和按意思找收在最下面 -->
     <section id="view-memory" class="view">
       <div class="page">
-        <header class="page-head"><h2>她记得的</h2></header>
+        <header class="page-head"><h2>记忆</h2></header>
 
         <!-- 记忆星图（12-04）：一个人的记忆不会像列表一样摆出来——默认收着，只露一线星空；想看时展开。
              一条记忆一颗星，越新越亮；同一类聚成星系，弯的光丝连成星座，说到同一件事的星之间有突触一样的细丝；点星看原话 -->
@@ -246,7 +246,7 @@
         </section>
 
         <details class="mem-listview" id="mem-listview">
-        <summary><span>以列表看</span><small class="hint">要改、要否定的时候</small></summary>
+        <summary><span>列表</span><small class="hint">逐条修改或否定</small></summary>
         <div class="card mem-overview">
           <div class="mem-kinds" id="mem-kinds" role="tablist" aria-label="按类别看"></div>
           <div class="mem-search">
@@ -269,15 +269,15 @@
         </details>
 
         <details class="card mem-history" id="mem-history">
-          <summary><span>改过的和你否定的</span><small class="hint" id="mem-history-count"></small></summary>
-          <p class="hint">被合并的：内容都在合并后的那条里，在那条上点“拆开”可以恢复。被更正的：你说过不对，新的说法替代了它。你否定的：远黛不会再这样认为，也不会换个说法再猜。</p>
+          <summary><span>已更正与已否定</span><small class="hint" id="mem-history-count"></small></summary>
+          <p class="hint">合并的：内容并入新的一条，可以拆开恢复。更正的：已被新的说法替代。否定的：她不会再这样认为。</p>
           <div id="memory-old" class="memory-list"></div>
         </details>
 
         <details class="card fold memory-auto" id="mem-tools">
           <summary><b>整理</b><span id="memory-auto-status" class="hint"></span></summary>
           <label class="switch-line"><input type="checkbox" id="memory-auto">
-            <span><b>从聊天里自动记住</b><small>对话停下 20 秒后，她把刚才的聊天看一遍，记下以后用得上的关于你的事；记多了会顺便把重复的合成一条。只把你亲口说的算“你说的”，她猜的会标出来。你纠正过她，她会总结一条“学到的”做事方法。</small></span></label>
+            <span><b>从聊天里自动记住</b><small>对话停下 20 秒后，记下以后用得上的事，并合并重复的。她推测的内容会单独标出。</small></span></label>
           <div class="row">
             <button type="button" class="ghost small" id="memory-organize">现在整理</button>
             <button type="button" class="ghost small" id="memory-merge" title="把说的是同一件事的几条合成一条（旧的保留，可以拆开）">合并重复的</button>
@@ -285,7 +285,7 @@
           </div>
         </details>
         <details class="card fold" id="meaning-card">
-          <summary><b>按意思找记忆</b><span class="hint" title="问“我家那只小家伙”能找到“养了一只英短猫”">可选 · 换个说法也能想起来</span></summary>
+          <summary><b>按意思检索</b><span class="hint" title="问“我家那只小家伙”能找到“养了一只英短猫”">可选。换个说法也能找到相关记忆</span></summary>
           <label class="field">
             <span>向量服务 <a id="mn-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
             <select id="mn-provider"></select>
@@ -311,11 +311,11 @@
     <!-- 房间和时间（曦光 H，12-04）：她在哪个房间（她自己走动，这里只看不指挥）；天色跟着钟点，也可以固定成一天四时里的一个 -->
     <section id="view-room" class="view">
       <div class="page">
-        <header class="page-head"><h2>房间和时间</h2></header>
-        <p class="room-sub">她在哪个房间，画面就是哪里（她自己走动）；天色跟着钟点走，界面颜色跟着天色走</p>
+        <header class="page-head"><h2>房间</h2></header>
+        <p class="room-sub">她在哪个房间，画面就在哪里。天色随时间变化，界面颜色随天色变化。</p>
         <p class="room-now" id="room-now"></p>
         <div class="room-cards" id="room-cards"></div>
-        <div class="room-label">一天四时（和图标一样）</div>
+        <div class="room-label">天色</div>
         <div class="period-pick" id="period-pick" role="radiogroup" aria-label="天色"></div>
         <!-- 她自己上网（12-04）：她真的坐到电脑前上网——看了什么、学会了什么（带出处）、没学的为什么、跳过了什么 -->
         <div class="room-label outing-label"><span>她自己上网</span>
@@ -323,7 +323,7 @@
         </div>
         <p class="outing-note" id="outing-note"></p>
         <div class="outing-list" id="outing-list"></div>
-        <button type="button" class="ghost small outing-go" id="outing-go">让她现在去上会儿网</button>
+        <button type="button" class="ghost small outing-go" id="outing-go">让她现在上网</button>
       </div>
     </section>
 
@@ -331,21 +331,21 @@
     <section id="view-tasks" class="view">
       <div class="page">
         <header class="page-head page-head-row">
-          <h2>她在做的事</h2>
+          <h2>任务</h2>
           <button class="ghost small" id="tasks-refresh">刷新</button>
         </header>
         <div id="task-now"></div>
         <!-- 赚钱面板（阶段 1 第 3 项） -->
         <div class="card money-board" id="money-board" hidden>
           <div class="money-head">
-            <b>赚钱</b><small id="money-month" title="收入只算有证据的（订单号、到账截图、平台页面）；“你花的时间”是你点“现在去做”到“做好了”的时间（最多算 30 分钟一件）"></small>
+            <b>收入</b><small id="money-month" title="只计入有凭证的收入（订单号、到账截图、平台页面）。“你花的时间”从点“现在去做”算到“做好了”，每件最多计 30 分钟。"></small>
           </div>
           <div class="money-sums" id="money-sums"></div>
           <div class="money-rows" id="money-rows"></div>
         </div>
         <details class="card fold task-history" id="task-history">
-          <summary><b>做过的事</b><span class="hint" id="task-history-count"></span></summary>
-          <div class="more-row"><button class="ghost small" id="tasks-more" hidden>再看更早的</button></div>
+          <summary><b>已完成</b><span class="hint" id="task-history-count"></span></summary>
+          <div class="more-row"><button class="ghost small" id="tasks-more" hidden>更早</button></div>
           <div id="task-list" class="task-days"></div>
         </details>
       </div>
@@ -355,13 +355,13 @@
     <section id="view-settings" class="view">
       <div class="page">
         <div id="welcome" class="welcome" hidden>
-          <b>欢迎！先选一个模型就能开始。</b>
-          <span>选服务 → 粘贴 Key（本机模型不需要）→ 选模型 → 保存。以后随时可以在这里换。</span>
+          <b>先选一个模型</b>
+          <span>选择服务，填入 Key，选模型，保存。之后可以随时更换。</span>
         </div>
         <header class="page-head"><h2>设置</h2>
           <!-- 程序版本和一键更新：以前藏在“高级 → 能力评估”最底下，他找不到（12-02）。放在设置最上面，哪一页都看得到 -->
           <div class="update-line" id="update-card"
-               title="开发者改好的新版本，远黛隔半小时看一眼。装好的远黛有新版时，等你十分钟没跟她说话、她也没在忙，自己装上、重新打开（几秒钟）；等不及可以点“一键更新”。">
+               title="每半小时检查一次。空闲十分钟后自动更新并重新打开，也可以手动更新。">
             <span class="update-label">程序版本</span>
             <span id="update-state"></span>
             <button type="button" class="small" id="update-now" hidden>一键更新</button>
@@ -386,13 +386,13 @@
           <button type="button" class="set-tab" role="tab" data-group="look" data-tab="avatar">UE5 形象</button>
           <button type="button" class="set-tab" role="tab" data-group="look" data-tab="eyes">摄像头与刷脸</button>
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="perm">权限</button>
-          <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="ext">加本事</button>
-          <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="skills">她已有的</button>
+          <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="ext">扩展</button>
+          <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="skills">已安装</button>
           <button type="button" class="set-tab" role="tab" data-group="account" data-tab="cloud">云端记忆</button>
           <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="network">网络</button>
           <!-- 本机大脑收在“高级”里（2026-12-02 他定：本机模型现在不用，设置里收起来，代码留着） -->
-          <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="brain">本机大脑</button>
-          <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="evals">她的进步</button>
+          <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="brain">本地模型</button>
+          <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="evals">改进记录</button>
         </nav>
 
         <div class="set-pane" data-pane="model">
@@ -415,8 +415,8 @@
         <div class="card">
           <h3><span class="step">2</span>连接信息</h3>
           <label class="field" id="name-field" hidden>
-            <span>名称（自己起，方便认出来）</span>
-            <input id="f-name" placeholder="留空会按地址自动起名" spellcheck="false" autocomplete="off" maxlength="40">
+            <span>名称</span>
+            <input id="f-name" placeholder="留空则按地址命名" spellcheck="false" autocomplete="off" maxlength="40">
           </label>
           <label class="field">
             <span>接口地址</span>
@@ -447,7 +447,7 @@
           </label>
           <div class="test-row">
             <button type="button" id="save-btn" class="primary">保存并开始使用</button>
-            <button type="button" id="save-only-btn" class="ghost" title="Key 和地址先存起来，远黛现在用的模型不变；以后在对话页的“换模型”里就能选到这家的模型">只保存，先不换</button>
+            <button type="button" id="save-only-btn" class="ghost" title="保存 Key 和地址，不切换当前模型。之后可以在模型菜单里选用。">只保存，先不换</button>
             <button type="button" id="test-btn" class="ghost">测试连接</button>
             <span id="test-result" class="test-result"></span>
             <button type="button" id="delete-provider" class="ghost small danger" hidden>删除这个接口</button>
@@ -455,11 +455,11 @@
           <details class="advanced">
             <summary>高级</summary>
             <label class="field">
-              <span>温度 <b id="temp-value">0.7</b>（越低越稳定，越高越有变化）</span>
+              <span>温度 <b id="temp-value">0.7</b> <small class="hint">低：稳定；高：多变</small></span>
               <input id="f-temperature" type="range" min="0" max="1.5" step="0.1" value="0.7">
             </label>
             <label class="field">
-              <span>工作目录（远黛读写文件的范围）</span>
+              <span>工作目录 <small class="hint">远黛读写文件的范围</small></span>
               <input id="f-working-dir" spellcheck="false">
             </label>
           </details>
@@ -468,10 +468,10 @@
         </div>
         <div class="set-pane" data-pane="brain">
         <div class="card" id="brain-card">
-          <h3>本机大脑 <span class="hint">用你电脑的显卡跑模型，不花钱；现在没用，一般不用开</span></h3>
+          <h3>本地模型 <span class="hint">用本机显卡运行模型，不产生费用。一般不需要开启。</span></h3>
           <label class="switch-line brain-main-switch">
             <input type="checkbox" id="brain-enabled">
-            <span><b>让远黛自己运行本机模型</b><small>打开就行：引擎她自己下，模型她自己找（LocModel / LM Studio 下好的直接用），参数、MTP、看图她自己配好，还会趁你不在时试出最快的设置。打开后她用它聊天、做事；她把显卡让给 UE 时，由“用完了自动换免费模型”接上。</small></span>
+            <span><b>让远黛自己运行本机模型</b><small>开启后自动下载引擎、选择模型并调到最快。显卡让给 UE 时，换用免费的云端模型。</small></span>
           </label>
           <div class="brain-status" id="brain-status"><span class="brain-dot"></span><b id="brain-state">没开</b><span id="brain-error" class="hint"></span></div>
           <div class="brain-facts" id="brain-facts" hidden></div>
@@ -532,7 +532,7 @@
         <div class="set-pane" data-pane="network">
         <div class="card" id="net-card">
           <h3>网络 <span class="hint">下载模型、引擎、Skills，上网搜索，连国外的模型服务</span></h3>
-          <p class="hint">开着 Clash（或 v2rayN 等）就行，<b>不用开 TUN</b>，也不用开“系统代理”：她自己找到代理，国外的网站走代理，国内的（DeepSeek、智谱、魔搭……）和本机的直连。下载模型时她会同时试魔搭、HF 国内镜像、Hugging Face，引擎试 GitHub 和国内加速，挑最快的，几路一起下，断了接着下，下完核对文件。</p>
+          <p class="hint">开着 Clash 等代理软件即可，不需要开 TUN 或系统代理。国外的服务自动走代理，国内的服务和本机直连。</p>
           <div class="brain-status" id="net-status"><span class="brain-dot"></span><b id="net-state">正在看…</b><span id="net-source" class="hint"></span></div>
           <label class="field">
             <span><b>代理</b></span>
@@ -561,7 +561,7 @@
           <pre id="voice-install-log" class="voice-install-log" hidden></pre>
         </div>
         <div class="card" id="voice-pick-card">
-          <h3>她的声音 <span class="hint">先选朗读模型，再在下面挑一个声音：点 ▶ 听，喜欢就“用这个”</span></h3>
+          <h3>她的声音 <span class="hint">选择朗读模型，再挑一个声音。</span></h3>
           <div class="voice-model-row">
             <label class="field">
               <span>朗读模型 <a id="v-tts-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
@@ -630,7 +630,7 @@
           </details>
         </div>
         <div class="card" id="voice-card">
-          <h3>语音条和打电话 <span class="hint">点对话框旁边的“语音”按钮，就能直接和远黛说话</span></h3>
+          <h3>语音</h3>
           <label class="field">
             <span>打字聊天时，她用声音回你 <small class="hint">不用打电话，她也会发语音条（用上面选的声音）</small></span>
             <select id="v-chat-voice"></select>
@@ -638,7 +638,7 @@
           </label>
           <label class="switch-line">
             <input type="checkbox" id="v-autoplay">
-            <span><b>她的语音条自动放</b><small>网页开着时，她发来语音条就直接放出来；关掉就和聊天软件一样点一下才放</small></span>
+            <span><b>自动播放语音条</b><small>网页开着时，她发来语音条就直接放出来；关掉就和聊天软件一样点一下才放</small></span>
           </label>
           <label class="field">
             <span>怎么叫她接电话 <small class="hint">“语音”按钮、页面里按空格、Ctrl+Alt+空格（窗口收起来也行）哪种都能用；这里选不用动手的那种</small></span>
@@ -651,7 +651,7 @@
             <small id="v-ready-hint" class="hint"></small>
           </label>
           <label class="field">
-            <span>挂电话的口令 <small class="hint">电话里说这句就挂断，不用伸手按；只是不再用嘴说，她手上的事照常做完，也不会出声应你。逗号隔开，可以写几个；空着 = 不用口令</small></span>
+            <span>挂电话的口令 <small class="hint">说出这句话即可挂断，她手上的事会继续。多个用逗号隔开，留空则不启用。</small></span>
             <input id="v-hangup" type="text" maxlength="80" placeholder="例如：先挂了，挂了吧" autocomplete="off">
           </label>
           <small id="v-wake-hint" class="hint"></small>
@@ -660,7 +660,7 @@
             <span id="v-note-result" class="test-result"></span>
           </div>
           <label class="field">
-            <span>打电话时等你说完的耐心 <small class="hint">你说话中间停一下，她等多久才接话</small></span>
+            <span>停顿多久算说完</span>
             <select id="v-turn-wait"></select>
             <small id="v-turn-wait-hint" class="hint"></small>
           </label>
@@ -692,9 +692,9 @@
         </div>
         <div class="set-pane" data-pane="appearance">
         <div class="card">
-          <h3>天色 <span class="hint">房间的光、图标、面板的玻璃一起跟着一天四时换（和顶上“房间和时间”是同一个）</span></h3>
+          <h3>天色 <span class="hint">房间光线、图标和面板随时段变化</span></h3>
           <div class="theme-pick period-opts" role="radiogroup" aria-label="天色">
-            <label class="theme-opt"><input type="radio" name="ui-theme" value="auto"><b>跟着时间</b><small>按电脑的钟点换</small></label>
+            <label class="theme-opt"><input type="radio" name="ui-theme" value="auto"><b>跟着时间</b><small>按本机时间</small></label>
             <label class="theme-opt"><input type="radio" name="ui-theme" value="night"><img class="po-ico" src="/static/icons/icon-night-bare.svg" alt=""><b>一直守夜</b><small>夜里，星最亮</small></label>
             <label class="theme-opt"><input type="radio" name="ui-theme" value="day"><img class="po-ico" src="/static/icons/icon-day-bare.svg" alt=""><b>一直破晓</b><small>玫瑰到蜜桃的天</small></label>
             <label class="theme-opt"><input type="radio" name="ui-theme" value="morning"><img class="po-ico" src="/static/icons/icon-morning-bare.svg" alt=""><b>一直晨曦</b><small>早上的浅色</small></label>
@@ -702,19 +702,19 @@
           </div>
         </div>
         <div class="card">
-          <h3>打开时先看哪个</h3>
-          <div class="theme-pick" role="radiogroup" aria-label="打开时先看哪个">
+          <h3>启动时显示</h3>
+          <div class="theme-pick" role="radiogroup" aria-label="启动时显示">
             <label class="theme-opt"><input type="radio" name="ui-home" value="last"><b>上次关掉时的样子</b><small>默认</small></label>
             <label class="theme-opt"><input type="radio" name="ui-home" value="chat"><b>对话</b><small>一打开就是对话面板</small></label>
             <label class="theme-opt"><input type="radio" name="ui-home" value="her"><b>她的房间</b><small>她说的话变成字幕，点右边“对话”看完整记录</small></label>
           </div>
         </div>
         <div class="card">
-          <h3>沉浸 <span class="hint">在她的房间（陪伴）时，屏幕上留多少东西</span></h3>
+          <h3>沉浸 <span class="hint">在房间里时，屏幕上保留哪些内容</span></h3>
           <div class="imm-row"><b>输入框</b>
             <div class="theme-pick" role="radiogroup" aria-label="输入框">
               <label class="theme-opt"><input type="radio" name="ui-composer" value="hover"><b>平时收起</b><small>鼠标移到下面、直接打字、粘贴或拖进文件时出来</small></label>
-              <label class="theme-opt"><input type="radio" name="ui-composer" value="always"><b>一直在</b><small>和以前一样</small></label>
+              <label class="theme-opt"><input type="radio" name="ui-composer" value="always"><b>一直显示</b></label>
             </div></div>
           <div class="imm-row"><b>她打字回你时</b>
             <div class="theme-pick" role="radiogroup" aria-label="她打字回你时">
@@ -731,7 +731,7 @@
             <div class="theme-pick" role="radiogroup" aria-label="顶上的按钮">
               <label class="theme-opt"><input type="radio" name="ui-chrome" value="hover"><b>平时收起</b><small>左上角的小图标、右上角那排按钮都不显示；鼠标移到屏幕上边时出来</small></label>
               <label class="theme-opt"><input type="radio" name="ui-chrome" value="idle"><b>鼠标不动才收</b><small>平时在，几秒不动淡下去，一动就回来</small></label>
-              <label class="theme-opt"><input type="radio" name="ui-chrome" value="always"><b>一直在</b><small>和以前一样</small></label>
+              <label class="theme-opt"><input type="radio" name="ui-chrome" value="always"><b>一直显示</b></label>
             </div></div>
         </div>
         <div class="card" id="desk-icon-card">
@@ -747,7 +747,7 @@
           <h3>动效</h3>
           <label class="switch-line">
             <input type="checkbox" id="ui-calm">
-            <span><b>少一点动效</b><small>呼吸光球、星光、流光都停下来（Windows 设置里关了“动画效果”时也会自动停）。</small></span>
+            <span><b>减少动效</b><small>呼吸光球、星光、流光都停下来（Windows 设置里关了“动画效果”时也会自动停）。</small></span>
           </label>
         </div>
         </div>
@@ -821,7 +821,7 @@
         </div>
         <div class="set-pane" data-pane="perm">
         <div class="card">
-          <h3>权限 <span class="hint">远黛能在你电脑上做到哪一步</span></h3>
+          <h3>权限</h3>
           <label class="switch-line">
             <input type="checkbox" id="p-shell">
             <span><b>允许执行系统命令</b><small>能跑脚本、处理数据，但命令会真的在你电脑上执行。不确定就先别开。</small></span>
@@ -835,12 +835,12 @@
             <span><b>允许修改工作目录以外的文件</b><small>建议保持关闭。</small></span>
           </label>
           <div class="field-line">
-            <span><b>卡住多久就停下（分钟）</b><small>任务不限时间、不限步数：她还在想、在写、在用工具，就一直做下去。只有连续这么久一点动静都没有（像是网络或模型卡住了），才停下来说明做到了哪一步，可以点“继续”。本机模型想得久，可以调大些。3–60，默认 10。</small></span>
-            <input type="number" id="p-stall" min="3" max="60" step="1" aria-label="卡住多久就停下（分钟）">
+            <span><b>多久没有进展就停下（分钟）</b><small>只在模型和工具都没有动静时计时，正常运行不受限制。3–60，默认 10。</small></span>
+            <input type="number" id="p-stall" min="3" max="60" step="1" aria-label="多久没有进展就停下（分钟）">
           </div>
           <label class="switch-line">
             <input type="checkbox" id="p-verify">
-            <span><b>做完后自动检查结果</b><small>用过工具的任务做完后，再请模型对照证据核对一遍，发现问题会让远黛自己修正。每个任务多用一次模型调用。关闭时只做不花钱的基本核对（例如文件是否真的写好）。</small></span>
+            <span><b>做完后自动检查结果</b><small>用过工具的任务完成后，再用一次模型对照证据核对，发现问题会自行修正。关闭后只做基本核对。</small></span>
           </label>
           <div class="test-row">
             <button type="button" id="perm-save" class="primary small">保存权限</button>
@@ -870,7 +870,7 @@
         </div>
         <div class="set-pane" data-pane="ext">
         <div class="card catalog-card" id="catalog-card">
-          <h3>给她加本事 <span class="hint">需要的点“加上”，不需要了点“拿掉”；点一行看细节</span></h3>
+          <h3>扩展</h3>
           <div id="catalog-runtime" class="catalog-runtime" hidden></div>
           <div id="catalog-list" class="catalog-list"></div>
           <p class="hint" id="catalog-result"></p>
@@ -922,7 +922,7 @@
         </div>
         <div class="set-pane" data-pane="cloud">
         <div class="card" id="pi-card">
-          <h3>云端记忆 <span class="hint">记忆和做过的事存在云端：换电脑、以后在手机或 3D 形象里，都是同一个她</span></h3>
+          <h3>云端记忆 <span class="hint">记忆和任务记录保存在云端，换电脑后仍是同一个她。</span></h3>
           <p id="pi-status" class="pi-status"></p>
           <div id="pi-setup">
             <details id="pi-key-how" class="pi-how">
@@ -1003,7 +1003,7 @@
         </details>
         <!-- 固定题、记忆考试：开发者看模型 / 改动好不好用的，他平时用不到（12-04 他说这页不知道显示这些干嘛），收起来 -->
         <details class="card dev-fold" id="dev-evals">
-          <summary>开发者用的测试 <span class="hint">你不用管</span> <span class="hint" id="eval-count"></span></summary>
+          <summary>开发者测试 <span class="hint" id="eval-count"></span></summary>
           <p class="hint">用一套固定的日常任务测试远黛，看看现在的模型和设置能做好多少。每个任务都在临时文件夹里进行，不会动你的文件。会调用模型几十次，大约需要几分钟。</p>
           <div class="ext-actions">
             <button class="primary" id="eval-run">开始评估</button>
@@ -1028,8 +1028,8 @@
   </main>
 </div>
 <div id="stale-banner" class="stale-banner" hidden>
-  <b>远黛已经更新，但现在运行的还是旧版本，部分功能会不正常。</b>
-  <span id="stale-how">请关掉所有远黛的黑色窗口，再双击“启动远黛.bat”重新打开。</span>
+  <b>远黛已更新，但仍在运行旧版本，部分功能可能异常。</b>
+  <span id="stale-how">请关闭远黛后重新打开。</span>
   <button id="stale-restart" class="stale-btn" hidden>立即重启远黛</button>
   <small id="stale-files" class="stale-files"></small>
   <button id="stale-close" class="stale-close" title="先不管它">×</button>
