@@ -3536,6 +3536,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         client_logs["n"] += 1
         if client_logs["n"] <= 200:
             print(f"[页面 {time.strftime('%H:%M:%S')}] {body.kind}: {body.text}", flush=True)
+            if body.kind == "window":                 # 窗口的问题（最大化后鼠标看不见）：也发到云端，开发者不用他翻日志
+                diag.event("ui.window", text=body.text[:1000])
         return {"ok": True}
 
     @app.post("/api/reset")

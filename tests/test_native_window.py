@@ -141,7 +141,7 @@ def test_window_comes_back_where_he_left_it(tmp_path, monkeypatch):
         w.events.closing.fire()                             # 点 ×：收起来时记下
         win.quit()
     _run(win, during)
-    assert win.load_placement() == {"rect": [1900, 200, 3000, 1000], "max": True}
+    assert win.load_placement() == {"rect": [1900, 200, 3000, 1000], "max": True, "v": nw.PLACE_V}
 
     fake2 = FakeWebview()
     win2 = nw.NativeWindow("http://x", tmp_path, webview_module=fake2)
@@ -151,7 +151,7 @@ def test_window_comes_back_where_he_left_it(tmp_path, monkeypatch):
         w.events.shown.fire()
         win2.quit()
     _run(win2, during2)
-    assert put == [{"rect": [1900, 200, 3000, 1000], "max": True}]     # 重启后放回原处
+    assert put == [{"rect": [1900, 200, 3000, 1000], "max": True, "v": nw.PLACE_V}]     # 重启后放回原处
 
 
 def test_caption_colors_are_windows_colorrefs():

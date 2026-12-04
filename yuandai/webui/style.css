@@ -1795,7 +1795,7 @@ body.mode-her[data-view=chat] .winctl [data-win=close]:hover { color: #fff; back
    沉浸（12-03 他说：陪伴模式不够沉浸——输入框一直在、上面还有不小的字）
    - 输入框平时收起：鼠标移到下面、直接打字、粘贴 / 拖进文件时浮出来；里面有字、有附件、光标在里面时不收；
    - 她的回复：小字，停一会儿就淡出，只留一颗很淡的小星，鼠标移过去再看（念完整的语音条默认不出字，见 app.js setSubtitle）；
-   - 鼠标几秒不动：顶上的按钮也淡到看不见、鼠标指针也藏起来，屏幕上只剩她的房间和左上角的小图标；
+   - 鼠标几秒不动：顶上的按钮也淡到看不见，屏幕上只剩她的房间和左上角的小图标（鼠标指针不再藏：12-03 他说最大化后鼠标看不见）；
    - 有新版本：顶上中间一个和右上角一样的圆按钮。
    都能在“设置 → 界面外观 → 沉浸”里改。
    ===================================================================== */
@@ -1825,7 +1825,6 @@ body.sub-peek .stage-sub #stage-sub-who::before { opacity: .9; }
 .topbar .switcher, .sidebar, .winctl, .update-pill, .presence-text, .presence-icon { transition: opacity .6s var(--ease-ui); }
 body.ui-idle.mode-her[data-view=chat] :is(.topbar .switcher, .sidebar, .winctl, .update-pill, .presence-text) { opacity: 0; transition-duration: 1.6s; }
 body.ui-idle.mode-her[data-view=chat] .presence-icon { opacity: .7; transition-duration: 1.6s; }
-body.ui-idle.mode-her[data-view=chat], body.ui-idle.mode-her[data-view=chat] * { cursor: none !important; }
 
 /* 有新版本：顶上中间的圆按钮，和右上角那排一样的磨砂玻璃 */
 .topbar > .update-pill { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 2; width: 40px; height: 40px; padding: 0; border-radius: 50%;
