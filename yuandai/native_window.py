@@ -28,9 +28,10 @@ BACKGROUND = "#141012"            # 页面加载出来之前窗口的底色：�
 CAPTION = (0x1A, 0x15, 0x17)      # 标题栏底色（和面板 rgba(20,16,18,.76) 叠在房间上的颜色接近）
 CAPTION_TEXT = (0xF3, 0xED, 0xE7)  # 标题文字：象牙白，和界面的字一个颜色
 APP_ID = "Alaxee.YuanDai"         # 任务栏上单独一组、用远黛的图标（不和别的 Python 程序挤在一起）
-# 12-03（#238 之后）他说窗口比例不舒服：原来 1280×820 偏方，房间图是 16:9（1365×768），两边被裁掉一截。
-# 改成 16:9：去掉看不见的左右下边框（各 ~8px）后页面正好是 16:9，整间房都看得到
-SIZE = (1280, 720)
+# 默认窗口：16:10（大多数桌面程序的默认比例；12-03 他说 16:9 不一定舒服，房间和镜头以后还会调，这不是最终的），
+# 大小按屏幕来——工作区宽的 62%（逻辑像素 1100～1600 之间），放在屏幕正中。SIZE 只是算不出屏幕时的退路
+SIZE = (1280, 800)
+RATIO = 16 / 10
 MIN_SIZE = (420, 560)
 
 
@@ -121,20 +122,68 @@ def set_placement(hwnd: int, place: dict) -> bool:
         return False
 
 
-PLACE_V = 2       # 记下的位置是哪一版默认大小之后的。12-03 改成 16:9 后他说“窗口大小是记住的，看不出新的初始大小”：老版本记下的只用位置，大小换成新默认
+PLACE_V = 3       # 记下的位置是哪一版默认大小之后的。默认大小改了就加一：老版本记下的不用，换成新默认（他说“窗口大小是记住的，看不出新的初始大小”）
 
 
-def refit(place: dict, default: dict | None) -> dict:
-    """老版本（没有 v 或 v < PLACE_V）记下的位置：左上角放回去，大小用这次新开窗口的默认大小（default，已经按屏幕缩放算好）；
-    最大化着的照样最大化。新版本记下的（他用新默认以后自己拖的）原样用。"""
-    if int(place.get("v") or 0) >= PLACE_V or not default:
-        return place
+def default_rect(work: tuple[int, int, int, int], scale: float) -> list[int]:
+    """屏幕工作区（物理像素，去掉任务栏）里的默认窗口：16:10、宽是工作区的 62%（逻辑像素 1100～1600）、高不超过工作区 86%，正中。"""
+    left, top, right, bottom = work
+    ww, wh = (right - left) / scale, (bottom - top) / scale
+    w = max(1100.0, min(1600.0, ww * 0.62))
+    w = min(w, ww - 40)
+    h = w / RATIO
+    if h > wh * 0.86:
+        h = wh * 0.86
+        w = h * RATIO
+    pw, ph = round(w * scale), round(h * scale)
+    x, y = left + (right - left - pw) // 2, top + (bottom - top - ph) // 2
+    return [x, y, x + pw, y + ph]
+
+
+def monitor_work(hwnd: int) -> tuple[tuple[int, int, int, int], float] | None:
+    """窗口所在屏幕的工作区（物理像素）和缩放比例。"""
     try:
-        left, top = (int(v) for v in place["rect"][:2])
-        dl, dt, dr, db = (int(v) for v in default["rect"])
-    except (KeyError, TypeError, ValueError):
+        import ctypes
+        from ctypes import wintypes
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+        user32 = ctypes.windll.user32
+        user32.MonitorFromWindow.restype = ctypes.c_void_p
+        mon = user32.MonitorFromWindow(wintypes.HWND(hwnd), 2)          # MONITOR_DEFAULTTONEAREST
+        mi = MONITORINFO()
+        mi.cbSize = ctypes.sizeof(MONITORINFO)
+        if not user32.GetMonitorInfoW(ctypes.c_void_p(mon), ctypes.byref(mi)):
+            return None
+        r = mi.rcWork
+        dpi = user32.GetDpiForWindow(wintypes.HWND(hwnd)) or 96
+        return (r.left, r.top, r.right, r.bottom), dpi / 96
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def refit(place: dict | None, default: list[int] | None) -> dict | None:
+    """要放到哪：新版本记下的（他用新默认以后自己拖的）原样用；老版本记的 / 没记过：用新默认大小、放正中（最大化着的照样最大化）。"""
+    if place and int(place.get("v") or 0) >= PLACE_V:
         return place
-    return {"rect": [left, top, left + dr - dl, top + db - dt], "max": bool(place.get("max")), "v": PLACE_V}
+    if not default:
+        return place
+    return {"rect": list(default), "max": bool(place and place.get("max")), "v": PLACE_V}
+
+
+def set_window_icon(hwnd: int, ico: Path) -> None:
+    """窗口左上角 / 任务栏 / Alt+Tab 的图标换成这个 .ico（大小两种）。"""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    user32.LoadImageW.restype = ctypes.c_void_p
+    user32.LoadImageW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_void_p]
+    for which, metric in ((1, 11), (0, 49)):                 # ICON_BIG / SM_CXICON，ICON_SMALL / SM_CXSMICON
+        size = user32.GetSystemMetrics(metric)
+        h = user32.LoadImageW(None, str(ico), 1, size, size, 0x10)   # IMAGE_ICON, LR_LOADFROMFILE
+        if h:
+            user32.SendMessageW(wintypes.HWND(hwnd), 0x0080, which, ctypes.c_void_p(h))   # WM_SETICON
 
 
 class NativeWindow:
@@ -157,6 +206,7 @@ class NativeWindow:
         self.frame = None                      # window_frame.Frame：标题栏藏起来了（拖动、三个按钮在页面里）
         self._save_timer: threading.Timer | None = None
         self._probes = 0
+        self._icon_key = ""
         self.hotkey = None                     # hotkey.GlobalHotkey：按 Ctrl+Alt+空格 叫她接电话（窗口收起来也行）
 
     @property
@@ -326,6 +376,51 @@ class NativeWindow:
         except Exception:  # noqa: BLE001
             pass
 
+    # -- 桌面图标试用（icon_style）：任务栏 / 窗口左上角的图标换成选的方向这个时段的图，一小时看一次时段
+    def _icon_setup(self) -> None:
+        try:
+            from . import icon_style
+            icon_style.on_change(lambda _s: self.apply_icon())
+        except Exception:  # noqa: BLE001
+            return
+        self.apply_icon()
+
+        def tick() -> None:
+            import time
+            while not self._quitting:
+                time.sleep(600)
+                self.apply_icon()
+        threading.Thread(target=tick, daemon=True, name="icon-period").start()
+
+    def apply_icon(self) -> bool:
+        if self.hwnd is None or sys.platform != "win32":
+            return False
+        try:
+            import time
+            from . import icon_style
+            from .desktop import icon_period
+            period = icon_period(time.localtime().tm_hour)
+            style = icon_style.current()
+            src = icon_style.png(period)
+            if src is None:
+                ico = Path(self.icon) if self.icon else None          # 不试用：换回原来的图标
+                key = "orig"
+            else:
+                key = f"{style}-{period}"
+                ico = self.data_dir / "desktop" / f"icon-try-{key}.ico"
+                if not ico.exists():
+                    from PIL import Image
+                    ico.parent.mkdir(parents=True, exist_ok=True)
+                    Image.open(src).convert("RGBA").save(ico, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (256, 256)])
+            if ico is None or not ico.exists() or key == self._icon_key:
+                return False
+            set_window_icon(self.hwnd, ico)
+            self._icon_key = key
+            return True
+        except Exception as e:  # noqa: BLE001
+            print(f"任务栏图标没换成：{type(e).__name__}: {e}", flush=True)
+            return False
+
     def hide_to_tray(self) -> None:
         """点 × 只是收起来：远黛照常在家里过日子，托盘里再打开（和以前一样）。"""
         self.save_placement()
@@ -343,9 +438,8 @@ class NativeWindow:
             try:
                 self.hwnd = int(self.window.native.Handle.ToInt64())
                 print("远黛的窗口显示出来了", flush=True)
-                place = self.load_placement()
-                if place:
-                    place = refit(place, get_placement(self.hwnd))     # 老版本记的：只放回位置，大小用新默认（16:9）
+                mw = monitor_work(self.hwnd)
+                place = refit(self.load_placement(), default_rect(*mw) if mw else None)   # 老版本记的 / 第一次开：新默认（16:10、按屏幕、正中）
                 if place and not set_placement(self.hwnd, place):
                     print("窗口没能放回上次的位置", flush=True)
                 self.placed = True
@@ -355,6 +449,7 @@ class NativeWindow:
                 except Exception:  # noqa: BLE001
                     pass
                 threading.Thread(target=self._watch_load, daemon=True, name="window-load").start()
+                self._icon_setup()
             except Exception:  # noqa: BLE001
                 pass
         if self._styled:

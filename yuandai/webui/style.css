@@ -1912,3 +1912,16 @@ body.mode-her[data-view=chat] .composer:focus-within::after { opacity: .7; }
 body[data-view=chat] .winctl button, body.mode-her[data-view=chat] .winctl button { color: var(--x-ink); opacity: .74; filter: drop-shadow(var(--x-tshadow)); transition: color var(--ui), background var(--ui), opacity var(--ui); }
 body[data-view=chat] .winctl button:hover, body.mode-her[data-view=chat] .winctl button:hover { opacity: 1; color: var(--x-ink); background: var(--x-glass); filter: none; }
 body[data-view=chat] .winctl [data-win=close]:hover, body.mode-her[data-view=chat] .winctl [data-win=close]:hover { color: var(--x-accent-ink); background: var(--x-accent); }
+
+/* 桌面图标试用：五个方向一排，大图标 + 名字 */
+.icon-try { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 6px; }
+.icon-try-opt { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 6px 10px; border: 1px solid var(--line); border-radius: 14px; cursor: pointer; text-align: center;
+  transition: border-color var(--ui), background var(--ui); }
+.icon-try-opt input { position: absolute; opacity: 0; pointer-events: none; }
+.icon-try-opt img { width: 56px; height: 56px; display: block; margin-bottom: 4px; }
+.icon-try-opt b { font-size: 13px; font-weight: 600; }
+.icon-try-opt small { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+.icon-try-opt:hover { border-color: var(--velvet); }
+.icon-try-opt:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: var(--accent-soft); }
+.icon-try-opt:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 760px) { .icon-try { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

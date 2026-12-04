@@ -4938,6 +4938,7 @@ function fillAppearance() {
   pick("ui-reply", immPref("reply"));
   pick("ui-callsub", immPref("callsub"));
   $("#ui-idle").checked = immPref("idle") === "1";
+  fillIconTry();
 }
 document.querySelectorAll('input[name="ui-theme"]').forEach((i) => i.addEventListener("change", () => { lsSet(THEME_KEY, i.value); applyTheme(); }));
 document.querySelectorAll('input[name="ui-home"]').forEach((i) => i.addEventListener("change", () => lsSet(HOME_KEY, i.value)));
@@ -4945,6 +4946,23 @@ $("#ui-calm").addEventListener("change", (e) => { lsSet(CALM_KEY, e.target.check
 ["composer", "reply", "callsub"].forEach((k) => document.querySelectorAll(`input[name="ui-${k}"]`).forEach((i) =>
   i.addEventListener("change", () => { lsSet(IMM[k][0], i.value); applyImm(); })));
 $("#ui-idle").addEventListener("change", (e) => { lsSet(IMM.idle[0], e.target.checked ? "1" : "0"); applyImm(); });
+// 桌面图标试用（icon_style.py）：选了托盘和任务栏马上换；这里的小图是现在这个时段的
+async function fillIconTry() {
+  const p = iconPeriod(themeNow());
+  document.querySelectorAll(".icon-try-opt img").forEach((im) => {
+    const s = im.dataset.style;
+    im.src = s ? `/static/icons/try/${s}-${p}.png` : `/static/icons/icon-${p}-256.png`;
+  });
+  try {
+    const r = await api("/api/icon-style");
+    document.querySelectorAll('input[name="icon-try"]').forEach((i) => { i.checked = i.value === (r.style || ""); });
+    $("#icon-try-note").textContent = r.desktop ? "" : "在浏览器里打开时只换托盘图标（任务栏图标是远黛自己的窗口才换）。";
+  } catch (_) { /* 老服务：不显示选中 */ }
+}
+document.querySelectorAll('input[name="icon-try"]').forEach((i) => i.addEventListener("change", async () => {
+  try { await api("/api/icon-style", { method: "POST", body: JSON.stringify({ style: i.value }) }); }
+  catch (e) { $("#icon-try-note").textContent = "没换成：" + e.message; }
+}));
 
 // ================================================================ 主画面：聊天为主 / 陪伴（她为主）
 // 陪伴：她的房间铺满窗口，她说的话变成字幕，输入框浮在下面；对话记录还在，切回“聊天”就看得到。
@@ -5797,12 +5815,14 @@ function winProbe() {
   if (winProbes >= 3 || !window.yuandaiReport) return;
   winProbes++;
   const n = { move: 0, over: 0, down: 0 }, last = { x: -1, y: -1 };
+  let sizeMax = [];
+  setTimeout(() => { sizeMax = [innerWidth, innerHeight]; }, 600);       // 最大化着的时候页面多大（6 秒后可能已经还原了）
   const mv = (e) => { n.move++; last.x = e.clientX; last.y = e.clientY; }, ov = () => n.over++, dn = () => n.down++;
   document.addEventListener("pointermove", mv, true); document.addEventListener("pointerover", ov, true); document.addEventListener("pointerdown", dn, true);
   setTimeout(() => {
     document.removeEventListener("pointermove", mv, true); document.removeEventListener("pointerover", ov, true); document.removeEventListener("pointerdown", dn, true);
     const at = last.x >= 0 ? document.elementFromPoint(last.x, last.y) : null;
-    window.yuandaiReport("window", JSON.stringify({ max: true, ...n, size: [innerWidth, innerHeight], dpr: devicePixelRatio, idle: document.body.classList.contains("ui-idle"),
+    window.yuandaiReport("window", JSON.stringify({ max: true, ...n, sizeMax, size: [innerWidth, innerHeight], dpr: devicePixelRatio, idle: document.body.classList.contains("ui-idle"),
       focus: document.hasFocus(), view: document.body.dataset.view, mode, at: at ? (at.id || at.className || at.tagName).toString().slice(0, 40) : "",
       cursor: at ? getComputedStyle(at).cursor : "" }));
   }, 6000);

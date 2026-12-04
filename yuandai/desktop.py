@@ -611,6 +611,15 @@ class TrayLook:
         self.frame = 0
 
     def image(self, name: str):
+        if name not in self._cache and name.startswith("try:"):
+            from PIL import Image
+            from . import icon_style
+            _, style, period = name.split(":")
+            src = icon_style.png(period, small=True, style=style)
+            try:
+                self._cache[name] = Image.open(src).convert("RGBA") if src else make_icon(64, period=period)
+            except OSError:
+                self._cache[name] = make_icon(64, period=period)
         if name not in self._cache:
             from PIL import Image
             path = ICON_DIR / (f"tray/{name}.png" if "-" in name and name[-1].isdigit() else f"icon-{name}-small-64.png")
@@ -633,6 +642,13 @@ class TrayLook:
             name, wait, title = f"{period}-{self.frame:02d}", self.CYCLE / self.FRAMES, f"{APP_NAME} · 在想事情"
         else:
             name, wait, title = period, 2.0, f"{APP_NAME} · 在家"
+        try:                                       # 设置里在试用别的图标方向（icon_style）：托盘换成那个方向这个时段的图（不呼吸）
+            from . import icon_style
+            style = icon_style.current()
+        except Exception:  # noqa: BLE001
+            style = ""
+        if style:
+            name, wait = f"try:{style}:{'night' if state == 'sleep' else period}", 2.0
         if name != self.shown:
             try:
                 self.icon.icon = self.image(name)
