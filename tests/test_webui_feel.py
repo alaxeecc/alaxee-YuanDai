@@ -32,7 +32,7 @@ def test_only_her_speaking_moves_the_line_listening_and_thinking_glow():
     glow = JS[i:i + 300]
     assert "lvl * 0.75" in glow                       # 他说话：光跟着音量亮一点
     assert '"thinking" ? 0.22 + 0.5 * slow' in glow   # 她在想：慢慢一明一暗
-    assert "她在想：一个光点沿着线来回走" not in JS     # 原来走来走去的光点去掉了
+    assert "光点沿着线来回走" in JS                    # 走来走去的光点留着（12-04 他说留着也好）
 
 
 def test_hangup_keeps_her_working_and_word_hangs_up():
@@ -52,3 +52,10 @@ def test_click_blank_room_collapses_chat():
     assert "!was" in block                         # 按下也得在房间里（拖出去选字不算）
     assert 'showHistory(false)' in block           # 历史开着就一起关
     assert '$("#stage").addEventListener("pointerdown"' in JS
+
+
+def test_clicking_the_caption_opens_chat_and_it_stays_open():
+    """12-04：点线上面那行字打开对话，对话闪一下就没了（同一下点击冒泡到“点空白收回”）。"""
+    i = JS.index('$("#stage").addEventListener("pointerdown"')
+    down = JS[i:i + 200]
+    assert 'mode === "chat"' in down and 'closest("#stage-sub")' in down
