@@ -149,3 +149,11 @@ def test_room_and_time_sheet_and_ctrl_k():
     assert '"ArrowDown"' in JS and 'e.key === "Enter"' in JS and "/api/chats" in JS.split("async function openPal()")[1]
     assert "memState_(m) === \"active\"" in JS.split("async function openPal()")[1]
     assert "words.every" in pal
+
+
+def test_model_button_never_sits_under_the_top_right_buttons():
+    """12-04：加了“房间和时间”后右上角多一个按钮，顶栏还按 4 个留位置，模型按钮压住了“对话”。现在按实际宽度留。"""
+    assert "--dock-w" in JS and "new ResizeObserver(setDock)" in JS
+    assert ".topbar { padding-right: calc(var(--dock-w, 232px) + 22px + 14px); }" in CSS
+    assert "body.frameless .topbar { padding-right: calc(var(--dock-w, 232px) + 136px + 14px); }" in CSS
+    assert "padding-right: 330px" not in CSS and "padding-right: 218px" not in CSS

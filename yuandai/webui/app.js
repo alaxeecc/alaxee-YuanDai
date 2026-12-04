@@ -6179,3 +6179,10 @@ window.addEventListener("keydown", (e) => {
 
 // 面板外框（.views）自己不滚，只有里面的页面滚：万一被“滚进视野”带着滚了（老内核不认 overflow: clip），马上放回去
 $(".views").addEventListener("scroll", (e) => { if (e.target === $(".views") && $(".views").scrollTop) $(".views").scrollTop = 0; });
+// 右上角那排按钮有多宽：量出来给顶栏留位置（模型按钮不压上去；按钮多了少了、字体缩放都跟着）
+{
+  const dock = $(".sidebar .nav-list");
+  const setDock = () => document.documentElement.style.setProperty("--dock-w", Math.ceil(dock.getBoundingClientRect().width) + "px");
+  if (window.ResizeObserver) new ResizeObserver(setDock).observe(dock);
+  setDock();
+}
