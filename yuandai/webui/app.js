@@ -202,8 +202,12 @@ function closePanel() {
 $("#panel-close").addEventListener("click", closePanel);
 // 12-04 他说：点屏幕空白的地方，对话（信笺）应该自己收回去。空白 = 后面的房间（#stage）；
 // 在信笺里按下、拖到外面松开（选字）不算——那种 click 不会落在 #stage 上，pointerdown 也要在房间里
+// 12-04 他说点线上面那行字打开对话时，对话闪一下就没了：那行字（#stage-sub）也在 #stage 里，
+// 点它先打开对话、同一下点击冒泡到这里又收回去。现在按下时对话本来就开着、点的也不是那行字，才算“点空白”
 let stageDown = false;
-$("#stage").addEventListener("pointerdown", (e) => { stageDown = e.button === 0; });
+$("#stage").addEventListener("pointerdown", (e) => {
+  stageDown = e.button === 0 && mode === "chat" && !(e.target.closest && e.target.closest("#stage-sub"));
+});
 $("#stage").addEventListener("click", (e) => {
   const was = stageDown; stageDown = false;
   if (!was || e.button !== 0 || mode !== "chat" || document.body.dataset.view !== "chat") return;
@@ -3941,6 +3945,13 @@ function drawLine(ts) {
     }
     g.stroke();
   });
+  if (st === "thinking") {                         // 她在想：除了慢慢明暗，还有一个光点沿着线来回走（他说留着也好）
+    const x = w * (0.5 + 0.38 * Math.sin(t * 1.5)), r = 14;
+    const rg = g.createRadialGradient(x, h / 2, 0, x, h / 2, r);
+    rg.addColorStop(0, "#FFFFFF"); rg.addColorStop(0.25, accent); rg.addColorStop(1, "transparent");
+    g.globalAlpha = 0.85; g.shadowBlur = 0; g.fillStyle = rg;
+    g.beginPath(); g.arc(x, h / 2, r, 0, Math.PI * 2); g.fill();
+  }
   if (!herTalk && st !== "connecting" && line.glow > 0.02) {   // 平着的时候：线中间一层柔光（不动，只是明暗）
     const gl = Math.min(1, line.glow), gh = 8 + 20 * gl;
     const halo = g.createLinearGradient(0, 0, w, 0);
