@@ -162,6 +162,30 @@ try {
     await assert.rejects(db.query(`DELETE FROM pi.logins`), /pi_keep/);
     await assert.rejects(db.query(`UPDATE pi.logins SET secret='x'`), /pi_keep/);
   });
+  await test('设置跟着账号走：存、同样的不算新版、旧版本号写不进（conflict）、force 能盖、上一份找得回；别人读不了；不能删', async () => {
+    const put = (name, body, rev, force = false) => call(A, 'pi_settings_put', name, body, rev, 'PC-1', force);
+    const r1 = await put('settings', 'model: a\n', 0);
+    assert.equal(r1.status, 'applied'); assert.equal(r1.rev, 1);
+    assert.equal(r1.sha, crypto.createHash('sha256').update('model: a\n').digest('hex'));
+    assert.equal((await put('settings', 'model: a\n', 0)).status, 'same');
+    assert.equal((await put('settings', 'model: b\n', 1)).rev, 2);
+    const c = await put('settings', 'model: c\n', 1);                // 另一台还停在第 1 版
+    assert.equal(c.status, 'conflict'); assert.equal(c.rev, 2);
+    assert.equal((await put('settings', 'model: c\n', 1, true)).rev, 3);
+    await put('env', 'YUANDAI_API_KEY=sk-1\n', 0);
+    const list = (await call(A, 'pi_settings_list')).settings;
+    assert.deepEqual(list.map((x) => [x.name, x.rev]), [['env', 1], ['settings', 3]]);
+    assert.equal(list[0].body, undefined);                              // 列表不带内容
+    const got = (await call(A, 'pi_settings_get', '{settings}', false)).settings;
+    assert.deepEqual(got.map((x) => [x.name, x.body, x.device]), [['settings', 'model: c\n', 'PC-1']]);
+    const prev = (await call(A, 'pi_settings_get', '{settings,env}', true)).settings;
+    assert.deepEqual(prev.map((x) => [x.name, x.body]), [['settings', 'model: b\n']]);   // env 没有上一份
+    assert.equal((await put('Bad Name', 'x', 0)).error, 'bad_name');
+    await assert.rejects(call(B, 'pi_settings_list'), /pi_not_owner/);
+    await assert.rejects(as('authenticated', A, 'SELECT count(*) FROM pi.settings'), /permission denied/);
+    await assert.rejects(as('anon', null, 'SELECT public.pi_settings_list()'), /permission denied/);
+    await assert.rejects(db.query(`DELETE FROM pi.settings`), /pi_keep/);
+  });
 } finally {
   await pgdb.stop();
 }

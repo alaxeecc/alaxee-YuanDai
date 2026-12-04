@@ -39,6 +39,10 @@ from .memory import ACTIVE, KINDS, NEGATED, FileMemoryService, Memory, normalize
 from .tasks import redact
 
 DEFAULT_URL = "https://tctpvythljtfetyeyelc.supabase.co"
+# 他的云端项目的 Publishable key（Supabase 设计上就是可以公开的那种，能做什么全看登录和数据库里的权限）。
+# 12-04 起写在程序里：新电脑装好直接用邮箱密码登录，就能把设置、账本找回来，不用先去 Supabase 复制 Key。
+# 只在用默认项目地址时用；自己填了别的项目，照旧要填那个项目的 Key。
+DEFAULT_KEY = "sb_publishable_QOHFRr144oAPBx8rDW6iBg_XHDZ6gJV"
 KEY_ENV = "PI_SUPABASE_KEY"
 BATCH_OPS = 200          # pi_apply 一次最多 200 个改动
 TASK_LOCAL_ERRORS = {"rpc_error"}   # 只和这次发的内容有关的错误（别的任务照常发）
@@ -735,10 +739,12 @@ class TaskShipper:
 class PISync:
     """后台线程：有新改动马上发，平时每 15 秒看一次任务，每分钟从云端拉一次整份记忆。"""
 
-    def __init__(self, memory: CloudMemoryService, shipper: TaskShipper, client_getter: Callable[[], PIClient | None]):
+    def __init__(self, memory: CloudMemoryService, shipper: TaskShipper, client_getter: Callable[[], PIClient | None],
+                 settings_getter: Callable[[], object] | None = None):
         self.memory = memory
         self.shipper = shipper
         self.client_getter = client_getter
+        self.settings_getter = settings_getter or (lambda: None)
         self.status: dict = {"last_sync": 0.0, "last_error": "", "last_error_at": 0.0, "running": False}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -779,6 +785,7 @@ class PISync:
                 if force_refresh or r["applied"] or time.time() - self._last_refresh > REFRESH_EVERY:
                     self.memory.refresh(client)
                     self._last_refresh = time.time()
+                    sync_settings(self.settings_getter(), client, force=force_refresh)   # 设置一分钟对一次就够
                 self.status.update(last_sync=time.time(), last_error="")
                 return True
             except PIError as e:
@@ -791,6 +798,23 @@ class PISync:
                 return False
             finally:
                 self.status["running"] = False
+
+
+def sync_settings(settings, client: PIClient, force: bool = False) -> dict | None:
+    """设置跟着账号走（cloud_settings.py）：出了错只记在设置同步自己的状态里，不拖累记忆和任务的同步。"""
+    if settings is None:
+        return None
+    try:
+        return settings.sync(client, force=force)
+    except PIError as e:
+        text = ("云端还没有放设置的地方（迁移 pi_settings 还没上），记忆照常同步" if "PGRST202" in str(e) or "Could not find" in str(e)
+                else str(e))
+        settings._problem("_sync", text)
+    except Exception as e:  # noqa: BLE001  后台线程不能因为意外崩掉
+        settings._problem("_sync", f"{type(e).__name__}: {e}")
+        from .diagnostics import report_exc
+        report_exc("设置同步", e, echo=False)
+    return None
 
 
 # ---------------------------------------------------------------- 给服务端用的入口
@@ -806,10 +830,22 @@ class PIManager:
         self.client: PIClient | None = None
         self.owner = False
         self.sync: PISync | None = None
+        self.settings = None            # cloud_settings.SettingsSync：服务端放进来（要知道 .env 在哪、拉下来以后怎么生效）
         self._make_client()
 
+    @property
+    def builtin_key(self) -> bool:
+        return not self.key and self.url.rstrip("/") == DEFAULT_URL
+
     def _make_client(self) -> None:
-        self.client = PIClient(self.url, self.key, self.root / "session.json", self.http) if self.key else None
+        key = self.key or (DEFAULT_KEY if self.builtin_key else "")
+        self.client = PIClient(self.url, key, self.root / "session.json", self.http) if key else None
+
+    def sync_settings_now(self) -> dict | None:
+        """刚登录：马上把设置对一遍（新电脑 = 恢复他上次的样子），不等后台那一分钟。"""
+        if self.client is None or not self.client.signed_in:
+            return None
+        return sync_settings(self.settings, self.client, force=True)
 
     def configure(self, url: str, key: str) -> None:
         self.url = check_url(url or DEFAULT_URL)
@@ -860,7 +896,7 @@ class PIManager:
     def attach(self, memory: CloudMemoryService, tasks_getter: Callable) -> None:
         if self.sync:
             self.sync.stop()
-        self.sync = PISync(memory, TaskShipper(self.root, tasks_getter), lambda: self.client)
+        self.sync = PISync(memory, TaskShipper(self.root, tasks_getter), lambda: self.client, lambda: self.settings)
         self.sync.start()
         memory.wake.set()
 
@@ -874,7 +910,9 @@ class PIManager:
         s = self.sync.status if self.sync else {}
         mem = self.sync.memory if self.sync else None
         migrated = _read_json(self.root / "migrated.json", {})
-        return {"url": self.url, "default_url": DEFAULT_URL, "key_saved": bool(self.key),
+        return {"url": self.url, "default_url": DEFAULT_URL, "key_saved": bool(self.key) or self.builtin_key,
+                "key_builtin": self.builtin_key,
+                "settings_sync": self.settings.summary() if self.settings else None,
                 "key_masked": mask(self.key) if self.key else "",
                 "signed_in": bool(c and c.signed_in), "email": c.email if c else "",
                 "active": self.migrated, "pending": len(mem.pending()) if mem else 0,

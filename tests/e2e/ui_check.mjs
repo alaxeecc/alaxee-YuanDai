@@ -73,6 +73,8 @@ async function nav(view, tab) {
     if (await visible(`.set-tab[data-tab="${tab}"]`)) await page.click(`.set-tab[data-tab="${tab}"]`);
     expect(await visible(`.set-pane[data-pane="${tab}"]`), `设置页 ${tab} 没显示`);
   }
+  // 记忆页 12-04 起先看星图，列表（含“记住”那一栏）收在“列表”里：测试要先展开
+  if (view === "memory") await page.$eval("#mem-listview", (d) => { d.open = true; });
   await sleep(300);
 }
 
@@ -340,9 +342,9 @@ async function run(viewport, label, full) {
         "重新打开后设置没保留");
     });
 
-    await step("设置页有“加本事”和“她已有的”", async () => {
-      expect((await text('.set-tab[data-tab="skills"]')).includes("她已有的") && (await text('.set-tab[data-tab="ext"]')).includes("加本事"),
-        "设置里没有“加本事”“她已有的”");
+    await step("设置页有“扩展”和“已安装”", async () => {     // 界面文字第一批（12-04）把“加本事 / 她已有的”改成了这两个
+      expect((await text('.set-tab[data-tab="skills"]')).includes("已安装") && (await text('.set-tab[data-tab="ext"]')).includes("扩展"),
+        "设置里没有“扩展”“已安装”");
       await nav("settings", "ext");
       await waitFor(async () => (await page.$$("#catalog-list .cat-item")).length >= 6, 5000, "“给她加本事”没有列出推荐");
       const cat = await text("#catalog-list");
@@ -535,12 +537,12 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("分步任务完成")), 15000, "多步骤任务没有完成");
       const info = await page.$$eval(".msg.assistant", (xs) => {
         const m = xs[xs.length - 1];
-        return { plans: m.querySelectorAll(".plan").length, plan: (m.querySelector(".plan") || {}).innerText || "",
+        return { plans: m.querySelectorAll(".plan").length, plan: (m.querySelector(".plan") || {}).textContent || "",   // 做完后计划收起，innerText 只剩标题
                  tools: [...m.querySelectorAll(".tool .t-name")].map((e) => e.textContent) };
       });
       expect(info.plans === 1, `计划应该只显示最新的一份，实际 ${info.plans} 份`);
-      expect(info.plan.includes("第 2 版") && info.plan.includes("已经读到文件内容") && info.plan.includes("✓ 读 hello.txt")
-        && info.plan.includes("告诉用户里面写了什么"), "计划内容不对：" + info.plan);
+      expect(info.plan.includes("第 2 版") && info.plan.includes("已经读到文件内容") && info.plan.includes("读 hello.txt")
+        && /告诉(用户|主人)里面写了什么/.test(info.plan), "计划内容不对：" + info.plan);
       expect(JSON.stringify(info.tools) === JSON.stringify(["读取文件"]), "工具行不对（计划工具不该单独显示）：" + JSON.stringify(info.tools));
     });
 

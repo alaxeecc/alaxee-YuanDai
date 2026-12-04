@@ -152,7 +152,8 @@
       }
       if (!isFinite(x0)) return v;
       const mid = this.screenToWorld((x0 + x1) / 2 - this.w / 2, (y0 + y1) / 2 - this.h / 2, { ...v, k: 1 });
-      v.k = Math.min(1.4, (this.w - 40) / Math.max(1, x1 - x0), (this.h - 24) / Math.max(1, y1 - y0));
+      // 星图藏着时宽高只有 1：算出来是负数，开方得 NaN，渐变就报错（网页自检抓到的）。至少 0.2
+      v.k = Math.max(0.2, Math.min(1.4, (this.w - 40) / Math.max(1, x1 - x0), (this.h - 24) / Math.max(1, y1 - y0)));
       v.x = mid[0]; v.y = mid[1]; v.z = mid[2];
       return v;
     },
@@ -164,7 +165,7 @@
       const X1 = X * cy + Z * sy, Z1 = -X * sy + Z * cy;
       const Y2 = Y * cp - Z1 * sp, Z2 = Y * sp + Z1 * cp;
       const den = 1 - Z2 * 0.32 * Math.sqrt(c.k);            // 拉得越近，景深越明显：像飞进去
-      if (den < 0.14) return null;                            // 已经飞过去了
+      if (!(den >= 0.14)) return null;                        // 已经飞过去了（算不出来的 NaN 也当看不见）
       const f = 1 / den, s = (S || this.S) * c.k * f;
       return [this.w / 2 + c.ox + X1 * s, this.h / 2 + Y2 * s, f];
     },
@@ -247,7 +248,11 @@
           const s = { m, g, x: p[0], y: p[1], z: g.z + p[2], lat: p[3], i,
             bright: 0.32 + 0.68 * Math.exp(-age / 40), size: (m.core ? 1.35 : 1) * (g.form === "stream" ? 0.75 : 1),
             words: bigrams(m.content), sx: NaN, sy: NaN, sf: 0,
-            dx: was ? was.dx : p[0], dy: was ? was.dy : p[1], dz: was ? was.dz : g.z + p[2], a: was ? was.a : 0, grow: was ? was.grow : 1 };
+            dx: was ? was.dx : p[0], dy: was ? was.dy : p[1], dz: was ? was.dz : g.z + p[2], a: was ? was.a : 0, grow: was ? was.grow : 1,
+            // 每颗星自己的呼吸（周期、起点各不相同，整片像海面一样起伏，不会一起闪）、光芒的角度、轻轻漂的方向
+            ph: rnd(m.id, "ph"), per: 3.4 + 3.2 * rnd(m.id, "per"), tw: 0.7 + 0.9 * rnd(m.id, "tw"),
+            rot: rnd(m.id, "rot") * TAU, spin: (rnd(m.id, "spin") - 0.5) * 0.05,
+            fx: rnd(m.id, "fx") * TAU, fy: rnd(m.id, "fy") * TAU, fp: 9 + 8 * rnd(m.id, "fp"), br: 0.5, glow: 1 };
           this.stars.push(s); group.stars.push(s); this.byId[m.id] = s;
         });
         this.groups.push(group);
@@ -413,7 +418,12 @@
       const sway = still ? 0 : 1, T = (t - this.t0) / 1000;
       this.view = { ...c, yaw: c.yaw + sway * 0.09 * Math.sin(T * TAU / 38), pitch: c.pitch + sway * 0.045 * Math.sin(T * TAU / 53) };
       for (const s of this.stars) {
-        const p = this.project(s.dx, s.dy, s.dz, this.view);
+        // 呼吸：慢慢胀开、收回（正弦，三四秒到六七秒一次）；漂：在原地画很小的圈，几秒钟才挪一两个像素
+        const u = T / s.per + s.ph;
+        s.br = still ? 0.5 : 0.5 + 0.5 * Math.sin(u * TAU);
+        s.glow = still ? 1 : 0.9 + 0.06 * Math.sin(T * s.tw * 1.7 + s.fx) + 0.04 * Math.sin(T * s.tw * 2.9 + s.fy);
+        const dr = still ? 0 : 0.006;
+        const p = this.project(s.dx + dr * Math.sin(T * TAU / s.fp + s.fx), s.dy + dr * Math.cos(T * TAU / (s.fp * 1.3) + s.fy), s.dz, this.view);
         s.sx = p ? p[0] : NaN; s.sy = p ? p[1] : NaN; s.sf = p ? p[2] : 0;
       }
     },
@@ -437,10 +447,76 @@
       g.fillStyle = grd; g.fillRect(0, 0, S, S);
       return (this.sprites[key] = cv);
     },
+    glowSprite(kind, c) {                  // 一颗星分三层：外面一圈淡淡的光晕、带颜色的光、中间白亮的芯；还有细长的光芒
+      const key = kind + c.join(",");
+      if (this.sprites[key]) return this.sprites[key];
+      const cv = document.createElement("canvas"), g = cv.getContext("2d");
+      if (kind === "ray") {                // 一道光芒：中间亮、两头细到没有（不是实心的菱形）
+        cv.width = 256; cv.height = 12;
+        const lg = g.createLinearGradient(0, 0, 256, 0), w = mix(c, [255, 255, 255], 0.75);
+        lg.addColorStop(0, rgba(c, 0)); lg.addColorStop(0.3, rgba(c, 0.25)); lg.addColorStop(0.47, rgba(w, 0.9));
+        lg.addColorStop(0.5, "rgba(255,255,255,1)"); lg.addColorStop(0.53, rgba(w, 0.9)); lg.addColorStop(0.7, rgba(c, 0.25)); lg.addColorStop(1, rgba(c, 0));
+        g.fillStyle = lg;
+        g.beginPath(); g.moveTo(0, 6); g.quadraticCurveTo(128, 1, 256, 6); g.quadraticCurveTo(128, 11, 0, 6); g.fill();
+        return (this.sprites[key] = cv);
+      }
+      const S = 96; cv.width = cv.height = S;
+      const grd = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+      if (kind === "halo") {
+        grd.addColorStop(0, rgba(c, 0.42)); grd.addColorStop(0.25, rgba(c, 0.16)); grd.addColorStop(0.6, rgba(c, 0.04)); grd.addColorStop(1, rgba(c, 0));
+      } else {                             // core
+        grd.addColorStop(0, "rgba(255,255,255,1)"); grd.addColorStop(0.22, "rgba(255,255,255,0.92)");
+        grd.addColorStop(0.45, rgba(mix(c, [255, 255, 255], 0.6), 0.45)); grd.addColorStop(1, rgba(c, 0));
+      }
+      g.fillStyle = grd; g.fillRect(0, 0, S, S);
+      return (this.sprites[key] = cv);
+    },
+    star(s, r, T, still) {                 // 画一颗活的星
+      const ctx = this.ctx, c = s.g.color, a = Math.min(1, s.a), br = s.br, x = s.sx, y = s.sy;
+      const hR = r * (2.1 + 0.55 * br);                     // 光晕跟着呼吸胀缩
+      ctx.globalAlpha = a * (0.5 + 0.35 * br);
+      ctx.drawImage(this.glowSprite("halo", c), x - hR, y - hR, hR * 2, hR * 2);
+      const cR = r * (1 + 0.1 * br);
+      ctx.globalAlpha = a * 0.85;
+      ctx.drawImage(this.sprite(c), x - cR, y - cR, cR * 2, cR * 2);
+      const kR = r * (0.42 + 0.06 * br);                    // 白亮的芯：轻轻闪烁（几种慢正弦叠起来，不是一亮一灭）
+      ctx.globalAlpha = Math.min(1, a * 1.1 * s.glow);
+      ctx.drawImage(this.glowSprite("core", c), x - kR, y - kR, kR * 2, kR * 2);
+      // 光芒：亮的、常记着的、悬停和点开的星才有；四长四短，慢慢转，长短跟着呼吸
+      const big = s === this.picked || s === this.hover;
+      if (!(s.m.core || big || (this.open && s.bright > 0.55))) return;
+      const L = r * (s.m.core ? 2.3 : 1.6) * (0.85 + 0.25 * br) * (big ? 1.25 : 1);
+      const ang = s.rot + (still ? 0 : T * s.spin), ray = this.glowSprite("ray", c), th = Math.max(1.4, r * 0.16);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+      for (let i = 0; i < 4; i++) {
+        const long = i % 2 === 0, len = long ? L : L * 0.55;
+        ctx.globalAlpha = a * (long ? 0.7 : 0.38) * s.glow;
+        ctx.drawImage(ray, -len, -th / 2, len * 2, th);
+        ctx.rotate(Math.PI / 4);
+      }
+      ctx.restore();
+    },
+    ripple(s, r, T, still) {               // 点开的这颗：一圈一圈慢慢荡开的光，还有三粒小光绕着它转
+      const ctx = this.ctx, c = mix(s.g.color, [255, 255, 255], 0.5);
+      ctx.strokeStyle = rgba(c, 1); ctx.lineWidth = 1;
+      for (let k = 0; k < 2; k++) {
+        const u = still ? 0.35 : ((T / 3.6 + k / 2) % 1);
+        ctx.globalAlpha = 0.4 * (1 - u) * (1 - u);
+        ctx.beginPath(); ctx.arc(s.sx, s.sy, r * (0.9 + 2.2 * u), 0, TAU); ctx.stroke();
+      }
+      for (let k = 0; k < 3; k++) {
+        const ang = (still ? 0 : T * 0.6) + k * TAU / 3, rx = r * 1.55, ry = r * 0.62;
+        const ox = Math.cos(ang) * rx, oy = Math.sin(ang) * ry, tilt = -0.45;
+        const px = s.sx + ox * Math.cos(tilt) - oy * Math.sin(tilt), py = s.sy + ox * Math.sin(tilt) + oy * Math.cos(tilt);
+        ctx.globalAlpha = 0.55 + 0.35 * Math.sin(ang);       // 转到前面亮、转到后面暗
+        const m = Math.max(2.5, r * 0.15);
+        ctx.drawImage(this.glowSprite("core", s.g.color), px - m, py - m, m * 2, m * 2);
+      }
+    },
     on(s) { return s.sx === s.sx; },       // 投影得到（没飞过去）
 
     draw(t) {
-      if (!this.ctx || !this.w) return;
+      if (!this.ctx || !this.w || this.w < 8 || this.h < 8) return;   // 藏着（宽高只剩 1）时不画
       this.tick(t);
       const ctx = this.ctx, v = this.view, th = this.theme(), still = reduce();
       const k = v.k, focus = this.hover || this.picked, lit = this.lit;
@@ -485,24 +561,17 @@
         if (near && !still) this.pulse(l, t, c);
       }
       // 星
+      // 12-04 他：“一个亮点加一个菱形框，太简陋太丑”，要会呼吸、有动态。现在每颗星：光晕胀缩、白芯轻轻闪、细光芒慢慢转、原地微微漂
+      const T = (t - this.t0) / 1000;
       for (const s of this.stars) {
-        if (!this.on(s) || s.sx < -40 || s.sy < -40 || s.sx > this.w + 40 || s.sy > this.h + 40) continue;
-        const r = Math.min(40, (7 + 9 * s.bright) * s.size * (this.open ? Math.sqrt(k) : 0.62) * s.sf * s.grow);
-        ctx.globalAlpha = Math.min(1, s.a);
-        ctx.drawImage(this.sprite(s.g.color), s.sx - r, s.sy - r, r * 2, r * 2);
+        if (!this.on(s) || s.sx < -60 || s.sy < -60 || s.sx > this.w + 60 || s.sy > this.h + 60) continue;
+        const r = Math.min(40, (6 + 8 * s.bright) * s.size * (this.open ? Math.sqrt(k) : 0.62) * s.sf * s.grow);
+        this.star(s, r, T, still);
         if (this.hits && this.hits.has(s.m.id)) {
           ctx.globalAlpha = 0.6; ctx.strokeStyle = rgba(mix(s.g.color, [255, 255, 255], 0.4), 0.8); ctx.lineWidth = 1;
-          ctx.beginPath(); ctx.arc(s.sx, s.sy, r * 0.55, 0, TAU); ctx.stroke();
+          ctx.beginPath(); ctx.arc(s.sx, s.sy, r * 1.3, 0, TAU); ctx.stroke();
         }
-        if (s.m.core && s.bright > 0.5) {                   // 常记着的：四角光芒（✦），不闪
-          ctx.globalAlpha = 0.35 * s.a;
-          this.glint(s.sx, s.sy, r * 0.9, s.g.color);
-        }
-        if (s === this.picked) {                             // 点开的这颗：一圈慢慢呼吸的光环（四秒一次，和输入框的呼吸一样慢）
-          const br = still ? 0.5 : 0.5 + 0.5 * Math.sin((t - this.t0) / 1000 * TAU / 4.2);
-          ctx.globalAlpha = 0.22 + 0.16 * br; ctx.strokeStyle = rgba(mix(s.g.color, [255, 255, 255], 0.5), 1); ctx.lineWidth = 1;
-          ctx.beginPath(); ctx.arc(s.sx, s.sy, r * (0.75 + 0.06 * br), 0, TAU); ctx.stroke();
-        }
+        if (s === this.picked) this.ripple(s, r, T, still);
       }
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = "source-over";
@@ -593,13 +662,6 @@
       const y = v * v * v * p[1] + 3 * v * v * u * p[3] + 3 * v * u * u * p[5] + u * u * u * p[7];
       const fade = Math.sin(u * Math.PI);  // 两头淡、中间亮：不是一闪一闪地跳回起点
       this.ctx.globalAlpha = 0.85 * fade; this.ctx.drawImage(this.sprite(c), x - 6, y - 6, 12, 12); this.ctx.globalAlpha = 1;
-    },
-    glint(x, y, r, c) {                      // ✦：弧边的四角光（和远黛的晨星一个样子）
-      const ctx = this.ctx, w = r * 0.16;
-      ctx.fillStyle = rgba(mix(c, [255, 255, 255], 0.6), 1);
-      ctx.beginPath(); ctx.moveTo(x, y - r);
-      ctx.quadraticCurveTo(x + w, y - w, x + r, y); ctx.quadraticCurveTo(x + w, y + w, x, y + r);
-      ctx.quadraticCurveTo(x - w, y + w, x - r, y); ctx.quadraticCurveTo(x - w, y - w, x, y - r); ctx.fill();
     },
     milkyWay(gr) {                          // 聊过的事：一道柔软的银河带（和星一样有景深）
       const ctx = this.ctx, v = this.view, steps = 18;

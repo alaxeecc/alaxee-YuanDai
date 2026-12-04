@@ -388,7 +388,7 @@
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="perm">权限</button>
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="ext">扩展</button>
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="skills">已安装</button>
-          <button type="button" class="set-tab" role="tab" data-group="account" data-tab="cloud">云端记忆</button>
+          <button type="button" class="set-tab" role="tab" data-group="account" data-tab="cloud">云端账号</button>
           <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="network">网络</button>
           <!-- 本机大脑收在“高级”里（2026-12-02 他定：本机模型现在不用，设置里收起来，代码留着） -->
           <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="brain">本地模型</button>
@@ -922,11 +922,12 @@
         </div>
         <div class="set-pane" data-pane="cloud">
         <div class="card" id="pi-card">
-          <h3>云端记忆 <span class="hint">记忆和任务记录保存在云端，换电脑后仍是同一个她。</span></h3>
+          <h3>云端账号 <span class="hint">记忆、设置、API Key 和账本存在你的账号里。换电脑登录，她还是上次的样子。</span></h3>
           <p id="pi-status" class="pi-status"></p>
+          <p id="pi-settings" class="hint" hidden></p>
           <div id="pi-setup">
             <details id="pi-key-how" class="pi-how">
-              <summary>第一步：填 Publishable key（只要填一次）</summary>
+              <summary id="pi-key-summary">第一步：填 Publishable key（只要填一次）</summary>
               <ol>
                 <li>打开 <a href="https://supabase.com/dashboard/project/tctpvythljtfetyeyelc/settings/api-keys" target="_blank" rel="noopener noreferrer">supabase.com 上项目 alaxee-momory 的 API Keys 页 ↗</a>（没登录的话先登录 Supabase）。</li>
                 <li>也可以手动找：登录后点项目 <b>alaxee-momory</b> → 左下角齿轮 <b>Project Settings</b> → <b>API Keys</b>。</li>

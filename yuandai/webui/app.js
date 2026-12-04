@@ -5240,7 +5240,38 @@ $("#voice-install-btn").addEventListener("click", async () => {
 let presenceInfo = null, presenceBusy = false;   // 她此刻（下面“她此刻”一节用）
 const THEME_KEY = "yuandai-theme", CALM_KEY = "yuandai-calm", HOME_KEY = "yuandai-home", MODE_KEY = "yuandai-mode";
 function lsGet(k, d) { try { return localStorage.getItem(k) ?? d; } catch (_) { return d; } }
-function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) { /* 存不了就算了 */ } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) { /* 存不了就算了 */ } saveUiPrefsSoon(); }
+// 界面偏好也跟着账号走（12-04 他：“我设置过的所有设置都同步到我账号”）：浏览器里存的 yuandai-* / yd-* 也存一份到远黛的数据目录，
+// 云端账号会带上它（cloud_settings.py 的“界面偏好”）。换电脑登录后这边发现服务器上的比浏览器里的新，就套上并刷新一次页面。
+let uiPrefsTimer = 0, uiPrefsSeen = 0;
+function uiPrefsNow() {
+  const out = {};
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^(yuandai-|yd-)/.test(k) && k !== "yd-prefs-at") out[k] = localStorage.getItem(k); } } catch (_) { /* 无痕模式 */ }
+  return out;
+}
+function saveUiPrefsSoon() {
+  clearTimeout(uiPrefsTimer);
+  uiPrefsTimer = setTimeout(async () => {
+    try {
+      const r = await api("/api/ui-prefs", { prefs: uiPrefsNow() });
+      if (r && r.at) localStorage.setItem("yd-prefs-at", String(r.at));
+    } catch (_) { /* 下次再存 */ }
+  }, 1500);
+}
+async function loadUiPrefs() {
+  let d;
+  try { d = await api("/api/ui-prefs"); } catch (_) { return; }
+  const mine = uiPrefsNow(), seen = Number(lsGet("yd-prefs-at", "0")) || 0;
+  if (!d || !d.at || !d.prefs) { if (Object.keys(mine).length) saveUiPrefsSoon(); return; }
+  if (d.at <= seen) { if (JSON.stringify(mine) !== JSON.stringify(d.prefs)) saveUiPrefsSoon(); return; }   // 浏览器里的更新：存上去
+  let changed = false;
+  try {
+    for (const [k, v] of Object.entries(d.prefs)) if (localStorage.getItem(k) !== v) { localStorage.setItem(k, v); changed = true; }
+    localStorage.setItem("yd-prefs-at", String(d.at));
+  } catch (_) { return; }
+  if (changed) location.reload();               // 天色、首页、沉浸模式这些在页面一开始就读了：刷新一次才全部换上
+}
+setTimeout(loadUiPrefs, 800);
 // 天色（曦光 H）：跟着时间（auto），或固定成一天四时里的一个（night / day / morning / noon）。
 // 以前的“一直白天 / 一直夜里”（a / b）第一次打开时换成“一直白昼 / 一直守夜”
 const FIXED_PERIODS = ["night", "day", "morning", "noon"];
@@ -5773,6 +5804,10 @@ function renderPI(d) {
       d.syncing ? "正在同步…" : waiting ? `还有 ${d.pending} 条记忆改动、${d.tasks_unsent} 个任务等着发到云端。` :
       `全部已同步${d.last_sync ? `（${piAgo(d.last_sync)}）` : ""}。`);
     cls = d.last_error ? "neg" : "ok";
+  } else if (d.key_builtin) {
+    text = d.active ? `没有登录：新的记忆先存在这台电脑上（${d.pending} 条），登录后自动发到云端。`
+      : "登录你的账号就行。换了电脑的话，登录后设置、API Key、账本会自动恢复成上次的样子。";
+    cls = d.active ? "warn" : "";
   } else if (d.active) {
     text = `没有登录：新的记忆先存在这台电脑上（${d.pending} 条），登录后自动发到云端。`; cls = "warn";
   } else if (!d.key_saved) {
@@ -5784,6 +5819,18 @@ function renderPI(d) {
   status.textContent = text; status.className = "pi-status " + cls;
   $("#pi-setup").hidden = d.signed_in;
   $("#pi-key-how").open = !d.key_saved;
+  // 12-04 起 Key 写在程序里（默认项目）：Key 这一步收起来，只给要换别的项目的人
+  $("#pi-key-summary").textContent = d.key_builtin ? "用别的 Supabase 项目（一般不用管）" : "第一步：填 Publishable key（只要填一次）";
+  $("#pi-key-hint").hidden = !!d.key_builtin;
+  const ss = d.settings_sync, line = $("#pi-settings");
+  if (d.signed_in && ss) {
+    const done = ss.items.filter((x) => x.synced).map((x) => x.label);
+    let t = done.length ? `也同步了：${done.join("、")}。` : "设置还在等第一次同步。";
+    if (ss.restored && ss.restored.length && ss.restored_at) t += ` ${piAgo(ss.restored_at)}从云端恢复了：${ss.restored.join("、")}。`;
+    if (ss.problems && ss.problems.length) t += " " + ss.problems.map((p) => `${p.label === "_sync" ? "设置同步" : p.label}：${p.text}`).join("；");
+    line.textContent = t; line.hidden = false;
+    if (ss.restored_at && ss.restored_at > uiPrefsSeen && ss.restored.includes("界面偏好")) { uiPrefsSeen = ss.restored_at; loadUiPrefs(); }
+  } else line.hidden = true;
   $("#pi-key").placeholder = d.key_saved ? "已保存，不改就留空" : "sb_publishable_…";
   $("#pi-key-hint").textContent = d.key_saved ? `已保存 ${d.key_masked}` : "";
   if (document.activeElement !== $("#pi-url")) $("#pi-url").value = d.url || d.default_url;
@@ -5797,7 +5844,7 @@ function renderPI(d) {
 async function loadPI() {
   const n = ++piReq;
   try { const d = await api("/api/pi"); if (n === piReq) renderPI(d); }
-  catch (e) { $("#pi-status").textContent = "读取云端记忆状态失败：" + e.message; }
+  catch (e) { $("#pi-status").textContent = "读取云端账号状态失败：" + e.message; }
 }
 async function piDo(btn, resultId, fn) {
   btn.disabled = true; piResult(resultId, "请稍候…", "");
@@ -5820,7 +5867,7 @@ $("#pi-signin").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-logi
   const d = await api("/api/pi/login", piCreds());
   ++piReq; renderPI(d); $("#pi-password").value = "";
   piResult("#pi-login-result", "", "");
-  toast(d.migrated_now ? `已登录。原有的 ${d.migrated_now.memories} 条记忆正在搬到云端` : "已登录云端记忆");
+  toast(d.migrated_now ? `已登录。原有的 ${d.migrated_now.memories} 条记忆正在搬到云端` : (d.settings_restored && d.settings_restored.length ? "已登录，设置和账本恢复成上次的样子" : "已登录"));
   setTimeout(loadPI, 3000);
 }));
 $("#pi-signup").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-login-result", async () => {
