@@ -365,6 +365,7 @@ function fillSettings() {
 
 async function loadState() {
   state = await api("/api/state");
+  if (state.busy) setTimeout(watchBusy, 0);
   if (state.notice) {                    // 刚从备份找回了设置 / 聊天（切 git 分支把 data 清空了）：多显示一会儿
     toast(state.notice);
     clearTimeout(toastTimer);
@@ -1503,12 +1504,29 @@ function handleEvent(turn, ev) {
   scrollDown();
 }
 
+// 停止键：这页正在收她回答的时候有；挂了电话她还在做、或者刚打开页面时她正在做（电话里交代的事），也要有——
+// 12-04 他说：挂了电话她接着做，我却没有办法让她停下来了
+let busyAway = false;
+function showStop() { $("#stop").hidden = !(running || busyAway); }
+function setBusyAway(on) { busyAway = !!on; showStop(); }
+// 打开页面时她正在做别的地方交代的事：停止键先亮着，隔几秒看一次，做完把回答接上
+async function watchBusy() {
+  if (running || voice.on || away.turn) return;
+  setBusyAway(true);
+  try {
+    const s = await api("/api/state");
+    if (s.busy) { setTimeout(watchBusy, 4000); return; }
+  } catch (_) { setTimeout(watchBusy, 6000); return; }
+  setBusyAway(false);
+  if (!running) { clearMessages(); loadHistory().catch(() => {}); }
+}
+
 function setRunning(on) {
   running = on;
   applyIcon(themeNow());
   $("#switch-btn").disabled = on;
   if (on) closeSwitcher();
-  $("#stop").hidden = !on;
+  showStop();
   // 她回答的时候也能接着打字：发出去的是“补充”，不打断她（她在做好几步的事，下一步就看到；只是回一句话的，答完接着回）
   $("#send").title = on ? "补充（不打断她：做事时下一步就看到，回话时答完接着回你）" : "发送（Enter）";
   $("#input").placeholder = on ? "她在回答…想补充可以直接打字，发出去不会打断她" : "和远黛说点什么…";
@@ -3984,9 +4002,10 @@ const away = { turn: null, timer: 0, base: -1 };
 async function awayWatch(turn) {
   clearTimeout(away.timer);
   away.turn = turn; away.base = -1;
+  setBusyAway(true);
   setThinking(turn, true);
   const lab = turn.thinking && turn.thinking.querySelector("span");
-  if (lab) lab.textContent = "挂了电话，她接着在做…做完写在这里";
+  if (lab) lab.textContent = "挂了电话，她接着在做…做完写在这里；不用她做了，点右下角的停止";
   try { away.base = (await api("/api/history")).messages.length; } catch (_) { /* 拿不到就只看最后一条 */ }
   away.timer = setTimeout(awayPoll, 3000);
 }
@@ -3996,7 +4015,7 @@ async function awayPoll() {
   if (voice.on) {                                    // 又接通了：她在电话里接着说
     setThinking(turn, false);
     turn.steps.append(el("div", "thought model-note", "↳ 又接通了，接着在电话里说"));
-    away.turn = null; return;
+    away.turn = null; setBusyAway(false); return;
   }
   try {
     const s = await api("/api/state");
@@ -4004,6 +4023,7 @@ async function awayPoll() {
     const r = await api("/api/history");
     const m = r.messages[r.messages.length - 1];
     away.turn = null;
+    setBusyAway(false);
     if (m && m.role === "assistant" && (away.base < 0 || r.messages.length > away.base || m.content !== turn.goal)) {
       handleEvent(turn, { type: "done", ok: !m.error, answer: m.error ? "" : m.content, error: m.error ? m.content : "",
         media: m.media, resumable: !!m.resumable, task_id: m.task_id, status: m.status });

@@ -183,3 +183,14 @@ def test_tool_cards_show_time_latest_output_and_can_stop_one_step():
     assert "可能卡住了" in JS and '"/api/stop-step"' in JS
     # 收着的卡片也看得见：放在 summary 里
     assert 't.d.querySelector("summary").append(t.live);' in JS
+
+
+def test_after_hanging_up_he_can_still_stop_her():
+    # 12-04：挂了电话她接着做，网页上却没有停止键了
+    assert "function showStop() { $(\"#stop\").hidden = !(running || busyAway); }" in JS
+    watch = JS.split("async function awayWatch(turn) {", 1)[1].split("\n}", 1)[0]
+    assert "setBusyAway(true);" in watch
+    poll = JS.split("async function awayPoll() {", 1)[1].split("\n}", 1)[0]
+    assert poll.count("setBusyAway(false);") == 2
+    # 刚打开页面时她正在做（电话里交代的）：停止键也亮着
+    assert "if (state.busy) setTimeout(watchBusy, 0);" in JS
