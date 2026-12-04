@@ -4628,7 +4628,8 @@ function renderVoicePick() {
 let localTtsTimer = null;
 function localTtsText(info) {
   const t = info.local_tts || {}, job = t.job || {}, models = t.models || {};
-  const all = Object.values(models).every((m) => m.downloaded) && (t.voices || []).length >= 3;
+  // 装好没有由后端判断（引擎够新、模型下完、至少一个能用的声音）：以前按“预设声音有 3 个”，12-03 预设只剩一个，装好了也一直让准备
+  const all = t.ready !== undefined ? !!t.ready : Object.values(models).every((m) => m.downloaded) && (t.voices || []).length >= 1;
   const rm = t.remote || {};
   if (rm.on && !job.running) {
     if (!rm.ok) return { msg: "朗读放在服务器上，但现在" + (rm.error || "连不上") + "。先用 Edge 朗读顶着。" };
@@ -4637,6 +4638,7 @@ function localTtsText(info) {
   }
   if (job.running) return { msg: (job.progress || "正在准备…") + "（准备好之前，打电话先用 Edge 朗读）", busy: true };
   if (!t.engine_ok && !all) return { msg: (job.error ? job.error + " " : "") + (t.engine_why || "") + `。点“准备本机朗读”，会先下载新的 llama.cpp 引擎，再下载 VoxCPM2 朗读模型（约 ${t.size_gb || 4} GB，只下一次）。`, btn: true };
+  if (!all && t.models_ok) return { msg: (job.error ? job.error + " " : "") + "朗读模型已经下好了，还要用它做出她的声音（一两分钟）。", btn: true };
   if (!all) return { msg: (job.error ? job.error + " " : "") + `第一次用要下载 VoxCPM2 朗读模型（约 ${t.size_gb || 4} GB，只下一次），再用它做出她的声音。`, btn: true };
   if (t.running && info.settings.tts === "local" && info.tts_instead) return { msg: "她的声音正在加载（第一次要半分钟左右）…", busy: true };
   if (info.settings.tts === "local" && info.tts_instead) return { msg: "现在先用 Edge 朗读：" + info.tts_instead + (t.error ? "（" + t.error + "）" : "") };
@@ -4662,7 +4664,7 @@ function updateLocalTts() {
   const t = voiceInfo.local_tts || {}, job = t.job || {}, r = localTtsText(voiceInfo);
   text.textContent = r.msg;
   btn.hidden = !r.btn;
-  btn.textContent = job.error ? "再试一次" : (t.remote || {}).on ? "用服务器做她的声音" : `准备本机朗读（约 ${t.size_gb || 4} GB）`;
+  btn.textContent = job.error ? "再试一次" : (t.remote || {}).on ? "用服务器做她的声音" : t.models_ok ? "做她的声音" : `准备本机朗读（约 ${t.size_gb || 4} GB）`;
   updateRemoteTts(t.remote || {});
   if (r.busy) localTtsTimer = setTimeout(async () => {
     const was = !!job.running;
