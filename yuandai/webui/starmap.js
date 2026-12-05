@@ -194,6 +194,14 @@
       if (o) this.select(o, true);
       return !!o;
     },
+    where() {                                     // 点开的这颗在同一片里排第几（卡片上“上一颗 / 下一颗”那一行用）
+      const s = this.picked;
+      if (!s) return null;
+      const gr = this.groups.find((g) => g.g === s.g);
+      if (!gr) return null;
+      const list = [...gr.stars].sort((a, b) => (a.m.created_at || 0) - (b.m.created_at || 0));
+      return { at: list.indexOf(s) + 1, total: list.length, name: (s.g && s.g.name) || "" };
+    },
     setFollow(on) {
       this.follow = !!on;
       if (on && this.picked) Object.assign(this.goal, { x: this.picked.x, y: this.picked.y, z: this.picked.z, k: Math.max(this.goal.k, 2.6) });

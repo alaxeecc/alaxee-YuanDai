@@ -2304,8 +2304,19 @@ html[data-sky="webgl"] .mem-sky > canvas:not(.sky-gl) { display: none; }
   font-family: var(--serif); font-size: 13px; font-weight: 600; letter-spacing: .1em; text-shadow: 0 0 6px rgba(16, 6, 22, .85), 0 1px 12px rgba(16, 6, 22, .6);
   opacity: 0; transition: opacity 400ms; will-change: transform; }
 .mem-sky .sky-labels button:hover { opacity: 1 !important; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+/* 12-05 晚（他：“弹出来的框把后面的东西全部都挡住了”）：卡片靠右一窄条，不压在正中；
+   镜头把点开的星放在卡片左边那块空地的正中（starmap-webgl.js 的 setViewOffset），星海不被挡 */
 html[data-sky="webgl"] .mem-sky[data-open="1"] .sky-card:not([hidden]) {
-  right: 14px; left: 14px; bottom: 14px; width: auto; max-width: 560px; max-height: 34%; margin: 0 auto; }
+  left: auto; right: 14px; top: 62px; bottom: auto; width: min(330px, 38%); max-height: calc(100% - 78px); margin: 0;
+  background: rgba(24, 13, 32, .66); }
+.mem-sky .sky-card-nav { display: flex; align-items: center; gap: 6px; margin: -4px 0 8px; font-size: 12px; color: var(--muted); }
+.mem-sky .sky-card-nav button { height: 26px; padding: 0 9px; border-radius: 999px; font-size: 12px; color: rgba(246, 238, 243, .8);
+  background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 222, 240, .14); }
+.mem-sky .sky-card-nav button:hover:not(:disabled) { color: #fff; border-color: rgba(255, 222, 240, .3); }
+.mem-sky .sky-card-nav button:disabled { opacity: .35; cursor: default; }
+.mem-sky .sky-pos { flex: 1; min-width: 0; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--serif, serif); letter-spacing: .04em; }
+.mem-sky .sky-card.folded #sky-card-body { display: none; }
+.mem-sky .sky-card.folded .sky-card-nav { margin-bottom: -4px; }
 html[data-sky="webgl"] .mem-sky .sky-legend { white-space: nowrap; }
 
 /* 列表收在“以列表看”里 */

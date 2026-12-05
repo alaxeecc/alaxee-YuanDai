@@ -84,10 +84,21 @@ def test_api_matches_what_app_js_calls():
     assert "MemSky.set(active" in (WEB / "app.js").read_text(encoding="utf-8")
 
 
-def test_camera_card_no_longer_pushes_the_star_off_centre():
-    css = CSS[CSS.index('html[data-sky="webgl"]'):]
-    assert "max-height: 34%" in css                        # 卡片让到下面，不占正中
-    assert "translateX" not in css.split("sky-card")[1].split("}")[0]
+def test_card_sits_on_the_side_with_prev_next_and_the_star_stays_visible():
+    """12-05 晚他：点星弹出来的框把后面全挡住了；原来的设计有上一颗 / 下一颗。
+    卡片靠右一窄条，能收成一行；镜头用 setViewOffset 把星放在卡片左边那块空地的正中（不转头、不挪镜头）。"""
+    css = CSS[CSS.index('html[data-sky="webgl"] .mem-sky[data-open="1"] .sky-card:not([hidden])'):]
+    rule = css.split("}")[0]
+    assert "right: 14px" in rule and "width: min(330px, 38%)" in rule and "left: auto" in rule
+    assert ".mem-sky .sky-card.folded #sky-card-body { display: none; }" in CSS
+    for el in ('id="sky-prev"', 'id="sky-next"', 'id="sky-pos"', 'id="sky-fold"'):
+        assert el in HTML, el
+    app = (WEB / "app.js").read_text(encoding="utf-8")
+    assert "MemSky.step(-1)" in app and "MemSky.step(1)" in app and "MemSky.where" in app
+    assert "where: function" in JS and "where() {" in FLAT          # 2D 退路也有同一个接口
+    vs = JS[JS.index("_viewShift: function"):]
+    vs = vs[:vs.index("\n    },")]
+    assert "setViewOffset" in vs and "folded" in vs and "lookAt" not in vs
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="没有 node")
@@ -281,38 +292,49 @@ console.log(JSON.stringify({ n, gids: [...gids].sort(), turn, back, end }));
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="没有 node")
-def test_sea_looks_like_the_2d_map_and_turns_counter_clockwise():
-    """12-05 他：3D 星星的观感不如 2D 好看、没有星海的感觉、转的方向怪要逆时针——但星海还是 3D，不是改成 2D。
-    底色是 2D 那套紫色渐变；星是带颜色的光晕+光+白芯；每片底下一团同色星云、顺着形状撒星尘；名字写在天上；
-    五片散在立体空间里（高低远近都错开，不铺成一张平图）；从上往下看逆时针转，旋臂顺着逆时针往后拖。"""
-    assert "[[16, 9, 26], [34, 15, 44]]" in JS and "linear-gradient(180deg" in JS
-    assert "function starTextures" in JS and "rec.body" in JS
-    assert "function buildDust" in JS and "mulberry32" in JS
-    assert "_placeLabels: function" in JS and 'b.textContent = g.name + " · " + list.length' in JS
-    assert "0xd8e6ff" not in JS                       # 不要原来偏冷蓝的远星
+def test_one_sea_with_you_at_the_heart_not_odd_shapes():
+    """12-05 晚他：远看一团光、近看光点排成莫名其妙的形状，没有星海的感觉、没有核心宗旨。
+    宗旨写在代码里：一片星海，“关于你”在正中，另外四片星云围着它、高低远近错开；颜色 = 哪一类，
+    离星云中心多远 = 多久以前，亮度 = 多新多重要。不再有螺旋臂 / 轨道环 / 晶簇 / 河，也不画骨架线。
+    星海仍是 3D（镜头只微微从上看）、逆时针转；星的画法（光晕 + 光 + 白芯、紫色底）照旧。"""
+    assert "她的记忆是一片星海，你站在里面看" in JS
+    for gone in ("function spiralAt", "function orbitAt", "function riverAt", "layoutCrystal", "self.guides"):
+        assert gone not in JS, gone
+    assert "[[16, 9, 26], [34, 15, 44]]" in JS and "function starTextures" in JS and "mulberry32" in JS
     assert "sky.rotation.y += SPIN * dt" in JS
+    assert "HOME.dist * 1.7" in JS                     # 拉远有边：不会远到缩成一团光
+    assert "haloK" in JS                               # 星多的星云每颗光晕淡一点：几百颗也不糊成一团白
     script = r"""
 global.window = global;
 global.document = { documentElement: { setAttribute() {}, dataset: {} }, getElementById: () => null,
   addEventListener() {}, createElement: () => ({ getContext: () => null }), querySelector: () => null };
 global.localStorage = { getItem: () => "0", setItem() {} };
 require(JS_PATH);
-var P = window.SkyWebgl.__pure, c = [0, 0, 0];
-var a = P.spiralAt(c, 0, 0.2, 0), b = P.spiralAt(c, 0, 0.8, 0);
-// 从上往下看（x 向右，-z 向上）的角度：越往外越小 = 往顺时针那边拖 = 逆时针转时的拖尾
-var ang = function (p) { return Math.atan2(-p.z, p.x); };
-var d = ang(b) - ang(a); while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
-var span = function (k) { var v = P.galaxies.map(function (g) { return g.center[k]; }); return Math.max.apply(null, v) - Math.min.apply(null, v); };
-var q = P.spiralAt(c, 0, 1, 0), q0 = P.spiralAt(c, 0, 0.5, 0);
-console.log(JSON.stringify({ spin: P.SPIN, trail: d, ySpan: span(1), zSpan: span(2), pitch: P.HOME.pitch,
-  discDepth: Math.abs(q.z - q0.z) + Math.abs(P.spiralAt(c, 1, 1, 0).z - q.z) }));
+var P = window.SkyWebgl.__pure, now = Date.now() / 1000;
+var kinds = ["fact", "preference", "self", "lesson", "knowledge", "episode"];
+function run(n) {
+  var mems = [];
+  for (var i = 0; i < n; i++) mems.push({ id: "m" + i, kind: kinds[i % 6], content: "c" + i, created_at: now - i * 3600, core: i === 7 });
+  var l = P.layout(mems), cl = l.clouds, byId = {};
+  l.stars.forEach(function (s) { byId[s.id] = s; });
+  var d = function (s) { var c = cl[s.gid].c; return Math.hypot(s.pos.x - c[0], s.pos.y - c[1], s.pos.z - c[2]); };
+  var about = l.stars.filter(function (s) { return s.gid === "about"; });
+  var newest = about.filter(function (s) { return s.id === "m0"; })[0], oldest = about[about.length - 1];
+  var ys = Object.keys(cl).map(function (k) { return cl[k].c[1]; }), zs = Object.keys(cl).map(function (k) { return cl[k].c[2]; });
+  return { centre: cl.about.c, others: Object.keys(cl).length, spines: l.spines.length, R: cl.about.R,
+    coreNear: d(byId.m7) < cl.about.R * 0.5, newerNearer: d(newest) < d(oldest),
+    ySpan: Math.max.apply(null, ys) - Math.min.apply(null, ys), zSpan: Math.max.apply(null, zs) - Math.min.apply(null, zs) };
+}
+console.log(JSON.stringify({ small: run(40), big: run(380), spin: P.SPIN, pitch: P.HOME.pitch }));
 """
     script = script.replace("JS_PATH", json.dumps(str(WEB / "starmap-webgl.js")))
     out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60, encoding="utf-8")
     assert out.returncode == 0, out.stderr[-2000:]
-    pure = json.loads(out.stdout)
-    assert pure["spin"] == 1                          # three 里 rotation.y 增大 = 从上往下看逆时针
-    assert pure["trail"] < 0
-    assert pure["ySpan"] > 30 and pure["zSpan"] > 20   # 高低、远近都错开：是立体的一片，不是平铺的一张图
-    assert pure["pitch"] < 0.3                        # 镜头只微微从上看，不是从头顶往下看地图
-    assert pure["discDepth"] > 5                      # 旋涡盘是斜着的，有前后
+    r = json.loads(out.stdout)
+    for k in ("small", "big"):
+        x = r[k]
+        assert x["centre"] == [0, 0, 0] and x["others"] == 5 and x["spines"] == 0, x
+        assert x["coreNear"] and x["newerNearer"], x                  # 重要的、新的在亮的中心
+        assert x["ySpan"] > 10 and x["zSpan"] > 30, x                 # 高低远近都错开：立体的一片
+    assert r["big"]["R"] > r["small"]["R"] * 1.6                      # 记得越多星云越大，不挤成一团
+    assert r["spin"] == 1 and r["pitch"] < 0.3
