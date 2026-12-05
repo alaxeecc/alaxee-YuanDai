@@ -21,7 +21,12 @@
   var SKY_TURN = 1980;      // 星海自转一圈：33 分钟（主人原话里的“33 分钟一圈”）
   var ORBIT_TURN = 600;     // 点开之后绕着那颗星转一圈：10 分钟
   var RATE = 0.32;          // 每帧逼近的速率：和 starmap.js 的 ease(cur, goal, 1-exp(-dt/0.32)) 同一口径
-  var HOME_DIST = 84;
+  var HOME_DIST = 80;
+  // 12-05 他：“旋转方向怪，调成逆时针”。整片星海现在铺成一个盘（像真的星系），镜头从斜上方看下来，
+  // 星海绕竖直轴转：从上往下看是逆时针（three 的 rotation.y 增大 = 从上看逆时针），画面上近处往右、远处往左。
+  // 旋臂按逆时针转的样子往后拖（越往外角度越小），不再是看着像顺时针的风车
+  var SPIN = 1;
+  var HOME = { tx: 0, ty: -1, tz: 2, yaw: 0.04, pitch: 0.7 };
 
   var THREE_SRC = "/static/vendor/three.min.js";
 
@@ -39,15 +44,28 @@
     fact: "about", preference: "about", plan: "about", event: "about", other: "about",
     self: "self", lesson: "lesson", knowledge: "knowledge", episode: "episode",
   };
+  // 五片星域铺在同一个盘上（x 左右、z 前后、y 只有一点起伏）：R 是这一片大概多大（星云、名字的位置用）
   var GALAXIES = [
-    { id: "about", name: "关于你", color: [242, 141, 184], center: [-36, 3, 8] },
-    { id: "self", name: "她自己", color: [201, 167, 245], center: [40, 1, -22] },
-    { id: "lesson", name: "她学到的", color: [150, 228, 212], center: [27, 21, 6] },
-    { id: "knowledge", name: "她在网上学会的", color: [170, 206, 255], center: [0, -21, -8] },
-    { id: "episode", name: "聊过的事", color: [255, 206, 168], center: [1, -2, 20] },
+    { id: "about", name: "关于你", color: [242, 141, 184], center: [-22, 0, 2], R: 21 },
+    { id: "self", name: "她自己", color: [201, 167, 245], center: [30, 3, -20], R: 9 },
+    { id: "lesson", name: "她学到的", color: [150, 228, 212], center: [27, 2, 12], R: 8.5 },
+    { id: "knowledge", name: "她在网上学会的", color: [170, 206, 255], center: [-2, -2, -32], R: 8 },
+    { id: "episode", name: "聊过的事", color: [255, 206, 168], center: [0, -3, 0], R: 10 },
   ];
   function kindGal(k) { return KIND_GAL[k] || "about"; }
   function galOf(gid) { return GALAXIES.filter(function (g) { return g.id === gid; })[0] || GALAXIES[0]; }
+
+  // 关于你的一条旋臂上的一点：平铺在盘上；f 0→1 从核心到外面，w 是横着偏多少
+  function spiralAt(c, arm, f, w) {
+    var r = 2.4 + 19.0 * Math.pow(f, 0.9);
+    var th = arm * TAU / 3 - SPIN * f * 2.45;           // 越往外角度越小：逆时针转时旋臂往后拖
+    var px = Math.cos(th) * r + Math.cos(th + Math.PI / 2) * w, pz = Math.sin(th) * r + Math.sin(th + Math.PI / 2) * w;
+    return { x: c[0] + px, y: c[1], z: c[2] - pz };
+  }
+  // 聊过的事：斜着横过星海前面的一道河（银河）。u 0→1 从左前到右边
+  function riverAt(c, u) {
+    return { x: c[0] + (u - 0.5) * 86, y: c[1] + Math.sin(u * Math.PI) * 2.0, z: c[2] + 33 - 6 * u + Math.sin(u * Math.PI * 1.6) * 4 };
+  }
 
   // 关于你：三条对数螺旋臂；越靠核心越新
   function layoutSpiral(list, c) {
@@ -58,28 +76,22 @@
       var a = ARM[m.kind] == null ? 2 : ARM[m.kind];
       var k = counts[a]++, n = Math.max(1, totals[a]);
       var f = n <= 1 ? 0.62 : (k + 0.62) / (n + 0.12);
-      var r = 2.4 + 21.0 * Math.pow(f, 0.9);
-      var th = a * TAU / 3 + f * 2.45 + (hash(m.id + "#a") - 0.5) * 0.04;
-      var w = (hash(m.id + "#b") - 0.5) * 1.2;
+      var p = spiralAt(c, a, f + (hash(m.id + "#a") - 0.5) * 0.015, (hash(m.id + "#b") - 0.5) * 1.4);
       arms[a].push(m.id);
-      out.push({
-        x: c[0] + Math.cos(th) * r + Math.cos(th + Math.PI / 2) * w,
-        y: c[1] + Math.sin(th) * r * 0.86 + Math.sin(th + Math.PI / 2) * w * 0.86,
-        z: c[2] + (hash(m.id + "#c") - 0.5) * 2.0,
-      });
+      out.push({ x: p.x, y: p.y + (hash(m.id + "#c") - 0.5) * 1.6, z: p.z });
     });
     return { pos: out, spines: arms.filter(function (a) { return a.length >= 2; }), closed: false, base: 0.085 };
   }
 
   // 她自己：一圈倾斜的轨道环——一半在前一半在后，倾斜本身就是纵深
   function layoutOrbit(list, c) {
-    var R = 8.8, tilt = 1.12, n = Math.max(1, list.length), out = [];
+    var R = 8.8, tilt = 0.5, n = Math.max(1, list.length), out = [];   // 盘上微微斜一点的环：从上面看是一个椭圆
     list.forEach(function (m, i) {
       var ang = -Math.PI * 0.52 + (i / n) * TAU * 0.96;
       var ex = Math.cos(ang) * R, ez = Math.sin(ang) * R;
       out.push({
         x: c[0] + ex,
-        y: c[1] + ez * Math.sin(tilt) * 0.9 + (hash(m.id + "#a") - 0.5) * 0.5,
+        y: c[1] - ez * Math.sin(tilt) + (hash(m.id + "#a") - 0.5) * 0.5,      // 近的一边低、远的一边高：环朝镜头仰着
         z: c[2] + ez * Math.cos(tilt),
       });
     });
@@ -96,8 +108,8 @@
     var place = function (m, i, arr, R, zBase) {
       var ang = -Math.PI / 2 + (i / Math.max(1, arr.length)) * TAU + (R > 6 ? 0.20 : 0);
       put(m, Math.cos(ang) * R * 1.06 + (hash(m.id + "#a") - 0.5) * 0.8,
-              Math.sin(ang) * R * 0.92 + (hash(m.id + "#b") - 0.5) * 0.8,
-              zBase + (hash(m.id + "#c") - 0.5) * 2.6);
+              zBase + (hash(m.id + "#c") - 0.5) * 2.6,
+              -(Math.sin(ang) * R * 0.92 + (hash(m.id + "#b") - 0.5) * 0.8));
     };
     ring1.forEach(function (m, i) { place(m, i, ring1, 4.6, -0.7); });
     ring2.forEach(function (m, i) { place(m, i, ring2, 8.2, 1.5); });
@@ -114,13 +126,7 @@
   // 聊过的事：一条往时间深处流的河——左右是日子，前后是远近
   function layoutRiver(list, c) {
     var n = Math.max(1, list.length), out = [];
-    var at = function (u) {
-      return {
-        x: c[0] + (u - 0.5) * 46,
-        y: c[1] + Math.sin(u * Math.PI * 1.55) * 7.0 + u * 4.2,
-        z: c[2] + Math.cos(u * Math.PI * 1.15) * 7.2,
-      };
-    };
+    var at = function (u) { return riverAt(c, u); };
     list.forEach(function (m, i) {
       var u = n <= 1 ? 0.5 : i / (n - 1);
       var p = at(0.07 + u * 0.86);
@@ -198,22 +204,22 @@
     return links;
   }
 
-  function homeState() { return { tx: 0, ty: -1, tz: 2, dist: HOME_DIST, yaw: 0.04, pitch: 0.11, fov: 58 }; }
+  function homeState() { return { tx: HOME.tx, ty: HOME.ty, tz: HOME.tz, dist: HOME_DIST, yaw: HOME.yaw, pitch: HOME.pitch, fov: 58 }; }
 
   // 点开一颗星：镜头只做一件事——顺着它现在的方向推过去，停在它身上，它落在正中。
   // 朝向一点不动（yaw 就是现在的 yaw）：只平移 + 推近，星在屏幕上只会一路往中间走。
   // （12-05 修：原来 yaw 取“星 → 原来看的那一点”的方向，星在那一点前面时镜头会绕到星海背面，最多转 179°）
   function cameraPlan(cam, star, kind) {
     var yaw = cam.yaw;
-    var pitch = clamp(cam.pitch, -0.35, 0.5);
+    var pitch = clamp(cam.pitch, -0.35, 0.8);
     // 视场只在回全景时归位：点星途中不收，收了会让偏在一边的星先被放大出去（就是“往回跳一下”）
     var dist = kind === "out" ? HOME_DIST : 9.5;
     var fov = kind === "out" ? 58 : cam.fov;
     return {
-      tx: kind === "out" ? 0 : star.x,
-      ty: kind === "out" ? -1 : star.y,
-      tz: kind === "out" ? 2 : star.z,
-      dist: dist, yaw: kind === "out" ? 0.04 : yaw, pitch: kind === "out" ? 0.11 : pitch, fov: fov,
+      tx: kind === "out" ? HOME.tx : star.x,
+      ty: kind === "out" ? HOME.ty : star.y,
+      tz: kind === "out" ? HOME.tz : star.z,
+      dist: dist, yaw: kind === "out" ? HOME.yaw : yaw, pitch: kind === "out" ? HOME.pitch : pitch, fov: fov,
     };
   }
 
@@ -316,8 +322,9 @@
       this._teardown();
       document.documentElement.removeAttribute("data-sky");
       if (this._canvas && this._canvas.parentNode) this._canvas.parentNode.removeChild(this._canvas);
-      var gals = root && root.querySelector(".sky-gals");
-      if (gals) gals.parentNode.removeChild(gals);
+      var labels = root && root.querySelector(".sky-labels");
+      if (labels) labels.parentNode.removeChild(labels);
+      if (root) root.style.background = "";              // 底色交还给 2D（它自己画）
       if (window.__memSky2d && root) {
         window.MemSky = window.__memSky2d;
         window.MemSky.mount(root, opts);
@@ -430,7 +437,7 @@
       this._pickAnchor = null;
       this._flyKind = "out";
       if (this._gal) { this._gal = null; this._legend(); }
-      this.goal = cameraPlan(this.cam, { x: 0, y: -1, z: 2 }, "out");
+      this.goal = cameraPlan(this.cam, { x: HOME.tx, y: HOME.ty, z: HOME.tz }, "out");
       this.goal.fov = this._homeFov || 58;           // 收着（一线星空）时视场大一点，原来算了没用上
       this._markLinks(null);
       if (this._opts.onMode) this._opts.onMode({ picked: false, follow: false });
@@ -459,39 +466,41 @@
       if (this._opts.onMode) this._opts.onMode({ picked: false, follow: false, away: true });   // “← 回到星海”也要出来
     },
 
-    // 下面那一排：五片星域，各有几颗（豆包原型里的样子）。点一片飞过去
+    // 星域的名字写在天上（和 2D 一样）：“关于你 · 31”，点名字飞过去。原来左下角另放一列，和天上的重复了
     _legend: function () {
       var root = this._root, self = this;
       if (!root) return;
-      var box = root.querySelector(".sky-gals");
+      var box = root.querySelector(".sky-labels");
       if (!box) {
         box = document.createElement("div");
-        box.className = "sky-gals";
+        box.className = "sky-labels";
         box.addEventListener("click", function (e) {
           var b = e.target.closest && e.target.closest("button[data-gal]");
           if (b) self.flyToGalaxy(b.getAttribute("data-gal"));
         });
         root.appendChild(box);
       }
-      var count = {};
-      this.stars.forEach(function (s) { count[s.gid] = (count[s.gid] || 0) + 1; });
+      this._labelBox = box;
+      var mine = {};
+      this.stars.forEach(function (s) { (mine[s.gid] = mine[s.gid] || []).push(s); });
       box.innerHTML = "";
+      this._labelAt = [];
       GALAXIES.forEach(function (g) {
-        if (!count[g.id]) return;
+        var list = mine[g.id];
+        if (!list || !list.length) return;
+        var c = { x: 0, y: 0, z: 0 };
+        list.forEach(function (s) { c.x += s.pos.x; c.y += s.pos.y; c.z += s.pos.z; });
+        c.x /= list.length; c.y /= list.length; c.z /= list.length;
+        var far = 0;
+        list.forEach(function (s) { far = Math.max(far, dist3(s.pos, c)); });
         var b = document.createElement("button");
         b.type = "button";
         b.setAttribute("data-gal", g.id);
-        b.className = self._gal === g.id ? "on" : "";
         b.title = "飞到“" + g.name + "”这一片";
-        var dot = document.createElement("i");
-        dot.style.background = rgb(g.color);
-        dot.style.boxShadow = "0 0 8px " + rgb(g.color);
-        var name = document.createElement("span");
-        name.textContent = g.name;
-        var n = document.createElement("b");
-        n.textContent = String(count[g.id]);
-        b.appendChild(dot); b.appendChild(name); b.appendChild(n);
+        b.textContent = g.name + " · " + list.length;
+        b.style.color = rgb(mixW(g.color, 0.4));
         box.appendChild(b);
+        self._labelAt.push({ gid: g.id, el: b, x: c.x, y: c.y, z: c.z, below: g.id === "episode" ? 4.5 : g.id === "knowledge" ? Math.max(3, far) + 2.6 : -(Math.max(3, far) * 0.8 + 3) });   // 名字多数写在那一片上面：下面挨着那道河
       });
     },
 
@@ -511,19 +520,17 @@
         var g = galOf(s.gid);
         var sizeK = s.core ? 1.35 : 1;
         var rec = { m: m, gid: s.gid, pos: s.pos, color: g.color, sizeK: sizeK, created_at: s.created_at };
-        rec.halo = new THREE.Sprite(new THREE.SpriteMaterial({
-          map: self.mats.halo, color: new THREE.Color(rgb(g.color)), transparent: true,
-          opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending,
-        }));
-        rec.core = new THREE.Sprite(new THREE.SpriteMaterial({
-          map: self.mats.core, color: 0xffffff, transparent: true,
-          opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending,
-        }));
-        rec.ray = new THREE.Sprite(new THREE.SpriteMaterial({
-          map: self.mats.ray, color: new THREE.Color(rgb(g.color)), transparent: true,
-          opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
-        }));
-        [rec.halo, rec.core, rec.ray].forEach(function (sp) {
+        // 和 2D 星图同一种画法（12-05 他：3D 不如 2D 好看）：外面一圈带颜色的光晕、带颜色的光、中间白亮的芯，亮的星有细光芒
+        var tx = starTextures(THREE, self.mats, g.color);
+        var sprite = function (map, op) {
+          return new THREE.Sprite(new THREE.SpriteMaterial({ map: map, color: 0xffffff, transparent: true,
+            opacity: op, depthWrite: false, blending: THREE.AdditiveBlending }));
+        };
+        rec.halo = sprite(tx.halo, 0.5);
+        rec.body = sprite(tx.body, 0.85);
+        rec.core = sprite(tx.core, 0.9);
+        rec.ray = sprite(tx.ray, 0);
+        [rec.halo, rec.body, rec.core, rec.ray].forEach(function (sp) {
           sp.position.set(s.pos.x, s.pos.y, s.pos.z);
           self.sky.add(sp);
         });
@@ -552,11 +559,11 @@
         self.links.push({ a: l.a, b: l.b, line: line, mat: mat, base: base });
       });
 
-      // 骨架线：星域的轮廓，弯的（这是装饰，不是两颗星之间的关系）
+      // 骨架线：同一片里挨着的星连起来，直的（和 2D 一样；12-05 他定的“先都用直线”）
       laid.spines.forEach(function (sp) {
         var pts = sp.pts.map(function (p) { return new THREE.Vector3(p.x, p.y, p.z); });
-        var curve = new THREE.CatmullRomCurve3(pts, sp.closed, "catmullrom", sp.closed ? 0.45 : 0.28);
-        var geo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(Math.max(30, pts.length * 8)));
+        if (sp.closed && pts.length > 2) pts.push(pts[0].clone());
+        var geo = new THREE.BufferGeometry().setFromPoints(pts);
         var mat = new THREE.LineBasicMaterial({
           color: new THREE.Color(rgb(galOf(sp.gid).color)), transparent: true,
           opacity: sp.base, depthWrite: false, blending: THREE.AdditiveBlending,
@@ -566,13 +573,20 @@
         self.sky.add(line);
         self.guides.push({ line: line, mat: mat, base: sp.base });
       });
+
+      // 星云和星尘：每片星域底下一团柔光 + 顺着它的形状撒的细星尘，整片星海铺一层淡淡的银河盘——这才像“星海”
+      this._dust = buildDust(THREE, this.sky, laid, this.mats);
       this._legend();
     },
 
     // 12-05 修：原来星的材质、关系线的几何体都没释放，每改一条记忆显存就漏一批
     _clearSky: function () {
       var sky = this.sky;
-      this.stars.forEach(function (r) { [r.halo, r.core, r.ray].forEach(function (o) { sky.remove(o); o.material.dispose(); }); });
+      this.stars.forEach(function (r) { [r.halo, r.body, r.core, r.ray].forEach(function (o) { sky.remove(o); o.material.dispose(); }); });
+      if (this._dust) {
+        this._dust.objects.forEach(function (o) { sky.remove(o); if (o.geometry) o.geometry.dispose(); o.material.dispose(); });
+        this._dust = null;
+      }
       this.links.forEach(function (l) { sky.remove(l.line); l.line.geometry.dispose(); l.mat.dispose(); });
       this.guides.forEach(function (g) { sky.remove(g.line); g.line.geometry.dispose(); g.mat.dispose(); });
       this.stars = []; this.links = []; this.guides = []; this.index = {};
@@ -751,7 +765,7 @@
       var T = this.T, THREE = T, camera = this.camera, sky = this.sky;
 
       // 星海自转：33 分钟一圈（转的是空间，不是画面）
-      if (!this._reduce) sky.rotation.y += dt * TAU / SKY_TURN;
+      if (!this._reduce) sky.rotation.y += SPIN * dt * TAU / SKY_TURN;      // 从上往下看逆时针
 
       // 点开之后跟随：绕着这颗星极慢地转，10 分钟一圈
       if (this.picked && this.follow && !this._dragging && !this._reduce) this.goal.yaw += dt * TAU / ORBIT_TURN;
@@ -787,16 +801,20 @@
         var near = !!relIds[s.m.id];
         var dim = s.dim || 1;
         if (this.picked) dim *= isPick ? 1 : (near ? 0.9 : 0.5);
-        var unit = dc * 0.020;
-        s.halo.scale.setScalar(unit * (2.8 + 0.7 * breath) * s.sizeK * (isPick ? 3.0 : 1));
-        s.halo.material.opacity = clamp((0.55 + 0.35 * breath) * dim * fresh * 1.7, 0, 1.5);
-        s.core.scale.setScalar(unit * (0.46 + 0.08 * breath) * s.sizeK * (isPick ? 1.9 : 1));
-        s.core.material.opacity = clamp(0.95 * (0.65 + 0.35 * dim), 0, 1.3);
+        // 大小照 2D：越新越大越亮（bright 0.4~1），光晕跟着呼吸胀缩；屏幕上的大小基本恒定（unit 跟着距离走）
+        var unit = dc * 0.024, bright = 0.4 + 0.6 * (fresh - 0.72) / 0.28;
+        var r = (0.62 + 0.5 * bright) * s.sizeK * (isPick ? 1.6 : 1);
+        s.halo.scale.setScalar(unit * r * (5.6 + 1.4 * breath));
+        s.halo.material.opacity = clamp((0.5 + 0.35 * breath) * dim, 0, 1);
+        s.body.scale.setScalar(unit * r * (2.4 + 0.25 * breath));
+        s.body.material.opacity = clamp(0.85 * dim, 0, 1);
+        s.core.scale.setScalar(unit * r * (0.84 + 0.12 * breath));
+        s.core.material.opacity = clamp(1.1 * (0.6 + 0.4 * dim), 0, 1);
         // 12-05 修：原来写的是 s.core——那是星芯的贴图对象，永远为真，于是每颗星都长了十字光芒
-        var showRay = s.m.core || isPick || (this._hovered && this._hovered.id === s.m.id);
-        s.ray.material.opacity += ((showRay ? (isPick ? 1 : (s.m.core ? 0.55 : 0.3)) : 0) - s.ray.material.opacity) * 0.08;
+        var showRay = s.m.core || isPick || (this._hovered && this._hovered.id === s.m.id) || (!this.picked && bright > 0.82);
+        s.ray.material.opacity += ((showRay ? (isPick ? 1 : (s.m.core ? 0.75 : 0.5)) * dim : 0) - s.ray.material.opacity) * 0.08;
         s.ray.visible = s.ray.material.opacity > 0.01;
-        s.ray.scale.setScalar(unit * (s.m.core ? 3.0 : 2.1) * (isPick ? 1.3 : 1));
+        s.ray.scale.setScalar(unit * r * (s.m.core ? 4.8 : 3.4) * (0.85 + 0.25 * breath));
         s.ray.material.rotation = (i % 5) * 0.7 + (this._reduce ? 0 : time * 0.05);
       }
 
@@ -814,8 +832,45 @@
 
       // 点开的那颗：涟漪 + 三粒绕着转的小光
       this._ringEffect(time);
+      if (this._dust) {
+        if (!this._reduce) this._dust.mat.uniforms.uTime.value = time;
+        // 推近了星云和星尘都收一收：远看是一片星海，近看是点开的那颗星
+        var near = clamp((this.cam.dist - 10) / 45, 0.12, 1);
+        this._dust.mat.uniforms.uFade.value = 0.35 + 0.65 * near;
+        for (var gi = 0; gi < this._dust.glows.length; gi++) this._dust.glows[gi].material.opacity = this._dust.glows[gi].userData.base * near;
+      }
+      this._theme();
+      this._placeLabels();
 
       this.renderer.render(this.scene, camera);
+    },
+
+    // 底色跟着时段走，和 2D 星图同一套颜色（原来是近乎纯黑的底）
+    _theme: function () {
+      var p = document.documentElement.dataset.p || "night";
+      if (p === this._themeP || !this._root) return;
+      this._themeP = p;
+      var th = p === "night" ? [[16, 9, 26], [34, 15, 44]] : p === "day" ? [[40, 18, 48], [78, 30, 66]] : [[44, 26, 62], [92, 46, 84]];
+      this._root.style.background = "linear-gradient(180deg," + rgb(th[0]) + "," + rgb(th[1]) + ")";
+    },
+
+    // 星域的名字（“关于你 · 31”）：写在天上那一片的下面，跟着星海转；点名字镜头飞过去
+    _placeLabels: function () {
+      var box = this._labelBox;
+      if (!box || !this._labelAt) return;
+      var THREE = this.T, cam = this.camera, w = this._canvas.clientWidth, h = this._canvas.clientHeight;
+      var up = this._up || (this._up = new THREE.Vector3());
+      up.set(0, 1, 0).applyQuaternion(cam.quaternion);
+      var v = this._lv || (this._lv = new THREE.Vector3());
+      var alpha = this.picked ? 0.14 : (this._gal ? 0.45 : 0.88);
+      for (var i = 0; i < this._labelAt.length; i++) {
+        var L = this._labelAt[i];
+        v.set(L.x, L.y, L.z).applyMatrix4(this.sky.matrixWorld).addScaledVector(up, -L.below).project(cam);
+        var off = v.z > 1 || v.x < -1.1 || v.x > 1.1 || v.y < -1.1 || v.y > 1.1;
+        L.el.style.opacity = off ? 0 : String(this._gal === L.gid ? 0.95 : alpha);
+        L.el.style.pointerEvents = off || this.picked ? "none" : "auto";
+        if (!off) L.el.style.transform = "translate(" + ((v.x * 0.5 + 0.5) * w).toFixed(1) + "px," + ((-v.y * 0.5 + 0.5) * h).toFixed(1) + "px) translate(-50%,-50%)";
+      }
     },
 
     _ringEffect: function (time) {
@@ -887,6 +942,148 @@
 
   function rgb(c) { return "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")"; }
   function mix(a, b) { return [Math.round((a[0] + b[0]) / 2), Math.round((a[1] + b[1]) / 2), Math.round((a[2] + b[2]) / 2)]; }
+  function mixW(c, k) { return [Math.round(c[0] + (255 - c[0]) * k), Math.round(c[1] + (255 - c[1]) * k), Math.round(c[2] + (255 - c[2]) * k)]; }
+  function rgba(c, a) { return "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + a + ")"; }
+
+  // 一颗星的三层光 + 光芒：照 starmap.js 的 sprite / glowSprite 画（同样的渐变），每种颜色画一次
+  function starTextures(THREE, mats, c) {
+    var key = c.join(",");
+    mats.stars = mats.stars || {};
+    if (mats.stars[key]) return mats.stars[key];
+    function tex(size, draw) {
+      var cv = document.createElement("canvas");
+      cv.width = cv.height = size;
+      draw(cv.getContext("2d"), size);
+      return new THREE.CanvasTexture(cv);
+    }
+    function radial(stops) {
+      return tex(128, function (g, S) {
+        var grd = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+        stops.forEach(function (st) { grd.addColorStop(st[0], st[1]); });
+        g.fillStyle = grd; g.fillRect(0, 0, S, S);
+      });
+    }
+    var w = mixW(c, 0.75);
+    return (mats.stars[key] = {
+      halo: radial([[0, rgba(c, 0.42)], [0.25, rgba(c, 0.16)], [0.6, rgba(c, 0.04)], [1, rgba(c, 0)]]),
+      body: radial([[0, "rgba(255,255,255,1)"], [0.12, rgba(mixW(c, 0.55), 0.95)], [0.32, rgba(c, 0.38)], [1, rgba(c, 0)]]),
+      core: radial([[0, "rgba(255,255,255,1)"], [0.22, "rgba(255,255,255,0.92)"], [0.45, rgba(mixW(c, 0.6), 0.45)], [1, rgba(c, 0)]]),
+      // 四长四短的细光芒：中间亮、两头细到没有（不是实心的十字）
+      ray: tex(256, function (g, S) {
+        var h = S / 2;
+        for (var i = 0; i < 8; i++) {
+          var len = i % 2 === 0 ? h : h * 0.55, th = i % 2 === 0 ? 3.2 : 2.2;
+          g.save(); g.translate(h, h); g.rotate(i * Math.PI / 4);
+          var lg = g.createLinearGradient(0, 0, len, 0);
+          lg.addColorStop(0, "rgba(255,255,255,1)"); lg.addColorStop(0.06, rgba(w, 0.9));
+          lg.addColorStop(0.4, rgba(c, 0.25)); lg.addColorStop(1, rgba(c, 0));
+          g.fillStyle = lg;
+          g.beginPath(); g.moveTo(0, -th / 2); g.quadraticCurveTo(len * 0.5, -th * 0.25, len, 0); g.quadraticCurveTo(len * 0.5, th * 0.25, 0, th / 2); g.fill();
+          g.restore();
+        }
+      }),
+    });
+  }
+
+  // 星云 + 星尘：一次画完（一个点云 + 几张柔光），都挂在 sky 上，跟着星海一起转
+  function buildDust(THREE, sky, laid, mats) {
+    var objects = [], pos = [], col = [], size = [], alpha = [], phase = [];
+    // 固定种子的随机数（mulberry32）：每次打开撒的位置一样。不能用 hash("d"+n)——连着的字符串算出来的值有规律，星尘会排成一道道白线
+    var seed = 0x9e3779b9;
+    function rnd() {
+      seed = (seed + 0x6d2b79f5) | 0;
+      var t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    }
+    function gauss() { var u = Math.max(1e-6, rnd()), v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * v); }
+    function put(x, y, z, c, sz, a) {
+      pos.push(x, y, z); col.push(c[0] / 255, c[1] / 255, c[2] / 255);
+      size.push(sz); alpha.push(a); phase.push(rnd() * TAU);
+    }
+    var count = {};
+    laid.stars.forEach(function (s) { count[s.gid] = (count[s.gid] || 0) + 1; });
+    var glows = [];
+    GALAXIES.forEach(function (g) {
+      if (!count[g.id]) return;
+      var c = g.center, gc = g.color, i;
+      if (g.id === "about") {
+        for (i = 0; i < 2000; i++) {                      // 顺着三条旋臂撒，越往外越散
+          var f = Math.pow(rnd(), 0.85), p = spiralAt(c, i % 3, f, gauss() * (0.7 + 2.2 * f));
+          put(p.x, p.y + gauss() * 0.7, p.z, mixW(gc, rnd() * 0.5), 0.7 + rnd() * 1.1, 0.25 + rnd() * 0.5);
+        }
+        for (i = 0; i < 520; i++) put(c[0] + gauss() * 3.2, c[1] + gauss() * 1.1, c[2] + gauss() * 3.2, mixW(gc, 0.3 + rnd() * 0.5), 0.8 + rnd(), 0.35 + rnd() * 0.45);
+        glows.push([c[0], c[1], c[2], g.R * 2.6, gc, 0.34]);
+        [0.35, 0.7].forEach(function (f) { for (var a = 0; a < 3; a++) { var q = spiralAt(c, a, f, 0); glows.push([q.x, q.y, q.z, g.R * 1.1, gc, 0.2]); } });
+      } else if (g.id === "episode") {
+        for (i = 0; i < 2200; i++) {                      // 一道银河：中间密、两边散
+          var u = rnd(), q2 = riverAt(c, u);
+          put(q2.x + gauss() * 2.2, q2.y + gauss() * 0.8, q2.z + gauss() * 3.0, mixW(gc, rnd() * 0.5), 0.6 + rnd() * 1.1, 0.2 + rnd() * 0.45);
+        }
+        for (i = 0; i <= 8; i++) { var q3 = riverAt(c, i / 8); glows.push([q3.x, q3.y, q3.z, 19, gc, 0.17]); }
+      } else if (g.id === "self") {
+        for (i = 0; i < 800; i++) {                       // 一圈光环
+          var ang = rnd() * TAU, R = 8.8 + gauss() * 1.0, ez = Math.sin(ang) * R;
+          put(c[0] + Math.cos(ang) * R, c[1] + -ez * Math.sin(0.5) + gauss() * 0.4, c[2] + ez * Math.cos(0.5), mixW(gc, rnd() * 0.5), 0.6 + rnd(), 0.25 + rnd() * 0.45);
+        }
+        glows.push([c[0], c[1], c[2], g.R * 2.8, gc, 0.3]);
+      } else {
+        for (i = 0; i < (g.id === "lesson" ? 750 : 520); i++) {   // 一团星簇
+          put(c[0] + gauss() * g.R * 0.55, c[1] + gauss() * 1.6, c[2] + gauss() * g.R * 0.55, mixW(gc, rnd() * 0.5), 0.6 + rnd(), 0.25 + rnd() * 0.5);
+        }
+        glows.push([c[0], c[1], c[2], g.R * 3.0, gc, 0.3]);
+      }
+    });
+    // 整片星海底下的银河盘：中间密、往外淡，暖白
+    for (var k = 0; k < 5200; k++) {
+      var rr = Math.min(95, -Math.log(Math.max(1e-4, rnd())) * 24), aa = rnd() * TAU;
+      put(Math.cos(aa) * rr * 1.15, -2 + gauss() * 2.2, Math.sin(aa) * rr * 0.9 + 2, [255, 236, 248], 0.5 + rnd() * 0.9, 0.12 + rnd() * 0.3);
+    }
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute("aColor", new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute("aSize", new THREE.Float32BufferAttribute(size, 1));
+    geo.setAttribute("aAlpha", new THREE.Float32BufferAttribute(alpha, 1));
+    geo.setAttribute("aPhase", new THREE.Float32BufferAttribute(phase, 1));
+    var mat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uFade: { value: 1 }, uPR: { value: Math.min(window.devicePixelRatio || 1, 2) } },
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      vertexShader: [
+        "attribute vec3 aColor; attribute float aSize; attribute float aAlpha; attribute float aPhase;",
+        "uniform float uTime; uniform float uPR; uniform float uFade; varying vec3 vC; varying float vA;",
+        "void main(){",
+        "  vec4 mv = modelViewMatrix * vec4(position,1.0);",
+        "  gl_Position = projectionMatrix * mv;",
+        "  gl_PointSize = clamp(aSize * uPR * (300.0 / max(1.0,-mv.z)), 1.0, 6.0);",
+        // 飞进一颗星时，贴着镜头的星尘淡掉（不然满屏粉色的大点，看不清点开的那颗）
+        "  vC = aColor; vA = aAlpha * uFade * (0.7 + 0.3 * sin(uTime * 0.6 + aPhase)) * smoothstep(3.0, 26.0, -mv.z);",
+        "}",
+      ].join("\n"),
+      fragmentShader: [
+        "varying vec3 vC; varying float vA;",
+        "void main(){",
+        "  float d = length(gl_PointCoord - vec2(0.5));",
+        "  float a = pow(smoothstep(0.5, 0.0, d), 2.2);",
+        "  gl_FragColor = vec4(vC, a * vA);",
+        "}",
+      ].join("\n"),
+    });
+    var pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    sky.add(pts);
+    objects.push(pts);
+    glows.forEach(function (gw) {
+      var sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: mats.glow, color: new THREE.Color(rgb(gw[4])), transparent: true,
+        opacity: gw[5], depthWrite: false, blending: THREE.AdditiveBlending }));
+      sp.position.set(gw[0], gw[1], gw[2]);
+      sp.userData.base = gw[5];
+      sp.scale.set(gw[3] * 1.15, gw[3] * 0.82, 1);
+      sky.add(sp);
+      objects.push(sp);
+    });
+    return { objects: objects, mat: mat, glows: objects.slice(1) };
+  }
+
   function dist3(a, b) { return Math.sqrt(Math.pow(a.x - b.x, 2) + Math.pow(a.y - b.y, 2) + Math.pow(a.z - b.z, 2)); }
 
   function makeTextures(THREE) {
@@ -932,6 +1129,12 @@
         g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 4, 0, TAU); g.stroke();
         g.strokeStyle = "rgba(255,255,255,.25)"; g.lineWidth = 10;
         g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 6, 0, TAU); g.stroke();
+      }),
+      // 星云的柔光：中间亮、往外慢慢没有（2D 每片星系底下那团光）
+      glow: tex(256, function (g, S) {
+        var grd = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+        grd.addColorStop(0, "rgba(255,255,255,1)"); grd.addColorStop(0.5, "rgba(255,255,255,.33)"); grd.addColorStop(1, "rgba(255,255,255,0)");
+        g.fillStyle = grd; g.fillRect(0, 0, S, S);
       }),
       nebula: tex(512, function (g, S) {
         for (var i = 0; i < 22; i++) {
@@ -997,26 +1200,13 @@
       layers.push({ pts: pts, mat: mat, spin: spin });
       return pts;
     }
-    shell(7000, 190, 380, 1.7, 0.62, 0xd8e6ff, null, 0.0022);
-    shell(2400, 110, 200, 2.4, 0.7, 0xc6daff, null, 0.0038);
-    shell(700, 45, 95, 3.6, 0.62, 0xb5cdff, null, 0.0054);
-    shell(1200, 2.4, 16, 0.13, 0.85, 0xecf3ff, camera, 0.006);
+    // 暖白的远星（和 2D 的星尘一个颜色；原来偏冷蓝，配上近黑的底就是“太空”，不是“星海”）
+    shell(5200, 190, 380, 1.6, 0.5, 0xffeaf4, null, SPIN * 0.0022);
+    shell(1800, 110, 200, 2.2, 0.55, 0xffe6f2, null, SPIN * 0.0038);
+    shell(500, 45, 95, 3.2, 0.5, 0xfff0f6, null, SPIN * 0.0054);
+    shell(900, 2.4, 16, 0.13, 0.7, 0xfff4f8, camera, SPIN * 0.006);
     owner._layers = layers;
 
-    // 星云：只做很淡的底
-    for (var i = 0; i < 7; i++) {
-      var sp = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: owner.mats.nebula,
-        color: [0x2c4c8c, 0x5a3478, 0x1f6b74, 0x7a4055, 0x2b4f83][i % 5],
-        transparent: true, opacity: 0.09, depthWrite: false, blending: THREE.AdditiveBlending,
-      }));
-      var th = hash("nb" + i) * TAU, r = 170 + hash("nbr" + i) * 220;
-      sp.position.set(Math.cos(th) * r, (hash("nby" + i) - 0.5) * 120, Math.sin(th) * r * 0.7);
-      var s = 170 + hash("nbs" + i) * 160;
-      sp.scale.set(s, s * 0.72, 1);
-      sp.material.rotation = hash("nbrt" + i) * TAU;
-      scene.add(sp);
-    }
   }
 
   /* ---------------------------------------------------------------- 提示 */
@@ -1079,7 +1269,7 @@
   // 测试与自动化用的纯函数（不碰 DOM）
   Sky.__pure = {
     homeState: homeState, cameraPlan: cameraPlan, stepState: stepState, camPosition: camPosition, turnInPlace: turnInPlace,
-    layout: layout, relate: relate, kindGal: kindGal, galaxies: GALAXIES,
+    layout: layout, relate: relate, kindGal: kindGal, galaxies: GALAXIES, spiralAt: spiralAt, riverAt: riverAt, SPIN: SPIN,
     SKY_TURN: SKY_TURN, ORBIT_TURN: ORBIT_TURN, RATE: RATE,
   };
 })();

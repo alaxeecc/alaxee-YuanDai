@@ -65,8 +65,8 @@ def test_prototype_controls_back_button_galaxy_list_and_hint():
     assert "右键转向" in JS and "右键转向" in HTML
     assert 'id="sky-follow"' not in HTML and 'id="sky-card-x"' not in HTML and "sky-card-x" not in JS
     assert 'getElementById("sky-back")' in JS                 # 双击、点星域时收卡片都走同一个按钮
-    assert "flyToGalaxy: function" in JS and 'className = "sky-gals"' in JS
-    assert ".mem-sky .sky-gals button" in CSS
+    assert "flyToGalaxy: function" in JS and 'className = "sky-labels"' in JS   # 星域名字写在天上，点名字飞过去
+    assert ".mem-sky .sky-labels button" in CSS and "sky-gals" not in JS
     # 右键：只转向，不弹浏览器菜单，也不当成点星
     assert 'addEventListener("contextmenu"' in JS
     assert "moved >= 7 || turning) return;" in JS
@@ -278,3 +278,37 @@ console.log(JSON.stringify({ n, gids: [...gids].sort(), turn, back, end }));
     assert r["turn"] < 1e-6, r          # 朝向一点不动
     assert r["back"] < 0.5, r           # 只往中间走
     assert r["end"] < 1.0, r            # 停在正中
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="没有 node")
+def test_sea_looks_like_the_2d_map_and_turns_counter_clockwise():
+    """12-05 他：3D 不如 2D 好看、没有星海的感觉、转的方向怪要逆时针。
+    底色是 2D 那套紫色渐变；星是带颜色的光晕+光+白芯；每片底下一团同色星云、顺着形状撒星尘；名字写在天上；
+    整片铺成一个盘，从上往下看逆时针转，旋臂顺着逆时针往后拖。"""
+    assert "[[16, 9, 26], [34, 15, 44]]" in JS and "linear-gradient(180deg" in JS
+    assert "function starTextures" in JS and "rec.body" in JS
+    assert "function buildDust" in JS and "mulberry32" in JS
+    assert "_placeLabels: function" in JS and 'b.textContent = g.name + " · " + list.length' in JS
+    assert "0xd8e6ff" not in JS                       # 不要原来偏冷蓝的远星
+    assert "sky.rotation.y += SPIN * dt" in JS
+    script = r"""
+global.window = global;
+global.document = { documentElement: { setAttribute() {}, dataset: {} }, getElementById: () => null,
+  addEventListener() {}, createElement: () => ({ getContext: () => null }), querySelector: () => null };
+global.localStorage = { getItem: () => "0", setItem() {} };
+require(JS_PATH);
+var P = window.SkyWebgl.__pure, c = [0, 0, 0];
+var a = P.spiralAt(c, 0, 0.2, 0), b = P.spiralAt(c, 0, 0.8, 0);
+// 从上往下看（x 向右，-z 向上）的角度：越往外越小 = 往顺时针那边拖 = 逆时针转时的拖尾
+var ang = function (p) { return Math.atan2(-p.z, p.x); };
+var d = ang(b) - ang(a); while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+var ys = P.galaxies.map(function (g) { return g.center[1]; });
+console.log(JSON.stringify({ spin: P.SPIN, trail: d, flat: Math.max.apply(null, ys) - Math.min.apply(null, ys) }));
+"""
+    script = script.replace("JS_PATH", json.dumps(str(WEB / "starmap-webgl.js")))
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60, encoding="utf-8")
+    assert out.returncode == 0, out.stderr[-2000:]
+    pure = json.loads(out.stdout)
+    assert pure["spin"] == 1                          # three 里 rotation.y 增大 = 从上往下看逆时针
+    assert pure["trail"] < 0
+    assert pure["flat"] < 8                           # 五片在一个盘上

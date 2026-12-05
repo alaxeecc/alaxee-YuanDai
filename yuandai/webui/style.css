@@ -2297,16 +2297,13 @@ html[data-sky="webgl"] .mem-sky > canvas:not(.sky-gl) { display: none; }
   background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 222, 240, .16); color: rgba(246, 238, 243, .78); }
 .mem-sky .sky-back[hidden] { display: none; }
 .mem-sky .sky-back:hover { color: #fff; border-color: rgba(255, 222, 240, .32); }
-/* 五片星域和各有几颗（豆包原型）：左下角一列，点一片飞过去 */
-.mem-sky .sky-gals { display: none; }
-.mem-sky[data-open="1"] .sky-gals { display: flex; flex-direction: column; gap: 4px; position: absolute; left: 16px; bottom: 16px; z-index: 3; }
-.mem-sky .sky-gals button { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px 0 10px; border-radius: 999px; font-size: 12.5px;
-  background: rgba(20, 10, 28, .32); border: 1px solid transparent; color: rgba(246, 238, 243, .72); cursor: pointer; text-align: left;
-  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); transition: color 200ms, border-color 200ms, background 200ms; }
-.mem-sky .sky-gals button:hover, .mem-sky .sky-gals button.on { color: #fff; border-color: rgba(255, 222, 240, .22); background: rgba(255, 255, 255, .08); }
-.mem-sky .sky-gals i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-.mem-sky .sky-gals b { font-weight: 500; color: rgba(246, 238, 243, .5); font-variant-numeric: tabular-nums; }
-@media (max-width: 760px) { .mem-sky:has(.sky-card:not([hidden])) .sky-gals { display: none; } }
+/* 星域的名字写在天上那一片下面（和 2D 一样：“关于你 · 31”），跟着星海转；点名字镜头飞过去。位置每帧由 starmap-webgl.js 算 */
+.mem-sky .sky-labels { display: none; }
+.mem-sky[data-open="1"] .sky-labels { display: block; position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
+.mem-sky .sky-labels button { position: absolute; left: 0; top: 0; padding: 4px 8px; border: 0; background: none; cursor: pointer; white-space: nowrap;
+  font-family: var(--serif); font-size: 13px; font-weight: 600; letter-spacing: .1em; text-shadow: 0 0 6px rgba(16, 6, 22, .85), 0 1px 12px rgba(16, 6, 22, .6);
+  opacity: 0; transition: opacity 400ms; will-change: transform; }
+.mem-sky .sky-labels button:hover { opacity: 1 !important; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
 html[data-sky="webgl"] .mem-sky[data-open="1"] .sky-card:not([hidden]) {
   right: 14px; left: 14px; bottom: 14px; width: auto; max-width: 560px; max-height: 34%; margin: 0 auto; }
 html[data-sky="webgl"] .mem-sky .sky-legend { white-space: nowrap; }
