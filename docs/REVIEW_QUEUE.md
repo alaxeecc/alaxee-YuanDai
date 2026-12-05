@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #301 | ARENA | 只改文档：`docs/PLAN_BRAIN_PAGE.md` 加第六节“运行数据放在哪”（顶栏胶囊 + 小面板、每条回答下面、本地模型页三层）和第七节“怎么挑模型”（先看能力，写 ≥ 约 10 tok/s 算能用）；草图 `design/ui/brain-plan/plan-1-everywhere.jpg`、`design/ui/brain-plan/plan-2-settings.jpg` | 第六节说的“数字已经在记”是否属实：`yuandai/models.py` 的 `ttft_ms` 和 timings、`yuandai/local_brain.py` 的 `note_turn` |
 | #300 | ARENA | 只改文档：最强 agent 剩下的顺序记进 `docs/TOP_AGENT.md` 第〇节（他：“先记下来，防止后面遗忘”）；本地模型页改版 + 提速方案 `docs/PLAN_BRAIN_PAGE.md`，草图 `design/ui/brain-plan/brain-mock-1.jpg` | 方案里引用的云端数字（每句约 2.7 万词、新读约 1.8 万）对不对：`pi.task_events` 里 `machine.brain` 的 `live` |
 | #299 | ARENA | 星海动起来（他：“对就是这个效果，后面装饰的星海也动起来，现在的动态不够，速度也慢”）：星海 6 分钟一圈（原 33 分钟）、点开后 5 分钟绕一圈；背景几层远星近快远慢地转、转轴错开，闪得明显；星尘绕原位飘；星呼吸更明显；隔 3~9 秒上半边天划过一颗流星（放在星云后面）；减少动态效果时都停。截图 `design/ui/fix-1205b/sea-meteor.jpg` | 他电脑上看动得够不够、会不会晕；点星时星在转，镜头还跟得住 |
 | #298 | ARENA | 0.10.1 第一次发布 Windows 测试红了一个：`test_memory_exam_runs_from_the_same_page` 只等 5 / 10 秒，发布机慢、大考没跑完就去读报告，读到上一份（KeyError: 'crowd'）。改成等到跑完、最多 2 分钟。只改测试 | 下一次发布前测试这条不再红 |
