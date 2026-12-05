@@ -2477,3 +2477,63 @@ body.mode-her .to-latest-wrap { display: none; }
 @keyframes spd-live { 50% { opacity: .6; } }
 @media (max-width: 700px) { .switch-btn #switch-label { max-width: 7em; } }
 @media (prefers-reduced-motion: reduce) { .switch-speed.live { animation: none; } }
+
+/* ---------- 顶栏小面板最上面的运行情况 + 本地模型页的大数（12-06 PLAN_BRAIN_PAGE 第六节第二批） ---------- */
+.run-card { padding: 4px 4px 10px; border-bottom: 1px solid var(--line); margin-bottom: 2px; }
+.rc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13.5px; }
+.rc-head .hint { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-nums { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 8px; margin: 10px 0 4px; }
+.rc-num { padding: 8px 10px; border-radius: 12px; background: var(--chip); min-width: 0; }
+.rc-num .k, .bd-num .k { font-size: 11.5px; color: var(--muted); }
+.rc-num .v { font-size: 21px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rc-num .v small, .bd-num .v small { font-size: 11.5px; font-weight: 400; color: var(--muted); margin-left: 3px; }
+.rc-num .s { font-size: 11px; }
+.rc-num:first-child .v { font-size: 25px; }
+.rc-hw { margin-top: 4px; }
+.rc-more { display: block; margin: 10px 0 0 auto; font-size: 12.5px; }
+.hw-row { margin-top: 10px; }
+.hw-t { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; }
+.hw-used { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hw-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; margin: 5px 0 4px; background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.hw-bar i { display: block; height: 100%; transition: width .6s ease; }
+.hw-lg { display: flex; gap: 14px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.hw-lg b { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+.hw-bar .m-gpu, .hw-lg .m-gpu { background: #4FD1B8; }
+.hw-bar .m-ram, .hw-lg .m-ram { background: #E6C27A; }
+.hw-bar .o, .hw-lg .o { background: color-mix(in srgb, var(--muted) 70%, transparent); }
+.hw-lg .f { background: color-mix(in srgb, var(--ink) 14%, transparent); }
+.hw-apps { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+.switch-speed.ctx-warn::after { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-left: 5px; vertical-align: 2px; background: var(--spd-mid); }
+@media (max-width: 700px) { .switch-btn:has(.switch-speed:not([hidden])) #switch-label { display: none; } .rc-nums { grid-template-columns: 1fr 1fr; } }
+
+.brain-dash { margin: 0 0 14px; }
+.bd-model { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.bd-name { font-size: 17px; font-family: var(--font-latin); letter-spacing: .01em; }
+.bd-tag { font-size: 11.5px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.bd-nums { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 10px; }
+.bd-num { padding: 12px 14px; border-radius: 14px; background: var(--chip); min-width: 0; }
+.bd-num .v { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.bd-num.big .v { font-size: 38px; line-height: 1.1; }
+.bd-num .s { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.bd-note { grid-column: 1 / -1; font-size: 11.5px; }
+.bd-scale { position: relative; display: flex; gap: 2px; height: 6px; margin-top: 10px; }
+.bd-scale i { display: block; border-radius: 3px; opacity: .8; }
+.bd-scale .sc-slow { background: var(--spd-slow); } .bd-scale .sc-mid { background: var(--spd-mid); }
+.bd-scale .sc-ok { background: var(--spd-ok); } .bd-scale .sc-fast { background: var(--spd-fast); }
+.bd-scale b { position: absolute; top: -4px; width: 3px; height: 14px; margin-left: -1.5px; border-radius: 2px; background: var(--ink); box-shadow: 0 0 6px color-mix(in srgb, var(--ink) 60%, transparent); transition: left .6s ease; }
+.bd-scale-lab { position: relative; display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); margin-top: 3px; }
+.bd-hw { margin: 6px 0 4px; }
+.bd-hw:empty { display: none; }
+.bd-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+.bd-two h4 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+.bd-try { margin-bottom: 8px; font-size: 12.5px; }
+.bd-try-t { display: flex; justify-content: space-between; gap: 8px; }
+.bd-try-t em { font-style: normal; color: var(--accent); font-size: 11.5px; }
+.bd-try-bar { height: 5px; border-radius: 3px; margin-top: 4px; background: color-mix(in srgb, var(--ink) 8%, transparent); overflow: hidden; }
+.bd-try-bar i { display: block; height: 100%; background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.bd-try.using .bd-try-bar i { background: var(--accent); }
+.bd-ev { display: flex; gap: 10px; font-size: 12.5px; margin-bottom: 7px; line-height: 1.45; }
+.bd-ev .t { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.bd-ev.old { opacity: .55; }
+@media (max-width: 760px) { .bd-nums, .bd-two { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .hw-bar i, .bd-scale b { transition: none; } }

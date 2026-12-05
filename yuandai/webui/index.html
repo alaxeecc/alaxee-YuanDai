@@ -95,6 +95,7 @@
           <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
         </button>
         <div id="switch-panel" class="switch-panel" hidden>
+          <div id="run-card" class="run-card" hidden></div>
           <input id="switch-search" placeholder="搜索所有服务的模型…" spellcheck="false" autocomplete="off">
           <div id="switch-chips" class="mchips"></div>
           <div id="switch-body" class="switch-body"></div>
@@ -487,7 +488,19 @@
             <span><b>让远黛自己运行本机模型</b><small>开启后自动下载引擎、选择模型并调到最快。显卡让给 UE 时，换用免费的云端模型。</small></span>
           </label>
           <div class="brain-status" id="brain-status"><span class="brain-dot"></span><b id="brain-state">没开</b><span id="brain-error" class="hint"></span></div>
-          <div class="brain-facts" id="brain-facts" hidden></div>
+          <div class="brain-dash" id="brain-dash" hidden>
+            <div class="bd-model" id="bd-model"></div>
+            <div class="bd-nums" id="bd-nums"></div>
+            <div class="bd-hw" id="bd-hw"></div>
+            <div class="bd-two">
+              <div class="bd-tries" id="bd-tries"></div>
+              <div class="bd-recent" id="bd-recent"></div>
+            </div>
+          </div>
+          <details class="pi-how" id="brain-facts-box" hidden>
+            <summary>更多细节 <small class="hint">一句话的时间花在哪、放在哪、自检、MTP、她自己想的办法</small></summary>
+            <div class="brain-facts" id="brain-facts"></div>
+          </details>
           <div class="test-row" id="brain-rec" hidden>
             <button type="button" id="brain-get-model" class="primary small">下载推荐的模型</button>
             <span id="brain-rec-text" class="hint"></span>

@@ -728,12 +728,13 @@ $("#switch-check").addEventListener("click", async () => {
 function openSwitcher() {
   if (!state.configured) { showView("settings"); return; }
   $("#switch-panel").hidden = false;
+  renderRunCard(); runCardTick();
   $("#switch-search").value = "";
   renderSwitchPanel();
   if (!lib || libError || Date.now() - libAt > 60000) loadLibrary(false);
   $("#switch-search").focus();
 }
-function closeSwitcher() { $("#switch-panel").hidden = true; }
+function closeSwitcher() { $("#switch-panel").hidden = true; clearTimeout(runCardTimer); }
 
 async function switchTo(target) {
   closeSwitcher();
@@ -1353,9 +1354,12 @@ function runStats(st, seconds) {
   return box;
 }
 // 顶栏模型按钮上的速度：她在写时实时跳，不写时是上一句的
-let lastSpeed = null;
+let lastSpeed = null, lastStats = null;
 function noteModel(st) {
+  if (st) lastStats = st;
   if (st && st.local && st.model && st.model !== brainShort) { brainShort = st.model; if (state) updateSwitcher(); }
+  const sp = $("#switch-speed");   // 上下文用到 85% 以上：速度旁边一个橙点
+  if (sp && st) sp.classList.toggle("ctx-warn", !!(st.used && st.ctx && st.used / st.ctx >= 0.85));
 }
 function showSpeed(tps, live) {
   const sp = $("#switch-speed");
@@ -1364,9 +1368,79 @@ function showSpeed(tps, live) {
   if (!tier) { sp.hidden = true; return; }
   if (!live) lastSpeed = tps;
   sp.hidden = false;
-  sp.className = "switch-speed spd-" + tier[0] + (live ? " live" : "");
+  sp.className = "switch-speed spd-" + tier[0] + (live ? " live" : "") + (sp.classList.contains("ctx-warn") ? " ctx-warn" : "");
   sp.textContent = `${fmtTps(tps)} tok/s`;
   sp.title = (live ? "正在写，每秒写的 token" : "上一句每秒写的 token") + `：${tier[1]}`;
+}
+
+// 显卡、内存两条（12-06 他：分开写，一共多少、用了多少）：模型 · 别的程序 · 空。顶栏小面板和本地模型页共用
+function hwBars(box, m) {
+  box.innerHTML = "";
+  const part = (key, title, h) => {
+    if (!h || !h.total) return;
+    const wrap = el("div", "hw-row");
+    const t = el("div", "hw-t");
+    t.append(el("span", "", title), el("span", "hw-used", `用了 ${h.used} / ${h.total} GB`));
+    const bar = el("div", "hw-bar");
+    const seg = (v, cls) => { const i = el("i", cls); i.style.width = `${Math.min(100, Math.max(0, (v / h.total) * 100))}%`; return i; };
+    bar.append(seg(h.model, "m-" + key), seg(h.others, "o"));
+    const lg = el("div", "hw-lg");
+    const dot = (cls, text) => { const s = el("span"); s.append(el("b", cls), document.createTextNode(text)); return s; };
+    lg.append(dot("m-" + key, h.model ? `模型 ${h.model}` : "模型没开"), dot("o", `别的程序 ${h.others}`), dot("f", `空 ${h.free}`));
+    wrap.append(t, bar, lg);
+    if ((h.apps || []).length) wrap.append(el("div", "hw-apps", "别的程序：" + h.apps.map((a) => `${a.name} ${a.gb} GB`).join(" · ")));
+    box.append(wrap);
+  };
+  part("gpu", `显卡${m.gpu && m.gpu.name ? " " + m.gpu.name : ""}（GPU 算）`, m.gpu);
+  part("ram", "内存（CPU 算）", m.ram);
+  return box.childElementCount > 0;
+}
+// 点顶栏模型按钮：最上面先看这一块——写多快、等多久、上下文；本地模型再加显卡、内存（只在开着时每 5 秒查一次）
+let runCardTimer = 0, runMachine = null;
+function runCardNum(k, v, cls, sub) {
+  const n = el("div", "rc-num");
+  n.append(el("div", "k", k));
+  const vv = el("div", "v" + (cls ? " spd-" + cls : ""));
+  vv.innerHTML = v;
+  n.append(vv);
+  if (sub) n.append(el("div", "s" + (cls ? " spd-" + cls : ""), sub));
+  return n;
+}
+function renderRunCard() {
+  const card = $("#run-card"), st = lastStats, own = state && state.settings.model === "yuandai-brain", m = runMachine;
+  if (!card) return;
+  if (!st && !own) { card.hidden = true; return; }
+  card.hidden = false;
+  card.innerHTML = "";
+  const head = el("div", "rc-head");
+  head.append(el("b", "", own ? `本地模型 · ${m ? m.status_text : "…"}` : "云端模型"),
+    el("span", "hint", own ? (m && m.model) || brainShort : (st && st.model) || ""));
+  card.append(head);
+  const nums = el("div", "rc-nums");
+  const tier = st ? speedTier(st.tps) : null;
+  nums.append(runCardNum("写（上一句）", tier ? `${st.approx ? "约 " : ""}${fmtTps(st.tps)}<small>tok/s</small>` : "—", tier && tier[0], tier ? tier[1] : "还没答过"));
+  nums.append(runCardNum("等多久开始写", st && st.ttft != null ? fmtWait(st.ttft) : "—", st && st.ttft != null ? waitTier(st.ttft) : ""));
+  const ctx = (st && st.ctx) || (m && m.ctx);
+  nums.append(runCardNum("上下文", st && st.used ? `${fmtK(st.used)}<small>${ctx ? " / " + fmtK(ctx) : ""}</small>` : ctx ? `<small>一共</small> ${fmtK(ctx)}` : "—",
+    st && st.used && ctx && st.used / ctx >= 0.85 ? "mid" : ""));
+  card.append(nums);
+  if (own && m) { const hw = el("div", "rc-hw"); if (hwBars(hw, m)) card.append(hw); }
+  if (own) {
+    const more = el("button", "link rc-more", "完整的运行情况 ›");
+    more.type = "button";
+    more.addEventListener("click", () => { closeSwitcher(); showView("settings", "brain"); });
+    card.append(more);
+  }
+}
+async function runCardTick() {
+  clearTimeout(runCardTimer);
+  if ($("#switch-panel").hidden) return;
+  if (state && state.settings.model === "yuandai-brain") {
+    try { runMachine = await api("/api/brain/machine"); } catch (_) { /* 下次再查 */ }
+    if ($("#switch-panel").hidden) return;
+    runCardTimer = setTimeout(runCardTick, 5000);
+  }
+  renderRunCard();
 }
 
 function showReading(turn, ev) {
@@ -6293,18 +6367,10 @@ function renderBrain(b) {
       ? `现在这个模型${turn}，她会换 ${sl.next} 试试（不用等你走开）`
       : `现在这个模型${turn}，电脑上没有能力够、又更快的模型了。${did}${more}`));
   }
-  const pa = (b.patience || {}).chat;
-  if (pa) facts.append(brainFact("你能等多久", `聊天约 ${Math.round(pa.seconds)} 秒` + (pa.learned
-    ? `（从你的反应学的：嫌慢 / 按停止 ${pa.impatient} 次，等久了也没说什么 ${pa.quiet_long} 次）`
-    : "（还没学到，先按一般人估；你按停止、催她、嫌慢，她都会记下来调整）")));
-  if (b.think_cap === 0) facts.append(brainFact("思考", "这个模型答一句已经快用完你能等的时间了，聊天时她不先想，直接答"));
-  else if (b.think_cap) facts.append(brainFact("思考", `要动脑的话才先想，最多想约 ${b.think_cap} 个字（目标是一半的时间内答完，另一半留给读新内容；不会把你能等的时间全用掉）`));
-  // 你不在时她做了什么；什么都没试的话，为什么
-  const away = (b.away || []).slice().reverse();
-  if (away.length) {
-    facts.append(brainFact("你不在时她做的", away.slice(0, 6).map(e =>
-      `${new Date(e.at * 1000).toLocaleString([], {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"})} ${e.what}`).join("；")));
-  }
+  // “你能等多久”那套不在页面上写了（12-06 第三版）；快慢看上面写 tok/s 的颜色
+  if (b.think_cap === 0) facts.append(brainFact("思考", "这个模型写得慢，聊天时她不先想，直接答"));
+  else if (b.think_cap) facts.append(brainFact("思考", `要动脑的话才先想，最多想约 ${b.think_cap} 个 token`));
+  const away = (b.away || []).slice().reverse();   // 你不在时她做的：在上面“最近发生的”
   if (b.tuning && b.note) facts.append(brainFact("正在试", b.note));
   else if (b.idle_why) facts.append(brainFact(away.length ? "现在没在试" : "还没试", b.idle_why));
   const ad = b.advice;
@@ -6314,7 +6380,8 @@ function renderBrain(b) {
       + ((ad.results || []).length ? `。做了：${ad.results.join("；")}` : "")
       + (ad.tell_him ? `。想跟你说：${ad.tell_him}` : "")));
   }
-  facts.hidden = !facts.childElementCount;
+  $("#brain-facts-box").hidden = !facts.childElementCount;
+  renderBrainDash(b);
   // 电脑上没有模型：推荐一个（大文件，要他点）
   const rec = b.recommend;
   $("#brain-rec").hidden = !(rec && c.enabled && !m.name && b.status === "failed");
@@ -6331,6 +6398,122 @@ function renderBrain(b) {
   const busy = job.running || b.tuning || ["preparing", "starting", "waiting"].includes(b.status);
   clearTimeout(brainTimer);
   if (busy && $(".set-pane[data-pane=brain]").classList.contains("active")) brainTimer = setTimeout(loadBrain, 2500);
+}
+// 本地模型页最上面（12-06 第三版）：模型一行 → 三个大数（写 tok/s 最大）→ 显卡、内存分开 → 试过的设置 / 最近发生的
+const PROFILE_KEYS = ["mtp", "parallel", "ubatch", "kv", "fa", "mm_cpu", "ctx", "lean", "safe"];
+function profileName(p) {
+  if (!p) return "";
+  const bits = [p.mtp ? "MTP" : "普通", `${p.safe ? 1 : p.parallel} 路`, `批 ${p.ubatch}`];
+  if (p.kv && p.kv !== "q8_0" && !p.safe) bits.push("缓存不压缩");
+  if (p.fa === false) bits.push("不用 flash attention");
+  if (p.mm_cpu) bits.push("看图文件放内存");
+  if (p.ctx) bits.push(`上下文 ${Math.round(p.ctx / 1024)}K`);
+  if (p.safe) bits.push("稳妥");
+  return bits.join(" · ");
+}
+const sameProfile = (a, b) => !!(a && b) && PROFILE_KEYS.every((k) => (a[k] ?? null) === (b[k] ?? null));
+function bdNum(k, v, cls, sub, big) {
+  const n = el("div", "bd-num" + (big ? " big" : ""));
+  n.append(el("div", "k", k));
+  const vv = el("div", "v" + (cls ? " spd-" + cls : ""));
+  vv.innerHTML = v;
+  n.append(vv);
+  if (sub) n.append(sub instanceof Node ? sub : el("div", "s", sub));
+  return n;
+}
+function speedScale(tps) {
+  // 四色刻度：0–60 tok/s，白线是现在的位置
+  const sc = el("div", "bd-scale");
+  [["slow", 10], ["mid", 15], ["ok", 25], ["fast", 10]].forEach(([c, w]) => { const i = el("i", "sc-" + c); i.style.flex = String(w); sc.append(i); });
+  const mark = el("b"); mark.style.left = `${Math.min(100, (tps / 60) * 100)}%`;
+  sc.append(mark);
+  const lab = el("div", "bd-scale-lab");
+  ["0", "10", "25", "50", "60+"].forEach((t) => lab.append(el("span", "", t)));
+  const w = el("div"); w.append(sc, lab);
+  return w;
+}
+let brainHwTimer = 0;
+function renderBrainDash(b) {
+  const dash = $("#brain-dash"), c = b.conf || {}, m = b.model || {};
+  dash.hidden = !c.enabled;
+  if (dash.hidden) return;
+  const row = $("#bd-model");
+  row.innerHTML = "";
+  if (m.name) {
+    const name = el("b", "bd-name", b.short || m.name);
+    name.title = m.name;
+    row.append(name);
+    const tags = [];
+    if (c.gguf) tags.push("你指定的");
+    if (m.gb) tags.push(`${m.gb} GB`);
+    if (b.vision) tags.push("能看图");
+    if (b.profile) tags.push(`${b.profile.safe ? 1 : b.profile.parallel} 路同时`);
+    if (b.profile) tags.push(b.profile.mtp ? "MTP 开着" : b.has_mtp ? "MTP 没开" : "");
+    tags.filter(Boolean).forEach((t) => row.append(el("span", "bd-tag", t)));
+  } else row.append(el("span", "hint", "还没挑好模型"));
+  // 三个大数：优先用真实聊天（最近几句）的，没有就用她试速度时测的
+  const nums = $("#bd-nums");
+  nums.innerHTML = "";
+  const ct = b.chat_turns || null;
+  const res = (b.results || []).slice().sort((x, y) => (y.write || 0) - (x.write || 0));
+  const cur = res.find((r) => sameProfile(r.profile, b.profile)) || res[0];
+  const real = ct && ct.n && ct.write_s > 0;
+  const write = real ? ct.write_n / ct.write_s : cur ? cur.write : 0;
+  const read = ct && ct.read_s > 0 && ct.read_n ? ct.read_n / ct.read_s : cur ? cur.read : 0;
+  const tier = speedTier(write);
+  const wsub = el("div", "s");
+  if (tier) wsub.append(el("span", "spd-" + tier[0], tier[1]), document.createTextNode(real ? ` · 最近 ${ct.n} 句平均` : " · 试速度时测的"));
+  else wsub.textContent = "还没测过";
+  const wnum = bdNum("写", tier ? `${fmtTps(write)}<small>tok/s</small>` : "—", tier && tier[0], wsub, true);
+  if (tier) wnum.append(speedScale(write));
+  nums.append(wnum);
+  const turn = real ? ct.avg : cur ? cur.turn : null;
+  const waitS = real && ct.read_s != null ? ct.read_s : null;
+  nums.append(bdNum("回一句", turn ? fmtWait(turn) : "—", "", waitS != null
+    ? (() => { const s2 = el("div", "s"); s2.append(document.createTextNode("其中等了约 "), el("span", "spd-" + waitTier(waitS), fmtWait(waitS)), document.createTextNode(" 才开始写")); return s2; })()
+    : real ? "" : turn ? "试速度时的一句短话" : ""));
+  nums.append(bdNum("读", read ? `${Math.round(read)}<small>tok/s</small>` : "—", "", ct && ct.cache_n ? `前面 ${fmtTok(Math.round(ct.cache_n))} 个上次读过，直接接着用` : ""));
+  const note = el("div", "bd-note hint", "token：模型读写的最小单位，约 1~1.5 个汉字。写 <10 慢 · 10–25 能用 · 25–50 流畅 · ≥50 快");
+  nums.append(note);
+  hwBars($("#bd-hw"), b.machine || {});
+  // 她试过的设置：按写多快排，最快的、正在用的标出来
+  const tries = $("#bd-tries");
+  tries.innerHTML = "";
+  tries.append(el("h4", "", "她试过的设置"));
+  if (res.length) {
+    const top = res[0].write || 1;
+    res.slice(0, 6).forEach((r, i) => {
+      const line = el("div", "bd-try" + (sameProfile(r.profile, b.profile) ? " using" : ""));
+      const t = el("div", "bd-try-t");
+      t.append(el("span", "", profileName(r.profile)), el("b", "spd-" + (speedTier(r.write) || ["", ""])[0], `${fmtTps(r.write || 0)} tok/s`));
+      const bar = el("div", "bd-try-bar"), fill = el("i"); fill.style.width = `${((r.write || 0) / top) * 100}%`; bar.append(fill);
+      line.append(t, bar);
+      const marks = [i === 0 ? "最快" : "", sameProfile(r.profile, b.profile) ? "在用" : ""].filter(Boolean);
+      if (marks.length) t.firstChild.append(el("em", "", " " + marks.join(" · ")));
+      tries.append(line);
+    });
+  } else tries.append(el("div", "hint", b.tuning ? "正在试…" : "还没试：你离开 5 分钟以上时她会自己试"));
+  // 最近发生的：最多 5 条，超过一天的变灰
+  const recent = $("#bd-recent");
+  recent.innerHTML = "";
+  recent.append(el("h4", "", "最近发生的"));
+  const away = (b.away || []).slice().reverse().slice(0, 5);
+  if (away.length) away.forEach((e) => {
+    const it = el("div", "bd-ev" + (Date.now() / 1000 - e.at > 86400 ? " old" : ""));
+    it.append(el("span", "t", new Date(e.at * 1000).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })), el("span", "", e.what));
+    recent.append(it);
+  });
+  else recent.append(el("div", "hint", "还没有"));
+  // 这一页开着时每 5 秒更新显卡、内存
+  clearTimeout(brainHwTimer);
+  brainHwTimer = setTimeout(brainHwTick, 5000);
+}
+async function brainHwTick() {
+  clearTimeout(brainHwTimer);
+  const pane = $(".set-pane[data-pane=brain]");
+  if (!pane || !pane.classList.contains("active") || $("#brain-dash").hidden || document.body.dataset.view !== "settings") return;
+  try { hwBars($("#bd-hw"), await api("/api/brain/machine")); } catch (_) { /* 下次再查 */ }
+  brainHwTimer = setTimeout(brainHwTick, 5000);
 }
 // 电脑上的模型：她用哪个、为什么不用别的；可以排除、也可以指定就用某一个
 function renderBrainModels(b) {
