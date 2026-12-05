@@ -282,9 +282,9 @@ console.log(JSON.stringify({ n, gids: [...gids].sort(), turn, back, end }));
 
 @pytest.mark.skipif(not shutil.which("node"), reason="没有 node")
 def test_sea_looks_like_the_2d_map_and_turns_counter_clockwise():
-    """12-05 他：3D 不如 2D 好看、没有星海的感觉、转的方向怪要逆时针。
+    """12-05 他：3D 星星的观感不如 2D 好看、没有星海的感觉、转的方向怪要逆时针——但星海还是 3D，不是改成 2D。
     底色是 2D 那套紫色渐变；星是带颜色的光晕+光+白芯；每片底下一团同色星云、顺着形状撒星尘；名字写在天上；
-    整片铺成一个盘，从上往下看逆时针转，旋臂顺着逆时针往后拖。"""
+    五片散在立体空间里（高低远近都错开，不铺成一张平图）；从上往下看逆时针转，旋臂顺着逆时针往后拖。"""
     assert "[[16, 9, 26], [34, 15, 44]]" in JS and "linear-gradient(180deg" in JS
     assert "function starTextures" in JS and "rec.body" in JS
     assert "function buildDust" in JS and "mulberry32" in JS
@@ -302,8 +302,10 @@ var a = P.spiralAt(c, 0, 0.2, 0), b = P.spiralAt(c, 0, 0.8, 0);
 // 从上往下看（x 向右，-z 向上）的角度：越往外越小 = 往顺时针那边拖 = 逆时针转时的拖尾
 var ang = function (p) { return Math.atan2(-p.z, p.x); };
 var d = ang(b) - ang(a); while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
-var ys = P.galaxies.map(function (g) { return g.center[1]; });
-console.log(JSON.stringify({ spin: P.SPIN, trail: d, flat: Math.max.apply(null, ys) - Math.min.apply(null, ys) }));
+var span = function (k) { var v = P.galaxies.map(function (g) { return g.center[k]; }); return Math.max.apply(null, v) - Math.min.apply(null, v); };
+var q = P.spiralAt(c, 0, 1, 0), q0 = P.spiralAt(c, 0, 0.5, 0);
+console.log(JSON.stringify({ spin: P.SPIN, trail: d, ySpan: span(1), zSpan: span(2), pitch: P.HOME.pitch,
+  discDepth: Math.abs(q.z - q0.z) + Math.abs(P.spiralAt(c, 1, 1, 0).z - q.z) }));
 """
     script = script.replace("JS_PATH", json.dumps(str(WEB / "starmap-webgl.js")))
     out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60, encoding="utf-8")
@@ -311,4 +313,6 @@ console.log(JSON.stringify({ spin: P.SPIN, trail: d, flat: Math.max.apply(null, 
     pure = json.loads(out.stdout)
     assert pure["spin"] == 1                          # three 里 rotation.y 增大 = 从上往下看逆时针
     assert pure["trail"] < 0
-    assert pure["flat"] < 8                           # 五片在一个盘上
+    assert pure["ySpan"] > 30 and pure["zSpan"] > 20   # 高低、远近都错开：是立体的一片，不是平铺的一张图
+    assert pure["pitch"] < 0.3                        # 镜头只微微从上看，不是从头顶往下看地图
+    assert pure["discDepth"] > 5                      # 旋涡盘是斜着的，有前后
