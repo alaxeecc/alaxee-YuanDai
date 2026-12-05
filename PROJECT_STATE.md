@@ -21,6 +21,8 @@
 - **动手前对规矩的缺口：** 云端记录里她一天 PowerShell 99 次、cloudflare 执行 36 次、网页里跑代码几十次（包括改他的 Clash 代理配置），`precheck.held` 一次都没有——名单只认名字里带 send / delete 的。现在命令、代码、文件类工具看这一次在做什么（`precheck.change_in`）：删、改、装、停、写文件、改注册表、git push、发 POST / DELETE、SQL 改表、网页里点“发布 / 提交 / 付款”算动手，只读的照常做。规则拿云端 7 天里真实的调用核过（`Get-Content`、`Select-String`、`npm run build 2>&1`、`git cat-file … 2>nul`、cloudflare 的 GET 都不算；`del`、`git checkout -b`、`> 文件` 算）。同一个工具的不同动手各对一次。
 - **0.9.0：** 见上面“现在”。
 - **合并前关卡：** `.github/workflows/pre-merge-gate.yml` 接替豆包的 #275（方案 a，ubuntu-latest）。
+- **记忆补一句“什么时候该想起它”**（他定的回填，不设预算、用后台免费模型）：`memory_cues.py`，存本机旁边，不改原文和云端。他说“帮我把这张开票申请表填了”，记忆写的是“营业执照和对公账户资料”，一个字不重合以前挑不中，补了那句就挑中了（`tests/test_memory_cues.py`）。
+- **0.9.0 第一次出包被 Windows 发布前测试拦下两次**：`test_she_practices_learns_a_lesson_and_it_can_be_undone` 1 个没过。在私有仓库临时开了一次 Windows 全量（只这一次，跑完删掉）：同样的测试全过（1492 passed）——是 Windows 上偶发，不是改坏了。测试改成等记录写进去，没过时把看到的情况写在报错里，下次红了直接看得出原因。
 - **#280** 的内容 #282 已经全部带进 main，关掉；**#281** 的进化路线草稿 main 里只有三行摘要，原文搬到 `docs/EVOLVE_ROADMAP.md`，关掉。
 
 ## 2026-12-05 · 防漏体系第 1、2 步 + 版本号规则

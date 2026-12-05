@@ -390,6 +390,8 @@ class DeniedGuess(ValueError):
 class FileMemoryService:
     """P1 本地实现：JSONL 存储 + 关键词重叠检索。"""
 
+    cues = None      # 什么时候该想起它（memory_cues.CueIndex），Agent 挂上；没挂只按原文找
+
     def __init__(self, path: Path):
         self.path = path
         self._lock = threading.RLock()   # 网页、语音、自动整理可能同时写
@@ -435,10 +437,11 @@ class FileMemoryService:
         if not words:
             return []
         scored = []
-        for m in self._load():
+        from .memory_cues import annotate
+        for m in annotate(list(self._load()), self.cues):
             if m.status != ACTIVE:
                 continue
-            text = (m.content + " " + " ".join(m.tags)).lower()
+            text = _search_text(m)
             score = sum(text.count(w) for w in words)
             if score > 0:
                 scored.append((score, m))
@@ -739,12 +742,18 @@ PROMPT_BUDGET = 3000        # 系统提示里给记忆的字数上限（大约 8
 DENIED_LIMIT = 8            # 最多列出几条“你否定过的”
 
 
+def _search_text(m: Memory) -> str:
+    """按关键词找的时候在哪些字里找：原文、标签，加上后台模型补的“什么时候用得上”（memory_cues.py：
+    他说“帮我填这张表”，记忆写的是“身份证号和手机号”，原文一个字不重合，补的那句里有“填表”）。"""
+    return (m.content + " " + " ".join(m.tags) + " " + str(getattr(m, "_cue", "") or "")).lower()
+
+
 def keyword_scores(memories: list[Memory], query: str) -> dict[str, int]:
     """关键词相关程度：这句话的词（中文二元组、英文整词）在记忆里出现几次。只返回大于 0 的。"""
     words = _tokenize(query)
     out = {}
     for m in memories:
-        text = (m.content + " " + " ".join(m.tags)).lower()
+        text = _search_text(m)
         rel = sum(text.count(w) for w in words)
         if rel:
             out[m.id] = rel

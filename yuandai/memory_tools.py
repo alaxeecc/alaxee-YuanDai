@@ -106,6 +106,8 @@ def search(memory: FileMemoryService, query: str, meaning=None, limit: int = SEA
         all_mem = memory.list_all()
     except Exception as e:  # noqa: BLE001
         return f"错误：记忆读不出来：{type(e).__name__}"
+    from .memory_cues import annotate
+    annotate(all_mem, getattr(memory, "cues", None))      # 后台模型补的“什么时候用得上”也算进关键词
     active = [m for m in all_mem if m.status == ACTIVE]
     # 有效的和否定过的一起排：否定过的只有排进前几名才列出来（提醒“这条不再成立”）
     ranked, method = rank_memories(all_mem, query, meaning)

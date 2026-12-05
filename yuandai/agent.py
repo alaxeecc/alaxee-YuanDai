@@ -573,6 +573,11 @@ class Agent:
         # 常记着的事（memory_core.py）：不管聊什么都放进提示；后台的模型判断 + 她自己在实践里发现
         from .memory_core import CoreIndex
         self.core: CoreIndex | None = CoreIndex(settings.data_dir / "memory" / "core.json")
+        # 什么时候该想起它（memory_cues.py）：后台模型给每条记忆补的一句，找记忆时关键词也在这句里找
+        # 索引跟着记忆服务走：同一份记忆的几个 Agent（聊天、后台）共用一个；练习用的临时记忆有自己的
+        from . import memory_cues
+        self.cues = getattr(self.memory, "cues", None) or memory_cues.CueIndex(settings.data_dir / "memory" / "cues.json")
+        memory_cues.attach(self.memory, self.cues)
         if hasattr(self.memory, "add_checked"):
             register_memory_tools(self.tools, self.memory, lambda: self.meaning, chat_log=settings.chat_log,
                                   on_found=lambda ids: self.core.note_found(ids) if self.core is not None else None,
@@ -735,6 +740,8 @@ class Agent:
             self.last_memory_cap = {"outcome": "failed", "why": f"读不出记忆：{type(e).__name__}: {str(e)[:200]}"}
             return "", []
         from .memory import NOT_ABOUT_HIM
+        from .memory_cues import annotate
+        annotate(memories, getattr(self, "cues", None))
         facts = [m for m in memories if m.kind not in NOT_ABOUT_HIM]
         # 接着上一句聊的（“那它呢”“后来呢”）：上一句他说的话也算进“和什么相关”
         prev = next((str(m.get("content") or "") for m in reversed(getattr(self, "_history", []))

@@ -1332,7 +1332,7 @@ class AppState:
         return n
 
     def core_once(self, force: bool = False) -> dict:
-        """空闲时把还没判断过的记忆分一分：哪些不管聊什么都该记着（memory_core）。一次最多几十条，在后台线程里做。"""
+        """空闲时（后台模型、后台线程、一次几十条）：哪些记忆常记着（memory_core），顺手补每条什么时候该想起（memory_cues）。"""
         core = getattr(self.agent, "core", None) if self.agent is not None else None
         if core is None or self.busy or self.sorting_core or self.reviewing:
             return {"outcome": "idle"}
@@ -1341,10 +1341,11 @@ class AppState:
         self._core_checked = time.time()            # 不用每两秒读一遍全部记忆：一分钟看一次就够
         from .memory import ACTIVE, NOT_ABOUT_HIM
         try:
-            facts = [m for m in self.memory.list_all() if m.status == ACTIVE and m.kind not in NOT_ABOUT_HIM]
+            active = [m for m in self.memory.list_all() if m.status == ACTIVE]
         except Exception:  # noqa: BLE001
             return {"outcome": "idle"}
-        if not core.pending(facts):
+        facts, cues = [m for m in active if m.kind not in NOT_ABOUT_HIM], getattr(self.agent, "cues", None)
+        if not core.pending(facts) and not (cues and cues.pending(active)):
             return {"outcome": "idle"}
         self.sorting_core = True
 
@@ -1353,11 +1354,15 @@ class AppState:
                 core.classify(facts, self.background_llm, should_stop=lambda: self.busy, on_junk=self._purge_junk)
             except Exception:  # noqa: BLE001 — 模型出错就下次再判断
                 diag.report_exc('记忆分类')
+            try:      # 模型出错就下次再补
+                cues is None or self.busy or cues.fill_live(self.memory, self.background_llm, lambda: self.busy)
+            except Exception:  # noqa: BLE001
+                diag.report_exc('记忆补想起时机')
             finally:
                 self.sorting_core = False
         if force:
             run()
-            return {"outcome": "done", **core.stats()}
+            return {"outcome": "done", **core.stats(), **({"cues": cues.stats()} if cues is not None else {})}
         threading.Thread(target=run, daemon=True, name="memory-core").start()
         return {"outcome": "started"}
 
