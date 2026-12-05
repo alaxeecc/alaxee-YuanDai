@@ -3233,8 +3233,6 @@ class LocalBrain:
                          + ("：占得多的有 " + "、".join(f"{o['name']} {o['gb']:g} GB" for o in top) if top else "")
                          + ("；她的模型是映射进来的，加载时读过的整个文件也可能算在“已用”里" if self.profile and self.profile.mmap else "")
                          + "。内存紧时，模型放在内存里的那部分会被系统挤回硬盘、用到时再读，一会儿快一会儿慢")
-            if top:
-                todo.append("内存很紧：上面占内存多的程序不用时关掉；她也会试“模型读进内存”这种设置")
         sp = self.spill_gb()
         if sp:
             found.append(f"模型有约 {sp:g} GB 被挤出了显卡（Windows 悄悄挪到共享内存里，慢好几倍）")
@@ -3259,7 +3257,7 @@ class LocalBrain:
                                 + "不用本机朗读（改用 Edge 朗读，不占显存）能全部让给大脑。在“设置 → 语音”里换，她会自己重新试")
                 if float(p.get("cpu_gb") or 0) >= 1 and others:
                     todo.append(f"大模型有 {p['cpu_gb']:g} GB 放不进显卡、只能用 CPU 算，这是慢的主要原因；"
-                                f"显存空出来时她会自己发现、重新试（浏览器的“硬件加速”也占显存，在浏览器设置里能关）")
+                                f"显存空出来时她会自己发现、重新试")
             else:
                 found.append(f"显卡本身就慢：放得进显卡的 {b['name']} 每秒才 {b['write']:.0f} 字（该有约 {b['ideal']:.0f}），换哪个模型都一样")
                 todo.append("更新 AMD 显卡驱动（Adrenalin，装最新的），重启电脑")

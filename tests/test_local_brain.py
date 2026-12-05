@@ -2073,7 +2073,7 @@ def test_the_checkup_says_when_ram_is_tight_and_who_uses_it(env):
     up = b.checkup()
     line = next(x for x in up["found"] if x.startswith("内存只空着"))
     assert "Edge 浏览器 3.2 GB" in line and "UE 编辑器 9 GB" in line and "她的模型（llama.cpp）" not in line
-    assert any("内存很紧" in t for t in up["todo"])
+    assert not any("内存很紧" in t or "关掉" in t for t in up["todo"])   # 12-06 他：内存不够不是他故意的，不叫他关程序
 
 
 # ---------------------------------------------------------------- #88：测显卡本身挑的小模型要留足余地；没测成要说

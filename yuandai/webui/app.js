@@ -739,9 +739,18 @@ $("#switch-check").addEventListener("click", async () => {
   } catch (e) { toast(e.message, true); }
 });
 
+// 换模型的面板：从按钮下面到窗口底边留 12px，放不下时中间的模型列表变短、自己滚（12-06 他：下面超出屏幕了）
+function fitSwitcher() {
+  const p = $("#switch-panel");
+  if (!p || p.hidden) return;
+  const top = p.getBoundingClientRect().top;
+  p.style.maxHeight = `${Math.max(240, window.innerHeight - top - 12)}px`;
+}
+window.addEventListener("resize", fitSwitcher);
 function openSwitcher() {
   if (!state.configured) { showView("settings"); return; }
   $("#switch-panel").hidden = false;
+  fitSwitcher();
   renderRunCard(); runCardTick(); loadStronger();
   $("#switch-search").value = "";
   renderSwitchPanel();
@@ -6330,104 +6339,69 @@ function renderBrain(b) {
   $("#brain-status").dataset.state = b.status;
   $("#brain-state").textContent = b.status_text || b.status;
   $("#brain-error").textContent = b.note || b.error || "";
-  // 她现在用的：模型、看图、MTP、试出来的速度、这台电脑
+  // 更多细节（12-06 他：内容多、乱、和外面重复）：外面已经有的（模型、几路、写读多快、回一句多久、显卡内存怎么分、
+  // 试过的设置、最近发生的）这里一律不再写；剩下的分四组，每组只在有内容时出现
   const facts = $("#brain-facts");
   facts.innerHTML = "";
   const m = b.model || {};
-  if (m.name) facts.append(brainFact("模型", `${m.name}${m.gb ? `（${m.gb} GB）` : ""}${m.source ? ` · ${m.source}` : ""}`));
-  if (b.profile) {
-    const bits = [b.vision ? "能看图" : "不能看图（没有看图文件）", `${b.profile.safe ? 1 : b.profile.parallel} 路同时`];
-    if (b.profile.safe) bits.push("稳妥模式");
-    facts.append(brainFact("怎么跑", bits.join(" · ")));
-  }
-  if (b.switched) facts.append(brainFact("换了模型", b.switched));
-  if (b.leftover) facts.append(brainFact("上次留下的", b.leftover));
-  if (b.memory) facts.append(brainFact("显存", b.memory));
-  if (b.mtp_reason) facts.append(brainFact("MTP", b.mtp_reason));
+  const groups = { warn: [], why: [], read: [], did: [] };
+  const add = (g, k, v) => { if (v) groups[g].push(brainFact(k, v)); };
+  // 1. 要注意的：出了问题、她在处理的
   const st = b.selftest;
-  if (st) facts.append(brainFact("自检", st.ok ? (st.error ? "没做完（" + st.error + "），先照常用" : "答对了几道小题，回答正常")
-    : "没过：" + (st.wrong || []).join("；") + "（已经自己换了设置）"));
-  if (b.broken) facts.append(brainFact("注意", `换了稳妥设置自检还是答不对（${b.broken}）。可能是显卡驱动或引擎的问题：更新显卡驱动，或者先用云端模型`));
-  if (b.glitches) facts.append(brainFact("小毛病", `今天有 ${b.glitches} 次把上一句又说了一遍，她已经重新问过、换了更稳的设置`));
-  if (b.offload) facts.append(brainFact("显卡占用", "模型比显存大，一部分放在内存里由 CPU 算：显卡等 CPU 时占用会掉下来，所以忽高忽低，这是正常的"));
-  const res = (b.results || []).slice().sort((x, y) => x.turn - y.turn);
-  if (res.length) {
-    const r0 = res[0];
-    const wk = b.work || [1500, 150];
-    const turn = (b.measured_turn != null) ? b.measured_turn : r0.turn;
-    facts.append(brainFact("实测", `读 ${Math.round(r0.read)} 词/秒，写 ${Math.round(r0.write)} 词/秒，` +
-      (b.work_learned ? `按你们聊天一句实际的量（新读约 ${wk[0]}、写约 ${wk[1]} 个词）约 ${Math.round(turn)} 秒` : `平常一句约 ${Math.round(turn)} 秒`) +
-      (res.length > 1 ? `（试了 ${res.length} 种，用最快的）` : "")));
-  } else if (b.status === "ready") {
-    facts.append(brainFact("实测", b.tuning ? "正在试哪种设置最快…" : "还没试：你离开 5 分钟以上时她会自己试"));
-  }
-  // 测速的“一句”是很短的一句；真实聊天还要读新内容（记忆、背景、换话题）、有时先想，实际要久得多
-  const ct = b.chat_turns;
-  if (ct && ct.n) facts.append(brainFact("实际聊天", `最近一句平均 ${Math.round(ct.avg)} 秒` +
-    (ct.plain ? `（不先想的约 ${Math.round(ct.plain)} 秒）` : "") + `，记了 ${ct.n} 句` +
-    (ct.read_s != null
-      ? `。时间花在：读新内容约 ${Math.round(ct.read_s)} 秒（新读 ${Math.round(ct.read_n)} 个词，前面 ${Math.round(ct.cache_n)} 个词上次读过、直接接着用）、` +
-        `写约 ${Math.round(ct.write_s)} 秒（${Math.round(ct.write_n)} 个词，含思考）` + (ct.other_s >= 3 ? `、别的约 ${Math.round(ct.other_s)} 秒（排队、等别的步骤）` : "")
-      : (res.length && ct.avg > res[0].turn * 2 ? "——比测速慢很多：多出来的是读新内容和先想的时间" : ""))));
-  if (ct && ct.cold) facts.append(brainFact("开模型后第一句", `${Math.round(ct.cold.secs)} 秒：引擎刚开，里面还没有读过的，` +
-    `整段说明和对话要新读一遍（${ct.cold.read_n} 个词）。只有这一句这样，后面的接着用读过的；这一句不算进平均，也不拿来比模型快慢`));
-  // 每句前面读过的能不能接着用：要重读一大段的是哪几句、为什么（系统说明变了、窗口往后跳……）
-  if (ct && ct.reread) facts.append(brainFact("接着读", ct.reread.say +
-    (ct.reread.big ? `（每次约新读 ${ct.reread.big_read} 个词）` : "")));
-  // 模型实际放在哪（引擎自己写的）、按这台电脑该有多快：差太多说明是设置的问题，她会自己一样样试
-  const pl = b.placement;
-  if (pl && (pl.gpu_gb || pl.cpu_gb)) {
-    const bits = [`显卡里 ${pl.gpu_gb || 0} GB`, `内存里 ${pl.cpu_gb || 0} GB（这部分 CPU 算）`];
-    if (pl.guessed) bits.push("（引擎的运行记录里没认出来，按 Windows 记的显存估的）");
-    if (pl.splits) bits.push(pl.splits > 20 ? `计算拆成 ${pl.splits} 段（偏多：有的计算显卡做不了，落到了 CPU 上）` : `计算拆成 ${pl.splits} 段`);
-    if (pl.ctx) bits.push(`上下文开了 ${Math.round(pl.ctx / 1024)}K token` + (b.profile && b.profile.ctx ? "（放不下显卡：按她实际会发的开，省下的显存放模型）" : ""));
-    if (pl.disk_gb) bits.push(`还有约 ${pl.disk_gb} GB 空着的内存放不下，要用时从硬盘读（快不快看实测：你等得起就留着，等不起她会换）`);
-    facts.append(brainFact("放在哪", bits.join(" · ")));
-  }
+  if (b.broken) add("warn", "答不对", `换了稳妥设置自检还是答不对（${b.broken}），多半是显卡驱动或引擎的问题，先用云端模型更稳`);
+  else if (st && !st.ok) add("warn", "自检", "没过：" + (st.wrong || []).join("；") + "，已经自己换了设置");
+  if (b.glitches) add("warn", "重复回答", `今天有 ${b.glitches} 次把上一句又说了一遍，她已经重新问过、换了更稳的设置`);
+  add("warn", "显存", b.memory);
+  const sl = b.slow || {};
+  if (b.too_slow && sl.next) add("warn", "要换模型", `现在一句约 ${Math.round(sl.turn || 0)} 秒，她会换 ${sl.next} 试试`);
   const lag = b.lag;
-  if (lag && lag.ideal) {
-    facts.append(brainFact("该有多快", `按模型放的位置，这台电脑每秒应该能写约 ${Math.round(lag.ideal * 0.6)}–${Math.round(lag.ideal)} 字，实际 ${Math.round(lag.real)} 字`
-      + (b.under ? "。差得太多，多半是设置的问题，不是电脑不行：她会在你离开时一样样试（缓存不压缩、不用 flash attention、看图文件放内存、多留显存），快了就留下"
-        : "，正常")));
-  }
-  // 速度体检：显存被谁占了、模型有没有被挤出显卡、显卡本身正不正常（她自己查的）；他能做的单独列出来
-  const cu = b.checkup;
-  if (cu && (cu.found || []).length) facts.append(brainFact("速度体检", cu.found.join("；")));
-  if (cu && (cu.todo || []).length) facts.append(brainFact("你可以做的", cu.todo.join("；")));
+  if (b.under && lag && lag.ideal) add("warn", "比该有的慢", `按模型放的位置应该每秒写 ${Math.round(lag.ideal * 0.6)}–${Math.round(lag.ideal)} tok，` +
+    `实际 ${Math.round(lag.real)}。多半是设置的问题，她会在你离开时一样样试`);
+  const cu = b.checkup || {};
+  // 体检里和上面显卡、内存条重复的（谁占了多少、空着多少）不再写
+  const dupHw = /^(别的程序占着显存|开模型时别的程序占了|内存只空着|模型实际在显卡里)|这是她自己的/;
+  const found = (cu.found || []).filter((x) => !dupHw.test(x));
+  if (found.length) add("warn", "体检发现", found.join("；"));
+  if ((cu.todo || []).length) add("warn", "你可以做的", cu.todo.join("；"));
+  // 2. 为什么这样跑
   const best = (b.models || []).find(r => r.using);
-  if (best && best.why) facts.append(brainFact("为什么用它", best.why));
-  renderBrainModels(b);
-  const hw = b.hardware || {};
-  if (hw.gpu || hw.ram_gb) facts.append(brainFact("这台电脑", `${hw.gpu || "没找到显卡"}${hw.vram_gb ? ` ${hw.vram_gb} GB` : ""} · 内存 ${hw.ram_gb} GB`));
-  const v = b.vram;
-  if (v && v.total) {
-    const used = Math.round((v.total - v.free) * 10) / 10;
-    facts.append(brainFact("显卡空着", `开模型时空着 ${v.free} GB` + (used >= 1.5 ? `（别的程序占了 ${used} GB，模型放不下的部分只能用 CPU 算，会慢很多）` : "")));
-  }
-  if (b.ram_free) facts.append(brainFact("内存空着", `${b.ram_free} GB（放不下的部分要从硬盘读，比内存慢；放哪都行，看的是实测快不快、你等不等得起）`));
-  if (b.engine_build) facts.append(brainFact("引擎", `llama.cpp b${b.engine_build}`));
-  if (b.too_slow) {
-    const sl = b.slow || {};
-    const turn = sl.turn ? `一句平常的话约 ${Math.round(sl.turn)} 秒` : "很慢";
-    const did = "她已经：聊天少想或不想、只开一路（后台的事等你们聊完再做，读过的不会被清掉）、发给模型的内容压短一些";
-    const more = sl.others_gb >= 1.5 ? `。另外别的程序占了 ${sl.others_gb} GB 显卡，模型能放进显卡的就少了` : "";
-    facts.append(brainFact("太慢", sl.next
-      ? `现在这个模型${turn}，她会换 ${sl.next} 试试（不用等你走开）`
-      : `现在这个模型${turn}，电脑上没有能力够、又更快的模型了。${did}${more}`));
-  }
-  // “你能等多久”那套不在页面上写了（12-06 第三版）；快慢看上面写 tok/s 的颜色
-  if (b.think_cap === 0) facts.append(brainFact("思考", "这个模型写得慢，聊天时她不先想，直接答"));
-  else if (b.think_cap) facts.append(brainFact("思考", `要动脑的话才先想，最多想约 ${b.think_cap} 个 token`));
-  const away = (b.away || []).slice().reverse();   // 你不在时她做的：在上面“最近发生的”
-  if (b.tuning && b.note) facts.append(brainFact("正在试", b.note));
-  else if (b.idle_why) facts.append(brainFact(away.length ? "现在没在试" : "还没试", b.idle_why));
+  add("why", "为什么用它", best && best.why);
+  add("why", "MTP", b.mtp_reason);
+  if (b.think_cap === 0) add("why", "思考", "这个模型写得慢，聊天时不先想，直接答");
+  else if (b.think_cap) add("why", "思考", `要动脑的话才先想，最多想约 ${b.think_cap} 个 token`);
+  const pf = b.profile || {}, pl = b.placement || {};
+  if (b.profile && (pf.safe || pf.parallel === 1)) add("why", pf.safe ? "稳妥模式" : "只开一路", pf.safe
+    ? "自检发现回答不对后换的：只开一路、缓存不压缩，慢一点但答得对"
+    : "同一时间只算一件事：后台的事排在聊天后面，不和你抢");
+  if (pl.ctx) add("why", "上下文", `开了 ${Math.round(pl.ctx / 1024)}K` + (pf.ctx ? "：模型放不下显卡，按她实际会发的长度开，省下的显存放模型" : ""));
+  if (pl.splits > 20) add("why", "计算分段", `拆成 ${pl.splits} 段，偏多：有的计算显卡做不了，落到了 CPU 上`);
+  // 3. 读过的能不能接着用（每句要不要从头读）
+  const ct = b.chat_turns || {};
+  if (ct.reread) add("read", "接着读", ct.reread.say + (ct.reread.big ? `（每次约新读 ${ct.reread.big_read} 个 token）` : ""));
+  if (ct.cold) add("read", "刚开的第一句", `${fmtWait(ct.cold.secs)}：引擎刚开，要把说明和对话整段读一遍（${fmtTok(ct.cold.read_n)} token），后面就接着用`);
+  const slot = b.slot || {};
+  if (slot.off) add("read", "聊天存档", "这个引擎存不了，被挤掉时只能从头读");
+  else if (slot.saves || slot.restores) add("read", "聊天存档", `聊天被检查、后台的事挤掉前存到硬盘：存了 ${slot.saves || 0} 次，读回来 ${slot.restores || 0} 次`);
+  // 4. 她自己做的
+  if (b.tuning && b.note) add("did", "正在试", b.note);
+  else if (b.idle_why) add("did", (b.away || []).length ? "现在没在试" : "还没试", b.idle_why);
+  add("did", "换了模型", b.switched);
+  add("did", "上次留下的", b.leftover);
   const ad = b.advice;
   if (ad && (ad.diagnosis || (ad.results || []).length)) {
-    const when = ad.at ? new Date(ad.at * 1000).toLocaleString() : "";
-    facts.append(brainFact("她自己想的办法", `${when} 遇到：${ad.problem || ""}。她的判断：${ad.diagnosis || "（没想出来）"}`
-      + ((ad.results || []).length ? `。做了：${ad.results.join("；")}` : "")
-      + (ad.tell_him ? `。想跟你说：${ad.tell_him}` : "")));
+    const when = ad.at ? new Date(ad.at * 1000).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "";
+    add("did", "她想的办法", `${when} ${ad.problem || ""}：${ad.diagnosis || "没想出来"}`
+      + ((ad.results || []).length ? `。做了：${ad.results.join("；")}` : "") + (ad.tell_him ? `。${ad.tell_him}` : ""));
   }
+  const ver = [b.engine_build ? `llama.cpp b${b.engine_build}` : "", st && st.ok ? (st.error ? `自检没做完（${st.error}）` : "自检通过") : ""].filter(Boolean);
+  add("did", "引擎", ver.join(" · "));
+  [["warn", "要注意的"], ["why", "为什么这样跑"], ["read", "读过的能不能接着用"], ["did", "她自己做的"]].forEach(([g, title]) => {
+    if (!groups[g].length) return;
+    const box = el("div", "bf-group" + (g === "warn" ? " warn" : ""));
+    box.append(el("h4", "", title), ...groups[g]);
+    facts.append(box);
+  });
+  renderBrainModels(b);
   $("#brain-facts-box").hidden = !facts.childElementCount;
   renderBrainDash(b);
   // 电脑上没有模型：推荐一个（大文件，要他点）
