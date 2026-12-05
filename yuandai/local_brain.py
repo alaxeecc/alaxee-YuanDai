@@ -741,7 +741,8 @@ $a = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMe
   if ($_.Name -match 'luid_(0x[0-9A-Fa-f]+_0x[0-9A-Fa-f]+)') { [pscustomobject]@{luid=$matches[1]; ded=[int64]$_.DedicatedUsage; sh=[int64]$_.SharedUsage} } }
 $m = Get-Process | Sort-Object PrivateMemorySize64 -Descending | Select-Object -First 8 | ForEach-Object {
   [pscustomobject]@{pid=[int]$_.Id; name=$_.ProcessName; mem=[int64]$_.PrivateMemorySize64} }
-@{procs=@($p); adapters=@($a); mem=@($m)} | ConvertTo-Json -Compress -Depth 3"""
+$w = Get-Process -Name llama-server | ForEach-Object { [pscustomobject]@{pid=[int]$_.Id; ws=[int64]$_.WorkingSet64} }
+@{procs=@($p); adapters=@($a); mem=@($m); ws=@($w)} | ConvertTo-Json -Compress -Depth 3"""
 
 FRIENDLY = {"dwm": "Windows 桌面显示", "explorer": "资源管理器", "chrome": "Chrome 浏览器", "msedge": "Edge 浏览器",
             "msedgewebview2": "Edge 网页组件（很多程序都用）", "firefox": "Firefox 浏览器", "code": "VS Code",
@@ -808,6 +809,10 @@ def parse_gpu_memory(raw: str, own_pid: int | None = None, known: dict[int, str]
                        else FRIENDLY.get(str(x.get("name") or "").lower(), str(x.get("name") or "")),
                        "gb": gb(x.get("mem"))}
                       for x in (data.get("mem") or []) if isinstance(x, dict) and float(x.get("mem") or 0) >= 0.3 * 1024 ** 3]
+    # 她的模型此刻真在内存里的有多少（工作集）：比该放内存的少，差的那些就不在内存里了，用到时再从硬盘读（12-06 他问“多出来的放到哪去了”）
+    ws = [x for x in (data.get("ws") or []) if isinstance(x, dict) and own_pid and x.get("pid") == own_pid]
+    if ws:
+        out["own_ws_gb"] = gb(ws[0].get("ws"))
     return out
 
 
@@ -2531,8 +2536,13 @@ class LocalBrain:
         if rtotal and free:
             used = min(rtotal, rtotal - free)
             model = min(used, float(pl.get("cpu_gb") or 0) + float(pl.get("kv_cpu_gb") or 0))
+            want = float(pl.get("cpu_gb") or 0) + float(pl.get("kv_cpu_gb") or 0)
+            ws = g.get("own_ws_gb") if alive else None
+            # 内存不够时 Windows 把模型放内存的那部分挤出去（映射的直接丢、用到时从模型文件重读；读进来的挤到页面文件），
+            # 不会“爆”，但每写一个字都可能要等硬盘，一会儿快一会儿慢
+            disk = max(0.0, want - float(ws)) if ws is not None and want else 0.0
             out["ram"] = {"total": r1(rtotal), "used": r1(used), "model": r1(model), "others": r1(used - model),
-                          "free": r1(rtotal - used),
+                          "free": r1(rtotal - used), "disk": r1(disk) if disk >= 0.5 else 0.0,
                           "apps": [{"name": a.get("name"), "gb": a.get("gb")} for a in (g.get("ram_top") or [])
                                    if not str(a.get("name") or "").startswith("她的模型")][:5]}
         return out

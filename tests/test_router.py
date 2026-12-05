@@ -170,7 +170,7 @@ def _agent(tmp_path, main, strong=None):
     return agent
 
 
-def test_important_work_goes_to_the_stronger_model_quietly(tmp_path, health):
+def test_important_work_goes_to_the_stronger_model_and_says_so(tmp_path, health):
     main = named(MockLLM([{"role": "assistant", "content": "好", "tool_calls": []}] * 2), "glm-5.3-flash", ZP)
     strong = named(MockLLM([{"role": "assistant", "content": "邮件草稿写好了，你看一下再发", "tool_calls": []}]),
                    "deepseek-v4-pro", DS)
@@ -178,11 +178,33 @@ def test_important_work_goes_to_the_stronger_model_quietly(tmp_path, health):
     steps = []
     r = agent.chat("给张总发封邮件说一下进度", on_step=steps.append)
     assert r.ok and len(strong.calls) == 1 and main.calls == []
-    assert not [s for s in steps if s.kind == "model"]                       # 悄悄换，界面上不说
+    # 12-06 他选了本机模型、回答却是云端的，不知道为什么：换了要在这一句下面说一声
+    notes = [s.data["text"] for s in steps if s.kind == "model"]
+    assert len(notes) == 1 and "deepseek-v4-pro" in notes[0] and "要紧" in notes[0]
     esc = next(e for e in agent.tasks.events(r.task_id) if e["type"] == "model.escalated")["data"]
     assert esc["grade"] == "important" and esc["model"] == "deepseek-v4-pro"
     # 简单的话：照旧日常模型
     assert agent.chat("你好呀").ok and len(main.calls) == 1 and len(strong.calls) == 1
+
+
+def test_he_can_turn_off_switching_to_a_stronger_model(tmp_path, health):
+    """12-06 他：“要不要换我觉得应该可以自己选择才对”。关了：复杂、要紧的事也一直用他选的模型，不换也不提。"""
+    from yuandai import config as cfg
+    main = named(MockLLM([{"role": "assistant", "content": "草稿写好了", "tool_calls": []}]), "yuandai-brain")
+    strong = named(MockLLM([]), "deepseek-v4-pro", DS)
+    agent = _agent(tmp_path, main, strong)
+    agent.settings.auto_stronger = False
+    steps = []
+    r = agent.chat("给张总发封邮件说一下进度", on_step=steps.append)
+    assert r.ok and strong.calls == [] and len(main.calls) == 1
+    assert not [s for s in steps if s.kind == "model"]
+    assert not [e for e in agent.tasks.events(r.task_id) if e["type"] == "model.escalated"]
+    assert agent._grade == rg.IMPORTANT                                  # 难度照样记下来
+    # 存在网页保存的设置里（会同步到他的账号），默认开着
+    assert Settings().auto_stronger is True
+    local = tmp_path / "settings.local.yaml"
+    cfg.write_local_settings({"auto_stronger": False}, local)
+    assert cfg.load_settings(local_path=local, env_path=tmp_path / ".env", environ={}).auto_stronger is False
 
 
 def test_no_switch_when_the_strong_model_is_not_actually_stronger(tmp_path, health):
@@ -229,3 +251,18 @@ def test_settings_recent_models_become_candidates():
     assert [c["model"] for c in out] == ["group/smart-split"]                # 同日常的不要；没 Key 的不要
     out = routing.resolve(local, {"DEEPSEEK_API_KEY": "sk-1"})["candidates"]
     assert [c["model"] for c in out] == ["group/smart-split", "deepseek-v4-pro"]
+
+
+def test_resume_note_is_not_graded_as_his_words(tmp_path, health):
+    """点“继续”时最后一句是程序写的进度说明（常有“git 项目”）：按任务开头他说的那句判（12-06 “你做吧”被换成了云端）。"""
+    from yuandai.agent import RESUME_MARK
+    main = named(MockLLM([]), "glm-5.3-flash", ZP)
+    strong = named(MockLLM([]), "deepseek-v4-pro", DS)
+    agent = _agent(tmp_path, main, strong)
+    events = []
+    run = SimpleNamespace(meta={"goal": "你做吧"}, event=lambda t, **d: events.append(t), update=lambda **k: None)
+    agent._escalated = False
+    agent._route_by_grade(run, [{"role": "user", "content": RESUME_MARK + "用户让你接着做。进度：用 workbench_finish 合并回他的 git 项目"}])
+    assert not agent._escalated and events == []
+    agent._route_by_grade(run, [{"role": "user", "content": "帮我做个项目"}])
+    assert agent._escalated and events == ["model.escalated"]

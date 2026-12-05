@@ -215,6 +215,54 @@ def find_named(roots, name: str, max_dirs: int = 3000) -> list[Path]:
     return sorted(uniq.values(), key=lambda q: q.stat().st_mtime, reverse=True)
 
 
+# 模型常把别的工具集里的参数名带过来（云端记录 12-03～12-06：read_file 带 offset / limit / cwd，
+# run_command 带 name，search_files 带 max_results / output_mode），以前整次调用报“参数不对”，
+# 她只好绕路（12-06 她改自己代码时 edit_file 读不到行号，写了 6 个临时补丁脚本）。
+# 意思一样的换成本工具的名字；没有对应的丢掉，结果后面说一声。
+ARG_ALIASES = {
+    "start_line": ("offset", "start", "line", "from_line", "line_start", "begin"),
+    "max_lines": ("limit", "lines", "num_lines", "line_count", "count", "n"),
+    "path": ("file", "file_path", "filepath", "filename", "dir", "directory"),
+    "pattern": ("query", "regex_pattern", "search"),
+    "content": ("text", "contents", "data"),
+    "command": ("cmd",),
+}
+
+
+def fit_arguments(fn, arguments: dict) -> tuple[dict, list[str]]:
+    """→ (能直接传给 fn 的参数, 丢掉的参数名)。fn 收 **kwargs 的原样传。"""
+    import inspect
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return arguments, []
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return arguments, []
+    out, dropped = {}, []
+    for k, v in arguments.items():
+        if k in params:
+            out[k] = v
+    for k, v in arguments.items():
+        if k in params:
+            continue
+        target = next((t for t, names in ARG_ALIASES.items() if k in names and t in params and t not in out), "")
+        if target:
+            out[target] = v
+        elif k == "cwd" and "path" in params and v:
+            continue                       # 下面和 path 拼起来
+        else:
+            dropped.append(k)
+    cwd = arguments.get("cwd") if "cwd" not in params else None
+    if cwd and "path" in params:
+        from pathlib import PureWindowsPath, PurePosixPath
+        p = str(out.get("path") or ".")
+        if not (PureWindowsPath(p).is_absolute() or PurePosixPath(p).is_absolute()):
+            out["path"] = str(Path(str(cwd)) / p) if p != "." else str(cwd)
+    elif cwd:
+        dropped.append("cwd")
+    return out, dropped
+
+
 class ToolRegistry:
     def __init__(self, settings):
         self.settings = settings
@@ -624,6 +672,7 @@ class ToolRegistry:
         if tool is None:
             return f"错误：未知工具 {name}。{self._closest(name, tools)}可用工具：{', '.join(tools)}"
         self._bench_notes = []
+        arguments, dropped = fit_arguments(tool.fn, arguments or {})
         try:
             result = tool.fn(**arguments)
         except OutsideRootError as e:
@@ -633,6 +682,8 @@ class ToolRegistry:
         except Exception as e:  # 工具失败要回传给模型让它恢复，不能崩
             return f"错误：工具 {name} 执行失败：{type(e).__name__}: {e}"
         result = result or ""
+        if dropped:
+            self._bench_notes.append(f"（没有 {'、'.join(dropped)} 这个参数，这次没用上）")
         if self._bench_notes:
             result = result + "\n" + "\n".join(dict.fromkeys(self._bench_notes))   # 放后面：“错误：”开头的照样认得出
             self._bench_notes = []

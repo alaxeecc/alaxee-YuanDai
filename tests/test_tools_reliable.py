@@ -458,3 +458,17 @@ def test_other_projects_and_venture_files_are_not_mistaken_for_her_own(tmp_path,
                f'del "{root / "data" / "mcp.json"}"', "copy nul .env", f"cd {site} && copy nul {root / 'config.yaml'}")
     for cmd in blocked:
         assert r._command_touches_own(cmd, root), cmd
+
+
+def test_argument_names_from_other_tool_sets_still_work(reg, tmp_path):
+    """云端记录 12-03～12-06：read_file 带 offset / limit / cwd、run_command 带 name、search_files 带 max_results，
+    以前整次报“参数不对”，她只好绕路（12-06 写了 6 个补丁脚本）。意思一样的换过来，没有对应的丢掉并说一声。"""
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "a.txt").write_text("\n".join(f"line{i}" for i in range(1, 51)), encoding="utf-8")
+    out = reg.call("read_file", {"path": "a.txt", "cwd": str(sub), "offset": "20", "limit": "3"})
+    assert "line20" in out and "line22" in out and "line23" not in out and "参数不对" not in out, out
+    out = reg.call("search_files", {"pattern": "line7", "path": str(sub), "max_results": 5, "output_mode": "x"})
+    assert "a.txt" in out and "没有 max_results、output_mode 这个参数" in out, out
+    out = reg.call("read_file", {"file_path": str(sub / "a.txt"), "max_lines": 1})
+    assert "line1" in out and "line2" not in out

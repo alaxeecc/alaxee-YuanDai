@@ -26,6 +26,7 @@ GET /api/media/{name}
 GET /api/memories
 GET /api/memories/recently-deleted
 GET /api/memory/meaning
+GET /api/model/auto-stronger
 GET /api/models/all
 GET /api/models/current
 GET /api/mood
@@ -112,6 +113,7 @@ POST /api/memories/{memory_id}/split
 POST /api/memory/auto
 POST /api/memory/meaning
 POST /api/memory/meaning/test
+POST /api/model/auto-stronger
 POST /api/models
 POST /api/models/check
 POST /api/models/favorite

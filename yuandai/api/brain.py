@@ -1,9 +1,18 @@
-"""本地模型的轻量接口（12-06）：顶栏小面板和本地模型页每 5 秒问一次显卡、内存，不用每次拉整份 /api/brain。"""
+"""顶栏小面板用的轻量接口（12-06）：
+- 显卡、内存：小面板和本地模型页每 5 秒问一次，不用每次拉整份 /api/brain；
+- “复杂的事换更强的模型”开关（他：“要不要换应该可以自己选择”），存在 settings.local.yaml 的 auto_stronger（会同步到他的账号）。"""
 from __future__ import annotations
 
 from fastapi import APIRouter
+from pydantic import BaseModel
+
+from .. import config as cfg
 
 from ..local_brain import STATUS_TEXT
+
+
+class StrongerBody(BaseModel):
+    on: bool
 
 
 def build(st) -> APIRouter:
@@ -15,5 +24,17 @@ def build(st) -> APIRouter:
         b = st.brain
         return {"status": b.status, "status_text": STATUS_TEXT.get(b.status, b.status), "model": b.short_label() if b.model else "", "local": b.model.get("name") or "",
                 **b.machine(fresh=True)}
+
+    @router.get("/api/model/auto-stronger")
+    def auto_stronger():
+        return {"on": bool(st.settings.auto_stronger)}
+
+    @router.post("/api/model/auto-stronger")
+    def set_auto_stronger(body: StrongerBody):
+        local = cfg.read_local_settings(st.local_path)
+        local["auto_stronger"] = bool(body.on)
+        cfg.write_local_settings(local, st.local_path)
+        st.apply_settings()
+        return {"on": bool(st.settings.auto_stronger)}
 
     return router

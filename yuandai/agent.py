@@ -30,6 +30,7 @@ from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_l
                      foreground_turn, inherit_foreground, new_stats, stats_brief, stats_live, with_progress,
                      with_stats)
 from .later import TOOL_NAME as LATER_TOOL, backed as later_backed, guard_prompt, promised_ahead
+from .honesty import CLAIM_TAIL, claim_prompt, claimed_work
 from .planning import CHANGES_FOR_CHECKS, CHECK_TOOL, VERIFY_ASKS, TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, \
     needs_own_checks, register_plan_tool, unfinished_prompt, verify_prompt
 from .obstacles import ObstacleLog
@@ -168,6 +169,7 @@ DYNAMIC_NOTE = ("## 此刻的背景\n用户的话后面可能附有一段【此�
                 "那是远黛自己附上的参考，不是用户说的话；用户说的只是这段前面的内容。回答时自然地用上，不要提“背景”这个词。"
                 "前面几句话后面附的是当时的背景，附过的记忆照样有效；时间、你在做什么这类会变的，以最后一句后面附的为准。")
 BACKGROUND_HEAD = "【此刻的背景（远黛自己附上的参考，不是用户说的话）】"
+RESUME_MARK = "【继续】"                 # progress.py 的 RESUME_NOTE / PARTIAL_NOTE 开头：点“继续”时程序写的那句
 
 
 def prompt_template(planning: bool = True) -> str:
@@ -454,6 +456,16 @@ ASIDE_TAIL = ("刚才那版回答他还没看到：你最后给的回答会替�
               "要他做的事）照样写进最后的回答；直接对他说，别回应这条提示。")
 
 
+def honesty_reminder(found: dict[str, list[str]]) -> str:
+    """回答前那一次提醒：答应以后的事没安排好、没做过的事说成做过，抓到几类放在一起问，最后一段带“然后给最终回答”。"""
+    parts = []
+    if found.get("ahead"):
+        parts.append(guard_prompt(found["ahead"], tail=not found.get("claims")))
+    if found.get("claims"):
+        parts.append(claim_prompt(found["claims"]) + "\n" + CLAIM_TAIL)
+    return "\n\n".join(parts)
+
+
 def aside(prompt: str) -> str:
     return f"{ASIDE_HEAD}\n{prompt}\n{ASIDE_TAIL}"
 
@@ -630,7 +642,7 @@ class Agent:
         register_recall(self.tools, lambda: self._task_messages, self.tasks,
                         lambda: getattr(self.tools, "task_id", "") or "")
         self._history: list[dict] = []
-        self.check_claims = False        # 以前：说自己刚做过的事却没用工具，回答前拦一次（honesty.py）。12-02 起不拦了，见 _honesty_check
+        self.check_claims = True         # 说自己刚做过的事、却没用工具：回答前提醒一次（honesty.py；12-06 他同意加回；做项目的她关掉）
         self.self_check = True           # 回答前那一次提醒（答应以后的事没安排好）；评估时可关掉对比
         self.acceptance = True           # 交差前先验收（planning.verify_prompt）；修程序的她有自己的验收（跑全部测试），关掉
         # 看图（vision.py）：服务里设好看图的模型；None 表示不能看图（例如评估时）
@@ -1612,9 +1624,10 @@ class Agent:
                     used = True
         return "任务" if used else "聊天"
 
-    def _route_by_grade(self, run: TaskRun, messages: list[dict]) -> None:
+    def _route_by_grade(self, run: TaskRun, messages: list[dict], emit=None) -> None:
         """按这件事难不难、要不要紧选模型（router/grade.py；12-05 他：重要的、复杂的交给更强的模型）。
-        问第一句之前就定，悄悄换（不在界面上说，任务记录里记 model.escalated），只往上换一档：
+        问第一句之前就定，只往上换一档；换了在这一句下面说一声（12-06 他选了本机模型，看到回答却是云端的，不知道为什么），
+        任务记录里记 model.escalated：
         要紧的（花钱、发出去、删、动云端 / 密钥、改她自己）一律换复杂任务的模型；复杂的也换，语音里除外（强的出第一个字慢）。
         复杂任务的模型并不比日常的强（router/rank.py 的能力分）就不换。简单的、一般的照旧用日常模型。"""
         from .router import grade as rg, rank
@@ -1625,10 +1638,17 @@ class Agent:
         text = (last or {}).get("content")
         text = text if isinstance(text, str) else " ".join(
             str(p.get("text") or "") for p in text if isinstance(p, dict)) if isinstance(text, list) else ""
-        g, why = rg.grade(text.split(BACKGROUND_HEAD, 1)[0], attachments=bool(getattr(self, "_turn_files", None)))
+        text = text.split(BACKGROUND_HEAD, 1)[0]
+        if text.lstrip().startswith(RESUME_MARK):
+            # 点“继续”时最后一句是程序写的进度说明（里面常有“git 项目”），按它判会把本来不换的任务换掉（12-06 就是这样）：
+            # 按任务一开始他说的那句判，和第一次一样
+            text = str((getattr(run, "meta", None) or {}).get("goal") or "")
+        g, why = rg.grade(text, attachments=bool(getattr(self, "_turn_files", None)))
         self._grade = g
         if g not in (rg.IMPORTANT, rg.HARD) or (g == rg.HARD and self.speak_while_writing):
             return
+        if not getattr(self.settings, "auto_stronger", True):
+            return    # 他在顶栏小面板里关了“复杂的事换更强的模型”（12-06：要不要换应该他自己选）：一直用他选的，难度照样记
         from . import api_health
         from .router import pick
         health = api_health.get_health()
@@ -1652,6 +1672,9 @@ class Agent:
         self._escalated = True
         run.event("model.escalated", reason=f"{rg.WORD[g]}的事：{why}", model=label, grade=g)
         run.update(escalated=True)
+        if emit is not None:
+            emit(StepRecord("model", {"text": f"这件事算{rg.WORD[g]}（{why}），这次换成更强的 {label} 来做",
+                                      "model": label, "kind": "escalated"}))
 
     def _judged(self, good: bool) -> None:
         """检查员判过这一轮做得对不对：记到答话的那个模型头上（能力分用，router/rank.py）。"""
@@ -1692,14 +1715,15 @@ class Agent:
         """最终回答交出去之前（每轮只问一次；电话里边写边说出去了的不管）：答应以后再做 / 再找他、这一轮又没用工具安排好的那几句
         （没有 promise_later 工具的她——做项目的、评估时的——不管）。
 
-        以前这里还拦三种说法：没用工具却说“我刚查了”、拿自己的小名叫他、引用他没说过的话（honesty.py）。
-        12-02 起不拦了：她每句话后面看得到那一轮实际做过的事（did_note），他用说话违和检查对比过——
-        云端模型关掉这些拦截 13/14、开着 14/14，没过的那道和这几条都无关，规则一道题都没救。
-        他说一条条规则拼出来的她总有漏洞、不信任打补丁，有用的是让她知道真实情况。这几种说法现在只在说话违和检查里打分（evals）。"""
+        还有 claims：说自己刚做过（要用工具才做得到的）事、这一轮和上一句却都没用过工具的那几句（honesty.claimed_work）。
+        12-02 曾经不拦（规则拼出来的总有漏洞，让她看得到每轮实际做过的事更管用）；12-06 她没打开文件就把文件大小说成结论，
+        自查后提出加回这一条，他说“你做吧”。叫错人、编他的话两种还是只在说话违和检查里打分（evals），不拦。"""
         if self._watch.promise_asked or getattr(self, "_spoken_this_step", False) or not getattr(self, "self_check", True):
             return {}
         ahead = promised_ahead(answer) if LATER_TOOL in self.tools._tools and not later_backed(messages) else []
-        return {"ahead": ahead} if ahead else {}
+        claims = claimed_work(answer) if getattr(self, "check_claims", True) and not self._used_real_tools(messages) \
+            and not self._worked_just_now() else []
+        return {k: v for k, v in (("ahead", ahead), ("claims", claims)) if v}
 
     def _worked_just_now(self, within: float = 30 * 60) -> bool:
         """上一句她说的话（30 分钟以内）是不是用工具做过事的：是的话“我刚查到的”说的多半就是那次。"""
@@ -1839,7 +1863,7 @@ class Agent:
         back = sb.StepBack(sb.every(self.settings) if self.planning else 0)   # 每做一段退一步看（stepback.py）
         self._stuck = False
         self._last_route = {}
-        self._route_by_grade(run, messages)
+        self._route_by_grade(run, messages, emit)
         while True:
             if cap and steps >= cap:
                 status = PAUSED
@@ -1953,8 +1977,10 @@ class Agent:
             if found:
                 self._watch.promise_asked = True
                 emit(StepRecord("thought", {"content": answer}))
-                messages.append({"role": "user", "content": aside(guard_prompt(found["ahead"]))})
-                run.event("answer.promise_check", phrases=found["ahead"])
+                messages.append({"role": "user", "content": aside(honesty_reminder(found))})
+                for kind, event in (("ahead", "answer.promise_check"), ("claims", "answer.claim_check")):
+                    if found.get(kind):
+                        run.event(event, phrases=found[kind])
                 run.checkpoint(messages)
                 continue
             # 修正过的回答在提“上一版”（他没看过）：让她去掉重写一次
