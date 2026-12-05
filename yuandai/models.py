@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 import re
 import threading
 import time
@@ -109,6 +110,8 @@ timings_sink: "Callable[[dict], None] | None" = None
 # 本机大脑现在用的是哪个模型（短名，回答下面那行显示；local_brain 给）、上下文开了多长
 local_label: "Callable[[], str] | None" = None
 local_ctx: "Callable[[], int] | None" = None
+# 每次发给远黛自己的本机大脑之前：slot_keeper(payload, 是不是聊天那段)。聊天那段要被挤掉前存到硬盘、下一句读回来（brain_slot.py）
+slot_keeper: "Callable[[dict, bool], str] | None" = None
 
 
 # 她回答他时最近发给本机大脑的几次请求（每条消息 JSON 化）：下一次和哪次开头最像、从哪里开始不一样——
@@ -418,6 +421,12 @@ class _ThinkTooLong(Exception):
 _fg = {"n": 0}
 _fg_lock = threading.Lock()
 BACKGROUND_WAIT = 300.0     # 后台的事最多等这么久（秒），再久就照常发
+# 不急的后台的事（12-06）：他停下来 QUIET 秒以后才发，不在两句话之间占着引擎（他一开口就得排队）。
+# 最多等 DEFER_WAIT 秒（他一直在聊也总得做）。到点提醒、听懂他说的话、看图这些是他等着要的，不在里面；
+# 复盘、练习、上网、修程序是一整个任务（里面有“多久没动静算卡住”），中途干等会被当成卡住，也不在里面。
+QUIET = float(os.environ.get("YUANDAI_LOCAL_QUIET") or 180)
+DEFER_WAIT = 900.0
+DEFERRABLE = {"记这次聊天", "整理记忆", "过日子", "从弯路里学", "自己出题"}
 
 
 def foreground_turn(call: Callable[[], Any]) -> Any:
@@ -432,6 +441,7 @@ def foreground_turn(call: Callable[[], Any]) -> Any:
         _think.fg = prev
         with _fg_lock:
             _fg["n"] -= 1
+            _fg["last"] = time.monotonic()
 
 
 def inherit_foreground(fn: Callable[[], Any]) -> Callable[[], Any]:
@@ -455,10 +465,17 @@ def _is_foreground() -> bool:
 
 def wait_for_foreground(limit: float = BACKGROUND_WAIT) -> float:
     """后台的请求：她正在回答他就等她答完。返回等了几秒。"""
-    if _is_foreground() or _fg["n"] <= 0:
+    if _is_foreground():
         return 0.0
     t0 = time.monotonic()
-    while _fg["n"] > 0 and time.monotonic() - t0 < limit:
+    if usage_mod.current_purpose() in DEFERRABLE:        # 不急的：等他停下来一阵子
+        def waiting() -> bool:
+            return _fg["n"] > 0 or time.monotonic() - float(_fg.get("last") or -1e9) < QUIET
+        limit = max(limit, DEFER_WAIT)
+    else:
+        def waiting() -> bool:
+            return _fg["n"] > 0
+    while waiting() and time.monotonic() - t0 < limit:
         time.sleep(0.2)
     return time.monotonic() - t0
 
@@ -1200,6 +1217,11 @@ class OpenAICompatibleClient:
         fixed = rerouted = False
         changed = (note_sent(payload.get("messages") or [])
                    if self.settings.model == "yuandai-brain" and _is_foreground() else None)
+        if self.settings.model == "yuandai-brain" and slot_keeper is not None and payload.get("cache_prompt") is not False:
+            try:                                   # 聊天那段（agent 主循环问的，带读提示进度）要被挤掉就先存、该读回来就读回来
+                slot_keeper(payload, current_progress() is not None)
+            except Exception:  # noqa: BLE001
+                pass
         acc = current_stats()
         if acc is not None:
             acc.update(live_n=0, live_t0=0.0, live_tps=None)

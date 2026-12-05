@@ -591,7 +591,7 @@ class AppState:
             from . import context as context_mod, models as models_mod
             models_mod.local_trouble = self.brain.handle_trouble   # 本机大脑显存不够：让它多留显存重开，再问一次
             models_mod.timings_sink = self.brain.note_timings      # 每次答完新读了 / 写了多少：学他们聊天一句的真实工作量
-            models_mod.think_cap = self.brain.think_cap            # 本机大脑写得慢：聊天少想 / 不想
+            models_mod.think_cap, models_mod.slot_keeper = self.brain.think_cap, self.brain.keep_slot   # 写得慢少想；聊天那段存档
             models_mod.local_label, models_mod.local_ctx = self.brain.short_label, self.brain.ctx_now   # 回答下面那行
             context_mod.local_budget = self.brain.context_chars    # 本机大脑读得慢：发给它的内容少一点
         if self.world_hub is not None:
