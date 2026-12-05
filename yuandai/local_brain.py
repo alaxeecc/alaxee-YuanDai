@@ -2496,6 +2496,47 @@ class LocalBrain:
             hw["ram_free_gb"] = free
         return hw
 
+    def machine(self, fresh: bool = False) -> dict:
+        """显卡、内存分开（12-06 他：显存一共多少用了多少，内存也一样）：各自 一共 / 用了 / 模型占 / 别的程序占 / 空着（GB），
+        再列出占得多的程序。fresh：显卡占用超过 4 秒没看就重新看一眼（小面板、本地模型页开着时每 5 秒问一次）。认不出的一块是 None。"""
+        hw = self._hw or (self.hardware_fn() if self.hardware_fn else {}) or {}
+        alive = self.proc is not None and self.proc.poll() is None
+        pl = (self.placement or {}) if alive else {}
+        g = self.gpu_mem or {}
+        if fresh and self.gpu_mem_fn is not None and time.time() - float(g.get("at") or 0) > 4:
+            g = self.gpu_check() or g
+        r1 = lambda x: round(max(0.0, float(x)), 1)   # noqa: E731
+        out: dict = {"gpu": None, "ram": None, "ctx": int(pl.get("ctx") or 0) or None, "at": round(time.time())}
+        total = float((self.vram or {}).get("total") or hw.get("vram_gb") or 0)
+        if total:
+            own = (g.get("own") or {}).get("gb") if alive else None
+            model = float(own) if own is not None else float(pl.get("gpu_gb") or 0) + float(pl.get("kv_gpu_gb") or 0)
+            if g.get("used_gb") is not None:
+                used = float(g["used_gb"])
+            else:   # 没有 Windows 的显存数据：开模型时空着多少 → 别的程序占多少
+                free0 = (self.vram or {}).get("free")
+                used = model + (total - float(free0) if free0 is not None else 0.0)
+            used = min(used, total)
+            model = min(model, used)
+            out["gpu"] = {"name": hw.get("gpu") or "", "total": r1(total), "used": r1(used), "model": r1(model),
+                          "others": r1(used - model), "free": r1(total - used),
+                          "apps": [{"name": a.get("name"), "gb": a.get("gb")} for a in (g.get("others") or [])[:5]]}
+        rtotal = float(hw.get("ram_gb") or 0) or (ram_gb() if self.hardware_fn is None else 0.0)   # 引擎还没查过显卡时也知道内存
+        free = 0.0
+        if rtotal and self.ram_free_fn is not None:
+            try:
+                free = float(self.ram_free_fn() or 0)
+            except Exception:  # noqa: BLE001
+                free = 0.0
+        if rtotal and free:
+            used = min(rtotal, rtotal - free)
+            model = min(used, float(pl.get("cpu_gb") or 0) + float(pl.get("kv_cpu_gb") or 0))
+            out["ram"] = {"total": r1(rtotal), "used": r1(used), "model": r1(model), "others": r1(used - model),
+                          "free": r1(rtotal - used),
+                          "apps": [{"name": a.get("name"), "gb": a.get("gb")} for a in (g.get("ram_top") or [])
+                                   if not str(a.get("name") or "").startswith("她的模型")][:5]}
+        return out
+
     def ram_free_now(self) -> float:
         """内存现在空着多少 GB；她自己的模型开着时，它占的那部分也算空的（换模型时会让出来）。0 = 不知道。"""
         if self.ram_free_fn is None:
@@ -3635,7 +3676,7 @@ class LocalBrain:
                 "measured_turn": (self.measured(self.model["path"]) or {}).get("turn") if self.model.get("path") else None,
                 "slow": self.slow_info() if self.model and self.too_slow() else None,
                 "leftover": self.leftover, "idle_why": self.idle_why,
-                "away": list((self._state.get("away") or [])[-8:]), "placement": self.placement or None, "ram_free": self.ram_free_now() if self.model else 0, "lag": self.lag() if self.model else None,
+                "away": list((self._state.get("away") or [])[-8:]), "machine": self.machine(), "short": self.short_label() if self.model else "", "placement": self.placement or None, "ram_free": self.ram_free_now() if self.model else 0, "lag": self.lag() if self.model else None,
                 "under": self.underperforming() if self.model else False,
                 "checkup": self.checkup() if self.model else None, "gpu_mem": self.gpu_mem or None,
                 "prompt_max": self.prompt_max(), "prompt_shape": (self._state.get("prompt_max") or {}).get("shape"), "ctx_floor": self.ctx_floor() if self.model else 0,

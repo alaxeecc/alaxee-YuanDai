@@ -80,7 +80,7 @@ from .providers import (
     new_custom_id,
 )
 from .tasks import INTERRUPTED, RESUMABLE, STOPPED, STATUS_TEXT, TaskStore, check_sequence, summarize
-from .api import checkup as checkup_api
+from .api import brain as brain_api, checkup as checkup_api
 from .api import memory as memory_api
 from .api.common import LOCAL_HOSTS, check_base_url as _check_base_url, host_name as _host_name, mask as _mask
 
@@ -3459,8 +3459,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         uses += [routing.ROLES[r] for r in routing.ROLES
                  if (routes.get(r) or {}).get("enabled") and str((routes.get(r) or {}).get("base_url", "")).rstrip("/")
                  == st.brain.url]
-        info["used_by"] = uses
-        info["thinking"] = s_.thinking
+        info.update(used_by=uses, thinking=s_.thinking)
         info["patience"] = st.patience.info() if st.patience is not None else None
         return info
 
@@ -5744,6 +5743,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     app.include_router(memory_api.build(st))
     app.include_router(checkup_api.build(st))
+    app.include_router(brain_api.build(st))
 
     return app
 

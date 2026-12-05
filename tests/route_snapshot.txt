@@ -2,6 +2,7 @@ DELETE /api/providers/{provider_id}
 GET /
 GET /api/avatar
 GET /api/brain
+GET /api/brain/machine
 GET /api/camera
 GET /api/camera/snapshot
 GET /api/chats

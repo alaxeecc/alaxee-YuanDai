@@ -2357,3 +2357,32 @@ def test_the_longest_request_is_kept_with_what_it_was_made_of(env):
     assert snap["prompt_max"] == 30500 and snap["prompt_shape"]["tools"] == 2
     b.note_timings({"prompt_n": 500, "cache_n": 1000, "shape": {"system": 1}})
     assert b.snapshot()[0]["prompt_shape"]["tools"] == 2                  # 短的不覆盖最长那次
+
+
+def test_machine_splits_gpu_and_ram_into_model_others_and_free(env):
+    """12-06 他：模型放在哪要把显卡和内存分开，各自一共多少、用了多少（顶栏小面板、本地模型页用）。"""
+    b, h, popen = make(env, popen=LogPopen())
+    off = b.machine()
+    assert off["ram"] is None and off["gpu"]["model"] == 0                    # 还没开：显卡只知道一共多少
+    b.tick()
+    assert b.status == lb.READY
+    b.gpu_mem_fn = lambda: gpu_json(9.5, [("chrome", 2.0), ("dwm", 0.8)])
+    b.ram_free_fn = lambda: 6.0
+    m = b.machine(fresh=True)
+    g, r = m["gpu"], m["ram"]
+    assert g["name"] == "RX 9060 XT" and g["used"] == 15.0 and g["model"] == 9.5 and g["others"] == 5.5
+    assert round(g["total"] - g["used"], 1) == g["free"]
+    assert [a["name"] for a in g["apps"]] == ["Chrome 浏览器", "Windows 桌面显示"]
+    model_ram = round(float(b.placement.get("cpu_gb") or 0) + float(b.placement.get("kv_cpu_gb") or 0), 1)
+    assert r["total"] == 31.9 and r["used"] == 25.9 and r["free"] == 6.0 and r["model"] == model_ram
+    assert r["others"] == round(25.9 - model_ram, 1)
+    assert b.info()["machine"]["gpu"]["total"] == g["total"]
+
+
+def test_machine_endpoint_is_light_and_works_while_off(app_state, env):
+    """顶栏小面板每 5 秒问一次：只回显卡、内存和模型名，不拉整份 /api/brain。"""
+    st, c = app_state
+    r = c.get("/api/brain/machine")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["status"] == lb.OFF and d["model"] == "" and d["gpu"]["total"] == 15.9 and "log" not in d
