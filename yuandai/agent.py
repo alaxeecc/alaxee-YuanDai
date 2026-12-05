@@ -31,6 +31,7 @@ from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_l
 from .later import TOOL_NAME as LATER_TOOL, backed as later_backed, guard_prompt, promised_ahead
 from .planning import CHANGES_FOR_CHECKS, CHECK_TOOL, VERIFY_ASKS, TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, \
     needs_own_checks, register_plan_tool, unfinished_prompt, verify_prompt
+from .obstacles import ObstacleLog
 from .pulse import Pulse, bind as bind_pulse
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
@@ -614,6 +615,7 @@ class Agent:
         self.planning = bool(getattr(settings, "planning", True))
         self._plan = Plan()
         self._watch = LoopWatch()
+        self._obstacles, self._held = ObstacleLog(), set()
         if self.planning:
             register_plan_tool(self.tools, lambda: self._plan, lambda: getattr(self.looker, "media_dir", None))
         # 翻原文（recall.py）：眼前剪短、收成摘要的，原文都在任务记录里，她用 task_recall 一字不差取回 / 在里面找
@@ -1040,6 +1042,7 @@ class Agent:
 
         run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
         self._plan, self._watch = Plan(), LoopWatch()
+        self._obstacles, self._held = ObstacleLog(), set()
         self._compactor = None
         self.tools.opened = set()                     # 工具多的外部服务：每个任务要用时再打开
         self.tools.task_id = run.task_id              # 工作台（workbench.py）：这个任务的副本、留底按任务记
@@ -1237,6 +1240,7 @@ class Agent:
         messages: list[dict] = cp["messages"]
         previous = meta.get("status")
         self._plan, self._watch = Plan.from_dict(meta.get("plan")), LoopWatch()
+        self._obstacles, self._held = ObstacleLog(), set()
         self._compactor = None
         self.tools.reopen_from(messages)
         self._escalated = bool(meta.get("escalated"))       # 上次已经换成复杂任务的模型：接着用
@@ -1321,6 +1325,47 @@ class Agent:
         return (f"{UNKNOWN_OUTCOME} 工具 {name} {why}，不知道它有没有生效。"
                 "不要直接重做：先用只读的方式检查当前状态（例如读文件、列目录），再决定是否需要重做。")
 
+    def _precheck(self, run: TaskRun, name: str, args: dict) -> str:
+        """做了收不回来的工具，这个任务里第一次用：记忆里有他立过的相关规矩就先拦一次（precheck.py）。"""
+        from . import precheck
+        if self.tools.impact(name) != precheck.HIGH:
+            return ""
+        if name in self._held:
+            return ""          # 一个任务里同一个工具最多拦一次（方案：决策点多花的调用 ≤ 1 次）
+        self._held.add(name)
+        try:
+            found = self.memory.search(precheck.query_for(name, self.tools.description(name), args), limit=8)
+        except Exception as e:  # noqa: BLE001 — 查不到记忆不能挡住做事，但留个痕迹
+            from .checkup import fell_back
+            fell_back("precheck", e)
+            return ""
+        rules = precheck.rules_from(found)
+        if not rules:
+            return ""
+        run.event("precheck.held", name=name, memories=[getattr(m, "id", "") for m in rules])
+        return precheck.hold_text(name, rules)
+
+    def _obstacle_note(self, run: TaskRun, name: str, raw: str) -> str:
+        """同一道坎换着法子撞：第一次查记忆，第三次明说停下（obstacles.py）。返回要接在工具结果后面的话。"""
+        failed = raw.startswith("错误") or raw.startswith(UNKNOWN_OUTCOME)
+
+        def recall(q: str) -> list:
+            try:
+                return self.memory.search(q, limit=3)
+            except Exception as e:  # noqa: BLE001
+                from .checkup import fell_back
+                fell_back("obstacle_recall", e)
+                return []
+
+        note, kind, n = self._obstacles.after_tool(name, raw, failed, recall)
+        if not kind:
+            return ""
+        run.event("obstacle.hit", kind=kind, n=n, tool=name, recalled=bool(note) and n == 1)
+        if n >= 3 and note:
+            run.event("obstacle.stop", kind=kind, n=n)
+            self._stuck = True      # 和 LoopWatch 一样：请复杂任务的模型退一步看
+        return ("\n\n" + note) if note else ""
+
     def _exec_tool(self, run: TaskRun, messages: list[dict], tc: dict, emit, result: RunResult,
                    stopped: Callable[[], bool] = lambda: False) -> str:
         """做一个工具调用，结果放进 messages。返回工具原本的结果（不含附加的提醒，用来判断有没有原地打转）。"""
@@ -1337,6 +1382,8 @@ class Agent:
         elif name == "load_skill" and str(args.get("name", "")) in loaded_skill_names(messages):
             # 同一个任务里加载过了：说明还在上文里，不再重复放一遍（省上下文，也不会两份互相干扰）
             tool_result = f"技能 {args.get('name')} 的说明前面已经加载过了（上文的 skill_content），直接照着做，不用再加载。"
+        elif self.planning and (held := self._precheck(run, name, args)):
+            tool_result = held                              # 做了收不回来：先对一下他立过的规矩（precheck.py）
         elif name == PLAN_TOOL or self.tools.is_bookkeeping(name):
             tool_result = self.tools.call(name, args)       # 只改远黛自己的记录，很快，不用另开线程
         else:
@@ -1388,6 +1435,8 @@ class Agent:
                 tool_result += "\n\n" + hint
                 run.event("loop.hint", name=name, hint=hint)
                 self._stuck = True      # 反复做同一件事、或者连着出错：请复杂任务的模型退一步看（不再换它来做）
+        if self.planning:
+            tool_result += self._obstacle_note(run, name, raw)
         messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": tool_result})
         if name == "load_skill" and tool_result.startswith(SKILL_TAG) and self._library() is not None:
             skill = self._library().get(str(args.get("name", "")))

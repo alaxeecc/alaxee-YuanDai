@@ -81,6 +81,9 @@ class Tool:
     timeout: int | None = None
     # 属于哪一组（MCP 服务名）。工具多的组平时不发给模型，要用时她先 open_tools（见 ToolRegistry.schemas）
     group: str = ""
+    # 影响多大：high = 做了收不回来（precheck.py：这个任务里第一次用之前先对一下他立过的规矩）。
+    # 空 = 按 precheck.impact_of 推断（内置名单 + MCP 工具名里的动作）
+    impact: str = ""
 
 
 # 一组工具（一个 MCP 服务）有这么多个以上：平时只在系统提示里列一行，她要用时先调 open_tools 打开。
@@ -564,6 +567,18 @@ class ToolRegistry:
     def is_read_only(self, name: str) -> bool:
         tool = self.all_tools().get(name)
         return bool(tool and tool.read_only)
+
+    def impact(self, name: str) -> str:
+        """high = 做了收不回来（precheck.py）。"""
+        from .precheck import impact_of
+        tool = self.all_tools().get(name)
+        if tool is None:
+            return ""
+        return impact_of(name, tool.read_only, getattr(tool, "impact", ""))
+
+    def description(self, name: str) -> str:
+        tool = self.all_tools().get(name)
+        return tool.description if tool else ""
 
     def deadline(self, name: str, arguments: dict) -> float:
         """这次调用最多等多少秒。run_command 按它自己的 timeout 参数（最长 600 秒）。"""
