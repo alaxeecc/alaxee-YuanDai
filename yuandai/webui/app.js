@@ -6354,7 +6354,7 @@ function renderBrain(b) {
   if (b.glitches) add("warn", "重复回答", `今天有 ${b.glitches} 次把上一句又说了一遍，她已经重新问过、换了更稳的设置`);
   add("warn", "显存", b.memory);
   const sl = b.slow || {};
-  if (b.too_slow && sl.next) add("warn", "要换模型", `现在一句约 ${Math.round(sl.turn || 0)} 秒，她会换 ${sl.next} 试试`);
+  if (b.too_slow && sl.next) add("warn", "要换模型", (b.prefer === "speed" ? `现在一句约 ${Math.round(sl.turn || 0)} 秒` : `现在每秒只写 ${fmtTps(sl.write || 0)} tok，不到 10`) + `，她会换 ${sl.next} 试试`);
   const lag = b.lag;
   if (b.under && lag && lag.ideal) add("warn", "比该有的慢", `按模型放的位置应该每秒写 ${Math.round(lag.ideal * 0.6)}–${Math.round(lag.ideal)} tok，` +
     `实际 ${Math.round(lag.real)}。多半是设置的问题，她会在你离开时一样样试`);
@@ -6614,7 +6614,8 @@ function renderBrainModels(b) {
     row.dataset.verdict = m.verdict;
     const nB = (x) => (x >= 10 ? Math.round(x) : x);
     const size = m.total ? `${m.counted ? "" : "估计"}${nB(m.total)}B 参数${m.active && m.active < m.total ? `（每次用 ${nB(m.active)}B）` : ""}` : "";
-    const real = m.measured && m.speed ? `实测每秒写 ${Math.round(m.speed)} 字` : "";
+    // 挑模型就按这个数（12-06 他：能力优先，每秒写 10 tok 左右就算能用）：没实测的写估计值
+    const real = m.speed ? `${m.measured ? "实测" : "估计"}每秒写 ${m.speed >= 10 || m.measured ? Math.round(m.speed) : m.speed.toFixed(1)} tok` : "";
     const quant = m.quant ? `${m.quant} 量化${m.bpw ? `（每个参数约 ${m.bpw} 位，完整的是 16 位）` : ""}` : "";
     const tag = m.using ? "在用 · " : (m.verdict === "best" ? "她会用这个 · " : "");
     row.append(el("b", "", m.name));

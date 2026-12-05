@@ -792,7 +792,7 @@ def test_when_he_is_away_she_tries_a_model_that_might_be_faster(env):
     assert b.measured(str(dense))["write"] == 4.0 and b.too_slow()
     b.tick()                                                              # 慢得没法用：不细调了，换 MoE 试一下：快得多 → 换过去
     assert b.model["path"] == str(moe) and b.status == lb.READY
-    assert "换用了" in b.info()["switched"] and "实测每秒写 20 字" in b.info()["switched"]
+    assert "换用了" in b.info()["switched"] and "实测每秒写 20 tok" in b.info()["switched"]
     rows = {r["name"]: r for r in b.info()["models"]}
     assert rows[dense.name]["measured"] and rows[moe.name]["using"]
     b.stop()
@@ -1227,7 +1227,7 @@ def test_real_chat_speed_from_the_log_makes_her_switch_right_away(env):
     b.tick()                                                              # 记下真实速度，马上换（不等他走开）
     assert b.live(str(dense))["write"] == 4.0
     assert b.model["path"] == str(moe) and b.status == lb.READY
-    assert "换用了" in b.info()["switched"] and "每秒 4.0 字" in b.info()["switched"]
+    assert "换用了" in b.info()["switched"] and "每秒 4.0 tok" in b.info()["switched"]
 
 
 def test_slow_models_think_less_or_not_at_all(env):
@@ -1507,7 +1507,7 @@ def test_the_app_learns_his_patience_from_stops_and_complaints(app_state):
     st.heard("好的谢谢")
     info = c.get("/api/brain").json()
     assert info["patience"]["chat"]["impatient"] == 2 and info["patience_s"] == round(st.patience.seconds("chat"))
-    assert info["wait_ok"] == lb.ABILITY_WAIT and info["prefer"] == "ability"     # 他 12-02：能力优先，挑模型按 150 秒
+    assert info["prefer"] == "ability" and info["wait_ok"] == info["patience_s"]   # 12-06：能力优先按 tok/s 挑，不再有“一句 150 秒”
 
 
 # ---------------------------------------------------------------- #76 最优解：他等得起的里面最强的；按模型放的位置看该有多快
@@ -2327,18 +2327,19 @@ def test_ability_first_picks_the_27b_he_can_actually_use_over_the_fast_35b_a3b(t
     found = [{"path": str(moe), "name": moe.name}, {"path": str(dense), "name": dense.name}]
     hw = {"vram_gb": 15.9, "ram_gb": 31.9, "vram_free_gb": 13.0, "ram_free_gb": 12.0}
     measured = {str(dense): {"write": 12.7, "read": 200.0, "turn": 84.0}}
-    pick = lambda wait: lb.pick_model(found, hw, measured=lambda p: measured.get(p), wait=wait)["name"]  # noqa: E731
-    assert pick(59.0) == moe.name                                         # 按他平常能等的 59 秒：只能挑快的
-    assert pick(lb.ABILITY_WAIT) == dense.name                            # 能力优先：一句 84 秒的 27B 也算
-    row = next(r for r in lb.rank_models(found, hw, measured=lambda p: measured.get(p), wait=lb.ABILITY_WAIT)
+    pick = lambda **kw: lb.pick_model(found, hw, measured=lambda p: measured.get(p), **kw)["name"]  # noqa: E731
+    assert pick(wait=59.0) == moe.name                                    # 按他平常能等的 59 秒（prefer=speed）：只能挑快的
+    assert pick(usable=lb.USABLE) == dense.name                           # 能力优先：每秒写 12.7 tok 够 10，27B 更强
+    row = next(r for r in lb.rank_models(found, hw, measured=lambda p: measured.get(p), usable=lb.USABLE)
                if r["verdict"] == "best")
-    assert row["why"].startswith("能力优先")
+    assert row["why"].startswith("能力优先：每秒能写 10 tok 以上") and "秒以内" not in row["why"]
 
     b, h, _ = make(env, prefer="ability")
     b.patience_fn = lambda: 59.0
-    assert b.wait_ok() == lb.ABILITY_WAIT and b.patience() == 59.0       # 挑模型按 150 秒；读多少背景、想多久仍按 59 秒
+    assert b.rule()["usable"] == lb.USABLE and "wait" not in b.rule() and b.patience() == 59.0
+    assert b.slow({"write": 9.5, "turn": 20.0}) and not b.slow({"write": 12.7, "turn": 300.0})   # 只看 tok/s，不看一句几秒
     h["c"] = lb.BrainConf(enabled=True, prefer="speed")
-    assert b.wait_ok() == 59.0
+    assert b.wait_ok() == 59.0 and b.rule()["wait"] == 59.0 and b.slow({"write": 30.0, "turn": 80.0})
     assert lb.BrainConf.load({}).prefer == "ability" and lb.BrainConf.load({"prefer": "SPEED"}).prefer == "speed"
     assert lb.BrainConf.load({"prefer": "whatever"}).prefer == "ability"
 
@@ -2435,3 +2436,42 @@ def test_the_last_seven_days_add_up_by_day_and_mark_the_day_the_model_changed(en
     clock["t"] = day0 + 10 * 86400                         # 只留最近 7 天
     turn(100, 10000.0, 20.0)
     assert sorted(b._state["days"]) == [time.strftime("%Y-%m-%d", time.localtime(day0 + 10 * 86400))]
+
+
+# ---------------------------------------------------------------- 12-06 他：“我没要求过一句 150s 啊，不都是看 tok/s 吗”
+def test_ability_first_goes_by_tok_s_not_by_seconds_per_turn(tmp_path):
+    """他截图：Qwen4-35B 写 16 tok/s 被写成“一句 150 秒以内的里面能力最强的”，另一个 15 tok/s 的写“一句约 191 秒，比你能等的久”。"""
+    strong = sized(tmp_path / "Qwen3.8-27B-IQ4_XS.gguf", 14.5, experts=0, name="Qwen3.8 27B")
+    moe = sized(tmp_path / "Qwen3.6-35B-A3B-Q4_K_M.gguf", 19.7, experts=128, name="Qwen3.6 35B A3B")
+    found = [{"path": str(strong), "name": strong.name}, {"path": str(moe), "name": moe.name}]
+    hw = {"vram_gb": 15.9, "ram_gb": 31.9, "vram_free_gb": 13.0, "ram_free_gb": 12.0}
+    # 一句要 400 秒（他们聊天读得多），但每秒写 11 tok：能用，能力更强 → 挑它
+    m = {str(strong): {"write": 11.0, "read": 60.0, "turn": 400.0}, str(moe): {"write": 40.0, "read": 300.0, "turn": 30.0}}
+    rows = lb.rank_models(found, hw, measured=lambda p: m.get(p), usable=lb.USABLE)
+    best = next(r for r in rows if r["verdict"] == "best")
+    assert best["name"] == strong.name and best["why"].startswith("能力优先：每秒能写 10 tok 以上") and "秒以内" not in best["why"]
+    other = next(r for r in rows if r["name"] == moe.name)
+    assert "能等" not in other["why"] and "秒" not in other["why"]
+    # 强的只有 6 tok/s（不到 10）：挑能写到 10 的
+    m[str(strong)] = {"write": 6.0, "read": 60.0, "turn": 90.0}
+    rows = lb.rank_models(found, hw, measured=lambda p: m.get(p), usable=lb.USABLE)
+    assert next(r for r in rows if r["verdict"] == "best")["name"] == moe.name
+    assert "每秒只写 6 tok，不到 10" in next(r for r in rows if r["name"] == strong.name)["why"]
+    # 都不到 10：能力够的里面挑最快的
+    m[str(moe)] = {"write": 8.0, "read": 100.0, "turn": 60.0}
+    best = next(r for r in lb.rank_models(found, hw, measured=lambda p: m.get(p), usable=lb.USABLE) if r["verdict"] == "best")
+    assert best["name"] == moe.name and best["why"].startswith("哪个都写不到每秒 10 tok")
+
+
+def test_a_backup_with_about_the_same_ability_is_called_slower_not_weaker(tmp_path):
+    """他截图：同一个模型的 Q4_K_M（每秒 15）排在 IQ3_S（每秒 16）后面，理由写成别的；能力同一档时说清楚是慢一点。"""
+    a = sized(tmp_path / "Qwen3.8-27B-IQ4_XS.gguf", 14.5, experts=0, name="Qwen3.8 27B")
+    b = sized(tmp_path / "Qwen3.8-27B-Q4_K_M.gguf", 16.5, experts=0, name="Qwen3.8 27B")
+    found = [{"path": str(a), "name": a.name}, {"path": str(b), "name": b.name}]
+    hw = {"vram_gb": 15.9, "ram_gb": 31.9, "vram_free_gb": 13.0, "ram_free_gb": 12.0}
+    m = {str(a): {"write": 16.0, "read": 200.0, "turn": 100.0}, str(b): {"write": 15.0, "read": 190.0, "turn": 190.0}}
+    rows = lb.rank_models(found, hw, measured=lambda p: m.get(p), usable=lb.USABLE)
+    best = next(r for r in rows if r["verdict"] == "best")
+    other = next(r for r in rows if r is not best)
+    assert best["name"] == a.name and other["why"] == "备选：能力差不多，写得比她用的那个慢一点"
+    assert "能等" not in other["why"] and "秒" not in other["why"]

@@ -46,6 +46,7 @@ def _gb(x) -> str:
 
 def report(brain, problem: str) -> str:
     """一份情况说明（大白话 + 数字），给想办法的模型看。"""
+    from .local_brain import USABLE
     lines = [f"## 现在的问题\n{problem}"]
     hw = brain.hardware() or {}
     v = brain.vram or {}
@@ -69,7 +70,9 @@ def report(brain, problem: str) -> str:
                  f"- 测速（读约 1500 字的提示、写 128 字）：{json.dumps(real_bench, ensure_ascii=False) if real_bench else '没测过'}\n"
                  f"- 真实聊天时：{json.dumps(real_live, ensure_ascii=False) if real_live else '没记到'}"
                  "（read/write 是每秒多少个 token，turn 是一句平常的话大概几秒）\n"
-                 f"- 他能等多久：聊天约 {brain.wait_ok():.0f} 秒（从他的反应学的）")
+                 + (f"- 挑模型的规则：能力优先，每秒写 {USABLE:.0f} 个 token 以上算能用（他 12-06 定的），能用的里面挑能力最强的"
+                    if getattr(brain, "ability_first", lambda: False)() else
+                    f"- 他能等多久：聊天约 {brain.wait_ok():.0f} 秒（从他的反应学的）"))
     try:
         ct = brain.chat_turns() if hasattr(brain, "chat_turns") else None
     except Exception:  # noqa: BLE001

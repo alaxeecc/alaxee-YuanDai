@@ -42,8 +42,9 @@ from . import net as netmod
 
 PORT = 8091
 ALIAS = "yuandai-brain"
-PICK_V = 4                 # 挑模型的规则版本：规则改了，以前挑的重新挑一次（#67 先看能力再看速度；#68 参数量从张量数出来；
-                           # #83 不再因为“快”换成弱得多的模型——11/29 她把 27B 换成了 4B）
+PICK_V = 5                 # 挑模型的规则版本：规则改了，以前挑的重新挑一次（#67 先看能力再看速度；#68 参数量从张量数出来；
+                           # #83 不再因为“快”换成弱得多的模型——11/29 她把 27B 换成了 4B；
+                           # 12-06 能力优先改按 tok/s：每秒写 USABLE 以上算能用，不再按“一句 150 秒”）
 RELEASES = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15"
 HF_HOSTS = ("https://huggingface.co", "https://hf-mirror.com")   # 第二个是国内镜像
 MS_HOST = "https://modelscope.cn"      # 魔搭社区：unsloth 的模型在这里有一模一样的副本，国内最快
@@ -101,10 +102,11 @@ MEMORY_ERROR = re.compile(r"outofdevicememory|out of memory|failed to allocate|u
 TRIAL_V = 2                # 试模型的规则版本：改了以后，以前试过的（7 天内不再试）重新可以试一次（#84 试的时候慢得不对劲先调设置）
 SUSPECT = 0.5              # 只试了一种设置、测出来不到估计速度的一半：多半是那种设置不对，不当真（不拿它排名次）
 THINK_SHARE = 0.5          # 聊天时：他能等的时间里，拿多少当“这句想完答完”的目标（剩下的留给读新内容、答得长）
-# 2026-12-02 他说：“就算慢我们也得有意义啊，我还是更想要尽量能力强些，我也能让她帮我做些事，不然毫无作用”。
-# 能力优先时挑模型、判断“太慢要换”都按这个：一句 150 秒以内的里面挑能力最强的（27B 在他电脑上实测 63–84 秒）。
-# 读多少背景、想多久仍按他平常能等的（patience），不然每句更慢。
-ABILITY_WAIT = 150.0
+# 2026-12-02 他说：“就算慢我们也得有意义啊，我还是更想要尽量能力强些”。12-06 他定了规则：“首先选择能力够强的模型，
+# 然后再考虑速度，一般每秒写 10 token 左右就算能运行了，主要看能力”；他没要过“一句 150 秒”（以前按这个卡，12-06 他问
+# “这是什么规则，不都是看 tok/s 吗”）。能力优先时挑模型、判断“太慢要换”都按每秒写多少：USABLE 以上的里面挑能力最强的；
+# 都到不了就挑能力够的里面最快的。读多少背景、想多久仍按他平常能等的（patience），不然每句更慢。
+USABLE = 10.0
 TURN_BAD = 40.0            # 不知道他能等多久时（没接 patience）：一句平常的话要这么多秒以上算太慢
 DOCTOR_GAP = 12 * 3600     # 同一个问题自己想办法，隔这么久才再想一次（想过的办法和结果都记着）
 DOCTOR_PER_DAY = 4
@@ -134,7 +136,7 @@ class BrainConf:
     port: int = PORT
     extra: str = ""                # 额外参数（高手用），原样加在后面
     exclude: list = field(default_factory=list)   # 不让她用的模型文件（完整路径）
-    prefer: str = "ability"        # 挑模型：ability 能力优先（一句 ABILITY_WAIT 秒以内都算等得起）/ speed 按他能等多久挑
+    prefer: str = "ability"        # 挑模型：ability 能力优先（每秒写 USABLE tok 以上都算能用）/ speed 按他能等多久挑
 
     @classmethod
     def load(cls, raw) -> "BrainConf":
@@ -867,10 +869,11 @@ def est_turn(write: float, read: float | None = None, work: tuple | None = None)
 
 def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], str] | None = None,
                 measured: Callable[[str], dict | None] | None = None, wait: float | None = None,
-                work: tuple | None = None) -> list[dict]:
+                work: tuple | None = None, usable: float | None = None) -> list[dict]:
     """找到的模型各打个分、写上为什么用 / 不用，最好的排第一（verdict == "best"）。
     wait（他聊天时能等几秒，patience.py）知道的话，就是“最优解”的定义：一句话能在他等得起的时间里答完的模型里，
     挑能力最强的；都答不完就挑最快的。不知道就按老规则（够快就不再比速度，比能力）。
+    usable（每秒写几个 token 算能用，能力优先时给 USABLE）给了就按它：能用的里面挑能力最强的，都不能用就挑最快的；不看一句几秒。
     规则：能对话、放得下、不太慢的里面，先要能力够（不小于 MIN_ABILITY、不低于最强的那个的六成），
     再看够不够快（够快就不再比速度），最后比能力；MTP 只在前面都差不多时加分。"""
     ex = {str(Path(x)).lower() for x in exclude or ()}
@@ -894,13 +897,13 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
             row.update(verdict="broken", why=broken)
         elif not a["fits"]:
             row.update(verdict="no", why=f"太大，这台电脑放不下（{info.get('gb')} GB）：大部分要从硬盘读，"
-                                         f"估计每秒只能写 {a['speed']:.1f} 个字")
+                                         f"估计每秒只能写 {a['speed']:.1f} tok")
         elif a["speed"] and a["speed"] < TOO_SLOW and a.get("disk") and not a.get("measured"):
             # 要从硬盘读、估出来又太慢：不拿它“慢也比没有强”地顶上（内存也挤，整台电脑都会卡）
             row.update(verdict="no", why=f"现在用不了：有约 {a['disk']:g} GB 显存和空着的内存放不下，要从硬盘读，"
-                                         f"估计每秒只能写 {a['speed']:.1f} 个字（内存被别的程序占着；空出来了她会再看）")
+                                         f"估计每秒只能写 {a['speed']:.1f} tok（内存被别的程序占着；空出来了她会再看）")
         elif a["speed"] and a["speed"] < TOO_SLOW:
-            row.update(verdict="slow", why=f"太慢（{'实测' if a.get('measured') else '估计'}每秒只能写 {a['speed']:.0f} 个字）")
+            row.update(verdict="slow", why=f"太慢（{'实测' if a.get('measured') else '估计'}每秒只能写 {a['speed']:.0f} tok）")
         else:
             row.update(verdict="ok", why="")
         rows.append(row)
@@ -919,6 +922,10 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
 
         def key(r):
             ab = round(r["ability"] / max(strongest * 0.08, 0.5))
+            if usable:
+                fast = r["speed"] >= usable
+                return (r["verdict"] == "ok", fast, ab if fast else 0, 0 if fast else r["speed"],
+                        bool(r.get("mtp")), r["speed"], r.get("mtime", 0))
             if wait:
                 fast = r["turn_est"] <= wait
                 return (r["verdict"] == "ok", fast, ab if fast else 0, 0 if fast else -r["turn_est"],
@@ -929,9 +936,10 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
         if good:
             good[0]["verdict"] = "best"
             g = good[0]
-            if wait and wait >= ABILITY_WAIT and g["turn_est"] <= wait:
-                g["why"] = (f"能力优先：一句 {wait:.0f} 秒以内的里面能力最强的（{'实测' if g.get('measured') else '估计'}"
-                            f"一句约 {g['turn_est']:.0f} 秒）")
+            if usable and g["speed"] >= usable:
+                g["why"] = f"能力优先：每秒能写 {usable:.0f} tok 以上的里面能力最强的"        # 速度那一行另外写着，这里不重复
+            elif usable:
+                g["why"] = f"哪个都写不到每秒 {usable:.0f} tok：能力够的里面它最快"
             elif wait and g["turn_est"] <= wait:
                 g["why"] = (f"你等得起的里面能力最强的（{'实测' if g.get('measured') else '估计'}一句约 {g['turn_est']:.0f} 秒，"
                             f"你大概能等 {wait:.0f} 秒）")
@@ -945,7 +953,14 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
             if strongest < MIN_ABILITY:
                 good[0]["why"] = f"电脑上只有小模型（约 {good[0]['total']:g}B），能力偏弱，建议下载推荐的模型"
             for r in good[1:]:
-                if wait and r["turn_est"] > wait:
+                if usable and r["speed"] < usable:
+                    slow_why = f"备选：每秒只写 {r['speed']:.0f} tok，不到 {usable:.0f}"
+                elif usable and key(r)[2] == key(good[0])[2] and r["speed"] < good[0]["speed"]:
+                    # 同一个模型换个量化这种：能力差不多（同一档），比的是快慢（他 12-06 截图里 Q4_K_M 被写成“能力弱一点”）
+                    slow_why = "备选：能力差不多，写得比她用的那个慢一点"
+                elif usable:
+                    slow_why = ""
+                elif wait and r["turn_est"] > wait:
                     slow_why = f"备选：一句约 {r['turn_est']:.0f} 秒，比你能等的久"
                 else:
                     slow_why = "备选：比她用的那个慢" if key(r)[1] < key(good[0])[1] else ""
@@ -1014,9 +1029,9 @@ def load_error(tail: str) -> tuple[str, str]:
 
 def pick_model(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], str] | None = None,
                measured: Callable[[str], dict | None] | None = None, wait: float | None = None,
-               work: tuple | None = None) -> dict | None:
+               work: tuple | None = None, usable: float | None = None) -> dict | None:
     """在找到的模型里挑一个：能力够的里面挑够快的（不是光挑最快的——小模型快但弱）。"""
-    best = next((r for r in rank_models(found, hw, exclude, bad, measured, wait, work) if r["verdict"] == "best"), None)
+    best = next((r for r in rank_models(found, hw, exclude, bad, measured, wait, work, usable) if r["verdict"] == "best"), None)
     return best
 
 
@@ -1603,13 +1618,14 @@ class LocalBrain:
             self._scan_bg()                          # 设置页要列出电脑上所有模型：后台找
             return {"path": last, "name": Path(last).name, "source": "她挑的", **read_gguf(Path(last))}
         self._scan()
-        best = pick_model(self.found, self.hw_now(), c.exclude, self.why_bad, self.measured, self.wait_ok(), work=self.work())
+        best = pick_model(self.found, self.hw_now(), c.exclude, self.why_bad, self.measured, **self.rule())
         self._maybe_newer_engine()
         if best:
             self._state["model"] = best["path"]
             self._state["pick_v"] = PICK_V
             self._save_state()
-            return {**best, "source": "她在电脑上找到的（你等得起的里面能力最强的）"}
+            return {**best, "source": "她在电脑上找到的（" + ("每秒能写 10 tok 以上的里面能力最强的" if self.ability_first()
+                                                            else "你等得起的里面能力最强的") + "）"}
         return {}
 
     def _repick_why(self, last: str | None, ex: set) -> str:
@@ -1631,9 +1647,9 @@ class LocalBrain:
         if bad:
             return f"它用不了（{bad}）"
         if self._slow_and_replaceable(last):
-            return "实测太慢，他等不起，有更合适的"
+            return "实测太慢，有更合适的"
         if self._no_room(last):
-            return "现在内存放不下它（别的程序占着），会慢得等不起"
+            return "现在内存放不下它（别的程序占着），会慢得没法用"
         return ""
 
     def _note_repick(self, before: str | None) -> None:
@@ -1654,17 +1670,18 @@ class LocalBrain:
         except Exception:  # noqa: BLE001
             return 0.0
         disk = float(a.get("disk") or 0)
-        if disk and a.get("speed") and est_turn(a["speed"], work=self.work()) > self.wait_ok() * 1.5:
+        if disk and a.get("speed") and self.slow({"write": float(a["speed"]) * 1.5,
+                                                  "turn": est_turn(a["speed"], work=self.work()) / 1.5}):
             return disk
         return 0.0
 
     def _slow_and_replaceable(self, path: str) -> bool:
-        """上次挑的实测太慢（一句要 TURN_BAD 秒以上），而且按实测重新排有别的能力够的模型排在前面。"""
+        """上次挑的实测太慢（slow），而且按实测重新排有别的能力够的模型排在前面。"""
         real = self.live(path) or self.measured(path)
-        if not real or float(real.get("turn") or 0) <= self.wait_ok():
+        if not self.slow(real):
             return False
         self._scan()
-        best = pick_model(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok(), work=self.work())
+        best = pick_model(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, **self.rule())
         return bool(best and str(Path(best["path"])).lower() != str(Path(path)).lower())
 
     def _scan(self) -> None:
@@ -1769,7 +1786,7 @@ class LocalBrain:
         """设置页的模型列表：每个找到的模型，她用不用、为什么。"""
         if not self.found:
             return []
-        rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok(), work=self.work())
+        rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, **self.rule())
         using = self.model.get("path", "")
         out = []
         for r in rows:
@@ -2514,7 +2531,7 @@ class LocalBrain:
                 try:
                     one = self.bench()
                     results.append({"profile": asdict(prof), **one, "at": time.time()})
-                    self.away(f"试了设置“{prof.name()}”：每秒写 {one['write']:.0f} 字，一句约 {one['turn']:.0f} 秒")
+                    self.away(f"试了设置“{prof.name()}”：每秒写 {one['write']:.0f} tok，一句约 {one['turn']:.0f} 秒")
                 except Exception as e:  # noqa: BLE001
                     results.append({"profile": asdict(prof), "failed": True, "error": str(e)[:200], "at": time.time()})
                 self._save_state()
@@ -2648,9 +2665,24 @@ class LocalBrain:
             return TURN_BAD
 
     def wait_ok(self) -> float:
-        """挑模型、判断“慢得要换”时一句最多算多少秒：能力优先（默认，他 12-02 说的）时至少 ABILITY_WAIT。"""
-        w = self.patience()
-        return max(w, ABILITY_WAIT) if self.conf().prefer == "ability" else w
+        """按“他能等多久”挑模型时（prefer=speed）一句最多算多少秒。能力优先（默认）不看这个，看 slow()。"""
+        return self.patience()
+
+    def ability_first(self) -> bool:
+        return self.conf().prefer != "speed"
+
+    def rule(self) -> dict:
+        """rank_models / pick_model 用哪条规则：能力优先按每秒写多少（USABLE），按速度挑按他能等多久。"""
+        return {"usable": USABLE, "work": self.work()} if self.ability_first() else {"wait": self.patience(), "work": self.work()}
+
+    def slow(self, real: dict | None) -> bool:
+        """这个速度（{"write", "turn"}，实测或估的）算不算慢得没法用：能力优先时每秒写不到 USABLE，不然一句超过他能等的。"""
+        if not real:
+            return False
+        if self.ability_first():
+            w = float(real.get("write") or 0)
+            return 0 < w < USABLE
+        return float(real.get("turn") or 0) > self.patience()
 
     def context_chars(self) -> int | None:
         """发给模型的内容最多多少字：万一要整段重读（换了话题、缓存被挤掉），也不超过他能等的两倍时间。
@@ -2913,8 +2945,7 @@ class LocalBrain:
 
     def too_slow(self) -> bool:
         # 一部分放在硬盘上（placement.disk_gb）不算慢：看实测（2026-12-14 他说在意的是体验，不是放在哪）
-        real = self.speed_now()
-        return bool(real and float(real.get("turn") or 0) > self.wait_ok())
+        return self.slow(self.speed_now())
 
     def measured(self, path: str, raw: bool = False) -> dict | None:
         """这个模型在现在的引擎上实测过的最好成绩 {"write", "read", "turn"}（没测过 = None）。
@@ -2954,7 +2985,7 @@ class LocalBrain:
         """该不该换个模型试试：按“能力够 → 够快（实测优先）→ 能力”排第一的不是现在这个，而且还没在这个引擎上试过。"""
         if self.conf().gguf or not self.model.get("path") or not self.found:
             return None
-        rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok(), work=self.work())
+        rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, **self.rule())
         here = str(Path(self.model["path"])).lower()
         engine = str(self.engine_path() or "")
 
@@ -2977,7 +3008,7 @@ class LocalBrain:
         if mine is not None and mine.get("ability"):
             return next((r for r in rows if r["verdict"] in ("best", "ok", "slow") and str(Path(r["path"])).lower() != here
                          and float(r.get("ability") or 0) > float(mine["ability"]) * 1.05
-                         and float(r.get("turn_est") or 1e9) <= self.wait_ok() * 1.5
+                         and not self.slow({"write": float(r.get("speed") or 0) * 1.5, "turn": float(r.get("turn_est") or 1e9) / 1.5})
                          and fresh(r) and not self.measured(r["path"])), None)
         return None
 
@@ -2993,7 +3024,7 @@ class LocalBrain:
         if time.time() - float(tried.get("at", 0)) < 3600:
             return False
         theirs, mine = float(best["turn"]), float(now["turn"])
-        return theirs < mine * 0.8 or (mine > self.wait_ok() >= theirs)
+        return theirs < mine * 0.8 or (self.slow(now) and not self.slow(best))
 
     def ability_of(self, path: str) -> float:
         try:
@@ -3009,14 +3040,13 @@ class LocalBrain:
         if not path or str(Path(path)).lower() == str(Path(cand.get("path", ""))).lower():
             return False
         real = self.live(path) or self.measured(path)
-        if real and real.get("turn"):
-            turn = float(real["turn"])
-        else:                                   # 还没测过：按估的
+        if not (real and real.get("turn")):     # 还没测过：按估的
             try:
-                turn = est_turn(assess({"path": path, **read_gguf(Path(path))}, self.hw_now()).get("speed") or 0, work=self.work())
+                sp = float(assess({"path": path, **read_gguf(Path(path))}, self.hw_now()).get("speed") or 0)
             except Exception:  # noqa: BLE001
                 return False
-        if turn > self.wait_ok():
+            real = {"write": sp, "turn": est_turn(sp, work=self.work())}
+        if self.slow(real):
             return False
         mine = self.ability_of(path)
         theirs = float(cand.get("ability") or 0) or self.ability_of(cand.get("path", ""))
@@ -3064,24 +3094,25 @@ class LocalBrain:
             if real:
                 real = {**real, "turn": self._turn_of(real)}
             was_t = self._turn_of(prev_real) if prev_real.get("turn") else 0.0
-            # 快 20% 以上就换——只在不是换成弱得多的模型时（现在这个他等得起，就不为了快把她换笨）
-            better = bool(real and (not was_t or real["turn"] < was_t * 0.8)
+            # 按速度挑时：快 20% 以上就换——只在不是换成弱得多的模型时（现在这个他等得起，就不为了快把她换笨）。
+            # 能力优先时不因为快就换（快的往往弱一点）：只看实测以后按规则排第一的是不是它
+            better = bool(not self.ability_first() and real and (not was_t or real["turn"] < was_t * 0.8)
                           and not self.downgrade(cand, prev))
             if real and not better and self.found:
-                # 没更快，但按最优解（他等得起的里面最聪明的）实测以后排第一的就是它：也留下
-                top = pick_model(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok(), work=self.work())
+                # 实测以后按规则（能力优先：每秒 10 tok 以上的里面最强的）排第一的就是它：也留下
+                top = pick_model(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, **self.rule())
                 better = bool(top and str(Path(top["path"])).lower() == str(Path(cand["path"])).lower()
-                              and real["turn"] <= self.wait_ok())
+                              and (self.ability_first() or real["turn"] <= self.wait_ok()))
             was = prev.get("name") or Path(prev.get("path") or "?").name
             was_turn = f"一句约 {was_t:.0f} 秒" if was_t else ""
-            self.away(f"试了模型 {name}：" + (f"每秒写 {real['write']:.0f} 字，一句约 {real['turn']:.0f} 秒，"
+            self.away(f"试了模型 {name}：" + (f"每秒写 {real['write']:.0f} tok，一句约 {real['turn']:.0f} 秒，"
                                             + (f"换成它了（原来的 {was}" + (f" {was_turn}" if was_turn else "") + "）" if better
                                                else f"不如原来的，换回 {was} 了") if real else f"开不起来，换回 {was} 了"))
             if better:
                 self._state["model"], self._state["pick_v"] = cand["path"], PICK_V
                 self._save_state()
-                old = f"原来的 {prev.get('name')} 每秒 {prev_real.get('write', '?')} 字" if prev_real else ""
-                self.switched = f"换用了 {name}：实测每秒写 {real['write']:.0f} 字、一句约 {real['turn']:.0f} 秒" + (f"（{old}）" if old else "")
+                old = f"原来的 {prev.get('name')} 每秒 {prev_real.get('write', '?')} tok" if prev_real else ""
+                self.switched = f"换用了 {name}：实测每秒写 {real['write']:.0f} tok、一句约 {real['turn']:.0f} 秒" + (f"（{old}）" if old else "")
                 self.note = ""
                 return True
             if self.model.get("path") != prev.get("path") or self.status != READY:
@@ -3320,8 +3351,9 @@ class LocalBrain:
             return ""
         if self.status == READY and self.too_slow() and self.trial_target() is None:
             real = self.speed_now() or {}
-            return (f"太慢：一句平常的话约 {real.get('turn', 0):.0f} 秒（读每秒 {real.get('read')}、写每秒 {real.get('write')} 个 token），"
-                    f"他大概只能等 {self.wait_ok():.0f} 秒；能换的模型都试过了 / 没有能力够的")
+            return (f"太慢：写每秒 {real.get('write')} 个 token（读每秒 {real.get('read')}，一句平常的话约 {real.get('turn', 0):.0f} 秒），"
+                    + (f"不到每秒 {USABLE:.0f}" if self.ability_first() else f"他大概只能等 {self.wait_ok():.0f} 秒")
+                    + "；能换的模型都试过了 / 没有能力够的")
         if self.status == READY and self.tuned() and self.underperforming():
             lag = self.lag() or {}
             return (f"比该有的慢很多：按模型放的位置（{self._where()}），这台电脑每秒应该能写约 {lag.get('ideal')} 个 token，"
@@ -3389,12 +3421,12 @@ class LocalBrain:
         do = act.get("do")
         if do == "switch_model":
             want = str(Path(str(act.get("path") or ""))).lower()
-            rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, self.wait_ok(), work=self.work())
+            rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, **self.rule())
             row = next((r for r in rows if str(Path(r["path"])).lower() == want), None)
             if row is None or row["verdict"] in ("no", "bad", "excluded", "broken", "weak"):
                 return f"没换：{Path(want).name or '?'} 不能用（{(row or {}).get('why') or '列表里没有'}）"
             if self.downgrade(row):
-                return f"没换：{Path(want).name} 比现在这个弱得多，现在这个你等得起，不为了快把她换笨"
+                return f"没换：{Path(want).name} 比现在这个弱得多，现在这个够快，不为了快把她换笨"
             if self.model.get("path") and str(Path(self.model["path"])).lower() == want:
                 return "没换：就是现在这个"
             ok = self.try_model(row, urgent=True)

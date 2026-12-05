@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #313 | ARENA | 他 12-06：“我没要求过一句 150s，不都是看 tok/s 吗”。去掉 `ABILITY_WAIT`，能力优先按 `USABLE`=10 tok/s 挑模型、判断太慢（`yuandai/local_brain.py` `rule` / `slow`），试新模型不再因为快 20% 换成弱的；`PICK_V`=5 重挑一次；理由文字不再出现“比你能等的久” | 他电脑上重挑后还是不是 Qwen4-35B（16 tok/s）；没实测的估计速度偏高时会不会先挑一个其实不到 10 的强模型（测完会按实测换） |
 | #312 | ARENA | 本地模型页第 3 批：每句聊天记进当天的账（`yuandai/local_brain.py` `_note_day` / `speed_days`，只留 7 天），页面画最近 7 天写 tok/s 曲线（10 tok/s 虚线、换模型那天竖线）；换了模型答的那句回答下面写明原因（`yuandai/agent.py` `_swap` → `stats.swap`） | 本机日期跨天时是否记对；`switched` 判断（一天用了两个模型也算）是否合理；swap 只取答话那一步的换模型、不含检查那一步 |
 | #311 | ARENA | 他 12-06：本地模型页“更多细节”去掉和上面重复的，分四组（要注意的 / 为什么这样跑 / 读过的能不能接着用 / 她自己做的）；体检“你可以做的”不再叫他关程序（`yuandai/local_brain.py`）；顶上换模型面板高度跟着窗口、模型列表自己滚（`yuandai/webui/app.js` `fitSwitcher`）；③④ 影响能力不做（`docs/PLAN_BRAIN_PAGE.md`） | 分组标题是否好懂；有没有该留却被去掉的条目；矮窗口（≤700px）下面板能不能滚到底 |
 | #310 | ARENA | 他 12-06 第四问回“做”①②：本机大脑只开一路时，聊天那段被检查 / 后台的事挤掉前存到硬盘、下一句读回来（`yuandai/brain_slot.py`，模型放不下显卡时 `--cache-ram 0`）；记这次聊天、整理记忆、过日子、从弯路里学、自己出题等他停下 3 分钟再发（`yuandai/models.py`）；重读原因多了 evicted | 真机上 llama.cpp 存 / 读混合结构模型（带 checkpoints）是否都成功、一次几秒；`--cache-ram 0` 后内存是否真的空出来；DEFERRABLE 里有没有漏掉 / 不该等的 |
