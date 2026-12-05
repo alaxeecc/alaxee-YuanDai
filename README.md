@@ -121,7 +121,8 @@
 - [PI 仓库调查报告](docs/PI_INVESTIGATION_REPORT.md)（迁移前写成，仅供参考）
 - [ALAXEE Personal Intelligence](memory/README.md)
 - [远黛的长期记忆（当前实现）与 PI 的对应关系](docs/MEMORY.md)
-- [自我改进的第一版（已停用：要点按钮、要批准）](docs/SELF_IMPROVEMENT.md)；现在她自己进化，见 `yuandai/evolve.py`
+- [她自己进化（现行机制）](docs/EVOLVE.md)，代码 `yuandai/evolve.py`；[自我改进的第一版（已停用：要点按钮、要批准）](docs/SELF_IMPROVEMENT.md)
+- [打造成最顶级、会自己进化的 Agent：现状盘点与下一步](docs/TOP_AGENT.md)
 - [屏幕小世界（初版）：世界状态、连续生活线、大脑↔身体实时协议、网页临时窗口](docs/WORLD.md)
 - [UE5 形象（粗版）：让 MetaHuman 跟着远黛的表情、口型和状态动](docs/UE5.md)
 - [花费与省钱：记账、每月预算、UE 开着时本机模型让出显卡、备用模型](docs/COST.md)
