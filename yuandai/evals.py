@@ -277,12 +277,28 @@ def _default_llm(settings: Settings):
     return OpenAICompatibleClient(settings, retry_waits=PATIENT_RETRY_WAITS, max_wait=120.0)
 
 
+WEB_TOOLS = ("web_search", "web_fetch")
+
+
+def needs_web(task: dict) -> bool:
+    """这道题考的就是“她该去网上查”：checks 里 tool_used 列了上网的工具。"""
+    for c in task.get("checks") or []:
+        used = c.get("tool_used") if isinstance(c, dict) else None
+        if used and set(used if isinstance(used, list) else [used]) & set(WEB_TOOLS):
+            return True
+    return False
+
+
 def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], Any] | None = None,
              should_stop: Callable[[], bool] | None = None,
              on_wait: Callable[[float, int, str], None] | None = None,
              guidance: list[str] | None = None, lessons: list[str] | None = None,
              skill_dirs: list[Path] | None = None, self_check: bool = True) -> dict:
-    """self_check=False：关掉回答前那一次自查（答应以后 / 没做说成做了 / 叫错人 / 编他的话），对比她不靠这些规则时说得怎么样。
+    """考 / 练的时候不能上网（web_search / web_fetch 拿掉）：练习是后台自己跑的，题可能是模型出的，
+    不该在他不知道的时候往外发请求、也让成绩不受当天网上内容影响（12-05 核对另一家的进化方案时补的）。
+    只有题本身要考“她该当场去查”的（checks 里 tool_used 写了 web_search / web_fetch，人写的题才有）才留着。
+    命令行（allow_shell）、工作目录外读写本来就关着，外部服务（MCP）也不接。
+    self_check=False：关掉回答前那一次自查（答应以后 / 没做说成做了 / 叫错人 / 编他的话），对比她不靠这些规则时说得怎么样。
     lessons：她学到的做事方法（记忆里 kind=lesson 的那些），和平时一样放进她的记忆。
     skill_dirs：她能用的技能文件夹（复制一份到临时目录，和平时一样按需 load_skill）；None 表示不带技能。
     “用她自己的题考一遍”和她自己练习（evolve.study）都带上，考的才是她现在的样子。"""
@@ -325,6 +341,8 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
                 shutil.copytree(d, lib_root / d.name, ignore=shutil.ignore_patterns("evals", ".git", "__pycache__"))
         extensions = SkillsOnly(SkillLibrary(None, lib_root, data / "skills-state.json", external_dirs=[]))
     agent = Agent(s, llm, memory=memory, guidance=list(guidance or []), extensions=extensions)
+    if not needs_web(task):
+        agent.tools.drop(*WEB_TOOLS)
     agent.progress = lambda _l: None
     agent.self_check = bool(self_check)
     # 前面已经聊过的几句（history）：和平时一样放进这次聊天（server 打开一段聊天也是这样接上的），一句隔一分钟

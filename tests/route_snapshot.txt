@@ -23,6 +23,7 @@ GET /api/mcp/config
 GET /api/mcp/oauth/callback
 GET /api/media/{name}
 GET /api/memories
+GET /api/memories/recently-deleted
 GET /api/memory/meaning
 GET /api/models/all
 GET /api/models/current
@@ -31,6 +32,7 @@ GET /api/network
 GET /api/outings
 GET /api/paint
 GET /api/pi
+GET /api/pi/settings/asks
 GET /api/ping
 GET /api/platforms
 GET /api/self_repair
@@ -101,6 +103,7 @@ POST /api/mcp/reload
 POST /api/memories
 POST /api/memories/merge
 POST /api/memories/organize
+POST /api/memories/recently-deleted/{memory_id}/take-back
 POST /api/memories/{memory_id}/forget
 POST /api/memories/{memory_id}/purge
 POST /api/memories/{memory_id}/restore
@@ -120,6 +123,7 @@ POST /api/pi/config
 POST /api/pi/login
 POST /api/pi/logout
 POST /api/pi/session
+POST /api/pi/settings/resolve
 POST /api/pi/signup
 POST /api/pi/sync
 POST /api/platforms/owned/{name}/remove

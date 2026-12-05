@@ -86,17 +86,58 @@ def test_changes_flow_both_ways_and_newer_wins(shim, tmp_path):
     assert sa.sync(a.client)["pulled"] == ["env"]
     assert (tmp_path / "A" / ".env").read_text(encoding="utf-8") == "YUANDAI_API_KEY=sk-2\n"
 
-    # 两边都改了：B 后改 → 用 B 的；A 再同步时拿到 B 的
-    write(tmp_path / "A" / ".env", "YUANDAI_API_KEY=sk-A\n", mtime=time.time() - 50)
-    write(tmp_path / "B" / ".env", "YUANDAI_API_KEY=sk-B\n")
-    assert sb.sync(b.client)["pushed"] == ["env"]
+    # 两边都改了（不是要问他的那几样）：B 后改 → 用 B 的；A 再同步时拿到 B 的
+    write(tmp_path / "A" / "address.json", '{"call": "主人"}')
+    sa.sync(a.client)
+    sb.sync(b.client)
+    write(tmp_path / "A" / "address.json", '{"call": "A"}', mtime=time.time() - 50)
+    write(tmp_path / "B" / "address.json", '{"call": "B"}')
+    assert sb.sync(b.client)["pushed"] == ["address"]
     r = sa.sync(a.client)
-    assert r["pulled"] == ["env"] and (tmp_path / "A" / ".env").read_text(encoding="utf-8") == "YUANDAI_API_KEY=sk-B\n"
-    assert any(p.read_text(encoding="utf-8") == "YUANDAI_API_KEY=sk-A\n" for p in (tmp_path / "A" / "pi" / "settings_backup").glob("env-*.bak"))
+    assert r["pulled"] == ["address"] and (tmp_path / "A" / "address.json").read_text(encoding="utf-8") == '{"call": "B"}'
+    assert any(p.read_text(encoding="utf-8") == '{"call": "A"}' for p in (tmp_path / "A" / "pi" / "settings_backup").glob("address-*.bak"))
+    assert sa.summary()["asks"] == []
 
     # 云端也留着上一份（覆盖错了能找回）
     prev = a.client.rpc("pi_settings_get", names=["env"], prev=True)["settings"]
-    assert prev[0]["body"] == "YUANDAI_API_KEY=sk-2\n"
+    assert prev[0]["body"] == "YUANDAI_API_KEY=sk-1\n"
+
+
+def test_key_and_mcp_conflicts_wait_for_his_pick(shim, tmp_path):
+    """12-05 他定的：MCP 等配置两边都改了（冲突），本机确认后才生效；不冲突照常自动同步。"""
+    a, sa, _ = machine(shim, tmp_path / "A", first=True)
+    write(tmp_path / "A" / ".env", "YUANDAI_API_KEY=sk-1\n")
+    write(tmp_path / "A" / "mcp.json", '{"mcpServers": {}}')
+    sa.sync(a.client)
+    b, sb, applied = machine(shim, tmp_path / "B")
+    sb.sync(b.client)
+    applied.clear()
+
+    # 两台都改了 Key 和 MCP：A 先发上去；B 后改（更新）也不自动盖，也不自动拉
+    write(tmp_path / "A" / ".env", "YUANDAI_API_KEY=sk-A\n")
+    write(tmp_path / "A" / "mcp.json", '{"mcpServers": {"a": {"command": "a"}}}')
+    assert set(sa.sync(a.client)["pushed"]) == {"env", "mcp"}
+    write(tmp_path / "B" / ".env", "YUANDAI_API_KEY=sk-B\n", mtime=time.time() + 100)
+    write(tmp_path / "B" / "mcp.json", '{"mcpServers": {"b": {"command": "b"}}}', mtime=time.time() - 100)
+    assert sb.sync(b.client) == {"pulled": [], "pushed": []}
+    assert applied == []
+    assert (tmp_path / "B" / ".env").read_text(encoding="utf-8") == "YUANDAI_API_KEY=sk-B\n"
+    asks = {x["name"]: x for x in sb.summary()["asks"]}
+    assert set(asks) == {"env", "mcp"} and asks["env"]["device"] == "A" and asks["mcp"]["label"] == "外部服务（MCP）"
+    assert sb.sync(b.client) == {"pulled": [], "pushed": []} and len(sb.summary()["asks"]) == 2   # 还没选：一直等着
+
+    # 他点“用云端的”（MCP）：拉下来，B 原来的先备份，马上生效
+    sb.resolve(b.client, "mcp", "cloud")
+    assert "\"a\"" in (tmp_path / "B" / "mcp.json").read_text(encoding="utf-8") and applied == ["mcp"]
+    assert any('"b"' in p.read_text(encoding="utf-8") for p in (tmp_path / "B" / "pi" / "settings_backup").glob("mcp-*.bak"))
+    # 他点“用这台电脑的”（Key）：发上去，A 下次同步拿到
+    sb.resolve(b.client, "env", "local")
+    assert sb.summary()["asks"] == []
+    assert sb.sync(b.client) == {"pulled": [], "pushed": []}
+    assert sa.sync(a.client)["pulled"] == ["env"]
+    assert (tmp_path / "A" / ".env").read_text(encoding="utf-8") == "YUANDAI_API_KEY=sk-B\n"
+    with pytest.raises(ValueError):
+        sb.resolve(b.client, "env", "local")                 # 已经没有冲突了
 
 
 def test_ledger_is_sent_at_most_every_ten_minutes_unless_forced(shim, tmp_path):

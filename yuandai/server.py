@@ -435,6 +435,8 @@ class AppState:
             self.memory = pc.CloudMemoryService(pi_root) if cloud else FileMemoryService(settings.memory_file)
             if cloud:
                 self.pi.attach(self.memory, self._cloud_task_stores)
+            from .memory import prune_purged
+            prune_purged(Path(memory_path).parent)       # “最近删除”里过了 30 天的彻底删掉（12-05 他定的）
             if self.keeper:
                 self.keeper.cancel()
             # 她自己进化的地基（evolve.py）：自动整理每整理完一批，顺便记下真实成绩、把被你指出做错的那次变成她自己的题

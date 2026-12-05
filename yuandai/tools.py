@@ -247,6 +247,11 @@ class ToolRegistry:
         """注册额外的工具（技能等）。"""
         self._add(tool)
 
+    def drop(self, *names: str) -> None:
+        """拿掉几个内置工具（考试 / 练习时不让她上网：evals.run_task）。"""
+        for n in names:
+            self._tools.pop(n, None)
+
     def add_provider(self, provider: Callable[[], list[Tool]]) -> None:
         self._providers.append(provider)
 

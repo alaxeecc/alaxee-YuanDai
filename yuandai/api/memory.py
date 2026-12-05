@@ -27,6 +27,11 @@ class MemoryIn(BaseModel):
     kind: str = ""
 
 
+class ResolveIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    keep: str = Field(pattern="^(local|cloud)$")
+
+
 class ForgetIn(BaseModel):
     reason: str = ""
 
@@ -218,10 +223,26 @@ def build(st) -> APIRouter:
 
     @router.post("/api/memories/{memory_id}/purge")
     def purge_memory(memory_id: str):
-        """他点“删除”：这条不是真的记忆（语音转错、误输入），清掉，找不回来（本机另留了原文）。"""
+        """他点“删除”：这条不是真的记忆（语音转错、误输入），清掉。原文进本机“最近删除”，30 天内能找回。"""
         if not st.memory.purge(memory_id, "junk:user"):
             raise HTTPException(404, "找不到这条记忆")
         return {"ok": True}
+
+    @router.get("/api/memories/recently-deleted")
+    def recently_deleted():
+        """记忆页“最近删除”：30 天内删掉的（他点的删除、她清的语音转错 / 误输入），新的在前。"""
+        from ..memory import PURGED_DAYS, recently_deleted as rd
+        return {"items": rd(Path(st.memory.path).parent), "days": PURGED_DAYS}
+
+    @router.post("/api/memories/recently-deleted/{memory_id}/take-back")
+    def take_back_memory(memory_id: str):
+        """从“最近删除”找回一条：重新记下（新 id，原来的经过照留）。"""
+        from ..memory import take_back
+        m = take_back(Path(st.memory.path).parent, memory_id)
+        if m is None:
+            raise HTTPException(404, "最近删除里没有这一条（可能已经超过 30 天）")
+        st.memory.add(m)
+        return {"ok": True, "memory": memory_dict(m)}
 
     @router.post("/api/memories/{memory_id}/restore")
     def restore_memory(memory_id: str):
@@ -334,6 +355,24 @@ def build(st) -> APIRouter:
             raise HTTPException(400, "还没有登录云端记忆")
         st.pi.sync.cycle(st.pi.client, force_refresh=True)
         return _pi_status()
+
+    @router.get("/api/pi/settings/asks")
+    def pi_settings_asks():
+        """两台电脑都改过、等他选用哪份的设置（只有 Key、外部服务、平台这几样会问）。没有就是空的。"""
+        return {"items": st.pi.settings.summary()["asks"] if st.pi.settings else []}
+
+    @router.post("/api/pi/settings/resolve")
+    def pi_settings_resolve(body: ResolveIn):
+        """他选了：keep=local 用这台电脑的，keep=cloud 用云端的（本机原文先备份到 data/pi/settings_backup）。"""
+        if st.pi.settings is None or st.pi.client is None or not st.pi.client.signed_in:
+            raise HTTPException(400, "还没有登录云端账号")
+        try:
+            st.pi.settings.resolve(st.pi.client, body.name, body.keep)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        except pc.PIError as e:
+            raise HTTPException(400, str(e)) from None
+        return {"items": st.pi.settings.summary()["asks"]}
 
     @router.get("/pi/confirmed")
     def pi_confirmed():
