@@ -497,6 +497,28 @@ def vendor_headers(base_url: str) -> dict:
     return {}
 
 
+def served_by(headers: Any, answered: Any, asked: str, t0: float = 0.0, first: float = 0.0) -> dict:
+    """这次实际是谁答的（路由的第 0 条：认清真实模型）。
+
+    magpie 每次回答都在 X-Magpie-Model 里写着真正派去答话的模型（provider/model）、X-Magpie-Provider 里写着哪个账号；
+    别的服务看回答里的 model 字段（有的会把别名换成真名）。ttft_ms：发出去到第一个字（或第一段思考 / 工具参数）多久。"""
+    out: dict[str, Any] = {}
+    try:
+        name = str(headers.get("x-magpie-model") or "").strip()
+        prov = str(headers.get("x-magpie-provider") or "").strip()
+    except AttributeError:
+        name, prov = "", ""
+    if name:
+        out["served"] = name[:120]
+        if prov:
+            out["provider"] = prov[:80]
+    elif isinstance(answered, str) and answered.strip() and answered.strip().lower() != (asked or "").lower():
+        out["served"] = answered.strip()[:120]
+    if t0 and first and first >= t0:
+        out["ttft_ms"] = int((first - t0) * 1000)
+    return out
+
+
 # 本机的“网关”：开在自己电脑上，但背后是各家云端模型（magpie 把很多家的 API、订阅汇在一起，额度用完自己换下一个）。
 # 它不是本机模型：不占显卡、能同时问好几句、出错要按云端的规矩处理（记成没成、限流、额度用完），不按本机模型算。
 GATEWAY_PORTS = {3425: "magpie", 4000: "LiteLLM", 8317: "CLIProxyAPI"}
@@ -842,7 +864,9 @@ class OpenAICompatibleClient:
                 health.record(s.base_url, s.model, False, text, (time.time() - t0) * 1000, chars, bool(tools),
                               getattr(e, "retry_after", None), s.api_key)
             raise
-        health.record(s.base_url, s.model, True, "", (time.time() - t0) * 1000, chars, bool(tools), api_key=s.api_key)
+        route = resp.get("_route") or {} if isinstance(resp, dict) else {}
+        health.record(s.base_url, s.model, True, "", (time.time() - t0) * 1000, chars, bool(tools), api_key=s.api_key,
+                      served=str(route.get("served") or ""), ttft=float(route.get("ttft_ms") or 0))
         return resp
 
     def _echo_reasoning(self) -> bool:
@@ -1041,7 +1065,7 @@ class OpenAICompatibleClient:
             pause = self.pacer.reserve()
             if pause > 0:
                 self._sleep(pause)
-            sent = {"any": False}
+            sent = {"any": False, "t0": time.time()}
             self._reroute(self._route())          # Clash 后开 / 关了：跟着换
             try:
                 if not payload.get("stream"):
@@ -1052,6 +1076,10 @@ class OpenAICompatibleClient:
                         if r.status_code == 200:
                             self.pacer.ok()
                             resp = self._read_stream(r, hooks, sent)
+                            route = served_by(r.headers, resp.pop("_model", None), self.settings.model,
+                                              sent.get("t0", 0.0), resp.pop("_first", 0.0))
+                            if route:
+                                resp["_route"] = route
                             self._count_usage(resp.pop("_usage", None))
                             t = resp.pop("_timings", None)
                             if self.settings.model == "yuandai-brain":
@@ -1124,7 +1152,11 @@ class OpenAICompatibleClient:
         if not choices:
             raise RuntimeError(f"模型接口没有返回 choices：{str(data)[:500]}")
         msg = choices[0].get("message") or {}
-        return _deliver(msg, hooks, sent) if hooks is not None else _unify(msg)
+        out = _deliver(msg, hooks, sent) if hooks is not None else _unify(msg)
+        route = served_by(r.headers, data.get("model"), self.settings.model)
+        if route:
+            out = dict(out, _route=route)
+        return out
 
     def _count_usage(self, usage: Any) -> None:
         usage_mod.record(self.settings.model, self.settings.base_url, self.local, usage)
@@ -1146,12 +1178,13 @@ class OpenAICompatibleClient:
             if not choices:
                 raise RuntimeError(f"模型接口没有返回 choices：{r.text[:500]}")
             return dict(_deliver(choices[0].get("message") or {}, hooks, sent), _usage=whole.get("usage"),
-                        _timings=whole.get("timings"))
+                        _timings=whole.get("timings"), _model=whole.get("model"), _first=time.time())
         content: list[str] = []
         thoughts: list[str] = []
         calls: dict[int, dict] = {}
         usage = None
         timings = None
+        model, first = None, 0.0
         guard = MarkupGuard(hooks.text) if hooks.text else None      # 写成文字的工具调用：不往外传
         emit = guard.feed if guard is not None else None
         split = ThinkSplit(hooks.reasoning, emit) if hooks.reasoning else None
@@ -1171,6 +1204,11 @@ class OpenAICompatibleClient:
                 continue
             if chunk.get("error"):
                 raise RuntimeError(f"模型接口返回错误：{str(chunk['error'])[:500]}")
+            if isinstance(chunk.get("model"), str) and chunk["model"]:
+                model = chunk["model"]
+            if not first and any((c.get("delta") or {}).get(k) for c in chunk.get("choices") or []
+                                 for k in ("content", "reasoning_content", "reasoning", "tool_calls")):
+                first = time.time()          # 第一个字 / 第一段思考 / 第一段工具参数
             if isinstance(chunk.get("usage"), dict):
                 usage = chunk["usage"]       # 要了 include_usage 的话，最后一段会带上这次的用量
             if isinstance(chunk.get("timings"), dict):
@@ -1220,7 +1258,7 @@ class OpenAICompatibleClient:
             guard.end()
         return dict(_unify({"content": "".join(content) or None, "tool_calls": [calls[k] for k in sorted(calls)],
                             "reasoning_content": "".join(thoughts)}),
-                    _usage=usage, _timings=timings)
+                    _usage=usage, _timings=timings, _model=model, _first=first)
 
     def _wait(self, seconds: float, attempt: int, reason: str) -> None:
         if self.on_wait:
