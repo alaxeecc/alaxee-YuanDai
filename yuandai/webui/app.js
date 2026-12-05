@@ -1957,7 +1957,24 @@ function skyShow(m) {
   card.classList.add("open");
   box.append(card);
   $("#sky-card").hidden = false;
+  skyNav();
 }
+// 卡片上那一行：“关于你 · 3 / 31”，到头了按钮变灰
+function skyNav() {
+  const w = window.MemSky && MemSky.where ? MemSky.where() : null;
+  $("#sky-pos").textContent = w ? `${w.name} · ${w.at} / ${w.total}` : "";
+  $("#sky-prev").disabled = !w || w.at <= 1;
+  $("#sky-next").disabled = !w || w.at >= w.total;
+}
+function skyFold(on) {
+  $("#sky-card").classList.toggle("folded", on);
+  $("#sky-fold").textContent = on ? "展开" : "收起";
+  try { localStorage.setItem("yuandai-sky-fold", on ? "1" : "0"); } catch (_) { /* 无痕模式 */ }
+}
+try { skyFold(localStorage.getItem("yuandai-sky-fold") === "1"); } catch (_) { /* 无痕模式 */ }
+$("#sky-prev").addEventListener("click", () => { if (window.MemSky) MemSky.step(-1); });
+$("#sky-next").addEventListener("click", () => { if (window.MemSky) MemSky.step(1); });
+$("#sky-fold").addEventListener("click", () => skyFold(!$("#sky-card").classList.contains("folded")));
 function renderSky() {
   if (!window.MemSky) return;
   if (!skyMounted) {

@@ -240,6 +240,13 @@
             </button>
           </div>
           <aside class="sky-card" id="sky-card" hidden>
+            <!-- 上一颗 / 下一颗：同一片星云里按时间走（键盘 ← → 也行）；“收起”只留这一行，星海全露出来 -->
+            <div class="sky-card-nav">
+              <button type="button" id="sky-prev" title="同一片里早一点的那颗（←）">‹ 上一颗</button>
+              <span class="sky-pos" id="sky-pos"></span>
+              <button type="button" id="sky-next" title="同一片里晚一点的那颗（→）">下一颗 ›</button>
+              <button type="button" class="sky-fold" id="sky-fold" title="把卡片收成一行，星海全露出来">收起</button>
+            </div>
             <div id="sky-card-body"></div>
           </aside>
         </section>
