@@ -106,6 +106,9 @@ MEMORY_ERROR = re.compile(r"outofdevicememory|out of memory|failed to allocate|u
 local_trouble: "Callable[[str, str], bool] | None" = None
 # 远黛自己的本机大脑每答完一次，把 llama.cpp 报的 timings（这次新读了多少词、写了多少词、各用了多久）交给它（local_brain.note_timings）
 timings_sink: "Callable[[dict], None] | None" = None
+# 本机大脑现在用的是哪个模型（短名，回答下面那行显示；local_brain 给）、上下文开了多长
+local_label: "Callable[[], str] | None" = None
+local_ctx: "Callable[[], int] | None" = None
 
 
 # 她回答他时最近发给本机大脑的几次请求（每条消息 JSON 化）：下一次和哪次开头最像、从哪里开始不一样——
@@ -474,6 +477,141 @@ def with_progress(fn: Callable[..., None] | None, call: Callable[[], Any]) -> An
 
 def current_progress() -> Callable[..., None] | None:
     return getattr(_think, "progress", None)
+
+
+# ---------- 这一句的运行数据（12-06 他：每秒写多少 token 这类数据要直接看得到）
+# 回答下面那行：写多快（tok/s）、等了多久才开始写、谁答的；点开看读了 / 写了多少。
+# 一句里可能问好几次模型（用工具）：写的 token 和写的时间都加起来算速度，等多久按第一次算。
+def new_stats() -> dict:
+    return {"calls": 0, "write_n": 0, "write_s": 0.0, "read_n": 0, "read_s": 0.0, "cache_n": 0, "think_n": 0,
+            "ttft": None, "model": "", "local": False, "finish": "", "used": 0, "ctx": 0, "approx": False,
+            "live_n": 0, "live_t0": 0.0, "live_tps": None}
+
+
+def with_stats(acc: dict | None, call: Callable[[], Any]) -> Any:
+    """call 里问模型的每一次，读写各多少、多快记进 acc（new_stats）。"""
+    prev = getattr(_think, "stats", None)
+    _think.stats = acc
+    try:
+        return call()
+    finally:
+        _think.stats = prev
+
+
+def current_stats() -> dict | None:
+    return getattr(_think, "stats", None)
+
+
+def _live_tick(timings: Any = None) -> None:
+    """边写边传时每来一段：这次写到第几段、按引擎报的（有的话）或按段数算现在每秒写多少。"""
+    acc = current_stats()
+    if acc is None:
+        return
+    now = time.time()
+    if not acc["live_t0"]:
+        acc["live_t0"] = now
+    acc["live_n"] += 1
+    if isinstance(timings, dict) and timings.get("predicted_per_second"):
+        try:
+            acc["live_tps"] = round(float(timings["predicted_per_second"]), 1)
+            return
+        except (TypeError, ValueError):
+            pass
+    secs = now - acc["live_t0"]
+    if acc["live_n"] >= 3 and secs >= 0.5:
+        acc["live_tps"] = round((acc["live_n"] - 1) / secs, 1)
+
+
+def _num(d: Any, k: str) -> float:
+    try:
+        return float((d or {}).get(k) or 0)
+    except (TypeError, ValueError, AttributeError):
+        return 0.0
+
+
+def note_call_stats(asked: str, local: bool, route: dict | None, t0: float, first: float, end: float,
+                    usage: Any, timings: Any, finish: str = "") -> None:
+    """问完一次模型：记进这一句的运行数据（不在一句回答里的请求——后台的事——不记）。
+    本机引擎报的 timings 最准（读、写各多少、各用多久）；云端只有 token 数，写的时间按第一个字到最后算，标“约”。"""
+    acc = current_stats()
+    if acc is None:
+        return
+    route = route or {}
+    acc["calls"] += 1
+    label = str(route.get("served") or asked or "")
+    if asked == "yuandai-brain" and local_label is not None:
+        try:
+            label = local_label() or label
+        except Exception:  # noqa: BLE001
+            pass
+    acc["model"], acc["local"] = label, bool(local)
+    if acc["ttft"] is None and first and t0 and first >= t0:
+        acc["ttft"] = round(first - t0, 2)
+    if isinstance(timings, dict) and (timings.get("predicted_n") is not None or timings.get("prompt_n") is not None):
+        wn, rn, cn = int(_num(timings, "predicted_n")), int(_num(timings, "prompt_n")), int(_num(timings, "cache_n"))
+        acc["write_n"] += wn
+        acc["write_s"] += _num(timings, "predicted_ms") / 1000
+        acc["read_n"] += rn
+        acc["read_s"] += _num(timings, "prompt_ms") / 1000
+        acc["cache_n"] = cn
+        acc["used"] = max(acc["used"], rn + cn + wn)
+    elif isinstance(usage, dict):
+        wn, rn = int(_num(usage, "completion_tokens")), int(_num(usage, "prompt_tokens"))
+        acc["write_n"] += wn
+        acc["write_s"] += max(end - first, 0.05) if first and end > first else max(end - t0, 0.05)
+        acc["read_n"] += rn
+        acc["used"] = max(acc["used"], rn + wn)
+        acc["approx"] = True
+        details = usage.get("completion_tokens_details") or {}
+        acc["think_n"] += int(_num(details, "reasoning_tokens"))
+        cached = usage.get("prompt_tokens_details") or {}
+        acc["cache_n"] = int(_num(cached, "cached_tokens")) or acc["cache_n"]
+    if finish:
+        acc["finish"] = str(finish)
+    if local and asked == "yuandai-brain" and local_ctx is not None:
+        try:
+            acc["ctx"] = int(local_ctx() or 0)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def stats_brief(acc: dict | None, total: float | None = None, tools: int = 0) -> dict:
+    """给界面和对话记录的那一份（回答下面那行 + 点开的细节）。一次模型都没问到 = 空。"""
+    if not acc or not acc.get("calls"):
+        return {}
+    out: dict[str, Any] = {"model": acc.get("model") or "", "local": bool(acc.get("local"))}
+    wn, ws = int(acc.get("write_n") or 0), float(acc.get("write_s") or 0)
+    if wn > 0 and ws > 0:
+        out["tps"] = round(wn / ws, 1)
+        out["out"], out["out_s"] = wn, round(ws, 1)
+    rn, rs = int(acc.get("read_n") or 0), float(acc.get("read_s") or 0)
+    if rn > 0:
+        out["in"] = rn
+        if rs > 0:
+            out["in_s"], out["in_tps"] = round(rs, 1), round(rn / rs)
+    for k, name in (("cache_n", "reused"), ("think_n", "think"), ("used", "used"), ("ctx", "ctx")):
+        if acc.get(k):
+            out[name] = int(acc[k])
+    if acc.get("ttft") is not None:
+        out["ttft"] = round(float(acc["ttft"]), 1)
+    if total is not None:
+        out["total"] = round(float(total), 1)
+    if acc.get("finish"):
+        out["finish"] = acc["finish"]
+    if acc.get("approx"):
+        out["approx"] = True
+    if acc.get("calls", 0) > 1:
+        out["calls"] = int(acc["calls"])
+    if tools:
+        out["tools"] = int(tools)
+    return out
+
+
+def stats_live(acc: dict | None) -> dict | None:
+    """她正在写：写到第几段、现在每秒多少（pulse 带给界面，顶栏模型按钮跟着跳）。还没开始写 = None。"""
+    if not acc or not acc.get("live_n") or acc.get("live_tps") is None:
+        return None
+    return {"tps": acc["live_tps"], "model": acc.get("model") or ""}
 
 
 # 本机大脑按实测写字速度给的“最多想多少个字”：think_cap() → None 不限 / 0 别想了（太慢，想一会儿就要好几分钟）/ N
@@ -1037,6 +1175,8 @@ class OpenAICompatibleClient:
             streamed = dict(payload, stream=True)
             if self.settings.model == "yuandai-brain" and current_progress() is not None:
                 streamed["return_progress"] = True   # llama.cpp：读提示时也报进度
+            if self.settings.model == "yuandai-brain" and current_stats() is not None:
+                streamed["timings_per_token"] = True  # llama.cpp：每段都带上现在每秒写多少（界面上实时跳）
             if not self.local and not self._no_stream_usage:
                 # 云端服务边写边传时，请它在最后报告用了多少 token（记账用，usage.py）
                 streamed["stream_options"] = {"include_usage": True}
@@ -1060,6 +1200,9 @@ class OpenAICompatibleClient:
         fixed = rerouted = False
         changed = (note_sent(payload.get("messages") or [])
                    if self.settings.model == "yuandai-brain" and _is_foreground() else None)
+        acc = current_stats()
+        if acc is not None:
+            acc.update(live_n=0, live_t0=0.0, live_tps=None)
         for attempt in range(len(self.retry_waits) + 1):
             last = attempt == len(self.retry_waits)
             pause = self.pacer.reserve()
@@ -1076,12 +1219,16 @@ class OpenAICompatibleClient:
                         if r.status_code == 200:
                             self.pacer.ok()
                             resp = self._read_stream(r, hooks, sent)
+                            first = resp.pop("_first", 0.0)
                             route = served_by(r.headers, resp.pop("_model", None), self.settings.model,
-                                              sent.get("t0", 0.0), resp.pop("_first", 0.0))
+                                              sent.get("t0", 0.0), first)
                             if route:
                                 resp["_route"] = route
-                            self._count_usage(resp.pop("_usage", None))
+                            usage = resp.pop("_usage", None)
+                            self._count_usage(usage)
                             t = resp.pop("_timings", None)
+                            note_call_stats(self.settings.model, self.local, route, sent.get("t0", 0.0), first,
+                                            time.time(), usage, t, resp.pop("_finish", ""))
                             if self.settings.model == "yuandai-brain":
                                 _report_timings(t, changed, payload)
                             return resp
@@ -1154,6 +1301,8 @@ class OpenAICompatibleClient:
         msg = choices[0].get("message") or {}
         out = _deliver(msg, hooks, sent) if hooks is not None else _unify(msg)
         route = served_by(r.headers, data.get("model"), self.settings.model)
+        note_call_stats(self.settings.model, self.local, route, sent.get("t0", 0.0), 0.0, time.time(),
+                        data.get("usage"), data.get("timings"), str(choices[0].get("finish_reason") or ""))
         if route:
             out = dict(out, _route=route)
         return out
@@ -1178,13 +1327,14 @@ class OpenAICompatibleClient:
             if not choices:
                 raise RuntimeError(f"模型接口没有返回 choices：{r.text[:500]}")
             return dict(_deliver(choices[0].get("message") or {}, hooks, sent), _usage=whole.get("usage"),
-                        _timings=whole.get("timings"), _model=whole.get("model"), _first=time.time())
+                        _timings=whole.get("timings"), _model=whole.get("model"), _first=time.time(),
+                        _finish=str(choices[0].get("finish_reason") or ""))
         content: list[str] = []
         thoughts: list[str] = []
         calls: dict[int, dict] = {}
         usage = None
         timings = None
-        model, first = None, 0.0
+        model, first, finish = None, 0.0, ""
         guard = MarkupGuard(hooks.text) if hooks.text else None      # 写成文字的工具调用：不往外传
         emit = guard.feed if guard is not None else None
         split = ThinkSplit(hooks.reasoning, emit) if hooks.reasoning else None
@@ -1213,6 +1363,7 @@ class OpenAICompatibleClient:
                 usage = chunk["usage"]       # 要了 include_usage 的话，最后一段会带上这次的用量
             if isinstance(chunk.get("timings"), dict):
                 timings = chunk["timings"]   # llama.cpp：最后一段带这次读了 / 写了多少、各用了多久
+            wrote = False
             prog = chunk.get("prompt_progress")
             if isinstance(prog, dict) and current_progress() is not None:
                 try:
@@ -1228,7 +1379,12 @@ class OpenAICompatibleClient:
                     except TypeError:
                         fn(*args)
             for ch in chunk.get("choices") or []:
+                if ch.get("finish_reason"):
+                    finish = str(ch["finish_reason"])
                 delta = ch.get("delta") or {}
+                if not wrote and any(delta.get(k) for k in ("content", "reasoning_content", "reasoning", "tool_calls")):
+                    wrote = True
+                    _live_tick(chunk.get("timings"))
                 thought = delta.get("reasoning_content") or delta.get("reasoning")
                 if isinstance(thought, str) and thought:
                     thoughts.append(thought)
@@ -1258,7 +1414,7 @@ class OpenAICompatibleClient:
             guard.end()
         return dict(_unify({"content": "".join(content) or None, "tool_calls": [calls[k] for k in sorted(calls)],
                             "reasoning_content": "".join(thoughts)}),
-                    _usage=usage, _timings=timings, _model=model, _first=first)
+                    _usage=usage, _timings=timings, _model=model, _first=first, _finish=finish)
 
     def _wait(self, seconds: float, attempt: int, reason: str) -> None:
         if self.on_wait:
@@ -1291,6 +1447,11 @@ class MockLLM:
             return {"role": "assistant", "content": "（mock 脚本已耗尽）", "tool_calls": []}
         resp = dict(self.script.pop(0))
         thought = resp.pop("reasoning", None) or ""
+        usage, timings, finish = resp.pop("usage", None), resp.pop("timings", None), resp.pop("finish", "")
+        if usage or timings:                 # 脚本里写了用量 / 引擎 timings：像真的一样记进这一句的运行数据
+            t0 = time.time()
+            note_call_stats("yuandai-brain" if timings else "mock", bool(timings), None, t0, t0 + 0.5, t0 + 2.5,
+                            usage, timings, finish)
 
         def pieces(text: str):
             for i in range(0, len(text), 4):

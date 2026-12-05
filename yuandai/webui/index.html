@@ -91,6 +91,7 @@
         <button type="button" id="switch-btn" class="switch-btn" title="切换模型">
           <span class="dot" id="switch-dot"></span>
           <span id="switch-label">选择模型</span>
+          <span id="switch-speed" class="switch-speed" hidden></span>
           <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
         </button>
         <div id="switch-panel" class="switch-panel" hidden>
@@ -760,6 +761,13 @@
           <label class="switch-line">
             <input type="checkbox" id="ui-calm">
             <span><b>减少动效</b><small>呼吸光球、星光、流光都停下来（Windows 设置里关了“动画效果”时也会自动停）。</small></span>
+          </label>
+        </div>
+        <div class="card">
+          <h3>回复速度</h3>
+          <label class="switch-line">
+            <input type="checkbox" id="ui-stats">
+            <span><b>显示模型写字速度</b><small>每条回复下面和右上角显示每秒写多少字（tok/s）、等了多久。关掉后只留总用时和模型名。</small></span>
           </label>
         </div>
         </div>

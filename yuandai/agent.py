@@ -27,7 +27,8 @@ from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, 
                      superseded_ids)
 from .memory_tools import register_memory_tools
 from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_local_url, thinking, to_wire_message,
-                     foreground_turn, inherit_foreground, with_progress)
+                     foreground_turn, inherit_foreground, new_stats, stats_brief, stats_live, with_progress,
+                     with_stats)
 from .later import TOOL_NAME as LATER_TOOL, backed as later_backed, guard_prompt, promised_ahead
 from .planning import CHANGES_FOR_CHECKS, CHECK_TOOL, VERIFY_ASKS, TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, \
     needs_own_checks, register_plan_tool, unfinished_prompt, verify_prompt
@@ -198,6 +199,7 @@ class RunResult:
     skills: list[str] = field(default_factory=list)   # 这个任务用到的技能（按加载顺序）
     checks: list[dict] = field(default_factory=list)   # 验收单：她定的验收条件和验的结果（planning.Plan.checks）
     unread: list[str] = field(default_factory=list)   # 她做着的时候他补充的、她还没来得及看的话（答完接着回他）
+    stats: dict = field(default_factory=dict)   # 这一句的运行数据：写多快、等多久、谁答的（models.stats_brief）
 
 
 MODEL_ERROR_PREFIX = "模型调用失败："
@@ -1772,13 +1774,16 @@ class Agent:
                 llm, messages, tools, on_text if spoken is not None else None,
                 on_reasoning=on_reasoning if think is not None else None, on_alive=alive)), budget)
             go = (lambda: fresh(call)) if retry_fresh else call
-            return with_progress(on_progress, go)
+            acc = getattr(self, "_stats", None)
+            return with_stats(acc, lambda: with_progress(on_progress, go)) if acc is not None else with_progress(on_progress, go)
         def tick(secs: float) -> None:
             # 模型半天没写出字（在想、在排队、网络慢）：界面上照样看得到等了多久、最近一次动静在几秒前、多久没动静会停下
             if emit is not None:
+                writing = stats_live(getattr(self, "_stats", None))     # 已经在写了：现在每秒写多少（顶栏跟着跳）
                 emit(StepRecord("pulse", {"model": True, "secs": round(secs),
                                           "quiet": round(time.monotonic() - last[0]),
-                                          "limit": round(self.model_deadline())}))
+                                          "limit": round(self.model_deadline()),
+                                          **({"writing": writing} if writing else {})}))
         try:
             how, resp = wait_for(ask, self.model_deadline(), stopped, last_activity=lambda: last[0], tick=tick)
         finally:
@@ -1823,6 +1828,7 @@ class Agent:
              result: RunResult | None = None, history_goal: str | None = None) -> RunResult:
         result = result or RunResult(answer="", task_id=run.task_id)
         self._task_messages = messages                   # task_recall 读的是这一份（完整的），不是发给模型的那份
+        self._stats, self._stats_t0 = new_stats(), time.time()   # 这一句问模型时读写各多少、多快（回答下面那行）
         self._echo_retried = False
         self._fresh_next = False
         repairs_left = self.settings.repair_rounds
@@ -2055,8 +2061,10 @@ class Agent:
             result.checks = self._acceptance()
             if result.checks:
                 emit(StepRecord("checks", {"checks": result.checks}))
+            result.stats = self._stats_brief(result)
             self._history.append({"role": "assistant", "content": answer, "t": round(now, 3),
                                   "did": did_list(messages),      # 这一轮实际做了什么（plain_context 跟着这句话给她看）
+                                  **({"stats": result.stats} if result.stats else {}),
                                   **({"worked": True} if self._used_real_tools(messages) else {}),
                                   **({"media": result.media} if result.media else {}),
                                   **({"checks": result.checks} if result.checks else {})})
@@ -2087,9 +2095,12 @@ class Agent:
         # call：电话里说的（回答边写边念）；media：这句发出去的语音条 / 表情包 / 图（没录成的原因也在）。
         # 以前云端只有文字，他说“消息不发语音条了”时查不出是电话里说的、还是语音条没录成（2026-12-03）
         media = {k: (v if k == "voice_failed" else True) for k, v in (result.media or {}).items()}
+        if not result.stats:
+            result.stats = self._stats_brief(result)
         run.event(f"task.{status}", answer=result.answer[:2000], error=result.error[:2000],
                   model_calls=result.model_calls, tool_calls=result.tool_calls, progress=result.progress,
                   **({"call": True} if self.speak_while_writing else {}), **({"media": media} if media else {}),
+                  **({"stats": result.stats} if result.stats else {}),
                   **({"checks": self._plan.check_summary()} if self.planning and self._plan.checks else {}))
         v = result.verification
         run.update(
@@ -2103,6 +2114,12 @@ class Agent:
                            "problems": v["problems"]} if v else run.meta.get("verification")),
         )
         return result
+
+    def _stats_brief(self, result: RunResult) -> dict:
+        """这一句的运行数据（回答下面那行、跟着这句话存进对话记录）。"""
+        acc = getattr(self, "_stats", None)
+        t0 = getattr(self, "_stats_t0", None)
+        return stats_brief(acc, (time.time() - t0) if t0 else None, result.tool_calls)
 
     def _needs_verifying(self) -> bool:
         if not self.planning or not getattr(self, "acceptance", True) or self._watch.verify_asks >= VERIFY_ASKS:

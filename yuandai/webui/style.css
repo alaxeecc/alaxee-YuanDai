@@ -2440,3 +2440,40 @@ body.mode-her .to-latest-wrap { display: none; }
 .health-title { min-width: 7em; }
 .health-value { color: var(--muted); font-variant-numeric: tabular-nums; flex: 1; }
 .badge.err { border-color: var(--danger); color: var(--danger); }
+
+/* ---------- 运行数据（12-06）：写速度四档颜色、回答下面那行、读的进度、顶栏模型按钮上的速度 ---------- */
+:root { --spd-slow: #FF8A8A; --spd-mid: #F6B28C; --spd-ok: #7EE0A8; --spd-fast: #7CC4FF; }
+/* 外观里关掉“显示模型写字速度”：只留总用时、模型名和提醒 */
+.no-stats .rs-tps, .no-stats .rs-wait, .no-stats .rs-more, .no-stats .rs-detail, .no-stats .switch-speed { display: none !important; }
+/* 掺一点所在地方的字色：深色玻璃上偏亮、浅色设置页上偏深，两边都看得清 */
+.spd-slow { color: color-mix(in srgb, var(--spd-slow) 72%, var(--ink)) !important; }
+.spd-mid { color: color-mix(in srgb, var(--spd-mid) 72%, var(--ink)) !important; }
+.spd-ok { color: color-mix(in srgb, var(--spd-ok) 72%, var(--ink)) !important; }
+.spd-fast { color: color-mix(in srgb, var(--spd-fast) 72%, var(--ink)) !important; }
+.run-stats { margin: 6px 0 0 4px; font-size: 12px; color: var(--muted); }
+.rs-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.rs-line b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.rs-wait, .rs-total { font-variant-numeric: tabular-nums; }
+.rs-model { opacity: .85; max-width: 18em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rs-more { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1px solid var(--line-strong, var(--line)); background: transparent;
+  color: var(--muted); font: italic 600 11px/16px Georgia, serif; cursor: pointer; }
+.rs-more:hover, .rs-more.on { border-color: var(--accent); color: var(--accent); }
+.rs-detail { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin-top: 6px; padding: 8px 12px; max-width: 440px;
+  border-radius: 10px; border: 1px solid var(--line); background: var(--code); }
+.rs-detail[hidden] { display: none; }
+.rs-detail .k { color: var(--faint); }
+.rs-detail .v { color: var(--ink); font-variant-numeric: tabular-nums; }
+.rs-warn { display: inline-block; margin: 6px 6px 0 0; padding: 2px 10px; border-radius: 999px; color: var(--spd-mid);
+  background: color-mix(in srgb, var(--spd-mid) 16%, transparent); }
+.reading-progress { padding: 6px 0; max-width: 520px; }
+.rp-head { display: flex; justify-content: space-between; gap: 12px; }
+.rp-left { color: var(--ink); font-variant-numeric: tabular-nums; }
+.rp-bar { height: 4px; margin-top: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.rp-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .8s ease; }
+.switch-btn:has(.switch-speed:not([hidden])) { max-width: 340px; }
+.switch-speed { flex-shrink: 0; font-weight: 600; font-variant-numeric: tabular-nums; padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--line); white-space: nowrap; }
+.switch-speed[hidden] { display: none; }
+.switch-speed.live { animation: spd-live 1.6s ease-in-out infinite; }
+@keyframes spd-live { 50% { opacity: .6; } }
+@media (max-width: 700px) { .switch-btn #switch-label { max-width: 7em; } }
+@media (prefers-reduced-motion: reduce) { .switch-speed.live { animation: none; } }
