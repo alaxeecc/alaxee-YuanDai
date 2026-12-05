@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #306 | ARENA | 本地模型页第二批：顶栏小面板（写 tok/s、等多久、上下文 + 显卡 / 内存分开各写用了多少，分 模型 · 别的程序 · 空）、本地模型页重排（三个大数、显卡内存、试过的设置、最近发生的，长说明收进“更多细节”）；`LocalBrain.machine()` + `GET /api/brain/machine`（`yuandai/api/brain.py`） | 显卡“用了”优先用 Windows 的显存数据、没有时按开模型时空着多少估，对不对；小面板 / 页面关了以后轮询是不是真的停 |
 | #305 | ARENA | 清理仓库（他 12-06 说可以删）：删掉没有引用的废案和旧截图 163 个、约 55 MB（房子旧渲染、改版前后截图、没选上的原型和图标方向、旧星图截图），四份远黛写的文档挪进 `docs/archive/her-notes/` | 有没有误删程序、安装包、文档还在用的文件（安装包读 `design/alaxee-kit/brand`、UE 技能读 `bedroom_scene_info.json`，都留着） |
 | #304 | ARENA | 本地模型页第一批（`docs/PLAN_BRAIN_PAGE.md` 第六节）：每条回复下面“写字速度 · 等了多久 · 共用时 · 模型 ⓘ”（`yuandai/models.py` 的 `stats_brief`，本地用 llama.cpp `timings`、云端用 usage 估并标“约”），顶栏胶囊带速度、写的时候实时跳；读进度条写“还要约 N 秒”；界面外观加开关（默认开，随账号同步）。测试 `tests/test_run_stats.py` | 多次问模型时速度按写的 token 加总 ÷ 写的时间加总对不对；对话记录多了 `stats` 有没有漏进发给模型的上下文（`plain_context` 只取 role/content） |
 | #303 | ARENA | 只改文档：`docs/PLAN_BRAIN_PAGE.md` 第六节加“速度的颜色”（写 tok/s：<10 红、10–25 橙、25–50 绿、≥50 蓝；第一个字：≤3 秒蓝、3–10 绿、10–30 橙、>30 红），草图 `design/ui/brain-plan/plan-v3-chat.jpg`、`design/ui/brain-plan/plan-v3-settings.jpg` | 分档理由（中文看字约每秒 6~8 token、云端常见 50+ tok/s）说得通不通 |
