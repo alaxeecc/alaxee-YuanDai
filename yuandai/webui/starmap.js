@@ -654,38 +654,20 @@
       }
     },
 
-    curve(a, b, bend, color, width) {      // 弯的光丝：控制点在中点外侧（每根弯的方向固定）
+    // 12-05 他：现在 2D 的弯线不好看，光走弯路物理上也怪——先用直线（和 3D 星海、豆包的交接一致）
+    curve(a, b, bend, color, width) {      // 同一片里的光丝：直的（bend 不再用，留着参数免得改调用处）
       const ctx = this.ctx;
-      const x1 = a.sx, y1 = a.sy, x2 = b.sx, y2 = b.sy;
-      const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, dx = x2 - x1, dy = y2 - y1;
-      const sgn = hash(a.m.id + b.m.id) > 0.5 ? 1 : -1;
       ctx.strokeStyle = color; ctx.lineWidth = width;
-      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(mx - dy * bend * sgn, my + dx * bend * sgn, x2, y2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
     },
-    neuronPts(l) {
-      const x1 = l.a.sx, y1 = l.a.sy, x2 = l.b.sx, y2 = l.b.sy;
-      const dx = x2 - x1, dy = y2 - y1, s = (l.seed - 0.5) * 0.9;
-      return [x1, y1, x1 + dx * 0.3 - dy * s, y1 + dy * 0.3 + dx * s, x1 + dx * 0.7 + dy * s, y1 + dy * 0.7 - dx * s, x2, y2];
-    },
-    neuron(l, color, width) {               // 神经突触：S 形的细丝，两头各分出一点细枝
-      const ctx = this.ctx, p = this.neuronPts(l);
+    neuron(l, color, width) {               // 说到同一件事的两颗星：一根直的细光
+      const ctx = this.ctx;
       ctx.strokeStyle = color; ctx.lineWidth = width;
-      ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.bezierCurveTo(p[2], p[3], p[4], p[5], p[6], p[7]); ctx.stroke();
-      ctx.lineWidth = width * 0.6;
-      for (const [ox, oy, cx, cy] of [[p[0], p[1], p[2], p[3]], [p[6], p[7], p[4], p[5]]]) {
-        const ang = Math.atan2(cy - oy, cx - ox);
-        for (const side of [-1, 1]) {
-          const a2 = ang + side * 0.7, len = 9 * Math.sqrt(this.view.k);
-          ctx.beginPath(); ctx.moveTo(ox + Math.cos(ang) * 4, oy + Math.sin(ang) * 4);
-          ctx.quadraticCurveTo(ox + Math.cos(a2) * len * 0.6, oy + Math.sin(a2) * len * 0.6, ox + Math.cos(a2 + side * 0.4) * len, oy + Math.sin(a2 + side * 0.4) * len);
-          ctx.stroke();
-        }
-      }
+      ctx.beginPath(); ctx.moveTo(l.a.sx, l.a.sy); ctx.lineTo(l.b.sx, l.b.sy); ctx.stroke();
     },
-    pulse(l, t, c) {                        // 光点顺着突触流过去
-      const p = this.neuronPts(l), u = ((t * 0.0004 + l.seed) % 1), v = 1 - u;
-      const x = v * v * v * p[0] + 3 * v * v * u * p[2] + 3 * v * u * u * p[4] + u * u * u * p[6];
-      const y = v * v * v * p[1] + 3 * v * v * u * p[3] + 3 * v * u * u * p[5] + u * u * u * p[7];
+    pulse(l, t, c) {                        // 光点顺着这根线流过去
+      const u = ((t * 0.0004 + l.seed) % 1);
+      const x = l.a.sx + (l.b.sx - l.a.sx) * u, y = l.a.sy + (l.b.sy - l.a.sy) * u;
       const fade = Math.sin(u * Math.PI);  // 两头淡、中间亮：不是一闪一闪地跳回起点
       this.ctx.globalAlpha = 0.85 * fade; this.ctx.drawImage(this.sprite(c), x - 6, y - 6, 12, 12); this.ctx.globalAlpha = 1;
     },

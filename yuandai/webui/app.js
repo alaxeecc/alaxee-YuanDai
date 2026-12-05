@@ -1888,6 +1888,36 @@ async function loadMemories() {
     memAll = r.memories;
     renderMemoryPage();
   } catch (e) { toast(e.message, true); }
+  loadDeleted();
+}
+
+// 最近删除（12-05 他定的：本机删掉的留 30 天，能找回，过了 30 天彻底删掉；不上云端）
+async function loadDeleted() {
+  let r;
+  try { r = await api("/api/memories/recently-deleted"); } catch (_) { return; }
+  const items = r.items || [];
+  $("#mem-deleted").hidden = !items.length;
+  $("#mem-deleted-count").textContent = items.length ? `${items.length} 条` : "";
+  const box = $("#memory-deleted");
+  box.innerHTML = "";
+  for (const d of items.slice(0, 200)) {
+    const row = el("div", "mem-deleted-row");
+    const body = el("div", "");
+    body.append(el("span", "", d.content));
+    body.append(el("small", "hint", `${fmtTime(d.at)} 删除${d.why ? `（${d.why}）` : ""} · ${d.days_left} 天后彻底删除`));
+    const btn = el("button", "small", "找回");
+    btn.type = "button";
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        await postJson(`/api/memories/recently-deleted/${encodeURIComponent(d.id)}/take-back`, {});
+        toast("已找回，记忆里又有这一条了");
+        loadMemories();
+      } catch (e) { toast(e.message, true); btn.disabled = false; }
+    });
+    row.append(body, btn);
+    box.append(row);
+  }
 }
 
 // 一条记忆现在是什么情况：active 在用 / merged 被合并 / corrected 被更正（newer：有更新的说法）/ denied 你否定的
@@ -2253,10 +2283,10 @@ function renderMemory(m, byId = {}, showKind = false) {
   }
   // 12-05 他说：语音转错、误输入的不是真的记忆，可以清掉。真的记忆用“否定”（原文保留）
   if (["active", "denied", "corrected"].includes(state) && !(info.parts || []).length) {
-    act("删除", "只用于识别错误、误输入等不是记忆的内容，删除后无法恢复", async () => {
-      if (!confirm("删除这条？只用于识别错误、误输入等不是记忆的内容，删除后无法恢复。")) return false;
+    // 删掉的进“最近删除”，30 天内能找回：不再弹确认框（他要手动操作越少越好）
+    act("删除", "只用于识别错误、误输入等不是记忆的内容。30 天内可以在“最近删除”找回", async () => {
       await api(`/api/memories/${encodeURIComponent(m.id)}/purge`, {});
-      toast("已删除");
+      toast("已删除。30 天内可以在“最近删除”找回");
     });
   }
   if (acts.children.length) inner.append(acts);              // 否定 / 拆开 / 撤回 / 删除：点开这一行才出现
@@ -5756,18 +5786,35 @@ setInterval(() => { if (document.visibilityState === "visible" && !running) load
 const needsSeen = new Set(JSON.parse(localStorage.getItem("needsSeen") || "[]"));
 let needsOpen = false;
 function needKey(n) { return `${n.venture}/${n.id}`; }
+// 设置同步冲突（cloud_settings.py ASK_ON_CONFLICT）：Key、外部服务、平台在两台电脑上都改过，等他点一下用哪份。
+// 也放在“要你做的事”里：平时不出现，只有冲突时才有一行、两个按钮
+function syncAskHtml(a) {
+  const when = (t) => (t ? fmtTime(t) : "");
+  return `
+    <div class="need" data-ask="${escapeHtml(a.name)}">
+      <small>设置同步</small>
+      <b>${escapeHtml(a.label)}在两台电脑上都改过，用哪一份？</b>
+      <small>这台电脑${a.local_at ? `：${when(a.local_at)} 改的` : ""}；云端${a.device ? `（${escapeHtml(a.device)}）` : ""}${a.cloud_at ? `：${when(a.cloud_at)} 改的` : ""}。没选的那份会先备份。</small>
+      <div class="need-actions">
+        <button class="primary ask-keep" data-keep="local">用这台电脑的</button>
+        <button class="ask-keep" data-keep="cloud">用云端的</button>
+      </div>
+    </div>`;
+}
 async function loadNeeds() {
-  let r;
+  let r, asks = [];
   try { r = await api("/api/ventures/needs"); } catch (_) { return; }
+  try { asks = (await api("/api/pi/settings/asks")).items || []; } catch (_) { /* 没登录云端：没有冲突 */ }
   const items = r.items || [];
-  $("#needs-card").hidden = !items.length;
-  if (!items.length) return;
-  if (items.some((n) => !needsSeen.has(needKey(n)))) needsOpen = true;     // 有新的：自己展开
-  $("#needs-count").textContent = String(items.length);
+  const total = items.length + asks.length;
+  $("#needs-card").hidden = !total;
+  if (!total) return;
+  if (items.some((n) => !needsSeen.has(needKey(n))) || asks.some((a) => !needsSeen.has("ask/" + a.name + "/" + a.cloud_at))) needsOpen = true;     // 有新的：自己展开
+  $("#needs-count").textContent = String(total);
   const list = $("#needs-list");
   list.hidden = !needsOpen;
   if (list.contains(document.activeElement)) return;                       // 他正在写回复：先不刷新
-  list.innerHTML = items.map((n) => `
+  list.innerHTML = asks.map(syncAskHtml).join("") + items.map((n) => `
     <div class="need" data-v="${escapeHtml(n.venture)}" data-n="${escapeHtml(n.id)}">
       <small>${escapeHtml(n.title)}${n.minutes ? ` · 大概 ${n.minutes} 分钟` : ""}</small>
       <b>${escapeHtml(n.what)}</b>
@@ -5779,6 +5826,7 @@ async function loadNeeds() {
       </div>
     </div>`).join("");
   items.forEach((n) => needsSeen.add(needKey(n)));
+  asks.forEach((a) => needsSeen.add("ask/" + a.name + "/" + a.cloud_at));
   localStorage.setItem("needsSeen", JSON.stringify([...needsSeen].slice(-200)));
 }
 $("#needs-head").addEventListener("click", () => { needsOpen = !needsOpen; $("#needs-list").hidden = !needsOpen; });
@@ -5786,6 +5834,16 @@ $("#needs-list").addEventListener("click", async (e) => {
   const btn = e.target.closest("button");
   const box = e.target.closest(".need");
   if (!btn || !box) return;
+  if (box.dataset.ask) {
+    btn.disabled = true;
+    try {
+      await postJson("/api/pi/settings/resolve", { name: box.dataset.ask, keep: btn.dataset.keep });
+      toast(btn.dataset.keep === "local" ? "已用这台电脑的，云端也换成了这份" : "已用云端的，这台电脑原来的那份已备份");
+      box.remove();
+      loadNeeds();
+    } catch (err) { toast(err.message, true); btn.disabled = false; }
+    return;
+  }
   const body = { venture: box.dataset.v, need: box.dataset.n, text: box.querySelector("input").value.trim() };
   const label = btn.textContent;
   btn.disabled = true;
@@ -5873,6 +5931,7 @@ function renderPI(d) {
     const done = ss.items.filter((x) => x.synced).map((x) => x.label);
     let t = done.length ? `也同步了：${done.join("、")}。` : "设置还在等第一次同步。";
     if (ss.restored && ss.restored.length && ss.restored_at) t += ` ${piAgo(ss.restored_at)}从云端恢复了：${ss.restored.join("、")}。`;
+    if (ss.asks && ss.asks.length) t += ` ${ss.asks.map((a) => a.label).join("、")}在两台电脑上都改过，还没生效，到右上角“要你做的事”里选用哪份。`;
     if (ss.problems && ss.problems.length) t += " " + ss.problems.map((p) => `${p.label === "_sync" ? "设置同步" : p.label}：${p.text}`).join("；");
     line.textContent = t; line.hidden = false;
     if (ss.restored_at && ss.restored_at > uiPrefsSeen && ss.restored.includes("界面偏好")) { uiPrefsSeen = ss.restored_at; loadUiPrefs(); }

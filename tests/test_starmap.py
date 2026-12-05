@@ -30,12 +30,12 @@ def test_memory_page_opens_on_the_sky_not_a_list():
     assert "renderMemory(m, byId, true)" in JS[JS.index("function skyShow"):]
 
 
-def test_links_are_curves_not_straight_lines():
+def test_links_are_straight_lines():
+    """12-05 他：2D 的弯线不好看，光走弯路物理上也怪，先用直线（3D 星海本来就是直的）。"""
     for form in ("spiral", "ring", "crystal", "stream"):
         assert f'form: "{form}"' in SKY or f'form === "{form}"' in SKY
-    draw = SKY[SKY.index("    curve(a, b"):SKY.index("    // ---------------------------------------------------------------- 互动")]
-    assert "lineTo(" not in draw                                      # 星座、突触都不是直线
-    assert "quadraticCurveTo" in draw and "bezierCurveTo" in draw
+    links = SKY[SKY.index("    curve(a, b"):SKY.index("    milkyWay(gr)")]
+    assert "lineTo(" in links and "quadraticCurveTo" not in links and "bezierCurveTo" not in links
     assert "Math.exp(-age / 40)" in SKY                               # 越新越亮，旧的不消失
     assert "prefers-reduced-motion" in SKY and "prefers-reduced-motion" in CSS
 

@@ -35,7 +35,10 @@ NEGATED = "negated"
 # 清掉不是记忆的垃圾（2026-12-05 他说：“不删除的只是记忆……记忆中如果有些无用的垃圾数据也可以清除，比如语音输入转错的，
 # 一些误输入的，并非是真的记忆，不要死板”）。真的记忆照旧只能否定 / 纠正；只有这几种理由能清（云端函数也只认 junk 开头的）。
 JUNK_REASONS = {"junk:asr": "语音识别转错", "junk:typo": "误输入", "junk:not_memory": "不是记忆", "junk:user": "你删的"}
-PURGED_KEEP = 200            # 清掉的原文在本机留最近多少条（只在本机、不上云端）：她判断错了还能找回来
+# 清掉的原文在本机“最近删除”里留 30 天（只在本机、不上云端），过了 30 天彻底删掉。
+# 12-05 他定的：“云端他不会去操作”，不要云端回收站；本地删的保留 30 天后彻底删除。30 天里在记忆页“最近删除”能找回。
+PURGED_DAYS = 30
+PURGED_MAX = 5000            # 30 天里删得再多也只留这么多条（防止文件无限长）
 
 
 @dataclass
@@ -525,7 +528,7 @@ class FileMemoryService:
 
     def purge(self, memory_id: str, reason: str) -> bool:
         """清掉一条不是记忆的垃圾（语音转错、误输入）：从记忆里拿掉。reason 必须是 JUNK_REASONS 里的。
-        原文另记到本机 purged.jsonl（最近 PURGED_KEEP 条），不再作为记忆。找不到返回 False。"""
+        原文放进本机“最近删除”（purged.jsonl，留 PURGED_DAYS 天），不再作为记忆。找不到返回 False。"""
         if reason not in JUNK_REASONS:
             raise ValueError(f"只有不是记忆的垃圾能清：{reason}")
         with self._lock:
@@ -538,15 +541,85 @@ class FileMemoryService:
             return True
 
 
-def note_purged(folder: Path, m: Memory, reason: str) -> None:
-    """清掉的原文留在本机（只留最近 PURGED_KEEP 条）：万一她把真的记忆当成垃圾，还能找回来。"""
-    path = Path(folder) / "purged.jsonl"
+def _purged_path(folder: Path) -> Path:
+    return Path(folder) / "purged.jsonl"
+
+
+def _purged_rows(path: Path) -> list[dict]:
+    rows = []
     try:
         lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-        lines.append(json.dumps({"at": time.time(), "reason": reason, "memory": asdict(m)}, ensure_ascii=False))
-        path.write_text("\n".join(lines[-PURGED_KEEP:]) + "\n", encoding="utf-8")
+    except OSError:
+        return []
+    for line in lines:
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(r, dict) and isinstance(r.get("memory"), dict):
+            rows.append(r)
+    return rows
+
+
+def _purged_write(path: Path, rows: list[dict]) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def prune_purged(folder: Path, now: float | None = None) -> list[dict]:
+    """“最近删除”里超过 PURGED_DAYS 天的彻底删掉（文件里也不留）。返回还留着的（旧的在前）。"""
+    path = _purged_path(folder)
+    rows = _purged_rows(path)
+    cutoff = (now or time.time()) - PURGED_DAYS * 86400
+    keep = [r for r in rows if float(r.get("at") or 0) >= cutoff][-PURGED_MAX:]
+    if len(keep) != len(rows) or (path.exists() and not rows):
+        try:
+            _purged_write(path, keep)
+        except OSError:
+            pass
+    return keep
+
+
+def note_purged(folder: Path, m: Memory, reason: str) -> None:
+    """清掉的原文放进本机“最近删除”（留 PURGED_DAYS 天）：万一她把真的记忆当成垃圾、或者他删错了，还能找回来。"""
+    try:
+        rows = prune_purged(folder)
+        rows.append({"at": time.time(), "reason": reason, "memory": asdict(m)})
+        _purged_write(_purged_path(folder), rows[-PURGED_MAX:])
     except OSError:
         pass
+
+
+def recently_deleted(folder: Path) -> list[dict]:
+    """记忆页“最近删除”：新的在前。每条：什么时候删的、为什么、原文、还剩几天彻底删掉。"""
+    now = time.time()
+    out = []
+    for r in reversed(prune_purged(folder, now)):
+        m = r["memory"]
+        left = PURGED_DAYS - (now - float(r.get("at") or now)) / 86400
+        out.append({"id": str(m.get("id") or ""), "at": float(r.get("at") or 0), "reason": str(r.get("reason") or ""),
+                    "why": JUNK_REASONS.get(str(r.get("reason") or ""), ""), "content": str(m.get("content") or ""),
+                    "kind": str(m.get("kind") or ""), "days_left": max(0, int(left + 0.999))})
+    return out
+
+
+def take_back(folder: Path, memory_id: str) -> Memory | None:
+    """从“最近删除”里拿回一条（拿回来以后就不在“最近删除”里了）。用新 id 重新记下，原来的经过照留，
+    再加一条“从最近删除找回”。找不到（或已经过了 30 天）返回 None。"""
+    path = _purged_path(folder)
+    rows = prune_purged(folder)
+    hit = next((r for r in reversed(rows) if str(r["memory"].get("id") or "") == memory_id), None)
+    if hit is None:
+        return None
+    fields = {k: v for k, v in hit["memory"].items() if k in Memory.__dataclass_fields__}
+    m = Memory(**fields)
+    m.id = ""
+    m.status = ACTIVE
+    m.events = list(m.events or []) + [{"at": time.time(), "action": "restored", "reason": "从最近删除找回"}]
+    rows.remove(hit)
+    _purged_write(path, rows)
+    return m
 
 
 def _new_id(existing: set[str]) -> str:

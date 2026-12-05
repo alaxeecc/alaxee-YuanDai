@@ -12,6 +12,9 @@
   - 只有本机改了 → 发上去（带上次的 rev；别的电脑抢先改过就是 conflict，按下面“两边都改了”处理）；
   - 只有云端改了 → 拉下来覆盖本机文件；
   - 两边都改了 → 谁新用谁（本机文件修改时间 vs 云端保存时间）；
+    但 API Key（.env）、外部服务（mcp.json）、她接的平台这三样例外（ASK_ON_CONFLICT）：两边都改了先都不动，
+    等他在这台电脑上点一下用哪份（12-05 他定的：“MCP 等配置变更且冲突时，需本地确认后生效”。只在冲突时问，平时照常自动同步；
+    这三样里有密钥和会在他电脑上运行的命令，选错了不是丢一个偏好的事）；
   - 这台电脑从没同步过、云端已经有了 → 用云端的（新电脑登录 = 恢复他上次的样子，不能让新装的默认设置盖掉他的）。
 - 覆盖本机文件之前，原文件先存一份到 data/pi/settings_backup/（每样留最近 5 份）；云端也留着上一份（pi_settings_get prev）。
 - 拉下来以后叫 on_applied（服务端重新读设置、重连外部服务），马上生效，不用重启。
@@ -47,6 +50,7 @@ PRIVATE = {"env", "tts_remote", "platforms", "mcp"}      # 里面有密钥：写
 SLOW = {"ventures": 600.0, "venture_lessons": 600.0}     # 一直在变的：最多多久发一次（秒）
 MAX_BODY = 7_500_000
 KEEP_BACKUPS = 5
+ASK_ON_CONFLICT = {"env", "mcp", "platforms"}            # 两边都改了：等他点一下用哪份，不自动按新旧定
 # 跟着这台电脑的设置：发上去时拿掉，拉下来时保留本机的
 LOCAL_ONLY_KEYS = ("data_dir",)
 
@@ -114,6 +118,7 @@ class SettingsSync:
         self.device = (device or socket.gethostname() or "")[:200]
         self.clock = clock
         self.status: dict = {"last": 0.0, "restored": [], "restored_at": 0.0, "pushed": [], "problems": []}
+        self.asks: dict[str, dict] = {}                     # 等他选用哪份的（名字 → 两边的情况），每次同步重新算
 
     # ---------- 本机 ----------
     def path(self, name: str) -> Path:
@@ -166,6 +171,7 @@ class SettingsSync:
         now = self.clock()
         pull: list[str] = []
         push: list[tuple[str, str, str, int, bool]] = []      # 名字, 发的内容, 本机指纹, base_rev, force
+        asks: dict[str, dict] = {}
         for name, _, _ in SYNCED:
             text, mtime = self.read(name)
             mine = st.get(name)
@@ -190,6 +196,8 @@ class SettingsSync:
             elif local_changed and not cloud_changed:
                 if force or now - float(mine.get("pushed_at", 0)) >= SLOW.get(name, 0):
                     push.append((name, _outgoing(name, text), lsha, int(mine.get("rev", 0)), False))
+            elif name in ASK_ON_CONFLICT:                            # 两边都改了、又是要紧的那几样：问他
+                asks[name] = self._ask(name, c, mtime)
             elif float(c.get("saved_at") or 0) > mtime:               # 两边都改了：谁新用谁
                 pull.append(name)
             else:
@@ -218,6 +226,9 @@ class SettingsSync:
             r = client.rpc("pi_settings_put", name=name, body=body, base_rev=base, device=self.device, force=frc) or {}
             if r.get("status") == "conflict":                         # 别的电脑刚改过：按时间新旧再判一次
                 text, mtime = self.read(name)
+                if name in ASK_ON_CONFLICT:                           # 要紧的那几样：不抢，问他
+                    asks[name] = self._ask(name, r, mtime)
+                    continue
                 if float(r.get("saved_at") or 0) > mtime:
                     st.setdefault(name, {})["rev"] = -1               # 下次一定拉
                     continue
@@ -230,6 +241,7 @@ class SettingsSync:
             else:
                 self._problem(name, f"云端没收下：{r.get('error') or r}")
         self._save_state(st)
+        self.asks = asks
         self.status["last"] = now
         if pushed:
             self.status["pushed"] = pushed
@@ -239,6 +251,48 @@ class SettingsSync:
                 self.on_applied(pulled)
         return {"pulled": pulled, "pushed": pushed}
 
+    def _ask(self, name: str, cloud: dict, mtime: float) -> dict:
+        label = next(lb for n, _, lb in SYNCED if n == name)
+        return {"name": name, "label": label, "device": str(cloud.get("device") or ""),
+                "cloud_at": float(cloud.get("saved_at") or 0), "local_at": float(mtime or 0)}
+
+    def resolve(self, client, name: str, keep: str) -> dict:
+        """他点了用哪份：keep = "local"（这台电脑的发上去）/ "cloud"（云端的拉下来，本机原文先备份）。"""
+        if name not in self.asks:
+            raise ValueError("这一项现在没有冲突")
+        if keep not in ("local", "cloud"):
+            raise ValueError("keep 只能是 local 或 cloud")
+        st = self._state()
+        now = self.clock()
+        if keep == "cloud":
+            got = (client.rpc("pi_settings_get", names=[name], prev=False) or {}).get("settings", [])
+            x = next((g for g in got if g.get("name") == name), None)
+            if x is None or x.get("body") is None or sha(x["body"]) != x.get("sha"):
+                raise ValueError("云端那份读不到了，稍后再试")
+            local, _ = self.read(name)
+            body = _incoming(name, x["body"], local)
+            if local is not None and local != body:
+                self._backup(name, local)
+            _write(self.path(name), body, private=name in PRIVATE)
+            st[name] = {"rev": x["rev"], "local": sha(body), "pushed_at": now}
+            self.status.update(restored=[name], restored_at=now)
+            if self.on_applied:
+                self.on_applied([name])
+        else:
+            text, _ = self.read(name)
+            if text is None:
+                raise ValueError("这台电脑上没有这一项")
+            cur = {x["name"]: x for x in (client.rpc("pi_settings_list") or {}).get("settings", [])}.get(name) or {}
+            r = client.rpc("pi_settings_put", name=name, body=_outgoing(name, text), base_rev=int(cur.get("rev") or 0),
+                           device=self.device, force=True) or {}
+            if r.get("status") not in ("applied", "same"):
+                raise ValueError(f"云端没收下：{r.get('error') or r}")
+            st[name] = {"rev": r["rev"], "local": sha(text), "pushed_at": now}
+            self.status["pushed"] = [name]
+        self._save_state(st)
+        self.asks.pop(name, None)
+        return {"name": name, "keep": keep}
+
     def summary(self) -> dict:
         st = self._state()
         names = {n: label for n, _, label in SYNCED}
@@ -246,4 +300,5 @@ class SettingsSync:
                 "last": self.status["last"],
                 "restored": [names.get(n, n) for n in self.status["restored"]],
                 "restored_at": self.status["restored_at"],
-                "problems": [{"label": names.get(p["name"], p["name"]), "text": p["text"]} for p in self.status["problems"]]}
+                "problems": [{"label": names.get(p["name"], p["name"]), "text": p["text"]} for p in self.status["problems"]],
+                "asks": list(self.asks.values())}
