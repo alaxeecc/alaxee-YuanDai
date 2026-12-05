@@ -1328,11 +1328,16 @@ class Agent:
     def _precheck(self, run: TaskRun, name: str, args: dict) -> str:
         """做了收不回来的工具，这个任务里第一次用：记忆里有他立过的相关规矩就先拦一次（precheck.py）。"""
         from . import precheck
+        key = name
         if self.tools.impact(name) != precheck.HIGH:
-            return ""
-        if name in self._held:
-            return ""          # 一个任务里同一个工具最多拦一次（方案：决策点多花的调用 ≤ 1 次）
-        self._held.add(name)
+            # 命令 / 代码 / 文件类按这一次的内容看：在改东西的才算（12-05 云端记录里这些一次都没拦过）
+            change = precheck.change_in(name, args)
+            if not change:
+                return ""
+            key = f"{name}:{change}"
+        if key in self._held:
+            return ""          # 一个任务里同一个动手最多拦一次（方案：决策点多花的调用 ≤ 1 次）
+        self._held.add(key)
         try:
             found = self.memory.search(precheck.query_for(name, self.tools.description(name), args), limit=8)
         except Exception as e:  # noqa: BLE001 — 查不到记忆不能挡住做事，但留个痕迹
@@ -1342,7 +1347,7 @@ class Agent:
         rules = precheck.rules_from(found)
         if not rules:
             return ""
-        run.event("precheck.held", name=name, memories=[getattr(m, "id", "") for m in rules])
+        run.event("precheck.held", name=name, action=key.partition(":")[2], memories=[getattr(m, "id", "") for m in rules])
         return precheck.hold_text(name, rules)
 
     def _obstacle_note(self, run: TaskRun, name: str, raw: str) -> str:

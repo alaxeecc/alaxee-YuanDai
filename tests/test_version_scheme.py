@@ -67,3 +67,11 @@ def test_pr_titles_strip_number():
     assert ver.pr_titles("abc", "HEAD", run=lambda *a, **k: R(log)) == ["功能：每日体检"]
 
 
+
+
+def test_repo_now_starts_from_0_9_0():
+    """12-05 他同意换成 0.9.0：过渡版已经装上（他在用 2026.1205.1013），所以 packaging/VERSION 写上了。
+    下一版从 0.9.0 开始，装着的程序（新比法）认它比日期号新。"""
+    assert ver.read_floor() == "0.9.0"
+    assert ver.next_version("v2026.1205.1123", ["功能：随便"], ver.read_floor(), DATE) == "0.9.0"
+    assert version_key("v0.9.0") > version_key("v2026.1205.1123")
