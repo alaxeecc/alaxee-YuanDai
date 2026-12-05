@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #282 | ARENA（接豆包 #280） | 记忆星海（真三维）接进仓库，默认关，记忆页“星海/星图”按钮切换。复查修了 9 处：点星镜头最多转 179°（绕到背面）、每颗星都长十字光芒、换回 2D 时整片黑、显存泄漏、改过的记忆点开还是旧的、← → 没关系线就不动、减少动态效果时还在呼吸、按钮压在关闭按钮上、看不见的球挡点击 | 他电脑上打开星海：点不同星域的星，镜头不转、停在正中；`tests/test_starmap_webgl.py` 12 条 |
 | #278 | ARENA | 每日体检 + 运行账本（`checkup.py`）；版本号规则（过渡版，`packaging/version.py`）。出包流程的改动有他“版本号用这套规则”的授权 | 体检门槛对不对（`cloud_checks.sql` 0b 对照）；`ci.ps1` 定版本号那段在 Windows 上真跑通（看这次发布的标题）；`version_key` 新旧号比较 |
 | #277 | ARENA | 星海复位 / 再打开时不再飞速旋转（转角只走近路）；方案 `docs/PLAN_AGENT_CORE.md` | `starmap.js` tick 里两行转角处理；`test_reset_after_long_follow_does_not_spin` |
 | #276 | ARENA | 界面文字两批复查补漏；Key 提示改成实话；记忆星图镜头不再“往前推又往后跳” | `starmap.js` 的 `glide`：滚轮、点星、飞到一半换一颗；`tests/test_starmap.py::test_camera_does_not_push_then_jump_back` |
