@@ -57,7 +57,28 @@ def resolve(local: dict | None, env: dict[str, str], customs: list[dict] | None 
         out[role] = entry
     v = str(raw.get("verifier") or "strong")
     out["verifier"] = v if v in VERIFIERS else "strong"
+    out["candidates"] = _candidates(local or {}, env, customs or [])
     return out
+
+
+def _candidates(local: dict, env: dict[str, str], customs: list[dict]) -> list[dict]:
+    """他用过的模型（设置里“最近用过”）：要紧 / 复杂的事可以从里面挑一个更强的（router/pick.py 决定挑不挑）。
+    只要地址、Key 齐全的；和日常模型同一个的不要。"""
+    main = (local.get("model") or {}) if isinstance(local.get("model"), dict) else {}
+    out, seen = [], {(str(main.get("base_url") or "").rstrip("/"), str(main.get("model") or ""))}
+    for r in local.get("recent") or []:
+        if not isinstance(r, dict) or not r.get("provider") or not r.get("model"):
+            continue
+        p = get_provider(str(r["provider"]), customs)
+        if p is None:
+            continue
+        key = (env.get(p["key_env"], "") or "").strip() if p.get("key_env") else ""
+        url = str(r.get("base_url") or p.get("base_url") or "").rstrip("/")
+        if not url or (p.get("needs_key") and not key) or (url, str(r["model"])) in seen:
+            continue
+        seen.add((url, str(r["model"])))
+        out.append({"provider": str(r["provider"]), "model": str(r["model"]), "base_url": url, "api_key": key})
+    return out[:8]
 
 
 def settings_for(base, route: dict):
@@ -171,6 +192,7 @@ class RoutedLLM:
                 chain = _uniq(list(self.chain) + list(self.extra() or []))
             except Exception:  # noqa: BLE001 — 池子出错不影响自己选的那几个
                 chain = self.chain
+        chain, weak = _weak_last(chain, health)
         n = len(chain)
         for i, (label, client) in enumerate(chain):
             why = self.gate.check(self.kind, client) if self.gate is not None else ""
@@ -199,7 +221,7 @@ class RoutedLLM:
             if i > 0 or reasons:
                 self.notice = f"{'、'.join(reasons)}暂时用不了，这次换成 {label}"
             self.used = label
-            return resp
+            return _mark(resp, label, label in weak, client)
         for j, (label, client) in enumerate(later):          # 别的都不行：跳过的也试一下，总比直接报错好
             try:
                 resp = attempt(client, j < len(later) - 1)
@@ -210,11 +232,36 @@ class RoutedLLM:
                 continue
             self.notice = f"别的都用不了，这次还是用了 {label}"
             self.used = label
-            return resp
+            return _mark(resp, label, label in weak, client)
         if first is None:
             raise Blocked("现在没有能用的模型。" + "；".join(blocked) + "。可以在 设置 → 按任务选模型 里加一个免费的「备用」"
                           "模型（例如智谱的 glm-4.7-flash），或在 设置 → 花费 里调预算。")
         raise first
+
+
+def _weak_last(chain: list[tuple[str, Any]], health) -> tuple[list[tuple[str, Any]], set[str]]:
+    """能力弱的往后放（12-05 他：“能力太差的就尽量不要去调用它，优先级往后放”；router/rank.py 算哪个弱）。
+    他排在第一个的不动（那是他自己选的）；后面的按原顺序，先强的、一般的，弱的排到最后。"""
+    if len(chain) < 3 or health is None:
+        return chain, set()
+    from .router import rank
+    weak = {label for label, c in chain[1:] if rank.of_client(c, health)[0] == rank.WEAK}
+    if not weak:
+        return chain, weak
+    return [chain[0]] + [x for x in chain[1:] if x[0] not in weak] + [x for x in chain[1:] if x[0] in weak], weak
+
+
+def _mark(resp: Any, label: str, weak: bool, client: Any = None) -> Any:
+    """回答上记着这次是哪个答的（agent 记进 model.responded；magpie 说的真实模型 models.served_by 已经放进去了）。"""
+    if not isinstance(resp, dict):
+        return resp
+    route = dict(resp.get("_route") or {}, used=label)
+    st = getattr(client, "settings", None)
+    if st is not None and getattr(st, "model", None):
+        route["base_url"], route["model"] = str(getattr(st, "base_url", "") or ""), str(st.model)
+    if weak:
+        route["weak"] = True
+    return dict(resp, _route=route)
 
 
 def build(settings, main_client, client_factory, gate=None, pool=None) -> dict:
@@ -242,4 +289,12 @@ def build(settings, main_client, client_factory, gate=None, pool=None) -> dict:
     verify = strong if strong is not None and routes.get("verifier", "strong") == "strong" else None
     # 看图：他发的图是要马上回答的事，按日常对话守省钱的规矩
     vision = RoutedLLM([clients["vision"]], gate=gate, kind="main") if "vision" in has else None
+    if isinstance(main, RoutedLLM) and routes.get("candidates"):
+        made: list = []
+
+        def candidates() -> list:            # 用到时才建（大多数话用不到）
+            if not made:
+                made.extend((r["model"], client_factory(settings_for(settings, r))) for r in routes["candidates"])
+            return made
+        main.candidates = candidates
     return {"main": main, "strong": strong, "background": background, "verify": verify, "vision": vision}

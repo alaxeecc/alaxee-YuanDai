@@ -137,6 +137,28 @@ def test_version_key():
     assert upd.version_key("") == (0,)
 
 
+def test_new_version_numbers_beat_old_date_numbers():
+    """12-05 改成 0.9.0 这种版本号：装着日期版本的（过渡版以后）必须看得到 0.9.0 是新的。"""
+    k = upd.version_key
+    assert k("v0.9.0") > k("v2026.1204.2309") > k("2026.1204.2235")
+    assert k("v0.9.1") > k("v0.9.0")
+    assert k("v0.10.0") > k("v0.9.9")          # 不是按字面比
+    assert k("v1.0.0") > k("v0.99.3")
+    assert k("v1.0") == k("1.0.0")
+    assert k("v0.9.0") > k("")
+
+
+def test_installed_date_version_sees_new_release(tmp_path):
+    """装着过渡版（日期版本号）的电脑：发布仓库最新的是 v0.9.0，应该提示有新版本。"""
+    t, _ = web_only_github(tag="v0.9.0")
+    u = upd.ReleaseUpdates({"version": "2026.1205.0930", "repo": "alaxeecc/yuandai-releases"}, tmp_path / "g", transport=t)
+    s = u.status(fetch=True)
+    assert s["behind"] == 1 and s["target"] == "v0.9.0"
+    t, _ = web_only_github(tag="v0.9.0")
+    u = upd.ReleaseUpdates({"version": "0.9.0", "repo": "alaxeecc/yuandai-releases"}, tmp_path / "h", transport=t)
+    assert u.status(fetch=True)["behind"] == 0
+
+
 def test_launcher_runs_pending_installer_and_stops(tmp_path, monkeypatch):
     import launch
     from yuandai import paths

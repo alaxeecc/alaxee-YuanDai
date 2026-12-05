@@ -1,0 +1,39 @@
+# 待复验清单（三家共用）
+
+规则见 `AGENTS.md` 的“三家协作”：先合后验。每合一份在“待复验”加一行；任何一家开工先挑别家的一两条验掉，
+在那个 PR 下按 `docs/TRIPARTITE_REVIEW.md` 的模板留言，没问题挪到“已验”，有问题开修复 PR。
+
+## 待复验
+
+| PR | 谁做的 | 改了什么 | 重点看 |
+|---|---|---|---|
+| #296 | ARENA | 远黛自己的模型路由第一步（`docs/PLAN_ROUTER.md` 第 0、9 条）：magpie 头里的真实模型、账号、首字时间记进 `model.responded` 和 她的接口记录；能力分（`yuandai/router/rank.py`，名字 + 实测 + 检查员对错）；后备里弱的排最后；判档（`yuandai/router/grade.py`）要紧 / 复杂的问第一句前换更强的，没设复杂任务模型时从“最近用过”挑免费、稳、分高的（`yuandai/router/pick.py`），收费的不自动用 | `tests/test_router.py` 的判档例子有没有误判（加你见过的话）；`pick.stronger` 条件是不是太松 / 太紧；他电脑上 `model.responded` 有没有 served |
+| #295 | ARENA | 星海重做（他：框挡住后面、要上一颗 / 下一颗、没有星海的感觉、没有核心宗旨）。宗旨：一片星海，“关于你”在正中，四片星云围着、高低远近错开；颜色 = 哪类，离中心远近 = 多久以前，亮度 = 多新多重要；去掉几何形状和骨架线；星云按体积长、光晕按密度淡，不成一团光。卡片靠右、可收成一行，带上一颗 / 下一颗，镜头 setViewOffset 让星落在空地正中。另带 `docs/PLAN_ROUTER.md` | 他电脑上 300 多颗时远看是不是一团光；点星后星是不是在卡片左边的正中；上一颗 / 下一颗到头变灰 |
+| #294 | ARENA | 记忆补一句“什么时候该想起它”（`memory_cues.py`，他定的回填：后台免费模型、不设预算、存本机不改原文和云端）。挑进提示、`search_memory`、动手前对规矩的关键词都在这句里也找；索引跟着记忆服务走，练习用的临时记忆不会盖掉他的。#293 那个 Windows 偶发：测试没过时把看到的情况写进报错 | 补的句子像不像人话、会不会把不相干的记忆拉进来（他电脑上数据文件夹 memory 里的 cues.json 抽几条看）；`test_her_prompt_finds_the_memory_through_the_cue_when_words_do_not_match` |
+| #293 | ARENA | 0.9.0 那次 Windows 发布前测试红了一个：`test_she_practices_learns_a_lesson_and_it_can_be_undone` 抢跑（`evolve.studied` 在 study 返回后才写，测试马上读差一步）。改成等它写进去，最多 5 秒。只改测试 | 下一次发布前测试全过、标题是“远黛 0.9.0” |
+| #292 | ARENA | 审查之后：① 动手前对规矩补缺口——命令、代码、文件类工具（PowerShell、run_command、cloudflare 执行、网页里跑代码、SQL）看这一次在做什么，在改东西的才对规矩（`precheck.change_in`，规则拿云端 7 天真实调用核过）；同一工具不同动手各对一次。② `packaging/VERSION` = 0.9.0（他同意；过渡版他已装上 .1013）。③ 合并前关卡 `pre-merge-gate.yml` 接替 #275（ubuntu、锁定版本、只读、同 PR 只跑最新）。④ #281 的进化路线原文搬到 `docs/EVOLVE_ROADMAP.md` | `tests/test_obstacles.py` 里 `CHANGE_CASES` 有没有误判（加你见过的命令）；下一版标题是不是“远黛 0.9.0”、他电脑上能不能自动更新上去；这个 PR 上 pre-merge-gate 跑没跑、绿没绿 |
+| #288 | ARENA | 他反馈房间页下面超出屏幕却滚不动：原来只有记忆 / 设置 / 任务三页点名能滚，改成除了对话每一页都能滚（`tests/test_webui_feel.py` 守住）。顺带修了截图里看到的：她自己上网没去成以后每分钟重试、房间页一条条排满——现在等半小时再试，同样原因合成一条“试了 N 次”，出错原文只留前面那句人话（`outing.py` `FAIL_GAP`） | 他电脑上房间页往下滚到“让她现在上网”；断网一会儿，房间页只多一条“没去成” |
+| #290 | ARENA | 他说 3D 星海不如原来 2D 好看、没有星海的感觉、转的方向怪：底色换成 2D 那套紫色渐变（跟着时段），星照 2D 画（同色光晕 + 光 + 白芯 + 细光芒），每片底下一团同色星云、顺着形状撒星尘，整片底下一层银河盘；五片铺成一个盘、镜头斜着往下看，从上往下看逆时针转、旋臂顺着逆时针往后拖；星域名字写回天上（“关于你 · 31”，点名字飞过去），左下角那一列去掉。推近时星尘和星云自动淡掉（`tests/test_starmap_webgl.py` 守住方向和画法） | 他电脑上打开记忆星海：紫色底、彩色星云和星尘；盯一会儿看是不是逆时针；点一颗星飞进去能看清 |
+| #291 | ARENA | 纠正 #290：他要的是 3D 星海、只是星星观感像 2D，#290 把五片铺成一个盘从头顶往下看，看着就是一张 2D 图。改回立体：五片散在空间里高低远近都错开，旋涡盘、光环各自斜着、看得出前后，晶簇是两层球壳，聊过的事是前面蜿蜒的河，整片裹在立体星雾里；镜头只微微从上看。星星画法、星云星尘、紫色底、逆时针转都保留；叠在一起的光调淡，不糊成白团（`test_sea_looks_like_the_2d_map_and_turns_counter_clockwise` 守住“是立体的”） | 他电脑上打开星海：正面看有远近、拖着转一圈每片从侧面看是立体的；星星还是彩色光晕 + 白芯 |
+| #286 | ARENA | 他问“重装后会不会退化”：复查同步，补上网站经验、“一直记着”的那份（含他提醒过一次的）、技能来源；防漏测试改成绕路的路径也认（马上又抓到 skills-history）；改掉两条不属实的“云端另有一份”。`memory_core.CoreIndex` 文件被同步换了会重读。星海去掉“跟随”按钮和卡片上的 ×（回去只留“← 回到星海”），提示改短 | 两台电脑：A 上她记一条网站经验、被提醒一次，B 同步后有没有；星海上点开 / 拖动 / 再点同一颗，跟随对不对 |
+| #285 | ARENA | 主人 #284 之后定的两件：① 同步要全——技能（整个文件夹）、做事方法、提醒跟着账号走，`data` 里每一样都在 `cloud_settings.SYNCED` / `NOT_SYNCED` 里写清（测试扫全部代码，漏一样就红）；`reminders.py` 文件被同步改了会重读。② 记忆星海就是记忆星图：去掉开关，有 WebGL 就用星海、没有退回 2D；three 第一次打开记忆页才加载；照豆包原型补“← 回到星海”、五片星域和颗数（点一片飞过去）、右键拖动转向、提示文字；摘掉换回 2D 后残留的监听。高风险（技能 / Key 同步）：他原话“做” | 两台电脑各装一个技能后同步，两个都在（不是一个盖掉另一个）；他电脑上右键拖动是不是“站在原地转头”；没有显卡加速的电脑是不是还是 2D 星图 |
+| #284 | ARENA | 主人 12-05 定的几件：设置同步冲突要本机确认（`yuandai/cloud_settings.py` `ASK_ON_CONFLICT`：Key、MCP、平台两边都改过时等他点“用这台 / 用云端”，右上角“要你做的事”）；本机删掉的记忆留 30 天可找回、过期彻底删（`yuandai/memory.py` `PURGED_DAYS`，记忆页“最近删除”）；练习 / 考试不能上网（`yuandai/evals.py` `needs_web`）；2D 星图关系线改直线；`docs/TOP_AGENT.md` 收了另一家进化方案里核对属实的部分。高风险（删除、同步 Key / MCP）：他原话“这个可以有”“这个做”，按 `AGENTS.md` 已授权 | 两台电脑同时改 MCP 后看是不是只问不盖；删一条记忆后“最近删除”里能找回；过 30 天的会不会真没了（`tests/test_memory_purge.py`） |
+| #283 | ARENA | 顶级 Agent 第一批：`obstacles.py`（同一类坎第 3 次叫停，第一次撞查记忆）、`precheck.py`（收不回来的工具先对他立过的规矩，一个任务一个工具最多拦一次）、`tests/test_guards.py`（迁移授权、规则引用、提示字数）；进度 `docs/TOP_AGENT.md` | 坎的分类会不会误认（`test_classify` 里加你见过的原话）；拦一次会不会挡住正常干活（看云端 `cloud_checks.sql` 0e 的 precheck.held）；高影响名单漏没漏 |
+| #282 | ARENA（接豆包 #280） | 记忆星海（真三维）接进仓库，默认关，记忆页“星海/星图”按钮切换。复查修了 9 处：点星镜头最多转 179°（绕到背面）、每颗星都长十字光芒、换回 2D 时整片黑、显存泄漏、改过的记忆点开还是旧的、← → 没关系线就不动、减少动态效果时还在呼吸、按钮压在关闭按钮上、看不见的球挡点击 | 他电脑上打开星海：点不同星域的星，镜头不转、停在正中；`tests/test_starmap_webgl.py` 12 条 |
+| #278 | ARENA | 每日体检 + 运行账本（`checkup.py`）；版本号规则（过渡版，`packaging/version.py`）。出包流程的改动有他“版本号用这套规则”的授权 | 体检门槛对不对（`cloud_checks.sql` 0b 对照）；`ci.ps1` 定版本号那段在 Windows 上真跑通（看这次发布的标题）；`version_key` 新旧号比较 |
+| #277 | ARENA | 星海复位 / 再打开时不再飞速旋转（转角只走近路）；方案 `docs/PLAN_AGENT_CORE.md` | `starmap.js` tick 里两行转角处理；`test_reset_after_long_follow_does_not_spin` |
+| #276 | ARENA | 界面文字两批复查补漏；Key 提示改成实话；记忆星图镜头不再“往前推又往后跳” | `starmap.js` 的 `glide`：滚轮、点星、飞到一半换一颗；`tests/test_starmap.py::test_camera_does_not_push_then_jump_back` |
+| #274 | ARENA | 本机朗读装好了就认出来 | 他电脑上装好 VoxCPM2 后设置页是否显示“已经准备好” |
+## 等主人家改完再验
+
+| PR | 谁做的 | 卡在哪 |
+|---|---|---|
+| #272 | 远黛 | Draft；建议补：旧 Draft 留下的三个缺口（.gitignore、A33 测试、最小权限）列进待验项 |
+
+## 已验
+
+| PR | 谁做的 | 谁验的 | 结论 |
+|---|---|---|---|
+| #271 #273 | ARENA | Cline | 已验：本地离线跑 `tests/test_memory_newest.py`（以新的为准、只留最新、旧标“被更新的改动替代：”不删、restore 找回）、`tests/test_memory_core.py`（常记着/填表资料 `is_profile`）、`tests/test_memory_purge.py`（30 天可找回），27 passed、2 skipped；Python 逻辑与 `memory/supabase/migrations/20261205140000_pi_memory_newest.sql` 标记一致（`test_sql_marks_match_python`）。云端迁移已上线，Supabase 只读查询需凭证，本地无法查云端，其余逻辑已闭环。 |
+| #268 | 豆包 | ARENA | 可合，已合（`/openapi.json` 修好，166 条 path） |
+| #266 | 豆包 | ARENA | 可合，已合（记忆接口拆出，架构守门测试） |

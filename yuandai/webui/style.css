@@ -156,7 +156,8 @@ body:not([data-view=chat]) .seg { display: none; }
 .views { flex: 1; min-height: 0; position: relative; }
 .view { display: none; height: 100%; }
 .view.active { display: flex; flex-direction: column; animation: fade-up 360ms var(--ease-ui); }
-#view-memory.active, #view-settings.active, #view-tasks.active { overflow-y: auto; }
+/* 除了对话（它自己里面滚），每一页内容超出面板都能往下滚。以前是一页页点名，房间页（12-04 加了“她自己上网”变长）没点到，下面就看不到了 */
+.view.active:not(#view-chat) { overflow-y: auto; }
 
 /* ---------- 对话（聊天为主） ---------- */
 #view-chat { position: relative; }
@@ -837,6 +838,9 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .mem-history[open] summary, .fold[open] > summary { margin-bottom: 14px; }
 .fold > summary b { font-weight: 600; }
 .fold > summary .hint { font-weight: 400; }
+.mem-deleted-row { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--line); }
+.mem-deleted-row > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.mem-deleted-row > button { flex: none; }
 .mem-history .memory-list { margin-top: 10px; max-height: 520px; overflow-y: auto; }
 .memory-form h3 { margin-bottom: 10px; }
 .memory-form .row select { width: auto; flex: none; }
@@ -1294,7 +1298,7 @@ body:not(.mode-her) .messages, body:not([data-view=chat]) .messages {
   .memory.task .task-acts { width: 100%; justify-content: flex-start; margin-top: 8px; }
 }
 /* 面板里的页面往下滚时，最上面一行在面板边上渐隐，不是被一刀切掉 */
-#view-memory.active, #view-settings.active, #view-tasks.active {
+.view.active:not(#view-chat) {
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 24px); mask-image: linear-gradient(180deg, transparent 0, #000 24px); }
 
 /* 记忆一行：“依据和来历”上下多给点击范围；“否定 / 拆开”平时淡出，鼠标移到这一行（或用键盘选中）才出现——
@@ -2272,14 +2276,6 @@ body dialog.pal .pal-it.on .xstar { background: var(--x-accent); opacity: 1; }
 .mem-sky .sky-close:hover { color: #fff; border-color: rgba(255, 222, 240, .32); }
 .mem-sky .sky-close svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
 
-/* 跟随：点开一颗星后出现；按下 = 视角跟着这颗星慢慢转 */
-.mem-sky .sky-follow { height: 34px; flex: none; padding: 0 14px; border-radius: 999px; font-size: 12.5px; letter-spacing: .08em;
-  background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 222, 240, .16); color: rgba(246, 238, 243, .7);
-  transition: color 200ms, border-color 200ms, background 200ms; }
-.mem-sky .sky-follow[hidden] { display: none; }
-.mem-sky .sky-follow:hover { color: #fff; border-color: rgba(255, 222, 240, .32); }
-.mem-sky .sky-follow[aria-pressed="true"] { color: #fff; border-color: rgba(242, 141, 184, .55); background: rgba(242, 141, 184, .16); }
-
 /* 点开的星：一张卡（就是列表里那张，原话、来历、否定都在） */
 .mem-sky[data-open="1"] .sky-card:not([hidden]) { display: block; position: absolute; right: 16px; bottom: 16px; z-index: 4; width: min(380px, calc(100% - 32px)); max-height: calc(100% - 90px); overflow: auto;
   padding: 14px 16px 10px; border-radius: 16px; background: rgba(24, 13, 32, .8); border: 1px solid rgba(255, 222, 240, .16);
@@ -2288,11 +2284,40 @@ body dialog.pal .pal-it.on .xstar { background: var(--x-accent); opacity: 1; }
   --panel: rgba(255, 255, 255, .05); --chip: rgba(255, 255, 255, .06); --sunken: rgba(255, 255, 255, .045); --field: rgba(255, 255, 255, .06);
   color: var(--ink); color-scheme: dark; animation: sky-card-in 260ms var(--ease-ui, ease); }
 .mem-sky .sky-card .memory { border: 0; padding: 0; background: none; box-shadow: none; }
-.mem-sky .sky-card .m-content { font-size: 14.5px; line-height: 1.7; padding-right: 22px; }
-.mem-sky .sky-card-x { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 0; background: none;
-  color: rgba(246, 238, 243, .6); font-size: 17px; line-height: 1; }
-.mem-sky .sky-card-x:hover { color: #fff; background: rgba(255, 255, 255, .08); }
+.mem-sky .sky-card .m-content { font-size: 14.5px; line-height: 1.7; }
 @keyframes sky-card-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* 星海（真三维，12-05 起就是记忆星图）：星停在正中，卡片让到最下面一层，不推镜头 */
+.mem-sky .sky-gl { position: absolute; inset: 0; display: block; touch-action: none; }
+html[data-sky="webgl"] .mem-sky > canvas:not(.sky-gl) { display: none; }
+/* 收起按钮左边留出 40px：星图展开时面板的关闭按钮（.panel-close，right: 62px）就落在这里，不留会压在提示上 */
+.mem-sky .sky-close { margin-left: 40px; }
+/* ← 回到星海：点开一颗星后出现，和“跟随”同一个样子 */
+.mem-sky .sky-back { height: 34px; flex: none; padding: 0 14px; border-radius: 999px; font-size: 12.5px; letter-spacing: .08em;
+  background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 222, 240, .16); color: rgba(246, 238, 243, .78); }
+.mem-sky .sky-back[hidden] { display: none; }
+.mem-sky .sky-back:hover { color: #fff; border-color: rgba(255, 222, 240, .32); }
+/* 星域的名字写在天上那一片下面（和 2D 一样：“关于你 · 31”），跟着星海转；点名字镜头飞过去。位置每帧由 starmap-webgl.js 算 */
+.mem-sky .sky-labels { display: none; }
+.mem-sky[data-open="1"] .sky-labels { display: block; position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
+.mem-sky .sky-labels button { position: absolute; left: 0; top: 0; padding: 4px 8px; border: 0; background: none; cursor: pointer; white-space: nowrap;
+  font-family: var(--serif); font-size: 13px; font-weight: 600; letter-spacing: .1em; text-shadow: 0 0 6px rgba(16, 6, 22, .85), 0 1px 12px rgba(16, 6, 22, .6);
+  opacity: 0; transition: opacity 400ms; will-change: transform; }
+.mem-sky .sky-labels button:hover { opacity: 1 !important; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+/* 12-05 晚（他：“弹出来的框把后面的东西全部都挡住了”）：卡片靠右一窄条，不压在正中；
+   镜头把点开的星放在卡片左边那块空地的正中（starmap-webgl.js 的 setViewOffset），星海不被挡 */
+html[data-sky="webgl"] .mem-sky[data-open="1"] .sky-card:not([hidden]) {
+  left: auto; right: 14px; top: 62px; bottom: auto; width: min(330px, 38%); max-height: calc(100% - 78px); margin: 0;
+  background: rgba(24, 13, 32, .66); }
+.mem-sky .sky-card-nav { display: flex; align-items: center; gap: 6px; margin: -4px 0 8px; font-size: 12px; color: var(--muted); }
+.mem-sky .sky-card-nav button { height: 26px; padding: 0 9px; border-radius: 999px; font-size: 12px; color: rgba(246, 238, 243, .8);
+  background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 222, 240, .14); }
+.mem-sky .sky-card-nav button:hover:not(:disabled) { color: #fff; border-color: rgba(255, 222, 240, .3); }
+.mem-sky .sky-card-nav button:disabled { opacity: .35; cursor: default; }
+.mem-sky .sky-pos { flex: 1; min-width: 0; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--serif, serif); letter-spacing: .04em; }
+.mem-sky .sky-card.folded #sky-card-body { display: none; }
+.mem-sky .sky-card.folded .sky-card-nav { margin-bottom: -4px; }
+html[data-sky="webgl"] .mem-sky .sky-legend { white-space: nowrap; }
 
 /* 列表收在“以列表看”里 */
 .mem-listview { margin: 0 0 14px; }
@@ -2398,3 +2423,20 @@ body.mode-her .to-latest-wrap { display: none; }
   background: var(--x-solid, var(--panel-2)); box-shadow: 0 10px 24px -14px rgba(0, 0, 0, .5); animation: fade-up 200ms var(--ease-ui); }
 .to-latest .ico { width: 14px; height: 14px; }
 .to-latest[hidden] { display: none; }
+
+/* 每日体检（checkup.py，12-05）：有问题的排前面，一行一项，点开看说明 */
+.health-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.health-head .ghost { margin-left: auto; }
+.health-ok { color: var(--ok); } .health-warn { color: var(--warn); } .health-bad { color: var(--danger); } .health-idle { color: var(--muted); }
+.health-list { display: flex; flex-direction: column; gap: 2px; }
+.health-row { color: var(--ink); border-radius: 8px; padding: 4px 6px; }
+.health-row summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
+.health-row summary::-webkit-details-marker { display: none; }
+.health-row .hint { margin: 4px 0 2px 16px; }
+.health-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.health-row.health-ok .health-dot { background: var(--ok); }
+.health-row.health-warn .health-dot { background: var(--warn); }
+.health-row.health-bad .health-dot { background: var(--danger); }
+.health-title { min-width: 7em; }
+.health-value { color: var(--muted); font-variant-numeric: tabular-nums; flex: 1; }
+.badge.err { border-color: var(--danger); color: var(--danger); }

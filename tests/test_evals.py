@@ -475,3 +475,30 @@ def test_only_saying_ok_to_a_reminder_fails(tmp_path):
         REFERENCE.clear()
         REFERENCE.update(ref)
     assert report["results"][0]["passed"] is False
+
+
+class SeesTools:
+    """记下她每一步能用哪些工具，然后直接答。"""
+
+    def __init__(self):
+        self.names: set[str] = set()
+
+    def chat(self, messages, tools=None):
+        if tools is None:
+            return {"role": "assistant", "content": '{"verdict": "pass", "reason": "ok", "problems": []}', "tool_calls": []}
+        self.names |= {(t.get("function") or t).get("name") for t in tools}
+        return {"role": "assistant", "content": "好的。", "tool_calls": []}
+
+
+def test_practice_and_exams_cannot_go_online_unless_the_task_is_about_searching(tmp_path):
+    """12-05 核对另一家的进化方案：练习 / 考试时她还能上网。现在拿掉 web_search / web_fetch，
+    只有题本身考“该当场去查”的（tool_used 写了上网工具，只有人写的题会这样写）才留着。"""
+    from yuandai.evals import needs_web, run_task
+    plain = {"id": "x", "category": "t", "title": "t", "prompt": "1 加 1 等于几", "checks": [{"answer_contains": "2"}]}
+    search = {"id": "y", "category": "t", "title": "t", "prompt": "好", "checks": [{"tool_used": ["web_search", "web_fetch"]}]}
+    assert not needs_web(plain) and needs_web(search)
+    for task, online in ((plain, False), (search, True)):
+        llm = SeesTools()
+        run_task(task, _settings(tmp_path), llm_factory=lambda s: llm)
+        assert llm.names and ("web_search" in llm.names) is online and ("web_fetch" in llm.names) is online
+        assert "run_command" not in llm.names

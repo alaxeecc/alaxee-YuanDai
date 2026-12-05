@@ -233,14 +233,20 @@
               <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
               <input id="sky-search" type="search" placeholder="找一颗星" autocomplete="off">
             </div>
-            <button type="button" class="sky-follow" id="sky-follow" aria-pressed="true" hidden title="视角跟着这颗星慢慢转；拖动后变成自由看">跟随</button>
-            <span class="sky-legend hint">越新越亮。拖动平移，右键拖动转视角，滚轮缩放，双击复位</span>
+            <button type="button" class="sky-back" id="sky-back" hidden title="收起这颗星，回到整片星海">← 回到星海</button>
+            <span class="sky-legend hint">点星飞进去 · 拖动环视 · 滚轮远近 · 右键转向</span>
             <button type="button" class="sky-close" id="sky-close" aria-label="收起星图" title="收起">
               <svg viewBox="0 0 24 24"><path d="M6 14c3-3.2 9-3.2 12 0"/></svg>
             </button>
           </div>
           <aside class="sky-card" id="sky-card" hidden>
-            <button type="button" class="sky-card-x" id="sky-card-x" aria-label="关上">×</button>
+            <!-- 上一颗 / 下一颗：同一片星云里按时间走（键盘 ← → 也行）；“收起”只留这一行，星海全露出来 -->
+            <div class="sky-card-nav">
+              <button type="button" id="sky-prev" title="同一片里早一点的那颗（←）">‹ 上一颗</button>
+              <span class="sky-pos" id="sky-pos"></span>
+              <button type="button" id="sky-next" title="同一片里晚一点的那颗（→）">下一颗 ›</button>
+              <button type="button" class="sky-fold" id="sky-fold" title="把卡片收成一行，星海全露出来">收起</button>
+            </div>
             <div id="sky-card-body"></div>
           </aside>
         </section>
@@ -272,6 +278,12 @@
           <summary><span>已更正与已否定</span><small class="hint" id="mem-history-count"></small></summary>
           <p class="hint">合并的：内容并入新的一条，可以拆开恢复。更正的：已被新的说法替代。有更新的说法：同一件事改过几次，以最后改的为准，旧的可以用回。否定的：她不会再这样认为。</p>
           <div id="memory-old" class="memory-list"></div>
+        </details>
+
+        <details class="card mem-history" id="mem-deleted" hidden>
+          <summary><span>最近删除</span><small class="hint" id="mem-deleted-count"></small></summary>
+          <p class="hint">删掉的内容只存在这台电脑上，30 天内可以找回，之后会彻底删除。</p>
+          <div id="memory-deleted" class="memory-list"></div>
         </details>
 
         <details class="card fold memory-auto" id="mem-tools">
@@ -922,7 +934,7 @@
         </div>
         <div class="set-pane" data-pane="cloud">
         <div class="card" id="pi-card">
-          <h3>云端账号 <span class="hint">记忆、设置、API Key 和账本存在你的账号里。换电脑登录，她还是上次的样子。</span></h3>
+          <h3>云端账号 <span class="hint">记忆、设置、API Key、外部服务、技能、提醒、网站经验和账本都存在你的账号里。换电脑登录，她还是上次的样子。</span></h3>
           <p id="pi-status" class="pi-status"></p>
           <p id="pi-settings" class="hint" hidden></p>
           <div id="pi-setup">
@@ -975,6 +987,12 @@
           <div class="evolve-score" id="evolve-score"></div>
           <div class="hint" id="evolve-progress" hidden></div>
         </div>
+        <div class="card" id="health-card">
+          <h3>每日体检 <span class="hint">每个本事在你电脑上到底用上没有，一天查一次，开发者在云端也看得到</span></h3>
+          <div class="health-head"><b id="health-overall"></b><span class="hint" id="health-when"></span>
+            <button class="ghost small" id="health-run" type="button">现在查一遍</button></div>
+          <div id="health-list" class="health-list"></div>
+        </div>
         <div class="card" id="repair-card">
           <h3>她改的程序 <span class="count" id="repair-count" hidden></span></h3>
           <p class="hint" id="repair-hint">她发现程序本身的毛病，会在副本里改好、跑完全部测试；你点“同意”才换上（重启后生效），换了也能撤回。</p>
@@ -987,7 +1005,7 @@
         </div>
         <div class="card" id="evolve-learned-box" hidden>
           <h3>她学到的</h3>
-          <p class="hint">都是她自己学、自己验证的，不用你管；学错了她会自己改掉，想快一点可以点“撤回”。</p>
+          <p class="hint">她自己学、自己验证；学错了会自己改，也可以点“撤回”。</p>
           <div id="evolve-learned" class="memory-list"></div>
           <details class="fold-lite" id="evolve-learned-more" hidden>
             <summary>更早的 <span id="evolve-learned-more-count"></span></summary>
@@ -1052,6 +1070,8 @@
   </div>
 </dialog>
 <script src="/static/starmap.js"></script>
+<!-- 记忆星海（真三维）：有 WebGL 就接管 MemSky；three（vendor/three.min.js，随包发）第一次打开记忆页时才加载 -->
+<script src="/static/starmap-webgl.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

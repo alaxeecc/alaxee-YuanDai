@@ -600,3 +600,33 @@ def test_engine_problem_is_shown_instead_of_loading_forever(tmp_path, small_mode
     t.engine = lambda: engine_at(tmp_path)                       # 有了新引擎：开起来，原因清掉
     t.tick("voxcpm2")
     assert t.ready("voxcpm2") and t.error == "" and t.voice_ready("voxcpm2:sweet") == (True, "")
+
+
+def test_installed_counts_as_ready_with_one_voice(tmp_path, small_models):
+    """12-05 他：本机朗读已经装好了，还一直显示“准备本机朗读”。网页按“预设声音有 3 个”判断，
+    12-03 预设只剩酥酥一个，永远凑不够。现在由后端判断：引擎够新、模型下完、至少一个能用的声音。"""
+    t, _ = make(tmp_path, engine=engine_at(tmp_path))
+    s = t.status()
+    assert not s["ready"] and not s["models_ok"]                     # 什么都没有：要准备
+    put_models(t, "voxcpm2")
+    s = t.status()
+    assert not s["ready"] and s["models_ok"]                         # 模型下好了、还没有声音：只差做声音
+    put_refs(t)                                                      # 只有预设的酥酥
+    assert len(t.status()["voices"]) == 1 and t.status()["ready"] and t.prepared()
+    t.ref_path("su").unlink()                                        # 只有他自己做的声音也算
+    (t.root / "voices" / "my-abc123.wav").write_bytes(lt.make_wav(pcm_tone(2.0, 24000), 24000))
+    assert t.status()["ready"]
+    # 引擎太老：模型和声音都在也要准备（换引擎）
+    old, _ = make(tmp_path, engine=engine_at(tmp_path, "b9000"))
+    assert old.status()["models_ok"] and not old.status()["ready"]
+
+
+def test_preparing_again_when_installed_downloads_nothing(tmp_path, small_models):
+    """装好了再点一次：已经下好的不重下、做过的声音不重做（不碰网络，不开 VoxCPM2）。"""
+    seen: list = []
+    t, popen = make(tmp_path, engine=engine_at(tmp_path), seen=seen)
+    put_models(t, "voxcpm2")
+    put_refs(t)
+    lt.LocalTTS.real_prepare(t, wait=True)
+    assert t.job["done"] and not t.job["error"], t.job
+    assert seen == [] and popen.calls == [], (seen, popen.calls)

@@ -335,10 +335,10 @@ function selectProvider(id, userClicked) {
   const keyHint = $("#key-hint");
   if (p.key_saved) {
     $("#f-api-key").placeholder = `已保存 ${p.key_masked}，留空表示不修改`;
-    keyHint.textContent = "Key 只保存在本机，不会上传。";
+    keyHint.textContent = "Key 存在本机；登录云端账号后同步到你的账号。";
   } else if (p.needs_key) {
     $("#f-api-key").placeholder = "把 Key 粘贴到这里";
-    keyHint.textContent = "Key 只保存在本机，不会上传。";
+    keyHint.textContent = "Key 存在本机；登录云端账号后同步到你的账号。";
   } else if (p.gateway) {
     $("#f-api-key").placeholder = "不用填（只有在 magpie 里设了网关 Key 才填）";
     keyHint.textContent = p.id in runningLocal ? "Key 和额度由 magpie 管理，这里只选模型。"
@@ -1888,6 +1888,36 @@ async function loadMemories() {
     memAll = r.memories;
     renderMemoryPage();
   } catch (e) { toast(e.message, true); }
+  loadDeleted();
+}
+
+// 最近删除（12-05 他定的：本机删掉的留 30 天，能找回，过了 30 天彻底删掉；不上云端）
+async function loadDeleted() {
+  let r;
+  try { r = await api("/api/memories/recently-deleted"); } catch (_) { return; }
+  const items = r.items || [];
+  $("#mem-deleted").hidden = !items.length;
+  $("#mem-deleted-count").textContent = items.length ? `${items.length} 条` : "";
+  const box = $("#memory-deleted");
+  box.innerHTML = "";
+  for (const d of items.slice(0, 200)) {
+    const row = el("div", "mem-deleted-row");
+    const body = el("div", "");
+    body.append(el("span", "", d.content));
+    body.append(el("small", "hint", `${fmtTime(d.at)} 删除${d.why ? `（${d.why}）` : ""} · ${d.days_left} 天后彻底删除`));
+    const btn = el("button", "small", "找回");
+    btn.type = "button";
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        await postJson(`/api/memories/recently-deleted/${encodeURIComponent(d.id)}/take-back`, {});
+        toast("已找回，记忆里又有这一条了");
+        loadMemories();
+      } catch (e) { toast(e.message, true); btn.disabled = false; }
+    });
+    row.append(body, btn);
+    box.append(row);
+  }
 }
 
 // 一条记忆现在是什么情况：active 在用 / merged 被合并 / corrected 被更正（newer：有更新的说法）/ denied 你否定的
@@ -1927,14 +1957,32 @@ function skyShow(m) {
   card.classList.add("open");
   box.append(card);
   $("#sky-card").hidden = false;
+  skyNav();
 }
+// 卡片上那一行：“关于你 · 3 / 31”，到头了按钮变灰
+function skyNav() {
+  const w = window.MemSky && MemSky.where ? MemSky.where() : null;
+  $("#sky-pos").textContent = w ? `${w.name} · ${w.at} / ${w.total}` : "";
+  $("#sky-prev").disabled = !w || w.at <= 1;
+  $("#sky-next").disabled = !w || w.at >= w.total;
+}
+function skyFold(on) {
+  $("#sky-card").classList.toggle("folded", on);
+  $("#sky-fold").textContent = on ? "展开" : "收起";
+  try { localStorage.setItem("yuandai-sky-fold", on ? "1" : "0"); } catch (_) { /* 无痕模式 */ }
+}
+try { skyFold(localStorage.getItem("yuandai-sky-fold") === "1"); } catch (_) { /* 无痕模式 */ }
+$("#sky-prev").addEventListener("click", () => { if (window.MemSky) MemSky.step(-1); });
+$("#sky-next").addEventListener("click", () => { if (window.MemSky) MemSky.step(1); });
+$("#sky-fold").addEventListener("click", () => skyFold(!$("#sky-card").classList.contains("folded")));
 function renderSky() {
   if (!window.MemSky) return;
   if (!skyMounted) {
     skyMounted = true;
     MemSky.mount(skyRoot, {
       onOpen: (m) => { if (skyRoot.dataset.open === "1") skyShow(m); else skyOpen(true); },
-      onMode: ({ picked, follow }) => { const b = $("#sky-follow"); b.hidden = !picked; b.setAttribute("aria-pressed", follow ? "true" : "false"); },
+      // 点开一颗星、或飞到某片星域后出现“← 回到星海”（星海上唯一一个“回去”的按钮：卡片上不再另放 ×）
+      onMode: ({ picked, away }) => { $("#sky-back").hidden = !(picked || away); },
     });
     try { if (localStorage.getItem("yuandai-sky-open") === "1") skyOpen(true); } catch (_) { /* 无痕模式 */ }
   }
@@ -1947,9 +1995,8 @@ function renderSky() {
 }
 $("#sky-open").addEventListener("click", () => skyOpen(true));
 $("#sky-close").addEventListener("click", () => skyOpen(false));
-$("#sky-card-x").addEventListener("click", () => { $("#sky-card").hidden = true; MemSky.unpick(); });
+$("#sky-back").addEventListener("click", () => { $("#sky-card").hidden = true; MemSky.unpick(); });
 $("#sky-search").addEventListener("input", () => renderSky());
-$("#sky-follow").addEventListener("click", () => MemSky.setFollow(!MemSky.follow));
 document.addEventListener("keydown", (e) => {
   if (skyRoot.dataset.open !== "1" || !skyRoot.offsetParent) return;
   if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !$("#sky-card").hidden && !e.target.closest("input, textarea, [contenteditable]")) {
@@ -1957,7 +2004,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key !== "Escape") return;
-  if (!$("#sky-card").hidden) { $("#sky-card").hidden = true; MemSky.unpick(); } else skyOpen(false);
+  if (!$("#sky-back").hidden || !$("#sky-card").hidden) $("#sky-back").click(); else skyOpen(false);
 });
 
 function renderMemoryPage() {
@@ -2003,7 +2050,7 @@ function renderMemoryPage() {
       el("span", "", "聊天时说“记住……”，或在下方直接添加。"));
     list.append(e);
   } else if (!active.length) {
-    list.append(el("div", "card empty-list", "现在没有生效的记忆。改过的和你否定的在下面。"));
+    list.append(el("div", "card empty-list", "现在没有生效的记忆。已更正与已否定的在下面。"));
   } else if (!items.length) {
     list.append(el("div", "card empty-list", `没有找到和“${q}”有关的记忆`));
   } else {
@@ -2016,7 +2063,7 @@ function renderMemoryPage() {
     }
     const limit = Math.max(MEM_PAGE, memState.shown);
     if (items.length > limit) {
-      const more = el("button", "mem-more", `再看更早的 ${Math.min(MEM_PAGE, items.length - limit)} 条（还有 ${items.length - limit} 条）`);
+      const more = el("button", "mem-more", `更早（还有 ${items.length - limit} 条）`);
       more.type = "button";
       more.addEventListener("click", () => { memState.shown = limit + MEM_PAGE; renderMemoryPage(); });
       sec.append(more);
@@ -2253,10 +2300,10 @@ function renderMemory(m, byId = {}, showKind = false) {
   }
   // 12-05 他说：语音转错、误输入的不是真的记忆，可以清掉。真的记忆用“否定”（原文保留）
   if (["active", "denied", "corrected"].includes(state) && !(info.parts || []).length) {
-    act("删除", "只用于识别错误、误输入等不是记忆的内容，删除后无法恢复", async () => {
-      if (!confirm("删除这条？只用于识别错误、误输入等不是记忆的内容，删除后无法恢复。")) return false;
+    // 删掉的进“最近删除”，30 天内能找回：不再弹确认框（他要手动操作越少越好）
+    act("删除", "只用于识别错误、误输入等不是记忆的内容。30 天内可以在“最近删除”找回", async () => {
       await api(`/api/memories/${encodeURIComponent(m.id)}/purge`, {});
-      toast("已删除");
+      toast("已删除。30 天内可以在“最近删除”找回");
     });
   }
   if (acts.children.length) inner.append(acts);              // 否定 / 拆开 / 撤回 / 删除：点开这一行才出现
@@ -2607,7 +2654,7 @@ function renderPlatforms(p) {
     const rm = el("button", "ghost small", "拿掉");
     rm.type = "button";
     rm.addEventListener("click", () => {
-      if (!confirm(`拿掉 ${o.title}？她就不能再用它了，保存的 Token 也会从这台电脑上删掉。`)) return;
+      if (!confirm(`移除 ${o.title} 及其 Token？`)) return;
       platformCall(`/api/platforms/owned/${encodeURIComponent(o.name)}/remove`, {}, rm, "正在拿掉…");
     });
     row.append(rm);
@@ -3159,7 +3206,7 @@ function renderTaskGroups() {
   }
   const more = $("#tasks-more");
   more.hidden = taskDone.length >= taskDoneTotal;
-  more.textContent = `再看更早的 ${Math.min(20, taskDoneTotal - taskDone.length)} 件（还有 ${taskDoneTotal - taskDone.length} 件）`;
+  more.textContent = `更早（还有 ${taskDoneTotal - taskDone.length} 件）`;
 }
 async function loadTasks(append = false) {
   const my = ++taskReq;
@@ -3379,8 +3426,39 @@ async function loadRepairs() {
   old.forEach((x) => ob.append(row(x)));
 }
 
+// 每日体检（checkup.py）：有问题的排前面；每项一句话说明查的是什么（点开看）
+function renderHealth(r) {
+  const list = $("#health-list");
+  if (!list || !r || !r.items) return;
+  $("#health-overall").textContent = r.label + (r.counts && (r.counts.bad || r.counts.warn)
+    ? `：${r.counts.bad ? r.counts.bad + " 项出问题" : ""}${r.counts.bad && r.counts.warn ? "，" : ""}${r.counts.warn ? r.counts.warn + " 项要注意" : ""}` : "");
+  $("#health-overall").className = "health-" + r.overall;
+  $("#health-when").textContent = `${fmtTime(r.at)} 查的，最近一天 ${r.tasks} 件事`;
+  list.innerHTML = "";
+  const order = { bad: 0, warn: 1, ok: 2, idle: 3 };
+  for (const it of [...r.items].sort((x, y) => order[x.status] - order[y.status])) {
+    const row = el("details", "health-row health-" + it.status);
+    const sum = el("summary");
+    sum.append(el("span", "health-dot"), el("span", "health-title", it.title), el("span", "health-value", it.value),
+      el("span", "badge" + (it.status === "bad" ? " err" : it.status === "warn" ? " warn" : ""), it.label));
+    row.append(sum);
+    if (it.detail) row.append(el("div", "hint", it.detail));
+    row.append(el("div", "hint", "查什么：" + it.why));
+    list.append(row);
+  }
+}
+async function loadHealth() {
+  try { renderHealth(await api("/api/checkup")); } catch (e) { /* 体检拿不到不影响这页别的 */ }
+}
+$("#health-run").addEventListener("click", async () => {
+  $("#health-run").disabled = true;
+  try { renderHealth(await api("/api/checkup/run", {})); toast("查完了"); }
+  catch (e) { toast(e.message, true); } finally { $("#health-run").disabled = false; }
+});
+
 async function loadEvals() {
   loadRepairs();
+  loadHealth();
   let r;
   try { r = await api("/api/evals"); } catch (e) { return toast(e.message, true); }
   $("#eval-count").textContent = r.suite.count ? `（${r.suite.count} 个任务）` : "";
@@ -3609,7 +3687,7 @@ function renderUpdates(r) {
   // 装好的程序（mode=release）：新版是一个安装包，改进有几条看 news
   const count = r.mode === "release" ? (r.news || []).length : r.behind;
   const newer = r.mode === "release" ? `，有新版本 ${r.target}` + (count ? `：${count} 个改进` : "") : `，有新版本：${r.behind} 个改进`;
-  st.textContent = `现在是 ${r.version}` + (r.behind ? newer : "，没有更新的版本") + when
+  st.textContent = `现在是 ${r.version}` + (r.build ? `（构建 ${r.build}）` : "") + (r.behind ? newer : "，没有更新的版本") + when
     + (r.hers ? `；她自己改过、你同意了的 ${r.hers} 处更新时会保留` : "") + (r.error ? `。${r.error}` : "");
   $("#update-now").hidden = !(r.behind > 0);
   // 顶上中间的圆按钮（12-03：以前是底下弹出一条“一键更新”，他说太违和）：有新版就一直在，不打扰、不用关
@@ -4628,7 +4706,8 @@ function renderVoicePick() {
 let localTtsTimer = null;
 function localTtsText(info) {
   const t = info.local_tts || {}, job = t.job || {}, models = t.models || {};
-  const all = Object.values(models).every((m) => m.downloaded) && (t.voices || []).length >= 3;
+  // 装好没有由后端判断（引擎够新、模型下完、至少一个能用的声音）：以前按“预设声音有 3 个”，12-03 预设只剩一个，装好了也一直让准备
+  const all = t.ready !== undefined ? !!t.ready : Object.values(models).every((m) => m.downloaded) && (t.voices || []).length >= 1;
   const rm = t.remote || {};
   if (rm.on && !job.running) {
     if (!rm.ok) return { msg: "朗读放在服务器上，但现在" + (rm.error || "连不上") + "。先用 Edge 朗读顶着。" };
@@ -4637,6 +4716,7 @@ function localTtsText(info) {
   }
   if (job.running) return { msg: (job.progress || "正在准备…") + "（准备好之前，打电话先用 Edge 朗读）", busy: true };
   if (!t.engine_ok && !all) return { msg: (job.error ? job.error + " " : "") + (t.engine_why || "") + `。点“准备本机朗读”，会先下载新的 llama.cpp 引擎，再下载 VoxCPM2 朗读模型（约 ${t.size_gb || 4} GB，只下一次）。`, btn: true };
+  if (!all && t.models_ok) return { msg: (job.error ? job.error + " " : "") + "朗读模型已经下好了，还要用它做出她的声音（一两分钟）。", btn: true };
   if (!all) return { msg: (job.error ? job.error + " " : "") + `第一次用要下载 VoxCPM2 朗读模型（约 ${t.size_gb || 4} GB，只下一次），再用它做出她的声音。`, btn: true };
   if (t.running && info.settings.tts === "local" && info.tts_instead) return { msg: "她的声音正在加载（第一次要半分钟左右）…", busy: true };
   if (info.settings.tts === "local" && info.tts_instead) return { msg: "现在先用 Edge 朗读：" + info.tts_instead + (t.error ? "（" + t.error + "）" : "") };
@@ -4662,7 +4742,7 @@ function updateLocalTts() {
   const t = voiceInfo.local_tts || {}, job = t.job || {}, r = localTtsText(voiceInfo);
   text.textContent = r.msg;
   btn.hidden = !r.btn;
-  btn.textContent = job.error ? "再试一次" : (t.remote || {}).on ? "用服务器做她的声音" : `准备本机朗读（约 ${t.size_gb || 4} GB）`;
+  btn.textContent = job.error ? "再试一次" : (t.remote || {}).on ? "用服务器做她的声音" : t.models_ok ? "做她的声音" : `准备本机朗读（约 ${t.size_gb || 4} GB）`;
   updateRemoteTts(t.remote || {});
   if (r.busy) localTtsTimer = setTimeout(async () => {
     const was = !!job.running;
@@ -5723,18 +5803,35 @@ setInterval(() => { if (document.visibilityState === "visible" && !running) load
 const needsSeen = new Set(JSON.parse(localStorage.getItem("needsSeen") || "[]"));
 let needsOpen = false;
 function needKey(n) { return `${n.venture}/${n.id}`; }
+// 设置同步冲突（cloud_settings.py ASK_ON_CONFLICT）：Key、外部服务、平台在两台电脑上都改过，等他点一下用哪份。
+// 也放在“要你做的事”里：平时不出现，只有冲突时才有一行、两个按钮
+function syncAskHtml(a) {
+  const when = (t) => (t ? fmtTime(t) : "");
+  return `
+    <div class="need" data-ask="${escapeHtml(a.name)}">
+      <small>设置同步</small>
+      <b>${escapeHtml(a.label)}在两台电脑上都改过，用哪一份？</b>
+      <small>这台电脑${a.local_at ? `：${when(a.local_at)} 改的` : ""}；云端${a.device ? `（${escapeHtml(a.device)}）` : ""}${a.cloud_at ? `：${when(a.cloud_at)} 改的` : ""}。没选的那份会先备份。</small>
+      <div class="need-actions">
+        <button class="primary ask-keep" data-keep="local">用这台电脑的</button>
+        <button class="ask-keep" data-keep="cloud">用云端的</button>
+      </div>
+    </div>`;
+}
 async function loadNeeds() {
-  let r;
+  let r, asks = [];
   try { r = await api("/api/ventures/needs"); } catch (_) { return; }
+  try { asks = (await api("/api/pi/settings/asks")).items || []; } catch (_) { /* 没登录云端：没有冲突 */ }
   const items = r.items || [];
-  $("#needs-card").hidden = !items.length;
-  if (!items.length) return;
-  if (items.some((n) => !needsSeen.has(needKey(n)))) needsOpen = true;     // 有新的：自己展开
-  $("#needs-count").textContent = String(items.length);
+  const total = items.length + asks.length;
+  $("#needs-card").hidden = !total;
+  if (!total) return;
+  if (items.some((n) => !needsSeen.has(needKey(n))) || asks.some((a) => !needsSeen.has("ask/" + a.name + "/" + a.cloud_at))) needsOpen = true;     // 有新的：自己展开
+  $("#needs-count").textContent = String(total);
   const list = $("#needs-list");
   list.hidden = !needsOpen;
   if (list.contains(document.activeElement)) return;                       // 他正在写回复：先不刷新
-  list.innerHTML = items.map((n) => `
+  list.innerHTML = asks.map(syncAskHtml).join("") + items.map((n) => `
     <div class="need" data-v="${escapeHtml(n.venture)}" data-n="${escapeHtml(n.id)}">
       <small>${escapeHtml(n.title)}${n.minutes ? ` · 大概 ${n.minutes} 分钟` : ""}</small>
       <b>${escapeHtml(n.what)}</b>
@@ -5746,6 +5843,7 @@ async function loadNeeds() {
       </div>
     </div>`).join("");
   items.forEach((n) => needsSeen.add(needKey(n)));
+  asks.forEach((a) => needsSeen.add("ask/" + a.name + "/" + a.cloud_at));
   localStorage.setItem("needsSeen", JSON.stringify([...needsSeen].slice(-200)));
 }
 $("#needs-head").addEventListener("click", () => { needsOpen = !needsOpen; $("#needs-list").hidden = !needsOpen; });
@@ -5753,6 +5851,16 @@ $("#needs-list").addEventListener("click", async (e) => {
   const btn = e.target.closest("button");
   const box = e.target.closest(".need");
   if (!btn || !box) return;
+  if (box.dataset.ask) {
+    btn.disabled = true;
+    try {
+      await postJson("/api/pi/settings/resolve", { name: box.dataset.ask, keep: btn.dataset.keep });
+      toast(btn.dataset.keep === "local" ? "已用这台电脑的，云端也换成了这份" : "已用云端的，这台电脑原来的那份已备份");
+      box.remove();
+      loadNeeds();
+    } catch (err) { toast(err.message, true); btn.disabled = false; }
+    return;
+  }
   const body = { venture: box.dataset.v, need: box.dataset.n, text: box.querySelector("input").value.trim() };
   const label = btn.textContent;
   btn.disabled = true;
@@ -5840,6 +5948,7 @@ function renderPI(d) {
     const done = ss.items.filter((x) => x.synced).map((x) => x.label);
     let t = done.length ? `也同步了：${done.join("、")}。` : "设置还在等第一次同步。";
     if (ss.restored && ss.restored.length && ss.restored_at) t += ` ${piAgo(ss.restored_at)}从云端恢复了：${ss.restored.join("、")}。`;
+    if (ss.asks && ss.asks.length) t += ` ${ss.asks.map((a) => a.label).join("、")}在两台电脑上都改过，还没生效，到右上角“要你做的事”里选用哪份。`;
     if (ss.problems && ss.problems.length) t += " " + ss.problems.map((p) => `${p.label === "_sync" ? "设置同步" : p.label}：${p.text}`).join("；");
     line.textContent = t; line.hidden = false;
     if (ss.restored_at && ss.restored_at > uiPrefsSeen && ss.restored.includes("界面偏好")) { uiPrefsSeen = ss.restored_at; loadUiPrefs(); }
@@ -6408,12 +6517,18 @@ function outingLink(u, label) {
   a.href = u; a.target = "_blank"; a.rel = "noopener noreferrer";
   return a;
 }
+// 出错原文是给开发者看的（“RuntimeError: 连不上模型服务（重试 3 次后仍失败）：ConnectError: TLS…”）：只留前面那句人话
+function outingWhy(err) {
+  const s = String(err || "").replace(/^[A-Za-z_.]*(Error|Exception)\s*:\s*/, "");
+  return (s.split(/[（(：:]/)[0] || s).trim().slice(0, 40) || "出错了";
+}
 function renderOuting(r) {
   const card = el("details", "outing" + (r.status !== "done" ? " missed" : ""));
   const sum = el("summary");
   const when = el("small", "", memDate(r.t) + " " + new Date(r.t * 1000).toTimeString().slice(0, 5));
   const learned = (r.learned || []).length;
-  const head = r.status === "done" ? (r.did || r.wish || "上网逛了逛") : (r.status === "stopped" ? "你来了，她就没接着看" : "没去成：" + (r.error || "").slice(0, 60));
+  const head = r.status === "done" ? (r.did || r.wish || "上网逛了逛") : (r.status === "stopped" ? "你来了，她就没接着看"
+    : "没去成：" + outingWhy(r.error) + (r.tries > 1 ? `（试了 ${r.tries} 次）` : ""));
   sum.append(el("span", "outing-did", head), when);
   if (learned) sum.append(el("b", "outing-badge", `学会 ${learned} 条`));
   card.append(sum);

@@ -31,6 +31,7 @@ from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_l
 from .later import TOOL_NAME as LATER_TOOL, backed as later_backed, guard_prompt, promised_ahead
 from .planning import CHANGES_FOR_CHECKS, CHECK_TOOL, VERIFY_ASKS, TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, \
     needs_own_checks, register_plan_tool, unfinished_prompt, verify_prompt
+from .obstacles import ObstacleLog
 from .pulse import Pulse, bind as bind_pulse
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
@@ -41,7 +42,7 @@ from .tasks import (ANSWERED, COMPLETED, FAILED, PARTIAL, PAUSED, RESUMABLE, STA
                     TaskStore, new_task_id)
 from .tools import ToolRegistry
 from .usage import as_purpose
-from .verify import FAIL, UNKNOWN_OUTCOME, UNSURE, VERDICT_TEXT, verify
+from .verify import FAIL, PASS, UNKNOWN_OUTCOME, UNSURE, VERDICT_TEXT, verify
 
 SYSTEM_PROMPT = """你是远黛（Yuandai）。
 
@@ -572,6 +573,11 @@ class Agent:
         # 常记着的事（memory_core.py）：不管聊什么都放进提示；后台的模型判断 + 她自己在实践里发现
         from .memory_core import CoreIndex
         self.core: CoreIndex | None = CoreIndex(settings.data_dir / "memory" / "core.json")
+        # 什么时候该想起它（memory_cues.py）：后台模型给每条记忆补的一句，找记忆时关键词也在这句里找
+        # 索引跟着记忆服务走：同一份记忆的几个 Agent（聊天、后台）共用一个；练习用的临时记忆有自己的
+        from . import memory_cues
+        self.cues = getattr(self.memory, "cues", None) or memory_cues.CueIndex(settings.data_dir / "memory" / "cues.json")
+        memory_cues.attach(self.memory, self.cues)
         if hasattr(self.memory, "add_checked"):
             register_memory_tools(self.tools, self.memory, lambda: self.meaning, chat_log=settings.chat_log,
                                   on_found=lambda ids: self.core.note_found(ids) if self.core is not None else None,
@@ -614,6 +620,7 @@ class Agent:
         self.planning = bool(getattr(settings, "planning", True))
         self._plan = Plan()
         self._watch = LoopWatch()
+        self._obstacles, self._held = ObstacleLog(), set()
         if self.planning:
             register_plan_tool(self.tools, lambda: self._plan, lambda: getattr(self.looker, "media_dir", None))
         # 翻原文（recall.py）：眼前剪短、收成摘要的，原文都在任务记录里，她用 task_recall 一字不差取回 / 在里面找
@@ -719,16 +726,22 @@ class Agent:
         from .improve import GuidanceStore
         try:
             return GuidanceStore(self.settings.data_dir).active()["rules"]
-        except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
+        except Exception as e:  # noqa: BLE001 — 文件坏了也不能影响对话（但记一笔，checkup.py）
+            from .checkup import fell_back
+            fell_back("guidance", e)
             return []
 
     def memory_prompt(self, query: str) -> tuple[str, list[Memory]]:
-        """系统提示里的长期记忆一节，以及放进去的记忆。"""
+        """系统提示里的长期记忆一节，以及放进去的记忆。
+        这一次怎么样记在 last_memory_cap（运行账本 checkup.py：用了 / 跳过 / 读不出来），_chat_turn 记进任务。"""
         try:
             memories = self.memory.list_all()
-        except Exception:  # noqa: BLE001 — 记忆文件坏了也不能影响对话
+        except Exception as e:  # noqa: BLE001 — 记忆文件坏了也不能影响对话，但要留下痕迹（以前悄悄当成没有记忆）
+            self.last_memory_cap = {"outcome": "failed", "why": f"读不出记忆：{type(e).__name__}: {str(e)[:200]}"}
             return "", []
         from .memory import NOT_ABOUT_HIM
+        from .memory_cues import annotate
+        annotate(memories, getattr(self, "cues", None))
         facts = [m for m in memories if m.kind not in NOT_ABOUT_HIM]
         # 接着上一句聊的（“那它呢”“后来呢”）：上一句他说的话也算进“和什么相关”
         prev = next((str(m.get("content") or "") for m in reversed(getattr(self, "_history", []))
@@ -763,7 +776,12 @@ class Agent:
         known = select_knowledge(memories, query)          # 她自己上网学会的（outing.py）：和这句话有关的才带
         if known:
             text += ("\n\n" if text else "") + format_knowledge(known)
-        return text, chosen + lessons + episodes + mine + known
+        picked = chosen + lessons + episodes + mine + known
+        self.last_memory_cap = {"outcome": "used" if picked else "skipped",
+                                **({} if picked else {"why": "还没有记忆" if not memories else "没有和这句话有关的"}),
+                                "total": total, "chosen": len(chosen), "lessons": len(lessons), "episodes": len(episodes),
+                                "own": len(mine), "knowledge": len(known), "chars": len(text)}
+        return text, picked
 
     def _in_mind(self, thing):
         """思考过程、计划显示给他看之前：指他的“用户”换成她心里叫他的称呼（字典、列表里的字也换）。"""
@@ -868,8 +886,9 @@ class Agent:
                 return rules or "", state or ""
             if self.world_prompt is not None:
                 return "", self.world_prompt() or ""
-        except Exception:  # noqa: BLE001 — 世界出错不能影响对话
-            pass
+        except Exception as e:  # noqa: BLE001 — 世界出错不能影响对话（但记一笔，checkup.py）
+            from .checkup import fell_back
+            fell_back("world", e)
         return "", ""
 
     def _venture_notify(self, v: dict, what: str, detail: str) -> None:
@@ -893,19 +912,24 @@ class Agent:
         if reminders is not None:
             try:
                 out, lead = lead + reminders.note(), "\n\n"
-            except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
-                pass
+            except Exception as e:  # noqa: BLE001 — 文件坏了也不能影响对话（但记一笔，checkup.py）
+                from .checkup import fell_back
+                fell_back("reminders", e)
         later = getattr(self, "later", None)                # 答应他以后接着做、还没做的事（later.py）
         try:
             block = later.note() if later is not None else ""
-        except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
+        except Exception as e:  # noqa: BLE001 — 文件坏了也不能影响对话（但记一笔，checkup.py）
+            from .checkup import fell_back
+            fell_back("later", e)
             block = ""
         if block:
             out, lead = out + lead + block, "\n\n"
         platforms = getattr(self, "platforms", None)        # 她请他接入的平台：等确认的、他刚处理完的（platforms.py）
         try:
             block = platforms.note() if platforms is not None else ""
-        except Exception:  # noqa: BLE001 — 文件坏了也不能影响对话
+        except Exception as e:  # noqa: BLE001 — 文件坏了也不能影响对话（但记一笔，checkup.py）
+            from .checkup import fell_back
+            fell_back("platforms", e)
             block = ""
         if block:
             out, lead = out + lead + block, "\n\n"
@@ -974,7 +998,9 @@ class Agent:
         self._turn_files = self.read_files(files or [], emit) or None
 
         # 长期记忆放在系统提示里（记忆不多时全部放进去，多了按和这句话的相关程度挑）
+        self.last_memory_cap = {}
         _, related = self.memory_prompt(user_input)
+        memory_cap = dict(self.last_memory_cap or {"outcome": "failed", "why": "没走到挑记忆那一步"})
         # 这一轮放进提示的“学到的做事方法”：记进对话日志，以后哪条常在出错的那几轮里，她自己能发现它学错了（evolve.py）
         self.last_lessons = [m.id for m in related if m.kind == LESSON]
 
@@ -1023,6 +1049,7 @@ class Agent:
 
         run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
         self._plan, self._watch = Plan(), LoopWatch()
+        self._obstacles, self._held = ObstacleLog(), set()
         self._compactor = None
         self.tools.opened = set()                     # 工具多的外部服务：每个任务要用时再打开
         self.tools.task_id = run.task_id              # 工作台（workbench.py）：这个任务的副本、留底按任务记
@@ -1032,6 +1059,8 @@ class Agent:
         run.event("task.started", actor="user", goal=user_input, model=self.settings.model, version=_version(),
                   memories=[m.id for m in related], context_turns=len(context) // 2,
                   **({"voice": True} if voice else {}), **({"heard": self._turn_heard} if self._turn_heard else {}))
+        from .checkup import mark
+        mark(run, "memory", memory_cap.pop("outcome"), memory_cap.pop("why", ""), **memory_cap)   # 运行账本
         run.checkpoint(messages)
         emit(StepRecord("task", {"task_id": run.task_id, "resumed": False}))
         try:
@@ -1218,6 +1247,7 @@ class Agent:
         messages: list[dict] = cp["messages"]
         previous = meta.get("status")
         self._plan, self._watch = Plan.from_dict(meta.get("plan")), LoopWatch()
+        self._obstacles, self._held = ObstacleLog(), set()
         self._compactor = None
         self.tools.reopen_from(messages)
         self._escalated = bool(meta.get("escalated"))       # 上次已经换成复杂任务的模型：接着用
@@ -1302,6 +1332,52 @@ class Agent:
         return (f"{UNKNOWN_OUTCOME} 工具 {name} {why}，不知道它有没有生效。"
                 "不要直接重做：先用只读的方式检查当前状态（例如读文件、列目录），再决定是否需要重做。")
 
+    def _precheck(self, run: TaskRun, name: str, args: dict) -> str:
+        """做了收不回来的工具，这个任务里第一次用：记忆里有他立过的相关规矩就先拦一次（precheck.py）。"""
+        from . import precheck
+        key = name
+        if self.tools.impact(name) != precheck.HIGH:
+            # 命令 / 代码 / 文件类按这一次的内容看：在改东西的才算（12-05 云端记录里这些一次都没拦过）
+            change = precheck.change_in(name, args)
+            if not change:
+                return ""
+            key = f"{name}:{change}"
+        if key in self._held:
+            return ""          # 一个任务里同一个动手最多拦一次（方案：决策点多花的调用 ≤ 1 次）
+        self._held.add(key)
+        try:
+            found = self.memory.search(precheck.query_for(name, self.tools.description(name), args), limit=8)
+        except Exception as e:  # noqa: BLE001 — 查不到记忆不能挡住做事，但留个痕迹
+            from .checkup import fell_back
+            fell_back("precheck", e)
+            return ""
+        rules = precheck.rules_from(found)
+        if not rules:
+            return ""
+        run.event("precheck.held", name=name, action=key.partition(":")[2], memories=[getattr(m, "id", "") for m in rules])
+        return precheck.hold_text(name, rules)
+
+    def _obstacle_note(self, run: TaskRun, name: str, raw: str) -> str:
+        """同一道坎换着法子撞：第一次查记忆，第三次明说停下（obstacles.py）。返回要接在工具结果后面的话。"""
+        failed = raw.startswith("错误") or raw.startswith(UNKNOWN_OUTCOME)
+
+        def recall(q: str) -> list:
+            try:
+                return self.memory.search(q, limit=3)
+            except Exception as e:  # noqa: BLE001
+                from .checkup import fell_back
+                fell_back("obstacle_recall", e)
+                return []
+
+        note, kind, n = self._obstacles.after_tool(name, raw, failed, recall)
+        if not kind:
+            return ""
+        run.event("obstacle.hit", kind=kind, n=n, tool=name, recalled=bool(note) and n == 1)
+        if n >= 3 and note:
+            run.event("obstacle.stop", kind=kind, n=n)
+            self._stuck = True      # 和 LoopWatch 一样：请复杂任务的模型退一步看
+        return ("\n\n" + note) if note else ""
+
     def _exec_tool(self, run: TaskRun, messages: list[dict], tc: dict, emit, result: RunResult,
                    stopped: Callable[[], bool] = lambda: False) -> str:
         """做一个工具调用，结果放进 messages。返回工具原本的结果（不含附加的提醒，用来判断有没有原地打转）。"""
@@ -1318,6 +1394,8 @@ class Agent:
         elif name == "load_skill" and str(args.get("name", "")) in loaded_skill_names(messages):
             # 同一个任务里加载过了：说明还在上文里，不再重复放一遍（省上下文，也不会两份互相干扰）
             tool_result = f"技能 {args.get('name')} 的说明前面已经加载过了（上文的 skill_content），直接照着做，不用再加载。"
+        elif self.planning and (held := self._precheck(run, name, args)):
+            tool_result = held                              # 做了收不回来：先对一下他立过的规矩（precheck.py）
         elif name == PLAN_TOOL or self.tools.is_bookkeeping(name):
             tool_result = self.tools.call(name, args)       # 只改远黛自己的记录，很快，不用另开线程
         else:
@@ -1369,6 +1447,8 @@ class Agent:
                 tool_result += "\n\n" + hint
                 run.event("loop.hint", name=name, hint=hint)
                 self._stuck = True      # 反复做同一件事、或者连着出错：请复杂任务的模型退一步看（不再换它来做）
+        if self.planning:
+            tool_result += self._obstacle_note(run, name, raw)
         messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": tool_result})
         if name == "load_skill" and tool_result.startswith(SKILL_TAG) and self._library() is not None:
             skill = self._library().get(str(args.get("name", "")))
@@ -1489,6 +1569,8 @@ class Agent:
         return out[:30]
 
     def _current_llm(self):
+        if self._escalated and getattr(self, "_picked", None) is not None:
+            return self._picked              # 这件事要紧 / 复杂：从他用过的模型里挑的更强的那个（router/pick.py）
         return self.strong_llm if self._escalated and self.strong_llm is not None else self.llm
 
     def _escalate_when(self) -> str:
@@ -1527,6 +1609,56 @@ class Agent:
                 if not self.tools.is_bookkeeping(name):
                     used = True
         return "任务" if used else "聊天"
+
+    def _route_by_grade(self, run: TaskRun, messages: list[dict]) -> None:
+        """按这件事难不难、要不要紧选模型（router/grade.py；12-05 他：重要的、复杂的交给更强的模型）。
+        问第一句之前就定，悄悄换（不在界面上说，任务记录里记 model.escalated），只往上换一档：
+        要紧的（花钱、发出去、删、动云端 / 密钥、改她自己）一律换复杂任务的模型；复杂的也换，语音里除外（强的出第一个字慢）。
+        复杂任务的模型并不比日常的强（router/rank.py 的能力分）就不换。简单的、一般的照旧用日常模型。"""
+        from .router import grade as rg, rank
+        self._grade, self._picked = "", None
+        if self._escalated or getattr(self, "purpose", ""):
+            return                    # 她自己的项目（后台一做一整天）照旧：要不要换由项目自己的设置管
+        last = next((m for m in reversed(messages) if m.get("role") == "user"), None)
+        text = (last or {}).get("content")
+        text = text if isinstance(text, str) else " ".join(
+            str(p.get("text") or "") for p in text if isinstance(p, dict)) if isinstance(text, list) else ""
+        g, why = rg.grade(text.split(BACKGROUND_HEAD, 1)[0], attachments=bool(getattr(self, "_turn_files", None)))
+        self._grade = g
+        if g not in (rg.IMPORTANT, rg.HARD) or (g == rg.HARD and self.speak_while_writing):
+            return
+        from . import api_health
+        from .router import pick
+        health = api_health.get_health()
+        if self.strong_llm is not None:
+            if rank.of_client(self.strong_llm, health)[1] <= rank.of_client(self.llm, health)[1]:
+                return
+            label = label_of(self.strong_llm)
+        else:
+            # 没设复杂任务的模型：从他用过的模型里挑（免费、在她这里真用过而且稳、比日常的强），挑不出来就照旧
+            more = getattr(self.llm, "candidates", None)
+            try:
+                got = pick.stronger(self.llm, more() if callable(more) else [], health)
+            except Exception:  # noqa: BLE001 — 挑模型出错不影响照常回答
+                got = None
+            if got is None:
+                return
+            from .routing import RoutedLLM
+            label = got[0]
+            self._picked = RoutedLLM([(got[0], got[1]), (label_of(self.llm), self.llm)],
+                                     gate=getattr(self.llm, "gate", None), kind="main")
+        self._escalated = True
+        run.event("model.escalated", reason=f"{rg.WORD[g]}的事：{why}", model=label, grade=g)
+        run.update(escalated=True)
+
+    def _judged(self, good: bool) -> None:
+        """检查员判过这一轮做得对不对：记到答话的那个模型头上（能力分用，router/rank.py）。"""
+        r = getattr(self, "_last_route", None) or {}
+        if r.get("model"):
+            from . import api_health
+            h = api_health.get_health()
+            if h is not None:
+                h.judge(r.get("base_url", ""), r["model"], good)
 
     def _escalate(self, run: TaskRun, emit, reason: str) -> None:
         """换成复杂任务的模型（这个任务剩下的部分）。没设置复杂任务的模型就什么都不做。"""
@@ -1700,6 +1832,8 @@ class Agent:
         spins: dict[str, int] = {}                       # 同样的调用 + 同样的结果出现了几次（原地打转）
         back = sb.StepBack(sb.every(self.settings) if self.planning else 0)   # 每做一段退一步看（stepback.py）
         self._stuck = False
+        self._last_route = {}
+        self._route_by_grade(run, messages)
         while True:
             if cap and steps >= cap:
                 status = PAUSED
@@ -1748,10 +1882,15 @@ class Agent:
             result.model_calls += 1
             tool_calls = resp.get("tool_calls") or []
             content = resp.get("content")
-            # 记下这一步实际是哪个模型答的（12-04：她用的是一组模型，记录里分不清是模型不行还是程序的问题）
+            route = resp.pop("_route", None) or {}
+            self._last_route = route
+            # 记下这一步实际是哪个模型答的（12-04：她用的是一组模型，记录里分不清是模型不行还是程序的问题）。
+            # 12-05 起还记 magpie 说的真实模型（served）、哪个账号（provider）、第一个字多久（ttft_ms）、这件事几档（grade）
             run.event("model.responded", content=(content or "")[:1000],
                       tool_calls=[tc.get("name", "") for tc in tool_calls], ms=int((time.time() - t0) * 1000),
-                      model=str(getattr(llm, "used", "") or label_of(llm) or ""))
+                      model=str(route.get("used") or getattr(llm, "used", "") or label_of(llm) or ""), ok=True,
+                      **{k: route[k] for k in ("served", "provider", "ttft_ms", "weak") if route.get(k)},
+                      **({"grade": self._grade} if getattr(self, "_grade", "") else {}))
 
             if tool_calls:
                 # 有工具调用：先记录模型本轮的话（思考/计划），再逐个执行工具。
@@ -1877,6 +2016,8 @@ class Agent:
                 run.event("verification.finished", verdict=v["verdict"], reason=v["reason"],
                           problems=v["problems"], checks=v["checks"], by_model=v["by_model"],
                           **({"rechecked": v["rechecked"]} if v.get("rechecked") else {}))
+                if v.get("by_model") and v["verdict"] in (FAIL, PASS):
+                    self._judged(v["verdict"] == PASS)
                 if v["verdict"] == FAIL and repairs_left > 0 and not stopped():
                     repairs_left -= 1
                     emit(StepRecord("verify", {**v, "repairing": True}))

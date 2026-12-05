@@ -612,8 +612,19 @@ def test_she_practices_learns_a_lesson_and_it_can_be_undone(env):
     assert [x["content"] for x in ev["changes"]] == [lesson] and ev["changes"][0]["undone"] is False
     assert ev["cases"][0]["study"]["result"] == "learned"
     assert lesson in [c for _i, c in st.lessons_now()]
-    events = [e for t in st.problems.store.list(limit=5) for e in st.problems.store.events(t["task_id"])]
-    assert any(e["type"] == "evolve.studied" and e["data"]["count"] >= 1 for e in events)
+    # evolve.studied 是 study() 返回以后才记的，evolver.running 先变回 False：慢的机器上马上去读会差一步
+    # （12-05 Windows 发布前测试就这样红了一次），等它写进去，最多 5 秒
+    def studied():
+        events = [e for t in st.problems.store.list(limit=5) for e in st.problems.store.events(t["task_id"])]
+        return any(e["type"] == "evolve.studied" and e["data"]["count"] >= 1 for e in events)
+    for _ in range(100):
+        if studied():
+            break
+        time.sleep(0.05)
+    from yuandai import diagnostics
+    seen = [(t["task_id"], [e["type"] for e in st.problems.store.events(t["task_id"])][-8:]) for t in st.problems.store.list(limit=8)]
+    assert studied(), {"same_store": diagnostics.PROBLEMS is st.problems, "tasks": seen,
+                       "other": str(getattr(getattr(diagnostics.PROBLEMS, "store", None), "root", ""))}
     # 她自己的题考一遍时带着学到的方法：过
     assert c.post("/api/evals/run", json={"suite": "own"}).status_code == 200
     for _ in range(100):

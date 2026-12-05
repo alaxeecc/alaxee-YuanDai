@@ -48,6 +48,7 @@ from . import net as netmod
 from .net import NET
 from . import memory_exam
 from . import pi_cloud as pc
+from . import checkup
 from . import diagnostics as diag
 from . import api_health
 from . import free_pool
@@ -79,6 +80,7 @@ from .providers import (
     new_custom_id,
 )
 from .tasks import INTERRUPTED, RESUMABLE, STOPPED, STATUS_TEXT, TaskStore, check_sequence, summarize
+from .api import checkup as checkup_api
 from .api import memory as memory_api
 from .api.common import LOCAL_HOSTS, check_base_url as _check_base_url, host_name as _host_name, mask as _mask
 
@@ -232,6 +234,7 @@ class AppState:
         self.builtin_skills = builtin_skills
         self.tasks: TaskStore | None = None
         self.problems: diag.Problems | None = None     # 程序自己出的错（diagnostics.py），跟任务记录一起发云端
+        self.checkup: checkup.HealthWatch | None = None   # 每日体检（checkup.py）
         self.chats: ChatStore | None = None      # 以前的对话（chats.py）
         self.chat_id = ""                        # 现在开着的是哪一段对话
         self.interrupted: list[str] = []
@@ -432,6 +435,8 @@ class AppState:
             self.memory = pc.CloudMemoryService(pi_root) if cloud else FileMemoryService(settings.memory_file)
             if cloud:
                 self.pi.attach(self.memory, self._cloud_task_stores)
+            from .memory import prune_purged
+            prune_purged(Path(memory_path).parent)       # “最近删除”里过了 30 天的彻底删掉（12-05 他定的）
             if self.keeper:
                 self.keeper.cancel()
             # 她自己进化的地基（evolve.py）：自动整理每整理完一批，顺便记下真实成绩、把被你指出做错的那次变成她自己的题
@@ -469,6 +474,8 @@ class AppState:
         if self.problems is None or self.problems.store.root != settings.data_dir / "diagnostics":
             self.problems = diag.Problems(settings.data_dir / "diagnostics")
             diag.install(self.problems)
+        if self.checkup is None or self.checkup.root != settings.data_dir / "checkup":   # 每日体检（checkup.py，12-05）
+            self.checkup = checkup.for_state(self, settings.data_dir / "checkup")
         self._reload_world(local, settings)
         self._reload_avatar(local)
         self._reload_camera(local)
@@ -1325,7 +1332,7 @@ class AppState:
         return n
 
     def core_once(self, force: bool = False) -> dict:
-        """空闲时把还没判断过的记忆分一分：哪些不管聊什么都该记着（memory_core）。一次最多几十条，在后台线程里做。"""
+        """空闲时（后台模型、后台线程、一次几十条）：哪些记忆常记着（memory_core），顺手补每条什么时候该想起（memory_cues）。"""
         core = getattr(self.agent, "core", None) if self.agent is not None else None
         if core is None or self.busy or self.sorting_core or self.reviewing:
             return {"outcome": "idle"}
@@ -1334,10 +1341,11 @@ class AppState:
         self._core_checked = time.time()            # 不用每两秒读一遍全部记忆：一分钟看一次就够
         from .memory import ACTIVE, NOT_ABOUT_HIM
         try:
-            facts = [m for m in self.memory.list_all() if m.status == ACTIVE and m.kind not in NOT_ABOUT_HIM]
+            active = [m for m in self.memory.list_all() if m.status == ACTIVE]
         except Exception:  # noqa: BLE001
             return {"outcome": "idle"}
-        if not core.pending(facts):
+        facts, cues = [m for m in active if m.kind not in NOT_ABOUT_HIM], getattr(self.agent, "cues", None)
+        if not core.pending(facts) and not (cues and cues.pending(active)):
             return {"outcome": "idle"}
         self.sorting_core = True
 
@@ -1346,11 +1354,15 @@ class AppState:
                 core.classify(facts, self.background_llm, should_stop=lambda: self.busy, on_junk=self._purge_junk)
             except Exception:  # noqa: BLE001 — 模型出错就下次再判断
                 diag.report_exc('记忆分类')
+            try:      # 模型出错就下次再补
+                cues is None or self.busy or cues.fill_live(self.memory, self.background_llm, lambda: self.busy)
+            except Exception:  # noqa: BLE001
+                diag.report_exc('记忆补想起时机')
             finally:
                 self.sorting_core = False
         if force:
             run()
-            return {"outcome": "done", **core.stats()}
+            return {"outcome": "done", **core.stats(), **({"cues": cues.stats()} if cues is not None else {})}
         threading.Thread(target=run, daemon=True, name="memory-core").start()
         return {"outcome": "started"}
 
@@ -1859,6 +1871,8 @@ class AppState:
                     self.brain.tick()
                 self.report_engines()
                 self.report_machine()
+                if self.checkup is not None:
+                    self.checkup.tick()                  # 每日体检：到时间了才真的做
             except Exception:  # noqa: BLE001
                 diag.report_exc('本机模型/朗读')
 
@@ -5729,6 +5743,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return st.extensions.status()
 
     app.include_router(memory_api.build(st))
+    app.include_router(checkup_api.build(st))
 
     return app
 

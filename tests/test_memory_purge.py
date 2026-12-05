@@ -127,3 +127,33 @@ def test_purge_endpoint(tmp_path):
     assert c.post(f"/api/memories/{mid}/purge").json() == {"ok": True}
     assert all(m["id"] != mid for m in c.get("/api/memories").json()["memories"])
     assert c.post(f"/api/memories/{mid}/purge").status_code == 404
+    # 删掉的进“最近删除”，30 天内能找回（12-05 他定的：本地删的保留 30 天后彻底删除，不要云端回收站）
+    gone = c.get("/api/memories/recently-deleted").json()
+    assert gone["days"] == 30 and gone["items"][0]["id"] == mid and gone["items"][0]["days_left"] == 30
+    assert gone["items"][0]["content"] == "asdfgh 测试" and gone["items"][0]["why"] == "你删的"
+    back = c.post(f"/api/memories/recently-deleted/{mid}/take-back").json()
+    assert back["ok"] and back["memory"]["content"] == "asdfgh 测试" and back["memory"]["id"] != mid
+    assert any(m["content"] == "asdfgh 测试" and m["status"] == "active" for m in c.get("/api/memories").json()["memories"])
+    assert c.get("/api/memories/recently-deleted").json()["items"] == []                 # 找回了就不在“最近删除”里
+    assert c.post(f"/api/memories/recently-deleted/{mid}/take-back").status_code == 404
+
+
+def test_recently_deleted_is_purged_after_30_days(tmp_path):
+    """过了 30 天，“最近删除”里的原文彻底删掉（文件里也不留）。"""
+    import time as _t
+    from yuandai.memory import PURGED_DAYS, prune_purged, recently_deleted, take_back
+    mem = FileMemoryService(tmp_path / "facts.jsonl")
+    for i in range(3):
+        mem.add(Memory(content=f"啊啊啊{i}", id=f"j{i}", via="auto", source="agent_inferred"))
+        mem.purge(f"j{i}", "junk:asr")
+    path = tmp_path / "purged.jsonl"
+    rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+    rows[0]["at"] = _t.time() - (PURGED_DAYS + 1) * 86400                        # 31 天前删的
+    rows[1]["at"] = _t.time() - (PURGED_DAYS - 1) * 86400                        # 29 天前删的：还剩 1 天
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    assert [(d["id"], d["days_left"]) for d in recently_deleted(tmp_path)] == [("j2", 30), ("j1", 1)]
+    assert "啊啊啊0" not in path.read_text(encoding="utf-8")                      # 彻底删了
+    assert take_back(tmp_path, "j0") is None
+    m = take_back(tmp_path, "j1")
+    assert m.content == "啊啊啊1" and m.status == "active" and m.id == "" and m.events[-1]["reason"] == "从最近删除找回"
+    assert [r["memory"]["id"] for r in prune_purged(tmp_path)] == ["j2"]

@@ -99,23 +99,25 @@
           this.goal.x += wx; this.goal.y += wy; this.goal.z += wz;
         }
       });
-      c.addEventListener("wheel", (e) => {
-        e.preventDefault();
-        const g = this.goal, k = Math.min(6, Math.max(0.5, g.k * Math.exp(-e.deltaY * 0.0015)));
-        if (!(this.picked && this.follow)) {             // 跟随时绕着那颗星拉近；否则拉近鼠标下面那一点
-          const r = c.getBoundingClientRect();
-          const px = e.clientX - r.left - this.w / 2 - g.ox, py = e.clientY - r.top - this.h / 2;
-          const f = 1 / g.k - 1 / k;
-          const [wx, wy, wz] = this.screenToWorld(px * f, py * f, { ...g, k: 1 });
-          g.x += wx; g.y += wy; g.z += wz;
-        }
-        g.k = k; this.kick();
-      }, { passive: false });
+      c.addEventListener("wheel", (e) => this.wheel(e), { passive: false });
       c.addEventListener("dblclick", () => { this.setFollow(false); Object.assign(this.goal, HOME, { ox: this.goal.ox }); this.kick(); });
       document.addEventListener("visibilitychange", () => this.kick());
       new MutationObserver(() => { this.sprites = {}; this.kick(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-p"] });
       this.resize();
       this.cam = { ...this.goal };
+    },
+
+    wheel(e) {                                    // 滚轮远近：跟随时绕着那颗星拉近；否则拉近鼠标下面那一点（那一点不动，见 glide）
+      e.preventDefault();
+      const g = this.goal, k = Math.min(6, Math.max(0.5, g.k * Math.exp(-e.deltaY * 0.0015)));
+      if (!(this.picked && this.follow)) {
+        const r = this.canvas.getBoundingClientRect();
+        const px = e.clientX - r.left - this.w / 2 - g.ox, py = e.clientY - r.top - this.h / 2;
+        const f = 1 / g.k - 1 / k;
+        const [wx, wy, wz] = this.screenToWorld(px * f, py * f, { ...g, k: 1 });
+        g.x += wx; g.y += wy; g.z += wz;
+      }
+      g.k = k; this.kick();
     },
 
     resize() {
@@ -191,6 +193,14 @@
       const o = list[list.indexOf(s) + dir];
       if (o) this.select(o, true);
       return !!o;
+    },
+    where() {                                     // 点开的这颗在同一片里排第几（卡片上“上一颗 / 下一颗”那一行用）
+      const s = this.picked;
+      if (!s) return null;
+      const gr = this.groups.find((g) => g.g === s.g);
+      if (!gr) return null;
+      const list = [...gr.stars].sort((a, b) => (a.m.created_at || 0) - (b.m.created_at || 0));
+      return { at: list.indexOf(s) + 1, total: list.length, name: (s.g && s.g.name) || "" };
     },
     setFollow(on) {
       this.follow = !!on;
@@ -384,6 +394,25 @@
       this.dust = Array.from({ length: 240 }, (_, i) => [(hash("d" + i) - 0.5) * 4.2, (hash("e" + i) - 0.5) * 2.8, -0.6 - hash("g" + i) * 1.4, hash("f" + i)]);
     },
 
+    // 镜头的位置和远近一起往目标走（12-05 他说“往前推又往后跳一下”）。
+    // 以前位置、远近各缓各的：屏幕上的位置是两者相乘，于是滚轮拉近时鼠标下那一点先往外偏三十来像素再回来，
+    // 点星时那颗星先往外跑一截再飞回中间。现在绕“不动点”缩放：找出从现在到目标屏幕上不动的那一点，
+    // 远近按倍数缓（对数空间，1-exp(-dt/0.32) 逼近），位置跟着倍数算出来——鼠标下那一点钉住不动，
+    // 点的那颗星沿直线进到中间，镜头在两点之间走直线。远近不变时（只是平移）照常缓过去。
+    glide(c, g, a) {
+      const r = Math.log(g.k / c.k);
+      if (!(Math.abs(r) > 1e-4)) {
+        for (const key of ["x", "y", "z", "k"]) c[key] = ease(c[key], g[key], a);
+        return;
+      }
+      const k = c.k * Math.exp(r * a), s = c.k / k;
+      for (const key of ["x", "y", "z"]) {
+        const p = (g.k * g[key] - c.k * c[key]) / (g.k - c.k);    // 不动点：(p-c)·k = (p-g)·k目标
+        c[key] = p + (c[key] - p) * s;
+      }
+      c.k = k;
+    },
+
     // ---------------------------------------------------------------- 每帧：镜头和星都向目标缓过去
     tick(t) {
       const still = reduce();
@@ -394,7 +423,12 @@
         g.x = this.picked.x; g.y = this.picked.y; g.z = this.picked.z;
         if (!still) g.yaw += dt * 0.07;                       // 跟随：绕着这颗星慢慢转
       }
-      for (const key of ["x", "y", "z", "k", "yaw", "pitch", "ox"]) c[key] = ease(c[key], g[key], a);
+      // 转角只走近路（12-05 他说的“打开之后星辰飞速旋转”）：跟随时 yaw 一直加，看 20 分钟攒了十几圈，
+      // 一复位 / 收起再打开（目标回到 0）镜头就把十几圈全转回去，一帧两百多度。目标挪到离镜头最近的那一圈，整圈的数一起扣掉。
+      g.yaw += Math.round((c.yaw - g.yaw) / TAU) * TAU;
+      if (Math.abs(c.yaw) > TAU) { const n = Math.trunc(c.yaw / TAU) * TAU; c.yaw -= n; g.yaw -= n; }
+      this.glide(c, g, a);
+      for (const key of ["yaw", "pitch", "ox"]) c[key] = ease(c[key], g[key], a);
       const focus = this.hover || this.picked;
       const around = (f) => {                                   // 这颗星和连着它的星
         const out = new Set();
@@ -628,38 +662,20 @@
       }
     },
 
-    curve(a, b, bend, color, width) {      // 弯的光丝：控制点在中点外侧（每根弯的方向固定）
+    // 12-05 他：现在 2D 的弯线不好看，光走弯路物理上也怪——先用直线（和 3D 星海、豆包的交接一致）
+    curve(a, b, bend, color, width) {      // 同一片里的光丝：直的（bend 不再用，留着参数免得改调用处）
       const ctx = this.ctx;
-      const x1 = a.sx, y1 = a.sy, x2 = b.sx, y2 = b.sy;
-      const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, dx = x2 - x1, dy = y2 - y1;
-      const sgn = hash(a.m.id + b.m.id) > 0.5 ? 1 : -1;
       ctx.strokeStyle = color; ctx.lineWidth = width;
-      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(mx - dy * bend * sgn, my + dx * bend * sgn, x2, y2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
     },
-    neuronPts(l) {
-      const x1 = l.a.sx, y1 = l.a.sy, x2 = l.b.sx, y2 = l.b.sy;
-      const dx = x2 - x1, dy = y2 - y1, s = (l.seed - 0.5) * 0.9;
-      return [x1, y1, x1 + dx * 0.3 - dy * s, y1 + dy * 0.3 + dx * s, x1 + dx * 0.7 + dy * s, y1 + dy * 0.7 - dx * s, x2, y2];
-    },
-    neuron(l, color, width) {               // 神经突触：S 形的细丝，两头各分出一点细枝
-      const ctx = this.ctx, p = this.neuronPts(l);
+    neuron(l, color, width) {               // 说到同一件事的两颗星：一根直的细光
+      const ctx = this.ctx;
       ctx.strokeStyle = color; ctx.lineWidth = width;
-      ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.bezierCurveTo(p[2], p[3], p[4], p[5], p[6], p[7]); ctx.stroke();
-      ctx.lineWidth = width * 0.6;
-      for (const [ox, oy, cx, cy] of [[p[0], p[1], p[2], p[3]], [p[6], p[7], p[4], p[5]]]) {
-        const ang = Math.atan2(cy - oy, cx - ox);
-        for (const side of [-1, 1]) {
-          const a2 = ang + side * 0.7, len = 9 * Math.sqrt(this.view.k);
-          ctx.beginPath(); ctx.moveTo(ox + Math.cos(ang) * 4, oy + Math.sin(ang) * 4);
-          ctx.quadraticCurveTo(ox + Math.cos(a2) * len * 0.6, oy + Math.sin(a2) * len * 0.6, ox + Math.cos(a2 + side * 0.4) * len, oy + Math.sin(a2 + side * 0.4) * len);
-          ctx.stroke();
-        }
-      }
+      ctx.beginPath(); ctx.moveTo(l.a.sx, l.a.sy); ctx.lineTo(l.b.sx, l.b.sy); ctx.stroke();
     },
-    pulse(l, t, c) {                        // 光点顺着突触流过去
-      const p = this.neuronPts(l), u = ((t * 0.0004 + l.seed) % 1), v = 1 - u;
-      const x = v * v * v * p[0] + 3 * v * v * u * p[2] + 3 * v * u * u * p[4] + u * u * u * p[6];
-      const y = v * v * v * p[1] + 3 * v * v * u * p[3] + 3 * v * u * u * p[5] + u * u * u * p[7];
+    pulse(l, t, c) {                        // 光点顺着这根线流过去
+      const u = ((t * 0.0004 + l.seed) % 1);
+      const x = l.a.sx + (l.b.sx - l.a.sx) * u, y = l.a.sy + (l.b.sy - l.a.sy) * u;
       const fade = Math.sin(u * Math.PI);  // 两头淡、中间亮：不是一闪一闪地跳回起点
       this.ctx.globalAlpha = 0.85 * fade; this.ctx.drawImage(this.sprite(c), x - 6, y - 6, 12, 12); this.ctx.globalAlpha = 1;
     },

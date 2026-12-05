@@ -7,9 +7,16 @@ $src = (Resolve-Path "src").Path
 try {
 Push-Location $src
 $t = git log -1 --format=%ct
-$version = [DateTimeOffset]::FromUnixTimeSeconds([long]$t).UtcDateTime.ToString("yyyy.MMdd.HHmm")
+$build = [DateTimeOffset]::FromUnixTimeSeconds([long]$t).UtcDateTime.ToString("yyyy.MMdd.HHmm")
+# 版本号（12-05 改成 0.9.0 这种，packaging/version.py）：看上一版的标签和这中间合进来的 PR 标题。
+# 还没有 packaging/VERSION 时照旧是日期号（过渡期）。日期号同时记成“构建号”。
+$body = (gh release view --repo $env:RELEASE_REPO --json body -q .body 2>$null) -join "`n"
+$prevTag = ((gh release view --repo $env:RELEASE_REPO --json tagName -q .tagName 2>$null) -join "").Trim()
+$prev = ($body | python packaging/release_notes.py since -).Trim()
+$version = (python packaging/version.py next "$prevTag" "$prev" HEAD $build | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $version) { throw "定不出版本号（packaging/version.py）" }
 Pop-Location
-"版本 $version"
+"版本 $version（构建 $build，上一版 $prevTag）"
 
 # 发布前先跑测试（2026-12-05 审查指出：打包前不跑任何测试，合进 main 半小时后就装到他电脑上）。
 # 先只报告跑了三次：v2026.1204.1800 Windows 上 10 个失败、v1855 剩 2 个、v1919 全过（1365 passed）。从这以后没全过就不出安装包，
@@ -54,11 +61,9 @@ if ($testCode -ne 0) {
 }
 }
 
-& (Join-Path $src "packaging\windows\build.ps1") -Version $version -Repo $env:RELEASE_REPO -PyVersion "3.12.10"
+& (Join-Path $src "packaging\windows\build.ps1") -Version $version -Build $build -Repo $env:RELEASE_REPO -PyVersion "3.12.10"
 
 Push-Location $src
-$body = (gh release view --repo $env:RELEASE_REPO --json body -q .body 2>$null) -join "`n"
-$prev = ($body | python packaging/release_notes.py since -).Trim()
 $notes = Join-Path $env:RUNNER_TEMP "notes.md"
 python packaging/release_notes.py notes "$prev" HEAD | Out-File -Encoding utf8NoBOM $notes
 Get-Content $notes

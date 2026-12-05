@@ -30,12 +30,12 @@ def test_memory_page_opens_on_the_sky_not_a_list():
     assert "renderMemory(m, byId, true)" in JS[JS.index("function skyShow"):]
 
 
-def test_links_are_curves_not_straight_lines():
+def test_links_are_straight_lines():
+    """12-05 他：2D 的弯线不好看，光走弯路物理上也怪，先用直线（3D 星海本来就是直的）。"""
     for form in ("spiral", "ring", "crystal", "stream"):
         assert f'form: "{form}"' in SKY or f'form === "{form}"' in SKY
-    draw = SKY[SKY.index("    curve(a, b"):SKY.index("    // ---------------------------------------------------------------- 互动")]
-    assert "lineTo(" not in draw                                      # 星座、突触都不是直线
-    assert "quadraticCurveTo" in draw and "bezierCurveTo" in draw
+    links = SKY[SKY.index("    curve(a, b"):SKY.index("    milkyWay(gr)")]
+    assert "lineTo(" in links and "quadraticCurveTo" not in links and "bezierCurveTo" not in links
     assert "Math.exp(-age / 40)" in SKY                               # 越新越亮，旧的不消失
     assert "prefers-reduced-motion" in SKY and "prefers-reduced-motion" in CSS
 
@@ -79,7 +79,8 @@ def test_v2_no_flicker_smooth_camera_follow():
     assert "s.a = ease(s.a, target, b)" in SKY                        # 悬停 / 搜索的明暗也是缓过去的
     assert "this.draw(performance.now());" in SKY[SKY.index("    resize()"):SKY.index("    fitView()")]   # 改画布后马上补帧
     assert "this.layout()" not in SKY[SKY.index("    resize()"):SKY.index("    fitView()")]           # 缩放窗口不重排星
-    assert 'id="sky-follow"' in HTML and "MemSky.setFollow(!MemSky.follow)" in JS
+    # 12-05：“跟随”不再单放按钮（点开就跟、一拖就停、再点它又跟上）；回去只有一个“← 回到星海”，卡片上不另放 ×
+    assert 'id="sky-follow"' not in HTML and 'id="sky-card-x"' not in HTML and 'id="sky-back"' in HTML
     assert "MemSky.step(e.key === \"ArrowLeft\" ? -1 : 1)" in JS
 
 
@@ -137,3 +138,80 @@ def test_hidden_sky_does_not_produce_nan():
     assert "Math.max(0.2, Math.min(1.4, (this.w - 40)" in SKY
     assert "if (!(den >= 0.14)) return null;" in SKY
     assert "this.w < 8 || this.h < 8) return;" in SKY
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="没有 node")
+def test_camera_does_not_push_then_jump_back():
+    """12-05 他：镜头“往前推又往后跳一下”（豆包交接：视觉定了，只剩镜头手感）。
+    根因：位置和远近各缓各的，屏幕上两者相乘——滚轮时鼠标下那一点先偏开三十来像素再回来，点星时星先往外跑再飞回。
+    这里逐帧量：连着滚几格时鼠标下那一点不动；点星（不在镜头面上、跟随在转）时离中心的距离只减不增；飞到一半换一颗也不回跳。"""
+    script = """
+global.window = {}; global.performance = { now: () => 0 };
+global.document = { documentElement: { dataset: {} } };
+require(%s);
+const S = window.MemSky, now = Date.now() / 1000, mems = [];
+const kinds = ["fact", "preference", "plan", "event", "self", "lesson", "knowledge", "episode"];
+for (let i = 0; i < 80; i++) mems.push({ id: "m" + i, kind: kinds[i %% 8], content: "主人喜欢" + (i %% 5) + "号雨天" + i, created_at: now - i * 86400 * 3 });
+Object.assign(S, { w: 1200, h: 760, S: 380, root: { dataset: { open: "1" }, offsetParent: null }, open: true, kick() {} });
+S.canvas = { getBoundingClientRect: () => ({ left: 0, top: 0 }) };
+S.set(mems, "");
+Object.assign(S.goal, { x: 0, y: 0, z: 0, k: 1, yaw: 0, pitch: -0.2, ox: 0 }); S.cam = { ...S.goal };
+let t = 0; const frame = () => { t += 16.7; S.tick(t); };
+const scr = (x, y, z) => S.project(x, y, z, S.cam);
+// 1) 连着滚 5 格（每格隔 3 帧），鼠标在右下
+const mx = 900, my = 560, c0 = S.cam;
+const [ax, ay, az] = S.screenToWorld(mx - 600, my - 380, c0); const A = [c0.x + ax, c0.y + ay, c0.z + az];
+let wheelDrift = 0;
+for (let n = 0; n < 5; n++) {
+  S.wheel({ preventDefault() {}, deltaY: -120, clientX: mx, clientY: my });
+  for (let i = 0; i < (n === 4 ? 90 : 3); i++) { frame(); const p = scr(...A); wheelDrift = Math.max(wheelDrift, Math.hypot(p[0] - mx, p[1] - my)); }
+}
+// 2) 回到原处，点一颗不在镜头面上的星（她在网上学会的，z 不是 0），跟随开着（在转）
+Object.assign(S.goal, { x: 0, y: 0, z: 0, k: 1, yaw: 0, pitch: -0.2, ox: 0 }); S.cam = { ...S.goal };
+const far = S.stars.filter((s) => s.g.id === "knowledge").sort((a, b) => Math.hypot(b.x, b.y) - Math.hypot(a.x, a.y))[0];
+S.cardRoom = () => 0;                                     // 窄窗口 / 没开卡片：星要飞到正中间（旧写法在这里会先往外跑）
+const dist = (s) => { const p = scr(s.x, s.y, s.z); return p ? Math.hypot(p[0] - 600 - S.goal.ox, p[1] - 380) : 1e9; };
+S.select(far, false);
+let d = dist(far), back = 0;
+for (let i = 0; i < 15; i++) { frame(); const e = dist(far); back = Math.max(back, e - d); d = e; }
+// 3) 飞到一半（上面只飞了 15 帧）换一颗
+const other = S.stars.find((s) => s.g.id === "self");
+S.select(other, false);
+let d2 = dist(other), back2 = 0;
+for (let i = 0; i < 120; i++) { frame(); const e = dist(other); back2 = Math.max(back2, e - d2); d2 = e; }
+console.log(JSON.stringify({ wheelDrift, zoomed: S.cam.k, back, back2, end: d2, z: far.z }));
+""" % json.dumps(str(WEB / "starmap.js"))
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30, encoding="utf-8")
+    assert out.returncode == 0, out.stderr
+    r = json.loads(out.stdout)
+    assert r["zoomed"] > 1.5 and r["z"] != 0
+    assert r["wheelDrift"] < 1.5, r          # 旧的写法这里是二三十像素
+    assert r["back"] < 0.5 and r["back2"] < 0.5, r   # 旧的写法一帧往回跳好几像素
+    assert r["end"] < 3, r
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="没有 node")
+def test_reset_after_long_follow_does_not_spin():
+    """12-05 他：“打开之后星辰飞速旋转”（豆包交接里的“33 分钟一圈”就是这个）。跟随时 yaw 一直加不回绕，
+    看 20 分钟攒了 13 圈，双击复位 / 收起再打开时镜头把 13 圈全转回去，最快一帧 245°。现在只走近路，不到半圈。"""
+    script = """
+global.window = {}; global.performance = { now: () => 0 };
+global.document = { documentElement: { dataset: {} } };
+require(%s);
+const S = window.MemSky, now = Date.now() / 1000, mems = [];
+for (let i = 0; i < 40; i++) mems.push({ id: "m" + i, kind: ["fact", "self", "lesson"][i %% 3], content: "事" + i, created_at: now - i * 86400 });
+Object.assign(S, { w: 1200, h: 760, S: 380, root: { dataset: { open: "1" }, offsetParent: null }, open: true, kick() {}, emitMode() {} });
+S.set(mems, "");
+let t = 0; const frame = () => { t += 16.7; S.tick(t); };
+S.select(S.stars[3], false);
+for (let i = 0; i < 20 * 60 * 60; i++) frame();
+S.setFollow(false); Object.assign(S.goal, { x: 0, y: 0, z: 0, k: 1, yaw: 0, pitch: -0.2 });
+let turned = 0, fastest = 0, prev = S.cam.yaw;
+for (let i = 0; i < 300; i++) { frame(); const d = Math.abs(S.cam.yaw - prev); turned += d; fastest = Math.max(fastest, d); prev = S.cam.yaw; }
+console.log(JSON.stringify({ turns: turned / (2 * Math.PI), fastestDeg: fastest * 180 / Math.PI, yaw: Math.abs(S.cam.yaw) }));
+""" % json.dumps(str(WEB / "starmap.js"))
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60, encoding="utf-8")
+    assert out.returncode == 0, out.stderr
+    r = json.loads(out.stdout)
+    assert r["turns"] <= 0.5 and r["fastestDeg"] < 10, r      # 旧写法：13.4 圈、245°
+    assert r["yaw"] < 7, r                                    # 转角不会越攒越大

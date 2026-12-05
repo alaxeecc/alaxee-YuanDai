@@ -258,7 +258,8 @@ class Health:
 
     def record(self, base_url: str, model: str, ok: bool, error: str = "", ms: float = 0, chars: int = 0,
                tools: bool = False, retry_after: float | None = None, api_key: str = "", now: float | None = None,
-               probe: bool = False) -> dict:
+               probe: bool = False, served: str = "", ttft: float = 0) -> dict:
+        """served：这次实际答话的模型（magpie 的 X-Magpie-Model）；ttft：发出去到第一个字多少毫秒。"""
         now = time.time() if now is None else now
         k = key_of(base_url, model)
         with self._lock:
@@ -274,6 +275,17 @@ class Health:
                 row["tools"] = True
             if probe:
                 row["probe"] = True
+            if ttft:
+                row["ttft"] = int(ttft)
+            if served and served != model:
+                row["by"] = served[:120]
+                # 一组模型（group/…）里最近都是谁在答：能力分按它们算（router/rank.py）。只留答得最多的 12 个
+                seen = rec.setdefault("served", {})
+                one = seen.setdefault(served[:120], {"n": 0})
+                one["n"], one["t"] = int(one.get("n") or 0) + 1, round(now, 1)
+                if len(seen) > 12:
+                    for gone in sorted(seen, key=lambda x: (seen[x].get("n") or 0, seen[x].get("t") or 0))[:len(seen) - 12]:
+                        seen.pop(gone, None)
             if ok:
                 rec.pop("cool", None)
                 rec.pop("sticky", None)
@@ -321,6 +333,21 @@ class Health:
             return dict(rec)
 
     # ------------------------------------------------------------ 跳不跳过
+    def judge(self, base_url: str, model: str, good: bool, now: float | None = None) -> None:
+        """检查员（或他自己）判过这个模型做的事对不对：做得不对的多了，能力分往下走（router/rank.py）。
+        只记最近的：每满 40 次两个数各减半，旧的慢慢不算。"""
+        if not model:
+            return
+        with self._lock:
+            rec = self.data.setdefault(key_of(base_url, model),
+                                       {"base_url": (base_url or "").rstrip("/"), "model": model, "log": []})
+            j = rec.setdefault("judged", {"good": 0, "bad": 0})
+            j["good" if good else "bad"] = int(j.get("good" if good else "bad") or 0) + 1
+            if j["good"] + j["bad"] >= 40:
+                j["good"], j["bad"] = j["good"] // 2, j["bad"] // 2
+            j["t"] = round(time.time() if now is None else now, 1)
+            self._save()
+
     def skip_reason(self, base_url: str, model: str, chars: int = 0, tools: bool = False, api_key: str = "",
                     now: float | None = None) -> str:
         """这次先别用它的原因（白话）；空 = 可以用。只看确定短时间内还会错的：刚限流、今天用完、Key 不对、太长、不会工具。"""
@@ -397,10 +424,23 @@ class Health:
                                                                                                  KINDS["other"])[0],
                                                           "raw": last_fail.get("err", "")[:200]},
                 "roles": (roles or {}).get(rec["key"], []),
+                **_strength(rec, log),
             })
         order = {"好用": 0, "时好时坏": 1, "还没用过": 2, "暂时用不了": 3, "老失败": 4, "用不了": 5}
         out.sort(key=lambda x: (order.get(x["verdict"], 9), -(x["rate"] or 0), x["avg_s"] or 99))
         return {"models": out, "headline": _headline(out, demand or {}), "check": self.check}
+
+
+def _strength(rec: dict, log: list[dict]) -> dict:
+    """几档、几分（router/rank.py）；一组模型最近实际是谁在答；第一个字平均多久。"""
+    from .router import rank
+    model = rec.get("model", "")
+    served = sorted((rec.get("served") or {}).items(), key=lambda kv: -int(kv[1].get("n") or 0))[:5]
+    tt = [r["ttft"] for r in log if r.get("ok") and r.get("ttft")]
+    return {"tier": rank.tier(rec, model), "score": rank.score(rec, model),
+            "served": [{"model": k, "n": int(v.get("n") or 0)} for k, v in served],
+            "ttft_s": round(sum(tt) / len(tt) / 1000, 1) if tt else None,
+            "judged": {k: int((rec.get("judged") or {}).get(k) or 0) for k in ("good", "bad")}}
 
 
 def _good_for(rec: dict, note: dict, verdict: str, demand: dict) -> str:
