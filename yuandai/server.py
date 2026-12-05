@@ -4540,8 +4540,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/voice/install")
     def voice_install():
         """“安装语音组件”：在这里直接装（不依赖启动器的版本），进度逐行推给网页（SSE）。"""
-        from . import voice_install as vi
-
+        from . import paths, voice_install as vi
         q: queue.Queue = queue.Queue()
 
         def run() -> None:
@@ -5035,15 +5034,14 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     @app.post("/api/camera/install")
     def camera_install():
         """“安装摄像头组件”（OpenCV；Windows 上还有读红外摄像头的 winrt），进度逐行推给网页。"""
-        from . import voice_install as vi
-
+        from . import paths, voice_install as vi
         q: queue.Queue = queue.Queue()
 
         def run() -> None:
             try:
                 ok, message = vi.install(lambda line: q.put({"type": "log", "line": line}),
                                          requirements=cfg.PROJECT_ROOT / "requirements-camera.txt",
-                                         label="摄像头组件", check=cam.installed, marker=".yuandai-camera.sha256",
+                                         label="摄像头组件", check=cam.installed, marker=".yuandai-camera.sha256", target=paths.extras_dir(),
                                          done="摄像头组件装好了。")
             except Exception as e:  # noqa: BLE001
                 ok, message = False, f"安装出错：{type(e).__name__}: {e}"

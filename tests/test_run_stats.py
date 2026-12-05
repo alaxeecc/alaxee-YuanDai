@@ -150,7 +150,10 @@ def test_the_page_shows_the_numbers_people_care_about_first():
     css = (ROOT / "yuandai" / "webui" / "style.css").read_text(encoding="utf-8")
     # 四档：<10 慢 · 10–25 能用 · 25–50 流畅 · ≥50 快
     assert re.search(r'tps < 10 \? \["slow", "慢"\] : tps < 25 \? \["mid", "能用"\] : tps < 50 \? \["ok", "流畅"\] : \["fast", "快"\]', js)
-    assert "secs <= 3 ? \"fast\" : secs <= 10 ? \"ok\" : secs <= 30 ? \"mid\" : \"slow\"" in js
+    # 12-06 他：“等了 / 共”看不懂，常用的是 tok/s、总 token、时间：回答下面 写多快 · 共多少 token · 用时 · 模型
+    line = js[js.index("function runStats("):js.index("const more = el(\"button\", \"rs-more\"")]
+    assert line.index("rs-tps") < line.index("共 ${fmtTok(tok)} token") < line.index("用时 ${fmtWait(total)}") < line.index("rs-model")
+    assert "等了" not in line and "waitTier" not in js
     for cls in ("spd-slow", "spd-mid", "spd-ok", "spd-fast"):
         assert f".{cls}" in css
     assert 'id="switch-speed"' in html                         # 顶栏模型按钮上的速度

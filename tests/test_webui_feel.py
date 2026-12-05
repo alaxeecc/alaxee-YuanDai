@@ -215,3 +215,11 @@ def test_every_page_but_chat_scrolls_when_it_is_too_tall():
     for v in views:
         for m in re.finditer(r"#view-" + v + r"\.active[^{]*\{[^}]*overflow(-y)?:\s*(hidden|visible|clip)", css):
             assert v == "memory" and "mem-sky" in css[max(0, m.start() - 120):m.start()], m.group(0)
+
+
+def test_small_things_he_noticed_on_12_06():
+    """12-06 他：房间页“她自己上网”的卡片打开过一会儿自己缩起来；本地模型设置放在“模型”里面比较合适。"""
+    load = JS[JS.index("async function loadOutings()"):JS.index('$("#outing-on").addEventListener')]
+    assert "list.dataset.sig === sig" in load and 'details.outing[open]' in load and "c.open = true" in load
+    assert 'data-group="models" data-tab="brain"' in HTML and 'data-group="advanced" data-tab="brain"' not in HTML
+    assert HTML.index('data-tab="model"') < HTML.index('data-tab="brain"') < HTML.index('data-tab="voice"')

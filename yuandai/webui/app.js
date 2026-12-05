@@ -1304,37 +1304,47 @@ function endReasoning(turn, ev) {
 // 本机模型读提示（还没开始写）：显示读到哪了、还要多久，不然看起来像卡住了
 // ---------- 运行数据（12-06 他：每秒写多少 token 这类数据要直接看得到，按大家最关心的排）
 // 写速度四档：<10 慢（红）· 10–25 能用（橙）· 25–50 流畅（绿）· ≥50 快（蓝）。中文看字大约每秒 6~8 个 token，
-// 低于 10 字蹦得比看得还慢；50 以上和常见云端模型差不多。等第一个字：≤3 秒蓝 · 3–10 绿 · 10–30 橙 · >30 红
+// 低于 10 字蹦得比看得还慢；50 以上和常见云端模型差不多。（“等第一个字多久”12-06 他说看不懂、也不在乎，不再单独显示）
 function speedTier(tps) {
   if (!(tps > 0)) return null;
   return tps < 10 ? ["slow", "慢"] : tps < 25 ? ["mid", "能用"] : tps < 50 ? ["ok", "流畅"] : ["fast", "快"];
-}
-function waitTier(secs) {
-  if (!(secs >= 0)) return null;
-  return secs <= 3 ? "fast" : secs <= 10 ? "ok" : secs <= 30 ? "mid" : "slow";
 }
 function fmtTps(n) { return n >= 100 ? String(Math.round(n)) : n.toFixed(1); }
 function fmtWait(n) { return n < 10 ? `${n.toFixed(1)} 秒` : fmtSecs(n); }
 function fmtTok(n) { return n >= 10000 ? `${(n / 10000).toFixed(1)} 万` : n.toLocaleString(); }
 function fmtK(n) { return n >= 1024 ? `${Math.round(n / 1024)}K` : String(n); }   // 上下文按 1024 算（引擎写的 48K 就是 49152）
 const FINISH_CUT = new Set(["length", "max_tokens"]);
-// 回答下面那一行：写多快 · 等了多久开始写 · 共多久 · 谁答的 ⓘ；点 ⓘ 展开读 / 写了多少。出事才有的提示跟在下面
+// 一句一共用了多少 token：读的（新读的 + 接着用上一句的）+ 写的。云端也是这么算钱的
+function totalTok(st) { return (st.in || 0) + (st.reused || 0) + (st.out || 0); }
+function tokSplit(st) {
+  const parts = [];
+  if (st.in || st.reused) parts.push(`读 ${fmtTok((st.in || 0) + (st.reused || 0))}`);
+  if (st.out) parts.push(`写 ${fmtTok(st.out)}`);
+  return parts.join(" · ");
+}
+// 回答下面那一行（12-06 他：“等了 / 共”看不懂，常用的是 tok/s、总 token、时间）：写多快 · 共多少 token · 用时 · 谁答的 ⓘ。
+// 点 ⓘ 展开读 / 写各多少。出事才有的提示跟在下面
 function runStats(st, seconds) {
   const box = el("div", "run-stats");
   const line = el("div", "rs-line");
   const tier = speedTier(st.tps);
   if (tier) {
     const v = el("b", "rs-tps spd-" + tier[0], `${st.approx ? "约 " : ""}${fmtTps(st.tps)} tok/s`);
-    v.title = `写的速度：${tier[1]}（慢 <10 · 能用 10–25 · 流畅 25–50 · 快 ≥50）`;
+    v.title = `每秒写多少 token：${tier[1]}（慢 <10 · 能用 10–25 · 流畅 25–50 · 快 ≥50）`;
     line.append(v);
   }
-  if (st.ttft != null) {
-    const w = el("span", "rs-wait spd-" + waitTier(st.ttft), `等了 ${fmtWait(st.ttft)}`);
-    w.title = "从发出去到她开始写（读你的话和背景、想）";
-    line.append(w);
+  const tok = totalTok(st);
+  if (tok) {
+    const t = el("span", "rs-tok", `共 ${fmtTok(tok)} token`);
+    t.title = tokSplit(st) + "（token：模型读写的最小单位，约 1~1.5 个汉字）";
+    line.append(t);
   }
   const total = st.total != null ? st.total : seconds;
-  if (total != null) line.append(el("span", "rs-total", `共 ${fmtWait(total)}`));
+  if (total != null) {
+    const t = el("span", "rs-total", `用时 ${fmtWait(total)}`);
+    t.title = "从发出去到答完";
+    line.append(t);
+  }
   if (st.model) {
     const m = el("span", "rs-model", (st.local ? "" : "云端 · ") + st.model);
     m.title = st.local ? "本地模型" : "云端模型";
@@ -1342,22 +1352,23 @@ function runStats(st, seconds) {
   }
   const more = el("button", "rs-more", "i");
   more.type = "button";
-  more.title = "这一句读了多少、写了多少";
+  more.title = "读了多少、写了多少";
   line.append(more);
   box.append(line);
   const det = el("div", "rs-detail");
   det.hidden = true;
   const row = (k, v) => { if (v) det.append(el("span", "k", k), el("span", "v", v)); };
-  if (st.out) row("写", `${fmtTok(st.out)} token · ${fmtWait(st.out_s)} · ${fmtTps(st.tps)} tok/s${st.approx ? "（按第一个字到最后估的）" : ""}`);
-  if (st.in) {
-    let v = st.in_tps ? `新读 ${fmtTok(st.in)} token · ${fmtWait(st.in_s)} · ${st.in_tps} tok/s` : `读了 ${fmtTok(st.in)} token`;
-    if (st.reused) v += `；接着用上一句读过的 ${fmtTok(st.reused)}`;
+  if (st.in || st.reused) {
+    let v = `${fmtTok((st.in || 0) + (st.reused || 0))} token`;
+    if (st.reused) v += `（${fmtTok(st.reused)} 是上一句读过的，直接接着用）`;
+    if (st.in_s) v += ` · ${fmtWait(st.in_s)}`;
     row("读", v);
   }
-  if (st.think) row("想", `${fmtTok(st.think)} token`);
+  if (st.out) row("写", `${fmtTok(st.out)} token · ${fmtWait(st.out_s)} · ${fmtTps(st.tps)} tok/s${st.approx ? "（按第一个字到最后估的）" : ""}`);
+  if (st.think) row("其中想", `${fmtTok(st.think)} token`);
   if (st.used) row("上下文", st.ctx ? `${fmtK(st.used)} / ${fmtK(st.ctx)}` : `用了 ${fmtK(st.used)}`);
   if (st.tools) row("工具", `${st.tools} 次`);
-  if (st.calls > 1) row("问模型", `${st.calls} 次（速度按这一句所有写的加起来算）`);
+  if (st.calls > 1) row("问模型", `${st.calls} 次（上面是这一句所有次数加起来的）`);
   row("token", "模型读写的最小单位，约 1~1.5 个汉字");
   box.append(det);
   more.addEventListener("click", () => { det.hidden = !det.hidden; more.classList.toggle("on", !det.hidden); });
@@ -1387,8 +1398,9 @@ function showSpeed(tps, live) {
   sp.title = (live ? "正在写，每秒写的 token" : "上一句每秒写的 token") + `：${tier[1]}`;
 }
 
-// 显卡、内存两条（12-06 他：分开写，一共多少、用了多少）：模型 · 别的程序 · 空。顶栏小面板和本地模型页共用
-function hwBars(box, m) {
+// 显卡、内存两条（12-06 他：分开写，一共多少、用了多少）：模型 · 别的程序 · 空。顶栏小面板（compact：不列程序，放在鼠标提示里）和本地模型页共用
+function gpuShort(n) { return String(n || "").replace(/^(AMD |NVIDIA |Intel\(R\) )/i, "").replace(/^(Radeon|GeForce) /i, "").trim(); }
+function hwBars(box, m, compact) {
   box.innerHTML = "";
   const part = (key, title, h) => {
     if (!h || !h.total) return;
@@ -1402,16 +1414,22 @@ function hwBars(box, m) {
     const dot = (cls, text) => { const s = el("span"); s.append(el("b", cls), document.createTextNode(text)); return s; };
     lg.append(dot("m-" + key, h.model ? `模型 ${h.model}` : "模型没开"), dot("o", `别的程序 ${h.others}`), dot("f", `空 ${h.free}`));
     wrap.append(t, bar, lg);
-    if ((h.apps || []).length) wrap.append(el("div", "hw-apps", "别的程序：" + h.apps.map((a) => `${a.name} ${a.gb} GB`).join(" · ")));
+    const apps = (h.apps || []).map((a) => `${a.name} ${a.gb} GB`);
+    if (apps.length) {
+      if (compact) wrap.title = "别的程序：\n" + apps.join("\n");
+      else wrap.append(el("div", "hw-apps", "别的程序：" + apps.join(" · ")));
+    }
     // 内存不够：模型有一部分被挤回硬盘，用到时再读（12-06 他问“多出来的放到哪去了，是不是爆了”）
-    if (h.disk) wrap.append(el("div", "hw-apps hw-disk", `模型约 ${h.disk} GB 现在不在内存里，用到时从硬盘读回来，所以写字会忽快忽慢。关掉几个占内存的程序就好`));
+    if (h.disk) wrap.append(el("div", "hw-apps hw-disk", compact ? `模型约 ${h.disk} GB 被挤到硬盘，写字会忽快忽慢`
+      : `模型约 ${h.disk} GB 现在不在内存里，用到时从硬盘读回来，所以写字会忽快忽慢。关掉几个占内存的程序就好`));
     box.append(wrap);
   };
-  part("gpu", `显卡${m.gpu && m.gpu.name ? " " + m.gpu.name : ""}（GPU 算）`, m.gpu);
-  part("ram", "内存（CPU 算）", m.ram);
+  const gname = m.gpu && m.gpu.name ? (compact ? gpuShort(m.gpu.name) : m.gpu.name) : "";
+  part("gpu", `显卡${gname ? " " + gname : ""}`, m.gpu);
+  part("ram", "内存", m.ram);
   return box.childElementCount > 0;
 }
-// 点顶栏模型按钮：最上面先看这一块——写多快、等多久、上下文；本地模型再加显卡、内存（只在开着时每 5 秒查一次）
+// 点顶栏模型按钮：最上面一块运行情况——写多快、上一句用了多少 token 和多久、上下文；本地模型再加显卡、内存（只在开着时每 5 秒查一次）
 let runCardTimer = 0, runMachine = null;
 function runCardNum(k, v, cls, sub) {
   const n = el("div", "rc-num");
@@ -1419,7 +1437,7 @@ function runCardNum(k, v, cls, sub) {
   const vv = el("div", "v" + (cls ? " spd-" + cls : ""));
   vv.innerHTML = v;
   n.append(vv);
-  if (sub) n.append(el("div", "s" + (cls ? " spd-" + cls : ""), sub));
+  if (sub) n.append(typeof sub === "string" ? el("div", "s" + (cls ? " spd-" + cls : ""), sub) : sub);
   return n;
 }
 function renderRunCard() {
@@ -1429,24 +1447,35 @@ function renderRunCard() {
   card.hidden = false;
   card.innerHTML = "";
   const head = el("div", "rc-head");
-  head.append(el("b", "", own ? `本地模型 · ${m ? m.status_text : "…"}` : "云端模型"),
-    el("span", "hint", own ? (m && m.model) || brainShort : (st && st.model) || ""));
+  const name = el("div", "rc-name");
+  const okish = !own || !m || m.status === "ready";
+  name.append(el("b", "", own ? "本地模型" : "云端模型"));
+  if (own) name.append(el("span", "rc-state" + (okish ? " on" : ""), m ? m.status_text : "…"));
+  else if (st && st.model) name.append(el("span", "rc-model", st.model));
+  head.append(name);
+  if (own) {
+    const more = el("button", "link rc-more", "详细 ›");
+    more.type = "button";
+    more.title = "本地模型页：试过的设置、最近发生的事";
+    more.addEventListener("click", () => { closeSwitcher(); showView("settings", "brain"); });
+    head.append(more);
+  }
   card.append(head);
   const nums = el("div", "rc-nums");
   const tier = st ? speedTier(st.tps) : null;
-  nums.append(runCardNum("写（上一句）", tier ? `${st.approx ? "约 " : ""}${fmtTps(st.tps)}<small>tok/s</small>` : "—", tier && tier[0], tier ? tier[1] : "还没答过"));
-  nums.append(runCardNum("等多久开始写", st && st.ttft != null ? fmtWait(st.ttft) : "—", st && st.ttft != null ? waitTier(st.ttft) : ""));
+  nums.append(runCardNum("速度", tier ? `${st.approx ? "约 " : ""}${fmtTps(st.tps)}<small>tok/s</small>` : "—", tier && tier[0], tier ? tier[1] : "还没答过"));
+  const tok = st ? totalTok(st) : 0;
+  const total = st && st.total != null ? st.total : null;
+  nums.append(runCardNum("上一句", tok ? `${fmtTok(tok)}<small>token</small>` : "—", "", total != null ? `用时 ${fmtWait(total)}` : ""));
   const ctx = (st && st.ctx) || (m && m.ctx);
-  nums.append(runCardNum("上下文", st && st.used ? `${fmtK(st.used)}<small>${ctx ? " / " + fmtK(ctx) : ""}</small>` : ctx ? `<small>一共</small> ${fmtK(ctx)}` : "—",
-    st && st.used && ctx && st.used / ctx >= 0.85 ? "mid" : ""));
+  const used = st && st.used;
+  const full = used && ctx ? used / ctx : 0;
+  const cbar = el("div", "rc-ctxbar" + (full >= 0.85 ? " warn" : ""));
+  if (full) { const i = el("i"); i.style.width = `${Math.min(100, full * 100)}%`; cbar.append(i); }
+  nums.append(runCardNum("上下文", used ? `${fmtK(used)}<small>${ctx ? " / " + fmtK(ctx) : ""}</small>` : ctx ? `<small>一共</small> ${fmtK(ctx)}` : "—",
+    full >= 0.85 ? "mid" : "", full ? cbar : ""));
   card.append(nums);
-  if (own && m) { const hw = el("div", "rc-hw"); if (hwBars(hw, m)) card.append(hw); }
-  if (own) {
-    const more = el("button", "link rc-more", "完整的运行情况 ›");
-    more.type = "button";
-    more.addEventListener("click", () => { closeSwitcher(); showView("settings", "brain"); });
-    card.append(more);
-  }
+  if (own && m) { const hw = el("div", "rc-hw"); if (hwBars(hw, m, true)) card.append(hw); }
 }
 async function runCardTick() {
   clearTimeout(runCardTimer);
@@ -6485,8 +6514,9 @@ function renderBrainDash(b) {
   nums.append(wnum);
   const turn = real ? ct.avg : cur ? cur.turn : null;
   const waitS = real && ct.read_s != null ? ct.read_s : null;
+  // 12-06 他：“等了多久”看不懂：拆成读你的话用了多久、写用了多久
   nums.append(bdNum("回一句", turn ? fmtWait(turn) : "—", "", waitS != null
-    ? (() => { const s2 = el("div", "s"); s2.append(document.createTextNode("其中等了约 "), el("span", "spd-" + waitTier(waitS), fmtWait(waitS)), document.createTextNode(" 才开始写")); return s2; })()
+    ? `读 ${fmtWait(waitS)} · 写 ${fmtWait(Math.max(0, ct.write_s || turn - waitS))}`
     : real ? "" : turn ? "试速度时的一句短话" : ""));
   nums.append(bdNum("读", read ? `${Math.round(read)}<small>tok/s</small>` : "—", "", ct && ct.cache_n ? `前面 ${fmtTok(Math.round(ct.cache_n))} 个上次读过，直接接着用` : ""));
   const note = el("div", "bd-note hint", "token：模型读写的最小单位，约 1~1.5 个汉字。写 <10 慢 · 10–25 能用 · 25–50 流畅 · ≥50 快");
@@ -6846,6 +6876,7 @@ function outingWhy(err) {
 }
 function renderOuting(r) {
   const card = el("details", "outing" + (r.status !== "done" ? " missed" : ""));
+  card.dataset.t = String(r.t);
   const sum = el("summary");
   const when = el("small", "", memDate(r.t) + " " + new Date(r.t * 1000).toTimeString().slice(0, 5));
   const learned = (r.learned || []).length;
@@ -6885,8 +6916,13 @@ async function loadOutings() {
   const note = r.running ? "她正在上网……" : (r.wish ? `她想上网：${r.wish}` : "") + (r.waiting && !r.running ? `${r.wish ? "（" : ""}${r.waiting === "她没想上网" ? "现在没想上网" : r.waiting}${r.wish ? "）" : ""}` : "");
   $("#outing-note").textContent = `今天上了 ${r.today}/${r.per_day} 次` + (note ? " · " + note : "") + "。学会的东西在“记忆”里，不对可以否定。";
   const list = $("#outing-list");
+  // 房间页每次她走动都会重画（renderRoomSheet）：内容没变就不动；变了也把点开的那几张留着开着（12-06 他：卡片打开过一会儿自己缩起来）
+  const sig = JSON.stringify(r.records.slice(0, 8));
+  if (list.dataset.sig === sig && list.childElementCount) { $("#outing-go").disabled = !!r.running; return; }
+  list.dataset.sig = sig;
+  const open = new Set([...list.querySelectorAll("details.outing[open]")].map((d) => d.dataset.t));
   list.innerHTML = "";
-  for (const x of r.records.slice(0, 8)) list.append(renderOuting(x));
+  for (const x of r.records.slice(0, 8)) { const c = renderOuting(x); if (open.has(String(x.t))) c.open = true; list.append(c); }
   if (!r.records.length) list.append(el("p", "hint", "还没有上网记录。"));
   $("#outing-go").disabled = !!r.running;
 }
