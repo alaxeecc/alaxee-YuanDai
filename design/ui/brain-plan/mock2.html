@@ -1,96 +1,119 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<title>运行数据放在哪：顶栏、小面板、每条回答下面（草图）</title>
+<title>对话页上的运行数据（草图 v2）</title>
 <style>
   body { margin: 0; background: radial-gradient(900px 600px at 80% -10%, #5a2f45, transparent 60%), #24161f; font-family: "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; color: #f7e9ef; }
-  .wrap { width: 1180px; margin: 0 auto; padding: 18px 0 26px; position: relative; }
-  .label { font-size: 12px; color: #c9a7b6; margin: 0 0 6px 4px; letter-spacing: .05em; }
+  .wrap { width: 1180px; margin: 0 auto; padding: 18px 0 10px; position: relative; }
+  .label { font-size: 12px; color: #c9a7b6; margin: 0 0 6px 4px; }
   .label b { color: #f28db8; font-weight: 600; margin-right: 6px; }
-  /* 顶栏 */
   .bar { display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 14px; border-radius: 16px; background: rgba(48,28,40,.72); }
   .who { font-size: 15px; letter-spacing: .1em; margin-right: auto; }
   .who small { color: #c9a7b6; font-size: 11.5px; margin-left: 8px; letter-spacing: 0; }
-  .pill { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 999px; background: rgba(82,48,68,.85); border: 1px solid rgba(242,141,184,.5); font-size: 13px; box-shadow: 0 0 0 4px rgba(242,141,184,.08); }
+  .pill { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 999px; background: rgba(82,48,68,.85); border: 1px solid rgba(242,141,184,.5); font-size: 13px; }
   .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: #4fd1b8; box-shadow: 0 0 8px #4fd1b8; }
   .pill .spd { font-variant-numeric: tabular-nums; color: #ffd0e4; font-weight: 600; }
-  .pill .sep { opacity: .4; }
-  .pill .wave { display: inline-flex; gap: 2px; align-items: flex-end; height: 14px; }
-  .pill .wave i { width: 3px; border-radius: 2px; background: #f28db8; opacity: .8; }
+  .pill .sep { opacity: .35; }
   .ico { width: 36px; height: 36px; border-radius: 50%; background: rgba(82,48,68,.7); }
-  /* 小面板 */
-  .pop { position: absolute; left: 520px; top: 98px; width: 420px; padding: 16px 18px 14px; border-radius: 18px; background: rgba(62,36,52,.97); border: 1px solid rgba(255,190,210,.18); box-shadow: 0 18px 50px rgba(0,0,0,.5); }
-  .pop:before { content: ""; position: absolute; top: -7px; left: 150px; width: 14px; height: 14px; background: rgba(62,36,52,.97); transform: rotate(45deg); border-left: 1px solid rgba(255,190,210,.18); border-top: 1px solid rgba(255,190,210,.18); }
-  .pop h5 { margin: 0; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
-  .pop h5 span { font-size: 11.5px; font-weight: 400; color: #c9a7b6; }
-  .now { margin: 12px 0 4px; padding: 10px 12px; border-radius: 12px; background: rgba(79,209,184,.1); font-size: 12.5px; }
-  .now .row { display: flex; justify-content: space-between; margin-bottom: 6px; }
-  .prog { height: 7px; border-radius: 5px; background: rgba(255,255,255,.08); overflow: hidden; display: flex; }
-  .prog i { display: block; height: 100%; }
-  .nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 8px; }
+  .pop { position: absolute; left: 600px; top: 98px; width: 440px; padding: 16px 18px 14px; border-radius: 18px; background: rgba(62,36,52,.97); border: 1px solid rgba(255,190,210,.18); box-shadow: 0 18px 50px rgba(0,0,0,.5); }
+  .pop:before { content: ""; position: absolute; top: -7px; left: 120px; width: 14px; height: 14px; background: rgba(62,36,52,.97); transform: rotate(45deg); border-left: 1px solid rgba(255,190,210,.18); border-top: 1px solid rgba(255,190,210,.18); }
+  .pop h5 { margin: 0 0 2px; font-size: 14px; font-weight: 600; display: flex; justify-content: space-between; }
+  .pop h5 span { font-size: 12px; font-weight: 400; color: #c9a7b6; }
+  .nums { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 8px; margin: 12px 0 12px; }
   .num { padding: 8px 10px; border-radius: 12px; background: rgba(255,255,255,.05); }
   .num .k { font-size: 11.5px; color: #c9a7b6; }
   .num .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .num .v small { font-size: 11.5px; font-weight: 400; color: #e3cbd8; margin-left: 2px; }
-  .mini { font-size: 11.5px; color: #c9a7b6; margin-top: 8px; }
-  .mbar { display: flex; height: 10px; border-radius: 6px; overflow: hidden; margin-top: 4px; }
+  .num.big .v { font-size: 26px; color: #ffd0e4; }
+  .num .s { font-size: 11px; color: #9be3c9; }
+  .hw { margin-top: 10px; }
+  .hw .t { display: flex; justify-content: space-between; font-size: 12px; }
+  .hw .t span:last-child { color: #c9a7b6; font-variant-numeric: tabular-nums; }
+  .mbar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; margin: 5px 0 3px; background: rgba(255,255,255,.08); }
   .mbar i { display: block; height: 100%; }
-  .more { margin-top: 12px; font-size: 12.5px; color: #f2a6c8; text-align: right; }
-  /* 对话 */
-  .chat { margin-top: 26px; width: 470px; }
+  .lg { font-size: 11px; color: #c9a7b6; display: flex; gap: 12px; }
+  .lg b { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: 0; }
+  .more { margin-top: 12px; font-size: 12.5px; color: #f2a6c8; display: flex; justify-content: space-between; }
+  .chat { margin-top: 22px; width: 560px; }
+  .user { margin: 0 0 10px auto; width: max-content; max-width: 360px; padding: 10px 14px; border-radius: 16px; background: linear-gradient(135deg,#e37cae,#f29a86); font-size: 14px; }
   .msg { padding: 13px 16px; border-radius: 16px; background: rgba(82,48,68,.78); font-size: 14px; line-height: 1.7; }
-  .meta { margin: 6px 4px 0; font-size: 11.5px; color: #c9a7b6; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .wait { padding: 12px 16px; border-radius: 16px; background: rgba(82,48,68,.55); font-size: 13px; }
+  .wait .row { display: flex; justify-content: space-between; }
+  .wait .row span:last-child { color: #ffd0e4; font-variant-numeric: tabular-nums; }
+  .prog { height: 5px; border-radius: 4px; background: rgba(255,255,255,.08); margin-top: 8px; overflow: hidden; }
+  .prog i { display: block; height: 100%; background: linear-gradient(90deg,#f6b28c,#f29ac0); }
+  .live { margin: 6px 4px 0; font-size: 12px; color: #ffd0e4; font-variant-numeric: tabular-nums; }
+  .meta { margin: 6px 4px 0; font-size: 12px; color: #c9a7b6; display: flex; gap: 12px; align-items: center; }
   .meta b { font-weight: 600; color: #ffd0e4; font-variant-numeric: tabular-nums; }
-  .meta .tag { padding: 1px 8px; border-radius: 999px; background: rgba(255,190,210,.1); }
-  .tip { margin: 8px 4px 0; padding: 10px 12px; border-radius: 12px; background: rgba(36,20,30,.75); font-size: 12px; line-height: 1.7; color: #e3cbd8; border: 1px solid rgba(255,190,210,.12); }
-  .tip .stk { display: flex; height: 8px; border-radius: 5px; overflow: hidden; margin: 6px 0 4px; }
-  .user { margin: 0 0 12px auto; width: max-content; max-width: 360px; padding: 10px 14px; border-radius: 16px; background: linear-gradient(135deg,#e37cae,#f29a86); font-size: 14px; }
-  .cloud { margin-top: 22px; }
-  .note { width: 1180px; margin: 0 auto; font-size: 12px; color: #a68f9c; padding-bottom: 18px; }
+  .meta .m { opacity: .85; }
+  .meta .i { width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(255,190,210,.4); font-size: 10.5px; display: inline-grid; place-items: center; color: #f2a6c8; }
+  .warn { display: inline-block; margin: 6px 4px 0; padding: 2px 10px; border-radius: 999px; background: rgba(246,178,140,.16); color: #f8c7a8; font-size: 12px; }
+  .det { margin: 8px 4px 0; padding: 10px 14px; border-radius: 12px; background: rgba(36,20,30,.8); border: 1px solid rgba(255,190,210,.12); font-size: 12px; color: #e3cbd8; display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; width: 380px; }
+  .det span:nth-child(odd) { color: #c9a7b6; }
+  .gap { height: 16px; }
+  .side { position: absolute; left: 600px; top: 560px; width: 560px; font-size: 12.5px; line-height: 1.8; color: #e3cbd8; }
+  .side h6 { margin: 0 0 4px; font-size: 13px; color: #f7e9ef; font-weight: 600; }
+  .note { width: 1180px; margin: 0 auto; font-size: 12px; color: #a68f9c; padding: 6px 0 18px; }
 </style></head>
 <body>
 <div class="wrap">
-  <div class="label"><b>①</b>顶栏模型那颗胶囊：一直看得到。她在回答时，速度实时跳动</div>
+  <div class="label"><b>①</b>顶栏模型按钮：模型名 + 写速度（她在写时每秒更新，不写时是上一句的）</div>
   <div class="bar">
     <div class="who">远黛 <small>守夜 · 在卧室</small></div>
-    <div class="pill"><span class="dot"></span>本地 · Qwen4-35B<span class="sep">|</span>
-      <span class="wave"><i style="height:6px"></i><i style="height:11px"></i><i style="height:8px"></i><i style="height:13px"></i><i style="height:9px"></i></span>
-      <span class="spd">正在写 · 14 tok/s</span></div>
+    <div class="pill"><span class="dot"></span>Qwen4-35B<span class="sep">|</span><span class="spd">13.6 tok/s</span></div>
     <div class="ico"></div><div class="ico"></div><div class="ico"></div><div class="ico"></div><div class="ico"></div>
   </div>
 
   <div class="pop">
-    <h5>本地模型 · 在运行 <span>点胶囊打开，再点一下收起</span></h5>
-    <div class="now">
-      <div class="row"><span>这一句：先读你的话和带上的背景</span><span>已用 64 秒</span></div>
-      <div class="prog"><i style="width:64%;background:#f6b28c"></i><i style="width:0%;background:#f29ac0"></i></div>
-      <div class="row" style="margin:6px 0 0"><span style="color:#c9a7b6">已读 12,400 / 19,269 token</span><span style="color:#c9a7b6">读完开始写</span></div>
-    </div>
+    <h5>本地模型 · 在运行 <span>Qwen4-35B-A3B · IQ3_S · 29 GB</span></h5>
     <div class="nums">
-      <div class="num"><div class="k">写</div><div class="v">13<small>tok/s</small></div></div>
-      <div class="num"><div class="k">读</div><div class="v">179<small>tok/s</small></div></div>
-      <div class="num"><div class="k">上一句用了</div><div class="v">119<small>秒</small></div></div>
+      <div class="num big"><div class="k">写（上一句）</div><div class="v">13.6<small>tok/s</small></div><div class="s">够用（10 就能用）</div></div>
+      <div class="num"><div class="k">等多久开始写</div><div class="v">1:40</div></div>
+      <div class="num"><div class="k">上下文</div><div class="v">27<small>k / 32k</small></div></div>
     </div>
-    <div class="mini">显卡 16 GB：别的程序 6.5 · 模型 10 · 空着</div>
-    <div class="mbar"><i style="width:41%;background:#8e6b7c"></i><i style="width:56%;background:#4fd1b8"></i><i style="width:3%;background:rgba(255,255,255,.1)"></i></div>
-    <div class="mini">内存 32 GB：模型 19 · 别的 6 · 空着 7</div>
-    <div class="mbar"><i style="width:59%;background:#e6c27a"></i><i style="width:19%;background:#8e6b7c"></i><i style="width:22%;background:rgba(255,255,255,.1)"></i></div>
-    <div class="more">完整的运行情况 ›</div>
+    <div class="hw">
+      <div class="t"><span>显卡 RX 9060 XT（GPU 算）</span><span>用了 15.4 / 16 GB</span></div>
+      <div class="mbar"><i style="width:61%;background:#4fd1b8"></i><i style="width:35%;background:#8e6b7c"></i></div>
+      <div class="lg"><span><b style="background:#4fd1b8"></b>模型 9.8</span><span><b style="background:#8e6b7c"></b>别的程序 5.6</span><span><b style="background:rgba(255,255,255,.15)"></b>空 0.6</span></div>
+    </div>
+    <div class="hw">
+      <div class="t"><span>内存（CPU 算）</span><span>用了 25.3 / 32 GB</span></div>
+      <div class="mbar"><i style="width:60%;background:#e6c27a"></i><i style="width:19%;background:#8e6b7c"></i></div>
+      <div class="lg"><span><b style="background:#e6c27a"></b>模型 19.1</span><span><b style="background:#8e6b7c"></b>别的程序 6.2</span><span><b style="background:rgba(255,255,255,.15)"></b>空 6.7</span></div>
+    </div>
+    <div class="more"><span style="color:#c9a7b6">改模型设置</span><span>完整的运行情况 ›</span></div>
   </div>
 
   <div class="chat">
-    <div class="label" style="margin-top:4px"><b>②</b>每条回答下面一行小字：这一句是谁答的、多快、花了多久</div>
+    <div class="label" style="margin-top:4px"><b>②</b>等她的时候：在做什么、还要多久</div>
     <div class="user">今晚帮我把下周的会排一下</div>
-    <div class="msg">排好了：周二上午十点和设计组，周四下午三点复盘……</div>
-    <div class="meta"><span class="tag">本地 · Qwen4-35B</span><span>写 <b>13 tok/s</b></span><span>读 <b>179 tok/s</b></span><span>共 <b>119 秒</b></span><span style="color:#f2a6c8">展开 ▾</span></div>
-    <div class="tip">时间花在哪：
-      <div class="stk"><i style="width:84%;background:#f6b28c"></i><i style="width:16%;background:#f29ac0"></i></div>
-      读你的话和背景 100 秒（新读 19,269 token，接着用上一句的 18,000）· 写 19 秒（388 token）· 没有先想<br>
-      用了 2 次工具：查日程、写日程</div>
+    <div class="wait"><div class="row"><span>正在读你的话和背景 63%</span><span>还要约 37 秒</span></div><div class="prog"><i style="width:63%"></i></div></div>
+    <div class="gap"></div>
+    <div class="msg">排好了：周二上午十点和设计组，周四下午三点复盘，周五空出来</div>
+    <div class="live">正在写 · 13.6 tok/s</div>
 
-    <div class="cloud">
-      <div class="meta"><span class="tag">云端 · deepseek-v4.1-flash（magpie 分配的）</span><span>第一个字 <b>1.8 秒</b></span><span>写 <b>62 tok/s</b></span><span>共 <b>6 秒</b></span></div>
+    <div class="label" style="margin-top:20px"><b>③</b>写完：每条回答下面一行，点 ⓘ 展开</div>
+    <div class="msg">排好了：周二上午十点和设计组，周四下午三点复盘，周五空出来给你写方案。要我发日历邀请吗？</div>
+    <div class="meta"><b>13.6 tok/s</b><span>等了 1 分 40 秒</span><span>共 2 分 9 秒</span><span class="m">Qwen4-35B</span><span class="i">i</span></div>
+    <div class="det">
+      <span>写</span><span>352 token · 26 秒 · 13.6 tok/s</span>
+      <span>读</span><span>新读 19,269 token · 100 秒 · 193 tok/s；接着用上一句的 18,000</span>
+      <span>想</span><span>没有先想</span>
+      <span>上下文</span><span>27k / 32k</span>
+      <span>工具</span><span>2 次（查日程、写日程）</span>
     </div>
+    <div class="gap"></div>
+    <div class="msg">好的，邀请都发出去了。</div>
+    <div class="meta"><b>62 tok/s</b><span>等了 1.8 秒</span><span>共 6 秒</span><span class="m">云端 · deepseek-v4-flash</span><span class="i">i</span></div>
+    <div class="warn">本地这句太慢，换成云端答的</div>
+  </div>
+
+  <div class="side">
+    <h6>什么时候才出现的提示（平时不显示）</h6>
+    · 写到长度上限、后面被截掉了 → “写到上限，后面没写完”<br>
+    · 上下文用到 85% 以上 → 顶栏按钮旁边一个橙点，回答下面写“上下文快满了”<br>
+    · 本地太慢 / 开不起来，改用云端答的 → 回答下面一行说明<br>
+    · 写速度低于 10 tok/s → 写速度变橙色
   </div>
 </div>
-<div class="note">草图：①②在每个页面都能看到，③是设置里完整的那一页（另一张图）。数字取自他 12-06 的截图和云端记录，进度条那段是示意。</div>
+<div class="note">草图 v2：数字取自他 12-06 的截图和云端记录（显卡、内存里“别的程序”是估的）。完整的那一页见 plan-v2-settings。</div>
 </body></html>

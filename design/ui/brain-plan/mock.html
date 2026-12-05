@@ -47,59 +47,75 @@
   .folds { margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap; }
   .fold { font-size: 12.5px; padding: 7px 12px; border-radius: 10px; background: rgba(255,255,255,.05); color: #e3cbd8; }
   .note { width: 820px; margin: 0 auto 18px; font-size: 12px; color: #a68f9c; }
+  .hwt { display: flex; align-items: baseline; gap: 8px; font-size: 13px; margin-bottom: 6px; }
+  .hwt span { font-size: 11.5px; color: #cdb3c2; padding: 1px 8px; border-radius: 999px; background: rgba(255,255,255,.07); }
+  .hwt em { margin-left: auto; font-style: normal; color: #e3cbd8; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 </style></head>
 <body>
 <div class="pane">
   <div class="top">
     <span class="dot"></span><h2>本地模型 · 在运行</h2>
-    <span class="live">● 正在回答 · 已读 12,400 / 19,269 token · 64 秒</span>
+    <span class="live">● 正在写 · 13.6 tok/s</span>
   </div>
   <div class="model">
     <b>Qwen4-35B-A3B（IQ3_S，29 GB）</b>
-    <span class="chip pin">你指定的</span><span class="chip">不能看图</span><span class="chip">2 路同时</span><span class="chip">MTP 关着（实测更快）</span>
+    <span class="chip pin">你指定的</span><span class="chip">不能看图</span><span class="chip">MTP 开着</span>
     <span class="link">换一个 / 让她自己挑 ›</span>
   </div>
 
   <div class="tiles">
     <div class="tile">
-      <div class="k">回一句要多久</div>
-      <div class="v bad">约 119<small>秒</small></div>
-      <div class="meter"><i style="width:100%;background:linear-gradient(90deg,#9fe8bd 0 18%,#ff9b9b 18%)"></i><em style="left:18%"></em></div>
-      <div class="s">你能等约 27 秒（白线）· <span class="bad">慢了 4 倍多</span></div>
+      <div class="k">写（最近 10 句平均）</div>
+      <div class="v" style="font-size:40px">13.6<small>tok/s</small></div>
+      <div class="meter"><i style="width:100%;background:linear-gradient(90deg,#ff9b9b 0 33%,#9fe8bd 33%)"></i><em style="left:33%"></em></div>
+      <div class="s ok">够用 · 白线是 10 tok/s，到了就算能用</div>
     </div>
     <div class="tile">
-      <div class="k">写字</div>
-      <div class="v">13<small>tok/s</small></div>
-      <div class="s ok">够用（10 左右就能用）</div>
+      <div class="k">回一句</div>
+      <div class="v">2:09</div>
+      <div class="s">其中等 1 分 40 秒才开始写</div>
     </div>
     <div class="tile">
       <div class="k">读</div>
-      <div class="v">179<small>tok/s</small></div>
+      <div class="v">193<small>tok/s</small></div>
       <div class="s">token：模型读写的最小单位，约 1~1.5 个汉字</div>
     </div>
   </div>
 
   <div class="card">
-    <h4>一句话的时间花在哪 <span>最近几句的平均</span></h4>
-    <div class="stack">
-      <div style="width:84%;background:#f6b28c">读你的话和背景 ≈ 100 秒（新读 1.9 万 token）</div>
-      <div style="width:16%;background:#f29ac0">写 ≈ 19 秒</div>
+    <h4>显卡和内存 <span>模型放不进显卡的部分放在内存里，由 CPU 算，那部分会慢</span></h4>
+    <div class="hw2">
+      <div class="hwt"><b>显卡 RX 9060 XT</b><span>GPU 算</span><em>用了 15.4 / 16 GB</em></div>
+      <div class="stack"><div style="width:61%;background:#9fe8bd">模型 9.8 GB</div><div style="width:35%;background:#8e6b7c;color:#f7e9ef">别的程序 5.6</div><div style="width:4%;background:rgba(255,255,255,.1)"></div></div>
+      <div class="chips"><span class="chip">Windows 桌面 3.0</span><span class="chip">AMD 驱动 0.9</span><span class="chip">Edge 0.9</span><span class="chip">Steam 0.7</span><span class="chip">空 0.6</span></div>
     </div>
-    <div class="legend"><span><b style="background:#e9d7e0"></b>接着用上一句读过的：1.8 万 token（不花时间）</span></div>
-    <div class="why">慢在“读”：每一句都要重读一大段。原因是上一句后面附带的记忆和背景，下一句会换掉，从那里往后整段要重读。
-      <br>她在改：附带的内容变短、位置固定 → 预计每句只新读 2~3 千 token，约 15 秒。</div>
+    <div class="hw2" style="margin-top:14px">
+      <div class="hwt"><b>内存</b><span>CPU 算</span><em>用了 25.3 / 32 GB</em></div>
+      <div class="stack"><div style="width:60%;background:#e6c27a">模型 19.1 GB</div><div style="width:19%;background:#8e6b7c;color:#f7e9ef">别的程序 6.2</div><div style="width:21%;background:rgba(255,255,255,.1);color:#e3cbd8">空 6.7</div></div>
+      <div class="chips"><span class="chip">TaskBarHero 1.5</span><span class="chip">Edge 1.4</span><span class="chip">Steam 1.3</span><span class="chip">远黛 0.6</span></div>
+    </div>
+    <div class="legend" style="margin-top:10px"><span>想快一点：关掉占显卡的程序，模型就能多放一点进显卡</span></div>
+  </div>
+
+  <div class="card">
+    <h4>最近 7 天 <span>每一句的写速度和总时间，点一个点能看那一句</span></h4>
+    <svg width="772" height="120" viewBox="0 0 772 120">
+      <line x1="0" y1="70" x2="772" y2="70" stroke="rgba(255,255,255,.18)" stroke-dasharray="4 5"/>
+      <text x="4" y="64" fill="#cdb3c2" font-size="11">10 tok/s（能用的线）</text>
+      <polyline fill="none" stroke="#f29ac0" stroke-width="2" points="0,88 60,84 120,90 180,86 240,40 300,38 360,44 420,30 480,34 540,28 600,32 660,30 720,26 772,28"/>
+      <g fill="#f6b28c">
+        <circle cx="240" cy="100" r="3"/><circle cx="300" cy="96" r="3"/><circle cx="360" cy="104" r="3"/><circle cx="420" cy="92" r="3"/><circle cx="480" cy="98" r="3"/><circle cx="540" cy="90" r="3"/><circle cx="600" cy="95" r="3"/><circle cx="660" cy="93" r="3"/><circle cx="720" cy="91" r="3"/>
+      </g>
+      <line x1="230" y1="8" x2="230" y2="112" stroke="rgba(242,141,184,.5)"/>
+      <text x="236" y="16" fill="#ffc2dc" font-size="11">12/6 换成 Qwen4-35B</text>
+    </svg>
+    <div class="legend"><span><b style="background:#f29ac0"></b>写速度（tok/s）</span><span><b style="background:#f6b28c"></b>一句总时间</span></div>
   </div>
 
   <div class="two">
     <div class="card">
-      <h4>模型 29 GB 放在哪</h4>
-      <div class="stack">
-        <div style="width:34%;background:#9fe8bd">显卡 10 GB</div>
-        <div style="width:66%;background:#e6c27a">内存 19 GB · CPU 算</div>
-      </div>
-      <div class="legend"><span>显卡里的越多越快；放不进显卡的部分由 CPU 算</span></div>
-      <h4 style="margin-top:12px">显卡被别的程序占了 6.5 GB</h4>
-      <div class="chips"><span class="chip">Windows 桌面 3.0</span><span class="chip">AMD 驱动 0.9</span><span class="chip">Edge 0.9</span><span class="chip">Steam 0.7</span><span class="chip">TaskBarHero 0.5</span></div>
+      <h4>怎么挑的模型</h4>
+      <div style="font-size:12.5px;line-height:1.8;color:#e3cbd8">先看能力，能力够的才考虑。写到 10 tok/s 左右就算能用，能用的里面挑最强的；都到不了 10，就挑能力够的里面最快的。<br>现在用的是你指定的，她不会自己换。</div>
     </div>
     <div class="card">
       <h4>她试过的设置 <span>你不在时自己试的</span></h4>
@@ -117,26 +133,6 @@
 
 
   <div class="card">
-    <h4>最近 7 天 <span>每一句的写速度和总时间，点一个点能看那一句</span></h4>
-    <svg width="772" height="120" viewBox="0 0 772 120">
-      <line x1="0" y1="70" x2="772" y2="70" stroke="rgba(255,255,255,.18)" stroke-dasharray="4 5"/>
-      <text x="4" y="64" fill="#cdb3c2" font-size="11">10 tok/s（能用的线）</text>
-      <polyline fill="none" stroke="#f29ac0" stroke-width="2" points="0,88 60,84 120,90 180,86 240,40 300,38 360,44 420,30 480,34 540,28 600,32 660,30 720,26 772,28"/>
-      <g fill="#f6b28c">
-        <circle cx="240" cy="100" r="3"/><circle cx="300" cy="96" r="3"/><circle cx="360" cy="104" r="3"/><circle cx="420" cy="92" r="3"/><circle cx="480" cy="98" r="3"/><circle cx="540" cy="90" r="3"/><circle cx="600" cy="95" r="3"/><circle cx="660" cy="93" r="3"/><circle cx="720" cy="91" r="3"/>
-      </g>
-      <line x1="230" y1="8" x2="230" y2="112" stroke="rgba(242,141,184,.5)"/>
-      <text x="236" y="16" fill="#ffc2dc" font-size="11">12/6 换成 Qwen4-35B</text>
-    </svg>
-    <div class="legend"><span><b style="background:#f29ac0"></b>写速度（tok/s）</span><span><b style="background:#f6b28c"></b>一句总时间</span></div>
-  </div>
-
-  <div class="card">
-    <h4>怎么挑的模型</h4>
-    <div style="font-size:12.5px;line-height:1.7;color:#e3cbd8">先看能力：能力够强的才考虑。写速度到 10 tok/s 左右就算能用，能用的里面挑最强的。都到不了 10，就挑能力够的里面最快的。<br>
-    现在用的是你指定的，她不会自己换；想让她挑，点上面的“让她自己挑”。</div>
-  </div>
-  <div class="card">
     <h4>最近发生的</h4>
     <ul class="tl">
       <li><time>12/6 00:21</time><span>换成你指定的 Qwen4-35B（原来用的 Qwen3.6-35B 不接着用了）</span></li>
@@ -149,9 +145,10 @@
     <span class="fold">想不想：她按情况定 ▾</span>
     <span class="fold">电脑上的模型（6 个）›</span>
     <span class="fold">自己指定 ›</span>
+    <span class="fold">一句话的时间花在哪 ›</span>
     <span class="fold">更多细节（引擎 b13007、上下文 32K、自检…）›</span>
     <span class="fold">运行记录 ›</span>
   </div>
 </div>
-<div class="note">草图：版式和信息怎么摆。数字取自他 12-06 的截图和云端 machine.brain 记录，有几处是估的（读/写的拆分）；“最近 7 天”那张图是示意。</div>
+<div class="note">草图：版式和信息怎么摆。数字取自他 12-06 的截图和云端 machine.brain 记录，显卡、内存里“别的程序”是估的；“最近 7 天”那张图是示意。</div>
 </body></html>
