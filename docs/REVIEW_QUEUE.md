@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #299 | ARENA | 星海动起来（他：“对就是这个效果，后面装饰的星海也动起来，现在的动态不够，速度也慢”）：星海 6 分钟一圈（原 33 分钟）、点开后 5 分钟绕一圈；背景几层远星近快远慢地转、转轴错开，闪得明显；星尘绕原位飘；星呼吸更明显；隔 3~9 秒上半边天划过一颗流星（放在星云后面）；减少动态效果时都停。截图 `design/ui/fix-1205b/sea-meteor.jpg` | 他电脑上看动得够不够、会不会晕；点星时星在转，镜头还跟得住 |
 | #298 | ARENA | 0.10.1 第一次发布 Windows 测试红了一个：`test_memory_exam_runs_from_the_same_page` 只等 5 / 10 秒，发布机慢、大考没跑完就去读报告，读到上一份（KeyError: 'crowd'）。改成等到跑完、最多 2 分钟。只改测试 | 下一次发布前测试这条不再红 |
 | #297 | ARENA | 星海重新做好看（他：v0.9.1 不好看、没感觉）。根子是伪随机两个方向几乎成正比，星排成斜线和怪形状，`hash` 加 fmix32 打散（3D、2D 两份）；星按屏幕像素定大小、有亮有暗，光晕星尘淡下来；平时只显短线，点开只留它的线；回到星海卡片不再自己弹出；两片转到一起名字不再叠成乱码。截图 `design/ui/fix-1205b` | 他电脑上看整片是不是一颗颗清楚的星、有星海的感觉；转一圈名字不叠；`tests/test_starmap_webgl.py::test_stars_scatter_not_line_up_and_labels_dont_pile` |
 | #296 | ARENA | 远黛自己的模型路由第一步（`docs/PLAN_ROUTER.md` 第 0、9 条）：magpie 头里的真实模型、账号、首字时间记进 `model.responded` 和 她的接口记录；能力分（`yuandai/router/rank.py`，名字 + 实测 + 检查员对错）；后备里弱的排最后；判档（`yuandai/router/grade.py`）要紧 / 复杂的问第一句前换更强的，没设复杂任务模型时从“最近用过”挑免费、稳、分高的（`yuandai/router/pick.py`），收费的不自动用 | `tests/test_router.py` 的判档例子有没有误判（加你见过的话）；`pick.stronger` 条件是不是太松 / 太紧；他电脑上 `model.responded` 有没有 served |

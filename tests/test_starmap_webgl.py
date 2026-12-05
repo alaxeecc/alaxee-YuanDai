@@ -167,7 +167,7 @@ console.log(JSON.stringify({
     assert r["dist"] == 9.5
     assert r["offset"] < 1.5, r          # 落在正中
     assert r["back"] < 0.5, r            # 只往中间走，不往回跳
-    assert r["skyTurn"] == 1980 and r["orbitTurn"] == 600                        # 33 分钟 / 10 分钟一圈
+    assert r["skyTurn"] == 360 and r["orbitTurn"] == 300                         # 6 分钟 / 5 分钟一圈（12-05 晚他嫌慢）
 
 
 # ---------------------------------------------------------------- 12-05 复查（ARENA）补上的几条：每条都是真出过的错
@@ -375,3 +375,15 @@ console.log(JSON.stringify({ c: corr(xs, ys), min: Math.min.apply(null, xs), max
     r = json.loads(out.stdout)
     assert abs(r["c"]) < 0.15, r                      # 两个方向互不相干：星是散开的一片，不排成线
     assert r["min"] >= 0 and r["max"] < 1 and r["max"] - r["min"] > 0.9, r
+
+
+def test_background_sea_moves_visibly():
+    """12-05 晚他：“后面装饰的星海也动起来，现在的动态不够，速度也慢，不是很明显”。
+    背景几层远星各自转（近快远慢、转轴错开）、一闪一闪；星尘绕原位飘；隔几秒划过一颗流星；
+    “减少动态效果”打开时这些都停。"""
+    assert "SPIN * 0.02)" in JS and "SPIN * 0.05)" in JS and "SPIN * 0.07)" in JS     # 远 5 分钟、近 1 分多钟一圈
+    assert ".rotation.x = 0.22" in JS and ".rotation.x = -0.28" in JS                  # 转轴错开，层层交错
+    assert "vA = 0.25 + 0.75 * tw * tw" in JS                                           # 远星闪得明显
+    assert "vec3 p = position + vec3(sin(uTime * sp + aPhase)" in JS                    # 星尘在飘
+    assert "owner._meteor" in JS and "M && !this._reduce" in JS                         # 流星；减少动态时不出
+    assert "if (!reduce) L.pts.rotation.y += dtL * L.spin" in JS
