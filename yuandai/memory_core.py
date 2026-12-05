@@ -81,10 +81,22 @@ class CoreIndex:
         self._lock = threading.Lock()
         self.last_prompt: set[str] = set()     # 这一轮放进提示的记忆（search_memory 找到的不在里面，才算“得自己去找”）
         self._data: dict | None = None
+        self._stamp: tuple[float, int] | None = None     # 读进来时文件的修改时间和大小
+
+    def _file_stamp(self) -> tuple[float, int] | None:
+        try:
+            st = self.path.stat()
+            return (st.st_mtime, st.st_size)
+        except OSError:
+            return None
 
     # ---------- 存取 ----------
     def _load(self) -> dict:
+        # 文件被别处换掉了（12-05 起跟着账号同步：另一台电脑上她记住的拉下来了）→ 重新读，不拿旧的盖回去
+        if self._data is not None and self._file_stamp() != self._stamp:
+            self._data = None
         if self._data is None:
+            self._stamp = self._file_stamp()
             try:
                 self._data = json.loads(self.path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -99,6 +111,7 @@ class CoreIndex:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
         os.replace(tmp, self.path)
+        self._stamp = self._file_stamp()
 
     def info(self, memory_id: str) -> dict:
         with self._lock:

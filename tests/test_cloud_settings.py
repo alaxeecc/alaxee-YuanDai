@@ -279,12 +279,17 @@ def test_every_thing_in_the_data_folder_is_decided_sync_or_not():
     root = Path(cs.__file__).resolve().parent
     found = set()
     pat = re.compile(r"data_dir\)?\s*/\s*\"([A-Za-z0-9_.\-]+)\"")
+    # 绕一下才到数据目录的（logs 的上一层、技能开关文件的上一层……）：12-05 复查时 sites.json、skills-sources.json 就是这样漏的
+    side = re.compile(r"(?:log_dir|state_file|logs_dir)\.parent\s*/\s*\"([A-Za-z0-9_.\-]+)\"")
     for f in root.rglob("*.py"):
-        found |= set(pat.findall(f.read_text(encoding="utf-8")))
+        text = f.read_text(encoding="utf-8")
+        found |= set(pat.findall(text)) | set(side.findall(text))
+    assert {"sites.json", "skills-sources.json"} <= found          # 绕路的也认得出来
     synced = {(r or ".env").split("/")[0] for _, r, _ in cs.SYNCED}
     missing = sorted(found - synced - set(cs.NOT_SYNCED))
     assert not missing, f"这些没决定同不同步：{missing}（加到 cloud_settings.SYNCED 或 NOT_SYNCED）"
-    assert {"skills", "improve", "reminders.json", "mcp.json", "platforms.json"} <= synced
+    assert {"skills", "improve", "reminders.json", "mcp.json", "platforms.json", "sites.json", "skills-sources.json"} <= synced
+    assert "memory/core.json" in {r for _, r, _ in cs.SYNCED}
 
 
 def test_first_skill_sync_on_a_used_computer_merges_instead_of_deleting(shim, tmp_path):
@@ -299,3 +304,23 @@ def test_first_skill_sync_on_a_used_computer_merges_instead_of_deleting(shim, tm
     assert "skills_files" in sb.sync(b.client)["pushed"]                          # 合好的发上去
     sa.sync(a.client)
     assert (tmp_path / "A" / "skills" / "乙" / "SKILL.md").is_file()
+
+
+def test_her_site_experience_and_what_she_always_remembers_follow_the_account(shim, tmp_path):
+    """他 12-05 问：重装 / 换电脑后她的本事会不会退化。网站经验、“一直记着”（包括他提醒过一次的）都是她用出来的，要跟着账号回来。"""
+    import json
+    from yuandai.memory_core import CoreIndex
+    from yuandai.site_notes import SiteNotes
+    a, sa, _ = machine(shim, tmp_path / "A", first=True)
+    SiteNotes(tmp_path / "A" / "sites.json").note("weidian.com", "上传商品图要先点“添加图片”再选文件")
+    core_a = CoreIndex(tmp_path / "A" / "memory" / "core.json")
+    core_a._load()["items"]["k1"] = {"core": True, "by": "reminded", "reminded": 1}
+    core_a._save()
+    sa.sync(a.client)
+    b, sb, _ = machine(shim, tmp_path / "B")
+    core_b = CoreIndex(tmp_path / "B" / "memory" / "core.json")
+    assert not core_b.is_core("k1")                                   # 新电脑：还没同步
+    sb.sync(b.client)
+    assert "添加图片" in (tmp_path / "B" / "sites.json").read_text(encoding="utf-8")
+    assert core_b.is_core("k1"), "拉下来以后，已经在跑的那份也要认（不能拿内存里的旧的盖回去）"
+    assert json.loads((tmp_path / "B" / "memory" / "core.json").read_text(encoding="utf-8"))["items"]["k1"]["by"] == "reminded"
