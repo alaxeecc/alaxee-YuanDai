@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #294 | ARENA | 记忆补一句“什么时候该想起它”（`memory_cues.py`，他定的回填：后台免费模型、不设预算、存本机不改原文和云端）。挑进提示、`search_memory`、动手前对规矩的关键词都在这句里也找；索引跟着记忆服务走，练习用的临时记忆不会盖掉他的。#293 那个 Windows 偶发：测试没过时把看到的情况写进报错 | 补的句子像不像人话、会不会把不相干的记忆拉进来（他电脑上数据文件夹 memory 里的 cues.json 抽几条看）；`test_her_prompt_finds_the_memory_through_the_cue_when_words_do_not_match` |
 | #293 | ARENA | 0.9.0 那次 Windows 发布前测试红了一个：`test_she_practices_learns_a_lesson_and_it_can_be_undone` 抢跑（`evolve.studied` 在 study 返回后才写，测试马上读差一步）。改成等它写进去，最多 5 秒。只改测试 | 下一次发布前测试全过、标题是“远黛 0.9.0” |
 | #292 | ARENA | 审查之后：① 动手前对规矩补缺口——命令、代码、文件类工具（PowerShell、run_command、cloudflare 执行、网页里跑代码、SQL）看这一次在做什么，在改东西的才对规矩（`precheck.change_in`，规则拿云端 7 天真实调用核过）；同一工具不同动手各对一次。② `packaging/VERSION` = 0.9.0（他同意；过渡版他已装上 .1013）。③ 合并前关卡 `pre-merge-gate.yml` 接替 #275（ubuntu、锁定版本、只读、同 PR 只跑最新）。④ #281 的进化路线原文搬到 `docs/EVOLVE_ROADMAP.md` | `tests/test_obstacles.py` 里 `CHANGE_CASES` 有没有误判（加你见过的命令）；下一版标题是不是“远黛 0.9.0”、他电脑上能不能自动更新上去；这个 PR 上 pre-merge-gate 跑没跑、绿没绿 |
 | #288 | ARENA | 他反馈房间页下面超出屏幕却滚不动：原来只有记忆 / 设置 / 任务三页点名能滚，改成除了对话每一页都能滚（`tests/test_webui_feel.py` 守住）。顺带修了截图里看到的：她自己上网没去成以后每分钟重试、房间页一条条排满——现在等半小时再试，同样原因合成一条“试了 N 次”，出错原文只留前面那句人话（`outing.py` `FAIL_GAP`） | 他电脑上房间页往下滚到“让她现在上网”；断网一会儿，房间页只多一条“没去成” |

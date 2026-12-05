@@ -63,22 +63,30 @@ jobs:
       - name: 快速关卡
         env:
           PYTHONPATH: .
-        run: >-
-          python -m pytest -q -p no:cacheprovider -W ignore
-          tests/test_architecture.py
-          tests/test_paths.py
-          tests/test_planning.py
-          tests/test_tools_reliable.py
-          tests/test_memory.py
-          tests/test_documents.py
-          tests/test_doc_writer.py
-          tests/test_a_stock.py
-          tests/test_ventures.py
-          tests/test_honesty.py
-          tests/test_human_reply.py
-          tests/test_obstacles.py
-          tests/test_version_scheme.py
-          tests/test_guards.py
-          tests/test_tasks.py
-          tests/test_cloud_settings.py
-          tests/test_starmap_webgl.py
+        # 没过的测试名和第一行原因写成 annotation：PR 页面上直接看得到，三家用接口也读得到（不用翻完整日志）
+        run: |
+          set +e
+          python -m pytest -q -p no:cacheprovider -W ignore -rfE \
+            tests/test_architecture.py \
+            tests/test_paths.py \
+            tests/test_planning.py \
+            tests/test_tools_reliable.py \
+            tests/test_memory.py \
+            tests/test_documents.py \
+            tests/test_doc_writer.py \
+            tests/test_a_stock.py \
+            tests/test_ventures.py \
+            tests/test_honesty.py \
+            tests/test_human_reply.py \
+            tests/test_obstacles.py \
+            tests/test_version_scheme.py \
+            tests/test_guards.py \
+            tests/test_tasks.py \
+            tests/test_cloud_settings.py \
+            tests/test_starmap_webgl.py > pytest-out.txt 2>&1
+          code=$?
+          tail -n 200 pytest-out.txt
+          grep -E "^(FAILED|ERROR) " pytest-out.txt | head -n 20 | while IFS= read -r line; do
+            echo "::error title=没过的测试::${line:0:900}"
+          done
+          exit $code

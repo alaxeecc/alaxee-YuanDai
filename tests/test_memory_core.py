@@ -215,10 +215,12 @@ def test_memories_api_marks_core(tmp_path):
 
         class Pick:
             def chat(self, messages, tools=None):
+                if "什么时候该想起它" in messages[0]["content"]:          # 同一段空闲顺手补的（memory_cues.py）
+                    return {"role": "assistant", "content": '{"a1": "推荐吃的、点外卖的时候", "a2": ""}'}
                 return {"role": "assistant", "content": '{"core": ["a1"]}'}
         st.background = Pick()
         r = st.core_once(force=True)
-        assert r["outcome"] == "done" and r["core"] == 1
+        assert r["outcome"] == "done" and r["core"] == 1 and r["cues"] == {"cued": 1, "judged": 2}
         got = {m["id"]: m["core"] for m in c.get("/api/memories").json()["memories"]}
         assert got == {"a1": True, "a2": False}
         assert st.core_once(force=True)["outcome"] == "idle"     # 都判断过了

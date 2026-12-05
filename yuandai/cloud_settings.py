@@ -58,7 +58,8 @@ SYNCED: list[tuple[str, str | None, str]] = [
 # 数据目录里不同步的（每样写明为什么）。加新东西时在 SYNCED / NOT_SYNCED 里二选一，测试会查
 NOT_SYNCED: dict[str, str] = {
     "memory": "记忆本身走云端记忆那套（pi_cloud）；向量（vectors.json）是缓存会重算；聊天整理到哪（keeper.json）跟着本机聊天记录；"
-              "core.json（哪些一直记着）在上面单独同步",
+              "core.json（哪些一直记着）在上面单独同步；cues.json（每条什么时候该想起，memory_cues.py）他 12-05 定的每台电脑自己补，"
+              "重装后后台模型空闲时再补一遍，补完之前按原文找，和以前一样",
     "logs": "日志（logs 旁边的 sites.json 是她的网站经验，在上面单独同步）",
     "pi": "云端账号自己的状态和备份",
     "tasks": "任务过程：走云端任务记录那套",

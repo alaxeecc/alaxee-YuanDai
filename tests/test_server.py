@@ -621,7 +621,10 @@ def test_she_practices_learns_a_lesson_and_it_can_be_undone(env):
         if studied():
             break
         time.sleep(0.05)
-    assert studied()
+    from yuandai import diagnostics
+    seen = [(t["task_id"], [e["type"] for e in st.problems.store.events(t["task_id"])][-8:]) for t in st.problems.store.list(limit=8)]
+    assert studied(), {"same_store": diagnostics.PROBLEMS is st.problems, "tasks": seen,
+                       "other": str(getattr(getattr(diagnostics.PROBLEMS, "store", None), "root", ""))}
     # 她自己的题考一遍时带着学到的方法：过
     assert c.post("/api/evals/run", json={"suite": "own"}).status_code == 200
     for _ in range(100):
