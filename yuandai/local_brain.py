@@ -896,7 +896,7 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
         elif a["speed"] and a["speed"] < TOO_SLOW and a.get("disk") and not a.get("measured"):
             # 要从硬盘读、估出来又太慢：不拿它“慢也比没有强”地顶上（内存也挤，整台电脑都会卡）
             row.update(verdict="no", why=f"现在用不了：有约 {a['disk']:g} GB 显存和空着的内存放不下，要从硬盘读，"
-                                         f"估计每秒只能写 {a['speed']:.1f} 个字（别的程序占着内存；关掉一些她会再看）")
+                                         f"估计每秒只能写 {a['speed']:.1f} 个字（内存被别的程序占着；空出来了她会再看）")
         elif a["speed"] and a["speed"] < TOO_SLOW:
             row.update(verdict="slow", why=f"太慢（{'实测' if a.get('measured') else '估计'}每秒只能写 {a['speed']:.0f} 个字）")
         else:
@@ -1969,7 +1969,7 @@ class LocalBrain:
                 if tight:
                     free = self.hw_now().get("ram_free_gb", 0)
                     self.error = (f"现在内存只空着 {free:g} GB（别的程序占着），能力够的模型放不下，"
-                                  "从硬盘读估计慢得没法用。先用云端模型；你关掉一些程序，她会自己开起来")
+                                  "从硬盘读估计慢得没法用。先用云端模型，内存空出来了她会自己开起来")
                     return False
                 self.error = ("电脑上没找到能用的模型文件。" + (f"可以点“下载推荐的模型”：{rec['label']}" if rec
                               else "这台电脑显存加内存不够放推荐的模型，建议用免费的云端模型"))
@@ -2252,8 +2252,7 @@ class LocalBrain:
         self._save_state()
         self.glitches = (self.glitches + [{"kind": "oom", "detail": detail[:80], "at": time.time()}])[-10:]
         self.memory_note = (f"运行中显存不够了（{rec['oom']} 次；多半是别的程序后来占了显卡），"
-                            f"现在给别的程序多留 {LEAN_MARGIN[lean] // 1024} GB 显存"
-                            + ("；还不够的话，关掉占显卡的程序（UE、画图软件……）" if lean >= 3 else ""))
+                            f"现在给别的程序多留 {LEAN_MARGIN[lean] // 1024} GB 显存")
         self.note = "显存不够了，多留点显存重新开"
         self.stop()
         self._restarts.clear()
@@ -3213,7 +3212,7 @@ class LocalBrain:
                                 + "不用本机朗读（改用 Edge 朗读，不占显存）能全部让给大脑。在“设置 → 语音”里换，她会自己重新试")
                 if float(p.get("cpu_gb") or 0) >= 1 and others:
                     todo.append(f"大模型有 {p['cpu_gb']:g} GB 放不进显卡、只能用 CPU 算，这是慢的主要原因；"
-                                f"上面那些程序不用时关掉（浏览器可以关掉“硬件加速”），她会自己发现显存多了、重新试")
+                                f"显存空出来时她会自己发现、重新试（浏览器的“硬件加速”也占显存，在浏览器设置里能关）")
             else:
                 found.append(f"显卡本身就慢：放得进显卡的 {b['name']} 每秒才 {b['write']:.0f} 字（该有约 {b['ideal']:.0f}），换哪个模型都一样")
                 todo.append("更新 AMD 显卡驱动（Adrenalin，装最新的），重启电脑")
