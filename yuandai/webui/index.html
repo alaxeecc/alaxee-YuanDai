@@ -235,6 +235,7 @@
             </div>
             <button type="button" class="sky-follow" id="sky-follow" aria-pressed="true" hidden title="视角跟着这颗星慢慢转；拖动后变成自由看">跟随</button>
             <span class="sky-legend hint">越新越亮。拖动平移，右键拖动转视角，滚轮缩放，双击复位</span>
+            <button type="button" class="sky-switch hint" id="sky-switch" title="换成星海：真三维，点一颗星就推过去停在它身上">星海</button>
             <button type="button" class="sky-close" id="sky-close" aria-label="收起星图" title="收起">
               <svg viewBox="0 0 24 24"><path d="M6 14c3-3.2 9-3.2 12 0"/></svg>
             </button>
@@ -1058,6 +1059,9 @@
   </div>
 </dialog>
 <script src="/static/starmap.js"></script>
+<!-- 星海（真三维）：three 随安装包一起发，不联网取；starmap-webgl.js 只在开关打开时接管 MemSky -->
+<script src="/static/vendor/three.min.js"></script>
+<script src="/static/starmap-webgl.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
