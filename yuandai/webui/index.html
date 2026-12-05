@@ -109,6 +109,12 @@
             </label>
             <button type="button" id="pool-show" class="link"></button>
           </div>
+          <div class="switch-pool" id="switch-stronger">
+            <label class="pool-toggle" title="写代码、做项目、改文件、发邮件这类事，自动换成更强的免费云端模型来做，换了会在那句下面写明。关掉就一直用你选的模型。">
+              <input type="checkbox" id="stronger-on"> <span>复杂的事换更强的模型</span>
+            </label>
+            <span class="muted-note" id="stronger-note"></span>
+          </div>
           <div class="switch-foot">
             <button type="button" id="switch-refresh" class="link">刷新列表</button>
             <button type="button" id="switch-manage" class="link">管理服务与 Key…</button>
@@ -469,7 +475,7 @@
           <details class="advanced">
             <summary>高级</summary>
             <label class="field">
-              <span>温度 <b id="temp-value">0.7</b> <small class="hint">低：稳定；高：多变</small></span>
+              <span>温度 <b id="temp-value">0.7</b> <small class="hint">她遣词造句有多随意。调低：同一个问题每次答得差不多，做事、写代码更稳；调高：说法更多变，写东西更有新意，也更容易跑偏。不确定就用 0.7</small></span>
               <input id="f-temperature" type="range" min="0" max="1.5" step="0.1" value="0.7">
             </label>
             <label class="field">

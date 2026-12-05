@@ -2537,3 +2537,4 @@ body.mode-her .to-latest-wrap { display: none; }
 .bd-ev.old { opacity: .55; }
 @media (max-width: 760px) { .bd-nums, .bd-two { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .hw-bar i, .bd-scale b { transition: none; } }
+.hw-apps.hw-disk { color: color-mix(in srgb, #f6b28c 80%, var(--ink, #fff)); }

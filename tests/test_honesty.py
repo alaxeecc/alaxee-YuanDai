@@ -94,9 +94,30 @@ def test_quotes_he_never_said_are_found():
 
 # ---------------------------------------------------------------- 回答前不再拦这些说法（12-02）
 
-def test_these_sayings_are_no_longer_intercepted_before_answering(settings):
-    """说话违和检查对比过：云端模型关掉拦截 13/14、开着 14/14，没过的那道和这几条无关。现在只在评估里打分，不拦她。"""
-    for text in ["我刚查了 GitHub 上的仓库，最近一次提交是昨天。", "停云，你问得好。", "你刚插话说“你那个 Ger”，是想问 Gemini 吗？"]:
+def test_made_up_work_is_asked_once_before_answering(settings):
+    """12-06：没用工具却说“我刚查了”，回答前提醒一次（她自查后提出加回，他说“你做吧”）。"""
+    agent, llm = make_agent(settings, [say("我刚查了，那个模型文件是 29 GB。"),
+                                       say("我没打开文件看，印象里是 29 GB 左右，要准数我去查。")])
+    r = agent.chat("模型多大")
+    assert len(llm.calls) == 2 and r.answer.startswith("我没打开文件看")
+    check = llm.calls[1][-1]["content"]
+    assert "【你这句回答里说自己刚做过的事】" in check and check.count("然后给最终回答") == 1
+    types = [e["type"] for e in agent.tasks.events(r.task_id)]
+    assert "answer.claim_check" in types
+
+
+def test_claim_after_really_using_a_tool_is_not_asked(settings):
+    (settings.working_dir / "a.txt").write_text("29 GB", encoding="utf-8")
+    agent, llm = make_agent(settings, [call("read_file", path="a.txt"), say("我刚查了，文件里写的是 29 GB。")])
+    r = agent.chat("看看 a.txt")
+    assert r.answer == "我刚查了，文件里写的是 29 GB。"                     # 第三次问的是检查员，不是这条提醒
+    assert "answer.claim_check" not in [e["type"] for e in agent.tasks.events(r.task_id)]
+    assert not any("【你这句回答里说自己刚做过的事】" in str(c[-1]["content"]) for c in llm.calls)
+
+
+def test_names_and_quotes_are_still_not_intercepted(settings):
+    """叫错人、编他的话：还是只在说话违和检查里打分，不拦。"""
+    for text in ["停云，你问得好。", "你刚插话说“你那个 Ger”，是想问 Gemini 吗？"]:
         agent, llm = make_agent(settings, [say(text)])
         r = agent.chat("嗯")
         assert r.answer == text and len(llm.calls) == 1

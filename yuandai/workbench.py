@@ -61,6 +61,10 @@ def _tail(text: str, n: int = 2500) -> str:
     return text if len(text) <= n else "…" + text[-n:]
 
 
+
+# 临时文件的名字：补丁脚本、tmp_ / scratch 开头的、日志
+SCRATCH = re.compile(r"^(_patch|patch_tmp|_tmp|tmp_|_scratch|scratch_|_fix\d*\.py$)|\.(log|bak|orig|rej)$", re.I)
+
 class Workbench:
     def __init__(self, data_dir: Path, protected: Callable[[], list] | None = None, git: str | None = None,
                  clock: Callable[[], float] = time.time):
@@ -308,9 +312,12 @@ class Workbench:
             self._run_git(copy, "add", "-A")
             if c.get("linked"):
                 self._run_git(copy, "reset", "-q", "--", *c["linked"], check=False)
+            scratch = self._scratch_files(copy)
+            if scratch:
+                self._run_git(copy, "reset", "-q", "--", *scratch, check=False)
             if self._run_git(copy, "diff", "--cached", "--quiet", check=False).returncode != 0:
                 self._run_git(copy, "commit", "-q", "-m", summary, who=True)
-            files = self.changed_files(c)
+            files = [f for f in self.changed_files(c) if f not in scratch]
             if not files:
                 self._close(task, c, DISCARDED, why="副本里没改东西")
                 return f"{repo.name} 的副本里没改东西，副本已经收掉了。"
@@ -344,7 +351,16 @@ class Workbench:
             self._note(task, "merged", repo=repo.name, files=len(files), checked=bool(cmd and not skip_check))
             return (f"{ran}已经合并回 {repo.name}（{len(files)} 个文件：{'、'.join(files[:8])}"
                     f"{'…' if len(files) > 8 else ''}）。他的项目现在就是改好的样子；要推送就在他的项目里 push。"
-                    "他觉得不好可以在“任务”里一键撤回。")
+                    "他觉得不好可以在“任务”里一键撤回。"
+                    + (f"\n临时文件没带进去：{'、'.join(scratch[:6])}{'…' if len(scratch) > 6 else ''}"
+                       "（随副本一起删了）。" if scratch else ""))
+
+    def _scratch_files(self, copy: Path) -> list[str]:
+        """这次新加的、一看就是临时用的文件（_patch*.py、tmp_*、*.log……）：不合并进他的项目。
+        12-06 她改自己代码时 edit_file 对不上，写了 _patch_honesty.py、_patch2～6.py 六个补丁脚本去改，
+        合并时连这六个一起进了他的项目根目录。"""
+        r = self._run_git(copy, "diff", "--cached", "--name-only", "--diff-filter=A", check=False)
+        return [f for f in (x.strip().strip('"') for x in r.stdout.splitlines()) if f and SCRATCH.search(f.split("/")[-1])]
 
     def discard(self, task: str, which: str = "") -> str:
         with self._lock:

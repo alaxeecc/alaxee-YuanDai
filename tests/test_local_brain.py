@@ -2376,7 +2376,24 @@ def test_machine_splits_gpu_and_ram_into_model_others_and_free(env):
     model_ram = round(float(b.placement.get("cpu_gb") or 0) + float(b.placement.get("kv_cpu_gb") or 0), 1)
     assert r["total"] == 31.9 and r["used"] == 25.9 and r["free"] == 6.0 and r["model"] == model_ram
     assert r["others"] == round(25.9 - model_ram, 1)
-    assert b.info()["machine"]["gpu"]["total"] == g["total"]
+    assert b.info()["machine"]["gpu"]["total"] == g["total"] and r["disk"] == 0.0
+    # 12-06 他问内存快满了“多出来的放到哪去了”：她的模型真在内存里的（工作集）比该放的少 → 差的那些在硬盘上
+    G = 1024 ** 3
+    raw = json.loads(gpu_json(9.5, []))
+    raw["ws"] = [{"pid": 4242, "ws": int((model_ram - 3.0) * G)}, {"pid": 7, "ws": 1}]
+    b.gpu_mem_fn = lambda: json.dumps(raw)
+    b.gpu_mem["at"] = 0
+    assert b.machine(fresh=True)["ram"]["disk"] == 3.0
+
+
+def test_auto_stronger_switch_is_saved_and_takes_effect(app_state, env):
+    """顶栏小面板里“复杂的事换更强的模型”（12-06 他：要不要换应该自己选）：存进网页设置、马上生效。"""
+    st, c = app_state
+    assert c.get("/api/model/auto-stronger").json() == {"on": True}
+    assert c.post("/api/model/auto-stronger", json={"on": False}).json() == {"on": False}
+    assert st.settings.auto_stronger is False and st.agent.settings.auto_stronger is False
+    assert c.get("/api/model/auto-stronger").json() == {"on": False}
+    assert c.post("/api/model/auto-stronger", json={"on": True}).json() == {"on": True}
 
 
 def test_machine_endpoint_is_light_and_works_while_off(app_state, env):

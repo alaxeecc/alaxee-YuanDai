@@ -68,6 +68,8 @@ class Settings:
     brain: BrainConf = field(default_factory=BrainConf)
     # 上网（net.py）：auto = 自己找代理（Clash 等），国内直连、国外走代理；off = 都直连；manual = 用 proxy 这个代理
     network: dict = field(default_factory=lambda: {"mode": "auto", "proxy": ""})
+    # 复杂 / 要紧的事自动换更强的模型（router/grade.py）。12-06 他：“要不要换应该可以自己选择”：顶栏小面板里的开关
+    auto_stronger: bool = True
     memory_auto: bool = True              # 对话停下来以后，自动从聊天里整理出要记住的事（多一次模型调用）
     # 花费与省钱（usage.resolve 的结果）：每月预算、UE 开着时本机模型让出显卡、复杂任务什么时候换强模型、用户填的价
     cost: dict = field(default_factory=lambda: cost_resolve({}))
@@ -286,6 +288,7 @@ def load_settings(
         verify="off" if str(raw.get("verify", "auto")).lower() in ("off", "false", "0", "no") else "auto",
         repair_rounds=max(0, min(3, int(b.get("repair_rounds", 1)))),
         memory_auto=str((raw.get("memory") or {}).get("auto", True)).lower() not in ("off", "false", "0", "no"),
+        auto_stronger=str(raw.get("auto_stronger", True)).lower() not in ("off", "false", "0", "no"),
         brain=BrainConf.load(raw.get("brain")),
         network=net_resolve(raw.get("network")),
         thinking=(str(raw.get("thinking") or "auto").lower() if str(raw.get("thinking") or "auto").lower()

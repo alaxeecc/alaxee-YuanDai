@@ -555,6 +555,20 @@ $("#pool-on").addEventListener("change", async (e) => {
     toast(r.enabled ? "你选的模型用不了时，会自动换免费模型" : "不再自动换免费模型");
   } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
 });
+// 复杂的事要不要换更强的模型（12-06 他：“要不要换应该可以自己选择”）
+function strongerNote(on) {
+  $("#stronger-note").textContent = on ? "换了会在那句下面写明" : "一直用你选的";
+}
+async function loadStronger() {
+  try { const r = await api("/api/model/auto-stronger"); $("#stronger-on").checked = !!r.on; strongerNote(r.on); } catch (e) { /* 旧版本没有这个接口 */ }
+}
+$("#stronger-on").addEventListener("change", async (e) => {
+  try {
+    const r = await api("/api/model/auto-stronger", { on: e.target.checked });
+    strongerNote(r.on);
+    toast(r.on ? "复杂的事会换更强的模型来做" : "以后一直用你选的模型");
+  } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+});
 $("#pool-show").addEventListener("click", async () => {
   const pool = (lib && lib.pool) || {};
   if ((pool.models || []).length && !pool.refreshing) {
@@ -728,7 +742,7 @@ $("#switch-check").addEventListener("click", async () => {
 function openSwitcher() {
   if (!state.configured) { showView("settings"); return; }
   $("#switch-panel").hidden = false;
-  renderRunCard(); runCardTick();
+  renderRunCard(); runCardTick(); loadStronger();
   $("#switch-search").value = "";
   renderSwitchPanel();
   if (!lib || libError || Date.now() - libAt > 60000) loadLibrary(false);
@@ -1389,6 +1403,8 @@ function hwBars(box, m) {
     lg.append(dot("m-" + key, h.model ? `模型 ${h.model}` : "模型没开"), dot("o", `别的程序 ${h.others}`), dot("f", `空 ${h.free}`));
     wrap.append(t, bar, lg);
     if ((h.apps || []).length) wrap.append(el("div", "hw-apps", "别的程序：" + h.apps.map((a) => `${a.name} ${a.gb} GB`).join(" · ")));
+    // 内存不够：模型有一部分被挤回硬盘，用到时再读（12-06 他问“多出来的放到哪去了，是不是爆了”）
+    if (h.disk) wrap.append(el("div", "hw-apps hw-disk", `模型约 ${h.disk} GB 现在不在内存里，用到时从硬盘读回来，所以写字会忽快忽慢。关掉几个占内存的程序就好`));
     box.append(wrap);
   };
   part("gpu", `显卡${m.gpu && m.gpu.name ? " " + m.gpu.name : ""}（GPU 算）`, m.gpu);

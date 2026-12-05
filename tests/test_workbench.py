@@ -255,3 +255,19 @@ def test_pip_installs_are_recorded_with_where_they_went(tmp_path):
     b.saw_pip("t", "C:/proj/.venv/Scripts/pip.exe install x")
     got = [(d["into"], d["command"][:12]) for t, d in b.drain("t")]
     assert [g[0] for g in got] == ["program", "other", "workbench", "other"], got
+
+
+def test_scratch_files_are_not_merged_into_his_project(reg, site):
+    """12-06 她改自己代码时写了 _patch_honesty.py、_patch2～6.py 六个补丁脚本，合并时一起进了他的项目：临时文件不带进去。"""
+    r, bench = reg
+    r.call("write_file", {"path": str(site / "index.html"), "content": "<h1>new</h1>\n"})
+    for name in ("_patch_honesty.py", "_patch2.py", "tmp_check.txt", "pytest_full.log"):
+        r.call("write_file", {"path": str(site / name), "content": "x\n"})
+    r.call("write_file", {"path": str(site / "patch_notes.md"), "content": "正经文件\n"})
+    out = r.call("workbench_finish", {"summary": "改标题", "check": "sh check.sh"})
+    assert "已经合并回 site" in out and "临时文件没带进去" in out and "_patch_honesty.py" in out, out
+    assert (site / "index.html").read_text(encoding="utf-8") == "<h1>new</h1>\n"
+    assert (site / "patch_notes.md").is_file()
+    for name in ("_patch_honesty.py", "_patch2.py", "tmp_check.txt", "pytest_full.log"):
+        assert not (site / name).exists()
+    assert sorted(bench.state("t1")["copies"][0]["files"]) == ["index.html", "patch_notes.md"]
