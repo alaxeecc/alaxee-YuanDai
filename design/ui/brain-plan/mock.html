@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>本地模型页 · 改版草图（数字取自他 12-06 的截图和云端记录）</title>
+<style>
+  body { margin: 0; background: #1a1020; font-family: "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; color: #f3e7ee; }
+  .pane { width: 820px; margin: 18px auto; padding: 22px 24px 26px; border-radius: 22px;
+    background: linear-gradient(160deg, rgba(74,42,66,.92), rgba(44,26,44,.95)); box-shadow: 0 20px 60px rgba(0,0,0,.45); }
+  .top { display: flex; align-items: center; gap: 12px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #6fdc9a; box-shadow: 0 0 0 0 rgba(111,220,154,.6); }
+  .top h2 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: .06em; }
+  .live { margin-left: auto; font-size: 13px; padding: 5px 12px; border-radius: 999px; background: rgba(111,220,154,.14); color: #a9efc4; }
+  .model { margin: 12px 0 16px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .model b { font-size: 15px; }
+  .chip { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: rgba(255,255,255,.08); color: #e6cfdb; }
+  .chip.pin { background: rgba(242,141,184,.18); color: #ffc2dc; }
+  .link { font-size: 12.5px; color: #f2a6c8; margin-left: auto; }
+  .tiles { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 12px; }
+  .tile { background: rgba(255,255,255,.06); border-radius: 16px; padding: 14px 16px 13px; }
+  .tile .k { font-size: 12.5px; color: #cdb3c2; }
+  .tile .v { font-size: 30px; font-weight: 600; margin: 4px 0 2px; letter-spacing: .02em; }
+  .tile .v small { font-size: 14px; font-weight: 400; color: #e3cbd8; margin-left: 3px; }
+  .tile .s { font-size: 12px; color: #cdb3c2; }
+  .bad { color: #ff9b9b; } .ok { color: #9fe8bd; }
+  .meter { position: relative; height: 8px; border-radius: 6px; background: rgba(255,255,255,.08); margin: 8px 0 6px; }
+  .meter i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; }
+  .meter em { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #fff; border-radius: 2px; }
+  .card { margin-top: 14px; background: rgba(255,255,255,.05); border-radius: 16px; padding: 14px 16px; }
+  .card h4 { margin: 0 0 10px; font-size: 14px; font-weight: 600; display: flex; align-items: baseline; gap: 8px; }
+  .card h4 span { font-size: 12px; font-weight: 400; color: #cdb3c2; }
+  .stack { display: flex; height: 26px; border-radius: 9px; overflow: hidden; font-size: 12px; }
+  .stack div { display: flex; align-items: center; padding: 0 9px; white-space: nowrap; overflow: hidden; color: #20101a; font-weight: 600; }
+  .legend { display: flex; gap: 16px; margin-top: 8px; font-size: 12px; color: #d8c0cd; flex-wrap: wrap; }
+  .legend b { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .why { margin-top: 10px; font-size: 12.5px; line-height: 1.65; padding: 9px 12px; border-radius: 10px; background: rgba(255,170,120,.1); color: #ffd7bd; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th { text-align: left; font-weight: 400; color: #cdb3c2; padding: 0 0 6px; }
+  td { padding: 6px 0; border-top: 1px solid rgba(255,255,255,.06); }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; } th.n { text-align: right; }
+  tr.best td { color: #9fe8bd; }
+  .bar { display: inline-block; height: 6px; border-radius: 4px; background: #f29ac0; vertical-align: middle; margin-left: 8px; }
+  .tl { list-style: none; margin: 0; padding: 0; font-size: 12.5px; }
+  .tl li { display: grid; grid-template-columns: 74px 1fr; gap: 8px; padding: 5px 0; }
+  .tl time { color: #cdb3c2; font-variant-numeric: tabular-nums; }
+  .tl .old { color: #9b8592; }
+  .folds { margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .fold { font-size: 12.5px; padding: 7px 12px; border-radius: 10px; background: rgba(255,255,255,.05); color: #e3cbd8; }
+  .note { width: 820px; margin: 0 auto 18px; font-size: 12px; color: #a68f9c; }
+</style></head>
+<body>
+<div class="pane">
+  <div class="top">
+    <span class="dot"></span><h2>本地模型 · 在运行</h2>
+    <span class="live">● 正在回答 · 已读 12,400 / 19,269 词 · 64 秒</span>
+  </div>
+  <div class="model">
+    <b>Qwen4-35B-A3B（IQ3_S，29 GB）</b>
+    <span class="chip pin">你指定的</span><span class="chip">不能看图</span><span class="chip">2 路同时</span><span class="chip">MTP 关着（实测更快）</span>
+    <span class="link">换一个 / 让她自己挑 ›</span>
+  </div>
+
+  <div class="tiles">
+    <div class="tile">
+      <div class="k">回一句要多久</div>
+      <div class="v bad">约 119<small>秒</small></div>
+      <div class="meter"><i style="width:100%;background:linear-gradient(90deg,#9fe8bd 0 18%,#ff9b9b 18%)"></i><em style="left:18%"></em></div>
+      <div class="s">你能等约 27 秒（白线）· <span class="bad">慢了 4 倍多</span></div>
+    </div>
+    <div class="tile">
+      <div class="k">写字</div>
+      <div class="v">13<small>词/秒</small></div>
+      <div class="s ok">比这台电脑该有的还快，正常</div>
+    </div>
+    <div class="tile">
+      <div class="k">读</div>
+      <div class="v">179<small>词/秒</small></div>
+      <div class="s">一个词约 1~1.5 个汉字</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h4>一句话的时间花在哪 <span>最近几句的平均</span></h4>
+    <div class="stack">
+      <div style="width:84%;background:#f6b28c">读新内容 ≈ 100 秒（1.9 万词）</div>
+      <div style="width:16%;background:#f29ac0">写 ≈ 19 秒</div>
+    </div>
+    <div class="legend"><span><b style="background:#e9d7e0"></b>接着用上一句读过的：1.8 万词（不花时间）</span></div>
+    <div class="why">慢在“读”：每一句都要重读一大段。原因是上一句后面附带的记忆和背景，下一句会换掉，从那里往后整段要重读。
+      <br>她在改：附带的内容变短、位置固定 → 预计每句只读 2~3 千词，约 15 秒。</div>
+  </div>
+
+  <div class="two">
+    <div class="card">
+      <h4>模型 29 GB 放在哪</h4>
+      <div class="stack">
+        <div style="width:34%;background:#9fe8bd">显卡 10 GB</div>
+        <div style="width:66%;background:#e6c27a">内存 19 GB · CPU 算</div>
+      </div>
+      <div class="legend"><span>显卡里的越多越快；放不进显卡的部分由 CPU 算</span></div>
+      <h4 style="margin-top:12px">显卡被别的程序占了 6.5 GB</h4>
+      <div class="chips"><span class="chip">Windows 桌面 3.0</span><span class="chip">AMD 驱动 0.9</span><span class="chip">Edge 0.9</span><span class="chip">Steam 0.7</span><span class="chip">TaskBarHero 0.5</span></div>
+    </div>
+    <div class="card">
+      <h4>她试过的设置 <span>你不在时自己试的</span></h4>
+      <table>
+        <tr><th>设置</th><th class="n">每秒写</th></tr>
+        <tr class="best"><td>MTP · 1 路 · 批 2048（最快）</td><td class="n">21<span class="bar" style="width:84px"></span></td></tr>
+        <tr><td>MTP · 1 路 · 批 512 · CPU 4 线程</td><td class="n">20<span class="bar" style="width:80px"></span></td></tr>
+        <tr><td>MTP · 1 路 · 批 512</td><td class="n">20<span class="bar" style="width:80px"></span></td></tr>
+        <tr><td>普通 · 2 路 · 批 2048</td><td class="n">16<span class="bar" style="width:64px"></span></td></tr>
+        <tr><td>普通 · 2 路 · 批 512</td><td class="n">13<span class="bar" style="width:52px"></span></td></tr>
+      </table>
+      <div class="legend"><span>在用的那一行标出来；“一句多久”统一按你们真实一句算</span></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h4>最近发生的</h4>
+    <ul class="tl">
+      <li><time>12/6 00:21</time><span>换成你指定的 Qwen4-35B（原来用的 Qwen3.6-35B 不接着用了）</span></li>
+      <li><time>12/6 00:02</time><span>试了 5 种设置，最快的每秒写 21 词</span></li>
+      <li class="old"><time>12/5 23:57</time><span>开不起来：引擎连不上（已经好了）</span></li>
+    </ul>
+  </div>
+
+  <div class="folds">
+    <span class="fold">想不想：她按情况定 ▾</span>
+    <span class="fold">电脑上的模型（6 个）›</span>
+    <span class="fold">自己指定 ›</span>
+    <span class="fold">更多细节（引擎 b13007、上下文 32K、自检…）›</span>
+    <span class="fold">运行记录 ›</span>
+  </div>
+</div>
+<div class="note">草图：版式和信息怎么摆。数字取自他 12-06 的截图和云端 machine.brain 记录，有几处是估的（显卡总量、读/写的拆分）。</div>
+</body></html>
