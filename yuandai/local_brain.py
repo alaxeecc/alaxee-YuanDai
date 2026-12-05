@@ -226,6 +226,7 @@ REREAD_WHY = {
     "last": "上一次发的最后一条变了",
     "other": "中间插了别的事（检查、看图……），把聊天读过的挤掉了",
     "first": "开远黛后的第一句（没有读过的可以接着用）",
+    "evicted": "前面没变，可引擎里记着的被别的事（检查、后台整理、过日子）挤掉了",
     "start": "刚开模型 / 换了模型后的第一句（引擎里还没有读过的，要整段读一遍）",
 }
 
@@ -1138,6 +1139,7 @@ def parse_caps(help_text: str) -> dict:
             "mmproj": "--mmproj" in h, "cache_reuse": "--cache-reuse" in h, "flash": "--flash-attn" in h,
             "template_kwargs": "--chat-template-kwargs" in h, "mmproj_offload": "--no-mmproj-offload" in h,
             "device": "--device" in h, "no_mmap": "--no-mmap" in h,
+            "slot_save": "--slot-save-path" in h, "cache_ram": "--cache-ram" in h,
             "known": bool(h.strip())}
 
 
@@ -1863,6 +1865,41 @@ class LocalBrain:
             return 1
         return prof.parallel
 
+    def spills(self) -> bool:
+        """模型放不下显卡（有一部分在内存 / 硬盘上）：看上次开起来的实际情况，没开过按文件大小和显存猜。"""
+        p = self.placement or self._rec().get("placement") or {}
+        if p.get("gpu_gb") or p.get("cpu_gb"):
+            return float(p.get("cpu_gb") or 0) >= 0.5
+        vram, gb = float(self.hardware().get("vram_gb") or 0), float(self.model.get("gb") or 0)
+        return bool(vram and gb and gb > vram - 1.5)
+
+    def slot_dir(self) -> Path:
+        return self.root / "slots"
+
+    def keep_slot(self, payload: dict, chat: bool) -> str:
+        """每次发给本机大脑之前（models.slot_keeper）：聊天那段要被挤掉就先存，下一句聊天来时读回来（brain_slot.py）。"""
+        k = getattr(self, "_keeper", None)
+        if k is None or self.status != READY:
+            return ""
+        try:
+            return k.before(payload, chat)
+        except Exception:  # noqa: BLE001 — 存档出什么错都不能影响她回答
+            return ""
+
+    def _new_keeper(self) -> None:
+        """引擎开好了：只开一路、引擎认 --slot-save-path 时，给这次启动配一个聊天存档。"""
+        self._keeper = None
+        if "--slot-save-path" not in (getattr(self, "_args_used", None) or []):
+            return
+        from .brain_slot import SlotKeeper
+        tag = {"model": str(self.model.get("path") or ""), "ctx": int(self.ctx_now() or 0),
+               "kv": self.profile.kv if self.profile else "", "mtp": bool(self.profile and self.profile.mtp)}
+        self._keeper = SlotKeeper(self.url[:-3], self.slot_dir(), self._http, tag)
+
+    def slot_info(self) -> dict:
+        k = getattr(self, "_keeper", None)
+        return k.status() if k is not None else {"on": False}
+
     def voice_mib(self) -> int:
         """本机朗读要占多少显存（MiB；没用本机朗读 = 0）。"""
         try:
@@ -1905,6 +1942,13 @@ class LocalBrain:
                     cmd += ["-ctk", "q8_0", "-ctv", "q8_0"]
                 if caps.get("cache_reuse", True):
                     cmd += ["--cache-reuse", "256"]
+            if parallel == 1 and caps.get("slot_save"):
+                # 只开一路：聊天那段要被检查、后台的事挤掉前存到硬盘，下一句读回来，不用从头读（brain_slot.py）
+                cmd += ["--slot-save-path", str(self.slot_dir())]
+                if caps.get("cache_ram") and self.spills():
+                    # 模型有一部分放在内存 / 硬盘上：引擎默认还要拿最多 8 GB 内存记读过的提示，把模型挤到硬盘上；
+                    # 聊天那段已经存在硬盘上了，内存留给模型
+                    cmd += ["--cache-ram", "0"]
             if caps.get("template_kwargs", True):
                 # 默认不想：整理记忆、过日子这些后台的事不用想；要想的那句她单独打开（models.thinking）
                 cmd += ["--chat-template-kwargs", '{"enable_thinking":false}']
@@ -2065,6 +2109,7 @@ class LocalBrain:
                     self._cold = True              # 刚开：引擎里什么都没读过，下一句聊天要整段读（不拿它学一句的量）
                     self._switches = 0
                     self._read_placement()
+                    self._new_keeper()
                     self._state.setdefault("good", {})[self.model.get("path", "")] = time.time()
                     self._remember_works()
                     return
@@ -2355,7 +2400,7 @@ class LocalBrain:
     def stop(self, status: str = OFF) -> None:
         with self._lock:
             proc, self.proc = self.proc, None
-            self.status = status
+            self.status, self._keeper = status, None
         if proc is None or proc.poll() is not None:
             self._close_log()
             return
@@ -2377,6 +2422,8 @@ class LocalBrain:
                 "max_tokens": 128, "temperature": 0, "cache_prompt": False, "ignore_eos": True,
                 "chat_template_kwargs": {"enable_thinking": False}}
         best: dict = {}
+        if getattr(self, "_keeper", None) is not None:
+            self._keeper.forget()               # 测速直接发给引擎：聊天存档不知道引擎里现在是什么了
         for i in range(2):                      # 第一次可能还在预热：取好的那次
             if i and not self.idle():
                 break                           # 他回来了：测一次就够，别跟他抢显卡
@@ -2800,7 +2847,7 @@ class LocalBrain:
             big = acc.get("big")
             if big is not None:
                 # 新读了一大段：记下为什么（前面哪里变了）；读得不多 = 接着用了
-                why = big[0] if big[1] >= REREAD_MIN else ""
+                why = (big[0] or "evicted") if big[1] >= REREAD_MIN else ""   # 前面没变还要读一大段 = 被挤掉了
                 rr = rec.setdefault("rereads", [])
                 rr.append([why, int(big[1]), int(acc["cache_n"])])
                 del rr[:-REREAD_KEEP]
@@ -3690,7 +3737,7 @@ class LocalBrain:
                 "checkup": self.checkup() if self.model else None, "gpu_mem": self.gpu_mem or None,
                 "prompt_max": self.prompt_max(), "prompt_shape": (self._state.get("prompt_max") or {}).get("shape"), "ctx_floor": self.ctx_floor() if self.model else 0,
                 "wait_ok": round(self.wait_ok()), "patience_s": round(self.patience()), "prefer": c.prefer, "advice": self.advice or ((self._state.get("doctor") or [None])[-1]),
-                "selftest": self.selftest or None,
+                "selftest": self.selftest or None, "slot": self.slot_info(),   # 聊天存档（brain_slot.py）存了几次、读回几次
                 "safe": bool(rec.get("safe")), "broken": rec.get("broken", ""),
                 "glitches": len([g for g in self.glitches if time.time() - g["at"] < 86400]),
                 "offload": bool(self.model and hw and hw.get("vram_gb")
