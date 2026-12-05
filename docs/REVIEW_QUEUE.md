@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #283 | ARENA | 顶级 Agent 第一批：`obstacles.py`（同一类坎第 3 次叫停，第一次撞查记忆）、`precheck.py`（收不回来的工具先对他立过的规矩，一个任务一个工具最多拦一次）、`tests/test_guards.py`（迁移授权、规则引用、提示字数）；进度 `docs/TOP_AGENT.md` | 坎的分类会不会误认（`test_classify` 里加你见过的原话）；拦一次会不会挡住正常干活（看云端 `cloud_checks.sql` 0e 的 precheck.held）；高影响名单漏没漏 |
 | #282 | ARENA（接豆包 #280） | 记忆星海（真三维）接进仓库，默认关，记忆页“星海/星图”按钮切换。复查修了 9 处：点星镜头最多转 179°（绕到背面）、每颗星都长十字光芒、换回 2D 时整片黑、显存泄漏、改过的记忆点开还是旧的、← → 没关系线就不动、减少动态效果时还在呼吸、按钮压在关闭按钮上、看不见的球挡点击 | 他电脑上打开星海：点不同星域的星，镜头不转、停在正中；`tests/test_starmap_webgl.py` 12 条 |
 | #278 | ARENA | 每日体检 + 运行账本（`checkup.py`）；版本号规则（过渡版，`packaging/version.py`）。出包流程的改动有他“版本号用这套规则”的授权 | 体检门槛对不对（`cloud_checks.sql` 0b 对照）；`ci.ps1` 定版本号那段在 Windows 上真跑通（看这次发布的标题）；`version_key` 新旧号比较 |
 | #277 | ARENA | 星海复位 / 再打开时不再飞速旋转（转角只走近路）；方案 `docs/PLAN_AGENT_CORE.md` | `starmap.js` tick 里两行转角处理；`test_reset_after_long_follow_does_not_spin` |

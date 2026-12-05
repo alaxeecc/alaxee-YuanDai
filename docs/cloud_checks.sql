@@ -36,6 +36,12 @@ group by 1, 2, 3 order by n desc limit 20;
 select data->>'version' version, max(ts) last from pi.task_events
 where type = 'task.started' and ts > now() - interval '3 days' group by 1 order by last desc limit 3;
 
+-- 0e. 撞坎和动手前对规矩（12-05，obstacles.py / precheck.py）：每天每类坎撞了几次、几次撞到第 3 次被叫停、
+--     几次动手前被拦下对规矩。stop 多的那类坎 = 该写进技能或问他要个办法的地方。
+select ts::date day, type, coalesce(data->>'kind', data->>'name') what, count(*) n
+from pi.task_events where type in ('obstacle.hit', 'obstacle.stop', 'precheck.held') and ts > now() - interval '14 days'
+group by 1, 2, 3 order by 1 desc, 4 desc;
+
 -- 1. 他跑的是哪一版、最近一次有记录是什么时候（太久没记录 = 没在用，或者同步坏了）
 select data->>'version' version, min(ts) first, max(ts) last, count(*) tasks
 from pi.task_events where type = 'task.started' and ts > now() - interval '14 days'
