@@ -1878,7 +1878,8 @@ def test_her_own_voice_engine_is_not_called_someone_elses_model(env):
     found, todo = " ".join(up["found"]), " ".join(up["todo"])
     assert "别的程序开的模型" not in found and "她的声音（本机朗读 VoxCPM2） 占着显存 4.53 GB" in found
     assert "别的程序占着显存约 3.3 GB：Windows 桌面显示 2.07 GB、Edge 浏览器 1.23 GB" in found      # 不算她自己的
-    assert "Qwen3-TTS" not in todo and "Edge 朗读" in todo and "上面那些程序不用时关掉" in todo
+    assert "Qwen3-TTS" not in todo and "Edge 朗读" in todo and "这是慢的主要原因" in todo
+    assert "不用时关掉" not in todo                    # 12-06 他：内存、显存不够不是他故意的，叫他关程序是多余的
     b.voice_engine = lambda: (None, "")                                   # 没开本机朗读：照旧
     b.gpu_check()
     assert "llama.cpp（别的程序开的模型） 4.53 GB" in " ".join(b.checkup()["found"])

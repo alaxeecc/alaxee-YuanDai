@@ -1322,17 +1322,11 @@ function tokSplit(st) {
   if (st.out) parts.push(`写 ${fmtTok(st.out)}`);
   return parts.join(" · ");
 }
-// 回答下面那一行（12-06 他：“等了 / 共”看不懂，常用的是 tok/s、总 token、时间）：写多快 · 共多少 token · 用时 · 谁答的 ⓘ。
-// 点 ⓘ 展开读 / 写各多少。出事才有的提示跟在下面
+// 回答下面那一行（12-06 他：常用的是 总 token、时间、tok/s，按这个顺序）：共多少 token · 用时 · 写多快 · 谁答的 ⓘ。
+// ⓘ 里只放上面没有的：读、写各多少（各用了多久）、上下文、用了几次工具。出事才有的提示跟在下面
 function runStats(st, seconds) {
   const box = el("div", "run-stats");
   const line = el("div", "rs-line");
-  const tier = speedTier(st.tps);
-  if (tier) {
-    const v = el("b", "rs-tps spd-" + tier[0], `${st.approx ? "约 " : ""}${fmtTps(st.tps)} tok/s`);
-    v.title = `每秒写多少 token：${tier[1]}（慢 <10 · 能用 10–25 · 流畅 25–50 · 快 ≥50）`;
-    line.append(v);
-  }
   const tok = totalTok(st);
   if (tok) {
     const t = el("span", "rs-tok", `共 ${fmtTok(tok)} token`);
@@ -1345,15 +1339,17 @@ function runStats(st, seconds) {
     t.title = "从发出去到答完";
     line.append(t);
   }
+  const tier = speedTier(st.tps);
+  if (tier) {
+    const v = el("b", "rs-tps spd-" + tier[0], `${st.approx ? "约 " : ""}${fmtTps(st.tps)} tok/s`);
+    v.title = `每秒写多少 token：${tier[1]}（慢 <10 · 能用 10–25 · 流畅 25–50 · 快 ≥50）`;
+    line.append(v);
+  }
   if (st.model) {
     const m = el("span", "rs-model", (st.local ? "" : "云端 · ") + st.model);
     m.title = st.local ? "本地模型" : "云端模型";
     line.append(m);
   }
-  const more = el("button", "rs-more", "i");
-  more.type = "button";
-  more.title = "读了多少、写了多少";
-  line.append(more);
   box.append(line);
   const det = el("div", "rs-detail");
   det.hidden = true;
@@ -1364,14 +1360,19 @@ function runStats(st, seconds) {
     if (st.in_s) v += ` · ${fmtWait(st.in_s)}`;
     row("读", v);
   }
-  if (st.out) row("写", `${fmtTok(st.out)} token · ${fmtWait(st.out_s)} · ${fmtTps(st.tps)} tok/s${st.approx ? "（按第一个字到最后估的）" : ""}`);
+  if (st.out) row("写", `${fmtTok(st.out)} token` + (st.out_s ? ` · ${fmtWait(st.out_s)}` : "") + (st.approx ? "（速度是按第一个字到最后估的）" : ""));
   if (st.think) row("其中想", `${fmtTok(st.think)} token`);
   if (st.used) row("上下文", st.ctx ? `${fmtK(st.used)} / ${fmtK(st.ctx)}` : `用了 ${fmtK(st.used)}`);
   if (st.tools) row("工具", `${st.tools} 次`);
-  if (st.calls > 1) row("问模型", `${st.calls} 次（上面是这一句所有次数加起来的）`);
-  row("token", "模型读写的最小单位，约 1~1.5 个汉字");
-  box.append(det);
-  more.addEventListener("click", () => { det.hidden = !det.hidden; more.classList.toggle("on", !det.hidden); });
+  if (st.calls > 1) row("问模型", `${st.calls} 次`);
+  if (det.childElementCount) {
+    const more = el("button", "rs-more", "i");
+    more.type = "button";
+    more.title = "读了多少、写了多少";
+    line.append(more);
+    more.addEventListener("click", () => { det.hidden = !det.hidden; more.classList.toggle("on", !det.hidden); });
+    box.append(det);
+  }
   const warns = [];
   if (FINISH_CUT.has(st.finish)) warns.push("写到长度上限，后面没写完");
   if (st.used && st.ctx && st.used / st.ctx >= 0.85) warns.push(`上下文快满了（${fmtK(st.used)} / ${fmtK(st.ctx)}）`);
@@ -1420,8 +1421,9 @@ function hwBars(box, m, compact) {
       else wrap.append(el("div", "hw-apps", "别的程序：" + apps.join(" · ")));
     }
     // 内存不够：模型有一部分被挤回硬盘，用到时再读（12-06 他问“多出来的放到哪去了，是不是爆了”）
-    if (h.disk) wrap.append(el("div", "hw-apps hw-disk", compact ? `模型约 ${h.disk} GB 被挤到硬盘，写字会忽快忽慢`
-      : `模型约 ${h.disk} GB 现在不在内存里，用到时从硬盘读回来，所以写字会忽快忽慢。关掉几个占内存的程序就好`));
+    // 只说发生了什么（12-06 他：内存不够又不是他故意的，叫他关程序是多余的）
+    if (h.disk) wrap.append(el("div", "hw-apps hw-disk", compact ? `内存不够，模型约 ${h.disk} GB 暂时放在硬盘上`
+      : `内存不够，模型约 ${h.disk} GB 暂时放在硬盘上，用到时再读回来，所以写字会忽快忽慢`));
     box.append(wrap);
   };
   const gname = m.gpu && m.gpu.name ? (compact ? gpuShort(m.gpu.name) : m.gpu.name) : "";
@@ -1463,10 +1465,11 @@ function renderRunCard() {
   card.append(head);
   const nums = el("div", "rc-nums");
   const tier = st ? speedTier(st.tps) : null;
-  nums.append(runCardNum("速度", tier ? `${st.approx ? "约 " : ""}${fmtTps(st.tps)}<small>tok/s</small>` : "—", tier && tier[0], tier ? tier[1] : "还没答过"));
+  // 和回答下面那行同一个顺序：token、用时 → 速度 → 上下文
   const tok = st ? totalTok(st) : 0;
   const total = st && st.total != null ? st.total : null;
-  nums.append(runCardNum("上一句", tok ? `${fmtTok(tok)}<small>token</small>` : "—", "", total != null ? `用时 ${fmtWait(total)}` : ""));
+  nums.append(runCardNum("上一句", tok ? `${fmtTok(tok)}<small>token</small>` : "—", "", total != null ? `用时 ${fmtWait(total)}` : "还没答过"));
+  nums.append(runCardNum("速度", tier ? `${st.approx ? "约 " : ""}${fmtTps(st.tps)}<small>tok/s</small>` : "—", tier && tier[0], tier ? tier[1] : ""));
   const ctx = (st && st.ctx) || (m && m.ctx);
   const used = st && st.used;
   const full = used && ctx ? used / ctx : 0;
@@ -6407,7 +6410,7 @@ function renderBrain(b) {
     const sl = b.slow || {};
     const turn = sl.turn ? `一句平常的话约 ${Math.round(sl.turn)} 秒` : "很慢";
     const did = "她已经：聊天少想或不想、只开一路（后台的事等你们聊完再做，读过的不会被清掉）、发给模型的内容压短一些";
-    const more = sl.others_gb >= 1.5 ? `；关掉占显卡的程序（现在别的程序占了 ${sl.others_gb} GB，比如 UE）能快很多` : "";
+    const more = sl.others_gb >= 1.5 ? `。另外别的程序占了 ${sl.others_gb} GB 显卡，模型能放进显卡的就少了` : "";
     facts.append(brainFact("太慢", sl.next
       ? `现在这个模型${turn}，她会换 ${sl.next} 试试（不用等你走开）`
       : `现在这个模型${turn}，电脑上没有能力够、又更快的模型了。${did}${more}`));
