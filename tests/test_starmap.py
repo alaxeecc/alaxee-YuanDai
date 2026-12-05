@@ -79,7 +79,8 @@ def test_v2_no_flicker_smooth_camera_follow():
     assert "s.a = ease(s.a, target, b)" in SKY                        # 悬停 / 搜索的明暗也是缓过去的
     assert "this.draw(performance.now());" in SKY[SKY.index("    resize()"):SKY.index("    fitView()")]   # 改画布后马上补帧
     assert "this.layout()" not in SKY[SKY.index("    resize()"):SKY.index("    fitView()")]           # 缩放窗口不重排星
-    assert 'id="sky-follow"' in HTML and "MemSky.setFollow(!MemSky.follow)" in JS
+    # 12-05：“跟随”不再单放按钮（点开就跟、一拖就停、再点它又跟上）；回去只有一个“← 回到星海”，卡片上不另放 ×
+    assert 'id="sky-follow"' not in HTML and 'id="sky-card-x"' not in HTML and 'id="sky-back"' in HTML
     assert "MemSky.step(e.key === \"ArrowLeft\" ? -1 : 1)" in JS
 
 

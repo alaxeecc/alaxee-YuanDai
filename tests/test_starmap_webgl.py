@@ -56,12 +56,15 @@ def test_star_sea_is_the_star_map_and_2d_is_only_the_fallback():
 
 
 def test_prototype_controls_back_button_galaxy_list_and_hint():
-    """豆包原型（记忆星海 v3）上有的：← 回到星海、◎ 跟随、五片星域各几颗、那一行操作提示。"""
+    """豆包原型（记忆星海 v3）上有的，按合不合理留下的：← 回到星海、五片星域各几颗、一行操作提示。
+    “◎ 跟随”不单放按钮（点开就跟着转，一拖就停，再点它又跟上）；卡片上的 × 和“← 回到星海”是同一件事，只留一个。"""
     app = (WEB / "app.js").read_text(encoding="utf-8")
     assert 'id="sky-back"' in HTML and "← 回到星海" in HTML
     assert '$("#sky-back").addEventListener("click"' in app and "MemSky.unpick()" in app
     assert '$("#sky-back").hidden = !(picked || away)' in app
-    assert "右键拖动转向" in JS and "◎ 跟随" in JS
+    assert "右键转向" in JS and "右键转向" in HTML
+    assert 'id="sky-follow"' not in HTML and 'id="sky-card-x"' not in HTML and "sky-card-x" not in JS
+    assert 'getElementById("sky-back")' in JS                 # 双击、点星域时收卡片都走同一个按钮
     assert "flyToGalaxy: function" in JS and 'className = "sky-gals"' in JS
     assert ".mem-sky .sky-gals button" in CSS
     # 右键：只转向，不弹浏览器菜单，也不当成点星

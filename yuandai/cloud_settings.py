@@ -50,17 +50,23 @@ SYNCED: list[tuple[str, str | None, str]] = [
     ("skills_files", "skills/", "她的技能（你装的和她自己写的）"),      # 以 / 结尾：整个文件夹打成一份
     ("guidance", "improve/active.json", "她做事的心得"),
     ("reminders", "reminders.json", "提醒和她答应你的事"),
+    # 12-05 复查（他问“重装后能力会不会退化”）补上的三样：都是她用出来的本事，丢了要从头摸
+    ("sites", "sites.json", "她记的网站经验（怎么登录、按钮在哪、常去哪页）"),
+    ("core", "memory/core.json", "哪些事她一直记着（包括你提醒过她一次的）"),
+    ("skill_sources", "skills-sources.json", "技能是从哪装的（以后能一键更新）"),
 ]
 # 数据目录里不同步的（每样写明为什么）。加新东西时在 SYNCED / NOT_SYNCED 里二选一，测试会查
 NOT_SYNCED: dict[str, str] = {
-    "memory": "记忆和整理记录：走云端记忆那套（pi_cloud），不在这里",
+    "memory": "记忆本身走云端记忆那套（pi_cloud）；向量（vectors.json）是缓存会重算；聊天整理到哪（keeper.json）跟着本机聊天记录；"
+              "core.json（哪些一直记着）在上面单独同步",
+    "logs": "日志（logs 旁边的 sites.json 是她的网站经验，在上面单独同步）",
     "pi": "云端账号自己的状态和备份",
     "tasks": "任务过程：走云端任务记录那套",
     "chats": "聊天记录：太大，按计划不同步",
     "files": "聊天里发的附件：跟着聊天记录",
     "media": "生成的语音、图片缓存",
-    "logs": "日志", "diagnostics": "出错时的诊断包", "usage": "花费流水（总账另有云端统计）",
-    "checkup": "每天体检的结果（云端另有一份）",
+    "diagnostics": "出错时的诊断包", "usage": "每次问模型的花费流水（一行一笔，很大）；只算这台电脑花的。换新电脑后这个月的预算从 0 算起",
+    "checkup": "每天体检的结果：查的是这台电脑上的状态，换电脑重新查",
     "desktop": "窗口位置、这台电脑的网页缓存",
     "session.json": "这台电脑的登录状态",
     "api_health.json": "这台电脑连各家接口的好坏，换台电脑要重新测",
@@ -69,6 +75,7 @@ NOT_SYNCED: dict[str, str] = {
     "singer": "唱歌的模型和缓存", "tools": "下载的小工具（git 等）",
     "jobs": "后台命令的输出", "workbench": "改文件前的副本，只对这台电脑上的文件有用",
     "mcp-files": "共用浏览器存下的文件", "self_repair": "改自己程序时的副本",
+    "skills-history": "技能更新前留的旧版本（用来换回去）：可能很大，新电脑上装的就是最新的那份；技能本身在上面同步",
     "skill-evals": "技能的自测结果，会重新跑", "evals": "考试成绩单（她学到的进记忆、会同步）",
     "evolve": "自己练习的题和过程；学到的做事方法进记忆（会同步），这里只是过程",
     "world": "她此刻在哪个房间、在做什么：是她当下的状态，不是设置",
@@ -80,7 +87,7 @@ NOT_SYNCED: dict[str, str] = {
 SKILL_SKIP = {"evals", ".git", "__pycache__", "node_modules", ".venv"}
 SKILL_FILE_MAX = 1_000_000                               # 技能里单个文件超过这个不带（大模型文件之类）
 PRIVATE = {"env", "tts_remote", "platforms", "mcp"}      # 里面有密钥：写到本机时只给自己读写
-SLOW = {"ventures": 600.0, "venture_lessons": 600.0}     # 一直在变的：最多多久发一次（秒）
+SLOW = {"ventures": 600.0, "venture_lessons": 600.0, "sites": 600.0, "core": 600.0}     # 一直在变的：最多多久发一次（秒）
 MAX_BODY = 7_500_000
 KEEP_BACKUPS = 5
 ASK_ON_CONFLICT = {"env", "mcp", "platforms", "skills_files"}   # 技能里有会在他电脑上跑的脚本            # 两边都改了：等他点一下用哪份，不自动按新旧定

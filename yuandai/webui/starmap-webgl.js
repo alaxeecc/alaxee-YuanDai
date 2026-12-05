@@ -446,9 +446,10 @@
       c.x /= mine.length; c.y /= mine.length; c.z /= mine.length;
       var far = 0;
       mine.forEach(function (s) { far = Math.max(far, dist3(s.pos, c)); });
-      var card = document.getElementById("sky-card"), x = document.getElementById("sky-card-x");
-      if (this.picked && card && !card.hidden && x) x.click();          // 卡片开着先收（app.js 那边的状态跟着对）
-      else if (this.picked) this.unpick();
+      if (this.picked) {                                              // 卡片开着先收（走“← 回到星海”，app.js 那边的状态跟着对）
+        var back = document.getElementById("sky-back");
+        if (back) back.click(); else this.unpick();
+      }
       this._pickAnchor = c;                                            // 跟着星海转，这一片一直在正中
       var plan = cameraPlan(this.cam, this._world(c), "in");
       plan.dist = clamp(far * 2.6 + 10, 18, 90);
@@ -687,10 +688,10 @@
       }, { passive: false });
       canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
       canvas.addEventListener("pointerleave", function () { if (!dragging) { self._hovered = null; self._tip(0, 0); } });
-      // 双击回全景：卡片开着就一起收（走卡片的关闭按钮，app.js 那边的状态跟着对）
+      // 双击回全景：和点“← 回到星海”一样（卡片一起收，app.js 那边的状态跟着对）
       canvas.addEventListener("dblclick", function () {
-        var card = document.getElementById("sky-card"), x = document.getElementById("sky-card-x");
-        if (card && !card.hidden && x) x.click(); else self.unpick();
+        var back = document.getElementById("sky-back");
+        if (back) back.click(); else self.unpick();
       });
 
       // 展开 / 收起、窗口变化：重排画布
@@ -1020,13 +1021,11 @@
 
   /* ---------------------------------------------------------------- 提示 */
 
-  // 照豆包原型的说法：一行说清怎么操作
-  var HINT = "点击星辰 · 飞进去　｜　拖动环视　滚轮远近　右键拖动转向";
+  // 一行说清怎么操作（12-05 精简：原型上的“◎ 跟随”不单放按钮——点开一颗星就跟着它转，一拖就停，再点它又跟上）
+  var HINT = "点星飞进去 · 拖动环视 · 滚轮远近 · 右键转向";
   function wireHint() {
     var legend = document.querySelector(".mem-sky .sky-legend");
     if (legend) legend.textContent = HINT;
-    var follow = document.getElementById("sky-follow");
-    if (follow) follow.textContent = "◎ 跟随";
   }
 
   // 背景层每帧要转：接进星海自己的循环里（首帧起生效）
