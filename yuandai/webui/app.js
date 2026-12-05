@@ -232,6 +232,7 @@ $("#model-status").addEventListener("click", () => showView("settings", "model")
 
 // ================================================================ 状态 & 设置
 let state = null;
+let brainShort = "";       // 远黛自己运行的本地模型现在用的是哪个（短名，回答下面那行带来的）
 let selectedProvider = null;
 
 function providerById(id) { return state.providers.find((p) => p.id === id); }
@@ -575,7 +576,10 @@ function providerName(id) {
 
 function updateSwitcher() {
   const s = state.settings;
-  $("#switch-label").textContent = state.configured ? `${s.model} · ${providerName(s.provider)}` : "还没选模型";
+  // 远黛自己运行的本地模型：显示实际在用的那个（以前写的是 yuandai-brain，看不出是哪个）
+  const own = s.model === "yuandai-brain" && brainShort;
+  $("#switch-label").textContent = !state.configured ? "还没选模型" : own ? brainShort : `${s.model} · ${providerName(s.provider)}`;
+  $("#switch-btn").title = own ? `本地模型 ${brainShort}，点这里切换模型` : "切换模型";
   $("#switch-dot").classList.toggle("ok", state.configured);
 }
 
@@ -1283,20 +1287,109 @@ function endReasoning(turn, ev) {
 }
 
 // 本机模型读提示（还没开始写）：显示读到哪了、还要多久，不然看起来像卡住了
+// ---------- 运行数据（12-06 他：每秒写多少 token 这类数据要直接看得到，按大家最关心的排）
+// 写速度四档：<10 慢（红）· 10–25 能用（橙）· 25–50 流畅（绿）· ≥50 快（蓝）。中文看字大约每秒 6~8 个 token，
+// 低于 10 字蹦得比看得还慢；50 以上和常见云端模型差不多。等第一个字：≤3 秒蓝 · 3–10 绿 · 10–30 橙 · >30 红
+function speedTier(tps) {
+  if (!(tps > 0)) return null;
+  return tps < 10 ? ["slow", "慢"] : tps < 25 ? ["mid", "能用"] : tps < 50 ? ["ok", "流畅"] : ["fast", "快"];
+}
+function waitTier(secs) {
+  if (!(secs >= 0)) return null;
+  return secs <= 3 ? "fast" : secs <= 10 ? "ok" : secs <= 30 ? "mid" : "slow";
+}
+function fmtTps(n) { return n >= 100 ? String(Math.round(n)) : n.toFixed(1); }
+function fmtWait(n) { return n < 10 ? `${n.toFixed(1)} 秒` : fmtSecs(n); }
+function fmtTok(n) { return n >= 10000 ? `${(n / 10000).toFixed(1)} 万` : n.toLocaleString(); }
+function fmtK(n) { return n >= 1024 ? `${Math.round(n / 1024)}K` : String(n); }   // 上下文按 1024 算（引擎写的 48K 就是 49152）
+const FINISH_CUT = new Set(["length", "max_tokens"]);
+// 回答下面那一行：写多快 · 等了多久开始写 · 共多久 · 谁答的 ⓘ；点 ⓘ 展开读 / 写了多少。出事才有的提示跟在下面
+function runStats(st, seconds) {
+  const box = el("div", "run-stats");
+  const line = el("div", "rs-line");
+  const tier = speedTier(st.tps);
+  if (tier) {
+    const v = el("b", "rs-tps spd-" + tier[0], `${st.approx ? "约 " : ""}${fmtTps(st.tps)} tok/s`);
+    v.title = `写的速度：${tier[1]}（慢 <10 · 能用 10–25 · 流畅 25–50 · 快 ≥50）`;
+    line.append(v);
+  }
+  if (st.ttft != null) {
+    const w = el("span", "rs-wait spd-" + waitTier(st.ttft), `等了 ${fmtWait(st.ttft)}`);
+    w.title = "从发出去到她开始写（读你的话和背景、想）";
+    line.append(w);
+  }
+  const total = st.total != null ? st.total : seconds;
+  if (total != null) line.append(el("span", "rs-total", `共 ${fmtWait(total)}`));
+  if (st.model) {
+    const m = el("span", "rs-model", (st.local ? "" : "云端 · ") + st.model);
+    m.title = st.local ? "本地模型" : "云端模型";
+    line.append(m);
+  }
+  const more = el("button", "rs-more", "i");
+  more.type = "button";
+  more.title = "这一句读了多少、写了多少";
+  line.append(more);
+  box.append(line);
+  const det = el("div", "rs-detail");
+  det.hidden = true;
+  const row = (k, v) => { if (v) det.append(el("span", "k", k), el("span", "v", v)); };
+  if (st.out) row("写", `${fmtTok(st.out)} token · ${fmtWait(st.out_s)} · ${fmtTps(st.tps)} tok/s${st.approx ? "（按第一个字到最后估的）" : ""}`);
+  if (st.in) {
+    let v = st.in_tps ? `新读 ${fmtTok(st.in)} token · ${fmtWait(st.in_s)} · ${st.in_tps} tok/s` : `读了 ${fmtTok(st.in)} token`;
+    if (st.reused) v += `；接着用上一句读过的 ${fmtTok(st.reused)}`;
+    row("读", v);
+  }
+  if (st.think) row("想", `${fmtTok(st.think)} token`);
+  if (st.used) row("上下文", st.ctx ? `${fmtK(st.used)} / ${fmtK(st.ctx)}` : `用了 ${fmtK(st.used)}`);
+  if (st.tools) row("工具", `${st.tools} 次`);
+  if (st.calls > 1) row("问模型", `${st.calls} 次（速度按这一句所有写的加起来算）`);
+  row("token", "模型读写的最小单位，约 1~1.5 个汉字");
+  box.append(det);
+  more.addEventListener("click", () => { det.hidden = !det.hidden; more.classList.toggle("on", !det.hidden); });
+  const warns = [];
+  if (FINISH_CUT.has(st.finish)) warns.push("写到长度上限，后面没写完");
+  if (st.used && st.ctx && st.used / st.ctx >= 0.85) warns.push(`上下文快满了（${fmtK(st.used)} / ${fmtK(st.ctx)}）`);
+  for (const w of warns) box.append(el("div", "rs-warn", w));
+  return box;
+}
+// 顶栏模型按钮上的速度：她在写时实时跳，不写时是上一句的
+let lastSpeed = null;
+function noteModel(st) {
+  if (st && st.local && st.model && st.model !== brainShort) { brainShort = st.model; if (state) updateSwitcher(); }
+}
+function showSpeed(tps, live) {
+  const sp = $("#switch-speed");
+  if (!sp) return;
+  const tier = speedTier(tps);
+  if (!tier) { sp.hidden = true; return; }
+  if (!live) lastSpeed = tps;
+  sp.hidden = false;
+  sp.className = "switch-speed spd-" + tier[0] + (live ? " live" : "");
+  sp.textContent = `${fmtTps(tps)} tok/s`;
+  sp.title = (live ? "正在写，每秒写的 token" : "上一句每秒写的 token") + `：${tier[1]}`;
+}
+
 function showReading(turn, ev) {
   if (!turn.readingEl) {
     turn.readingEl = el("div", "reading-progress");
+    turn.readingText = el("span", "rp-text");
+    turn.readingLeft = el("span", "rp-left");
+    turn.readingBar = el("i");
+    const bar = el("div", "rp-bar"); bar.append(turn.readingBar);
+    const head = el("div", "rp-head"); head.append(turn.readingText, turn.readingLeft);
+    turn.readingEl.append(head, bar);
     turn.steps.append(turn.readingEl);
   }
   const pct = Math.min(100, Math.round((ev.done / Math.max(ev.total, 1)) * 100));
-  const left = ev.left != null && ev.done < ev.total ? `，还要约 ${ev.left} 秒` : "";
-  // 单位是模型的“词”（一个汉字大约算一个），不是字；前面上次读过的直接接着用，这里只算这次要新读的
-  const reused = ev.reused > 0 ? `前面 ${ev.reused} 个词上次读过，` : "";
-  // 界面文字第二批（12-05）：数字是开发用的，放进鼠标提示
-  turn.readingEl.textContent = ev.done >= ev.total ? "读取完成，开始思考" : `正在读取上下文 ${pct}%`;
-  turn.readingEl.title = ev.done >= ev.total
-    ? `${reused}新读 ${ev.total} 个词，用了 ${Math.round(ev.seconds)} 秒`
-    : `${reused}这次要读 ${ev.total} 个词，读了 ${ev.done}${left}`;
+  // 12-06 他：最想知道的是还要等多久——直接写在右边（以前藏在鼠标提示里）。单位是 token；前面上次读过的直接接着用，只算这次要新读的
+  const reused = ev.reused > 0 ? `前面 ${ev.reused} 个 token 上次读过，` : "";
+  const finished = ev.done >= ev.total;
+  turn.readingText.textContent = finished ? "读完了，开始写" : `正在读你的话和背景 ${pct}%`;
+  turn.readingLeft.textContent = finished ? fmtWait(ev.seconds || 0) : ev.left != null ? `还要约 ${fmtSecs(ev.left)}` : "";
+  turn.readingBar.style.width = pct + "%";
+  turn.readingEl.title = finished
+    ? `${reused}新读 ${ev.total} 个 token，用了 ${Math.round(ev.seconds)} 秒`
+    : `${reused}这次要读 ${ev.total} 个 token，读了 ${ev.done}`;
 }
 
 // ---------- 在跑还是卡住了（12-04 他说：总停在一个命令上，看不出是卡住了还是还在跑） ----------
@@ -1356,6 +1449,14 @@ function showModelPulse(turn, ev) {
   const say = turn.thinking && turn.thinking.querySelector("span");
   if (!say) return;
   const base = say.dataset.base || (say.dataset.base = say.textContent.replace(/….*$/, "…"));
+  if (ev.writing && ev.writing.tps > 0) {
+    // 已经开始写了：写多快直接显示，顶栏模型按钮跟着跳
+    say.textContent = `正在写 · ${fmtTps(ev.writing.tps)} tok/s`;
+    say.className = "spd-" + speedTier(ev.writing.tps)[0];
+    turn.thinking.classList.remove("quiet");
+    showSpeed(ev.writing.tps, true);
+    return;
+  }
   if (ev.secs < 5) { say.textContent = base; turn.thinking.classList.remove("quiet"); return; }
   if (ev.quiet >= 30) {
     say.textContent = `模型 ${fmtSecs(ev.quiet)}没有回应，${fmtSecs(ev.limit)}没动静会停下`;
@@ -1420,8 +1521,8 @@ function clearDock() {
 function handleEvent(turn, ev) {
   if (ev.type === "reading") { showReading(turn, ev); return; }
   if (ev.type === "added") { markAdded(ev.text, "她看到了"); return; }
+  if (ev.type === "pulse") { showPulse(turn, ev); return; }   // 读着的时候也会来：别把“还要多久”那条拿掉
   if (turn.readingEl) { turn.readingEl.remove(); turn.readingEl = null; }
-  if (ev.type === "pulse") { showPulse(turn, ev); return; }
   if (ev.type === "reasoning") {
     addReasoning(turn, ev.text || "");
     scrollDown();                           // 你往上翻着看别的时，不把你拉回底部（scrollDown 自己看）
@@ -1523,10 +1624,15 @@ function handleEvent(turn, ev) {
     }
     if (ev.ok && turn.checks && turn.checks.length) turn.row.append(checksCard(turn.checks));
     if (turn.verdict) turn.row.append(turn.verdict);
-    if (ev.ok && ev.model_calls !== undefined) {
+    if (ev.ok && ev.stats && ev.stats.model) {
+      turn.row.append(runStats(ev.stats, ev.seconds));
+      noteModel(ev.stats);
+      if (ev.stats.tps) showSpeed(ev.stats.tps, false); else showSpeed(lastSpeed, false);
+    } else if (ev.ok && ev.model_calls !== undefined) {
       const extra = ev.verify_calls ? ` · 检查 ${ev.verify_calls} 次` : "";
       turn.row.append(el("div", "meta", `${ev.seconds} 秒 · 模型调用 ${ev.model_calls} 次 · 工具 ${ev.tool_calls} 次${extra}`));
     }
+    if (!ev.ok) showSpeed(lastSpeed, false);
     if (ev.resumable && ev.task_id) {
       addResumeButton(turn, ev.status, ev.task_id, turn.goal);
     }
@@ -1845,8 +1951,14 @@ async function loadHistory() {
     } else if (m.role === "assistant") {
       const turn = addAssistant(m.content, false, m.media);
       if (m.checks && m.checks.length) turn.row.append(checksCard(m.checks));
+      if (m.stats && m.stats.model) {
+        turn.row.append(runStats(m.stats));
+        noteModel(m.stats);
+        if (m.stats.tps) lastSpeed = m.stats.tps;
+      }
     }
   });
+  showSpeed(lastSpeed, false);
   feedAfter = Math.max(feedAfter, r.share_last || 0);
 }
 
@@ -5338,6 +5450,7 @@ $("#voice-install-btn").addEventListener("click", async () => {
 // ================================================================ 外观：晨粉 / 暮粉、图标、动效
 // 跟着时间：6–18 点晨粉（A），其余暮粉（B）；设置 → 形象与房间 → 界面外观 可以固定一种。只存在这台电脑的浏览器里。
 let presenceInfo = null, presenceBusy = false;   // 她此刻（下面“她此刻”一节用）
+const STATS_KEY = "yuandai-stats";   // 显示写字速度，默认开
 const THEME_KEY = "yuandai-theme", CALM_KEY = "yuandai-calm", HOME_KEY = "yuandai-home", MODE_KEY = "yuandai-mode";
 function lsGet(k, d) { try { return localStorage.getItem(k) ?? d; } catch (_) { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) { /* 存不了就算了 */ } saveUiPrefsSoon(); }
@@ -5425,6 +5538,7 @@ function applyTheme() {
   applyIcon(t);
   document.querySelectorAll("img.xi").forEach((i) => { if (!i.src.endsWith(xiIcon())) i.src = xiIcon(); });
   root.classList.toggle("calm", lsGet(CALM_KEY, "0") === "1");
+  root.classList.toggle("no-stats", lsGet(STATS_KEY, "1") === "0");
   if (presenceInfo) renderPresence(presenceInfo);    // 房间图也跟着白天 / 晚上换
 }
 setInterval(applyTheme, 60000);
@@ -5435,6 +5549,7 @@ function fillAppearance() {
   pick("ui-theme", lsGet(THEME_KEY, "auto"));
   pick("ui-home", lsGet(HOME_KEY, "last"));
   $("#ui-calm").checked = lsGet(CALM_KEY, "0") === "1";
+  $("#ui-stats").checked = lsGet(STATS_KEY, "1") !== "0";
   pick("ui-composer", immPref("composer"));
   pick("ui-reply", immPref("reply"));
   pick("ui-callsub", immPref("callsub"));
@@ -5449,6 +5564,7 @@ function setPeriodPref(v) {
 }
 document.querySelectorAll('input[name="ui-home"]').forEach((i) => i.addEventListener("change", () => lsSet(HOME_KEY, i.value)));
 $("#ui-calm").addEventListener("change", (e) => { lsSet(CALM_KEY, e.target.checked ? "1" : "0"); applyTheme(); });
+$("#ui-stats").addEventListener("change", (e) => { lsSet(STATS_KEY, e.target.checked ? "1" : "0"); applyTheme(); });
 ["composer", "reply", "callsub", "chrome"].forEach((k) => document.querySelectorAll(`input[name="ui-${k}"]`).forEach((i) =>
   i.addEventListener("change", () => { lsSet(IMM[k][0], i.value); applyImm(); })));
 

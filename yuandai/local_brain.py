@@ -357,6 +357,14 @@ def _read_gguf_file(path: Path, tensors: bool = True) -> tuple[dict, set, dict]:
         return kv, names, stats
 
 
+def short_model_name(name: str) -> str:
+    """回答下面那行、顶栏用的短名：Qwen4-35B-A3B-Uncensored-AD-IQ3_S.gguf → Qwen4-35B-A3B（全名在点开的细节里）。"""
+    stem = re.sub(r"\.gguf$", "", str(name or ""), flags=re.I)
+    stem = re.sub(r"-\d{5}-of-\d{5}$", "", stem)
+    m = re.match(r"^(.*?\d+(?:\.\d+)?[Bb](?:-A\d+(?:\.\d+)?[Bb])?)(?=$|[-_.])", stem)
+    return (m.group(1) if m else stem)[:40]
+
+
 def split_parts(path: Path) -> list[Path]:
     m = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", path.name, re.I)
     if not m:
@@ -2658,6 +2666,14 @@ class LocalBrain:
     def turn_begin(self) -> None:
         """他发了一句：从这里开始记模型这一句新读了多少、写了多少（note_timings 一次次加上）。"""
         self._acc = {"read_n": 0, "read_ms": 0.0, "write_n": 0, "write_ms": 0.0, "cache_n": 0, "calls": 0, "big": None}
+
+    def short_label(self) -> str:
+        """现在用的模型的短名（回答下面那行、顶栏模型按钮）。"""
+        return short_model_name((self.model or {}).get("name", ""))
+
+    def ctx_now(self) -> int:
+        """引擎这次实际开的上下文长度（它自己的日志里写的；没认出来 = 0）。"""
+        return int((self.placement or {}).get("ctx") or 0)
 
     def note_timings(self, t: dict) -> None:
         """本机大脑答完一次（models 交来的 llama.cpp timings）。只记聊天这一句的（后台的事在她回答时会等着，不混进来）。"""

@@ -588,11 +588,11 @@ class AppState:
             self.brain.patience_fn = lambda: self.patience.seconds("chat")
             self.brain.advisor = self.brain_advisor
             self.brain.away_for = self.idle_for                  # 他多久没说话了：设置页说还要等多久她才试
-            from . import models as models_mod
+            from . import context as context_mod, models as models_mod
             models_mod.local_trouble = self.brain.handle_trouble   # 本机大脑显存不够：让它多留显存重开，再问一次
             models_mod.timings_sink = self.brain.note_timings      # 每次答完新读了 / 写了多少：学他们聊天一句的真实工作量
             models_mod.think_cap = self.brain.think_cap            # 本机大脑写得慢：聊天少想 / 不想
-            from . import context as context_mod
+            models_mod.local_label, models_mod.local_ctx = self.brain.short_label, self.brain.ctx_now   # 回答下面那行
             context_mod.local_budget = self.brain.context_chars    # 本机大脑读得慢：发给它的内容少一点
         if self.world_hub is not None:
             self.world_hub.world.retry_soon()   # 换了模型/设置：上次没想成的，马上再想（不等 10 分钟）
@@ -2690,8 +2690,8 @@ def _done_event(result, t0: float) -> dict:
             "verify_calls": result.verify_calls, "task_id": result.task_id,
             "status": result.status, "resumable": result.status in RESUMABLE,
             "verification": result.verification, "gesture": getattr(result, "gesture", ""),
-            "media": getattr(result, "media", None) or {},
-            "progress": getattr(result, "progress", None),
+            "media": getattr(result, "media", None) or {}, "progress": getattr(result, "progress", None),
+            "stats": getattr(result, "stats", None) or {},
             "seconds": round(time.time() - t0, 1)}
 
 
