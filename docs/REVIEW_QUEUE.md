@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #311 | ARENA | 他 12-06：本地模型页“更多细节”去掉和上面重复的，分四组（要注意的 / 为什么这样跑 / 读过的能不能接着用 / 她自己做的）；体检“你可以做的”不再叫他关程序（`yuandai/local_brain.py`）；顶上换模型面板高度跟着窗口、模型列表自己滚（`yuandai/webui/app.js` `fitSwitcher`）；③④ 影响能力不做（`docs/PLAN_BRAIN_PAGE.md`） | 分组标题是否好懂；有没有该留却被去掉的条目；矮窗口（≤700px）下面板能不能滚到底 |
 | #310 | ARENA | 他 12-06 第四问回“做”①②：本机大脑只开一路时，聊天那段被检查 / 后台的事挤掉前存到硬盘、下一句读回来（`yuandai/brain_slot.py`，模型放不下显卡时 `--cache-ram 0`）；记这次聊天、整理记忆、过日子、从弯路里学、自己出题等他停下 3 分钟再发（`yuandai/models.py`）；重读原因多了 evicted | 真机上 llama.cpp 存 / 读混合结构模型（带 checkpoints）是否都成功、一次几秒；`--cache-ram 0` 后内存是否真的空出来；DEFERRABLE 里有没有漏掉 / 不该等的 |
 | #309 | ARENA | 他 12-06：回答下面按他说的顺序 `共 N token · 用时 · tok/s · 模型`，ⓘ 里去掉上面已有的（速度、token 解释），小面板三格同一个顺序；内存 / 显存不够时只说发生了什么，去掉所有“关掉程序”的话（`yuandai/local_brain.py`、`yuandai/models.py`、小面板、本地模型页） | 还有没有别处在叫他关程序；ⓘ 里剩下的几行是不是都有用 |
 | #308 | ARENA | 他 12-06 看了 v0.13.0：回答下面改成 `tok/s · 共 N token · 用时 · 模型`（去掉“等了 / 共”和第一个字的颜色档）；顶栏小面板重排（三格 速度 / 上一句 / 上下文，程序列表进鼠标提示）；本地模型页挪到“模型”下；上网卡片重画时留着点开的；摄像头组件在装好的程序里装到 `%LOCALAPPDATA%\YuanDai\components`（`yuandai/paths.py` 的 `extras_dir`，更新时安装包会删 `app\python`） | Windows 装好的程序里点一次“安装摄像头组件”后更新一版，还认不认得；`--target` 装的 opencv 用自带 numpy 能不能 import；总 token 在多步工具的一句里是否合理 |
