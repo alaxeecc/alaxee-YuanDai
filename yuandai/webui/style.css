@@ -2444,7 +2444,7 @@ body.mode-her .to-latest-wrap { display: none; }
 /* ---------- 运行数据（12-06）：写速度四档颜色、回答下面那行、读的进度、顶栏模型按钮上的速度 ---------- */
 :root { --spd-slow: #FF8A8A; --spd-mid: #F6B28C; --spd-ok: #7EE0A8; --spd-fast: #7CC4FF; }
 /* 外观里关掉“显示模型写字速度”：只留总用时、模型名和提醒 */
-.no-stats .rs-tps, .no-stats .rs-wait, .no-stats .rs-more, .no-stats .rs-detail, .no-stats .switch-speed { display: none !important; }
+.no-stats .rs-tps, .no-stats .rs-tok, .no-stats .rs-more, .no-stats .rs-detail, .no-stats .switch-speed { display: none !important; }
 /* 掺一点所在地方的字色：深色玻璃上偏亮、浅色设置页上偏深，两边都看得清 */
 .spd-slow { color: color-mix(in srgb, var(--spd-slow) 72%, var(--ink)) !important; }
 .spd-mid { color: color-mix(in srgb, var(--spd-mid) 72%, var(--ink)) !important; }
@@ -2453,8 +2453,8 @@ body.mode-her .to-latest-wrap { display: none; }
 .run-stats { margin: 6px 0 0 4px; font-size: 12px; color: var(--muted); }
 .rs-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .rs-line b { font-weight: 600; font-variant-numeric: tabular-nums; }
-.rs-wait, .rs-total { font-variant-numeric: tabular-nums; }
-.rs-model { opacity: .85; max-width: 18em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rs-tok, .rs-total { font-variant-numeric: tabular-nums; }
+.rs-model { opacity: .85; max-width: 15em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rs-more { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1px solid var(--line-strong, var(--line)); background: transparent;
   color: var(--muted); font: italic 600 11px/16px Georgia, serif; cursor: pointer; }
 .rs-more:hover, .rs-more.on { border-color: var(--accent); color: var(--accent); }
@@ -2479,18 +2479,30 @@ body.mode-her .to-latest-wrap { display: none; }
 @media (prefers-reduced-motion: reduce) { .switch-speed.live { animation: none; } }
 
 /* ---------- 顶栏小面板最上面的运行情况 + 本地模型页的大数（12-06 PLAN_BRAIN_PAGE 第六节第二批） ---------- */
-.run-card { padding: 4px 4px 10px; border-bottom: 1px solid var(--line); margin-bottom: 2px; }
-.rc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13.5px; }
-.rc-head .hint { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rc-nums { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 8px; margin: 10px 0 4px; }
-.rc-num { padding: 8px 10px; border-radius: 12px; background: var(--chip); min-width: 0; }
+/* 顶栏小面板最上面的运行情况：单独一块浅底，和下面选模型分开（12-06 他：点开之后不好看了） */
+.run-card { padding: 12px 12px 12px; border-radius: 14px; background: color-mix(in srgb, var(--ink) 5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 7%, transparent); margin-bottom: 2px; }
+.rc-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13.5px; }
+.rc-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rc-name b { font-weight: 600; white-space: nowrap; }
+.rc-state { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; color: var(--muted); background: var(--chip); white-space: nowrap; }
+.rc-state.on { color: var(--spd-ok, #7ee0a8); background: color-mix(in srgb, var(--spd-ok, #7ee0a8) 14%, transparent); }
+.rc-state.on::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin-right: 5px; vertical-align: 1px; }
+.rc-model { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 2px; }
+.rc-num { padding: 9px 11px 8px; border-radius: 11px; background: color-mix(in srgb, var(--ink) 6%, transparent); min-width: 0; }
 .rc-num .k, .bd-num .k { font-size: 11.5px; color: var(--muted); }
-.rc-num .v { font-size: 21px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rc-num .v { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; margin-top: 2px; }
 .rc-num .v small, .bd-num .v small { font-size: 11.5px; font-weight: 400; color: var(--muted); margin-left: 3px; }
-.rc-num .s { font-size: 11px; }
-.rc-num:first-child .v { font-size: 25px; }
-.rc-hw { margin-top: 4px; }
-.rc-more { display: block; margin: 10px 0 0 auto; font-size: 12.5px; }
+.rc-num .s { font-size: 11px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rc-ctxbar { height: 4px; border-radius: 2px; margin-top: 7px; background: color-mix(in srgb, var(--ink) 10%, transparent); overflow: hidden; }
+.rc-ctxbar i { display: block; height: 100%; background: color-mix(in srgb, var(--ink) 45%, transparent); border-radius: 2px; }
+.rc-ctxbar.warn i { background: var(--spd-mid, #f6b28c); }
+.rc-hw { margin-top: 2px; }
+.rc-hw .hw-row { margin-top: 10px; cursor: default; }
+.rc-hw .hw-bar { height: 8px; border-radius: 4px; margin: 5px 0 4px; }
+.rc-hw .hw-t { font-size: 12px; }
+.rc-more { font-size: 12px; white-space: nowrap; }
 .hw-row { margin-top: 10px; }
 .hw-t { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; }
 .hw-used { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }

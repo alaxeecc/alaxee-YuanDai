@@ -71,12 +71,34 @@ def _indexes() -> list[tuple[str, str | None]]:
     return [x for x in PACKAGE_INDEXES if x[1]] + [x for x in PACKAGE_INDEXES if not x[1]]
 
 
-def dry_run(requirements: Path, index_url: str | None, runner=subprocess.run) -> tuple[bool, list[dict], str]:
+def target_args(target: Path | None) -> list[str]:
+    """装到单独的文件夹（装好的程序，见 paths.extras_dir）：--target，同名的包钉成自带的版本（numpy 等，免得两份对不上）。"""
+    if target is None:
+        return []
+    pins = []
+    for name in ("numpy",):
+        v = installed_version(name)
+        if v:
+            pins.append(f"{name}=={v}")
+    out = ["--target", str(target), "--upgrade"]
+    if pins:
+        c = Path(tempfile.gettempdir()) / "yuandai-pins.txt"
+        try:
+            c.write_text("\n".join(pins) + "\n", encoding="utf-8")
+            out += ["-c", str(c)]
+        except OSError:
+            pass
+    return out
+
+
+def dry_run(requirements: Path, index_url: str | None, runner=subprocess.run,
+            target: Path | None = None) -> tuple[bool, list[dict], str]:
     """演练安装：返回（成功？，要装的包 [{name, version, current}]，出错信息）。"""
     with tempfile.TemporaryDirectory() as tmp:
         report = Path(tmp) / "report.json"
         cmd = [sys.executable, "-m", "pip", "install", *PIP_COMMON, "--dry-run", "--quiet",
-               "--report", str(report), "-r", str(requirements)] + (["--index-url", index_url] if index_url else [])
+               "--report", str(report), "-r", str(requirements), *target_args(target)] + (
+                   ["--index-url", index_url] if index_url else [])
         p = runner(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=_env())
         if p.returncode != 0 or not report.exists():
             return False, [], (p.stderr or p.stdout or "")[-800:]
@@ -108,8 +130,10 @@ def mark_launcher_done(requirements: Path = VOICE_REQUIREMENTS, marker: str = ".
 def install(log: Callable[[str], None], requirements: Path = VOICE_REQUIREMENTS,
             runner=subprocess.run, popen=subprocess.Popen, label: str = "语音组件", check=None,
             done: str = "语音组件装好了，可以回到“对话”页点“语音”了。",
-            marker: str = ".yuandai-voice.sha256") -> tuple[bool, str]:
-    """安装组件（默认是语音组件；摄像头组件也用这个），每一行进度交给 log。返回（成功？，给用户看的结果）。"""
+            marker: str = ".yuandai-voice.sha256", target: Path | None = None) -> tuple[bool, str]:
+    """安装组件（默认是语音组件；摄像头组件也用这个），每一行进度交给 log。返回（成功？，给用户看的结果）。
+    target：装到这个文件夹（装好的程序的摄像头组件，见 paths.extras_dir；更新程序时不会被删）。这时不碰远黛正在用的包，
+    也就不用查会不会升级它们。"""
     if not LOCK.acquire(blocking=False):
         return False, "已经在安装了，请等它装完。"
     try:
@@ -118,24 +142,29 @@ def install(log: Callable[[str], None], requirements: Path = VOICE_REQUIREMENTS,
         indexes = _indexes()
         for i, (name, url) in enumerate(indexes):
             log(f"正在检查需要下载哪些组件（来源：{name}）……")
-            ok, items, err = dry_run(requirements, url, runner=runner)
+            ok, items, err = dry_run(requirements, url, runner=runner, target=target)
             if not ok:
                 last_error = err.strip().splitlines()[-1] if err.strip() else ""
                 log(f"从{name}没有成功：{last_error}")
                 if i + 1 < len(indexes):
                     log("自动换下一个来源再试……")
                 continue
-            bad = conflicts(items, loaded)
+            bad = [] if target is not None else conflicts(items, loaded)
             if bad:
                 names = "、".join(f"{b['name']} {b['current']} → {b['version']}" for b in bad[:5])
                 return False, (f"{label}需要升级远黛正在使用的组件（" + names + "），远黛开着的时候换不了。"
                                "请关掉远黛的黑色窗口，再双击“启动远黛”，它会在打开网页之前自动装好（进度显示在黑色窗口里）。")
+            if target is not None:
+                # --target 不看已经装了的，演练总是列出全部：已经都找得到就不再装一遍
+                target.mkdir(parents=True, exist_ok=True)
+                if not ((check or installed)().get("missing") or []):
+                    items = []
             if not items:
                 log("需要的组件都已经装好了。")
             else:
                 log(f"需要下载 {len(items)} 个组件：" + "、".join(it["name"] for it in items))
                 cmd = [sys.executable, "-m", "pip", "install", *PIP_COMMON, "--progress-bar", "off",
-                       "-r", str(requirements)] + (["--index-url", url] if url else [])
+                       "-r", str(requirements), *target_args(target)] + (["--index-url", url] if url else [])
                 proc = popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                              errors="replace", env=_env())
                 tail: list[str] = []
@@ -150,6 +179,8 @@ def install(log: Callable[[str], None], requirements: Path = VOICE_REQUIREMENTS,
                     if i + 1 < len(indexes):
                         log("自动换下一个来源再试……")
                     continue
+            if target is not None and str(target) not in sys.path:
+                sys.path.append(str(target))      # 不用重启就能用
             importlib.invalidate_caches()
             state = (check or installed)()
             if not state["installed"]:

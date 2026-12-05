@@ -1,10 +1,12 @@
 """摄像头（camera.py）、Windows Hello（hello.py），以及它们和远黛的衔接：你在不在、UE5 里的她看着你、重要操作要确认。"""
 from __future__ import annotations
 
+import json
 import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -618,7 +620,7 @@ def test_camera_install_uses_the_shared_installer(env, monkeypatch):
             lines = [x for x in r.iter_lines() if x.startswith("data: ")]
     assert "opencv" in lines[0] and '"ok": true' in lines[-1]
     assert seen["requirements"].name == "requirements-camera.txt" and seen["label"] == "摄像头组件"
-    assert seen["check"] is cam.installed
+    assert seen["check"] is cam.installed and seen["target"] is None      # git 版 / 测试：装进当前的 Python
 
 
 def test_camera_requirements_file_lists_what_the_code_imports():
@@ -923,3 +925,44 @@ def test_too_dark_to_see_means_unknown_not_away():
     assert any(b for _, b, _ in seen) and all(p is None for n, b, p in seen if b)
     assert any(40 < n < 400 and not b and p is not None and p.present for n, b, p in seen)   # 刚黑那几秒：还当你在
     assert w.presence().present and not w.status()["blind"]
+
+
+def test_installed_app_puts_camera_parts_outside_the_app_folder(monkeypatch, tmp_path):
+    """12-06 他：摄像头与刷脸每次都显示“安装摄像头组件”，已经装过了。装好的程序每次更新都把 app\\python 整个换新，
+    装进去的组件跟着没了：装好的程序装到 %LOCALAPPDATA%\\YuanDai\\components（更新不碰），启动时加到 sys.path 最后。"""
+    from yuandai import paths
+    from yuandai import voice_install as vi
+    monkeypatch.setattr(paths, "installed", lambda: {})
+    assert paths.extras_dir({"YUANDAI_HOME": str(tmp_path)}) is None              # git 版：照旧装进自己的 .venv
+    monkeypatch.setattr(paths, "installed", lambda: {"version": "0.13.0"})
+    target = paths.extras_dir({"YUANDAI_HOME": str(tmp_path)})
+    assert target == tmp_path / "components"
+    assert paths.use_extras({"YUANDAI_HOME": str(tmp_path)}) is None              # 还没装过：不加
+    target.mkdir()
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    assert paths.use_extras({"YUANDAI_HOME": str(tmp_path)}) == target and sys.path[-1] == str(target)
+    # 装的时候：--target 那个文件夹；不查“会不会升级远黛正在用的包”（不碰自带的那些）
+    req = tmp_path / "r.txt"
+    req.write_text("opencv-python-headless\n", encoding="utf-8")
+    cmds = []
+
+    def runner(cmd, **kw):
+        cmds.append(cmd)
+        rep = Path(cmd[cmd.index("--report") + 1])
+        rep.write_text(json.dumps({"install": [{"metadata": {"name": "numpy", "version": "2.5.5"}},
+                                               {"metadata": {"name": "opencv-python-headless", "version": "4.12"}}]}),
+                       encoding="utf-8")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    class P:
+        def __init__(self, cmd, **kw):
+            cmds.append(cmd)
+            self.stdout = iter(["Successfully installed opencv-python-headless\n"])
+
+        def wait(self):
+            return 0
+    states = iter([{"installed": False, "missing": ["opencv-python-headless"]}, {"installed": True, "missing": []}])
+    ok, msg = vi.install(lambda _l: None, req, runner=runner, popen=P, label="摄像头组件", check=lambda: next(states),
+                         done="摄像头组件装好了。", marker=".m", target=target)
+    assert ok and msg == "摄像头组件装好了。"
+    assert all("--target" in c and str(target) in c for c in cmds) and len(cmds) == 2

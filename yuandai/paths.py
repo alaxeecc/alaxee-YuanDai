@@ -268,5 +268,34 @@ def close_splash(environ=None, user32=None) -> bool:
         return False
 
 
+# ---------------------------------------------------------------- 设置里装的可选组件（摄像头）放哪
+# 装好的程序每次更新，安装包都把 app\\python 整个换新（yuandai.iss 的 [InstallDelete]），在设置里装进自带 Python 的组件
+# 跟着就没了（12-06 他：摄像头与刷脸每次都显示“安装摄像头组件”，已经装过了）。所以装好的程序把它们装到程序文件夹外面的
+# %LOCALAPPDATA%\\YuanDai\\components，启动时加到 sys.path 最后（自带的包优先，同名的用自带的）。
+# git 拿下来的照旧装进自己的 .venv（不会被换掉）。
+
+
+def extras_dir(environ=None) -> Path | None:
+    """装好的程序：可选组件放的文件夹；git 版 / 开发用的：None（装进当前的 Python）。"""
+    if not installed():
+        return None
+    env = os.environ if environ is None else environ
+    home = Path(env["YUANDAI_HOME"]).expanduser() if env.get("YUANDAI_HOME") else default_home(env)
+    return home / "components" if home is not None else None
+
+
+def use_extras(environ=None) -> Path | None:
+    """把可选组件的文件夹加到 sys.path 最后（有这个文件夹才加）。返回加上的那个。"""
+    p = extras_dir(environ)
+    if p is None or not p.is_dir():
+        return None
+    if str(p) not in sys.path:
+        sys.path.append(str(p))
+    return p
+
+
+use_extras()       # 哪个入口（远黛.pyw、launch.py、python -m yuandai）都先 import 这里
+
+
 __all__ = ["PROJECT_ROOT", "installed", "locate", "data_dir", "env_path", "logs_dir", "default_home",
-           "launcher_exe", "hosted", "adopt_host", "close_splash"]
+           "launcher_exe", "hosted", "adopt_host", "close_splash", "extras_dir", "use_extras"]
