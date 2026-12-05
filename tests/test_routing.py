@@ -227,6 +227,11 @@ def test_fallback_is_shown_in_chat(settings):
     note = [s.data for s in steps if s.kind == "model"][0]
     assert note["kind"] == "fallback" and "换成 glm" in note["text"]
     assert any(e["type"] == "model.fallback" for e in agent.tasks.events(r.task_id))
+    # 回答下面出事才有的提示：这句是换的模型答的（跟着这句话存，刷新后还在）
+    assert not r.stats or "换成 glm" in r.stats.get("swap", "")
+    agent._stats = {"calls": 1, "model": "glm"}
+    agent._swap = note["text"]
+    assert "换成 glm" in agent._stats_brief(r)["swap"]
 
 
 def test_same_fallback_is_said_once_per_task(settings):

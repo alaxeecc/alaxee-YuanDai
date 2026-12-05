@@ -1385,6 +1385,7 @@ function runStats(st, seconds) {
   const warns = [];
   if (FINISH_CUT.has(st.finish)) warns.push("写到长度上限，后面没写完");
   if (st.used && st.ctx && st.used / st.ctx >= 0.85) warns.push(`上下文快满了（${fmtK(st.used)} / ${fmtK(st.ctx)}）`);
+  if (st.swap) warns.push(st.swap);   // 本地太慢、开不起来，或者选的模型用不了：这句是换的模型答的（agent._swap）
   for (const w of warns) box.append(el("div", "rs-warn", w));
   return box;
 }
@@ -6499,6 +6500,7 @@ function renderBrainDash(b) {
   const note = el("div", "bd-note hint", "token：模型读写的最小单位，约 1~1.5 个汉字。写 <10 慢 · 10–25 能用 · 25–50 流畅 · ≥50 快");
   nums.append(note);
   hwBars($("#bd-hw"), b.machine || {});
+  brainDays($("#bd-days"), b.days || []);
   // 她试过的设置：按写多快排，最快的、正在用的标出来
   const tries = $("#bd-tries");
   tries.innerHTML = "";
@@ -6523,13 +6525,73 @@ function renderBrainDash(b) {
   const away = (b.away || []).slice().reverse().slice(0, 5);
   if (away.length) away.forEach((e) => {
     const it = el("div", "bd-ev" + (Date.now() / 1000 - e.at > 86400 ? " old" : ""));
-    it.append(el("span", "t", new Date(e.at * 1000).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })), el("span", "", e.what));
+    it.append(el("span", "t", new Date(e.at * 1000).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })), el("span", "", e.what));
     recent.append(it);
   });
   else recent.append(el("div", "hint", "还没有"));
   // 这一页开着时每 5 秒更新显卡、内存
   clearTimeout(brainHwTimer);
   brainHwTimer = setTimeout(brainHwTick, 5000);
+}
+// 最近 7 天（PLAN_BRAIN_PAGE 第六节第 4 条）：每天聊天的写 tok/s 连成线，按四档上色；虚线是 10 tok/s（低于它算慢）；
+// 换了模型的那天竖一条细线。上面一行是 7 天合起来：几句、平均写多快、一句平均多久。没聊的日子不画点、线断开
+function brainDays(box, days) {
+  box.innerHTML = "";
+  const has = days.filter((d) => d.n);
+  const head = el("div", "bd-days-h");
+  head.append(el("h4", "", "最近 7 天"));
+  box.append(head);
+  if (!has.length) { box.append(el("div", "hint", "和她用本地模型聊几句，这里就画出每天写得多快")); return; }
+  const n = has.reduce((a, d) => a + d.n, 0), w = has.reduce((a, d) => a + (d.w || 0), 0), ws = has.reduce((a, d) => a + (d.ws || 0), 0);
+  const secs = has.reduce((a, d) => a + (d.secs || 0), 0), tps = ws > 0 ? w / ws : 0, tier = speedTier(tps);
+  const sum = el("span", "hint");
+  sum.append(document.createTextNode(`${n} 句 · 平均 `));
+  if (tier) sum.append(el("b", "spd-" + tier[0], `${fmtTps(tps)} tok/s`)); else sum.append(document.createTextNode("—"));
+  sum.append(document.createTextNode(` · 一句平均 ${fmtWait(secs / n)}`));
+  head.append(sum);
+  const key = el("span", "bd-days-key hint");
+  key.append(el("i", "slow-dash"), document.createTextNode("10 tok/s，低于它算慢"));
+  head.append(key);
+  const W = 700, H = 150, L = 34, R = 14, T = 22, B = 34;
+  const top = Math.max(20, Math.ceil(Math.max(...has.map((d) => d.tps || 0)) * 1.25 / 5) * 5);
+  const x = (i) => L + (i * (W - L - R)) / (days.length - 1 || 1), y = (v) => T + (1 - Math.min(v, top) / top) * (H - T - B);
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("class", "bd-days-svg");
+  const add = (tag, attrs, text) => {
+    const e = document.createElementNS(NS, tag);
+    Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, v));
+    if (text != null) e.textContent = text;
+    svg.append(e); return e;
+  };
+  [0, top / 2, top].forEach((v) => { add("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: "grid" }); add("text", { x: L - 6, y: y(v) + 4, class: "ax", "text-anchor": "end" }, String(Math.round(v))); });
+  add("line", { x1: L, x2: W - R, y1: y(10), y2: y(10), class: "slow-line" });
+  const nd = new Date(), today = `${nd.getFullYear()}-${String(nd.getMonth() + 1).padStart(2, "0")}-${String(nd.getDate()).padStart(2, "0")}`;
+  let seg = [];
+  const flush = () => { if (seg.length > 1) add("polyline", { points: seg.join(" "), class: "trend" }); seg = []; };
+  days.forEach((d, i) => { if (d.tps) seg.push(`${x(i)},${y(d.tps)}`); else flush(); });
+  flush();
+  days.forEach((d, i) => {
+    const [, mo, da] = d.day.split("-").map(Number);
+    add("text", { x: x(i), y: H - 16, class: "ax day", "text-anchor": "middle" }, d.day === today ? "今天" : `${mo}/${da}`);
+    add("text", { x: x(i), y: H - 3, class: "ax", "text-anchor": "middle" }, d.n ? `${d.n} 句` : "");
+    if (d.switched) {
+      add("line", { x1: x(i), x2: x(i), y1: T - 6, y2: H - B, class: "switch" });
+      add("text", { x: x(i) + 4, y: T - 8, class: "switch-t" }, "换了模型");
+    }
+    if (!d.tps) return;
+    const t = speedTier(d.tps) || ["", ""];
+    const g = add("g", { class: "pt spd-" + t[0] });
+    const c = document.createElementNS(NS, "circle");
+    c.setAttribute("cx", x(i)); c.setAttribute("cy", y(d.tps)); c.setAttribute("r", 4.5);
+    const v = document.createElementNS(NS, "text");
+    v.setAttribute("x", x(i)); v.setAttribute("y", y(d.tps) - 9); v.setAttribute("text-anchor", "middle"); v.textContent = fmtTps(d.tps);
+    const tip = document.createElementNS(NS, "title");
+    tip.textContent = `${d.day}：${d.n} 句，写 ${fmtTps(d.tps)} tok/s（${t[1]}），一句平均 ${fmtWait(d.turn || 0)}` + (d.models.length ? `\n用的模型：${d.models.join("、")}` : "");
+    g.append(tip, c, v);
+  });
+  box.append(svg);
 }
 async function brainHwTick() {
   clearTimeout(brainHwTimer);

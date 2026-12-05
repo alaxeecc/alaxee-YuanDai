@@ -2404,3 +2404,34 @@ def test_machine_endpoint_is_light_and_works_while_off(app_state, env):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["status"] == lb.OFF and d["model"] == "" and d["gpu"]["total"] == 15.9 and "log" not in d
+
+
+# ---------------------------------------------------------------- 本地模型页第 3 批：最近 7 天
+def test_the_last_seven_days_add_up_by_day_and_mark_the_day_the_model_changed(env):
+    b, h, popen = make(env)
+    b.tick()
+    day0 = time.mktime((2026, 12, 1, 12, 0, 0, 0, 0, -1))
+    clock = {"t": day0}
+    b.day_clock = lambda: clock["t"]
+
+    def turn(write_n, write_ms, secs):
+        b.turn_begin()
+        b.note_timings({"cache_n": 8000, "prompt_n": 200, "prompt_ms": 1000.0, "predicted_n": write_n, "predicted_ms": write_ms})
+        b.note_turn(secs)
+
+    turn(300, 20000.0, 40.0)                              # 12-01：15 tok/s
+    turn(100, 10000.0, 20.0)                              # 12-01：10 tok/s → 当天合起来 400/30 s
+    clock["t"] = day0 + 2 * 86400                          # 12-03：换了个模型
+    b.short_label = lambda: "Other-9B"
+    turn(500, 10000.0, 30.0)
+    days = b.speed_days()
+    assert [d["day"] for d in days] == [time.strftime("%Y-%m-%d", time.localtime(day0 + (i - 4) * 86400)) for i in range(7)]
+    d1, d2, d3 = days[4], days[5], days[6]
+    assert d1["n"] == 2 and d1["tps"] == round(400 / 30, 1) and d1["turn"] == 30.0 and d1["w"] == 400 and d1["ws"] == 30.0
+    assert d2["n"] == 0 and d2["tps"] is None and not d2["switched"]
+    assert d3["tps"] == 50.0 and d3["models"] == ["Other-9B"] and d3["switched"]
+    assert not d1["switched"] and days[0]["n"] == 0
+    assert b.info()["days"] == days
+    clock["t"] = day0 + 10 * 86400                         # 只留最近 7 天
+    turn(100, 10000.0, 20.0)
+    assert sorted(b._state["days"]) == [time.strftime("%Y-%m-%d", time.localtime(day0 + 10 * 86400))]

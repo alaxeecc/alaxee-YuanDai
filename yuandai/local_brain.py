@@ -220,6 +220,7 @@ class Profile:
 
 REREAD_MIN = 1500          # 一句里有一次新读了这么多词以上 = 前面有一大段没接上（不是只读了新说的那句）
 REREAD_KEEP = 20           # 记最近多少句
+DAYS_KEEP = 7              # 本地模型页“最近 7 天”：每天聊天的句数、写了多少、写用了多久、一句多久（按模型分开）
 REREAD_WHY = {
     "window": "前面的对话变了（对话太长，窗口往后跳 / 早前的话换成笔记 / 附的背景太多拿掉一些）",
     "system": "她的系统说明变了（心得、技能、能发的东西、日期……有变化）",
@@ -2760,6 +2761,45 @@ class LocalBrain:
                              "say": reread_text(len(rr), by)}
         return out
 
+    day_clock = staticmethod(time.time)    # 测试换成假的钟
+
+    def _note_day(self, secs: float, acc: dict | None) -> None:
+        """记进今天（本机日期）的账：{日期: {短名: [句数, 写的 token, 写用的毫秒, 一句共几秒]}}，只留最近 DAYS_KEEP 天。
+        刚开模型后的第一句也算：那句他也真等了。存盘交给 note_turn。"""
+        days = self._state.setdefault("days", {})
+        today = time.strftime("%Y-%m-%d", time.localtime(self.day_clock()))
+        row = days.setdefault(today, {}).setdefault(self.short_label() or "?", [0, 0, 0.0, 0.0])
+        row[0] += 1
+        if acc and acc.get("calls"):
+            row[1] += int(acc.get("write_n") or 0)
+            row[2] = round(row[2] + float(acc.get("write_ms") or 0), 1)
+        row[3] = round(row[3] + float(secs), 1)
+        first = time.strftime("%Y-%m-%d", time.localtime(self.day_clock() - (DAYS_KEEP - 1) * 86400))
+        for old in [k for k in days if k < first]:
+            del days[old]
+
+    def speed_days(self) -> list[dict]:
+        """最近 7 天每天一格（最早的在前，没聊的那天 n=0）：句数、写 tok/s、一句平均几秒、那天用的模型（句数多的在前）、
+        是不是那天换了模型（和前一个有记录的日子主力不一样）。"""
+        days = self._state.get("days") or {}
+        out, prev = [], ""
+        now = self.day_clock()
+        for i in range(DAYS_KEEP - 1, -1, -1):
+            key = time.strftime("%Y-%m-%d", time.localtime(now - i * 86400))
+            per = days.get(key) or {}
+            n = sum(int(r[0]) for r in per.values())
+            wn = sum(int(r[1]) for r in per.values())
+            wms = sum(float(r[2]) for r in per.values())
+            secs = sum(float(r[3]) for r in per.values())
+            models = [k for k, _ in sorted(per.items(), key=lambda kv: -int(kv[1][0]))]
+            main = models[0] if models else ""
+            out.append({"day": key, "n": n, "w": wn, "ws": round(wms / 1000, 1), "secs": round(secs, 1),
+                        "tps": round(wn / wms * 1000, 1) if wms > 0 else None,
+                        "turn": round(secs / n, 1) if n else None, "models": models,
+                        "switched": bool(main and prev and main != prev) or len(models) > 1})
+            prev = main or prev
+        return out
+
     def turn_begin(self) -> None:
         """他发了一句：从这里开始记模型这一句新读了多少、写了多少（note_timings 一次次加上）。"""
         self._acc = {"read_n": 0, "read_ms": 0.0, "write_n": 0, "write_ms": 0.0, "cache_n": 0, "calls": 0, "big": None}
@@ -2816,6 +2856,7 @@ class LocalBrain:
         acc, self._acc = getattr(self, "_acc", None), None
         if not self.model.get("path") or secs <= 0:
             return
+        self._note_day(secs, acc)
         rec = self._state.setdefault("live", {}).setdefault(self._live_key(self.model["path"]), {})
         cold, self._cold = getattr(self, "_cold", False), False
         if cold and acc and acc["calls"] and acc["read_n"] >= REREAD_MIN and acc["cache_n"] < acc["read_n"]:
@@ -3735,7 +3776,7 @@ class LocalBrain:
                 "checkup": self.checkup() if self.model else None, "gpu_mem": self.gpu_mem or None,
                 "prompt_max": self.prompt_max(), "prompt_shape": (self._state.get("prompt_max") or {}).get("shape"), "ctx_floor": self.ctx_floor() if self.model else 0,
                 "wait_ok": round(self.wait_ok()), "patience_s": round(self.patience()), "prefer": c.prefer, "advice": self.advice or ((self._state.get("doctor") or [None])[-1]),
-                "selftest": self.selftest or None, "slot": self.slot_info(),   # 聊天存档（brain_slot.py）存了几次、读回几次
+                "selftest": self.selftest or None, "slot": self.slot_info(), "days": self.speed_days(),   # 聊天存档（brain_slot.py）存了几次、读回几次
                 "safe": bool(rec.get("safe")), "broken": rec.get("broken", ""),
                 "glitches": len([g for g in self.glitches if time.time() - g["at"] < 86400]),
                 "offload": bool(self.model and hw and hw.get("vram_gb")
