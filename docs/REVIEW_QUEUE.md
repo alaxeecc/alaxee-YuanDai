@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #296 | ARENA | 远黛自己的模型路由第一步（`docs/PLAN_ROUTER.md` 第 0、9 条）：magpie 头里的真实模型、账号、首字时间记进 `model.responded` 和 她的接口记录；能力分（`yuandai/router/rank.py`，名字 + 实测 + 检查员对错）；后备里弱的排最后；判档（`yuandai/router/grade.py`）要紧 / 复杂的问第一句前换更强的，没设复杂任务模型时从“最近用过”挑免费、稳、分高的（`yuandai/router/pick.py`），收费的不自动用 | `tests/test_router.py` 的判档例子有没有误判（加你见过的话）；`pick.stronger` 条件是不是太松 / 太紧；他电脑上 `model.responded` 有没有 served |
 | #295 | ARENA | 星海重做（他：框挡住后面、要上一颗 / 下一颗、没有星海的感觉、没有核心宗旨）。宗旨：一片星海，“关于你”在正中，四片星云围着、高低远近错开；颜色 = 哪类，离中心远近 = 多久以前，亮度 = 多新多重要；去掉几何形状和骨架线；星云按体积长、光晕按密度淡，不成一团光。卡片靠右、可收成一行，带上一颗 / 下一颗，镜头 setViewOffset 让星落在空地正中。另带 `docs/PLAN_ROUTER.md` | 他电脑上 300 多颗时远看是不是一团光；点星后星是不是在卡片左边的正中；上一颗 / 下一颗到头变灰 |
 | #294 | ARENA | 记忆补一句“什么时候该想起它”（`memory_cues.py`，他定的回填：后台免费模型、不设预算、存本机不改原文和云端）。挑进提示、`search_memory`、动手前对规矩的关键词都在这句里也找；索引跟着记忆服务走，练习用的临时记忆不会盖掉他的。#293 那个 Windows 偶发：测试没过时把看到的情况写进报错 | 补的句子像不像人话、会不会把不相干的记忆拉进来（他电脑上数据文件夹 memory 里的 cues.json 抽几条看）；`test_her_prompt_finds_the_memory_through_the_cue_when_words_do_not_match` |
 | #293 | ARENA | 0.9.0 那次 Windows 发布前测试红了一个：`test_she_practices_learns_a_lesson_and_it_can_be_undone` 抢跑（`evolve.studied` 在 study 返回后才写，测试马上读差一步）。改成等它写进去，最多 5 秒。只改测试 | 下一次发布前测试全过、标题是“远黛 0.9.0” |

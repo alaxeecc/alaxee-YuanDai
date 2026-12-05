@@ -42,7 +42,7 @@ from .tasks import (ANSWERED, COMPLETED, FAILED, PARTIAL, PAUSED, RESUMABLE, STA
                     TaskStore, new_task_id)
 from .tools import ToolRegistry
 from .usage import as_purpose
-from .verify import FAIL, UNKNOWN_OUTCOME, UNSURE, VERDICT_TEXT, verify
+from .verify import FAIL, PASS, UNKNOWN_OUTCOME, UNSURE, VERDICT_TEXT, verify
 
 SYSTEM_PROMPT = """你是远黛（Yuandai）。
 
@@ -1569,6 +1569,8 @@ class Agent:
         return out[:30]
 
     def _current_llm(self):
+        if self._escalated and getattr(self, "_picked", None) is not None:
+            return self._picked              # 这件事要紧 / 复杂：从他用过的模型里挑的更强的那个（router/pick.py）
         return self.strong_llm if self._escalated and self.strong_llm is not None else self.llm
 
     def _escalate_when(self) -> str:
@@ -1607,6 +1609,56 @@ class Agent:
                 if not self.tools.is_bookkeeping(name):
                     used = True
         return "任务" if used else "聊天"
+
+    def _route_by_grade(self, run: TaskRun, messages: list[dict]) -> None:
+        """按这件事难不难、要不要紧选模型（router/grade.py；12-05 他：重要的、复杂的交给更强的模型）。
+        问第一句之前就定，悄悄换（不在界面上说，任务记录里记 model.escalated），只往上换一档：
+        要紧的（花钱、发出去、删、动云端 / 密钥、改她自己）一律换复杂任务的模型；复杂的也换，语音里除外（强的出第一个字慢）。
+        复杂任务的模型并不比日常的强（router/rank.py 的能力分）就不换。简单的、一般的照旧用日常模型。"""
+        from .router import grade as rg, rank
+        self._grade, self._picked = "", None
+        if self._escalated or getattr(self, "purpose", ""):
+            return                    # 她自己的项目（后台一做一整天）照旧：要不要换由项目自己的设置管
+        last = next((m for m in reversed(messages) if m.get("role") == "user"), None)
+        text = (last or {}).get("content")
+        text = text if isinstance(text, str) else " ".join(
+            str(p.get("text") or "") for p in text if isinstance(p, dict)) if isinstance(text, list) else ""
+        g, why = rg.grade(text.split(BACKGROUND_HEAD, 1)[0], attachments=bool(getattr(self, "_turn_files", None)))
+        self._grade = g
+        if g not in (rg.IMPORTANT, rg.HARD) or (g == rg.HARD and self.speak_while_writing):
+            return
+        from . import api_health
+        from .router import pick
+        health = api_health.get_health()
+        if self.strong_llm is not None:
+            if rank.of_client(self.strong_llm, health)[1] <= rank.of_client(self.llm, health)[1]:
+                return
+            label = label_of(self.strong_llm)
+        else:
+            # 没设复杂任务的模型：从他用过的模型里挑（免费、在她这里真用过而且稳、比日常的强），挑不出来就照旧
+            more = getattr(self.llm, "candidates", None)
+            try:
+                got = pick.stronger(self.llm, more() if callable(more) else [], health)
+            except Exception:  # noqa: BLE001 — 挑模型出错不影响照常回答
+                got = None
+            if got is None:
+                return
+            from .routing import RoutedLLM
+            label = got[0]
+            self._picked = RoutedLLM([(got[0], got[1]), (label_of(self.llm), self.llm)],
+                                     gate=getattr(self.llm, "gate", None), kind="main")
+        self._escalated = True
+        run.event("model.escalated", reason=f"{rg.WORD[g]}的事：{why}", model=label, grade=g)
+        run.update(escalated=True)
+
+    def _judged(self, good: bool) -> None:
+        """检查员判过这一轮做得对不对：记到答话的那个模型头上（能力分用，router/rank.py）。"""
+        r = getattr(self, "_last_route", None) or {}
+        if r.get("model"):
+            from . import api_health
+            h = api_health.get_health()
+            if h is not None:
+                h.judge(r.get("base_url", ""), r["model"], good)
 
     def _escalate(self, run: TaskRun, emit, reason: str) -> None:
         """换成复杂任务的模型（这个任务剩下的部分）。没设置复杂任务的模型就什么都不做。"""
@@ -1780,6 +1832,8 @@ class Agent:
         spins: dict[str, int] = {}                       # 同样的调用 + 同样的结果出现了几次（原地打转）
         back = sb.StepBack(sb.every(self.settings) if self.planning else 0)   # 每做一段退一步看（stepback.py）
         self._stuck = False
+        self._last_route = {}
+        self._route_by_grade(run, messages)
         while True:
             if cap and steps >= cap:
                 status = PAUSED
@@ -1828,10 +1882,15 @@ class Agent:
             result.model_calls += 1
             tool_calls = resp.get("tool_calls") or []
             content = resp.get("content")
-            # 记下这一步实际是哪个模型答的（12-04：她用的是一组模型，记录里分不清是模型不行还是程序的问题）
+            route = resp.pop("_route", None) or {}
+            self._last_route = route
+            # 记下这一步实际是哪个模型答的（12-04：她用的是一组模型，记录里分不清是模型不行还是程序的问题）。
+            # 12-05 起还记 magpie 说的真实模型（served）、哪个账号（provider）、第一个字多久（ttft_ms）、这件事几档（grade）
             run.event("model.responded", content=(content or "")[:1000],
                       tool_calls=[tc.get("name", "") for tc in tool_calls], ms=int((time.time() - t0) * 1000),
-                      model=str(getattr(llm, "used", "") or label_of(llm) or ""))
+                      model=str(route.get("used") or getattr(llm, "used", "") or label_of(llm) or ""), ok=True,
+                      **{k: route[k] for k in ("served", "provider", "ttft_ms", "weak") if route.get(k)},
+                      **({"grade": self._grade} if getattr(self, "_grade", "") else {}))
 
             if tool_calls:
                 # 有工具调用：先记录模型本轮的话（思考/计划），再逐个执行工具。
@@ -1957,6 +2016,8 @@ class Agent:
                 run.event("verification.finished", verdict=v["verdict"], reason=v["reason"],
                           problems=v["problems"], checks=v["checks"], by_model=v["by_model"],
                           **({"rechecked": v["rechecked"]} if v.get("rechecked") else {}))
+                if v.get("by_model") and v["verdict"] in (FAIL, PASS):
+                    self._judged(v["verdict"] == PASS)
                 if v["verdict"] == FAIL and repairs_left > 0 and not stopped():
                     repairs_left -= 1
                     emit(StepRecord("verify", {**v, "repairing": True}))
