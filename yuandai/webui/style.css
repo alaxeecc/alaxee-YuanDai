@@ -156,7 +156,8 @@ body:not([data-view=chat]) .seg { display: none; }
 .views { flex: 1; min-height: 0; position: relative; }
 .view { display: none; height: 100%; }
 .view.active { display: flex; flex-direction: column; animation: fade-up 360ms var(--ease-ui); }
-#view-memory.active, #view-settings.active, #view-tasks.active { overflow-y: auto; }
+/* 除了对话（它自己里面滚），每一页内容超出面板都能往下滚。以前是一页页点名，房间页（12-04 加了“她自己上网”变长）没点到，下面就看不到了 */
+.view.active:not(#view-chat) { overflow-y: auto; }
 
 /* ---------- 对话（聊天为主） ---------- */
 #view-chat { position: relative; }
@@ -1297,7 +1298,7 @@ body:not(.mode-her) .messages, body:not([data-view=chat]) .messages {
   .memory.task .task-acts { width: 100%; justify-content: flex-start; margin-top: 8px; }
 }
 /* 面板里的页面往下滚时，最上面一行在面板边上渐隐，不是被一刀切掉 */
-#view-memory.active, #view-settings.active, #view-tasks.active {
+.view.active:not(#view-chat) {
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 24px); mask-image: linear-gradient(180deg, transparent 0, #000 24px); }
 
 /* 记忆一行：“依据和来历”上下多给点击范围；“否定 / 拆开”平时淡出，鼠标移到这一行（或用键盘选中）才出现——
