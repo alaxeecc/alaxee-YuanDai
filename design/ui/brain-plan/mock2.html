@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>运行数据放在哪：顶栏、小面板、每条回答下面（草图）</title>
+<style>
+  body { margin: 0; background: radial-gradient(900px 600px at 80% -10%, #5a2f45, transparent 60%), #24161f; font-family: "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; color: #f7e9ef; }
+  .wrap { width: 1180px; margin: 0 auto; padding: 18px 0 26px; position: relative; }
+  .label { font-size: 12px; color: #c9a7b6; margin: 0 0 6px 4px; letter-spacing: .05em; }
+  .label b { color: #f28db8; font-weight: 600; margin-right: 6px; }
+  /* 顶栏 */
+  .bar { display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 14px; border-radius: 16px; background: rgba(48,28,40,.72); }
+  .who { font-size: 15px; letter-spacing: .1em; margin-right: auto; }
+  .who small { color: #c9a7b6; font-size: 11.5px; margin-left: 8px; letter-spacing: 0; }
+  .pill { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 999px; background: rgba(82,48,68,.85); border: 1px solid rgba(242,141,184,.5); font-size: 13px; box-shadow: 0 0 0 4px rgba(242,141,184,.08); }
+  .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: #4fd1b8; box-shadow: 0 0 8px #4fd1b8; }
+  .pill .spd { font-variant-numeric: tabular-nums; color: #ffd0e4; font-weight: 600; }
+  .pill .sep { opacity: .4; }
+  .pill .wave { display: inline-flex; gap: 2px; align-items: flex-end; height: 14px; }
+  .pill .wave i { width: 3px; border-radius: 2px; background: #f28db8; opacity: .8; }
+  .ico { width: 36px; height: 36px; border-radius: 50%; background: rgba(82,48,68,.7); }
+  /* 小面板 */
+  .pop { position: absolute; left: 520px; top: 98px; width: 420px; padding: 16px 18px 14px; border-radius: 18px; background: rgba(62,36,52,.97); border: 1px solid rgba(255,190,210,.18); box-shadow: 0 18px 50px rgba(0,0,0,.5); }
+  .pop:before { content: ""; position: absolute; top: -7px; left: 150px; width: 14px; height: 14px; background: rgba(62,36,52,.97); transform: rotate(45deg); border-left: 1px solid rgba(255,190,210,.18); border-top: 1px solid rgba(255,190,210,.18); }
+  .pop h5 { margin: 0; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .pop h5 span { font-size: 11.5px; font-weight: 400; color: #c9a7b6; }
+  .now { margin: 12px 0 4px; padding: 10px 12px; border-radius: 12px; background: rgba(79,209,184,.1); font-size: 12.5px; }
+  .now .row { display: flex; justify-content: space-between; margin-bottom: 6px; }
+  .prog { height: 7px; border-radius: 5px; background: rgba(255,255,255,.08); overflow: hidden; display: flex; }
+  .prog i { display: block; height: 100%; }
+  .nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 8px; }
+  .num { padding: 8px 10px; border-radius: 12px; background: rgba(255,255,255,.05); }
+  .num .k { font-size: 11.5px; color: #c9a7b6; }
+  .num .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .num .v small { font-size: 11.5px; font-weight: 400; color: #e3cbd8; margin-left: 2px; }
+  .mini { font-size: 11.5px; color: #c9a7b6; margin-top: 8px; }
+  .mbar { display: flex; height: 10px; border-radius: 6px; overflow: hidden; margin-top: 4px; }
+  .mbar i { display: block; height: 100%; }
+  .more { margin-top: 12px; font-size: 12.5px; color: #f2a6c8; text-align: right; }
+  /* 对话 */
+  .chat { margin-top: 26px; width: 470px; }
+  .msg { padding: 13px 16px; border-radius: 16px; background: rgba(82,48,68,.78); font-size: 14px; line-height: 1.7; }
+  .meta { margin: 6px 4px 0; font-size: 11.5px; color: #c9a7b6; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .meta b { font-weight: 600; color: #ffd0e4; font-variant-numeric: tabular-nums; }
+  .meta .tag { padding: 1px 8px; border-radius: 999px; background: rgba(255,190,210,.1); }
+  .tip { margin: 8px 4px 0; padding: 10px 12px; border-radius: 12px; background: rgba(36,20,30,.75); font-size: 12px; line-height: 1.7; color: #e3cbd8; border: 1px solid rgba(255,190,210,.12); }
+  .tip .stk { display: flex; height: 8px; border-radius: 5px; overflow: hidden; margin: 6px 0 4px; }
+  .user { margin: 0 0 12px auto; width: max-content; max-width: 360px; padding: 10px 14px; border-radius: 16px; background: linear-gradient(135deg,#e37cae,#f29a86); font-size: 14px; }
+  .cloud { margin-top: 22px; }
+  .note { width: 1180px; margin: 0 auto; font-size: 12px; color: #a68f9c; padding-bottom: 18px; }
+</style></head>
+<body>
+<div class="wrap">
+  <div class="label"><b>①</b>顶栏模型那颗胶囊：一直看得到。她在回答时，速度实时跳动</div>
+  <div class="bar">
+    <div class="who">远黛 <small>守夜 · 在卧室</small></div>
+    <div class="pill"><span class="dot"></span>本地 · Qwen4-35B<span class="sep">|</span>
+      <span class="wave"><i style="height:6px"></i><i style="height:11px"></i><i style="height:8px"></i><i style="height:13px"></i><i style="height:9px"></i></span>
+      <span class="spd">正在写 · 14 tok/s</span></div>
+    <div class="ico"></div><div class="ico"></div><div class="ico"></div><div class="ico"></div><div class="ico"></div>
+  </div>
+
+  <div class="pop">
+    <h5>本地模型 · 在运行 <span>点胶囊打开，再点一下收起</span></h5>
+    <div class="now">
+      <div class="row"><span>这一句：先读你的话和带上的背景</span><span>已用 64 秒</span></div>
+      <div class="prog"><i style="width:64%;background:#f6b28c"></i><i style="width:0%;background:#f29ac0"></i></div>
+      <div class="row" style="margin:6px 0 0"><span style="color:#c9a7b6">已读 12,400 / 19,269 token</span><span style="color:#c9a7b6">读完开始写</span></div>
+    </div>
+    <div class="nums">
+      <div class="num"><div class="k">写</div><div class="v">13<small>tok/s</small></div></div>
+      <div class="num"><div class="k">读</div><div class="v">179<small>tok/s</small></div></div>
+      <div class="num"><div class="k">上一句用了</div><div class="v">119<small>秒</small></div></div>
+    </div>
+    <div class="mini">显卡 16 GB：别的程序 6.5 · 模型 10 · 空着</div>
+    <div class="mbar"><i style="width:41%;background:#8e6b7c"></i><i style="width:56%;background:#4fd1b8"></i><i style="width:3%;background:rgba(255,255,255,.1)"></i></div>
+    <div class="mini">内存 32 GB：模型 19 · 别的 6 · 空着 7</div>
+    <div class="mbar"><i style="width:59%;background:#e6c27a"></i><i style="width:19%;background:#8e6b7c"></i><i style="width:22%;background:rgba(255,255,255,.1)"></i></div>
+    <div class="more">完整的运行情况 ›</div>
+  </div>
+
+  <div class="chat">
+    <div class="label" style="margin-top:4px"><b>②</b>每条回答下面一行小字：这一句是谁答的、多快、花了多久</div>
+    <div class="user">今晚帮我把下周的会排一下</div>
+    <div class="msg">排好了：周二上午十点和设计组，周四下午三点复盘……</div>
+    <div class="meta"><span class="tag">本地 · Qwen4-35B</span><span>写 <b>13 tok/s</b></span><span>读 <b>179 tok/s</b></span><span>共 <b>119 秒</b></span><span style="color:#f2a6c8">展开 ▾</span></div>
+    <div class="tip">时间花在哪：
+      <div class="stk"><i style="width:84%;background:#f6b28c"></i><i style="width:16%;background:#f29ac0"></i></div>
+      读你的话和背景 100 秒（新读 19,269 token，接着用上一句的 18,000）· 写 19 秒（388 token）· 没有先想<br>
+      用了 2 次工具：查日程、写日程</div>
+
+    <div class="cloud">
+      <div class="meta"><span class="tag">云端 · deepseek-v4.1-flash（magpie 分配的）</span><span>第一个字 <b>1.8 秒</b></span><span>写 <b>62 tok/s</b></span><span>共 <b>6 秒</b></span></div>
+    </div>
+  </div>
+</div>
+<div class="note">草图：①②在每个页面都能看到，③是设置里完整的那一页（另一张图）。数字取自他 12-06 的截图和云端记录，进度条那段是示意。</div>
+</body></html>
