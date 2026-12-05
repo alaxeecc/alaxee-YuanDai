@@ -29,7 +29,7 @@
   // 镜头站在星海边上往里看，前面的星云大、后面的小，满屏都是星，而不是远远看着一小团
   // yaw 0.88：镜头站在“聊过的事”和“她自己”中间往里看，开场时四片都不挡在“关于你”前后（之后星海转起来前后自然交替）
   var HOME = { tx: 0, ty: 0, tz: 0, yaw: 0.88, pitch: 0.24, dist: 70 };
-  function homeDistFor(sea) { return clamp(sea * 1.5, 44, 170); }
+  function homeDistFor(sea) { return clamp(sea * 1.6, 44, 170); }   // 转到最前面的那片也整个在画面里
 
   var THREE_SRC = "/static/vendor/three.min.js";
 
@@ -39,6 +39,9 @@
   function hash(s) {
     var h = 2166136261;
     for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    // 12-05 修：最后再搅一遍（murmur3 的 fmix32）。只用 FNV 的话，同一个 id 加不同尾巴（#t、#y、#r）算出来的数
+    // 几乎是死死连着的（相关 0.82，差一个常数），每片星云的星全排在一条弯线上——这就是“莫名其妙的形状”
+    h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16;
     return (h >>> 0) / 4294967295;
   }
   function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
@@ -65,7 +68,7 @@
   function kindGal(k) { return KIND_GAL[k] || "about"; }
   function galOf(gid) { return GALAXIES.filter(function (g) { return g.id === gid; })[0] || GALAXIES[0]; }
   // 一片星云多大：按体积长（立方根），几十颗和几百颗都不挤
-  function cloudRadius(n) { return clamp(4.6 * Math.cbrt(Math.max(1, n)), 5.5, 32); }
+  function cloudRadius(n) { return clamp(3.9 * Math.cbrt(Math.max(1, n)), 5, 28); }
 
   // 五片星云的中心和大小
   function cloudsFor(counts) {
@@ -81,7 +84,7 @@
 
   // 星云里的一颗：越新（越重要）越靠中心。方向是按 id 定的一个立体方向（稍扁的椭球，像真的星云），每次打开都在同一个地方
   function cloudAt(cl, u, id) {
-    var r = cl.R * (0.1 + 0.9 * Math.cbrt(u)) * (0.86 + 0.28 * hash(id + "#r"));
+    var r = cl.R * (0.08 + 0.92 * Math.pow(u, 0.42)) * (0.8 + 0.4 * hash(id + "#r"));   // 中间密、边上疏，没有硬边
     var yy = hash(id + "#y") * 2 - 1, th = hash(id + "#t") * TAU, ss = Math.sqrt(1 - yy * yy);
     return { x: cl.c[0] + Math.cos(th) * ss * r, y: cl.c[1] + yy * r * 0.62, z: cl.c[2] + Math.sin(th) * ss * r };
   }
@@ -445,7 +448,7 @@
         b.textContent = g.name + " · " + list.length;
         b.style.color = rgb(mixW(g.color, 0.4));
         box.appendChild(b);
-        self._labelAt.push({ gid: g.id, el: b, x: c.x, y: c.y, z: c.z, below: -(Math.max(3, far) * 0.62 + 2.5) });   // 名字写在那片星云上面
+        self._labelAt.push({ gid: g.id, n: list.length, el: b, x: c.x, y: c.y, z: c.z, below: -(Math.max(3, far) * 0.72 + 3) });   // 名字写在那片星云上面
       });
     },
 
@@ -469,7 +472,9 @@
         if (!m) return;
         var g = galOf(s.gid);
         var sizeK = s.core ? 1.35 : 1;
-        var rec = { m: m, gid: s.gid, pos: s.pos, color: g.color, sizeK: sizeK, created_at: s.created_at,
+        // 星等：真的星空里亮星少、暗星多。每颗一个固定的亮度（大多 0.6 上下，少数到 1.4），不再一样大
+        var mag = 0.58 + 0.85 * Math.pow(hash(s.id + "#m"), 3);
+        var rec = { m: m, gid: s.gid, pos: s.pos, color: g.color, sizeK: sizeK, created_at: s.created_at, mag: mag,
           haloK: clamp(Math.sqrt(36 / (per[s.gid] || 1)), 0.32, 1) };   // 一片里星越多，每颗的光晕越淡：几百颗叠起来也不糊成一团白
         // 和 2D 星图同一种画法（12-05 他：3D 不如 2D 好看）：外面一圈带颜色的光晕、带颜色的光、中间白亮的芯，亮的星有细光芒
         var tx = starTextures(THREE, self.mats, g.color);
@@ -507,7 +512,8 @@
         var line = new THREE.Line(geo, mat);
         line.frustumCulled = false;
         self.sky.add(line);
-        self.links.push({ a: l.a, b: l.b, line: line, mat: mat, base: base, sim: l.sim || 0 });
+        // 全景里只留同一片里短的那些（淡淡的）；跨星云的长线只在点开一端的星时才亮，不然几百根细线满屏乱穿
+        self.links.push({ a: l.a, b: l.b, line: line, mat: mat, base: base, sim: l.sim || 0, near: len < 14 ? 1 : 0 });
       });
 
       // 星云和星尘：每片星域底下一团柔光 + 顺着它的形状撒的细星尘，整片星海铺一层淡淡的银河盘——这才像“星海”
@@ -744,6 +750,7 @@
       var relIds = {};
       if (rel) rel.forEach(function (x) { relIds[x.id] = 1; });
       var nowS = Date.now() / 1000;
+      var pxK = 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(200, this._canvas.clientHeight || 600);   // 一个像素 / 距离
       sky.updateMatrixWorld();
       var wpos = this._wpos || (this._wpos = new THREE.Vector3());
       for (var i = 0; i < this.stars.length; i++) {
@@ -756,22 +763,24 @@
         var near = !!relIds[s.m.id];
         var dim = s.dim || 1;
         if (this.picked) dim *= isPick ? 1 : (near ? 0.9 : 0.5);
-        // 大小照 2D：越新越大越亮（bright 0.4~1），光晕跟着呼吸胀缩；屏幕上的大小基本恒定（unit 跟着距离走）
-        // 屏幕上的大小随远近变一点（不是完全恒定）：远处的星云是细碎的星点，推近了星真的变大、光晕铺开
-        var unit = 0.024 * Math.pow(dc, 0.62) * 3.24, bright = 0.4 + 0.6 * (fresh - 0.72) / 0.28;
-        var r = (0.62 + 0.5 * bright) * s.sizeK * (isPick ? 1.6 : 1);
+        // 12-05 晚再改（他看了真机截图：“不好看，也没感觉，看上去也很糟糕”）：每颗星就是一个清楚的光点。
+        // 大小按屏幕像素定（wpp = 这个距离上一个像素有多大）：远看是细碎、分得清的星点，光晕小而淡，
+        // 几百颗挤在一片里也不会叠成一团白；推近了才慢慢变大（grow），点开的那颗才有大光晕。
+        var wpp = dc * pxK, bright = 0.4 + 0.6 * (fresh - 0.72) / 0.28;
+        var grow = clamp(Math.pow(48 / Math.max(1, dc), 0.75), 1, 5);
+        var hov = this._hovered && this._hovered.id === s.m.id;
+        var big = (s.m.core ? 1.25 : 1) * (isPick ? 2.2 : (hov ? 1.5 : s.mag)) * grow * wpp;
         var hk = isPick ? 1 : s.haloK;
-        s.halo.scale.setScalar(unit * r * (5.6 + 1.4 * breath) * (0.55 + 0.45 * hk));
-        s.halo.material.opacity = clamp((0.36 + 0.26 * breath) * dim * hk, 0, 1);      // 叠在一起的不至于糊成一团白
-        s.body.scale.setScalar(unit * r * (2.4 + 0.25 * breath));
-        s.body.material.opacity = clamp(0.68 * dim * (0.6 + 0.4 * hk), 0, 1);
-        s.core.scale.setScalar(unit * r * (0.84 + 0.12 * breath));
-        s.core.material.opacity = clamp(1.1 * (0.6 + 0.4 * dim), 0, 1);
-        // 12-05 修：原来写的是 s.core——那是星芯的贴图对象，永远为真，于是每颗星都长了十字光芒
-        var showRay = s.m.core || isPick || (this._hovered && this._hovered.id === s.m.id) || (!this.picked && bright > 0.82);
-        s.ray.material.opacity += ((showRay ? (isPick ? 1 : (s.m.core ? 0.75 : 0.5)) * dim : 0) - s.ray.material.opacity) * 0.08;
+        s.halo.scale.setScalar((22 + 12 * bright) * (0.94 + 0.12 * breath) * (isPick ? 1.8 : 1) * big);
+        s.halo.material.opacity = clamp((isPick ? 0.55 : (0.08 + 0.06 * breath) * hk) * dim, 0, 1);
+        s.body.scale.setScalar((9 + 6 * bright) * (0.96 + 0.08 * breath) * big);
+        s.body.material.opacity = clamp((0.42 + 0.2 * bright) * dim, 0, 1);
+        s.core.scale.setScalar((4.2 + 3.2 * bright) * big);
+        s.core.material.opacity = clamp((0.45 + 0.4 * bright) * (0.75 + 0.25 * Math.min(1.4, s.mag)) * (0.55 + 0.45 * dim) * (0.9 + 0.1 * breath), 0, 1);
+        var showRay = s.m.core || isPick || hov;
+        s.ray.material.opacity += ((showRay ? (isPick ? 0.9 : (s.m.core ? 0.55 : 0.5)) * dim : 0) - s.ray.material.opacity) * 0.08;
         s.ray.visible = s.ray.material.opacity > 0.01;
-        s.ray.scale.setScalar(unit * r * (s.m.core ? 4.8 : 3.4) * (0.85 + 0.25 * breath));
+        s.ray.scale.setScalar((s.m.core ? 30 : 24) * (0.9 + 0.15 * breath) * big);
         s.ray.material.rotation = (i % 5) * 0.7 + (this._reduce ? 0 : time * 0.05);
       }
 
@@ -779,7 +788,7 @@
       var anyPick = !!this.picked;
       this.links.forEach(function (l) {
         // 点开一颗时只亮它自己的线，别的线几乎收掉（不然长线满屏乱穿）
-        var want = l.on ? clamp(l.base * 4, 0.18, 0.42) : (anyPick ? l.base * 0.2 : l.base * 0.35);
+        var want = l.on ? clamp(l.base * 4, 0.18, 0.42) : (anyPick ? 0 : l.base * 0.35 * l.near);
         l.mat.opacity += (want - l.mat.opacity) * 0.12;
       });
 
@@ -820,21 +829,25 @@
         var L = this._labelAt[i];
         v.set(L.x, L.y, L.z).applyMatrix4(this.sky.matrixWorld).addScaledVector(up, -L.below).project(cam);
         var off = v.z > 1 || v.x < -1.1 || v.x > 1.1 || v.y < -1.1 || v.y > 1.1;
-        L.el.style.opacity = off ? 0 : String(this._gal === L.gid ? 0.95 : alpha);
-        L.el.style.pointerEvents = off || this.picked ? "none" : "auto";
+        L.want = off ? 0 : (this._gal === L.gid ? 0.95 : alpha);
         L.sx = (v.x * 0.5 + 0.5) * w; L.sy = (-v.y * 0.5 + 0.5) * h; L.sz = v.z; L.off = off;
         if (!off) L.el.style.transform = "translate(" + L.sx.toFixed(1) + "px," + L.sy.toFixed(1) + "px) translate(-50%,-50%)";
       }
-      // 转到一片在另一片后面时，两个名字会叠在一起：后面那片的名字先藏起来（转开了再出来）
+      // 转到一片和另一片叠在一起时，两个名字会压在一起：星少的那片先不写名字（转开了再出来）。
+      // 12-05 修：原来先写上透明度、再改成 0，每帧两次，CSS 的淡入淡出一直从头开始，两个名字都半透明地叠着
       for (var a = 0; a < this._labelAt.length; a++) {
         for (var b = a + 1; b < this._labelAt.length; b++) {
           var A = this._labelAt[a], B = this._labelAt[b];
           if (A.off || B.off) continue;
           if (Math.abs(A.sx - B.sx) < (A.el.offsetWidth + B.el.offsetWidth) / 2 + 8 && Math.abs(A.sy - B.sy) < 24) {
-            var back = A.sz > B.sz ? A : B;
-            back.el.style.opacity = 0; back.el.style.pointerEvents = "none";
+            (A.n === B.n ? (A.sz > B.sz ? A : B) : (A.n < B.n ? A : B)).want = 0;
           }
         }
+      }
+      for (var c = 0; c < this._labelAt.length; c++) {
+        var Lc = this._labelAt[c], o = String(Lc.want), pe = Lc.want && !this.picked ? "auto" : "none";
+        if (Lc.el.style.opacity !== o) Lc.el.style.opacity = o;                 // 只在变了的时候写，淡入淡出才走得完
+        if (Lc.el.style.pointerEvents !== pe) Lc.el.style.pointerEvents = pe;
       }
     },
 
@@ -972,18 +985,18 @@
     GALAXIES.forEach(function (g) {
       var cl = clouds[g.id];
       if (!count[g.id] || !cl) return;
-      var c = cl.c, R = cl.R, gc = g.color, i, n = Math.min(2600, 500 + count[g.id] * 9);
+      var c = cl.c, R = cl.R, gc = g.color, i, n = Math.min(1600, 360 + count[g.id] * 5);
       // 星云里的细星尘：中间密、往外淡（高斯），稍扁；颜色在这一类的颜色和白之间
       for (i = 0; i < n; i++) {
         var k = 0.42 + 0.25 * rnd();
-        put(c[0] + gauss() * R * k, c[1] + gauss() * R * k * 0.62, c[2] + gauss() * R * k, mixW(gc, rnd() * 0.55), 0.55 + rnd() * 1.1, 0.18 + rnd() * 0.42);
+        put(c[0] + gauss() * R * k, c[1] + gauss() * R * k * 0.62, c[2] + gauss() * R * k, mixW(gc, rnd() * 0.3), 0.5 + rnd() * 0.9, 0.08 + rnd() * 0.24);
       }
       // 星云本身：几团大小不一、互相错开的柔光叠起来（不是一个圆球），颜色略有深浅
       var lobes = 3 + Math.round(R / 6);
-      glows.push([c[0], c[1], c[2], R * 2.3, gc, 0.2]);
+      glows.push([c[0], c[1], c[2], R * 2.6, gc, 0.15]);
       for (i = 0; i < lobes; i++) {
         var tint = i % 2 ? mixW(gc, 0.25) : [Math.round(gc[0] * 0.85), Math.round(gc[1] * 0.75), Math.min(255, Math.round(gc[2] * 1.05))];
-        glows.push([c[0] + gauss() * R * 0.45, c[1] + gauss() * R * 0.22, c[2] + gauss() * R * 0.45, R * (0.9 + rnd() * 1.1), tint, 0.08 + rnd() * 0.07]);
+        glows.push([c[0] + gauss() * R * 0.45, c[1] + gauss() * R * 0.22, c[2] + gauss() * R * 0.45, R * (0.9 + rnd() * 1.1), tint, 0.05 + rnd() * 0.05]);
       }
       // 和“关于你”之间的一道星尘桥：星云之间是连着的，一整片星海
       if (g.id !== "about" && clouds.about) {
@@ -996,7 +1009,7 @@
       }
     });
     // 整片星海裹在一团立体的暖白星雾里：中间密、往外淡，有厚度（转起来近的星从远的前面滑过去，看得出纵深）
-    for (var k = 0; k < 4200; k++) {
+    for (var k = 0; k < 5600; k++) {
       var rr = Math.min(sea * 1.9, sea * 0.15 + -Math.log(Math.max(1e-4, rnd())) * sea * 0.55), aa = rnd() * TAU, yy = rnd() * 2 - 1, ss = Math.sqrt(1 - yy * yy);
       put(Math.cos(aa) * ss * rr, yy * rr * 0.55, Math.sin(aa) * ss * rr, [255, 236, 248], 0.5 + rnd() * 0.9, 0.1 + rnd() * 0.26);
     }
@@ -1231,6 +1244,6 @@
   Sky.__pure = {
     homeState: homeState, cameraPlan: cameraPlan, stepState: stepState, camPosition: camPosition, turnInPlace: turnInPlace,
     layout: layout, relate: relate, kindGal: kindGal, galaxies: GALAXIES, cloudsFor: cloudsFor, cloudRadius: cloudRadius, homeDistFor: homeDistFor, SPIN: SPIN, HOME: HOME,
-    SKY_TURN: SKY_TURN, ORBIT_TURN: ORBIT_TURN, RATE: RATE,
+    SKY_TURN: SKY_TURN, ORBIT_TURN: ORBIT_TURN, RATE: RATE, hash: hash,
   };
 })();
