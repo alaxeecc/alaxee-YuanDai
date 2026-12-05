@@ -224,3 +224,78 @@ def test_logging_in_on_a_fresh_install_restores_his_setup(shim, tmp_path):
     s = c.get("/api/pi").json()["settings_sync"]
     assert "API Key 和各种 Token" in s["restored"] and any(i["synced"] for i in s["items"])
     state.pi.stop()
+
+
+def test_her_skills_methods_and_reminders_follow_the_account(shim, tmp_path):
+    """12-05 他：“不是只有我指定过的那些才同步……属于个人的私有的设置都应该能同步”。
+    新电脑登录：技能（整个文件夹，连脚本、非文字文件）、她做事的心得、提醒都回来。"""
+    a, sa, _ = machine(shim, tmp_path / "A", first=True)
+    write(tmp_path / "A" / "skills" / "填表" / "SKILL.md", "---\nname: 填表\n---\n先问清楚再填\n")
+    write(tmp_path / "A" / "skills" / "填表" / "scripts" / "fill.py", "print('ok')\n")
+    (tmp_path / "A" / "skills" / "填表" / "icon.bin").write_bytes(b"\x00\xff\x10")
+    write(tmp_path / "A" / "skills" / "填表" / "evals" / "big.json", "{}")          # 自测的不带
+    write(tmp_path / "A" / "improve" / "active.json", '{"version": 2, "rules": ["先给结论"]}')
+    write(tmp_path / "A" / "reminders.json", '{"items": [{"id": "r1", "what": "交报告", "status": "pending"}]}')
+    assert {"skills_files", "guidance", "reminders"} <= set(sa.sync(a.client)["pushed"])
+
+    b, sb, applied = machine(shim, tmp_path / "B")
+    assert {"skills_files", "guidance", "reminders"} <= set(sb.sync(b.client)["pulled"])
+    sk = tmp_path / "B" / "skills" / "填表"
+    assert (sk / "SKILL.md").read_text(encoding="utf-8").endswith("先问清楚再填\n")
+    assert (sk / "scripts" / "fill.py").read_text(encoding="utf-8") == "print('ok')\n"
+    assert (sk / "icon.bin").read_bytes() == b"\x00\xff\x10"
+    assert not (sk / "evals").exists()
+    assert "先给结论" in (tmp_path / "B" / "improve" / "active.json").read_text(encoding="utf-8")
+    assert "交报告" in (tmp_path / "B" / "reminders.json").read_text(encoding="utf-8")
+    assert sb.sync(b.client) == {"pulled": [], "pushed": []}                         # 再同步：不来回推
+
+    # B 上删了一个脚本、加了一个技能 → A 拉下来也一样
+    (sk / "scripts" / "fill.py").unlink()
+    write(tmp_path / "B" / "skills" / "记账" / "SKILL.md", "---\nname: 记账\n---\n")
+    assert sb.sync(b.client)["pushed"] == ["skills_files"]
+    assert sa.sync(a.client)["pulled"] == ["skills_files"]
+    assert not (tmp_path / "A" / "skills" / "填表" / "scripts" / "fill.py").exists()
+    assert (tmp_path / "A" / "skills" / "记账" / "SKILL.md").is_file()
+    assert (tmp_path / "A" / "skills" / "填表" / "evals" / "big.json").is_file()        # 本机自测的不动
+
+
+def test_pulled_reminders_are_not_overwritten_by_the_old_copy_in_memory(tmp_path):
+    from yuandai.reminders import Reminders
+    r = Reminders(tmp_path / "reminders.json")
+    r.add("交报告", in_minutes=60)
+    time.sleep(0.01)
+    write(tmp_path / "reminders.json", '{"items": [{"id": "x1", "what": "另一台电脑加的", "status": "pending", "due": 4102444800}]}',
+          mtime=time.time() + 5)
+    assert [x["what"] for x in r.pending()] == ["另一台电脑加的"]
+    r.add("再加一条", in_minutes=30)
+    assert "另一台电脑加的" in (tmp_path / "reminders.json").read_text(encoding="utf-8")
+
+
+def test_every_thing_in_the_data_folder_is_decided_sync_or_not():
+    """防漏：程序往数据目录里放的每一样（data_dir / "名字"），要么在 SYNCED，要么在 NOT_SYNCED 写明为什么。
+    以后谁加了新的设置文件忘了想同不同步，这里会红。"""
+    import re
+    from pathlib import Path
+    root = Path(cs.__file__).resolve().parent
+    found = set()
+    pat = re.compile(r"data_dir\)?\s*/\s*\"([A-Za-z0-9_.\-]+)\"")
+    for f in root.rglob("*.py"):
+        found |= set(pat.findall(f.read_text(encoding="utf-8")))
+    synced = {(r or ".env").split("/")[0] for _, r, _ in cs.SYNCED}
+    missing = sorted(found - synced - set(cs.NOT_SYNCED))
+    assert not missing, f"这些没决定同不同步：{missing}（加到 cloud_settings.SYNCED 或 NOT_SYNCED）"
+    assert {"skills", "improve", "reminders.json", "mcp.json", "platforms.json"} <= synced
+
+
+def test_first_skill_sync_on_a_used_computer_merges_instead_of_deleting(shim, tmp_path):
+    """两台电脑各自已经装了技能，第一次同步技能：合起来，不能把后同步那台独有的技能删掉。"""
+    a, sa, _ = machine(shim, tmp_path / "A", first=True)
+    write(tmp_path / "A" / "skills" / "甲" / "SKILL.md", "甲\n")
+    sa.sync(a.client)
+    write(tmp_path / "B" / "skills" / "乙" / "SKILL.md", "乙\n")
+    b, sb, _ = machine(shim, tmp_path / "B")
+    sb.sync(b.client)
+    assert (tmp_path / "B" / "skills" / "甲" / "SKILL.md").is_file() and (tmp_path / "B" / "skills" / "乙" / "SKILL.md").is_file()
+    assert "skills_files" in sb.sync(b.client)["pushed"]                          # 合好的发上去
+    sa.sync(a.client)
+    assert (tmp_path / "A" / "skills" / "乙" / "SKILL.md").is_file()

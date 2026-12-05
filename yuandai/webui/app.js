@@ -1964,7 +1964,10 @@ function renderSky() {
     skyMounted = true;
     MemSky.mount(skyRoot, {
       onOpen: (m) => { if (skyRoot.dataset.open === "1") skyShow(m); else skyOpen(true); },
-      onMode: ({ picked, follow }) => { const b = $("#sky-follow"); b.hidden = !picked; b.setAttribute("aria-pressed", follow ? "true" : "false"); },
+      onMode: ({ picked, follow, away }) => {
+        const b = $("#sky-follow"); b.hidden = !picked; b.setAttribute("aria-pressed", follow ? "true" : "false");
+        $("#sky-back").hidden = !(picked || away);          // 点开一颗星、或飞到某片星域后出现“← 回到星海”
+      },
     });
     try { if (localStorage.getItem("yuandai-sky-open") === "1") skyOpen(true); } catch (_) { /* 无痕模式 */ }
   }
@@ -1978,6 +1981,7 @@ function renderSky() {
 $("#sky-open").addEventListener("click", () => skyOpen(true));
 $("#sky-close").addEventListener("click", () => skyOpen(false));
 $("#sky-card-x").addEventListener("click", () => { $("#sky-card").hidden = true; MemSky.unpick(); });
+$("#sky-back").addEventListener("click", () => { $("#sky-card").hidden = true; MemSky.unpick(); });
 $("#sky-search").addEventListener("input", () => renderSky());
 $("#sky-follow").addEventListener("click", () => MemSky.setFollow(!MemSky.follow));
 document.addEventListener("keydown", (e) => {

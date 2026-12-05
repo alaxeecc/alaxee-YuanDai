@@ -123,10 +123,22 @@ class Reminders:
         self.clock = clock
         self._lock = threading.RLock()
         self._items: list[dict] | None = None
+        self._stamp: tuple[float, int] | None = None     # 读进来时文件的修改时间和大小
+
+    def _file_stamp(self) -> tuple[float, int] | None:
+        try:
+            st = self.path.stat()
+            return (st.st_mtime, st.st_size)
+        except OSError:
+            return None
 
     # ---------- 存取 ----------
     def _load(self) -> list[dict]:
+        # 文件被别处换掉了（12-05 起提醒跟着账号同步：另一台电脑上加的提醒拉下来了）→ 重新读，不拿旧的盖回去
+        if self._items is not None and self._file_stamp() != self._stamp:
+            self._items = None
         if self._items is None:
+            self._stamp = self._file_stamp()
             try:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
                 self._items = [x for x in data.get("items", []) if isinstance(x, dict) and x.get("id")]
@@ -143,6 +155,7 @@ class Reminders:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump({"items": items}, f, ensure_ascii=False, indent=1)
         os.replace(tmp, self.path)
+        self._stamp = self._file_stamp()
 
     def _new_id(self) -> str:
         ids = {x["id"] for x in self._load()}

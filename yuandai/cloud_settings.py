@@ -4,7 +4,9 @@
 
 同步什么（每样是本机的一个文件，原文整份存，见 SYNCED）：网页里存的设置（模型、声音、房间、网络……）、API Key 和各种 Token（.env）、
 外部服务（MCP）、她接的平台、Skills 开关、怎么叫他、朗读服务器、界面上的偏好，还有赚钱项目和账本。
-不同步：窗口位置这类跟着这台电脑的、记忆和任务（另有云端记忆那套）、聊天记录、日志、模型文件。
+12-05 他又说：“不是只有我指定过的那些才同步……按逻辑看，属于个人的、私有的设置都应该能同步”。于是把数据目录里每一样都过了一遍：
+另外补上她的技能（data/skills 整个文件夹，他装的和她自己写的）、她做事的心得（improve/active.json）、提醒和她答应他的事（reminders.json）。
+不同步的每一样都写在 NOT_SYNCED 里、说明为什么；以后谁往数据目录加新东西，`tests/test_cloud_settings.py` 会要求在这两张表里选一边。
 
 怎么同步（云端：pi.settings，迁移 memory/supabase/migrations/20261204170000_pi_settings.sql）：
 - 每样在云端只有“现在这份”和一个版本号 rev；本机记着上次和云端对上时的 rev 和本机文件的指纹（data/pi/settings_sync.json）。
@@ -45,12 +47,43 @@ SYNCED: list[tuple[str, str | None, str]] = [
     ("ventures", "ventures/ventures.json", "赚钱项目和账本"),
     ("venture_lessons", "ventures/lessons.json", "赚钱的经验"),
     ("venture_terms", "ventures/terms.json", "赚钱项目的约定"),
+    ("skills_files", "skills/", "她的技能（你装的和她自己写的）"),      # 以 / 结尾：整个文件夹打成一份
+    ("guidance", "improve/active.json", "她做事的心得"),
+    ("reminders", "reminders.json", "提醒和她答应你的事"),
 ]
+# 数据目录里不同步的（每样写明为什么）。加新东西时在 SYNCED / NOT_SYNCED 里二选一，测试会查
+NOT_SYNCED: dict[str, str] = {
+    "memory": "记忆和整理记录：走云端记忆那套（pi_cloud），不在这里",
+    "pi": "云端账号自己的状态和备份",
+    "tasks": "任务过程：走云端任务记录那套",
+    "chats": "聊天记录：太大，按计划不同步",
+    "files": "聊天里发的附件：跟着聊天记录",
+    "media": "生成的语音、图片缓存",
+    "logs": "日志", "diagnostics": "出错时的诊断包", "usage": "花费流水（总账另有云端统计）",
+    "checkup": "每天体检的结果（云端另有一份）",
+    "desktop": "窗口位置、这台电脑的网页缓存",
+    "session.json": "这台电脑的登录状态",
+    "api_health.json": "这台电脑连各家接口的好坏，换台电脑要重新测",
+    "free_pool.json": "免费模型的探测结果，会自己重新测",
+    "brain": "本机模型文件（几个 GB）", "voice": "语音模型文件（朗读服务器的设置另外同步）",
+    "singer": "唱歌的模型和缓存", "tools": "下载的小工具（git 等）",
+    "jobs": "后台命令的输出", "workbench": "改文件前的副本，只对这台电脑上的文件有用",
+    "mcp-files": "共用浏览器存下的文件", "self_repair": "改自己程序时的副本",
+    "skill-evals": "技能的自测结果，会重新跑", "evals": "考试成绩单（她学到的进记忆、会同步）",
+    "evolve": "自己练习的题和过程；学到的做事方法进记忆（会同步），这里只是过程",
+    "world": "她此刻在哪个房间、在做什么：是她当下的状态，不是设置",
+    "mood.json": "她此刻的心情", "patience.json": "她此刻的耐心", "later.json": "这一轮聊天里“等会儿再说”的话",
+    "stickers": "她收藏的表情包（图片，可能很大）。以后要同步再单独做",
+    "ue_token.txt": "UE 连接口令（UE 已冻结）",
+    "latest": "不在数据目录里：本机自动备份（keepsafe）放最近一份的地方",
+}
+SKILL_SKIP = {"evals", ".git", "__pycache__", "node_modules", ".venv"}
+SKILL_FILE_MAX = 1_000_000                               # 技能里单个文件超过这个不带（大模型文件之类）
 PRIVATE = {"env", "tts_remote", "platforms", "mcp"}      # 里面有密钥：写到本机时只给自己读写
 SLOW = {"ventures": 600.0, "venture_lessons": 600.0}     # 一直在变的：最多多久发一次（秒）
 MAX_BODY = 7_500_000
 KEEP_BACKUPS = 5
-ASK_ON_CONFLICT = {"env", "mcp", "platforms"}            # 两边都改了：等他点一下用哪份，不自动按新旧定
+ASK_ON_CONFLICT = {"env", "mcp", "platforms", "skills_files"}   # 技能里有会在他电脑上跑的脚本            # 两边都改了：等他点一下用哪份，不自动按新旧定
 # 跟着这台电脑的设置：发上去时拿掉，拉下来时保留本机的
 LOCAL_ONLY_KEYS = ("data_dir",)
 
@@ -107,6 +140,74 @@ def _incoming(name: str, text: str, local: str | None) -> str:
         yaml.safe_dump(data, allow_unicode=True, sort_keys=False)
 
 
+def read_folder(root: Path) -> tuple[str | None, float]:
+    """整个文件夹 → 一份文字（JSON：相对路径 → 内容；不是文字的用 b64: 开头）。没有这个文件夹 / 是空的 → None。
+    顺序固定，同样的文件夹每次得到一模一样的一份（指纹才对得上）。"""
+    import base64
+    import json
+    if not root.is_dir():
+        return None, 0.0
+    files: dict[str, str] = {}
+    newest = 0.0
+    for p in sorted(root.rglob("*")):
+        rel = p.relative_to(root)
+        if not p.is_file() or any(part in SKILL_SKIP for part in rel.parts):
+            continue
+        try:
+            st = p.stat()
+            if st.st_size > SKILL_FILE_MAX:
+                continue
+            raw = p.read_bytes()
+        except OSError:
+            continue
+        try:
+            files[rel.as_posix()] = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            files[rel.as_posix()] = "b64:" + base64.b64encode(raw).decode("ascii")
+        newest = max(newest, st.st_mtime)
+    if not files:
+        return None, 0.0
+    return json.dumps({"files": files}, ensure_ascii=False, sort_keys=True), newest
+
+
+def write_folder(root: Path, body: str, prune: bool = True) -> None:
+    """一份文字 → 文件夹：照着写，那份里没有的文件删掉（覆盖前 sync 已经把整份原样备份过）。
+    路径只认文件夹里面的（带 .. 或绝对路径的跳过），跳过的子目录（evals 等）不碰。"""
+    import base64
+    import json
+    data = json.loads(body)
+    files = data.get("files") if isinstance(data, dict) else None
+    if not isinstance(files, dict):
+        raise ValueError("技能那份格式不对")
+    root.mkdir(parents=True, exist_ok=True)
+    keep: set[Path] = set()
+    for rel, text in files.items():
+        parts = Path(str(rel)).parts
+        if not parts or Path(str(rel)).is_absolute() or ".." in parts or any(x in SKILL_SKIP for x in parts):
+            continue
+        dest = root.joinpath(*parts)
+        raw = base64.b64decode(text[4:]) if str(text).startswith("b64:") else str(text).encode("utf-8")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if dest.is_file() and dest.read_bytes() == raw:
+                keep.add(dest)
+                continue
+        except OSError:
+            pass
+        tmp = dest.with_name(dest.name + ".sync-tmp")
+        tmp.write_bytes(raw)
+        os.replace(tmp, dest)
+        keep.add(dest)
+    for p in (sorted(root.rglob("*"), reverse=True) if prune else []):
+        rel = p.relative_to(root)
+        if any(part in SKILL_SKIP for part in rel.parts):
+            continue
+        if p.is_file() and p not in keep and p.stat().st_size <= SKILL_FILE_MAX:
+            p.unlink()
+        elif p.is_dir() and not any(p.iterdir()):
+            p.rmdir()
+
+
 class SettingsSync:
     def __init__(self, data_dir: Path, env_path: Path, on_applied: Callable[[list[str]], None] | None = None,
                  device: str = "", clock: Callable[[], float] = time.time):
@@ -127,6 +228,8 @@ class SettingsSync:
 
     def read(self, name: str) -> tuple[str | None, float]:
         p = self.path(name)
+        if p.name and str(next(r for n, r, _ in SYNCED if n == name) or "").endswith("/"):
+            return read_folder(p)
         try:
             return p.read_bytes().decode("utf-8"), p.stat().st_mtime
         except FileNotFoundError:
@@ -134,6 +237,13 @@ class SettingsSync:
         except (OSError, UnicodeDecodeError) as e:
             self._problem(name, f"读不了本机的文件：{e}")
             return None, 0.0
+
+    def _put_local(self, name: str, body: str, merge: bool = False) -> None:
+        p = self.path(name)
+        if str(next(r for n, r, _ in SYNCED if n == name) or "").endswith("/"):
+            write_folder(p, body, prune=not merge)
+        else:
+            _write(p, body, private=name in PRIVATE)
 
     def _state(self) -> dict:
         import json
@@ -172,6 +282,7 @@ class SettingsSync:
         pull: list[str] = []
         push: list[tuple[str, str, str, int, bool]] = []      # 名字, 发的内容, 本机指纹, base_rev, force
         asks: dict[str, dict] = {}
+        first: set[str] = set()
         for name, _, _ in SYNCED:
             text, mtime = self.read(name)
             mine = st.get(name)
@@ -186,6 +297,8 @@ class SettingsSync:
                 continue
             if mine is None or text is None:
                 pull.append(name)                                     # 新电脑 / 本机没有：用云端的
+                if mine is None:
+                    first.add(name)
                 continue
             local_changed = lsha != mine.get("local")
             cloud_changed = c["rev"] != mine.get("rev")
@@ -214,8 +327,10 @@ class SettingsSync:
                 body = _incoming(name, body, local)
                 if local is not None and local != body:
                     self._backup(name, local)
+                # 文件夹（技能）第一次和云端对上、本机已经有一些：两边合起来，不删本机独有的（合好的下次发上去）
+                merge = name in first and local is not None and name.endswith("_files")
                 if local != body:
-                    _write(self.path(name), body, private=name in PRIVATE)
+                    self._put_local(name, body, merge=merge)
                     pulled.append(name)
                 st[name] = {"rev": x["rev"], "local": sha(body), "pushed_at": now}
         pushed: list[str] = []
@@ -273,7 +388,7 @@ class SettingsSync:
             body = _incoming(name, x["body"], local)
             if local is not None and local != body:
                 self._backup(name, local)
-            _write(self.path(name), body, private=name in PRIVATE)
+            self._put_local(name, body)
             st[name] = {"rev": x["rev"], "local": sha(body), "pushed_at": now}
             self.status.update(restored=[name], restored_at=now)
             if self.on_applied:
