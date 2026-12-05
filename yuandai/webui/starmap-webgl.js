@@ -18,8 +18,9 @@
   "use strict";
 
   var TAU = Math.PI * 2;
-  var SKY_TURN = 1980;      // 星海自转一圈：33 分钟（主人原话里的“33 分钟一圈”）
-  var ORBIT_TURN = 600;     // 点开之后绕着那颗星转一圈：10 分钟
+  // 12-05 晚他：“动态不够，速度也慢，不是很明显”——原来 33 分钟一圈几乎看不出在转，改成 6 分钟一圈
+  var SKY_TURN = 360;       // 星海自转一圈：6 分钟
+  var ORBIT_TURN = 300;     // 点开之后绕着那颗星转一圈：5 分钟
   var RATE = 0.32;          // 每帧逼近的速率：和 starmap.js 的 ease(cur, goal, 1-exp(-dt/0.32)) 同一口径
   // 12-05 他：“旋转方向怪，调成逆时针”。星海绕竖直轴转：从上往下看是逆时针（three 的 rotation.y 增大 = 从上看逆时针），
   // 画面上近处往右、远处往左。旋臂按逆时针转的样子往后拖（越往外角度越小），不再是看着像顺时针的风车
@@ -757,7 +758,7 @@
         var s = this.stars[i];
         wpos.set(s.pos.x, s.pos.y, s.pos.z).applyMatrix4(sky.matrixWorld);
         var dc = camera.position.distanceTo(wpos);
-        var breath = this._reduce ? 0.6 : 0.5 + 0.5 * Math.sin(time * TAU / (5.5 + (i % 7) * 0.7) + i);
+        var breath = this._reduce ? 0.6 : 0.5 + 0.5 * Math.sin(time * TAU / (3.6 + (i % 7) * 0.6) + i);
         var fresh = 0.72 + 0.28 * Math.exp(-Math.max(0, nowS - s.created_at) / 86400 / 60);  // 越新越亮
         var isPick = this.picked && this.picked.id === s.m.id;
         var near = !!relIds[s.m.id];
@@ -772,11 +773,11 @@
         var big = (s.m.core ? 1.25 : 1) * (isPick ? 2.2 : (hov ? 1.5 : s.mag)) * grow * wpp;
         var hk = isPick ? 1 : s.haloK;
         s.halo.scale.setScalar((22 + 12 * bright) * (0.94 + 0.12 * breath) * (isPick ? 1.8 : 1) * big);
-        s.halo.material.opacity = clamp((isPick ? 0.55 : (0.08 + 0.06 * breath) * hk) * dim, 0, 1);
-        s.body.scale.setScalar((9 + 6 * bright) * (0.96 + 0.08 * breath) * big);
+        s.halo.material.opacity = clamp((isPick ? 0.55 : (0.06 + 0.1 * breath) * hk) * dim, 0, 1);
+        s.body.scale.setScalar((9 + 6 * bright) * (0.9 + 0.2 * breath) * big);
         s.body.material.opacity = clamp((0.42 + 0.2 * bright) * dim, 0, 1);
         s.core.scale.setScalar((4.2 + 3.2 * bright) * big);
-        s.core.material.opacity = clamp((0.45 + 0.4 * bright) * (0.75 + 0.25 * Math.min(1.4, s.mag)) * (0.55 + 0.45 * dim) * (0.9 + 0.1 * breath), 0, 1);
+        s.core.material.opacity = clamp((0.45 + 0.4 * bright) * (0.75 + 0.25 * Math.min(1.4, s.mag)) * (0.55 + 0.45 * dim) * (0.8 + 0.2 * breath), 0, 1);
         var showRay = s.m.core || isPick || hov;
         s.ray.material.opacity += ((showRay ? (isPick ? 0.9 : (s.m.core ? 0.55 : 0.5)) * dim : 0) - s.ray.material.opacity) * 0.08;
         s.ray.visible = s.ray.material.opacity > 0.01;
@@ -1026,11 +1027,14 @@
         "attribute vec3 aColor; attribute float aSize; attribute float aAlpha; attribute float aPhase;",
         "uniform float uTime; uniform float uPR; uniform float uFade; varying vec3 vC; varying float vA;",
         "void main(){",
-        "  vec4 mv = modelViewMatrix * vec4(position,1.0);",
+        // 星尘自己也在飘：每粒绕着原位慢慢画小圈（各自快慢、方向不同），整片星海看着是活的
+        "  float sp = 0.18 + 0.3 * fract(aPhase * 3.71);",
+        "  vec3 p = position + vec3(sin(uTime * sp + aPhase), 0.6 * cos(uTime * sp * 0.8 + aPhase * 1.7), cos(uTime * sp * 1.1 + aPhase)) * 0.9;",
+        "  vec4 mv = modelViewMatrix * vec4(p,1.0);",
         "  gl_Position = projectionMatrix * mv;",
         "  gl_PointSize = clamp(aSize * uPR * (300.0 / max(1.0,-mv.z)), 1.0, 6.0);",
         // 飞进一颗星时，贴着镜头的星尘淡掉（不然满屏粉色的大点，看不清点开的那颗）
-        "  vC = aColor; vA = aAlpha * uFade * (0.7 + 0.3 * sin(uTime * 0.6 + aPhase)) * smoothstep(3.0, 26.0, -mv.z);",
+        "  vC = aColor; vA = aAlpha * uFade * (0.45 + 0.55 * (0.5 + 0.5 * sin(uTime * (0.8 + 1.4 * fract(aPhase * 5.3)) + aPhase))) * smoothstep(3.0, 26.0, -mv.z);",
         "}",
       ].join("\n"),
       fragmentShader: [
@@ -1156,7 +1160,9 @@
           "  vec4 mv = modelViewMatrix * vec4(position,1.0);",
           "  gl_Position = projectionMatrix * mv;",
           "  gl_PointSize = aSize * uPR * (150.0 / max(1.0,-mv.z));",
-          "  vA = 0.62 + 0.38 * (0.5 + 0.5 * sin(uTime * 0.35 + aPhase));",
+          // 远星一闪一闪：每颗快慢不同（1~3.5 秒一下），亮的时候亮、暗的时候几乎看不见
+        "  float tw = 0.5 + 0.5 * sin(uTime * (1.8 + 4.2 * fract(aPhase * 7.13)) + aPhase);",
+        "  vA = 0.25 + 0.75 * tw * tw;",
           "}",
         ].join("\n"),
         fragmentShader: [
@@ -1174,11 +1180,38 @@
       layers.push({ pts: pts, mat: mat, spin: spin });
       return pts;
     }
+    // 流星：隔几秒从远处划过一道（贴在镜头前方，不跟着星海转）
+    function meteorTexture() {
+      // 细细一道：尾巴淡、头亮，上下是柔的（不是一根有棱角的棍子）
+      var W = 512, H = 32, c = document.createElement("canvas"); c.width = W; c.height = H;
+      var g = c.getContext && c.getContext("2d");
+      if (!g) return null;
+      var img = g.createImageData(W, H), d = img.data;
+      for (var x = 0; x < W; x++) {
+        var u = x / (W - 1), along = Math.pow(u, 2.2) * (u > 0.97 ? (1 - u) / 0.03 * 0.6 + 0.4 : 1), wid = 1.2 + 2.2 * u;
+        for (var y = 0; y < H; y++) {
+          var dy = (y - H / 2 + 0.5) / wid, a = along * Math.exp(-dy * dy);
+          var o = (y * W + x) * 4;
+          d[o] = 255; d[o + 1] = 240 + 15 * u; d[o + 2] = 248; d[o + 3] = Math.round(255 * Math.min(1, a));
+        }
+      }
+      g.putImageData(img, 0, 0);
+      return new THREE.CanvasTexture(c);
+    }
+    var mtex = meteorTexture();
+    if (mtex) {
+      var msp = new THREE.Sprite(new THREE.SpriteMaterial({ map: mtex, transparent: true, depthWrite: false, opacity: 0, blending: THREE.AdditiveBlending }));
+      msp.visible = false; msp.frustumCulled = false; msp.renderOrder = -1;
+      camera.add(msp);
+      owner._meteor = { sp: msp, next: 0, t0: 0, dur: 1 };
+    }
     // 暖白的远星（和 2D 的星尘一个颜色；原来偏冷蓝，配上近黑的底就是“太空”，不是“星海”）
-    shell(5200, 190, 380, 1.6, 0.5, 0xffeaf4, null, SPIN * 0.0022);
-    shell(1800, 110, 200, 2.2, 0.55, 0xffe6f2, null, SPIN * 0.0038);
-    shell(500, 45, 95, 3.2, 0.5, 0xfff0f6, null, SPIN * 0.0054);
-    shell(900, 2.4, 16, 0.13, 0.7, 0xfff4f8, camera, SPIN * 0.006);
+    // 12-05 晚他：“后面装饰的星海也动起来”。原来 48 分钟一圈，看着是死的：现在近的快、远的慢（远 5 分钟、近 1 分多钟一圈），
+    // 中间两层的转轴各歪一点，几层互相交错着滑过去，看得出层次
+    shell(5200, 190, 380, 1.6, 0.55, 0xffeaf4, null, SPIN * 0.02).rotation.x = 0.0;
+    shell(1800, 110, 200, 2.2, 0.6, 0xffe6f2, null, SPIN * 0.034).rotation.x = 0.22;
+    shell(500, 45, 95, 3.2, 0.55, 0xfff0f6, null, SPIN * 0.05).rotation.x = -0.28;
+    shell(900, 2.4, 16, 0.13, 0.7, 0xfff4f8, camera, SPIN * 0.07);
     owner._layers = layers;
 
   }
@@ -1203,6 +1236,30 @@
         if (!reduce) L.mat.uniforms.uTime.value = el;
         if (!reduce) L.pts.rotation.y += dtL * L.spin;
       });
+    }
+    var M = this._meteor;
+    if (M && !this._reduce && this.camera) {
+      if (!M.next) M.next = el + 2 + Math.random() * 3;
+      if (!M.sp.visible && el >= M.next) {
+        // 从画面上半部分某处斜着往下划，左右随机；长度、快慢各不同
+        var MZ = 420, halfH = Math.tan(this.camera.fov * Math.PI / 360) * MZ, halfW = halfH * this.camera.aspect;
+        var right = Math.random() < 0.5 ? 1 : -1, ang = 0.3 + Math.random() * 0.45;
+        M.dir = [right * Math.cos(ang), -Math.sin(ang)];
+        M.from = [(-right * 0.2 + (Math.random() - 0.5) * 1.2) * halfW, (0.5 + Math.random() * 0.4) * halfH];       // 只在上半边天划过，不压在星云上
+        M.len = halfH * (0.38 + Math.random() * 0.2); M.travel = halfH * (0.6 + Math.random() * 0.4); M.z = -MZ;
+        M.t0 = el; M.dur = 0.9 + Math.random() * 0.7; M.sp.visible = true;
+        M.sp.material.rotation = Math.atan2(M.dir[1], M.dir[0]);
+        M.sp.scale.set(M.len, M.len * 0.08, 1);
+      }
+      if (M.sp.visible) {
+        var p = (el - M.t0) / M.dur;
+        if (p >= 1) { M.sp.visible = false; M.next = el + 3 + Math.random() * 6; }
+        else {
+          var head = M.travel * p, mid = head - M.len * 0.5;
+          M.sp.position.set(M.from[0] + M.dir[0] * mid, M.from[1] + M.dir[1] * mid, M.z);
+          M.sp.material.opacity = Math.sin(Math.PI * Math.min(1, p * 1.15));
+        }
+      }
     }
   };
 
