@@ -1946,8 +1946,13 @@ const skyRoot = $("#mem-sky");
 let skyMounted = false;
 function skyOpen(open) {
   skyRoot.dataset.open = open ? "1" : "0";
-  if (!open) { $("#sky-card").hidden = true; window.MemSky && MemSky.unpick(); }
+  if (!open) skyHide();
   try { localStorage.setItem("yuandai-sky-open", open ? "1" : "0"); } catch (_) { /* 无痕模式 */ }
+}
+function skyHide() {
+  $("#sky-card").hidden = true;
+  $("#sky-card-body").innerHTML = "";
+  if (window.MemSky) MemSky.unpick();
 }
 function skyShow(m) {
   const box = $("#sky-card-body");
@@ -1989,13 +1994,15 @@ function renderSky() {
   const active = memAll.filter((m) => memState_(m) === "active");
   MemSky.set(active, $("#sky-search").value);
   $("#sky-count").textContent = active.length ? `${active.length} 颗星` : "还没有星星";
-  const shown = $("#sky-card-body .memory");
-  if (shown && !active.some((m) => m.id === shown.dataset.id)) { $("#sky-card").hidden = true; MemSky.unpick(); }
+  // 12-05 修：只刷新开着的那张卡。原来回到星海以后卡片的内容还留着，记忆一刷新又把卡片弹出来——
+  // 星海是全景、哪颗都没点开，卡片却挂在那里，上一颗 / 下一颗都是灰的（他的截图就是这样）
+  const shown = $("#sky-card").hidden ? null : $("#sky-card-body .memory");
+  if (shown && !active.some((m) => m.id === shown.dataset.id)) skyHide();
   else if (shown) { const m = active.find((x) => x.id === shown.dataset.id); if (m) skyShow(m); }
 }
 $("#sky-open").addEventListener("click", () => skyOpen(true));
 $("#sky-close").addEventListener("click", () => skyOpen(false));
-$("#sky-back").addEventListener("click", () => { $("#sky-card").hidden = true; MemSky.unpick(); });
+$("#sky-back").addEventListener("click", () => skyHide());
 $("#sky-search").addEventListener("input", () => renderSky());
 document.addEventListener("keydown", (e) => {
   if (skyRoot.dataset.open !== "1" || !skyRoot.offsetParent) return;

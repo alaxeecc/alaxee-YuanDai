@@ -338,3 +338,40 @@ console.log(JSON.stringify({ small: run(40), big: run(380), spin: P.SPIN, pitch:
         assert x["ySpan"] > 10 and x["zSpan"] > 30, x                 # 高低远近都错开：立体的一片
     assert r["big"]["R"] > r["small"]["R"] * 1.6                      # 记得越多星云越大，不挤成一团
     assert r["spin"] == 1 and r["pitch"] < 0.3
+
+
+def test_stars_scatter_not_line_up_and_labels_dont_pile():
+    """12-05 晚他看了 v0.9.1：“不好看，也没感觉，看上去也很糟糕”。查下来三个毛病：
+    1. 伪随机 hash(id+"#t") 和 hash(id+"#y") 几乎成正比（相关 0.82），每片星云的星排成一条斜线 / 怪形状；
+       hash 末尾加了 murmur3 的 fmix32 打散，2D 那份也一样。这里拿他真实样子的 id 量相关性；
+    2. 回到星海以后卡片又自己弹出来（上一颗/下一颗是灰的）：回去时调 skyHide；
+    3. 转到两片叠在一起时两个名字压在一起成乱码：每帧只写一次透明度，星少的那片让开。"""
+    assert "0x85ebca6b" in JS and "0x85ebca6b" in FLAT
+    app = (WEB / "app.js").read_text(encoding="utf-8")
+    assert "function skyHide" in app and app.count("skyHide(") >= 3
+    assert "L.want" in JS and "Lc.el.style.opacity !== o" in JS
+    script = r"""
+global.window = global;
+global.document = { documentElement: { setAttribute() {}, dataset: {} }, getElementById: () => null,
+  addEventListener() {}, createElement: () => ({ getContext: () => null }), querySelector: () => null };
+global.localStorage = { getItem: () => "0", setItem() {} };
+require(JS_PATH);
+var P = window.SkyWebgl.__pure, xs = [], ys = [];
+for (var i = 0; i < 400; i++) {
+  var id = "m" + (1796482167427 + i * 9137) + "-" + (0x6e4ce5 + i * 77).toString(16);
+  xs.push(P.hash(id + "#t")); ys.push(P.hash(id + "#y"));
+}
+function corr(a, b) {
+  var n = a.length, ma = 0, mb = 0, sab = 0, saa = 0, sbb = 0;
+  for (var i = 0; i < n; i++) { ma += a[i] / n; mb += b[i] / n; }
+  for (var i = 0; i < n; i++) { sab += (a[i] - ma) * (b[i] - mb); saa += (a[i] - ma) ** 2; sbb += (b[i] - mb) ** 2; }
+  return sab / Math.sqrt(saa * sbb);
+}
+console.log(JSON.stringify({ c: corr(xs, ys), min: Math.min.apply(null, xs), max: Math.max.apply(null, xs) }));
+"""
+    script = script.replace("JS_PATH", json.dumps(str(WEB / "starmap-webgl.js")))
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60, encoding="utf-8")
+    assert out.returncode == 0, out.stderr[-2000:]
+    r = json.loads(out.stdout)
+    assert abs(r["c"]) < 0.15, r                      # 两个方向互不相干：星是散开的一片，不排成线
+    assert r["min"] >= 0 and r["max"] < 1 and r["max"] - r["min"] > 0.9, r

@@ -33,6 +33,9 @@
   function hash(s) {            // 稳定的伪随机：同一条记忆每次都在同一个位置
     let h = 2166136261;
     for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    // 12-05 修：最后再搅一遍（murmur3 的 fmix32）。只用 FNV 的话，同一个 id 加不同尾巴（#t、#y、#r）算出来的数
+    // 几乎是死死连着的（相关 0.82，差一个常数），每片星云的星全排在一条弯线上——这就是“莫名其妙的形状”
+    h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16;
     return (h >>> 0) / 4294967295;
   }
   function rnd(id, k) { return hash(id + "#" + k); }
