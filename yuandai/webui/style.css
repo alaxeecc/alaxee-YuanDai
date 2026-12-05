@@ -2300,11 +2300,23 @@ body dialog.pal .pal-it.on .xstar { background: var(--x-accent); opacity: 1; }
 /* 星海（真三维那套，12-05）：另一个开关换出来的画布。星停在正中，卡片让到最下面一层，不推镜头 */
 .mem-sky .sky-gl { position: absolute; inset: 0; display: block; touch-action: none; }
 html[data-sky="webgl"] .mem-sky > canvas:not(.sky-gl) { display: none; }
-/* 右边留出 40px：星图展开时面板的关闭按钮（.panel-close，right: 62px）就落在这里，不留会压在按钮上 */
-.mem-sky .sky-switch { height: 30px; flex: none; margin-right: 40px; padding: 0 12px; border-radius: 999px; font-size: 12px; letter-spacing: .1em;
-  background: none; border: 1px solid rgba(255, 222, 240, .14); color: rgba(246, 238, 243, .62); cursor: pointer; }
-.mem-sky .sky-switch:hover { color: #fff; border-color: rgba(255, 222, 240, .3); }
-.mem-sky .sky-switch:disabled { opacity: .45; cursor: default; }
+/* 收起按钮左边留出 40px：星图展开时面板的关闭按钮（.panel-close，right: 62px）就落在这里，不留会压在提示上 */
+.mem-sky .sky-close { margin-left: 40px; }
+/* ← 回到星海：点开一颗星后出现，和“跟随”同一个样子 */
+.mem-sky .sky-back { height: 34px; flex: none; padding: 0 14px; border-radius: 999px; font-size: 12.5px; letter-spacing: .08em;
+  background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 222, 240, .16); color: rgba(246, 238, 243, .78); }
+.mem-sky .sky-back[hidden] { display: none; }
+.mem-sky .sky-back:hover { color: #fff; border-color: rgba(255, 222, 240, .32); }
+/* 五片星域和各有几颗（豆包原型）：左下角一列，点一片飞过去 */
+.mem-sky .sky-gals { display: none; }
+.mem-sky[data-open="1"] .sky-gals { display: flex; flex-direction: column; gap: 4px; position: absolute; left: 16px; bottom: 16px; z-index: 3; }
+.mem-sky .sky-gals button { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px 0 10px; border-radius: 999px; font-size: 12.5px;
+  background: rgba(20, 10, 28, .32); border: 1px solid transparent; color: rgba(246, 238, 243, .72); cursor: pointer; text-align: left;
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); transition: color 200ms, border-color 200ms, background 200ms; }
+.mem-sky .sky-gals button:hover, .mem-sky .sky-gals button.on { color: #fff; border-color: rgba(255, 222, 240, .22); background: rgba(255, 255, 255, .08); }
+.mem-sky .sky-gals i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.mem-sky .sky-gals b { font-weight: 500; color: rgba(246, 238, 243, .5); font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) { .mem-sky:has(.sky-card:not([hidden])) .sky-gals { display: none; } }
 html[data-sky="webgl"] .mem-sky[data-open="1"] .sky-card:not([hidden]) {
   right: 14px; left: 14px; bottom: 14px; width: auto; max-width: 560px; max-height: 34%; margin: 0 auto; }
 html[data-sky="webgl"] .mem-sky .sky-legend { white-space: nowrap; }

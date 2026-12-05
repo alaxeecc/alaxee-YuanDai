@@ -1,19 +1,19 @@
 // 记忆星海（12-05）：把记忆铺成一片真三维的星海——一记忆一颗星，星与星之间的关系是直线，
 // 点一颗星镜头就朝它推过去、停在它身上、它落在屏幕正中；再点下一颗是丝滑地换过去，星海一直在慢慢转。
 //
-// 为什么是另一个文件：starmap.js（canvas 2D 版）的视觉、排列、镜头都被主人验收过，改它等于把已经定好的
-// 东西重新赌一遍。这里另起一份，接口和 MemSky 完全一致（app.js 一个字不用改），用设置里的开关切换：
-//   · 打开“星海”：window.MemSky = SkyWebgl（这个文件里的实现）
-//   · 关掉：window.MemSky 还是 starmap.js 的 2D 星图
-// 开关记在 localStorage；换的时候整页重载一次，两套不会同时跑。
+// 12-05 主人：“豆包做的那个星海是我要让你改成那个样子的……不是让你继续优化这个 2D 的”。
+// 所以星海就是记忆星图本身：有 WebGL 就一律用它，不再有“星海 / 星图”开关；
+// starmap.js（2D）只在这台机器没有 WebGL、或者显卡把上下文收走时顶上，不让页面黑着。
+// 操作照豆包的原型（记忆星海 v3）：点击星辰飞进去，拖动环视，滚轮远近，右键拖动转向；“← 回到星海”“◎ 跟随”；
+// 下面列着五片星域和各有几颗，点一片镜头飞过去。
+// three（vendor/three.min.js，随安装包一起发，不联网取）第一次打开记忆页时才加载，别的页面不白白解析 600 KB。
 //
 // 和 2D 版的差别只有三样（都是主人明确要的）：
 //   1. 真纵深：透视投影 + 远近三层背景星壳 + 挂在镜头上的近景星尘，拉近时星真的扑面变大；
 //   2. 点开就是“朝它推”：镜头不甩头、不侧移，只顺着它现在的方向推过去，它停在正中（没有横向让位）；
 //   3. 星海自转 33 分钟一圈、绕点开的那颗 10 分钟一圈；点开时关系线按远近分轻重，两点之间走直线。
 //
-// 只用 three 核心（vendor/three.min.js，随安装包一起发，不联网取）。没有 WebGL 或 three 没加载时
-// 一句话都不改 window.MemSky，2D 星图照常工作。
+// 只用 three 核心。没有 WebGL 时一句话都不改 window.MemSky，2D 星图照常工作；three 加载失败也换回 2D。
 (function () {
   "use strict";
 
@@ -23,7 +23,7 @@
   var RATE = 0.32;          // 每帧逼近的速率：和 starmap.js 的 ease(cur, goal, 1-exp(-dt/0.32)) 同一口径
   var HOME_DIST = 84;
 
-  var FLAG = "yuandai.sky.webgl";
+  var THREE_SRC = "/static/vendor/three.min.js";
 
   /* ---------------------------------------------------------------- 纯函数：布局、关系、镜头 */
 
@@ -239,6 +239,16 @@
     return cam;
   }
 
+  // 右键拖动转向：镜头站在原地转头（不是绕着看的那一点转）。看的那一点跟着挪，镜头位置一点不动
+  function turnInPlace(c, dx, dy) {
+    var p = camPosition(c);
+    var yaw = c.yaw - dx * 0.0032;                       // 往右拖 = 往右看
+    var pitch = clamp(c.pitch + dy * 0.0024, -0.5, 0.95);
+    var cp = Math.cos(pitch), sp = Math.sin(pitch);
+    return { tx: p.x - Math.sin(yaw) * cp * c.dist, ty: p.y - sp * c.dist, tz: p.z - Math.cos(yaw) * cp * c.dist,
+      dist: c.dist, yaw: yaw, pitch: pitch, fov: c.fov };
+  }
+
   function camPosition(c) {
     var cp = Math.cos(c.pitch), sp = Math.sin(c.pitch);
     return {
@@ -256,8 +266,20 @@
       return !!(cv.getContext("webgl") || cv.getContext("experimental-webgl"));
     } catch (e) { return false; }
   }
-  function flagOn() {
-    try { return localStorage.getItem(FLAG) === "1"; } catch (e) { return false; }
+  // 第一次要用时才加载 three；同一页只加载一次
+  var threeWait = null;
+  function loadThree(done, fail) {
+    if (window.THREE) { done(); return; }
+    if (!threeWait) {
+      threeWait = { ok: [], bad: [] };
+      var tag = document.createElement("script");
+      tag.src = THREE_SRC;
+      tag.async = true;
+      tag.onload = function () { var w = threeWait; (window.THREE ? w.ok : w.bad).forEach(function (f) { f(); }); w.ok = []; w.bad = []; };
+      tag.onerror = function () { var w = threeWait; threeWait = null; w.bad.forEach(function (f) { f(); }); };
+      document.head.appendChild(tag);
+    }
+    threeWait.ok.push(done); threeWait.bad.push(fail);
   }
 
   var Sky = {
@@ -268,20 +290,23 @@
     _mounted: false,
 
     mount: function (root, opts) {
-      if (!root || this._mounted) return;
+      if (!root || this._mounted || this._loading) return;
       this._opts = opts || {};
       this._root = root;
-      var THREE = window.THREE;
       var self = this;
-
-      try {
-        this._boot(THREE, root);
-      } catch (err) {
-        // 出不来（显卡驱动、上下文被抢）：一句话都不留，换回 2D 星图
-        this._fallback();
-        return;
-      }
-      this._mounted = true;
+      this._loading = true;
+      loadThree(function () {
+        self._loading = false;
+        try {
+          self._boot(window.THREE, root);
+        } catch (err) {
+          // 出不来（显卡驱动、上下文被抢）：一句话都不留，换回 2D 星图
+          self._fallback();
+          return;
+        }
+        self._mounted = true;
+        if (self._list) self.set(self._list, self._search);     // 加载 three 那一会儿收到的记忆
+      }, function () { self._loading = false; self._fallback(); });
     },
 
     // 换回 2D 星图（起不来，或者用着用着显卡把上下文收走了）。
@@ -291,8 +316,8 @@
       this._teardown();
       document.documentElement.removeAttribute("data-sky");
       if (this._canvas && this._canvas.parentNode) this._canvas.parentNode.removeChild(this._canvas);
-      var btn = document.getElementById("sky-switch");
-      if (btn) { btn.textContent = "星海"; btn.disabled = true; btn.title = "星海这次没能打开（显卡不支持或被占用），先用星图"; }
+      var gals = root && root.querySelector(".sky-gals");
+      if (gals) gals.parentNode.removeChild(gals);
       if (window.__memSky2d && root) {
         window.MemSky = window.__memSky2d;
         window.MemSky.mount(root, opts);
@@ -348,9 +373,9 @@
     },
 
     set: function (memories, query) {
-      if (!this._mounted) return;
       var list = (memories || []).filter(function (m) { return m && m.id && m.content; });
       this._list = list;
+      if (!this._mounted) { this._search = String(query || "").trim().toLowerCase(); return; }
       // 12-05 修：原来 key 里没有内容/改动时间，改了一条记忆星不重建，点星拿到的还是改之前那份
       var key = list.length + "|" + list.map(function (m) {
         return m.id + ":" + (m.kind || "") + ":" + (m.created_at || 0) + ":" + (m.updated_at || "") + ":" + String(m.content).length;
@@ -371,6 +396,7 @@
       this._flyKind = prev ? "next" : "in";
       this._pickAnchor = star.pos;
       this.goal = cameraPlan(this.cam, this._world(star.pos), "in");
+      if (this._gal) { this._gal = null; this._legend(); }
       this._markLinks(m.id);
       if (this._opts.onMode) this._opts.onMode({ picked: true, follow: true });
     },
@@ -403,9 +429,69 @@
       this.follow = false;
       this._pickAnchor = null;
       this._flyKind = "out";
+      if (this._gal) { this._gal = null; this._legend(); }
       this.goal = cameraPlan(this.cam, { x: 0, y: -1, z: 2 }, "out");
+      this.goal.fov = this._homeFov || 58;           // 收着（一线星空）时视场大一点，原来算了没用上
       this._markLinks(null);
       if (this._opts.onMode) this._opts.onMode({ picked: false, follow: false });
+    },
+
+    // 点下面星域的名字：镜头飞到那一片的中间（不点开哪颗星）
+    flyToGalaxy: function (gid) {
+      if (!this._mounted) return;
+      var mine = this.stars.filter(function (s) { return s.gid === gid; });
+      if (!mine.length) return;
+      var c = { x: 0, y: 0, z: 0 };
+      mine.forEach(function (s) { c.x += s.pos.x; c.y += s.pos.y; c.z += s.pos.z; });
+      c.x /= mine.length; c.y /= mine.length; c.z /= mine.length;
+      var far = 0;
+      mine.forEach(function (s) { far = Math.max(far, dist3(s.pos, c)); });
+      var card = document.getElementById("sky-card"), x = document.getElementById("sky-card-x");
+      if (this.picked && card && !card.hidden && x) x.click();          // 卡片开着先收（app.js 那边的状态跟着对）
+      else if (this.picked) this.unpick();
+      this._pickAnchor = c;                                            // 跟着星海转，这一片一直在正中
+      var plan = cameraPlan(this.cam, this._world(c), "in");
+      plan.dist = clamp(far * 2.6 + 10, 18, 90);
+      this.goal = plan;
+      this._gal = gid;
+      this._legend();
+      if (this._opts.onMode) this._opts.onMode({ picked: false, follow: false, away: true });   // “← 回到星海”也要出来
+    },
+
+    // 下面那一排：五片星域，各有几颗（豆包原型里的样子）。点一片飞过去
+    _legend: function () {
+      var root = this._root, self = this;
+      if (!root) return;
+      var box = root.querySelector(".sky-gals");
+      if (!box) {
+        box = document.createElement("div");
+        box.className = "sky-gals";
+        box.addEventListener("click", function (e) {
+          var b = e.target.closest && e.target.closest("button[data-gal]");
+          if (b) self.flyToGalaxy(b.getAttribute("data-gal"));
+        });
+        root.appendChild(box);
+      }
+      var count = {};
+      this.stars.forEach(function (s) { count[s.gid] = (count[s.gid] || 0) + 1; });
+      box.innerHTML = "";
+      GALAXIES.forEach(function (g) {
+        if (!count[g.id]) return;
+        var b = document.createElement("button");
+        b.type = "button";
+        b.setAttribute("data-gal", g.id);
+        b.className = self._gal === g.id ? "on" : "";
+        b.title = "飞到“" + g.name + "”这一片";
+        var dot = document.createElement("i");
+        dot.style.background = rgb(g.color);
+        dot.style.boxShadow = "0 0 8px " + rgb(g.color);
+        var name = document.createElement("span");
+        name.textContent = g.name;
+        var n = document.createElement("b");
+        n.textContent = String(count[g.id]);
+        b.appendChild(dot); b.appendChild(name); b.appendChild(n);
+        box.appendChild(b);
+      });
     },
 
     tick: function () { /* 自走 rAF；这里留一个空实现，和 2D 版接口对齐 */ },
@@ -479,6 +565,7 @@
         self.sky.add(line);
         self.guides.push({ line: line, mat: mat, base: sp.base });
       });
+      this._legend();
     },
 
     // 12-05 修：原来星的材质、关系线的几何体都没释放，每改一条记忆显存就漏一批
@@ -549,10 +636,12 @@
     /* -------- 交互 -------- */
     _bind: function (root, canvas) {
       var self = this;
-      var dragging = false, moved = 0, lx = 0, ly = 0;
+      var dragging = false, moved = 0, lx = 0, ly = 0, turning = false;
 
       canvas.style.cursor = "grab";
       canvas.addEventListener("pointerdown", function (e) {
+        // 右键（或按住 Shift）拖动 = 转向：站在原地转头。左键拖动 = 环视：绕着看的那一点转
+        turning = e.button === 2 || e.shiftKey;
         dragging = true; self._dragging = true; moved = 0; lx = e.clientX; ly = e.clientY;
         try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 老浏览器 */ }
       });
@@ -560,6 +649,18 @@
         if (dragging) {
           var dx = e.clientX - lx, dy = e.clientY - ly;
           moved += Math.abs(dx) + Math.abs(dy);
+          if (turning) {
+            // 转向：看的那一点离开了星，不再跟着星走；镜头和目标一起改（不缓），手到哪看到哪
+            if (moved >= 3) {
+              self._pickAnchor = null;
+              if (self.picked && self.follow) self.setFollow(false);
+              var t = turnInPlace(self.cam, dx, dy);
+              ["tx", "ty", "tz", "yaw", "pitch"].forEach(function (k) { self.cam[k] = t[k]; self.goal[k] = t[k]; });
+              self.goal.dist = self.cam.dist;
+            }
+            lx = e.clientX; ly = e.clientY;
+            return;
+          }
           self.goal.yaw -= dx * 0.0032;
           self.goal.pitch = clamp(self.goal.pitch + dy * 0.0018, -0.5, 0.95);
           // 真拖过了才算“自己看”：跟随关掉，跟随按钮的状态也一起变（原来按钮不知道）
@@ -573,7 +674,7 @@
       });
       canvas.addEventListener("pointerup", function (e) {
         var was = dragging; dragging = false; self._dragging = false;
-        if (!was || moved >= 7) return;
+        if (!was || moved >= 7 || turning) return;          // 右键只管转向，不点星
         var m = self._pickAt(e.clientX, e.clientY);
         if (!m) return;
         self._hovered = null; self._tip(0, 0);
@@ -597,10 +698,13 @@
         this._ro = new ResizeObserver(function () { self._resize(); });
         this._ro.observe(root);
       }
-      window.addEventListener("resize", function () { self._resize(); });
+      // 记下来，换回 2D（_teardown）时一起摘掉（原来留在 window / document 上，星海没了还在被叫）
+      this._onResize = function () { self._resize(); };
+      this._onVis = function () { self._kick(); };
+      window.addEventListener("resize", this._onResize);
       this._mo = new MutationObserver(function () { self._resize(); self._kick(); });
       this._mo.observe(root, { attributes: true, attributeFilter: ["data-open", "class"] });
-      document.addEventListener("visibilitychange", function () { self._kick(); });
+      document.addEventListener("visibilitychange", this._onVis);
     },
 
     _tip: function (x, y) {
@@ -658,7 +762,7 @@
         this.goal.tx = wp.x; this.goal.ty = wp.y; this.goal.tz = wp.z;
       }
 
-      stepState(this.cam, this.goal, dt);
+      stepState(this.cam, this.goal, this._reduce ? 10 : dt);     // 减少动态效果：镜头直接到位，不飞
       var p = camPosition(this.cam);
       camera.position.set(p.x, p.y, p.z);
       camera.lookAt(this.cam.tx, this.cam.ty, this.cam.tz);
@@ -771,6 +875,8 @@
     _teardown: function () {
       if (this._raf) cancelAnimationFrame(this._raf);
       try { this._mo && this._mo.disconnect(); this._ro && this._ro.disconnect(); } catch (e) { /* 已经没了 */ }
+      if (this._onResize) window.removeEventListener("resize", this._onResize);
+      if (this._onVis) document.removeEventListener("visibilitychange", this._onVis);
       if (this.renderer) { this.renderer.dispose(); }
       this._mounted = false;
     },
@@ -912,25 +1018,15 @@
     }
   }
 
-  /* ---------------------------------------------------------------- 开关 */
+  /* ---------------------------------------------------------------- 提示 */
 
-  function wireSwitch(supported, on) {
-    var btn = document.getElementById("sky-switch");
-    if (!btn) return;
-    if (!supported) {          // 没有 WebGL：按钮留着但点不动，别让人点了还是一样的画面
-      btn.disabled = true;
-      btn.textContent = "星海";
-      btn.title = "这台机器（或这个浏览器）没有 WebGL，星海用不了；星图照常";
-      return;
-    }
-    btn.textContent = on ? "星图" : "星海";
+  // 照豆包原型的说法：一行说清怎么操作
+  var HINT = "点击星辰 · 飞进去　｜　拖动环视　滚轮远近　右键拖动转向";
+  function wireHint() {
     var legend = document.querySelector(".mem-sky .sky-legend");
-    if (on && legend) legend.textContent = "越新越亮。拖动转视角，滚轮远近，双击回全景";
-    btn.title = on ? "换回原来的星图" : "换成星海：真三维，点一颗星就推过去停在它身上";
-    btn.addEventListener("click", function () {
-      try { localStorage.setItem(FLAG, on ? "0" : "1"); } catch (e) { /* 无痕模式：只这一次 */ }
-      location.reload();
-    });
+    if (legend) legend.textContent = HINT;
+    var follow = document.getElementById("sky-follow");
+    if (follow) follow.textContent = "◎ 跟随";
   }
 
   // 背景层每帧要转：接进星海自己的循环里（首帧起生效）
@@ -949,17 +1045,16 @@
 
   window.SkyWebgl = Sky;
 
-  // 只在开关打开、three 和 WebGL 都在的时候接管；否则 window.MemSky 还是 2D 那张
+  // 有 WebGL 就由星海接管（three 等第一次打开记忆页再加载）；没有就还是 2D 那张
   Sky._reduce = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   var supported = false;
-  try { supported = !!(window.THREE && hasWebGL()); } catch (e) { supported = false; }
-  var on = flagOn() && supported;
-  if (on) {
+  try { supported = hasWebGL(); } catch (e) { supported = false; }
+  if (supported) {
     window.__memSky2d = window.MemSky;      // 留一手：星海挂了还能换回去
     window.MemSky = Sky;
     document.documentElement.setAttribute("data-sky", "webgl");
+    wireHint();
   }
-  wireSwitch(supported, on);
 
   // 调试钩子（和 2D 版同一个名字，自动化量“星是不是在正中”时用）
   Sky.__debug = function () {
@@ -984,7 +1079,7 @@
 
   // 测试与自动化用的纯函数（不碰 DOM）
   Sky.__pure = {
-    homeState: homeState, cameraPlan: cameraPlan, stepState: stepState, camPosition: camPosition,
+    homeState: homeState, cameraPlan: cameraPlan, stepState: stepState, camPosition: camPosition, turnInPlace: turnInPlace,
     layout: layout, relate: relate, kindGal: kindGal, galaxies: GALAXIES,
     SKY_TURN: SKY_TURN, ORBIT_TURN: ORBIT_TURN, RATE: RATE,
   };

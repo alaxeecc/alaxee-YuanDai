@@ -1,10 +1,11 @@
 """记忆星海（starmap-webgl.js，12-05）：真三维那一套。
 
 主人要的是：一记忆一颗星，关联的两颗星之间是直线；点一颗星，镜头朝它推过去、停在它身上、它落在屏幕正中；
-星海慢慢转（33 分钟一圈），绕点开的那颗 10 分钟一圈。和 2D 星图（starmap.js）用同一个开关换，app.js 不用改。
+星海慢慢转（33 分钟一圈），绕点开的那颗 10 分钟一圈。
+12-05（#284 之后）主人定了：星海就是记忆星图，不再有开关；没有 WebGL 的电脑才退回 2D（starmap.js）。
 
 这里守住四件事：
-  1. 换不掉 2D 星图：three 是随包发的（不走网上 CDN），没有 WebGL 时不接管 MemSky，按钮变灰；
+  1. 退得回 2D 星图：three 是随包发的（不走网上 CDN），第一次打开记忆页才加载；没有 WebGL 时不接管 MemSky；
   2. 接口和 MemSky 一致（app.js 一个字不动）；
   3. 布局稳定、五片星域都在、位置不是 NaN；
   4. 点星之后星真的到正中，而且只往中间走、不往回跳（拿 three 的透视相机逐帧量）。
@@ -31,18 +32,45 @@ def test_three_ships_with_the_app_not_from_a_cdn():
     assert THREE.is_file(), "three 要随安装包一起发（没网也要能看）"
     assert THREE.stat().st_size > 400_000
     assert "unpkg" not in JS and "cdn" not in JS.lower() and "//cdn" not in JS
-    # index.html 的顺序：先 2D 星图，再 three，再星海，最后 app.js
-    assert HTML.index("/static/starmap.js") < HTML.index("/static/vendor/three.min.js")
-    assert HTML.index("/static/vendor/three.min.js") < HTML.index("/static/starmap-webgl.js")
+    # 不在页面一打开就加载 600 KB 的 three：第一次打开记忆页、星海 mount 时才去取（还是本地这份）
+    assert '<script src="/static/vendor/three.min.js"' not in HTML
+    assert 'THREE_SRC = "/static/vendor/three.min.js"' in JS and "function loadThree(" in JS
+    # index.html 的顺序：先 2D 星图，再星海，最后 app.js
+    assert HTML.index("/static/starmap.js") < HTML.index("/static/starmap-webgl.js")
     assert HTML.index("/static/starmap-webgl.js") < HTML.index("/static/app.js")
 
 
-def test_switch_does_not_break_the_2d_starmap():
-    assert 'id="sky-switch"' in HTML
+def test_star_sea_is_the_star_map_and_2d_is_only_the_fallback():
+    assert 'id="sky-switch"' not in HTML and "sky-switch" not in JS and "sky-switch" not in CSS   # 不再有开关
+    assert "yuandai.sky.webgl" not in JS and "flagOn" not in JS
+    take = JS[JS.index("Sky._reduce = !!"):]
+    take = take[:take.index("\n  }")]
+    assert "supported = hasWebGL()" in take and "window.MemSky = Sky" in take
     assert "window.__memSky2d" in JS                       # 星海挂了还能换回 2D
     assert 'setAttribute("data-sky", "webgl")' in JS
-    assert "btn.disabled = true" in JS                     # 没有 WebGL：按钮变灰，不是点了没反应
     assert FLAT.count("window.MemSky") >= 1                # 2D 那张照旧在
+    # three 加载失败：退回 2D，不是一片黑
+    m = JS[JS.index("    mount: function"):]
+    m = m[:m.index("\n    },")]
+    assert "loadThree(" in m and "_fallback(" in m
+
+
+def test_prototype_controls_back_button_galaxy_list_and_hint():
+    """豆包原型（记忆星海 v3）上有的：← 回到星海、◎ 跟随、五片星域各几颗、那一行操作提示。"""
+    app = (WEB / "app.js").read_text(encoding="utf-8")
+    assert 'id="sky-back"' in HTML and "← 回到星海" in HTML
+    assert '$("#sky-back").addEventListener("click"' in app and "MemSky.unpick()" in app
+    assert '$("#sky-back").hidden = !(picked || away)' in app
+    assert "右键拖动转向" in JS and "◎ 跟随" in JS
+    assert "flyToGalaxy: function" in JS and 'className = "sky-gals"' in JS
+    assert ".mem-sky .sky-gals button" in CSS
+    # 右键：只转向，不弹浏览器菜单，也不当成点星
+    assert 'addEventListener("contextmenu"' in JS
+    assert "moved >= 7 || turning) return;" in JS
+    # 换回 2D 时 window / document 上的监听一起摘掉
+    td = JS[JS.index("_teardown: function"):]
+    td = td[:td.index("\n    },")]
+    assert 'removeEventListener("resize"' in td and 'removeEventListener("visibilitychange"' in td
 
 
 def test_api_matches_what_app_js_calls():
@@ -170,9 +198,34 @@ def test_arrow_keys_walk_the_same_region_by_time_like_the_2d_map():
     assert "_siblings" not in st
 
 
-def test_switch_button_leaves_room_for_the_panel_close_button():
-    css = CSS[CSS.index(".mem-sky .sky-switch {"):]
-    assert "margin-right: 40px" in css.split("}")[0]
+def test_top_bar_leaves_room_for_the_panel_close_button():
+    # 星图展开时面板的关闭按钮（right: 62px）落在“收起”左边：那里要空出 40px
+    css = CSS[CSS.index(".mem-sky .sky-close { margin-left"):]
+    assert "margin-left: 40px" in css.split("}")[0]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="没有 node")
+def test_right_drag_turns_the_head_without_moving_the_camera():
+    script = r"""
+global.window = global;
+global.document = { documentElement: { setAttribute() {}, dataset: {} }, getElementById: () => null,
+  addEventListener() {}, createElement: () => ({ getContext: () => null }), querySelector: () => null };
+global.localStorage = { getItem: () => "0", setItem() {} };
+require(JS_PATH);
+const P = window.SkyWebgl.__pure;
+const c = P.homeState(); c.dist = 30; c.tx = 3; c.ty = -2; c.tz = 5;
+const p0 = P.camPosition(c), t = P.turnInPlace(c, 120, -40), p1 = P.camPosition(t);
+const t2 = P.turnInPlace(c, 0, 99999);
+console.log(JSON.stringify({ moved: Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z), yaw: t.yaw - c.yaw,
+  lookMoved: Math.hypot(t.tx - c.tx, t.ty - c.ty, t.tz - c.tz), pitchMax: t2.pitch }));
+"""
+    script = script.replace("JS_PATH", json.dumps(str(WEB / "starmap-webgl.js")))
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60, encoding="utf-8")
+    assert out.returncode == 0, out.stderr[-2000:]
+    r = json.loads(out.stdout)
+    assert r["moved"] < 1e-9, r          # 镜头站在原地
+    assert r["yaw"] < 0 and r["lookMoved"] > 1, r   # 往右拖：头往右转，看的那一点跟着挪
+    assert r["pitchMax"] <= 0.95, r      # 抬头低头有边，不会翻过去
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="没有 node")

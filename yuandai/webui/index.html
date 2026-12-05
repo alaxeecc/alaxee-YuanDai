@@ -233,9 +233,9 @@
               <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
               <input id="sky-search" type="search" placeholder="找一颗星" autocomplete="off">
             </div>
+            <button type="button" class="sky-back" id="sky-back" hidden title="收起这颗星，回到整片星海">← 回到星海</button>
             <button type="button" class="sky-follow" id="sky-follow" aria-pressed="true" hidden title="视角跟着这颗星慢慢转；拖动后变成自由看">跟随</button>
             <span class="sky-legend hint">越新越亮。拖动平移，右键拖动转视角，滚轮缩放，双击复位</span>
-            <button type="button" class="sky-switch hint" id="sky-switch" title="换成星海：真三维，点一颗星就推过去停在它身上">星海</button>
             <button type="button" class="sky-close" id="sky-close" aria-label="收起星图" title="收起">
               <svg viewBox="0 0 24 24"><path d="M6 14c3-3.2 9-3.2 12 0"/></svg>
             </button>
@@ -929,7 +929,7 @@
         </div>
         <div class="set-pane" data-pane="cloud">
         <div class="card" id="pi-card">
-          <h3>云端账号 <span class="hint">记忆、设置、API Key 和账本存在你的账号里。换电脑登录，她还是上次的样子。</span></h3>
+          <h3>云端账号 <span class="hint">记忆、设置、API Key、外部服务、技能、提醒和账本都存在你的账号里。换电脑登录，她还是上次的样子。</span></h3>
           <p id="pi-status" class="pi-status"></p>
           <p id="pi-settings" class="hint" hidden></p>
           <div id="pi-setup">
@@ -1065,8 +1065,7 @@
   </div>
 </dialog>
 <script src="/static/starmap.js"></script>
-<!-- 星海（真三维）：three 随安装包一起发，不联网取；starmap-webgl.js 只在开关打开时接管 MemSky -->
-<script src="/static/vendor/three.min.js"></script>
+<!-- 记忆星海（真三维）：有 WebGL 就接管 MemSky；three（vendor/three.min.js，随包发）第一次打开记忆页时才加载 -->
 <script src="/static/starmap-webgl.js"></script>
 <script src="/static/app.js"></script>
 </body>
