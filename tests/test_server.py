@@ -668,11 +668,13 @@ tasks:
     ov = c.get("/api/evals").json()
     assert ov["memory_exam"]["count"] == 1
     assert c.post("/api/evals/run", json={"suite": "memory"}).json()["total"] == 1
-    for _ in range(100):
+    # Windows 发布机慢，原来 5 / 10 秒没跑完就去读报告，读到的是上一份（0.10.1 发布时 KeyError: 'crowd'）：等到跑完为止，最多 2 分钟
+    for _ in range(1200):
         status = c.get("/api/evals").json()["status"]
         if not status["running"]:
             break
-        time.sleep(0.05)
+        time.sleep(0.1)
+    assert not status["running"]
     assert status["error"] == "" and status["suite"] == "memory" and status["report_id"]
     assert [r["passed"] for r in status["results"]] == [True] and keeper_prompts
     rep = c.get("/api/evals").json()["reports"][0]
@@ -681,11 +683,13 @@ tasks:
     assert not any("团子" in m["content"] for m in c.get("/api/memories").json()["memories"])
     # 记忆大考：同样的题，整理完混进几百条别的记忆，后台模型判断哪些常记着（这个假模型一条都不挑）
     assert c.post("/api/evals/run", json={"suite": "memory_big"}).json()["total"] == 1
-    for _ in range(200):
+    # Windows 发布机慢，原来 5 / 10 秒没跑完就去读报告，读到的是上一份（0.10.1 发布时 KeyError: 'crowd'）：等到跑完为止，最多 2 分钟
+    for _ in range(1200):
         status = c.get("/api/evals").json()["status"]
         if not status["running"]:
             break
-        time.sleep(0.05)
+        time.sleep(0.1)
+    assert not status["running"]
     assert status["error"] == "" and status["suite"] == "memory" and status["crowd"] == 300
     rep = c.get("/api/evals").json()["reports"][0]
     assert rep["crowd"] == 300 and rep["noise_core"] == 0 and rep["summary"]["passed"] == 1
