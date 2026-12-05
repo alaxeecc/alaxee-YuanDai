@@ -199,3 +199,19 @@ def test_after_hanging_up_he_can_still_stop_her():
     assert poll.count("setBusyAway(false);") == 2
     # 刚打开页面时她正在做（电话里交代的）：停止键也亮着
     assert "if (state.busy) setTimeout(watchBusy, 0);" in JS
+
+
+def test_every_page_but_chat_scrolls_when_it_is_too_tall():
+    """12-05 他：房间页下面超出屏幕了，却没有滚动条，下面的看不到。原来是一页页点名能滚，房间页没点到。
+    现在除了对话（它自己里面滚），每一页都能滚；以后加新页面也不会漏。"""
+    import re
+    root = Path(__file__).resolve().parents[1] / "yuandai" / "webui"
+    css = (root / "style.css").read_text(encoding="utf-8")
+    html = (root / "index.html").read_text(encoding="utf-8")
+    assert ".view.active:not(#view-chat) { overflow-y: auto; }" in css
+    views = re.findall(r'<section id="view-([a-z]+)" class="view', html)
+    assert "room" in views and "chat" in views and len(views) >= 5
+    # 没有哪一页又被单独设成不能滚（记忆页星图展开时整页交给星图，是特意的）
+    for v in views:
+        for m in re.finditer(r"#view-" + v + r"\.active[^{]*\{[^}]*overflow(-y)?:\s*(hidden|visible|clip)", css):
+            assert v == "memory" and "mem-sky" in css[max(0, m.start() - 120):m.start()], m.group(0)

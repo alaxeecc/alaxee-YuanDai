@@ -6500,12 +6500,18 @@ function outingLink(u, label) {
   a.href = u; a.target = "_blank"; a.rel = "noopener noreferrer";
   return a;
 }
+// 出错原文是给开发者看的（“RuntimeError: 连不上模型服务（重试 3 次后仍失败）：ConnectError: TLS…”）：只留前面那句人话
+function outingWhy(err) {
+  const s = String(err || "").replace(/^[A-Za-z_.]*(Error|Exception)\s*:\s*/, "");
+  return (s.split(/[（(：:]/)[0] || s).trim().slice(0, 40) || "出错了";
+}
 function renderOuting(r) {
   const card = el("details", "outing" + (r.status !== "done" ? " missed" : ""));
   const sum = el("summary");
   const when = el("small", "", memDate(r.t) + " " + new Date(r.t * 1000).toTimeString().slice(0, 5));
   const learned = (r.learned || []).length;
-  const head = r.status === "done" ? (r.did || r.wish || "上网逛了逛") : (r.status === "stopped" ? "你来了，她就没接着看" : "没去成：" + (r.error || "").slice(0, 60));
+  const head = r.status === "done" ? (r.did || r.wish || "上网逛了逛") : (r.status === "stopped" ? "你来了，她就没接着看"
+    : "没去成：" + outingWhy(r.error) + (r.tries > 1 ? `（试了 ${r.tries} 次）` : ""));
   sum.append(el("span", "outing-did", head), when);
   if (learned) sum.append(el("b", "outing-badge", `学会 ${learned} 条`));
   card.append(sum);

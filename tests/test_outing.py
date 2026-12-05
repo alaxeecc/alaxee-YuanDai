@@ -143,6 +143,30 @@ def test_quota_gap_and_refund(tmp_path):
     assert "今天已经上过" in s.blocked(clk["t"] + 5 * 3600, wish=True)
 
 
+def test_when_she_cannot_get_online_she_waits_and_the_list_does_not_fill_up(tmp_path):
+    """12-05 房间页：连不上模型时她每分钟试一次，“没去成”一条条排满。现在：没去成以后等半小时；同样的原因合成一条，记试了几次。"""
+    clk = {"t": time.mktime((2026, 12, 4, 10, 0, 0, 0, 0, -1))}
+    s = og.OutingStore(tmp_path / "outings.jsonl", clock=lambda: clk["t"])
+    err = "RuntimeError: 连不上模型服务（重试 3 次后仍失败）：ConnectError: TLS/SSL connection has been closed"
+    s.add({"t": clk["t"], "status": "failed", "error": err})
+    assert s.blocked(clk["t"] + 60, wish=True) == "上次没去成，过半小时再试"
+    assert s.blocked(clk["t"] + og.FAIL_GAP + 1, wish=True) == ""
+    s.add({"t": clk["t"] + og.FAIL_GAP + 1, "status": "failed", "error": err})
+    s.add({"t": clk["t"] + 2 * og.FAIL_GAP + 2, "status": "failed", "error": err})
+    rows = s.all()
+    assert len(rows) == 1 and rows[0]["tries"] == 3 and rows[0]["first"] == clk["t"]
+    s.add({"t": clk["t"] + 3 * og.FAIL_GAP, "status": "failed", "error": "别的原因"})
+    assert len(s.all()) == 2                                             # 原因不一样：另起一条
+    assert s.today(clk["t"] + 4 * og.FAIL_GAP) == []                     # 没去成的照旧不算次数
+    # 以前没合并、已经一条条写进文件的：给人看时也合成一条
+    old = og.OutingStore(tmp_path / "old.jsonl")
+    with open(old.path, "w", encoding="utf-8") as f:
+        for i in range(50):
+            f.write(json.dumps({"t": clk["t"] + i * 60, "status": "failed", "error": err}, ensure_ascii=False) + "\n")
+    shown = old.recent()
+    assert len(shown) == 1 and shown[0]["tries"] == 50
+
+
 def test_knowledge_memories_are_separate_from_what_she_knows_about_him(tmp_path):
     assert KNOWLEDGE in NOT_ABOUT_HIM and KNOWLEDGE not in TOOL_KINDS     # 不进“关于他”，聊天里 remember 也写不了
     svc = FileMemoryService(tmp_path / "facts.jsonl")

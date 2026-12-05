@@ -28,6 +28,7 @@ from urllib.parse import urlparse
 MAX_PER_DAY = 4            # 一天最多上网几次（没去成的不算）
 MIN_GAP = 90 * 60          # 两次之间至少隔多久
 FREE_GAP = 4 * 3600        # 她没说想上网时：多久没上网了才自己去逛逛
+FAIL_GAP = 30 * 60         # 没去成（连不上模型、出错）以后多久再试。12-05 前没有：连不上时每分钟试一次，房间页满屏“没去成”
 IDLE_BEFORE = 8 * 60       # 主人多久没说话才去（他在聊就不去）
 SESSION_SECONDS = 6 * 60   # 一次最多多久
 MAX_STEPS = 14             # 一次最多用几次工具
@@ -116,6 +117,17 @@ class OutingStore:
     def add(self, rec: dict) -> dict:
         with self.lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
+            # 接连几次因为同一个原因没去成：合成一条，记试了几次（不在房间页上一条条排下去）
+            if rec.get("status") == "failed":
+                rows = self.all()
+                last = rows[-1] if rows else None
+                if last and last.get("status") == "failed" and last.get("error") == rec.get("error"):
+                    rec = {**rec, "tries": int(last.get("tries") or 1) + 1, "first": last.get("first") or last.get("t")}
+                    rows[-1] = rec
+                    tmp = self.path.with_suffix(".tmp")
+                    tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+                    tmp.replace(self.path)
+                    return rec
             with open(self.path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         return rec
@@ -135,12 +147,23 @@ class OutingStore:
         last = self.last_done()
         if now - last < MIN_GAP:
             return "刚上过网"
+        rows = self.all()
+        if rows and rows[-1].get("status") == "failed" and now - float(rows[-1].get("t") or 0) < FAIL_GAP:
+            return "上次没去成，过半小时再试"
         if not wish and now - last < FREE_GAP:
             return "她没想上网"
         return ""
 
     def recent(self, limit: int = 8) -> list[dict]:
-        return self.all()[-limit:]
+        # 以前（12-05 之前）没合并的一串“没去成”：给人看时也合成一条
+        out: list[dict] = []
+        for r in self.all():
+            prev = out[-1] if out else None
+            if prev and r.get("status") == "failed" and prev.get("status") == "failed" and prev.get("error") == r.get("error"):
+                out[-1] = {**r, "tries": int(prev.get("tries") or 1) + int(r.get("tries") or 1), "first": prev.get("first") or prev.get("t")}
+            else:
+                out.append(r)
+        return out[-limit:]
 
 
 # ---------------------------------------------------------------- 上网这一轮（只读）
