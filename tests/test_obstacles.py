@@ -186,3 +186,66 @@ def test_high_impact_list_names_real_tools():
     src = "\n".join(p.read_text(encoding="utf-8") for p in (Path(__file__).resolve().parents[1] / "yuandai").glob("*.py"))
     for name in HIGH_IMPACT_TOOLS:
         assert f'name="{name}"' in src, name
+
+
+# ---------------------------------------------------------------- 命令 / 代码类：看这一次在做什么（12-05 审查补的缺口）
+# 12-05 云端记录：她一天 PowerShell 99 次、cloudflare 执行 36 次、网页里跑代码几十次（包括改他的代理配置），
+# 这些名字里没有 send / delete，precheck 一次都没拦过。
+
+CHANGE_CASES = [
+    ("windows__PowerShell", {"command": "Get-ChildItem C:\\Users -Recurse | Select-Object Name"}, ""),
+    ("windows__PowerShell", {"command": "Get-Content $env:APPDATA\\clash\\config.yaml -Tail 20 | Select-String 'proxy'"}, ""),
+    ("windows__PowerShell", {"command": "Get-Process | Out-String -Width 200; Write-Host ok; Start-Sleep 2; Test-Path x > $null"}, ""),
+    ("windows__PowerShell", {"command": "Set-Content -Path config.yaml -Value $x"}, "set-content"),
+    ("windows__PowerShell", {"command": "Stop-Process -Name clash"}, "stop-process"),
+    ("windows__PowerShell", {"command": "reg add HKCU\\Software\\X /v Proxy /d 1"}, "reg add"),
+    ("windows__PowerShell", {"command": "Get-Process | Out-File p.txt"}, "out-file"),
+    ("run_command", {"command": "ls -la && cat a.txt && git status; git log -3"}, ""),
+    ("run_command", {"command": "python -c \"print(1 if 3>2 else 0)\""}, ""),
+    ("run_command", {"command": "npm run build 2>&1 | more +0"}, ""),
+    ("run_command", {"command": "git cat-file -e origin/main:a.md 2>nul && echo IN"}, ""),
+    ("run_command", {"command": "del stock\\_probe.py & git status --short"}, "del"),
+    ("run_command", {"command": "git push origin main"}, "git push"),
+    ("run_command", {"command": "pip install requests"}, "pip install"),
+    ("run_command", {"command": "git show origin/main:a.py > _x1.py"}, "> _"),
+    ("run_command", {"command": "python -c \"open('a.txt','w').write('x')\""}, "open('a.txt','w'"),
+    ("cloudflare__execute", {"code": "const z = await cloudflare.request({method: 'GET', path: '/zones'}); return z"}, ""),
+    ("cloudflare__execute", {"code": "await cloudflare.request({method: 'DELETE', path: p})"}, "method: 'delete'"),
+    ("cloudflare__execute", {"code": "await cloudflare.dns.records.create({zone_id: z})"}, ".create("),
+    ("browser__browser_evaluate", {"function": "() => document.title"}, ""),
+    ("browser__browser_run_code_unsafe", {"code": "async (page) => { await page.getByText('发布').click() }"}, "getbytext('发布"),
+    ("supabase__execute_sql", {"query": "select * from pi.task_events limit 3"}, ""),
+    ("supabase__execute_sql", {"query": "delete from pi.memories where id = 1"}, "delete from"),
+    ("windows__FileSystem", {"mode": "read", "path": "D:\\clash\\config.yaml"}, ""),
+    ("windows__FileSystem", {"mode": "write", "path": "D:\\clash\\config.yaml", "content": "x"}, "write"),
+    ("browser__browser_click", {"element": "删除"}, ""),                     # 不是命令/代码类，照旧按名字
+    ("search_web", {"query": "how to delete from table"}, ""),
+]
+
+
+@pytest.mark.parametrize("name,args,want", CHANGE_CASES)
+def test_command_and_code_tools_are_judged_by_what_they_do(name, args, want):
+    from yuandai.precheck import change_in
+    assert change_in(name, args) == want
+
+
+def test_powershell_changing_his_proxy_is_held_but_reading_it_is_not(settings):
+    ran = []
+    ps = tool("windows__PowerShell", lambda **k: ran.append(k["command"]) or "完成")
+    edit = "Set-Content D:\\clash\\config.yaml $new"
+    agent, llm = make(settings, [
+        call("windows__PowerShell", {"command": "Get-Content D:\\clash\\config.yaml"}, "c1"),
+        call("windows__PowerShell", {"command": edit}, "c2"),
+        call("windows__PowerShell", {"command": edit}, "c3"),
+        call("windows__PowerShell", {"command": "Stop-Process -Name clash"}, "c4"),
+        answer("改好了"), PASS,
+    ], [ps], memories=["改 clash 代理配置之前先问我，别直接改", "他喜欢下雨天"])
+    r = agent.chat("看看代理为什么慢")
+    res = tool_results(llm)
+    assert res[0] == "完成"                                              # 只读的照常做
+    assert "【先别动手】" in res[1] and "clash" in res[1]                # 改配置先对一次规矩
+    assert res[2] == "完成"                                              # 对过了再来就做
+    assert "【先别动手】" in res[3]                                      # 停服务是另一件事，再对一次
+    assert ran == ["Get-Content D:\\clash\\config.yaml", edit]
+    held = [e for e in agent.tasks.events(r.task_id) if e["type"] == "precheck.held"]
+    assert [e["data"]["action"] for e in held] == ["set-content", "stop-process"]

@@ -6,13 +6,22 @@
 
 ## 现在（2026-12-05）
 
-- **怎么发版：** 合并到 main → `alaxeecc/yuandai-releases` 自动打 Windows 安装包（先跑全套测试，没全过不出）→ 装好的远黛闲置十分钟后自己更新。最新 v2026.1204.2309。
-- **版本号在换：** 他 12-05 定了 主.次.修订（0.9.0 起，内核做完 1.0.0）。这一版是过渡版（还是日期号，但认得新号）；云端看到他装上了，再加 `packaging/VERSION` 开始发 0.9.0。
+- **怎么发版：** 合并到 main → `alaxeecc/yuandai-releases` 自动打 Windows 安装包（先跑全套测试，没全过不出）→ 装好的远黛闲置十分钟后自己更新。最后一个日期号是 v2026.1205.1123（3D 星海）；下一版起是 0.9.0。合进 main 之前 PR 先过 `pre-merge-gate`（ubuntu，快速测试）。
+- **版本号：** 主.次.修订（0.9.0 起，内核做完 1.0.0）。过渡版他已经装上（云端：他在用 2026.1205.1013），12-05 他同意后加了 `packaging/VERSION`。“关于”里另外显示构建号（提交时间）。
 - **开工先看体检：** `docs/cloud_checks.sql` 第 0 条（`yuandai/checkup.py`）。
 - **两条线**（见 `AGENTS.md`“当前阶段”）：赚钱（`docs/PLAN_2026-12.md`）和远黛本身（`docs/PLAN_YUANDAI_SELF.md`）。12-05 起远黛本身的第一优先是 `docs/PLAN_AGENT_CORE.md`（他：“必须首先保证远黛拥有最顶尖的 agent 能力”）。
 - **怎么验收：** 不自己出题，看云端记录（Supabase `tctpvythljtfetyeyelc`，schema `pi`；查询在 `docs/cloud_checks.sql`），他只管用和更新。
-- **还没在他电脑上确认的：** #245–#259 的界面改动；挂电话口令、关页面时的告别。
+- **还没在他电脑上确认的：** #245–#259 的界面改动；挂电话口令、关页面时的告别；#291 的 3D 星海。
+- **三家互验：** `docs/REVIEW_QUEUE.md` 里 12 条 ARENA 合的还等豆包 / Cline 复验。
 - **还开着的老问题：** `server.py` 里一处偶发的报错堆栈、DSML 写成文字的工具调用、403 时换备用、v6 的残留进程、边写边念、摄像头依赖。
+
+## 2026-12-05 · 审查之后：动手前对规矩补缺口、0.9.0、合并前关卡
+
+他看完全面审查：“继续”，版本号换 0.9.0 做，2D 星图先留着，#280/#281 按价值定。
+- **动手前对规矩的缺口：** 云端记录里她一天 PowerShell 99 次、cloudflare 执行 36 次、网页里跑代码几十次（包括改他的 Clash 代理配置），`precheck.held` 一次都没有——名单只认名字里带 send / delete 的。现在命令、代码、文件类工具看这一次在做什么（`precheck.change_in`）：删、改、装、停、写文件、改注册表、git push、发 POST / DELETE、SQL 改表、网页里点“发布 / 提交 / 付款”算动手，只读的照常做。规则拿云端 7 天里真实的调用核过（`Get-Content`、`Select-String`、`npm run build 2>&1`、`git cat-file … 2>nul`、cloudflare 的 GET 都不算；`del`、`git checkout -b`、`> 文件` 算）。同一个工具的不同动手各对一次。
+- **0.9.0：** 见上面“现在”。
+- **合并前关卡：** `.github/workflows/pre-merge-gate.yml` 接替豆包的 #275（方案 a，ubuntu-latest）。
+- **#280** 的内容 #282 已经全部带进 main，关掉；**#281** 的进化路线草稿 main 里只有三行摘要，原文搬到 `docs/EVOLVE_ROADMAP.md`，关掉。
 
 ## 2026-12-05 · 防漏体系第 1、2 步 + 版本号规则
 

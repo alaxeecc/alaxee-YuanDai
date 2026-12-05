@@ -27,7 +27,7 @@
 ## 全仓共同规则
 
 - **分支与 PR：** 不直接向 `main` 提交或推送；使用功能分支和 Draft PR。Arena 会话若绑定固定分支，只在该分支工作，不创建、切换或重命名分支。合并：用户 2026-12-02 明确授权——“合并不用我来点，你操作就行”：开发者自己的 PR 跑完测试后由开发者合并（`gh pr merge <号> --merge`）；别人开的 PR（例如审查文档的 Draft）不擅自合并，未经用户明确授权不部署。
-- **GitHub Actions：** 可以加工作流，限制只是私有仓库的 Actions 免费分钟数有限（以前用完过；用户 2026-12-02 说明：“主要是额度不够用，并非不能加”）。所以：耗时的活（打 Windows 安装包、跑全套测试）放在公开仓库 `alaxeecc/yuandai-releases` 跑（公开仓库免费）；私有仓库里只放几秒钟的轻量工作流，并用 `paths` 只在改了相关文件时触发。现有：`.github/workflows/trigger-release.yml`——push 到 main 且改了程序文件时，用 secret `RELEASES_TOKEN`（用户建的，只授权 yuandai-releases 的 Actions）叫那边的 `build.yml` 出新版（那边的定时从没触发过，12-02 查过）；装好的远黛闲着时自己装上。开发者会话的 GitHub 令牌只能操作本仓库，直接触发那边会 403，不要再试。根目录 `.github/workflows/memory-postgrest-once.yml` 是 PI 的历史一次性工作流，已手动停用，且只对一个旧分支生效；不得重新启用或修改其触发条件。
+- **GitHub Actions：** 可以加工作流，限制只是私有仓库的 Actions 免费分钟数有限（以前用完过；用户 2026-12-02 说明：“主要是额度不够用，并非不能加”）。所以：耗时的活（打 Windows 安装包、跑全套测试）放在公开仓库 `alaxeecc/yuandai-releases` 跑（公开仓库免费）；私有仓库里只放几秒钟的轻量工作流，并用 `paths` 只在改了相关文件时触发。现有：`.github/workflows/trigger-release.yml`——push 到 main 且改了程序文件时，用 secret `RELEASES_TOKEN`（用户建的，只授权 yuandai-releases 的 Actions）叫那边的 `build.yml` 出新版（那边的定时从没触发过，12-02 查过）；装好的远黛闲着时自己装上。开发者会话的 GitHub 令牌只能操作本仓库，直接触发那边会 403，不要再试。`.github/workflows/pre-merge-gate.yml`（12-05，接替 #275）——PR 改了程序或测试时在 ubuntu-latest 上跑一小撮快速测试（本机 14 秒，装组件照安装包的锁定版本），红了不要合；全量测试还在打包那一步。根目录 `.github/workflows/memory-postgrest-once.yml` 是 PI 的历史一次性工作流，已手动停用，且只对一个旧分支生效；不得重新启用或修改其触发条件。
 - **提交范围：** 用明确路径暂存；保护他人未提交和未跟踪的内容；禁止未经授权的破坏性 reset、清理、覆盖、强制推送或删除分支。
 - **秘密与大文件：** 不提交密码、API Key、Token、私钥、Cookie、认证头、`.env`，也不提交模型权重或 GGUF 等大文件。
 - **生产资源：** 未经用户对具体操作的明确授权，不创建或修改 Supabase 等生产项目、Schema、Auth、RLS、密钥、生产数据、DNS 或部署配置；任何费用都要先获批准。
