@@ -1695,7 +1695,7 @@ class Agent:
         run.update(escalated=True)
         emit(StepRecord("model", {"text": f"{reason}，换成 {label} 来做", "model": label, "kind": "escalated"}))
 
-    def _model_notice(self, llm, run: TaskRun, emit) -> None:
+    def _model_notice(self, llm, run: TaskRun, emit) -> str:
         """模型出错自动换了下一个：告诉界面，记进任务记录。"""
         take = getattr(llm, "take_notice", None)
         note = take() if callable(take) else ""
@@ -1710,6 +1710,7 @@ class Agent:
         if note:
             run.event("model.fallback", reason=note, model=used)
             emit(StepRecord("model", {"text": note, "model": getattr(llm, "used", ""), "kind": "fallback"}))
+        return note
 
     def _honesty_check(self, answer: str, messages: list[dict]) -> dict[str, list[str]]:
         """最终回答交出去之前（每轮只问一次；电话里边写边说出去了的不管）：答应以后再做 / 再找他、这一轮又没用工具安排好的那几句
@@ -1853,6 +1854,7 @@ class Agent:
         result = result or RunResult(answer="", task_id=run.task_id)
         self._task_messages = messages                   # task_recall 读的是这一份（完整的），不是发给模型的那份
         self._stats, self._stats_t0 = new_stats(), time.time()   # 这一句问模型时读写各多少、多快（回答下面那行）
+        self._swap = ""                                          # 这一句答的时候换过模型：第一次换的原因（回答下面出事才有的提示）
         self._echo_retried = False
         self._fresh_next = False
         repairs_left = self.settings.repair_rounds
@@ -1890,7 +1892,9 @@ class Agent:
             llm = self._current_llm()
             try:
                 how, resp = self._ask_model(llm, self._context_view(run, llm, messages), stopped, emit)
-                self._model_notice(llm, run, emit)
+                swap = self._model_notice(llm, run, emit)
+                if swap and not getattr(self, "_swap", ""):
+                    self._swap = swap
                 if how == "stopped":
                     status = STOPPED
                     result.error = "已按你的要求停止。需要的话可以点“继续”接着做。"
@@ -2145,7 +2149,10 @@ class Agent:
         """这一句的运行数据（回答下面那行、跟着这句话存进对话记录）。"""
         acc = getattr(self, "_stats", None)
         t0 = getattr(self, "_stats_t0", None)
-        return stats_brief(acc, (time.time() - t0) if t0 else None, result.tool_calls)
+        out = stats_brief(acc, (time.time() - t0) if t0 else None, result.tool_calls)
+        if out and getattr(self, "_swap", ""):
+            out["swap"] = self._swap[:160]
+        return out
 
     def _needs_verifying(self) -> bool:
         if not self.planning or not getattr(self, "acceptance", True) or self._watch.verify_asks >= VERIFY_ASKS:
