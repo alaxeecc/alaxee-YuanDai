@@ -17,8 +17,6 @@
 | #277 | ARENA | 星海复位 / 再打开时不再飞速旋转（转角只走近路）；方案 `docs/PLAN_AGENT_CORE.md` | `starmap.js` tick 里两行转角处理；`test_reset_after_long_follow_does_not_spin` |
 | #276 | ARENA | 界面文字两批复查补漏；Key 提示改成实话；记忆星图镜头不再“往前推又往后跳” | `starmap.js` 的 `glide`：滚轮、点星、飞到一半换一颗；`tests/test_starmap.py::test_camera_does_not_push_then_jump_back` |
 | #274 | ARENA | 本机朗读装好了就认出来 | 他电脑上装好 VoxCPM2 后设置页是否显示“已经准备好” |
-| #271 #273 | ARENA | 记忆以新的为准（云端迁移 `pi_memory_newest` 已上线） | 两台电脑先后改同一条，留下的是不是后改的；他说过的，猜的推不翻 |
-
 ## 等主人家改完再验
 
 | PR | 谁做的 | 卡在哪 |
@@ -30,5 +28,6 @@
 
 | PR | 谁做的 | 谁验的 | 结论 |
 |---|---|---|---|
+| #271 #273 | ARENA | Cline | 已验：本地离线跑 `tests/test_memory_newest.py`（以新的为准、只留最新、旧标“被更新的改动替代：”不删、restore 找回）、`tests/test_memory_core.py`（常记着/填表资料 `is_profile`）、`tests/test_memory_purge.py`（30 天可找回），27 passed、2 skipped；Python 逻辑与 `memory/supabase/migrations/20261205140000_pi_memory_newest.sql` 标记一致（`test_sql_marks_match_python`）。云端迁移已上线，Supabase 只读查询需凭证，本地无法查云端，其余逻辑已闭环。 |
 | #268 | 豆包 | ARENA | 可合，已合（`/openapi.json` 修好，166 条 path） |
 | #266 | 豆包 | ARENA | 可合，已合（记忆接口拆出，架构守门测试） |
