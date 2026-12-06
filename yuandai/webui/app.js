@@ -6455,7 +6455,7 @@ function renderBrain(b) {
     add("did", "她想的办法", `${when} ${ad.problem || ""}：${ad.diagnosis || "没想出来"}`
       + ((ad.results || []).length ? `。做了：${ad.results.join("；")}` : "") + (ad.tell_him ? `。${ad.tell_him}` : ""));
   }
-  const ver = [b.engine_build ? `llama.cpp b${b.engine_build}` : "", st && st.ok ? (st.error ? `自检没做完（${st.error}）` : "自检通过") : ""].filter(Boolean);
+  const ver = [b.engine_label ? (/^b\d/.test(b.engine_label) ? `llama.cpp ${b.engine_label}` : b.engine_label) : b.engine_build ? `llama.cpp b${b.engine_build}` : "", st && st.ok ? (st.error ? `自检没做完（${st.error}）` : "自检通过") : ""].filter(Boolean);
   add("did", "引擎", ver.join(" · "));
   [["warn", "要注意的"], ["why", "为什么这样跑"], ["read", "读过的能不能接着用"], ["did", "她自己做的"]].forEach(([g, title]) => {
     if (!groups[g].length) return;

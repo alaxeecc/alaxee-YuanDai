@@ -483,3 +483,14 @@ with t as (select task_id, count(*) filter (where type = 'tool.called') calls,
            from pi.task_events where ts > now() - interval '14 days' group by 1)
 select count(*) long_tasks, count(*) filter (where notes > 0) with_notes, count(*) filter (where kinded > 0) with_kinds
 from t where calls >= 30;
+
+-- 27. 另一种引擎 Strata（12-06，strata_engine.py）。成功标准（先写好）：
+--     ① 他的电脑（RX 9060 XT、Windows）一周内装好 Strata：machine.brain.engines.strata.version 有值、error 空；
+--     ② 它认的模型（Qwen3.6-35B-A3B / Qwen4-35B-A3B / Flash-Next）各实测过一轮：engines.trials 里有 Strata 的，done 为真；
+--        开不起来的看 engines.strata.last.why（缺内存、引擎包、驱动……）；
+--     ③ Strata 比 llama.cpp 快一成以上的模型记进 engines.for（engine 写成 “Strata 0.x”），它的 write / turn 是按聊天长度实测的。
+select e.ts, e.data->>'version' v, e.data->'engines'->'strata' strata, e.data->'engines'->'for' engine_for,
+       e.data->'engines'->'trials' trials
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
+order by e.ts desc limit 5;

@@ -148,7 +148,7 @@ def env(tmp_path):
     return {"tmp": tmp_path, "engine": engine, "model": model}
 
 
-def make(env, popen=None, heavy=None, procs=None, idle=False, speed=None, hw=None, broken=None, busy=None, **conf):
+def make(env, popen=None, heavy=None, procs=None, idle=False, speed=None, hw=None, broken=None, busy=None, strata=False, **conf):
     conf.setdefault("prefer", "speed")        # 老测试都按“他能等多久”挑；能力优先单独测
     c = lb.BrainConf(enabled=True, **conf)
     holder = {"c": c, "idle": idle, "busy": busy or False}
@@ -163,6 +163,8 @@ def make(env, popen=None, heavy=None, procs=None, idle=False, speed=None, hw=Non
                       hardware=lambda: hw or {"gpu": "RX 9060 XT", "vram_gb": 15.9, "ram_gb": 31.9},
                       roots=lambda: [env["tmp"] / "models"], background=False, busy=lambda: holder["busy"])
     b._fake = state
+    if not strata:
+        b.strata_due = lambda: False          # 老测试不装 Strata（装它的测试单独测）
     return b, holder, popen
 
 
@@ -2781,3 +2783,255 @@ def test_amd_gets_a_rocm_build_to_compare(env, monkeypatch):
     assert got and "b13032-rocm" in str(got[0]) and lb.engine_label(got[0]) == "b13032 ROCm"
     assert not b.alt_engine_due()
     assert lb.engine_kind(b.engine_path()) == ""                         # 主要的还是 Vulkan 版，试过才换
+
+
+# ---------------------------------------------------------------- 12-06：另一种引擎 Strata（strata_engine.py）
+from yuandai import strata_engine as se  # noqa: E402
+
+
+class StrataPopen(Popen):
+    """假的 strata launch：准备好、在后台开好服务就返回（退出码 0，最后一行是 --output json 的结果）；fail 不空 = 开不起来。"""
+
+    def __init__(self, fail=""):
+        super().__init__()
+        self.strata_fail = fail
+
+    def __call__(self, cmd, stdout=None, **kw):
+        if not se.is_strata(cmd[0]):
+            return super().__call__(cmd, stdout=stdout, **kw)
+        self.calls.append(cmd)
+        if self.strata_fail:
+            res, code = {"schema_version": 1, "ok": False, "error": {"code": "start", "message": self.strata_fail}}, 1
+        else:
+            res, code = {"schema_version": 1, "ok": True, "name": "yuandai", "profile": "launch-yuandai",
+                         "urls": ["http://127.0.0.1:8091"]}, 0
+        stdout.write("Preparing the model...\n" + json.dumps(res) + "\n")
+        stdout.flush()
+        p = FakeProc(code)
+        self.procs.append(p)
+        return p
+
+
+def fake_strata(env, version="0.2.28") -> Path:
+    cli = env["tmp"] / "data" / "brain" / "strata" / version / "bin" / ("strata.cmd" if lb.sys.platform.startswith("win") else "strata")
+    cli.parent.mkdir(parents=True)
+    cli.write_text("@echo off", encoding="utf-8")
+    return cli
+
+
+def stub_run(b):
+    calls = []
+
+    def run(cmd, timeout=300):
+        calls.append(cmd)
+        return 0, ""
+    b.strata_run = run
+    return calls
+
+
+def strata_faster(fast=(600.0, 30.0), slow=(250.0, 14.0)):
+    return lambda args, body: fast if se.is_strata(args[0]) else slow
+
+
+def test_strata_pieces():
+    sha = "a" * 64
+    m = se.parse_manifest(f"windows-x86_64 0.2.28 t/w.zip {sha} 62914560\nlinux-x86_64 0.2.28 t/l.zip {'b' * 64} 7\n",
+                          "windows-x86_64")
+    assert m == {"version": "0.2.28", "file": "t/w.zip", "sha256": sha, "size": 62914560}
+    assert se.parse_manifest("windows-x86_64 0.2.28 t/w.zip nothex 1", "windows-x86_64") is None
+    cmd = se.launch_cmd("C:/S/0.2.28/bin/strata.cmd", "D:/m/Flash-00001-of-00002.gguf", 8091, 65536, mtp=False, kv="q4_0",
+                        tune=True)
+    for pair in (("--model-path", "D:/m/Flash-00001-of-00002.gguf"), ("--context", "65536"), ("--port", "8091"),
+                 ("--access", "local"), ("--kv", "q4_0"), ("--mtp", "off"), ("--vision", "off"), ("--tune", "quick"),
+                 ("--save-preset", se.PRESET), ("--output", "json")):
+        assert cmd[cmd.index(pair[0]) + 1] == pair[1]
+    assert "--no-tui" in cmd and "--yes" in cmd and "--no-api-key" in cmd and "--restart" in cmd
+    assert se.stop_cmd("x/strata") == ["x/strata", "launch", "--stop", "--preset", se.PRESET]
+    log = 'Preparing\n{"schema_version": 1, "ok": false, "error": {"code": "x", "message": "no host memory for the experts"}}\n'
+    assert se.launch_result(log)["ok"] is False and se.failure(log) == "no host memory for the experts"
+    assert se.failure("a\nengine crashed\n") == "engine crashed"
+    t = {"prompt_n": 19000, "prompt_ms": 38000.0, "prompt_per_second": 500.0, "predicted_n": 300, "predicted_ms": 10000.0,
+         "predicted_per_second": 30.0}
+    lines = se.timings_lines(t)
+    assert lb.LIVE_PROMPT.search(lines).groups() == ("19000", "500.00")
+    assert lb.LIVE_EVAL.search(lines).groups() == ("300", "30.00")
+    assert se.gpu_ok("AMD Radeon RX 9060 XT") and se.gpu_ok("NVIDIA GeForce RTX 4070") and not se.gpu_ok("Intel Arc A770")
+    assert not se.gpu_ok("AMD Radeon RX 580")
+    assert se.supports("qwen4exp") and se.supports("qwen35moe") and not se.supports("qwen35")   # 稠密 27B 它不跑
+    assert se.label("C:/x/strata/0.2.28/bin/strata.cmd") == "Strata 0.2.28"
+    assert lb.engine_kind("C:/x/strata/0.2.28/bin/strata.cmd") == "strata"
+    assert lb.engine_label("C:/x/strata/0.2.28/bin/strata.cmd") == "Strata 0.2.28"
+
+
+def _strata_zip(name: str) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(f"strata-terminal/bin/{name}", "#!/bin/sh\n")
+        z.writestr("strata-terminal/README.md", "Strata")
+    return buf.getvalue()
+
+
+def _strata_feed(data: bytes, sha: str | None = None):
+    import hashlib
+    sha = sha or hashlib.sha256(data).hexdigest()
+    plat = se.platform_key()
+    manifest = f"{plat} 0.2.28 strata-terminal-0.2.28.zip {sha} {len(data)}\n"
+    _, server = server_transport()
+
+    def handler(req):
+        if req.url.host == "github.com" and req.url.path.endswith("/install-manifest.txt"):
+            return httpx.Response(200, text=manifest)
+        if req.url.host == "github.com" and req.url.path.endswith("/strata-terminal-0.2.28.zip"):
+            return httpx.Response(200, content=data, headers={"content-length": str(len(data))})
+        if req.url.host in ("github.com", "gh-proxy.com", "ghfast.top", "ghproxy.net"):
+            return httpx.Response(404)
+        return server.handle_request(req)
+    return httpx.MockTransport(handler)
+
+
+def test_strata_installs_itself_checks_the_checksum_and_signature_and_tells_him(env):
+    """低风险的开源工具她自己装（MIT、5 万多星、发布有校验和和签名），装完告诉他。不用 irm | iex：照它的安装脚本做。"""
+    if not se.platform_key():
+        pytest.skip("Strata 没有这种电脑的版本")
+    name = "strata.cmd" if lb.sys.platform.startswith("win") else "strata"
+    b, h, _ = make(env, strata=True)
+    calls = stub_run(b)
+    b.transport = _strata_feed(_strata_zip(name))
+    b.tick()
+    assert b.strata_due()                                            # AMD 9060 XT、有 Qwen3.6-35B-A3B（qwen35moe）、还没装
+    h["idle"] = True
+    b._state.setdefault("tune", {})[b.tune_key()] = {"done": time.time(), "round": time.time(), "results": [
+        {"profile": asdict(b.profile), "read": 250.0, "write": 14.0, "turn": 30.0, "real": lb.BENCH_V, "at": time.time()}]}
+    b.install_strata(b.job)
+    cli = b.strata_cli()
+    assert cli is not None and cli.name == name and "0.2.28" in str(cli)
+    assert any(c[1:4] == ["update", "--check", "--no-engine"] for c in calls)   # 让它自己验发布的签名
+    assert b._state["strata"]["version"] == "0.2.28" and not b.strata_due()
+    assert "自己装了 Strata 0.2.28" in b._state["away"][-1]["what"]
+    assert [lb.engine_kind(e) for e in b.engine_candidates(b.model["path"])] == ["", "strata"]
+    assert not list((env["tmp"] / "data" / "brain" / "strata").glob(".*.part"))
+
+
+def test_strata_is_not_installed_when_the_checksum_or_signature_is_wrong(env):
+    if not se.platform_key():
+        pytest.skip("Strata 没有这种电脑的版本")
+    name = "strata.cmd" if lb.sys.platform.startswith("win") else "strata"
+    b, h, _ = make(env, strata=True)
+    stub_run(b)
+    b.transport = _strata_feed(_strata_zip(name), sha="0" * 64)
+    with pytest.raises(Exception):
+        b.install_strata(b.job)
+    assert b.strata_cli() is None and b._state["strata"]["error"]
+    b2, _, _ = make(env, strata=True)
+    b2.strata_run = lambda cmd, timeout=300: (1, '{"schema_version": 1, "ok": false, "error": {"message": "bad signature"}}')
+    b2.transport = _strata_feed(_strata_zip(name))
+    with pytest.raises(RuntimeError, match="签名"):
+        b2.install_strata(b2.job)
+    assert b2.strata_cli() is None and not list((env["tmp"] / "data" / "brain" / "strata").glob(".*.part"))
+
+
+def test_a_model_strata_runs_faster_switches_to_strata(env):
+    """他的 Qwen3.6-35B-A3B：llama.cpp 上按聊天的长度每秒写 14，Strata 上 30——以后用 Strata 开它。"""
+    cli = fake_strata(env)
+    b, h, popen = make(env, popen=StrataPopen(), speed=strata_faster())
+    calls = stub_run(b)
+    b.tick()
+    assert b.status == lb.READY and lb.engine_kind(b.engine_path()) == ""
+    assert [lb.engine_kind(e) for e in b.engine_candidates(b.model["path"])] == ["", "strata"]
+    h["idle"] = True
+    for _ in range(6):
+        b.tick()
+        if b._state.get("engine_for"):
+            break
+    assert str(b.engine_path()) == str(cli) and b.status == lb.READY
+    launches = [c for c in popen.calls if se.is_strata(c[0])]
+    assert launches and all(c[c.index("--model-path") + 1] == str(env["model"]) for c in launches)
+    assert any("--tune" in c for c in launches)                     # 他不在、第一次：让它自己调参数
+    assert {c[c.index("--kv") + 1] for c in launches} >= {"int8", "q4_0"} and {c[c.index("--mtp") + 1] for c in launches} == {"on", "off"}
+    assert any(c[1:3] == ["launch", "--stop"] for c in calls)        # 换设置、换回去时关掉她开的那个
+    assert b.measured(b.model["path"])["write"] == 30.0
+    away = " ".join(e["what"] for e in b._state["away"])
+    assert "以后用引擎 Strata 0.2.28" in away
+    assert b.engine_trial_target() is None
+    assert b.snapshot()[0]["engines"]["for"][env["model"].name]["engine"] == "Strata 0.2.28"
+
+
+def test_strata_that_cannot_start_is_noted_and_she_stays_on_llama(env):
+    fake_strata(env)
+    b, h, popen = make(env, popen=StrataPopen(fail="no host memory for the experts"), speed=strata_faster())
+    stub_run(b)
+    b.tick()
+    main = str(b.engine_path())
+    h["idle"] = True
+    for _ in range(6):
+        b.tick()
+    cli = str(b.strata_cli())
+    t = b._state["engine_trials"][f"{b.model['path']}|{cli}"]
+    assert t["done"] and t["failed"]
+    launches = [c for c in popen.calls if se.is_strata(c[0])]
+    assert any("--tune" in c for c in launches) and any("--tune" not in c and c[c.index("--mtp") + 1] == "off" for c in launches)
+    assert "no host memory" in b._state["strata"]["last"]["why"]
+    snap = b.snapshot()[0]["engines"]["strata"]                      # 云端看得到为什么开不起来（不带路径）
+    assert "no host memory" in snap["last"]["why"] and str(env["tmp"]) not in json.dumps(snap)
+    assert str(b.engine_path()) == main and b.status == lb.READY and popen.calls[-1][0] == main
+    assert "开不起来" in " ".join(e["what"] for e in b._state["away"])
+    assert b.engine_trial_target() is None
+
+
+def test_if_strata_breaks_later_the_model_goes_back_to_llama(env):
+    cli = fake_strata(env)
+    popen = StrataPopen(fail="engine package missing")
+    b, h, _ = make(env, popen=popen)
+    stub_run(b)
+    b._state["engine_for"] = {str(env["model"]): {"engine": str(cli), "write": 30.0, "turn": 12.0}}
+    b.tick()
+    assert b.status == lb.READY and lb.engine_kind(b.engine_path()) == "" and not b._state.get("engine_for")
+    assert "先换回 llama.cpp" in b._state["away"][-1]["what"]
+
+
+def test_strata_live_speed_is_read_from_its_status(env):
+    cli = fake_strata(env)
+    _, server = server_transport()
+    t = {"prompt_n": 19000, "prompt_ms": 38000.0, "prompt_per_second": 500.0, "predicted_n": 300,
+         "predicted_ms": 10000.0, "predicted_per_second": 30.0, "at": 1234}
+
+    def handler(req):
+        if req.url.path == "/v1/status":
+            return httpx.Response(200, json={"service": "strata", "last_timings": t})
+        return server.handle_request(req)
+    b, h, _ = make(env, popen=StrataPopen())
+    stub_run(b)
+    b.transport = httpx.MockTransport(handler)
+    b._state["engine_for"] = {str(env["model"]): {"engine": str(cli)}}
+    b.tick()
+    assert b.status == lb.READY and isinstance(b.proc, se.StrataProc)
+    b.tick()
+    assert b.live(b.model["path"])["write"] == 30.0 and b.live(b.model["path"])["read"] == 500.0
+    b.stop()
+    assert b.status == lb.OFF and not b._state["strata"].get("up")
+
+
+def test_a_big_moe_model_too_slow_on_llama_is_measured_on_strata(env):
+    """Flash-Next 这种放不下显存 + 内存的：llama.cpp 估计每秒零点几，排不上；Strata 把专家分层放，实测够快就能排上。"""
+    cli = fake_strata(env)
+    flash = real_gguf(env["tmp"] / "models" / "Qwen3.8-Flash-Next-IQ3_S.gguf", 78.1, arch="qwen4exp", layers=48,
+                      hidden=4096, experts=512, ffn=1024, qtype=21, name="Qwen3.8 Flash Next")
+    b, h, popen = make(env, popen=StrataPopen(), speed=strata_faster(fast=(400.0, 18.0)), prefer="ability")
+    stub_run(b)
+    b.tick()
+    here = b.model["path"]
+    assert here == str(env["model"])
+    rows = {r["name"]: r for r in b.models()}
+    assert rows[flash.name]["verdict"] == "no"                     # llama.cpp：放不下
+    h["idle"] = True
+    cand = b.strata_trial_target()
+    assert cand is not None and cand["path"] == str(flash)
+    assert b.strata_trial(cand) is True
+    assert b._state["engine_for"][str(flash)]["engine"] == str(cli)
+    assert b.model["path"] == here and b.status == lb.READY and not se.is_strata(popen.calls[-1][0])   # 换回原来的
+    assert b.measured(str(flash))["write"] == 18.0
+    rows = {r["name"]: r for r in b.models()}
+    assert rows[flash.name]["verdict"] == "best"                   # 实测够快、能力最强：能力优先排第一
+    assert b.trial_target()["path"] == str(flash)
+    assert b.strata_trial_target() is None
+    assert "以后用 Strata 开" in " ".join(e["what"] for e in b._state["away"])
