@@ -536,3 +536,18 @@ select e.ts, e.data->>'version' v, e.data->'model'->>'name' model, e.data->>'lor
 from pi.task_events e join pi.tasks t using (owner, task_id)
 where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
 order by e.ts desc limit 5;
+
+-- 31. 挑设置按“回一句”而不是“写多快”；她在做什么看得见（12-07，local_brain.doing_info / results.turn_work）。成功标准（先写好）：
+--     ① machine.brain.results 每条有 turn_work 和 profile；tune 留下的 best 就是 turn_work 最小的那条
+--        （12-07 基线：批 512 写 30.3、批 2048 写 24.0，按他一句读约 1.9 万 token 算批 2048 约 65 秒、批 512 约 105 秒）；
+--     ② tuning 为真时 doing 有值（what / i / n / step / phase），i 随时间往上走，phase_secs 不会长期大于 15 分钟
+--        （大于就是真卡住了：看 phase 写的是哪一步）；tuning 为假时 doing 为空，done_last 有上一件的 secs 和 result；
+--     ③ 他不再问“是不是卡住了”。
+select e.ts, e.data->>'version' v, e.data->>'tuning' tuning, e.data->'doing' doing, e.data->'done_last' done_last,
+       e.data->>'profile' profile_now,
+       (select jsonb_agg(jsonb_build_object('w', r->'write', 'r', r->'read', 'tw', r->'turn_work', 'ub', r->'profile'->'ubatch',
+                                            'mtp', r->'profile'->'mtp') order by (r->>'turn_work')::float)
+        from jsonb_array_elements(e.data->'results') r) by_turn
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
+order by e.ts desc limit 10;

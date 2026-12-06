@@ -6579,7 +6579,7 @@ function renderBrain(b) {
   $("#brain-used").textContent = !c.enabled ? "" : (b.used_by || []).length ? "现在在用它的：" + b.used_by.join("、")
     : "现在没在用它：在“选模型”里选“远黛自己运行（本地模型）”。";
   $("#brain-log").textContent = b.log || "（还没有）";
-  const busy = job.running || b.tuning || ["preparing", "starting", "waiting"].includes(b.status);
+  const busy = job.running || b.tuning || b.doing || ["preparing", "starting", "waiting"].includes(b.status);
   clearTimeout(brainTimer);
   if (busy && $(".set-pane[data-pane=brain]").classList.contains("active")) brainTimer = setTimeout(loadBrain, 2500);
 }
@@ -6627,6 +6627,7 @@ function renderBrainDash(b) {
   const dash = $("#brain-dash"), c = b.conf || {}, m = b.model || {};
   dash.hidden = !c.enabled;
   if (dash.hidden) return;
+  brainDoing($("#bd-doing"), b);
   const row = $("#bd-model");
   row.innerHTML = "";
   if (m.name) {
@@ -6658,7 +6659,10 @@ function renderBrainDash(b) {
   // 12-06 他：“测出来的 35 是短上下文，对比没意义”。有按聊天长度实测的就只看那些；短测只是在设置之间先筛一遍
   const all = (b.results || []).filter((r) => r.write);
   const realRes = all.filter((r) => r.real);
-  const res = (realRes.length ? realRes : all).slice().sort((x, y) => (y.write || 0) - (x.write || 0));
+  // 12-07 他问“最快的”批 512 写 30.3，为什么在用写 24.0 的：她按你们聊一句的真实量（先读约 1.9 万、再写约 400 token）算谁回得快。
+  // 按写多快排、标“最快”会误导：这里按回一句要多久排（turn_work），读、写都写出来
+  const tw = (r) => r.turn_work || r.turn || 1e9;
+  const res = (realRes.length ? realRes : all).slice().sort((x, y) => tw(x) - tw(y));
   const cur = res.find((r) => sameProfile(r.profile, b.profile)) || res[0];
   const real = ct && ct.n && ct.write_s > 0;
   // 12-07 他：顶栏 15.1，这里却写“还没测过”。这个设置没有试过的记录时，和顶栏一样用聊天时记下的 / 实测的
@@ -6673,7 +6677,7 @@ function renderBrainDash(b) {
   const wnum = bdNum("写", tier ? `${fmtTps(write)}<small>tok/s</small>` : "—", tier && tier[0], wsub, true);
   if (tier) wnum.append(speedScale(write));
   nums.append(wnum);
-  const turn = real ? ct.avg : cur ? cur.turn : sn ? sn.turn : null;
+  const turn = real ? ct.avg : cur ? cur.turn_work || cur.turn : sn ? sn.turn : null;
   const waitS = real && ct.read_s != null ? ct.read_s : null;
   // 12-06 他：“等了多久”看不懂：拆成读你的话用了多久、写用了多久
   nums.append(bdNum("回一句", turn ? fmtWait(turn) : "—", "", waitS != null
@@ -6684,22 +6688,34 @@ function renderBrainDash(b) {
   nums.append(note);
   hwBars($("#bd-hw"), b.machine || {});
   brainDays($("#bd-days"), b.days || []);
-  // 她试过的设置：按写多快排，最快的、正在用的标出来
+  // 她试过的设置：按回一句要多久排（她就按这个挑），读、写各多快都写出来；回一句最快的、正在用的标出来
   const tries = $("#bd-tries");
   tries.innerHTML = "";
   tries.append(el("h4", "", "她试过的设置" + (realRes.length ? "（按聊天的长度实测）" : all.length ? "（短测，只用来比设置，实际聊天会慢）" : "")));
+  const wk = b.work_now || [];
   if (res.length) {
-    const top = res[0].write || 1;
+    const best = tw(res[0]);
     res.slice(0, 6).forEach((r, i) => {
-      const line = el("div", "bd-try" + (sameProfile(r.profile, b.profile) ? " using" : ""));
+      const using = sameProfile(r.profile, b.profile);
+      const line = el("div", "bd-try" + (using ? " using" : ""));
       const t = el("div", "bd-try-t");
-      t.append(el("span", "", profileName(r.profile)), el("b", "spd-" + (speedTier(r.write) || ["", ""])[0], `${fmtTps(r.write || 0)} tok/s`));
-      const bar = el("div", "bd-try-bar"), fill = el("i"); fill.style.width = `${((r.write || 0) / top) * 100}%`; bar.append(fill);
-      line.append(t, bar);
-      const marks = [i === 0 ? "最快" : "", sameProfile(r.profile, b.profile) ? "在用" : ""].filter(Boolean);
+      t.append(el("span", "", profileName(r.profile)), el("b", "", r.turn_work || r.turn ? `一句约 ${fmtWait(tw(r))}` : "—"));
+      const sub = el("div", "bd-try-s hint");
+      sub.append(el("span", "spd-" + (speedTier(r.write) || ["", ""])[0], `写 ${fmtTps(r.write || 0)}`), document.createTextNode(` · 读 ${Math.round(r.read || 0)} tok/s`));
+      const bar = el("div", "bd-try-bar"), fill = el("i"); fill.style.width = `${Math.min(100, (best / tw(r)) * 100)}%`; bar.append(fill);
+      line.append(t, sub, bar);
+      const marks = [i === 0 ? "回一句最快" : "", using ? "在用" : ""].filter(Boolean);
       if (marks.length) t.firstChild.append(el("em", "", " " + marks.join(" · ")));
       tries.append(line);
     });
+    // 写得最快的不是回一句最快的：说清楚为什么不用它
+    const fw = res.slice(0, 6).reduce((a, r) => ((r.write || 0) > (a.write || 0) ? r : a), res[0]);
+    if (fw !== res[0] && wk[0]) {
+      tries.append(el("div", "bd-try-why hint", `为什么不用写得最快的“${profileName(fw.profile)}”？你们聊一句她要先读约 ${fmtTok(Math.round(wk[0]))} token（说明、记忆、前面的对话里新的部分），`
+        + `再写约 ${Math.round(wk[1] || 0)} token。读占了大头：它读得慢，一句反而要 ${fmtWait(tw(fw))}，比回一句最快的多等 ${fmtWait(Math.max(0, tw(fw) - tw(res[0])))}。`));
+    } else if (wk[0]) {
+      tries.append(el("div", "bd-try-why hint", `“一句”按你们聊天的实际量算：先读约 ${fmtTok(Math.round(wk[0]))} token、再写约 ${Math.round(wk[1] || 0)} token`));
+    }
   } else tries.append(el("div", "hint", b.tuning ? "正在试…" : "还没试：你离开 5 分钟以上时她会自己试"));
   // 最近发生的：最多 5 条，超过一天的变灰
   const recent = $("#bd-recent");
@@ -6715,6 +6731,58 @@ function renderBrainDash(b) {
   // 这一页开着时每 5 秒更新显卡、内存
   clearTimeout(brainHwTimer);
   brainHwTimer = setTimeout(brainHwTick, 5000);
+}
+// 她正在做（12-07 他：“工作的过程看不到，好像卡住一样”）：做哪件事、第几步、这一步在干嘛、各用了多久、估计还要多久；
+// 没在做时写上一件做完的、为什么现在没做、接下来要做什么。秒数每秒走（数据 2.5 秒取一次）
+let brainDoingTimer = 0;
+const fmtMin = (s) => (s < 90 ? "1 分钟" : `${Math.round(s / 60)} 分钟`);
+function brainDoing(box, b) {
+  if (!box) return;
+  box.innerHTML = "";
+  clearInterval(brainDoingTimer);
+  const d = b.doing, got = Date.now();
+  const tick = (span, base) => { span.dataset.base = String(base || 0); span.classList.add("bd-tick"); span.textContent = fmtSecs(base || 0); return span; };
+  box.classList.toggle("on", !!d);
+  if (d) {
+    const head = el("div", "bd-doing-h");
+    head.append(el("i", "bd-pulse"), el("b", "", "她正在做：" + d.what));
+    if (d.n) head.append(el("span", "bd-doing-n", `第 ${Math.min(d.i || 0, d.n)} / ${d.n} 步`));
+    const all = el("span", "hint"); all.append(document.createTextNode("已经 "), tick(el("span"), d.secs));
+    if (d.eta_s != null) all.append(document.createTextNode(` · 估计还要约 ${fmtMin(d.eta_s)}`));
+    head.append(all);
+    box.append(head);
+    if (d.n) {
+      const bar = el("div", "bd-doing-bar"), fill = el("i");
+      fill.style.width = `${Math.max(3, (Math.max(0, (d.i || 1) - 1) / d.n) * 100)}%`;
+      bar.append(fill);
+      box.append(bar);
+    }
+    if (d.step || d.phase) {
+      const now = el("div", "bd-doing-now");
+      if (d.step) now.append(el("span", "", d.step));
+      if (d.phase) now.append(el("span", "hint", (d.step ? " — " : "") + d.phase + " · "), tick(el("span", "hint"), d.phase_secs));
+      else now.append(el("span", "hint", " · "), tick(el("span", "hint"), d.step_secs));
+      box.append(now);
+    }
+    brainDoingTimer = setInterval(() => {
+      if (!document.body.contains(box)) { clearInterval(brainDoingTimer); return; }
+      const add = (Date.now() - got) / 1000;
+      box.querySelectorAll(".bd-tick").forEach((s) => { s.textContent = fmtSecs(Number(s.dataset.base) + add); });
+    }, 1000);
+    return;
+  }
+  const head = el("div", "bd-doing-h");
+  head.append(el("i", "bd-pulse off"), el("b", "", b.status === "ready" ? "现在没在试东西" : "现在没在做事"));
+  if (b.idle_why) head.append(el("span", "hint", b.idle_why));
+  box.append(head);
+  const last = b.done_last;
+  if (last && Date.now() / 1000 - last.at < 6 * 3600) {
+    const when = new Date(last.at * 1000).toLocaleString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+    box.append(el("div", "bd-doing-now hint", `上一件：${when} ${last.what}，用了 ${fmtMin(last.secs)}` + (last.result ? `。${last.result}` : "")));
+  }
+  const steps = (b.plan || {}).steps || [];
+  if (steps.length) box.append(el("div", "bd-doing-now hint", `接下来（你离开 5 分钟后）：${steps[0].what}，约 ${steps[0].min} 分钟`
+    + (steps.length > 1 ? `；后面还有 ${steps.length - 1} 件，一共约 ${b.plan.min} 分钟` : "")));
 }
 // 最近 7 天（PLAN_BRAIN_PAGE 第六节第 4 条）：每天聊天的写 tok/s 连成线，按四档上色；虚线是 10 tok/s（低于它算慢）；
 // 换了模型的那天竖一条细线。上面一行是 7 天合起来：几句、平均写多快、一句平均多久。没聊的日子不画点、线断开

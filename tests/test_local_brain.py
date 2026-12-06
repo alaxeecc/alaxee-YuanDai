@@ -419,6 +419,64 @@ def test_tuning_keeps_the_fastest_setting(env):
     assert len(popen.calls) == n                # 试过了不再试
 
 
+def test_tuning_picks_by_his_real_turn_and_the_page_shows_why(env):
+    """12-07 他：“最快的”批 512 写 30.3，为什么在用写 24.0 的批 2048？他们聊一句要先读约 1.9 万词：读得快的回得快。
+    页面按回一句要多久（turn_work）排，读写都给；她做事时“她正在做”写出第几步、在干嘛、用了多久。"""
+    def speed(args):           # MTP 批 512 写最快但读慢；批 2048 读快一倍
+        tg = (30.0 if args[args.index("-ub") + 1] == "512" else 24.0) if "--spec-type" in args else 22.0
+        pp = 400.0 if args[args.index("-ub") + 1] == "2048" else 200.0
+        return pp, tg
+    b, h, popen = make(env, speed=speed)
+    b._state["work"] = {"n": 24, "read": 19269.6, "write": 388.4}
+    b.tick()
+    seen: list = []
+    real_bench = b.bench
+
+    def bench():
+        seen.append(b.doing_info())
+        return real_bench()
+    b.bench = bench
+    h["idle"] = True
+    b.tick()
+    best = b._state["tune"][b.tune_key()]["best"]
+    assert best["mtp"] and best["ubatch"] == 2048          # 不是写最快的批 512
+    d = seen[0]
+    assert d["what"] == "试现在这个模型的几种设置" and d["i"] == 1 and d["n"] >= 3
+    assert d["step"].startswith("快测“") and "1500" in d["phase"] and d["eta_s"] is not None
+    assert seen[1]["i"] == 2
+    i = b.info()
+    assert i["doing"] is None and i["done_last"]["what"] == "试现在这个模型的几种设置"
+    assert "最快的是“MTP" in i["done_last"]["result"]
+    assert i["work_now"] == [19269, 388]
+    by_turn = sorted(i["results"], key=lambda r: r["turn_work"])
+    assert by_turn[0]["profile"]["ubatch"] == 2048 and by_turn[0]["profile"]["mtp"]
+    fastest_write = max(i["results"], key=lambda r: r["write"])
+    assert fastest_write["profile"]["ubatch"] == 512 and fastest_write["turn_work"] > by_turn[0]["turn_work"] + 30
+    snap, _ = b.snapshot()
+    assert snap["results"] and all(r["turn_work"] and r["profile"] for r in snap["results"])
+    assert "doing" in snap and snap["done_last"]["what"]
+
+
+def test_the_exam_shows_which_question_she_is_on(env):
+    b, h, popen = make(env, prefer="ability")
+    exam_transport(b, lambda name: 12)
+    b.tick()
+    h["idle"] = True
+    b.tick()                                                             # 先试设置
+    seen: list = []
+    inner = b.transport
+
+    def handler(req):
+        if req.url.path.endswith("/chat/completions") and b.doing:
+            seen.append(b.doing_info())
+        return inner.handle_request(req)
+    b.transport = httpx.MockTransport(handler)
+    b.tick()                                                             # 考一套题
+    assert seen and seen[0]["what"].startswith("给 ") and seen[0]["n"] == len(brain_exam.ITEMS)
+    assert seen[0]["step"] == f"第 1/{len(brain_exam.ITEMS)} 题" and seen[-1]["i"] == len(brain_exam.ITEMS)
+    assert b.doing is None and b.done_last["result"] == "对了 12/18"
+
+
 def test_tuning_stops_when_he_comes_back(env):
     b, h, popen = make(env)
     b.tick()

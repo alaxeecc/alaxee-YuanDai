@@ -1584,6 +1584,10 @@ class LocalBrain:
         self.extras: dict = {"mmproj": "", "mtp": "", "lora": ""}
         self.job: dict = {"running": False, "what": "", "progress": "", "error": ""}   # 下载引擎 / 模型
         self.tuning = False
+        # 她现在在做的（12-07 他：“工作的过程看不到，好像卡住一样，只能看到 tok/s”）：做哪件事、第几步 / 共几步、
+        # 这一步在干嘛（开引擎 / 读资料 / 考第几题）、各用了多久、估计还要多久。页面“她正在做”一栏两秒刷新一次
+        self.doing: dict | None = None
+        self.done_last: dict | None = None
         self.found: list[dict] = []
         self._restarts: list[float] = []
         self._lock = threading.RLock()
@@ -3000,6 +3004,7 @@ class LocalBrain:
                 "chat_template_kwargs": {"enable_thinking": False}}
         if getattr(self, "_keeper", None) is not None:
             self._keeper.forget()
+        self._phase(f"读 {depth // 1000} 千 token 的资料（和你们聊天一样长），再写 {write} token——一次要几分钟")
         t0 = time.time()
         with self._http(1800) as http:
             r = http.post(self.url + "/chat/completions", json=body)
@@ -3132,6 +3137,77 @@ class LocalBrain:
                 uniq.append(p)
         return uniq
 
+    # ---------- 她正在做的（页面“她正在做”） ----------
+    def _begin(self, what: str, n: int = 0, eta_s: float | None = None) -> bool:
+        """开始一件事。已经在做别的（比如试模型里面要考题）：只换“这一步在干嘛”，返回 False（结束时不清掉外面那件）。"""
+        now = time.time()
+        if self.doing:
+            self._phase(what)
+            return False
+        self.doing = {"what": what, "n": int(n or 0), "i": 0, "step": "", "phase": "", "at": now, "step_at": now,
+                      "phase_at": now, "eta_s": eta_s}
+        return True
+
+    def _step(self, i: int, step: str, n: int | None = None) -> None:
+        d = self.doing
+        if not d:
+            return
+        d.update(i=int(i), step=step, step_at=time.time(), phase="", phase_at=time.time())
+        if n is not None:
+            d["n"] = int(n)
+
+    def _phase(self, phase: str) -> None:
+        d = self.doing
+        if d is not None and d.get("phase") != phase:
+            d.update(phase=phase, phase_at=time.time())
+
+    def _end(self, began: bool, result: str = "") -> None:
+        if not began or not self.doing:
+            return
+        d, self.doing = self.doing, None
+        self.done_last = {"what": d["what"], "secs": round(time.time() - d["at"]), "result": result, "at": time.time()}
+
+    def doing_info(self) -> dict | None:
+        """页面用：做哪件事、第几步、这一步在干嘛、各用了多久、估计还要多久（按前面几步的平均算；第一步按事先估的）。"""
+        d = self.doing
+        now = time.time()
+        if not d:
+            if self.status == STARTING and self.started_at:
+                el = round(now - self.started_at)
+                return {"what": "开模型", "i": 0, "n": 0, "step": short_model_name(str(self.model.get("name") or "")),
+                        "phase": self._start_phase(), "secs": el, "step_secs": el, "phase_secs": el, "eta_s": None}
+            return None
+        i, n = int(d.get("i") or 0), int(d.get("n") or 0)
+        eta = d.get("eta_s")
+        if n and i > 1:
+            per = (d["step_at"] - d["at"]) / (i - 1)
+            eta = per * (n - i + 1) - (now - d["step_at"]) if per > 0 else eta
+        elif eta is not None:
+            eta = float(eta) - (now - d["at"])
+        phase = d.get("phase") or ""
+        if self.status == STARTING and (not phase or phase.startswith("换设置")):
+            phase = self._start_phase()
+        return {"what": d["what"], "i": i, "n": n, "step": d.get("step") or "", "phase": phase,
+                "secs": round(now - d["at"]), "step_secs": round(now - d["step_at"]),
+                "phase_secs": round(now - (d.get("phase_at") or d["step_at"])),
+                "eta_s": round(max(eta, 0)) if eta is not None else None}
+
+    def _start_phase(self) -> str:
+        """开引擎时在干嘛：从运行记录看到哪一步了（读模型文件 → 放进显卡 → 准备上下文 → 自检）。"""
+        try:
+            low = (self.log_tail(15) if self.proc is not None else "").lower()
+        except Exception:  # noqa: BLE001
+            low = ""
+        gb = float(self.model.get("gb") or 0)
+        size = f"（{gb:g} GB）" if gb else ""
+        if "server is listening" in low or "all slots are idle" in low:
+            return "开好了，正在自检（答几道小题看回答对不对）"
+        if "kv" in low and ("buffer size" in low or "self size" in low):
+            return "模型放好了，正在准备上下文缓存"
+        if "load_tensors" in low or "offload" in low:
+            return f"正在把模型{size}读进显卡和内存"
+        return f"正在启动引擎、读模型文件{size}"
+
     def tune(self) -> dict:
         """把几种设置各跑一遍、测速度，留下最快的（他回来了就停，用目前最好的）。"""
         key = self.tune_key()
@@ -3144,17 +3220,25 @@ class LocalBrain:
         base = self.profile or self.initial_profile()
         results = rec.setdefault("results", [])
         self.tuning = True
+        cands = self.tune_candidates(base)
+        todo = [p for p in cands if not any(r.get("profile") == asdict(p) and float(r.get("at") or 0) >= since for r in results)]
+        began = self._begin("试现在这个模型的几种设置", n=len(todo) + 2, eta_s=len(todo) * 90 + 2 * 240)
+        step = 0
         try:
-            for prof in self.tune_candidates(base):
+            for prof in cands:
                 if any(r.get("profile") == asdict(prof) and float(r.get("at") or 0) >= since for r in results):
                     continue
                 if not self.idle() or not self.conf().enabled:
                     self.note = "他回来了，先不试了"
                     break
                 self.note = f"正在试“{prof.name()}”有多快"
+                step += 1
+                self._step(step, f"快测“{prof.name()}”")
                 if self.profile != prof or self.status != READY:
+                    self._phase("换设置要重开引擎")
                     self.stop()
                     self.start(wait=True, prof=prof)
+                self._phase("快测：读一段约 1500 字、写 128 个字")
                 if self.status != READY or self.profile != prof:
                     results.append({"profile": asdict(prof), "failed": True, "at": time.time()})
                     self.away(f"试了设置“{prof.name()}”：开不起来")
@@ -3166,7 +3250,7 @@ class LocalBrain:
                 except Exception as e:  # noqa: BLE001
                     results.append({"profile": asdict(prof), "failed": True, "error": str(e)[:200], "at": time.time()})
                 self._save_state()
-            real_done = self._tune_real(results, since)
+            real_done = self._tune_real(results, since, step)
             # 先按实战测速挑（短的快测会把 MTP、压缩缓存这类在长对话里不灵的设置测得特别快）；没测到才按快测
             ok = [r for r in results if r.get("real") == BENCH_V and r.get("turn") and float(r.get("at") or 0) >= since]
             ok = ok or [r for r in results if not r.get("failed") and r.get("turn") and float(r.get("at") or 0) >= since]
@@ -3181,13 +3265,18 @@ class LocalBrain:
             back = not self.idle()                 # 他回来了：开着能用就先别换（换要重开，他得等）
             if self.conf().enabled and (self.status != READY or (self.profile != want and not back)):
                 self.stop()
+                self._phase("换回最快的设置")
                 self.start(wait=True, prof=want)
             self.note = ""
+            best = min(ok, key=self._turn_of) if ok else None
+            self._end(began, f"最快的是“{as_profile(best['profile']).name()}”，按你们聊天一句约 {self._turn_of(best):.0f} 秒"
+                      if best else "")
             return rec
         finally:
             self.tuning = False
+            self._end(began)
 
-    def _tune_real(self, results: list, since: float) -> bool:
+    def _tune_real(self, results: list, since: float, step: int = 0) -> bool:
         """快测筛完以后：开 MTP 的和不开的各拿快测最快的那种，按实战测速（bench_real）再测一次——
         MTP 在短短一段重复的话上猜得准，聊天时没那么准；压缩缓存在前面很长时才看得出慢。返回都测完了没有。"""
         quick = [r for r in results if not r.get("failed") and r.get("turn") and not r.get("real")
@@ -3205,7 +3294,10 @@ class LocalBrain:
                 return False
             prof = as_profile(prof_d)
             self.note = f"按聊天的长度实测“{prof.name()}”（要读上万个词，几分钟）"
+            step += 1
+            self._step(step, f"按聊天的长度实测“{prof.name()}”", n=max(step, int((self.doing or {}).get("n") or 0)))
             if self.profile != prof or self.status != READY:
+                self._phase("换设置要重开引擎")
                 self.stop()
                 self.start(wait=True, prof=prof)
             if self.status != READY or self.profile != prof:
@@ -3258,6 +3350,7 @@ class LocalBrain:
                                        **({"write": mine.get("write"), "turn": mine.get("turn")} if mine else {})}
         switched = False
         self.tuning = True
+        began = self._begin(f"细测引擎 {engine_label(eng)}", eta_s=900)
         try:
             if not self.idle():
                 return False
@@ -3295,6 +3388,7 @@ class LocalBrain:
                     f"不比 {engine_label(cur)} 快（{was}），还用原来的" if theirs and theirs.get("write") else "没测出速度，还用原来的"))
             return switched
         finally:
+            self._end(began)
             self._state.pop("engine_try", None)
             self._save_state()
             if not switched and str(self.model.get("path")) == path and self.idle():
@@ -3393,6 +3487,7 @@ class LocalBrain:
         t = trials[key] = {"v": BENCH_V, "mtime": _mtime(cli), "at": time.time(), "n": n + 1}
         switched = False
         self.tuning = True
+        began = self._begin(f"用 Strata 试 {short_model_name(str(cand.get('name') or ''))}", eta_s=1200)
         try:
             if not self.idle():
                 return False
@@ -3430,6 +3525,7 @@ class LocalBrain:
                     if theirs and theirs.get("write") else "没测出速度"))
             return switched
         finally:
+            self._end(began)
             self._state.pop("engine_try", None)
             self._save_state()
             if prev.get("path") and (str(self.model.get("path")) != str(prev.get("path")) or self.status != READY):
@@ -4019,6 +4115,7 @@ class LocalBrain:
         prev, prev_real = dict(self.model), self.speed_now() or {}
         name = cand.get("name") or Path(cand["path"]).name
         self.tuning = True
+        began = self._begin(f"试模型 {short_model_name(str(cand.get('name') or ''))}", eta_s=420)
         try:
             if not urgent and not self.idle():
                 return False                      # 他回来了：这次不算试过，下次他不在再试
@@ -4086,6 +4183,7 @@ class LocalBrain:
             self.note = ""
             return False
         finally:
+            self._end(began)
             self.tuning = False
 
     # ---------- 能力考试（brain_exam）：强弱不只按参数算，在这台电脑上实际考一遍（12-06 他：判断强弱可能不靠谱）----------
@@ -4124,8 +4222,16 @@ class LocalBrain:
         self.note = f"给 {name} 考一套题（{len(exam_mod.ITEMS)} 道，程序判分），看它实际有多聪明"
         if getattr(self, "_keeper", None) is not None:
             self._keeper.forget()
+        total = len(exam_mod.ITEMS)
+        began = self._begin(f"给 {short_model_name(name)} 考一套题", n=total, eta_s=total * 8)
+        asked = [0]
 
         def ask(q: str, n: int) -> str:
+            asked[0] += 1
+            if began:
+                self._step(asked[0], f"第 {asked[0]}/{total} 题")
+            else:
+                self._phase(f"考题：第 {asked[0]}/{total} 题")
             body = {"model": ALIAS, "temperature": 0, "max_tokens": n, "cache_prompt": False,
                     "messages": [{"role": "system", "content": "你是远黛。照要求简短回答，不要解释。"},
                                  {"role": "user", "content": q}],
@@ -4135,11 +4241,13 @@ class LocalBrain:
             r.raise_for_status()
             msg = ((r.json().get("choices") or [{}])[0].get("message") or {})
             return str(msg.get("content") or "")
+        res = None
         try:
             res = exam_mod.run(ask, stop=lambda: not self.idle() or self.status != READY or self.closing)
         finally:
             self.tuning = was_tuning
             self.note = ""
+            self._end(began, f"对了 {res['right']}/{res['n']}" if res else "他回来了，下次接着考")
         if res is None:
             return None
         rec = {**res, "at": time.time(), "engine": engine_label(self.engine_path()) if self.engine_path() else ""}
@@ -4185,6 +4293,7 @@ class LocalBrain:
         self._state.setdefault("exam_try", {})[path] = time.time()
         self._save_state()
         self.tuning = True
+        began = self._begin(f"换成 {short_model_name(str(cand.get('name') or ''))} 考一套题", eta_s=420)
         keep = False
         try:
             if not self.idle():
@@ -4216,6 +4325,7 @@ class LocalBrain:
                 self.away(f"考完以后 {name} 排第一（{exam_mod.label(rec)}），换成它了")
             return keep
         finally:
+            self._end(began)
             if not keep and prev.get("path") and (str(self.model.get("path")) != str(prev["path"]) or self.status != READY):
                 self.stop()
                 self.model = prev
@@ -4248,11 +4358,13 @@ class LocalBrain:
         screens = self._state.setdefault("engine_screen", {})
         common = replace(self.profile or self.initial_profile(), mtp=False, parallel=1)
         self.tuning = True
+        began = self._begin(f"快筛 {len(todo)} 个引擎（每个开一次、快测一次）", n=len(todo), eta_s=len(todo) * 90)
         try:
             for e in todo:
                 if not self.idle() or not self.conf().enabled or self.closing:
                     return
                 self.note = f"快筛引擎：{name} 用 {engine_label(e)} 开一次、快测一次（一个约一两分钟）"
+                self._step(todo.index(e) + 1, f"用 {engine_label(e)} 开一次、快测一次")
                 self._state["engine_try"] = {"path": path, "engine": str(e)}
                 self.stop()
                 self.start(wait=True, prof=common)
@@ -4261,6 +4373,7 @@ class LocalBrain:
                     rec["failed"] = True
                 else:
                     try:
+                        self._phase("快测：读一段约 1500 字、写 128 个字")
                         rec.update(self.bench())
                     except Exception as ex:  # noqa: BLE001
                         rec.update(failed=True, error=str(ex)[:200])
@@ -4269,6 +4382,7 @@ class LocalBrain:
             self._state.pop("engine_try", None)        # 下面按“这个模型平常用哪个引擎”比
             self._screen_verdict(path, name)
         finally:
+            self._end(began)
             self._state.pop("engine_try", None)
             self._save_state()
             if str(self.model.get("path")) == path and self.idle() and self.conf().enabled and not self.closing:
@@ -4476,6 +4590,7 @@ class LocalBrain:
         name = cand.get("name") or Path(cand["path"]).name
         res["name"] = name
         self.tuning = True
+        began = self._begin("测一下显卡本身（开一个放得进显卡的小模型）", eta_s=180)
         try:
             self.note = f"测一下显卡本身：开一个整个放得进显卡的小模型（{name}），看能不能跑到该有的速度"
             self.stop()
@@ -4509,6 +4624,7 @@ class LocalBrain:
                 self.away(f"测了显卡本身（{name}，整个放在显卡里）：每秒 {res['write']:.0f} 字，该有约 {res['ideal']:.0f} 字——"
                           + ("显卡正常，大模型慢是因为放不下显卡" if ok else "显卡本身就慢，多半是驱动 / 省电模式的问题，换模型没用"))
         finally:
+            self._end(began)
             self.stop()
             self.model = prev
             self.start(wait=True)
@@ -4626,6 +4742,7 @@ class LocalBrain:
         self._state["doctor"] = self._state["doctor"][-10:]
         self._save_state()
         self.tuning = True
+        began = self._begin("遇到规则解决不了的问题，自己在想办法", eta_s=300)
         try:
             self.note = "遇到规则解决不了的问题，自己在想办法"
             try:
@@ -4644,6 +4761,7 @@ class LocalBrain:
             self._save_state()
             return entry
         finally:
+            self._end(began)
             self.note = ""
             self.tuning = False
 
@@ -5042,7 +5160,9 @@ class LocalBrain:
                 "placement": i.get("placement"), "gpu": gpu, "speed": self.speed_now() if self.model else None,
                 "chat_turns": i.get("chat_turns"), "prompt_max": i.get("prompt_max"), "prompt_shape": i.get("prompt_shape"), "ctx_floor": i.get("ctx_floor"), "wait_ok": i.get("wait_ok"), "patience_s": i.get("patience_s"), "prefer": i.get("prefer"), "too_slow": i.get("too_slow"),
                 "lag": i.get("lag"), "under": i.get("under"), "tuned": i.get("tuned"), "tuning": i.get("tuning"),
-                "results": [{k: r.get(k) for k in ("name", "read", "write", "turn", "gpu_gb", "cpu_gb", "real", "depth")}
+                "doing": i.get("doing"), "done_last": i.get("done_last"),
+                "results": [{k: r.get(k) for k in ("name", "read", "write", "turn", "turn_work", "gpu_gb", "cpu_gb", "real", "depth")}
+                            | {"profile": (r.get("profile") or {})}
                             for r in (i.get("results") or [])][:12],
                 "checkup": i.get("checkup"), "baseline": self._state.get("baseline") or None,
                 "glitches": i.get("glitches"), "idle_why": i.get("idle_why") or "", "models": models,
@@ -5114,7 +5234,10 @@ class LocalBrain:
                 "profile": asdict(self.profile) if self.profile else None,
                 "profile_name": self.profile.name() if self.profile else "",
                 "tuning": self.tuning, "tuned": bool(rec.get("done")),
-                "results": [r for r in rec.get("results", []) if not r.get("failed")],
+                # turn_work：按他们聊天一句的真实量（work）算要几秒——她挑设置就按这个（不是按写多快）
+                "results": [{**r, "turn_work": round(self._turn_of(r), 1)} for r in rec.get("results", []) if not r.get("failed")],
+                "work_now": list(self.work()),
+                "doing": self.doing_info(), "done_last": self.done_last,
                 # 页面三个大数没有试过的记录时也和顶栏一样（12-07 他：顶栏 15.1，页面写“还没测过”）
                 "speed_now": self.speed_now() if self.model else None,
                 "speed_src": ("live" if self.live(str(self.model.get("path") or "")) else "real") if self.model and self.speed_now() else "",
