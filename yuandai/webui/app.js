@@ -6466,6 +6466,13 @@ function renderBrainDash(b) {
     const name = el("b", "bd-name", b.short || m.name);
     name.title = m.name;
     row.append(name);
+    // 12-06 他：同一个模型的 IQ3_S、Q4_K_M 短名一样，要往下翻才看得到用的是哪个：量化紧跟在名字后面
+    if (m.quant) {
+      const q = el("span", "bd-quant", m.quant);
+      if (m.bpw) q.append(el("small", "", ` · 每个参数约 ${m.bpw} 位`));
+      q.title = "量化：把模型压小才放得进显卡。位数越多越接近原模型（完整的是 16 位），越少越省显存、能力损失越多";
+      row.append(q);
+    }
     const tags = [];
     if (c.gguf) tags.push("你指定的");
     if (m.gb) tags.push(`${m.gb} GB`);
