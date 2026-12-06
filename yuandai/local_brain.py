@@ -44,10 +44,11 @@ from . import strata_engine as strata
 
 PORT = 8091
 ALIAS = "yuandai-brain"
-PICK_V = 6                 # 挑模型的规则版本：规则改了，以前挑的重新挑一次（#67 先看能力再看速度；#68 参数量从张量数出来；
+PICK_V = 7                 # 挑模型的规则版本：规则改了，以前挑的重新挑一次（#67 先看能力再看速度；#68 参数量从张量数出来；
                            # #83 不再因为“快”换成弱得多的模型——11/29 她把 27B 换成了 4B；
                            # 12-06 能力优先改按 tok/s：每秒写 USABLE 以上算能用，不再按“一句 150 秒”；
-                           # 12-06 够快的里面按能力挑不再分档，同一个模型挑量化压得少的）
+                           # 12-06 够快的里面按能力挑不再分档，同一个模型挑量化压得少的；
+                           # 12-07 “能力够不够”比写得到 USABLE 的里面最强的，不再被一个慢得没法用的大模型拉高）
 RELEASES = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15"
 HF_HOSTS = ("https://huggingface.co", "https://hf-mirror.com")   # 第二个是国内镜像
 MS_HOST = "https://modelscope.cn"      # 魔搭社区：unsloth 的模型在这里有一模一样的副本，国内最快
@@ -1079,7 +1080,15 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
     pool = ok or [r for r in rows if r["verdict"] == "slow"]       # 都太慢：慢也比没有强
     if pool:
         strongest = max(r["ability"] for r in pool)
-        need = max(MIN_ABILITY if strongest >= MIN_ABILITY else 0, strongest * ENOUGH)
+        bar = strongest
+        if usable:
+            # 能力优先：“能力够不够”比的是写得到每秒 usable tok 的里面最强的那个，不是电脑上最强的。
+            # 12-07 云端：他下了 Flash-Next（能力 70.6，实测每秒 4.5 tok、一句 15 分钟），六成的线一下拉到 42，
+            # 别的模型全成了“能力不够”，剩它一个 → “哪个都写不到 10，它最快”——用上了一句 15 分钟的模型
+            fast = [r["ability"] for r in pool if r["speed"] >= usable and r["ability"] >= MIN_ABILITY]
+            if fast:
+                bar = max(fast)
+        need = max(MIN_ABILITY if strongest >= MIN_ABILITY else 0, bar * ENOUGH)
         if exam:
             _skills(rows, exam)
         best_exam = max((float(r["exam"]["score"]) for r in pool if r.get("exam")), default=None)
@@ -1087,7 +1096,8 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
             if r["ability"] < need:
                 if r.get("exam") and best_exam is not None and float(r["exam"]["score"]) >= best_exam - exam_mod.MARGIN:
                     continue                        # 按参数算弱很多，实际考得不比最好的差：不当它“能力不够”
-                r.update(verdict="weak", why="能力不够，比电脑上最强的那个弱太多")
+                r.update(verdict="weak", why="能力不够，比电脑上最强的那个弱太多" if bar == strongest
+                         else "能力不够，比写得够快的里面最强的那个弱太多")
         good = [r for r in pool if r["verdict"] in ("ok", "slow")]
 
         for r in good:
@@ -3573,9 +3583,10 @@ class LocalBrain:
             return False, cli
         return True, cli
 
-    def strata_trial_target(self) -> dict | None:
+    def strata_trial_target(self, stronger: bool = False) -> dict | None:
         """还没用 Strata 实测过的、它认的模型（现在用的这个走 engine_trial_target）。比现在这个弱太多的不试；
-        放得进显存 + 内存的先试（快），放不下的（Flash-Next 这种要从硬盘读专家的）后试。"""
+        在 llama.cpp 上放不下 / 写不到每秒 USABLE tok 的先试（Strata 就是为这种做的），同样的里面能力强的先试。
+        stronger：只要比现在这个强、而且放不下或太慢的（_idle_work 把它排在别的事前面）。"""
         cli = self.strata_cli()
         c = self.conf()
         if cli is None or c.engine or c.gguf or not self.found or not self.model.get("path"):
@@ -3598,7 +3609,15 @@ class LocalBrain:
             if t.get("v") == BENCH_V and t.get("mtime") == _mtime(cli) and (t.get("done") or int(t.get("n") or 0) >= 3):
                 continue
             out.append(r)
-        out.sort(key=lambda r: (float(r.get("gb") or 0) > room, -float(r.get("ability") or 0)))
+        # 在 llama.cpp 上放不下或写不到每秒 USABLE tok 的先试（Strata 就是为它们做的，12-07 Flash-Next 排在 Qwen3.6 后面一直没轮到），
+        # 同样的里面能力强的先试；都能用的放后面（快一点而已）
+        def needs(r: dict) -> bool:
+            return (room > 0 and float(r.get("gb") or 0) > room) or float(r.get("speed") or 0) < USABLE
+
+        if stronger:
+            have = float((mine or {}).get("ability") or 0)
+            out = [r for r in out if needs(r) and float(r.get("ability") or 0) > have]
+        out.sort(key=lambda r: (not needs(r), -float(r.get("ability") or 0)))
         return out[0] if out else None
 
     def strata_trial(self, cand: dict) -> bool:
@@ -4582,6 +4601,10 @@ class LocalBrain:
                 if first:
                     steps.append({"what": "先用 Strata 试现在这个模型（它专门跑放不下的大 MoE）" if cli is not None
                                   else "装 Strata，再用它试现在这个模型", "min": 30})
+                else:
+                    big = self.strata_trial_target(stronger=True)
+                    if big is not None:
+                        steps.append({"what": f"先用 Strata 试更强的 {big.get('name')}（llama.cpp 上放不下或太慢）", "min": 30})
                 if not self.tuned():
                     steps.append({"what": "试现在这个模型的几种设置", "min": round(len(self.tune_candidates(self.profile or self.initial_profile())) * 1.5 + 2 * real_min)})
                 if self.exam_due():
@@ -5159,6 +5182,12 @@ class LocalBrain:
             return
         if first and self.strata_due():
             self._job("engine", self.install_strata, wait=False)
+            return
+        # 比现在这个强、在 llama.cpp 上放不下 / 太慢的（12-07：Flash-Next 不再被当成“最好的”硬用以后，就是它）：
+        # 也先用 Strata 试，别排在现在这个模型的一个个 llama.cpp 版本后面（那样又是一直轮不到）
+        big = self.strata_trial_target(stronger=True)
+        if big is not None:
+            self._bg(lambda: self.strata_trial(big))
             return
         cand = self.trial_target()
         if cand is not None and self.too_slow():       # 现在这个慢得没法用：先换模型，别在它身上细调（一轮要好几分钟）

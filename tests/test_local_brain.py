@@ -975,11 +975,14 @@ def test_excluded_models_are_skipped_and_the_page_lists_why(env):
     assert Path(using).name in (env["model"].name, m["big"].name)
     h["c"] = lb.BrainConf(enabled=True, exclude=[env["model"].as_posix(), m["big"].as_posix()])
     b.restart()
-    assert b.model["path"] == str(m["dense"])                            # 两个大 MoE 都不让用：用 27B，不用小模型
+    # 两个大 MoE 都不让用：27B 估计每秒只写 4.7（不到 10），用写得到 10 的里面最强的 gemma 12B，不用 4B 小模型
+    # （12-07 以前 27B 把“能力够”的线拉高，gemma 成了“能力不够”，挑了写不到 10 的 27B）
+    assert b.model["path"] == str(m["mid"])
     cmd = popen.calls[-1]
-    assert cmd[cmd.index("-m") + 1] == str(m["dense"])
+    assert cmd[cmd.index("-m") + 1] == str(m["mid"])
     rows = {r["name"]: r for r in b.info()["models"]}
-    assert rows[m["big"].name]["verdict"] == "excluded" and rows[m["dense"].name]["using"]
+    assert rows[m["big"].name]["verdict"] == "excluded" and rows[m["mid"].name]["using"]
+    assert rows[m["dense"].name]["verdict"] == "ok" and "不到 10" in rows[m["dense"].name]["why"]
     assert rows[m["small"].name]["verdict"] == "weak"
 
 
@@ -2609,6 +2612,27 @@ def test_ability_first_goes_by_tok_s_not_by_seconds_per_turn(tmp_path):
     assert best["name"] == moe.name and best["why"].startswith("哪个都写不到每秒 10 tok")
 
 
+def test_a_much_stronger_model_that_is_too_slow_does_not_make_every_usable_one_weak(tmp_path):
+    """12-07 云端：Flash-Next（能力 70.6）实测每秒 4.5 tok、一句 15 分钟。“能力够”的线按电脑上最强的六成算 = 42，
+    Qwen4 Q4_K_M（22.5，每秒 23）这些全成了“能力不够”，剩 Flash-Next 一个 → “哪个都写不到 10，它最快”。
+    能力优先比的是写得到每秒 10 tok 的里面最强的那个。"""
+    flash = sized(tmp_path / "Qwen3.8-Flash-Next-IQ3_S-00001-of-00002.gguf", 78.1, experts=512, name="Qwen3.8 Flash Next")
+    q4 = sized(tmp_path / "Qwen4-35B-A3B-Abliterated-Q4_K_M.gguf", 33.6, experts=256, name="Qwen4 35B A3B")
+    tiny = sized(tmp_path / "Qwen3-4B-Q4_K_M.gguf", 2.4, experts=0, name="Qwen3 4B")
+    found = [{"path": str(p), "name": p.name} for p in (flash, q4, tiny)]
+    hw = {"vram_gb": 15.9, "ram_gb": 31.8, "vram_free_gb": 13.0, "ram_free_gb": 20.0}
+    m = {str(flash): {"write": 4.5, "read": 23.6, "turn": 902.7}, str(q4): {"write": 23.4, "read": 390.0, "turn": 65.0},
+         str(tiny): {"write": 76.0, "read": 2000.0, "turn": 10.0}}
+    rows = {r["name"]: r for r in lb.rank_models(found, hw, measured=lambda p: m.get(p), usable=lb.USABLE)}
+    assert rows[flash.name]["ability"] > rows[q4.name]["ability"] / lb.ENOUGH            # 真的强很多
+    assert rows[q4.name]["verdict"] == "best" and rows[q4.name]["why"].startswith("能力优先：每秒能写 10 tok 以上")
+    assert rows[flash.name]["verdict"] == "ok" and "每秒只写 4.5 tok，不到 10" in rows[flash.name]["why"]
+    assert rows[tiny.name]["verdict"] == "weak" and "写得够快的里面最强的" in rows[tiny.name]["why"]
+    m[str(flash)] = {"write": 18.0, "read": 300.0, "turn": 80.0}                        # Strata 让它够快了：用它
+    rows = {r["name"]: r for r in lb.rank_models(found, hw, measured=lambda p: m.get(p), usable=lb.USABLE)}
+    assert rows[flash.name]["verdict"] == "best" and rows[q4.name]["verdict"] == "weak"
+
+
 def test_the_same_model_picks_the_less_squeezed_quant_when_both_are_fast_enough(tmp_path):
     """12-06 他：Q4_K_M 和 IQ3_S 她分不出，说“能力差不多”挑了快的 IQ3_S。能力优先：都到 10 tok/s 就挑压得少的。"""
     a = sized(tmp_path / "Qwen3.8-27B-IQ3_S.gguf", 13.0, experts=0, name="Qwen3.8 27B")
@@ -3180,6 +3204,30 @@ def test_the_big_moe_she_is_on_gets_strata_first_not_after_every_llama_build(env
     assert t["done"] and not t.get("failed")
     assert b._state["engine_for"][str(flash)]["engine"] == str(cli) and se.is_strata(b.engine_path())
     assert b.strata_first() == (False, cli)                            # 试过了不再先试
+
+
+def test_a_stronger_big_moe_gets_its_strata_trial_before_the_current_models_llama_builds(env):
+    """12-07：Flash-Next 不再被当成“最好的”硬用（一句 15 分钟），换回写得够快的模型以后，它的 Strata 试验也不能排在
+    现在这个模型的一个个 llama.cpp 版本后面——他一离开就先试它。"""
+    cli = fake_strata(env)
+    flash = real_gguf(env["tmp"] / "models" / "Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00001-of-00002.gguf", 78.1,
+                      arch="qwen4exp", layers=48, hidden=4096, experts=512, ffn=1024, qtype=21, name="Qwen3.8 Flash Next")
+    b, h, popen = make(env, popen=StrataPopen(), speed=strata_faster(fast=(400.0, 18.0)), prefer="ability")
+    stub_run(b)
+    b.tick()
+    here = b.model["path"]
+    assert here == str(env["model"]) and b.strata_first()[0] is False
+    big = b.strata_trial_target(stronger=True)
+    assert big is not None and big["path"] == str(flash)
+    b._plan_cache = None
+    assert any(s["what"].startswith("先用 Strata 试更强的") for s in b.search_plan()["steps"])
+    h["idle"] = True
+    n = len(popen.calls)
+    b.tick()
+    first = [c for c in popen.calls[n:] if not (len(c) > 2 and c[1:3] == ["launch", "--stop"])][0]
+    assert se.is_strata(first[0]) and first[first.index("--model-path") + 1] == str(flash)
+    assert b._state["engine_for"][str(flash)]["engine"] == str(cli)
+    assert b.strata_trial_target(stronger=True) is None                    # 试过了不再先试
 
 
 def test_strata_first_names_why_it_could_not_open_the_model(env):
