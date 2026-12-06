@@ -551,3 +551,17 @@ select e.ts, e.data->>'version' v, e.data->>'tuning' tuning, e.data->'doing' doi
 from pi.task_events e join pi.tasks t using (owner, task_id)
 where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
 order by e.ts desc limit 10;
+
+-- 32. 放不下的大 MoE 先用 Strata 试（12-07，local_brain.strata_first）。他：“Flash-Next 引擎试的都是 llama，没有试过 strata”。
+--     基线 12-07：Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S（78.1 GB）在 b12927 / b13007 / b13030 / b13032 ROCm 上快筛、细测，
+--     只有 b12927 开得起来（快测写 5.3），engines.trials 里没有它 @ Strata，plan 里也没有 Strata。成功标准（先写好）：
+--     ① 他更新后第一次离开 5 分钟，engines.trials 里出现 “Flash-Next… @ Strata x.y” ，done 为真；
+--     ② 开得起来：engines.for 里 Flash-Next 是 Strata、speed.write 有值（看是不是 ≥ 10）；
+--        开不起来：trials 里有 why（Strata 的原话，比如内存不够 / 不认这个文件），away 里也写了；
+--     ③ 之后 plan 里不再有“先用 Strata 试”。
+select e.ts, e.data->>'version' v, e.data->'model'->>'name' model, e.data->>'engine_dir' edir, e.data->'speed' speed,
+       (select jsonb_object_agg(k, val) from jsonb_each(e.data->'engines'->'trials') x(k, val) where k ilike '%flash-next%') flash_trials,
+       e.data->'engines'->'for' efor, e.data->'engines'->'strata'->'last' strata_last, e.data->'plan' plan, e.data->'doing' doing
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
+order by e.ts desc limit 10;
