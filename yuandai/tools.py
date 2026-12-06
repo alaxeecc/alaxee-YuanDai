@@ -269,7 +269,13 @@ class ToolRegistry:
         self._tools: dict[str, Tool] = {}
         # 动态工具来源（如 MCP 服务）：每次取工具列表时调用，连接变化后自动更新
         self._providers: list[Callable[[], list[Tool]]] = []
-        self.opened: set[str] = set()      # 这个任务里已经打开的工具组（Agent 每个任务开始时清空）
+        # 已经打开的工具组。同一段对话里一直开着（Agent 换了对话才清空）：工具列表在提示最前面，
+        # 以前每句话都清空，下一句列表变短、再打开又变长，本机模型每次都得从头重读整段提示（12-06 云端：195 个任务开过组）
+        self.opened: set[str] = set()
+        self.opened_for = ""
+        # 现在用不了、系统提示里也不提的（没填 Key 的 draw_image）：收起来的工具目录里也不列（Agent 设）
+        self.quiet: Callable[[], set[str]] | None = None
+        self.keep: set[str] = set()        # 这个她一直要在手边的（做调研项目的她：start_venture 是主要工具，不收）
         self.read_also: list[Path] = []    # 工作目录外也能读的（做项目时：共用浏览器存文件的 data/mcp-files）
         # 她自己用工具时摸索出的经验（detours.py）：{工具名: [经验]}，写进那个工具的说明里
         self.notes: Callable[[], dict[str, list[str]]] | None = None
@@ -280,8 +286,8 @@ class ToolRegistry:
         self._register_defaults()
         self._add(Tool(
             name=OPEN_TOOLS,
-            description="打开一组外部服务的工具（系统提示“外部服务的工具”里列的组）。打开后下一步就能调用这组工具；"
-                        "同一个任务里打开一次就够了。",
+            description="打开一组收起来的工具（系统提示“收起来的工具”里列的组，每组写了什么时候用）。打开后下一步就能看到参数、"
+                        "调用这组工具；同一段对话里打开一次就够了。",
             parameters={"type": "object", "properties": {"name": {"type": "string", "description": "组名"}},
                         "required": ["name"]},
             fn=self._open_group, read_only=True, bookkeeping=True))
@@ -525,12 +531,39 @@ class ToolRegistry:
     # ---------- 分发 ----------
 
     def lazy_groups(self, tools: dict[str, Tool] | None = None) -> dict[str, list[str]]:
-        """工具多、平时不发给模型的组：{组名: [工具名]}。"""
+        """平时不发给模型的组：{组名: [工具名]}。内置的按 toolbox.GROUPS 收（几个都收）；外部服务的工具多才收。"""
+        from .toolbox import group_of
+        tools = tools or self.all_tools()
+        shell = getattr(self.settings, "allow_shell", False)
         groups: dict[str, list[str]] = {}
-        for t in (tools or self.all_tools()).values():
-            if t.group:
+        builtin: dict[str, list[str]] = {}
+        for t in tools.values():
+            if not shell and t.name in SHELL_TOOLS:
+                continue                    # 没开“允许运行命令”：根本用不了，也不列
+            mine = "" if t.group or t.name in self.keep else group_of(t.name)
+            if mine:
+                builtin.setdefault(mine, []).append(t.name)
+            elif t.group:
                 groups.setdefault(t.group, []).append(t.name)
-        return {g: names for g, names in groups.items() if len(names) >= LAZY_GROUP_MIN}
+        from .toolbox import GROUPS
+        builtin = {g: builtin[g] for g in GROUPS if g in builtin}          # 按 toolbox 里写的顺序：系统提示这段字每次一样
+        return {**builtin, **{g: names for g, names in sorted(groups.items()) if len(names) >= LAZY_GROUP_MIN}}
+
+    def open_mentioned(self, text: str) -> list[str]:
+        """程序说给她的话里点了名的收起来的工具（“用 check_command 看结果”“用 workbench_finish 合并”）：打开它们那组。
+        这时候她马上就要用，得在工具列表里（模型一般只调列表里有的）。返回新打开的组。"""
+        if not text:
+            return []
+        new = []
+        for g, names in self.lazy_groups().items():
+            if g not in self.opened and any(re.search(rf"(?<![A-Za-z_]){re.escape(n)}(?![A-Za-z_])", text) for n in names):
+                self.opened.add(g)
+                new.append(g)
+        return new
+
+    def group_for(self, name: str) -> str:
+        """这个工具收在哪个组（一直在列表里的是 ""）。"""
+        return next((g for g, names in self.lazy_groups().items() if name in names), "")
 
     def schemas(self, lazy: bool = False) -> list[dict]:
         """OpenAI tools 格式。lazy=True：工具多的组只发已经打开（open_tools）的。"""
@@ -572,24 +605,50 @@ class ToolRegistry:
         ]
 
     def lazy_prompt(self) -> str:
-        """系统提示里的一段：有哪些没打开的工具组。没有就是空字符串。"""
-        groups = self.lazy_groups()
-        if not groups:
-            return ""
-        lines = ["## 外部服务的工具",
-                 "下面这些外部服务的工具很多，平时没有放在你的工具列表里。要用时先调用 open_tools(name=组名) 打开，"
-                 "打开后就能直接调用（同一个任务里打开一次就够）。用不上就不要打开。"]
-        for g, names in sorted(groups.items()):
-            short = [n.split("__", 1)[-1] for n in names[:12]]
-            more = f" 等 {len(names)} 个" if len(names) > 12 else f"，共 {len(names)} 个"
-            lines.append(f"- {g}：{'、'.join(short)}{more}")
+        """系统提示里的一段：收起来的工具组（每组什么时候用）+ 容易拿错的几种怎么选（toolbox.py）。
+        只跟装了哪些工具有关、跟打开了哪组无关：同一段对话里这段字不变，不打断本机模型接着读。"""
+        from .toolbox import BROWSER_HINT, CHOOSE, GROUPS, MCP_WHEN
+        tools = self.all_tools()
+        try:
+            quiet = self.quiet() if self.quiet is not None else set()
+        except Exception:  # noqa: BLE001 — 查不了就都列
+            quiet = set()
+        groups = {g: [n for n in names if n not in quiet] for g, names in self.lazy_groups(tools).items()}
+        groups = {g: names for g, names in groups.items() if names}
+        lines: list[str] = []
+        if groups:
+            lines += ["## 收起来的工具",
+                      "下面这些平时不在你的工具列表里。哪组用得上你自己判断：先 open_tools(name=组名) 打开，下一步就能看到参数、调用"
+                      "（同一段对话里打开一次就够）；用不上就别打开。知道名字直接调用也行，会顺手替你打开。"]
+            for g, names in groups.items():
+                when = GROUPS[g][0] if g in GROUPS else MCP_WHEN.get(g, "")
+                if g in GROUPS:
+                    lines.append(f"- {g}（{'、'.join(names)}）：{when}")
+                    continue
+                short = [n.split("__", 1)[-1] for n in names[:12]]
+                more = f" 等 {len(names)} 个" if len(names) > 12 else f"，共 {len(names)} 个"
+                lines.append(f"- {g}（外部服务：{'、'.join(short)}{more}）" + (f"：{when}" if when else ""))
+        shell = getattr(self.settings, "allow_shell", False)
+        browser = BROWSER_HINT if any(n.startswith("browser__") for n in tools) else ""
+        choose = [text.replace("{browser}", browser) for names, text in CHOOSE
+                  if all(n in tools and (shell or n not in SHELL_TOOLS) for n in names)]
+        if choose:
+            lines += ["## 拿哪个工具", *[f"- {t}" for t in choose]]
         return "\n".join(lines)
 
     def _open_group(self, name: str = "") -> str:
         groups = self.lazy_groups()
         name = str(name or "").strip()
+        if name not in groups and self.group_for(name):
+            name = self.group_for(name)          # 给的是组里的一个工具名：打开它那组
         if name not in groups:
-            return f"错误：没有叫 {name} 的工具组。可以打开的：{'、'.join(sorted(groups)) or '（没有）'}"
+            tools = self.all_tools()
+            small = [n for n, t in tools.items() if t.group == name]
+            if small:      # 外部服务工具少，本来就一直在列表里（12-06 云端：她 9 次去开 cloudflare 都报错）
+                return f"{name} 的工具一直在你的列表里，不用打开，直接调用：{'、'.join(small)}"
+            if name in tools:
+                return f"{name} 一直在你的列表里，不用打开，直接调用。"
+            return f"错误：没有叫 {name} 的工具组。可以打开的：{'、'.join(groups) or '（没有）'}"
         self.opened.add(name)
         return f"已打开 {name} 的 {len(groups[name])} 个工具，现在可以直接调用：{'、'.join(groups[name])}"
 
@@ -597,8 +656,7 @@ class ToolRegistry:
         """接着做一个任务时：上次打开过的组（调过 open_tools，或用过组里的工具）重新打开。"""
         groups = self.lazy_groups()
         owner = {n: g for g, names in groups.items() for n in names}
-        self.opened = set()
-        for m in messages:
+        for m in messages:                  # 只加不减：这段对话里已经开着的照样开着（列表不变短）
             for tc in (m.get("tool_calls") or []) if m.get("role") == "assistant" else []:
                 fn = tc.get("function") or {}
                 name = fn.get("name") or tc.get("name", "")
@@ -666,24 +724,35 @@ class ToolRegistry:
         first = f"（先 {OPEN_TOOLS}(name={g})）" if g and g in lazy and g not in self.opened else ""
         return f"你要的多半是 {' 或 '.join(near)}{first}。"
 
+    @staticmethod
+    def _params_of(tool: Tool) -> str:
+        """收起来的工具她没看过参数就调用、参数又不对：把真正的参数告诉她。"""
+        need = tool.parameters.get("required") or []
+        params = "、".join(f"{k}（{'必填' if k in need else '可选'}）" for k in (tool.parameters.get("properties") or {}))
+        return f"。它的参数：{params}" if params else ""
+
     def call(self, name: str, arguments: dict) -> str:
         tools = self.all_tools()
         tool = tools.get(name)
         if tool is None:
             return f"错误：未知工具 {name}。{self._closest(name, tools)}可用工具：{', '.join(tools)}"
         self._bench_notes = []
+        hidden = self.group_for(name)
+        hidden = hidden if hidden and hidden not in self.opened else ""
+        if hidden:
+            self.opened.add(hidden)         # 她知道名字直接调用了收起来的工具：照做，顺手打开那组（下一步看得到参数）
         arguments, dropped = fit_arguments(tool.fn, arguments or {})
         try:
             result = tool.fn(**arguments)
         except OutsideRootError as e:
             return f"错误：{e}"
         except TypeError as e:
-            return f"错误：工具 {name} 参数不对：{e}"
+            return f"错误：工具 {name} 参数不对：{e}" + (self._params_of(tool) if hidden else "")
         except Exception as e:  # 工具失败要回传给模型让它恢复，不能崩
             return f"错误：工具 {name} 执行失败：{type(e).__name__}: {e}"
         result = result or ""
         if dropped:
-            self._bench_notes.append(f"（没有 {'、'.join(dropped)} 这个参数，这次没用上）")
+            self._bench_notes.append(f"（没有 {'、'.join(dropped)} 这个参数，这次没用上{self._params_of(tool) if hidden else ''}）")
         if self._bench_notes:
             result = result + "\n" + "\n".join(dict.fromkeys(self._bench_notes))   # 放后面：“错误：”开头的照样认得出
             self._bench_notes = []

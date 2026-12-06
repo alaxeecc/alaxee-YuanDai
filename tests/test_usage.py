@@ -243,7 +243,7 @@ def test_lazy_groups_hidden_until_opened(tmp_path):
     names = lambda lazy: [t["function"]["name"] for t in reg.schemas(lazy=lazy)]   # noqa: E731
     assert "unreal__t0" in names(False) and "open_tools" not in names(False)        # 不按需：全部都在
     assert "unreal__t0" not in names(True) and "small__a" in names(True) and "open_tools" in names(True)
-    assert "unreal：t0、t1" in reg.lazy_prompt()
+    assert "unreal（外部服务：t0、t1" in reg.lazy_prompt()
     assert reg.call("open_tools", {"name": "nope"}).startswith("错误")
     assert "已打开 unreal" in reg.call("open_tools", {"name": "unreal"})
     assert "unreal__t0" in names(True)
@@ -272,12 +272,15 @@ def test_agent_opens_group_within_task_and_resets(tmp_path):
     agent = Agent(s, llm, ToolRegistry(s), FileMemoryService(s.memory_file))
     agent.progress = lambda _l: None
     agent.tools.add_provider(_unreal_tools)
-    assert "外部服务的工具" in agent.system_prompt()
+    assert "收起来的工具" in agent.system_prompt()
     r = agent.chat("在 UE 里做点事")
     assert r.ok and r.answer == "做好了"
     assert "unreal__t1" not in seen_tools[0] and "unreal__t1" in seen_tools[1]
     agent.chat("在吗")
-    assert "unreal__t1" not in seen_tools[-1]                        # 下一件事又收起来了
+    assert "unreal__t1" in seen_tools[-1]       # 同一段对话里一直开着：列表不变短，本机模型不用从头重读（toolbox.py）
+    agent.reset()
+    agent.chat("在吗")
+    assert "unreal__t1" not in seen_tools[-1]                        # 换了新对话才收起来
 
 
 def test_system_prompt_puts_changing_parts_last(tmp_path):
@@ -286,7 +289,7 @@ def test_system_prompt_puts_changing_parts_last(tmp_path):
     agent.world_prompt = lambda: "## 她此刻\n在窗边"
     agent.tools.add_provider(_unreal_tools)
     text = agent.system_prompt(voice=True)
-    assert text.index("外部服务的工具") < text.index("她此刻")
+    assert text.index("收起来的工具") < text.index("她此刻")
 
 
 def test_purpose_of_agent_calls(tmp_path):

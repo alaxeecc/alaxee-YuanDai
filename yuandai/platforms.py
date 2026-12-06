@@ -370,7 +370,7 @@ class Platforms:
                     continue                   # 登录好了再告诉她结果
                 if a["status"] == "approved" and (live.get(a["name"]) or {}).get("status") == "connected":
                     o = live[a["name"]]
-                    lines.append(f"- {a['title']} 接好了，连上了（{o['tools']} 个功能），工具在“外部服务的工具”里，组名 {a['name']}。")
+                    lines.append(f"- {a['title']} 接好了，连上了（{o['tools']} 个功能），工具在“收起来的工具”里，组名 {a['name']}。")
                 elif a["status"] == "approved":
                     why = (live.get(a["name"]) or {}).get("error") or a["result"]
                     lines.append(f"- 他同意接入 {a['title']} 了，但还没连上：{why}。用 platform_status 看情况，"

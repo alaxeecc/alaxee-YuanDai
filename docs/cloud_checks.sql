@@ -383,3 +383,18 @@ select to_char(ts, 'MM-DD HH24:MI') t, type, f->>'need' need, left(f->>'phrase',
 from pi.task_events, jsonb_array_elements(data->'found') f
 where type in ('answer.evidence_check', 'answer.evidence_left') and ts > now() - interval '7 days'
 order by ts desc limit 50;
+
+-- 21. 工具瘦身（12-06，toolbox.py，顶级 Agent 第 3 条）。成功标准（先写好）：
+--     ① “未知工具”（猜了列表里没有的名字）每天不比 12-06 前多（之前 14 天：search 3 次、browser__* 2 次……）；
+--     ② open_tools 报错（没有这个组）降到接近 0（之前 cloudflare 9 次）；
+--     ③ 收起来的工具照样有人用：search_chats / start_command / list_ventures 每周的任务数不明显少于之前（之前 14 天 10 / 20 / 24 个任务）。
+select to_char(ts, 'MM-DD') d,
+       count(*) filter (where data->>'result_preview' like '错误：未知工具%') unknown_tool,
+       count(*) filter (where data->>'name' = 'open_tools' and data->>'result_preview' like '错误%') open_failed,
+       count(*) filter (where data->>'name' = 'open_tools') opened,
+       count(distinct task_id) filter (where data->>'name' in ('search_chats', 'task_recall')) recall_tasks,
+       count(distinct task_id) filter (where data->>'name' in ('start_command', 'check_command')) bg_tasks,
+       count(distinct task_id) filter (where data->>'name' in ('list_ventures', 'start_venture', 'venture_control')) venture_tasks
+from pi.task_events
+where type = 'tool.finished' and ts > now() - interval '21 days'
+group by 1 order by 1;
