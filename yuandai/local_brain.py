@@ -285,6 +285,15 @@ GGML_TYPES = {0: "F32", 1: "F16", 2: "Q4_0", 3: "Q4_1", 6: "Q5_0", 7: "Q5_1", 8:
               11: "Q3_K", 12: "Q4_K", 13: "Q5_K", 14: "Q6_K", 15: "Q8_K", 16: "IQ2_XXS", 17: "IQ2_XS", 18: "IQ3_XXS",
               19: "IQ1_S", 20: "IQ4_NL", 21: "IQ3_S", 22: "IQ2_S", 23: "IQ4_XS", 29: "IQ1_M", 30: "BF16",
               34: "TQ1_0", 35: "TQ2_0", 39: "MXFP4"}
+# 每个参数占几位（块大小 ÷ 块里的参数个数）：算查表张量占多少 GB 用；不认识的类型按整个文件的平均位数算
+GGML_BITS = {0: 32, 1: 16, 2: 4.5, 3: 5, 6: 5.5, 7: 6, 8: 8.5, 9: 9, 10: 2.625, 11: 3.4375, 12: 4.5, 13: 5.5,
+             14: 6.5625, 15: 9.125, 16: 2.0625, 17: 2.3125, 18: 3.0625, 19: 1.5625, 20: 4.5, 21: 3.4375, 22: 2.5625,
+             23: 4.25, 29: 1.75, 30: 16, 34: 1.6875, 35: 2.0625, 39: 4.25}
+# 查表用的张量：每写一个字只按 token（n-gram）查几行，不做矩阵乘法。Qwen4 / DeepSeek-V4.1 / 混元 V4 的 n-gram 哈希表、
+# Gemma 3n / 4 的逐层词表都叫 per_layer_token_embd，llama.cpp 把它留在硬盘映射里按需读（TENSOR_READ_LAZY），不进显卡。
+# 12-06 他的 Qwen4-35B-A3B 文件里这张表约 21B 个参数：以前算进总参数和“每次用”，成了“56B（每次用 24B）”，
+# 又按 24B 估速度、按 33.6 GB 算放不放得下，判成“放不下、每秒 0.5 tok”。
+LOOKUP_TENSORS = ("per_layer_token_embd",)
 
 
 def _read_gguf_file(path: Path, tensors: bool = True) -> tuple[dict, set, dict]:
@@ -341,7 +350,7 @@ def _read_gguf_file(path: Path, tensors: bool = True) -> tuple[dict, set, dict]:
             key = rstr()
             kv[key] = val(rd("<I"))
         names = set()
-        stats = {"params": 0, "expert_params": 0, "by_type": {}}
+        stats = {"params": 0, "expert_params": 0, "lookup_params": 0, "lookup_bytes": 0, "by_type": {}}
         if tensors:
             for _ in range(n_tensors):
                 name = rstr()
@@ -354,7 +363,10 @@ def _read_gguf_file(path: Path, tensors: bool = True) -> tuple[dict, set, dict]:
                 ttype = rd("<I")
                 f.seek(8, 1)
                 stats["params"] += n
-                if "_exps" in name or "_chexps" in name:     # MoE 的专家（ffn_up_exps 之类，每次只用其中几个）
+                if name.startswith(LOOKUP_TENSORS):           # 查表的（见 LOOKUP_TENSORS）：另记，不算能力、不算每次读的
+                    stats["lookup_params"] += n
+                    stats["lookup_bytes"] += int(n * GGML_BITS[ttype] / 8) if ttype in GGML_BITS else 0
+                elif "_exps" in name or "_chexps" in name:     # MoE 的专家（ffn_up_exps 之类，每次只用其中几个）
                     stats["expert_params"] += n
                 if nd >= 2:
                     stats["by_type"][ttype] = stats["by_type"].get(ttype, 0) + n
@@ -416,6 +428,8 @@ def read_gguf(path) -> dict:
                 names |= more
                 stats["params"] += st2["params"]
                 stats["expert_params"] += st2["expert_params"]
+                stats["lookup_params"] += st2["lookup_params"]
+                stats["lookup_bytes"] += st2["lookup_bytes"]
                 for t, n in st2["by_type"].items():
                     stats["by_type"][t] = stats["by_type"].get(t, 0) + n
             except (OSError, ValueError, struct.error):
@@ -440,6 +454,7 @@ def read_gguf(path) -> dict:
                 "tokenizer": "tokenizer.ggml.model" in kv or "tokenizer.ggml.tokens" in kv,
                 # 数出来的（每个张量的形状相乘），不靠名字：量化后的文件参数个数不变，只是每个参数占的位数少了
                 "params": stats["params"], "expert_params": stats["expert_params"],
+                "lookup_params": stats["lookup_params"], "lookup_bytes": stats["lookup_bytes"],
                 "quant": GGML_TYPES.get(main_type, f"类型{main_type}") if main_type is not None else "",
                 "size": size, "gb": round(size / 1024 ** 3, 1)}
     except (OSError, ValueError, struct.error) as e:
@@ -615,15 +630,22 @@ def assess(f: dict, hw: dict) -> dict:
     experts = int(info.get("experts") or 0)
     used = int(info.get("experts_used") or 0)
     params, exp_params = int(info.get("params") or 0), int(info.get("expert_params") or 0)
-    counted = params > 1e8
+    lookup = min(int(info.get("lookup_params") or 0), max(params - exp_params, 0))
+    counted = params - lookup > 1e8
+    lookup_gb = 0.0
     if counted:
-        # 文件里每个张量的形状乘起来：真实的参数量，名字、元数据写错（比如照抄原模型的“196B”）都不影响
-        total = params / 1e9
+        # 文件里每个张量的形状乘起来：真实的参数量，名字、元数据写错（比如照抄原模型的“196B”）都不影响。
+        # 查表的张量（LOOKUP_TENSORS）不算：它不做计算，每个字只读几行，留在硬盘映射里，不占显卡也不占内存
+        core = params - lookup
+        lookup_bytes = float(info.get("lookup_bytes") or 0) or (size * lookup / params if params else 0.0)
+        lookup_bytes = min(lookup_bytes, size * 0.9)
+        lookup_gb = lookup_bytes / 1024 ** 3
+        total = core / 1e9
         if experts > 1 and exp_params:
-            active = (params - exp_params + exp_params * min(1.0, (used or 8) / experts)) / 1e9
+            active = (core - exp_params + exp_params * min(1.0, (used or 8) / experts)) / 1e9
         else:
             active = total
-        bpw = size * 8 / params
+        bpw = (size - lookup_bytes) * 8 / core
     else:
         total, active = _size_b(info.get("label", ""))
         if not total:
@@ -655,6 +677,8 @@ def assess(f: dict, hw: dict) -> dict:
     elif "arch" in info and info.get("chat") is False and re.search(r"\bbase\b|-base|pretrain", low):
         not_chat = "是没调教过的基础模型（不会好好聊天）"
     vram, ram = float(hw.get("vram_gb") or 0), float(hw.get("ram_gb") or 0)
+    file_gb = gb
+    gb = max(gb - lookup_gb, 0.1) if gb and lookup_gb else gb       # 要放进显卡 / 内存、每个字要算的那部分（查表的留在硬盘映射里）
     on_gpu = min(1.0, max(vram - 2.5, 0) / gb) if gb else 0.0     # 1 GB 留给别的程序，1.5 GB 给上下文缓存和计算
     per_token = gb * (active / total if total else 1.0)            # 每写一个字要读的 GB
     # 实际用得上的带宽：显卡约七成、CPU 读内存约一半（他的电脑上 27B 稠密一部分放内存，以前按满带宽估每秒 8 个，实测 4 个）
@@ -680,7 +704,9 @@ def assess(f: dict, hw: dict) -> dict:
     if not fits and speed >= TOO_SLOW:
         fits = True                    # 整台电脑都装不下，但估出来从硬盘读也够快（很稀疏的 MoE）：让实测决定
     return {"total": round(total, 1), "active": round(active, 1), "ability": round(ability, 1), "speed": speed,
-            "bpw": round(bpw, 1), "fits": fits, "disk": disk, "not_chat": not_chat, "counted": counted}
+            "bpw": round(bpw, 1), "fits": fits, "disk": disk, "not_chat": not_chat, "counted": counted,
+            "lookup": round(lookup / 1e9, 1) if counted and lookup else 0.0,
+            "lookup_gb": round(lookup_gb, 1) if lookup_gb and file_gb else 0.0}
 
 
 # ---------------------------------------------------------------- 模型实际放在哪、按这台电脑该有多快
@@ -852,9 +878,12 @@ def ideal_speed(model: dict, rep: dict) -> float:
     """按模型实际放的位置（显卡里多少、内存里多少），这台电脑理论上每秒能写几个字：每写一个字，显卡里的那部分
     要被显卡读一遍，内存里的那部分要被 CPU 读一遍（MoE 只读用到的那几个专家）。0 = 不知道。"""
     gpu, cpu = float(rep.get("gpu_gb") or 0), float(rep.get("cpu_gb") or 0)
+    # 查表的大张量（LOOKUP_TENSORS）记在引擎的 CPU 那块里，但每个字只读几行：不算进要读的
+    cpu = max(cpu - float(model.get("lookup_gb") or 0), 0.0)
     if gpu + cpu <= 0:
         return 0.0
     params, exp = float(model.get("params") or 0), float(model.get("expert_params") or 0)
+    params = max(params - float(model.get("lookup_params") or 0), exp)
     experts, used = int(model.get("experts") or 0), int(model.get("experts_used") or 0)
     if experts > 1 and params and exp:
         ef, k = exp / params, min(1.0, (used or 8) / experts)
@@ -893,6 +922,12 @@ def est_turn(write: float, read: float | None = None, work: tuple | None = None)
     w = max(float(write or 0), 0.1)
     r = max(float(read or w * READ_PER_WRITE), 0.1)
     return round(rn / r + wn / w, 1)
+
+
+def tok_s(x: float) -> str:
+    """每秒几个 tok 的写法：20 以下留一位小数（12-06 截图：实测 9.6 写成“每秒只写 10 tok，不到 10”）。"""
+    x = float(x or 0)
+    return f"{x:.0f}" if x >= 20 else f"{x:.1f}".rstrip("0").rstrip(".")
 
 
 def same_model(a: dict, b: dict) -> bool:
@@ -938,7 +973,7 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
             row.update(verdict="no", why=f"现在用不了：有约 {a['disk']:g} GB 显存和空着的内存放不下，要从硬盘读，"
                                          f"估计每秒只能写 {a['speed']:.1f} tok（内存被别的程序占着；空出来了她会再看）")
         elif a["speed"] and a["speed"] < TOO_SLOW:
-            row.update(verdict="slow", why=f"太慢（{'实测' if a.get('measured') else '估计'}每秒只能写 {a['speed']:.0f} tok）")
+            row.update(verdict="slow", why=f"太慢（{'实测' if a.get('measured') else '估计'}每秒只能写 {tok_s(a['speed'])} tok）")
         else:
             row.update(verdict="ok", why="")
         rows.append(row)
@@ -991,7 +1026,7 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
                 good[0]["why"] = f"电脑上只有小模型（约 {good[0]['total']:g}B），能力偏弱，建议下载推荐的模型"
             for r in good[1:]:
                 if usable and r["speed"] < usable:
-                    slow_why = f"备选：每秒只写 {r['speed']:.0f} tok，不到 {usable:.0f}"
+                    slow_why = f"备选：每秒只写 {tok_s(r['speed'])} tok，不到 {usable:.0f}"
                 elif usable and same_model(r, good[0]) and float(r.get("bpw") or 0) < float(good[0].get("bpw") or 0):
                     slow_why = "备选：同一个模型压得更狠，能力弱一点"     # 哪个量化那一行已经写着，这里不重复
                 elif usable and key(r)[2] == key(good[0])[2] and r["speed"] < good[0]["speed"]:
@@ -1192,7 +1227,7 @@ def parse_caps(help_text: str) -> dict:
     return {"fit": "--fit-ctx" in h, "fit_target": "--fit-target" in h, "kv_unified": "--kv-unified" in h, "mtp": "draft-mtp" in h,
             "mmproj": "--mmproj" in h, "cache_reuse": "--cache-reuse" in h, "flash": "--flash-attn" in h,
             "template_kwargs": "--chat-template-kwargs" in h, "mmproj_offload": "--no-mmproj-offload" in h,
-            "device": "--device" in h, "no_mmap": "--no-mmap" in h,
+            "device": "--device" in h, "no_mmap": "--no-mmap" in h, "lazy": "--lazy-mode" in h,
             "slot_save": "--slot-save-path" in h, "cache_ram": "--cache-ram" in h,
             "known": bool(h.strip())}
 
@@ -1832,8 +1867,10 @@ class LocalBrain:
                     "measured": bool(r.get("measured")), "turn": r.get("turn"),
                         "total": r.get("total"), "active": r.get("active"), "mtp": bool(r.get("mtp")),
                         "quant": quant_label(r.get("name") or Path(r["path"]).name, r.get("quant", "")),
-                        "bpw": r.get("bpw"), "counted": bool(r.get("counted")),
-                        "speed": r.get("speed"), "verdict": r["verdict"], "why": r.get("why", ""),
+                        "bpw": r.get("bpw"), "counted": bool(r.get("counted")), "lookup": r.get("lookup") or 0,
+                        # 不能对话的（画图、朗读……）不写“每秒写几个字”（12-06 截图上画图模型也写着“估计每秒写 4.2 tok”）
+                        "speed": None if r.get("not_chat") else r.get("speed"),
+                        "verdict": r["verdict"], "why": r.get("why", ""),
                         "ability": r.get("ability"),
                         "using": bool(using) and str(Path(r["path"])).lower() == str(Path(using)).lower()})
         return out
@@ -2044,6 +2081,10 @@ class LocalBrain:
                 cmd += ["--no-mmproj-offload"]
         if not prof.mmap and caps.get("no_mmap"):
             cmd += ["--no-mmap"]               # 放内存的那部分真读进内存：Windows 内存紧时不会把它挤回硬盘、用到再读
+        if int(self.model.get("lookup_params") or 0) and caps.get("lazy"):
+            # 有查表的大张量（LOOKUP_TENSORS，Qwen4 的 n-gram 表约 11 GB）：一定按需读。引擎默认 auto，
+            # 但关了映射（--no-mmap）时有的显卡会退回“整个读进内存”，内存就不够了
+            cmd += ["--lazy-mode", "on"]
         if prof.threads:
             cmd += ["-t", str(prof.threads)]   # 放内存那部分 CPU 用几个线程算（见 tune_candidates）
         dev = self._rec().get("device") if self.model.get("path") else ""
@@ -2599,7 +2640,7 @@ class LocalBrain:
                 try:
                     one = self.bench()
                     results.append({"profile": asdict(prof), **one, "at": time.time()})
-                    self.away(f"试了设置“{prof.name()}”：每秒写 {one['write']:.0f} tok，一句约 {one['turn']:.0f} 秒")
+                    self.away(f"试了设置“{prof.name()}”：每秒写 {tok_s(one['write'])} tok，一句约 {one['turn']:.0f} 秒")
                 except Exception as e:  # noqa: BLE001
                     results.append({"profile": asdict(prof), "failed": True, "error": str(e)[:200], "at": time.time()})
                 self._save_state()
@@ -2912,7 +2953,9 @@ class LocalBrain:
         out = {"quant": quant_label(m["name"], m.get("quant", ""))}
         try:
             params, size = float(m.get("params") or 0), float(m.get("size") or 0)
-            if params > 1e8 and size:
+            if m.get("bpw"):
+                out["bpw"] = float(m["bpw"])             # assess 算的（不含查表的张量）
+            elif params > 1e8 and size:
                 out["bpw"] = round(size * 8 / params, 1)
         except (TypeError, ValueError):
             pass
@@ -2921,6 +2964,16 @@ class LocalBrain:
     def short_label(self) -> str:
         """现在用的模型的短名（回答下面那行、顶栏模型按钮）。"""
         return short_model_name((self.model or {}).get("name", ""))
+
+    def now(self) -> dict:
+        """顶栏模型按钮用的“现在”：实际开着的是哪个模型（短名、全名）、状态、这个模型按聊天 / 试速度记的写字速度。
+        12-06 他：顶栏写的是几个小时前那句回答带来的 Qwen4-35B-A3B（186 tok/s），后台早换成 Qwen3.8-27B 了。
+        顶栏以这里为准，回答下面那行只说那一句是谁答的。"""
+        if not self.model:
+            return {"status": self.status}
+        sp = self.speed_now() or {}
+        return {"model": self.short_label(), "name": self.model.get("name", ""), "status": self.status,
+                "write": round(float(sp["write"]), 1) if sp.get("write") else None}
 
     def ctx_now(self) -> int:
         """引擎这次实际开的上下文长度（它自己的日志里写的；没认出来 = 0）。"""
@@ -3190,14 +3243,14 @@ class LocalBrain:
                               and (self.ability_first() or real["turn"] <= self.wait_ok()))
             was = prev.get("name") or Path(prev.get("path") or "?").name
             was_turn = f"一句约 {was_t:.0f} 秒" if was_t else ""
-            self.away(f"试了模型 {name}：" + (f"每秒写 {real['write']:.0f} tok，一句约 {real['turn']:.0f} 秒，"
+            self.away(f"试了模型 {name}：" + (f"每秒写 {tok_s(real['write'])} tok，一句约 {real['turn']:.0f} 秒，"
                                             + (f"换成它了（原来的 {was}" + (f" {was_turn}" if was_turn else "") + "）" if better
                                                else f"不如原来的，换回 {was} 了") if real else f"开不起来，换回 {was} 了"))
             if better:
                 self._state["model"], self._state["pick_v"] = cand["path"], PICK_V
                 self._save_state()
                 old = f"原来的 {prev.get('name')} 每秒 {prev_real.get('write', '?')} tok" if prev_real else ""
-                self.switched = f"换用了 {name}：实测每秒写 {real['write']:.0f} tok、一句约 {real['turn']:.0f} 秒" + (f"（{old}）" if old else "")
+                self.switched = f"换用了 {name}：实测每秒写 {tok_s(real['write'])} tok、一句约 {real['turn']:.0f} 秒" + (f"（{old}）" if old else "")
                 self.note = ""
                 return True
             if self.model.get("path") != prev.get("path") or self.status != READY:
@@ -3838,7 +3891,7 @@ class LocalBrain:
                           for o in (g.get("others") or [])][:8],
                "own_gb": (g.get("own") or {}).get("gb"),
                "ram_top": [{"name": o.get("name"), "gb": o.get("gb")} for o in (g.get("ram_top") or [])][:8]}
-        models = [{k: m.get(k) for k in ("name", "gb", "quant", "total", "active", "mtp", "measured", "turn", "speed",
+        models = [{k: m.get(k) for k in ("name", "gb", "quant", "total", "active", "lookup", "mtp", "measured", "turn", "speed",
                                          "verdict", "why", "ability", "using")} for m in (i.get("models") or [])][:15]
         engine = i.get("engine") or ""
         data = {"enabled": bool(i["conf"].get("enabled")), "status": i.get("status"), "error": i.get("error") or "",

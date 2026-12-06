@@ -232,7 +232,8 @@ $("#model-status").addEventListener("click", () => showView("settings", "model")
 
 // ================================================================ 状态 & 设置
 let state = null;
-let brainShort = "";       // 远黛自己运行的本地模型现在用的是哪个（短名，回答下面那行带来的）
+let brainShort = "";       // 远黛自己运行的本地模型现在实际开着哪个（短名）：以后端 /api/state、/api/brain/now 为准
+let brainNow = null;       // 后端说的“现在”：{model, name, status, write}
 let selectedProvider = null;
 
 function providerById(id) { return state.providers.find((p) => p.id === id); }
@@ -366,6 +367,7 @@ function fillSettings() {
 
 async function loadState() {
   state = await api("/api/state");
+  applyBrainNow(state.brain);
   if (state.busy) setTimeout(watchBusy, 0);
   if (state.notice) {                    // 刚从备份找回了设置 / 聊天（切 git 分支把 data 清空了）：多显示一会儿
     toast(state.notice);
@@ -1391,22 +1393,46 @@ function runStats(st, seconds) {
 }
 // 顶栏模型按钮上的速度：她在写时实时跳，不写时是上一句的
 let lastSpeed = null, lastStats = null;
-function noteModel(st) {
+// 那一句是不是别的本地模型答的（她后来换了模型）：那一句的速度不能当成现在这个的
+function staleStats(st) { return !!(st && st.local && st.model && brainShort && st.model !== brainShort); }
+// 12-06 他：顶栏写着几个小时前那句回答的 Qwen4-35B-A3B（186 tok/s），后台早换成 Qwen3.8-27B 了。
+// 以前顶栏的名字是从回答下面那行（连同打开页面时的旧对话）带来的；现在以后端说的为准，回答下面那行只说那一句是谁答的
+function applyBrainNow(b) {
+  if (!b) return;
+  brainNow = b;
+  const name = b.model || "";
+  if (name !== brainShort) {
+    brainShort = name;
+    if (state) updateSwitcher();
+  }
+  if (!running && (staleStats(lastStats) || !lastSpeed)) showSpeed(b.write || null, false, true);
+}
+let brainNowTimer = 0;
+async function brainNowTick() {
+  clearTimeout(brainNowTimer);
+  if (state && state.settings.model === "yuandai-brain" && !document.hidden) {
+    try { applyBrainNow(await api("/api/brain/now")); } catch (_) { /* 下次再查 */ }
+  }
+  brainNowTimer = setTimeout(brainNowTick, 30000);
+}
+brainNowTimer = setTimeout(brainNowTick, 30000);
+function noteModel(st, old) {
   if (st) lastStats = st;
-  if (st && st.local && st.model && st.model !== brainShort) { brainShort = st.model; if (state) updateSwitcher(); }
+  // 刚答完的这一句：答的那个就是现在开着的；打开页面时的旧对话不算（那时可能是别的模型）
+  if (!old && st && st.local && st.model && st.model !== brainShort) { brainShort = st.model; if (state) updateSwitcher(); }
   const sp = $("#switch-speed");   // 上下文用到 85% 以上：速度旁边一个橙点
   if (sp && st) sp.classList.toggle("ctx-warn", !!(st.used && st.ctx && st.used / st.ctx >= 0.85));
 }
-function showSpeed(tps, live) {
+function showSpeed(tps, live, measured) {
   const sp = $("#switch-speed");
   if (!sp) return;
   const tier = speedTier(tps);
   if (!tier) { sp.hidden = true; return; }
-  if (!live) lastSpeed = tps;
+  if (!live && !measured) lastSpeed = tps;
   sp.hidden = false;
   sp.className = "switch-speed spd-" + tier[0] + (live ? " live" : "") + (sp.classList.contains("ctx-warn") ? " ctx-warn" : "");
   sp.textContent = `${fmtTps(tps)} tok/s`;
-  sp.title = (live ? "正在写，每秒写的 token" : "上一句每秒写的 token") + `：${tier[1]}`;
+  sp.title = (live ? "正在写，每秒写的 token" : measured ? `${brainShort} 平时每秒写的 token（聊天 / 试速度时记的）` : "上一句每秒写的 token") + `：${tier[1]}`;
 }
 
 // 显卡、内存两条（12-06 他：分开写，一共多少、用了多少）：模型 · 别的程序 · 空。顶栏小面板（compact：不列程序，放在鼠标提示里）和本地模型页共用
@@ -1463,6 +1489,7 @@ function renderRunCard() {
   const okish = !own || !m || m.status === "ready";
   name.append(el("b", "", own ? "本地模型" : "云端模型"));
   if (own) name.append(el("span", "rc-state" + (okish ? " on" : ""), m ? m.status_text : "…"));
+  if (own && (m && m.model || brainShort)) name.append(el("span", "rc-model", (m && m.model) || brainShort));
   else if (st && st.model) name.append(el("span", "rc-model", st.model));
   head.append(name);
   if (own) {
@@ -1473,6 +1500,7 @@ function renderRunCard() {
     head.append(more);
   }
   card.append(head);
+  if (own && staleStats(st)) card.append(el("div", "rc-note", `上一句是 ${st.model} 答的；她后来换成了 ${brainShort}，下面是那一句的数`));
   const nums = el("div", "rc-nums");
   const tier = st ? speedTier(st.tps) : null;
   // 和回答下面那行同一个顺序：token、用时 → 速度 → 上下文
@@ -1494,7 +1522,10 @@ async function runCardTick() {
   clearTimeout(runCardTimer);
   if ($("#switch-panel").hidden) return;
   if (state && state.settings.model === "yuandai-brain") {
-    try { runMachine = await api("/api/brain/machine"); } catch (_) { /* 下次再查 */ }
+    try {
+      runMachine = await api("/api/brain/machine");
+      if (runMachine && runMachine.model !== undefined && runMachine.model !== brainShort) brainNowTick();   // 她换了模型：顶栏跟着换
+    } catch (_) { /* 下次再查 */ }
     if ($("#switch-panel").hidden) return;
     runCardTimer = setTimeout(runCardTick, 5000);
   }
@@ -2085,12 +2116,14 @@ async function loadHistory() {
       if (m.checks && m.checks.length) turn.row.append(checksCard(m.checks));
       if (m.stats && m.stats.model) {
         turn.row.append(runStats(m.stats));
-        noteModel(m.stats);
-        if (m.stats.tps) lastSpeed = m.stats.tps;
+        noteModel(m.stats, true);
+        if (m.stats.tps && !staleStats(m.stats)) lastSpeed = m.stats.tps;
       }
     }
   });
-  showSpeed(lastSpeed, false);
+  // 最后一句是别的本地模型答的（她后来换了）：顶栏写现在这个模型平时的速度
+  if (staleStats(lastStats) || !lastSpeed) showSpeed(lastSpeed || (brainNow && brainNow.write) || null, false, !lastSpeed);
+  else showSpeed(lastSpeed, false);
   feedAfter = Math.max(feedAfter, r.share_last || 0);
 }
 
@@ -6648,9 +6681,12 @@ function renderBrainModels(b) {
     const row = el("div", "brain-model");
     row.dataset.verdict = m.verdict;
     const nB = (x) => (x >= 10 ? Math.round(x) : x);
-    const size = m.total ? `${m.counted ? "" : "估计"}${nB(m.total)}B 参数${m.active && m.active < m.total ? `（每次用 ${nB(m.active)}B）` : ""}` : "";
-    // 挑模型就按这个数（12-06 他：能力优先，每秒写 10 tok 左右就算能用）：没实测的写估计值
-    const real = m.speed ? `${m.measured ? "实测" : "估计"}每秒写 ${m.speed >= 10 || m.measured ? Math.round(m.speed) : m.speed.toFixed(1)} tok` : "";
+    // 查表的参数（Qwen4 的 n-gram 表之类）另写：不做计算、不进显卡，不算进参数量和能力（12-06：以前写成“56B（每次用 24B）”）
+    const size = m.total ? `${m.counted ? "" : "估计"}${nB(m.total)}B 参数${m.active && m.active < m.total ? `（每次用 ${nB(m.active)}B）` : ""}`
+      + (m.lookup ? `，另有 ${nB(m.lookup)}B 查表参数（不进显卡）` : "") : "";
+    // 挑模型就按这个数（12-06 他：能力优先，每秒写 10 tok 左右就算能用）：没实测的写估计值。
+    // 20 以下留一位小数：实测 9.6 以前写成“每秒写 10 tok — 备选：不到 10”
+    const real = m.speed ? `${m.measured ? "实测" : "估计"}每秒写 ${m.speed >= 20 ? Math.round(m.speed) : String(+m.speed.toFixed(1))} tok` : "";
     const quant = m.quant ? `${m.quant} 量化${m.bpw ? `（每个参数约 ${m.bpw} 位，完整的是 16 位）` : ""}` : "";
     const tag = m.using ? "在用 · " : (m.verdict === "best" ? "她会用这个 · " : "");
     row.append(el("b", "", m.name));
