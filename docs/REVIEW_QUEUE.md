@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #332 | ARENA | 他 12-06：“她判断能力强弱不一定准……要更聪明”“一个个试引擎种类、版本太慢”——新 `yuandai/brain_exam.py`：18 道程序判分的题（不思考、温度 0，约 2–3 分钟），每个模型文件考一次记下来；排名先看考分（差不到 0.1 当一样），同一模型的量化永远按量化排，没考过的按考过的折算并标“估的”；空闲时考现在用的、再换上可能更聪明的考（排第一才留）。引擎 3 个以上先各快测一次，慢 15% 以上的不再细测，现在用的被筛掉就先换最快的；页面加“还要试的”（步骤 + 分钟）。新增 7 个测试，全量 1858 passed | 云端检查 #29：`exams` 有现用和备选的成绩；`engines.trials` 有 `screened_out`；`plan.min` 降到 0 |
 | #331 | ARENA | 他 12-06：“工作区是默认的改不了，所有文件都混在一起”——设置 → 文件与权限 新增“工作文件夹”卡片（选择文件夹 / 打开 / 恢复默认，`/api/workspace` 单独存、马上生效）；选模型页的输入框拿掉，`/api/settings` 不带就不动；每件事一个文件夹（安装版默认开，最外层的新文件被拦下并提示“日期 + 这件事/”，git 项目不管）；一键把散放的文件按日期收起并留记录；`working_dir` 只跟本机，不同步。新增 11 个测试，全量 1850 passed | 云端检查 #28：拦下以后同一任务里改写到文件夹成功；最外层新文件接近 0 |
 | #330 | ARENA | 修复（他 12-07 截图）：重开后“她试过的设置”空白、写“还没测过”而顶栏 15.1——`tune_key()` 找不到完全一样的键时认同一个模型文件、同一个引擎的最近记录（引擎文件时间、路径大小写 / 斜杠不同都算），不再每次重试；启动清掉没收尾的 `engine_try`；`info.speed_now` 让页面大数和顶栏一致；云端加 `engines.tune_now`。设置页开关只认点开关本身。新增 3 个测试，全量 1838 passed | 他更新后看 `machine.brain.engines.tune_now`：`found` 为真 |
 | #329 | ARENA | 功能（他 12-06：“要能用多种引擎，不然不知道哪个更快……网上都用 Strata”）：新 `yuandai/strata_engine.py`，Strata 当第二种引擎；自己装（manifest + sha256 + 它自己核对签名），`strata launch` 包成 `StrataProc`；它认的架构（qwen4exp/qwen35moe/…）进 `engine_candidates`，和 llama.cpp 一样按聊天长度实测，快一成以上记 `engine_for`；Strata 设置轮比 tune/MTP/kv int8·q4_0；开不起来逐级退回；`strata_trial` 让 llama.cpp 放不下的（Flash-Next）也实测一次。新增 8 个测试，全量 1836 passed | 出包通过即可；他更新后看 `docs/cloud_checks.sql` 第 27 条（`engines.strata`、`engines.for`） |

@@ -509,3 +509,18 @@ with c as (select task_id, ts, data->'arguments'->>'path' p from pi.task_events
            where type = 'tool.called' and data->>'name' in ('write_file', 'make_document') and ts > now() - interval '14 days')
 select to_char(ts, 'MM-DD') d, count(*) filter (where p !~ '[/\\]') loose, count(*) filter (where p ~ '^\d{4}-\d{2}-\d{2} ') in_thing_folder
 from c group by 1 order by 1 desc;
+
+-- 29. 模型强弱按实际考的 + 引擎先快筛（12-06，brain_exam.py、local_brain.engine_screen）。成功标准（先写好）：
+--     ① 他更新后两天内，machine.brain.exams 里现在用的模型和至少一个“备选”有成绩（valid 为真，right/n）；
+--        valid 为假的（几乎都答不出来）不该是常态——是的话查引擎 / 模板；
+--     ② models[].why 里不再出现没有根据的“能力比她用的那个弱一点”：要么写考题成绩，要么写明“估计 / 还没考过”；
+--     ③ engines.screen 里一个模型的几个 llama.cpp 引擎各有一次快测，engines.trials 里慢 15% 以上的是 screened_out，
+--        细测（done 且有 write/turn）的只剩一两个；基线 12-06：27B 在 4 个引擎上各细测了一轮（每个十几二十分钟）；
+--     ④ plan.min（还要试的分钟数）随时间降到 0，不长期挂着。
+select e.ts, e.data->>'version' v, e.data->'exams' exams, e.data->'plan' plan, e.data->'engines'->'screen' screen,
+       e.data->'engines'->'trials' trials,
+       (select jsonb_agg(jsonb_build_object('name', m->>'name', 'why', m->>'why', 'exam', m->'exam', 'skill', m->'skill'))
+        from jsonb_array_elements(e.data->'models') m) models
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
+order by e.ts desc limit 5;

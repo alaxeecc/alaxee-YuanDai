@@ -38,6 +38,7 @@ from typing import Any, Callable
 
 import httpx
 
+from . import brain_exam as exam_mod
 from . import net as netmod
 from . import strata_engine as strata
 
@@ -109,6 +110,8 @@ TRIAL_V = 3                # 试模型的规则版本：改了以后，以前试
 # 写几百个字）差得远：测出 35，实际聊天 11.7。现在比模型、比引擎都按“实战测速”：前面的长度照他们聊天的、内容不重复、
 # 写的是正常的话（bench_real）。短的只在一种模型的十几种设置里先筛一遍用（tune）。
 BENCH_V = 2
+SCREEN_V = 1               # 引擎快筛的版本（改了规则以后重新筛）
+SCREEN_KEEP = 1.15         # 快筛时比最快的慢不到 15% 的才留下细测（同一个模型、同一种设置，快测在引擎之间比是准的）
 BENCH_DEPTH = (8192, 32768)    # 实战测速前面放多少个词（按他们聊天实际的长度，夹在这个范围里：再长一次要测好几分钟）
 CALIB = (0.15, 1.0)            # 没实测过的模型：估计速度按现在这个模型“实际 ÷ 估计”打折（同一台电脑、同一种用法）
 SUSPECT = 0.5              # 只试了一种设置、测出来不到估计速度的一半：多半是那种设置不对，不当真（不拿它排名次）
@@ -975,15 +978,43 @@ def same_model(a: dict, b: dict) -> bool:
     return bool(ta and tb and abs(ta - tb) <= max(ta, tb) * 0.02 and abs(aa - ab) <= max(aa, ab, 0.1) * 0.05)
 
 
+def _skills(rows: list[dict], exam: Callable[[str], dict | None]) -> None:
+    """能力考试（brain_exam）的成绩写进每一行：r["exam"]（考过的）、r["skill"]（0–1：考过的按考的，同一个模型别的量化考过的
+    按那个折算，没考过的按考过的那几个“参数 → 分数”的关系估）、r["skill_src"]（exam / sibling / est）。一个都没考过就不写。"""
+    import math
+    chat = [r for r in rows if r.get("ability") and r.get("verdict") != "bad" and not r.get("not_chat")]
+    for r in chat:
+        rec = exam(r["path"])
+        if rec and rec.get("valid"):
+            r["exam"] = {k: rec.get(k) for k in ("score", "right", "n", "at")}
+    pts = [(math.log(max(float(r["ability"]), 0.5)), float(r["exam"]["score"])) for r in chat if r.get("exam")]
+    line = exam_mod.fit(pts)
+    if not line:
+        return
+    a, b = line
+    for r in chat:
+        x = math.log(max(float(r["ability"]), 0.5))
+        sibs = [s for s in chat if s.get("exam") and (s is r or same_model(s, r))]
+        if sibs:
+            # 同一个模型的几种量化：考题分不出它们（差一两道是误差），按考过的那个的分数、再按量化留下的能力折算
+            val = sum(float(s["exam"]["score"]) + b * (x - math.log(max(float(s["ability"]), 0.5))) for s in sibs) / len(sibs)
+            src = "exam" if r.get("exam") else "sibling"
+        else:
+            val, src = a + b * x, "est"
+        r["skill"], r["skill_src"] = round(min(max(val, 0.0), 1.0), 3), src
+
+
 def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], str] | None = None,
                 measured: Callable[[str], dict | None] | None = None, wait: float | None = None,
-                work: tuple | None = None, usable: float | None = None, calib: float | None = None) -> list[dict]:
+                work: tuple | None = None, usable: float | None = None, calib: float | None = None,
+                exam: Callable[[str], dict | None] | None = None) -> list[dict]:
     """找到的模型各打个分、写上为什么用 / 不用，最好的排第一（verdict == "best"）。
     wait（他聊天时能等几秒，patience.py）知道的话，就是“最优解”的定义：一句话能在他等得起的时间里答完的模型里，
     挑能力最强的；都答不完就挑最快的。不知道就按老规则（够快就不再比速度，比能力）。
     usable（每秒写几个 token 算能用，能力优先时给 USABLE）给了就按它：能用的里面挑能力最强的，都不能用就挑最快的；不看一句几秒。
     规则：能对话、放得下、不太慢的里面，先要能力够（不小于 MIN_ABILITY、不低于最强的那个的六成），
-    再看够不够快（够快就不再比速度），最后比能力；MTP 只在前面都差不多时加分。"""
+    再看够不够快（够快就不再比速度），最后比能力；MTP 只在前面都差不多时加分。
+    exam（模型文件 → 能力考试的成绩，brain_exam）给了：比能力先比考的分数（差不到 MARGIN 当作一样），一样再按参数和量化。"""
     ex = {str(Path(x)).lower() for x in exclude or ()}
     rows = []
     for f in found:
@@ -1024,25 +1055,39 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
     if pool:
         strongest = max(r["ability"] for r in pool)
         need = max(MIN_ABILITY if strongest >= MIN_ABILITY else 0, strongest * ENOUGH)
+        if exam:
+            _skills(rows, exam)
+        best_exam = max((float(r["exam"]["score"]) for r in pool if r.get("exam")), default=None)
         for r in pool:
             if r["ability"] < need:
+                if r.get("exam") and best_exam is not None and float(r["exam"]["score"]) >= best_exam - exam_mod.MARGIN:
+                    continue                        # 按参数算弱很多，实际考得不比最好的差：不当它“能力不够”
                 r.update(verdict="weak", why="能力不够，比电脑上最强的那个弱太多")
         good = [r for r in pool if r["verdict"] in ("ok", "slow")]
 
         for r in good:
             r["turn_est"] = float(r["turn"]) if r.get("measured") and r.get("turn") else est_turn(r["speed"], work=work)
+        top_skill = max((float(r["skill"]) for r in good if r.get("skill") is not None
+                         and (not usable or r["speed"] >= usable)), default=None)
+
+        def tier(r) -> int:
+            """考的分数离最好的那个差几个 MARGIN（0 = 和最好的分不出高下）；没有成绩 = 0（只按参数和量化比）。"""
+            if top_skill is None or r.get("skill") is None:
+                return 0
+            return -int(max(top_skill - float(r["skill"]), 0.0) / exam_mod.MARGIN + 1e-9)
 
         def key(r):
-            ab = round(r["ability"] / max(strongest * 0.08, 0.5))
+            ab = (tier(r), round(r["ability"] / max(strongest * 0.08, 0.5)))
             if usable:
                 # 能力优先：够快（每秒 usable tok 以上）的里面按能力挑，不再分档——分档时同一个模型的 Q4_K_M 和 IQ3_S
-                # 落在一档，就比谁快，挑了压得更狠的那个（12-06 他）。能力一样才看 MTP、速度
+                # 落在一档，就比谁快，挑了压得更狠的那个（12-06 他）。能力一样才看 MTP、速度。
+                # 考过题的先比考的分数（差不到 MARGIN 算一样），一样再按参数和量化
                 fast = r["speed"] >= usable
-                return (r["verdict"] == "ok", fast, round(r["ability"], 1) if fast else 0, 0 if fast else r["speed"],
-                        bool(r.get("mtp")), r["speed"], r.get("mtime", 0))
+                return (r["verdict"] == "ok", fast, (tier(r), round(r["ability"], 1)) if fast else (0, 0),
+                        0 if fast else r["speed"], bool(r.get("mtp")), r["speed"], r.get("mtime", 0))
             if wait:
                 fast = r["turn_est"] <= wait
-                return (r["verdict"] == "ok", fast, ab if fast else 0, 0 if fast else -r["turn_est"],
+                return (r["verdict"] == "ok", fast, ab if fast else (0, 0), 0 if fast else -r["turn_est"],
                         bool(r.get("mtp")), r["speed"], r.get("mtime", 0))
             return (r["verdict"] == "ok", round(min(r["speed"], FAST_ENOUGH) / 3),
                     ab, bool(r.get("mtp")), r["speed"], r.get("mtime", 0))
@@ -1062,6 +1107,8 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
             else:
                 g["why"] = "能力够、速度也够"
             g["why"] += "（带 MTP）" if g.get("mtp") else ""
+            if g.get("exam"):
+                g["why"] += f"（{exam_mod.label(g['exam'])}）"
             if g.get("disk") and not g.get("measured"):
                 g["why"] += f"（有约 {g['disk']:g} GB 要从硬盘读：估的不准，开起来看实测，慢了她会换）"
             if strongest < MIN_ABILITY:
@@ -1079,7 +1126,7 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
                     slow_why = f"备选：一句约 {r['turn_est']:.0f} 秒，比你能等的久"
                 else:
                     slow_why = "备选：比她用的那个慢" if key(r)[1] < key(good[0])[1] else ""
-                r["why"] = r["why"] or slow_why or "备选：能力比她用的那个弱一点"
+                r["why"] = r["why"] or slow_why or weaker_why(r, good[0])
     order = {"best": 0, "ok": 1, "slow": 2, "weak": 3, "broken": 4, "excluded": 5, "no": 6, "bad": 7}
     return sorted(rows, key=lambda r: (order.get(r["verdict"], 9), -float(r.get("ability") or 0)))
 
@@ -1144,11 +1191,31 @@ def load_error(tail: str) -> tuple[str, str]:
     return "", ""
 
 
+def weaker_why(r: dict, best: dict) -> str:
+    """“为什么不用它”：能力弱一点——有考试成绩的写成绩，没有的说清楚是估的（12-06 他：判断强弱可能不靠谱）。"""
+    mine, theirs = r.get("exam"), best.get("exam")
+    if mine and theirs:
+        if abs(float(mine["score"]) - float(theirs["score"])) < exam_mod.MARGIN:
+            return (f"备选：考题对了 {mine['right']}/{mine['n']}，和她用的那个（{theirs['right']}/{theirs['n']}）分不出高下，"
+                    "按参数和量化算弱一点")
+        return f"备选：考题对了 {mine['right']}/{mine['n']}，她用的那个对了 {theirs['right']}/{theirs['n']}"
+    if r.get("skill_src") == "sibling" or (same_model(r, best) and float(r.get("bpw") or 0) < float(best.get("bpw") or 0)):
+        return "备选：同一个模型压得更狠，能力弱一点"
+    if mine:
+        return (f"备选：考题对了 {mine['right']}/{mine['n']}；她用的那个还没考过，按参数估计强一点"
+                "（他不在时她会考一下再比）")
+    if theirs:
+        return (f"备选：还没考过，按参数估计弱一点（她用的那个考题对了 {theirs['right']}/{theirs['n']}；"
+                "他不在时她会考一下再比）")
+    return "备选：估计能力弱一点（按参数量和量化估的，还没实际考过）"
+
+
 def pick_model(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], str] | None = None,
                measured: Callable[[str], dict | None] | None = None, wait: float | None = None,
-               work: tuple | None = None, usable: float | None = None, calib: float | None = None) -> dict | None:
+               work: tuple | None = None, usable: float | None = None, calib: float | None = None,
+               exam: Callable[[str], dict | None] | None = None) -> dict | None:
     """在找到的模型里挑一个：能力够的里面挑够快的（不是光挑最快的——小模型快但弱）。"""
-    best = next((r for r in rank_models(found, hw, exclude, bad, measured, wait, work, usable, calib)
+    best = next((r for r in rank_models(found, hw, exclude, bad, measured, wait, work, usable, calib, exam)
                  if r["verdict"] == "best"), None)
     return best
 
@@ -2071,7 +2138,8 @@ class LocalBrain:
                         # 不能对话的（画图、朗读……）不写“每秒写几个字”（12-06 截图上画图模型也写着“估计每秒写 4.2 tok”）
                         "speed": None if r.get("not_chat") else r.get("speed"),
                         "verdict": r["verdict"], "why": r.get("why", ""),
-                        "ability": r.get("ability"),
+                        "ability": r.get("ability"), "exam": r.get("exam"), "skill": r.get("skill"),
+                        "skill_src": r.get("skill_src", ""),
                         "using": bool(using) and str(Path(r["path"])).lower() == str(Path(using)).lower()})
         return out
 
@@ -3103,7 +3171,12 @@ class LocalBrain:
             return None
         path, cur = str(self.model["path"]), self.engine_path()
         trials = self._state.get("engine_trials") or {}
-        for e in self.engine_candidates(path):
+        screens = self._state.get("engine_screen") or {}
+
+        def quick(e: Path) -> float:                   # 快筛过的按快筛的快慢排（快的先细测）；没筛过的按原来的顺序
+            r = screens.get(f"{path}|{e}") or {}
+            return float(r["turn"]) if self._screened(r, e) and r.get("turn") else 1e9
+        for e in sorted(self.engine_candidates(path), key=quick):
             if cur is not None and str(e) == str(cur):
                 continue
             t = trials.get(f"{path}|{e}") or {}
@@ -3449,6 +3522,8 @@ class LocalBrain:
         k = self.calib()
         if k:
             out["calib"] = k
+        if self._state.get("exam"):
+            out["exam"] = self.exam_of                 # 考过题的：比能力先看考的分数（brain_exam）
         return out
 
     def calib(self) -> float | None:
@@ -3904,6 +3979,8 @@ class LocalBrain:
                     real = one
                 except Exception:  # noqa: BLE001
                     real = None
+            if real and self.idle() and not self.exam_of(cand["path"]) and self.status == READY:
+                self.run_exam()                    # 开着正好考一套题：强弱按实际考的比（不光按参数估）
             if real and self.underperforming() and self.idle():
                 # 比按放的位置算出来的慢好几倍：多半是这一种设置不对（MTP、缓存压缩、看图文件占显存……），不是模型不行。
                 # 11/29：她的 27B IQ3_S 只试了一种设置测出每秒 4 个字，从此被当成“太慢”；同样的显卡、同样的内存，
@@ -3948,6 +4025,273 @@ class LocalBrain:
             return False
         finally:
             self.tuning = False
+
+    # ---------- 能力考试（brain_exam）：强弱不只按参数算，在这台电脑上实际考一遍（12-06 他：判断强弱可能不靠谱）----------
+    def _exam_key(self, path: str) -> str:
+        return f"{path}|{_size(path)}"
+
+    def _exam_rec(self, path: str) -> dict | None:
+        size = str(_size(path))
+        for k, rec in (self._state.get("exam") or {}).items():
+            p, _, s = k.rpartition("|")
+            if isinstance(rec, dict) and s == size and _same_path(p, path):
+                return rec
+        return None
+
+    def exam_of(self, path: str) -> dict | None:
+        """这个模型文件考过的、算数的成绩（题目是这一版的、不是引擎坏了答不出来的）。没有 = None。"""
+        rec = self._exam_rec(path)
+        return rec if rec and rec.get("v") == exam_mod.EXAM_V and rec.get("valid") else None
+
+    def exam_due(self) -> bool:
+        """现在开着的这个模型该不该考：这一版的题没考过；上次答不出来（引擎坏了之类）的过一天再考。"""
+        if self.status != READY or not self.model.get("path") or self.busy():
+            return False
+        rec = self._exam_rec(str(self.model["path"]))
+        if not rec or rec.get("v") != exam_mod.EXAM_V:
+            return True
+        return not rec.get("valid") and time.time() - float(rec.get("at") or 0) > 86400
+
+    def run_exam(self) -> dict | None:
+        """给现在开着的模型考一套题（brain_exam.ITEMS：一题一个短回答、不先想、程序判分）。他回来了就停（返回 None，下次接着考）。"""
+        if self.status != READY or not self.model.get("path"):
+            return None
+        path = str(self.model["path"])
+        name = self.model.get("name") or Path(path).name
+        was_tuning, self.tuning = self.tuning, True
+        self.note = f"给 {name} 考一套题（{len(exam_mod.ITEMS)} 道，程序判分），看它实际有多聪明"
+        if getattr(self, "_keeper", None) is not None:
+            self._keeper.forget()
+
+        def ask(q: str, n: int) -> str:
+            body = {"model": ALIAS, "temperature": 0, "max_tokens": n, "cache_prompt": False,
+                    "messages": [{"role": "system", "content": "你是远黛。照要求简短回答，不要解释。"},
+                                 {"role": "user", "content": q}],
+                    "chat_template_kwargs": {"enable_thinking": False}}
+            with self._http(300) as http:
+                r = http.post(self.url + "/chat/completions", json=body)
+            r.raise_for_status()
+            msg = ((r.json().get("choices") or [{}])[0].get("message") or {})
+            return str(msg.get("content") or "")
+        try:
+            res = exam_mod.run(ask, stop=lambda: not self.idle() or self.status != READY or self.closing)
+        finally:
+            self.tuning = was_tuning
+            self.note = ""
+        if res is None:
+            return None
+        rec = {**res, "at": time.time(), "engine": engine_label(self.engine_path()) if self.engine_path() else ""}
+        self._state.setdefault("exam", {})[self._exam_key(path)] = rec
+        self._save_state()
+        if rec["valid"]:
+            self.away(f"给 {name} 考了一套题（算数、逻辑、读代码、按格式、填工具参数、在记忆里找东西……程序判分）："
+                      f"对了 {rec['right']}/{rec['n']}。以后比模型强弱先看这个，再看参数和量化")
+        else:
+            self.away(f"给 {name} 考了一套题，几乎都答不出来（对了 {rec['right']}/{rec['n']}）：多半是引擎或设置的问题，"
+                      "不算它的成绩，过一天再考")
+        return rec
+
+    def exam_target(self) -> dict | None:
+        """没考过、但也许比现在这个强的模型（够快、按参数估的能力不比现在这个差太多）：他不在时开起来考一下。
+        已经实测过速度的也要考（以前只比参数，Qwen4 这类“估计弱一点”从来没实际比过）。一天最多试一次同一个。"""
+        c = self.conf()
+        if c.gguf or not self.found or not self.model.get("path") or not self.exam_of(str(self.model["path"])):
+            return None
+        rows = rank_models(self.found, self.hw_now(), c.exclude, self.why_bad, self.measured, **self.rule())
+        here = str(Path(self.model["path"])).lower()
+        mine = next((r for r in rows if str(Path(r["path"])).lower() == here), None)
+        floor = float((mine or {}).get("ability") or 0) * ENOUGH
+        tried = self._state.get("exam_try") or {}
+        out = []
+        for r in rows:
+            p = str(r["path"])
+            if str(Path(p)).lower() == here or r.get("verdict") not in ("best", "ok") or self.exam_of(p):
+                continue
+            if float(r.get("ability") or 0) < floor or (self.ability_first() and float(r.get("speed") or 0) < USABLE):
+                continue
+            if time.time() - float(tried.get(p) or 0) < 86400:
+                continue
+            out.append(r)
+        out.sort(key=lambda r: (-float(r.get("skill") if r.get("skill") is not None else 0), -float(r.get("ability") or 0)))
+        return out[0] if out else None
+
+    def exam_trial(self, cand: dict) -> bool:
+        """他不在：换成 cand 开起来考一套题；考完按规则（考的分数 → 参数和量化 → 速度）排第一的是它就留下，不然换回来。返回换没换。"""
+        prev = dict(self.model)
+        path = str(cand["path"])
+        name = cand.get("name") or Path(path).name
+        self._state.setdefault("exam_try", {})[path] = time.time()
+        self._save_state()
+        self.tuning = True
+        keep = False
+        try:
+            if not self.idle():
+                return False
+            self.note = f"换成 {name} 考一套题，看它是不是比现在这个聪明"
+            self.stop()
+            self.model = {k: v for k, v in cand.items() if k not in ("verdict", "why")}
+            self.start(wait=True)
+            if self.status != READY or str(self.model.get("path")) != path:
+                self.away(f"想给 {name} 考一套题：开不起来，换回原来的")
+                return False
+            rec = self.run_exam()
+            if rec is None:
+                return False
+            if not self.measured(path) and self.idle():
+                try:                                   # 顺便按聊天的长度测一次速度（排名次要用）
+                    one = self.bench_real()
+                    r2 = self._rec()
+                    r2.setdefault("results", []).append({"profile": asdict(self.profile), **one, "at": time.time()})
+                    self._save_state()
+                except Exception:  # noqa: BLE001
+                    pass
+            top = pick_model(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, **self.rule())
+            keep = bool(top and _same_path(str(top["path"]), path))
+            if keep:
+                self._state["model"], self._state["pick_v"] = path, PICK_V
+                self._save_state()
+                self.switched = f"换用了 {name}：{exam_mod.label(rec)}，比原来的 {prev.get('name') or ''} 强"
+                self.away(f"考完以后 {name} 排第一（{exam_mod.label(rec)}），换成它了")
+            return keep
+        finally:
+            if not keep and prev.get("path") and (str(self.model.get("path")) != str(prev["path"]) or self.status != READY):
+                self.stop()
+                self.model = prev
+                if self.conf().enabled and not self.closing:
+                    self.start(wait=True)
+            self.tuning = False
+            self.note = ""
+
+    # ---------- 引擎先快筛、再细测（12-06 他：一种一种、一版一版地试太慢，“实用性太差”）----------
+    def engine_screen_target(self) -> list[Path]:
+        """现在这个模型还没快筛过的 llama.cpp 引擎（三个以上才筛：两个直接细测更省事）。Strata 自己调参数，不筛。"""
+        if self.conf().engine or not self.model.get("path"):
+            return []
+        path = str(self.model["path"])
+        cands = [e for e in self.engine_candidates(path) if not strata.is_strata(e)]
+        if len(cands) < 3:
+            return []
+        screens = self._state.get("engine_screen") or {}
+        return [e for e in cands if not self._screened(screens.get(f"{path}|{e}"), e)]
+
+    @staticmethod
+    def _screened(rec: dict | None, e: Path) -> bool:
+        return bool(rec) and rec.get("v") == SCREEN_V and rec.get("mtime") == _mtime(e)
+
+    def engine_screen(self, todo: list[Path]) -> None:
+        """他不在：同一种设置（不开 MTP、一路）把每个引擎各开一次、快测一次（一个约一两分钟）。比最快的慢 15% 以上的
+        不再细测（以前每个引擎都要把设置试一轮、再按聊天的长度实测两次，一个十几二十分钟）；留下的按快慢排着细测。"""
+        path = str(self.model["path"])
+        name = self.model.get("name") or Path(path).name
+        screens = self._state.setdefault("engine_screen", {})
+        common = replace(self.profile or self.initial_profile(), mtp=False, parallel=1)
+        self.tuning = True
+        try:
+            for e in todo:
+                if not self.idle() or not self.conf().enabled or self.closing:
+                    return
+                self.note = f"快筛引擎：{name} 用 {engine_label(e)} 开一次、快测一次（一个约一两分钟）"
+                self._state["engine_try"] = {"path": path, "engine": str(e)}
+                self.stop()
+                self.start(wait=True, prof=common)
+                rec: dict = {"v": SCREEN_V, "mtime": _mtime(e), "at": time.time()}
+                if self.status != READY or self.profile != common or str(self.model.get("path")) != path:
+                    rec["failed"] = True
+                else:
+                    try:
+                        rec.update(self.bench())
+                    except Exception as ex:  # noqa: BLE001
+                        rec.update(failed=True, error=str(ex)[:200])
+                screens[f"{path}|{e}"] = rec
+                self._save_state()
+            self._state.pop("engine_try", None)        # 下面按“这个模型平常用哪个引擎”比
+            self._screen_verdict(path, name)
+        finally:
+            self._state.pop("engine_try", None)
+            self._save_state()
+            if str(self.model.get("path")) == path and self.idle() and self.conf().enabled and not self.closing:
+                self.stop()
+                self.start(wait=True)                 # 回到原来的引擎和设置（细测的时候再一个个换）
+            self.tuning = False
+            self.note = ""
+
+    def _screen_verdict(self, path: str, name: str) -> None:
+        """都快筛完了：慢 15% 以上的、开不起来的记成“试过了”（engine_trial_target 跳过），告诉他筛掉了哪些。"""
+        cands = [e for e in self.engine_candidates(path) if not strata.is_strata(e)]
+        screens = self._state.get("engine_screen") or {}
+        recs = {e: screens.get(f"{path}|{e}") for e in cands}
+        if not all(self._screened(r, e) for e, r in recs.items()):
+            return
+        ok = {e: r for e, r in recs.items() if r and not r.get("failed") and r.get("turn")}
+        if not ok:
+            return
+        best_e = min(ok, key=lambda e: float(ok[e]["turn"]))
+        best_t = float(ok[best_e]["turn"])
+        cur = self.engine_path(path)
+        trials = self._state.setdefault("engine_trials", {})
+        out, bad = [], []
+        moved = ""
+        cur_r = ok.get(next((e for e in ok if cur is not None and str(e) == str(cur)), None)) if cur is not None else None
+        if cur is not None and str(best_e) != str(cur) and (not cur_r or float(cur_r["turn"]) > best_t * SCREEN_KEEP):
+            # 现在用的这个比最快的慢 15% 以上（或者开不起来）：设置就在快的那个上试，原来的不再细测
+            self._state.setdefault("engine_for", {})[path] = {"engine": str(best_e), "at": time.time(), "screen": True,
+                                                              "quick": ok[best_e].get("write")}
+            moved = engine_label(cur)
+            cur = best_e
+        for e, r in recs.items():
+            if cur is not None and str(e) == str(cur):
+                continue
+            t = trials.get(f"{path}|{e}") or {}
+            if t.get("v") == BENCH_V and t.get("mtime") == _mtime(e) and t.get("done"):
+                continue                               # 早就细测过了
+            if r.get("failed") or not r.get("turn"):
+                trials[f"{path}|{e}"] = {"v": BENCH_V, "mtime": _mtime(e), "at": time.time(), "done": True, "failed": True,
+                                         "screened": True}
+                bad.append(f"{engine_label(e)}（开不起来）")
+            elif float(r["turn"]) > best_t * SCREEN_KEEP:
+                trials[f"{path}|{e}"] = {"v": BENCH_V, "mtime": _mtime(e), "at": time.time(), "done": True,
+                                         "screened_out": True, "quick": r.get("write")}
+                out.append(f"{engine_label(e)}（每秒 {tok_s(float(r.get('write') or 0))}）")
+        self._save_state()
+        keep = [engine_label(e) for e in sorted(ok, key=lambda e: float(ok[e]["turn"]))
+                if f"{path}|{e}" not in trials or not trials[f"{path}|{e}"].get("screened_out")]
+        self.away(f"{name} 把 {len(recs)} 个引擎各快测了一次：{engine_label(best_e)} 最快（每秒写 {tok_s(float(ok[best_e].get('write') or 0))}）"
+                  + (f"，先换成它（原来的 {moved} 慢 15% 以上）" if moved else "")
+                  + (f"；慢 15% 以上的不再细测：{'、'.join(out)}" if out else "")
+                  + (f"；{'、'.join(bad)}" if bad else "")
+                  + (f"。留下细测（按聊天的长度）：{'、'.join(keep)}" if keep else ""))
+
+    def search_plan(self) -> dict:
+        """他不在时还要试什么、大概多久（设置页“还要试的”）。30 秒算一次。"""
+        cached = getattr(self, "_plan_cache", None)
+        if cached and time.time() - cached[0] < 30:
+            return cached[1]
+        steps: list[dict] = []
+        try:
+            if self.model.get("path") and self.status == READY:
+                real = self.measured(str(self.model["path"])) or {}
+                real_min = max(1.0, float(real.get("turn") or 150) / 60)
+                if not self.tuned():
+                    steps.append({"what": "试现在这个模型的几种设置", "min": round(len(self.tune_candidates(self.profile or self.initial_profile())) * 1.5 + 2 * real_min)})
+                if self.exam_due():
+                    steps.append({"what": "给现在这个模型考一套题", "min": 3})
+                cand = self.trial_target()
+                if cand is not None:
+                    steps.append({"what": f"试模型 {cand.get('name')}", "min": round(2 + real_min + 3)})
+                ex = self.exam_target()
+                if ex is not None:
+                    steps.append({"what": f"给 {ex.get('name')} 考一套题", "min": 5})
+                scr = self.engine_screen_target()
+                if scr:
+                    steps.append({"what": f"快筛 {len(scr)} 个引擎", "min": round(len(scr) * 1.5)})
+                eng = self.engine_trial_target()
+                if eng is not None:
+                    steps.append({"what": f"细测引擎 {engine_label(eng)}", "min": round(6 + 2 * real_min)})
+        except Exception:  # noqa: BLE001 — 只是给他看的估计，算不出来就不写
+            steps = []
+        plan = {"steps": steps, "min": sum(int(s["min"]) for s in steps)}
+        self._plan_cache = (time.time(), plan)
+        return plan
 
     # ---------- 速度体检（#85）：慢在哪——显存被谁占了、模型有没有被挤出显卡、显卡本身正不正常 ----------
     def gpu_check(self) -> dict:
@@ -4498,11 +4842,26 @@ class LocalBrain:
         if cand is not None and self.too_slow():       # 现在这个慢得没法用：先换模型，别在它身上细调（一轮要好几分钟）
             self._bg(lambda: self.try_model(cand))
             return
+        scr = self.engine_screen_target() if not self.tuned() else []
+        if scr:
+            self._bg(lambda: self.engine_screen(scr))   # 先把几个引擎各快测一次，慢的不再细测（省掉十几二十分钟一个）
+            return
         if not self.tuned():
             self._bg(self.tune)
             return
+        if self.exam_due():
+            self._bg(self.run_exam)                    # 现在这个没考过：考一套题（强弱按实际考的，不光按参数估）
+            return
         if cand is not None:
             self._bg(lambda: self.try_model(cand))
+            return
+        ex = self.exam_target()
+        if ex is not None:
+            self._bg(lambda: self.exam_trial(ex))      # 也许比现在这个聪明、还没考过的：开起来考一下
+            return
+        scr = self.engine_screen_target()
+        if scr:
+            self._bg(lambda: self.engine_screen(scr))
             return
         eng = self.engine_trial_target()
         if eng is not None:
@@ -4606,7 +4965,9 @@ class LocalBrain:
                "own_gb": (g.get("own") or {}).get("gb"),
                "ram_top": [{"name": o.get("name"), "gb": o.get("gb")} for o in (g.get("ram_top") or [])][:8]}
         models = [{k: m.get(k) for k in ("name", "gb", "quant", "total", "active", "lookup", "mtp", "measured", "turn", "speed",
-                                         "verdict", "why", "ability", "using")} for m in (i.get("models") or [])][:15]
+                                         "verdict", "why", "ability", "exam", "skill", "skill_src", "using")}
+                  for m in (i.get("models") or [])][:15]
+        plan = i.get("plan") or {}
         engine = i.get("engine") or ""
         data = {"enabled": bool(i["conf"].get("enabled")), "status": i.get("status"), "error": i.get("error") or "",
                 "note": i.get("note") or "", "hardware": i.get("hardware") or {}, "ram_free": i.get("ram_free"),
@@ -4629,13 +4990,21 @@ class LocalBrain:
             "for": {name(p): {"engine": engine_label(r.get("engine")), "write": r.get("write"), "turn": r.get("turn")}
                     for p, r in list((self._state.get("engine_for") or {}).items())[-8:] if isinstance(r, dict)},
             "trials": {f"{name(k.split('|')[0])} @ {engine_label(k.split('|', 1)[1])}":
-                       {x: t.get(x) for x in ("done", "failed", "write", "turn", "n") if t.get(x) is not None}
+                       {x: t.get(x) for x in ("done", "failed", "write", "turn", "n", "screened_out", "quick")
+                        if t.get(x) is not None}
                        for k, t in list((self._state.get("engine_trials") or {}).items())[-12:] if "|" in k},
             "kind": self._state.get("engine_kind") or "", "have": [engine_label(e) for e in self.own_engines()][:6],
             "tune_now": self._tune_now(),
             "strata": {k: (_no_paths(v) if k in ("error", "last") else v) for k, v in (self._state.get("strata") or {}).items()
                        if k in ("version", "error", "last", "checked", "hf_ok")},
-            "calib": self.calib() if self.model else None}
+            "calib": self.calib() if self.model else None,
+            "screen": {f"{name(k.split('|')[0])} @ {engine_label(k.split('|', 1)[1])}":
+                       {x: t.get(x) for x in ("write", "turn", "failed") if t.get(x) is not None}
+                       for k, t in list((self._state.get("engine_screen") or {}).items())[-12:] if "|" in k}}
+        # 能力考试的成绩（brain_exam）和还要试的（search_plan）：云端看她比模型强弱、找最优解是不是快了
+        data["exams"] = {name(k.rpartition("|")[0]): {x: r.get(x) for x in ("right", "n", "valid", "v", "wrong", "engine", "at")}
+                         for k, r in list((self._state.get("exam") or {}).items())[-12:] if isinstance(r, dict)}
+        data["plan"] = plan or None
         data = _strip_paths(data)          # 别处带出来的完整路径（比如 baseline 里的引擎位置）也只留文件名
         p = data["placement"] or {}
         key = json.dumps([data["enabled"], data["status"], data["error"], model.get("path"), data["profile"],
@@ -4686,7 +5055,8 @@ class LocalBrain:
                 "speed_src": ("live" if self.live(str(self.model.get("path") or "")) else "real") if self.model and self.speed_now() else "",
                 "hardware": {k: hw.get(k) for k in ("gpu", "vram_gb", "ram_gb")} if hw else {},
                 "recommend": recommend(hw) if hw and not self.model else None,
-                "job": dict(self.job), "found": len(self.found), "models": self.models(), "log": self.log_tail(20), "args": self._args_used}
+                "job": dict(self.job), "found": len(self.found), "models": self.models(), "log": self.log_tail(20), "args": self._args_used,
+                "plan": self.search_plan() if self.model else None}
 
 
 def _size(p) -> int:
