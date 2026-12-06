@@ -39,6 +39,7 @@ from typing import Any, Callable
 import httpx
 
 from . import net as netmod
+from . import strata_engine as strata
 
 PORT = 8091
 ALIAS = "yuandai-brain"
@@ -1006,7 +1007,7 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
             row.update(verdict="no", why=a["not_chat"])
         elif broken:
             row.update(verdict="broken", why=broken)
-        elif not a["fits"]:
+        elif not a["fits"] and not a.get("measured"):    # 实测过（比如用 Strata 把专家放在硬盘上也够快）：按实测的
             row.update(verdict="no", why=f"太大，这台电脑放不下（{info.get('gb')} GB）：大部分要从硬盘读，"
                                          f"估计每秒只能写 {a['speed']:.1f} tok")
         elif a["speed"] and a["speed"] < TOO_SLOW and a.get("disk") and not a.get("measured"):
@@ -1115,6 +1116,8 @@ def engine_knows(server: Path | None, arch: str) -> bool | None:
     """这个引擎认不认识这种模型架构（llama.cpp 把认识的架构名写在程序里）。None = 看不出来（照常试）。"""
     if not server or not arch:
         return None
+    if strata.is_strata(server):
+        return strata.supports(arch)
     blob = _engine_blob(Path(server))
     if blob is None:
         return None
@@ -1255,6 +1258,8 @@ def engine_kind(server: Path | str | None) -> str:
     """引擎是哪一种：主要的那种 = ""；另下的 = 文件夹名 b13032-rocm 里的 rocm。借用别的程序的 = "borrowed"。"""
     if not server:
         return ""
+    if strata.is_strata(server):
+        return "strata"                        # 另一种引擎（strata_engine.py）
     for part in Path(server).parts:
         m = re.fullmatch(r"b\d{3,6}-([a-z0-9]+)", part)
         if m:
@@ -1266,6 +1271,8 @@ def engine_label(server: Path | str | None) -> str:
     """给他看的引擎名字：b13032 / b13032 ROCm / 别的程序带的。"""
     if not server:
         return "?"
+    if strata.is_strata(server):
+        return strata.label(server)
     b = _build_no(Path(server))
     kind = engine_kind(server)
     name = f"b{b}" if b else Path(server).parent.name
@@ -1336,6 +1343,19 @@ def _run(cmd: list[str], timeout: float = 20) -> str:
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, errors="replace", creationflags=flags,
                        cwd=str(Path(cmd[0]).parent) if os.path.isabs(cmd[0]) else None)
     return (r.stdout or "") + (r.stderr or "")
+
+
+def _run_rc(cmd: list[str], timeout: float = 300, env: dict | None = None) -> tuple[int, str]:
+    """跑一个命令，要退出码（Strata 的安装核对签名、关服务）。"""
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, errors="replace", creationflags=flags,
+                           env=env, stdin=subprocess.DEVNULL)
+        return r.returncode, (r.stdout or "") + (r.stderr or "")
+    except subprocess.TimeoutExpired as e:
+        return 124, f"{e}"
+    except OSError as e:
+        return 127, f"{e}"
 
 
 def model_processes() -> list[dict]:
@@ -1496,6 +1516,10 @@ class LocalBrain:
         self.gpu_mem: dict = {}                  # 最近一次看的：谁占着显存、她的模型在显卡里实际多少（parse_gpu_memory）
         self._gpu_at = 0.0
         self.vulkan: list[dict] = []             # 引擎看到的显卡（驱动、是不是集成显卡、有没有矩阵加速）
+        self.strata_run: Callable[..., tuple[int, str]] = lambda cmd, timeout=300: _run_rc(cmd, timeout, self._strata_env())
+        self._strata_notune = ""                 # 这个模型带 --tune 开不起来：这次先不让 Strata 调参数（模型路径）
+        self._strata_live_at = 0.0
+        self._strata_seen = 0.0
         self._state = self._load_state()
 
     # ---------- 记下来的东西（选了哪个模型、哪种设置最快、引擎多久查过） ----------
@@ -1540,6 +1564,20 @@ class LocalBrain:
                             headers={"User-Agent": "yuandai"})
 
     # ---------- 引擎 ----------
+    def strata_cli(self) -> Path | None:
+        """装好的 Strata（strata_engine.py；她自己装在 data/brain/strata/<版本>）。"""
+        return strata.find_cli(self.root / strata.DIR)
+
+    def _strata_env(self) -> dict:
+        st = self._state.setdefault("strata", {})
+        if time.time() - float(st.get("hf_at") or 0) > 6 * 3600:
+            try:
+                st["hf_ok"] = bool(self.net.reachable("https://huggingface.co"))
+            except Exception:  # noqa: BLE001
+                st["hf_ok"] = False
+            st["hf_at"] = time.time()
+        return strata.child_env(self.net, st.get("hf_ok"))
+
     def own_engines(self) -> list[Path]:
         found = []
         base = self.root / "engine"
@@ -1585,6 +1623,9 @@ class LocalBrain:
         arch = self._arch_of(path) if path else ""
         if arch:
             out = [e for e in out if engine_knows(e, arch) is not False] or out
+        cli = self.strata_cli()
+        if cli is not None and strata.supports(arch):
+            out.append(cli)                              # 另一种引擎：大的 MoE 模型（Qwen4、Flash-Next……）它也许快得多
         return out
 
     def engine_path(self, path: str | None = None) -> Path | None:
@@ -1629,6 +1670,9 @@ class LocalBrain:
         engine = engine or self.engine_path()
         if engine is None:
             return parse_caps("")
+        if strata.is_strata(engine):
+            # Strata 不是 llama-server：参数是 strata launch 的那几个（strata_engine.launch_cmd）。MTP 草稿层它自己下
+            return {**parse_caps(""), "mtp": True, "known": True}
         key = f"{engine}|{_mtime(engine)}"
         if key not in self._caps:
             try:
@@ -1810,6 +1854,9 @@ class LocalBrain:
             for p in procs:
                 if p.get("pid") == mine or ALIAS in str(p.get("cmd", "")):
                     continue
+                if "strata" in (str(p.get("exe") or "") + " " + str(p.get("cmd") or "")[:300]).lower() \
+                        and (self._state.get("strata") or {}).get("up"):
+                    continue                             # 她用 Strata 开的模型（引擎是它在后台开的）
                 info = parse_cmdline(str(p.get("cmd", "")))
                 if info["model"]:
                     info["exe"] = p.get("exe") or info["exe"]
@@ -2072,6 +2119,8 @@ class LocalBrain:
         return bool(self.model.get("mtp") or self.extras.get("mtp"))
 
     def can_mtp(self) -> bool:
+        if strata.is_strata(self.engine_path()):
+            return bool(self.conf().mtp and not self._rec().get("mtp_unstable"))   # 草稿层 Strata 自己下
         return bool(self.has_mtp() and self.caps().get("mtp") and not self._rec().get("mtp_unstable"))
 
     def mtp_reason(self) -> str:
@@ -2183,8 +2232,10 @@ class LocalBrain:
     def command(self, prof: Profile) -> list[str]:
         self._voice_mib = self.voice_mib()
         c = self.conf()
-        caps = self.caps()
         server = self.engine_path()
+        if strata.is_strata(server):
+            return self.strata_command(prof, server)
+        caps = self.caps()
         cmd = [str(server), "-m", self.model.get("path", c.gguf), "--host", "127.0.0.1", "--port", str(c.port),
                "--alias", ALIAS, "--jinja"]
         if prof.minimal:
@@ -2245,6 +2296,17 @@ class LocalBrain:
             import shlex
             cmd += shlex.split(c.extra, posix=not sys.platform.startswith("win"))
         return cmd
+
+    def strata_command(self, prof: Profile, cli: Path) -> list[str]:
+        """用 Strata 开（strata_engine.py）：上下文和 llama.cpp 一样按她要带的量；他不在、第一次试的时候让它自己调参数
+        （--tune quick，约 20 分钟，同样的选择以后直接用；只在缓存 8 位的两种上调，压到 4 位那种不再调一遍）。"""
+        c = self.conf()
+        path = str(self.model.get("path", c.gguf))
+        np_ = max(1, min(prof.parallel, self.want_parallel(prof), 2))
+        self._launched_np = np_
+        tune = bool(self.tuning and prof.kv == "q8_0" and self._strata_notune != path)
+        return strata.launch_cmd(cli, path, c.port, c.ctx or max(prof.ctx or FIT_CTX, self.ctx_floor()), mtp=prof.mtp,
+                                 kv=prof.kv if not prof.safe else "f16", parallel=np_, vision=False, tune=tune)
 
     # ---------- 准备（引擎、模型）----------
     def problem(self) -> str:
@@ -2329,6 +2391,15 @@ class LocalBrain:
         self._log_pos = 0
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
+            if strata.is_strata(cmd[0]):
+                # Strata：准备好、在后台开好服务就返回；包成和 llama-server 一样用（strata_engine.StrataProc）
+                self._state.setdefault("strata", {})["up"] = time.time()
+                self._save_state()
+                self.proc = strata.StrataProc(cmd, log, self.popen, self._health_ok, self.strata_run,
+                                              lambda: self.log_tail(80), env=self._strata_env(), creationflags=flags)
+                kill_with_us(self.proc.launcher)
+                self.status, self.error, self.started_at = STARTING, "", time.time()
+                return
             # 引擎放在自己的文件夹里运行（Windows 上它旁边的 dll 才找得到）
             self.proc = self.popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                    creationflags=flags, cwd=str(Path(cmd[0]).parent))
@@ -2340,11 +2411,24 @@ class LocalBrain:
             return
         self.status, self.error, self.started_at = STARTING, "", time.time()
 
+    def _health_ok(self) -> bool:
+        try:
+            with self._http(3) as http:
+                return http.get(self.url[:-3] + "/health").status_code == 200
+        except httpx.HTTPError:
+            return False
+
     def _wait_ready(self) -> None:
         proc = self.proc
-        deadline = time.time() + START_TIMEOUT
+        deadline = time.time() + float(getattr(proc, "start_timeout", START_TIMEOUT) or START_TIMEOUT)
         while time.time() < deadline:
             if proc is None or proc is not self.proc:
+                return
+            if isinstance(proc, strata.StrataProc) and proc.poll() is not None:
+                if self._strata_failed(proc):
+                    proc = self.proc
+                    deadline = time.time() + float(getattr(proc, "start_timeout", START_TIMEOUT) or START_TIMEOUT)
+                    continue
                 return
             if proc.poll() is not None:
                 tail = self.log_tail(60)
@@ -2391,6 +2475,45 @@ class LocalBrain:
                 pass
             time.sleep(1.0)
         self.status, self.error = FAILED, f"{START_TIMEOUT // 60} 分钟还没加载好（模型太大，或者放到了硬盘上）"
+
+    def _strata_failed(self, proc) -> bool:
+        """Strata 没开起来 / 服务没了。返回 True = 换了个开法正在重开。
+        先不让它调参数，再关掉 MTP（草稿层下不来）；正在试 Strata 就记失败（engine_trial 换回去）；
+        平常用的就是它：这个模型先回到 llama.cpp，不能让她没得用。不当成模型坏了（模型在 llama.cpp 上好好的）。"""
+        why = proc.why or "没开起来"
+        path = str(self.model.get("path", ""))
+        name = self.model.get("name") or Path(path).name
+        st = self._state.setdefault("strata", {})
+        st["last"] = {"at": time.time(), "why": why[:300], "model": Path(path).name,
+                      "args": [a for a in proc.cmd[1:] if not re.search(r"[\\/]", a)][:40]}
+        st.pop("up", None)
+        self._save_state()
+        with self._lock:
+            if "--tune" in proc.cmd and not proc.served:
+                self._strata_notune = path
+                self.note = f"Strata 调参数时没开起来（{why[:80]}），先不调参数再开"
+                self._launch()
+                return self.proc is not None
+            if self.profile and self.profile.mtp and not proc.served:
+                self.note = f"Strata 开着 MTP 没起来（{why[:80]}），关掉 MTP 再开"
+                self.profile = replace(self.profile, mtp=False, parallel=1)
+                self._launch()
+                return self.proc is not None
+            t = self._state.get("engine_try") or {}
+            if t.get("path") == path and t.get("engine") == str(proc.cli):
+                self.status, self.error = FAILED, f"Strata 没开起来：{why}"
+                return False
+            chosen = (self._state.get("engine_for") or {}).get(path) or {}
+            if chosen.get("engine") == str(proc.cli):
+                self._state["engine_for"].pop(path, None)
+                self.away(f"Strata 开 {name} 没起来（{why[:120]}），这个模型先换回 llama.cpp；下次他不在时再试 Strata")
+                self._save_state()
+            if strata.is_strata(self.engine_path()):
+                self.status, self.error = FAILED, f"Strata 没开起来：{why}"
+                return False
+            self.profile = self.initial_profile()
+            self._launch()
+            return self.proc is not None
 
     # ---------- 自检：开起来以后答几道小题，答错就换稳妥的设置 ----------
     def quiz(self) -> dict:
@@ -2475,6 +2598,8 @@ class LocalBrain:
         except Exception:  # noqa: BLE001
             self.ram_free_at = 0.0
         engine = self.engine_path()
+        if strata.is_strata(engine):
+            engine = next(iter(self.own_engines()), None)   # 看显卡空着多少：借 llama-server 问（Strata 没有这个命令）
         if engine is None:
             return
         try:
@@ -2664,6 +2789,16 @@ class LocalBrain:
             if p.get("pid") and p.get("pid") != mine and ALIAS in cmd and re.search(rf"--port\s+{port}\b", cmd):
                 self.killer(int(p["pid"]))
                 killed.append(Path(parse_cmdline(cmd).get("model") or "").name or str(p["pid"]))
+        st = self._state.get("strata") or {}
+        cli = self.strata_cli() if st.get("up") else None
+        if cli is not None and not isinstance(self.proc, strata.StrataProc):
+            # 上次用 Strata 开的（它的服务在后台）：关掉她开的那个（--preset yuandai），别的 Strata 不碰
+            try:
+                self.strata_run(strata.stop_cmd(cli), timeout=120)
+            except Exception:  # noqa: BLE001
+                pass
+            st.pop("up", None)
+            self._save_state()
         if killed:
             self.leftover = f"上次没关掉的模型还开着（{'、'.join(killed)}），已经结束它，显存放出来了"
             self._foreign_at = 0.0
@@ -2679,6 +2814,8 @@ class LocalBrain:
         with self._lock:
             proc, self.proc = self.proc, None
             self.status, self._keeper = status, None
+        if isinstance(proc, strata.StrataProc):
+            (self._state.get("strata") or {}).pop("up", None)
         if proc is None or proc.poll() is not None:
             self._close_log()
             return
@@ -2713,7 +2850,8 @@ class LocalBrain:
         只测一次（一次就要读上万个词）。{"read", "write", "turn", "depth", "real": BENCH_V}"""
         depth, write = self.bench_shape()
         cpt = float(self._state.get("bench_cpt") or BENCH_CHARS_PER_TOKEN)   # 上次引擎数出来的：几个字符一个词
-        text = bench_material(int(depth * cpt))
+        # 开头加一行这次独有的：Strata 不管 cache_prompt，同一段资料第二次会直接用缓存（读的速度就不真了）
+        text = f"（第 {time.time_ns() % 10 ** 9} 份资料）\n" + bench_material(int(depth * cpt))
         body = {"model": ALIAS, "max_tokens": write, "temperature": 0.7, "seed": 7, "cache_prompt": False, "ignore_eos": True,
                 "messages": [{"role": "user", "content": text + "\n\n上面是一些资料。请用中文写一段读后总结：它们大概在做什么，"
                                                                  "哪些地方值得注意，有什么可以改进的。"}],
@@ -2725,7 +2863,7 @@ class LocalBrain:
             r = http.post(self.url + "/chat/completions", json=body)
         r.raise_for_status()
         data = r.json()
-        t = data.get("timings") or {}
+        t = data.get("timings") or self._engine_timings()
         n_out = (data.get("usage") or {}).get("completion_tokens") or write
         n_in = int(t.get("prompt_n") or (data.get("usage") or {}).get("prompt_tokens") or 0)
         if n_in > 1000:
@@ -2736,6 +2874,30 @@ class LocalBrain:
         one = {"read": round(pp, 1), "write": round(tg, 1), "depth": n_in, "real": BENCH_V}
         one["turn"] = self._turn_of(one)
         return one
+
+    def _engine_timings(self) -> dict:
+        """回答里没带 timings 时（Strata 的不流式回答可能不带）：问它最近一句的（/v1/status 的 last_timings）。"""
+        if not isinstance(self.proc, strata.StrataProc):
+            return {}
+        try:
+            with self._http(5) as http:
+                r = http.get(self.url[:-3] + "/v1/status")
+            t = (r.json() or {}).get("last_timings") if r.status_code == 200 else None
+            return t if isinstance(t, dict) else {}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _strata_live(self) -> str:
+        """Strata 的运行记录里没有 llama-server 那两行“读 / 写多快”：隔一会儿问它最近一句的，写成那两行的样子（_note_live 照样认）。"""
+        if time.time() - self._strata_live_at < 10 or self.busy() or self.tuning:
+            return ""
+        self._strata_live_at = time.time()
+        t = self._engine_timings()
+        at = float(t.get("at") or 0)
+        if not t or at <= self._strata_seen:
+            return ""
+        self._strata_seen = at
+        return "\n" + strata.timings_lines(t)
 
     def bench(self) -> dict:
         """快测：读一段约 1500 字的提示、写 128 个字，各多快（llama-server 返回的 timings）。
@@ -2766,6 +2928,14 @@ class LocalBrain:
         return best
 
     def tune_candidates(self, base: Profile) -> list[Profile]:
+        if strata.is_strata(self.engine_path()):
+            # Strata：它的引擎参数它自己调（--tune quick）；这边只比 MTP 开 / 关、缓存 8 位 / 4 位（省显存，多放专家）
+            out = [replace(base, mtp=False, parallel=1, kv="q8_0")]
+            if self.can_mtp():
+                out = [replace(base, mtp=True, parallel=1, kv="q8_0")] + out + [replace(base, mtp=True, parallel=1, kv="q4_0")]
+            else:
+                out.append(replace(base, mtp=False, parallel=1, kv="q4_0"))
+            return list(dict.fromkeys(out))
         out = [replace(base, mtp=False, parallel=2)]
         if self.too_slow():
             out.append(replace(base, mtp=False, parallel=1))   # 太慢：少开一路，省下的显存多放几层进显卡
@@ -2953,7 +3123,7 @@ class LocalBrain:
                                                   or float(theirs["turn"]) < float(mine["turn"]) * 0.9):
                 self._state.setdefault("engine_for", {})[path] = {"engine": str(eng), "at": time.time(),
                                                                   "write": theirs.get("write"), "turn": theirs.get("turn")}
-                if engine_kind(eng) != engine_kind(cur) and engine_kind(eng) != "borrowed":
+                if engine_kind(eng) != engine_kind(cur) and engine_kind(eng) not in ("borrowed", "strata"):
                     self._state["engine_kind"] = engine_kind(eng)   # 别的模型没试过时也先用这一种
                 switched = True
                 self.away(f"{name} 以后用引擎 {engine_label(eng)}：按聊天的长度实测每秒写 {tok_s(float(theirs['write']))} tok、"
@@ -2969,6 +3139,143 @@ class LocalBrain:
             if not switched and str(self.model.get("path")) == path and self.idle():
                 self.stop()
                 self.start(wait=True)                 # 换回原来的引擎（他回来了的话等他再离开时换：tick 里会看出引擎不对）
+            self.tuning = False
+            self.note = ""
+
+    # ---------- Strata：另一种引擎（strata_engine.py）。装好以后它认的模型都拿它实测一轮，和 llama.cpp 比 ----------
+    def strata_due(self) -> bool:
+        """该不该装 / 更新 Strata：这台电脑的系统和显卡它有引擎、电脑上有它认的模型（Qwen4、Flash-Next、Qwen3.6-35B-A3B……），
+        一周没查过。低风险的开源工具（MIT、5 万多星、发布有校验和和签名）：她自己装，装完告诉他（12-06 他定的规则）。"""
+        if self.conf().engine or self.job.get("running") or not strata.platform_key():
+            return False
+        if not strata.gpu_ok(str(self.hardware().get("gpu") or "")):
+            return False
+        if not any(strata.supports(self._arch_of(str(f.get("path") or ""))) for f in self.found):
+            return False
+        return time.time() - float((self._state.get("strata") or {}).get("checked") or 0) > ENGINE_CHECK
+
+    def _fetch_text(self, url: str) -> str:
+        r = self.net.get(url, transport=self.transport, timeout=httpx.Timeout(20, connect=8))
+        if r.status_code != 200:
+            raise RuntimeError(f"{netmod.host_of(url)} 返回 {r.status_code}")
+        return r.text
+
+    def install_strata(self, job: dict) -> None:
+        st = self._state.setdefault("strata", {})
+        st["checked"] = time.time()
+        self._save_state()
+        before = self.strata_cli()
+
+        def dl(sources, target, size, sha):
+            return netmod.download(sources, target, size=size, sha256=sha, transport=self.transport, name=Path(target).name,
+                                   progress=lambda t: job.__setitem__("progress", t.replace("正在下载", "正在下载 Strata")))
+        try:
+            cli = strata.install(self.root, self.net, self._fetch_text, dl, self.strata_run,
+                                 say=lambda t: job.__setitem__("progress", t))
+        except Exception as e:  # noqa: BLE001
+            st["error"] = str(e)[:300]
+            self._save_state()
+            raise
+        st.update(version=strata.version_of(cli), error="")
+        self._save_state()
+        job["done"] = str(cli)
+        job["progress"] = f"Strata 装好了：{strata.version_of(cli)}"
+        if before is None:
+            self.away(f"自己装了 Strata {strata.version_of(cli)}（开源的本机引擎，MIT 许可，GitHub 上 5 万多星；发布包核对了"
+                      "校验和和签名）。他不在时用它把 Qwen4、Flash-Next 这类大的 MoE 模型各实测一轮，和 llama.cpp 比哪个快")
+        elif str(cli) != str(before):
+            self.away(f"Strata 有新版，更新到了 {strata.version_of(cli)}：它认的模型会再实测一轮")
+
+    def strata_trial_target(self) -> dict | None:
+        """还没用 Strata 实测过的、它认的模型（现在用的这个走 engine_trial_target）。比现在这个弱太多的不试；
+        放得进显存 + 内存的先试（快），放不下的（Flash-Next 这种要从硬盘读专家的）后试。"""
+        cli = self.strata_cli()
+        c = self.conf()
+        if cli is None or c.engine or c.gguf or not self.found or not self.model.get("path"):
+            return None
+        here = str(Path(self.model["path"])).lower()
+        trials = self._state.get("engine_trials") or {}
+        rows = rank_models(self.found, self.hw_now(), c.exclude, self.why_bad, self.measured, **self.rule())
+        mine = next((r for r in rows if str(Path(r["path"])).lower() == here), None)
+        floor = float((mine or {}).get("ability") or 0) * ENOUGH
+        hw = self.hardware()
+        room = float(hw.get("vram_gb") or 0) + float(hw.get("ram_gb") or 0) - 6
+        out = []
+        for r in rows:
+            p = str(r["path"])
+            if r.get("verdict") in ("excluded", "bad") or r.get("not_chat") or str(Path(p)).lower() == here:
+                continue
+            if not strata.supports(str(r.get("arch") or self._arch_of(p))) or float(r.get("ability") or 0) < floor:
+                continue
+            t = trials.get(f"{p}|{cli}") or {}
+            if t.get("v") == BENCH_V and t.get("mtime") == _mtime(cli) and (t.get("done") or int(t.get("n") or 0) >= 3):
+                continue
+            out.append(r)
+        out.sort(key=lambda r: (float(r.get("gb") or 0) > room, -float(r.get("ability") or 0)))
+        return out[0] if out else None
+
+    def strata_trial(self, cand: dict) -> bool:
+        """他不在：别的模型（cand）用 Strata 开起来，设置试一轮（tune：它自己调参数 + MTP 开 / 关 + 缓存 8 / 4 位，最后按聊天的
+        长度实测），比这个模型在 llama.cpp 上最好的快一成以上（或者 llama.cpp 根本跑不动）就以后用 Strata 开它（engine_for）。
+        然后换回现在这个。模型排名次用的是它最快的引擎上的实测，Strata 让它够快了，trial_target 会换过去。"""
+        cli = self.strata_cli()
+        if cli is None:
+            return False
+        path, prev = str(cand["path"]), dict(self.model)
+        name = cand.get("name") or Path(path).name
+        llama = self.engine_path(path)
+        mine = self.measured(path, raw=True, engine=llama) if llama is not None and not strata.is_strata(llama) else None
+        trials = self._state.setdefault("engine_trials", {})
+        key = f"{path}|{cli}"
+        old = trials.get(key) or {}
+        n = int(old.get("n") or 0) if old.get("v") == BENCH_V and old.get("mtime") == _mtime(cli) else 0
+        t = trials[key] = {"v": BENCH_V, "mtime": _mtime(cli), "at": time.time(), "n": n + 1}
+        switched = False
+        self.tuning = True
+        try:
+            if not self.idle():
+                return False
+            self.note = f"试试 {name} 用 Strata 能多快（第一次要下它的显卡引擎、让它自己调参数，可能要半小时以上）"
+            self._state["engine_try"] = {"path": path, "engine": str(cli)}
+            self._save_state()
+            self.stop()
+            self.model = {k: v for k, v in cand.items() if k not in ("verdict", "why")}
+            self.start(wait=True)
+            if self.status != READY or str(self.model.get("path")) != path:
+                why = ((self._state.get("strata") or {}).get("last") or {}).get("why") or self.error
+                t.update(done=True, failed=True, why=str(why)[:200])
+                self.away(f"试了用 Strata 跑 {name}：开不起来（{str(why)[:120]}）")
+                return False
+            self.tune()
+            rec = (self._state.get("tune") or {}).get(self.tune_key()) or {}
+            theirs = self.measured(path, raw=True, engine=cli)
+            if not rec.get("done"):
+                return False
+            t["done"] = True
+            if theirs:
+                t.update(write=theirs.get("write"), turn=theirs.get("turn"))
+            was = (f"llama.cpp 上每秒写 {tok_s(float(mine['write']))} tok、一句约 {float(mine['turn']):.0f} 秒"
+                   if mine and mine.get("write") and mine.get("turn") else "llama.cpp 上没实测过")
+            if theirs and theirs.get("turn") and (not mine or not mine.get("turn")
+                                                  or float(theirs["turn"]) < float(mine["turn"]) * 0.9):
+                self._state.setdefault("engine_for", {})[path] = {"engine": str(cli), "at": time.time(),
+                                                                  "write": theirs.get("write"), "turn": theirs.get("turn")}
+                switched = True
+                self.away(f"{name} 以后用 Strata 开：按聊天的长度实测每秒写 {tok_s(float(theirs['write']))} tok、"
+                          f"一句约 {float(theirs['turn']):.0f} 秒（{was}）")
+            else:
+                self.away(f"试了用 Strata 跑 {name}：" + (
+                    f"每秒写 {tok_s(float(theirs['write']))} tok、一句约 {float(theirs['turn']):.0f} 秒，不比 llama.cpp 快（{was}）"
+                    if theirs and theirs.get("write") else "没测出速度"))
+            return switched
+        finally:
+            self._state.pop("engine_try", None)
+            self._save_state()
+            if prev.get("path") and (str(self.model.get("path")) != str(prev.get("path")) or self.status != READY):
+                self.stop()
+                self.model = prev
+                if self.conf().enabled and not self.closing:
+                    self.start(wait=True)
             self.tuning = False
             self.note = ""
 
@@ -4045,6 +4352,8 @@ class LocalBrain:
         alive = self.proc is not None and self.proc.poll() is None
         if alive:
             fresh_log = self._new_log() if self.status == READY else ""
+            if self.status == READY and isinstance(self.proc, strata.StrataProc):
+                fresh_log += self._strata_live()
             self._note_live(fresh_log)
             if self.status == READY and MEMORY_ERROR.search(fresh_log):
                 self.out_of_memory("运行记录里有 ErrorOutOfDeviceMemory")
@@ -4168,6 +4477,13 @@ class LocalBrain:
         if eng is not None:
             self._bg(lambda: self.engine_trial(eng))  # 这个模型换个引擎会不会更快（设置都按那个引擎重新试一轮）
             return
+        if self.strata_due():
+            self._job("engine", self.install_strata, wait=False)   # 另一种引擎（12-06 他：要能用多种引擎比哪个快）
+            return
+        other = self.strata_trial_target()
+        if other is not None:
+            self._bg(lambda: self.strata_trial(other))   # 别的模型用 Strata 会不会快得能用（Flash-Next、Qwen4……）
+            return
         if self.alt_engine_due():
             self._state["alt_checked"] = time.time()
             self._save_state()
@@ -4285,6 +4601,8 @@ class LocalBrain:
                        {x: t.get(x) for x in ("done", "failed", "write", "turn", "n") if t.get(x) is not None}
                        for k, t in list((self._state.get("engine_trials") or {}).items())[-12:] if "|" in k},
             "kind": self._state.get("engine_kind") or "", "have": [engine_label(e) for e in self.own_engines()][:6],
+            "strata": {k: (_no_paths(v) if k in ("error", "last") else v) for k, v in (self._state.get("strata") or {}).items()
+                       if k in ("version", "error", "last", "checked", "hf_ok")},
             "calib": self.calib() if self.model else None}
         data = _strip_paths(data)          # 别处带出来的完整路径（比如 baseline 里的引擎位置）也只留文件名
         p = data["placement"] or {}
@@ -4302,6 +4620,7 @@ class LocalBrain:
         return {"conf": c.dump(), "status": self.status, "status_text": STATUS_TEXT.get(self.status, self.status),
                 "error": self.error, "note": self.note, "url": self.url, "alias": ALIAS,
                 "engine": str(engine) if engine else "", "engine_build": _build_no(engine) if engine else 0,
+                "engine_label": engine_label(engine) if engine else "",
                 "model": {**{k: self.model.get(k) for k in ("path", "name", "gb", "mtp", "experts", "source")
                              if self.model.get(k) is not None}, **self.quant_info()},
                 "vision": bool(self.profile and self.profile.vision and self.extras.get("mmproj")),
@@ -4349,10 +4668,21 @@ def _mtime(p: Path | None) -> int:
         return 0
 
 
+def _no_paths(v):
+    """发到云端的出错原因里不带他电脑上的路径（只留文件名）。"""
+    if isinstance(v, dict):
+        return {k: _no_paths(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_no_paths(x) for x in v]
+    if isinstance(v, str):
+        return re.sub(r"(?:[A-Za-z]:)?(?:[\\/][^\\/\s'\"<>|]+){2,}", lambda m: Path(m.group(0).replace("\\", "/")).name, v)
+    return v
+
+
 def _app_name(exe: str) -> str:
     low = exe.lower().replace("\\", "/")
     for key, name in (("locmodel", "LocModel"), ("lm studio", "LM Studio"), ("lmstudio", "LM Studio"),
-                      ("ollama", "Ollama"), ("jan", "Jan"), ("koboldcpp", "KoboldCpp"), ("lemonade", "Lemonade")):
+                      ("ollama", "Ollama"), ("jan", "Jan"), ("koboldcpp", "KoboldCpp"), ("lemonade", "Lemonade"), ("strata", "Strata")):
         if key in low:
             return name
     return Path(exe.replace("\\", "/")).name or "别的模型程序"
