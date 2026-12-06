@@ -449,3 +449,21 @@ order by ts desc limit 30;
 select tags[1] via_tag, via, kind, status, count(*) from pi.memories
 where 'via:evolve' = any(tags) or 'via:outing' = any(tags) or (via = 'manual' and source = 'agent_inferred')
 group by 1, 2, 3, 4 order by 5 desc;
+
+-- 25. 做着做着该想起的记忆（12-06，moments.py：D2 列计划 / D3 第一次去某个网站或服务 / D6 交差前）。成功标准（先写好）：
+--     ① 三个点都有 recall.moment，D2 / D3 里 memories 不空的占一部分（全空 = 情境查询太严；几乎全不空 = 太松，看给的是不是乱的）；
+--     ② 想起来以后用上了：同一个任务后面的回答或工具参数里出现了那条记忆的关键内容（先人工抽 10 个看）；
+--     ③ 他说“我说过 / 跟你讲过”的次数（最后一段查询）不升；每次附的字数 ≤600，任务变慢不明显。
+select to_char(ts, 'MM-DD') d, data->>'point' point, count(*) n,
+       count(*) filter (where jsonb_array_length(coalesce(data->'memories', '[]')) > 0) recalled
+from pi.task_events where type = 'recall.moment' and ts > now() - interval '14 days'
+group by 1, 2 order by 1 desc, 2;
+--     抽几条看给了什么（换成上面查到的任务）：
+-- select e.task_id, e.data->>'point', e.data->>'where', m.key, left(m.content, 80)
+-- from pi.task_events e cross join jsonb_array_elements_text(e.data->'memories') k join pi.memories m on m.key = k
+-- where e.type = 'recall.moment' and e.ts > now() - interval '3 days' order by e.ts desc limit 40;
+--     他说“我说过 / 跟你讲过 / 不是告诉过你”的次数，按天：
+select to_char(ts, 'MM-DD') d, count(*) from pi.task_events
+where type = 'task.started' and ts > now() - interval '28 days'
+  and data->>'goal' ~ '我(不是)?(说过|讲过|告诉过你)|跟你(说|讲)过|和你(说|讲)过'
+group by 1 order by 1 desc;
