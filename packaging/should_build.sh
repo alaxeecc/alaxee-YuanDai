@@ -17,10 +17,13 @@ elif [ "$src" != "$last" ]; then
   files=$(GH_TOKEN="$SOURCE_TOKEN" gh api "repos/$SOURCE_REPO/compare/$last...$src" -q '.files[].filename' || echo "packaging/")
   if printf '%s\n' "$files" | grep -qE "$RELEVANT"; then go=true; fi
 fi
-# 记忆考试的分数掉了不出包（packaging/exam_gate.py；连不上云端、还没有分数都照常出）
-if [ "$go" = "true" ]; then
+# 记忆考试的分数掉了不出包（packaging/exam_gate.py 退出码 3；连不上云端、还没有分数、关卡自己出错都照常出）
+# EXAM_GATE=off：测试里不连网
+if [ "$go" = "true" ] && [ "${EXAM_GATE:-on}" != "off" ]; then
   gate=$(dirname "$0")/exam_gate.py
-  if [ -f "$gate" ] && ! python3 "$gate"; then go=false; fi
+  rc=0
+  [ -f "$gate" ] && { python3 "$gate" || rc=$?; }
+  if [ "$rc" = "3" ]; then go=false; fi
 fi
 echo "main=$src 上一版=${last:-没有} 要做=$go"
 echo "sha=$src" >> "$GITHUB_OUTPUT"

@@ -10,7 +10,8 @@
 只用远黛里本来就带着的 Publishable key 调 pi_exam_scores（只给分数，见 memory/supabase/migrations/20261206100000_pi_exam_scores.sql），
 不往 GitHub 放任何 Key。公开仓库的日志看得到输出，所以只打印版本号和几分，不打印题目。
 
-用法：python3 packaging/exam_gate.py   退出码 0 = 可以出包，1 = 分数掉了不出。
+用法：python3 packaging/exam_gate.py   退出码 0 = 可以出包，3 = 分数掉了不出。
+（不用 1：Python 自己出错退出也是 1，关卡自己坏了不能当成“分数掉了”。）
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ DROP = 0.15            # 掉这么多算掉了
 MIN_VALID = 0.8        # 有效的题（不是模型出错）至少占这么多才算数
 PREV = 3               # 和前面几个版本比
 ACK = Path(__file__).with_name("exam_ack.txt")
+BLOCK = 3
 
 
 def fetch(url: str = URL, key: str = KEY, timeout: float = 20) -> list[dict]:
@@ -86,13 +88,17 @@ def decide(rows: list[dict], ok_versions: set[str] | None = None) -> tuple[bool,
 
 def main() -> int:
     try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # Windows 的控制台编码打不出中文时别崩
+    except (AttributeError, ValueError):
+        pass
+    try:
         rows = fetch()
     except Exception as e:  # noqa: BLE001 — 关卡自己出问题不卡发版
         print(f"::warning title=没看到记忆考试分数::云端连不上（{type(e).__name__}），照常出包")
         return 0
     ok, msg = decide(rows, acked())
     print(("::notice title=记忆考试::" if ok else "::warning title=记忆考试分数掉了::") + msg)
-    return 0 if ok else 1
+    return 0 if ok else BLOCK
 
 
 if __name__ == "__main__":
