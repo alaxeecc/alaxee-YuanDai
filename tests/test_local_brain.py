@@ -118,8 +118,13 @@ def server_transport(speed=None, broken=None):
     def handler(req: httpx.Request) -> httpx.Response:
         if req.url.path.endswith("/health"):
             return httpx.Response(200, json={"status": "ok"})
-        pp, tg = speed(state["args"]) if speed else (300.0, 25.0)
         body = json.loads(req.content or b"{}")
+        if speed is None:
+            pp, tg = 300.0, 25.0
+        elif speed.__code__.co_argcount >= 2:          # speed(args, body)：快慢还看发了多长（实战测速 vs 短测）
+            pp, tg = speed(state["args"], body)
+        else:
+            pp, tg = speed(state["args"])
         q = str((body.get("messages") or [{}])[-1].get("content") or "")
         answer = next((v for k, v in QUIZ_ANSWERS.items() if k in q), "好")
         if answer != "好":
@@ -404,7 +409,9 @@ def test_tuning_keeps_the_fastest_setting(env):
     best = b._state["tune"][b.tune_key()]["best"]
     assert best["mtp"] and best["ubatch"] == 2048
     assert b.profile == lb.Profile(**best) and b.status == lb.READY
-    assert len(b.info()["results"]) == 4
+    res = b.info()["results"]
+    assert len(res) == 6                       # 4 种设置各快测一次 + MTP 开 / 关各自最快的按聊天的长度实测一次
+    assert sorted(bool(r["profile"]["mtp"]) for r in res if r.get("real")) == [False, True]
     n = len(popen.calls)
     b.tick()
     assert len(popen.calls) == n                # 试过了不再试
@@ -1798,7 +1805,7 @@ def test_one_suspiciously_slow_measurement_is_retried_with_other_settings(env):
     assert b.model["path"] == str(moe)
     engine = str(b.engine_path())
     b._state["tune"][f"{dense}|0|{engine}|0"] = {"results": [{"profile": asdict(lb.Profile()), "read": 89.0, "write": 4.0,
-                                                              "turn": 54.4, "at": time.time()}]}
+                                                              "turn": 54.4, "at": time.time(), "real": lb.BENCH_V}]}
     b._state["tried"] = {str(dense): {"engine": engine, "at": time.time()}}           # 以前的版本试过（没有 v）
     assert b.measured(str(dense), raw=True)["write"] == 4.0
     assert b.measured(str(dense)) is None                                 # 估计每秒十几个，测出 4 个：不当真
@@ -2210,9 +2217,9 @@ def test_she_goes_back_to_a_measured_faster_model(env):
     assert b.model["path"] == str(dense)
     engine = str(b.engine_path())
     b._state.setdefault("tune", {})[f"{moe}|0|{engine}|0"] = {"done": True, "results": [
-        {"profile": asdict(lb.Profile()), "read": 400.0, "write": 25.0, "turn": 9.0, "at": time.time()}]}
+        {"profile": asdict(lb.Profile()), "read": 400.0, "write": 25.0, "turn": 9.0, "at": time.time(), "real": lb.BENCH_V}]}
     b._state.setdefault("tune", {})[f"{dense}|0|{engine}|0"] = {"done": True, "results": [
-        {"profile": asdict(lb.Profile()), "read": 89.0, "write": 9.0, "turn": 31.0, "at": time.time()}]}
+        {"profile": asdict(lb.Profile()), "read": 89.0, "write": 9.0, "turn": 31.0, "at": time.time(), "real": lb.BENCH_V}]}
     b._state["tried"] = {str(moe): {"engine": engine, "at": time.time() - 600, "v": lb.TRIAL_V}}
     assert b.too_slow() and b.measured(str(moe))["turn"] < 57
     assert b.trial_target() is None                                       # 刚试过（10 分钟前）：先不来回换
@@ -2612,3 +2619,165 @@ def test_the_top_bar_follows_the_model_that_is_running_now(app_state, env):
 
 def test_lookup_tables_are_read_on_demand_when_the_engine_supports_it():
     assert lb.parse_caps("--lazy-mode MODE")["lazy"] and not lb.parse_caps("--fit-ctx")["lazy"]
+
+
+# ---------------------------------------------------------------- 12-06：按聊天的长度实测；每个模型选对引擎
+def long_or_short(short=(490.0, 35.0), long=(93.0, 11.7), at=20000):
+    """像他的 27B IQ3_S：短测（一千多个词、同一段话抄 12 遍）每秒写 35，前面两三万个词的真实聊天只有 11.7。"""
+    def speed(args, body):
+        n = sum(len(str(m.get("content") or "")) for m in body.get("messages") or [])
+        return long if n > at else short
+    return speed
+
+
+def test_the_real_test_reads_as_much_as_their_chats(env):
+    b, h, _ = make(env, speed=long_or_short())
+    b.tick()
+    assert b.status == lb.READY
+    b._state["work"] = {"read": 19269.6, "write": 388.4, "n": 24}
+    b._state["prompt_max"] = {"n": 84837, "at": time.time()}
+    depth, write = b.bench_shape()
+    assert 19269 <= depth <= lb.BENCH_DEPTH[1] and write == 388
+    one = b.bench_real()
+    assert one["real"] == lb.BENCH_V and one["write"] == 11.7 and one["read"] == 93.0
+    assert b.bench()["write"] == 35.0                                    # 短测还是 35：只拿来在设置之间先筛
+    text = lb.bench_material(int(depth * lb.BENCH_CHARS_PER_TOKEN))
+    lines = [x for x in text.splitlines() if x.strip()]
+    assert len(text) >= depth * 2 and len(set(lines)) > len(lines) * 0.5   # 内容不重复（不是一段话抄很多遍）
+
+
+def test_the_short_test_never_decides_which_model_is_faster(env):
+    """短测的 35 只在同一个模型的设置之间比；measured（比模型用的）只认按聊天长度实测的 11.7。"""
+    b, h, _ = make(env, speed=long_or_short())
+    b.tick()
+    h["idle"] = True
+    b.tick()
+    assert b.tuned()
+    res = b._state["tune"][b.tune_key()]["results"]
+    assert any(r.get("write") == 35.0 and not r.get("real") for r in res)
+    assert any(r.get("write") == 11.7 and r.get("real") == lb.BENCH_V for r in res)
+    assert b.measured(b.model["path"])["write"] == 11.7
+    away = " ".join(e["what"] for e in b._state["away"])
+    assert "按聊天的长度" in away and "11.7" in away
+
+
+def test_an_old_round_measured_only_with_the_short_test_is_redone(env):
+    b, h, _ = make(env)
+    b.tick()
+    b._state.setdefault("tune", {})[b.tune_key()] = {"done": time.time(), "round": 1.0, "results": [
+        {"profile": asdict(b.profile), "read": 488.8, "write": 35.0, "turn": 7.3, "at": time.time()}]}
+    assert "短短一段" in b._round_stale(b._state["tune"][b.tune_key()]) and not b.tuned()
+    assert b.measured(b.model["path"]) is None                           # 只有短测：不算实测过
+
+
+def test_unmeasured_models_are_discounted_like_the_one_that_runs(env):
+    """没实测过的按电脑估（理论值）；现在这个实际只有估计的一半，别的也按一半算，和实测过的放一起比才公平。"""
+    b, h, _ = make(env)
+    b.tick()
+    est = lb.assess({**b.model, **lb.read_gguf(Path(b.model["path"]))}, b.hw_now())["speed"]
+    b._state.setdefault("live", {})[b._live_key(b.model["path"])] = {"write": round(est * 0.5, 1), "read": 100.0}
+    k = b.calib()
+    assert k is not None and 0.45 <= k <= 0.55 and b.rule()["calib"] == k
+    other = sized(env["tmp"] / "models" / "Qwen3.8-27B-IQ3_S.gguf", 10.3, experts=0, name="Qwen3.8 27B")
+    found = [{"path": str(other), "name": other.name}]
+    plain = lb.rank_models(found, b.hw_now())[0]
+    fair = lb.rank_models(found, b.hw_now(), calib=k)[0]
+    assert fair["speed"] == round(plain["speed"] * k, 1) and fair["calibrated"] == k
+
+
+def two_engines(env, kind="rocm", build="b12900"):
+    alt = env["tmp"] / "data" / "brain" / "engine" / f"{build}-{kind}"
+    alt.mkdir(parents=True)
+    (alt / lb.exe_name()).write_text("x", encoding="utf-8")
+    return alt / lb.exe_name()
+
+
+def test_each_model_tries_every_engine_and_keeps_the_fastest(env):
+    """AMD 显卡：Vulkan 版之外还有 ROCm 版，同一个模型谁快不一定。各自把设置试一轮、按聊天的长度实测，快的留下。"""
+    alt = two_engines(env)
+    speed = lambda args, body: (400.0, 22.0) if "b12900-rocm" in args[0] else (250.0, 14.0)   # noqa: E731
+    b, h, popen = make(env, speed=speed)
+    b.tick()
+    main = b.engine_path()
+    assert lb.engine_kind(main) == "" and [lb.engine_kind(e) for e in b.engine_candidates(b.model["path"])] == ["", "rocm"]
+    h["idle"] = True
+    for _ in range(6):
+        b.tick()
+        if b._state.get("engine_for"):
+            break
+    assert str(b.engine_path()) == str(alt) and b._state["engine_kind"] == "rocm"
+    assert b.status == lb.READY and "b12900-rocm" in popen.calls[-1][0]
+    assert b.measured(b.model["path"])["write"] == 22.0
+    assert b.measured(b.model["path"], engine=main)["write"] == 14.0
+    away = " ".join(e["what"] for e in b._state["away"])
+    assert "以后用引擎 b12900 ROCm" in away
+    assert b.engine_trial_target() is None                               # 都试过了
+
+
+def test_a_slower_engine_is_tried_once_and_she_goes_back(env):
+    two_engines(env)
+    speed = lambda args, body: (100.0, 9.0) if "b12900-rocm" in args[0] else (250.0, 14.0)   # noqa: E731
+    b, h, popen = make(env, speed=speed)
+    b.tick()
+    main = str(b.engine_path())
+    h["idle"] = True
+    for _ in range(6):
+        b.tick()
+    assert str(b.engine_path()) == main and not b._state.get("engine_for")
+    assert popen.calls[-1][0] == main and b.status == lb.READY
+    assert "不比 b12833 快" in " ".join(e["what"] for e in b._state["away"])
+    assert b.engine_trial_target() is None
+
+
+def test_an_engine_that_cannot_start_the_model_is_noted(env, monkeypatch):
+    alt = two_engines(env)
+    b, h, popen = make(env)
+    b.tick()
+    h["idle"] = True
+    b.tick()                                                             # 先把现在的引擎上的设置试完
+    real_start = b.start
+
+    def start(*a, **kw):
+        if str(b.engine_path()) == str(alt):
+            b.status = lb.FAILED
+            return False
+        return real_start(*a, **kw)
+    monkeypatch.setattr(b, "start", start)
+    assert b.engine_trial(alt) is False
+    t = b._state["engine_trials"][f"{b.model['path']}|{alt}"]
+    assert t["done"] and t["failed"] and "开不起来" in b._state["away"][-1]["what"]
+    assert b.engine_trial_target() is None and lb.engine_kind(b.engine_path()) == ""
+
+
+def test_amd_gets_a_rocm_build_to_compare(env, monkeypatch):
+    monkeypatch.setattr(lb.sys, "platform", "win32")
+    (env["engine"] / lb.exe_name()).write_text("x", encoding="utf-8")     # Windows 上的名字
+    assert lb.alt_patterns("AMD Radeon RX 9060 XT", nvidia=False)[0][0] == "rocm"
+    assert lb.alt_patterns("RX 9060 XT", nvidia=True)[0][0] == "vulkan"
+    assert lb.alt_patterns("Intel Arc", nvidia=False) == []
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(f"build/bin/{lb.exe_name()}", "binary")
+    data = buf.getvalue()
+    _, server = server_transport()
+
+    def handler(req):
+        if req.url.host == "api.github.com":
+            return httpx.Response(200, json=[{"tag_name": "b13032", "assets": [
+                {"name": "llama-b13032-bin-win-vulkan-x64.zip", "browser_download_url": "https://dl.example/v.zip", "size": 1},
+                {"name": "llama-b13032-bin-win-rocm-10.0-x64.zip", "browser_download_url": "https://dl.example/r.zip",
+                 "size": len(data)}]}])
+        if req.url.host == "dl.example":
+            assert req.url.path == "/r.zip"
+            return httpx.Response(200, content=data, headers={"content-length": str(len(data))})
+        return server.handle_request(req)
+    b, h, _ = make(env, hw={"gpu": "AMD Radeon RX 9060 XT", "vram_gb": 15.9, "ram_gb": 31.8})
+    b.transport = httpx.MockTransport(handler)
+    b.tick()
+    assert b.alt_engine_due()
+    b.download_alt_engine(wait=True)
+    assert not b.job.get("error"), b.job
+    got = [e for e in b.own_engines() if lb.engine_kind(e) == "rocm"]
+    assert got and "b13032-rocm" in str(got[0]) and lb.engine_label(got[0]) == "b13032 ROCm"
+    assert not b.alt_engine_due()
+    assert lb.engine_kind(b.engine_path()) == ""                         # 主要的还是 Vulkan 版，试过才换

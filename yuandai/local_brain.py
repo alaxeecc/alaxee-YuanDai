@@ -62,6 +62,7 @@ OVERFLOW = re.compile(r"request \((\d+) tokens\) exceeds the available context s
 CONTEXT_FULL = re.compile(r"context size has been exceeded", re.I)   # llama.cpp：发的放得下，写着写着（想得长）满了
 TUNE_IDLE = 300            # 他离开 5 分钟以上才试速度（试的时候要重启几次模型）
 ENGINE_CHECK = 7 * 86400   # 多久看一次引擎有没有新版
+ENGINE_OLD = 2             # 每个模型除了最新的引擎，还拿前几版试（12-06：同一个 27B 在 b12927 上聊天每秒 18.6，b13030 上 11.7——新的不一定快）
 FOREIGN_EVERY = 30         # 多久看一次别的程序是不是占着模型
 
 OFF, PREPARING, WAITING, STARTING, READY, YIELDED, FAILED = (
@@ -101,7 +102,14 @@ QUIZ = [
 ]
 LEAN_MARGIN = {0: 1024, 1: 2560, 2: 4096, 3: 6144}   # 每级给别的程序留多少显存（MiB；llama.cpp --fit 默认留 1024）
 MEMORY_ERROR = re.compile(r"outofdevicememory|out of memory|failed to allocate|unable to allocate|cudamalloc failed", re.I)
-TRIAL_V = 2                # 试模型的规则版本：改了以后，以前试过的（7 天内不再试）重新可以试一次（#84 试的时候慢得不对劲先调设置）
+TRIAL_V = 3                # 试模型的规则版本：改了以后，以前试过的（7 天内不再试）重新可以试一次（#84 试的时候慢得不对劲先调设置）
+# 12-06 他：“Qwen3.8-27B-IQ3_S 实际只有 12-17，测出来的 35 应该是短上下文，这样对比的结果没意义”。以前测速只读约 1500 字、
+# 写 128 个字，内容是同一段话抄 12 遍（MTP 猜得特别准），不带缓存——和他们聊天（前面两三万个词、每句新读近两万、
+# 写几百个字）差得远：测出 35，实际聊天 11.7。现在比模型、比引擎都按“实战测速”：前面的长度照他们聊天的、内容不重复、
+# 写的是正常的话（bench_real）。短的只在一种模型的十几种设置里先筛一遍用（tune）。
+BENCH_V = 2
+BENCH_DEPTH = (8192, 32768)    # 实战测速前面放多少个词（按他们聊天实际的长度，夹在这个范围里：再长一次要测好几分钟）
+CALIB = (0.15, 1.0)            # 没实测过的模型：估计速度按现在这个模型“实际 ÷ 估计”打折（同一台电脑、同一种用法）
 SUSPECT = 0.5              # 只试了一种设置、测出来不到估计速度的一半：多半是那种设置不对，不当真（不拿它排名次）
 THINK_SHARE = 0.5          # 聊天时：他能等的时间里，拿多少当“这句想完答完”的目标（剩下的留给读新内容、答得长）
 # 2026-12-02 他说：“就算慢我们也得有意义啊，我还是更想要尽量能力强些”。12-06 他定了规则：“首先选择能力够强的模型，
@@ -123,6 +131,35 @@ GLITCH_LIMIT = 2           # 聊天里发现几次“把上一句又说一遍”
 BENCH_TEXT = ("远黛住在上海外滩边上的一间小公寓里，窗外是黄浦江和陆家嘴的灯。她每天早上七点半醒，先看一眼手机里他发来的消息，"
               "再去楼下的面包店买一个可颂和一杯燕麦拿铁。第{n}天，她算了算这个月的开销：房租四千二，吃饭一千八，"
               "买书三百六，给他准备的生日礼物还差六百。她想着要不要把周末的项目再多做两个小时。")
+
+
+BENCH_CHARS_PER_TOKEN = 2.2   # 实战测速的资料（代码 + 中文说明）大概几个字符一个词：按这个取够长度，引擎报实际读了多少
+
+
+_material: dict[int, str] = {}
+
+
+def bench_material(chars: int) -> str:
+    """实战测速用的资料：她自己的程序文件（代码 + 中文注释），一个接一个，取够 chars 个字符。内容不重复——
+    以前的快测是同一段话抄 12 遍，MTP 一猜一个准，测出来的写字速度比聊天时快一倍多。"""
+    chars = max(int(chars), 1000)
+    if chars in _material:
+        return _material[chars]
+    parts, n = [], 0
+    for f in sorted(Path(__file__).parent.glob("*.py")):
+        try:
+            t = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        parts.append(f"# ---- {f.name}\n{t}")
+        n += len(t)
+        if n >= chars:
+            break
+    text = "\n".join(parts) or "\n".join(f"第{i}条：" + BENCH_TEXT.format(n=i * 7919 % 1000) for i in range(1, 40))
+    while len(text) < chars:                      # 装好的包里文件不够长（不太可能）：再接一遍
+        text += "\n" + text
+    _material[chars] = text[:chars]
+    return _material[chars]
 
 
 # ---------------------------------------------------------------- 设置
@@ -939,7 +976,7 @@ def same_model(a: dict, b: dict) -> bool:
 
 def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], str] | None = None,
                 measured: Callable[[str], dict | None] | None = None, wait: float | None = None,
-                work: tuple | None = None, usable: float | None = None) -> list[dict]:
+                work: tuple | None = None, usable: float | None = None, calib: float | None = None) -> list[dict]:
     """找到的模型各打个分、写上为什么用 / 不用，最好的排第一（verdict == "best"）。
     wait（他聊天时能等几秒，patience.py）知道的话，就是“最优解”的定义：一句话能在他等得起的时间里答完的模型里，
     挑能力最强的；都答不完就挑最快的。不知道就按老规则（够快就不再比速度，比能力）。
@@ -957,6 +994,10 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
         real = measured(f["path"]) if measured else None
         if real and real.get("write"):
             a = {**a, "speed": float(real["write"]), "measured": True, "turn": real.get("turn")}   # 实测的比估的准
+        elif calib and a.get("speed"):
+            # 没实测过：估的是“短短一句、全速读显卡”的理论值。按现在这个模型实际聊天时只到估计的几成打同样的折，
+            # 和实测过的放在一起比才公平（不然没测过的都显得快）
+            a = {**a, "speed": round(float(a["speed"]) * calib, 1), "calibrated": round(calib, 2)}
         row = {**info, **a}
         broken = bad(row) if bad else ""
         if str(Path(f["path"])).lower() in ex:
@@ -1102,9 +1143,10 @@ def load_error(tail: str) -> tuple[str, str]:
 
 def pick_model(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], str] | None = None,
                measured: Callable[[str], dict | None] | None = None, wait: float | None = None,
-               work: tuple | None = None, usable: float | None = None) -> dict | None:
+               work: tuple | None = None, usable: float | None = None, calib: float | None = None) -> dict | None:
     """在找到的模型里挑一个：能力够的里面挑够快的（不是光挑最快的——小模型快但弱）。"""
-    best = next((r for r in rank_models(found, hw, exclude, bad, measured, wait, work, usable) if r["verdict"] == "best"), None)
+    best = next((r for r in rank_models(found, hw, exclude, bad, measured, wait, work, usable, calib)
+                 if r["verdict"] == "best"), None)
     return best
 
 
@@ -1191,6 +1233,44 @@ def asset_patterns(nvidia: bool | None = None) -> list[tuple[str, str]]:
     if sys.platform == "darwin":
         return [("bin-macos-arm64.tar.gz", ""), ("bin-macos-arm64.zip", "")]
     return [("bin-ubuntu-vulkan-x64.tar.gz", ""), ("bin-ubuntu-x64.tar.gz", "")]
+
+
+def alt_patterns(gpu: str = "", nvidia: bool | None = None) -> list[tuple[str, str, str]]:
+    """除了主要的那个构建，这台电脑还值得试的另一种引擎：[(种类, 主包名的样子（fnmatch）, 运行库包)]。
+    AMD 显卡：官方的 Vulkan 版之外还有 ROCm（HIP）版，不同模型谁快不一定；NVIDIA：CUDA 之外试 Vulkan。"""
+    nvidia = has_nvidia() if nvidia is None else nvidia
+    amd = bool(re.search(r"\b(amd|radeon)\b", gpu or "", re.I))
+    if sys.platform.startswith("win"):
+        if nvidia:
+            return [("vulkan", "*bin-win-vulkan-x64.zip", "")]
+        if amd:
+            return [("rocm", "*bin-win-rocm-*x64.zip", ""), ("rocm", "*bin-win-hip-*x64.zip", "")]
+        return []
+    if sys.platform.startswith("linux") and amd:
+        return [("rocm", "*bin-ubuntu-rocm-*x64.tar.gz", "")]
+    return []
+
+
+def engine_kind(server: Path | str | None) -> str:
+    """引擎是哪一种：主要的那种 = ""；另下的 = 文件夹名 b13032-rocm 里的 rocm。借用别的程序的 = "borrowed"。"""
+    if not server:
+        return ""
+    for part in Path(server).parts:
+        m = re.fullmatch(r"b\d{3,6}-([a-z0-9]+)", part)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def engine_label(server: Path | str | None) -> str:
+    """给他看的引擎名字：b13032 / b13032 ROCm / 别的程序带的。"""
+    if not server:
+        return "?"
+    b = _build_no(Path(server))
+    kind = engine_kind(server)
+    name = f"b{b}" if b else Path(server).parent.name
+    nice = {"rocm": "ROCm", "cuda": "CUDA", "vulkan": "Vulkan", "sycl": "SYCL"}
+    return name + (f" {nice.get(kind, kind)}" if kind else "")
 
 
 def find_server(where: Path, depth: int = 4) -> Path | None:
@@ -1470,15 +1550,74 @@ class LocalBrain:
                     found.append(s)
         except OSError:
             pass
-        return sorted(found, key=_build_no, reverse=True)
+        return sorted(found, key=lambda e: (_build_no(e), engine_kind(e) == ""), reverse=True)
 
-    def engine_path(self) -> Path | None:
+    def _arch_of(self, path: str) -> str:
+        f = next((m for m in self.found if str(m.get("path")) == str(path)), None)
+        if f and f.get("arch"):
+            return str(f["arch"])
+        if self.model and str(self.model.get("path")) == str(path) and self.model.get("arch"):
+            return str(self.model["arch"])
+        try:
+            return str(read_gguf(Path(path)).get("arch") or "")
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def engine_candidates(self, path: str = "") -> list[Path]:
+        """这个模型可以用哪些引擎（都试过才知道哪个快）：自己下的最新版和前 ENGINE_OLD 版、另一种（AMD 的 ROCm 版等）、
+        借用别的程序的。认不出这种模型的不算。他指定了引擎就只有那一个。"""
+        c = self.conf()
+        if c.engine:
+            found = find_server(Path(c.engine))
+            return [found] if found else []
+        own = self.own_engines()
+        main = [e for e in own if engine_kind(e) == ""]
+        out = main[:1 + ENGINE_OLD]
+        kinds: set[str] = set()
+        for e in own:
+            k = engine_kind(e)
+            if k and k not in kinds:
+                kinds.add(k)
+                out.append(e)
+        borrowed = self._state.get("borrowed_engine")      # LocModel 等程序自带的
+        if borrowed and Path(borrowed).is_file() and Path(borrowed) not in out:
+            out.append(Path(borrowed))
+        arch = self._arch_of(path) if path else ""
+        if arch:
+            out = [e for e in out if engine_knows(e, arch) is not False] or out
+        return out
+
+    def engine_path(self, path: str | None = None) -> Path | None:
+        """模型 path（默认现在这个）用哪个引擎：他指定的 → 正在试的 → 试出来这个模型最快的 → 最近别的模型试出来最快的那种 →
+        自己下的最新版（认得这种模型的）→ 借用别的程序的。"""
         c = self.conf()
         if c.engine:
             found = find_server(Path(c.engine))
             if found:
                 return found
+        if path is None:
+            path = str(self.model.get("path") or "") if self.model else ""
+        if path:
+            t = self._state.get("engine_try") or {}
+            if t.get("path") == path and t.get("engine") and Path(t["engine"]).is_file():
+                return Path(t["engine"])
+            chosen = ((self._state.get("engine_for") or {}).get(path) or {}).get("engine")
+            if chosen and Path(chosen).is_file():
+                return Path(chosen)
         own = self.own_engines()
+        main = [e for e in own if engine_kind(e) == ""]
+        arch = self._arch_of(path) if path else ""
+        hint = self._state.get("engine_kind")              # 别的模型试出来 ROCm 版快：没试过的模型也先用最新的 ROCm 版
+        if hint:
+            pref = [e for e in own if engine_kind(e) == hint]
+            if pref and (not arch or engine_knows(pref[0], arch) is not False):
+                return pref[0]
+        if main:
+            if arch:
+                knows = [e for e in main if engine_knows(e, arch) is not False]
+                if knows:
+                    return knows[0]
+            return main[0]
         if own:
             return own[0]
         borrowed = self._state.get("borrowed_engine")      # LocModel 等程序自带的（自己的还没下好时先借用）
@@ -1535,27 +1674,38 @@ class LocalBrain:
                 errs.append(f"{netmod.host_of(u)} {type(e).__name__}")
         raise RuntimeError("查不到引擎的最新版本（GitHub 连不上：" + "；".join(errs[:3]) + "）。开着 Clash 就行，不用 TUN")
 
-    def _download_engine(self, job: dict) -> None:
+    def download_alt_engine(self, wait: bool = False) -> dict:
+        """另下一种引擎（AMD 显卡：ROCm 版；NVIDIA：Vulkan 版）到 data/brain/engine/<版本>-<种类>，每个模型两种都试，用快的。"""
+        return self._job("engine", lambda job: self._download_engine(job, alt=True), wait)
+
+    def _download_engine(self, job: dict, alt: bool = False) -> None:
+        import fnmatch
         job["progress"] = "正在查最新版本…"
         releases = self._github_json(RELEASES)
+        if alt:
+            pats = [(k, m, rt) for k, m, rt in alt_patterns(str((self._hw or {}).get("gpu") or self.hardware().get("gpu") or ""))]
+            if not pats:
+                raise RuntimeError("这台电脑没有别的引擎可试")
+        else:
+            pats = [("", "*" + m, rt) for m, rt in asset_patterns()]
         pick = None
         for rel in releases if isinstance(releases, list) else []:
             assets = rel.get("assets") or []
-            for main, rt in asset_patterns():
-                a = next((x for x in assets if str(x.get("name", "")).endswith(main)
+            for kind, main, rt in pats:
+                a = next((x for x in assets if fnmatch.fnmatch(str(x.get("name", "")), main)
                           and not str(x.get("name", "")).startswith("cudart")), None)
                 if a:
                     r = next((x for x in assets if x.get("name") == rt), None) if rt else None
                     if rt and r is None:
                         continue
-                    pick = (rel, a, r)
+                    pick = (rel, a, r, kind)
                     break
             if pick:
                 break
         if pick is None:
             raise RuntimeError("最近的版本里没有适合这台电脑的构建")
-        rel, asset, runtime = pick
-        tag = str(rel.get("tag_name") or "latest")
+        rel, asset, runtime, kind = pick
+        tag = str(rel.get("tag_name") or "latest") + (f"-{kind}" if kind else "")
         dest = self.root / "engine" / tag
         if find_server(dest):
             job["progress"] = f"已经是最新版：{tag}"
@@ -1594,7 +1744,8 @@ class LocalBrain:
         tmp.rename(dest)
         job["done"] = str(find_server(dest))
         job["progress"] = f"引擎装好了：{tag}"
-        self._state["engine_checked"] = time.time()
+        if not kind:
+            self._state["engine_checked"] = time.time()
         self._save_state()
         self._hw = None
 
@@ -1774,7 +1925,7 @@ class LocalBrain:
     def why_bad(self, row: dict) -> str:
         """这个模型现在为什么用不了（空 = 可以试）。"""
         path = str(row.get("path", ""))
-        engine = self.engine_path()
+        engine = self.engine_path(path)
         knows = engine_knows(engine, str(row.get("arch") or "")) if row.get("arch") else None
         if knows is False:
             return f"现在的引擎{self._engine_label()}不认这种模型（{row.get('arch')}），要更新的引擎"
@@ -1794,13 +1945,13 @@ class LocalBrain:
     def _engine_label(self) -> str:
         e = self.engine_path()
         b = _build_no(e) if e else 0
-        return f"（b{b}）" if b else ""
+        return f"（{engine_label(e)}）" if b else ""
 
     def _maybe_newer_engine(self) -> None:
         """有模型因为引擎太老用不了：自己下新引擎（一天最多一次；他指定了引擎就不动）。"""
         if self.conf().engine or self.job.get("running"):
             return
-        if not any(engine_knows(self.engine_path(), str(read_gguf(Path(f["path"])).get("arch") or "")) is False
+        if not any(engine_knows(self.engine_path(f["path"]), str(read_gguf(Path(f["path"])).get("arch") or "")) is False
                    for f in self.found[:50]):
             return
         if time.time() - float(self._state.get("arch_engine_at", 0)) < 86400:
@@ -2542,8 +2693,53 @@ class LocalBrain:
         self._close_log()
 
     # ---------- 自己试哪种设置最快 ----------
+    def bench_shape(self) -> tuple[int, int]:
+        """实战测速前面放多少个词、写多少个词：照他们真实聊天的（一句新读多少、最近一周最长发过多少的一半；一句写多少），
+        夹在 BENCH_DEPTH 里，也不超过这次开的上下文。没聊过按 1.6 万 / 300。"""
+        rn, wn = self.work()
+        learned = int((self._state.get("work") or {}).get("n") or 0) >= 2
+        deep = max(rn if learned else 16000, self.prompt_max() * 0.5)
+        write = int(min(max(wn if learned else 300, 128), 400))
+        ctx = int((self.placement or {}).get("ctx") or 0) or self.ctx_need()
+        np_ = int(getattr(self, "_launched_np", 1) or 1)
+        if np_ > 1 and not self.caps().get("kv_unified"):
+            ctx //= np_                                # 几路分着用上下文：一路只有几分之一
+        hi = min(BENCH_DEPTH[1], max(ctx - write - 1024, BENCH_DEPTH[0]))
+        return int(min(max(deep, BENCH_DEPTH[0]), hi)), write
+
+    def bench_real(self) -> dict:
+        """实战测速：前面放和他们聊天一样长、内容不重复的资料（她自己的程序和说明，有代码有中文，像她平时带的工具说明 +
+        记忆 + 对话），让她正常写一段读后总结。读的速度是读这么长的平均，写的速度是在这么长后面写的——和聊天时一样。
+        只测一次（一次就要读上万个词）。{"read", "write", "turn", "depth", "real": BENCH_V}"""
+        depth, write = self.bench_shape()
+        cpt = float(self._state.get("bench_cpt") or BENCH_CHARS_PER_TOKEN)   # 上次引擎数出来的：几个字符一个词
+        text = bench_material(int(depth * cpt))
+        body = {"model": ALIAS, "max_tokens": write, "temperature": 0.7, "seed": 7, "cache_prompt": False, "ignore_eos": True,
+                "messages": [{"role": "user", "content": text + "\n\n上面是一些资料。请用中文写一段读后总结：它们大概在做什么，"
+                                                                 "哪些地方值得注意，有什么可以改进的。"}],
+                "chat_template_kwargs": {"enable_thinking": False}}
+        if getattr(self, "_keeper", None) is not None:
+            self._keeper.forget()
+        t0 = time.time()
+        with self._http(1800) as http:
+            r = http.post(self.url + "/chat/completions", json=body)
+        r.raise_for_status()
+        data = r.json()
+        t = data.get("timings") or {}
+        n_out = (data.get("usage") or {}).get("completion_tokens") or write
+        n_in = int(t.get("prompt_n") or (data.get("usage") or {}).get("prompt_tokens") or 0)
+        if n_in > 1000:
+            self._state["bench_cpt"] = round(min(max(len(text) / n_in, 1.2), 5.0), 2)
+        n_in = n_in or depth
+        pp = float(t.get("prompt_per_second") or 0) or n_in / max(time.time() - t0, 0.1)
+        tg = float(t.get("predicted_per_second") or 0) or n_out / max(time.time() - t0, 0.1)
+        one = {"read": round(pp, 1), "write": round(tg, 1), "depth": n_in, "real": BENCH_V}
+        one["turn"] = self._turn_of(one)
+        return one
+
     def bench(self) -> dict:
-        """测一次：读一段约 1500 字的提示、写 128 个字，各多快（llama-server 返回的 timings）。"""
+        """快测：读一段约 1500 字的提示、写 128 个字，各多快（llama-server 返回的 timings）。
+        只拿来在同一个模型的十几种设置里先筛一遍（tune）；比模型、比引擎用 bench_real（短的会把 27B 测成 35，实际 12）。"""
         text = "\n".join(BENCH_TEXT.format(n=i) for i in range(1, 13))
         body = {"model": ALIAS, "messages": [{"role": "user", "content": text + "\n\n照这个口吻接着写一段。"}],
                 "max_tokens": 128, "temperature": 0, "cache_prompt": False, "ignore_eos": True,
@@ -2644,12 +2840,15 @@ class LocalBrain:
                 except Exception as e:  # noqa: BLE001
                     results.append({"profile": asdict(prof), "failed": True, "error": str(e)[:200], "at": time.time()})
                 self._save_state()
-            ok = [r for r in results if not r.get("failed") and r.get("turn") and float(r.get("at") or 0) >= since]
+            real_done = self._tune_real(results, since)
+            # 先按实战测速挑（短的快测会把 MTP、压缩缓存这类在长对话里不灵的设置测得特别快）；没测到才按快测
+            ok = [r for r in results if r.get("real") == BENCH_V and r.get("turn") and float(r.get("at") or 0) >= since]
+            ok = ok or [r for r in results if not r.get("failed") and r.get("turn") and float(r.get("at") or 0) >= since]
             ok = ok or [r for r in results if not r.get("failed") and r.get("turn")]
             if ok:
                 rec["best"] = min(ok, key=self._turn_of)["profile"]
             tried = {json.dumps(r.get("profile"), sort_keys=True) for r in results if float(r.get("at") or 0) >= since}
-            if all(json.dumps(asdict(p), sort_keys=True) in tried for p in self.tune_candidates(base)):
+            if real_done and all(json.dumps(asdict(p), sort_keys=True) in tried for p in self.tune_candidates(base)):
                 rec["done"] = time.time()          # 都试过了（没试完的下次他不在时接着试）
             self._save_state()
             want = as_profile(rec["best"]) if rec.get("best") else base
@@ -2661,6 +2860,132 @@ class LocalBrain:
             return rec
         finally:
             self.tuning = False
+
+    def _tune_real(self, results: list, since: float) -> bool:
+        """快测筛完以后：开 MTP 的和不开的各拿快测最快的那种，按实战测速（bench_real）再测一次——
+        MTP 在短短一段重复的话上猜得准，聊天时没那么准；压缩缓存在前面很长时才看得出慢。返回都测完了没有。"""
+        quick = [r for r in results if not r.get("failed") and r.get("turn") and not r.get("real")
+                 and float(r.get("at") or 0) >= since]
+        done = {json.dumps(r.get("profile"), sort_keys=True) for r in results
+                if (r.get("real") == BENCH_V or r.get("real_failed")) and float(r.get("at") or 0) >= since}
+        picks: dict[bool, dict] = {}
+        for r in sorted(quick, key=self._turn_of):
+            picks.setdefault(bool((r.get("profile") or {}).get("mtp")), r["profile"])
+        for prof_d in picks.values():
+            if json.dumps(prof_d, sort_keys=True) in done:
+                continue
+            if not self.idle() or not self.conf().enabled:
+                self.note = "他回来了，先不试了"
+                return False
+            prof = as_profile(prof_d)
+            self.note = f"按聊天的长度实测“{prof.name()}”（要读上万个词，几分钟）"
+            if self.profile != prof or self.status != READY:
+                self.stop()
+                self.start(wait=True, prof=prof)
+            if self.status != READY or self.profile != prof:
+                results.append({"profile": prof_d, "failed": True, "real_failed": True, "at": time.time()})
+                continue
+            try:
+                one = self.bench_real()
+                results.append({"profile": prof_d, **one, "at": time.time()})
+                self.away(f"按聊天的长度（前面 {one['depth'] // 1000} 千词）实测“{prof.name()}”：每秒写 {tok_s(one['write'])} tok、"
+                          f"读 {one['read']:.0f} tok，一句约 {one['turn']:.0f} 秒")
+            except Exception as e:  # noqa: BLE001
+                results.append({"profile": prof_d, "failed": True, "real_failed": True, "error": str(e)[:200], "at": time.time()})
+            self._save_state()
+        return True
+
+    # ---------- 每个模型试哪个引擎最快（12-06：同一个模型换个引擎版本快慢差一半；AMD 的 Vulkan 和 ROCm 谁快看模型）----------
+    def engine_trial_target(self) -> Path | None:
+        """现在这个模型还有哪个引擎没试过（每个引擎都按设置试一轮、按聊天的长度实测，才知道它在这台电脑上最快能多快）。"""
+        if self.conf().engine or not self.model.get("path"):
+            return None
+        path, cur = str(self.model["path"]), self.engine_path()
+        trials = self._state.get("engine_trials") or {}
+        for e in self.engine_candidates(path):
+            if cur is not None and str(e) == str(cur):
+                continue
+            t = trials.get(f"{path}|{e}") or {}
+            if t.get("v") == BENCH_V and t.get("mtime") == _mtime(e) and (t.get("done") or int(t.get("n") or 0) >= 3):
+                continue
+            return e
+        return None
+
+    def engine_trial(self, eng: Path) -> bool:
+        """他不在：现在这个模型换成引擎 eng 开起来，各种设置试一轮（tune，最后按聊天的长度实测），
+        比现在用的引擎上最好的成绩快一成以上就以后都用它（engine_for），不然换回来。返回换没换。"""
+        path, cur = str(self.model["path"]), self.engine_path()
+        name = self.model.get("name") or Path(path).name
+        trials = self._state.setdefault("engine_trials", {})
+        key = f"{path}|{eng}"
+        old = trials.get(key) or {}
+        n = int(old.get("n") or 0) if old.get("v") == BENCH_V and old.get("mtime") == _mtime(eng) else 0
+        t = trials[key] = {"v": BENCH_V, "mtime": _mtime(eng), "at": time.time(), "n": n + 1}
+        mine = self.measured(path, raw=True, engine=cur)
+        if cur is not None:                           # 现在这个引擎上的设置已经试完了（engine_trial 排在 tune 后面）：也算试过
+            trials[f"{path}|{cur}"] = {"v": BENCH_V, "mtime": _mtime(cur), "at": time.time(), "done": True,
+                                       **({"write": mine.get("write"), "turn": mine.get("turn")} if mine else {})}
+        switched = False
+        self.tuning = True
+        try:
+            if not self.idle():
+                return False
+            self.note = f"试试 {name} 用引擎 {engine_label(eng)} 会不会更快（要试好几种设置，十几二十分钟）"
+            self._state["engine_try"] = {"path": path, "engine": str(eng)}
+            self._save_state()
+            self.stop()
+            self.start(wait=True)
+            if self.status != READY or str(self.model.get("path")) != path:
+                t.update(done=True, failed=True)
+                self.away(f"试了用引擎 {engine_label(eng)} 跑 {name}：开不起来，还用 {engine_label(cur)}")
+                return False
+            self.tune()
+            rec = (self._state.get("tune") or {}).get(self.tune_key()) or {}
+            theirs = self.measured(path, raw=True, engine=eng)
+            if not rec.get("done"):
+                return False                          # 他回来了：下次他不在接着试（试过的设置都记着）
+            t["done"] = True
+            if theirs:
+                t.update(write=theirs.get("write"), turn=theirs.get("turn"))
+            was = (f"每秒写 {tok_s(float(mine['write']))} tok、一句约 {float(mine['turn']):.0f} 秒"
+                   if mine and mine.get("write") and mine.get("turn") else "没测过")
+            if theirs and theirs.get("turn") and (not mine or not mine.get("turn")
+                                                  or float(theirs["turn"]) < float(mine["turn"]) * 0.9):
+                self._state.setdefault("engine_for", {})[path] = {"engine": str(eng), "at": time.time(),
+                                                                  "write": theirs.get("write"), "turn": theirs.get("turn")}
+                if engine_kind(eng) != engine_kind(cur) and engine_kind(eng) != "borrowed":
+                    self._state["engine_kind"] = engine_kind(eng)   # 别的模型没试过时也先用这一种
+                switched = True
+                self.away(f"{name} 以后用引擎 {engine_label(eng)}：按聊天的长度实测每秒写 {tok_s(float(theirs['write']))} tok、"
+                          f"一句约 {float(theirs['turn']):.0f} 秒（{engine_label(cur)} 上 {was}）")
+            else:
+                self.away(f"试了用引擎 {engine_label(eng)} 跑 {name}：" + (
+                    f"每秒写 {tok_s(float(theirs['write']))} tok、一句约 {float(theirs['turn']):.0f} 秒，"
+                    f"不比 {engine_label(cur)} 快（{was}），还用原来的" if theirs and theirs.get("write") else "没测出速度，还用原来的"))
+            return switched
+        finally:
+            self._state.pop("engine_try", None)
+            self._save_state()
+            if not switched and str(self.model.get("path")) == path and self.idle():
+                self.stop()
+                self.start(wait=True)                 # 换回原来的引擎（他回来了的话等他再离开时换：tick 里会看出引擎不对）
+            self.tuning = False
+            self.note = ""
+
+    def alt_engine_due(self) -> bool:
+        """该不该另下一种引擎来试（AMD：ROCm 版）：这台电脑有另一种可试、自己还没有（或比主要的旧）、一周没下过。"""
+        if self.conf().engine or self.job.get("running"):
+            return False
+        gpu = str(self.hardware().get("gpu") or "")
+        kinds = {k for k, _, _ in alt_patterns(gpu)}
+        if not kinds:
+            return False
+        own = self.own_engines()
+        main = max((_build_no(e) for e in own if engine_kind(e) == ""), default=0)
+        alt = max((_build_no(e) for e in own if engine_kind(e) in kinds), default=0)
+        if alt and alt >= main:
+            return False
+        return time.time() - float(self._state.get("alt_checked", 0)) > ENGINE_CHECK
 
     # ---------- 换模型试试：估的速度不准（显存被占、新架构……），他不在时把能力够的几个实际跑一下 ----------
     def hw_now(self) -> dict:
@@ -2733,7 +3058,7 @@ class LocalBrain:
         return round(free, 1)
 
     def _live_key(self, path: str) -> str:
-        return f"{path}|{self.engine_path() or ''}"
+        return f"{path}|{self.engine_path(path) or ''}"
 
     def _note_live(self, text: str) -> None:
         """从运行记录里记下真实聊天时读、写各多快（每次答完 llama-server 都会写一行）。"""
@@ -2782,7 +3107,28 @@ class LocalBrain:
 
     def rule(self) -> dict:
         """rank_models / pick_model 用哪条规则：能力优先按每秒写多少（USABLE），按速度挑按他能等多久。"""
-        return {"usable": USABLE, "work": self.work()} if self.ability_first() else {"wait": self.patience(), "work": self.work()}
+        out = {"usable": USABLE, "work": self.work()} if self.ability_first() else {"wait": self.patience(), "work": self.work()}
+        k = self.calib()
+        if k:
+            out["calib"] = k
+        return out
+
+    def calib(self) -> float | None:
+        """现在这个模型实际（真实聊天 / 实战测速）写字的速度 ÷ 按电脑估的：没实测过的模型的估计按这个打折。不知道 = None。"""
+        path = self.model.get("path") if self.model else ""
+        if not path:
+            return None
+        real = self.live(path) or self.measured(path)
+        if not real or not real.get("write"):
+            return None
+        f = next((m for m in self.found if str(Path(m["path"])).lower() == str(Path(path)).lower()), None) or self.model
+        try:
+            est = float(assess({**f, **read_gguf(f["path"])}, self.hw_now()).get("speed") or 0)
+        except Exception:  # noqa: BLE001
+            return None
+        if est <= 0:
+            return None
+        return round(min(max(float(real["write"]) / est, CALIB[0]), CALIB[1]), 2)
 
     def slow(self, real: dict | None) -> bool:
         """这个速度（{"write", "turn"}，实测或估的）算不算慢得没法用：能力优先时每秒写不到 USABLE，不然一句超过他能等的。"""
@@ -3082,10 +3428,11 @@ class LocalBrain:
         # 一部分放在硬盘上（placement.disk_gb）不算慢：看实测（2026-12-14 他说在意的是体验，不是放在哪）
         return self.slow(self.speed_now())
 
-    def measured(self, path: str, raw: bool = False) -> dict | None:
-        """这个模型在现在的引擎上实测过的最好成绩 {"write", "read", "turn"}（没测过 = None）。
-        raw=False：只试过一种设置、又慢得不对劲的（suspect）不当真，当作没测过（排名次按估的，你不在时会重新试）。"""
-        engine = str(self.engine_path() or "")
+    def measured(self, path: str, raw: bool = False, engine: Path | str | None = None) -> dict | None:
+        """这个模型在现在的引擎上按聊天的长度实测过的最好成绩 {"write", "read", "turn"}（没测过 = 真实聊天记下的 / None）。
+        raw=False：只试过一种设置、又慢得不对劲的（suspect）不当真，当作没测过（排名次按估的，你不在时会重新试）。
+        engine：在哪个引擎上的（默认这个模型现在用的）。"""
+        engine = str(engine or self.engine_path(path) or "")
         best, done, n = None, False, 0
         for key, rec in (self._state.get("tune") or {}).items():
             parts = key.split("|")
@@ -3093,7 +3440,8 @@ class LocalBrain:
                 continue
             done = done or bool(rec.get("done"))
             for r in rec.get("results", []):
-                if not r.get("failed") and r.get("turn"):
+                # 只认实战测速的：快测（短短一段、不带缓存）只在同一个模型的设置之间比，拿来比模型不公平（35 vs 实际 12）
+                if not r.get("failed") and r.get("turn") and r.get("real") == BENCH_V:
                     n += 1
                     t = self._turn_of(r)
                     if best is None or t < best["turn"]:
@@ -3101,7 +3449,9 @@ class LocalBrain:
         if (best and not raw and not done and n < 2 and self.model.get("path") != path
                 and self.suspect(path, float(best.get("write") or 0))):
             best = None
-        return best or self.live(path)             # 没测过速：用真实聊天时记下的
+        if best is None and engine == str(self.engine_path(path) or ""):
+            return self.live(path)                 # 没测过速：用真实聊天时记下的
+        return best
 
     def suspect(self, path: str, write: float) -> bool:
         """只测过一次、比按电脑算出来的估计慢一半以上：多半是那次的设置不对（或者那时别的程序占着显卡）。"""
@@ -3122,11 +3472,10 @@ class LocalBrain:
             return None
         rows = rank_models(self.found, self.hw_now(), self.conf().exclude, self.why_bad, self.measured, **self.rule())
         here = str(Path(self.model["path"])).lower()
-        engine = str(self.engine_path() or "")
 
         def fresh(r: dict) -> bool:
             tried = (self._state.get("tried") or {}).get(r["path"]) or {}
-            return not (tried.get("engine") == engine and int(tried.get("v") or 1) == TRIAL_V
+            return not (tried.get("engine") == str(self.engine_path(r["path"]) or "") and int(tried.get("v") or 1) == TRIAL_V
                         and time.time() - float(tried.get("at", 0)) < 7 * 86400)
 
         top = next((r for r in rows if r["verdict"] == "best"), None)
@@ -3198,7 +3547,7 @@ class LocalBrain:
         try:
             if not urgent and not self.idle():
                 return False                      # 他回来了：这次不算试过，下次他不在再试
-            self._state.setdefault("tried", {})[cand["path"]] = {"engine": str(self.engine_path() or ""), "at": time.time(),
+            self._state.setdefault("tried", {})[cand["path"]] = {"engine": str(self.engine_path(cand["path"]) or ""), "at": time.time(),
                                                                  "v": TRIAL_V}
             self._save_state()
             now = self.speed_now() or {}
@@ -3210,7 +3559,7 @@ class LocalBrain:
             real = None
             if self.status == READY and self.model.get("path") == cand["path"] and self.profile:
                 try:
-                    one = self.bench()
+                    one = self.bench_real()        # 按他们聊天的长度测（短的会把 27B 测成 35，实际 12）
                     rec = self._rec()
                     rec.setdefault("results", []).append({"profile": asdict(self.profile), **one, "at": time.time()})
                     self._save_state()
@@ -3604,10 +3953,11 @@ class LocalBrain:
         base = self.profile
         # 拿同一种测法比：现在这种设置没测过就先测一次（真实聊天的速度和测速的提示长短不一样，不能直接比）
         before = next((r for r in reversed(self._rec().get("results") or [])
-                       if r.get("profile") == asdict(base) and not r.get("failed") and r.get("turn")), None)
+                       if r.get("profile") == asdict(base) and not r.get("failed") and r.get("turn")
+                       and r.get("real") == BENCH_V), None)
         if before is None and self.status == READY:
             try:
-                before = self.bench()
+                before = self.bench_real()
                 self._rec().setdefault("results", []).append({"profile": asdict(base), **before})
             except Exception:  # noqa: BLE001
                 before = None
@@ -3617,7 +3967,7 @@ class LocalBrain:
         one = None
         if self.status == READY and self.profile == prof:
             try:
-                one = self.bench()
+                one = self.bench_real()
                 self._rec().setdefault("results", []).append({"profile": asdict(prof), **one})
             except Exception:  # noqa: BLE001
                 one = None
@@ -3641,6 +3991,8 @@ class LocalBrain:
         """这个模型的设置该重新试一轮的原因（空 = 不用）。"""
         if not rec.get("done"):
             return ""
+        if not any(r.get("real") == BENCH_V or r.get("real_failed") for r in rec.get("results") or []):
+            return "上一轮只用短短一段测的，没按聊天的长度实测（短的会把 27B 测成每秒 35，实际 12）"
         if time.time() - float(rec["done"]) > RETUNE_DAYS * 86400:
             return f"上一轮是 {RETUNE_DAYS} 天前试的"
         v, then = (self.vram or {}).get("free"), rec.get("vram_free")
@@ -3812,6 +4164,21 @@ class LocalBrain:
         if cand is not None:
             self._bg(lambda: self.try_model(cand))
             return
+        eng = self.engine_trial_target()
+        if eng is not None:
+            self._bg(lambda: self.engine_trial(eng))  # 这个模型换个引擎会不会更快（设置都按那个引擎重新试一轮）
+            return
+        if self.alt_engine_due():
+            self._state["alt_checked"] = time.time()
+            self._save_state()
+
+            def alt(job: dict) -> None:
+                self._download_engine(job, alt=True)
+                got = next((e for e in self.own_engines() if engine_kind(e)), None)
+                if got:
+                    self.away(f"下好了另一种引擎（{engine_label(got)}），他不在时每个模型都用它试一轮，哪个快用哪个")
+            self._job("engine", alt, wait=False)
+            return
         if self.baseline_due():
             if self.baseline_model() is not None:
                 self._bg(self.baseline)                # 测一下显卡本身正不正常（一周一次，换了引擎再测）
@@ -3904,13 +4271,21 @@ class LocalBrain:
                 "placement": i.get("placement"), "gpu": gpu, "speed": self.speed_now() if self.model else None,
                 "chat_turns": i.get("chat_turns"), "prompt_max": i.get("prompt_max"), "prompt_shape": i.get("prompt_shape"), "ctx_floor": i.get("ctx_floor"), "wait_ok": i.get("wait_ok"), "patience_s": i.get("patience_s"), "prefer": i.get("prefer"), "too_slow": i.get("too_slow"),
                 "lag": i.get("lag"), "under": i.get("under"), "tuned": i.get("tuned"), "tuning": i.get("tuning"),
-                "results": [{k: r.get(k) for k in ("name", "read", "write", "turn", "gpu_gb", "cpu_gb")}
+                "results": [{k: r.get(k) for k in ("name", "read", "write", "turn", "gpu_gb", "cpu_gb", "real", "depth")}
                             for r in (i.get("results") or [])][:12],
                 "checkup": i.get("checkup"), "baseline": self._state.get("baseline") or None,
                 "glitches": i.get("glitches"), "idle_why": i.get("idle_why") or "", "models": models,
                 "args": [a if not re.search(r"[\\/]", str(a)) else name(a) for a in (i.get("args") or [])]}
         data["work"] = self._state.get("work") or None
         data["live"], data["tune"] = self._snapshot_history(name)
+        data["engines"] = {
+            "for": {name(p): {"engine": engine_label(r.get("engine")), "write": r.get("write"), "turn": r.get("turn")}
+                    for p, r in list((self._state.get("engine_for") or {}).items())[-8:] if isinstance(r, dict)},
+            "trials": {f"{name(k.split('|')[0])} @ {engine_label(k.split('|', 1)[1])}":
+                       {x: t.get(x) for x in ("done", "failed", "write", "turn", "n") if t.get(x) is not None}
+                       for k, t in list((self._state.get("engine_trials") or {}).items())[-12:] if "|" in k},
+            "kind": self._state.get("engine_kind") or "", "have": [engine_label(e) for e in self.own_engines()][:6],
+            "calib": self.calib() if self.model else None}
         data = _strip_paths(data)          # 别处带出来的完整路径（比如 baseline 里的引擎位置）也只留文件名
         p = data["placement"] or {}
         key = json.dumps([data["enabled"], data["status"], data["error"], model.get("path"), data["profile"],

@@ -6546,14 +6546,18 @@ function renderBrainDash(b) {
   const nums = $("#bd-nums");
   nums.innerHTML = "";
   const ct = b.chat_turns || null;
-  const res = (b.results || []).slice().sort((x, y) => (y.write || 0) - (x.write || 0));
+  // 12-06 他：“测出来的 35 是短上下文，对比没意义”。有按聊天长度实测的就只看那些；短测只是在设置之间先筛一遍
+  const all = (b.results || []).filter((r) => r.write);
+  const realRes = all.filter((r) => r.real);
+  const res = (realRes.length ? realRes : all).slice().sort((x, y) => (y.write || 0) - (x.write || 0));
   const cur = res.find((r) => sameProfile(r.profile, b.profile)) || res[0];
   const real = ct && ct.n && ct.write_s > 0;
   const write = real ? ct.write_n / ct.write_s : cur ? cur.write : 0;
   const read = ct && ct.read_s > 0 && ct.read_n ? ct.read_n / ct.read_s : cur ? cur.read : 0;
   const tier = speedTier(write);
   const wsub = el("div", "s");
-  if (tier) wsub.append(el("span", "spd-" + tier[0], tier[1]), document.createTextNode(real ? ` · 最近 ${ct.n} 句平均` : " · 试速度时测的"));
+  if (tier) wsub.append(el("span", "spd-" + tier[0], tier[1]), document.createTextNode(real ? ` · 最近 ${ct.n} 句平均`
+    : realRes.length ? " · 按聊天的长度实测" : " · 短测（偏快）"));
   else wsub.textContent = "还没测过";
   const wnum = bdNum("写", tier ? `${fmtTps(write)}<small>tok/s</small>` : "—", tier && tier[0], wsub, true);
   if (tier) wnum.append(speedScale(write));
@@ -6563,7 +6567,7 @@ function renderBrainDash(b) {
   // 12-06 他：“等了多久”看不懂：拆成读你的话用了多久、写用了多久
   nums.append(bdNum("回一句", turn ? fmtWait(turn) : "—", "", waitS != null
     ? `读 ${fmtWait(waitS)} · 写 ${fmtWait(Math.max(0, ct.write_s || turn - waitS))}`
-    : real ? "" : turn ? "试速度时的一句短话" : ""));
+    : real ? "" : turn ? (realRes.length ? "按你们聊天一句的量算" : "短测估的，实际会慢") : ""));
   nums.append(bdNum("读", read ? `${Math.round(read)}<small>tok/s</small>` : "—", "", ct && ct.cache_n ? `前面 ${fmtTok(Math.round(ct.cache_n))} 个上次读过，直接接着用` : ""));
   const note = el("div", "bd-note hint", "token：模型读写的最小单位，约 1~1.5 个汉字。写 <10 慢 · 10–25 能用 · 25–50 流畅 · ≥50 快");
   nums.append(note);
@@ -6572,7 +6576,7 @@ function renderBrainDash(b) {
   // 她试过的设置：按写多快排，最快的、正在用的标出来
   const tries = $("#bd-tries");
   tries.innerHTML = "";
-  tries.append(el("h4", "", "她试过的设置"));
+  tries.append(el("h4", "", "她试过的设置" + (realRes.length ? "（按聊天的长度实测）" : all.length ? "（短测，只用来比设置，实际聊天会慢）" : "")));
   if (res.length) {
     const top = res[0].write || 1;
     res.slice(0, 6).forEach((r, i) => {
