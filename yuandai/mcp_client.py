@@ -459,6 +459,7 @@ class McpManager:
         self.config_path = config_path
         self.log_dir = log_dir
         self.files_dir = log_dir.parent / "mcp-files"     # 本机服务的启动文件夹（work_dir）
+        self.install_dir = log_dir.parent / "self-installed"   # 她自己装的工具下载到这里（self_install.py）
         self.work_root = Path(work_root) if work_root is not None else None   # 她的工作目录（roots 里给本机服务）
         self.env_path = env_path
         self.environ = environ
@@ -808,6 +809,9 @@ class McpManager:
                 from .net import NET
                 net_env = await asyncio.to_thread(NET.subprocess_env)
                 own_env = {str(k): str(v) for k, v in (spec.get("env") or {}).items()}
+                if spec.get("installed_by") == "yuandai":   # 她自己装的：不跑安装脚本、只装进她自己的文件夹，配置里改不掉
+                    from .self_install import sandbox_env
+                    own_env.update(await asyncio.to_thread(sandbox_env, self.install_dir))
                 cwd = work_dir(spec, state.name, self.files_dir)
                 state.cwd = cwd if cwd is not None else Path.cwd()
                 params = StdioServerParameters(

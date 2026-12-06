@@ -991,7 +991,8 @@ def test_platform_asks_card_flow(env, monkeypatch):
     """她提申请 → /api/platforms 里有卡片 → 他贴 Token 同意（Token 进 .env）→ 设置里能拿掉。"""
     from yuandai.config import read_env_file
     c, st = env["client"], env["state"]
-    assert c.get("/api/platforms").json() == {"asks": [], "owned": []}
+    assert c.get("/api/platforms").json() == {"asks": [], "owned": [], "notices": []}
+    assert c.post("/api/platforms/nope/seen").status_code == 404
     assert save(c, env["work"]).status_code == 200
     monkeypatch.setattr(st.extensions.mcp, "reload", lambda wait=False, **kw: None)
     spec = {"url": "https://mcp.example.com/mcp", "headers": {"Authorization": "Bearer ${EXAMPLE_TOKEN}"}}
@@ -1010,6 +1011,11 @@ def test_platform_asks_card_flow(env, monkeypatch):
     r = c.post("/api/platforms/owned/example/remove").json()
     assert r["ok"] and r["owned"] == [] and "EXAMPLE_TOKEN" not in read_env_file(env["tmp"] / ".env")
     assert c.post("/api/platforms/owned/nope/remove").status_code == 404
+    # 她自己装的（不要 Token 的远程服务、有说明网址）：没有要他确认的卡片，只有“她自己装了”的小卡片，点知道了收起
+    st.agent.platforms.propose("wiki", "Wiki", {"url": "https://mcp.example.com/wiki"}, None, "查文档", "https://example.com/docs")
+    v = c.get("/api/platforms").json()
+    assert v["asks"] == [] and v["owned"][0]["auto"] and [n["name"] for n in v["notices"]] == ["wiki"]
+    assert c.post(f"/api/platforms/{v['notices'][0]['id']}/seen").json()["notices"] == []
 
 
 def test_web_login_callback_page(env, monkeypatch):

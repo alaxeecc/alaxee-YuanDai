@@ -2836,7 +2836,6 @@ function hostOf(url) { try { return new URL(url).host; } catch (_) { return url;
 function renderPlatforms(p) {
   const box = $("#platform-asks");
   box.innerHTML = "";
-  box.hidden = !p.asks.length;
   for (const a of p.asks) {
     const card = el("div", "platform-ask");
     card.dataset.id = a.id;
@@ -2850,6 +2849,9 @@ function renderPlatforms(p) {
     card.append(top);
     if (a.gives) card.append(el("p", "pa-gives", a.gives));
     card.append(el("p", "pa-what", a.url ? `会连到：${hostOf(a.url)}` : `会在你电脑上运行：${a.command}`));
+    if (a.reasons && a.reasons.length) card.append(el("p", "pa-why", `要你确认，因为：${a.reasons.join("；")}`));
+    if (a.trust && a.trust.length) card.append(el("p", "pa-trust", `她查到的：${a.trust.join(" · ")}`));
+    if (a.changes) card.append(el("p", "pa-trust", `这个版本改了什么（她看过的）：${a.changes}`));
     if (a.oauth) card.append(el("p", "pa-gives", `不用贴 Token：同意后点“去登录”，在 ${a.title} 的网页上登录并点“允许”就行。`));
     const inputs = {};
     for (const s of a.secrets) {
@@ -2886,6 +2888,27 @@ function renderPlatforms(p) {
     card.append(foot);
     box.append(card);
   }
+  // 她自己装好的：告诉你一声（知道了 / 拿掉）
+  for (const n of p.notices || []) {
+    const card = el("div", "platform-ask done");
+    card.dataset.id = n.id;
+    card.append(el("b", "", `她自己装了 ${n.title}`));
+    if (n.gives) card.append(el("p", "pa-gives", `为什么：${n.gives}`));
+    card.append(el("p", "pa-what", n.url ? `远程服务：${hostOf(n.url)}（没在你电脑上装东西；她发给它的内容它能看到）`
+      : `${n.package} ${n.version} 版，装在她自己的文件夹里，不会自己升级`));
+    if (n.trust && n.trust.length) card.append(el("p", "pa-trust", `她查过来源：${n.trust.join(" · ")}`));
+    const foot = el("div", "pa-foot");
+    const rm = el("button", "ghost small", "拿掉");
+    rm.type = "button";
+    rm.addEventListener("click", () => platformCall(`/api/platforms/owned/${encodeURIComponent(n.name)}/remove`, {}, rm, "正在拿掉…"));
+    const ok = el("button", "primary small", "知道了");
+    ok.type = "button";
+    ok.addEventListener("click", () => platformCall(`/api/platforms/${n.id}/seen`, {}, ok, "…"));
+    foot.append(rm, ok);
+    card.append(foot);
+    box.append(card);
+  }
+  box.hidden = !box.children.length;
   const list = $("#platform-owned");
   if (!list) return;
   list.innerHTML = "";
@@ -2898,7 +2921,12 @@ function renderPlatforms(p) {
     const meta = el("div", "m-meta");
     meta.append(el("span", "badge " + cls, label));
     if (o.status === "connected") meta.append(el("span", "", `${o.tools} 个工具`));
+    meta.append(el("span", "", o.auto ? "她自己装的" : "你同意接的"));
+    if (o.package) meta.append(el("span", "", `${o.package} ${o.version}`));
+    meta.append(el("span", "", o.used ? `用过 ${o.used} 次` : "还没用过"));
     body.append(meta);
+    if (o.gives) body.append(el("div", "hint", `为什么：${o.gives}`));
+    if (o.trust && o.trust.length) body.append(el("div", "hint", `来源：${o.trust.join(" · ")}`));
     if (o.error) body.append(el("div", "hint err", o.error));
     if (o.login_url) body.append(loginLink(o.login_url, o.title));
     row.append(body);

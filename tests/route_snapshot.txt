@@ -132,6 +132,7 @@ POST /api/pi/sync
 POST /api/platforms/owned/{name}/remove
 POST /api/platforms/{ask_id}/approve
 POST /api/platforms/{ask_id}/reject
+POST /api/platforms/{ask_id}/seen
 POST /api/problem
 POST /api/reset
 POST /api/restart

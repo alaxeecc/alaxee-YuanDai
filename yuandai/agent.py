@@ -161,7 +161,7 @@ WORKFLOW_PLANNING = """## 工作方式（先判断任务的大小，再决定怎
 - 要跑好几分钟以上的命令（装依赖、编译、长测试、大批数据）用 start_command（“后台命令”组）放到后台，别用 run_command 干等到超时：
   用户在等结果的，用 check_command（“后台命令”组）带 wait 等它跑完再回答；要跑很久的，先告诉用户开始跑了、大概要多久，之后再看结果。
 - 出了错先找原因再动手：读报错原文，想清楚是哪个前提不对（服务还开着吗、文件在它找的那个位置吗、代码哪一行写错了、页面到了那个状态吗），用一步最小的检查证实，再按原因改；不要原样重试，也不要没想清楚就换着写法乱试。同样的错出现第二次，先在回复里写一句你认为的原因。实在做不到就如实告诉用户做到了哪一步、卡在哪。
-- 缺工具、缺知识时自己补：先看手头的工具（上面的工具目录，没打开的组用 open_tools 打开）里有没有合适的；没有就用已有的拼（run_command 跑个小脚本、web_search 查做法）。摸索出来、以后还用得上的做法用 save_skill（“技能”组）存成技能；问题出在远黛程序本身的，用 fix_myself（“修你自己”组）记下；要接新的外部服务，用 connect_platform（“平台账号”组）准备好、告诉他要做什么。
+- 缺工具、缺知识时自己补：先看手头的工具（上面的工具目录，没打开的组用 open_tools 打开）里有没有合适的；没有就用已有的拼（run_command 跑个小脚本、web_search 查做法）。摸索出来、以后还用得上的做法用 save_skill（“技能”组）存成技能；问题出在远黛程序本身的，用 fix_myself（“修你自己”组）记下；缺的是一个现成的工具（GitHub / npm / PyPI 上别人做好的 MCP 服务）或要接新平台，用 connect_platform（“平台账号”组）：先挑来源可靠的，低风险的会直接装好，装了要告诉他；用他账号的、碰钱/发消息/删文件/系统设置的、来源可疑的，会弹卡片等他确认。
 - 要做很多步的长任务（上网操作、查一大堆资料）：查到以后还要用的（网址、数字、结论、试过不行的办法）随手用 task_note 记一句。做久了较早的步骤会收成每步一行的摘要、原始结果不再给你看，笔记会原样留着。
 - 最终回答直接给结果，不要提“计划”“技能”“工具”这些你自己的工作过程（例如不要说“计划已全部完成”“根据技能”）。"""
 
@@ -1406,6 +1406,21 @@ class Agent:
             self._stuck = True      # 和 LoopWatch 一样：请复杂任务的模型退一步看
         return ("\n\n" + note) if note else ""
 
+    def _install_note(self, run: TaskRun, name: str) -> None:
+        """她自己装工具（platforms.py + self_install.py）：装了 / 请他确认 / 没装上 记进任务记录；用了自己接的工具记一次（试用期看用没用上）。"""
+        p = getattr(self, "platforms", None)
+        if p is None:
+            return
+        try:
+            if name == "connect_platform" and p.last_event:
+                ev, p.last_event = dict(p.last_event), None
+                run.event("install." + str(ev.pop("how", "ask")), **ev)
+            elif "__" in name:
+                p.record_use(name)
+        except Exception as e:  # noqa: BLE001  记账出错不能影响她做事（但记一笔，checkup.py）
+            from .checkup import fell_back
+            fell_back("platforms", e)
+
     def _cause_clue(self, run: TaskRun, name: str, args: dict, raw: str) -> str:
         """出错了：程序看得出原因的（自己关掉的服务、代码哪一行语法错、服务从哪找文件……），把原因和证据附上（diagnose.py）。"""
         if not (raw.startswith("错误") or "Error" in raw[:200]) or raw.startswith("错误：这次没有执行"):
@@ -1483,6 +1498,7 @@ class Agent:
                           after_s=round(time.time() - t0, 1))
         ms = int((time.time() - t0) * 1000)
         raw = tool_result
+        self._install_note(run, name)
         if self.planning and name != PLAN_TOOL and not self.tools.is_bookkeeping(name):
             # 验收（planning.Plan.saw）：数着她看了还是改了。改完没再看过就不让记“过了”；改了以后过了的要重新验
             ok = not tool_result.startswith("错误") and not tool_result.startswith(UNKNOWN_OUTCOME)

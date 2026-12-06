@@ -29,7 +29,7 @@ GROUPS: dict[str, tuple[str, list[str]]] = {
              ["save_skill", "read_skill_file"]),
     "你自己的项目": ("看、开始、暂停你自己在做的项目（赚钱的路子、长期的事），改项目的规矩", ["list_ventures", "start_venture",
                                                                                   "venture_control", "venture_terms"]),
-    "平台账号": ("要用他在某个平台（闲鱼、小红书……）的账号做事：看连上没有、连上、断开", ["platform_status", "connect_platform",
+    "平台账号": ("要用他在某个平台（闲鱼、小红书……）的账号做事，或者给自己装一个开源工具：看装了什么、装上、拿掉", ["platform_status", "connect_platform",
                                                                                   "disconnect_platform"]),
     "账号密码本": ("网站要登录时找他存过的账号密码（find_login），他给了新的账号密码就存进去（save_login）——密码只进这里",
                    ["find_login", "save_login"]),

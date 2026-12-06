@@ -423,3 +423,16 @@ select task_id, count(*) from pi.task_events
 where type = 'tool.finished' and (data->>'ok') = 'false' and data->>'name' ~ '(run_code|evaluate)'
   and data->>'result_preview' ~ 'SyntaxError' and ts > now() - interval '14 days'
 group by 1 order by 2 desc;
+
+-- 23. 她自己装开源工具（12-06，self_install.py + platforms.py）。成功标准（先写好）：
+--     ① install.auto 有、install.ask 也有：低风险的不再等他点，敏感 / 可疑的照旧问（ask 里 reasons 说得出为什么）；
+--     ② install.failed 少（多了看 error：多半是 Node / uv 没装好，或不跑安装脚本后用不了的包）；
+--     ③ 自己装的工具真有人用：装了以后工具名以“服务名__”开头的调用有记录；14 天一次没用的会被提醒拿掉。
+select to_char(ts, 'MM-DD') d, type, data->>'server' server, data->>'what' what,
+       left(coalesce(data->>'reasons', data->>'error', ''), 200) why
+from pi.task_events
+where type like 'install.%' and ts > now() - interval '30 days'
+order by ts desc limit 100;
+--     装了的工具后来用了几次（换成上面查到的服务名）：
+-- select data->>'name', count(*) from pi.task_events
+-- where type = 'tool.finished' and data->>'name' like 'weather\_\_%' and ts > now() - interval '30 days' group by 1;
