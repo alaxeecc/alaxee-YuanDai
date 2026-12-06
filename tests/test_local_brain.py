@@ -460,7 +460,7 @@ def test_small_fast_models_are_never_picked_over_a_capable_one(tmp_path):
 
 
 def real_gguf(path: Path, gb: float, arch="qwen3moe", label="", layers=48, hidden=2048, experts=128, used=8,
-              ffn=768, qtype=12, tokenizer=True, name="Some Model"):
+              ffn=768, qtype=12, tokenizer=True, name="Some Model", extra=()):
     """张量形状像真的（只有文件头，后面是稀疏的空白）：用来测“数出来的参数量”。"""
     kv = [("general.architecture", 8, _s(arch)), ("general.name", 8, _s(name))]
     if label:
@@ -477,6 +477,7 @@ def real_gguf(path: Path, gb: float, arch="qwen3moe", label="", layers=48, hidde
             tensors += [(f"blk.{i}.ffn_{x}_exps.weight", [hidden, ffn, experts]) for x in ("gate", "up", "down")]
         else:
             tensors += [(f"blk.{i}.ffn_{x}.weight", [hidden, ffn]) for x in ("gate", "up", "down")]
+    tensors += list(extra)
     out = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(kv))
     for k, t, v in kv:
         out += _s(k) + struct.pack("<I", t) + v
@@ -2546,3 +2547,68 @@ def test_a_remembered_basic_launch_from_the_old_bug_gets_one_more_full_try(env):
     b._rec()["works"] = asdict(lb.Profile(parallel=1, minimal=True))      # 新版本试过还是只能开基本参数：就记着用
     b._rec().pop("best")
     assert b.initial_profile().minimal is True
+
+
+# ---------------------------------------------------------------- 12-06 他：“现在模型选择有问题啊”
+def qwen4(path: Path, gb: float, qtype=12):
+    """像 Qwen4-35B-A3B：约 34B 计算用的参数（每次用约 3B），外加一张约 21B 的 n-gram 查表（per_layer_token_embd）。"""
+    return real_gguf(path, gb, arch="qwen4exp", layers=40, hidden=2048, experts=256, used=8, ffn=512, qtype=qtype,
+                     name="Qwen4 35B A3B", extra=[("per_layer_token_embd.weight", [256, 82_000_000])])
+
+
+def test_lookup_tables_are_not_counted_as_parameters_or_per_token_reads(tmp_path):
+    """截图：Qwen4-35B-A3B 写成“56B 参数（每次用 24B）”、“放不下，每秒 0.5 tok”。查表的那 21B 每个字只读几行、不进显卡。"""
+    p = qwen4(tmp_path / "Qwen4-35B-A3B-Abliterated-Q4_K_M.gguf", 33.6)
+    info = lb.read_gguf(p)
+    assert 20e9 < info["lookup_params"] < 22e9 and info["lookup_bytes"] > 10 * 1024 ** 3
+    hw = {"vram_gb": 15.9, "ram_gb": 31.8, "ram_free_gb": 8.0}
+    a = lb.assess({"path": str(p), "name": p.name}, hw)
+    assert 30 < a["total"] < 37 and a["active"] < 5 and 20 < a["lookup"] < 22
+    assert 4 < a["bpw"] < 6                                          # 不含查表的那部分
+    assert a["fits"] and a["speed"] > lb.TOO_SLOW and a["disk"] < 4   # 要算的那部分约 22 GB（以前按 33.6 GB 算：差 13.5 GB）
+    roomy = lb.assess({"path": str(p), "name": p.name}, {**hw, "ram_free_gb": 12.0})
+    assert not roomy["disk"] and roomy["speed"] > 10                 # 内存空着 12 GB：全放得下
+    rows = lb.rank_models([{"path": str(p), "name": p.name}], hw, usable=lb.USABLE)
+    assert rows[0]["verdict"] == "best" and "放不下" not in rows[0]["why"]
+    # 没有查表的模型照旧
+    plain = lb.assess({"path": str(real_gguf(tmp_path / "Qwen3-30B-A3B-Q4_K_M.gguf", 17.3)), "name": "x"}, hw)
+    assert plain["lookup"] == 0 and plain["lookup_gb"] == 0
+
+
+def test_speed_in_the_backup_reason_keeps_a_decimal_below_twenty(tmp_path):
+    """截图：实测 9.6 写成“实测每秒写 10 tok — 备选：每秒只写 10 tok，不到 10”。"""
+    assert lb.tok_s(9.6) == "9.6" and lb.tok_s(10.0) == "10" and lb.tok_s(35.04) == "35" and lb.tok_s(5.5) == "5.5"
+    strong = sized(tmp_path / "Qwen3.8-27B-IQ4_XS.gguf", 14.5, experts=0, name="Qwen3.8 27B")
+    small = sized(tmp_path / "Qwen3.8-27B-IQ3_S.gguf", 10.3, experts=0, name="Qwen3.8 27B")
+    found = [{"path": str(strong), "name": strong.name}, {"path": str(small), "name": small.name}]
+    hw = {"vram_gb": 15.9, "ram_gb": 31.9, "vram_free_gb": 13.0, "ram_free_gb": 12.0}
+    m = {str(strong): {"write": 9.6, "read": 60.0, "turn": 90.0}, str(small): {"write": 35.0, "read": 500.0, "turn": 7.0}}
+    rows = {r["name"]: r for r in lb.rank_models(found, hw, measured=lambda p: m.get(p), usable=lb.USABLE)}
+    assert rows[small.name]["verdict"] == "best"
+    assert "每秒只写 9.6 tok，不到 10" in rows[strong.name]["why"]
+
+
+def test_models_list_has_no_write_speed_for_models_that_cannot_chat(env):
+    b, h, _ = make(env)
+    flux = real_gguf(env["tmp"] / "models" / "flux1-schnell-Q4_K_M.gguf", 6.9, arch="flux", experts=0, tokenizer=False)
+    b.found = [{"path": str(env["model"]), "name": env["model"].name}, {"path": str(flux), "name": flux.name}]
+    rows = {r["name"]: r for r in b.models()}
+    assert rows[flux.name]["speed"] is None and "画图" in rows[flux.name]["why"]
+
+
+def test_the_top_bar_follows_the_model_that_is_running_now(app_state, env):
+    """截图：顶栏写着几个小时前那句回答带来的 Qwen4-35B-A3B（186 tok/s），后台早换成 Qwen3.8-27B。
+    顶栏的名字以后端为准：/api/state 带上，/api/brain/now 每半分钟问一次。"""
+    st, c = app_state
+    assert c.get("/api/brain/now").json() == {"status": lb.OFF}
+    assert c.get("/api/state").json()["brain"] == {"status": lb.OFF}
+    st.brain.model = {"path": str(env["model"]), "name": "Qwen3.8-27B-IQ3_S-3.23bpw.gguf"}
+    st.brain.status = lb.READY
+    st.brain.measured = lambda path, raw=False: {"write": 35.04, "turn": 7.2}
+    now = c.get("/api/brain/now").json()
+    assert now == {"model": "Qwen3.8-27B", "name": "Qwen3.8-27B-IQ3_S-3.23bpw.gguf", "status": lb.READY, "write": 35.0}
+    assert c.get("/api/state").json()["brain"]["model"] == "Qwen3.8-27B"
+
+
+def test_lookup_tables_are_read_on_demand_when_the_engine_supports_it():
+    assert lb.parse_caps("--lazy-mode MODE")["lazy"] and not lb.parse_caps("--fit-ctx")["lazy"]

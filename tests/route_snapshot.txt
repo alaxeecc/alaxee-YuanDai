@@ -3,6 +3,7 @@ GET /
 GET /api/avatar
 GET /api/brain
 GET /api/brain/machine
+GET /api/brain/now
 GET /api/camera
 GET /api/camera/snapshot
 GET /api/chats

@@ -2966,6 +2966,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             "configured": configured,
             "notice": keep_notice(s.data_dir),          # 刚从备份找回了设置 / 聊天：提示一次
             "busy": st.busy,
+            "brain": st.brain.now() if st.brain is not None else None,   # 顶栏模型按钮：本地模型现在实际开着哪个
             "interrupted": [t for t in st.interrupted
                             if (st.tasks.meta(t) or {}).get("status") == INTERRUPTED],
             "settings": {

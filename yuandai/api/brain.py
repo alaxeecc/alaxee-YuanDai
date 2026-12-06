@@ -25,6 +25,11 @@ def build(st) -> APIRouter:
         return {"status": b.status, "status_text": STATUS_TEXT.get(b.status, b.status), "model": b.short_label() if b.model else "", "local": b.model.get("name") or "",
                 **b.machine(fresh=True)}
 
+    @router.get("/api/brain/now")
+    def brain_now():
+        """顶栏模型按钮每半分钟问一次：本地模型现在实际开着哪个（她会自己换：试速度、显存不够、换更好的）。"""
+        return st.brain.now() if st.brain is not None else {}
+
     @router.get("/api/model/auto-stronger")
     def auto_stronger():
         return {"on": bool(st.settings.auto_stronger)}
