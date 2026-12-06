@@ -535,11 +535,14 @@ def test_she_knows_she_can_earn_and_shell_tools_hide_when_off(settings):
     prompt = agent.system_prompt(dynamic=False)
     assert "start_venture" in prompt and "别推说做不到" in prompt
     names = {t["function"]["name"] for t in agent.tools.schemas(lazy=True)}
-    assert "start_venture" in names and not names & {"run_command", "start_command", "check_command", "stop_command"}
+    # 12-06 工具瘦身：start_venture 收进“你自己的项目”组，提示里写明在哪组；她自己打开（toolbox.py）
+    assert "start_venture（“你自己的项目”组）" in prompt and "- 你自己的项目（list_ventures、start_venture" in prompt
+    assert "start_venture" not in names and not names & {"run_command", "start_command", "check_command", "stop_command"}
     assert "start_command" not in prompt                               # 不能运行命令：说明也不带
     on = dataclasses.replace(settings, allow_shell=True)
     agent2 = Agent(on, MockLLM([say("好")]), ToolRegistry(on), FileMemoryService(on.memory_file))
-    assert {"run_command", "start_command"} <= {t["function"]["name"] for t in agent2.tools.schemas(lazy=True)}
+    assert "run_command" in {t["function"]["name"] for t in agent2.tools.schemas(lazy=True)}
+    assert "后台命令" in agent2.tools.lazy_groups()                    # start_command 在“后台命令”组里
     assert "start_command" in agent2.system_prompt(dynamic=False)
 
 

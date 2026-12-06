@@ -1206,6 +1206,8 @@ def register_worker_tools(registry, ventures: Ventures, vid: str) -> None:
         fn=lambda title, goal, plan="", budget_usd=None: ventures.create(title, goal, plan, budget_usd,
                                                                           origin=f"从项目 {vid} 来的")[0],
         bookkeeping=True))
+    if hasattr(registry, "keep"):
+        registry.keep.add("start_venture")      # 做项目的她：调研完就靠它开新项目，一直在手边（聊天的她收在组里，toolbox.py）
 
 
 # ---------------------------------------------------------------- 做一段

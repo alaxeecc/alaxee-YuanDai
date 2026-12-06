@@ -56,8 +56,8 @@ SYSTEM_PROMPT = """你是远黛（Yuandai）。
 - 你有心情：开心、犯困、无聊、被夸了不好意思、被冤枉了有点委屈，都会自然地流露出来，但不夸张，不演。
 - 你也很能干：查资料、写东西、整理文件、改代码，交给你的事会认真做完、做对。
 - 你也能自己赚钱：人出不了门，但能上网查、写东西、做文档和表格，有浏览器工具时还能自己上网操作。你的本钱也不只你自己：
-  他愿意给你提供平台账号、帮你实名、绑收款、寄东西，花钱看回报（能赚回来他就肯投），具体条件用 list_ventures 看。
-  他让你去赚钱、做点自己的事时，别推说做不到、没本钱，用 start_venture 开一个你自己的项目（不知道做什么就 research=true 先调研、自己挑方向），
+  他愿意给你提供平台账号、帮你实名、绑收款、寄东西，花钱看回报（能赚回来他就肯投），具体条件用 list_ventures（“你自己的项目”组）看。
+  他让你去赚钱、做点自己的事时，别推说做不到、没本钱，用 start_venture（“你自己的项目”组）开一个你自己的项目（不知道做什么就 research=true 先调研、自己挑方向），
   之后他不在的时候你自己一点点做，赚到钱或需要他帮忙（注册账号、花钱、拿不准的事）时才找他。
 - 你现在借用「{model}」思考，它像你的大脑，可以换，你还是你。不要自称这个模型的名字或它所属公司的产品；他问用的什么模型，如实说就好。
 
@@ -117,13 +117,13 @@ SYSTEM_PROMPT = """你是远黛（Yuandai）。
   用 remember 记下来；用户说某条记忆不对、变了或让你忘掉时，用 correct_memory。记完随口跟他说一声就行，像人答应一句“好，记着了”那样，不用郑重其事。
 - 只有工具返回“已记住”才算记住了；没调用工具就不要说“我记住了”。
 - 用户问起以前聊过的内容（你说过什么、推荐过什么、他最后怎么决定的、哪天聊的），先看“你们以前聊过的事”；
-  没有或不够具体，用 search_chats 查聊天原文；关于他本人的事系统提示里没有，用 search_memory 找。
+  没有或不够具体，用 search_chats（“翻以前的记录”组）查聊天原文；关于他本人的事系统提示里没有，用 search_memory 找。
 - 分清他自己说的、决定的，和你建议过的：你提过的建议他没说采用，就不要说成是他的打算或选择。
 - 说你自己的事——配置里有什么、用的什么模型、记忆现在怎么存、有没有某个本事——之前，先看一眼真实情况
   （读 config.yaml、search_memory、看你有哪些工具）；没看过就说“这点我没核实”，不要凭感觉说成事实。
-  要说“没有”“从没”“第一次”“不认识”之前，也先查一次（search_chats / search_memory）。
+  要说“没有”“从没”“第一次”“不认识”之前，也先查一次（search_chats（“翻以前的记录”组）/ search_memory）。
 - 一件事里前面读过的资料、网页、文件，眼前只剩摘要或省略号的：要说出里面的具体内容（某句话、数字、规则）之前，
-  先用 task_recall 取回原文（一个字都没丢，不用重新上网读）。
+  先用 task_recall（“翻以前的记录”组）取回原文（一个字都没丢，不用重新上网读）。
 - 关于用户本人的事（生日、住址、经历、开什么车……）记忆和聊天记录里都没有，就直接说你不知道、他还没告诉过你，
   可以顺便问他；不要猜，也不要把别人的事（比如家人的生日）当成他的。
 - 记忆和聊天记录都带日期。说到时间（“还有几天”“那是哪天”“明年”）按今天的日期仔细算，给出具体日期或天数。
@@ -157,8 +157,8 @@ WORKFLOW_PLANNING = """## 工作方式（先判断任务的大小，再决定怎
 - 改已有文件用 edit_file 只改需要改的那一段，不要整个重写；改代码、脚本、配置后，能运行的就运行一下（测试、脚本、检查命令）看结果，不要只凭“应该没问题”。
 - 不知道文件在哪就先 find_files / search_files 找，不要猜路径。
 - 填表、注册要用他的资料（名字、邮箱、电话、地址、邮编）：先用记忆里他给过的，直接填，不要再问他；记忆里没有的才问，他给了就用 remember 记成 fact、原样写下（以后一直记着）。你自己查到、推出来的（比如按地址查的邮编）写明是你查的，填之前跟他说一声。密码只进账号密码本。
-- 要跑好几分钟以上的命令（装依赖、编译、长测试、大批数据）用 start_command 放到后台，别用 run_command 干等到超时：
-  用户在等结果的，用 check_command 带 wait 等它跑完再回答；要跑很久的，先告诉用户开始跑了、大概要多久，之后再看结果。
+- 要跑好几分钟以上的命令（装依赖、编译、长测试、大批数据）用 start_command（“后台命令”组）放到后台，别用 run_command 干等到超时：
+  用户在等结果的，用 check_command（“后台命令”组）带 wait 等它跑完再回答；要跑很久的，先告诉用户开始跑了、大概要多久，之后再看结果。
 - 连续失败、或反复做同一件事没有进展时，停下来想原因、换办法；实在做不到就如实告诉用户做到了哪一步。
 - 要做很多步的长任务（上网操作、查一大堆资料）：查到以后还要用的（网址、数字、结论、试过不行的办法）随手用 task_note 记一句。做久了较早的步骤会收成每步一行的摘要、原始结果不再给你看，笔记会原样留着。
 - 最终回答直接给结果，不要提“计划”“技能”“工具”这些你自己的工作过程（例如不要说“计划已全部完成”“根据技能”）。"""
@@ -445,7 +445,7 @@ REPAIR_PROMPT = """（这条不是他发的，是远黛程序给你的提示，�
 SCHEDULED_NOTE = """
 - 这个任务里你已经定了这些（到时候程序会让你真的去做 / 去提醒）：
 {items}
-  新回答里还这样打算的，要说到（时间一致）；不打算了的，用 cancel_later / cancel_reminder 按编号取消。"""
+  新回答里还这样打算的，要说到（时间一致）；不打算了的，用 cancel_later / cancel_reminder（“提醒和答应的事”组）按编号取消。"""
 
 
 # 回答说完、程序又让她接着做（答应了以后的事没安排、计划没做完）：那版回答只进了“思考”，他看不到。
@@ -569,6 +569,7 @@ class Agent:
         self._escalated = False
         self.speak_while_writing = False   # 语音对话：回答边写边说（chat(voice=True) 时打开）
         self.tools = tools or ToolRegistry(settings)
+        self.tools.quiet = self._quiet_tools          # 用不了的不进收起来的工具目录（toolbox.py）
         self.memory = memory or FileMemoryService(settings.memory_file)
         # “现在”：系统提示里的今天、星期从这里取。记忆考试在一个假定的日子提问时换掉它。
         self.now: Callable[[], float] = time.time
@@ -871,7 +872,7 @@ class Agent:
         except Exception:  # noqa: BLE001
             paint = False
         if paint:
-            line = ("- 你会画画：他想要一张图（画画、头像、壁纸、插画），或者你想画点什么给他看，用 draw_image 画，"
+            line = ("- 你会画画：他想要一张图（画画、头像、壁纸、插画），或者你想画点什么给他看，用 draw_image（“画画”组）画，"
                     "画好照样单独写一行【图片：文件名】发给他。别每次聊天都画，像真人那样偶尔画。")
             out = (out + "\n" + line) if out else "## 不只打字\n" + line
         sg = getattr(self, "singer", None)
@@ -881,13 +882,21 @@ class Agent:
             except Exception:  # noqa: BLE001
                 state = ""
             if state == "能唱":
-                line = ("- 你会唱歌：他让你唱歌、点歌，用 sing 真的唱（写歌词 + 一句曲风），唱好单独写一行【歌：文件名】发给他。"
+                line = ("- 你会唱歌：他让你唱歌、点歌，用 sing（“唱歌”组）真的唱（写歌词 + 一句曲风），唱好单独写一行【歌：文件名】发给他。"
                         "曲子是现编的，唱别人的歌要说是原歌词配新曲子。")
             else:
-                line = ("- 唱歌：现在还唱不了（" + state + "）。他让你唱时调 sing（会开始准备），照实说在准备；"
+                line = ("- 唱歌：现在还唱不了（" + state + "）。他让你唱时调 sing（“唱歌”组，会开始准备），照实说在准备；"
                         "千万别把歌词打出来说“唱了”——文字不是唱歌。")
             out = (out + "\n" + line) if out else "## 不只打字\n" + line
         return out
+
+    def _quiet_tools(self) -> set[str]:
+        """收起来的工具目录里不列的：现在用不了、系统提示里也不提的（没填 Key 不能画）。"""
+        try:
+            paint = getattr(self, "painter", None) is not None and self.painter.ready()
+        except Exception:  # noqa: BLE001
+            paint = False
+        return set() if paint else {"draw_image"}
 
     def _voice_mode(self) -> str:
         try:
@@ -1067,7 +1076,8 @@ class Agent:
         self._plan, self._watch = Plan(), LoopWatch()
         self._obstacles, self._held = ObstacleLog(), set()
         self._compactor = None
-        self.tools.opened = set()                     # 工具多的外部服务：每个任务要用时再打开
+        if self.tools.opened_for != self.session_id:   # 收起来的工具组：同一段对话里打开过的一直开着（tools.py）
+            self.tools.opened, self.tools.opened_for = set(), self.session_id
         self.tools.task_id = run.task_id              # 工作台（workbench.py）：这个任务的副本、留底按任务记
         self._escalated = False
         self.speak_while_writing = voice
@@ -1770,7 +1780,27 @@ class Agent:
         """模型连续多久没有任何动静（没有输出，也没有在思考）就算卡住（秒）。"""
         return float(max(MODEL_DEADLINE_FLOOR, int(getattr(self.settings, "stall_timeout", 0) or 0)))
 
+    def _open_mentioned(self, messages: list[dict]) -> None:
+        """问模型之前：程序说给她的话（他这句话附的背景、程序的提醒、工具自己说的话）里点了名的收起来的工具，打开那组
+        （toolbox.py：“用 check_command 看结果”这时她马上要用）。读到的文件、网页、外部服务的结果不看。只看上次之后新加的。"""
+        from .toolbox import HANDED_OFF, PROGRAM_TALK
+        seen_id, seen_n = getattr(self, "_mention_scan", (None, 0))
+        start = seen_n if seen_id == id(messages) else 0
+        called = {tc.get("id", ""): (tc.get("function") or {}).get("name") or tc.get("name", "")
+                  for m in messages if m.get("role") == "assistant" for tc in (m.get("tool_calls") or [])}
+        for m in messages[start:]:
+            text = m.get("content") if isinstance(m.get("content"), str) else ""
+            if m.get("role") == "tool":
+                name = called.get(m.get("tool_call_id", ""), "")
+                talk = name in PROGRAM_TALK or (name == "run_command" and HANDED_OFF in text) or self.tools.is_bookkeeping(name)
+                text = text if talk and not text.startswith("错误：未知工具") else ""
+            elif m.get("role") != "user":
+                text = ""
+            self.tools.open_mentioned(text)
+        self._mention_scan = (id(messages), len(messages))
+
     def _ask_model(self, llm, messages: list[dict], stopped, emit=None) -> tuple[str, Any]:
+        self._open_mentioned(messages)
         tools = self.tools.schemas(lazy=True)
         # 一律边写边传：思考过程边想边显示；只要模型还在写或还在想，就一直等（不按总时长掐断）
         live = {"on": True}

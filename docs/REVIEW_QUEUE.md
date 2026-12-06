@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #320 | ARENA | TOP_AGENT〇-3 工具瘦身：`yuandai/toolbox.py` 常驻 20 个，其余内置工具收进 13 组（每组写“什么时候用”）+“拿哪个工具”；`yuandai/tools.py` `lazy_groups` / `open_mentioned` / 直接调用顺手打开；`yuandai/agent.py` 打开的组同一段对话里一直开着、问模型前打开程序点名的组 | 云端 `docs/cloud_checks.sql` 第 21 条：“未知工具”和 `open_tools` 报错有没有变多，search_chats / start_command / list_ventures 的任务数有没有掉（掉了说明她不知道去打开） |
 | #319 | ARENA | TOP_AGENT〇-2 话要有凭证：`yuandai/honesty.py` 的 `unbacked` 把“记下了 / 测试过了 / 改好了 / 做完了”各对一类凭证（记录 / 跑过 / 改过 / 用过工具），对不上回答前提醒一次并附这一轮实际做过的；`yuandai/agent.py` `_turn_log`；计划没做完时让计划那条先问；`tests/test_honesty.py` 用云端真句子 | 云端 `answer.evidence_check` 每天几次、抓错的多不多（`docs/cloud_checks.sql` 第 20 条看 found 原话）；“写好了”等不查的说法有没有漏掉真问题 |
 | #318 | ARENA | #317 的发布前 Windows 测试挂了：`packaging/should_build.sh` 只认 `packaging/exam_gate.py` 退出码 3 才不出包，`EXAM_GATE=off` 测试不连网；`tests/test_packaging.py` 验 0/1/3/127 | 公开仓库这次 Windows 全量是不是全过、0.17.0 出没出 |
 | #317 | ARENA | TOP_AGENT〇-1 场景考试进发布关卡（高风险：发布流程 + 云端，他看过顺序后说“继续”）。`yuandai/exam_auto.py` 新版本装上后空闲时只用免费云端模型考记忆考试，`exam.memory` 事件传云端；`packaging/exam_gate.py` 由 `packaging/should_build.sh` 调，经匿名可调、只给分数的 `pi_exam_scores`（`memory/supabase/migrations/20261206100000_pi_exam_scores.sql`，已上线）比前 3 版，掉 15 分以上不出包 | 公开仓库 check 日志里是不是打出“记忆考试”提示（说明匿名调用通了）；他电脑上第一次自己考有没有用到付费 / 本机模型；免费额度会不会被考试耗掉影响她白天 |

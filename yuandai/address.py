@@ -88,7 +88,7 @@ def address_prompt(book: AddressBook | None) -> str:
             f"- 你自己想事情、做事的时候（思考过程、计划里），心里也叫他“{mind}”（“{mind}想要……”“{mind}的意思是……”），"
             "不要写成“他”或者别的代称。这份说明里写的“他”，指的就是他。\n"
             "- 记忆里关于怎么叫他的旧说法（包括你以前答应过的“每句话都先叫一声”）和这里不一样的，以这里为准。"
-            "他当面让你换个叫法，就用 call_him 改好，再按新的叫。")
+            "他当面让你换个叫法，就用 call_him（“怎么叫他”组）改好，再按新的叫。")
 
 
 def in_her_mind(text: str, mind: str = DEFAULT_MIND) -> str:
