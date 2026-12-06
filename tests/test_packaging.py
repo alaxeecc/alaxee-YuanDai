@@ -47,7 +47,7 @@ def test_release_check_rebuilds_when_packed_files_change():
         assert re.match(pattern, probe), name
 
 
-def run_check(tmp_path, last_body: str, changed: str, force: str = "") -> dict:
+def run_check(tmp_path, last_body: str, changed: str, force: str = "", gate: int | None = None) -> dict:
     """用假的 gh 跑 should_build.sh：main 最新是 bbbb，上一个 Release 的说明是 last_body，中间改了 changed。"""
     import shutil
     bash = shutil.which("bash")
@@ -64,10 +64,14 @@ def run_check(tmp_path, last_body: str, changed: str, force: str = "") -> dict:
         f'  *compare*) printf "%s\\n" {changed!r} ;;\n'
         "esac\n", encoding="utf-8")
     (fake / "gh").chmod(0o755)
+    if gate is not None:                     # 记忆考试关卡（packaging/exam_gate.py）换成假的：退出码 gate
+        (fake / "python3").write_text(f"#!/usr/bin/env bash\nexit {gate}\n", encoding="utf-8")
+        (fake / "python3").chmod(0o755)
     out = tmp_path / "out.txt"
     out.write_text("", encoding="utf-8")
     env = {**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "GITHUB_OUTPUT": str(out),
-           "SOURCE_TOKEN": "x", "GH_TOKEN": "y", "RELEASE_REPO": "a/b", "FORCE": force}
+           "SOURCE_TOKEN": "x", "GH_TOKEN": "y", "RELEASE_REPO": "a/b", "FORCE": force,
+           "EXAM_GATE": "on" if gate is not None else "off"}
     subprocess.run([bash, str(SHOULD)], env=env, check=True, capture_output=True)
     return dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").split())
 
@@ -79,6 +83,14 @@ def test_release_check_builds_only_for_program_changes(tmp_path):
     assert run_check(tmp_path, body, "docs/x.md", force="true")["go"] == "true"        # 手动点的
     assert run_check(tmp_path, "", "docs/x.md")["go"] == "true"                          # 还没发过
     assert run_check(tmp_path, "- x\n\n<!-- sha:bbbb -->", "yuandai/a.py")["go"] == "false"   # 已经是最新的
+
+
+def test_release_check_stops_only_when_the_memory_exam_says_so(tmp_path):
+    body = "- x\n\n<!-- sha:aaaa -->"
+    assert run_check(tmp_path, body, "yuandai/a.py", gate=3)["go"] == "false"            # 分数掉了
+    assert run_check(tmp_path, body, "yuandai/a.py", gate=0)["go"] == "true"
+    assert run_check(tmp_path, body, "yuandai/a.py", gate=1)["go"] == "true"             # 关卡自己出错：不卡发版
+    assert run_check(tmp_path, body, "yuandai/a.py", gate=127)["go"] == "true"           # 没有 python3
 
 
 def test_installer_relaunches_after_silent_update_and_keeps_her_things():

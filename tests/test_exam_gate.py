@@ -52,12 +52,12 @@ def test_cloud_trouble_does_not_block(monkeypatch, capsys):
     monkeypatch.setattr(gate, "fetch", boom)
     assert gate.main() == 0 and "照常出包" in capsys.readouterr().out
     monkeypatch.setattr(gate, "fetch", lambda: [row("0.17.0", 10, 4), row("0.16.4", 18, 3)])
-    assert gate.main() == 1 and "::warning" in capsys.readouterr().out
+    assert gate.main() == gate.BLOCK == 3 and "::warning" in capsys.readouterr().out
 
 
 def test_should_build_runs_the_gate_only_when_building():
     sh = (ROOT / "packaging" / "should_build.sh").read_text(encoding="utf-8")
-    assert 'if [ "$go" = "true" ]' in sh and "exam_gate.py" in sh and "go=false" in sh
+    assert 'if [ "$go" = "true" ]' in sh and "exam_gate.py" in sh and '"$rc" = "3"' in sh
 
 
 def test_cloud_function_only_hands_out_scores():
